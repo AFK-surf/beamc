@@ -119,8 +119,8 @@ theorem raise_run {mabi : MachEv.Abi} (real : mabi = abiReal) (S : ProgStat P ma
     (prop : ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat) (l : U32), pcs.length ∈ P.ulens ∧
       P.prog.funcs[s.func]? = some ops ∧ CutUnwind.PropCode P.arch P.prog s.func ops pcs ∧
       pcs[0]? = some (s.m.pc + 1) ∧ ops[s.m.pc + 1]? = some (.Jmp l))
-    (callers : ∀ fr ∈ s.frames, ∃ L' ∈ P.ulens, CutUnwind.PropSite P.arch P.prog L' fr ∧
-      CutUnwind.RetSite P fr.func fr.retOp) : RaiseClause.RaiseSite P mabi g s s' := by
+    (callers : ∀ fr ∈ s.frames, (∃ L' ∈ P.ulens, CutUnwind.PropSite P.arch P.prog L' fr ∧
+      CutUnwind.RetSite P fr.func fr.retOp) ∨ CutUnwind.LocalCheck P fr.func (fr.retOp - 1)) : RaiseClause.RaiseSite P mabi g s s' := by
   subst real
   obtain ⟨thunkOf, unpack, exportOf, htbl⟩ := S.tbl
   refine ⟨⟨.rt .Raise, ?_, (by rintro (h | h | h) <;> cases h), ?_, ?_, ?_, fun h => absurd h ?_⟩, prop,

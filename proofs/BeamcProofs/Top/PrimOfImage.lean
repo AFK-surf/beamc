@@ -877,7 +877,7 @@ theorem code_verify {po : BeamcCore.Opt.ssa.PrimOp} {v bs : alloc.vec.Vec Std.U8
   all_goals dsimp only at h
   all_goals
     repeat' first
-      | (simp only [Result.ok.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, _⟩ := h; first
+      | (rw [Result.ok.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, _⟩ := h; first
           | rfl
           | (simp [codeOf, encode.PRIM_GET_EXCEPTION, encode.PRIM_CATCH_VALUE,
               encode.PRIM_OP_CORE_ONLY] <;> done))
@@ -888,15 +888,40 @@ set_option maxHeartbeats 1600000 in
 /-- `codeOf` is the encoder's code, in the checker's extraction. -/
 theorem code_cert {po : BeamcCore.Opt.ssa.PrimOp} {v bs : alloc.vec.Vec Std.U8} {c : Std.U32}
     (h : BeamcCore.CertCheck.encode.serialize_prim po v = ok (c, bs)) : c.val = codeOf po := by
-  unfold BeamcCore.CertCheck.encode.serialize_prim at h
+  unfold BeamcCore.CertCheck.encode.serialize_prim BeamcCore.CertCheck.ssa.prim_opcode at h
   cases po
   all_goals dsimp only at h
   all_goals
     repeat' first
-      | (simp only [Result.ok.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, _⟩ := h; first
+      | (rw [Result.ok.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, _⟩ := h; first
           | rfl
-          | (simp [codeOf, BeamcCore.CertCheck.encode.PRIM_GET_EXCEPTION, BeamcCore.CertCheck.encode.PRIM_CATCH_VALUE,
-              BeamcCore.CertCheck.encode.PRIM_OP_CORE_ONLY] <;> done))
+          | (simp [codeOf,
+              BeamcCore.CertCheck.ssa.PRIM_BS_CREATE_BIN, BeamcCore.CertCheck.ssa.PRIM_BS_ENSURE_AT_LEAST,
+              BeamcCore.CertCheck.ssa.PRIM_BS_ENSURE_EXACTLY, BeamcCore.CertCheck.ssa.PRIM_BS_EQUAL,
+              BeamcCore.CertCheck.ssa.PRIM_BS_GET, BeamcCore.CertCheck.ssa.PRIM_BS_GET_POSITION,
+              BeamcCore.CertCheck.ssa.PRIM_BS_GET_TAIL, BeamcCore.CertCheck.ssa.PRIM_BS_INIT_WRITABLE,
+              BeamcCore.CertCheck.ssa.PRIM_BS_MATCH_STRING, BeamcCore.CertCheck.ssa.PRIM_BS_SET_POSITION,
+              BeamcCore.CertCheck.ssa.PRIM_BS_SKIP, BeamcCore.CertCheck.ssa.PRIM_BS_START_MATCH,
+              BeamcCore.CertCheck.ssa.PRIM_BS_TEST_TAIL, BeamcCore.CertCheck.ssa.PRIM_BS_TEST_UNIT,
+              BeamcCore.CertCheck.ssa.PRIM_BUILD_STACKTRACE, BeamcCore.CertCheck.ssa.PRIM_CATCH_VALUE,
+              BeamcCore.CertCheck.ssa.PRIM_CHECK_TIMEOUT, BeamcCore.CertCheck.ssa.PRIM_CMP,
+              BeamcCore.CertCheck.ssa.PRIM_FLOAT_ARITH, BeamcCore.CertCheck.ssa.PRIM_FLOAT_BOX,
+              BeamcCore.CertCheck.ssa.PRIM_FLOAT_FROM_TERM, BeamcCore.CertCheck.ssa.PRIM_FLOAT_UNBOX,
+              BeamcCore.CertCheck.ssa.PRIM_GET_EXCEPTION, BeamcCore.CertCheck.ssa.PRIM_GET_RECORD_ELEMENTS,
+              BeamcCore.CertCheck.ssa.PRIM_GET_RECORD_FIELD, BeamcCore.CertCheck.ssa.PRIM_HAS_MAP_FIELDS,
+              BeamcCore.CertCheck.ssa.PRIM_IS_FUNCTION_ARITY, BeamcCore.CertCheck.ssa.PRIM_IS_NATIVE_RECORD,
+              BeamcCore.CertCheck.ssa.PRIM_IS_RECORD_ACCESSIBLE, BeamcCore.CertCheck.ssa.PRIM_IS_TAGGED_TUPLE,
+              BeamcCore.CertCheck.ssa.PRIM_MAP_GET_ELEMENTS, BeamcCore.CertCheck.ssa.PRIM_MAP_PUT_ASSOC,
+              BeamcCore.CertCheck.ssa.PRIM_MAP_PUT_EXACT, BeamcCore.CertCheck.ssa.PRIM_NIF_START,
+              BeamcCore.CertCheck.ssa.PRIM_OP_CORE_ONLY, BeamcCore.CertCheck.ssa.PRIM_PUT_RECORD,
+              BeamcCore.CertCheck.ssa.PRIM_RAISE, BeamcCore.CertCheck.ssa.PRIM_RAW_RAISE,
+              BeamcCore.CertCheck.ssa.PRIM_RECV_MARKER_BIND, BeamcCore.CertCheck.ssa.PRIM_RECV_MARKER_CLEAR,
+              BeamcCore.CertCheck.ssa.PRIM_RECV_MARKER_RESERVE, BeamcCore.CertCheck.ssa.PRIM_RECV_MARKER_USE,
+              BeamcCore.CertCheck.ssa.PRIM_RECV_NEXT, BeamcCore.CertCheck.ssa.PRIM_RECV_TIMEOUT,
+              BeamcCore.CertCheck.ssa.PRIM_RE_RAISE, BeamcCore.CertCheck.ssa.PRIM_TEST_ARITY,
+              BeamcCore.CertCheck.ssa.PRIM_TUPLE_SET_ELEMENT, BeamcCore.CertCheck.ssa.PRIM_TYPE_TEST,
+              BeamcCore.CertCheck.ssa.PRIM_UPDATE_RECORD] <;> done))
+      | (simp only [Std.bind_ok] at h)
       | split at h
       | (obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h)
 

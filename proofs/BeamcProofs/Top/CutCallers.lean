@@ -73,9 +73,10 @@ theorem callersStat_of (h : certcheck_mach.path_check.check_program_cut low .Lin
     refine ⟨NtIn nt, ntSet_of C (codeOf L) fun f hf => ?_, fun g pc f sf hop ht => ?_⟩
     · rw [thunkOf_eq rd L]
       exact reserved_none (by omega)
-    · rcases call_code rd h L A C hop ht with h1 | ⟨K, ops, ho, hs⟩
+    · rcases call_code rd h L A C hop ht with h1 | hlc | ⟨K, ops, ho, hs⟩
       · exact .inl h1
-      · refine .inr ⟨K, fun fr e1 e2 => ?_⟩
+      · exact .inr (.inl hlc)
+      · refine .inr (.inr ⟨K, fun fr e1 e2 => ?_⟩)
         obtain ⟨L', h1, h2⟩ := hs fr e1 e2
         have h3 : 0 < L' := by
           obtain ⟨_, pcs, -, hc, hl, -⟩ := h2

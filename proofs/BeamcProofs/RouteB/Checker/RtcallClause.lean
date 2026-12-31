@@ -368,7 +368,7 @@ structure PropAfter (P : WProg World) (s : MachEv.State World) (ops : List beamc
   block : PropCode P.arch P.prog s.func ops pcs
   first : pcs[0]? = some (s.m.pc + 1)
   quiet : s.proc.pendingExit = none
-  callers : ∀ fr ∈ s.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp
+  callers : ∀ fr ∈ s.frames, (∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp) ∨ LocalCheck P fr.func (fr.retOp - 1)
 
 /-- **A builtin's call at `s` that raised**, with the events `ev`; the source at its row `σ1` raises for the same
 request. -/
@@ -418,7 +418,7 @@ structure ArithSite (P : WProg World) (mabi : MachEv.Abi) (s : MachEv.State Worl
     (∀ l, ops[s.m.pc + 1]? ≠ some (.Jcc .Eq l)) ∧
     ∀ r v, Carries ops pcs 0 r v → r = P.arch.retReg ∧ v = MachEv.theNonValue
   quiet : s.proc.pendingExit = none
-  callers : ∀ fr ∈ s.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp
+  callers : ∀ fr ∈ s.frames, (∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp) ∨ LocalCheck P fr.func (fr.retOp - 1)
   /-- the exception leaves the frame -/
   remote : ¬ LocalCheck P s.func s.m.pc
 

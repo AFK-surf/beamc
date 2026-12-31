@@ -1158,8 +1158,11 @@ theorem callTgt_run (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) 
     {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32} {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} {f n : U32}
     (H : CallHere P g c k0 π i p eC pin σs (R.T.st k.1) pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm
       args cl f n) {kr : Nat} (ret : R.Returns k kr) (trav : R.Trav g c k0 (i + 1) (kr, 0))
-    (cb : CallContract.CallBack P.arch mabi P.prog row (movePc (R.T.st k.1) cl.pos.val) (R.T.st kr)) {v : FullVal}
-    (hv : LaneRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) .Term ((R.T.st kr).m.regs P.arch.retReg) v) :
+    (cb : CallContract.CallBack P.arch mabi P.prog row (movePc (R.T.st k.1) cl.pos.val) (R.T.st kr))
+    (hretW : (∃ v : FullVal, LaneRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) .Term
+        ((R.T.st kr).m.regs P.arch.retReg) v) ∨
+      ((R.T.st kr).m.regs P.arch.retReg = MachEv.theNonValue ∧
+        BeamcProofs.RouteB.Checker.CutUnwind.LocalCheck P g cl.pos.val)) :
     CallTgt (P.X g) eC (homeCsr P.arch P.prog (R.T.st kr)) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) σs
       (R.T.st k.1) (R.T.st kr) pi ci ar0 w0 ((P.X g).segs.val[ci.val]'H.hs) y psT ps' ar st cur step ar2 st2 cur2 ∧
     ∃ RR HH, P.pw g k0 pi = pwOf (P.X g) RR HH ci pi ∧
@@ -1180,18 +1183,16 @@ theorem callTgt_run (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) 
     have h2 := ret.2.2.2.2.2 (kr - 1) (by omega) m hm
     omega
   -- the source's row there gives one term
-  obtain ⟨σ1, tr1, b, j, sb, ds, us, tm, ps, rts, -, -, -, md, -, -, -, -, low, hstep, safe, -, hrets, tyd, -,
-    ⟨arS0, psS0, wS0, hsS, preS, rowD⟩, -⟩ := call_vals R0 gcG hA H.tgt H.hpc hs H.iter H.event H.body H.facts H.noNew
-      F.call.lk F.call.lf F.edge.stat I ne F.room pre H.call H.isCall H.direct F.edge.wf F.edge.heap
+  obtain ⟨σ1, tr1, b, j, sb, ds, us, fail, tm, ps, rts, -, -, -, md, -, hpcs, hsb, hins, low, hstep, hxt, safe, -,
+    hrets, tyd, -, ⟨arS0, psS0, wS0, hsS, preS, rowD⟩, -⟩ := call_vals R0 gcG hA H.tgt H.hpc hs H.iter H.event H.body
+      H.facts H.noNew F.call.lk F.call.lf F.edge.stat I ne F.room pre H.call H.isCall H.direct F.call.small F.edge.wf F.edge.heap
       (by rw [eA]; exact (r.mem k.1 hin0).al8)
       (by
         have hm := r.mem k.1 hin0
         rw [eA]
         exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1))
   have L := F.callees
-  obtain ⟨cf, pcf, vs, hcal, -, -, -⟩ := call_run (runtime := (P.X g).runtime) (code := (P.X g).code) low
-    (md.trans L.self) (fun m n a id cf pc h1 h2 => by rw [e4, e5]; exact L.export_ m n a id cf pc h1 h2)
-    (by rw [← hstep]; exact BeamcProofs.SsaSym.Ext.safeFrom_now safe)
+  obtain ⟨cf, pcf, hcal, -⟩ := BeamcProofs.CertCheck.CallVals.call_lower low
   obtain ⟨hf', nt, -, rfl, -, -, -, -, sigr⟩ := L.fn f cf pcf hcal
   have ert : rts = [.Term] := (Option.some.inj (hrets.symm.trans sigr)).trans (S.rets f.val hf')
   subst ert
@@ -1221,11 +1222,22 @@ theorem callTgt_run (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) 
     have h1 := ret.2.1
     have h2 := ret.2.2.2.2.2 (kr - 1) (by omega) m hm
     omega
+  have hretN : (∃ v : FullVal, LaneRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) .Term
+        ((R.T.st kr).m.regs P.arch.retReg) v) ∨
+      ((R.T.st kr).m.regs P.arch.retReg = MachEv.theNonValue ∧ ResNamed ar psT ps' step) := by
+    rcases hretW with h | ⟨hnv, hlc⟩
+    · exact .inl h
+    · cases fail with
+      | none =>
+        have hownF := (hstep rfl).1
+        exact absurd hlc (BeamcProofs.RouteB.Checker.OwnCheck.not_localCheck_of_own ((I.ok _ cl H.call).pb.2) hownF)
+      | some edge =>
+        exact .inr ⟨hnv, (hxt edge rfl).2.1⟩
   have T := barTgt_run R0 gcG S r x86 hg G B hmf frame epo pwo H.toBarHere H.isCall (packed_ne H.direct) named ha
     ⟨hk, BeamcProofs.CertCheck.BarrierRow.collects_direct,
       .inl (by unfold mach_verify.segprod.B_CALL_DIRECT certcheck_mach.path_check.B_PRIM; decide),
       ⟨cl.pB, _, arc, arc2, cl.arA, rfl, hcc, hcr, gA⟩, noNone, cret, hcret, onlyR a ha⟩
-    (by have := ret.2.1; omega) hin trav.1 cb (cb.rootsMove S.ret.row.collects) (.inl ⟨v, hv⟩) resTy (by
+    (by have := ret.2.1; omega) hin trav.1 cb (cb.rootsMove S.ret.row.collects) hretN resTy (by
       intro ⟨hopB, _⟩
       obtain ⟨est, -⟩ := barrier_at H.iter
       have ha' : (P.X g).segs.val[ci.val].steps.val[step.val]? = some a := by rw [est]; exact ha
@@ -1238,7 +1250,7 @@ theorem callTgt_run (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) 
   exact ⟨T.1, T.2.1⟩
 
 /-- **`StepFacts.resume`**: what the walk after a call of a compiled function holds at the return, at every accepted run
-of the call's step. -/
+of the call's step (normal return with `RetRepr`, or raised return with `theNonValue`). -/
 theorem resume_run (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) (r : RunStat R)
     (x86 : P.arch = Arch.x86) {g : Nat} (hg : g < P.nfun) (G : MoveStat P g) (B : BifStat P g)
     (hmf : MfIn P.arch.csrs P.prog g (P.W g).mf) (frame : P.prog.frameSize g = (P.W g).mf.frame_size.val)
@@ -1253,19 +1265,25 @@ theorem resume_run (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) (
     (trav : R.Trav g c k0 (i + 1) (kr, 0))
     (back : TgtBack P mabi row ⟨g, c, ch, eC, pin, k0, k, movePc (R.T.st k.1) cl.pos.val, ct⟩ (R.T.st kr))
     {ts : List BeamcCore.Opt.ssa.ValType} {vs : List FullVal} (one : ts = [.Term])
-    (repr : RetRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) ((R.T.st kr).m.regs P.arch.retReg) ts vs) :
+    (hretW : RetRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) ((R.T.st kr).m.regs P.arch.retReg) ts vs ∨
+      ((R.T.st kr).m.regs P.arch.retReg = MachEv.theNonValue ∧
+        BeamcProofs.RouteB.Checker.CutUnwind.LocalCheck P g cl.pos.val)) :
     TgtRuns (P.X g) eC (homeCsr P.arch P.prog (R.T.st kr)) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g)
       (push π i (p.choice i)) i σs (R.T.st k.1) (R.T.st kr) := by
   subst one
-  obtain ⟨v, hv⟩ : ∃ v, LaneRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) .Term
-      ((R.T.st kr).m.regs P.arch.retReg) v := by
-    unfold RetRepr at repr
-    cases repr with
-    | cons h _ => exact ⟨_, h⟩
+  have hw : (∃ v : FullVal, LaneRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) .Term
+      ((R.T.st kr).m.regs P.arch.retReg) v) ∨
+      ((R.T.st kr).m.regs P.arch.retReg = MachEv.theNonValue ∧
+        BeamcProofs.RouteB.Checker.CutUnwind.LocalCheck P g cl.pos.val) := by
+    rcases hretW with repr | hnv
+    · unfold RetRepr at repr
+      cases repr with
+      | cons h _ => exact .inl ⟨_, h⟩
+    · exact .inr hnv
   intro pi' ci' ar1 w1 tr hr hpc hs y' psT' lits' arE stE curE stepE opE immE argsE psE arE2 stE2 curE2 ht hb hi hte fa2
   exact callTgt_run R0 gcG S r x86 hg G B hmf frame safeC epo pwo
     ⟨barHere_of_run R0 gcG (S.fn g hg).table H.toBarHere hr hpc hs ht hb hi hte fa2, H.isCall, H.direct⟩ ret trav
-    back.2.1 hv
+    back.2.1 hw
 
 end Run
 

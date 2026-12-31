@@ -135,7 +135,7 @@ theorem code_running (hu : unwW P mabi L j σs σt) : σt.outcome = .running := 
 
 /-- The frames below return to propagation codes. -/
 theorem code_frames (hu : unwW P mabi L j σs σt) :
-    ∀ fr ∈ σt.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp := by
+    ∀ fr ∈ σt.frames, (∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp) ∨ LocalCheck P fr.func (fr.retOp - 1) := by
   obtain ⟨_, _, _, _, -, -, -, -, -, -, -, -, -, -, -, h⟩ := hu
   exact h
 
@@ -216,7 +216,7 @@ include hP hA
 theorem code_next {L j k : Nat} {σs : State World} (hL : L ∈ P.ulens) (hin : InLen R.T.len (k + 1)) (hj : j + 1 < L)
     (hu : unwW P mabi L j σs (R.T.st k)) : unwW P mabi L (j + 1) σs (R.T.st (k + 1)) := by
   have h := ((unwStep_of_gen P mabi hP hA hL (by omega) (by rw [hP]; exact hu) (R.T.step k hin)
-    (fun h => absurd h (by omega))).1 hj).2.1
+    (fun h => absurd h (by omega)) (fun h => absurd h (by omega))).1 hj).2.1
   rwa [hP] at h
 
 /-- Step `m` of the run is a `RunOp`. -/
@@ -440,8 +440,11 @@ theorem unwPos_prim {L k : Nat} {σs : State World} {sf : U32} (hin : InLen R.T.
 theorem enter_of
     (ops : ∀ m, InLen R.T.len m → InStub P R.T.st m → ∃ op, opOf P (R.T.st m) = some op ∧ StubLike op) :
     ∀ L σs σs' L' (k : Nat), (∀ n, R.T.len = some n → k < n) → P.unw L (L - 1) σs (R.T.st k) →
-      R.UnwPos L (L - 1) k → L' ∈ P.ulens → P.unw L' 0 σs' (R.T.st (k + 1)) → R.UnwPos L' 0 (k + 1) := by
-  intro L σs σs' L' k hk hu _ hL' hu'
+      R.UnwPos L (L - 1) k → L' ∈ P.ulens → P.unw L' 0 σs' (R.T.st (k + 1)) →
+      (∀ fr rest, (R.T.st k).frames = fr :: rest →
+        ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp) →
+      R.UnwPos L' 0 (k + 1) := by
+  intro L σs σs' L' k hk hu _ hL' hu' htop_prop
   have hin : InLen R.T.len (k + 1) := fun n hn => hk n hn
   rw [hP] at hu hu'
   have hr := code_last (by have := code_pos hu; omega) hu
@@ -451,8 +454,7 @@ theorem enter_of
   · have h := code_running hu'
     rw [hst] at h
     cases h
-  obtain ⟨-, -, ⟨ops', pcs', hf', -, -, -, a, imm, hcmp, -⟩, site⟩ :=
-    code_frames hu fr (by rw [hfrs]; exact List.mem_cons_self ..)
+  obtain ⟨-, -, ⟨ops', pcs', hf', -, -, -, a, imm, hcmp, -⟩, site⟩ := htop_prop fr rest hfrs
   obtain ⟨-, -, -, hpcm, -⟩ := hpost
   have ef : (R.T.st (k + 1)).func = fr.func := by rw [hst]
   have ep : (R.T.st (k + 1)).m.pc = fr.retOp := by rw [hst]; exact hpcm

@@ -102,7 +102,7 @@ theorem direct_code (rd : RunData) (h : certcheck_mach.path_check.check_program_
       ok (k, opt_verify.VALID)) (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t D W)
     (C : CallProp low .LinuxX86_64 mach' nt cret) {g pc : Nat} {f n : U32}
     (hop : E.prog.opAt g pc = some (.CallFunc f n))
-    (own : f.val = 2 ^ 32 - 5 → ¬ LocalCheck (wprog E p t mach'.functions.val.length D W rd) g pc) :
+    (own : f.val ≠ 2 ^ 32 - 4 → ¬ LocalCheck (wprog E p t mach'.functions.val.length D W rd) g pc) :
     NtIn nt f.val ∨ ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), E.prog.funcs[g]? = some ops ∧
       pcs.length ≤ 3 * ops.length + 3 ∧ PropCode E.arch E.prog g ops pcs ∧ pcs[0]? = some (pc + 1) ∧
       ((f.val = 2 ^ 32 - 5 ∧ (∀ c l, ops[pc + 1]? ≠ some (.Jcc c l)) ∧
@@ -150,10 +150,14 @@ theorem direct_code (rd : RunData) (h : certcheck_mach.path_check.check_program_
     exact .inr ⟨_, pcs, code, h2, h3, h4, .inl ⟨(thunk_bifDirect hb).1, h5, h6⟩⟩
   · exact .inr (checked (checkAt_of st A C hlf hmf hlab (fun _ _ => excValue_call ho hv) h1).2)
   · -- the function checks the call itself: not so, or its check leads to a propagation block
-    obtain ⟨⟨f', n', ho', hb⟩, op1, op2, l, o1, o2, hc, hl, ne, -⟩ := ownChecked_inv h1
+    obtain ⟨⟨f', n', ho', hfk⟩, op1, op2, l, o1, o2, hc, hl, ne, -⟩ := ownChecked_inv h1
     rw [deref_val] at ho' o1 o2
     rw [ho] at ho'
     cases ho'
+    have hne4 : f.val ≠ 2 ^ 32 - 4 := by
+      rcases hfk with hb | hlt
+      · have := (thunk_bifDirect hb).1; omega
+      · omega
     have hN : ssa_sym.sym.NONE = opt_verify.seg.NONE := by
       unfold opt_verify.seg.NONE ssa_sym.sym.NONE
       rfl
@@ -165,7 +169,17 @@ theorem direct_code (rd : RunData) (h : certcheck_mach.path_check.check_program_
       obtain ⟨mo, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       cases b with
-      | false => simp at h
+      | false =>
+        rw [if_neg (by decide)] at h
+        obtain ⟨b1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        cases b1 with
+        | false => simp at h
+        | true =>
+          rw [if_pos rfl] at h
+          obtain ⟨b2, hb2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          cases b2 with
+          | false => simp at h
+          | true => exact hb2
       | true =>
         rw [if_pos rfl] at h
         obtain ⟨b1, hb1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -174,7 +188,7 @@ theorem direct_code (rd : RunData) (h : certcheck_mach.path_check.check_program_
         | true => exact hb1
     have hp : mach_verify.segprod.prop_block (W g).p0 (W g).mf l = ok true := by
       by_contra hn
-      refine own (thunk_bifDirect hb).1 ⟨q, l, rfl, ?_, ?_, hn⟩
+      refine own hne4 ⟨q, l, rfl, ?_, ?_, hn⟩
       · change mach_verify.segprod.own_check_at (alloc.vec.Vec.deref (W g).mf.ops) (W g).p0.ri.cret q = ok true
         rw [em, cr]
         exact at_
@@ -187,7 +201,6 @@ theorem direct_code (rd : RunData) (h : certcheck_mach.path_check.check_program_
       have hne : f ≠ t0 := by
         rintro rfl
         have h2 := packed_val ht0
-        have h3 := (thunk_bifDirect hb).1
         omega
       unfold mach_verify.segprod.exc_value
       simp [ht0, hne]
@@ -214,20 +227,23 @@ theorem call_code (h : certcheck_mach.path_check.check_program_cut low .LinuxX86
     (hop : (wprog E p t mach'.functions.val.length D W rd).prog.opAt g pc = some (.CallFunc f n))
     (hf : (wprog E p t mach'.functions.val.length D W rd).tbl.thunkOf f.val = none) :
     NtIn nt f.val ∨
+      LocalCheck (wprog E p t mach'.functions.val.length D W rd) g pc ∨
       (∃ (q : Usize) (l : U32), q.val = pc ∧ CheckAt (W g).p0 (W g).mf q l) ∧
       ∃ ops, (wprog E p t mach'.functions.val.length D W rd).prog.funcs[g]? = some ops ∧
         ∀ fr : MachFrame, fr.func = g → fr.retOp = pc + 1 → ∃ L', L' ≤ 3 * ops.length + 3 ∧
           PropSite (wprog E p t mach'.functions.val.length D W rd).arch
             (wprog E p t mach'.functions.val.length D W rd).prog L' fr := by
   rw [thunkOf_eq rd L] at hf
-  rcases direct_code rd h L A C hop (fun e => by rw [e, reserved_bif] at hf; cases hf) with
+  by_cases hlc : LocalCheck (wprog E p t mach'.functions.val.length D W rd) g pc
+  · exact .inr (.inl hlc)
+  rcases direct_code rd h L A C hop (fun _ => hlc) with
     h1 | ⟨ops, pcs, h1, h2, h3, h4, ⟨e, -⟩ | ⟨K, -, r, imm, h5, ⟨e, -⟩ | ⟨-, h6⟩⟩⟩
   · exact .inl h1
   · rw [e, reserved_bif] at hf
     cases hf
   · rw [e, reserved_packed] at hf
     cases hf
-  · refine .inr ⟨K, ops, h1, ?_⟩
+  · refine .inr (.inr ⟨K, ops, h1, ?_⟩)
     rintro fr rfl hr
     exact ⟨_, h2, ops, pcs, h1, h3, rfl, by rw [hr]; exact h4, r, imm, by rw [hr]; exact h5, h6⟩
 
@@ -303,7 +319,11 @@ theorem resolver_code (h : certcheck_mach.path_check.check_program_cut low .Linu
         ∃ r imm, ops[pc + 1]? = some (.CmpRI r imm) ∧ imm.bv.signExtend 64 = 0 := by
   obtain ⟨nt, cret, C⟩ := callProp_of_cut h
   rw [thunkOf_eq rd L] at hf
-  rcases direct_code rd h L A C hop (fun e => by rw [e, reserved_bif] at hf; cases hf) with
+  rcases direct_code rd h L A C hop (fun e => by
+      exfalso
+      unfold reservedThunk at hf
+      repeat' split at hf
+      all_goals first | (exact e (by assumption)) | cases hf) with
     h1 | ⟨ops, pcs, h1, h2, h3, h4, ⟨e, -⟩ | ⟨K, h5, r, imm, h6, ⟨-, h7⟩ | ⟨e, -⟩⟩⟩
   · rw [nt_no_thunk h C h1] at hf
     cases hf

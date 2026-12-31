@@ -142,8 +142,10 @@ theorem resolver_checked (h : certcheck_mach.path_check.check_program_cut low .L
   · obtain ⟨⟨f', n', ho', hb⟩, -⟩ := ownChecked_inv h1
     rw [deref_val, hop] at ho'
     cases ho'
-    have := (thunk_bifDirect hb).1
-    omega
+    rcases hb with hb | hlt
+    · have := (thunk_bifDirect hb).1
+      omega
+    · omega
 
 /-- **A `CallInd` has the producer's check**, against the non-value. -/
 theorem ind_checked (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_64 mach' certs =
@@ -185,7 +187,13 @@ theorem callNt_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX86
       ok (k, opt_verify.VALID)) (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t D W) :
     ∃ NT : Nat → Prop, NtSet (wprog E p t mach'.functions.val.length D W rd) NT ∧
       (∀ g pc f sf, (wprog E p t mach'.functions.val.length D W rd).prog.opAt g pc = some (.CallFunc f sf) →
-        (wprog E p t mach'.functions.val.length D W rd).tbl.thunkOf f.val = none → CkOf W g (pc + 1) ∨ NT f.val) ∧
+        (wprog E p t mach'.functions.val.length D W rd).tbl.thunkOf f.val = none →
+        CkOf W g (pc + 1) ∨ NT f.val ∨
+          ∃ mf labels q, mach'.functions.val[g]? = some mf ∧
+            mach_verify.segprod.label_table (alloc.vec.Vec.deref mf.ops) (UScalar.cast .Usize mf.num_labels) = ok labels ∧
+            q.val = pc ∧
+            ∃ cret, mach_verify.segprod.own_checked (alloc.vec.Vec.deref mf.ops) (alloc.vec.Vec.deref labels) cret q =
+              ok true) ∧
       ∀ g pc r sf, (wprog E p t mach'.functions.val.length D W rd).prog.opAt g pc = some (.CallInd r sf) →
         OfResolver (wprog E p t mach'.functions.val.length D W rd) g pc := by
   obtain ⟨nt, cret, C⟩ := callProp_of_cut h
@@ -200,11 +208,17 @@ theorem callNt_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX86
   refine ⟨NtIn nt, ntSet_of C (codeOf L) fun f hf => ?_, ?_, fun g pc r sf hop => ?_⟩
   · rw [thunk]
     exact reserved_none (by omega)
-  · refine site_of (Ck := CkOf W) C (codeOf L) (fun f hf => ?_) fun g lf mf labels q f n v hlf hmf hl ho hv hc => ?_
-    · rw [thunk, (thunk_bifDirect hf).2]
-      exact Option.some_ne_none _
-    · obtain ⟨-, l, hck⟩ := checkAt_of st A C hlf hmf hl (fun _ _ => excValue_call ho hv) hc
-      exact ⟨q, l, rfl, hck⟩
+  · intro g pc f sf hop ht
+    rcases site_of (Ck := CkOf W) C (codeOf L) (fun f hf => by
+        rw [thunk, (thunk_bifDirect hf).2]
+        exact Option.some_ne_none _)
+      (fun g lf mf labels q f n v hlf hmf hl ho hv hc => by
+        obtain ⟨-, l, hck⟩ := checkAt_of st A C hlf hmf hl (fun _ _ => excValue_call ho hv) hc
+        exact ⟨q, l, rfl, hck⟩)
+      g pc f sf hop ht with h1 | h1 | ⟨mf, labels, q, hmf, hl, hq, ho⟩
+    · exact .inl h1
+    · exact .inr (.inl h1)
+    · exact .inr (.inr ⟨mf, labels, q, hmf, hl, hq, cret, ho⟩)
   · obtain ⟨mf, hmf, ho⟩ := codeOf L g pc _ hop
     obtain ⟨hr, j, rfl, R⟩ := st.callInd (progIn_of L) g mf.ops.val pc r sf (ops_of L hmf) ho
     obtain ⟨op, o0, hres, em, q, l, rfl, hb, o2, -⟩ : ∃ op, mf.ops.val[j]? = some op ∧

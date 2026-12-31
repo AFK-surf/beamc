@@ -361,8 +361,8 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
     have M := PO g hg ci m cl hC n0 hop code key r1 h1 h2
     ⟨M.desc, M.count, M.prop, M.updatePayload⟩
   have callers : ∀ m pc cal, InLen τ.len m → P.tbl.calleeAt P.prog (τ.st m).func pc = some cal →
-      ¬ CallChecks.Quiet cal → ∀ fr ∈ (τ.st m).frames, ∃ L' ∈ P.ulens, CutUnwind.PropSite P.arch P.prog L' fr ∧
-        CutUnwind.RetSite P fr.func fr.retOp := fun m pc cal hin hc nq =>
+      ¬ CallChecks.Quiet cal → ∀ fr ∈ (τ.st m).frames, (∃ L' ∈ P.ulens, CutUnwind.PropSite P.arch P.prog L' fr ∧
+        CutUnwind.RetSite P fr.func fr.retOp) ∨ CutUnwind.LocalCheck P fr.func (fr.retOp - 1) := fun m pc cal hin hc nq =>
     CallersRun.callers_run S0 CS init.2.2.1 init.2.1 (fun k hk => by
       obtain ⟨_, _, _, h⟩ := so.before k hk
       exact h k (Nat.le_refl k)) so.stub hin hc nq
@@ -416,9 +416,9 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
             · cases h.symm.trans hq
             · cases h.symm.trans hq
           intro _ pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args cl f n here ct kr ret trav' back
-            ts vs _ one repr
+            ts vs _ one hretW
           exact resume_run R0 CutStepGlue.gcGrows S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg)
-            safeC (epochOpens_self R0 τ) (retsOpen_self τ) here ret trav' back one repr
+            safeC (epochOpens_self R0 τ) (retsOpen_self τ) here ret trav' back one hretW
         raise := fun hk ci m cl hC n hopc => by
           have hopP : P.prog.opAt g cl.pos.val = some (.CallRt .Raise n) := by
             simp only [MachEv.Prog.opAt, (S0.fn g hg).table.code, Option.bind_eq_bind, Option.bind_some]
@@ -478,7 +478,10 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
               exact RtOutApplyEnter.out_applyMfa R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
                 (epochOpens_self R0 τ) (retsOpen_self τ) BL1 pids K1 AL1 init0 here1 callers hop trav ep hI hp hx hl hk
                 arm stack A he ra run stop pk e er1 hs.2.1 hs.2.2
-                fun f hf' fn pc r => regions_run rfl b S0 G cs x86 frame stub so hin' hf' fn pc r
+                (fun f hf' fn pc r => regions_run rfl b S0 G cs x86 frame stub so hin' hf' fn pc r)
+                fun pc r n h => by
+                  obtain ⟨_, ⟨q, l, hq, hck⟩, -⟩ := CS.ind g pc r n h
+                  rw [← hq]; exact BeamcProofs.RouteB.Checker.OwnCheck.not_localCheck_of_checkAt hck
             · exact RtOutExc.out_prim R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) (CS.next g hg) cs
                 (epochOpens_self R0 τ) (retsOpen_self τ) PO1 init0 callers here1 hop trav ep hI hp hx hl hk arm stack
                 hs.2.1 hs.2.2 A he ra run stop pk e
@@ -492,7 +495,10 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
               exact RtOutApplyFun.out_applyFun R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
                 (epochOpens_self R0 τ) (retsOpen_self τ) BL1 pids K1 AL1 init0 here1 callers hop trav ep hI hp hx hl hk
                 arm stack A he ra run stop pk e er1 hs.2.1 hs.2.2
-                fun f hf' fn pc r => regions_run rfl b S0 G cs x86 frame stub so hin' hf' fn pc r
+                (fun f hf' fn pc r => regions_run rfl b S0 G cs x86 frame stub so hin' hf' fn pc r)
+                fun pc r n h => by
+                  obtain ⟨_, ⟨q, l, hq, hck⟩, -⟩ := CS.ind g pc r n h
+                  rw [← hq]; exact BeamcProofs.RouteB.Checker.OwnCheck.not_localCheck_of_checkAt hck
           rcases RtOutRun.thunk_of_call S1 hg (G1 g hg) A e with h | h
           · exact RtOutRun.out_direct R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
               (epochOpens_self R0 τ) (retsOpen_self τ) BL1 pids BK1 init0 here1 callers hop trav ep hI hp hx hl hk arm
@@ -524,7 +530,10 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
               exact RtOutApplyEnter.out_packedExport R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
                 (epochOpens_self R0 τ) (retsOpen_self τ) BL1 pids K1 AL1 init0 here1 callers hop trav ep hI hp hx hl hk
                 arm stack A he ra run stop pk e h hr hexp er1 hs.2.1 hs.2.2
-                fun f hf' fn pc r => regions_run rfl b S0 G cs x86 frame stub so hin' hf' fn pc r }
+                (fun f hf' fn pc r => regions_run rfl b S0 G cs x86 frame stub so hin' hf' fn pc r)
+                fun pc r n h => by
+                  obtain ⟨_, ⟨q, l, hq, hck⟩, -⟩ := CS.ind g pc r n h
+                  rw [← hq]; exact BeamcProofs.RouteB.Checker.OwnCheck.not_localCheck_of_checkAt hck }
   · intro g eC pin c π i σs k ev k' ks k0 hg trav ep hI hleft hs hop p hp hx arm
     obtain ⟨_, stack, -⟩ := hs.1
     exact exits g eC pin c π i σs k ev k' ks k0 _ hg trav ep hI stack hop p hp hx arm

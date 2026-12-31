@@ -5704,6 +5704,13 @@ mod path_check {
             defs.push((*dst, NONE));
             return InstrSym { kind: Kind::Effect, defs, fails: NONE, exit: Some(*h) };
         }
+        if let SsaInstr::CallDirect { dsts, exc: Some(h), .. } = ins {
+            // A direct call with an exception edge (U1): the same effect as `CallBif` with `exc`,
+            // its exception edge `exit` into a try handler landing (`exc_decide` requires one word).
+            if dsts.len() == 1 {
+                return InstrSym { kind: Kind::Effect, defs: unnamed_defs(dsts), fails: NONE, exit: Some(*h) };
+            }
+        }
         instr_sym_ext(ar, f, ins, args)
     }
 
@@ -5988,10 +5995,10 @@ mod path_check {
     /// barriers on this side (the checker then rejects them as uncovered).
     pub fn barrier_key(ins: &SsaInstr) -> Option<(u32, Vec<u64>, Vec<ValId>)> {
         match ins {
-            SsaInstr::CallDirect { callee, args, .. } => {
-                let mut imm = Vec::new();
-                imm.push(callee.0 as u64);
-                Some((B_CALL_DIRECT, imm, args.clone()))
+            SsaInstr::CallDirect { callee, args, exc, .. } => {
+                // With an exception edge: only a target that checks for the exception itself.
+                let own = exit_block(exc) != NONE;
+                Some((B_CALL_DIRECT, crate::mach_verify::segprod::direct_imm(callee.0, own), args.clone()))
             }
             SsaInstr::CallBif { mod_atom, fun_atom, args, exc, .. } => {
                 // With an exception edge: only a target that checks for the exception itself.
@@ -9428,8 +9435,8 @@ mod path_check {
         }
     }
 
-    /// A row whose failure edge enters a handler landing and is not a BIF call (U1 relates
-    /// those). A helper, so that `src_row`'s continuation is not split on the `&&`.
+    /// A row whose failure edge enters a handler landing and is neither a BIF call nor a direct
+    /// call (U1 relates those). A helper, so that `src_row`'s continuation is not split on the `&&`.
     fn handler_edge_unrelated(f: &SsaFunction, ins: &SsaInstr) -> bool {
         edge_into_handler(f, ins) && !is_call_bif(ins)
     }
@@ -9585,9 +9592,10 @@ mod path_check {
         }
     }
 
-    /// Is `ins` a `CallBif` row? (A helper, so that `src_row`'s continuation is not split.)
+    /// Is `ins` a `CallBif` or `CallDirect` row? (A helper, so that `src_row`'s continuation is
+    /// not split.)
     fn is_call_bif(ins: &SsaInstr) -> bool {
-        matches!(ins, SsaInstr::CallBif { .. })
+        matches!(ins, SsaInstr::CallBif { .. } | SsaInstr::CallDirect { .. })
     }
 
     /// Does row `ins` have a failure edge into an exception handler landing (`handler_at`)? A
@@ -13252,6 +13260,81 @@ mod path_check {
                 q += 1;
             }
             assert_eq!(check_mach_listed(&mut ar4, &f, &any_facts(&f), &[s0, s1], &cd, &bif_abi()), CC_DECIDE);
+        }
+
+        #[test]
+        fn call_direct_with_handler_decides_by_its_exception_check() {
+            let b0 = SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0)],
+                instrs: alloc::vec![SsaInstr::CallDirect { dsts: alloc::vec![ValId(1)], callee: crate::ssa::FuncId(7), args: alloc::vec![ValId(0)], exc: Some(BlockId(1)) }],
+                term: SsaTerm::Return(alloc::vec![ValId(1)]),
+            };
+            let b1 = SsaBlock {
+                id: BlockId(1),
+                params: Vec::new(),
+                instrs: alloc::vec![SsaInstr::Prim { dsts: alloc::vec![ValId(2), ValId(3), ValId(4)], op: crate::ssa::PrimOp::GetException, args: Vec::new(), fail: None }],
+                term: SsaTerm::Return(alloc::vec![ValId(3)]),
+            };
+            let f = func(alloc::vec![b0, b1], alloc::vec![ValType::Term; 5]);
+            let seg0 = |ar: &mut Arena, k: u64, own: bool| {
+                let a = ar.intern(in_reg(0));
+                let r0 = ar.intern(in_reg(0));
+                let placeholder = ar.imm(0);
+                let nv = ar.imm(k);
+                let cmp = ar.intern(Node::Sub(r0, nv));
+                let fl = ar.intern(in_flags());
+                let eq = ar.intern(Node::SetCC(cond_code(Cond::Eq), fl, fl));
+                let imm = if own { alloc::vec![7, 1] } else { alloc::vec![7] };
+                Segment {
+                    steps: alloc::vec![
+                        st(StepKind::Barrier { op: B_CALL_DIRECT, imm, args: alloc::vec![a], roots: Vec::new() }, alloc::vec![Write { loc: Loc::Reg(0), val: placeholder }, Write { loc: Loc::Flags, val: NONE }], 1),
+                        st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: cmp }], 2),
+                        st(StepKind::Branch { cond: eq, then_step: 3, else_step: 4 }, Vec::new(), NONE),
+                        st(StepKind::End, Vec::new(), NONE),
+                        st(StepKind::End, Vec::new(), NONE),
+                    ],
+                    ends: alloc::vec![(3, SegEnd::Edge { block: 1, args: Vec::new() }), (4, SegEnd::Return { vals: alloc::vec![r0] })],
+                }
+            };
+            let seg1 = |ar: &mut Arena| {
+                let r0 = ar.intern(in_reg(0));
+                Segment { steps: alloc::vec![st(StepKind::End, Vec::new(), NONE)], ends: alloc::vec![(0, SegEnd::Return { vals: alloc::vec![r0] })] }
+            };
+            let cert = |rule: u16| {
+                let d = Decision::FromTgtWord { step: 2, rule, first: 0, count: 0 };
+                let raised = PathCert { g_blocks: alloc::vec![0], g_arms: alloc::vec![0], f_blocks: alloc::vec![0], f_arms: alloc::vec![0], end: PathEnd::Block(1) };
+                let normal = PathCert { g_blocks: alloc::vec![0], g_arms: alloc::vec![1], f_blocks: alloc::vec![0], f_arms: alloc::vec![1], end: PathEnd::Exit };
+                let mut p = px(alloc::vec![d]);
+                p.pairs = alloc::vec![(0, 0)];
+                let term = LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(0) };
+                Cert {
+                    cut: CutCert {
+                        cuts: alloc::vec![(0, 0), (1, 1)],
+                        paths: alloc::vec![raised, normal],
+                        inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }, CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                        pure: Vec::new(),
+                    },
+                    contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term)]), contract(Vec::new())],
+                    paths: alloc::vec![p.clone(), p],
+                    cut_rank: alloc::vec![1, 0],
+                }
+            };
+            let nv = crate::abi::TERM_THE_NON_VALUE;
+            let mut ar = Arena::new();
+            let (s0, s1) = (seg0(&mut ar, nv, true), seg1(&mut ar));
+            assert_eq!(check_mach_listed(&mut ar, &f, &any_facts(&f), &[s0, s1], &cert(crate::certcheck_word::W_LIT_SAME), &bif_abi()), VALID);
+            // Missing `own` flag in B_CALL_DIRECT imm is rejected (U1-EXC-KEY).
+            let mut ar_no_own = Arena::new();
+            let (s0, s1) = (seg0(&mut ar_no_own, nv, false), seg1(&mut ar_no_own));
+            assert_ne!(check_mach_listed(&mut ar_no_own, &f, &any_facts(&f), &[s0, s1], &cert(crate::certcheck_word::W_LIT_SAME), &bif_abi()), VALID);
+            // A non-W_LIT_SAME rule or wrong constant is still rejected.
+            let mut ar2 = Arena::new();
+            let (s0, s1) = (seg0(&mut ar2, nv, true), seg1(&mut ar2));
+            assert_eq!(check_mach_listed(&mut ar2, &f, &any_facts(&f), &[s0, s1], &cert(W_EXACT_EQ_IMM), &bif_abi()), CC_DECIDE);
+            let mut ar3 = Arena::new();
+            let (s0, s1) = (seg0(&mut ar3, 0, true), seg1(&mut ar3));
+            assert_eq!(check_mach_listed(&mut ar3, &f, &any_facts(&f), &[s0, s1], &cert(crate::certcheck_word::W_LIT_SAME), &bif_abi()), CC_DECIDE);
         }
 
         /// `b0: r = CallBif m:n(x) [exc -> b1]; return r`, `b1` a landing and a cut. The target's

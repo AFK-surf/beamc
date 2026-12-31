@@ -113,13 +113,15 @@ variable {b k : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock}
 theorem callBack_callDirect {A : WArena} {hv' : HeapView} {R' : Reads} {st2 : certcheck_mach.MState} {res : List Std.U32}
     {σ1 σ' : State World} (hb : X.f.blocks.val[b]? = some sb) (pc : σ1.frame.point.pc = blockPc X.f X.base b + k)
     {ds : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {func : Std.U32} {us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
-    (hk : sb.instrs.val[k]? = some (.CallDirect ds func us none)) (one : ds.val.length ≤ 1)
+    {fail : Option BeamcCore.Opt.ssa.BlockId}
+    (hk : sb.instrs.val[k]? = some (.CallDirect ds func us fail)) (one : ds.val.length ≤ 1)
     {ts : List BeamcCore.Opt.ssa.ValType} {vs : List FullVal} (tys : List.Forall₂ (TyIs X.f) ds.val ts)
     {regs : RegFile} (hw : σ1.frame.regs.writeMany (ds.val.map (slot X.entry)) vs = some regs)
     (back : σ'.frame = { (callCont σ1 (ds.val.map (slot X.entry))).frame with regs })
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ') {ret : BitVec 64}
     (repr : List.Forall₂ (fun t v => LaneRepr hv' t ret v) ts vs)
-    (held : ∀ r, res = [r] → ∀ q, RegHolds st2 q r.val → R'.reg q = ret) :
+    (held : ∀ r, res = [r] → ∀ q, RegHolds st2 q r.val → R'.reg q = ret)
+    (hdt : fail = none ∨ ts = [.Term]) :
     CallBack X A hv' R' st2 res σ1 σ' := by
   have hlt := (List.getElem?_eq_some_iff.mp hk).1
   have hregs : σ'.frame.regs = regs := by rw [back]
@@ -128,11 +130,20 @@ theorem callBack_callDirect {A : WArena} {hv' : HeapView} {R' : Reads} {st2 : ce
     show σ'.frame.point.modAtom = _
     rw [back]; rfl
   refine ⟨fun b' k' sb' ins key hb' hins _ pc' => ?_,
-    (fun b' k' sb' ins hb' hins pc' ho => by
+    (fun b' k' sb' ins hb' hins pc' ho r hr q hq hnv => by
       obtain ⟨rfl, rfl⟩ := pos_uniq hb hb' (Nat.le_of_lt hlt)
         (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (pc.symm.trans pc')
       obtain rfl := Option.some.inj (hk.symm.trans hins)
-      rcases ho with ⟨_, _, _, _, _, h⟩; cases h),
+      rcases ho with ⟨_, _, _, _, _, h⟩ | ⟨_, _, _, _, h⟩
+      · cases h
+      · cases h
+        rcases hdt with h0 | rfl
+        · cases h0
+        · cases repr with
+          | @cons _ v _ _ hv _ =>
+            rw [held r hr q hq] at hnv
+            rw [hnv] at hv
+            exact BeamcProofs.Sim.FullRepr.not_theNonValue hv),
     (fun b' k' sb' ds pa t hb' hins pc' => by
       obtain ⟨rfl, rfl⟩ := pos_uniq hb hb' (Nat.le_of_lt hlt)
         (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (pc.symm.trans pc')
@@ -143,7 +154,7 @@ theorem callBack_callDirect {A : WArena} {hv' : HeapView} {R' : Reads} {st2 : ce
       (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (pc.symm.trans pc')
     obtain rfl := Option.some.inj (hk.symm.trans hins)
     obtain ⟨dl, hdl⟩ : ∃ dl, ds.val = dl := ⟨_, rfl⟩
-    have vd : verifierDestinations (.CallDirect ds func us none) = dl := hdl
+    have vd : verifierDestinations (.CallDirect ds func us fail) = dl := hdl
     rw [hdl] at one tys hw
     rw [vd]
     rcases dl with _ | ⟨d, _ | ⟨d2, l⟩⟩

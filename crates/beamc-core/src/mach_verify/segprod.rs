@@ -2147,7 +2147,8 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             let rets = ret_regs(p, nr)?;
             let ws = call_clobbers(p, ar, &rets);
             let roots = call_roots(p, mf, ar, pos, s);
-            Ok(Op::Step(StepKind::Barrier { op: B_CALL_DIRECT, imm: one(*func as u64), args, roots }, ws))
+            let imm = direct_imm(*func, own_check(p, mf, pos));
+            Ok(Op::Step(StepKind::Barrier { op: B_CALL_DIRECT, imm, args, roots }, ws))
         }
         // T4.
         MachOp::Jmp { label } => {
@@ -2935,6 +2936,18 @@ pub fn bif_imm(m: u32, f: u32, own: bool) -> Vec<u64> {
     imm
 }
 
+/// The immediates of a `B_CALL_DIRECT` barrier: the callee function id, then `1` when the
+/// call's exception is handled inside the function (`own`: the src row has an exception edge, the
+/// target its own check). Both sides build it here, so a paired call's exception goes the same way
+/// on both (U1-EXC-KEY).
+pub fn direct_imm(func: u32, own: bool) -> Vec<u64> {
+    let mut imm = one(func as u64);
+    if own {
+        imm.push(1);
+    }
+    imm
+}
+
 /// The code checks the `call_bif_direct` at `pos` for an exception itself: right after it
 /// `CmpRI cret, THE_NON_VALUE; Jcc Eq l`, `l` not the propagation block, so the check is not folded
 /// (T11) and the walk takes both its arms.
@@ -3459,14 +3472,27 @@ fn is_arith_call(op: &MachOp) -> bool {
     matches!(op, MachOp::CallRt { sym: RtSym::BifAdd | RtSym::BifSub | RtSym::BifMul, .. })
 }
 
-/// The call at `at` is `call_bif_direct` with an exception check after it that the producer does not
-/// fold (`not_prop`). The barrier's key says so (`own_check`), and only a source row with an exception
-/// edge pairs with that key.
+/// The call at `at` is `call_bif_direct` or a compiled `CallFunc` with an exception check after it
+/// that the producer does not fold (`not_prop`). The barrier's key says so (`own_check`), and only
+/// a source row with an exception edge pairs with that key.
+#[allow(clippy::collapsible_if)]
 fn own_checked(ops: &[MachOp], labels: &[usize], cret: u8, at: usize) -> bool {
-    if !is_bif_direct(&ops[at]) || !own_check_at(ops, cret, at) {
+    if !is_bif_direct(&ops[at]) {
+        if !is_compiled_call(&ops[at]) {
+            return false;
+        }
+    }
+    if !own_check_at(ops, cret, at) {
         return false;
     }
     not_prop(ops, labels, cret, eq_target(&ops[at + 2]))
+}
+
+fn is_compiled_call(op: &MachOp) -> bool {
+    match op {
+        MachOp::CallFunc { func, .. } => *func < 0xFFFF_FF00,
+        _ => false,
+    }
 }
 
 /// Label `l` is bound, and the first op after it that is no label is not `MovRI cret, THE_NON_VALUE`.
@@ -5612,8 +5638,14 @@ mod tests {
         let mut late = alloc::vec![MachOp::Label(3)];
         late.extend(check(NV));
         assert_eq!(go(ok_after(late)), Some(0));
-        // A branch to a label that is not the propagation block, or not bound, or out of range.
-        for label in [3, 4, 77, NONE] {
+        // A branch to a label that is bound to non-propagation code passes `own_checked` for a
+        // compiled call (its barrier carries `own = 1`); unbound or out-of-range labels are refused.
+        {
+            let mut ops = cmp(0, Cond::Eq, 3);
+            ops.push(MachOp::Label(3));
+            assert_eq!(go(ok_after(ops)), None);
+        }
+        for label in [4, 77, NONE] {
             let mut ops = cmp(0, Cond::Eq, label);
             ops.push(MachOp::Label(3));
             assert_eq!(go(ok_after(ops)), Some(0));
@@ -5685,8 +5717,15 @@ mod tests {
         assert_eq!(go(|_| {}), None);
         // The block ends the function: its last three ops are `MovRI; FrameExit; Ret`.
         assert_eq!(go(|c| { let n = c.len(); c[n - 2] = MachOp::FrameExit { frame: 16 }; }), Some(0));
-        assert_eq!(go(|c| { let n = c.len(); c[n - 3] = MachOp::MovRI { dst: 0, imm: 139 }; }), Some(0));
-        assert_eq!(go(|c| { let n = c.len(); c[n - 3] = MachOp::MovRI { dst: 7, imm: TERM_THE_NON_VALUE }; }), Some(0));
+        // For a compiled call, changing `MovRI 0, NV` makes `not_prop` true (it becomes an `own`
+        // handler check, not a propagation block); test the `prop_block` rejection via `CallInd`.
+        let go_ind = |change: fn(&mut Vec<MachOp>)| {
+            let mut c = caller(MachOp::CallInd { reg: 0, safepoint: 0 }, ok_after(check(NV)));
+            change(&mut c);
+            refused(alloc::vec![c])
+        };
+        assert_eq!(go_ind(|c| { let n = c.len(); c[n - 3] = MachOp::MovRI { dst: 0, imm: 139 }; }), Some(0));
+        assert_eq!(go_ind(|c| { let n = c.len(); c[n - 3] = MachOp::MovRI { dst: 7, imm: TERM_THE_NON_VALUE }; }), Some(0));
         assert_eq!(go(|c| { let n = c.len(); c[n - 1] = MachOp::Trap; }), Some(0));
         assert_eq!(go(|c| { let n = c.len(); *c = c[..n - 1].to_vec(); }), Some(0));
         // Labels inside it: a plain one is no instruction, a block's label is refused (cut there or not).

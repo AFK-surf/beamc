@@ -127,16 +127,8 @@ def AtPacked (P : WProg World) (s : MachEv.State World) : Prop :=
         alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sf = ok df ∧
         BeamcCore.CertCheck.mach_verify.linear.table.f0_builtin dm df (UScalar.cast .Usize n) = ok true
 
-/-- **The code checks the call at `pc` for an exception itself** (U1), as the producer reads it (`segprod.rs`
-`own_check`): the next two ops compare the returned word with the non-value and branch on it (`own_check_at`), and the
-branch does not lead to a propagation block (`prop_block`), so the check is not folded and the source takes the call's
-exception edge inside the function. `OwnCheck.lean`: the producer's flag at the call says exactly this. -/
-def LocalCheck (P : WProg World) (g pc : Nat) : Prop :=
-  ∃ (q : Usize) (l : U32), q.val = pc ∧
-    BeamcCore.CertCheck.mach_verify.segprod.own_check_at (alloc.vec.Vec.deref (P.W g).mf.ops) (P.W g).p0.ri.cret q =
-      ok true ∧
-    (P.W g).mf.ops.val[pc + 2]? = some (.Jcc .Eq l) ∧
-    BeamcCore.CertCheck.mach_verify.segprod.prop_block (P.W g).p0 (P.W g).mf l ≠ ok true
+-- **The code checks the call at `pc` for an exception itself** (U1), re-exported from `CutUnwind`.
+export BeamcProofs.RouteB.Checker.CutUnwind (LocalCheck)
 
 /-- The state is at a runtime call that can raise by itself: the addition, the subtraction, the multiplication or the send. -/
 def AtRtRaise (P : WProg World) (s : MachEv.State World) : Prop :=

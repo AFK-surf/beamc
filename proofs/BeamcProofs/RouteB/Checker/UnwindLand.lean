@@ -56,7 +56,7 @@ variable (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog) (hRB : R.B = B 
   {ops : List mach.MachOp} {pcs : List Nat} (hL : pcs.length ∈ P.ulens)
   (hops : P.prog.funcs[(R.T.st i).func]? = some ops) (hpc : PropCode P.arch P.prog (R.T.st i).func ops pcs)
   (h0 : pcs[0]? = some ((R.T.st i).m.pc + 1)) (hpend : (R.T.st i).proc.pendingExit = none)
-  (hfr : ∀ fr ∈ (R.T.st i).frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp)
+  (hfr : ∀ fr ∈ (R.T.st i).frames, (∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp) ∨ LocalCheck P fr.func (fr.retOp - 1))
   (hk : RowKeepsNoExit P.arch mabi P.prog P.runtime P.tbl) (hres : (P.tbl.row c).resumes = .next)
 include hP hA hRB hE hW cl hin hc hL hops hpc h0 hpend hfr hk hres
 
@@ -161,7 +161,7 @@ theorem arith_lands (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog) (hRB
     {ops : List mach.MachOp} {pcs : List Nat} (hL : pcs.length ∈ P.ulens)
     (hops : P.prog.funcs[(R.T.st i).func]? = some ops) (hpc : RunCode P.arch P.prog (R.T.st i).func ops pcs)
     (h0 : pcs[0]? = some ((R.T.st i).m.pc + 1)) (hpend : (R.T.st i).proc.pendingExit = none)
-    (hfr : ∀ fr ∈ (R.T.st i).frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp)
+    (hfr : ∀ fr ∈ (R.T.st i).frames, (∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp) ∨ LocalCheck P fr.func (fr.retOp - 1))
     (hk : RowKeepsNoExit P.arch mabi P.prog P.runtime P.tbl) (hres : (P.tbl.row c).resumes = .next)
     (nres : ¬ CutWhole.ResolverCallee c) (at_ : AtRtRaise P (R.T.st i))
     (hj0 : ∀ l, ops[(R.T.st i).m.pc + 1]? ≠ some (.Jcc .Eq l))

@@ -58,7 +58,7 @@ structure RaiseSite (P : WProg World) (mabi : MachEv.Abi) (g : Nat) (s s' : Mach
     P.prog.funcs[s.func]? = some ops ∧ PropCode P.arch P.prog s.func ops pcs ∧ pcs[0]? = some (s.m.pc + 1) ∧
     ops[s.m.pc + 1]? = some (.Jmp l)
   quiet : s.proc.pendingExit = none
-  callers : ∀ fr ∈ s.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp
+  callers : ∀ fr ∈ s.frames, (∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp) ∨ LocalCheck P fr.func (fr.retOp - 1)
   trace : ∃ st, mabi.traceRepr (MachEv.heapView P.arch P.prog s') (MachEv.ctxWord mabi s' .excTrace)
     s'.proc.excTrace st
 

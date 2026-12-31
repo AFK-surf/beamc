@@ -248,7 +248,7 @@ theorem callBif_both_threw {σ : State World} {σt : MachEv.State World}
       have lp := landPos_of_target all hT
       rw [he, ← hpc, ← md, ← hmd] at lp
       exact lp
-  exact ⟨tr', σ', hs, by rw [er, evs], ⟨b, k, sb, dst, m, fn, args, t, vs, e, _, _, _, hb, hk, pc, reads, hcb, notApply,
+  exact ⟨tr', σ', hs, by rw [er, evs], .inl ⟨b, k, sb, dst, m, fn, args, t, vs, e, _, _, _, hb, hk, pc, reads, hcb, notApply,
     builtin, BeamcProofs.Top.resumeStep_next hs⟩, ⟨hw, hmb, hpid⟩, hst,
     callBif_edge_handlers rows hb md pc hk ht nop reads hs, gains⟩
 

@@ -3571,7 +3571,8 @@ theorem recipe_fallible_shape {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args :
         simp_all [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations]
     all_goals
       simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;>
-        simp_all [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations]
+        (try simp only [Recipe.fallible.injEq, reduceCtorEq] at h) <;>
+        (first | exact h.elim | simp_all [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations])
   · cases ins
     case Prim ds op pa fl =>
       cases op <;> cases fl <;> simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;>
@@ -3765,7 +3766,18 @@ theorem recipe_ok {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : List Nat} {
     (∀ d t u e, recipe f ins args = .fallible d t u e → t.Ok k ∧ u.Ok k) := by
   have A : ∀ j, j < args.length → arg args j < k := fun j hj => arg_lt hin hj
   have L := listTree_ok (k := k) hin
-  cases ins <;> simp only [symOperands, BeamcProofs.Opt.Extracted.CoreToFullSsa.instrOperands] at hl <;>
+  cases ins
+  case CallDirect dsts fn xs exc =>
+    refine ⟨fun d t h => ?_, fun d t u e h => ?_⟩ <;>
+    · cases exc with
+      | none =>
+        simp only [recipe, extRecipe, baseRecipe] at h
+        split at h <;> cases h
+      | some e' =>
+        simp only [recipe] at h
+        split at h <;> cases h
+  all_goals
+    simp only [symOperands, BeamcProofs.Opt.Extracted.CoreToFullSsa.instrOperands] at hl <;>
     refine ⟨fun d t h => ?_, fun d t u e h => ?_⟩ <;>
     simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;>
     simp_all [STree.Ok, STree.isAbsent, IsLeafNode]
@@ -4147,14 +4159,21 @@ theorem src_row_step (runtime : Runtime World) (code : Program) (names : ExtCtx)
   have hstep : FullSsa.step runtime code s = exec runtime code s rw' :=
     step_at (by rw [at_.1, at_.2]; exact hat)
   have nc : NoCaughtEdge f base ins := (noCaught_of_unrelated hec).resolve_right (by
-    rintro ⟨d0, m0, fn0, xs0, e0, rfl⟩
-    rcases tn with ⟨hk', -⟩ | ⟨hk', -, -, vi, i1, hdefs, -⟩ | ⟨hk', vi, i1, d', ps1, hdefs, -⟩
-    · have h := rel_marker rel hk'
-      simp [recipe] at h
-    · obtain ⟨t, h, -⟩ := rel_pure rel hk' hdefs
-      simp [recipe] at h
-    · obtain ⟨t, u, mid, h, -⟩ := rel_checks rel (hk'.imp id (·.1)) hdefs
-      rcases h with ⟨_, h⟩ | h <;> simp [recipe] at h)
+    rintro (⟨d0, m0, fn0, xs0, e0, rfl⟩ | ⟨d0, fn0, xs0, e0, rfl⟩)
+    · rcases tn with ⟨hk', -⟩ | ⟨hk', -, -, vi, i1, hdefs, -⟩ | ⟨hk', vi, i1, d', ps1, hdefs, -⟩
+      · have h := rel_marker rel hk'
+        simp [recipe] at h
+      · obtain ⟨t, h, -⟩ := rel_pure rel hk' hdefs
+        simp [recipe] at h
+      · obtain ⟨t, u, mid, h, -⟩ := rel_checks rel (hk'.imp id (·.1)) hdefs
+        rcases h with ⟨_, h⟩ | h <;> simp [recipe] at h
+    · rcases tn with ⟨hk', -⟩ | ⟨hk', -, -, vi, i1, hdefs, -⟩ | ⟨hk', vi, i1, d', ps1, hdefs, -⟩
+      · have h := rel_marker rel hk'
+        simp only [recipe] at h; split at h <;> cases h
+      · obtain ⟨t, h, -⟩ := rel_pure rel hk' hdefs
+        simp only [recipe] at h; split at h <;> cases h
+      · obtain ⟨t, u, mid, h, -⟩ := rel_checks rel (hk'.imp id (·.1)) hdefs
+        rcases h with ⟨_, h⟩ | h <;> (simp only [recipe] at h; split at h <;> cases h))
   have inS : ∀ a ∈ args.val.map (·.val), a < (absArena ar1).length :=
     fun a ha => by obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ha; exact inA x hx
   have sound := instrSymR_sound runtime code s wf1 bound2 (by omega) inS
@@ -4709,9 +4728,19 @@ theorem sym_nokey {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.
         · rw [BeamcProofs.Ssa.deref_val] at hl; exact ne dsts.val (by simp [recipe, hl])
         · rw [BeamcProofs.Ssa.deref_val] at hl; exact ne dsts.val (by simp [recipe, hl])
   case CallDirect dsts callee xs exc =>
-    exfalso
-    simp only [recipe, extRecipe, baseRecipe] at ne nu
-    split at ne <;> simp_all
+    cases exc with
+    | none =>
+      exfalso
+      by_cases hgt : dsts.val.length > 1
+      · exact nu (by simp [recipe, extRecipe, baseRecipe, hgt])
+      · exact ne dsts.val (by simp [recipe, extRecipe, baseRecipe, hgt])
+    | some e =>
+      cases hd : dsts.val with
+      | nil => exfalso; simp [recipe, hd] at nu
+      | cons d ds =>
+        cases ds with
+        | nil => exact (nx d e (by simp [recipe, hd])).elim
+        | cons d2 ds2 => exfalso; simp [recipe, hd] at nu
   case CallBif dst md fn xs exc =>
     cases exc with
     | none => exact absurd rfl (ne [dst])
@@ -6104,10 +6133,11 @@ theorem pair_barrier_shape {ar ar1 : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   obtain ⟨-, -, rfl, -⟩ := e
   exact ⟨_, _, rfl⟩
 
-/-- `recipe` names an exception-edge effect only for a `CallBif` with that edge. -/
+/-- `recipe` names an exception-edge effect only for a `CallBif` or single-result `CallDirect` with that edge. -/
 theorem recipe_effectExit {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {A : List Nat}
     {d : ssa.ValId} {e : ssa.BlockId} (h : recipe f ins A = .effectExit d e) :
-    ∃ m fn xs, ins = .CallBif d m fn xs (some e) := by
+    (∃ m fn xs, ins = .CallBif d m fn xs (some e)) ∨
+      ∃ ds fn xs, ins = .CallDirect ds fn xs (some e) ∧ ds.val = [d] := by
   cases ins
   case CallBif d' m fn xs o =>
     cases o with
@@ -6115,7 +6145,23 @@ theorem recipe_effectExit {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {A : List N
     | some e' =>
       simp only [recipe, Recipe.effectExit.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
-      exact ⟨m, fn, xs, rfl⟩
+      exact .inl ⟨m, fn, xs, rfl⟩
+  case CallDirect ds fn xs o =>
+    cases o with
+    | none =>
+      simp only [recipe, extRecipe, baseRecipe] at h
+      split at h <;> cases h
+    | some e' =>
+      simp only [recipe] at h
+      cases hd : ds.val with
+      | nil => simp [hd] at h
+      | cons d0 ds' =>
+        cases ds' with
+        | nil =>
+          simp only [hd, Recipe.effectExit.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact .inr ⟨ds, fn, xs, rfl, hd⟩
+        | cons d1 ds1 => simp [hd] at h
   case CallApply d' m fn xs o => cases o <;> simp [recipe, extRecipe, baseRecipe] at h
   case Prim ds op pa fl =>
     cases op <;> cases fl <;> simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;> simp_all
@@ -6416,7 +6462,8 @@ theorem src_taken_exc_sound (runtime : Runtime World) (code : Program) (names : 
       ∃ vs exc process trace, (xs.val.map (operand entry)).mapM (Operand.read s.frame.regs) = some vs ∧
         runtime.callBif s.process s.currentModule ma.val fa.val vs = (.raised exc, process, trace) ∧
         runtime.isApply ma.val fa.val vs.length = false ∧ code.exports ma.val fa.val vs.length = .builtin)
-    (rf : RawFlow f) (notMap : ∀ ds pa, ins ≠ .Prim ds .MapGetElements pa (some t) := by intro _ _ h; cases h) :
+    (rf : RawFlow f) (notMap : ∀ ds pa, ins ≠ .Prim ds .MapGetElements pa (some t) := by intro _ _ h; cases h)
+    (nbd : ∀ ds fn xs e, ins ≠ .CallDirect ds fn xs (some e) := by intro _ _ _ _ h; cases h) :
     ∃ s' tr, BeamcProofs.Top.resumeStep (FullSsa.step runtime code) s = .next tr s' ∧
       (∃ dst ma fa, ∃ xs : alloc.vec.Vec ssa.ValId, ∃ vs exc process trace, ins = .CallBif dst ma fa xs (some t) ∧
         (xs.val.map (operand entry)).mapM (Operand.read s.frame.regs) = some vs ∧
@@ -6445,7 +6492,8 @@ theorem src_taken_exc_sound (runtime : Runtime World) (code : Program) (names : 
     (fun ⟨ds, hrc, _, _⟩ =>
       let ⟨dvec, avec, hi⟩ := recipe_effectExits hrc
       notMap dvec avec hi)
-  obtain ⟨ma, fa, xs, rfl⟩ := recipe_effectExit hrc
+  obtain ⟨ma, fa, xs, rfl⟩ := (recipe_effectExit hrc).resolve_right
+    (by rintro ⟨ds, fn, xs, h, -⟩; exact nbd ds fn xs _ h)
   obtain ⟨tblk, ht, hpl, br, -, -, -, bothers, -⟩ := bind_params_spec bind
   have nop : tblk.params.val = [] := by
     have : a.val.length = 0 := by rw [ha]; rfl
@@ -6548,9 +6596,11 @@ theorem src_taken_sound (runtime : Runtime World) (code : Program) (names : ExtC
   have hstep : FullSsa.step runtime code s = exec runtime code s rw' :=
     step_at (by rw [at_.1, at_.2]; exact hat)
   have nc : NoCaughtEdge f base ins := (noCaught_of_unrelated hec).resolve_right (by
-    rintro ⟨d0, m0, fn0, xs0, e0, rfl⟩
-    obtain ⟨t0, u0, e', mid, h, -⟩ := rel_fallible rel hk' hdefs
-    simp [recipe] at h)
+    rintro (⟨d0, m0, fn0, xs0, e0, rfl⟩ | ⟨d0, fn0, xs0, e0, rfl⟩)
+    · obtain ⟨t0, u0, e', mid, h, -⟩ := rel_fallible rel hk' hdefs
+      simp [recipe] at h
+    · obtain ⟨t0, u0, e', mid, h, -⟩ := rel_fallible rel hk' hdefs
+      simp only [recipe] at h; split at h <;> cases h)
   have inS : ∀ x ∈ args.val.map (·.val), x < (absArena ar1).length :=
     fun x hx => by obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx; exact inA y hy
   have sound := instrSymR_sound runtime code s wf1 bound2 (by omega) inS nc plain lowered ops literals hnames rel
