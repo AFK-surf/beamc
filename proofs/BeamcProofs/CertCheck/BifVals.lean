@@ -3373,9 +3373,18 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       have fF : EndFacts X.f X.linked z'.1 := by
         obtain ⟨xe, ye, chE, last, nb⟩ := walk_last_of hA hs hpc hpx hne
         obtain ⟨bi1, ⟨psL, hs1, hbk, hbd⟩ | ⟨hs1, -⟩⟩ := raised_walk (rtg_to_last h1 chE last) last nb h2 hstep hl
-        · obtain ⟨tne, tb, htb, hpar⟩ := by
-            have := handler_ok S.struct small h2.hsb hca0
-            exact this
+        · obtain ⟨tne, tb, htb, hpar⟩ :
+              (t0 : Std.U32) ≠ ssa_sym.sym.NONE ∧ ∃ tb, X.f.blocks.val[t0.val]? = some tb ∧ tb.params.val = [] := by
+            obtain ⟨lt, rfl⟩ := List.getElem?_eq_some_iff.mp h2.hsb
+            obtain ⟨li, e⟩ := List.getElem?_eq_some_iff.mp hca0
+            have h := (S.struct.2 b' lt).2 z.2.2.2.1.val li
+            rw [e] at h
+            obtain ⟨ht, hp⟩ := h t0 rfl
+            refine ⟨fun he => ?_, _, List.getElem?_eq_getElem ht, hp⟩
+            have hv := congrArg (·.val) he
+            have hn : (ssa_sym.sym.NONE : Std.U32).val = 4294967295 := by unfold ssa_sym.sym.NONE; rfl
+            simp only [hn] at hv
+            omega
           rw [bind_params_nil htb hpar hnil] at hbd
           have hL : z'.2.1 = psL := by
             have := Result.ok_injective hbd
@@ -3399,7 +3408,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
           have harE : z'.1 = arE := congrArg (·.1) heq
           rw [harE]
           exact end_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ hwalk'
-      have Fe : Fr a3 z'.1 := BeamcProofs.RouteB.Checker.SrcFrame.gt_exc_next hex
+      have Fe : Fr a3 z'.1 := BeamcProofs.RouteB.Checker.SrcFrame.gt_exc_decide _ hex
       have Fz : Fr z.1 a2 := (BeamcProofs.RouteB.Checker.SrcFrame.gt_syms _ hsy).trans
         (BeamcProofs.RouteB.Checker.SrcFrame.gt_instr_sym _ hsym)
       have rows := S.rows b' (List.getElem?_eq_some_iff.mp h2.hsb).1
@@ -3474,7 +3483,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     · exact absurd hpr (hnotPrim ds1 pa1 t1)
     obtain ⟨d0, m0, fn0, xs0, t0, hins0⟩ := hcb0
     obtain rfl := Option.some.inj (hins0.symm.trans hins)
-    have entry := raised_entry R gcG hA ht hpc hsg hi hte hs h1 h2 hrais hn notPrim
+    have entry := raised_entry R gcG hA ht hpc hsg hi hte hs h1 h2 hrais hn hnotPrim
       (fun _ _ _ _ _ hca => by rw [hins0] at hca; cases hca)
     obtain rfl : t0 = t' := Option.some.inj ((callBif_sym_exit hsym).symm.trans hexit)
     obtain ⟨tne, tb, htb, hpar⟩ := hand hins
@@ -3728,7 +3737,7 @@ theorem bifApply_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
         obtain rfl : sb = blk := Option.some.inj (r.hb.symm.trans hb')
         obtain ⟨-, fwd, -⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockExt_rows hbe
         obtain ⟨rw', hrw, lowered⟩ := fwd k _ r.hk
-        have hstep := BeamcProofs.SsaSym.SrcWalk.step_at (by rw [md, r.pc]; exact hcode k rw' hrw)
+        have hstep := BeamcProofs.SsaSym.Ext.step_at (by rw [md, r.pc]; exact hcode k rw' hrw)
         rw [hstep] at ns
         unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt at lowered
         rw [show BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge (.CallApply dst m f us (some e)) =

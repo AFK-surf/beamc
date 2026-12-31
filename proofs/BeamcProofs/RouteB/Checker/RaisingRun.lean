@@ -94,7 +94,7 @@ theorem checkAt_absorbed {p0 : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.ma
       omega
     obtain ⟨op, hrc, hop_r⟩ := ok'.res hne
     have hrhc0 : mach_verify.segprod.resolver_handler_call_at p0 mf c.pB.resolver_pos = ok true := by
-      rw [← BeamcProofs.RouteB.Checker.ResolverTgt.resolver_handler_call_at_congr ok'.pb.2]
+      rw [← BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_at_congr ok'.pb.2]
       exact hrhc
     obtain ⟨_, _, hcmp1, _, _⟩ := BeamcProofs.RouteB.Checker.MacroWindow.resolver_handler_ops hrhc0
     exact .inr (.inr ⟨c.pB.resolver_pos, op, hpos, hrc, hop_r, hrhc0, hcmp1⟩)
@@ -342,9 +342,9 @@ theorem unw_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames
           have hreg : (τ.st i).m.regs (P.W g).p0.ri.cret.val = imm.bv.signExtend 64 := by
             simpa [cmpCond] using hcond
           rw [hP.cret g] at hreg
-          refine nr (.inr (.inr ⟨i, rfl, .inl ⟨edge_running (τ.step i hin), q, l, imm, .inl K, ?_⟩⟩))
+          refine nr (.inr (.inr ⟨i, rfl, .inl ⟨edge_running (τ.step i hin), q, l, imm, ?_⟩⟩))
           rw [hfi]
-          exact ⟨hpi, hopi, hreg⟩
+          exact ⟨.inl K, hpi, hopi, hreg⟩
         · have hlt := (List.getElem?_eq_some_iff.mp ca.atOp).1
           obtain ⟨c0, y0, n0, l0, hcall, hy, w⟩ := arith_check_window hac hlt
           have hl : l0 = l := by
@@ -372,11 +372,10 @@ theorem unw_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames
             simpa [cmpCond] using hcond
           rw [hP.cret g] at hreg
           have hj2 : (P.W g).mf.ops.val[q.val + 2]? = some (.Jcc .Eq l) := by
-            rw [show q.val + 2 = (τ.st k).m.pc by omega]; exact hop1
-          refine nr (.inr (.inr ⟨i, rfl, .inl ⟨edge_running (τ.step i hin), q, l, 0#i32,
-            .inr ⟨op, hrc, hop_r, hrhc, o1, hj2, rfl⟩, ?_⟩⟩))
+            rw [show q.val + 2 = (τ.st (i + 1)).m.pc by omega]; exact hop1
+          refine nr (.inr (.inr ⟨i, rfl, .inl ⟨edge_running (τ.step i hin), q, l, 0#i32, ?_⟩⟩))
           rw [hfi]
-          exact ⟨hpi, hopi, hreg⟩
+          exact ⟨.inr ⟨op, hrc, hop_r, hrhc, o1, hj2, rfl⟩, hpi, hopi, hreg⟩
     · obtain ⟨⟨-, -, _, n, -, -, h3, h4⟩, ⟨-, hp, -⟩ | ⟨-, hp, -⟩⟩ := tl
       · rw [hp] at hop1
         cases hop1.symm.trans h3
