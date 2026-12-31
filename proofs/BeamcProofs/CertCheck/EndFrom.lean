@@ -300,13 +300,23 @@ theorem apply_mfa_tail_newEnds {sym : beamc_core.mach.RtSym} {k : U32}
   rcases hsym with rfl | rfl <;> eo_auto
 
 set_option maxHeartbeats 3000000 in
+theorem apply_handler_call_new_end {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {pos : Usize} {s : I64} {op : U32} {lead : Usize}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (h : mach_verify.segprod.apply_handler_call p mf ar pos s op lead = ok (r, p', ar')) :
+    New NotEnd p p' := by
+  unfold mach_verify.segprod.apply_handler_call at h
+  have := (BeamcProofs.CertCheck.SegprodTrace.apply_handler_call_ext h).steps
+  refine ⟨by rw [this], fun i hi => absurd hi (by rw [this]; omega)⟩
+
+set_option maxHeartbeats 3000000 in
 theorem opFrom_CallRt {x0} {x1} : OpFrom (.CallRt x0 x1) := by
   cases x0 with
   | ApplyMfa =>
     intro p p' mf sigs atoms ar ar' pos start sp sp' onPath onPath' first prev first' prev' sub sub' r h
     exact (one_op_applyMfa h).1.elim
       (fun h => apply_mfa_tail_newEnds (.inl rfl) h.2.2)
-      (fun h => h.elim (fun h => .of_new (apply_handler_call_new h.2.2.1)) fun h => .of_new (apply_mfa_call_new h.2.1))
+      (fun h => h.elim (fun h => .of_new (apply_handler_call_new_end h.2.2.1)) fun h => .of_new (apply_mfa_call_new h.2.1))
   | ApplyFun =>
     intro p p' mf sigs atoms ar ar' pos start sp sp' onPath onPath' first prev first' prev' sub sub' r h
     exact (one_op_applyFun h).1.elim (fun h => apply_mfa_tail_newEnds (.inr rfl) h.2) fun h => .of_new (apply_mfa_call_new h.2.1)

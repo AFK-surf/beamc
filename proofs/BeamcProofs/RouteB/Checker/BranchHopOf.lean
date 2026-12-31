@@ -106,6 +106,8 @@ theorem cmpRI_resolver {q : Usize} (hr : c.r = .Ok (.Goto q)) {reg : U8} {imm : 
     obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
     have e := Result.ok_injective h
     simp at e
   subst hb1
@@ -124,6 +126,8 @@ theorem cmpRI_resolver {q : Usize} (hr : c.r = .Ok (.Goto q)) {reg : U8} {imm : 
     obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
     have e := Result.ok_injective h
@@ -637,16 +641,28 @@ theorem inRes_of {i : Nat} (hin : InLen τ.len (i + 1)) {ca : Call (P.W g).mf (P
   have run := edge_running (τ.step i hin)
   -- a resolver's position is `AtResolver`
   have res : ∀ {j : Nat} {q0 : Usize} {cal : MachEv.Callee}, P.tbl.calleeAt P.prog g q0.val = some cal →
-      ResolverCallee cal → mach_verify.segprod.resolver_call_at ca.pB (P.W g).mf q0 = ok true →
+      ResolverCallee cal →
+      (mach_verify.segprod.resolver_call_at ca.pB (P.W g).mf q0 = ok true ∨
+        mach_verify.segprod.resolver_handler_call_at ca.pB (P.W g).mf q0 = ok true) →
       (τ.st j).func = g → (τ.st j).m.pc = q0.val → AtResolver P (τ.st j) := by
     intro j q0 cal hcal hcr hres f0 p0
     refine ⟨⟨cal, by rw [f0, p0]; exact hcal, hcr⟩, q0, p0, .inl ?_⟩
     rw [f0]
-    exact resolver_call_at_congr ok'.pb.2 hres
+    rcases hres with hres | hres
+    · exact .inl (resolver_call_at_congr ok'.pb.2 hres)
+    · exact .inr (resolver_handler_call_at_congr ok'.pb.2 hres)
   rcases hop with ⟨reg, n, hop⟩ | ⟨reg, imm, hop⟩
   · obtain ⟨-, hne, hpos, hres⟩ := Call_callInd_resolver ca hr hop
     obtain ⟨op0, ho, hcall⟩ := ok'.res hne
-    obtain ⟨l, n1, o1, o2, o3⟩ := resolver_ops hres
+    have o123 : ∃ l, (P.W g).mf.ops.val[ca.pB.resolver_pos.val + 1]? = some (.CmpRI ca.pB.ri.cret 0#i32) ∧
+        (P.W g).mf.ops.val[ca.pB.resolver_pos.val + 2]? = some (.Jcc .Eq l) ∧
+        (P.W g).mf.ops.val[ca.pB.resolver_pos.val + 3]? = some (.CallInd ca.pB.ri.cret n) := by
+      rcases hres with hres | hres
+      · obtain ⟨l, -, o1, o2, o3⟩ := resolver_ops hres; exact ⟨l, o1, o2, o3⟩
+      · obtain ⟨o1, l, -, o2, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hres
+        have hreg := (Call_callInd_resolver ca hr hop).1
+        exact ⟨l, o1, o2, by rw [← hpos, ca.atOp, hop, hreg]⟩
+    obtain ⟨l, o1, o2, o3⟩ := o123
     rw [← at_] at hcall o1 o2 o3
     obtain ⟨cal, hcal, hcr⟩ := ResolverOp.callee_of_resOp thunk ho hcall
     obtain ⟨j, rfl, f0, p0, -⟩ := resolver_back h0 hz hin0 run hf (hp.trans hpos)
