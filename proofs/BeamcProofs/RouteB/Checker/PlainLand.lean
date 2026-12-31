@@ -548,7 +548,7 @@ theorem noWindow_boundary {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P ma
   swap
   · refine RunBounds.not_inRes (τ := trajOf R) S.prod hin (fun g hg => ?_)
       (fun g hg => cutLabels_of (S.facts g hg) (S.fn g hg).entry) S.uniq hB np ho (fun f h => hx ⟨f, h⟩)
-      ⟨i, h1, h2, rs.1⟩
+      ⟨i, h1, h2, rs.1, fun ⟨_, _, z, _⟩ => rs.2 z⟩
     obtain ⟨ops, hops⟩ := Option.ne_none_iff_exists'.mp hg
     exact (S.fn g (S.all g ops hops)).table
   obtain ⟨f, rfl⟩ := hx

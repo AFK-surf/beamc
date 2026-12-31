@@ -353,7 +353,7 @@ theorem landed_next (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz :
     have h1 : i0 < i + 1 := h1
     have h2 : i + 1 < i0 + 4 := h2
     rcases Nat.lt_or_ge i0 i with h | h
-    · exact out ⟨i0, h, by omega, rs.1⟩
+    · exact out ⟨i0, h, by omega, rs.1, fun ⟨_, _, z, _⟩ => rs.2 z⟩
     · obtain rfl : i0 = i := by omega
       exact nresi rs.1
 

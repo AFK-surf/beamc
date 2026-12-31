@@ -282,7 +282,7 @@ theorem leads_call (hf : (τ.st k).func = g) {c : Call (P.W g).mf (P.W g).sigs (
     · exact R.stub ⟨i0, sb, h, hat, fun m a b => nobk m a (by omega)⟩
     · exact onGoto_noStub (hgo i0 h hi0).goto sb hat
   · rintro ⟨j, h1, h2, rs, -⟩
-    exact hri ⟨j, h1, h2, rs.1⟩
+    exact hri ⟨j, h1, h2, rs.1, fun ⟨_, _, z, _⟩ => rs.2 z⟩
 
 /-- **At a macro step the walk is past its call's empty first step.** `pos`: `EmptyPos`' second part at
 `(k, E k)`. -/

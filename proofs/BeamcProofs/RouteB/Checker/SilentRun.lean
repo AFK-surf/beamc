@@ -140,7 +140,7 @@ theorem silent_run_out (F : FnFacts P g) (E0 : EntryLabel P g) (hg : g < P.nfun)
     obtain ⟨cd, l, hop, -⟩ := hat
     exact nj cd l (Option.some.inj (hopi.symm.trans hop))
   · rintro ⟨i, h1, h2, rs, -⟩
-    exact not_inRes_succ hri (by rw [hfi, hpi]; exact nc) ⟨i, h1, h2, rs.1⟩
+    exact not_inRes_succ hri (by rw [hfi, hpi]; exact nc) ⟨i, h1, h2, rs.1, fun ⟨_, _, z, _⟩ => rs.2 z⟩
 
 omit h0 hz thunk T in
 /-- **A state at a `FrameExit` is not followed by a position in a resolver's call**, unless the state is the resolver's:

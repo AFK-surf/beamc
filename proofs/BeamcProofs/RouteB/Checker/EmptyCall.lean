@@ -292,7 +292,7 @@ theorem cutAt_entered {st : Nat → MachEv.State World} {i : Nat} {tr : Trace}
   have hw : ¬ AfterWindow P st (i + 1) := by
     rintro ⟨i0, rs, h⟩
     have h0 : i0 < i ∧ i < i0 + 4 := by omega
-    exact nr ⟨i0, h0.1, h0.2, rs.1⟩
+    exact nr ⟨i0, h0.1, h0.2, rs.1, fun ⟨_, _, z, _⟩ => rs.2 z⟩
   refine ⟨⟨hat, hns⟩, ?_⟩
   show 0 = arr P st (i + 1)
   rcases hop with hc | ht
