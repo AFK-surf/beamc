@@ -186,13 +186,14 @@ theorem applyMfa_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (n
         subst hi6e
         cases raw with
         | Err e' =>
-          simp only [core.result.Result.Insts.CoreOpsTry.branch, Result.ok_inj] at hcf
-          cases hcf
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+          have hcf' := Result.ok_injective hcf
+          subst hcf'
           simp [core.result.Result.Insts.CoreOpsFromResidual.from_residual] at hcall
         | Ok args =>
-          simp only [core.result.Result.Insts.CoreOpsTry.branch, Result.ok_inj] at hcf
-          cases hcf
-          dsimp only at hcall
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+          have hcf' := Result.ok_injective hcf
+          subst hcf'
         have hia3 : ia.val = 3 := by
           have : (2#usize : Usize).val = 2 := rfl
           have hia' := congrArg (·.val) (Result.ok_injective hia)
