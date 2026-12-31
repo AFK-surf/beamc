@@ -184,7 +184,7 @@ theorem applyMfa_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (n
         obtain ⟨cf, hcf, hcall⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcall
         have hi6e : i6 = UScalar.cast .U32 k := by simpa [lift] using hi6.symm
         subst hi6e
-        rcases BeamcProofs.CertCheck.SegprodTrace.branch_cases hcf with ⟨args, rfl, rfl⟩ | ⟨e', rfl, rfl⟩
+        rcases BeamcProofs.RouteB.E2.branch_cases hcf with ⟨args, rfl, rfl⟩ | ⟨e', rfl, rfl⟩
         swap
         · exfalso
           try dsimp only at hcall
@@ -192,7 +192,7 @@ theorem applyMfa_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (n
           have e' := Result.ok_injective hcall
           simp only [Prod.mk.injEq] at e'
           rw [e'.1] at hr'
-          exact BeamcProofs.CertCheck.SegprodTrace.from_residual_not_ok hr'
+          exact BeamcProofs.RouteB.E2.from_residual_not_ok hr'
         have hia3 : ia.val = 3 := by
           have : (2#usize : Usize).val = 2 := rfl
           have hia' := congrArg (·.val) (Result.ok_injective hia)
