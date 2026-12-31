@@ -32,7 +32,7 @@ def AbsorbedAt (P : WProg World) (st : Nat → MachEv.State World) (g i : Nat) :
   ∀ (ca : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (q : Usize), (st i).func = g →
     (st i).m.pc = ca.pos.val → ca.r = .Ok (.Goto q) →
     ca.pA.steps.val.length = ca.pB.steps.val.length → CallOk (P.W g).p0 ca →
-    ((st (i + 1)).func = g ∧ (st (i + 1)).m.pc = q.val) ∨ UnwindJump P (st i)
+    ((st (i + 1)).func = g ∧ (st (i + 1)).m.pc = q.val) ∨ UnwindJump P (st i) ∨ HandlerJump P (st i)
 
 /-- **One absorbed op's step** along the run `st` from position `k` in function `g`. -/
 def AbsorbedStep (P : WProg World) (st : Nat → MachEv.State World) (g k : Nat) : Prop :=
@@ -42,17 +42,19 @@ def AbsorbedStep (P : WProg World) (st : Nat → MachEv.State World) (g k : Nat)
 theorem reach_call {st : Nat → MachEv.State World} {g k0 : Nat} (step : AbsorbedStep P st g k0)
     {x y : Nat × I64} (a : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 x y) :
     ∀ k, k0 ≤ k → (st k).func = g → (st k).m.pc = x.1 →
-      (∃ i, k ≤ i ∧ (st i).func = g ∧ (st i).m.pc = y.1) ∨ ∃ i, k ≤ i ∧ UnwindJump P (st i) := by
+      (∃ i, k ≤ i ∧ (st i).func = g ∧ (st i).m.pc = y.1) ∨
+        ∃ i, k ≤ i ∧ (UnwindJump P (st i) ∨ HandlerJump P (st i)) := by
   induction a with
   | refl x => exact fun k _ hf hp => .inl ⟨k, Nat.le_refl k, hf, hp⟩
   | goto ca hx hr np lp nc rest ih =>
     intro k h0 hf hp
     subst hx
-    rcases step k h0 ca _ hf hp hr np lp with ⟨hf', hp'⟩ | hu
+    rcases step k h0 ca _ hf hp hr np lp with ⟨hf', hp'⟩ | hu | hh
     · rcases ih (k + 1) (by omega) hf' hp' with ⟨i, hi, h⟩ | ⟨i, hi, h⟩
       · exact .inl ⟨i, by omega, h⟩
       · exact .inr ⟨i, by omega, h⟩
-    · exact .inr ⟨k, Nat.le_refl k, hu⟩
+    · exact .inr ⟨k, Nat.le_refl k, .inl hu⟩
+    · exact .inr ⟨k, Nat.le_refl k, .inr hh⟩
 
 /-- **From the walk's position the run comes to the call of the current step** (at a cut `Label`,
 where another segment starts, if that is what the step's call is), or to an unwinding jump. -/
@@ -62,7 +64,7 @@ theorem reach_of_tgtPc {st : Nat → MachEv.State World} {g : Nat} (hg : (P.X g)
     (h : TgtPc (P.X g) (P.W g) pin ci (st k) y)
     (notEdge : ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → ¬ EdgeAt (P.W g) c (st k) d y) :
     (∃ i c, k ≤ i ∧ (st i).func = g ∧ (P.W g).C ci y.2.2.1.step.val = some c ∧
-        (st i).m.pc = c.pos.val) ∨ (∃ i, k ≤ i ∧ UnwindJump P (st i)) ∨
+        (st i).m.pc = c.pos.val) ∨ (∃ i, k ≤ i ∧ (UnwindJump P (st i) ∨ HandlerJump P (st i))) ∨
       ∃ c d, (P.W g).C ci y.2.2.1.step.val = some c ∧ TailAt (P.W g) c (st k) d y := by
   obtain ⟨hf, -, c, d, -, -, hc, ⟨ha, -⟩ | tl | ed, -⟩ := h
   · rcases reach_call step ha k (Nat.le_refl k) (hf.trans hg) rfl with ⟨i, hi, hfi, hp⟩ | h
@@ -128,7 +130,9 @@ theorem absorbedAt_of {mabi : MachEv.Abi} {s0 : MachEv.State World}
         rw [e]
         exact ⟨hf, by simp [MState.adv, hp, hq]⟩
       | true =>
-        exact .inr (.inl ⟨l, hop, folded ca q _ l hf hp hr np lp hl, hcond⟩)
+        by_cases hj : IsHandlerJcc P (τ.st i)
+        · exact .inr (.inr ⟨l, hop, hj, hcond⟩)
+        · exact .inr (.inl ⟨l, hop, folded ca q _ l hf hp hr np lp hl, hj, hcond⟩)
   · obtain ⟨h1, h2⟩ := indirect ca q reg n hf hp hr lp hl
     exact .inl ⟨h1, by rw [h2, hp, callInd_goto ca hr hl]⟩
   · rw [hl] at hop
@@ -192,7 +196,8 @@ theorem later_of_tgtPc {st : Nat → MachEv.State World} {g : Nat} (hlt : g < P.
     (notEdge : ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → ¬ EdgeAt (P.W g) c (st k) d y)
     -- in a tail resolver's exit the next state is a boundary: past the `FrameExit`, `AfterWindow` at `i + 4`;
     -- past the `TailJmpInd`, the activation's end (`b_of_end`). MACRO-FACTS, LV; also P4's `tailLand_of`
-    (tail : ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → TailAt (P.W g) c (st k) d y → B P st (k + 1)) :
+    (tail : ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → TailAt (P.W g) c (st k) d y → B P st (k + 1))
+    (handler : ∀ i, k ≤ i → HandlerJump P (st i) → B P st (i + 1)) :
     ∃ k', k < k' ∧ B P st k' := by
   have hs : ci.val < (P.X g).segs.val.length := h.2.1
   have hI : BeamcProofs.CertCheck.SegprodTrace.Inv (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0
@@ -217,7 +222,9 @@ theorem later_of_tgtPc {st : Nat → MachEv.State World} {g : Nat} (hlt : g < P.
       unfold Produced
       rw [hfi]
       exact ⟨hlt, ci, hs, _, c, hI.lt hc, hc, hp.symm, fun l hl' => hl ⟨l, hl'⟩⟩
-  · exact next_boundary back ⟨i, hi, .inr (.inr (.inl hu))⟩
+  · rcases hu with hu | hh
+    · exact next_boundary back ⟨i, hi, .inr (.inr (.inl hu))⟩
+    · exact ⟨i + 1, by omega, handler i hi hh⟩
   · exact ⟨k + 1, by omega, tail c d hc tl⟩
 
 end BeamcProofs.RouteB.Checker.WalkReach

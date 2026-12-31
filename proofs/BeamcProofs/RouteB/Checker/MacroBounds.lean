@@ -101,6 +101,18 @@ def IsHandlerJcc (P : WProg World) (s : MachEv.State World) : Prop :=
   ∃ (q : Usize), s.m.pc = q.val + 2 ∧
     BeamcCore.CertCheck.mach_verify.segprod.resolver_handler_call_at (P.W s.func).p0 (P.W s.func).mf q = ok true
 
+/-- A taken `Jcc Eq` of a `try/catch` `ApplyMfa` handler call: jumps to a local handler block (`!prop_block`),
+strictly separate from `UnwindJump`. -/
+def HandlerJump (P : WProg World) (s : MachEv.State World) : Prop :=
+  ∃ l, opOf P s = some (.Jcc .Eq l) ∧ IsHandlerJcc P s ∧ s.m.condition .Eq = some true
+
+/-- The state is at a `try/catch` handler `ApplyMfa` resolver (`resolver_handler_call_at`):
+its `Jcc Eq h1` branches to a local handler (`!prop_block h1`), not to propagation code. -/
+def AtHandlerResolver (P : WProg World) (s : MachEv.State World) : Prop :=
+  (∃ c, P.tbl.calleeAt P.prog s.func s.m.pc = some c ∧ ResolverCallee c) ∧
+  ∃ q : Usize, s.m.pc = q.val ∧
+    BeamcCore.CertCheck.mach_verify.segprod.resolver_handler_call_at (P.W s.func).p0 (P.W s.func).mf q = ok true
+
 /-- **An unwinding jump**: the folded check's `Jcc Eq` (no producer call, not a `try/catch` handler branch), taken,
 or the `Jmp` after `CallRt Raise`. -/
 def UnwindJump (P : WProg World) (s : MachEv.State World) : Prop :=
