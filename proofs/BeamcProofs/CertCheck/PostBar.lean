@@ -2843,4 +2843,38 @@ theorem srcStart_of_accepted_gen {X : CutCtx World} {pi ci : Std.Usize}
     ⟨hkl, homes, ar1, alive0, ar1a, hhomes, hal0, hal⟩,
     hpr, htr, hsm, hbc, hsmf, hv12, hloop, hv16, hh1, hst0, hh2, hh3, rfl, rfl⟩
 
+/-- Every value allowed by `smf_allow_vals` at `psS0` has `env[ov] = NONE` and `readable[ov] = true`,
+directly from `SrcStart`, `StartRun`, `smf_allow_vals_join_spec`, and `tgt_step`/loop `keep`. -/
+theorem hstart_of_smf_allow {X : CutCtx World} {pi ci : Std.Usize}
+    {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
+    {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
+    {smf_allow : alloc.vec.Vec Bool} {env : alloc.vec.Vec Std.U32} {rd : alloc.vec.Vec Bool}
+    (hpc : pi.val < X.cert.cut.paths.val.length)
+    (henv_res : alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32)
+      (alloc.vec.Vec.len X.f.val_types) ssa_sym.sym.NONE = ok env)
+    (hsmf : certcheck_mach.path_check.smf_allow_vals X.f X.cert.cut.paths.val[pi.val]
+      (alloc.vec.Vec.deref rd) = ok smf_allow)
+    (hkeep_env : psS0.env = env) (hkeep_rd : psS0.readable = rd)
+    (hlen_rd : rd.val.length = X.f.val_types.val.length)
+    {ov : Std.U32} (ha : smf_allow.val[ov.val]? = some true) :
+    (BeamcProofs.SsaSym.Ext.envOf psS0)[ov.val]? = some BeamcProofs.SsaSym.NONE ∧
+      psS0.readable.val[ov.val]? = some true := by
+  have hrd_ov : rd.val[ov.val]? = some true := by
+    have h1 := (smf_allow_vals_join_spec hsmf ov.val ha).1
+    simpa [BeamcProofs.Ssa.deref_val] using h1
+  have hov_lt : ov.val < X.f.val_types.val.length := by
+    rw [← hlen_rd]
+    exact (List.getElem?_eq_some_iff.mp hrd_ov).1
+  have henv_content : env.val = List.replicate X.f.val_types.val.length ssa_sym.sym.NONE := by
+    have spec := alloc.vec.Vec.resize_spec core.clone.CloneU32 (alloc.vec.Vec.new Std.U32)
+      (alloc.vec.Vec.len X.f.val_types) ssa_sym.sym.NONE rfl
+    rw [henv_res] at spec
+    simpa [List.resize] using (WP.spec_ok env).mp spec
+  have henv_ov : env.val[ov.val]? = some ssa_sym.sym.NONE := by
+    rw [henv_content, List.getElem?_replicate, ite_eq_left hov_lt]
+  refine ⟨?_, ?_⟩
+  · simp only [BeamcProofs.SsaSym.Ext.envOf, hkeep_env, List.getElem?_map, henv_ov, Option.map_some]
+    simp [BeamcProofs.SsaSym.NONE, ssa_sym.sym.NONE, core.num.U32.MAX, Std.U32.rMax]
+  · rw [hkeep_rd]; exact hrd_ov
+
 end BeamcProofs.CertCheck.CutWalk
