@@ -482,7 +482,7 @@ theorem b_after {st : Nat → MachEv.State World} {g : Nat} (hg : g < P.nfun) {c
     exact nstub sb hat
   · rintro ⟨i0, h1, h2, rs, -⟩
     rcases Nat.lt_or_ge i0 i with h | h
-    · exact out ⟨i0, h, by omega, rs.1⟩
+    · exact out ⟨i0, h, by omega, rs.1, fun ⟨_, _, z, _⟩ => rs.2 z⟩
     · obtain rfl : i0 = i := by omega
       exact nres rs.1
 

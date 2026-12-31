@@ -582,7 +582,7 @@ theorem notB_inside {st : Nat → MachEv.State World} {k i j : Nat} (R : BranchR
       · have e := Option.some.inj (hop.symm.trans h)
         rcases ho with ⟨_, _, -, h'⟩ | ⟨_, h'⟩ | ⟨_, h'⟩ <;> cases h'.symm.trans e
   rintro (⟨hc, -⟩ | ⟨i0, sb, hi, hat, -, nobk⟩ | ⟨i0, rs0, hi⟩ | (⟨i0, hi, hu, hall⟩ |
-      ⟨i0, hi, hi2, rs0, z⟩) | ⟨i0, rfl, hi⟩)
+      ⟨i0, hi, hi2, rs0, _nh, z⟩) | ⟨i0, rfl, hi⟩)
   · exact cut hc
   · rcases Nat.lt_or_ge i0 k with h | h
     · exact R.stub ⟨i0, sb, h, hat, fun m a b => nobk m a (by omega)⟩
@@ -590,7 +590,7 @@ theorem notB_inside {st : Nat → MachEv.State World} {k i j : Nat} (R : BranchR
     · exact onGoto_noStub (pass i0 h h').goto sb hat
     · exact stub i0 h' hi sb hat
   · rcases Nat.lt_trichotomy i0 i with h | rfl | h
-    · exact out ⟨i0, h, by omega, rs0.1⟩
+    · exact out ⟨i0, h, by omega, rs0.1, fun ⟨_, _, z, _⟩ => rs0.2 z⟩
     · rcases hi with h | ⟨h, t⟩
       · omega
       · have := wt t
@@ -615,7 +615,7 @@ theorem notB_inside {st : Nat → MachEv.State World} {k i j : Nat} (R : BranchR
           exact ne hr'
   · -- the check of a resolver that raised
     rcases Nat.lt_trichotomy i0 i with h | rfl | h
-    · exact out ⟨i0, h, by omega, rs0⟩
+    · exact out ⟨i0, h, by omega, rs0, fun ⟨h3, _⟩ => by omega⟩
     · exact rs.2 z
     · obtain ⟨_, hc', -⟩ := rs0.1
       cases hc'.symm.trans (mid i0 h (by omega)).quiet
