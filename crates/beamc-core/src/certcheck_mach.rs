@@ -5658,6 +5658,13 @@ mod path_check {
                 return InstrSym { kind: Kind::Effect, defs: unnamed_defs(dsts), fails: NONE, exit: *fail };
             }
         }
+        if let SsaInstr::CallApply { dst, exc: Some(h), .. } = ins {
+            // A dynamic apply with an exception edge (symmetric to `CallBif` U1): its exception
+            // edge `exit` is checked by `exc_decide` against the handler-edge `B_CALL_APPLY`.
+            let mut defs = Vec::new();
+            defs.push((*dst, NONE));
+            return InstrSym { kind: Kind::Effect, defs, fails: NONE, exit: Some(*h) };
+        }
         if let SsaInstr::CallBif { dst, exc: Some(h), .. } = ins {
             // A BIF call with an exception edge (U1): the same effect, its exception edge `exit`,
             // into a try handler landing or a guard BIF's failure block alike (the call raised:
@@ -5935,7 +5942,7 @@ mod path_check {
                 let own = exit_block(exc) != NONE;
                 Some((B_CALL_BIF, crate::mach_verify::segprod::bif_imm(*mod_atom, *fun_atom, own), args.clone()))
             }
-            SsaInstr::CallApply { mod_val, fun_val, args, .. } => {
+            SsaInstr::CallApply { mod_val, fun_val, args, exc, .. } => {
                 let mut a = Vec::new();
                 a.push(*mod_val);
                 a.push(*fun_val);
@@ -5944,7 +5951,11 @@ mod path_check {
                     a.push(args[i]);
                     i += 1;
                 }
-                Some((B_CALL_APPLY, Vec::new(), a))
+                let mut imm = Vec::new();
+                if exit_block(exc) != NONE {
+                    imm.push(1);
+                }
+                Some((B_CALL_APPLY, imm, a))
             }
             SsaInstr::Send { .. } => {
                 let mut a = Vec::new();
@@ -9108,7 +9119,7 @@ mod path_check {
     /// A row whose failure edge enters a handler landing and is not a BIF call (U1 relates
     /// those). A helper, so that `src_row`'s continuation is not split on the `&&`.
     fn handler_edge_unrelated(f: &SsaFunction, ins: &SsaInstr) -> bool {
-        edge_into_handler(f, ins) && !is_call_bif(ins)
+        edge_into_handler(f, ins) && !is_call_bif(ins) && !matches!(ins, SsaInstr::CallApply { .. })
     }
 
     /// An effect row taken with no exception edge to leave by. A helper, so that `src_row`'s
@@ -13073,7 +13084,9 @@ mod path_check {
         #[test]
         fn a_tail_apply_barrier_is_no_row() {
             let row = SsaInstr::CallApply { dst: ValId(3), mod_val: ValId(0), fun_val: ValId(1), args: alloc::vec![ValId(2)], exc: None };
-            assert_eq!(barrier_key(&row).map(|k| k.0), Some(B_CALL_APPLY));
+            assert_eq!(barrier_key(&row).map(|k| (k.0, k.1)), Some((B_CALL_APPLY, alloc::vec![])));
+            let row_exc = SsaInstr::CallApply { dst: ValId(3), mod_val: ValId(0), fun_val: ValId(1), args: alloc::vec![ValId(2)], exc: Some(BlockId(1)) };
+            assert_eq!(barrier_key(&row_exc).map(|k| (k.0, k.1)), Some((B_CALL_APPLY, alloc::vec![1])));
             assert_ne!(B_CALL_APPLY, B_TAIL_APPLY);
             assert_eq!(B_TAIL_APPLY, crate::mach_verify::segprod::B_TAIL_APPLY);
             let row = SsaInstr::CallFun { dst: ValId(2), fun_val: ValId(0), args: alloc::vec![ValId(1)], exc: None };

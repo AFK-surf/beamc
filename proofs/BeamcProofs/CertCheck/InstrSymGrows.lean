@@ -508,6 +508,16 @@ theorem instrSym_grows {ar ar' : XA} {f : BeamcCore.Opt.ssa.SsaFunction}
         simp only [Prod.mk.injEq] at e
         obtain ⟨-, rfl⟩ := e
         exact Grows.refl _
+    | CallApply d m fn xs o =>
+      cases o with
+      | none => exact instrSymExt_grows (f := f) (ins := x) (args := args) (by rw [hx]; exact h)
+      | some e =>
+        -- U1: a call with an exception edge defines its result with no node
+        obtain ⟨defs, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        have e := Result.ok_injective h
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨-, rfl⟩ := e
+        exact Grows.refl _
     | Prim ds op pa fl =>
       -- an admitted primitive names its results with no node
       obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h

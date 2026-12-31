@@ -2246,6 +2246,8 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
         MachOp::CallRt { sym: RtSym::ApplyMfa, .. } => {
             if resolver_call_at(p, mf, pos) {
                 apply_call(p, mf, ar, pos, s, B_CALL_APPLY, 2)
+            } else if resolver_handler_call_at(p, mf, pos) {
+                apply_handler_call(p, mf, ar, pos, s, first, prev, B_CALL_APPLY, 2)
             } else {
                 apply_tail(p, mf, ar, pos, s, first, prev, B_TAIL_APPLY, 2)
             }
@@ -2391,6 +2393,69 @@ fn apply_call(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s
     let ws = call_clobbers(p, ar, &[r0]);
     let roots = call_roots(p, mf, ar, pos, s);
     Ok(Op::Step(StepKind::Barrier { op, imm: Vec::new(), args, roots }, ws))
+}
+
+/// `CallRt ApplyMfa` at `pos` inside a `try/catch` handler: the resolver's failure jump and the
+/// `CallInd`'s `THE_NON_VALUE` check both branch to the same non-propagation handler label.
+fn resolver_handler_call_at(p: &Prod, mf: &PhysMachFunction, pos: usize) -> bool {
+    if pos + 5 >= mf.ops.len() {
+        return false;
+    }
+    let cmp0_ok = match mf.ops[pos + 1] {
+        MachOp::CmpRI { a, imm } => a == p.ri.cret && imm == 0,
+        _ => false,
+    };
+    let h1 = match mf.ops[pos + 2] {
+        MachOp::Jcc { cond: Cond::Eq, label } => label,
+        _ => NONE,
+    };
+    let call_ok = match mf.ops[pos + 3] {
+        MachOp::CallInd { reg, .. } => reg == p.ri.cret,
+        _ => false,
+    };
+    let cmp1_ok = match mf.ops[pos + 4] {
+        MachOp::CmpRI { a, imm } => a == p.ri.cret && (imm as i64 as u64) == TERM_THE_NON_VALUE,
+        _ => false,
+    };
+    let h2 = match mf.ops[pos + 5] {
+        MachOp::Jcc { cond: Cond::Eq, label } => label,
+        _ => NONE,
+    };
+    cmp0_ok && call_ok && cmp1_ok && h1 != NONE && h1 == h2 && !prop_block(p, mf, h1)
+}
+
+/// Emits one `B_CALL_APPLY` barrier with `imm = [1]` (handler-edge mode) for a `try/catch`
+/// `ApplyMfa` call sequence and continues at the `CallInd`'s `THE_NON_VALUE` check (`pos + 4`).
+#[allow(clippy::too_many_arguments)]
+fn apply_handler_call(
+    p: &mut Prod,
+    mf: &PhysMachFunction,
+    ar: &mut Arena,
+    pos: usize,
+    s: i64,
+    first: &mut u32,
+    prev: &mut u32,
+    op: u32,
+    lead: usize,
+) -> Result<Op, u16> {
+    let n = match count_before(mf, pos, p.ri.args[lead + 1]) {
+        Some(k) => k,
+        None => return Err(ERR_CALLRT),
+    };
+    if n > CTX_X_REG_COUNT as u64 {
+        return Err(ERR_CALLRT);
+    }
+    if !same_safepoint(mf, call_safepoint(mf, pos), call_safepoint(mf, pos + 3)) {
+        return Err(ERR_APPLY_ROOTS);
+    }
+    let args = apply_words(p, ar, lead, n as u32, s)?;
+    let r0 = p.ri.rets[0] as u32;
+    let ws = call_clobbers(p, ar, &[r0]);
+    let roots = call_roots(p, mf, ar, pos, s);
+    let b = push_step(p, StepKind::Barrier { op, imm: one(1), args, roots }, ws)?;
+    link(p, first, *prev, b);
+    *prev = b;
+    Ok(Op::Goto(pos + 4))
 }
 
 /// The words a dynamic call reads: its target's `lead` words (`m`, `f`, or the fun), and the X registers
@@ -5250,6 +5315,41 @@ mod tests {
         assert!(matches!(run(&call(unknown, ri.cret, 1)), Err(ERR_CALLRT)));
         assert!(matches!(run(&call(n(1), 1, 1)), Err(ERR_CALLRT)));
         assert!(matches!(run(&call(n(1), ri.cret, 2)), Err(ERR_APPLY_ROOTS)));
+    }
+
+    #[test]
+    fn dynamic_apply_handler_call() {
+        let ri = reg_info(Target::LinuxX86_64);
+        let nv = TERM_THE_NON_VALUE;
+        let ops = alloc::vec![
+            MachOp::FrameEnter { frame: 32 },
+            MachOp::MovRI { dst: ri.args[3], imm: 1 },
+            MachOp::CallRt { sym: RtSym::ApplyMfa, safepoint: 0 },
+            MachOp::CmpRI { a: ri.cret, imm: 0 },
+            MachOp::Jcc { cond: Cond::Eq, label: 1 },
+            MachOp::CallInd { reg: ri.cret, safepoint: 1 },
+            MachOp::CmpRI { a: ri.cret, imm: nv as i32 },
+            MachOp::Jcc { cond: Cond::Eq, label: 1 },
+            MachOp::FrameExit { frame: 32 },
+            MachOp::Ret,
+            MachOp::Label(1),
+            MachOp::MovRI { dst: ri.cret, imm: 0 },
+            MachOp::FrameExit { frame: 32 },
+            MachOp::Ret,
+        ];
+        let slot = || MachSafepoint { line: 0, roots: Vec::new() };
+        let m = mf(ops, 32, 1, alloc::vec![slot(), slot()]);
+        let mut ar = Arena::new();
+        let out = produce(&mut ar, &m, Target::LinuxX86_64, 1, &[], &[]).unwrap();
+        let seg = &out.segs[0];
+        let bars: Vec<&StepKind> = seg.steps.iter().map(|x| &x.kind).filter(|k| matches!(k, StepKind::Barrier { .. })).collect();
+        assert_eq!(bars.len(), 1);
+        match bars[0] {
+            StepKind::Barrier { op, imm, args, .. } => {
+                assert_eq!((*op, imm.as_slice(), args.len()), (B_CALL_APPLY, &[1u64][..], 3));
+            }
+            _ => panic!("no barrier"),
+        }
     }
 
     #[test]

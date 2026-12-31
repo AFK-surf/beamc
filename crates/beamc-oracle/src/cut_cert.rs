@@ -532,7 +532,7 @@ fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath, slow: u32, not_tup
                         p.barrier_rows.push(row);
                         bar_ops.push(op);
                     }
-                    if matches!(ins, SsaInstr::CallBif { exc: Some(_), .. } | SsaInstr::Prim { fail: Some(_), .. }) {
+                    if matches!(ins, SsaInstr::CallBif { exc: Some(_), .. } | SsaInstr::CallApply { exc: Some(_), .. } | SsaInstr::Prim { fail: Some(_), .. }) {
                         // Whether the call raised (checker `exc_decide`): the literal of its own
                         // exception check, and no DERIVE row.
                         p.decisions.push(vec![W_LIT_SAME]);

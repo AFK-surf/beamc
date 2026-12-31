@@ -266,6 +266,7 @@ macro "extb_step" : tactic => `(tactic| (
     | refine (rt_row_call_extB hx).trans ?_
     | refine (apply_mfa_tail_extB hx (by first | exact b_call_apply_ne | exact b_tail_fun_ne)).trans ?_
     | refine (apply_mfa_call_extB hx).trans ?_
+    | refine (apply_handler_call_extB hx (by exact b_call_apply_ne')).trans ?_
     | refine (call_ind_extB hx).trans ?_
     | skip))
 
@@ -399,6 +400,16 @@ theorem apply_mfa_tail_extB {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Ma
     (h : mach_verify.segprod.apply_tail p mf ar pos s first prev op lead = ok (r, p', ar', first', prev'))
     (hop : op ≠ mach_verify.segprod.B_BIFCMP) : ExtB p p' := by
   unfold mach_verify.segprod.apply_tail at h
+  extb_auto
+
+set_option maxHeartbeats 3000000 in
+/-- **`apply_handler_call`** (`CallRt ApplyMfa` inside a `try/catch` handler) pushes no `B_BIFCMP` barrier. -/
+theorem apply_handler_call_extB {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {pos : Usize} {s : I64} {first prev first' prev' : U32} {op : U32} {lead : Usize}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (h : mach_verify.segprod.apply_handler_call p mf ar pos s first prev op lead = ok (r, p', ar', first', prev'))
+    (hop : op ≠ mach_verify.segprod.B_BIFCMP) : ExtB p p' := by
+  unfold mach_verify.segprod.apply_handler_call at h
   extb_auto
 
 set_option maxHeartbeats 3000000 in

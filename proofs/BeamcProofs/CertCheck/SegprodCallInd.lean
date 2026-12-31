@@ -302,6 +302,17 @@ theorem apply_mfa_tail_kr {T : Prop} {pos0 : Usize} {p p' : mach_verify.segprod.
   unfold mach_verify.segprod.apply_tail at h
   kr_auto
 
+set_option maxHeartbeats 3000000 in
+/-- **`apply_handler_call`** (`CallRt ApplyMfa` inside a `try/catch` handler) keeps the resolver record. -/
+theorem apply_handler_call_kr {T : Prop} {pos0 : Usize} {p p' : mach_verify.segprod.Prod}
+    {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {pos : Usize} {s : I64} {first prev first' prev' : U32} {op : U32} {lead : Usize}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (h : mach_verify.segprod.apply_handler_call p mf ar pos s first prev op lead = ok (r, p', ar', first', prev')) :
+    Kr T pos0 p p' := by
+  unfold mach_verify.segprod.apply_handler_call at h
+  kr_auto
+
 /-- **`apply_call`** (`CallRt ApplyMfa`/`ApplyFun` before a `CallInd`) keeps `last_callind` and may record its own position. -/
 theorem apply_mfa_call_kr {T : Prop} (ht : T) {p p' : mach_verify.segprod.Prod}
     {mf : BeamcCore.Mach.mach.PhysMachFunction}
@@ -531,7 +542,10 @@ theorem one_op_kr_CallRt {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt x0 x1) pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr (x0 = .ApplyMfa ∨ x0 = .ApplyFun) pos p p' := by
   cases x0 with
-  | ApplyMfa => exact (one_op_applyMfa h).1.elim (fun h => apply_mfa_tail_kr h.2) fun h => apply_mfa_call_kr (.inl rfl) h.2.1
+  | ApplyMfa =>
+    exact (one_op_applyMfa h).1.elim
+      (fun h => apply_mfa_tail_kr h.2.2)
+      (fun h => h.elim (fun h => apply_handler_call_kr h.2.2) fun h => apply_mfa_call_kr (.inl rfl) h.2.1)
   | ApplyFun => exact (one_op_applyFun h).1.elim (fun h => apply_mfa_tail_kr h.2) fun h => apply_mfa_call_kr (.inr rfl) h.2.1
   | _ =>
     unfold mach_verify.segprod.one_op at h

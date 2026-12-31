@@ -683,7 +683,7 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   -- the source's row
   obtain ⟨rfl, t, hdc, hstepS⟩ := step_callDirect (S.rows b' (List.getElem?_eq_some_iff.mp hsb).1) hsb at1.md at1.pc
     hins
-    ((BeamcProofs.SsaSym.Ext.noCaught_of_unrelated hedge).resolve_right (by rintro ⟨_, _, _, _, _, h⟩; cases h))
+    ((BeamcProofs.SsaSym.Ext.noCaught_of_unrelated hedge).resolve_right (by rintro (⟨_, _, _, _, _, h⟩ | ⟨_, _, _, _, _, h⟩) <;> cases h))
   obtain ⟨⟨ps, hps, tys⟩, rs, hrs, tyd⟩ :
       (∃ ps, sigs.params f = some ps ∧ List.Forall₂ (TyIs X.f) us.val ps) ∧
         ∃ rs, sigs.rets f = some rs ∧ List.Forall₂ (TyIs X.f) ds.val rs :=
