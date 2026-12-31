@@ -240,7 +240,7 @@ STALE = os.environ.get("MACHEV_PROBE_STALE_ROOT") == "1"
 ALTERED = set()
 
 
-def roots_enter(walk, sp0, csr, fallback, term):
+def roots_enter(walk, sp0, csr, fallback, term, mc_fp=None):
     """`csr(k)`: the word of the k-th callee-saved register; `fallback(addr)`: a word of memory; `term(w)`: the term as
     a hash. {} without a stack map. c21: tagged terms in stack slots of the first FRAME_CAP frames (raw heap pointers
     and match bases only counted: c21_other); c21r: in a register; c10: a caller's, in a younger frame's save slot."""
@@ -253,27 +253,39 @@ def roots_enter(walk, sp0, csr, fallback, term):
     other = sum(1 for r, _sp, _mask in upto for (lk, rk, _sl) in r[2] if lk == 1 and rk > 0) + sum(1 for _k, rk in regs if rk != 0)
     saved = _csr_caller_roots_from_frames(upto)
     word = bulk_word_reader([sp0 + off for _d, off in slots] + [sp0 + s[1] for s in saved], fallback)
-    entry = lambda w, **more: {**more, "word": w, "fp": term(w)}
+    def entry(w, with_mc=False, **more):
+        d = {**more, "word": w, "fp": term(w)}
+        if with_mc and mc_fp is not None:
+            m = mc_fp(w)
+            if m is not None:
+                d["mc_fp"] = m
+        return d
     out = {}
     if slots or other or walk["c21_truncated"]:
-        out.update(c21=[entry(word(sp0 + off), depth=d, off=off) for d, off in slots], c21_other=other, c21_truncated=walk["c21_truncated"])
+        out.update(c21=[entry(word(sp0 + off), with_mc=True, depth=d, off=off) for d, off in slots], c21_other=other, c21_truncated=walk["c21_truncated"])
     if any(rk == 0 for _k, rk in regs):
-        out["c21r"] = [entry(csr(k), csr=k) for k, rk in regs if rk == 0]
+        out["c21r"] = [entry(csr(k), with_mc=True, csr=k) for k, rk in regs if rk == 0]
     if saved:
         out["c10"] = [entry(word(sp0 + off), csr=k, off=off, depth=j, raoff=ra_off) for k, off, j, ra_off in saved]
     return out
 
 
-def roots_leave(pre, sp0, csr, fallback, term):
+def roots_leave(pre, sp0, csr, fallback, term, mc_fp=None):
     """The same places at the return. `pre`: what `roots_enter` gave, `sp0` the SP it was given."""
     slots, saved = pre.get("c21") or [], pre.get("c10") or []
     word = bulk_word_reader([sp0 + c["off"] for c in slots + saved], fallback)
-    entry = lambda w: {"word": w, "fp": term(w)}
+    def entry(w, had_mc=False):
+        d = {"word": w, "fp": term(w)}
+        if had_mc and mc_fp is not None:
+            m = mc_fp(w)
+            if m is not None:
+                d["mc_fp"] = m
+        return d
     out = {}
     if slots or pre.get("c21r"):
-        out["c21"] = [entry(word(sp0 + c["off"])) for c in slots]
+        out["c21"] = [entry(word(sp0 + c["off"]), had_mc="mc_fp" in c) for c in slots]
     if pre.get("c21r"):
-        out["c21r"] = [entry(csr(c["csr"])) for c in pre["c21r"]]
+        out["c21r"] = [entry(csr(c["csr"]), had_mc="mc_fp" in c) for c in pre["c21r"]]
     if saved:
         out["c10"] = [entry(word(sp0 + c["off"])) for c in saved]
     if STALE:

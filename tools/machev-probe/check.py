@@ -271,8 +271,13 @@ def c21_check(e, stats, add_fail, ctx_roots=()):
             # the negative control: content of this kind was read as another (frames.py)
             stats[(c, "c21-altered-%s:%s" % ("seen" if cp["fp"] != cq["fp"] else "missed", cq["altered"]))] += 1
         if cp["fp"] != cq["fp"]:
-            add_fail("C21 R-GC-1", "%s: %#x -> %#x, term changed" % (where, w0, w1))
-            continue
+            bs_prim = e["pre"].get("bs_prim")
+            if (c == "rt.Prim" and bs_prim and bs_prim.get("op") in bsmatch.BS_MUTATE_OPS
+                    and cp.get("mc_fp") is not None and cp["mc_fp"] == cq.get("mc_fp")):
+                stats[(c, "c21-mc-pos-updated")] += 1
+            else:
+                add_fail("C21 R-GC-1", "%s: %#x -> %#x, term changed" % (where, w0, w1))
+                continue
         if w0 != w1:
             stats[(c, "c21-moved")] += 1
             for k in cp["fp"][16:]:

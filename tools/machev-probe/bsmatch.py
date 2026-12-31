@@ -15,9 +15,14 @@ BS_SET_POSITION = 37
 BS_GET_TAIL = 38
 BS_ENSURE_AT_LEAST = 41
 BS_ENSURE_EXACTLY = 42
+BS_MATCH_STRING = 43
 BS_EQUAL = 44
 BS_GET = 45
 BS_SKIP = 46
+
+# OP_BS_* opcodes that mutate a match_ctx in place via `mc_set` (crates/beamrt/src/prim.rs:541),
+# updating only SUB_BIN_SIZE (word 1, p+8) and the low 62 bits of SUB_BIN_OFFSET (word 2, p+16).
+BS_MUTATE_OPS = frozenset((BS_SET_POSITION, BS_MATCH_STRING, BS_EQUAL, BS_GET, BS_SKIP))
 
 BS_NAMES = {
     BS_START_MATCH: "BsStartMatch",

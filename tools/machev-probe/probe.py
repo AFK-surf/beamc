@@ -923,7 +923,10 @@ class Ret(gdb.Breakpoint):
                     s["c5_collected"] = collections_of(s["regs"]["r15"]) > pre.get("c5_gc", 0)
                     s["c5_heap"] = heap_bounds(s["regs"]["r15"])
                 sp_pre = s["regs"]["rsp"] - 8  # SP is 8 higher after the return
-                s.update(FRAMES.roots_leave(pre, sp_pre, lambda k: s["regs"][CSR_REGS[k]], fp_word, lambda w: fingerprint(w, fp_word, fp_cache)))
+                _mc_fp = (lambda w: termfp.match_ctx_orig_fp(w, fp_word, fp_cache)) if (
+                    sym == "rt.Prim" and pre.get("bs_prim") and pre["bs_prim"]["op"] in bsmatch.BS_MUTATE_OPS
+                ) else None
+                s.update(FRAMES.roots_leave(pre, sp_pre, lambda k: s["regs"][CSR_REGS[k]], fp_word, lambda w: fingerprint(w, fp_word, fp_cache), mc_fp=_mc_fp))
                 if "c36" in pre:
                     s["c36"] = procroots.stale(pre["c36"], lists_of(s["regs"]["r15"], fp_word, fp_cache))
                 for c21 in [k for k in ("c21", "c10", "c36") if k in s]:
@@ -1211,7 +1214,10 @@ class Entry(gdb.Breakpoint):
                 s["c5_gc"] = collections_of(s["regs"]["r15"])
             sp0 = rsp
             walk = FRAMES.walk_frame_chain(ra, lambda o: fp_word(sp0 + o), 8, max(FRAMES.FRAME_CAP + 1, FRAMES.C18_DEPTH))
-            s.update(FRAMES.roots_enter(walk, sp0, lambda k: s["regs"][CSR_REGS[k]], fp_word, lambda w: fingerprint(w, fp_word, fp_cache)))
+            _mc_fp = (lambda w: termfp.match_ctx_orig_fp(w, fp_word, fp_cache)) if (
+                self.callee == "rt.Prim" and s.get("bs_prim") and s["bs_prim"]["op"] in bsmatch.BS_MUTATE_OPS
+            ) else None
+            s.update(FRAMES.roots_enter(walk, sp0, lambda k: s["regs"][CSR_REGS[k]], fp_word, lambda w: fingerprint(w, fp_word, fp_cache), mc_fp=_mc_fp))
             s["c36"] = lists_of(s["regs"]["r15"], fp_word, fp_cache)
             for c21 in [k for k, has in (("c21", "c21" in s or "c21r" in s), ("c10", "c10" in s), ("c36", True)) if has]:
                 # tagged-term slots are compared as terms; raw heap pointers and match bases counted

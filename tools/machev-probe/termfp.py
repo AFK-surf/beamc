@@ -471,3 +471,28 @@ def altered(w, kind):
         _FP_SPAN_CACHE.clear()
         _FP_SPAN_CACHE.update(kept[0])
         _FP_SPAN_BYTES[0] = kept[1]
+
+
+MATCH_CTX_FLAG = 1 << 62  # term_layout::MATCH_CTX_FLAG in SUB_BIN_OFFSET (word 2, p+16)
+
+
+def match_ctx_orig_fp(w, word, cache=None):
+    """Fingerprint a match_ctx's immutable parts (HDR_SUB_BIN 0x28, MATCH_CTX_FLAG, and orig term),
+    ignoring only SUB_BIN_SIZE (p+8) and the low 62 position bits of SUB_BIN_OFFSET (p+16).
+    Returns None unless `w` is a boxed HDR_SUB_BIN with MATCH_CTX_FLAG set and readable orig."""
+    if w is None or (w & 3) != 2:
+        return None
+    p = w - 2
+    hw = word(p)
+    if hw is None or (hw & 0x3F) != 0x28:
+        return None
+    off = word(p + 16)
+    if off is None or not (off & MATCH_CTX_FLAG):
+        return None
+    orig = word(p + 24)
+    if orig is None:
+        return None
+    ofp = fingerprint(orig, word, cache)
+    if ofp is None:
+        return None
+    return "mc:" + ofp

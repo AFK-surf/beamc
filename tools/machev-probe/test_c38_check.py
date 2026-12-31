@@ -123,7 +123,87 @@ def main():
         for line in bad:
             print("FAIL:", line)
         sys.exit(1)
-    print("test_c38_check.py: ok (%d thunk + %d prim negative controls)" % (len(THUNK_RED), len(PRIM_RED)))
+
+    # C21 match_ctx position-update rule (termfp.match_ctx_orig_fp + check.c21_check)
+    import check, termfp
+    mem = bytearray(0x4000)
+    def put64(addr, val):
+        struct.pack_into("<Q", mem, addr, val)
+    def mem_rd(addr, n):
+        return bytes(mem[addr:addr + n]) if 0 <= addr and addr + n <= len(mem) else None
+    def mem_rd64(addr):
+        return struct.unpack_from("<Q", mem, addr)[0] if 0 <= addr and addr + 8 <= len(mem) else None
+    # Heap binary orig at 0x2000 (8 bytes: b"ABCDEFGH")
+    put64(0x2000, (2 << 6) | 0x24)
+    put64(0x2008, 64)
+    mem[0x2010:0x2018] = b"ABCDEFGH"
+    # match_ctx at 0x1000
+    put64(0x1000, (3 << 6) | 0x28)
+    put64(0x1008, 64)
+    put64(0x1010, termfp.MATCH_CTX_FLAG)
+    put64(0x1018, 0x2002)
+    saved_io = (termfp.rd, termfp.rd64, termfp.DEC_LIMIT)
+    try:
+        termfp.rd, termfp.rd64, termfp.DEC_LIMIT = mem_rd, mem_rd64, 1000
+        fp0 = termfp.fingerprint(0x1002, mem_rd64, {})
+        mc0 = termfp.match_ctx_orig_fp(0x1002, mem_rd64, {})
+        if not mc0 or not mc0.startswith("mc:"):
+            bad.append("match_ctx_orig_fp returned %r for valid match_ctx" % (mc0,))
+        # Advance pos 0 -> 8, rem 64 -> 56
+        put64(0x1008, 56)
+        put64(0x1010, 8 | termfp.MATCH_CTX_FLAG)
+        fp1 = termfp.fingerprint(0x1002, mem_rd64, {})
+        mc1 = termfp.match_ctx_orig_fp(0x1002, mem_rd64, {})
+        if fp0 == fp1:
+            bad.append("fingerprint did not change when match_ctx pos moved")
+        if mc0 != mc1:
+            bad.append("match_ctx_orig_fp changed when only pos/rem moved: %s vs %s" % (mc0, mc1))
+        # Ordinary sub-binary (MATCH_CTX_FLAG cleared) -> None
+        put64(0x1010, 8)
+        if termfp.match_ctx_orig_fp(0x1002, mem_rd64, {}) is not None:
+            bad.append("match_ctx_orig_fp accepted ordinary sub-binary without MATCH_CTX_FLAG")
+        # Restore flag and mutate orig byte -> mc_fp must differ
+        put64(0x1010, 8 | termfp.MATCH_CTX_FLAG)
+        mem[0x2010] = ord("X")
+        mc2 = termfp.match_ctx_orig_fp(0x1002, mem_rd64, {})
+        if mc2 == mc0:
+            bad.append("match_ctx_orig_fp did not detect mutated orig binary")
+    finally:
+        termfp.rd, termfp.rd64, termfp.DEC_LIMIT = saved_io
+
+    def c21_ev(callee, op, pre_mc, post_mc):
+        pre = {"c21r": [{"csr": 0, "word": 0x1002, "fp": "aaa"}]}
+        post = {"c21r": [{"word": 0x1002, "fp": "bbb"}], "c21_collected": False}
+        if op is not None:
+            pre["bs_prim"] = {"op": op}
+        if pre_mc is not None:
+            pre["c21r"][0]["mc_fp"] = pre_mc
+        if post_mc is not None:
+            post["c21r"][0]["mc_fp"] = post_mc
+        return {"callee": callee, "pre": pre, "post": post}
+
+    st, fs = collections.Counter(), []
+    check.c21_check(c21_ev("rt.Prim", bsmatch.BS_GET, "mc:x", "mc:x"), st, lambda cl, msg: fs.append(cl))
+    if fs or st[("rt.Prim", "c21-mc-pos-updated")] != 1:
+        bad.append("c21_check rejected valid match_ctx pos update on BS_GET: %s %s" % (st, fs))
+    C21_MC_RED = [
+        ("BS_GET_TAIL non-mutating", c21_ev("rt.Prim", bsmatch.BS_GET_TAIL, "mc:x", "mc:x")),
+        ("BS_START_MATCH non-mutating", c21_ev("rt.Prim", bsmatch.BS_START_MATCH, "mc:x", "mc:x")),
+        ("rt.GcAlloc callee", c21_ev("rt.GcAlloc", bsmatch.BS_GET, "mc:x", "mc:x")),
+        ("orig changed (mc_fp differs)", c21_ev("rt.Prim", bsmatch.BS_GET, "mc:x", "mc:y")),
+        ("MATCH_CTX_FLAG cleared (post mc_fp missing)", c21_ev("rt.Prim", bsmatch.BS_GET, "mc:x", None)),
+    ]
+    for name, ev in C21_MC_RED:
+        st, fs = collections.Counter(), []
+        check.c21_check(ev, st, lambda cl, msg: fs.append(cl))
+        if "C21 R-GC-1" not in fs:
+            bad.append("c21_check %s: expected C21 R-GC-1, got %s" % (name, fs))
+
+    if bad:
+        for line in bad:
+            print("FAIL:", line)
+        sys.exit(1)
+    print("test_c38_check.py: ok (%d thunk + %d prim + %d c21-mc negative controls)" % (len(THUNK_RED), len(PRIM_RED), len(C21_MC_RED)))
 
 
 if __name__ == "__main__":
