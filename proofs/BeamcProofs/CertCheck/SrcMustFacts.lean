@@ -2240,7 +2240,9 @@ theorem clear_vals_spec {vs : Slice BeamcCore.Opt.ssa.ValId} {allow allow' : Sli
           have hvlt' : vv.val < a1.val.length := by scalar_tac
           have hsp := Slice.update_spec a1 vv false hvlt'
           rw [hupd] at hsp
-          exact congrArg (·.val) ((WP.spec_ok aMid).mp hsp)
+          have heq_a : aMid = a1.set vv false := (WP.spec_ok aMid).mp hsp
+          rw [heq_a]
+          simp [Slice.set]
         by_cases hveq : v = vv.val
         · subst hveq
           rw [hval, List.getElem?_set_self (by scalar_tac)] at hv; cases hv
@@ -2458,8 +2460,8 @@ theorem smf_allow_vals_spec {f : SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut
     by_cases hlt : bi1 < alloc.vec.Vec.len pc.f_blocks
     · rw [if_pos hlt] at step
       rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
-      rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
-      by_cases hge : _ >= _
+      rw [bind_eq_ok] at step; obtain ⟨bIdx, -, step⟩ := step
+      by_cases hge : bIdx >= alloc.vec.Vec.len f.blocks
       · rw [if_pos hge] at step
         have hr := ControlFlow.done.inj (Result.ok_injective step)
         subst hr
