@@ -1093,15 +1093,6 @@ enum DecodeFrame {
         pending_key: Option<Term>,
         remaining_pairs: usize,
     },
-    Record {
-        module: Term,
-        name: Term,
-        exported: bool,
-        /// Of [`DecodeState::terms`].
-        fields: Run,
-        values: Run,
-        remaining: usize,
-    },
     Fun {
         start: usize,
         size: usize,
@@ -1137,11 +1128,51 @@ enum DecodeLeaf {
         end: usize,
         integer: crate::heap::BignumBuilder,
     },
+    /// Of a record of many fields: it, with the names so far, and those.
     RecordFields {
-        left: usize,
         record: crate::heap::TupleBuilder,
+        names: Box<Names>,
     },
     Map { outer: usize },
+}
+
+/// The names of a record's fields, which are put in order to see whether one comes twice.
+struct Names {
+    /// So many are still to be read.
+    left: usize,
+    read: Runs<(Eterm, Eterm)>,
+    sorting: Sorting,
+    /// Those before this one are none of those after it.
+    checked: usize,
+}
+
+impl Names {
+    fn new(n: usize) -> Self {
+        let mut read = Runs::new();
+        let sorting = Sorting::new(&mut read, n);
+        Self { left: n, read, sorting, checked: 0 }
+    }
+
+    /// Goes on for a unit once all were read: whether each is there once, when that is known.
+    fn step(&mut self) -> Option<bool> {
+        let mut few = scope::Paced::new(scope::WORDS_PER_RED);
+        while few.more() {
+            if self.checked == 0 {
+                if self.sorting.step(&mut self.read, &mut few)? {
+                    self.checked = 1;
+                }
+                continue;
+            }
+            let names = self.read.of(self.sorting.sorted());
+            let Some(name) = names.get(self.checked) else { return Some(true) };
+            if name.0 == names[self.checked - 1].0 {
+                return Some(false);
+            }
+            self.checked += 1;
+            few.words(1);
+        }
+        None
+    }
 }
 
 #[derive(Default)]
@@ -1379,30 +1410,6 @@ impl<'a, 'h> Decoder<'a, 'h> {
                             *pending_key = Some(val);
                         }
                     }
-                    DecodeFrame::Record {
-                        values, remaining, ..
-                    } => {
-                        state.terms.put(values, val);
-                        *remaining -= 1;
-                        if *remaining == 0 {
-                            let Some(DecodeFrame::Record {
-                                module,
-                                name,
-                                exported,
-                                fields,
-                                values,
-                                ..
-                            }) = frames.pop()
-                            else {
-                                unreachable!()
-                            };
-                            state.value = Some(
-                                self.heap
-                                    .native_record(module, name, exported, state.terms.of(&fields), state.terms.of(&values)),
-                            );
-                            state.terms.give_back(fields);
-                        }
-                    }
                     DecodeFrame::Fun {
                         items, remaining, ..
                     } => {
@@ -1500,10 +1507,16 @@ impl<'a, 'h> Decoder<'a, 'h> {
                             continue;
                         }
                     }
-                    DecodeLeaf::RecordFields { left, record } => {
-                        record.push(Eterm(self.atom()?));
-                        *left -= 1;
-                        if *left == 0 {
+                    DecodeLeaf::RecordFields { record, names } => {
+                        if names.left != 0 {
+                            let name = Eterm(self.atom()?);
+                            record.push(name);
+                            names.sorting.push(&mut names.read, (name, Eterm::NIL));
+                            names.left -= 1;
+                        } else if let Some(is_each_once) = names.step() {
+                            if !is_each_once {
+                                return Err(EtfError::BadTag(RECORD_EXT));
+                            }
                             let DecodeLeaf::RecordFields { record, .. } = leaf else { unreachable!() };
                             frames.push(DecodeFrame::Tuple { tuple: record });
                             continue;
@@ -1763,43 +1776,29 @@ impl<'a, 'h> Decoder<'a, 'h> {
                     };
                     let module = self.atom()?;
                     let name = self.atom()?;
-                    if self.scope_encoding && n > scope::WIDE {
-                        if !scope::has_room((2 * n + 4) * size_of::<Term>()) {
-                            return Err(EtfError::SystemLimit);
-                        }
-                        state.leaf = Some(DecodeLeaf::RecordFields {
-                            left: n,
-                            record: record::begin(&mut self.heap, Eterm(module), Eterm(name), exported, n),
-                        });
-                        continue;
-                    }
-                    // Of the fields, of those sorted, and of the values.
-                    if n > scope::WIDE && !(scope::has_room(3 * size_of::<Term>() * n) && scope::pass(n)) {
+                    // Of the record, and twice of the names with room for something else.
+                    if n > scope::WIDE && !scope::has_room((2 * n + 4 + 4 * n) * size_of::<Term>()) {
                         return Err(EtfError::SystemLimit);
                     }
-                    let mut fields = state.terms.make(n);
-                    for _ in 0..n {
-                        state.terms.put(&mut fields, self.atom()?);
-                    }
-                    let mut sorted: Vec<u64> = state.terms.of(&fields).to_vec();
-                    sorted.sort_unstable();
-                    if sorted.windows(2).any(|w| w[0] == w[1]) {
-                        return Err(EtfError::BadTag(RECORD_EXT));
-                    }
-                    if n == 0 {
-                        state.terms.give_back(fields);
-                        self.heap.native_record(module, name, exported, &[], &[])
-                    } else {
-                        frames.push(DecodeFrame::Record {
-                            module,
-                            name,
-                            exported,
-                            fields,
-                            values: state.terms.make(n),
-                            remaining: n,
-                        });
+                    let mut record = record::begin(&mut self.heap, Eterm(module), Eterm(name), exported, n);
+                    if n > scope::WIDE {
+                        state.leaf = Some(DecodeLeaf::RecordFields { record, names: Box::new(Names::new(n)) });
                         continue;
                     }
+                    let mut names = Vec::with_capacity(n);
+                    for _ in 0..n {
+                        names.push(self.atom()?);
+                        record.push(Eterm(names[names.len() - 1]));
+                    }
+                    names.sort_unstable();
+                    if names.windows(2).any(|two| two[0] == two[1]) {
+                        return Err(EtfError::BadTag(RECORD_EXT));
+                    }
+                    if n != 0 {
+                        frames.push(DecodeFrame::Tuple { tuple: record });
+                        continue;
+                    }
+                    record.finish().0
                 }
                 NEW_FUN_EXT => {
                     let size = self.u32()? as usize;
@@ -2051,13 +2050,8 @@ mod tests {
         let ex = h.export(heap::mk_atom("lists"), heap::mk_atom("map"), 2);
         let r = h.local_ref(&[1, 2, 3]);
         let p = heap::local_pid(42);
-        let rec = h.native_record(
-            heap::mk_atom("rec_mod"),
-            heap::mk_atom("pt"),
-            false,
-            &[heap::mk_atom("x"), heap::mk_atom("y")],
-            &[heap::small(10), heap::small(20)],
-        );
+        let atom = |name| Eterm(heap::mk_atom(name));
+        let rec = record::make(&mut h, atom("rec_mod"), atom("pt"), false, &[atom("x"), atom("y")], &[Eterm::small(10), Eterm::small(20)]).0;
         let t = h.tuple(&[
             big,
             f,
@@ -2117,6 +2111,39 @@ mod tests {
         let t = decode(otp, &mut h).unwrap();
         assert_eq!(heap::format_term(t), "#rec_etf_test:pt{x = 10,y = 20}");
         assert_eq!(encode(t).unwrap(), otp);
+    }
+
+    /// The names of a record's fields are each there once, however many they are.
+    #[test]
+    fn a_record_of_many_fields_has_each_once() {
+        let mut h = crate::heap::HeapFrag::new();
+        for n in [1, scope::WIDE, scope::WIDE + 1, 3000] {
+            let name = |i: usize| Eterm::from_atom(atom::intern(&format!("etf_field_{}", i * 7 % n)).unwrap());
+            let mut names: Vec<_> = (0..n).map(name).collect();
+            let values: Vec<_> = (0..n).map(|i| Eterm::small(i as i64)).collect();
+            for twice in [false, true] {
+                if twice && n > 1 {
+                    names[n - 1] = names[n / 3];
+                }
+                let record = record::make(&mut h, Eterm::OK, Eterm::ERROR, true, &names, &values);
+                let bytes = encode(record.0).unwrap();
+                let (mut job, mut to) = (DecodeJob::new(false), TermHeap::from_alloc(crate::heap::HeapFrag::new()));
+                let mut turns = 0;
+                let back = loop {
+                    turns += 1;
+                    match job.step(&bytes, &mut to, 100) {
+                        Ok((_, None)) => {}
+                        Ok((_, Some((term, _)))) => break Ok(term),
+                        Err(e) => break Err(e),
+                    }
+                };
+                match back {
+                    Ok(term) => assert!(!(twice && n > 1) && term::eq_exact(Eterm(term), record)),
+                    Err(e) => assert!(twice && matches!(e, EtfError::BadTag(RECORD_EXT)), "{n}: {e}"),
+                }
+                assert!(n < 3000 || turns > 30, "{turns}");
+            }
+        }
     }
 
     #[test]

@@ -1,5 +1,5 @@
 //! Arena heap and thin compatibility facade over the runtime's single-source-of-truth
-//! term layouts (`crate::term`, `crate::heap`, `crate::map`, `crate::binary`, `crate::record`),
+//! term layouts (`crate::term`, `crate::heap`, `crate::map`, `crate::binary`),
 //! shared by `nif`, `ets` and `dist`.
 //!
 //! Every boxed term built in a [`Heap`] has the **exact same bit-for-bit memory layout**
@@ -11,7 +11,6 @@ use super::resource::ResourceHdr;
 use crate::binary;
 use crate::heap::{self as rt_heap, TermAlloc};
 use crate::map;
-use crate::record;
 use crate::term::{self, BoxedView, Eterm};
 use beamc_core::abi;
 use core::cmp::Ordering;
@@ -527,26 +526,6 @@ impl<A: TermAlloc> TermHeap<A> {
             uniq,
         );
         rt_heap::make_fun(self, fe, as_eterms(free)).0
-    }
-
-    /// Builds a canonical `HDR_NATIVE_RECORD` term.
-    pub fn native_record(
-        &mut self,
-        module: Term,
-        name: Term,
-        exported: bool,
-        fields: &[Term],
-        values: &[Term],
-    ) -> Term {
-        record::make(
-            self,
-            Eterm(module),
-            Eterm(name),
-            exported,
-            as_eterms(fields),
-            as_eterms(values),
-        )
-        .0
     }
 
     /// Builds a canonical map (flat `<= 32` keys, HAMT `> 32` keys); later duplicates win

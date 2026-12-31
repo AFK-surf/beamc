@@ -964,7 +964,7 @@ mod tests {
         let pid = Eterm(nif.ext_pid(node.0, 2, 3, 4));
         let port = Eterm(nif.ext_port(node.0, 5, 6));
         let ext_ref = Eterm(nif.ext_ref(node.0, 7, &[8, 9, 10]));
-        let record = Eterm(nif.native_record(key.0, key.0, true, &[key.0], &[small.0]));
+        let record = crate::record::make(&mut nif, key, key, true, &[key], &[small]);
         let terms = [float, positive, negative, big, small, sub, reference, export, fun, resource,
                      empty_tuple, empty_map, map, pid, port, ext_ref, record];
         // Deterministically vary the shapes, tails and leaves. The depth crosses multiple
