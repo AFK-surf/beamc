@@ -958,12 +958,26 @@ theorem one_op_new_CallRt {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt x0 x1) pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub')) :
     New (OpQ ar ar' (.CallRt x0 x1)) p p' ∧ StepNB r := by
-  unfold mach_verify.segprod.one_op at h
-  simp only at h
-  constructor
-  · show New NotBr p p'
-    new_auto
-  · nb_auto
+  cases x0 with
+  | ApplyMfa =>
+    obtain ⟨⟨-, -, h1⟩ | ⟨-, -, h1, -, -⟩ | ⟨-, h1, -, -⟩, -⟩ := one_op_applyMfa h
+    · exact ⟨apply_mfa_tail_new h1, apply_mfa_tail_nb h1⟩
+    · refine ⟨apply_handler_call_new h1, ?_⟩
+      rcases apply_handler_call_cases h1 with ⟨⟨_, rfl⟩, -⟩ | ⟨_, _, _, _, rfl, -⟩
+      · intro _ _ hk; cases hk
+      · intro _ _ hk; cases hk; trivial
+    · exact ⟨apply_mfa_call_new h1, apply_mfa_call_nb h1⟩
+  | ApplyFun =>
+    obtain ⟨⟨-, h1⟩ | ⟨-, h1, -, -⟩, -⟩ := one_op_applyFun h
+    · exact ⟨apply_mfa_tail_new h1, apply_mfa_tail_nb h1⟩
+    · exact ⟨apply_mfa_call_new h1, apply_mfa_call_nb h1⟩
+  | _ =>
+    unfold mach_verify.segprod.one_op at h
+    simp only at h
+    constructor
+    · show New NotBr p p'
+      new_auto
+    · nb_auto
 
 set_option maxHeartbeats 1000000 in
 theorem one_op_new_TailJmpFunc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}

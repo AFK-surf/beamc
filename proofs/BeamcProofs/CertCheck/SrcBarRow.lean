@@ -647,8 +647,13 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
           obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
           obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
           obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-          exact (hbadB (by unfold certcheck_mach.path_check.B_CALL_APPLY certcheck_mach.path_check.B_PRIM; decide)
-            (Option.some.inj (Result.ok_injective hkey)).symm hpbo).elim
+          obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
+          split at hkey
+          · obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
+            exact (hbadB (by unfold certcheck_mach.path_check.B_CALL_APPLY certcheck_mach.path_check.B_PRIM; decide)
+              (Option.some.inj (Result.ok_injective hkey)).symm hpbo).elim
+          · exact (hbadB (by unfold certcheck_mach.path_check.B_CALL_APPLY certcheck_mach.path_check.B_PRIM; decide)
+              (Option.some.inj (Result.ok_injective hkey)).symm hpbo).elim
         | Send _ _ _ _ =>
           obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
           exact (hbadB (by unfold certcheck_mach.path_check.B_SEND certcheck_mach.path_check.B_PRIM; decide)

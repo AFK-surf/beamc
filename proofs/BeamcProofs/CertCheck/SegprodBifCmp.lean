@@ -420,9 +420,20 @@ theorem one_op_extB_CallRt {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mac
     {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt x0 x1) pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub')) : ExtB p p' := by
-  unfold mach_verify.segprod.one_op at h
-  simp only at h
-  extb_auto
+  cases x0 with
+  | ApplyMfa =>
+    obtain ⟨⟨-, -, h1⟩ | ⟨-, -, h1, -, -⟩ | ⟨-, h1, -, -⟩, -⟩ := one_op_applyMfa h
+    · exact apply_mfa_tail_extB h1 (by unfold mach_verify.segprod.B_TAIL_APPLY mach_verify.segprod.B_BIFCMP; decide)
+    · exact apply_handler_call_extB h1 (by unfold mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_BIFCMP; decide)
+    · exact apply_mfa_call_extB h1 (by unfold mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_BIFCMP; decide)
+  | ApplyFun =>
+    obtain ⟨⟨-, h1⟩ | ⟨-, h1, -, -⟩, -⟩ := one_op_applyFun h
+    · exact apply_mfa_tail_extB h1 (by unfold mach_verify.segprod.B_TAIL_FUN mach_verify.segprod.B_BIFCMP; decide)
+    · exact apply_mfa_call_extB h1 (by unfold mach_verify.segprod.B_CALL_FUN mach_verify.segprod.B_BIFCMP; decide)
+  | _ =>
+    unfold mach_verify.segprod.one_op at h
+    simp only at h
+    extb_auto
 
 set_option maxHeartbeats 1000000 in
 theorem one_op_extB_GrowStack {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
@@ -617,7 +628,7 @@ theorem step_bifcmp_op {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.ma
       obtain ⟨ho, -⟩ := BeamcProofs.RouteB.E2.one_op_raise h
       cases ho
     case ApplyMfa =>
-      obtain ⟨-, -, -, -, _, _, ho⟩ := one_op_applyMfa_step h
+      obtain ⟨-, -, -, _, _, _, _, ho⟩ := one_op_applyMfa_step h
       exact absurd (bar_op_eq ho).symm b_call_apply_ne'
     case ApplyFun =>
       obtain ⟨-, -, -, -, _, _, ho⟩ := one_op_applyFun_step h
