@@ -768,6 +768,11 @@ impl TimerRef {
         let ended = self.dest.is_local_pid() && !scope::is_alive_anywhere(self.dest);
         (!ended).then(|| self.deadline.saturating_sub(now))
     }
+
+    /// Takes the timer off its wheel, unless it is firing. Whoever took `self` out of `timer_refs` does this.
+    pub(crate) fn cancel(&self, tref: u64) {
+        runtime().schedulers[self.scheduler].remove_send_timer(self.node, tref);
+    }
 }
 
 enum TimerKind {
@@ -4971,7 +4976,7 @@ pub fn cancel_timer(tref: u64) -> Option<u64> {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .remove(&tref)?;
-    rt.schedulers[timer.scheduler].remove_send_timer(timer.node, tref);
+    timer.cancel(tref);
     timer.remaining(rt.now_ms_up())
 }
 

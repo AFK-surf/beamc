@@ -7,10 +7,10 @@
 %% The processes of a scope hold no more memory than its limit, take no more of a processor than
 %% one process does, and share nothing with the rest of the program: names, tables, atoms made at
 %% run time and all else of theirs is their own, they reach no files, no network and no other
-%% process than those whose pids they were given, and when the scope ends all of it is gone.
-%% Nothing the code of an Island does can break that. What it sends, returns or is called with is
-%% copied, and must not hold funs or ports, nor atoms that the program was not built with when it
-%% comes out of the scope.
+%% process than those whose pids they were given, and when the scope ends all of it is gone
+%% but for messages it sent that are still to be received. Nothing the code of an Island does can
+%% break that. What it sends, returns or is called with is copied, and must not hold funs or ports,
+%% nor atoms that the program was not built with when it comes out of the scope.
 %%
 %% The entry of a scope is written where it is started, as `fun plugin:render/1': anywhere else the
 %% compiler refuses a function of an Island.

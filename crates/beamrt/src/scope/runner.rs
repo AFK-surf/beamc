@@ -60,6 +60,8 @@ struct Watched {
 struct Ending {
     outcome: Outcome,
     shard: usize,
+    /// The scope's timers that are still to be cancelled.
+    timers: std::collections::hash_map::IntoIter<u64, scheduler::TimerRef>,
 }
 
 /// What the owner is told, as the runner's exit reason.
@@ -208,7 +210,7 @@ impl Runner {
         loop {
             if self.ending.is_none() {
                 let outcome = if p.pending_exit.is_some() { Some(Outcome::Stopped) } else { self.outcome() };
-                self.ending = outcome.map(|outcome| Ending { outcome, shard: 0 });
+                self.ending = outcome.map(|outcome| Ending { outcome, shard: 0, timers: Default::default() });
             }
             if p.ctx.reds_left <= 0 {
                 return Some(Y_YIELD);
@@ -386,9 +388,13 @@ impl Runner {
 
     /// Cancels one of the scope's timers, if there is one.
     fn cancel_timer(&mut self, p: &mut Process) -> bool {
-        let first = self.scope.timer_refs.lock().unwrap_or_else(|e| e.into_inner()).keys().next().copied();
+        let timers = &mut self.ending.as_mut().expect("the scope is ending").timers;
         p.ctx.reds_left -= VISIT_REDS;
-        first.map(scheduler::cancel_timer).is_some()
+        if timers.len() == 0 {
+            // All at once: to look for the first one left each time takes longer the more are gone.
+            *timers = std::mem::take(&mut *self.scope.timer_refs.lock().unwrap_or_else(|e| e.into_inner())).into_iter();
+        }
+        timers.next().map(|(tref, timer)| timer.cancel(tref)).is_some()
     }
 
     fn finish(self) -> OwnedTerm {
@@ -890,6 +896,24 @@ pub(crate) mod tests {
             });
             let (s, scope) = started(h, 64 * MB, entry, Eterm::NIL);
             assert_eq!(outcome(h, &s, &scope), "{returned,normal}");
+        });
+    }
+
+    /// Were the timers looked for one by one, this would take minutes.
+    #[test]
+    fn a_scope_with_many_timers_ends() {
+        owner(|h| {
+            let entry = body(|h| {
+                for i in 0..400_000 {
+                    scheduler::send_after(3_600_000, h.pid(), OwnedTerm::immediate(Eterm::OK));
+                    if i % 1000 == 0 {
+                        h.yield_now();
+                    }
+                }
+            });
+            let (s, scope) = started(h, 512 * MB, entry, Eterm::NIL);
+            assert_eq!(outcome(h, &s, &scope), "{returned,normal}");
+            assert_eq!(scope.account().used(), 0);
         });
     }
 
