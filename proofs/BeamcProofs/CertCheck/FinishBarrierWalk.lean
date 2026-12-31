@@ -74,7 +74,8 @@ theorem cohGrow_fv (R : Reads) {ar ar' : Arena} {st : MState}
   have ρold : ∀ x, x < n0 → ρx (wArena ar') n0 E ρ φ fv flv x = ρ x := fun x hx => ρx_old hx
   have φold : ∀ x, x < n0 → φx (wArena ar') n0 E ρ φ fv flv x = φ x := fun x hx => φx_old hx
   refine ⟨pv', fv', ⟨fun r x hx => ?_, fun hne => ?_, ?_, ?_, hc.hm.view⟩, noOvf, small, hc.mem8,
-    hc.region.extend rfl rfl rb ρold (BeamcProofs.CertCheck.Region.RegionSame.refl st)⟩
+    hc.region.extend rfl rfl rb ρold (BeamcProofs.CertCheck.Region.RegionSame.refl st),
+    hc.memSpCtx.extend pre wf (fun x hx => (bm x hx).1) ρold⟩
   · rw [ρold x (ba.2.1 r x hx)]; exact hc.hm.regs r x hx
   · have hlt : st.flags.val < n0 := by
       rcases ba.2.2 with h0 | h0
@@ -156,6 +157,27 @@ theorem laneRepr_mono {h h' : BeamcProofs.Sim.HeapView} (le : h.Le h') {t : Beam
   · exact BeamcProofs.Sim.FullRepr.mono le r
   all_goals exact r
 
+/-- **Nodes made live, the view grown** (the paired results of a barrier, P1 12-18 on LV 04:30):
+`Coh` stays true when the live set gains nodes `L` whose words represent their values in the new
+view `h` (`live` is read only by `PathVal.value`), and the view grows. -/
+theorem coh_relive {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads} {ar : Arena}
+    {st : MState} {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
+    (c : Coh Zn R ar st E ρ φ) (L : Nat → Prop) {h : BeamcProofs.Sim.HeapView} (le : E.view.Le h)
+    (hview : h = E.memAt.view st.epoch.val)
+    (hL : ∀ i, L i → ∃ t v, E.valNode i = some (t, v) ∧ BeamcProofs.Sim.LaneRepr h t (ρ i) v) :
+    Coh Zn R ar st { E with live := fun i => E.live i ∨ L i, view := h } ρ φ := by
+  obtain ⟨pv, fv, hm, no, sm, m8, rg, msc⟩ := c
+  have hv := pv.value
+  refine ⟨?_, fv, ⟨hm.regs, hm.flags, hm.mem, hm.facts, hview⟩, no, sm, m8, ?_, msc⟩
+  · cases pv
+    constructor
+    · rintro i (hl | hl) hn
+      · obtain ⟨t, v, h1, h2⟩ := hv i hl hn
+        exact ⟨t, v, h1, laneRepr_mono le h2⟩
+      · exact hL i hl
+    all_goals assumption
+  · cases rg; constructor <;> assumption
+
 /-- The paired results a barrier's new state names: old `Val` nodes held by a register or
 appended as a term fact. -/
 def PairedNamed (ar : Arena) (st' : MState) (terms : Slice U32) (y : Nat) : Prop :=
@@ -213,7 +235,7 @@ theorem cohAtP_repin_fresh {P : WEnv → Prop} (hP : FrameStable P) (R : Reads) 
       simp only [List.foldl_cons, ρ', Function.update_of_ne h1.1, Function.update_of_ne h1.2]
       exact ih _ fun e he => hall e (by simp [he])
   have hc' : Coh Zn R ar st E' ρ' φ := by
-    refine ⟨?_, ?_, ?_, hc.noOvf, hc.small, hc.mem8, ?_⟩
+    refine ⟨?_, ?_, ?_, hc.noOvf, hc.small, hc.mem8, ?_, ?_⟩
     · refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
       · intro i hl hv
         obtain ⟨nd, hnd⟩ : ∃ nd, (wArena ar)[i]? = some nd := by
@@ -329,6 +351,9 @@ theorem cohAtP_repin_fresh {P : WEnv → Prop} (hP : FrameStable P) (R : Reads) 
             · exact absurd (Result.ok_injective hcr) (by simp [certcheck_mach.RG_NONE, certcheck_mach.RG_CURSOR])
           · exact absurd (Result.ok_injective hcr) (by simp [certcheck_mach.RG_NONE, certcheck_mach.RG_CURSOR])
         rw [hρ_ne (hncs b hmem)]; exact hc.region.cursor b k' w' hw' hcr
+    · intro e b off0 he hbo hbc
+      rw [hρ_ne (fun heq => hns (.inr (.inl ⟨e, he, .inl heq⟩)))]
+      exact hc.memSpCtx e b off0 he hbo hbc
   refine ⟨ba, bm, rb, lb, E', ρ', φ, hc', opq, cv, ?_, ll, vw, ?_, ecm, ema, evn, ?_, ?_⟩
   · intro p hp
     unfold LitTrue

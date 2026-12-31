@@ -332,9 +332,9 @@ theorem prem (Zn : BeamcProofs.CertCheck.Region.Zones) :
     intro r a hm
     rw [BeamcProofs.CertCheck.ApplyGcMem.Step.homes step] at hm
     exact (home_sp r a hm).up (wArena_prefix step.1.1)
-  refine gcMach_of_site (csrW := c1) out (fun ad w hm => by cases hm) homes1
+  refine gcMach_of_site (csrW := c1) (pin := _) out (fun ad w hm => by cases hm) homes1
     (fun ad w hm => by cases hm) (fun p hp => by cases hp) ?_ ?_
-    (BeamcProofs.CertCheck.SlotAddrNoVal.addrNoVal_of_out out homesSp) ?_ ?_ _
+    (BeamcProofs.CertCheck.SlotAddrNoVal.addrNoVal_of_out out homesSp) ?_ ?_
   · intro E ρ φ _ _ evn
     exact ⟨fun _ _ _ _ t v h => (by rw [evn] at h; cases h),
       fun _ _ _ t v h => (by rw [evn] at h; cases h)⟩
@@ -344,7 +344,7 @@ theorem prem (Zn : BeamcProofs.CertCheck.Region.Zones) :
     show ma ep.val = some m1
     have : ep.val = 1 := by rw [hep, hep1]; rfl
     rw [this]; rfl
-  · refine ⟨fun E ρ φ _ hf _ _ le => ⟨id, view, rfl,
+  · refine ⟨fun E ρ φ _ hf _ _ _ le => ⟨id, view, rfl,
       ⟨rfl, hf.2.1, hf.2.2⟩, (fun h => by cases h), fun _ _ => rfl,
       fun _ _ => ⟨fun _ => rfl, fun _ h => h⟩,
       fun ad w hm => (by cases hm), fun _ _ _ h => h.mono le, fun b k w _ hw _ => ?_⟩, fun _ _ _ _ _ => rfl,
@@ -370,7 +370,7 @@ theorem caller_root_moves : ∃ Zn,
     rfl rfl rfl rfl rfl (by decide)
   refine ⟨Zn, before hz, ?_, by decide⟩
   refine cohAtP_applyGc_pin (wordStable_frame _ _ _).frame (wordStable_frame _ _ _).frame (rd m0) (rd m1) gc_run
-    (before hz) facts ?_ (inArena 1#u32 _) (prem Zn)
+    (before hz) facts ?_ (inArena 1#u32 _) (prem Zn) (by simp [st, alloc.vec.Vec.new])
   intro i w _ h
   exact noVal h
 

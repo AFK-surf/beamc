@@ -275,6 +275,7 @@ theorem iter_slot (R : Reads) (s : opt_verify.seg.Segment)
       change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
       split at h
       · obtain ⟨carry, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨st2a, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         obtain ⟨st2, hne, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         have e := Result.ok_injective h
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e

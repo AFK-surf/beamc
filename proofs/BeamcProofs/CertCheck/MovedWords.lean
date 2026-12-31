@@ -201,10 +201,11 @@ theorem alloc_sound (G : Epochs f V a ps ep Ev rv hv Mv) {e : U32} (le : e.val �
     · rw [h1, h2, h3, h4, hslo, hshi]; exact E.now he
     · exact absurd h n2
     · rw [h1, h2, h3, h4, hslo, hshi]; exact E.past he p hp pe
-  obtain ⟨m8, r63, hle, hal, hst, hctx_ap⟩ := reg n1 n2 pos
+  obtain ⟨m8, r63, hle, hal, hst, hsca, hctx_ap⟩ := reg n1 n2 pos
   have C : Ctx f V (Ev e.val) (rv e.val) a q (hv e.val) (Mv e.val) :=
     { nov := G.nov, bd := G.bd, pv := E.pv, small := G.small, vsem := E.vsem, wfrom := from_sound G le sd hq
-      vle := E.vle, mem8 := m8, hroom := r63, hle := hle, halign := hal, hreg := hst, ctx_apart := hctx_ap }
+      vle := E.vle, mem8 := m8, hroom := r63, hle := hle, halign := hal, hreg := hst
+      ctx_apart := hctx_ap }
   exact AllocWordSoundThm C ar a1 v w work work1 run ne fr x hx
 
 /-! ## One look -/

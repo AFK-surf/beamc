@@ -72,6 +72,7 @@ theorem cohAt_start_prophecy {Zn' : BeamcProofs.CertCheck.Region.Zones}
     (region : BeamcProofs.CertCheck.Region.RegionFacts Zn'
       (collectEnv (wArena ar) (startEnv E cm st.epoch.val R.mem) ρ φ ρ live')
       (collectVal (wArena ar) (startEnv E cm st.epoch.val R.mem) ρ φ ρ) st)
+    (memSpCtx : MemSpCtx Zn' ar ρ st.mem.val)
     (factsLen : st.mem_facts.val ≤ st.mem.val.length) (sia : InArena (ar, st))
     (live : ∀ x, StateNodeF st x →
       (Stable (wArena ar) st.epoch.val ub x ∧ BeamcProofs.CertCheck.WalkGc.UnbLive (wArena ar) ub live' x) ∨
@@ -98,6 +99,10 @@ theorem cohAt_start_prophecy {Zn' : BeamcProofs.CertCheck.Region.Zones}
       · exact .inr (.inl ⟨hc.hm.regs r x hx, w, hw, hk⟩))
     flags memEnv (fun e he => by
       obtain ⟨w8, s1, s2, rd⟩ := memSt e he
-      exact ⟨w8, by rw [ev _ s1, ev _ s2]; exact rd⟩) region factsLen sia live lb hlt
+      exact ⟨w8, by rw [ev _ s1, ev _ s2]; exact rd⟩) region
+    (fun x b off0 hx hbo hbc => by
+      rw [ev _ (memSt x hx).2.1]
+      exact memSpCtx x b off0 hx hbo hbc)
+    factsLen sia live lb hlt
     (fun p hp => ⟨kept p hp, fun _ _ _ _ => rfl⟩) litsLive
     vw opf rfl rfl rfl

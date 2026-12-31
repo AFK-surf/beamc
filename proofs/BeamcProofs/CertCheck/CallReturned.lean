@@ -151,19 +151,21 @@ def CallEnd (X : CutCtx World) (A : WArena) (hv' : HeapView) (R' : Reads) (st2 :
 /-- **A held result's pin after the barrier is a register's word.** -/
 theorem barPin_held {ps' : certcheck_mach.path_check.P}
     {st2 : certcheck_mach.MState} {npin fz : Nat → Option (BitVec 64)}
+    {mv : Nat → Option (BitVec 64)}
     {R' : Reads} {r : Std.U32} (np : ¬ Pend ps' r.val)
     (held : ∃ q, RegHolds st2 q r.val) :
-    ∃ q, RegHolds st2 q r.val ∧ barPin ps' npin fz st2 R' r.val = some (R'.reg q) :=
+    ∃ q, RegHolds st2 q r.val ∧ barPin ps' npin fz st2 R' mv r.val = some (R'.reg q) :=
   ⟨_, Classical.choose_spec held, by unfold barPin; rw [if_neg np, dif_pos held]⟩
 
 /-- It represents what the call's register does (`LeftWord`). -/
 theorem leftWord_of_row {ps' : certcheck_mach.path_check.P}
     {st2 : certcheck_mach.MState} {npin fz : Nat → Option (BitVec 64)}
+    {mv : Nat → Option (BitVec 64)}
     {R' : Reads} {hv' : HeapView} {r : Std.U32} {v : FullVal} (np : ¬ Pend ps' r.val)
     (held : ∃ q, RegHolds st2 q r.val)
     (row : ∀ q, RegHolds st2 q r.val → LaneRepr hv' .Term (R'.reg q) v) :
-    LeftWord hv' (barPin ps' npin fz st2 R') r v := by
-  obtain ⟨q, hq, hpin⟩ := barPin_held (npin := npin) (fz := fz) (R' := R') np held
+    LeftWord hv' (barPin ps' npin fz st2 R' mv) r v := by
+  obtain ⟨q, hq, hpin⟩ := barPin_held (npin := npin) (fz := fz) (mv := mv) (R' := R') np held
   exact ⟨_, hpin, row q hq⟩
 
 private theorem pair_barrier_op_cr {f : BeamcCore.Opt.ssa.SsaFunction} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
@@ -673,8 +675,7 @@ private theorem step_pairs_uniq {World : Type} {X : CutCtx World} {pi ci : Std.U
 
 set_option maxHeartbeats 1000000 in
 /-- **`SrcPart` across a paired barrier whose call has ended.** `run`, `stop`: the source's silent run to the
-row, one for every path; `back`: how the call ended there, back with a value or raised (`CallEnd`); `one`: a register
-holds the result of a call with one. -/
+row, one for every path; `back`: how the call ended there, back with a value or raised (`CallEnd`). -/
 theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} (hA : Accepted X pi ci ar0 w0) {i : Nat}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
@@ -714,11 +715,12 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
     (stop : AtBarrier X.f X.base σ1)
     (back : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
       CallEnd X (wArena ar2) (H (i + 1)) (RR ar0 w0 (i + 1)) st2 bar.results.val σ1 σ')
+    {mv : Nat → Option (BitVec 64)}
     -- a path on which the row raised, at a call that returned
     (off : RaisedOff X) (small : X.f.blocks.val.length < 2 ^ 32) :
     SrcPart X c σ' pi ci ar0 w0 ps' (excVn psT ps' npin vn) (pwOf X RR H ci pi ar0 w0) st2.epoch.val
-        (LeftWord (H (i + 1)) (barPin ps' npin fz st2 (RR ar0 w0 (i + 1)))) ∨
-      SrcOff X pi ci ar0 w0 ps' st2.epoch.val (barPin ps' npin fz st2 (RR ar0 w0 (i + 1))) := by
+        (LeftWord (H (i + 1)) (barPin ps' npin fz st2 (RR ar0 w0 (i + 1)) mv)) ∨
+      SrcOff X pi ci ar0 w0 ps' st2.epoch.val (barPin ps' npin fz st2 (RR ar0 w0 (i + 1)) mv) := by
   have no2 : ar2.overflow = false := fa2.2.2.1
   obtain ⟨vals, ar1, res, terms, hv, L1, hfin, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
   obtain ⟨bar0, hbar0⟩ : ∃ bar, ps'.bars.val[psT.bars.val.length]? = some bar := by
@@ -726,12 +728,19 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
   have B := back bar0 hbar0
   have resV : ResVal ps' ar2 := by
     unfold TgtAt at ht
-    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, -, -, hpr, -, hsm, -, hw⟩ := ht
+    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, -, -, hpr, -, hsm, -, -, hasp, hw⟩ := ht
+    obtain ⟨p4s, o4s, -, ⟨ws0, hps0⟩⟩ := apply_src_projs_fields hasp
     have w2 := (hw.iter hi).event hte
     have no4 : ar4.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows
-      (walkRun_grow R0 gcG (barGrows gcG) w2 (.inl rfl)) no2
-    exact BeamcProofs.CertCheck.ResVal.resVal_run R0 gcG w2 (.inl rfl)
-      (BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := startP env rd lits bf br tr al) rfl hpr no4)
+      (BeamcProofs.CertCheck.LiveWalk.grows_trans ⟨p4s, o4s⟩
+        (walkRun_grow R0 gcG (barGrows gcG) w2 (.inl rfl))) no2
+    have h0 : ResVal ps0 ar4s := by
+      intro e he v hv
+      rw [hps0] at he
+      rcases BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := startP env rd lits bf br tr al X.abi.stack_lo X.abi.stack_hi) rfl hpr no4 e he v hv with ⟨k, hk⟩ | ⟨j, hj⟩
+      · exact .inl ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? p4s hk⟩
+      · exact .inr ⟨j, BeamcProofs.CertCheck.AddSound.prefix_getElem? p4s hj⟩
+    exact BeamcProofs.CertCheck.ResVal.resVal_run R0 gcG w2 (.inl rfl) h0
   have hbar0_eq : bar0 = { step, op, imm, args, results := res, epoch := st.epoch } := by
     rw [hbars] at hbar0
     exact Option.some.inj (hbar0.symm.trans List.getElem?_concat_length)
@@ -740,17 +749,26 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
   have no1 : ar1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gF no2
   have ht_copy := ht
   unfold TgtAt at ht
-  obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr_t, al_t, -, -, hpr, -, hsm, -, hw⟩ := ht
+  obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr_t, sp_t, ar4s, st2s, ps0, al_t, -, -, hpr, -, hsm, -, -, hasp, hw⟩ := ht
   have ht := ht_copy
+  obtain ⟨p4s, o4s, -, ⟨ws0, hps0⟩⟩ := apply_src_projs_fields hasp
   have hbr_eq : psT.bar_res = br := by
     have := BeamcProofs.CertCheck.ResVal.walkRun_barRes hw
+    rw [hps0] at this
     simpa [startP] using this
   have hbr_eq' : ps'.bar_res = psT.bar_res := BeamcProofs.CertCheck.ResVal.tgtEvent_barRes hte
   have no4 : ar4.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows
-    (walkRun_grow R0 gcG (barGrows gcG) ((hw.iter hi).event hte) (.inl rfl)) no2
-  have resV_ar : ResVal psT ar := BeamcProofs.CertCheck.ResVal.resVal_run R0 gcG (hw.iter hi)
-    (.inr fun _ h => by cases h)
-    (BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := startP env rd lits bf br tr_t al_t) rfl hpr no4)
+    (BeamcProofs.CertCheck.LiveWalk.grows_trans ⟨p4s, o4s⟩
+      (walkRun_grow R0 gcG (barGrows gcG) ((hw.iter hi).event hte) (.inl rfl))) no2
+  have resV_ar : ResVal psT ar := by
+    have h0 : ResVal ps0 ar4s := by
+      intro e he v hv
+      rw [hps0] at he
+      rcases BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := startP env rd lits bf br tr_t al_t X.abi.stack_lo X.abi.stack_hi) rfl hpr no4 e he v hv with ⟨k, hk⟩ | ⟨j, hj⟩
+      · exact .inl ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? p4s hk⟩
+      · exact .inr ⟨j, BeamcProofs.CertCheck.AddSound.prefix_getElem? p4s hj⟩
+    exact BeamcProofs.CertCheck.ResVal.resVal_run R0 gcG (hw.iter hi)
+      (.inr fun _ h => by cases h) h0
   have notPend_res : ∀ r ∈ bar0.results.val, ¬ Pend ps' r.val := by
     intro r hr hp
     rw [hbar0_eq] at hr
@@ -918,7 +936,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
     have pre : y.1.nodes.val <+: ar.nodes.val :=
       rtg_grow R0 gcG (b := ((ar, st, cur, certcheck_mach.Ev.Barrier step op imm args, false), psT))
         (Relation.ReflTransGen.single (.iter (ps := psT) hi)) (.inr fun _ h => by cases h)
-    by_cases hoff : SrcOff X pi ci ar0 w0 ps' st2.epoch.val (barPin ps' npin fz st2 (RR ar0 w0 (i + 1)))
+    by_cases hoff : SrcOff X pi ci ar0 w0 ps' st2.epoch.val (barPin ps' npin fz st2 (RR ar0 w0 (i + 1)) mv)
     · exact .inr hoff
     · refine .inl ?_
       intro arS0 psS0 wS0 hs
@@ -1168,11 +1186,12 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
                   { step := 0#u32, choice := 0#u32 } tr := by
                 unfold CurRun; simpa [BeamcProofs.Ssa.deref_val] using crun
               rw [show psS0.bars = psET.bars from congrArg (·.1) hlogT]
-              exact BeamcProofs.CertCheck.CutWalk.bars_pairwise_lt sf wET rfl cr0 rfl
+              exact BeamcProofs.CertCheck.CutWalk.bars_pairwise_lt sf wET rfl cr0 (by simp [startP, hps0])
             have huniq := step_pairs_uniq (step := step) hA hs hpc hpx hne hpwS
             have hbr := BeamcProofs.CertCheck.ResVal.walkRun_barRes hw
             obtain ⟨⟨e0, he0, hst0⟩, he_len⟩ := BeamcProofs.CertCheck.CutWalk.paired_results_mapGet_entry
               hpr hpz_mem huniq hsr (by rw [hbw_eq]; exact h2.hsb) (by rw [ek0]; exact hMk) ⟨_, hMkey⟩
+            rw [hps0] at hbr
             dsimp only [BeamcProofs.CertCheck.CutWalk.startP] at hbr
             rw [← hbr] at he0 he_len
             obtain ⟨v0, hv0⟩ := BeamcProofs.CertCheck.CutWalk.lastAt_some ⟨e0, he0, hst0⟩

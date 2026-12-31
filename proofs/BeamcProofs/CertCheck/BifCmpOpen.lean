@@ -87,6 +87,7 @@ theorem bifcmp_epoch_lt {P : WEnv → Prop} (hP : FrameStable P) (R : Reads) (s 
   subst hb1
   obtain ⟨carry, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨st3, hst3, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨st4, hst4, h⟩ := (bind_eq_ok _ _ _).mp h
   have e := Result.ok_injective h
   simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
   obtain ⟨rfl, rfl, -, -, -⟩ := e
@@ -102,13 +103,15 @@ theorem bifcmp_epoch_lt {P : WEnv → Prop} (hP : FrameStable P) (R : Reads) (s 
     rcases s12 with ⟨he, -⟩ | hl
     · omega
     · omega
-  obtain ⟨ie, ve, hie, -, est3⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hst3
-  have hiv : ie.val = st2.epoch.val + 1 := by
-    have := UScalar.add_equiv st2.epoch 1#u32
+  obtain ⟨Tnk, -, hst3_eq⟩ := BeamcProofs.CertCheck.FinishBarrier.name_known_shape hst3
+  have e23 : st3.epoch = st2.epoch := by rw [hst3_eq]
+  obtain ⟨ie, ve, hie, -, est4⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hst4
+  have hiv : ie.val = st3.epoch.val + 1 := by
+    have := UScalar.add_equiv st3.epoch 1#u32
     rw [hie] at this; simp at this; simpa using this.2.1
-  rw [est3]
+  rw [est4]
   show st.epoch.val < ie.val
-  rw [hiv, ← e01]
+  rw [hiv, e23, ← e01]
   omega
 
 /-- **`memOpen` at a `B_BIFCMP` opening**: on a run with `SLOT-MONO`, the point `j` after a

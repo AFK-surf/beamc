@@ -3,6 +3,7 @@ import BeamcProofs.CertCheck.WalkPrefix
 import BeamcProofs.CertCheck.TgtBarrier
 import BeamcProofs.CertCheck.SlotAddrNoVal
 import BeamcProofs.CertCheck.CutEndLabel
+import BeamcProofs.CertCheck.FinishBarrier
 
 /-!
 # The CSR homes and the stack window along the target walk (`CSR-HOME-STABLE` / `SLOT-ADDR-NOVAL` wiring, LV)
@@ -281,6 +282,13 @@ theorem finishBarrier_fixed (R : BeamcProofs.SsaSym.W.Reads)
           obtain ⟨-, -, rfl, -⟩ := e
           exact g1
         · change (Std.bind _ _) = _ at h
+          peel_bind h as nc
+          peel_bind h as st2a with hnk
+          have hst2a : fixedPart st2a = fixedPart st1 := by
+            split at hnk
+            · obtain ⟨T', -, rfl⟩ := BeamcProofs.CertCheck.FinishBarrier.name_known_shape hnk
+              rfl
+            · cases Result.ok_injective hnk; rfl
           peel_bind h as st2 with hne
           peel_bind h as cm
           peel_bind h as v
@@ -288,7 +296,7 @@ theorem finishBarrier_fixed (R : BeamcProofs.SsaSym.W.Reads)
           peel_bind h as v1
           ok_inj h
           obtain ⟨-, -, rfl, -⟩ := h
-          exact (finishBarrierLoop2_fixed hl).trans ((newEpoch_fixed hne).trans g1)
+          exact (finishBarrierLoop2_fixed hl).trans ((newEpoch_fixed hne).trans (hst2a.trans g1))
       · ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; rfl
     · ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; rfl
   · ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; rfl
@@ -398,6 +406,8 @@ theorem iter_fixed (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segment)
       change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
       split at h
       · obtain ⟨carry, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨st2a, hnk, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨T', -, rfl⟩ := BeamcProofs.CertCheck.FinishBarrier.name_known_shape hnk
         obtain ⟨st2, hne, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         have e := Result.ok_injective h
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
@@ -504,7 +514,7 @@ theorem tgt_event_fixed (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt
       peel_bind h as v13
       peel_bind h
       peel_bind h as b1
-      have est : { st1 with ctx_slots := cs } = st2 := by
+      have hfix : fixedPart st2 = fixedPart st1 := by
         change (ite _ _ _) = _ at h
         rw [ite_eq_iff] at h
         rcases h with ⟨-, h⟩ | ⟨-, h⟩
@@ -512,15 +522,21 @@ theorem tgt_event_fixed (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt
           peel_bind h as now
           peel_bind h as v12
           peel_bind h as v16
-          exact (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).2 |> fun e => (Prod.mk.inj e).1
+          have e := Result.ok_injective h
+          rw [Prod.mk.injEq] at e; obtain ⟨-, e⟩ := e
+          rw [Prod.mk.injEq] at e; obtain ⟨-, e⟩ := e
+          rw [Prod.mk.injEq] at e; obtain ⟨rfl, -⟩ := e
+          rfl
         · peel_bind h as now
           peel_bind h as now1
           peel_bind h as v11
           peel_bind h as v16
-          exact (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).2 |> fun e => (Prod.mk.inj e).1
-      rw [← est]
-      exact (show fixedPart { st1 with ctx_slots := cs } = fixedPart st1 from rfl).trans
-        (finishBarrier_fixed R hf)
+          have e := Result.ok_injective h
+          rw [Prod.mk.injEq] at e; obtain ⟨-, e⟩ := e
+          rw [Prod.mk.injEq] at e; obtain ⟨-, e⟩ := e
+          rw [Prod.mk.injEq] at e; obtain ⟨rfl, -⟩ := e
+          rfl
+      exact hfix.trans (finishBarrier_fixed R hf)
     · ok_inj h
       exact absurd h.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])
   | Branch step cond taken =>

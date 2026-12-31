@@ -415,10 +415,53 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
               exact hn (by rw [e]; exact BeamcProofs.CertCheck.SegprodSound.seg_none_val)
             · cases h.symm.trans hq
             · cases h.symm.trans hq
-          intro _ pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args cl f n here ct kr ret trav' back
+          intro _ pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args cl f n hCall ct kr ret trav' back
             ts vs _ one hretW
+          have hin_kr : InLen τ.len kr := fun m hm => by
+            have := ret.2.1
+            have := ret.2.2.2.2.2 (kr - 1) (by omega) m hm
+            omega
+          have hkr := here kr hin_kr back.2.1.running
+          have hopP : (selfProg τ).prog.opAt g cl.pos.val = some (.CallFunc f n) := by
+            simp only [MachEv.Prog.opAt, (S1.fn g hg).table.code, Option.bind_eq_bind, Option.bind_some]
+            exact cl.atOp.trans (congrArg some hCall.isCall)
+          have hdep_kr : dep g (τ.st kr).m.pc = true := by
+            have hpc_kr : (τ.st kr).m.pc = cl.pos.val + 1 := back.2.1.pc
+            rw [hpc_kr]
+            exact (cs.run.depth.next g cl.pos.val _ hopP (by unfold BeamcProofs.Top.DepthKeeping; simp)).trans
+              (cs.run.depth.callFunc g cl.pos.val f n hopP)
+          have hst_lim := BeamcProofs.RouteB.Checker.BarTgtRun.stack_between (R := selfRun τ) (m := k.1)
+            (show k.1 ≤ kr by have := ret.2.1; omega) hin_kr
+          have hsp_kr : (τ.st kr).m.regs MachEv.Arch.x86.spReg = (τ.st k.1).m.regs MachEv.Arch.x86.spReg := by
+            have hsp0 : (τ.st kr).m.regs P.arch.spReg = (τ.st k.1).m.regs P.arch.spReg := back.2.1.sp
+            rwa [x86] at hsp0
+          have hfk_kr : (τ.st kr).func = g := back.2.1.func.trans hf
+          have hstOk : BeamcProofs.RouteB.Checker.BarTgtRun.BarStackOk (selfProg τ) g cl.pos.val (τ.st k.1) := by
+            have hfl := hkr.probe.floor
+            have hen := hkr.probe.entry
+            have ht := hkr.frames.chain.top
+            unfold BeamcProofs.RouteB.Checker.RunFrames.entrySlot at hen ht
+            rw [hfk_kr, hdep_kr, ite_eq_left rfl] at hen ht
+            have hfit := cs.probe.fits g
+            refine ⟨?_, ?_⟩
+            · have hlo : (τ.st k.1).stackLo = (τ.st kr).stackLo := hst_lim.2.symm
+              change (τ.st k.1).stackLo.toNat ≤ ((τ.st k.1).m.regs MachEv.Arch.x86.spReg).toNat
+              rw [hlo, ← hsp_kr]; omega
+            · intro off hoff
+              have hhi : (τ.st k.1).stackTop = (τ.st kr).stackTop := hst_lim.1.symm
+              cases hr : (selfProg τ).prog.stackRoots g (cl.pos.val + 1) with
+              | none => simp [hr] at hoff
+              | some l =>
+                rw [hr] at hoff
+                have hle := S1.ret.fc.slots g (cl.pos.val + 1) l hr _ hoff _ rfl
+                change ((τ.st k.1).m.regs MachEv.Arch.x86.spReg).toNat + off + 8 ≤ (τ.st k.1).stackTop.toNat
+                rw [hhi, ← hsp_kr]
+                change _ + _ ≤ _ at hle
+                have hq : (selfProg τ).prog.frameSize g = P.prog.frameSize g := rfl
+                rw [hq] at hle
+                omega
           exact resume_run R0 CutStepGlue.gcGrows S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg)
-            safeC (epochOpens_self R0 τ) (retsOpen_self τ) here ret trav' back one hretW
+            safeC (epochOpens_self R0 τ) (retsOpen_self τ) hCall ret trav' back one hretW hstOk
         raise := fun hk ci m cl hC n hopc => by
           have hopP : P.prog.opAt g cl.pos.val = some (.CallRt .Raise n) := by
             simp only [MachEv.Prog.opAt, (S0.fn g hg).table.code, Option.bind_eq_bind, Option.bind_some]

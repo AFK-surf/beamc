@@ -76,6 +76,7 @@ theorem cov_bifcmp (R : Reads) (s : opt_verify.seg.Segment) (choices : Slice U32
   subst hb1
   obtain ⟨carry, hcar, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨st3, hst3, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨st4, hst4, h⟩ := (bind_eq_ok _ _ _).mp h
   have e := Result.ok_injective h
   simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
   obtain ⟨rfl, rfl, -, -, -⟩ := e
@@ -88,17 +89,27 @@ theorem cov_bifcmp (R : Reads) (s : opt_verify.seg.Segment) (choices : Slice U32
       (And.imp_right (BeamcProofs.CertCheck.TermCmpSubst.TermCmpNode.mono pre)))
     (fun k hk an wd he => MachTree.mono pre (m3 k hk an wd he).1)
   have hc := BeamcProofs.CertCheck.BifCmpWalk.frameCarry_spec hcar
-  obtain ⟨i, v, -, hv, rfl⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hst3
+  obtain ⟨Tnk, hTnk, hst3_eq⟩ := BeamcProofs.CertCheck.FinishBarrier.name_known_shape hst3
+  obtain ⟨i, v, -, hv, hst4_eq⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hst4
   intro x hx
-  rcases hx with (⟨e, he, rfl⟩ | ⟨e, he, hx⟩ | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | ⟨t, ht, rfl⟩) | ⟨hne, -⟩
-  · exact c2 _ (.inl (.inl ⟨e, he, rfl⟩))
+  rw [hst4_eq] at hx
+  dsimp only at hx
+  rcases hx with (⟨e, he, rfl⟩ | ⟨e, he, hx⟩ | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | ⟨t, ht, rfl⟩) | ⟨hne, hfl⟩
+  · rw [hst3_eq] at he
+    exact c2 _ (.inl (.inl ⟨e, he, rfl⟩))
   · have hm : e ∈ st2.mem.val := by
       obtain ⟨k, hk', he', -⟩ := hc e he
       rw [← he']; exact List.getElem_mem hk'
     exact c2 _ (.inl (.inr (.inl ⟨e, hm, hx⟩)))
-  · exact c2 _ (.inl (.inr (.inr (.inl ⟨e, he, rfl⟩))))
-  · exact c2 _ (.inl (.inl ⟨e, by rw [← hv]; exact he, rfl⟩))
-  · exact c2 _ (.inl (.inr (.inr (.inr (.inr ⟨t, ht, rfl⟩)))))
-  · exact absurd rfl hne
+  · rw [hst3_eq] at he
+    exact c2 _ (.inl (.inr (.inr (.inl ⟨e, he, rfl⟩))))
+  · dsimp only at he; rw [hv, hst3_eq] at he
+    exact c2 _ (.inl (.inl ⟨e, he, rfl⟩))
+  · rw [hst3_eq] at ht
+    rcases hTnk t ht with ht' | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩
+    · exact c2 _ (.inl (.inr (.inr (.inr (.inr ⟨t, ht', rfl⟩)))))
+    · exact c2 _ (.inl (.inl ⟨e, he, rfl⟩))
+    · exact c2 _ (.inl (.inr (.inl ⟨e, he, .inr rfl⟩)))
+  · rw [hst3_eq] at hne; exact absurd rfl hne
 
 end BeamcProofs.CertCheck.PendCollect

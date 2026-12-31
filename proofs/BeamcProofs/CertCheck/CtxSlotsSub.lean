@@ -217,6 +217,7 @@ theorem gcBoundary_ctx_sub (R : Reads) {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena
   · have e := Result.ok_injective h
     simp only [Prod.mk.injEq] at e
     rw [← e.2.2]; exact hsub
+  obtain ⟨known, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨rs, hrs, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨ar1, st1, ok1, carry, uncarried⟩, h0, h⟩ :=
     (bind_eq_ok (α := BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState × Bool ×
@@ -235,7 +236,8 @@ theorem gcBoundary_ctx_sub (R : Reads) {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena
   obtain ⟨old, -, h⟩ := (bind_eq_ok (α := alloc.vec.Vec (U32 × U32)) _ _ _).mp h
   obtain ⟨⟨ar3, v8⟩, -, h⟩ := (bind_eq_ok (α := BeamcCore.Opt.ssa_sym.sym.Arena × alloc.vec.Vec (U32 × U32)) _ _ _).mp h
   obtain ⟨stM, hgf, h⟩ := (bind_eq_ok (α := certcheck_mach.MState) _ _ _).mp h
-  obtain ⟨stF, hrm, h⟩ := (bind_eq_ok (α := certcheck_mach.MState) _ _ _).mp h
+  obtain ⟨stR, hrm, h⟩ := (bind_eq_ok (α := certcheck_mach.MState) _ _ _).mp h
+  obtain ⟨stF, hckm, h⟩ := (bind_eq_ok (α := certcheck_mach.MState) _ _ _).mp h
   have hsub0 : ∀ b ∈ st1.ctx_slots.val, b ∈ st1.terms.val := by
     obtain ⟨ch0, -⟩ := BeamcProofs.CertCheck.ApplyGcMem.loop0_spec
       (lits := certcheck_word.Lits.mk (alloc.vec.Vec.new _)) R
@@ -252,16 +254,98 @@ theorem gcBoundary_ctx_sub (R : Reads) {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena
   obtain ⟨_, -, hrm⟩ := (bind_eq_ok _ _ _).mp hrm
   obtain ⟨_, -, hrm⟩ := (bind_eq_ok _ _ _).mp hrm
   have heq := (Result.ok_injective hrm).symm
+  have hck_eq : stF.ctx_slots = stR.ctx_slots ∧ ∀ b ∈ stR.terms.val, b ∈ stF.terms.val := by
+    unfold certcheck_mach.carry_known_moved at hckm
+    obtain ⟨_, -, hckm⟩ := (bind_eq_ok _ _ _).mp hckm
+    obtain ⟨⟨T', G', Z'⟩, hl, hckm⟩ := (bind_eq_ok _ _ _).mp hckm
+    have hstF := Result.ok_injective hckm; subst hstF
+    refine ⟨rfl, ?_⟩
+    have hsub_l00 : ∀ (a : alloc.vec.Vec U32) (b : alloc.vec.Vec (U32 × U64)) (c : alloc.vec.Vec (U32 × I64))
+        (w k : U32) (i : Usize) (f : Bool) (a' b' c'),
+        certcheck_mach.carry_known_moved_loop0_loop0 a b c known.deref w k i f = ok (a', b', c') →
+        ∀ x ∈ a.val, x ∈ a'.val := by
+      intro a b c w k i f a' b' c' h00
+      unfold certcheck_mach.carry_known_moved_loop0_loop0 at h00
+      exact BeamcProofs.Opt.Escape.loop_success _
+        (fun s : alloc.vec.Vec U32 × _ × _ × _ × _ => ∀ x ∈ a.val, x ∈ s.1.val)
+        (fun r : alloc.vec.Vec U32 × _ × _ => ∀ x ∈ a.val, x ∈ r.1.val)
+        (fun s y hs stp => by
+          unfold certcheck_mach.carry_known_moved_loop0_loop0.body at stp; dsimp only at stp
+          split at stp
+          · split at stp
+            · cases Result.ok_injective stp
+            · obtain ⟨⟨i1, i2, i3⟩, -, stp⟩ := (bind_eq_ok _ _ _).mp stp
+              obtain ⟨⟨a', b', c', md'⟩, hbr, stp⟩ := (bind_eq_ok _ _ _).mp stp
+              obtain ⟨_, -, stp⟩ := (bind_eq_ok _ _ _).mp stp
+              cases Result.ok_injective stp
+              split at hbr
+              · obtain ⟨a1, ha1, hbr⟩ := (bind_eq_ok _ _ _).mp hbr
+                obtain ⟨_, -, hbr⟩ := (bind_eq_ok _ _ _).mp hbr
+                obtain ⟨_, -, hbr⟩ := (bind_eq_ok _ _ _).mp hbr
+                cases Result.ok_injective hbr
+                intro x hx
+                rw [BeamcProofs.Ssa.push_ok _ _ _ ha1]
+                exact List.mem_append_left _ (hs x hx)
+              · cases Result.ok_injective hbr; exact hs
+          · cases Result.ok_injective stp)
+        (fun s y hs stp => by
+          unfold certcheck_mach.carry_known_moved_loop0_loop0.body at stp; dsimp only at stp
+          split at stp
+          · split at stp
+            · cases Result.ok_injective stp; exact hs
+            · obtain ⟨⟨i1, i2, i3⟩, -, stp⟩ := (bind_eq_ok _ _ _).mp stp
+              obtain ⟨⟨a', b', c', md'⟩, -, stp⟩ := (bind_eq_ok _ _ _).mp stp
+              obtain ⟨_, -, stp⟩ := (bind_eq_ok _ _ _).mp stp
+              cases Result.ok_injective stp
+          · cases Result.ok_injective stp; exact hs)
+        _ _ (fun _ hx => hx) h00
+    unfold certcheck_mach.carry_known_moved_loop0 at hl
+    exact BeamcProofs.Opt.Escape.loop_success _
+      (fun s : alloc.vec.Vec U32 × _ × _ × _ => ∀ x ∈ stR.terms.val, x ∈ s.1.val)
+      (fun r : alloc.vec.Vec U32 × _ × _ => ∀ x ∈ stR.terms.val, x ∈ r.1.val)
+      (fun s y hs stp => by
+        unfold certcheck_mach.carry_known_moved_loop0.body at stp; dsimp only at stp
+        split at stp
+        · obtain ⟨⟨e, w, k⟩, -, stp⟩ := (bind_eq_ok _ _ _).mp stp
+          change (if e = _ then _ else _) = ok _ at stp
+          split at stp
+          · obtain ⟨_, -, stp⟩ := (bind_eq_ok _ _ _).mp stp
+            split at stp
+            · obtain ⟨_, -, stp⟩ := (bind_eq_ok _ _ _).mp stp
+              cases Result.ok_injective stp; exact hs
+            · obtain ⟨⟨v4, v5, v6⟩, h00, stp⟩ := (bind_eq_ok _ _ _).mp stp
+              obtain ⟨_, -, stp⟩ := (bind_eq_ok _ _ _).mp stp
+              cases Result.ok_injective stp
+              intro x hx; exact hsub_l00 _ _ _ _ _ _ _ _ _ _ h00 x (hs x hx)
+          · obtain ⟨_, -, stp⟩ := (bind_eq_ok _ _ _).mp stp
+            cases Result.ok_injective stp; exact hs
+        · cases Result.ok_injective stp)
+      (fun s y hs stp => by
+        unfold certcheck_mach.carry_known_moved_loop0.body at stp; dsimp only at stp
+        split at stp
+        · obtain ⟨⟨e, w, k⟩, -, stp⟩ := (bind_eq_ok _ _ _).mp stp
+          change (if e = _ then _ else _) = ok _ at stp
+          split at stp
+          · obtain ⟨_, -, stp⟩ := (bind_eq_ok _ _ _).mp stp
+            split at stp
+            · obtain ⟨_, -, stp⟩ := (bind_eq_ok _ _ _).mp stp; cases Result.ok_injective stp
+            · obtain ⟨_, -, stp⟩ := (bind_eq_ok _ _ _).mp stp
+              obtain ⟨_, -, stp⟩ := (bind_eq_ok _ _ _).mp stp; cases Result.ok_injective stp
+          · obtain ⟨_, -, stp⟩ := (bind_eq_ok _ _ _).mp stp; cases Result.ok_injective stp
+        · cases Result.ok_injective stp; exact hs)
+      _ _ (fun _ hx => hx) hl
   split at h
   · obtain ⟨⟨ar4, st4, carry3⟩, hcm, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨-, ⟨Mv, -, -, hst4, -⟩, -⟩ :=
       BeamcProofs.CertCheck.ApplyGcMem.carry_moved_root_slots_spec hcm
     have e := Result.ok_injective h
     simp only [Prod.mk.injEq] at e
-    rw [← e.2.2, hst4]; dsimp only; rw [heq]; exact hsub2
+    rw [← e.2.2, hst4]; dsimp only; rw [hck_eq.1]
+    intro b hb; exact hck_eq.2 b (by rw [heq] at hb ⊢; exact hsub2 b hb)
   · have e := Result.ok_injective h
     simp only [Prod.mk.injEq] at e
-    rw [← e.2.2, heq]; exact hsub2
+    rw [← e.2.2, hck_eq.1]
+    intro b hb; exact hck_eq.2 b (by rw [heq] at hb ⊢; exact hsub2 b hb)
 
 /-- `apply_gc` preserves `ctx_slots ⊆ terms`. -/
 theorem applyGc_ctx_sub (R : Reads) {ar arF : BeamcCore.Opt.ssa_sym.sym.Arena}
@@ -329,6 +413,39 @@ theorem barrierGc_ctx_sub (R : Reads) {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
   | _ =>
     have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; cases e.1
 
+private theorem name_known_terms_sub {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st st' : certcheck_mach.MState} (h : certcheck_mach.name_known ar st = ok st') :
+    ∀ b ∈ st.terms.val, b ∈ st'.terms.val := by
+  unfold certcheck_mach.name_known certcheck_mach.name_known_loop at h
+  obtain ⟨known, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun s : certcheck_mach.MState × Usize => ∀ b ∈ st.terms.val, b ∈ s.1.terms.val)
+    (fun r : certcheck_mach.MState => ∀ b ∈ st.terms.val, b ∈ r.terms.val)
+    ?_ ?_ _ _ (fun _ hb => hb) h
+  · rintro ⟨s, i⟩ y hinv step
+    unfold certcheck_mach.name_known_loop.body at step; dsimp only at step
+    split at step
+    · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨v, hbr, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+      intro b hb
+      split at hbr
+      · cases Result.ok_injective hbr; exact hinv b hb
+      · rw [BeamcProofs.Ssa.push_ok _ _ _ hbr]
+        exact List.mem_append_left _ (hinv b hb)
+    · cases Result.ok_injective step
+  · rintro ⟨s, i⟩ y hinv step
+    unfold certcheck_mach.name_known_loop.body at step; dsimp only at step
+    split at step
+    · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+    · cases Result.ok_injective step; exact hinv
+
 /-- `finish_barrier` preserves `ctx_slots ⊆ terms`. -/
 theorem finishBarrier_ctx_sub (R : Reads) {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {s : opt_verify.seg.Segment} {st st' : certcheck_mach.MState}
@@ -339,20 +456,76 @@ theorem finishBarrier_ctx_sub (R : Reads) {ar ar' : BeamcCore.Opt.ssa_sym.sym.Ar
       BeamcProofs.CertCheck.RegFile.Sorted st1.regs.val)
     (hsub : ∀ b ∈ st.ctx_slots.val, b ∈ st.terms.val) :
     ∀ b ∈ st'.ctx_slots.val, b ∈ st'.terms.val := by
-  obtain ⟨stp, ws, c, arA, stA, st2, vt, st3, run⟩ :=
-    BeamcProofs.CertCheck.FinishBarrierRun.finish_barrier_spec1 h sorted
-  obtain ⟨-, hg, hst2, hvt, wi, ⟨_, _, est'⟩, -⟩ := run
-  have hne := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hst2
-  have hsubA := barrierGc_ctx_sub R hg hsub
-  have ec : st'.ctx_slots = stA.ctx_slots := by
-    rw [est', wi.2.1]; dsimp only
-    rcases hne with ⟨_, _, -, -, he⟩; rw [he]
-  have et : st'.terms.val = stA.terms.val ++ terms.val := by
-    rw [est', wi.2.1]; dsimp only
-    rcases hne with ⟨_, _, -, -, he⟩; rw [hvt, he]
-  intro b hb
-  rw [ec] at hb
-  rw [et]; exact List.mem_append_left _ (hsubA b hb)
+  unfold certcheck_mach.finish_barrier at h
+  obtain ⟨j, hj, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨stp, hstp, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨hil, estp⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hstp
+  obtain ⟨bw, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  swap; · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; cases e.1
+  obtain ⟨⟨ws, k, ok1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  change (if ok1 = true then _ else _) = ok (true, ar', st', cur') at h
+  split at h
+  swap; · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; cases e.1
+  rename_i hok1; subst hok1
+  change (if k = res.len then _ else _) = ok (true, ar', st', cur') at h
+  split at h
+  swap; · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; cases e.1
+  obtain ⟨⟨o, arA, stA⟩, hg, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases o with
+  | none => have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; cases e.1
+  | some c =>
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨st2a, hnk, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨st2, hne, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨cm, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨arB, stC⟩, hl2, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+    obtain ⟨-, -, rfl, -⟩ := e
+    have hsubA := barrierGc_ctx_sub R hg hsub
+    have hsub_nk : (∀ b ∈ stA.terms.val, b ∈ st2a.terms.val) ∧ st2a.ctx_slots = stA.ctx_slots := by
+      split at hnk
+      · obtain ⟨T', -, hst2a_eq⟩ := BeamcProofs.CertCheck.FinishBarrier.name_known_shape hnk
+        exact ⟨fun b hb => name_known_terms_sub hnk b hb, by rw [hst2a_eq]⟩
+      · cases Result.ok_injective hnk
+        exact ⟨fun _ hb => hb, rfl⟩
+    obtain ⟨_, _, -, -, he⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hne
+    have hsub2 : ∀ b ∈ st2.ctx_slots.val, b ∈ st2.terms.val := by
+      intro b hb
+      rw [he] at hb ⊢
+      exact hsub_nk.1 b (hsubA b (by rwa [hsub_nk.2] at hb))
+    have hidx : s.steps.val[step.val]? = some stp := by
+      have hiv : (UScalar.cast .Usize step).val = step.val := by simp
+      have hiv' : j.val = step.val := by
+        rw [← hiv]
+        first
+          | (cases hj; rfl)
+          | (simp only [lift, ok.injEq] at hj; rw [hj])
+          | (simp at hj; rw [hj])
+          | (simp at hj; rw [← hj])
+      rw [estp, ← hiv']; exact List.getElem?_eq_getElem hil
+    have srt1 := sorted stp c arA stA _ hidx hg
+    have srt2 : BeamcProofs.CertCheck.RegFile.Sorted st2.regs.val := by
+      rw [he]; dsimp only
+      have : st2a.regs = stA.regs := by
+        split at hnk
+        · obtain ⟨_, -, hst2a_eq⟩ := BeamcProofs.CertCheck.FinishBarrier.name_known_shape hnk
+          rw [hst2a_eq]
+        · cases Result.ok_injective hnk; rfl
+      rw [this]; exact srt1
+    have w := BeamcProofs.CertCheck.FinishBarrier.loop2_spec
+      (st0 := { st2 with
+        flags := ssa_sym.sym.NONE, mem := cm, terms := v, mem_facts := alloc.vec.Vec.len cm })
+      rfl srt2 hl2
+    have hv_eq := BeamcProofs.CertCheck.FinishBarrier.loop1_zero hv
+    intro b hb
+    dsimp only at hb ⊢
+    rw [w.2.1] at hb ⊢
+    dsimp only at hb ⊢
+    rw [hv_eq]
+    exact List.mem_append_left _ (hsub2 b hb)
 
 /-- Every `b ∈ st.ctx_slots.val` is not pending when `PendFree` holds and `ctx_slots ⊆ terms`. -/
 theorem not_pend_ctx_of_sub {ps : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
@@ -521,10 +694,13 @@ theorem iter_ctx_sub (R : Reads) (s : opt_verify.seg.Segment) (choices : Slice U
           split at h
           · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
             obtain ⟨st2, hne, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨st4, hne4, h⟩ := (bind_eq_ok _ _ _).mp h
             have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
             obtain ⟨rfl, rfl, -, -, -⟩ := e
             obtain rfl : b = true := by assumption
-            obtain ⟨_, _, -, -, rfl⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hne
+            obtain ⟨_, _, -, -, rfl⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hne4
+            obtain ⟨T', -, hst2⟩ := BeamcProofs.CertCheck.FinishBarrier.name_known_shape hne
+            have hsubT := name_known_terms_sub hne
             have no0 : ar0.overflow = false := by
               cases ho : ar0.overflow
               · rfl
@@ -532,8 +708,10 @@ theorem iter_ctx_sub (R : Reads) (s : opt_verify.seg.Segment) (choices : Slice U
             have hs0 := BeamcProofs.CertCheck.CovIter.sstep_resolveAll R hr
             have h0 := sstep_ctx_sub hs0 hsub
             have ba0 := (BeamcProofs.CertCheck.SubstBound.inArena_sstep hs0 no0 ia).1
-            dsimp only
-            exact viaWrites ba0 no hw h0
+            have h1 := viaWrites ba0 no hw h0
+            have hctx2 : st2.ctx_slots = st1.ctx_slots := by rw [hst2]
+            intro x hx
+            exact hsubT x (h1 x (by rwa [hctx2] at hx))
           · have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
             exact absurd e.2.2.2.1 (by rintro rfl; exact nobad e.2.2.2.2.symm _ rfl)
         obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -625,8 +803,9 @@ theorem tgtEvent_ctx_sub (R : Reads) {s : opt_verify.seg.Segment}
       BeamcProofs.CertCheck.FinishBarrierRun.finish_barrier_spec1 hf
         (fun _ _ _ _ _ _ hg => BeamcProofs.CertCheck.BarrierSorted.barrierGc_sorted R hg srt)
     obtain ⟨-, -, hst2, hvt, wi, ⟨_, _, est'⟩, -⟩ := run
-    have hne := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hst2
-    have et : st1.terms.val = stA.terms.val ++ terms.val := by
+    obtain ⟨Tnk, -, -, hst2'⟩ := hst2
+    have hne := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hst2'
+    have et : st1.terms.val = Tnk.val ++ terms.val := by
       rw [est', wi.2.1]; dsimp only
       rcases hne with ⟨_, _, -, -, he⟩; rw [hvt, he]; simp [BeamcProofs.Ssa.deref_val]
     intro b hb
@@ -693,6 +872,8 @@ theorem walkRun_ctx_sub' {World : Type} (R : Reads)
     (hom : BeamcProofs.CertCheck.HomesSp.HomesInv arH (x0.1, x0.2.1))
     (rv : BeamcProofs.CertCheck.ResVal.ResVal ps0 x0.1)
     (hk0 : BeamcProofs.CertCheck.InArenaWalk.Kept hr x0.1 x0.2.1)
+    (hMv0 : BeamcProofs.CertCheck.MovedRec.UpTo x0.2.1)
+    (hpw0 : ∀ q ∈ ps0.src_proj_words.val, q.2.val < x0.1.nodes.val.length)
     (h0 : ∀ b ∈ x0.2.1.ctx_slots.val, b ∈ x0.2.1.terms.val) :
     ∀ b ∈ y.2.1.ctx_slots.val, b ∈ y.2.1.terms.val := by
   induction hw with
@@ -720,7 +901,7 @@ theorem walkRun_ctx_sub' {World : Type} (R : Reads)
         subst hk
         exact BeamcProofs.CertCheck.CutEndLabel.body_bad hi hf (hv hf k rfl)
       have fa_pre := BeamcProofs.CertCheck.Walk.facts_back' g fa
-      have hkept := BeamcProofs.CertCheck.InArenaWalk.kept_run R gcG hw' (.inl rfl) fa_pre hom rv hk0
+      have hkept := (BeamcProofs.CertCheck.InArenaWalk.kept_run R gcG hw' (.inl rfl) fa_pre hom rv hk0 hMv0 hpw0).1
       exact iter_ctx_sub R s choices hi hkept.1 fa.2.2.1 (ih (.inl rfl) fa_pre) nobad
   | @event m ar st cur ev pz ar2 st2 ps1 cur2 hw' ht ih =>
     have hb : ∀ k, ev = .Bad k → k = opt_verify.VALID := by
@@ -733,7 +914,7 @@ theorem walkRun_ctx_sub' {World : Type} (R : Reads)
       exact e.1.1
     have g := BeamcProofs.CertCheck.CutWalk.tgt_event_grow (BeamcProofs.CertCheck.CutWalk.barGrows gcG) ht
     have fa_pre := BeamcProofs.CertCheck.Walk.facts_back' g fa
-    have hkept := BeamcProofs.CertCheck.InArenaWalk.kept_run R gcG hw' (.inr hb) fa_pre hom rv hk0
+    have hkept := (BeamcProofs.CertCheck.InArenaWalk.kept_run R gcG hw' (.inr hb) fa_pre hom rv hk0 hMv0 hpw0).1
     exact tgtEvent_ctx_sub R ht hkept.1.1.1 (ih (.inr hb) fa_pre)
 
 /-- At every running state of an accepted path's target walk, `ctx_slots ⊆ terms`. -/
@@ -747,32 +928,58 @@ theorem ctxSub_tgtAt {World : Type} (R : Reads)
     (fa : BeamcProofs.CertCheck.Walk.Facts y.1) :
     ∀ b ∈ y.2.1.ctx_slots.val, b ∈ y.2.1.terms.val := by
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, hsr, -, hpr, htr, hsm, hbf, hw⟩ := ht
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al,
+    hsr, -, hpr, htr, hsm, hbf, hsp, hasp, hw⟩ := ht
   obtain ⟨homes, ar1, hch, hh⟩ := BeamcProofs.CertCheck.HomesStart.startRun_homes hsr
   have g13 := BeamcProofs.CertCheck.StartGrows.startGrows X ci.val ar0 w0 w1 ar3 st env rd lits hsr homes ar1 hch
   have g34 := BeamcProofs.CertCheck.CutWalk.paired_results_grow hpr
+  obtain ⟨p4s, o4s, ⟨_, _, _, hst2s⟩, ⟨ws0, hps0⟩⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
+  have g4s : BeamcProofs.CertCheck.AddSound.Grows ar4 ar4s := ⟨p4s, o4s⟩
   have hmf := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
-  have h4 : BeamcProofs.CertCheck.HomesSp.HomesInv ar1 (ar4, stM) := by
+  have h4 : BeamcProofs.CertCheck.HomesSp.HomesInv ar1 (ar4s, st2s) := by
     have hch_eq : stM.csr_homes = st.csr_homes := by
       unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hmf; rw [hmf]
-    exact ⟨by rw [hch_eq]; exact (BeamcProofs.CertCheck.HomesSp.homesInv_start hch hh).1,
-      BeamcProofs.CertCheck.AddReach.grows_trans' g13 g34⟩
+    exact ⟨by rw [hst2s, hch_eq]; exact (BeamcProofs.CertCheck.HomesSp.homesInv_start hch hh).1,
+      BeamcProofs.CertCheck.AddReach.grows_trans' g13 (BeamcProofs.CertCheck.AddReach.grows_trans' g34 g4s)⟩
   have g := BeamcProofs.CertCheck.CutWalk.walkRun_grow R gcG (BeamcProofs.CertCheck.CutWalk.barGrows gcG) hw hy
-  have nov : ar4.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows g fa.2.2.1
-  have hkM : BeamcProofs.CertCheck.InArenaWalk.Kept X.abi.heap_reg ar4 stM := by
-    unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hmf
-    rw [hmf]
-    exact BeamcProofs.CertCheck.InArenaWalk.startRun_kept hsr g34 nov
+  have nov4s : ar4s.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows g fa.2.2.1
+  have nov : ar4.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows g4s nov4s
+  have h1 := BeamcProofs.CertCheck.InArenaWalk.startRun_kept hsr g34 nov
+  have htts := BeamcProofs.CertCheck.ApplySrcProjs.apply_src_projs_tts hasp nov4s
+    (by rw [hmf]; exact h1.1.2.2.2.1) (by intro q hq; simp [BeamcProofs.CertCheck.CutWalk.startP] at hq)
+  have hkM : BeamcProofs.CertCheck.InArenaWalk.Kept X.abi.heap_reg ar4s st2s := by
+    rw [hst2s]
+    refine ⟨⟨⟨by rw [hmf]; exact h1.1.1.1,
+        fun r x hx => by rw [hmf] at hx; exact lt_of_lt_of_le (h1.1.1.2.1 r x hx) p4s.length_le,
+        by rw [hmf]; exact h1.1.1.2.2.imp id fun h' => lt_of_lt_of_le h' p4s.length_le⟩,
+      fun e he => by rw [hmf] at he; exact ⟨lt_of_lt_of_le (h1.1.2.1 e he).1 p4s.length_le, lt_of_lt_of_le (h1.1.2.1 e he).2 p4s.length_le⟩,
+      fun hr => by rw [hmf] at hr ⊢; exact lt_of_lt_of_le (h1.1.2.2.1 hr) p4s.length_le,
+      fun t ht => htts.1 t (by rwa [hst2s]),
+      fun b hb => by rw [hmf] at hb; exact lt_of_lt_of_le (h1.1.2.2.2.2 b hb) p4s.length_le⟩,
+      ⟨by rw [hmf]; exact h1.2.1.1, by rw [hmf]; exact h1.2.1.2.1, fun h0 hr hreg => by
+        rw [hmf] at h0 hr hreg ⊢
+        exact ⟨(h1.2.1.2.2 h0 hr hreg).1, fun x hx =>
+          ((h1.2.1.2.2 h0 hr hreg).2 x hx).imp id fun ⟨kk, hb, h1', h2', h3'⟩ =>
+            ⟨kk, BeamcProofs.CertCheck.YoungBelowHeap0.base_off_prefix p4s hb, h1', h2', h3'⟩⟩⟩,
+      by rw [hmf]; exact h1.2.2⟩
   have sh := BeamcProofs.CertCheck.StartNodes.startShape_of_startRun hsr g34 nov
-  have h0 : ∀ b ∈ stM.ctx_slots.val, b ∈ stM.terms.val := by
-    have ecs : stM.ctx_slots = st.ctx_slots := by
-      unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hmf; rw [hmf]
+  have h0 : ∀ b ∈ st2s.ctx_slots.val, b ∈ st2s.terms.val := by
+    have ecs : st2s.ctx_slots = st.ctx_slots := by
+      rw [hst2s]; unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hmf; rw [hmf]
     intro b hb
     rw [ecs, sh.ctx_slots] at hb
     cases hb
-  exact walkRun_ctx_sub' (World := World) R gcG hw hy fa h4
-    (BeamcProofs.CertCheck.PendFreeStart.resVal_start
-      (ps := BeamcProofs.CertCheck.CutWalk.startP env rd lits bf br tr al) rfl hpr nov) hkM h0
+  have hMv0 : BeamcProofs.CertCheck.MovedRec.UpTo st2s := by
+    obtain ⟨-, hm0, hp0⟩ := BeamcProofs.CertCheck.TagsWalk.startRun_facts hsr
+    exact ⟨by rw [hst2s, hmf, hm0]; simp, by rw [hst2s, hmf, hp0]; simp⟩
+  have rv0 : BeamcProofs.CertCheck.ResVal.ResVal ps0 ar4s := by
+    intro e he v hv
+    rw [hps0] at he
+    rcases BeamcProofs.CertCheck.PendFreeStart.resVal_start
+      (ps := BeamcProofs.CertCheck.CutWalk.startP env rd lits bf br tr al) rfl hpr nov e he v hv with ⟨k, hk⟩ | ⟨j, hj⟩
+    · exact .inl ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? p4s hk⟩
+    · exact .inr ⟨j, BeamcProofs.CertCheck.AddSound.prefix_getElem? p4s hj⟩
+  exact walkRun_ctx_sub' (World := World) R gcG hw hy fa h4 rv0 hkM hMv0 htts.2.2.1 h0
 
 /-- Every `b ∈ y.2.1.ctx_slots.val` is not pending at a running state of an accepted path's target walk. -/
 theorem not_pend_ctx_tgtAt {World : Type} (R : Reads)

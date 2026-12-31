@@ -1,0 +1,999 @@
+import BeamcProofs.CertCheck.SrcProj
+import BeamcProofs.CertCheck.ApplySrcProjs
+
+/-!
+# Soundness specification for `certcheck_mach::path_check::src_projs`
+
+Tracks the exact provenance of every `SrcProj` emitted by `src_projs(f, pc, px)` with
+`p.at = BeamcCore.CertCheck.ssa_sym.sym.NONE`: assuming no barrier pair uses `NONE` as its target
+step, every such entry comes from a `TupleGet`, `ConsHead`, or `ConsTail` instruction in the open
+straight-line prefix of the single starting block (no block terminators, no `left` rows, and no
+`row_closes_proj` instructions before it), with `p.obj` equal to the instruction's exact source
+operand (because `al` is always empty).
+-/
+
+namespace BeamcProofs.CertCheck.SrcProjSound
+
+open Aeneas Aeneas.Std Result
+open BeamcCore.CertCheck
+open BeamcCore.Opt
+
+private abbrev NONE32 : U32 := BeamcCore.CertCheck.ssa_sym.sym.NONE
+
+private theorem u32_add_one {i i2 : U32} (h : i + 1#u32 = ok i2) : i2.val = i.val + 1 := by
+  have hs := UScalar.add_equiv i 1#u32
+  rw [h] at hs; simp at hs; omega
+
+private theorem usize_add_one {i i2 : Usize} (h : i + 1#usize = ok i2) : i2.val = i.val + 1 := by
+  have hs := UScalar.add_equiv i 1#usize
+  rw [h] at hs; simp at hs; omega
+
+/-- Every row `ss' < ss` is an open non-left instruction row in the single starting block
+(no terminators, no `left` rows, and no `row_closes_proj` instructions). -/
+def OpenBefore (f : ssa.SsaFunction) (pc : opt_verify.cut.PathCert) (ss : Nat) : Prop :=
+  ∀ ss' < ss, ∀ (hss : ss' < 2 ^ 32),
+    ∃ (b k : Usize) (sb : ssa.SsaBlock) (ins : ssa.SsaInstr),
+      certcheck_mach.path_check.src_row_at f pc (U32.ofNatCore ss' hss) = ok (some (b, k, false)) ∧
+      f.blocks.val[b.val]? = some sb ∧
+      sb.instrs.val[k.val]? = some ins ∧
+      certcheck_mach.path_check.row_closes_proj ins = ok false
+
+/-- `row_closes_proj ins = ok false` implies `ins` is one of the field-read projections
+or a debug `Line` row. -/
+theorem row_closes_proj_false_pure {ins : ssa.SsaInstr}
+    (h : certcheck_mach.path_check.row_closes_proj ins = ok false) :
+    match ins with
+    | .TupleGet _ _ _ | .ConsHead _ _ | .ConsTail _ _ | .Line _ => True
+    | _ => False := by
+  unfold certcheck_mach.path_check.row_closes_proj at h
+  peel_bind h as o with ho
+  split at h
+  · ok_inj h
+  · cases ins <;> simp at h ⊢
+
+/-- Every `alias_lookup` either returns its input or an entry present in `al`. -/
+theorem alias_lookup_mem {al : Slice (U32 × U32)} {v u : U32}
+    (h : certcheck_mach.path_check.alias_lookup al v = ok u) :
+    u = v ∨ (v, u) ∈ al.val := by
+  unfold certcheck_mach.path_check.alias_lookup at h
+  unfold certcheck_mach.path_check.alias_lookup_loop at h
+  exact BeamcProofs.Opt.Escape.loop_success _
+    (fun _ => True)
+    (fun r => r = v ∨ (v, r) ∈ al.val)
+    (fun i _ _ st => by
+      unfold certcheck_mach.path_check.alias_lookup_loop.body at st; dsimp only at st
+      split at st
+      · peel_bind st as ⟨k, val⟩ with hp
+        obtain ⟨hilt, hget⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hp
+        change (if k = v then _ else _) = _ at st
+        split at st
+        · simp at st
+        · peel_bind st as i1; ok_inj st; subst st; trivial
+      · simp at st)
+    (fun i r _ st => by
+      unfold certcheck_mach.path_check.alias_lookup_loop.body at st; dsimp only at st
+      split at st
+      · peel_bind st as ⟨k, val⟩ with hp
+        obtain ⟨hilt, hget⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hp
+        change (if k = v then _ else _) = _ at st
+        split at st
+        · rename_i heq
+          ok_inj st; subst st; subst heq
+          exact .inr (by rw [hget]; exact List.getElem_mem hilt)
+        · peel_bind st as i1; simp at st
+      · ok_inj st; subst st; exact .inl rfl)
+    0#usize u trivial h
+
+/-- Provenance of entries in `out`: either `p.at ≠ NONE` (belongs to some barrier step or is
+deferred), or `p.at = NONE` and comes from an open instruction row `ss' < ss` in the single
+starting block with no pair at or before `ss'` and exact source operand `p.obj`. -/
+def OutOk (f : ssa.SsaFunction) (pc : opt_verify.cut.PathCert) (px : certfmt.PathExt)
+    (ss : Nat) (out : List certcheck_mach.path_check.SrcProj) : Prop :=
+  ∀ p ∈ out, p.at = NONE32 →
+    ∃ ss' < ss, ∃ (hss : ss' < 2 ^ 32),
+      (∀ pr ∈ px.pairs.val, ss' < pr.2.val) ∧
+      OpenBefore f pc ss' ∧
+      ∃ (b k : Usize) (sb : ssa.SsaBlock) (ins : ssa.SsaInstr),
+        certcheck_mach.path_check.src_row_at f pc (U32.ofNatCore ss' hss) = ok (some (b, k, false)) ∧
+        f.blocks.val[b.val]? = some sb ∧
+        sb.instrs.val[k.val]? = some ins ∧
+        match ins with
+        | .TupleGet dst tuple idx =>
+          p.obj = tuple ∧
+          p.tag = abi.TAG_PRIMARY_BOXED ∧
+          p.size.val = 2 + idx.val ∧
+          p.dst = dst ∧
+          p.off.val = 8 * idx.val + 6
+        | .ConsHead dst list =>
+          p.obj = list ∧
+          p.tag = abi.TAG_PRIMARY_LIST ∧
+          p.size = 0#i64 ∧
+          p.dst = dst ∧
+          p.off = (-1)#i64
+        | .ConsTail dst list =>
+          p.obj = list ∧
+          p.tag = abi.TAG_PRIMARY_LIST ∧
+          p.size = 0#i64 ∧
+          p.dst = dst ∧
+          p.off = 7#i64
+        | _ => False
+
+theorem outOk_mono {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} {px : certfmt.PathExt}
+    {ss ss1 : Nat} {out : List certcheck_mach.path_check.SrcProj}
+    (hle : ss ≤ ss1) (h : OutOk f pc px ss out) :
+    OutOk f pc px ss1 out := by
+  intro p hp hnone
+  obtain ⟨ss', hlt, rest⟩ := h p hp hnone
+  exact ⟨ss', Nat.lt_of_lt_of_le hlt hle, rest⟩
+
+private theorem pairs_loop_preserves {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
+    {ss : Nat} {ss_u : U32} (hss_eq : ss_u.val = ss)
+    {px : certfmt.PathExt}
+    {al al1 : alloc.vec.Vec (U32 × U32)}
+    {at_ at1 : U32} {open_ open1 : Bool} {pi : Usize}
+    {v4 v5 v6 i v7 v8}
+    (h : certcheck_mach.path_check.src_projs_loop1_loop0 px al at_ open_ ss_u pi =
+      ok (v4, v5, v6, i, v7, v8, al1, at1, open1))
+    (hpx : ∀ pr ∈ px.pairs.val, pr.1 ≠ NONE32)
+    (hal0 : al.val = [])
+    (hopen : open_ = true → at_ = NONE32 →
+      OpenBefore f pc ss ∧ ∀ pr ∈ px.pairs.val, ss ≤ pr.2.val)
+    (hpi : ∀ k < pi.val, ∀ pr, px.pairs.val[k]? = some pr → pr.2 ≠ ss_u) :
+    v4 = px.pairs ∧
+    al1.val = [] ∧
+    (open1 = true → at1 = NONE32 →
+      OpenBefore f pc ss ∧ ∀ pr ∈ px.pairs.val, ss < pr.2.val) := by
+  unfold certcheck_mach.path_check.src_projs_loop1_loop0 at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun y => y.1.val = [] ∧
+      (y.2.2.1 = true → y.2.1 = NONE32 →
+        open_ = true ∧ at_ = NONE32 ∧
+        OpenBefore f pc ss ∧
+        ∀ k < y.2.2.2.val, ∀ pr, px.pairs.val[k]? = some pr → pr.2 ≠ ss_u))
+    (fun r => r.1 = px.pairs ∧
+      r.2.2.2.2.2.2.1.val = [] ∧
+      (r.2.2.2.2.2.2.2.2 = true → r.2.2.2.2.2.2.2.1 = NONE32 →
+        OpenBefore f pc ss ∧ ∀ pr ∈ px.pairs.val, ss < pr.2.val))
+    ?_ ?_ (al, at_, open_, pi) _
+    ⟨hal0, fun ho ha => ⟨ho, ha, (hopen ho ha).1, hpi⟩⟩ h
+  · rintro ⟨a, at0, op, j⟩ x' ⟨ha0, hop⟩ step
+    unfold certcheck_mach.path_check.src_projs_loop1_loop0.body at step
+    dsimp only at step
+    split at step
+    · peel_bind step as ⟨p1, p2⟩ with hp
+      obtain ⟨hjlt, hget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hp
+      have hne : p1 ≠ NONE32 := hpx (p1, p2) (by rw [hget]; exact List.getElem_mem hjlt)
+      peel_bind step as ⟨a1, at1', op1'⟩ with hbr
+      peel_bind step as j1 with hj1
+      ok_inj step; subst step
+      split at hbr
+      · replace hbr := Result.ok_injective hbr; simp only [Prod.mk.injEq] at hbr
+        refine ⟨by rw [← hbr.1]; rfl, fun _ ha => absurd (by rw [← hbr.2.1] at ha; exact ha) hne⟩
+      · rename_i hne2
+        replace hbr := Result.ok_injective hbr; simp only [Prod.mk.injEq] at hbr
+        rw [← hbr.1, ← hbr.2.1, ← hbr.2.2]
+        refine ⟨ha0, fun hop' ha' => ?_⟩
+        obtain ⟨h1, h2, h3, h4⟩ := hop hop' ha'
+        refine ⟨h1, h2, h3, fun k hk pr hpr => ?_⟩
+        have hj1v := usize_add_one hj1
+        by_cases hkj : k < j.val
+        · exact h4 k hkj pr hpr
+        · have heq : k = j.val := by dsimp only at hk; omega
+          subst heq
+          rw [List.getElem?_eq_getElem hjlt, ← hget] at hpr
+          cases hpr; exact hne2
+    · simp at step
+  · rintro ⟨a, at0, op, j⟩ r ⟨ha0, hop⟩ step
+    unfold certcheck_mach.path_check.src_projs_loop1_loop0.body at step
+    dsimp only at step
+    split at step
+    · peel_bind step as ⟨p1, p2⟩
+      peel_bind step as ⟨a1, at1', op1'⟩
+      peel_bind step as j1; simp at step
+    · rename_i hge
+      ok_inj step; subst step
+      refine ⟨rfl, ha0, fun hop' ha' => ?_⟩
+      obtain ⟨h1, h2, h3, h4⟩ := hop hop' ha'
+      refine ⟨h3, fun pr hpr => ?_⟩
+      obtain ⟨k, hget⟩ := List.mem_iff_getElem?.mp hpr
+      have hk : k < px.pairs.val.length := (List.getElem?_eq_some_iff.mp hget).1
+      have hjge : px.pairs.val.length ≤ j.val := by simpa using hge
+      have hne := h4 k (Nat.lt_of_lt_of_le hk hjge) pr hget
+      have hle : ss ≤ pr.2.val := (hopen h1 h2).2 pr hpr
+      have hnv : pr.2.val ≠ ss := fun e => hne (UScalar.eq_of_val_eq (by omega))
+      omega
+
+/-- Soundness of `src_projs`: assuming no barrier pair uses `NONE`, every entry emitted with
+`p.at = NONE` comes from an open `TupleGet`, `ConsHead`, or `ConsTail` in the single starting
+block with exact source operand `p.obj`. -/
+theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} {px : certfmt.PathExt}
+    {out : alloc.vec.Vec certcheck_mach.path_check.SrcProj}
+    (h : certcheck_mach.path_check.src_projs f pc px = ok out)
+    (hpx : ∀ pr ∈ px.pairs.val, pr.1 ≠ NONE32) :
+    ∃ (n : U32), OutOk f pc px n.val out.val := by
+  unfold certcheck_mach.path_check.src_projs at h
+  obtain ⟨⟨f1, v, v1, v2, v3, pe, n⟩, hl0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have hpc_eq : ({ g_blocks := v, g_arms := v1, f_blocks := v2, f_arms := v3, «end» := pe } :
+      opt_verify.cut.PathCert) = pc := by
+    unfold certcheck_mach.path_check.src_projs_loop0 at hl0
+    exact BeamcProofs.Opt.Escape.loop_success _
+      (fun _ => True)
+      (fun r => (opt_verify.cut.PathCert.mk r.2.1 r.2.2.1 r.2.2.2.1 r.2.2.2.2.1 r.2.2.2.2.2.1) = pc)
+      (fun _ _ _ st => by
+        unfold certcheck_mach.path_check.src_projs_loop0.body at st; dsimp only at st
+        split at st
+        · peel_bind st as _; peel_bind st as _; peel_bind st as _; peel_bind st as _
+          ok_inj st; subst st; trivial
+        · simp at st)
+      (fun _ _ _ st => by
+        unfold certcheck_mach.path_check.src_projs_loop0.body at st; dsimp only at st
+        split at st
+        · peel_bind st as _; peel_bind st as _; peel_bind st as _; peel_bind st as _; simp at st
+        · ok_inj st; subst st; rfl)
+      _ _ trivial hl0
+  have hf1_eq : f1 = f := by
+    unfold certcheck_mach.path_check.src_projs_loop0 at hl0
+    exact BeamcProofs.Opt.Escape.loop_success _
+      (fun _ => True) (fun r => r.1 = f)
+      (fun _ _ _ st => by
+        unfold certcheck_mach.path_check.src_projs_loop0.body at st; dsimp only at st
+        split at st
+        · peel_bind st as _; peel_bind st as _; peel_bind st as _; peel_bind st as _
+          ok_inj st; subst st; trivial
+        · simp at st)
+      (fun _ _ _ st => by
+        unfold certcheck_mach.path_check.src_projs_loop0.body at st; dsimp only at st
+        split at st
+        · peel_bind st as _; peel_bind st as _; peel_bind st as _; peel_bind st as _; simp at st
+        · ok_inj st; subst st; rfl)
+      _ _ trivial hl0
+  refine ⟨n, ?_⟩
+  rw [hf1_eq] at h
+  have : OutOk f { g_blocks := v, g_arms := v1, f_blocks := v2, f_arms := v3, «end» := pe }
+      px n.val out.val := by
+    let pc' : opt_verify.cut.PathCert :=
+      { g_blocks := v, g_arms := v1, f_blocks := v2, f_arms := v3, «end» := pe }
+    unfold certcheck_mach.path_check.src_projs_loop1 at h
+    refine BeamcProofs.Opt.Escape.loop_success _
+      (fun y =>
+        y.1 = f ∧
+        y.2.1.pairs = px.pairs ∧
+        (∀ pr ∈ y.2.1.pairs.val, pr.1 ≠ NONE32) ∧
+        y.2.2.2.1.val = [] ∧
+        OutOk f pc' px y.2.2.2.2.2.2.2.val y.2.2.1.val ∧
+        (y.2.2.2.2.2.1 = true → y.2.2.2.2.1 = NONE32 →
+          OpenBefore f pc' y.2.2.2.2.2.2.2.val ∧
+          ∀ pr ∈ px.pairs.val, y.2.2.2.2.2.2.2.val ≤ pr.2.val) ∧
+        y.2.2.2.2.2.2.2.val ≤ n.val)
+      (fun r => OutOk f pc' px n.val r.val)
+      ?_ ?_
+      (f, px, alloc.vec.Vec.new _, alloc.vec.Vec.new _, NONE32, true, 0#usize, 0#u32) out
+      ⟨rfl, rfl, hpx, rfl, (fun _ hp _ => by simp [alloc.vec.Vec.new] at hp),
+        (fun _ _ => ⟨fun _ hlt _ => absurd hlt (Nat.not_lt_zero _), fun _ _ => Nat.zero_le _⟩),
+        Nat.zero_le _⟩ h
+    · rintro ⟨f0, px1, o, al, a, op, cur_bi, ss⟩ x'
+        ⟨hf0, hpxeq, hpx1, hal0, ho, hop, hle⟩ step
+      dsimp only at hf0 hal0
+      rw [hf0] at step
+      unfold certcheck_mach.path_check.src_projs_loop1.body at step
+      dsimp only at step
+      split at step
+      · rename_i hlt
+        have hsslt : ss.val < n.val := by simpa using hlt
+        obtain ⟨⟨v4, v5, v6, i, v7, v8, al1, at1, op1⟩, hpl, step⟩ :=
+          (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨hpx_eq, hal1, hop1⟩ := pairs_loop_preserves (ss := ss.val) rfl hpl hpx1 hal0
+          (fun h1 h2 => ⟨(hop h1 h2).1, fun pr hpr => (hop h1 h2).2 pr (by dsimp only at hpxeq; rwa [← hpxeq])⟩)
+          (fun k hk => absurd hk (Nat.not_lt_zero k))
+        have hop1' : op1 = true → at1 = NONE32 →
+            OpenBefore f pc' ss.val ∧ ∀ pr ∈ px.pairs.val, ss.val < pr.2.val := fun h1 h2 =>
+          ⟨(hop1 h1 h2).1, fun pr hpr => (hop1 h1 h2).2 pr (by dsimp only at hpxeq; rwa [hpxeq])⟩
+        peel_bind step as row with hrow
+        peel_bind step as ⟨f2, o2, al2, op2, cb1⟩ with hbr
+        peel_bind step as ss1 with hss1
+        ok_inj step; subst step
+        have hss1v := u32_add_one hss1
+        match row with
+        | none =>
+          dsimp only at hbr
+          peel_bind hbr as cb2
+          replace hbr := Result.ok_injective hbr
+          simp only [Prod.mk.injEq] at hbr
+          refine ⟨by exact hbr.1.symm, by rw [hpx_eq, hpxeq], by rw [hpx_eq]; exact hpx1,
+            by rw [← hbr.2.2.1]; rfl,
+            by rw [← hbr.2.1]; exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho,
+            (fun h => by rw [← hbr.2.2.2.1] at h; cases h),
+            by dsimp only; omega⟩
+        | some ⟨b, k, left⟩ =>
+          dsimp only at hbr
+          peel_bind hbr as ⟨sf, v9, v10, b1⟩ with hsm
+          replace hbr := Result.ok_injective hbr
+          simp only [Prod.mk.injEq] at hbr
+          refine ⟨?_, by rw [hpx_eq, hpxeq], by rw [hpx_eq]; exact hpx1, ?_, ?_, ?_, by dsimp only; omega⟩
+          · rw [← hbr.1]
+            split at hsm
+            · ok_inj hsm; exact hsm.1.symm
+            · peel_bind hsm as _; peel_bind hsm as _; peel_bind hsm as mp
+              cases mp with | mk o3 ins1 =>
+              peel_bind hsm as _; peel_bind hsm as bp
+              cases bp with | mk v11 b3 =>
+              replace hsm := Result.ok_injective hsm; simp only [Prod.mk.injEq] at hsm; exact hsm.1.symm
+          · dsimp only; rw [← hbr.2.2.1]
+            split at hsm
+            · ok_inj hsm; rw [← hsm.2.2.1]; rfl
+            · peel_bind hsm as _; peel_bind hsm as _; peel_bind hsm as mp
+              cases mp with | mk o3 ins1 =>
+              peel_bind hsm as _; peel_bind hsm as bp with hbp
+              cases bp with | mk v11 b3 =>
+              replace hsm := Result.ok_injective hsm; simp only [Prod.mk.injEq] at hsm; rw [← hsm.2.2.1]
+              split at hbp <;> (ok_inj hbp; rw [← hbp.1]; first | rfl | exact hal1)
+          · dsimp only; rw [← hbr.2.1]
+            split at hsm
+            · ok_inj hsm; rw [← hsm.2.1]; exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho
+            · rename_i hnf
+              have hleft : left = false := by cases left with | false => rfl | true => exact absurd rfl hnf
+              subst hleft
+              peel_bind hsm as sb with hsb
+              peel_bind hsm as ins with hins
+              peel_bind hsm as mp with hmatch
+              cases mp with | mk o3 ins1 =>
+              peel_bind hsm as _
+              peel_bind hsm as bp
+              cases bp with | mk v11 b3 =>
+              replace hsm := Result.ok_injective hsm; simp only [Prod.mk.injEq] at hsm; rw [← hsm.2.1]
+              obtain ⟨hblt, hsbget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
+              obtain ⟨hklt, hinsget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hins
+              have hsb' : f.blocks.val[b.val]? = some sb := by rw [hsbget]; exact List.getElem?_eq_getElem hblt
+              have hins' : sb.instrs.val[k.val]? = some ins := by rw [hinsget]; exact List.getElem?_eq_getElem hklt
+              split at hmatch
+              · rename_i hop1_t
+                cases ins with
+                | TupleGet dst tuple idx =>
+                  dsimp only at hmatch
+                  peel_bind hmatch as i1 with hi1
+                  peel_bind hmatch as i2 with hi2
+                  peel_bind hmatch as i3 with hi3
+                  peel_bind hmatch as i4 with hi4
+                  peel_bind hmatch as i5 with hi5
+                  peel_bind hmatch as i6 with hi6
+                  peel_bind hmatch as o4 with ho4
+                  ok_inj hmatch; rw [← hmatch.1]
+                  have ho4eq := BeamcProofs.Ssa.push_ok _ _ _ ho4
+                  intro p hp hpnone
+                  rw [ho4eq] at hp
+                  rcases List.mem_append.mp hp with hp1 | hp2
+                  · exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho p hp1 hpnone
+                  · have hpEq : p = certcheck_mach.path_check.SrcProj.mk at1 i1 abi.TAG_PRIMARY_BOXED i3 dst i6 := by
+                      simpa using hp2
+                    subst hpEq
+                    have hi2v : i2.val = idx.val := by
+                      have hcast : UScalar.hcast .I64 idx = i2 := Result.ok_injective hi2
+                      rw [← hcast, UScalar.hcast_val_eq]
+                      have hb : idx.val < 2 ^ 32 := idx.hBounds
+                      exact Int.bmod_eq_of_le (by simp [IScalarTy.numBits]) (by simp [IScalarTy.numBits]; omega)
+                    have hi3v : i3.val = 2 + idx.val := by
+                      have := IScalar.add_equiv 2#i64 i2; rw [hi3] at this; simp at this; omega
+                    have hi4v : i4.val = idx.val := by
+                      have hcast : UScalar.hcast .I64 idx = i4 := Result.ok_injective hi4
+                      rw [← hcast, UScalar.hcast_val_eq]
+                      have hb : idx.val < 2 ^ 32 := idx.hBounds
+                      exact Int.bmod_eq_of_le (by simp [IScalarTy.numBits]) (by simp [IScalarTy.numBits]; omega)
+                    have hi5v : i5.val = 8 * idx.val := by
+                      have := IScalar.mul_equiv 8#i64 i4
+                      change (8#i64.mul i4) = ok i5 at hi5; simp [hi5] at this; omega
+                    have hi6v : i6.val = 8 * idx.val + 6 := by
+                      have := IScalar.add_equiv i5 6#i64; rw [hi6] at this; simp at this; omega
+                    have hi1eq : i1 = tuple := by
+                      rcases alias_lookup_mem hi1 with rfl | hmem
+                      · rfl
+                      · rw [BeamcProofs.Ssa.deref_val, hal1] at hmem; cases hmem
+                    obtain ⟨hopenB, hnp⟩ := hop1' hop1_t hpnone
+                    refine ⟨ss.val, by show ss.val < ss1.val; omega, ss.hBounds, hnp, hopenB,
+                      b, k, sb, .TupleGet dst tuple idx, ?_, hsb', hins', hi1eq, rfl, hi3v, rfl, hi6v⟩
+                    have hof : U32.ofNatCore ss.val ss.hBounds = ss := UScalar.eq_of_val_eq rfl
+                    rw [hof]; exact hrow
+                | ConsHead dst list =>
+                  dsimp only at hmatch
+                  peel_bind hmatch as i1 with hi1
+                  peel_bind hmatch as o4 with ho4
+                  ok_inj hmatch; rw [← hmatch.1]
+                  have ho4eq := BeamcProofs.Ssa.push_ok _ _ _ ho4
+                  intro p hp hpnone
+                  rw [ho4eq] at hp
+                  rcases List.mem_append.mp hp with hp1 | hp2
+                  · exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho p hp1 hpnone
+                  · have hpEq : p = certcheck_mach.path_check.SrcProj.mk at1 i1 abi.TAG_PRIMARY_LIST 0#i64 dst (-1)#i64 := by
+                      simpa using hp2
+                    subst hpEq
+                    have hi1eq : i1 = list := by
+                      rcases alias_lookup_mem hi1 with rfl | hmem
+                      · rfl
+                      · rw [BeamcProofs.Ssa.deref_val, hal1] at hmem; cases hmem
+                    obtain ⟨hopenB, hnp⟩ := hop1' hop1_t hpnone
+                    refine ⟨ss.val, by show ss.val < ss1.val; omega, ss.hBounds, hnp, hopenB,
+                      b, k, sb, .ConsHead dst list, ?_, hsb', hins', hi1eq, rfl, rfl, rfl, rfl⟩
+                    have hof : U32.ofNatCore ss.val ss.hBounds = ss := UScalar.eq_of_val_eq rfl
+                    rw [hof]; exact hrow
+                | ConsTail dst list =>
+                  dsimp only at hmatch
+                  peel_bind hmatch as i1 with hi1
+                  peel_bind hmatch as o4 with ho4
+                  ok_inj hmatch; rw [← hmatch.1]
+                  have ho4eq := BeamcProofs.Ssa.push_ok _ _ _ ho4
+                  intro p hp hpnone
+                  rw [ho4eq] at hp
+                  rcases List.mem_append.mp hp with hp1 | hp2
+                  · exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho p hp1 hpnone
+                  · have hpEq : p = certcheck_mach.path_check.SrcProj.mk at1 i1 abi.TAG_PRIMARY_LIST 0#i64 dst 7#i64 := by
+                      simpa using hp2
+                    subst hpEq
+                    have hi1eq : i1 = list := by
+                      rcases alias_lookup_mem hi1 with rfl | hmem
+                      · rfl
+                      · rw [BeamcProofs.Ssa.deref_val, hal1] at hmem; cases hmem
+                    obtain ⟨hopenB, hnp⟩ := hop1' hop1_t hpnone
+                    refine ⟨ss.val, by show ss.val < ss1.val; omega, ss.hBounds, hnp, hopenB,
+                      b, k, sb, .ConsTail dst list, ?_, hsb', hins', hi1eq, rfl, rfl, rfl, rfl⟩
+                    have hof : U32.ofNatCore ss.val ss.hBounds = ss := UScalar.eq_of_val_eq rfl
+                    rw [hof]; exact hrow
+                | _ =>
+                  dsimp only at hmatch; ok_inj hmatch
+                  rw [← hmatch.1]; exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho
+              · ok_inj hmatch; rw [← hmatch.1]
+                exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho
+          · intro hop2 ha1
+            dsimp only at hop2 ha1
+            rw [← hbr.2.2.2.1] at hop2
+            split at hsm
+            · ok_inj hsm; rw [← hsm.2.2.2] at hop2; cases hop2
+            · rename_i hnf
+              have hleft : left = false := by cases left with | false => rfl | true => exact absurd rfl hnf
+              subst hleft
+              peel_bind hsm as sb with hsb
+              peel_bind hsm as ins with hins
+              peel_bind hsm as mp with hmatch
+              cases mp with | mk o3 ins1 =>
+              peel_bind hsm as b2 with hb2
+              peel_bind hsm as bp with hbp
+              cases bp with | mk v11 b3 =>
+              replace hsm := Result.ok_injective hsm; simp only [Prod.mk.injEq] at hsm
+              have hop2e : b3 = true := by rw [← hsm.2.2.2] at hop2; exact hop2
+              have hkept : b2 = false ∧ op1 = true := by
+                split at hbp
+                · ok_inj hbp; rw [← hbp.2] at hop2e; cases hop2e
+                · ok_inj hbp
+                  have hb2f : b2 = false := by cases b2 with | false => rfl | true => contradiction
+                  exact ⟨hb2f, by rw [← hbp.2] at hop2e; exact hop2e⟩
+              have hins1_eq : ins1 = ins := by
+                split at hmatch
+                · cases ins with
+                  | TupleGet dst tuple idx =>
+                    dsimp only at hmatch
+                    peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
+                    peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _; ok_inj hmatch
+                    exact hmatch.2.symm
+                  | ConsHead dst list =>
+                    dsimp only at hmatch
+                    peel_bind hmatch as _; peel_bind hmatch as _; ok_inj hmatch; exact hmatch.2.symm
+                  | ConsTail dst list =>
+                    dsimp only at hmatch
+                    peel_bind hmatch as _; peel_bind hmatch as _; ok_inj hmatch; exact hmatch.2.symm
+                  | _ => dsimp only at hmatch; ok_inj hmatch; exact hmatch.2.symm
+                · ok_inj hmatch; exact hmatch.2.symm
+              obtain ⟨hopenB, hnp⟩ := hop1' hkept.2 ha1
+              have hopen1 : OpenBefore f pc' ss1.val := fun ss' hlt' hss' => by
+                by_cases heq : ss' = ss.val
+                · subst heq
+                  have hof : U32.ofNatCore ss.val hss' = ss := UScalar.eq_of_val_eq rfl
+                  obtain ⟨hblt, hsbget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
+                  obtain ⟨hklt, hinsget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hins
+                  exact ⟨b, k, sb, ins, by rw [hof]; exact hrow,
+                    by rw [hsbget]; exact List.getElem?_eq_getElem hblt,
+                    by rw [hinsget]; exact List.getElem?_eq_getElem hklt,
+                    by rw [← hins1_eq, hb2, hkept.1]⟩
+                · exact hopenB ss' (by omega) hss'
+              exact ⟨hopen1, fun pr hpr => by have := hnp pr hpr; show ss1.val ≤ pr.2.val; omega⟩
+      · simp at step
+    · rintro ⟨f0, px1, o, al, a, op, cur_bi, ss⟩ r ⟨_, _, _, _, ho, _, hle⟩ step
+      unfold certcheck_mach.path_check.src_projs_loop1.body at step
+      dsimp only at step
+      split at step
+      · peel_bind step as ⟨_, _, _, _, _, _, _, _, _⟩
+        peel_bind step as row
+        peel_bind step as ⟨_, _, _, _, _⟩
+        peel_bind step as ss1; simp at step
+      · rename_i hge
+        ok_inj step; subst step
+        exact outOk_mono hle ho
+  rw [← hpc_eq]; exact this
+
+/-- Exact match between a `SrcProj` emitted at `at = NONE` and the SSA instruction at its row. -/
+def ProjMatches (p : certcheck_mach.path_check.SrcProj) (ins : ssa.SsaInstr) : Prop :=
+  match ins with
+  | .TupleGet dst tuple idx =>
+    p.obj = tuple ∧
+    p.tag = abi.TAG_PRIMARY_BOXED ∧
+    p.size.val = 2 + idx.val ∧
+    p.dst = dst ∧
+    p.off.val = 8 * idx.val + 6
+  | .ConsHead dst list =>
+    p.obj = list ∧
+    p.tag = abi.TAG_PRIMARY_LIST ∧
+    p.size = 0#i64 ∧
+    p.dst = dst ∧
+    p.off = (-1)#i64
+  | .ConsTail dst list =>
+    p.obj = list ∧
+    p.tag = abi.TAG_PRIMARY_LIST ∧
+    p.size = 0#i64 ∧
+    p.dst = dst ∧
+    p.off = 7#i64
+  | _ => False
+
+/-- Ordered soundness of `src_projs`: the `at = NONE` entries in `out` correspond in order to a
+strictly increasing list `rows` of open instruction rows `< m` in the single starting block, and
+every other row `ss' < m` not in `rows` is a `Line` instruction. -/
+theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} {px : certfmt.PathExt}
+    {out : alloc.vec.Vec certcheck_mach.path_check.SrcProj}
+    (h : certcheck_mach.path_check.src_projs f pc px = ok out)
+    (hpx : ∀ pr ∈ px.pairs.val, pr.1 ≠ NONE32) :
+    ∃ (n : U32) (m : Nat) (rows : List Nat),
+      m ≤ n.val ∧
+      OpenBefore f pc m ∧
+      (∀ pr ∈ px.pairs.val, m ≤ pr.2.val) ∧
+      rows.Pairwise (· < ·) ∧
+      (∀ r ∈ rows, r < m) ∧
+      (out.val.filter (fun p => p.at == NONE32)).length = rows.length ∧
+      (∀ (idx : Nat) (h1 : idx < rows.length),
+        ∃ (p : certcheck_mach.path_check.SrcProj) (hss : rows[idx] < 2 ^ 32)
+          (b k : Usize) (sb : ssa.SsaBlock) (ins : ssa.SsaInstr),
+          (out.val.filter (fun p => p.at == NONE32))[idx]? = some p ∧
+          certcheck_mach.path_check.src_row_at f pc (U32.ofNatCore rows[idx] hss) = ok (some (b, k, false)) ∧
+          f.blocks.val[b.val]? = some sb ∧
+          sb.instrs.val[k.val]? = some ins ∧
+          ProjMatches p ins) ∧
+      (∀ ss' < m, ss' ∉ rows →
+        ∃ (hss : ss' < 2 ^ 32) (b k : Usize) (sb : ssa.SsaBlock) (ln : U32),
+          certcheck_mach.path_check.src_row_at f pc (U32.ofNatCore ss' hss) = ok (some (b, k, false)) ∧
+          f.blocks.val[b.val]? = some sb ∧
+          sb.instrs.val[k.val]? = some (.Line ln)) := by
+  unfold certcheck_mach.path_check.src_projs at h
+  obtain ⟨⟨f1, v, v1, v2, v3, pe, n⟩, hl0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have hpc_eq : ({ g_blocks := v, g_arms := v1, f_blocks := v2, f_arms := v3, «end» := pe } :
+      opt_verify.cut.PathCert) = pc := by
+    unfold certcheck_mach.path_check.src_projs_loop0 at hl0
+    exact BeamcProofs.Opt.Escape.loop_success _
+      (fun _ => True)
+      (fun r => (opt_verify.cut.PathCert.mk r.2.1 r.2.2.1 r.2.2.2.1 r.2.2.2.2.1 r.2.2.2.2.2.1) = pc)
+      (fun _ _ _ st => by
+        unfold certcheck_mach.path_check.src_projs_loop0.body at st; dsimp only at st
+        split at st
+        · peel_bind st as _; peel_bind st as _; peel_bind st as _; peel_bind st as _
+          ok_inj st; subst st; trivial
+        · simp at st)
+      (fun _ _ _ st => by
+        unfold certcheck_mach.path_check.src_projs_loop0.body at st; dsimp only at st
+        split at st
+        · peel_bind st as _; peel_bind st as _; peel_bind st as _; peel_bind st as _; simp at st
+        · ok_inj st; subst st; rfl)
+      _ _ trivial hl0
+  have hf1_eq : f1 = f := by
+    unfold certcheck_mach.path_check.src_projs_loop0 at hl0
+    exact BeamcProofs.Opt.Escape.loop_success _
+      (fun _ => True) (fun r => r.1 = f)
+      (fun _ _ _ st => by
+        unfold certcheck_mach.path_check.src_projs_loop0.body at st; dsimp only at st
+        split at st
+        · peel_bind st as _; peel_bind st as _; peel_bind st as _; peel_bind st as _
+          ok_inj st; subst st; trivial
+        · simp at st)
+      (fun _ _ _ st => by
+        unfold certcheck_mach.path_check.src_projs_loop0.body at st; dsimp only at st
+        split at st
+        · peel_bind st as _; peel_bind st as _; peel_bind st as _; peel_bind st as _; simp at st
+        · ok_inj st; subst st; rfl)
+      _ _ trivial hl0
+  refine ⟨n, ?_⟩
+  rw [hf1_eq] at h
+  let pc' : opt_verify.cut.PathCert :=
+    { g_blocks := v, g_arms := v1, f_blocks := v2, f_arms := v3, «end» := pe }
+  have hgoal : ∃ (m : Nat) (rows : List Nat),
+      m ≤ n.val ∧
+      OpenBefore f pc' m ∧
+      (∀ pr ∈ px.pairs.val, m ≤ pr.2.val) ∧
+      rows.Pairwise (· < ·) ∧
+      (∀ r ∈ rows, r < m) ∧
+      (out.val.filter (fun p => p.at == NONE32)).length = rows.length ∧
+      (∀ (idx : Nat) (h1 : idx < rows.length),
+        ∃ (p : certcheck_mach.path_check.SrcProj) (hss : rows[idx] < 2 ^ 32)
+          (b k : Usize) (sb : ssa.SsaBlock) (ins : ssa.SsaInstr),
+          (out.val.filter (fun p => p.at == NONE32))[idx]? = some p ∧
+          certcheck_mach.path_check.src_row_at f pc' (U32.ofNatCore rows[idx] hss) = ok (some (b, k, false)) ∧
+          f.blocks.val[b.val]? = some sb ∧
+          sb.instrs.val[k.val]? = some ins ∧
+          ProjMatches p ins) ∧
+      (∀ ss' < m, ss' ∉ rows →
+        ∃ (hss : ss' < 2 ^ 32) (b k : Usize) (sb : ssa.SsaBlock) (ln : U32),
+          certcheck_mach.path_check.src_row_at f pc' (U32.ofNatCore ss' hss) = ok (some (b, k, false)) ∧
+          f.blocks.val[b.val]? = some sb ∧
+          sb.instrs.val[k.val]? = some (.Line ln)) := by
+    unfold certcheck_mach.path_check.src_projs_loop1 at h
+    refine BeamcProofs.Opt.Escape.loop_success _
+      (fun y =>
+        y.1 = f ∧
+        y.2.1.pairs = px.pairs ∧
+        (∀ pr ∈ y.2.1.pairs.val, pr.1 ≠ NONE32) ∧
+        y.2.2.2.1.val = [] ∧
+        y.2.2.2.2.2.2.2.val ≤ n.val ∧
+        ∃ (m : Nat) (rows : List Nat),
+          m ≤ y.2.2.2.2.2.2.2.val ∧
+          (y.2.2.2.2.2.1 = true → y.2.2.2.2.1 = NONE32 → m = y.2.2.2.2.2.2.2.val) ∧
+          OpenBefore f pc' m ∧
+          (∀ pr ∈ px.pairs.val, m ≤ pr.2.val) ∧
+          rows.Pairwise (· < ·) ∧
+          (∀ r ∈ rows, r < m) ∧
+          (y.2.2.1.val.filter (fun p => p.at == NONE32)).length = rows.length ∧
+          (∀ (idx : Nat) (h1 : idx < rows.length),
+            ∃ (p : certcheck_mach.path_check.SrcProj) (hss : rows[idx] < 2 ^ 32)
+              (b k : Usize) (sb : ssa.SsaBlock) (ins : ssa.SsaInstr),
+              (y.2.2.1.val.filter (fun p => p.at == NONE32))[idx]? = some p ∧
+              certcheck_mach.path_check.src_row_at f pc' (U32.ofNatCore rows[idx] hss) = ok (some (b, k, false)) ∧
+              f.blocks.val[b.val]? = some sb ∧
+              sb.instrs.val[k.val]? = some ins ∧
+              ProjMatches p ins) ∧
+          (∀ ss' < m, ss' ∉ rows →
+            ∃ (hss : ss' < 2 ^ 32) (b k : Usize) (sb : ssa.SsaBlock) (ln : U32),
+              certcheck_mach.path_check.src_row_at f pc' (U32.ofNatCore ss' hss) = ok (some (b, k, false)) ∧
+              f.blocks.val[b.val]? = some sb ∧
+              sb.instrs.val[k.val]? = some (.Line ln)))
+      (fun r =>
+        ∃ (m : Nat) (rows : List Nat),
+          m ≤ n.val ∧
+          OpenBefore f pc' m ∧
+          (∀ pr ∈ px.pairs.val, m ≤ pr.2.val) ∧
+          rows.Pairwise (· < ·) ∧
+          (∀ r ∈ rows, r < m) ∧
+          (r.val.filter (fun p => p.at == NONE32)).length = rows.length ∧
+          (∀ (idx : Nat) (h1 : idx < rows.length),
+            ∃ (p : certcheck_mach.path_check.SrcProj) (hss : rows[idx] < 2 ^ 32)
+              (b k : Usize) (sb : ssa.SsaBlock) (ins : ssa.SsaInstr),
+              (r.val.filter (fun p => p.at == NONE32))[idx]? = some p ∧
+              certcheck_mach.path_check.src_row_at f pc' (U32.ofNatCore rows[idx] hss) = ok (some (b, k, false)) ∧
+              f.blocks.val[b.val]? = some sb ∧
+              sb.instrs.val[k.val]? = some ins ∧
+              ProjMatches p ins) ∧
+          (∀ ss' < m, ss' ∉ rows →
+            ∃ (hss : ss' < 2 ^ 32) (b k : Usize) (sb : ssa.SsaBlock) (ln : U32),
+              certcheck_mach.path_check.src_row_at f pc' (U32.ofNatCore ss' hss) = ok (some (b, k, false)) ∧
+              f.blocks.val[b.val]? = some sb ∧
+              sb.instrs.val[k.val]? = some (.Line ln)))
+      ?_ ?_
+      (f, px, alloc.vec.Vec.new _, alloc.vec.Vec.new _, NONE32, true, 0#usize, 0#u32) out
+      ⟨rfl, rfl, hpx, rfl, Nat.zero_le _, 0, [], Nat.le_refl _, (fun _ _ => rfl),
+        (fun _ hlt _ => absurd hlt (Nat.not_lt_zero _)), (fun _ _ => Nat.zero_le _),
+        List.Pairwise.nil, (fun _ h => by cases h), (by simp [alloc.vec.Vec.new]),
+        (fun _ h => absurd h (Nat.not_lt_zero _)), (fun _ h _ => absurd h (Nat.not_lt_zero _))⟩ h
+    · rintro ⟨f0, px1, o, al, a, op, cur_bi, ss⟩ x'
+        ⟨hf0, hpxeq, hpx1, hal0, hle, m, rows, hmle, hmop, hopenM, hnpM, hpw, hrl, hflen, hidx, hline⟩ step
+      dsimp only at hf0 hal0 hmle hmop
+      rw [hf0] at step
+      unfold certcheck_mach.path_check.src_projs_loop1.body at step
+      dsimp only at step
+      split at step
+      · rename_i hlt
+        have hsslt : ss.val < n.val := by simpa using hlt
+        obtain ⟨⟨v4, v5, v6, i, v7, v8, al1, at1, op1⟩, hpl, step⟩ :=
+          (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨hpx_eq, hal1, hop1⟩ := pairs_loop_preserves (ss := ss.val) rfl hpl hpx1 hal0
+          (fun h1 h2 => ⟨by rw [← hmop h1 h2]; exact hopenM,
+            fun pr hpr => by rw [← hmop h1 h2]; exact hnpM pr (by dsimp only at hpxeq; rwa [← hpxeq])⟩)
+          (fun k hk => absurd hk (Nat.not_lt_zero k))
+        have hop1' : op1 = true → at1 = NONE32 →
+            OpenBefore f pc' ss.val ∧ ∀ pr ∈ px.pairs.val, ss.val < pr.2.val := fun h1 h2 =>
+          ⟨(hop1 h1 h2).1, fun pr hpr => (hop1 h1 h2).2 pr (by dsimp only at hpxeq; rwa [hpxeq])⟩
+        peel_bind step as row with hrow
+        peel_bind step as ⟨f2, o2, al2, op2, cb1⟩ with hbr
+        peel_bind step as ss1 with hss1
+        ok_inj step; subst step
+        have hss1v := u32_add_one hss1
+        have hpair_none : ∀ (h1 : op1 = true) (h2 : at1 = NONE32), m = ss.val := by
+          intro h1 h2
+          have hsrc : op = true ∧ a = NONE32 := by
+            unfold certcheck_mach.path_check.src_projs_loop1_loop0 at hpl
+            exact BeamcProofs.Opt.Escape.loop_success _
+              (fun y => (y.2.2.1 = true → y.2.1 = NONE32 → op = true ∧ a = NONE32))
+              (fun r => r.2.2.2.2.2.2.2.2 = true → r.2.2.2.2.2.2.2.1 = NONE32 → op = true ∧ a = NONE32)
+              (fun ⟨a0, at0, op0, j⟩ _ hinv st => by
+                unfold certcheck_mach.path_check.src_projs_loop1_loop0.body at st; dsimp only at st
+                split at st
+                · peel_bind st as ⟨p1, p2⟩ with hp
+                  obtain ⟨hjlt, hget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hp
+                  have hne := hpx1 (p1, p2) (by rw [hget]; exact List.getElem_mem hjlt)
+                  peel_bind st as ⟨_, at1', op1'⟩ with hb; peel_bind st as _; ok_inj st; subst st
+                  split at hb
+                  · replace hb := Result.ok_injective hb; simp only [Prod.mk.injEq] at hb
+                    intro _ ha; exact absurd (by rw [← hb.2.1] at ha; exact ha) hne
+                  · replace hb := Result.ok_injective hb; simp only [Prod.mk.injEq] at hb
+                    intro ho ha; exact hinv (by rw [← hb.2.2] at ho; exact ho) (by rw [← hb.2.1] at ha; exact ha)
+                · simp at st)
+              (fun ⟨a0, at0, op0, j⟩ _ hinv st => by
+                unfold certcheck_mach.path_check.src_projs_loop1_loop0.body at st; dsimp only at st
+                split at st
+                · peel_bind st as ⟨_, _⟩; peel_bind st as ⟨_, _, _⟩; peel_bind st as _; simp at st
+                · ok_inj st; subst st; exact hinv)
+              _ _ (fun h1 h2 => ⟨h1, h2⟩) hpl h1 h2
+          exact hmop hsrc.1 hsrc.2
+        have push_none : ∀ (p : certcheck_mach.path_check.SrcProj) (ins : ssa.SsaInstr)
+            (b k : Usize) (sb : ssa.SsaBlock) (h1 : op1 = true) (h2 : p.at = NONE32)
+            (hblt : b.val < f.blocks.val.length) (hsbget : f.blocks.val[b.val] = sb)
+            (hklt : k.val < sb.instrs.val.length) (hinsget : sb.instrs.val[k.val] = ins)
+            (hrow' : certcheck_mach.path_check.src_row_at f pc' ss = ok (some (b, k, false)))
+            (hcp : certcheck_mach.path_check.row_closes_proj ins = ok false)
+            (hpm : ProjMatches p ins) (hnp : ∀ pr ∈ px.pairs.val, ss.val < pr.2.val)
+            (hopenB : OpenBefore f pc' ss.val) (hm_eq : m = ss.val),
+            ∃ (m' : Nat) (rows' : List Nat),
+              m' ≤ ss1.val ∧
+              (true = true → at1 = NONE32 → m' = ss1.val) ∧
+              OpenBefore f pc' m' ∧
+              (∀ pr ∈ px.pairs.val, m' ≤ pr.2.val) ∧
+              rows'.Pairwise (· < ·) ∧
+              (∀ r ∈ rows', r < m') ∧
+              ((o.val ++ [p]).filter (fun q => q.at == NONE32)).length = rows'.length ∧
+              (∀ (idx : Nat) (h1 : idx < rows'.length),
+                ∃ (q : certcheck_mach.path_check.SrcProj) (hss : rows'[idx] < 2 ^ 32)
+                  (b' k' : Usize) (sb' : ssa.SsaBlock) (ins' : ssa.SsaInstr),
+                  ((o.val ++ [p]).filter (fun q => q.at == NONE32))[idx]? = some q ∧
+                  certcheck_mach.path_check.src_row_at f pc' (U32.ofNatCore rows'[idx] hss) = ok (some (b', k', false)) ∧
+                  f.blocks.val[b'.val]? = some sb' ∧
+                  sb'.instrs.val[k'.val]? = some ins' ∧
+                  ProjMatches q ins') ∧
+              (∀ ss' < m', ss' ∉ rows' →
+                ∃ (hss : ss' < 2 ^ 32) (b' k' : Usize) (sb' : ssa.SsaBlock) (ln : U32),
+                  certcheck_mach.path_check.src_row_at f pc' (U32.ofNatCore ss' hss) = ok (some (b', k', false)) ∧
+                  f.blocks.val[b'.val]? = some sb' ∧
+                  sb'.instrs.val[k'.val]? = some (.Line ln)) := by
+          intro p ins b k sb h1 h2 hblt hsbget hklt hinsget hrow' hcp hpm hnp hopenB hm_eq
+          refine ⟨ss1.val, rows ++ [ss.val], Nat.le_refl _, (fun _ _ => rfl), ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+          · intro ss' hlt' hss'
+            by_cases heq : ss' = ss.val
+            · subst heq
+              exact ⟨b, k, sb, ins, by rw [show U32.ofNatCore ss.val hss' = ss from UScalar.eq_of_val_eq rfl]; exact hrow',
+                by rw [List.getElem?_eq_getElem hblt, hsbget],
+                by rw [List.getElem?_eq_getElem hklt, hinsget], hcp⟩
+            · exact hopenB ss' (by omega) hss'
+          · intro pr hpr; have := hnp pr hpr; omega
+          · exact List.pairwise_append.mpr ⟨hpw, List.pairwise_singleton _ _, fun a ha b hb => by
+              rw [List.mem_singleton] at hb; subst hb; have := hrl a ha; omega⟩
+          · intro r hr
+            rcases List.mem_append.mp hr with hr1 | hr2
+            · have := hrl r hr1; omega
+            · rw [List.mem_singleton] at hr2; subst hr2; omega
+          · simp [List.filter_append, h2, hflen]
+          · intro idx hi
+            have hfl : (o.val ++ [p]).filter (fun q => q.at == NONE32) =
+                o.val.filter (fun q => q.at == NONE32) ++ [p] := by simp [List.filter_append, h2]
+            rw [hfl]
+            by_cases hlt_r : idx < rows.length
+            · rw [List.getElem_append_left hlt_r]
+              obtain ⟨q, hss', b', k', sb', ins', hq, hr', hb', hi', hpm'⟩ := hidx idx hlt_r
+              exact ⟨q, hss', b', k', sb', ins',
+                by rw [List.getElem?_append_left (by rw [hflen]; exact hlt_r)]; exact hq,
+                hr', hb', hi', hpm'⟩
+            · have heq : idx = rows.length := by simp at hi; omega
+              subst heq
+              simp only [List.getElem_append_right (Nat.le_refl _), Nat.sub_self, List.getElem_cons_zero]
+              refine ⟨p, ss.hBounds, b, k, sb, ins, ?_, ?_,
+                by rw [List.getElem?_eq_getElem hblt, hsbget],
+                by rw [List.getElem?_eq_getElem hklt, hinsget], hpm⟩
+              · rw [List.getElem?_append_right (by rw [hflen]), hflen, Nat.sub_self]; rfl
+              · rw [show U32.ofNatCore ss.val ss.hBounds = ss from UScalar.eq_of_val_eq rfl]; exact hrow'
+          · intro ss' hlt' hnot
+            have hne_s : ss' ≠ ss.val := fun e => hnot (by rw [e]; simp)
+            have hnot_old : ss' ∉ rows := fun hm => hnot (List.mem_append_left _ hm)
+            exact hline ss' (by omega) hnot_old
+        match row with
+        | none =>
+          dsimp only at hbr; peel_bind hbr as cb2
+          replace hbr := Result.ok_injective hbr; simp only [Prod.mk.injEq] at hbr
+          refine ⟨hbr.1.symm, by rw [hpx_eq, hpxeq], by rw [hpx_eq]; exact hpx1,
+            by rw [← hbr.2.2.1]; rfl, by dsimp only; omega, m, rows, by dsimp only; omega,
+            (fun h => by rw [← hbr.2.2.2.1] at h; cases h), hopenM, hnpM, hpw, hrl, ?_, ?_, hline⟩
+          · dsimp only; rw [← hbr.2.1]; exact hflen
+          · dsimp only; rw [← hbr.2.1]; exact hidx
+        | some ⟨b, k, left⟩ =>
+          dsimp only at hbr
+          peel_bind hbr as ⟨sf, v9, v10, b1⟩ with hsm
+          replace hbr := Result.ok_injective hbr; simp only [Prod.mk.injEq] at hbr
+          refine ⟨?_, by rw [hpx_eq, hpxeq], by rw [hpx_eq]; exact hpx1, ?_, by dsimp only; omega, ?_⟩
+          · rw [← hbr.1]
+            split at hsm
+            · ok_inj hsm; exact hsm.1.symm
+            · peel_bind hsm as _; peel_bind hsm as _; peel_bind hsm as mp
+              cases mp with | mk o3 ins1 =>
+              peel_bind hsm as _; peel_bind hsm as bp
+              cases bp with | mk v11 b3 =>
+              replace hsm := Result.ok_injective hsm; simp only [Prod.mk.injEq] at hsm; exact hsm.1.symm
+          · dsimp only; rw [← hbr.2.2.1]
+            split at hsm
+            · ok_inj hsm; rw [← hsm.2.2.1]; rfl
+            · peel_bind hsm as _; peel_bind hsm as _; peel_bind hsm as mp
+              cases mp with | mk o3 ins1 =>
+              peel_bind hsm as _; peel_bind hsm as bp with hbp
+              cases bp with | mk v11 b3 =>
+              replace hsm := Result.ok_injective hsm; simp only [Prod.mk.injEq] at hsm; rw [← hsm.2.2.1]
+              split at hbp <;> (ok_inj hbp; rw [← hbp.1]; first | rfl | exact hal1)
+          · dsimp only; rw [← hbr.2.1, ← hbr.2.2.2.1]
+            split at hsm
+            · ok_inj hsm; rw [← hsm.2.1, ← hsm.2.2.2]
+              exact ⟨m, rows, by omega, (fun h => by cases h), hopenM, hnpM, hpw, hrl, hflen, hidx, hline⟩
+            · rename_i hnf
+              have hleft : left = false := by cases left with | false => rfl | true => exact absurd rfl hnf
+              subst hleft
+              peel_bind hsm as sb with hsb
+              peel_bind hsm as ins with hins
+              peel_bind hsm as mp with hmatch
+              cases mp with | mk o3 ins1 =>
+              peel_bind hsm as b2 with hb2
+              peel_bind hsm as bp with hbp
+              cases bp with | mk v11 b3 =>
+              replace hsm := Result.ok_injective hsm; simp only [Prod.mk.injEq] at hsm
+              rw [← hsm.2.1, ← hsm.2.2.2]
+              obtain ⟨hblt, hsbget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
+              obtain ⟨hklt, hinsget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hins
+              have hins1_eq : ins1 = ins := by
+                split at hmatch
+                · cases ins with
+                  | TupleGet dst tuple idx =>
+                    dsimp only at hmatch
+                    peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
+                    peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _; ok_inj hmatch
+                    exact hmatch.2.symm
+                  | ConsHead dst list =>
+                    dsimp only at hmatch; peel_bind hmatch as _; peel_bind hmatch as _; ok_inj hmatch; exact hmatch.2.symm
+                  | ConsTail dst list =>
+                    dsimp only at hmatch; peel_bind hmatch as _; peel_bind hmatch as _; ok_inj hmatch; exact hmatch.2.symm
+                  | _ => dsimp only at hmatch; ok_inj hmatch; exact hmatch.2.symm
+                · ok_inj hmatch; exact hmatch.2.symm
+              subst hins1_eq
+              have hkeep_inv : b3 = true → at1 = NONE32 → b2 = false ∧ op1 = true := by
+                intro h3 _
+                split at hbp
+                · ok_inj hbp; rw [← hbp.2] at h3; cases h3
+                · ok_inj hbp
+                  exact ⟨by cases b2 with | false => rfl | true => contradiction,
+                    by rw [← hbp.2] at h3; exact h3⟩
+              split at hmatch
+              · rename_i hop1_t
+                by_cases hat_n : at1 = NONE32
+                · obtain ⟨hopenB, hnp⟩ := hop1' hop1_t hat_n
+                  have hm_eq := hpair_none hop1_t hat_n
+                  cases ins1 with
+                  | TupleGet dst tuple idx =>
+                    dsimp only at hmatch
+                    peel_bind hmatch as i1 with hi1
+                    peel_bind hmatch as i2 with hi2
+                    peel_bind hmatch as i3 with hi3
+                    peel_bind hmatch as i4 with hi4
+                    peel_bind hmatch as i5 with hi5
+                    peel_bind hmatch as i6 with hi6
+                    peel_bind hmatch as o4 with ho4
+                    ok_inj hmatch; rw [← hmatch.1, BeamcProofs.Ssa.push_ok _ _ _ ho4]
+                    have hi2v : i2.val = idx.val := by
+                      have hcast : UScalar.hcast .I64 idx = i2 := Result.ok_injective hi2
+                      rw [← hcast, UScalar.hcast_val_eq]
+                      have hb : idx.val < 2 ^ 32 := idx.hBounds
+                      exact Int.bmod_eq_of_le (by simp [IScalarTy.numBits]) (by simp [IScalarTy.numBits]; omega)
+                    have hi3v : i3.val = 2 + idx.val := by
+                      have := IScalar.add_equiv 2#i64 i2; rw [hi3] at this; simp at this; omega
+                    have hi4v : i4.val = idx.val := by
+                      have hcast : UScalar.hcast .I64 idx = i4 := Result.ok_injective hi4
+                      rw [← hcast, UScalar.hcast_val_eq]
+                      have hb : idx.val < 2 ^ 32 := idx.hBounds
+                      exact Int.bmod_eq_of_le (by simp [IScalarTy.numBits]) (by simp [IScalarTy.numBits]; omega)
+                    have hi5v : i5.val = 8 * idx.val := by
+                      have := IScalar.mul_equiv 8#i64 i4
+                      change (8#i64.mul i4) = ok i5 at hi5; simp [hi5] at this; omega
+                    have hi6v : i6.val = 8 * idx.val + 6 := by
+                      have := IScalar.add_equiv i5 6#i64; rw [hi6] at this; simp at this; omega
+                    have hi1eq : i1 = tuple := by
+                      rcases alias_lookup_mem hi1 with rfl | hmem
+                      · rfl
+                      · rw [BeamcProofs.Ssa.deref_val, hal1] at hmem; cases hmem
+                    have hcp : certcheck_mach.path_check.row_closes_proj (.TupleGet dst tuple idx) = ok false := by
+                      simp [certcheck_mach.path_check.row_closes_proj, BeamcCore.CertCheck.ssa.verify.instr_edge, BeamcCore.Opt.ssa.verify.instr_edge, core.option.Option.is_some]
+                    obtain ⟨m', rows', hrest⟩ := push_none
+                      (certcheck_mach.path_check.SrcProj.mk at1 i1 abi.TAG_PRIMARY_BOXED i3 dst i6)
+                      (.TupleGet dst tuple idx) b k sb hop1_t hat_n hblt hsbget.symm hklt hinsget.symm hrow hcp
+                      ⟨hi1eq, rfl, hi3v, rfl, hi6v⟩ hnp hopenB hm_eq
+                    exact ⟨m', rows', hrest.1, (fun h3 _ => hrest.2.1 rfl hat_n), hrest.2.2⟩
+                  | ConsHead dst list =>
+                    dsimp only at hmatch
+                    peel_bind hmatch as i1 with hi1
+                    peel_bind hmatch as o4 with ho4
+                    ok_inj hmatch; rw [← hmatch.1, BeamcProofs.Ssa.push_ok _ _ _ ho4]
+                    have hi1eq : i1 = list := by
+                      rcases alias_lookup_mem hi1 with rfl | hmem
+                      · rfl
+                      · rw [BeamcProofs.Ssa.deref_val, hal1] at hmem; cases hmem
+                    have hcp : certcheck_mach.path_check.row_closes_proj (.ConsHead dst list) = ok false := by
+                      simp [certcheck_mach.path_check.row_closes_proj, BeamcCore.CertCheck.ssa.verify.instr_edge, BeamcCore.Opt.ssa.verify.instr_edge, core.option.Option.is_some]
+                    obtain ⟨m', rows', hrest⟩ := push_none
+                      (certcheck_mach.path_check.SrcProj.mk at1 i1 abi.TAG_PRIMARY_LIST 0#i64 dst (-1)#i64)
+                      (.ConsHead dst list) b k sb hop1_t hat_n hblt hsbget.symm hklt hinsget.symm hrow hcp
+                      ⟨hi1eq, rfl, rfl, rfl, rfl⟩ hnp hopenB hm_eq
+                    exact ⟨m', rows', hrest.1, (fun _ _ => hrest.2.1 rfl hat_n), hrest.2.2⟩
+                  | ConsTail dst list =>
+                    dsimp only at hmatch
+                    peel_bind hmatch as i1 with hi1
+                    peel_bind hmatch as o4 with ho4
+                    ok_inj hmatch; rw [← hmatch.1, BeamcProofs.Ssa.push_ok _ _ _ ho4]
+                    have hi1eq : i1 = list := by
+                      rcases alias_lookup_mem hi1 with rfl | hmem
+                      · rfl
+                      · rw [BeamcProofs.Ssa.deref_val, hal1] at hmem; cases hmem
+                    have hcp : certcheck_mach.path_check.row_closes_proj (.ConsTail dst list) = ok false := by
+                      simp [certcheck_mach.path_check.row_closes_proj, BeamcCore.CertCheck.ssa.verify.instr_edge, BeamcCore.Opt.ssa.verify.instr_edge, core.option.Option.is_some]
+                    obtain ⟨m', rows', hrest⟩ := push_none
+                      (certcheck_mach.path_check.SrcProj.mk at1 i1 abi.TAG_PRIMARY_LIST 0#i64 dst 7#i64)
+                      (.ConsTail dst list) b k sb hop1_t hat_n hblt hsbget.symm hklt hinsget.symm hrow hcp
+                      ⟨hi1eq, rfl, rfl, rfl, rfl⟩ hnp hopenB hm_eq
+                    exact ⟨m', rows', hrest.1, (fun _ _ => hrest.2.1 rfl hat_n), hrest.2.2⟩
+                  | Line ln =>
+                    dsimp only at hmatch; ok_inj hmatch; rw [← hmatch.1]
+                    refine ⟨ss1.val, rows, Nat.le_refl _, (fun _ _ => rfl), ?_, ?_, hpw, ?_, hflen, hidx, ?_⟩
+                    · intro ss' hlt' hss'
+                      by_cases heq : ss' = ss.val
+                      · subst heq
+                        exact ⟨b, k, sb, .Line ln,
+                          by rw [show U32.ofNatCore ss.val hss' = ss from UScalar.eq_of_val_eq rfl]; exact hrow,
+                          by rw [List.getElem?_eq_getElem hblt, ← hsbget],
+                          by rw [List.getElem?_eq_getElem hklt, ← hinsget],
+                          by simp [certcheck_mach.path_check.row_closes_proj, BeamcCore.CertCheck.ssa.verify.instr_edge, BeamcCore.Opt.ssa.verify.instr_edge, core.option.Option.is_some]⟩
+                      · exact hopenB ss' (by omega) hss'
+                    · intro pr hpr; have := hnp pr hpr; omega
+                    · intro r hr; have := hrl r hr; omega
+                    · intro ss' hlt' hnot
+                      by_cases heq : ss' = ss.val
+                      · subst heq
+                        exact ⟨ss.hBounds, b, k, sb, ln,
+                          by rw [show U32.ofNatCore ss.val ss.hBounds = ss from UScalar.eq_of_val_eq rfl]; exact hrow,
+                          by rw [List.getElem?_eq_getElem hblt, ← hsbget],
+                          by rw [List.getElem?_eq_getElem hklt, ← hinsget]⟩
+                      · exact hline ss' (by omega) hnot
+                  | _ =>
+                    dsimp only at hmatch; ok_inj hmatch; rw [← hmatch.1]
+                    exact ⟨m, rows, by omega, (fun h3 ha => by
+                      have h0 := (hkeep_inv h3 ha).1
+                      rw [h0] at hb2
+                      have hpure := row_closes_proj_false_pure hb2
+                      simp at hpure),
+                      hopenM, hnpM, hpw, hrl, hflen, hidx, hline⟩
+                · -- `at1 ≠ NONE32`: no `NONE`-tagged projection can be pushed
+                  have hfilt_eq : o3.val.filter (fun p => p.at == NONE32) = o.val.filter (fun p => p.at == NONE32) := by
+                    cases ins1 <;> dsimp only at hmatch <;> first
+                      | (ok_inj hmatch; rw [← hmatch.1])
+                      | (peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
+                         peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
+                         peel_bind hmatch as _ with ho4; ok_inj hmatch
+                         rw [← hmatch.1, BeamcProofs.Ssa.push_ok _ _ _ ho4, List.filter_append]; simp [hat_n])
+                      | (peel_bind hmatch as _; peel_bind hmatch as _ with ho4; ok_inj hmatch
+                         rw [← hmatch.1, BeamcProofs.Ssa.push_ok _ _ _ ho4, List.filter_append]; simp [hat_n])
+                  exact ⟨m, rows, by omega, (fun _ ha => absurd ha hat_n), hopenM, hnpM, hpw, hrl,
+                    by rw [hfilt_eq]; exact hflen, by rw [hfilt_eq]; exact hidx, hline⟩
+              · ok_inj hmatch; rw [← hmatch.1]
+                exact ⟨m, rows, by omega, (fun h3 ha => absurd (hkeep_inv h3 ha).2 (by assumption)),
+                  hopenM, hnpM, hpw, hrl, hflen, hidx, hline⟩
+      · simp at step
+    · rintro ⟨f0, px1, o, al, a, op, cur_bi, ss⟩ r ⟨_, _, _, _, hle, m, rows, hmle, _, hrest⟩ step
+      unfold certcheck_mach.path_check.src_projs_loop1.body at step
+      dsimp only at step
+      split at step
+      · peel_bind step as ⟨_, _, _, _, _, _, _, _, _⟩
+        peel_bind step as row
+        peel_bind step as ⟨_, _, _, _, _⟩
+        peel_bind step as ss1; simp at step
+      · ok_inj step; subst step
+        exact ⟨m, rows, Nat.le_trans hmle hle, hrest⟩
+  rw [← hpc_eq]; exact hgoal
+
+end BeamcProofs.CertCheck.SrcProjSound

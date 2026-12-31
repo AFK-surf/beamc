@@ -632,7 +632,10 @@ def FinishRun (s : opt_verify.seg.Segment) (ar : Arena) (st : MState) (step : U3
     (st2 : MState) (v : alloc.vec.Vec U32) (st3 : MState) : Prop :=
   s.steps.val[step.val]? = some stp ∧
   certcheck_mach.barrier_gc_step ar st stp.kind (alloc.vec.Vec.deref ws) = ok (some c, ar1, st1) ∧
-  certcheck_mach.new_epoch st1 = ok st2 ∧
+  (∃ Tnk, (∀ x ∈ Tnk.val, x ∈ st1.terms.val ∨ (∃ e ∈ st1.regs.val, e.2 = x) ∨ (∃ c ∈ st1.mem.val, c.2.2 = x)) ∧
+    (∀ op imm args roots, stp.kind = .Barrier op imm args roots →
+      certcheck_mach.barrier_collects op = ok true → Tnk = st1.terms) ∧
+    certcheck_mach.new_epoch { st1 with terms := Tnk } = ok st2) ∧
   v.val = st2.terms.val ++ terms.val ∧
   WritesInv ws.val ar1
     { st2 with flags := ssa_sym.sym.NONE, mem := st3.mem, terms := v, mem_facts := alloc.vec.Vec.len st3.mem }
@@ -665,7 +668,9 @@ theorem FinishRun.out {s : opt_verify.seg.Segment} {ar : Arena} {st : MState} {s
     {st2 : MState} {v : alloc.vec.Vec U32} {st3 : MState}
     (h : FinishRun s ar st step results terms ar' st' stp ws c ar1 st1 st2 v st3) :
     FinishBarrier.FinishOut s ar st step results terms ar' st' :=
-  ⟨stp, ws, c, ar1, st1, st2, v, st3, h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2.1,
+  ⟨stp, ws, c, ar1, st1, st2, v, st3, h.1, h.2.1,
+    (by obtain ⟨Tnk, hTnk, -, hne⟩ := h.2.2.1; exact ⟨Tnk, hTnk, hne⟩),
+    h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2.1,
     h.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.2.2.mem⟩
 
 /-- **The carried facts are all** of a barrier that gives no memory word a value. -/
@@ -722,6 +727,22 @@ theorem finish_barrier_spec1 {s : opt_verify.seg.Segment} {ar ar' : Arena} {st s
         simp at e
       | some c =>
         try dsimp only at h
+        obtain ⟨nc, hnc, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨st2a, hnk, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨Tnk, hTnk, hcolT, rfl⟩ : ∃ Tnk,
+            (∀ x ∈ Tnk.val, x ∈ st1.terms.val ∨ (∃ e ∈ st1.regs.val, e.2 = x) ∨ (∃ c ∈ st1.mem.val, c.2.2 = x)) ∧
+            (∀ op imm args roots, stp.kind = .Barrier op imm args roots →
+              certcheck_mach.barrier_collects op = ok true → Tnk = st1.terms) ∧
+            st2a = { st1 with terms := Tnk } := by
+          split at hnk
+          · rename_i hnc_t
+            obtain ⟨T', hT', heq⟩ := FinishBarrier.name_known_shape hnk
+            refine ⟨T', hT', ?_, heq⟩
+            intro op imm args roots hk hc
+            simp [hk, hc] at hnc
+            subst hnc
+            simp at hnc_t
+          · exact ⟨st1.terms, fun _ h => .inl h, fun _ _ _ _ _ _ => rfl, (Result.ok_injective hnk).symm⟩
         obtain ⟨st2, hst2, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨cm, hcm, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -759,7 +780,7 @@ theorem finish_barrier_spec1 {s : opt_verify.seg.Segment} {ar ar' : Arena} {st s
             rw [(all j hj hj').1] at hl
             obtain ⟨hn, h8, hx⟩ := (wok j hj').2.2 _ _ hl
             exact ⟨h8, hx, hv ▸ (all j hj hj').2.2.2 hn⟩
-        exact ⟨stp, ws, c, ar1, st1, st2, v, st3, hidx, hg, hst2, loop1_zero hv, w,
+        exact ⟨stp, ws, c, ar1, st1, st2, v, st3, hidx, hg, ⟨Tnk, hTnk, hcolT, hst2⟩, loop1_zero hv, w,
           ⟨v1, BeamcProofs.CertCheck.ApplyGcSpec.clone_val hv1, rfl⟩, len,
           fun j hj hj' => ⟨(all j hj hj').1, (all j hj hj').2.1, (all j hj hj').2.2.1⟩, h2, srt1,
           ⟨k.val, loop0_mono h0⟩, mr⟩
