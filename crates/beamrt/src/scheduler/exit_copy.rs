@@ -454,7 +454,7 @@ mod tests {
                 let p = unsafe { sender.proc_mut() };
                 if sender_ends {
                     finalize(sender.clone(), OwnedTerm::immediate(Eterm::KILLED));
-                    step_until(&sender, |state| state.exit_copy.is_none());
+                    step_until(&sender, |state| state.unfinished.is_none());
                     // Its continuation and the state of its exit are no part of what is compared.
                     assert!(held(h.process()) < before + 4096);
                 } else {

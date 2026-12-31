@@ -5471,12 +5471,7 @@ pub(crate) struct ExitState {
     table: Option<crate::ets::TableDrain>,
     insertion: Option<Box<crate::ets::Batch>>,
     update: Option<Box<crate::bif_ext::ElementUpdate>>,
-    asked: Option<crate::process_request::Left>,
-    send_copy: Option<Box<copy::SendCopy>>,
-    timer_copy: Option<Box<copy::TimerCopy>>,
-    exit_copy: Option<Box<ExitCopy>>,
-    tag_copy: Option<Box<TagCopy>>,
-    spawn_copy: Option<Box<crate::exports::spawn_copy::SpawnCopy>>,
+    unfinished: Option<Box<Unfinished>>,
     ets_done: bool,
     #[cfg(not(target_os = "wasi"))]
     cancel_monitor: usize,
@@ -5564,25 +5559,16 @@ fn finalize_with(pr: ProcRef, reason: OwnedTerm, mut long: Option<Box<LongReason
         crate::stdio::service_exited(me, reason.term);
     }
     crate::ets::forget_super_user(me.0);
-    let asked = if p.trap.is_some() { crate::process_request::leave_question(p) } else { None };
-    let send_copy = p.take_exit_trap(crate::bif::BIF_SEND_COPY);
-    let exit_copy = p.take_exit_trap(crate::bif::BIF_EXIT_COPY);
-    let tag_copy = p.take_exit_trap(crate::bif::BIF_TAG_COPY);
-    let spawn_copy = p.take_exit_trap(crate::bif::BIF_SPAWN_COPY);
-    let table = p.take_exit_trap::<crate::bif_ext::EtsDrain>(crate::bif::BIF_ETS_DRAIN)
-        .map(|drain| drain.store);
+    let trapped = p.trap.is_some();
+    let unfinished = trapped.then(|| Unfinished::of(p));
+    let (table, insertion, update) = if trapped { unfinished_tables(p) } else { (None, None, None) };
     p.exit_state = Some(Box::new(ExitState {
         reason,
         long,
         table,
-        insertion: p.take_exit_trap(crate::bif::BIF_ETS_INSERT),
-        update: p.take_exit_trap(crate::bif::BIF_ETS_UPDATE),
-        asked,
-        send_copy,
-        timer_copy: p.take_exit_trap(crate::bif::BIF_TIMER_COPY),
-        exit_copy,
-        tag_copy,
-        spawn_copy,
+        insertion,
+        update,
+        unfinished,
         ets_done: false,
         #[cfg(not(target_os = "wasi"))]
         cancel_monitor: 0,
@@ -5631,43 +5617,64 @@ fn charge_returned(budget: &mut usize, bytes: usize) {
     *budget -= (bytes / EXIT_BYTES_PER_WORK).min(*budget - 1);
 }
 
+/// What an ending process had in the making, which nobody will see.
+struct Unfinished {
+    asked: Option<crate::process_request::Left>,
+    send: Option<Box<copy::SendCopy>>,
+    exit: Option<Box<ExitCopy>>,
+    timer: Option<Box<copy::TimerCopy>>,
+    tag: Option<Box<TagCopy>>,
+    spawn: Option<Box<crate::exports::spawn_copy::SpawnCopy>>,
+}
+
+impl Unfinished {
+    #[cold]
+    fn of(p: &mut Process) -> Box<Self> {
+        Box::new(Self {
+            asked: crate::process_request::leave_question(p),
+            send: p.take_exit_trap(crate::bif::BIF_SEND_COPY),
+            exit: p.take_exit_trap(crate::bif::BIF_EXIT_COPY),
+            timer: p.take_exit_trap(crate::bif::BIF_TIMER_COPY),
+            tag: p.take_exit_trap(crate::bif::BIF_TAG_COPY),
+            spawn: p.take_exit_trap(crate::bif::BIF_SPAWN_COPY),
+        })
+    }
+
+    /// Gives back some of it; whether that is all.
+    #[cold]
+    fn give_back(&mut self, budget: &mut usize) -> bool {
+        fn given_back<S>(part: &mut Option<S>, step: impl FnOnce(&mut S) -> bool) -> bool {
+            let all = part.as_mut().is_none_or(step);
+            if all {
+                *part = None;
+            }
+            all
+        }
+        given_back(&mut self.asked, |left| left.abort_step(budget, EXIT_BYTES_PER_WORK))
+            && given_back(&mut self.send, |copy| copy.abort_step(budget, EXIT_BYTES_PER_WORK))
+            && given_back(&mut self.exit, |copy| copy.abort_step(budget, EXIT_BYTES_PER_WORK))
+            && given_back(&mut self.timer, |copy| copy.abort_step(budget, EXIT_BYTES_PER_WORK))
+            && given_back(&mut self.tag, |copy| copy.abort_step(budget, EXIT_BYTES_PER_WORK))
+            && given_back(&mut self.spawn, |copy| copy.abort_step(budget, EXIT_BYTES_PER_WORK))
+    }
+}
+
+/// A deletion, insertion or update of `ets` that an ending process was at.
+#[cold]
+fn unfinished_tables(
+    p: &mut Process,
+) -> (Option<crate::ets::TableDrain>, Option<Box<crate::ets::Batch>>, Option<Box<crate::bif_ext::ElementUpdate>>) {
+    let drain: Option<Box<crate::bif_ext::EtsDrain>> = p.take_exit_trap(crate::bif::BIF_ETS_DRAIN);
+    (drain.map(|drain| drain.store), p.take_exit_trap(crate::bif::BIF_ETS_INSERT), p.take_exit_trap(crate::bif::BIF_ETS_UPDATE))
+}
+
 impl ExitState {
     fn step(&mut self, shared: &Shared, p: &mut Process, budget: &mut usize) -> bool {
-        if let Some(left) = &mut self.asked {
-            if !left.abort_step(budget, EXIT_BYTES_PER_WORK) {
+        if let Some(unfinished) = &mut self.unfinished {
+            if !unfinished.give_back(budget) {
                 return false;
             }
-            self.asked = None;
-        }
-        if let Some(copy) = &mut self.send_copy {
-            if !copy.abort_step(budget, EXIT_BYTES_PER_WORK) {
-                return false;
-            }
-            self.send_copy = None;
-        }
-        if let Some(copy) = &mut self.exit_copy {
-            if !copy.abort_step(budget, EXIT_BYTES_PER_WORK) {
-                return false;
-            }
-            self.exit_copy = None;
-        }
-        if let Some(copy) = &mut self.timer_copy {
-            if !copy.abort_step(budget, EXIT_BYTES_PER_WORK) {
-                return false;
-            }
-            self.timer_copy = None;
-        }
-        if let Some(copy) = &mut self.tag_copy {
-            if !copy.abort_step(budget, EXIT_BYTES_PER_WORK) {
-                return false;
-            }
-            self.tag_copy = None;
-        }
-        if let Some(copy) = &mut self.spawn_copy {
-            if !copy.abort_step(budget, EXIT_BYTES_PER_WORK) {
-                return false;
-            }
-            self.spawn_copy = None;
+            self.unfinished = None;
         }
         if !p.copy_cleanup.is_empty() && !p.drain_copy_cleanup(budget) {
             return false;

@@ -231,7 +231,7 @@ mod tests {
                 finalize(watcher.clone(), OwnedTerm::immediate(Eterm::KILLED));
                 let mut state = p.exit_state.take().unwrap();
                 for steps in 0.. {
-                    if state.tag_copy.is_none() && state.monitor == p.monitors.len() && p.copy_cleanup.is_empty() {
+                    if state.unfinished.is_none() && state.monitor == p.monitors.len() && p.copy_cleanup.is_empty() {
                         break;
                     }
                     assert!(steps < 1000, "one work gives back 16 KiB");
