@@ -762,7 +762,7 @@ theorem lift_function_narrow_rows {prog : beam.BeamProgram} {core : ssa.SsaProgr
     intro d op args exc heq
     subst heq
     rcases NarrowFacts.primRowsNarrow_of_narrow narrow f fMem blk hb d op args exc hi with
-      q | ⟨⟨k, rfl⟩, _⟩ | t | mp | ⟨_, rfl, _, _⟩ | ⟨rfl, _, _⟩
+      q | ⟨⟨k, rfl⟩, _⟩ | t | mp | ⟨_, rfl, _, _⟩ | ⟨rfl, _, _⟩ | ⟨_, _, _, rfl, _⟩
     · cases op <;> simp_all [BeamcProofs.Opt.Extracted.CoreToFullSsa.NifStartQuery,
         LiftNarrowCompact.NarrowPrim, LiftF0Compact.F0Prim]
     · simp [LiftNarrowCompact.NarrowPrim, LiftF0Compact.F0Prim]
@@ -773,6 +773,7 @@ theorem lift_function_narrow_rows {prog : beam.BeamProgram} {core : ssa.SsaProgr
         LiftNarrowCompact.NarrowPrim, LiftF0Compact.F0Prim]
     · simp [LiftNarrowCompact.NarrowPrim]
     · simp [LiftNarrowCompact.NarrowPrim]
+    · simp [LiftNarrowCompact.NarrowPrim, LiftF0Compact.F0Prim]
   · exact NarrowRowsLift.noArithExc_tuple (fun blk hb ins hi => noArithExc_of_loose ((out blk hb).1 ins hi))
 
 end BeamcProofs.Top.NarrowRowsAll

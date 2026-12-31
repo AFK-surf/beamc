@@ -1833,12 +1833,19 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
         }
         // A float constant that is an infinity or a NaN: no Erlang float is one (`FLOAT-FINITE`).
         SsaInstr::ConstFloatBits { bits, .. } => !float_bits_finite(*bits),
-        // A map or tuple update raises, so it has no failure edge; a map read has one (`LiftF0Compact.F0Emit`).
+        // A map, tuple-update or binary-construction row raises, so it has no failure edge;
+        // a map read has one (`LiftF0Compact.F0Emit`).
         SsaInstr::Prim {
             op: PrimOp::MapPutAssoc | PrimOp::MapPutExact | PrimOp::UpdateRecord { .. },
             fail,
             ..
         } => fail.is_some(),
+        SsaInstr::Prim {
+            op: PrimOp::BsCreateBin { segments, .. },
+            args,
+            fail,
+            ..
+        } => fail.is_some() || !bs_create_bin_row_ok(segments, args.len()),
         SsaInstr::Prim {
             op: PrimOp::MapGetElements,
             fail,
@@ -1874,6 +1881,53 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
         } => !nif_query_row(val_types, dsts, op, args, fail.is_none()),
         _ => false,
     }
+}
+
+/// Whether one `BsCreateBin` segment descriptor converts in `CoreToFullSsa.createBinWithUtf`.
+fn bs_create_bin_seg_ok(seg: &super::BsSegment) -> bool {
+    match seg.kind {
+        super::BsKind::String => {
+            let unit = if seg.unit == 0 { 1u64 } else { seg.unit as u64 };
+            let len = seg.bytes.len() as u64;
+            if len > u32::MAX as u64 {
+                false
+            } else {
+                (len * 8) % unit == 0
+            }
+        }
+        _ => true,
+    }
+}
+
+/// Number of operands one `BsCreateBin` segment descriptor consumes (`0` for `String`, `2` otherwise).
+fn bs_create_bin_seg_arity(seg: &super::BsSegment) -> usize {
+    match seg.kind {
+        super::BsKind::String => 0,
+        _ => 2,
+    }
+}
+
+/// Whether `PrimOp::BsCreateBin`'s segments and operand count convert in
+/// `CoreToFullSsa.createBinWithUtf`: each `String` segment fits in `u32` bytes and has bit length
+/// divisible by `max(1, unit)`, and every other segment takes two operands (value and size).
+fn bs_create_bin_row_ok(segments: &[super::BsSegment], args_len: usize) -> bool {
+    let mut need: usize = 0;
+    let mut ok = true;
+    let mut k = 0;
+    while k < segments.len() {
+        let seg = &segments[k];
+        if !bs_create_bin_seg_ok(seg) {
+            ok = false;
+        }
+        let arity = bs_create_bin_seg_arity(seg);
+        if need <= usize::MAX - arity {
+            need += arity;
+        } else {
+            ok = false;
+        }
+        k += 1;
+    }
+    ok && need == args_len
 }
 
 /// Whether the double with these bits is finite: its exponent field is not all ones. An Erlang float

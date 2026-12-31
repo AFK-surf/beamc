@@ -771,7 +771,7 @@ theorem refFunctions_of_run {prod : Production} {raw : List (Slice Std.U8)} {tar
     (noTry : ∀ m ∈ st.beam.modules.val, ∀ ins ∈ m.code.val, LiftF0Rows.NoTry ins)
     (noExc : ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val, ∀ d op args exc,
       BeamcCore.Opt.ssa.SsaInstr.Prim d op args exc ∈ b.instrs.val →
-        op ≠ .GetException ∧ op ≠ .ReRaise) :
+        op ≠ .GetException ∧ op ≠ .ReRaise ∧ ∀ u segs, op ≠ .BsCreateBin u segs) :
     ∀ f ∈ st.core.functions.val,
       CoreToFullSsa.RefFunctionNif (CoreToFullSsa.programLink st.core (some st.funIndex)) f := by
   obtain ⟨_, _, _, spec, _, _⟩ := run
@@ -949,7 +949,7 @@ theorem reference_of_run_noRaise {prod : Production} {raw : List (Slice Std.U8)}
       CoreToFullSsa.programExt st.core external (some st.funIndex) = some std :=
   have noExc : ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val, ∀ d op args exc,
       BeamcCore.Opt.ssa.SsaInstr.Prim d op args exc ∈ b.instrs.val →
-        op ≠ .GetException ∧ op ≠ .ReRaise :=
+        op ≠ .GetException ∧ op ≠ .ReRaise ∧ ∀ u segs, op ≠ .BsCreateBin u segs :=
     fun f hf b hb d op args exc hmem => (noQuery f hf b hb d op args exc hmem).elim
   CoreToFullSsa.programExt_eq_program_of_noRaise external
     (fun f member => (refFunctions_of_run run noTry noExc f member).ext (noQuery f member) (noCons f member)

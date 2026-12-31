@@ -2239,11 +2239,200 @@ theorem three_term_vals_true {vt : Slice ssa.ValType} {d : Slice ssa.ValId}
     · cases Result.ok_injective h
   · cases Result.ok_injective h
 
+/-- Whether a `BsCreateBin` row's segment list and operand count satisfy
+`CoreToFullSsa.createBinWithUtf`'s preconditions: every `String` segment fits in `u32` bytes
+with bit length divisible by `max 1 unit`, and every other segment takes two operands. -/
+def BsCreateBinRowOk (segs : List ssa.BsSegment) (argsLen : Nat) : Prop :=
+  (∀ s ∈ segs, s.kind = .String →
+      s.bytes.val.length < 2 ^ 32 ∧ (s.bytes.val.length * 8) % max 1 s.unit.val = 0) ∧
+    argsLen = (segs.filter (fun s => match s.kind with | .String => false | _ => true)).length * 2
+
+private theorem bs_create_bin_seg_arity_val {seg : ssa.BsSegment} {n : Std.Usize}
+    (h : ssa.program.bs_create_bin_seg_arity seg = ok n) :
+    n.val = match seg.kind with | .String => 0 | _ => 2 := by
+  unfold ssa.program.bs_create_bin_seg_arity at h
+  cases hsk : seg.kind <;> rw [hsk] at h <;> simp only [Result.ok.injEq] at h <;> subst h <;> rfl
+
+private theorem bs_create_bin_seg_ok_true {seg : ssa.BsSegment}
+    (h : ssa.program.bs_create_bin_seg_ok seg = ok true) :
+    seg.kind = .String →
+      seg.bytes.val.length < 2 ^ 32 ∧ (seg.bytes.val.length * 8) % max 1 seg.unit.val = 0 := by
+  intro hk
+  unfold ssa.program.bs_create_bin_seg_ok at h
+  rw [hk] at h
+  dsimp only at h
+  have hunit : ∃ u : U64,
+      (if seg.unit = 0#u32 then ok 1#u64 else ok (UScalar.cast .U64 seg.unit)) = ok u ∧
+      u.val = max 1 seg.unit.val := by
+    by_cases hz : seg.unit = 0#u32
+    · refine ⟨1#u64, by simp [hz], ?_⟩
+      have hzv : seg.unit.val = 0 := congrArg UScalar.val hz
+      simp [hzv]
+    · have hne : seg.unit.val ≠ 0 := fun e => hz (UScalar.eq_of_val_eq e)
+      refine ⟨UScalar.cast .U64 seg.unit, by simp [hz], ?_⟩
+      have hlt : seg.unit.val < 2 ^ UScalarTy.U64.numBits :=
+        lt_trans seg.unit.hBounds (by simp [UScalarTy.numBits])
+      have hv : (UScalar.cast .U64 seg.unit).val = seg.unit.val := by
+        rw [UScalar.cast_val_eq]; exact Nat.mod_eq_of_lt hlt
+      rw [hv]
+      omega
+  obtain ⟨u, hu, huVal⟩ := hunit
+  rw [hu] at h
+  simp only [bind_ok] at h
+  obtain ⟨len, hlen, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have hlenVal : len.val = seg.bytes.val.length := by
+    simp only [lift, Result.ok.injEq, alloc.vec.Vec.len] at hlen
+    subst hlen
+    have hb : seg.bytes.val.length < 2 ^ UScalarTy.U64.numBits := by
+      have hsz := (alloc.vec.Vec.len seg.bytes).hBounds
+      rcases System.Platform.numBits_eq with hnb | hnb <;>
+        simp [Usize.numBits, UScalarTy.numBits, hnb] at hsz ⊢ <;> omega
+    rw [UScalar.cast_val_eq]
+    exact Nat.mod_eq_of_lt hb
+  obtain ⟨m, hm, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have hmVal : m.val = 2 ^ 32 - 1 := by
+    simp only [lift, Result.ok.injEq] at hm
+    subst hm
+    simp [UScalar.cast_val_eq, core.num.U32.MAX, U32.max, U32.rMax, U32.numBits, UScalarTy.U64_numBits_eq]
+  by_cases hgt : len > m
+  · simp only [hgt, ↓reduceIte] at h
+    cases Result.ok_injective h
+  · simp only [hgt, ↓reduceIte] at h
+    have hlt : seg.bytes.val.length < 2 ^ 32 := by
+      have hle : len.val ≤ m.val := by scalar_tac
+      omega
+    obtain ⟨i2, hi2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    have hi2Val : i2.val = seg.bytes.val.length * 8 := by
+      have e := UScalar.mul_equiv len 8#u64
+      have hi2' : UScalar.mul len 8#u64 = ok i2 := hi2
+      rw [hi2'] at e
+      have := e.2.1
+      simpa [hlenVal] using this
+    obtain ⟨i3, hi3, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    have hrv : i3.val = i2.val % u.val := by
+      have e : i2 % u = UScalar.rem i2 u := rfl
+      rw [e] at hi3
+      unfold UScalar.rem at hi3
+      have hy : (u.val != 0) = true := by simp [huVal]
+      rw [if_pos hy] at hi3
+      have h' := (Result.ok_injective hi3).symm
+      subst h'
+      have hv_umod : ∀ {n} (a b : BitVec n), (a.umod b).toNat = a.toNat % b.toNat :=
+        fun a b => BitVec.toNat_umod
+      exact hv_umod i2.bv u.bv
+    have hzero : i3 = 0#u64 := of_decide_eq_true (Result.ok_injective h)
+    refine ⟨hlt, ?_⟩
+    have hv0 : i3.val = 0 := congrArg UScalar.val hzero
+    rw [← huVal, ← hi2Val, ← hrv]
+    exact hv0
+
+private theorem bs_create_bin_row_ok_loop_true {segments : Slice ssa.BsSegment} :
+    ∀ {need outNeed : Std.Usize} {ok1 outOk : Bool} {k : Std.Usize},
+      k.val ≤ segments.val.length →
+      ssa.program.bs_create_bin_row_ok_loop segments need ok1 k = ok (outNeed, outOk) →
+      outOk = true →
+      ok1 = true ∧
+        (∀ s ∈ segments.val.drop k.val, s.kind = .String →
+          s.bytes.val.length < 2 ^ 32 ∧ (s.bytes.val.length * 8) % max 1 s.unit.val = 0) ∧
+        outNeed.val = need.val +
+          ((segments.val.drop k.val).filter (fun s => match s.kind with | .String => false | _ => true)).length * 2 := by
+  intro need outNeed ok1 outOk k hle hloop hout
+  unfold ssa.program.bs_create_bin_row_ok_loop at hloop
+  induction hfuel : segments.val.length - k.val generalizing need ok1 k with
+  | zero =>
+    rw [loop.eq_1] at hloop
+    simp only [ssa.program.bs_create_bin_row_ok_loop.body, Slice.len] at hloop
+    have hnot : ¬ k < segments.length := by scalar_tac
+    simp [hnot] at hloop
+    rcases hloop with ⟨rfl, rfl⟩
+    have hdrop : segments.val.drop k.val = [] := List.drop_eq_nil_of_le (by omega)
+    rw [hdrop]
+    simp [hout]
+  | succ fuel ih =>
+    rw [loop.eq_1] at hloop
+    simp only [ssa.program.bs_create_bin_row_ok_loop.body, Slice.len] at hloop
+    have hlt : k < segments.length := by scalar_tac
+    simp [hlt] at hloop
+    obtain ⟨seg, hseg, hloop⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hloop
+    have hsegAt : segments.val[k.val]? = some seg := by
+      unfold Slice.index_usize at hseg
+      cases hget : segments.val[k.val]? with
+      | none => simp [hget] at hseg
+      | some x => simp [hget] at hseg; exact congrArg some hseg
+    obtain ⟨b, hb, hloop⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hloop
+    obtain ⟨ok2, hok2, hloop⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hloop
+    obtain ⟨arity, harity, hloop⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hloop
+    obtain ⟨i1, hi1, hloop⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hloop
+    obtain ⟨⟨need1, ok3⟩, hstep, hloop⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hloop
+    obtain ⟨cf, hcf, hloop⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hloop
+    obtain ⟨k1, hk1, hcfEq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcf
+    cases Result.ok_injective hcfEq
+    dsimp only at hloop
+    have hk1Val : k1.val = k.val + 1 := by
+      have e := UScalar.add_equiv k 1#usize
+      rw [hk1] at e
+      exact e.2.1
+    have ⟨hok3True, htailStr, htailNeed⟩ := ih (by omega) hloop (by omega)
+    have hok2True : ok2 = true ∧ need1.val = need.val + arity.val := by
+      split at hstep
+      · obtain ⟨need2, hneed2, hstep⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hstep
+        have heq := Result.ok_injective hstep
+        have hok2Eq : ok2 = ok3 := by simpa using congrArg Prod.snd heq
+        have hnEq : need2 = need1 := by simpa using congrArg Prod.fst heq
+        have e := UScalar.add_equiv need arity
+        rw [hneed2] at e
+        have hval : need2.val = need.val + arity.val := e.2.1
+        exact ⟨hok2Eq.trans hok3True, by rw [← hnEq, hval]⟩
+      · have heq := Result.ok_injective hstep
+        have hfalse : false = ok3 := by simpa using congrArg Prod.snd heq
+        simp [hok3True] at hfalse
+    have ⟨hbTrue, hok1True⟩ : b = true ∧ ok1 = true := by
+      cases b
+      · simp only [Bool.false_eq_true, ↓reduceIte] at hok2
+        have := Result.ok_injective hok2
+        simp [hok2True.1] at this
+      · simp only [↓reduceIte] at hok2
+        exact ⟨rfl, (Result.ok_injective hok2).trans hok2True.1⟩
+    subst hbTrue
+    have hsegStr := bs_create_bin_seg_ok_true hb
+    have harityVal := bs_create_bin_seg_arity_val harity
+    have hdrop : segments.val.drop k.val = seg :: segments.val.drop (k.val + 1) :=
+      List.drop_eq_getElem_cons (by omega) |>.trans (by
+        have hget : segments.val[k.val]'(by omega) = seg :=
+          Option.some.inj ((List.getElem?_eq_getElem (by omega)).symm.trans hsegAt)
+        simp [hget])
+    refine ⟨hok1True, ?_, ?_⟩
+    · intro s hs
+      rw [hdrop] at hs
+      rcases List.mem_cons.mp hs with rfl | hmem
+      · exact hsegStr
+      · exact htailStr s (by rwa [hk1Val])
+    · rw [hk1Val] at htailNeed
+      rw [hdrop]
+      cases hsk : seg.kind <;>
+        simp [List.filter_cons, hsk] at harityVal htailNeed ⊢ <;>
+        omega
+
+private theorem bs_create_bin_row_ok_true {segments : Slice ssa.BsSegment} {argsLen : Std.Usize}
+    (h : ssa.program.bs_create_bin_row_ok segments argsLen = ok true) :
+    BsCreateBinRowOk segments.val argsLen.val := by
+  unfold ssa.program.bs_create_bin_row_ok at h
+  obtain ⟨⟨need, ok1⟩, hloop, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases ok1
+  · simp at h
+  · simp at h
+    have hEq : need = argsLen := h
+    obtain ⟨_, hstr, hneed⟩ := bs_create_bin_row_ok_loop_true (by simp) hloop rfl
+    refine ⟨by simpa using hstr, ?_⟩
+    have := congrArg (fun x : Std.Usize => x.val) hEq
+    simpa using this.symm.trans hneed
+
 /-- A kept primitive row is a comparison with no exception edge, a test into one `Bool` with no
 exception edge (`refused_instr`'s `Cmp` and test arm, `cmp_row_ok`), the `-nifs` stub's query
 (`nif_query_row`), a map or record row (`put_map_*` / `update_record` with no exception edge,
 `get_map_elements` with one), `GetException` (3 `Term` destinations, 0 args, no exception edge),
-or `ReRaise` (0 destinations, 2 args). -/
+`ReRaise` (0 destinations, 2 args), or `BsCreateBin` with no exception edge and valid segment /
+operand counts (`BsCreateBinRowOk`). -/
 theorem kept_prim {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {d : alloc.vec.Vec ssa.ValId}
     {op : ssa.PrimOp} {args : alloc.vec.Vec ssa.ValId} {exc : Option ssa.BlockId}
     (h : Kept core vt (.Prim d op args exc)) :
@@ -2254,7 +2443,8 @@ theorem kept_prim {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {d : alloc.ve
       (op = .MapGetElements ∧ ∃ e, exc = some e) ∨
       (exc = none ∧ op = .GetException ∧ args.val.length = 0 ∧ d.val.length = 3 ∧
         ∀ v ∈ d.val, vt.val[v.val]? = some .Term) ∨
-      (op = .ReRaise ∧ d.val = [] ∧ args.val.length = 2) := by
+      (op = .ReRaise ∧ d.val = [] ∧ args.val.length = 2) ∨
+      (exc = none ∧ ∃ u segs, op = .BsCreateBin u segs ∧ BsCreateBinRowOk segs.val args.val.length) := by
   by_cases cmp : ∃ k, op = .Cmp k
   · exact .inl ⟨cmp, (kept_bool_row (.inl cmp) h).1⟩
   by_cases test : IsTest op
@@ -2347,7 +2537,22 @@ theorem kept_prim {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {d : alloc.ve
         have hEq : alloc.vec.Vec.len args = 2#usize := by simpa using Result.ok_injective hb1
         have := vec_len_eq hEq
         simpa using this
-      exact .inr (.inr (.inr (.inr (.inr (.inr ⟨rfl, dNil, aLen⟩)))))
+      exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨rfl, dNil, aLen⟩))))))
+  case BsCreateBin u segs =>
+    refine .inr (.inr (.inr (.inr (.inr (.inr (.inr ?_))))))
+    unfold Kept ssa.program.refused_instr at h
+    cases exc with
+    | some _ =>
+      simp [Std.core.option.Option.is_some] at h
+    | none =>
+      simp only [Std.core.option.Option.is_some, Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨b1, hb1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      have hb1True : b1 = true := by
+        have hnb : (¬ b1) = false := by simpa using Result.ok_injective h
+        cases b1 <;> simp at hnb ⊢
+      subst hb1True
+      refine ⟨rfl, u, segs, rfl, ?_⟩
+      simpa [alloc.vec.Vec.deref, alloc.vec.Vec.len] using bs_create_bin_row_ok_true hb1
   all_goals
     unfold Kept ssa.program.refused_instr at h
     obtain ⟨q, qRun, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
