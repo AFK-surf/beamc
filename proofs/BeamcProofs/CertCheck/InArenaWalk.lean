@@ -362,17 +362,18 @@ theorem kept_run (R : Reads) (gcG : GcGrows) {s : opt_verify.seg.Segment} {choic
     have hk2 := tgt_event_kept R ht hprev
       (BeamcProofs.CertCheck.HomesWalk.homesInv_run R gcG hw (.inr hb) hom)
       (BeamcProofs.CertCheck.ResVal.resVal_run R gcG hw (.inr hb) rv) fa.2.2.1
-    refine ⟨?_, ?_, ?_⟩
-    · have ia := hk2.1
-      unfold InArena BeamcProofs.CertCheck.Walk.InArena at ia ⊢
-      unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hof
-      simpa only [hof] using ia
-    · have hf2 := hk2.2.1
-      unfold HeapRegFrom at hf2 ⊢
-      unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hof
-      simpa only [hof] using hf2
-    · unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hof
-      simpa only [hof] using hk2.2.2
+    have hregs : st3.regs = st2.regs := by rw [hof]
+    have hcsr : st3.csr_homes = st2.csr_homes := by rw [hof]
+    have hmem : st3.mem = st2.mem := by rw [hof]
+    have hterms : st3.terms = st2.terms := by rw [hof]
+    have hh0 : st3.heap0 = st2.heap0 := by rw [hof]
+    have hroom : st3.room = st2.room := by rw [hof]
+    have hhr : st3.heap_reg = st2.heap_reg := by rw [hof]
+    refine ⟨⟨?_, ?_, ?_⟩, ?_, by rw [hhr]; exact hk2.2.2⟩
+    · have := hk2.1.1; simpa [BeamcProofs.CertCheck.SubstState.Below, hregs, hcsr, hmem, hterms] using this
+    · have := hk2.1.2.1; simpa [BeamcProofs.CertCheck.SegStep.BelowM, hmem, hregs, hcsr, hterms] using this
+    · have := hk2.1.2.2; simpa [BeamcProofs.CertCheck.Region.RegionBelow, hmem, hh0, hroom, hregs, hterms] using this
+    · have := hk2.2.1; simpa [HeapRegFrom, hhr, hh0, hroom, hregs] using this
 
 /-! ## The walk's start -/
 

@@ -3738,13 +3738,9 @@ theorem walkRun_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.GcGrows) 
     have g0 : BeamcProofs.CertCheck.Walk.Grow (x0.1, x0.2.1) (ar, st) :=
       BeamcProofs.CertCheck.CutWalk.walkRun_grow R gcG (BeamcProofs.CertCheck.CutWalk.barGrows gcG) hw (.inr hb)
     have hfr_y : ar.nodes.val[x]? = some (.Fresh kf) := prefix_getElem? g0.1 hfr0
-    have hsrt2 : BeamcProofs.CertCheck.RegFile.Sorted st2.regs.val := by
-      have := hsrt m _ psz hw hge3 (.inr hb) ho0
-      exact this
-    have hcsr2 : ∀ q ∈ st2.csr_homes.val, q.2.val ≠ x := by
-      have := hcsr m _ psz hw (.inr hb)
-      exact this
-    obtain ⟨nk2, nst2⟩ := tgtEvent_noKid R gcG hfr_y hnn ho hsrt2 nky nsty hcsr2
+    obtain ⟨nk2, nst2⟩ := tgtEvent_noKid (st := st) (st2 := st2) R gcG hfr_y hnn ho
+      (hsrt m _ psz hw hge3 (.inr hb) ho0) nky nsty
+      (hcsr m _ psz hw (.inr hb))
       (fun step op imm args hev => hbr m ar st cur step op imm args psz ar2 st2 ps1 cur2 (hev ▸ hw) (hev ▸ ht) (fun _ hb' => hb'))
       (fun step stp hstp => fun j hj a wd hl => ((hseg step.val stp hstp).2.1 j hj).2 a wd hl)
       (fun step op' imm' args' roots ⟨stp, hstp, hk⟩ a wd hm =>
@@ -3752,7 +3748,12 @@ theorem walkRun_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.GcGrows) 
       ht
     exact ⟨nk2, by
       unfold StateNodeF at nst2 ⊢
-      unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hof
-      simpa only [hof] using nst2⟩
+      have hregs : st3.regs = st2.regs := by rw [hof]
+      have hcsr' : st3.csr_homes = st2.csr_homes := by rw [hof]
+      have hmem : st3.mem = st2.mem := by rw [hof]
+      have hh0 : st3.heap0 = st2.heap0 := by rw [hof]
+      have hterms : st3.terms = st2.terms := by rw [hof]
+      rw [hregs, hcsr', hmem, hh0, hterms]
+      exact nst2⟩
 
 end BeamcProofs.CertCheck.PendFresh

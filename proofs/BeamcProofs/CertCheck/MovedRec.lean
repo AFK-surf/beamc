@@ -500,13 +500,15 @@ theorem postEv_of_tgt_event {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena}
   have r1 := (rtg_of_walkRun hw).tail (.iter hi)
   have rest := rtg_rest r1 (rtg_of_walkRun hw2) end_stuck
   rcases Relation.ReflTransGen.cases_head rest with heq | ⟨d, hd, -⟩
-  · have : ev = .End _ _ := by
-      have := congrArg (fun x => x.1.2.2.2.1) heq
-      exact this
-    rcases this with rfl
-    unfold certcheck_mach.path_check.tgt_event at hte
-    have := Result.ok_injective hte
-    simp at this
+  · have hev : ∀ stp e, ev = .End stp e → False := by
+      rintro stp e rfl
+      unfold certcheck_mach.path_check.tgt_event at hte
+      have := Result.ok_injective hte
+      simp at this
+    have hval := congrArg (fun x => x.1.2.2.2.1) heq
+    dsimp only at hval
+    cases ev <;> simp at hval
+    exact hev _ _ rfl
   · cases hd with
     | iter hi' => cases BeamcProofs.RouteB.Checker.Walk.iter_running hi'
     | event hte' hp =>
