@@ -2242,7 +2242,7 @@ theorem clear_vals_spec {vs : Slice BeamcCore.Opt.ssa.ValId} {allow allow' : Sli
           rw [hupd] at hsp
           have heq_a : aMid = a1.set vv false := (WP.spec_ok aMid).mp hsp
           rw [heq_a]
-          simp [Slice.set]
+          simp [Slice.set, Slice.setAtNat]
         by_cases hveq : v = vv.val
         · subst hveq
           rw [hval, List.getElem?_set_self (by scalar_tac)] at hv; cases hv
@@ -2468,7 +2468,8 @@ theorem smf_allow_vals_spec {f : SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut
         intro v hv; simp [alloc.vec.Vec.new] at hv
       · rw [if_neg hge] at step
         rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
-        rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
+        rw [bind_eq_ok] at step; obtain ⟨⟨s, back⟩, -, step⟩ := step
+        dsimp only at step
         rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
         rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
         nomatch Result.ok_injective step
