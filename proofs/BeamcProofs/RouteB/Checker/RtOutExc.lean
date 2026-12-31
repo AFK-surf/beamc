@@ -1768,7 +1768,7 @@ private theorem prim_key_loop_nil (k : alloc.vec.Vec Std.U64) :
   rw [loop.eq_def]
   simp [encode.prim_key_loop.body, alloc.vec.Vec.len, alloc.vec.Vec.new]
 
-private theorem prim_key_ok_empty {op : ssa.PrimOp} {c : Std.U32}
+private theorem prim_key_ok_empty {op : BeamcCore.Opt.ssa.PrimOp} {c : Std.U32}
     (hser : encode.serialize_prim op (alloc.vec.Vec.new Std.U8) =
       ok (c, alloc.vec.Vec.new Std.U8)) :
     ∃ k, encode.prim_key op = ok (c, k) := by
