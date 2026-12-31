@@ -2391,7 +2391,7 @@ theorem src_block_edge_keeps_outside {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       obtain ⟨he3, hr3⟩ := hbp_keep vw (by
         intro hmem
         exact hv_par h1 tblk hm htblk' vw hmem hvw)
-      exact ⟨by simpa [hvw] using he3.trans he_ps2, by simpa [hvw] using hr3.trans hr_ps2⟩
+      exact ⟨(by rwa [hvw] at he3).trans he_ps2, (by rwa [hvw] at hr3).trans hr_ps2⟩
     · subst hps'; exact ⟨he_ps2, hr_ps2⟩
   · rcases hend with ⟨_, hx⟩ | ⟨_, _, hx⟩ <;> cases hx
 
@@ -2413,7 +2413,7 @@ private theorem instr_defs_total (si : BeamcCore.Opt.ssa.SsaInstr) :
     obtain ⟨v1, hv1, h1⟩ := hpush1 d1
     refine ⟨alloc.vec.Vec.from [d1, d2] (by simp; scalar_tac), ?_, rfl⟩
     rw [hv1]
-    simp [alloc.vec.Vec.push, h1]
+    simp only [alloc.vec.Vec.push, h1]
     have hle : 2 ≤ Usize.max := by scalar_tac
     simp [hle]
   have hclone : ∀ (l : List BeamcCore.Opt.ssa.ValId),
@@ -2427,13 +2427,13 @@ private theorem instr_defs_total (si : BeamcCore.Opt.ssa.SsaInstr) :
       obtain ⟨t', ht', hv⟩ := ih
       refine ⟨⟨a :: t', by simp [hv]⟩, ?_, by simp [hv]⟩
       simp [List.mapM_with_length, ht', BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone.clone,
-        Functor.map, Result.map]
+        Functor.map]
   have hext : ∀ (ds : alloc.vec.Vec BeamcCore.Opt.ssa.ValId),
       ∃ defs, alloc.vec.Vec.extend_from_slice BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone
         (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId) (alloc.vec.Vec.deref ds) = ok defs ∧
         defs.val = ds.val := fun ds => by
-    obtain ⟨r, hr, hrv⟩ := hclone ds.val
-    refine ⟨alloc.vec.Vec.from ds.val ds.property, ?_, by simp [alloc.vec.Vec.from]⟩
+    obtain ⟨r, hr, hrv⟩ := hclone (Slice.from ds.val ds.property).val
+    refine ⟨alloc.vec.Vec.from ds.val ds.property, ?_, by simp [alloc.vec.Vec.from_val]⟩
     simp only [alloc.vec.Vec.new, alloc.vec.Vec.extend_from_slice, alloc.vec.Vec.deref, List.clone]
     have hle : (alloc.vec.Vec.from ([] : List BeamcCore.Opt.ssa.ValId) (by simp)).length +
         (Slice.from ds.val ds.property).length ≤ Usize.max := by simpa using ds.property
@@ -2471,7 +2471,6 @@ private theorem src_block_more_true_ne_bad {ar ar' : BeamcCore.Opt.ssa_sym.sym.A
   change (Std.bind _ _) = _ at h; peel_bind h as ⟨ar2, ps2, w2, res⟩
   change (Std.bind _ _) = _ at h; peel_bind h as lastOnly
   cases res <;> dsimp only at h
-  · have e := Result.ok_injective h; simp at e
   · change (Std.bind _ _) = _ at h; peel_bind h as i2
     split at h
     · split at h
@@ -2483,6 +2482,7 @@ private theorem src_block_more_true_ne_bad {ar ar' : BeamcCore.Opt.ssa_sym.sym.A
       change (ite _ _ _) = _ at h
       split at h <;> (have e := Result.ok_injective h; simp at e)
     · have e := Result.ok_injective h; simp at e
+  · have e := Result.ok_injective h; simp at e
   · have e := Result.ok_injective h; simp at e
   · have e := Result.ok_injective h; simp at e
 
