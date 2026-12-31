@@ -101,7 +101,7 @@ theorem homes_held (R : Reads) (lits : certcheck_word.Lits) :
   refine ⟨saved, ar1, st1, ar2, st2, out,
     BeamcProofs.CertCheck.CsrHomesOk.csrHomesHeld_applyGc gc_run out ?_, ?_⟩
   · simp [st, vec, BeamcProofs.CertCheck.RegFile.Sorted]
-  · obtain ⟨_, _, _, _, _, _, _, _, _, _, -, -, -, -, ch, -⟩ := out
+  · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, -, -, -, -, ch, -⟩ := out
     exact ch.1.2.1 5 4 ⟨(5#u32, 4#u32), by simp [st, vec], rfl, rfl⟩
 
 /-- The caller's list cell before and after the collection. -/
