@@ -245,7 +245,7 @@ end Walk
 
 variable {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
 
-/-- **A raised row on an accepted path is a `CallBif` with a failure edge.** -/
+/-- **A raised row on an accepted path is a `CallBif`, a `CallApply`, or a `MapGetElements` with a failure edge.** -/
 theorem raised_callBif (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64} (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0)
     {hpc : pi.val < X.cert.cut.paths.val.length} {hpx : pi.val < X.cert.paths.val.length} {x' : WSt} {b' : Nat}
@@ -255,6 +255,7 @@ theorem raised_callBif (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa_
     (h2 : RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z)
     (h : RaisedAt X.f X.cert.paths.val[pi.val] sb bu fr z) :
     (∃ d m fn xs t, sb.instrs.val[z.2.2.2.1.val]? = some (.CallBif d m fn xs (some t))) ∨
+    (∃ d m fn xs t, sb.instrs.val[z.2.2.2.1.val]? = some (.CallApply d m fn xs (some t))) ∨
     (∃ ds pa t, sb.instrs.val[z.2.2.2.1.val]? = some (.Prim ds .MapGetElements pa (some t))) := by
   obtain ⟨t, a, ar', ps', w', ins, uses, args, ar1, ar2, s3, ⟨z', hstep, rfl⟩, -, hins, -, -, -, -, -, hq, nov2,
     tk, -⟩ := raisedAt_exc h2 h
@@ -285,13 +286,13 @@ theorem raised_callBif (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa_
       (rel.2.resolve_left (by rcases hkA with h | h <;> rw [h] <;> simp))
       (by simp [BeamcProofs.SsaSym.Ext.absInstrSym, hx] : _ = some t) hkA with
       ⟨dd, hrc, -, -⟩ | ⟨ds, hrc, _, _⟩
-    · left
-      obtain ⟨m, fn, xs, rfl⟩ := BeamcProofs.SsaSym.Ext.recipe_effectExit hrc
-      exact ⟨dd, m, fn, xs, t, hins⟩
-    · right
+    · rcases BeamcProofs.SsaSym.Ext.recipe_effectExit hrc with ⟨m, fn, xs, rfl⟩ | ⟨m, fn, xs, rfl⟩
+      · exact .inl ⟨dd, m, fn, xs, t, hins⟩
+      · exact .inr (.inl ⟨dd, m, fn, xs, t, hins⟩)
+    · right; right
       obtain ⟨dvec, avec, hi⟩ := BeamcProofs.SsaSym.Ext.recipe_effectExits hrc
       exact ⟨dvec, avec, t, hi ▸ hins⟩
-  · right
+  · right; right
     have hk1 : key.1 = certcheck_mach.path_check.B_PRIM := by
       unfold certcheck_mach.path_check.is_prim_branch_only at his
       split at his
@@ -466,6 +467,7 @@ private theorem mapGet_prim_query_key {imm1 : alloc.vec.Vec Std.U64}
       obtain ⟨i, hi, hser⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hser
       simp only [Result.ok.injEq, Prod.mk.injEq] at hser
       rw [← hser.1]
+      unfold ssa.prim_opcode at hi
       exact Result.ok_injective hi
     subst hc1
     obtain ⟨i1, hi1, hk1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk1
