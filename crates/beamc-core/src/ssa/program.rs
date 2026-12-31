@@ -1883,6 +1883,30 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
     }
 }
 
+/// Whether one `BsCreateBin` segment descriptor converts in `CoreToFullSsa.createBinWithUtf`.
+fn bs_create_bin_seg_ok(seg: &super::BsSegment) -> bool {
+    match seg.kind {
+        super::BsKind::String => {
+            let unit = if seg.unit == 0 { 1u64 } else { seg.unit as u64 };
+            let len = seg.bytes.len() as u64;
+            if len > u32::MAX as u64 {
+                false
+            } else {
+                (len * 8) % unit == 0
+            }
+        }
+        _ => true,
+    }
+}
+
+/// Number of operands one `BsCreateBin` segment descriptor consumes (`0` for `String`, `2` otherwise).
+fn bs_create_bin_seg_arity(seg: &super::BsSegment) -> usize {
+    match seg.kind {
+        super::BsKind::String => 0,
+        _ => 2,
+    }
+}
+
 /// Whether `PrimOp::BsCreateBin`'s segments and operand count convert in
 /// `CoreToFullSsa.createBinWithUtf`: each `String` segment fits in `u32` bytes and has bit length
 /// divisible by `max(1, unit)`, and every other segment takes two operands (value and size).
@@ -1892,21 +1916,14 @@ fn bs_create_bin_row_ok(segments: &[super::BsSegment], args_len: usize) -> bool 
     let mut k = 0;
     while k < segments.len() {
         let seg = &segments[k];
-        match seg.kind {
-            super::BsKind::String => {
-                let unit = if seg.unit == 0 { 1u64 } else { seg.unit as u64 };
-                let len = seg.bytes.len() as u64;
-                if len > u32::MAX as u64 || (len * 8) % unit != 0 {
-                    ok = false;
-                }
-            }
-            _ => {
-                if need <= usize::MAX - 2 {
-                    need += 2;
-                } else {
-                    ok = false;
-                }
-            }
+        if !bs_create_bin_seg_ok(seg) {
+            ok = false;
+        }
+        let arity = bs_create_bin_seg_arity(seg);
+        if need <= usize::MAX - arity {
+            need += arity;
+        } else {
+            ok = false;
         }
         k += 1;
     }
