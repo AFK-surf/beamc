@@ -231,6 +231,6 @@ theorem postBar_of_inv {X : CutCtx World} {entryCsr' : Nat → BitVec 64} {pin :
       exact hd
     · cases hdead.1
   have hkeep : keep ov := hregs w ov hw hnode hne_ov hnr
-  simp [ev, hne_ov, hkeep, hes]
+  simp [ev, show ov.val ≠ ssa_sym.sym.NONE.val from fun h => hne_ov (UScalar.eq_of_val_eq h), hkeep, hes]
 
 end BeamcProofs.CertCheck.CutWalk
