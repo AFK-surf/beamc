@@ -952,17 +952,14 @@ theorem apply_handler_call_lk {op : beamc_core.mach.MachOp} {first prev : U32}
     {r : core.result.Result mach_verify.segprod.Op U16}
     (h : mach_verify.segprod.apply_handler_call p mf ar pos s bar lead = ok (r, p', ar')) :
     Lk p first prev op pos s r p' first prev sub sub := by
+  have so : StepOnly r := by
+    rcases apply_handler_call_cases h with ⟨⟨_, rfl⟩, -⟩ | ⟨_, _, _, _, rfl, -⟩
+    · exact ⟨nofun, nofun⟩
+    · exact ⟨nofun, fun _ _ hk => by cases hk; trivial⟩
   have same : p'.steps = p.steps := by
     rcases apply_handler_call_cases h with ⟨-, rfl⟩ | ⟨_, _, _, _, -, rfl⟩ <;> rfl
-  have so : ∀ kind ws, r = .Ok (.Step kind ws) →
-      (∃ s0, op = .MovRR s0 s0) ∨ ∃ _ : Usize, True := fun _ _ _ => .inr ⟨pos, trivial⟩
   exact ⟨(good_refl p first prev).steps_eq same, .inl rfl, ⟨[], by simp, by simp⟩,
-    fun _ _ _ => .inl ⟨by rw [same], rfl, rfl⟩,
-    by
-      intro kind ws hr
-      rcases apply_handler_call_cases h with ⟨⟨_, e⟩, -⟩ | ⟨_, _, _, _, e, _⟩
-      · cases e.symm.trans hr
-      · rfl⟩
+    fun _ _ _ => .inl ⟨by rw [same], rfl, rfl⟩, so.2⟩
 
 /-- **`apply_call`** pushes no step: the pending one and the first stay. -/
 theorem apply_mfa_call_lk {op : beamc_core.mach.MachOp} {first prev : U32}
@@ -1623,7 +1620,7 @@ theorem one_op_lk_CallRt {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
     Lk p first prev (.CallRt x0 x1) pos sp r p' first' prev' sub sub' := by
   cases x0 with
   | ApplyMfa =>
-    obtain ⟨⟨-, -, h1⟩ | ⟨-, -, h1⟩ | ⟨-, h1, rfl, rfl⟩, rfl, -, rfl⟩ := one_op_applyMfa h
+    obtain ⟨⟨-, -, h1⟩ | ⟨-, -, h1, rfl, rfl⟩ | ⟨-, h1, rfl, rfl⟩, rfl, -, rfl⟩ := one_op_applyMfa h
     · exact apply_mfa_tail_lk h1
     · exact apply_handler_call_lk h1
     · exact apply_mfa_call_lk h1
