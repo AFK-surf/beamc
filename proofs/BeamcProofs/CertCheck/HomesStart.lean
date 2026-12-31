@@ -324,7 +324,7 @@ theorem window_tgtAt (R : BeamcProofs.SsaSym.W.Reads) {X : CutCtx World} {pi ci 
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID) :
     y.2.1.stack_lo = X.abi.stack_lo ∧ y.2.1.stack_hi = X.abi.stack_hi := by
   unfold TgtAt at ht
-  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont, hsr, -, -, -, hsm, -, -, hw⟩ := ht
+  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont, smf_allow, hsr, -, -, -, hsm, -, -, _, hw⟩ := ht
   obtain ⟨l0, h0⟩ := startRun_window hsr
   have hmf := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
   unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hmf
