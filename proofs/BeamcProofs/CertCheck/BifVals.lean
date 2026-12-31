@@ -334,18 +334,17 @@ theorem key_callApply {ins : BeamcCore.Opt.ssa.SsaInstr}
     have hus : a2.val = m :: f :: us.val := by
       rw [key_loop_val ha2, BeamcProofs.Ssa.push_ok _ _ _ ha1, BeamcProofs.Ssa.push_ok _ _ _ ha]
       simp [alloc.vec.Vec.new]
-    split at h
-    · obtain ⟨imm, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      rename_i hne
+    by_cases hne : i ≠ ssa_sym.sym.NONE
+    · rw [if_pos hne] at h
+      obtain ⟨imm, -, h⟩ := (bind_eq_ok _ _ _).mp h
       have e := Option.some.inj (Result.ok_injective h)
       subst e
       refine ⟨dst, m, f, us, fail, rfl, fun hf => ?_, hus⟩
       subst hf
       unfold certcheck_mach.path_check.exit_block at hi
-      have hi' : i = ssa_sym.sym.NONE := (Result.ok_injective hi).symm
-      subst hi'
-      exact absurd hne (by decide)
-    · have e := Option.some.inj (Result.ok_injective h)
+      exact absurd (Result.ok_injective hi).symm hne
+    · rw [if_neg hne] at h
+      have e := Option.some.inj (Result.ok_injective h)
       subst e
       exact ⟨dst, m, f, us, fail, rfl, fun _ => by simp [alloc.vec.Vec.new], hus⟩
   all_goals exfalso
@@ -1138,7 +1137,9 @@ structure PairRow {World : Type} (X : CutCtx World) (σ : State World) (b k : Na
   raw : BeamcProofs.SsaSym.Ext.RawFlow X.f
   /-- Each value of the function is defined once. -/
   uniq : BeamcProofs.Opt.Extracted.SinkLayout.UniqueDefs X.f
-  noCaught : (∀ d m fn us eg, ins ≠ .CallBif d m fn us eg) → BeamcProofs.SsaSym.Ext.NoCaughtEdge X.f X.base ins
+  noCaught : (∀ d m fn us eg, ins ≠ .CallBif d m fn us eg) →
+    (∀ d m fn us eg, ins ≠ .CallApply d m fn us (some eg)) →
+    BeamcProofs.SsaSym.Ext.NoCaughtEdge X.f X.base ins
   /-- Map-primitive operand typing, arity, and `HasMapFields` `.Bool` destination type, proved from `path_check.instr_sym`. -/
   mapOk : ∀ ds pop us fl, ins = .Prim ds pop us fl →
     (pop = .HasMapFields ∨ pop = .MapGetElements ∨ pop = .MapPutAssoc ∨ pop = .MapPutExact) →
@@ -1448,14 +1449,15 @@ operands are its module, its function and its arguments, all terms. -/
 theorem PairRow.callApply {World : Type} {X : CutCtx World} {σ : State World} {b k : Nat}
     {sb : BeamcCore.Opt.ssa.SsaBlock} {ins : BeamcCore.Opt.ssa.SsaInstr}
     {key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId} (r : PairRow X σ b k sb ins key)
-    (hop : key.1 = certcheck_mach.path_check.B_CALL_APPLY) {sigs : Sigs} (wf : WfTyped sigs X.f)
+    (hop : key.1 = certcheck_mach.path_check.B_CALL_APPLY)
+    (hnf : ∀ d m fn us eg, ins ≠ .CallApply d m fn us (some eg)) {sigs : Sigs} (wf : WfTyped sigs X.f)
     (md : σ.currentModule = X.m) (ns : FullSsa.step X.runtime X.code σ ≠ .stuck) :
     ∃ dst m fn us vm vf vs, CallApplyRow X σ b k sb dst m fn us vm vf vs ∧ ins = .CallApply dst m fn us none ∧
       key.2.1.val = [] ∧ (∀ u ∈ key.2.2.val, u ∈ BeamcProofs.SsaSym.Ext.symOperands ins) ∧
       AllTy X.f key.2.2.val .Term ∧
       (key.2.2.val.map (operand X.entry)).mapM (Operand.read σ.frame.regs) = some (vm :: vf :: vs) := by
   obtain ⟨dst, m, fn, us, fail, rfl, himm, hus⟩ := key_callApply r.hkey hop
-  have nc := r.noCaught (by nofun)
+  have nc := r.noCaught (by nofun) hnf
   obtain ⟨rfl, hs⟩ := BeamcProofs.CertCheck.BifReturn.step_callApply r.code r.hb md r.pc r.hk nc
   obtain ⟨vm, vf, vs, rm, rf, reads⟩ := callApply_reads hs ns
   have ty := SameArgs.callApply_types wf r.hb r.hk
@@ -1478,7 +1480,7 @@ theorem PairRow.callFun {World : Type} {X : CutCtx World} {σ : State World} {b 
       AllTy X.f key.2.2.val .Term ∧
       (key.2.2.val.map (operand X.entry)).mapM (Operand.read σ.frame.regs) = some (vf :: vs) := by
   obtain ⟨dst, fn, us, fail, rfl, himm, hus⟩ := key_callFun r.hkey hop
-  have nc := r.noCaught (by nofun)
+  have nc := r.noCaught (by nofun) (by nofun)
   obtain ⟨rfl, hs⟩ := BeamcProofs.CertCheck.BifReturn.step_callFun r.code r.hb md r.pc r.hk nc
   obtain ⟨vf, vs, rf, reads⟩ := callFun_reads hs ns
   have ty := SameArgs.callFun_types wf r.hb r.hk
@@ -2738,7 +2740,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, hsb, .inl ⟨k.val, _, key, hins, at1.pc, hkey, hna (hop5 ▸ nm)⟩⟩, at1.safe,
         .inl ⟨b', k.val, sb, .Prim ds .MapGetElements pa (some e), key,
           ⟨rows, hsb, hins, at1.pc, hkey, (fun _ _ _ _ _ e' => by cases e'), S.raw, S.uniq,
-            fun _ => (BeamcProofs.SsaSym.Ext.noCaught_of_unrelated hedge).resolve_right
+            fun _ _ => (BeamcProofs.SsaSym.Ext.noCaught_of_unrelated hedge).resolve_right
               (by rintro (⟨_, _, _, _, _, h⟩ | ⟨_, _, _, _, _, h⟩) <;> cases h),
             fun ds' pop' us' fl' heq hmap => by
               cases heq; exact mapOk_of_instr_sym hsym (by rcases hkind with h | h <;> (rw [h]; rintro ⟨⟩)) hmap,
@@ -2903,10 +2905,10 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, hsb, .inl ⟨k.val, _, key, hins, at1.pc, hkey, hna⟩⟩, at1.safe,
       .inl ⟨b', k.val, sb, ins, key, ⟨rows, hsb, hins, at1.pc, hkey,
           fun _ _ _ _ _ e => hand (hins.trans (congrArg some e)), S.raw, S.uniq,
-          fun hnc => (BeamcProofs.SsaSym.Ext.noCaught_of_unrelated hedge).resolve_right
-            (by rintro (⟨d, m, fn, us, eg, h⟩ | ⟨_, _, _, _, _, h⟩)
+          fun hnc hncA => (BeamcProofs.SsaSym.Ext.noCaught_of_unrelated hedge).resolve_right
+            (by rintro (⟨d, m, fn, us, eg, h⟩ | ⟨d, m, fn, us, eg, h⟩)
                 · exact hnc d m fn us eg h
-                · exact hand (hins.trans (congrArg some h))),
+                · exact hncA d m fn us eg h),
           fun ds' pop' us' fl' heq hmap => by
             subst heq; exact mapOk_of_instr_sym hsym (by rcases hkind with h | h <;> (rw [h]; rintro ⟨⟩)) hmap,
           fun _ _ _ _ heq => (BeamcProofs.SsaSym.Ext.noCaught_of_unrelated hedge).resolve_right
@@ -3250,7 +3252,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, h2.hsb, .inl ⟨_, _, key, hins, at1.pc, hkey, hna (hop5 ▸ nm)⟩⟩, at1.safe,
         .inl ⟨b', z.2.2.2.1.val, sb, .Prim ds0 .MapGetElements pa0 (some t'), key,
           ⟨rows, h2.hsb, hins, at1.pc, hkey, (fun _ _ _ _ _ e' => by cases e'), S.raw, S.uniq,
-            fun _ => (BeamcProofs.SsaSym.Ext.noCaught_of_unrelated hedge).resolve_right
+            fun _ _ => (BeamcProofs.SsaSym.Ext.noCaught_of_unrelated hedge).resolve_right
               (by rintro (⟨_, _, _, _, _, h⟩ | ⟨_, _, _, _, _, h⟩) <;> cases h),
             fun ds' pop' us' fl' heq hmap => by
               cases heq; exact mapOk_of_instr_sym hsym (by rcases hkind with h | h <;> (rw [h]; rintro ⟨⟩)) hmap,
@@ -3616,9 +3618,49 @@ theorem bifApply_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
     ⟨e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩ | ⟨-, -, b, k, sb, dst, m, fn, bargs, vs, hlen_args, row, -, repr, -, -⟩
   · obtain ⟨dst, m, f, us, fail, rfl, -, hkus⟩ := key_callApply r.hkey
       (hbop.symm.trans (hopE.trans (by unfold mach_verify.segprod.B_CALL_APPLY certcheck_mach.path_check.B_CALL_APPLY; rfl)))
-    obtain ⟨vm, vf, vs, rm, rf, reads⟩ := callApply_reads
-      (BeamcProofs.CertCheck.BifReturn.step_callApply r.code r.hb md r.pc r.hk (r.noCaught (by nofun))).2
-      (safeFrom_now safe)
+    have hstep_reads : ∃ vm vf vs,
+        (operand X.entry m).read σ1.frame.regs = some vm ∧
+        (operand X.entry f).read σ1.frame.regs = some vf ∧
+        (us.val.map (operand X.entry)).mapM (Operand.read σ1.frame.regs) = some vs := by
+      cases fail with
+      | none =>
+        exact callApply_reads
+          (BeamcProofs.CertCheck.BifReturn.step_callApply r.code r.hb md r.pc r.hk (r.noCaught (by nofun) (by nofun))).2
+          (safeFrom_now safe)
+      | some e =>
+        have ns := safeFrom_now safe
+        obtain ⟨blk, rws, hb', hbe, hcode⟩ := r.code
+        obtain rfl : sb = blk := Option.some.inj (r.hb.symm.trans hb')
+        obtain ⟨-, fwd, -⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockExt_rows hbe
+        obtain ⟨rw', hrw, lowered⟩ := fwd k _ r.hk
+        have hstep := BeamcProofs.CertCheck.BifReturn.step_at (X := X) (by rw [md, r.pc]; exact hcode k rw' hrw)
+        rw [hstep] at ns
+        unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt at lowered
+        rw [show BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge (.CallApply dst m f us (some e)) =
+          some (.CallApply dst m f us none, e) from rfl] at lowered
+        cases het : BeamcProofs.Opt.Extracted.CoreToFullSsa.exceptionTarget X.f X.base e with
+        | none =>
+          rw [het] at lowered
+          simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.bifFailure] at lowered
+        | some hnd =>
+          rw [het] at lowered
+          have hrw_eq : rw' = .ext (.caughtCall
+            (.callApply (operand X.entry m) (operand X.entry f) (us.val.map (operand X.entry)) (.keep (slot X.entry dst))) hnd) := by
+            simpa [BeamcProofs.Opt.Extracted.CoreToFullSsa.instr] using lowered.symm
+          rw [hrw_eq] at ns
+          simp only [FullSsa.execExt] at ns
+          split at ns
+          · exact absurd rfl ns
+          · cases hm : (operand X.entry m).read σ1.frame.regs with
+            | none => simp [execTerm, hm, FullSsa.finishCaughtCall] at ns
+            | some vm =>
+              cases hf : (operand X.entry f).read σ1.frame.regs with
+              | none => simp [execTerm, hm, hf, FullSsa.finishCaughtCall] at ns
+              | some vf =>
+                cases hr : (us.val.map (operand X.entry)).mapM (Operand.read σ1.frame.regs) with
+                | none => simp [execTerm, hm, hf, hr, FullSsa.finishCaughtCall] at ns
+                | some vs => exact ⟨vm, vf, vs, rfl, rfl, rfl⟩
+    obtain ⟨vm, vf, vs, rm, rf, reads⟩ := hstep_reads
     have ty := SameArgs.callApply_types wf r.hb r.hk
     have hr := fin (vm :: vf :: vs) (by intros; simp) (fun u hu => by rw [hkus] at hu; exact hu)
       (by rw [hkus]; exact ty.2) (by rw [hkus]; simp [List.mapM_cons, rm, rf, reads])
