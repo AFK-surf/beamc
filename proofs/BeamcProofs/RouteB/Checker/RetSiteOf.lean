@@ -396,9 +396,15 @@ theorem not_stepAt_resolver {s : MachEv.State World} (T : TableOf P s.func)
   have hat : (P.W s.func).mf.ops.val[q.val]? = some op := by
     rw [← hop, hq]
     simp [MachEv.Prog.opAt, T.code]
-  obtain ⟨l, K⟩ := checkAt_resolver ho hat shape
-  rw [hq]
-  exact not_stepAt_check T K
+  rcases shape with (h | h) | h
+  · obtain ⟨l, K⟩ := checkAt_resolver ho hat (.inl h)
+    rw [hq]
+    exact not_stepAt_check T K
+  · rw [hq]
+    exact not_stepAt T fun c k hp => noStep_jcc_handler ho hat h c k hp
+  · obtain ⟨l, K⟩ := checkAt_resolver ho hat (.inr h)
+    rw [hq]
+    exact not_stepAt_check T K
 
 set_option maxHeartbeats 1000000 in
 /-- **After a call's barrier the walk is at the next op**, when that is a compare: the op before it is no resolver, so
@@ -555,7 +561,7 @@ theorem stepAt_afterResolver (T : TableOf P g) (hg : g < P.nfun) {ci : Usize}
   unfold Call.exit at hx
   rw [hr] at hx
   cases hx
-  have ab := (absorb_resolver ho c.atOp hres I hc' ab).1
+  have ab := (absorb_resolver ho c.atOp (.inl hres) I hc' ab).1
   have pos : c'.pos.val = c.pos.val + 4 := by
     generalize hy : c'.entry = y at ab
     generalize hz : (c.pos.val + 4, c.sp') = x at ab

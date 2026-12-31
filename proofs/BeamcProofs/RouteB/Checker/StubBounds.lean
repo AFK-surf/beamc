@@ -259,7 +259,14 @@ theorem falls_of_pos (hP : ProducerOf P) (tbl : ∀ g, g < P.nfun → TableOf P 
       rw [hf, hpc, hq] at ho
       simpa [MachEv.Prog.opAt, hops] using ho
     rw [hf] at hst
-    cases noStub_of_prop (hsh.elim (fun h => resolver_prop h hj) fun h => tail_prop h hj) hst
+    rcases hsh with (h | h) | h
+    · cases noStub_of_prop (resolver_prop h hj) hst
+    · obtain ⟨_, l', -, o2', -, hst'⟩ := resolver_handler_call_spec h
+      rw [hj] at o2'
+      cases o2'
+      rw [hst'] at hst
+      cases Result.ok_injective hst
+    · cases noStub_of_prop (tail_prop h hj) hst
 
 /-- **Inside a cold stub the run is at no branch, no call of a function, no frame exit and no end**, and its runtime call
 is a yield, an allocation or a stack growth. -/
