@@ -52,7 +52,8 @@ theorem free_tgtAt {World : Type} {X : BeamcProofs.CertCheck.CutWalk.CutCtx Worl
     {arA arA' : BeamcCore.Opt.ssa_sym.sym.Arena} {vals : Slice BeamcCore.Opt.witness.ValFact}
     (hcm : certcheck_mach.path_check.check_mach arA X.f vals X.segs X.cert X.abi = ok (opt_verify.VALID, arA'))
     {target : BeamcCore.Opt.Target} {names : Slice String} {fs : U32} {np : Usize} {mask : U8}
-    (habi : certcheck_mach.path_check.cut_abi target names fs np mask = ok X.abi)
+    {lts : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U64)}
+    (habi : certcheck_mach.path_check.cut_abi_lits target names fs np mask lts = ok X.abi)
     {spR ctxR : Nat} (hf : Free X.abi spR ctxR)
     {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64} {i : Nat}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
@@ -97,7 +98,8 @@ theorem free_x86 {target : BeamcCore.Opt.Target} {rg : mach_verify.segprod.Regs}
     (hri : BeamcCore.CertCheck.mach.reg_info target = ok beamc_core.mach.X86_REGS)
     (hrg : mach_verify.segprod.regs_of beamc_core.mach.X86_REGS = ok rg)
     {names : Slice String} {fs : U32} {np : Usize} {mask : U8}
-    (habi : certcheck_mach.path_check.cut_abi target names fs np mask = ok abi) :
+    {lts : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U64)}
+    (habi : certcheck_mach.path_check.cut_abi_lits target names fs np mask lts = ok abi) :
     Free abi BeamcProofs.Sim.MachEv.Arch.x86.spReg BeamcProofs.Sim.MachEv.Arch.x86.ctxReg := by
   intro q hq
   rw [BeamcProofs.Ssa.deref_val] at hq

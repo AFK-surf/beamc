@@ -323,6 +323,7 @@ structure certcheck_mach.path_check.Abi where
   stack_hi : Std.I64
   csr_slots : alloc.vec.Vec (Std.U32 × Std.I64)
   reg_roles : alloc.vec.Vec Std.U32
+  lit_tuples : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U64))
 
 /-- [beamc_core::certcheck_mach::path_check::Bar]
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -363,6 +364,7 @@ structure certcheck_mach.path_check.P where
   moved : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32)
   past : alloc.vec.Vec certcheck_mach.Past
   seed : alloc.vec.Vec (Std.U32 × Std.U32)
+  lit_tuples : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U64))
 
 /-- [beamc_core::ssa_sym::ssa::TermSym]
     Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'

@@ -124,6 +124,7 @@ theorem epoch_view_spec {ps q : P} {e : U32} {seed : Slice (U32 × U32)}
   unfold certcheck_mach.path_check.epoch_view at h
   obtain ⟨l, hl, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨v1, ha, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨v2, hp, h⟩ := (bind_eq_ok _ _ _).mp h
   have ev := BeamcProofs.RouteB.Cut.Wexpand.to_vec_val hv

@@ -158,12 +158,12 @@ theorem gt_raise_ok {ar : Arena} {ps : certcheck_mach.path_check.P} {c : Std.U64
 
 theorem gt_path_loop3 {ar : Arena} {fi i i1 i2 cc v v1 v2 v3} {work : Std.U64}
     {s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16 s17 s18 s19 s20}
-    {v4 v5 l v6 v7 v8 i3 i4 i5 i6 i7 v9 v10 i8 i9 i10 v11 v12 v13 v14 sLo sHi v15 v16 v17 v18}
+    {v4 v5 l v6 v7 v8 i3 i4 i5 i6 i7 v9 v10 i8 i9 i10 v11 v12 v13 v14 sLo sHi v15 v16 v17 v18 v19}
     {ek : BeamcCore.Opt.certfmt.ContractExt} {held : alloc.vec.Vec (Std.U32 × Std.U32)} {code : Std.U8}
     {i11 : Std.Usize} :
     GT ar (certcheck_mach.path_check.path_loop3 ar fi i i1 i2 cc v v1 v2 v3 work s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16 s17 s18 s19 s20
       v4 v5 l v6 v7 v8 i3 i4 i5
-      i6 i7 v9 v10 i8 i9 i10 v11 v12 v13 v14 sLo sHi v15 v16 v17 v18 ek held code i11) (fun x => x.2.1) := by
+      i6 i7 v9 v10 i8 i9 i10 v11 v12 v13 v14 sLo sHi v15 v16 v17 v18 v19 ek held code i11) (fun x => x.2.1) := by
   have j0 := @gt_end_loc
   unfold certcheck_mach.path_check.path_loop3
   refine gt_loop (ga := fun (x : Arena × Std.U64 ×
@@ -176,12 +176,12 @@ theorem gt_path_loop3 {ar : Arena} {fi i i1 i2 cc v v1 v2 v3} {work : Std.U64}
 
 theorem gt_path_loop5 {ar : Arena} {fi i i1 i2 cc v v1 v2 v3} {work : Std.U64}
     {s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16 s17 s18 s19 s20}
-    {v4 v5 l v6 v7 v8 i3 i4 i5 i6 i7 v9 v10 i8 i9 i10 v11 v12 v13 v14 sLo sHi v15 v16 v17 v18}
+    {v4 v5 l v6 v7 v8 i3 i4 i5 i6 i7 v9 v10 i8 i9 i10 v11 v12 v13 v14 sLo sHi v15 v16 v17 v18 v19}
     {ek : BeamcCore.Opt.certfmt.ContractExt} {held : alloc.vec.Vec (Std.U32 × Std.U32)} {code : Std.U8}
     {i11 : Std.Usize} :
     GT ar (certcheck_mach.path_check.path_loop5 ar fi i i1 i2 cc v v1 v2 v3 work s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16 s17 s18 s19 s20
       v4 v5 l v6 v7 v8 i3 i4 i5
-      i6 i7 v9 v10 i8 i9 i10 v11 v12 v13 v14 sLo sHi v15 v16 v17 v18 ek held code i11) (fun x => x.2.1) := by
+      i6 i7 v9 v10 i8 i9 i10 v11 v12 v13 v14 sLo sHi v15 v16 v17 v18 v19 ek held code i11) (fun x => x.2.1) := by
   have j0 := @gt_end_loc
   unfold certcheck_mach.path_check.path_loop5
   refine gt_loop (ga := fun (x : Arena × Std.U64 ×
@@ -388,6 +388,7 @@ theorem path_fr (gcG : GcGrows) {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
   pb h as v11
   pb h as l
   pb h as v12
+  pb h as lt
   pb h as al
   pb h as v13
   pb h as v14

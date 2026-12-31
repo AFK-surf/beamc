@@ -143,7 +143,8 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
         (fo : certcheck_mach.path_check.SrcOut) (ar8 : BeamcCore.Opt.ssa_sym.sym.Arena)
         (ps1 : certcheck_mach.path_check.P) (w3 : Std.U64) (tr : alloc.vec.Vec Std.U32)
         (al : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32))
-        (mv : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32)) (pst : alloc.vec.Vec certcheck_mach.Past),
+        (mv : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32)) (pst : alloc.vec.Vec certcheck_mach.Past)
+        (lt : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U64)),
       certcheck_mach.path_check.path_loop1 ar4 w1 cert.cut.paths.val[pi.val] segs.val[ci.val] st
           opt_verify.VALID
           { env := env, readable := rd, lits := lits,
@@ -157,7 +158,8 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
             gc_epochs := alloc.vec.Vec.new Std.U32,
             stack_lo := abi.stack_lo, stack_hi := abi.stack_hi, alive := al,
             moved := alloc.vec.Vec.new (Std.U32 × Std.U32 × Std.U32),
-            past := alloc.vec.Vec.new certcheck_mach.Past, seed := alloc.vec.Vec.new (Std.U32 × Std.U32) }
+            past := alloc.vec.Vec.new certcheck_mach.Past, seed := alloc.vec.Vec.new (Std.U32 × Std.U32),
+            lit_tuples := lt }
           { step := 0#u32, choice := 0#u32 } none true =
         ok (ar5, w2, cert.cut.paths.val[pi.val], st3, opt_verify.VALID, ps, cur, tend) ∧
       UScalar.cast .Usize cur.choice = alloc.vec.Vec.len cert.cut.paths.val[pi.val].g_arms ∧
@@ -214,6 +216,7 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
   pb h as v11
   pb h as l
   pb h as v12 with hv12
+  pb h as lt
   pb h as al
   pb h as v13 with hv13
   pb h as v14 with hv14
@@ -249,7 +252,7 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
   pb h as pst
   pb h as ⟨fo, ar8, ps1, work3⟩ with hsrc
   refine ⟨_, _, _, v13, v15, l1, v12, ar40, br, ar5, work2, st3, ps, cur, tend, v16, i7, i8, i9, ar6,
-    fo, ar8, ps1, work3, tr, al, mv, pst, hloop, hch', hv13, ⟨v14, hv14, hv15⟩, hv12, hpr, htr, hv16, hsrc, ?_⟩
+    fo, ar8, ps1, work3, tr, al, mv, pst, lt, hloop, hch', hv13, ⟨v14, hv14, hv15⟩, hv12, hpr, htr, hv16, hsrc, ?_⟩
   rcases fo with ⟨t, a⟩ | ⟨t⟩ | ⟨c, r⟩ | ⟨x⟩
   · -- `Edge t a`
     change (ite _ _ _) = _ at h

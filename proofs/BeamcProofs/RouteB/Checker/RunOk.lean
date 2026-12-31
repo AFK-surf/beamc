@@ -63,8 +63,9 @@ def EpochOk (S : Nat → Prop) (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcPro
     (∀ step lit pol, (step, lit, pol, ep) ∈ q.lit_at.val →
       LitTrue ρ lit.val pol ∧ LiveSub Ew a lit ∧ lit.val < a.nodes.val.length ∧
         LitFlag (wArena a) ρ lit.val) ∧
-    ∀ floor, certcheck_mach.path_check.gc_floor (alloc.vec.Vec.deref q.gc_epochs) ep = ok floor →
-      TermCmpRun V.names q floor ep a Ew ρ
+    (∀ floor, certcheck_mach.path_check.gc_floor (alloc.vec.Vec.deref q.gc_epochs) ep = ok floor →
+      TermCmpRun V.names q floor ep a Ew ρ) ∧
+    LitTuplesOk V q
 
 /-- **The run invariant**: the arena's shape, its literals linked, the recorded src decisions true, and
 `EpochOk` at the epoch of every recorded literal before the next unpaired barrier. `S`: the linked literals (`EnvSide`). -/
@@ -176,30 +177,33 @@ theorem TermCmpRun.of_true {names : List String} {q : certcheck_mach.path_check.
 
 /-! ## What the invariant reads of the record -/
 
-/-- `EpochOk` reads the record only through its literals, `gc_epochs` and `alive`. -/
+/-- `EpochOk` reads the record only through its literals, `gc_epochs`, `alive` and `lit_tuples`. -/
 theorem EpochOk.lits {S f V a} {q q' : certcheck_mach.path_check.P} {ep : Std.U32}
     (hl : q'.lits = q.lits) (ha : q'.lit_at = q.lit_at) (he : q'.lits_ep = q.lits_ep)
-    (hv : q'.alive = q.alive) (hg : q'.gc_epochs = q.gc_epochs) (h : EpochOk S f V a q ep) :
+    (hv : q'.alive = q.alive) (hg : q'.gc_epochs = q.gc_epochs)
+    (hlt : q'.lit_tuples = q.lit_tuples) (h : EpochOk S f V a q ep) :
     EpochOk S f V a q' ep := by
   have sameL : certcheck_mach.path_check.lits_at q' ep = certcheck_mach.path_check.lits_at q ep := by
     simp only [certcheck_mach.path_check.lits_at, hl, he]
-  obtain ⟨Ew, ρ, pv, hep, vs, es, al, lts, inner, cmp⟩ := h
+  obtain ⟨Ew, ρ, pv, hep, vs, es, al, lts, inner, cmp, ltOk⟩ := h
   exact ⟨Ew, ρ, pv, hep, vs, by rw [hg]; exact es, al.record hv, fun now hn => lts now (by rw [← sameL]; exact hn),
     fun st l p e2 => inner st l p (by rw [← ha]; exact e2),
-    fun floor hf => (cmp floor (by rw [← hg]; exact hf)).record ha⟩
+    fun floor hf => (cmp floor (by rw [← hg]; exact hf)).record ha,
+    by rw [LitTuplesOk, hlt]; exact ltOk⟩
 
 /-- **`Ok` when a step has recorded src decisions**, each of them true (`NewDec`). -/
 theorem Ok.dec {S f V a} {q q' : certcheck_mach.path_check.P} (hl : q'.lits = q.lits)
-    (ha : (q'.gc_epochs, q'.lit_at, q'.lits_ep, q'.bars, q'.next_bar, q'.alive) =
-      (q.gc_epochs, q.lit_at, q.lits_ep, q.bars, q.next_bar, q.alive))
+    (ha : (q'.gc_epochs, q'.lit_at, q'.lits_ep, q'.bars, q'.next_bar, q'.alive, q'.lit_tuples) =
+      (q.gc_epochs, q.lit_at, q.lits_ep, q.bars, q.next_bar, q.alive, q.lit_tuples))
     (hd : NewDec (absArena a) V q q') (h : Ok S f V a q) : Ok S f V a q' := by
   obtain ⟨hg, ha'⟩ := Prod.mk.inj ha
   obtain ⟨ha, ha'⟩ := Prod.mk.inj ha'
   obtain ⟨he, ha'⟩ := Prod.mk.inj ha'
   obtain ⟨hb, ha'⟩ := Prod.mk.inj ha'
-  obtain ⟨hn, hv⟩ := Prod.mk.inj ha'
+  obtain ⟨hn, ha'⟩ := Prod.mk.inj ha'
+  obtain ⟨hv, hlt⟩ := Prod.mk.inj ha'
   refine ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1.dec hd, fun step0 lit0 pol0 ep e bn =>
-    EpochOk.lits hl ha he hv hg ?_⟩
+    EpochOk.lits hl ha he hv hg hlt ?_⟩
   refine h.2.2.2.2 step0 lit0 pol0 ep ?_ ?_
   · rw [← e]
     simp only [certcheck_mach.path_check.lit_ep_of, certcheck_mach.path_check.lit_ep_of_loop,
@@ -208,10 +212,10 @@ theorem Ok.dec {S f V a} {q q' : certcheck_mach.path_check.P} (hl : q'.lits = q.
     simp only [certcheck_mach.path_check.before_next_bar, hb, hn]
 
 /-- `Ok` reads the walk state only through `lits`, `decided`, `gc_epochs`, `lit_at`, `lits_ep`, `bars`,
-`next_bar` and `alive`. -/
+`next_bar`, `alive` and `lit_tuples`. -/
 theorem Ok.lits {S f V a} {q q' : certcheck_mach.path_check.P} (hl : q'.lits = q.lits)
-    (ha : (q'.decided, q'.gc_epochs, q'.lit_at, q'.lits_ep, q'.bars, q'.next_bar, q'.alive) =
-      (q.decided, q.gc_epochs, q.lit_at, q.lits_ep, q.bars, q.next_bar, q.alive)) (h : Ok S f V a q) :
+    (ha : (q'.decided, q'.gc_epochs, q'.lit_at, q'.lits_ep, q'.bars, q'.next_bar, q'.alive, q'.lit_tuples) =
+      (q.decided, q.gc_epochs, q.lit_at, q.lits_ep, q.bars, q.next_bar, q.alive, q.lit_tuples)) (h : Ok S f V a q) :
     Ok S f V a q' :=
   Ok.dec hl (Prod.mk.inj ha).2 (NewDec.of_eq (Prod.mk.inj ha).1) h
 

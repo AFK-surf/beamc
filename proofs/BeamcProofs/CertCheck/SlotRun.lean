@@ -68,7 +68,7 @@ theorem tgtRun_of_tgtAt {X : CutCtx World} {pi ci : Std.Usize}
   unfold TgtAt at h0
   obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hsm, hbf, -⟩ := h0
   refine ⟨(ar4, stM, { step := 0#u32, choice := 0#u32 },
-    certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), startP env rd (lits 0) bf br tr al X.abi.stack_lo X.abi.stack_hi,
+    certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), startP env rd (lits 0) bf br tr al X.abi.stack_lo X.abi.stack_hi X.abi.lit_tuples,
     ⟨rfl, fun j hj => ?_, hy⟩⟩
   have hj' := ht j hj
   unfold TgtAt at hj'

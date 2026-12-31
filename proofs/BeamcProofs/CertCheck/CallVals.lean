@@ -552,6 +552,7 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
       (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) coh fa side aliveLt nnv
       BeamcProofs.CertCheck.BootShape.termLane hs sy hnp hmod hpcσ env S link eps reach safe
       (typed_of_accepted hA _ _ _ hs _ _ _ _ sy)
+      (fun _ h => litTuplesOk_of_facts lf hlit hnames.1 h)
   obtain ⟨tr1, st1, er1, pk⟩ := sil.1.andThen st1 er1 pk
   -- the record at the row
   obtain ⟨-, p3, logZ, curZ⟩ := src_sync_facts hA hs

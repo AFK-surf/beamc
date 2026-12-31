@@ -43,6 +43,22 @@ def TermCmpRun (names : List String) (ps : certcheck_mach.path_check.P) (floor e
     ∀ va vb, FullRepr E.view (ρ a.val) va → FullRepr E.view (ρ b.val) vb →
       BeamcProofs.Sim.ReprRules.BifCmpResult names (decide (x ≠ 0)) va vb (ρ i)
 
+/-- Every entry `(litId, elems)` of `ps.lit_tuples` describes a tuple literal in `V.literal`
+whose elements are encoded by the immediate words `elems` (independent of heap view `h`).
+`V.names.Nodup` and in-bounds atom indices ensure distinct atom words compare unequal under `==`. -/
+def LitTuplesOk (V : BeamcProofs.SsaSym.Env) (ps : certcheck_mach.path_check.P) : Prop :=
+  V.names.Nodup ∧
+  ∀ (litId : Std.U32) (elems : alloc.vec.Vec Std.U64),
+    (litId, elems) ∈ ps.lit_tuples.val →
+    ∀ v, V.literal litId.val = some v →
+      ∃ vs : List FullVal, v = .tuple vs ∧
+        ∃ hlen : vs.length = elems.val.length,
+        elems.val.length < 2 ^ 58 ∧
+        ∀ (k : Nat) (hk : k < elems.val.length),
+          (∀ h : HeapView, FullRepr h (BitVec.ofNat 64 elems.val[k].val) (vs[k]'(by omega))) ∧
+          (elems.val[k].val &&& 15 ≠ 15 →
+            (∃ id, vs[k]'(by omega) = .atom id) ∨ vs[k]'(by omega) = .nil)
+
 /-- **The recorded src decisions are true** (`Decides`): each is a src condition with that value. The
 src run has executed every one of them, so the value exists; this is not conditional on it. -/
 def DecidedTrue (V : BeamcProofs.SsaSym.Env) (T : BeamcCore.Opt.ssa_sym.sym.Arena)

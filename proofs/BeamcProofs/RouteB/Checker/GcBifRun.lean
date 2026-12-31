@@ -85,7 +85,8 @@ theorem bifStat_of {g : Nat} {arA arA' : BeamcCore.Opt.ssa_sym.sym.Arena}
     (hcm : certcheck_mach.path_check.check_mach arA (P.X g).f vals (P.X g).segs (P.X g).cert
       (P.X g).abi = ok (opt_verify.VALID, arA'))
     {target : BeamcCore.Opt.Target} {names : Slice String} {fs : U32} {np : Usize} {mask : U8}
-    (habi : certcheck_mach.path_check.cut_abi target names fs np mask = ok (P.X g).abi)
+    {lts : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U64)}
+    (habi : certcheck_mach.path_check.cut_abi_lits target names fs np mask lts = ok (P.X g).abi)
     (x86 : BeamcCore.CertCheck.mach.reg_info target = ok beamc_core.mach.X86_REGS)
     (regs : mach_verify.segprod.regs_of beamc_core.mach.X86_REGS = ok (P.W g).p0.ri)
     (names : BeamcProofs.RouteB.E2.TermCmp.AtomNames (P.X g).names.names P.prog) : BifStat P g where

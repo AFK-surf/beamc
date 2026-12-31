@@ -59,7 +59,8 @@ theorem tgtAt_prefix {a : BeamcCore.Opt.ssa_sym.sym.Arena} {w : U64}
 theorem free_of_accepted {arA arA' : BeamcCore.Opt.ssa_sym.sym.Arena} {vals : Slice BeamcCore.Opt.witness.ValFact}
     (hcm : certcheck_mach.path_check.check_mach arA X.f vals X.segs X.cert X.abi = ok (opt_verify.VALID, arA'))
     {target : BeamcCore.Opt.Target} {names : Slice String} {fs : U32} {np : Usize} {mask : U8}
-    (habi : certcheck_mach.path_check.cut_abi target names fs np mask = ok X.abi)
+    {lts : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U64)}
+    (habi : certcheck_mach.path_check.cut_abi_lits target names fs np mask lts = ok X.abi)
     {spR ctxR : Nat} (hf : Free X.abi spR ctxR) (hA : Accepted X pi ci ar0 w0)
     (ht : TgtAt X pi ci ar0 w0 i y psT lits) (hy : y.2.2.2.2 = true) :
     RegsIn (fun r => r ≠ spR ∧ r ≠ ctxR) y.2.1 := by

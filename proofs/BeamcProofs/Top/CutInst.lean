@@ -244,10 +244,549 @@ theorem linkOk_inst (mod : ∀ g, i.prog.modAtom g = ((st.mach.functions.val[g]?
     rfl
   lit := fun n a h => syms g n a h
 
+private theorem nat_mul_pow2_or_lt (a n k : Nat) (hk : k < 2 ^ n) :
+    (a * 2 ^ n) ||| k = a * 2 ^ n + k := by
+  apply Nat.eq_of_testBit_eq; intro j
+  rw [Nat.testBit_or]
+  by_cases hj : j < n
+  · have hmul : a * 2 ^ n = 2 ^ j * (a * 2 ^ (n - j)) := by
+      have : n = j + (n - j) := by omega
+      conv_lhs => rw [this]
+      rw [Nat.pow_add, Nat.mul_left_comm]
+    have hlow : (a * 2 ^ n).testBit j = false := by
+      rw [Nat.testBit_eq_decide_div_mod_eq, hmul, Nat.mul_div_right _ (Nat.pow_pos (by decide))]
+      rw [show n - j = (n - j - 1) + 1 by omega, Nat.pow_succ, ← Nat.mul_assoc]
+      simp [Nat.mul_mod_right]
+    have hrhs : (a * 2 ^ n + k).testBit j = k.testBit j := by
+      rw [Nat.testBit_eq_decide_div_mod_eq, Nat.testBit_eq_decide_div_mod_eq,
+          hmul, Nat.mul_add_div (Nat.pow_pos (by decide))]
+      rw [show n - j = (n - j - 1) + 1 by omega, Nat.pow_succ, ← Nat.mul_assoc]
+      simp [Nat.add_mod, Nat.mul_mod_right]
+    rw [hlow, hrhs, Bool.false_or]
+  · have hnj : n ≤ j := Nat.le_of_not_lt hj
+    have hlt_kj : k < 2 ^ j := Nat.lt_of_lt_of_le hk (Nat.pow_le_pow_right (by decide) hnj)
+    have hkn : k.testBit j = false := by
+      rw [Nat.testBit_eq_decide_div_mod_eq, Nat.div_eq_of_lt hlt_kj]
+      simp
+    have hdiv : (a * 2 ^ n + k) / 2 ^ j = (a * 2 ^ n) / 2 ^ j := by
+      have hj_eq : j = n + (j - n) := by omega
+      rw [hj_eq, Nat.pow_add, ← Nat.div_div_eq_div_mul, ← Nat.div_div_eq_div_mul,
+          Nat.mul_comm a (2 ^ n), Nat.mul_add_div (Nat.pow_pos (by decide)),
+          Nat.div_eq_of_lt hk, Nat.add_zero, Nat.mul_div_right _ (Nat.pow_pos (by decide))]
+    rw [hkn, Bool.or_false, Nat.testBit_eq_decide_div_mod_eq, Nat.testBit_eq_decide_div_mod_eq, hdiv]
+
+private theorem nat_mod_or_lt (a k : Nat) (hk : k < 2 ^ 64) :
+    (a % 2 ^ 64) ||| k = (a ||| k) % 2 ^ 64 := by
+  apply Nat.eq_of_testBit_eq; intro j
+  rw [Nat.testBit_or, Nat.testBit_mod_two_pow, Nat.testBit_mod_two_pow, Nat.testBit_or]
+  by_cases hj : j < 64
+  · simp [hj]
+  · have h64j : 64 ≤ j := Nat.le_of_not_lt hj
+    have hlt_kj : k < 2 ^ j := Nat.lt_of_lt_of_le hk (Nat.pow_le_pow_right (by decide) h64j)
+    have : k.testBit j = false := by
+      rw [Nat.testBit_eq_decide_div_mod_eq, Nat.div_eq_of_lt hlt_kj]
+      simp
+    simp [hj, this]
+
+private theorem nat_or_and_self (a b : Nat) : (a ||| b) &&& b = b := by
+  apply Nat.eq_of_testBit_eq; intro j
+  rw [Nat.testBit_and, Nat.testBit_or]
+  cases b.testBit j <;> simp
+
+private theorem lit_immed_word_sound {node : ssa.LitNode} {w : Std.U64}
+    (h : certcheck_mach.path_check.lit_immed_word node = ok (some w)) :
+    (∀ pre, ∃ v : FullVal,
+      BeamcProofs.Top.LitValue.litNodeVal pre node = some v ∧
+      (∀ hv : HeapView, FullRepr hv (BitVec.ofNat 64 w.val) v) ∧
+      (w.val &&& 15 ≠ 15 → (∃ id, v = .atom id) ∨ v = .nil)) := by
+  unfold certcheck_mach.path_check.lit_immed_word at h
+  cases node with
+  | Small n =>
+    unfold BeamcCore.CertCheck.abi.encode_small at h
+    obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨mn, hmn, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨mx, hmx, h⟩ := (bind_eq_ok _ _ _).mp h
+    rw [ite_eq_iff] at h
+    rcases h with ⟨-, h⟩ | ⟨hge, h⟩
+    · simp at h
+    · rw [ite_eq_iff] at h
+      rcases h with ⟨-, h⟩ | ⟨hle, h⟩
+      · simp at h
+      · obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
+        have hw : w = i3 := Option.some.inj (Result.ok_injective h).symm
+        have hival : i.val = (2 ^ 59 : Int) := by
+          have : (1#i64 <<< 59#i32) = ok (⟨(1#i64).bv <<< (59#i32).toNat⟩ : Std.I64) := by
+            show IScalar.shiftLeft_IScalar 1#i64 59#i32 = _
+            unfold IScalar.shiftLeft_IScalar IScalar.shiftLeft
+            simp
+          rw [this] at hi
+          have e := Result.ok_injective hi
+          rw [← e]; decide
+        have hmnval : mn.val = -(2 ^ 59 : Int) := by
+          obtain ⟨r, hr, hrv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
+            (IScalar.neg_step i (by rw [hival]; simp [IScalar.min_def]))
+          have e := Result.ok_injective (hmn.symm.trans hr)
+          rw [e, hrv, hival]
+        have hmxval : mx.val = (2 ^ 59 : Int) - 1 := by
+          have hsub := IScalar.sub_equiv i 1#i64
+          rw [hmx] at hsub
+          simp [hival] at hsub
+          omega
+        have hfix : IsFixnum n.val := by
+          unfold IsFixnum fixMin fixMax
+          have : ¬ n.val < mn.val := by simpa using hge
+          have : ¬ n.val > mx.val := by simpa using hle
+          omega
+        have hi3val : i3.val = (encodeSmall n.val).toNat := by
+          have hi1_val : i1.val = (n.val % 2 ^ 64).toNat := by
+            have e := Result.ok_injective hi1
+            rw [← e, IScalar.hcast_val_eq]; rfl
+          have hsh : i1 <<< BeamcCore.CertCheck.abi.SMALL_SHIFT =
+              ok ⟨i1.bv <<< BeamcCore.CertCheck.abi.SMALL_SHIFT.val⟩ := by
+            show UScalar.shiftLeft_UScalar i1 BeamcCore.CertCheck.abi.SMALL_SHIFT = _
+            unfold UScalar.shiftLeft_UScalar UScalar.shiftLeft
+            simp [BeamcCore.CertCheck.abi.SMALL_SHIFT]
+          rw [hsh] at hi2
+          have hi2_val : i2.val = (i1.val * 16) % 2 ^ 64 := by
+            have e := Result.ok_injective hi2
+            rw [← e]; unfold BeamcCore.CertCheck.abi.SMALL_SHIFT
+            change (i1.bv <<< 4).toNat = _
+            rw [BitVec.toNat_shiftLeft]; simp [Nat.shiftLeft_eq]
+          have hi3_eq : i3 = i2 ||| BeamcCore.CertCheck.abi.TAG_SMALL := (Result.ok_injective hi3).symm
+          have hi3_val : i3.val = (i1.val * 16 + 15) % 2 ^ 64 := by
+            rw [hi3_eq]; unfold BeamcCore.CertCheck.abi.TAG_SMALL
+            rw [UScalar.val_or, hi2_val]
+            have h15 : (15#u64).val = 15 := by decide
+            rw [h15, nat_mod_or_lt (i1.val * 16) 15 (by decide)]
+            rw [show i1.val * 16 = i1.val * 2 ^ 4 by rfl, nat_mul_pow2_or_lt i1.val 4 15 (by decide)]
+          rw [hi3_val, hi1_val]
+          have hbv_eq : (BitVec.ofInt 64 n.val * 16#64 + 15#64) = BitVec.ofInt 64 (n.val * 16 + 15) := by
+            simp only [BitVec.ofInt_add, BitVec.ofInt_mul]; rfl
+          have htoNat := congrArg BitVec.toNat hbv_eq
+          rw [BitVec.toNat_add, BitVec.toNat_mul] at htoNat
+          have hlhs : (BitVec.ofInt 64 n.val).toNat = (n.val % 2 ^ 64).toNat := by
+            rw [BitVec.toNat_ofInt]; rfl
+          rw [hlhs] at htoNat
+          have hrhs : (BitVec.ofInt 64 (n.val * 16 + 15)).toNat = (encodeSmall n.val).toNat := by
+            unfold encodeSmall UInt64.ofInt
+            rw [BitVec.toNat_ofInt]
+            have hlt : ((n.val * 16 + 15) % 2 ^ 64).toNat < 2 ^ 64 := by
+              have := Int.emod_lt_of_pos (n.val * 16 + 15) (by decide : (0 : Int) < 2 ^ 64)
+              have := Int.emod_nonneg (n.val * 16 + 15) (by decide : (2 ^ 64 : Int) ≠ 0)
+              omega
+            exact (Nat.mod_eq_of_lt hlt).symm
+          rw [← hrhs, ← htoNat]
+          simp
+        have htag : i3.val &&& 15 = 15 := by
+          have hi3_eq : i3 = i2 ||| BeamcCore.CertCheck.abi.TAG_SMALL := (Result.ok_injective hi3).symm
+          rw [hi3_eq]; unfold BeamcCore.CertCheck.abi.TAG_SMALL
+          rw [UScalar.val_or]
+          have h15 : (15#u64).val = 15 := by decide
+          rw [h15]
+          exact nat_or_and_self i2.val 15
+        intro pre
+        refine ⟨.int n.val, rfl, fun hv => ?_, fun hne => absurd (hw ▸ htag) hne⟩
+        rw [hw, hi3val]
+        exact fullRepr_small hfix
+  | Atom id =>
+    obtain ⟨w', hw', h⟩ := (bind_eq_ok _ _ _).mp h
+    have hw : w = w' := Option.some.inj (Result.ok_injective h).symm
+    unfold BeamcCore.CertCheck.abi.encode_atom at hw'
+    obtain ⟨i, hi, hw'⟩ := (bind_eq_ok _ _ _).mp hw'
+    obtain ⟨i1, hi1, hw'⟩ := (bind_eq_ok _ _ _).mp hw'
+    have heq : w' = i1 ||| BeamcCore.CertCheck.abi.TAG_ATOM := (Result.ok_injective hw').symm
+    have hid_lt : id.val < 2 ^ 32 := by scalar_tac
+    have hval : w'.val = (encodeAtom id.val).toNat := by
+      have hi_val : i.val = id.val := by
+        have e := Result.ok_injective hi
+        rw [← e]; simp [UScalar.cast_val_eq]
+        try exact Nat.mod_eq_of_lt (by scalar_tac)
+        try scalar_tac
+      have hsh : i <<< BeamcCore.CertCheck.abi.IMMED2_SHIFT =
+          ok ⟨i.bv <<< BeamcCore.CertCheck.abi.IMMED2_SHIFT.val⟩ := by
+        show UScalar.shiftLeft_UScalar i BeamcCore.CertCheck.abi.IMMED2_SHIFT = _
+        unfold UScalar.shiftLeft_UScalar UScalar.shiftLeft
+        simp [BeamcCore.CertCheck.abi.IMMED2_SHIFT]
+      rw [hsh] at hi1
+      have hi1_eq : i1 = ⟨i.bv <<< 6⟩ := by
+        have e := Result.ok_injective hi1
+        rw [← e]; unfold BeamcCore.CertCheck.abi.IMMED2_SHIFT; rfl
+      have hval_eq : w'.val = i.val * 64 + 11 := by
+        rw [heq, hi1_eq]; unfold BeamcCore.CertCheck.abi.TAG_ATOM
+        rw [UScalar.val_or]
+        have h11 : (11#u64).val = 11 := by decide
+        rw [h11]
+        change (i.bv <<< 6).toNat ||| 11 = _
+        rw [BitVec.toNat_shiftLeft, Nat.shiftLeft_eq]
+        have hi_lt : i.val < 4294967296 := by rw [hi_val]; exact hid_lt
+        change i.val * 2 ^ 6 % 2 ^ 64 ||| 11 = i.val * 64 + 11
+        rw [Nat.mod_eq_of_lt (by omega : i.val * 2 ^ 6 < 2 ^ 64)]
+        exact nat_mul_pow2_or_lt i.val 6 11 (by decide)
+      rw [hval_eq, hi_val]
+      unfold encodeAtom
+      rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega : id.val * 64 + 11 < 2 ^ 64)]
+    intro pre
+    refine ⟨.atom id.val, rfl, fun hv => ?_, fun _ => .inl ⟨id.val, rfl⟩⟩
+    rw [hw, hval]
+    exact fullRepr_atom hid_lt
+  | Nil =>
+    have hw : w = BeamcCore.CertCheck.abi.TERM_NIL := Option.some.inj (Result.ok_injective h).symm
+    subst hw
+    intro pre
+    refine ⟨.nil, rfl, fun hv => ?_, fun _ => .inr rfl⟩
+    have : BeamcCore.CertCheck.abi.TERM_NIL.val = termNil.toNat := by
+      unfold BeamcCore.CertCheck.abi.TERM_NIL termNil; decide
+    rw [this]
+    exact fullRepr_nil
+  | _ => simp at h
+
+private theorem collect_tuple_words_loop_sound {p : ssa.SsaProgram}
+    {lits : Slice ssa.LitNode} (hlits : lits.val = p.literals.val)
+    {ch : Slice Std.U32} {ws0 ws : alloc.vec.Vec Std.U64} {ok0 ok1 : Bool} {j0 : Std.Usize}
+    (hloop : certcheck_mach.path_check.collect_tuple_words_loop lits ch ws0 ok0 j0 = ok (ws, ok1))
+    (hinv0 : ok0 = true →
+      ws0.val.length = j0.val ∧ j0.val ≤ ch.val.length ∧
+      ∀ (k : Nat) (hk : k < j0.val) (hkw : k < ws0.val.length),
+        ∃ (ci : Nat) (v : FullVal),
+          (ch.val[k]?.map (·.val)) = some ci ∧
+          ci < p.literals.val.length ∧
+          (BeamcProofs.Opt.Extracted.CoreToFullSsa.literalTable p)[ci]? = some (some v) ∧
+          (∀ hv : HeapView, FullRepr hv (BitVec.ofNat 64 (ws0.val[k]'hkw).val) v) ∧
+          ((ws0.val[k]'hkw).val &&& 15 ≠ 15 → (∃ id, v = .atom id) ∨ v = .nil)) :
+    ok1 = true →
+      ws.val.length = ch.val.length ∧
+      ∀ (k : Nat) (hk : k < ch.val.length) (hkw : k < ws.val.length),
+        ∃ (ci : Nat) (v : FullVal),
+          (ch.val[k]?.map (·.val)) = some ci ∧
+          ci < p.literals.val.length ∧
+          (BeamcProofs.Opt.Extracted.CoreToFullSsa.literalTable p)[ci]? = some (some v) ∧
+          (∀ hv : HeapView, FullRepr hv (BitVec.ofNat 64 (ws.val[k]'hkw).val) v) ∧
+          ((ws.val[k]'hkw).val &&& 15 ≠ 15 → (∃ id, v = .atom id) ∨ v = .nil) := by
+  unfold certcheck_mach.path_check.collect_tuple_words_loop at hloop
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun s => s.2.1 = true →
+      s.1.val.length = s.2.2.val ∧ s.2.2.val ≤ ch.val.length ∧
+      ∀ (k : Nat) (hk : k < s.2.2.val) (hkw : k < s.1.val.length),
+        ∃ (ci : Nat) (v : FullVal),
+          (ch.val[k]?.map (·.val)) = some ci ∧
+          ci < p.literals.val.length ∧
+          (BeamcProofs.Opt.Extracted.CoreToFullSsa.literalTable p)[ci]? = some (some v) ∧
+          (∀ hv : HeapView, FullRepr hv (BitVec.ofNat 64 (s.1.val[k]'hkw).val) v) ∧
+          ((s.1.val[k]'hkw).val &&& 15 ≠ 15 → (∃ id, v = .atom id) ∨ v = .nil))
+    (fun r => r.2 = true →
+      r.1.val.length = ch.val.length ∧
+      ∀ (k : Nat) (hk : k < ch.val.length) (hkw : k < r.1.val.length),
+        ∃ (ci : Nat) (v : FullVal),
+          (ch.val[k]?.map (·.val)) = some ci ∧
+          ci < p.literals.val.length ∧
+          (BeamcProofs.Opt.Extracted.CoreToFullSsa.literalTable p)[ci]? = some (some v) ∧
+          (∀ hv : HeapView, FullRepr hv (BitVec.ofNat 64 (r.1.val[k]'hkw).val) v) ∧
+          ((r.1.val[k]'hkw).val &&& 15 ≠ 15 → (∃ id, v = .atom id) ∨ v = .nil))
+    ?_ ?_ (ws0, ok0, j0) (ws, ok1) hinv0 hloop
+  · rintro ⟨w, b, j⟩ ⟨w1, b1, j1⟩ hinv step
+    unfold certcheck_mach.path_check.collect_tuple_words_loop.body at step
+    dsimp only at step
+    rw [ite_eq_iff] at step
+    rcases step with ⟨hj, step⟩ | ⟨_, step⟩
+    · rw [ite_eq_iff] at step
+      rcases step with ⟨hb, step⟩ | ⟨_, step⟩
+      · subst hb
+        obtain ⟨hlj, hle, hk0⟩ := hinv rfl
+        obtain ⟨i1, hi1, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨ci, hci, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨w2, b2⟩, hinner, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨j1', hj1, step⟩ := (bind_eq_ok _ _ _).mp step
+        have e := ControlFlow.cont.inj (Result.ok_injective step)
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl, rfl⟩ := e
+        have hj1val : j1'.val = j.val + 1 := add1_ok j j1' hj1
+        dsimp only
+        intro hb2
+        subst hb2
+        rw [ite_eq_iff] at hinner
+        rcases hinner with ⟨_, hinner⟩ | ⟨_, hinner⟩
+        · obtain ⟨ln, hln, hinner⟩ := (bind_eq_ok _ _ _).mp hinner
+          obtain ⟨o, ho, hinner⟩ := (bind_eq_ok _ _ _).mp hinner
+          cases o with
+          | none =>
+            have e := Result.ok_injective hinner
+            simp only [Prod.mk.injEq] at e
+            cases e.2
+          | some word =>
+            obtain ⟨ws2, hpush, hinner⟩ := (bind_eq_ok _ _ _).mp hinner
+            have e := Result.ok_injective hinner
+            simp only [Prod.mk.injEq] at e
+            obtain ⟨rfl, -⟩ := e
+            have hpushv : ws2.val = w.val ++ [word] := BeamcProofs.Ssa.push_ok _ _ _ hpush
+            have hcival : ci.val = i1.val := by
+              have e := Result.ok_injective hci
+              rw [← e]; scalar_tac
+            have hi1eq : ch.val[j.val]? = some i1 := by
+              obtain ⟨hjlt', heq'⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hi1
+              rw [List.getElem?_eq_getElem hjlt', heq']
+            have hlneq : p.literals.val[ci.val]? = some ln := by
+              rw [← hlits]
+              obtain ⟨hclt', heq'⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hln
+              rw [List.getElem?_eq_getElem hclt', heq']
+            have hlt_ci : ci.val < p.literals.val.length := (List.getElem?_eq_some_iff.mp hlneq).1
+            obtain ⟨E, -, hE⟩ := BeamcProofs.Top.LitValue.literalTable_at p hlneq
+            obtain ⟨v, hv, hrepr, htag⟩ := lit_immed_word_sound ho E
+            have hjlt : j.val < ch.val.length := by simpa [Slice.len] using hj
+            have hlen_ws2 : ws2.val.length = j.val + 1 := by rw [hpushv]; simp [hlj]
+            refine ⟨by rw [hlen_ws2, hj1val], by omega, fun k hk hkw => ?_⟩
+            by_cases hkl : k < j.val
+            · have hkw0 : k < w.val.length := by rw [hlj]; exact hkl
+              obtain ⟨ck, vk, hck, hltck, htabck, hrepck, htagck⟩ := hk0 k hkl hkw0
+              refine ⟨ck, vk, hck, hltck, htabck, ?_, ?_⟩
+              · have helem : ws2.val[k]'hkw = w.val[k]'hkw0 := by
+                  simp [hpushv, List.getElem_append_left hkw0]
+                simpa [helem] using hrepck
+              · have helem : ws2.val[k]'hkw = w.val[k]'hkw0 := by
+                  simp [hpushv, List.getElem_append_left hkw0]
+                simpa [helem] using htagck
+            · have hkeq : k = j.val := by omega
+              subst hkeq
+              have helem : ws2.val[j.val]'hkw = word := by
+                simp [hpushv, hlj]
+              refine ⟨ci.val, v, by simp [hi1eq, hcival], hlt_ci, ?_, by simpa [helem] using hrepr,
+                by simpa [helem] using htag⟩
+              rw [hE, hv]
+        · have e := Result.ok_injective hinner
+          simp only [Prod.mk.injEq] at e
+          cases e.2
+      · simp at step
+    · simp at step
+  · rintro ⟨w, b, j⟩ ⟨w', b'⟩ hinv step
+    unfold certcheck_mach.path_check.collect_tuple_words_loop.body at step
+    dsimp only at step
+    rw [ite_eq_iff] at step
+    rcases step with ⟨hj, step⟩ | ⟨hge, step⟩
+    · rw [ite_eq_iff] at step
+      rcases step with ⟨hb, step⟩ | ⟨hbf, step⟩
+      · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        simp at step
+      · have e := ControlFlow.done.inj (Result.ok_injective step)
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl⟩ := e
+        dsimp only
+        intro htrue; exact absurd htrue hbf
+    · have e := ControlFlow.done.inj (Result.ok_injective step)
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl⟩ := e
+      dsimp only at hinv ⊢
+      intro hb
+      obtain ⟨hlj, hle, hk0⟩ := hinv hb
+      have heq : j.val = ch.val.length := by
+        have : ¬ j.val < ch.val.length := by simpa [Slice.len] using hge
+        omega
+      exact ⟨hlj.trans heq, fun k hk hkw => hk0 k (by omega) (by omega)⟩
+
+private theorem collect_lit_tuples_sound {p : ssa.SsaProgram} {t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+    {lts : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U64)}
+    (h : certcheck_mach.path_check.collect_lit_tuples (alloc.vec.Vec.deref p.literals) = ok lts) :
+    ∀ (litId : Std.U32) (elems : alloc.vec.Vec Std.U64),
+      (litId, elems) ∈ lts.val →
+      ∀ v, (programLink p t).literal litId.val = some v →
+        ∃ vs : List FullVal, v = .tuple vs ∧
+          ∃ hlen : vs.length = elems.val.length,
+          elems.val.length < 2 ^ 58 ∧
+          ∀ (k : Nat) (hk : k < elems.val.length),
+            (∀ hv : HeapView, FullRepr hv (BitVec.ofNat 64 elems.val[k].val) (vs[k]'(by omega))) ∧
+            (elems.val[k].val &&& 15 ≠ 15 →
+              (∃ id, vs[k]'(by omega) = .atom id) ∨ vs[k]'(by omega) = .nil) := by
+  unfold certcheck_mach.path_check.collect_lit_tuples certcheck_mach.path_check.collect_lit_tuples_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun s => ∀ (litId : Std.U32) (elems : alloc.vec.Vec Std.U64),
+      (litId, elems) ∈ s.1.val →
+      ∀ v, (programLink p t).literal litId.val = some v →
+        ∃ vs : List FullVal, v = .tuple vs ∧
+          ∃ hlen : vs.length = elems.val.length,
+          elems.val.length < 2 ^ 58 ∧
+          ∀ (k : Nat) (hk : k < elems.val.length),
+            (∀ hv : HeapView, FullRepr hv (BitVec.ofNat 64 elems.val[k].val) (vs[k]'(by omega))) ∧
+            (elems.val[k].val &&& 15 ≠ 15 →
+              (∃ id, vs[k]'(by omega) = .atom id) ∨ vs[k]'(by omega) = .nil))
+    (fun out => ∀ (litId : Std.U32) (elems : alloc.vec.Vec Std.U64),
+      (litId, elems) ∈ out.val →
+      ∀ v, (programLink p t).literal litId.val = some v →
+        ∃ vs : List FullVal, v = .tuple vs ∧
+          ∃ hlen : vs.length = elems.val.length,
+          elems.val.length < 2 ^ 58 ∧
+          ∀ (k : Nat) (hk : k < elems.val.length),
+            (∀ hv : HeapView, FullRepr hv (BitVec.ofNat 64 elems.val[k].val) (vs[k]'(by omega))) ∧
+            (elems.val[k].val &&& 15 ≠ 15 →
+              (∃ id, vs[k]'(by omega) = .atom id) ∨ vs[k]'(by omega) = .nil))
+    ?_ ?_ _ _ (fun _ _ hm => by simp at hm) h
+  · rintro ⟨out, idx⟩ ⟨out', idx'⟩ hinv step
+    unfold certcheck_mach.path_check.collect_lit_tuples_loop.body at step
+    dsimp only at step
+    rw [ite_eq_iff] at step
+    rcases step with ⟨hidx, step⟩ | ⟨_, step⟩
+    · obtain ⟨i1, hi1_max, step⟩ := (bind_eq_ok _ _ _).mp step
+      rw [ite_eq_iff] at step
+      rcases step with ⟨_, step⟩ | ⟨hnot_gt, step⟩
+      · simp at step
+      · obtain ⟨o, ho, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨out1, hout1, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨idx1, hidx1, step⟩ := (bind_eq_ok _ _ _).mp step
+        have e := ControlFlow.cont.inj (Result.ok_injective step)
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨rfl, -⟩ := e
+        cases o with
+        | none =>
+          have heq : out1 = out := (Result.ok_injective hout1).symm
+          subst heq; exact hinv
+        | some elems =>
+          obtain ⟨i2, hi2, hout1⟩ := (bind_eq_ok _ _ _).mp hout1
+          have hpushv : out1.val = out.val ++ [(i2, elems)] := BeamcProofs.Ssa.push_ok _ _ _ hout1
+          intro litId el hmem v hval
+          rw [hpushv] at hmem
+          simp only [List.mem_append, List.mem_singleton, Prod.mk.injEq] at hmem
+          rcases hmem with hold | ⟨rfl, rfl⟩
+          · exact hinv litId el hold v hval
+          · unfold certcheck_mach.path_check.lit_tuple_at at ho
+            obtain ⟨ln, hln, ho⟩ := (bind_eq_ok _ _ _).mp ho
+            cases ln with
+            | Tuple ch =>
+              unfold certcheck_mach.path_check.collect_tuple_words at ho
+              obtain ⟨isEmp, hisEmp, ho⟩ := (bind_eq_ok _ _ _).mp ho
+              rw [ite_eq_iff] at ho
+              rcases ho with ⟨_, ho⟩ | ⟨_, ho⟩
+              · simp at ho
+              · rw [ite_eq_iff] at ho
+                rcases ho with ⟨_, ho⟩ | ⟨hle4, ho⟩
+                · simp at ho
+                · obtain ⟨⟨ws, ok1⟩, hloop, ho⟩ := (bind_eq_ok _ _ _).mp ho
+                  cases ok1 with
+                  | false => simp at ho
+                  | true =>
+                    have heq : el = ws := Option.some.inj (Result.ok_injective ho).symm
+                    subst heq
+                    obtain ⟨hlen_eq, hks⟩ := collect_tuple_words_loop_sound (p := p)
+                      (by simp [alloc.vec.Vec.deref]) hloop
+                      (fun _ => ⟨by simp, Nat.zero_le _, fun _ hk _ => absurd hk (Nat.not_lt_zero _)⟩) rfl
+                    have hlen_lt58 : el.val.length < 2 ^ 58 := by
+                      have hclen : ch.val.length ≤ 4 := by
+                        have : ¬ (Slice.len (alloc.vec.Vec.deref ch)) > 4#usize := by simpa using hle4
+                        simp [Slice.len, alloc.vec.Vec.deref] at this
+                        omega
+                      have hch_eq : el.val.length = ch.val.length := by
+                        rw [hlen_eq]; simp [alloc.vec.Vec.deref]
+                      omega
+                    have hidx_lt : idx.val < 2 ^ 32 := by
+                      have hi1_max_val : i1.val ≤ core.num.U32.MAX.val := by
+                        have := Result.ok_injective hi1_max
+                        rw [← this]; simp [UScalar.cast_val_eq]
+                        exact Nat.mod_le _ _
+                      have hmax_lt : core.num.U32.MAX.val < 2 ^ 32 := by
+                        simp [core.num.U32.MAX, U32.rMax]
+                      have hle : idx.val ≤ i1.val := by
+                        have : ¬ (idx.val > i1.val) := by simpa using hnot_gt
+                        omega
+                      omega
+                    have hi1val : litId.val = idx.val := by
+                      have := Result.ok_injective hi2
+                      rw [← this]; simp [UScalar.cast_val_eq]
+                      exact hidx_lt
+                    have hlneq : p.literals.val[litId.val]? = some (ssa.LitNode.Tuple ch) := by
+                      rw [hi1val]
+                      have := BeamcProofs.Ssa.sidx_ok _ _ _ hln
+                      exact this.2 ▸ (by simp [this.1, alloc.vec.Vec.deref])
+                    obtain ⟨E, hEagree, hE⟩ := BeamcProofs.Top.LitValue.literalTable_at p hlneq
+                    have htab : (BeamcProofs.Opt.Extracted.CoreToFullSsa.literalTable p)[litId.val]? = some (some v) := by
+                      simp only [programLink] at hval
+                      cases e0 : (BeamcProofs.Opt.Extracted.CoreToFullSsa.literalTable p)[litId.val]? with
+                      | none => rw [e0] at hval; cases hval
+                      | some o0 => rw [e0] at hval; simp at hval; subst hval; rfl
+                    rw [hE] at htab
+                    have hvnode : BeamcProofs.Top.LitValue.litNodeVal E (.Tuple ch) = some v := by
+                      injection htab
+                    unfold BeamcProofs.Top.LitValue.litNodeVal at hvnode
+                    dsimp only at hvnode
+                    cases hmapM : List.mapM (fun id : Std.U32 => E[id.val]?.join) ch.val with
+                    | none => rw [hmapM] at hvnode; simp at hvnode
+                    | some vs =>
+                    rw [hmapM] at hvnode
+                    have hv_eq : FullVal.tuple vs = v := Option.some.inj (by simpa using hvnode)
+                    subst hv_eq
+                    have hvs_len : vs.length = ch.val.length :=
+                      List.mapM_eq_some_iff_forall₂.mp hmapM |>.length_eq.symm
+                    have hch_d : (alloc.vec.Vec.deref ch).val.length = ch.val.length := by
+                      simp [alloc.vec.Vec.deref]
+                    have hch_len_d : (alloc.vec.Vec.deref ch).length = ch.val.length := by
+                      simp [Slice.len, alloc.vec.Vec.deref]
+                    refine ⟨vs, rfl, by omega, hlen_lt58, fun k hk => ?_⟩
+                    obtain ⟨ci, vk, hck, hltci, htabci, hrepk, htagk⟩ := hks k (by omega) hk
+                    have hci_eq : (ch.val[k]'(by omega)).val = ci := by
+                      have := hck
+                      rw [List.getElem?_eq_getElem (by omega)] at this
+                      simpa using this
+                    have hvk_eq : vs[k]'(by omega) = vk := by
+                      have hchild : E[ci]?.join = some (vs[k]'(by omega)) := by
+                        have haux : ∀ {l1 : List Std.U32} {l2 : List FullVal},
+                            List.mapM (fun id : Std.U32 => E[id.val]?.join) l1 = some l2 →
+                            ∀ (j : Nat) (hj1 : j < l1.length) (hj2 : j < l2.length),
+                              E[l1[j].val]?.join = some l2[j] := by
+                          intro l1
+                          induction l1 with
+                          | nil => intro l2 _ j hj1; exact absurd hj1 (Nat.not_lt_zero _)
+                          | cons a tl ih =>
+                            intro l2 hm j hj1 hj2
+                            simp only [List.mapM_cons] at hm
+                            cases ha : E[a.val]?.join with
+                            | none => simp [ha] at hm
+                            | some v0 =>
+                              cases hrest : List.mapM (fun id : Std.U32 => E[id.val]?.join) tl with
+                              | none => simp [ha, hrest] at hm
+                              | some vs0 =>
+                                simp [ha, hrest] at hm
+                                subst hm
+                                cases j with
+                                | zero => simpa using ha
+                                | succ j' => exact ih hrest j' (by simpa using hj1) (by simpa using hj2)
+                        simpa [hci_eq] using haux hmapM k (by omega) (by omega)
+                      by_cases hcj : ci < litId.val
+                      · rw [hEagree ci, if_pos hcj, htabci] at hchild
+                        simpa using hchild.symm
+                      · rw [hEagree ci, if_neg hcj] at hchild
+                        simp at hchild
+                    rw [hvk_eq]
+                    exact ⟨hrepk, htagk⟩
+            | _ => simp at ho
+    · simp at step
+  · rintro ⟨out, idx⟩ out' hinv step
+    unfold certcheck_mach.path_check.collect_lit_tuples_loop.body at step
+    dsimp only at step
+    rw [ite_eq_iff] at step
+    rcases step with ⟨_, step⟩ | ⟨_, step⟩
+    · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      rw [ite_eq_iff] at step
+      rcases step with ⟨_, step⟩ | ⟨_, step⟩
+      · have e := ControlFlow.done.inj (Result.ok_injective step)
+        subst e
+        exact hinv
+      · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        simp at step
+    · have e := ControlFlow.done.inj (Result.ok_injective step)
+      subst e
+      exact hinv
+
 /-- `FnOwes.lits`: the run's own literal facts (`LitSeesOfRun`, `LitPtrOfRun`, `litTotal_of_cut`). -/
 theorem litFacts_inst {literals : ConstArea} (area : i.prog.literals = literals)
     (sees : LitSeesOfRun st dataAddr literals) (ptr : LitPtrOfRun st dataAddr)
-    (total : ∀ n, LeaLit st n → ∃ v, (programLink (lowOf st) t).literal n.val = some v) {g : Nat} {d : CutFnData} :
+    (total : ∀ n, LeaLit st n → ∃ v, (programLink (lowOf st) t).literal n.val = some v)
+    (namesNodup : (ExtCtx.ofProgram (lowOf st)).names.Nodup)
+    {g : Nat} {d : CutFnData}
+    {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Target} {certs : Slice certfmt.Cert}
+    {sigs : Slice (U32 × U32)} (hd : d.Accepts low target st.mach certs sigs g)
+    (hlit_eq : low.literals = (lowOf st).literals) :
     (cutCtxOf (instEnv i runtime lowered st dataAddr) (lowOf st) t g d).LitFacts where
   index := fun _ h => litAddr_lt h
   repr := fun _ _ _ h val _ view => litAddr_repr sees h (by rw [← area]; exact view) val
@@ -255,6 +794,11 @@ theorem litFacts_inst {literals : ConstArea} (area : i.prog.literals = literals)
   value := fun n h => by
     obtain ⟨_, ha⟩ := Option.isSome_iff_exists.mp h
     exact total n (litAddr_some ha).1
+  litTuples := ⟨namesNodup, fun litId elems hmem v hval => by
+    have hlt : certcheck_mach.path_check.collect_lit_tuples (alloc.vec.Vec.deref (lowOf st).literals) =
+        ok d.abi.lit_tuples := by
+      rw [← hlit_eq]; exact hd.litTuples_eq
+    exact collect_lit_tuples_sound hlt litId elems hmem v hval⟩
 
 /-- `FnOwes.takes`: every literal the code takes the address of is linked, its kinds covered. -/
 theorem takes_inst {literals : ConstArea} (kinds : LitKindsX86 st) (sees : LitSeesOfRun st dataAddr literals)
