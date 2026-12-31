@@ -16,6 +16,7 @@ pub(crate) use wasm::{spawn_boot, step};
 
 mod copy;
 use copy::CopyFirst;
+pub(crate) use copy::{copy_timer_message, resume_timer_copy, TimerTime};
 pub(crate) use copy::{charge_copy, charge_short_copy, copy_budget, resume_send, send_compiled, send_with_options, CopyProgress, SendOptions, COPY_BYTES_PER_WORK};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use copy::send_fresh;
@@ -5424,6 +5425,7 @@ pub(crate) struct ExitState {
     update: Option<Box<crate::bif_ext::ElementUpdate>>,
     asked: Option<crate::process_request::Left>,
     send_copy: Option<Box<copy::SendCopy>>,
+    timer_copy: Option<Box<copy::TimerCopy>>,
     exit_copy: Option<Box<ExitCopy>>,
     spawn_copy: Option<Box<crate::exports::spawn_copy::SpawnCopy>>,
     ets_done: bool,
@@ -5526,6 +5528,7 @@ fn finalize_with(pr: ProcRef, reason: OwnedTerm, mut long: Option<Box<LongReason
         update: p.take_exit_trap(crate::bif::BIF_ETS_UPDATE),
         asked,
         send_copy,
+        timer_copy: p.take_exit_trap(crate::bif::BIF_TIMER_COPY),
         exit_copy,
         spawn_copy,
         ets_done: false,
@@ -5594,6 +5597,12 @@ impl ExitState {
                 return false;
             }
             self.exit_copy = None;
+        }
+        if let Some(copy) = &mut self.timer_copy {
+            if !copy.abort_step(budget, EXIT_BYTES_PER_WORK) {
+                return false;
+            }
+            self.timer_copy = None;
         }
         if let Some(copy) = &mut self.spawn_copy {
             if !copy.abort_step(budget, EXIT_BYTES_PER_WORK) {

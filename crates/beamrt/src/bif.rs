@@ -1227,6 +1227,7 @@ pub(crate) const BIF_INFO_ITEMS: usize = 69;
 pub(crate) const BIF_INFO_ANSWER: usize = 70;
 pub(crate) const BIF_IS_7BIT: usize = 71;
 pub(crate) const BIF_SEND_COPY: usize = 72;
+pub(crate) const BIF_TIMER_COPY: usize = 96;
 pub(crate) const BIF_SPAWN_COPY: usize = 73;
 pub(crate) const BIF_ETS_INSERT: usize = 74;
 pub(crate) const BIF_ETS_UPDATE: usize = 75;
@@ -1264,7 +1265,7 @@ const CONTINUATION_IDS: &[usize] = &[
     BIF_RECORD_FIELDS, BIF_RECORD_COPY, BIF_BIGNUM_PARSE_BINARY, BIF_LEADING_ZEROS,
     BIF_ERROR_INFO, BIF_TABLE_OPTIONS, BIF_ALIAS_OPTIONS, BIF_INFO_ITEMS, BIF_INFO_ANSWER,
     BIF_IS_7BIT, BIF_SEND_COPY, BIF_SPAWN_COPY, BIF_ETS_INSERT, BIF_ETS_UPDATE, BIF_MAP_LINKS, BIF_LARGE_TERMS, BIF_MAP_KEYS, BIF_COLLECTED,
-    BIF_RECORD_UPDATE,
+    BIF_RECORD_UPDATE, BIF_TIMER_COPY,
     BIF_ENTRIES, BIF_KEYS, BIF_ROOM, BIF_DISPLAY, BIF_TERM_TEXT, BIF_ETS_BYTES,
     BIF_EXIT_COPY,
 ];
@@ -3591,29 +3592,29 @@ fn timer_dest(a: Eterm) -> Result<Eterm, Exc> {
     }
 }
 pub(crate) fn b_send_after(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let ms = a[0]
-        .as_small()
-        .and_then(|ms| u64::try_from(ms).ok())
-        .ok_or_else(Exc::badarg)?;
-    let dest = timer_dest(a[1])?;
-    let tref = scheduler::send_after(ms, dest, OwnedTerm::copy_of(a[2]));
-    Ok(heap::make_ref(p, tref, 0))
+    timer(p, a, false)
 }
+
 pub(crate) fn b_start_timer(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let ms = a[0]
-        .as_small()
-        .and_then(|ms| u64::try_from(ms).ok())
-        .ok_or_else(Exc::badarg)?;
+    timer(p, a, true)
+}
+
+fn timer(p: &mut Process, a: &[Eterm], wrap: bool) -> BifResult {
+    if let Some(result) = scheduler::resume_timer_copy(p, a[2]) {
+        return result;
+    }
+    let [absolute] = match a.get(3) {
+        Some(&options) => option_switches(p, options, [(crate::atom!("abs"), false)])?,
+        None => [false],
+    };
+    let millis = a[0].as_small().ok_or_else(Exc::badarg)?;
+    let time = if absolute {
+        scheduler::TimerTime::Absolute(millis)
+    } else {
+        scheduler::TimerTime::Relative(u64::try_from(millis).map_err(|_| Exc::badarg())?)
+    };
     let dest = timer_dest(a[1])?;
-    let tref = scheduler::new_ref_id();
-    // {timeout, TRef, Msg}: the ref must be known before scheduling.
-    let msg = OwnedTerm::build(|f| {
-        let r = heap::make_ref(f, tref, 0);
-        let m = heap::copy_term(a[2], f);
-        heap::make_tuple(f, &[crate::atom!("timeout"), r, m])
-    });
-    scheduler::send_after_with_id(tref, ms, dest, msg);
-    Ok(heap::make_ref(p, tref, 0))
+    scheduler::copy_timer_message(p, a[2], time, dest, wrap)
 }
 /// The timer a reference names; `None` for a reference no timer of this node can have.
 pub(crate) fn timer_id(r: Eterm) -> Result<Option<u64>, Exc> {

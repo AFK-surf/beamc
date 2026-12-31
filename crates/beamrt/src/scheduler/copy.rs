@@ -1,7 +1,7 @@
 //! Copying done on behalf of a process before it publishes a signal or a child.
 
 use super::*;
-use crate::bif::{Exc, BIF_SEND_COPY};
+use crate::bif::{BifResult, Exc, BIF_SEND_COPY, BIF_TIMER_COPY};
 use heap::copy::{CopyStep, TermCopy};
 
 /// Bound independently of the remaining reductions: a stop can arrive at any
@@ -165,6 +165,117 @@ pub(super) fn advance_copy<S: CopyFirst, T>(
         p.put_trap(crate::process::Trap { bif: S::BIF, state, within: None });
     }
     result
+}
+
+pub(crate) enum TimerTime {
+    Relative(u64),
+    Absolute(i64),
+}
+
+struct TimerMessage {
+    time: TimerTime,
+    dest: Eterm,
+    wrap: bool,
+}
+
+impl TimerMessage {
+    fn install(&self, p: &mut Process, id: u64, message: OwnedTerm) -> Eterm {
+        let delay = match self.time {
+            TimerTime::Relative(millis) => millis,
+            TimerTime::Absolute(at) => {
+                // Absolute Erlang time starts at runtime creation. On Wasm the
+                // wheel uses the host clock, so translate to a relative delay.
+                let rt = runtime();
+                let now = rt.start.elapsed().as_millis() as i64;
+                if at <= now {
+                    0
+                } else {
+                    let rounded = if cfg!(target_arch = "wasm32") { now } else { rt.now_ms_up() as i64 };
+                    at.saturating_sub(rounded).max(1) as u64
+                }
+            }
+        };
+        send_after_with_id(id, delay, self.dest, message);
+        heap::make_ref(p, id, 0)
+    }
+}
+
+// A reference takes three words and the three-element tuple takes four.
+const TIMEOUT_WORDS: usize = 7;
+
+fn timeout_term(frag: &mut HeapFrag, id: u64, payload: Eterm) -> Eterm {
+    let reference = heap::make_ref(frag, id, 0);
+    heap::make_tuple(frag, &[crate::atom!("timeout"), reference, payload])
+}
+
+pub(super) struct TimerCopy {
+    request: TimerMessage,
+    progress: CopyProgress,
+    ready: Option<OwnedTerm>,
+    failure: Option<Exc>,
+}
+
+impl CopyFirst for TimerCopy {
+    const BIF: usize = BIF_TIMER_COPY;
+
+    fn failure(&mut self) -> &mut Option<Exc> {
+        &mut self.failure
+    }
+
+    fn abort_step(&mut self, budget: &mut usize, bytes_per_work: usize) -> bool {
+        self.progress.abort_step(budget, bytes_per_work, || self.ready.take().map(|term| term.frag))
+    }
+}
+
+impl TimerCopy {
+    fn advance(&mut self, p: &mut Process, root: Eterm, budget: &mut usize) -> BifResult {
+        if p.pending_exit.is_some() || p.scope.is_ending() {
+            return Err(Exc::trap());
+        }
+        let Some(payload) = self.ready.take() else {
+            self.ready = Some(self.progress.step(root, budget)?.0);
+            // Check signals in a new turn before a timer becomes visible.
+            return Err(Exc::trap());
+        };
+        let id = new_ref_id();
+        let message = if self.request.wrap {
+            // The finished payload may exactly fill a large block. Keep the
+            // fixed-size wrapper separate and splice the two fragments once.
+            let mut wrapped = OwnedTerm::build_with_capacity(TIMEOUT_WORDS, |f| timeout_term(f, id, payload.term));
+            wrapped.frag.absorb(payload.frag);
+            wrapped
+        } else {
+            payload
+        };
+        Ok(self.request.install(p, id, message))
+    }
+}
+
+pub(crate) fn resume_timer_copy(p: &mut Process, root: Eterm) -> Option<BifResult> {
+    let state: Box<TimerCopy> = p.take_exit_trap(BIF_TIMER_COPY)?;
+    let budget = copy_budget(p);
+    Some(advance_copy(p, state, budget, |state, p, left| state.advance(p, root, left)))
+}
+
+pub(crate) fn copy_timer_message(p: &mut Process, root: Eterm, time: TimerTime, dest: Eterm, wrap: bool) -> BifResult {
+    let request = TimerMessage { time, dest, wrap };
+    let budget = copy_budget(p);
+    if wrap {
+        if let Some(words) = heap::copy_words_bounded(root, budget.saturating_sub(TIMEOUT_WORDS) / 2) {
+            let id = new_ref_id();
+            let msg = OwnedTerm::build_with_capacity(words + TIMEOUT_WORDS, |f| {
+                let payload = heap::copy_sized_arg(root, f, words);
+                timeout_term(f, id, payload)
+            });
+            charge_short_copy(p, words * 2 + TIMEOUT_WORDS);
+            return Ok(request.install(p, id, msg));
+        }
+    } else if let Some(msg) = OwnedTerm::try_copy_message(root, budget / 2) {
+        charge_short_copy(p, msg.frag.used_words() * 2);
+        return Ok(request.install(p, new_ref_id(), msg));
+    }
+    let state = Box::new(TimerCopy { request, progress: CopyProgress::default(), ready: None, failure: None });
+    advance_copy(p, state, budget, |state, p, left| state.advance(p, root, left))
 }
 
 #[derive(Clone, Copy)]
@@ -455,6 +566,34 @@ fn advance_send(
 mod tests {
     use super::*;
     use crate::binary::RcBinary;
+
+    #[test]
+    fn cooperative_timer_copy_cleans_its_completed_fragment_before_publication() {
+        crate::scope::testing::owner(|owner| {
+            let p = owner.process();
+            let mut source = HeapFrag::new();
+            let binary = heap::make_binary(&mut source, &[33; 1024]);
+            let reference = unsafe { heap::offheap_of(binary.boxed_ptr()).cast::<RcBinary>() };
+            let data = heap::make_tuple(&mut source, &[binary; 65]);
+            let dest = p.pid();
+            p.ctx.reds_left = 1;
+            assert_eq!(copy_timer_message(p, data, TimerTime::Relative(0), dest, true), Err(Exc::trap()));
+            loop {
+                let state = p.take_exit_trap::<TimerCopy>(BIF_TIMER_COPY).unwrap();
+                if state.ready.is_some() {
+                    let mut state = state;
+                    assert_eq!(unsafe { RcBinary::refcount(reference) }, 66);
+                    assert!(!state.abort_step(&mut 1, COPY_BYTES_PER_WORK));
+                    while !state.abort_step(&mut 7, COPY_BYTES_PER_WORK) {}
+                    assert_eq!(unsafe { RcBinary::refcount(reference) }, 1);
+                    break;
+                }
+                p.put_trap(crate::process::Trap { bif: BIF_TIMER_COPY, state, within: None });
+                p.ctx.reds_left = 1;
+                assert_eq!(resume_timer_copy(p, data), Some(Err(Exc::trap())));
+            }
+        });
+    }
 
     #[test]
     fn cooperative_copy_root_refusal_cleans_up_before_system_limit() {

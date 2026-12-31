@@ -1477,31 +1477,14 @@ pub fn read_timer2(p: &mut Process, x: &[Eterm]) -> BifResult {
     Ok(res)
 }
 
-/// `{abs, Bool}` of `send_after/4` / `start_timer/4`: the relative time in ms.
-fn timer_time(p: &mut Process, t: Eterm, opts: Eterm) -> Result<Eterm, Exc> {
-    let [abs] = option_switches(p, opts, [(crate::atom!("abs"), false)])?;
-    let ms = t.as_small().ok_or_else(Exc::badarg)?;
-    if !abs {
-        return Ok(t);
-    }
-    // Absolute Erlang monotonic time in ms: counted from the clock the timer's time is counted from
-    // (`now_ms_up`), but not over (0) while it is still to come. (Wasm's `now_ms` is the host's, which
-    // need not start with the runtime.)
-    let now = scheduler::runtime().start.elapsed().as_millis() as i64;
-    let up = if cfg!(target_arch = "wasm32") { now } else { scheduler::runtime().now_ms_up() as i64 };
-    Ok(Eterm::small(if ms <= now { 0 } else { ms.saturating_sub(up).max(1) }))
-}
-
 /// `erlang:send_after/4`.
 pub fn send_after4(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let t = timer_time(p, x[0], x[3])?;
-    crate::bif::b_send_after(p, &[t, x[1], x[2]])
+    crate::bif::b_send_after(p, x)
 }
 
 /// `erlang:start_timer/4`.
 pub fn start_timer4(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let t = timer_time(p, x[0], x[3])?;
-    crate::bif::b_start_timer(p, &[t, x[1], x[2]])
+    crate::bif::b_start_timer(p, x)
 }
 
 // ------------------------------------------------------------------------------------------

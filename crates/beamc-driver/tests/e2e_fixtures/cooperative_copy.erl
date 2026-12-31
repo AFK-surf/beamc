@@ -1,5 +1,5 @@
 -module(cooperative_copy).
--export([main/0, copy_sender/1, relay/1, expect_arguments/2, copy_victim/1, send_options_victim/1]).
+-export([main/0, copy_sender/1, relay/1, expect_arguments/2, copy_victim/1, send_options_victim/1, timer_victim/1]).
 
 main() ->
     Parent = self(),
@@ -45,6 +45,24 @@ main() ->
     after 0 -> ok
     end,
 
+    Now = erlang:monotonic_time(millisecond),
+    Deadline = erlang:send_after(Now, self(), {absolute_payload, AliasData}, [{abs, true}]),
+    true = is_reference(Deadline),
+    receive {absolute_payload, AliasData} -> ok after 5000 -> error(absolute_timer_payload) end,
+    Timer = erlang:start_timer(0, self(), AliasData, []),
+    receive {timeout, Timer, AliasData} -> ok after 5000 -> error(timer_payload) end,
+
+    {TimerVictim, TimerMon} = spawn_monitor(?MODULE, timer_victim, [Parent]),
+    receive {starting, TimerVictim} -> exit(TimerVictim, kill)
+    after 5000 -> error(timer_start)
+    end,
+    receive {'DOWN', TimerMon, process, TimerVictim, killed} -> ok
+    after 5000 -> error(timer_down)
+    end,
+    receive {timeout, _, {cancelled_timer_payload, _}} -> error(published_timer_after_kill)
+    after 20 -> ok
+    end,
+
     %% Each element holds its own off-heap binary. The tag is larger than one copy slice.
     Tag = terms(16000, []),
     Good = spawn_request(?MODULE, expect_arguments, [Parent, []], [{reply_tag, Tag}]),
@@ -84,6 +102,12 @@ send_options_victim(Parent) ->
     Values = terms(80000, []),
     Parent ! {starting, self()},
     ok = erlang:send(Parent, {cancelled_options_payload, Values}, [nosuspend]).
+
+timer_victim(Parent) ->
+    Values = terms(80000, []),
+    Parent ! {starting, self()},
+    Ref = erlang:start_timer(0, Parent, {cancelled_timer_payload, Values}),
+    true = is_reference(Ref).
 
 relay(Parent) ->
     receive
