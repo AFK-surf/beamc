@@ -1068,26 +1068,25 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
   obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
   rw [hmo]; apply (bind_eq_ok _ _ _).mpr; refine ⟨mo, rfl, ?_⟩
   obtain ⟨⟨p1, cmp0_ok⟩, hcmp0, h⟩ := (bind_eq_ok _ _ _).mp h
-  have hcmp0' : p1 = p' ∧ (match mo with
-      | .CmpRI a imm => do
-          let b ← if a = p.ri.cret then ok (decide (imm = 0#i32)) else ok false
-          ok (p, b)
-      | _ => ok (p, false)) = ok (p, cmp0_ok) := by
+  have hp1 : p1 = p' := by
     cases mo with
+    | CmpRI a imm =>
+      obtain ⟨_, -, hcmp0⟩ := (bind_eq_ok _ _ _).mp hcmp0
+      exact (congrArg Prod.fst (Result.ok_injective hcmp0)).symm
+    | _ => exact (congrArg Prod.fst (Result.ok_injective hcmp0)).symm
+  subst hp1
+  apply (bind_eq_ok _ _ _).mpr; refine ⟨(p, cmp0_ok), ?_, ?_⟩
+  · cases mo with
     | CmpRI a imm =>
       dsimp only at hcmp0 ⊢
       obtain ⟨b1, hb1, hcmp0⟩ := (bind_eq_ok _ _ _).mp hcmp0
-      have e1 := congrArg Prod.fst (Result.ok_injective hcmp0)
       have e2 := congrArg Prod.snd (Result.ok_injective hcmp0)
       subst e2
       rw [r.ri] at hb1
-      exact ⟨e1.symm, (bind_eq_ok _ _ _).mpr ⟨b1, hb1, rfl⟩⟩
+      exact (bind_eq_ok _ _ _).mpr ⟨b1, hb1, rfl⟩
     | _ =>
       dsimp only at hcmp0 ⊢
-      exact ⟨(congrArg Prod.fst (Result.ok_injective hcmp0)).symm,
-        congrArg (fun b => ok (p, b)) (congrArg Prod.snd (Result.ok_injective hcmp0))⟩
-  obtain ⟨rfl, hcmp0_eq⟩ := hcmp0'
-  rw [hcmp0_eq]; apply (bind_eq_ok _ _ _).mpr; refine ⟨(p, cmp0_ok), rfl, ?_⟩
+      exact congrArg (fun b => ok (p, b)) (congrArg Prod.snd (Result.ok_injective hcmp0))
   obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
   rw [hi3]; apply (bind_eq_ok _ _ _).mpr; refine ⟨i3, rfl, ?_⟩
   obtain ⟨mo1, hmo1, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -1099,49 +1098,41 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
   obtain ⟨mo2, hmo2, h⟩ := (bind_eq_ok _ _ _).mp h
   rw [hmo2]; apply (bind_eq_ok _ _ _).mpr; refine ⟨mo2, rfl, ?_⟩
   obtain ⟨⟨p2, call_ok⟩, hcall, h⟩ := (bind_eq_ok _ _ _).mp h
-  have hcall' : p2 = p' ∧ (match mo2 with
-      | .CallInd reg _ => ok (p, decide (reg = p.ri.cret))
-      | _ => ok (p, false)) = ok (p, call_ok) := by
-    cases mo2 with
+  have hp2 : p2 = p' := by
+    cases mo2 <;> exact (congrArg Prod.fst (Result.ok_injective hcall)).symm
+  subst hp2
+  apply (bind_eq_ok _ _ _).mpr; refine ⟨(p, call_ok), ?_, ?_⟩
+  · cases mo2 with
     | CallInd reg k =>
       dsimp only at hcall ⊢
-      exact ⟨(congrArg Prod.fst (Result.ok_injective hcall)).symm,
-        congrArg (fun b => ok (p, b)) (by rw [r.ri]; exact congrArg Prod.snd (Result.ok_injective hcall))⟩
+      exact congrArg (fun b => ok (p, b)) (by rw [r.ri]; exact congrArg Prod.snd (Result.ok_injective hcall))
     | _ =>
       dsimp only at hcall ⊢
-      exact ⟨(congrArg Prod.fst (Result.ok_injective hcall)).symm,
-        congrArg (fun b => ok (p, b)) (congrArg Prod.snd (Result.ok_injective hcall))⟩
-  obtain ⟨rfl, hcall_eq⟩ := hcall'
-  rw [hcall_eq]; apply (bind_eq_ok _ _ _).mpr; refine ⟨(p, call_ok), rfl, ?_⟩
+      exact congrArg (fun b => ok (p, b)) (congrArg Prod.snd (Result.ok_injective hcall))
   obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
   rw [hi5]; apply (bind_eq_ok _ _ _).mpr; refine ⟨i5, rfl, ?_⟩
   obtain ⟨mo3, hmo3, h⟩ := (bind_eq_ok _ _ _).mp h
   rw [hmo3]; apply (bind_eq_ok _ _ _).mpr; refine ⟨mo3, rfl, ?_⟩
   obtain ⟨⟨p3, cmp1_ok⟩, hcmp1, h⟩ := (bind_eq_ok _ _ _).mp h
-  have hcmp1' : p3 = p' ∧ (match mo3 with
-      | .CmpRI a imm => do
-          let b ← if a = p.ri.cret then do
-              let i6 ← lift (IScalar.cast .I64 imm)
-              let i7 ← lift (IScalar.hcast .U64 i6)
-              ok (decide (i7 = abi.TERM_THE_NON_VALUE))
-            else ok false
-          ok (p, b)
-      | _ => ok (p, false)) = ok (p, cmp1_ok) := by
+  have hp3 : p3 = p' := by
     cases mo3 with
+    | CmpRI a imm =>
+      obtain ⟨_, -, hcmp1⟩ := (bind_eq_ok _ _ _).mp hcmp1
+      exact (congrArg Prod.fst (Result.ok_injective hcmp1)).symm
+    | _ => exact (congrArg Prod.fst (Result.ok_injective hcmp1)).symm
+  subst hp3
+  apply (bind_eq_ok _ _ _).mpr; refine ⟨(p, cmp1_ok), ?_, ?_⟩
+  · cases mo3 with
     | CmpRI a imm =>
       dsimp only at hcmp1 ⊢
       obtain ⟨b1, hb1, hcmp1⟩ := (bind_eq_ok _ _ _).mp hcmp1
-      have e1 := congrArg Prod.fst (Result.ok_injective hcmp1)
       have e2 := congrArg Prod.snd (Result.ok_injective hcmp1)
       subst e2
       rw [r.ri] at hb1
-      exact ⟨e1.symm, (bind_eq_ok _ _ _).mpr ⟨b1, hb1, rfl⟩⟩
+      exact (bind_eq_ok _ _ _).mpr ⟨b1, hb1, rfl⟩
     | _ =>
       dsimp only at hcmp1 ⊢
-      exact ⟨(congrArg Prod.fst (Result.ok_injective hcmp1)).symm,
-        congrArg (fun b => ok (p, b)) (congrArg Prod.snd (Result.ok_injective hcmp1))⟩
-  obtain ⟨rfl, hcmp1_eq⟩ := hcmp1'
-  rw [hcmp1_eq]; apply (bind_eq_ok _ _ _).mpr; refine ⟨(p, cmp1_ok), rfl, ?_⟩
+      exact congrArg (fun b => ok (p, b)) (congrArg Prod.snd (Result.ok_injective hcmp1))
   obtain ⟨mo4, hmo4, h⟩ := (bind_eq_ok _ _ _).mp h
   rw [hmo4]; apply (bind_eq_ok _ _ _).mpr; refine ⟨mo4, rfl, ?_⟩
   obtain ⟨h2, hh2, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -1310,7 +1301,7 @@ theorem apply_call_rp {p p' : mach_verify.segprod.Prod} {ar ar' : XA} {pos : Usi
           obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
           have e := congrArg (fun t => t.2.1) (Result.ok_injective h)
           exact (congrArg mach_verify.segprod.Prod.resolver_pos e).symm
-        | Break _ =>
+        | Break residual =>
           dsimp only at h
           obtain ⟨r2, hr2, h⟩ := (bind_eq_ok _ _ _).mp h
           have er := congrArg Prod.fst (Result.ok_injective h)
@@ -1363,7 +1354,7 @@ theorem apply_handler_call_rp {p p' : mach_verify.segprod.Prod} {ar ar' : XA} {p
           obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
           have e := congrArg (fun t => t.2.1) (Result.ok_injective h)
           exact (congrArg mach_verify.segprod.Prod.resolver_pos e).symm
-        | Break _ =>
+        | Break residual =>
           dsimp only at h
           obtain ⟨r2, hr2, h⟩ := (bind_eq_ok _ _ _).mp h
           have er := congrArg Prod.fst (Result.ok_injective h)
