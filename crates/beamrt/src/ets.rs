@@ -961,11 +961,17 @@ pub(crate) fn exit_table(pid: Term) -> Option<ExitTable> {
 
 fn exit_table_with_heir(pid: Term, can_inherit: impl FnOnce(Term) -> bool) -> Option<ExitTable> {
     let scope = crate::scope::current();
-    let mut r = scope.tables.write().unwrap_or_else(|e| e.into_inner());
+    let r = scope.tables.write().unwrap_or_else(|e| e.into_inner());
     let tid = match r.by_owner.get(&pid)? {
         Owned::One(tid) => *tid,
         Owned::More(tids) => *tids.first()?,
     };
+    Some(exit_owned(pid, tid, r, can_inherit))
+}
+
+/// (Apart, so that a process without tables ends without what this needs.)
+#[inline(never)]
+fn exit_owned(pid: Term, tid: u64, mut r: std::sync::RwLockWriteGuard<'_, Registry>, can_inherit: impl FnOnce(Term) -> bool) -> ExitTable {
     let tab = Arc::clone(&r.by_tid[&tid]);
     let heir = tab.heir.lock().unwrap_or_else(|e| e.into_inner()).take();
     if let Some((heir, data)) = heir {
@@ -978,15 +984,15 @@ fn exit_table_with_heir(pid: Term, can_inherit: impl FnOnce(Term) -> bool) -> Op
                 let id = tab_id_term(&tab, &mut h).0;
                 OwnedTerm::from_tuple_elems(&[heap::mk_atom("ETS-TRANSFER"), id, pid, data.term()])
             });
-            return Some(ExitTable::Transfer(to, note));
+            return ExitTable::Transfer(to, note);
         }
     }
-    if tab.state.load(AO::Acquire) == BUSY && !scope.is_ending() {
-        return Some(ExitTable::Pending(tab));
+    if tab.state.load(AO::Acquire) == BUSY && !crate::scope::current().is_ending() {
+        return ExitTable::Pending(tab);
     }
     r.remove_table(&tab);
     drop(r);
-    Some(ExitTable::Delete(detach_deleted(&tab)))
+    ExitTable::Delete(detach_deleted(&tab))
 }
 
 pub(crate) fn forget_super_user(pid: Term) {
