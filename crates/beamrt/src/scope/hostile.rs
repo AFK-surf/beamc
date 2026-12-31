@@ -1972,7 +1972,8 @@ fn a_long_argument_is_read_in_turns() {
         }
         let long = (0..LARGE).fold(Eterm::NIL, |rest, _| heap::make_cons(h.process(), small(1), rest));
         let longer = heap::make_cons(h.process(), small(1), long);
-        let of_none = [(longer, Eterm::NIL), (long, Eterm::NIL), (atom("no_field"), Eterm::NIL), (atom("a_field"), Eterm::NIL)];
+        let [no_field, a_field] = ["no", "a"].map(|which| atom(&format!("{which}_field")));
+        let of_none = [longer, long, no_field, a_field].map(|name| (name, Eterm::NIL));
         for (more, first) in [(&of_none[2..3], of_none[2].0), (&of_none[2..], of_none[3].0), (&of_none[..2], long)] {
             updates.truncate(FIELDS / 2);
             updates.extend(more);
@@ -2132,12 +2133,18 @@ fn many_items_are_told_of_in_their_order() {
     assert_eq!(outcome, "{returned,normal}");
 }
 
-/// `process_info` pays for its looks at the keys it is asked for, in a scope (where a look at the very key it has costs
-/// nothing) and in none: with one worth more than half a turn, 50 items take 25 turns at least.
+/// `process_info` pays for its looks at the keys it is asked for, in a scope and in none: with those worth more than half
+/// a turn, 50 items take 25 turns at least. (They are equal, but each is there by itself: a look at the very key it has
+/// costs nothing.)
 fn a_look_at_a_long_key_is_work(h: &mut Proc) {
-    let (me, key) = (h.pid(), h.list(&vec![Eterm::small(1); LARGE]));
-    let item = h.tuple(&[atom("dictionary"), key]);
-    let items = h.list(&[item; 50]);
+    let me = h.pid();
+    let items: Vec<_> = (0..50)
+        .map(|_| {
+            let key = h.list(&vec![Eterm::small(1); LARGE]);
+            h.tuple(&[atom("dictionary"), key])
+        })
+        .collect();
+    let items = h.list(&items);
     let mut turns = 0;
     let told = loop {
         h.process().ctx.reds_left = 1000;

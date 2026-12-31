@@ -4055,7 +4055,7 @@ fn one_and_sevens(p: &mut Process, tail: Eterm) -> Eterm {
 }
 
 /// Every admitted builtin that may yield, by arguments that make it yield twice or more: where it returns, and, but for those that raise
-/// at once or never (`integer_to_list/1,2`, the arithmetic, `maps:merge/2`, `maps:keys/1`, `binary_to_list/1`, the tuples), where it raises after that.
+/// at once or never (`integer_to_list/1,2`, the arithmetic, `maps:merge/2`, `maps:keys/1`, `binary_to_list/1`, `bin_is_7bit/1`, the tuples), where it raises after that.
 const YIELDING: &[(&str, &str, Arguments)] = &[
     ("erlang", "=:=", |p| [Eterm::NIL; 2].map(|tail| twice(p, tail)).to_vec()),
     ("erlang", "=/=", |p| [Eterm::NIL, Eterm::OK].map(|tail| twice(p, tail)).to_vec()),
@@ -4158,6 +4158,12 @@ const YIELDING: &[(&str, &str, Arguments)] = &[
     ("erlang", "binary_to_float", |p| vec![heap::make_binary(p, &[b"1.", &[b'7'; 600_000][..], b"x"].concat())]),
     ("erlang", "list_to_float", |p| vec![one_and_sevens(p, Eterm::NIL)]),
     ("erlang", "list_to_float", |p| vec![one_and_sevens(p, Eterm::OK)]),
+    ("unicode", "bin_is_7bit", |p| vec![heap::make_binary(p, &[7; 1_200_000])]),
+    ("unicode", "bin_is_7bit", |p| vec![heap::make_binary(p, &[&[7; 1_200_000][..], &[0x80]].concat())]),
+    ("binary", "decode_unsigned", |p| vec![heap::make_binary(p, &[&[0; 600_000][..], &[1, 2]].concat())]),
+    ("binary", "decode_unsigned", |p| vec![heap::make_binary(p, &[[0; 600_000], [1; 600_000]].concat())]),
+    ("binary", "decode_unsigned", |p| vec![heap::make_binary(p, &[&[1, 2], &[0; 600_000][..]].concat()), crate::atom!("little")]),
+    ("binary", "decode_unsigned", |p| vec![heap::make_binary(p, &[[1; 600_000], [0; 600_000]].concat()), crate::atom!("little")]),
 ];
 
 /// What a call comes to: an answer of which this holds, or just this exception, by its class and reason.
@@ -4184,6 +4190,7 @@ const ACTING: &[(&str, &str, Arguments, Outcome, &[&str])] = &[
     // (Much work and little text: no one reads what is written here before the call is over.)
     ("erlang", "display", |p| vec![heap::make_bignum(p, false, &[7; 600])], Outcome::Answer(|answer| answer == Eterm::TRUE), &["output"]),
     ("erlang", "monotonic_time", |p| vec![heap::make_bignum(p, false, &[7; 50_000])], Outcome::Answer(Eterm::is_bignum), &[]),
+    ("erlang", "system_time", |p| vec![heap::make_bignum(p, false, &[7; 50_000])], Outcome::Answer(Eterm::is_bignum), &[]),
     ("os", "system_time", |p| vec![heap::make_bignum(p, false, &[7; 50_000])], Outcome::Answer(Eterm::is_bignum), &[]),
     ("erlang", "alias", |p| vec![many(p, "reply", crate::atom!("priority"))], Outcome::Answer(Eterm::is_ref), &["aliases", "scheduler.rs:NEXT_REF"]),
     ("erlang", "alias", |p| vec![many(p, "reply", Eterm::OK)], Outcome::Raised(abi::EXC_ERROR, Eterm::BADARG), &[]),
@@ -4333,7 +4340,7 @@ fn arguments(p: &mut Process, args: Arguments, room: bool) -> Vec<Eterm> {
 }
 
 /// The room above `top` is free again: the answer there is gone. One that refers to a binary outside the heap stays, for the process
-/// lists it (`ProcHeap::offheap`, `off_heap` entries before the answer), and a collection reads what is listed.
+/// lists it (`ProcHeap::offheap_len`, `off_heap` entries before the answer), and a collection reads what is listed.
 fn forget_what_is_above(p: &mut Process, top: *mut u64, off_heap: usize) {
     if p.heap.offheap_len() == off_heap {
         p.ctx.set_heap_top(top);

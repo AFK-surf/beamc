@@ -510,6 +510,8 @@ static int root_trap_down(Context *ctx, u32 sp, Term result) {
 
 static int spawn_trapping_bif(Context *ctx, u32 sp, Term value) {
     CHECK(value == ATOM(OK));
+    // `bif` has no place to go on from, so the arguments are copied within this turn.
+    *reds(ctx) = 4000;
     sp = push(ctx, sp, SMALL_FRAME);
     save(ctx, sp, S_ROOT_TRAP, root_trap_down);
     reserve(ctx, 2 * 128 + 4);
