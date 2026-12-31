@@ -411,7 +411,7 @@ structure BarStep (P : WProg World) (g : Nat) (ci : Usize) (j : Nat)
     (xs : alloc.vec.Vec U32) (ro : alloc.vec.Vec opt_verify.seg.Loc) : Prop where
   kind : a.kind = .Barrier op imm xs ro
   col : certcheck_mach.barrier_collects op = ok true
-  noBsm : op ≠ certcheck_mach.path_check.B_PRIM ∨ imm.val[0]? ≠ some certcheck_mach.path_check.PRIM_BS_START_MATCH
+  noBsm : op ≠ certcheck_mach.path_check.B_PRIM ∨ imm.val[0]? ≠ some (UScalar.cast .U64 ssa.PRIM_BS_START_MATCH)
   clob : ∃ (q : mach_verify.segprod.Prod) (rets : Slice U32) (ar1 ar2 ar3 : Arena), q.ri = cl.pB.ri ∧
     mach_verify.segprod.call_clobbers q ar1 rets = ok (a.writes, ar2) ∧
     mach_verify.segprod.call_roots q (P.W g).mf ar2 cl.pos cl.sp = ok (ro, ar3) ∧
@@ -426,7 +426,7 @@ structure BarAnswer (P : WProg World) (g : Nat) (cl : Call (P.W g).mf (P.W g).si
     (imm : alloc.vec.Vec U64) (xs : alloc.vec.Vec U32) (ro : alloc.vec.Vec opt_verify.seg.Loc) : Prop where
   kind : a.kind = .Barrier op imm xs ro
   col : certcheck_mach.barrier_collects op = ok true
-  noBsm : op ≠ certcheck_mach.path_check.B_PRIM ∨ imm.val[0]? ≠ some certcheck_mach.path_check.PRIM_BS_START_MATCH
+  noBsm : op ≠ certcheck_mach.path_check.B_PRIM ∨ imm.val[0]? ≠ some (UScalar.cast .U64 ssa.PRIM_BS_START_MATCH)
   clob : ∃ (q : mach_verify.segprod.Prod) (rets : Slice U32) (ws0 : alloc.vec.Vec opt_verify.seg.Write)
       (ar1 ar2 : Arena), q.ri = cl.pB.ri ∧ mach_verify.segprod.call_clobbers q ar1 rets = ok (ws0, ar2) ∧
     ∀ w ∈ ws0.val, w ∈ a.writes.val

@@ -11,13 +11,6 @@ private abbrev Words := alloc.vec.Vec U32
 private abbrev TreeStack := opt.util.Stack (U32 × U32)
 private abbrev ReadWord := core.slice.index.SliceIndexUsizeSlice U32
 
-/-- The block and segmented CFG builders use exactly the same extracted
-stack walk to number the dominator tree. -/
-theorem block_numbering_is_shared (starts children pre last : Words) (count : U32)
-    (stack : TreeStack) :
-    opt.cfg.build_graph_loop9 starts children pre last count stack =
-      opt.cfg.dom_intervals_loop9 pre last starts children count stack := rfl
-
 /-- The actual tables passed to the production block dominance interval walk. -/
 structure BlockNumbering (graph : opt.cfg.Cfg) where
   initialInDegree : Words
@@ -46,7 +39,7 @@ structure BlockNumbering (graph : opt.cfg.Cfg) where
     opt.util.Stack.new (BuiltinCopy (U32 × U32)) = ok emptyStack ∧
     0#u32 + 1#u32 = ok counter ∧
     opt.util.Stack.push (BuiltinCopy (U32 × U32)) emptyStack (0#u32, 0#u32) = ok stack ∧
-    opt.cfg.dom_intervals_loop9 (setEntry 0#u32) initial childStarts children counter stack =
+    opt.cfg.build_graph_loop9 childStarts children (setEntry 0#u32) initial counter stack =
       ok (graph.dom_pre, graph.dom_last)
 
 theorem production_block_numbering {f : ssa.SsaFunction} {graph : opt.cfg.Cfg}
@@ -100,7 +93,7 @@ theorem production_block_numbering {f : ssa.SsaFunction} {graph : opt.cfg.Cfg}
     ⟨length, emptyChildren, counts, cursor, childCount, initialChildren,
       checked, startZero, childCounts, accumulated, filled, total, childrenAllocated, childList⟩,
     ⟨initial, oldEntry, setEntry, emptyStack, counter, stack, preAllocated, entryRead, created, started,
-      stacked, by simpa only [block_numbering_is_shared] using numbered⟩⟩
+      stacked, numbered⟩⟩
   exact ⟨output ▸ certificate⟩
 
 end BeamcProofs.Opt.FullPassSound.Licm

@@ -36,7 +36,7 @@ theorem numbered_args {term : ssa.SsaTerm} {arm : U32} {target : ssa.BlockId}
   cases term <;> simp [referenceArms] at numbered
   · obtain ⟨rfl, _, rfl⟩ := numbered
     simp [armArguments]
-  · have distinct : opt.ir.ARM_ELSE ≠ opt.ir.ARM_THEN := by simp [opt.ir.ARM_ELSE, opt.ir.ARM_THEN]
+  · have distinct : opt.ir.ARM_ELSE ≠ opt.ir.ARM_THEN := by simp [opt.ir.ARM_ELSE, opt.ir.ARM_THEN, ssa.TERM_ARM_ELSE, ssa.TERM_ARM_THEN]
     rcases numbered with ⟨rfl, _, rfl⟩ | ⟨rfl, _, rfl⟩
     · simp [armArguments]
     · simp [armArguments, distinct]

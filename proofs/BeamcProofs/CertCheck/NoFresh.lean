@@ -312,8 +312,9 @@ theorem mapGetElements_key {ds pa : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {t : 
         unfold encode.prim_key at hk1
         obtain ⟨⟨c1, p1⟩, hser, hk1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk1
         have hc1 : c1 = 11#u32 := by
-          unfold encode.serialize_prim ssa.prim_opcode at hser
-          simp only [Std.bind_ok, Result.ok.injEq, Prod.mk.injEq, ssa.PRIM_MAP_GET_ELEMENTS] at hser
+          unfold encode.serialize_prim at hser
+          simp only [BeamcCore.CertCheck.ssa.prim_opcode, bind_ok,
+            BeamcCore.CertCheck.ssa.PRIM_MAP_GET_ELEMENTS, Result.ok.injEq, Prod.mk.injEq] at hser
           exact hser.1.symm
         subst hc1
         obtain ⟨i1, hi1, hk1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk1
@@ -1146,36 +1147,9 @@ theorem pair_results_mapGet_flag0 {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : Be
   · ok_inj h; subst h; simp at hv
   · peel_bind h as defs with hdefs
     have hdefs_eq : defs.val = ds.val := by
-      unfold ssa.verify.instr_defs BeamcCore.Opt.ssa.verify.instr_defs at hdefs
-      simp [alloc.vec.Vec.new, alloc.vec.Vec.extend_from_slice, alloc.vec.Vec.deref] at hdefs
-      obtain ⟨s', hs', hdefs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hdefs
-      have hdefs' : defs.val = s'.val := by
-        simpa using congrArg (·.val) (Result.ok_injective hdefs).symm
-      have hcl : ∀ (l : List BeamcCore.Opt.ssa.ValId)
-          (r : { l' : List BeamcCore.Opt.ssa.ValId // l'.length = l.length }),
-          List.mapM_with_length BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone.clone l = ok r →
-          r.val = l := by
-        intro l; induction l with
-        | nil =>
-          intro r h
-          simp only [List.mapM_with_length] at h
-          exact congrArg Subtype.val (Result.ok_injective h).symm
-        | cons a t ih =>
-          intro r h
-          rw [List.mapM_with_length] at h
-          obtain ⟨r', hr', h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-          obtain ⟨a', ha', h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-          have ha_eq : a' = a := by
-            simp only [BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone.clone,
-              core.clone.impls.CloneU32.clone, Result.ok.injEq] at ha'
-            exact ha'.symm
-          have hr_eq : r.val = a' :: r'.val := by
-            simpa using congrArg Subtype.val (Result.ok_injective h).symm
-          rw [hr_eq, ha_eq, ih r' hr']
-      have hs_eq : s'.val = ds.val := by
-        have := hcl (Slice.from ds.val ds.property).val s' (by simpa [List.clone] using hs')
-        exact this.trans (Slice.from_val ds.val ds.property)
-      rw [hdefs', hs_eq]
+      unfold ssa.verify.instr_defs at hdefs
+      exact (BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations_eq
+        (instruction := .Prim ds .MapGetElements pa (some t)) (values := defs) hdefs).symm
     peel_bind h as b2 with hb2
     have hb2T : b2 = true := by
       simpa using (Result.ok_injective hb2).symm

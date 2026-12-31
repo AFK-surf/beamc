@@ -109,7 +109,7 @@ theorem cd_instr_defs_ok (ins : ssa.SsaInstr) :
       rw [hwv]; simp [alloc.vec.Vec.new]; scalar_tac)
     exact ⟨w2, by simp [hw, hw2]⟩
   all_goals
-    unfold alloc.vec.Vec.extend_from_slice
+    unfold ssa.verify.extend_vals alloc.vec.Vec.extend_from_slice
     rename_i dsts _ _ _
     obtain ⟨c, hc, _⟩ := (spec_iff_ok _ _).1 (List.clone_spec
       (clone := ssa.ValId.Insts.CoreCloneClone.clone)

@@ -9,43 +9,6 @@ open Aeneas Aeneas.Std Result ControlFlow
 open BeamcCore.Opt
 open BeamcProofs.Ssa (add1_ok bind_eq_ok cast_usize edgeOf instr_edge_eq push_ok vidx_ok)
 
-private theorem verifier_local_numbering {blocks : alloc.vec.Vec ssa.SsaBlock}
-    {b : Std.Usize} {block : ssa.SsaBlock}
-    (read : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock) blocks b = ok block)
-    (tags : alloc.vec.Vec Std.U32) (seed : Std.U32) (cursor : Std.Usize) :
-    ssa.verify.build_segments_loop1_loop0 blocks b tags seed cursor =
-      opt.cfg.build_seg_loop1_loop0 tags block seed cursor := by
-  unfold ssa.verify.build_segments_loop1_loop0 opt.cfg.build_seg_loop1_loop0
-  congr 1
-  funext state
-  rcases state with ⟨values, number, index⟩
-  unfold ssa.verify.build_segments_loop1_loop0.body opt.cfg.build_seg_loop1_loop0.body
-  rw [read]
-  simp only [bind_ok]
-  split
-  · congr 1
-    funext pushed
-    congr 1
-    funext instruction
-    rw [show opt.ir.instr_side_exit instruction = ok (edgeOf instruction) by cases instruction <;> rfl]
-    unfold ssa.verify.edge_count
-    rw [instr_edge_eq]
-    cases edgeOf instruction with
-    | none =>
-      have zero : UScalar.cast_fromBool .U32 false = 0#u32 := by
-        apply UScalar.eq_of_val_eq
-        simp [UScalar.cast_fromBool]; decide
-      simp [bind_ok, lift, core.option.Option.is_some, zero]
-    | some target =>
-      have one : UScalar.cast_fromBool .U32 true = 1#u32 := by
-        apply UScalar.eq_of_val_eq
-        simp [UScalar.cast_fromBool]; decide
-      simp [bind_ok, lift, core.option.Option.is_some, one]
-  · rfl
-
-private def relativeSegmentTags : List ssa.SsaBlock → List Nat :=
-  List.flatMap (fun block => segmentNumbers 0 block.instrs.val)
-
 private theorem local_tags_length (start : Nat) (instructions : List ssa.SsaInstr) :
     (segmentNumbers start instructions).length = instructions.length := by
   induction instructions generalizing start with
@@ -126,8 +89,8 @@ private theorem verifier_number_blocks {blocks : alloc.vec.Vec ssa.SsaBlock}
           blocks cursor = ok block := by
         rw [alloc.vec.Vec.index_slice_index]
         simp [alloc.vec.Vec.index_usize, block, List.getElem?_eq_getElem atRow]
-      rw [verifier_local_numbering read] at markedBy
-      obtain ⟨positionsCorrect, countCorrect⟩ := production_block_segments markedBy
+      obtain ⟨inside, _⟩ := vidx_ok _ _ _ read
+      obtain ⟨positionsCorrect, countCorrect⟩ := production_block_segments read markedBy
       have pushedTags : nextNumbers.val.map UScalar.val =
           numbers.val.map UScalar.val ++ segmentNumbers 0 block.instrs.val := by
         simpa using positionsCorrect

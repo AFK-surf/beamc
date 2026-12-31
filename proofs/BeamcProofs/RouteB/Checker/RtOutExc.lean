@@ -246,15 +246,14 @@ theorem prim_answer (G : MoveStat P g) (hs : ci.val < (P.X g).segs.val.length) {
     have h := BeamcProofs.CertCheck.SegprodGcInline.roots_ok_noNone
       (step_tree_roots (BeamcProofs.CertCheck.SegCheckSound.check_segment_steps (G.chk ci hs) _ a ha).2 B.kind)
     rwa [deref_val] at h
-  have hnoBsm : immB.val[0]? ≠ some certcheck_mach.path_check.PRIM_BS_START_MATCH := by
+  have hnoBsm : immB.val[0]? ≠ some (UScalar.cast .U64 BeamcCore.CertCheck.ssa.PRIM_BS_START_MATCH) := by
     obtain ⟨r1, -, hdesc⟩ := B.desc
     obtain ⟨_, _, _, -, -, -, hpk, -⟩ := BeamcProofs.RouteB.E2.prim_desc_before_sound hdesc
     have hh := BeamcProofs.RouteB.Checker.PrimStep.prim_key_head hpk
     rw [hh]
     rcases B.row with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ <;>
       (intro heq; simp only [Option.some.injEq] at heq;
-       unfold certcheck_mach.path_check.PRIM_BS_START_MATCH at heq;
-       have := congrArg UScalar.val heq; simp at this)
+       have := congrArg UScalar.val heq; simp [BeamcCore.CertCheck.ssa.PRIM_BS_START_MATCH] at this)
   exact ⟨B.kind, collects_prim, .inr hnoBsm,
     ⟨cl.pB, _, ws0, arX, arY, rfl, hcc, fun w hw => by rw [ew]; exact List.mem_append_left _ hw⟩,
     ⟨cl.pB, ar3, cl.arA, hcr, gA⟩, noNone⟩
@@ -1363,15 +1362,14 @@ theorem map_prim_answer_has {P : WProg World} {g : Nat} {ci : Usize}
     have h := BeamcProofs.CertCheck.SegprodGcInline.roots_ok_noNone
       (step_tree_roots (BeamcProofs.CertCheck.SegCheckSound.check_segment_steps (G.chk ci hs) _ a ha).2 B.kind)
     rwa [deref_val] at h
-  have hnoBsm : immB.val[0]? ≠ some certcheck_mach.path_check.PRIM_BS_START_MATCH := by
+  have hnoBsm : immB.val[0]? ≠ some (UScalar.cast .U64 BeamcCore.CertCheck.ssa.PRIM_BS_START_MATCH) := by
     obtain ⟨r1, -, hdesc⟩ := B.desc
     obtain ⟨_, _, _, -, -, -, hpk, -⟩ := BeamcProofs.RouteB.E2.prim_desc_before_sound hdesc
     have hh := BeamcProofs.RouteB.Checker.PrimStep.prim_key_head hpk
     rw [hh]
     rcases B.row with rfl | rfl | rfl | rfl <;>
       (intro heq; simp only [Option.some.injEq] at heq;
-       unfold certcheck_mach.path_check.PRIM_BS_START_MATCH at heq;
-       have := congrArg UScalar.val heq; simp at this)
+       have := congrArg UScalar.val heq; simp [BeamcCore.CertCheck.ssa.PRIM_BS_START_MATCH] at this)
   exact ⟨B.kind, collects_prim, .inr hnoBsm,
     ⟨cl.pB, _, ws0, arX, arY, rfl, hcc, fun w hw' => by rwa [hws] at hw'⟩,
     ⟨cl.pB, ar3, cl.arA, hcr, gA⟩, noNone⟩
@@ -1411,15 +1409,14 @@ theorem map_prim_answer_get {P : WProg World} {g : Nat} {ci : Usize}
     rcases hcc_or with hcc | ⟨hcc, -⟩
     · exact ⟨cl.pB, _, ws0, arX, arY, rfl, hcc, fun w hw' => by rw [ew]; exact List.mem_append_left _ hw'⟩
     · exact ⟨cl.pB, _, ws0, arX, arY, rfl, hcc, fun w hw' => by rw [ew]; exact List.mem_append_left _ hw'⟩
-  have hnoBsm : immB.val[0]? ≠ some certcheck_mach.path_check.PRIM_BS_START_MATCH := by
+  have hnoBsm : immB.val[0]? ≠ some (UScalar.cast .U64 BeamcCore.CertCheck.ssa.PRIM_BS_START_MATCH) := by
     obtain ⟨r1, -, hdesc⟩ := B.desc
     obtain ⟨_, _, _, -, -, -, hpk, -⟩ := BeamcProofs.RouteB.E2.prim_desc_before_sound hdesc
     have hh := BeamcProofs.RouteB.Checker.PrimStep.prim_key_head hpk
     rw [hh]
     rcases B.row with rfl | rfl | rfl | rfl <;>
       (intro heq; simp only [Option.some.injEq] at heq;
-       unfold certcheck_mach.path_check.PRIM_BS_START_MATCH at heq;
-       have := congrArg UScalar.val heq; simp at this)
+       have := congrArg UScalar.val heq; simp [BeamcCore.CertCheck.ssa.PRIM_BS_START_MATCH] at this)
   exact ⟨B.kind, collects_prim, .inr hnoBsm, hclob, ⟨cl.pB, ar3, cl.arA, hcr, gA⟩, noNone⟩
 
 /-- **A map primitive's barrier step** (for `code = 12#u32` or `13#u32`) as `barTgt_at` reads it. -/
@@ -1440,15 +1437,14 @@ theorem map_prim_answer_put {P : WProg World} {g : Nat} {ci : Usize}
     have h := BeamcProofs.CertCheck.SegprodGcInline.roots_ok_noNone
       (step_tree_roots (BeamcProofs.CertCheck.SegCheckSound.check_segment_steps (G.chk ci hs) _ a ha).2 B.kind)
     rwa [deref_val] at h
-  have hnoBsm : immB.val[0]? ≠ some certcheck_mach.path_check.PRIM_BS_START_MATCH := by
+  have hnoBsm : immB.val[0]? ≠ some (UScalar.cast .U64 BeamcCore.CertCheck.ssa.PRIM_BS_START_MATCH) := by
     obtain ⟨r1, -, hdesc⟩ := B.desc
     obtain ⟨_, _, _, -, -, -, hpk, -⟩ := BeamcProofs.RouteB.E2.prim_desc_before_sound hdesc
     have hh := BeamcProofs.RouteB.Checker.PrimStep.prim_key_head hpk
     rw [hh]
     rcases B.row with rfl | rfl | rfl | rfl <;>
       (intro heq; simp only [Option.some.injEq] at heq;
-       unfold certcheck_mach.path_check.PRIM_BS_START_MATCH at heq;
-       have := congrArg UScalar.val heq; simp at this)
+       have := congrArg UScalar.val heq; simp [BeamcCore.CertCheck.ssa.PRIM_BS_START_MATCH] at this)
   exact ⟨B.kind, collects_prim, .inr hnoBsm,
     ⟨cl.pB, _, ws0, arX, arY, rfl, hcc, fun w hw => by rw [ew]; exact List.mem_append_left _ hw⟩,
     ⟨cl.pB, ar3, cl.arA, hcr, gA⟩, noNone⟩
@@ -1826,36 +1822,35 @@ private theorem prim_key_loop_nil (k : alloc.vec.Vec Std.U64) :
   rw [loop.eq_def]
   simp [encode.prim_key_loop.body, alloc.vec.Vec.len, alloc.vec.Vec.new]
 
-private theorem prim_key_ok_8 : ∃ k, encode.prim_key .HasMapFields = ok (8#u32, k) := by
+private theorem prim_key_ok_empty {op : BeamcCore.Opt.ssa.PrimOp} {c : Std.U32}
+    (hser : encode.serialize_prim op (alloc.vec.Vec.new Std.U8) =
+      ok (c, alloc.vec.Vec.new Std.U8)) :
+    ∃ k, encode.prim_key op = ok (c, k) := by
   have h1 : 1 ≤ Std.U32.max ∨ 1 ≤ Std.Usize.max := .inl (by scalar_tac)
-  refine ⟨alloc.vec.Vec.from [UScalar.cast .U64 8#u32] (by scalar_tac), ?_⟩
-  unfold encode.prim_key encode.serialize_prim ssa.prim_opcode
-  simp [ssa.PRIM_HAS_MAP_FIELDS, lift, alloc.vec.Vec.push, alloc.vec.Vec.new, prim_key_loop_nil, h1]
+  refine ⟨alloc.vec.Vec.from [UScalar.cast .U64 c] (by scalar_tac), ?_⟩
+  unfold encode.prim_key
+  rw [hser]
+  simp [lift, alloc.vec.Vec.push, alloc.vec.Vec.new, prim_key_loop_nil, h1]
 
-private theorem prim_key_ok_11 : ∃ k, encode.prim_key .MapGetElements = ok (11#u32, k) := by
-  have h1 : 1 ≤ Std.U32.max ∨ 1 ≤ Std.Usize.max := .inl (by scalar_tac)
-  refine ⟨alloc.vec.Vec.from [UScalar.cast .U64 11#u32] (by scalar_tac), ?_⟩
-  unfold encode.prim_key encode.serialize_prim ssa.prim_opcode
-  simp [ssa.PRIM_MAP_GET_ELEMENTS, lift, alloc.vec.Vec.push, alloc.vec.Vec.new, prim_key_loop_nil, h1]
+private theorem prim_key_ok_8 : ∃ k, encode.prim_key .HasMapFields = ok (8#u32, k) :=
+  prim_key_ok_empty (by simp [encode.serialize_prim, BeamcCore.CertCheck.ssa.prim_opcode,
+    BeamcCore.CertCheck.ssa.PRIM_HAS_MAP_FIELDS])
 
-private theorem prim_key_ok_12 : ∃ k, encode.prim_key .MapPutAssoc = ok (12#u32, k) := by
-  have h1 : 1 ≤ Std.U32.max ∨ 1 ≤ Std.Usize.max := .inl (by scalar_tac)
-  refine ⟨alloc.vec.Vec.from [UScalar.cast .U64 12#u32] (by scalar_tac), ?_⟩
-  unfold encode.prim_key encode.serialize_prim ssa.prim_opcode
-  simp [ssa.PRIM_MAP_PUT_ASSOC, lift, alloc.vec.Vec.push, alloc.vec.Vec.new, prim_key_loop_nil, h1]
+private theorem prim_key_ok_11 : ∃ k, encode.prim_key .MapGetElements = ok (11#u32, k) :=
+  prim_key_ok_empty (by simp [encode.serialize_prim, BeamcCore.CertCheck.ssa.prim_opcode,
+    BeamcCore.CertCheck.ssa.PRIM_MAP_GET_ELEMENTS])
 
-private theorem prim_key_ok_13 : ∃ k, encode.prim_key .MapPutExact = ok (13#u32, k) := by
-  have h1 : 1 ≤ Std.U32.max ∨ 1 ≤ Std.Usize.max := .inl (by scalar_tac)
-  refine ⟨alloc.vec.Vec.from [UScalar.cast .U64 13#u32] (by scalar_tac), ?_⟩
-  unfold encode.prim_key encode.serialize_prim ssa.prim_opcode
-  simp [ssa.PRIM_MAP_PUT_EXACT, lift, alloc.vec.Vec.push, alloc.vec.Vec.new, prim_key_loop_nil, h1]
+private theorem prim_key_ok_12 : ∃ k, encode.prim_key .MapPutAssoc = ok (12#u32, k) :=
+  prim_key_ok_empty (by simp [encode.serialize_prim, BeamcCore.CertCheck.ssa.prim_opcode,
+    BeamcCore.CertCheck.ssa.PRIM_MAP_PUT_ASSOC])
 
-private theorem prim_key_ok_18 : ∃ k, encode.prim_key .GetException = ok (18#u32, k) := by
-  have h1 : 1 ≤ Std.U32.max ∨ 1 ≤ Std.Usize.max := .inl (by scalar_tac)
-  have hk18 : ssa.PRIM_GET_EXCEPTION = 18#u32 := by simp [ssa.PRIM_GET_EXCEPTION]
-  refine ⟨alloc.vec.Vec.from [UScalar.cast .U64 18#u32] (by scalar_tac), ?_⟩
-  unfold encode.prim_key encode.serialize_prim ssa.prim_opcode
-  simp [hk18, lift, alloc.vec.Vec.push, alloc.vec.Vec.new, prim_key_loop_nil, h1]
+private theorem prim_key_ok_13 : ∃ k, encode.prim_key .MapPutExact = ok (13#u32, k) :=
+  prim_key_ok_empty (by simp [encode.serialize_prim, BeamcCore.CertCheck.ssa.prim_opcode,
+    BeamcCore.CertCheck.ssa.PRIM_MAP_PUT_EXACT])
+
+private theorem prim_key_ok_18 : ∃ k, encode.prim_key .GetException = ok (18#u32, k) :=
+  prim_key_ok_empty (by simp [encode.serialize_prim, BeamcCore.CertCheck.ssa.prim_opcode,
+    BeamcCore.CertCheck.ssa.PRIM_GET_EXCEPTION])
 
 private theorem clone_valId_vec (us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) :
     alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone us = ok us := by

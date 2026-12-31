@@ -5813,7 +5813,7 @@ mod path_check {
     pub const B_CALL_FUN: u32 = 5;
     pub const B_MAKE_FUN: u32 = 6;
     /// Serialized `encode::prim_key` opcode of `PrimOp::BsStartMatch` (verified by unit test).
-    const PRIM_BS_START_MATCH: u64 = 35;
+    const PRIM_BS_START_MATCH: u64 = crate::ssa::PRIM_BS_START_MATCH as u64;
 
     /// Does barrier `(op, imm)` represent `B_PRIM` for `PrimOp::BsStartMatch`?
     pub fn is_bs_start_match_barrier(op: u32, imm: &[u64]) -> bool {

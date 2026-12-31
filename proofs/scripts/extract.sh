@@ -344,12 +344,15 @@ extract_opt_stages() {
   local model="$1" destination="$2" raw="$WORK/out-opt-stages"
   translate_opt_stages || return 1
 
-  python3 - "$raw/BeamcCore/Opt" "$model" "$destination" <<'PY'
+  python3 - "$HERE/scripts" "$raw/BeamcCore/Opt" "$model" "$destination" <<'PY'
 from pathlib import Path
 import re
 import sys
 
-generated, model, destination = map(Path, sys.argv[1:])
+sys.path.insert(0, sys.argv[1])
+from project_common import EXTERNAL
+
+generated, model, destination = map(Path, sys.argv[2:])
 declaration = re.compile(
     r"^(?:@\[[^\n]*\] +)?(?:def|impl_def|structure|inductive|abbrev|instance) ([\w.]+)", re.M,
 )
@@ -359,7 +362,7 @@ known = {
     for name in declaration.findall((model / filename).read_text())
 }
 external = (generated / "FunsExternal_Template.lean").read_text()
-if missing := set(re.findall(r"^axiom ([\w.]+)", external, re.M)) - known:
+if missing := set(EXTERNAL.findall(external)) - known:
     raise SystemExit("Unresolved Opt stage externals: " + ", ".join(sorted(missing)))
 
 emitted = set()
@@ -618,6 +621,14 @@ extract_mach_verify() {
   fi
 }
 
+# ssa_sym.ssa.type_test_code lives inside ssa_sym, where ssa.type_test_code resolves to itself.
+qualify_type_test_code() {
+  local funs="$1" ns="$2"
+  sed "/^def ssa_sym\.ssa\.type_test_code /,/^$/ s/let i ← ssa\.type_test_code t/let i ← _root_.${ns}.ssa.type_test_code t/" \
+    "$funs" >"$funs.tmp" || return 1
+  mv "$funs.tmp" "$funs"
+}
+
 # The cut checkers (`certcheck::check_ssa` / `check_ssa_work`, `certcheck_mach::path_check::check_mach`,
 # with `certcheck_word`, `certfmt`, `opt_verify::{cut,seg}`), the widening's selection gate.
 # `opt_verify::shape` and `ssa::verify` are the Opt slice's: they are `--opaque` here and
@@ -655,6 +666,7 @@ extract_certcheck() {
   mkdir -p "$generated"
   python3 "$HERE/scripts/project-slice.py" "$raw/BeamcCore/CertCheck" "$HERE/BeamcCore" "$generated" \
     BeamcCore.CertCheck || return 1
+  qualify_type_test_code "$generated/Funs.lean" BeamcCore.CertCheck || return 1
   if [ "$CHECK" -eq 1 ]; then
     diff -u "$dst/Types.lean" "$generated/Types.lean" &&
       diff -u "$dst/Funs.lean" "$generated/Funs.lean"
@@ -1075,10 +1087,12 @@ for s in "${SLICES[@]}"; do
     # The generated equality lives next to ValType.Bool, which shadows Lean's Bool.
     funs="$out/BeamcCore/$dir/Funs.lean"
     sed '/^def ssa\.ValType\.Insts\.CoreCmpPartialEqValType\.eq$/,/^[[:space:]]*let self1/ s/: Result Bool :=/: Result _root_.Bool :=/' \
-      "$funs" >"$funs.tmp"
+      "$funs" >"$funs.tmp" || exit 1
     mv "$funs.tmp" "$funs"
+    qualify_type_test_code "$funs" BeamcCore.Opt || exit 1
   fi
   dst="$HERE/BeamcCore/$dir"
+  templates=()
   for tmpl in "$out/BeamcCore/$dir"/FunsExternal_Template.lean "$out/BeamcCore/$dir"/TypesExternal_Template.lean; do
     [ -f "$tmpl" ] || continue
     model="$(basename "$tmpl" _Template.lean).lean"
@@ -1091,16 +1105,17 @@ for s in "${SLICES[@]}"; do
       echo "extract.sh: slice '$s' needs a hand-written proofs/BeamcCore/$dir/$model" >&2
       exit 1
     fi
-    # Every external Aeneas asks for must be defined (not postulated) by the committed model.
-    for name in $(sed -n 's/^axiom \([^ ]*\).*/\1/p' "$tmpl"); do
-      if ! grep -qE "^(def|structure|abbrev|inductive) $(printf '%s' "$name" | sed 's/[.]/[.]/g')( |$)" "$dst/$model"; then
-        echo "extract.sh: proofs/BeamcCore/$dir/$model does not define $name" >&2
-        exit 1
-      fi
-    done
-    rm "$tmpl"
-    cp "$dst/$model" "$out/BeamcCore/$dir/$model"
+    templates+=("$tmpl")
   done
+  # Check every template before copying any hand-written model into the output.
+  if [ "${#templates[@]}" -gt 0 ]; then
+    python3 "$HERE/scripts/project_common.py" "$dst" "${templates[@]}" || exit 1
+    for tmpl in "${templates[@]}"; do
+      model="$(basename "$tmpl" _Template.lean).lean"
+      rm "$tmpl"
+      cp "$dst/$model" "$out/BeamcCore/$dir/$model"
+    done
+  fi
   for model in FunsExternal.lean TypesExternal.lean; do
     if [ -f "$dst/$model" ] && [ ! -f "$out/BeamcCore/$dir/$model" ]; then
       echo "extract.sh: proofs/BeamcCore/$dir/$model is no longer needed: delete it" >&2

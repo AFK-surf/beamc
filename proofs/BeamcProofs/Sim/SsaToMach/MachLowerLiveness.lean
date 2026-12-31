@@ -378,7 +378,7 @@ theorem cold_save_clobber_restore {f : ssa.SsaFunction} {t : Target} {frame : U3
 
 
 /-- The compare thunk can overwrite its first four argument registers and
-its C return register. This is the filter used by `cold_live_bif_cmp_regs`. -/
+its C return register. `cold_live_bif_cmp_regs` now saves all `cold_live_regs`. -/
 def bifCmpClobbers (ri : beamc_core.mach.RegInfo) : List U8 :=
   ri.cret :: ri.args.val.take 4
 

@@ -4,31 +4,7 @@ from pathlib import Path
 import re
 import sys
 
-
-DECL = re.compile(
-    r"^(?:@\[[^\n]+\] )?"
-    r"(?:def|impl_def|structure|inductive|abbrev|instance)\s+([^\s:{(]+)",
-    re.M,
-)
-EXTERNAL = re.compile(r"^axiom\s+([^\s:{(]+)", re.M)
-
-
-def split_groups(body):
-    groups = []
-    mutual = False
-    for chunk in re.split(r"(?=^/--)", body, flags=re.M):
-        if mutual:
-            groups[-1] += chunk
-        elif chunk.strip():
-            groups.append(chunk)
-        for line in chunk.splitlines():
-            if line == "mutual":
-                mutual = True
-            elif line == "end":
-                mutual = False
-    if mutual:
-        raise SystemExit("Unclosed mutual declaration group")
-    return groups
+from project_common import DECL, EXTERNAL, split_groups
 
 
 def declarations(group):

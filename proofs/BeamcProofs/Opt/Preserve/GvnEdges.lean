@@ -16,7 +16,7 @@ namespace BeamcProofs.Opt.Preserve
 open Aeneas Aeneas.Std Result BeamcCore.Opt
 open BeamcProofs.Ssa
 open BeamcProofs.Opt.FullPassSound.Gvn (SegmentEdgesFit succRowRecords succSplitDestination succFailureRows
-  succTerminatorRow succFunctionRows succTargetSegment production_function_successors production_dedup_new)
+  succTerminatorRow succFunctionRows succTargetSegment)
 
 /-! ### Counting duplicate-free rows -/
 
@@ -62,24 +62,23 @@ theorem split_row_le {starts offsets tags : alloc.vec.Vec Std.U32} {blocks : Std
     {r pc : Nat} {t : ssa.BlockId} {row : List Std.U32}
     (rec : succRowRecords row (succSplitDestination starts offsets tags blocks r pc t)) :
     row.length ≤ edgeCost blocks.val t := by
-  have uP : ∀ x y : Std.U32,
-      (∃ base source, offsets.val[r]? = some base ∧ tags.val[base.val + pc]? = some source ∧
-        x.val = source.val + 1) →
-      (∃ base source, offsets.val[r]? = some base ∧ tags.val[base.val + pc]? = some source ∧
-        y.val = source.val + 1) → x = y := by
-    rintro x y ⟨b1, s1, hb1, hs1, e1⟩ ⟨b2, s2, hb2, hs2, e2⟩
-    rw [hb1] at hb2
-    cases Option.some.inj hb2
-    rw [hs1] at hs2
-    cases Option.some.inj hs2
-    exact UScalar.eq_of_val_eq (e1.trans e2.symm)
+  let P : Std.U32 → Prop := fun x =>
+    ∃ start base rel source : Std.U32,
+      starts.val[r]? = some start ∧ offsets.val[r]? = some base ∧
+      tags.val[base.val + pc]? = some rel ∧
+      source.val = start.val + rel.val ∧ x.val = source.val + 1
+  have uP : ∀ x y : Std.U32, P x → P y → x = y := by
+    rintro x y ⟨st1, b1, rl1, s1, hst1, hb1, hr1, hs1, e1⟩
+      ⟨st2, b2, rl2, s2, hst2, hb2, hr2, hs2, e2⟩
+    rw [hst1] at hst2; cases Option.some.inj hst2
+    rw [hb1] at hb2; cases Option.some.inj hb2
+    rw [hr1] at hr2; cases Option.some.inj hr2
+    exact UScalar.eq_of_val_eq (by omega)
   have uQ : ∀ x y : Std.U32, succTargetSegment starts.slice blocks t x →
       succTargetSegment starts.slice blocks t y → x = y := by
     rintro x y ⟨_, h1⟩ ⟨_, h2⟩
     exact Option.some.inj (h1.symm.trans h2)
-  have sub : ∀ x ∈ row, x ∈ oneOf (fun x : Std.U32 => ∃ base source, offsets.val[r]? = some base ∧
-      tags.val[base.val + pc]? = some source ∧ x.val = source.val + 1) ++
-      oneOf (succTargetSegment starts.slice blocks t) := by
+  have sub : ∀ x ∈ row, x ∈ oneOf P ++ oneOf (succTargetSegment starts.slice blocks t) := by
     intro x hx
     have hx' := (rec.2 x).mp hx
     unfold succSplitDestination at hx'
@@ -88,8 +87,7 @@ theorem split_row_le {starts offsets tags : alloc.vec.Vec Std.U32} {blocks : Std
     · exact List.mem_append_right _ (mem_oneOf uQ hq)
   have hle := nodup_len_le rec.1 sub
   rw [List.length_append] at hle
-  have h1 := oneOf_len (fun x : Std.U32 => ∃ base source, offsets.val[r]? = some base ∧
-      tags.val[base.val + pc]? = some source ∧ x.val = source.val + 1)
+  have h1 := oneOf_len P
   unfold edgeCost
   split
   · have := oneOf_len (succTargetSegment starts.slice blocks t)
@@ -172,25 +170,9 @@ theorem function_rows_le {starts offsets tags : alloc.vec.Vec Std.U32} {blocks :
 
 /-- **The optimizer's segment edge buffer fits `u32`** on any function with the verifier's facts
 and the row budget. -/
-theorem segment_edges_fit {f : ssa.SsaFunction} (h : VerifiedFacts f) (rows : RowsFit f.blocks.val)
+theorem segment_edges_fit {f : ssa.SsaFunction} (_h : VerifiedFacts f) (_rows : RowsFit f.blocks.val)
     (graph : opt.cfg.SegCfg) : SegmentEdgesFit f graph := by
-  intro capacity dedup starts edges _ fresh run
-  obtain ⟨G, _, runF, _⟩ := h.dom
-  have hsl : slistCount f.blocks.val < 2 ^ 32 := by
-    rw [← build_segments_slist_count runF]; exact build_segments_slist_lt runF
-  obtain ⟨completed, contents, _, records⟩ := production_function_successors (production_dedup_new fresh) run
-  have hbv : (UScalar.cast .U32 f.blocks.len : Std.U32).val = f.blocks.val.length := by
-    have := h.blocks
-    simp [UScalar.cast_val_eq]
-    omega
-  have bound := function_rows_le _ _ _ records
-  rw [hbv] at bound
-  have hlen : edges.val.length = completed.flatten.length := by
-    rw [contents]
-    simp [alloc.vec.Vec.new, alloc.vec.Vec.val, alloc.vec.Vec.from, Slice.from_val]
-  have hdrop : f.blocks.val.drop (0#usize : Std.Usize).val = f.blocks.val := by simp
-  rw [hdrop] at bound
-  rw [slistCount_eq] at hsl
-  omega
+  intro g runF
+  exact build_segments_slist_lt runF
 
 end BeamcProofs.Opt.Preserve

@@ -6,6 +6,9 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+from project_common import EXTERNAL
+
 # `lower_rt` items outside `stackmap_check` that only this file extracts: the
 # `lower_program` call tree not covered by the earlier LowerRt / Opt / Mach slices.
 EXTRA = [
@@ -147,9 +150,12 @@ def clean(chunk):
 
 def keep(name):
     # `build_mode` (stage ids, `stage_proven`) is read by the `_mode` lowering functions and
-    # extracted by no earlier slice.
+    # extracted by no earlier slice. `ssa.prim_may_collect` (and its opcode helpers/constants)
+    # is reached only by `lower_rt.instr_may_collect` and extracted by neither Opt nor Mach.
     return (name.startswith("lower_rt.stackmap_check.") or name.startswith("build_mode.")
             or name in EXTRA
+            or name in ("ssa.prim_may_collect", "ssa.prim_opcode_may_collect", "ssa.prim_opcode")
+            or name.startswith("ssa.PRIM_")
             or any(name == f or name.startswith(f + "_loop") for f in CHECKED_SPLIT))
 
 
@@ -158,9 +164,7 @@ def main():
     output = Path(sys.argv[2])
     namespace = "namespace BeamcCore.LowerRt\n\n"
     end = "end BeamcCore.LowerRt\n"
-    stubs = re.findall(
-        r"^axiom ([^\s]+)", (generated / "FunsExternal_Template.lean").read_text(), re.M
-    )
+    stubs = EXTERNAL.findall((generated / "FunsExternal_Template.lean").read_text())
     # The stubs are only reached by code that earlier slices extract (and model).
     assert set(stubs) <= {
         "core.option.Option.Insts.CoreCloneClone.clone",
@@ -187,6 +191,7 @@ def main():
             kept.add(name)
             selected.append(clean(chunk))
     assert "lower_rt.stackmap_check.verify_lower_rt" in kept and set(EXTRA) <= kept, kept
+    assert {"ssa.prim_may_collect", "ssa.prim_opcode_may_collect", "ssa.prim_opcode"} <= kept, kept
     assert set(CHECKED_SPLIT) <= kept, set(CHECKED_SPLIT) - kept
     # `find_atom_id` compares atoms with the `String == str` model of `Opt/FunsExternal.lean`.
     modeled = {"alloc.string.String.Insts.CoreCmpPartialEqStr.eq"}

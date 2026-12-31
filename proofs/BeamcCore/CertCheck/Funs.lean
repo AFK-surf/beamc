@@ -47143,7 +47143,8 @@ def certcheck_mach.path_check.B_MAKE_FUN : Std.U32 := 6#u32
 /-- [beamc_core::certcheck_mach::path_check::PRIM_BS_START_MATCH]
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[global_simps, irreducible]
-def certcheck_mach.path_check.PRIM_BS_START_MATCH : Std.U64 := 35#u64
+def certcheck_mach.path_check.PRIM_BS_START_MATCH : Result Std.U64 :=
+  ok (UScalar.cast .U64 ssa.PRIM_BS_START_MATCH)
 
 /-- [beamc_core::certcheck_mach::path_check::B_PRIM]
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
@@ -47162,7 +47163,8 @@ def certcheck_mach.path_check.is_bs_start_match_barrier
     if i = 1#usize
     then
       let i1 ← Slice.index_usize imm 0#usize
-      ok (i1 = certcheck_mach.path_check.PRIM_BS_START_MATCH)
+      let i2 ← certcheck_mach.path_check.PRIM_BS_START_MATCH
+      ok (i1 = i2)
     else ok false
   else ok false
 
@@ -92665,7 +92667,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "ets"),
        function := (toStr "insert_new"),
        arity := 2#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92675,7 +92677,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "ets"),
        function := (toStr "update_counter"),
        arity := 3#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92685,7 +92687,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "ets"),
        function := (toStr "update_element"),
        arity := 3#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92695,7 +92697,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "ets"),
        function := (toStr "slot"),
        arity := 2#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92705,7 +92707,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "ets"),
        function := (toStr "match_spec_compile"),
        arity := 1#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92715,7 +92717,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "erts_internal"),
        function := (toStr "counters_add"),
        arity := 3#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92735,7 +92737,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "erlang"),
        function := (toStr "unique_integer"),
        arity := 1#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,

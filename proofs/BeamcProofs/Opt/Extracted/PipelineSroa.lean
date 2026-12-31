@@ -13,51 +13,6 @@ open Aeneas Aeneas.Std Result ControlFlow BeamcCore.Opt
 open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.Spec FullMachine FullSsa
 
-private abbrev OriginResult :=
-  alloc.vec.Vec String × alloc.vec.Vec ssa.SsaFunction ×
-    alloc.vec.Vec (U32 × U32 × U32 × ssa.FuncId) × alloc.vec.Vec ssa.LitNode ×
-    alloc.vec.Vec ssa.FuncId × alloc.vec.Vec ssa.SsaRecordDef × alloc.vec.Vec U32
-
-private def originProgram : OriginResult → ssa.SsaProgram
-  | (atoms, functions, exports, literals, onLoad, records, _) =>
-    ⟨atoms, functions, exports, literals, onLoad, records⟩
-
-private theorem sroa_origins_preserve_program {p : ssa.SsaProgram} {rows : OriginResult}
-    {origin wrappers : alloc.vec.Vec U32} {i w : Usize}
-    (ran : opt.opt_sroa_dualabi_loop0 p origin wrappers i w = ok rows) :
-    originProgram rows = p := by
-  unfold opt.opt_sroa_dualabi_loop0 at ran
-  refine loop_partial _ (fun _ => True) (fun rows => originProgram rows = p) ?_ _ trivial _ ran
-  rintro ⟨_, _, _⟩ _
-  refine ⟨?_, fun _ _ => trivial⟩
-  intro out stop
-  simp only [opt.opt_sroa_dualabi_loop0.body] at stop
-  split at stop
-  · split at stop
-    · simp [bind_eq_ok] at stop
-    · cases ok_injective stop
-      cases p
-      rfl
-  · cases ok_injective stop
-    cases p
-    rfl
-
-private theorem dualabi_origins_preserve_program {p : ssa.SsaProgram} {rows : OriginResult}
-    {origin : alloc.vec.Vec U32} {specs : alloc.vec.Vec opt.dualabi.Spec} {i : Usize}
-    (ran : opt.opt_sroa_dualabi_loop1 p origin i specs = ok rows) :
-    originProgram rows = p := by
-  unfold opt.opt_sroa_dualabi_loop1 at ran
-  refine loop_partial _ (fun _ => True) (fun rows => originProgram rows = p) ?_ _ trivial _ ran
-  rintro ⟨_, _⟩ _
-  refine ⟨?_, fun _ _ => trivial⟩
-  intro out stop
-  simp only [opt.opt_sroa_dualabi_loop1.body] at stop
-  split at stop
-  · simp [bind_eq_ok] at stop
-  · cases ok_injective stop
-    cases p
-    rfl
-
 /-- Use an actual specialization to select the functions checked by the
 program verifiers. In particular, the fresh worker is read from the final
 arena after both the optional generic copy and the wrapper write. -/
@@ -74,7 +29,7 @@ theorem dualabi_function_checks {p q : ssa.SsaProgram} {i worker : Usize} {ps rs
     ⟨WellFormed.program_function_checks after installed, verify_all_function verifiedAfter installed⟩⟩
 
 /-- A successful driver either skips the stage or runs SROA and Dual ABI
-with the actual plan lists. Both origin sweeps preserve program code. -/
+with the actual plan lists. -/
 theorem sroa_dualabi_execution {run out : opt.OptRun} {plan : witness.ProgramWitness}
     (ran : opt.opt_sroa_dualabi run plan = ok out) :
     out = run ∨
@@ -89,22 +44,13 @@ theorem sroa_dualabi_execution {run out : opt.OptRun} {plan : witness.ProgramWit
   · exact .inl (ok_injective ran).symm
   · obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
     obtain ⟨⟨_, _, _, _, _⟩, replace, ran⟩ := (bind_eq_ok _ _ _).mp ran
-    obtain ⟨⟨_, _, _, _, _, _, _⟩, sroaOrigin, ran⟩ := (bind_eq_ok _ _ _).mp ran
     obtain ⟨⟨_, _, _, _⟩, specialize, ran⟩ := (bind_eq_ok _ _ _).mp ran
     obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
-    obtain ⟨⟨_, _, _, _, _, _, _⟩, dualOrigin, saved⟩ := (bind_eq_ok _ _ _).mp ran
-    cases ok_injective saved
-    have beforeDual := sroa_origins_preserve_program sroaOrigin
-    have afterDual := dualabi_origins_preserve_program dualOrigin
-    simp only [originProgram] at beforeDual afterDual
-    rw [beforeDual] at specialize
-    dsimp only
-    rw [afterDual]
+    cases ok_injective ran
     exact .inr ⟨_, _, _, _, _, _, _, replace, ⟨_, _, specialize⟩, rfl⟩
 
 
-/-- Refinement follows the actual SROA witnesses and ABI specializations.
-The two intervening origin loops carry the program through unchanged. -/
+/-- Refinement follows the actual SROA witnesses and ABI specializations. -/
 theorem sroa_dualabi_refines {World : Type} (runtime : Runtime World)
     {run out : opt.OptRun} {plan : witness.ProgramWitness}
     (ran : opt.opt_sroa_dualabi run plan = ok out)

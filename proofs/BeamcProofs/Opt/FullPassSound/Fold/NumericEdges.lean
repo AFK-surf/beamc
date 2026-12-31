@@ -363,7 +363,7 @@ private theorem checker_arm_args_numeric {original : ssa.SsaTerm} {arm row : U32
   cases original <;> simp [Dce.referenceArms] at listed
   · obtain ⟨rfl, _, rfl⟩ := listed
     simp [armArgs]
-  · have distinct : opt.ir.ARM_ELSE ≠ opt.ir.ARM_THEN := by simp [opt.ir.ARM_ELSE, opt.ir.ARM_THEN]
+  · have distinct : opt.ir.ARM_ELSE ≠ opt.ir.ARM_THEN := by simp [opt.ir.ARM_ELSE, opt.ir.ARM_THEN, ssa.TERM_ARM_ELSE, ssa.TERM_ARM_THEN]
     rcases listed with ⟨rfl, _, rfl⟩ | ⟨rfl, _, rfl⟩
     · simp [armArgs]
     · simp [armArgs, distinct]

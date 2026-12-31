@@ -16,6 +16,8 @@ from pathlib import Path
 import re
 import sys
 
+from project_common import EXTERNAL
+
 generated, core, destination = map(Path, sys.argv[1:4])
 NAMESPACE = sys.argv[4]
 SLICE_DIR = generated.name
@@ -145,7 +147,7 @@ def qualify_lines(chunk, repl):
 
 
 template = generated / "FunsExternal_Template.lean"
-externals = set(re.findall(r"^axiom\s+([^\s:{(]+)", template.read_text(), re.M)) if template.exists() else set()
+externals = set(EXTERNAL.findall(template.read_text())) if template.exists() else set()
 model = core / SLICE_DIR / "FunsExternal.lean"
 implemented = set(declaration.findall(model.read_text())) if model.exists() else set()
 if externals != implemented:

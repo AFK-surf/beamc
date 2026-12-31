@@ -131,7 +131,7 @@ theorem AppliedOne.worker_same (out : AppliedOne p q fi arity) : SameRows out.or
 
 /-- Pushing a vector onto an empty one gives the vector. -/
 theorem push_all_new (args : alloc.vec.Vec ssa.ValId) :
-    ∃ r, opt.ir.push_all args.deref (alloc.vec.Vec.new ssa.ValId) = ok r ∧ r.val = args.val := by
+    ∃ r, opt.ir.push_all (alloc.vec.Vec.new ssa.ValId) args.deref = ok r ∧ r.val = args.val := by
   obtain ⟨r, run, val⟩ := FullPassSound.Dce.push_all_suffix args.deref (alloc.vec.Vec.new _) 0#usize
     (by simp [alloc.vec.Vec.new, BeamcProofs.Ssa.deref_val])
   exact ⟨r, by unfold opt.ir.push_all; exact run, by simpa [alloc.vec.Vec.new, BeamcProofs.Ssa.deref_val] using val⟩

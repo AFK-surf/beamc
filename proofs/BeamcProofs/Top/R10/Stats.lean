@@ -260,7 +260,10 @@ theorem owes_r10 (A : ProgData lowR machR certs sigs envR progR none D W) (g : N
         { index := fun _ h => by cases h
           repr := fun _ _ _ h => by cases h
           ptr := fun _ _ h => by cases h
-          value := fun _ h => by cases h }
+          value := fun _ h => by cases h
+          litTuples := ⟨by change atoms.val.Nodup; decide +kernel,
+            fun litId elems hmem v hval =>
+              collect_lit_tuples_sound (p := progR) (t := none) (A.acc g hg).litTuples_eq litId elems hmem v hval⟩ }
       takes := fun n ht => absurd ht (LitLeaves.not_takesLit_of noLit_r10 (A.acc g hg).mf n)
       stat := fun Es typed lits src => CutStatics.statics_of codeR_eq rfl ids_r10 row (ver_r10 row)
         (CutStatics.rows_of_accepts (A.acc g hg)) raw typed lits src }
@@ -422,13 +425,14 @@ theorem has_bif : P.prog.opAt 2 7 = some (.CallFunc 4294967291#u32 1#u32) := (op
 theorem raises_g {NT : Nat → Prop} (h : NtSet P NT) : ¬ NT 1 := fun hg => h 1 hg 16 _ (has_raise code)
 
 /-- **`CallersStat` says something here**: the call of `g` has its check, on a propagation code. -/
-theorem call_checked (thunks : P.tbl.thunkOf = reservedThunk) (h : CallersRun.CallersStat P) :
+theorem call_checked (thunks : P.tbl.thunkOf = reservedThunk) (h : CallersRun.CallersStat P)
+    (hnlc : ¬ CutUnwind.LocalCheck P 0 11) :
     (∃ (q : Usize) (l : U32), q.val = 11 ∧ RetSiteOf.CheckAt (P.W 0).p0 (P.W 0).mf q l) ∧
       ∀ fr : MachFrame, fr.func = 0 → fr.retOp = 12 →
         ∃ L ∈ P.ulens, CutUnwind.PropSite P.arch P.prog L fr := by
   obtain ⟨NT, closed, calls⟩ := h.calls
   have none : P.tbl.thunkOf (1#u32 : U32).val = none := by rw [thunks]; decide
-  exact (calls 0 11 1#u32 1#u32 (has_call code) none).resolve_left (raises_g code closed)
+  exact ((calls 0 11 1#u32 1#u32 (has_call code) none).resolve_left (raises_g code closed)).resolve_left hnlc
 
 end
 
@@ -447,7 +451,117 @@ theorem together_r10 :
   obtain ⟨sigs, D, W, -, A⟩ := exists_data accepted_r10 linked_r10 progR none (by rw [funcs_len]; decide)
     (fun g pc s sp hop => by rcases rt_of_all rt_r10 g pc s sp hop with h | h | h | h | h | h | h | h | h | h | h <;> simp [h])
   have stats := stats_of_data accepted_r10 A
+  have hnlc0 : ¬ CutUnwind.LocalCheck (wholeR D W) 0 11 := by
+    rintro ⟨q, l, -, -, hop, hnp⟩
+    have h0 : 0 < machR.functions.val.length := by decide
+    have hmf0 : ((wholeR D W).W 0).mf = mach0 := by
+      have := (A.acc 0 h0).mf
+      exact (A.mf 0 h0).trans (Option.some.inj this).symm
+    rw [hmf0] at hop hnp
+    have h13 : mach0.ops.val[11 + 2]? = some (.Jcc .Eq 2#u32) := rfl
+    rw [h13] at hop
+    have hl : l = 2#u32 := by cases hop; rfl
+    subst hl
+    have hc : CutCalls.CallsOf (cutCtxOf envR progR none 0 (D 0)) .LinuxX86_64 ((wholeR D W).W 0) := A.calls 0 h0
+    obtain ⟨nt, cret, C⟩ := CutCallProp.callProp_of_cut accepted_r10
+    obtain ⟨_, mf', labels, _, _, -, hmf', hlab, -⟩ := C.checked 0 h0
+    have hmf_eq : mf' = mach0 := Option.some.inj (hmf'.symm.trans rfl)
+    subst hmf_eq
+    have htab := BeamcProofs.RouteB.Checker.LabelTables.labelTable_table hlab (by
+      show (UScalar.cast .Usize (7#u32 : U32)).val ≤ 4294967295
+      rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; decide)
+    have hlast2 : BeamcProofs.RouteB.Checker.LabelTables.LastAt mach0.ops.val mach0.ops.val.length 2 27#usize := by
+      refine .inl ⟨by show 27 < 31; omega, ⟨2#u32, rfl, rfl⟩, ?_⟩
+      intro j l' ha hj hlb
+      have ha' : 28 ≤ j := by have : (27#usize : Usize).val = 27 := rfl; omega
+      have hj' : j < 31 := hj
+      interval_cases j <;> simp [mach0] at hlb
+    have h2lt : 2 < labels.val.length := by
+      rw [htab.1, UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; decide
+    have hlab2 : labels.val[2]? = some 27#usize := by
+      rw [List.getElem?_eq_getElem h2lt]
+      exact congrArg some ((htab.2 2 _ (List.getElem?_eq_getElem h2lt)).unique hlast2)
+    have hpos : ((wholeR D W).W 0).p0.label_pos.val[2]? = some 27#usize :=
+      BeamcProofs.RouteB.Checker.LabelTables.labelPos_of_scan hlab (hmf0 ▸ hc.scan) 2#u32 27#usize hlab2
+    have hfr : ((wholeR D W).W 0).p0.frame = some 8#u32 := by
+      have he : BeamcProofs.RouteB.Checker.FrameScan.Enters mach0.ops.val := ⟨5, 8#u32, rfl⟩
+      obtain ⟨fr, hfr, j, hj⟩ := BeamcProofs.RouteB.Checker.FrameScan.frameScan (hmf0 ▸ hc.frame) he
+      have hjlt : j < 31 := (List.getElem?_eq_some_iff.mp hj).1
+      have hfr8 : fr = 8#u32 := by
+        interval_cases j <;> simp [mach0] at hj
+        exact hj.symm
+      exact hfr.trans (congrArg some hfr8)
+    obtain ⟨ri, hri, hregs⟩ := hc.ri
+    have hri' : ri = beamc_core.mach.X86_REGS := by
+      have hx : BeamcCore.Mach.mach.reg_info .LinuxX86_64 = ok beamc_core.mach.X86_REGS := rfl
+      exact Result.ok_injective (hri.symm.trans hx)
+    subst hri'
+    have hcret : ((wholeR D W).W 0).p0.ri.cret = 0#u8 := by
+      unfold BeamcCore.CertCheck.mach_verify.segprod.regs_of at hregs
+      obtain ⟨_, -, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
+      obtain ⟨_, -, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
+      obtain ⟨_, -, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
+      obtain ⟨_, -, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
+      have e := Result.ok_injective hregs
+      rw [← e]; unfold beamc_core.mach.X86_REGS; rfl
+    have succ27 : (27#usize : Usize) + 1#usize = ok 28#usize := by
+      obtain ⟨y, hy⟩ := BeamcProofs.RouteB.Checker.PropAtBlock.succ_ok (mf := mach0) (i := 27#usize) rfl
+      have hv := UScalar.add_equiv (27#usize : Usize) 1#usize; rw [hy] at hv; simp at hv
+      have : y = 28#usize := UScalar.eq_of_val_eq (by rw [hv.2.1]; rfl)
+      exact this ▸ hy
+    have succ28 : (28#usize : Usize) + 1#usize = ok 29#usize := by
+      obtain ⟨y, hy⟩ := BeamcProofs.RouteB.Checker.PropAtBlock.succ_ok (mf := mach0) (i := 28#usize) rfl
+      have hv := UScalar.add_equiv (28#usize : Usize) 1#usize; rw [hy] at hv; simp at hv
+      have : y = 29#usize := UScalar.eq_of_val_eq (by rw [hv.2.1]; rfl)
+      exact this ▸ hy
+    have succ29 : (29#usize : Usize) + 1#usize = ok 30#usize := by
+      obtain ⟨y, hy⟩ := BeamcProofs.RouteB.Checker.PropAtBlock.succ_ok (mf := mach0) (i := 29#usize) rfl
+      have hv := UScalar.add_equiv (29#usize : Usize) 1#usize; rw [hy] at hv; simp at hv
+      have : y = 30#usize := UScalar.eq_of_val_eq (by rw [hv.2.1]; rfl)
+      exact this ▸ hy
+    obtain ⟨i31, succ30⟩ := BeamcProofs.RouteB.Checker.PropAtBlock.succ_ok (mf := mach0) (i := 30#usize) rfl
+    have hnv : abi.TERM_THE_NON_VALUE = 19#u64 := by unfold abi.TERM_THE_NON_VALUE; rfl
+    have hacc : BeamcProofs.RouteB.Checker.PropAtBlock.Acc ((wholeR D W).W 0).p0 mach0 0#u8 28#usize false :=
+      BeamcProofs.RouteB.Checker.PropAtBlock.acc_mov succ28 (by rw [hcret, hnv]; rfl) (by
+        rw [hfr]; exact BeamcProofs.RouteB.Checker.PropAtBlock.acc_exit succ29 hfr rfl
+          (BeamcProofs.RouteB.Checker.PropAtBlock.acc_ret succ30 rfl))
+    have hc2 : (UScalar.cast .Usize (2#u32 : U32) : Usize).val = 2 :=
+      UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+    have hlt2 : (UScalar.cast .Usize (2#u32 : U32) : Usize) < alloc.vec.Vec.len ((wholeR D W).W 0).p0.label_pos := by
+      have h1 := (List.getElem?_eq_some_iff.mp hpos).1
+      show (UScalar.cast .Usize (2#u32 : U32) : Usize).val < _
+      rw [hc2]; simpa using h1
+    have hget2 : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Usize) ((wholeR D W).W 0).p0.label_pos
+        (UScalar.cast .Usize (2#u32 : U32)) = ok 27#usize := by
+      simp only [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, alloc.vec.Vec.getElem?_Nat_eq,
+        hc2, hpos]
+    have hne27 : (27#usize : Usize) ≠ mach_verify.segprod.NOPOS := by
+      rintro he
+      have h1 := mach0.ops.property
+      have h2 : mach_verify.segprod.NOPOS.val = Usize.max := by
+        unfold mach_verify.segprod.NOPOS core.num.Usize.MAX; simp
+      have h3 : (27#usize : Usize).val = mach_verify.segprod.NOPOS.val := congrArg UScalar.val he
+      have h4 : (27#usize : Usize).val < mach0.ops.val.length := by show 27 < 31; omega
+      omega
+    have hpb : mach_verify.segprod.prop_block ((wholeR D W).W 0).p0 mach0 2#u32 = ok true := by
+      unfold mach_verify.segprod.prop_block
+      simp only [lift, bind_ok]
+      rw [if_pos hlt2, hget2]
+      simp only [bind_ok]
+      rw [if_neg hne27, succ27]
+      unfold mach_verify.segprod.prop_from
+      have hl : mach_verify.segprod.prop_from_loop ((wholeR D W).W 0).p0.ri.pool ((wholeR D W).W 0).p0.ri.falloc
+          ((wholeR D W).W 0).p0.ri.args ((wholeR D W).W 0).p0.ri.rets ((wholeR D W).W 0).p0.ri.s0
+          ((wholeR D W).W 0).p0.ri.s1 ((wholeR D W).W 0).p0.ri.sp ((wholeR D W).W 0).p0.ri.ctx
+          ((wholeR D W).W 0).p0.ri.reds ((wholeR D W).W 0).p0.ri.heap ((wholeR D W).W 0).p0.ri.cret
+          ((wholeR D W).W 0).p0.ri.fs0 ((wholeR D W).W 0).p0.ri.fs1 ((wholeR D W).W 0).p0.label_pos
+          ((wholeR D W).W 0).p0.cut_of ((wholeR D W).W 0).p0.frame ((wholeR D W).W 0).p0.steps
+          ((wholeR D W).W 0).p0.ends ((wholeR D W).W 0).p0.resolved ((wholeR D W).W 0).p0.resolver_pos
+          ((wholeR D W).W 0).p0.last_callind ((wholeR D W).W 0).p0.exc_branches mach0 ((wholeR D W).W 0).p0.ri.cret
+          0#u8 28#usize false = ok 3#u8 := hacc
+      simp only [bind_ok, hl, decide_true]
+    exact hnp hpb
   exact ⟨wholeR D W, exportR, rfl, funcs_len, rfl, stats, owes_of_data accepted_r10 A, raise_call A,
-    call_checked rfl rfl stats.callers⟩
+    call_checked rfl rfl stats.callers hnlc0⟩
 
 end BeamcProofs.Top.R10.Stats

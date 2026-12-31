@@ -343,7 +343,7 @@ theorem production_operand_substitution_frame {aliases : Slice ssa.ValId}
 
 private theorem production_push_all_loop {args : Slice ssa.ValId}
     {before after : alloc.vec.Vec ssa.ValId} {start : Std.Usize}
-    (run : opt.ir.push_all_loop args before start = ok after) :
+    (run : opt.ir.push_all_loop before args start = ok after) :
     after.val = before.val ++ args.val.drop start.val := by
   let expected := before.val ++ args.val.drop start.val
   unfold opt.ir.push_all_loop at run
@@ -375,7 +375,7 @@ private theorem production_push_all_loop {args : Slice ssa.ValId}
 
 theorem production_push_all_values {args : Slice ssa.ValId}
     {before after : alloc.vec.Vec ssa.ValId} {Value : Type} (value : Nat → Value)
-    (run : opt.ir.push_all args before = ok after) :
+    (run : opt.ir.push_all before args = ok after) :
     after.val.map (fun id => value id.val) =
       before.val.map (fun id => value id.val) ++ args.val.map (fun id => value id.val) := by
   have this := production_push_all_loop (start := 0#usize) run
