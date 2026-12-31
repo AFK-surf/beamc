@@ -82,6 +82,7 @@ structure CallOk (p0 : mach_verify.segprod.Prod) (c : Call mf sigs atoms) : Prop
   pb : PB mf p0 c.pB
   ci : CallIndAt mf c.pos.val c.pB
   res : ResolverAt mf c.pB
+  hr : HandlerResAt mf c.pos.val c.pB
 
 /-- **The function's labels are below its label count and bound once** (`produce`'s labels
 check, `ERR_LABELS`: E2-SEGSOUND-PREMISES (1) `LabelsBelow`, (2) `LabelsUnique`). -/
@@ -1882,8 +1883,10 @@ theorem walk_body_ci {start : Usize}
       alloc.vec.Vec U32 × U32 × U32 × Bool × U16}
     (hb : mach_verify.segprod.walk_loop.body mf sigs atoms start p ar sub pos sp onPath first prev
       going err = ok (cont x'))
-    (lab : LabOk mf p) (hci : going = true → CallIndAt mf pos.val p) (hrs : ResolverAt mf p) :
-    (x'.2.2.2.2.2.2.2.2.1 = true → CallIndAt mf x'.2.2.2.1.val x'.1) ∧ ResolverAt mf x'.1 := by
+    (lab : LabOk mf p) (hci : going = true → CallIndAt mf pos.val p) (hrs : ResolverAt mf p)
+    (hhr : going = true → HandlerResAt mf pos.val p) :
+    (x'.2.2.2.2.2.2.2.2.1 = true → CallIndAt mf x'.2.2.2.1.val x'.1) ∧ ResolverAt mf x'.1 ∧
+      (x'.2.2.2.2.2.2.2.2.1 = true → HandlerResAt mf x'.2.2.2.1.val x'.1) := by
   unfold mach_verify.segprod.walk_loop.body at hb
   by_cases hg : going = true
   · rw [if_pos hg] at hb
@@ -1892,7 +1895,7 @@ theorem walk_body_ci {start : Usize}
       have e := Result.ok_injective hb
       simp only [ControlFlow.cont.injEq] at e
       subst e
-      exact ⟨fun h => by simp at h, hrs⟩
+      exact ⟨fun h => by simp at h, hrs, fun h => by simp at h⟩
     · rw [if_neg hp] at hb
       rw [bind_eq_ok] at hb
       obtain ⟨mo, hmo, h1⟩ := hb
@@ -1914,6 +1917,10 @@ theorem walk_body_ci {start : Usize}
         c.ci_succ (hci hg) hr
       have gto : ∀ q, r = .Ok (.Goto q) → CallIndAt mf q.val p1 := fun q hr =>
         c.ci_goto (hci hg) lab hr
+      have hnxt : ∀ o, r = .Ok o → HandlerResAt mf (pos.val + 1) p1 := fun o hr =>
+        c.hr_succ (hhr hg) hr
+      have hgto : ∀ q, r = .Ok (.Goto q) → HandlerResAt mf q.val p1 := fun q hr =>
+        c.hr_goto (hhr hg) lab hr
       clear c
       cases r with
       | Err e =>
@@ -1921,7 +1928,7 @@ theorem walk_body_ci {start : Usize}
         have e := Result.ok_injective h3
         simp only [ControlFlow.cont.injEq] at e
         subst e
-        exact ⟨fun h => by simp at h, rs1⟩
+        exact ⟨fun h => by simp at h, rs1, fun h => by simp at h⟩
       | Ok o' =>
         cases o' with
         | Step kind writes =>
@@ -1930,13 +1937,14 @@ theorem walk_body_ci {start : Usize}
           obtain ⟨⟨r1, p2⟩, hps, h4⟩ := h3
           simp only [uncurry_eq] at h4
           have k2 : Kr False pos p1 p2 := push_step_kr hps
+          have r2 : Rest p1 p2 := (push_step_ext hps).rest
           cases r1 with
           | Err er =>
             simp only at h4
             have e := Result.ok_injective h4
             simp only [ControlFlow.cont.injEq] at e
             subst e
-            exact ⟨fun h => by simp at h, rs1.congr k2.res⟩
+            exact ⟨fun h => by simp at h, rs1.congr k2.res, fun h => by simp at h⟩
           | Ok i =>
             simp only at h4
             rw [bind_eq_ok] at h4
@@ -1948,22 +1956,26 @@ theorem walk_body_ci {start : Usize}
             simp only [ControlFlow.cont.injEq] at e
             subst e
             have k3 : Kr False pos p1 p3 := k2.trans (link_kr hl)
-            refine ⟨fun _ => ?_, rs1.congr k3.res⟩
-            dsimp only
-            rw [usize_succ hpos1]
-            exact (nxt _ rfl).congr k3.ci
+            have r3 : Rest p1 p3 := r2.trans (link_ext hl).rest
+            refine ⟨fun _ => ?_, rs1.congr k3.res, fun _ => ?_⟩
+            · dsimp only
+              rw [usize_succ hpos1]
+              exact (nxt _ rfl).congr k3.ci
+            · dsimp only
+              rw [usize_succ hpos1]
+              exact (hnxt _ rfl).congr r3 k3.res
         | Goto q =>
           simp only at h3
           have e := Result.ok_injective h3
           simp only [ControlFlow.cont.injEq] at e
           subst e
-          exact ⟨fun _ => gto q rfl, rs1⟩
+          exact ⟨fun _ => gto q rfl, rs1, fun _ => hgto q rfl⟩
         | Done =>
           simp only at h3
           have e := Result.ok_injective h3
           simp only [ControlFlow.cont.injEq] at e
           subst e
-          exact ⟨fun h => by simp at h, rs1⟩
+          exact ⟨fun h => by simp at h, rs1, fun h => by simp at h⟩
   · simp only [hg, Bool.false_eq_true, ↓reduceIte] at hb
     cases Result.ok_injective hb
 
@@ -1978,6 +1990,7 @@ theorem walk_body_link {tp : Pt} {C0 : Nat → Option (Call mf sigs atoms)} {sta
       going err = ok (cont x'))
     (w : WI mf sigs atoms p0 start tp C0 p ar sub pos sp first prev going err)
     (hlp : PB mf p0 p) (hci : going = true → CallIndAt mf pos.val p) (hrs : ResolverAt mf p)
+    (hhr : going = true → HandlerResAt mf pos.val p)
     (hseen : going = true → Seen mf start tp onPath pos sp prev) :
     WI mf sigs atoms p0 start tp C0 x'.1 x'.2.1 x'.2.2.1 x'.2.2.2.1 x'.2.2.2.2.1 x'.2.2.2.2.2.2.1
       x'.2.2.2.2.2.2.2.1 x'.2.2.2.2.2.2.2.2.1 x'.2.2.2.2.2.2.2.2.2 := by
@@ -2016,7 +2029,7 @@ theorem walk_body_link {tp : Pt} {C0 : Nat → Option (Call mf sigs atoms)} {sta
         exact ⟨c0, h0, .inr ⟨e, he, ha⟩⟩
       generalize hcdef : (⟨p, ar, mo, pos, sp, start, onPath, first, prev, sub, r, p1, ar1, sp1, on1,
         f1, pv1, sub1, atOp, hc⟩ : Call mf sigs atoms) = c at pend'
-      have hok : CallOk p0 c := by subst hcdef; exact ⟨hlp, hci hg, hrs⟩
+      have hok : CallOk p0 c := by subst hcdef; exact ⟨hlp, hci hg, hrs, hhr hg⟩
       have I1 := inv_call c (by subst hcdef; exact I) (by subst hcdef; exact g)
         (by subst hcdef; exact pend') hok (by subst hcdef; exact pl hg)
       have hpB : c.pB = p := by subst hcdef; rfl
@@ -2378,7 +2391,8 @@ theorem walk_link {p p' : Prod'} {ar ar' : XA} {t : mach_verify.segprod.Task}
         x.2.2.2.2.2.2.2.2.2)
       (fun x => WI mf sigs atoms p0 t.start (t.pos.val, t.sp) C0 x.1 x.2.1 x.2.2.1 x.2.2.2.1 x.2.2.2.2.1
         x.2.2.2.2.2.2.1 x.2.2.2.2.2.2.2.1 x.2.2.2.2.2.2.2.2.1 x.2.2.2.2.2.2.2.2.2 ∧ PB mf p0 x.1 ∧
-        ((x.2.2.2.2.2.2.2.2.1 = true → CallIndAt mf x.2.2.2.1.val x.1) ∧ ResolverAt mf x.1) ∧
+        ((x.2.2.2.2.2.2.2.2.1 = true → CallIndAt mf x.2.2.2.1.val x.1) ∧ ResolverAt mf x.1 ∧
+          (x.2.2.2.2.2.2.2.2.1 = true → HandlerResAt mf x.2.2.2.1.val x.1)) ∧
         (x.2.2.2.2.2.2.2.2.1 = true → Seen mf t.start (t.pos.val, t.sp) x.2.2.2.2.2.1 x.2.2.2.1 x.2.2.2.2.1
           x.2.2.2.2.2.2.2.1))
       (fun y => ∃ C : Nat → Option (Call mf sigs atoms), Inv mf sigs atoms p0 y.1.steps.val y.2.1 C ∧
@@ -2391,18 +2405,19 @@ theorem walk_link {p p' : Prod'} {ar ar' : XA} {t : mach_verify.segprod.Task}
         ResolverAt mf y.1 ∧ (y.2.2.2.2 = 0#u16 → NoErr C))
       ?_ ?_ _ y ?_ hy
     · intro x x' hx hb
-      obtain ⟨hw, hpb, ⟨hci, hrs'⟩, hsn⟩ := hx
-      refine ⟨walk_body_link hb hw hpb hci hrs' hsn, ?_, walk_body_ci hb hpb.1.labOk hci hrs',
-        walk_body_seen hb hs hsn⟩
+      obtain ⟨hw, hpb, ⟨hci, hrs', hhr⟩, hsn⟩ := hx
+      refine ⟨walk_body_link hb hw hpb hci hrs' hhr hsn, ?_,
+        walk_body_ci hb hpb.1.labOk hci hrs' hhr, walk_body_seen hb hs hsn⟩
       obtain ⟨C, I, -⟩ := hw
       exact hpb.rest (walk_body_orig mf sigs atoms hb I.orig).2.1.rest
     · intro x y hx hb
       have e := walk_body_done mf sigs atoms hb
       subst e
       obtain ⟨C, I, ag, -, -, fsome, tasks, en, -, nz⟩ := hx.1
-      exact ⟨C, I, ag, fsome, tasks, en, hx.2.2.1.2, fun h => nz (.inr h)⟩
+      exact ⟨C, I, ag, fsome, tasks, en, hx.2.2.1.2.1, fun h => nz (.inr h)⟩
     · exact ⟨⟨C0, I, fun _ _ h => h, fun _ h => absurd rfl h, fun _ _ => ⟨rfl, .refl _, fun h => .refl (hld h)⟩,
-        fun h => absurd rfl h, ts, en0, fun _ h => absurd rfl h, fun _ => nz0⟩, hlp, ⟨fun _ => hfree p, hrs⟩,
+        fun h => absurd rfl h, ts, en0, fun _ h => absurd rfl h, fun _ => nz0⟩, hlp,
+        ⟨fun _ => (hfree p).1, hrs, fun _ => (hfree p).2⟩,
         fun _ => .inr ⟨rfl, rfl⟩⟩
   obtain ⟨C, IC, ag, fs, tk, enC, rsC, nzC⟩ := Q
   simp only [uncurry_eq] at h1

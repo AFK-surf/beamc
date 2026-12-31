@@ -945,6 +945,216 @@ theorem Call.goto_next (c : Call mf sigs atoms) {q : Usize} (hr : c.r = .Ok (.Go
 /-- **`last_callind` at a position**: where the op before `pos` is a `CallInd` (and `pos` a
 `CmpRI`), or the two before are a `CallInd` and a `CmpRI` (and `pos` a `Jcc`), `last_callind` is the
 `CallInd`'s position: what `call_exc_value` reads at the check of a `CallInd`'s result. -/
+section Readers
+
+variable {p p' : mach_verify.segprod.Prod}
+
+theorem cutOf_congr (h : p'.cut_of = p.cut_of) (l : U32) :
+    mach_verify.segprod.cut_of p' l = mach_verify.segprod.cut_of p l := by
+  unfold mach_verify.segprod.cut_of
+  simp only [h]
+
+theorem label_at_congr (h : p'.label_pos = p.label_pos) (l : U32) :
+    mach_verify.segprod.label_at p' l = mach_verify.segprod.label_at p l := by
+  unfold mach_verify.segprod.label_at
+  simp only [h]
+
+theorem is_arg_reg_loop_congr (h : p'.ri = p.ri) (r : U8) (f : Bool) (j : Usize) :
+    mach_verify.segprod.is_arg_reg_loop p' r f j = mach_verify.segprod.is_arg_reg_loop p r f j := by
+  have b : ∀ f1 j1, mach_verify.segprod.is_arg_reg_loop.body p' r f1 j1 =
+      mach_verify.segprod.is_arg_reg_loop.body p r f1 j1 := by
+    intro f1 j1
+    unfold mach_verify.segprod.is_arg_reg_loop.body
+    simp only [h]
+  unfold mach_verify.segprod.is_arg_reg_loop
+  simp only [b]
+
+set_option maxHeartbeats 3000000 in
+theorem stub_scan_op_congr (r : Rest p p') (frame : I64) (sc : mach_verify.segprod.StubScan) :
+    mach_verify.segprod.stub_scan_op p' mf frame sc = mach_verify.segprod.stub_scan_op p mf frame sc := by
+  unfold mach_verify.segprod.stub_scan_op
+  simp only [mach_verify.segprod.is_arg_reg, cutOf_congr r.isCut, label_at_congr r.labelPos,
+    is_arg_reg_loop_congr r.ri, r.ri]
+
+/-- The stub scan does not read the steps, the ends or the resolver record. -/
+theorem stub_loop_congr {ri : mach_verify.segprod.Regs} {lp : alloc.vec.Vec Usize}
+    {co : alloc.vec.Vec U32} {st st' : alloc.vec.Vec opt_verify.seg.SymStep}
+    {en en' : alloc.vec.Vec (U32 × opt_verify.seg.SegEnd)} {re re' : Option (U32 × U32 × U32)}
+    {rp rp' lc lc' : Usize} {eb eb' : alloc.vec.Vec U32} (fr : Option U32) (frame : I64)
+    (sc : mach_verify.segprod.StubScan) :
+    mach_verify.segprod.stub_at_loop0 ri lp co fr st' en' re' rp' lc' eb' mf frame sc =
+      mach_verify.segprod.stub_at_loop0 ri lp co fr st en re rp lc eb mf frame sc := by
+  have b : ∀ sc1, mach_verify.segprod.stub_at_loop0.body ri lp co fr st' en' re' rp' lc' eb' mf frame sc1 =
+      mach_verify.segprod.stub_at_loop0.body ri lp co fr st en re rp lc eb mf frame sc1 := by
+    intro sc1
+    have e := stub_scan_op_congr (mf := mf) (p := ⟨ri, lp, co, fr, st, en, re, rp, lc, eb⟩)
+      (p' := ⟨ri, lp, co, fr, st', en', re', rp', lc', eb'⟩) ⟨rfl, rfl, rfl, rfl⟩ frame sc1
+    unfold mach_verify.segprod.stub_at_loop0.body
+    rw [e]
+  unfold mach_verify.segprod.stub_at_loop0
+  simp only [b]
+
+set_option maxHeartbeats 3000000 in
+theorem stub_at_mk (ri : mach_verify.segprod.Regs) (lp : alloc.vec.Vec Usize)
+    (co : alloc.vec.Vec U32) (fr : Option U32) (st st' : alloc.vec.Vec opt_verify.seg.SymStep)
+    (en en' : alloc.vec.Vec (U32 × opt_verify.seg.SegEnd)) (re re' : Option (U32 × U32 × U32))
+    (rp rp' lc lc' : Usize) (eb eb' : alloc.vec.Vec U32) (l : U32) :
+    mach_verify.segprod.stub_at ⟨ri, lp, co, fr, st', en', re', rp', lc', eb'⟩ mf l =
+      mach_verify.segprod.stub_at ⟨ri, lp, co, fr, st, en, re, rp, lc, eb⟩ mf l := by
+  have e := fun (o : Option U32) (frame : I64) (sc : mach_verify.segprod.StubScan) =>
+    stub_loop_congr (mf := mf) (ri := ri) (lp := lp) (co := co) (st := st) (st' := st') (en := en)
+      (en' := en') (re := re) (re' := re') (rp := rp) (rp' := rp') (lc := lc) (lc' := lc') (eb := eb)
+      (eb' := eb') o frame sc
+  unfold mach_verify.segprod.stub_at
+  simp only [e]
+
+/-- `stub_at` reads `produce`'s tables only. -/
+theorem stub_at_congr (r : Rest p p') (l : U32) :
+    mach_verify.segprod.stub_at p' mf l = mach_verify.segprod.stub_at p mf l := by
+  obtain ⟨ri, lp, co, fr, st, en, re, rp, lc, eb⟩ := p
+  obtain ⟨ri', lp', co', fr', st', en', re', rp', lc', eb'⟩ := p'
+  obtain ⟨h1, h2, h3, h4⟩ := r
+  dsimp only at h1 h2 h3 h4
+  subst h1 h2 h3 h4
+  exact stub_at_mk _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ l
+
+set_option maxHeartbeats 3000000 in
+theorem propBlock_mk (a0 a1 a2 a3 : alloc.vec.Vec U8) (a4 a5 a6 a7 a8 a9 a10 a11 a12 : U8)
+    (lp : alloc.vec.Vec Usize) (co : alloc.vec.Vec U32) (fr : Option U32)
+    (st st' : alloc.vec.Vec opt_verify.seg.SymStep)
+    (en en' : alloc.vec.Vec (U32 × opt_verify.seg.SegEnd)) (re re' : Option (U32 × U32 × U32))
+    (rp rp' lc lc' : Usize) (eb eb' : alloc.vec.Vec U32) (l : U32) :
+    mach_verify.segprod.prop_block
+        ⟨⟨a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12⟩, lp, co, fr, st', en', re', rp', lc', eb'⟩
+        mf l =
+      mach_verify.segprod.prop_block
+        ⟨⟨a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12⟩, lp, co, fr, st, en, re, rp, lc, eb⟩
+        mf l := by
+  have b : ∀ c1 s i hp, mach_verify.segprod.prop_from_loop.body a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12
+      lp co fr st' en' re' rp' lc' eb' mf c1 s i hp =
+      mach_verify.segprod.prop_from_loop.body a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12
+        lp co fr st en re rp lc eb mf c1 s i hp := by
+    intro c1 s i hp
+    have e := fun (x : U32) => cutOf_congr
+      (p := ⟨⟨a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12⟩, lp, co, fr, st, en, re, rp, lc, eb⟩)
+      (p' := ⟨⟨a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12⟩, lp, co, fr, st', en', re', rp',
+        lc', eb'⟩) rfl x
+    unfold mach_verify.segprod.prop_from_loop.body
+    simp only [e]
+  unfold mach_verify.segprod.prop_block mach_verify.segprod.prop_from mach_verify.segprod.prop_from_loop
+  simp only [b]
+
+/-- `prop_block` reads `produce`'s tables only. -/
+theorem propBlock_congr (r : Rest p p') (l : U32) :
+    mach_verify.segprod.prop_block p' mf l = mach_verify.segprod.prop_block p mf l := by
+  obtain ⟨ri, lp, co, fr, st, en, re, rp, lc, eb⟩ := p
+  obtain ⟨ri', lp', co', fr', st', en', re', rp', lc', eb'⟩ := p'
+  obtain ⟨h1, h2, h3, h4⟩ := r
+  dsimp only at h1 h2 h3 h4
+  subst h1 h2 h3 h4
+  exact propBlock_mk _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ l
+
+set_option maxHeartbeats 2000000 in
+/-- `resolver_handler_call_at` reads the register roles and the producer's tables, which no call changes. -/
+theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
+    (h : mach_verify.segprod.resolver_handler_call_at p' mf pos = ok true) :
+    mach_verify.segprod.resolver_handler_call_at p mf pos = ok true := by
+  unfold mach_verify.segprod.resolver_handler_call_at at h ⊢
+  dsimp only at h ⊢
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  rw [hi]
+  by_cases hlt : i ≥ alloc.vec.Vec.len mf.ops
+  · rw [if_pos hlt] at h; cases Result.ok_injective h
+  rw [if_neg hlt] at h ⊢
+  obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+  rw [hi2]; dsimp only at h ⊢
+  obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
+  rw [hmo]; dsimp only at h ⊢
+  obtain ⟨⟨p1, cmp0_ok⟩, hcmp0, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hcmp0' : p1 = p' ∧ (match mo with
+      | .CmpRI a imm => do let b ← if a = p.ri.cret then ok (imm = 0#i32) else ok false; ok (p, b)
+      | _ => ok (p, false)) = ok (p, cmp0_ok) := by
+    cases mo with
+    | CmpRI a imm =>
+      dsimp only at hcmp0 ⊢
+      obtain ⟨b1, hb1, hcmp0⟩ := (bind_eq_ok _ _ _).mp hcmp0
+      have e1 := congrArg Prod.fst (Result.ok_injective hcmp0)
+      have e2 := congrArg Prod.snd (Result.ok_injective hcmp0)
+      subst e2
+      rw [r.ri] at hb1
+      exact ⟨e1.symm, (bind_eq_ok _ _ _).mpr ⟨b1, hb1, rfl⟩⟩
+    | _ =>
+      dsimp only at hcmp0 ⊢
+      exact ⟨(congrArg Prod.fst (Result.ok_injective hcmp0)).symm,
+        congrArg (fun b => ok (p, b)) (congrArg Prod.snd (Result.ok_injective hcmp0))⟩
+  obtain ⟨rfl, hcmp0_eq⟩ := hcmp0'
+  rw [hcmp0_eq]; dsimp only at h ⊢
+  obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
+  rw [hi3]; dsimp only at h ⊢
+  obtain ⟨mo1, hmo1, h⟩ := (bind_eq_ok _ _ _).mp h
+  rw [hmo1]; dsimp only at h ⊢
+  obtain ⟨h1, hh1, h⟩ := (bind_eq_ok _ _ _).mp h
+  rw [hh1]; dsimp only at h ⊢
+  obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
+  rw [hi4]; dsimp only at h ⊢
+  obtain ⟨mo2, hmo2, h⟩ := (bind_eq_ok _ _ _).mp h
+  rw [hmo2]; dsimp only at h ⊢
+  obtain ⟨⟨p2, call_ok⟩, hcall, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hcall' : p2 = p' ∧ (match mo2 with
+      | .CallInd reg _ => ok (p, decide (reg = p.ri.cret))
+      | _ => ok (p, false)) = ok (p, call_ok) := by
+    cases mo2 with
+    | CallInd reg k =>
+      dsimp only at hcall ⊢
+      exact ⟨(congrArg Prod.fst (Result.ok_injective hcall)).symm,
+        congrArg (fun b => ok (p, b)) (by rw [r.ri]; exact congrArg Prod.snd (Result.ok_injective hcall))⟩
+    | _ =>
+      dsimp only at hcall ⊢
+      exact ⟨(congrArg Prod.fst (Result.ok_injective hcall)).symm,
+        congrArg (fun b => ok (p, b)) (congrArg Prod.snd (Result.ok_injective hcall))⟩
+  obtain ⟨rfl, hcall_eq⟩ := hcall'
+  rw [hcall_eq]; dsimp only at h ⊢
+  obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
+  rw [hi5]; dsimp only at h ⊢
+  obtain ⟨mo3, hmo3, h⟩ := (bind_eq_ok _ _ _).mp h
+  rw [hmo3]; dsimp only at h ⊢
+  obtain ⟨⟨p3, cmp1_ok⟩, hcmp1, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hcmp1' : p3 = p' ∧ (match mo3 with
+      | .CmpRI a imm => do
+          let b ← if a = p.ri.cret then do
+              let i6 ← lift (IScalar.cast .I64 imm)
+              let i7 ← lift (IScalar.hcast .U64 i6)
+              ok (decide (i7 = abi.TERM_THE_NON_VALUE))
+            else ok false
+          ok (p, b)
+      | _ => ok (p, false)) = ok (p, cmp1_ok) := by
+    cases mo3 with
+    | CmpRI a imm =>
+      dsimp only at hcmp1 ⊢
+      obtain ⟨b1, hb1, hcmp1⟩ := (bind_eq_ok _ _ _).mp hcmp1
+      have e1 := congrArg Prod.fst (Result.ok_injective hcmp1)
+      have e2 := congrArg Prod.snd (Result.ok_injective hcmp1)
+      subst e2
+      rw [r.ri] at hb1
+      exact ⟨e1.symm, (bind_eq_ok _ _ _).mpr ⟨b1, hb1, rfl⟩⟩
+    | _ =>
+      dsimp only at hcmp1 ⊢
+      exact ⟨(congrArg Prod.fst (Result.ok_injective hcmp1)).symm,
+        congrArg (fun b => ok (p, b)) (congrArg Prod.snd (Result.ok_injective hcmp1))⟩
+  obtain ⟨rfl, hcmp1_eq⟩ := hcmp1'
+  rw [hcmp1_eq]; dsimp only at h ⊢
+  obtain ⟨mo4, hmo4, h⟩ := (bind_eq_ok _ _ _).mp h
+  rw [hmo4]; dsimp only at h ⊢
+  obtain ⟨h2, hh2, h⟩ := (bind_eq_ok _ _ _).mp h
+  rw [hh2]; dsimp only at h ⊢
+  obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
+  rw [show mach_verify.segprod.stub_at p mf h1 = ok o by rw [stub_at_congr r]; exact ho]
+  dsimp only at h ⊢
+  simp only [propBlock_congr r, r.ri] at h ⊢
+  exact h
+
+end Readers
+
 def CallIndAt (mf : BeamcCore.Mach.mach.PhysMachFunction) (pos : Nat)
     (p : mach_verify.segprod.Prod) : Prop :=
   (∀ a v q r n, mf.ops.val[pos]? = some (.CmpRI a v) → pos = q + 1 →
@@ -952,6 +1162,18 @@ def CallIndAt (mf : BeamcCore.Mach.mach.PhysMachFunction) (pos : Nat)
   (∀ cc l q r n a v, mf.ops.val[pos]? = some (.Jcc cc l) → pos = q + 2 →
     mf.ops.val[q]? = some (.CallInd r n) → mf.ops.val[q + 1]? = some (.CmpRI a v) →
     p.last_callind.val = q)
+
+/-- **`resolver_pos` is `q` inside a `CallRt .ApplyMfa` `resolver_handler_call_at` window
+(`q + 1` or `q + 2`).** -/
+def HandlerResAt (mf : BeamcCore.Mach.mach.PhysMachFunction) (pos : Nat)
+    (p : mach_verify.segprod.Prod) : Prop :=
+  (∀ a v q k, mf.ops.val[pos]? = some (.CmpRI a v) → pos = q + 1 →
+    mf.ops.val[q]? = some (.CallRt .ApplyMfa k) →
+    mach_verify.segprod.resolver_handler_call_at p mf q = ok true → p.resolver_pos.val = q) ∧
+  (∀ l q a v k, mf.ops.val[pos]? = some (.Jcc .Eq l) → pos = q + 2 →
+    mf.ops.val[q + 1]? = some (.CmpRI a v) →
+    mf.ops.val[q]? = some (.CallRt .ApplyMfa k) →
+    mach_verify.segprod.resolver_handler_call_at p mf q = ok true → p.resolver_pos.val = q)
 
 /-- **`resolver_pos` is `NOPOS` or a resolver's call.** -/
 def ResolverAt (mf : BeamcCore.Mach.mach.PhysMachFunction) (p : mach_verify.segprod.Prod) : Prop :=
@@ -963,6 +1185,14 @@ theorem CallIndAt.congr {pos : Nat} {p p' : mach_verify.segprod.Prod} (h : CallI
   rw [e]
   exact h
 
+theorem HandlerResAt.congr {pos : Nat} {p p' : mach_verify.segprod.Prod} (h : HandlerResAt mf pos p)
+    (r : Rest p p') (e : p'.resolver_pos = p.resolver_pos) : HandlerResAt mf pos p' := by
+  refine ⟨fun a v q k hm hq ha hr => ?_, fun l q a v k hj hq hm ha hr => ?_⟩
+  · rw [e]
+    exact h.1 a v q k hm hq ha (resolver_handler_call_at_congr r hr)
+  · rw [e]
+    exact h.2 l q a v k hj hq hm ha (resolver_handler_call_at_congr r hr)
+
 theorem ResolverAt.congr {p p' : mach_verify.segprod.Prod} (h : ResolverAt mf p)
     (e : p'.resolver_pos = p.resolver_pos) : ResolverAt mf p' := by
   unfold ResolverAt
@@ -970,16 +1200,20 @@ theorem ResolverAt.congr {p p' : mach_verify.segprod.Prod} (h : ResolverAt mf p)
   exact h
 
 variable (mf) in
-/-- A position where `CallIndAt` asks nothing of the state: where the walk may start. -/
-def Free (pos : Nat) : Prop := ∀ p, CallIndAt mf pos p
+/-- A position where `CallIndAt` and `HandlerResAt` ask nothing of the state: where the walk may start. -/
+def Free (pos : Nat) : Prop := ∀ p, CallIndAt mf pos p ∧ HandlerResAt mf pos p
 
 theorem free_label {pos : Nat} {l : U32} (h : mf.ops.val[pos]? = some (.Label l)) : Free mf pos :=
-  fun _ => ⟨fun a v q r n h1 _ _ => by (rw [h] at h1; cases h1),
-    fun cc l' q r n a v h1 _ _ _ => by (rw [h] at h1; cases h1)⟩
+  fun _ => ⟨⟨fun a v q r n h1 _ _ => by (rw [h] at h1; cases h1),
+    fun cc l' q r n a v h1 _ _ _ => by (rw [h] at h1; cases h1)⟩,
+    ⟨fun a v q k h1 _ _ _ => by (rw [h] at h1; cases h1),
+     fun l' q a v k h1 _ _ _ _ => by (rw [h] at h1; cases h1)⟩⟩
 
 theorem free_none {pos : Nat} (h : mf.ops.val[pos]? = none) : Free mf pos :=
-  fun _ => ⟨fun a v q r n h1 _ _ => by (rw [h] at h1; cases h1),
-    fun cc l' q r n a v h1 _ _ _ => by (rw [h] at h1; cases h1)⟩
+  fun _ => ⟨⟨fun a v q r n h1 _ _ => by (rw [h] at h1; cases h1),
+    fun cc l' q r n a v h1 _ _ _ => by (rw [h] at h1; cases h1)⟩,
+    ⟨fun a v q k h1 _ _ _ => by (rw [h] at h1; cases h1),
+     fun l' q a v k h1 _ _ _ _ => by (rw [h] at h1; cases h1)⟩⟩
 
 variable (mf) in
 theorem ops_nopos : mf.ops.val[mach_verify.segprod.NOPOS.val]? = none := by
@@ -998,12 +1232,15 @@ theorem free_nopos : Free mf mach_verify.segprod.NOPOS.val := free_none (ops_nop
 
 variable (mf) in
 theorem free_zero : Free mf 0 :=
-  fun _ => ⟨fun a v q r n _ h1 _ => by omega, fun cc l q r n a v _ h1 _ _ => by omega⟩
+  fun _ => ⟨⟨fun a v q r n _ h1 _ => by omega, fun cc l q r n a v _ h1 _ _ => by omega⟩,
+    ⟨fun a v q k _ h1 _ _ => by omega, fun l q a v k _ h1 _ _ _ => by omega⟩⟩
 
-/-- After an op that is neither a `CallInd` nor a `CmpRI`. -/
+/-- After an op that is neither a `CallInd`, a `CmpRI`, nor a `CallRt .ApplyMfa`. -/
 theorem free_succ {pos : Nat} {op : beamc_core.mach.MachOp} (h : mf.ops.val[pos]? = some op)
-    (h1 : ∀ r n, op ≠ .CallInd r n) (h2 : ∀ a v, op ≠ .CmpRI a v) : Free mf (pos + 1) := by
-  refine fun _ => ⟨fun a v q r n _ hq hc => ?_, fun cc l q r n a v _ hq _ hc => ?_⟩
+    (h1 : ∀ r n, op ≠ .CallInd r n) (h2 : ∀ a v, op ≠ .CmpRI a v)
+    (h3 : ∀ k, op ≠ .CallRt .ApplyMfa k := by intro _ hc; rw [← hc] at *; cases hc) : Free mf (pos + 1) := by
+  refine fun _ => ⟨⟨fun a v q r n _ hq hc => ?_, fun cc l q r n a v _ hq _ hc => ?_⟩,
+    ⟨fun a v q k _ hq ha _ => ?_, fun l q a v k _ hq hm _ _ => ?_⟩⟩
   · have hq' : q = pos := by omega
     subst hq'
     rw [h] at hc
@@ -1011,6 +1248,13 @@ theorem free_succ {pos : Nat} {op : beamc_core.mach.MachOp} (h : mf.ops.val[pos]
   · have hq' : q + 1 = pos := by omega
     rw [hq', h] at hc
     exact absurd (Option.some.inj hc) (h2 a v)
+  · have hq' : q = pos := by omega
+    subst hq'
+    rw [h] at ha
+    exact absurd (Option.some.inj ha) (h3 k)
+  · have hq' : q + 1 = pos := by omega
+    rw [hq', h] at hm
+    exact absurd (Option.some.inj hm) (h2 a v)
 
 theorem free_labelAt {p : mach_verify.segprod.Prod} (lab : LabOk mf p) (l : U32) :
     Free mf (labelAt p l) := by
@@ -1030,6 +1274,195 @@ theorem Call.res (c : Call mf sigs atoms) (h : ResolverAt mf c.pB) : ResolverAt 
   · rcases (one_op_kr c.eq fun r n e => hn ⟨r, n, e⟩).rp with e | ⟨ho, e⟩
     · exact h.congr e
     · exact fun _ => ⟨c.op, ho, by rw [e]; exact c.atOp⟩
+
+/-- `apply_call` returning `Ok` sets `resolver_pos := pos`. -/
+theorem apply_call_rp {p p' : mach_verify.segprod.Prod} {ar ar' : XA} {pos : Usize} {s : I64}
+    {op : U32} {lead : Usize} {o : mach_verify.segprod.Op}
+    (h : mach_verify.segprod.apply_call p mf ar pos s op lead = ok (.Ok o, p', ar')) :
+    p'.resolver_pos = pos := by
+  unfold mach_verify.segprod.apply_call at h
+  dsimp only at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨o0, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases o0 with
+  | none => cases congrArg Prod.fst (Result.ok_injective h)
+  | some k =>
+    dsimp only at h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    · cases congrArg Prod.fst (Result.ok_injective h)
+    · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨⟨r1, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
+        cases cf with
+        | Continue _ =>
+          dsimp only at h
+          obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          have e := congrArg (fun t => t.2.1) (Result.ok_injective h)
+          rw [← e]
+        | Break _ =>
+          dsimp only at h
+          obtain ⟨r2, hr2, h⟩ := (bind_eq_ok _ _ _).mp h
+          have er := congrArg Prod.fst (Result.ok_injective h)
+          cases r1 <;> cases hcf <;> cases hr2 <;> cases er
+      · cases congrArg Prod.fst (Result.ok_injective h)
+
+/-- `apply_handler_call` returning `Ok` sets `resolver_pos := pos`. -/
+theorem apply_handler_call_rp {p p' : mach_verify.segprod.Prod} {ar ar' : XA} {pos : Usize} {s : I64}
+    {op : U32} {lead : Usize} {o : mach_verify.segprod.Op}
+    (h : mach_verify.segprod.apply_handler_call p mf ar pos s op lead = ok (.Ok o, p', ar')) :
+    p'.resolver_pos = pos := by
+  unfold mach_verify.segprod.apply_handler_call at h
+  dsimp only at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨o0, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases o0 with
+  | none => cases congrArg Prod.fst (Result.ok_injective h)
+  | some k =>
+    dsimp only at h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    · cases congrArg Prod.fst (Result.ok_injective h)
+    · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨⟨r1, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
+        cases cf with
+        | Continue _ =>
+          dsimp only at h
+          obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          have e := congrArg (fun t => t.2.1) (Result.ok_injective h)
+          rw [← e]
+        | Break _ =>
+          dsimp only at h
+          obtain ⟨r2, hr2, h⟩ := (bind_eq_ok _ _ _).mp h
+          have er := congrArg Prod.fst (Result.ok_injective h)
+          cases r1 <;> cases hcf <;> cases hr2 <;> cases er
+      · cases congrArg Prod.fst (Result.ok_injective h)
+
+/-- A `CallRt .ApplyMfa` returning `Ok` when `resolver_handler_call_at` holds sets `resolver_pos := pos`. -/
+theorem one_op_applyMfa_handler_rp {p p' : mach_verify.segprod.Prod} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {o : mach_verify.segprod.Op} {k : U32}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt .ApplyMfa k) pos sp start onPath first prev sub =
+      ok (.Ok o, p', ar', sp', onPath', first', prev', sub'))
+    (hrh : mach_verify.segprod.resolver_handler_call_at p mf pos = ok true) :
+    p'.resolver_pos = pos := by
+  unfold mach_verify.segprod.one_op at h
+  dsimp only at h
+  obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases b with
+  | true =>
+    dsimp only at h
+    obtain ⟨⟨r1, p1, ar1⟩, hac, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl, -⟩ := e
+    exact apply_call_rp hac
+  | false =>
+    dsimp only at h
+    obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+    rw [hrh] at hb1
+    cases Result.ok_injective hb1
+    dsimp only at h
+    obtain ⟨⟨r1, p1, ar1⟩, hah, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl, -⟩ := e
+    exact apply_handler_call_rp hah
+
+/-- When `arith_check` is false and `resolver_handler_call_at` holds at `pos - 2 = p.resolver_pos`,
+`one_op` on a `Jcc` returns `Ok (Goto (pos + 1))` without changing `p`. -/
+theorem one_op_jcc_handler {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {cond : beamc_core.mach.Cond} {l : U32}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Jcc cond l) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub'))
+    (ha : ¬ mach_verify.segprod.arith_check (alloc.vec.Vec.deref mf.ops) p.ri.cret pos = ok true)
+    (hnh : 2 ≤ pos.val ∧ p.resolver_pos.val = pos.val - 2 ∧
+      mach_verify.segprod.resolver_handler_call_at p mf p.resolver_pos = ok true) :
+    p' = p ∧ ar' = ar ∧ sp' = sp ∧ onPath' = onPath ∧ first' = first ∧ prev' = prev ∧ sub' = sub ∧
+      ∃ i1, pos + 1#usize = ok i1 ∧ r = .Ok (.Goto i1) := by
+  unfold mach_verify.segprod.one_op at h
+  dsimp only at h
+  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases b with
+  | true => exact absurd hb ha
+  | false =>
+    rw [if_neg Bool.false_ne_true] at h
+    have hge : pos ≥ 2#usize := by scalar_tac
+    rw [if_pos hge] at h
+    obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hsub : i.val = pos.val - 2 := by
+      have a := UScalar.sub_equiv pos 2#usize
+      rw [hi] at a; simp at a; omega
+    have hrp : p.resolver_pos = i := UScalar.eq_of_val_eq (by omega)
+    rw [if_pos hrp] at h
+    obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+    rw [← hrp, hnh.2.2] at hb1
+    cases Result.ok_injective hb1
+    rw [if_pos rfl] at h
+    obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := e
+    exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, i1, hi1, rfl⟩
+
+/-- **A call keeps `HandlerResAt` to the next op.** -/
+theorem Call.hr_succ (c : Call mf sigs atoms) (hri : HandlerResAt mf c.pos.val c.pB)
+    {o : mach_verify.segprod.Op} (hr : c.r = .Ok o) : HandlerResAt mf (c.pos.val + 1) c.pA := by
+  have hat := c.atOp
+  have hrest : Rest c.pB c.pA := (one_op_orig c.eq).rest
+  refine ⟨fun a v q k _ hq ha hrh => ?_, fun l q a v k _ hq hm ha hrh => ?_⟩
+  · have hq' : q = c.pos.val := by omega
+    subst hq'
+    rw [hat] at ha
+    have hop := Option.some.inj ha
+    have e := c.eq
+    rw [hr, hop] at e
+    exact congrArg UScalar.val (one_op_applyMfa_handler_rp e
+      (resolver_handler_call_at_congr hrest hrh))
+  · have hp : c.pos.val = q + 1 := by omega
+    have hop : c.op = .CmpRI a v := by
+      have h' := hat
+      rw [hp, hm] at h'
+      exact (Option.some.inj h').symm
+    have hrhB := resolver_handler_call_at_congr hrest hrh
+    have h1 := hri.1 a v q k (by rw [hat, hop]) hp ha hrhB
+    have kr := (one_op_kr c.eq fun r n e => by (rw [hop] at e; cases e)).rp
+    rcases kr with erp | ⟨ho, -⟩
+    · rw [erp]; exact h1
+    · rcases ho with ⟨_, _, _, e⟩ | ⟨_, e⟩ | ⟨_, e⟩ <;> (rw [hop] at e; cases e)
+
+/-- **A call keeps `HandlerResAt` to where its `Goto` goes.** -/
+theorem Call.hr_goto (c : Call mf sigs atoms) (hri : HandlerResAt mf c.pos.val c.pB) (lab : LabOk mf c.pB)
+    {q : Usize} (hr : c.r = .Ok (.Goto q)) : HandlerResAt mf q.val c.pA := by
+  rcases c.goto_next hr with e | ⟨l, e⟩
+  · rw [e]; exact c.hr_succ hri hr
+  · rw [e]; exact (free_labelAt lab l _).2
 
 /-- **A call keeps `CallIndAt` to the next op.** -/
 theorem Call.ci_succ (c : Call mf sigs atoms) (ci : CallIndAt mf c.pos.val c.pB)
@@ -1059,6 +1492,6 @@ theorem Call.ci_goto (c : Call mf sigs atoms) (ci : CallIndAt mf c.pos.val c.pB)
     {q : Usize} (hr : c.r = .Ok (.Goto q)) : CallIndAt mf q.val c.pA := by
   rcases c.goto_next hr with e | ⟨l, e⟩
   · rw [e]; exact c.ci_succ ci hr
-  · rw [e]; exact free_labelAt lab l _
+  · rw [e]; exact (free_labelAt lab l _).1
 
 end BeamcProofs.CertCheck.SegprodTrace
