@@ -95,6 +95,18 @@ theorem callRt_bar {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.ve
   cases sym with
   | Yield => exact absurd rfl hy
   | GcAlloc => exact absurd rfl hg
+  | ApplyMfa =>
+    intro k ws hr
+    rw [hr] at h
+    obtain ⟨-, -, -, imm, args, roots, h'⟩ := one_op_applyMfa_step h
+    cases h'
+    exact ⟨_, imm, args, roots, rfl⟩
+  | ApplyFun =>
+    intro k ws hr
+    rw [hr] at h
+    obtain ⟨-, -, -, -, args, roots, h'⟩ := one_op_applyFun_step h
+    cases h'
+    exact ⟨_, _, args, roots, rfl⟩
   | _ =>
     try simp only at h
     repeat' (first
