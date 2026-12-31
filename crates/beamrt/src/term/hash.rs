@@ -16,7 +16,7 @@ pub(super) fn mix(h: u64, v: u64) -> u64 {
     x ^ (x >> 29)
 }
 
-#[inline]
+#[inline(never)]
 fn hash_atom_into(mut h: u64, id: u32) -> u64 {
     let n = atom::name(id).unwrap_or("");
     h = mix(h, 0xA7);
@@ -130,7 +130,7 @@ pub(crate) fn hash_at_a_look(t: Eterm, seed: u64, room: &mut u64) -> Option<u64>
 
 /// [`Hashing::go_on`] in a scope with a limit, by whoever cannot stop and come back.
 pub(crate) fn hash_metered(hashing: &mut Hashing, gone: u64) -> Option<u64> {
-    hashing.go_on(&mut Meter::having_gone(gone))
+    hashing.go_on(Meter::having_gone(gone).paced())
 }
 
 #[inline]
@@ -279,7 +279,7 @@ impl Left {
         let gone = self.gone;
         let mut hashing = self.hashing();
         let h = match scope::confined() {
-            None => hashing.go_on(&mut Free),
+            None => hashing.go_on(&mut Paced::free()),
             Some(confined) => (confined.hash)(&mut hashing, gone),
         };
         // (Nobody sees what a scope that ends gives up with.)
@@ -331,13 +331,13 @@ impl Hashing {
     }
 
     /// The hash ([`hash_term`]) as [`Hashing::go_on`].
-    pub(crate) fn finish<W: Walk>(&mut self, walk: &mut W) -> Option<u64> {
+    pub(crate) fn finish(&mut self, walk: &mut Paced) -> Option<u64> {
         self.go_on(walk).map(finalize_hash)
     }
 
     /// The hash, but for [`finalize_hash`]; `None` if `walk` stops before all was gone through: the next one goes
     /// on from there.
-    pub(crate) fn go_on<W: Walk>(&mut self, walk: &mut W) -> Option<u64> {
+    pub(crate) fn go_on(&mut self, walk: &mut Paced) -> Option<u64> {
         let Self { stack, init, .. } = self;
         let init = *init;
         let (mut cur, mut siblings, mut h, mut map_acc) = (self.cur.take(), self.siblings, self.h, self.map_acc);

@@ -9,8 +9,9 @@
 //! A builtin that goes through terms in turns ([`Turn`](crate::term::Turn)) needs no such bound: each turn is
 //! charged and ends, and the scope can be stopped between any two. Only what it keeps and makes counts.
 //!
-//! The loops are generic over [`Walk`], and choose once, where a term turns out to be nested. The bounded
-//! ones are in [`Confined`](super::confined::Confined).
+//! What takes time goes on as far as a [`Paced`] says, which is one type for all that it can be bound by. The loops that
+//! are for small terms, too, and are not left are generic over [`Walk`], and choose once, where a term turns out to be
+//! nested. The bounded ones are in [`Confined`](super::confined::Confined).
 
 use super::{confined, ScopeRef};
 use crate::term::Eterm;
@@ -21,29 +22,8 @@ use std::sync::atomic::Ordering;
 pub(crate) const WORD: u64 = 64;
 
 pub(crate) trait Walk {
-    /// Whether to go on.
-    fn more(&self) -> bool;
-    /// Something was gone through that counts for `size` of the term and took `time` ([`WORD`]).
-    fn took(&mut self, size: u64, time: u64);
-
-    /// `bits` of a bitstring were gone through, a byte at a time or more, or a word at a time where they
-    /// begin within a byte.
-    #[inline]
-    fn took_bits(&mut self, bits: u64, by_the_byte: bool) {
-        self.took(bits / 8, if by_the_byte { bits / 8 } else { bits });
-    }
     /// Goes through `words` more words; whether to go on.
-    #[inline]
-    fn words(&mut self, words: usize) -> bool {
-        let much = (words as u64).saturating_mul(WORD);
-        self.took(much, much);
-        self.more()
-    }
-    /// Goes through the object `term` points to; whether to go on.
-    #[inline]
-    fn object(&mut self, term: Eterm) -> bool {
-        self.words(object_words(term))
-    }
+    fn goes(&mut self, words: usize) -> bool;
 }
 
 /// Goes through anything: the root scope.
@@ -51,25 +31,129 @@ pub(crate) struct Free;
 
 impl Walk for Free {
     #[inline(always)]
-    fn more(&self) -> bool {
-        true
-    }
-    #[inline(always)]
-    fn took(&mut self, _: u64, _: u64) {}
-    #[inline(always)]
-    fn object(&mut self, _: Eterm) -> bool {
+    fn goes(&mut self, _: usize) -> bool {
         true
     }
 }
 
-/// Goes through what fits in the scope's memory.
-pub(crate) struct Meter {
-    scope: ScopeRef,
-    left: u64,
-    /// The time that this walk took since it told the scope the last time.
-    untold: u64,
-    more: bool,
+/// Goes through so much, and counts it.
+pub(crate) struct Paced {
+    /// How much is left of `most` ([`WORD`]), which is less than nothing after something that was done at once.
+    left: i64,
+    most: i64,
+    /// What took more time than it counts for in the size of a term: so much of the time.
+    slow: u64,
+    then: Then,
 }
+
+/// What comes after that.
+enum Then {
+    End,
+    /// The same again.
+    Again,
+    /// The scope is told, and it goes on unless that ends.
+    Tell(Told),
+}
+
+struct Told {
+    scope: ScopeRef,
+    /// What may still be gone through; nothing any more if it is `None`.
+    left: Option<u64>,
+}
+
+impl Paced {
+    fn having(most: u64, then: Then) -> Self {
+        let most = most.min(i64::MAX as u64) as i64;
+        Self { left: most, most, slow: 0, then }
+    }
+
+    /// Stops after so many words.
+    #[inline]
+    pub(crate) fn new(words: usize) -> Self {
+        Self::having((words as u64).saturating_mul(WORD), Then::End)
+    }
+
+    /// Never stops, for who does not come back and is in no scope with a limit.
+    pub(crate) fn free() -> Self {
+        Self::having(u64::MAX, Then::Again)
+    }
+
+    /// Whether to go on.
+    #[inline(always)]
+    pub(crate) fn more(&mut self) -> bool {
+        self.left > 0 || self.goes_on()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn goes_on(&mut self) -> bool {
+        let slow = std::mem::take(&mut self.slow);
+        self.most = match &mut self.then {
+            Then::End => return false,
+            Then::Again => i64::MAX,
+            Then::Tell(told) => {
+                told.tell((self.most - self.left) as u64, slow);
+                told.left.map_or(0, |left| left.min(POLL) as i64)
+            }
+        };
+        self.left = self.most;
+        !matches!(self.then, Then::Tell(Told { left: None, .. }))
+    }
+
+    /// Something was gone through that took `time` ([`WORD`]).
+    #[inline(always)]
+    pub(crate) fn took(&mut self, time: u64) {
+        // (All that there is in memory is far less than fits.)
+        self.left = self.left.wrapping_sub(time as i64);
+    }
+
+    /// `bits` of a bitstring were gone through, a byte at a time or more, or a word at a time where they
+    /// begin within a byte.
+    #[inline]
+    pub(crate) fn took_bits(&mut self, bits: u64, by_the_byte: bool) {
+        if by_the_byte {
+            self.took(bits / 8);
+        } else {
+            self.took(bits);
+            self.slow += bits - bits / 8;
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn words(&mut self, words: usize) {
+        self.took(words as u64 * WORD);
+    }
+
+    /// Goes through `words` more words; whether to go on.
+    #[inline]
+    pub(crate) fn goes(&mut self, words: usize) -> bool {
+        self.words(words);
+        self.more()
+    }
+
+    /// All that one that stops went through, which can be more than it was to ([`WORD`]).
+    #[inline]
+    pub(crate) fn time(&self) -> u64 {
+        (self.most - self.left) as u64
+    }
+
+    /// The same in words.
+    #[inline]
+    pub(crate) fn gone(&self) -> usize {
+        self.time().div_ceil(WORD) as usize
+    }
+
+    /// The words that are left. What was gone through beyond all of them is charged to the running process.
+    pub(crate) fn rest(self) -> usize {
+        if self.left < 0 {
+            crate::account::charge_running(-self.left / PER_RED as i64);
+        }
+        (self.left.max(0) as u64 / WORD) as usize
+    }
+}
+
+/// Goes through what fits in the scope's memory.
+pub(crate) struct Meter(Paced);
 
 /// A walk tells its scope of so much time.
 const POLL: u64 = WORD << 14;
@@ -88,7 +172,8 @@ pub(crate) const WORDS_PER_RED: usize = 64;
 pub(crate) const PER_RED: u64 = WORDS_PER_RED as u64 * WORD;
 
 pub(super) fn pass_metered(words: usize) -> bool {
-    Meter::new().words(words)
+    // (No more than any scope has.)
+    Meter::new().goes(words.min(1 << 48))
 }
 
 pub(super) fn admit_metered(terms: &mut dyn Iterator<Item = Eterm>) -> bool {
@@ -138,30 +223,15 @@ pub(crate) fn has_room(bytes: usize) -> bool {
     room
 }
 
-impl Meter {
-    /// The bound on a walk that starts now in the current scope.
-    pub(crate) fn new() -> Self {
-        Self::having_gone(0)
-    }
-
-    /// The same for one that has gone through `much` already.
-    pub(crate) fn having_gone(much: u64) -> Self {
-        let scope = super::current();
-        // The program's constants count for no scope, and any may be compared. What is refused
-        // once is refused again.
-        let more = !scope.is_ending();
-        let bytes = if more { scope.account().limit().saturating_add(crate::heap::literal_bytes()) } else { 0 };
-        let mut meter = Self { scope, left: (bytes as u64).saturating_mul(WORD / size_of::<u64>() as u64), untold: 0, more };
-        meter.took(much, much);
-        meter
-    }
-
-    /// Charges what was gone through, with what walks too short to be charged for did before.
-    #[cold]
-    #[inline(never)]
-    fn tell(&mut self) {
+impl Told {
+    /// Charges what was gone through, with what walks too short to be charged for did before. (`slow` of it is not in
+    /// the size of what that was.)
+    fn tell(&mut self, much: u64, slow: u64) {
+        let Some(left) = self.left.and_then(|left| left.checked_sub(much - slow)) else {
+            return self.refuse();
+        };
+        self.left = Some(left);
         let untold = &self.scope.island().untold;
-        let much = std::mem::take(&mut self.untold);
         if untold.fetch_add(much, Ordering::Relaxed) + much >= POLL {
             let much = untold.swap(0, Ordering::Relaxed);
             untold.fetch_add(much % PER_RED, Ordering::Relaxed);
@@ -172,14 +242,37 @@ impl Meter {
                 return self.refuse();
             }
         }
-        self.more &= !self.scope.is_ending();
+        if self.scope.is_ending() {
+            self.left = None;
+        }
     }
 
-    #[cold]
-    #[inline(never)]
     fn refuse(&mut self) {
-        (self.left, self.more) = (0, false);
+        self.left = None;
         self.scope.account().line().pass_limit();
+    }
+}
+
+impl Meter {
+    /// The bound on a walk that starts now in the current scope.
+    pub(crate) fn new() -> Self {
+        let scope = super::current();
+        // The program's constants count for no scope, and any may be compared. What is refused
+        // once is refused again.
+        let bytes = scope.account().limit().saturating_add(crate::heap::literal_bytes());
+        let left = (!scope.is_ending()).then(|| (bytes as u64).saturating_mul(WORD / size_of::<u64>() as u64));
+        Self(Paced::having(left.map_or(0, |left| left.min(POLL)), Then::Tell(Told { scope, left })))
+    }
+
+    /// The same for one that has gone through `much` already.
+    pub(crate) fn having_gone(much: u64) -> Self {
+        let mut meter = Self::new();
+        meter.0.took(much);
+        meter
+    }
+
+    pub(crate) fn paced(&mut self) -> &mut Paced {
+        &mut self.0
     }
 
     /// Goes through all of `terms`, so that a walk of each that follows is within the bound:
@@ -192,7 +285,7 @@ impl Meter {
                 if term.is_immed() {
                     continue;
                 }
-                if !self.object(term) {
+                if !self.goes(object_words(term)) {
                     return false;
                 }
                 crate::heap::for_each_child(term, |child| stack.push(child));
@@ -210,28 +303,16 @@ pub(crate) fn admit(mut terms: impl Iterator<Item = Eterm>) -> bool {
 
 impl Drop for Meter {
     fn drop(&mut self) {
-        if self.untold != 0 {
-            self.tell();
+        if self.0.left != self.0.most {
+            self.0.goes_on();
         }
     }
 }
 
 impl Walk for Meter {
     #[inline]
-    fn more(&self) -> bool {
-        self.more
-    }
-
-    #[inline]
-    fn took(&mut self, size: u64, time: u64) {
-        if size > self.left {
-            return self.refuse();
-        }
-        self.left -= size;
-        self.untold = self.untold.saturating_add(time);
-        if self.untold >= POLL {
-            self.tell();
-        }
+    fn goes(&mut self, words: usize) -> bool {
+        self.0.goes(words)
     }
 }
 
@@ -250,65 +331,6 @@ fn object_words(term: Eterm) -> usize {
         1 + term.arity() + size
     } else {
         1
-    }
-}
-
-/// Stops once it went through so many words, and says how many it went through: what is done at once can be more.
-pub(crate) struct Few {
-    most: u64,
-    gone: u64,
-}
-
-impl Few {
-    #[inline]
-    pub(crate) fn new(words: usize) -> Self {
-        Self { most: (words as u64).saturating_mul(WORD), gone: 0 }
-    }
-
-    /// All it went through, in words.
-    #[inline]
-    pub(crate) fn gone(&self) -> usize {
-        self.gone.div_ceil(WORD) as usize
-    }
-
-    /// The words that are left. What was gone through beyond all of them is charged to the running process.
-    pub(crate) fn rest(self) -> usize {
-        if self.gone > self.most {
-            crate::account::charge_running(((self.gone - self.most) / PER_RED) as i64);
-        }
-        (self.most.saturating_sub(self.gone) / WORD) as usize
-    }
-}
-
-impl Walk for Few {
-    #[inline]
-    fn more(&self) -> bool {
-        self.gone < self.most
-    }
-
-    #[inline]
-    fn took(&mut self, _: u64, time: u64) {
-        self.gone = self.gone.saturating_add(time);
-    }
-}
-
-/// Goes through so much before it stops, and counts all.
-#[cfg(test)]
-#[derive(Default)]
-pub(crate) struct Counted {
-    pub(crate) left: u64,
-    /// The size and the time.
-    pub(crate) all: [u64; 2],
-}
-
-#[cfg(test)]
-impl Walk for Counted {
-    fn more(&self) -> bool {
-        self.left != 0
-    }
-    fn took(&mut self, size: u64, time: u64) {
-        self.left = self.left.saturating_sub(time);
-        self.all = [self.all[0] + size, self.all[1] + time];
     }
 }
 

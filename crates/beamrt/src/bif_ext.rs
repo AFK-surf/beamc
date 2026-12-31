@@ -2696,7 +2696,7 @@ fn chardata_walk<W: scope::Walk>(t: Eterm, out: &mut Vec<u8>, mut walk: W) -> Re
         } else {
             0
         };
-        if words != 0 && !walk.words(words) {
+        if words != 0 && !walk.goes(words) {
             return Err(Exc::badarg());
         }
         if cursor.current.is_binary() && cursor.partial.len == 0 {

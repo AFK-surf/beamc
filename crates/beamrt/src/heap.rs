@@ -3728,7 +3728,7 @@ fn size_nested<const BOUNDED: bool>(
     t: Eterm, siblings: &'static [u64], total: usize, lits: &LiteralSnapshot, most: usize,
 ) -> usize {
     if BOUNDED {
-        size_walk(t, siblings, total, lits, CopyLimit(Some((most - total) as u64)))
+        size_walk(t, siblings, total, lits, CopyLimit(most - total))
     } else {
         size_compound(t, siblings, total, lits)
     }
@@ -3742,17 +3742,15 @@ fn size_compound(t: Eterm, siblings: &'static [u64], total: usize, lits: &Litera
     }
 }
 
-/// Goes through no more words than these; `None` once there were more.
-struct CopyLimit(Option<u64>);
+/// Goes through no more words than these.
+struct CopyLimit(usize);
 
 impl Walk for CopyLimit {
     #[inline(always)]
-    fn more(&self) -> bool {
-        self.0.is_some()
-    }
-    #[inline(always)]
-    fn took(&mut self, size: u64, _: u64) {
-        self.0 = self.0.and_then(|left| left.checked_sub(size / scope::WORD));
+    fn goes(&mut self, words: usize) -> bool {
+        let left = self.0.checked_sub(words);
+        self.0 = left.unwrap_or(0);
+        left.is_some()
     }
 }
 
@@ -3783,7 +3781,7 @@ fn size_walk<W: Walk>(
         if lits.needs_copy(cur) {
             if cur.is_cons() {
                 total += 2;
-                if !walk.words(2) {
+                if !walk.goes(2) {
                     return REFUSED;
                 }
                 let head = cur.head();
@@ -3805,7 +3803,7 @@ fn size_walk<W: Walk>(
             }
             let hdr = cur.header();
             total += 1 + header_arity(hdr);
-            if !walk.words(1 + header_arity(hdr)) {
+            if !walk.goes(1 + header_arity(hdr)) {
                 return REFUSED;
             }
             if let Some((&first, rest)) = boxed_children(cur, hdr).split_first() {

@@ -15,7 +15,7 @@ use crate::heap::TermAlloc;
 use crate::nif::heap::{self, Heap, Term, TermHeap, NIL};
 use crate::program;
 use crate::record;
-use crate::scope::{self, Walk};
+use crate::scope;
 use crate::term::{self, BoxedView, Eterm};
 
 pub const VERSION: u8 = 131;
@@ -559,7 +559,7 @@ impl EncodeState {
                         stack.push(EncodeOp::Map);
                         let Ordering { entries, sorting } = &mut **ordering;
                         // As much as another unit is worth, or what it takes at least.
-                        let mut few = scope::Few::new(scope::WORDS_PER_RED);
+                        let mut few = scope::Paced::new(scope::WORDS_PER_RED);
                         while few.more() {
                             if let Some((key, value)) = entries.next() {
                                 sorting.push(&mut self.sorted, (key, value));

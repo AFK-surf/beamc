@@ -8,7 +8,7 @@
 use super::*;
 use crate::bif::{budget_chunk, charge, set_trap, take_trap, Exc, BIF_MAP_KEYS};
 use crate::process::Process;
-use crate::scope::PER_RED;
+use crate::scope::{Paced, PER_RED};
 use crate::term::{equal_with, order_with, Comparison, Hashing, Turn};
 use core::mem::MaybeUninit;
 
@@ -259,7 +259,7 @@ impl Editing {
                     }
                 },
                 Step::Locating(mut locating) => {
-                    let Some(mut known) = locating.go_on(&mut Turn::new(p)) else {
+                    let Some(known) = locating.go_on(Turn::new(p).walk()) else {
                         self.step = Some(Step::Locating(locating));
                         return None;
                     };
@@ -270,14 +270,14 @@ impl Editing {
                         (What::Take, Some((there, value))) => {
                             let is_small_after = is_hamt(m) && size(m) - 1 <= FLAT_MAX;
                             if is_searched(m) && !is_small_after {
-                                return take_one(p, &mut known, m, k);
+                                return Some(Some(remove_known(p, &known, m, k)?));
                             }
                             Step::Building(Building::without(m, there), value)
                         }
                         (What::Put(v, exact), _) => {
                             let is_tree_after = !is_hamt(m) && there.is_none() && size(m) == FLAT_MAX;
                             if is_searched(m) && !is_tree_after {
-                                return Some(put_one(p, &mut known, m, k, v, exact)?.map(|map| (Eterm::NIL, map)));
+                                return Some(put_known(p, &known, m, k, v, exact).map(|map| (Eterm::NIL, map)));
                             }
                             Step::Building(Building::with(m, k, v), Eterm::NIL)
                         }
@@ -297,45 +297,71 @@ fn is_searched(m: Eterm) -> bool {
     }
 }
 
-/// Where a key is, once that is known.
-struct Known {
-    hash: u64,
-    at: Option<usize>,
-    /// Before how many keys of a flat map it belongs, if it is not there.
-    place: usize,
-    /// The hash of the key that is in its place.
-    there: u64,
+/// [`put_one`] into a map that [`is_searched`], and does not become a tree by that.
+fn put_known<A: TermAlloc + ?Sized>(a: &mut A, known: &Known, m: Eterm, k: Eterm, v: Eterm, exact: bool) -> Option<Eterm> {
+    if is_hamt(m) {
+        return hamt_update(a, &mut By::Known(known), m, k, v, known.hash, exact)?;
+    }
+    match known.at {
+        Some(i) => Some(replace_at(a, m, i, v)),
+        None => (!exact).then(|| insert_at(a, m, known.place, k, v)),
+    }
 }
 
-impl Knows for Known {
-    fn hash(&mut self, _: Eterm) -> Option<u64> {
-        Some(self.hash)
+/// [`take_one`] of a key that is in such a map, which a tree stays after that.
+fn remove_known<A: TermAlloc + ?Sized>(a: &mut A, known: &Known, m: Eterm, k: Eterm) -> Option<(Eterm, Eterm)> {
+    if is_hamt(m) {
+        return hamt_take(a, &mut By::Known(known), m, k, known.hash)?;
     }
-    fn hash_there(&mut self, _: Eterm) -> Option<u64> {
-        Some(self.there)
+    let removed = known.at?;
+    Some((Eterm(flat_vals(m)[removed]), without_entry(a, m, removed)))
+}
+
+/// [`find`] for whoever cannot stop, where a quick look was not enough.
+#[cold]
+#[inline(never)]
+pub(super) fn find_at_once(m: Eterm, k: Eterm) -> Option<Eterm> {
+    let (locating, known) = located_at_once(m, k, false)?;
+    Some(locating.entry(known.at?)?.1)
+}
+
+/// [`Locating`] to its end. Nobody sees what comes of it in a scope that ends with it.
+fn located_at_once(m: Eterm, k: Eterm, put: bool) -> Option<(Locating, Known)> {
+    if !crate::scope::admit(core::iter::once(k)) {
+        return None;
     }
-    fn index(&mut self, _: &[u64], _: Eterm) -> Option<Option<usize>> {
-        Some(self.at)
+    let mut locating = Locating::new(m, k, put);
+    let known = locating.go_on(&mut Paced::free())?;
+    Some((locating, known))
+}
+
+/// The same for [`put`].
+#[cold]
+#[inline(never)]
+pub(super) fn put_at_once(a: &mut dyn TermAlloc, m: Eterm, k: Eterm, v: Eterm) -> Eterm {
+    if is_searched(m) {
+        let Some((_, known)) = located_at_once(m, k, true) else { return m };
+        if is_hamt(m) || known.at.is_some() || size(m) < FLAT_MAX {
+            return put_known(a, &known, m, k, v, false).unwrap_or(m);
+        }
     }
-    fn among(&mut self, _: &[[u64; 2]], _: Eterm) -> Option<Option<usize>> {
-        Some(self.at)
+    let mut pairs = entries(m);
+    pairs.push((k, v));
+    build::from_all(a, &pairs)
+}
+
+/// The same for [`remove`].
+#[cold]
+#[inline(never)]
+pub(super) fn remove_at_once(a: &mut dyn TermAlloc, m: Eterm, k: Eterm) -> Eterm {
+    let Some((locating, known)) = located_at_once(m, k, false) else { return m };
+    let Some((there, _)) = known.at.and_then(|at| locating.entry(at)) else { return m };
+    if is_searched(m) && (!is_hamt(m) || size(m) - 1 > FLAT_MAX) {
+        return remove_known(a, &known, m, k).map_or(m, |(_, map)| map);
     }
-    fn is_there(&mut self, _: Eterm, _: Eterm) -> Option<bool> {
-        Some(self.at.is_some())
-    }
-    fn place(&mut self, _: &[u64], _: Eterm) -> Option<usize> {
-        Some(self.place)
-    }
-    fn takes(&mut self, _: usize) -> bool {
-        true
-    }
-    // (With the place nobody asks for these.)
-    fn equal(&mut self, _: Eterm, _: Eterm) -> Option<bool> {
-        None
-    }
-    fn order(&mut self, _: Eterm, _: Eterm) -> Option<Ordering> {
-        None
-    }
+    let mut pairs = entries(m);
+    pairs.retain(|pair| pair.0 != there);
+    build::from_all(a, &pairs)
 }
 
 /// A look for the place of a key in a map.
@@ -381,7 +407,7 @@ impl Locating {
     }
 
     /// `None` if `walk` stops before the place is known: the next one goes on from there.
-    fn go_on<W: Walk>(&mut self, walk: &mut W) -> Option<Known> {
+    fn go_on(&mut self, walk: &mut Paced) -> Option<Known> {
         while walk.more() {
             match &mut self.stage {
                 Stage::Hash(hashing) => {
@@ -642,7 +668,7 @@ mod tests {
         let entries: Vec<_> = (0..N).map(|i| (Eterm::small(i), Eterm::small(-i))).collect();
         let literal = leak_literal_flat(&mut p, &entries);
         let small = from_pairs(&mut p, &entries[..8]);
-        let mut cost = |p: &mut Process, m: Eterm, keys: &[i64]| {
+        let cost = |p: &mut Process, m: Eterm, keys: &[i64]| {
             p.ctx.reds_left = 4000;
             let mut values = vec![MaybeUninit::uninit(); keys.len()];
             let absent = get_all(p, m, keys.len(), |_, i| Eterm::small(keys[i]), &mut values).ok().expect("in one turn");
@@ -668,7 +694,7 @@ mod tests {
         }
     }
 
-    /// Few long keys are looked at once before a map is made of them, and that is charged for.
+    /// Paced long keys are looked at once before a map is made of them, and that is charged for.
     #[test]
     fn few_long_keys_are_looked_at_once_only() {
         let mut p = Process::new(1, crate::process::Entry::Rust(None), crate::process::MIN_HEAP_SIZE, crate::asm_ctx::alloc_stack(64 * 1024));
@@ -677,7 +703,7 @@ mod tests {
         let mut builder = MapBuilder::new(true);
         pairs.iter().for_each(|&(key, value)| builder.push(key, value));
         let (work, map) = builder.step(&mut p, usize::MAX);
-        let mut whole = |p: &mut Process, name: &str, args: &[Eterm]| {
+        let whole = |p: &mut Process, name: &str, args: &[Eterm]| {
             p.ctx.reds_left = 1_000_000;
             let made = crate::bif::call_entry(p, crate::bif::every_entry().into_iter().find(|entry| format!("{}:{}", entry.module, entry.name) == name).expect(name), args);
             assert!(term::eq_exact(made.ok().expect("a map"), map.expect("a map")));

@@ -1310,7 +1310,7 @@ fn flatten_walk<W: Walk>(t: Eterm, out: &mut Vec<u8>, mut walk: W) -> Result<(),
     let mut tails = crate::term::InlineStack::new();
     loop {
         while cur.is_cons() {
-            if !walk.words(2) {
+            if !walk.goes(2) {
                 return Err(BadArg);
             }
             let h = cur.head();
@@ -1325,7 +1325,7 @@ fn flatten_walk<W: Walk>(t: Eterm, out: &mut Vec<u8>, mut walk: W) -> Result<(),
             }
         }
         if !cur.is_nil() {
-            if !cur.is_binary() || !walk.words(byte_size(cur) as usize / 8) {
+            if !cur.is_binary() || !walk.goes(byte_size(cur) as usize / 8) {
                 return Err(BadArg);
             }
             if let Some(bytes) = as_bytes(cur) {

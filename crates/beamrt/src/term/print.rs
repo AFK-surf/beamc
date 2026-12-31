@@ -6,7 +6,7 @@ use crate::bignum::{Int, RadixText};
 use crate::keyed::Sorting;
 use crate::pieces::{Row, Run, Runs};
 use crate::process::Process;
-use crate::scope::{Few, Walk};
+use crate::scope::Paced;
 use crate::{binary, bulk, map, record};
 use core::fmt::Write;
 use core::mem::MaybeUninit;
@@ -26,72 +26,6 @@ pub(crate) enum Style {
     /// `erlang:display/1`: bytes, not text. ERTS writes the characters of a string as Latin-1 and those of an atom
     /// as UTF-8.
     Display,
-}
-
-/// Where the text goes.
-pub(crate) trait Out {
-    /// A character that is one byte of it.
-    fn byte(&mut self, byte: u8);
-    fn text(&mut self, text: &str);
-    fn ascii(&mut self, text: &[u8]);
-    /// So many bytes went there since the caller last took some.
-    fn len(&self) -> usize;
-}
-
-/// Text that is taken now and then. It is not all UTF-8 ([`Style::Display`]).
-impl Out for Vec<u8> {
-    #[inline]
-    fn byte(&mut self, byte: u8) {
-        self.push(byte);
-    }
-
-    #[inline]
-    fn text(&mut self, text: &str) {
-        self.extend_from_slice(text.as_bytes());
-    }
-
-    #[inline]
-    fn ascii(&mut self, text: &[u8]) {
-        self.extend_from_slice(text);
-    }
-
-    #[inline]
-    fn len(&self) -> usize {
-        self.len()
-    }
-}
-
-/// Where a `format!` or the like has its text.
-struct Formatted<'a, 'b> {
-    to: &'a mut fmt::Formatter<'b>,
-    shown: fmt::Result,
-    len: usize,
-}
-
-impl Out for Formatted<'_, '_> {
-    #[inline]
-    fn byte(&mut self, byte: u8) {
-        self.shown = self.shown.and(self.to.write_char(char::from(byte)));
-        self.len += 1;
-    }
-
-    #[inline]
-    fn text(&mut self, text: &str) {
-        self.shown = self.shown.and(self.to.write_str(text));
-        self.len += text.len();
-    }
-
-    #[inline]
-    fn ascii(&mut self, text: &[u8]) {
-        debug_assert!(text.is_ascii());
-        // SAFETY: ASCII is UTF-8.
-        self.text(unsafe { core::str::from_utf8_unchecked(text) });
-    }
-
-    #[inline]
-    fn len(&self) -> usize {
-        self.len
-    }
 }
 
 /// The few bytes a number or a character is written with before they are looked at.
@@ -218,7 +152,7 @@ impl Tasks {
 /// As much was shown as may be.
 struct Full;
 
-pub(crate) struct Printer<O = Vec<u8>> {
+pub(crate) struct Printer {
     style: Style,
     /// So many more terms and characters.
     limit: u64,
@@ -228,20 +162,28 @@ pub(crate) struct Printer<O = Vec<u8>> {
     /// What was gone through, but for the bytes in `out`.
     gone: usize,
     until: usize,
-    /// The text since the caller last took some of it.
-    pub(crate) out: O,
+    /// The text since the caller last took some of it. It is not all UTF-8 ([`Style::Display`]).
+    pub(crate) out: Vec<u8>,
 }
 
-impl<O: Out> fmt::Write for Printer<O> {
+impl fmt::Write for Printer {
     fn write_str(&mut self, text: &str) -> fmt::Result {
-        self.out.text(text);
+        self.put(text);
         Ok(())
     }
 }
 
 impl Printer {
     pub(crate) fn new(term: Eterm, style: Style, limit: Option<usize>) -> Self {
-        Self::to(Vec::with_capacity(64), term, style, limit)
+        Self {
+            style,
+            limit: limit.map_or(u64::MAX, |limit| limit as u64),
+            whole: Some(term),
+            tasks: Tasks { few: [const { MaybeUninit::uninit() }; Tasks::FEW], len: 0, large: None },
+            gone: 0,
+            until: 0,
+            out: Vec::with_capacity(64),
+        }
     }
 
     /// The whole text of what is short.
@@ -262,20 +204,6 @@ impl Printer {
             if done || p.ctx.reds_left <= 0 {
                 return done;
             }
-        }
-    }
-}
-
-impl<O: Out> Printer<O> {
-    fn to(out: O, term: Eterm, style: Style, limit: Option<usize>) -> Self {
-        Self {
-            style,
-            limit: limit.map_or(u64::MAX, |limit| limit as u64),
-            whole: Some(term),
-            tasks: Tasks { few: [const { MaybeUninit::uninit() }; Tasks::FEW], len: 0, large: None },
-            gone: 0,
-            until: 0,
-            out,
         }
     }
 
@@ -309,9 +237,13 @@ impl<O: Out> Printer<O> {
         self.gone + self.out.len() >= self.until
     }
 
-    #[inline]
     fn put(&mut self, text: &str) {
-        self.out.text(text);
+        self.write(text.as_bytes());
+    }
+
+    #[inline(never)]
+    fn write(&mut self, text: &[u8]) {
+        self.out.extend_from_slice(text);
     }
 
     /// ERTS `print_atom_name`: quoted unless it is a lower-case Latin-1 letter followed by Latin-1 letters,
@@ -323,7 +255,7 @@ impl<O: Out> Printer<O> {
         if name.starts_with(lower) && name.chars().all(plain) {
             return self.put(name);
         }
-        self.out.byte(b'\'');
+        self.out.push(b'\'');
         for c in name.chars() {
             let _ = match c {
                 '\'' | '\\' => write!(self, "\\{c}"),
@@ -337,7 +269,7 @@ impl<O: Out> Printer<O> {
                 _ => write!(self, "{c}"),
             };
         }
-        self.out.byte(b'\'');
+        self.out.push(b'\'');
     }
 
     /// Erlang shortest-roundtrip float formatting (`1.0`, `0.1`, `1.0e20`).
@@ -345,11 +277,11 @@ impl<O: Out> Printer<O> {
         let short = Short::of(format_args!("{f:?}"));
         let text = short.bytes();
         let (digits, exponent) = text.split_at(text.iter().position(|&byte| byte == b'e').unwrap_or(text.len()));
-        self.out.ascii(digits);
+        self.write(digits);
         if !digits.contains(&b'.') {
             self.put(".0");
         }
-        self.out.ascii(exponent);
+        self.write(exponent);
     }
 
     /// As C's `%e`: the exponent has a sign and two digits at least.
@@ -357,13 +289,13 @@ impl<O: Out> Printer<O> {
         let short = Short::of(format_args!("{f:.6e}"));
         let text = short.bytes();
         let (digits, exponent) = text.split_at(text.iter().position(|&byte| byte == b'e').map_or(text.len(), |at| at + 1));
-        self.out.ascii(digits);
+        self.write(digits);
         let (sign, exponent) = exponent.strip_prefix(b"-").map_or((b'+', exponent), |exponent| (b'-', exponent));
-        self.out.byte(sign);
+        self.out.push(sign);
         if exponent.len() == 1 {
-            self.out.byte(b'0');
+            self.out.push(b'0');
         }
-        self.out.ascii(exponent);
+        self.write(exponent);
     }
 
     fn put_char(&mut self, c: char) {
@@ -391,7 +323,7 @@ impl<O: Out> Printer<O> {
                 let elements = tuple.tuple_elems();
                 while at < elements.len() {
                     if at > 0 {
-                        self.out.byte(b',');
+                        self.out.push(b',');
                     }
                     let element = elements[at];
                     at += 1;
@@ -404,7 +336,7 @@ impl<O: Out> Printer<O> {
             }
             Task::Tail(mut rest, depth) => {
                 while rest.is_cons() {
-                    self.out.byte(b',');
+                    self.out.push(b',');
                     let head = rest.head();
                     rest = rest.tail();
                     if !head.is_immed() || self.is_over() {
@@ -414,7 +346,7 @@ impl<O: Out> Printer<O> {
                     self.term(head, depth)?;
                 }
                 if !rest.is_nil() {
-                    self.out.byte(b'|');
+                    self.out.push(b'|');
                     return self.term(rest, depth);
                 }
             }
@@ -428,11 +360,11 @@ impl<O: Out> Printer<O> {
                     }
                 }
                 if rest.is_nil() {
-                    self.out.byte(b'"');
+                    self.out.push(b'"');
                     self.tasks.push(Task::Text("\""));
                     self.tasks.push(Task::String(list));
                 } else {
-                    self.out.byte(b'[');
+                    self.out.push(b'[');
                     self.tasks.push(Task::Text("]"));
                     self.tasks.push(Task::Tail(list.tail(), depth));
                     return self.term(list.head(), depth);
@@ -443,7 +375,7 @@ impl<O: Out> Printer<O> {
                 let (mut plain, mut len) = ([0; 64], 0);
                 while rest.is_cons() {
                     if self.style == Style::Limited && self.one().is_err() {
-                        self.out.ascii(&plain[..len]);
+                        self.write(&plain[..len]);
                         return Err(Full);
                     }
                     let c = u32::try_from(rest.head().small_value()).ok().and_then(char::from_u32).unwrap_or('?');
@@ -452,7 +384,7 @@ impl<O: Out> Printer<O> {
                         len += 1;
                         rest = rest.tail();
                         if len == plain.len() {
-                            self.out.ascii(&plain);
+                            self.write(&plain);
                             len = 0;
                             if self.is_over() {
                                 self.tasks.push(Task::String(rest));
@@ -461,14 +393,14 @@ impl<O: Out> Printer<O> {
                         }
                         continue;
                     }
-                    self.out.ascii(&plain[..len]);
+                    self.write(&plain[..len]);
                     len = 0;
                     match (self.style, c) {
                         (Style::Plain, c) => self.debug(c),
                         (_, '\n') => self.put("\\n"),
                         (_, '"') => self.put("\\\""),
                         (Style::Limited, c) => self.put_char(c),
-                        (Style::Display, c) => self.out.byte(c as u8),
+                        (Style::Display, c) => self.out.push(c as u8),
                     }
                     rest = rest.tail();
                     if self.is_over() {
@@ -476,7 +408,7 @@ impl<O: Out> Printer<O> {
                         break;
                     }
                 }
-                self.out.ascii(&plain[..len]);
+                self.write(&plain[..len]);
             }
             Task::IsText(binary, at) => {
                 let mut buf = [0; 256];
@@ -486,7 +418,7 @@ impl<O: Out> Printer<O> {
                 if !bytes.iter().all(|c| matches!(c, b' '..=b'~') || plain && matches!(c, b'\n' | b'\t')) {
                     self.tasks.push(Task::Bytes(binary, 0));
                 } else if some < buf.len() {
-                    self.out.byte(b'"');
+                    self.out.push(b'"');
                     self.tasks.push(Task::Text("\""));
                     self.tasks.push(Task::BinaryText(binary, 0));
                 } else {
@@ -502,16 +434,16 @@ impl<O: Out> Printer<O> {
                 let mut plain = 0;
                 for (i, &byte) in bytes.iter().enumerate() {
                     if byte == b'"' || self.style == Style::Plain && matches!(byte, b'\\' | b'\n' | b'\t') {
-                        self.out.ascii(&bytes[plain..i]);
+                        self.write(&bytes[plain..i]);
                         plain = i + 1;
                         self.debug(char::from(byte));
                     }
                     if self.style == Style::Limited && self.one().is_err() {
-                        self.out.ascii(&bytes[plain..=i]);
+                        self.write(&bytes[plain..=i]);
                         return Err(Full);
                     }
                 }
-                self.out.ascii(&bytes[plain..]);
+                self.write(&bytes[plain..]);
                 if some == buf.len() {
                     self.tasks.push(Task::BinaryText(binary, at + some));
                 }
@@ -522,7 +454,7 @@ impl<O: Out> Printer<O> {
                 let some = ((bits / 8) as usize - at).min(buf.len());
                 for (i, &byte) in bulk::bytes_at(binary, at, &mut buf[..some]).iter().enumerate() {
                     if at + i > 0 {
-                        self.out.byte(b',');
+                        self.out.push(b',');
                     }
                     self.integer(i64::from(byte));
                     if self.style == Style::Limited {
@@ -547,7 +479,7 @@ impl<O: Out> Printer<O> {
             Task::Digits => {
                 let integer = &mut self.tasks.large().integer;
                 if let Some(text) = integer {
-                    if text.write_some(|digits| self.out.ascii(digits)) {
+                    if text.write_some(|digits| self.out.extend_from_slice(digits)) {
                         self.tasks.push(Task::Digits);
                     } else {
                         *integer = None;
@@ -599,7 +531,7 @@ impl<O: Out> Printer<O> {
         let work = self.until.saturating_sub(self.gone + self.out.len()).max(1);
         let Large { order: ordering, entries: runs, open, .. } = self.tasks.large();
         let Some(order) = ordering else { return true };
-        let mut few = Few::new(work);
+        let mut few = Paced::new(work);
         while few.more() {
             let sorting = match order {
                 Order::Map(entries, sorting) => {
@@ -639,7 +571,7 @@ impl<O: Out> Printer<O> {
 
     fn entry(&mut self, first: bool, key: Eterm, arrow: &'static str, value: Eterm, depth: u32) -> Result<(), Full> {
         if !first {
-            self.out.byte(b',');
+            self.out.push(b',');
         }
         self.tasks.push(Task::Term(value, depth));
         self.tasks.push(Task::Text(arrow));
@@ -649,7 +581,7 @@ impl<O: Out> Printer<O> {
     /// A character of a string as Rust shows it.
     fn debug(&mut self, c: char) {
         if matches!(c, ' '..='~') && !matches!(c, '"' | '\\') {
-            return self.out.byte(c as u8);
+            return self.out.push(c as u8);
         }
         let shown = Short::of(format_args!("{:?}", c.encode_utf8(&mut [0; 4])));
         let shown = core::str::from_utf8(shown.bytes()).unwrap_or_default();
@@ -669,7 +601,7 @@ impl<O: Out> Printer<O> {
     }
 
     fn integer(&mut self, value: i64) {
-        self.out.ascii(crate::bif::write_small_int(value, 10, &mut [0; crate::bif::SMALL_INT_TEXT]));
+        self.write(crate::bif::write_small_int(value, 10, &mut [0; crate::bif::SMALL_INT_TEXT]));
     }
 
     /// The first of `t`, or all of what is small.
@@ -692,7 +624,7 @@ impl<O: Out> Printer<O> {
             if self.is_in_string(head) || !head.is_immed() {
                 self.tasks.push(Task::IsString(t, t, depth + 1));
             } else {
-                self.out.byte(b'[');
+                self.out.push(b'[');
                 self.tasks.push(Task::Text("]"));
                 self.tasks.push(Task::Tail(t.tail(), depth + 1));
                 // (No deeper than this: it is a word.)
@@ -707,9 +639,9 @@ impl<O: Out> Printer<O> {
                 let id = t.pid_id();
                 self.put("<0.");
                 self.integer((id & 0xFFFF_FFFF) as i64);
-                self.out.byte(b'.');
+                self.out.push(b'.');
                 self.integer((id >> 32) as i64);
-                self.out.byte(b'>');
+                self.out.push(b'>');
                 Ok(())
             } else if t.is_local_port() {
                 write!(self, "#Port<0.{}>", t.port_id())
@@ -734,7 +666,7 @@ impl<O: Out> Printer<O> {
         let depth = depth + 1;
         match boxed_view(t) {
             BoxedView::Tuple(_) => {
-                self.out.byte(b'{');
+                self.out.push(b'{');
                 self.tasks.push(Task::Text("}"));
                 self.tasks.push(Task::Elements(t, 0, depth));
             }
@@ -754,7 +686,7 @@ impl<O: Out> Printer<O> {
                             text[len..len + digits.len()].copy_from_slice(digits);
                             len += digits.len();
                         }) {}
-                        self.out.ascii(&text[..len]);
+                        self.write(&text[..len]);
                     }
                 }
             }
@@ -781,11 +713,11 @@ impl<O: Out> Printer<O> {
             BoxedView::Record if self.style == Style::Display => {
                 // `erl_printf_term.c` `RECORD_DEF`: `#M:N{K=V,...}` with the keys in the
                 // definition's atom index order.
-                self.out.byte(b'#');
+                self.out.push(b'#');
                 self.display_atom(record::module(t).atom_id());
-                self.out.byte(b':');
+                self.out.push(b':');
                 self.display_atom(record::name(t).atom_id());
-                self.out.byte(b'{');
+                self.out.push(b'{');
                 self.tasks.push(Task::Text("}"));
                 let large = self.tasks.large();
                 let sorting = Sorting::new(&mut large.entries, record::field_count(t));
@@ -869,9 +801,18 @@ impl<O: Out> Printer<O> {
 
 impl fmt::Display for Eterm {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut printer = Printer::to(Formatted { to: f, shown: Ok(()), len: 0 }, *self, Style::Plain, None);
-        printer.go_on(usize::MAX);
-        printer.out.shown
+        const SOME: usize = 4096;
+        let mut printer = Printer::new(*self, Style::Plain, None);
+        loop {
+            let done = printer.go_on(SOME);
+            // (It stops between characters.)
+            f.write_str(core::str::from_utf8(&printer.out).map_err(|_| fmt::Error)?)?;
+            if done {
+                return Ok(());
+            }
+            printer.gone += printer.out.len();
+            printer.out.clear();
+        }
     }
 }
 

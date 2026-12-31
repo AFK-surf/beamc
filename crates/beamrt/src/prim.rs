@@ -1367,13 +1367,13 @@ fn dispatch(p: &mut Process, op: u32, mut rd: Rd, nargs: usize, branch_only: boo
         OP_CMP => {
             use beamc_core::ssa::CmpOp as C;
             let (a0, a1) = (x(p, 0), x(p, 1));
-            let holds = match beamc_core::ssa::cmp_op_from_code(rd.u32()) {
-                Some(C::EqExact) => p.equal(a0, a1, true),
-                Some(C::NeExact) => p.equal(a0, a1, true).map(|equal| !equal),
-                Some(C::Eq) => p.equal(a0, a1, false),
-                Some(C::Ne) => p.equal(a0, a1, false).map(|equal| !equal),
-                Some(C::Lt) => p.compare(a0, a1, false).map(|order| order.is_lt()),
-                Some(C::Ge) | None => p.compare(a0, a1, false).map(|order| order.is_ge()),
+            let op = beamc_core::ssa::cmp_op_from_code(rd.u32()).unwrap_or(C::Ge);
+            let holds = match op {
+                C::EqExact | C::NeExact | C::Eq | C::Ne => {
+                    let equal = p.equal(a0, a1, matches!(op, C::EqExact | C::NeExact));
+                    equal.map(|equal| equal == matches!(op, C::EqExact | C::Eq))
+                }
+                C::Lt | C::Ge => p.compare(a0, a1, false).map(|order| order.is_lt() == matches!(op, C::Lt)),
             };
             return holds.map_or_else(|| give_up(p), b);
         }

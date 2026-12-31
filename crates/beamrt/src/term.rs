@@ -28,7 +28,7 @@
 
 use crate::atom;
 use crate::pieces::Row;
-use crate::scope::{self, Free, Meter, Walk};
+use crate::scope::{self, Meter, Paced};
 use beamc_core::abi;
 use core::cmp::Ordering;
 use core::fmt;
@@ -1646,7 +1646,7 @@ pub(crate) mod tests {
             for &term in &terms {
                 assert_eq!(
                     hash_term(term, seed),
-                    finalize_hash(Hashing::of(term, seed).go_on(&mut scope::Free).unwrap())
+                    finalize_hash(Hashing::of(term, seed).go_on(&mut Paced::free()).unwrap())
                 );
             }
         }

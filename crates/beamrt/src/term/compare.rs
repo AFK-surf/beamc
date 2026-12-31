@@ -173,11 +173,20 @@ impl Look {
     fn finish(&self, n: u8, order: bool) -> Ordering {
         let mut comparison = self.handed(n, order);
         let found = match scope::confined() {
-            None => comparison.go_on(&mut Free),
+            None => comparison.go_on(&mut Paced::free()),
             Some(confined) => (confined.compare)(&mut comparison, self.gone()),
         };
         // (Nobody sees what a scope that ends gives up with.)
         found.unwrap_or(Ordering::Equal)
+    }
+
+    /// What was found, or what the turn of `p` comes to where that was not all.
+    #[inline(always)]
+    fn settled(&self, p: &mut Process, found: Quick, order: bool) -> Option<Ordering> {
+        match found {
+            Quick::Settled(order) => Some(order),
+            Quick::Rest(n) => self.finish_in_turns(p, n, order),
+        }
     }
 
     /// Goes on with what the turn before was over in, or begins.
@@ -185,14 +194,17 @@ impl Look {
     #[inline(never)]
     fn finish_in_turns(&self, p: &mut Process, n: u8, order: bool) -> Option<Ordering> {
         if let Some(mut begun) = take_trap::<Comparison>(p, BIF_LARGE_TERMS) {
-            let found = begun.go_on(&mut Turn::new(p));
+            let found = begun.go_on(Turn::new(p).walk());
             if found.is_none() {
                 p.put_trap(Trap { bif: BIF_LARGE_TERMS, state: begun, within: None });
             }
             return found;
         }
         let mut comparison = self.handed(n, order);
-        let found = comparison.go_on(&mut Turn::having_gone(p, self.gone()));
+        let mut turn = Turn::new(p);
+        turn.walk().took(self.gone());
+        let found = comparison.go_on(turn.walk());
+        drop(turn);
         if found.is_none() {
             set_trap(p, BIF_LARGE_TERMS, comparison);
         }
@@ -202,22 +214,31 @@ impl Look {
 
 /// [`Comparison::go_on`] in a scope with a limit, by whoever cannot stop and come back.
 pub(crate) fn compare_metered(comparison: &mut Comparison, gone: u64) -> Option<Ordering> {
-    comparison.go_on(&mut Meter::having_gone(gone))
+    comparison.go_on(Meter::having_gone(gone).paced())
 }
 
-#[inline(always)]
+/// [`cmp_quick`] and [`eq_quick`] for all but compiled code, which has them where it asks.
+#[inline(never)]
+fn cmp_look(a: Eterm, b: Eterm, exact: bool, look: &mut Look) -> Quick {
+    cmp_quick::<2>(a, b, exact, look)
+}
+
+#[inline(never)]
+fn eq_look(a: Eterm, b: Eterm, exact: bool, look: &mut Look) -> Quick {
+    eq_quick::<2>(a, b, exact, look)
+}
+
 pub(super) fn order(a: Eterm, b: Eterm, exact: bool) -> Ordering {
     let mut look = Look::new();
-    match cmp_quick::<2>(a, b, exact, &mut look) {
+    match cmp_look(a, b, exact, &mut look) {
         Quick::Settled(order) => order,
         Quick::Rest(n) => look.finish(n, true),
     }
 }
 
-#[inline(always)]
 pub(super) fn equal(a: Eterm, b: Eterm, exact: bool) -> bool {
     let mut look = Look::new();
-    match eq_quick::<2>(a, b, exact, &mut look) {
+    match eq_look(a, b, exact, &mut look) {
         Quick::Settled(order) => order == Ordering::Equal,
         Quick::Rest(n) => look.finish(n, false) == Ordering::Equal,
     }
@@ -226,30 +247,48 @@ pub(super) fn equal(a: Eterm, b: Eterm, exact: bool) -> bool {
 impl Process {
     /// The order of two terms. `None` if the turn is over before that is known: the builtin that asks gives it up,
     /// which leaves the comparison where it is ([`Process::put_trap`]), and asks for the same again.
-    #[inline(always)]
+    #[inline]
     pub(crate) fn compare(&mut self, a: Eterm, b: Eterm, exact: bool) -> Option<Ordering> {
         let mut look = Look::new();
-        match cmp_quick::<2>(a, b, exact, &mut look) {
-            Quick::Settled(order) => Some(order),
-            Quick::Rest(n) => look.finish_in_turns(self, n, true),
-        }
+        let found = cmp_look(a, b, exact, &mut look);
+        look.settled(self, found, true)
     }
 
     /// The same for whether they are equal.
-    #[inline(always)]
+    #[inline]
     pub(crate) fn equal(&mut self, a: Eterm, b: Eterm, exact: bool) -> Option<bool> {
-        let mut look = Look::new();
-        match eq_quick::<2>(a, b, exact, &mut look) {
-            Quick::Settled(order) => Some(order == Ordering::Equal),
-            Quick::Rest(n) => look.finish_in_turns(self, n, false).map(Ordering::is_eq),
+        if a == b {
+            return Some(true);
         }
+        let is_told = |t: Eterm| if exact { t.is_word_only_immed() } else { t.is_atom() };
+        if is_told(a) || is_told(b) || a.is_immed() && b.is_immed() {
+            return Some(false);
+        }
+        let mut look = Look::new();
+        let found = eq_look(a, b, exact, &mut look);
+        look.settled(self, found, false).map(Ordering::is_eq)
+    }
+
+    /// [`Process::compare`] and [`Process::equal`] for compiled code.
+    #[inline(always)]
+    pub(crate) fn compare_here(&mut self, a: Eterm, b: Eterm, exact: bool) -> Option<Ordering> {
+        let mut look = Look::new();
+        let found = cmp_quick::<2>(a, b, exact, &mut look);
+        look.settled(self, found, true)
+    }
+
+    #[inline(always)]
+    pub(crate) fn equal_here(&mut self, a: Eterm, b: Eterm, exact: bool) -> Option<bool> {
+        let mut look = Look::new();
+        let found = eq_quick::<2>(a, b, exact, &mut look);
+        look.settled(self, found, false).map(Ordering::is_eq)
     }
 }
 
 /// The order of two terms if a quick look settles it.
 #[inline]
 pub(crate) fn order_at_a_look(a: Eterm, b: Eterm, exact: bool) -> Option<Ordering> {
-    match cmp_quick::<2>(a, b, exact, &mut Look::new()) {
+    match cmp_look(a, b, exact, &mut Look::new()) {
         Quick::Settled(order) => Some(order),
         Quick::Rest(_) => None,
     }
@@ -259,7 +298,7 @@ pub(crate) fn order_at_a_look(a: Eterm, b: Eterm, exact: bool) -> Option<Orderin
 #[cfg(any(target_arch = "wasm32", test))]
 #[inline]
 pub(crate) fn equal_at_a_look(a: Eterm, b: Eterm, exact: bool) -> Option<bool> {
-    match eq_quick::<2>(a, b, exact, &mut Look::new()) {
+    match eq_look(a, b, exact, &mut Look::new()) {
         Quick::Settled(order) => Some(order == Ordering::Equal),
         Quick::Rest(_) => None,
     }
@@ -288,7 +327,7 @@ impl Glance {
 
     #[inline(never)]
     pub(crate) fn equal(&mut self, a: Eterm, b: Eterm) -> Option<bool> {
-        match eq_quick::<2>(a, b, true, &mut self.look) {
+        match eq_look(a, b, true, &mut self.look) {
             Quick::Settled(order) => Some(order == Ordering::Equal),
             Quick::Rest(_) => None,
         }
@@ -296,7 +335,7 @@ impl Glance {
 
     #[inline(never)]
     pub(crate) fn order(&mut self, a: Eterm, b: Eterm) -> Option<Ordering> {
-        match cmp_quick::<2>(a, b, true, &mut self.look) {
+        match cmp_look(a, b, true, &mut self.look) {
             Quick::Settled(order) => Some(order),
             Quick::Rest(_) => None,
         }
@@ -305,7 +344,7 @@ impl Glance {
     /// [`Glance::equal`] of terms of any depth.
     #[inline(always)]
     pub(crate) fn equal_deep(&mut self, a: Eterm, b: Eterm) -> Option<bool> {
-        match eq_quick::<2>(a, b, true, &mut self.look) {
+        match eq_look(a, b, true, &mut self.look) {
             Quick::Settled(order) => Some(order == Ordering::Equal),
             Quick::Rest(n) => self.equal_rest(n),
         }
@@ -321,7 +360,7 @@ impl Glance {
             if before.replace((a, b)) == Some((a, b)) {
                 break;
             }
-            match eq_quick::<2>(a, b, exact, &mut self.look) {
+            match eq_look(a, b, exact, &mut self.look) {
                 Quick::Settled(order) => return Some(order == Ordering::Equal),
                 Quick::Rest(left) => n = left,
             }
@@ -333,8 +372,8 @@ impl Glance {
     /// What `go` comes to if there is room for it.
     #[cold]
     #[inline(never)]
-    pub(super) fn go_on<T>(&mut self, go: impl FnOnce(&mut scope::Few) -> Option<T>) -> Option<T> {
-        let mut few = scope::Few::new((self.look.room / scope::WORD) as usize);
+    pub(super) fn go_on<T>(&mut self, go: impl FnOnce(&mut Paced) -> Option<T>) -> Option<T> {
+        let mut few = Paced::new((self.look.room / scope::WORD) as usize);
         let found = go(&mut few);
         self.look.room = few.rest() as u64 * scope::WORD;
         found
@@ -400,8 +439,8 @@ fn cmp_quick<const DEPTH: usize>(a: Eterm, b: Eterm, exact: bool, look: &mut Loo
                 let mut words = Words::new(a.payload(), b.payload(), exact);
                 while let Some((x, y)) = words.next() {
                     let found = match DEPTH {
-                        2 => cmp_quick::<1>(x, y, exact, look),
-                        _ => cmp_quick::<0>(x, y, exact, look),
+                        2 => cmp_nested::<1>(x, y, exact, look),
+                        _ => cmp_nested::<0>(x, y, exact, look),
                     };
                     if found != EQUAL {
                         return if let Quick::Settled(_) = found { found } else { look.leave_words(found, words) };
@@ -420,6 +459,22 @@ fn cmp_quick<const DEPTH: usize>(a: Eterm, b: Eterm, exact: bool, look: &mut Loo
         };
     }
     cmp_other(a, b, exact, look)
+}
+
+/// [`cmp_quick`] of what is within another term: it is there once for each depth.
+#[inline(always)]
+fn cmp_nested<const DEPTH: usize>(a: Eterm, b: Eterm, exact: bool, look: &mut Look) -> Quick {
+    #[inline(never)]
+    fn opened<const DEPTH: usize>(a: Eterm, b: Eterm, exact: bool, look: &mut Look) -> Quick {
+        cmp_quick::<DEPTH>(a, b, exact, look)
+    }
+    if a == b {
+        return EQUAL;
+    }
+    if a.is_small() && b.is_small() {
+        return Quick::Settled(a.small_value().cmp(&b.small_value()));
+    }
+    opened::<DEPTH>(a, b, exact, look)
 }
 
 #[inline(never)]
@@ -442,13 +497,13 @@ fn cmp_quick_list<const DEPTH: usize>(mut a: Eterm, mut b: Eterm, exact: bool, l
         let (x, y) = (a.head(), b.head());
         (a, b) = (a.tail(), b.tail());
         if x != y {
-            let found = cmp_quick::<DEPTH>(x, y, exact, look);
+            let found = cmp_nested::<DEPTH>(x, y, exact, look);
             if found != EQUAL {
                 return look.leave_pair(found, a, b, exact);
             }
         }
     }
-    cmp_quick::<DEPTH>(a, b, exact, look)
+    cmp_nested::<DEPTH>(a, b, exact, look)
 }
 
 #[inline(never)]
@@ -457,7 +512,7 @@ fn cmp_other(a: Eterm, b: Eterm, exact: bool, look: &mut Look) -> Quick {
     if is_large(a) && is_large(b) && !look.takes(a.arity().min(b.arity()) as u64 * scope::WORD) {
         return look.leave(Frame::Pair(a, b, exact));
     }
-    match cmp_leaf(a, b, exact, true, &mut Free) {
+    match cmp_leaf(a, b, exact, true, &mut Paced::free()) {
         Some(order) => Quick::Settled(order),
         None => look.leave(Frame::Pair(a, b, exact)),
     }
@@ -540,6 +595,19 @@ fn eq_quick<const DEPTH: usize>(a: Eterm, b: Eterm, exact: bool, look: &mut Look
     }
 }
 
+/// [`eq_quick`] of what is within another term: it is there once for each depth.
+#[inline(always)]
+fn eq_nested<const DEPTH: usize>(a: Eterm, b: Eterm, exact: bool, look: &mut Look) -> Quick {
+    #[inline(never)]
+    fn opened<const DEPTH: usize>(a: Eterm, b: Eterm, exact: bool, look: &mut Look) -> Quick {
+        eq_quick::<DEPTH>(a, b, exact, look)
+    }
+    if a.is_immed() && b.is_immed() {
+        return if a == b { EQUAL } else { UNEQUAL };
+    }
+    opened::<DEPTH>(a, b, exact, look)
+}
+
 #[inline(never)]
 fn eq_quick_bits(a: Eterm, b: Eterm, look: &mut Look) -> Quick {
     let settled = |equal| if equal { EQUAL } else { UNEQUAL };
@@ -562,7 +630,7 @@ fn eq_quick_words<const DEPTH: usize>(mut words: Words, look: &mut Look) -> Quic
         if x == y {
             continue;
         }
-        let found = eq_quick::<DEPTH>(x, y, words.exact, look);
+        let found = eq_nested::<DEPTH>(x, y, words.exact, look);
         if found != EQUAL {
             return if found == UNEQUAL { found } else { look.leave_words(found, words) };
         }
@@ -587,7 +655,7 @@ fn eq_quick_list<const DEPTH: usize>(mut a: Eterm, mut b: Eterm, exact: bool, lo
         (a, b) = (a.tail(), b.tail());
         if x != y {
             look.room = room;
-            let found = eq_quick::<DEPTH>(x, y, exact, look);
+            let found = eq_nested::<DEPTH>(x, y, exact, look);
             if found != EQUAL {
                 return if found == UNEQUAL { found } else { look.leave_pair(found, a, b, exact) };
             }
@@ -595,7 +663,7 @@ fn eq_quick_list<const DEPTH: usize>(mut a: Eterm, mut b: Eterm, exact: bool, lo
         }
     }
     look.room = room;
-    if a == b { EQUAL } else { eq_quick::<DEPTH>(a, b, exact, look) }
+    if a == b { EQUAL } else { eq_nested::<DEPTH>(a, b, exact, look) }
 }
 
 fn eq_quick_map<const DEPTH: usize>(a: Eterm, b: Eterm, exact: bool, look: &mut Look) -> Quick {
@@ -624,7 +692,7 @@ fn eq_quick_map<const DEPTH: usize>(a: Eterm, b: Eterm, exact: bool, look: &mut 
 /// The order of two terms that need not be opened; `None` if both are containers of one class, or long
 /// bitstrings.
 #[inline]
-fn cmp_leaf<W: Walk>(a: Eterm, b: Eterm, exact: bool, order: bool, walk: &mut W) -> Option<Ordering> {
+fn cmp_leaf(a: Eterm, b: Eterm, exact: bool, order: bool, walk: &mut Paced) -> Option<Ordering> {
     if a.is_small() && b.is_small() {
         return Some(a.small_value().cmp(&b.small_value()));
     }
@@ -692,7 +760,7 @@ impl Comparison {
 
     /// The order of the terms, or, if only that was asked for, something other than [`Ordering::Equal`] if they
     /// are not equal. `None` if `walk` stops before that is known: the next one goes on from there.
-    pub(crate) fn go_on<W: Walk>(&mut self, walk: &mut W) -> Option<Ordering> {
+    pub(crate) fn go_on(&mut self, walk: &mut Paced) -> Option<Ordering> {
         while walk.more() {
             let Some(frame) = self.stack.pop() else {
                 return Some(Ordering::Equal);
@@ -710,7 +778,7 @@ impl Comparison {
 
     /// Compares what `frame` says, to its end or up to where something else comes first, or `walk` stops:
     /// the rest is then on the stack.
-    fn open<W: Walk>(&mut self, mut frame: Frame, walk: &mut W) -> Ordering {
+    fn open(&mut self, mut frame: Frame, walk: &mut Paced) -> Ordering {
         // (Within the maps each question is one of order.)
         let order = self.order || self.maps.last().is_some();
         loop {
@@ -860,7 +928,7 @@ impl Comparison {
     }
 
     /// Goes along two lists up to elements that have to be opened.
-    fn open_list<W: Walk>(&mut self, mut a: Eterm, mut b: Eterm, exact: bool, order: bool, walk: &mut W) -> Result<Frame, Ordering> {
+    fn open_list(&mut self, mut a: Eterm, mut b: Eterm, exact: bool, order: bool, walk: &mut Paced) -> Result<Frame, Ordering> {
         for n in 1..=STEP {
             let (x, y) = (a.head(), b.head());
             (a, b) = (a.tail(), b.tail());
@@ -888,7 +956,7 @@ impl Comparison {
     }
 
     /// `Ok(None)` if the keys have to be put in order first.
-    fn open_map<W: Walk>(&mut self, a: Eterm, b: Eterm, exact: bool, order: bool, walk: &mut W) -> Result<Option<Frame>, Ordering> {
+    fn open_map(&mut self, a: Eterm, b: Eterm, exact: bool, order: bool, walk: &mut Paced) -> Result<Option<Frame>, Ordering> {
         let (na, nb) = (crate::map::size(a), crate::map::size(b));
         if na != nb {
             return Err(na.cmp(&nb));
@@ -933,7 +1001,7 @@ impl Comparison {
 
     /// Looks whether two large flat maps have the same keys, one by one, as those have of which one was made of the
     /// other.
-    fn open_keys<W: Walk>(&mut self, a: Eterm, b: Eterm, from: usize, exact: bool, walk: &mut W) -> Option<Frame> {
+    fn open_keys(&mut self, a: Eterm, b: Eterm, from: usize, exact: bool, walk: &mut Paced) -> Option<Frame> {
         let ((ka, va), (kb, vb)) = (crate::map::flat_parts(a)?, crate::map::flat_parts(b)?);
         let to = ka.len().min(from + STEP);
         walk.words(to - from);
@@ -1000,7 +1068,7 @@ impl Comparison {
         self.within(MapsWork::Sorted(sorted), exact);
     }
 
-    fn answer<W: Walk>(&mut self, found: Ordering, walk: &mut W) -> Ordering {
+    fn answer(&mut self, found: Ordering, walk: &mut Paced) -> Ordering {
         if let Some(maps) = self.maps.last_mut() {
             maps.answer(found, &mut self.theirs);
         }
@@ -1008,7 +1076,7 @@ impl Comparison {
     }
 
     /// Lets the innermost maps ask until something has to be opened, or they know their order.
-    fn ask<W: Walk>(&mut self, walk: &mut W) -> Ordering {
+    fn ask(&mut self, walk: &mut Paced) -> Ordering {
         while let Some(maps) = self.maps.last_mut() {
             if !walk.more() {
                 self.stack.push(Frame::Maps);
@@ -1017,9 +1085,9 @@ impl Comparison {
             match maps.next(&mut self.theirs) {
                 MapsStep::Ask(a, b, exact) => {
                     let mut look = Look::new();
-                    let found = cmp_quick::<2>(a, b, exact, &mut look);
+                    let found = cmp_look(a, b, exact, &mut look);
                     let much = look.gone() + 2 * scope::WORD;
-                    walk.took(much, much);
+                    walk.took(much);
                     match found {
                         Quick::Settled(found) => maps.answer(found, &mut self.theirs),
                         Quick::Rest(n) => {
@@ -1107,7 +1175,7 @@ impl Maps {
         }
     }
 
-    fn hash<W: Walk>(&mut self, hashing: &mut Option<Box<Hashing>>, walk: &mut W) {
+    fn hash(&mut self, hashing: &mut Option<Box<Hashing>>, walk: &mut Paced) {
         if let (MapsWork::Found(Found { tree, state, .. }), Some(open)) = (&mut self.work, &mut *hashing) {
             if let Some(hash) = open.go_on(walk) {
                 *state = Finding::Among(crate::map::place_of(*tree, finalize_hash(hash)));
@@ -1542,11 +1610,13 @@ pub(crate) fn in_every_way(a: Eterm, b: Eterm, exact: bool) -> Ordering {
     let stepwise = |a, b, order, most: usize| {
         let mut comparison = Comparison::with(order);
         comparison.stack.push(Frame::Pair(a, b, exact));
-        let mut counted = scope::Counted::default();
+        let mut all = 0;
         loop {
-            counted.left = most as u64 * scope::WORD;
-            if let Some(found) = comparison.go_on(&mut counted) {
-                return (found, counted.all);
+            let mut walk = Paced::new(most);
+            let found = comparison.go_on(&mut walk);
+            all += walk.time();
+            if let Some(found) = found {
+                return (found, all);
             }
         }
     };
@@ -1570,11 +1640,13 @@ pub(crate) fn in_every_way(a: Eterm, b: Eterm, exact: bool) -> Ordering {
     if exact {
         let stepwise = |t: Eterm, most| {
             let mut hashing = Hashing::of(t, 3);
-            let mut counted = scope::Counted::default();
+            let mut all = 0;
             loop {
-                counted.left = most;
-                if let Some(hash) = hashing.go_on(&mut counted) {
-                    return (hash, counted.all);
+                let mut walk = Paced::new(most);
+                let hash = hashing.go_on(&mut walk);
+                all += walk.time();
+                if let Some(hash) = hash {
+                    return (hash, all);
                 }
             }
         };
@@ -1783,8 +1855,7 @@ mod tests {
         let (a, b) = (deep(1), deep(2));
         let (mut comparison, mut most) = (Comparison::of(a, b, false), 0);
         let found = loop {
-            let mut walk = scope::Counted { left: 1000 * scope::WORD, ..scope::Counted::default() };
-            if let Some(found) = comparison.go_on(&mut walk) {
+            if let Some(found) = comparison.go_on(&mut Paced::new(1000)) {
                 break found;
             }
             let Comparison { stack, maps, theirs: Theirs { entries, items, .. }, .. } = &comparison;

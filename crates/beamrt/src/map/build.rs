@@ -7,7 +7,7 @@
 use super::*;
 use crate::keyed::{Rank, Sorting};
 use crate::pieces::{Row, Runs};
-use crate::scope::{Few, PER_RED};
+use crate::scope::{Paced, PER_RED};
 use crate::term::{equal_with, Comparison, Hashing};
 
 /// An entry, and before it the digits of what its key hashes to ([`path_of`]).
@@ -20,7 +20,7 @@ impl Rank<Hashed> for ByPath {
     const AT_ONCE: usize = 128;
 
     #[inline]
-    fn is_before<W: Walk>(&mut self, right: &Hashed, left: &Hashed, _: &mut W) -> Option<bool> {
+    fn is_before(&mut self, right: &Hashed, left: &Hashed, _: &mut Paced) -> Option<bool> {
         Some(right.0 < left.0)
     }
 
@@ -200,14 +200,14 @@ impl MapBuilder {
             }
         };
         let given = |at| self.given[self.from + at];
-        let mut few = Few::new(budget.max(1).saturating_mul(WORDS_PER_RED));
+        let mut few = Paced::new(budget.max(1).saturating_mul(WORDS_PER_RED));
         let map = making.go_on(out, n, given, &mut few);
         (few.gone().div_ceil(WORDS_PER_RED), map)
     }
 }
 
-/// A map of all `pairs`, at once. Nobody sees the one of a scope that ends with it.
-pub(super) fn from_all<A: TermAlloc + ?Sized>(out: &mut A, pairs: &[(Eterm, Eterm)]) -> Eterm {
+/// A map of all `pairs`, at once: for whoever makes no more than a few terms, or cannot stop. Nobody sees the one of a scope that ends with it.
+pub(super) fn from_all(out: &mut dyn TermAlloc, pairs: &[(Eterm, Eterm)]) -> Eterm {
     if !crate::scope::admit(pairs.iter().map(|pair| pair.0)) {
         return empty(out);
     }
@@ -232,7 +232,7 @@ pub(crate) fn from_colliding<A: TermAlloc + ?Sized>(out: &mut A, pairs: &[(Eterm
 }
 
 impl Making {
-    fn go_on<A: TermAlloc + ?Sized, W: Walk>(&mut self, out: &mut A, n: usize, given: impl Fn(usize) -> (Eterm, Eterm), walk: &mut W) -> Option<Eterm> {
+    fn go_on<A: TermAlloc + ?Sized>(&mut self, out: &mut A, n: usize, given: impl Fn(usize) -> (Eterm, Eterm), walk: &mut Paced) -> Option<Eterm> {
         let Self { hashed, sorting, stage } = self;
         loop {
             *stage = match stage {
@@ -288,12 +288,12 @@ impl Making {
 
 /// The hash of `key`, of which `open` is what is still to be gone through.
 #[inline]
-fn hash_with<W: Walk>(key: Eterm, open: &mut Option<Hashing>, walk: &mut W) -> Option<u64> {
+fn hash_with(key: Eterm, open: &mut Option<Hashing>, walk: &mut Paced) -> Option<u64> {
     if open.is_none() {
         let mut room = term::A_LOOK;
         let hash = term::hash_at_a_look(key, KEY_SEED, &mut room);
         let gone = term::A_LOOK - room;
-        walk.took(gone, gone + 8 * WORD);
+        walk.took(gone + 8 * WORD);
         if hash.is_some() {
             return hash;
         }
@@ -304,11 +304,11 @@ fn hash_with<W: Walk>(key: Eterm, open: &mut Option<Hashing>, walk: &mut W) -> O
 }
 
 /// Goes on with `end` up to where the path is another one than at `at`; `None` if `walk` stops before that.
-fn alike_up_to<W: Walk>(entries: &[Hashed], at: usize, end: &mut usize, walk: &mut W) -> Option<()> {
+fn alike_up_to(entries: &[Hashed], at: usize, end: &mut usize, walk: &mut Paced) -> Option<()> {
     *end = (*end).max(at + 1);
     while entries.get(*end).is_some_and(|entry| entry.0 == entries[at].0) {
         *end += 1;
-        if !walk.words(1) {
+        if !walk.goes(1) {
             return None;
         }
     }
@@ -316,7 +316,7 @@ fn alike_up_to<W: Walk>(entries: &[Hashed], at: usize, end: &mut usize, walk: &m
 }
 
 impl Alike {
-    fn go_on<W: Walk>(&mut self, entries: &mut [Hashed], walk: &mut W) -> Option<()> {
+    fn go_on(&mut self, entries: &mut [Hashed], walk: &mut Paced) -> Option<()> {
         while self.next < entries.len() {
             // Most are alone.
             let some = &entries[self.next..entries.len().min(self.next + 64)];
@@ -326,7 +326,7 @@ impl Alike {
                     entries.copy_within(self.next..self.next + alone, self.kept);
                 }
                 (self.kept, self.next) = (self.kept + alone, self.next + alone);
-                if !walk.words(alone) {
+                if !walk.goes(alone) {
                     return None;
                 }
             }
@@ -339,7 +339,7 @@ impl Alike {
                 self.same = None;
             }
             self.next = self.end;
-            if !walk.words(1) && self.next < entries.len() {
+            if !walk.goes(1) && self.next < entries.len() {
                 return None;
             }
         }
@@ -349,7 +349,7 @@ impl Alike {
     /// Those that hash to the same are put in the exact order of their keys, too.
     #[cold]
     #[inline(never)]
-    fn same<W: Walk>(&mut self, entries: &mut [Hashed], walk: &mut W) -> Option<usize> {
+    fn same(&mut self, entries: &mut [Hashed], walk: &mut Paced) -> Option<usize> {
         // (So many were given. How many keys they are is known at the end: a bucket is made for those that are left.)
         let n = self.end - self.next;
         let Same { entries: same, sorting, pushed, done, open } = &mut **self.same.get_or_insert_with(|| {
@@ -361,7 +361,7 @@ impl Alike {
             let (_, key, value) = entries[self.next + *pushed];
             sorting.push(same, (key, value));
             *pushed += 1;
-            if !walk.words(1) {
+            if !walk.goes(1) {
                 return None;
             }
         }
@@ -391,10 +391,10 @@ impl Alike {
 }
 
 impl Large {
-    /// What an entry takes ([`Walk::words`]), with its part of the nodes.
+    /// What an entry takes ([`Paced::goes`]), with its part of the nodes.
     const ENTRY: usize = 16;
 
-    fn go_on<A: TermAlloc + ?Sized, W: Walk>(&mut self, out: &mut A, entries: &[Hashed], walk: &mut W) -> Option<Eterm> {
+    fn go_on<A: TermAlloc + ?Sized>(&mut self, out: &mut A, entries: &[Hashed], walk: &mut Paced) -> Option<Eterm> {
         while let Some(&(path, key, value)) = entries.get(self.next) {
             alike_up_to(entries, self.next, &mut self.end, walk)?;
             // (No others share as many digits with the first one as there are.)
@@ -417,7 +417,7 @@ impl Large {
             }
             self.nodes[depth].push(path_slot(path, depth), child);
             (self.previous, self.next) = (path, self.end);
-            if !walk.words(Self::ENTRY) {
+            if !walk.goes(Self::ENTRY) {
                 return None;
             }
         }
@@ -428,7 +428,7 @@ impl Large {
 
     #[cold]
     #[inline(never)]
-    fn fill_bucket<A: TermAlloc + ?Sized, W: Walk>(&mut self, out: &mut A, entries: &[Hashed], walk: &mut W) -> Option<Eterm> {
+    fn fill_bucket<A: TermAlloc + ?Sized>(&mut self, out: &mut A, entries: &[Hashed], walk: &mut Paced) -> Option<Eterm> {
         let (node, written) = self.bucket.get_or_insert_with(|| (alloc_collision(out, entries.len()), 0));
         while let Some(&(_, key, value)) = entries.get(*written) {
             // SAFETY: it was allocated for all of them, and nobody else has it yet.
@@ -438,7 +438,7 @@ impl Large {
                 *to.add(1) = value.0;
             }
             *written += 1;
-            if !walk.words(1) && *written < entries.len() {
+            if !walk.goes(1) && *written < entries.len() {
                 return None;
             }
         }
@@ -526,8 +526,8 @@ mod tests {
                     let made = loop {
                         turns += 1;
                         let (used, map) = builder.step(&mut h, budget);
-                        // (128 are put in order at once.)
-                        assert!(used <= budget.saturating_add(8), "{used} of {budget}");
+                        // (128 are put in order at once, after what was not all of a reduction.)
+                        assert!(used <= budget.saturating_add(9), "{used} of {budget}");
                         all += used;
                         if let Some(map) = map {
                             break map;

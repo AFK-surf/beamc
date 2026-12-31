@@ -13,33 +13,30 @@ use crate::process::Process;
 pub(crate) struct Turn<'p> {
     p: &'p mut Process,
     had: i64,
-    left: u64,
-    gone: u64,
+    walk: Paced,
 }
 
 impl<'p> Turn<'p> {
-    #[inline]
     pub(crate) fn new(p: &'p mut Process) -> Self {
-        Self::having_gone(p, 0)
-    }
-
-    /// The same after `gone` was gone through ([`scope::WORD`]) that it charges for, too.
-    pub(crate) fn having_gone(p: &'p mut Process, gone: u64) -> Self {
         let had = p.ctx.reds_left;
         // Whoever ends the turn meanwhile leaves none (`account::Line::pass_limit`).
         p.ctx.reds_left = had.max(1);
-        Self { left: (had.max(1) as u64).saturating_mul(scope::PER_RED), had, p, gone }
+        Self { walk: Paced::new(had.max(1) as usize * scope::WORDS_PER_RED), had, p }
+    }
+
+    pub(crate) fn walk(&mut self) -> &mut Paced {
+        &mut self.walk
     }
 }
 
 /// The exact order of two terms, of which `open` is what is still to be gone through. `None` if `walk` stops before
 /// that is known.
 #[inline]
-pub(crate) fn order_with<W: Walk>(a: Eterm, b: Eterm, open: &mut Option<Box<Comparison>>, walk: &mut W) -> Option<Ordering> {
+pub(crate) fn order_with(a: Eterm, b: Eterm, open: &mut Option<Box<Comparison>>, walk: &mut Paced) -> Option<Ordering> {
     if open.is_none() {
         let mut glance = Glance::new();
         let order = glance.order(a, b);
-        walk.took(glance.gone(), glance.gone() + scope::WORD);
+        walk.took(glance.gone() + scope::WORD);
         if order.is_some() {
             return order;
         }
@@ -51,11 +48,11 @@ pub(crate) fn order_with<W: Walk>(a: Eterm, b: Eterm, open: &mut Option<Box<Comp
 
 /// The same for whether they are equal.
 #[inline]
-pub(crate) fn equal_with<W: Walk>(a: Eterm, b: Eterm, open: &mut Option<Box<Comparison>>, walk: &mut W) -> Option<bool> {
+pub(crate) fn equal_with(a: Eterm, b: Eterm, open: &mut Option<Box<Comparison>>, walk: &mut Paced) -> Option<bool> {
     if open.is_none() {
         let mut glance = Glance::new();
         let equal = glance.equal(a, b);
-        walk.took(glance.gone(), glance.gone() + scope::WORD);
+        walk.took(glance.gone() + scope::WORD);
         if equal.is_some() {
             return equal;
         }
@@ -65,22 +62,9 @@ pub(crate) fn equal_with<W: Walk>(a: Eterm, b: Eterm, open: &mut Option<Box<Comp
     Some(order.is_eq())
 }
 
-impl Walk for Turn<'_> {
-    #[inline]
-    fn more(&self) -> bool {
-        self.left != 0 && self.p.ctx.reds_left > 0
-    }
-
-    #[inline]
-    fn took(&mut self, _: u64, time: u64) {
-        self.left = self.left.saturating_sub(time);
-        self.gone = self.gone.saturating_add(time);
-    }
-}
-
 impl Drop for Turn<'_> {
     fn drop(&mut self) {
         let left = if self.p.ctx.reds_left > 0 { self.had } else { self.had.min(0) };
-        self.p.ctx.reds_left = left.saturating_sub_unsigned(self.gone.div_ceil(scope::PER_RED));
+        self.p.ctx.reds_left = left.saturating_sub_unsigned(self.walk.time().div_ceil(scope::PER_RED));
     }
 }

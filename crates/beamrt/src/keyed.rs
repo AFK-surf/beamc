@@ -1,7 +1,7 @@
 //! Values by their keys, for a builtin that makes a table of terms of its own.
 
 use crate::pieces::{Row, Run, Runs};
-use crate::scope::Walk;
+use crate::scope::Paced;
 use crate::term::{self, Comparison, Eterm, Hashing};
 use std::cmp::Ordering;
 
@@ -134,7 +134,7 @@ impl<V: Copy> Keyed<V> {
     /// Where `key` is, if [`Keyed::glimpse`] does not say. Without a `hash` it is what `spread` makes of
     /// [`term::hash_term`] with this `seed`. `None` if `walk` stops before that is known: it is then asked for the
     /// same key again.
-    pub(crate) fn find<W: Walk>(&mut self, key: Eterm, hash: Option<u64>, seed: u64, spread: fn(u64) -> u64, walk: &mut W) -> Option<Place> {
+    pub(crate) fn find(&mut self, key: Eterm, hash: Option<u64>, seed: u64, spread: fn(u64) -> u64, walk: &mut Paced) -> Option<Place> {
         let seeking = match (self.seeking.take(), hash) {
             (Some(seeking), _) => *seeking,
             (None, Some(hash)) => Seeking::among(hash, self.keys(hash).len()),
@@ -143,7 +143,7 @@ impl<V: Copy> Keyed<V> {
         self.seek(seeking, key, spread, walk)
     }
 
-    fn seek<W: Walk>(&mut self, mut seeking: Seeking, key: Eterm, spread: fn(u64) -> u64, walk: &mut W) -> Option<Place> {
+    fn seek(&mut self, mut seeking: Seeking, key: Eterm, spread: fn(u64) -> u64, walk: &mut Paced) -> Option<Place> {
         let place = loop {
             match &mut seeking {
                 Seeking::Hash(hashing) => {
@@ -312,7 +312,7 @@ pub(crate) trait Rank<T> {
     const AT_ONCE: usize = 1;
 
     /// Whether `right` comes before `left`. `None` if `walk` stops before that is known: it is asked again then.
-    fn is_before<W: Walk>(&mut self, right: &T, left: &T, walk: &mut W) -> Option<bool>;
+    fn is_before(&mut self, right: &T, left: &T, walk: &mut Paced) -> Option<bool>;
 
     /// Puts [`Rank::AT_ONCE`] in order, or fewer. Those of one rank stay as they came.
     fn sort(&mut self, _: &mut [T]) {}
@@ -324,7 +324,7 @@ pub(crate) struct ByKey(Option<Box<Comparison>>);
 
 impl<V> Rank<(Eterm, V)> for ByKey {
     #[inline]
-    fn is_before<W: Walk>(&mut self, right: &(Eterm, V), left: &(Eterm, V), walk: &mut W) -> Option<bool> {
+    fn is_before(&mut self, right: &(Eterm, V), left: &(Eterm, V), walk: &mut Paced) -> Option<bool> {
         Some(term::order_with(right.0, left.0, &mut self.0, walk)?.is_lt())
     }
 }
@@ -366,7 +366,7 @@ impl<R> Sorting<R> {
     }
 
     /// Whether all is in order now; `None` if `walk` stops before the next entry has its place.
-    pub(crate) fn step<T: Copy, W: Walk>(&mut self, runs: &mut Runs<T>, walk: &mut W) -> Option<bool>
+    pub(crate) fn step<T: Copy>(&mut self, runs: &mut Runs<T>, walk: &mut Paced) -> Option<bool>
     where
         R: Rank<T>,
     {
@@ -445,7 +445,6 @@ impl<R> Sorting<R> {
 mod tests {
     use super::*;
     use crate::heap::{make_float, make_tuple, HeapFrag};
-    use crate::scope::Free;
 
     /// Keys in no order, of which some are equal but not the same word, and 1 is not 1.0.
     fn keys(h: &mut HeapFrag) -> Vec<Eterm> {
@@ -472,7 +471,7 @@ mod tests {
             let mut model: Vec<(Eterm, usize)> = Vec::new();
             for (i, &key) in keys.iter().enumerate() {
                 let had = model.iter().position(|&(other, _)| term::eq_exact(other, key));
-                let place = table.find(key, None, 0, spread, &mut Free).unwrap();
+                let place = table.find(key, None, 0, spread, &mut Paced::free()).unwrap();
                 assert!(table.glimpse(key, hash(key)).is_none_or(|seen| seen == place));
                 assert_eq!(table.get_mut(place).copied(), had.map(|at| model[at].1));
                 if i % 5 == 4 {
@@ -488,7 +487,7 @@ mod tests {
             }
             for &key in &keys {
                 let had = model.iter().find(|entry| term::eq_exact(entry.0, key));
-                let place = table.find(key, None, 0, spread, &mut Free).unwrap();
+                let place = table.find(key, None, 0, spread, &mut Paced::free()).unwrap();
                 assert_eq!(table.get_mut(place).copied(), had.map(|entry| entry.1));
             }
         }
@@ -503,7 +502,7 @@ mod tests {
             let mut runs = Runs::new();
             let mut sorting = Sorting::<ByKey>::new(&mut runs, n);
             expected.iter().for_each(|&entry: &(Eterm, usize)| sorting.push(&mut runs, entry));
-            while !sorting.step(&mut runs, &mut Free).unwrap() {}
+            while !sorting.step(&mut runs, &mut Paced::free()).unwrap() {}
             expected.sort_by(|a, b| term::cmp_exact(a.0, b.0));
             let sorted = sorting.finish(&mut runs);
             assert_eq!(runs.of(&sorted), expected);

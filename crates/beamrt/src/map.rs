@@ -11,7 +11,7 @@
 //! level consumes 5 bits of the 64-bit structural hash ([`crate::term::hash_term`]).
 
 use crate::heap::{self, TermAlloc};
-use crate::scope::{Walk, WIDE_BYTES, WORD, WORDS_PER_RED};
+use crate::scope::{WIDE_BYTES, WORD, WORDS_PER_RED};
 use crate::term::{self, header, Eterm, Glance};
 use beamc_core::abi;
 use beamc_core::abi_names::term_layout::{
@@ -275,35 +275,17 @@ fn cmp_bytes_prefix8(ap: u64, a: &[u8], bp: u64, b: &[u8]) -> Ordering {
     }
 }
 
-/// Who knows of keys what it takes to find one in a map. Each answer is `None` where that would take longer than
-/// whoever asks has. Nothing is written before all that has to be known is.
-pub(crate) trait Knows {
-    fn hash(&mut self, key: Eterm) -> Option<u64>;
-    fn equal(&mut self, a: Eterm, b: Eterm) -> Option<bool>;
-    fn order(&mut self, a: Eterm, b: Eterm) -> Option<Ordering>;
-    /// Whether so many words may be gone through besides.
-    fn takes(&mut self, words: usize) -> bool;
-
-    /// So many of the words that it was asked for ([`Knows::takes`]) were not gone through.
-    fn spare(&mut self, _words: usize) {}
-
-    /// Whether there is always an answer.
-    fn knows_all(&self) -> bool {
-        false
-    }
-
-    /// The hash of a key that is where another one belongs.
+/// What it takes to find a key in a map. Each answer is `None` where a quick look does not settle it, and nothing is
+/// written before all that has to be known is.
+impl Glance {
     #[inline]
-    fn hash_there(&mut self, key: Eterm) -> Option<u64> {
-        self.hash(key)
+    fn key_hash(&mut self, key: Eterm) -> Option<u64> {
+        self.hash(key, KEY_SEED)
     }
 
     /// Which of the keys of a flat map it is, if any.
     #[inline]
-    fn index(&mut self, keys: &[u64], k: Eterm) -> Option<Option<usize>>
-    where
-        Self: Sized,
-    {
+    fn index(&mut self, keys: &[u64], k: Eterm) -> Option<Option<usize>> {
         if keys.len() > FLAT_MAX {
             return index_in_large(self, keys, k);
         }
@@ -314,21 +296,9 @@ pub(crate) trait Knows {
         }
     }
 
-    /// Whether the only key that has the place of `k` in a tree is that.
-    #[inline]
-    fn is_there(&mut self, key: Eterm, k: Eterm) -> Option<bool>
-    where
-        Self: Sized,
-    {
-        is_key(self, key, k)
-    }
-
     /// Before how many of the ordered keys of a flat map one belongs that is not there.
     #[inline]
-    fn place(&mut self, keys: &[u64], k: Eterm) -> Option<usize>
-    where
-        Self: Sized,
-    {
+    fn place(&mut self, keys: &[u64], k: Eterm) -> Option<usize> {
         let Some(&last) = keys.last() else { return Some(0) };
         if cmp_flat_key(self, Eterm(last), k)?.is_lt() {
             return Some(keys.len());
@@ -345,12 +315,9 @@ pub(crate) trait Knows {
         Some(low)
     }
 
-    /// The same as [`Knows::index`] among the entries of a bucket.
+    /// The same as [`Glance::index`] among the entries of a bucket.
     #[inline]
-    fn among(&mut self, entries: &[[u64; 2]], k: Eterm) -> Option<Option<usize>>
-    where
-        Self: Sized,
-    {
+    fn among(&mut self, entries: &[[u64; 2]], k: Eterm) -> Option<Option<usize>> {
         for (i, &[key, _]) in entries.iter().enumerate() {
             if is_key(self, Eterm(key), k)? {
                 return Some(Some(i));
@@ -359,7 +326,7 @@ pub(crate) trait Knows {
         Some(None)
     }
 
-    /// Whether a flat map has its keys in order, or `false` where that is not known.
+    /// Whether a flat map has its keys in order.
     #[inline]
     fn in_order(&mut self, m: Eterm) -> Option<bool> {
         if is_in_order(m) {
@@ -369,84 +336,79 @@ pub(crate) trait Knows {
     }
 }
 
-/// Goes through any key to its end: for whoever cannot stop.
-struct AtOnce;
+/// Where a key is, once that is known.
+struct Known {
+    hash: u64,
+    at: Option<usize>,
+    /// Before how many keys of a flat map it belongs, if it is not there.
+    place: usize,
+    /// The hash of the key that is in its place.
+    there: u64,
+}
 
-impl Knows for AtOnce {
+/// What says where a key is in a tree.
+enum By<'a> {
+    Look(&'a mut Glance),
+    Known(&'a Known),
+}
+
+impl By<'_> {
+    /// The hash of a key that is where another one belongs.
     #[inline]
-    fn hash(&mut self, key: Eterm) -> Option<u64> {
-        Some(key_hash(key))
+    fn hash_there(&mut self, key: Eterm) -> Option<u64> {
+        match self {
+            Self::Look(glance) => glance.key_hash(key),
+            Self::Known(known) => Some(known.there),
+        }
     }
+
     #[inline]
-    fn equal(&mut self, a: Eterm, b: Eterm) -> Option<bool> {
-        Some(term::eq_exact(a, b))
+    fn among(&mut self, entries: &[[u64; 2]], k: Eterm) -> Option<Option<usize>> {
+        match self {
+            Self::Look(glance) => glance.among(entries, k),
+            Self::Known(known) => Some(known.at),
+        }
     }
+
+    /// Whether the only key that has the place of `k` is that.
     #[inline]
-    fn order(&mut self, a: Eterm, b: Eterm) -> Option<Ordering> {
-        Some(term::cmp_exact(a, b))
-    }
-    #[inline]
-    fn takes(&mut self, words: usize) -> bool {
-        crate::scope::pass_wide(words);
-        true
-    }
-    fn knows_all(&self) -> bool {
-        true
+    fn is_there(&mut self, key: Eterm, k: Eterm) -> Option<bool> {
+        match self {
+            Self::Look(glance) => is_key(glance, key, k),
+            Self::Known(known) => Some(known.at.is_some()),
+        }
     }
 }
 
-impl Knows for Glance {
-    #[inline]
-    fn hash(&mut self, key: Eterm) -> Option<u64> {
-        Glance::hash(self, key, KEY_SEED)
-    }
-    #[inline]
-    fn equal(&mut self, a: Eterm, b: Eterm) -> Option<bool> {
-        Glance::equal(self, a, b)
-    }
-    #[inline]
-    fn order(&mut self, a: Eterm, b: Eterm) -> Option<Ordering> {
-        Glance::order(self, a, b)
-    }
-    #[inline]
-    fn takes(&mut self, words: usize) -> bool {
-        Glance::takes(self, words)
-    }
-    #[inline]
-    fn spare(&mut self, words: usize) {
-        Glance::spare(self, words);
-    }
-}
-
-/// [`Knows::index`] of a literal that is large and no tree.
+/// [`Glance::index`] of a literal that is large and no tree.
 #[cold]
 #[inline(never)]
-fn index_in_large(knows: &mut impl Knows, keys: &[u64], k: Eterm) -> Option<Option<usize>> {
-    if !knows.takes(keys.len()) {
+fn index_in_large(glance: &mut Glance, keys: &[u64], k: Eterm) -> Option<Option<usize>> {
+    if !glance.takes(keys.len()) {
         return None;
     }
     let found = match k.is_word_only_immed() {
         true => keys.iter().position(|&word| word == k.0),
-        false => flat_key_index_by_value(knows, keys, k)?,
+        false => flat_key_index_by_value(glance, keys, k)?,
     };
     if let Some(at) = found {
-        knows.spare(keys.len() - 1 - at);
+        glance.spare(keys.len() - 1 - at);
     }
     Some(found)
 }
 
 #[inline]
-fn is_key(knows: &mut impl Knows, a: Eterm, b: Eterm) -> Option<bool> {
+fn is_key(glance: &mut Glance, a: Eterm, b: Eterm) -> Option<bool> {
     if a.0 == b.0 {
         return Some(true);
     }
     if a.is_word_only_immed() || b.is_word_only_immed() {
         return Some(false);
     }
-    if is_short_tuple(b) && a.is_boxed() && a.header() == b.header() && knows.takes(b.arity()) {
-        return is_tuple_key(knows, a, b);
+    if is_short_tuple(b) && a.is_boxed() && a.header() == b.header() && glance.takes(b.arity()) {
+        return is_tuple_key(glance, a, b);
     }
-    knows.equal(a, b)
+    glance.equal(a, b)
 }
 
 /// The most words of a tuple whose words are compared here.
@@ -459,10 +421,10 @@ fn is_short_tuple(k: Eterm) -> bool {
 
 /// The same for two tuples of one size.
 #[inline(always)]
-fn is_tuple_key(knows: &mut impl Knows, a: Eterm, b: Eterm) -> Option<bool> {
+fn is_tuple_key(glance: &mut Glance, a: Eterm, b: Eterm) -> Option<bool> {
     for (&x, &y) in a.payload().iter().zip(b.payload()) {
         let (x, y) = (Eterm(x), Eterm(y));
-        if x.0 != y.0 && (x.is_word_only_immed() || y.is_word_only_immed() || !knows.equal(x, y)?) {
+        if x.0 != y.0 && (x.is_word_only_immed() || y.is_word_only_immed() || !glance.equal(x, y)?) {
             return Some(false);
         }
     }
@@ -471,9 +433,9 @@ fn is_tuple_key(knows: &mut impl Knows, a: Eterm, b: Eterm) -> Option<bool> {
 
 #[cold]
 #[inline(never)]
-fn flat_key_index_by_value(knows: &mut impl Knows, keys: &[u64], k: Eterm) -> Option<Option<usize>> {
+fn flat_key_index_by_value(glance: &mut Glance, keys: &[u64], k: Eterm) -> Option<Option<usize>> {
     if k.is_bitstring() {
-        let is_short = |kb: &&[u8]| kb.len() < WORD as usize || kb.len() <= WIDE_BYTES && knows.takes(keys.len() * (kb.len() / WORD as usize));
+        let is_short = |kb: &&[u8]| kb.len() < WORD as usize || kb.len() <= WIDE_BYTES && glance.takes(keys.len() * (kb.len() / WORD as usize));
         if let Some(kb) = crate::binary::as_bytes(k).filter(is_short) {
             // (Of most a look at their size and the first bytes is enough.)
             let (mut unread, mut found) = (keys.len(), None);
@@ -497,10 +459,10 @@ fn flat_key_index_by_value(knows: &mut impl Knows, keys: &[u64], k: Eterm) -> Op
                                         unread -= usize::from(b.len() == kb.len());
                                         b == kb
                                     }
-                                    None => match knows.equal(term, k) {
+                                    None => match glance.equal(term, k) {
                                         Some(same) => same,
                                         None => {
-                                            knows.spare(unread * (kb.len() / WORD as usize));
+                                            glance.spare(unread * (kb.len() / WORD as usize));
                                             return None;
                                         }
                                     },
@@ -511,24 +473,24 @@ fn flat_key_index_by_value(knows: &mut impl Knows, keys: &[u64], k: Eterm) -> Op
                     break;
                 }
             }
-            knows.spare(unread * (kb.len() / WORD as usize));
+            glance.spare(unread * (kb.len() / WORD as usize));
             return Some(found);
         }
-    } else if is_short_tuple(k) && knows.takes(keys.len() * k.arity()) {
+    } else if is_short_tuple(k) && glance.takes(keys.len() * k.arity()) {
         let (mut unread, mut found) = (keys.len(), None);
         for (i, &word) in keys.iter().enumerate() {
             let is_like = word != k.0 && Eterm(word).is_boxed() && Eterm(word).header() == k.header();
             unread -= usize::from(is_like);
-            if word == k.0 || is_like && is_tuple_key(knows, Eterm(word), k)? {
+            if word == k.0 || is_like && is_tuple_key(glance, Eterm(word), k)? {
                 found = Some(i);
                 break;
             }
         }
-        knows.spare(unread * k.arity());
+        glance.spare(unread * k.arity());
         return Some(found);
     }
     for (i, &word) in keys.iter().enumerate() {
-        if is_key(knows, Eterm(word), k)? {
+        if is_key(glance, Eterm(word), k)? {
             return Some(Some(i));
         }
     }
@@ -562,7 +524,7 @@ fn ordered_small_key_index(keys: &[u64], k: Eterm) -> Option<usize> {
 }
 
 pub fn get(m: Eterm, k: Eterm) -> Option<Eterm> {
-    look_up(&mut AtOnce, m, k).flatten()
+    look_up(&mut Glance::new(), m, k).unwrap_or_else(|| in_turns::find_at_once(m, k))
 }
 
 /// The same if a quick look settles it.
@@ -575,20 +537,20 @@ pub(crate) fn get_at_a_look(p: &mut crate::process::Process, m: Eterm, k: Eterm)
 
 /// The value of `k` in `m`, if it has that.
 #[inline]
-fn look_up(knows: &mut impl Knows, m: Eterm, k: Eterm) -> Option<Option<Eterm>> {
+fn look_up(glance: &mut Glance, m: Eterm, k: Eterm) -> Option<Option<Eterm>> {
     let Some((keys, values)) = flat_parts(m) else {
-        return look_up_in_tree(knows, m, k);
+        return look_up_in_tree(glance, m, k);
     };
     if k.is_small() && small_key_bounds(keys) && !heap::is_literal(m.ptr_addr()) {
         return Some(ordered_small_key_index(keys, k).map(|i| Eterm(values[i])));
     }
-    Some(knows.index(keys, k)?.map(|i| Eterm(values[i])))
+    Some(glance.index(keys, k)?.map(|i| Eterm(values[i])))
 }
 
-fn look_up_in_tree(knows: &mut impl Knows, m: Eterm, k: Eterm) -> Option<Option<Eterm>> {
-    Some(match place_of(m, knows.hash(k)?) {
-        Place::Leaf(leaf) => (leaf.head() == k || is_key(knows, leaf.head(), k)?).then(|| leaf.tail()),
-        Place::Bucket(entries) => knows.among(entries, k)?.map(|i| Eterm(entries[i][1])),
+fn look_up_in_tree(glance: &mut Glance, m: Eterm, k: Eterm) -> Option<Option<Eterm>> {
+    Some(match place_of(m, glance.key_hash(k)?) {
+        Place::Leaf(leaf) => (leaf.head() == k || is_key(glance, leaf.head(), k)?).then(|| leaf.tail()),
+        Place::Bucket(entries) => glance.among(entries, k)?.map(|i| Eterm(entries[i][1])),
     })
 }
 
@@ -862,9 +824,9 @@ unsafe fn write_flat_entry(map: *mut u64, n: usize, i: usize, (k, v): (Eterm, Et
 }
 
 /// Fast map-key comparator for common flat-map key types (small ints, atoms, short tuples, byte-aligned
-/// binaries) before falling back to [`Knows::order`].
+/// binaries) before falling back to [`Glance::order`].
 #[inline]
-fn cmp_flat_key(knows: &mut impl Knows, a: Eterm, b: Eterm) -> Option<Ordering> {
+fn cmp_flat_key(glance: &mut Glance, a: Eterm, b: Eterm) -> Option<Ordering> {
     if a.0 == b.0 {
         return Some(Ordering::Equal);
     }
@@ -874,7 +836,7 @@ fn cmp_flat_key(knows: &mut impl Knows, a: Eterm, b: Eterm) -> Option<Ordering> 
     if a.is_atom() && b.is_atom() {
         return Some(term::cmp_atoms(a, b));
     }
-    if is_short_tuple(b) && a.is_boxed() && a.header() == b.header() && knows.takes(b.arity()) {
+    if is_short_tuple(b) && a.is_boxed() && a.header() == b.header() && glance.takes(b.arity()) {
         for (&x, &y) in a.payload().iter().zip(b.payload()) {
             let (x, y) = (Eterm(x), Eterm(y));
             if x.0 == y.0 {
@@ -883,7 +845,7 @@ fn cmp_flat_key(knows: &mut impl Knows, a: Eterm, b: Eterm) -> Option<Ordering> 
             if x.is_small() && y.is_small() {
                 return Some((x.0 as i64).cmp(&(y.0 as i64)));
             }
-            let order = knows.order(x, y)?;
+            let order = glance.order(x, y)?;
             if order.is_ne() {
                 return Some(order);
             }
@@ -893,17 +855,17 @@ fn cmp_flat_key(knows: &mut impl Knows, a: Eterm, b: Eterm) -> Option<Ordering> 
     if a.is_bitstring() && b.is_bitstring() {
         if let (Some(ab), Some(bb)) = (crate::binary::as_bytes(a), crate::binary::as_bytes(b)) {
             if ab.len() <= WIDE_BYTES {
-                return knows.takes(ab.len() / WORD as usize).then(|| ab.cmp(bb));
+                return glance.takes(ab.len() / WORD as usize).then(|| ab.cmp(bb));
             }
         }
     }
-    knows.order(a, b)
+    glance.order(a, b)
 }
 
 /// Non-generic two-pointer merge of two already-ordered flat maps into `out` (right wins on
 /// duplicate keys). Returns `None` if the merged entry count exceeds `FLAT_MAX`, or it takes longer to know.
 fn merge_ordered_flat_pairs(
-    knows: &mut impl Knows,
+    glance: &mut Glance,
     lk: &[u64],
     lv: &[u64],
     rk: &[u64],
@@ -919,7 +881,7 @@ fn merge_ordered_flat_pairs(
         // SAFETY: `i < lk.len() == lv.len()`, `j < rk.len() == rv.len()`, and `n < FLAT_MAX`.
         let kl = Eterm(unsafe { *lk.get_unchecked(i) });
         let kr = Eterm(unsafe { *rk.get_unchecked(j) });
-        let entry = match cmp_flat_key(knows, kl, kr)? {
+        let entry = match cmp_flat_key(glance, kl, kr)? {
             Ordering::Less => {
                 let v = Eterm(unsafe { *lv.get_unchecked(i) });
                 i += 1;
@@ -989,26 +951,27 @@ pub(crate) fn merge_ordered_flat(
 }
 
 /// Builds a map from pairs (later duplicates win).
-pub fn from_pairs<A: TermAlloc + ?Sized>(a: &mut A, pairs: &[(Eterm, Eterm)]) -> Eterm {
+pub fn from_pairs<A: TermAlloc + ?Sized>(mut a: &mut A, pairs: &[(Eterm, Eterm)]) -> Eterm {
     if pairs.len() <= FLAT_MAX {
-        // (It knows all.)
-        return flat_from_pairs(a, &mut AtOnce, pairs).unwrap_or(Eterm::NIL);
+        if let Some(map) = flat_from_pairs(a, &mut Glance::new(), pairs) {
+            return map;
+        }
     }
-    build::from_all(a, pairs)
+    build::from_all(&mut a, pairs)
 }
 
 /// [`from_pairs`] for no more than [`FLAT_MAX`] of them.
-pub(crate) fn flat_from_pairs<A: TermAlloc + ?Sized>(a: &mut A, knows: &mut impl Knows, pairs: &[(Eterm, Eterm)]) -> Option<Eterm> {
+pub(crate) fn flat_from_pairs<A: TermAlloc + ?Sized>(a: &mut A, glance: &mut Glance, pairs: &[(Eterm, Eterm)]) -> Option<Eterm> {
     Some(match pairs {
         [] | [_] => make_flat(a, pairs),
-        &[first, second] => match cmp_flat_key(knows, first.0, second.0)? {
+        &[first, second] => match cmp_flat_key(glance, first.0, second.0)? {
             Ordering::Less => make_flat(a, pairs),
             Ordering::Greater => make_flat(a, &[second, first]),
             Ordering::Equal => make_flat(a, &[second]),
         },
         _ => {
             let mut out = [0u8; FLAT_MAX];
-            let kept = sort_flat_pairs_indices(knows, pairs, &mut out)?;
+            let kept = sort_flat_pairs_indices(glance, pairs, &mut out)?;
             make_flat_from(a, out[..kept].iter().map(|&idx| pairs[idx as usize]))
         }
     })
@@ -1023,39 +986,13 @@ pub(crate) fn flat_at_a_look(p: &mut crate::process::Process, pairs: &[(Eterm, E
     map
 }
 
-/// [`from_pairs`] for whoever has the time for all of them.
-fn from_pairs_or_few<A: TermAlloc + ?Sized>(a: &mut A, knows: &mut impl Knows, pairs: &[(Eterm, Eterm)]) -> Option<Eterm> {
-    if pairs.len() <= FLAT_MAX {
-        return flat_from_pairs(a, knows, pairs);
-    }
-    knows.knows_all().then(|| from_pairs(a, pairs))
-}
-
 /// Builds a canonical map from key-value pairs, returning `None` if any two keys are
 /// identical under exact equality (`=:=`). Avoids heap allocations for flat maps (`<= FLAT_MAX`).
 pub fn from_pairs_unique<A: TermAlloc + ?Sized>(a: &mut A, pairs: &[(Eterm, Eterm)]) -> Option<Eterm> {
     if pairs.len() < 2 {
         return Some(make_flat(a, pairs));
     }
-    if pairs.len() == 2 {
-        return match cmp_flat_key(&mut AtOnce, pairs[0].0, pairs[1].0)? {
-            Ordering::Less => Some(make_flat(a, pairs)),
-            Ordering::Greater => Some(make_flat(a, &[pairs[1], pairs[0]])),
-            Ordering::Equal => None,
-        };
-    }
-    if pairs.len() <= FLAT_MAX {
-        let mut out = [0u8; FLAT_MAX];
-        let kept = sort_flat_pairs_indices(&mut AtOnce, pairs, &mut out)?;
-        if kept != pairs.len() {
-            return None;
-        }
-        return Some(make_flat_from(
-            a,
-            out[..kept].iter().map(|&idx| pairs[idx as usize]),
-        ));
-    }
-    let map = build::from_all(a, pairs);
+    let map = from_pairs(a, pairs);
     (size(map) == pairs.len()).then_some(map)
 }
 
@@ -1068,7 +1005,7 @@ struct BinKeyEntry {
 
 /// The order of two binaries of more than eight bytes, of which these are the same.
 #[cold]
-fn cmp_bin_tail(knows: &mut impl Knows, pairs: &[(Eterm, Eterm)], a_idx: u32, b_idx: u32) -> Option<Ordering> {
+fn cmp_bin_tail(glance: &mut Glance, pairs: &[(Eterm, Eterm)], a_idx: u32, b_idx: u32) -> Option<Ordering> {
     let (ka, kb) = (pairs[a_idx as usize].0, pairs[b_idx as usize].0);
     if ka.subtag() == abi::HDR_HEAP_BIN && kb.subtag() == abi::HDR_HEAP_BIN {
         // The next eight bytes tell most apart, without a call.
@@ -1085,10 +1022,10 @@ fn cmp_bin_tail(knows: &mut impl Knows, pairs: &[(Eterm, Eterm)], a_idx: u32, b_
     }
     let a = crate::binary::as_bytes(ka).unwrap_or(&[]);
     if a.len() > WIDE_BYTES {
-        return knows.order(ka, kb);
+        return glance.order(ka, kb);
     }
     let b = crate::binary::as_bytes(kb).unwrap_or(&[]);
-    knows.takes(a.len() / WORD as usize).then(|| a[8..].cmp(&b[8..]))
+    glance.takes(a.len() / WORD as usize).then(|| a[8..].cmp(&b[8..]))
 }
 
 #[cold]
@@ -1170,7 +1107,7 @@ fn insert_sorted_dedup<T: Copy>(
 
 /// Non-generic flat-map key sorter & deduplicator (`2 <= pairs.len() <= FLAT_MAX`).
 /// Writes deduplicated indices into `out[..kept]` in strict Erlang map-key order.
-fn sort_flat_pairs_indices(knows: &mut impl Knows, pairs: &[(Eterm, Eterm)], out: &mut [u8; FLAT_MAX]) -> Option<usize> {
+fn sort_flat_pairs_indices(glance: &mut Glance, pairs: &[(Eterm, Eterm)], out: &mut [u8; FLAT_MAX]) -> Option<usize> {
     // Where an order is not known the sort goes on with any, and nobody gets what it makes.
     let mut all_known = true;
     let mut or_any = |order: Option<Ordering>| {
@@ -1211,7 +1148,7 @@ fn sort_flat_pairs_indices(knows: &mut impl Knows, pairs: &[(Eterm, Eterm)], out
                     } else if l.len <= 8 || r.len <= 8 {
                         l.len.cmp(&r.len)
                     } else {
-                        or_any(cmp_bin_tail(knows, pairs, l.idx, r.idx))
+                        or_any(cmp_bin_tail(glance, pairs, l.idx, r.idx))
                     }
                 });
                 continue;
@@ -1284,7 +1221,7 @@ fn sort_flat_pairs_indices(knows: &mut impl Knows, pairs: &[(Eterm, Eterm)], out
     let mut kept = 0usize;
     for (i, &pair) in pairs.iter().enumerate() {
         insert_sorted_dedup(&mut sorted, &mut kept, (pair.0, i as u32), |l, r| {
-            or_any(cmp_flat_key(knows, l.0, r.0))
+            or_any(cmp_flat_key(glance, l.0, r.0))
         });
     }
     for (slot, item) in out[..kept].iter_mut().zip(&sorted[..kept]) {
@@ -1298,10 +1235,10 @@ fn sort_flat_pairs_indices(knows: &mut impl Knows, pairs: &[(Eterm, Eterm)], out
 pub(crate) fn put_many<A: TermAlloc + ?Sized>(a: &mut A, m: Eterm, pairs: &[(Eterm, Eterm)], exact: bool) -> Result<Eterm, Eterm> {
     let (mut result, mut done) = (m, 0);
     if flat_parts(m).is_some() {
-        (result, done) = put_many_flat(a, &mut AtOnce, m, pairs, exact).expect("it knows all")?;
+        (result, done) = put_many_flat(a, &mut Glance::new(), m, pairs, exact).expect("few and small")?;
     }
     for &(key, value) in &pairs[done..] {
-        result = put_one(a, &mut AtOnce, result, key, value, exact).expect("it knows all").ok_or(key)?;
+        result = put_one(a, &mut Glance::new(), result, key, value, exact).expect("few and small").ok_or(key)?;
     }
     Ok(result)
 }
@@ -1309,7 +1246,7 @@ pub(crate) fn put_many<A: TermAlloc + ?Sized>(a: &mut A, m: Eterm, pairs: &[(Ete
 /// Applies as many of `pairs` as go to a flat map, or are what makes it a tree: the map, and how many.
 fn put_many_flat<A: TermAlloc + ?Sized>(
     a: &mut A,
-    knows: &mut impl Knows,
+    glance: &mut Glance,
     m: Eterm,
     pairs: &[(Eterm, Eterm)],
     exact: bool,
@@ -1317,17 +1254,17 @@ fn put_many_flat<A: TermAlloc + ?Sized>(
     let all = pairs.len();
     let (keys, values) = (flat_keys(m), flat_vals(m));
     if keys.len() > FLAT_MAX {
-        return Some(put_many_large_flat(a, knows, m, pairs, exact)?.map(|m| (m, all)));
+        return Some(put_many_large_flat(a, glance, m, pairs, exact)?.map(|m| (m, all)));
     }
     if keys.is_empty() && all <= FLAT_MAX {
         return Some(match pairs.first() {
             None => Ok((m, 0)),
             Some(first) if exact => Err(first.0),
-            Some(_) => Ok((flat_from_pairs(a, knows, pairs)?, all)),
+            Some(_) => Ok((flat_from_pairs(a, glance, pairs)?, all)),
         });
     }
 
-    let ordered = knows.in_order(m)?;
+    let ordered = glance.in_order(m)?;
     let small_keys = ordered && small_key_bounds(keys);
     let mut replacements = [core::mem::MaybeUninit::uninit(); FLAT_MAX];
     let mut changed = 0u32;
@@ -1337,7 +1274,7 @@ fn put_many_flat<A: TermAlloc + ?Sized>(
         let index = if small_keys && key.is_small() {
             ordered_small_key_index(keys, key)
         } else {
-            knows.index(keys, key)?
+            glance.index(keys, key)?
         };
         if let Some(index) = index {
             let bit = 1 << index;
@@ -1358,7 +1295,7 @@ fn put_many_flat<A: TermAlloc + ?Sized>(
             unsafe { core::slice::from_raw_parts_mut(added.as_mut_ptr().cast(), nadded) };
         let mut twice = None;
         for (i, entry) in added_prefix.iter().enumerate() {
-            if is_key(knows, entry.0, key)? {
+            if is_key(glance, entry.0, key)? {
                 twice = Some(i);
                 break;
             }
@@ -1369,7 +1306,7 @@ fn put_many_flat<A: TermAlloc + ?Sized>(
             let entries = updated_pairs(keys, values, &replacements, changed)
                 .chain(added_prefix.iter().copied())
                 .chain(core::iter::once((key, value)));
-            return Some(Ok((promote_flat(a, knows, entries)?, pos + 1)));
+            return Some(Ok((promote_flat(a, glance, entries)?, pos + 1)));
         } else {
             added[nadded].write((key, value));
             nadded += 1;
@@ -1396,7 +1333,7 @@ fn put_many_flat<A: TermAlloc + ?Sized>(
     let added = unsafe { core::slice::from_raw_parts(added.as_ptr().cast(), nadded) };
     let updated = updated_pairs(keys, values, &replacements, changed);
     if ordered {
-        return Some(Ok((merge_flat(a, knows, keys, updated, added)?, all)));
+        return Some(Ok((merge_flat(a, glance, keys, updated, added)?, all)));
     }
 
     let mut entries = [core::mem::MaybeUninit::uninit(); FLAT_MAX];
@@ -1406,27 +1343,27 @@ fn put_many_flat<A: TermAlloc + ?Sized>(
     }
     // SAFETY: the iterators supplied keys.len() + nadded entries, all written above.
     let entries: &[(Eterm, Eterm)] = unsafe { core::slice::from_raw_parts(entries.as_ptr().cast(), n) };
-    Some(Ok((flat_from_pairs(a, knows, entries)?, all)))
+    Some(Ok((flat_from_pairs(a, glance, entries)?, all)))
 }
 
 /// Merges newly inserted entries with the existing sorted keys directly in the result.
 fn merge_flat(
     a: &mut (impl TermAlloc + ?Sized),
-    knows: &mut impl Knows,
+    glance: &mut Glance,
     mut keys: &[u64],
     mut old: impl ExactSizeIterator<Item = (Eterm, Eterm)>,
     added: &[(Eterm, Eterm)],
 ) -> Option<Eterm> {
     let mut order = [0u8; FLAT_MAX];
     let kept = if added.len() > 1 {
-        sort_flat_pairs_indices(knows, added, &mut order)?
+        sort_flat_pairs_indices(glance, added, &mut order)?
     } else {
         added.len()
     };
     // Each goes after so many of the keys that are left by those before it.
     let mut after = [0u8; FLAT_MAX];
     for (prefix, &added_index) in after.iter_mut().zip(&order[..kept]) {
-        let n = knows.place(keys, added[added_index as usize].0)?;
+        let n = glance.place(keys, added[added_index as usize].0)?;
         *prefix = n as u8;
         keys = &keys[n..];
     }
@@ -1491,18 +1428,18 @@ fn replace_flat(
 #[cold]
 fn put_many_large_flat<A: TermAlloc + ?Sized>(
     a: &mut A,
-    knows: &mut impl Knows,
+    glance: &mut Glance,
     m: Eterm,
     pairs: &[(Eterm, Eterm)],
     exact: bool,
 ) -> Option<Result<Eterm, Eterm>> {
-    if !knows.takes(8 * size(m)) {
+    if !glance.takes(8 * size(m)) {
         return None;
     }
     let mut keys = flat_keys(m).to_vec();
     let mut values = flat_vals(m).to_vec();
     for &(key, value) in pairs {
-        match knows.index(&keys, key)? {
+        match glance.index(&keys, key)? {
             Some(i) => values[i] = value.0,
             None if exact => return Some(Err(key)),
             None => {
@@ -1511,20 +1448,20 @@ fn put_many_large_flat<A: TermAlloc + ?Sized>(
             }
         }
     }
-    let is_in_place = keys.len() == size(m) && knows.in_order(m)?;
+    let is_in_place = keys.len() == size(m) && glance.in_order(m)?;
     let entries = keys.into_iter().zip(values).map(|(key, value)| (Eterm(key), Eterm(value)));
-    Some(Ok(if is_in_place { make_flat_from(a, entries) } else { promote_flat(a, knows, entries)? }))
+    Some(Ok(if is_in_place { make_flat_from(a, entries) } else { promote_flat(a, glance, entries)? }))
 }
 
 fn promote_flat(
     a: &mut (impl TermAlloc + ?Sized),
-    knows: &mut impl Knows,
+    glance: &mut Glance,
     entries: impl Iterator<Item = (Eterm, Eterm)>,
 ) -> Option<Eterm> {
     // The update already resolved duplicate keys by flatmap lookup semantics.
     let mut hashed = Vec::with_capacity(entries.size_hint().0);
     for (key, value) in entries {
-        hashed.push((knows.hash(key)?, key, value));
+        hashed.push((glance.key_hash(key)?, key, value));
     }
     Some(build_hamt(a, &mut hashed, 0, true))
 }
@@ -1662,13 +1599,16 @@ fn emit_edited_node<A: TermAlloc + ?Sized>(
 }
 
 /// `M#{K => V}`.
-pub fn put<A: TermAlloc + ?Sized>(a: &mut A, m: Eterm, k: Eterm, v: Eterm) -> Eterm {
-    // (It knows all, and nothing is missing.)
-    put_one(a, &mut AtOnce, m, k, v, false).flatten().unwrap_or(m)
+pub fn put<A: TermAlloc + ?Sized>(mut a: &mut A, m: Eterm, k: Eterm, v: Eterm) -> Eterm {
+    // (Nothing is missing.)
+    match put_one(a, &mut Glance::new(), m, k, v, false) {
+        Some(map) => map.unwrap_or(m),
+        None => in_turns::put_at_once(&mut a, m, k, v),
+    }
 }
 
 /// `M#{K => V}`, or with `exact` `M#{K := V}`: `Some(None)` if `K` is absent then.
-fn put_one<A: TermAlloc + ?Sized>(a: &mut A, knows: &mut impl Knows, m: Eterm, k: Eterm, v: Eterm, exact: bool) -> Option<Option<Eterm>> {
+fn put_one<A: TermAlloc + ?Sized>(a: &mut A, glance: &mut Glance, m: Eterm, k: Eterm, v: Eterm, exact: bool) -> Option<Option<Eterm>> {
     let (kind, n) = meta(m);
     if kind == KIND_FLAT {
         let n = n as usize;
@@ -1676,8 +1616,8 @@ fn put_one<A: TermAlloc + ?Sized>(a: &mut A, knows: &mut impl Knows, m: Eterm, k
             return Some((!exact).then(|| make_flat(a, &[(k, v)])));
         }
         let is_lit = n > 1 && heap::is_literal(m.ptr_addr());
-        if is_lit && !knows.in_order(m)? {
-            return Some(put_many_flat(a, knows, m, &[(k, v)], exact)?.ok().map(|(m, _)| m));
+        if is_lit && !glance.in_order(m)? {
+            return Some(put_many_flat(a, glance, m, &[(k, v)], exact)?.ok().map(|(m, _)| m));
         }
         let payload = m.payload();
         let ks = &payload[1..1 + n];
@@ -1694,56 +1634,71 @@ fn put_one<A: TermAlloc + ?Sized>(a: &mut A, knows: &mut impl Knows, m: Eterm, k
             }
             (pos < n && ks[pos] == k.0).then_some(pos)
         } else {
-            knows.index(ks, k)?
+            glance.index(ks, k)?
         };
         if let Some(i) = index {
-            return Some(Some(if vs[i] == v.0 { m } else { replace_flat(a, m, n, core::iter::once((i, v))) }));
+            return Some(Some(replace_at(a, m, i, v)));
         }
         if exact {
             return Some(None);
         }
         if !small {
-            pos = knows.place(ks, k)?;
+            pos = glance.place(ks, k)?;
         }
         if n < FLAT_MAX {
-            let p = alloc_flat(a, n + 1);
-            unsafe {
-                let dk = p.add(2);
-                let dv = p.add(3 + n);
-                if pos > 0 {
-                    std::ptr::copy_nonoverlapping(ks.as_ptr(), dk, pos);
-                    std::ptr::copy_nonoverlapping(vs.as_ptr(), dv, pos);
-                }
-                *dk.add(pos) = k.0;
-                *dv.add(pos) = v.0;
-                let tail = n - pos;
-                if tail > 0 {
-                    std::ptr::copy_nonoverlapping(ks.as_ptr().add(pos), dk.add(pos + 1), tail);
-                    std::ptr::copy_nonoverlapping(vs.as_ptr().add(pos), dv.add(pos + 1), tail);
-                }
-            }
-            return Some(Some(Eterm::make_boxed(p)));
+            return Some(Some(insert_at(a, m, pos, k, v)));
         }
         let entries = ks.iter().zip(vs).map(|(&key, &value)| (Eterm(key), Eterm(value)));
-        return promote_flat(a, knows, entries.chain(core::iter::once((k, v)))).map(Some);
+        return promote_flat(a, glance, entries.chain(core::iter::once((k, v)))).map(Some);
     }
     if kind != KIND_ROOT {
         // Debug BIFs can expose interior nodes as standalone maps.
-        if exact && look_up_in_tree(knows, m, k)?.is_none() {
+        if exact && look_up_in_tree(glance, m, k)?.is_none() {
             return Some(None);
         }
-        let mut pairs = entries_of_few(knows, m)?;
+        let mut pairs = entries_of_few(glance, m)?;
         pairs.push((k, v));
-        return from_pairs_or_few(a, knows, &pairs).map(Some);
+        return flat_from_pairs(a, glance, &pairs).map(Some);
     }
-    let hash = knows.hash(k)?;
-    hamt_update(a, knows, m, k, v, hash, exact)
+    let hash = glance.key_hash(k)?;
+    hamt_update(a, &mut By::Look(glance), m, k, v, hash, exact)
 }
 
-/// The entries of an interior node, if whoever asks has the time for all.
-fn entries_of_few(knows: &mut impl Knows, m: Eterm) -> Option<Vec<(Eterm, Eterm)>> {
+/// A flat map with another value for its key `i`.
+fn replace_at<A: TermAlloc + ?Sized>(a: &mut A, m: Eterm, i: usize, v: Eterm) -> Eterm {
+    let values = flat_vals(m);
+    if values[i] == v.0 { m } else { replace_flat(a, m, values.len(), core::iter::once((i, v))) }
+}
+
+/// A flat map with room for a key before its key `pos`.
+fn insert_at<A: TermAlloc + ?Sized>(a: &mut A, m: Eterm, pos: usize, k: Eterm, v: Eterm) -> Eterm {
+    let (ks, vs) = (flat_keys(m), flat_vals(m));
+    let n = ks.len();
+    assert!(pos <= n && n == vs.len());
+    let p = alloc_flat(a, n + 1);
+    // SAFETY: `pos` is no more than the `n` there are, and there is room for one more.
+    unsafe {
+        let dk = p.add(2);
+        let dv = p.add(3 + n);
+        if pos > 0 {
+            std::ptr::copy_nonoverlapping(ks.as_ptr(), dk, pos);
+            std::ptr::copy_nonoverlapping(vs.as_ptr(), dv, pos);
+        }
+        *dk.add(pos) = k.0;
+        *dv.add(pos) = v.0;
+        let tail = n - pos;
+        if tail > 0 {
+            std::ptr::copy_nonoverlapping(ks.as_ptr().add(pos), dk.add(pos + 1), tail);
+            std::ptr::copy_nonoverlapping(vs.as_ptr().add(pos), dv.add(pos + 1), tail);
+        }
+    }
+    Eterm::make_boxed(p)
+}
+
+/// The entries of an interior node, if they and one more are few.
+fn entries_of_few(glance: &mut Glance, m: Eterm) -> Option<Vec<(Eterm, Eterm)>> {
     let entries = entries(m);
-    knows.takes(8 * entries.len()).then_some(entries)
+    (entries.len() < FLAT_MAX && glance.takes(8 * entries.len())).then_some(entries)
 }
 
 /// One walk from the root to `key`'s slot, then path copying. With `exact` (`M#{K := V}`)
@@ -1751,7 +1706,7 @@ fn entries_of_few(knows: &mut impl Knows, m: Eterm) -> Option<Vec<(Eterm, Eterm)
 /// and searches once instead of a lookup followed by a second, inserting walk.
 fn hamt_update<A: TermAlloc + ?Sized>(
     a: &mut A,
-    knows: &mut impl Knows,
+    by: &mut By,
     map: Eterm,
     key: Eterm,
     value: Eterm,
@@ -1766,7 +1721,7 @@ fn hamt_update<A: TermAlloc + ?Sized>(
         let (kind, x) = meta(node);
         if kind == KIND_COLL {
             let entries = node.payload()[1..].as_chunks::<2>().0;
-            let found = knows.among(entries, key)?;
+            let found = by.among(entries, key)?;
             let added = found.is_none();
             if added && exact {
                 return Some(None);
@@ -1803,7 +1758,7 @@ fn hamt_update<A: TermAlloc + ?Sized>(
         }
         let child = node.word_term(1 + usize::from(kind == KIND_ROOT) + pos);
         if child.is_cons() {
-            if knows.is_there(child.head(), key)? {
+            if by.is_there(child.head(), key)? {
                 if child.tail() == value {
                     return Some(Some(map));
                 }
@@ -1812,7 +1767,7 @@ fn hamt_update<A: TermAlloc + ?Sized>(
             if exact {
                 return Some(None);
             }
-            let old_hash = knows.hash_there(child.head())?;
+            let old_hash = by.hash_there(child.head())?;
             break (split_hamt_leaf(a, child, old_hash, key, value, hash, depth as u32), true);
         }
         node = child;
@@ -1887,53 +1842,63 @@ fn split_hamt_leaf<A: TermAlloc + ?Sized>(
 }
 
 /// `maps:remove/2`.
-pub fn remove<A: TermAlloc + ?Sized>(a: &mut A, m: Eterm, k: Eterm) -> Eterm {
-    // (It knows all.)
-    take_one(a, &mut AtOnce, m, k).flatten().map_or(m, |(_, map)| map)
+pub fn remove<A: TermAlloc + ?Sized>(mut a: &mut A, m: Eterm, k: Eterm) -> Eterm {
+    match take_one(a, &mut Glance::new(), m, k) {
+        Some(taken) => taken.map_or(m, |(_, map)| map),
+        None => in_turns::remove_at_once(&mut a, m, k),
+    }
 }
 
 /// Removes one key and returns its original value together with the new map.
-fn take_one<A: TermAlloc + ?Sized>(a: &mut A, knows: &mut impl Knows, m: Eterm, k: Eterm) -> Option<Option<(Eterm, Eterm)>> {
+fn take_one<A: TermAlloc + ?Sized>(a: &mut A, glance: &mut Glance, m: Eterm, k: Eterm) -> Option<Option<(Eterm, Eterm)>> {
     if let Some((keys, values)) = flat_parts(m) {
-        if keys.len() > FLAT_MAX && !knows.takes(8 * keys.len()) {
+        if keys.len() > FLAT_MAX && !glance.takes(8 * keys.len()) {
             return None;
         }
-        let Some(removed) = knows.index(keys, k)? else { return Some(None) };
-        let remaining = (0..keys.len() - 1).map(|i| {
-            let i = i + usize::from(i >= removed);
-            (Eterm(keys[i]), Eterm(values[i]))
-        });
-        let map = if knows.in_order(m)? {
-            make_flat_from(a, remaining)
-        } else if remaining.len() > FLAT_MAX {
-            promote_flat(a, knows, remaining)?
+        let Some(removed) = glance.index(keys, k)? else { return Some(None) };
+        let map = if glance.in_order(m)? {
+            without_entry(a, m, removed)
         } else {
-            flat_from_pairs(a, knows, &remaining.collect::<Vec<_>>())?
+            let remaining: Vec<_> = remaining(keys, values, removed).collect();
+            if remaining.len() > FLAT_MAX { promote_flat(a, glance, remaining.into_iter())? } else { flat_from_pairs(a, glance, &remaining)? }
         };
         return Some(Some((Eterm(values[removed]), map)));
     }
-    let hash = knows.hash(k)?;
+    let hash = glance.key_hash(k)?;
     if meta(m).0 != KIND_ROOT {
         // The debug BIF exposes internal nodes. Preserve rebuilding an
         // ordinary map when an exposed node is edited as a standalone term.
         let (removed, value) = match place_of(m, hash) {
-            Place::Leaf(leaf) if is_key(knows, leaf.head(), k)? => (leaf.head(), leaf.tail()),
+            Place::Leaf(leaf) if is_key(glance, leaf.head(), k)? => (leaf.head(), leaf.tail()),
             Place::Leaf(_) => return Some(None),
-            Place::Bucket(entries) => match knows.among(entries, k)? {
+            Place::Bucket(entries) => match glance.among(entries, k)? {
                 Some(i) => (Eterm(entries[i][0]), Eterm(entries[i][1])),
                 None => return Some(None),
             },
         };
-        let mut entries = entries_of_few(knows, m)?;
+        let mut entries = entries_of_few(glance, m)?;
         entries.retain(|&(key, _)| key != removed);
-        return Some(Some((value, from_pairs_or_few(a, knows, &entries)?)));
+        return Some(Some((value, flat_from_pairs(a, glance, &entries)?)));
     }
-    hamt_take(a, knows, m, k, hash)
+    hamt_take(a, &mut By::Look(glance), m, k, hash)
+}
+
+/// The entries of a flat map but for number `removed`.
+fn remaining(keys: &'static [u64], values: &'static [u64], removed: usize) -> impl ExactSizeIterator<Item = (Eterm, Eterm)> {
+    (0..keys.len() - 1).map(move |i| {
+        let i = i + usize::from(i >= removed);
+        (Eterm(keys[i]), Eterm(values[i]))
+    })
+}
+
+/// A flat map with its keys in order, without its entry `removed`.
+fn without_entry<A: TermAlloc + ?Sized>(a: &mut A, m: Eterm, removed: usize) -> Eterm {
+    make_flat_from(a, remaining(flat_keys(m), flat_vals(m), removed))
 }
 
 fn hamt_take<A: TermAlloc + ?Sized>(
     a: &mut A,
-    knows: &mut impl Knows,
+    by: &mut By,
     map: Eterm,
     key: Eterm,
     hash: u64,
@@ -1945,7 +1910,7 @@ fn hamt_take<A: TermAlloc + ?Sized>(
         let (kind, x) = meta(node);
         if kind == KIND_COLL {
             let entries = node.payload()[1..].as_chunks::<2>().0;
-            let Some(index) = knows.among(entries, key)? else { return Some(None) };
+            let Some(index) = by.among(entries, key)? else { return Some(None) };
             let [word, value] = entries[index];
             break (Eterm(word), Eterm(value), Some((entries, index)));
         }
@@ -1960,7 +1925,7 @@ fn hamt_take<A: TermAlloc + ?Sized>(
         let child = node.word_term(1 + usize::from(kind == KIND_ROOT) + pos);
         if child.is_cons() {
             let stored_key = child.head();
-            if !knows.is_there(stored_key, key)? {
+            if !by.is_there(stored_key, key)? {
                 return Some(None);
             }
             break (stored_key, child.tail(), None);
@@ -1978,7 +1943,9 @@ fn hamt_take<A: TermAlloc + ?Sized>(
                 len += 1;
             }
         });
-        return Some(Some((value, flat_from_pairs(a, knows, &entries[..len])?)));
+        // (Of one that is known this is not asked for.)
+        let By::Look(glance) = by else { return None };
+        return Some(Some((value, flat_from_pairs(a, glance, &entries[..len])?)));
     }
 
     let mut replacement = collision.map(|(entries, removed)| {
@@ -2038,13 +2005,13 @@ mod tests {
 
     // What a process does, for whoever cannot stop.
     fn take(h: &mut HeapFrag, m: Eterm, k: Eterm) -> Option<(Eterm, Eterm)> {
-        take_one(h, &mut AtOnce, m, k).unwrap()
+        take_one(h, &mut Glance::new(), m, k).unwrap()
     }
     fn hamt_take(h: &mut HeapFrag, m: Eterm, k: Eterm, hash: u64) -> Option<(Eterm, Eterm)> {
-        super::hamt_take(h, &mut AtOnce, m, k, hash).unwrap()
+        super::hamt_take(h, &mut By::Look(&mut Glance::new()), m, k, hash).unwrap()
     }
     fn hamt_put(h: &mut HeapFrag, m: Eterm, k: Eterm, v: Eterm, hash: u64) -> Eterm {
-        hamt_update(h, &mut AtOnce, m, k, v, hash, false).unwrap().unwrap()
+        hamt_update(h, &mut By::Look(&mut Glance::new()), m, k, v, hash, false).unwrap().unwrap()
     }
 
     #[test]
@@ -2909,7 +2876,7 @@ mod tests {
         let (lk, lv) = flat_parts(ml).unwrap();
         let (rk, rv) = flat_parts(mr).unwrap();
         let mut out = [core::mem::MaybeUninit::<(Eterm, Eterm)>::uninit(); FLAT_MAX];
-        let n = merge_ordered_flat_pairs(&mut AtOnce, lk, lv, rk, rv, &mut out).expect("30 <= FLAT_MAX");
+        let n = merge_ordered_flat_pairs(&mut Glance::new(), lk, lv, rk, rv, &mut out).expect("30 <= FLAT_MAX");
         assert_eq!(n, 30);
         let merged_slice = unsafe { core::slice::from_raw_parts(out.as_ptr().cast(), n) };
         let merged = make_flat(&mut heap, merged_slice);
@@ -2923,7 +2890,7 @@ mod tests {
             .collect();
         let mr_over = from_pairs(&mut heap, &right_overflow);
         let (rko, rvo) = flat_parts(mr_over).unwrap();
-        assert!(merge_ordered_flat_pairs(&mut AtOnce, lk, lv, rko, rvo, &mut out).is_none());
+        assert!(merge_ordered_flat_pairs(&mut Glance::new(), lk, lv, rko, rvo, &mut out).is_none());
     }
 
     #[test]
@@ -2955,7 +2922,7 @@ mod tests {
             (a_ok, Eterm::small(77)), // duplicate <=8B: last wins
         ];
         let mut out = [0u8; FLAT_MAX];
-        let kept = sort_flat_pairs_indices(&mut AtOnce, &atom_pairs, &mut out).unwrap();
+        let kept = sort_flat_pairs_indices(&mut Glance::new(), &atom_pairs, &mut out).unwrap();
         assert_eq!(kept, 9);
         for w in 0..kept - 1 {
             let ka = atom_pairs[out[w] as usize].0;
@@ -3014,7 +2981,7 @@ mod tests {
             (more[5], Eterm::small(12)),
             (more[2], Eterm::small(13)),
         ];
-        let kept_bin = sort_flat_pairs_indices(&mut AtOnce, &bin_pairs, &mut out).unwrap();
+        let kept_bin = sort_flat_pairs_indices(&mut Glance::new(), &bin_pairs, &mut out).unwrap();
         assert_eq!(kept_bin, 13);
         for w in 0..kept_bin - 1 {
             let ka = bin_pairs[out[w] as usize].0;

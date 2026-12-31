@@ -16,7 +16,6 @@ use crate::bif::{set_trap, take_trap, Exc, BIF_RECORD_UPDATE};
 use crate::heap::{TermAlloc, TupleBuilder};
 use crate::map;
 use crate::process::Process;
-use crate::scope::Walk;
 use crate::term::{self, header, Eterm};
 use beamc_core::abi;
 use core::cmp::Ordering;
@@ -302,7 +301,7 @@ pub(crate) fn update_in_turns(p: &mut Process, rec: Eterm, updates: Updates) -> 
     };
     let mut walk = term::Turn::new(p);
     let done = loop {
-        if !walk.words(2) {
+        if !walk.walk().goes(2) {
             break false;
         }
         let at = state.record.filled() - FIXED;
@@ -325,7 +324,7 @@ pub(crate) fn update_in_turns(p: &mut Process, rec: Eterm, updates: Updates) -> 
                 first: None,
                 open: None,
             });
-            match wrong.look(names, updates, &mut walk) {
+            match wrong.look(names, updates, walk.walk()) {
                 Some(true) => break true,
                 Some(false) => {}
                 None => break false,
@@ -344,7 +343,7 @@ pub(crate) fn update_in_turns(p: &mut Process, rec: Eterm, updates: Updates) -> 
 
 impl Wrong {
     /// Looks at one more name or update: whether that was all, or `None` if `walk` stops before that is known.
-    fn look(&mut self, names: &[u64], updates: Updates, walk: &mut term::Turn) -> Option<bool> {
+    fn look(&mut self, names: &[u64], updates: Updates, walk: &mut crate::scope::Paced) -> Option<bool> {
         if let Some(&name) = names.get(self.named) {
             self.names.insert(Eterm(name).atom_id());
             self.named += 1;

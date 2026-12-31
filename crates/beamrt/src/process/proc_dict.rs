@@ -4,7 +4,7 @@
 
 use crate::heap::{release_vec_step, Returned};
 use crate::scheduler::COPY_BYTES_PER_WORK;
-use crate::scope::{Few, Walk};
+use crate::scope::Paced;
 use crate::term::{self, Comparison, Eterm, Glance, Hashing};
 
 const SMALL_CAPACITY: usize = 8;
@@ -111,9 +111,9 @@ pub(crate) struct Seek {
 }
 
 /// `go` goes through as many words as `budget` is worth.
-fn walk<T>(budget: &mut usize, go: impl FnOnce(&mut Few) -> T) -> T {
+fn walk<T>(budget: &mut usize, go: impl FnOnce(&mut Paced) -> T) -> T {
     const WORDS: usize = crate::scope::WORDS_PER_RED / crate::scheduler::COPY_WORK_PER_RED;
-    let mut few = Few::new(budget.saturating_mul(WORDS));
+    let mut few = Paced::new(budget.saturating_mul(WORDS));
     let result = go(&mut few);
     *budget = few.rest() / WORDS;
     result
@@ -134,7 +134,7 @@ impl Seek {
         if self.hashing.is_none() {
             let mut glance = Glance::new();
             let hash = hash_at_a_look(key, &mut glance);
-            walk(budget, |walk| walk.took(glance.gone(), glance.gone() + crate::scope::WORD));
+            walk(budget, |walk| walk.took(glance.gone() + crate::scope::WORD));
             if hash.is_some() {
                 return hash;
             }

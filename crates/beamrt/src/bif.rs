@@ -1703,7 +1703,7 @@ fn b_subtract(p: &mut Process, a: &[Eterm]) -> BifResult {
         let hash = if value.is_word_only_immed() { Some(value.0) } else { term::hash_at_a_look(value, map::KEY_SEED, &mut room) };
         charge(p, ((term::A_LOOK - room) / crate::scope::PER_RED) as i64);
         hash.and_then(|hash| counts.glimpse(value, hash))
-            .or_else(|| counts.find(value, hash, map::KEY_SEED, |hash| hash, &mut term::Turn::new(p)))
+            .or_else(|| counts.find(value, hash, map::KEY_SEED, |hash| hash, term::Turn::new(p).walk()))
     }
     let mut state = take_trap::<SubtractState>(p, BIF_SUBTRACT)
         .map(|state| *state)
@@ -3760,7 +3760,7 @@ fn list_entries(
         let had = p.ctx.reds_left;
         if let Some((key, value)) = entry {
             let is_wanted = match wanted {
-                Some(wanted) => term::equal_with(value, wanted, &mut entries.comparison, &mut term::Turn::new(p)),
+                Some(wanted) => term::equal_with(value, wanted, &mut entries.comparison, term::Turn::new(p).walk()),
                 None => Some(true),
             };
             match is_wanted {
