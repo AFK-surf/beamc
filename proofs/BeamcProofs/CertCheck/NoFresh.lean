@@ -314,9 +314,10 @@ theorem mapGetElements_key {ds pa : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {t : 
         have hc1 : c1 = 11#u32 := by
           unfold encode.serialize_prim at hser
           obtain ⟨i, hi, hser⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hser
-          have e := Prod.mk.inj (Result.ok_injective hser)
-          unfold BeamcCore.Opt.ssa.prim_opcode BeamcCore.Opt.ssa.PRIM_MAP_GET_ELEMENTS at hi
-          exact e.1.symm.trans (Result.ok_injective hi)
+          simp only [Result.ok.injEq, Prod.mk.injEq] at hser
+          rw [← hser.1]
+          simp only [ssa.prim_opcode, ssa.PRIM_MAP_GET_ELEMENTS, Result.ok.injEq] at hi
+          exact hi.symm
         subst hc1
         obtain ⟨i1, hi1, hk1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk1
         obtain ⟨k0, hk0, hk1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk1
