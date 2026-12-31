@@ -108,40 +108,18 @@ pub(crate) struct Seek {
     hash: Option<u64>,
     hashing: Option<Box<Hashing>>,
     comparison: Option<Box<Comparison>>,
-    /// Work beyond the budget it was done with: what is begun at the end of one is finished. It is taken off the next.
-    owed: usize,
 }
 
-/// `go` goes through as many words as `budget` is worth, and `owed` is what it goes through beyond that.
-fn walk<T>(budget: &mut usize, owed: &mut usize, go: impl FnOnce(&mut Few) -> T) -> T {
+/// `go` goes through as many words as `budget` is worth.
+fn walk<T>(budget: &mut usize, go: impl FnOnce(&mut Few) -> T) -> T {
     const WORDS: usize = crate::scope::WORDS_PER_RED / crate::scheduler::COPY_WORK_PER_RED;
     let mut few = Few::new(budget.saturating_mul(WORDS));
     let result = go(&mut few);
-    let gone = few.gone().div_ceil(WORDS);
-    *owed += gone.saturating_sub(*budget);
-    *budget = budget.saturating_sub(gone);
+    *budget = few.rest() / WORDS;
     result
 }
 
 impl Seek {
-    /// For another key.
-    pub(crate) fn renew(&mut self) {
-        *self = Self { owed: self.owed, ..Self::default() };
-    }
-
-    /// Takes what is owed off `budget`; whether some of that is left.
-    fn pays(&mut self, budget: &mut usize) -> bool {
-        let paid = self.owed.min(*budget);
-        self.owed -= paid;
-        *budget -= paid;
-        *budget != 0
-    }
-
-    /// The reductions owed for the last of the work.
-    pub(crate) fn owed(&self) -> i64 {
-        (self.owed / crate::scheduler::COPY_WORK_PER_RED) as i64
-    }
-
     fn is_equal(&mut self, a: Eterm, b: Eterm, budget: &mut usize) -> Option<bool> {
         if a.0 == b.0 {
             return Some(true);
@@ -149,20 +127,20 @@ impl Seek {
         if a.is_word_only_immed() || b.is_word_only_immed() {
             return Some(false);
         }
-        walk(budget, &mut self.owed, |walk| term::equal_with(a, b, &mut self.comparison, walk))
+        walk(budget, |walk| term::equal_with(a, b, &mut self.comparison, walk))
     }
 
     fn hash(&mut self, key: Eterm, budget: &mut usize) -> Option<u64> {
         if self.hashing.is_none() {
             let mut glance = Glance::new();
             let hash = hash_at_a_look(key, &mut glance);
-            walk(budget, &mut self.owed, |walk| walk.took(glance.gone(), glance.gone() + crate::scope::WORD));
+            walk(budget, |walk| walk.took(glance.gone(), glance.gone() + crate::scope::WORD));
             if hash.is_some() {
                 return hash;
             }
         }
         let hashing = self.hashing.get_or_insert_with(|| Box::new(Hashing::of(key, HASH_SEED)));
-        let hash = walk(budget, &mut self.owed, |walk| hashing.finish(walk))?;
+        let hash = walk(budget, |walk| hashing.finish(walk))?;
         self.hashing = None;
         Some(hash)
     }
@@ -385,9 +363,6 @@ impl ProcDict {
     /// whole call is done.
     #[cold]
     pub(crate) fn seek(&self, key: Eterm, seek: &mut Seek, budget: &mut usize) -> Option<Option<usize>> {
-        if !seek.pays(budget) {
-            return None;
-        }
         if let Some(found) = seek.found {
             return Some(found);
         }

@@ -143,7 +143,7 @@ impl Answer {
                         None => {
                             let key = keys.head();
                             let found = p.dict.seek(key, &mut self.seek, budget)?;
-                            self.seek.renew();
+                            self.seek = Seek::default();
                             *budget = budget.saturating_sub(ELEMENT);
                             let value = found.filter(|_| !p.sensitive).map(|i| p.dict.value(i));
                             *self.had.insert(value.unwrap_or(Eterm::UNDEFINED))

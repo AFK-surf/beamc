@@ -270,6 +270,14 @@ impl Few {
     pub(crate) fn gone(&self) -> usize {
         self.gone.div_ceil(WORD) as usize
     }
+
+    /// The words that are left. What was gone through beyond all of them is charged to the running process.
+    pub(crate) fn rest(self) -> usize {
+        if self.gone > self.most {
+            crate::account::charge_running(((self.gone - self.most) / PER_RED) as i64);
+        }
+        (self.most.saturating_sub(self.gone) / WORD) as usize
+    }
 }
 
 impl Walk for Few {

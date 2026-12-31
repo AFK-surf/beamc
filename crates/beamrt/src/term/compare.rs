@@ -334,9 +334,9 @@ impl Glance {
     #[cold]
     #[inline(never)]
     pub(super) fn go_on<T>(&mut self, go: impl FnOnce(&mut scope::Few) -> Option<T>) -> Option<T> {
-        let mut words = (self.look.room / scope::WORD) as usize;
-        let found = go(&mut scope::Few(&mut words));
-        self.look.room = words as u64 * scope::WORD;
+        let mut few = scope::Few::new((self.look.room / scope::WORD) as usize);
+        let found = go(&mut few);
+        self.look.room = few.rest() as u64 * scope::WORD;
         found
     }
 

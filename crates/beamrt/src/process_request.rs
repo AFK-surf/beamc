@@ -851,7 +851,7 @@ fn read_items(process: &mut Process, items: Eterm) -> Result<(Question, OwnedTer
                     }
                     keys.push(&mut copies.out, copy.take()?);
                 }
-                seek.renew();
+                *seek = Seek::default();
                 Some(())
             });
             if read.is_none() {
@@ -986,7 +986,7 @@ fn info_of_list(process: &mut Process, target: Eterm, items: Eterm) -> BifResult
                         value
                     }
                 };
-                told.seek.renew();
+                told.seek = Seek::default();
                 Some(value)
             });
             let Some(value) = value else {

@@ -3713,7 +3713,6 @@ fn with_key(p: &mut Process, key: Eterm, what: WithKey) -> BifResult {
         }
     });
     let Some(before) = done else { return Err(set_trap(p, BIF_DICTIONARY, seek)) };
-    charge(p, seek.owed());
     if p.dict.has_old() {
         p.pending_work |= crate::process::WORK_COPY_CLEANUP;
     }
