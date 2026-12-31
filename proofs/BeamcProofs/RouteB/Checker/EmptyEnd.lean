@@ -246,7 +246,7 @@ theorem macro_label {l : U32} (hop : c.op = .Label l) (ne : c.pos.val ≠ (τ.st
     · exact h
   obtain ⟨m, rfl⟩ : ∃ m, i = m + 1 := ⟨i - 1, by omega⟩
   have om := over m (by omega) (Nat.lt_succ_self m)
-  refine ⟨⟨hcut, (arr_absorbed hsb haw om.np ?_).symm⟩, h3, fun m a b =>
+  refine ⟨⟨hcut, (arr_absorbed hsb haw om.np ?_ om.nh).symm⟩, h3, fun m a b =>
     ⟨(over m a b).call, (over m a b).nu, (over m a b).ncmp⟩⟩
   rintro ⟨op, h4, he⟩
   obtain ⟨hfn, ca, q, hpc, hr, -⟩ := om.goto

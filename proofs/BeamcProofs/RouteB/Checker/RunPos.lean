@@ -143,14 +143,13 @@ theorem pos_between {st : Nat → MachEv.State World} {n k j : Nat} (h : AtWalk 
 /-- **From a walk boundary of an infinite run to a later boundary** (`WalkReach.later_of_tgtPc`). -/
 theorem later_of_atWalk {st : Nat → MachEv.State World} {k : Nat} (h : AtWalk P st (k + 1) k)
     (step : ∀ g, g < P.nfun → ∀ i, ¬ B P st (i + 1) → AbsorbedAt P st g i)
-    (back : ∀ i sb, AtStub P (st i) sb → ∃ j, i < j ∧ AtBack P (st j) sb) : ∃ k', k < k' ∧ B P st k' := by
-  obtain ⟨⟨g, pin, ci, y, hlt, hg, -, -, ht, -, -, cutLabel, moved, notEdge, tail, hnd⟩⟩ := h
+    (back : ∀ i sb, AtStub P (st i) sb → ∃ j, i < j ∧ AtBack P (st j) sb)
+    (hndInf : ∀ i, AtHandlerResolver P (st i) → (st (i + 1)).m.regs P.arch.retReg = 0 →
+      HandlerJump P (st (i + 2))) : ∃ k', k < k' ∧ B P st k' := by
+  obtain ⟨⟨g, pin, ci, y, hlt, hg, -, -, ht, -, -, cutLabel, moved, notEdge, tail, -⟩⟩ := h
   by_contra no
   exact no (later_of_tgtPc hlt hg (fun i hi => step g hlt i fun hb => no ⟨i + 1, by omega, hb⟩) back ht cutLabel moved
-    notEdge (fun c d hc tl => tail c d hc tl (Nat.lt_succ_self k))
-    (fun i hr z => by
-      have := (hnd i (by omega) hr z).2
-      exact (this (by omega)).2))
+    notEdge (fun c d hc tl => tail c d hc tl (Nat.lt_succ_self k)) hndInf)
 
 /-- **Where a run is at every position up to `n`**, given at every boundary a walk position, or an op of a propagation
 code whose step ends at a boundary (UNW-BOUNDARY). -/
@@ -203,7 +202,7 @@ theorem called_of_pos {mabi : MachEv.Abi} {s0 : MachEv.State World} (hP : Produc
     {τ : BeamcProofs.Top.Traj (BeamcProofs.RouteB.Checker.CutWholeRuns.edgeW P mabi) s0} {i : Nat}
     (hin : BeamcProofs.Top.InLen τ.len i) (h : Pos P τ.st i) (out : ¬ InStub P τ.st i) {c : MachEv.Callee}
     (hc : P.tbl.calleeAt P.prog (τ.st i).func (τ.st i).m.pc = some c) : Produced P (τ.st i) := by
-  rcases h with ⟨hfn, ca, q, hp, hr, -⟩ | ⟨hlt, hfn, ci, hs, j, ca, hj, hC, hp⟩ | h | h | h | h
+  rcases h with ⟨hfn, ca, q, hp, hr, -⟩ | ⟨hlt, hfn, ci, hs, j, ca, hj, hC, hp⟩ | h | h | h | h | ⟨i0, h1, h2, hr, z⟩
   · exfalso
     have hop : P.prog.opAt (τ.st i).func (τ.st i).m.pc = some ca.op := call_opAt ca hfn hp
     unfold MachEv.AbiTable.calleeAt at hc
@@ -220,5 +219,6 @@ theorem called_of_pos {mabi : MachEv.Abi} {s0 : MachEv.State World} (hP : Produc
   · rw [noCall_of_prop h] at hc; cases hc
   · exact absurd h out
   · rw [(window_state hP hin h).2] at hc; cases hc
+  · rw [(handler_state hP hin h1 h2 hr z).2.1] at hc; cases hc
 
 end BeamcProofs.RouteB.Checker.RunPos

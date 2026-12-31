@@ -85,19 +85,21 @@ theorem arr_window {k : Nat} (hc : Cut P st k) (hp : ¬ InProp P st k) (h : Past
 /-- **Where a callee returned.** -/
 theorem arr_ret {i : Nat} (hc : Cut P st (i + 1)) (hp : ¬ InProp P st (i + 1)) (he : AtEnd P (st i))
     (hf : (st (i + 1)).frames.length < (st i).frames.length) : arr P st (i + 1) = 1 :=
-  arr_one hc hp (.inr (.inr (.inr ⟨i, rfl, he, hf⟩)))
+  arr_one hc hp (.inr (.inr (.inr (.inl ⟨i, rfl, he, hf⟩))))
 
 /-- **Over an absorbed op nothing is left**: the arriving path's `End Edge` is the macro step. -/
 theorem arr_absorbed {i : Nat} (hs : ¬ StubBack P st (i + 1)) (hw : ¬ AfterWindow P st (i + 1))
-    (hpr : ¬ Produced P (st i)) (he : ¬ AtEnd P (st i)) : arr P st (i + 1) = 0 := by
+    (hpr : ¬ Produced P (st i)) (he : ¬ AtEnd P (st i)) (nh : ¬ HandlerJump P (st i)) : arr P st (i + 1) = 0 := by
   refine if_neg ?_
-  rintro ⟨-, -, h | h | ⟨i', h, h', -⟩ | ⟨i', h, h', -⟩⟩
+  rintro ⟨-, -, h | h | ⟨i', h, h', -⟩ | ⟨i', h, h', -⟩ | ⟨i', h, h', -⟩⟩
   · exact hs h
   · exact hw h.1
   · obtain rfl : i' = i := by omega
     exact hpr h'
   · obtain rfl : i' = i := by omega
     exact he h'
+  · obtain rfl : i' = i := by omega
+    exact nh h'
 
 /-- **A `LeadOp` is the next call**: its first step is empty. -/
 theorem lead_one {len : Option Nat} {k i : Nat} (hp : ¬ InProp P st k) (hki : k ≤ i)

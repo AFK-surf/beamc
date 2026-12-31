@@ -413,6 +413,45 @@ theorem silent_off {s s' : MachEv.State World} {tr : Trace}
   | rtCall _ hc => rw [off] at hc; cases hc
   | _ => rfl
 
+/-- **A raised `try/catch` `ApplyMfa` handler check**: its `CmpRI` (`i + 1`) and `Jcc Eq` (`i + 2`) are running,
+at no runtime call, and the `Jcc Eq` is a `HandlerJump`. -/
+theorem handler_state (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : Nat}
+    (hin : InLen τ.len j) (hij : i < j) (hj3 : j < i + 3)
+    (hres : AtHandlerResolver P (τ.st i)) (z : (τ.st (i + 1)).m.regs P.arch.retReg = 0) :
+    (τ.st j).outcome = .running ∧ P.tbl.calleeAt P.prog (τ.st j).func (τ.st j).m.pc = none ∧
+      (j = i + 2 → HandlerJump P (τ.st (i + 2))) := by
+  obtain ⟨⟨c, hcal, hcr⟩, q, hq, hshape⟩ := hres
+  obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hcal (τ.step i (hin.le (by omega)))
+  obtain ⟨hres', hrun1, -⟩ := hrow
+  rw [hP.next c hcr] at hres'
+  obtain ⟨hpc1, hfn1, -⟩ := hres'
+  obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st i).func]? = some ops := by
+    cases hf' : P.prog.funcs[(τ.st i).func]? with
+    | some ops => exact ⟨ops, rfl⟩
+    | none => simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hf'] at hcal
+  have hmf := hP.ops _ _ hops
+  subst hmf
+  obtain ⟨hcmp, l1, -, hjcc, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hshape
+  have at_ : ∀ m, P.prog.opAt (τ.st i).func m = (P.W (τ.st i).func).mf.ops.val[m]? := by
+    intro m; simp [MachEv.Prog.opAt, hops]
+  have ho1 : P.prog.opAt (τ.st (i + 1)).func (τ.st (i + 1)).m.pc =
+      some (.CmpRI (P.W (τ.st i).func).p0.ri.cret 0#i32) := by
+    rw [hfn1, hpc1, at_, hq]; exact hcmp
+  rcases Nat.lt_or_ge j (i + 2) with h1 | h2
+  · obtain rfl : j = i + 1 := by omega
+    exact ⟨hrun1, by simp [MachEv.AbiTable.calleeAt, ho1], fun h => by omega⟩
+  · obtain rfl : j = i + 2 := by omega
+    obtain ⟨-, e2⟩ := BeamcProofs.RouteB.E2.step_cmpRI ho1 (τ.step (i + 1) hin)
+    have f2 : (τ.st (i + 2)).func = (τ.st i).func := by rw [e2]; exact hfn1
+    have p2 : (τ.st (i + 2)).m.pc = (τ.st i).m.pc + 2 := by
+      rw [e2]; simp [MState.adv, MState.setFlags, hpc1]
+    have ho2 : P.prog.opAt (τ.st (i + 2)).func (τ.st (i + 2)).m.pc = some (.Jcc .Eq l1) := by
+      rw [f2, p2, at_, hq]; exact hjcc
+    refine ⟨by rw [e2]; exact hrun1, by simp [MachEv.AbiTable.calleeAt, ho2], fun _ => ?_⟩
+    refine ⟨l1, ho2, ⟨q, by rw [p2, hq], by rw [f2]; exact hshape⟩, ?_⟩
+    rw [e2]; simp only [MState.condition, MState.setFlags, MState.adv, cmpCond]
+    rw [hP.cret, z]; simp
+
 /-- **MACRO-FACTS 5** (`Settles`): from inside a resolver's call some run reaches its end, silently.
 `can`: a running state at no runtime call steps (the guard's `CanStep`, CUT-P-GUARD). -/
 theorem settles_of {σ0 : State World} (hP : ProducerOf P)
