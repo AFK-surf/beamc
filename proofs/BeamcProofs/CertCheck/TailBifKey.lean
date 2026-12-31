@@ -247,9 +247,10 @@ theorem tail_bif_notApply {World : Type} {runtime : Runtime World} {abi : certch
     {ts : ssa_sym.ssa.TermSym} {blk : BeamcCore.Opt.ssa.SsaBlock} {ma fa : Std.U32}
     {args : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
     (term : certcheck_mach.path_check.src_term ar f px ps b arm w = ok (.Exit ts, ar', ps', w'))
-    (hb : f.blocks.val[b.val]? = some blk) (hbif : blk.term = .TailCallBif ma fa args) :
+    (hb : f.blocks.val[b.val]? = some blk) (hbif : blk.term = .TailCallBif ma fa args)
+    (hkey : certcheck_mach.path_check.has_key (alloc.vec.Vec.deref ps.bifs)
+      (ma, fa, alloc.vec.Vec.len args) = ok true) :
     runtime.isApply ma.val fa.val (alloc.vec.Vec.len args).val = false := by
-  obtain ⟨-, -, -, -, -, -, -, hkey⟩ := BeamcProofs.SsaSym.Ext.src_term_bif term hb hbif
   have mem := has_key_mem hkey
   rw [BeamcProofs.Ssa.deref_val, keys] at mem
   exact BeamcProofs.Spec.Runtime.isApply_false_of_names agree (bif_keys_noApply hbk _ mem)

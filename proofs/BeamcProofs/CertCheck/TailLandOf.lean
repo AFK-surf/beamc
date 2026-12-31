@@ -100,7 +100,7 @@ theorem tailLand_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCa
   rw [hstp] at ha0
   obtain rfl := Option.some.inj ha0
   have hj1 : y.2.2.1.step.val = c.pB.steps.val.length + 1 := by
-    rcases hj with ⟨-, imm, args, roots, e⟩ | ⟨h, -⟩ | ⟨-, e⟩
+    rcases hj with ⟨-, barOp, imm, args, roots, -, -, e⟩ | ⟨h, -⟩ | ⟨-, e⟩
     · rw [e] at hk; simp at hk
     · exact h
     · rw [e] at hk; simp at hk

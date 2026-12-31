@@ -53,11 +53,13 @@ theorem bifLink_of {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore
     (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_64 mach' certs = ok (k, opt_verify.VALID))
     (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t D W) (U : UlensOk E.prog rd.ulens)
     {names : List String} {pid : EntityId} (atoms : ∀ n, E.prog.atomName n = names.getD n "")
+    (rtNames : E.runtime.atomNames = names)
     (exports : ∀ m f a, F0Builtin (E.prog.atomName m) (E.prog.atomName f) a → E.code.exports m f a = .builtin)
     (notApply : BeamcProofs.Sim.F0.F0ApplyFree E.runtime E.prog)
     (apart : E.runtime.F0FetchApart pid names) (xret0 : E.prog.xret ≠ 0) :
     BifLink (wprog E p t mach'.functions.val.length D W rd) names pid where
   atoms := atoms
+  rtNames := rtNames
   exports := exports
   notApply := notApply
   apart := apart
@@ -124,7 +126,7 @@ theorem bifLink_inst {mode : U64} {raw : List (Slice Std.U8)} {wit : BeamcCore.O
       addrOf).prog.atomName n = link.names.getD n "" := fun n => by
     rw [names]
     exact inst.atomName n
-  refine bifLink_of h (linkedX86_inst enc runtime lowered) A U atomName ?_ ?_ apart ?_
+  refine bifLink_of h (linkedX86_inst enc runtime lowered) A U atomName (RuntimeAtomsAgree.names interned) ?_ ?_ apart ?_
   · exact hexp_of_compileSpec cs cert (eqs.1.trans eqs.2.1) built (by rw [lowNames]; exact bifTable) inst
   · exact f0ApplyFree_of_names inst ((RuntimeAtomsAgree.names interned).trans names)
   · exact (XRetFactsX86.xret_facts (certified_layout_same _ _ _ _ enc.layout) st.mach.functions.val.length).2

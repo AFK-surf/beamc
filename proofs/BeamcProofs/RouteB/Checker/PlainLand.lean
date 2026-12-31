@@ -626,7 +626,7 @@ theorem next_run {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row si
       obtain ⟨-, -, -, a, ha, h⟩ := tail_steps I hc (tailCall_of_tailRes t)
       rw [hstp] at ha
       cases ha
-      rcases h with ⟨-, _, _, _, h⟩ | ⟨h, -⟩ | ⟨-, h⟩
+      rcases h with ⟨-, _, _, _, _, -, -, h⟩ | ⟨h, -⟩ | ⟨-, h⟩
       · rw [h] at hk
         simp at hk
       · exact h

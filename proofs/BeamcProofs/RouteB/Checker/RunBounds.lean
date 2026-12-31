@@ -297,20 +297,42 @@ theorem word_tail (hP : ProducerOf P) (A : UnwArch P.arch P.prog) {τ : Traj (ed
   rw [hcr]
   exact (keep _ A.retSp (A.retSaved _) A.retLr).trans hx3
 
-/-- **At the `TailJmpInd` of a packed resolver's tail call the return register holds `beamc_xret`.** `xr`:
-`ResolverOk.xret`. -/
+/-- A tail resolver call whose target is an admitted builtin (`B_CALL_BIF`). -/
+def TailBif (P : WProg World) (g : Nat) (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) : Prop :=
+  ∃ (a1 : U8) (k : U64) (m fn na : U32),
+    cl.pB.ri.args.val[1]? = some a1 ∧
+    mach_verify.segprod.const_before (P.W g).mf cl.pos a1 = ok (some k) ∧
+    BeamcProofs.RouteB.E2.MfaDecode k m fn na ∧
+    ∃ sm sf dm df,
+      Slice.index_usize (P.W g).atoms (UScalar.cast .Usize m) = ok sm ∧
+      Slice.index_usize (P.W g).atoms (UScalar.cast .Usize fn) = ok sf ∧
+      alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sm = ok dm ∧
+      alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sf = ok df ∧
+      mach_verify.linear.table.f0_builtin dm df (UScalar.cast .Usize na) = ok true
+
+/-- A packed resolver state whose call is either non-tail, or a tail call to an admitted builtin (`B_CALL_BIF`). -/
+def XretResolver (P : WProg World) (s : MachEv.State World) : Prop :=
+  ¬ AtTailResolver P s ∨
+    ∃ (g : Nat) (ci : Usize) (j : Nat) (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms),
+      s.func = g ∧ ci.val < (P.X g).segs.val.length ∧ (P.W g).C ci j = some cl ∧ cl.pos.val = s.m.pc ∧
+      TailBif P g cl
+
+/-- **At the `TailJmpInd` of a packed resolver's tail builtin call the return register holds `beamc_xret`.** `xr`:
+`RunStat.xret`. -/
 theorem xret_tail (hP : ProducerOf P) (A : UnwArch P.arch P.prog) {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = [])
     (hz : s0.m.pc = 0) {k : Nat} (hin : InLen τ.len k) (run : (τ.st k).outcome = .running)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
-    (xr : ∀ i, InLen τ.len (i + 1) → Resolved P τ.st i → AtPacked P (τ.st i) →
+    (xr : ∀ i, InLen τ.len (i + 1) → Resolved P τ.st i → AtPacked P (τ.st i) → XretResolver P (τ.st i) →
       (τ.st (i + 1)).m.regs P.arch.retReg = P.prog.xret)
     {g : Nat} (T : TableOf P g) (hf : (τ.st k).func = g) {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
     (ok' : CallOk (P.W g).p0 cl) (tl : TailRes (P.W g) cl) {f n : U32} (hop : cl.op = .CallFunc f n)
-    (hp : (τ.st k).m.pc = cl.pos.val + 4) :
+    (hp : (τ.st k).m.pc = cl.pos.val + 4)
+    (hbif : ∃ (ci : Usize) (j : Nat), ci.val < (P.X g).segs.val.length ∧ (P.W g).C ci j = some cl ∧ TailBif P g cl) :
     (τ.st k).m.regs cl.pB.ri.cret.val = P.prog.xret := by
   obtain ⟨j, rfl, f0, p0, rs, e⟩ := word_tail hP A h0 hz hin run thunk T hf ok' tl hp
+  obtain ⟨ci, j0, hs, hC, htb⟩ := hbif
   rw [e]
-  refine xr j (hin.le (by omega)) rs ?_
+  refine xr j (hin.le (by omega)) rs ?_ (.inr ⟨g, ci, j0, cl, f0, hs, hC, p0.symm, htb⟩)
   have ho := tl.2.1
   rw [hop] at ho
   have hcall : P.prog.opAt (τ.st j).func (τ.st j).m.pc = some (.CallFunc f n) := by
@@ -318,10 +340,7 @@ theorem xret_tail (hP : ProducerOf P) (A : UnwArch P.arch P.prog) {τ : Traj (ed
     simp [MachEv.Prog.opAt, T.code, cl.atOp]
   refine ⟨?_, ?_⟩
   · simp [MachEv.AbiTable.calleeAt, hcall, thunk f ho.callFunc]
-  · have e := cl.eq
-    rw [tl.1, hop] at e
-    obtain ⟨a1, k, m, fn, n0, h1, h2, -, h3, -, h4, -⟩ :=
-      BeamcProofs.RouteB.E2.one_op_applyMfaPacked_tail ho.callFunc e
+  · obtain ⟨a1, k, m, fn, n0, h1, h2, h3, h4⟩ := htb
     rw [f0, p0]
     exact ⟨a1, k, m, fn, n0, cl.pos, rfl, ok'.pb.2.ri ▸ h1, h2, h3, h4⟩
 

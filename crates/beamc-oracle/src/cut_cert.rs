@@ -313,6 +313,7 @@ fn rules_of_op(op: u16, fails: bool) -> Vec<u16> {
 struct SrcCtx<'a> {
     f: &'a SsaFunction,
     is_cut_block: Vec<bool>,
+    atoms: &'a [String],
 }
 
 /// SSA paths from cut block `s` to cut block `want` (`Some`) or to an exit (`None`).
@@ -449,13 +450,13 @@ fn src_paths(ar: &mut Arena, cx: &SrcCtx, s: u32, want: Option<u32>, want_ops: &
                 continue;
             }
             let mut q = p.clone();
-            let ops = annotate(ar, f, &mut q, slow, false);
+            let ops = annotate(ar, f, cx.atoms, &mut q, slow, false);
             if n == 0 || ops == want_ops {
                 all.push(q);
             }
             if has_ta_default {
                 let mut q2 = p.clone();
-                let ops2 = annotate(ar, f, &mut q2, slow, true);
+                let ops2 = annotate(ar, f, cx.atoms, &mut q2, slow, true);
                 if n == 0 || ops2 == want_ops {
                     all.push(q2);
                 }
@@ -501,7 +502,7 @@ fn is_term_arith(f: &SsaFunction, ins: &SsaInstr) -> bool {
 
 /// The decisions and barrier rows a src path needs (mirrors `certcheck_mach`'s src walk).
 /// Bit `i` of `slow`: the path's `i`-th term `+` / `-` is the runtime's. The barrier ops, in order.
-fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath, slow: u32, not_tuple: bool) -> Vec<u32> {
+fn annotate(ar: &mut Arena, f: &SsaFunction, atoms: &[String], p: &mut SrcPath, slow: u32, not_tuple: bool) -> Vec<u32> {
     let mut bar_ops: Vec<u32> = Vec::new();
     let mut nth = 0u32;
     let mut defop: Vec<(u32, u16)> = Vec::new();
@@ -600,8 +601,14 @@ fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath, slow: u32, not_tup
         term_uses(&blk.term, &mut uses);
         let ops: Vec<u32> = uses.iter().map(|_| ar.fresh()).collect();
         // A tail BIF call, dynamic apply or fun call: its barrier at the terminator's step, then the return.
-        let tail_op = match blk.term {
-            SsaTerm::TailCallBif { .. } => Some(B_CALL_BIF),
+        let tail_op = match &blk.term {
+            SsaTerm::TailCallBif { mod_atom, fun_atom, args } => {
+                let m = *mod_atom as usize;
+                let fu = *fun_atom as usize;
+                let adm = m < atoms.len() && fu < atoms.len()
+                    && beamc_core::mach_verify::linear::table::f0_builtin(&atoms[m], &atoms[fu], args.len());
+                Some(if adm { B_CALL_BIF } else { B_TAIL_APPLY })
+            }
             SsaTerm::TailCallApply { .. } => Some(B_TAIL_APPLY),
             SsaTerm::TailCallFun { .. } => Some(B_TAIL_FUN),
             _ => None,
@@ -1379,7 +1386,7 @@ fn cert_with_cuts(low: &LowProgram, fi: usize, mf: &PhysMachFunction, want: &[(u
     // The entry ranks above every other cut: its segment may end at block 0's label after the
     // prologue with no SSA step (a stutter), which the rank rule allows only downwards.
     let cut_rank: Vec<u32> = cut_labels.iter().map(|&l| if l == 0 { 1 } else { 0 }).collect();
-    let cx = SrcCtx { f, is_cut_block };
+    let cx = SrcCtx { f, is_cut_block, atoms: &low.atom_table };
     let mut all_pc = Vec::new();
     let mut all_px = Vec::new();
     // Failed target paths: (through an exception check's taken arm, code or `None` = no SSA path).

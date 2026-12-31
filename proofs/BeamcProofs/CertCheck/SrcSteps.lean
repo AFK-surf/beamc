@@ -469,6 +469,75 @@ theorem pair_barrier_pairs {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.O
   refine ⟨bar, by rw [List.getElem?_eq_getElem l2, ← e2], ?_, by simpa using c5⟩
   rw [List.getElem?_eq_getElem l1, ← e1, t1, t2]
 
+/-- **A consumed pair also matches the barrier's immediate list.** -/
+theorem pair_barrier_imm {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {ps ps1 : certcheck_mach.path_check.P} {key} {w w1 : Std.U64} {r : alloc.vec.Vec Std.U32}
+    (h : certcheck_mach.path_check.pair_barrier ar f px ps key w = ok (some r, ar1, ps1, w1)) :
+    ∃ bar, ps.bars.val[ps.next_bar.val]? = some bar ∧
+      px.pairs.val[ps.next_pair.val]? = some (bar.step, ps.step) ∧ bar.op = key.1 ∧ bar.imm.val = key.2.1.val := by
+  unfold certcheck_mach.path_check.pair_barrier at h
+  have bad : ∀ {a a' : BeamcCore.Opt.ssa_sym.sym.Arena} {q q' : certcheck_mach.path_check.P} {d d' : Std.U64},
+      ok (none, a, q, d) ≠ ok (some r, a', q', d') := fun e => by have e' := Result.ok_injective e; simp at e'
+  by_cases c1 : ps.next_pair >= alloc.vec.Vec.len px.pairs
+  · exact absurd (iteP_t c1 h) bad
+  replace h := iteP_f c1 h
+  by_cases c2 : ps.next_bar >= alloc.vec.Vec.len ps.bars
+  · exact absurd (iteP_t c2 h) bad
+  replace h := iteP_f c2 h
+  obtain ⟨⟨ts, ss⟩, hp, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨bar, h2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases c3 : (ts != bar.step)
+  case true => exact absurd (iteB_t c3 h) bad
+  replace h := iteB_f c3 h
+  cases c4 : (ss != ps.step)
+  case true => exact absurd (iteB_t c4 h) bad
+  replace h := iteB_f c4 h
+  rcases key with ⟨i2, v, v1⟩
+  cases c5 : (bar.op != i2)
+  case true => exact absurd (iteB_t c5 h) bad
+  replace h := iteB_f c5 h
+  obtain ⟨b6, hb6, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases c6 : b6
+  case true => exact absurd (iteB_t c6 h) bad
+  obtain ⟨l1, e1⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hp
+  obtain ⟨l2, e2⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ h2
+  have t1 : ts = bar.step := by simpa using c3
+  have t2 : ss = ps.step := by simpa using c4
+  have hi : bar.imm.val = v.val := by
+    simp only [alloc.vec.partial_eq.PartialEqVec.ne] at hb6
+    split at hb6
+    · rename_i lengths
+      rw [c6] at hb6
+      apply List.ext_getElem lengths
+      intro i left right
+      have member : (bar.imm.val[i], v.val[i]) ∈ bar.imm.val.zip v.val := by
+        rw [List.mem_iff_getElem]
+        exact ⟨i, by simp [List.length_zip]; omega, by simp⟩
+      have hfalse : ∀ {α : Type} {p : α → Result Bool} {items : List α},
+          List.anyM p items = ok false → ∀ x ∈ items, p x = ok false := by
+        intro α p items
+        induction items with
+        | nil => intro _ _ m; cases m
+        | cons head rest ih =>
+          intro run x m
+          simp only [List.anyM] at run
+          obtain ⟨fst, hfst, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+          cases fst
+          · simp only [Bool.false_eq_true, ↓reduceIte] at run
+            rcases List.mem_cons.mp m with rfl | mr
+            · exact hfst
+            · exact ih run x mr
+          · simp only [↓reduceIte] at run; cases Result.ok_injective run
+      have entry := hfalse hb6 _ member
+      generalize bar.imm.val[i] = x at entry
+      generalize v.val[i] = y at entry
+      simp_all [liftFun2]
+      exact UScalar.eq_of_val_eq entry
+    · rw [c6] at hb6; cases Result.ok_injective hb6
+  refine ⟨bar, by rw [List.getElem?_eq_getElem l2, ← e2], ?_, by simpa using c5, hi⟩
+  rw [List.getElem?_eq_getElem l1, ← e1, t1, t2]
+
 /-- No row's code is a tail apply's. -/
 theorem key_ne_tail : certcheck_mach.path_check.B_CALL_DIRECT ≠ certcheck_mach.path_check.B_TAIL_APPLY ∧
     certcheck_mach.path_check.B_CALL_BIF ≠ certcheck_mach.path_check.B_TAIL_APPLY ∧

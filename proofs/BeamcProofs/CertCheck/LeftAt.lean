@@ -325,8 +325,8 @@ theorem srcPart_noLeft {c : Nat} {σs : State World} {psT : certcheck_mach.path_
     (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) : ¬ SrcLeft X c σs pi ci arS0 psS0 wS0 psT vn pw ep rv :=
   fun h => nl (h.leftAt hs)
 
-/-- **After a tail apply's barrier the source waits at a `LeftTerm`**: no row pairs one (`Paired`). -/
-theorem tailBar_left (R : BeamcProofs.SsaSym.W.Reads) {c : Nat} {σs : State World} {i : Nat}
+/-- **After a `B_TAIL_APPLY` barrier the source waits at a `LeftTerm`**: no row pairs it (`Paired`). -/
+theorem tailBar_left_any (R : BeamcProofs.SsaSym.W.Reads) {c : Nat} {σs : State World} {i : Nat}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {pw : Rets} {ep : Nat} {rv : Std.U32 → FullVal → Prop}
     (hA : Accepted X pi ci ar0 w0) (ht : TgtAt X pi ci ar0 w0 i y psT lits) (hy : y.2.2.2.2 = true)
@@ -353,31 +353,43 @@ theorem tailBar_left (R : BeamcProofs.SsaSym.W.Reads) {c : Nat} {σs : State Wor
   cases hb
   exact hop.elim hne hneF
 
+/-- **After a dynamic tail apply's barrier the source waits at a `LeftTerm`**: no row pairs one with `imm = []` (`Paired`). -/
+theorem tailBar_left (R : BeamcProofs.SsaSym.W.Reads) {c : Nat} {σs : State World} {i : Nat}
+    {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {pw : Rets} {ep : Nat} {rv : Std.U32 → FullVal → Prop}
+    (hA : Accepted X pi ci ar0 w0) (ht : TgtAt X pi ci ar0 w0 i y psT lits) (hy : y.2.2.2.2 = true)
+    {bar : certcheck_mach.path_check.Bar} (hbar : psT.bars.val[psT.bars.val.length - 1]? = some bar)
+    (hop : bar.op = certcheck_mach.path_check.B_TAIL_APPLY ∨ bar.op = certcheck_mach.path_check.B_TAIL_FUN) (_himm : bar.imm.val = [])
+    (src : SrcPart X c σs pi ci ar0 w0 psT vn pw ep rv) :
+    LeftAt X c pi ci ar0 w0 psT.bars.val.length :=
+  tailBar_left_any R hA ht hy hbar hop src
+
 /-- **The source is at a dynamic tail apply's row** (`TailCallApply`). -/
 def AtApply (X : CutCtx World) (σ : State World) : Prop :=
   ∃ (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock), X.f.blocks.val[b]? = some sb ∧
     σ.frame.point.pc = BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base b + sb.instrs.val.length ∧
     ((∃ m fn a, sb.term = .TailCallApply m fn a) ∨ ∃ fn a, sb.term = .TailCallFun fn a)
 
-/-- **After a tail apply's or tail fun call's barrier the source waits at a `TailCallApply` or `TailCallFun`**:
-a `TailCallBif` pairs another one. -/
+/-- **After a dynamic tail apply's or tail fun call's barrier the source waits at a `TailCallApply` or `TailCallFun`**:
+a `TailCallBif` pairs either `B_CALL_BIF` or a static `B_TAIL_APPLY` with `imm = [m, f]`. -/
 theorem tailBar_apply (R : BeamcProofs.SsaSym.W.Reads) {c : Nat} {σs : State World} {i : Nat}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {pw : Rets} {ep : Nat} {rv : Std.U32 → FullVal → Prop}
     (hA : Accepted X pi ci ar0 w0) (ht : TgtAt X pi ci ar0 w0 i y psT lits) (hy : y.2.2.2.2 = true)
     {bar : certcheck_mach.path_check.Bar} (hbar : psT.bars.val[psT.bars.val.length - 1]? = some bar)
     (hop : bar.op = certcheck_mach.path_check.B_TAIL_APPLY ∨ bar.op = certcheck_mach.path_check.B_TAIL_FUN)
+    (himm : bar.imm.val = [])
     (src : SrcPart X c σs pi ci ar0 w0 psT vn pw ep rv) :
     AtApply X σs := by
-  have L := tailBar_left R hA ht hy hbar hop src
+  have L := tailBar_left R hA ht hy hbar hop himm src
   obtain ⟨_, _, arS0, psS0, wS0, _, _, _, _, hs, -⟩ := src_walk_of_accepted hA
   obtain ⟨hpx, bu, sb, arZ, arS, psZ, psS, arm, w, w', rs, r, Es, hsb, ⟨sy, hbif, hne⟩, hst, -, hn, -, pos, -, -, -,
     -, -, -, -, -, -, -, -, -, -, -, hpc, -⟩ := srcPart_left hA L hs src
   refine ⟨bu.val, sb, hsb, hpc, ?_⟩
   rcases hbif with ⟨m, fn, a, e⟩ | ⟨m, fn, a, e⟩ | ⟨fn, a, e⟩
   · exfalso
-    obtain ⟨_, _, _, _, hpb, -⟩ := BeamcProofs.SsaSym.Ext.src_term_bif hst hsb e
-    obtain ⟨b1, hb, -, hop1⟩ := pair_barrier_pairs hpb
+    obtain ⟨_, op1, imm1, _, _, hpb, -, -, hkind⟩ := BeamcProofs.SsaSym.Ext.src_term_bif hst hsb e
+    obtain ⟨b1, hb, -, hop1, himm1⟩ := pair_barrier_imm hpb
     have nxt := BeamcProofs.SsaSym.Ext.pair_barrier_next hpb
     obtain ⟨_, p⟩ := sync_paired hA hs (.inl sy)
     obtain ⟨-, p0, q0⟩ := srcStart_zero hs
@@ -386,9 +398,12 @@ theorem tailBar_apply (R : BeamcProofs.SsaSym.W.Reads) {c : Nat} {σs : State Wo
     rw [show psZ.bars = psS0.bars from congrArg (·.1) logZ, p.1,
       show psZ.next_pair.val = psT.bars.val.length - 1 by omega, bars_before R ht hy hs _ hl, hbar] at hb
     cases hb
-    rcases hop with hop | hop <;> rw [hop] at hop1
-    · exact key_ne_tail.2.1 hop1.symm
-    · exact key_ne_tailFun.2.1 hop1.symm
+    rcases hkind with ⟨ho1, -⟩ | ⟨-, hi1, -⟩
+    · rcases hop with hop | hop <;> rw [hop, ho1] at hop1
+      · exact key_ne_tail.2.1 hop1.symm
+      · exact key_ne_tailFun.2.1 hop1.symm
+    · rw [himm, hi1] at himm1
+      cases himm1
   · exact .inl ⟨m, fn, a, e⟩
   · exact .inr ⟨fn, a, e⟩
 

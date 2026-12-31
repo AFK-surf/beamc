@@ -181,8 +181,9 @@ structure RunStat (R : WRun P mabi) : Prop where
   abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ MacroBounds.B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i
   stub : ∀ m, InLen R.T.len m → InStub P R.T.st m → ∃ op, opOf P (R.T.st m) = some op ∧ StubLike op
   mem : ∀ m, InLen R.T.len m → MemHere P.arch mabi P.prog (R.T.st m)
-  /-- A packed resolver that returned gave `beamc_xret` (`ResolverOk.xret`). -/
+  /-- A packed resolver that returned gave `beamc_xret` (non-tail, or tail builtin; `ResolverKey.xret_owed`). -/
   xret : ∀ i, InLen R.T.len (i + 1) → Resolved P R.T.st i → AtPacked P (R.T.st i) →
+    RunBounds.XretResolver P (R.T.st i) →
     (R.T.st (i + 1)).m.regs P.arch.retReg = P.prog.xret
   /-- A step that stays keeps the pending callers. -/
   keep : ∀ m, InLen R.T.len (m + 1) → StaysAt P (R.T.st m) (R.T.st (m + 1)) →
@@ -222,14 +223,16 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
   obtain ⟨ops, hops⟩ := Option.ne_none_iff_exists'.mp hg
   exact (S.fn g (S.all g ops hops)).table
 
-/-- **The word at a tail resolver's `TailJmpInd`** (`RunBounds.xret_tail`). -/
+/-- **The word at a tail builtin resolver's `TailJmpInd`** (`RunBounds.xret_tail`). -/
 theorem RunStat.tailXret {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row sigs) (r : RunStat R)
     {g : Nat} (hg : g < P.nfun) {k k' : Nat × Nat} {ev : List (semM P mabi).Ev} (hop : R.T.hop R.B R.E k ev k')
     (hf : (R.T.st k.1).func = g) (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (ok' : CallOk (P.W g).p0 cl)
-    (tl : TailRes (P.W g) cl) {f n : U32} (hop' : cl.op = .CallFunc f n) (hp : (R.T.st k.1).m.pc = cl.pos.val + 4) :
+    (tl : TailRes (P.W g) cl) {f n : U32} (hop' : cl.op = .CallFunc f n) (hp : (R.T.st k.1).m.pc = cl.pos.val + 4)
+    (hbif : ∃ (ci : Usize) (j : Nat), ci.val < (P.X g).segs.val.length ∧ (P.W g).C ci j = some cl ∧
+      RunBounds.TailBif P g cl) :
     (R.T.st k.1).m.regs cl.pB.ri.cret.val = P.prog.xret :=
   RunBounds.xret_tail (τ := EmptyWire.trajOf R) S.prod S.arch r.frames r.pc (WTrace.hop_in hop).1
-    (RunBounds.hop_running hop) S.thunk r.xret (S.fn g hg).table hf ok' tl hop' hp
+    (RunBounds.hop_running hop) S.thunk r.xret (S.fn g hg).table hf ok' tl hop' hp hbif
 
 /-- **What a plain step and a return ask of one step** `k → k'` of the run, whether or not the source waits at a tail
 BIF: position `(c, π, i)` of function `g`'s traversal from `k0`, on the listed path `p`. -/

@@ -109,6 +109,7 @@ check is against `0`, folded, and which loads the non-value (`res`, `CutPropCode
 null address (`xret0`), which a resolver whose builtin raised returns. -/
 structure BifLink (P : WProg World) (names : List String) (pid : EntityId) : Prop where
   atoms : ∀ n, P.prog.atomName n = names.getD n ""
+  rtNames : P.runtime.atomNames = names
   exports : ∀ m f a, F0Builtin (P.prog.atomName m) (P.prog.atomName f) a → P.code.exports m f a = .builtin
   notApply : ∀ m f a, F0Builtin (P.prog.atomName m) (P.prog.atomName f) a → P.runtime.isApply m f a = false
   apart : P.runtime.F0FetchApart pid names
@@ -242,6 +243,7 @@ theorem direct_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun
         ar.nodes.val[q.val]? = some (.Val u) → (P.X g).f.val_types.val[u.val]? = some .Term) ∧
       P.prog.bifOfKey (P.arch.arg σt.m 1).toNat = some (m.val, fn.val, nr.val) ∧
       F0Builtin (P.prog.atomName m.val) (P.prog.atomName fn.val) nr.val ∧
+      mach_verify.segprod.admitted_builtin (P.W g).atoms m fn (UScalar.cast .U32 nr) = ok true ∧
       ArgsRepr (heapView P.arch P.prog σt) ((List.range nr.val).map fun j => P.arch.arg σt.m (2 + j)) vs := by
   have F := S.fn g hg
   have hs := H.hs
@@ -271,7 +273,7 @@ theorem direct_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun
         (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr F.room) H.facts.2.2.2.1 coh
         ⟨rc.trans e1.symm, by rw [rs, e2]⟩)
   -- the site's builtin is admitted by name: the producer's check
-  have adm : F0Builtin (P.prog.atomName m.val) (P.prog.atomName fn.val) nr.val := by
+  have hadm0 : mach_verify.segprod.admitted_builtin (P.W g).atoms m fn (UScalar.cast .U32 nr) = ok true := by
     obtain ⟨a1', k', m1, f1, n1, h1', h2', h3', hadm⟩ := BeamcProofs.RouteB.E2.call_bif_direct_admitted h1
     obtain rfl : a1' = a1 := Option.some.inj (h1'.symm.trans h2)
     obtain rfl : k' = k := Option.some.inj (Result.ok_injective (h2'.symm.trans h3))
@@ -279,10 +281,14 @@ theorem direct_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun
     simp only [core.result.Result.Ok.injEq, Prod.mk.injEq] at e
     obtain ⟨em, ef, en⟩ := e
     rw [em, ef, en] at hadm
+    exact hadm
+  have adm : F0Builtin (P.prog.atomName m.val) (P.prog.atomName fn.val) nr.val := by
     have h := BeamcProofs.RouteB.E2.AdmittedF0.f0Builtin_of_check (BK.atoms _ hg)
-      (BeamcProofs.RouteB.E2.admitted_builtin_ok hadm)
-    rwa [show (UScalar.cast .U32 nr : U32).val = nr.val from
-      UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)] at h
+      (BeamcProofs.RouteB.E2.admitted_builtin_ok hadm0)
+    have hcast : (UScalar.cast .U32 nr : U32).val = nr.val := by
+      simp only [UScalar.cast_val_eq, UScalarTy.numBits]
+      exact Nat.mod_eq_of_lt (Nat.lt_trans nr.bv.isLt (by decide))
+    rwa [hcast] at h
   have e := him.symm.trans (hii.trans himm)
   simp only [List.cons_append, List.nil_append, List.cons.injEq] at e
   have em : m' = m := cast64_inj e.1
@@ -303,7 +309,7 @@ theorem direct_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun
     .inl (by unfold mach_verify.segprod.B_CALL_BIF certcheck_mach.path_check.B_PRIM; decide),
     ⟨cl.pB, _, ar1, arc, cl.arA, rfl, hcc, hcr, gA⟩,
     noNone, UScalar.cast .U32 cl.pB.ri.cret, ?_, BeamcProofs.CertCheck.BarRetReg.callClobbers_onlyRets hcc⟩, run, stop,
-    md, safe, hown, bifRow, named, resTy (F.fwd ci hs) _ H.path.2.2.1 H.facts2.2.2.1, ?_, adm, repr⟩
+    md, safe, hown, bifRow, named, resTy (F.fwd ci hs) _ H.path.2.2.1 H.facts2.2.2.1, ?_, adm, hadm0, repr⟩
   · refine (UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)).trans ?_
     rw [(I.lp _ _ H.call).2.ri]
     exact S.prod.cret g
@@ -474,6 +480,7 @@ theorem runs_back (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     (buX : (P.X g).code.exports m.val fn.val vs.length = .builtin)
     (backX : BifBack (P.X g).arch (P.X g).prog (P.X g).runtime s σb tr w₁ argWord ret m.val fn.val nr us v)
     (faX : (P.X g).runtime.FetchApart s.proc.pid (P.X g).prog.f0Adm) (adm : (P.X g).prog.f0Adm m.val fn.val nr)
+    (hadm : ∀ na : U32, na.val = nr → mach_verify.segprod.admitted_builtin (P.W g).atoms m fn na = ok true)
     (ahX : Ahead (P.X g).runtime (P.X g).arch (P.X g).prog σ1 s) (modX : (P.X g).prog.modAtom s.func = (P.X g).m)
     (sameX : ArgsRepr (heapView (P.X g).arch (P.X g).prog s) ((List.range nr).map argWord) vs) (hev : ev = tr)
     (hfb : σb.func = g)
@@ -509,10 +516,20 @@ theorem runs_back (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     obtain ⟨pr, gone, called, ts⟩ :=
       tailBif_both code hb md pcs safe hbif reads naX buX backX faX adm ahX modX sameX
     rw [e4] at called
-    have na : ¬ AtApply (P.X g) σ1 := by
-      rintro ⟨b', sb', hb', pc', ⟨_, _, _, ht⟩ | ⟨_, _, ht⟩⟩ <;>
-        (obtain ⟨rfl, -⟩ := pos_uniq hb hb' (Nat.le_refl _) (Nat.le_refl _) (pcs.symm.trans pc')
-         cases hbif.symm.trans ht)
+    have na : ¬ (AtApply (P.X g) σ1 ∨ AtStaticTail P σ1 σb) := by
+      rintro (⟨b', sb', hb', pc', ⟨_, _, _, ht⟩ | ⟨_, _, ht⟩⟩ | ⟨b', sb', m', fn', na', a', hb', pc', ht, hna', hfalse⟩)
+      · obtain ⟨rfl, -⟩ := pos_uniq hb hb' (Nat.le_refl _) (Nat.le_refl _) (pcs.symm.trans pc')
+        cases hbif.symm.trans ht
+      · obtain ⟨rfl, -⟩ := pos_uniq hb hb' (Nat.le_refl _) (Nat.le_refl _) (pcs.symm.trans pc')
+        cases hbif.symm.trans ht
+      · rw [hfb] at hb' pc'
+        obtain ⟨rfl, -⟩ := pos_uniq hb hb' (Nat.le_refl _) (Nat.le_refl _) (pcs.symm.trans pc')
+        cases hbif.symm.trans ht
+        rw [hfb] at hfalse
+        have hlen_a := (List.mapM_eq_some_iff_forall₂.mp reads).length_eq
+        simp only [List.length_map] at hlen_a
+        rw [hadm na' (hna'.trans (hlen_a.trans (by simpa using (List.Forall₂.length_eq sameX).symm)))] at hfalse
+        simp at hfalse
     obtain ⟨_, hgone, -⟩ := id gone
     have hQ : Answered P mabi (P.X g) Stack ks σb ev σ1 σ1 :=
       Or.inr ⟨⟨_, _, hb, pcs, .inl ⟨_, _, _, hbif⟩⟩, rfl, pr, tr, ts, congrArg eraseInternalEvents hev,
@@ -791,7 +808,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
   obtain ⟨pi0, ci0, ar00, w00, t0, y0, psT0, ps0, lits0, arA, arB, stA, stB, curA, curB, step0, op0, imm0, args0, H⟩ :=
     bar_here S hg hp hx hl hk hI A ra
   obtain ⟨a, immB, xs, ro, σ1', tr1', m, fn, nr, vs, oc, ha, BS, run', stop', md, safe, hown, bifRow, -, -, key,
-    adm, same⟩ :=
+    adm, hadm0, same⟩ :=
     direct_pair R0 S hg G BK H hcop hf np al8 hnc key1
   obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
   rw [eσ] at md safe bifRow
@@ -869,7 +886,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
       exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window⟩ fk cb.frames
     refine ⟨land, ?_⟩
     intro pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args H
-    obtain ⟨a, immB, xs, ro, _, _, _, _, _, _, oc2, ha, BS, -, -, -, -, hown2, -, resN, resTy, -, -, -⟩ :=
+    obtain ⟨a, immB, xs, ro, _, _, _, _, _, _, oc2, ha, BS, -, -, -, -, hown2, -, resN, resTy, -, -, -, -⟩ :=
       direct_pair R0 S hg G BK H hcop hf np al8 hnc key1
     have eo : oc2 = oc := Result.ok_injective (hown2.symm.trans hown)
     have notMap : ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64) := by
@@ -1004,7 +1021,14 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
       rw [eA, eP, e4]
       exact back
     exact .returned land (homeCsr P.arch P.prog (R.T.st k'.1))
-      (runs_back R0 S hg hI H (notArith_func hcop) (BeamcProofs.RouteB.Checker.CallResume.notFunArity_func hcop) run stop bifRow md safe naX buX backX flX.1 flX.2 ahX modX sameX hev fE
+      (runs_back R0 S hg hI H (notArith_func hcop) (BeamcProofs.RouteB.Checker.CallResume.notFunArity_func hcop) run stop bifRow md safe naX buX backX flX.1 flX.2
+        (fun na hna => by
+          have hcast : (UScalar.cast .U32 nr : U32).val = nr.val := by
+            simp only [UScalar.cast_val_eq, UScalarTy.numBits]
+            exact Nat.mod_eq_of_lt (Nat.lt_trans nr.bv.isLt (by decide))
+          have : na = UScalar.cast .U32 nr := UScalar.eq_of_val_eq (by rw [hna, hcast])
+          rwa [this])
+        ahX modX sameX hev fE
         (after none nofun) tgt) ent
 
 end Run

@@ -107,7 +107,7 @@ macro "oe_step" : tactic => `(tactic| (
     | refine (NoEdge.of_new (link_new hx)).trans ?_
     | refine (push_rt_clobbers_noEdge hx).trans ?_
     | refine (NoEdge.of_new (excb_new hx)).trans ?_
-    | refine (NoEdge.of_new ((New.of_len (Ext.resolved _ _) rfl).trans (push_step_new hx trivial))).trans ?_
+    | refine (NoEdge.of_new ((New.of_len (Ext.resolvedPos _ _ _) rfl).trans (push_step_new hx trivial))).trans ?_
     | refine (NoEdge.of_new ((New.of_len (Ext.resolvedPos _ _ _) rfl).trans (push_step_new hx trivial))).trans ?_
     | refine (NoEdge.of_new (rt_row_call_new hx)).trans ?_
     | refine (apply_mfa_tail_noEdge hx).trans ?_
@@ -131,7 +131,7 @@ macro "oe_leaf" : tactic => `(tactic| (
   subst e
   first
     | exact NoEdge.refl _
-    | exact .of_new (New.of_len (Ext.resolved _ _) rfl)
+    | exact .of_new (New.of_len (Ext.resolvedPos _ _ _) rfl)
     | exact .of_new (New.of_len (Ext.resolvedPos _ _ _) rfl)
     | exact .of_new (New.of_len (Ext.excBranches _ _) rfl)))
 
@@ -489,17 +489,243 @@ theorem opEnds_CallFunc {x0} {x1} : OpEnds (.CallFunc x0 x1) := by
   unfold OpEnds
   intro p p' mf sigs atoms ar ar' pos start sp sp' onPath onPath' first prev first' prev' sub sub' r h
   unfold mach_verify.segprod.one_op at h
-  simp only at h
-  constructor
-  · oe_auto
-    · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
-      have hp := (packed_export_call_p_nend (r := x.1) (p' := x.2.1) (ar' := x.2.2) hx).1
-      rw [e.2.1.symm.trans hp]
-      exact NoEdge.of_new (New.of_len (Ext.resolvedPos _ _ _) rfl)
-  · se_auto
-    · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
-      rw [← e.1]
-      exact (packed_export_call_p_nend (r := x.1) (p' := x.2.1) (ar' := x.2.2) hx).2
+  simp (config := {maxSteps := 2000000}) only at h
+  obtain ⟨t1, ht1, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases e1 : x0 = t1
+  · rw [if_pos e1] at h
+    constructor
+    · oe_auto
+    · se_auto
+  rw [if_neg e1] at h
+  obtain ⟨t2, ht2, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases e2 : x0 = t2
+  · rw [if_pos e2] at h
+    obtain ⟨a1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨ok1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases ok1 with
+    | none =>
+      constructor
+      · oe_leaf
+      · se_leaf
+    | some k =>
+      try dsimp only at h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨tb, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases tb
+      · rw [ite_eq_right Bool.false_ne_true] at h
+        obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        cases b1
+        · rw [ite_eq_right Bool.false_ne_true] at h
+          constructor
+          · rw [← ok_snd h]; exact NoEdge.of_new (New.of_len (Ext.resolvedPos _ _ _) rfl)
+          · se_leaf
+        · rw [ite_eq_left rfl] at h
+          obtain ⟨b2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          cases b2
+          · rw [ite_eq_right Bool.false_ne_true] at h
+            obtain ⟨x, hx, h⟩ := (bind_eq_ok _ _ _).mp h
+            have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+            constructor
+            · have hp := (packed_export_call_p_nend (r := x.1) (p' := x.2.1) (ar' := x.2.2) hx).1
+              rw [e.2.1.symm.trans hp]
+              exact NoEdge.of_new (New.of_len (Ext.resolvedPos _ _ _) rfl)
+            · rw [← e.1]
+              exact (packed_export_call_p_nend (r := x.1) (p' := x.2.1) (ar' := x.2.2) hx).2
+          · rw [ite_eq_left rfl] at h
+            obtain ⟨⟨xr, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
+            simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+            cases xr with
+            | Err e =>
+              have := Result.ok_injective hcf; subst this
+              obtain ⟨_, hfr, h⟩ := (bind_eq_ok _ _ _).mp h
+              constructor
+              · rw [← ok_snd h]; exact NoEdge.of_new (New.of_len (Ext.resolvedPos _ _ _) rfl)
+              · se_leaf
+            | Ok val =>
+              have := Result.ok_injective hcf; subst this
+              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              constructor
+              · rw [← ok_snd h]; exact NoEdge.of_new (New.of_len (Ext.resolvedPos _ _ _) rfl)
+              · se_leaf
+      · rw [ite_eq_left rfl] at h
+        obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        cases b1
+        · rw [ite_eq_right Bool.false_ne_true] at h
+          constructor
+          · rw [← ok_snd h]; exact NoEdge.of_new (New.of_len (Ext.resolvedPos _ _ _) rfl)
+          · se_leaf
+        · rw [ite_eq_left rfl] at h
+          obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨b2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          have tail_ret_oe : ∀ {p2 p' : mach_verify.segprod.Prod} {r0 : U32} {ar3 : XA}
+              {first1 val1 : U32} {sub : alloc.vec.Vec mach_verify.segprod.Task}
+              {r : core.result.Result mach_verify.segprod.Op U16},
+              (do
+                let n1 ← certcheck_mach.in_reg r0
+                let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                let v2 ← mach_verify.segprod.one v1
+                let (r2, p3) ← mach_verify.segprod.push_end p2 (opt_verify.seg.SegEnd.Return v2)
+                let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                match cf2 with
+                | core.ops.control_flow.ControlFlow.Continue val2 =>
+                  let (p4, first2) ← mach_verify.segprod.link p3 first1 val1 val2
+                  ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4, ar4, sp, onPath, first2, val1, sub)
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  let r3 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    mach_verify.segprod.Op (core.convert.FromSame U16) residual
+                  ok (r3, p3, ar4, sp, onPath, first1, val1, sub)) = ok (r, p', ar', sp', onPath', first', prev', sub') →
+              NoEdge p2 p' ∧ StepNEnd r := by
+            intro p2 p' r0 ar3 first1 val1 sub r hr
+            obtain ⟨_, -, hr⟩ := (bind_eq_ok _ _ _).mp hr
+            obtain ⟨⟨_, _⟩, -, hr⟩ := (bind_eq_ok _ _ _).mp hr
+            obtain ⟨_, -, hr⟩ := (bind_eq_ok _ _ _).mp hr
+            obtain ⟨⟨r2, p3⟩, hr2, hr⟩ := (bind_eq_ok _ _ _).mp hr
+            have e3 : NoEdge p2 p3 := push_end_noEdge hr2 (fun _ _ he => by cases he)
+            obtain ⟨cf2, hcf2, hr⟩ := (bind_eq_ok _ _ _).mp hr
+            simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf2
+            cases r2 with
+            | Err e =>
+              have := Result.ok_injective hcf2; subst this
+              obtain ⟨_, hfr, hr⟩ := (bind_eq_ok _ _ _).mp hr
+              exact ⟨by rw [← ok_snd hr]; exact e3, by have e := ok_fst hr; subst e; intro k ws hk; exact absurd hk (from_residual_ne hfr _)⟩
+            | Ok val2 =>
+              have := Result.ok_injective hcf2; subst this
+              obtain ⟨⟨p4, first2⟩, hlk2, hr⟩ := (bind_eq_ok _ _ _).mp hr
+              exact ⟨by rw [← ok_snd hr]; exact e3.trans (NoEdge.of_new (link_new hlk2)), by have e := ok_fst hr; subst e; intro k ws hk; cases hk⟩
+          cases b2
+          · rw [ite_eq_right Bool.false_ne_true] at h
+            obtain ⟨b3, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            cases b3
+            · rw [ite_eq_right Bool.false_ne_true] at h
+              constructor
+              · rw [← ok_snd h]; exact NoEdge.of_new (New.of_len (Ext.resolvedPos _ _ _) rfl)
+              · se_leaf
+            · rw [ite_eq_left rfl] at h
+              obtain ⟨⟨xr, ar3⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
+              simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+              cases xr with
+              | Err e =>
+                have := Result.ok_injective hcf; subst this
+                obtain ⟨_, hfr, h⟩ := (bind_eq_ok _ _ _).mp h
+                constructor
+                · rw [← ok_snd h]; exact NoEdge.of_new (New.of_len (Ext.resolvedPos _ _ _) rfl)
+                · se_leaf
+              | Ok val =>
+                have := Result.ok_injective hcf; subst this
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨⟨r1, p1⟩, hp1, h⟩ := (bind_eq_ok _ _ _).mp h
+                have e1 : NoEdge p p1 := NoEdge.of_new ((New.of_len (Ext.resolvedPos _ _ _) rfl).trans (push_step_new hp1 trivial))
+                obtain ⟨cf1, hcf1, h⟩ := (bind_eq_ok _ _ _).mp h
+                simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+                cases r1 with
+                | Err e =>
+                  have := Result.ok_injective hcf1; subst this
+                  obtain ⟨_, hfr, h⟩ := (bind_eq_ok _ _ _).mp h
+                  exact ⟨by rw [← ok_snd h]; exact e1, by se_leaf⟩
+                | Ok val1 =>
+                  have := Result.ok_injective hcf1; subst this
+                  obtain ⟨⟨p2, first1⟩, hlk1, h⟩ := (bind_eq_ok _ _ _).mp h
+                  have e2 := e1.trans (NoEdge.of_new (link_new hlk1))
+                  obtain ⟨mo, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                  cases mo with
+                  | FrameExit frame =>
+                    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                    obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                    obtain ⟨⟨r2, p3⟩, hr2, h⟩ := (bind_eq_ok _ _ _).mp h
+                    have e3 := e2.trans (NoEdge.of_new (push_step_new hr2 trivial))
+                    obtain ⟨cf2, hcf2, h⟩ := (bind_eq_ok _ _ _).mp h
+                    simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf2
+                    cases r2 with
+                    | Err e =>
+                      have := Result.ok_injective hcf2; subst this
+                      obtain ⟨_, hfr, h⟩ := (bind_eq_ok _ _ _).mp h
+                      exact ⟨by rw [← ok_snd h]; exact e3, by se_leaf⟩
+                    | Ok val2 =>
+                      have := Result.ok_injective hcf2; subst this
+                      obtain ⟨⟨p4, first2⟩, hlk2, h⟩ := (bind_eq_ok _ _ _).mp h
+                      obtain ⟨hne, hse⟩ := tail_ret_oe h
+                      exact ⟨(e3.trans (NoEdge.of_new (link_new hlk2))).trans hne, hse⟩
+                  | _ =>
+                    obtain ⟨hne, hse⟩ := tail_ret_oe h
+                    exact ⟨e2.trans hne, hse⟩
+          · rw [ite_eq_left rfl] at h
+            obtain ⟨⟨xr, ar3⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
+            simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+            cases xr with
+            | Err e =>
+              have := Result.ok_injective hcf; subst this
+              obtain ⟨_, hfr, h⟩ := (bind_eq_ok _ _ _).mp h
+              constructor
+              · rw [← ok_snd h]; exact NoEdge.of_new (New.of_len (Ext.resolvedPos _ _ _) rfl)
+              · se_leaf
+            | Ok val =>
+              have := Result.ok_injective hcf; subst this
+              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨⟨r1, p1⟩, hp1, h⟩ := (bind_eq_ok _ _ _).mp h
+              have e1 : NoEdge p p1 := NoEdge.of_new ((New.of_len (Ext.resolvedPos _ _ _) rfl).trans (push_step_new hp1 trivial))
+              obtain ⟨cf1, hcf1, h⟩ := (bind_eq_ok _ _ _).mp h
+              simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+              cases r1 with
+              | Err e =>
+                have := Result.ok_injective hcf1; subst this
+                obtain ⟨_, hfr, h⟩ := (bind_eq_ok _ _ _).mp h
+                exact ⟨by rw [← ok_snd h]; exact e1, by se_leaf⟩
+              | Ok val1 =>
+                have := Result.ok_injective hcf1; subst this
+                obtain ⟨⟨p2, first1⟩, hlk1, h⟩ := (bind_eq_ok _ _ _).mp h
+                have e2 := e1.trans (NoEdge.of_new (link_new hlk1))
+                obtain ⟨mo, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                cases mo with
+                | FrameExit frame =>
+                  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                  obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                  obtain ⟨⟨r2, p3⟩, hr2, h⟩ := (bind_eq_ok _ _ _).mp h
+                  have e3 := e2.trans (NoEdge.of_new (push_step_new hr2 trivial))
+                  obtain ⟨cf2, hcf2, h⟩ := (bind_eq_ok _ _ _).mp h
+                  simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf2
+                  cases r2 with
+                  | Err e =>
+                    have := Result.ok_injective hcf2; subst this
+                    obtain ⟨_, hfr, h⟩ := (bind_eq_ok _ _ _).mp h
+                    exact ⟨by rw [← ok_snd h]; exact e3, by se_leaf⟩
+                  | Ok val2 =>
+                    have := Result.ok_injective hcf2; subst this
+                    obtain ⟨⟨p4, first2⟩, hlk2, h⟩ := (bind_eq_ok _ _ _).mp h
+                    obtain ⟨hne, hse⟩ := tail_ret_oe h
+                    exact ⟨(e3.trans (NoEdge.of_new (link_new hlk2))).trans hne, hse⟩
+                | _ =>
+                  obtain ⟨hne, hse⟩ := tail_ret_oe h
+                  exact ⟨e2.trans hne, hse⟩
+  · rw [if_neg e2] at h
+    constructor
+    · oe_auto
+    · se_auto
 
 set_option maxHeartbeats 3000000 in
 theorem opEnds_CallRt {x0} {x1} : OpEnds (.CallRt x0 x1) := by op_ends

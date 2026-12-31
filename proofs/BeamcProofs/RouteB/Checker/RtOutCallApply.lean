@@ -599,7 +599,7 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
   · obtain ⟨j, h1, h2, h3, h4⟩ := entered
     exact enter j h1 h2 h3 h4 ret
   -- the resolver ran a builtin
-  obtain ⟨j1, V⟩ := went S r x86 hg here hlt hin' hB nB br stack.1.1 A ho ret fun j h1 h2 h3 =>
+  obtain ⟨j1, V⟩ := went S r x86 hg here hlt hin' hB nB br stack.1.1 A ho ret fun j h1 h2 h3 _ =>
     Classical.byContradiction fun h4 => entered ⟨j, h1, h2, h3, h4⟩
   obtain ⟨-, k4, hw, hfE, hpcE, _, _, hind⟩ := V.shape.resolve_left fun h => nT h.1
   have isXret : (R.T.st (j1 + 1)).m.regs P.arch.retReg = P.prog.xret :=
@@ -669,7 +669,7 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
     fun ci hs y y' a tpc sT spR ctxR => by
       refine ⟨tgtPc_resolver (τ := trajOf R) r.frames r.pc S.prod F.table S.shared hg
         (by rw [x86]; exact BeamcProofs.Sim.F0.archOk_x86) (by rw [x86]; decide) S.ret.rh
-        (len := k'.1) ⟨S.thunk, S.xret, fun i h rs pk => r.xret i (hin'.le h) rs pk⟩ CL hlt (Nat.le_refl _) hin' hB nB
+        (len := k'.1) ⟨S.thunk, S.xret, fun i h rs pk nt => r.xret i (hin'.le h) rs pk (.inl nt)⟩ CL hlt (Nat.le_refl _) hin' hB nB
         br hs tpc sT (F.fwd ci hs) spR ctxR ho hr ret (fun i hi _ _ _ => by
           obtain rfl : i = j1 := by omega
           exact isXret), ?_⟩

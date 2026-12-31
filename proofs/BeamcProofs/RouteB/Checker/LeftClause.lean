@@ -131,6 +131,8 @@ theorem left_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     (hs : Stacked P mabi R (StackL P mabi (StackR P mabi R row)) eC ks σs k)
     (xr : (R.T.st k.1).func = g → ∀ cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms, CallOk (P.W g).p0 cl →
       TailRes (P.W g) cl → ∀ {f n : U32}, cl.op = .CallFunc f n → (R.T.st k.1).m.pc = cl.pos.val + 4 →
+      (∃ (ci : Usize) (j : Nat), ci.val < (P.X g).segs.val.length ∧ (P.W g).C ci j = some cl ∧
+        RunBounds.TailBif P g cl) →
         (R.T.st k.1).m.regs cl.pB.ri.cret.val = P.prog.xret)
     (vsafe : RetSafe P R) (ctx : pin.ctx = (R.T.st k.1).proc.ctxAddr)
     (sep : MachEv.Separated P.arch mabi (R.T.st k.1))
@@ -183,30 +185,142 @@ theorem left_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
       exact ⟨σs', evs', .inl h1, .inr h2⟩
     have hx : (R.T.st k.1).m.regs cl.pB.ri.cret.val = P.prog.xret := by
       rcases hf with ⟨f, n, hf⟩ | ⟨n, hf⟩ | ⟨n, hf⟩
-      · exact xr hfn cl ((T.inv ci H.hs).ok _ _ H.call) tl hf hpc4
+      · obtain ⟨_, _, _, -, -, -, -, -, src, -⟩ := H.body
+        replace src := BeamcProofs.CertCheck.CutWalk.srcPart_of_stop R0 H.tgt H.hpc H.hs H.iter (.inl ⟨_, _, rfl⟩) src
+        have htf : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f := by
+          rcases tl.2.1 with ⟨f0, k0, ht, h⟩ | ⟨k0, h⟩ | ⟨k0, h⟩
+          · rw [hf] at h; cases h; exact ht
+          · rw [hf] at h; cases h
+          · rw [hf] at h; cases h
+        rcases TailApplyLeft.callFunc_tail_split R0 gcG H.path.2.1 H.path.2.2.1 H.hpc H.hs (T.inv ci H.hs)
+            (T.noErr ci H.hs) (sf ci H.hs) tl htf hf H.tgt H.run H.here H.call (by omega) src with hbif | ⟨hleft, bar, m, fn, na, hbar, hopB, himmB, hlenB, hnotadm⟩
+        · exact xr hfn cl ((T.inv ci H.hs).ok _ _ H.call) tl hf hpc4 ⟨ci, _, H.hs, H.call, hbif⟩
+        · obtain ⟨_, -, -, tw⟩ := hs.1
+          obtain ⟨_, _, arS0, psS0, wS0, _, _, _, _, hst0, -⟩ := src_walk_of_accepted H.path.2.1
+          obtain ⟨_, bu, sb, arZ, arS, psZ, psS, arm, w, w', rs, r, Es, hsb, ⟨sy, hbif, hne⟩, hst, -, hn, -, pos,
+            -, -, -, -, -, -, -, -, -, -, -, -, -, -, hpcB, -⟩ := srcPart_left H.path.2.1 hleft hst0 src
+          have htw : BeamcProofs.CertCheck.CutWalk.AtApply (P.X (R.T.st k.1).func) σs ∨
+              AtStaticTail P σs (R.T.st k.1) := by
+            rcases hbif with ⟨m', fn', a', eB⟩ | ⟨m', fn', a', eA⟩ | ⟨fn', a', eF⟩
+            · right
+              obtain ⟨_, op1, imm1, _, _, hpb, -, -, hsrcb⟩ := BeamcProofs.SsaSym.Ext.src_term_bif hst hsb eB
+              obtain ⟨b1, hb1, -, hop1, himm1⟩ := pair_barrier_imm hpb
+              have hnp := BeamcProofs.SsaSym.Ext.pair_barrier_next hpb
+              obtain ⟨-, p0, q0⟩ := srcStart_zero hst0
+              obtain ⟨_, p⟩ := sync_paired H.path.2.1 hst0 (.inl sy)
+              have hlB := (List.getElem?_eq_some_iff.mp hbar).1
+              obtain ⟨-, -, logZ, -, -⟩ := src_sync_facts_of H.path.2.1 hst0 (.inl sy) (by rw [q0, p0])
+                (fun hpc he => absurd he (hne hpc))
+              rw [show psZ.bars = psS0.bars from congrArg (·.1) logZ, p.1,
+                show psZ.next_pair.val = psT.bars.val.length - 1 by omega,
+                bars_before R0 H.tgt H.run hst0 _ hlB, hbar] at hb1
+              cases hb1
+              have himm1' : imm1.val = [UScalar.cast .U64 m', UScalar.cast .U64 fn'] := by
+                rcases hsrcb with ⟨ho1, -⟩ | ⟨_, hi1, -⟩
+                · rw [show op1 = certcheck_mach.path_check.B_TAIL_APPLY from hop1.symm.trans hopB] at ho1
+                  unfold certcheck_mach.path_check.B_TAIL_APPLY certcheck_mach.path_check.B_CALL_BIF at ho1
+                  cases ho1
+                · exact hi1
+              have heq_imm : ([UScalar.cast .U64 m', UScalar.cast .U64 fn'] : List U64) =
+                  [UScalar.cast .U64 m, UScalar.cast .U64 fn] :=
+                himm1'.symm.trans (himm1.symm.trans himmB)
+              simp only [List.cons.injEq, and_true] at heq_imm
+              have cast64_inj : ∀ {a b : U32}, (UScalar.cast .U64 a : U64) = UScalar.cast .U64 b → a = b :=
+                fun {a b} h => by
+                  have ev : ∀ x : U32, (UScalar.cast .U64 x : U64).val = x.val := fun x =>
+                    UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+                  exact UScalar.eq_of_val_eq ((ev a).symm.trans ((congrArg UScalar.val h).trans (ev b)))
+              have heqm : m' = m := cast64_inj heq_imm.1
+              have heqf : fn' = fn := cast64_inj heq_imm.2
+              have hsp0 : certcheck_mach.sp_args op1 = ok 0#usize := by
+                have ho : op1 = certcheck_mach.path_check.B_TAIL_APPLY := hop1.symm.trans hopB
+                rw [ho]
+                simp [certcheck_mach.sp_args, certcheck_mach.path_check.B_TAIL_APPLY,
+                  mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB]
+              have hlen_pb : bar.args.val.length = a'.val.length := by
+                unfold certcheck_mach.path_check.pair_barrier at hpb
+                dsimp only at hpb
+                have bad : ∀ {a0 a1 : BeamcCore.Opt.ssa_sym.sym.Arena} {q0 q1 : certcheck_mach.path_check.P}
+                    {d0 d1 : U64} {r0 : alloc.vec.Vec U32},
+                    ok (none, a0, q0, d0) ≠ ok (some r0, a1, q1, d1) := fun e => by
+                      have e' := Result.ok_injective e; simp at e'
+                by_cases c1 : psZ.next_pair >= alloc.vec.Vec.len ((P.X g).cert.paths.val)[pi.val].pairs
+                · simp only [c1, ↓reduceIte] at hpb; exact absurd hpb bad
+                simp only [c1, ↓reduceIte] at hpb
+                by_cases c2 : psZ.next_bar >= alloc.vec.Vec.len psZ.bars
+                · simp only [c2, ↓reduceIte] at hpb; exact absurd hpb bad
+                simp only [c2, ↓reduceIte] at hpb
+                obtain ⟨⟨ts, ss⟩, -, hpb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpb
+                obtain ⟨b2, hb2, hpb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpb
+                by_cases c3 : (ts != b2.step) = true
+                · simp only [c3] at hpb; exact absurd hpb bad
+                simp only [c3] at hpb
+                by_cases c4 : (ss != psZ.step) = true
+                · simp only [c4] at hpb; exact absurd hpb bad
+                simp only [c4] at hpb
+                cases c5 : (b2.op != op1)
+                case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t c5 hpb) bad
+                replace hpb := BeamcProofs.SsaSym.Ext.iteB_f c5 hpb
+                obtain ⟨beq, -, hpb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpb
+                cases c6 : beq
+                case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t c6 hpb) bad
+                replace hpb := BeamcProofs.SsaSym.Ext.iteB_f c6 hpb
+                obtain ⟨i5, hi5, hpb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpb
+                rw [hsp0] at hi5
+                have hi5' : i5 = 0#usize := Result.ok_injective hi5.symm
+                subst hi5'
+                obtain ⟨i6, hi6, hpb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpb
+                cases c7 : (alloc.vec.Vec.len b2.args != i6)
+                case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t c7 hpb) bad
+                have hlen_eq : alloc.vec.Vec.len b2.args = i6 := by simpa using c7
+                obtain ⟨l2, e2⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hb2
+                have hb2_eq : psZ.bars.val[psZ.next_bar.val]? = some b2 :=
+                  List.getElem?_eq_some_iff.mpr ⟨l2, e2.symm⟩
+                have hbar_eq : psZ.bars.val[psZ.next_bar.val]? = some bar := by
+                  rw [show psZ.bars = psS0.bars from congrArg (·.1) logZ, p.1,
+                    show psZ.next_pair.val = psT.bars.val.length - 1 by omega,
+                    bars_before R0 H.tgt H.run hst0 _ hlB, hbar]
+                have heqb2 : b2 = bar := Option.some.inj (hb2_eq.symm.trans hbar_eq)
+                rw [heqb2] at hlen_eq
+                have hs := UScalar.add_equiv (alloc.vec.Vec.len a') 0#usize
+                rw [hi6] at hs
+                have hi6v : i6.val = (alloc.vec.Vec.len a').val := by simpa using hs.2.1
+                have hval : (alloc.vec.Vec.len bar.args).val = i6.val := congrArg UScalar.val hlen_eq
+                have h3 : (alloc.vec.Vec.len bar.args).val = bar.args.val.length := rfl
+                have h4 : (alloc.vec.Vec.len a').val = a'.val.length := rfl
+                omega
+              have hna : na.val = a'.val.length := hlenB.symm.trans hlen_pb
+              refine ⟨bu.val, sb, m', fn', na, a', ?_, by rw [hfn]; exact hpcB, eB, hna, ?_⟩
+              · rw [hfn]; exact hsb
+              · rw [hfn, heqm, heqf]; exact hnotadm
+            · left
+              rw [hfn]
+              exact ⟨bu.val, sb, hsb, hpcB, .inl ⟨m', fn', a', eA⟩⟩
+            · left
+              rw [hfn]
+              exact ⟨bu.val, sb, hsb, hpcB, .inr ⟨fn', a', eF⟩⟩
+          rcases (tw.2 htw).2 with ⟨_, _, _, _, h⟩ | h
+          · exact absurd h (LeftArm.gone_low Sh hg gone)
+          · rw [cret]
+            exact h
       · -- the resolver ran a builtin
         obtain ⟨_, _, _, -, -, -, -, -, src, -⟩ := H.body
         replace src := BeamcProofs.CertCheck.CutWalk.srcPart_of_stop R0 H.tgt H.hpc H.hs H.iter (.inl ⟨_, _, rfl⟩) src
         have ap := TailApplyLeft.tailApply_at R0 gcG H.path.2.1 H.path.2.2.1 H.hpc H.hs (T.inv ci H.hs)
           (T.noErr ci H.hs) (sf ci H.hs) tl hf H.tgt H.run H.here H.call (by omega) src
         obtain ⟨_, -, -, tw⟩ := hs.1
-        rcases (tw.2 (by rw [hfn]; exact ap)).2 with ⟨_, _, _, _, h⟩ | h
+        rcases (tw.2 (Or.inl (by rw [hfn]; exact ap))).2 with ⟨_, _, _, _, h⟩ | h
         · exact absurd h (LeftArm.gone_low Sh hg gone)
         · rw [cret]
           exact h
       · -- the closure call's resolver ran a builtin
         obtain ⟨_, _, _, -, -, -, -, -, src, -⟩ := H.body
         replace src := BeamcProofs.CertCheck.CutWalk.srcPart_of_stop R0 H.tgt H.hpc H.hs H.iter (.inl ⟨_, _, rfl⟩) src
-        obtain ⟨bar, hb, ho⟩ := TailApplyLeft.tail_lastBar R0 gcG H.path.2.1 H.path.2.2.1 H.hpc H.hs (T.inv ci H.hs)
-          (T.noErr ci H.hs) (sf ci H.hs) tl _ _ _ _ _ H.tgt H.run H.here H.call (by omega)
-        have ho' : bar.op = certcheck_mach.path_check.B_TAIL_FUN := by
-          rw [ho, hf]
-          show mach_verify.segprod.B_TAIL_FUN = _
-          unfold mach_verify.segprod.B_TAIL_FUN certcheck_mach.path_check.B_TAIL_FUN
-          rfl
-        have ap := BeamcProofs.CertCheck.CutWalk.tailBar_apply R0 H.path.2.1 H.tgt H.run hb (.inr ho') src
+        obtain ⟨bar, hb, ho', himm⟩ := TailApplyLeft.tailFun_bar R0 gcG H.path.2.1 H.path.2.2.1 H.hpc H.hs (T.inv ci H.hs)
+          (T.noErr ci H.hs) (sf ci H.hs) tl hf H.tgt H.run H.here H.call (by omega)
+        have ap := BeamcProofs.CertCheck.CutWalk.tailBar_apply R0 H.path.2.1 H.tgt H.run hb (.inr ho') himm src
         obtain ⟨_, -, -, tw⟩ := hs.1
-        rcases (tw.2 (by rw [hfn]; exact ap)).2 with ⟨_, _, _, _, h⟩ | h
+        rcases (tw.2 (Or.inl (by rw [hfn]; exact ap))).2 with ⟨_, _, _, _, h⟩ | h
         · exact absurd h (LeftArm.gone_low Sh hg gone)
         · rw [cret]
           exact h

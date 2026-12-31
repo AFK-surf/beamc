@@ -239,7 +239,61 @@ theorem one_op_onp_CallFunc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Ma
     onPath' = onPath := by
   unfold mach_verify.segprod.one_op at h
   simp only at h
-  onp_auto
+  rw [bind_eq_ok] at h
+  obtain ⟨t1, -, h⟩ := h
+  by_cases h1 : x0 = t1
+  · rw [if_pos h1] at h
+    onp_auto
+  · rw [if_neg h1] at h
+    rw [bind_eq_ok] at h
+    obtain ⟨t2, -, h⟩ := h
+    by_cases h2 : x0 = t2
+    · rw [if_pos h2] at h
+      rw [bind_eq_ok] at h; obtain ⟨i2, -, h⟩ := h
+      rw [bind_eq_ok] at h; obtain ⟨o, -, h⟩ := h
+      cases o with
+      | none => dsimp only at h; onp_auto
+      | some k =>
+        dsimp only at h
+        rw [bind_eq_ok] at h; obtain ⟨i3, -, h⟩ := h
+        rw [bind_eq_ok] at h; obtain ⟨m, -, h⟩ := h
+        rw [bind_eq_ok] at h; obtain ⟨i4, -, h⟩ := h
+        rw [bind_eq_ok] at h; obtain ⟨i5, -, h⟩ := h
+        rw [bind_eq_ok] at h; obtain ⟨f, -, h⟩ := h
+        rw [bind_eq_ok] at h; obtain ⟨i6, -, h⟩ := h
+        rw [bind_eq_ok] at h; obtain ⟨i7, -, h⟩ := h
+        rw [bind_eq_ok] at h; obtain ⟨n, -, h⟩ := h
+        rw [bind_eq_ok] at h; obtain ⟨b, -, h⟩ := h
+        cases b
+        · rw [if_neg Bool.false_ne_true] at h
+          onp_auto
+        · rw [if_pos rfl] at h
+          rw [bind_eq_ok] at h; obtain ⟨i8, -, h⟩ := h
+          rw [bind_eq_ok] at h; obtain ⟨b1, -, h⟩ := h
+          cases b1
+          · rw [if_neg Bool.false_ne_true] at h
+            onp_auto
+          · rw [if_pos rfl] at h
+            rw [bind_eq_ok] at h; obtain ⟨i9, -, h⟩ := h
+            rw [bind_eq_ok] at h; obtain ⟨r0, -, h⟩ := h
+            rw [bind_eq_ok] at h; obtain ⟨s, -, h⟩ := h
+            rw [bind_eq_ok] at h; obtain ⟨⟨ws, ar1⟩, -, h⟩ := h
+            try simp only [uncurry_eq] at h
+            rw [bind_eq_ok] at h; obtain ⟨⟨roots, ar2⟩, -, h⟩ := h
+            try simp only [uncurry_eq] at h
+            rw [bind_eq_ok] at h; obtain ⟨b2, -, h⟩ := h
+            cases b2
+            · rw [if_neg Bool.false_ne_true] at h
+              rw [bind_eq_ok] at h; obtain ⟨b3, -, h⟩ := h
+              cases b3
+              · rw [if_neg Bool.false_ne_true] at h
+                onp_auto
+              · rw [if_pos rfl] at h
+                onp_auto
+            · rw [if_pos rfl] at h
+              onp_auto
+    · rw [if_neg h2] at h
+      onp_auto
 
 set_option maxHeartbeats 3000000 in
 theorem one_op_onp_CallRt {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}

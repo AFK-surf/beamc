@@ -347,12 +347,24 @@ theorem tgtPc_event (F : FnFacts P g) (A : BeamcProofs.Sim.F0.ArchOk P.arch) (hr
         by_cases hob : op = mach_verify.segprod.B_CALL_BIF
         · obtain ⟨a1, k1, m, fn, ar1, h1, h2, -, h3, -, -, -, -, h4, -⟩ :=
             BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier (uniq f hf) (hr ▸ e) hob
+          have e0 := c.eq
+          rw [hr] at e0
+          obtain ⟨-, -, hrA⟩ := AbsorbedOf.barrier_of_resOp (.inl ⟨f, n, uniq f hf, hop⟩) e0
+          have hres : mach_verify.segprod.resolver_call_at (P.W g).p0 (P.W g).mf c.pos = ok true :=
+            resolver_call_at_congr ((I.ok _ _ S.call).pb.2.trans (one_op_ext c.eq).rest) hrA
+          obtain ⟨_, _, -, -, o3⟩ := resolver_ops hres
           exact tgtPc_resolver h0 hz hP T Sh hg A hrc hrh RO CL hlt hlen hin hB nB R hs ht S sf spR ctxR
             (.inl ⟨f, n, uniq f hf, hop⟩) hr ret' fun i e' rs f0 p0 =>
               RO.xret i (by omega) rs ⟨by rw [f0, p0, hcal, nres],
                 a1, k1, m, fn, ar1, c.pos, p0.symm,
                 f0 ▸ ((I.ok _ c S.call).pb.2.ri ▸ h1),
-                f0 ▸ h2, h3, f0 ▸ h4⟩
+                f0 ▸ h2, h3, f0 ▸ h4⟩ (by
+                  rintro ⟨q', hq', ht'⟩
+                  rw [f0] at ht'
+                  obtain ⟨_, _, -, -, hfe, -⟩ := MacroWindow.tail_ops ht'
+                  have hq : q'.val = c.pos.val := by rw [← hq', p0]
+                  rw [hq, o3] at hfe
+                  cases hfe)
         · exact tgtPc_resolver h0 hz hP T Sh hg A hrc hrh RO CL hlt hlen hin hB nB R hs ht S sf spR ctxR
             (.inl ⟨f, n, uniq f hf, hop⟩) hr ret' (xa (.inr ⟨f, n, uniq f hf, hop⟩))
       by_cases ham : ∃ n, c.op = .CallRt .ApplyMfa n

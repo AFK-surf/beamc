@@ -346,7 +346,7 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
     ⟨(SS g hg).arch, (SS g hg).real, (SS g hg).hreg, (SS g hg).chk, (SS g hg).nw, (SS g hg).free,
       (SS g hg).keep, (SS g hg).logic, (SS g hg).csrs⟩
   have BL1 : RtOutRun.BifLink (selfProg τ) names σ0.process.pid :=
-    ⟨BL.atoms, BL.exports, BL.notApply, BL.apart, BL.code, BL.res, BL.xret0⟩
+    ⟨BL.atoms, BL.rtNames, BL.exports, BL.notApply, BL.apart, BL.code, BL.res, BL.xret0⟩
   have pids : ∀ m, InLen τ.len m → (τ.st m).proc.pid = σ0.process.pid := fun m hin =>
     (PidRun.run_pid τ m hin).trans b.ahead.pid.symm
   have BK1 : GuardPreRun.BifKeys (selfProg τ) := ⟨BK.uniq, BK.direct, BK.native, fun g hg => BK.key g hg,
@@ -365,7 +365,7 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
         CutUnwind.RetSite P fr.func fr.retOp) ∨ CutUnwind.LocalCheck P fr.func (fr.retOp - 1) := fun m pc cal hin hc nq =>
     CallersRun.callers_run S0 CS init.2.2.1 init.2.1 (fun k hk => by
       obtain ⟨_, _, _, h⟩ := so.before k hk
-      exact h k (Nat.le_refl k)) so.stub hin hc nq
+      exact h k (Nat.le_refl k)) so.stub (fun i hi hr hp nt => so.xret i hi hr hp (.inl nt)) hin hc nq
   have here1 : ∀ n, InLen τ.len n → (τ.st n).outcome = .running → RunHere (selfProg τ) dep (τ.st n) :=
     fun n hin run =>
       have R := here n hin run
@@ -556,9 +556,31 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
               stack hs.2.1 hs.2.2 A he ra run stop pk e h
           · by_cases hbif : ∀ op imm xs roots ws, cl.r = .Ok (.Step (.Barrier op imm xs roots) ws) →
                 op = mach_verify.segprod.B_CALL_BIF
-            · exact RtOutResolver.out_resolver R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
-                (epochOpens_self R0 τ) (retsOpen_self τ) BL1 pids K1 init0 here1 callers hop trav ep hI hp hx hl hk arm
-                stack hs.2.1 hs.2.2 A he ra run stop pk e h hbif
+            · obtain ⟨hs0, a, barOp, imm0, xs, ro, ha, hk_bar, -⟩ := A.bar
+              by_cases hcb : barOp = mach_verify.segprod.B_CALL_BIF
+              · exact RtOutResolver.out_resolver R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
+                  (epochOpens_self R0 τ) (retsOpen_self τ) BL1 pids K1 init0 here1 callers hop trav ep hI hp hx hl hk arm
+                  stack hs.2.1 hs.2.2 A he ra run stop pk e h hbif (by
+                    intro a' barOp' imm' xs' ro' hst' hk'
+                    simp [List.getElem?_eq_getElem hs0, ha] at hst'
+                    rw [← hst', hk_bar] at hk'
+                    cases hk'
+                    exact hcb)
+              · have hopP : P.prog.opAt g cl.pos.val = some (.CallFunc f n) := by
+                  simp only [MachEv.Prog.opAt, (S0.fn g hg).table.code, Option.bind_eq_bind, Option.bind_some]
+                  exact e ▸ cl.atOp
+                have AL0 := AL g cl.pos.val n (.inr (.inr (.inr ⟨f, hopP, S1.thunk f h⟩)))
+                have AL1 : RtOutApplyMfa.ApplyLink (selfProg τ) exportOf :=
+                  ⟨AL0.nonzero, AL0.function, AL0.missing, AL0.applies, AL0.code0, AL0.lambda, AL0.code, AL0.rows,
+                    AL0.codeFun, AL0.rowsFun, AL0.codePacked, AL0.rowsPacked⟩
+                exact RtOutApplyMfa.out_staticTail R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
+                  (epochOpens_self R0 τ) (retsOpen_self τ) BL1 pids K1 AL1 init0 here1 callers hop trav ep hI hp hx hl hk arm
+                  stack hs.2.1 hs.2.2 A he ra run stop pk e h hbif (by
+                    intro a' barOp' imm' xs' ro' hst' hk'
+                    simp [List.getElem?_eq_getElem hs0, ha] at hst'
+                    rw [← hst', hk_bar] at hk'
+                    cases hk'
+                    exact hcb)
             · have ⟨op, imm, xs, roots, ws, hr, hne⟩ :
                   ∃ op imm xs roots ws, cl.r = .Ok (.Step (.Barrier op imm xs roots) ws) ∧
                     op ≠ mach_verify.segprod.B_CALL_BIF := by
@@ -573,8 +595,8 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
                 rcases hbr with ⟨hb, -⟩ | ⟨ha, -⟩
                 · exact absurd hb hne
                 · exact ha
-              have AL0 := AL g cl.pos.val n (.inr (.inr ⟨hg, ci, _, cl, _, n, op, imm, xs, roots, ws,
-                A.call, rfl, e, h, hr, hexp⟩))
+              have AL0 := AL g cl.pos.val n (.inr (.inr (.inl ⟨hg, ci, _, cl, _, n, op, imm, xs, roots, ws,
+                A.call, rfl, e, h, hr, hexp⟩)))
               have AL1 : RtOutApplyMfa.ApplyLink (selfProg τ) exportOf :=
                 ⟨AL0.nonzero, AL0.function, AL0.missing, AL0.applies, AL0.code0, AL0.lambda, AL0.code, AL0.rows,
                   AL0.codeFun, AL0.rowsFun, AL0.codePacked, AL0.rowsPacked⟩

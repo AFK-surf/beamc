@@ -107,7 +107,8 @@ theorem gone_low (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {σ : State World} 
 
 /-- **At a tail BIF's row nothing is asked of the machine's exit**: the owed step returns. -/
 theorem tailW_gone (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {σ : State World} {v : FullVal}
-    (gone : SrcGone (P.X g) σ v) {σt : MachEv.State World} (hf : σt.func = g) (na : ¬ AtApply (P.X g) σ) :
+    (gone : SrcGone (P.X g) σ v) {σt : MachEv.State World} (hf : σt.func = g)
+    (na : ¬ (AtApply (P.X g) σ ∨ AtStaticTail P σ σt)) :
     TailW P mabi σ σt := by
   subst hf
   exact ⟨fun evs m pc vs h => absurd h (gone_low Sh hg gone), fun h => absurd h na⟩

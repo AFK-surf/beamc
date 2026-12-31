@@ -75,7 +75,8 @@ theorem read_at {g : Nat} (T : TableOf P g) {ci : Usize} (hs : ci.val < (P.X g).
     {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (hC : (P.W g).C ci j = some c) {f x : U32}
     (hf : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f) (hop : c.op = .CallFunc f x)
     (hbif : ∀ op imm args roots ws, c.r = .Ok (.Step (.Barrier op imm args roots) ws) →
-      op = mach_verify.segprod.B_CALL_BIF) :
+      op = mach_verify.segprod.B_CALL_BIF)
+    (nt : c.r ≠ .Ok .Done) :
     ∃ (a1 : U8) (k : U64) (m fn n : U32), c.pB.ri.args.val[1]? = some a1 ∧
       mach_verify.segprod.const_before (P.W g).mf c.pos a1 = ok (some k) ∧ MfaDecode k m fn n ∧
       Admitted (P.W g).atoms m fn n := by
@@ -86,9 +87,7 @@ theorem read_at {g : Nat} (T : TableOf P g) {ci : Usize} (hs : ci.val < (P.X g).
     obtain ⟨a1, k, m, fn, n, h1, h2, -, h3, -, -, -, -, h4, -⟩ :=
       BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier hf e (hbif op imm args roots ws hr)
     exact ⟨a1, k, m, fn, n, h1, h2, h3, h4⟩
-  · rw [hr, hop] at e
-    obtain ⟨a1, k, m, fn, n, h1, h2, -, h3, -, h4, -⟩ := BeamcProofs.RouteB.E2.one_op_applyMfaPacked_tail hf e
-    exact ⟨a1, k, m, fn, n, h1, h2, h3, h4⟩
+  · exact absurd hr nt
 
 /-- **A packed resolver at a builtin target (`AtPacked`) is called on an admitted builtin's key**: at a call of the
 producer's table, on every run from the boot state. -/
@@ -206,7 +205,8 @@ theorem xret_owed {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf 
       cl.pB.ri.args.val.map (·.val) = P.arch.cArgs)
     (τ : Traj (edgeW P mabi) s0) (n : Nat) (hn : InLen τ.len (n + 1))
     (H : SoFar σ0 (upto τ n (hn.le (Nat.le_succ n)))) (F : FollowedTo σ0 (upto τ n (hn.le (Nat.le_succ n))) n)
-    (hr : Resolved P τ.st n) (hpk : AtPacked P (τ.st n)) : (τ.st (n + 1)).m.regs P.arch.retReg = P.prog.xret :=
+    (hr : Resolved P τ.st n) (hpk : AtPacked P (τ.st n)) (nt : RunBounds.XretResolver P (τ.st n)) :
+    (τ.st (n + 1)).m.regs P.arch.retReg = P.prog.xret :=
   xret_at K hn hr hpk (key_followed (τ := upto τ n (hn.le (Nat.le_succ n))) K hP init T args (inLen_upto n)
     (running_of_step (τ := τ) hn) H F hpk)
 

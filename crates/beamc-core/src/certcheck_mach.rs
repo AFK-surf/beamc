@@ -11113,16 +11113,20 @@ mod path_check {
         }
         if let SsaTerm::TailCallBif { mod_atom, fun_atom, args } = t {
             // A tail call to a BIF-first name: one BIF barrier `(B_CALL_BIF, [m, f], args)`,
-            // paired like a `CallBif` row, then a return of its result. Any other name is a call
-            // into another module, not related here (fail-closed).
+            // paired like a `CallBif` row, or (when not an admitted builtin) a static tail apply
+            // barrier `(B_TAIL_APPLY, [m, f], args)`, then a return of its result.
             if arm != 0 {
                 return SrcOut::Bad(CC_FORMAT);
             }
-            if !has_key(&ps.bifs, (*mod_atom, *fun_atom, args.len())) {
-                return SrcOut::Bad(CC_UNDEF);
-            }
-            let imm = crate::mach_verify::segprod::bif_imm(*mod_atom, *fun_atom, false);
-            let key = (B_CALL_BIF, imm, args.clone());
+            let key = if has_key(&ps.bifs, (*mod_atom, *fun_atom, args.len())) {
+                let imm = crate::mach_verify::segprod::bif_imm(*mod_atom, *fun_atom, false);
+                (B_CALL_BIF, imm, args.clone())
+            } else {
+                let mut imm = Vec::new();
+                imm.push(*mod_atom as u64);
+                imm.push(*fun_atom as u64);
+                (B_TAIL_APPLY, imm, args.clone())
+            };
             let paired = pair_barrier(ar, f, px, ps, &key, work);
             if ar.overflow {
                 return SrcOut::Bad(REJECT_SIZE);
@@ -13448,15 +13452,21 @@ mod path_check {
             let wrong_arg = bif_seg(&mut ar3, 0, 1, 1);
             assert_eq!(check_mach(&mut ar3, &f, &any_facts(&f), &[wrong_arg], &bif_cert(), &bif_abi()), CC_SYNC);
             // A tail call to a name that does not resolve BIF first (`lists:reverse/1`), or one the
-            // atom table does not name: unrelated, even against a matching barrier.
+            // atom table does not name: pairs `(B_TAIL_APPLY, [m, f], args)`, not `B_CALL_BIF`.
             let g = bif_fn(2, 3, true);
             let mut ar4 = Arena::new();
             let seg4 = bif_seg(&mut ar4, 2, 3, 0);
-            assert_eq!(check_mach(&mut ar4, &g, &any_facts(&g), &[seg4], &bif_cert(), &bif_abi()), CC_UNDEF);
+            assert_eq!(check_mach(&mut ar4, &g, &any_facts(&g), &[seg4], &bif_cert(), &bif_abi()), CC_SYNC);
+            let mut ar4b = Arena::new();
+            let mut seg4b = bif_seg(&mut ar4b, 2, 3, 0);
+            if let StepKind::Barrier { op, .. } = &mut seg4b.steps[0].kind {
+                *op = B_TAIL_APPLY;
+            }
+            assert_eq!(check_mach(&mut ar4b, &g, &any_facts(&g), &[seg4b], &bif_cert(), &bif_abi()), VALID);
             let no_names = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64), lit_tuples: Vec::new() };
             let mut ar5 = Arena::new();
             let seg5 = bif_seg(&mut ar5, 0, 1, 0);
-            assert_eq!(check_mach(&mut ar5, &f, &any_facts(&f), &[seg5], &bif_cert(), &no_names), CC_UNDEF);
+            assert_eq!(check_mach(&mut ar5, &f, &any_facts(&f), &[seg5], &bif_cert(), &no_names), CC_SYNC);
             // The target returns something other than the barrier's result.
             let mut ar6 = Arena::new();
             let mut seg6 = bif_seg(&mut ar6, 0, 1, 0);
