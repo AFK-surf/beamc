@@ -404,6 +404,21 @@ mod tests {
     }
 
     #[test]
+    fn the_loan_marker_keeps_a_full_fragment_from_growing() {
+        owner(|_| {
+            let words = 256 * 1024;
+            let payload = vec![Eterm::OK; words - 1];
+            let mut frag = heap::HeapFrag::with_capacity(words);
+            heap::make_tuple(&mut frag, &payload);
+            let original = frag.allocated_bytes();
+            LOANS.make_in(&mut frag, Loan { lender: None, bytes: AtomicI64::new(0) })
+                .expect("loan resource");
+            assert!(frag.is_lent());
+            assert!(frag.allocated_bytes() - original < 4096, "{} extra bytes", frag.allocated_bytes() - original);
+        });
+    }
+
+    #[test]
     fn received_fragments_are_reclaimed_after_each_round_trip() {
         owner(|h| {
             let entry = body(|h| {

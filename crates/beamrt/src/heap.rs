@@ -1548,6 +1548,16 @@ impl HeapFrag {
         }
     }
 
+    /// Reserves space at the tail for a fixed-size addition without growing the preceding chunk.
+    pub(crate) fn reserve_tail(&mut self, words: usize) {
+        // SAFETY: the fragment owns this chunk until its next mutation.
+        let spare = unsafe { self.tail.as_ref() }
+            .map_or(0, |tail| tail.alloc_words as usize - MBUF_HDR_WORDS - tail.used_words as usize);
+        if spare < words {
+            self.absorb(Self::with_capacity(words));
+        }
+    }
+
     /// Total payload words in use across all chunks.
     #[inline]
     pub fn used_words(&self) -> usize {

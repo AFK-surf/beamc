@@ -873,6 +873,9 @@ pub fn ext_ref_parts(t: Eterm) -> (Eterm, u32, [u32; 5], usize) {
     (node, creation, words, n)
 }
 
+/// Space for the resource header and its two payload words.
+pub(crate) const RESOURCE_BOX_WORDS: usize = 3;
+
 /// Builds a canonical 2-word `HDR_RESOURCE_BIN` (`[OffHeapHeader*, 0]`), incrementing its refcount
 /// and registering the object on `a`'s MSO list.
 ///
@@ -883,8 +886,8 @@ pub unsafe fn make_resource_box<A: crate::heap::TermAlloc + ?Sized>(
     oh: *mut OffHeapHeader,
 ) -> Eterm {
     crate::heap::offheap_incref(oh);
-    let p = a.alloc_words(3);
-    *p = header(abi::HDR_RESOURCE_BIN, 2);
+    let p = a.alloc_words(RESOURCE_BOX_WORDS);
+    *p = header(abi::HDR_RESOURCE_BIN, RESOURCE_BOX_WORDS - 1);
     *p.add(1) = oh as u64;
     *p.add(2) = 0;
     a.track_offheap(p);
