@@ -1167,7 +1167,7 @@ theorem end_epochs (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
       (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y (ar, st, cur, .End stp e, false)) :
     Log psS0 = Log psT ∧ ar.nodes.val <+: arS0.nodes.val ∧ RecOk y.2.1.epoch.val psT ∧
       psS0.next_bar.val = psS0.next_pair.val := by
-  obtain ⟨_, _, arE, stE, curE, stpE, eE, psE, ⟨bar_cont, run⟩, hlog, preE, rk, hnb⟩ :=
+  obtain ⟨_, _, arE, stE, curE, stpE, eE, psE, ⟨bar_cont, smf_allow, run⟩, hlog, preE, rk, hnb⟩ :=
     tgt_rest R ht (BeamcProofs.RouteB.Checker.Walk.iter_running hi) hs
   have rest := rtg_rest (Relation.ReflTransGen.single (.iter (ps := psT) hi)) run end_stuck
   rcases Relation.ReflTransGen.cases_head rest with h | ⟨d, h, -⟩

@@ -44,7 +44,7 @@ theorem stop_lits (R : Reads) {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Beam
     (hev : (∃ stp e, ev = .End stp e) ∨ (∃ k, ev = .Gc k) ∨ ∃ a b d e, ev = .Barrier a b d e)
     {l : List LitAt} (hl : psS0.lit_at.val = psT.lit_at.val ++ l) : ∀ x ∈ l, x.2.2.2.val ≠ y.2.1.epoch.val := by
   have hy : y.2.2.2.2 = true := BeamcProofs.RouteB.Checker.Walk.iter_running hi
-  obtain ⟨_, _, arE, stE, curE, stp, e, psE, ⟨bar_cont, run⟩, hlog, -, rk, -⟩ := tgt_rest R ht hy hs
+  obtain ⟨_, _, arE, stE, curE, stp, e, psE, ⟨bar_cont, smf_allow, run⟩, hlog, -, rk, -⟩ := tgt_rest R ht hy hs
   have rest := rtg_rest (Relation.ReflTransGen.single (.iter hi)) run end_stuck
   have good : Good (ar, st, cur, ev, false) := .inr fun k hk => by
     simp only at hk
@@ -114,7 +114,7 @@ theorem branch_lits (R : Reads) {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Be
     {l : List LitAt} (hl : psS0.lit_at.val = psT.lit_at.val ++ l) :
     ∃ e l', l = (step, cc, taken, e) :: l' ∧ e.val = y.2.1.epoch.val := by
   have hy : y.2.2.2.2 = true := BeamcProofs.RouteB.Checker.Walk.iter_running hi
-  obtain ⟨_, _, arE, stE, curE, stp, e, psE, ⟨bar_cont, run⟩, hlog, -, rk, -⟩ := tgt_rest R ht hy hs
+  obtain ⟨_, _, arE, stE, curE, stp, e, psE, ⟨bar_cont, smf_allow, run⟩, hlog, -, rk, -⟩ := tgt_rest R ht hy hs
   have rest := rtg_rest (Relation.ReflTransGen.single (.iter hi)) run end_stuck
   have evz := iter_evEp R hi (.inr fun k hk => by cases hk) (e := y.2.1.epoch.val) (.inr ⟨.inl hy, rfl⟩)
   have hst : st.epoch.val = y.2.1.epoch.val := by
@@ -213,7 +213,7 @@ theorem not_srcOff_of_branch (R : Reads) (gcG : GcGrows) {X : CutCtx World}
   obtain ⟨-, rfl, rfl, -⟩ := hd
   have pre : ar.nodes.val <+: arF.nodes.val := by
     refine List.IsPrefix.trans ?_ preF
-    obtain ⟨_, _, arE, stE, curE, stp', e2, psE, ⟨bar_cont, run⟩, -, preE, -, -⟩ :=
+    obtain ⟨_, _, arE, stE, curE, stp', e2, psE, ⟨bar_cont, smf_allow, run⟩, -, preE, -, -⟩ :=
       tgt_rest R ht (BeamcProofs.RouteB.Checker.Walk.iter_running hi) hs
     exact (rtg_grow R gcG (rtg_rest (Relation.ReflTransGen.single (.iter hi)) run end_stuck)
       (.inr fun k hk => by cases hk)).trans preE
@@ -273,7 +273,7 @@ theorem srcPart_of_branch (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Na
   -- the walk's arena has its nodes
   have pre : ar.nodes.val <+: arF.nodes.val := by
     refine List.IsPrefix.trans ?_ preF
-    obtain ⟨_, _, arE, stE, curE, stp', e2, psE, ⟨bar_cont, run⟩, -, preE, -, -⟩ :=
+    obtain ⟨_, _, arE, stE, curE, stp', e2, psE, ⟨bar_cont, smf_allow, run⟩, -, preE, -, -⟩ :=
       tgt_rest R ht (BeamcProofs.RouteB.Checker.Walk.iter_running hi) hs
     exact (rtg_grow R gcG (rtg_rest (Relation.ReflTransGen.single (.iter hi)) run end_stuck)
       (.inr fun k hk => by cases hk)).trans preE

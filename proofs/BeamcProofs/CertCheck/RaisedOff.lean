@@ -57,7 +57,7 @@ theorem barrier_lits (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
       (∀ x ∈ ps'.lit_at.val, x.2.2.2.val ≤ st.epoch.val) ∧
       ∃ bar, psS0.bars.val[psT.bars.val.length]? = some bar ∧ ps'.bars.val[psT.bars.val.length]? = some bar ∧
         bar.epoch = st.epoch := by
-  obtain ⟨_, _, arE, stE, curE, stp, e, psE, ⟨bar_cont, run⟩, hlog, -, rk, -⟩ := tgt_rest R ht hy hs
+  obtain ⟨_, _, arE, stE, curE, stp, e, psE, ⟨bar_cont, smf_allow, run⟩, hlog, -, rk, -⟩ := tgt_rest R ht hy hs
   have ne1 : ((arE, stE, curE, certcheck_mach.Ev.End stp e, false), psE) ≠ (y, psT) := by
     intro h; have := congrArg (·.1.2.2.2.2) h; dsimp at this; rw [hy] at this; cases this
   have ne2 : ((arE, stE, curE, certcheck_mach.Ev.End stp e, false), psE) ≠

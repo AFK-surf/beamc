@@ -958,7 +958,7 @@ theorem bars_before (R : BeamcProofs.SsaSym.W.Reads) {X : CutCtx World} {pi ci :
     {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
     (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) :
     ∀ j < psT.bars.val.length, psS0.bars.val[j]? = psT.bars.val[j]? := by
-  obtain ⟨_, _, arE, stE, curE, stp, e, psE, ⟨bar_cont, run⟩, hlog, -, -, -⟩ := tgt_rest R ht hy hs
+  obtain ⟨_, _, arE, stE, curE, stp, e, psE, ⟨bar_cont, smf_allow, run⟩, hlog, -, -, -⟩ := tgt_rest R ht hy hs
   obtain ⟨C, hC⟩ := bars_grow R run
   simp only at hC
   intro j hj

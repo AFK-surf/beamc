@@ -48,7 +48,7 @@ theorem tgtAt_prefix {a : BeamcCore.Opt.ssa_sym.sym.Arena} {w : U64}
     (hE : BeamcProofs.CertCheck.CutWalk.EndFacts X.f X.linked a)
     (ht : TgtAt X pi ci ar0 w0 i y psT lits) (hy : y.2.2.2.2 = true) : y.1.nodes.val <+: a.nodes.val := by
   obtain ⟨_, _, arS0, psS0, wS0, fo, arE, psE, wE, hs, hw, -, -, g⟩ := src_walk_of_path h
-  obtain ⟨_, _, arT, stT, curT, stp, e, psT', ⟨bar_cont, run⟩, -, preT, -, -⟩ :=
+  obtain ⟨_, _, arT, stT, curT, stp, e, psT', ⟨bar_cont, smf_allow, run⟩, -, preT, -, -⟩ :=
     tgt_rest ⟨fun _ => 0, fun _ => 0, none, none, none⟩ ht hy hs
   have p1 : y.1.nodes.val <+: arT.nodes.val := steps_prefix run (fun _ k hk => by cases hk)
   have g2 : BeamcProofs.RouteB.Checker.ArenaFrame.Fr arS0 a := (PathGrows.gt_src_walk _ hw).trans g

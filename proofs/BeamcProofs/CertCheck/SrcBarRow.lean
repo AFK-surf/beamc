@@ -158,7 +158,7 @@ theorem tgt_bar_pend (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : CutCt
           Pend psT t.val ∧ ¬ Pend ps' t.val ∧ ValAt ar t.val v.val := by
   obtain ⟨vals, ar1, res, nw, prev, hv, l1, g1, -, -, -, hb1⟩ := barrier_alive gcG.2 hte
   -- the src walk's record has this very barrier
-  obtain ⟨_, _, arE, stE, curE, stp, e, psE, ⟨bar_cont, run⟩, hlog, -, -, -⟩ := tgt_rest R ht (iter_running hi) hs
+  obtain ⟨_, _, arE, stE, curE, stp, e, psE, ⟨bar_cont, smf_allow, run⟩, hlog, -, -, -⟩ := tgt_rest R ht (iter_running hi) hs
   have ne1 : ((arE, stE, curE, certcheck_mach.Ev.End stp e, false), psE) ≠ (y, psT) := by
     intro h; have := congrArg (·.1.2.2.2.2) h; dsimp at this; rw [iter_running hi] at this; cases this
   have ne2 : ((arE, stE, curE, certcheck_mach.Ev.End stp e, false), psE) ≠

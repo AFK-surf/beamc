@@ -215,7 +215,7 @@ theorem no_trap_call (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
   have he := BeamcProofs.CertCheck.SegEnds.end_of_call (ends hs) hc hen
   -- the accepted walk goes on from here
   obtain ⟨_, _, arS0, psS0, wS0, _, _, _, _, _, hstart, -⟩ := src_walk_end hA
-  obtain ⟨hpc, hsg, arE, stE, curE, stpE, e, psE, ⟨bar_cont, run⟩, -⟩ := tgt_rest R ht hy hstart
+  obtain ⟨hpc, hsg, arE, stE, curE, stpE, e, psE, ⟨bar_cont, smf_allow, run⟩, -⟩ := tgt_rest R ht hy hstart
   rcases Relation.ReflTransGen.cases_head run with h | ⟨d, h, rest⟩
   · have := congrArg (fun x : RState => x.1.2.2.2.2) h
     simp only [hy] at this
