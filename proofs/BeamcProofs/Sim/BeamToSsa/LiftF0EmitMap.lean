@@ -687,6 +687,11 @@ private theorem seg_bind_if {α β : Type} (c : Prop) [Decidable c] (t e : Resul
     (if c then t else e) >>= f = if c then t >>= f else e >>= f := by
   split <;> rfl
 
+private theorem seg_ite_congr {α : Type} {c : Prop} [Decidable c] {t1 t2 e1 e2 : α}
+    (ht : c → t1 = t2) (he : ¬ c → e1 = e2) :
+    (if c then t1 else e1) = (if c then t2 else e2) := by
+  by_cases h : c <;> simp [h, ht, he]
+
 set_option maxHeartbeats 900000 in
 private theorem seg_lift_eq (state : FnLift) (input : LiftInput) (entries : Slice beam.BeamArg)
     (k : Usize) (args : alloc.vec.Vec ssa.ValId) (index : Usize) :
@@ -697,7 +702,7 @@ private theorem seg_lift_eq (state : FnLift) (input : LiftInput) (entries : Slic
   repeat' first
     | rfl
     | (apply congrArg; funext _)
-    | (apply ite_congr rfl <;> intro _)
+    | (apply seg_ite_congr <;> intro _)
     | split
 
 private theorem seg_cont_steps {avoid rows : Nat} {α : Type} {s : FnLift}
@@ -718,6 +723,7 @@ private theorem seg_cont_steps {avoid rows : Nat} {α : Type} {s : FnLift}
   | Err e =>
     simp only [uncurry_apply_pair, core.result.Result.Insts.CoreOpsTry.branch,
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain rfl := Result.ok_injective run
     exact hst'
 
@@ -756,10 +762,10 @@ private theorem seg_read_string_steps {avoid rows : Nat} {s st : FnLift} {input 
   rintro out run
   unfold segReadString at run
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-  refine seg_cont_steps (seg_checked_steps hst) (fun _ _ h1 out1 run1 => ?_) out run
+  refine seg_cont_steps (seg_checked_steps hst) (fun _ _ _ out1 run1 => ?_) out run
   obtain ⟨_, _, run1⟩ := (bind_eq_ok _ _ _).mp run1
   obtain ⟨_, _, run1⟩ := (bind_eq_ok _ _ _).mp run1
-  exact seg_cont_steps (seg_checked_steps h1) (fun _ _ h2 => seg_bytes_steps h2) out1 run1
+  exact seg_cont_steps (seg_checked_steps hst) (fun _ _ _ => seg_bytes_steps hst) out1 run1
 
 private theorem seg_read_values_steps {avoid rows : Nat} {s st : FnLift} {input : LiftInput}
     {entries : Slice beam.BeamArg} {k : Usize} {desc : ssa.BsSegment} {sizeSlot : Result Usize}
@@ -801,9 +807,9 @@ private theorem seg_read_steps {avoid rows : Nat} {s st : FnLift} {input : LiftI
   rintro out run
   unfold segRead at run
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-  refine seg_cont_steps (seg_checked_steps hst) (fun _ _ h1 out1 run1 => ?_) out run
+  refine seg_cont_steps (seg_checked_steps hst) (fun _ _ _ out1 run1 => ?_) out run
   obtain ⟨_, _, run1⟩ := (bind_eq_ok _ _ _).mp run1
-  refine seg_cont_steps (seg_checked_steps h1) (fun _ _ h2 out2 run2 => ?_) out1 run1
+  refine seg_cont_steps (seg_checked_steps hst) (fun _ _ _ out2 run2 => ?_) out1 run1
   obtain ⟨_, _, run2⟩ := (bind_eq_ok _ _ _).mp run2
   split at run2
   · obtain ⟨_, _, run2⟩ := (bind_eq_ok _ _ _).mp run2
@@ -813,10 +819,10 @@ private theorem seg_read_steps {avoid rows : Nat} {s st : FnLift} {input : LiftI
       · obtain ⟨_, _, run2⟩ := (bind_eq_ok _ _ _).mp run2
         obtain ⟨_, _, run2⟩ := (bind_eq_ok _ _ _).mp run2
         obtain ⟨_, _, run2⟩ := (bind_eq_ok _ _ _).mp run2
-        exact seg_cont_steps (seg_checked_steps h2) (fun _ _ h3 => seg_read_kind_steps h3) out2 run2
-      · exact seg_read_kind_steps h2 out2 run2
-    · exact seg_read_kind_steps h2 out2 run2
-  · exact seg_read_kind_steps h2 out2 run2
+        exact seg_cont_steps (seg_checked_steps hst) (fun _ _ _ => seg_read_kind_steps hst) out2 run2
+      · exact seg_read_kind_steps hst out2 run2
+    · exact seg_read_kind_steps hst out2 run2
+  · exact seg_read_kind_steps hst out2 run2
 
 theorem lift_bs_segment_steps {avoid rows : Nat} (s : FnLift) (input : LiftInput)
     (l : Slice beam.BeamArg) (k : Usize) (args : alloc.vec.Vec ssa.ValId) (idx : Usize)
