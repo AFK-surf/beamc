@@ -185,51 +185,64 @@ private theorem resolver_handler_ops {p : mach_verify.segprod.Prod} {mf : BeamcC
     ∃ l n1, mf.ops.val[pos.val + 1]? = some (.CmpRI p.ri.cret 0#i32) ∧
       mf.ops.val[pos.val + 2]? = some (.Jcc .Eq l) ∧
       mf.ops.val[pos.val + 3]? = some (.CallInd p.ri.cret n1) ∧
-      mach_verify.segprod.stub_at p mf l = ok none := by
+      (∀ sb, mach_verify.segprod.stub_at p mf l ≠ ok (some sb)) := by
   obtain ⟨o1, l, -, o2, -, hst⟩ := resolver_handler_call_spec h
+  have hnostub : ∀ sb, mach_verify.segprod.stub_at p mf l ≠ ok (some sb) := fun sb hs => by
+    rw [hst] at hs; cases Result.ok_injective hs
   unfold mach_verify.segprod.resolver_handler_call_at at h
-  dsimp only at h
-  by_cases hlen : pos.val + 5 ≥ mf.ops.val.length
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases hlen : i ≥ alloc.vec.Vec.len mf.ops
   · rw [if_pos hlen] at h; cases Result.ok_injective h
   rw [if_neg hlen] at h
-  have b1 : (pos + 1#usize).val = pos.val + 1 := by
-    have := Nat.lt_of_not_ge hlen; scalar_tac
-  obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨op1, hop1, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨cmp0, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨op2, hop2, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hiv : i.val = pos.val + 5 := by
+    have a := UScalar.add_equiv pos 5#usize
+    rw [hi] at a; simp at a; omega
+  have hlt5 : pos.val + 5 < mf.ops.val.length := by
+    have := Nat.lt_of_not_ge hlen
+    simpa [alloc.vec.Vec.len] using hiv ▸ this
+  obtain ⟨i2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨op1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨p1, cmp0⟩, hp1, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hri1 : p1.ri = p.ri := by
+    cases op1 <;> simp only [Result.ok.injEq, Prod.mk.injEq] at hp1
+    all_goals try exact hp1.1 ▸ rfl
+    · obtain ⟨_, -, hp1⟩ := (bind_eq_ok _ _ _).mp hp1
+      have e := Prod.mk.inj (Result.ok_injective hp1)
+      exact e.1 ▸ rfl
+  obtain ⟨i3, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨op2, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨h1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨op3, hop3, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨call_ok, hcall, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨op4, hop4, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨cmp1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨op5, hop5, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨h2, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨not_stub, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨hne, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨op3, hop3, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨p2, call_ok⟩, hp2, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hi4v : i4.val = pos.val + 3 := by
+    have a := UScalar.add_equiv pos 3#usize
+    rw [hi4] at a; simp at a; omega
+  have hget3 : mf.ops.val[pos.val + 3]? = some op3 := by
+    rw [← hi4v]
+    exact BeamcProofs.RouteB.E2.vidx_some hop3
   have hcall_true : call_ok = true := by
     cases call_ok
-    · simp at h
+    · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      simp at h
     · rfl
   subst hcall_true
-  have hi3v : i3.val = pos.val + 3 := by
-    have := congrArg UScalar.val (Result.ok_injective hi3)
-    have := Nat.lt_of_not_ge hlen
-    scalar_tac
-  have hget3 : mf.ops.val[pos.val + 3]? = some op3 := by
-    rw [← hi3v]
-    exact BeamcProofs.RouteB.E2.vidx_some hop3
   cases op3 with
   | CallInd reg n1 =>
-    dsimp only at hcall
-    have hreg : reg = p.ri.cret := by simpa using Result.ok_injective hcall
+    simp only [Result.ok.injEq, Prod.mk.injEq] at hp2
+    have hreg : reg = p.ri.cret := by
+      have := hp2.2
+      rw [hri1] at this
+      exact this
     subst hreg
-    exact ⟨l, n1, o1, o2, hget3, hst⟩
-  | _ => simp at hcall
+    exact ⟨l, n1, o1, o2, hget3, hnostub⟩
+  | _ => simp at hp2
 
 private theorem res_ops_any {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {pos : Usize}
@@ -238,19 +251,10 @@ private theorem res_ops_any {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
     ∃ l n1, mf.ops.val[pos.val + 1]? = some (.CmpRI p.ri.cret 0#i32) ∧
       mf.ops.val[pos.val + 2]? = some (.Jcc .Eq l) ∧
       mf.ops.val[pos.val + 3]? = some (.CallInd p.ri.cret n1) ∧
-      mach_verify.segprod.stub_at p mf l = ok none := by
+      (∀ sb, mach_verify.segprod.stub_at p mf l ≠ ok (some sb)) := by
   rcases hres with h | h
   · obtain ⟨l, n1, o1, o2, o3⟩ := resolver_ops h
-    exact ⟨l, n1, o1, o2, o3, by
-      have pb := resolver_prop h o2
-      cases hs : mach_verify.segprod.stub_at p mf l with
-      | ok o =>
-        cases o with
-        | none => rfl
-        | some sb => exact absurd hs (fun h' => by cases noStub_of_prop pb h')
-      | _ =>
-        obtain ⟨_, _, _, -⟩ := BeamcProofs.CertCheck.SegprodSound.prop_block_spec pb
-        exact absurd rfl (by rintro ⟨⟩)⟩
+    exact ⟨l, n1, o1, o2, o3, fun sb hs => by cases noStub_of_prop (resolver_prop h o2) hs⟩
   · exact resolver_handler_ops h
 
 variable {pos : Usize} {op : beamc_core.mach.MachOp} (ho : BeamcProofs.RouteB.E2.ResOp op)
@@ -268,8 +272,10 @@ theorem noStep_cmp (c : Call mf sigs atoms) (k : CallOk p0 c) (hp : c.pos.val = 
     have h := c.atOp
     rw [hp, o1] at h
     exact (Option.some.inj h).symm
-  have hr : mach_verify.segprod.resolver_call_at c.pB mf pos = ok true :=
-    resolver_call_at_congr ⟨k.pb.2.ri.symm, k.pb.2.labelPos.symm, k.pb.2.isCut.symm, k.pb.2.frame.symm⟩ hres
+  have hresB : mach_verify.segprod.resolver_call_at c.pB mf pos = ok true ∨
+      mach_verify.segprod.resolver_handler_call_at c.pB mf pos = ok true :=
+    hres.imp (resolver_call_at_congr ⟨k.pb.2.ri.symm, k.pb.2.labelPos.symm, k.pb.2.isCut.symm, k.pb.2.frame.symm⟩)
+      (resolver_handler_call_at_congr ⟨k.pb.2.ri.symm, k.pb.2.labelPos.symm, k.pb.2.isCut.symm, k.pb.2.frame.symm⟩)
   have hs : c.pos - 1#usize = ok pos := sub_of (by simpa using hp)
   have hap : mach_verify.segprod.after_packed_resolver mf c.pos = ok true := by
     unfold mach_verify.segprod.after_packed_resolver
@@ -285,31 +291,44 @@ theorem noStep_cmp (c : Call mf sigs atoms) (k : CallOk p0 c) (hp : c.pos.val = 
   simp only [bind_ok, ↓reduceIte] at h
   rw [hs] at h
   simp only [bind_ok] at h
-  rw [hr] at h
-  simp only [bind_ok, ↓reduceIte] at h
-  obtain ⟨q, hq, h⟩ := (bind_eq_ok _ _ _).mp h
-  have hqv := BeamcProofs.Ssa.add1_ok _ _ hq
-  have e := Result.ok_injective h
-  simp only [Prod.mk.injEq] at e
-  obtain ⟨e1, e2, -⟩ := e
-  refine ⟨fun _ _ h => ?_, by rw [← e2], fun q' h => ?_⟩
-  · rw [← e1] at h
-    cases h
-  · rw [← e1] at h
-    cases h
-    omega
+  rcases hresB with hrC | hrH
+  · rw [hrC] at h
+    simp only [bind_ok, ↓reduceIte] at h
+  · obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases b1
+    · rw [if_neg Bool.false_ne_true] at h
+      rw [hrH] at h
+      simp only [bind_ok, ↓reduceIte] at h
+    · rw [if_pos rfl] at h
+  all_goals
+    obtain ⟨q, hq, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hqv := BeamcProofs.Ssa.add1_ok _ _ hq
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨e1, e2, -⟩ := e
+    refine ⟨fun _ _ h => ?_, by rw [← e2], fun q' h => ?_⟩
+    · rw [← e1] at h
+      cases h
+    · rw [← e1] at h
+      cases h
+      omega
 
-/-- A call at a resolver's `Jcc` is folded: it pushes no step (handler variant needs `c.pB.resolver_pos = pos`). -/
+/-- A call at a resolver's `Jcc` is folded: it pushes no step (handler variant derives `c.pB.resolver_pos = pos` from `k.hr`). -/
 theorem noStep_jcc_handler (hresH : mach_verify.segprod.resolver_handler_call_at p0 mf pos = ok true)
-    (c : Call mf sigs atoms) (k : CallOk p0 c) (hp : c.pos.val = pos.val + 2)
-    (hrpos : c.pB.resolver_pos = pos) : NoStep c (pos.val + 3) := by
+    (c : Call mf sigs atoms) (k : CallOk p0 c) (hp : c.pos.val = pos.val + 2) :
+    NoStep c (pos.val + 3) := by
   obtain ⟨l, n1, o1, o2, -, -⟩ := resolver_handler_ops hresH
   have hop : c.op = .Jcc .Eq l := by
     have h := c.atOp
     rw [hp, o2] at h
     exact (Option.some.inj h).symm
   have hresB : mach_verify.segprod.resolver_handler_call_at c.pB mf pos = ok true :=
-    resolver_handler_call_at_congr k.pb.2 hresH
+    resolver_handler_call_at_congr
+      ⟨k.pb.2.ri.symm, k.pb.2.labelPos.symm, k.pb.2.isCut.symm, k.pb.2.frame.symm⟩ hresH
+  have hrpos : c.pB.resolver_pos = pos := by
+    apply UScalar.eq_of_val_eq
+    have hrc : BeamcProofs.CertCheck.SegprodCallInd.ResCall op := ho
+    exact k.hr.2 l pos p0.ri.cret 0#i32 op (by rw [hp]; exact o2) hp o1 hrc hat hresB
   have e := c.eq
   rw [hop] at e
   unfold mach_verify.segprod.one_op at e
@@ -320,7 +339,6 @@ theorem noStep_jcc_handler (hresH : mach_verify.segprod.resolver_handler_call_at
     exfalso
     -- `arith_check` requires `imm = TERM_THE_NON_VALUE`, contradicting `o1 : CmpRI cret 0#i32`.
     unfold mach_verify.segprod.arith_check at hb
-    dsimp only at hb
     have hne : c.pos.val ≠ 0 := by omega
     rw [if_neg (by intro h; exact hne (congrArg UScalar.val h))] at hb
     obtain ⟨i1, hi1, hb⟩ := (bind_eq_ok _ _ _).mp hb
@@ -347,20 +365,21 @@ theorem noStep_jcc_handler (hresH : mach_verify.segprod.resolver_handler_call_at
       apply UScalar.eq_of_val_eq
       have a := UScalar.sub_equiv c.pos 2#usize
       rw [hi] at a; simp at a; omega
-    subst hipos
+    rw [hipos] at e
     rw [if_pos hrpos] at e
     obtain ⟨b1, hb1, e⟩ := (bind_eq_ok _ _ _).mp e
     rw [hresB] at hb1
-    cases Result.ok_injective hb1
-    rw [if_pos rfl] at e
+    have hb1t : b1 = true := (Result.ok_injective hb1).symm
+    rw [hb1t, if_pos rfl] at e
     obtain ⟨i1, hi1, e⟩ := (bind_eq_ok _ _ _).mp e
     have eq := Result.ok_injective e
     simp only [Prod.mk.injEq] at eq
-    obtain ⟨rfl, rfl, -⟩ := eq
-    refine ⟨fun _ _ h => by cases h, rfl, fun g h => ?_⟩
-    cases h
-    have a := UScalar.add_equiv c.pos 1#usize
-    rw [hi1] at a; simp at a; omega
+    obtain ⟨e1, e2, -⟩ := eq
+    refine ⟨fun _ _ h => ?_, by rw [← e2], fun q h => ?_⟩
+    · rw [← e1] at h; cases h
+    · rw [← e1] at h; cases h
+      have a := UScalar.add_equiv c.pos 1#usize
+      rw [hi1] at a; simp at a; omega
 
 /-- A call at a resolver's `Jcc` is folded: it pushes no step. -/
 theorem noStep_jcc (hresC : mach_verify.segprod.resolver_call_at p0 mf pos = ok true)
@@ -476,7 +495,9 @@ theorem absorb_resolver {steps : List SymStep} {arF : XA} {C : Nat → Option (C
     (a : Absorb mf sigs atoms p0 (pos.val + 1, d) c'.entry) :
     Absorb mf sigs atoms p0 (pos.val + 4, d) c'.entry ∧ Stop mf p0 (pos.val + 4, d) c'.entry :=
   absorb_past I hc' (fun c _ h => noStep_ind hres c h)
-    (absorb_past I hc' (fun c k h => noStep_jcc ho hat (hres.elim id fun _ => by sorry) c k h)
+    (absorb_past I hc' (fun c k h => match hres with
+      | .inl hC => noStep_jcc ho hat hC c k h
+      | .inr hH => noStep_jcc_handler ho hat hH c k h)
       (absorb_past I hc' (fun c k h => noStep_cmp ho hat hres c k h) a).1).1
 
 end Producer
@@ -723,7 +744,7 @@ theorem at_check (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok
       mach_verify.segprod.tail_mfa_at (P.W g).p0 (P.W g).mf c.pos = ok true) {l : U32}
     (o1 : (P.W g).mf.ops.val[c.pos.val + 1]? = some (.CmpRI (P.W g).p0.ri.cret 0#i32))
     (o2 : (P.W g).mf.ops.val[c.pos.val + 2]? = some (.Jcc .Eq l))
-    (noStub : mach_verify.segprod.stub_at (P.W g).p0 (P.W g).mf l = ok none)
+    (noStub : ∀ sb, mach_verify.segprod.stub_at (P.W g).p0 (P.W g).mf l ≠ ok (some sb))
     (ret : ∀ i, k ≤ i → i < k' → τ.st i = movePc (τ.st k) c.pos.val → AtResolver P (τ.st i) →
       (τ.st (i + 1)).m.regs P.arch.retReg ≠ 0) :
     ∃ i, AtCheck P g τ.st k i k' c.sp c.pos.val := by
@@ -755,7 +776,7 @@ theorem at_check (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok
     obtain ⟨f2, p2, c2⟩ := s2 h
     exact ⟨_, (opm f2 p2).trans o2, .inr (.inr ⟨l, rfl, c2, fun sb hs => by
       rw [f2] at hs
-      rw [noStub] at hs; cases Result.ok_injective hs⟩)⟩
+      exact noStub sb hs⟩)⟩
   have ntail : ∀ {j}, j < i + 3 → AtTailResolver P (τ.st i) → j < i + 3 := fun h _ => h
   have g1 : i + 1 < k' := by
     rcases Nat.lt_or_eq_of_le (show i + 1 ≤ k' from hik) with h | h
@@ -955,15 +976,7 @@ theorem span_tail (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = o
     ∃ i, AtCheck P g τ.st k i k' c.sp c.pos.val ∧ k' = i + 3 := by
   obtain ⟨l, n1, o1, o2, -⟩ := tail_ops htl
   obtain ⟨i, K⟩ := at_check h0 hz hP T Sh hg thunk CL hlt hin hB R hf a ho (.inr htl) o1 o2
-    (by
-      have pb := tail_prop htl o2
-      cases hs : mach_verify.segprod.stub_at (P.W g).p0 (P.W g).mf l with
-      | ok o =>
-        cases o with
-        | none => rfl
-        | some sb => exact absurd hs (fun h' => by cases noStub_of_prop pb h')
-      | _ =>
-        exact absurd rfl (by rintro ⟨⟩)) ret
+    (fun sb hs => by cases noStub_of_prop (tail_prop htl o2) hs) ret
   refine ⟨i, K, ?_⟩
   rcases Nat.lt_or_eq_of_le K.hi with h | h
   · have hki := K.lo
