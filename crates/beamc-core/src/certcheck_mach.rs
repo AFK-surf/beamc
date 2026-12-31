@@ -7567,8 +7567,22 @@ mod path_check {
         }
     }
 
-    /// Entry-readable values never overwritten by any instruction definition in `pc.f_blocks`
-    /// or any block parameter of `pc.f_blocks[1..]`. For every such `ov`, `src_walk` keeps
+    #[allow(clippy::single_match)] // Separate helper: Aeneas shape (no nested match in loop).
+    fn clear_branch_join_defs(f: &SsaFunction, blk: &crate::ssa::SsaBlock, allow: &mut [bool]) {
+        match &blk.term {
+            crate::ssa::SsaTerm::Branch { then_bb, .. } => {
+                let t = then_bb.0 as usize;
+                if t < f.blocks.len() {
+                    clear_block_defs(&f.blocks[t], false, allow);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Entry-readable values never overwritten by any instruction definition in `pc.f_blocks`,
+    /// any block parameter of `pc.f_blocks[1..]`, or any `BRANCH-JOIN` `then_bb` successor of a
+    /// block in `pc.f_blocks`. For every such `ov`, `src_walk` keeps
     /// `ps.env[ov] == NONE && ps.readable[ov] == true` at every point along `pc.f_blocks`.
     fn smf_allow_vals(f: &SsaFunction, pc: &crate::certfmt::PathCert, readable: &[bool]) -> Vec<bool> {
         let mut allow = readable.to_vec();
@@ -7579,6 +7593,7 @@ mod path_check {
                 return Vec::new();
             }
             clear_block_defs(&f.blocks[b], bi > 0, &mut allow);
+            clear_branch_join_defs(f, &f.blocks[b], &mut allow);
             bi += 1;
         }
         allow
