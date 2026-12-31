@@ -2293,10 +2293,7 @@ private theorem bs_create_bin_seg_ok_true {seg : ssa.BsSegment}
   have hmVal : m.val = 2 ^ 32 - 1 := by
     simp only [lift, Result.ok.injEq] at hm
     subst hm
-    have hlt : core.num.U32.MAX.val < 2 ^ UScalarTy.U64.numBits := by
-      simp [core.num.U32.MAX, UScalarTy.numBits]
-    rw [UScalar.cast_val_eq, Nat.mod_eq_of_lt hlt]
-    rfl
+    simp [UScalar.cast_val_eq, core.num.U32.MAX, U32.max, U32.rMax, U32.numBits, UScalarTy.U64_numBits_eq]
   by_cases hgt : len > m
   · simp only [hgt, ↓reduceIte] at h
     cases Result.ok_injective h
@@ -2312,12 +2309,15 @@ private theorem bs_create_bin_seg_ok_true {seg : ssa.BsSegment}
       have := e.2.1
       simpa [hlenVal] using this
     obtain ⟨i3, hi3, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    have huNe : u ≠ 0#u64 := fun hz => by
-      have := congrArg UScalar.val hz
-      simp [huVal] at this
-    obtain ⟨r', hr', hrv⟩ := (spec_iff_ok _ _).1 (UScalar.rem_spec i2 (y := u) huNe)
-    have hrEq : r' = i3 := Result.ok_injective (hr'.symm.trans hi3)
-    subst hrEq
+    have hrv : i3.val = i2.val % u.val := by
+      have e : i2 % u = UScalar.rem i2 u := rfl
+      rw [e] at hi3
+      unfold UScalar.rem at hi3
+      have hy : (u.val != 0) = true := by simp [huVal]
+      rw [if_pos hy] at hi3
+      have h' := (Result.ok_injective hi3).symm
+      subst h'
+      exact BitVec.toNat_umod i2.bv u.bv
     have hzero : i3 = 0#u64 := of_decide_eq_true (Result.ok_injective h)
     refine ⟨hlt, ?_⟩
     have hv0 : i3.val = 0 := congrArg UScalar.val hzero
@@ -2341,9 +2341,8 @@ private theorem bs_create_bin_row_ok_loop_true {segments : Slice ssa.BsSegment} 
     rw [loop.eq_1] at hloop
     simp only [ssa.program.bs_create_bin_row_ok_loop.body, Slice.len] at hloop
     have hnot : ¬ k < segments.length := by scalar_tac
-    simp only [hnot, ↓reduceIte, bind_ok] at hloop
-    have heq := Result.ok_injective hloop
-    cases heq
+    simp [hnot] at hloop
+    cases hloop
     have hdrop : segments.val.drop k.val = [] := List.drop_eq_nil_of_le (by omega)
     rw [hdrop]
     simp [hout]
@@ -2351,7 +2350,7 @@ private theorem bs_create_bin_row_ok_loop_true {segments : Slice ssa.BsSegment} 
     rw [loop.eq_1] at hloop
     simp only [ssa.program.bs_create_bin_row_ok_loop.body, Slice.len] at hloop
     have hlt : k < segments.length := by scalar_tac
-    simp only [hlt, ↓reduceIte] at hloop
+    simp [hlt] at hloop
     obtain ⟨seg, hseg, hloop⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hloop
     have hsegAt : segments.val[k.val]? = some seg := by
       have hi : segments.val[k.val]? = some seg := by
@@ -2419,10 +2418,9 @@ private theorem bs_create_bin_row_ok_true {segments : Slice ssa.BsSegment} {args
   unfold ssa.program.bs_create_bin_row_ok at h
   obtain ⟨⟨need, ok1⟩, hloop, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   cases ok1
-  · simp only [Bool.false_eq_true, ↓reduceIte] at h
-    cases Result.ok_injective h
-  · simp only [↓reduceIte] at h
-    have hEq : need = argsLen := of_decide_eq_true (Result.ok_injective h)
+  · simp at h
+  · simp at h
+    have hEq : need = argsLen := h
     obtain ⟨_, hstr, hneed⟩ := bs_create_bin_row_ok_loop_true (by simp) hloop rfl
     refine ⟨by simpa using hstr, ?_⟩
     have := congrArg (fun x : Std.Usize => x.val) hEq
