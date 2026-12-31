@@ -343,40 +343,16 @@ theorem noStep_jcc_handler (hresH : mach_verify.segprod.resolver_handler_call_at
   cases b with
   | true =>
     exfalso
-    -- `arith_check` requires `is_arith_call` on `ops[pos+1]`, contradicting `o1 : CmpRI cret 0#i32`.
-    have hgt : c.pos > 0#usize := by scalar_tac
-    have hsub : ∃ i1 : Usize, c.pos - 1#usize = ok i1 ∧ i1.val = pos.val + 1 := by
-      have hge : 1 ≤ c.pos.val := by omega
-      exact ⟨Usize.ofNat (c.pos.val - 1),
-        by
-          have := UScalar.sub_equiv c.pos 1#usize
-          simp only [UScalar.val_ofNat, UScalar.val_one] at *
-          have hlt : c.pos.val - 1 < Usize.max + 1 := by
-            have := c.pos.hbounds; omega
-          have heq : (Usize.ofNat (c.pos.val - 1)).val = c.pos.val - 1 := by
-            exact UScalar.val_ofNat_of_lt (by omega)
-          exact sub_of (by omega),
-        by
-          have := c.pos.hbounds
-          have heq : (Usize.ofNat (c.pos.val - 1)).val = c.pos.val - 1 :=
-            UScalar.val_ofNat_of_lt (by omega)
-          omega⟩
-    obtain ⟨i1, hsub, hi1v⟩ := hsub
-    have hget1 : mf.ops.val[i1.val]? = some (beamc_core.mach.MachOp.CmpRI p0.ri.cret 0#i32) := by
-      rw [hi1v]; exact o1
-    have hidx : Slice.index_usize (alloc.vec.Vec.deref mf.ops) i1 =
-        ok (beamc_core.mach.MachOp.CmpRI p0.ri.cret 0#i32) := index_of hget1
-    have hloop : mach_verify.segprod.arith_check_loop (alloc.vec.Vec.deref mf.ops) c.pos = ok c.pos := by
-      rw [mach_verify.segprod.arith_check_loop, Aeneas.Std.loop.unfold]
-      unfold mach_verify.segprod.arith_check_loop.body
-      rw [ite_eq_left hgt, hsub]
-      simp only [bind_ok]
-      rw [hidx]
-      simp [mach_verify.segprod.is_restore]
-    unfold mach_verify.segprod.arith_check at hb
-    rw [hloop] at hb
-    simp only [bind_ok, ite_eq_left hgt, hsub, hidx] at hb
-    simp [mach_verify.segprod.is_arith_call] at hb
+    -- `arith_check` requires `ops[pos+1]` to be `CmpRI _ imm` with `imm` casting to `TERM_THE_NON_VALUE`,
+    -- contradicting `o1 : CmpRI cret 0#i32`.
+    obtain ⟨_, _, _, _, -, -, _, _, imm, -, -, -, hcmp, ⟨i1, h1, h2⟩, -⟩ :=
+      arith_check_window hb (List.getElem?_eq_some_iff.mp (by rw [hp]; exact o2)).1
+    rw [show c.pos.val - 1 = pos.val + 1 by omega, o1] at hcmp
+    have himm : imm = 0#i32 := by cases hcmp; rfl
+    subst himm
+    simp [abi.TERM_THE_NON_VALUE] at h1 h2
+    cases h1
+    cases h2
   | false =>
     rw [if_neg Bool.false_ne_true] at e
     have hge : c.pos ≥ 2#usize := by scalar_tac
@@ -423,8 +399,8 @@ theorem noStep_jcc (hresC : mach_verify.segprod.resolver_call_at p0 mf pos = ok 
     omega
   · refine ⟨(fun _ _ h => by rw [hr] at h; cases h), by rw [hpA], fun g h => ?_⟩
     rw [hr] at h; cases h
-    have := congrArg UScalar.val (Result.ok_injective hi1)
-    scalar_tac
+    have := BeamcProofs.Ssa.add1_ok _ _ hi1
+    omega
   obtain ⟨o, hst⟩ : ∃ o, mach_verify.segprod.stub_at c.pB mf l = ok o := by
     have h := hj
     unfold mach_verify.segprod.jcc at h
