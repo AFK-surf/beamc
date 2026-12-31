@@ -277,7 +277,7 @@ theorem res_at (gcG : GcGrows) (R : Reads) {X : CutCtx World} {pi ci : Std.Usize
     (ht : TgtAt X pi ci ar0 w0 i y psT lits) (hr : y.2.2.2.2 = true) (no : y.1.overflow = false) :
     ResVal psT y.1 ∧ ResDisj psT := by
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont, hsr, hal, hpr, htr, hsm, hbf, hbc, hw⟩ := ht
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont, smf_allow, hsr, hal, hpr, htr, hsm, hbf, hbc, hsmf, hw⟩ := ht
   have g := walkRun_grow R gcG (barGrows gcG) hw (.inl hr)
   have nov : ar4.overflow = false := ovf_of_grows g no
   refine ⟨BeamcProofs.CertCheck.ResVal.resVal_run R gcG hw (.inl hr)
