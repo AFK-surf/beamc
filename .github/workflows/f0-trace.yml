@@ -33,8 +33,9 @@ jobs:
       - uses: actions/checkout@v4
       - id: rust
         uses: dtolnay/rust-toolchain@stable
-      - name: Cache the fuzz helper's own build (its own workspace and target)
-        uses: actions/cache@v4
+      - name: Restore the fuzz helper's own build (its own workspace and target)
+        id: f0-helper-cache
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cargo/registry/index
@@ -48,3 +49,13 @@ jobs:
           python3 proofs/scripts/f0-rundata-text.py
           cargo run --locked -q --manifest-path tools/diff-fuzz/beamc-fuzz-helper/Cargo.toml -- f0-trace \
             | diff -u tests/fixtures/f0/f0-trace.txt -
+      - name: Save the fuzz helper's own build (main)
+        if: github.ref == 'refs/heads/main' && steps.f0-helper-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            tools/diff-fuzz/beamc-fuzz-helper/target
+          key: ${{ steps.f0-helper-cache.outputs.cache-primary-key }}
