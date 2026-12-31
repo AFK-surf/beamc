@@ -1066,7 +1066,7 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
   obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
   rw [hi2]; apply (bind_eq_ok _ _ _).mpr; refine ⟨i2, rfl, ?_⟩
   obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
-  rw [hmo]; dsimp only at h ⊢
+  rw [hmo]; apply (bind_eq_ok _ _ _).mpr; refine ⟨mo, rfl, ?_⟩
   obtain ⟨⟨p1, cmp0_ok⟩, hcmp0, h⟩ := (bind_eq_ok _ _ _).mp h
   have hcmp0' : p1 = p' ∧ (match mo with
       | .CmpRI a imm => do let b ← if a = p.ri.cret then ok (imm = 0#i32) else ok false; ok (p, b)
@@ -1085,17 +1085,17 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
       exact ⟨(congrArg Prod.fst (Result.ok_injective hcmp0)).symm,
         congrArg (fun b => ok (p, b)) (congrArg Prod.snd (Result.ok_injective hcmp0))⟩
   obtain ⟨rfl, hcmp0_eq⟩ := hcmp0'
-  rw [hcmp0_eq]; dsimp only at h ⊢
+  rw [hcmp0_eq]; apply (bind_eq_ok _ _ _).mpr; refine ⟨(p, cmp0_ok), rfl, ?_⟩
   obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
-  rw [hi3]; dsimp only at h ⊢
+  rw [hi3]; apply (bind_eq_ok _ _ _).mpr; refine ⟨i3, rfl, ?_⟩
   obtain ⟨mo1, hmo1, h⟩ := (bind_eq_ok _ _ _).mp h
-  rw [hmo1]; dsimp only at h ⊢
+  rw [hmo1]; apply (bind_eq_ok _ _ _).mpr; refine ⟨mo1, rfl, ?_⟩
   obtain ⟨h1, hh1, h⟩ := (bind_eq_ok _ _ _).mp h
-  rw [hh1]; dsimp only at h ⊢
+  rw [hh1]; apply (bind_eq_ok _ _ _).mpr; refine ⟨h1, rfl, ?_⟩
   obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
-  rw [hi4]; dsimp only at h ⊢
+  rw [hi4]; apply (bind_eq_ok _ _ _).mpr; refine ⟨i4, rfl, ?_⟩
   obtain ⟨mo2, hmo2, h⟩ := (bind_eq_ok _ _ _).mp h
-  rw [hmo2]; dsimp only at h ⊢
+  rw [hmo2]; apply (bind_eq_ok _ _ _).mpr; refine ⟨mo2, rfl, ?_⟩
   obtain ⟨⟨p2, call_ok⟩, hcall, h⟩ := (bind_eq_ok _ _ _).mp h
   have hcall' : p2 = p' ∧ (match mo2 with
       | .CallInd reg _ => ok (p, decide (reg = p.ri.cret))
@@ -1110,11 +1110,11 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
       exact ⟨(congrArg Prod.fst (Result.ok_injective hcall)).symm,
         congrArg (fun b => ok (p, b)) (congrArg Prod.snd (Result.ok_injective hcall))⟩
   obtain ⟨rfl, hcall_eq⟩ := hcall'
-  rw [hcall_eq]; dsimp only at h ⊢
+  rw [hcall_eq]; apply (bind_eq_ok _ _ _).mpr; refine ⟨(p, call_ok), rfl, ?_⟩
   obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
-  rw [hi5]; dsimp only at h ⊢
+  rw [hi5]; apply (bind_eq_ok _ _ _).mpr; refine ⟨i5, rfl, ?_⟩
   obtain ⟨mo3, hmo3, h⟩ := (bind_eq_ok _ _ _).mp h
-  rw [hmo3]; dsimp only at h ⊢
+  rw [hmo3]; apply (bind_eq_ok _ _ _).mpr; refine ⟨mo3, rfl, ?_⟩
   obtain ⟨⟨p3, cmp1_ok⟩, hcmp1, h⟩ := (bind_eq_ok _ _ _).mp h
   have hcmp1' : p3 = p' ∧ (match mo3 with
       | .CmpRI a imm => do
@@ -1139,14 +1139,14 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
       exact ⟨(congrArg Prod.fst (Result.ok_injective hcmp1)).symm,
         congrArg (fun b => ok (p, b)) (congrArg Prod.snd (Result.ok_injective hcmp1))⟩
   obtain ⟨rfl, hcmp1_eq⟩ := hcmp1'
-  rw [hcmp1_eq]; dsimp only at h ⊢
+  rw [hcmp1_eq]; apply (bind_eq_ok _ _ _).mpr; refine ⟨(p, cmp1_ok), rfl, ?_⟩
   obtain ⟨mo4, hmo4, h⟩ := (bind_eq_ok _ _ _).mp h
-  rw [hmo4]; dsimp only at h ⊢
+  rw [hmo4]; apply (bind_eq_ok _ _ _).mpr; refine ⟨mo4, rfl, ?_⟩
   obtain ⟨h2, hh2, h⟩ := (bind_eq_ok _ _ _).mp h
-  rw [hh2]; dsimp only at h ⊢
+  rw [hh2]; apply (bind_eq_ok _ _ _).mpr; refine ⟨h2, rfl, ?_⟩
   obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
   rw [show mach_verify.segprod.stub_at p mf h1 = ok o by rw [stub_at_congr r]; exact ho]
-  dsimp only at h ⊢
+  apply (bind_eq_ok _ _ _).mpr; refine ⟨o, rfl, ?_⟩
   simp only [propBlock_congr r, r.ri] at h ⊢
   exact h
 
@@ -1314,11 +1314,13 @@ theorem apply_call_rp {p p' : mach_verify.segprod.Prod} {ar ar' : XA} {pos : Usi
           have er := congrArg Prod.fst (Result.ok_injective h)
           cases r1 with
           | Ok _ => simp [core.result.Result.Insts.CoreOpsTry.branch] at hcf
-          | Err _ =>
-            simp [core.result.Result.Insts.CoreOpsTry.branch,
+          | Err ev =>
+            simp only [core.result.Result.Insts.CoreOpsTry.branch,
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at hcf hr2
-            dsimp only at er
-            rw [hr2] at er
+            have hres := ControlFlow.Break.inj (Result.ok_injective hcf)
+            rw [← hres] at hr2
+            dsimp only at hr2 er
+            rw [← Result.ok_injective hr2] at er
             cases er
       · cases congrArg Prod.fst (Result.ok_injective h)
 
@@ -1363,11 +1365,13 @@ theorem apply_handler_call_rp {p p' : mach_verify.segprod.Prod} {ar ar' : XA} {p
           have er := congrArg Prod.fst (Result.ok_injective h)
           cases r1 with
           | Ok _ => simp [core.result.Result.Insts.CoreOpsTry.branch] at hcf
-          | Err _ =>
-            simp [core.result.Result.Insts.CoreOpsTry.branch,
+          | Err ev =>
+            simp only [core.result.Result.Insts.CoreOpsTry.branch,
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at hcf hr2
-            dsimp only at er
-            rw [hr2] at er
+            have hres := ControlFlow.Break.inj (Result.ok_injective hcf)
+            rw [← hres] at hr2
+            dsimp only at hr2 er
+            rw [← Result.ok_injective hr2] at er
             cases er
       · cases congrArg Prod.fst (Result.ok_injective h)
 
