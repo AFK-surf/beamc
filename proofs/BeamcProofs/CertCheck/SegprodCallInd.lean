@@ -1090,7 +1090,6 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
       | _ =>
         dsimp only at hcmp0 ⊢
         rw [(Prod.mk.inj (Result.ok_injective hcmp0)).2]
-    dsimp only
     obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
     rw [hi3, bind_ok]
     obtain ⟨mo1, hmo1, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -1109,7 +1108,6 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
       ⟨(⟨ri', lp', co', fr', st, en, re, rp, lc, eb⟩, call_ok), ?_, ?_⟩
     · cases mo2 <;>
         exact congrArg (fun b => ok (_, b)) (Prod.mk.inj (Result.ok_injective hcall)).2
-    dsimp only
     obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
     rw [hi5, bind_ok]
     obtain ⟨mo3, hmo3, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -1134,7 +1132,6 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
       | _ =>
         dsimp only at hcmp1 ⊢
         rw [(Prod.mk.inj (Result.ok_injective hcmp1)).2]
-    dsimp only
     obtain ⟨mo4, hmo4, h⟩ := (bind_eq_ok _ _ _).mp h
     rw [hmo4, bind_ok]
     obtain ⟨h2, hh2, h⟩ := (bind_eq_ok _ _ _).mp h
