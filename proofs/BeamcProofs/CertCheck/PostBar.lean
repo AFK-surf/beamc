@@ -1762,14 +1762,17 @@ private theorem src_switch_env_readable {ar ar' : BeamcCore.Opt.ssa_sym.sym.Aren
     | none =>
       have e := Result.ok_injective hmid; simp only [Prod.mk.injEq] at e; rw [← e.2.1]; exact I1
     | some d =>
-      peel_bind hmid as ⟨jj, a4, w4⟩
-      dsimp only at hmid
+      obtain ⟨⟨jj, a4, w4⟩, -, hmid⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hmid
+      obtain ⟨⟨p4, b4⟩, hp4, hmid⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hmid
+      have e := Result.ok_injective hmid
+      simp only [Prod.mk.injEq] at e; rw [← e.2.1]
       cases jj
-      · have e := Result.ok_injective (BeamcProofs.SsaSym.Ext.iteB_f (c := false) rfl hmid)
-        simp only [Prod.mk.injEq] at e; rw [← e.2.1]; exact I1
-      · peel_bind hmid as dv
-        have e := Result.ok_injective (BeamcProofs.SsaSym.Ext.iteB_t (c := true) rfl hmid)
-        simp only [Prod.mk.injEq] at e; rw [← e.2.1]; exact I1
+      · have e4 := Result.ok_injective (BeamcProofs.SsaSym.Ext.iteB_f (c := false) rfl hp4)
+        rw [← (Prod.mk.inj e4).1]; exact I1
+      · replace hp4 := BeamcProofs.SsaSym.Ext.iteB_t (c := true) rfl hp4
+        obtain ⟨dv, -, hp4⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hp4
+        have e4 := Result.ok_injective hp4
+        rw [← (Prod.mk.inj e4).1]; exact I1
   · rintro ⟨n1, t1, f1, o1, p1, w1, k1, j1⟩ r I1 step
     dsimp only at step
     unfold certcheck_mach.path_check.src_switch_loop.body at step
@@ -1827,17 +1830,18 @@ theorem src_term_edge_keeps_outside {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         · exfalso
           rw [htm] at hte
           simp [BeamcProofs.SsaSym.Ext.absTermSym, BeamcProofs.SsaSym.termSym] at hte
-          have hlen := congrArg List.length hte.2
+          obtain ⟨b0, hb0, -⟩ := hte.2
+          have hlen := congrArg List.length hb0
           have := (List.getElem?_eq_some_iff.mp he1).1
           omega
         · rw [htm] at hte
           simp [BeamcProofs.SsaSym.Ext.absTermSym, BeamcProofs.SsaSym.termSym] at hte
           have he0_eq : e0.1.val = t1.val := by
-            have := congrArg (·[0]?) hte.2
-            simp [he0] at this
-            exact this.1
+            obtain ⟨b0, hb0, -⟩ := hte.2
+            rw [he0] at hb0
+            exact congrArg (·.1.val) (Option.some.inj hb0)
           have hsb' : f.blocks.val[t1.val]? = some sb := by rwa [← he0_eq, ← ht0]
-          exact hv c0 t1 a1 t2 a2 htm sb hsb'
+          exact hv c0 t1 a1 t2 a2 sb htm hsb'
       have hovJ' : arJ.overflow = false := hovJ
       have hboundJ : (BeamcProofs.SsaSym.Ext.absArena arJ).length < BeamcProofs.SsaSym.NONE := by
         have hg := BeamcProofs.RouteB.Checker.SrcFrame.gt_just _ hjust
@@ -1851,7 +1855,7 @@ theorem src_term_edge_keeps_outside {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         obtain ⟨si, hsi, d, hd, hdv⟩ := hsaved x hx
         rw [← hdv]; exact hno si hsi d hd
       obtain ⟨he0', hr0'⟩ := hkeep0 v hno
-      exact ⟨by rw [henv1 v hnot_saved, he0'], by rw [hread1, hr0']⟩
+      refine ⟨by rw [henv1 v hnot_saved, he0'], by rw [hread1, hr0']⟩
   · unfold certcheck_mach.path_check.src_term at h
     peel_bind h as sb with hsb
     obtain ⟨lt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
