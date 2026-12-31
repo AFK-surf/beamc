@@ -105,11 +105,12 @@ theorem loop0_facts {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {pt rt : alloc.vec.Vec BeamcCore.Opt.ssa.ValType}
     {blocks : alloc.vec.Vec BeamcCore.Opt.ssa.SsaBlock} {vt : alloc.vec.Vec BeamcCore.Opt.ssa.ValType}
     {segs : Slice opt_verify.seg.Segment}
-    {cs : alloc.vec.Vec BeamcCore.Opt.certfmt.ContractExt} {cuts : alloc.vec.Vec (Std.U32 × Std.U32)}
+    {cs : alloc.vec.Vec BeamcCore.Opt.certfmt.ContractExt} {abi : certcheck_mach.path_check.Abi}
+    {cuts : alloc.vec.Vec (Std.U32 × Std.U32)}
     {inv : alloc.vec.Vec BeamcCore.Opt.opt_verify.cut.CutInv} {n : Std.Usize}
     (hn : inv.val.length = n.val)
     (h : certcheck_mach.path_check.check_mach_listed_loop0 ar fi m0 f0 ar0 cc pt rt blocks vt segs cs
-      cuts inv n 0#usize opt_verify.VALID = ok opt_verify.VALID) :
+      abi cuts inv n 0#usize opt_verify.VALID = ok opt_verify.VALID) :
     ∀ i (hi : i < inv.val.length), (inv.val[i]).facts.val = [] := by
   unfold certcheck_mach.path_check.check_mach_listed_loop0 at h
   have post := loop_success _

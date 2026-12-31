@@ -130,8 +130,8 @@ theorem cmp_next (R0 : Reads) (hA : Accepted X pi ci ar0 w0) (ct : PathTrace X p
     subst hr
     unfold Iter at hi
     obtain ⟨out, A0, S0, S, h1, h2, h3, h4⟩ := BeamcProofs.CertCheck.BifCmpEff.bifcmp_inv_ops hi ha hk nb
-    obtain ⟨_, _, _, _, -, -, -, -, h5⟩ := BeamcProofs.CertCheck.EventZones.bifcmp_shape _ _ a hi ha hk nb
-    exact ⟨out, A0, S0, S, h1, h2, h3, h4, _, h5⟩
+    obtain ⟨_, _, _, _, _, -, -, -, -, h5⟩ := BeamcProofs.CertCheck.EventZones.bifcmp_shape _ _ a hi ha hk nb
+    exact ⟨out, A0, S0, S, h1, h2, h3, h4, _, h5.2⟩
   rcases WalkRun.succ_inv h0 w' with
       ⟨z, hz, hit⟩ | ⟨z, ar, st, cur, ev, q, hz, hit, ar2, st2, cur2, hte, rfl⟩
   · obtain ⟨rfl, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ w hz hr

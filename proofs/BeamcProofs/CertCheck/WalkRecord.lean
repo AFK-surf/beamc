@@ -230,6 +230,59 @@ theorem loop0_log {ps : certcheck_mach.path_check.P} {step : Std.U32}
 
 set_option maxHeartbeats 3000000 in
 /-- **An accepted event's record step.** -/
+private theorem apply_src_projs_epoch {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st st' : certcheck_mach.MState} {ps ps' : certcheck_mach.path_check.P} {at_ : Std.U32}
+    (h : certcheck_mach.path_check.apply_src_projs ar st ps at_ = ok (ar', st', ps')) :
+    st'.epoch = st.epoch := by
+  unfold certcheck_mach.path_check.apply_src_projs at h
+  obtain ⟨⟨_, _, _⟩, hl, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq] at e; obtain ⟨-, rfl, -⟩ := e
+  unfold certcheck_mach.path_check.apply_src_projs_loop at hl
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun y => y.2.1.epoch = st.epoch) (fun y => y.2.1.epoch = st.epoch) ?_ ?_ _ _ rfl hl
+  · rintro ⟨a, s, ws, kl, i⟩ x' hep step
+    unfold certcheck_mach.path_check.apply_src_projs_loop.body at step
+    dsimp only at step
+    split at step
+    · peel_bind step as p
+      peel_bind step as ⟨a1, s1, ws1, kl1⟩ with hbr
+      peel_bind step as i1
+      ok_inj step; subst step
+      split at hbr
+      · peel_bind hbr as bk
+        peel_bind hbr as ⟨s2, w1⟩ with hw1
+        have es2 : s2 = s := by
+          split at hw1
+          · exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
+          · peel_bind hw1 as w_p
+            split at hw1
+            · peel_bind hw1 as w2; exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
+            · exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
+        change (if (w1 != ssa_sym.sym.NONE) = true then _ else _) = ok (a1, s1, ws1, kl1) at hbr
+        split at hbr
+        · peel_bind hbr as b; peel_bind hbr as v3; peel_bind hbr as b1
+          peel_bind hbr as v4; peel_bind hbr as v5; peel_bind hbr as i1'
+          peel_bind hbr as ⟨k, a2⟩; peel_bind hbr as ⟨ad, a3⟩
+          peel_bind hbr as ⟨l, a4⟩; peel_bind hbr as v6
+          have e3 := Result.ok_injective hbr
+          simp only [Prod.mk.injEq] at e3; obtain ⟨-, rfl, -, -⟩ := e3
+          show s2.epoch = st.epoch; rw [es2]; exact hep
+        · peel_bind hbr as kl2
+          have e3 := Result.ok_injective hbr
+          simp only [Prod.mk.injEq] at e3; obtain ⟨-, rfl, -, -⟩ := e3
+          show s2.epoch = st.epoch; rw [es2]; exact hep
+      · have e3 := Result.ok_injective hbr
+        simp only [Prod.mk.injEq] at e3; obtain ⟨-, rfl, -, -⟩ := e3
+        exact hep
+    · simp at step
+  · rintro ⟨a, s, ws, kl, i⟩ y hep step
+    unfold certcheck_mach.path_check.apply_src_projs_loop.body at step
+    dsimp only at step
+    split at step
+    · peel_bind step as p; peel_bind step as ⟨a1, s1, ws1, kl1⟩; peel_bind step as i1; simp at step
+    · ok_inj step; subst step; exact hep
+
 theorem tgt_event_rec (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {st st2 : certcheck_mach.MState} {ps ps1 : certcheck_mach.path_check.P}
     {cur cur2 : certcheck_mach.Cursor} {ev : certcheck_mach.Ev}
@@ -277,8 +330,12 @@ theorem tgt_event_rec (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.s
         have e := Result.ok_injective h
         simp only [Prod.mk.injEq, true_and] at e
         obtain ⟨-, rfl, rfl, -⟩ := e
-        exact .barrier res L prev _ he (BeamcProofs.CertCheck.ApplyGcSpec.clone_val hL) (push_val h13) rfl
-          (push_val h16) (filter_lits_sub hfl) hpv (push_val h12)
+        refine .barrier res L prev now he (BeamcProofs.CertCheck.ApplyGcSpec.clone_val hL) ?_ ?_ ?_ ?_ hpv ?_
+        · exact push_val h13
+        · rfl
+        · exact push_val h16
+        · intro x hx; exact filter_lits_sub hfl x hx
+        · exact push_val h12
       · peel_bind h as now
         peel_bind h as now1
         peel_bind h as v11 with h12
@@ -286,8 +343,12 @@ theorem tgt_event_rec (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.s
         have e := Result.ok_injective h
         simp only [Prod.mk.injEq, true_and] at e
         obtain ⟨-, rfl, rfl, -⟩ := e
-        exact .barrier res L prev _ he (BeamcProofs.CertCheck.ApplyGcSpec.clone_val hL) (push_val h13) rfl
-          (push_val h16) (fun _ h => h) hpv (push_val h12)
+        refine .barrier res L prev now1 he (BeamcProofs.CertCheck.ApplyGcSpec.clone_val hL) ?_ ?_ ?_ ?_ hpv ?_
+        · exact push_val h13
+        · rfl
+        · exact push_val h16
+        · intro x hx; exact hx
+        · exact push_val h12
     · have e := Result.ok_injective h
       simp only [Prod.mk.injEq] at e
       exact absurd e.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])

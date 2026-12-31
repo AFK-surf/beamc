@@ -401,7 +401,8 @@ theorem cohAtP_newEpochCarry {P : WEnv → Prop} (hP : FrameStable P) (R R' : Re
     have hcF : Coh Zn R ar { st with flags := ssa_sym.sym.NONE } E ρ φ :=
       ⟨hc.pv, hc.fv, ⟨hc.hm.regs, fun hne => absurd none_val hne, hc.hm.mem, hc.hm.facts, hc.hm.view⟩,
         hc.noOvf, hc.small, hc.mem8,
-        hc.region.extend rfl rfl rb (fun _ _ => rfl) (BeamcProofs.CertCheck.Region.RegionSame.refl _)⟩
+        hc.region.extend rfl rfl rb (fun _ _ => rfl) (BeamcProofs.CertCheck.Region.RegionSame.refl _),
+        hc.memSpCtx⟩
     rw [kept E ρ φ hc hp e he]
     exact carried_holds hcF ⟨k, hk, hke, apart⟩
   have mem8 : ∀ e ∈ carry.val, e.2.1 = 8#u8 := by
@@ -417,7 +418,9 @@ theorem cohAtP_newEpochCarry {P : WEnv → Prop} (hP : FrameStable P) (R R' : Re
       mem_facts := alloc.vec.Vec.len carry, ctx_rem_bounds := alloc.vec.Vec.new _ } E ρ φ := by
     refine ⟨hc.pv, hc.fv, ⟨fun r x hx => by rw [regEq]; exact hc.hm.regs r x hx,
       fun hne => absurd none_val hne, ⟨R'.mem, memAt, ?_⟩, ⟨by simp [alloc.vec.Vec.len], fun M hM j hj _ => ?_⟩, viewAt⟩,
-      hc.noOvf, hc.small, mem8, ?_⟩
+      hc.noOvf, hc.small, mem8, ?_, fun x b off0 hx hbo hbc => by
+        obtain ⟨k, hk, hke, -⟩ := car x hx
+        exact hc.memSpCtx x b off0 (hke ▸ List.getElem_mem hk) hbo hbc⟩
     · exact (BeamcProofs.CertCheck.MemReadSem.applyWrites_facts (ρ := fun y : U32 => ρ y.val)
         R'.mem carry.val hold).symm
     · rw [memAt] at hM
@@ -505,7 +508,7 @@ theorem cohAtP_regs {P : WEnv → Prop} {R1 R2 : Reads} {ar : Arena} {st : MStat
   exact ⟨ba, bm, rb, lb, E, ρ, φ,
     ⟨hc.pv, hc.fv, ⟨fun r x hx => by rw [regs r x hx]; exact hc.hm.regs r x hx,
       fun hne c => by rw [R2.condition_eq_all c, flags, ← R1.condition_eq_all c]; exact hc.hm.flags hne c, by rw [mem]; exact hc.hm.mem, hc.hm.facts, hc.hm.view⟩,
-      hc.noOvf, hc.small, hc.mem8, hc.region⟩, rest⟩
+      hc.noOvf, hc.small, hc.mem8, hc.region, hc.memSpCtx⟩, rest⟩
 
 set_option maxHeartbeats 3000000 in
 /-- **BIFCMP-WALK: one iteration at a `B_BIFCMP` step keeps `CohAt`**.
@@ -582,6 +585,7 @@ theorem cohAtP_bifcmp {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s
   subst hb1
   obtain ⟨carry, hcar, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨st3, hst3, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨st4, hst4, h⟩ := (bind_eq_ok _ _ _).mp h
   have e := Result.ok_injective h
   simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
   obtain ⟨rfl, rfl, -, -, -⟩ := e
@@ -602,10 +606,77 @@ theorem cohAtP_bifcmp {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s
     cohAtP_regs c2 (fun r x hx => callReads_held (regs1 _ _ _ _ _ hr hw r x hx)) rfl rfl
   have hepoch : st2.epoch = st.epoch := by
     rw [WalkEpoch.applyWrites_epoch R hw, WalkEpoch.step_epoch ch.1]
-  have memOpen' : ma.Carries st2.epoch.val st3.epoch.val R'.mem := by
-    rw [hepoch]; exact memOpen
-  exact cohAtP_newEpochCarry hP { R' with mem := R.mem } R' c3 rfl (kept _ _ _ _ _ _ hr hw hcar)
-    hcar hst3 memOpen' sia
+  obtain ⟨Tnk, hTnk, hst3_eq⟩ := FinishBarrier.name_known_shape hst3
+  obtain ⟨ie, ve, hie, hve, hst4_eq⟩ := FinishBarrier.new_epoch_eq hst4
+  have heq4 : ({ st4 with mem := carry, mem_facts := alloc.vec.Vec.len carry } : MState) =
+      { { st2 with flags := ssa_sym.sym.NONE } with
+        terms := Tnk, mem := carry, epoch := ie, epoch_regs := ve,
+        heap0 := ssa_sym.sym.NONE, room := 0#i64, mem_facts := alloc.vec.Vec.len carry,
+        ctx_rem_bounds := alloc.vec.Vec.new _ } := by
+    rw [hst4_eq, hst3_eq]
+  rw [heq4] at sia ⊢
+  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩ := c3
+  have car := frameCarry_spec hcar
+  have hold : ∀ e ∈ carry.val, R'.mem.read64 (ρ e.1.val) = ρ e.2.2.val := by
+    intro e he
+    obtain ⟨k, hk, hke, apart⟩ := car e he
+    have hcF : Coh Zn { R' with mem := R.mem } ar2 { st2 with flags := ssa_sym.sym.NONE } E ρ φ :=
+      ⟨hc.pv, hc.fv, ⟨hc.hm.regs, fun hne => absurd none_val hne, hc.hm.mem, hc.hm.facts, hc.hm.view⟩,
+        hc.noOvf, hc.small, hc.mem8,
+        hc.region.extend rfl rfl rb (fun _ _ => rfl) ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
+        hc.memSpCtx⟩
+    rw [kept _ _ _ _ _ _ hr hw hcar E ρ φ hc hp e he]
+    exact carried_holds hcF ⟨k, hk, hke, apart⟩
+  have mem8 : ∀ e ∈ carry.val, e.2.1 = 8#u8 := by
+    intro e he
+    obtain ⟨k, hk, rfl, -⟩ := car e he
+    exact hc.mem8 _ (List.getElem_mem hk)
+  have memOpen' : ma.Carries st2.epoch.val ie.val R'.mem := by
+    have : ie = st4.epoch := by rw [hst4_eq]
+    rw [hepoch, this]; exact memOpen
+  have memAt : E.memAt ie.val = some R'.mem := by rw [ema]; exact memOpen'.1
+  have viewAt : E.view = E.memAt.view ie.val :=
+    hc.hm.view.trans (by rw [ema]; exact memOpen'.2.symm)
+  have hc' : Coh Zn R' ar2 { { st2 with flags := ssa_sym.sym.NONE } with
+      terms := Tnk, mem := carry, epoch := ie, epoch_regs := ve, heap0 := ssa_sym.sym.NONE, room := 0#i64,
+      mem_facts := alloc.vec.Vec.len carry, ctx_rem_bounds := alloc.vec.Vec.new _ } E ρ φ := by
+    refine ⟨hc.pv, hc.fv, ⟨fun r x hx => hc.hm.regs r x hx,
+      fun hne => absurd none_val hne, ⟨R'.mem, memAt, ?_⟩, ⟨by simp [alloc.vec.Vec.len], fun M hM j hj _ => ?_⟩, viewAt⟩,
+      hc.noOvf, hc.small, mem8, ?_, fun x b off0 hx hbo hbc => by
+        obtain ⟨k, hk, hke, -⟩ := car x hx
+        exact hc.memSpCtx x b off0 (hke ▸ List.getElem_mem hk) hbo hbc⟩
+    · exact (BeamcProofs.CertCheck.MemReadSem.applyWrites_facts (ρ := fun y : U32 => ρ y.val)
+        R'.mem carry.val hold).symm
+    · rw [memAt] at hM; cases hM
+      exact hold _ (List.getElem_mem hj)
+    · obtain ⟨hs, hx, -, ht, hnc⟩ := hc.region
+      refine ⟨hs, hx, fun b k w _ hh => ?_, fun b k w hw tw => ?_, hnc⟩
+      · obtain ⟨-, hr, -⟩ := hh
+        exact absurd hr (by show ¬ (0#i64 > 0#i64); decide)
+      · have tw0 : Region.TermWord b k w { st2 with flags := ssa_sym.sym.NONE } :=
+          FinishBarrier.name_known_termWord hst3 (by
+            rw [hst3_eq]; exact ⟨tw.1, tw.2.1, tw.2.2⟩)
+        exact ht b k w hw ⟨tw0.1, tw0.2.1, tw0.2.2⟩
+  have cov : BeamcProofs.CertCheck.LiveWalk.Cov E.live ar2 { { st2 with flags := ssa_sym.sym.NONE } with
+      terms := Tnk, mem := carry, epoch := ie, epoch_regs := ve, heap0 := ssa_sym.sym.NONE, room := 0#i64,
+      mem_facts := alloc.vec.Vec.len carry, ctx_rem_bounds := alloc.vec.Vec.new _ } := by
+    intro x hx
+    rcases hx with hx | ⟨hne, -⟩
+    · rcases hx with ⟨e, he, rfl⟩ | ⟨e, he, h1⟩ | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | ⟨t, ht, rfl⟩
+      · exact cv _ (.inl (.inl ⟨e, he, rfl⟩))
+      · obtain ⟨k, hk, rfl, -⟩ := car e he
+        exact cv _ (.inl (.inr (.inl ⟨_, List.getElem_mem hk, h1⟩)))
+      · exact cv _ (.inl (.inr (.inr (.inl ⟨e, he, rfl⟩))))
+      · have he' : e ∈ st2.regs.val := by
+          have : e ∈ ve.val := he
+          rwa [hve, hst3_eq] at this
+        exact cv _ (.inl (.inl ⟨e, he', rfl⟩))
+      · rcases hTnk t ht with ht0 | ⟨e, he, rfl⟩ | ⟨c0, hc0, rfl⟩
+        · exact cv _ (.inl (.inr (.inr (.inr (.inr ⟨t, ht0, rfl⟩)))))
+        · exact cv _ (.inl (.inl ⟨e, he, rfl⟩))
+        · exact cv _ (.inl (.inr (.inl ⟨c0, hc0, .inr rfl⟩)))
+    · exact absurd rfl hne
+  exact ⟨sia.1, sia.2.1, sia.2.2, lb, E, ρ, φ, hc', opq, cov, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩
 
 /-- `cohAtP_bifcmp` at `True`. Its `eff` cannot hold at a real step (EFF-ENV-FIXED). -/
 theorem cohAt_bifcmp (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice U32)

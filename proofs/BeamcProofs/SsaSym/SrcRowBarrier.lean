@@ -613,7 +613,7 @@ theorem call_bif_apply_row_next_meta {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFu
         let (ar3, work1, ok1) ← BeamcCore.CertCheck.certcheck_mach.path_check.call_bif_apply_row_loop
           ar2 f ps.env ps.readable ps.lits ps.lit_at ps.lits_ep ps.bars ps.next_bar ps.next_pair
           ps.next_dec ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.room ps.bar_res ps.decided
-          ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed ps.lit_tuples bargs w b.epoch true 0#usize
+          ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed ps.lit_tuples ps.src_projs ps.src_proj_words bargs w b.epoch true 0#usize
         if ok1 = true then do
           let b1 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.CertCheck.certcheck_mach.path_check.Bar) ps.bars ps.next_bar
           let res ← alloc.vec.CloneVec.clone core.clone.CloneU32 b1.results
@@ -770,7 +770,7 @@ theorem call_bif_apply_row_next_full {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFu
         BeamcCore.CertCheck.certcheck_mach.path_check.call_bif_apply_row_loop
           ar2 f ps.env ps.readable ps.lits ps.lit_at ps.lits_ep ps.bars ps.next_bar ps.next_pair
           ps.next_dec ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.room ps.bar_res ps.decided
-          ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed ps.lit_tuples bargs w b.epoch true 0#usize =
+          ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed ps.lit_tuples ps.src_projs ps.src_proj_words bargs w b.epoch true 0#usize =
           ok (ar3, w1, true) ∧
         ar2.overflow = false ∧
         (∃ i4 m_want i5 f_want,
@@ -836,7 +836,7 @@ theorem call_bif_apply_row_next_full {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFu
         let (ar3, work1, ok1) ← BeamcCore.CertCheck.certcheck_mach.path_check.call_bif_apply_row_loop
           ar2 f ps.env ps.readable ps.lits ps.lit_at ps.lits_ep ps.bars ps.next_bar ps.next_pair
           ps.next_dec ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.room ps.bar_res ps.decided
-          ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed ps.lit_tuples bargs w b.epoch true 0#usize
+          ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed ps.lit_tuples ps.src_projs ps.src_proj_words bargs w b.epoch true 0#usize
         if ok1 = true then do
           let b1 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.CertCheck.certcheck_mach.path_check.Bar) ps.bars ps.next_bar
           let res ← alloc.vec.CloneVec.clone core.clone.CloneU32 b1.results
@@ -1023,7 +1023,7 @@ theorem call_bif_apply_row_atoms {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFuncti
         BeamcCore.CertCheck.certcheck_mach.path_check.call_bif_apply_row_loop
           ar2 f ps.env ps.readable ps.lits ps.lit_at ps.lits_ep ps.bars ps.next_bar ps.next_pair
           ps.next_dec ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.room ps.bar_res ps.decided
-          ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed ps.lit_tuples bargs w b.epoch true 0#usize =
+          ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed ps.lit_tuples ps.src_projs ps.src_proj_words bargs w b.epoch true 0#usize =
           ok (ar3, work1, true) ∧
         BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym ar3 f ins args = ok (s, ar') := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.call_bif_apply_row at h
@@ -1077,7 +1077,7 @@ theorem call_bif_apply_row_atoms {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFuncti
         let (ar3, work1, ok1) ← BeamcCore.CertCheck.certcheck_mach.path_check.call_bif_apply_row_loop
           ar2 f ps.env ps.readable ps.lits ps.lit_at ps.lits_ep ps.bars ps.next_bar ps.next_pair
           ps.next_dec ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.room ps.bar_res ps.decided
-          ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed ps.lit_tuples bargs w b.epoch true 0#usize
+          ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed ps.lit_tuples ps.src_projs ps.src_proj_words bargs w b.epoch true 0#usize
         if ok1 = true then do
           let b1 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.CertCheck.certcheck_mach.path_check.Bar) ps.bars ps.next_bar
           let res ← alloc.vec.CloneVec.clone core.clone.CloneU32 b1.results

@@ -500,7 +500,8 @@ def FinishOut (s : opt_verify.seg.Segment) (ar : Arena) (st : MState) (step : U3
     (ar1 : Arena) (st1 : MState) (st2 : MState) (v : alloc.vec.Vec U32) (st3 : MState),
     s.steps.val[step.val]? = some stp ∧
     certcheck_mach.barrier_gc_step ar st stp.kind (alloc.vec.Vec.deref ws) = ok (some c, ar1, st1) ∧
-    certcheck_mach.new_epoch st1 = ok st2 ∧
+    (∃ Tnk, (∀ x ∈ Tnk.val, x ∈ st1.terms.val ∨ (∃ e ∈ st1.regs.val, e.2 = x) ∨ (∃ c ∈ st1.mem.val, c.2.2 = x)) ∧
+      certcheck_mach.new_epoch { st1 with terms := Tnk } = ok st2) ∧
     v.val = st2.terms.val ++ terms.val ∧
     WritesInv ws.val ar1
       { st2 with flags := ssa_sym.sym.NONE, mem := st3.mem, terms := v, mem_facts := alloc.vec.Vec.len st3.mem }
@@ -513,6 +514,803 @@ def FinishOut (s : opt_verify.seg.Segment) (ar : Arena) (st : MState) (step : U3
       (stp.writes.val[j].val = ssa_sym.sym.NONE → ws.val[j].val = ssa_sym.sym.NONE) ∧
       (ws.val[j].val ≠ ssa_sym.sym.NONE → ws.val[j].val ∈ results.val)) ∧
     st3.mem.val = c.val ++ memWrites ws.val
+
+private theorem has_tag_false {xs : Slice (U32 × U64)} {w : U32}
+    (h : certcheck_mach.has_tag xs w = ok false) : ∀ e ∈ xs.val, e.1 ≠ w := by
+  unfold certcheck_mach.has_tag certcheck_mach.has_tag_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun s : Usize × Bool => ∃ hlen : s.1.val ≤ xs.val.length,
+      (s.2 = false → ∀ j (hj : j < s.1.val), (xs.val[j]'(Nat.lt_of_lt_of_le hj hlen)).1 ≠ w))
+    (fun r => r = false → ∀ e ∈ xs.val, e.1 ≠ w)
+    ?_ ?_ _ _ ⟨Nat.zero_le _, fun _ _ hj => absurd hj (Nat.not_lt_zero _)⟩ h rfl
+  · rintro ⟨i, found⟩ y' ⟨hlen, hpre⟩ step
+    unfold certcheck_mach.has_tag_loop.body at step; dsimp only at step
+    split at step
+    · rename_i hlt
+      split at step
+      · cases Result.ok_injective step
+      · rename_i hnf
+        have hf : found = false := by cases found with | false => rfl | true => exact absurd rfl hnf
+        obtain ⟨⟨i2, _⟩, hidx, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨i3, hi3, step⟩ := (bind_eq_ok _ _ _).mp step
+        have e := Result.ok_injective step; cases e
+        have hlt' : i.val < xs.val.length := by simpa using hlt
+        have hi3v : i3.val = i.val + 1 := by
+          have := UScalar.add_equiv i 1#usize; rw [hi3] at this; simp at this; omega
+        dsimp only at hlen hpre ⊢
+        refine ⟨by omega, fun hnf' j hj => ?_⟩
+        have hne : i2 ≠ w := by intro heq; subst heq; simp at hnf'
+        by_cases hji : j < i.val
+        · exact hpre hf j hji
+        · have hjEq : j = i.val := by omega
+          subst hjEq
+          obtain ⟨_, hget⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hidx
+          rw [← hget]; exact hne
+    · cases Result.ok_injective step
+  · rintro ⟨i, found⟩ r ⟨hlen, hpre⟩ step
+    unfold certcheck_mach.has_tag_loop.body at step; dsimp only at step
+    split at step
+    · split at step
+      · cases found
+        · simp_all
+        · have := Result.ok_injective step; cases this; intro hf; cases hf
+      · obtain ⟨⟨_, _⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+    · rename_i hge
+      have e := Result.ok_injective step; cases e
+      intro hf e hmem
+      dsimp only at hlen hpre
+      have hiEq : i.val = xs.val.length := by
+        have : ¬ i.val < xs.val.length := by simpa using hge
+        omega
+      obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hmem
+      exact hpre hf j (by omega)
+
+private theorem has_size_false {xs : Slice (U32 × I64)} {w : U32}
+    (h : certcheck_mach.has_size xs w = ok false) : ∀ e ∈ xs.val, e.1 ≠ w := by
+  unfold certcheck_mach.has_size certcheck_mach.has_size_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun s : Usize × Bool => ∃ hlen : s.1.val ≤ xs.val.length,
+      (s.2 = false → ∀ j (hj : j < s.1.val), (xs.val[j]'(Nat.lt_of_lt_of_le hj hlen)).1 ≠ w))
+    (fun r => r = false → ∀ e ∈ xs.val, e.1 ≠ w)
+    ?_ ?_ _ _ ⟨Nat.zero_le _, fun _ _ hj => absurd hj (Nat.not_lt_zero _)⟩ h rfl
+  · rintro ⟨i, found⟩ y' ⟨hlen, hpre⟩ step
+    unfold certcheck_mach.has_size_loop.body at step; dsimp only at step
+    split at step
+    · rename_i hlt
+      split at step
+      · cases Result.ok_injective step
+      · rename_i hnf
+        have hf : found = false := by cases found with | false => rfl | true => exact absurd rfl hnf
+        obtain ⟨⟨i2, _⟩, hidx, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨i3, hi3, step⟩ := (bind_eq_ok _ _ _).mp step
+        have e := Result.ok_injective step; cases e
+        have hlt' : i.val < xs.val.length := by simpa using hlt
+        have hi3v : i3.val = i.val + 1 := by
+          have := UScalar.add_equiv i 1#usize; rw [hi3] at this; simp at this; omega
+        dsimp only at hlen hpre ⊢
+        refine ⟨by omega, fun hnf' j hj => ?_⟩
+        have hne : i2 ≠ w := by intro heq; subst heq; simp at hnf'
+        by_cases hji : j < i.val
+        · exact hpre hf j hji
+        · have hjEq : j = i.val := by omega
+          subst hjEq
+          obtain ⟨_, hget⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hidx
+          rw [← hget]; exact hne
+    · cases Result.ok_injective step
+  · rintro ⟨i, found⟩ r ⟨hlen, hpre⟩ step
+    unfold certcheck_mach.has_size_loop.body at step; dsimp only at step
+    split at step
+    · split at step
+      · cases found
+        · simp_all
+        · have := Result.ok_injective step; cases this; intro hf; cases hf
+      · obtain ⟨⟨_, _⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+    · rename_i hge
+      have e := Result.ok_injective step; cases e
+      intro hf e hmem
+      dsimp only at hlen hpre
+      have hiEq : i.val = xs.val.length := by
+        have : ¬ i.val < xs.val.length := by simpa using hge
+        omega
+      obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hmem
+      exact hpre hf j (by omega)
+
+theorem fact_of_all_ne {xs : Slice (U32 × U64)} {w : U32} {t : U64}
+    (hall : ∀ e ∈ xs.val, e.1 ≠ w) (h : certcheck_mach.fact_of xs w = ok t) :
+    t = core.num.U64.MAX := by
+  unfold certcheck_mach.fact_of certcheck_mach.fact_of_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun s : Usize × U64 => s.2 = core.num.U64.MAX)
+    (fun r => r = core.num.U64.MAX)
+    ?_ ?_ _ _ rfl h
+  · rintro ⟨i, cur⟩ y' hcur step
+    unfold certcheck_mach.fact_of_loop.body at step; dsimp only at step
+    split at step
+    · obtain ⟨⟨i2, v2⟩, hidx, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨out1, hout1, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      have e := Result.ok_injective step; cases e
+      obtain ⟨hi', hget⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hidx
+      have hne : i2 ≠ w := hall (i2, v2) (by rw [hget]; exact List.getElem_mem hi')
+      rw [if_neg hne] at hout1
+      have eo := Result.ok_injective hout1; rw [← eo]; exact hcur
+    · cases Result.ok_injective step
+  · rintro ⟨i, cur⟩ r hcur step
+    unfold certcheck_mach.fact_of_loop.body at step; dsimp only at step
+    split at step
+    · obtain ⟨⟨_, _⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+    · have e := Result.ok_injective step; cases e; exact hcur
+
+theorem size_of_obj_all_ne {xs : Slice (U32 × I64)} {w : U32} {s : I64}
+    (hall : ∀ e ∈ xs.val, e.1 ≠ w) (h : certcheck_mach.size_of_obj xs w = ok s) :
+    s = 1#i64 := by
+  unfold certcheck_mach.size_of_obj certcheck_mach.size_of_obj_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun s : Usize × I64 => s.2 = 1#i64)
+    (fun r => r = 1#i64)
+    ?_ ?_ _ _ rfl h
+  · rintro ⟨i, cur⟩ y' hcur step
+    unfold certcheck_mach.size_of_obj_loop.body at step; dsimp only at step
+    split at step
+    · obtain ⟨⟨i2, v2⟩, hidx, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨out1, hout1, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      have e := Result.ok_injective step; cases e
+      obtain ⟨hi', hget⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hidx
+      have hne : i2 ≠ w := hall (i2, v2) (by rw [hget]; exact List.getElem_mem hi')
+      rw [if_neg hne] at hout1
+      have eo := Result.ok_injective hout1; rw [← eo]; exact hcur
+    · cases Result.ok_injective step
+  · rintro ⟨i, cur⟩ r hcur step
+    unfold certcheck_mach.size_of_obj_loop.body at step; dsimp only at step
+    split at step
+    · obtain ⟨⟨_, _⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+    · have e := Result.ok_injective step; cases e; exact hcur
+
+theorem known_terms_mem_full {ar : Arena} {st : MState}
+    {known : alloc.vec.Vec (U32 × U64 × I64)}
+    (h : certcheck_mach.known_terms ar st = ok known) :
+    ∀ p ∈ known.val,
+      ((∃ e ∈ st.regs.val, e.2 = p.1) ∨ (∃ c ∈ st.mem.val, c.2.2 = p.1)) ∧
+      (p.1 ∈ st.terms.val ∨
+        ((∀ e ∈ st.tags.val, e.1 ≠ p.1) ∧ (∀ e ∈ st.sizes.val, e.1 ≠ p.1))) ∧
+      certcheck_mach.fact_of (alloc.vec.Vec.deref st.tags) p.1 = ok p.2.1 ∧
+      certcheck_mach.size_of_obj (alloc.vec.Vec.deref st.sizes) p.1 = ok p.2.2 := by
+  have rkw_mem : ∀ {st0 : MState} {out out' : alloc.vec.Vec (U32 × U64 × I64)} {w : U32}
+      (hrk : certcheck_mach.record_known_word ar st0 w out = ok out'),
+      ∀ p ∈ out'.val, p ∈ out.val ∨ (p.1 = w ∧
+        (w ∈ st0.terms.val ∨
+          ((∀ e ∈ st0.tags.val, e.1 ≠ w) ∧ (∀ e ∈ st0.sizes.val, e.1 ≠ w))) ∧
+        certcheck_mach.fact_of (alloc.vec.Vec.deref st0.tags) w = ok p.2.1 ∧
+        certcheck_mach.size_of_obj (alloc.vec.Vec.deref st0.sizes) w = ok p.2.2) := by
+    intro st0 out out' w hrk p hp
+    unfold certcheck_mach.record_known_word at hrk
+    split at hrk
+    · obtain ⟨n, -, hrk⟩ := (bind_eq_ok _ _ _).mp hrk
+      obtain ⟨b, -, hrk⟩ := (bind_eq_ok _ _ _).mp hrk
+      split at hrk
+      · obtain ⟨b1, -, hrk⟩ := (bind_eq_ok _ _ _).mp hrk
+        split at hrk
+        · obtain ⟨b2, hb2, hrk⟩ := (bind_eq_ok _ _ _).mp hrk
+          split at hrk
+          · -- w ∈ st0.terms.val
+            rename_i hb2t
+            have hb2' : b2 = true := by simpa using hb2t
+            subst hb2'
+            obtain ⟨b3, -, hrk⟩ := (bind_eq_ok _ _ _).mp hrk
+            split at hrk
+            · have e := Result.ok_injective hrk; cases e; exact .inl hp
+            · obtain ⟨tg, htg, hrk⟩ := (bind_eq_ok _ _ _).mp hrk
+              obtain ⟨sz, hsz, hrk⟩ := (bind_eq_ok _ _ _).mp hrk
+              rw [BeamcProofs.Ssa.push_ok _ _ _ hrk] at hp
+              rcases List.mem_append.mp hp with hp | hp
+              · exact .inl hp
+              · rw [List.mem_singleton] at hp; subst hp
+                have hwm : w ∈ st0.terms.val := by
+                  simpa [BeamcProofs.Ssa.deref_val] using BeamcProofs.CertCheck.Region.contains_mem hb2
+                exact .inr ⟨rfl, .inl hwm, htg, hsz⟩
+          · -- !has_tag && !has_size
+            obtain ⟨b3, hb3, hrk⟩ := (bind_eq_ok _ _ _).mp hrk
+            split at hrk
+            · have e := Result.ok_injective hrk; cases e; exact .inl hp
+            · rename_i hnt
+              have hb3f : b3 = false := by cases b3 with | false => rfl | true => exact absurd rfl hnt
+              subst hb3f
+              obtain ⟨b4, hb4, hrk⟩ := (bind_eq_ok _ _ _).mp hrk
+              split at hrk
+              · have e := Result.ok_injective hrk; cases e; exact .inl hp
+              · rename_i hns
+                have hb4f : b4 = false := by cases b4 with | false => rfl | true => exact absurd rfl hns
+                subst hb4f
+                obtain ⟨b5, -, hrk⟩ := (bind_eq_ok _ _ _).mp hrk
+                split at hrk
+                · have e := Result.ok_injective hrk; cases e; exact .inl hp
+                · obtain ⟨tg, htg, hrk⟩ := (bind_eq_ok _ _ _).mp hrk
+                  obtain ⟨sz, hsz, hrk⟩ := (bind_eq_ok _ _ _).mp hrk
+                  rw [BeamcProofs.Ssa.push_ok _ _ _ hrk] at hp
+                  rcases List.mem_append.mp hp with hp | hp
+                  · exact .inl hp
+                  · rw [List.mem_singleton] at hp; subst hp
+                    refine .inr ⟨rfl, .inr ⟨?_, ?_⟩, htg, hsz⟩
+                    · simpa [BeamcProofs.Ssa.deref_val] using has_tag_false hb3
+                    · simpa [BeamcProofs.Ssa.deref_val] using has_size_false hb4
+        · have e := Result.ok_injective hrk; cases e; exact .inl hp
+      · have e := Result.ok_injective hrk; cases e; exact .inl hp
+    · have e := Result.ok_injective hrk; cases e; exact .inl hp
+  unfold certcheck_mach.known_terms at h
+  obtain ⟨⟨v, i, v1, i1, v2, i2, i3, v3, v4, v5, v6, v7, i4, i5, i6, v8, i7, v9, v10, v11, v12, out1⟩, h0, h1⟩ :=
+    (bind_eq_ok _ _ _).mp h
+  have hmem0 : v1 = st.mem ∧ v3 = st.terms ∧ v6 = st.tags ∧ v7 = st.sizes ∧ ∀ p ∈ out1.val,
+      (∃ e ∈ st.regs.val, e.2 = p.1) ∧
+      (p.1 ∈ st.terms.val ∨
+        ((∀ e ∈ st.tags.val, e.1 ≠ p.1) ∧ (∀ e ∈ st.sizes.val, e.1 ≠ p.1))) ∧
+      certcheck_mach.fact_of (alloc.vec.Vec.deref st.tags) p.1 = ok p.2.1 ∧
+      certcheck_mach.size_of_obj (alloc.vec.Vec.deref st.sizes) p.1 = ok p.2.2 := by
+    unfold certcheck_mach.known_terms_loop0 at h0
+    refine BeamcProofs.Opt.Escape.loop_success _
+      (fun s : alloc.vec.Vec (U32 × U64 × I64) × Usize => ∀ p ∈ s.1.val,
+        (∃ e ∈ st.regs.val, e.2 = p.1) ∧
+        (p.1 ∈ st.terms.val ∨
+          ((∀ e ∈ st.tags.val, e.1 ≠ p.1) ∧ (∀ e ∈ st.sizes.val, e.1 ≠ p.1))) ∧
+        certcheck_mach.fact_of (alloc.vec.Vec.deref st.tags) p.1 = ok p.2.1 ∧
+        certcheck_mach.size_of_obj (alloc.vec.Vec.deref st.sizes) p.1 = ok p.2.2)
+      (fun r => r.2.2.1 = st.mem ∧ r.2.2.2.2.2.2.2.1 = st.terms ∧
+        r.2.2.2.2.2.2.2.2.2.2.1 = st.tags ∧ r.2.2.2.2.2.2.2.2.2.2.2.1 = st.sizes ∧
+        ∀ p ∈ r.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val,
+        (∃ e ∈ st.regs.val, e.2 = p.1) ∧
+        (p.1 ∈ st.terms.val ∨
+          ((∀ e ∈ st.tags.val, e.1 ≠ p.1) ∧ (∀ e ∈ st.sizes.val, e.1 ≠ p.1))) ∧
+        certcheck_mach.fact_of (alloc.vec.Vec.deref st.tags) p.1 = ok p.2.1 ∧
+        certcheck_mach.size_of_obj (alloc.vec.Vec.deref st.sizes) p.1 = ok p.2.2)
+      ?_ ?_ _ _ (fun _ hp => by simp [alloc.vec.Vec.new] at hp) h0
+    · rintro ⟨out, j⟩ y' hP step
+      unfold certcheck_mach.known_terms_loop0.body at step
+      try dsimp only at step
+      split at step
+      · obtain ⟨⟨r, w⟩, hidx, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨hl, hv⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hidx
+        have hre : (r, w) ∈ st.regs.val := by rw [← hv.symm]; exact List.getElem_mem hl
+        obtain ⟨out', hrk, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        have e := Result.ok_injective step; cases e
+        intro p hp
+        rcases rkw_mem hrk p hp with hp | ⟨hp1, htag, hft, hsz⟩
+        · exact hP p hp
+        · exact ⟨⟨(r, w), hre, hp1.symm⟩, hp1 ▸ htag, hp1 ▸ hft, hp1 ▸ hsz⟩
+      · cases Result.ok_injective step
+    · rintro ⟨out, j⟩ y' hP step
+      unfold certcheck_mach.known_terms_loop0.body at step
+      try dsimp only at step
+      split at step
+      · obtain ⟨⟨r, w⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨out', -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+      · have e := Result.ok_injective step; cases e; exact ⟨rfl, rfl, rfl, rfl, hP⟩
+  have hst_m : st.mem = v1 := hmem0.1.symm
+  have hst_t : st.terms = v3 := hmem0.2.1.symm
+  have hst_g : st.tags = v6 := hmem0.2.2.1.symm
+  have hst_z : st.sizes = v7 := hmem0.2.2.2.1.symm
+  have hmem0_out := hmem0.2.2.2.2
+  unfold certcheck_mach.known_terms_loop1 at h1
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun s : alloc.vec.Vec (U32 × U64 × I64) × Usize =>
+      ∀ p ∈ s.1.val,
+        ((∃ e ∈ st.regs.val, e.2 = p.1) ∨ (∃ c ∈ st.mem.val, c.2.2 = p.1)) ∧
+        (p.1 ∈ st.terms.val ∨
+          ((∀ e ∈ st.tags.val, e.1 ≠ p.1) ∧ (∀ e ∈ st.sizes.val, e.1 ≠ p.1))) ∧
+        certcheck_mach.fact_of (alloc.vec.Vec.deref st.tags) p.1 = ok p.2.1 ∧
+        certcheck_mach.size_of_obj (alloc.vec.Vec.deref st.sizes) p.1 = ok p.2.2)
+    (fun r : alloc.vec.Vec (U32 × U64 × I64) =>
+      ∀ p ∈ r.val,
+        ((∃ e ∈ st.regs.val, e.2 = p.1) ∨ (∃ c ∈ st.mem.val, c.2.2 = p.1)) ∧
+        (p.1 ∈ st.terms.val ∨
+          ((∀ e ∈ st.tags.val, e.1 ≠ p.1) ∧ (∀ e ∈ st.sizes.val, e.1 ≠ p.1))) ∧
+        certcheck_mach.fact_of (alloc.vec.Vec.deref st.tags) p.1 = ok p.2.1 ∧
+        certcheck_mach.size_of_obj (alloc.vec.Vec.deref st.sizes) p.1 = ok p.2.2)
+    ?_ ?_ _ _ (fun p hp => ⟨.inl (hmem0_out p hp).1, (hmem0_out p hp).2⟩) h1
+  · rintro ⟨out, j⟩ y' hP step
+    unfold certcheck_mach.known_terms_loop1.body at step
+    try dsimp only at step
+    split at step
+    · obtain ⟨⟨a, wd, w⟩, hidx, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨hl, hv⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hidx
+      have hce : (a, wd, w) ∈ st.mem.val := by rw [hst_m, ← hv.symm]; exact List.getElem_mem hl
+      obtain ⟨out', hrk, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      have e := Result.ok_injective step; cases e
+      intro p hp
+      rcases rkw_mem hrk p hp with hp | ⟨hp1, htag, hft, hsz⟩
+      · exact hP p hp
+      · dsimp only at htag hft hsz
+        rw [← hst_t, ← hst_g, ← hst_z] at htag
+        rw [← hst_g] at hft
+        rw [← hst_z] at hsz
+        exact ⟨.inr ⟨(a, wd, w), hce, hp1.symm⟩, hp1 ▸ htag, hp1 ▸ hft, hp1 ▸ hsz⟩
+    · cases Result.ok_injective step
+  · rintro ⟨out, j⟩ y' hP step
+    unfold certcheck_mach.known_terms_loop1.body at step
+    try dsimp only at step
+    split at step
+    · obtain ⟨⟨a, wd, w⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨out', -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+    · have e := Result.ok_injective step; cases e; exact hP
+
+theorem known_terms_is_known {ar : Arena} {st : MState}
+    {known : alloc.vec.Vec (U32 × U64 × I64)}
+    (h : certcheck_mach.known_terms ar st = ok known) :
+    ∀ p ∈ known.val, certcheck_mach.is_known_term ar st p.1 = ok true := by
+  have rkw_ik : ∀ {st0 : MState} {out out' : alloc.vec.Vec (U32 × U64 × I64)} {w : U32}
+      (hrk : certcheck_mach.record_known_word ar st0 w out = ok out'),
+      ∀ p ∈ out'.val, p ∈ out.val ∨
+        (p.1 = w ∧ certcheck_mach.is_known_term ar st0 w = ok true) := by
+    intro st0 out out' w hrk p hp
+    unfold certcheck_mach.record_known_word at hrk
+    split at hrk
+    · obtain ⟨n, -, hrk⟩ := (bind_eq_ok _ _ _).mp hrk
+      obtain ⟨b, -, hrk⟩ := (bind_eq_ok _ _ _).mp hrk
+      split at hrk
+      · obtain ⟨b1, hb1, hrk⟩ := (bind_eq_ok _ _ _).mp hrk
+        split at hrk
+        · rename_i hb1t
+          have hb1' : b1 = true := by simpa using hb1t
+          subst hb1'
+          obtain ⟨b2, -, hrk⟩ := (bind_eq_ok _ _ _).mp hrk
+          split at hrk
+          · obtain ⟨b3, -, hrk⟩ := (bind_eq_ok _ _ _).mp hrk
+            split at hrk
+            · have e := Result.ok_injective hrk; cases e; exact .inl hp
+            · obtain ⟨tg, -, hrk⟩ := (bind_eq_ok _ _ _).mp hrk
+              obtain ⟨sz, -, hrk⟩ := (bind_eq_ok _ _ _).mp hrk
+              rw [BeamcProofs.Ssa.push_ok _ _ _ hrk] at hp
+              rcases List.mem_append.mp hp with hp | hp
+              · exact .inl hp
+              · rw [List.mem_singleton] at hp; subst hp
+                exact .inr ⟨rfl, hb1⟩
+          · obtain ⟨b3, -, hrk⟩ := (bind_eq_ok _ _ _).mp hrk
+            split at hrk
+            · have e := Result.ok_injective hrk; cases e; exact .inl hp
+            · obtain ⟨b4, -, hrk⟩ := (bind_eq_ok _ _ _).mp hrk
+              split at hrk
+              · have e := Result.ok_injective hrk; cases e; exact .inl hp
+              · obtain ⟨b5, -, hrk⟩ := (bind_eq_ok _ _ _).mp hrk
+                split at hrk
+                · have e := Result.ok_injective hrk; cases e; exact .inl hp
+                · obtain ⟨tg, -, hrk⟩ := (bind_eq_ok _ _ _).mp hrk
+                  obtain ⟨sz, -, hrk⟩ := (bind_eq_ok _ _ _).mp hrk
+                  rw [BeamcProofs.Ssa.push_ok _ _ _ hrk] at hp
+                  rcases List.mem_append.mp hp with hp | hp
+                  · exact .inl hp
+                  · rw [List.mem_singleton] at hp; subst hp
+                    exact .inr ⟨rfl, hb1⟩
+        · have e := Result.ok_injective hrk; cases e; exact .inl hp
+      · have e := Result.ok_injective hrk; cases e; exact .inl hp
+    · have e := Result.ok_injective hrk; cases e; exact .inl hp
+  unfold certcheck_mach.known_terms at h
+  obtain ⟨⟨v, i, v1, i1, v2, i2, i3, v3, v4, v5, v6, v7, i4, i5, i6, v8, i7, v9, v10, v11, v12, out1⟩, h0, h1⟩ :=
+    (bind_eq_ok _ _ _).mp h
+  have hmem0 : ∀ p ∈ out1.val, certcheck_mach.is_known_term ar st p.1 = ok true := by
+    unfold certcheck_mach.known_terms_loop0 at h0
+    refine BeamcProofs.Opt.Escape.loop_success _
+      (fun s : alloc.vec.Vec (U32 × U64 × I64) × Usize =>
+        ∀ p ∈ s.1.val, certcheck_mach.is_known_term ar st p.1 = ok true)
+      (fun r => ∀ p ∈ r.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val,
+        certcheck_mach.is_known_term ar st p.1 = ok true)
+      ?_ ?_ _ _ (fun _ hp => by simp [alloc.vec.Vec.new] at hp) h0
+    · rintro ⟨out, j⟩ y' hP step
+      unfold certcheck_mach.known_terms_loop0.body at step
+      try dsimp only at step
+      split at step
+      · obtain ⟨⟨r, w⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨out', hrk, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        have e := Result.ok_injective step; cases e
+        intro p hp
+        rcases rkw_ik hrk p hp with hp | ⟨hp1, hik⟩
+        · exact hP p hp
+        · exact hp1 ▸ hik
+      · cases Result.ok_injective step
+    · rintro ⟨out, j⟩ y' hP step
+      unfold certcheck_mach.known_terms_loop0.body at step
+      try dsimp only at step
+      split at step
+      · obtain ⟨⟨r, w⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨out', -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+      · have e := Result.ok_injective step; cases e; exact hP
+  have heq_st : certcheck_mach.MState.mk v i v1 i1 v2 i2 i3 v3 v4 v5 v6 v7 i4 i5 i6 v8 i7 v9 v10 v11 v12 = st := by
+    unfold certcheck_mach.known_terms_loop0 at h0
+    refine BeamcProofs.Opt.Escape.loop_success _
+      (fun _ => True)
+      (fun r => certcheck_mach.MState.mk r.1 r.2.1 r.2.2.1 r.2.2.2.1 r.2.2.2.2.1
+        r.2.2.2.2.2.1 r.2.2.2.2.2.2.1 r.2.2.2.2.2.2.2.1 r.2.2.2.2.2.2.2.2.1
+        r.2.2.2.2.2.2.2.2.2.1 r.2.2.2.2.2.2.2.2.2.2.1 r.2.2.2.2.2.2.2.2.2.2.2.1
+        r.2.2.2.2.2.2.2.2.2.2.2.2.1 r.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+        r.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 r.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+        r.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 r.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+        r.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+        r.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+        r.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st)
+      ?_ ?_ _ _ trivial h0
+    · rintro ⟨out, j⟩ y' _ step
+      unfold certcheck_mach.known_terms_loop0.body at step
+      try dsimp only at step
+      split at step
+      · obtain ⟨⟨r, w⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨out', -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        have e := Result.ok_injective step; cases e; trivial
+      · cases Result.ok_injective step
+    · rintro ⟨out, j⟩ y' _ step
+      unfold certcheck_mach.known_terms_loop0.body at step
+      try dsimp only at step
+      split at step
+      · obtain ⟨⟨r, w⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨out', -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+      · have e := Result.ok_injective step; cases e; rfl
+  unfold certcheck_mach.known_terms_loop1 at h1
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun s : alloc.vec.Vec (U32 × U64 × I64) × Usize =>
+      ∀ p ∈ s.1.val, certcheck_mach.is_known_term ar st p.1 = ok true)
+    (fun r : alloc.vec.Vec (U32 × U64 × I64) =>
+      ∀ p ∈ r.val, certcheck_mach.is_known_term ar st p.1 = ok true)
+    ?_ ?_ _ _ hmem0 h1
+  · rintro ⟨out, j⟩ y' hP step
+    unfold certcheck_mach.known_terms_loop1.body at step
+    try dsimp only at step
+    split at step
+    · obtain ⟨⟨a, wd, w⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨out', hrk, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      have e := Result.ok_injective step; cases e
+      intro p hp
+      rcases rkw_ik hrk p hp with hp | ⟨hp1, hik⟩
+      · exact hP p hp
+      · rw [heq_st] at hik; exact hp1 ▸ hik
+    · cases Result.ok_injective step
+  · rintro ⟨out, j⟩ y' hP step
+    unfold certcheck_mach.known_terms_loop1.body at step
+    try dsimp only at step
+    split at step
+    · obtain ⟨⟨a, wd, w⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨out', -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+    · have e := Result.ok_injective step; cases e; exact hP
+
+private theorem known_terms_mem {ar : Arena} {st : MState}
+    {known : alloc.vec.Vec (U32 × U64 × I64)}
+    (h : certcheck_mach.known_terms ar st = ok known) :
+    ∀ p ∈ known.val, (∃ e ∈ st.regs.val, e.2 = p.1) ∨ (∃ c ∈ st.mem.val, c.2.2 = p.1) :=
+  fun p hp => (known_terms_mem_full h p hp).1
+
+theorem known_terms_is_load_or_fresh {ar : Arena} {st : MState}
+    {known : alloc.vec.Vec (U32 × U64 × I64)}
+    (h : certcheck_mach.known_terms ar st = ok known) :
+    ∀ p ∈ known.val,
+      (∃ a ep, ar.nodes.val[p.1.val]? = some (.Load a ep)) ∨
+      (∃ k, ar.nodes.val[p.1.val]? = some (.Fresh k)) := by
+  have rkw_lf : ∀ {st0 : MState} {out out' : alloc.vec.Vec (U32 × U64 × I64)} {w : U32}
+      (hrk : certcheck_mach.record_known_word ar st0 w out = ok out'),
+      ∀ p ∈ out'.val, p ∈ out.val ∨
+        (p.1 = w ∧ ((∃ a ep, ar.nodes.val[w.val]? = some (.Load a ep)) ∨
+          (∃ k, ar.nodes.val[w.val]? = some (.Fresh k)))) := by
+    intro st0 out out' w hrk p hp
+    unfold certcheck_mach.record_known_word at hrk
+    split at hrk
+    · obtain ⟨n, hn, hrk⟩ := (bind_eq_ok _ _ _).mp hrk
+      obtain ⟨b, hb, hrk⟩ := (bind_eq_ok _ _ _).mp hrk
+      split at hrk
+      · rename_i hbt
+        have hbt' : b = true := by simpa using hbt
+        subst hbt'
+        have hlf : (∃ a ep, ar.nodes.val[w.val]? = some (.Load a ep)) ∨
+            (∃ k, ar.nodes.val[w.val]? = some (.Fresh k)) := by
+          have hget : ar.nodes.val[w.val]? = some n := by
+            unfold ssa_sym.sym.Arena.get at hn
+            obtain ⟨i, hi, hn⟩ := (bind_eq_ok _ _ _).mp hn
+            obtain ⟨hlt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hn
+            have ei : UScalar.cast .Usize w = i := by
+              first | exact Result.ok_injective hi | (simp only [lift] at hi; exact Result.ok_injective hi)
+            have iv : i.val = w.val := by
+              rw [← ei]; exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+            rw [← iv]; exact List.getElem?_eq_getElem hlt
+          cases n with
+          | Load a ep => exact .inl ⟨a, ep, hget⟩
+          | Fresh k => exact .inr ⟨k, hget⟩
+          | _ => simp at hb
+        obtain ⟨b1, -, hrk⟩ := (bind_eq_ok _ _ _).mp hrk
+        split at hrk
+        · obtain ⟨b2, -, hrk⟩ := (bind_eq_ok _ _ _).mp hrk
+          split at hrk
+          · obtain ⟨b3, -, hrk⟩ := (bind_eq_ok _ _ _).mp hrk
+            split at hrk
+            · have e := Result.ok_injective hrk; cases e; exact .inl hp
+            · obtain ⟨tg, -, hrk⟩ := (bind_eq_ok _ _ _).mp hrk
+              obtain ⟨sz, -, hrk⟩ := (bind_eq_ok _ _ _).mp hrk
+              rw [BeamcProofs.Ssa.push_ok _ _ _ hrk] at hp
+              rcases List.mem_append.mp hp with hp | hp
+              · exact .inl hp
+              · rw [List.mem_singleton] at hp; subst hp
+                exact .inr ⟨rfl, hlf⟩
+          · obtain ⟨b3, -, hrk⟩ := (bind_eq_ok _ _ _).mp hrk
+            split at hrk
+            · have e := Result.ok_injective hrk; cases e; exact .inl hp
+            · obtain ⟨b4, -, hrk⟩ := (bind_eq_ok _ _ _).mp hrk
+              split at hrk
+              · have e := Result.ok_injective hrk; cases e; exact .inl hp
+              · obtain ⟨b5, -, hrk⟩ := (bind_eq_ok _ _ _).mp hrk
+                split at hrk
+                · have e := Result.ok_injective hrk; cases e; exact .inl hp
+                · obtain ⟨tg, -, hrk⟩ := (bind_eq_ok _ _ _).mp hrk
+                  obtain ⟨sz, -, hrk⟩ := (bind_eq_ok _ _ _).mp hrk
+                  rw [BeamcProofs.Ssa.push_ok _ _ _ hrk] at hp
+                  rcases List.mem_append.mp hp with hp | hp
+                  · exact .inl hp
+                  · rw [List.mem_singleton] at hp; subst hp
+                    exact .inr ⟨rfl, hlf⟩
+        · have e := Result.ok_injective hrk; cases e; exact .inl hp
+      · have e := Result.ok_injective hrk; cases e; exact .inl hp
+    · have e := Result.ok_injective hrk; cases e; exact .inl hp
+  unfold certcheck_mach.known_terms at h
+  obtain ⟨⟨v, i, v1, i1, v2, i2, i3, v3, v4, v5, v6, v7, i4, i5, i6, v8, i7, v9, v10, v11, v12, out1⟩, h0, h1⟩ :=
+    (bind_eq_ok _ _ _).mp h
+  have hmem0 : ∀ p ∈ out1.val,
+      (∃ a ep, ar.nodes.val[p.1.val]? = some (.Load a ep)) ∨
+      (∃ k, ar.nodes.val[p.1.val]? = some (.Fresh k)) := by
+    unfold certcheck_mach.known_terms_loop0 at h0
+    refine BeamcProofs.Opt.Escape.loop_success _
+      (fun s : alloc.vec.Vec (U32 × U64 × I64) × Usize =>
+        ∀ p ∈ s.1.val,
+          (∃ a ep, ar.nodes.val[p.1.val]? = some (.Load a ep)) ∨
+          (∃ k, ar.nodes.val[p.1.val]? = some (.Fresh k)))
+      (fun r => ∀ p ∈ r.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val,
+        (∃ a ep, ar.nodes.val[p.1.val]? = some (.Load a ep)) ∨
+        (∃ k, ar.nodes.val[p.1.val]? = some (.Fresh k)))
+      ?_ ?_ _ _ (fun _ hp => by simp [alloc.vec.Vec.new] at hp) h0
+    · rintro ⟨out, j⟩ y' hP step
+      unfold certcheck_mach.known_terms_loop0.body at step
+      try dsimp only at step
+      split at step
+      · obtain ⟨⟨r, w⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨out', hrk, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        have e := Result.ok_injective step; cases e
+        intro p hp
+        rcases rkw_lf hrk p hp with hp | ⟨hp1, hlf⟩
+        · exact hP p hp
+        · exact hp1 ▸ hlf
+      · cases Result.ok_injective step
+    · rintro ⟨out, j⟩ y' hP step
+      unfold certcheck_mach.known_terms_loop0.body at step
+      try dsimp only at step
+      split at step
+      · obtain ⟨⟨r, w⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨out', -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+      · have e := Result.ok_injective step; cases e; exact hP
+  unfold certcheck_mach.known_terms_loop1 at h1
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun s : alloc.vec.Vec (U32 × U64 × I64) × Usize =>
+      ∀ p ∈ s.1.val,
+        (∃ a ep, ar.nodes.val[p.1.val]? = some (.Load a ep)) ∨
+        (∃ k, ar.nodes.val[p.1.val]? = some (.Fresh k)))
+    (fun r : alloc.vec.Vec (U32 × U64 × I64) =>
+      ∀ p ∈ r.val,
+        (∃ a ep, ar.nodes.val[p.1.val]? = some (.Load a ep)) ∨
+        (∃ k, ar.nodes.val[p.1.val]? = some (.Fresh k)))
+    ?_ ?_ _ _ hmem0 h1
+  · rintro ⟨out, j⟩ y' hP step
+    unfold certcheck_mach.known_terms_loop1.body at step
+    try dsimp only at step
+    split at step
+    · obtain ⟨⟨a, wd, w⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨out', hrk, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      have e := Result.ok_injective step; cases e
+      intro p hp
+      rcases rkw_lf hrk p hp with hp | ⟨hp1, hlf⟩
+      · exact hP p hp
+      · exact hp1 ▸ hlf
+    · cases Result.ok_injective step
+  · rintro ⟨out, j⟩ y' hP step
+    unfold certcheck_mach.known_terms_loop1.body at step
+    try dsimp only at step
+    split at step
+    · obtain ⟨⟨a, wd, w⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨out', -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+    · have e := Result.ok_injective step; cases e; exact hP
+
+theorem name_known_mem_tag {ar : Arena} {st st' : MState}
+    (h : certcheck_mach.name_known ar st = ok st') :
+    ∀ x ∈ st'.terms.val, x ∈ st.terms.val ∨
+      ((∀ e ∈ st.tags.val, e.1 ≠ x) ∧ (∀ e ∈ st.sizes.val, e.1 ≠ x)) := by
+  unfold certcheck_mach.name_known at h
+  obtain ⟨known, hkt, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hkm := known_terms_mem_full hkt
+  unfold certcheck_mach.name_known_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun s : MState × Usize => ∀ x ∈ s.1.terms.val, x ∈ st.terms.val ∨
+      ((∀ e ∈ st.tags.val, e.1 ≠ x) ∧ (∀ e ∈ st.sizes.val, e.1 ≠ x)))
+    (fun r : MState => ∀ x ∈ r.terms.val, x ∈ st.terms.val ∨
+      ((∀ e ∈ st.tags.val, e.1 ≠ x) ∧ (∀ e ∈ st.sizes.val, e.1 ≠ x)))
+    ?_ ?_ _ _ (fun _ h => .inl h) h
+  · rintro ⟨s, i⟩ y' hT' step
+    unfold certcheck_mach.name_known_loop.body at step; try dsimp only at step
+    split at step
+    · obtain ⟨⟨w, tg, sz⟩, hidx, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨hl, hv⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hidx
+      have hw : (w, tg, sz) ∈ known.val := by rw [← hv.symm]; exact List.getElem_mem hl
+      obtain ⟨b, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨v, hbr, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      have e := Result.ok_injective step; cases e
+      intro x hx
+      split at hbr
+      · have e := Result.ok_injective hbr; subst e; exact hT' x hx
+      · rw [BeamcProofs.Ssa.push_ok _ _ _ hbr] at hx
+        rcases List.mem_append.mp hx with hx | hx
+        · exact hT' x hx
+        · rw [List.mem_singleton] at hx; subst hx; exact (hkm (x, tg, sz) hw).2.1
+    · cases Result.ok_injective step
+  · rintro ⟨s, i⟩ y' hT' step
+    unfold certcheck_mach.name_known_loop.body at step; try dsimp only at step
+    split at step
+    · obtain ⟨⟨w, _, _⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨b, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨v, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+    · have e := Result.ok_injective step; cases e; exact hT'
+
+theorem name_known_shape {ar : Arena} {st st' : MState}
+    (h : certcheck_mach.name_known ar st = ok st') :
+    ∃ T', (∀ x ∈ T'.val, x ∈ st.terms.val ∨ (∃ e ∈ st.regs.val, e.2 = x) ∨ (∃ c ∈ st.mem.val, c.2.2 = x)) ∧
+      st' = { st with terms := T' } := by
+  unfold certcheck_mach.name_known at h
+  obtain ⟨known, hkt, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hkm := known_terms_mem hkt
+  unfold certcheck_mach.name_known_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun s : MState × Usize => ∃ T',
+      (∀ x ∈ T'.val, x ∈ st.terms.val ∨ (∃ e ∈ st.regs.val, e.2 = x) ∨ (∃ c ∈ st.mem.val, c.2.2 = x)) ∧
+      s.1 = { st with terms := T' })
+    (fun r : MState => ∃ T',
+      (∀ x ∈ T'.val, x ∈ st.terms.val ∨ (∃ e ∈ st.regs.val, e.2 = x) ∨ (∃ c ∈ st.mem.val, c.2.2 = x)) ∧
+      r = { st with terms := T' })
+    ?_ ?_ _ _ ⟨st.terms, fun _ h => .inl h, rfl⟩ h
+  · rintro ⟨s, i⟩ y' ⟨T', hT', hs⟩ step
+    unfold certcheck_mach.name_known_loop.body at step
+    try dsimp only at step
+    split at step
+    · obtain ⟨⟨w, tg, sz⟩, hidx, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨hl, hv⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hidx
+      have hw : (w, tg, sz) ∈ known.val := by rw [← hv.symm]; exact List.getElem_mem hl
+      obtain ⟨b, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨v, hbr, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      have e := Result.ok_injective step
+      cases e
+      refine ⟨v, fun x hx => ?_, by dsimp only at hs ⊢; rw [hs]⟩
+      split at hbr
+      · have e := Result.ok_injective hbr; subst e
+        exact hT' x (by have hs' : s = { st with terms := T' } := hs; rw [hs'] at hx; exact hx)
+      · rw [BeamcProofs.Ssa.push_ok _ _ _ hbr] at hx
+        rcases List.mem_append.mp hx with hx | hx
+        · exact hT' x (by have hs' : s = { st with terms := T' } := hs; rw [hs'] at hx; exact hx)
+        · rw [List.mem_singleton] at hx; subst hx; exact .inr (hkm (x, tg, sz) hw)
+    · have e := Result.ok_injective step
+      cases e
+  · rintro ⟨s, i⟩ y' ⟨T', hT', hs⟩ step
+    unfold certcheck_mach.name_known_loop.body at step
+    try dsimp only at step
+    split at step
+    · obtain ⟨⟨w, _, _⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨b, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨v, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+    · have e := Result.ok_injective step
+      cases e
+      exact ⟨T', hT', hs⟩
+
+theorem contains_of_mem {xs : Slice U32} {x : U32} (hx : x ∈ xs.val) :
+    certcheck_mach.contains xs x = ok true := by
+  unfold certcheck_mach.contains certcheck_mach.contains_loop
+  suffices h : ∀ (i : Usize) (f : Bool),
+      i.val ≤ xs.val.length →
+      (f = true ∨ ∃ j, ∃ hj : j < xs.val.length, i.val ≤ j ∧ xs.val[j] = x) →
+      loop (fun p : Usize × Bool => certcheck_mach.contains_loop.body xs x p.1 p.2) (i, f) = ok true by
+    obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hx
+    exact h 0#usize false (Nat.zero_le _) (.inr ⟨j, hj, Nat.zero_le _, rfl⟩)
+  intro i f hle hor
+  generalize hrem : xs.val.length - i.val = n
+  induction n generalizing i f with
+  | zero =>
+    have hi : i.val = xs.val.length := by omega
+    rw [loop.eq_1]
+    unfold certcheck_mach.contains_loop.body; dsimp only
+    rw [if_neg (by show ¬ i < Slice.len xs; simp [Slice.len]; omega)]
+    rcases hor with rfl | ⟨j, hj, hij, -⟩
+    · simp only [bind_ok]
+    · omega
+  | succ m ih =>
+    rw [loop.eq_1]
+    unfold certcheck_mach.contains_loop.body; dsimp only
+    have hlt : i.val < xs.val.length := by omega
+    rw [ite_eq_left (by show i < Slice.len xs; simp [Slice.len]; exact hlt)]
+    cases f
+    · simp only [Bool.false_eq_true, ↓reduceIte]
+      have hget : Slice.index_usize xs i = ok xs.val[i.val] := by
+        simp [Slice.index_usize, hlt]
+      rw [hget]
+      obtain ⟨next, hi_add, hnv⟩ : ∃ next : Usize, i + 1#usize = ok next ∧ next.val = i.val + 1 := by
+        have := UScalar.add_equiv i 1#usize
+        have hlen := xs.property
+        cases h : i + 1#usize <;> simp_all <;> scalar_tac
+      rw [hi_add]
+      by_cases heq : xs.val[i.val] = x
+      · simp only [heq, ↓reduceIte, decide_true, bind_ok]
+        exact ih next true (by omega) (.inl rfl) (by omega)
+      · rcases hor with h | ⟨j, hj, hij, hxj⟩
+        · cases h
+        · have hne : i.val ≠ j := fun h => heq (by simpa [h] using hxj)
+          simp only [bind_ok]
+          exact ih next (decide (xs.val[i.val] = x)) (by omega)
+            (.inr ⟨j, hj, by omega, hxj⟩) (by omega)
+    · simp only [↓reduceIte, bind_ok]
+
+/-- **Soundness of `name_known`**: any `TermWord` after `name_known` was already a `TermWord`
+before it (new terms carry no tag or size facts). -/
+theorem name_known_termWord {ar : Arena} {st st' : MState}
+    (h : certcheck_mach.name_known ar st = ok st')
+    {b : U32} {k : I64} {wd : U8} (tw : Region.TermWord b k wd st') :
+    Region.TermWord b k wd st := by
+  obtain ⟨T', -, hst'⟩ := name_known_shape h
+  have hmem := name_known_mem_tag h b (by
+    simpa [BeamcProofs.Ssa.deref_val] using BeamcProofs.CertCheck.Region.contains_mem tw.1)
+  have htags : st'.tags = st.tags := by rw [hst']
+  have hsizes : st'.sizes = st.sizes := by rw [hst']
+  rcases hmem with hb | ⟨hnt, -⟩
+  · refine ⟨?_, tw.2.1, ?_⟩
+    · exact contains_of_mem (by simpa [BeamcProofs.Ssa.deref_val] using hb)
+    · obtain ⟨tag, hft, hbc⟩ := tw.2.2
+      refine ⟨tag, by rwa [htags] at hft, ?_⟩
+      rcases hbc with hb' | hl'
+      · left; simpa [Region.boxedTest, hsizes] using hb'
+      · exact .inr hl'
+  · exfalso
+    obtain ⟨tag, hft, hbc⟩ := tw.2.2
+    rw [htags] at hft
+    have hmax := fact_of_all_ne (by simpa [BeamcProofs.Ssa.deref_val] using hnt) hft
+    subst hmax
+    rcases hbc with hb | hl
+    · unfold Region.boxedTest at hb
+      split at hb
+      · rename_i heq; exact absurd heq (by unfold abi.TAG_PRIMARY_BOXED core.num.U64.MAX; decide)
+      · exact absurd (Result.ok_injective hb) (by decide)
+    · unfold Region.consTest at hl
+      split at hl
+      · rename_i heq; exact absurd heq (by unfold abi.TAG_PRIMARY_LIST core.num.U64.MAX; decide)
+      · exact absurd (Result.ok_injective hl) (by decide)
 
 theorem new_epoch_eq {st st2 : MState} (h : certcheck_mach.new_epoch st = ok st2) :
     ∃ (i : U32) (v : alloc.vec.Vec (U32 × U32)), st.epoch + 1#u32 = ok i ∧ v.val = st.regs.val ∧
@@ -560,6 +1358,14 @@ theorem finish_barrier_spec {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st
         simp at e
       | some c =>
         try dsimp only at h
+        obtain ⟨nc, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨st2a, hnk, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨Tnk, hTnk, rfl⟩ : ∃ Tnk,
+            (∀ x ∈ Tnk.val, x ∈ st1.terms.val ∨ (∃ e ∈ st1.regs.val, e.2 = x) ∨ (∃ c ∈ st1.mem.val, c.2.2 = x)) ∧
+            st2a = { st1 with terms := Tnk } := by
+          split at hnk
+          · exact name_known_shape hnk
+          · exact ⟨st1.terms, fun _ h => .inl h, (Result.ok_injective hnk).symm⟩
         obtain ⟨st2, hst2, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨cm, hcm, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -584,7 +1390,7 @@ theorem finish_barrier_spec {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st
         have w := loop2_spec (st0 := { st2 with
           flags := ssa_sym.sym.NONE, mem := cm, terms := v, mem_facts := alloc.vec.Vec.len cm }) rfl (by rw [est2]; exact srt1) h2
         obtain rfl : st3.mem = cm := congrArg certcheck_mach.MState.mem w.2.1
-        refine ⟨stp, ws, c, ar1, st1, st2, v, st3, ?_, hg, hst2, loop1_zero hv, w,
+        refine ⟨stp, ws, c, ar1, st1, st2, v, st3, ?_, hg, ⟨Tnk, hTnk, hst2⟩, loop1_zero hv, w,
           ⟨v1, BeamcProofs.CertCheck.ApplyGcSpec.clone_val hv1, rfl⟩, len, fun j hj hj' => ⟨(all j hj hj').1, (all j hj hj').2.1, (all j hj hj').2.2.1⟩,
           by have := barrierMem_spec hcm; simpa only [BeamcProofs.Ssa.deref_val] using this⟩
         exact hidx

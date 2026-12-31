@@ -310,15 +310,58 @@ theorem gc_run {sp rm : U32} {ro ke : alloc.vec.Vec opt_verify.seg.Loc} (hk : a.
   obtain ⟨Zn, vn, npin, coh, -, -, -, -, -, tpc⟩ := id hb
   rcases AheadStay.quiet_op sT I (F.table.noErr ci hs) (.inl ⟨_, _, _, _, hk⟩) with st' | ⟨cond, l, ho⟩
   · -- an inline collection point
-    obtain ⟨gc, mv⟩ := gcTgt_inline S r x86 hg G frame hop hr hpc hs hT hb hi hte fa2 sT hk R0 epo ha he run st' H.mf
-      (fun i hi => ⟨hi, rfl⟩)
-    refine ⟨gc, mv, (pc_inline S r x86 hg hop hs hb sT hk he run st').1, fun stack ent => ?_⟩
     obtain ⟨cal, i', tr', -, h2, -, h4, -, -, h7, next, -, -, sat, op⟩ :=
       inline_row S r x86 hg hop hs hb sT hk he run st'
     have h2' : k'.1 = i' + 1 := by rw [h2]
     have hereI : RunHere P dep (movePc (R.T.st k.1) cl.pos.val) := by
       rw [← h4]
       exact here i' (by omega)
+    have hfm_eq : (movePc (R.T.st k.1) cl.pos.val).func = g := by
+      change (R.T.st k.1).func = g
+      exact tpc.1.trans (S.shared g hg).2.2.2.2.2
+    have frameIn : (movePc (R.T.st k.1) cl.pos.val).entered = true →
+        ((movePc (R.T.st k.1) cl.pos.val).m.regs Arch.x86.spReg).toNat + (P.W g).mf.frame_size.val ≤
+          (movePc (R.T.st k.1) cl.pos.val).stackTop.toNat := by
+      intro hent
+      have ht := hereI.frames.chain.top
+      unfold BeamcProofs.RouteB.Checker.RunFrames.entrySlot at ht
+      rw [hfm_eq, frame] at ht
+      rcases hereI.up hent with hdep | hae
+      · rw [hfm_eq] at hdep; rw [if_pos hdep] at ht; omega
+      · exfalso
+        obtain ⟨op', hop', hkind⟩ := BeamcProofs.RouteB.Checker.StoreRun.afterExit_op hae
+        have hopP : P.prog.opAt (movePc (R.T.st k.1) cl.pos.val).func (movePc (R.T.st k.1) cl.pos.val).m.pc =
+            some cl.op := by
+          rw [hfm_eq]
+          show P.prog.opAt g cl.pos.val = some cl.op
+          simp [MachEv.Prog.opAt, (S.fn g hg).table.code, cl.atOp]
+        rw [hopP] at hop'; cases hop'
+        rcases st' with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;>
+          rw [h] at hkind <;> rcases hkind with h1 | ⟨_, h1⟩ | ⟨_, h1⟩ | ⟨_, _, h1⟩ | ⟨_, h1⟩ <;> cases h1
+    have frameIn0 : (P.W g).mf.frame_size = 0#u32 →
+        ((movePc (R.T.st k.1) cl.pos.val).m.regs Arch.x86.spReg).toNat + (P.W g).mf.frame_size.val ≤
+          (movePc (R.T.st k.1) cl.pos.val).stackTop.toNat := by
+      intro h0
+      have ht := hereI.frames.chain.top
+      unfold BeamcProofs.RouteB.Checker.RunFrames.entrySlot at ht
+      rw [hfm_eq, frame, h0] at ht
+      simp only [show (0#u32).val = 0 from rfl, ite_self, Nat.add_zero] at ht ⊢
+      rw [h0]
+      change _ + 0 ≤ _
+      omega
+    have low : (movePc (R.T.st k.1) cl.pos.val).stackLo.toNat ≤
+        ((movePc (R.T.st k.1) cl.pos.val).m.regs Arch.x86.spReg).toNat := by
+      have hfl := hereI.probe.floor
+      have hen0 := hereI.probe.entry
+      unfold BeamcProofs.RouteB.Checker.RunFrames.entrySlot at hen0
+      rw [hfm_eq] at hen0
+      have hfit0 := cs.probe.fits g
+      by_cases hdep : dep g (movePc (R.T.st k.1) cl.pos.val).m.pc = true
+      · rw [if_pos hdep] at hen0; omega
+      · rw [if_neg hdep, Nat.add_zero] at hen0; omega
+    obtain ⟨gc, mv⟩ := gcTgt_inline S r x86 hg G frame hop hr hpc hs hT hb hi hte fa2 sT hk R0 epo ha he run st' H.mf
+      (fun i hi => ⟨hi, rfl⟩) frameIn frameIn0 low
+    refine ⟨gc, mv, (pc_inline S r x86 hg hop hs hb sT hk he run st').1, fun stack ent => ?_⟩
     have lc : LeadCall cl := by
       rcases st' with h | h | h | ⟨q, h⟩
       · exact .inr (.inl h)

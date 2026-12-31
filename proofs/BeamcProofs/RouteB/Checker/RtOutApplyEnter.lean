@@ -133,7 +133,8 @@ theorem resume_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunS
       (movePc t3 (cl.pos.val + 1)))
     (ent : (R.T.st k.1).entered = true) (top : t3.stackTop = (R.T.st k.1).stackTop)
     (rows : P.prog.stackRoots g (cl.pos.val + 1) = P.prog.stackRoots g (cl.pos.val + 4))
-    (hnmRow : ∀ d a x, ins ≠ .Prim d .MapGetElements a x := by intro _ _ _ h; cases h) :
+    (hnmRow : ∀ d a x, ins ≠ .Prim d .MapGetElements a x := by intro _ _ _ h; cases h)
+    (stOk : BeamcProofs.RouteB.Checker.BarTgtRun.BarStackOk P g cl.pos.val (R.T.st k.1)) :
     ResumeOk P abiReal R row ⟨g, c, chOf p (i + 1), homeCsr P.arch P.prog t3, pin, k0, k, t3,
       applyCont σ1 (slot (P.X g).entry dst)⟩ := by
   have F := S.fn g hg
@@ -261,7 +262,7 @@ theorem resume_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunS
     refine ⟨barTgt_core R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H (.inr ⟨_, hcop⟩) named ha BS
       (by omega : k.1 ≤ kr) hin' trav.1 pc (σv := movePc (R.T.st kr) (cl.pos.val + 1)) cbV
       (cbV.rootsMove S.ret.row.collects) seenV
-      (MachEv.heapView_congr rfl rfl rfl) rfl (.inl ⟨v, hv⟩) resTy notMap, fun bar hbar => ?_⟩
+      (MachEv.heapView_congr rfl rfl rfl) rfl (.inl ⟨v, hv⟩) resTy notMap stOk, fun bar hbar => ?_⟩
     rw [seenV]
     exact held_core R0 S hg H ha BS (R' := Reads.ofState (movePc (R.T.st kr) (cl.pos.val + 1)).m) rfl hbar notMap
   obtain ⟨σ2, tr2, σ', -, -, -, rfl, -, -, inv⟩ :=
@@ -586,6 +587,7 @@ theorem enter_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSt
   have resume := resume_function R0 S r x86 hg G B hmf frame epo pwo hI hp hx hl hk A ra run stop hcop named hr
     hbRow pcRow tyRow ntRow hkRow honeRow hneRow p3
     cb1 (hereS.frames.entered upS) lims3.1 (AL.rows g hg ci _ cl A.call n hcop nT) hnmRow
+    (BeamcProofs.RouteB.Checker.BarTgtRun.barStackOk_rt S cs hereS fk hopP)
   -- the run lands at the function's entry cut
   have hk2 : k'.2 = 0 := by
     rcases id hop with ⟨h, -⟩ | ⟨-, h, -⟩
@@ -2369,7 +2371,9 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
       refine ⟨barTgt_core R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H' (.inl ⟨f, hcop⟩) named haStep2 BS2
         (by omega : k.1 ≤ kr) hinKr trav.1 pcT (σv := movePc (R.T.st kr) (cl.pos.val + 1)) cbV
         (cbV.rootsMove S.ret.row.collects) seenV
-        (MachEv.heapView_congr rfl rfl rfl) rfl (.inl ⟨v, hv⟩) resTy2 hnotMap2,
+        (MachEv.heapView_congr rfl rfl rfl) rfl (.inl ⟨v, hv⟩) resTy2 hnotMap2
+        (BeamcProofs.RouteB.Checker.BarTgtRun.barStackOk_of_here S cs hereS fk (fun _ =>
+          Eq.mp (congrArg₂ (fun a b => dep a b = true) fk rfl) upS)),
         fun bar hbar => ?_⟩
       rw [seenV]
       exact held_core R0 S hg H' haStep2 BS2 (R' := Reads.ofState (movePc (R.T.st kr) (cl.pos.val + 1)).m) rfl hbar hnotMap2

@@ -143,6 +143,7 @@ theorem iter_barrier_iff {s : opt_verify.seg.Segment} {choices : Slice Std.U32} 
       split at h
       · peel_bind h
         peel_bind h
+        peel_bind h
         exact other hba' (fun _ _ _ _ e => by cases e) h
       · exact bad rfl rfl h
     · rename_i hop
@@ -216,7 +217,7 @@ theorem cursor_at {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ss
     (hy : y.2.2.2.2 = true) {ch : Slice Std.U32} {z : WState} (hs : ci.val < X.segs.val.length)
     (hi : Iter X.segs.val[ci.val] ch y z) (nb : z.2.2.2.2 = false → ∀ k, z.2.2.2.1 ≠ .Bad k) :
     (tr[i]?).map (·.1) = some y.2.2.1.step.val := by
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, al, -, -, -, -, -, -, w⟩ := ht
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, -, -, -, -, -, -, -, -, w⟩ := ht
   obtain ⟨hpc', hs', r⟩ := ct
   have c0 : CurRun X.segs.val[ci.val]
       (alloc.vec.Vec.deref (X.cert.cut.paths.val[pi.val]).g_arms)
@@ -248,7 +249,7 @@ theorem nobad_of_event {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.O
       (ar, st, cur, ev, false))
     (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur ev =
       ok ((opt_verify.VALID, none), ar2, st2, ps', cur2)) : ∀ k, ev ≠ .Bad k := by
-  obtain ⟨_, _, _, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, al, -, -, -, -, -, -, w⟩ := ht
+  obtain ⟨_, _, _, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, -, -, -, -, -, -, -, -, w⟩ := ht
   obtain ⟨_, _, r⟩ := ct
   have c0 : CurRun X.segs.val[ci.val]
       (alloc.vec.Vec.deref (X.cert.cut.paths.val[pi.val]).g_arms)
