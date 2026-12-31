@@ -232,7 +232,35 @@ theorem raisedOff (X : CutCtx World) : RaisedOff X := by
   · exfalso
     rcases raised_callBif hA hs h1 h2 h with ⟨d, m, fn, xs, t', hcb⟩ | ⟨d, m, fn, xs, t', hca⟩ | ⟨ds, pa, t', hpr⟩
     · rw [hins] at hcb; cases hcb
+      obtain ⟨_, -, _, _, _, _, _, hkey, -, -, his, -⟩ := htpb
+      unfold certcheck_mach.path_check.is_prim_branch_only at his
+      split at his
+      · rename_i hk1
+        unfold certcheck_mach.path_check.barrier_key certcheck_mach.path_check.B_CALL_BIF
+          certcheck_mach.path_check.B_PRIM at hkey
+        obtain ⟨_, -, hb1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
+        obtain ⟨_, -, hb2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1
+        obtain ⟨_, -, hb3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb2
+        have := Option.some.inj (Result.ok_injective hb3)
+        rw [← this] at hk1
+        simp only [certcheck_mach.path_check.B_PRIM] at hk1
+        exact absurd hk1 (by decide)
+      · exact absurd (Result.ok_injective his) (by decide)
     · rw [hins] at hca; cases hca
+      obtain ⟨_, -, _, _, _, _, _, hkey, -, -, his, -⟩ := htpb
+      unfold certcheck_mach.path_check.is_prim_branch_only at his
+      split at his
+      · rename_i hk1
+        unfold certcheck_mach.path_check.barrier_key certcheck_mach.path_check.B_CALL_APPLY
+          certcheck_mach.path_check.B_PRIM at hkey
+        obtain ⟨_, -, hb1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
+        obtain ⟨_, -, hb2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1
+        obtain ⟨_, -, hb3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb2
+        have := Option.some.inj (Result.ok_injective hb3)
+        rw [← this] at hk1
+        simp only [certcheck_mach.path_check.B_PRIM] at hk1
+        exact absurd hk1 (by decide)
+      · exact absurd (Result.ok_injective his) (by decide)
     · exact notPrim ds pa t' hpr
   obtain ⟨nb1, held⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_next_bar hp
   obtain ⟨bar, hbar, hrr, -, -⟩ := pair_barrier_shape hp

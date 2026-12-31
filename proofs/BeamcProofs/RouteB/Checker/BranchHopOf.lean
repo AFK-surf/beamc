@@ -106,8 +106,6 @@ theorem cmpRI_resolver {q : Usize} (hr : c.r = .Ok (.Goto q)) {reg : U8} {imm : 
     obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
     have e := Result.ok_injective h
     simp at e
   subst hb1
@@ -126,8 +124,6 @@ theorem cmpRI_resolver {q : Usize} (hr : c.r = .Ok (.Goto q)) {reg : U8} {imm : 
     obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
     have e := Result.ok_injective h
@@ -658,7 +654,9 @@ theorem inRes_of {i : Nat} (hin : InLen τ.len (i + 1)) {ca : Call (P.W g).mf (P
         (P.W g).mf.ops.val[ca.pB.resolver_pos.val + 2]? = some (.Jcc .Eq l) ∧
         (P.W g).mf.ops.val[ca.pB.resolver_pos.val + 3]? = some (.CallInd ca.pB.ri.cret n) := by
       rcases hres with hres | hres
-      · obtain ⟨l, -, o1, o2, o3⟩ := resolver_ops hres; exact ⟨l, o1, o2, o3⟩
+      · obtain ⟨l, -, o1, o2, -⟩ := resolver_ops hres
+        have hreg := (Call_callInd_resolver ca hr hop).1
+        exact ⟨l, o1, o2, by rw [← hpos, ca.atOp, hop, hreg]⟩
       · obtain ⟨o1, l, -, o2, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hres
         have hreg := (Call_callInd_resolver ca hr hop).1
         exact ⟨l, o1, o2, by rw [← hpos, ca.atOp, hop, hreg]⟩
@@ -667,7 +665,7 @@ theorem inRes_of {i : Nat} (hin : InLen τ.len (i + 1)) {ca : Call (P.W g).mf (P
     obtain ⟨cal, hcal, hcr⟩ := ResolverOp.callee_of_resOp thunk ho hcall
     obtain ⟨j, rfl, f0, p0, -⟩ := resolver_back h0 hz hin0 run hf (hp.trans hpos)
       (by simp [MachEv.AbiTable.calleeAt, o3]) (fun _ h => by rw [o3] at h; cases h) o1 o2 hcal
-    exact ⟨j, by omega, by omega, res hcal hcr hres f0 p0⟩
+    exact ⟨j, by omega, by omega, res hcal hcr (.inl hres) f0 p0⟩
   · obtain ⟨q0, op0, hpos, ho, hcall, hres⟩ := cmpRI_resolver ca hr hop
     have o : P.prog.opAt g (q0.val + 1) = some (.CmpRI reg imm) := by rw [at_, ← hpos, ca.atOp, hop]
     rw [← at_] at hcall
@@ -675,7 +673,7 @@ theorem inRes_of {i : Nat} (hin : InLen τ.len (i + 1)) {ca : Call (P.W g).mf (P
     obtain ⟨j, rfl, f0, p0⟩ := pred_at (p := q0.val) h0 hz hin0 run hf (hp.trans hpos)
       (by simp [MachEv.AbiTable.calleeAt, o]) (fun _ h => by rw [o] at h; cases h)
       (fun h => by rw [h.1] at hcal; cases hcal)
-    exact ⟨j, by omega, by omega, res hcal hcr hres f0 p0⟩
+    exact ⟨j, by omega, by omega, res hcal hcr (.inl hres) f0 p0⟩
 
 /-- **An absorbed op outside a resolver's call only moves the pc**, to where the producer goes on, at the same offset,
 unless it is an unwinding jump. -/

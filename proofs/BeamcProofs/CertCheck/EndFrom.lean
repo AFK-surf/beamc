@@ -299,15 +299,14 @@ theorem apply_mfa_tail_newEnds {sym : beamc_core.mach.RtSym} {k : U32}
   unfold mach_verify.segprod.apply_tail at h
   rcases hsym with rfl | rfl <;> eo_auto
 
-set_option maxHeartbeats 3000000 in
 theorem apply_handler_call_new_end {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {ar ar' : XA} {pos : Usize} {s : I64} {op : U32} {lead : Usize}
     {r : core.result.Result mach_verify.segprod.Op U16}
     (h : mach_verify.segprod.apply_handler_call p mf ar pos s op lead = ok (r, p', ar')) :
     New NotEnd p p' := by
-  unfold mach_verify.segprod.apply_handler_call at h
-  have := (BeamcProofs.CertCheck.SegprodTrace.apply_handler_call_ext h).steps
-  refine ⟨by rw [this], fun i hi => absurd hi (by rw [this]; omega)⟩
+  have hs : p'.steps = p.steps := by
+    rcases apply_handler_call_cases h with ⟨-, rfl⟩ | ⟨_, _, _, _, -, rfl⟩ <;> rfl
+  refine ⟨by rw [hs], fun i hi => absurd hi (by rw [hs]; omega)⟩
 
 set_option maxHeartbeats 3000000 in
 theorem opFrom_CallRt {x0} {x1} : OpFrom (.CallRt x0 x1) := by
