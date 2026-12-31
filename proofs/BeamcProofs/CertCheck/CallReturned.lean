@@ -805,8 +805,15 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
     · -- a raised row
       intro arS0 psS0 wS0 hs hpx x' b' sb bu fr z σ2 tr2 Es h1 h2 hrais hn run2 at2
       obtain ⟨ins, key, hins, hkey⟩ := raisedAt_row h2 hrais
-      obtain ⟨d, m, fn, xs, t, hcb⟩ := (raised_callBif (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais).resolve_right
-        fun ⟨ds, pa, t, hpr⟩ => by
+      obtain ⟨d, m, fn, xs, t, hcb⟩ : ∃ d m fn xs t, sb.instrs.val[z.2.2.2.1.val]? = some (.CallBif d m fn xs (some t)) := by
+        rcases raised_callBif (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais with h | ⟨d, m, fn, xs, t, hca⟩ | ⟨ds, pa, t, hpr⟩
+        · exact h
+        · exfalso
+          obtain rfl := Option.some.inj (hins.symm.trans hca)
+          have hna : BeamcProofs.SsaSym.Ext.addSub ins = false := rfl
+          obtain ⟨rfl, -⟩ := sil_det run run2 stop (at2.atRow h2.hsb hins hkey hna)
+          exact B.not_callApply b' _ sb d m fn xs t h2.hsb hca at2.pc
+        · exfalso
           obtain rfl := Option.some.inj (hins.symm.trans hpr)
           obtain ⟨rfl, -⟩ := sil_det run run2 stop (at2.atRow h2.hsb hins hkey rfl)
           exact B.not_mapGet b' _ sb ds pa t h2.hsb hpr at2.pc
@@ -852,18 +859,23 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
       obtain ⟨ins, key, hins, hkey⟩ := raisedAt_row h2 hrais
       have hrc := raised_callBif (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais
       have hna : BeamcProofs.SsaSym.Ext.addSub ins = false := by
-        rcases hrc with ⟨d, m, fn, xs, t, hcb⟩ | ⟨ds, pa, t, hpr⟩
+        rcases hrc with ⟨d, m, fn, xs, t, hcb⟩ | ⟨d, m, fn, xs, t, hca⟩ | ⟨ds, pa, t, hpr⟩
         · obtain rfl := Option.some.inj (hins.symm.trans hcb); rfl
+        · obtain rfl := Option.some.inj (hins.symm.trans hca); rfl
         · obtain rfl := Option.some.inj (hins.symm.trans hpr); rfl
       obtain ⟨rfl, -⟩ := sil_det run run2 stop (at2.atRow h2.hsb hins hkey hna)
       obtain ⟨rfl, rfl⟩ := pos_uniq hEb h2.hsb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hEk).1)
         (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (hEpc.symm.trans at2.pc)
       obtain rfl := Option.some.inj (hEk.symm.trans hins)
-      rcases hrc with ⟨d, m, fn, xs, t, hcb⟩ | ⟨ds, pa, t, hpr⟩
+      rcases hrc with ⟨d, m, fn, xs, t, hcb⟩ | ⟨d, m, fn, xs, t, hca⟩ | ⟨ds, pa, t, hpr⟩
       · exfalso
         obtain ⟨vs, L, -⟩ := hEexc
         obtain ⟨⟨_, _, _, _, he, -⟩, -⟩ := L
         cases he.symm.trans (Option.some.inj (hEk.symm.trans hcb))
+      · exfalso
+        obtain ⟨vs, L, -⟩ := hEexc
+        obtain ⟨⟨_, _, _, _, he, -⟩, -⟩ := L
+        cases he.symm.trans (Option.some.inj (hEk.symm.trans hca))
       · exact absurd (Option.some.inj (hins.symm.trans hpr)) (hEnmg ds pa t)
   · -- branch-only `MapGetElements` (`fl = some t`)
     obtain ⟨bM, kM, sbM, dsM, paM, tM, keyM, flagM, hMb, hMk, hMkey, hMpc, hMflag0, hMflagF, hMdsTy, hMcase⟩ := B
@@ -1404,7 +1416,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
         obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := er
         have hnas : BeamcProofs.SsaSym.Ext.addSub ins = false := by
           rcases raised_callBif (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais with
-            ⟨_, _, _, _, _, hcbR⟩ | ⟨_, _, _, hcbR⟩ <;>
+            ⟨_, _, _, _, _, hcbR⟩ | ⟨_, _, _, _, _, hcbR⟩ | ⟨_, _, _, hcbR⟩ <;>
           · obtain rfl := Option.some.inj (hins.symm.trans hcbR); rfl
         have hkey0 : ∃ key, certcheck_mach.path_check.barrier_key ins = ok (some key) := by
           rcases tk with ⟨-, -, key, -, -, -, -, -, hkey, -⟩ | ⟨-, -, key, -, -, -, -, hkey, -⟩ <;>

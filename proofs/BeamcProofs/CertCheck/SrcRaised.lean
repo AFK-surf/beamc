@@ -554,7 +554,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
   obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := er
   have hnas : BeamcProofs.SsaSym.Ext.addSub ins = false := by
     rcases raised_callBif (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais with
-      ⟨_, _, _, _, _, hcbR⟩ | ⟨_, _, _, hcbR⟩ <;>
+      ⟨_, _, _, _, _, hcbR⟩ | ⟨_, _, _, _, _, hcbR⟩ | ⟨_, _, _, hcbR⟩ <;>
     · obtain rfl := Option.some.inj (hins.symm.trans hcbR)
       rfl
   have hkey0 : ∃ key, certcheck_mach.path_check.barrier_key ins = ok (some key) := by

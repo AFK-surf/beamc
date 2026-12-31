@@ -169,8 +169,11 @@ theorem not_window_of_exit (hP : ProducerOf P) {k : Nat} (hin : InLen τ.len k) 
       ops[(τ.st i).m.pc + 2]? = some (.Jcc .Eq l) := by
     rw [hmf, hq]
     rcases hshape with h | h
-    · obtain ⟨l, n, a, b, -⟩ := resolver_ops h
-      exact ⟨l, a, b⟩
+    · rcases h with h | h
+      · obtain ⟨l, n, a, b, -⟩ := resolver_ops h
+        exact ⟨l, a, b⟩
+      · obtain ⟨a, l, -, b, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec h
+        exact ⟨l, a, b⟩
     · obtain ⟨l, n, a, b, -⟩ := tail_ops h
       exact ⟨l, a, b⟩
   have at_ : ∀ k, P.prog.opAt (τ.st i).func k = ops[k]? := by

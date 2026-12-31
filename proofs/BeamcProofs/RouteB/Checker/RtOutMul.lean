@@ -402,7 +402,15 @@ theorem mul_vals (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
         decide)
   · exfalso
     rcases BeamcProofs.CertCheck.CutWalk.raised_callBif hA hsS (hpc := hpc) (hpx := hpx) h1s h2s hrais with
-      ⟨d0, m0, fn0, xs0, t0, hins0⟩ | ⟨ds0, pa0, t0, hins0⟩
+      ⟨d0, m0, fn0, xs0, t0, hins0⟩ | ⟨d0, m0, fn0, xs0, t0, hins0⟩ | ⟨ds0, pa0, t0, hins0⟩
+    · obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ :=
+        BeamcProofs.CertCheck.CutWalk.raisedAt_exc h2s hrais
+      obtain rfl := Option.some.inj (hins0.symm.trans hins)
+      obtain ⟨-, -, key, _, _, _, _, _, hkey, hpb, -⟩ | ⟨-, -, key, _, _, _, _, hkey, hpb, -⟩ := tk
+      · have e := hopOf hpb; rw [e] at ia
+        obtain ⟨_, _, _, _, -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩⟩ := key_arithRow_any hkey ia <;> cases h
+      · have e := hopOf hpb; rw [e] at ia
+        obtain ⟨_, _, _, _, -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩⟩ := key_arithRow_any hkey ia <;> cases h
     · obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ :=
         BeamcProofs.CertCheck.CutWalk.raisedAt_exc h2s hrais
       obtain rfl := Option.some.inj (hins0.symm.trans hins)

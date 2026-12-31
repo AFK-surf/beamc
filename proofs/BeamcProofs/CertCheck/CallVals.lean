@@ -587,14 +587,16 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
       rw [hbz] at hb1; cases hb1
       obtain ⟨_, _, _, _, rfl, -, -⟩ := key_callDirect hkey (h.symm.trans hopE)
       rcases raised_callBif hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais with
-        ⟨_, _, _, _, _, hbif⟩ | ⟨_, _, _, hmp⟩
+        ⟨_, _, _, _, _, hbif⟩ | ⟨_, _, _, _, _, hbif⟩ | ⟨_, _, _, hmp⟩
+      · rw [hbif] at hins; cases hins
       · rw [hbif] at hins; cases hins
       · rw [hmp] at hins; cases hins
     · obtain ⟨bar, hb1, h, -⟩ := pair_barrier_op hp
       rw [hbz] at hb1; cases hb1
       obtain ⟨_, _, _, _, rfl, -, -⟩ := key_callDirect hkey (h.symm.trans hopE)
       rcases raised_callBif hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais with
-        ⟨_, _, _, _, _, hbif⟩ | ⟨_, _, _, hmp⟩
+        ⟨_, _, _, _, _, hbif⟩ | ⟨_, _, _, _, _, hbif⟩ | ⟨_, _, _, hmp⟩
+      · rw [hbif] at hins; cases hins
       · rw [hbif] at hins; cases hins
       · rw [hmp] at hins; cases hins
   have r' : RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z' :=

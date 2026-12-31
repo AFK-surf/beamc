@@ -3069,7 +3069,8 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
         ⟨hkind, hexit, key, rr, a3, ps3, w3, hkey, hpb, nov3, his, hpd⟩
     swap
     · obtain ⟨ds0, pa0, t0, hins0⟩ : ∃ ds0 pa0 t0, ins = .Prim ds0 .MapGetElements pa0 (some t0) := by
-        rcases raised_callBif hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais with ⟨d0, m0, fn0, xs0, t0, hcb⟩ | ⟨ds0, pa0, t0, hpr⟩
+        rcases raised_callBif hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais with
+          ⟨d0, m0, fn0, xs0, t0, hcb⟩ | ⟨d0, m0, fn0, xs0, t0, hca⟩ | ⟨ds0, pa0, t0, hpr⟩
         · exfalso
           have e := Option.some.inj (hins.symm.trans hcb)
           subst e
@@ -3079,6 +3080,22 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
           unfold certcheck_mach.path_check.is_prim_branch_only at his
           rw [← hk] at his
           simp [certcheck_mach.path_check.B_CALL_BIF, certcheck_mach.path_check.B_PRIM] at his
+        · exfalso
+          have e := Option.some.inj (hins.symm.trans hca)
+          subst e
+          unfold certcheck_mach.path_check.barrier_key at hkey
+          obtain ⟨_, -, hb1⟩ := (bind_eq_ok _ _ _).mp hkey
+          obtain ⟨_, -, hb2⟩ := (bind_eq_ok _ _ _).mp hb1
+          obtain ⟨_, -, hb3⟩ := (bind_eq_ok _ _ _).mp hb2
+          obtain ⟨_, -, hb4⟩ := (bind_eq_ok _ _ _).mp hb3
+          have hk : key.1 = certcheck_mach.path_check.B_CALL_APPLY := by
+            split at hb4
+            · obtain ⟨_, -, hb5⟩ := (bind_eq_ok _ _ _).mp hb4
+              exact congrArg Prod.fst (Option.some.inj (Result.ok_injective hb5)).symm
+            · exact congrArg Prod.fst (Option.some.inj (Result.ok_injective hb4)).symm
+          unfold certcheck_mach.path_check.is_prim_branch_only at his
+          rw [hk] at his
+          simp [certcheck_mach.path_check.B_CALL_APPLY, certcheck_mach.path_check.B_PRIM] at his
         · exact ⟨ds0, pa0, t0, Option.some.inj (hins.symm.trans hpr)⟩
       subst hins0
       have ht0 : t0 = t' := by
@@ -3271,8 +3288,41 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       omega
     have notPrim : ∀ ds1 pa1 t1, sb.instrs.val[z.2.2.2.1.val]? ≠ some (.Prim ds1 .MapGetElements pa1 (some t1)) :=
       fun ds1 pa1 t1 hpr => hnotMap ds1 pa1 t1 (Option.some.inj (hins.symm.trans hpr))
-    obtain ⟨d0, m0, fn0, xs0, t0, hins0⟩ := (raised_callBif hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais).resolve_right
-      fun ⟨ds1, pa1, t1, hpr⟩ => absurd hpr (notPrim ds1 pa1 t1)
+    obtain ⟨d0, m0, fn0, xs0, t0, hins0⟩ : ∃ d0 m0 fn0 xs0 t0, sb.instrs.val[z.2.2.2.1.val]? = some (.CallBif d0 m0 fn0 xs0 (some t0)) := by
+      rcases raised_callBif hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais with h | h | ⟨ds1, pa1, t1, hpr⟩
+      · exact h
+      · exfalso
+        obtain ⟨_, _, _, _, _, hca⟩ := h
+        obtain rfl := Option.some.inj (hins.symm.trans hca)
+        rcases tk with ⟨-, -, key, _, _, _, _, _, hkey, _, -, _, _, _, -⟩ | ⟨-, -, key, _, _, _, _, hkey, -, -, his, -⟩
+        · obtain ⟨bar, hb1, hbop, -⟩ := pair_barrier_op hpb
+          rw [hbz] at hb1; cases hb1
+          unfold certcheck_mach.path_check.barrier_key at hkey
+          obtain ⟨_, -, hb1'⟩ := (bind_eq_ok _ _ _).mp hkey
+          obtain ⟨_, -, hb2'⟩ := (bind_eq_ok _ _ _).mp hb1'
+          obtain ⟨_, -, hb3'⟩ := (bind_eq_ok _ _ _).mp hb2'
+          obtain ⟨_, -, hb4'⟩ := (bind_eq_ok _ _ _).mp hb3'
+          have hk : key.1 = certcheck_mach.path_check.B_CALL_APPLY := by
+            split at hb4'
+            · obtain ⟨_, -, hb5'⟩ := (bind_eq_ok _ _ _).mp hb4'
+              exact congrArg Prod.fst (Option.some.inj (Result.ok_injective hb5')).symm
+            · exact congrArg Prod.fst (Option.some.inj (Result.ok_injective hb4')).symm
+          rw [hk] at hbop
+          simp [certcheck_mach.path_check.B_CALL_APPLY, certcheck_mach.path_check.B_CALL_BIF] at hbop
+        · unfold certcheck_mach.path_check.barrier_key at hkey
+          obtain ⟨_, -, hb1'⟩ := (bind_eq_ok _ _ _).mp hkey
+          obtain ⟨_, -, hb2'⟩ := (bind_eq_ok _ _ _).mp hb1'
+          obtain ⟨_, -, hb3'⟩ := (bind_eq_ok _ _ _).mp hb2'
+          obtain ⟨_, -, hb4'⟩ := (bind_eq_ok _ _ _).mp hb3'
+          have hk : key.1 = certcheck_mach.path_check.B_CALL_APPLY := by
+            split at hb4'
+            · obtain ⟨_, -, hb5'⟩ := (bind_eq_ok _ _ _).mp hb4'
+              exact congrArg Prod.fst (Option.some.inj (Result.ok_injective hb5')).symm
+            · exact congrArg Prod.fst (Option.some.inj (Result.ok_injective hb4')).symm
+          unfold certcheck_mach.path_check.is_prim_branch_only at his
+          rw [hk] at his
+          simp [certcheck_mach.path_check.B_CALL_APPLY, certcheck_mach.path_check.B_PRIM] at his
+      · exact absurd hpr (notPrim ds1 pa1 t1)
     obtain rfl := Option.some.inj (hins0.symm.trans hins)
     have entry := raised_entry R gcG hA ht hpc hsg hi hte hs h1 h2 hrais hn notPrim
     obtain rfl : t0 = t' := Option.some.inj ((callBif_sym_exit hsym).symm.trans hexit)

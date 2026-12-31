@@ -109,7 +109,7 @@ theorem barrier_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
       omega
     have hna : BeamcProofs.SsaSym.Ext.addSub ins = false := by
       rcases raised_callBif (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais with
-        ⟨_, _, _, _, _, hcb⟩ | ⟨_, _, _, hcb⟩ <;>
+        ⟨_, _, _, _, _, hcb⟩ | ⟨_, _, _, _, _, hcb⟩ | ⟨_, _, _, hcb⟩ <;>
       · obtain rfl := Option.some.inj (hins.symm.trans hcb)
         rfl
     refine ⟨at1.atRow h2.hsb hins hkey hna, fun h => absurd h nt, fun L => ?_⟩
