@@ -1871,7 +1871,7 @@ theorem TaskInv.free {steps : List SymStep} {ar : XA} {C : Nat → Option (Call 
     rw [← e1]
     split
     · exact free_labelAt hl l
-    · exact free_succ hat (fun _ _ h => by cases h) (fun _ _ h => by cases h)
+    · exact free_succ hat (fun _ _ h => by cases h) (fun _ _ h => by cases h) (fun _ h => by cases h)
   · cases e
 
 set_option maxHeartbeats 2000000 in
