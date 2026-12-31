@@ -85,6 +85,70 @@ theorem resolver_ops {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
   exact ⟨l, n, e1, e2, e3⟩
 
 set_option maxHeartbeats 2000000 in
+/-- The ops after a resolver of a handler call (`resolver_handler_call_at`). -/
+theorem resolver_handler_ops {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {pos : Usize} (h : mach_verify.segprod.resolver_handler_call_at p mf pos = ok true) :
+    ∃ l n, mf.ops.val[pos.val + 1]? = some (.CmpRI p.ri.cret 0#i32) ∧
+      mf.ops.val[pos.val + 2]? = some (.Jcc .Eq l) ∧
+      mf.ops.val[pos.val + 3]? = some (.CallInd p.ri.cret n) := by
+  unfold mach_verify.segprod.resolver_handler_call_at at h
+  dsimp only at h
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · cases Result.ok_injective h
+  obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨p1, cmp0_ok⟩, hcmp0, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨mo1, hmo1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨h1, hh1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨mo2, hmo2, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨p2, call_ok⟩, hcall, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i5, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨mo3, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨p3, cmp1_ok⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨mo4, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨h2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨o, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨not_stub, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hc : cmp0_ok = true ∧ call_ok = true ∧ h1 ≠ opt_verify.seg.NONE := by
+    cases cmp0_ok <;> cases call_ok <;> simp at h
+    split at h
+    · rename_i hne; exact hne
+    · cases Result.ok_injective h
+  obtain ⟨rfl, rfl, hne⟩ := hc
+  have e1 := op_at hi2 hmo
+  have e2 := op_at hi3 hmo1
+  have e3 := op_at hi4 hmo2
+  have c1 : mo = .CmpRI p.ri.cret 0#i32 ∧ p = p1 := by
+    cases mo <;> first
+      | (simp at hcmp0; done)
+      | (rename_i a imm
+         by_cases ha : a = p.ri.cret
+         · subst ha
+           simp only [↓reduceIte, bind_ok, ok.injEq, Prod.mk.injEq, decide_eq_true_eq] at hcmp0
+           exact ⟨by rw [hcmp0.2], hcmp0.1⟩
+         · simp [ha] at hcmp0)
+  obtain ⟨c1, rfl⟩ := c1
+  have c2 : mo1 = .Jcc .Eq h1 := by
+    cases mo1 <;> first
+      | (dsimp only at hh1; have := Result.ok_injective hh1; exact absurd this.symm hne; done)
+      | (rename_i c l
+         cases c <;> first
+           | (dsimp only at hh1; have := Result.ok_injective hh1; rw [this]; done)
+           | (dsimp only at hh1; have := Result.ok_injective hh1; exact absurd this.symm hne; done))
+  have c3 : ∃ n, mo2 = .CallInd p.ri.cret n := by
+    cases mo2 <;> first
+      | (simp at hcall; done)
+      | (rename_i r n
+         simp only [ok.injEq, Prod.mk.injEq, decide_eq_true_eq] at hcall
+         exact ⟨n, by rw [hcall.2]⟩)
+  obtain ⟨n, rfl⟩ := c3
+  subst c1 c2
+  exact ⟨h1, n, e1, e2, e3⟩
+
+set_option maxHeartbeats 2000000 in
 /-- The ops after a resolver of a tail call (`tail_mfa_at`). -/
 theorem tail_ops {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {pos : Usize} (h : mach_verify.segprod.tail_mfa_at p mf pos = ok true) :
@@ -191,8 +255,11 @@ theorem resolver_at (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : Nat
       ((∃ r n, op3 = .CallInd r n) ∨ ∃ n, op3 = .FrameExit n) := by
     rw [hmf, hq]
     rcases hshape with h | h
-    · obtain ⟨l, n, a, b, c⟩ := resolver_ops h
-      exact ⟨l, _, a, b, c, .inl ⟨_, _, rfl⟩⟩
+    · rcases h with h | h
+      · obtain ⟨l, n, a, b, c⟩ := resolver_ops h
+        exact ⟨l, _, a, b, c, .inl ⟨_, _, rfl⟩⟩
+      · obtain ⟨l, n, a, b, c⟩ := resolver_handler_ops h
+        exact ⟨l, _, a, b, c, .inl ⟨_, _, rfl⟩⟩
     · obtain ⟨l, n, a, b, c, -⟩ := tail_ops h
       exact ⟨l, _, a, b, c, .inr ⟨_, rfl⟩⟩
   have at_ : ∀ k, P.prog.opAt (τ.st i).func k = ops[k]? := by
