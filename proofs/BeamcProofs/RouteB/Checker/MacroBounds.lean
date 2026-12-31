@@ -108,7 +108,8 @@ def UnwindJump (P : WProg World) (s : MachEv.State World) : Prop :=
 def AtResolver (P : WProg World) (s : MachEv.State World) : Prop :=
   (∃ c, P.tbl.calleeAt P.prog s.func s.m.pc = some c ∧ ResolverCallee c) ∧
   ∃ q : Usize, s.m.pc = q.val ∧
-    (BeamcCore.CertCheck.mach_verify.segprod.resolver_call_at (P.W s.func).p0 (P.W s.func).mf q = ok true ∨
+    ((BeamcCore.CertCheck.mach_verify.segprod.resolver_call_at (P.W s.func).p0 (P.W s.func).mf q = ok true ∨
+        BeamcCore.CertCheck.mach_verify.segprod.resolver_handler_call_at (P.W s.func).p0 (P.W s.func).mf q = ok true) ∨
       BeamcCore.CertCheck.mach_verify.segprod.tail_mfa_at (P.W s.func).p0 (P.W s.func).mf q = ok true)
 
 /-- **The state calls the packed resolver**, whose target is a builtin the producer admitted (`B_CALL_BIF` or a tail call,
