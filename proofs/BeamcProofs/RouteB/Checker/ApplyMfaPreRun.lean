@@ -218,8 +218,9 @@ theorem applyMfa_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (n
         obtain ⟨hk', g, hw⟩ := GuardPreRun.kind_of_step I hc ha hr (by rw [← hpA])
         have himmv : imm1.val = [1#u64] := by
           unfold mach_verify.segprod.one at himm1
-          simp [alloc.vec.Vec.new, alloc.vec.Vec.push] at himm1
-          rw [← Result.ok_injective himm1]
+          have h1 : 1 ≤ Std.U32.max ∨ 1 ≤ Std.Usize.max := .inl (by scalar_tac)
+          simp [alloc.vec.Vec.new, alloc.vec.Vec.push, h1] at himm1
+          rw [← himm1]
         exact ⟨_, a3, k, _, _, _, ar1, .inr ⟨rfl, _, hr⟩, ha3', hk,
           ⟨⟨a1, a2, w1, w2, ara, arb, xs, ha1, ha2, hw1, hw2, hx, hav⟩, count16 kx⟩,
           ((call_clobbers_grows hcc).trans (call_roots_grows hcr)).trans (harA ▸ g), hk', .inr himmv,
