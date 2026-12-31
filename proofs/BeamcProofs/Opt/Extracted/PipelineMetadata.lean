@@ -17,9 +17,7 @@ theorem fold_done_preserves_program {run out : opt.OptRun}
   split at next
   · cases ok_injective next
     rfl
-  · obtain ⟨_, _, tracked⟩ := (bind_eq_ok _ _ _).mp next
-    obtain ⟨_, _, initialized⟩ := (bind_eq_ok _ _ _).mp tracked
-    obtain ⟨_, _, saved⟩ := (bind_eq_ok _ _ _).mp initialized
+  · obtain ⟨_, _, saved⟩ := (bind_eq_ok _ _ _).mp next
     cases ok_injective saved
     rfl
 

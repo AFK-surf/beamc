@@ -65,7 +65,7 @@ theorem finish_history_of_run {last : opt.OptRun} {original output : ssa.SsaProg
   obtain ⟨skip, tested, ran⟩ := (bind_eq_ok _ _ _).mp ran
   cases skip
   · simp only [Bool.false_eq_true, ite_false] at ran
-    obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩, swept, ran⟩ :=
+    obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, _, _, _⟩, swept, ran⟩ :=
       (bind_eq_ok _ _ _).mp ran
     obtain ⟨flagged, flags, ran⟩ := (bind_eq_ok _ _ _).mp ran
     obtain ⟨valid, verified, result⟩ := (bind_eq_ok _ _ _).mp ran

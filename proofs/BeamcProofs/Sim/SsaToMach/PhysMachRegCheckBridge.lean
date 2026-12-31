@@ -578,7 +578,7 @@ private theorem lower_rt_push_all_nil_spec (s : Slice ssa.ValId) :
   exact (RegProofs.spec_iff_ok _ _).mp hspec
 
 private theorem opt_ir_push_all_val {s : Slice ssa.ValId} {init out : alloc.vec.Vec ssa.ValId}
-    (hrun : opt.ir.push_all s init = ok out) : out.val = init.val ++ s.val := by
+    (hrun : opt.ir.push_all init s = ok out) : out.val = init.val ++ s.val := by
   unfold opt.ir.push_all opt.ir.push_all_loop at hrun
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun (o, k) => o.val ++ s.val.drop k.val = init.val ++ s.val)

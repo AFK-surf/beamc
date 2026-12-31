@@ -102,3 +102,13 @@ def alloc.string.String.Insts.CoreOpsDerefDerefStr.deref (s : String) : Result S
   "alloc::string::{core::convert::From<alloc::string::String, &'0 str>}::from"]
 def alloc.string.String.Insts.CoreConvertFromShared0Str.from (t : Str) : Result String :=
   ok (strText t)
+
+def core.option.Option.Insts.CoreOpsTry_traitTry.branch {T : Type u} :
+    Option T → Result (core.ops.control_flow.ControlFlow (Option Never) T)
+  | some value => ok (.Continue value)
+  | none => ok (.Break none)
+
+def core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+    (T : Type u) : Option Never → Result (Option T)
+  | none => ok none
+  | some impossible => nomatch impossible

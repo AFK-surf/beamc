@@ -312,7 +312,7 @@ private theorem witnessJump_pred_counts :
           (opt.ir.ARM_JUMP, 1#u32) = ok arm0 := vec_push_singleton _
       have harms : opt.ir.term_arms witnessJumpBlock0.term
           (alloc.vec.Vec.new (U32 × ssa.BlockId)) = ok arm0 := by
-        unfold opt.ir.term_arms; exact hpush
+        unfold opt.ir.term_arms; unfold opt.ir.ARM_JUMP at hpush; exact hpush
       rw [harms, bind_ok, h01_0, bind_ok, usize_zero_add_one, bind_ok])]
     rw [loop_cont _ _ (preds01, alloc.vec.Vec.new (U32 × ssa.BlockId), 2#usize) (by
       unfold opt.rewrite.pred_counts_loop0.body

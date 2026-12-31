@@ -13,8 +13,6 @@ private def fixtureRun (program : ssa.SsaProgram) (facts : opt.facts.Facts)
   p := program
   fx := facts
   st := initialStats
-  origin := alloc.vec.Vec.new _
-  input_bad := wordBitSet 0#u64
   keys := keys
   specs := alloc.vec.Vec.new _
   no_spec := ⟨alloc.vec.Vec.new _⟩
@@ -44,8 +42,7 @@ def begun : opt.OptRun :=
 
 def folded : opt.OptRun :=
   { begun with
-    fx := { begun.fx with vals := alloc.vec.Vec.from [unknownValues, constantReturn] (by scalar_tac) }
-    origin := alloc.vec.Vec.from [0#u32, 1#u32] (by scalar_tac) }
+    fx := { begun.fx with vals := alloc.vec.Vec.from [unknownValues, constantReturn] (by scalar_tac) } }
 
 /-- Inline the callee body and keep its return join until the scalar cleanup. -/
 def inlinedMain : ssa.SsaFunction :=
@@ -105,8 +102,7 @@ def begun : opt.OptRun :=
       accepted := wordBitSet 0#u64 }
     (alloc.vec.Vec.new _)
 
-def folded : opt.OptRun :=
-  { begun with origin := alloc.vec.Vec.from [0#u32] (by scalar_tac) }
+def folded : opt.OptRun := begun
 
 /-- Loop headers retain the incoming argument until the scalar cleanup sees it is unused. -/
 def withLoopHeader : ssa.SsaFunction :=

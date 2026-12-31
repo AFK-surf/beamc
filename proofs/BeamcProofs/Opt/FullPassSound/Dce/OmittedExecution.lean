@@ -34,7 +34,7 @@ private theorem pair_definitions (first second : ssa.ValId) :
   exact ⟨values, by rw [stored, bind_ok]; exact appended⟩
 
 private theorem vector_definitions (args : alloc.vec.Vec ssa.ValId) :
-    ∃ values, opt.ir.push_all args.deref (alloc.vec.Vec.new ssa.ValId) = ok values := by
+    ∃ values, opt.ir.push_all (alloc.vec.Vec.new ssa.ValId) args.deref = ok values := by
   have fits := args.slice.property
   change args.val.length ≤ Usize.max at fits
   obtain ⟨values, runs, _⟩ := push_all_suffix args.deref (alloc.vec.Vec.new ssa.ValId) 0#usize

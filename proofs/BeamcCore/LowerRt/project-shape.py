@@ -28,6 +28,11 @@ def main():
         "lower_rt.term_uses_loop",
         "lower_rt.term_uses_loop.body",
         "lower_rt.val_type",
+        "ssa.ENTRY_NO_BLOCKS",
+        "ssa.ENTRY_OK",
+        "ssa.ENTRY_PARAM_ARITY",
+        "ssa.ENTRY_PARAM_RANGE",
+        "ssa.ENTRY_PARAM_TYPE",
         "ssa.ValType.Insts.CoreCmpPartialEqValType.eq",
     }
     chunks = re.split(r"(?=^/-- \[)", body.removesuffix(end), flags=re.M)

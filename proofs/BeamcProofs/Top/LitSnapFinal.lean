@@ -549,15 +549,16 @@ theorem decode_areas_final {out : encode.CompiledProgram} {v atoms sites steps r
   obtain ⟨hS, hhS, h0⟩ := (bind_eq_ok _ _ _).mp h0
   obtain ⟨bS, hbS, h0⟩ := (bind_eq_ok _ _ _).mp h0
   -- `pure` is this symbol's offset
+  unfold encode.verify.lits.find_pure at ho
   have epure : pS.offset = pure := by
-    unfold encode.verify.objlits.pure_offset encode.verify.objlits.PURE at hp
+    unfold encode.verify.objlits.pure_offset encode.verify.lits.find_pure at hp
     rw [ho, bind_ok] at hp
     simp only at hp
     rw [hpS, bind_ok] at hp
     have := Result.ok_injective hp
     simpa using this
   unfold encode.verify.lits.decode_areas
-  simp only [find_final]
+  simp only [encode.verify.lits.find_pure, find_final]
   rw [ho, bind_ok]
   simp only
   rw [ho1, bind_ok]

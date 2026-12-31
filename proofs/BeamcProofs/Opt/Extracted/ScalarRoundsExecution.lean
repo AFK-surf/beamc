@@ -9,10 +9,10 @@ open Aeneas Aeneas.Std Result ControlFlow BeamcCore.Opt
 open BeamcProofs.Ssa (bind_eq_ok)
 
 private def restoreRun : Pipeline.RunResult → opt.OptRun
-  | (atoms, functions, exports, literals, onLoad, records, facts, stats, origin, bad,
+  | (atoms, functions, exports, literals, onLoad, records, facts, stats,
       keys, specs, excluded, fallback, empty) =>
-    ⟨⟨atoms, functions, exports, literals, onLoad, records⟩, facts, stats, origin,
-      bad, keys, specs, excluded, fallback, empty⟩
+    ⟨⟨atoms, functions, exports, literals, onLoad, records⟩, facts, stats,
+      keys, specs, excluded, fallback, empty⟩
 
 /-- One visited function, with each subpass using the metadata returned by
 the preceding subpass. The specialization condition is the real round test. -/
@@ -67,7 +67,7 @@ theorem round_execution {initial after : opt.OptRun} {round : U32}
   obtain ⟨rows, swept, finished⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨fi, history⟩ := sweep_of_loop swept
   exact ⟨restoreRun rows, fi, history, by
-    rcases rows with ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩
+    rcases rows with ⟨_, _, _, _, _, _, _, _, _, _, _, _, _⟩
     exact finished⟩
 
 inductive History (initial : opt.OptRun) : opt.OptRun → U32 → Prop where

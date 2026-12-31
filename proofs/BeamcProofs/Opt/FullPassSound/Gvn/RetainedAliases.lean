@@ -14,7 +14,7 @@ theorem keyed_destination {instruction : ssa.SsaInstr} {tag : Std.U8} {dst : ssa
     verifierDestinations instruction = [dst] := by
   cases instruction <;> simp only [keyOperands, Option.map_none, Option.map_some] at keyed
   case Prim dsts po args fail1 =>
-    have hpush : opt.ir.push_all dsts.deref (alloc.vec.Vec.new ssa.ValId) =
+    have hpush : opt.ir.push_all (alloc.vec.Vec.new ssa.ValId) dsts.deref =
         alloc.vec.Vec.push (alloc.vec.Vec.new ssa.ValId) dst := defines
     have hok : ∃ out, alloc.vec.Vec.push (alloc.vec.Vec.new ssa.ValId) dst = ok out := by
       unfold alloc.vec.Vec.push; dsimp only

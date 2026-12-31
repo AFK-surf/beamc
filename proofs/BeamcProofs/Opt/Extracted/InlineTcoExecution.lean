@@ -101,13 +101,13 @@ theorem CheckedKeys.of_count {run out : opt.OptRun} (executed : opt.opt_inline r
   exact same.symm ▸ count
 
 private abbrev InlineRows :=
-  ssa.SsaProgram × opt.facts.Facts × opt.OptStats × alloc.vec.Vec U32 ×
-    opt.util.BitSet × alloc.vec.Vec opt.inline.InlineKey × alloc.vec.Vec opt.dualabi.Spec ×
+  ssa.SsaProgram × opt.facts.Facts × opt.OptStats ×
+    alloc.vec.Vec opt.inline.InlineKey × alloc.vec.Vec opt.dualabi.Spec ×
     opt.util.BitSet × Bool × Bool
 
 private def inlineRowsRun : InlineRows → opt.OptRun
-  | (program, facts, stats, origin, bad, keys, specs, excluded, fallback, empty) =>
-    ⟨program, facts, stats, origin, bad, keys, specs, excluded, fallback, empty⟩
+  | (program, facts, stats, keys, specs, excluded, fallback, empty) =>
+    ⟨program, facts, stats, keys, specs, excluded, fallback, empty⟩
 
 private def InlineCount (start out : opt.OptRun) : Prop :=
   start.st.inlined.val ≤ out.st.inlined.val ∧
@@ -162,7 +162,7 @@ theorem inline_unchanged_of_checked {run out : opt.OptRun} (checked : CheckedKey
   obtain ⟨_, _, executed⟩ := (bind_eq_ok _ _ _).mp executed
   split at executed
   · exact (ok_injective executed).symm
-  · obtain ⟨⟨_, _, _, _, _, _, _, _, _, _⟩, scan, saved⟩ := (bind_eq_ok _ _ _).mp executed
+  · obtain ⟨⟨_, _, _, _, _, _, _, _⟩, scan, saved⟩ := (bind_eq_ok _ _ _).mp executed
     cases ok_injective saved
     exact (inline_loop_count scan).2 count
 
@@ -177,11 +177,11 @@ theorem CheckedKeys.of_declined {run : opt.OptRun}
   split at executed
   · cases ok_injective executed
     rfl
-  · obtain ⟨⟨program, facts, stats, origin, bad, keys, specs, excluded, fallback, empty⟩,
+  · obtain ⟨⟨program, facts, stats, keys, specs, excluded, fallback, empty⟩,
       scan, saved⟩ := (bind_eq_ok _ _ _).mp executed
     cases ok_injective saved
     unfold opt.opt_inline_loop at scan
-    have same : inlineRowsRun (program, facts, stats, origin, bad, keys, specs, excluded, fallback, empty) =
+    have same : inlineRowsRun (program, facts, stats, keys, specs, excluded, fallback, empty) =
         run := by
       refine loop_partial _ (fun (current, _) => current = run)
         (fun rows => inlineRowsRun rows = run) ?_ _ rfl _ scan
@@ -229,10 +229,10 @@ inductive History (initial : opt.OptRun) : opt.OptRun → Usize → Prop
       History initial { before with p := p, fx := facts, st := stats } nextIndex
 
 private def ofRows : RunResult → opt.OptRun
-  | (atoms, functions, exports, literals, onLoad, records, facts, stats, origin, inputBad, keys,
+  | (atoms, functions, exports, literals, onLoad, records, facts, stats, keys,
       specs, excluded, fallback, empty) =>
     ⟨⟨atoms, functions, exports, literals, onLoad, records⟩,
-      facts, stats, origin, inputBad, keys, specs, excluded, fallback, empty⟩
+      facts, stats, keys, specs, excluded, fallback, empty⟩
 
 private theorem loop_history {initial : opt.OptRun} {rows : RunResult}
     (run : opt.opt_inline_tco_loop initial 0#usize = ok rows) :
@@ -273,7 +273,7 @@ theorem recorded_history_of_run {initial out : opt.OptRun}
   cases skipped
   · simp only [Bool.false_eq_true, ite_false] at run
     obtain ⟨inlined, inlineRun, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩, sweep, done⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, _, _, _⟩, sweep, done⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨i, history⟩ := loop_history sweep
     exact ⟨inlined, _, i, .inr ⟨checked, inlineRun⟩, history, (Pipeline.tco_done_preserves_program done).symm⟩
   · simp only [ite_true] at run

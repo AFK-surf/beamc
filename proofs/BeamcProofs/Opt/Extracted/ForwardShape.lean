@@ -398,7 +398,7 @@ private theorem arm_edit {D D' : Nat → Bool} {term : ssa.SsaTerm} {arm : U32} 
       rw [MergeBlocksPreds.armTargets_branch, same] at once
       simp at once
     have elseThen : opt.ir.ARM_ELSE ≠ opt.ir.ARM_THEN := by
-      unfold opt.ir.ARM_ELSE opt.ir.ARM_THEN
+      unfold opt.ir.ARM_ELSE opt.ir.ARM_THEN ssa.TERM_ARM_ELSE ssa.TERM_ARM_THEN
       decide
     simp only [dropArms, before, Bool.false_eq_true, ↓reduceIte, opt.ir.arm_args_mut, elseThen] at opened
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective opened)

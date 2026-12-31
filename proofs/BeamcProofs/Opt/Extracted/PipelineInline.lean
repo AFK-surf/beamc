@@ -76,12 +76,12 @@ theorem inline_refines {World : Type} (runtime : Runtime World)
   split at ran
   · cases ok_injective ran
     exact refines_refl runtime _ _
-  · obtain ⟨⟨_, _, _, _, _, _, _, _, _, _⟩, loopRun, saved⟩ := (bind_eq_ok _ _ _).mp ran
+  · obtain ⟨⟨_, _, _, _, _, _, _, _⟩, loopRun, saved⟩ := (bind_eq_ok _ _ _).mp ran
     cases ok_injective saved
     unfold opt.opt_inline_loop at loopRun
     refine loop_partial _ (fun (current, _) =>
       Refines runtime (program run.p) (program current.p) (initial run.p) (initial current.p))
-      (fun (p, _, _, _, _, _, _, _, _, _) =>
+      (fun (p, _, _, _, _, _, _, _) =>
         Refines runtime (program run.p) (program p) (initial run.p) (initial p))
       ?_ _ (refines_refl runtime _ _) _ loopRun
     rintro ⟨current, index⟩ prior

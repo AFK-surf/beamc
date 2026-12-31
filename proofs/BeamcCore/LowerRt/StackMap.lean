@@ -1452,6 +1452,337 @@ def lower_rt.gc_root_kind
   | ssa.ValType.Bool => ok none
   | ssa.ValType.RawHeapPtr => ok (some beamc_core.abi.GcRootKind.RawHeapPtr)
 
+/-- [beamc_core::ssa::PRIM_BS_CREATE_BIN]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_BS_CREATE_BIN : Std.U32 := 48#u32
+
+/-- [beamc_core::ssa::PRIM_GET_EXCEPTION]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_GET_EXCEPTION : Std.U32 := 18#u32
+
+/-- [beamc_core::ssa::prim_opcode_may_collect]:
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+def ssa.prim_opcode_may_collect (op : Std.U32) : Result Bool := do
+  if op = ssa.PRIM_BS_CREATE_BIN
+  then ok true
+  else ok (op = ssa.PRIM_GET_EXCEPTION)
+
+/-- [beamc_core::ssa::PRIM_OP_CORE_ONLY]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def ssa.PRIM_OP_CORE_ONLY : Std.U32 := 4294967295#u32
+
+/-- [beamc_core::ssa::PRIM_NIF_START]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_NIF_START : Std.U32 := 49#u32
+
+/-- [beamc_core::ssa::PRIM_BS_INIT_WRITABLE]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_BS_INIT_WRITABLE : Std.U32 := 47#u32
+
+/-- [beamc_core::ssa::PRIM_BS_SKIP]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_BS_SKIP : Std.U32 := 46#u32
+
+/-- [beamc_core::ssa::PRIM_BS_GET]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_BS_GET : Std.U32 := 45#u32
+
+/-- [beamc_core::ssa::PRIM_BS_EQUAL]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_BS_EQUAL : Std.U32 := 44#u32
+
+/-- [beamc_core::ssa::PRIM_BS_MATCH_STRING]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_BS_MATCH_STRING : Std.U32 := 43#u32
+
+/-- [beamc_core::ssa::PRIM_BS_ENSURE_EXACTLY]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_BS_ENSURE_EXACTLY : Std.U32 := 42#u32
+
+/-- [beamc_core::ssa::PRIM_BS_ENSURE_AT_LEAST]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def ssa.PRIM_BS_ENSURE_AT_LEAST : Std.U32 := 41#u32
+
+/-- [beamc_core::ssa::PRIM_BS_TEST_UNIT]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_BS_TEST_UNIT : Std.U32 := 40#u32
+
+/-- [beamc_core::ssa::PRIM_BS_TEST_TAIL]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_BS_TEST_TAIL : Std.U32 := 39#u32
+
+/-- [beamc_core::ssa::PRIM_BS_GET_TAIL]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_BS_GET_TAIL : Std.U32 := 38#u32
+
+/-- [beamc_core::ssa::PRIM_BS_SET_POSITION]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_BS_SET_POSITION : Std.U32 := 37#u32
+
+/-- [beamc_core::ssa::PRIM_BS_GET_POSITION]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_BS_GET_POSITION : Std.U32 := 36#u32
+
+/-- [beamc_core::ssa::PRIM_BS_START_MATCH]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_BS_START_MATCH : Std.U32 := 35#u32
+
+/-- [beamc_core::ssa::PRIM_RECV_MARKER_CLEAR]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_RECV_MARKER_CLEAR : Std.U32 := 34#u32
+
+/-- [beamc_core::ssa::PRIM_RECV_MARKER_USE]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_RECV_MARKER_USE : Std.U32 := 33#u32
+
+/-- [beamc_core::ssa::PRIM_RECV_MARKER_BIND]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_RECV_MARKER_BIND : Std.U32 := 32#u32
+
+/-- [beamc_core::ssa::PRIM_RECV_MARKER_RESERVE]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def ssa.PRIM_RECV_MARKER_RESERVE : Std.U32 := 31#u32
+
+/-- [beamc_core::ssa::PRIM_RECV_TIMEOUT]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_RECV_TIMEOUT : Std.U32 := 30#u32
+
+/-- [beamc_core::ssa::PRIM_RECV_NEXT]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_RECV_NEXT : Std.U32 := 29#u32
+
+/-- [beamc_core::ssa::PRIM_CHECK_TIMEOUT]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_CHECK_TIMEOUT : Std.U32 := 28#u32
+
+/-- [beamc_core::ssa::PRIM_FLOAT_ARITH]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_FLOAT_ARITH : Std.U32 := 27#u32
+
+/-- [beamc_core::ssa::PRIM_FLOAT_BOX]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_FLOAT_BOX : Std.U32 := 26#u32
+
+/-- [beamc_core::ssa::PRIM_FLOAT_UNBOX]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_FLOAT_UNBOX : Std.U32 := 25#u32
+
+/-- [beamc_core::ssa::PRIM_FLOAT_FROM_TERM]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_FLOAT_FROM_TERM : Std.U32 := 24#u32
+
+/-- [beamc_core::ssa::PRIM_RAISE]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_RAISE : Std.U32 := 23#u32
+
+/-- [beamc_core::ssa::PRIM_RE_RAISE]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_RE_RAISE : Std.U32 := 22#u32
+
+/-- [beamc_core::ssa::PRIM_RAW_RAISE]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_RAW_RAISE : Std.U32 := 21#u32
+
+/-- [beamc_core::ssa::PRIM_BUILD_STACKTRACE]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_BUILD_STACKTRACE : Std.U32 := 20#u32
+
+/-- [beamc_core::ssa::PRIM_CATCH_VALUE]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_CATCH_VALUE : Std.U32 := 19#u32
+
+/-- [beamc_core::ssa::PRIM_GET_RECORD_FIELD]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_GET_RECORD_FIELD : Std.U32 := 16#u32
+
+/-- [beamc_core::ssa::PRIM_GET_RECORD_ELEMENTS]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def ssa.PRIM_GET_RECORD_ELEMENTS : Std.U32 := 15#u32
+
+/-- [beamc_core::ssa::PRIM_PUT_RECORD]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_PUT_RECORD : Std.U32 := 14#u32
+
+/-- [beamc_core::ssa::PRIM_MAP_PUT_EXACT]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_MAP_PUT_EXACT : Std.U32 := 13#u32
+
+/-- [beamc_core::ssa::PRIM_MAP_PUT_ASSOC]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_MAP_PUT_ASSOC : Std.U32 := 12#u32
+
+/-- [beamc_core::ssa::PRIM_MAP_GET_ELEMENTS]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_MAP_GET_ELEMENTS : Std.U32 := 11#u32
+
+/-- [beamc_core::ssa::PRIM_UPDATE_RECORD]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_UPDATE_RECORD : Std.U32 := 10#u32
+
+/-- [beamc_core::ssa::PRIM_TUPLE_SET_ELEMENT]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_TUPLE_SET_ELEMENT : Std.U32 := 9#u32
+
+/-- [beamc_core::ssa::PRIM_HAS_MAP_FIELDS]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_HAS_MAP_FIELDS : Std.U32 := 8#u32
+
+/-- [beamc_core::ssa::PRIM_CMP]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_CMP : Std.U32 := 7#u32
+
+/-- [beamc_core::ssa::PRIM_IS_RECORD_ACCESSIBLE]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def ssa.PRIM_IS_RECORD_ACCESSIBLE : Std.U32 := 6#u32
+
+/-- [beamc_core::ssa::PRIM_IS_NATIVE_RECORD]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_IS_NATIVE_RECORD : Std.U32 := 5#u32
+
+/-- [beamc_core::ssa::PRIM_IS_TAGGED_TUPLE]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_IS_TAGGED_TUPLE : Std.U32 := 4#u32
+
+/-- [beamc_core::ssa::PRIM_TEST_ARITY]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_TEST_ARITY : Std.U32 := 3#u32
+
+/-- [beamc_core::ssa::PRIM_IS_FUNCTION_ARITY]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_IS_FUNCTION_ARITY : Std.U32 := 2#u32
+
+/-- [beamc_core::ssa::PRIM_TYPE_TEST]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_TYPE_TEST : Std.U32 := 1#u32
+
+/-- [beamc_core::ssa::prim_opcode]:
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+def ssa.prim_opcode (op : ssa.PrimOp) : Result Std.U32 := do
+  match op with
+  | ssa.PrimOp.TypeTest _ => ok ssa.PRIM_TYPE_TEST
+  | ssa.PrimOp.IsFunctionArity => ok ssa.PRIM_IS_FUNCTION_ARITY
+  | ssa.PrimOp.TestArity _ => ok ssa.PRIM_TEST_ARITY
+  | ssa.PrimOp.IsTaggedTuple _ _ => ok ssa.PRIM_IS_TAGGED_TUPLE
+  | ssa.PrimOp.IsNativeRecord _ => ok ssa.PRIM_IS_NATIVE_RECORD
+  | ssa.PrimOp.IsRecordAccessible _ => ok ssa.PRIM_IS_RECORD_ACCESSIBLE
+  | ssa.PrimOp.Cmp _ => ok ssa.PRIM_CMP
+  | ssa.PrimOp.HasMapFields => ok ssa.PRIM_HAS_MAP_FIELDS
+  | ssa.PrimOp.TupleSetElement _ => ok ssa.PRIM_TUPLE_SET_ELEMENT
+  | ssa.PrimOp.UpdateRecord _ _ _ => ok ssa.PRIM_UPDATE_RECORD
+  | ssa.PrimOp.MapGetElements => ok ssa.PRIM_MAP_GET_ELEMENTS
+  | ssa.PrimOp.MapPutAssoc => ok ssa.PRIM_MAP_PUT_ASSOC
+  | ssa.PrimOp.MapPutExact => ok ssa.PRIM_MAP_PUT_EXACT
+  | ssa.PrimOp.PutRecord _ _ _ => ok ssa.PRIM_PUT_RECORD
+  | ssa.PrimOp.GetRecordElements _ => ok ssa.PRIM_GET_RECORD_ELEMENTS
+  | ssa.PrimOp.GetRecordField _ _ => ok ssa.PRIM_GET_RECORD_FIELD
+  | ssa.PrimOp.GetException => ok ssa.PRIM_GET_EXCEPTION
+  | ssa.PrimOp.CatchValue => ok ssa.PRIM_CATCH_VALUE
+  | ssa.PrimOp.BuildStacktrace => ok ssa.PRIM_BUILD_STACKTRACE
+  | ssa.PrimOp.RawRaise => ok ssa.PRIM_RAW_RAISE
+  | ssa.PrimOp.ReRaise => ok ssa.PRIM_RE_RAISE
+  | ssa.PrimOp.Raise _ => ok ssa.PRIM_RAISE
+  | ssa.PrimOp.FloatFromTerm => ok ssa.PRIM_FLOAT_FROM_TERM
+  | ssa.PrimOp.FloatUnbox => ok ssa.PRIM_FLOAT_UNBOX
+  | ssa.PrimOp.FloatBox => ok ssa.PRIM_FLOAT_BOX
+  | ssa.PrimOp.FloatArith fo =>
+    match fo with
+    | ssa.FloatOp.Add => ok ssa.PRIM_FLOAT_ARITH
+    | ssa.FloatOp.Sub => ok ssa.PRIM_FLOAT_ARITH
+    | ssa.FloatOp.Mul => ok ssa.PRIM_FLOAT_ARITH
+    | ssa.FloatOp.Div => ok ssa.PRIM_FLOAT_ARITH
+    | ssa.FloatOp.Neg => ok ssa.PRIM_FLOAT_ARITH
+    | ssa.FloatOp.Sqrt => ok ssa.PRIM_OP_CORE_ONLY
+  | ssa.PrimOp.FloatArithUnchecked _ => ok ssa.PRIM_OP_CORE_ONLY
+  | ssa.PrimOp.FloatCmp _ => ok ssa.PRIM_OP_CORE_ONLY
+  | ssa.PrimOp.FloatTrunc _ _ => ok ssa.PRIM_OP_CORE_ONLY
+  | ssa.PrimOp.IntBitOp _ => ok ssa.PRIM_OP_CORE_ONLY
+  | ssa.PrimOp.Bif _ _ _ => ok ssa.PRIM_OP_CORE_ONLY
+  | ssa.PrimOp.CheckTimeout => ok ssa.PRIM_CHECK_TIMEOUT
+  | ssa.PrimOp.RecvNext => ok ssa.PRIM_RECV_NEXT
+  | ssa.PrimOp.RecvTimeout => ok ssa.PRIM_RECV_TIMEOUT
+  | ssa.PrimOp.RecvMarkerReserve => ok ssa.PRIM_RECV_MARKER_RESERVE
+  | ssa.PrimOp.RecvMarkerBind => ok ssa.PRIM_RECV_MARKER_BIND
+  | ssa.PrimOp.RecvMarkerUse => ok ssa.PRIM_RECV_MARKER_USE
+  | ssa.PrimOp.RecvMarkerClear => ok ssa.PRIM_RECV_MARKER_CLEAR
+  | ssa.PrimOp.BsStartMatch => ok ssa.PRIM_BS_START_MATCH
+  | ssa.PrimOp.BsGetPosition => ok ssa.PRIM_BS_GET_POSITION
+  | ssa.PrimOp.BsSetPosition => ok ssa.PRIM_BS_SET_POSITION
+  | ssa.PrimOp.BsGetTail => ok ssa.PRIM_BS_GET_TAIL
+  | ssa.PrimOp.BsTestTail _ => ok ssa.PRIM_BS_TEST_TAIL
+  | ssa.PrimOp.BsTestUnit _ => ok ssa.PRIM_BS_TEST_UNIT
+  | ssa.PrimOp.BsEnsureAtLeast _ _ => ok ssa.PRIM_BS_ENSURE_AT_LEAST
+  | ssa.PrimOp.BsEnsureExactly _ => ok ssa.PRIM_BS_ENSURE_EXACTLY
+  | ssa.PrimOp.BsMatchString _ _ => ok ssa.PRIM_BS_MATCH_STRING
+  | ssa.PrimOp.BsEqual _ _ => ok ssa.PRIM_BS_EQUAL
+  | ssa.PrimOp.BsGet _ _ _ => ok ssa.PRIM_BS_GET
+  | ssa.PrimOp.BsSkip _ _ _ => ok ssa.PRIM_BS_SKIP
+  | ssa.PrimOp.BsInitWritable => ok ssa.PRIM_BS_INIT_WRITABLE
+  | ssa.PrimOp.BsCreateBin _ _ => ok ssa.PRIM_BS_CREATE_BIN
+  | ssa.PrimOp.NifStart => ok ssa.PRIM_NIF_START
+
+/-- [beamc_core::ssa::prim_may_collect]:
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+def ssa.prim_may_collect (op : ssa.PrimOp) : Result Bool := do
+  let i ← ssa.prim_opcode op
+  ssa.prim_opcode_may_collect i
+
 /-- [beamc_core::lower_rt::instr_may_collect]:
     Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
@@ -1488,61 +1819,7 @@ def lower_rt.instr_may_collect (i : ssa.SsaInstr) : Result Bool := do
   | ssa.SsaInstr.ConstLiteral _ _ => ok false
   | ssa.SsaInstr.MakeFun _ _ _ => ok false
   | ssa.SsaInstr.CallFun _ _ _ _ => ok true
-  | ssa.SsaInstr.Prim _ op _ _ =>
-    match op with
-    | ssa.PrimOp.TypeTest _ => ok false
-    | ssa.PrimOp.IsFunctionArity => ok false
-    | ssa.PrimOp.TestArity _ => ok false
-    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
-    | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible _ => ok false
-    | ssa.PrimOp.Cmp _ => ok false
-    | ssa.PrimOp.HasMapFields => ok false
-    | ssa.PrimOp.TupleSetElement _ => ok false
-    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
-    | ssa.PrimOp.MapGetElements => ok false
-    | ssa.PrimOp.MapPutAssoc => ok false
-    | ssa.PrimOp.MapPutExact => ok false
-    | ssa.PrimOp.PutRecord _ _ _ => ok false
-    | ssa.PrimOp.GetRecordElements _ => ok false
-    | ssa.PrimOp.GetRecordField _ _ => ok false
-    | ssa.PrimOp.GetException => ok true
-    | ssa.PrimOp.CatchValue => ok false
-    | ssa.PrimOp.BuildStacktrace => ok false
-    | ssa.PrimOp.RawRaise => ok false
-    | ssa.PrimOp.ReRaise => ok false
-    | ssa.PrimOp.Raise _ => ok false
-    | ssa.PrimOp.FloatFromTerm => ok false
-    | ssa.PrimOp.FloatUnbox => ok false
-    | ssa.PrimOp.FloatBox => ok false
-    | ssa.PrimOp.FloatArith _ => ok false
-    | ssa.PrimOp.FloatArithUnchecked _ => ok false
-    | ssa.PrimOp.FloatCmp _ => ok false
-    | ssa.PrimOp.FloatTrunc _ _ => ok false
-    | ssa.PrimOp.IntBitOp _ => ok false
-    | ssa.PrimOp.Bif _ _ _ => ok false
-    | ssa.PrimOp.CheckTimeout => ok false
-    | ssa.PrimOp.RecvNext => ok false
-    | ssa.PrimOp.RecvTimeout => ok false
-    | ssa.PrimOp.RecvMarkerReserve => ok false
-    | ssa.PrimOp.RecvMarkerBind => ok false
-    | ssa.PrimOp.RecvMarkerUse => ok false
-    | ssa.PrimOp.RecvMarkerClear => ok false
-    | ssa.PrimOp.BsStartMatch => ok false
-    | ssa.PrimOp.BsGetPosition => ok false
-    | ssa.PrimOp.BsSetPosition => ok false
-    | ssa.PrimOp.BsGetTail => ok false
-    | ssa.PrimOp.BsTestTail _ => ok false
-    | ssa.PrimOp.BsTestUnit _ => ok false
-    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
-    | ssa.PrimOp.BsEnsureExactly _ => ok false
-    | ssa.PrimOp.BsMatchString _ _ => ok false
-    | ssa.PrimOp.BsEqual _ _ => ok false
-    | ssa.PrimOp.BsGet _ _ _ => ok false
-    | ssa.PrimOp.BsSkip _ _ _ => ok false
-    | ssa.PrimOp.BsInitWritable => ok false
-    | ssa.PrimOp.BsCreateBin _ _ => ok true
-    | ssa.PrimOp.NifStart => ok false
+  | ssa.SsaInstr.Prim _ op _ _ => ssa.prim_may_collect op
 
 /-- [beamc_core::lower_rt::rebuild_heap_checks]:
     Source: 'crates/beamc-core/src/lower_rt.rs'

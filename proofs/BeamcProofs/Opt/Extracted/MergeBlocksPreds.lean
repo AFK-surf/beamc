@@ -72,10 +72,10 @@ private theorem bump {c : alloc.vec.Vec U32} {t : Usize} {old new : U32}
     simp [same, different]
 
 /-- Counts agree with a list of hits on every in-range index. -/
-private def Counts (nb : Nat) (c : alloc.vec.Vec U32) (base : Nat → Nat) (hits : List Nat) : Prop :=
+def Counts (nb : Nat) (c : alloc.vec.Vec U32) (base : Nat → Nat) (hits : List Nat) : Prop :=
   c.val.length = nb ∧ ∀ s (hs : s < c.val.length), s < nb → (c.val[s]'hs).val = base s + hits.count s
 
-private theorem counts_step {nb : Nat} {c : alloc.vec.Vec U32} {base : Nat → Nat} {hits : List Nat}
+theorem counts_step {nb : Nat} {c : alloc.vec.Vec U32} {base : Nat → Nat} {hits : List Nat}
     (held : Counts nb c base hits) {t : Usize} (inRange : t.val < nb) {old new : U32}
     {back : U32 → alloc.vec.Vec U32}
     (opened : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice U32) c t = ok (old, back))
@@ -89,7 +89,7 @@ private theorem counts_step {nb : Nat} {c : alloc.vec.Vec U32} {base : Nat → N
   · subst eq; simp; omega
   · simp [eq, Ne.symm eq]
 
-private theorem counts_skip {nb : Nat} {c : alloc.vec.Vec U32} {base : Nat → Nat} {hits : List Nat}
+theorem counts_skip {nb : Nat} {c : alloc.vec.Vec U32} {base : Nat → Nat} {hits : List Nat}
     (held : Counts nb c base hits) {t : Nat} (outside : ¬ t < nb) :
     Counts nb c base (hits ++ [t]) := by
   refine ⟨held.1, fun s hs below => ?_⟩
@@ -338,7 +338,7 @@ theorem pred_counts_arms {f : ssa.SsaFunction} {preds : alloc.vec.Vec U32}
 
 /-! ### 3. A count of one is a unique incoming edge -/
 
-private theorem count_split {blocks : List ssa.SsaBlock} {a b : Nat} {blkA : ssa.SsaBlock}
+theorem count_split {blocks : List ssa.SsaBlock} {a b : Nat} {blkA : ssa.SsaBlock}
     (atA : blocks[a]? = some blkA) :
     (blocks.flatMap blockTargets).count b =
       ((blocks.take a).flatMap blockTargets).count b + (blockTargets blkA).count b +
@@ -393,28 +393,12 @@ theorem single_incoming {f : ssa.SsaFunction} {preds : alloc.vec.Vec U32}
 
 /-- A `Jump` terminator has exactly its target as arm. -/
 theorem armTargets_jump (target : ssa.BlockId) (args : alloc.vec.Vec ssa.ValId) :
-    armTargets (.Jump target args) = [target.val] := by
-  obtain ⟨pushed, pushRun, pushVal⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1
-    (alloc.vec.Vec.push_spec (alloc.vec.Vec.new (U32 × ssa.BlockId)) (opt.ir.ARM_JUMP, target)
-      (by simp [alloc.vec.Vec.new]; scalar_tac))
-  have run : opt.ir.term_arms (.Jump target args) (alloc.vec.Vec.new _) = ok pushed := by
-    simp only [opt.ir.term_arms]; exact pushRun
-  rw [armTargets_eq run, pushVal]
-  simp
+    armTargets (.Jump target args) = [target.val] := rfl
 
 /-- A `Branch` terminator has its two targets as arms. -/
 theorem armTargets_branch (cond : ssa.ValId) (yes : ssa.BlockId) (ys : alloc.vec.Vec ssa.ValId)
     (no : ssa.BlockId) (ns : alloc.vec.Vec ssa.ValId) :
-    armTargets (.Branch cond yes ys no ns) = [yes.val, no.val] := by
-  obtain ⟨first, firstRun, firstVal⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1
-    (alloc.vec.Vec.push_spec (alloc.vec.Vec.new (U32 × ssa.BlockId)) (opt.ir.ARM_THEN, yes)
-      (by simp [alloc.vec.Vec.new]; scalar_tac))
-  obtain ⟨second, secondRun, secondVal⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1
-    (alloc.vec.Vec.push_spec first (opt.ir.ARM_ELSE, no) (by simp [firstVal]; scalar_tac))
-  have run : opt.ir.term_arms (.Branch cond yes ys no ns) (alloc.vec.Vec.new _) = ok second := by
-    simp only [opt.ir.term_arms, firstRun, bind_ok]; exact secondRun
-  rw [armTargets_eq run, secondVal, firstVal]
-  simp
+    armTargets (.Branch cond yes ys no ns) = [yes.val, no.val] := rfl
 
 /-! ### 4. The production merge plan -/
 

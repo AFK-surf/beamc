@@ -30,8 +30,8 @@ theorem vec_push_of_len {α : Type} {v1 v2 out1 : alloc.vec.Vec α} {x1 x2 : α}
 
 theorem push_all_of_len {s1 s2 : Slice ssa.ValId} {b1 b2 a1 : alloc.vec.Vec ssa.ValId}
     (hsLen : s2.val.length = s1.val.length) (hbLen : b2.val.length = b1.val.length)
-    (h1 : opt.ir.push_all s1 b1 = ok a1) :
-    ∃ a2, opt.ir.push_all s2 b2 = ok a2 ∧ a2.val = b2.val ++ s2.val := by
+    (h1 : opt.ir.push_all b1 s1 = ok a1) :
+    ∃ a2, opt.ir.push_all b2 s2 = ok a2 ∧ a2.val = b2.val ++ s2.val := by
   have ha1Eq := FactOperands.append_uses h1
   have hmax : b1.val.length + s1.val.length ≤ Usize.max := by
     have := a1.property
@@ -41,7 +41,7 @@ theorem push_all_of_len {s1 s2 : Slice ssa.ValId} {b1 b2 a1 : alloc.vec.Vec ssa.
       s2.val.length - k.val = n →
       k.val ≤ s2.val.length →
       cur.val.length + (s2.val.length - k.val) ≤ Usize.max →
-      ∃ out, opt.ir.push_all_loop s2 cur k = ok out ∧ out.val = cur.val ++ s2.val.drop k.val := by
+      ∃ out, opt.ir.push_all_loop cur s2 k = ok out ∧ out.val = cur.val ++ s2.val.drop k.val := by
     intro n
     induction n with
     | zero =>
@@ -117,8 +117,8 @@ theorem instr_subst_uses_reads {ins ins' : ssa.SsaInstr} {table : Slice ssa.ValI
       simp [alloc.vec.Vec.new, f]⟩
   have hvecUse : ∀ (args args' : Specret.Values) (us : alloc.vec.Vec ssa.ValId),
       args'.val = args.val.map f →
-      opt.ir.push_all args.deref (alloc.vec.Vec.new ssa.ValId) = ok us →
-      ∃ us', opt.ir.push_all args'.deref (alloc.vec.Vec.new ssa.ValId) = ok us' ∧ us'.val = us.val.map f := by
+      opt.ir.push_all (alloc.vec.Vec.new ssa.ValId) args.deref = ok us →
+      ∃ us', opt.ir.push_all (alloc.vec.Vec.new ssa.ValId) args'.deref = ok us' ∧ us'.val = us.val.map f := by
     intro args args' us hargs hu
     obtain ⟨us', hu', hu'Val⟩ := push_all_of_len (s2 := args'.deref) (b2 := alloc.vec.Vec.new ssa.ValId)
       (by simp [BeamcProofs.Ssa.deref_val, hargs]) rfl hu

@@ -23,10 +23,10 @@ theorem allocatable_eq (t : Target) (fp : Bool) :
     ∃ s, opt.regcheck.allocatable t fp = ok s ∧ s.val.map (·.val) = allowed t fp := by
   cases t <;> cases fp <;> simp [opt.regcheck.allocatable, allowed] <;>
     first
-    | (unfold opt.regcheck.X86_64_GPR; simp [Array.make])
-    | (unfold opt.regcheck.X86_64_FPR; simp [Array.make])
-    | (unfold opt.regcheck.AARCH64_GPR; simp [Array.make])
-    | (unfold opt.regcheck.AARCH64_FPR; simp [Array.make])
+    | (unfold opt.regcheck.X86_64_GPR mach.X86_ALLOC; simp [Array.make])
+    | (unfold opt.regcheck.X86_64_FPR mach.X86_FALLOC; simp [Array.make])
+    | (unfold opt.regcheck.AARCH64_GPR mach.A64_ALLOC; simp [Array.make])
+    | (unfold opt.regcheck.AARCH64_FPR mach.A64_FALLOC; simp [Array.make])
 
 
 theorem in_set_spec (s : Slice Std.U8) (r : Std.U8) :

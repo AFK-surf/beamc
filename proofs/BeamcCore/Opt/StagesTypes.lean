@@ -217,6 +217,13 @@ structure CompileError where
   stage : Str
   message : String
 
+/-- Trait declaration: [beamc_core::opt::callgraph::CallGraph]
+    Source: 'crates/beamc-core/src/opt/callgraph.rs' -/
+structure opt.callgraph.CallGraph (Self : Type _) where
+  node_count : Self → Result Std.Usize
+  edge_count : Self → Std.Usize → Result Std.Usize
+  edge_target : Self → Std.Usize → Std.Usize → Result Std.Usize
+
 /-- [beamc_core::witness::FuncFactsWitness]
     Source: 'crates/beamc-core/src/witness.rs'
     Visibility: public -/
@@ -310,8 +317,6 @@ structure opt.OptRun where
   p : ssa.SsaProgram
   fx : opt.facts.Facts
   st : opt.OptStats
-  origin : alloc.vec.Vec Std.U32
-  input_bad : opt.util.BitSet
   keys : alloc.vec.Vec opt.inline.InlineKey
   specs : alloc.vec.Vec opt.dualabi.Spec
   no_spec : opt.util.BitSet
