@@ -161,7 +161,9 @@ theorem lead_call (fn : ∀ g, g < P.nfun → FnFacts P g) {st : Nat → MachEv.
         · exact no (i + 1) (by omega) hlt (b_of_produced hprod h1 h2)
     · obtain rfl : i = j := by omega
       exact leadCall_of F.code hop hfi hpi (I.ok _ _ hc)
-  · exact (no (i + 1) (by omega) hlt (b_of_unwind hu)).elim
+  · rcases hu with hu | hh
+    · exact (no (i + 1) (by omega) hlt (b_of_unwind hu)).elim
+    · exact (no (i + 1) (by omega) hlt (b_of_handler hh)).elim
 
 /-- **At an empty step the walk is at no `Branch`.** -/
 theorem noBranch_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB : R.B = B P R.T.st)

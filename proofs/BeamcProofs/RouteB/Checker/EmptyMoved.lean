@@ -431,7 +431,9 @@ theorem lead_first (fn : ∀ g, g < P.nfun → FnFacts P g) {st : Nat → MachEv
           · exact no (i + 1) (by omega) hlt (b_of_produced hprod h1 h2)
     · obtain rfl : i = j := by omega
       exact leadCall_of F.code hop hfi hpi (I.ok _ _ h0)
-  · exact (no (i + 1) (by omega) hlt (b_of_unwind hu)).elim
+  · rcases hu with hu | hh
+    · exact (no (i + 1) (by omega) hlt (b_of_unwind hu)).elim
+    · exact (no (i + 1) (by omega) hlt (b_of_handler hh)).elim
 
 /-- **At a cut point, past the empty steps**, the walk's step is a path's first one, whose call is not the cut's
 `Label`, or it is in a call with an empty step first, at no `End` of it. -/

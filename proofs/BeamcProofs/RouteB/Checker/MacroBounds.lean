@@ -217,7 +217,7 @@ def Cut (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
 def B (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
   Cut P st j ∨ StubBack P st j ∨ AfterWindow P st j ∨ InProp P st j ∨
     ∃ i, j = i + 1 ∧
-      ((Produced P (st i) ∧ ¬ InStub P st j ∧ ¬ InWindow P st j) ∨ AtEnd P (st i))
+      ((Produced P (st i) ∧ ¬ InStub P st j ∧ ¬ InWindow P st j) ∨ AtEnd P (st i) ∨ HandlerJump P (st i))
 
 theorem cut_sub {P : WProg World} {st : Nat → MachEv.State World} {j : Nat} (h : Cut P st j) :
     B P st j := .inl h
@@ -249,6 +249,11 @@ theorem b_of_unwind {P : WProg World} {st : Nat → MachEv.State World} {i : Nat
     (h : UnwindJump P (st i)) : B P st (i + 1) :=
   .inr (.inr (.inr (.inl (.inl ⟨i, Nat.lt_succ_self i, .inl h, fun m h1 h2 => by omega⟩))))
 
+/-- Just after a taken `try/catch` `ApplyMfa` handler jump is a boundary. -/
+theorem b_of_handler {P : WProg World} {st : Nat → MachEv.State World} {i : Nat}
+    (h : HandlerJump P (st i)) : B P st (i + 1) :=
+  .inr (.inr (.inr (.inr ⟨i, rfl, .inr (.inr h)⟩)))
+
 /-- **A resolver met on the way to the next boundary `k'` returned**, when `k'` is in no propagation code: after one
 whose builtin raised the next state is a boundary, in the code. -/
 theorem returned_of_np {P : WProg World} {st : Nat → MachEv.State World} {k k' i : Nat}
@@ -263,6 +268,6 @@ theorem returned_of_np {P : WProg World} {st : Nat → MachEv.State World} {k k'
 /-- Where an activation ended is a boundary (the caller's resume point, `WRun.Returns`' `B kr`). -/
 theorem b_of_end {P : WProg World} {st : Nat → MachEv.State World} {i : Nat}
     (h : AtEnd P (st i)) : B P st (i + 1) :=
-  .inr (.inr (.inr (.inr ⟨i, rfl, .inr h⟩)))
+  .inr (.inr (.inr (.inr ⟨i, rfl, .inr (.inl h)⟩)))
 
 end BeamcProofs.RouteB.Checker.MacroBounds
