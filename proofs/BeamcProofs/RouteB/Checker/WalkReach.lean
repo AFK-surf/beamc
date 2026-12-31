@@ -132,7 +132,7 @@ theorem absorbedAt_of {mabi : MachEv.Abi} {s0 : MachEv.State World}
       | true =>
         by_cases hj : IsHandlerJcc P (τ.st i)
         · exact .inr (.inr ⟨l, hop, hj, hcond⟩)
-        · exact .inr (.inl ⟨l, hop, folded ca q _ l hf hp hr np lp hl, hj, hcond⟩)
+        · exact .inr (.inl (.inl ⟨l, hop, folded ca q _ l hf hp hr np lp hl, hj, hcond⟩))
   · obtain ⟨h1, h2⟩ := indirect ca q reg n hf hp hr lp hl
     exact .inl ⟨h1, by rw [h2, hp, callInd_goto ca hr hl]⟩
   · rw [hl] at hop
