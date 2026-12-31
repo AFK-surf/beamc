@@ -104,7 +104,8 @@ send_options_victim(Parent) ->
     ok = erlang:send(Parent, {cancelled_options_payload, Values}, [nosuspend]).
 
 timer_victim(Parent) ->
-    Values = terms(80000, []),
+    %% This copy spans several turns and fits alongside the earlier Wasm fixtures.
+    Values = terms(24000, []),
     Parent ! {starting, self()},
     Ref = erlang:start_timer(0, Parent, {cancelled_timer_payload, Values}),
     true = is_reference(Ref).
