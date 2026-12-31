@@ -237,7 +237,7 @@ theorem postBar_of_inv {X : CutCtx World} {entryCsr' : Nat → BitVec 64} {pin :
 
 /-- Every tag/size fact added by `src_must_facts_at_in ... true allow` belongs to a `.Val ov` node
 with `allow.val[ov.val]? = some true`. -/
-private theorem src_must_facts_at_in_allow {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : SsaFunction}
+private theorem src_must_facts_at_in_allow {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     {st st' : certcheck_mach.MState} {start_blk start_idx : Std.Usize} {allow : Slice Bool}
     (h : certcheck_mach.path_check.src_must_facts_at_in ar f st start_blk start_idx true allow = ok st') :
     (∀ e ∈ st'.tags.val, e ∈ st.tags.val ∨
@@ -275,6 +275,7 @@ private theorem src_must_facts_at_in_allow {ar : BeamcCore.Opt.ssa_sym.sym.Arena
             split at step
             · rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨si, -, step⟩ := step
               rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨⟨s2', al2', d2'⟩, hmid, step⟩ := step
+              dsimp only at step
               rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
               rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
               have hr := ControlFlow.cont.inj (Result.ok_injective step)
@@ -338,20 +339,24 @@ private theorem src_must_facts_at_in_allow {ar : BeamcCore.Opt.ssa_sym.sym.Arena
                 rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
                 split at step
                 · have hr := ControlFlow.cont.inj (Result.ok_injective step)
-                  obtain ⟨rfl, -, -, -, -, -, -⟩ := by simpa using hr; exact ⟨ht1, hz1⟩
+                  obtain ⟨rfl, -, -, -, -, -, -⟩ := by simpa using hr
+                  exact ⟨ht1, hz1⟩
                 · rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
                   split at step
                   · have hr := ControlFlow.cont.inj (Result.ok_injective step)
-                    obtain ⟨rfl, -, -, -, -, -, -⟩ := by simpa using hr; exact ⟨ht1, hz1⟩
+                    obtain ⟨rfl, -, -, -, -, -, -⟩ := by simpa using hr
+                    exact ⟨ht1, hz1⟩
                   · rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
                     rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
                     rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
                     have hr := ControlFlow.cont.inj (Result.ok_injective step)
-                    obtain ⟨rfl, -, -, -, -, -, -⟩ := by simpa using hr; exact ⟨ht1, hz1⟩
+                    obtain ⟨rfl, -, -, -, -, -, -⟩ := by simpa using hr
+                    exact ⟨ht1, hz1⟩
               all_goals
                 first
                   | (have hr := ControlFlow.cont.inj (Result.ok_injective step)
-                     obtain ⟨rfl, -, -, -, -, -, -⟩ := by simpa using hr; exact ⟨ht1, hz1⟩)
+                     obtain ⟨rfl, -, -, -, -, -, -⟩ := by simpa using hr
+                     exact ⟨ht1, hz1⟩)
                   | nomatch Result.ok_injective step
           · nomatch Result.ok_injective step
         · nomatch Result.ok_injective step
@@ -367,7 +372,8 @@ private theorem src_must_facts_at_in_allow {ar : BeamcCore.Opt.ssa_sym.sym.Arena
           · rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨b, -, step⟩ := step
             split at step
             · rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
-              rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
+              rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨⟨_, _, _⟩, -, step⟩ := step
+              dsimp only at step
               rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
               rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
               nomatch Result.ok_injective step
@@ -466,10 +472,14 @@ theorem postBar_of_inv_allow {X : CutCtx World} {entryCsr' : Nat → BitVec 64} 
   let ev : Std.U32 → Option FullVal :=
     fun ov => if ov ≠ ssa_sym.sym.NONE ∧ keep ov then Es.val ov.val else none
   let evFull : Std.U32 → Option FullVal :=
-    fun ov => if ov ≠ ssa_sym.sym.NONE ∧ (smf_allow.val[ov.val]? = some true →
-      ¬ BeamcProofs.SsaSym.Ext.RawId X.f ov →
-      σp.frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry ov) = Es.val ov.val)
-    then Es.val ov.val else none
+    fun ov =>
+      letI := Classical.propDecidable (smf_allow.val[ov.val]? = some true →
+        ¬ BeamcProofs.SsaSym.Ext.RawId X.f ov →
+        σp.frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry ov) = Es.val ov.val)
+      if ov ≠ ssa_sym.sym.NONE ∧ (smf_allow.val[ov.val]? = some true →
+        ¬ BeamcProofs.SsaSym.Ext.RawId X.f ov →
+        σp.frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry ov) = Es.val ov.val)
+      then Es.val ov.val else none
   have hev_eq : ∀ ov, smf_allow.val[ov.val]? = some true →
       ∀ (w : Std.U32), w ∈ st2.terms.val → ar2.nodes.val[w.val]? = some (.Val ov) →
       ov ≠ ssa_sym.sym.NONE → st2.raw.val[ov.val]? ≠ some true →
