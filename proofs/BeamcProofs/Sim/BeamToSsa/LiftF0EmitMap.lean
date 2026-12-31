@@ -546,21 +546,20 @@ theorem lift_bs_segment_steps {avoid rows : Nat} (s : FnLift) (input : LiftInput
   unfold FnLift.lift_bs_segment at run
   have step_ok : ∀ {α β : Type} {f : Result α} {g : α → Result β} {b : β},
       f >>= g = ok b → ∃ a, f = ok a ∧ g a = ok b := fun h => (bind_eq_ok _ _ _).mp h
+  have close_ok : ∀ {α : Type} {a : α} {b : FnLift} {c : alloc.vec.Vec ssa.ValId},
+      ok (a, b, c) = ok (res, after, outArgs) → Steps direct made avoid rows s b →
+      Steps direct made avoid rows s after := by
+    intro α a b c heq h
+    obtain ⟨_, h2⟩ := Prod.mk.inj (Result.ok_injective heq)
+    obtain ⟨rfl, _⟩ := Prod.mk.inj h2
+    exact h
   repeat first
+    | (exact close_ok run hcur)
     | (obtain ⟨⟨r, s1⟩, readRun, run⟩ := step_ok run
        have hcur := hcur.trans (read_steps _ _ _ _ hcur.1 _ readRun)
        clear readRun)
-    | (obtain ⟨_, hEq⟩ := Prod.mk.inj (Result.ok_injective run)
-       obtain ⟨rfl, _⟩ := Prod.mk.inj hEq
-       exact hcur)
     | (obtain ⟨_, _, run⟩ := step_ok run)
     | (split at run)
-  all_goals first
-    | (dsimp only; exact hcur)
-    | (have _ := run; simp only [core.result.Result.Insts.CoreOpsTry.branch] at run
-       obtain ⟨_, hEq⟩ := Prod.mk.inj (Result.ok_injective run)
-       obtain ⟨rfl, _⟩ := Prod.mk.inj hEq
-       exact hcur)
 
 /-- Walking the segment list of `bs_create_bin` only appends reads and leaves the handler stack alone. -/
 theorem lift_bs_segments_steps {avoid rows : Nat} (s : FnLift) (input : LiftInput)
@@ -670,7 +669,7 @@ theorem emit_bsCreateBin : EmitOk ⟨177, bsCreateBinShape⟩ := by
           obtain ⟨segments, argsVec⟩ := val0
           obtain ⟨ba1, hba1, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
           have ba1Eq : ba1 = .Label 0#u32 := by
-            obtain ⟨hi0, hba1'⟩ := vidx_ok ins.args 0#usize ba1 hba1
+            obtain ⟨hi0, hba1'⟩ := vidx_ok bi.args 0#usize ba1 hba1
             have := congrArg (fun xs => xs[0]?) args.1
             rw [List.getElem?_eq_getElem (by simpa using hi0)] at this
             simpa [hba1'] using this
@@ -707,23 +706,7 @@ theorem emit_bsCreateBin : EmitOk ⟨177, bsCreateBinShape⟩ := by
             obtain ⟨s5, emitRun, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
             have third := second.trans (emit_f0 s4 _ (bitstring_create_instr_f0 siRun) second.1 s5 emitRun)
             obtain ⟨_, _, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
-            obtain ⟨⟨r3, s6⟩, writeRun, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
-            have fourth := third.trans (write_steps s5 input _ d idx third.1 _ writeRun)
-            obtain ⟨cf3, cf3Run, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
-            cases r3 with
-            | Err e =>
-              simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf3Run
-              obtain rfl := Result.ok_injective cf3Run
-              reduce_at createRun
-              obtain ⟨_, _, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
-              obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective createRun)
-              exact fourth
-            | Ok _u =>
-              simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf3Run
-              obtain rfl := Result.ok_injective cf3Run
-              reduce_at createRun
-              obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective createRun)
-              exact fourth
+            exact third.trans (write_steps s5 input _ d idx third.1 _ createRun)
     obtain ⟨cf, cfRun, bitRun⟩ := (bind_eq_ok _ _ _).mp bitRun
     cases r0c <;> simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun <;>
       obtain rfl := Result.ok_injective cfRun <;> reduce_at bitRun
