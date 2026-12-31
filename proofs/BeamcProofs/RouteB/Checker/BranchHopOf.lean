@@ -623,7 +623,7 @@ theorem notB_of_passed {st : Nat → MachEv.State World} {k j : Nat} (R : Branch
     · exact onGoto_noStub (h i hik hi).goto sb hat
   · have hij : i < j ∧ j ≤ i + 4 := by omega
     rcases Nat.lt_or_ge i k with hik | hik
-    · exact out ⟨i, hik, by omega, rs.1⟩
+    · exact out ⟨i, hik, by omega, rs.1, fun ⟨_, _, z⟩ => rs.2 z⟩
     · obtain ⟨_, hc, -⟩ := rs.1.1
       cases hc.symm.trans (h i hik hij.1).call
   · rcases Nat.lt_or_ge i k with hik | hik
@@ -633,7 +633,7 @@ theorem notB_of_passed {st : Nat → MachEv.State World} {k j : Nat} (R : Branch
       · rw [(h i hik hi).call] at hc
         cases hc
   · rcases Nat.lt_or_ge i k with hik | hik
-    · exact out ⟨i, hik, by omega, rs⟩
+    · exact out ⟨i, hik, by omega, rs, fun ⟨h3, _⟩ => by omega⟩
     · obtain ⟨_, hc, -⟩ := rs.1
       cases hc.symm.trans (h i hik hi).call
   · have hp := h i (by omega) (Nat.lt_succ_self i)
@@ -692,7 +692,7 @@ theorem inRes_of {i : Nat} (hin : InLen τ.len (i + 1)) {ca : Call (P.W g).mf (P
     obtain ⟨cal, hcal, hcr⟩ := ResolverOp.callee_of_resOp thunk ho hcall
     obtain ⟨j, rfl, f0, p0, -⟩ := resolver_back h0 hz hin0 run hf (hp.trans hpos)
       (by simp [MachEv.AbiTable.calleeAt, o3]) (fun _ h => by rw [o3] at h; cases h) o1 o2 hcal
-    exact ⟨j, by omega, by omega, res hcal hcr hres f0 p0, fun ⟨h3, -⟩ => by omega⟩
+    exact ⟨j, by omega, by omega, res hcal hcr hres f0 p0, fun ⟨h3, _⟩ => by omega⟩
   · obtain ⟨q0, op0, hpos, ho, hcall, hres⟩ := cmpRI_resolver ca hr hop
     have o : P.prog.opAt g (q0.val + 1) = some (.CmpRI reg imm) := by rw [at_, ← hpos, ca.atOp, hop]
     rw [← at_] at hcall
@@ -700,7 +700,7 @@ theorem inRes_of {i : Nat} (hin : InLen τ.len (i + 1)) {ca : Call (P.W g).mf (P
     obtain ⟨j, rfl, f0, p0⟩ := pred_at (p := q0.val) h0 hz hin0 run hf (hp.trans hpos)
       (by simp [MachEv.AbiTable.calleeAt, o]) (fun _ h => by rw [o] at h; cases h)
       (fun h => by rw [h.1] at hcal; cases hcal)
-    exact ⟨j, by omega, by omega, res hcal hcr hres f0 p0, fun ⟨h3, -⟩ => by omega⟩
+    exact ⟨j, by omega, by omega, res hcal hcr hres f0 p0, fun ⟨h3, _⟩ => by omega⟩
 
 /-- **An absorbed op outside a resolver's call only moves the pc**, to where the producer goes on, at the same offset,
 unless it is an unwinding jump. -/
@@ -855,7 +855,7 @@ theorem branch_at {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m
       rw [hfi, hst0] at hsb
       cases Result.ok_injective hsb
     · rintro ⟨j, h1, h2, rs, -⟩
-      exact not_inRes_succ hri (by simp [MachEv.AbiTable.calleeAt, hopi]) ⟨j, h1, h2, rs.1⟩
+      exact not_inRes_succ hri (by simp [MachEv.AbiTable.calleeAt, hopi]) ⟨j, h1, h2, rs.1, fun ⟨_, _, z⟩ => rs.2 z⟩
   have hk' : k' = i + 1 := by
     rcases Nat.lt_or_ge (i + 1) k' with h | h
     · exact absurd hB1 (nB _ (by omega) h)
