@@ -128,7 +128,7 @@ theorem resolver_handler_call_at_congr {p p' : mach_verify.segprod.Prod} (r : Re
       dsimp only at hcmp0 ⊢
       have e2 : false = cmp0_ok := congrArg Prod.snd (Result.ok_injective hcmp0)
       exact congrArg (fun b => ok (p, b)) e2
-  · try dsimp only at h ⊢
+  · simp only [uncurry_eq] at h ⊢
     obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
     refine (bind_eq_ok _ _ _).mpr ⟨i3, hi3, ?_⟩
     obtain ⟨mo1, hmo1, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -153,7 +153,7 @@ theorem resolver_handler_call_at_congr {p p' : mach_verify.segprod.Prod} (r : Re
         dsimp only at hcall ⊢
         have e2 : false = call_ok := congrArg Prod.snd (Result.ok_injective hcall)
         exact congrArg (fun b => ok (p, b)) e2
-    · dsimp only at h ⊢
+    · simp only [uncurry_eq] at h ⊢
       obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
       refine (bind_eq_ok _ _ _).mpr ⟨i5, hi5, ?_⟩
       obtain ⟨mo3, hmo3, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -182,7 +182,7 @@ theorem resolver_handler_call_at_congr {p p' : mach_verify.segprod.Prod} (r : Re
           dsimp only at hcmp1 ⊢
           have e2 : false = cmp1_ok := congrArg Prod.snd (Result.ok_injective hcmp1)
           exact congrArg (fun b => ok (p, b)) e2
-      · dsimp only at h ⊢
+      · simp only [uncurry_eq] at h ⊢
         obtain ⟨mo4, hmo4, h⟩ := (bind_eq_ok _ _ _).mp h
         refine (bind_eq_ok _ _ _).mpr ⟨mo4, hmo4, ?_⟩
         obtain ⟨h2, hh2, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -342,7 +342,7 @@ theorem not_produced_of_fold {g : Nat} (T : TableOf P g) {s : MachEv.State World
         rw [show ca.pos.val = ca.pB.resolver_pos.val + 2 by omega]; exact ho2
       have heqJ := Option.some.inj ((ca.atOp.symm.trans hat).symm.trans (by rw [hop]))
       cases heqJ
-      have hop' : c.op = .Jcc .Eq h1 := Option.some.inj (c.atOp.symm.trans (by rw [hpos']; exact hat))
+      have hop' : c.op = .Jcc .Eq l := Option.some.inj (c.atOp.symm.trans (by rw [hpos']; exact hat))
       have rr : Rest ca.pB c.pB :=
         ⟨(I.ok _ _ hC).pb.2.ri.trans ok'.pb.2.ri.symm,
          (I.ok _ _ hC).pb.2.labelPos.trans ok'.pb.2.labelPos.symm,
