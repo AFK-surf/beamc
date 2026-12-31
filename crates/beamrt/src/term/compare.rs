@@ -513,14 +513,7 @@ fn eq_quick<const DEPTH: usize>(a: Eterm, b: Eterm, exact: bool, look: &mut Look
     }
     let tb = header_subtag(hb);
     if is_bitstring(ta) {
-        if !is_bitstring(tb) || crate::binary::bit_size(a) != crate::binary::bit_size(b) {
-            return UNEQUAL;
-        }
-        let bits = crate::binary::Pair::new(a, b);
-        if !look.takes(bits.time()) {
-            return look.leave(Frame::Bits { a, b, from: 0 });
-        }
-        return settled(bits.same());
+        return if is_bitstring(tb) { eq_quick_bits(a, b, look) } else { UNEQUAL };
     }
     if ta != tb {
         let is_ref = |tag| matches!(tag, abi::HDR_REF | abi::HDR_EXT_REF | abi::HDR_RESOURCE_BIN);
@@ -547,6 +540,22 @@ fn eq_quick<const DEPTH: usize>(a: Eterm, b: Eterm, exact: bool, look: &mut Look
     }
 }
 
+#[inline(never)]
+fn eq_quick_bits(a: Eterm, b: Eterm, look: &mut Look) -> Quick {
+    let settled = |equal| if equal { EQUAL } else { UNEQUAL };
+    if let (Some(x), Some(y)) = (crate::binary::as_bytes(a), crate::binary::as_bytes(b)) {
+        if x.len() != y.len() {
+            return UNEQUAL;
+        }
+        return if look.takes(x.len() as u64) { settled(x == y) } else { look.leave(Frame::Bits { a, b, from: 0 }) };
+    }
+    if crate::binary::bit_size(a) != crate::binary::bit_size(b) {
+        return UNEQUAL;
+    }
+    let bits = crate::binary::Pair::new(a, b);
+    if look.takes(bits.time()) { settled(bits.same()) } else { look.leave(Frame::Bits { a, b, from: 0 }) }
+}
+
 #[inline(always)]
 fn eq_quick_words<const DEPTH: usize>(mut words: Words, look: &mut Look) -> Quick {
     while let Some((x, y)) = words.next() {
@@ -562,22 +571,30 @@ fn eq_quick_words<const DEPTH: usize>(mut words: Words, look: &mut Look) -> Quic
 }
 
 fn eq_quick_list<const DEPTH: usize>(mut a: Eterm, mut b: Eterm, exact: bool, look: &mut Look) -> Quick {
+    // (Apart from `look`, so that it is not written for each element.)
+    let mut room = look.room;
     while a.is_cons() && b.is_cons() {
         if a == b {
+            look.room = room;
             return EQUAL;
         }
-        if !look.takes(2 * scope::WORD) {
+        if room < 2 * scope::WORD {
+            look.room = room;
             return look.leave(Frame::Pair(a, b, exact));
         }
+        room -= 2 * scope::WORD;
         let (x, y) = (a.head(), b.head());
         (a, b) = (a.tail(), b.tail());
         if x != y {
+            look.room = room;
             let found = eq_quick::<DEPTH>(x, y, exact, look);
             if found != EQUAL {
                 return if found == UNEQUAL { found } else { look.leave_pair(found, a, b, exact) };
             }
+            room = look.room;
         }
     }
+    look.room = room;
     if a == b { EQUAL } else { eq_quick::<DEPTH>(a, b, exact, look) }
 }
 
