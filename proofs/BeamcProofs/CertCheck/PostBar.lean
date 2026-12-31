@@ -1843,7 +1843,7 @@ theorem src_term_edge_keeps_outside {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
             have hlist := congrArg (·[0]?) hte.2
             simp only [List.getElem?_map, he0', Option.map_some, List.getElem?_cons_zero,
               Option.some.injEq, Prod.mk.injEq] at hlist
-            exact congrArg (·.val) hlist.1.symm
+            exact congrArg (·.val) hlist.1
           have hsb' : f.blocks.val[t1.val]? = some sb := by rwa [← he0_eq, ← ht0]
           exact hv c0 t1 a1 t2 a2 sb htm hsb'
       have hovJ' : arJ.overflow = false := hovJ
