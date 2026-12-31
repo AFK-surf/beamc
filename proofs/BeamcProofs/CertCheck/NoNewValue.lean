@@ -198,13 +198,13 @@ theorem path_loop1_noNew (R : Reads) {fi : BeamcCore.Opt.ssa.FuncId} {i i1 : Std
     {i2 : Std.U16} {cc : BeamcCore.Opt.ssa.CallConv} {v v1 : alloc.vec.Vec BeamcCore.Opt.ssa.ValType}
     {v2 : alloc.vec.Vec BeamcCore.Opt.ssa.SsaBlock} {v3 : alloc.vec.Vec BeamcCore.Opt.ssa.ValType}
     {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {seg : opt_verify.seg.Segment}
-    {bar_cont : alloc.vec.Vec (Std.U32 × Std.Usize × Std.Usize)}
+    {bar_cont : alloc.vec.Vec (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : alloc.vec.Vec Bool}
     {ar : Arena} {w : Std.U64} {st : certcheck_mach.MState} {ps : certcheck_mach.path_check.P}
     {cur : certcheck_mach.Cursor} {ar' : Arena} {w' : Std.U64} {pc' : BeamcCore.Opt.opt_verify.cut.PathCert}
     {st' : certcheck_mach.MState} {ps' : certcheck_mach.path_check.P} {cur' : certcheck_mach.Cursor}
     {tend : Option opt_verify.seg.SegEnd}
     (h : certcheck_mach.path_check.path_loop1 ar fi i i1 i2 cc v v1 v2 v3 w pc seg st
-        opt_verify.VALID ps bar_cont cur none true =
+        opt_verify.VALID ps bar_cont smf_allow cur none true =
       ok (ar', w', pc', st', opt_verify.VALID, ps', cur', tend)) :
     ar.nodes.val <+: ar'.nodes.val ∧ NoNewVal (wArena ar) (wArena ar') := by
   unfold certcheck_mach.path_check.path_loop1 at h
@@ -251,7 +251,7 @@ theorem tgtAt_span (R : Reads) {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Are
         y.1.nodes.val <+: b.nodes.val := by
   obtain ⟨a, w, h, -⟩ := hA
   obtain ⟨hpc, hpx, hseg, hk, ar4, w1, st, stM, env, rd, lits, bf, ar3, br, ar5, w2, st3, ps, cur,
-    tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, trs, al, bar_cont, hsr, hal, hsm, hbc,
+    tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, trs, al, bar_cont, smf_allow, hsr, hal, hsm, hbc, hsmf,
     hloop, -, -, -, hbf, hpr, htr, -⟩ :=
     path_valid_start h
   obtain ⟨hpc', hs', r⟩ := ht
@@ -264,7 +264,7 @@ theorem tgtAt_span (R : Reads) {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Are
   have hlen := walk_length hw rfl c0
   refine ⟨ar4, ar5, (path_loop1_noNew R hloop).2, fun i hi => ?_⟩
   obtain ⟨y, psi, w1', hr, g⟩ := walk_at hw (fun _ k hk => by cases hk) i (by omega)
-  exact ⟨y, psi, lits, ⟨hpc, hpx, hseg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, al, bar_cont, hsr, hal, hpr, htr, hsm, hbf, hbc,
+  exact ⟨y, psi, lits, ⟨hpc, hpx, hseg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, al, bar_cont, smf_allow, hsr, hal, hpr, htr, hsm, hbf, hbc, hsmf,
     w1'⟩, hr, (walkRun_grow R BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows
       (barGrows BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows) w1' (.inl hr)).1, g.1⟩
 

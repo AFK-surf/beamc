@@ -616,7 +616,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
       have no1 : ar1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows g1 no2
       have ht_copy := ht
       unfold TgtAt at ht
-      obtain ⟨_, _, _, w1, ar3t, st0', stM0', env, rd, ar4, br, bf, trs0, al0, bar_cont', hsr', hal', hpr, htr', hsm', hbf', hbc', hw⟩ := ht
+      obtain ⟨_, _, _, w1, ar3t, st0', stM0', env, rd, ar4, br, bf, trs0, al0, bar_cont', smf_allow', hsr', hal', hpr, htr', hsm', hbf', hbc', hsmf', hw⟩ := ht
       have hbr := BeamcProofs.CertCheck.ResVal.walkRun_barRes hw
       rcases l1.2.2.2 r hrm with hin | hnew
       · rcases hv with h0 | ⟨e, he, hes, rfl⟩

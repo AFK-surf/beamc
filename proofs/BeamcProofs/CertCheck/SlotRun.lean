@@ -62,17 +62,17 @@ theorem tgtRun_of_tgtAt {X : CutCtx World} {pi ci : Std.Usize}
     (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length)
     (ht : ∀ j ≤ i, TgtAt X pi ci ar0 w0 j (ys j) (pss j) (lits j))
     (hy : ∀ j ≤ i, (ys j).2.2.2.2 = true) :
-    ∃ bar_cont x0 ps0, TgtRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
-      X.f (alloc.vec.Vec.deref bar_cont) x0 ps0 i ys pss := by
+    ∃ bar_cont smf_allow x0 ps0, TgtRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
+      X.f (alloc.vec.Vec.deref bar_cont) (alloc.vec.Vec.deref smf_allow) x0 ps0 i ys pss := by
   have h0 := ht 0 (Nat.zero_le _)
   unfold TgtAt at h0
-  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont, hsr, hal, hpr, htr, hsm, hbf, hbc, -⟩ := h0
-  refine ⟨bar_cont, (ar4, stM, { step := 0#u32, choice := 0#u32 },
+  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont, smf_allow, hsr, hal, hpr, htr, hsm, hbf, hbc, hsmf, -⟩ := h0
+  refine ⟨bar_cont, smf_allow, (ar4, stM, { step := 0#u32, choice := 0#u32 },
     certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), startP env rd (lits 0) bf br tr al X.abi.stack_lo X.abi.stack_hi,
     ⟨rfl, fun j hj => ?_, hy⟩⟩
   have hj' := ht j hj
   unfold TgtAt at hj'
-  obtain ⟨_, _, _, w1', ar3', st', stM', env', rd', ar4', br', bf', tr', al', bar_cont', hsr', hal', hpr', htr', hsm', hbf', hbc', hw⟩ := hj'
+  obtain ⟨_, _, _, w1', ar3', st', stM', env', rd', ar4', br', bf', tr', al', bar_cont', smf_allow', hsr', hal', hpr', htr', hsm', hbf', hbc', hsmf', hw⟩ := hj'
   obtain ⟨rfl, rfl, rfl, rfl, rfl, hl⟩ := startRun_det hsr hsr'
   obtain rfl := AliveRun.det hal hal'
   rw [hpr] at hpr'
@@ -82,6 +82,7 @@ theorem tgtRun_of_tgtAt {X : CutCtx World} {pi ci : Std.Usize}
   rw [hsm] at hsm'; obtain rfl := Result.ok_injective hsm'
   rw [hbf] at hbf'; obtain rfl := Result.ok_injective hbf'
   rw [hbc] at hbc'; obtain rfl := Result.ok_injective hbc'
+  rw [hsmf] at hsmf'; obtain rfl := Result.ok_injective hsmf'
   rw [hl] at hw
   exact hw
 
@@ -94,7 +95,7 @@ theorem slotMono_tgtAt (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
   have h0 := ht 0 (Nat.zero_le _)
   unfold TgtAt at h0
   obtain ⟨hpc, -, hs, -⟩ := h0
-  obtain ⟨bar_cont, x0, ps0, r⟩ := tgtRun_of_tgtAt hpc hs ht hy
+  obtain ⟨bar_cont, smf_allow, x0, ps0, r⟩ := tgtRun_of_tgtAt hpc hs ht hy
   exact slotMono_run R r
 
 /-! ## Same slot, same memory -/
@@ -169,7 +170,7 @@ theorem slotMemSame_run (R : Reads) {X : CutCtx World} {entryCsr : Nat → BitVe
     {choices : Slice Std.U32} {f : BeamcCore.Opt.ssa.SsaFunction}
     {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool} {x0 : WState} {ps0 : certcheck_mach.path_check.P} {i : Nat}
     {ys : Nat → WState} {pss : Nat → certcheck_mach.path_check.P}
-    (r : TgtRun X.segs.val[ci.val] choices f bar_cont x0 ps0 i ys pss)
+    (r : TgtRun X.segs.val[ci.val] choices f bar_cont smf_allow x0 ps0 i ys pss)
     {σs : Nat → State World} {σ : Nat → BeamcProofs.Sim.MachEv.State World}
     (inv : ∀ j < i, InvBody X entryCsr pin c cm ma pw W (σs j) (σ j) pi ci ar0 w0 (ys j) (pss j))
     (hop : ∀ j < i, Iter X.segs.val[ci.val] choices (ys j) (ys (j + 1)) → (ys (j + 1)).2.2.2.2 = true →
