@@ -13,7 +13,7 @@
 //! | `HDR_BIGNUM_POS/NEG` | little-endian `u64` magnitude limbs (normalized, never fits a small) | none |
 //! | `HDR_FLOAT` | `f64` bits | none |
 //! | `HDR_REF` | `[0] = unique id`, `[1] = owner pid id` (0 = none; non-zero = alias-capable) | none |
-//! | `HDR_FUN` | `[0] = *const FunEntry` (raw), `[1..] = free variables` | `[1..]` |
+//! | `HDR_FUN` | `[0] = *const FunEntry` (raw), `[1..] = free variables`, and last an [`UnknownFun`] in a heap binary if the program does not have the fun | `[1..]` |
 //! | `HDR_EXPORT` | `[0] = module atom`, `[1] = function atom`, `[2] = arity small` | all |
 //! | `HDR_REFC_BIN` | `[0] = byte size` (raw), `[1] = *const RcBinary` (raw) | none (MSO list) |
 //! | `HDR_RESOURCE_BIN` | `[0] = *const OffHeapHeader` (raw), `[1] = aux` (raw) | none (MSO list) |
@@ -55,6 +55,69 @@ pub struct FunEntry {
     pub num_free: u32,
     pub index: u32,
     pub uniq: u32,
+}
+
+/// `num_free` of the descriptors that the cells of funs the program does not have point to
+/// (`heap::unknown_entry`): what the fun is is behind its free variables, in an [`UnknownFun`].
+pub(crate) const NUM_FREE_UNKNOWN: u32 = u32::MAX;
+
+/// A fun that the program does not have, as it was read from the external term format: no code, and
+/// the 16-byte `uniq` it came with. Each fun has its own on the heap, which goes when the fun goes.
+#[repr(C)]
+#[derive(Debug)]
+pub struct UnknownFun {
+    pub entry: FunEntry,
+    pub uniq: [u8; 16],
+}
+
+// It is kept as the bytes of a heap binary.
+const _: () = assert!(
+    size_of::<UnknownFun>() == size_of::<FunEntry>() + 16
+        && size_of::<UnknownFun>() <= HEAP_BIN_LIMIT
+        && align_of::<UnknownFun>() <= 8
+);
+
+/// Which function a local fun is of.
+#[derive(Clone, Copy, Debug)]
+pub enum FunId<'a> {
+    Known(&'static FunEntry),
+    Unknown(&'a UnknownFun),
+}
+
+impl<'a> FunId<'a> {
+    #[inline]
+    pub fn entry(self) -> &'a FunEntry {
+        match self {
+            Self::Known(entry) => entry,
+            Self::Unknown(fun) => &fun.entry,
+        }
+    }
+
+    /// The 16-byte `uniq` of the external term format.
+    pub(crate) fn uniq16(self) -> [u8; 16] {
+        match self {
+            Self::Known(entry) => crate::program::fun_entry_uniq16(entry),
+            Self::Unknown(fun) => fun.uniq,
+        }
+    }
+}
+
+/// Which function the local fun `t` (`HDR_FUN`) is of, and its free variables.
+#[inline]
+pub fn fun_view<'a>(t: Eterm) -> (FunId<'a>, &'a [Eterm]) {
+    debug_assert!(t.subtag() == abi::HDR_FUN);
+    // SAFETY: the first word of such a cell is a descriptor that is never freed, the others are terms.
+    let (entry, rest) = unsafe {
+        let rest = core::slice::from_raw_parts(t.boxed_ptr().add(2) as *const Eterm, t.arity() - 1);
+        (&*(t.word(0) as *const FunEntry), rest)
+    };
+    if entry.num_free != NUM_FREE_UNKNOWN {
+        return (FunId::Known(entry), rest);
+    }
+    let (fun, free) = rest.split_last().expect("what the fun is");
+    // SAFETY: `heap::make_unknown_fun` wrote it into this heap binary, whose data is in whole words.
+    let fun = unsafe { &*(fun.boxed_ptr().add(beamc_core::abi_names::term_layout::HEAP_BIN_DATA) as *const UnknownFun) };
+    (FunId::Unknown(fun), free)
 }
 
 impl FunEntry {
@@ -627,7 +690,7 @@ pub enum BoxedView<'a> {
         arity: u8,
     },
     Fun {
-        entry: &'static FunEntry,
+        id: FunId<'a>,
         free: &'a [Eterm],
     },
     Resource(*mut OffHeapHeader),
@@ -680,14 +743,8 @@ pub fn boxed_view<'a>(t: Eterm) -> BoxedView<'a> {
             arity: t.word_term(2).small_value() as u8,
         },
         abi::HDR_FUN => {
-            let entry = unsafe { &*(t.word(0) as *const FunEntry) };
-            let free = unsafe {
-                core::slice::from_raw_parts(
-                    t.boxed_ptr().add(2) as *const Eterm,
-                    t.arity().saturating_sub(1),
-                )
-            };
-            BoxedView::Fun { entry, free }
+            let (id, free) = fun_view(t);
+            BoxedView::Fun { id, free }
         }
         abi::HDR_RESOURCE_BIN => BoxedView::Resource(t.word(0) as *mut OffHeapHeader),
         _ => BoxedView::Unknown(t.0),
@@ -1665,20 +1722,18 @@ fn cmp_walk<const EQUALITY: bool, W: Walk>(
                             // OTP `erts/emulator/beam/utils.c`:
                             // - non-exact (`cmp` / `==`): module -> old_index -> old_uniq -> num_free -> env
                             // - exact (`cmp_exact` / `=:=`, map keys): env first, then 16B `uniq` / `arity` tie-break.
-                            let fa_ptr = a.word(0) as *const FunEntry;
-                            let fb_ptr = b.word(0) as *const FunEntry;
-                            let fa = unsafe { &*fa_ptr };
-                            let fb = unsafe { &*fb_ptr };
+                            let ((ia, free_a), (ib, free_b)) = (fun_view(a), fun_view(b));
+                            let (fa, fb) = (ia.entry(), ib.entry());
                             let o = cmp_atoms(Eterm(fa.module), Eterm(fb.module))
                                 .then(fa.index.cmp(&fb.index))
                                 .then(fa.uniq.cmp(&fb.uniq))
-                                .then(a.arity().cmp(&b.arity()));
+                                .then(free_a.len().cmp(&free_b.len()));
                             if o != Ordering::Equal {
                                 return o;
                             }
-                            let tie = if exact && fa_ptr != fb_ptr {
-                                crate::program::fun_entry_uniq16(fa)
-                                    .cmp(&crate::program::fun_entry_uniq16(fb))
+                            let tie = if exact && !core::ptr::eq(fa, fb) {
+                                ia.uniq16()
+                                    .cmp(&ib.uniq16())
                                     .then(fa.arity.cmp(&fb.arity))
                             } else {
                                 Ordering::Equal
@@ -1686,7 +1741,7 @@ fn cmp_walk<const EQUALITY: bool, W: Walk>(
                             if EQUALITY && tie != Ordering::Equal {
                                 return tie;
                             }
-                            let n = a.arity();
+                            let n = 1 + free_a.len();
                             if n > 1 {
                                 if tie != Ordering::Equal {
                                     stack.push(CompareFrame::TieBreak(tie));
@@ -2198,16 +2253,16 @@ fn hash_walk<W: Walk>(t: Eterm, mut siblings: &'static [u64], init: u64, mut h: 
                 }
             }
             abi::HDR_FUN => {
-                let fe_ptr = term.word(0) as *const FunEntry;
-                let fe = unsafe { &*fe_ptr };
-                h = mix(h, st | ((term.arity() as u64) << 8));
+                let (id, free) = fun_view(term);
+                let fe = id.entry();
+                h = mix(h, st | ((1 + free.len() as u64) << 8));
                 h = hash_atom_into(h, Eterm(fe.module).atom_id());
                 h = mix(h, ((fe.index as u64) << 32) | fe.uniq as u64);
                 // Not the rest, which may be where the code is: the order of a map tells of hashes.
-                let uniq = crate::program::fun_entry_uniq16(fe);
+                let uniq = id.uniq16();
                 h = mix(h, u64::from_le_bytes(uniq[..8].try_into().unwrap()));
                 h = mix(h, fe.arity as u64);
-                let free = &term.payload()[1..];
+                let free = &term.payload()[1..1 + free.len()];
                 if !free.is_empty() {
                     defer_hash_siblings(&mut stack, &mut siblings);
                     siblings = free;
@@ -2442,7 +2497,7 @@ fn fmt_term(t: Eterm, f: &mut impl fmt::Write, depth: usize, lim: &mut PrintLimi
             f.write_str(">")
         }
         abi::HDR_FUN => {
-            let fe = unsafe { &*(t.word(0) as *const FunEntry) };
+            let fe = fun_view(t).0.entry();
             write!(
                 f,
                 "#Fun<{}.{}.{}>",
@@ -3314,13 +3369,15 @@ pub(crate) mod tests {
         let mut u2 = [0u8; 16];
         u1[15] = 1;
         u2[15] = 2;
-        let fe_u1 = crate::program::resolve_fun_entry(mod_m, 1, 1, 0, 10, u1);
-        let fe_u2 = crate::program::resolve_fun_entry(mod_m, 1, 1, 0, 10, u2);
-        let fe_u1_a2 = crate::program::resolve_fun_entry(mod_m, 2, 1, 0, 10, u1);
-        let f_u1_e1 = crate::heap::make_fun(&mut heap, fe_u1, &[Eterm::small(1)]);
-        let f_u2_e1 = crate::heap::make_fun(&mut heap, fe_u2, &[Eterm::small(1)]);
-        let f_u1_e2 = crate::heap::make_fun(&mut heap, fe_u1, &[Eterm::small(2)]);
-        let f_a2_e1 = crate::heap::make_fun(&mut heap, fe_u1_a2, &[Eterm::small(1)]);
+        let mut fun = |arity, uniq, free| {
+            let unknown = crate::program::resolve_fun_entry(mod_m, arity, 1, 0, 10, uniq).expect_err("no such fun");
+            crate::heap::make_unknown_fun(&mut heap, unknown, &[Eterm::small(free)])
+        };
+        let f_u1_e1 = fun(1, u1, 1);
+        let f_u2_e1 = fun(1, u2, 1);
+        let f_u1_e2 = fun(1, u1, 2);
+        let f_a2_e1 = fun(2, u1, 1);
+        assert!(eq_exact(f_u1_e1, fun(1, u1, 1)));
         assert!(eq(f_u1_e1, f_u2_e1));
         assert!(!eq_exact(f_u1_e1, f_u2_e1));
         assert_eq!(cmp(f_u1_e1, f_u2_e1), Ordering::Equal);

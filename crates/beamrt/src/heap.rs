@@ -23,7 +23,7 @@ use crate::sys::memory;
 use std::collections::VecDeque;
 use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use crate::sys::clock::Instant;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
@@ -3007,6 +3007,39 @@ pub fn make_fun<A: TermAlloc + ?Sized>(
         for (i, v) in free.iter().enumerate() {
             *p.add(2 + i) = v.0;
         }
+    }
+    Eterm::make_boxed(p)
+}
+
+/// What the cell of a fun that the program does not have points to: compiled code reads the arity of
+/// any fun there, and that there is no code to run. The rest is in the fun's own [`term::UnknownFun`].
+fn unknown_entry(arity: u32) -> &'static term::FunEntry {
+    static UNKNOWN_FUNS: OnceLock<[term::FunEntry; 256]> = OnceLock::new();
+    let entries = UNKNOWN_FUNS.get_or_init(|| {
+        core::array::from_fn(|arity| term::FunEntry {
+            code: crate::abi_slot::pack(0),
+            module: Eterm::UNDEFINED.0,
+            name: Eterm::UNDEFINED.0,
+            arity: arity as u32,
+            num_free: term::NUM_FREE_UNKNOWN,
+            index: 0,
+            uniq: 0,
+        })
+    });
+    &entries[arity as usize]
+}
+
+/// Builds a fun that the program does not have ([`term::fun_view`] reads it back).
+pub fn make_unknown_fun<A: TermAlloc + ?Sized>(a: &mut A, fun: term::UnknownFun, free: &[Eterm]) -> Eterm {
+    let entry = unknown_entry(fun.entry.arity);
+    let (id, bytes) = crate::binary::alloc_heap_binary(a, size_of::<term::UnknownFun>());
+    let p = alloc_fun(a, entry, free.len() + 1);
+    // SAFETY: the binary has the size and the alignment of an `UnknownFun`, the cell a word for each
+    // free variable and one more.
+    unsafe {
+        bytes.cast::<term::UnknownFun>().write(fun);
+        core::ptr::copy_nonoverlapping(free.as_ptr().cast::<u64>(), p.add(2), free.len());
+        *p.add(2 + free.len()) = id.0;
     }
     Eterm::make_boxed(p)
 }

@@ -433,7 +433,8 @@ impl Hash {
                     pair(pair(h, arity, module, 1), function, word(0u32), 14)
                 };
             }
-            BoxedView::Fun { entry, free } => {
+            BoxedView::Fun { id, free } => {
+                let entry = id.entry();
                 let module = atom_hash(Eterm(entry.module));
                 self.value = if legacy {
                     (((h * word(PRIMES[9]) + word(entry.num_free)) * word(PRIMES[0]) + module)

@@ -735,9 +735,10 @@ impl EncodeState {
                     out.push(SMALL_INTEGER_EXT);
                     out.push(arity);
                 }
-                BoxedView::Fun { entry, free } => {
+                BoxedView::Fun { id, free } => {
                     let start = out.len();
-                    let uniq = program::written_uniq(entry);
+                    let entry = id.entry();
+                    let uniq = program::written_uniq(id);
                     out.push(NEW_FUN_EXT);
                     out.extend_from_slice(&[0; 4]); // patched by PatchFunSize
                     out.push(entry.arity as u8);

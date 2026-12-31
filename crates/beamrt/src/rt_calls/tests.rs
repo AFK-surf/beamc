@@ -1143,6 +1143,7 @@ const STATICS: &[(&str, &str, Static)] = &[
     ("gc.rs", "GC_MAJOR GC_MINOR GC_WORDS_COPIED GC_WORDS_RECLAIMED", Inside("statistics(garbage_collection) alone tells")),
     ("heap.rs", "BLOCK_POOL SHARED_BLOCKS SHARED_BLOCKS_COUNT SLAB_CLASSES SMALL_DEPOT", MEMORY),
     ("heap.rs", "FALLBACK_SHARD NEXT", CACHE),
+    ("heap.rs", "UNKNOWN_FUNS", FIXED),
     (
         "heap.rs",
         "INLINE_LITERALS LITERALS LITERAL_BYTES LITERAL_MAX LITERAL_MIN LITERAL_WRITER UNORDERED_LITERAL_MAX UNORDERED_LITERAL_MIN",
@@ -1279,19 +1280,22 @@ fn statics_in_the_sources() -> Vec<(String, String)> {
 
 /// Where the runtime describes a local fun (a `FunEntry`) or writes the cell of one, and who calls that. A descriptor
 /// is made in two places, and a certified instance ends in the first for a fun the image has no row for, in the second (the
-/// decoder) for one its program has not written out in this run (`certified::gate_local_fun`); each cell gets the descriptor of one of the two. What is left copies cells.
+/// decoder) for one its program has not written out in this run (`certified::gate_local_fun`); each cell gets the descriptor of one of the two,
+/// or the one of `heap.rs` that stands in for the second's, which is in the cell's last word. What is left copies cells.
 const FUNS: &[(&str, &str, usize)] = &[
     ("exports.rs", "FunEntry {", 1),
     ("program.rs", "FunEntry {", 1),
+    ("heap.rs", "FunEntry {", 1),
     ("exports.rs", "gate_local_fun(", 1),
     ("program.rs", "gate_local_fun(", 1),
     ("exports.rs", " fun_entry(", 1),
     ("nif/heap.rs", "resolve_fun_entry(", 1),
     // (split, as `scripts/check-beamrt-ssot.sh` reads this file for a header written by hand)
     ("heap.rs", concat!("header(", "abi", "::HDR_FUN"), 1),
-    ("heap.rs", " alloc_fun(", 2),
+    ("heap.rs", " alloc_fun(", 3),
     ("exports.rs", "make_fun_from_x(", 1),
     ("nif/heap.rs", "heap::make_fun(", 1),
+    ("nif/heap.rs", "heap::make_unknown_fun(", 1),
     // `beamrt_make_fun_thunk`'s fast path, x86-64 and AArch64: the descriptor is `PUB_FUN_CACHE`'s, which `fun_entry` fills
     ("asm_ctx.rs", "{hdr_fun}", 2),
 ];

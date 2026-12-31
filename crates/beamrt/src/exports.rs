@@ -26,7 +26,7 @@ use crate::binary::{BsMatchState, BsSegment};
 use crate::heap::{self, OwnedTerm};
 use crate::process::{from_ctx, Process, ProcessCtx, Y_HIBERNATE, Y_WAIT, Y_YIELD};
 use crate::scheduler::{self, SpawnOpts};
-use crate::term::{Eterm, FunEntry};
+use crate::term::{self, Eterm, FunEntry};
 use crate::{atom, gc, map, record};
 use beamc_core::abi;
 use beamc_core::abi_names::tables::{
@@ -1848,13 +1848,8 @@ fn resolve_local_fun(p: &mut Process, fun: Eterm, arity: u64) -> u64 {
     if fe.arity as u64 != arity {
         return badarity(p, fun, arity);
     }
-    let nfree = fun.arity() - 1;
-    if arity as usize + nfree > abi::CTX_X_MAX_ARGS {
-        fail(p, Exc::system_limit());
-        return 0;
-    }
-    // A descriptor the ETF decoder interned for a lambda this image does not have
-    // (`program::resolve_fun_entry`, `code = 0`): no code to enter. Returning `0` without an
+    // A lambda this image does not have, from the ETF decoder (`heap::make_unknown_fun`,
+    // `code = 0`): no code to enter. Returning `0` without an
     // exception would make the caller re-raise whatever exception was recorded before. As OTP
     // 29's `error_handler:undefined_lambda/3` (kernel/src/error_handler.erl:118-128): the module
     // present, the fun is still missing and `apply/2` raises `{badfun, Fun}`; the module absent
@@ -1865,7 +1860,7 @@ fn resolve_local_fun(p: &mut Process, fun: Eterm, arity: u64) -> u64 {
     // for the hook there): a deliberate simplification for that window.
     let code = fe.code();
     if code == 0 {
-        if crate::code_reg::is_available(Eterm(fe.module)) {
+        if crate::code_reg::is_available(Eterm(term::fun_view(fun).0.entry().module)) {
             let r = heap::make_tuple(p, &[Eterm::from_atom(abi::ATOM_BADFUN), fun]);
             fail(p, Exc::error(r));
             return 0;
@@ -1874,6 +1869,11 @@ fn resolve_local_fun(p: &mut Process, fun: Eterm, arity: u64) -> u64 {
         let args = call_args(p, arity);
         let frame = heap::make_tuple(p, &[fun, args, Eterm::NIL]);
         return push_call_frame(p, frame);
+    }
+    let nfree = fun.arity() - 1;
+    if arity as usize + nfree > abi::CTX_X_MAX_ARGS {
+        fail(p, Exc::system_limit());
+        return 0;
     }
     for i in 0..nfree {
         p.set_x(arity as usize + i, Eterm(fun.word(1 + i)));
@@ -3478,9 +3478,8 @@ mod resolve_call_tests {
     fn resolve_call_remote_fun_of_an_absent_module_raises_undef() {
         let mut p = test_proc();
         let m = crate::atom!("l1_remote_fun_mod");
-        let fe = crate::program::resolve_fun_entry(m, 1, 0, 7, 3, [0x5a; 16]);
-        assert_eq!(fe.code(), 0, "an unknown lambda interns a remote descriptor");
-        let fun = heap::make_fun(&mut p, fe, &[]);
+        let unknown = crate::program::resolve_fun_entry(m, 1, 0, 7, 3, [0x5a; 16]).expect_err("an unknown lambda");
+        let fun = heap::make_unknown_fun(&mut p, unknown, &[]);
         p.set_x(0, Eterm::small(1));
         // a stale exception that must not leak out as this call's
         p.ctx.exc_class = abi::EXC_THROW;

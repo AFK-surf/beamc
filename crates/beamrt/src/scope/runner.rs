@@ -762,14 +762,24 @@ pub(crate) mod tests {
             assert_eq!(one.map(|code| code.is_some()), [mine, other, mainland].map(|m| export_exists(m, f, 1)));
             one
         };
-        let fun = move |module| crate::program::resolve_fun_entry(module, 1, 0, 7, 7, [7; 16]) as *const _ as usize;
+        let entry: &'static _ = Box::leak(Box::new(crate::term::FunEntry {
+            code: crate::abi_slot::pack(0x5000),
+            module: mine.0,
+            name: f.0,
+            arity: 1,
+            num_free: 0,
+            index: 7,
+            uniq: 7,
+        }));
         owner(move |h| {
             assert_eq!(seen(), [None, None, Some(0x1002)]);
-            let theirs = fun(mine);
+            let uniq = crate::program::written_uniq(crate::term::FunId::Known(entry));
+            let known = move || crate::program::resolve_fun_entry(mine, 1, 0, 7, 7, uniq).is_ok();
+            assert!(!known());
             for (runs, expected) in [(0, [None, None]), (1, [Some(0x1000), None]), (2, [None, Some(0x1001)])] {
                 let entry = body(move |_| {
                     assert_eq!(seen(), [expected[0], expected[1], Some(0x1002)]);
-                    assert_eq!(fun(mine) != theirs, runs == 1);
+                    assert_eq!(known(), runs == 1);
                 });
                 let started = open(h.process(), runs, MB, entry, SpawnOpts::default(), Eterm::NIL).unwrap_or_else(|_| panic!("not started"));
                 let scope = started.scope.clone();
@@ -778,6 +788,33 @@ pub(crate) mod tests {
             }
         });
         crate::program::mark_islands(&[]);
+    }
+
+    /// What is read of a fun the program does not have goes with the fun.
+    #[test]
+    fn unknown_funs_leave_nothing_behind() {
+        const FUNS: u32 = 2000;
+        #[inline(never)]
+        fn read(module: Eterm, from: u32) -> usize {
+            for index in from..from + FUNS {
+                let mut heap = crate::nif::heap::Heap::new();
+                let (nil, small) = (Eterm::NIL.0, Eterm::small(index.into()).0);
+                let fun = Eterm(heap.fun(1, [7; 16], index, module.0, small, small, nil, &[small]));
+                let (id, free) = crate::term::fun_view(fun);
+                assert_eq!((id.entry().index, free), (index, &[Eterm(small)][..]));
+            }
+            crate::scope::current().account().live_allocations().1
+        }
+        let module = crate::atom::atom("no_such_module");
+        owner(move |h| {
+            let entry = body(move |_| {
+                let before = read(module, 0);
+                let after = read(module, FUNS);
+                assert!(after < before + FUNS as usize / 10, "{before} allocations, then {after}");
+            });
+            let (s, scope) = started(h, 64 * MB, entry, Eterm::NIL);
+            assert_eq!(outcome(h, &s, &scope), "{returned,normal}");
+        });
     }
 
     // These processes start with one stack window each. Exclude allocator

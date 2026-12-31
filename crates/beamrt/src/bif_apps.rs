@@ -1145,7 +1145,7 @@ pub fn make_fun(p: &mut Process, x: &[Eterm]) -> BifResult {
 }
 
 /// A local fun's descriptor and environment (free variables).
-type LocalFun = (&'static term::FunEntry, &'static [u64]);
+type LocalFun = (&'static term::FunEntry, &'static [Eterm]);
 
 /// `(module, name, arity, local part)` of a fun (`None`: an external fun).
 fn fun_parts(f: Eterm) -> Option<(Eterm, Eterm, u32, Option<LocalFun>)> {
@@ -1160,9 +1160,8 @@ fn fun_parts(f: Eterm) -> Option<(Eterm, Eterm, u32, Option<LocalFun>)> {
             None,
         ));
     }
-    // SAFETY: local funs point at an interned, leaked `FunEntry`.
-    let fe = unsafe { &*(f.word(0) as *const term::FunEntry) };
-    let env = &f.payload()[1..];
+    let (id, env) = term::fun_view(f);
+    let fe = id.entry();
     Some((Eterm(fe.module), Eterm(fe.name), fe.arity, Some((fe, env))))
 }
 
@@ -1174,9 +1173,7 @@ fn fun_item(p: &mut Process, f: Eterm, item: Eterm) -> Result<Eterm, Exc> {
         Some("name") => name,
         Some("arity") => Eterm::small(arity as i64),
         Some("env") => {
-            let env: Vec<Eterm> = local
-                .map(|(_, e)| e.iter().map(|&w| Eterm(w)).collect())
-                .unwrap_or_default();
+            let env = local.map_or(Vec::new(), |(_, env)| env.to_vec());
             heap::make_list(p, &env)
         }
         Some("pid") => match local {

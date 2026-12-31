@@ -734,7 +734,7 @@ mod tests {
     fn an_uncertified_instance_decodes_a_fun_of_another_program() {
         let mut heap = crate::nif::heap::Heap::new();
         let fun = Eterm(crate::dist::etf::decode(FOREIGN_FUN, &mut heap).expect("decoded"));
-        let fe = unsafe { &*(fun.word(0) as *const crate::term::FunEntry) };
+        let fe = crate::term::fun_view(fun).0.entry();
         assert_eq!((fe.code(), fe.arity, fe.num_free), (0, 2, 1));
     }
 

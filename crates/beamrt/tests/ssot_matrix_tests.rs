@@ -464,8 +464,11 @@ fn unknown_remote_fun_etf_decodes_to_safe_canonical_fun() {
     let et = Eterm(remote);
     assert!(et.is_fun());
     assert_eq!(et.subtag(), abi::HDR_FUN);
-    assert_eq!(et.arity(), 3, "HDR_FUN with 2 free vars must have arity 1 + 2 = 3");
-    // Encode -> decode roundtrip preserves exact equality and valid FunEntry pointer.
+    let (id, free) = term::fun_view(et);
+    let entry = id.entry();
+    assert_eq!((entry.arity, entry.num_free, entry.index, entry.uniq), (2, 2, 7, 12345));
+    assert_eq!(free, [Eterm(fv0), Eterm(fv1)]);
+    // Encode -> decode roundtrip preserves exact equality.
     let bytes = etf::encode(remote).unwrap();
     let mut h2 = NHeap::new();
     let back = etf::decode(&bytes, &mut h2).unwrap();

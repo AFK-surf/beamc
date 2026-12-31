@@ -14,7 +14,7 @@
 
 use crate::abi_slot::{self, AbiUsize};
 use crate::exports::{CodeExportRows, CodeExports};
-use crate::term::{Eterm, FunEntry};
+use crate::term::{Eterm, FunEntry, FunId, UnknownFun};
 use crate::{atom, gc, record};
 use beamc_core::abi_names::tables::{
     BootArgEntry, BundleDesc, EmbeddedAppEntry, EmbeddedFileEntry, IslandEntry, StaticNifEntry, BUNDLE_VERSION,
@@ -916,55 +916,23 @@ pub fn current() -> Option<Program> {
 /// Lookup key matching ETF `NEW_FUN_EXT` metadata: `(module_atom, arity, num_free, index, uniq16)`.
 type FunLookupKey = (u64, u32, u32, u32, [u8; 16]);
 
-#[derive(Default)]
-struct FunRegistry {
-    by_key: HashMap<FunLookupKey, &'static FunEntry>,
-    uniq_by_ptr: HashMap<usize, [u8; 16]>,
-}
+/// The funs of the program that were written out.
+static FUN_REGISTRY: RwLock<Option<HashMap<FunLookupKey, &'static FunEntry>>> = RwLock::new(None);
 
-static FUN_REGISTRY: RwLock<Option<FunRegistry>> = RwLock::new(None);
-
-/// Registers a live [`FunEntry`] for ETF decode lookup and returns its deterministic 16-byte
-/// `NEW_FUN_EXT` `uniq` fingerprint.
-///
-/// Local compiled funs get a fingerprint bound to `(uniq, index, code)` so `binary_to_term`
-/// recovers the exact compiled `FunEntry` (including its executable `code` pointer). Remote
-/// funs previously decoded via [`resolve_fun_entry`] preserve their original wire `uniq`.
-pub fn register_fun_entry(fe: &'static FunEntry) -> [u8; 16] {
-    let ptr = fe as *const FunEntry as usize;
-    {
-        let g = FUN_REGISTRY.read().unwrap_or_else(|e| e.into_inner());
-        if let Some(reg) = g.as_ref() {
-            if let Some(&u) = reg.uniq_by_ptr.get(&ptr) {
-                return u;
-            }
-        }
-    }
-    let mut uniq = [0u8; 16];
-    uniq[0..4].copy_from_slice(&fe.uniq.to_be_bytes());
-    uniq[4..8].copy_from_slice(&fe.index.to_be_bytes());
-    uniq[8..16].copy_from_slice(&(fe.code() as u64).to_be_bytes());
+/// Registers a [`FunEntry`] of the program for ETF decode lookup and returns its 16-byte `uniq`.
+fn register_fun_entry(fe: &'static FunEntry) -> [u8; 16] {
+    let uniq = fun_entry_uniq16(fe);
     let key: FunLookupKey = (fe.module, fe.arity, fe.num_free, fe.index, uniq);
-    let mut g = FUN_REGISTRY.write().unwrap_or_else(|e| e.into_inner());
-    let reg = g.get_or_insert_with(FunRegistry::default);
-    reg.uniq_by_ptr.insert(ptr, uniq);
-    reg.by_key.entry(key).or_insert(fe);
+    if !FUN_REGISTRY.read().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|funs| funs.contains_key(&key)) {
+        let mut funs = FUN_REGISTRY.write().unwrap_or_else(|e| e.into_inner());
+        funs.get_or_insert_with(HashMap::new).entry(key).or_insert(fe);
+    }
     uniq
 }
 
-/// Returns the 16-byte `uniq` fingerprint for `fe` (exact wire `uniq` for remote funs
-/// interned via [`resolve_fun_entry`], or the deterministic `(uniq, index, code)` fingerprint
-/// for local compiled funs without mutating the registry).
-pub fn fun_entry_uniq16(fe: &FunEntry) -> [u8; 16] {
-    let ptr = fe as *const FunEntry as usize;
-    {
-        let g = FUN_REGISTRY.read().unwrap_or_else(|e| e.into_inner());
-        if let Some(reg) = g.as_ref() {
-            if let Some(&u) = reg.uniq_by_ptr.get(&ptr) {
-                return u;
-            }
-        }
-    }
+/// The deterministic 16-byte `NEW_FUN_EXT` `uniq` of a fun of the program. It is bound to
+/// `(uniq, index, code)`, so `binary_to_term` finds the exact [`FunEntry`] again.
+pub(crate) fn fun_entry_uniq16(fe: &FunEntry) -> [u8; 16] {
     let mut uniq = [0u8; 16];
     uniq[0..4].copy_from_slice(&fe.uniq.to_be_bytes());
     uniq[4..8].copy_from_slice(&fe.index.to_be_bytes());
@@ -972,49 +940,43 @@ pub fn fun_entry_uniq16(fe: &FunEntry) -> [u8; 16] {
     uniq
 }
 
-/// The `uniq` to write a fun of `fe` out with. Its last half may be where the code is, which is
+/// The `uniq` to write a fun out with. Its last half may be where the code is, which is
 /// nobody's business but the program's own; what another scope writes is never read back as a fun.
-pub(crate) fn written_uniq(fe: &'static FunEntry) -> [u8; 16] {
+pub(crate) fn written_uniq(id: FunId) -> [u8; 16] {
     if crate::scope::current().sees_addresses() {
-        return register_fun_entry(fe);
+        return match id {
+            FunId::Known(fe) => register_fun_entry(fe),
+            FunId::Unknown(fun) => fun.uniq,
+        };
     }
-    let mut uniq = fun_entry_uniq16(fe);
+    let mut uniq = id.uniq16();
     uniq[8..].fill(0);
     uniq
 }
 
-/// Resolves ETF `NEW_FUN_EXT` metadata to a valid `&'static FunEntry`:
-/// - Returns the exact local compiled `FunEntry` if one was registered with matching metadata.
-/// - Otherwise interns a safe remote descriptor (`code = 0`, never an invalid pointer) so
-///   `HDR_FUN` always satisfies the canonical runtime invariant `[0] = *const FunEntry`. In a
-///   certified image the instance ends instead (`certified::gate_local_fun`).
+/// Resolves ETF `NEW_FUN_EXT` metadata: the `FunEntry` of the program that was written out with it, or
+/// else what a fun that the program does not have is kept as (`heap::make_unknown_fun`). In a
+/// certified image the instance ends instead (`certified::gate_local_fun`).
 pub fn resolve_fun_entry(
     module: Eterm,
-    arity: u32,
+    arity: u8,
     num_free: u32,
     index: u32,
     old_uniq: u32,
     uniq: [u8; 16],
-) -> &'static FunEntry {
+) -> Result<&'static FunEntry, UnknownFun> {
+    let arity = u32::from(arity);
     // A fun of a module the scope does not run is one this program does not have.
-    let (index, uniq) = if module.is_atom() && !is_callable(module.atom_id()) { (u32::MAX, [0; 16]) } else { (index, uniq) };
-    let key: FunLookupKey = (module.0, arity, num_free, index, uniq);
-    {
-        let g = FUN_REGISTRY.read().unwrap_or_else(|e| e.into_inner());
-        if let Some(reg) = g.as_ref() {
-            if let Some(&fe) = reg.by_key.get(&key) {
-                return fe;
-            }
+    if !module.is_atom() || is_callable(module.atom_id()) {
+        let funs = FUN_REGISTRY.read().unwrap_or_else(|e| e.into_inner());
+        let known = funs.as_ref().and_then(|funs| funs.get(&(module.0, arity, num_free, index, uniq)));
+        if let Some(&fe) = known {
+            return Ok(fe);
         }
-    }
-    let mut g = FUN_REGISTRY.write().unwrap_or_else(|e| e.into_inner());
-    let reg = g.get_or_insert_with(FunRegistry::default);
-    if let Some(&fe) = reg.by_key.get(&key) {
-        return fe;
     }
     // Ends a certified instance: its program has written out no fun with this metadata in this run.
     crate::certified::gate_local_fun(module, crate::atom!("-remote_fun-"), arity);
-    let fe: &'static FunEntry = Box::leak(Box::new(FunEntry {
+    let entry = FunEntry {
         code: abi_slot::pack(0),
         module: module.0,
         name: crate::atom!("-remote_fun-").0,
@@ -1022,11 +984,8 @@ pub fn resolve_fun_entry(
         num_free,
         index,
         uniq: old_uniq,
-    }));
-    let ptr = fe as *const FunEntry as usize;
-    reg.by_key.insert(key, fe);
-    reg.uniq_by_ptr.insert(ptr, uniq);
-    fe
+    };
+    Err(UnknownFun { entry, uniq })
 }
 
 #[cfg(not(target_arch = "wasm32"))]

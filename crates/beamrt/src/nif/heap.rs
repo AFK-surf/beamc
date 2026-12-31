@@ -516,15 +516,18 @@ impl<A: TermAlloc> TermHeap<A> {
         free: &[Term],
     ) -> Term {
         let old_uniq_u32 = int_value(old_uniq).unwrap_or(0) as u32;
-        let fe = crate::program::resolve_fun_entry(
+        let fun = crate::program::resolve_fun_entry(
             Eterm(module),
-            arity as u32,
+            arity,
             free.len() as u32,
             index,
             old_uniq_u32,
             uniq,
         );
-        rt_heap::make_fun(self, fe, as_eterms(free)).0
+        match fun {
+            Ok(fe) => rt_heap::make_fun(self, fe, as_eterms(free)).0,
+            Err(unknown) => rt_heap::make_unknown_fun(self, unknown, as_eterms(free)).0,
+        }
     }
 
     /// Builds a canonical `HDR_NATIVE_RECORD` term.
