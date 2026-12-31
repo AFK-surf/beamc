@@ -36,8 +36,7 @@ for target do
             cargo build --locked --profile runtime --lib -p beamrt-static --target "$triple" "${std[@]}"
         bash scripts/openbsd-privatize-futex.sh apply \
             "$triple" \
-            "$target_dir/$triple/runtime/libbeamrt.a" \
-            "$target_dir/$triple/runtime/deps"
+            "$target_dir/$triple/runtime/libbeamrt.a"
     else
         cargo build --locked --profile runtime --lib -p beamrt-static --target "$triple"
     fi

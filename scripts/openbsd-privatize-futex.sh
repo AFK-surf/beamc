@@ -8,7 +8,7 @@
 # Rewriting only `libbeamrt.a` (without `--wrap=futex`) keeps user static NIF
 # calls to shared-memory `futex(2)` untouched.
 #
-#   openbsd-privatize-futex.sh apply <triple> <libbeamrt.a> <deps-dir>
+#   openbsd-privatize-futex.sh apply <triple> <libbeamrt.a>
 #   openbsd-privatize-futex.sh verify <libbeamrt.a>
 set -euo pipefail
 
@@ -125,14 +125,10 @@ PY
 }
 
 apply_archive() {
-    local triple=$1 archive=$2 deps_dir=$3
-    local objcopy_bin ar_bin nm_bin
+    local triple=$1 archive=$2
+    local objcopy_bin ar_bin nm_bin clang_bin
     [ -f "${archive}" ] || {
         printf 'openbsd-privatize-futex: archive not found: %s\n' "${archive}" >&2
-        exit 1
-    }
-    [ -d "${deps_dir}" ] || {
-        printf 'openbsd-privatize-futex: deps directory not found: %s\n' "${deps_dir}" >&2
         exit 1
     }
     nm_bin=$(llvm_tool llvm-nm)
@@ -143,68 +139,40 @@ apply_archive() {
 
     objcopy_bin=$(llvm_tool llvm-objcopy)
     ar_bin=$(llvm_tool llvm-ar)
-
-    shopt -s nullglob
-    local core_candidates=("${deps_dir}"/libcore-*.rmeta)
-    if [ "${#core_candidates[@]}" -eq 0 ]; then
-        core_candidates=("${deps_dir}"/libcore-*.rlib)
-    fi
-    if [ "${#core_candidates[@]}" -eq 0 ]; then
-        printf 'openbsd-privatize-futex: missing libcore-*.rmeta or libcore-*.rlib in %s\n' "${deps_dir}" >&2
+    clang_bin=$(command -v clang || true)
+    if [ -z "${clang_bin}" ]; then
+        echo "openbsd-privatize-futex: missing clang (required to compile the OpenBSD futex stub)" >&2
         exit 1
     fi
-    local core_rlib
-    core_rlib=$(ls -t "${core_candidates[@]}" | head -n 1)
 
     local tmpdir
     tmpdir=$(mktemp -d)
     trap 'rm -rf "${tmpdir}"' RETURN
 
-    local stub_rs="${tmpdir}/beamrt_openbsd_futex_stub.rs"
+    local stub_c="${tmpdir}/beamrt_openbsd_futex_stub.c"
     local stub_obj="${tmpdir}/${STUB_NAME}"
-    cat > "${stub_rs}" <<'RS'
-#![no_std]
-use core::ffi::{c_int, c_void};
+    cat > "${stub_c}" <<'C'
+/* OpenBSD <sys/futex.h>: FUTEX_PRIVATE_FLAG = 0x0080. */
+#define FUTEX_PRIVATE_FLAG 0x80
 
-// OpenBSD <sys/futex.h>: FUTEX_PRIVATE_FLAG = 0x0080.
-const FUTEX_PRIVATE_FLAG: c_int = 0x80;
+int futex(volatile unsigned int *uaddr, int op, int val,
+          const void *timeout, volatile unsigned int *uaddr2);
 
-unsafe extern "C" {
-    fn futex(
-        uaddr: *mut u32,
-        op: c_int,
-        val: c_int,
-        timeout: *const c_void,
-        uaddr2: *mut u32,
-    ) -> c_int;
+int __beamrt_openbsd_private_futex(volatile unsigned int *uaddr, int op, int val,
+                                   const void *timeout, volatile unsigned int *uaddr2) {
+    return futex(uaddr, op | FUTEX_PRIVATE_FLAG, val, timeout, uaddr2);
 }
+C
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn __beamrt_openbsd_private_futex(
-    uaddr: *mut u32,
-    op: c_int,
-    val: c_int,
-    timeout: *const c_void,
-    uaddr2: *mut u32,
-) -> c_int {
-    unsafe { futex(uaddr, op | FUTEX_PRIVATE_FLAG, val, timeout, uaddr2) }
-}
-RS
-
-    # Compile the stub with the same rustc & target `core` rlib (no C compiler or sysroot needed).
-    rustc \
-        --edition=2024 \
-        --crate-name beamrt_openbsd_futex_stub \
-        --crate-type=lib \
-        --target "${triple}" \
-        --emit=obj \
-        -C opt-level=2 \
-        -C panic=abort \
-        -C relocation-model=pic \
-        -C embed-bitcode=no \
-        --extern "core=${core_rlib}" \
-        -o "${stub_obj}" \
-        "${stub_rs}"
+    # Compile headerless C stub (no sysroot, no libc headers, no deps/ directory needed).
+    "${clang_bin}" \
+        --target="${triple}" \
+        -fPIC \
+        -O2 \
+        -ffreestanding \
+        -fno-stack-protector \
+        -c "${stub_c}" \
+        -o "${stub_obj}"
 
     # Rewrite all `futex` references inside the archive first, then append the stub
     # so the stub itself continues to call the real libc `futex(2)`.
@@ -216,11 +184,11 @@ RS
 
 case "${1:-}" in
     apply)
-        [ "$#" -eq 4 ] || {
-            echo "usage: $0 apply <triple> <libbeamrt.a> <deps-dir>" >&2
+        [ "$#" -eq 3 ] || {
+            echo "usage: $0 apply <triple> <libbeamrt.a>" >&2
             exit 2
         }
-        apply_archive "$2" "$3" "$4"
+        apply_archive "$2" "$3"
         ;;
     verify)
         [ "$#" -eq 2 ] || {
@@ -230,7 +198,7 @@ case "${1:-}" in
         verify_archive "$2"
         ;;
     *)
-        echo "usage: $0 apply <triple> <libbeamrt.a> <deps-dir> | verify <libbeamrt.a>" >&2
+        echo "usage: $0 apply <triple> <libbeamrt.a> | verify <libbeamrt.a>" >&2
         exit 2
         ;;
 esac

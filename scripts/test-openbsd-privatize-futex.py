@@ -13,7 +13,6 @@ Exercises:
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -49,54 +48,42 @@ class OpenBsdPrivatizeFutexTest(unittest.TestCase):
         self.llvm_ar = find_llvm_tool("llvm-ar")
         self.llvm_nm = find_llvm_tool("llvm-nm")
         find_llvm_tool("llvm-objcopy")
+        self.clang = shutil.which("clang")
+        if not self.clang:
+            self.skipTest("missing clang")
         self.host_triple = None
         for line in subprocess.check_output(["rustc", "-vV"], text=True).splitlines():
             if line.startswith("host:"):
                 self.host_triple = line.split(":", 1)[1].strip()
                 break
         if not self.host_triple or "linux" not in self.host_triple:
-            self.skipTest("requires ELF host with rustc core rlib for stub compilation")
-        sysroot = subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip()
-        self.deps_dir = Path(sysroot) / "lib" / "rustlib" / self.host_triple / "lib"
-        if not list(self.deps_dir.glob("libcore-*.rlib")):
-            self.skipTest(f"no libcore-*.rlib in {self.deps_dir}")
+            self.skipTest("requires ELF host")
 
     def test_apply_verify_idempotent_and_nif_isolated(self):
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
-            caller_rs = t / "caller.rs"
-            caller_rs.write_text(
-                """#![no_std]
-use core::ffi::{c_int, c_void};
-unsafe extern "C" {
-    fn futex(uaddr: *mut u32, op: c_int, val: c_int, timeout: *const c_void, uaddr2: *mut u32) -> c_int;
-}
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn runtime_wait(uaddr: *mut u32) -> c_int {
-    unsafe { futex(uaddr, 1, 0, core::ptr::null(), core::ptr::null_mut()) }
+            caller_c = t / "caller.c"
+            caller_c.write_text(
+                """int futex(volatile unsigned int *uaddr, int op, int val, const void *timeout, volatile unsigned int *uaddr2);
+int runtime_wait(volatile unsigned int *uaddr) {
+    return futex(uaddr, 1, 0, 0, 0);
 }
 """
             )
-            nif_rs = t / "user_nif.rs"
-            nif_rs.write_text(
-                """#![no_std]
-use core::ffi::{c_int, c_void};
-unsafe extern "C" {
-    fn futex(uaddr: *mut u32, op: c_int, val: c_int, timeout: *const c_void, uaddr2: *mut u32) -> c_int;
-}
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn user_nif_shared_wait(uaddr: *mut u32) -> c_int {
-    unsafe { futex(uaddr, 1, 0, core::ptr::null(), core::ptr::null_mut()) }
+            nif_c = t / "user_nif.c"
+            nif_c.write_text(
+                """int futex(volatile unsigned int *uaddr, int op, int val, const void *timeout, volatile unsigned int *uaddr2);
+int user_nif_shared_wait(volatile unsigned int *uaddr) {
+    return futex(uaddr, 1, 0, 0, 0);
 }
 """
             )
             caller_obj = t / "caller.o"
             nif_obj = t / "user_nif.o"
-            for src, obj in ((caller_rs, caller_obj), (nif_rs, nif_obj)):
+            for src, obj in ((caller_c, caller_obj), (nif_c, nif_obj)):
                 res = run([
-                    "rustc", "--edition=2024", "--crate-type=lib", "--emit=obj",
-                    "-C", "opt-level=2", "-C", "panic=abort",
-                    "-o", str(obj), str(src),
+                    self.clang, f"--target={self.host_triple}", "-fPIC", "-O2",
+                    "-ffreestanding", "-fno-stack-protector", "-c", str(src), "-o", str(obj),
                 ])
                 self.assertEqual(res.returncode, 0, res.stderr)
 
@@ -109,12 +96,12 @@ pub unsafe extern "C" fn user_nif_shared_wait(uaddr: *mut u32) -> c_int {
             self.assertNotEqual(res.returncode, 0)
             self.assertIn("unrewritten `futex`", res.stderr)
 
-            # Apply and check symbols.
-            res = run(["bash", str(SCRIPT), "apply", self.host_triple, str(archive), str(self.deps_dir)])
+            # Apply and check symbols (also test OpenBSD target triple directly).
+            res = run(["bash", str(SCRIPT), "apply", "x86_64-unknown-openbsd", str(archive)])
             self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
 
             # Re-running apply is idempotent.
-            res = run(["bash", str(SCRIPT), "apply", self.host_triple, str(archive), str(self.deps_dir)])
+            res = run(["bash", str(SCRIPT), "apply", "x86_64-unknown-openbsd", str(archive)])
             self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
 
             # External NIF object stays completely untouched (`U futex`, no private stub ref).
