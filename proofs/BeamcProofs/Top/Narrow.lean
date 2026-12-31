@@ -2317,8 +2317,9 @@ private theorem bs_create_bin_seg_ok_true {seg : ssa.BsSegment}
       rw [if_pos hy] at hi3
       have h' := (Result.ok_injective hi3).symm
       subst h'
-      show (i2.bv % u.bv).toNat = i2.bv.toNat % u.bv.toNat
-      exact BitVec.toNat_umod
+      have hv_umod : ∀ {n} (a b : BitVec n), (a.umod b).toNat = a.toNat % b.toNat :=
+        fun a b => BitVec.toNat_umod
+      exact hv_umod i2.bv u.bv
     have hzero : i3 = 0#u64 := of_decide_eq_true (Result.ok_injective h)
     refine ⟨hlt, ?_⟩
     have hv0 : i3.val = 0 := congrArg UScalar.val hzero
@@ -2369,10 +2370,9 @@ private theorem bs_create_bin_row_ok_loop_true {segments : Slice ssa.BsSegment} 
     dsimp only at hloop
     have hk1Val : k1.val = k.val + 1 := by
       have e := UScalar.add_equiv k 1#usize
-      have hk1' : UScalar.add k 1#usize = ok k1 := hk1
-      rw [hk1'] at e
+      rw [hk1] at e
       exact e.2.1
-    have ⟨hok3True, htailStr, htailNeed⟩ := ih (by omega) hloop hout (by omega)
+    have ⟨hok3True, htailStr, htailNeed⟩ := ih (by omega) hloop (by omega)
     have hok2True : ok2 = true ∧ need1.val = need.val + arity.val := by
       by_cases hcond : need <= i1
       · simp only [hcond, ↓reduceIte] at hstep
@@ -2381,8 +2381,7 @@ private theorem bs_create_bin_row_ok_loop_true {segments : Slice ssa.BsSegment} 
         have hok2Eq : ok2 = ok3 := by simpa using congrArg Prod.snd heq
         have hnEq : need2 = need1 := by simpa using congrArg Prod.fst heq
         have e := UScalar.add_equiv need arity
-        have hneed2' : UScalar.add need arity = ok need2 := hneed2
-        rw [hneed2'] at e
+        rw [hneed2] at e
         have hval : need2.val = need.val + arity.val := e.2.1
         exact ⟨hok2Eq.trans hok3True, by rw [← hnEq, hval]⟩
       · simp only [hcond, ↓reduceIte] at hstep

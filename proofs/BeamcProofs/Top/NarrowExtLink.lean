@@ -231,13 +231,11 @@ theorem narrow_instr_some {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {
     have hprim : ∀ ctx, CoreToFullSsa.primitiveWithOperands ctx (.BsCreateBin unit segs)
         (args.val.map (CoreToFullSsa.operand entry)) = some (.reference (.bsCreateBin tsegs), tops) := by
       intro ctx
-      unfold CoreToFullSsa.primitiveWithOperands
-      simp only [CoreToFullSsa.primExt]
       cases plain : segs.val.mapM CoreToFullSsa.createBinSegment with
-      | none => simp [hsplit]
+      | none => simp [CoreToFullSsa.primitiveWithOperands, CoreToFullSsa.primExt, plain, hsplit]
       | some bin =>
         obtain ⟨rfl, rfl⟩ := LiftBitCreateRows.with_utf_plain segs.val _ plain hsplit
-        simp [plain]
+        simp [CoreToFullSsa.primitiveWithOperands, CoreToFullSsa.primExt, plain]
     have hprimL : LiftSsaExt.primitiveWithOperands names (.BsCreateBin unit segs)
         (args.val.map (CoreToFullSsa.operand entry)) = some (.reference (.bsCreateBin tsegs), tops) :=
       LiftBitCreateRows.create_operands names unit hsplit
