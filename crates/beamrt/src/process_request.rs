@@ -814,6 +814,10 @@ impl InfoKeys {
     ) -> BifResult {
         let mut result = Eterm::NIL;
         for &key in self.keys.iter().rev() {
+            // The same can be asked for many times.
+            if !result.is_nil() && current().is_ending() {
+                return Err(Exc::badarg());
+            }
             if let Some(dict_key) = dictionary_item_key(key) {
                 let value = process
                     .dict

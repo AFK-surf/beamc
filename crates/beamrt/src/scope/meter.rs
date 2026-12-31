@@ -50,6 +50,10 @@ const TIMES_ALL: usize = 8;
 pub(crate) const WIDE: usize = 256;
 /// The same for bytes compared or hashed.
 pub(crate) const WIDE_BYTES: usize = WIDE * BYTES_PER_WORD;
+/// The same where a long term can name the bytes in many places: the comparison and the hash of a binary.
+pub(crate) const LONG_BYTES: usize = 1024;
+/// See [`is_counted`].
+const FEW: usize = 8;
 /// See [`crowd`]. Tables are at most half full, where not one in 2^100 places is this crowded.
 pub(crate) const CROWD: usize = 1024;
 /// Words that take as long as a reduction should.
@@ -86,6 +90,13 @@ pub(crate) fn pass(words: usize) -> bool {
 #[inline]
 pub(crate) fn pass_wide(words: usize) -> bool {
     words <= WIDE || pass(words)
+}
+
+/// Whether a walk of a container of `elements` elements has to be a counted one, whatever they are: each can be
+/// the same large one. The fast paths for shallow terms, which nest twice, are for others.
+#[inline]
+pub(crate) fn is_counted(elements: usize) -> bool {
+    elements > FEW && confined().is_some()
 }
 
 /// `keys` keys share one place of a hash table. More than [`CROWD`] do so by design only, whoever

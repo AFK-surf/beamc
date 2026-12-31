@@ -592,7 +592,8 @@ mod tests {
 
     fn test_proc() -> Process {
         Process::new(
-            1,
+            // Not a number a process of another test has: its tables would go when that one ends.
+            1_000_000_003,
             Entry::Rust(None),
             MIN_HEAP_SIZE,
             crate::asm_ctx::alloc_stack(64 * 1024),

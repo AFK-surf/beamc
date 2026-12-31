@@ -3261,6 +3261,21 @@ enum SizeFrame {
 /// more added: nothing can be made of that size.
 const REFUSED: usize = 1 << (usize::BITS - 2);
 
+/// `total` and `words` more. An address space of 32 bits holds terms whose copies would be of more words than
+/// a `usize` counts, as an object can be named in many places.
+#[inline(always)]
+fn plus(total: usize, words: usize) -> usize {
+    if cfg!(target_pointer_width = "32") { total.saturating_add(words) } else { total + words }
+}
+
+/// The size of a copy that is about to be made, [`REFUSED`] if it is too large for its scope. What is
+/// nested was counted while it was gone through ([`size_walk`]). What is not is counted here alone: a
+/// wide tuple can name one large number in every place.
+#[inline]
+fn within(words: usize) -> usize {
+    if scope::pass_wide(words) { words } else { REFUSED }
+}
+
 /// Number of words `copy_term` will allocate for `t` (no sharing preservation).
 pub fn size_of_term(t: Eterm) -> usize {
     copy_words(t).unwrap_or(0)
@@ -3273,7 +3288,7 @@ pub(crate) fn copy_words(t: Eterm) -> Option<usize> {
         return Some(0);
     }
     let lits = LiteralSnapshot::capture();
-    let words = size_term_from(t, 0, &lits);
+    let words = within(size_term_from(t, 0, &lits));
     (words < REFUSED).then_some(words)
 }
 
@@ -3307,7 +3322,7 @@ fn size_term_from(t: Eterm, mut total: usize, lits: &LiteralSnapshot) -> usize {
             if lits.needs_copy(list.head()) {
                 return size_compound(list, &[], total, lits);
             }
-            total += 2;
+            total = plus(total, 2);
             list = list.tail();
             if !lits.needs_copy(list) {
                 return total;
@@ -3323,7 +3338,7 @@ fn size_term_from(t: Eterm, mut total: usize, lits: &LiteralSnapshot) -> usize {
 #[inline]
 fn size_boxed(t: Eterm, total: usize, lits: &LiteralSnapshot) -> usize {
     let header = t.header();
-    size_children(boxed_children(t, header), total + 1 + header_arity(header), lits)
+    size_children(boxed_children(t, header), plus(total, 1 + header_arity(header)), lits)
 }
 
 #[inline]
@@ -3338,7 +3353,7 @@ fn size_children(mut children: &'static [u64], mut total: usize, lits: &LiteralS
             if !boxed_child_words(header).is_empty() {
                 return size_compound(child, rest, total, lits);
             }
-            total += 1 + header_arity(header);
+            total = plus(total, 1 + header_arity(header));
         }
         children = rest;
     }
@@ -3370,7 +3385,7 @@ fn size_walk<W: Walk>(
     loop {
         if lits.needs_copy(cur) {
             if cur.is_cons() {
-                total += 2;
+                total = plus(total, 2);
                 if !walk.words(2) {
                     return REFUSED;
                 }
@@ -3392,7 +3407,7 @@ fn size_walk<W: Walk>(
                 continue;
             }
             let hdr = cur.header();
-            total += 1 + header_arity(hdr);
+            total = plus(total, 1 + header_arity(hdr));
             if !walk.words(1 + header_arity(hdr)) {
                 return REFUSED;
             }
@@ -3599,10 +3614,10 @@ pub fn copy_to_frag(t: Eterm) -> (Eterm, HeapFrag) {
         return (t, HeapFrag::new());
     }
     if t.is_boxed() {
-        if let Some(res) = try_copy_flat_tuple(t, &lits, None) {
+        if let Some(res) = try_copy_flat_tuple(t, &lits, Some(scope::WIDE)) {
             return res;
         }
-    } else if let Some(res) = try_copy_flat_list(t, &lits, None) {
+    } else if let Some(res) = try_copy_flat_list(t, &lits, Some(scope::WIDE)) {
         return res;
     }
     if let Some(rest) = linear_cons_rest(t, &lits) {
@@ -3908,6 +3923,7 @@ fn linear_cons_rest(t: Eterm, lits: &LiteralSnapshot) -> Option<Eterm> {
 }
 
 fn copy_to_frag_sized(t: Eterm, size: usize, lits: &LiteralSnapshot) -> (Eterm, HeapFrag) {
+    let size = within(size);
     if size >= REFUSED {
         let mut frag = HeapFrag::new();
         return (stub(t, &mut frag), frag);
@@ -3929,7 +3945,8 @@ fn plan_fragment_copy(t: Eterm, lits: &LiteralSnapshot) -> (Eterm, HeapFrag) {
     // (tuples/records/maps with up to 112 sub-objects, including embedded lists)
     // copy in a single pass instead of overflowing to two-pass `size_compound` + `copy_sized_term`.
     const MAX_WORDS: usize = FRAG_POOL_MAX_WORDS;
-    const _: () = assert!(MAX_WORDS <= u16::MAX as usize);
+    // (What is no larger is not counted: `within`.)
+    const _: () = assert!(MAX_WORDS <= u16::MAX as usize && MAX_WORDS <= scope::WIDE);
     const MAX_ENTRIES: usize = 112;
 
     #[derive(Clone, Copy)]
@@ -4053,7 +4070,7 @@ fn copy_term_with_lits<A: TermAlloc + ?Sized>(
     if !lits.needs_copy(t) {
         return t;
     }
-    if let Some(words) = flat_item_words(t, lits) {
+    if let Some(words) = flat_item_words(t, lits).filter(|&words| words <= scope::WIDE) {
         let base = a.alloc_words(words);
         let mut cursor = base;
         // SAFETY: `base` has `words` writable words allocated from `a`.
@@ -4061,7 +4078,7 @@ fn copy_term_with_lits<A: TermAlloc + ?Sized>(
         debug_assert_eq!(cursor, unsafe { base.add(words) });
         return Eterm(copied);
     }
-    copy_sized_term_with(t, a, size_term_from(t, 0, lits), lits)
+    copy_sized_term_with(t, a, within(size_term_from(t, 0, lits)), lits)
 }
 
 /// Deep-copies `t` into `a`. The allocator must hand out one contiguous region for the

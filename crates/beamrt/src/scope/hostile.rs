@@ -766,7 +766,12 @@ fn what_a_builtin_keeps_is_charged() {
 
 /// What becomes of a scope of `limit` bytes that runs `f`.
 fn ends(limit: u64, f: impl FnOnce(&mut Proc) + Send + 'static) -> String {
-    let told = Arc::new(Mutex::new(String::new()));
+    ends_after(limit, f).0
+}
+
+/// [`ends`], and the most bytes it held.
+fn ends_after(limit: u64, f: impl FnOnce(&mut Proc) + Send + 'static) -> (String, i64) {
+    let told = Arc::new(Mutex::new(Default::default()));
     let tell = told.clone();
     owner(move |h| {
         let entry = body(move |h| {
@@ -774,7 +779,8 @@ fn ends(limit: u64, f: impl FnOnce(&mut Proc) + Send + 'static) -> String {
             h.yield_now();
         });
         let (s, scope) = started(h, limit, entry, Eterm::NIL);
-        *tell.lock().unwrap() = super::runner::tests::outcome(h, &s, &scope);
+        let outcome = super::runner::tests::outcome(h, &s, &scope);
+        *tell.lock().unwrap() = (outcome, scope.account().peak());
     });
     let told = told.lock().unwrap().clone();
     told
@@ -902,6 +908,124 @@ fn a_builtin_takes_no_more_than_there_is_room_for() {
     assert!(ends.iter().all(|(_, end)| end == "memory_exceeded"), "{ends:?}");
 }
 
+/// A copy has the same term as many times as it is named: in the places of one, or among many.
+#[test]
+fn copies_of_one_term_take_no_more_than_there_is_room_for() {
+    type Way = (&'static str, fn(&mut Proc));
+    // 16 KB that name one number of 64 KB in every place.
+    fn wide(h: &mut Proc) -> Eterm {
+        let number = heap::make_bignum(h.process(), false, &[u64::MAX; 1 << 13]);
+        h.tuple(&[number; 2000])
+    }
+    // 2 KB, less than what is counted by itself.
+    fn narrow(h: &mut Proc) -> Eterm {
+        h.tuple(&[Eterm::small(1); 250])
+    }
+    fn table(h: &mut Proc, kind: &str) -> Eterm {
+        let options = h.list(&[atom(kind)]);
+        named(h, "ets:new/2", &[atom("lists"), options]).expect("a table")
+    }
+    /// All of `length` characters, over and over.
+    fn capture(h: &mut Proc, length: usize, kind: &str) {
+        let (text, pattern) = (h.list(&vec![Eterm::small(97); length]), h.binary(b"a+"));
+        let groups = h.list(&vec![Eterm::small(0); 40_000]);
+        let capture = h.tuple(&[atom("capture"), groups, atom(kind)]);
+        let options = h.list(&[capture]);
+        named(h, "re:run/3", &[text, pattern, options]);
+    }
+    extern "C" fn never(_: *mut crate::process::ProcessCtx) -> u64 {
+        0
+    }
+    /// Objects with keys of their own, or 250 to a key, that all have one number of 2 KB.
+    fn objects(h: &mut Proc, kind: &str, keys: i64) {
+        let (table, term) = (table(h, kind), heap::make_bignum(h.process(), false, &[u64::MAX; 250]));
+        let objects: Vec<_> = (0..50_000).map(|i| h.tuple(&[Eterm::small(i % keys), term])).collect();
+        let objects = h.list(&objects);
+        named(h, "ets:insert/2", &[table, objects]);
+    }
+    let ways: [Way; 10] = [
+        ("a message", |h| {
+            let term = wide(h);
+            h.send(h.pid(), term);
+        }),
+        ("the end of a list", |h| {
+            let term = wide(h);
+            let list = heap::make_list_with_tail(h.process(), &[Eterm::NIL; 3], term);
+            h.send(h.pid(), list);
+        }),
+        ("an object", |h| {
+            let (table, term) = (table(h, "set"), wide(h));
+            named(h, "ets:insert/2", &[table, term]);
+        }),
+        ("objects in order", |h| objects(h, "ordered_set", 50_000)),
+        ("objects in a bag", |h| objects(h, "duplicate_bag", 200)),
+        ("a persistent term", |h| {
+            let term = wide(h);
+            named(h, "persistent_term:put/2", &[term, term]);
+        }),
+        ("many items", |h| {
+            let term = narrow(h);
+            h.process().dict.put(Eterm::NIL, term);
+            let item = h.tuple(&[atom("dictionary"), Eterm::NIL]);
+            let items = h.list(&vec![item; 40_000]);
+            named(h, "erlang:process_info/2", &[h.pid(), items]);
+        }),
+        ("captures as text", |h| capture(h, 250, "list")),
+        ("captures as binaries", |h| capture(h, 4000, "binary")),
+        ("arguments", |h| {
+            let term = h.tuple(&vec![Eterm::small(1); 100_000]);
+            crate::scheduler::spawn_compiled(never as *const () as usize, &[term; 255], Default::default(), Some(h.process()));
+        }),
+    ];
+    let ends: Vec<_> = ways.into_iter().map(|(name, way)| (name, ends_after(8 * MB, way))).collect();
+    println!("{ends:?}");
+    assert!(ends.iter().all(|(_, (end, most))| end == "memory_exceeded" && *most < 24 * MB as i64), "{ends:?}");
+    // An element that is replaced many times is there once.
+    let (end, most) = ends_after(8 * MB, |h| {
+        let (table, term) = (table(h, "set"), narrow(h));
+        let object = h.tuple(&[Eterm::NIL; 2]);
+        named(h, "ets:insert/2", &[table, object]).expect("an object");
+        let update = h.tuple(&[Eterm::small(2), term]);
+        let updates = h.list(&vec![update; 40_000]);
+        assert_eq!(named(h, "ets:update_element/3", &[table, Eterm::NIL, updates]), Some(Eterm::TRUE));
+        let found = named(h, "ets:lookup_element/3", &[table, Eterm::NIL, Eterm::small(2)]).expect("an element");
+        assert!(crate::term::eq_exact(found, term));
+    });
+    println!("{end}, {most}");
+    assert!(end == "{returned,normal}" && most < 8 * MB as i64, "{end}, {most}");
+}
+
+/// What is named many times in the options is not gone through as often, which would take minutes. ([`ends`]
+/// waits for one.)
+#[test]
+fn an_option_given_many_times_is_looked_at_once() {
+    type Way = (&'static str, fn(&mut Proc));
+    let ways: [Way; 2] = [
+        ("places", |h| {
+            let places = h.list(&vec![Eterm::small(0); 50_000]);
+            let option = h.tuple(&[atom("insert_replaced"), places]);
+            let last = h.tuple(&[atom("insert_replaced"), Eterm::small(1)]);
+            let mut options = vec![option; 200_000];
+            options.push(last);
+            let options = h.list(&options);
+            let (bytes, twice) = (h.binary(b"a"), h.binary(b"aa"));
+            let replaced = named(h, "binary:replace/4", &[bytes, bytes, bytes, options]).expect("the last one is used");
+            assert!(crate::term::eq_exact(replaced, twice));
+        }),
+        ("names", |h| {
+            let (name, text, other) = (h.binary(&vec![b'a'; 3 << 20]), h.binary(b"a"), h.binary(b"b"));
+            let names = h.list(&vec![name; 1_500_000]);
+            let capture = h.tuple(&[atom("capture"), names]);
+            let options = h.list(&[capture]);
+            assert_eq!(named(h, "re:run/3", &[text, other, options]), Some(atom("nomatch")));
+        }),
+    ];
+    for (name, way) in ways {
+        println!("{name}");
+        assert_eq!(ends(512 * MB, way), "{returned,normal}", "{name}");
+    }
+}
+
 /// Text is read a part at a time, each of which counts as work.
 #[test]
 fn reading_a_long_number_is_work() {
@@ -915,6 +1039,81 @@ fn reading_a_long_number_is_work() {
             let _ = bif::call_entry(h.process(), builtin(name), &args);
             assert!(h.process().ctx.reds_left < 4000 - (1 << 20) / 100, "{name}");
             h.process().ctx.reds_left = 4000;
+        }
+    });
+    assert_eq!(outcome, "{returned,normal}");
+}
+
+/// What is compared or hashed for each element is counted each time, also where neither the container nor the
+/// element is large by itself.
+#[test]
+fn a_term_named_in_many_places_is_compared_and_hashed_as_often() {
+    /// What it is, the bytes it goes through, and whether it told what it should.
+    type Work<'a> = (&'static str, usize, &'a dyn Fn(&mut Proc) -> bool);
+    const MANY: usize = 64;
+    const LENGTH: usize = 16 << 10;
+    let outcome = ends(256 * MB, |h| {
+        let [a, b] = [(); 2].map(|()| {
+            let bytes = h.binary(&[0; LENGTH]);
+            let inner = h.tuple(&[bytes; MANY]);
+            h.tuple(&[inner; MANY])
+        });
+        for i in 0..MANY as i64 {
+            h.process().dict.put(Eterm::small(i), a.tuple_elems()[0]);
+        }
+        // What is compared for each object that a key of a bag has.
+        let [stored, given] = [(); 2].map(|()| {
+            let bytes = h.binary(&[0; 1024]);
+            h.tuple(&[bytes; 8])
+        });
+        let options = h.list(&[atom("bag")]);
+        let bag = named(h, "ets:new/2", &[atom("lists"), options]).expect("a table");
+        let object = |h: &mut Proc, inner, i| h.tuple(&[Eterm::NIL, inner, inner, inner, inner, inner, inner, Eterm::small(i)]);
+        for i in 0..MANY as i64 {
+            let object = object(h, stored, i);
+            named(h, "ets:insert/2", &[bag, object]).expect("an object");
+        }
+        let last = object(h, given, MANY as i64 - 1);
+        let works: [Work; 6] = [
+            ("bag", MANY * 6 * 8 * 1024, &|h| named(h, "ets:insert/2", &[bag, last]) == Some(Eterm::TRUE)),
+            ("=:=", MANY * MANY * LENGTH, &|_| crate::term::eq_exact(a, b)),
+            ("==", MANY * MANY * LENGTH, &|_| crate::term::eq(a, b)),
+            ("order", MANY * MANY * LENGTH, &|_| crate::term::cmp(a, b).is_eq()),
+            ("hash", MANY * LENGTH, &|_| crate::term::hash_term(a.tuple_elems()[0], 0) == crate::term::hash_term(b.tuple_elems()[0], 0)),
+            ("keys", MANY * MANY * LENGTH, &|h| {
+                named(h, "erlang:get_keys/1", &[b.tuple_elems()[0]]).is_some_and(|keys| keys.proper_list_len() == Some(MANY))
+            }),
+        ];
+        for (name, bytes, work) in works {
+            h.process().ctx.reds_left = 4000;
+            assert!(work(h), "{name}");
+            // 64 bytes are a word, of which there are 64 to a reduction.
+            assert!(h.process().ctx.reds_left < 4000 - (bytes / 64 / 64) as i64 * 9 / 10, "{name}");
+        }
+        h.process().ctx.reds_left = 4000;
+        // A builtin that gives up its turn does so by what it hashed, not by how many elements it came to.
+        let (text, bytes) = (h.list(&vec![Eterm::small(97); 10_000]), h.binary(&[0; 10_000]));
+        let number = heap::make_bignum(h.process(), false, &[u64::MAX; 1250]);
+        for (name, legacy) in [("erlang:phash2/1", false), ("erlang:phash/2", true)] {
+            for element in [text, bytes, number] {
+                let list = h.list(&[element; 1000]);
+                let args = [list, Eterm::small(1 << 27)];
+                let args = if legacy { &args[..] } else { &args[..1] };
+                let mut turns = 1;
+                h.process().ctx.reds_left = 4000;
+                let result = loop {
+                    match bif::call_entry(h.process(), builtin(name), args) {
+                        Err(e) if e.is_trap() => {}
+                        result => break result,
+                    }
+                    assert!(h.process().ctx.reds_left > -100, "{name}");
+                    h.process().ctx.reds_left = 4000;
+                    turns += 1;
+                };
+                assert!(result.is_ok(), "{name}");
+                // 10 MB, 256 bytes to a reduction.
+                assert!((9..=12).contains(&turns), "{name}: {turns}");
+            }
         }
     });
     assert_eq!(outcome, "{returned,normal}");

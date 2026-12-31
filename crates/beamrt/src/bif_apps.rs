@@ -1891,7 +1891,7 @@ pub fn get_keys1(p: &mut Process, x: &[Eterm]) -> BifResult {
         .dict
         .sorted_entries()
         .into_iter()
-        .filter(|(_, v)| term::eq_exact(*v, x[0]))
+        .filter(|(_, v)| term::eq_exact_again(*v, x[0]))
         .map(|(k, _)| k)
         .collect();
     Ok(heap::make_list(p, &keys))

@@ -564,6 +564,17 @@ fn the_names_of_one_capture_are_not_those_of_another() {
         assert_eq!(told(h, "ab", pattern, &[x, y]), "{match,[{1,1}]}");
         assert_eq!(told(h, "ab", pattern, &[both, x]), "{match,[{0,1}]}");
         assert_eq!(told(h, "ab", pattern, &[x, both]), "{match,[{1,1},{0,1}]}");
+        // It counts as a whole: the type of another is not kept, nor is it looked at.
+        let mut typed = |groups, ty| h.tuple(&[a("capture"), groups, a(ty)]);
+        let (all, nonsense) = (typed(a("all"), "binary"), typed(a("all"), "nonsense"));
+        let first = h.tuple(&[a("capture"), a("first")]);
+        assert_eq!(told(h, "ab", pattern, &[all, first]), "{match,[{0,2}]}");
+        let name = h.binary(b"y");
+        let names = h.list(&[name]);
+        let y_as_binary = h.tuple(&[a("capture"), names, a("binary")]);
+        assert_eq!(told(h, "ab", pattern, &[nonsense, y_as_binary]), "{match,[<<\"b\">>]}");
+        let args = [h.binary(b"ab"), h.binary(pattern.as_bytes()), h.list(&[first, nonsense])];
+        assert_eq!(run(h.process(), &args), Err(Exc::badarg()));
         // Nor those of a call before, which failed.
         let bad = h.list(&[y, a("no_such_option")]);
         let args = [h.binary(b"ab"), h.binary(pattern.as_bytes()), bad];

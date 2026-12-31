@@ -1027,7 +1027,7 @@ pub fn cmp_bitstrings(a: Eterm, b: Eterm) -> Ordering {
         let na = (sa / 8) as usize;
         let nb = (sb / 8) as usize;
         let n = na.min(nb);
-        if n > scope::WIDE_BYTES && !scope::pass_bytes(n) {
+        if n > scope::LONG_BYTES && !scope::pass_bytes(n) {
             return Ordering::Equal;
         }
         if n > 0 {
@@ -1062,7 +1062,7 @@ pub(crate) fn eq_bitstrings(a: Eterm, b: Eterm) -> bool {
     match (as_bytes(a), as_bytes(b)) {
         (Some(a), Some(b)) => {
             a.len() == b.len()
-                && (a.len() <= scope::WIDE_BYTES || scope::pass_bytes(a.len()))
+                && (a.len() <= scope::LONG_BYTES || scope::pass_bytes(a.len()))
                 && a == b
         }
         _ => cmp_bitstrings(a, b) == Ordering::Equal,

@@ -754,6 +754,7 @@ fn parse_run_opts(opts: Eterm, allow_replace: bool) -> Result<(RunOpts, Vec<Eter
         report_errors: false,
     };
     let mut rest = Vec::new();
+    let mut capture = None;
     if opts.proper_list_len().is_none() {
         return Err(Exc::badarg());
     }
@@ -790,15 +791,8 @@ fn parse_run_opts(opts: Eterm, allow_replace: bool) -> Result<(RunOpts, Vec<Eter
                     .ok_or_else(Exc::badarg)? as usize
             }
             (2 | 3, k) if k == a("capture") => {
-                r.spec = cap_spec(e[1])?;
-                if e.len() == 3 {
-                    r.ty = match atom_name(e[2]) {
-                        "index" => CapType::Index,
-                        "list" => CapType::List,
-                        "binary" => CapType::Binary,
-                        _ => return Err(Exc::badarg()),
-                    };
-                }
+                // The last one counts, and is looked at alone, as in OTP: each can name the same long list.
+                capture = Some(e);
             }
             (2, k) if k == a("match_limit") || k == a("match_limit_recursion") => {}
             (2, k) if allow_replace && (k == a("return") || k == a("parts")) => rest.push(o),
@@ -807,6 +801,15 @@ fn parse_run_opts(opts: Eterm, allow_replace: bool) -> Result<(RunOpts, Vec<Eter
     }
     if !allow_replace && !rest.is_empty() {
         return Err(Exc::badarg());
+    }
+    if let Some(e) = capture {
+        r.spec = cap_spec(e[1])?;
+        r.ty = match e.get(2).map(|&ty| atom_name(ty)) {
+            None | Some("index") => CapType::Index,
+            Some("list") => CapType::List,
+            Some("binary") => CapType::Binary,
+            _ => return Err(Exc::badarg()),
+        };
     }
     Ok((r, rest))
 }
@@ -877,6 +880,9 @@ fn groups_of(spec: &CapSpec, c: &Compiled) -> Result<Chosen, Exc> {
             Asks::Name(name) => {
                 let same = if name.is_atom() {
                     c.groups_named(atom_name(*name).as_bytes())
+                } else if let Some(name) = name.is_binary().then(|| crate::binary::as_bytes(*name)).flatten() {
+                    // (Not checked to be UTF-8, which would take long for one that is there many times.)
+                    c.groups_named(name)
                 } else {
                     // What is no text names none.
                     c.groups_named(&text_bytes(*name, true).unwrap_or_default())
@@ -1102,6 +1108,9 @@ fn capture_binary(p: &mut Process, whole: Eterm, subj: &[u8], s: usize, e: usize
         let (orig, off) = crate::binary::unwrap_root(whole);
         return heap::make_sub_binary(p, orig, off + s as u64 * 8, (e - s) as u64 * 8);
     }
+    if e - s > scope::WIDE_BYTES && !scope::has_room(e - s) {
+        return Eterm::NIL;
+    }
     heap::make_binary(p, &subj[s..e])
 }
 
@@ -1132,10 +1141,16 @@ fn capture_term(p: &mut Process, whole: Eterm, subj: &[u8], found: &[(usize, usi
             if !scope::pass_wide(groups.len()) {
                 return list;
             }
-            for same in groups.iter().rev() {
-                let span = same.iter().map(|&group| found[group]).find(|&span| span != UNSET);
-                let item = term(p, span.unwrap_or(UNSET));
-                list = heap::make_cons(p, item, list);
+            for groups in groups.rchunks(scope::WIDE) {
+                // The same can be asked for many times.
+                if !list.is_nil() && scope::current().is_ending() {
+                    break;
+                }
+                for same in groups.iter().rev() {
+                    let span = same.iter().map(|&group| found[group]).find(|&span| span != UNSET);
+                    let item = term(p, span.unwrap_or(UNSET));
+                    list = heap::make_cons(p, item, list);
+                }
             }
         }
     }

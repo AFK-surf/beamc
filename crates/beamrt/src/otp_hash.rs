@@ -264,10 +264,10 @@ impl Hash {
         }
     }
 
-    /// Runs `task`; returns the binary bytes it hashed.
+    /// Runs `task`; returns the bytes it hashed (an integer of a list of bytes is one).
     fn step(&mut self, task: Task) -> usize {
         match task {
-            Task::Term(term) => self.term(term),
+            Task::Term(term) => return self.term(term),
             Task::Binary(mut binary) => {
                 let before = binary.done;
                 let value = binary.step();
@@ -302,17 +302,19 @@ impl Hash {
         0
     }
 
-    fn term(&mut self, term: Eterm) {
+    fn term(&mut self, term: Eterm) -> usize {
         if term.is_map() {
             self.map(term);
         } else if term.is_cons() {
-            self.list(term);
+            return self.list(term);
         } else if term.is_bitstring() {
-            if crate::binary::byte_size(term) > HASH_CHUNK as u64 {
+            let bytes = crate::binary::byte_size(term) as usize;
+            if bytes > HASH_CHUNK {
                 let binary = BinaryHash::new(self.value, term, self.legacy);
                 self.stack.push(Task::Binary(Box::new(binary)));
             } else {
                 self.value = binary_hash(self.value, term, self.legacy);
+                return bytes;
             }
         } else if term.is_tuple() {
             self.sequence(term.arity(), term.tuple_elems());
@@ -320,11 +322,17 @@ impl Hash {
             self.function(term);
         } else if term.is_record() {
             self.record(term);
-        } else if self.legacy {
-            self.legacy_scalar(term);
         } else {
-            self.modern_scalar(term);
+            if self.legacy {
+                self.legacy_scalar(term);
+            } else {
+                self.modern_scalar(term);
+            }
+            if term.is_boxed() {
+                return 8 * term.arity();
+            }
         }
+        0
     }
 
     fn sequence(&mut self, len: usize, terms: &[Eterm]) {
@@ -375,7 +383,8 @@ impl Hash {
         });
     }
 
-    fn list(&mut self, mut list: Eterm) {
+    fn list(&mut self, mut list: Eterm) -> usize {
+        let mut bytes = 0;
         let mut chunk = 0u32;
         let mut count = 0;
         while list.is_cons() {
@@ -394,6 +403,7 @@ impl Hash {
                     count = 0;
                 }
             }
+            bytes += 1;
             list = list.tail();
         }
         if count > 0 {
@@ -412,6 +422,7 @@ impl Hash {
             }
             self.stack.push(Task::Term(list));
         }
+        bytes
     }
 
     fn function(&mut self, term: Eterm) {
@@ -621,7 +632,10 @@ fn legacy_bytes(hash: Word, bytes: &[u8], prime: usize) -> Word {
         .fold(hash, |h, &byte| h * word(PRIMES[prime - 1]) + word(byte))
 }
 
-use crate::bif::BIF_HASH as HASH_TRAP;
+use crate::bif::{BIF_HASH as HASH_TRAP, ELEMS_PER_RED};
+
+/// Bytes hashed in the time of a step.
+const BYTES_PER_STEP: usize = crate::bif_apps::IODATA_BYTES_PER_RED / ELEMS_PER_RED;
 
 fn hash(p: &mut Process, args: &[Eterm], legacy: bool) -> BifResult {
     let range = if let Some(term) = args.get(1) {
@@ -635,14 +649,13 @@ fn hash(p: &mut Process, args: &[Eterm], legacy: bool) -> BifResult {
         .map_or_else(|| Hash::new(args[0], legacy), |state| *state);
     let mut steps = 0;
     while let Some(task) = hash.stack.pop() {
-        let hashed = hash.step(task);
-        if hashed != 0 {
-            crate::bif::charge(p, hashed.div_ceil(crate::bif_apps::IODATA_BYTES_PER_RED) as i64);
+        steps += 1 + hash.step(task) / BYTES_PER_STEP;
+        if steps >= ELEMS_PER_RED {
+            crate::bif::charge(p, (steps / ELEMS_PER_RED) as i64);
+            steps %= ELEMS_PER_RED;
             if p.ctx.reds_left <= 0 && !hash.stack.is_empty() {
                 return Err(crate::bif::set_trap(p, HASH_TRAP, hash));
             }
-        } else if crate::bif::budget_chunk(p, &mut steps) && !hash.stack.is_empty() {
-            return Err(crate::bif::set_trap(p, HASH_TRAP, hash));
         }
     }
     let value = u64::from(hash.value.0) % range + u64::from(legacy);

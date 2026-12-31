@@ -3416,7 +3416,11 @@ pub fn spawn_rust_ex(
 fn copy_args(p: &mut Process, args: &[Eterm]) {
     for (i, a) in args.iter().enumerate().take(abi::CTX_X_MAX_ARGS) {
         p.live_x = i;
-        let need = heap::size_of_term(*a);
+        let Some(need) = heap::copy_words(*a) else {
+            // The scope is ending, and the process never runs.
+            p.set_x(i, Eterm::NIL);
+            continue;
+        };
         if p.heap_free() < need {
             crate::gc::collect(p, need, false);
             if p.pending_exit.is_some() {

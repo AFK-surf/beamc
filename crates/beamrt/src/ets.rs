@@ -21,6 +21,7 @@ pub mod pterm;
 
 use crate::heap::{self as rt_heap, TermAlloc};
 use crate::nif::heap::{self, Heap, OwnedTerm, Term, View};
+use crate::scope;
 use crate::term::Eterm;
 use core::cmp::Ordering;
 use core::marker::PhantomData;
@@ -474,6 +475,13 @@ fn is_super_user(pid: Term) -> bool {
         .read()
         .unwrap_or_else(|e| e.into_inner())
         .contains(&pid)
+}
+
+/// `items`, each of which is about to be copied, up to where it is seen that the scope has taken too much: many
+/// small copies, none of which is counted by itself, can be of one term.
+fn while_there_is_room<T>(items: impl Iterator<Item = T>) -> impl Iterator<Item = T> {
+    let ends = |i: usize| i % scope::WIDE == scope::WIDE - 1 && scope::current().is_ending();
+    items.enumerate().take_while(move |&(i, _)| !ends(i)).map(|(_, item)| item)
 }
 
 /// `ets:new/2`. `owner` is the creating process.
@@ -1048,7 +1056,7 @@ impl Table {
                         }
                     }
                 }
-                for ((&o, &k), &h) in objs.iter().zip(keys.iter()).zip(&hashes) {
+                for ((&o, &k), &h) in while_there_is_room(objs.iter().zip(keys.iter()).zip(&hashes)) {
                     let gi = shard_slot[shard_of(h, n)];
                     if guards[gi].1.put(h, k, o, *bag, *dup) {
                         self.size.add(1);
@@ -1076,7 +1084,7 @@ impl Table {
                             }
                         }
                     }
-                    for &o in objs {
+                    for &o in while_there_is_room(objs.iter()) {
                         if set.replace(OrderedEntry::new(o, keypos)).is_none() {
                             self.size.add(1);
                         }

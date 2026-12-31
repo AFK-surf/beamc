@@ -16,6 +16,7 @@
 
 use crate::nif::heap::{self, OwnedTerm, Term};
 use crate::scope;
+use crate::term::{self, Eterm};
 
 const EMPTY: u32 = u32::MAX;
 const MIN_INDEX: usize = 16;
@@ -465,7 +466,7 @@ impl HashShard {
                     if !dup {
                         scope::pass_wide(v.len());
                     }
-                    if dup || !v.as_slice().iter().any(|x| heap::eq_exact(x.term(), o)) {
+                    if dup || !term::is_among(Eterm(o), v.as_slice().iter().map(|x| Eterm(x.term()))) {
                         if let Objs::Many(items) = v {
                             if items.len() == items.capacity() && items.len() > scope::WIDE
                                 && !scope::has_room(2 * items.len() * size_of::<OwnedTerm>())

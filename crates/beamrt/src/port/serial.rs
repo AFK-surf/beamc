@@ -95,6 +95,8 @@ impl Drop for Device {
         self.poller.stop(fd);
         // A PTY master can keep the tty alive past the last slave close.
         unsafe { libc::ioctl(fd, libc::TIOCNXCL as _) };
+        // So does a child on its way to exec, which would keep the lock too.
+        unsafe { libc::flock(fd, libc::LOCK_UN) };
     }
 }
 
@@ -323,9 +325,10 @@ mod tests {
     fn assert_closed(master: &File, tag: Eterm, fd: RawFd) {
         assert!(!is_open(tag));
         // POLLHUP on the master proves the last slave descriptor is gone,
-        // even if a concurrent test has already reused its number.
+        // even if a concurrent test has already reused its number. A child
+        // that another test starts holds a copy until its exec: wait for that.
         let mut p = libc::pollfd { fd: master.as_raw_fd(), events: 0, revents: 0 };
-        assert_eq!(unsafe { libc::poll(&mut p, 1, 0) }, 1);
+        assert_eq!(unsafe { libc::poll(&mut p, 1, 10_000) }, 1);
         assert_ne!(p.revents & libc::POLLHUP, 0);
         if io_poller::for_fd(fd).unwrap().has_entry(fd) {
             assert_ne!(unsafe { libc::fcntl(fd, libc::F_GETFD) }, -1, "dangling watch");
@@ -382,6 +385,11 @@ mod tests {
             assert_eq!(open_pty(h, &path, &[("data_bits", Eterm::small(7))]).unwrap_err().reason,
                 crate::atom!("einval"));
             let tag = open_pty(h, &path, &[]).unwrap();
+            // What a child holds until its exec does not keep the tty taken.
+            let copy = get(tag).unwrap().st.lock().unwrap().serial.as_ref().unwrap().file.try_clone().unwrap();
+            port_close(h.process(), tag).unwrap();
+            let tag = open_pty(h, &path, &[]).unwrap();
+            drop(copy);
             let fd = fd(tag);
             port_close(h.process(), tag).unwrap();
             assert_closed(&master, tag, fd);

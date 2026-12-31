@@ -1204,10 +1204,7 @@ fn cmp_pair<const DEPTH: usize>(a: Eterm, b: Eterm, exact: bool) -> Ordering {
             if ord != Ordering::Equal {
                 return ord;
             }
-            if DEPTH > 0 {
-                if arity_a > scope::WIDE && !scope::pass(arity_a) {
-                    return Ordering::Equal;
-                }
+            if DEPTH > 0 && !scope::is_counted(arity_a) {
                 for index in 0..arity_a {
                     let elem_ord = match DEPTH {
                         2 => cmp_pair::<1>(a.word_term(index), b.word_term(index), exact),
@@ -1274,6 +1271,9 @@ fn equal_flat_map<const CHILD_DEPTH: usize>(a: Eterm, b: Eterm, exact: bool) -> 
     if ka.len() != kb.len() {
         return false;
     }
+    if scope::is_counted(2 * ka.len()) {
+        return equal_compound(a, b, exact);
+    }
     for (&xk, &yk) in ka.iter().zip(kb) {
         if !eq_pair::<CHILD_DEPTH>(Eterm(xk), Eterm(yk), true) {
             if crate::map::has_ordered_flat_parts(a) && crate::map::has_ordered_flat_parts(b) {
@@ -1313,6 +1313,20 @@ fn equal_list<const CHILD_DEPTH: usize>(mut a: Eterm, mut b: Eterm, exact: bool)
         return true;
     }
     eq_pair::<CHILD_DEPTH>(a, b, exact)
+}
+
+/// `=:=` for one of many comparisons with what can be the same term each time.
+pub(crate) fn eq_exact_again(a: Eterm, b: Eterm) -> bool {
+    if scope::confined().is_some() { equal_compound(a, b, true) } else { eq_exact(a, b) }
+}
+
+/// Whether one of `terms` is `=:=` to `t`, by comparisons as [`eq_exact_again`]'s.
+pub(crate) fn is_among(t: Eterm, mut terms: impl Iterator<Item = Eterm>) -> bool {
+    if scope::confined().is_some() {
+        terms.any(|x| equal_compound(x, t, true))
+    } else {
+        terms.any(|x| eq_exact(x, t))
+    }
 }
 
 fn equal_compound(a: Eterm, b: Eterm, exact: bool) -> bool {
@@ -1361,8 +1375,8 @@ fn eq_pair<const DEPTH: usize>(a: Eterm, b: Eterm, exact: bool) -> bool {
     let ta = header_subtag(ha);
     if ta == abi::HDR_TUPLE {
         return ha == hb
-            && (header_arity(ha) <= scope::WIDE || scope::pass(header_arity(ha)))
             && match DEPTH {
+                _ if scope::is_counted(header_arity(ha)) => equal_compound(a, b, exact),
                 2 => equal_tuple::<1>(a, b, header_arity(ha), exact),
                 1 => equal_tuple::<0>(a, b, header_arity(ha), exact),
                 _ => equal_compound(a, b, exact),
@@ -1971,7 +1985,7 @@ fn hash_bitstring(h: u64, term: Eterm) -> u64 {
     if bits == 0 {
         return h;
     }
-    if bits > 8 * scope::WIDE_BYTES as u64 && !scope::pass_bytes((bits / 8) as usize) {
+    if bits > 8 * scope::LONG_BYTES as u64 && !scope::pass_bytes((bits / 8) as usize) {
         return h;
     }
     if off.is_multiple_of(8) {
@@ -2029,12 +2043,9 @@ fn hash_term_raw(t: Eterm, seed: u64) -> u64 {
     if t.is_bitstring() {
         return hash_bitstring(init, t);
     }
-    if t.is_tuple() {
+    if t.is_tuple() && !scope::is_counted(t.arity()) {
         let mut words = t.payload();
         let mut h = hash_tuple_header(init, abi::HDR_TUPLE, words.len());
-        if words.len() > scope::WIDE && !scope::pass(words.len()) {
-            return h;
-        }
         while let Some((&word, rest)) = words.split_first() {
             let child = Eterm(word);
             if child.is_immed() {

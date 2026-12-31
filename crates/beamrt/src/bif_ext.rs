@@ -353,7 +353,8 @@ pub fn ets_update_element(p: &mut Process, x: &[Eterm]) -> BifResult {
         pairs
             .into_iter()
             .map(|pair| match if pair.is_tuple() { pair.tuple_elems() } else { &[] } {
-                &[pos, value] => Ok((small_usize(pos)?, to_nif(value, &mut h))),
+                // (Copied once, with the object: many pairs can have the same value.)
+                &[pos, value] => Ok((small_usize(pos)?, value.0)),
                 _ => Err(Exc::badarg()),
             })
             .collect::<Result<Vec<_>, _>>()
@@ -1507,6 +1508,7 @@ fn search_opts(t: Option<Eterm>, n: usize) -> Result<SearchOpts, Exc> {
     let Some(t) = t else {
         return Ok(o);
     };
+    let mut places = None;
     for opt in t.list_iter() {
         if opt == crate::atom!("global") {
             o.global = true;
@@ -1519,20 +1521,18 @@ fn search_opts(t: Option<Eterm>, n: usize) -> Result<SearchOpts, Exc> {
             if k == crate::atom!("scope") {
                 o.scope = scope_of(v, n)?;
             } else if k == crate::atom!("insert_replaced") {
-                if v.as_small().is_some() {
-                    o.insert_at = vec![small_usize(v)?];
-                } else {
-                    o.insert_at = list_vec(v)?
-                        .into_iter()
-                        .map(small_usize)
-                        .collect::<Result<_, _>>()?;
-                }
+                // The last one counts, and is looked at alone, as in OTP: each can name the same long list.
+                places = Some(v);
             } else {
                 return Err(Exc::badarg());
             }
         } else {
             return Err(Exc::badarg());
         }
+    }
+    if let Some(places) = places {
+        let places = if places.as_small().is_some() { vec![places] } else { list_vec(places)? };
+        o.insert_at = places.into_iter().map(small_usize).collect::<Result<_, _>>()?;
     }
     Ok(o)
 }
