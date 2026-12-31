@@ -1124,7 +1124,8 @@ theorem instr_defs_of_instrDests (ins : BeamcCore.Opt.ssa.SsaInstr) :
     · simp only [hle, ↓reduceDIte] at h
       peel_bind h as s' with hs'
       have h1 := congrArg (·.val) (Result.ok_injective h).symm
-      simpa [hclone ds.val s' hs'] using h1
+      have hs := hclone (Slice.from ds.val ds.property).val s' hs'
+      simpa [hs] using h1
     · simp only [hle, ↓reduceDIte] at h
       simp at h
   have hpush1 : ∀ (d : BeamcCore.Opt.ssa.ValId) defs,
@@ -1209,8 +1210,14 @@ theorem recipeDefs_in_instrDests {f : BeamcCore.Opt.ssa.SsaFunction}
       (BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests ins) := by
     unfold BeamcProofs.SsaSym.Ext.extRecipe
     split
-    · split <;> (try split) <;> simp_all [okD, BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests]
-    · split <;> (try split) <;> simp_all [okD, BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests]
+    · split
+      · simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests]
+        split <;> simp_all [okD]
+      · simp [okD]
+    · split
+      · simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests]
+        split <;> simp_all [okD]
+      · simp [okD]
     · exact hbase
   have hrec : okD (BeamcProofs.SsaSym.Ext.recipe f ins args)
       (BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests ins) := by
