@@ -8,6 +8,7 @@
 //! validation, pattern matching, and expression evaluation) use explicit work
 //! stacks with zero OS-stack recursion and charge the scope as they go.
 
+use crate::bif;
 use crate::map::Entries;
 use crate::nif::atom;
 use crate::scope;
@@ -764,7 +765,7 @@ impl Eval<'_> {
                                 {
                                     vals.push(failed(self.run_trace_action(f, &[], out))?);
                                 } else {
-                                    vals.push(failed(bif(f, &[], out, self.self_pid))?);
+                                    vals.push(failed(call(f, &[], out, self.self_pid))?);
                                 }
                                 continue;
                             }
@@ -863,7 +864,7 @@ impl Eval<'_> {
                 }
                 EvalFrame::Call { f, arity } => {
                     let start = vals.len().checked_sub(arity)?;
-                    let r = failed(bif(f, &vals[start..], out, self.self_pid))?;
+                    let r = failed(call(f, &vals[start..], out, self.self_pid))?;
                     vals.truncate(start);
                     vals.push(r);
                 }
@@ -964,53 +965,37 @@ fn int(t: Term) -> Option<i128> {
     heap::int_value(t)
 }
 
+/// What the builtin of the same name gives; `None` where it fails.
 fn arith(op: &str, a: Term, b: Term, out: &mut Heap) -> Option<Term> {
-    if let (Some(x), Some(y)) = (int(a), int(b)) {
-        if op == "/" {
-            let r = (x as f64) / (y as f64);
-            return r.is_finite().then(|| out.float(r));
-        }
-        let r = match op {
-            "+" => x.checked_add(y)?,
-            "-" => x.checked_sub(y)?,
-            "*" => x.checked_mul(y)?,
-            "div" if y != 0 => x.checked_div(y)?,
-            "rem" if y != 0 => x.checked_rem(y)?,
-            "band" => x & y,
-            "bor" => x | y,
-            "bxor" => x ^ y,
-            "bsl" if (0..120).contains(&y) => x.checked_mul(1i128 << y)?,
-            "bsl" if (-127..0).contains(&y) => x >> (-y),
-            "bsr" if (0..128).contains(&y) => x >> y,
-            "bsr" if (-119..0).contains(&y) => x.checked_mul(1i128 << (-y))?,
-            _ => return None,
-        };
-        return Some(out.int128(r));
-    }
-    let fa = heap::float_value(a).or_else(|| int(a).map(|v| v as f64))?;
-    let fb = heap::float_value(b).or_else(|| int(b).map(|v| v as f64))?;
-    let r = match op {
-        "+" => fa + fb,
-        "-" => fa - fb,
-        "*" => fa * fb,
-        "/" if fb != 0.0 => fa / fb,
+    let (a, b) = (Eterm(a), Eterm(b));
+    let result = match op {
+        "+" => bif::add(out, a, b),
+        "-" => bif::sub(out, a, b),
+        "*" => bif::mul(out, a, b),
+        "/" => bif::fdiv(out, a, b),
+        "div" => bif::int_div(out, a, b),
+        "rem" => bif::rem(out, a, b),
+        "band" => bif::bitop(out, a, b, b'&'),
+        "bor" => bif::bitop(out, a, b, b'|'),
+        "bxor" => bif::bitop(out, a, b, b'^'),
+        "bsl" => bif::bsl(out, a, b),
+        "bsr" => bif::bsr(out, a, b),
         _ => return None,
     };
-    if !r.is_finite() {
-        return None;
-    }
-    Some(out.float(r))
+    Some(result.ok()?.0)
 }
 
-fn bif(f: &str, a: &[Term], out: &mut Heap, self_pid: Term) -> Option<Term> {
+fn call(f: &str, a: &[Term], out: &mut Heap, self_pid: Term) -> Option<Term> {
     let b = heap::bool_term;
     Some(match (f, a) {
         ("is_atom", [x]) => b(heap::is_atom(*x)),
         ("is_float", [x]) => b(heap::float_value(*x).is_some()),
         ("is_integer", [x]) => b(heap::is_integer(*x)),
         ("is_integer", [x, lb, ub]) => {
-            let (l, u) = (int(*lb)?, int(*ub)?);
-            b(int(*x).is_some_and(|v| v >= l && v <= u))
+            if !heap::is_integer(*lb) || !heap::is_integer(*ub) {
+                return None;
+            }
+            b(heap::is_integer(*x) && heap::compare(*lb, *x).is_le() && heap::compare(*x, *ub).is_le())
         }
         ("is_number", [x]) => b(heap::is_number(*x)),
         ("is_list", [x]) => b(heap::is_list(*x) || *x == NIL),
@@ -1058,12 +1043,9 @@ fn bif(f: &str, a: &[Term], out: &mut Heap, self_pid: Term) -> Option<Term> {
         ("or", [x, y]) => b(as_bool(*x)? || as_bool(*y)?),
         ("xor", [x, y]) => b(as_bool(*x)? ^ as_bool(*y)?),
         ("+", [x]) if heap::is_number(*x) => *x,
-        ("-", [x]) => arith("-", heap::small(0), *x, out)?,
-        ("bnot", [x]) => out.int128(!int(*x)?),
-        ("abs", [x]) => match heap::float_value(*x) {
-            Some(fl) => out.float(fl.abs()),
-            None => out.int128(int(*x)?.checked_abs()?),
-        },
+        ("-", [x]) => bif::neg(out, Eterm(*x)).ok()?.0,
+        ("bnot", [x]) => bif::bnot(out, Eterm(*x)).ok()?.0,
+        ("abs", [x]) => bif::abs(out, Eterm(*x)).ok()?.0,
         (
             op @ ("+" | "-" | "*" | "/" | "div" | "rem" | "band" | "bor" | "bxor" | "bsl" | "bsr"),
             [x, y],
@@ -1085,23 +1067,11 @@ fn bif(f: &str, a: &[Term], out: &mut Heap, self_pid: Term) -> Option<Term> {
         ("bit_size", [t]) => heap::small(heap::binary_data(*t)?.1 as i64),
         ("map_size", [m]) if Eterm(*m).is_map() => heap::small(crate::map::size(Eterm(*m)) as i64),
         ("map_get", [k, m]) => heap::map_get(*m, *k)?,
-        ("float", [x]) => out.float(heap::float_value(*x).or_else(|| int(*x).map(|v| v as f64))?),
-        ("trunc", [x]) => match heap::float_value(*x) {
-            Some(fl) => out.int128(fl.trunc() as i128),
-            None => out.int128(int(*x)?),
-        },
-        ("round", [x]) => match heap::float_value(*x) {
-            Some(fl) => out.int128(fl.round() as i128),
-            None => out.int128(int(*x)?),
-        },
-        ("ceil", [x]) => match heap::float_value(*x) {
-            Some(fl) => out.int128(fl.ceil() as i128),
-            None => out.int128(int(*x)?),
-        },
-        ("floor", [x]) => match heap::float_value(*x) {
-            Some(fl) => out.int128(fl.floor() as i128),
-            None => out.int128(int(*x)?),
-        },
+        ("float", [x]) => bif::float(out, Eterm(*x)).ok()?.0,
+        ("trunc", [x]) => bif::rounding(out, Eterm(*x), f64::trunc).ok()?.0,
+        ("round", [x]) => bif::rounding(out, Eterm(*x), f64::round).ok()?.0,
+        ("ceil", [x]) => bif::rounding(out, Eterm(*x), f64::ceil).ok()?.0,
+        ("floor", [x]) => bif::rounding(out, Eterm(*x), f64::floor).ok()?.0,
         ("min", [x, y]) => {
             if heap::compare(*x, *y) == Ordering::Greater {
                 *y
@@ -1298,6 +1268,30 @@ mod tests {
         let spec = MatchSpec::compile(h.list(&[clause])).unwrap();
         let values: Vec<_> = (1..=20).map(heap::small).collect();
         assert_eq!(spec.run(h.tuple(&values), &mut out), Some(heap::small(20)));
+    }
+
+    #[test]
+    fn numbers_of_any_size_are_those_of_the_builtins() {
+        let mut h = Heap::new();
+        let (one, big) = (heap::small(1), Eterm(h.int128(i128::MAX)));
+        let mut run = |name: &str, args: &[Term]| {
+            let expr: Vec<Term> = core::iter::once(atom(name)).chain(args.iter().copied()).collect();
+            let expr = h.tuple(&expr);
+            let body = h.list(&[expr]);
+            let clause = h.tuple(&[atom("_"), NIL, body]);
+            let spec = MatchSpec::compile(h.list(&[clause])).unwrap();
+            Eterm(spec.run(one, &mut h).unwrap()).to_string()
+        };
+        assert_eq!(run("bsl", &[one, heap::small(200)]), "1606938044258990275541962092341162602522202993782792835301376");
+        assert_eq!(run("+", &[big.0, one]), "170141183460469231731687303715884105728");
+        assert_eq!(run("*", &[big.0, big.0]), "28948022309329048855892746252171976962977213799489202546401021394546514198529");
+        assert_eq!(run("div", &[one, heap::small(0)]), "'EXIT'");
+        let mut floats = Heap::new();
+        let large = floats.float(1.0e40);
+        for name in ["trunc", "round", "ceil", "floor"] {
+            assert_eq!(run(name, &[large]), "10000000000000000303786028427003666890752", "{name}");
+        }
+        assert_eq!(run("is_integer", &[big.0, one, big.0]), "true");
     }
 
     #[test]

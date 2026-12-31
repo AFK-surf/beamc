@@ -367,7 +367,7 @@ fn shift_by_bignum(v: &Int, left: bool) -> BifResult {
 
 /// Unary `-`: a float is negated by its sign bit (`-(0.0) =:= -0.0`, as in ERTS), an
 /// integer is `0 - x`.
-fn neg<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm) -> BifResult {
+pub(crate) fn neg<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm) -> BifResult {
     if x.is_float() {
         return float_result(a, -x.float_value());
     }
@@ -478,11 +478,14 @@ fn b_bor(p: &mut Process, a: &[Eterm]) -> BifResult {
 fn b_bxor(p: &mut Process, a: &[Eterm]) -> BifResult {
     bitop(p, a[0], a[1], b'^')
 }
-fn b_bnot(p: &mut Process, a: &[Eterm]) -> BifResult {
-    if let Some(i) = a[0].as_small() {
+pub(crate) fn bnot<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm) -> BifResult {
+    if let Some(i) = x.as_small() {
         return Ok(Eterm::small(!i));
     }
-    crate::bignum::bnot_term(p, a[0])
+    crate::bignum::bnot_term(a, x)
+}
+fn b_bnot(p: &mut Process, a: &[Eterm]) -> BifResult {
+    bnot(p, a[0])
 }
 fn b_neg(p: &mut Process, a: &[Eterm]) -> BifResult {
     neg(p, a[0])
@@ -494,25 +497,30 @@ fn b_plus1(_: &mut Process, a: &[Eterm]) -> BifResult {
         Err(Exc::badarith())
     }
 }
-fn b_abs(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let x = a[0];
+pub(crate) fn abs<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm) -> BifResult {
     if x.is_float() {
-        return float_result(p, x.float_value().abs());
+        return float_result(a, x.float_value().abs());
     }
     let i = Int::from_term(x).ok_or_else(Exc::badarg)?;
-    Ok(if i.neg { i.negated().to_term(p) } else { x })
+    Ok(if i.neg { i.negated().to_term(a) } else { x })
 }
-fn b_float(p: &mut Process, a: &[Eterm]) -> BifResult {
-    if a[0].is_float() {
-        return Ok(a[0]);
+fn b_abs(p: &mut Process, a: &[Eterm]) -> BifResult {
+    abs(p, a[0])
+}
+pub(crate) fn float<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm) -> BifResult {
+    if x.is_float() {
+        return Ok(x);
     }
-    let f = crate::bignum::to_f64(a[0]).ok_or_else(Exc::badarg)?;
-    if !a[0].is_integer() {
+    let f = crate::bignum::to_f64(x).ok_or_else(Exc::badarg)?;
+    if !x.is_integer() {
         return Err(Exc::badarg());
     }
-    Ok(heap::make_float(p, f))
+    Ok(heap::make_float(a, f))
 }
-fn rounding(p: &mut Process, x: Eterm, f: fn(f64) -> f64) -> BifResult {
+fn b_float(p: &mut Process, a: &[Eterm]) -> BifResult {
+    float(p, a[0])
+}
+pub(crate) fn rounding<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, f: fn(f64) -> f64) -> BifResult {
     if x.is_integer() {
         return Ok(x);
     }
@@ -525,7 +533,7 @@ fn rounding(p: &mut Process, x: Eterm, f: fn(f64) -> f64) -> BifResult {
     if r.abs() < (1u64 << 59) as f64 {
         return Ok(Eterm::small(r as i64));
     }
-    Ok(Int::from_f64_trunc(r).to_term(p))
+    Ok(Int::from_f64_trunc(r).to_term(a))
 }
 fn b_trunc(p: &mut Process, a: &[Eterm]) -> BifResult {
     rounding(p, a[0], f64::trunc)
