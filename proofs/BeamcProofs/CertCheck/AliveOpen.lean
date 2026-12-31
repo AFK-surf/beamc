@@ -62,19 +62,27 @@ theorem viewFacts_gc {f : BeamcCore.Opt.ssa.SsaFunction} {Zn Zn' : BeamcProofs.C
     {room : U32} {en : Bool} {view view' : BeamcProofs.Sim.HeapView}
     (hk : ViewFacts f Zn npin ar st view)
     (out : GcOut R lits ar st roots kept room en saved ar1 st1 ar2 st2 arF stF)
-    (zone : ∀ a x, view'.stable a = some x → Zn'.heap a 8) :
+    (zone : ∀ a x, view'.stable a = some x → Zn'.heap a 8)
+    (movedTerm : ∀ t ∈ stF.terms.val,
+      (∃ ep' w tag sz, ep'.val = st1.epoch.val + 1 ∧ (ep', w, t) ∈ st2.moved.val ∧
+        ∃ known, certcheck_mach.known_terms ar st = ok known ∧ (w, tag, sz) ∈ known.val) →
+      WordNode arF t.val ∧
+        (∃ w x, npin' t.val = some w ∧ BeamcProofs.Sim.LaneRepr view' .Term w x ∧
+            BeamcProofs.CertCheck.FactDefs.ObjFacts stF t x)) :
     ViewFacts f Zn' npin' arF stF view' := by
   obtain ⟨-, eT, p2F⟩ := gcOut_after out
-  obtain ⟨_, _, _, _, _, T, _, _, _, _, _, -, -, est2, -, ch, -, -, -, g12, -, -, -, hT, -⟩ := out
+  obtain ⟨_, _, _, _, _, T, _, _, Mv, _, _, -, -, est2, -, ch, -, -, -, g12, -, -, -, hT, -⟩ := out
   have p02 : ar.nodes.val <+: ar2.nodes.val := ch.1.1.1.trans g12.1
   have hB : st1.terms = st.terms := ch.1.2.2.2.2.2.2.2.1
   refine ⟨zone, fun t ht => ?_⟩
+  have ht0 := ht
   rw [eT, est2] at ht
-  obtain ⟨hm, ⟨u, hu⟩, -⟩ := hT t ht
-  rw [hB] at hm
-  rcases hk.2 t hm with h | ⟨hf, -⟩
-  · exact .inl (BeamcProofs.CertCheck.BarTerms.TermLeaf.mono (p02.trans p2F) h)
-  · exact absurd hu (BeamcProofs.CertCheck.BarOpen.word_not_val (hf.mono p02))
+  rcases hT t ht with ⟨hm, ⟨u, hu⟩, -⟩ | hmv
+  · rw [hB] at hm
+    rcases hk.2 t hm with h | ⟨hf, -⟩
+    · exact .inl (BeamcProofs.CertCheck.BarTerms.TermLeaf.mono (p02.trans p2F) h)
+    · exact absurd hu (BeamcProofs.CertCheck.BarOpen.word_not_val (hf.mono p02))
+  · exact .inr (movedTerm t ht0 (by rw [est2]; exact hmv))
 
 /-- **`CutEnvV` in the epoch a collecting `Gc` step opens**, over the collection's live set `GcLive`, as
 `GcSite.move` asks it (the epoch is the collected state's, `st2`): `E` is the environment at `apply_gc`'s base

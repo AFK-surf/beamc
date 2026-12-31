@@ -63,9 +63,13 @@ theorem call_held (R0 : Reads) (gcG : GcGrows) {pi ci : Std.Usize} {ar0 : BeamcC
   simp only [List.getElem?_append_right le_rfl, Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hbar
   subst hbar
   have gF : Grow (ar1, st) (ar2, st2) := finishBarrier_grow gcG.2 hfin
+  have pB2 : ar2.nodes.val <+: ar2.nodes.val := List.prefix_refl _
+  have oB2 : ∀ _ : ar2.overflow = true, ar2.overflow = true := id
+  have hstB2 : st2.regs = st2.regs := rfl
+  have gB2 : Grow (ar2, st2) (ar2, st2) := ⟨pB2, oB2⟩
   have g1 : Grow (ar, st) (ar2, st2) := tgt_event_grow (barGrows gcG) hte
   have fa : Facts ar := BeamcProofs.CertCheck.Walk.facts_back' (a := (ar, st)) (b := (ar2, st2)) g1 fa2
-  have no1 : ar1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gF fa2.2.2.1
+  have no1 : ar1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows (BeamcProofs.CertCheck.Walk.grow_trans gF gB2) fa2.2.2.1
   have ba1 : Below (ar1, st) :=
     ⟨ba.1, fun r x h => lt_of_lt_of_le (ba.2.1 r x h) l1.1.length_le,
       ba.2.2.imp id fun hf => lt_of_lt_of_le hf l1.1.length_le⟩
@@ -75,21 +79,28 @@ theorem call_held (R0 : Reads) (gcG : GcGrows) {pi ci : Std.Usize} {ar0 : BeamcC
     rcases hvals with h0 | ⟨e, he, hes, rfl⟩
     · rw [h0] at hin; cases hin
     unfold TgtAt at ht
-    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, trs, al, -, -, hpr, -, hsm, -, hw⟩ := ht
+    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, -, -, hpr, -, hsm, -, -, hasp, hw⟩ := ht
+    obtain ⟨p4s, o4s, -, ⟨ws0, hps0⟩⟩ := apply_src_projs_fields hasp
     obtain ⟨_, _, crun⟩ := ct
     have c0 : CurRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
         { step := 0#u32, choice := 0#u32 } tr := by
       unfold CurRun
       simpa [BeamcProofs.Ssa.deref_val] using crun
     have no4 : ar4.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows
-      (walkRun_grow R0 gcG (barGrows gcG) ((hw.iter hi).event hte) (.inl rfl)) fa2.2.2.1
-    have resV := BeamcProofs.CertCheck.ResVal.resVal_run R0 gcG (WalkRun.iter hw hi) (.inr fun _ h => by cases h)
-      (BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := startP env rd lits bf br trs al) rfl hpr no4)
+      (BeamcProofs.CertCheck.LiveWalk.grows_trans ⟨p4s, o4s⟩
+        (walkRun_grow R0 gcG (barGrows gcG) ((hw.iter hi).event hte) (.inl rfl))) fa2.2.2.1
+    have h0 : BeamcProofs.CertCheck.ResVal.ResVal ps0 ar4s := by
+      intro e he v hv
+      rw [hps0] at he
+      rcases BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := startP env rd lits bf br trs al X.abi.stack_lo X.abi.stack_hi) rfl hpr no4 e he v hv with ⟨k, hk⟩ | ⟨j, hj⟩
+      · exact .inl ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? p4s hk⟩
+      · exact .inr ⟨j, BeamcProofs.CertCheck.AddSound.prefix_getElem? p4s hj⟩
+    have resV := BeamcProofs.CertCheck.ResVal.resVal_run R0 gcG (WalkRun.iter hw hi) (.inr fun _ h => by cases h) h0
     have hval : ∃ k, ar.nodes.val[t.val]? = some (.Val k) := by
       rcases resV e he t hin with hV | ⟨j, hj⟩
       · exact hV
       · exact absurd hj (noF e he hes t hin j)
-    exact ⟨⟨e, he, fun b hb hbs => barStep_once sf (WalkRun.iter hw hi) rfl c0 rfl b hb (hbs.trans hes), t, hin, rfl⟩,
+    exact ⟨⟨e, he, fun b hb hbs => barStep_once sf (WalkRun.iter hw hi) rfl c0 (by rw [hps0]; rfl) b hb (hbs.trans hes), t, hin, rfl⟩,
       hval⟩
   have new : ∀ r ∈ res.val, r.val < ar1.nodes.val.length ∧ ∀ q, ¬ RegHolds st q r.val := by
     intro r hr
@@ -102,7 +113,8 @@ theorem call_held (R0 : Reads) (gcG : GcGrows) {pi ci : Std.Usize} {ar0 : BeamcC
   obtain ⟨stp, ws, c, arA, stA, stN, v, st3, run⟩ :=
     BeamcProofs.CertCheck.FinishBarrierRun.finish_barrier_spec1 hfin
       fun _ _ _ _ _ _ h => BeamcProofs.CertCheck.BarrierSorted.barrierGc_sorted R0 h ba.1
-  exact held_of_onlyRet R0 run (onlyR stp run.1) fa2.2.2.1 ba1 (gF.1.length_le.trans fa2.2.2.2.1) new hret
+  intro r hr q hq
+  exact held_of_onlyRet R0 run (onlyR stp run.1) fa2.2.2.1 ba1 (gF.1.length_le.trans fa2.2.2.2.1) new hret r hr q hq
 
 section
 variable {b k : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock}

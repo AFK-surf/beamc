@@ -143,21 +143,29 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
         (fo : certcheck_mach.path_check.SrcOut) (ar8 : BeamcCore.Opt.ssa_sym.sym.Arena)
         (ps1 : certcheck_mach.path_check.P) (w3 : Std.U64) (tr : alloc.vec.Vec Std.U32)
         (al : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32))
-        (mv : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32)) (pst : alloc.vec.Vec certcheck_mach.Past),
-      certcheck_mach.path_check.path_loop1 ar4 w1 cert.cut.paths.val[pi.val] segs.val[ci.val] st
-          opt_verify.VALID
-          { env := env, readable := rd, lits := lits,
-            lit_at := alloc.vec.Vec.new (Std.U32 × Std.U32 × Bool × Std.U32),
-            lits_ep := alloc.vec.Vec.new (Std.U32 × alloc.vec.Vec (Std.U32 × Bool)),
-            bars := alloc.vec.Vec.new certcheck_mach.path_check.Bar,
-            next_bar := 0#usize, next_pair := 0#usize, next_dec := 0#usize, step := 0#u32,
-            epoch := 0#u32, bifs := bf, mem := alloc.vec.Vec.new (Std.U32 × Std.U8 × Std.U32),
-            heap := ssa_sym.sym.NONE, heap0 := ssa_sym.sym.NONE, room := 0#i64, bar_res := br,
-            decided := alloc.vec.Vec.new (Std.U32 × Bool), term_res := tr,
-            gc_epochs := alloc.vec.Vec.new Std.U32,
-            stack_lo := abi.stack_lo, stack_hi := abi.stack_hi, alive := al,
-            moved := alloc.vec.Vec.new (Std.U32 × Std.U32 × Std.U32),
-            past := alloc.vec.Vec.new certcheck_mach.Past, seed := alloc.vec.Vec.new (Std.U32 × Std.U32) }
+        (mv : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32)) (pst : alloc.vec.Vec certcheck_mach.Past)
+        (sps : alloc.vec.Vec certcheck_mach.path_check.SrcProj)
+        (arS : BeamcCore.Opt.ssa_sym.sym.Arena) (stS : certcheck_mach.MState)
+        (ps0 : certcheck_mach.path_check.P),
+      certcheck_mach.path_check.src_projs f cert.cut.paths.val[pi.val] cert.paths.val[pi.val] = ok sps ∧
+      certcheck_mach.path_check.apply_src_projs ar4 st
+        { env := env, readable := rd, lits := lits,
+          lit_at := alloc.vec.Vec.new (Std.U32 × Std.U32 × Bool × Std.U32),
+          lits_ep := alloc.vec.Vec.new (Std.U32 × alloc.vec.Vec (Std.U32 × Bool)),
+          bars := alloc.vec.Vec.new certcheck_mach.path_check.Bar,
+          next_bar := 0#usize, next_pair := 0#usize, next_dec := 0#usize, step := 0#u32,
+          epoch := 0#u32, bifs := bf, mem := alloc.vec.Vec.new (Std.U32 × Std.U8 × Std.U32),
+          heap := ssa_sym.sym.NONE, heap0 := ssa_sym.sym.NONE, room := 0#i64, bar_res := br,
+          decided := alloc.vec.Vec.new (Std.U32 × Bool), term_res := tr,
+          gc_epochs := alloc.vec.Vec.new Std.U32,
+          stack_lo := abi.stack_lo, stack_hi := abi.stack_hi, alive := al,
+          moved := alloc.vec.Vec.new (Std.U32 × Std.U32 × Std.U32),
+          past := alloc.vec.Vec.new certcheck_mach.Past, seed := alloc.vec.Vec.new (Std.U32 × Std.U32),
+          src_projs := sps,
+          src_proj_words := alloc.vec.Vec.new (Std.U32 × Std.U32) } ssa_sym.sym.NONE =
+        ok (arS, stS, ps0) ∧
+      certcheck_mach.path_check.path_loop1 arS w1 cert.cut.paths.val[pi.val] segs.val[ci.val] stS
+          opt_verify.VALID ps0
           { step := 0#u32, choice := 0#u32 } none true =
         ok (ar5, w2, cert.cut.paths.val[pi.val], st3, opt_verify.VALID, ps, cur, tend) ∧
       UScalar.cast .Usize cur.choice = alloc.vec.Vec.len cert.cut.paths.val[pi.val].g_arms ∧
@@ -225,6 +233,8 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
   · change ok _ = _ at h; ok_inj h; exact absurd h.1 valid_ne_sync.symm
   pb h as tr with htr
   pb h as stM with hsm
+  pb h as sps with hsps
+  pb h as ⟨arS, stS, ps0⟩ with hap
   pb h as ⟨ar5, work2, pc1, st3, code1, ps, cur, tend⟩ with hloop
   have hpc1 := path_loop1_pc hloop
   simp only at hpc1
@@ -249,7 +259,7 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
   pb h as pst
   pb h as ⟨fo, ar8, ps1, work3⟩ with hsrc
   refine ⟨_, _, _, v13, v15, l1, v12, ar40, br, ar5, work2, st3, ps, cur, tend, v16, i7, i8, i9, ar6,
-    fo, ar8, ps1, work3, tr, al, mv, pst, hloop, hch', hv13, ⟨v14, hv14, hv15⟩, hv12, hpr, htr, hv16, hsrc, ?_⟩
+    fo, ar8, ps1, work3, tr, al, mv, pst, sps, arS, stS, ps0, hsps, hap, hloop, hch', hv13, ⟨v14, hv14, hv15⟩, hv12, hpr, htr, hv16, hsrc, ?_⟩
   rcases fo with ⟨t, a⟩ | ⟨t⟩ | ⟨c, r⟩ | ⟨x⟩
   · -- `Edge t a`
     change (ite _ _ _) = _ at h

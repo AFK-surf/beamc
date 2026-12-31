@@ -226,7 +226,8 @@ theorem tgtAt_span (R : Reads) {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Are
         y.1.nodes.val <+: b.nodes.val := by
   obtain ⟨a, w, h, -⟩ := hA
   obtain ⟨hpc, hpx, hseg, hk, ar4, w1, st, stM, env, rd, lits, bf, ar3, br, ar5, w2, st3, ps, cur,
-    tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, trs, al, hsr, hal, hsm, hloop, -, -, -, hbf, hpr, htr, -⟩ :=
+    sp, ar4s, st2s, ps0, tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, trs, al,
+    hsr, hal, hsm, hsp, hasp, hloop, -, -, -, hbf, hpr, htr, -⟩ :=
     path_valid_start h
   obtain ⟨hpc', hs', r⟩ := ht
   obtain ⟨n, stp, e, -, hw⟩ := path_loop1_walk hloop
@@ -236,10 +237,10 @@ theorem tgtAt_span (R : Reads) {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Are
     unfold CurRun
     simpa using r
   have hlen := walk_length hw rfl c0
-  refine ⟨ar4, ar5, (path_loop1_noNew R hloop).2, fun i hi => ?_⟩
+  refine ⟨ar4s, ar5, (path_loop1_noNew R hloop).2, fun i hi => ?_⟩
   obtain ⟨y, psi, w1', hr, g⟩ := walk_at hw (fun _ k hk => by cases hk) i (by omega)
-  exact ⟨y, psi, lits, ⟨hpc, hpx, hseg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, al, hsr, hal, hpr, htr, hsm, hbf,
-    w1'⟩, hr, (walkRun_grow R BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows
+  exact ⟨y, psi, lits, ⟨hpc, hpx, hseg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al,
+    hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, w1'⟩, hr, (walkRun_grow R BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows
       (barGrows BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows) w1' (.inl hr)).1, g.1⟩
 
 /-- **Between two running states of one walk no value node is interned.** -/
@@ -275,8 +276,8 @@ theorem event_noNew (R : Reads) {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Ar
   have g1 := iter_grow hi (good_of_event hte)
   have g2 := tgt_event_grow (barGrows BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows) hte
   have t2 : TgtAt X pi ci ar0 w0 (i + 1) (ar2, st2, cur2, .Bad certcheck_mach.CM_SEGMENT, true) ps' lits := by
-    obtain ⟨a1, a2, a3, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, al, b1, b2, b3, b4, b5, b6, hw⟩ := ht
-    exact ⟨a1, a2, a3, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, al, b1, b2, b3, b4, b5, b6, (hw.iter hi).event hte⟩
+    obtain ⟨a1, a2, a3, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, b1, b2, b3, b4, b5, b6, b7, b8, hw⟩ := ht
+    exact ⟨a1, a2, a3, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, b1, b2, b3, b4, b5, b6, b7, b8, (hw.iter hi).event hte⟩
   have nn := tgtAt_noNew R hA ct (by omega) hlt ht t2 (BeamcProofs.RouteB.Checker.Walk.iter_running hi) rfl
     (g1.1.trans g2.1)
   exact nn.split (BeamcProofs.CertCheck.Coh.wArena_prefix g1.1) (BeamcProofs.CertCheck.Coh.wArena_prefix g2.1)

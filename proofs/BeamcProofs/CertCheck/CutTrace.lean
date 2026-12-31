@@ -196,6 +196,29 @@ theorem tgt_event_some {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.
     unfold certcheck_mach.path_check.tgt_event
     cases ev' with
     | End stp e' => exact absurd rfl (hne stp e')
+    | Barrier step op imm args =>
+      simp only
+      apply avoid_bind; intro i
+      apply avoid_bind; intro ss
+      apply avoid_bind; intro nres
+      apply avoid_bind; intro _
+      apply avoid_bind; intro _
+      apply avoid_bind; intro _
+      apply avoid_bind; intro _
+      apply avoid_bind; intro ⟨b, ar2, st1, cur1⟩
+      apply avoid_ite
+      · apply avoid_bind; intro _
+        apply avoid_bind; intro _
+        apply avoid_bind; intro b1
+        apply avoid_bind; intro _
+        apply avoid_ite
+        · apply avoid_bind; intro _; apply avoid_bind; intro _; apply avoid_bind; intro _
+          apply avoid_bind; intro _
+          exact avoid_ok (by simp)
+        · apply avoid_bind; intro _; apply avoid_bind; intro _; apply avoid_bind; intro _
+          apply avoid_bind; intro _
+          exact avoid_ok (by simp)
+      · exact avoid_ok (by simp)
     | _ => avoid_tac
   cases ev with
   | End stp e' =>
@@ -436,6 +459,8 @@ theorem finishBarrier_grow (bgc : BarrierGcGrowsP) {ar ar' : BeamcCore.Opt.ssa_s
           obtain ⟨-, rfl, -, -⟩ := e
           exact g1
         · change (Std.bind _ _) = _ at h
+          peel_bind h as nc
+          peel_bind h as st2a
           peel_bind h as st2
           peel_bind h as cm
           peel_bind h as v
@@ -473,6 +498,17 @@ theorem tgt_event_loop0_fields {ps : certcheck_mach.path_check.P} {step : Std.U3
     simp at step
   · ok_inj step; subst step; exact ⟨rfl, rfl, rfl, rfl⟩
 
+private theorem apply_src_projs_keep {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st st' : certcheck_mach.MState} {ps ps' : certcheck_mach.path_check.P} {at_ : Std.U32}
+    (h : certcheck_mach.path_check.apply_src_projs ar st ps at_ = ok (ar', st', ps')) :
+    ps'.env = ps.env ∧ ps'.readable = ps.readable ∧ ps'.next_pair = ps.next_pair ∧
+      ps'.decided = ps.decided := by
+  unfold certcheck_mach.path_check.apply_src_projs at h
+  obtain ⟨⟨ar1, st1, v⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨-, -, rfl⟩ := e; exact ⟨rfl, rfl, rfl, rfl⟩
+
 /-- **`tgt_event` keeps the src environment, readable set and decisions.** -/
 theorem tgt_event_keep {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.seg.Segment}
     {st : certcheck_mach.MState} {ps : certcheck_mach.path_check.P} {cur : certcheck_mach.Cursor}
@@ -487,7 +523,7 @@ theorem tgt_event_keep {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.
     peel_bind h as i
     peel_bind h as ss
     peel_bind h as nres
-    peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', vals⟩ with h0
+    peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', v9', v10', vals⟩ with h0
     have k := tgt_event_loop0_fields h0
     simp only at k
     obtain ⟨rfl, rfl, rfl, rfl⟩ := k

@@ -135,6 +135,7 @@ theorem iter_grows_v (R : Reads) (s : opt_verify.seg.Segment) (choices : Slice U
       · obtain rfl : b1 = true := by assumption
         obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         have e := Result.ok_injective h
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
         obtain ⟨rfl, rfl, -, -, -⟩ := e
@@ -321,6 +322,67 @@ theorem tgt_event_loop1_grow {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {nres : Std.
       simp at step
     · ok_inj step; subst step; exact hg
 
+private theorem apply_src_projs_grow {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st st' : certcheck_mach.MState} {ps ps' : certcheck_mach.path_check.P} {at_ : Std.U32}
+    (h : certcheck_mach.path_check.apply_src_projs ar st ps at_ = ok (ar', st', ps')) :
+    Grow (ar, st) (ar', st') := by
+  unfold certcheck_mach.path_check.apply_src_projs at h
+  obtain ⟨⟨ar1, st1, v⟩, hl, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨rfl, rfl, -⟩ := e
+  unfold certcheck_mach.path_check.apply_src_projs_loop at hl
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun y => Grow (ar, st) (y.1, st))
+    (fun y => Grow (ar, st) (y.1, st)) ?_ ?_ _ _ ⟨List.prefix_refl _, id⟩ hl
+  · rintro ⟨a, s, ws, kl, i⟩ x' hg step
+    unfold certcheck_mach.path_check.apply_src_projs_loop.body at step
+    dsimp only at step
+    split at step
+    · peel_bind step as p
+      peel_bind step as ⟨a1, s1, ws1, kl1⟩ with hbr
+      peel_bind step as i1
+      ok_inj step; subst step
+      split at hbr
+      · peel_bind hbr as bk
+        peel_bind hbr as ⟨s2, w1⟩
+        change (if (w1 != ssa_sym.sym.NONE) = true then _ else _) = ok (a1, s1, ws1, kl1) at hbr
+        split at hbr
+        · peel_bind hbr as b
+          peel_bind hbr as v3
+          peel_bind hbr as b1
+          peel_bind hbr as v4
+          peel_bind hbr as v5
+          peel_bind hbr as i1'
+          obtain ⟨⟨k, a2⟩, himm, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
+          obtain ⟨⟨ad, a3⟩, hadd, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
+          obtain ⟨⟨l, a4⟩, hint, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
+          peel_bind hbr as v6
+          have e := Result.ok_injective hbr
+          simp only [Prod.mk.injEq] at e
+          obtain ⟨rfl, -, -, -⟩ := e
+          have g1 := BeamcProofs.CertCheck.AddSound.imm_grows himm
+          have g2 := BeamcProofs.CertCheck.AddSound.add_sound (ρ := fun _ => 0) hadd
+          have g3 := BeamcProofs.CertCheck.AddSound.intern_grows hint
+          exact grow_trans hg ⟨g1.1.trans (g2.1.trans g3.1), fun h => g3.2 (g2.2.1 (g1.2 h))⟩
+        · peel_bind hbr as kl2
+          have e := Result.ok_injective hbr
+          simp only [Prod.mk.injEq] at e
+          obtain ⟨rfl, -, -, -⟩ := e; exact hg
+      · have e := Result.ok_injective hbr
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨rfl, -, -, -⟩ := e; exact hg
+    · simp at step
+  · rintro ⟨a, s, ws, kl, i⟩ y hg step
+    unfold certcheck_mach.path_check.apply_src_projs_loop.body at step
+    dsimp only at step
+    split at step
+    · peel_bind step as p
+      peel_bind step as ⟨a1, s1, ws1, kl1⟩
+      peel_bind step as i1
+      simp at step
+    · ok_inj step; subst step; exact hg
+
 /-- **An accepted event only grows the arena** (a barrier: its result nodes, then
 `finish_barrier`; every other event keeps the arena). -/
 theorem tgt_event_grow (bar : BarGrows) {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
@@ -368,8 +430,16 @@ theorem tgt_event_grow (bar : BarGrows) {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Aren
         ok_inj h; subst h
         exact fin (Prod.mk.inj (Prod.mk.inj hr).2).1
       · peel_bind h; peel_bind h; peel_bind h; peel_bind h
-        ok_inj h; subst h
-        exact fin (Prod.mk.inj (Prod.mk.inj hr).2).1
+        have e := Result.ok_injective h
+        rw [Prod.mk.injEq] at e
+        obtain ⟨-, e2⟩ := e
+        rw [Prod.mk.injEq] at e2
+        obtain ⟨rfl, e3⟩ := e2
+        rw [Prod.mk.injEq] at e3
+        obtain ⟨rfl, -⟩ := e3
+        subst hb
+        subst hr
+        exact grow_trans (tgt_event_loop1_grow (st := st) hl) (bar _ _ _ _ _ _ _ _ _ _ hf)
     · ok_inj h
       exact absurd h.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])
   | Branch step cond taken =>

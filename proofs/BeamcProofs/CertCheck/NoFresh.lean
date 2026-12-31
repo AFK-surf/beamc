@@ -313,8 +313,14 @@ theorem mapGetElements_key {ds pa : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {t : 
         obtain ⟨⟨c1, p1⟩, hser, hk1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk1
         have hc1 : c1 = 11#u32 := by
           unfold encode.serialize_prim at hser
-          simp only [Result.ok.injEq, Prod.mk.injEq] at hser
-          exact hser.1.symm
+          obtain ⟨i0, hi0, hser⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hser
+          have hi0' : i0 = 11#u32 := by
+            unfold ssa.prim_opcode at hi0
+            have := (Result.ok_injective hi0).symm
+            simpa [ssa.PRIM_MAP_GET_ELEMENTS] using this
+          have hser' := Result.ok_injective hser
+          simp only [Prod.mk.injEq] at hser'
+          exact hser'.1.symm.trans hi0'
         subst hc1
         obtain ⟨i1, hi1, hk1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk1
         obtain ⟨k0, hk0, hk1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk1
@@ -865,20 +871,25 @@ theorem noFresh_of_accepted_notMapFail {World : Type} (R0 : BeamcProofs.SsaSym.W
   obtain ⟨-, hpairE⟩ := hall nbE
   -- extract paired_results call from TgtAt
   have ht_copy := ht
-  obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, trs, al, -, -, hpr, -, hsm, -, hw⟩ := ht
+  obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, -, -, hpr, -, hsm, -, -, hasp, hw⟩ := ht
+  obtain ⟨p4s, -, -, ⟨ws0, hps0⟩⟩ := apply_src_projs_fields hasp
   have hbr : psT.bar_res = br := by
-    simpa [startP] using BeamcProofs.CertCheck.ResVal.walkRun_barRes hw
+    simpa [startP, hps0] using BeamcProofs.CertCheck.ResVal.walkRun_barRes hw
   rw [hbr] at he
   obtain ⟨g34, hallOrMap⟩ := paired_results_allVal_or_map hpr
-  have no4 : ar4.overflow = false :=
-    BeamcProofs.CertCheck.LiveWalk.ovf_of_grows
-      (walkRun_grow R0 gcG (barGrows gcG) ((hw.iter hi).event hte) (.inl rfl)) fa2.2.2.1
+  have no4 : ar4.overflow = false := by
+    cases h0 : ar4.overflow
+    · rfl
+    · exfalso
+      obtain ⟨-, o4s, -, -⟩ := apply_src_projs_fields hasp
+      have := (walkRun_grow R0 gcG (barGrows gcG) ((hw.iter hi).event hte) (.inl rfl)).2 (o4s h0)
+      rw [fa2.2.2.1] at this; cases this
   rcases hallOrMap e he with hAV | ⟨idx, ts, ss, b, k, sb, ds, pa, po, tf, hq, he1, hsr, hsb, hrow⟩
   · rcases hAV with ho4 | hvals
     · rw [ho4] at no4; cases no4
     · obtain ⟨kv, hkv⟩ := hvals t ht_in
       have pre4 : ar4.nodes.val <+: ar.nodes.val :=
-        (walkRun_grow R0 gcG (barGrows gcG) (WalkRun.iter hw hi) (.inr fun _ h => by cases h)).1
+        p4s.trans (walkRun_grow R0 gcG (barGrows gcG) (WalkRun.iter hw hi) (.inr fun _ h => by cases h)).1
       have hval : ar.nodes.val[t.val]? = some (.Val kv) :=
         BeamcProofs.CertCheck.AddSound.prefix_getElem? pre4 hkv
       rw [hval] at hfresh
@@ -940,7 +951,7 @@ theorem noFresh_of_accepted_notMapFail {World : Type} (R0 : BeamcProofs.SsaSym.W
       unfold CurRun; simpa [BeamcProofs.Ssa.deref_val] using crun
     have hpwS : psS0.bars.val.Pairwise (fun a b => a.step.val < b.step.val) := by
       rw [show psS0.bars = psET.bars from congrArg (·.1) hlogT]
-      exact bars_pairwise_lt sf wET rfl cr0 rfl
+      exact bars_pairwise_lt sf wET rfl cr0 (by simp [startP, hps0])
     have hidx_eq : idx = psT.bars.val.length := by
       have hpw := List.pairwise_iff_getElem.mp hpwS
       obtain ⟨h1, e1⟩ := List.getElem?_eq_some_iff.mp hb'
@@ -1367,14 +1378,19 @@ theorem mapGet_shape_of_accepted {World : Type} (R0 : BeamcProofs.SsaSym.W.Reads
   have nbE : ∀ e', fo ≠ .Bad e' := fun e' he' => src_walk_nv hwalk (hbad e' he' ▸ he')
   obtain ⟨-, hpairE⟩ := hall nbE
   have ht_copy := ht
-  obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, trs, al, -, -, hpr, -, hsm, -, hw⟩ := ht
+  obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, -, -, hpr, -, hsm, -, -, hasp, hw⟩ := ht
+  obtain ⟨p4s, -, -, ⟨ws0, hps0⟩⟩ := apply_src_projs_fields hasp
   have hbr : psT.bar_res = br := by
-    simpa [startP] using BeamcProofs.CertCheck.ResVal.walkRun_barRes hw
-  have no4 : ar4.overflow = false :=
-    BeamcProofs.CertCheck.LiveWalk.ovf_of_grows
-      (walkRun_grow R0 gcG (barGrows gcG) ((hw.iter hi).event hte) (.inl rfl)) fa2.2.2.1
+    simpa [startP, hps0] using BeamcProofs.CertCheck.ResVal.walkRun_barRes hw
+  have no4 : ar4.overflow = false := by
+    cases h0 : ar4.overflow
+    · rfl
+    · exfalso
+      obtain ⟨-, o4s, -, -⟩ := apply_src_projs_fields hasp
+      have := (walkRun_grow R0 gcG (barGrows gcG) ((hw.iter hi).event hte) (.inl rfl)).2 (o4s h0)
+      rw [fa2.2.2.1] at this; cases this
   have pre4 : ar4.nodes.val <+: ar.nodes.val :=
-    (walkRun_grow R0 gcG (barGrows gcG) (WalkRun.iter hw hi) (.inr fun _ h => by cases h)).1
+    p4s.trans (walkRun_grow R0 gcG (barGrows gcG) (WalkRun.iter hw hi) (.inr fun _ h => by cases h)).1
   -- bars in `psS0.bars` have strictly increasing `step`
   obtain ⟨_, _, arET, stET, curET, stpET, eET, psET, runT, hlogT, -, -, -⟩ := tgt_rest R0 ht_copy hy hs
   obtain ⟨nET, wET⟩ := BeamcProofs.CertCheck.CutWalk.walkRun_append_mstep runT hw
@@ -1384,7 +1400,7 @@ theorem mapGet_shape_of_accepted {World : Type} (R0 : BeamcProofs.SsaSym.W.Reads
     unfold CurRun; simpa [BeamcProofs.Ssa.deref_val] using crun
   have hpwS : psS0.bars.val.Pairwise (fun a b => a.step.val < b.step.val) := by
     rw [show psS0.bars = psET.bars from congrArg (·.1) hlogT]
-    exact bars_pairwise_lt sf wET rfl cr0 rfl
+    exact bars_pairwise_lt sf wET rfl cr0 (by simp [startP, hps0])
   -- `PairedKey` at `psE` gives `uniq` on `e.1` across `px.pairs`
   obtain ⟨s0, np0, nb0⟩ := srcStart_zero hs
   have hpk_uniq : ∀ (i1 i2 : Nat) (x1 x2 : Std.U32),

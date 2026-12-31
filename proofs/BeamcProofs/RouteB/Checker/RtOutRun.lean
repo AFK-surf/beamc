@@ -884,6 +884,8 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
       exact this hopB
     have T := barTgt_run R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H hcop np named ha BS
       (Nat.le_of_lt hlt) hin' trav' cb (cb.rootsMove coll) (hv.imp id fun h => ⟨h.1, resN (eo.trans h.2)⟩) resTy notMap
+      (BeamcProofs.RouteB.Checker.BarTgtRun.barStackOk_of_here S cs hereS fk
+        (fun _ => cs.run.depth.callFunc _ _ _ _ hopP))
     exact ⟨T, fun bar hbar => held_here R0 S hg H hcop np ha BS T.1.pc hbar notMap⟩
   -- the homes
   have homes : ∀ r ∈ P.arch.csrs, homeCsr P.arch P.prog (R.T.st k.1) r = eC r := by

@@ -68,6 +68,7 @@ theorem segSound_gc_callRt {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : S
         MfIn Arch.x86.csrs P s.func mf → s.m.pc = c.pos.val →
         safepoint ≠ opt_verify.seg.NONE → opt_verify.seg.Loc.Reg opt_verify.seg.NONE ∉ roots.val →
         ∀ {Zn Zn' : Zones} {ar1 : Arena} {st1 st' : Coh.MState}
+          {pin' : Nat → Option (BitVec 64)}
           {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {PE PE' : WEnv → Prop}
           {en : Bool} {sv : alloc.vec.Vec opt_verify.seg.Loc},
         certcheck_mach.with_csrs (alloc.vec.Vec.deref kept) = ok sv →
@@ -82,13 +83,14 @@ theorem segSound_gc_callRt {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : S
               s'.read l = g (s.read l)) →
           HeapZone Zn' ar1 st1 st' E ρ g) →
         HomesAt Arch.x86 P s en Zn ar1 st1 PE → CsrHomesHeld Arch.x86 ar1 st1 en →
-        (∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E → E.valNode = vn →
+        (∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E → BeamcProofs.CertCheck.Walk.Pinned pin' ar1.nodes.val.length ρ → E.valNode = vn →
+          BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 → E.view.Le (heapView Arch.x86 P s) →
           PE' { E with view := heapView Arch.x86 P s', epoch := st'.epoch.val,
                        csr := fun k => some (homeCsr Arch.x86 P s' k),
                        live := GcLiveAt en (Reads.ofState s.m) (alloc.vec.Vec.deref roots) ar1 E ρ }) →
         Zn'.stack = Zn.stack → Zn'.ctx = Zn.ctx → en = true →
         GcSite Zn Zn' (Reads.ofState s.m) (Reads.ofState s'.m) (heapView Arch.x86 P s)
-          (heapView Arch.x86 P s') vn (alloc.vec.Vec.deref roots) (alloc.vec.Vec.deref sv) ar1 st1 st'
+          (heapView Arch.x86 P s') (pin := pin') vn (alloc.vec.Vec.deref roots) (alloc.vec.Vec.deref sv) ar1 st1 st'
           (homeCsr Arch.x86 P s') en PE PE' := by
   have h := c.eq
   rw [hr] at h
@@ -102,7 +104,7 @@ theorem segSound_gc_callRt {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : S
   cases hkG
   refine ⟨rfl, rfl, rfl, hw, hsp, hg, ?_⟩
   intro abi P runtime signals row s s' tr sat hc hres hws xg hin hpc hn noNone
-    Zn Zn' ar1 st1 st' vn PE PE' en sv hsv wf pre no pin heapZone hm held frame zStack zCtx hEn
+    Zn Zn' ar1 st1 st' pin' vn PE PE' en sv hsv wf pre no pin heapZone hm held frame zStack zCtx hEn
   have refused : ¬ (roots.val = [.Reg opt_verify.seg.NONE]) := by
     intro e; rw [e] at noNone; exact noNone (List.mem_singleton_self _)
   have hf : Framed mf safepoint c.sp := by
@@ -477,6 +479,7 @@ theorem segSound_gc_stub {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Sli
         Separated Arch.x86 abi s → s.stackLo.toNat ≤ (s.m.regs Arch.x86.spReg).toNat →
         opt_verify.seg.Loc.Reg opt_verify.seg.NONE ∉ roots.val →
         ∀ {Zn Zn' : Zones} {ar1 : Arena} {st1 st' : Coh.MState}
+          {pin' : Nat → Option (BitVec 64)}
           {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {PE PE' : WEnv → Prop}
           {en : Bool} {sv : alloc.vec.Vec opt_verify.seg.Loc},
         certcheck_mach.with_csrs (alloc.vec.Vec.deref kept) = ok sv →
@@ -492,13 +495,15 @@ theorem segSound_gc_stub {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Sli
               s'.read l = g (s.read l)) →
           HeapZone Zn' ar1 st1 st' E ρ g) →
         HomesAt Arch.x86 P { s with m := m0 } en Zn ar1 st1 PE → CsrHomesHeld Arch.x86 ar1 st1 en →
-        (∀ E ρ φ, Coh Zn (Reads.ofState m0) ar1 st1 E ρ φ → PE E → E.valNode = vn →
+        (RootsAt abi P row s s' (Reads.ofState m0) (Reads.ofState mF) Zn ar1 st1 PE (alloc.vec.Vec.deref roots) →
+          ∀ E ρ φ, Coh Zn (Reads.ofState m0) ar1 st1 E ρ φ → PE E → BeamcProofs.CertCheck.Walk.Pinned pin' ar1.nodes.val.length ρ → E.valNode = vn →
+          BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 → E.view.Le (heapView Arch.x86 P s) →
           PE' { E with view := heapView Arch.x86 P s', epoch := st'.epoch.val,
                        csr := fun k => some (homeCsr Arch.x86 P { s' with m := mF } k),
                        live := GcLiveAt en (Reads.ofState m0) (alloc.vec.Vec.deref roots) ar1 E ρ }) →
         Zn'.stack = Zn.stack → Zn'.ctx = Zn.ctx → en = true →
         GcSite Zn Zn' (Reads.ofState m0) (Reads.ofState mF) (heapView Arch.x86 P s)
-          (heapView Arch.x86 P s') vn (alloc.vec.Vec.deref roots) (alloc.vec.Vec.deref sv) ar1 st1 st'
+          (heapView Arch.x86 P s') (pin := pin') vn (alloc.vec.Vec.deref roots) (alloc.vec.Vec.deref sv) ar1 st1 st'
           (homeCsr Arch.x86 P { s' with m := mF }) en PE PE' ∧
         ∀ r ∈ Arch.x86.csrs,
           homeCsr Arch.x86 P { s with m := m0 } r = homeCsr Arch.x86 P s r ∧
@@ -531,7 +536,7 @@ theorem segSound_gc_stub {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Sli
     hcE, hspE.symm.trans hspF, ?_⟩
   intro abi P runtime signals row s s' tr sat hcol hres hws xg a b m0 mF hpc0
     hpre hab hbc hpost hpcB hin sym hopS hframeIn hsp8 hcallers hsep hlo noNone
-    Zn Zn' ar1 st1 st' vn PE PE' en sv hsv wf pre no pin heapZone hm held frame' zStack zCtx hEn
+    Zn Zn' ar1 st1 st' pin' vn PE PE' en sv hsv wf pre no pin heapZone hm held frame' zStack zCtx hEn
   have hspR : Arch.x86.spReg = c.pB.ri.sp.val := (ri_x86 hri).2.1.symm
   have hargs : ArgsApart c.pB := argsApart_x86 hri
   have hla : LabelsAgree c.pB mf.ops.val := labelsAgree_of hlp below uniq

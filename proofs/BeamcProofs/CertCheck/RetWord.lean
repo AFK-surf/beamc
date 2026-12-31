@@ -166,8 +166,8 @@ theorem tgtAt_same {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : St
       WalkRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) x0 ps0 j y ps ∧
       WalkRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) x0 ps0 j' y' ps' := by
   unfold TgtAt at h h'
-  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hsm, hbf, hw⟩ := h
-  obtain ⟨_, _, _, w1', ar3', st', stM', env', rd', ar4', br', bf', tr', al', hsr', hal', hpr', htr', hsm', hbf', hw'⟩ := h'
+  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hw⟩ := h
+  obtain ⟨_, _, _, w1', ar3', st', stM', env', rd', ar4', br', bf', tr', sp', ar4s', st2s', ps0', al', hsr', hal', hpr', htr', hsm', hbf', hsp', hasp', hw'⟩ := h'
   obtain ⟨rfl, rfl, rfl, rfl, rfl, hl⟩ := startRun_det hsr hsr'
   obtain rfl := AliveRun.det hal hal'
   rw [hpr] at hpr'
@@ -176,7 +176,12 @@ theorem tgtAt_same {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : St
   rw [htr] at htr'; obtain rfl := Result.ok_injective htr'
   rw [hsm] at hsm'; obtain rfl := Result.ok_injective hsm'
   rw [hbf] at hbf'; obtain rfl := Result.ok_injective hbf'
-  rw [hl] at hw'
+  rw [hsp] at hsp'; obtain rfl := Result.ok_injective hsp'
+  rw [hl] at hasp'
+  rw [hasp] at hasp'
+  have easp := Result.ok_injective hasp'
+  simp only [Prod.mk.injEq] at easp
+  obtain ⟨rfl, rfl, rfl⟩ := easp
   exact ⟨_, _, rfl, hw, hw'⟩
 
 /-! ## The barrier that passes a value -/
@@ -269,7 +274,8 @@ theorem written_old (R : Reads) {s : opt_verify.seg.Segment} {ar1 ar' : Arena} {
     exact ⟨e, by rw [est'] at he; exact he, h1, h2⟩
   rcases hregs r y.val hr3 with ⟨ho, -⟩ | ⟨j, -, hjl, hw, ⟨-, hyv⟩ | ⟨-, hyv⟩⟩
   · exfalso
-    obtain ⟨ie, ve, -, -, est2⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hst2
+    obtain ⟨Tnk, -, -, hst2'⟩ := hst2
+    obtain ⟨ie, ve, -, -, est2⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hst2'
     have holdA : RegHolds stA r y.val := by
       obtain ⟨e, he, h1, h2⟩ := ho
       exact ⟨e, by rw [est2] at he; exact he, h1, h2⟩
@@ -317,12 +323,14 @@ theorem placed_old (R : Reads) {s : opt_verify.seg.Segment} {ar1 ar' : Arena} {s
       rcases BeamcProofs.CertCheck.BarResPin.barrierGc_cases R hg with ⟨_, _, arB, stB, out⟩ | ⟨hc0, h1, h2⟩
       · obtain ⟨vv, T, G, Z, Mv, Pa, C, -, -, ch, -, -, hcar, fgB, -, -, -, -, -, -, base⟩ := out
         have gB : Grow (arB, stB) (ar', st') := grow_trans (b := (arA, stA)) ⟨fgB.1, fgB.2.1⟩ gA
-        have noB : arB.overflow = false := (BeamcProofs.CertCheck.Walk.facts_back' gB fa).2.2.1
+        have faB := BeamcProofs.CertCheck.Walk.facts_back' gB fa
+        have noB : arB.overflow = false := faB.2.2.1
+        have hblB : arB.nodes.val.length ≤ 4294967295 := faB.2.2.2.1
         have pre : ar1.nodes.val <+: arB.nodes.val := ch.1.1.1
-        rcases hcar rfl e he with ⟨-, -, hwr, -⟩ | ⟨-, -, r, -, -, hn'⟩ | ⟨hen, -⟩ | ⟨-, -, -, -, hfr⟩
-        · obtain ⟨e', he', heq⟩ := hwr noB
+        rcases hcar rfl e he with ⟨-, -, hwr, -⟩ | ⟨-, -, ⟨r, -, -, hn'⟩, -⟩ | ⟨hen, -⟩ | ⟨-, -, -, -, hfr⟩
+        · obtain ⟨e', he', heq, -⟩ := hwr noB
           rw [← heq]
-          exact key gB pre _ ((base L (fun _ => ba) cov).2 _ (.inl (.inr (.inl ⟨e', he', .inr rfl⟩))))
+          exact key gB pre _ ((base.1 L (fun _ => ba) cov).2 _ (.inl (.inr (.inl ⟨e', he', .inr rfl⟩))))
         · intro hey
           have h3 := hn' noB
           rw [hey, BeamcProofs.CertCheck.SegStep.wArena_plain
@@ -350,16 +358,18 @@ theorem BarAt.one {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : Std
   have g1 : Grow (ar, st) (ar2, st2) :=
     tgt_event_grow (barGrows BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows) hte
   have no2 : ar2.overflow = false := fa.2.2.1
-  obtain ⟨vals, ar1, res, terms, hvals, l1, -, hfin, _, _, nres, _, -, -, -, -, -, hl, -⟩ :=
+  obtain ⟨vals, ar1, res, terms, ⟨hvals, l1, -, hfin, _, _, nres, _, _, -, -, -, -, hl, -⟩⟩ :=
     BeamcProofs.CertCheck.EventBarrier.barParts_of hte
+  have hregsB : st2.regs = st2.regs := rfl
   obtain ⟨stp, ws, c, arA, stA, stN, vt, st3, run⟩ := finish_barrier_spec1 hfin
     (fun _ _ _ _ _ _ hg => BeamcProofs.CertCheck.BarrierSorted.barrierGc_sorted reads0 hg ba.1)
   have gF : Grow (ar1, st) (ar2, st2) :=
     finishBarrier_grow BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows.2 hfin
+  have noB : ar2.overflow = false := no2
   have no1 : ar1.overflow = false := by
     cases ho : ar1.overflow with
     | false => rfl
-    | true => rw [gF.2 ho] at no2; cases no2
+    | true => rw [gF.2 ho] at noB; cases noB
   have ba1 : Below (ar1, st) :=
     ⟨ba.1, fun r x hr => lt_of_lt_of_le (ba.2.1 r x hr) l1.1.length_le,
       ba.2.2.imp id fun hf => lt_of_lt_of_le hf l1.1.length_le⟩
@@ -370,14 +380,18 @@ theorem BarAt.one {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : Std
   -- the event's paired values are distinct
   have nd : vals.val.Nodup := by
     unfold TgtAt at ht
-    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, -, -, hpr, -, hsm, -, hw⟩ := ht
+    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, -, -, hpr, -, hsm, -, -, hasp, hw⟩ := ht
+    obtain ⟨p4s, o4s, -, ⟨ws0, hps0⟩⟩ := apply_src_projs_fields hasp
     obtain ⟨z, q, wz, rz, gz, -⟩ := run_between rfl j y psT hw hy 0 (Nat.zero_le _)
     obtain ⟨rfl, rfl⟩ := WalkRun.zero wz rfl
     have no4 : ar4.overflow = false := by
       cases ho : ar4.overflow with
       | false => rfl
-      | true => rw [g1.2 (g0.2 (gz.2 ho))] at no2; cases no2
-    exact BeamcProofs.CertCheck.BarResNew.vals_nodup hw hpr no4 hvals
+      | true => rw [g1.2 (g0.2 (gz.2 (o4s ho)))] at no2; cases no2
+    rcases hvals with h0 | ⟨e, he, -, rfl⟩
+    · rw [h0]; exact List.nodup_nil
+    · rw [BeamcProofs.CertCheck.ResVal.walkRun_barRes hw, hps0] at he
+      exact BeamcProofs.CertCheck.PairedVal.paired_results_nodup hpr no4 e he
   have ndR : ∀ m1 m2 (h1 : m1 < (alloc.vec.Vec.deref res).val.length)
       (h2 : m2 < (alloc.vec.Vec.deref res).val.length),
       (alloc.vec.Vec.deref res).val[m1] = (alloc.vec.Vec.deref res).val[m2] →
@@ -396,8 +410,11 @@ theorem BarAt.one {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : Std
     | ctx off => obtain ⟨e, -, -, hex⟩ := hr; exact ⟨_, hex⟩
   have cov1 : Cov L ar1 st := cov.mono ⟨l1.1, l1.2.1⟩
   have hv' := BeamcProofs.CertCheck.AddSound.prefix_getElem? l1.1 hv
-  obtain ⟨j1, hj1, hw1, hv1⟩ := placed_old reads0 run fa ba1 hold cov1 hL hv' hr
-  obtain ⟨j2, hj2, hw2, hv2⟩ := placed_old reads0 run fa ba1 hold cov1 hL hv' hr'
+  have faB : Facts ar2 := fa
+  have hrB : Has (wArena ar2) st2 r u.val := hr
+  have hrB' : Has (wArena ar2) st2 r' u.val := hr'
+  obtain ⟨j1, hj1, hw1, hv1⟩ := placed_old reads0 run faB ba1 hold cov1 hL hv' hrB
+  obtain ⟨j2, hj2, hw2, hv2⟩ := placed_old reads0 run faB ba1 hold cov1 hL hv' hrB'
   obtain ⟨m, mono⟩ := run.2.2.2.2.2.2.2.2.2.2.1
   have hnn : ws.val[j1].val ≠ ssa_sym.sym.NONE := by
     intro hn
@@ -604,7 +621,7 @@ theorem barrier_finish {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : c
   peel_bind h as i
   peel_bind h as ss
   peel_bind h as nres
-  peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', v9t, v10g, isLo, isHi, v11a, vmv, vps, vsd, vals⟩ with h0
+  peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', v9t, v10g, isLo, isHi, v11a, vmv, vps, vsd, vsp, vspw, vals⟩ with h0
   have hv : vals.val = [] ∨ ∃ e ∈ ps.bar_res.val, e.1 = step ∧ e.2 = vals := by
     simpa using BeamcProofs.CertCheck.TgtBarrier.loop0_vals h0 (.inl rfl)
   have k := BeamcProofs.CertCheck.WalkRecord.loop0_log h0
@@ -672,14 +689,23 @@ theorem result_held {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : S
   subst hbar
   have gc := BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows
   have gF : Grow (ar1, st) (ar2, st2) := finishBarrier_grow gc.2 hfin
-  have no1 : ar1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gF fa.2.2.1
+  have noB : ar2.overflow = false := fa.2.2.1
+  have no1 : ar1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gF noB
   have resV : BeamcProofs.CertCheck.ResVal.ResVal psT ar := by
     unfold TgtAt at ht
-    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, -, -, hpr, -, hsm, -, hw⟩ := ht
+    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, -, -, hpr, -, hsm, -, -, hasp, hw⟩ := ht
+    obtain ⟨p4s, o4s, -, ⟨ws0, hps0⟩⟩ := apply_src_projs_fields hasp
     have no4 : ar4.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows
-      (walkRun_grow reads0 gc (barGrows gc) ((hw.iter hi).event hte) (.inl rfl)) fa.2.2.1
-    exact BeamcProofs.CertCheck.ResVal.resVal_run reads0 gc (WalkRun.iter hw hi) (.inr fun _ h => by cases h)
-      (BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := startP env rd lits bf br tr al) rfl hpr no4)
+      (BeamcProofs.CertCheck.LiveWalk.grows_trans ⟨p4s, o4s⟩
+        (walkRun_grow reads0 gc (barGrows gc) ((hw.iter hi).event hte) (.inl rfl))) fa.2.2.1
+    have h0 : BeamcProofs.CertCheck.ResVal.ResVal ps0 ar4s := by
+      intro e he v hv
+      rw [hps0] at he
+      rcases BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := startP env rd lits bf br tr al) rfl hpr no4 e he v hv with
+        ⟨k, hk⟩ | ⟨j, hj⟩
+      · exact .inl ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? p4s hk⟩
+      · exact .inr ⟨j, BeamcProofs.CertCheck.AddSound.prefix_getElem? p4s hj⟩
+    exact BeamcProofs.CertCheck.ResVal.resVal_run reads0 gc (WalkRun.iter hw hi) (.inr fun _ h => by cases h) h0
   have small : ar1.nodes.val.length ≤ 4294967295 := gF.1.length_le.trans fa.2.2.2.1
   have nn : ∀ u ∈ (alloc.vec.Vec.deref res).val, u ≠ ssa_sym.sym.NONE := by
     intro u hu he

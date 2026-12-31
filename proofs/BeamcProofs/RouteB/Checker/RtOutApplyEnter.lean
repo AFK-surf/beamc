@@ -124,7 +124,8 @@ theorem resume_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunS
     (cb1 : CallContract.CallBack P.arch abiReal P.prog row (movePc (R.T.st k.1) cl.pos.val)
       (movePc t3 (cl.pos.val + 1)))
     (ent : (R.T.st k.1).entered = true) (top : t3.stackTop = (R.T.st k.1).stackTop)
-    (rows : P.prog.stackRoots g (cl.pos.val + 1) = P.prog.stackRoots g (cl.pos.val + 4)) :
+    (rows : P.prog.stackRoots g (cl.pos.val + 1) = P.prog.stackRoots g (cl.pos.val + 4))
+    (stOk : BeamcProofs.RouteB.Checker.BarTgtRun.BarStackOk P g cl.pos.val (R.T.st k.1)) :
     ResumeOk P abiReal R row ⟨g, c, chOf p (i + 1), homeCsr P.arch P.prog t3, pin, k0, k, t3,
       applyCont σ1 (slot (P.X g).entry dst)⟩ := by
   have F := S.fn g hg
@@ -250,7 +251,7 @@ theorem resume_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunS
     refine ⟨barTgt_core R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H (.inr ⟨_, hcop⟩) named ha BS
       (by omega : k.1 ≤ kr) hin' trav.1 pc (σv := movePc (R.T.st kr) (cl.pos.val + 1)) cbV
       (cbV.rootsMove S.ret.row.collects) seenV
-      (MachEv.heapView_congr rfl rfl rfl) rfl (.inl ⟨v, hv⟩) resTy notMap, fun bar hbar => ?_⟩
+      (MachEv.heapView_congr rfl rfl rfl) rfl (.inl ⟨v, hv⟩) resTy notMap stOk, fun bar hbar => ?_⟩
     rw [seenV]
     exact held_core R0 S hg H ha BS (R' := Reads.ofState (movePc (R.T.st kr) (cl.pos.val + 1)).m) rfl hbar notMap
   obtain ⟨σ2, tr2, σ', -, -, -, rfl, -, -, inv⟩ :=
@@ -515,6 +516,7 @@ theorem enter_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSt
       exact fun e => hn (by rw [e]; exact BeamcProofs.CertCheck.SegprodSound.seg_none_val)
   have resume := resume_function R0 S r x86 hg G B hmf frame epo pwo hI hp hx hl hk A ra run stop hcop named hr cRow p3
     cb1 (hereS.frames.entered upS) lims3.1 (AL.rows g hg ci _ cl A.call n hcop nT)
+    (BeamcProofs.RouteB.Checker.BarTgtRun.barStackOk_rt S cs hereS fk hopP)
   -- the run lands at the function's entry cut
   have hk2 : k'.2 = 0 := by
     rcases id hop with ⟨h, -⟩ | ⟨-, h, -⟩

@@ -224,12 +224,13 @@ theorem window_at (R : Reads) {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Beam
     (hk : ∀ x ∈ (X.cert.contracts.val[ci.val]).mach_locs.val, SimpleMean x.2)
     (hfacts : ∀ (hi : ci.val < X.cert.cut.inv.val.length), (X.cert.cut.inv.val[ci.val]).facts.val = []) :
     y.2.1.stack_lo = X.abi.stack_lo ∧ y.2.1.stack_hi = X.abi.stack_hi := by
-  obtain ⟨_, _, _, w1, ar3, st0, stM0, env, rd, ar4, br, bf, tr, al, hsr, -, -, -, hsm, -, hw⟩ := ht
+  obtain ⟨_, _, _, w1, ar3, st0, stM0, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, hsr, -, -, -, hsm, -, -, hasp, hw⟩ := ht
+  obtain ⟨-, -, ⟨_, _, _, hst2s⟩, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
   obtain ⟨-, l0, h0⟩ := StartWords.startRun_words hc hk hfacts hsr
   have hmf := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
   unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hmf
   obtain ⟨l1, h1⟩ := HomesWalk.walkRun_window R hw (.inl hy)
-  exact ⟨l1.trans (by rw [hmf]; exact l0), h1.trans (by rw [hmf]; exact h0)⟩
+  exact ⟨l1.trans (by rw [hst2s, hmf]; exact l0), h1.trans (by rw [hst2s, hmf]; exact h0)⟩
 
 set_option maxHeartbeats 1000000 in
 /-- **At an accepted path's edge the next cut's contract holds.** `σt` is the machine at the walk's last step, `σt'`
@@ -261,6 +262,9 @@ theorem edge_cut (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
     -- the certificate's contracts (CUT-POS, CUT-P-START)
     (hk : ∀ d (hd : d < X.cert.contracts.val.length), ∀ x ∈ (X.cert.contracts.val[d]).mach_locs.val, SimpleMean x.2)
     (hfacts : ∀ d (hd : d < X.cert.cut.inv.val.length), (X.cert.cut.inv.val[d]).facts.val = [])
+    (hlo0 : 0 ≤ X.abi.stack_lo.val)
+    (hlocs : ∀ d (hd : d < X.cert.contracts.val.length), ∀ x ∈ (X.cert.contracts.val[d]).mach_locs.val,
+      certcheck_mach.path_check.loc_in_stack X.abi x.1 = ok true)
     (hN : ∀ d (hd : d < X.cert.contracts.val.length), cutBlock X d = 0 →
       ∀ u, Named (X.cert.contracts.val[d]).mach_locs.val u → ∃ p ∈ X.entry, p.val = u)
     (typd : ∀ d (hd : d < X.cert.contracts.val.length), ∀ v, Named (X.cert.contracts.val[d]).mach_locs.val v →
@@ -348,7 +352,7 @@ theorem edge_cut (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
   refine ⟨he, S.md, by rw [hcb]; exact S.pc, hfunc, hpcc, by rw [hcb]; exact S.reach, S.safe, viewLe_refl _,
     by rw [hproc]; exact hctx, ?_⟩
   refine StartCoh.cut_run (vals := EdgeEnd.seenVal Es arE { psE with env := v16 }) (Es0 := Es) hdc (hk _ hdc)
-    (hfacts _) hloc hP S.names.2.2 (fun ar1 work work1 ar2 st2 env rd lits2 hsr _ => ?_) ?_ ?_
+    (hfacts _) hlo0 (hlocs _ hdc) hloc hP S.names.2.2 (fun ar1 work work1 ar2 st2 env rd lits2 hsr _ => ?_) ?_ ?_
   · obtain ⟨sw, l0, h0⟩ := StartWords.startRun_words hdc (hk _ hdc) (hfacts _) hsr
     exact region_at hc0.region zin' sep osep hP0.1.1.2.1.symm hP0.1.1.2.2.symm (l0.trans wlo.symm) (h0.trans whi.symm)
       sw.room sw.tags sw.ctx_slots

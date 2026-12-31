@@ -380,12 +380,16 @@ theorem WalkRun.seed {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
 theorem srcStart_seed {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
     {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
     (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) : psS0.seed.val = [] := by
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, lits, ar4, br, bf, tr, ar5, st3, ps, cur, tend, mem, ar6, st4,
-    heap, st5, heap0, st0, st6, room, al, -, -, -, -, -, -, hloop, -, -, -, -, -, -, rfl⟩ := hs
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, lits, ar4, br, bf, tr, sp, ar4s, st2s, ps0, ar5, st3, ps, cur, tend, mem, ar6, st4,
+    heap, st5, heap0, st0, st6, room, al, -, -, -, -, -, -, -, hasp, hloop, -, -, -, -, -, -, rfl⟩ := hs
+  have hsd : ps0.seed.val = [] := by
+    unfold certcheck_mach.path_check.apply_src_projs at hasp
+    obtain ⟨⟨_, _, _⟩, -, hasp⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hasp
+    have e := Result.ok_injective hasp; simp only [Prod.mk.injEq] at e; obtain ⟨-, -, rfl⟩ := e
+    rfl
   obtain ⟨n, stp, e, -, hw⟩ := path_loop1_walk hloop
   show ps.seed.val = []
-  rw [WalkRun.seed hw]
-  simp [startP]
+  rw [WalkRun.seed hw, hsd]
 
 /-- `tgt_event` preserves the record's stack bounds (`stack_lo`, `stack_hi`). -/
 theorem tgt_event_stack {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.seg.Segment}
@@ -492,10 +496,13 @@ theorem srcStart_stack {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.O
     {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
     (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) :
     psS0.stack_lo = X.abi.stack_lo ∧ psS0.stack_hi = X.abi.stack_hi := by
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, lits, ar4, br, bf, tr, ar5, st3, ps, cur, tend, mem, ar6, st4,
-    heap, st5, heap0, st0, st6, room, al, -, -, -, -, -, -, hloop, -, -, -, -, -, -, rfl⟩ := hs
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, lits, ar4, br, bf, tr, sp, ar4s, st2s, ps0, ar5, st3, ps, cur, tend, mem, ar6, st4,
+    heap, st5, heap0, st0, st6, room, al, -, -, -, -, -, -, -, hasp, hloop, -, -, -, -, -, -, rfl⟩ := hs
+  obtain ⟨-, -, -, ⟨ws, hps0⟩⟩ := apply_src_projs_fields hasp
   obtain ⟨n, stp, e, -, hw⟩ := path_loop1_walk hloop
-  exact WalkRun.stack hw
+  obtain ⟨hlo, hhi⟩ := WalkRun.stack hw
+  rw [hps0] at hlo hhi
+  exact ⟨hlo, hhi⟩
 
 /-- **The rest of the path's target walk**: from the walk's state `y` (index `i`) to its `End`, whose
 record is the src walk's log. The record at `y` is well formed for `y`'s epoch (`RecOk`). -/
@@ -515,10 +522,11 @@ theorem tgt_rest (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
       Log psS0 = Log psE ∧ arE.nodes.val <+: arS0.nodes.val ∧ RecOk y.2.1.epoch.val psT ∧
       psS0.next_bar.val = psS0.next_pair.val := by
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hsm, hbf, hw⟩ := ht
-  obtain ⟨hpc', hpx', hsg', w1', ar3', st', stM', env', rd', lits', ar4', br', bf', tr', ar5, st3, ps, cur,
-    tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, al', hsr', hal', hpr', htr', hsm', hbf', hloop, hmem, hh1,
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hw⟩ := ht
+  obtain ⟨hpc', hpx', hsg', w1', ar3', st', stM', env', rd', lits', ar4', br', bf', tr', sp', ar4s', st2s', ps0', ar5, st3, ps, cur,
+    tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, al', hsr', hal', hpr', htr', hsm', hbf', hsp', hasp', hloop, hmem, hh1,
     hst0, hh2, hrm, rfl, rfl⟩ := hs
+  obtain ⟨-, -, ⟨ts, tg, sz, hst2s⟩, ⟨ws, hps0⟩⟩ := apply_src_projs_fields hasp
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := startRun_det hsr' hsr
   obtain rfl := AliveRun.det hal hal'
   rw [hpr] at hpr'
@@ -527,6 +535,11 @@ theorem tgt_rest (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
   rw [htr] at htr'; obtain rfl := Result.ok_injective htr'
   rw [hsm] at hsm'; obtain rfl := Result.ok_injective hsm'
   rw [hbf] at hbf'; obtain rfl := Result.ok_injective hbf'
+  rw [hsp] at hsp'; obtain rfl := Result.ok_injective hsp'
+  rw [hasp] at hasp'
+  have eap := Result.ok_injective hasp'
+  simp only [Prod.mk.injEq] at eap
+  obtain ⟨rfl, rfl, rfl⟩ := eap
   obtain ⟨n, stp, e, -, hw2⟩ := path_loop1_walk hloop
   obtain ⟨-, -, knp, -⟩ := WalkRun.keep hw2
   have knb := WalkRun.nextBar hw2
@@ -536,15 +549,17 @@ theorem tgt_rest (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
     unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hmf
     rw [hmf]
   obtain ⟨e1, -, he1, rk, -⟩ := run_rec R r1 (.inl hy) (e0 := st.epoch.val)
-    (.inr ⟨.inl rfl, by simp only [hstM_ep]⟩)
-    ⟨fun x hx => by simp [startP] at hx, fun x hx => by simp [startP] at hx, AliveRun.epoch_le hal⟩
+    (.inr ⟨.inl rfl, by dsimp only; rw [hst2s, hstM_ep]⟩)
+    ⟨(fun x hx => by dsimp only at hx; rw [hps0] at hx; simp [startP] at hx),
+     (fun x hx => by dsimp only at hx; rw [hps0] at hx; simp [startP] at hx),
+     (by dsimp only; rw [hps0]; exact AliveRun.epoch_le hal)⟩
   have ee := he1.of_run hy
   simp only at ee
   subst ee
   refine ⟨hpc, hsg, _, _, _, stp, e, ps, rtg_rest r1 (rtg_of_walkRun hw2) end_stuck, rfl,
     heapRead_prefix hh1, rk, ?_⟩
   simp only
-  rw [knp, knb]
+  rw [knp, knb, hps0]
   rfl
 
 /-- **The finished record has every collection the walk has made so far.** -/

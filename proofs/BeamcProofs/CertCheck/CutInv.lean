@@ -79,14 +79,134 @@ def PathTrace (X : CutCtx World) (pi ci : Std.Usize) (tr : List (Nat × Nat)) : 
   ∃ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length),
     ArmRun X.segs.val[ci.val] 0 (X.cert.cut.paths.val[pi.val]).g_arms.val tr
 
+/-- `apply_src_projs` only grows the arena, updates `terms`/`tags`/`sizes` on `MState`, and updates
+`src_proj_words` on `P`. -/
+theorem apply_src_projs_fields {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st st1 : certcheck_mach.MState} {ps ps1 : certcheck_mach.path_check.P} {at_ : Std.U32}
+    (h : certcheck_mach.path_check.apply_src_projs ar st ps at_ = ok (ar1, st1, ps1)) :
+    ar.nodes.val <+: ar1.nodes.val ∧ (ar.overflow = true → ar1.overflow = true) ∧
+    (∃ ts tg sz, st1 = { st with terms := ts, tags := tg, sizes := sz }) ∧
+    (∃ ws, ps1 = { ps with src_proj_words := ws }) := by
+  unfold certcheck_mach.path_check.apply_src_projs at h
+  obtain ⟨⟨a', s', w'⟩, hl, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨rfl, rfl, rfl⟩ := e
+  refine ⟨?_, ?_, ?_, ⟨w', rfl⟩⟩
+  · unfold certcheck_mach.path_check.apply_src_projs_loop at hl
+    refine BeamcProofs.Opt.Escape.loop_success _
+      (fun y => ar.nodes.val <+: y.1.nodes.val)
+      (fun y => ar.nodes.val <+: y.1.nodes.val) ?_ ?_ _ _ (List.prefix_refl _) hl
+    · rintro ⟨a, s, ws, kl, j⟩ x' p step
+      unfold certcheck_mach.path_check.apply_src_projs_loop.body at step; dsimp only at step
+      split at step
+      · peel_bind step as q; peel_bind step as ⟨a1, s1, ws1, kl1⟩ with hbr; peel_bind step as j1
+        ok_inj step; subst step
+        split at hbr
+        · peel_bind hbr as bk; peel_bind hbr as ⟨s2, w1⟩
+          change (if (w1 != ssa_sym.sym.NONE) = true then _ else _) = ok (a1, s1, ws1, kl1) at hbr
+          split at hbr
+          · peel_bind hbr as b'; peel_bind hbr as v3; peel_bind hbr as b1'; peel_bind hbr as v4
+            peel_bind hbr as v5; peel_bind hbr as i1'
+            obtain ⟨⟨k, a2⟩, himm, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
+            obtain ⟨⟨ad, a3⟩, hadd, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
+            obtain ⟨⟨l, a4⟩, hint, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
+            peel_bind hbr as v6
+            have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, -, -, -⟩ := e3
+            exact p.trans ((BeamcProofs.CertCheck.AddSound.imm_grows himm).1.trans
+              ((BeamcProofs.CertCheck.AddSound.add_sound (ρ := fun _ => 0) hadd).1.trans
+                (BeamcProofs.CertCheck.AddSound.intern_grows hint).1))
+          · peel_bind hbr as kl2
+            have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, -, -, -⟩ := e3; exact p
+        · have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, -, -, -⟩ := e3; exact p
+      · simp at step
+    · rintro ⟨a, s, ws, kl, j⟩ y p step
+      unfold certcheck_mach.path_check.apply_src_projs_loop.body at step; dsimp only at step
+      split at step
+      · peel_bind step as q; peel_bind step as ⟨a1, s1, ws1, kl1⟩; peel_bind step as j1; simp at step
+      · ok_inj step; subst step; exact p
+  · unfold certcheck_mach.path_check.apply_src_projs_loop at hl
+    refine BeamcProofs.Opt.Escape.loop_success _
+      (fun y => ar.overflow = true → y.1.overflow = true)
+      (fun y => ar.overflow = true → y.1.overflow = true) ?_ ?_ _ _ id hl
+    · rintro ⟨a, s, ws, kl, j⟩ x' ho step
+      unfold certcheck_mach.path_check.apply_src_projs_loop.body at step; dsimp only at step
+      split at step
+      · peel_bind step as q; peel_bind step as ⟨a1, s1, ws1, kl1⟩ with hbr; peel_bind step as j1
+        ok_inj step; subst step
+        split at hbr
+        · peel_bind hbr as bk; peel_bind hbr as ⟨s2, w1⟩
+          change (if (w1 != ssa_sym.sym.NONE) = true then _ else _) = ok (a1, s1, ws1, kl1) at hbr
+          split at hbr
+          · peel_bind hbr as b'; peel_bind hbr as v3; peel_bind hbr as b1'; peel_bind hbr as v4
+            peel_bind hbr as v5; peel_bind hbr as i1'
+            obtain ⟨⟨k, a2⟩, himm, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
+            obtain ⟨⟨ad, a3⟩, hadd, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
+            obtain ⟨⟨l, a4⟩, hint, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
+            peel_bind hbr as v6
+            have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, -, -, -⟩ := e3
+            exact fun h => (BeamcProofs.CertCheck.AddSound.intern_grows hint).2
+              ((BeamcProofs.CertCheck.AddSound.add_sound (ρ := fun _ => 0) hadd).2.1
+                ((BeamcProofs.CertCheck.AddSound.imm_grows himm).2 (ho h)))
+          · peel_bind hbr as kl2
+            have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, -, -, -⟩ := e3; exact ho
+        · have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, -, -, -⟩ := e3; exact ho
+      · simp at step
+    · rintro ⟨a, s, ws, kl, j⟩ y ho step
+      unfold certcheck_mach.path_check.apply_src_projs_loop.body at step; dsimp only at step
+      split at step
+      · peel_bind step as q; peel_bind step as ⟨a1, s1, ws1, kl1⟩; peel_bind step as j1; simp at step
+      · ok_inj step; subst step; exact ho
+  · unfold certcheck_mach.path_check.apply_src_projs_loop at hl
+    refine BeamcProofs.Opt.Escape.loop_success _
+      (fun y => ∃ ts tg sz, y.2.1 = { st with terms := ts, tags := tg, sizes := sz })
+      (fun y => ∃ ts tg sz, y.2.1 = { st with terms := ts, tags := tg, sizes := sz })
+      ?_ ?_ _ _ ⟨st.terms, st.tags, st.sizes, by cases st; rfl⟩ hl
+    · rintro ⟨a, s, ws, kl, j⟩ x' ⟨ts, tg, sz, hs⟩ step
+      dsimp only at hs
+      unfold certcheck_mach.path_check.apply_src_projs_loop.body at step; dsimp only at step
+      split at step
+      · peel_bind step as q; peel_bind step as ⟨a1, s1, ws1, kl1⟩ with hbr; peel_bind step as j1
+        ok_inj step; subst step
+        split at hbr
+        · peel_bind hbr as bk; peel_bind hbr as ⟨s2, w1⟩ with hw1
+          have es2 : s2 = s := by
+            split at hw1
+            · exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
+            · peel_bind hw1 as w_p
+              split at hw1
+              · peel_bind hw1 as w2; exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
+              · exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
+          change (if (w1 != ssa_sym.sym.NONE) = true then _ else _) = ok (a1, s1, ws1, kl1) at hbr
+          split at hbr
+          · peel_bind hbr as b'; peel_bind hbr as v3
+            peel_bind hbr as b1'; peel_bind hbr as v4
+            peel_bind hbr as v5; peel_bind hbr as i1'
+            peel_bind hbr as ⟨k, a2⟩; peel_bind hbr as ⟨ad, a3⟩; peel_bind hbr as ⟨l, a4⟩
+            peel_bind hbr as v6
+            have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨-, rfl, -, -⟩ := e3
+            exact ⟨v3, v4, v5, by rw [es2, hs]⟩
+          · peel_bind hbr as kl2
+            have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨-, rfl, -, -⟩ := e3
+            exact ⟨ts, tg, sz, by rw [es2, hs]⟩
+        · have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨-, rfl, -, -⟩ := e3
+          exact ⟨ts, tg, sz, hs⟩
+      · simp at step
+    · rintro ⟨a, s, ws, kl, j⟩ y hI step
+      unfold certcheck_mach.path_check.apply_src_projs_loop.body at step; dsimp only at step
+      split at step
+      · peel_bind step as q; peel_bind step as ⟨a1, s1, ws1, kl1⟩; peel_bind step as j1; simp at step
+      · ok_inj step; subst step; exact hI
+
 /-- **The tgt walk of path `pi` from `(ar0, w0)` at index `i`**: state `y` and record `psT` after
-`i` walk iterations from the run's start (`StartRun`, then `paired_results`). -/
+`i` walk iterations from the run's start (`StartRun`, then `paired_results`, `term_results`,
+`src_projs`, `apply_src_projs`). -/
 def TgtAt (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena)
     (w0 : Std.U64) (i : Nat) (y : BeamcProofs.RouteB.Checker.Walk.WState)
     (psT : certcheck_mach.path_check.P) (lits : certcheck_word.Lits) : Prop :=
   ∃ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
     (hs : ci.val < X.segs.val.length),
-  ∃ w1 ar3 st stM env rd ar4 br bf tr al,
+  ∃ w1 ar3 st stM env rd ar4 br bf tr sp ar4s st2s ps0 al,
     StartRun X.f X.cert X.abi X.bifs ci.val ar0 w0 w1 ar3 st env rd lits ∧
     AliveRun X.f X.cert X.abi ci.val ar0 al ∧
     certcheck_mach.path_check.paired_results ar3 X.f X.cert.cut.paths.val[pi.val]
@@ -94,10 +214,12 @@ def TgtAt (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sy
     certcheck_mach.path_check.term_results ar4 X.f (alloc.vec.Vec.deref br) = ok tr ∧
     BeamcProofs.CertCheck.SrcMustFacts.srcMustStep ar4 X.f X.cert ci st = ok stM ∧
     alloc.slice.Slice.to_vec (BuiltinClone (Std.U32 × Std.U32 × Std.Usize)) X.bifs = ok bf ∧
+    certcheck_mach.path_check.src_projs X.f X.cert.cut.paths.val[pi.val] X.cert.paths.val[pi.val] = ok sp ∧
+    certcheck_mach.path_check.apply_src_projs ar4 stM { startP env rd lits bf br tr al X.abi.stack_lo X.abi.stack_hi with src_projs := sp } ssa_sym.sym.NONE = ok (ar4s, st2s, ps0) ∧
     WalkRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
-      (ar4, stM, { step := 0#u32, choice := 0#u32 },
+      (ar4s, st2s, { step := 0#u32, choice := 0#u32 },
         certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)
-      (startP env rd lits bf br tr al X.abi.stack_lo X.abi.stack_hi) i y psT
+      ps0 i y psT
 
 /-- **The src walk's start in path `pi`'s run from `(ar0, w0)`**: `path` runs the tgt walk to its end
 (`path_loop1`), reads the heap register, takes the young-generation start `heap0` (when room is
@@ -109,7 +231,7 @@ def SrcStart (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym
     (wS0 : Std.U64) : Prop :=
   ∃ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
     (hs : ci.val < X.segs.val.length),
-  ∃ w1 ar3 st stM env rd lits ar4 br bf tr ar5 st3 ps cur tend mem ar6 st4 heap st5 heap0 st0 st6 room al,
+  ∃ w1 ar3 st stM env rd lits ar4 br bf tr sp ar4s st2s ps0 ar5 st3 ps cur tend mem ar6 st4 heap st5 heap0 st0 st6 room al,
     StartRun X.f X.cert X.abi X.bifs ci.val ar0 w0 w1 ar3 st env rd lits ∧
     AliveRun X.f X.cert X.abi ci.val ar0 al ∧
     certcheck_mach.path_check.paired_results ar3 X.f X.cert.cut.paths.val[pi.val]
@@ -117,8 +239,10 @@ def SrcStart (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym
     certcheck_mach.path_check.term_results ar4 X.f (alloc.vec.Vec.deref br) = ok tr ∧
     BeamcProofs.CertCheck.SrcMustFacts.srcMustStep ar4 X.f X.cert ci st = ok stM ∧
     alloc.slice.Slice.to_vec (BuiltinClone (Std.U32 × Std.U32 × Std.Usize)) X.bifs = ok bf ∧
-    certcheck_mach.path_check.path_loop1 ar4 w1 X.cert.cut.paths.val[pi.val] X.segs.val[ci.val] stM
-      opt_verify.VALID (startP env rd lits bf br tr al X.abi.stack_lo X.abi.stack_hi) { step := 0#u32, choice := 0#u32 } none true =
+    certcheck_mach.path_check.src_projs X.f X.cert.cut.paths.val[pi.val] X.cert.paths.val[pi.val] = ok sp ∧
+    certcheck_mach.path_check.apply_src_projs ar4 stM { startP env rd lits bf br tr al X.abi.stack_lo X.abi.stack_hi with src_projs := sp } ssa_sym.sym.NONE = ok (ar4s, st2s, ps0) ∧
+    certcheck_mach.path_check.path_loop1 ar4s w1 X.cert.cut.paths.val[pi.val] X.segs.val[ci.val] st2s
+      opt_verify.VALID ps0 { step := 0#u32, choice := 0#u32 } none true =
       ok (ar5, wS0, X.cert.cut.paths.val[pi.val], st3, opt_verify.VALID, ps, cur, tend) ∧
     alloc.vec.CloneVec.clone (BuiltinClone (Std.U32 × Std.U8 × Std.U32)) st3.mem = ok mem ∧
     (if X.abi.heap_reg = ssa_sym.sym.NONE then Result.ok (ar5, st3, ssa_sym.sym.NONE)
@@ -634,17 +758,17 @@ theorem WordNode.mono {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} (pre : ar.nodes
 the heap zone has every word `v` reads, so every word of an object a term named when the epoch opened
 (`ZonesIn.ZonesAt`); and each base in `st.terms` is the leaf of a `Term`-typed value (whose word represents its
 value, `PathVal`) or a `WordNode` pinned to a word that represents some term in `v` (a barrier's unpaired
-result, or a field of a term), of which the state's tag and size facts are true (`ObjFacts`; for a value's leaf `NodeFacts` says so).
-A branch's tag or size fact is about such a base. -/
+result, a field of a term, or a moved node), of which the state's tag and size facts are true (`ObjFacts`; for a
+value's leaf `NodeFacts` says so). A branch's tag or size fact is about such a base. -/
 def ViewFacts (f : BeamcCore.Opt.ssa.SsaFunction) (Zn : BeamcProofs.CertCheck.Region.Zones) (npin : Nat → Option (BitVec 64))
     (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState) (v : BeamcProofs.Sim.HeapView) : Prop :=
   (∀ a x, v.stable a = some x → Zn.heap a 8) ∧
     ∀ t ∈ st.terms.val, (∃ u, ar.nodes.val[t.val]? = some (.Val u) ∧ f.val_types.val[u.val]? = some .Term) ∨
       WordNode ar t.val ∧
-        ∃ w x, npin t.val = some w ∧ BeamcProofs.Sim.LaneRepr v .Term w x ∧
-          BeamcProofs.CertCheck.FactDefs.ObjFacts st t x
+        (∃ w x, npin t.val = some w ∧ BeamcProofs.Sim.LaneRepr v .Term w x ∧
+            BeamcProofs.CertCheck.FactDefs.ObjFacts st t x)
 
-/-- `ViewFacts` moves inside an epoch: the arena grows, the terms and the pins stay, no fact is added. -/
+/-- `ViewFacts` moves inside an epoch: the arena grows, the terms and the pins stay, and no fact is added. -/
 theorem ViewFacts.keep {f : BeamcCore.Opt.ssa.SsaFunction} {Zn : BeamcProofs.CertCheck.Region.Zones} {npin npin' : Nat → Option (BitVec 64)}
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : certcheck_mach.MState} {v : BeamcProofs.Sim.HeapView}
     (h : ViewFacts f Zn npin ar st v) (pre : ar.nodes.val <+: ar'.nodes.val) (ht : st'.terms = st.terms)
@@ -660,7 +784,8 @@ theorem ViewFacts.keep {f : BeamcCore.Opt.ssa.SsaFunction} {Zn : BeamcProofs.Cer
 theorem ViewFacts.pins {f : BeamcCore.Opt.ssa.SsaFunction} {Zn : BeamcProofs.CertCheck.Region.Zones}
     {npin npin' : Nat → Option (BitVec 64)} {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState}
     {v : BeamcProofs.Sim.HeapView} (h : ViewFacts f Zn npin ar st v)
-    (more : ∀ x w, npin x = some w → npin' x = some w) : ViewFacts f Zn npin' ar st v := by
+    (more : ∀ x w, npin x = some w → npin' x = some w) :
+    ViewFacts f Zn npin' ar st v := by
   refine ⟨h.1, fun t hm => ?_⟩
   rcases h.2 t hm with h | ⟨k, w, x, hw, hr⟩
   · exact .inl h

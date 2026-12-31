@@ -200,7 +200,10 @@ theorem coh_prefix {Zn : Zones} {R : Reads} {ar A : Arena} {st : MState} {E : WE
     {φ : Nat → FlagState} (hc : Coh Zn R A st E ρ φ) (pre : ar.nodes.val <+: A.nodes.val)
     (no : ar.overflow = false) : Coh Zn R ar st E ρ φ :=
   ⟨PathVal.of_prefix (wArena_prefix pre) hc.pv, FlagsVal.of_prefix (wArena_prefix pre) hc.fv, hc.hm, no,
-    pre.length_le.trans hc.small, hc.mem8, hc.region⟩
+    pre.length_le.trans hc.small, hc.mem8, hc.region, fun x b off0 hx hbo hbc =>
+      hc.memSpCtx x b off0 hx (base_off_prefix' pre hbo)
+        (hbc.imp (BeamcProofs.CertCheck.AddSound.prefix_getElem? pre)
+          (BeamcProofs.CertCheck.AddSound.prefix_getElem? pre))⟩
 
 /-! ## The state -/
 
@@ -219,8 +222,11 @@ theorem cohAtP_ncState {P P' : WEnv → Prop} {Zn Zn' : Zones} {hv' : BeamcProof
       ∃ t v w, vn y = some (t, v) ∧ pin y = some w ∧ BeamcProofs.Sim.LaneRepr hv' t w v)
     (regs : ∀ r y, RegHolds st2 r y → (RegHolds st r y ∧ R'.reg r = R.reg r) ∨
       (pin y = some (R'.reg r) ∧ ((∃ k, A.nodes.val[y]? = some (.Fresh k)) ∨ L y)))
-    (terms : ∀ t ∈ st2.terms.val, t ∈ st.terms.val ∨
-      ((∃ k, A.nodes.val[t.val]? = some (.Fresh k)) ∨ L t.val) ∧ ∀ e ∈ st.tags.val, e.1 ≠ t)
+    (terms : ∀ t ∈ st2.terms.val,
+      t ∈ st.terms.val ∨
+      (((∃ e ∈ st.regs.val, e.2 = t) ∨ (∃ c ∈ st.mem.val, c.2.2 = t) ∨
+        (∃ k, A.nodes.val[t.val]? = some (.Fresh k)) ∨ L t.val) ∧
+       ∀ e ∈ st.tags.val, e.1 ≠ t))
     (hold : ∀ E ρ φ, Coh Zn R A st E ρ φ → P E → ∀ e ∈ st2.mem.val, R'.mem.read64 (ρ e.1.val) = ρ e.2.2.val)
     (zs : Zn'.stack = Zn.stack) (zc : Zn'.ctx = Zn.ctx) (zh : ∀ a w, Zn.heap a w → Zn'.heap a w)
     (env : ∀ E, P E → E.view.Le hv →
@@ -237,7 +243,7 @@ theorem cohAtP_ncState {P P' : WEnv → Prop} {Zn Zn' : Zones} {hv' : BeamcProof
       ⟨fun r x hx => ?_, fun hne => absurd (by rw [fl]; exact none_val) hne, ⟨R'.mem, memAt, ?_⟩,
         ⟨le_of_eq mf, fun M hM j hj _ => ?_⟩, by
           show hv' = E.memAt.view st2.epoch.val
-          rw [ema]; exact memOpen.2.symm⟩, hc.noOvf, hc.small, fun x hx => hc.mem8 x (mem x hx), ?_⟩
+          rw [ema]; exact memOpen.2.symm⟩, hc.noOvf, hc.small, fun x hx => hc.mem8 x (mem x hx), ?_, ?_⟩
     · rcases hl with hl | hl
       · obtain ⟨t, v, h1, h2⟩ := pv.value i hl hn
         exact ⟨t, v, h1, FinishBarrierWalk.laneRepr_mono (heapViewLe_trans vw vle) h2⟩
@@ -273,6 +279,9 @@ theorem cohAtP_ncState {P P' : WEnv → Prop} {Zn Zn' : Zones} {hv' : BeamcProof
         have hce : certcheck_mach.cursor_region_of st2 b k w = certcheck_mach.cursor_region_of st b k w := by
           unfold certcheck_mach.cursor_region_of; rw [hcs]
         rw [hce]; exact hc.region.no_cursor b k w
+    · intro x b off0 hx hbo hbc
+      rw [zs, zc]
+      exact hc.memSpCtx x b off0 (mem x hx) hbo hbc
   have hl : ∀ i, E.live i → (fun i => E.live i ∨ L i) i := fun _ h => .inl h
   have new : ∀ y : Nat, ((∃ k, A.nodes.val[y]? = some (.Fresh k)) ∨ L y) → RL (fun i => E.live i ∨ L i) A y := by
     rintro y (⟨k, hk⟩ | hy)
@@ -294,7 +303,10 @@ theorem cohAtP_ncState {P P' : WEnv → Prop} {Zn Zn' : Zones} {hv' : BeamcProof
       · exact regC e.1.val _ ⟨e, by rw [← er]; exact he, rfl, rfl⟩
       · rcases terms t ht with h | ⟨h, -⟩
         · exact (cv _ (.inl (.inr (.inr (.inr (.inr ⟨t, h, rfl⟩)))))).monoL hl
-        · exact new _ h
+        · rcases h with ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | h
+          · exact (cv _ (.inl (.inl ⟨e, he, rfl⟩))).monoL hl
+          · exact (cv _ (.inl (.inr (.inl ⟨e, he, Or.inr rfl⟩)))).monoL hl
+          · exact new _ h
     · exact absurd fl hne
   exact ⟨sia.1, sia.2.1, sia.2.2, lb, _, ρ, φ, hc', opq, cov, lt, fun p hp => (ll p hp).monoL hl,
     BeamcProofs.Sim.HeapView.Le.refl _, ci.congr rfl rfl rfl rfl, ecm, ema, evn, pn, env E hp vw⟩

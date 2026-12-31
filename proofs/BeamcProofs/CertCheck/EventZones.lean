@@ -50,9 +50,10 @@ theorem bifcmp_shape (s : opt_verify.seg.Segment) (choices : Slice U32)
     (hstp : s.steps.val[cur.step.val]? = some stp)
     (hk : stp.kind = .Barrier mach_verify.segprod.B_BIFCMP imm args ro)
     (nobad : run' = false → ∀ k, ev' ≠ certcheck_mach.Ev.Bad k) :
-    ∃ a A0 S0 S1, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) = ok (a, A0, S0) ∧
+    ∃ a A0 S0 S1 st3, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) = ok (a, A0, S0) ∧
       certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, ar', S1) ∧
-      st'.terms = S1.terms ∧ ¬ st'.room > 0#i64 ∧ ev' = .Gc cur.step := by
+      certcheck_mach.name_known ar' { S1 with flags := ssa_sym.sym.NONE } = ok st3 ∧
+      st'.terms = st3.terms ∧ ¬ st'.room > 0#i64 ∧ ev' = .Gc cur.step := by
   unfold certcheck_mach.next_event_loop.body at h
   simp only [↓reduceIte, lift, bind_ok] at h
   split at h
@@ -88,15 +89,76 @@ theorem bifcmp_shape (s : opt_verify.seg.Segment) (choices : Slice U32)
   subst hb1
   obtain ⟨carry, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨st3, hst3, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨st4, hst4, h⟩ := (bind_eq_ok _ _ _).mp h
   have e := Result.ok_injective h
   simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
   obtain ⟨rfl, rfl, -, e4, -⟩ := e
-  obtain ⟨_, _, _, _, est3⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hst3
-  refine ⟨a, ar1, st1, st2, hr, hw, ?_, ?_, e4.symm⟩
-  · rw [est3]
-  · rw [est3]
+  obtain ⟨_, _, _, _, est4⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hst4
+  refine ⟨a, ar1, st1, st2, st3, hr, hw, hst3, ?_, ?_, e4.symm⟩
+  · rw [est4]
+  · rw [est4]
     show ¬ ((0#i64 : I64) > 0#i64)
     decide
+
+/-- `bifcmp_shape`, also exposing `st'.tags = st3.tags ∧ st'.sizes = st3.sizes`. -/
+theorem bifcmp_shape_full (s : opt_verify.seg.Segment) (choices : Slice U32)
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : certcheck_mach.MState}
+    {cur cur' : certcheck_mach.Cursor}
+    {ev ev' : certcheck_mach.Ev} {run' : Bool} (stp : opt_verify.seg.SymStep)
+    {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32} {ro : alloc.vec.Vec opt_verify.seg.Loc}
+    (h : certcheck_mach.next_event_loop.body s choices ar st cur ev true =
+      ok (ControlFlow.cont (ar', st', cur', ev', run')))
+    (hstp : s.steps.val[cur.step.val]? = some stp)
+    (hk : stp.kind = .Barrier mach_verify.segprod.B_BIFCMP imm args ro)
+    (nobad : run' = false → ∀ k, ev' ≠ certcheck_mach.Ev.Bad k) :
+    ∃ a A0 S0 S1 st3, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) = ok (a, A0, S0) ∧
+      certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, ar', S1) ∧
+      certcheck_mach.name_known ar' { S1 with flags := ssa_sym.sym.NONE } = ok st3 ∧
+      st'.terms = st3.terms ∧ st'.tags = st3.tags ∧ st'.sizes = st3.sizes ∧
+      ¬ st'.room > 0#i64 ∧ ev' = .Gc cur.step := by
+  unfold certcheck_mach.next_event_loop.body at h
+  simp only [↓reduceIte, lift, bind_ok] at h
+  split at h
+  · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
+  split at h
+  · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
+  obtain ⟨stp', hidx, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨hlt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hidx
+  have hcv : (UScalar.cast .Usize cur.step).val = cur.step.val :=
+    UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+  have e2 : s.steps.val[(UScalar.cast .Usize cur.step).val]? = some stp := by rw [hcv]; exact hstp
+  have est : s.steps.val[(UScalar.cast .Usize cur.step).val] = stp := by
+    rw [List.getElem?_eq_getElem hlt] at e2; exact Option.some.inj e2
+  rw [est, hk] at h
+  simp only [↓reduceIte] at h
+  rw [BeamcProofs.CertCheck.BarrierRow.barrier_is_boundary_eq, bind_ok] at h
+  simp only [decide_eq_true_eq, ↓reduceIte] at h
+  obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  swap
+  · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
+  obtain ⟨⟨b1, ar2, st2⟩, hw, h⟩ := (bind_eq_ok _ _ _).mp h
+  change (if b1 = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
+  split at h
+  swap
+  · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
+  rename_i hb1
+  subst hb1
+  obtain ⟨carry, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨st3, hst3, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨st4, hst4, h⟩ := (bind_eq_ok _ _ _).mp h
+  have e := Result.ok_injective h
+  simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+  obtain ⟨rfl, rfl, -, e4, -⟩ := e
+  obtain ⟨_, _, _, _, est4⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hst4
+  refine ⟨a, ar1, st1, st2, st3, hr, hw, hst3, by rw [est4], by rw [est4], by rw [est4], ?_, e4.symm⟩
+  rw [est4]
+  show ¬ ((0#i64 : I64) > 0#i64)
+  decide
 
 /-- **A `B_BIFCMP` boundary leaves no room.** -/
 theorem bifcmp_room (s : opt_verify.seg.Segment) (choices : Slice U32)
@@ -110,7 +172,7 @@ theorem bifcmp_room (s : opt_verify.seg.Segment) (choices : Slice U32)
     (hk : stp.kind = .Barrier mach_verify.segprod.B_BIFCMP imm args ro)
     (nobad : run' = false → ∀ k, ev' ≠ certcheck_mach.Ev.Bad k) :
     ¬ st'.room > 0#i64 := by
-  obtain ⟨_, _, _, _, -, -, -, h, -⟩ := bifcmp_shape s choices stp h hstp hk nobad
+  obtain ⟨_, _, _, _, _, -, -, -, -, h, -⟩ := bifcmp_shape s choices stp h hstp hk nobad
   exact h
 
 /-- **The walk's zones after a `B_BIFCMP`**: the coherent valuation P1's `cohAtP_bifcmp` gives over

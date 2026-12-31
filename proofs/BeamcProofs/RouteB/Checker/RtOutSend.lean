@@ -706,6 +706,7 @@ theorem out_send (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
       exact absurd hopB (by unfold mach_verify.segprod.B_SEND certcheck_mach.path_check.B_PRIM; decide)
     have T := barTgt_back R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H ops (.inr ⟨_, hcop⟩) named ha BS
       (Nat.le_of_lt hlt) hin' trav' cb mv (.inl ⟨_, hv⟩) resTy notMap
+      (BeamcProofs.RouteB.Checker.BarTgtRun.barStackOk_rt S cs hereS fk hopP)
     refine ⟨T, fun bar hbar => ?_⟩
     rw [seen_back H.hs (F.table.inv ci H.hs) (F.table.noErr ci H.hs) (F.fwd ci H.hs) H.iter H.event H.call ops T.1.pc]
     exact held_core R0 S hg H ha BS rfl hbar notMap

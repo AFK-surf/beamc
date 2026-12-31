@@ -329,8 +329,8 @@ theorem left_ret (R0 : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {g : Nat} (F 
   rw [hkind]
   by_cases hlast : m + 1 = t.length
   · -- the path's last step
-    obtain ⟨⟨vs, _, _, _, w1, ar3, st, stM, env, rd, lits0, ar4, br, bf, trs, al, n, arE, stE, curE, stp, psE, -, -, -, -,
-      -, -, hw⟩, -⟩ := left_end hA L
+    obtain ⟨⟨vs, _, _, _, w1, ar3, st, stM, env, rd, lits0, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, n, arE, stE, curE, stp, psE, -, -, -, -,
+      -, -, -, -, hw⟩, -⟩ := left_end hA L
     have c0 : BeamcProofs.CertCheck.CutWalk.CurRun (P.X g).segs.val[ci.val]
         (alloc.vec.Vec.deref ((P.X g).cert.cut.paths.val[pi.val]).g_arms)
         { step := 0#u32, choice := 0#u32 } t := by

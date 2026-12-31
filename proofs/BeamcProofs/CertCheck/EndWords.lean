@@ -126,9 +126,9 @@ theorem src_end_st (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.U
       (Relation.ReflTransGen.single (.iter (ps := psT) hi)) (.inr fun _ h => by cases h)
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   unfold TgtAt at ht
-  obtain ⟨_, hpx, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hsm, hbf, hw⟩ := ht
-  obtain ⟨_, hpx', _, w1', ar3', st0', stM', env', rd', lits', ar4', br', bf', tr', ar5, st3, ps, cur',
-    tend, mem, ar6, st4, heap, st5, heap0, st0n, st6, room, al', hsr', hal', hpr', htr', hsm', hbf', hloop, hmem, hh1,
+  obtain ⟨_, hpx, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hw⟩ := ht
+  obtain ⟨_, hpx', _, w1', ar3', st0', stM', env', rd', lits', ar4', br', bf', tr', sp', ar4s', st2s', ps0', ar5, st3, ps, cur',
+    tend, mem, ar6, st4, heap, st5, heap0, st0n, st6, room, al', hsr', hal', hpr', htr', hsm', hbf', hsp', hasp', hloop, hmem, hh1,
     -, hh2, hrm, rfl, rfl⟩ := hs
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := startRun_det hsr' hsr
   obtain rfl := AliveRun.det hal hal'
@@ -138,6 +138,11 @@ theorem src_end_st (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.U
   rw [htr] at htr'; obtain rfl := Result.ok_injective htr'
   rw [hsm] at hsm'; obtain rfl := Result.ok_injective hsm'
   rw [hbf] at hbf'; obtain rfl := Result.ok_injective hbf'
+  rw [hsp] at hsp'; obtain rfl := Result.ok_injective hsp'
+  rw [hasp] at hasp'
+  have easp := Result.ok_injective hasp'
+  simp only [Prod.mk.injEq] at easp
+  obtain ⟨rfl, rfl, rfl⟩ := easp
   obtain ⟨n, stp', e', -, hw2⟩ := path_loop1_walk hloop
   have rest := rtg_rest ((rtg_of_walkRun hw).tail (.iter hi)) (rtg_of_walkRun hw2) end_stuck
   rcases Relation.ReflTransGen.cases_head rest with h | ⟨d, h, -⟩
@@ -383,7 +388,7 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
       rw [hr4] at hh
       rw [hheap]
       exact regHolds_unique srt.1 hh hold
-    obtain ⟨Ew, hEw, vw', -, emW, litW⟩ := BeamcProofs.CertCheck.MovedWords.epochAt_of hc srt bm rb fF pv'
+    obtain ⟨Ew, hEw, vw', -, emW, litW⟩ := BeamcProofs.CertCheck.MovedWords.epochAt_of hc srt bm rb fF pre pv'
       (by rw [e4]; exact hep') vs ⟨es', by rw [view', memAt', hep', ← hE]; exact es.span⟩
       (by rw [e4]; exact al') (fun p hp => ⟨(one p hp).1, (one p hp).2.2.2⟩) old spE ctxE vle'
       memAt' hM src top rcd

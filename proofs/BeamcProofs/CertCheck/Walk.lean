@@ -113,7 +113,7 @@ theorem cohMove_exL (R : Reads) {ar ar' : Arena} {st st1 : MState}
   have reg1 := hc.region.extend (E' := E') (ρ' := ρ') rfl rfl rb ρold s01.1.2.2.2.2.2
   refine ⟨⟨pv', fv', ⟨fun r x hx => ?_, fun hne => ?_, ?_, ?_, by
       show E.view = E.memAt.view st1.epoch.val
-      rw [step_]; exact hc.hm.view⟩, noOvf, small, ?_, reg1⟩,
+      rw [step_]; exact hc.hm.view⟩, noOvf, small, ?_, reg1, ?_⟩,
     fun k a b hk => opq k a b hk, rfl, rfl, ρold, hLE⟩
   · rcases af.1 r x hx with h0 | nf
     · rw [ρold x (ba.2.1 r x h0)]; exact hc.hm.regs r x h0
@@ -155,6 +155,7 @@ theorem cohMove_exL (R : Reads) {ar ar' : Arena} {st st1 : MState}
     rw [ρold _ bj.1, ρold _ bj.2]
     exact hb
   · rw [stmem]; exact hc.mem8
+  · rw [stmem]; exact hc.memSpCtx.extend pre wf (fun x hx => (bm x hx).1) ρold
 
 /-- **A substituting move keeps a coherent valuation** (same reads), every new node live. -/
 theorem cohMove_ex (R : Reads) {ar ar' : Arena} {st st1 : MState}
@@ -862,7 +863,7 @@ theorem cohAtP_branch {P : WEnv → Prop} (hP : FrameStable P) (R : Reads) {ar a
   obtain ⟨rfl, t, z, tm, rfl, g⟩ := branchFacts_shape hb
   refine ⟨ba, bm, ⟨rb.1, g.below rb.2⟩, lb, E, ρ, φ, ?_, opq, cv2, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩
   exact ⟨hc.pv, hc.fv, ⟨hc.hm.regs, hc.hm.flags, hc.hm.mem, hc.hm.facts, hc.hm.view⟩, hc.noOvf, hc.small, hc.mem8,
-    facts E ρ φ hc hp pn evn ema opq cv lt ll vw⟩
+    facts E ρ φ hc hp pn evn ema opq cv lt ll vw, hc.memSpCtx⟩
 
 /-- **A branch keeps `CohAt`** (`cohAtP_branch` at `True`). -/
 theorem cohAt_branch (R : Reads) {ar ar1 ar2 : Arena} {st st1 st2 : MState} {cond c : U32}
@@ -1435,6 +1436,7 @@ theorem iter_grows (R : Reads) (s : opt_verify.seg.Segment) (choices : Slice U32
       split at h
       · obtain ⟨carry, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         obtain ⟨st2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨st3, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         have e := Result.ok_injective h
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
         obtain ⟨rfl, rfl, -, hev, -⟩ := e

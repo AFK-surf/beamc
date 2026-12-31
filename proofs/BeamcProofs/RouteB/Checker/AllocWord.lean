@@ -168,19 +168,20 @@ theorem awl0_found_gen {ar ar3 : Arena} {v : alloc.vec.Vec Std.U32} {v1 : alloc.
     {v8 v9 : alloc.vec.Vec Std.U32} {sLo sHi : Std.I64} {v10 : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32)}
     {v11 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32)} {v12 : alloc.vec.Vec certcheck_mach.Past}
     {v13 : alloc.vec.Vec (Std.U32 × Std.U32)}
+    {v14 : alloc.vec.Vec certcheck_mach.path_check.SrcProj} {v15 : alloc.vec.Vec (Std.U32 × Std.U32)}
     {work work2 : Std.U64} {want : alloc.vec.Vec Std.U32} {size : Std.I64} {found : Std.U32}
     (run : certcheck_mach.path_check.alloc_word_loop0 ar v v1 l v2 ve v3 i i1 i2 i3 i4 v4 v5 i5 i6 i7 v6
-      v7 v8 v9 sLo sHi v10 v11 v12 v13 work want size ssa_sym.sym.NONE 0#usize = ok (ar3, work2, found)) :
+      v7 v8 v9 sLo sHi v10 v11 v12 v13 v14 v15 work want size ssa_sym.sym.NONE 0#usize = ok (ar3, work2, found)) :
     Fr ar ar3 ∧ (found ≠ ssa_sym.sym.NONE → Found ⟨v, v1, l, v2, ve, v3, i, i1, i2, i3, i4, v4, v5, i5, i6, i7,
-      v6, v7, v8, v9, sLo, sHi, v10, v11, v12, v13⟩ want size found ar3) := by
+      v6, v7, v8, v9, sLo, sHi, v10, v11, v12, v13, v14, v15⟩ want size found ar3) := by
   unfold certcheck_mach.path_check.alloc_word_loop0 at run
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun (x : Arena × Std.U64 × Std.U32 × Std.Usize) => Fr ar x.1 ∧
       (x.2.2.1 = ssa_sym.sym.NONE ∨ Found ⟨v, v1, l, v2, ve, v3, i, i1, i2, i3, i4, v4, v5, i5, i6, i7,
-        v6, v7, v8, v9, sLo, sHi, v10, v11, v12, v13⟩ want size x.2.2.1 x.1))
+        v6, v7, v8, v9, sLo, sHi, v10, v11, v12, v13, v14, v15⟩ want size x.2.2.1 x.1))
     (fun (y : Arena × Std.U64 × Std.U32) => Fr ar y.1 ∧
       (y.2.2 ≠ ssa_sym.sym.NONE → Found ⟨v, v1, l, v2, ve, v3, i, i1, i2, i3, i4, v4, v5, i5, i6, i7,
-        v6, v7, v8, v9, sLo, sHi, v10, v11, v12, v13⟩ want size y.2.2 y.1))
+        v6, v7, v8, v9, sLo, sHi, v10, v11, v12, v13, v14, v15⟩ want size y.2.2 y.1))
     ?_ ?_ _ _ ⟨Fr.refl _, Or.inl rfl⟩ run
   · rintro ⟨arX, wk, fnd, c⟩ ⟨arY, wkY, fndY, cY⟩ ⟨f0, inv⟩ step
     dsimp only at f0 inv step
@@ -201,7 +202,7 @@ theorem awl0_found_gen {ar ar3 : Arena} {v : alloc.vec.Vec Std.U32} {v1 : alloc.
         -- the no-change outcome
         have same : (ar1, found1) = (arX, fnd) → Fr ar ar1 ∧
             (found1 = ssa_sym.sym.NONE ∨ Found ⟨v, v1, l, v2, ve, v3, i, i1, i2, i3, i4, v4, v5, i5, i6, i7,
-              v6, v7, v8, v9, sLo, sHi, v10, v11, v12, v13⟩ want size found1 ar1) := by
+              v6, v7, v8, v9, sLo, sHi, v10, v11, v12, v13, v14, v15⟩ want size found1 ar1) := by
           intro e; simp only [Prod.mk.injEq] at e; obtain ⟨rfl, rfl⟩ := e; exact ⟨f0, Or.inl hnone⟩
         split at hsel
         · obtain ⟨i9, -, hsel⟩ := (bind_eq_ok _ _ _).mp hsel
@@ -299,7 +300,7 @@ theorem awl0_found {ar ar3 : Arena} {ps : certcheck_mach.path_check.P} {work wor
     (run : certcheck_mach.path_check.alloc_word_loop0 ar ps.env ps.readable ps.lits ps.lit_at ps.lits_ep ps.bars
       ps.next_bar ps.next_pair ps.next_dec ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.room
       ps.bar_res ps.decided ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed
-      work want size ssa_sym.sym.NONE 0#usize
+      ps.src_projs ps.src_proj_words work want size ssa_sym.sym.NONE 0#usize
       = ok (ar3, work2, found)) :
     Fr ar ar3 ∧ (found ≠ ssa_sym.sym.NONE → Found ps want size found ar3) :=
   awl0_found_gen run
@@ -314,19 +315,20 @@ theorem awl1_found_gen {ar ar3 : Arena} {v : alloc.vec.Vec Std.U32} {v1 : alloc.
     {v8 v9 : alloc.vec.Vec Std.U32} {sLo sHi : Std.I64} {v10 : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32)}
     {v11 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32)} {v12 : alloc.vec.Vec certcheck_mach.Past}
     {v13 : alloc.vec.Vec (Std.U32 × Std.U32)}
+    {v14 : alloc.vec.Vec certcheck_mach.path_check.SrcProj} {v15 : alloc.vec.Vec (Std.U32 × Std.U32)}
     {work work2 : Std.U64} {want : alloc.vec.Vec Std.U32} {size : Std.I64} {found : Std.U32}
     (run : certcheck_mach.path_check.alloc_word_loop1 ar v v1 l v2 ve v3 i i1 i2 i3 i4 v4 v5 i5 i6 i7 v6
-      v7 v8 v9 sLo sHi v10 v11 v12 v13 work want size ssa_sym.sym.NONE 0#usize = ok (ar3, work2, found)) :
+      v7 v8 v9 sLo sHi v10 v11 v12 v13 v14 v15 work want size ssa_sym.sym.NONE 0#usize = ok (ar3, work2, found)) :
     Fr ar ar3 ∧ (found ≠ ssa_sym.sym.NONE → Found ⟨v, v1, l, v2, ve, v3, i, i1, i2, i3, i4, v4, v5, i5, i6, i7,
-      v6, v7, v8, v9, sLo, sHi, v10, v11, v12, v13⟩ want size found ar3) := by
+      v6, v7, v8, v9, sLo, sHi, v10, v11, v12, v13, v14, v15⟩ want size found ar3) := by
   unfold certcheck_mach.path_check.alloc_word_loop1 at run
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun (x : Arena × Std.U64 × Std.U32 × Std.Usize) => Fr ar x.1 ∧
       (x.2.2.1 = ssa_sym.sym.NONE ∨ Found ⟨v, v1, l, v2, ve, v3, i, i1, i2, i3, i4, v4, v5, i5, i6, i7,
-        v6, v7, v8, v9, sLo, sHi, v10, v11, v12, v13⟩ want size x.2.2.1 x.1))
+        v6, v7, v8, v9, sLo, sHi, v10, v11, v12, v13, v14, v15⟩ want size x.2.2.1 x.1))
     (fun (y : Arena × Std.U64 × Std.U32) => Fr ar y.1 ∧
       (y.2.2 ≠ ssa_sym.sym.NONE → Found ⟨v, v1, l, v2, ve, v3, i, i1, i2, i3, i4, v4, v5, i5, i6, i7,
-        v6, v7, v8, v9, sLo, sHi, v10, v11, v12, v13⟩ want size y.2.2 y.1))
+        v6, v7, v8, v9, sLo, sHi, v10, v11, v12, v13, v14, v15⟩ want size y.2.2 y.1))
     ?_ ?_ _ _ ⟨Fr.refl _, Or.inl rfl⟩ run
   · rintro ⟨arX, wk, fnd, c⟩ ⟨arY, wkY, fndY, cY⟩ ⟨f0, inv⟩ step
     dsimp only at f0 inv step
@@ -347,7 +349,7 @@ theorem awl1_found_gen {ar ar3 : Arena} {v : alloc.vec.Vec Std.U32} {v1 : alloc.
         -- the no-change outcome
         have same : (ar1, found1) = (arX, fnd) → Fr ar ar1 ∧
             (found1 = ssa_sym.sym.NONE ∨ Found ⟨v, v1, l, v2, ve, v3, i, i1, i2, i3, i4, v4, v5, i5, i6, i7,
-              v6, v7, v8, v9, sLo, sHi, v10, v11, v12, v13⟩ want size found1 ar1) := by
+              v6, v7, v8, v9, sLo, sHi, v10, v11, v12, v13, v14, v15⟩ want size found1 ar1) := by
           intro e; simp only [Prod.mk.injEq] at e; obtain ⟨rfl, rfl⟩ := e; exact ⟨f0, Or.inl hnone⟩
         split at hsel
         · obtain ⟨i9, -, hsel⟩ := (bind_eq_ok _ _ _).mp hsel
@@ -445,7 +447,7 @@ theorem awl1_found {ar ar3 : Arena} {ps : certcheck_mach.path_check.P} {work wor
     (run : certcheck_mach.path_check.alloc_word_loop1 ar ps.env ps.readable ps.lits ps.lit_at ps.lits_ep ps.bars
       ps.next_bar ps.next_pair ps.next_dec ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.room
       ps.bar_res ps.decided ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed
-      work want size ssa_sym.sym.NONE 0#usize
+      ps.src_projs ps.src_proj_words work want size ssa_sym.sym.NONE 0#usize
       = ok (ar3, work2, found)) :
     Fr ar ar3 ∧ (found ≠ ssa_sym.sym.NONE → Found ps want size found ar3) :=
   awl1_found_gen run
@@ -893,7 +895,7 @@ theorem aw_cons_core (C : Ctx f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd : d + 
     (hl1 : certcheck_mach.path_check.alloc_word_loop1 ar2 ps.env ps.readable ps.lits ps.lit_at ps.lits_ep ps.bars
       ps.next_bar ps.next_pair ps.next_dec ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.room
       ps.bar_res ps.decided ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed
-      work2 want1 size ssa_sym.sym.NONE 0#usize
+      ps.src_projs ps.src_proj_words work2 want1 size ssa_sym.sym.NONE 0#usize
       = ok (ar3, work3, found))
     (hfound : found ≠ ssa_sym.sym.NONE)
     (himm : ssa_sym.sym.Arena.imm ar3 abi.TAG_PRIMARY_LIST = ok (t, ar4))
@@ -1026,7 +1028,7 @@ theorem aw_tuple_core (C : Ctx f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd : d +
     (hl0 : certcheck_mach.path_check.alloc_word_loop0 ar2 ps.env ps.readable ps.lits ps.lit_at ps.lits_ep ps.bars
       ps.next_bar ps.next_pair ps.next_dec ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.room
       ps.bar_res ps.decided ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed
-      work1 ws size ssa_sym.sym.NONE 0#usize
+      ps.src_projs ps.src_proj_words work1 ws size ssa_sym.sym.NONE 0#usize
       = ok (ar3, work2, found))
     (hfound : found ≠ ssa_sym.sym.NONE)
     (himm : ssa_sym.sym.Arena.imm ar3 abi.TAG_PRIMARY_BOXED = ok (t, ar4))

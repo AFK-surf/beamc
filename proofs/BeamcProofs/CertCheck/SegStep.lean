@@ -133,6 +133,224 @@ theorem segCmp_evalW {A : WArena} {E : WEnv} {ρ : Nat → BitVec 64} {R : Reads
   simp only [evalNode, isTermCmpSeg_of hk hx, if_true]
   rw [show u k - opqTermCmpSeg = x by omega]
 
+private theorem memSpCtx_of_store {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads}
+    {ar1 ar2 : Arena} {st1 st2 : MState} {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
+    {w : SegWrite} {a an : U32}
+    (hc : Coh Zn R ar2 st2 E ρ φ)
+    (hl : w.loc = .Mem an 8#u8)
+    (hreg : certcheck_mach.store_region_ok ar1 st1 a w = ok true)
+    (hs : BeamcProofs.CertCheck.SubstState.SStep (ar1, st1) (ar2, st2)) :
+    ∀ (b : U32) (off0 : I64),
+      certcheck_mach.base_off ar2 a = ok (b, off0) →
+      (ar2.nodes.val[b.val]? = some .SpEntry ∨ ar2.nodes.val[b.val]? = some .Ctx) →
+      (ρ a.val).toNat + (8#u8 : U8).val ≤ 2 ^ 64 ∧
+        (Zn.stack (ρ a.val).toNat (8#u8 : U8).val ∨ Zn.ctx (ρ a.val).toNat (8#u8 : U8).val) := by
+  intro b off0 hbo hbc
+  have h1 : Coh Zn R ar1 st1 E ρ φ := Coh.back (a := (ar1, st1)) hs.1 hc
+  have val := BeamcProofs.CertCheck.MemLeaf.addrVal_of_pathVal (List.prefix_refl _) h1.pv
+  unfold certcheck_mach.store_region_ok at hreg
+  rw [hl] at hreg
+  dsimp only at hreg
+  obtain ⟨r, hr, h⟩ := (bind_eq_ok _ _ _).mp hreg
+  rw [BeamcProofs.CertCheck.Region.region_of_eq] at hr
+  obtain ⟨⟨b1, k1⟩, hb, hr⟩ := (bind_eq_ok _ _ _).mp hr
+  obtain ⟨n, hgn, hr⟩ := (bind_eq_ok _ _ _).mp hr
+  have hbo2 : certcheck_mach.base_off ar2 a = ok (b1, k1) :=
+    BeamcProofs.CertCheck.Coh.base_off_prefix' hs.1.1.1 hb
+  have ebk := Result.ok_injective (hbo.symm.trans hbo2)
+  simp only [Prod.mk.injEq] at ebk
+  obtain ⟨rfl, rfl⟩ := ebk
+  have ea : ρ a.val = ρ b.val + off0.bv :=
+    BeamcProofs.CertCheck.MemReadSem.base_off_sound (ρ := fun u => ρ u.val) val hb
+  have hget1 : ar1.nodes.val[b.val]? = some n := BeamcProofs.CertCheck.MemReadSem.get_ok hgn
+  have hget2 : ar2.nodes.val[b.val]? = some n := BeamcProofs.CertCheck.AddSound.prefix_getElem? hs.1.1.1 hget1
+  have hwd : 0 < (8#u8 : U8).val := by decide
+  by_cases r0 : r = certcheck_mach.RG_NONE
+  · subst r0; rw [if_neg (by decide +kernel), if_neg (by decide +kernel), if_pos (by decide +kernel)] at h
+    cases Result.ok_injective h
+  rcases hbc with hsE | hcE
+  · rw [hget2] at hsE; cases hsE
+    have hstk : BeamcProofs.CertCheck.Region.StackWord off0 8#u8 st1 := by
+      rcases BeamcProofs.CertCheck.Region.regionAt_cases hr r0 with ⟨-, -, hst⟩ | ⟨he, -, _, _⟩ |
+          ⟨n1, _, -⟩ | ⟨n1, _, -⟩
+      · exact hst
+      · cases he
+      · exact absurd rfl n1
+      · exact absurd rfl n1
+    have hst1 := h1.region.stack off0 8#u8 hwd hstk
+    have ew : BeamcProofs.CertCheck.Region.baseWord E ρ .SpEntry b = E.spEntry := rfl
+    have eb := BeamcProofs.CertCheck.Region.baseWord_eq h1.pv hget1
+    rw [ea, ← eb, ew]
+    exact ⟨hst1.1, .inl hst1.2⟩
+  · rw [hget2] at hcE; cases hcE
+    have hctx : certcheck_mach.ctx_real_offset off0 = ok true := by
+      rcases BeamcProofs.CertCheck.Region.regionAt_cases hr r0 with ⟨he, _, _⟩ | ⟨-, -, _, hc0⟩ |
+          ⟨_, n2, -⟩ | ⟨_, n2, -⟩
+      · cases he
+      · exact hc0
+      · exact absurd rfl n2
+      · exact absurd rfl n2
+    have hct1 := h1.region.ctx off0 hctx
+    have ew : BeamcProofs.CertCheck.Region.baseWord E ρ .Ctx b = E.ctx := rfl
+    have eb := BeamcProofs.CertCheck.Region.baseWord_eq h1.pv hget1
+    rw [ea, ← eb, ew]
+    exact ⟨hct1.1, .inr hct1.2⟩
+
+set_option maxHeartbeats 1000000 in
+private theorem loop0_memSpCtx (R : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice SegWrite}
+    {vals addrs vals' addrs' : alloc.vec.Vec U32} {ok1 : Bool} {i0 : Usize}
+    (h : certcheck_mach.apply_writes_loop0 ar st ws vals addrs ok1 i0 =
+      ok (ar', st', vals', addrs', true))
+    (inv0 : ok1 = true → i0.val ≤ ws.val.length ∧ vals.val.length = i0.val ∧ addrs.val.length = i0.val ∧
+      ∀ k (hk : k < i0.val) (hkw : k < ws.val.length) (an : U32) (wd : U8),
+        ws.val[k].loc = .Mem an wd →
+        ∃ (ar1 : Arena) (st1 : MState) (hl : k < addrs.val.length),
+          BeamcProofs.CertCheck.SubstState.SStep (ar1, st1) (ar, st) ∧
+          (certcheck_mach.store_region_ok ar1 st1 addrs.val[k] ws.val[k] = ok true ∨
+            ∃ vv, certcheck_mach.cursor_write_ok ar1 st1 addrs.val[k] vv ws.val[k] = ok true)) :
+    ∀ k (hk : k < ws.val.length) (an : U32) (wd : U8),
+      ws.val[k].loc = .Mem an wd →
+      ∃ (ar1 : Arena) (st1 : MState) (hl : k < addrs'.val.length),
+        BeamcProofs.CertCheck.SubstState.SStep (ar1, st1) (ar', st') ∧
+        (certcheck_mach.store_region_ok ar1 st1 addrs'.val[k] ws.val[k] = ok true ∨
+          ∃ vv, certcheck_mach.cursor_write_ok ar1 st1 addrs'.val[k] vv ws.val[k] = ok true) := by
+  unfold certcheck_mach.apply_writes_loop0 at h
+  have := BeamcProofs.Opt.Escape.loop_success _
+    (fun (x : Arena × MState × alloc.vec.Vec U32 × alloc.vec.Vec U32 × Bool × Usize) =>
+      x.2.2.2.2.1 = true →
+        x.2.2.2.2.2.val ≤ ws.val.length ∧
+        x.2.2.1.val.length = x.2.2.2.2.2.val ∧ x.2.2.2.1.val.length = x.2.2.2.2.2.val ∧
+        ∀ k (hk : k < x.2.2.2.2.2.val) (hkw : k < ws.val.length) (an : U32) (wd : U8),
+          ws.val[k].loc = .Mem an wd →
+          ∃ (ar1 : Arena) (st1 : MState) (hl : k < x.2.2.2.1.val.length),
+            BeamcProofs.CertCheck.SubstState.SStep (ar1, st1) (x.1, x.2.1) ∧
+            (certcheck_mach.store_region_ok ar1 st1 x.2.2.2.1.val[k] ws.val[k] = ok true ∨
+              ∃ vv, certcheck_mach.cursor_write_ok ar1 st1 x.2.2.2.1.val[k] vv ws.val[k] = ok true))
+    (fun (r : Arena × MState × alloc.vec.Vec U32 × alloc.vec.Vec U32 × Bool) =>
+      r.2.2.2.2 = true →
+        r.2.2.1.val.length = ws.val.length ∧ r.2.2.2.1.val.length = ws.val.length ∧
+        ∀ k (hk : k < ws.val.length) (an : U32) (wd : U8),
+          ws.val[k].loc = .Mem an wd →
+          ∃ (ar1 : Arena) (st1 : MState) (hl : k < r.2.2.2.1.val.length),
+            BeamcProofs.CertCheck.SubstState.SStep (ar1, st1) (r.1, r.2.1) ∧
+            (certcheck_mach.store_region_ok ar1 st1 r.2.2.2.1.val[k] ws.val[k] = ok true ∨
+              ∃ vv, certcheck_mach.cursor_write_ok ar1 st1 r.2.2.2.1.val[k] vv ws.val[k] = ok true))
+    ?_ ?_ (ar, st, vals, addrs, ok1, i0) (ar', st', vals', addrs', true) inv0 h rfl
+  · exact fun k hk an wd hl => this.2.2 k hk an wd hl
+  · rintro ⟨ar0, st0, vs0, as0, b0, i⟩ x' hinv hb
+    dsimp only at hinv
+    unfold certcheck_mach.apply_writes_loop0.body at hb
+    dsimp only at hb
+    by_cases hlt : i < Slice.len ws
+    · rw [if_pos hlt] at hb
+      by_cases hok : b0 = true
+      · rw [if_pos hok] at hb
+        have hi : i.val < ws.val.length := by simpa [Slice.len] using hlt
+        obtain ⟨-, hlv, hla, hall⟩ := hinv hok
+        obtain ⟨w, hw, hb1⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨hiw, hwe⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hw
+        rw [hwe] at hb1
+        obtain ⟨⟨v, ar1, st1⟩, hv, hb⟩ := (bind_eq_ok _ _ _).mp hb1
+        try dsimp only at hb
+        obtain ⟨⟨a, ar2, st2⟩, ha, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        try dsimp only at hb
+        obtain ⟨s1, -, -⟩ := BeamcProofs.CertCheck.ApplyWrites.writeVal R hv
+        obtain ⟨s2, -⟩ := BeamcProofs.CertCheck.ApplyWrites.writeAddr R ha
+        have s12 := BeamcProofs.CertCheck.SubstState.sstep_trans _ _ _ s1 s2
+        obtain ⟨⟨ar3, st3, ok2⟩, hok2, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        try dsimp only at hb
+        obtain ⟨vals1, hvals, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨addrs1, haddrs, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨i2, hi2, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        ok_inj hb; subst hb
+        have hi2v : i2.val = i.val + 1 := by
+          have e := UScalar.add_equiv i 1#usize; rw [hi2] at e; simpa using e.2.1
+        have hv' := BeamcProofs.Ssa.push_ok _ _ _ hvals
+        have ha' := BeamcProofs.Ssa.push_ok _ _ _ haddrs
+        have hst : ar3 = ar2 ∧ st3 = st2 ∧ (ok2 = true →
+            certcheck_mach.store_region_ok ar2 st2 a ws.val[i.val] = ok true ∨
+              ∃ vv, certcheck_mach.cursor_write_ok ar2 st2 a vv ws.val[i.val] = ok true) := by
+          split at hok2
+          · ok_inj hok2; obtain ⟨rfl, rfl, rfl⟩ := hok2; exact ⟨rfl, rfl, fun e => by cases e⟩
+          · split at hok2
+            · ok_inj hok2; obtain ⟨rfl, rfl, rfl⟩ := hok2; exact ⟨rfl, rfl, fun e => by cases e⟩
+            · obtain ⟨b, -, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
+              obtain ⟨⟨m, b1⟩, hm1, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
+              try dsimp only at hok2
+              have hok2' := Result.ok_injective hok2
+              simp only [Prod.mk.injEq] at hok2'
+              obtain ⟨rfl, rfl, rfl⟩ := hok2'
+              split at hm1
+              · ok_inj hm1; obtain ⟨rfl, rfl⟩ := hm1; exact ⟨rfl, rfl, fun e => by cases e⟩
+              · obtain ⟨b2, -, hm1⟩ := (bind_eq_ok _ _ _).mp hm1
+                split at hm1
+                · ok_inj hm1; obtain ⟨rfl, rfl⟩ := hm1; exact ⟨rfl, rfl, fun e => by cases e⟩
+                · obtain ⟨b3, -, hm1⟩ := (bind_eq_ok _ _ _).mp hm1
+                  obtain ⟨b4, hb4, hm1⟩ := (bind_eq_ok _ _ _).mp hm1
+                  ok_inj hm1; obtain ⟨rfl, rfl⟩ := hm1
+                  refine ⟨rfl, rfl, fun hb => ?_⟩
+                  subst hb
+                  cases b3
+                  · simp only [Bool.false_eq_true, ↓reduceIte] at hb4
+                    obtain ⟨b5, hb5, hb4⟩ := (bind_eq_ok _ _ _).mp hb4
+                    cases b5
+                    · obtain ⟨b6, hb6, hb4⟩ := (bind_eq_ok _ _ _).mp hb4
+                      cases b6
+                      · cases Result.ok_injective hb4
+                      · exact Or.inr ⟨v, hb6⟩
+                    · exact Or.inl hb5
+                  · simp only [↓reduceIte] at hb4
+                    cases Result.ok_injective hb4
+        obtain ⟨rfl, rfl, hrok⟩ := hst
+        intro hok2
+        refine ⟨by rw [hi2v]; omega,
+          by rw [hv', List.length_append, List.length_singleton, hlv, hi2v],
+          by rw [ha', List.length_append, List.length_singleton, hla, hi2v], fun k hk hkw an wd hl => ?_⟩
+        by_cases heq : k = i.val
+        · subst heq
+          have hk' : i.val < addrs1.val.length := by rw [ha', List.length_append, List.length_singleton, hla]; omega
+          refine ⟨ar3, st3, hk', BeamcProofs.CertCheck.SubstState.sstep_refl _, ?_⟩
+          have : addrs1.val[i.val]'hk' = a := by
+            simp only [ha', List.getElem_append_right (by omega : as0.val.length ≤ i.val),
+              hla, Nat.sub_self, List.getElem_singleton]
+          rw [this]; exact hrok hok2
+        · obtain ⟨arX, stX, hlX, hsX, hrX⟩ := hall k (by dsimp only at hk; omega) hkw an wd hl
+          have hk' : k < addrs1.val.length := by rw [ha', List.length_append, List.length_singleton]; omega
+          refine ⟨arX, stX, hk', BeamcProofs.CertCheck.SubstState.sstep_trans _ _ _ hsX s12, ?_⟩
+          have : addrs1.val[k]'hk' = as0.val[k]'hlX := by
+            simp only [ha', List.getElem_append_left hlX]
+          rw [this]; exact hrX
+      · rw [if_neg hok] at hb; okc hb
+    · rw [if_neg hlt] at hb; okc hb
+  · rintro ⟨ar0, st0, vs0, as0, b0, i⟩ r hinv hb
+    unfold certcheck_mach.apply_writes_loop0.body at hb
+    dsimp only at hb
+    by_cases hlt : i < Slice.len ws
+    · rw [if_pos hlt] at hb
+      by_cases hok : b0 = true
+      · rw [if_pos hok] at hb
+        obtain ⟨-, -, -⟩ := hinv hok
+        obtain ⟨w, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨⟨v, ar1, st1⟩, -, hb⟩ := (bind_eq_ok _ _ _).mp hb1
+        try dsimp only at hb
+        obtain ⟨⟨a, ar2, st2⟩, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        try dsimp only at hb
+        obtain ⟨⟨ar3, st3, ok2⟩, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        try dsimp only at hb
+        obtain ⟨vals1, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨addrs1, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨i2, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        cases Result.ok_injective hb
+      · rw [if_neg hok] at hb; ok_inj hb; subst hb; dsimp only; exact fun e => by subst e; contradiction
+    · rw [if_neg hlt] at hb
+      have hge := hlt
+      ok_inj hb; subst hb
+      intro hok
+      obtain ⟨hi_le, hlv, hla, hall⟩ := hinv hok
+      have hlen : ws.val.length ≤ i.val := by simpa [Slice.len] using hge
+      have heq : i.val = ws.val.length := Nat.le_antisymm hi_le hlen
+      exact ⟨by rw [hlv, heq], by rw [hla, heq], fun k hk => hall k (by rw [heq]; exact hk) hk⟩
+
 set_option maxHeartbeats 3000000 in
 /-- **The segment step keeps a coherent valuation**, with the state its values and addresses were
 resolved in (`segStep` is the first part). -/
@@ -220,7 +438,7 @@ theorem segStep_full (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Sli
     rw [step_]; exact hc.hm.view
   -- coherence after loop 0, for the reads before the step
   have coh1 : Coh Zn R ar' st1 E' ρ' φ' := by
-    refine ⟨pv', fv', ⟨fun r x hx => ?_, fun hne => ?_, ?_, ?_, hview⟩, noOvf, small, ?_, reg1⟩
+    refine ⟨pv', fv', ⟨fun r x hx => ?_, fun hne => ?_, ?_, ?_, hview⟩, noOvf, small, ?_, reg1, ?_⟩
     · rcases af.1 r x hx with h0 | nf
       · rw [ρold x (ba.2.1 r x h0)]; exact hc.hm.regs r x h0
       · obtain ⟨hx0, k, hk⟩ := nf
@@ -261,6 +479,7 @@ theorem segStep_full (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Sli
       rw [ρold _ bj.1, ρold _ bj.2]
       exact hb
     · rw [stmem]; exact hc.mem8
+    · rw [stmem]; exact hc.memSpCtx.extend pre wf (fun x hx => (bm x hx).1) ρold
   -- a write's word: `Good` after loop 0, read at the step
   have wordAt : ∀ (n v : U32), Good R ar' st1 n v → MachTree (wArena ar) n.val →
       isFlagsLeaf (wArena ar)[n.val]? = false →
@@ -275,7 +494,7 @@ theorem segStep_full (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Sli
     unfold evalC
     rw [evalW_stable preW mt _ (by omega)]
     exact evalW_congr (fun x hx => ρold x (by omega)) mt _
-  refine ⟨E', ρ', φ', ⟨⟨pv', fv', ⟨?regs, ?flags, ?mem, ?facts, by rw [hep.1]; exact hview⟩, noOvf, small, ?mem8, reg2⟩, ?opq, rfl, rfl, ρold, fun i h => Or.inl h, keeps_Ex _ _ _ _ _ _ _, fv, flv, rfl, rfl⟩,
+  refine ⟨E', ρ', φ', ⟨⟨pv', fv', ⟨?regs, ?flags, ?mem, ?facts, by rw [hep.1]; exact hview⟩, noOvf, small, ?mem8, reg2, ?memSpCtx⟩, ?opq, rfl, rfl, ρold, fun i h => Or.inl h, keeps_Ex _ _ _ _ _ _ _, fv, flv, rfl, rfl⟩,
     st1, vals, addrs, h0, coh1⟩
   case opq =>
     intro k a b hk
@@ -296,6 +515,71 @@ theorem segStep_full (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Sli
     have he : st'.mem.val[j] = st.mem.val[j] := (hpre.getElem hj0).symm
     rw [he, ρold _ bj.1, ρold _ bj.2]
     exact hb
+  case memSpCtx =>
+    have hreg0 := loop0_memSpCtx R h0 (fun _ => ⟨Nat.zero_le _, rfl, rfl, fun _ hk => absurd hk (Nat.not_lt_zero _)⟩)
+    rw [hmem2, List.take_of_length_le (by omega), List.take_of_length_le (by omega),
+      List.take_of_length_le (by omega)]
+    intro x b off0 hx hbo hbc
+    rcases List.mem_append.mp hx with hx | hx
+    · rw [stmem] at hx
+      exact hc.memSpCtx.extend pre wf (fun y hy => (bm y hy).1) ρold x b off0 hx hbo hbc
+    · have mem_memList' : ∀ {wsL : List SegWrite} {vsL adsL : List U32} {e : U32 × U8 × U32},
+          e ∈ BeamcProofs.CertCheck.ApplyWrites.memList wsL vsL adsL →
+          ∃ k, ∃ (hw : k < wsL.length) (hv : k < vsL.length) (ha : k < adsL.length), ∃ a wd,
+            wsL[k].loc = .Mem a wd ∧ e = (adsL[k], wd, vsL[k]) := by
+        intro wsL vsL adsL e he
+        unfold BeamcProofs.CertCheck.ApplyWrites.memList at he
+        obtain ⟨p, hp, hf⟩ := List.mem_filterMap.mp he
+        obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hp
+        simp only [List.length_zip] at hk
+        have hw : k < wsL.length := by omega
+        have hv : k < vsL.length := by omega
+        have ha : k < adsL.length := by omega
+        refine ⟨k, hw, hv, ha, ?_⟩
+        simp only [List.getElem_zip] at hf
+        cases hl : wsL[k].loc with
+        | Mem a wd => simp [hl] at hf; exact ⟨a, wd, rfl, hf.symm⟩
+        | Reg r => simp [hl] at hf
+        | Flags => simp [hl] at hf
+      obtain ⟨k, hw, hv, ha, an, wd, hl, rfl⟩ := mem_memList' hx
+      have hwd : wd = 8#u8 := by
+        have := (wok k hv ha hw).2.2
+        rw [hl] at this
+        exact this.1
+      subst hwd
+      obtain ⟨arX, stX, hlX, hsX, hrX⟩ := hreg0 k hw an 8#u8 hl
+      rcases hrX with hrX | ⟨vv, hcX⟩
+      · exact memSpCtx_of_store coh1 hl hrX hsX b off0 hbo hbc
+      · exfalso
+        unfold certcheck_mach.cursor_write_ok at hcX
+        rw [hl] at hcX
+        simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at hcX
+        obtain ⟨r, hr, hcX⟩ := (bind_eq_ok _ _ _).mp hcX
+        have hrc : r = certcheck_mach.RG_CURSOR := by
+          split at hcX
+          · cases Result.ok_injective hcX
+          · rename_i hne
+            exact UScalar.eq_of_val_eq (by simpa [bne_iff_ne] using hne)
+        subst hrc
+        rw [BeamcProofs.CertCheck.Region.region_of_eq] at hr
+        obtain ⟨⟨b2, off2⟩, hbo2, hr⟩ := (bind_eq_ok _ _ _).mp hr
+        obtain ⟨n, hgn, hr⟩ := (bind_eq_ok _ _ _).mp hr
+        have hbo2' : certcheck_mach.base_off ar' (addrs.val[k], 8#u8, vals.val[k]).1 = ok (b2, off2) :=
+          BeamcProofs.CertCheck.Coh.base_off_prefix' hsX.1.1.1 hbo2
+        have ebk := Result.ok_injective (hbo.symm.trans hbo2')
+        simp only [Prod.mk.injEq] at ebk
+        obtain ⟨rfl, rfl⟩ := ebk
+        have hget1 : arX.nodes.val[b.val]? = some n := BeamcProofs.CertCheck.MemReadSem.get_ok hgn
+        have hget2 : ar'.nodes.val[b.val]? = some n := BeamcProofs.CertCheck.AddSound.prefix_getElem? hsX.1.1.1 hget1
+        rcases BeamcProofs.CertCheck.Region.regionAt_cases hr (by decide +kernel) with
+          ⟨_, hrg, _⟩ | ⟨_, hrg, _⟩ | ⟨_, _, ⟨hrg, _⟩ | ⟨hrg, _⟩⟩ | ⟨hnS, hnC, _⟩
+        · exact absurd hrg (by decide +kernel)
+        · exact absurd hrg (by decide +kernel)
+        · exact absurd hrg (by decide +kernel)
+        · exact absurd hrg (by decide +kernel)
+        · rcases hbc with hS | hC
+          · rw [hget2] at hS; cases hS; exact hnS rfl
+          · rw [hget2] at hC; cases hC; exact hnC rfl
   case mem8 =>
     rw [hmem2, List.take_of_length_le (by omega), List.take_of_length_le (by omega),
       List.take_of_length_le (by omega)]

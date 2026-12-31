@@ -74,7 +74,7 @@ theorem resNew_val {ps : certcheck_mach.path_check.P} {lits : certcheck_word.Lit
   · exact BeamcProofs.CertCheck.PendFree.reachL_here (cvB y.val (.inl hs)) no sm wf y.val
       Relation.ReflTransGen.refl hval pend
   · exact BeamcProofs.CertCheck.PendFree.reachL_here
-      ((pf.2 p hp).mono (BeamcProofs.CertCheck.LiveWalk.grows_trans gA gB)) no sm wf y.val hr
+      ((pf.2.1 p hp).mono (BeamcProofs.CertCheck.LiveWalk.grows_trans gA gB)) no sm wf y.val hr
       hval pend
 
 /-- **BAR-RES-NEW** in `gcMach_of_barrier`'s form (`resNew`): a `Term`-lane result is a value node. -/
@@ -129,7 +129,8 @@ theorem written_with {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : MSt
   rcases hregs e.1.val e.2.val ⟨e, he3, rfl, rfl⟩ with
     ⟨⟨e0, he0, h1, h2⟩, -⟩ | ⟨j, -, hjl, hw, ⟨-, hy⟩ | ⟨-, hy⟩⟩
   · exfalso
-    obtain ⟨ie, ve, -, -, est2⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hst2
+    obtain ⟨Tnk, -, -, hne2⟩ := hst2
+    obtain ⟨ie, ve, -, -, est2⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hne2
     have he0A : e0 ∈ vv.val := by
       have : e0 ∈ stA.regs.val := by rw [est2] at he0; exact he0
       rw [hstA] at this; exact this

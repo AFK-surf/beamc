@@ -420,7 +420,37 @@ def WasHeld (R : Reads) (ar1 : Coh.Arena) (roots : Slice opt_verify.seg.Loc) (E 
     (b : Nat) : Prop :=
   ∃ v, E.valNode b = some (.Term, v) ∧ FullRepr E.view (ρ b) v ∧ HeldW R (wArena ar1) E ρ roots (ρ b)
 
-/-- **A carried root slot's value node** (for `termHeld_core` and `gcMach_of_site`). -/
+/-- **A term a collection kept** is a `Term` value node of the base whose old word represents its value and was a
+root's (`RootHeld`). On the clauses `GcOut` and `BoundaryOut` share. -/
+private theorem fresh_of_moved {ar1 ar2 : Coh.Arena} {st1 : Coh.MState}
+    {v : alloc.vec.Vec (U32 × U32)} {roots saved : Slice opt_verify.seg.Loc} {en : Bool}
+    {Mv : alloc.vec.Vec (U32 × U32 × U32)} {Pa : alloc.vec.Vec certcheck_mach.Past}
+    {Q : U32 × U32 × U32 → Prop}
+    (recd : Recorded st1 v.val roots Mv Pa Q)
+    (hMv1 : ∀ m ∈ st1.moved.val, m.1.val ≤ st1.epoch.val)
+    (hreg : ∀ j (hj : j < st1.regs.val.length) (hj' : j < v.val.length),
+      ApplyGc.RegOK ar1 ar2 st1.epoch.val st1 en roots saved st1.regs.val[j] v.val[j])
+    (hQ : ∀ m, Q m → ((wArena ar1)[m.2.2.val]?.any isValueNode) = false)
+    (no2 : ar2.overflow = false) {ep' w k : U32}
+    (hep' : ep'.val = st1.epoch.val + 1) (hm : (ep', w, k) ∈ Mv.val) :
+    ((wArena ar1)[k.val]?.any isValueNode) = false := by
+  obtain ⟨-, nw, hnw, hall⟩ := recd
+  have hmnw : (ep', w, k) ∈ nw := by
+    rw [hnw] at hm
+    rcases List.mem_append.mp hm with hm0 | hmnw
+    · have := hMv1 _ hm0; dsimp only at this; omega
+    · exact hmnw
+  rcases hall _ hmnw with ⟨-, hne, j, hj, hj', hstj, hvj, -⟩ | hq
+  · have hge : ar1.nodes.val.length ≤ k.val := by
+      rcases hreg j hj hj' with ⟨-, ⟨heq, -⟩ | hf⟩
+      · exfalso; exact hne (by rw [← hstj, ← hvj, heq])
+      · have hl := (hf no2).1
+        dsimp only at hvj; rw [← hvj]; exact hl
+    have hnone : (wArena ar1)[k.val]? = none := by
+      rw [List.getElem?_eq_none]; simp [wArena]; exact hge
+    simp [hnone]
+  · exact hQ _ hq
+
 theorem termHeld_core {Zn : Zones} {R : Reads} {roots saved : Slice opt_verify.seg.Loc} {en : Bool}
     {ar1 ar2 : Coh.Arena} {st1 : Coh.MState} {v : alloc.vec.Vec (U32 × U32)}
     {carry : alloc.vec.Vec (U32 × U8 × U32)} {T : alloc.vec.Vec U32}
@@ -428,7 +458,8 @@ theorem termHeld_core {Zn : Zones} {R : Reads} {roots saved : Slice opt_verify.s
     (hlen : v.val.length = st1.regs.val.length)
     (hreg : ∀ j (hj : j < st1.regs.val.length) (hj' : j < v.val.length),
       ApplyGc.RegOK ar1 ar2 st1.epoch.val st1 en roots saved st1.regs.val[j] v.val[j])
-    (hT : ∀ e ∈ T.val, e ∈ st1.terms.val ∧ ApplyGc.RootHeld ar2 roots v.val carry.val e)
+    (hT : ∀ e ∈ T.val, ((wArena ar1)[e.val]?.any isValueNode) = true →
+      e ∈ st1.terms.val ∧ ApplyGc.RootHeld ar2 roots v.val carry.val e)
     (s8 : Slots8 roots)
     (slotTree : ∀ ad w, opt_verify.seg.Loc.Mem ad w ∈ roots.val →
       MachTree (wArena ar1) ad.val ∧ isFlagsLeaf ((wArena ar1)[ad.val]?) = false)
@@ -437,10 +468,11 @@ theorem termHeld_core {Zn : Zones} {R : Reads} {roots saved : Slice opt_verify.s
     {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (hc : Coh Zn R ar1 st1 E ρ φ)
     (cv : BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1)
     (lane : TermLane ar2 roots v.val carry.val E.valNode) :
-    ∀ b ∈ T.val, WasHeld R ar1 roots E ρ b.val ∨
-      (en = false ∧ ∃ val, E.valNode b.val = some (.Term, val) ∧ FullRepr E.view (ρ b.val) val) := by
-  intro b hb
-  obtain ⟨hb1, ⟨u, hu⟩, hh⟩ := hT b hb
+    ∀ b ∈ T.val, ((wArena ar1)[b.val]?.any isValueNode) = true →
+      WasHeld R ar1 roots E ρ b.val ∨
+        (en = false ∧ ∃ val, E.valNode b.val = some (.Term, val) ∧ FullRepr E.view (ρ b.val) val) := by
+  intro b hb hvb1
+  obtain ⟨hb1, ⟨u, hu⟩, hh⟩ := hT b hb hvb1
   have pre : ar1.nodes.val <+: ar2.nodes.val := g12.1
   have no1 := no_back g12.2.1 no2
   have hlt : b.val < ar1.nodes.val.length := by
@@ -468,7 +500,7 @@ theorem termHeld_core {Zn : Zones} {R : Reads} {roots saved : Slice opt_verify.s
       omega
   · have ht := lane.2 e he hv2 t val hvn
     subst ht
-    rcases hcar e he with ⟨-, hm8, -, ad, hm, ⟨-, hgood⟩, -⟩ | ⟨-, -, r, -, -, hn⟩ | ⟨hen, -⟩ | ⟨-, -, -, -, hfr⟩
+    rcases hcar e he with ⟨-, hm8, -, ad, hm, ⟨-, hgood⟩, -⟩ | ⟨-, -, ⟨r, -, -, hn⟩, -⟩ | ⟨hen, -⟩ | ⟨-, -, -, -, hfr⟩
     · have hg := hgood (slotTree ad _ hm).1 E ρ φ hc
       unfold Coh.GoodV at hg
       rw [(slotTree ad _ hm).2] at hg
@@ -539,11 +571,34 @@ theorem heapZone_of_out {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.L
     (tagV : ∀ e ∈ st1.tags.val, ((wArena ar1)[e.1.val]?.any isValueNode) = true →
       ∀ v, E.valNode e.1.val = some (.Term, v) → ptag v = e.2.val)
     (sizeV : ∀ e ∈ st1.sizes.val, ((wArena ar1)[e.1.val]?.any isValueNode) = true →
-      ∀ v, E.valNode e.1.val = some (.Term, v) → ∃ es, v = .tuple es ∧ e.2.val ≤ es.length + 1) :
+      ∀ v, E.valNode e.1.val = some (.Term, v) → ∃ es, v = .tuple es ∧ e.2.val ≤ es.length + 1)
+    (hMv : ∀ m ∈ st.moved.val, m.1.val ≤ st.epoch.val) :
     SegprodGcSite.HeapZone Zn' ar1 st1 st2 E ρ g := by
-  obtain ⟨sv, carry, v, ep, er, T, G, Z, Mv, Pa, C, -, -, rfl, -, -, -, -, hcar, g12, hlen, hreg, hG, hT, hZ, -, -, -, -⟩ := out
-  refine heapZone_of zone (fun b hb _ _ => ?_) (fun e he => tagV e (hG e he).1) (fun e he => sizeV e (hZ e he).1)
-  rcases termHeld_core hcar g12 hlen hreg hT s8 slotTree no2 sm2 wf2 hc cv lane b hb with
+  obtain ⟨sv, carry, v, ep, er, T, G, Z, Mv, Pa, C, -, -, rfl, ⟨-, recd⟩, ch, hep1, -, hcar, g12, hlen, hreg, hG, hT, hZ, -, -, -, -⟩ := out
+  have hMv1 : ∀ m ∈ st1.moved.val, m.1.val ≤ st1.epoch.val := by
+    intro m hm; rw [ch.1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1] at hm; rw [hep1]; exact hMv m hm
+  have hQ : ∀ m, SlotNameOf R ar1 st1 roots carry.val m ar2 →
+      ((wArena ar1)[m.2.2.val]?.any isValueNode) = false := by
+    intro m hm
+    have hge : ar1.nodes.val.length ≤ m.2.2.val := hm.2.2.2.1 no2
+    have hnone : (wArena ar1)[m.2.2.val]? = none := by
+      rw [List.getElem?_eq_none]; simp [wArena]; exact hge
+    simp [hnone]
+  refine heapZone_of zone (fun b hb _ hvb => ?_)
+    (fun e he hve => by
+      rcases hG e he with ⟨he1, -⟩ | ⟨ep', w, sz, hep', hm, -, -⟩
+      · exact tagV e he1 hve
+      · rw [fresh_of_moved recd hMv1 hreg hQ no2 hep' hm] at hve; cases hve)
+    (fun e he hve => by
+      rcases hZ e he with ⟨he1, -⟩ | ⟨ep', w, tag, hep', hm, -, -⟩
+      · exact sizeV e he1 hve
+      · rw [fresh_of_moved recd hMv1 hreg hQ no2 hep' hm] at hve; cases hve)
+  rcases termHeld_core hcar g12 hlen hreg
+      (fun e he hve => by
+        rcases hT e he with h | ⟨ep', w, tag, sz, hep', hm, -⟩
+        · exact h
+        · rw [fresh_of_moved recd hMv1 hreg hQ no2 hep' hm] at hve; cases hve)
+      s8 slotTree no2 sm2 wf2 hc cv lane b hb hvb with
     ⟨val, hvn, hr, hh⟩ | ⟨hen, val, hvn, hr⟩
   · refine ⟨val, hvn, ?_⟩
     rcases hh with ⟨r, hr0, hw⟩ | ⟨ad, wd, hm, hw⟩ | himm
@@ -585,13 +640,36 @@ theorem heapZone_of_boundary {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_w
     (tagV : ∀ e ∈ st1.tags.val, ((wArena ar1)[e.1.val]?.any isValueNode) = true →
       ∀ v, E.valNode e.1.val = some (.Term, v) → ptag v = e.2.val)
     (sizeV : ∀ e ∈ st1.sizes.val, ((wArena ar1)[e.1.val]?.any isValueNode) = true →
-      ∀ v, E.valNode e.1.val = some (.Term, v) → ∃ es, v = .tuple es ∧ e.2.val ≤ es.length + 1) :
+      ∀ v, E.valNode e.1.val = some (.Term, v) → ∃ es, v = .tuple es ∧ e.2.val ≤ es.length + 1)
+    (hMv : ∀ m ∈ st.moved.val, m.1.val ≤ st.epoch.val) :
     SegprodGcSite.HeapZone Zn' ar1 st1 st' E ρ g := by
-  obtain ⟨v, T, G, Z, Mv, Pa, C, rfl, -, -, -, -, hcar, g12, hlen, hreg, hG, hT, hZ, -⟩ := out
+  obtain ⟨v, T, G, Z, Mv, Pa, C, rfl, ⟨-, recd⟩, ch, hep1, -, hcar, g12, hlen, hreg, hG, hT, hZ, -⟩ := out
+  have hMv1 : ∀ m ∈ st1.moved.val, m.1.val ≤ st1.epoch.val := by
+    intro m hm; rw [ch.1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1] at hm; rw [hep1]; exact hMv m hm
+  have hQ : ∀ m, (true = true ∧ SlotNameOf R ar1 st1 roots c.val m ar2) →
+      ((wArena ar1)[m.2.2.val]?.any isValueNode) = false := by
+    intro m hm
+    have hge : ar1.nodes.val.length ≤ m.2.2.val := hm.2.2.2.2.1 no2
+    have hnone : (wArena ar1)[m.2.2.val]? = none := by
+      rw [List.getElem?_eq_none]; simp [wArena]; exact hge
+    simp [hnone]
   exact heapZone_of_held
-    (fun b hb sn hval => (termHeld_core (hcar rfl) g12 hlen hreg hT s8 slotTree no2 sm2 wf2 hc cv lane b
-      ((newT b hb).resolve_right (fun h => h hval sn))).resolve_right (fun h => by cases h.1))
-    gImm gReg gSlot zone (fun e he => tagV e (hG e (subT e he)).1) (fun e he => sizeV e (hZ e (subZ e he)).1)
+    (fun b hb sn hval => (termHeld_core (hcar rfl) g12 hlen hreg
+      (fun e he hve => by
+        rcases hT e he with h | ⟨ep', w, tag, sz, hep', hm, -⟩
+        · exact h
+        · rw [fresh_of_moved recd hMv1 hreg hQ no2 hep' hm] at hve; cases hve)
+      s8 slotTree no2 sm2 wf2 hc cv lane b
+      ((newT b hb).resolve_right (fun h => h hval sn)) hval).resolve_right (fun h => by cases h.1))
+    gImm gReg gSlot zone
+    (fun e he hve => by
+      rcases hG e (subT e he) with ⟨he1, -⟩ | ⟨ep', w, sz, hep', hm, -, -⟩
+      · exact tagV e he1 hve
+      · rw [fresh_of_moved recd hMv1 hreg hQ no2 hep' hm] at hve; cases hve)
+    (fun e he hve => by
+      rcases hZ e (subZ e he) with ⟨he1, -⟩ | ⟨ep', w, tag, hep', hm, -, -⟩
+      · exact sizeV e he1 hve
+      · rw [fresh_of_moved recd hMv1 hreg hQ no2 hep' hm] at hve; cases hve)
 
 end Held
 
@@ -633,7 +711,8 @@ theorem heapZone_collect {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runt
       ∀ v, vn e.1.val = some (.Term, v) → ptag v = e.2.val)
     (sizeV : ∀ e ∈ st1.sizes.val, ((wArena ar1)[e.1.val]?.any isValueNode) = true →
       ∀ v, vn e.1.val = some (.Term, v) → ∃ es, v = .tuple es ∧ e.2.val ≤ es.length + 1)
-    (hEn : en = true) :
+    (hEn : en = true)
+    (hMv : ∀ m ∈ st.moved.val, m.1.val ≤ st.epoch.val) :
     ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → PE E → E.valNode = vn →
       BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 → E.view.Le (heapView Arch.x86 P s) →
       ∀ g : BitVec 64 → BitVec 64, (∀ w, w &&& 3#64 = 3#64 → g w = w) →
@@ -648,7 +727,7 @@ theorem heapZone_collect {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runt
   subst evn
   refine heapZone_of_out (R' := R') (hv' := heapView Arch.x86 P s') out s8 slotTree no2 sm2 wf2 coh cv lane gImm
     (fun hf => Bool.noConfusion (hEn.symm.trans hf))
-    (fun r hr v hv => ?_) (fun ad w hm v hv => ?_) zone tagV sizeV
+    (fun r hr v hv => ?_) (fun ad w hm v hv => ?_) zone tagV sizeV hMv
   · obtain ⟨l, hm, e, e'⟩ := regAt r hr
     rw [e] at hv
     have h := FullRepr.mono le hv
@@ -676,7 +755,8 @@ theorem heapZone_keep {arch : Arch} {abi : Abi} {P : Prog} {runtime : BeamcProof
     (tagV : ∀ e ∈ st1.tags.val, ((wArena ar1)[e.1.val]?.any isValueNode) = true →
       ∀ v, vn e.1.val = some (.Term, v) → ptag v = e.2.val)
     (sizeV : ∀ e ∈ st1.sizes.val, ((wArena ar1)[e.1.val]?.any isValueNode) = true →
-      ∀ v, vn e.1.val = some (.Term, v) → ∃ es, v = .tuple es ∧ e.2.val ≤ es.length + 1) :
+      ∀ v, vn e.1.val = some (.Term, v) → ∃ es, v = .tuple es ∧ e.2.val ≤ es.length + 1)
+    (hMv : ∀ m ∈ st.moved.val, m.1.val ≤ st.epoch.val) :
     ∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E → E.valNode = vn →
       BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 → E.view.Le (heapView arch P s) →
       SegprodGcSite.HeapZone Zn' ar1 st1 st2 E ρ id := by
@@ -690,7 +770,7 @@ theorem heapZone_keep {arch : Arch} {abi : Abi} {P : Prog} {runtime : BeamcProof
     (fun ad w hm => (argLocs_no_mem hroots hm).elim) (fun ad w hm => (argLocs_no_mem hroots hm).elim)
     no2 sm2 wf2 coh cv lane (fun _ _ => rfl) (fun _ => ⟨fun _ => rfl, fun w v hv => rk.1 w v (FullRepr.mono le hv)⟩)
     (fun r hr v hv => ?_)
-    (fun ad w hm => (argLocs_no_mem hroots hm).elim) zone tagV sizeV
+    (fun ad w hm => (argLocs_no_mem hroots hm).elim) zone tagV sizeV hMv
   have e : s'.m.regs r.val = s.m.regs r.val := keep r hr
   refine ⟨e, ?_⟩
   show FullRepr _ (s'.m.regs r.val) v

@@ -63,25 +63,21 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
     (nnvR : BeamcProofs.CertCheck.Extend.NoNewVal (wArena ar) (wArena ar2))
     (fz : Nat → Option (BitVec 64))
     (hfz : ∀ y, fz y = none)
-    -- the pins of the new valuation: the pending results' and any word the new state forces
+    -- the pins of the new valuation: the pending results', any moved node's, and any word the new state forces
     {npin' : Nat → Option (BitVec 64)}
-    (prem : (CPrem (Zn := Zn) (hv := hv) (BeamcProofs.CertCheck.PendPin.Pend ps') R (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) Zn'
+    {mv : Nat → Option (BitVec 64)}
+    (prem : CPrem (Zn := Zn) (hv := hv) (BeamcProofs.CertCheck.PendPin.Pend ps') R (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) Zn'
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (ma pi ar0 w0) vn npin fz ps'.lits ar
       seg st psT cur step ar2 st2 cur2 P
       (CutEnvV X entryCsr' pin (ma pi ar0 w0) Zn' npin'
-        (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps') ∧
-      ∀ x w, ¬ BeamcProofs.CertCheck.PendPin.Pend ps' x → npin' x = some w →
-        Forced Zn' (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) (ar2, st2) x w) ∨
-      CohAtP (CutEnvV X entryCsr' pin (ma pi ar0 w0) Zn' npin'
-        (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps') Zn'
-        (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m)
-        (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (cm pi ar0 w0) (ma pi ar0 w0) vn npin' ps'.lits (ar2, st2))
+        (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps') mv)
     (pp : BeamcProofs.CertCheck.PendPin.PendPinned (pw pi ar0 w0).word ar psT npin)
     (keepP : ∀ x, BeamcProofs.CertCheck.PendPin.Pend ps' x →
       (∀ w, (fz x).or (npin x) = some w → npin' x = some w) ∧
       (∀ w, npin' x = some w → (fz x).or (npin x) = some w ∨
         Forced Zn' (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) (ar2, st2) x w))
-    (forced : ∀ x w, ¬ BeamcProofs.CertCheck.PendPin.Pend ps' x → npin' x = some w →
+    (keepMv : ∀ x w, ¬ BeamcProofs.CertCheck.PendPin.Pend ps' x → (¬ ∃ r, RegHolds st2 r x) → npin' x = some w → mv x = some w)
+    (forced : ∀ x w, ¬ BeamcProofs.CertCheck.PendPin.Pend ps' x → (∃ r, RegHolds st2 r x) → npin' x = some w →
       Forced Zn' (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) (ar2, st2) x w)
     (src : SrcPart X c σs' pi ci ar0 w0 ps' vn (pw pi ar0 w0) st2.epoch.val
         (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') npin') ∨
@@ -98,54 +94,55 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
     (vnl : BeamcProofs.CertCheck.VnLane.VnLane vn) (sm : SlotMem (cm pi ar0 w0) st2 σt')
     (nf : BeamcProofs.CertCheck.FactDefs.NodeFacts ar2 st2 vn)
     (hcp : CurPinned ps' st2 npin')
-    (tpc : TgtPc X W pin ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)) :
+    (tpc : TgtPc X W pin ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true))
+    (hMv : ∀ m ∈ st.moved.val, m.1.val ≤ st.epoch.val) :
     InvBody X entryCsr' pin c cm ma pw W σs' σt' pi ci ar0 w0
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps' :=
   have hps := tgtEvent_barrier_ps h
-  have hco' := prem.elim (fun prem => CohAtP.repin (cohAtP_event_barrier_c hP (frameStable_walkEnvS _ _ _ _ _ _ _ _ _) bgc R _ h
+  have hco' := CohAtP.repin (cohAtP_event_barrier_c hP (frameStable_walkEnvS _ _ _ _ _ _ _ _ _) bgc R _ h
       (CohAtP.lits_sub coh (BeamcProofs.CertCheck.WalkRecord.barrier_lits_sub R h)) fa sia nnvR fz _
-      (pendStable_walkEnvS fun _ h => h.2.2) prem.1) (fun x w hx => by
+      (pendStable_walkEnvS fun _ h => h.2.2) prem hMv) (fun x w hx => by
         by_cases hp : BeamcProofs.CertCheck.PendPin.Pend ps' x
         · rcases (keepP x hp).2 w hx with h' | h'
           · exact .inl (by simp only [hp, ↓reduceIte]; exact h')
           · exact .inr h'
-        · exact .inr (forced x w hp hx))) id
+        · by_cases hr : ∃ r, RegHolds st2 r x
+          · exact .inr (forced x w hp hr hx)
+          · exact .inl (by simp only [hp, ↓reduceIte]; exact keepMv x w hp hr hx))
   ⟨Zn', vn, npin', hco', zi, ⟨hpc, vnl, sm, nf, mvi hco', hcp⟩,
     pp.of_push (tgt_event_grow (fun _ _ _ _ _ _ _ _ _ _ h => finishBarrier_grow bgc h) h).1
       hps.1 hps.2 (fun y hy nF => by
       rcases pp y (BeamcProofs.CertCheck.PendPin.Pend.of_push hps.1 hps.2 hy) with ⟨j, hj⟩ | ⟨_, w, -, -, hw⟩
       · exact absurd hj (nF j)
       · rw [(keepP y hy).1 w (by
-          rcases prem with prem | _
-          · have hfy : fz y = none := by
-              cases h0 : fz y with
-              | none => rfl
-              | some w' =>
-                obtain ⟨vals, ar1, res, terms, bp⟩ := barParts_of h
-                rcases (prem.1 vals ar1 res terms bp).2.1 y w' h0 with hge | ⟨k, hk, -⟩
-                · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, pn0, -⟩ := coh
-                  exact absurd (pn0 y w hw).1 (Nat.not_lt.mpr hge.1)
-                · cases ha : ar.nodes.val[y]? with
-                  | none => rw [wArena, List.getElem?_map, ha] at hk; cases hk
-                  | some a =>
-                    rw [wArena, List.getElem?_map, ha] at hk
-                    cases a with
-                    | Fresh j => exact absurd ha (nF j)
-                    | Opaque op a1 a2 =>
-                      simp only [Option.map_some,
-                        BeamcProofs.RouteB.Checker.MachInv.ofExtractedLeaf,
-                        BeamcProofs.RouteB.Checker.MachInv.decodeLeaf,
-                        BeamcProofs.SsaSym.W.ofExtracted, Option.some.injEq] at hk
-                      split at hk
+          have hfy : fz y = none := by
+            cases h0 : fz y with
+            | none => rfl
+            | some w' =>
+              obtain ⟨vals, ar1, res, terms, bp⟩ := barParts_of h
+              rcases (prem vals ar1 res terms bp).2.1 y w' h0 with hge | ⟨k, hk, -⟩
+              · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, pn0, -⟩ := coh
+                exact absurd (pn0 y w hw).1 (Nat.not_lt.mpr hge.1)
+              · cases ha : ar.nodes.val[y]? with
+                | none => rw [wArena, List.getElem?_map, ha] at hk; cases hk
+                | some a =>
+                  rw [wArena, List.getElem?_map, ha] at hk
+                  cases a with
+                  | Fresh j => exact absurd ha (nF j)
+                  | Opaque op a1 a2 =>
+                    simp only [Option.map_some,
+                      BeamcProofs.RouteB.Checker.MachInv.ofExtractedLeaf,
+                      BeamcProofs.RouteB.Checker.MachInv.decodeLeaf,
+                      BeamcProofs.SsaSym.W.ofExtracted, Option.some.injEq] at hk
+                    split at hk
+                    · simp at hk
+                    · split at hk
                       · simp at hk
-                      · split at hk
-                        · simp at hk
-                        · split at hk <;> simp at hk
-                    | _ =>
-                      simp [BeamcProofs.RouteB.Checker.MachInv.ofExtractedLeaf,
-                        BeamcProofs.RouteB.Checker.MachInv.decodeLeaf,
-                        BeamcProofs.SsaSym.W.ofExtracted] at hk
-            rw [hfy, hw]; rfl
-          · rw [hfz y, hw]; rfl), hw]), ⟨pf, al⟩, src, tpc⟩
+                      · split at hk <;> simp at hk
+                  | _ =>
+                    simp [BeamcProofs.RouteB.Checker.MachInv.ofExtractedLeaf,
+                      BeamcProofs.RouteB.Checker.MachInv.decodeLeaf,
+                      BeamcProofs.SsaSym.W.ofExtracted] at hk
+          rw [hfy, hw]; rfl), hw]), ⟨pf, al⟩, src, tpc⟩
 
 end BeamcProofs.CertCheck.CutWalk

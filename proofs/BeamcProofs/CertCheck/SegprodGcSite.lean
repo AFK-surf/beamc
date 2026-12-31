@@ -215,23 +215,24 @@ theorem gcSite_collect_at {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Run
       HeapZone Zn' ar1 st1 st' E ρ g)
     (keptReg : SavedKeep R R' roots saved ar1 st1)
     (csr : CsrSite Zn R R' csrW en saved ar1 st1 st' PE)
-    (frame : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → PE E → E.valNode = vn →
+    (frame : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → PE E → BeamcProofs.CertCheck.Walk.Pinned pin' ar1.nodes.val.length ρ → E.valNode = vn →
+      BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 → E.view.Le (heapView Arch.x86 P s) →
       PE' { E with view := heapView Arch.x86 P s', epoch := st'.epoch.val,
                    csr := fun k => some (csrW k), live := GcLiveAt en R roots ar1 E ρ })
     (zStack : Zn'.stack = Zn.stack) (zCtx : Zn'.ctx = Zn.ctx)
     (hEn : en = true) :
-    GcSite Zn Zn' R R' (heapView Arch.x86 P s) (heapView Arch.x86 P s') vn roots saved ar1 st1 st' csrW en PE PE' := by
+    GcSite Zn Zn' R R' (heapView Arch.x86 P s) (heapView Arch.x86 P s') (pin := pin') vn roots saved ar1 st1 st' csrW en PE PE' := by
   obtain ⟨-, -, -, -, -, hcol⟩ := rowSat_frame sat hres hws xg
   simp only [hc, ↓reduceIte] at hcol
   obtain ⟨hrel, hfn, -⟩ := hcol
   obtain ⟨hrep, -, -, -, -, -⟩ := hrel
   obtain ⟨g, gImm, gRoots⟩ := hfn
-  refine ⟨fun E ρ φ coh hP evn cv le => ?_, keptReg, csr,
+  refine ⟨fun E ρ φ coh hP hpin evn cv le => ?_, keptReg, csr,
     fun h => Bool.noConfusion (hEn.symm.trans h), zStack, zCtx⟩
   have guard : ∀ {x : BitVec 64}, (x &&& 3#64 = 3#64 ∨ ∃ v, FullRepr E.view x v) →
       (x &&& 3#64 = 3#64 ∨ ∃ v, FullRepr (heapView Arch.x86 P s) x v) :=
     fun h => h.imp_right fun ⟨v, hv⟩ => ⟨v, FullRepr.mono le hv⟩
-  refine ⟨g, heapView Arch.x86 P s', rfl, frame E ρ φ coh hP evn,
+  refine ⟨g, heapView Arch.x86 P s', rfl, frame E ρ φ coh hP hpin evn cv le,
     fun h => Bool.noConfusion (hEn.symm.trans h), gImm, fun r hr => ?_, fun ad w hm => ?_,
     fun w v t hv => FullRepr.imm t hv, heapZone E ρ φ coh hP evn cv le g gImm gRoots⟩
   · obtain ⟨l, hm, e, e'⟩ := regAt r hr
@@ -271,11 +272,12 @@ theorem gcSite_collect_mem {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Ru
       HeapZone Zn' ar1 st1 st' E ρ g)
     (keptReg : SavedKeep (Reads.ofState s.m) (Reads.ofState s'.m) roots saved ar1 st1)
     (csr : CsrSite Zn (Reads.ofState s.m) (Reads.ofState s'.m) csrW en saved ar1 st1 st' PE)
-    (frame : ∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E → E.valNode = vn →
+    (frame : ∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E → BeamcProofs.CertCheck.Walk.Pinned pin' ar1.nodes.val.length ρ → E.valNode = vn →
+      BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 → E.view.Le (heapView Arch.x86 P s) →
       PE' { E with view := heapView Arch.x86 P s', epoch := st'.epoch.val,
                    csr := fun k => some (csrW k), live := GcLiveAt en (Reads.ofState s.m) roots ar1 E ρ })
     (zStack : Zn'.stack = Zn.stack) (zCtx : Zn'.ctx = Zn.ctx) (hEn : en = true) :
-    GcSite Zn Zn' (Reads.ofState s.m) (Reads.ofState s'.m) (heapView Arch.x86 P s) (heapView Arch.x86 P s') vn roots saved ar1 st1 st' csrW en PE PE' :=
+    GcSite Zn Zn' (Reads.ofState s.m) (Reads.ofState s'.m) (heapView Arch.x86 P s) (heapView Arch.x86 P s') (pin := pin') vn roots saved ar1 st1 st' csrW en PE PE' :=
   gcSite_collect_at sat hc hres hws xg (fun r hr => ⟨_, regIn r hr, rfl, rfl⟩)
     (fun E ρ φ coh hP ad w hm => ⟨_, slotIn E ρ φ coh hP ad w hm, rfl, rfl⟩) heapZone keptReg csr frame zStack zCtx hEn
 
@@ -311,11 +313,12 @@ theorem gcSite_collect {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtim
       HeapZone Zn' ar1 st1 st' E ρ g)
     (keptReg : SavedKeep (Reads.ofState s.m) (Reads.ofState s'.m) roots saved ar1 st1)
     (csr : CsrSite Zn (Reads.ofState s.m) (Reads.ofState s'.m) csrW en saved ar1 st1 st' PE)
-    (frame : ∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E → E.valNode = vn →
+    (frame : ∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E → BeamcProofs.CertCheck.Walk.Pinned pin' ar1.nodes.val.length ρ → E.valNode = vn →
+      BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 → E.view.Le (heapView Arch.x86 P s) →
       PE' { E with view := heapView Arch.x86 P s', epoch := st'.epoch.val,
                    csr := fun k => some (csrW k), live := GcLiveAt en (Reads.ofState s.m) roots ar1 E ρ })
     (zStack : Zn'.stack = Zn.stack) (zCtx : Zn'.ctx = Zn.ctx) (hEn : en = true) :
-    GcSite Zn Zn' (Reads.ofState s.m) (Reads.ofState s'.m) (heapView Arch.x86 P s) (heapView Arch.x86 P s') vn roots saved ar1 st1 st' csrW en PE PE' :=
+    GcSite Zn Zn' (Reads.ofState s.m) (Reads.ofState s'.m) (heapView Arch.x86 P s) (heapView Arch.x86 P s') (pin := pin') vn roots saved ar1 st1 st' csrW en PE PE' :=
   gcSite_collect_mem sat hc hres hws xg
     (rootOf_reg_loc_in (abi := abi) (liveX := row.liveX s.m) (written := row.ctxWrites)
       hin hop hn hl hall noNone)
@@ -342,7 +345,8 @@ theorem gcSite_keep {arch : Arch} {abi : Abi} {P : Prog} {runtime : BeamcProofs.
       HeapZone Zn' ar1 st1 st' E ρ id)
     (keptReg : SavedKeep (Reads.ofState s.m) (Reads.ofState s'.m) roots saved ar1 st1)
     (csr : CsrSite Zn (Reads.ofState s.m) (Reads.ofState s'.m) csrW en saved ar1 st1 st' PE)
-    (frame : ∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E → E.valNode = vn →
+    (frame : ∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E → BeamcProofs.CertCheck.Walk.Pinned pin' ar1.nodes.val.length ρ → E.valNode = vn →
+      BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 → E.view.Le (heapView arch P s) →
       PE' { E with view := heapView arch P s', epoch := st'.epoch.val,
                    csr := fun k => some (csrW k), live := GcLiveAt en (Reads.ofState s.m) roots ar1 E ρ })
     (zStack : Zn'.stack = Zn.stack) (zCtx : Zn'.ctx = Zn.ctx)
@@ -350,13 +354,13 @@ theorem gcSite_keep {arch : Arch} {abi : Abi} {P : Prog} {runtime : BeamcProofs.
     (habi : ∀ i, i < 16 → i < abi.xRegs ∧ abi.ctxOff (.xReg i) = 0x68 + 8 * i)
     (hctxAddr : ∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E →
       E.ctx = s.proc.ctxAddr) :
-    GcSite Zn Zn' (Reads.ofState s.m) (Reads.ofState s'.m) (heapView arch P s) (heapView arch P s') vn roots saved ar1 st1 st' csrW en PE PE' := by
+    GcSite Zn Zn' (Reads.ofState s.m) (Reads.ofState s'.m) (heapView arch P s) (heapView arch P s') (pin := pin') vn roots saved ar1 st1 st' csrW en PE PE' := by
   obtain ⟨-, -, hkr, hcw, -, hcol⟩ := rowSat_frame sat hres hws xg
   simp only [hc, Bool.false_eq_true, ↓reduceIte] at hcol
   have rk : ReprKept arch P s s' := hcol.2.2.1
   have keep := argLocs_kept hroots hargs hkr
-  refine ⟨fun E ρ φ coh hP evn cv le => ?_, keptReg, csr, ?_, zStack, zCtx⟩
-  · refine ⟨id, heapView arch P s', rfl, frame E ρ φ coh hP evn,
+  refine ⟨fun E ρ φ coh hP hpin evn cv le => ?_, keptReg, csr, ?_, zStack, zCtx⟩
+  · refine ⟨id, heapView arch P s', rfl, frame E ρ φ coh hP hpin evn cv le,
       fun _ => ⟨fun _ => rfl, fun w v hv => rk.1 w v (FullRepr.mono le hv)⟩,
       fun _ _ => rfl, fun r hr => ?_,
       fun ad w hm => (argLocs_no_mem hroots hm).elim,

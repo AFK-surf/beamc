@@ -52,7 +52,7 @@ theorem pendOK_of_pendFree {ps : certcheck_mach.path_check.P} {lits : certcheck_
     refine ⟨.inl ⟨k, hk⟩, fun _ => ⟨fun hs => ?_, fun hs => ?_, fun p hp hr => ?_⟩⟩
     · exact reachL_here (p1.1 y hs) no sm wf y Relation.ReflTransGen.refl hv hy
     · exact reachL_here (c' y hs) no sm wf y Relation.ReflTransGen.refl hv hy
-    · exact reachL_here (p1.2 p hp) no sm wf y hr hv hy
+    · exact reachL_here (p1.2.1 p hp) no sm wf y hr hv hy
   · exact ⟨.inr ⟨j, hj⟩, fun ⟨_, hk⟩ => by rw [hj] at hk; cases hk⟩
 
 end BeamcProofs.CertCheck.PendFree

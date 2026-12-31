@@ -808,6 +808,7 @@ theorem out_arith_mul (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
           rw [hopE] at h
           unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_MUL at h
           simp at h)
+        (BeamcProofs.RouteB.Checker.BarTgtRun.barStackOk_rt S cs hereS fk hopP)
       refine ⟨T.1, T.2.1, fun bar hbar r' hr' => ?_⟩
       have heldW : ∃ q, BeamcProofs.RouteB.Checker.MachInv.RegHolds st2 q r'.val := by
         obtain ⟨est, -⟩ := barrier_at hi'

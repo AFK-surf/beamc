@@ -1,5 +1,6 @@
 import BeamcProofs.CertCheck.WalkPrefix
 import BeamcProofs.CertCheck.ApplyGcSpec
+import BeamcProofs.CertCheck.FinishBarrier
 
 /-!
 # The checker's register table names only allowed registers along the walk (`RegsIn`)
@@ -764,6 +765,7 @@ theorem ks_gcBoundary (P : Nat → Prop) (R : Reads) {ar ar2 : Arena} {st st2 : 
     simp only [Prod.mk.injEq] at e
     obtain ⟨-, rfl, rfl⟩ := e
     exact ks_refl P _
+  obtain ⟨known, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨rs, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨ar1, st1, ok1, carry, uncarried⟩, h0, h⟩ :=
     (bind_eq_ok (α := Arena × MState × Bool × alloc.vec.Vec (U32 × U8 × U32) ×
@@ -777,6 +779,7 @@ theorem ks_gcBoundary (P : Nat → Prop) (R : Reads) {ar ar2 : Arena} {st st2 : 
   obtain ⟨⟨ar3, v8⟩, h2, h⟩ := (bind_eq_ok (α := Arena × alloc.vec.Vec (U32 × U32)) _ _ _).mp h
   obtain ⟨stM, hf, h⟩ := (bind_eq_ok (α := MState) _ _ _).mp h
   obtain ⟨stF, hrm, h⟩ := (bind_eq_ok (α := MState) _ _ _).mp h
+  obtain ⟨stK, hckm, h⟩ := (bind_eq_ok (α := MState) _ _ _).mp h
   have k0 := ks_gcLoop0 P R h0
   obtain ⟨g1, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, -⟩ :=
     BeamcProofs.CertCheck.ApplyGcMem.loop1_spec R h1
@@ -788,8 +791,9 @@ theorem ks_gcBoundary (P : Nat → Prop) (R : Reads) {ar ar2 : Arena} {st st2 : 
   obtain ⟨C, -, hf⟩ := (bind_eq_ok _ _ _).mp hf
   okc hf
   obtain ⟨Mv, Pa, rfl⟩ := BeamcProofs.CertCheck.ApplyGcMem.record_moved_eq hrm
+  obtain ⟨T', G', Z', rfl, -, -, -⟩ := BeamcProofs.CertCheck.ApplyGcSpec.carry_known_moved_spec hckm
   have e2 : (ar3.nodes.val <+: ar2.nodes.val ∧ (ar3.overflow = true → ar2.overflow = true)) ∧
-      ∃ Mv2, st2 = { st1 with regs := v8, terms := T, tags := G, sizes := Z, ctx_slots := C, moved := Mv2, past := Pa } := by
+      ∃ Mv2, st2 = { st1 with regs := v8, terms := T', tags := G', sizes := Z', ctx_slots := C, moved := Mv2, past := Pa } := by
     split at h
     · obtain ⟨⟨ar4, st4, c4⟩, hcm, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨fg4, ⟨Mv2, -, -, rfl, -, -, -, -⟩, -⟩ :=
@@ -803,7 +807,7 @@ theorem ks_gcBoundary (P : Nat → Prop) (R : Reads) {ar ar2 : Arena} {st st2 : 
       obtain ⟨-, rfl, rfl⟩ := e
       exact ⟨⟨List.prefix_refl _, id⟩, Mv, rfl⟩
   obtain ⟨g34, Mv2, rfl⟩ := e2
-  have keys : ∀ q y, RegHolds { st1 with regs := v8, terms := T, tags := G, sizes := Z, ctx_slots := C, moved := Mv2, past := Pa } q y →
+  have keys : ∀ q y, RegHolds { st1 with regs := v8, terms := T', tags := G', sizes := Z', ctx_slots := C, moved := Mv2, past := Pa } q y →
       ∃ y', RegHolds st1 q y' := by
     intro q y hq
     obtain ⟨e, he, h1, -⟩ := hq
@@ -1096,6 +1100,13 @@ theorem ks_finishBarrier (P : Nat → Prop) (R : Reads) {ar ar' : Arena}
         exact k1
       | some c =>
         try dsimp only at h
+        obtain ⟨nc, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨st2a, hnk, h⟩ := (bind_eq_ok _ _ _).mp h
+        have hst2a : st2a.regs = st1.regs ∧ fixedF st2a = fixedF st1 := by
+          split at hnk
+          · obtain ⟨T', -, rfl⟩ := BeamcProofs.CertCheck.FinishBarrier.name_known_shape hnk
+            exact ⟨rfl, rfl⟩
+          · cases Result.ok_injective hnk; exact ⟨rfl, rfl⟩
         obtain ⟨st2, hn, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨cm, -, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -1106,14 +1117,16 @@ theorem ks_finishBarrier (P : Nat → Prop) (R : Reads) {ar ar' : Arena}
         simp only [Prod.mk.injEq] at e
         obtain ⟨-, rfl, rfl, -⟩ := e
         obtain ⟨hr2, hh2⟩ := newEpoch_keys hn
+        have hr2' : st2.regs = st1.regs := hr2.trans hst2a.1
+        have hh2' : fixedF st2 = fixedF st1 := hh2.trans hst2a.2
         have g := BeamcProofs.CertCheck.CutWalk.finishBarrier_loop2_grow hl
         obtain ⟨hh3, hk3⟩ := fbLoop2_keys hl
         refine ks_trans k1 ⟨⟨g.1, g.2⟩, fun _ s =>
-          sIn_of (congrArg Prod.fst (hh3.trans hh2)) (fun q y hq => ?_) s,
-          hh3.trans hh2⟩
+          sIn_of (congrArg Prod.fst (hh3.trans hh2')) (fun q y hq => ?_) s,
+          hh3.trans hh2'⟩
         rcases hk3 q y hq with ⟨w, hw, rr, hl', rfl⟩ | ⟨y', e', he', h1', h2'⟩
         · exact .inl (hWs w hw rr hl')
-        · exact .inr ⟨y', e', by rw [← hr2]; exact he', h1', h2'⟩
+        · exact .inr ⟨y', e', by rw [← hr2']; exact he', h1', h2'⟩
     · have e := Result.ok_injective h
       simp only [Prod.mk.injEq] at e
       obtain ⟨-, rfl, rfl, -⟩ := e
@@ -1223,6 +1236,8 @@ theorem iter_ks (P : Nat → Prop) (R : Reads) (s : opt_verify.seg.Segment) (cho
       split at h
       · obtain rfl : b1 = true := by assumption
         obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨st3a, hnk, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨T', -, rfl⟩ := BeamcProofs.CertCheck.FinishBarrier.name_known_shape hnk
         obtain ⟨st3, hn, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         have e := Result.ok_injective h
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
@@ -1343,19 +1358,81 @@ theorem ks_tgtEvent (P : Nat → Prop) (R : Reads) {ar ar2 : BeamcCore.Opt.ssa_s
       peel_bind h
       peel_bind h
       peel_bind h as b1
-      have fin : ar2 = ar3 → st2 = st1 → KS P (ar, st) (ar2, st2) := by
-        rintro rfl rfl
+      have fin : ∀ {ar2' st2'}, (ar2' = ar3 ∧ st2' = st1) → KS P (ar, st) (ar2', st2') := by
+        rintro _ _ ⟨rfl, rfl⟩
         exact ks_trans (ks_same (BeamcProofs.CertCheck.CutWalk.tgt_event_loop1_grow (st := st) hl) rfl rfl)
           (ks_finishBarrier P R hW hf)
+      have ks_asp : ∀ {a0 s0 p0 at_ a1 s1 p1},
+          certcheck_mach.path_check.apply_src_projs a0 s0 p0 at_ = ok (a1, s1, p1) →
+          KS P (a0, s0) (a1, s1) := by
+        intro a0 s0 p0 at_ a1 s1 p1 hap
+        unfold certcheck_mach.path_check.apply_src_projs at hap
+        obtain ⟨⟨a2, s2, v5⟩, hl', hap⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hap
+        have e2 := Result.ok_injective hap
+        simp only [Prod.mk.injEq] at e2; obtain ⟨rfl, rfl, -⟩ := e2
+        unfold certcheck_mach.path_check.apply_src_projs_loop at hl'
+        refine BeamcProofs.Opt.Escape.loop_success _
+          (fun y => KS P (a0, s0) (y.1, y.2.1))
+          (fun y => KS P (a0, s0) (y.1, y.2.1)) ?_ ?_ _ _ (ks_refl P _) hl'
+        · rintro ⟨a, s, ws, kl, i⟩ x' hks step
+          unfold certcheck_mach.path_check.apply_src_projs_loop.body at step
+          dsimp only at step
+          split at step
+          · peel_bind step as p
+            peel_bind step as ⟨a1', s1', ws1, kl1⟩ with hbr
+            peel_bind step as i1
+            ok_inj step; subst step
+            split at hbr
+            · peel_bind hbr as bk
+              peel_bind hbr as ⟨s2', w1⟩ with hw1
+              have es2 : s2' = s := by
+                split at hw1
+                · exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
+                · peel_bind hw1 as w_p
+                  split at hw1
+                  · peel_bind hw1 as w2; exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
+                  · exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
+              change (if (w1 != ssa_sym.sym.NONE) = true then _ else _) = ok (a1', s1', ws1, kl1) at hbr
+              split at hbr
+              · peel_bind hbr as b; peel_bind hbr as v3; peel_bind hbr as b1
+                peel_bind hbr as v4; peel_bind hbr as v5; peel_bind hbr as i1'
+                obtain ⟨⟨k, a2'⟩, himm, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
+                obtain ⟨⟨ad, a3'⟩, hadd, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
+                obtain ⟨⟨l, a4'⟩, hint, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
+                peel_bind hbr as v6
+                have e3 := Result.ok_injective hbr
+                simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, rfl, -, -⟩ := e3
+                have g1 := BeamcProofs.CertCheck.AddSound.imm_grows himm
+                have g2 := BeamcProofs.CertCheck.AddSound.add_sound (ρ := fun _ => 0) hadd
+                have g3 := BeamcProofs.CertCheck.AddSound.intern_grows hint
+                exact ks_trans hks (ks_same ⟨g1.1.trans (g2.1.trans g3.1), fun h => g3.2 (g2.2.1 (g1.2 h))⟩
+                  (by rw [es2]) (by simp [fixedF, es2]))
+              · peel_bind hbr as kl2
+                have e3 := Result.ok_injective hbr
+                simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, rfl, -, -⟩ := e3
+                rw [es2]; exact hks
+            · have e3 := Result.ok_injective hbr
+              simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, rfl, -, -⟩ := e3
+              exact hks
+          · simp at step
+        · rintro ⟨a, s, ws, kl, i⟩ y hks step
+          unfold certcheck_mach.path_check.apply_src_projs_loop.body at step
+          dsimp only at step
+          split at step
+          · peel_bind step as p; peel_bind step as ⟨a1', s1', ws1, kl1⟩; peel_bind step as i1; simp at step
+          · ok_inj step; subst step; exact hks
       change (ite _ _ _) = _ at h
       rw [ite_eq_iff] at h
       rcases h with ⟨-, h⟩ | ⟨-, h⟩
       · peel_bind h; peel_bind h; peel_bind h; peel_bind h
         ok_inj h; subst h
-        exact fin (Prod.mk.inj (Prod.mk.inj hr).2).1 (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj hr).2).2).1
+        exact fin ⟨(Prod.mk.inj (Prod.mk.inj hr).2).1, (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj hr).2).2).1⟩
       · peel_bind h; peel_bind h; peel_bind h; peel_bind h
-        ok_inj h; subst h
-        exact fin (Prod.mk.inj (Prod.mk.inj hr).2).1 (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj hr).2).2).1
+        have e := Result.ok_injective h
+        rw [Prod.mk.injEq] at e; obtain ⟨-, e⟩ := e
+        rw [Prod.mk.injEq] at e; obtain ⟨rfl, e⟩ := e
+        rw [Prod.mk.injEq] at e; obtain ⟨rfl, -⟩ := e
+        exact fin ⟨congrArg (·.2.1) hr, congrArg (·.2.2.1) hr⟩
     · ok_inj h
       exact absurd h.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])
   | Branch step cond taken =>

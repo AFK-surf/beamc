@@ -176,7 +176,8 @@ theorem tgt_bar_pend (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : CutCt
   · rcases hv with h0 | ⟨e, he, hes, rfl⟩
     · rw [h0] at hin; cases hin
     · unfold TgtAt at ht
-      obtain ⟨_, _, _, w1, ar3, st0', stM', env, rd, ar4, br, bf, trs, al, -, -, hpr, -, hsm, -, hw⟩ := ht
+      obtain ⟨_, _, _, w1, ar3, st0', stM', env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, -, -, hpr, -, hsm, -, -, hasp, hw⟩ := ht
+      obtain ⟨p4s, o4s, -, ⟨ws0, hps0⟩⟩ := apply_src_projs_fields hasp
       obtain ⟨_, _, crun⟩ := ct
       have c0 : CurRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
           { step := 0#u32, choice := 0#u32 } tr := by
@@ -184,19 +185,26 @@ theorem tgt_bar_pend (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : CutCt
         simpa [BeamcProofs.Ssa.deref_val] using crun
       have no4 : ar4.overflow = false :=
         BeamcProofs.CertCheck.LiveWalk.ovf_of_grows
-          (walkRun_grow R gcG (barGrows gcG) ((hw.iter hi).event hte) (.inl rfl)) no2
-      refine ⟨⟨e, he, fun b hb hbs => barStep_once sf (WalkRun.iter hw hi) rfl c0 rfl b hb (hbs.trans hes),
+          (BeamcProofs.CertCheck.LiveWalk.grows_trans ⟨p4s, o4s⟩
+            (walkRun_grow R gcG (barGrows gcG) ((hw.iter hi).event hte) (.inl rfl))) no2
+      refine ⟨⟨e, he, fun b hb hbs => barStep_once sf (WalkRun.iter hw hi) rfl c0 (by rw [hps0]; rfl) b hb (hbs.trans hes),
         t, hin, rfl⟩, ?_, ?_⟩
       · rintro ⟨e', he', hn, u, hu, hut⟩
         obtain rfl : u = t := UScalar.eq_of_val_eq hut
         rw [BeamcProofs.CertCheck.ResVal.tgtEvent_barRes hte] at he'
         have hbr := BeamcProofs.CertCheck.ResVal.walkRun_barRes hw
-        obtain rfl := BeamcProofs.CertCheck.PairedVal.paired_results_disj hpr no4 e (by rw [hbr] at he; exact he)
-          e' (by rw [hbr] at he'; exact he') u hin hu
+        obtain rfl := BeamcProofs.CertCheck.PairedVal.paired_results_disj hpr no4
+          e (by rw [hbr, hps0] at he; exact he)
+          e' (by rw [hbr, hps0] at he'; exact he') u hin hu
         exact hn _ (by rw [hb1]; exact List.mem_append_right _ (List.mem_singleton_self _)) hes.symm
       · have hval := BeamcProofs.CertCheck.ResVal.resVal_run R gcG (WalkRun.iter hw hi)
           (.inr fun _ h => by cases h)
-          (BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := startP env rd lits bf br trs al) rfl hpr no4)
+          (fun e he u hu => by
+            rcases BeamcProofs.CertCheck.PendFreeStart.resVal_start
+              (ps := startP env rd lits bf br trs al) rfl hpr no4 e (by rw [hps0] at he; exact he) u hu with
+              ⟨k, hk⟩ | ⟨j, hj⟩
+            · exact .inl ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? p4s hk⟩
+            · exact .inr ⟨j, BeamcProofs.CertCheck.AddSound.prefix_getElem? p4s hj⟩)
           e he t hin
         rcases hval with ⟨k, hk⟩ | ⟨j, hj⟩
         · have hk' := BeamcProofs.CertCheck.AddSound.prefix_getElem?

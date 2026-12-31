@@ -330,6 +330,8 @@ theorem edgeStat_of (hd : d.Accepts low .LinuxX86_64 mach' certs sigs g) (E : Cu
     · exact .inl ⟨lane, u, h⟩
     · exact .inr h
   facts := (BeamcProofs.CertCheck.BootAccept.checkMach_entry hd.listed).1
+  stackLo0 := (BeamcProofs.Top.CutBootOf.cut_abi_stack_x86 hd.abi).1
+  inStack d hd' x hx := BeamcProofs.CertCheck.LocsSorted.checkMach_locsInStack hd.listed d hd' x hx
   params := params_of hd E p t
   typed e he v hv := by
     obtain ⟨l, lane, u, hin, rfl⟩ := hv

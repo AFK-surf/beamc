@@ -668,4 +668,45 @@ theorem LitsKeptS.down {ep : Nat} {l : certcheck_word.Lits}
 
 end Down
 
+section Up
+variable {A A' : WArena} (pre : A <+: A')
+include pre
+
+theorem VTree.up {x : Nat} (h : VTree A x) : VTree A' x := by
+  have reach : ∀ y, Reaches A' x y → Reaches A x y := by
+    intro y hy
+    induction hy with
+    | refl => exact .refl
+    | tail hr hk ih =>
+      rename_i b c
+      obtain ⟨w', hw', nv, k, hk, rfl⟩ := hk
+      obtain ⟨w, hw, -⟩ := h b ih
+      have e : w = w' := Option.some.inj ((BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hw).symm.trans hw')
+      exact .tail ih ⟨w', e ▸ hw, nv, k, hk, rfl⟩
+  intro y hy
+  obtain ⟨w, hw, hv⟩ := h y (reach y hy)
+  exact ⟨w, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hw, hv⟩
+
+theorem MOK.up {mask w : U32} {c : U64} (h : MOK A mask w c) : MOK A' mask w c :=
+  ⟨let ⟨mk, hmk, h3⟩ := h.1; ⟨mk, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hmk, h3⟩,
+   h.2.1, h.2.2.up pre⟩
+
+theorem MVI.up {m k : U32} (h : MVI A m k) : MVI A' m k := by
+  obtain ⟨c, hk, x, y, hm, hok⟩ := h
+  exact ⟨c, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hk, x, y,
+    BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hm,
+    hok.imp (MOK.up pre) (MOK.up pre)⟩
+
+theorem RIT.up {n : Nat} {pol : Bool} (h : RIT A n pol) : RIT A' n pol := by
+  obtain ⟨c, a, b, hn, hc, hmv⟩ := h
+  exact ⟨c, a, b, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hn, hc,
+    hmv.imp (MVI.up pre) (MVI.up pre)⟩
+
+/-- The kept literals of a prefix are kept in the longer arena. -/
+theorem LitsKeptS.up {ep : Nat} {l : certcheck_word.Lits} (h : LitsKeptS A ep ub l) :
+    LitsKeptS A' ep ub l :=
+  fun p hp => (h p hp).imp (BeamcProofs.CertCheck.ApplyGc.Stable.up pre) (RIT.up pre)
+
+end Up
+
 end BeamcProofs.CertCheck.FilterLits

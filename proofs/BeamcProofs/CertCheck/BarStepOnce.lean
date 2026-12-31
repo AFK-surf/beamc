@@ -145,15 +145,17 @@ theorem tgtEvent_bars {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_veri
         peel_bind h
         peel_bind h
         peel_bind h as v11 with hpush
-        ok_inj h
-        obtain ⟨-, -, -, rfl, -⟩ := h
+        have e := Result.ok_injective h
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨-, -, -, rfl, -⟩ := e
         exact fin hpush
       · peel_bind h
         peel_bind h
         peel_bind h
         peel_bind h as v11 with hpush
-        ok_inj h
-        obtain ⟨-, -, -, rfl, -⟩ := h
+        have e := Result.ok_injective h
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨-, -, -, rfl, -⟩ := e
         exact fin hpush
     · ok_inj h
       exact absurd h.1.1 (by unfold certcheck.CC_SYNC opt_verify.VALID; decide)

@@ -47,7 +47,9 @@ theorem finishBarrier_cur {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {s : opt_ve
           peel_bind h
           peel_bind h
           peel_bind h
-          peel_bind h as ⟨ar2, st3⟩
+          peel_bind h
+          peel_bind h
+          peel_bind h as ⟨ar2, st4⟩
           peel_bind h
           ok_inj h
           obtain ⟨-, -, -, rfl⟩ := h
@@ -75,7 +77,7 @@ theorem tgtEvent_cur {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verif
     peel_bind h
     peel_bind h
     peel_bind h
-    peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', vals⟩
+    peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', v9', v10', vals⟩
     change (Std.bind _ _) = _ at h
     peel_bind h as ⟨ar1, res⟩
     change (Std.bind _ _) = _ at h
@@ -100,8 +102,9 @@ theorem tgtEvent_cur {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verif
         obtain ⟨-, -, -, -, rfl⟩ := h
         exact finishBarrier_cur hf
       · peel_bind h; peel_bind h; peel_bind h; peel_bind h
-        ok_inj h
-        obtain ⟨-, -, -, -, rfl⟩ := h
+        have e := Result.ok_injective h
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨-, -, -, -, rfl⟩ := e
         exact finishBarrier_cur hf
     · ok_inj h
       exact absurd h.1.1 (by unfold certcheck.CC_SYNC opt_verify.VALID; decide)
@@ -269,6 +272,7 @@ theorem body_end {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
       split at h
       · peel_bind h
         peel_bind h
+        peel_bind h
         (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
       · (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
     peel_bind h as ⟨a, ar1, st1⟩
@@ -394,6 +398,7 @@ theorem body_bad {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
       change (if b0 = true then _ else _) = _ at h
       split at h
       · peel_bind h
+        peel_bind h
         peel_bind h
         (ok_inj h <;> (try simp only [reduceCtorEq, and_false, false_and, Bool.true_eq_false, certcheck_mach.Ev.Bad.injEq] at h) <;> (obtain ⟨-, -, -, rfl, -⟩ := h; first | (unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide) | (unfold certcheck_mach.CM_CHOICE opt_verify.VALID; decide) | (unfold certcheck_mach.CM_ALIAS opt_verify.VALID; decide)))
       · (ok_inj h <;> (try simp only [reduceCtorEq, and_false, false_and, Bool.true_eq_false, certcheck_mach.Ev.Bad.injEq] at h) <;> (obtain ⟨-, -, -, rfl, -⟩ := h; first | (unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide) | (unfold certcheck_mach.CM_CHOICE opt_verify.VALID; decide) | (unfold certcheck_mach.CM_ALIAS opt_verify.VALID; decide)))
@@ -525,6 +530,7 @@ theorem body_barrier' {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
       change (if b0 = true then _ else _) = _ at h
       split at h
       · peel_bind h
+        peel_bind h
         peel_bind h
         (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
       · (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)

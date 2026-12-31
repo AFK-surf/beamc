@@ -915,7 +915,16 @@ theorem back_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
     rw [← eop] at hopB
     exact absurd hopB hopN
   refine ⟨barTgt_core R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H sc named ha BS (Nat.le_of_lt hlt) hin'
-    trav' pc cbV (cbV.rootsMove S.ret.row.collects) seenV vV rfl (.inl ?_) resTy notMap, fun bar hbar => ?_⟩
+    trav' pc cbV (cbV.rootsMove S.ret.row.collects) seenV vV rfl (.inl ?_) resTy notMap
+    (BeamcProofs.RouteB.Checker.BarTgtRun.barStackOk_of_here S cs hereS fk
+      (fun hfz => by
+        rcases sc with ⟨f, h⟩ | ⟨sym, h⟩
+        · exact cs.run.depth.callFunc g cl.pos.val f n (by
+            simp only [MachEv.Prog.opAt, F.table.code, Option.bind_eq_bind, Option.bind_some]
+            exact cl.atOp.trans (congrArg some h))
+        · exact cs.run.callRt g cl.pos.val sym n (by
+            simp only [MachEv.Prog.opAt, F.table.code, Option.bind_eq_bind, Option.bind_some]
+            exact cl.atOp.trans (congrArg some h)) hfz)), fun bar hbar => ?_⟩
   · obtain ⟨v, hv⟩ := hv
     exact ⟨v, by rw [hr0]; exact hv⟩
   · rw [seenV]

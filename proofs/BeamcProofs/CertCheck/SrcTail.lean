@@ -264,15 +264,16 @@ theorem tail_fresh (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : Std.Us
     · rw [h0] at hin; cases hin
     have before := bars_before R ht hy hs
     unfold TgtAt at ht
-    obtain ⟨_, _, _, w1, ar3, st0', stM', env, rd, ar4, br, bf, trs, al, -, -, hpr, -, hsm, -, hw⟩ := ht
+    obtain ⟨_, _, _, w1, ar3, st0', stM', env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, -, -, hpr, -, hsm, -, -, hasp, hw⟩ := ht
+    obtain ⟨-, -, -, ⟨ws0, hps0⟩⟩ := apply_src_projs_fields hasp
     obtain ⟨_, _, crun⟩ := ct
     have cr0 : CurRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
         { step := 0#u32, choice := 0#u32 } tr := by
       unfold CurRun
       simpa [BeamcProofs.Ssa.deref_val] using crun
-    have once := BeamcProofs.CertCheck.BarStepOnce.barStep_once sf (WalkRun.iter hw hi) rfl cr0 rfl
+    have once := BeamcProofs.CertCheck.BarStepOnce.barStep_once sf (WalkRun.iter hw hi) rfl cr0 (by rw [hps0]; rfl)
     have hbr := BeamcProofs.CertCheck.ResVal.walkRun_barRes hw
-    obtain ⟨j, p, x, hp, hep, hx⟩ := paired_results_from hpr e (by rw [hbr] at he; exact he)
+    obtain ⟨j, p, x, hp, hep, hx⟩ := paired_results_from hpr e (by rw [hbr, hps0] at he; exact he)
     have hj : j < z.2.1.next_pair.val + 1 := by
       rw [← lenP]; exact (List.getElem?_eq_some_iff.mp hp).1
     by_cases hjz : j = z.2.1.next_pair.val
@@ -294,21 +295,22 @@ theorem tail_fresh (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : Std.Us
     refine ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? (g1.1.trans (pre2.trans (preZ.trans n01))) h1', ?_⟩
     rintro ⟨e, he, -, v, hv, hvr⟩
     unfold TgtAt at ht
-    obtain ⟨_, _, _, w1, ar3, st0', _, env, rd, ar4, br, bf, trs, al, -, -, hpr, -, -, -, hw⟩ := ht
+    obtain ⟨_, _, _, w1, ar3, st0', _, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, -, -, hpr, -, -, -, -, hasp, hw⟩ := ht
+    obtain ⟨p4s, o4s, -, ⟨ws0, hps0⟩⟩ := apply_src_projs_fields hasp
     have hbr := BeamcProofs.CertCheck.ResVal.walkRun_barRes hw
-    have g4 : ar4.nodes.val <+: y.1.nodes.val := (walkRun_grow R gcG (barGrows gcG) hw (.inl hy)).1
+    have g4 : ar4.nodes.val <+: y.1.nodes.val := p4s.trans (walkRun_grow R gcG (barGrows gcG) hw (.inl hy)).1
     have g42 := walkRun_grow R gcG (barGrows gcG) ((hw.iter hi).event hte) (.inl rfl)
     have no4 : ar4.overflow = false := by
       cases h0 : ar4.overflow
       · rfl
       · exfalso
-        have := g42.2 h0
+        have := g42.2 (o4s h0)
         simp [no2] at this
     have gy := BeamcProofs.RouteB.Checker.WalkStateAt.iter_grow hi
       (BeamcProofs.RouteB.Checker.WalkStateAt.good_of_event hte)
     obtain ⟨_, hfr⟩ := BeamcProofs.CertCheck.PairedVal.paired_results_fresh hpr
     have hlen : v.val < ar4.nodes.val.length := by
-      rcases hfr e (by rw [hbr] at he; exact he) v hv with h | ⟨_, h, -⟩ | ⟨_, h, -⟩
+      rcases hfr e (by rw [hbr, hps0] at he; exact he) v hv with h | ⟨_, h, -⟩ | ⟨_, h, -⟩
       · rw [no4] at h; cases h
       · exact (List.getElem?_eq_some_iff.mp h).1
       · exact (List.getElem?_eq_some_iff.mp h).1
