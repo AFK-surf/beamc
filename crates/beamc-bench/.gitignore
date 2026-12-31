@@ -1,0 +1,4 @@
+# Build outputs must never be committed (the runner writes to <workspace>/target/beamc-bench).
+go/target/
+go/gobench
+*.beam

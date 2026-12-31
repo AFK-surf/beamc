@@ -1,0 +1,3 @@
+# Open spec discrepancies with OTP 29.1.2, accepted by compare.py --known only while
+# the OTP and spec results stay exactly as recorded (beamc is informational).
+# id	prim	otp	spec	beamc	discrepancy

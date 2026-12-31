@@ -1,0 +1,34 @@
+{module,guard_types}.
+{exports,[{guarded,1},{guarded_size,1}]}.
+{attributes,[]}.
+{labels,11}.
+
+{function,guarded,1,2}.
+  {label,1}.
+    {func_info,{atom,guard_types},{atom,guarded},1}.
+  {label,2}.
+    {test,is_map,{f,5},[{x,0}]}.
+    {jump,{f,3}}.
+  {label,3}.
+    {bif,is_map_key,{f,4},[{atom,key},{x,0}],{x,1}}.
+  {label,4}.
+    {move,{x,1},{x,0}}.
+    return.
+  {label,5}.
+    {move,{atom,false},{x,0}}.
+    return.
+
+{function,guarded_size,1,7}.
+  {label,6}.
+    {func_info,{atom,guard_types},{atom,guarded_size},1}.
+  {label,7}.
+    {test,is_tuple,{f,10},[{x,0}]}.
+    {jump,{f,8}}.
+  {label,8}.
+    {bif,tuple_size,{f,9},[{x,0}],{x,1}}.
+  {label,9}.
+    {move,{x,1},{x,0}}.
+    return.
+  {label,10}.
+    {move,{integer,0},{x,0}}.
+    return.

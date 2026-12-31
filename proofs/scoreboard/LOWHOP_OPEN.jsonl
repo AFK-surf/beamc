@@ -1,0 +1,12 @@
+# Layer 5: large items; their sub-task counts are owned by the line (non-mechanical).
+# Weights (rule R8): a field that merged several earlier items carries their number,
+# so merging never lowers OPEN TOTAL; once its owner splits it into sub-tasks the weight becomes
+# that count (raised or lowered only by the owner's PR, with the reason). Fields not listed weigh 1.
+# lowHop (C2): one entry per open sub-task; a PR that discharges one deletes its line.
+# Discharged: L2 insert_cycle_reductions, L3 rebuild_heap_checks (LowerRtResumable.inserted_stage /
+# rebuilt_stage), L5 literal_placement (LowerRtLiteralTrace.apply_moves_stage); per replaced function.
+# L6 composition and L-EXT (L2 / L3 on programExt, chained over the program, with no premise:
+# DomainShape.lowHop_certified_ext, Sim/SsaToMach/LowerRtProgramExt.lean). L1, L4, L6b moved to
+# LOWER_DEFAULT_ONLY (owed by the default build only; the certified build rejects or skips them).
+# L-LIVE-D1 and LOWER-CALLBIF-FAIL moved there 2026-12-22 (lead ruling 12-22 03:59): scope, not proof progress.
+#kind list keyed

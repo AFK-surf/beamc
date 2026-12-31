@@ -1,0 +1,12 @@
+# gleam-lang/crypto v1.6.0's own test suite (test/gleam/crypto_test.gleam, Apache-2.0,
+# vendored unchanged) for scripts/test-beamc-wasm-crypto.py.
+name = "beamc_gleam_crypto"
+version = "1.0.0"
+target = "erlang"
+
+[dependencies]
+gleam_crypto = "1.6.0"
+gleam_stdlib = ">= 1.0.0 and < 2.0.0"
+
+[dev-dependencies]
+gleeunit = ">= 1.9.0 and < 2.0.0"

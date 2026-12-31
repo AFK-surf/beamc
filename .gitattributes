@@ -1,0 +1,9 @@
+# Scoreboard data: one entry per line, each with an id. Merged entry by entry by the `jsonl-id`
+# driver (proofs/scripts/jsonl-id-merge.py; set it up once per clone with
+# `python3 proofs/scripts/jsonl-id-merge.py --install`): additions from both sides are kept,
+# edits of neighbouring entries merge, two different edits of one entry are a conflict. A clone
+# without the driver does an ordinary text merge (conflicts, never a silent union).
+proofs/scoreboard/*.jsonl merge=jsonl-id
+# The F0 tables (proofs/F0/*.md) are not merged with `union`: their rows are edited in place, and a
+# union merge of two edits of one row (or of neighbouring rows) keeps the old line too (#1142 /
+# #1105: row 20 twice, red only after the merge). An ordinary merge reports the conflict instead.

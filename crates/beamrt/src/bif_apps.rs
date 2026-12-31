@@ -1,0 +1,1991 @@
+//! Track 11A: the BIFs popular Erlang/Elixir apps reach at run time that beamrt lacked
+//! (`docs/POPULAR_APPS_AUDIT.md` §4 P1-1/P1-2; reproducer `gaps/pa_gap_bifs.erl`).
+//!
+//! Every BIF follows the OTP 29.1 ERTS implementation (`bif.c`, `erl_bif_info.c`,
+//! `dist.c`, `erlang.erl`, `erts_internal.erl`) including its `badarg` cases.
+
+use crate::atom;
+use crate::bif::{BifResult, Exc};
+use crate::bignum::{Conversion, Int};
+use crate::float_fmt::{self, FloatFormat};
+use crate::heap;
+use crate::map;
+use crate::process::{AliasMode, Process};
+use crate::scheduler;
+use crate::term::{self, Eterm};
+use beamc_core::abi;
+use std::sync::OnceLock;
+
+fn a(s: &str) -> Eterm {
+    atom::atom(s)
+}
+
+fn bool_arg(t: Eterm) -> Result<bool, Exc> {
+    match t {
+        Eterm::TRUE => Ok(true),
+        Eterm::FALSE => Ok(false),
+        _ => Err(Exc::badarg()),
+    }
+}
+
+/// Elements of a proper list, else `badarg`.
+fn list(t: Eterm) -> Result<Vec<Eterm>, Exc> {
+    t.proper_list_len().ok_or_else(Exc::badarg)?;
+    Ok(t.list_iter().collect())
+}
+
+/// `{Key, Value}` of a 2-tuple.
+fn pair(t: Eterm) -> Option<(Eterm, Eterm)> {
+    (t.is_tuple() && t.tuple_elems().len() == 2).then(|| (t.tuple_elems()[0], t.tuple_elems()[1]))
+}
+
+/// Bytes of iodata (binaries, bytes, nested lists); `badarg` otherwise.
+fn iodata(t: Eterm) -> Result<std::borrow::Cow<'static, [u8]>, Exc> {
+    if t.is_bitstring() {
+        return crate::binary::as_bytes(t)
+            .map(Into::into)
+            .ok_or_else(Exc::badarg);
+    }
+    let mut out = Vec::new();
+    crate::binary::flatten_iolist(t, &mut out).map_err(|_| Exc::badarg())?;
+    Ok(out.into())
+}
+
+// ------------------------------------------------------------------------------------------
+// Floats
+// ------------------------------------------------------------------------------------------
+
+/// Parses a `float_to_list/2` option list (`do_float_to_charbuf`: later options win).
+fn float_format(opts: Eterm) -> Result<FloatFormat, Exc> {
+    let (mut fmt, mut compact, mut decimals) = (0u8, false, 0i32);
+    let mut cur = opts;
+    while cur.is_cons() {
+        let o = cur.head();
+        if o == a("compact") {
+            compact = true;
+        } else if o == a("short") {
+            fmt = 1;
+        } else {
+            match pair(o) {
+                Some((k, v)) if v.is_small() && (k == a("decimals") || k == a("scientific")) => {
+                    // ERTS keeps the option in a C `int`.
+                    decimals = v.small_value() as i32;
+                    fmt = if k == a("decimals") { 2 } else { 3 };
+                }
+                _ => return Err(Exc::badarg()),
+            }
+        }
+        cur = cur.tail();
+    }
+    if !cur.is_nil() {
+        return Err(Exc::badarg());
+    }
+    Ok(match fmt {
+        0 => FloatFormat::Legacy,
+        1 => FloatFormat::Short,
+        2 => FloatFormat::Fixed { decimals, compact },
+        _ => FloatFormat::Scientific(decimals),
+    })
+}
+
+fn float_text<'a>(x: &[Eterm], buffer: &'a mut [u8; float_fmt::FBUF]) -> Result<&'a [u8], Exc> {
+    if !x[0].is_float() {
+        return Err(Exc::badarg());
+    }
+    let fmt = match x.get(1) {
+        Some(&o) => float_format(o)?,
+        None => FloatFormat::Legacy,
+    };
+    float_fmt::format(x[0].float_value(), fmt, buffer).ok_or_else(Exc::badarg)
+}
+
+/// `erlang:float_to_list/1,2`.
+pub fn float_to_list(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let mut buffer = [0; float_fmt::FBUF];
+    let bytes = float_text(x, &mut buffer)?;
+    Ok(heap::make_bytelist(p, bytes))
+}
+
+/// `erlang:float_to_binary/1,2`.
+pub fn float_to_binary(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let mut buffer = [0; float_fmt::FBUF];
+    let bytes = float_text(x, &mut buffer)?;
+    Ok(heap::make_binary(p, bytes))
+}
+
+// ------------------------------------------------------------------------------------------
+// Time
+// ------------------------------------------------------------------------------------------
+
+const NATIVE_TIME_TICKS: i64 = 1_000_000_000;
+
+pub fn native_time_unit(_: &mut Process, _: &[Eterm]) -> BifResult {
+    Ok(Eterm::small(NATIVE_TIME_TICKS))
+}
+
+/// Ticks per second of a symbolic time unit: the units and their deprecated plural forms.
+/// `native` and `perf_counter` are nanoseconds in beamrt.
+fn atom_unit_ticks(u: Eterm) -> Option<i64> {
+    static UNITS: OnceLock<[(Eterm, i64); 10]> = OnceLock::new();
+    let units = UNITS.get_or_init(|| {
+        [
+            ("native", NATIVE_TIME_TICKS),
+            ("nanosecond", NATIVE_TIME_TICKS),
+            ("microsecond", 1_000_000),
+            ("millisecond", 1_000),
+            ("second", 1),
+            ("perf_counter", NATIVE_TIME_TICKS),
+            ("nano_seconds", NATIVE_TIME_TICKS),
+            ("micro_seconds", 1_000_000),
+            ("milli_seconds", 1_000),
+            ("seconds", 1),
+        ]
+        .map(|(name, ticks)| (atom::atom(name), ticks))
+    });
+    units
+        .iter()
+        .find(|(name, _)| *name == u)
+        .map(|(_, ticks)| *ticks)
+}
+
+/// Ticks per second of a unit that fits a machine word: every symbolic unit and the
+/// positive small integers.
+fn unit_ticks_small(u: Eterm) -> Option<i64> {
+    if u.is_atom() {
+        return atom_unit_ticks(u);
+    }
+    u.as_small().filter(|&n| n > 0)
+}
+
+/// Ticks per second of a time unit (`erlang:convert_time_unit/3`): the symbolic units and
+/// positive integers of any size.
+fn unit_ticks(u: Eterm) -> Option<Int> {
+    if let Some(ticks) = unit_ticks_small(u) {
+        return Some(Int::from_i64(ticks));
+    }
+    if u.is_atom() {
+        return None;
+    }
+    let n = Int::from_term(u)?;
+    (n.cmp_int(&Int::zero()) == core::cmp::Ordering::Greater).then_some(n)
+}
+
+/// [`convert`] on machine integers, or `None` when the product does not fit.
+fn convert_small(t: i128, from: i64, to: i64) -> Option<i128> {
+    if from == to {
+        return Some(t);
+    }
+    // `from` is positive, so Euclidean division is the floor.
+    Some(t.checked_mul(i128::from(to))?.div_euclid(i128::from(from)))
+}
+
+/// A native time reading (`erlang:monotonic_time/0,1`, `system_time/0,1`) in `unit`, or in
+/// native units when absent.
+pub(crate) fn native_time_in(p: &mut Process, ns: i128, unit: Option<Eterm>) -> BifResult {
+    let Some(unit) = unit else {
+        return Ok(heap::make_int_i128(p, ns));
+    };
+    if let Some(v) = unit_ticks_small(unit).and_then(|to| convert_small(ns, NATIVE_TIME_TICKS, to))
+    {
+        return Ok(heap::make_int_i128(p, v));
+    }
+    let t = heap::make_int_i128(p, ns);
+    convert_time_unit(p, &[t, crate::atom!("native"), unit])
+}
+
+/// `floor(t * to / from)` as OTP 29 computes it (`erlang:convert_time_unit/3`,
+/// `erlang.erl`): `(To * T - (From - 1)) div From` for a negative `T`, `To * T div From`
+/// otherwise, `badarg` when `To * T` or that difference has more than `BIG_ARITY_MAX` limbs
+/// (OTP's `system_limit` there becomes `badarg`), even if the quotient would fit. A product
+/// that has more limbs whatever its value is refused before multiplying.
+fn convert(t: &Int, from: &Int, to: &Int) -> Result<Int, Exc> {
+    if !t.is_zero()
+        && !to.is_zero()
+        && crate::bignum::product_exceeds_limit(t.mag.len(), to.mag.len())
+    {
+        return Err(Exc::badarg());
+    }
+    let prod = to.mul(t);
+    let num = if t.cmp_int(&Int::zero()) == core::cmp::Ordering::Less {
+        prod.sub(&from.sub(&Int::from_i64(1)))
+    } else {
+        prod
+    };
+    if !crate::bignum::fits(&num.mag) {
+        return Err(Exc::badarg());
+    }
+    Ok(num.divrem(from).map(|(q, _)| q).unwrap_or_else(Int::zero))
+}
+
+/// `erlang:convert_time_unit(Time, FromUnit, ToUnit)`.
+pub fn convert_time_unit(p: &mut Process, x: &[Eterm]) -> BifResult {
+    if let (Some(t), Some(from), Some(to)) = (
+        x[0].as_small(),
+        unit_ticks_small(x[1]),
+        unit_ticks_small(x[2]),
+    ) {
+        if from == to {
+            return Ok(x[0]);
+        }
+        if let Some(v) = convert_small(i128::from(t), from, to) {
+            return Ok(heap::make_int_i128(p, v));
+        }
+    }
+    // No shortcut for equal units: OTP multiplies first, so `To * Time` past the limit is
+    // `badarg` even then.
+    converted(p, || Some((Int::from_term(x[0])?, unit_ticks(x[1])?, unit_ticks(x[2])?)))
+}
+
+/// [`convert`] of what `operands` answers, in slices if it is long; `badarg` without a result.
+fn converted(p: &mut Process, operands: impl FnOnce() -> Option<(Int, Int, Int)>) -> BifResult {
+    let job = match crate::bif::take_trap::<Conversion>(p, crate::bif::BIF_CONVERT_TIME_UNIT) {
+        Some(job) => *job,
+        None => {
+            let (t, from, to) = operands().ok_or_else(Exc::badarg)?;
+            if !Conversion::long(&t, &from, &to) || crate::bignum::product_exceeds_limit(t.mag.len(), to.mag.len()) {
+                return convert(&t, &from, &to)?.to_term_checked(p).map_err(|_| Exc::badarg());
+            }
+            Conversion::new(t, from, to)
+        }
+    };
+    job.resume(p)?.ok_or_else(Exc::badarg)
+}
+
+fn now_ns() -> i128 {
+    crate::sys::clock::system_time_ns()
+}
+
+/// `erlang:time_offset/0,1`: Erlang system time minus Erlang monotonic time.
+pub fn time_offset(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let mono = scheduler::runtime().start.elapsed().as_nanos() as i128;
+    let off = now_ns() - mono;
+    let Some(&unit) = x.first() else {
+        return Ok(heap::make_int_i128(p, off));
+    };
+    // As OTP, a unit so large that the result is past `BIG_ARITY_MAX` limbs is `badarg`.
+    converted(p, || Some((Int::from_i64(off as i64), Int::from_i64(1_000_000_000), unit_ticks(unit)?)))
+}
+
+/// Proleptic Gregorian civil date of a day count since 1970-01-01.
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
+/// Day count since 1970-01-01 of a proleptic Gregorian date.
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+type DateTime = [i64; 6];
+
+fn datetime_term(p: &mut Process, dt: DateTime) -> Eterm {
+    let d = heap::make_tuple(
+        p,
+        &[
+            Eterm::small(dt[0]),
+            Eterm::small(dt[1]),
+            Eterm::small(dt[2]),
+        ],
+    );
+    let t = heap::make_tuple(
+        p,
+        &[
+            Eterm::small(dt[3]),
+            Eterm::small(dt[4]),
+            Eterm::small(dt[5]),
+        ],
+    );
+    heap::make_tuple(p, &[d, t])
+}
+
+fn utc_datetime(secs: i64) -> DateTime {
+    let (y, m, d) = civil_from_days(secs.div_euclid(86_400));
+    let s = secs.rem_euclid(86_400);
+    [y, m, d, s / 3600, s / 60 % 60, s % 60]
+}
+
+/// `{{Y, M, D}, {H, Mi, S}}` of a valid date-time term, else `None`.
+fn parse_datetime(t: Eterm) -> Option<DateTime> {
+    let (d, tm) = pair(t)?;
+    let three = |x: Eterm| -> Option<[i64; 3]> {
+        let e = (x.is_tuple() && x.tuple_elems().len() == 3).then(|| x.tuple_elems())?;
+        Some([e[0].as_small()?, e[1].as_small()?, e[2].as_small()?])
+    };
+    let [y, mo, da] = three(d)?;
+    let [h, mi, s] = three(tm)?;
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let mdays = [
+        31,
+        if leap { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    let ok = y >= 0
+        && (1..=12).contains(&mo)
+        && da >= 1
+        && da <= mdays[(mo - 1) as usize]
+        && (0..24).contains(&h)
+        && (0..60).contains(&mi)
+        && (0..60).contains(&s);
+    ok.then_some([y, mo, da, h, mi, s])
+}
+
+fn unix_secs() -> i64 {
+    (now_ns() / 1_000_000_000) as i64
+}
+
+/// C `struct tm` (glibc and Darwin share the leading fields; trailing room for
+/// `tm_gmtoff` / `tm_zone`).
+#[cfg(not(target_arch = "wasm32"))]
+#[repr(C)]
+#[derive(Default)]
+struct Tm {
+    sec: i32,
+    min: i32,
+    hour: i32,
+    mday: i32,
+    mon: i32,
+    year: i32,
+    wday: i32,
+    yday: i32,
+    isdst: i32,
+    _rest: [u64; 4],
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+extern "C" {
+    fn localtime_r(t: *const i64, tm: *mut Tm) -> *mut Tm;
+    fn mktime(tm: *mut Tm) -> i64;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn local_datetime(secs: i64) -> DateTime {
+    let mut tm = Tm::default();
+    // SAFETY: `localtime_r` writes the `struct tm` (fits in `Tm`).
+    if unsafe { localtime_r(&secs, &mut tm) }.is_null() {
+        return utc_datetime(secs);
+    }
+    [
+        tm.year as i64 + 1900,
+        tm.mon as i64 + 1,
+        tm.mday as i64,
+        tm.hour as i64,
+        tm.min as i64,
+        tm.sec as i64,
+    ]
+}
+
+#[cfg(target_arch = "wasm32")]
+fn local_datetime(secs: i64) -> DateTime {
+    utc_datetime(secs)
+}
+
+/// `erlang:universaltime/0`.
+pub fn universaltime(p: &mut Process, _: &[Eterm]) -> BifResult {
+    Ok(datetime_term(p, utc_datetime(unix_secs())))
+}
+
+/// `erlang:localtime/0`.
+pub fn localtime(p: &mut Process, _: &[Eterm]) -> BifResult {
+    Ok(datetime_term(p, local_datetime(unix_secs())))
+}
+
+pub fn date(p: &mut Process, _: &[Eterm]) -> BifResult {
+    let [year, month, day, ..] = local_datetime(unix_secs()).map(Eterm::small);
+    Ok(heap::make_tuple(p, &[year, month, day]))
+}
+
+pub fn time(p: &mut Process, _: &[Eterm]) -> BifResult {
+    let [.., hour, minute, second] = local_datetime(unix_secs()).map(Eterm::small);
+    Ok(heap::make_tuple(p, &[hour, minute, second]))
+}
+
+fn datetime_seconds([year, month, day, hour, minute, second]: DateTime) -> i64 {
+    days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second
+}
+
+pub fn posixtime_to_universaltime(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let seconds = Int::from_term(x[0])
+        .and_then(|n| n.to_i64())
+        .ok_or_else(Exc::badarg)?;
+    Ok(datetime_term(p, utc_datetime(seconds)))
+}
+
+pub fn universaltime_to_posixtime(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let dt = parse_datetime(x[0])
+        .filter(|d| (1600..i64::from(i32::MAX)).contains(&d[0]))
+        .ok_or_else(Exc::badarg)?;
+    Ok(heap::make_int(p, datetime_seconds(dt)))
+}
+
+/// `erlang:universaltime_to_localtime/1`.
+pub fn universaltime_to_localtime(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let dt = parse_datetime(x[0]).ok_or_else(Exc::badarg)?;
+    let _ = i32::try_from(dt[0].checked_sub(1900).ok_or_else(Exc::badarg)?)
+        .map_err(|_| Exc::badarg())?;
+    let secs = datetime_seconds(dt);
+    Ok(datetime_term(p, local_datetime(secs)))
+}
+
+/// `erlang:localtime_to_universaltime/1,2` (`IsDst`: `true`, `false` or `undefined`).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn localtime_to_universaltime(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let dt = parse_datetime(x[0]).ok_or_else(Exc::badarg)?;
+    let year = i32::try_from(dt[0].checked_sub(1900).ok_or_else(Exc::badarg)?)
+        .map_err(|_| Exc::badarg())?;
+    let isdst = match x.get(1) {
+        None => -1,
+        Some(&t) if t == Eterm::UNDEFINED => -1,
+        Some(&t) => bool_arg(t)? as i32,
+    };
+    let mut tm = Tm {
+        year,
+        mon: (dt[1] - 1) as i32,
+        mday: dt[2] as i32,
+        hour: dt[3] as i32,
+        min: dt[4] as i32,
+        sec: dt[5] as i32,
+        isdst,
+        ..Tm::default()
+    };
+    // SAFETY: `mktime` normalizes the `struct tm` in place.
+    let secs = unsafe { mktime(&mut tm) };
+    Ok(datetime_term(p, utc_datetime(secs)))
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn localtime_to_universaltime(p: &mut Process, x: &[Eterm]) -> BifResult {
+    if let Some(&flag) = x.get(1).filter(|&&flag| flag != Eterm::UNDEFINED) {
+        bool_arg(flag)?;
+    }
+    let dt = parse_datetime(x[0]).ok_or_else(Exc::badarg)?;
+    i32::try_from(dt[0].checked_sub(1900).ok_or_else(Exc::badarg)?)
+        .map_err(|_| Exc::badarg())?;
+    Ok(datetime_term(p, dt))
+}
+
+pub fn isatty(_: &mut Process, x: &[Eterm]) -> BifResult {
+    let fd = match atom::name(x[0].atom_id()).filter(|_| x[0].is_atom()) {
+        Some("stdin") => crate::sys::tty::STDIN_FILENO,
+        Some("stdout") => crate::sys::tty::STDOUT_FILENO,
+        Some("stderr") => crate::sys::tty::STDERR_FILENO,
+        _ => return Err(Exc::badarg()),
+    };
+    Ok(Eterm::from_bool(unsafe { crate::sys::tty::isatty(fd) } != 0))
+}
+
+pub fn bin_is_7bit(p: &mut Process, x: &[Eterm]) -> BifResult {
+    if !x[0].is_binary() {
+        return Ok(Eterm::FALSE);
+    }
+    let bytes = crate::binary::as_bytes(x[0]).map_or_else(
+        || std::borrow::Cow::Owned(crate::binary::to_bytes(x[0])),
+        std::borrow::Cow::Borrowed,
+    );
+    crate::bif::charge(p, (bytes.len() / 256) as i64);
+    Ok(Eterm::from_bool(bytes.is_ascii()))
+}
+
+// string's parsers consume a numeric prefix and return the exact Erlang tail,
+// which can be an improper list. Whole-string BIFs validate their entire input.
+fn ascii_head(list: Eterm) -> Option<u8> {
+    list.is_cons()
+        .then(|| list.head().as_small())
+        .flatten()
+        .and_then(|value| u8::try_from(value).ok())
+}
+
+fn take_sign(list: &mut Eterm, out: &mut String) {
+    if let Some(sign @ (b'+' | b'-')) = ascii_head(*list) {
+        out.push(char::from(sign));
+        *list = list.tail();
+    }
+}
+
+/// Moves past the bytes `list` begins with that `is` holds for, as long as the scope goes on.
+fn skip_bytes(list: &mut Eterm, mut is: impl FnMut(u8) -> bool) {
+    loop {
+        for _ in 0..DIGITS_ASKED {
+            if !ascii_head(*list).is_some_and(&mut is) {
+                return;
+            }
+            *list = list.tail();
+        }
+        if !crate::scope::pass(DIGITS_ASKED) {
+            return;
+        }
+    }
+}
+
+/// After how many digits the scope is asked whether to go on.
+const DIGITS_ASKED: usize = 1 << 14;
+
+fn take_digits(list: &mut Eterm, radix: u32, out: &mut String) -> bool {
+    let start = out.len();
+    skip_bytes(list, |byte| {
+        let digit = char::from(byte);
+        let is = digit.is_digit(radix);
+        if is {
+            out.push(digit);
+        }
+        is
+    });
+    out.len() != start
+}
+
+// OTP's small-integer parsing bound, indexed by radix. The Erlang wrapper
+// handles inputs beyond this bound with its separate big-integer algorithm.
+const SMALL_DIGITS: [usize; 35] = [
+    59, 37, 29, 25, 22, 21, 19, 18, 17, 17, 16, 15, 15, 15, 14, 14, 14, 13, 13, 13, 13, 13, 12, 12,
+    12, 12, 12, 12, 12, 11, 11, 11, 11, 11, 11,
+];
+
+fn small_integer_radix(term: Eterm) -> Option<(u32, usize)> {
+    let radix = term.as_small().filter(|r| (2..=36).contains(r))? as u32;
+    Some((radix, SMALL_DIGITS[radix as usize - 2]))
+}
+
+pub fn binary_to_integer_small(_: &mut Process, args: &[Eterm]) -> BifResult {
+    let Some((radix, max)) = small_integer_radix(args[1]) else {
+        return Ok(Eterm::BADARG);
+    };
+    if !args[0].is_binary() {
+        return Ok(Eterm::BADARG);
+    }
+    let bytes = crate::binary::as_bytes(args[0]).map_or_else(
+        || std::borrow::Cow::Owned(crate::binary::to_bytes(args[0])),
+        std::borrow::Cow::Borrowed,
+    );
+    let (negative, digits) = match bytes.as_ref() {
+        [b'-', tail @ ..] => (true, tail),
+        [b'+', tail @ ..] => (false, tail),
+        slice => (false, slice),
+    };
+    if digits.is_empty() {
+        return Ok(Eterm::BADARG);
+    }
+    let digits = &digits[digits.iter().take_while(|&&byte| byte == b'0').count()..];
+    crate::scope::pass_wide((bytes.len() - digits.len()) / 64);
+    if digits.len() > max {
+        return Ok(a("big"));
+    }
+    let mut value = 0;
+    for &byte in digits {
+        let Some(digit) = char::from(byte).to_digit(radix) else {
+            return Ok(Eterm::BADARG);
+        };
+        value = value * i64::from(radix) + i64::from(digit);
+    }
+    Ok(Eterm::small(if negative { -value } else { value }))
+}
+
+pub fn list_to_integer_prefix(p: &mut Process, args: &[Eterm]) -> BifResult {
+    let mut rest = args[0];
+    if rest.is_nil() {
+        return Ok(a("no_integer"));
+    }
+    if !rest.is_cons() {
+        return Ok(a("not_a_list"));
+    }
+    let Some((radix, max)) = small_integer_radix(args[1]) else {
+        return Ok(Eterm::BADARG);
+    };
+    let negative = ascii_head(rest) == Some(b'-');
+    if matches!(ascii_head(rest), Some(b'-' | b'+')) {
+        rest = rest.tail();
+    }
+    let leading_zeroes = ascii_head(rest) == Some(b'0');
+    skip_bytes(&mut rest, |byte| byte == b'0');
+    let mut count = 0;
+    let mut value = 0;
+    while let Some(digit) = ascii_head(rest).and_then(|b| char::from(b).to_digit(radix)) {
+        if count == max {
+            return Ok(a("big"));
+        }
+        value = value * i64::from(radix) + i64::from(digit);
+        rest = rest.tail();
+        count += 1;
+    }
+    if count == 0 && (!leading_zeroes || rest.is_cons() && !rest.head().is_small()) {
+        return Ok(a("no_integer"));
+    }
+    let value = Eterm::small(if negative { -value } else { value });
+    Ok(heap::make_tuple(p, &[value, rest]))
+}
+
+fn float_prefix(mut list: Eterm) -> Option<(f64, Eterm)> {
+    let mut text = String::new();
+    take_sign(&mut list, &mut text);
+    if !take_digits(&mut list, 10, &mut text) || !matches!(ascii_head(list), Some(b'.' | b',')) {
+        return None;
+    }
+    text.push('.');
+    list = list.tail();
+    if !take_digits(&mut list, 10, &mut text) {
+        return None;
+    }
+    if matches!(ascii_head(list), Some(b'e' | b'E')) {
+        let mut rest = list.tail();
+        let len = text.len();
+        text.push('e');
+        take_sign(&mut rest, &mut text);
+        if take_digits(&mut rest, 10, &mut text) {
+            list = rest;
+        } else {
+            text.truncate(len);
+        }
+    }
+    let value: f64 = text.parse().ok()?;
+    value.is_finite().then_some((value, list))
+}
+
+pub fn list_to_float_prefix(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let list = x[0];
+    if !list.is_list() {
+        return Ok(heap::make_tuple(p, &[Eterm::ERROR, a("not_a_list")]));
+    }
+    Ok(match float_prefix(list) {
+        Some((value, rest)) => {
+            let value = heap::make_float(p, value);
+            heap::make_tuple(p, &[value, rest])
+        }
+        None => heap::make_tuple(p, &[Eterm::ERROR, a("no_float")]),
+    })
+}
+
+// ------------------------------------------------------------------------------------------
+// Terms
+// ------------------------------------------------------------------------------------------
+
+pub fn term_to_string(p: &mut Process, args: &[Eterm]) -> BifResult {
+    let limit = if args[1] == Eterm::UNDEFINED {
+        i32::MAX as usize
+    } else {
+        args[1]
+            .as_small()
+            .filter(|&limit| (2..i64::from(i32::MAX)).contains(&limit))
+            .ok_or_else(Exc::badarg)? as usize
+    };
+    let text = crate::term::diagnostic_format(args[0], limit);
+    Ok(heap::make_bytelist(p, text.as_bytes()))
+}
+
+pub fn term_type(_: &mut Process, args: &[Eterm]) -> BifResult {
+    let term = args[0];
+    let name = if term.is_small() {
+        "fixnum"
+    } else if term.is_atom() {
+        "atom"
+    } else if term.is_local_pid() {
+        "pid"
+    } else if term.is_local_port() {
+        "port"
+    } else if term.is_cons() {
+        "list"
+    } else if term.is_nil() {
+        "nil"
+    } else if term.is_boxed() {
+        match term.subtag() {
+            abi::HDR_TUPLE => "tuple",
+            abi::HDR_FUN => "fun",
+            abi::HDR_EXPORT => "export",
+            abi::HDR_MAP => crate::map::term_type(term),
+            abi::HDR_REFC_BIN => "refc_binary",
+            abi::HDR_HEAP_BIN => "heap_binary",
+            abi::HDR_SUB_BIN => "sub_binary",
+            abi::HDR_BIGNUM_POS | abi::HDR_BIGNUM_NEG => "bignum",
+            abi::HDR_REF | abi::HDR_RESOURCE_BIN => "reference",
+            abi::HDR_EXT_REF => "external_reference",
+            abi::HDR_EXT_PID => "external_pid",
+            abi::HDR_EXT_PORT => "external_port",
+            abi::HDR_FLOAT => "hfloat",
+            abi::HDR_NATIVE_RECORD => "record",
+            _ => return Err(Exc::badarg()),
+        }
+    } else {
+        return Err(Exc::badarg());
+    };
+    Ok(a(name))
+}
+
+/// `erlang:is_integer(Term, LB, UB)` (OTP 29 guard BIF).
+pub fn is_integer3(_: &mut Process, x: &[Eterm]) -> BifResult {
+    is_integer_within(x[0], x[1], x[2]).map(Eterm::from_bool).ok_or_else(Exc::badarg)
+}
+
+/// Whether `x` is an integer from `low` to `high`; `None` if one of those is none.
+pub(crate) fn is_integer_within(x: Eterm, low: Eterm, high: Eterm) -> Option<bool> {
+    (low.is_integer() && high.is_integer())
+        .then(|| x.is_integer() && term::cmp(low, x).is_le() && term::cmp(x, high).is_le())
+}
+
+/// `erlang:delete_element(Index, Tuple)`.
+pub fn delete_element(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let (i, t) = (x[0].as_small(), x[1]);
+    if !t.is_tuple() {
+        return Err(Exc::badarg());
+    }
+    let e = t.tuple_elems();
+    let i = i
+        .filter(|i| (1..=e.len() as i64).contains(i))
+        .ok_or_else(Exc::badarg)? as usize;
+    let mut v = Vec::with_capacity(e.len() - 1);
+    v.extend_from_slice(&e[..i - 1]);
+    v.extend_from_slice(&e[i..]);
+    Ok(heap::make_tuple(p, &v))
+}
+
+/// `erlang:insert_element(Index, Tuple, Term)`.
+pub fn insert_element(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let (i, t) = (x[0].as_small(), x[1]);
+    if !t.is_tuple() {
+        return Err(Exc::badarg());
+    }
+    let e = t.tuple_elems();
+    if e.len() >= crate::bif::MAX_TUPLE_ARITY {
+        return Err(Exc::badarg());
+    }
+    let i = i
+        .filter(|i| (1..=e.len() as i64 + 1).contains(i))
+        .ok_or_else(Exc::badarg)? as usize;
+    let mut v = Vec::with_capacity(e.len() + 1);
+    v.extend_from_slice(&e[..i - 1]);
+    v.push(x[2]);
+    v.extend_from_slice(&e[i - 1..]);
+    Ok(heap::make_tuple(p, &v))
+}
+
+/// `maps:from_keys(Keys, Value)`.
+pub fn maps_from_keys(p: &mut Process, x: &[Eterm]) -> BifResult {
+    /// As many keys at most are put together in one go.
+    const FEW: usize = 1024;
+    if p.trap.is_none() && x[0].proper_list_len().ok_or_else(Exc::badarg)? <= FEW {
+        let pairs: Vec<(Eterm, Eterm)> = x[0].list_iter().map(|k| (k, x[1])).collect();
+        return Ok(map::from_pairs(p, &pairs));
+    }
+    crate::bif::map_of_keys(p, x[0], x[1])
+}
+
+/// `erlang:bitstring_to_list/1`: the bytes, then the trailing bits as a bitstring.
+pub fn bitstring_to_list(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let t = x[0];
+    crate::bif::bytes_to_list(p, t, |p| {
+        if !t.is_bitstring() {
+            return Err(Exc::badarg());
+        }
+        let bits = crate::binary::bit_size(t);
+        let full = (bits / 8) as usize;
+        let tail = match (bits % 8) as u32 {
+            0 => Eterm::NIL,
+            r => {
+                let (base, off, _) = crate::binary::parts(t);
+                let mut w = crate::binary::BitWriter::default();
+                w.put_bits(crate::binary::read_bits(base, off + bits - u64::from(r), r), r);
+                let b = w.finish(p);
+                heap::make_list(p, &[b])
+            }
+        };
+        Ok((0, full, tail))
+    })
+}
+
+/// `binary:referenced_byte_size(Binary)`: size of the buffer the binary points into.
+pub fn referenced_byte_size(_: &mut Process, x: &[Eterm]) -> BifResult {
+    let t = x[0];
+    if !t.is_bitstring() {
+        return Err(Exc::badarg());
+    }
+    let (t, _) = crate::binary::unwrap_root(t);
+    let n = if t.subtag() == abi::HDR_REFC_BIN {
+        let rc = t.word(1) as *const crate::binary::RcBinary;
+        // SAFETY: a live refc binary term keeps its payload alive.
+        unsafe { (*rc).used.load(std::sync::atomic::Ordering::Acquire) as u64 }
+    } else {
+        crate::binary::bit_size(t) / 8
+    };
+    Ok(Eterm::small(n as i64))
+}
+
+/// `erlang:term_to_iovec/1,2`: `[term_to_binary(Term, Opts)]`.
+pub fn term_to_iovec(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let b = crate::bif_ext::term_to_binary(p, x)?;
+    Ok(heap::make_list(p, &[b]))
+}
+
+/// `erlang:external_size/1,2`.
+pub fn external_size(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let b = crate::bif_ext::term_to_binary(p, x)?;
+    Ok(Eterm::small(crate::binary::byte_size(b) as i64))
+}
+
+// ------------------------------------------------------------------------------------------
+// Checksums
+// ------------------------------------------------------------------------------------------
+
+/// IEEE 802.3 CRC-32 (zlib `crc32`).
+pub use zlib_rs::crc32::crc32 as crc32_update;
+
+/// RFC 1950 Adler-32 (zlib `adler32`).
+pub fn adler32_update(adler: u32, data: &[u8]) -> u32 {
+    if data.is_empty() {
+        return adler;
+    }
+    // Erlang accepts any u32 seed. Normalize both sums before the library's
+    // chunked implementation, which assumes each is below the modulus.
+    const MOD: u32 = 65_521;
+    let sum1 = (adler & 0xffff) % MOD;
+    let sum2 = (adler >> 16) % MOD;
+    zlib_rs::adler32::adler32(sum2 << 16 | sum1, data)
+}
+
+/// The `OldCrc` / `OldAdler` argument: an integer in `0..2^32`.
+fn checksum_arg(t: Eterm) -> Result<u32, Exc> {
+    t.as_small()
+        .and_then(|v| u32::try_from(v).ok())
+        .ok_or_else(Exc::badarg)
+}
+
+enum Digest {
+    Crc32(u32),
+    Adler32(u32),
+    Md5(crate::dist::md5::Context),
+}
+
+impl Digest {
+    fn update(&mut self, bytes: &[u8]) {
+        match self {
+            Self::Crc32(value) => *value = crc32_update(*value, bytes),
+            Self::Adler32(value) => *value = adler32_update(*value, bytes),
+            Self::Md5(ctx) => ctx.update(bytes),
+        }
+    }
+
+    fn finish(self, p: &mut Process) -> Eterm {
+        match self {
+            Self::Crc32(value) | Self::Adler32(value) => Eterm::small(i64::from(value)),
+            Self::Md5(ctx) => heap::make_binary(p, &ctx.finish()),
+        }
+    }
+}
+
+/// Bytes of a binary consumed per reduction by [`IodataWalk`].
+pub(crate) const IODATA_BYTES_PER_RED: usize = 256;
+
+/// A preemptible walk over iodata (bytes, binaries and nested lists, binary tails
+/// included) that charges reductions as it goes: the engine of the checksum BIFs and of
+/// the Wasm `crypto` subset.
+pub(crate) struct IodataWalk {
+    // Process-owned terms, pinned by the trap between slices.
+    current: Eterm,
+    tails: Vec<Eterm>,
+    offset: usize,
+}
+
+impl IodataWalk {
+    pub(crate) fn new(data: Eterm) -> Self {
+        Self {
+            current: data,
+            tails: Vec::new(),
+            offset: 0,
+        }
+    }
+
+    /// Feeds the bytes to `sink` until the data ends (`Ok(true)`) or the slice runs out
+    /// of reductions with data left (`Ok(false)`, the caller traps). Anything that is not
+    /// iodata raises `badarg`.
+    pub(crate) fn run(
+        &mut self,
+        p: &mut Process,
+        sink: &mut dyn FnMut(&[u8]),
+    ) -> Result<bool, Exc> {
+        use crate::bif::{budget_chunk, charge};
+        use crate::binary;
+
+        let mut bytes = [0; IODATA_BYTES_PER_RED];
+        let mut used = 0;
+        let mut steps = 0;
+        loop {
+            let current = self.current;
+            if current.is_nil() {
+                let Some(tail) = self.tails.pop() else {
+                    sink(&bytes[..used]);
+                    return Ok(true);
+                };
+                self.current = tail;
+                continue;
+            }
+            let exhausted = if current.is_cons() {
+                let head = current.head();
+                self.current = current.tail();
+                if let Some(byte) = head.as_small() {
+                    bytes[used] = u8::try_from(byte).map_err(|_| Exc::badarg())?;
+                    used += 1;
+                    if used == bytes.len() {
+                        sink(&bytes);
+                        used = 0;
+                    }
+                } else if !head.is_nil() {
+                    if !self.current.is_nil() {
+                        self.tails.push(self.current);
+                    }
+                    self.current = head;
+                }
+                budget_chunk(p, &mut steps)
+            } else if current.is_binary() {
+                sink(&bytes[..used]);
+                used = 0;
+                let size = binary::byte_size(current) as usize;
+                let end = (self.offset + IODATA_BYTES_PER_RED).min(size);
+                if let Some(data) = binary::as_bytes(current) {
+                    sink(&data[self.offset..end]);
+                } else {
+                    let chunk = &mut bytes[..end - self.offset];
+                    binary::read_bytes_range_into(current, self.offset, chunk);
+                    sink(chunk);
+                }
+                self.offset = end;
+                if end == size {
+                    self.current = Eterm::NIL;
+                    self.offset = 0;
+                }
+                charge(p, 1);
+                p.ctx.reds_left <= 0
+            } else {
+                return Err(Exc::badarg());
+            };
+            if exhausted && (!self.current.is_nil() || !self.tails.is_empty()) {
+                sink(&bytes[..used]);
+                return Ok(false);
+            }
+        }
+    }
+}
+
+struct ChecksumState {
+    digest: Digest,
+    walk: IodataWalk,
+}
+
+fn checksum(p: &mut Process, data: Eterm, digest: Digest) -> BifResult {
+    use crate::bif::{set_trap, take_trap, BIF_CHECKSUM};
+
+    let mut state = take_trap::<ChecksumState>(p, BIF_CHECKSUM)
+        .map(|state| *state)
+        .unwrap_or(ChecksumState {
+            digest,
+            walk: IodataWalk::new(data),
+        });
+    let ChecksumState { digest, walk } = &mut state;
+    if walk.run(p, &mut |bytes| digest.update(bytes))? {
+        return Ok(state.digest.finish(p));
+    }
+    Err(set_trap(p, BIF_CHECKSUM, state))
+}
+
+fn seeded_checksum(
+    p: &mut Process,
+    args: &[Eterm],
+    initial: u32,
+    digest: fn(u32) -> Digest,
+) -> BifResult {
+    match args {
+        [data] => checksum(p, *data, digest(initial)),
+        [seed, data] => checksum(p, *data, digest(checksum_arg(*seed)?)),
+        _ => Err(Exc::badarg()),
+    }
+}
+
+/// `erlang:crc32/1,2`.
+pub fn crc32(p: &mut Process, x: &[Eterm]) -> BifResult {
+    seeded_checksum(p, x, 0, Digest::Crc32)
+}
+
+/// `erlang:adler32/1,2`.
+pub fn adler32(p: &mut Process, x: &[Eterm]) -> BifResult {
+    seeded_checksum(p, x, 1, Digest::Adler32)
+}
+
+/// `erlang:md5/1` (RFC 1321, `dist::md5`).
+pub fn md5(p: &mut Process, x: &[Eterm]) -> BifResult {
+    checksum(p, x[0], Digest::Md5(crate::dist::md5::Context::new()))
+}
+
+pub fn md5_init(p: &mut Process, _: &[Eterm]) -> BifResult {
+    Ok(heap::make_binary(
+        p,
+        &crate::dist::md5::Context::new().encode(),
+    ))
+}
+
+fn md5_context(arg: Eterm) -> Result<crate::dist::md5::Context, Exc> {
+    if !arg.is_binary() {
+        return Err(Exc::badarg());
+    }
+    let bytes = crate::binary::to_bytes(arg);
+    crate::dist::md5::Context::decode(&bytes).ok_or_else(Exc::badarg)
+}
+
+pub fn md5_update(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let mut state = md5_context(x[0])?;
+    let bytes = iodata(x[1])?;
+    crate::bif::charge(p, (bytes.len() / 256) as i64);
+    state.update(&bytes);
+    Ok(heap::make_binary(p, &state.encode()))
+}
+
+pub fn md5_final(p: &mut Process, x: &[Eterm]) -> BifResult {
+    Ok(heap::make_binary(p, &md5_context(x[0])?.finish()))
+}
+
+fn checksum_combine(x: &[Eterm], combine: fn(u32, u32, u64) -> u32) -> BifResult {
+    let len = Int::from_term(x[2])
+        .and_then(|value| value.to_i64())
+        .and_then(|value| u32::try_from(value).ok())
+        .ok_or_else(Exc::badarg)?;
+    let value = combine(checksum_arg(x[0])?, checksum_arg(x[1])?, u64::from(len));
+    Ok(Eterm::small(i64::from(value)))
+}
+
+pub fn crc32_combine(_: &mut Process, x: &[Eterm]) -> BifResult {
+    checksum_combine(x, zlib_rs::crc32::crc32_combine)
+}
+
+pub fn adler32_combine(_: &mut Process, x: &[Eterm]) -> BifResult {
+    // ERTS answers the first checksum for an empty second part, whatever the second one is.
+    checksum_combine(x, |a, b, len| if len == 0 { a } else { zlib_rs::adler32::adler32_combine(a, b, len) })
+}
+
+pub fn warning_map(_: &mut Process, _: &[Eterm]) -> BifResult {
+    Ok(a("warning"))
+}
+
+/// Names in the BIF table that OTP 29 defines in Erlang (`erlang.erl` calls
+/// `erts_internal:system_monitor/1,3`): beamrt runs them as builtins, but
+/// `erlang:is_builtin/3` answers `false` for them, as OTP 29.1.2 does.
+pub const OTP_ERLANG_WRAPPERS: [(&str, &str, u32); 3] = [
+    ("erlang", "system_monitor", 0),
+    ("erlang", "system_monitor", 1),
+    ("erlang", "system_monitor", 2),
+];
+
+pub fn is_builtin(_: &mut Process, x: &[Eterm]) -> BifResult {
+    let [module, function, arity] = [x[0], x[1], x[2]];
+    if !module.is_atom() || !function.is_atom() || !arity.is_small() {
+        return Err(Exc::badarg());
+    }
+    let n = arity.small_value();
+    let builtin = match (atom::name(module.atom_id()), atom::name(function.atom_id())) {
+        (Some(module), Some(function)) if (0..=255).contains(&n) => {
+            beamc_core::ssa::bifs::is_otp_bif(module, function, n as u32)
+                && !OTP_ERLANG_WRAPPERS.contains(&(module, function, n as u32))
+        }
+        _ => false,
+    };
+    Ok(Eterm::from_bool(builtin))
+}
+
+pub fn bump_reductions(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let count = x[0]
+        .as_small()
+        .filter(|&n| n >= 0)
+        .ok_or_else(Exc::badarg)?;
+    crate::bif::charge(p, count.min(abi::CONTEXT_REDS));
+    Ok(Eterm::TRUE)
+}
+
+pub fn now(p: &mut Process, _: &[Eterm]) -> BifResult {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let wall = (now_ns().max(0) / 1000) as u64;
+    let micros = LAST.update(Ordering::Relaxed, Ordering::Relaxed, |last| {
+        wall.max(last.saturating_add(1))
+    });
+    let micros = wall.max(micros.saturating_add(1));
+    Ok(heap::make_tuple(
+        p,
+        &heap::timestamp_parts(i128::from(micros)).map(Eterm::small),
+    ))
+}
+
+// ------------------------------------------------------------------------------------------
+// Code, funs, processes
+// ------------------------------------------------------------------------------------------
+
+/// `erlang:make_fun(Module, Function, Arity)`: an external fun.
+pub fn make_fun(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let arity = x[2].as_small().filter(|n| (0..=255).contains(n));
+    match arity {
+        Some(n) if x[0].is_atom() && x[1].is_atom() => {
+            Ok(heap::make_export(p, x[0], x[1], n as u32))
+        }
+        _ => Err(Exc::badarg()),
+    }
+}
+
+/// A local fun's descriptor and environment (free variables).
+type LocalFun = (&'static term::FunEntry, &'static [Eterm]);
+
+/// `(module, name, arity, local part)` of a fun (`None`: an external fun).
+fn fun_parts(f: Eterm) -> Option<(Eterm, Eterm, u32, Option<LocalFun>)> {
+    if !f.is_fun() {
+        return None;
+    }
+    if f.subtag() == abi::HDR_EXPORT {
+        return Some((
+            f.word_term(0),
+            f.word_term(1),
+            f.word_term(2).small_value() as u32,
+            None,
+        ));
+    }
+    let (id, env) = term::fun_view(f);
+    let fe = id.entry();
+    Some((Eterm(fe.module), Eterm(fe.name), fe.arity, Some((fe, env))))
+}
+
+fn fun_item(p: &mut Process, f: Eterm, item: Eterm) -> Result<Eterm, Exc> {
+    let (m, name, arity, local) = fun_parts(f).ok_or_else(Exc::badarg)?;
+    let val = match atom::name(item.atom_id()).filter(|_| item.is_atom()) {
+        Some("type") => a(if local.is_some() { "local" } else { "external" }),
+        Some("module") => m,
+        Some("name") => name,
+        Some("arity") => Eterm::small(arity as i64),
+        Some("env") => {
+            let env = local.map_or(Vec::new(), |(_, env)| env.to_vec());
+            heap::make_list(p, &env)
+        }
+        Some("pid") => match local {
+            Some(_) => p.scope.init(),
+            None => Eterm::UNDEFINED,
+        },
+        Some("index") => match local {
+            Some((fe, _)) => {
+                let index = crate::program::local_fun(fe.code(), fe.num_free)
+                    .map_or(fe.index, |fun| fun.old_index);
+                Eterm::small(index as i64)
+            }
+            None => Eterm::UNDEFINED,
+        },
+        Some("new_index") => match local {
+            Some((fe, _)) => Eterm::small(fe.index as i32 as i64),
+            None => Eterm::UNDEFINED,
+        },
+        Some("uniq") => match local {
+            Some((fe, _)) => Eterm::small(fe.uniq as i32 as i64),
+            None => Eterm::UNDEFINED,
+        },
+        Some("new_uniq") => match local {
+            Some((entry, _)) => {
+                let reflection = (entry.code() != 0)
+                    .then(|| crate::program::module_reflection(m.atom_id()))
+                    .flatten();
+                let digest = reflection.map(|data| *data.md5()).unwrap_or_else(|| {
+                    let id = format!("{m}:{name}/{arity}");
+                    crate::dist::md5::md5(id.as_bytes())
+                });
+                heap::make_binary(p, &digest)
+            }
+            None => Eterm::UNDEFINED,
+        },
+        Some("refc") => match local {
+            Some(_) => Eterm::small(1),
+            None => Eterm::UNDEFINED,
+        },
+        _ => return Err(Exc::badarg()),
+    };
+    Ok(heap::make_tuple(p, &[item, val]))
+}
+
+/// `erlang:fun_info/1,2`.
+pub fn fun_info(p: &mut Process, x: &[Eterm]) -> BifResult {
+    if x.len() == 2 {
+        return fun_item(p, x[0], x[1]);
+    }
+    // erlang.erl: `[type, env, arity, name, uniq, index, new_uniq, new_index, module, pid]`
+    // accumulated in reverse, `undefined` items dropped.
+    let keys = [
+        "type",
+        "env",
+        "arity",
+        "name",
+        "uniq",
+        "index",
+        "new_uniq",
+        "new_index",
+        "module",
+        "pid",
+    ];
+    let mut out = Vec::with_capacity(keys.len());
+    for k in keys.iter().rev() {
+        let item = fun_item(p, x[0], a(k))?;
+        if item.tuple_elems()[1] != Eterm::UNDEFINED {
+            out.push(item);
+        }
+    }
+    Ok(heap::make_list(p, &out))
+}
+
+/// `erlang:fun_info_mfa/1`.
+pub fn fun_info_mfa(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let (m, f, arity, _) = fun_parts(x[0]).ok_or_else(Exc::badarg)?;
+    Ok(heap::make_tuple(p, &[m, f, Eterm::small(arity as i64)]))
+}
+
+/// `pid_to_list/1`, `port_to_list/1`, `ref_to_list/1`, `fun_to_list/1`: the printed form.
+fn printed(p: &mut Process, t: Eterm, ok: bool) -> BifResult {
+    if !ok {
+        return Err(Exc::badarg());
+    }
+    let s = format!("{t}");
+    Ok(heap::make_charlist(p, &s))
+}
+
+pub fn pid_to_list(p: &mut Process, x: &[Eterm]) -> BifResult {
+    printed(p, x[0], x[0].is_pid())
+}
+
+pub fn port_to_list(p: &mut Process, x: &[Eterm]) -> BifResult {
+    printed(p, x[0], x[0].is_port())
+}
+
+pub fn ref_to_list(p: &mut Process, x: &[Eterm]) -> BifResult {
+    if let Some(resource) = x[0].resource_ref() {
+        unsafe { crate::nif::resource::serial_id(resource) };
+    }
+    printed(p, x[0], x[0].is_ref())
+}
+
+fn local_id_parts(term: Eterm, tag: &str) -> Result<Vec<u64>, Exc> {
+    let text = crate::bif::text_of(term)
+        .filter(|_| term.is_list())
+        .ok_or_else(Exc::badarg)?;
+    let body = text
+        .strip_prefix(tag)
+        .and_then(|s| s.strip_suffix('>'))
+        .and_then(|s| s.strip_prefix("0."))
+        .ok_or_else(Exc::badarg)?;
+    body.split('.')
+        .map(|part| {
+            if part.is_empty() || !part.bytes().all(|c| c.is_ascii_digit()) {
+                return Err(Exc::badarg());
+            }
+            part.parse::<u64>().map_err(|_| Exc::badarg())
+        })
+        .collect()
+}
+
+pub fn list_to_port(_: &mut Process, x: &[Eterm]) -> BifResult {
+    match local_id_parts(x[0], "#Port<")?.as_slice() {
+        [id] if *id < (1u64 << (64 - abi::IMMED2_SHIFT)) => Ok(Eterm::from_port(*id)),
+        _ => Err(Exc::badarg()),
+    }
+}
+
+/// `erlang:list_to_ref/1` of a local reference, as OTP 29.1.2: `"#Ref<0.A.B.C>"`, or the five
+/// numbers of a reference to a process, whose first two it drops; every number a 32-bit word,
+/// `C` below 2^18. `A` below 2^14 packs into the 64-bit id `format_ref` prints; a larger `A`
+/// (as in every reference OTP makes) is the word reference `[C, B, A]`, which prints back the same.
+pub fn list_to_ref(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let parts = local_id_parts(x[0], "#Ref<")?;
+    if parts.iter().any(|&w| w > u64::from(u32::MAX)) {
+        return Err(Exc::badarg());
+    }
+    match parts.as_slice() {
+        [high, mid, low] | [_, _, high, mid, low] if *low < (1 << 18) && *high >= (1 << 14) => {
+            Ok(term::make_local_ref_words(p, &[*low as u32, *mid as u32, *high as u32]))
+        }
+        [high, mid, low] | [_, _, high, mid, low] if *low < (1 << 18) => {
+            let id = (high << 50) | (mid << 18) | low;
+            let Some(resource) = crate::nif::resource::acquire_ref(id) else {
+                return Ok(heap::make_ref(p, id, 0));
+            };
+            unsafe {
+                let term = crate::nif_bridge::make_resource(p, resource);
+                crate::nif::resource::release(resource);
+                Ok(term)
+            }
+        }
+        _ => Err(Exc::badarg()),
+    }
+}
+
+pub fn fun_to_list(p: &mut Process, x: &[Eterm]) -> BifResult {
+    printed(p, x[0], x[0].is_fun())
+}
+
+/// `erlang:list_to_pid/1` of a local pid `"<0.N.S>"`, as OTP 29.1.2: `N` below 2^28
+/// (OTP's internal pid number width) and `S` any serial the local pid payload holds
+/// (`Eterm::pid_id` keeps `N` in the low 32 bits and `S` above, as `pid_to_list` prints it).
+pub fn list_to_pid(_: &mut Process, x: &[Eterm]) -> BifResult {
+    const PID_NUMBER_LIMIT: u64 = 1 << 28;
+    const PID_SERIAL_LIMIT: u64 = 1 << (64 - abi::IMMED2_SHIFT - 32);
+    match local_id_parts(x[0], "<")?.as_slice() {
+        [n, s] if *n < PID_NUMBER_LIMIT && *s < PID_SERIAL_LIMIT => {
+            Ok(Eterm::from_pid(s << 32 | n))
+        }
+        _ => Err(Exc::badarg()),
+    }
+}
+
+/// `erlang:monitor(Type, Item, Options)`: `{alias, Mode}`, `{tag, Tag}` and `priority`.
+pub fn monitor3(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let time_offset = x[0] == a("time_offset") && x[1] == a("clock_service");
+    let process = x[0] == a("process") && scheduler::is_process_monitor_target(x[1]);
+    let port = x[0] == a("port") && x[1].is_local_port();
+    if !time_offset && !process && !port {
+        return Err(Exc::badarg());
+    }
+    let (alias, tag, priority) = parse_monitor_options(x[2])?;
+    let mref = if time_offset {
+        scheduler::monitor_time_offset(p, tag, priority)
+    } else {
+        scheduler::monitor_tagged(p, x[1], tag, priority)
+    };
+    if let Some(mode) = alias {
+        scheduler::install_monitor_alias(p, mref.word(0), mode, priority);
+    }
+    Ok(mref)
+}
+
+pub(crate) fn parse_monitor_options(
+    options: Eterm,
+) -> Result<(Option<AliasMode>, Option<Eterm>, bool), Exc> {
+    let (mut alias, mut tag, mut priority) = (None, None, false);
+    for o in list(options)? {
+        if o == a("priority") {
+            priority = true;
+            continue;
+        }
+        match pair(o) {
+            Some((k, v)) if k == a("alias") => {
+                alias = Some(match atom::name(v.atom_id()).filter(|_| v.is_atom()) {
+                    Some("explicit_unalias") => AliasMode::ExplicitUnalias,
+                    Some("demonitor") => AliasMode::Demonitor,
+                    Some("reply_demonitor") => AliasMode::ReplyDemonitor,
+                    _ => return Err(Exc::badarg()),
+                });
+            }
+            Some((k, v)) if k == a("tag") => tag = Some(v),
+            _ => return Err(Exc::badarg()),
+        }
+    }
+    Ok((alias, tag, priority))
+}
+
+/// `{async, Bool}` / `{info, Bool}` timer options (`cancel_timer/2`, `read_timer/2`).
+fn timer_opts(t: Eterm, allow_info: bool) -> Result<(bool, bool), Exc> {
+    let (mut async_, mut info) = (false, true);
+    for o in list(t)? {
+        match pair(o) {
+            Some((k, v)) if k == a("async") => async_ = bool_arg(v)?,
+            Some((k, v)) if k == a("info") && allow_info => info = bool_arg(v)?,
+            _ => return Err(Exc::badarg()),
+        }
+    }
+    Ok((async_, info))
+}
+
+fn timer_reply(p: &mut Process, tag: &str, tref: Eterm, res: Eterm) {
+    let msg = heap::make_tuple(p, &[a(tag), tref, res]);
+    let me = p.pid();
+    let _ = scheduler::send(Some(p), me, msg, false);
+}
+
+/// `erlang:cancel_timer/2`.
+pub fn cancel_timer2(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let id = crate::bif::timer_id(x[0])?;
+    let (async_, info) = timer_opts(x[1], true)?;
+    let res = match id.and_then(scheduler::cancel_timer) {
+        Some(ms) => Eterm::small(ms as i64),
+        None => Eterm::FALSE,
+    };
+    match (async_, info) {
+        (true, true) => {
+            timer_reply(p, "cancel_timer", x[0], res);
+            Ok(Eterm::OK)
+        }
+        (false, true) => Ok(res),
+        _ => Ok(Eterm::OK),
+    }
+}
+
+/// `erlang:read_timer/2`.
+pub fn read_timer2(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let id = crate::bif::timer_id(x[0])?;
+    let (async_, _) = timer_opts(x[1], false)?;
+    let res = match id.and_then(scheduler::read_timer) {
+        Some(ms) => Eterm::small(ms as i64),
+        None => Eterm::FALSE,
+    };
+    if async_ {
+        timer_reply(p, "read_timer", x[0], res);
+        return Ok(Eterm::OK);
+    }
+    Ok(res)
+}
+
+/// `{abs, Bool}` of `send_after/4` / `start_timer/4`: the relative time in ms.
+fn timer_time(t: Eterm, opts: Eterm) -> Result<Eterm, Exc> {
+    let mut abs = false;
+    for o in list(opts)? {
+        match pair(o) {
+            Some((k, v)) if k == a("abs") => abs = bool_arg(v)?,
+            _ => return Err(Exc::badarg()),
+        }
+    }
+    let ms = t.as_small().ok_or_else(Exc::badarg)?;
+    if !abs {
+        return Ok(t);
+    }
+    // Absolute Erlang monotonic time in ms: counted from the clock the timer's time is counted from
+    // (`now_ms_up`), but not over (0) while it is still to come. (Wasm's `now_ms` is the host's, which
+    // need not start with the runtime.)
+    let now = scheduler::runtime().start.elapsed().as_millis() as i64;
+    let up = if cfg!(target_arch = "wasm32") { now } else { scheduler::runtime().now_ms_up() as i64 };
+    Ok(Eterm::small(if ms <= now { 0 } else { ms.saturating_sub(up).max(1) }))
+}
+
+/// `erlang:send_after/4`.
+pub fn send_after4(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let t = timer_time(x[0], x[3])?;
+    crate::bif::b_send_after(p, &[t, x[1], x[2]])
+}
+
+/// `erlang:start_timer/4`.
+pub fn start_timer4(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let t = timer_time(x[0], x[3])?;
+    crate::bif::b_start_timer(p, &[t, x[1], x[2]])
+}
+
+// ------------------------------------------------------------------------------------------
+// Distribution (beamrt programs are never distributed: `node()` is `nonode@nohost`)
+// ------------------------------------------------------------------------------------------
+
+/// `erlang:nodes/0,1`.
+pub fn nodes(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let mut this = false;
+    if let Some(&arg) = x.first() {
+        let kinds = if arg.is_atom() { vec![arg] } else { list(arg)? };
+        for k in kinds {
+            match atom::name(k.atom_id()).filter(|_| k.is_atom()) {
+                Some("visible" | "hidden" | "connected") => {}
+                Some("this" | "known") => this = true,
+                _ => return Err(Exc::badarg()),
+            }
+        }
+    }
+    let nodes = if this {
+        vec![term::local_node()]
+    } else {
+        vec![]
+    };
+    Ok(heap::make_list(p, &nodes))
+}
+
+/// `erlang:monitor_node/2,3`.
+pub fn monitor_node(p: &mut Process, x: &[Eterm]) -> BifResult {
+    if let Some(&opts) = x.get(2) {
+        if list(opts)?.iter().any(|o| *o != a("allow_passive_connect")) {
+            return Err(Exc::badarg());
+        }
+    }
+    let node = x[0];
+    if !node.is_atom() {
+        return Err(Exc::badarg());
+    }
+    let alive = term::local_node() != a("nonode@nohost");
+    if node != a("nonode@nohost") && !alive {
+        return Err(Exc::error(a("notalive")));
+    }
+    if bool_arg(x[1])? && node != term::local_node() {
+        // No connection can be set up: the node is down at once.
+        let msg = heap::make_tuple(p, &[a("nodedown"), node]);
+        let me = p.pid();
+        let _ = scheduler::send(Some(p), me, msg, false);
+    }
+    Ok(Eterm::TRUE)
+}
+
+// ------------------------------------------------------------------------------------------
+// Runtime services
+// ------------------------------------------------------------------------------------------
+
+fn init_flags() -> Vec<(&'static str, Vec<String>)> {
+    let mut flags = vec![("mode", vec!["embedded".into()]), ("noshell", vec![])];
+    if let Some(root) = crate::code_reg::root_dir() {
+        flags.push(("root", vec![root.to_string_lossy().into_owned()]));
+    }
+    if let Some(bindir) = crate::code_reg::bindir() {
+        flags.push(("bindir", vec![bindir.to_string_lossy().into_owned()]));
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        flags.push(("home", vec![home]));
+    }
+    if let Some(program) = std::env::args_os().next() {
+        flags.push(("progname", vec![program.to_string_lossy().into_owned()]));
+    }
+    flags
+}
+
+/// The command line of an executable whose entry is OTP's `init:boot/1`, with what the
+/// `erl` launcher gives the emulator when the caller did not: `-root` and `-bindir`.
+/// `init` refuses to boot without them, and with them it boots `$ROOT/bin/start.boot`
+/// unless `-boot` names another script: an executable that carries its release tree
+/// boots from itself with no argument at all.
+///
+/// After them come the arguments the executable was built with (`beamc --boot-arg`), then
+/// the command line. A command line that begins with a plain argument (`app version`)
+/// would be read as one more value of the flag before it, so `--` is put in between: for
+/// `init`, what follows `--` up to the next flag are plain arguments.
+pub fn default_otp_boot_args(args: Vec<String>) -> Vec<String> {
+    let built_in = BOOT_ARGS.get().map_or(&[][..], Vec::as_slice);
+    match crate::code_reg::root_dir() {
+        Some(root) => {
+            let code_dirs = crate::code_reg::embedded_code_dirs();
+            otp_boot_args(root, crate::code_reg::bindir(), &code_dirs, built_in, args)
+        }
+        None => args,
+    }
+}
+
+/// The arguments the executable was built with (its bundle's `--boot-arg`s).
+static BOOT_ARGS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+
+pub(crate) fn set_boot_args(args: impl IntoIterator<Item = &'static str>) {
+    let _ = BOOT_ARGS.set(args.into_iter().collect());
+}
+
+/// `args` after `-root` and `-bindir` for a release at `root` (its ERTS programs in
+/// `bindir`, else `<root>/bin`), each only when neither `built_in` nor `args` gives it,
+/// then `-pz` with `code_dirs` (the executable's own applications when the release is
+/// one on disk: last on the code path, after its `lib` and `ERL_LIBS`), and after the
+/// `built_in` arguments.
+///
+/// What follows `-extra` is the program's own, also what looks like a flag: a `-root`
+/// there is not init's. A `--` does not end init's flags, it only begins plain arguments
+/// up to the next flag; one is put before a part that begins with a plain argument, which
+/// would otherwise be one more value of the flag before it. After a built-in `-extra`
+/// everything is plain already, and a `--` would be one of the plain arguments.
+fn otp_boot_args(
+    root: &std::path::Path,
+    bindir: Option<&std::path::Path>,
+    code_dirs: &[String],
+    built_in: &[&str],
+    mut args: Vec<String>,
+) -> Vec<String> {
+    let built_in_extra = built_in.contains(&"-extra");
+    let given = |flag: &str| {
+        let ours = built_in.iter().take_while(|arg| **arg != "-extra");
+        // The command line's flags count only when init reads them as flags.
+        let theirs = args
+            .iter()
+            .take_while(|arg| !built_in_extra && *arg != "-extra");
+        ours.copied().chain(theirs.map(String::as_str)).any(|arg| arg == flag)
+    };
+    let plain = |arg: &str| !arg.starts_with('-');
+    let mut all = Vec::new();
+    if !given("-root") {
+        all.extend(["-root".into(), root.to_string_lossy().into_owned()]);
+    }
+    if !given("-bindir") {
+        let bindir = bindir.map_or_else(|| root.join("bin"), std::path::Path::to_path_buf);
+        all.extend(["-bindir".into(), bindir.to_string_lossy().into_owned()]);
+    }
+    if !code_dirs.is_empty() {
+        all.push("-pz".into());
+        all.extend(code_dirs.iter().cloned());
+    }
+    if !all.is_empty() && built_in.first().is_some_and(|first| plain(first)) {
+        all.push("--".into());
+    }
+    all.extend(built_in.iter().map(|arg| arg.to_string()));
+    if !all.is_empty() && !built_in_extra && args.first().is_some_and(|first| plain(first)) {
+        all.push("--".into());
+    }
+    all.append(&mut args);
+    all
+}
+
+#[cfg(test)]
+mod otp_boot_args_tests {
+    use super::otp_boot_args;
+    use std::path::Path;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|arg| arg.to_string()).collect()
+    }
+
+    #[test]
+    fn root_and_bindir_are_given_only_when_the_command_line_has_none() {
+        let root = Path::new("/__beamrt__");
+        assert_eq!(
+            otp_boot_args(root, None, &[], &[], args(&["-noshell", "-s", "m"])),
+            args(&["-root", "/__beamrt__", "-bindir", "/__beamrt__/bin", "-noshell", "-s", "m"])
+        );
+        assert_eq!(
+            otp_boot_args(root, Some(Path::new("/otp/erts-17/bin")), &[], &[], Vec::new()),
+            args(&["-root", "/__beamrt__", "-bindir", "/otp/erts-17/bin"])
+        );
+        let given = args(&["--", "-root", "/r", "-bindir", "/b", "-boot", "/r/x"]);
+        assert_eq!(otp_boot_args(root, None, &[], &[], given.clone()), given);
+        assert_eq!(
+            otp_boot_args(root, None, &[], &[], args(&["-bindir", "/b"])),
+            args(&["-root", "/__beamrt__", "-bindir", "/b"])
+        );
+        // What follows `-extra` is the program's: its `-root` is not init's.
+        assert_eq!(
+            otp_boot_args(root, None, &[], &[], args(&["-noshell", "-extra", "-root", "/mine", "-bindir"])),
+            args(&[
+                "-root", "/__beamrt__", "-bindir", "/__beamrt__/bin",
+                "-noshell", "-extra", "-root", "/mine", "-bindir"
+            ])
+        );
+    }
+
+    #[test]
+    fn the_executables_own_applications_come_last_on_the_code_path() {
+        let root = Path::new("/otp");
+        let dirs = ["/__beamrt__/lib/a/ebin".to_owned(), "/__beamrt__/lib/b-1/ebin".to_owned()];
+        assert_eq!(
+            otp_boot_args(root, None, &dirs, &["-noshell"], args(&["serve"])),
+            args(&[
+                "-root", "/otp", "-bindir", "/otp/bin",
+                "-pz", "/__beamrt__/lib/a/ebin", "/__beamrt__/lib/b-1/ebin",
+                "-noshell", "--", "serve"
+            ])
+        );
+        // Also when the command line gives the root itself.
+        assert_eq!(
+            otp_boot_args(root, None, &dirs[..1], &[], args(&["-root", "/r", "-bindir", "/b"])),
+            args(&["-pz", "/__beamrt__/lib/a/ebin", "-root", "/r", "-bindir", "/b"])
+        );
+    }
+
+    #[test]
+    fn a_command_line_that_begins_with_a_plain_argument_is_kept_plain() {
+        let root = Path::new("/__beamrt__");
+        // Without `--`, `version` would be a second value of `-bindir`.
+        assert_eq!(
+            otp_boot_args(root, None, &[], &[], args(&["version", "-v"])),
+            args(&["-root", "/__beamrt__", "-bindir", "/__beamrt__/bin", "--", "version", "-v"])
+        );
+        // The executable's own arguments come before the command line's.
+        assert_eq!(
+            otp_boot_args(root, None, &[], &["-noshell", "-mode", "embedded"], args(&["serve"])),
+            args(&[
+                "-root", "/__beamrt__", "-bindir", "/__beamrt__/bin",
+                "-noshell", "-mode", "embedded", "--", "serve"
+            ])
+        );
+        assert_eq!(
+            otp_boot_args(root, None, &[], &["-noshell"], args(&["-s", "m"])),
+            args(&["-root", "/__beamrt__", "-bindir", "/__beamrt__/bin", "-noshell", "-s", "m"])
+        );
+        assert_eq!(
+            otp_boot_args(root, None, &[], &["-noshell"], Vec::new()),
+            args(&["-root", "/__beamrt__", "-bindir", "/__beamrt__/bin", "-noshell"])
+        );
+        // After a built-in `-extra` the command line is plain as it is: no `--` among it.
+        assert_eq!(
+            otp_boot_args(root, None, &[], &["-noshell", "-extra", "serve"], args(&["version", "-root", "/x"])),
+            args(&[
+                "-root", "/__beamrt__", "-bindir", "/__beamrt__/bin",
+                "-noshell", "-extra", "serve", "version", "-root", "/x"
+            ])
+        );
+        // Built-in arguments that begin with a plain one are not a value of `-bindir`.
+        assert_eq!(
+            otp_boot_args(root, None, &[], &["first", "-noshell"], args(&["second"])),
+            args(&[
+                "-root", "/__beamrt__", "-bindir", "/__beamrt__/bin",
+                "--", "first", "-noshell", "--", "second"
+            ])
+        );
+        // A built-in `-root` or `-bindir` is the one given; after `-extra` it is not one.
+        assert_eq!(
+            otp_boot_args(root, None, &[], &["-root", "/r", "-noshell"], args(&["-bindir", "/b"])),
+            args(&["-root", "/r", "-noshell", "-bindir", "/b"])
+        );
+        assert_eq!(
+            otp_boot_args(root, None, &[], &["-extra", "-root", "/mine"], Vec::new()),
+            args(&["-root", "/__beamrt__", "-bindir", "/__beamrt__/bin", "-extra", "-root", "/mine"])
+        );
+        // Nothing is put in front: the command line is init's as it is.
+        let given = args(&["-root", "/r", "-bindir", "/b"]);
+        assert_eq!(otp_boot_args(root, None, &[], &[], given.clone()), given);
+        let plain_first = args(&["x", "-root", "/r", "-bindir", "/b"]);
+        assert_eq!(otp_boot_args(root, None, &[], &[], plain_first.clone()), plain_first);
+    }
+}
+
+fn init_flag_values(p: &mut Process, values: &[String]) -> Eterm {
+    let values: Vec<_> = values.iter().map(|s| heap::make_charlist(p, s)).collect();
+    heap::make_list(p, &values)
+}
+
+/// The executable's system flags. Its user arguments remain plain arguments.
+pub fn init_get_arguments(p: &mut Process, _: &[Eterm]) -> BifResult {
+    let mut terms = Vec::new();
+    for (name, values) in init_flags() {
+        let values = init_flag_values(p, &values);
+        terms.push(heap::make_tuple(p, &[a(name), values]));
+    }
+    Ok(heap::make_list(p, &terms))
+}
+
+pub fn init_get_argument(p: &mut Process, x: &[Eterm]) -> BifResult {
+    if !x[0].is_atom() {
+        return Err(Exc::badarg());
+    }
+    let name = atom::name(x[0].atom_id());
+    for (flag, values) in init_flags() {
+        if name == Some(flag) {
+            let values = init_flag_values(p, &values);
+            let occurrences = heap::make_list(p, &[values]);
+            return Ok(heap::make_tuple(p, &[Eterm::OK, occurrences]));
+        }
+    }
+    Ok(Eterm::ERROR)
+}
+
+/// `erts_internal:mc_iterator/1` (map comprehensions, OTP 26+): a fresh iterator of a map,
+/// or a validated iterator; `[]` for anything else.
+pub fn mc_iterator(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let t = x[0];
+    if t.is_map() {
+        return crate::bif_ext::erts_internal_map_next(p, &[Eterm::small(0), t, a("iterator")]);
+    }
+    if t.is_cons() {
+        return Ok(
+            crate::bif_ext::erts_internal_map_next(p, &[t.head(), t.tail(), a("iterator")])
+                .unwrap_or(Eterm::NIL),
+        );
+    }
+    // `{K, V, Iter}` chains end in `[Path | Map]` or `none`.
+    let (mut it, mut links) = (t, 0);
+    while it.is_tuple() && it.tuple_elems().len() == 3 {
+        it = it.tuple_elems()[2];
+        links += 1;
+    }
+    crate::scope::pass_wide(links);
+    let valid = it == a("none")
+        || (it.is_cons()
+            && crate::bif_ext::erts_internal_map_next(p, &[it.head(), it.tail(), a("iterator")])
+                .is_ok());
+    Ok(if valid { t } else { Eterm::NIL })
+}
+
+/// `erts_internal:mc_refill/1`.
+pub fn mc_refill(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let t = x[0];
+    if !t.is_cons() {
+        return Err(Exc::badarg());
+    }
+    crate::bif_ext::erts_internal_map_next(p, &[t.head(), t.tail(), a("iterator")])
+}
+
+/// `erlang:statistics/1` (the items libraries and benchmarks read).
+pub fn statistics(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let rt = scheduler::runtime();
+    let ms = rt.start.elapsed().as_millis() as i64;
+    let item = atom::name(x[0].atom_id()).filter(|_| x[0].is_atom());
+    let two = |p: &mut Process, a1: i64, a2: i64| {
+        let (x1, x2) = (heap::make_int(p, a1), heap::make_int(p, a2));
+        heap::make_tuple(p, &[x1, x2])
+    };
+    Ok(match item {
+        Some("wall_clock") => two(p, ms, 0),
+        Some("scheduler_wall_time") => crate::scheduler_diag::statistics(p, false),
+        Some("scheduler_wall_time_all") => crate::scheduler_diag::statistics(p, true),
+        Some("runtime") => {
+            let cpu = crate::sys::clock::process_cpu_ms();
+            two(p, cpu, 0)
+        }
+        Some("reductions" | "exact_reductions") => two(p, p.reductions as i64, 0),
+        Some("context_switches") => two(p, scheduler::total_context_switches() as i64, 0),
+        Some("garbage_collection") => {
+            // `{NumberOfGCs, WordsReclaimed, 0}` over all processes, as in ERTS.
+            use crate::gc::{GC_MAJOR, GC_MINOR, GC_WORDS_RECLAIMED};
+            use std::sync::atomic::Ordering::Relaxed;
+            let gcs = GC_MINOR.load(Relaxed) + GC_MAJOR.load(Relaxed);
+            let reclaimed = GC_WORDS_RECLAIMED.load(Relaxed);
+            let gcs = heap::make_int(p, gcs as i64);
+            let reclaimed = heap::make_int(p, reclaimed as i64);
+            heap::make_tuple(p, &[gcs, reclaimed, Eterm::small(0)])
+        }
+        Some("io") => {
+            let z = Eterm::small(0);
+            let i = heap::make_tuple(p, &[a("input"), z]);
+            let o = heap::make_tuple(p, &[a("output"), z]);
+            heap::make_tuple(p, &[i, o])
+        }
+        Some("run_queue" | "total_run_queue_lengths" | "total_active_tasks") => Eterm::small(0),
+        Some("run_queue_lengths" | "active_tasks") => {
+            let zs = vec![Eterm::small(0); rt.schedulers.len()];
+            heap::make_list(p, &zs)
+        }
+        _ => return Err(Exc::badarg()),
+    })
+}
+
+pub(crate) static BACKTRACE_DEPTH: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(8);
+
+/// `erlang:system_flag(backtrace_depth, _)`: frames kept in an exception's stacktrace.
+pub(crate) fn backtrace_depth() -> usize {
+    BACKTRACE_DEPTH
+        .load(std::sync::atomic::Ordering::Relaxed)
+        .max(0) as usize
+}
+
+/// `erlang:system_flag/2` (the flags libraries set at startup); returns the old value.
+pub fn system_flag(p: &mut Process, x: &[Eterm]) -> BifResult {
+    use std::sync::atomic::Ordering;
+    let v = x[1].as_small();
+    match atom::name(x[0].atom_id()).filter(|_| x[0].is_atom()) {
+        Some("scheduler_wall_time") if x[1].is_boolean() => {
+            crate::scheduler_diag::set_wall_time(p, &x[1..])
+        }
+        Some("backtrace_depth") => {
+            let n = v.filter(|n| *n >= 0).ok_or_else(Exc::badarg)?;
+            Ok(Eterm::small(
+                BACKTRACE_DEPTH.swap(n.min(10_000), Ordering::Relaxed),
+            ))
+        }
+        Some("max_heap_size") => crate::max_heap::system_flag(p, x[1]),
+        Some("schedulers_online") => {
+            let n = scheduler::runtime().schedulers.len() as i64;
+            if v != Some(n) {
+                return Err(Exc::badarg());
+            }
+            Ok(Eterm::small(n))
+        }
+        _ => Err(Exc::badarg()),
+    }
+}
+
+/// `erlang:get_keys/1`: the keys whose value is `Value`.
+pub fn get_keys1(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let keys: Vec<Eterm> = p
+        .dict
+        .sorted_entries()
+        .into_iter()
+        .filter(|(_, v)| term::eq_exact_again(*v, x[0]))
+        .map(|(k, _)| k)
+        .collect();
+    Ok(heap::make_list(p, &keys))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checksums_match_zlib() {
+        assert_eq!(crc32_update(0, b"abc"), 891_568_578);
+        assert_eq!(crc32_update(crc32_update(0, b"ab"), b"c"), 891_568_578);
+        assert_eq!(crc32_update(0, b""), 0);
+        assert_eq!(crc32_update(0, b"x"), 2_363_233_923);
+        assert_eq!(
+            crc32_update(0, b"The quick brown fox jumps over the lazy dog"),
+            0x414F_A339
+        );
+        assert_eq!(adler32_update(1, b"abc"), 38_600_999);
+        assert_eq!(adler32_update(adler32_update(1, b"ab"), b"c"), 38_600_999);
+        assert_eq!(adler32_update(1, b""), 1);
+        assert_eq!(adler32_update(u32::MAX, b""), u32::MAX);
+        assert_eq!(adler32_update(u32::MAX, b"x"), 0x0094_0086);
+        assert_eq!(adler32_update(1, b"Wikipedia"), 0x11E6_0398);
+        let big = vec![0xffu8; 100_000];
+        // Reference: zlib adler32 of 100 000 bytes 0xff.
+        let (mut s1, mut s2) = (1u64, 0u64);
+        for &b in &big {
+            s1 = (s1 + b as u64) % 65_521;
+            s2 = (s2 + s1) % 65_521;
+        }
+        assert_eq!(adler32_update(1, &big), (s2 << 16 | s1) as u32);
+    }
+
+    #[test]
+    fn civil_calendar_round_trips() {
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(utc_datetime(951_782_400), [2000, 2, 29, 0, 0, 0]);
+        assert_eq!(utc_datetime(-1), [1969, 12, 31, 23, 59, 59]);
+        for days in [-800_000i64, -1, 0, 11_016, 20_000, 2_932_896] {
+            let (y, m, d) = civil_from_days(days);
+            assert_eq!(days_from_civil(y, m, d), days);
+        }
+    }
+
+    #[test]
+    fn time_unit_conversion_floors() {
+        let c = |t: i64, f: i64, to: i64| {
+            convert(&Int::from_i64(t), &Int::from_i64(f), &Int::from_i64(to))
+                .ok()
+                .and_then(|v| v.to_i64())
+                .unwrap()
+        };
+        // erl: convert_time_unit(1500, millisecond, second) = 1; -1500 -> -2; ...
+        assert_eq!(c(1500, 1000, 1), 1);
+        assert_eq!(c(-1500, 1000, 1), -2);
+        assert_eq!(c(-1, 1, 1000), -1000);
+        assert_eq!(c(-1, 1000, 1), -1);
+        assert_eq!(c(7, 3, 2), 4);
+        assert_eq!(c(-7, 3, 2), -5);
+        assert_eq!(c(1, 1_000_000_000, 1_000_000), 0);
+    }
+
+    /// A long conversion takes turns, and comes to the same as at once.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_long_conversion_takes_turns() {
+        // On the thread of the test: a scheduler would do nothing else until all of it is done.
+        let mut p = Process::new(990_401, crate::process::Entry::Rust(None), crate::process::MIN_HEAP_SIZE, crate::asm_ctx::alloc_stack(64 * 1024));
+        let mut n = 1u64;
+        let mut number = |limbs: usize, neg: bool| {
+            let mag = (0..limbs).map(|_| { n = n.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(11).rotate_left(23); n | 1 });
+            Int { neg, mag: mag.collect() }
+        };
+        let sizes = [(300, 200, 100), (3000, 1, 5), (1, 900, 700), (2, 9000, 1), (400, 400, 1), (65_000, 1, 535), (65_000, 1, 536)];
+        for (i, (t, from, to)) in sizes.into_iter().flat_map(|size| [(false, size), (true, size)]).map(|(neg, (t, from, to))| {
+            (number(t, neg), number(from, false), number(to, false))
+        }).enumerate() {
+            assert!(Conversion::long(&t, &from, &to), "{i}");
+            let work = t.mag.len() * from.mag.len() + (t.mag.len() + from.mag.len()) * to.mag.len();
+            let once = convert(&t, &from, &to).ok().filter(|r| crate::bignum::fits(&r.mag));
+            let (mut slices, mut job) = (0, Conversion::new(t, from, to));
+            let answer = loop {
+                slices += 1;
+                p.ctx.reds_left = 5;
+                match job.resume(&mut p) {
+                    Err(e) => assert!(e.is_trap()),
+                    Ok(answer) => break answer,
+                }
+                job = *crate::bif::take_trap(&mut p, crate::bif::BIF_CONVERT_TIME_UNIT).unwrap();
+            };
+            assert!(slices > 1 || work < 50_000, "{i}");
+            assert_eq!(answer.map(|t| Int::from_term(t).unwrap().mag), once.map(|r| r.mag), "{i}");
+        }
+    }
+}

@@ -1,0 +1,1342 @@
+//! Ordered requests to another process. The owning scheduler invokes the
+//! request after processing the signals ahead of it.
+
+use crate::bif::{BifResult, Exc};
+use crate::heap::{self, OwnedTerm};
+use crate::mailbox::Signal;
+use crate::process::{Priority, Process, Y_WAIT};
+use crate::scheduler;
+use crate::scope::{current, pass_wide, refuse_foreign};
+use crate::term::Eterm;
+use std::sync::{atomic::Ordering, Arc, Mutex};
+
+type Operation = dyn FnOnce(Option<&mut Process>) + Send;
+
+pub struct Request(Box<Operation>);
+
+impl Request {
+    fn new(action: impl FnOnce(Option<&mut Process>) + Send + 'static) -> Self {
+        Self(Box::new(action))
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn noop() -> Self {
+        Self::new(|_| {})
+    }
+
+    /// The request `group_leader(Leader, Pid, Ref)` sends `Pid` (its reply left out).
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn group_leader(leader: Eterm) -> Self {
+        let install = install_leader(OwnedTerm::copy_of(leader));
+        Self::new(move |target| {
+            install(target);
+        })
+    }
+
+    /// The request `suspend_process(Pid, Opts)` sends `Pid` from `owner` (its reply left out).
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn suspend(owner: Eterm) -> Self {
+        Self::new(move |target| {
+            if let Some(target) = target {
+                apply_suspend(target, owner);
+            }
+        })
+    }
+
+    /// The request `resume_process(Pid)` sends `Pid` from `owner` when it ends its last
+    /// suspension (`release_suspension`).
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn release(owner: Eterm) -> Self {
+        Self::new(release_suspension_of(owner))
+    }
+
+    /// The request `process_flag(Pid, Flag, Value)` sends `Pid` (its reply left out).
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn process_flag(flag: Eterm, value: Eterm) -> Self {
+        let set = set_flag(OwnedTerm::build(|heap| {
+            heap::make_tuple(heap, &[flag, value])
+        }));
+        Self::new(move |target| {
+            set(target);
+        })
+    }
+
+    /// The request `process_info(Pid, Items)` sends `Pid`. `asker` gets the answer as a message, not as the end of a
+    /// wait. The items are those that tell of the process's state; left out are its memory, its reductions, where it
+    /// is and its last calls, which depend on how far it has got when it is asked. `priority_messages` can depend on
+    /// it too, when the call is what makes the first priority alias; `all_signals` has made one before, so here it is
+    /// `true` in either order. No certified program sends this request (`R-RT-FETCH-APART`).
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn process_info(asker: Eterm) -> Self {
+        let items: Vec<Eterm> = [
+            "registered_name", "initial_call", "status", "messages", "message_queue_len", "message_queue_data",
+            "links", "monitors", "monitored_by", "dictionary", "label", "parent", "priority_messages",
+            "sequential_trace_token", "async_dist", "trap_exit", "error_handler", "priority", "group_leader",
+            "max_heap_size", "min_heap_size", "min_bin_vheap_size", "fullsweep_after", "suspending",
+        ]
+        .map(atom)
+        .into();
+        let items = OwnedTerm::build(|heap| heap::make_list(heap, &items));
+        let keys = InfoKeys::parse(Some(items.term())).expect("items");
+        Self::new(move |target| {
+            let answer = info_of(&keys, target).expect("an answer");
+            scheduler::send_external(asker, |heap| heap::copy_term(answer.term(), heap));
+        })
+    }
+}
+
+impl Request {
+    pub(crate) fn run(self, target: Option<&mut Process>) {
+        (self.0)(target);
+    }
+}
+
+fn send(target: Eterm, request: Request) {
+    if let Some(receiver) = scheduler::lookup(target.pid_id()) {
+        scheduler::push_signal(&receiver, Signal::ProcessRequest(request), false);
+    } else {
+        request.run(None);
+    }
+}
+
+fn reply(
+    from: Eterm,
+    target: Eterm,
+    tag: OwnedTerm,
+    work: impl FnOnce(Option<&mut Process>) -> Eterm + Send + 'static,
+) {
+    send(
+        target,
+        Request(Box::new(move |target| {
+            let value = work(target);
+            scheduler::send_external(from, |heap| {
+                let tag = heap::copy_term(tag.term(), heap);
+                let value = heap::copy_term(value, heap);
+                heap::make_tuple(heap, &[tag, value])
+            });
+        })),
+    );
+}
+
+fn rpc(
+    caller: &mut Process,
+    target: Eterm,
+    work: impl FnOnce(Option<&mut Process>) -> Eterm + Send + 'static,
+) -> Option<Eterm> {
+    scheduler::lookup(target.pid_id())?;
+    let reference = heap::make_ref(caller, scheduler::new_ref_id(), 0);
+    reply(caller.pid(), target, OwnedTerm::copy_of(reference), work);
+    Some(reference)
+}
+
+pub(crate) fn is_process_alive(caller: &mut Process, args: &[Eterm]) -> BifResult {
+    let (target, reference) = (args[0], args[1]);
+    if !target.is_local_pid() || !reference.is_local_ref() {
+        return Err(Exc::badarg());
+    }
+    refuse_foreign(target)?;
+    reply(
+        caller.pid(),
+        target,
+        OwnedTerm::copy_of(reference),
+        |target| Eterm::from_bool(target.is_some()),
+    );
+    Ok(Eterm::OK)
+}
+
+/// Ordered `erlang:is_process_alive/1`: routes through the target's signal queue
+/// (`Signal::ProcessRequest`) just like `process_info/2`, so any exit signal already
+/// sent by `process` to `target` is processed before the liveness check answers.
+pub(crate) fn is_process_alive_sync(process: &mut Process, args: &[Eterm]) -> BifResult {
+    let target = args[0];
+    if !target.is_local_pid() {
+        return Err(Exc::badarg());
+    }
+    if target == process.pid() {
+        return Ok(Eterm::TRUE);
+    }
+    refuse_foreign(target)?;
+    wait_for(process, crate::bif::BIF_IS_PROCESS_ALIVE, move |complete| {
+        send(
+            target,
+            Request(Box::new(move |target| {
+                complete.finish(Ok(OwnedTerm::immediate(Eterm::from_bool(target.is_some()))));
+            })),
+        );
+    })
+}
+
+/// `group_leader(Leader, Pid)` where no other local process has to act: the caller sets its own
+/// leader, and a process of another node gets a control message (no answer comes back). `None`
+/// for another local process.
+fn group_leader_now(caller: &mut Process, leader: Eterm, target: Eterm) -> Option<BifResult> {
+    if !leader.is_pid() || !target.is_pid() {
+        return Some(Err(Exc::badarg()));
+    }
+    if target == caller.pid() {
+        crate::stdio::install_group_leader(caller.shared(), OwnedTerm::copy_of(leader));
+        return Some(Ok(Eterm::TRUE));
+    }
+    if let Err(e) = refuse_foreign(target) {
+        return Some(Err(e));
+    }
+    (!target.is_local_pid()).then(|| {
+        if current().reaches_nodes() {
+            crate::dist::control::group_leader(leader, target)
+        } else {
+            Ok(Eterm::TRUE)
+        }
+    })
+}
+
+/// `erlang:group_leader/2`: another local process sets its leader when it handles the request,
+/// after the signals sent to it before. So after `exit(Pid, kill)` the call is `badarg`, never
+/// `true` for a process about to die (OTP 29.1.2 `erlang.erl`, `erts_internal:group_leader/3`).
+pub(crate) fn group_leader_sync(process: &mut Process, args: &[Eterm]) -> BifResult {
+    let (leader, target) = (args[0], args[1]);
+    if let Some(result) = group_leader_now(process, leader, target) {
+        return result;
+    }
+    let install = install_leader(OwnedTerm::copy_of(leader));
+    wait_for(process, crate::bif::BIF_GROUP_LEADER, move |complete| {
+        send(
+            target,
+            Request::new(move |target| {
+                complete.finish(match install(target) {
+                    Eterm::TRUE => Ok(OwnedTerm::immediate(Eterm::TRUE)),
+                    _ => Err(Exc::badarg()),
+                });
+            }),
+        );
+    })
+}
+
+/// A `DOP_GROUP_LEADER` from another node: `target`, a local process, takes `leader`. Nothing is
+/// answered, and a process that is gone has no group leader to set.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn send_group_leader(leader: Eterm, target: Eterm) {
+    let install = install_leader(OwnedTerm::copy_of(leader));
+    send(
+        target,
+        Request::new(move |target| {
+            install(target);
+        }),
+    );
+}
+
+pub(crate) fn group_leader(caller: &mut Process, args: &[Eterm]) -> BifResult {
+    let (leader, target) = (args[0], args[1]);
+    if args.len() == 2 {
+        // `false`: the caller goes on with `group_leader/3`, which is ordered.
+        return Ok(group_leader_now(caller, leader, target)
+            .unwrap_or(Ok(Eterm::FALSE))
+            .unwrap_or(Eterm::BADARG));
+    }
+    let reference = args[2];
+    if !leader.is_pid()
+        || !target.is_local_pid()
+        || !reference.is_ref()
+        || crate::term::node_of(reference) != crate::term::local_node()
+    {
+        return Err(Exc::badarg());
+    }
+    refuse_foreign(target)?;
+    reply(
+        caller.pid(),
+        target,
+        OwnedTerm::copy_of(reference),
+        install_leader(OwnedTerm::copy_of(leader)),
+    );
+    Ok(Eterm::OK)
+}
+
+/// What `group_leader/2,3` have the target run when it handles the request: make `leader` its
+/// group leader.
+fn install_leader(
+    leader: OwnedTerm,
+) -> impl FnOnce(Option<&mut Process>) -> Eterm + Send + 'static {
+    move |target| {
+        target.map_or(Eterm::BADARG, |target| {
+            crate::stdio::install_group_leader(target.shared(), leader);
+            Eterm::TRUE
+        })
+    }
+}
+
+/// What `process_flag/3` has the target run when it handles the request: set the flag of the
+/// `{Flag, Value}` tuple `flags`.
+fn set_flag(flags: OwnedTerm) -> impl FnOnce(Option<&mut Process>) -> Eterm + Send + 'static {
+    move |target| {
+        target.map_or(Eterm::BADARG, |target| {
+            let args = flags.term().tuple_elems();
+            crate::bif::process_flag_shared(target, args[0], args[1]).unwrap_or(Eterm::BADARG)
+        })
+    }
+}
+
+pub(crate) fn process_flag(caller: &mut Process, args: &[Eterm]) -> BifResult {
+    let target = args[0];
+    if target == caller.pid() {
+        return Ok(
+            crate::bif::process_flag_shared(caller, args[1], args[2]).unwrap_or(Eterm::BADARG)
+        );
+    }
+    if !target.is_local_pid() {
+        return Ok(crate::atom!("badtype"));
+    }
+    let flags = OwnedTerm::build(|heap| {
+        let flag = heap::copy_term(args[1], heap);
+        let value = heap::copy_term(args[2], heap);
+        heap::make_tuple(heap, &[flag, value])
+    });
+    Ok(rpc(caller, target, set_flag(flags)).unwrap_or(crate::atom!("badtype")))
+}
+
+/// `process_info(Pid, backtrace)`: a text dump in the shape of ERTS's (program counter,
+/// then one return address per frame), as a binary.
+fn backtrace_text<A: heap::TermAlloc + ?Sized>(process: &mut Process, out: &mut A) -> Eterm {
+    const DEPTH: usize = 64;
+    let pcs = crate::gc::capture_trace(process, DEPTH);
+    // Quoted as ERTS prints them: tools parse these names back (gproc's `info/2`).
+    let name = crate::term::format_atom;
+    let addresses = current().sees_addresses();
+    let text = format_backtrace(&pcs, addresses, |pc| {
+        crate::gc::symbolize(&[pc])
+            .iter()
+            .map(|fr| format!("{}:{}/{}", name(fr.module), name(fr.function), fr.arity))
+            .collect()
+    });
+    heap::make_binary(out, text.as_bytes())
+}
+
+/// The ERTS backtrace text for `pcs`, `resolve` naming the functions at a PC (several when
+/// inlined). Each PC is resolved on its own, so a PC without code info keeps its place as
+/// `(unknown function)`. Without `addresses` they read as 0. An empty trace still has its `Program counter` line.
+fn format_backtrace(pcs: &[usize], addresses: bool, resolve: impl Fn(usize) -> Vec<String>) -> String {
+    let mut text = String::new();
+    if pcs.is_empty() {
+        text.push_str("Program counter: 0x0000000000000000 (unknown function)\n\n");
+    }
+    for (i, &pc) in pcs.iter().enumerate() {
+        let mut mfas: Vec<String> = resolve(pc).into_iter().map(|mfa| mfa + " + 0").collect();
+        if mfas.is_empty() {
+            mfas.push("unknown function".to_string());
+        }
+        let pc = if addresses { pc } else { 0 };
+        for (k, mfa) in mfas.iter().enumerate() {
+            if i == 0 && k == 0 {
+                text.push_str(&format!("Program counter: 0x{pc:016x} ({mfa})\n\n"));
+            } else {
+                text.push_str(&format!("Return addr 0x{pc:016x} ({mfa})\n"));
+            }
+        }
+    }
+    text
+}
+
+fn display_backtrace(target: &mut Process) -> Eterm {
+    // A diagnostic dump: deeper than an exception's `backtrace_depth`.
+    const DISPLAY_DEPTH: usize = 64;
+    let frames = crate::gc::capture_trace(target, DISPLAY_DEPTH);
+    let trace = crate::gc::build_stacktrace_limited(target, &frames, DISPLAY_DEPTH);
+    eprintln!("Process {} backtrace: {trace}", target.pid());
+    Eterm::TRUE
+}
+
+pub(crate) fn process_display(caller: &mut Process, args: &[Eterm]) -> BifResult {
+    if args[1] != crate::atom!("backtrace") {
+        return Ok(crate::atom!("badopt"));
+    }
+    if args[0] == caller.pid() {
+        return Ok(display_backtrace(caller));
+    }
+    if !args[0].is_local_pid() {
+        return Ok(Eterm::BADARG);
+    }
+    Ok(rpc(caller, args[0], |target| {
+        target.map_or(Eterm::BADARG, display_backtrace)
+    })
+    .unwrap_or(Eterm::BADARG))
+}
+
+const PROCESS_INFO_KEYS: &[&str] = &[
+    "registered_name",
+    "current_function",
+    "initial_call",
+    "status",
+    "message_queue_len",
+    "links",
+    "dictionary",
+    "trap_exit",
+    "error_handler",
+    "priority",
+    "group_leader",
+    "memory",
+    "total_heap_size",
+    "heap_size",
+    "stack_size",
+    "reductions",
+    "garbage_collection",
+    "suspending",
+];
+
+fn atom(name: &str) -> Eterm {
+    crate::atom::atom(name)
+}
+
+/// Words of the process's stack in use.
+fn stack_words(process: &Process) -> usize {
+    let sp = process.ctx.saved_sp();
+    #[cfg(not(target_arch = "wasm32"))]
+    let bytes = process.stack_hi().saturating_sub(if sp == 0 {
+        process.switch_sp()
+    } else {
+        sp
+    });
+    #[cfg(target_arch = "wasm32")]
+    let bytes = process.stack.as_ref().map_or(0, |stack| stack.live_bytes(sp));
+    bytes / 8
+}
+
+/// `process_info(P, garbage_collection_info)`: the collector's state, in words, with OTP
+/// 29's keys in its order (`erts_process_gc_info`, `erl_gc.c`). `mbuf_size` counts the
+/// heap fragments attached to the process: received message fragments merged into it, BIF
+/// overflow and survivors that did not fit the young block. Messages still queued in the
+/// mailbox are not counted (OTP adds those of an `on_heap` queue), as in `total_heap_size`.
+fn gc_state<A: heap::TermAlloc + ?Sized>(process: &mut Process, out: &mut A) -> Eterm {
+    let h = &process.heap;
+    let young = h.young.start() as usize;
+    let mbuf = h.frag_words
+        + h.overflow.used_words()
+        + h.survivors.iter().map(|f| f.used_words()).sum::<usize>();
+    let (bin, bin_limit, old_bin, old_bin_limit) = h.binary_heap_state();
+    let values = [
+        ("old_heap_block_size", h.old.as_ref().map_or(0, |b| b.words())),
+        ("heap_block_size", h.young.words()),
+        ("mbuf_size", mbuf),
+        ("recent_size", h.high_water.saturating_sub(young) / 8),
+        ("stack_size", stack_words(process)),
+        ("old_heap_size", h.old_used_words()),
+        ("heap_size", (process.ctx.heap_top() as usize).saturating_sub(young) / 8),
+        ("bin_vheap_size", bin),
+        ("bin_vheap_block_size", bin_limit),
+        ("bin_old_vheap_size", old_bin),
+        ("bin_old_vheap_block_size", old_bin_limit),
+    ];
+    let mut result = Eterm::NIL;
+    for (key, value) in values.into_iter().rev() {
+        let value = heap::make_uint(out, value as u64);
+        let item = heap::make_tuple(out, &[atom(key), value]);
+        result = heap::make_cons(out, item, result);
+    }
+    result
+}
+
+fn gc_info<A: heap::TermAlloc + ?Sized>(process: &mut Process, out: &mut A) -> Eterm {
+    let settings = [
+        (atom("max_heap_size"), process.max_heap.as_map(out)),
+        (
+            atom("min_bin_vheap_size"),
+            heap::make_uint(out, process.heap.min_bin_vheap_size as u64),
+        ),
+        (
+            atom("min_heap_size"),
+            heap::make_uint(out, process.heap.min_heap as u64),
+        ),
+        (
+            atom("fullsweep_after"),
+            heap::make_uint(out, u64::from(process.heap.fullsweep_after)),
+        ),
+        (
+            atom("minor_gcs"),
+            heap::make_uint(out, u64::from(process.heap.minor_since_major)),
+        ),
+    ];
+    let mut result = Eterm::NIL;
+    for (key, value) in settings.into_iter().rev() {
+        let item = heap::make_tuple(out, &[key, value]);
+        result = heap::make_cons(out, item, result);
+    }
+    result
+}
+
+fn info_value<A: heap::TermAlloc + ?Sized>(
+    process: &mut Process,
+    out: &mut A,
+    key: &str,
+    inspecting_self: bool,
+) -> Option<Eterm> {
+    let value = match key {
+        // What a sensitive process holds reads as if there were none of it.
+        "messages" | "dictionary" | "binary" if process.sensitive => Eterm::NIL,
+        "last_calls" if process.sensitive => Eterm::FALSE,
+        "backtrace" if process.sensitive => heap::make_binary(out, b""),
+        "registered_name" => scheduler::registered_name(process.pid()).unwrap_or(Eterm::NIL),
+        "current_stacktrace" => {
+            let frames = crate::gc::capture_trace(process, crate::bif_apps::backtrace_depth());
+            crate::gc::build_stacktrace(out, &frames)
+        }
+        "current_function" | "initial_call" => {
+            let frames = (key == "current_function").then(|| {
+                let pcs = crate::gc::capture_trace(process, 1);
+                crate::gc::symbolize(&pcs)
+            });
+            let (module, function, arity) = frames
+                .as_ref()
+                .and_then(|frames| frames.first())
+                .map_or(process.initial_call, |frame| {
+                    (
+                        Eterm::from_atom(frame.module),
+                        Eterm::from_atom(frame.function),
+                        u32::from(frame.arity),
+                    )
+                });
+            heap::make_tuple(out, &[module, function, Eterm::small(i64::from(arity))])
+        }
+        "status" => {
+            // A message no clause took does not keep the process from waiting; one that came since wakes it.
+            let waiting = if process.hibernating {
+                process.mbox.is_empty()
+            } else {
+                process.yield_reason == Y_WAIT && !process.mbox.wait_has_message()
+            };
+            atom(if inspecting_self {
+                "running"
+            } else if !process.suspended_by.is_empty() {
+                "suspended"
+            } else if waiting {
+                "waiting"
+            } else {
+                "runnable"
+            })
+        }
+        "messages" => {
+            let copies: Vec<_> = process
+                .mbox
+                .terms()
+                // Those of others are for their senders to pay, but not the copies.
+                .take_while(|_| !current().is_ending())
+                .map(|message| heap::copy_term(message, out))
+                .collect();
+            heap::make_list(out, &copies)
+        }
+        "message_queue_len" => heap::make_int(out, process.mbox.len() as i64),
+        "binary" => {
+            // Off-heap (refc) binaries the heap references: `{Id, Size, RefCount}`.
+            let objs: Vec<*mut u64> = process
+                .heap
+                .mso
+                .iter()
+                .chain(process.heap.old_mso.iter())
+                .copied()
+                .collect();
+            // The number is where the binary is.
+            let named = current().sees_addresses();
+            let mut items = Vec::with_capacity(objs.len());
+            for obj in objs {
+                // SAFETY: MSO entries of `process` stay live while it is inspected.
+                if let Some((id, size, refc)) = unsafe { heap::refc_binary_info(obj) } {
+                    let id = heap::make_uint(out, if named { id as u64 } else { 0 });
+                    let size = heap::make_uint(out, size as u64);
+                    let refc = heap::make_uint(out, refc as u64);
+                    items.push(heap::make_tuple(out, &[id, size, refc]));
+                }
+            }
+            heap::make_list(out, &items)
+        }
+        "backtrace" => backtrace_text(process, out),
+        "current_location" => {
+            let pcs = crate::gc::capture_trace(process, 1);
+            let frame = crate::gc::symbolize(&pcs).into_iter().next();
+            let (m, f, a, line) = frame.map_or(
+                (
+                    process.initial_call.0,
+                    process.initial_call.1,
+                    process.initial_call.2,
+                    0,
+                ),
+                |fr| {
+                    (
+                        Eterm::from_atom(fr.module),
+                        Eterm::from_atom(fr.function),
+                        u32::from(fr.arity),
+                        fr.line,
+                    )
+                },
+            );
+            let loc = if line > 0 {
+                let l = heap::make_tuple(out, &[atom("line"), Eterm::small(i64::from(line))]);
+                heap::make_list(out, &[l])
+            } else {
+                Eterm::NIL
+            };
+            heap::make_tuple(out, &[m, f, Eterm::small(i64::from(a)), loc])
+        }
+        "message_queue_data" => process.mbox.data().atom(),
+        "links" => {
+            let links: Vec<_> = process
+                .links
+                .iter()
+                .map(|link| heap::copy_term(link.peer, out))
+                .collect();
+            heap::make_list(out, &links)
+        }
+        "dictionary" => {
+            if current().is_ending() {
+                return None;
+            }
+            dictionary_list(process, out)
+        }
+        // `proc_lib:set_label/1` keeps it in the dictionary (OTP 27+ `process_info/2` item).
+        "label" => process
+            .dict
+            .get(atom("$process_label"))
+            .map_or(Eterm::UNDEFINED, |label| heap::copy_term(label, out)),
+        "parent" if process.spawned_by.is_pid() && current().may_name(process.spawned_by) => heap::copy_term(process.spawned_by, out),
+        "parent" => Eterm::UNDEFINED,
+        // Whether an alias, monitor or link of the process takes priority messages.
+        "priority_messages" if !pass_wide(process.aliases.len() + process.links.len() + process.monitors.len()) => return None,
+        "priority_messages" => Eterm::from_bool(
+            process.aliases.iter().any(|&(_, priority)| priority)
+                || process.links.iter().any(|link| link.priority)
+                || process.monitors.iter().any(|entry| {
+                    matches!(entry, crate::process::MonEntry::Out { priority: true, .. })
+                }),
+        ),
+        "sequential_trace_token" => crate::trace::seq_token_term(process, out),
+        "async_dist" => Eterm::from_bool(process.async_dist),
+        "trap_exit" => Eterm::from_bool(process.trap_exit),
+        "monitors" => {
+            if !pass_wide(process.monitors.len()) {
+                return None;
+            }
+            let mut list = Eterm::NIL;
+            for entry in &process.monitors {
+                let crate::process::MonEntry::Out {
+                    target,
+                    registered_name,
+                    ..
+                } = *entry
+                else {
+                    continue;
+                };
+                // Built in a fragment: boxed terms (remote pids) are copied, not shared.
+                let target = heap::copy_term(target, out);
+                let kind = if target.is_local_port() {
+                    "port"
+                } else if registered_name.is_none() && target.is_atom() {
+                    "time_offset"
+                } else {
+                    "process"
+                };
+                let object = if let Some(name) = registered_name {
+                    heap::make_tuple(out, &[Eterm::from_atom(name), crate::term::local_node()])
+                } else {
+                    target
+                };
+                let entry = heap::make_tuple(out, &[atom(kind), object]);
+                list = heap::make_cons(out, entry, list);
+            }
+            list
+        }
+        "monitored_by" => {
+            if !pass_wide(process.monitors.len()) {
+                return None;
+            }
+            let watchers: Vec<_> = process
+                .monitors
+                .iter()
+                .filter_map(|entry| match entry {
+                    crate::process::MonEntry::In { watcher, .. } => Some(*watcher).filter(|&w| current().may_name(w)),
+                    _ => None,
+                })
+                .collect();
+            let watchers: Vec<_> = watchers
+                .into_iter()
+                .map(|w| heap::copy_term(w, out))
+                .collect();
+            heap::make_list(out, &watchers)
+        }
+        "error_handler" => process.error_handler,
+        "priority" => Priority::from_u8(process.shared().priority.load(Ordering::Relaxed)).atom(),
+        "group_leader" => group_leader_in(process, out),
+        "memory" if !pass_wide(process.mbox.len()) => return None,
+        "memory" => heap::make_uint(out, process.memory_bytes() as u64),
+        "total_heap_size" => heap::make_int(out, process.heap_words() as i64),
+        "last_calls" => {
+            if let Some(history) = process.call_history.as_ref() {
+                let entries: Vec<_> = history.calls.iter().copied().collect();
+                let mut terms = Vec::with_capacity(entries.len());
+                for (module, function, arity) in entries {
+                    terms.push(heap::make_tuple(
+                        out,
+                        &[atom(module), atom(function), Eterm::small(arity.into())],
+                    ));
+                }
+                heap::make_list(out, &terms)
+            } else {
+                Eterm::FALSE
+            }
+        }
+        "heap_size" => heap::make_int(out, process.heap.young.words() as i64),
+        "min_bin_vheap_size" => heap::make_uint(out, process.heap.min_bin_vheap_size as u64),
+        "stack_size" => heap::make_int(out, stack_words(process) as i64),
+        "reductions" => heap::make_int_i128(out, i128::from(process.reductions)),
+        "max_heap_size" => process.max_heap.as_map(out),
+        "garbage_collection" => gc_info(process, out),
+        "garbage_collection_info" => gc_state(process, out),
+        // Single-item forms of the `garbage_collection` settings (OTP accepts both).
+        "min_heap_size" => heap::make_uint(out, process.heap.min_heap as u64),
+        "fullsweep_after" => heap::make_uint(out, u64::from(process.heap.fullsweep_after)),
+        "suspending" => {
+            let entries: Vec<_> = process
+                .suspensions
+                .iter()
+                .copied()
+                .filter(|(pid, _)| scheduler::is_alive(*pid))
+                .collect();
+            let mut list = Eterm::NIL;
+            for (pid, count) in entries.into_iter().rev() {
+                let pid = heap::copy_term(pid, out);
+                let entry =
+                    heap::make_tuple(out, &[pid, Eterm::small(i64::from(count)), Eterm::small(0)]);
+                list = heap::make_cons(out, entry, list);
+            }
+            list
+        }
+        _ => return None,
+    };
+    Some(value)
+}
+
+/// The process dictionary as `[{Key, Value}]`, built in `out`.
+fn dictionary_list<A: heap::TermAlloc + ?Sized>(process: &Process, out: &mut A) -> Eterm {
+    let mut list = Eterm::NIL;
+    for (key, value) in process.dict.sorted_entries().into_iter().rev() {
+        let key = heap::copy_term(key, out);
+        let value = heap::copy_term(value, out);
+        let item = heap::make_tuple(out, &[key, value]);
+        list = heap::make_cons(out, item, list);
+    }
+    list
+}
+
+/// The group leader, built in `out`.
+fn group_leader_in<A: heap::TermAlloc + ?Sized>(process: &mut Process, out: &mut A) -> Eterm {
+    let sh = process.shared();
+    crate::stdio::group_leader_into(sh, out)
+}
+
+/// Reductions a process is charged for answering a process_info request.
+const PROCESS_INFO_REDS: u64 = 10;
+
+struct InfoKeys {
+    /// Atoms, or `{dictionary, Key}` tuples living in `_owned`.
+    keys: Vec<Eterm>,
+    /// A copy of the requested items: the request may be answered by another process.
+    _owned: OwnedTerm,
+    single: bool,
+    omit_empty_registered_name: bool,
+}
+
+/// `Key` of a `{dictionary, Key}` item.
+fn dictionary_item_key(item: Eterm) -> Option<Eterm> {
+    if !item.is_tuple() {
+        return None;
+    }
+    match item.tuple_elems() {
+        [tag, key] if *tag == crate::atom!("dictionary") => Some(*key),
+        _ => None,
+    }
+}
+
+fn is_info_item(item: Eterm) -> bool {
+    item.is_atom() || dictionary_item_key(item).is_some()
+}
+
+impl InfoKeys {
+    fn parse(options: Option<Eterm>) -> Result<Self, Exc> {
+        let Some(options) = options else {
+            return Ok(Self {
+                keys: PROCESS_INFO_KEYS.iter().map(|key| atom(key)).collect(),
+                _owned: OwnedTerm::immediate(Eterm::NIL),
+                single: false,
+                omit_empty_registered_name: true,
+            });
+        };
+        let single = if is_info_item(options) {
+            true
+        } else if options.proper_list_len().is_some() && options.list_iter().all(is_info_item) {
+            false
+        } else {
+            return Err(Exc::badarg());
+        };
+        let owned = OwnedTerm::copy_of(options);
+        let keys = if single {
+            vec![owned.term()]
+        } else {
+            owned.term().list_iter().collect()
+        };
+        Ok(Self {
+            keys,
+            _owned: owned,
+            single,
+            omit_empty_registered_name: false,
+        })
+    }
+
+    /// The reply, built in a fragment: inspecting a process must not grow its heap
+    /// (`memory`, `heap_size` of the next call would see the previous reply).
+    fn collect_owned(&self, process: &mut Process, self_info: bool) -> Result<OwnedTerm, Exc> {
+        let mut status = Ok(());
+        let owned = OwnedTerm::build(|f| match self.collect(process, f, self_info) {
+            Ok(term) => term,
+            Err(e) => {
+                status = Err(e);
+                Eterm::NIL
+            }
+        });
+        status.map(|()| owned)
+    }
+
+    fn collect<A: heap::TermAlloc + ?Sized>(
+        &self,
+        process: &mut Process,
+        out: &mut A,
+        self_info: bool,
+    ) -> BifResult {
+        let mut result = Eterm::NIL;
+        for &key in self.keys.iter().rev() {
+            // The same can be asked for many times.
+            if !result.is_nil() && current().is_ending() {
+                return Err(Exc::badarg());
+            }
+            if let Some(dict_key) = dictionary_item_key(key) {
+                let value = process
+                    .dict
+                    .get(dict_key)
+                    .filter(|_| !process.sensitive)
+                    .map_or(Eterm::UNDEFINED, |value| heap::copy_term(value, out));
+                let key = heap::copy_term(key, out);
+                let tuple = heap::make_tuple(out, &[key, value]);
+                if self.single {
+                    return Ok(tuple);
+                }
+                result = heap::make_cons(out, tuple, result);
+                continue;
+            }
+            let name = crate::atom::name(key.atom_id()).ok_or_else(Exc::badarg)?;
+            let value = info_value(process, out, name, self_info).ok_or_else(Exc::badarg)?;
+            if name == "registered_name" && value.is_nil() {
+                if self.single {
+                    return Ok(Eterm::NIL);
+                }
+                if self.omit_empty_registered_name {
+                    continue;
+                }
+            }
+            let tuple = heap::make_tuple(out, &[key, value]);
+            if self.single {
+                return Ok(tuple);
+            }
+            result = heap::make_cons(out, tuple, result);
+        }
+        Ok(result)
+    }
+}
+
+type Response = Arc<Mutex<Option<Result<OwnedTerm, Exc>>>>;
+
+pub(crate) struct Completion {
+    id: u64,
+    response: Response,
+}
+
+impl Completion {
+    pub(crate) fn finish(self, result: Result<OwnedTerm, Exc>) {
+        *self.response.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
+        if let Some(receiver) = scheduler::lookup(self.id) {
+            scheduler::push_signal(&receiver, Signal::RequestComplete, false);
+        }
+    }
+}
+
+/// Whether the process is inside a [`wait_for`]. What that keeps holds no word of the heap.
+pub(crate) fn waits_for_answer(trap: &crate::process::Trap) -> bool {
+    trap.saved::<Response>().is_some()
+}
+
+pub(crate) fn wait_for(
+    process: &mut Process,
+    id: usize,
+    begin: impl FnOnce(Completion),
+) -> BifResult {
+    use crate::bif::{set_trap, take_trap, EXC_WAIT};
+    let response = if let Some(response) = take_trap::<Response>(process, id) {
+        *response
+    } else {
+        let response = Arc::new(Mutex::new(None));
+        begin(Completion {
+            id: process.id,
+            response: Arc::clone(&response),
+        });
+        response
+    };
+    let result = response.lock().unwrap_or_else(|e| e.into_inner()).take();
+    match result {
+        Some(result) => result.map(|owned| heap::copy_term(owned.term, process)),
+        None => {
+            let mut trap = set_trap(process, id, response);
+            trap.class = EXC_WAIT;
+            Err(trap)
+        }
+    }
+}
+
+pub(crate) fn process_info(process: &mut Process, args: &[Eterm]) -> BifResult {
+    let target = args[0];
+    if !target.is_local_pid() {
+        return Err(Exc::badarg());
+    }
+    let keys = InfoKeys::parse(args.get(1).copied())?;
+    if target == process.pid() {
+        scheduler::fetch_signals(process);
+        let owned = keys.collect_owned(process, true)?;
+        return Ok(heap::copy_term(owned.term(), process));
+    }
+    refuse_foreign(target)?;
+    wait_for(process, crate::bif::BIF_PROCESS_INFO, move |complete| {
+        send(
+            target,
+            Request(Box::new(move |target| {
+                complete.finish(info_of(&keys, target));
+            })),
+        );
+    })
+}
+
+/// What `process_info/1,2` has the target run.
+fn info_of(keys: &InfoKeys, target: Option<&mut Process>) -> Result<OwnedTerm, Exc> {
+    target.map_or(Ok(OwnedTerm::immediate(Eterm::UNDEFINED)), |target| {
+        // Handling the request costs the target reductions, as in ERTS.
+        target.reductions = target.reductions.saturating_add(PROCESS_INFO_REDS);
+        keys.collect_owned(target, false)
+    })
+}
+
+#[derive(Default)]
+struct SuspendOptions {
+    asynchronous: bool,
+    unless_suspending: bool,
+    tag: Option<Eterm>,
+}
+
+impl SuspendOptions {
+    fn parse(mut list: Eterm) -> Option<Self> {
+        let mut options = Self::default();
+        while list.is_cons() {
+            let option = list.head();
+            if option == atom("asynchronous") {
+                options.asynchronous = true;
+            } else if option == atom("unless_suspending") {
+                options.unless_suspending = true;
+            } else if option.is_tuple() {
+                let &[name, tag] = option.tuple_elems() else {
+                    return None;
+                };
+                if name != atom("asynchronous") {
+                    return None;
+                }
+                options.asynchronous = true;
+                options.tag = Some(tag);
+            } else {
+                return None;
+            }
+            list = list.tail();
+        }
+        list.is_nil().then_some(options)
+    }
+}
+
+fn apply_suspend(target: &mut Process, owner: Eterm) {
+    if target.suspended_by.is_empty() {
+        scheduler::pause_recv_timer(target);
+    }
+    if !target.suspended_by.contains(&owner) {
+        target.suspended_by.push(owner);
+    }
+}
+
+pub(crate) fn suspend_process(process: &mut Process, args: &[Eterm]) -> BifResult {
+    let target = args[0];
+    if !target.is_local_pid() || target == process.pid() {
+        return Ok(Eterm::BADARG);
+    }
+    let Some(options) = SuspendOptions::parse(args[1]) else {
+        return Ok(atom("badopt"));
+    };
+    refuse_foreign(target)?;
+    let caller = process.pid();
+    let live = scheduler::is_alive(target);
+    let result = if !live {
+        if options.asynchronous {
+            Eterm::TRUE
+        } else {
+            Eterm::BADARG
+        }
+    } else if let Some((_, count)) = process
+        .suspensions
+        .iter_mut()
+        .find(|(pid, _)| *pid == target)
+    {
+        if options.unless_suspending {
+            Eterm::FALSE
+        } else {
+            let Some(next) = count.checked_add(1) else {
+                return Ok(Eterm::SYSTEM_LIMIT);
+            };
+            *count = next;
+            Eterm::TRUE
+        }
+    } else {
+        process.suspensions.push((target, 1));
+        Eterm::TRUE
+    };
+    if options.asynchronous {
+        if let Some(tag) = options.tag {
+            // A target that ended on the way is `exited`; one already gone is `badarg`.
+            let gone = if live { atom("exited") } else { Eterm::BADARG };
+            reply(caller, target, OwnedTerm::copy_of(tag), move |target| {
+                target.map_or(gone, |target| {
+                    apply_suspend(target, caller);
+                    atom("suspended")
+                })
+            });
+        } else if live {
+            send(
+                target,
+                Request(Box::new(move |target| {
+                    if let Some(target) = target {
+                        apply_suspend(target, caller);
+                    }
+                })),
+            );
+        }
+        return Ok(result);
+    }
+    if !live {
+        return Ok(result);
+    }
+    let reference = heap::make_ref(process, scheduler::new_ref_id(), 0);
+    reply(
+        caller,
+        target,
+        OwnedTerm::copy_of(reference),
+        move |target| {
+            target.map_or(Eterm::BADARG, |target| {
+                apply_suspend(target, caller);
+                result
+            })
+        },
+    );
+    Ok(reference)
+}
+
+pub(crate) fn release_suspension(owner: Eterm, target: Eterm) {
+    send(target, Request::new(release_suspension_of(owner)));
+}
+
+/// What `release_suspension` has the target run: `owner` no longer suspends it.
+fn release_suspension_of(owner: Eterm) -> impl FnOnce(Option<&mut Process>) + Send + 'static {
+    move |target| {
+        if let Some(target) = target {
+            target.suspended_by.retain(|&pid| pid != owner);
+        }
+    }
+}
+
+pub(crate) fn resume_process(process: &mut Process, args: &[Eterm]) -> BifResult {
+    let target = args[0];
+    if !target.is_local_pid() || target == process.pid() || !scheduler::is_alive(target) {
+        return Err(Exc::badarg());
+    }
+    let index = process
+        .suspensions
+        .iter()
+        .position(|(pid, _)| *pid == target)
+        .ok_or_else(Exc::badarg)?;
+    let count = &mut process.suspensions[index].1;
+    *count -= 1;
+    if *count == 0 {
+        process.suspensions.swap_remove(index);
+        release_suspension(process.pid(), target);
+    }
+    Ok(Eterm::TRUE)
+}
+
+enum Task {
+    Collect { major: bool },
+    CheckCode,
+}
+
+pub(crate) fn garbage_collect(process: &mut Process, args: &[Eterm]) -> BifResult {
+    let target = args[0];
+    if !target.is_local_pid() {
+        return Err(Exc::badarg());
+    }
+    let options = args.get(1).copied().unwrap_or(Eterm::NIL);
+    if options.proper_list_len().is_none() {
+        return Err(Exc::badarg());
+    }
+    let mut mode = atom("major");
+    let mut request_id = None;
+    for option in options.list_iter() {
+        if !option.is_tuple() {
+            return Err(Exc::badarg());
+        }
+        match option.tuple_elems() {
+            [key, value] if *key == atom("type") => mode = *value,
+            [key, value] if *key == atom("async") => request_id = Some(*value),
+            _ => return Err(Exc::badarg()),
+        }
+    }
+    if target == process.pid() && request_id.is_none() {
+        return crate::bif::internal_garbage_collect(process, &[mode]);
+    }
+    let task = Task::collect(mode)?;
+    refuse_foreign(target)?;
+    if let Some(id) = request_id {
+        let requester = process.pid();
+        let id = OwnedTerm::copy_of(id);
+        submit_task(target, task, move |result| {
+            scheduler::send_external(requester, |heap| {
+                let id = heap::copy_term(id.term(), heap);
+                heap::make_tuple(heap, &[atom("garbage_collect"), id, result])
+            });
+        });
+        Ok(atom("async"))
+    } else {
+        wait_for(process, crate::bif::BIF_GARBAGE_COLLECT, move |complete| {
+            submit_task(target, task, move |result| {
+                complete.finish(Ok(OwnedTerm::immediate(result)));
+            });
+        })
+    }
+}
+
+impl Task {
+    fn collect(mode: Eterm) -> Result<Self, Exc> {
+        if mode == atom("major") || mode == atom("minor") {
+            Ok(Self::Collect {
+                major: mode == atom("major"),
+            })
+        } else {
+            Err(Exc::badarg())
+        }
+    }
+}
+
+/// Collects `target`; when it waits for another process's answer ([`wait_for`]), once it has that, before it waits again.
+/// `run_system_tasks` has emptied the queue it runs: a task in it is a collection owed already, and one is enough (a full
+/// one if any was asked for: `collect_at_suspend` has noted that).
+fn collect_now_or_after_the_answer(target: &mut Process, major: bool) {
+    let waits = target.trap.as_ref().is_some_and(waits_for_answer);
+    if !crate::gc::collect_at_suspend(target, major) && waits && target.system_tasks.is_empty() {
+        target.system_tasks.push(Request::new(|target| {
+            if let Some(target) = target {
+                collect_now_or_after_the_answer(target, false);
+            }
+        }));
+    }
+}
+
+fn submit_task(target: Eterm, task: Task, reply: impl FnOnce(Eterm) + Send + 'static) {
+    let request = Request::new(move |target| {
+        let result = match (target, task) {
+            (Some(target), Task::Collect { major }) => {
+                collect_now_or_after_the_answer(target, major);
+                Eterm::TRUE
+            }
+            // Closed-world AOT code has no previous generation of a module.
+            _ => Eterm::FALSE,
+        };
+        reply(result);
+    });
+    if let Some(target) = scheduler::lookup(target.pid_id()) {
+        scheduler::push_signal(&target, Signal::SystemTask(request), false);
+    } else {
+        request.run(None);
+    }
+}
+
+pub(crate) fn request_system_task(process: &mut Process, args: &[Eterm]) -> BifResult {
+    let (requester, target, priority, operation) = match *args {
+        [pid, priority, operation] => (process.pid(), pid, priority, operation),
+        [requester, pid, priority, operation] => (requester, pid, priority, operation),
+        _ => return Err(Exc::badarg()),
+    };
+    if !requester.is_local_pid()
+        || !target.is_local_pid()
+        || !operation.is_tuple()
+        || (Priority::from_atom(priority).is_none() && priority != atom("inherit"))
+    {
+        return Err(Exc::badarg());
+    }
+    let &[tag, request_id, argument] = operation.tuple_elems() else {
+        return Err(Exc::badarg());
+    };
+    let task = if tag == atom("garbage_collect") {
+        Task::collect(argument)?
+    } else if tag == atom("check_process_code") && argument.is_atom() {
+        Task::CheckCode
+    } else {
+        return Err(Exc::badarg());
+    };
+    refuse_foreign(target)?;
+    refuse_foreign(requester)?;
+
+    if matches!(task, Task::CheckCode)
+        && args.len() == 4
+        && scheduler::lookup(target.pid_id()).is_some_and(|target| {
+            target.sh.state.load(Ordering::Acquire) == crate::process::ST_DIRTY_RUNNING
+        })
+    {
+        return Ok(atom("dirty_execution"));
+    }
+    let request_id = OwnedTerm::copy_of(request_id);
+    submit_task(target, task, move |result| {
+        scheduler::send_external(requester, |heap| {
+            let id = heap::copy_term(request_id.term(), heap);
+            heap::make_tuple(heap, &[tag, id, result])
+        });
+    });
+    Ok(Eterm::OK)
+}
+
+pub(crate) fn dirty_process_handle_signals(process: &mut Process, args: &[Eterm]) -> BifResult {
+    let handler = process.initial_call.0 == atom("erts_dirty_process_signal_handler")
+        && process.shared().system.load(Ordering::Acquire);
+    if !handler {
+        return Err(Exc::error(atom("notsup")));
+    }
+    if !args[0].is_local_pid() {
+        return Ok(Eterm::FALSE);
+    }
+    let Some(target) = scheduler::lookup(args[0].pid_id()) else {
+        return Ok(atom("noproc"));
+    };
+    if target.sh.state.load(Ordering::Acquire) != crate::process::ST_DIRTY_RUNNING {
+        return Ok(atom("normal"));
+    }
+    Ok(if target.sh.inbound.is_empty() {
+        Eterm::OK
+    } else {
+        atom("more")
+    })
+}
+
+#[cfg(test)]
+mod backtrace_tests {
+    use super::format_backtrace;
+
+    #[test]
+    fn unresolved_pcs_keep_their_place() {
+        let text = format_backtrace(&[0x10, 0x20, 0x30], true, |pc| match pc {
+            0x10 => vec!["m:f/1".into()],
+            0x30 => vec!["m:inner/0".into(), "m:outer/2".into()],
+            _ => Vec::new(),
+        });
+        assert_eq!(
+            text,
+            "Program counter: 0x0000000000000010 (m:f/1 + 0)\n\n\
+             Return addr 0x0000000000000020 (unknown function)\n\
+             Return addr 0x0000000000000030 (m:inner/0 + 0)\n\
+             Return addr 0x0000000000000030 (m:outer/2 + 0)\n"
+        );
+    }
+
+    #[test]
+    fn an_empty_trace_has_a_program_counter_line() {
+        let text = format_backtrace(&[], true, |_| Vec::new());
+        assert_eq!(text, "Program counter: 0x0000000000000000 (unknown function)\n\n");
+    }
+}
+
+#[cfg(test)]
+mod gc_state_tests {
+    use super::*;
+    use crate::process::{Entry, MIN_BIN_VHEAP_SIZE};
+
+    fn field(list: Eterm, key: &str) -> u64 {
+        let items: Vec<Eterm> = list.list_iter().collect();
+        let keys: Vec<_> = items.iter().map(|t| t.tuple_elems()[0]).collect();
+        assert_eq!(
+            keys,
+            [
+                "old_heap_block_size",
+                "heap_block_size",
+                "mbuf_size",
+                "recent_size",
+                "stack_size",
+                "old_heap_size",
+                "heap_size",
+                "bin_vheap_size",
+                "bin_vheap_block_size",
+                "bin_old_vheap_size",
+                "bin_old_vheap_block_size",
+            ]
+            .map(atom)
+        );
+        let item = items.iter().find(|t| t.tuple_elems()[0] == atom(key)).unwrap();
+        item.tuple_elems()[1].as_small().unwrap() as u64
+    }
+
+    /// `process_info(P, garbage_collection_info)` reports the collector's real binary
+    /// heap state: a new binary is charged to the young generation; a collection that
+    /// finds it dead clears the charge and keeps the budget at its floor.
+    #[test]
+    fn garbage_collection_info_reports_the_binary_heap() {
+        let mut p = Process::new(1, Entry::Rust(None), 256, crate::asm_ctx::alloc_stack(65536));
+        let mut out = crate::heap::HeapFrag::new();
+        let info = gc_state(&mut p, &mut out);
+        assert_eq!(field(info, "bin_vheap_size"), 0);
+        assert_eq!(field(info, "bin_vheap_block_size"), MIN_BIN_VHEAP_SIZE as u64);
+        assert_eq!(field(info, "bin_old_vheap_block_size"), MIN_BIN_VHEAP_SIZE as u64);
+        assert_eq!(field(info, "heap_block_size"), p.heap.young.words() as u64);
+        assert_eq!(field(info, "old_heap_block_size"), 0);
+
+        let _bin = heap::make_binary(&mut p, &vec![1u8; 1 << 20]);
+        let info = gc_state(&mut p, &mut out);
+        assert_eq!(field(info, "bin_vheap_size"), (1 << 20) / 8);
+        assert!(field(info, "heap_size") > 0);
+
+        // A rooted tuple survives the collection: the whole young heap is then data that
+        // survived one GC (`recent_size == heap_size`), and the dead binary's charge is gone.
+        let kept = heap::make_tuple(&mut p, &[Eterm::small(1), Eterm::small(2), Eterm::small(3)]);
+        p.set_x(0, kept);
+        p.live_x = 1;
+        crate::gc::collect(&mut p, 0, false);
+        let info = gc_state(&mut p, &mut out);
+        assert_eq!(field(info, "bin_vheap_size"), 0);
+        assert_eq!(field(info, "bin_vheap_block_size"), MIN_BIN_VHEAP_SIZE as u64);
+        assert!(field(info, "heap_size") >= 4);
+        assert_eq!(field(info, "recent_size"), field(info, "heap_size"));
+        assert_eq!(field(info, "mbuf_size"), 0);
+        assert_eq!(field(info, "old_heap_size"), 0);
+        assert_eq!(field(info, "stack_size"), stack_words(&p) as u64);
+
+        // An attached message fragment counts in `mbuf_size` with its used words.
+        let mut frag = crate::heap::HeapFrag::new();
+        let _msg = heap::make_tuple(&mut frag, &[Eterm::small(7); 9]);
+        let used = frag.used_words() as u64;
+        p.attach_frag(frag);
+        let info = gc_state(&mut p, &mut out);
+        assert_eq!(field(info, "mbuf_size"), used);
+
+        // A second minor collection with the tuple still rooted promotes it to the old block.
+        crate::gc::collect(&mut p, 0, false);
+        let info = gc_state(&mut p, &mut out);
+        assert!(field(info, "old_heap_size") >= 4);
+        assert!(field(info, "old_heap_block_size") >= field(info, "old_heap_size"));
+    }
+}

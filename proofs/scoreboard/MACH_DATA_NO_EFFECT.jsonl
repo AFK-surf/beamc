@@ -1,0 +1,5 @@
+# Data ops effOp does not model yet: one row per (op, ISA) for effOp semantics + block lemma
+# (empty since V1.2 gave LoadIdx, FloatNeg and FloatCmp their effOp meaning).
+# (LeaSym's relocation and PrimDesc's patched ID are now the env-premise rows above; their
+# unextracted parts are B2's opaque rows sym-names, prim and witness-prims.)
+#kind list

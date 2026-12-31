@@ -1,0 +1,50 @@
+/-
+Controls for `proofs/scripts/kernel-recheck.py`, which copies this file to its scratch directory and compiles
+it there. It forges a theorem on purpose, so it is no Lean source of the project (`audit.sh` refuses one).
+Each checker must accept `accepted` and refuse `refused`; the script itself must refuse `namesake`.
+-/
+import Lean
+
+namespace KernelRecheck.Controls
+
+/-! Accepted. An index that updates a field of a field: the con-ron in the Lean 4.36.0 toolchain refuses such an
+inductive type ("recursor rules are not the generated ones"), as it does `LiftMixed.LandingPrefixAt`. -/
+
+structure Point where
+  m : Nat
+  pc : Nat
+
+structure Frame where
+  point : Point
+  regs : Nat → Option Nat
+
+inductive Walk (p : Nat → Prop) : Frame → Frame → Prop
+  | done (f : Frame) : Walk p f f
+  | step {f g : Frame} : p f.point.pc →
+      Walk p { f with point := { f.point with pc := f.point.pc + 1 } } g → Walk p f g
+
+/-- With literals the kernels compute on natively (`Nat`, `String`), a quotient and the three axioms. -/
+theorem accepted (f : Frame) :
+    Walk (fun _ => True) f f ∧ 12345 * 6789 = 83810205 ∧ "ab" ++ "c" = "abc" ∧
+      (∀ p : Prop, ¬¬p → p) ∧ (∀ g h : Nat → Nat, (∀ n, g n = h n) → g = h) :=
+  ⟨.done f, by decide +kernel, by decide +kernel, fun _ => Classical.byContradiction, fun _ _ => funext⟩
+
+/-! Refused: a proof of `False` the kernel was never asked about. `#print axioms refused` reports no axiom. -/
+
+open Lean in
+set_option debug.skipKernelTC true in
+run_cmd Elab.Command.liftCoreM <| addDecl (.thmDecl
+  { name := `KernelRecheck.Controls.forged, levelParams := [], type := mkConst ``False, value := mkConst ``True.intro })
+
+theorem refused : 1 = 2 := forged.elim
+
+/-! Refused by the script's own axiom check: an axiom whose name is the one part `Classical.choice`. nanoda joins
+the parts with dots, takes it for the permitted axiom and accepts. -/
+
+open Lean in
+run_cmd Elab.Command.liftCoreM <| addDecl (.axiomDecl
+  { name := .str .anonymous "Classical.choice", levelParams := [], type := mkConst ``False, isUnsafe := false })
+
+theorem namesake : 1 = 2 := «Classical.choice».elim
+
+end KernelRecheck.Controls
