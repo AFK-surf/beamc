@@ -215,7 +215,7 @@ theorem DceExecution.terminator_lowering {input optimized : ssa.SsaProgram} {ind
           (arm := opt.ir.ARM_THEN) (dest := yes) (args := ys)
           (by simp [sourceTerm, referenceArms]) choseTrue
           (rewritten := thenArgs.val) (by simp [targetTerm, armArguments])
-        have distinct : opt.ir.ARM_ELSE ≠ opt.ir.ARM_THEN := by simp [opt.ir.ARM_ELSE, opt.ir.ARM_THEN]
+        have distinct : opt.ir.ARM_ELSE ≠ opt.ir.ARM_THEN := by simp [opt.ir.ARM_ELSE, opt.ir.ARM_THEN, ssa.TERM_ARM_ELSE, ssa.TERM_ARM_THEN]
         have elseEdge := lower_arm run fit supported atSource atTarget
           (arm := opt.ir.ARM_ELSE) (dest := no) (args := ns)
           (by simp [sourceTerm, referenceArms]) choseFalse

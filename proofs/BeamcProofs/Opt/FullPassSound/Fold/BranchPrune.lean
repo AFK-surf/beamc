@@ -40,6 +40,7 @@ private theorem branch_arms {cond yes no : U32} {yesArgs noArgs : alloc.vec.Vec 
   have initial := push_ok _ _ _ pushed
   have final := push_ok _ _ _ added
   rw [initial] at final
+  rw [opt.ir.ARM_THEN, opt.ir.ARM_ELSE]
   exact final
 
 private theorem branch_then_arguments (cond yes no : U32) (yesArgs noArgs : alloc.vec.Vec ssa.ValId) :
@@ -50,7 +51,7 @@ private theorem branch_then_arguments (cond yes no : U32) (yesArgs noArgs : allo
 private theorem branch_else_arguments (cond yes no : U32) (yesArgs noArgs : alloc.vec.Vec ssa.ValId) :
     opt.fold.arm_arguments (.Branch cond yes yesArgs no noArgs) opt.ir.ARM_ELSE = ok noArgs := by
   have different : opt.ir.ARM_ELSE ≠ opt.ir.ARM_THEN := by
-    unfold opt.ir.ARM_ELSE opt.ir.ARM_THEN
+    unfold opt.ir.ARM_ELSE opt.ir.ARM_THEN ssa.TERM_ARM_ELSE ssa.TERM_ARM_THEN
     decide
   simp only [opt.fold.arm_arguments, opt.ir.arm_args, ite_eq_right different, ite_true, bind_ok]
   exact clone_vector ssa.ValId.Insts.CoreCloneClone (fun _ => rfl) noArgs

@@ -1100,12 +1100,12 @@ theorem instr_defs_subset_allInstrDests {ins : ssa.SsaInstr} {vals : alloc.vec.V
     ∀ v ∈ vals.val, v ∈ allInstrDests ins := by
   cases ins with
   | CallDirect dsts _ _ _ =>
-    unfold ssa.verify.instr_defs at h; dsimp only at h
+    unfold ssa.verify.instr_defs ssa.verify.extend_vals at h; dsimp only at h
     rw [extend_from_slice_valId_new_eq] at h
     cases Result.ok_injective h
     intro v hv; simpa [allInstrDests, CoreToFullSsa.instrDests] using hv
   | Prim dsts _ _ _ =>
-    unfold ssa.verify.instr_defs at h; dsimp only at h
+    unfold ssa.verify.instr_defs ssa.verify.extend_vals at h; dsimp only at h
     rw [extend_from_slice_valId_new_eq] at h
     cases Result.ok_injective h
     intro v hv; simpa [allInstrDests, CoreToFullSsa.instrDests] using hv

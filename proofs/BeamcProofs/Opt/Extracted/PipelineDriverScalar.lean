@@ -61,7 +61,7 @@ theorem scalar_round_refines {World : Type} (runtime : Runtime World)
     {run out : opt.OptRun} {round : U32} (ran : opt.scalar_round run round = ok out) :
     Between runtime program initial run.p out.p := by
   unfold opt.scalar_round at ran
-  obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩, loopRun, last⟩ :=
+  obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, _, _, _⟩, loopRun, last⟩ :=
     (bind_eq_ok _ _ _).mp ran
   exact (scalar_loop_refines runtime program initial stages loopRun).trans (stages.endRound last)
 

@@ -51,7 +51,9 @@ theorem LocalBlockFacts.edges_ok {f : ssa.SsaFunction} {base : Nat} {entry : Lis
   cases original : block.term
   case Jump destination args =>
     rw [original] at enumerated
-    have code : arms.val = [(opt.ir.ARM_JUMP, destination)] := push_ok _ _ _ enumerated
+    have code : arms.val = [(opt.ir.ARM_JUMP, destination)] := by
+      rw [opt.ir.ARM_JUMP, push_ok _ _ _ enumerated]
+      rfl
     have same := List.mem_singleton.mp (code ▸ member)
     rw [same, original] at sem
     rw [same]
@@ -63,7 +65,7 @@ theorem LocalBlockFacts.edges_ok {f : ssa.SsaFunction} {base : Nat} {entry : Lis
     simp only [opt.ir.term_arms, bind_eq_ok] at enumerated
     obtain ⟨first, added, appended⟩ := enumerated
     have code : arms.val = [(opt.ir.ARM_THEN, yes), (opt.ir.ARM_ELSE, no)] := by
-      rw [push_ok _ _ _ appended, push_ok _ _ _ added]
+      rw [opt.ir.ARM_THEN, opt.ir.ARM_ELSE, push_ok _ _ _ appended, push_ok _ _ _ added]
       rfl
     rw [original] at lowered
     obtain ⟨left, right, yesEdge, noEdge, _⟩ := lower_reference_branch lowered
@@ -79,7 +81,7 @@ theorem LocalBlockFacts.edges_ok {f : ssa.SsaFunction} {base : Nat} {entry : Lis
       have other : opt.ir.ARM_ELSE ≠ opt.ir.ARM_THEN := by
         intro equal
         have values := congrArg (fun word : U32 => word.val) equal
-        simp [opt.ir.ARM_ELSE, opt.ir.ARM_THEN] at values
+        simp [opt.ir.ARM_ELSE, opt.ir.ARM_THEN, ssa.TERM_ARM_ELSE, ssa.TERM_ARM_THEN] at values
       exact local_arm_edge_ok sem noEdge (by simp [opt.ir.arm_args, other]) (by simp [armArgs, other])
   case Switch => rw [original] at lowered; cases lowered
   all_goals

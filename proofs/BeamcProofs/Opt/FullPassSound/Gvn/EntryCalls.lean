@@ -91,38 +91,6 @@ end Layout
 
 section Header
 
-private theorem checked_header {f : ssa.SsaFunction} (header : ssa.verify.check_header f = ok 0#u8) :
-    ∃ entry, f.blocks.val.head? = some entry ∧ entry.params.val.length = f.param_types.val.length := by
-  unfold ssa.verify.check_header at header
-  rw [BeamcProofs.Ssa.bind_eq_ok] at header
-  obtain ⟨empty, isEmpty, header⟩ := header
-  split at header
-  · simp [ssa.verify.VERIFY_NO_BLOCKS] at header
-  · rw [BeamcProofs.Ssa.bind_eq_ok] at header
-    obtain ⟨e, loop, header⟩ := header
-    split at header
-    · rename_i failed
-      exact (BeamcProofs.Ssa.ne_ok_false failed (by simpa using header)).elim
-    · rw [BeamcProofs.Ssa.bind_eq_ok] at header
-      obtain ⟨sb, indexed, header⟩ := header
-      simp only [lift, bind_ok] at header
-      split at header
-      · simp [ssa.verify.VERIFY_ENTRY_ARITY] at header
-      · rename_i first
-        split at header
-        · simp [ssa.verify.VERIFY_ENTRY_ARITY] at header
-        · rename_i second
-          simp at first second indexed
-          refine ⟨sb, ?_, by omega⟩
-          unfold alloc.vec.Vec.index_usize at indexed
-          split at indexed
-          · simp at indexed
-          · rename_i found
-            simp only [ok.injEq] at indexed
-            subst indexed
-            rw [List.head?_eq_getElem?]
-            simpa using found
-
 /-- A verified function has as many entry parameters as parameter types. -/
 theorem verified_entry {f : ssa.SsaFunction} (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) :
     ∃ entry, f.blocks.val.head? = some entry ∧ entry.params.val.length = f.param_types.val.length :=

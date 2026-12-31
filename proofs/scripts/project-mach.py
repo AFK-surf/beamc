@@ -45,6 +45,30 @@ def declarations(group):
         yield match[1], " ".join(body.replace("_root_.Bool", "Bool").split())
 
 
+def qualify_mach_abi_refs(source, symbols):
+    # Opt also exports some mach.* register tables copied from the frozen ABI slice.
+    declaration_starts = {match.start(1) for match in DECL.finditer(source)}
+
+    def qualify(match):
+        if match.start() in declaration_starts:
+            return match[0]
+        if match[0] in symbols:
+            return f"beamc_core.{match[0]}"
+        return match[0]
+
+    return re.sub(r"(?<![\w.])mach\.(\w+)", qualify, source)
+
+
+def opt_mach_symbols(core):
+    return {
+        symbol
+        for file in ("Opt/Types.lean", "Opt/Funs.lean")
+        for group in split_groups((core / file).read_text())
+        for symbol, _ in declarations(group)
+        if symbol.startswith("mach.")
+    }
+
+
 def canonical_declarations(core):
     # This list follows the imports used by the projected Mach slice.
     # RegCheckExt and BsmExt are separate proof-facing modules; BsmExt
@@ -119,6 +143,7 @@ def compatible_partial_eq_instance(canonical_body, slice_body):
 def project(generated_dirs, core, destination):
     canonical = canonical_declarations(core)
     abi = abi_symbols(core)
+    mach_abi_overlap = abi & opt_mach_symbols(core)
     seen = dict(canonical)
     external_names = set()
     kept_by_file = {"Types.lean": [], "Funs.lean": []}
@@ -164,6 +189,7 @@ def project(generated_dirs, core, destination):
                         # The register slice binder shadows the alloc.vec namespace.
                         group = re.sub(r"(?<![\w.])alloc\b(?!\.)", "gprAlloc", group)
                     group = qualify_abi_refs(group, abi)
+                    group = qualify_mach_abi_refs(group, mach_abi_overlap)
                     group = qualify_witness_refs(group)
                     kept_by_file[filename].append(
                         "\n".join(line.rstrip() for line in group.rstrip().splitlines())

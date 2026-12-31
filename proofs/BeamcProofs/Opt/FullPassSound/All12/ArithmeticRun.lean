@@ -116,8 +116,6 @@ def begunRun : opt.OptRun where
   p := arithFoldBeforeProg
   fx := { arithFoldInitFacts with accepted := ⟨alloc.vec.Vec.from [0#u64] (by scalar_tac)⟩ }
   st := initialStats
-  origin := alloc.vec.Vec.new _
-  input_bad := ⟨alloc.vec.Vec.from [0#u64] (by scalar_tac)⟩
   keys := alloc.vec.Vec.new _
   specs := alloc.vec.Vec.new _
   no_spec := ⟨alloc.vec.Vec.new _⟩
@@ -127,8 +125,7 @@ def begunRun : opt.OptRun where
 def foldedRun : opt.OptRun :=
   { begunRun with
     p := arithFoldAfterProg
-    fx := { arithFoldAfterFacts with accepted := begunRun.fx.accepted }
-    origin := alloc.vec.Vec.from [0#u32] (by scalar_tac) }
+    fx := { arithFoldAfterFacts with accepted := begunRun.fx.accepted } }
 
 def readyRun : opt.OptRun :=
   { foldedRun with no_spec := ⟨alloc.vec.Vec.from [0#u64, 0#u64] (by scalar_tac)⟩ }

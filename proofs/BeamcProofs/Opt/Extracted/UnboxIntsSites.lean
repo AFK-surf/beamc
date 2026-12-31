@@ -1085,13 +1085,13 @@ theorem kept_nonbox_dests_plain (env : UnboxIntsEnv edit hpwf hsrc htgt)
   obtain ⟨_, hcls⟩ := classify_int_value_ne_no hcl hkNe
   -- Obtain `defs[d] = some (.Instr bU pU)` from `production_definitions`
   have hdefHere : edit.analysis.defs.val[d.val]? = some (.Instr bU pU) := by
-    -- Helper: `opt.ir.push_all xs.deref (Vec.new _) = ok xs`
+    -- Helper: `opt.ir.push_all (Vec.new _) xs.deref = ok xs`
     have hpushAll : ∀ (xs : alloc.vec.Vec ssa.ValId),
-        opt.ir.push_all xs.deref (alloc.vec.Vec.new ssa.ValId) = ok xs := by
+        opt.ir.push_all (alloc.vec.Vec.new ssa.ValId) xs.deref = ok xs := by
       intro xs
       have hloop : ∀ (i : Usize) (acc : alloc.vec.Vec ssa.ValId),
           i.val ≤ xs.val.length → acc.val = xs.val.take i.val →
-          opt.ir.push_all_loop xs.deref acc i = ok xs := by
+          opt.ir.push_all_loop acc xs.deref i = ok xs := by
         intro i
         induction hrem : xs.val.length - i.val generalizing i with
         | zero =>

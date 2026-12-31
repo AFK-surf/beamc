@@ -91,8 +91,6 @@ def begun : opt.OptRun :=
   { p := input
     fx := ⟨vec [vec [.Any, .Any, .Any]], vec [unknown], vec [bitSet [1#u64]], bitSet [0#u64]⟩
     st := effects
-    origin := vec []
-    input_bad := bitSet [0#u64]
     keys := vec []
     specs := vec []
     no_spec := bitSet []
@@ -101,13 +99,11 @@ def begun : opt.OptRun :=
 
 def folded : opt.OptRun :=
   { begun with
-    origin := vec [0#u32]
     fx := { begun.fx with vals := vec [vec [.Any, .Tuple 1#u32, .Any]] } }
 
 def replaced : opt.OptRun :=
   { folded with
     p := output
-    origin := vec [0#u32, 0#u32]
     fx := { folded.fx with
       vals := vec [vec [.Any, .Any, .Tuple 1#u32], vec [.Any, .Tuple 1#u32, .Any]]
       rets := vec [unknown, unknown]

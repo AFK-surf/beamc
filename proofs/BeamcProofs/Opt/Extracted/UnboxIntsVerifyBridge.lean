@@ -1246,18 +1246,19 @@ def IntFactsInductive.ofBlockOK {p : ssa.SsaProgram} {fi : Usize} {f : ssa.SsaFu
       rcases hedge with ⟨hjump, rfl⟩ | ⟨c, t1, a1, t2, a2, hbr, hArm⟩
       · rw [hjump] at harms ⊢
         unfold opt.ir.term_arms at harms
-        have har : arms.val = [(opt.ir.ARM_JUMP, target)] := by rw [push_ok _ _ _ harms]; rfl
+        have har : arms.val = [(opt.ir.ARM_JUMP, target)] := by
+          rw [push_ok _ _ _ harms]; unfold opt.ir.ARM_JUMP; rfl
         refine ⟨0, by rw [har]; simp, by simp [har], by simp [BeamcCore.Opt.FactsCheckProofs.armArgs]⟩
       · rw [hbr] at harms ⊢
         unfold opt.ir.term_arms at harms
         obtain ⟨v1, hv1, harms⟩ := (bind_eq_ok _ _ _).mp harms
         have har : arms.val = [(opt.ir.ARM_THEN, t1), (opt.ir.ARM_ELSE, t2)] := by
-          rw [push_ok _ _ _ harms, push_ok _ _ _ hv1]; rfl
+          rw [push_ok _ _ _ harms, push_ok _ _ _ hv1]; unfold opt.ir.ARM_THEN opt.ir.ARM_ELSE; rfl
         rcases hArm with ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩
         · refine ⟨0, by rw [har]; simp, by simp [har], by simp [BeamcCore.Opt.FactsCheckProofs.armArgs]⟩
         · refine ⟨1, by rw [har]; simp, by simp [har], ?_⟩
           have hne : opt.ir.ARM_ELSE ≠ opt.ir.ARM_THEN := by
-            unfold opt.ir.ARM_ELSE opt.ir.ARM_THEN; decide
+            unfold opt.ir.ARM_ELSE opt.ir.ARM_THEN ssa.TERM_ARM_ELSE ssa.TERM_ARM_THEN; decide
           simp [BeamcCore.Opt.FactsCheckProofs.armArgs, hne]
     obtain ⟨idx, hidx, harmAt, harmArgsEq⟩ := hArmIdx
     obtain ⟨rf, hrf, hedgeOK⟩ := hcheckArms idx hidx

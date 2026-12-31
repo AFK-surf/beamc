@@ -91,7 +91,7 @@ theorem find_congr {a b : encode.CompiledProgram} (hsym : a.symbols = b.symbols)
 
 theorem pure_offset_congr {a b : encode.CompiledProgram} (hsym : a.symbols = b.symbols) :
     encode.verify.objlits.pure_offset a = encode.verify.objlits.pure_offset b := by
-  simp only [encode.verify.objlits.pure_offset, find_congr hsym, hsym]
+  simp only [encode.verify.objlits.pure_offset, encode.verify.lits.find_pure, find_congr hsym, hsym]
 
 /-- A symbol in `.rodata` at or after `pure`, or in `.bss`, has a place. -/
 theorem place_of_bound {s : encode.DefinedSymbol} {pure : Std.U32}

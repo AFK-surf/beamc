@@ -569,6 +569,19 @@ def abi_names.tables.PROGRAM_DESC_FLAG_MASK : Result Std.U64 := do
   let i3 ← abi_names.tables.PROGRAM_DESC_FLAG_CERTIFIED
   ok (i2 ||| i3)
 
+/-- [beamc_core::abi_names::tables::PURE_LITERALS_SYMBOL]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.tables.PURE_LITERALS_SYMBOL : Str := toStr "beamc_pure_literals"
+
+/-- [beamc_core::abi_names::tables::LITERAL_STORAGE_SYMBOL]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.tables.LITERAL_STORAGE_SYMBOL : Str :=
+  toStr "beamc_literal_storage"
+
 /-- [beamc_core::abi_names::tables::STACK_MAP_PAGE_SHIFT]
     Source: 'crates/beamc-core/src/abi_names/tables.rs'
     Visibility: public -/
@@ -1571,55 +1584,329 @@ def encode.put_record_ref
     Source: 'crates/beamc-core/src/encode/mod.rs'
     Visibility: public -/
 def encode.type_test_code (t : ssa.TypeTest) : Result Std.U32 := do
-  match t with
-  | ssa.TypeTest.Integer => ok 0#u32
-  | ssa.TypeTest.Float => ok 1#u32
-  | ssa.TypeTest.Number => ok 2#u32
-  | ssa.TypeTest.Atom => ok 3#u32
-  | ssa.TypeTest.Pid => ok 4#u32
-  | ssa.TypeTest.Reference => ok 5#u32
-  | ssa.TypeTest.Port => ok 6#u32
-  | ssa.TypeTest.Nil => ok 7#u32
-  | ssa.TypeTest.Binary => ok 8#u32
-  | ssa.TypeTest.Bitstring => ok 9#u32
-  | ssa.TypeTest.List => ok 10#u32
-  | ssa.TypeTest.NonEmptyList => ok 11#u32
-  | ssa.TypeTest.Tuple => ok 12#u32
-  | ssa.TypeTest.Map => ok 13#u32
-  | ssa.TypeTest.Function => ok 14#u32
-  | ssa.TypeTest.Boolean => ok 15#u32
-  | ssa.TypeTest.AnyNativeRecord => ok 16#u32
+  ssa.type_test_code t
 
 /-- [beamc_core::encode::bs_kind_code]:
     Source: 'crates/beamc-core/src/encode/mod.rs'
     Visibility: public -/
 def encode.bs_kind_code (k : ssa.BsKind) : Result Std.U32 := do
-  match k with
-  | ssa.BsKind.Integer => ok 0#u32
-  | ssa.BsKind.Float => ok 1#u32
-  | ssa.BsKind.Binary => ok 2#u32
-  | ssa.BsKind.Utf8 => ok 3#u32
-  | ssa.BsKind.Utf16 => ok 4#u32
-  | ssa.BsKind.Utf32 => ok 5#u32
-  | ssa.BsKind.String => ok 6#u32
-  | ssa.BsKind.Append => ok 7#u32
-  | ssa.BsKind.PrivateAppend => ok 8#u32
+  ssa.bs_kind_code k
 
-/-- [beamc_core::encode::PRIM_GET_EXCEPTION]
-    Source: 'crates/beamc-core/src/encode/mod.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def encode.PRIM_GET_EXCEPTION : Std.U32 := 18#u32
-
-/-- [beamc_core::encode::PRIM_CATCH_VALUE]
-    Source: 'crates/beamc-core/src/encode/mod.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def encode.PRIM_CATCH_VALUE : Std.U32 := 19#u32
-
-/-- [beamc_core::encode::PRIM_OP_CORE_ONLY]
-    Source: 'crates/beamc-core/src/encode/mod.rs'
+/-- [beamc_core::ssa::PRIM_OP_CORE_ONLY]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
 @[global_simps, irreducible]
-def encode.PRIM_OP_CORE_ONLY : Std.U32 := 4294967295#u32
+def ssa.PRIM_OP_CORE_ONLY : Std.U32 := 4294967295#u32
+
+/-- [beamc_core::ssa::PRIM_NIF_START]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_NIF_START : Std.U32 := 49#u32
+
+/-- [beamc_core::ssa::PRIM_BS_CREATE_BIN]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_BS_CREATE_BIN : Std.U32 := 48#u32
+
+/-- [beamc_core::ssa::PRIM_BS_INIT_WRITABLE]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_BS_INIT_WRITABLE : Std.U32 := 47#u32
+
+/-- [beamc_core::ssa::PRIM_BS_SKIP]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_BS_SKIP : Std.U32 := 46#u32
+
+/-- [beamc_core::ssa::PRIM_BS_GET]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_BS_GET : Std.U32 := 45#u32
+
+/-- [beamc_core::ssa::PRIM_BS_EQUAL]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_BS_EQUAL : Std.U32 := 44#u32
+
+/-- [beamc_core::ssa::PRIM_BS_MATCH_STRING]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_BS_MATCH_STRING : Std.U32 := 43#u32
+
+/-- [beamc_core::ssa::PRIM_BS_ENSURE_EXACTLY]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_BS_ENSURE_EXACTLY : Std.U32 := 42#u32
+
+/-- [beamc_core::ssa::PRIM_BS_ENSURE_AT_LEAST]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def ssa.PRIM_BS_ENSURE_AT_LEAST : Std.U32 := 41#u32
+
+/-- [beamc_core::ssa::PRIM_BS_TEST_UNIT]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_BS_TEST_UNIT : Std.U32 := 40#u32
+
+/-- [beamc_core::ssa::PRIM_BS_TEST_TAIL]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_BS_TEST_TAIL : Std.U32 := 39#u32
+
+/-- [beamc_core::ssa::PRIM_BS_GET_TAIL]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_BS_GET_TAIL : Std.U32 := 38#u32
+
+/-- [beamc_core::ssa::PRIM_BS_SET_POSITION]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_BS_SET_POSITION : Std.U32 := 37#u32
+
+/-- [beamc_core::ssa::PRIM_BS_GET_POSITION]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_BS_GET_POSITION : Std.U32 := 36#u32
+
+/-- [beamc_core::ssa::PRIM_BS_START_MATCH]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_BS_START_MATCH : Std.U32 := 35#u32
+
+/-- [beamc_core::ssa::PRIM_RECV_MARKER_CLEAR]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_RECV_MARKER_CLEAR : Std.U32 := 34#u32
+
+/-- [beamc_core::ssa::PRIM_RECV_MARKER_USE]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_RECV_MARKER_USE : Std.U32 := 33#u32
+
+/-- [beamc_core::ssa::PRIM_RECV_MARKER_BIND]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_RECV_MARKER_BIND : Std.U32 := 32#u32
+
+/-- [beamc_core::ssa::PRIM_RECV_MARKER_RESERVE]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def ssa.PRIM_RECV_MARKER_RESERVE : Std.U32 := 31#u32
+
+/-- [beamc_core::ssa::PRIM_RECV_TIMEOUT]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_RECV_TIMEOUT : Std.U32 := 30#u32
+
+/-- [beamc_core::ssa::PRIM_RECV_NEXT]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_RECV_NEXT : Std.U32 := 29#u32
+
+/-- [beamc_core::ssa::PRIM_CHECK_TIMEOUT]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_CHECK_TIMEOUT : Std.U32 := 28#u32
+
+/-- [beamc_core::ssa::PRIM_FLOAT_ARITH]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_FLOAT_ARITH : Std.U32 := 27#u32
+
+/-- [beamc_core::ssa::PRIM_FLOAT_BOX]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_FLOAT_BOX : Std.U32 := 26#u32
+
+/-- [beamc_core::ssa::PRIM_FLOAT_UNBOX]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_FLOAT_UNBOX : Std.U32 := 25#u32
+
+/-- [beamc_core::ssa::PRIM_FLOAT_FROM_TERM]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_FLOAT_FROM_TERM : Std.U32 := 24#u32
+
+/-- [beamc_core::ssa::PRIM_RAISE]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_RAISE : Std.U32 := 23#u32
+
+/-- [beamc_core::ssa::PRIM_RE_RAISE]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_RE_RAISE : Std.U32 := 22#u32
+
+/-- [beamc_core::ssa::PRIM_RAW_RAISE]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_RAW_RAISE : Std.U32 := 21#u32
+
+/-- [beamc_core::ssa::PRIM_BUILD_STACKTRACE]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_BUILD_STACKTRACE : Std.U32 := 20#u32
+
+/-- [beamc_core::ssa::PRIM_CATCH_VALUE]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_CATCH_VALUE : Std.U32 := 19#u32
+
+/-- [beamc_core::ssa::PRIM_GET_EXCEPTION]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_GET_EXCEPTION : Std.U32 := 18#u32
+
+/-- [beamc_core::ssa::PRIM_GET_RECORD_FIELD]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_GET_RECORD_FIELD : Std.U32 := 16#u32
+
+/-- [beamc_core::ssa::PRIM_GET_RECORD_ELEMENTS]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def ssa.PRIM_GET_RECORD_ELEMENTS : Std.U32 := 15#u32
+
+/-- [beamc_core::ssa::PRIM_PUT_RECORD]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_PUT_RECORD : Std.U32 := 14#u32
+
+/-- [beamc_core::ssa::PRIM_MAP_PUT_EXACT]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_MAP_PUT_EXACT : Std.U32 := 13#u32
+
+/-- [beamc_core::ssa::PRIM_MAP_PUT_ASSOC]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_MAP_PUT_ASSOC : Std.U32 := 12#u32
+
+/-- [beamc_core::ssa::PRIM_MAP_GET_ELEMENTS]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_MAP_GET_ELEMENTS : Std.U32 := 11#u32
+
+/-- [beamc_core::ssa::PRIM_UPDATE_RECORD]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_UPDATE_RECORD : Std.U32 := 10#u32
+
+/-- [beamc_core::ssa::PRIM_TUPLE_SET_ELEMENT]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_TUPLE_SET_ELEMENT : Std.U32 := 9#u32
+
+/-- [beamc_core::ssa::PRIM_HAS_MAP_FIELDS]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_HAS_MAP_FIELDS : Std.U32 := 8#u32
+
+/-- [beamc_core::ssa::PRIM_CMP]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_CMP : Std.U32 := 7#u32
+
+/-- [beamc_core::ssa::PRIM_IS_RECORD_ACCESSIBLE]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def ssa.PRIM_IS_RECORD_ACCESSIBLE : Std.U32 := 6#u32
+
+/-- [beamc_core::ssa::PRIM_IS_NATIVE_RECORD]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_IS_NATIVE_RECORD : Std.U32 := 5#u32
+
+/-- [beamc_core::ssa::PRIM_IS_TAGGED_TUPLE]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_IS_TAGGED_TUPLE : Std.U32 := 4#u32
+
+/-- [beamc_core::ssa::PRIM_TEST_ARITY]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_TEST_ARITY : Std.U32 := 3#u32
+
+/-- [beamc_core::ssa::PRIM_IS_FUNCTION_ARITY]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_IS_FUNCTION_ARITY : Std.U32 := 2#u32
+
+/-- [beamc_core::ssa::PRIM_TYPE_TEST]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.PRIM_TYPE_TEST : Std.U32 := 1#u32
+
+/-- [beamc_core::ssa::prim_opcode]:
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+def ssa.prim_opcode (op : ssa.PrimOp) : Result Std.U32 := do
+  match op with
+  | ssa.PrimOp.TypeTest _ => ok ssa.PRIM_TYPE_TEST
+  | ssa.PrimOp.IsFunctionArity => ok ssa.PRIM_IS_FUNCTION_ARITY
+  | ssa.PrimOp.TestArity _ => ok ssa.PRIM_TEST_ARITY
+  | ssa.PrimOp.IsTaggedTuple _ _ => ok ssa.PRIM_IS_TAGGED_TUPLE
+  | ssa.PrimOp.IsNativeRecord _ => ok ssa.PRIM_IS_NATIVE_RECORD
+  | ssa.PrimOp.IsRecordAccessible _ => ok ssa.PRIM_IS_RECORD_ACCESSIBLE
+  | ssa.PrimOp.Cmp _ => ok ssa.PRIM_CMP
+  | ssa.PrimOp.HasMapFields => ok ssa.PRIM_HAS_MAP_FIELDS
+  | ssa.PrimOp.TupleSetElement _ => ok ssa.PRIM_TUPLE_SET_ELEMENT
+  | ssa.PrimOp.UpdateRecord _ _ _ => ok ssa.PRIM_UPDATE_RECORD
+  | ssa.PrimOp.MapGetElements => ok ssa.PRIM_MAP_GET_ELEMENTS
+  | ssa.PrimOp.MapPutAssoc => ok ssa.PRIM_MAP_PUT_ASSOC
+  | ssa.PrimOp.MapPutExact => ok ssa.PRIM_MAP_PUT_EXACT
+  | ssa.PrimOp.PutRecord _ _ _ => ok ssa.PRIM_PUT_RECORD
+  | ssa.PrimOp.GetRecordElements _ => ok ssa.PRIM_GET_RECORD_ELEMENTS
+  | ssa.PrimOp.GetRecordField _ _ => ok ssa.PRIM_GET_RECORD_FIELD
+  | ssa.PrimOp.GetException => ok ssa.PRIM_GET_EXCEPTION
+  | ssa.PrimOp.CatchValue => ok ssa.PRIM_CATCH_VALUE
+  | ssa.PrimOp.BuildStacktrace => ok ssa.PRIM_BUILD_STACKTRACE
+  | ssa.PrimOp.RawRaise => ok ssa.PRIM_RAW_RAISE
+  | ssa.PrimOp.ReRaise => ok ssa.PRIM_RE_RAISE
+  | ssa.PrimOp.Raise _ => ok ssa.PRIM_RAISE
+  | ssa.PrimOp.FloatFromTerm => ok ssa.PRIM_FLOAT_FROM_TERM
+  | ssa.PrimOp.FloatUnbox => ok ssa.PRIM_FLOAT_UNBOX
+  | ssa.PrimOp.FloatBox => ok ssa.PRIM_FLOAT_BOX
+  | ssa.PrimOp.FloatArith fo =>
+    match fo with
+    | ssa.FloatOp.Add => ok ssa.PRIM_FLOAT_ARITH
+    | ssa.FloatOp.Sub => ok ssa.PRIM_FLOAT_ARITH
+    | ssa.FloatOp.Mul => ok ssa.PRIM_FLOAT_ARITH
+    | ssa.FloatOp.Div => ok ssa.PRIM_FLOAT_ARITH
+    | ssa.FloatOp.Neg => ok ssa.PRIM_FLOAT_ARITH
+    | ssa.FloatOp.Sqrt => ok ssa.PRIM_OP_CORE_ONLY
+  | ssa.PrimOp.FloatArithUnchecked _ => ok ssa.PRIM_OP_CORE_ONLY
+  | ssa.PrimOp.FloatCmp _ => ok ssa.PRIM_OP_CORE_ONLY
+  | ssa.PrimOp.FloatTrunc _ _ => ok ssa.PRIM_OP_CORE_ONLY
+  | ssa.PrimOp.IntBitOp _ => ok ssa.PRIM_OP_CORE_ONLY
+  | ssa.PrimOp.Bif _ _ _ => ok ssa.PRIM_OP_CORE_ONLY
+  | ssa.PrimOp.CheckTimeout => ok ssa.PRIM_CHECK_TIMEOUT
+  | ssa.PrimOp.RecvNext => ok ssa.PRIM_RECV_NEXT
+  | ssa.PrimOp.RecvTimeout => ok ssa.PRIM_RECV_TIMEOUT
+  | ssa.PrimOp.RecvMarkerReserve => ok ssa.PRIM_RECV_MARKER_RESERVE
+  | ssa.PrimOp.RecvMarkerBind => ok ssa.PRIM_RECV_MARKER_BIND
+  | ssa.PrimOp.RecvMarkerUse => ok ssa.PRIM_RECV_MARKER_USE
+  | ssa.PrimOp.RecvMarkerClear => ok ssa.PRIM_RECV_MARKER_CLEAR
+  | ssa.PrimOp.BsStartMatch => ok ssa.PRIM_BS_START_MATCH
+  | ssa.PrimOp.BsGetPosition => ok ssa.PRIM_BS_GET_POSITION
+  | ssa.PrimOp.BsSetPosition => ok ssa.PRIM_BS_SET_POSITION
+  | ssa.PrimOp.BsGetTail => ok ssa.PRIM_BS_GET_TAIL
+  | ssa.PrimOp.BsTestTail _ => ok ssa.PRIM_BS_TEST_TAIL
+  | ssa.PrimOp.BsTestUnit _ => ok ssa.PRIM_BS_TEST_UNIT
+  | ssa.PrimOp.BsEnsureAtLeast _ _ => ok ssa.PRIM_BS_ENSURE_AT_LEAST
+  | ssa.PrimOp.BsEnsureExactly _ => ok ssa.PRIM_BS_ENSURE_EXACTLY
+  | ssa.PrimOp.BsMatchString _ _ => ok ssa.PRIM_BS_MATCH_STRING
+  | ssa.PrimOp.BsEqual _ _ => ok ssa.PRIM_BS_EQUAL
+  | ssa.PrimOp.BsGet _ _ _ => ok ssa.PRIM_BS_GET
+  | ssa.PrimOp.BsSkip _ _ _ => ok ssa.PRIM_BS_SKIP
+  | ssa.PrimOp.BsInitWritable => ok ssa.PRIM_BS_INIT_WRITABLE
+  | ssa.PrimOp.BsCreateBin _ _ => ok ssa.PRIM_BS_CREATE_BIN
+  | ssa.PrimOp.NifStart => ok ssa.PRIM_NIF_START
 
 /-- [beamc_core::encode::serialize_prim]: loop body 0:
     Source: 'crates/beamc-core/src/encode/mod.rs'
@@ -1671,44 +1958,50 @@ def encode.serialize_prim
   | ssa.PrimOp.TypeTest t =>
     let i ← encode.type_test_code t
     let out1 ← encode.put_u32 out i
-    ok (1#u32, out1)
-  | ssa.PrimOp.IsFunctionArity => ok (2#u32, out)
+    let i1 ← ssa.prim_opcode op
+    ok (i1, out1)
+  | ssa.PrimOp.IsFunctionArity =>
+    let i ← ssa.prim_opcode ssa.PrimOp.IsFunctionArity
+    ok (i, out)
   | ssa.PrimOp.TestArity n =>
     let out1 ← encode.put_u32 out n
-    ok (3#u32, out1)
+    let i ← ssa.prim_opcode op
+    ok (i, out1)
   | ssa.PrimOp.IsTaggedTuple arity tag_atom =>
     let out1 ← encode.put_u32 out arity
     let out2 ← encode.put_u32 out1 tag_atom
-    ok (4#u32, out2)
+    let i ← ssa.prim_opcode op
+    ok (i, out2)
   | ssa.PrimOp.IsNativeRecord r =>
     let out1 ← encode.put_u32 out r.mod_atom
     let out2 ← encode.put_u32 out1 r.name_atom
-    ok (5#u32, out2)
+    let i ← ssa.prim_opcode op
+    ok (i, out2)
   | ssa.PrimOp.IsRecordAccessible scope =>
-    match scope with
-    | ssa.RecordScope.External =>
-      let out1 ← encode.put_u32 out encode.RECORD_SCOPE_EXTERNAL
-      let out2 ← encode.put_u32 out1 0#u32
-      ok (6#u32, out2)
-    | ssa.RecordScope.Module mod_atom =>
-      let out1 ← encode.put_u32 out encode.RECORD_SCOPE_MODULE
-      let out2 ← encode.put_u32 out1 mod_atom
-      ok (6#u32, out2)
+    let out1 ←
+      match scope with
+      | ssa.RecordScope.External =>
+        do
+        let out2 ← encode.put_u32 out encode.RECORD_SCOPE_EXTERNAL
+        encode.put_u32 out2 0#u32
+      | ssa.RecordScope.Module mod_atom =>
+        do
+        let out2 ← encode.put_u32 out encode.RECORD_SCOPE_MODULE
+        encode.put_u32 out2 mod_atom
+    let i ← ssa.prim_opcode op
+    ok (i, out1)
   | ssa.PrimOp.Cmp c =>
-    let code ←
-      match c with
-      | ssa.CmpOp.EqExact => ok 0#u32
-      | ssa.CmpOp.NeExact => ok 1#u32
-      | ssa.CmpOp.Eq => ok 2#u32
-      | ssa.CmpOp.Ne => ok 3#u32
-      | ssa.CmpOp.Lt => ok 4#u32
-      | ssa.CmpOp.Ge => ok 5#u32
-    let out1 ← encode.put_u32 out code
-    ok (7#u32, out1)
-  | ssa.PrimOp.HasMapFields => ok (8#u32, out)
+    let i ← ssa.cmp_op_code c
+    let out1 ← encode.put_u32 out i
+    let i1 ← ssa.prim_opcode op
+    ok (i1, out1)
+  | ssa.PrimOp.HasMapFields =>
+    let i ← ssa.prim_opcode ssa.PrimOp.HasMapFields
+    ok (i, out)
   | ssa.PrimOp.TupleSetElement idx =>
     let out1 ← encode.put_u32 out idx
-    ok (9#u32, out1)
+    let i ← ssa.prim_opcode op
+    ok (i, out1)
   | ssa.PrimOp.UpdateRecord size idxs inplace =>
     let out1 ← encode.put_u32 out size
     if inplace
@@ -1716,15 +2009,23 @@ def encode.serialize_prim
       let out2 ← encode.put_u32 out1 1#u32
       let s := alloc.vec.Vec.deref idxs
       let out3 ← encode.put_vec_u32 out2 s
-      ok (10#u32, out3)
+      let i ← ssa.prim_opcode op
+      ok (i, out3)
     else
       let out2 ← encode.put_u32 out1 0#u32
       let s := alloc.vec.Vec.deref idxs
       let out3 ← encode.put_vec_u32 out2 s
-      ok (10#u32, out3)
-  | ssa.PrimOp.MapGetElements => ok (11#u32, out)
-  | ssa.PrimOp.MapPutAssoc => ok (12#u32, out)
-  | ssa.PrimOp.MapPutExact => ok (13#u32, out)
+      let i ← ssa.prim_opcode op
+      ok (i, out3)
+  | ssa.PrimOp.MapGetElements =>
+    let i ← ssa.prim_opcode ssa.PrimOp.MapGetElements
+    ok (i, out)
+  | ssa.PrimOp.MapPutAssoc =>
+    let i ← ssa.prim_opcode ssa.PrimOp.MapPutAssoc
+    ok (i, out)
+  | ssa.PrimOp.MapPutExact =>
+    let i ← ssa.prim_opcode ssa.PrimOp.MapPutExact
+    ok (i, out)
   | ssa.PrimOp.PutRecord record create keys =>
     let out1 ← encode.put_record_ref out record
     if create
@@ -1732,108 +2033,178 @@ def encode.serialize_prim
       let out2 ← encode.put_u32 out1 1#u32
       let s := alloc.vec.Vec.deref keys
       let out3 ← encode.put_vec_u32 out2 s
-      ok (14#u32, out3)
+      let i ← ssa.prim_opcode op
+      ok (i, out3)
     else
       let out2 ← encode.put_u32 out1 0#u32
       let s := alloc.vec.Vec.deref keys
       let out3 ← encode.put_vec_u32 out2 s
-      ok (14#u32, out3)
+      let i ← ssa.prim_opcode op
+      ok (i, out3)
   | ssa.PrimOp.GetRecordElements keys =>
     let s := alloc.vec.Vec.deref keys
     let out1 ← encode.put_vec_u32 out s
-    ok (15#u32, out1)
+    let i ← ssa.prim_opcode op
+    ok (i, out1)
   | ssa.PrimOp.GetRecordField record field =>
     let out1 ← encode.put_record_ref out record
     let out2 ← encode.put_u32 out1 field
-    ok (16#u32, out2)
-  | ssa.PrimOp.GetException => ok (encode.PRIM_GET_EXCEPTION, out)
-  | ssa.PrimOp.CatchValue => ok (encode.PRIM_CATCH_VALUE, out)
-  | ssa.PrimOp.BuildStacktrace => ok (20#u32, out)
-  | ssa.PrimOp.RawRaise => ok (21#u32, out)
-  | ssa.PrimOp.ReRaise => ok (22#u32, out)
+    let i ← ssa.prim_opcode op
+    ok (i, out2)
+  | ssa.PrimOp.GetException =>
+    let i ← ssa.prim_opcode ssa.PrimOp.GetException
+    ok (i, out)
+  | ssa.PrimOp.CatchValue =>
+    let i ← ssa.prim_opcode ssa.PrimOp.CatchValue
+    ok (i, out)
+  | ssa.PrimOp.BuildStacktrace =>
+    let i ← ssa.prim_opcode ssa.PrimOp.BuildStacktrace
+    ok (i, out)
+  | ssa.PrimOp.RawRaise =>
+    let i ← ssa.prim_opcode ssa.PrimOp.RawRaise
+    ok (i, out)
+  | ssa.PrimOp.ReRaise =>
+    let i ← ssa.prim_opcode ssa.PrimOp.ReRaise
+    ok (i, out)
   | ssa.PrimOp.Raise «class» =>
     let out1 ← encode.put_u64 out «class»
-    ok (23#u32, out1)
-  | ssa.PrimOp.FloatFromTerm => ok (24#u32, out)
-  | ssa.PrimOp.FloatUnbox => ok (25#u32, out)
-  | ssa.PrimOp.FloatBox => ok (26#u32, out)
+    let i ← ssa.prim_opcode op
+    ok (i, out1)
+  | ssa.PrimOp.FloatFromTerm =>
+    let i ← ssa.prim_opcode ssa.PrimOp.FloatFromTerm
+    ok (i, out)
+  | ssa.PrimOp.FloatUnbox =>
+    let i ← ssa.prim_opcode ssa.PrimOp.FloatUnbox
+    ok (i, out)
+  | ssa.PrimOp.FloatBox =>
+    let i ← ssa.prim_opcode ssa.PrimOp.FloatBox
+    ok (i, out)
   | ssa.PrimOp.FloatArith fo =>
-    match fo with
-    | ssa.FloatOp.Add =>
-      let out1 ← encode.put_u32 out 0#u32
-      ok (27#u32, out1)
-    | ssa.FloatOp.Sub =>
-      let out1 ← encode.put_u32 out 1#u32
-      ok (27#u32, out1)
-    | ssa.FloatOp.Mul =>
-      let out1 ← encode.put_u32 out 2#u32
-      ok (27#u32, out1)
-    | ssa.FloatOp.Div =>
-      let out1 ← encode.put_u32 out 3#u32
-      ok (27#u32, out1)
-    | ssa.FloatOp.Neg =>
-      let out1 ← encode.put_u32 out 4#u32
-      ok (27#u32, out1)
-    | ssa.FloatOp.Sqrt => ok (encode.PRIM_OP_CORE_ONLY, out)
-  | ssa.PrimOp.FloatArithUnchecked _ => ok (encode.PRIM_OP_CORE_ONLY, out)
-  | ssa.PrimOp.FloatCmp _ => ok (encode.PRIM_OP_CORE_ONLY, out)
-  | ssa.PrimOp.FloatTrunc _ _ => ok (encode.PRIM_OP_CORE_ONLY, out)
-  | ssa.PrimOp.IntBitOp _ => ok (encode.PRIM_OP_CORE_ONLY, out)
-  | ssa.PrimOp.Bif _ _ _ => ok (encode.PRIM_OP_CORE_ONLY, out)
-  | ssa.PrimOp.CheckTimeout => ok (28#u32, out)
-  | ssa.PrimOp.RecvNext => ok (29#u32, out)
-  | ssa.PrimOp.RecvTimeout => ok (30#u32, out)
-  | ssa.PrimOp.RecvMarkerReserve => ok (31#u32, out)
-  | ssa.PrimOp.RecvMarkerBind => ok (32#u32, out)
-  | ssa.PrimOp.RecvMarkerUse => ok (33#u32, out)
-  | ssa.PrimOp.RecvMarkerClear => ok (34#u32, out)
-  | ssa.PrimOp.BsStartMatch => ok (35#u32, out)
-  | ssa.PrimOp.BsGetPosition => ok (36#u32, out)
-  | ssa.PrimOp.BsSetPosition => ok (37#u32, out)
-  | ssa.PrimOp.BsGetTail => ok (38#u32, out)
+    let out1 ←
+      match fo with
+      | ssa.FloatOp.Add =>
+        do
+        let i ← ssa.float_op_code ssa.FloatOp.Add
+        encode.put_u32 out i
+      | ssa.FloatOp.Sub =>
+        do
+        let i ← ssa.float_op_code ssa.FloatOp.Sub
+        encode.put_u32 out i
+      | ssa.FloatOp.Mul =>
+        do
+        let i ← ssa.float_op_code ssa.FloatOp.Mul
+        encode.put_u32 out i
+      | ssa.FloatOp.Div =>
+        do
+        let i ← ssa.float_op_code ssa.FloatOp.Div
+        encode.put_u32 out i
+      | ssa.FloatOp.Neg =>
+        do
+        let i ← ssa.float_op_code ssa.FloatOp.Neg
+        encode.put_u32 out i
+      | ssa.FloatOp.Sqrt => ok out
+    let i ← ssa.prim_opcode op
+    ok (i, out1)
+  | ssa.PrimOp.FloatArithUnchecked _ =>
+    let i ← ssa.prim_opcode op
+    ok (i, out)
+  | ssa.PrimOp.FloatCmp _ => let i ← ssa.prim_opcode op
+                             ok (i, out)
+  | ssa.PrimOp.FloatTrunc _ _ => let i ← ssa.prim_opcode op
+                                 ok (i, out)
+  | ssa.PrimOp.IntBitOp _ => let i ← ssa.prim_opcode op
+                             ok (i, out)
+  | ssa.PrimOp.Bif _ _ _ => let i ← ssa.prim_opcode op
+                            ok (i, out)
+  | ssa.PrimOp.CheckTimeout =>
+    let i ← ssa.prim_opcode ssa.PrimOp.CheckTimeout
+    ok (i, out)
+  | ssa.PrimOp.RecvNext =>
+    let i ← ssa.prim_opcode ssa.PrimOp.RecvNext
+    ok (i, out)
+  | ssa.PrimOp.RecvTimeout =>
+    let i ← ssa.prim_opcode ssa.PrimOp.RecvTimeout
+    ok (i, out)
+  | ssa.PrimOp.RecvMarkerReserve =>
+    let i ← ssa.prim_opcode ssa.PrimOp.RecvMarkerReserve
+    ok (i, out)
+  | ssa.PrimOp.RecvMarkerBind =>
+    let i ← ssa.prim_opcode ssa.PrimOp.RecvMarkerBind
+    ok (i, out)
+  | ssa.PrimOp.RecvMarkerUse =>
+    let i ← ssa.prim_opcode ssa.PrimOp.RecvMarkerUse
+    ok (i, out)
+  | ssa.PrimOp.RecvMarkerClear =>
+    let i ← ssa.prim_opcode ssa.PrimOp.RecvMarkerClear
+    ok (i, out)
+  | ssa.PrimOp.BsStartMatch =>
+    let i ← ssa.prim_opcode ssa.PrimOp.BsStartMatch
+    ok (i, out)
+  | ssa.PrimOp.BsGetPosition =>
+    let i ← ssa.prim_opcode ssa.PrimOp.BsGetPosition
+    ok (i, out)
+  | ssa.PrimOp.BsSetPosition =>
+    let i ← ssa.prim_opcode ssa.PrimOp.BsSetPosition
+    ok (i, out)
+  | ssa.PrimOp.BsGetTail =>
+    let i ← ssa.prim_opcode ssa.PrimOp.BsGetTail
+    ok (i, out)
   | ssa.PrimOp.BsTestTail bits =>
     let out1 ← encode.put_u64 out bits
-    ok (39#u32, out1)
+    let i ← ssa.prim_opcode op
+    ok (i, out1)
   | ssa.PrimOp.BsTestUnit unit =>
     let out1 ← encode.put_u32 out unit
-    ok (40#u32, out1)
+    let i ← ssa.prim_opcode op
+    ok (i, out1)
   | ssa.PrimOp.BsEnsureAtLeast bits unit =>
     let out1 ← encode.put_u64 out bits
     let out2 ← encode.put_u32 out1 unit
-    ok (41#u32, out2)
+    let i ← ssa.prim_opcode op
+    ok (i, out2)
   | ssa.PrimOp.BsEnsureExactly bits =>
     let out1 ← encode.put_u64 out bits
-    ok (42#u32, out1)
+    let i ← ssa.prim_opcode op
+    ok (i, out1)
   | ssa.PrimOp.BsMatchString bits bytes =>
     let out1 ← encode.put_u64 out bits
     let s := alloc.vec.Vec.deref bytes
     let out2 ← encode.put_bytes_padded out1 s
-    ok (43#u32, out2)
+    let i ← ssa.prim_opcode op
+    ok (i, out2)
   | ssa.PrimOp.BsEqual bits value =>
     let out1 ← encode.put_u32 out bits
     let out2 ← encode.put_u64 out1 value
-    ok (44#u32, out2)
+    let i ← ssa.prim_opcode op
+    ok (i, out2)
   | ssa.PrimOp.BsGet kind unit flags =>
     let i ← encode.bs_kind_code kind
     let out1 ← encode.put_u32 out i
     let out2 ← encode.put_u32 out1 unit
     let out3 ← encode.put_u32 out2 flags
-    ok (45#u32, out3)
+    let i1 ← ssa.prim_opcode op
+    ok (i1, out3)
   | ssa.PrimOp.BsSkip kind unit flags =>
     let i ← encode.bs_kind_code kind
     let out1 ← encode.put_u32 out i
     let out2 ← encode.put_u32 out1 unit
     let out3 ← encode.put_u32 out2 flags
-    ok (46#u32, out3)
-  | ssa.PrimOp.BsInitWritable => ok (47#u32, out)
+    let i1 ← ssa.prim_opcode op
+    ok (i1, out3)
+  | ssa.PrimOp.BsInitWritable =>
+    let i ← ssa.prim_opcode ssa.PrimOp.BsInitWritable
+    ok (i, out)
   | ssa.PrimOp.BsCreateBin unit segments =>
     let out1 ← encode.put_u32 out unit
     let i := alloc.vec.Vec.len segments
     let i1 ← lift (UScalar.cast .U32 i)
     let out2 ← encode.put_u32 out1 i1
     let out3 ← encode.serialize_prim_loop segments out2 0#usize
-    ok (48#u32, out3)
-  | ssa.PrimOp.NifStart => ok (49#u32, out)
+    let i2 ← ssa.prim_opcode op
+    ok (i2, out3)
+  | ssa.PrimOp.NifStart =>
+    let i ← ssa.prim_opcode ssa.PrimOp.NifStart
+    ok (i, out)
 
 /-- [beamc_core::encode::payload_free_prim_opcode]:
     Source: 'crates/beamc-core/src/encode/mod.rs' -/
@@ -1843,7 +2214,7 @@ def encode.payload_free_prim_opcode
   let b ← alloc.vec.Vec.is_empty buf
   if b
   then
-    if opcode != encode.PRIM_OP_CORE_ONLY
+    if opcode != ssa.PRIM_OP_CORE_ONLY
     then
       let i ← lift (core.convert.num.FromU32U16.from core.num.U16.MAX)
       if opcode <= i
@@ -8712,7 +9083,7 @@ def encode.verify.inflate.build_loop1.body
       let i1 ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U16)
           count len
-      let i2 ← I32.Insts.CoreConvertFromU16.from i1
+      let i2 ← lift (UScalar.hcast .I32 i1)
       let left1 ← i - i2
       let ok2 ← if left1 < 0#i32
                   then ok false
@@ -8901,7 +9272,7 @@ def encode.verify.inflate.decode_loop.body
         let i2 ←
           alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U16)
             h.count len
-        let count ← I32.Insts.CoreConvertFromU16.from i2
+        let count ← lift (UScalar.hcast .I32 i2)
         let i3 ← code1 - count
         if i3 < first
         then
@@ -9262,19 +9633,22 @@ def encode.verify.inflate.CL_ORDER : Array Std.U8 19#usize :=
     Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
 @[rust_loop_body]
 def encode.verify.inflate.read_lengths_loop0_loop0.body
-  (ok1 : Bool) (value : Std.U8) (rep : Std.Usize) (lengths : Slice Std.U8)
-  («at» : Std.Usize) (k : Std.Usize) :
-  Result (ControlFlow ((Slice Std.U8) × Std.Usize × Std.Usize) ((Slice
-    Std.U8) × Std.Usize))
+  (ok1 : Bool) (value : Std.U8) (rep : Std.Usize)
+  (lengths : alloc.vec.Vec Std.U8) («at» : Std.Usize) (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U8) × Std.Usize × Std.Usize)
+    ((alloc.vec.Vec Std.U8) × Std.Usize))
   := do
   if ok1
   then
     if k < rep
     then
-      let s ← Slice.update lengths «at» value
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U8)
+          lengths «at»
       let at1 ← «at» + 1#usize
       let k1 ← k + 1#usize
-      ok (cont (s, at1, k1))
+      let lengths1 := index_mut_back value
+      ok (cont (lengths1, at1, k1))
     else ok (done (lengths, «at»))
   else ok (done (lengths, «at»))
 
@@ -9282,9 +9656,9 @@ def encode.verify.inflate.read_lengths_loop0_loop0.body
     Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
 @[rust_loop]
 def encode.verify.inflate.read_lengths_loop0_loop0
-  (lengths : Slice Std.U8) («at» : Std.Usize) (ok1 : Bool) (value : Std.U8)
-  (rep : Std.Usize) (k : Std.Usize) :
-  Result ((Slice Std.U8) × Std.Usize)
+  (lengths : alloc.vec.Vec Std.U8) («at» : Std.Usize) (ok1 : Bool)
+  (value : Std.U8) (rep : Std.Usize) (k : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U8) × Std.Usize)
   := do
   loop
     (fun (lengths1, at1, k1) =>
@@ -9297,12 +9671,13 @@ def encode.verify.inflate.read_lengths_loop0_loop0
 @[rust_loop_body]
 def encode.verify.inflate.read_lengths_loop0.body
   (input : Slice Std.U8) (lencode : encode.verify.inflate.Huffman)
-  (b : encode.verify.inflate.Bits) (lengths : Slice Std.U8)
+  (b : encode.verify.inflate.Bits) (lengths : alloc.vec.Vec Std.U8)
   («at» : Std.Usize) (ok1 : Bool) :
-  Result (ControlFlow (encode.verify.inflate.Bits × (Slice Std.U8) ×
-    Std.Usize × Bool) (encode.verify.inflate.Bits × (Slice Std.U8) × Bool))
+  Result (ControlFlow (encode.verify.inflate.Bits × (alloc.vec.Vec Std.U8) ×
+    Std.Usize × Bool) (encode.verify.inflate.Bits × (alloc.vec.Vec Std.U8) ×
+    Bool))
   := do
-  let i := Slice.len lengths
+  let i := alloc.vec.Vec.len lengths
   if «at» < i
   then
     if ok1
@@ -9313,10 +9688,13 @@ def encode.verify.inflate.read_lengths_loop0.body
       | some sym =>
         if sym < 16#u16
         then
+          let (_, index_mut_back) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              Std.U8) lengths «at»
           let i1 ← lift (UScalar.cast .U8 sym)
-          let s ← Slice.update lengths «at» i1
           let at1 ← «at» + 1#usize
-          ok (cont (b1, s, at1, ok1))
+          let lengths1 := index_mut_back i1
+          ok (cont (b1, lengths1, at1, ok1))
         else
           let (b2, ok2, value, rep) ←
             if sym = 16#u16
@@ -9326,7 +9704,9 @@ def encode.verify.inflate.read_lengths_loop0.body
               else
                 do
                 let i1 ← «at» - 1#usize
-                let i2 ← Slice.index_usize lengths i1
+                let i2 ←
+                  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                    Std.U8) lengths i1
                 let (i3, b3) ← encode.verify.inflate.get_bits input b1 2#u32
                 let i4 ← lift (UScalar.cast .Usize i3)
                 let i5 ← 3#usize + i4
@@ -9351,7 +9731,7 @@ def encode.verify.inflate.read_lengths_loop0.body
                   ok (b4, i4)
               ok (b3, ok1, 0#u8, i1)
           let i1 ← «at» + rep
-          let i2 := Slice.len lengths
+          let i2 := alloc.vec.Vec.len lengths
           let ok3 ← if i1 > i2
                       then ok false
                       else ok ok2
@@ -9367,9 +9747,9 @@ def encode.verify.inflate.read_lengths_loop0.body
 @[rust_loop]
 def encode.verify.inflate.read_lengths_loop0
   (input : Slice Std.U8) (b : encode.verify.inflate.Bits)
-  (lencode : encode.verify.inflate.Huffman) (lengths : Slice Std.U8)
+  (lencode : encode.verify.inflate.Huffman) (lengths : alloc.vec.Vec Std.U8)
   («at» : Std.Usize) (ok1 : Bool) :
-  Result (encode.verify.inflate.Bits × (Slice Std.U8) × Bool)
+  Result (encode.verify.inflate.Bits × (alloc.vec.Vec Std.U8) × Bool)
   := do
   loop
     (fun (b1, lengths1, at1, ok2) =>
@@ -9381,8 +9761,8 @@ def encode.verify.inflate.read_lengths_loop0
     Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
 def encode.verify.inflate.read_lengths
   (input : Slice Std.U8) (b : encode.verify.inflate.Bits)
-  (lencode : encode.verify.inflate.Huffman) (lengths : Slice Std.U8) :
-  Result (Bool × encode.verify.inflate.Bits × (Slice Std.U8))
+  (lencode : encode.verify.inflate.Huffman) (lengths : alloc.vec.Vec Std.U8) :
+  Result (Bool × encode.verify.inflate.Bits × (alloc.vec.Vec Std.U8))
   := do
   let (b1, lengths1, ok1) ←
     encode.verify.inflate.read_lengths_loop0 input b lencode lengths 0#usize
@@ -9514,12 +9894,10 @@ def encode.verify.inflate.dynamic_tables
           let lengths ←
             alloc.vec.Vec.resize core.clone.CloneU8 (alloc.vec.Vec.new Std.U8)
               i6 0#u8
-          let (s1, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut lengths)
-          let (ok1, b5, s2) ←
-            encode.verify.inflate.read_lengths input b4 val s1
+          let (ok1, b5, lengths1) ←
+            encode.verify.inflate.read_lengths input b4 val lengths
           if ok1
           then
-            let lengths1 := deref_mut_back s2
             let i7 ←
               alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
                 Std.U8) lengths1 256#usize
@@ -9530,13 +9908,13 @@ def encode.verify.inflate.dynamic_tables
                 encode.verify.inflate.dynamic_tables_loop1 nlen ndist 0#usize
                   lengths1 (alloc.vec.Vec.new Std.U8) (alloc.vec.Vec.new
                   Std.U8)
-              let s3 := alloc.vec.Vec.deref lit_l
+              let s1 := alloc.vec.Vec.deref lit_l
               let o1 ←
-                encode.verify.inflate.build s3
+                encode.verify.inflate.build s1
                   encode.verify.inflate.LENS_OR_DISTS
-              let s4 := alloc.vec.Vec.deref dist_l
+              let s2 := alloc.vec.Vec.deref dist_l
               let o2 ←
-                encode.verify.inflate.build s4
+                encode.verify.inflate.build s2
                   encode.verify.inflate.LENS_OR_DISTS
               match o1 with
               | none => ok (none, b5)
@@ -9759,12 +10137,11 @@ def encode.verify.inflate.adler32 (data : Slice Std.U8) : Result Std.U32 := do
   let i ← s <<< 16#i32
   ok (i ||| a)
 
-/-- [beamc_core::encode::verify::inflate::inflate_zlib]:
-    Source: 'crates/beamc-core/src/encode/verify/inflate.rs'
-    Visibility: public -/
-def encode.verify.inflate.inflate_zlib
-  (input : Slice Std.U8) (max_out : Std.Usize) :
-  Result (Option (alloc.vec.Vec Std.U8))
+/-- [beamc_core::encode::verify::inflate::inflate_zlib_prefix]:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+def encode.verify.inflate.inflate_zlib_prefix
+  (input : Slice Std.U8) (max_out : Std.Usize) (enforce_cinfo_window : Bool) :
+  Result (Option ((alloc.vec.Vec Std.U8) × Std.Usize))
   := do
   let i := Slice.len input
   if i < 6#usize
@@ -9792,44 +10169,68 @@ def encode.verify.inflate.inflate_zlib
           if i8 != 0#u32
           then ok none
           else
-            let i9 ← i4 + 8#u32
-            let i10 ← 1#usize <<< i9
+            let window ←
+              if enforce_cinfo_window
+              then do
+                   let i9 ← i4 + 8#u32
+                   1#usize <<< i9
+              else ok 32768#usize
             let o ←
-              encode.verify.inflate.inflate_raw input 2#usize max_out i10
+              encode.verify.inflate.inflate_raw input 2#usize max_out window
             let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
             match cf with
             | core.ops.control_flow.ControlFlow.Continue val =>
               let (out, «end») := val
-              let i11 ← «end» + 4#usize
-              let i12 := Slice.len input
-              if i11 != i12
+              let i9 ← «end» + 4#usize
+              let i10 := Slice.len input
+              if i9 > i10
               then ok none
               else
-                let i13 ← Slice.index_usize input «end»
-                let i14 ← lift (core.convert.num.FromU32U8.from i13)
-                let i15 ← i14 <<< 24#i32
-                let i16 ← «end» + 1#usize
-                let i17 ← Slice.index_usize input i16
-                let i18 ← lift (core.convert.num.FromU32U8.from i17)
-                let i19 ← i18 <<< 16#i32
-                let i20 ← lift (i15 ||| i19)
-                let i21 ← «end» + 2#usize
-                let i22 ← Slice.index_usize input i21
-                let i23 ← lift (core.convert.num.FromU32U8.from i22)
-                let i24 ← i23 <<< 8#i32
-                let i25 ← lift (i20 ||| i24)
-                let i26 ← «end» + 3#usize
-                let i27 ← Slice.index_usize input i26
-                let i28 ← lift (core.convert.num.FromU32U8.from i27)
-                let want ← lift (i25 ||| i28)
+                let i11 ← Slice.index_usize input «end»
+                let i12 ← lift (core.convert.num.FromU32U8.from i11)
+                let i13 ← i12 <<< 24#i32
+                let i14 ← «end» + 1#usize
+                let i15 ← Slice.index_usize input i14
+                let i16 ← lift (core.convert.num.FromU32U8.from i15)
+                let i17 ← i16 <<< 16#i32
+                let i18 ← lift (i13 ||| i17)
+                let i19 ← «end» + 2#usize
+                let i20 ← Slice.index_usize input i19
+                let i21 ← lift (core.convert.num.FromU32U8.from i20)
+                let i22 ← i21 <<< 8#i32
+                let i23 ← lift (i18 ||| i22)
+                let i24 ← «end» + 3#usize
+                let i25 ← Slice.index_usize input i24
+                let i26 ← lift (core.convert.num.FromU32U8.from i25)
+                let want ← lift (i23 ||| i26)
                 let s := alloc.vec.Vec.deref out
-                let i29 ← encode.verify.inflate.adler32 s
-                if want = i29
-                then ok (some out)
+                let i27 ← encode.verify.inflate.adler32 s
+                if want = i27
+                then ok (some (out, i9))
                 else ok none
             | core.ops.control_flow.ControlFlow.Break residual =>
               core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-                (alloc.vec.Vec Std.U8) residual
+                ((alloc.vec.Vec Std.U8) × Std.Usize) residual
+
+/-- [beamc_core::encode::verify::inflate::inflate_zlib]:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs'
+    Visibility: public -/
+def encode.verify.inflate.inflate_zlib
+  (input : Slice Std.U8) (max_out : Std.Usize) :
+  Result (Option (alloc.vec.Vec Std.U8))
+  := do
+  let o ← encode.verify.inflate.inflate_zlib_prefix input max_out true
+  let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let (out, consumed) := val
+    let i := Slice.len input
+    if consumed = i
+    then ok (some out)
+    else ok none
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+      (alloc.vec.Vec Std.U8) residual
 
 /-- [beamc_core::encode::verify::lits::{impl core::clone::Clone for beamc_core::encode::verify::lits::Place}::clone]:
     Source: 'crates/beamc-core/src/encode/verify/lits.rs'
@@ -9993,6 +10394,18 @@ def encode.verify.lits.reloc_is
       encode.RelocKind.Abs64
   ok ((((i = «at») && b) && b1) && (r.addend = 0#i64))
 
+/-- [beamc_core::encode::verify::lits::is_storage_reloc]:
+    Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
+def encode.verify.lits.is_storage_reloc
+  (r : encode.Relocation) («at» : Std.Usize) : Result Bool := do
+  encode.verify.lits.reloc_is r «at» abi_names.tables.LITERAL_STORAGE_SYMBOL
+
+/-- [beamc_core::encode::verify::lits::is_pure_reloc]:
+    Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
+def encode.verify.lits.is_pure_reloc
+  (r : encode.Relocation) («at» : Std.Usize) : Result Bool := do
+  encode.verify.lits.reloc_is r «at» abi_names.tables.PURE_LITERALS_SYMBOL
+
 /-- [beamc_core::encode::verify::lits::STORAGE_BASE]
     Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
 @[global_simps, irreducible]
@@ -10024,7 +10437,7 @@ def encode.verify.lits.relro_relocs_ok
       let r ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
           encode.Relocation) out.relro_relocs 0#usize
-      encode.verify.lits.reloc_is r hb (toStr "beamc_pure_literals")
+      encode.verify.lits.is_pure_reloc r hb
     else ok ok1
   if ok2
   then
@@ -10041,7 +10454,7 @@ def encode.verify.lits.relro_relocs_ok
         let r ←
           alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
             encode.Relocation) out.relro_relocs 1#usize
-        encode.verify.lits.reloc_is r i1 (toStr "beamc_literal_storage")
+        encode.verify.lits.is_storage_reloc r i1
       else ok false
     else ok ok2
   else ok ok2
@@ -10221,13 +10634,19 @@ def encode.verify.lits.ro_words
     let ce ← encode.verify.verr (toStr "literal area truncated")
     ok (core.result.Result.Err ce)
 
+/-- [beamc_core::encode::verify::lits::find_pure]:
+    Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
+def encode.verify.lits.find_pure
+  (out : encode.CompiledProgram) : Result (Option Std.Usize) := do
+  encode.verify.lits.find out abi_names.tables.PURE_LITERALS_SYMBOL
+
 /-- [beamc_core::encode::verify::lits::decode_areas]:
     Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
 def encode.verify.lits.decode_areas
   (out : encode.CompiledProgram) :
   Result (core.result.Result encode.verify.lits.Decoded BeamcCore.Opt.CompileError)
   := do
-  let o ← encode.verify.lits.find out (toStr "beamc_pure_literals")
+  let o ← encode.verify.lits.find_pure out
   match o with
   | none =>
     let ce ← encode.verify.verr (toStr "missing literal area")
@@ -11617,23 +12036,13 @@ def encode.verify.objlits.image_refs
   (img : encode.CompiledProgram) : Result (alloc.vec.Vec String) := do
   encode.verify.objlits.image_refs_loop img (alloc.vec.Vec.new String) 0#usize
 
-/-- [beamc_core::encode::verify::objlits::STORAGE]
-    Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
-@[global_simps, irreducible]
-def encode.verify.objlits.STORAGE : Str := toStr "beamc_literal_storage"
-
-/-- [beamc_core::encode::verify::objlits::PURE]
-    Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
-@[global_simps, irreducible]
-def encode.verify.objlits.PURE : Str := toStr "beamc_pure_literals"
-
 /-- [beamc_core::encode::verify::objlits::area_symbol_kind]:
     Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
 def encode.verify.objlits.area_symbol_kind
   (s : encode.DefinedSymbol) (bss_size : Std.U32) : Result Std.U8 := do
   let b ←
     alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq s.name
-      encode.verify.objlits.PURE
+      abi_names.tables.PURE_LITERALS_SYMBOL
   if b
   then
     let b1 ←
@@ -11659,7 +12068,7 @@ def encode.verify.objlits.area_symbol_kind
     else
       let b2 ←
         alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq s.name
-          encode.verify.objlits.STORAGE
+          abi_names.tables.LITERAL_STORAGE_SYMBOL
       if b2
       then
         let b3 ←
@@ -11836,8 +12245,8 @@ def encode.verify.lits.is_table («name» : Str) : Result Bool := do
               if b6
               then ok true
               else
-                Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr
-                  "beamc_pure_literals")
+                Str.Insts.CoreCmpPartialEqStr.eq «name»
+                  abi_names.tables.PURE_LITERALS_SYMBOL
 
 /-- [beamc_core::encode::verify::lits::symbol_known]:
     Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
@@ -11863,8 +12272,8 @@ def encode.verify.lits.symbol_known
     then ok true
     else
       let b ←
-        alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq s.name (toStr
-          "beamc_literal_storage")
+        alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq s.name
+          abi_names.tables.LITERAL_STORAGE_SYMBOL
       if b
       then
         if s.offset = 0#u32
@@ -13558,7 +13967,7 @@ def encode.verify.lits.check
     let seen ←
       alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new Bool) n
         false
-    let o ← encode.verify.lits.find out (toStr "beamc_pure_literals")
+    let o ← encode.verify.lits.find_pure out
     match o with
     | none =>
       let ce ← encode.verify.verr (toStr "missing literal area")
@@ -21513,7 +21922,7 @@ def encode.verify.objlits.pure_offset
   (p : encode.CompiledProgram) :
   Result (core.result.Result Std.U32 BeamcCore.Opt.CompileError)
   := do
-  let o ← encode.verify.lits.find p encode.verify.objlits.PURE
+  let o ← encode.verify.lits.find_pure p
   match o with
   | none =>
     let ce ← encode.verify.verr (toStr "missing literal area")
@@ -21693,7 +22102,7 @@ def encode.verify.objlits.header_relocs_ok
       let r ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
           encode.Relocation) v1 k0
-      encode.verify.lits.reloc_is r hb (toStr "beamc_pure_literals")
+      encode.verify.lits.is_pure_reloc r hb
     else ok ok1
   if ok2
   then
@@ -21713,7 +22122,7 @@ def encode.verify.objlits.header_relocs_ok
         let r ←
           alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
             encode.Relocation) v1 k1
-        encode.verify.lits.reloc_is r i1 (toStr "beamc_literal_storage")
+        encode.verify.lits.is_storage_reloc r i1
       else ok false
     else ok ok2
   else ok ok2
@@ -21786,12 +22195,14 @@ def encode.verify.objlits.referenced_defined
     Source: 'crates/beamc-core/src/encode/verify/objlits.rs' -/
 def encode.verify.objlits.literal_or_area («name» : Str) : Result Bool := do
   let b ←
-    Str.Insts.CoreCmpPartialEqStr.eq «name» encode.verify.objlits.PURE
+    Str.Insts.CoreCmpPartialEqStr.eq «name»
+      abi_names.tables.PURE_LITERALS_SYMBOL
   if b
   then ok true
   else
     let b1 ←
-      Str.Insts.CoreCmpPartialEqStr.eq «name» encode.verify.objlits.STORAGE
+      Str.Insts.CoreCmpPartialEqStr.eq «name»
+        abi_names.tables.LITERAL_STORAGE_SYMBOL
     if b1
     then ok true
     else

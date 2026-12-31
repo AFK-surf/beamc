@@ -260,7 +260,10 @@ theorem owes_r10 (A : ProgData lowR machR certs sigs envR progR none D W) (g : N
         { index := fun _ h => by cases h
           repr := fun _ _ _ h => by cases h
           ptr := fun _ _ h => by cases h
-          value := fun _ h => by cases h }
+          value := fun _ h => by cases h
+          litTuples := ⟨by change atoms.val.Nodup; decide +kernel,
+            fun litId elems hmem v hval =>
+              collect_lit_tuples_sound (p := progR) (t := none) (A.acc g hg).litTuples_eq litId elems hmem v hval⟩ }
       takes := fun n ht => absurd ht (LitLeaves.not_takesLit_of noLit_r10 (A.acc g hg).mf n)
       stat := fun Es typed lits src => CutStatics.statics_of codeR_eq rfl ids_r10 row (ver_r10 row)
         (CutStatics.rows_of_accepts (A.acc g hg)) raw typed lits src }

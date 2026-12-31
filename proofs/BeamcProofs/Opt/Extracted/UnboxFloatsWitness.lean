@@ -277,7 +277,7 @@ private theorem k_in_edges :
   -- done
   rw [loop.eq_1]
   simp only [show ¬ (2#usize < 2#usize) by decide, ↓reduceIte, bind_ok]
-  rfl
+  simp only [expectedInEdges, opt.ir.ARM_JUMP]
 
 private def expectedKinds : Kinds :=
   alloc.vec.Vec.from [.Lit oneFloatBits, .Param] (by scalar_tac)
@@ -851,7 +851,7 @@ theorem floatPhi_unbox_run :
   unfold opt.unbox.remap_terminator_loop
   rw [loop.eq_1]
   simp only [opt.unbox.remap_terminator_loop.body, k_vec_len1, show (0#usize < 1#usize) by decide,
-    ↓reduceIte, k_vec_idx0, bind_ok, k_prod_cases, opt.ir.arm_args_mut, lift,
+    ↓reduceIte, k_vec_idx0, bind_ok, k_prod_cases, opt.ir.arm_args_mut, opt.ir.ARM_JUMP, lift,
     k_cast_u32_usize 1#u32 1#usize rfl, k_vec_deref, k_slice_idx1, opt.unbox.remap_args, 
     k_vec_with_capacity]
   unfold opt.unbox.remap_args_loop
@@ -1071,7 +1071,7 @@ private def expectedBoxReuseDefs : alloc.vec.Vec opt.cfg.DefSite :=
   alloc.vec.Vec.from [.Instr 0#u32 0#u32, .Instr 0#u32 1#u32, .Param 1#u32 0#u32] (by scalar_tac)
 
 private theorem k_push_all_1 (x : ssa.ValId) (h : [x].length ≤ Usize.max) :
-    opt.ir.push_all (alloc.vec.Vec.from [x] h).deref (alloc.vec.Vec.from ([] : List ssa.ValId) h_len0) =
+    opt.ir.push_all (alloc.vec.Vec.from ([] : List ssa.ValId) h_len0) (alloc.vec.Vec.from [x] h).deref =
       ok (alloc.vec.Vec.from [x] (h_len1 x)) := by
   unfold opt.ir.push_all opt.ir.push_all_loop
   rw [loop.eq_1]
@@ -1173,7 +1173,7 @@ private theorem k_boxReuse_in_edges :
     bind_ok, k_add_usize 1#usize 1#usize 2#usize rfl]
   rw [loop.eq_1]
   simp only [show ¬ (2#usize < 2#usize) by decide, ↓reduceIte, bind_ok]
-  rfl
+  simp only [expectedInEdges, opt.ir.ARM_JUMP]
 
 private theorem k_boxReuse_all_succs : opt.cfg.all_succs floatBoxReuseFn = ok expectedSuccs := by
   unfold opt.cfg.all_succs opt.cfg.Dedup.new
@@ -1465,7 +1465,7 @@ theorem floatBoxReuse_unbox_run :
   unfold opt.unbox.remap_terminator_loop
   rw [loop.eq_1]
   simp only [opt.unbox.remap_terminator_loop.body, k_vec_len1, show (0#usize < 1#usize) by decide,
-    ↓reduceIte, k_vec_idx0, bind_ok, k_prod_cases, opt.ir.arm_args_mut, lift,
+    ↓reduceIte, k_vec_idx0, bind_ok, k_prod_cases, opt.ir.arm_args_mut, opt.ir.ARM_JUMP, lift,
     k_cast_u32_usize 1#u32 1#usize rfl, k_vec_deref, k_slice_idx1, opt.unbox.remap_args, k_vec_with_capacity]
   unfold opt.unbox.remap_args_loop
   rw [loop.eq_1]

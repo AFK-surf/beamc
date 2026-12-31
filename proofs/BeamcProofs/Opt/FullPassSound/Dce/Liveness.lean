@@ -75,7 +75,7 @@ private theorem reference_arm_args {term : ssa.SsaTerm} {arm : U32} {dest : ssa.
   cases term <;> simp [referenceArms] at listed
   · obtain ⟨rfl, _, rfl⟩ := listed
     simp [opt.ir.arm_args]
-  · have distinct : opt.ir.ARM_ELSE ≠ opt.ir.ARM_THEN := by simp [opt.ir.ARM_ELSE, opt.ir.ARM_THEN]
+  · have distinct : opt.ir.ARM_ELSE ≠ opt.ir.ARM_THEN := by simp [opt.ir.ARM_ELSE, opt.ir.ARM_THEN, ssa.TERM_ARM_ELSE, ssa.TERM_ARM_THEN]
     rcases listed with ⟨rfl, _, rfl⟩ | ⟨rfl, _, rfl⟩
     · simp [opt.ir.arm_args]
     · simp [opt.ir.arm_args, distinct]
