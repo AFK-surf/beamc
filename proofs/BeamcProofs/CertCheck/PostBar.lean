@@ -2693,7 +2693,7 @@ theorem srcRows_absPrefix {X : CutCtx World} {pi : Std.Usize} {b0 : Nat}
   obtain ⟨hpc, hpx, hbody⟩ := hrows
   rcases hbody with ⟨-, -, -, rfl, rfl⟩ | ⟨arB, psB, wB, out, bi, hch, -, hrest⟩
   · exact List.prefix_refl _
-  have hblk_pre : ∀ {x y : BState} {bu : Std.Usize} {fr : Bool} {len : Std.Usize},
+  have hblk_pre : ∀ {x y : BState} {bu : Std.Usize} {fr : Std.U32} {len : Std.Usize},
       Relation.ReflTransGen (ContStep (blkBody X.f X.cert.paths.val[pi.val] bu fr len)) x y →
       y.1.overflow = false →
       (BeamcProofs.SsaSym.Ext.absArena y.1).length < BeamcProofs.SsaSym.NONE →
