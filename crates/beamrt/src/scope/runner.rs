@@ -333,7 +333,7 @@ impl Runner {
         let has_timer = armed();
         if had_timer != has_timer {
             let bytes = size_of::<scheduler::TimerNode>() as i64;
-            self.scope.account().line().add_other(if has_timer { bytes } else { -bytes });
+            self.scope.account().line().post(if has_timer { bytes } else { -bytes });
         }
         #[cfg(all(test, not(target_arch = "wasm32")))]
         self.scope.island().longest_turn.fetch_max(thread_cpu_ns() - before, Ordering::Relaxed);

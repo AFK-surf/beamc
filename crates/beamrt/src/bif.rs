@@ -688,6 +688,15 @@ fn b_element(_: &mut Process, a: &[Eterm]) -> BifResult {
     }
     Ok(e[i - 1])
 }
+/// `system_limit` when neither the heap of `p` nor the scope has room for a tuple of `n` elements:
+/// it is made in one go, before the scope is looked at again.
+fn tuple_room(p: &Process, n: usize) -> Result<(), Exc> {
+    let words = n + 1;
+    match words <= crate::scope::WIDE || words <= p.free_words() || crate::scope::has_room(8 * words) {
+        true => Ok(()),
+        false => Err(Exc::system_limit()),
+    }
+}
 fn b_setelement(p: &mut Process, a: &[Eterm]) -> BifResult {
     let i = as_usize(a[0])?;
     if !a[1].is_tuple() {
@@ -696,6 +705,7 @@ fn b_setelement(p: &mut Process, a: &[Eterm]) -> BifResult {
     if i == 0 || i > a[1].tuple_elems().len() {
         return Err(Exc::badarg());
     }
+    tuple_room(p, a[1].tuple_elems().len())?;
     Ok(heap::copy_tuple_with(p, a[1], Some((i - 1, a[2])), None))
 }
 fn b_tuple_size(_: &mut Process, a: &[Eterm]) -> BifResult {
@@ -780,6 +790,7 @@ fn b_list_to_tuple(p: &mut Process, a: &[Eterm]) -> BifResult {
         if !state.list.is_nil() {
             return Err(Exc::badarg());
         }
+        tuple_room(p, state.count)?;
         state.tuple = Some(heap::TupleBuilder::new(p, state.count));
         state.list = a[0];
     }
@@ -808,9 +819,7 @@ fn b_make_tuple(p: &mut Process, a: &[Eterm]) -> BifResult {
         if n > MAX_TUPLE_ARITY {
             return Err(Exc::badarg());
         }
-        if n > crate::scope::WIDE && !crate::scope::has_room(8 * n) {
-            return Err(Exc::system_limit());
-        }
+        tuple_room(p, n)?;
         MakeTupleState {
             tuple: heap::TupleBuilder::new(p, n),
             init: a.get(2).copied().unwrap_or(Eterm::NIL),
@@ -849,6 +858,7 @@ fn b_append_element(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[0].is_tuple() || a[0].tuple_elems().len() >= MAX_TUPLE_ARITY {
         return Err(Exc::badarg());
     }
+    tuple_room(p, a[0].tuple_elems().len() + 1)?;
     Ok(heap::copy_tuple_with(p, a[0], None, Some(a[1])))
 }
 

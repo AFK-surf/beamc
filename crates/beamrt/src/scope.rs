@@ -25,7 +25,7 @@ mod runner;
 pub(crate) use runner::runner_entry;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use runner::step;
-pub(crate) use border::{down, is_loan, received, refuse_foreign, send, unwatch, watch};
+pub(crate) use border::{down, enters_queue, is_loan, left_queue, received, refuse_foreign, send, unwatch, watch};
 pub(crate) use meter::{admit, admit_sort, crowd, has_room, is_admitted, is_counted, pass, pass_bytes, pass_wide, Free, Meter, Walk, CROWD, LONG_BYTES, WIDE, WIDE_BYTES};
 pub(crate) use runner::Runner;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -172,7 +172,7 @@ impl Scope {
     /// A scope for the modules of Island `runs` that may hold `limit` bytes.
     fn limited(runs: u32, limit: u64) -> Arc<Self> {
         let scopes = &runtime().scopes;
-        let account = Arc::new(Account::for_scope(limit));
+        let account = Account::for_scope(limit);
         let _in = account::switch(Some(&account));
         let scope = Arc::new_cyclic(|me| Self {
             priority_base: PRIORITIES as u8,
@@ -714,7 +714,7 @@ mod allocation_tests {
             crate::atom::try_intern(name).unwrap();
         }
         let before_transfer = owner.live_allocations();
-        staged.transfer(|_| {});
+        staged.transfer(|_| 0);
         assert_eq!(owner.live_allocations(), before_transfer, "transfer registered addresses that had already been freed");
         assert_eq!((after_decode.0, after_decode.1), (staged_bytes, staged_blocks));
         assert_eq!(before_transfer.1 - start_blocks, names.len() + 2);

@@ -1671,11 +1671,18 @@ pub fn binary_encode_unsigned(p: &mut Process, x: &[Eterm]) -> BifResult {
 pub fn binary_decode_unsigned(p: &mut Process, x: &[Eterm]) -> BifResult {
     let little = endianness(x.get(1))?;
     let bytes = bin_bytes(x[0])?;
-    let mut le = bytes.into_owned();
+    charge(p, bytes.len());
+    let used = match little {
+        true => &bytes[..bytes.iter().rposition(|&b| b != 0).map_or(0, |last| last + 1)],
+        false => &bytes[bytes.iter().position(|&b| b != 0).unwrap_or(bytes.len())..],
+    };
+    if used.len() > crate::bignum::BIG_ARITY_MAX * 8 || used.len() > scope::WIDE_BYTES && !scope::has_room(used.len()) {
+        return Err(Exc::system_limit());
+    }
+    let mut le = used.to_vec();
     if !little {
         le.reverse();
     }
-    charge(p, le.len());
     crate::bignum::from_twos_complement_le(p, &le, le.len() as u64 * 8, false)
         .ok_or_else(Exc::system_limit)
 }
@@ -2533,6 +2540,9 @@ fn chardata_walk<W: scope::Walk>(t: Eterm, out: &mut Vec<u8>, mut walk: W) -> Re
                         Err(e) => e.valid_up_to(),
                     };
                     if n > 0 {
+                        if !walk.room(binary::growth(out, n)) {
+                            return Err(Exc::badarg());
+                        }
                         out.extend_from_slice(&rem[..n]);
                         cursor.offset += n;
                         continue;
@@ -2542,6 +2552,9 @@ fn chardata_walk<W: scope::Walk>(t: Eterm, out: &mut Vec<u8>, mut walk: W) -> Re
         }
         match cursor.step()? {
             CharStep::Codepoint(cp) => {
+                if !walk.room(binary::growth(out, char::from_u32(cp).map_or(0, char::len_utf8))) {
+                    return Err(Exc::badarg());
+                }
                 encode_cp(out, cp, Enc::Utf8);
             }
             CharStep::Pending => {}

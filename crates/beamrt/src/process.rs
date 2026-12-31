@@ -1327,6 +1327,9 @@ impl TermAlloc for Process {
         self.ctx.set_heap_limit(self.ctx.heap_top());
         self.heap.overflow.alloc_words(words)
     }
+    fn free_words(&self) -> usize {
+        self.heap_free().max(self.heap.overflow.free_words())
+    }
     #[cfg(any(target_arch = "wasm32", test))]
     #[inline]
     fn reserve_bignum(&mut self, max_limbs: usize) -> Option<crate::heap::BignumSlot<'_>> {

@@ -808,7 +808,7 @@ struct SendTimer(scope::Stay);
 
 impl SendTimer {
     fn new(owner: scope::Stay) -> Self {
-        owner.account().line().add_other(size_of::<TimerNode>() as i64);
+        owner.account().line().post(size_of::<TimerNode>() as i64);
         Self(owner)
     }
 }
@@ -817,7 +817,7 @@ impl Drop for SendTimer {
     // Keep the wheel's existing None fast path inlined when dropping a timer.
     #[inline(never)]
     fn drop(&mut self) {
-        self.0.account().line().add_other(-(size_of::<TimerNode>() as i64));
+        self.0.account().line().post(-(size_of::<TimerNode>() as i64));
     }
 }
 
@@ -3413,10 +3413,10 @@ pub fn spawn_rust_ex(
 /// already copied (`x[0..i]`) are GC roots while argument `i` is copied: the `x_extra`
 /// area lives at the bottom of a (possibly reused) process stack, so `x[i..]` may still
 /// hold a previous owner's words.
-fn copy_args(p: &mut Process, args: &[Eterm]) {
+pub(crate) fn copy_args(p: &mut Process, args: &[Eterm]) {
     for (i, a) in args.iter().enumerate().take(abi::CTX_X_MAX_ARGS) {
         p.live_x = i;
-        let Some(need) = heap::copy_words(*a) else {
+        let Some(need) = heap::copy_words(*a, p.heap_free()) else {
             // The scope is ending, and the process never runs.
             p.set_x(i, Eterm::NIL);
             continue;

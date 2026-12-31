@@ -55,7 +55,9 @@ pub(crate) fn scope_info(p: &mut Process, args: &[Eterm]) -> BifResult {
         return Ok(Eterm::UNDEFINED);
     };
     let account = scope.account();
-    let held = [account.used().max(0) as u64, account.peak().max(0) as u64, scope.process_count() as u64];
+    let used = account.used();
+    // (Another thread that has just added to it may not have come to the peak yet.)
+    let held = [used.max(0) as u64, account.peak().max(used).max(0) as u64, scope.process_count() as u64];
     let held = held.map(|n| heap::make_uint(p, n));
     Ok(heap::make_tuple(p, &held))
 }

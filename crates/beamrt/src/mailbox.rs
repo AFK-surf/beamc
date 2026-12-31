@@ -312,6 +312,12 @@ pub(crate) fn signal_bytes_queued() -> i64 {
         (queued * SIGNAL_BYTES as isize) as i64
     })
 }
+
+/// Counts `n` signals more, or less, when this thread next asks: those that another account pays for.
+pub(crate) fn count_signals(n: isize) {
+    NODE_POOL.with_borrow_mut(|pool| pool.taken += n);
+}
+
 /// Bytes of one queued signal.
 pub(crate) const SIGNAL_BYTES: usize = size_of::<Node>();
 
@@ -953,6 +959,20 @@ impl MsgQueue {
     /// fragment stays with the queue, whatever [`Self::data`] says.
     pub(crate) fn push_foreign(&mut self, msg: OwnedTerm, priority: bool) {
         self.foreign = true;
+        if let Some(loan) = msg.frag.loan() {
+            // Its sender pays for the growth, and before the queue grows: a scope that is over its
+            // limit for a moment ends.
+            let more = match self.free_head == NIL && self.nodes.len() == self.nodes.capacity() {
+                true => self.nodes.len(),
+                false => 0,
+            };
+            crate::scope::enters_queue(loan, more * (size_of::<ScanNode>() + size_of::<HeapFrag>()));
+            if more != 0 {
+                debug_assert_eq!(self.frags.capacity(), more);
+                self.nodes.reserve_exact(more);
+                self.frags.reserve_exact(more);
+            }
+        }
         self.push(msg, priority);
     }
 
@@ -1297,12 +1317,24 @@ impl MsgQueue {
         self.markers.len()
     }
 
+    /// The last of the messages there are, for a process that ends; only [`Self::clear`] may follow.
+    /// If others paid for it, the queue shrinks as it grew. The message in the first place that a growth brought is the one
+    /// it grew for, if it was not received: its sender pays for these places no longer than they last.
     pub(crate) fn take_exit_fragment(&mut self) -> Option<HeapFrag> {
-        if self.frags.len() > 2 {
-            self.frags.pop()
-        } else {
-            None
+        if self.frags.len() <= 2 {
+            return None;
         }
+        let frag = self.frags.pop()?;
+        if self.foreign && self.frags.len() <= self.frags.capacity() / 2 {
+            self.nodes.truncate(self.frags.len());
+            self.nodes.shrink_to_fit();
+            self.scan_nodes = self.nodes.as_mut_ptr();
+            self.frags.shrink_to_fit();
+            if let Some(loan) = frag.loan() {
+                crate::scope::left_queue(loan);
+            }
+        }
+        Some(frag)
     }
 
     /// Drains every message (process exit).

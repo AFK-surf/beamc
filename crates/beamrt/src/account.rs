@@ -1,8 +1,10 @@
 //! Memory accounts: what the processes of one [`Scope`](crate::scope::Scope) hold. Every heap
 //! block, off-heap binary and process is counted in the account of the scope whose process
-//! makes it, and taken off in the same account. For a limited scope FailStop also records
-//! Rust allocations by address. A free outside their scope conservatively leaves the charge
-//! until address reuse there or teardown (see [`allocations`]).
+//! makes it, and taken off in the same account. A scope with a limit has slabs and carriers of its
+//! own for its small heap blocks and for binaries of a page to half a mebibyte, and is charged for
+//! these instead (`heap::storage`).
+//! FailStop also records its Rust allocations by address. A free outside their scope conservatively
+//! leaves the charge until address reuse there or teardown (see [`allocations`]).
 //!
 //! An account is one or more lines of counters. A thread writes to one line, whose address it
 //! keeps ([`LINE`], set when it enters a scope), so counting costs the same in every scope: the
@@ -13,41 +15,13 @@ use crate::pad::{stripe, CachePadded, STRIPES};
 use std::cell::Cell;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+#[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+use crate::heap::storage::Storage;
 pub(crate) mod allocations;
-
-/// Bytes of one kind, and how many of them there may be before the account is looked at as a whole
-/// ([`Line::pass_mark`]).
-struct Gauge {
-    live: AtomicI64,
-    mark: AtomicI64,
-}
-
-impl Gauge {
-    const fn new(mark: i64) -> Self {
-        Self { live: AtomicI64::new(0), mark: AtomicI64::new(mark) }
-    }
-
-    /// Adds `delta` bytes; whether the mark was passed.
-    #[inline]
-    fn grow(&self, delta: i64) -> bool {
-        self.live.fetch_add(delta, Ordering::Relaxed) + delta > self.mark.load(Ordering::Relaxed)
-    }
-
-    /// Adds `delta` bytes that pass no mark: fewer than none, or as many as another account had.
-    #[inline]
-    fn shift(&self, delta: i64) {
-        self.live.fetch_add(delta, Ordering::Relaxed);
-    }
-
-    #[inline]
-    fn live(&self) -> i64 {
-        self.live.load(Ordering::Relaxed)
-    }
-}
 
 /// Counters of one kind of allocation. The live count is `calls - frees`.
 pub(crate) struct Tally {
-    bytes: Gauge,
+    bytes: AtomicI64,
     calls: AtomicU64,
     frees: AtomicU64,
 }
@@ -62,33 +36,32 @@ pub(crate) struct Totals {
 }
 
 impl Tally {
-    pub(crate) const fn new(mark: i64) -> Self {
-        Self { bytes: Gauge::new(mark), calls: AtomicU64::new(0), frees: AtomicU64::new(0) }
+    pub(crate) const fn new() -> Self {
+        Self { bytes: AtomicI64::new(0), calls: AtomicU64::new(0), frees: AtomicU64::new(0) }
     }
 
-    /// Counts an allocation; whether the mark was passed.
     #[inline]
-    pub(crate) fn add(&self, bytes: i64) -> bool {
+    pub(crate) fn add(&self, bytes: i64) {
         self.calls.fetch_add(1, Ordering::Relaxed);
-        self.bytes.grow(bytes)
+        self.shift(bytes);
     }
 
     #[inline]
     pub(crate) fn sub(&self, bytes: i64) {
-        self.bytes.live.fetch_sub(bytes, Ordering::Relaxed);
+        self.shift(-bytes);
         self.frees.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// Adds `delta` bytes to what is live, without a look at the mark.
+    /// Adds `delta` bytes to what is live.
     #[inline]
     pub(crate) fn shift(&self, delta: i64) {
-        self.bytes.shift(delta);
+        self.bytes.fetch_add(delta, Ordering::Relaxed);
     }
 
     pub(crate) fn totals<'a>(tallies: impl Iterator<Item = &'a Tally>) -> Totals {
         let (mut bytes, mut calls, mut frees) = (0i64, 0u64, 0u64);
         for tally in tallies {
-            bytes += tally.bytes.live();
+            bytes += tally.bytes.load(Ordering::Relaxed);
             calls += tally.calls.load(Ordering::Relaxed);
             frees += tally.frees.load(Ordering::Relaxed);
         }
@@ -100,65 +73,75 @@ impl Tally {
 /// touches.
 #[repr(C)]
 pub(crate) struct Line {
+    /// What there is of these two kinds, for who asks. No limit is held against it.
     blocks: Tally,
     binaries: Tally,
-    /// Bytes that are in neither: process records and stacks, and what only accounts with a
-    /// limit are charged for (the runtime's own structures).
-    other: Gauge,
-    spawned: AtomicU64,
-    ended: AtomicU64,
+    /// With a limit: all bytes the account holds. Everything that happens to them is one step
+    /// here, by the bytes the account then holds more or less, so that whoever reads it at any
+    /// time, on whatever thread, reads what was held at that time.
+    /// Without: bytes of neither kind (process records and stacks).
+    held: AtomicI64,
+    limited: bool,
     /// The bytes the account may hold.
     limit: i64,
-    /// The most bytes it was seen to hold.
+    /// The most bytes it held.
     peak: AtomicI64,
+    spawned: AtomicU64,
+    ended: AtomicU64,
     /// The limit was passed: the scope ends.
     over: AtomicBool,
+    /// By how many bytes the containers are larger than the blocks and binaries in them.
+    #[cfg(test)]
+    slack: AtomicI64,
 }
 
-const _: () = assert!(std::mem::offset_of!(Line, other) == 64);
-
-/// The peak of an account with a limit is known to within this part of the limit.
-const PEAK_STEPS: i64 = 64;
+const _: () = assert!(std::mem::offset_of!(Line, limit) == 64);
 
 impl Line {
     const fn new(limit: i64) -> Self {
-        // Without a limit there is nothing to look at, and no mark is ever passed.
-        let mark = if limit == i64::MAX { i64::MAX } else { 0 };
         Self {
-            blocks: Tally::new(mark),
-            // A binary takes ownership of allocations made through FailStop.
-            // Reuse the mark test to do that transfer only in limited accounts.
-            binaries: Tally::new(if limit == i64::MAX { mark } else { i64::MIN }),
-            other: Gauge::new(mark),
-            spawned: AtomicU64::new(0),
-            ended: AtomicU64::new(0),
+            blocks: Tally::new(),
+            binaries: Tally::new(),
+            held: AtomicI64::new(0),
+            limited: limit != i64::MAX,
             limit,
             peak: AtomicI64::new(0),
+            spawned: AtomicU64::new(0),
+            ended: AtomicU64::new(0),
             over: AtomicBool::new(false),
+            #[cfg(test)]
+            slack: AtomicI64::new(0),
         }
     }
 
-    fn gauges(&self) -> [&Gauge; 3] {
-        [&self.blocks.bytes, &self.binaries.bytes, &self.other]
+    /// The containers grew by `grown` bytes, or went. (See `heap::storage`.)
+    #[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+    pub(crate) fn post_container(&self, grown: i64) {
+        self.post(grown);
+        self.slacken(grown);
     }
 
-    /// Bytes held now.
-    fn used(&self) -> i64 {
-        self.gauges().iter().map(|gauge| gauge.live()).sum()
+    /// For tests, which tell apart what an account holds.
+    #[inline]
+    fn slacken(&self, _bytes: i64) {
+        #[cfg(test)]
+        self.slack.fetch_add(_bytes, Ordering::Relaxed);
     }
 
-    /// Bytes of one kind passed their mark. The marks are set anew so that, with all three
-    /// reached, the account holds no more than its limit, nor much more than its peak.
+    /// The account holds `delta` bytes more, all that one event adds and takes together.
+    #[inline]
+    pub(crate) fn post(&self, delta: i64) {
+        let held = self.held.fetch_add(delta, Ordering::Relaxed) + delta;
+        if self.limited {
+            self.look(held);
+        }
+    }
+
     #[cold]
     #[inline(never)]
-    fn pass_mark(&self) {
-        let used = self.used();
-        self.peak.fetch_max(used, Ordering::Relaxed);
-        let room = (self.limit - used).clamp(0, self.limit / PEAK_STEPS);
-        for gauge in [&self.blocks.bytes, &self.other] {
-            gauge.mark.store(gauge.live() + room / 3, Ordering::Relaxed);
-        }
-        if used > self.limit {
+    fn look(&self, held: i64) {
+        self.peak.fetch_max(held, Ordering::Relaxed);
+        if held > self.limit {
             self.pass_limit();
         }
     }
@@ -174,49 +157,32 @@ impl Line {
         }
     }
 
-    #[inline]
-    fn block_new(&self, bytes: i64) {
-        if self.blocks.add(bytes) {
-            self.pass_mark();
+    /// What lies in a container is held with the container (`heap::storage`).
+    #[cold]
+    #[inline(never)]
+    fn post_block(&self, bytes: usize, sign: i64) {
+        let bytes = sign * bytes as i64;
+        match crate::heap::in_container(bytes.unsigned_abs() as usize / 8) {
+            true => self.slacken(-bytes),
+            false => self.post(bytes),
         }
     }
 
-    #[inline]
-    fn binary_new<const N: usize>(&self, bytes: i64, adopted: [*mut u8; N]) {
-        if self.binaries.add(bytes) {
-            for ptr in adopted {
-                allocations::freeing(ptr);
-            }
-            self.pass_mark();
-        }
+    /// A binary takes over allocations that are in the account's register already.
+    #[cold]
+    #[inline(never)]
+    fn post_binary(&self, bytes: i64, adopted: &[*mut u8]) {
+        self.post(bytes - adopted.iter().map(|&ptr| allocations::adopt(ptr)).sum::<i64>());
     }
 
-    #[inline]
-    fn binary_resized(&self, delta: i64) {
-        if self.binaries.bytes.grow(delta) {
-            self.pass_mark();
-        }
-    }
-
-    /// Takes over what `made` counts.
-    fn merge(&self, made: &Line) {
+    /// Takes over what `made` counts, by which this account holds `net` bytes more.
+    fn merge(&self, made: &Line, net: i64) {
         for (tally, made) in [(&self.blocks, &made.blocks), (&self.binaries, &made.binaries)] {
-            tally.shift(made.bytes.live());
+            tally.shift(made.bytes.load(Ordering::Relaxed));
             tally.calls.fetch_add(made.calls.load(Ordering::Relaxed), Ordering::Relaxed);
             tally.frees.fetch_add(made.frees.load(Ordering::Relaxed), Ordering::Relaxed);
         }
-        self.other.shift(made.other.live());
-        // What another scope lent is taken off before it is here. Whoever allocated meanwhile saw too little.
-        if self.limit != i64::MAX {
-            self.pass_mark();
-        }
-    }
-
-    #[inline]
-    pub(crate) fn add_other(&self, delta: i64) {
-        if self.other.grow(delta) {
-            self.pass_mark();
-        }
+        self.post(net);
     }
 }
 
@@ -224,6 +190,9 @@ impl Line {
 pub(crate) struct Account<const LINES: usize = 1> {
     lines: [CachePadded<Line>; LINES],
     register: std::sync::Mutex<allocations::Register>,
+    /// What the scope of the account keeps its blocks in. Accounts of no scope have none.
+    #[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+    storage: Option<Box<Storage>>,
 }
 
 /// The root scope's account. It is there before the runtime: what threads allocate outside
@@ -243,7 +212,12 @@ impl<const LINES: usize> Account<LINES> {
             lines[i].0 = Line::new(limit);
             i += 1;
         }
-        Self { lines, register: std::sync::Mutex::new(allocations::Register::new()) }
+        Self {
+            lines,
+            register: std::sync::Mutex::new(allocations::Register::new()),
+            #[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+            storage: None,
+        }
     }
 
     pub(crate) fn lines(&self) -> &[CachePadded<Line>] {
@@ -265,20 +239,33 @@ impl Account {
         &self.lines[0]
     }
 
+    #[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+    #[inline]
+    pub(crate) fn storage(&self) -> Option<&Storage> {
+        self.storage.as_deref()
+    }
+
     /// Bytes held now.
     pub(crate) fn used(&self) -> i64 {
-        self.line().used()
+        self.line().held.load(Ordering::Relaxed)
     }
 
-    /// Bytes held in neither heap blocks nor binaries.
+    /// Bytes held by what is live, not by the room in containers.
+    #[cfg(test)]
+    fn live(&self) -> i64 {
+        self.used() - self.line().slack.load(Ordering::Relaxed)
+    }
+
+    /// Bytes held besides those of heap blocks, binaries and the containers these lie in.
     #[cfg(test)]
     pub(crate) fn other(&self) -> i64 {
-        self.line().other.live()
+        let line = self.line();
+        self.live() - line.blocks.bytes.load(Ordering::Relaxed) - line.binaries.bytes.load(Ordering::Relaxed)
     }
 
-    /// The most bytes it held at any time, to within a part of the limit ([`PEAK_STEPS`]).
+    /// The most bytes it held at any time.
     pub(crate) fn peak(&self) -> i64 {
-        self.line().peak.load(Ordering::Relaxed).max(self.used())
+        self.line().peak.load(Ordering::Relaxed)
     }
 
     /// Bytes it may hold.
@@ -288,7 +275,7 @@ impl Account {
 
     /// Bytes it may still take.
     pub(crate) fn room(&self) -> usize {
-        bytes_of(self.line().limit - self.used())
+        bytes_of(self.line().limit.saturating_sub(self.used()))
     }
 
     /// Whether the account passed its limit at any time.
@@ -353,7 +340,7 @@ pub(crate) fn limit() -> usize {
 /// Checks the account that the allocation will actually be posted to.
 pub(crate) fn has_room(bytes: usize) -> bool {
     let line = line();
-    if line.limit == i64::MAX || bytes <= bytes_of(line.limit.saturating_sub(line.used())) {
+    if !line.limited || bytes <= bytes_of(line.limit.saturating_sub(line.held.load(Ordering::Relaxed))) {
         return true;
     }
     line.pass_limit();
@@ -368,6 +355,7 @@ fn bytes_of(n: i64) -> usize {
 pub(crate) struct Outside {
     line: Option<NonNull<Line>>,
     _allocations: allocations::Previous,
+    _pool: Option<crate::heap::PoolAside>,
 }
 
 impl Drop for Outside {
@@ -376,10 +364,14 @@ impl Drop for Outside {
     }
 }
 
-/// Restore both kinds of accounting together, also on unwind.
+/// Restore both kinds of accounting, and the thread's pool of blocks, together, also on unwind.
 pub(crate) fn switch(account: Option<&Account>) -> Outside {
     let line = account.map(|account| NonNull::from(account.line()));
-    Outside { line: LINE.with(|l| l.replace(line)), _allocations: allocations::select(account) }
+    Outside {
+        line: LINE.with(|l| l.replace(line)),
+        _allocations: allocations::select(account),
+        _pool: account.map(|_| crate::heap::set_pool_aside()),
+    }
 }
 
 /// Preempt this process at its next reduction if an allocation goes over
@@ -413,7 +405,11 @@ pub(crate) fn charge_running(reds: i64) -> i64 {
 /// A `heap::Block` of `bytes` came into use.
 #[inline]
 pub(crate) fn block_new(bytes: usize) {
-    line().block_new(bytes as i64);
+    let line = line();
+    line.blocks.add(bytes as i64);
+    if line.limited {
+        line.post_block(bytes, 1);
+    }
 }
 
 /// A `heap::Block` of `bytes` was released.
@@ -422,41 +418,71 @@ pub(crate) fn block_drop(bytes: usize) {
     line().blocks.sub(bytes as i64);
 }
 
-/// A live block shrank in place by `delta` bytes.
+/// The memory of a released block is not put into a pool of small blocks. Those pools are closed in
+/// a scope with a limit: this is where all its blocks come.
+#[inline]
+pub(crate) fn block_gone(bytes: usize) {
+    let line = line();
+    if line.limited {
+        line.post_block(bytes, -1);
+    }
+}
+
+/// A live block, which is in no container, shrank in place by `delta` bytes.
 #[inline]
 pub(crate) fn block_resized(delta: i64) {
-    line().blocks.shift(delta);
+    let line = line();
+    line.blocks.shift(delta);
+    if line.limited {
+        line.post(delta);
+    }
 }
 
-/// A refc binary of `bytes` (header included) was created.
+/// A refc binary of `bytes` (header included) was created, `contained` of which lie in a
+/// container; `adopted` are the allocations it is made of.
 #[inline]
-pub(crate) fn binary_new<const N: usize>(bytes: usize, adopted: [*mut u8; N]) {
-    line().binary_new(bytes as i64, adopted);
+pub(crate) fn binary_new<const N: usize>(bytes: usize, contained: usize, adopted: [*mut u8; N]) {
+    let line = line();
+    line.binaries.add(bytes as i64);
+    if line.limited {
+        line.slacken(-(contained as i64));
+        line.post_binary((bytes - contained) as i64, &adopted);
+    }
 }
 
-/// A refc binary of `bytes` was freed.
+/// A refc binary of `bytes`, `contained` of them in a container, was freed.
 #[inline]
-pub(crate) fn binary_drop(bytes: usize) {
-    line().binaries.sub(bytes as i64);
+pub(crate) fn binary_drop(bytes: usize, contained: usize) {
+    let line = line();
+    line.binaries.sub(bytes as i64);
+    if line.limited {
+        line.slacken(contained as i64);
+        line.post(-((bytes - contained) as i64));
+    }
 }
 
-/// A refc binary's payload grew by `delta` bytes.
+/// A refc binary's payload grew by `delta` bytes, those outside a container by `loose`.
 #[inline]
-pub(crate) fn binary_resized(delta: i64) {
-    line().binary_resized(delta);
+pub(crate) fn binary_resized(delta: i64, loose: i64) {
+    let line = line();
+    line.binaries.shift(delta);
+    if line.limited {
+        line.slacken(loose - delta);
+        line.post(loose);
+    }
 }
 
 /// Memory of another kind was taken (`delta > 0`) or given back.
 #[inline]
 pub(crate) fn other(delta: i64) {
-    line().add_other(delta);
+    line().post(delta);
 }
 
 /// Charges `account` (the root scope's when `None`), whichever this thread counts in.
 pub(crate) fn charge(account: Option<&Account>, delta: i64) {
     match account {
-        Some(account) => account.line().add_other(delta),
-        None => ROOT.lines[stripe()].add_other(delta),
+        Some(account) => account.line().post(delta),
+        None => ROOT.lines[stripe()].post(delta),
     }
 }
 
@@ -465,14 +491,14 @@ pub(crate) fn charge(account: Option<&Account>, delta: i64) {
 pub(crate) fn process_new(bytes: usize) {
     let line = line();
     line.spawned.fetch_add(1, Ordering::Relaxed);
-    line.add_other(bytes as i64);
+    line.post(bytes as i64);
 }
 
 /// A process gave back its memory, `bytes` of it outside its heap.
 #[inline]
 pub(crate) fn process_ended(bytes: usize) {
     let line = line();
-    line.other.shift(-(bytes as i64));
+    line.post(-(bytes as i64));
     line.ended.fetch_add(1, Ordering::Relaxed);
 }
 
@@ -480,9 +506,44 @@ pub(crate) fn process_ended(bytes: usize) {
 mod tests {
     use super::*;
 
+    /// The storage of a scope goes with its last block, whoever frees it when.
+    #[cfg(not(miri))]
+    #[test]
+    fn a_block_keeps_the_storage_it_lies_in() {
+        use crate::binary::RcBinary;
+        use crate::heap::Block;
+        let account = Account::for_scope(1 << 20);
+        let page = crate::sys::memory::binary_carriers().page();
+        let inside = switch(Some(&account));
+        let (small, medium, run) = (Block::new(4), Block::new(2584), RcBinary::from_vec(vec![1; page]));
+        assert_eq!(account.storage().unwrap().census(), (1, 1));
+        // Pages: one of the slab; of the carrier the first, six of the block or two, and one.
+        let block = ((2584 + 2) * 8usize).div_ceil(page);
+        let containers = ((1 + 1 + block + 1) * page) as i64;
+        let held = || account.used() - account.registered();
+        // The binary itself is not in the carrier.
+        assert_eq!(held(), containers + size_of::<RcBinary>() as i64);
+        // The last ones stay until the scope ends, and are charged.
+        drop(small);
+        // SAFETY: the one reference.
+        unsafe { RcBinary::dec(run) };
+        assert_eq!(account.storage().unwrap().census(), (1, 1));
+        assert_eq!(held(), containers);
+        account.discard();
+        assert_eq!(account.storage().unwrap().census(), (0, 1));
+        assert_eq!(held(), containers - page as i64);
+        drop(inside);
+        let there = std::sync::Arc::downgrade(&account);
+        drop(account);
+        assert_eq!(there.strong_count(), 1);
+        // A thread outside any scope keeps it in its pool, as long as that has room and the thread lives.
+        std::thread::spawn(move || drop(medium)).join().unwrap();
+        assert_eq!(there.strong_count(), 0);
+    }
+
     #[test]
     fn an_allocation_and_its_free_restore_the_counts() {
-        let tally = Tally::new(i64::MAX);
+        let tally = Tally::new();
         tally.add(4096);
         tally.add(64);
         tally.shift(64);
@@ -499,14 +560,15 @@ mod tests {
         let account = Account::limited(1000);
         let before = switch(Some(&account));
         block_new(400);
-        binary_new(400, []);
+        binary_new(400, 0, []);
         other(200);
         assert_eq!((account.used(), account.is_over()), (1000, false));
-        assert!((1000 - 1000 / PEAK_STEPS..=1000).contains(&account.peak()), "{}", account.peak());
-        binary_resized(1);
+        assert_eq!(account.peak(), 1000);
+        binary_resized(1, 1);
         assert!(account.is_over());
         block_drop(400);
-        binary_drop(401);
+        block_gone(400);
+        binary_drop(401, 0);
         other(-200);
         process_new(10);
         process_new(10);
@@ -518,14 +580,14 @@ mod tests {
         assert!(account.is_over(), "going back under the limit does not undo it");
     }
 
-    /// A loan is taken off before what was lent is there. What another thread allocates in between
-    /// is looked at again.
+    /// What was lent never counts for the receiver, not for a moment: what another thread allocates
+    /// while it arrives is looked at as at any time.
     #[test]
     fn what_is_allocated_while_a_loan_arrives_counts_against_the_limit() {
         const MB: usize = 1 << 20;
         for (more, over) in [(6 * MB, false), (8 * MB, true)] {
             let receiver = Account::limited(9 * MB as u64);
-            receiver.line().add_other(2 * MB as i64);
+            receiver.line().post(2 * MB as i64);
             let mut made = Account::limited(u64::MAX);
             {
                 let _in = switch(Some(&made));
@@ -533,16 +595,63 @@ mod tests {
             }
             let _in = switch(Some(&receiver));
             made.transfer(|bytes| {
-                other(-bytes);
                 let meanwhile = || {
                     let _in = switch(Some(&receiver));
                     block_new(more);
                 };
                 allocations::shared(|| std::thread::scope(|threads| drop(threads.spawn(meanwhile))));
+                -bytes
             });
             assert_eq!(receiver.used(), (2 * MB + more) as i64);
             assert_eq!(receiver.is_over(), over);
         }
+    }
+
+    /// Whoever sends to a scope looks at its account while it runs, and must not count what is
+    /// freed meanwhile both as a block and as room in its container.
+    #[cfg(not(miri))]
+    #[test]
+    fn nothing_is_counted_twice_while_another_thread_looks() {
+        use crate::heap::Block;
+        let account = Account::for_scope(1 << 20);
+        let inside = switch(Some(&account));
+        let block = Block::new(2584);
+        other(account.room() as i64);
+        assert_eq!(account.room(), 0);
+        // (On Darwin the first lock of an account allocates, which is not for the full one to pay.)
+        let mut empty = allocations::shared(|| Account::limited(u64::MAX));
+        let (begun, running) = (AtomicBool::new(false), AtomicBool::new(true));
+        let looks = allocations::shared(|| std::thread::scope(|threads| {
+            let sender = threads.spawn(|| {
+                let _in = switch(Some(&account));
+                let mut looks = 0u64;
+                while running.load(Ordering::Relaxed) {
+                    empty.transfer(|bytes| {
+                        assert_eq!(bytes, 0);
+                        bytes
+                    });
+                    looks += 1;
+                    begun.store(true, Ordering::Relaxed);
+                }
+                looks
+            });
+            while !begun.load(Ordering::Relaxed) {
+                std::thread::yield_now();
+            }
+            let within = switch(Some(&account));
+            drop(block);
+            for _ in 0..300_000 {
+                drop(Block::new(2584));
+            }
+            drop(within);
+            running.store(false, Ordering::Relaxed);
+            sender.join().unwrap()
+        }));
+        // Before anything else is allocated here.
+        let (over, peak) = (account.is_over(), account.peak());
+        drop(inside);
+        println!("{looks} looks, peak {peak}");
+        assert!(!over && peak <= 1 << 20);
     }
 
     #[test]

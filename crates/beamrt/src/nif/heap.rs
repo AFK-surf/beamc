@@ -175,6 +175,10 @@ impl TermAlloc for HeapArena {
         self.alloc(words)
     }
 
+    fn free_words(&self) -> usize {
+        self.chunks.last().map_or(0, |chunk| chunk.len() - self.top)
+    }
+
     fn track_offheap(&mut self, obj: *mut u64) {
         self.mso.push(obj);
     }
@@ -304,6 +308,10 @@ impl<A: TermAlloc> TermAlloc for TermHeap<A> {
     #[inline]
     fn alloc_words(&mut self, words: usize) -> *mut u64 {
         self.allocator.alloc_words(words)
+    }
+
+    fn free_words(&self) -> usize {
+        self.allocator.free_words()
     }
 
     #[inline]
@@ -973,7 +981,7 @@ impl OwnedTerm {
                 root,
             };
         }
-        let Some(size) = rt_heap::copy_words(e) else {
+        let Some(size) = rt_heap::copy_words(e, 0) else {
             let mut frag = rt_heap::HeapFrag::new();
             let root = rt_heap::stub(e, &mut frag).0;
             return OwnedTerm { backing: OwnedBacking::Frag(frag), root };

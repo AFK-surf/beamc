@@ -34,8 +34,8 @@ impl Packed {
     pub(crate) fn new(term: Eterm, report: Option<usize>) -> Result<Self, Refused> {
         let scope = super::current();
         let room = scope.room().min(report.unwrap_or(usize::MAX));
-        // The copy may take more memory than its encoding.
-        if room != usize::MAX && copy_words(term).is_none_or(|words| words > room / size_of::<u64>()) {
+        // The copy may take more memory than its encoding. (It is not made here.)
+        if room != usize::MAX && copy_words(term, usize::MAX).is_none_or(|words| words > room / size_of::<u64>()) {
             return Err(Refused::Memory);
         }
         let mut bytes = Vec::new();

@@ -8,7 +8,7 @@ use super::promises::{self, Promise};
 use super::runner::tests::{body, owner, started, MB};
 use super::ScopeRef;
 use crate::bif::{self, BifEntry, BifResult};
-use crate::heap;
+use crate::heap::{self, TermAlloc};
 use crate::process::Proc;
 use crate::term::Eterm;
 use beamc_core::abi_names::direct_bif;
@@ -780,6 +780,7 @@ fn ends_after(limit: u64, f: impl FnOnce(&mut Proc) + Send + 'static) -> (String
         });
         let (s, scope) = started(h, limit, entry, Eterm::NIL);
         let outcome = super::runner::tests::outcome(h, &s, &scope);
+        assert_eq!(scope.account().used(), 0, "{outcome}");
         *tell.lock().unwrap() = (outcome, scope.account().peak());
     });
     let told = told.lock().unwrap().clone();
@@ -906,6 +907,262 @@ fn a_builtin_takes_no_more_than_there_is_room_for() {
     ];
     let ends: Vec<_> = ways.into_iter().map(|(name, way)| (name, ends(8 * MB, way))).collect();
     assert!(ends.iter().all(|(_, end)| end == "memory_exceeded"), "{ends:?}");
+}
+
+/// What is made in one go is not begun where there is no room for all of it.
+#[test]
+fn what_is_made_in_one_go_is_refused_before() {
+    type Way = (&'static str, fn(&mut Proc));
+    // Of 4.6 MB, not made in the scope.
+    const NILS: &[Eterm] = &[Eterm::NIL; 600_000];
+    const BYTES: &[u8] = &[0; 6 << 20];
+    fn wide(h: &mut Proc) -> Eterm {
+        h.tuple(NILS)
+    }
+    let ways: [Way; 11] = [
+        ("a copy", |h| {
+            // It fits, but not besides what there is.
+            let row = h.tuple(&NILS[..300]);
+            let (me, term, _held) = (h.pid(), h.tuple(&[row; 2000]), h.list(&NILS[..300_000]));
+            h.send(me, term);
+        }),
+        ("text of the program", |h| {
+            let bytes = heap::make_refc_binary(h.process(), crate::binary::RcBinary::from_static(BYTES), BYTES.len());
+            let (list, _held) = (h.list(&[Eterm::small(0x4e2d), bytes]), h.list(&NILS[..300_000]));
+            let _ = crate::bif_ext::chardata_to_utf8(list, &mut Vec::new());
+        }),
+        ("bytes of the program", |h| {
+            let bytes = heap::make_refc_binary(h.process(), crate::binary::RcBinary::from_static(BYTES), BYTES.len());
+            let (list, _held) = (h.list(&[bytes]), h.list(&NILS[..300_000]));
+            let _ = crate::binary::flatten_iolist(list, &mut Vec::new());
+        }),
+        ("a byte behind bytes", |h| {
+            let bytes = heap::make_refc_binary(h.process(), crate::binary::RcBinary::from_static(BYTES), BYTES.len());
+            let list = h.list(&[bytes, Eterm::small(1)]);
+            let _ = crate::binary::flatten_iolist(list, &mut Vec::new());
+        }),
+        ("a character behind text", |h| {
+            let bytes = heap::make_refc_binary(h.process(), crate::binary::RcBinary::from_static(BYTES), BYTES.len());
+            let list = h.list(&[bytes, Eterm::small(0x4e2d)]);
+            let _ = crate::bif_ext::chardata_to_utf8(list, &mut Vec::new());
+        }),
+        ("copies of a wide object", |h| {
+            let options = h.list(&[atom("duplicate_bag")]);
+            let table = named(h, "ets:new/2", &[atom("lists"), options]).expect("a table");
+            let object = h.tuple(&NILS[..100_000]);
+            let objects = h.list(&[object; 200]);
+            named(h, "ets:insert/2", &[table, objects]);
+        }),
+        ("setelement", |h| {
+            let term = wide(h);
+            named(h, "erlang:setelement/3", &[Eterm::small(1), term, Eterm::NIL]);
+        }),
+        ("append_element", |h| {
+            let term = wide(h);
+            named(h, "erlang:append_element/2", &[term, Eterm::NIL]);
+        }),
+        ("list_to_tuple", |h| {
+            let list = h.list(&NILS[..400_000]);
+            named(h, "erlang:list_to_tuple/1", &[list]);
+        }),
+        ("make_tuple", |h| {
+            named(h, "erlang:make_tuple/2", &[Eterm::small(2 << 20), Eterm::NIL]);
+        }),
+        ("re:replace", |h| {
+            let (text, other) = (h.binary(&[b'a'; 5 << 20]), h.binary(b"b"));
+            named(h, "re:replace/4", &[text, other, other, Eterm::NIL]);
+        }),
+    ];
+    let ends: Vec<_> = ways.into_iter().map(|(name, way)| (name, ends_after(8 * MB, way))).collect();
+    println!("{ends:?}");
+    // (In place of an object that is refused comes one as wide.)
+    assert!(ends.iter().all(|(_, (end, most))| end == "memory_exceeded" && *most < 9 * MB as i64), "{ends:?}");
+    // The zeros in front of a number are not copied.
+    let (end, most) = ends_after(8 * MB, |h| {
+        let zeros = h.binary(&[0; 5 << 20]);
+        assert_eq!(named(h, "binary:decode_unsigned/1", &[zeros]), Some(Eterm::small(0)));
+        assert_eq!(named(h, "binary:decode_unsigned/2", &[zeros, atom("little")]), Some(Eterm::small(0)));
+        assert!(h.process().scope.account().peak() < 6 * MB as i64);
+        // (The work on ten megabytes at once counts as too much for this limit. Here it is about memory.)
+        h.yield_now();
+        let ones = h.binary(&[1; 1 << 20]);
+        assert_eq!(named(h, "binary:decode_unsigned/1", &[ones]), None);
+    });
+    println!("{end}, {most}");
+    assert!(end == "{returned,normal}" && most < 7 * MB as i64, "{end}, {most}");
+}
+
+/// Bytes that are appended to a buffer need room only where the buffer has to grow.
+#[test]
+fn a_buffer_that_is_large_enough_needs_no_room() {
+    const BYTES: &[u8] = &[1; 1 << 20];
+    let (end, most) = ends_after(8 * MB, |h| {
+        let [long, short, more] = [600 << 10, 32 << 10, 1 << 20].map(|len| {
+            heap::make_refc_binary(h.process(), crate::binary::RcBinary::from_static(&BYTES[..len]), len)
+        });
+        let account = h.process().scope.account();
+        // What was asked for at once is there at once: three parts do not double it twice.
+        let mut parts = Vec::with_capacity(64 << 10);
+        assert!(crate::re::grow(&mut parts, 192 << 10));
+        assert_eq!(parts.capacity(), 192 << 10);
+        let mut out = Vec::with_capacity(1 << 20);
+        let _rest = vec![0u8; account.room() - (128 << 10)];
+        assert!(crate::binary::flatten_iolist(long, &mut out).is_ok());
+        assert!(crate::binary::flatten_iolist(short, &mut out).is_ok());
+        assert_eq!((out.len(), account.is_over()), (632 << 10, false));
+        assert!(crate::binary::flatten_iolist(more, &mut out).is_err());
+        assert_eq!((out.capacity(), account.is_over()), (1 << 20, true));
+    });
+    assert!(end == "memory_exceeded" && most <= 8 * MB as i64, "{end}, {most}");
+}
+
+/// What fits where a process has free memory already needs no room.
+#[test]
+fn what_fits_the_heap_needs_no_room() {
+    const NILS: &[Eterm] = &[Eterm::NIL; 50_000];
+    let set = builtin("erlang:setelement/3");
+    let (end, most) = ends_after(32 * MB, |h| {
+        let (list, tuple) = (h.list(NILS), h.tuple(&NILS[..20_000]));
+        let (list, tuple) = (h.push_root(list), h.push_root(tuple));
+        crate::gc::collect(h.process(), 300_000, false);
+        let (list, tuple) = (h.root(list), h.root(tuple));
+        let scope = super::current();
+        let account = scope.account();
+        let _rest = vec![0u8; account.room() - (64 << 10)];
+        let held = || {
+            let (_, count, table) = account.live_allocations();
+            (account.used() - table as i64, count)
+        };
+        let before = held();
+        let (free, ending) = (h.process().free_words(), scope.is_ending());
+        assert!(free > 6 * NILS.len() && !ending, "{free} words free, ending: {ending}, held {before:?}");
+        let copy = heap::copy_term(list, h.process());
+        assert_eq!(copy.proper_list_len(), Some(NILS.len()));
+        // As for a process that is spawned.
+        let live = h.process().live_x;
+        crate::scheduler::copy_args(h.process(), &[list]);
+        assert_eq!(h.x(0).proper_list_len(), Some(NILS.len()));
+        h.process().live_x = live;
+        let changed = call(h, set, &[Eterm::small(1), tuple, Eterm::TRUE]).expect("a tuple");
+        assert_eq!((changed.arity(), changed.tuple_elems()[0]), (20_000, Eterm::TRUE));
+        // (Only the table that lists the account's allocations may have grown.)
+        assert_eq!((held(), account.is_over()), (before, false));
+        // And what does not fit is refused.
+        while h.process().free_words() >= 2 * NILS.len() {
+            heap::copy_term(list, h.process());
+        }
+        assert!(!account.is_over());
+        assert_eq!(heap::copy_term(list, h.process()), Eterm::NIL);
+        assert!(account.is_over());
+    });
+    assert!(end == "memory_exceeded" && most <= 32 * MB as i64, "{end}, {most}");
+}
+
+/// Pages this process has in memory, and its mappings.
+#[cfg(target_os = "linux")]
+fn mapped() -> (i64, usize) {
+    let statm = std::fs::read_to_string("/proc/self/statm").unwrap();
+    let pages: i64 = statm.split(' ').nth(1).unwrap().parse().unwrap();
+    let page = crate::sys::memory::binary_carriers().page() as i64;
+    (pages * page, std::fs::read_to_string("/proc/self/maps").unwrap().lines().count())
+}
+
+/// One small block keeps the slab or the carrier it lies in. A scope that keeps one in each is
+/// charged for all it makes the instance keep, and leaves nothing behind.
+#[test]
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn a_scope_pays_for_the_containers_its_blocks_keep() {
+    use crate::binary::RcBinary;
+    use crate::heap::Block;
+    if !alone("a_scope_pays_for_the_containers_its_blocks_keep") {
+        return;
+    }
+    /// Memory that the instance keeps for everybody, whatever a scope does: pools, spare carriers.
+    const FIXED: i64 = 8 << 20;
+    struct Binary(*mut RcBinary);
+    unsafe impl Send for Binary {}
+    impl Drop for Binary {
+        fn drop(&mut self) {
+            // SAFETY: the one reference.
+            unsafe { RcBinary::dec(self.0) };
+        }
+    }
+    fn binary(pages: usize) -> Binary {
+        let len = pages * crate::sys::memory::binary_carriers().page();
+        let binary = RcBinary::try_alloc_inline_uninit(len).unwrap();
+        // SAFETY: a new binary of `len` bytes.
+        unsafe { (*binary).data().write_bytes(1, len) };
+        Binary(binary)
+    }
+    fn block(words: usize) -> Block {
+        let block = Block::new(words);
+        // SAFETY: a new block of as many words.
+        unsafe { block.start().write_bytes(1, block.words()) };
+        block
+    }
+    /// Tells what is there after each step; whether the scope may go on.
+    type Look<'a> = &'a dyn Fn(&mut Proc, &str) -> bool;
+    fn hostile(h: &mut Proc, look: Look) {
+        let mut kept = (Vec::new(), Vec::new());
+        // Each round fills 24 MB, and keeps a page of each 128. What a round needs does not fit
+        // where the last one was.
+        for pages in [31, 63, 127] {
+            let mut gone = Vec::new();
+            for _ in 0..(24 << 20) / (4096 * (pages + 1)) {
+                gone.push(binary(pages));
+                kept.0.push(binary(1));
+            }
+            drop(gone);
+            if !look(h, &format!("runs of {pages} pages")) {
+                return;
+            }
+        }
+        for words in [4, 8, 12, 16, 20, 24, 32, 48, 64, 96, 128, 192, 256, 233, 377, 610, 987, 1597] {
+            let blocks: Vec<_> = (0..(24 << 20) / (8 * words)).map(|_| block(words)).collect();
+            let each = (60 << 10) / (8 * words);
+            kept.1.extend(blocks.into_iter().enumerate().filter(|(i, _)| i % each == 0).map(|(_, block)| block));
+            if !look(h, &format!("blocks of {words} words")) {
+                return;
+            }
+        }
+    }
+    // What the runtime itself takes for the first scope is there from now on.
+    ends(64 * MB, |h| hostile(h, &|h, _| !h.process().scope.account().is_over()));
+    let first = mapped();
+    for limit in [1024, 64] {
+        let before = mapped();
+        let (outcome, peak) = ends_after(limit * MB, move |h| {
+            hostile(h, &|h, step| {
+                let account = h.process().scope.account();
+                let (memory, mappings) = mapped();
+                let (memory, mappings) = (memory - before.0, mappings as i64 - before.1 as i64);
+                let (used, containers) = (account.used(), account.storage().unwrap().census());
+                println!("limit {limit} MB, {step}: charged {used}, resident {memory}, mappings {mappings}, (slabs, carriers) {containers:?}");
+                assert!(memory <= used + FIXED, "{step}: resident {memory}, charged {used}");
+                assert!((containers.1 as i64 - 1) << 19 <= used, "{step}: {containers:?}, charged {used}");
+                assert!(mappings <= (used >> 19) + 64, "{step}: {mappings} mappings, charged {used}");
+                !account.is_over()
+            });
+        });
+        let after = mapped();
+        println!("limit {limit} MB: {outcome}, peak {peak}, left {} bytes, {} mappings", after.0 - first.0, after.1 as i64 - first.1 as i64);
+        assert_eq!(outcome, if limit == 64 { "memory_exceeded" } else { "{returned,normal}" });
+        assert!(after.0 - first.0 <= FIXED && after.1 <= first.1 + 64, "{first:?}, {after:?}");
+    }
+}
+
+/// A scope that makes little pays for little: a page or a few for each size.
+#[test]
+#[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+fn a_small_scope_does_not_pay_for_whole_containers() {
+    let (outcome, peak) = ends_after(MB, |h| {
+        let sizes = [4, 8, 12, 16, 20, 24, 32, 48, 64, 96, 128, 192, 256, 233, 377, 610, 987, 1597, 2584, 4181, 6765, 10946];
+        let blocks = sizes.map(heap::Block::new);
+        drop(blocks);
+        h.binary(&[0; 20_000]);
+    });
+    println!("{outcome}, {peak}");
+    assert_eq!(outcome, "{returned,normal}");
 }
 
 /// A copy has the same term as many times as it is named: in the places of one, or among many.

@@ -63,6 +63,13 @@ impl TermAlloc for EnvAllocator<'_> {
         }
     }
 
+    fn free_words(&self) -> usize {
+        match self {
+            Self::Owned(arena) => arena.free_words(),
+            Self::Process(process, _) => process.free_words(),
+        }
+    }
+
     #[inline]
     fn track_offheap(&mut self, obj: *mut u64) {
         match self {

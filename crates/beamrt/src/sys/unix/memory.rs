@@ -606,6 +606,16 @@ pub(crate) unsafe fn free_small_slab(ptr: *mut u8) {
     unsafe { free_small_slab_in(&SLAB_POOL, ptr) };
 }
 
+/// Gives back the pages of a slab from [`alloc_small_slab`] that nobody uses yet: a warm one has
+/// those of its last user.
+///
+/// # Safety
+/// `ptr` came from `alloc_small_slab()` and nothing lies in it.
+pub(crate) unsafe fn release_slab_pages(ptr: *mut u8) {
+    // SAFETY: the caller's contract.
+    unsafe { libc::madvise(ptr.cast(), SMALL_SLAB_BYTES, MADV_RELEASE) };
+}
+
 /// Isolated `SlabCarrierPool` instance for deterministic concurrency tests that verify real
 /// 2 MiB carrier packing and `munmap` reclamation without interference from parallel tests.
 #[cfg(test)]

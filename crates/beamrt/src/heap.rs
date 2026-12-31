@@ -28,6 +28,30 @@ use crate::sys::clock::Instant;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
 
+#[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+pub(crate) mod storage;
+/// Miri maps nothing: every scope's runs are in the shared carriers.
+#[cfg(all(not(target_arch = "wasm32"), miri))]
+pub(crate) mod storage {
+    use crate::{carrier::Run, sys::memory};
+
+    pub(crate) fn apart() -> bool {
+        false
+    }
+
+    pub(crate) fn contained(_run: Run) -> usize {
+        0
+    }
+
+    pub(crate) fn alloc_run(bytes: usize) -> Option<Run> {
+        memory::binary_carriers().alloc(memory::carrier_shard(), bytes)
+    }
+
+    pub(crate) unsafe fn free_run(run: Run) {
+        memory::binary_carriers().free(run);
+    }
+}
+
 /// Raw, uninitialised, 8-byte aligned block of `words` machine words.
 pub struct Block {
     allocation: ManuallyDrop<BlockAllocation>,
@@ -157,6 +181,10 @@ struct SlabHeader {
     free_head: *mut u8,
     prev: *mut SlabHeader,
     next: *mut SlabHeader,
+    /// The account of the scope whose slab it is ([`storage`]), null for one of [`SLAB_CLASSES`].
+    owner: *const crate::account::Account,
+    /// Words of a block.
+    words: u16,
     cls: u8,
     shard: u8,
     in_partial: bool,
@@ -279,15 +307,17 @@ const fn slab_slot_stride(cls: usize, words: usize) -> usize {
     }
 }
 
+/// A block of `words`, and if it is where none was before, how many places of its slab are used now.
 #[cfg(all(not(target_arch = "wasm32"), not(miri)))]
 #[inline]
 fn alloc_from_slab_in<const TRACK_ALLOC_INFO: bool>(
     sc_slot: &SlabClassSlot,
     cls: usize,
+    owner: *const crate::account::Account,
     shard: usize,
     words: usize,
     alloc_slab: impl FnOnce() -> Option<*mut u8>,
-) -> Option<*mut u64> {
+) -> Option<(*mut u64, Option<usize>)> {
     let stride = slab_slot_stride(cls, words);
     {
         let mut sc = sc_slot.lock().unwrap_or_else(|e| e.into_inner());
@@ -295,21 +325,21 @@ fn alloc_from_slab_in<const TRACK_ALLOC_INFO: bool>(
         if !slab.is_null() {
             // SAFETY: `slab` is live and uniquely synchronized by `sc_slot`.
             unsafe {
-                let ptr = if !(*slab).free_head.is_null() {
+                let taken = if !(*slab).free_head.is_null() {
                     let slot = (*slab).free_head;
                     (*slab).free_head = slot.cast::<*mut u8>().read();
-                    slot.cast::<u64>()
+                    (slot.cast::<u64>(), None)
                 } else {
                     let idx = (*slab).bump;
                     debug_assert!(idx < (*slab).cap);
                     (*slab).bump = idx + 1;
-                    slab.cast::<u64>().add(SMALL_SLAB_HDR_WORDS + idx * stride)
+                    (slab.cast::<u64>().add(SMALL_SLAB_HDR_WORDS + idx * stride), Some(idx + 1))
                 };
                 (*slab).live += 1;
                 if (*slab).live == (*slab).cap {
                     sc.unlink_partial(slab);
                 }
-                return Some(ptr);
+                return Some(taken);
             }
         }
     }
@@ -329,6 +359,8 @@ fn alloc_from_slab_in<const TRACK_ALLOC_INFO: bool>(
             free_head: core::ptr::null_mut(),
             prev: core::ptr::null_mut(),
             next: core::ptr::null_mut(),
+            owner,
+            words: words as u16,
             cls: cls as u8,
             shard: shard as u8,
             in_partial: false,
@@ -346,22 +378,25 @@ fn alloc_from_slab_in<const TRACK_ALLOC_INFO: bool>(
             unsafe { sc.push_partial(slab) };
         }
     }
-    Some(first)
+    Some((first, Some(1)))
 }
 
+/// Frees a block, and its slab with the last one, but (`KEEP_LAST`) for the only slab of the class
+/// that has room. Returns how many places of a freed slab were used, else 0.
 #[cfg(all(not(target_arch = "wasm32"), not(miri)))]
 #[inline]
-unsafe fn free_to_slab_in<const TRACK_ALLOC_INFO: bool>(
+unsafe fn free_to_slab_in<const TRACK_ALLOC_INFO: bool, const KEEP_LAST: bool>(
     sc_slot: &SlabClassSlot,
     ptr: *mut u64,
     free_slab: impl FnOnce(*mut u8),
-) {
+) -> usize {
     let slab = ((ptr as usize) & !SMALL_SLAB_MASK) as *mut SlabHeader;
     let empty = {
         let mut sc = sc_slot.lock().unwrap_or_else(|e| e.into_inner());
         debug_assert!((*slab).live > 0);
         (*slab).live -= 1;
-        if (*slab).live == 0 {
+        let kept = KEEP_LAST && sc.partial_head == slab && (*slab).next.is_null();
+        if (*slab).live == 0 && !kept {
             if (*slab).in_partial {
                 sc.unlink_partial(slab);
             }
@@ -384,44 +419,21 @@ unsafe fn free_to_slab_in<const TRACK_ALLOC_INFO: bool>(
         if TRACK_ALLOC_INFO {
             crate::alloc_info::carrier_drop(SMALL_SLAB_BYTES, true);
         }
+        let used = (*slab).bump;
         free_slab(slab as *mut u8);
+        return used;
     }
-}
-
-#[cfg(all(not(target_arch = "wasm32"), not(miri)))]
-#[inline]
-fn alloc_from_slab(cls: usize, words: usize) -> Option<*mut u64> {
-    let shard = slab_shard();
-    alloc_from_slab_in::<true>(
-        &SLAB_CLASSES[shard][cls],
-        cls,
-        shard,
-        words,
-        memory::alloc_small_slab,
-    )
-}
-
-#[cfg(all(not(target_arch = "wasm32"), not(miri)))]
-#[inline]
-unsafe fn free_to_slab(ptr: *mut u64) {
-    let slab = ((ptr as usize) & !SMALL_SLAB_MASK) as *mut SlabHeader;
-    // `cls` and `shard` are immutable for the lifetime of the slab.
-    let cls = (*slab).cls as usize;
-    let shard = (*slab).shard as usize;
-    free_to_slab_in::<true>(&SLAB_CLASSES[shard][cls], ptr, |p| unsafe {
-        memory::free_small_slab(p);
-    });
+    0
 }
 
 #[cfg(all(not(target_arch = "wasm32"), not(miri)))]
 #[inline]
 fn alloc_from_carrier_in<const TRACK_ALLOC_INFO: bool>(
-    carriers: &crate::carrier::Carriers<memory::MmapSource>,
-    shard: usize,
     words: usize,
+    alloc_run: impl FnOnce(usize) -> Option<crate::carrier::Run>,
 ) -> Option<*mut u64> {
     let total_bytes = words.checked_add(CARRIER_TAG_WORDS)?.checked_mul(8)?;
-    let run = carriers.alloc(shard, total_bytes)?;
+    let run = alloc_run(total_bytes)?;
     let ptr = run.ptr.cast::<u64>();
     // SAFETY: `run.bytes >= (words + CARRIER_TAG_WORDS) * 8` and `ptr` is page-aligned, so
     // `ptr.add(words)` is 8-byte aligned and holds `CarrierTag` outside the `[0, words)` payload.
@@ -441,15 +453,15 @@ fn alloc_from_carrier_in<const TRACK_ALLOC_INFO: bool>(
 #[cfg(all(not(target_arch = "wasm32"), not(miri)))]
 #[inline]
 unsafe fn free_to_carrier_in<const TRACK_ALLOC_INFO: bool>(
-    carriers: &crate::carrier::Carriers<memory::MmapSource>,
     ptr: *mut u64,
     words: usize,
+    free_run: impl FnOnce(crate::carrier::Run),
 ) {
     let tag = ptr.add(words).cast::<CarrierTag>().read();
     if TRACK_ALLOC_INFO {
         crate::alloc_info::carrier_drop(tag.bytes, true);
     }
-    carriers.free(crate::carrier::Run {
+    free_run(crate::carrier::Run {
         ptr: ptr.cast::<u8>(),
         bytes: tag.bytes,
         shard: tag.shard,
@@ -460,13 +472,13 @@ unsafe fn free_to_carrier_in<const TRACK_ALLOC_INFO: bool>(
 #[cfg(all(not(target_arch = "wasm32"), not(miri)))]
 #[inline]
 fn alloc_from_carrier(words: usize) -> Option<*mut u64> {
-    alloc_from_carrier_in::<true>(memory::binary_carriers(), memory::carrier_shard(), words)
+    alloc_from_carrier_in::<true>(words, storage::alloc_run)
 }
 
 #[cfg(all(not(target_arch = "wasm32"), not(miri)))]
 #[inline]
 unsafe fn free_to_carrier(ptr: *mut u64, words: usize) {
-    free_to_carrier_in::<true>(memory::binary_carriers(), ptr, words);
+    free_to_carrier_in::<true>(ptr, words, |run| storage::free_run(run));
 }
 
 impl BlockAllocation {
@@ -474,7 +486,7 @@ impl BlockAllocation {
         let layout = Layout::array::<u64>(words).expect("heap block too large");
         #[cfg(all(not(target_arch = "wasm32"), not(miri)))]
         let ptr = if let Some(cls) = small_slab_class(words) {
-            alloc_from_slab(cls, words)
+            storage::alloc_from_slab(cls, words)
                 .unwrap_or_else(|| crate::fatal::out_of_memory(layout.size()))
         } else if is_carrier_class(words) {
             alloc_from_carrier(words)
@@ -501,7 +513,7 @@ impl BlockAllocation {
         let layout = Layout::array::<u64>(words).ok()?;
         #[cfg(all(not(target_arch = "wasm32"), not(miri)))]
         let ptr = if let Some(cls) = small_slab_class(words) {
-            alloc_from_slab(cls, words)?
+            storage::alloc_from_slab(cls, words)?
         } else if is_carrier_class(words) {
             alloc_from_carrier(words)?
         } else {
@@ -536,7 +548,7 @@ impl Drop for BlockAllocation {
         if small_slab_class(self.words).is_some() {
             // SAFETY: every `small_slab_class` allocation came from a `SMALL_SLAB_BYTES`-aligned
             // slab whose `SlabHeader` lives at offset 0.
-            unsafe { free_to_slab(self.ptr) };
+            unsafe { storage::free_to_slab(self.ptr) };
             return;
         }
         #[cfg(all(not(target_arch = "wasm32"), not(miri)))]
@@ -619,6 +631,12 @@ impl SmallBlockPool {
         }
     }
 
+    /// A pool that gives and takes nothing: its budget is used up.
+    const CLOSED: Self = Self {
+        buckets: [const { Vec::new() }; SMALL_CLASSES],
+        words: SMALL_POOL_MAX_WORDS + 1,
+    };
+
     #[inline]
     fn take(&mut self, cls: usize, words: usize) -> Option<BlockAllocation> {
         let block = self.buckets[cls].pop()?;
@@ -643,7 +661,9 @@ impl SmallBlockPool {
                 .max_by_key(|(_, b)| b.len() * b[0].words)
                 .map(|(i, _)| i);
             let Some(v) = victim else {
-                break;
+                // Only a closed pool is empty and has no room.
+                crate::account::block_gone(words * 8);
+                return;
             };
             let v_words = self.buckets[v][0].words;
             let n = self.buckets[v].len().div_ceil(2);
@@ -784,7 +804,7 @@ impl SmallDepot {
         words: usize,
     ) -> Option<BlockAllocation> {
         let class = &self.classes[cls];
-        if class.words.load(Ordering::Relaxed) < words {
+        if class.words.load(Ordering::Relaxed) < words || pool.words > SMALL_POOL_MAX_WORDS {
             return None;
         }
         let mut parked = class.blocks.lock().unwrap_or_else(|e| e.into_inner());
@@ -874,6 +894,29 @@ thread_local! {
     };
 }
 
+/// Whether a scope with a limit has its blocks of `words` in containers, slabs or carriers
+/// ([`storage`]), and pays for those.
+pub(crate) fn in_container(words: usize) -> bool {
+    cfg!(all(not(target_arch = "wasm32"), not(miri))) && small_class(words).is_some()
+}
+
+/// This thread's small blocks, set aside while it is in a scope that has its own: it
+/// neither uses up nor leaves behind any of theirs.
+pub(crate) struct PoolAside(Option<SmallBlockPool>);
+
+pub(crate) fn set_pool_aside() -> PoolAside {
+    PoolAside(BLOCK_POOL.try_with(|p| core::mem::replace(&mut p.borrow_mut().0, SmallBlockPool::CLOSED)).ok())
+}
+
+impl Drop for PoolAside {
+    fn drop(&mut self) {
+        if let Some(pool) = self.0.take() {
+            // The closed one is empty; without the thread's own there is nothing to do.
+            let _ = BLOCK_POOL.try_with(|p| p.borrow_mut().0 = pool);
+        }
+    }
+}
+
 /// Returns true when this thread or the shared large-block cache currently holds cached
 /// large blocks that should be reclaimed after [`LARGE_BLOCK_IDLE_MS`].
 #[cfg(not(target_arch = "wasm32"))]
@@ -939,7 +982,8 @@ impl Block {
     }
 
     fn new_uncounted_with(words: usize, fallible: bool) -> Option<Self> {
-        let words = words.max(1);
+        #[allow(unused_mut)]
+        let mut words = words.max(1);
         let large = words >= POOL_MIN_WORDS;
         if large {
             // Whoever makes it goes on to fill it.
@@ -969,6 +1013,10 @@ impl Block {
                 return Some(Block {
                     allocation: ManuallyDrop::new(allocation),
                 });
+            }
+            #[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+            {
+                words = storage::block_words(words);
             }
         }
         let shared = if large && words <= SHARED_MAX_WORDS {
@@ -1040,6 +1088,7 @@ impl Block {
             // and never double-frees this allocation.
             let allocation = unsafe { ManuallyDrop::take(&mut self.allocation) };
             crate::account::block_drop(allocation.words * 8);
+            crate::account::block_gone(allocation.words * 8);
             self.allocation = ManuallyDrop::new(BlockAllocation {
                 ptr: core::ptr::null_mut(),
                 words: 0,
@@ -1073,6 +1122,7 @@ impl Drop for Block {
         let mut allocation = Some(unsafe { ManuallyDrop::take(&mut self.allocation) });
         let large = words >= POOL_MIN_WORDS;
         if large {
+            crate::account::block_gone(words * 8);
             // Dirty and external threads may sleep indefinitely without the idle callback.
             if words <= LOCAL_MAX_BLOCK_WORDS && crate::scheduler::on_normal_scheduler() {
                 let _ = BLOCK_POOL.try_with(|p| {
@@ -1092,6 +1142,8 @@ impl Drop for Block {
                     pools.0.put(cls, block);
                 }
             });
+        } else {
+            crate::account::block_gone(words * 8);
         }
     }
 }
@@ -1100,6 +1152,10 @@ impl Drop for Block {
 pub trait TermAlloc {
     /// Allocates `words` uninitialised words. Never triggers a GC.
     fn alloc_words(&mut self, words: usize) -> *mut u64;
+    /// How many words it can give at once without taking memory for them; none if it cannot tell.
+    fn free_words(&self) -> usize {
+        0
+    }
     /// Borrows space at the young heap top without changing the published heap.
     #[cfg(any(target_arch = "wasm32", test))]
     fn reserve_bignum(&mut self, _max_limbs: usize) -> Option<BignumSlot<'_>> {
@@ -1823,6 +1879,7 @@ impl HeapFrag {
                     let words = allocation.words;
                     crate::account::block_drop(words * 8);
                     if words >= POOL_MIN_WORDS {
+                        crate::account::block_gone(words * 8);
                         if on_normal && words <= LOCAL_MAX_BLOCK_WORDS {
                             pools.1.put(allocation, POOL_MAX_BLOCKS, POOL_MAX_WORDS);
                         } else {
@@ -1831,6 +1888,7 @@ impl HeapFrag {
                     } else if let Some(cls) = small_class(words) {
                         pools.0.put(cls, allocation);
                     } else {
+                        crate::account::block_gone(words * 8);
                         drop(allocation);
                     }
                     cur = next;
@@ -2035,9 +2093,14 @@ impl HeapFrag {
     /// Is it of a message from another scope that was not received yet? The loan is the last
     /// object put into it.
     pub(crate) fn is_lent(&self) -> bool {
+        self.loan().is_some()
+    }
+
+    /// The loan of such a message.
+    pub(crate) fn loan(&self) -> Option<Eterm> {
         // SAFETY: the fragment's chunks and the objects it tracks are live.
         let last = unsafe { self.tail.as_ref() }.and_then(|tail| tail.mso.as_slice().last());
-        last.is_some_and(|&obj| crate::scope::is_loan(Eterm::make_boxed(obj)))
+        last.map(|&obj| Eterm::make_boxed(obj)).filter(|&obj| crate::scope::is_loan(obj))
     }
 
     /// Takes all MSO entries across all chunks (ownership of off-heap refs moves to caller).
@@ -2209,6 +2272,11 @@ impl<A: TermAlloc + ?Sized> TermAlloc for &mut A {
         (**self).alloc_words(words)
     }
 
+    #[inline]
+    fn free_words(&self) -> usize {
+        (**self).free_words()
+    }
+
     #[cfg(any(target_arch = "wasm32", test))]
     #[inline]
     fn reserve_bignum(&mut self, max_limbs: usize) -> Option<BignumSlot<'_>> {
@@ -2239,6 +2307,11 @@ impl TermAlloc for HeapFrag {
             }
         }
         self.alloc_words_slow(words)
+    }
+
+    fn free_words(&self) -> usize {
+        // SAFETY: the fragment owns its last chunk.
+        unsafe { self.tail.as_ref().map_or(0, |tail| MbufHeader::payload_cap(self.tail) - tail.used_words as usize) }
     }
 
     #[inline]
@@ -3185,20 +3258,26 @@ pub fn make_sub_binary<A: TermAlloc + ?Sized>(
 
 /// Erlang charlist (list of Unicode code points).
 pub fn make_charlist<A: TermAlloc + ?Sized>(a: &mut A, s: &str) -> Eterm {
-    let elems: Vec<Eterm> = s.chars().map(|c| Eterm::small(c as i64)).collect();
-    make_list(a, &elems)
+    make_small_list(a, s.chars().count(), s.chars().map(|c| c as i64))
 }
 
 pub fn make_bytelist<A: TermAlloc + ?Sized>(a: &mut A, bytes: &[u8]) -> Eterm {
-    if bytes.is_empty() {
+    make_small_list(a, bytes.len(), bytes.iter().map(|&b| b as i64))
+}
+
+/// A list of the first `len` of `values`, which are at least as many, without a temporary buffer.
+#[inline]
+pub(crate) fn make_small_list<A: TermAlloc + ?Sized>(a: &mut A, len: usize, values: impl Iterator<Item = i64>) -> Eterm {
+    if len == 0 {
         return Eterm::NIL;
     }
-    let base = a.alloc_words(bytes.len() * 2);
-    for (i, &c) in bytes.iter().enumerate() {
+    let base = a.alloc_words(len * 2);
+    for (i, value) in values.take(len).enumerate() {
+        // SAFETY: `base` has two words for each of `len` cells.
         unsafe {
             let cell = base.add(i * 2);
-            *cell = Eterm::small(c as i64).0;
-            *cell.add(1) = if i + 1 < bytes.len() {
+            *cell = Eterm::small(value).0;
+            *cell.add(1) = if i + 1 < len {
                 Eterm::make_cons(base.add((i + 1) * 2)).0
             } else {
                 Eterm::NIL.0
@@ -3270,25 +3349,30 @@ fn plus(total: usize, words: usize) -> usize {
 
 /// The size of a copy that is about to be made, [`REFUSED`] if it is too large for its scope. What is
 /// nested was counted while it was gone through ([`size_walk`]). What is not is counted here alone: a
-/// wide tuple can name one large number in every place.
+/// wide tuple can name one large number in every place. `free` tells how many words are there for the
+/// copy already: only what does not fit there has to be allocated.
 #[inline]
-fn within(words: usize) -> usize {
-    if scope::pass_wide(words) { words } else { REFUSED }
+fn within(words: usize, free: impl FnOnce() -> usize) -> usize {
+    if words <= scope::WIDE || (words <= free() || scope::has_room(words.saturating_mul(8))) && scope::pass(words) {
+        words
+    } else {
+        REFUSED
+    }
 }
 
 /// Number of words `copy_term` will allocate for `t` (no sharing preservation).
 pub fn size_of_term(t: Eterm) -> usize {
-    copy_words(t).unwrap_or(0)
+    copy_words(t, usize::MAX).unwrap_or(0)
 }
 
 /// [`size_of_term`], or `None` if `t` is too large for its scope: then a copy is [`stub`]'s, in all
-/// that follow.
-pub(crate) fn copy_words(t: Eterm) -> Option<usize> {
+/// that follow. (`free`: see [`within`]; no limit for one who makes no copy of that size.)
+pub(crate) fn copy_words(t: Eterm, free: usize) -> Option<usize> {
     if !t.is_cons() && !t.is_boxed() {
         return Some(0);
     }
     let lits = LiteralSnapshot::capture();
-    let words = within(size_term_from(t, 0, &lits));
+    let words = within(size_term_from(t, 0, &lits), || free);
     (words < REFUSED).then_some(words)
 }
 
@@ -3302,8 +3386,16 @@ pub(crate) fn stub<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A) -> Eterm {
 
 pub(crate) fn stub_of(t: Eterm, a: &mut dyn TermAlloc) -> Eterm {
     if t.is_tuple() {
-        let elems: Vec<_> = t.tuple_elems().iter().map(|e| if e.is_immed() { *e } else { Eterm::NIL }).collect();
-        return make_tuple(a, &elems);
+        let elems = t.tuple_elems();
+        let copy = a.alloc_words(1 + elems.len());
+        // SAFETY: `copy` has room for the header and as many elements.
+        unsafe {
+            copy.write(header(abi::HDR_TUPLE, elems.len()));
+            for (i, e) in elems.iter().enumerate() {
+                copy.add(1 + i).write(if e.is_immed() { e.0 } else { Eterm::NIL.0 });
+            }
+        }
+        return Eterm::make_boxed(copy);
     }
     if t.is_map() {
         return crate::map::empty(a);
@@ -3923,7 +4015,7 @@ fn linear_cons_rest(t: Eterm, lits: &LiteralSnapshot) -> Option<Eterm> {
 }
 
 fn copy_to_frag_sized(t: Eterm, size: usize, lits: &LiteralSnapshot) -> (Eterm, HeapFrag) {
-    let size = within(size);
+    let size = within(size, || 0);
     if size >= REFUSED {
         let mut frag = HeapFrag::new();
         return (stub(t, &mut frag), frag);
@@ -4078,7 +4170,8 @@ fn copy_term_with_lits<A: TermAlloc + ?Sized>(
         debug_assert_eq!(cursor, unsafe { base.add(words) });
         return Eterm(copied);
     }
-    copy_sized_term_with(t, a, within(size_term_from(t, 0, lits)), lits)
+    let size = within(size_term_from(t, 0, lits), || a.free_words());
+    copy_sized_term_with(t, a, size, lits)
 }
 
 /// Deep-copies `t` into `a`. The allocator must hand out one contiguous region for the
@@ -4177,6 +4270,9 @@ struct Bump<'a, A: ?Sized> {
     alloc: &'a mut A,
 }
 impl<A: TermAlloc + ?Sized> TermAlloc for Bump<'_, A> {
+    fn free_words(&self) -> usize {
+        self.remaining
+    }
     fn alloc_words(&mut self, words: usize) -> *mut u64 {
         let p = self.cur;
         self.remaining = self
@@ -5427,10 +5523,11 @@ mod tests {
             for round in 0..8 {
                 let mut cur = Vec::with_capacity(batch);
                 for i in 0..batch {
-                    let ptr = alloc_from_slab_in::<false>(&class_slot, cls, 0, words, || {
+                    let ptr = alloc_from_slab_in::<false>(&class_slot, cls, core::ptr::null(), 0, words, || {
                         pool.alloc_slab()
                     })
-                    .expect("alloc isolated slab slot");
+                    .expect("alloc isolated slab slot")
+                    .0;
                     unsafe {
                         ptr.write(((round as u64) << 32) | (i as u64));
                     }
@@ -5442,13 +5539,13 @@ mod tests {
                         next_surv.push(ptr);
                     } else {
                         unsafe {
-                            free_to_slab_in::<false>(&class_slot, ptr, |p| pool.free_slab(p));
+                            free_to_slab_in::<false, false>(&class_slot, ptr, |p| pool.free_slab(p));
                         }
                     }
                 }
                 for ptr in survivors.drain(..) {
                     unsafe {
-                        free_to_slab_in::<false>(&class_slot, ptr, |p| pool.free_slab(p));
+                        free_to_slab_in::<false, false>(&class_slot, ptr, |p| pool.free_slab(p));
                     }
                 }
                 survivors = next_surv;
@@ -5467,7 +5564,7 @@ mod tests {
             );
             for ptr in survivors.drain(..) {
                 unsafe {
-                    free_to_slab_in::<false>(&class_slot, ptr, |p| pool.free_slab(p));
+                    free_to_slab_in::<false, false>(&class_slot, ptr, |p| pool.free_slab(p));
                 }
             }
             let after_drop = live_slabs();
@@ -5602,7 +5699,7 @@ mod tests {
         let (carriers_before, _, _) = carriers.census();
         assert_eq!(carriers_before, 0);
         let mut live: Vec<Option<*mut u64>> = (0..4_000)
-            .map(|_| Some(alloc_from_carrier_in::<false>(&carriers, 0, 2584).unwrap()))
+            .map(|_| Some(alloc_from_carrier_in::<false>(2584, |bytes| carriers.alloc(0, bytes)).unwrap()))
             .collect();
         let (carriers_full, _, _) = carriers.census();
         assert!(
@@ -5613,10 +5710,10 @@ mod tests {
         // Drop every other block (worst-case interleaving), then reallocate 2,000 more.
         for i in (0..live.len()).step_by(2) {
             let ptr = live[i].take().unwrap();
-            unsafe { free_to_carrier_in::<false>(&carriers, ptr, 2584) };
+            unsafe { free_to_carrier_in::<false>(ptr, 2584, |run| { carriers.free(run); }) };
         }
         for i in (0..live.len()).step_by(2) {
-            let ptr = alloc_from_carrier_in::<false>(&carriers, 0, 2584).unwrap();
+            let ptr = alloc_from_carrier_in::<false>(2584, |bytes| carriers.alloc(0, bytes)).unwrap();
             unsafe {
                 ptr.write(i as u64);
                 ptr.add(2583).write((i as u64) ^ 0xaa55);
@@ -5641,7 +5738,7 @@ mod tests {
         }
         for slot in live.drain(..) {
             let ptr = slot.unwrap();
-            unsafe { free_to_carrier_in::<false>(&carriers, ptr, 2584) };
+            unsafe { free_to_carrier_in::<false>(ptr, 2584, |run| { carriers.free(run); }) };
         }
         let (carriers_after, _, _) = carriers.census();
         assert_eq!(

@@ -1410,7 +1410,7 @@ impl<'a, 'h> Decoder<'a, 'h> {
                         self.heap.tuple(&[])
                     } else {
                         // Tuples in tuples may each claim the bytes that follow them all.
-                        if n > scope::WIDE && !scope::has_room(n.saturating_mul(8)) {
+                        if n > scope::WIDE && n + 1 > self.heap.free_words() && !scope::has_room(8 * (n + 1)) {
                             return Err(EtfError::SystemLimit);
                         }
                         frames.push(DecodeFrame::Tuple {

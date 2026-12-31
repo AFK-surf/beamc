@@ -477,11 +477,15 @@ fn is_super_user(pid: Term) -> bool {
         .contains(&pid)
 }
 
-/// `items`, each of which is about to be copied, up to where it is seen that the scope has taken too much: many
-/// small copies, none of which is counted by itself, can be of one term.
-fn while_there_is_room<T>(items: impl Iterator<Item = T>) -> impl Iterator<Item = T> {
-    let ends = |i: usize| i % scope::WIDE == scope::WIDE - 1 && scope::current().is_ending();
-    items.enumerate().take_while(move |&(i, _)| !ends(i)).map(|(_, item)| item)
+/// `items`, each with an `object` that is about to be copied, up to where it is seen that the scope has taken too much:
+/// many small copies, none of which is counted by itself, can be of one term. A wide object is looked at by itself, for
+/// what stands for a copy that is refused is as wide (`heap::stub`).
+#[inline]
+fn while_there_is_room<T>(items: impl Iterator<Item = T>, object: impl Fn(&T) -> Term) -> impl Iterator<Item = T> {
+    let ends = move |i: usize, item: &T| {
+        (i % scope::WIDE == scope::WIDE - 1 || Eterm(object(item)).arity() > scope::WIDE) && scope::current().is_ending()
+    };
+    items.enumerate().take_while(move |(i, item)| !ends(*i, item)).map(|(_, item)| item)
 }
 
 /// `ets:new/2`. `owner` is the creating process.
@@ -1056,7 +1060,8 @@ impl Table {
                         }
                     }
                 }
-                for ((&o, &k), &h) in while_there_is_room(objs.iter().zip(keys.iter()).zip(&hashes)) {
+                let items = objs.iter().zip(keys.iter()).zip(&hashes);
+                for ((&o, &k), &h) in while_there_is_room(items, |&((&o, _), _)| o) {
                     let gi = shard_slot[shard_of(h, n)];
                     if guards[gi].1.put(h, k, o, *bag, *dup) {
                         self.size.add(1);
@@ -1084,7 +1089,7 @@ impl Table {
                             }
                         }
                     }
-                    for &o in while_there_is_room(objs.iter()) {
+                    for &o in while_there_is_room(objs.iter(), |&&o| o) {
                         if set.replace(OrderedEntry::new(o, keypos)).is_none() {
                             self.size.add(1);
                         }

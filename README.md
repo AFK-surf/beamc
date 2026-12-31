@@ -13,9 +13,10 @@ the `.beam` files from your Erlang, Elixir, Gleam or LFE project into
   run on OTP. [Check library compatibility](DESIGN.md#package-compatibility).
 - **Erlang concurrency.** Lightweight processes have their own mailboxes,
   heaps and garbage collection. Share data across processes with ETS.
-- **Scopes for code you do not trust.** Run plugins with a memory limit, cut
-  off from files, network and the rest of the program, and stop them at any
-  moment, from [Erlang, Elixir or Gleam](lib/beamc_scope/README.md).
+- **Scopes for plugins.** Run them with a memory limit, cut off from files,
+  network and the rest of the program, and stop them at any moment, from
+  [Erlang, Elixir or Gleam](lib/beamc_scope/README.md). Scopes are new: do
+  not rely on them yet to contain hostile code.
 - **Single-binary deployment.** Ship to Linux, macOS or OpenBSD without
   installing Erlang on the target. You can
   [bundle OTP boot scripts and assets](DESIGN.md#otp-releases)

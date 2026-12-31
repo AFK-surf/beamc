@@ -27,7 +27,7 @@ mod program;
 mod search;
 
 use crate::bif::{BifResult, Exc, BIF_RE_COMPILE, BIF_RE_REPLACE, BIF_RE_RUN, BIF_RE_SPLIT, ELEMS_PER_RED};
-use crate::heap;
+use crate::heap::{self, TermAlloc};
 use crate::nif::builtin::MagicRef;
 use crate::process::Process;
 use crate::scope;
@@ -1158,16 +1158,14 @@ fn capture_term(p: &mut Process, whole: Eterm, subj: &[u8], found: &[(usize, usi
 }
 
 fn list_of(p: &mut Process, b: &[u8], unicode: bool) -> Eterm {
-    if b.len() > scope::WIDE && !scope::has_room(16 * b.len()) {
+    let text = if unicode { std::str::from_utf8(b).ok() } else { None };
+    let len = text.map_or(b.len(), |text| text.chars().count());
+    if len > scope::WIDE && 2 * len > p.free_words() && !scope::has_room(16 * len) {
         return Eterm::NIL;
     }
-    if unicode {
-        match std::str::from_utf8(b) {
-            Ok(s) => heap::make_charlist(p, s),
-            Err(_) => heap::make_bytelist(p, b),
-        }
-    } else {
-        heap::make_bytelist(p, b)
+    match text {
+        Some(text) => heap::make_small_list(p, len, text.chars().map(|c| c as i64)),
+        None => heap::make_bytelist(p, b),
     }
 }
 
@@ -1375,6 +1373,16 @@ struct ReplaceState {
     last: usize,
 }
 
+/// Makes `out` large enough for `more` bytes at once; whether the scope has room for that.
+pub(crate) fn grow(out: &mut Vec<u8>, more: usize) -> bool {
+    let growth = crate::binary::growth(out, more);
+    if growth > scope::WIDE_BYTES && !scope::has_room(growth) {
+        return false;
+    }
+    out.reserve(more);
+    true
+}
+
 impl ReplaceState {
     fn resume(mut self, p: &mut Process, whole: Eterm) -> BifResult {
         if !self.finder.done && !self.finder.go_on(p, whole)? {
@@ -1397,9 +1405,9 @@ impl ReplaceState {
                 Piece::Group(own) => group(*own).len(),
             };
             // A template repeats what it names as often as it likes, for every match.
-            let added = begin - self.last + self.template.iter().map(bytes).sum::<usize>();
-            if !scope::pass_wide(self.template.len()) || added > scope::WIDE_BYTES && !scope::has_room(self.out.len() + added) {
-                break;
+            let added = self.template.iter().map(bytes).fold(begin - self.last, usize::saturating_add);
+            if !scope::pass_wide(self.template.len()) || !grow(&mut self.out, added) {
+                return Err(Exc::system_limit());
             }
             crate::bif::charge(p, 1 + (added / 1024 + self.template.len() / ELEMS_PER_RED) as i64);
             self.out.extend_from_slice(&subj[self.last..begin]);
@@ -1412,7 +1420,11 @@ impl ReplaceState {
             self.last = end;
             self.replaced += 1;
         }
-        self.out.extend_from_slice(&subj[self.last..]);
+        let rest = &subj[self.last..];
+        if !grow(&mut self.out, rest.len()) {
+            return Err(Exc::system_limit());
+        }
+        self.out.extend_from_slice(rest);
         if self.ret == Ret::List {
             return Ok(list_of(p, &self.out, finder.compiled.flags.unicode));
         }
@@ -1436,7 +1448,11 @@ pub fn replace(p: &mut Process, x: &[Eterm]) -> BifResult {
     let whole = template.iter().all(|piece| matches!(piece, Piece::Lit(_) | Piece::Group(0)));
     let asked = Asked::new(&ro, if whole { Want::Whole } else { Want::Groups });
     let finder = Finder::new(c, x[0], asked)?;
-    let out = Vec::with_capacity(finder.subject.bytes(x[0]).len());
+    let len = finder.subject.bytes(x[0]).len();
+    if !crate::scope::has_room(len) {
+        return Err(Exc::system_limit());
+    }
+    let out = Vec::with_capacity(len);
     ReplaceState { finder, template, ret, out, replaced: 0, last: 0 }.resume(p, x[0])
 }
 

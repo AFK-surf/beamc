@@ -19,6 +19,8 @@ pub(crate) trait Walk {
     fn words(&mut self, words: usize) -> bool;
     /// Goes through the object `term` points to; whether to go on.
     fn object(&mut self, term: Eterm) -> bool;
+    /// Whether there is room for `bytes` more, to be allocated at once.
+    fn room(&self, bytes: usize) -> bool;
 }
 
 /// Goes through anything: the root scope.
@@ -31,6 +33,10 @@ impl Walk for Free {
     }
     #[inline(always)]
     fn object(&mut self, _: Eterm) -> bool {
+        true
+    }
+    #[inline(always)]
+    fn room(&self, _: usize) -> bool {
         true
     }
 }
@@ -222,6 +228,12 @@ impl Walk for Meter {
         self.left -= words;
         self.unpolled += words;
         self.unpolled < POLL_WORDS || self.poll()
+    }
+
+    /// (Bytes of the program's constants are in no account until they are copied.)
+    #[inline]
+    fn room(&self, bytes: usize) -> bool {
+        bytes <= WIDE_BYTES || has_room(bytes)
     }
 
     fn object(&mut self, term: Eterm) -> bool {

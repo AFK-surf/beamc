@@ -314,7 +314,7 @@ impl RcBinary {
             owner: BlobOwner::Vec,
         });
         let rc = Box::into_raw(rc);
-        crate::account::binary_new(size_of::<RcBinary>() + v.capacity(), [rc.cast(), v.as_mut_ptr()]);
+        crate::account::binary_new(size_of::<RcBinary>() + v.capacity(), 0, [rc.cast(), v.as_mut_ptr()]);
         rc
     }
 
@@ -345,8 +345,10 @@ impl RcBinary {
             // Whoever makes it goes on to fill it.
             scope::pass_bytes(capacity);
         }
-        let run = crate::sys::memory::binary_carriers()
-            .alloc(crate::sys::memory::carrier_shard(), capacity)?;
+        if crate::heap::storage::apart() && capacity < crate::carrier::SINGLE_BLOCK_THRESHOLD {
+            return Self::malloced(capacity, len);
+        }
+        let run = crate::heap::storage::alloc_run(capacity)?;
         LIVE_RC_BINARIES.add(1);
         let rc = Box::into_raw(Box::new(RcBinary {
             hdr: OffHeapHeader::new(Self::destroy),
@@ -359,7 +361,8 @@ impl RcBinary {
                 slot: run.slot,
             },
         }));
-        crate::account::binary_new(size_of::<RcBinary>() + run.bytes, [rc.cast()]);
+        let contained = crate::heap::storage::contained(run);
+        crate::account::binary_new(size_of::<RcBinary>() + run.bytes, contained, [rc.cast()]);
         Some(rc)
     }
 
@@ -376,7 +379,7 @@ impl RcBinary {
             used: BinaryUsage::new(bytes.len()),
             owner: BlobOwner::Static,
         }));
-        crate::account::binary_new(size_of::<RcBinary>(), [rc.cast()]);
+        crate::account::binary_new(size_of::<RcBinary>(), 0, [rc.cast()]);
         rc
     }
 
@@ -387,8 +390,13 @@ impl RcBinary {
         if size >= crate::sys::memory::binary_carriers().page() {
             return Self::carrier(size, size);
         }
-        let cap = size.max(1);
-        // SAFETY: plain malloc; size 0 is bumped to 1 to get a unique non-null pointer.
+        // Size 0 is bumped to 1 to get a unique non-null pointer.
+        Self::malloced(size.max(1), size)
+    }
+
+    /// A `malloc`-backed binary with refcount 1 of `cap` bytes, `len` of them published.
+    fn malloced(cap: usize, len: usize) -> Option<*mut RcBinary> {
+        // SAFETY: plain malloc of at least one byte.
         let data = unsafe { crate::nif::sys::malloc(cap) } as *mut u8;
         if data.is_null() {
             return None;
@@ -396,13 +404,13 @@ impl RcBinary {
         LIVE_RC_BINARIES.add(1);
         let rc = Box::into_raw(Box::new(RcBinary {
             hdr: OffHeapHeader::new(Self::destroy),
-            len: abi_slot::pack(size),
+            len: abi_slot::pack(len),
             cap: abi_slot::pack(cap),
             data: abi_slot::pack(data),
-            used: BinaryUsage::new(size),
+            used: BinaryUsage::new(len),
             owner: BlobOwner::Malloc,
         }));
-        crate::account::binary_new(size_of::<RcBinary>() + cap, [rc.cast()]);
+        crate::account::binary_new(size_of::<RcBinary>() + cap, 0, [rc.cast()]);
         Some(rc)
     }
 
@@ -446,7 +454,7 @@ impl RcBinary {
                 (raw, len, Self::destroy_inline)
             };
         LIVE_RC_BINARIES.add(1);
-        crate::account::binary_new(header_size + cap, [raw]);
+        crate::account::binary_new(header_size + cap, 0, [raw]);
         let rc = raw.cast::<RcBinary>();
         // SAFETY: `raw` is aligned to `align_of::<RcBinary>()` and valid for `header_size + cap` bytes.
         unsafe {
@@ -516,7 +524,7 @@ impl RcBinary {
             used: BinaryUsage::new(size),
             owner: BlobOwner::Resource(res),
         }));
-        crate::account::binary_new(size_of::<RcBinary>(), [rc.cast()]);
+        crate::account::binary_new(size_of::<RcBinary>(), 0, [rc.cast()]);
         rc
     }
 
@@ -531,15 +539,15 @@ impl RcBinary {
         #[cfg(not(target_arch = "wasm32"))]
         if let BlobOwner::Carrier { shard, slot } = blob.owner {
             if size > blob.cap() {
-                let carriers = crate::sys::memory::binary_carriers();
-                let Some(run) = carriers.alloc(crate::sys::memory::carrier_shard(), size) else {
+                let Some(run) = crate::heap::storage::alloc_run(size) else {
                     return false;
                 };
                 let keep = blob.len().min(size);
                 core::ptr::copy_nonoverlapping(blob.data(), run.ptr, keep);
                 let old = crate::carrier::Run { ptr: blob.data(), bytes: blob.cap(), shard, slot };
-                carriers.free(old);
-                crate::account::binary_resized(run.bytes as i64 - blob.cap() as i64);
+                let loose = |run: crate::carrier::Run| run.bytes - crate::heap::storage::contained(run);
+                crate::account::binary_resized(run.bytes as i64 - old.bytes as i64, loose(run) as i64 - loose(old) as i64);
+                crate::heap::storage::free_run(old);
                 blob.data = abi_slot::pack(run.ptr);
                 blob.cap = abi_slot::pack(run.bytes);
                 blob.owner = BlobOwner::Carrier {
@@ -560,7 +568,8 @@ impl RcBinary {
                 return false;
             }
             blob.data = abi_slot::pack(p);
-            crate::account::binary_resized(size as i64 - blob.cap() as i64);
+            let grown = size as i64 - blob.cap() as i64;
+            crate::account::binary_resized(grown, grown);
             blob.cap = abi_slot::pack(size);
         }
         blob.len = abi_slot::pack(size);
@@ -602,7 +611,14 @@ impl RcBinary {
             BlobOwner::Vec | BlobOwner::Malloc | BlobOwner::Carrier { .. } => rc.cap(),
             _ => 0,
         };
-        crate::account::binary_drop(size_of::<RcBinary>() + payload);
+        let contained = match rc.owner {
+            #[cfg(not(target_arch = "wasm32"))]
+            BlobOwner::Carrier { shard, slot } => {
+                crate::heap::storage::contained(crate::carrier::Run { ptr: rc.data(), bytes: payload, shard, slot })
+            }
+            _ => 0,
+        };
+        crate::account::binary_drop(size_of::<RcBinary>() + payload, contained);
         match rc.owner {
             BlobOwner::Vec => drop(Vec::from_raw_parts(rc.data(), rc.len(), rc.cap())),
             BlobOwner::Malloc => crate::nif::sys::free(rc.data().cast()),
@@ -612,12 +628,8 @@ impl RcBinary {
             // Each run is freed exactly once: here, when the binary's last reference goes.
             #[cfg(not(target_arch = "wasm32"))]
             BlobOwner::Carrier { shard, slot } => {
-                crate::sys::memory::binary_carriers().free(crate::carrier::Run {
-                    ptr: rc.data(),
-                    bytes: rc.cap(),
-                    shard,
-                    slot,
-                })
+                let run = crate::carrier::Run { ptr: rc.data(), bytes: rc.cap(), shard, slot };
+                crate::heap::storage::free_run(run)
             }
             #[cfg(target_arch = "wasm32")]
             BlobOwner::Carrier { .. } => unreachable!("no carriers on Wasm"),
@@ -629,7 +641,7 @@ impl RcBinary {
         let rc = oh.cast::<RcBinary>();
         let cap = (*rc).cap();
         let total = size_of::<RcBinary>() + cap;
-        crate::account::binary_drop(total);
+        crate::account::binary_drop(total, 0);
         let layout = std::alloc::Layout::from_size_align_unchecked(total, align_of::<RcBinary>());
         std::alloc::dealloc(rc.cast(), layout);
         LIVE_RC_BINARIES.add(-1);
@@ -644,7 +656,7 @@ impl RcBinary {
             debug_assert_eq!(cap, INLINE_SLAB_CAPS[1]);
             1
         };
-        crate::account::binary_drop(size_of::<RcBinary>() + cap);
+        crate::account::binary_drop(size_of::<RcBinary>() + cap, 0);
         LIVE_RC_BINARIES.add(-1);
         free_inline_slab(class, rc.cast());
     }
@@ -1256,6 +1268,15 @@ pub(crate) fn flatten_metered(t: Eterm, out: &mut Vec<u8>) -> Result<(), BadArg>
     flatten_walk(t, out, Meter::new())
 }
 
+/// By how many bytes the buffer of `out` grows when `more` are appended.
+#[inline]
+pub(crate) fn growth(out: &Vec<u8>, more: usize) -> usize {
+    match out.len().saturating_add(more) {
+        len if len <= out.capacity() => 0,
+        len => len.max(out.capacity().saturating_mul(2)) - out.capacity(),
+    }
+}
+
 fn flatten_walk<W: Walk>(t: Eterm, out: &mut Vec<u8>, mut walk: W) -> Result<(), BadArg> {
     let mut cur = t;
     let mut tails = crate::term::InlineStack::new();
@@ -1267,7 +1288,11 @@ fn flatten_walk<W: Walk>(t: Eterm, out: &mut Vec<u8>, mut walk: W) -> Result<(),
             let h = cur.head();
             cur = cur.tail();
             if let Some(b) = h.as_small() {
-                out.push(u8::try_from(b).map_err(|_| BadArg)?);
+                let byte = u8::try_from(b).map_err(|_| BadArg)?;
+                if !walk.room(growth(out, 1)) {
+                    return Err(BadArg);
+                }
+                out.push(byte);
             } else if !h.is_nil() {
                 if !cur.is_nil() {
                     tails.push(cur);
@@ -1276,7 +1301,11 @@ fn flatten_walk<W: Walk>(t: Eterm, out: &mut Vec<u8>, mut walk: W) -> Result<(),
             }
         }
         if !cur.is_nil() {
-            if !cur.is_binary() || !walk.words(byte_size(cur) as usize / 8) {
+            if !cur.is_binary() {
+                return Err(BadArg);
+            }
+            let size = byte_size(cur) as usize;
+            if !walk.words(size / 8) || !walk.room(growth(out, size)) {
                 return Err(BadArg);
             }
             if let Some(bytes) = as_bytes(cur) {

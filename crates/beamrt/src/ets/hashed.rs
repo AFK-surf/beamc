@@ -469,7 +469,7 @@ impl HashShard {
                     if dup || !term::is_among(Eterm(o), v.as_slice().iter().map(|x| Eterm(x.term()))) {
                         if let Objs::Many(items) = v {
                             if items.len() == items.capacity() && items.len() > scope::WIDE
-                                && !scope::has_room(2 * items.len() * size_of::<OwnedTerm>())
+                                && !scope::has_room(items.len() * size_of::<OwnedTerm>())
                             {
                                 return false;
                             }

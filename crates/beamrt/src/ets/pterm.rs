@@ -26,7 +26,7 @@ unsafe impl Sync for PersistentSlab {}
 /// What to store for `term`, and the words that takes. One too large for the scope is not stored:
 /// the scope is ending.
 fn sized(term: Eterm) -> (Eterm, usize) {
-    heap::copy_words(term).map_or((Eterm::NIL, 0), |words| (term, words))
+    heap::copy_words(term, 0).map_or((Eterm::NIL, 0), |words| (term, words))
 }
 
 impl PersistentSlab {

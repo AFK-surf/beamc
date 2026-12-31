@@ -113,6 +113,8 @@ struct Carrier {
     /// One bit per page, set while a run uses it; the bits past the carrier's pages are set.
     used: [u64; WORDS],
     used_pages: usize,
+    /// How many of its pages, from the first on, a run ever used.
+    touched: usize,
     /// The longest free run, in pages: the carrier is listed under it in
     /// [`Shard::by_longest`].
     longest: usize,
@@ -121,14 +123,17 @@ struct Carrier {
 }
 
 impl Carrier {
-    fn new(base: *mut u8, pages: usize) -> Self {
+    /// An empty carrier of `pages` pages, the first `front` of which hold no runs.
+    fn new(base: *mut u8, pages: usize, front: usize) -> Self {
         let mut c = Carrier {
             base,
             used: [0; WORDS],
             used_pages: 0,
-            longest: pages,
+            touched: 0,
+            longest: pages - front,
             place: 0,
         };
+        c.set(0, front, true);
         c.set(pages, WORDS * 64 - pages, true);
         c
     }
@@ -219,7 +224,8 @@ impl Carrier {
 /// Words of [`Shard::nonempty`]: one bit per longest-free-run length, 0 to [`MAX_PAGES`].
 const LENGTH_WORDS: usize = (MAX_PAGES + 1).div_ceil(64);
 
-/// One shard's carriers: those holding at least one run (a shard keeps no empty carrier).
+/// One shard's carriers: those holding at least one run (a shard keeps no empty carrier, but for
+/// the last one of a scope's own: [`Carriers::own`]).
 struct Shard {
     /// Carriers by slot, in no order; a slot no carrier uses is `None` (listed in
     /// `free_slots`). A run records its slot, so a free goes straight to its carrier.
@@ -340,6 +346,8 @@ pub(crate) struct Carriers<S: PageSource> {
     page: usize,
     shards: Box<[Mutex<Shard>]>,
     spare: Mutex<Spare>,
+    /// Pages at the start of every carrier that its source uses itself.
+    front: usize,
 }
 
 /// A payload's storage: `bytes` (page-rounded) at `ptr`, from carrier `slot` of shard
@@ -374,7 +382,17 @@ impl<S: PageSource> Carriers<S> {
             page,
             shards: (0..shards).map(|_| Mutex::new(Shard::new())).collect(),
             spare: Mutex::new(Spare(Vec::new())),
+            front: 0,
         }
+    }
+
+    /// The carriers of a scope that pays for them (`heap::storage`): one shard, and no pool of
+    /// empty ones. Its last carrier stays when it is empty ([`Carriers::trim`]). The first page of
+    /// each is the source's.
+    pub(crate) fn own(source: S) -> Self {
+        let mut own = Self::new(source, 1);
+        own.front = 1;
+        own
     }
 
     fn pages_per_carrier(&self) -> usize {
@@ -394,16 +412,17 @@ impl<S: PageSource> Carriers<S> {
     /// (the shared one). `None` when the memory is not there. The run's size is `bytes`
     /// rounded up to whole pages, and its contents are undefined.
     pub(crate) fn alloc(&self, shard: usize, bytes: usize) -> Option<Run> {
+        self.place(shard, bytes).map(|(run, _)| run)
+    }
+
+    /// [`Carriers::alloc`], with the bytes of its carrier that no run used before this one.
+    pub(crate) fn place(&self, shard: usize, bytes: usize) -> Option<(Run, usize)> {
         assert!(bytes != 0, "a carrier run of zero bytes");
         let rounded = bytes.checked_add(self.page - 1)? & !(self.page - 1);
         if rounded >= SINGLE_BLOCK_THRESHOLD {
             let ptr = self.source.map(rounded, self.page);
-            return (!ptr.is_null()).then_some(Run {
-                ptr,
-                bytes: rounded,
-                shard: u32::MAX,
-                slot: u32::MAX,
-            });
+            let run = Run { ptr, bytes: rounded, shard: u32::MAX, slot: u32::MAX };
+            return (!ptr.is_null()).then_some((run, rounded));
         }
         let n = rounded / self.page;
         let pages = self.pages_per_carrier();
@@ -434,33 +453,31 @@ impl<S: PageSource> Carriers<S> {
                         ptr
                     }
                 };
-                (s.insert(Carrier::new(base, pages)), 0)
+                (s.insert(Carrier::new(base, pages, self.front)), self.front)
             }
         };
         let c = s.carrier(slot);
         c.mark(at, n, true);
+        let touched = c.touched.max(at + n);
+        let grown = touched - std::mem::replace(&mut c.touched, touched);
         // SAFETY: `at + n <= pages`: the run is inside the carrier's mapping.
         let ptr = unsafe { c.base.add(at * self.page) };
         s.link(slot);
-        Some(Run {
-            ptr,
-            bytes: rounded,
-            shard: shard as u32,
-            slot,
-        })
+        Some((Run { ptr, bytes: rounded, shard: shard as u32, slot }, grown * self.page))
     }
 
     /// Frees a run [`Carriers::alloc`] returned, on any thread. Freeing a run twice, or a run
     /// its shard and slot do not hold, panics (checked under the shard's lock, before any bit
-    /// changes).
+    /// changes). Returns the bytes that went with it if it was the last of its carrier: those
+    /// that a run ever used.
     ///
     /// # Safety
     /// `run` came from `alloc` on this value and was not freed; nothing uses it afterwards.
-    pub(crate) unsafe fn free(&self, run: Run) {
+    pub(crate) unsafe fn free(&self, run: Run) -> usize {
         if run.bytes >= SINGLE_BLOCK_THRESHOLD {
             // SAFETY: a single block maps exactly `run.bytes` at `run.ptr` (caller contract).
             unsafe { self.source.unmap(run.ptr, run.bytes, self.page) };
-            return;
+            return run.bytes;
         }
         let offset = run.ptr as usize & (CARRIER_BYTES - 1);
         let base = run.ptr.wrapping_sub(offset);
@@ -484,15 +501,17 @@ impl<S: PageSource> Carriers<S> {
             s.unlink(run.slot);
             let c = s.carrier(run.slot);
             c.mark(at, n, false);
-            if c.used_pages != 0 {
+            let used = c.used_pages != 0;
+            let last = s.slots.len() - s.free_slots.len() == 1;
+            if used || self.front != 0 && last {
                 s.link(run.slot);
                 None
             } else {
-                Some(s.remove(run.slot).base)
+                Some(s.remove(run.slot))
             }
         };
-        let Some(base) = emptied else { return };
-        let unmap = {
+        let Some(Carrier { base, touched, .. }) = emptied else { return 0 };
+        let unmap = self.front != 0 || {
             let mut spare = self.spare();
             if spare.0.len() < SPARE_CARRIERS {
                 crate::account::allocations::cache_push(&mut spare.0, base);
@@ -506,6 +525,26 @@ impl<S: PageSource> Carriers<S> {
             // nothing can allocate from it or free into it again.
             unsafe { self.source.unmap(base, CARRIER_BYTES, CARRIER_BYTES) };
         }
+        touched * self.page
+    }
+
+    /// Unmaps the empty carriers that a shard kept ([`Carriers::own`]); returns the bytes of them
+    /// that a run ever used.
+    pub(crate) fn trim(&self) -> usize {
+        let mut freed = 0;
+        for i in 0..self.shards.len() {
+            let mut s = self.shard(i);
+            for slot in 0..s.slots.len() as u32 {
+                if s.slots[slot as usize].as_ref().is_some_and(|c| c.used_pages == 0) {
+                    s.unlink(slot);
+                    let c = s.remove(slot);
+                    freed += c.touched * self.page;
+                    // SAFETY: no run is in it, and it left its shard under the lock.
+                    unsafe { self.source.unmap(c.base, CARRIER_BYTES, CARRIER_BYTES) };
+                }
+            }
+        }
+        freed
     }
 
     /// The page size runs are counted in.
@@ -540,7 +579,7 @@ impl<S: PageSource> Carriers<S> {
             }
             let live: Vec<&Carrier> = s.slots.iter().flatten().collect();
             assert_eq!(listed, live.len());
-            assert!(live.iter().all(|c| c.used_pages != 0));
+            assert!(self.front != 0 || live.iter().all(|c| c.used_pages != 0));
             assert_eq!(s.free_slots.len(), s.slots.len() - live.len());
             carriers += live.len();
             used += live.iter().map(|c| c.used_pages).sum::<usize>();
@@ -900,7 +939,7 @@ mod tests {
             (x % m as u64) as usize
         };
         for pages in [MAX_PAGES, 64] {
-            let mut c = Carrier::new(core::ptr::null_mut(), pages);
+            let mut c = Carrier::new(core::ptr::null_mut(), pages, 0);
             let mut live: Vec<(usize, usize)> = Vec::new();
             for _ in 0..if cfg!(miri) { 300 } else { 20_000 } {
                 let any = rnd(4) == 0;

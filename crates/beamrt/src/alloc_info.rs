@@ -33,7 +33,7 @@ struct Usage {
 
 impl Usage {
     const fn new() -> Self {
-        Self { stripes: [const { CachePadded::new(Tally::new(i64::MAX)) }; STRIPES] }
+        Self { stripes: [const { CachePadded::new(Tally::new()) }; STRIPES] }
     }
 
     #[inline]
