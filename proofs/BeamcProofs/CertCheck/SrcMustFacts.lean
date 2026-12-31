@@ -417,7 +417,9 @@ theorem record_must_tag_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : ce
         exact ⟨fun e he => (ht e he).imp id fun ⟨m, g, eq⟩ => ⟨m, g, eq, hne, hnotraw, by simp⟩,
           fun e he => (hz e he).imp id fun ⟨m, g, eq, hpos⟩ => ⟨m, g, eq, hpos, hne, hnotraw, by simp⟩⟩
     · simp only [ite_true] at h
-      rw [bind_eq_ok] at h; obtain ⟨i0, -, h⟩ := h
+      rw [bind_eq_ok] at h; obtain ⟨i0, hi0, h⟩ := h
+      have hi0_val : i0.val = orig_v.val := by
+        have := Result.ok_injective hi0; subst this; exact BeamcProofs.Ssa.cast_usize orig_v
       by_cases hge : i0 >= Slice.len allow
       · simp only [hge, ite_true] at h
         have hr := Result.ok_injective h; subst hr
@@ -427,11 +429,14 @@ theorem record_must_tag_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : ce
         rw [bind_eq_ok] at h; obtain ⟨ba, hba, h⟩ := h
         have hi2a_val : i2a.val = orig_v.val := by
           have := Result.ok_injective hi2a; subst this; exact BeamcProofs.Ssa.cast_usize orig_v
+        have hlt_a : i2a.val < allow.length := by
+          have : i0.val < allow.length := by scalar_tac
+          omega
         have hba_eq : allow.val[i2a.val]? = some ba := by
-          have hsp := Slice.index_usize_spec allow i2a (by scalar_tac)
+          have hsp := Slice.index_usize_spec allow i2a hlt_a
           rw [hba] at hsp
-          have hval : ba = allow.val[i2a.val]'(by scalar_tac) := (WP.spec_ok ba).mp hsp
-          rw [List.getElem?_eq_getElem (by scalar_tac), hval]
+          have hval : ba = allow.val[i2a.val]'hlt_a := (WP.spec_ok ba).mp hsp
+          rw [List.getElem?_eq_getElem hlt_a, hval]
         cases ba
         · simp only [Bool.false_eq_true, ite_false] at h
           have hr := Result.ok_injective h; subst hr
@@ -2206,14 +2211,16 @@ theorem clear_vals_spec {vs : Slice BeamcCore.Opt.ssa.ValId} {allow allow' : Sli
         have := Result.ok_injective hvv; subst this; exact BeamcProofs.Ssa.cast_usize vi
       have hstep' : ∀ (aMid : Slice Bool),
           (∀ v : Nat, aMid.val[v]? = some true → a1.val[v]? = some true ∧ vi.val ≠ v) →
-          (do let i3 ← i1 + 1#usize; ok (cont (aMid, i3))) = ok (cont (a2, i2)) →
+          (do let i3 ← i1 + 1#usize; ok (ControlFlow.cont (β := Slice Bool) (aMid, i3))) =
+            ok (ControlFlow.cont (β := Slice Bool) (a2, i2)) →
           ∀ v : Nat, a2.val[v]? = some true →
             allow.val[v]? = some true ∧ ∀ (j : Nat), j < i2.val → ∀ hj : j < vs.val.length, vs.val[j].val ≠ v := by
         intro aMid hm hs v hv
         rw [bind_eq_ok] at hs; obtain ⟨i3, hi3, hs⟩ := hs
         have heq := ControlFlow.cont.inj (Result.ok_injective hs)
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj heq
-        have hi3_val : i3.val = i1.val + 1 := by scalar_tac
+        have hi3_val : i3.val = i1.val + 1 := by
+          have := UScalar.add_equiv i1 1#usize; rw [hi3] at this; simp at this; omega
         obtain ⟨hprev, hne⟩ := hm v hv
         obtain ⟨h0, hprevj⟩ := hP v hprev
         refine ⟨h0, fun j hj hjlen => ?_⟩
@@ -2249,8 +2256,7 @@ theorem clear_vals_spec {vs : Slice BeamcCore.Opt.ssa.ValId} {allow allow' : Sli
       · rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
         rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
         nomatch Result.ok_injective step
-      · dsimp only at step
-        rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
+      · rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
         nomatch Result.ok_injective step
     · rw [if_neg hlt] at step
       have hr := ControlFlow.done.inj (Result.ok_injective step)
@@ -2320,7 +2326,7 @@ theorem clear_block_defs_spec {blk : BeamcCore.Opt.ssa.SsaBlock} {clear_params :
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj heq
       obtain ⟨hsil, hsieq⟩ := vidx_ok _ _ _ hsi
       have hk_val : kNext.val = k1.val + 1 := by
-        have := UScalar.add_ok_eq hkNext; omega
+        have := UScalar.add_equiv k1 1#usize; rw [hkNext] at this; simp at this; omega
       intro v hv
       obtain ⟨hprev, hnd⟩ := clear_vals_spec hcv v hv
       obtain ⟨h0, hp, hj⟩ := hP v hprev
@@ -2332,7 +2338,7 @@ theorem clear_block_defs_spec {blk : BeamcCore.Opt.ssa.SsaBlock} {clear_params :
         have heqd : d1 = defs := Result.ok_injective (hd1.symm.trans hdefs)
         subst heqd
         exact hnd d (by simpa [alloc.vec.Vec.deref] using hd)
-      · exact hj j (by omega) hjlen d1 hd1 d hd
+      · exact hj j (Nat.lt_of_le_of_ne (Nat.lt_succ_iff.mp hjl) hjk) hjlen d1 hd1 d hd
     · rw [if_neg hlt] at step
       nomatch Result.ok_injective step
   · rintro ⟨a1, k1⟩ r hP step
@@ -2408,7 +2414,6 @@ theorem smf_allow_vals_spec {f : SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut
       · rw [if_neg hge] at step
         rw [bind_eq_ok] at step; obtain ⟨sb, hsb, step⟩ := step
         rw [bind_eq_ok] at step; obtain ⟨⟨s, back⟩, hdm, step⟩ := step
-        dsimp only at step
         rw [bind_eq_ok] at step; obtain ⟨s1, hcbd, step⟩ := step
         rw [bind_eq_ok] at step; obtain ⟨biNext, hbiNext, step⟩ := step
         have heq := ControlFlow.cont.inj (Result.ok_injective step)
@@ -2418,7 +2423,7 @@ theorem smf_allow_vals_spec {f : SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut
         have hb_eq : bIdx.val = biVal.val := by
           have := Result.ok_injective hbIdx; subst this; exact BeamcProofs.Ssa.cast_usize biVal
         have hbi_val : biNext.val = bi1.val + 1 := by
-          have := UScalar.add_ok_eq hbiNext; omega
+          have := UScalar.add_equiv bi1 1#usize; rw [hbiNext] at this; simp at this; omega
         have hback_val : (back s1).val = s1.val := by
           simpa using alloc.vec.Vec.deref_mut_back_val hdm s1
         have hs_val : s.val = a1.val := by
