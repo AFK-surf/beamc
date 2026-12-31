@@ -58,6 +58,7 @@ theorem stepGlue_cut {X : CutCtx World}
       BeamcCore.CertCheck.certcheck_mach.path_check.barrier_conts X.f X.cert.cut.paths.val[pi.val]
         X.cert.paths.val[pi.val] = Aeneas.Std.Result.ok bar_cont →
       BeamcProofs.CertCheck.SrcMustFacts.postEv X.f (Aeneas.Std.alloc.vec.Vec.deref bar_cont) ar2 st st2 ev st3 →
+      BeamcProofs.CertCheck.Walk.Facts ar2 →
       InvBody X entryCsr pin c (cm k0) (ma k0) (pw k0) W σs σt' pi ci ar0 w0
         (ar2, st2, cur2, BeamcCore.CertCheck.certcheck_mach.Ev.Bad
           BeamcCore.CertCheck.certcheck_mach.CM_SEGMENT, true) ps' →
