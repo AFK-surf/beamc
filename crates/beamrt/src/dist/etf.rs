@@ -1409,7 +1409,7 @@ impl<'a, 'h> Decoder<'a, 'h> {
                         self.heap.tuple(&[])
                     } else {
                         // Tuples in tuples may each claim the bytes that follow them all.
-                        if n > scope::WIDE && !scope::has_room(8 * n) {
+                        if n > scope::WIDE && !scope::has_room(n.saturating_mul(8)) {
                             return Err(EtfError::SystemLimit);
                         }
                         frames.push(DecodeFrame::Tuple {
@@ -1460,7 +1460,7 @@ impl<'a, 'h> Decoder<'a, 'h> {
                     let module = self.atom()?;
                     let name = self.atom()?;
                     // Of the fields, of those sorted, and of the values.
-                    if n > scope::WIDE && !(scope::has_room(3 * size_of::<Term>() * n) && scope::pass(n)) {
+                    if n > scope::WIDE && !(scope::has_room(n.saturating_mul(3 * size_of::<Term>())) && scope::pass(n)) {
                         return Err(EtfError::SystemLimit);
                     }
                     let mut fields = Vec::with_capacity(n);

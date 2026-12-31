@@ -1022,6 +1022,22 @@ fn lengths_in_match_specifications_are_work() {
     assert_eq!(too_many, "memory_exceeded");
 }
 
+/// A copy of a binary counts, aligned or not.
+#[test]
+fn copying_bytes_is_work() {
+    let outcome = ends(256 * MB, |h| {
+        const BYTES: usize = 4 << 20;
+        let whole = h.binary(&vec![b'0'; BYTES]);
+        for bytes in [whole, heap::make_sub_binary(h.process(), whole, 4, 8 * (BYTES as u64 - 1))] {
+            h.process().ctx.reds_left = 4000;
+            assert!(crate::binary::to_bytes(bytes).len() >= BYTES - 1);
+            assert!(h.process().ctx.reds_left < 4000 - (BYTES / 64 / 64) as i64 * 9 / 10);
+            h.process().ctx.reds_left = 4000;
+        }
+    });
+    assert_eq!(outcome, "{returned,normal}");
+}
+
 /// Ports stay where they are, another node's too.
 #[test]
 fn no_port_crosses() {
