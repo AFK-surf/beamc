@@ -330,16 +330,14 @@ theorem one_op_ng_CallRt {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
   cases x0 with
   | ApplyMfa =>
     obtain ⟨⟨-, -, h1⟩ | ⟨-, -, h1, -, -⟩ | ⟨-, h1, -, -⟩, -⟩ := one_op_applyMfa h
-    · unfold mach_verify.segprod.apply_tail at h1
-      ng_auto
+    · exact (apply_mfa_tail_so h1).1
     · rcases apply_handler_call_cases h1 with ⟨⟨_, rfl⟩, -⟩ | ⟨_, _, _, _, rfl, -⟩ <;>
         intro _ hh <;> cases hh
     · rcases apply_mfa_call_cases h1 with ⟨⟨_, rfl⟩, -⟩ | ⟨_, _, _, rfl, -⟩ <;>
         intro _ hh <;> cases hh
   | ApplyFun =>
     obtain ⟨⟨-, h1⟩ | ⟨-, h1, -, -⟩, -⟩ := one_op_applyFun h
-    · unfold mach_verify.segprod.apply_tail at h1
-      ng_auto
+    · exact (apply_mfa_tail_so h1).1
     · rcases apply_mfa_call_cases h1 with ⟨⟨_, rfl⟩, -⟩ | ⟨_, _, _, rfl, -⟩ <;>
         intro _ hh <;> cases hh
   | _ =>
