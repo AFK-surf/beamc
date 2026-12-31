@@ -556,7 +556,7 @@ theorem hlinkT_of_valLink {X : CutCtx World} {ar2 arS : BeamcCore.Opt.ssa_sym.sy
   have hnodeS : arS.nodes.val[b]? = some (.Val u) :=
     BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre hnode
   have hden : BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena arS) Es b = some v := by
-    rcases hlink b t v hlt2 hvn with hd | hdead
+    rcases hlink b t v (Nat.lt_of_lt_of_le hlt2 hpre.length_le) hvn with hd | hdead
     · exact hd
     · exact absurd hnodeS ((hnd b t v hdead hvn).2 u)
   rw [BeamcProofs.SsaSym.denote] at hden
@@ -583,7 +583,7 @@ theorem invBody_of_onlyFactsChanged_src {X : CutCtx World} {entryCsr' : Nat → 
     (hnoSize : ∀ e ∈ st3.sizes.val, e ∈ st2.sizes.val ∨ ¬ WordNode ar2 e.1.val)
     (hco : BeamcProofs.CertCheck.Walk.CohAtP (CutEnvV X entryCsr' pin (ma pi ar0 w0) Zn npin
         (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps') Zn
-      (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m)
+      (BeamcProofs.SsaSym.W.Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m)
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (cm pi ar0 w0) (ma pi ar0 w0) vn npin ps'.lits
       (ar2, st2))
     (hzi : BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt' Zn)
@@ -604,7 +604,7 @@ theorem invBody_of_onlyFactsChanged_src {X : CutCtx World} {entryCsr' : Nat → 
     (htermOK : ∀ E ρ φ,
       E.valNode = vn →
       BeamcProofs.CertCheck.Coh.Coh Zn
-        (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m)
+        (BeamcProofs.SsaSym.W.Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m)
         ar2 st2 E ρ φ →
       BeamcProofs.CertCheck.LiveWalk.Cov E.live ar2 st2 →
       BeamcProofs.CertCheck.CutWalk.ViewFacts X.f Zn npin ar2 st2 E.view →
@@ -647,19 +647,19 @@ theorem invBody_of_onlyFactsChanged_src {X : CutCtx World} {entryCsr' : Nat → 
   have hco3 : BeamcProofs.CertCheck.Walk.CohAtP
       (CutEnvV X entryCsr' pin (ma pi ar0 w0) Zn npin
         (ar2, st3, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps') Zn
-      (Reads.ofState (seen X W ci σt' (ar2, st3, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m)
+      (BeamcProofs.SsaSym.W.Reads.ofState (seen X W ci σt' (ar2, st3, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m)
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (cm pi ar0 w0) (ma pi ar0 w0) vn npin ps'.lits
       (ar2, st3) := by
     obtain ⟨b1, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci1, ecm, ema, evn, pn, hE⟩ := hco
     have hc3 : BeamcProofs.CertCheck.Coh.Coh Zn
-        (Reads.ofState (seen X W ci σt' (ar2, st3, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m)
+        (BeamcProofs.SsaSym.W.Reads.ofState (seen X W ci σt' (ar2, st3, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m)
         ar2 st3 E ρ φ := by
       have hseen : seen X W ci σt' (ar2, st3, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) =
           seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) := by
         unfold seen; rfl
       rw [hseen]
       have hm3 : BeamcProofs.RouteB.Checker.MachInv.HoldsM ρ φ E st3
-          (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) := {
+          (BeamcProofs.SsaSym.W.Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) := {
         regs := fun r x hr => hc.hm.regs r x (by
           unfold BeamcProofs.RouteB.Checker.MachInv.RegHolds at hr ⊢
           rwa [← heq_regs])
@@ -739,7 +739,7 @@ theorem postBar_of_inv_allow_src {X : CutCtx World} {entryCsr' : Nat → BitVec 
       X.cert.paths.val[pi.val] = ok bar_cont)
     (hco : BeamcProofs.CertCheck.Walk.CohAtP (CutEnvV X entryCsr' pin (ma pi ar0 w0) Zn npin
         (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps') Zn
-      (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m)
+      (BeamcProofs.SsaSym.W.Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m)
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (cm pi ar0 w0) (ma pi ar0 w0) vn npin ps'.lits
       (ar2, st2))
     (hzi : BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt' Zn)
