@@ -153,7 +153,7 @@ theorem wide_of_val {op : U16} (mem : op.val ∈ wideOpcodes) : op ∈ wideOps :
     h | h | h | h | h | h | h | h | h | h | h | h |
     h | h | h | h | h | h | h | h | h | h |
     h | h | h | h | h | h | h | h | h | h |
-    h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h
+    h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h
   · exact lit (x := 45#u16) (by simp [wideOps]) (by simp [h])
   · exact lit (x := 46#u16) (by simp [wideOps]) (by simp [h])
   · exact lit (x := 47#u16) (by simp [wideOps]) (by simp [h])
