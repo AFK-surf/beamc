@@ -64,7 +64,7 @@ pub struct Admitted {
 }
 
 /// Number of admitted builtins.
-pub const ADMITTED_COUNT: usize = 215;
+pub const ADMITTED_COUNT: usize = 223;
 
 /// **The admitted builtins**, the one list (lead ruling: a whitelist; BIF model r3, A0): the
 /// builtins certified code may call, the runtime gate's list (`R-RT-BIF-GATE`, beamrt reads it)
@@ -577,6 +577,23 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
     Admitted { module: "erts_internal", function: "counters_get", arity: 2, footprint: FP_WORLD,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
     Admitted { module: "erts_internal", function: "counters_put", arity: 3, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // World/pure ETS/atomics/counters/erlang/map_next BIFs (twenty-fourth batch):
+    Admitted { module: "ets", function: "insert_new", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "ets", function: "update_counter", arity: 3, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "ets", function: "update_element", arity: 3, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "ets", function: "slot", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "ets", function: "match_spec_compile", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erts_internal", function: "counters_add", arity: 3, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erts_internal", function: "map_next", arity: 3, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "unique_integer", arity: 1, footprint: FP_WORLD,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
 ];
 

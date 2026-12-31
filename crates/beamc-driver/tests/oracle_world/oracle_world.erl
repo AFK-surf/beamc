@@ -275,6 +275,14 @@ s({atomics, add_get}, [Ref, Ix, V]) -> R = atomics:add_get(Ref, Ix, V), id(R);
 s({atomics, exchange}, [Ref, Ix, V]) -> R = atomics:exchange(Ref, Ix, V), id(R);
 s({erts_internal, counters_get}, [Ref, Ix]) -> R = erts_internal:counters_get(Ref, Ix), id(R);
 s({erts_internal, counters_put}, [Ref, Ix, V]) -> R = erts_internal:counters_put(Ref, Ix, V), id(R);
+s({ets, insert_new}, [T, O]) -> R = ets:insert_new(T, O), id(R);
+s({ets, update_counter}, [T, K, Op]) -> R = ets:update_counter(T, K, Op), id(R);
+s({ets, update_element}, [T, K, Es]) -> R = ets:update_element(T, K, Es), id(R);
+s({ets, slot}, [T, I]) -> R = ets:slot(T, I), id(R);
+s({ets, match_spec_compile}, [MS]) -> R = is_reference(ets:match_spec_compile(MS)), id(R);
+s({erts_internal, counters_add}, [Ref, Ix, V]) -> R = erts_internal:counters_add(Ref, Ix, V), id(R);
+s({erts_internal, map_next}, [I, M, A]) -> R = erts_internal:map_next(I, M, A), id(R);
+s({erlang, unique_integer}, [Opts]) -> R = is_integer(erlang:unique_integer(Opts)), id(R);
 s({ets, take}, [T, K]) -> R = ets:take(T, K), id(R).
 
 t(get_module_info, [M]) -> erlang:get_module_info(M);
@@ -492,6 +500,14 @@ t({atomics, add_get}, [Ref, Ix, V]) -> atomics:add_get(Ref, Ix, V);
 t({atomics, exchange}, [Ref, Ix, V]) -> atomics:exchange(Ref, Ix, V);
 t({erts_internal, counters_get}, [Ref, Ix]) -> erts_internal:counters_get(Ref, Ix);
 t({erts_internal, counters_put}, [Ref, Ix, V]) -> erts_internal:counters_put(Ref, Ix, V);
+t({ets, insert_new}, [T, O]) -> ets:insert_new(T, O);
+t({ets, update_counter}, [T, K, Op]) -> ets:update_counter(T, K, Op);
+t({ets, update_element}, [T, K, Es]) -> ets:update_element(T, K, Es);
+t({ets, slot}, [T, I]) -> ets:slot(T, I);
+t({ets, match_spec_compile}, [MS]) -> is_reference(ets:match_spec_compile(MS));
+t({erts_internal, counters_add}, [Ref, Ix, V]) -> erts_internal:counters_add(Ref, Ix, V);
+t({erts_internal, map_next}, [I, M, A]) -> erts_internal:map_next(I, M, A);
+t({erlang, unique_integer}, [Opts]) -> is_integer(erlang:unique_integer(Opts));
 t({ets, take}, [T, K]) -> ets:take(T, K).
 
 %% `{r, Result}` or `{Class, Reason}`
@@ -1443,7 +1459,23 @@ batch14_cases() ->
     [record({"erts_internal:counters_get/2", ok, Form}, fun() -> C = case counters:new(2, [write_concurrency]) of {write_concurrency, Ref} -> Ref; Ref -> Ref end, bif({erts_internal, counters_get}, [C, 1], Form) end) || Form <- [s, t, a]],
     bifs("erts_internal:counters_get/2", {erts_internal, counters_get}, [{bad, [ok, 1]}]),
     [record({"erts_internal:counters_put/3", ok, Form}, fun() -> C = case counters:new(2, [write_concurrency]) of {write_concurrency, Ref} -> Ref; Ref -> Ref end, bif({erts_internal, counters_put}, [C, 1, 5], Form) end) || Form <- [s, t, a]],
-    bifs("erts_internal:counters_put/3", {erts_internal, counters_put}, [{bad, [ok, 1, 5]}]).
+    bifs("erts_internal:counters_put/3", {erts_internal, counters_put}, [{bad, [ok, 1, 5]}]),
+    [record({"ets:insert_new/2", ok, Form}, fun() -> T = ets:new(ow_in, [set]), R = bif({ets, insert_new}, [T, {1, a}], Form), ets:delete(T), R end) || Form <- [s, t, a]],
+    bifs("ets:insert_new/2", {ets, insert_new}, [{bad, [no_such_table_ow_in, {1, a}]}]),
+    [record({"ets:update_counter/3", ok, Form}, fun() -> T = ets:new(ow_uc, [set]), true = ets:insert(T, {1, 0}), R = bif({ets, update_counter}, [T, 1, 2], Form), ets:delete(T), R end) || Form <- [s, t, a]],
+    bifs("ets:update_counter/3", {ets, update_counter}, [{bad, [no_such_table_ow_uc, 1, 2]}]),
+    [record({"ets:update_element/3", ok, Form}, fun() -> T = ets:new(ow_ue, [set]), true = ets:insert(T, {1, a}), R = bif({ets, update_element}, [T, 1, {2, b}], Form), ets:delete(T), R end) || Form <- [s, t, a]],
+    bifs("ets:update_element/3", {ets, update_element}, [{bad, [no_such_table_ow_ue, 1, {2, b}]}]),
+    [record({"ets:slot/2", ok, Form}, fun() -> T = ets:new(ow_sl, [ordered_set]), R = bif({ets, slot}, [T, 0], Form), ets:delete(T), R end) || Form <- [s, t, a]],
+    bifs("ets:slot/2", {ets, slot}, [{bad, [no_such_table_ow_sl, 0]}]),
+    [record({"ets:match_spec_compile/1", ok, Form}, fun() -> R = bif({ets, match_spec_compile}, [[{'_', [], [true]}]], Form), case R of {r, V} -> {r, is_reference(V) orelse V}; _ -> R end end) || Form <- [s, t, a]],
+    bifs("ets:match_spec_compile/1", {ets, match_spec_compile}, [{bad, [ok]}]),
+    [record({"erts_internal:counters_add/3", ok, Form}, fun() -> C = case counters:new(2, [write_concurrency]) of {write_concurrency, Ref} -> Ref; Ref -> Ref end, bif({erts_internal, counters_add}, [C, 1, 2], Form) end) || Form <- [s, t, a]],
+    bifs("erts_internal:counters_add/3", {erts_internal, counters_add}, [{bad, [ok, 1, 2]}]),
+    [record({"erts_internal:map_next/3", ok, Form}, fun() -> bif({erts_internal, map_next}, [0, #{}, iterator], Form) end) || Form <- [s, t, a]],
+    bifs("erts_internal:map_next/3", {erts_internal, map_next}, [{bad, [0, ok, iterator]}]),
+    [record({"erlang:unique_integer/1", ok, Form}, fun() -> R = bif({erlang, unique_integer}, [[]], Form), case R of {r, V} -> {r, is_integer(V) orelse V}; _ -> R end end) || Form <- [s, t, a]],
+    bifs("erlang:unique_integer/1", {erlang, unique_integer}, [{bad, [ok]}]).
 
 %% ---- send
 

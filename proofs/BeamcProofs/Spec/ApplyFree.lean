@@ -112,7 +112,12 @@ def applyFreeBasis : List (String × String × Nat) :=
     ("ets", "rename", 2), ("ets", "setopts", 2),
     ("atomics", "get", 2), ("atomics", "put", 3), ("atomics", "add", 3),
     ("atomics", "add_get", 3), ("atomics", "exchange", 3),
-    ("erts_internal", "counters_get", 2), ("erts_internal", "counters_put", 3)]
+    ("erts_internal", "counters_get", 2), ("erts_internal", "counters_put", 3),
+    ("ets", "insert_new", 2),
+    ("ets", "update_counter", 3), ("ets", "update_element", 3),
+    ("ets", "slot", 2), ("ets", "match_spec_compile", 1),
+    ("erts_internal", "counters_add", 3),
+    ("erts_internal", "map_next", 3), ("erlang", "unique_integer", 1)]
 
 /-- Every admitted builtin has an R-RT-BIF-APPLYFREE basis. -/
 theorem f0Builtins_sub_applyFreeBasis : ∀ b ∈ f0Builtins, b ∈ applyFreeBasis :=

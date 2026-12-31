@@ -211,7 +211,7 @@ bif_direct_rows() ->
     MB = try mono_tail(id(not_a_unit)) catch error:R1 -> R1 end,
     MN = is_integer(erlang:monotonic_time(id(millisecond))),
     XT = try exit_tail(id({sf_exit_tail, 1})) catch exit:R2 -> R2 end,
-    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10(), bif_direct_rows11(), bif_direct_rows12(), bif_direct_rows13(), bif_direct_rows14(), bif_direct_rows15(), bif_direct_rows16(), bif_direct_rows17(), bif_direct_rows18(), bif_direct_rows19(), bif_direct_rows20(), bif_direct_rows21(), bif_direct_rows22(), bif_direct_rows23()}.
+    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10(), bif_direct_rows11(), bif_direct_rows12(), bif_direct_rows13(), bif_direct_rows14(), bif_direct_rows15(), bif_direct_rows16(), bif_direct_rows17(), bif_direct_rows18(), bif_direct_rows19(), bif_direct_rows20(), bif_direct_rows21(), bif_direct_rows22(), bif_direct_rows23(), bif_direct_rows24()}.
 mono_tail(U) -> erlang:monotonic_time(U).
 exit_tail(R) -> erlang:exit(R).
 %% the CALLBIFDIRECT second batch (ets:whereis/1 (no table, a table), ets:safe_fixtable/2 on a named table,
@@ -610,6 +610,20 @@ bif_direct_rows23() ->
     CP = erts_internal:counters_put(CR, id(1), id(5)),
     CG = erts_internal:counters_get(CR, id(1)),
     {bif_direct_rows23, I1, L1, P2, FL, LL, NL, PL, SO, RN, AP, AG, AA, AAG, AEX, CP, CG}.
+
+bif_direct_rows24() ->
+    T = ets:new(sf_b24, [ordered_set, named_table]),
+    IN = ets:insert_new(T, {1, 10}),
+    UC = ets:update_counter(T, id(1), id(2)),
+    UE = ets:update_element(T, id(1), id({2, 20})),
+    SL = ets:slot(T, id(0)),
+    MS = is_reference(ets:match_spec_compile(id([{'_', [], [true]}]))),
+    DL = ets:delete(T),
+    CR = counters:new(2, []),
+    CA = erts_internal:counters_add(CR, id(1), id(2)),
+    MN = erts_internal:map_next(id(0), id(#{}), id(iterator)),
+    UI = is_integer(erlang:unique_integer(id([]))),
+    {bif_direct_rows24, IN, UC, UE, SL, MS, DL, CA, MN, UI}.
 
 from_keys_tail(Ks, V) -> maps:from_keys(Ks, V).
 make_tuple_tail(N, D) -> erlang:make_tuple(N, D).
