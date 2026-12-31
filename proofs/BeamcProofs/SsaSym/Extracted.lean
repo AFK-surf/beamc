@@ -2159,6 +2159,7 @@ theorem serialize_prim_notAdm {op : ssa.PrimOp} (out : alloc.vec.Vec Std.U8)
     try simp only [Std.bind_ok]
     repeat' first
       | with_reducible refine notAdm_ok ?_ ?_ ?_ ?_ ?_ ?_
+      | (simp only [Std.bind_ok]; with_reducible refine notAdm_ok ?_ ?_ ?_ ?_ ?_ ?_)
       | with_reducible refine notAdm_bind fun _ => ?_
       | dsimp only
       | split
@@ -4740,8 +4741,10 @@ theorem sound_new_rows (runtime : Runtime World) (p : Program) (s : State World)
       obtain ⟨rfl, rfl⟩ := rr
       exact sound_effect_barrier runtime p s (Or.inr (Or.inr (Or.inr (Or.inl ⟨m, fn, xs, rfl⟩)))) lowered operands
     | some e =>
-      simp only [recipe, extRecipe, baseRecipe] at rr
-      exact sound_unsupported runtime p s rr.2
+      simp only [recipe] at rr
+      obtain ⟨rfl, rfl⟩ := rr
+      unfold InstrSound
+      trivial
   case CallFun d fn xs exc =>
     cases exc with
     | none =>
