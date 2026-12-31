@@ -396,7 +396,7 @@ theorem lead_first (fn : ∀ g, g < P.nfun → FnFacts P g) {st : Nat → MachEv
       ¬ B P st (i + 1) → AbsorbedAt P st g i)
     (hnd : ∀ i, InLen len (i + 1) → AtHandlerResolver P (st i) → (st (i + 1)).m.regs P.arch.retReg = 0 →
       (InLen len (i + 2) → HandlerJump P (st (i + 2))) ∧
-      ∀ m, i < m → m ≤ i + 2 → ¬ LeadOp P (st m))
+      ∀ m, InLen len m → i < m → m ≤ i + 2 → ¬ LeadOp P (st m))
     {g k : Nat} (hg : g < P.nfun) (hf : (st k).func = g) {ci : Usize} (hs : ci.val < (P.X g).segs.val.length)
     (I : Inv (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 (P.X g).segs.val[ci.val].steps.val (P.W g).arF
       ((P.W g).C ci)) (hp : (st k).m.pc = cutPc (P.X g) ci.val) (hl : Leads P st len k) :
@@ -435,8 +435,8 @@ theorem lead_first (fn : ∀ g, g < P.nfun → FnFacts P g) {st : Nat → MachEv
             · exfalso
               obtain ⟨hj2, hnl⟩ := hnd i (hin.le (by omega)) h3.1 h3.2
               rcases Nat.lt_or_ge (i + 2) j with hgt | hle
-              · exact no (i + 3) (by omega) hlt (b_of_handler (hj2 (hin.le (by omega))))
-              · exact hnl j (by omega) hle hop
+              · exact no (i + 3) (by omega) (by omega) (b_of_handler (hj2 (hin.le (by omega))))
+              · exact hnl j hin (by omega) hle hop
             · exact no (i + 1) (by omega) hlt (b_of_produced hprod h1 h2 h3)
     · obtain rfl : i = j := by omega
       exact leadCall_of F.code hop hfi hpi (I.ok _ _ h0)
@@ -450,6 +450,10 @@ theorem at_cut (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB : 
     (hC : R.Cut = CutAt P R.T.st) (hE : R.E = E P R.T.st R.T.len)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) →
       ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
+    (hnd : ∀ i, InLen R.T.len (i + 1) → AtHandlerResolver P (R.T.st i) →
+      (R.T.st (i + 1)).m.regs P.arch.retReg = 0 →
+      (InLen R.T.len (i + 2) → HandlerJump P (R.T.st (i + 2))) ∧
+      ∀ m, InLen R.T.len m → i < m → m ≤ i + 2 → ¬ LeadOp P (R.T.st m))
     {k g : Nat} (hk : Cut P R.T.st k) {pin : EntryPin} {ci : Usize}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} (h : OnWalk R g pin ci y (k, R.E k))
     {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (hc : (P.W g).C ci y.2.2.1.step.val = some c) :
@@ -476,7 +480,7 @@ theorem at_cut (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB : 
     rename_i hl
     subst hi
     right
-    obtain ⟨c1, h1, lc⟩ := lead_first fn abs hg (hf.trans F.func) hs I hp hl
+    obtain ⟨c1, h1, lc⟩ := lead_first fn abs hnd hg (hf.trans F.func) hs I hp hl
     have ha := List.getElem?_eq_getElem (I.lt h1)
     generalize (P.X g).segs.val[ci.val].steps.val[0]'(I.lt h1) = a at ha
     rcases trace_one hs ht ha hstep with hn | ⟨cd, t, e, hk, hn⟩
@@ -504,6 +508,10 @@ theorem moved_of (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB 
     (hC : R.Cut = CutAt P R.T.st) (hE : R.E = E P R.T.st R.T.len)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) →
       ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
+    (hnd : ∀ i, InLen R.T.len (i + 1) → AtHandlerResolver P (R.T.st i) →
+      (R.T.st (i + 1)).m.regs P.arch.retReg = 0 →
+      (InLen R.T.len (i + 2) → HandlerJump P (R.T.st (i + 2))) ∧
+      ∀ m, InLen R.T.len m → i < m → m ≤ i + 2 → ¬ LeadOp P (R.T.st m))
     {k g : Nat} (stubB : AtCut P (R.T.st k) → ¬ InStub P R.T.st k) {pin : EntryPin} {ci : Usize}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} (h : OnWalk R g pin ci y (k, R.E k))
     {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (hc : (P.W g).C ci y.2.2.1.step.val = some c)
@@ -520,7 +528,7 @@ theorem moved_of (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB 
     unfold AtCut
     rw [hpcT.1, F.func]
     exact ⟨hg, e, he, hp.trans hpe⟩
-  rcases at_cut fn hB hC hE abs ⟨hat, stubB hat⟩ h hc with ⟨-, h1⟩ | ⟨h1, -⟩
+  rcases at_cut fn hB hC hE abs hnd ⟨hat, stubB hat⟩ h hc with ⟨-, h1⟩ | ⟨h1, -⟩
   · exact h1 l hl hp.symm
   · exact h1 l hl
 
@@ -559,6 +567,10 @@ theorem notEdge_of (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
     (hC : R.Cut = CutAt P R.T.st) (hE : R.E = E P R.T.st R.T.len)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) →
       ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
+    (hnd : ∀ i, InLen R.T.len (i + 1) → AtHandlerResolver P (R.T.st i) →
+      (R.T.st (i + 1)).m.regs P.arch.retReg = 0 →
+      (InLen R.T.len (i + 2) → HandlerJump P (R.T.st (i + 2))) ∧
+      ∀ m, InLen R.T.len m → i < m → m ≤ i + 2 → ¬ LeadOp P (R.T.st m))
     {k g : Nat} (stubB : AtCut P (R.T.st k) → ¬ InStub P R.T.st k) {pin : EntryPin} {ci : Usize}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} (h : OnWalk R g pin ci y (k, R.E k))
     {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} {d : I64}
@@ -572,11 +584,42 @@ theorem notEdge_of (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
     exact h
   obtain ⟨hf, hs, _, _, -, I, -⟩ := hpcT
   obtain ⟨hat, hpos⟩ := edgeAt_atCut F hg hs I (hf.trans F.func) hc ed
-  rcases at_cut fn hB hC hE abs ⟨hat, stubB hat⟩ h hc with ⟨hz, -⟩ | ⟨-, h1⟩
+  rcases at_cut fn hB hC hE abs hnd ⟨hat, stubB hat⟩ h hc with ⟨hz, -⟩ | ⟨-, h1⟩
   · omega
   · exact h1 ed.1
 
 variable {s0 : MachEv.State World} {σ0 : State World}
+
+/-- **For any trajectory of a producer**, a raised `try/catch` `ApplyMfa` handler check yields `HandlerJump`
+at `i + 2` and no `LeadOp` at `i + 1` or `i + 2` (`CmpRI`, `Jcc`). -/
+theorem hnd_of (hP : MacroWindow.ProducerOf P) {τ : Traj (edgeW P mabi) s0} :
+    ∀ i, InLen τ.len (i + 1) → AtHandlerResolver P (τ.st i) → (τ.st (i + 1)).m.regs P.arch.retReg = 0 →
+      (InLen τ.len (i + 2) → HandlerJump P (τ.st (i + 2))) ∧
+      ∀ m, InLen τ.len m → i < m → m ≤ i + 2 → ¬ LeadOp P (τ.st m) := by
+  intro i hi1 hr z
+  have hj : InLen τ.len (i + 2) → HandlerJump P (τ.st (i + 2)) := fun hi2 =>
+    (MacroWindow.handler_state hP hi2 (by omega) (by omega) hr z).2.2 rfl
+  refine ⟨hj, fun m hm h1 h2 hl => ?_⟩
+  rcases Nat.lt_or_ge m (i + 2) with hlt | hge
+  · obtain rfl : m = i + 1 := by omega
+    obtain ⟨⟨c, hcal, hcr⟩, q, hq, hshape⟩ := hr
+    obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hcal (τ.step i hi1)
+    obtain ⟨hres', -, -⟩ := hrow
+    rw [hP.next c hcr] at hres'
+    obtain ⟨hpc1, hfn1, -⟩ := hres'
+    obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st i).func]? = some ops := by
+      cases hf' : P.prog.funcs[(τ.st i).func]? with
+      | some ops => exact ⟨ops, rfl⟩
+      | none => simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hf'] at hcal
+    have hmf := hP.ops _ _ hops
+    subst hmf
+    obtain ⟨hcmp, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hshape
+    have ho1 : opOf P (τ.st (i + 1)) = some (.CmpRI (P.W (τ.st i).func).p0.ri.cret 0#i32) := by
+      unfold opOf; rw [hfn1, hpc1]; simp [MachEv.Prog.opAt, hops, hq]; exact hcmp
+    rcases hl with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> rw [ho1] at h <;> cases h
+  · obtain rfl : m = i + 2 := by omega
+    obtain ⟨_, ho2, -⟩ := hj hm
+    rcases hl with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> rw [ho2] at h <;> cases h
 
 /-- **`BoundaryOwes` of a followed run** whose empty steps are EMPTY-STEPS' (`EmptySteps.E`): left is T6's
 `stubB`, outside the propagation codes. -/
@@ -598,10 +641,11 @@ theorem boundaryOwes_empty (hP : MacroWindow.ProducerOf P) {τ : Traj (edgeW P m
     AbsorbedOf.absorbed_inside hP h0 hz R (T g hg) hi nb
   have fn' : ∀ g, g < P.nfun → FnFacts (CutWholeBootRun.withProph P F.cm F.ma F.pw) g :=
     fun g hg => (fn g hg).withProph _ _ _
+  have hnd := hnd_of (P := CutWholeBootRun.withProph P F.cm F.ma F.pw) hP (τ := τ)
   refine AbsorbedOf.boundaryOwes_of hP F h0 hz hin R (fun g hg => (fn g hg).func) T ?_ ?_
   · intro k hk hb g pin ci y h c hc hp
-    exact moved_of (R := runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) fn' hB hC hE abs (stubB k hk hb (np h)) h hc hp
+    exact moved_of (R := runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) fn' hB hC hE abs hnd (stubB k hk hb (np h)) h hc hp
   · intro k hk hb g pin ci y h c d hc
-    exact notEdge_of (R := runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) fn' hB hC hE abs (stubB k hk hb (np h)) h hc
+    exact notEdge_of (R := runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) fn' hB hC hE abs hnd (stubB k hk hb (np h)) h hc
 
 end BeamcProofs.RouteB.Checker.EmptyMoved

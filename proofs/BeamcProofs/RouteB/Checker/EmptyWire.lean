@@ -153,6 +153,10 @@ holds. -/
 theorem step_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB : R.B = B P R.T.st)
     (hC : R.Cut = CutAt P R.T.st) (hE : R.E = E P R.T.st R.T.len)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
+    (hnd : ∀ i, InLen R.T.len (i + 1) → AtHandlerResolver P (R.T.st i) →
+      (R.T.st (i + 1)).m.regs P.arch.retReg = 0 →
+      (InLen R.T.len (i + 2) → HandlerJump P (R.T.st (i + 2))) ∧
+      ∀ m, InLen R.T.len m → i < m → m ≤ i + 2 → ¬ LeadOp P (R.T.st m))
     {k e k0 : Nat} (hg : g < P.nfun) (CL : CutLabels P g) (no : (P.W g).arF.overflow = false)
     (stubB : AtCut P (R.T.st k) → ¬ InStub P R.T.st k)
     (sf : ∀ (ci : Usize) (hs : ci.val < (P.X g).segs.val.length), SegFwd (P.X g).segs.val[ci.val])
@@ -165,15 +169,15 @@ theorem step_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
       ∀ pi ci ar0 w0 tr, RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 tr →
         ¬ R.Cut (k, e + 1) ∧ EmptyPos (P.X g) (P.W g) R.Cut c (push π i (p.choice i)) (i + 1) (k, e + 1) := by
   refine ⟨?_, fun pi ci ar0 w0 tr hr =>
-    ⟨(EmptySel.empty_next fn hB hC hE abs hg CL stubB sf trav he hI ep push_same hr).1,
-      EmptySel.emptyPos_empty fn hB hC hE abs hg CL stubB sf trav he hI ep push_same⟩⟩
+    ⟨(EmptySel.empty_next fn hB hC hE abs hnd hg CL stubB sf trav he hI ep push_same hr).1,
+      EmptySel.emptyPos_empty fn hB hC hE abs hnd hg CL stubB sf trav he hI ep push_same⟩⟩
   intro pi ci ar0 w0 tr hr hpc hs y psT lits hT hy
   obtain ⟨hcc, hA, ht, hl, hch⟩ := hr
   obtain ⟨fa, vu⟩ := facts_at hA ht (by omega) hT hy
   have hb := hI pi ci ar0 w0 tr hcc hA ht (by omega)
     (fun j hj => (hch j (by omega)).trans (push_same j hj)) y psT lits hT fa vu hy
   subst hcc
-  exact EmptyArm.armTaken_empty fn hB hC hE abs he CL no (fun h => sf ci h)
+  exact EmptyArm.armTaken_empty fn hB hC hE abs hnd he CL no (fun h => sf ci h)
     ⟨hg, k0, eC, pi, ar0, w0, tr, i, psT, lits, σs, trav, hA, ht, by omega, hT, hy, fa, hb⟩ hs
     (pre pi ci ar0 w0 y psT lits hA hT) eC _
 
@@ -289,6 +293,10 @@ theorem plain_next (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
     (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
+    (hnd : ∀ i, InLen R.T.len (i + 1) → AtHandlerResolver P (R.T.st i) →
+      (R.T.st (i + 1)).m.regs P.arch.retReg = 0 →
+      (InLen R.T.len (i + 2) → HandlerJump P (R.T.st (i + 2))) ∧
+      ∀ m, InLen R.T.len m → i < m → m ≤ i + 2 → ¬ LeadOp P (R.T.st m))
     (hg : g < P.nfun) (T : TableOf P g) (CL : CutLabels P g) (no : (P.W g).arF.overflow = false)
     (sf : ∀ (ci : Usize) (hs : ci.val < (P.X g).segs.val.length), SegFwd (P.X g).segs.val[ci.val])
     {k k' : Nat × Nat} {ev : List (semM P mabi).Ev} {k0 : Nat}
@@ -314,7 +322,7 @@ theorem plain_next (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
   obtain ⟨k', e'⟩ := k'
   rcases hop with ⟨he, hk, -, -⟩ | ⟨he, h2, hlt, hB, nB, hlen, -⟩
   · obtain ⟨rfl, rfl⟩ := Prod.mk.inj hk
-    obtain ⟨oa, nx⟩ := step_empty (p := p) fn hRB hC hE abs hg CL no stubB sf trav he hI ep pre
+    obtain ⟨oa, nx⟩ := step_empty (p := p) fn hRB hC hE abs hnd hg CL no stubB sf trav he hI ep pre
     refine ⟨oa, fun hl => ?_⟩
     obtain ⟨pi, ci, ar0, w0, tr, hr⟩ := runAt_of (fn g hg) hp hx hl
     obtain ⟨a, b⟩ := nx pi ci ar0 w0 tr hr

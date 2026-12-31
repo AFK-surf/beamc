@@ -231,11 +231,15 @@ section Run
 variable (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB : R.B = B P R.T.st)
   (hC : R.Cut = CutAt P R.T.st) (hE : R.E = E P R.T.st R.T.len)
   (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
+  (hnd : ∀ i, InLen R.T.len (i + 1) → AtHandlerResolver P (R.T.st i) →
+    (R.T.st (i + 1)).m.regs P.arch.retReg = 0 →
+    (InLen R.T.len (i + 2) → HandlerJump P (R.T.st (i + 2))) ∧
+    ∀ m, InLen R.T.len m → i < m → m ≤ i + 2 → ¬ LeadOp P (R.T.st m))
   {g k e k0 i : Nat} (hg : g < P.nfun) (CL : CutLabels P g)
   (stubB : AtCut P (R.T.st k) → ¬ InStub P R.T.st k)
   (sf : ∀ (ci : Usize) (hs : ci.val < (P.X g).segs.val.length), SegFwd (P.X g).segs.val[ci.val])
   {c : Nat} (trav : R.Trav g c k0 i (k, e)) (he : e < R.E k)
-include fn hB hC hE abs hg CL stubB sf trav he
+include fn hB hC hE abs hnd hg CL stubB sf trav he
 
 /-- **The walk's step at an empty step**: a call's empty first step, or the `End` of the path that arrives at the
 cut point after it, a cut `Label`'s or a `Jcc`'s. `pos`: `EmptyPos` of the path. -/
@@ -277,7 +281,7 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
     obtain rfl : k = k0 := h1
     have hi : arr P R.T.st k + i = e := trav_start hCB hC' trav rfl
     obtain ⟨hl, rfl⟩ := leads (n := i) (by omega)
-    obtain ⟨c0, h0, lc⟩ := lead_first fn abs hg hfg hs I hp hl
+    obtain ⟨c0, h0, lc⟩ := lead_first fn abs hnd hg hfg hs I hp hl
     obtain ⟨_, h2⟩ := trace_zero ht
     rw [hstep] at h2
     have hz : y.2.2.1.step.val = 0 := congrArg Prod.fst (Option.some.inj h2)
@@ -350,7 +354,7 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
         exact hcut h.1
       have lc : LeadCall c := by
         rcases arm with ⟨hab, -, -⟩ | tl | ed
-        · exact lead_call fn abs hg hfg hs I hc (.inr hcut) hab hl
+        · exact lead_call fn abs hnd hg hfg hs I hc (.inr hcut) hab hl
         · exact (tail_noLeads (mabi := mabi) F.code
             (fun j hj => ⟨R.T.ev j, R.T.step j fun n hn => hj n hn⟩) hfg tl hl).elim
         · have hat := (edgeAt_atCut F hg hs I hfg hc ed).1
@@ -418,7 +422,7 @@ theorem empty_next {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 :
 theorem emptyPos_empty : EmptyPos (P.X g) (P.W g) R.Cut c π' (i + 1) (k, e + 1) := by
   intro pi ci ar0 w0 tr hr n' ch' cl h' hc'
   obtain ⟨nc, hs, n, ch, n1, ch1, c1, a, -, h1, -, -, hn, -, -, lt, hc1, -, ne⟩ :=
-    empty_next fn hB hC hE abs hg CL stubB sf trav he hI ep same hr
+    empty_next fn hB hC hE abs hnd hg CL stubB sf trav he hI ep same hr
   rw [h1] at h'
   cases h'
   rw [hc1] at hc'
@@ -440,7 +444,7 @@ theorem tgtSel_empty {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0
   intro hry
   refine ⟨fun _ => ?_, fun h => absurd h (Nat.ne_of_lt he)⟩
   obtain ⟨-, _, n, ch, n', ch', cl, a, h1, -, hc, lc, hn, ha, rfl, -, hc', cap, ne⟩ :=
-    empty_next fn hB hC hE abs hg CL stubB sf trav he hI ep same hr
+    empty_next fn hB hC hE abs hnd hg CL stubB sf trav he hI ep same hr
   obtain ⟨stp, hs1, hn1⟩ := iter_silent_next hi hry
   obtain rfl : y.2.2.1.step.val = n := by
     rcases step_of_trace hT hr.2.2.1 (BeamcProofs.RouteB.Checker.Walk.iter_running hi) with ⟨ch1, h⟩ | h

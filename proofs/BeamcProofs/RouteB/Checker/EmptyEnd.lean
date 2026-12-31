@@ -376,6 +376,10 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
     (hE : R.E = E P R.T.st R.T.len) (h0 : (R.T.st 0).frames = []) (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
+    (hnd : ∀ i, InLen R.T.len (i + 1) → AtHandlerResolver P (R.T.st i) →
+      (R.T.st (i + 1)).m.regs P.arch.retReg = 0 →
+      (InLen R.T.len (i + 2) → HandlerJump P (R.T.st (i + 2))) ∧
+      ∀ m, InLen R.T.len m → i < m → m ≤ i + 2 → ¬ LeadOp P (R.T.st m))
     (hg : g < P.nfun) (T : TableOf P g) (CL : CutLabels P g)
     (sf : ∀ (ci : Usize) (hs : ci.val < (P.X g).segs.val.length), SegFwd (P.X g).segs.val[ci.val])
     {k k' : Nat × Nat} {ev : List (semM P mabi).Ev} (stubB : AtCut P (R.T.st k.1) → ¬ InStub P R.T.st k.1)
@@ -406,7 +410,7 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
   · -- an empty step: the machine is at the cut
     cases hk1
     obtain ⟨hcc, -, ht, -, -⟩ := hp
-    obtain ⟨c1, hc1, h⟩ := empty_call fn hRB hC hE abs hg CL stubB sf trav he hcc ht hstep hpc fun c1 h1 h0 => by
+    obtain ⟨c1, hc1, h⟩ := empty_call fn hRB hC hE abs hnd hg CL stubB sf trav he hcc ht hstep hpc fun c1 h1 h0 => by
       rw [hc] at h1
       cases h1
       exact epk.1 (.inl h0)
@@ -435,7 +439,7 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
   have hfg : (R.T.st k).func = g := hpc.1.trans (fn g hg).func
   -- at a cut point the walk is at a path's first step, or at no `Label` and no edge
   have cutk : ∀ a, R.Cut (k, a) → Cut P R.T.st k := fun a h => by rw [hC] at h; exact h.1
-  have atc := fun h : Cut P R.T.st k => at_cut fn hRB hC hE abs h ow hc
+  have atc := fun h : Cut P R.T.st k => at_cut fn hRB hC hE abs hnd h ow hc
   obtain ⟨-, _, c1, d, -, -, hc1, pos, -⟩ := hpc
   rw [hc] at hc1
   cases hc1
@@ -642,6 +646,10 @@ theorem plain_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.
     (hE : R.E = E P R.T.st R.T.len) (h0 : (R.T.st 0).frames = []) (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
+    (hnd : ∀ i, InLen R.T.len (i + 1) → AtHandlerResolver P (R.T.st i) →
+      (R.T.st (i + 1)).m.regs P.arch.retReg = 0 →
+      (InLen R.T.len (i + 2) → HandlerJump P (R.T.st (i + 2))) ∧
+      ∀ m, InLen R.T.len m → i < m → m ≤ i + 2 → ¬ LeadOp P (R.T.st m))
     (hg : g < P.nfun) (T : TableOf P g) (CL : CutLabels P g)
     (sf : ∀ (ci : Usize) (hs : ci.val < (P.X g).segs.val.length), SegFwd (P.X g).segs.val[ci.val])
     (tr : P.TraceOk) (segs : SegsOk P g) {k k' : Nat × Nat} {ev : List (semM P mabi).Ev}
@@ -672,7 +680,7 @@ theorem plain_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.
     · obtain ⟨b, ws, rfl⟩ := entry_edge hk1 ha hkE hm hv (F.ends ci hsg).sorted
       exact absurd rfl (hne b ws)
   obtain ⟨hcut, hev, l', q, het, hst⟩ :=
-    cut_end fn hRB hC hU hE h0 hz thunk abs hg T CL sf stubB trav hop hI ep run ip hsg hn ha hkE hc ops
+    cut_end fn hRB hC hU hE h0 hz thunk abs hnd hg T CL sf stubB trav hop hI ep run ip hsg hn ha hkE hc ops
   exact ⟨hcut, hev, pi, ci, ar0, w0, t, hsg, hxp, n, ch, a, cl, l', q, ip, hpe, hlen, hn, ha, hkE, hc, het, hst⟩
 
 end BeamcProofs.RouteB.Checker.EmptyEnd
