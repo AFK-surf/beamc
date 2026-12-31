@@ -425,11 +425,11 @@ theorem one_op_extB_CallRt {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mac
     obtain ⟨⟨-, -, h1⟩ | ⟨-, -, h1, -, -⟩ | ⟨-, h1, -, -⟩, -⟩ := one_op_applyMfa h
     · exact apply_mfa_tail_extB h1 (by unfold mach_verify.segprod.B_TAIL_APPLY mach_verify.segprod.B_BIFCMP; decide)
     · exact apply_handler_call_extB h1 (by unfold mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_BIFCMP; decide)
-    · exact apply_mfa_call_extB h1 (by unfold mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_BIFCMP; decide)
+    · exact apply_mfa_call_extB h1
   | ApplyFun =>
     obtain ⟨⟨-, h1⟩ | ⟨-, h1, -, -⟩, -⟩ := one_op_applyFun h
     · exact apply_mfa_tail_extB h1 (by unfold mach_verify.segprod.B_TAIL_FUN mach_verify.segprod.B_BIFCMP; decide)
-    · exact apply_mfa_call_extB h1 (by unfold mach_verify.segprod.B_CALL_FUN mach_verify.segprod.B_BIFCMP; decide)
+    · exact apply_mfa_call_extB h1
   | _ =>
     unfold mach_verify.segprod.one_op at h
     simp only at h
@@ -628,7 +628,7 @@ theorem step_bifcmp_op {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.ma
       obtain ⟨ho, -⟩ := BeamcProofs.RouteB.E2.one_op_raise h
       cases ho
     case ApplyMfa =>
-      obtain ⟨-, -, -, _, _, _, _, ho⟩ := one_op_applyMfa_step h
+      obtain ⟨-, -, -, _, _, _, ho⟩ := one_op_applyMfa_step h
       exact absurd (bar_op_eq ho).symm b_call_apply_ne'
     case ApplyFun =>
       obtain ⟨-, -, -, -, _, _, ho⟩ := one_op_applyFun_step h

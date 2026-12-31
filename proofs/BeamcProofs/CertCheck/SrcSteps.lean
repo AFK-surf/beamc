@@ -528,6 +528,8 @@ theorem barrier_key_ne_tailFun {ins : BeamcCore.Opt.ssa.SsaInstr}
   all_goals try exact absurd (Result.ok_injective h) (by simp)
   all_goals
     iterate 6 (try (rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
+    try split at h
+    try (rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h)
     have e := Option.some.inj (Result.ok_injective h)
     subst e
     first
@@ -566,6 +568,8 @@ theorem barrier_key_ne_tail {ins : BeamcCore.Opt.ssa.SsaInstr}
   all_goals try exact absurd (Result.ok_injective h) (by simp)
   all_goals
     iterate 6 (try (rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
+    try split at h
+    try (rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h)
     have e := Option.some.inj (Result.ok_injective h)
     subst e
     first
