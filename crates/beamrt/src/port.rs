@@ -20,6 +20,8 @@ mod inet_gethost;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod inet_gethost_protocol;
 mod ram_file;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod serial;
 
 use crate::bif::{BifResult, Exc};
 use crate::heap::{self, OwnedTerm};
@@ -188,6 +190,8 @@ struct PortState {
     /// `{fd, In, Out}` port: OS file descriptor written by `port_command` (blocking
     /// `write_all` on the caller's scheduler, like `erlang:display_string/2`), if `out`.
     fd_out: Option<i32>,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    serial: Option<serial::Device>,
     ram_file: Option<Box<ram_file::RamFile>>,
     #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
     host: bool,
@@ -222,6 +226,8 @@ impl PortState {
             #[cfg(not(target_arch = "wasm32"))]
             close_after_flush: false,
             fd_out: None,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            serial: None,
             ram_file: None,
             #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
             host: false,
@@ -703,6 +709,10 @@ fn open_port_checked(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm,
         return Err(badopt());
     }
     let kind = name.tuple_elems()[0];
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if kind == crate::atom!("serial") {
+        return serial::open(p, name.tuple_elems(), opts);
+    }
     let mut o = PortOpts::default();
     let (mut want_in, mut want_out) = (false, false);
     #[cfg(not(target_arch = "wasm32"))]
@@ -1757,8 +1767,10 @@ pub fn may_deliver() -> bool {
             .filter(|pt| pt.inet.is_none())
             .any(|pt| {
                 let st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
-                let looking_up = st.resolver.as_ref().is_some_and(|r| r.pending());
-                if st.closed || (st.stdout.is_none() && !looking_up) {
+                let pending = st.resolver.as_ref().is_some_and(|r| r.pending());
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                let pending = pending || st.serial.is_some();
+                if st.closed || (st.stdout.is_none() && !pending) {
                     return false;
                 }
                 connected.push(st.owner);
@@ -1953,7 +1965,7 @@ fn frame_out(opts: &PortOpts, data: &[u8]) -> Result<Vec<u8>, Exc> {
 /// `connected` is the process a `Port ! {Pid, {command, Data}}` names, `None` for
 /// `port_command/2,3`.
 fn enqueue_command(
-    port: &Port,
+    port: &Arc<Port>,
     sender: Eterm,
     caller: Option<&mut Process>,
     data: Eterm,
@@ -1972,6 +1984,10 @@ fn enqueue_command(
     let mut st = port.st.lock().unwrap_or_else(|e| e.into_inner());
     if st.closed {
         return Err(Exc::badarg());
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if st.serial.is_some() {
+        return serial::command(port, &mut st, bytes, nosuspend);
     }
     let owner = st.owner;
     if let Some(file) = &mut st.ram_file {
@@ -2136,6 +2152,10 @@ pub fn port_connect(p: &mut Process, port: Eterm, pid: Eterm) -> Result<(), Exc>
     if st.closed {
         return Err(Exc::badarg());
     }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if st.serial.is_some() {
+        return Err(Exc::badarg());
+    }
     st.owner = pid;
     #[cfg(not(target_os = "wasi"))]
     if let Some(inet) = &pt.inet {
@@ -2163,17 +2183,23 @@ pub fn port_message(
     nosuspend: bool,
 ) -> Result<bool, crate::binary::BadArg> {
     let Some(pt) = get(port) else { return Ok(true) };
-    let owner = pt.st.lock().unwrap_or_else(|e| e.into_inner()).owner;
+    let st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
+    let owner = st.owner;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let serial = st.serial.is_some();
+    drop(st);
     if !msg.is_tuple() || msg.tuple_elems().len() != 2 || msg.tuple_elems()[0] != owner {
         return Ok(bad_signal(&pt));
     }
     let (connected, cmd) = (msg.tuple_elems()[0], msg.tuple_elems()[1]);
-    // Only a reactor host port suspends a `!` sender or answers `nosuspend`; the other ports
-    // keep taking `!` commands without the process.
+    // Only a reactor host port suspends a `!` sender. Serial ports also
+    // answer nosuspend, without needing a process to enqueue the command.
     #[cfg(not(all(target_arch = "wasm32", not(target_os = "wasi"))))]
     let (from, nosuspend): (Option<&mut Process>, bool) = {
         let _ = (from, nosuspend);
-        (None, false)
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        let serial = false;
+        (None, serial && nosuspend)
     };
     let a = crate::atom::atom;
     if cmd == a("close") {
@@ -2191,6 +2217,8 @@ pub fn port_message(
                 .unwrap_or_else(|_| bad_signal(&pt)));
         }
         if k == a("connect") && v.is_local_pid() {
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            if serial { return Ok(bad_signal(&pt)); }
             #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
             if host_queue::behind_own(&pt, sender, HostOpKind::Connect { connected, to: v }).is_ok() {
                 return Ok(true);
@@ -2272,6 +2300,9 @@ fn link_exited_now(pt: &Arc<Port>, pid: Eterm, reason: Eterm) {
         let mut st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
         let linked = st.links.contains(&pid);
         st.links.retain(|l| *l != pid);
+        // A serial device belongs to its opener even after unlink/1.
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let linked = linked || (st.serial.is_some() && st.owner == pid);
         linked && (st.owner == pid || reason != Eterm::NORMAL)
     };
     if should_close {
@@ -2397,6 +2428,8 @@ fn close_with(
         {
             // Ends the resolver's workers; a lookup in progress ends without a reply.
             st.resolver = None;
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            { st.serial = None; }
             st.stdin = None;
             st.stdout = None;
             if let Some(c) = st.child.take() {
@@ -2749,9 +2782,15 @@ pub(crate) fn world(change: bool) -> String {
             let PortState {
                 owner, links, monitors, data, stdin, stdout, child, out, inbuf, got_eof, closed, close_after_flush,
                 fd_out, ram_file, resolver,
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                serial,
             } = &*st;
             let PortMonitors { single, overflow } = monitors;
-            let present = [stdin.is_some(), stdout.is_some(), child.is_some(), ram_file.is_some(), resolver.is_some(), inet.is_some()];
+            let present = [
+                stdin.is_some(), stdout.is_some(), child.is_some(), ram_file.is_some(), resolver.is_some(), inet.is_some(),
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                serial.is_some(),
+            ];
             open.push(format!(
                 "{id} {name} {bytes_in:?} {bytes_out:?} {data_immed:?} {owner:?} {links:?} {single:?} {:?} {:?} {out:?} \
                  {inbuf:?} {got_eof} {closed} {close_after_flush} {fd_out:?} {present:?}",
