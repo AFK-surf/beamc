@@ -2341,7 +2341,7 @@ theorem blkChain_left_keeps_outside {f : BeamcCore.Opt.ssa.SsaFunction}
       exact ⟨by simpa [BeamcProofs.SsaSym.Ext.envOf] using he_last.trans he_pre,
              by simpa using hr_last.trans hr_pre⟩
   rcases Relation.ReflTransGen.cases_head ch with rfl | ⟨y, hs, -⟩
-  · cases hs
+  · exact ⟨rfl, rfl⟩
   · exact hgo ch (blk_cont hs).2.1
 
 /-- `src_block` returning `(.Edge t a, more)` preserves `env[v]` and `readable[v]` for every `v`
@@ -2356,7 +2356,7 @@ theorem src_block_edge_keeps_outside {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     (hbound : (BeamcProofs.SsaSym.Ext.absArena ar').length < BeamcProofs.SsaSym.NONE) :
     ∃ (hbi : bi.val < pc.f_blocks.val.length) (sb : BeamcCore.Opt.ssa.SsaBlock),
       f.blocks.val[pc.f_blocks.val[bi.val].val]? = some sb ∧
-      ∀ v : Nat,
+      ∀ v : Nat, v < 2 ^ 32 →
         (∀ si ∈ sb.instrs.val,
           ∀ d ∈ BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests si, d.val ≠ v) →
         (∀ cond then_bb then_args else_bb else_args tb,
@@ -2372,7 +2372,7 @@ theorem src_block_edge_keeps_outside {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   obtain ⟨b, ps2, hbody, htail⟩ := src_block_spec h (fun x hx => by cases hx)
   obtain ⟨hbi, arm, sb, fr, nfail, ar1, ps1, w1, left, k1, hbv, -, hsb, -, -, hch, -, hfin⟩ := hbody
   have hsb' : f.blocks.val[pc.f_blocks.val[bi.val].val]? = some sb := by rwa [← hbv]
-  refine ⟨hbi, sb, hsb', fun v hv_ins hv_br hv_par => ?_⟩
+  refine ⟨hbi, sb, hsb', fun v hv32 hv_ins hv_br hv_par => ?_⟩
   have ⟨he_ps2, hr_ps2⟩ :
       (BeamcProofs.SsaSym.Ext.envOf ps2)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? ∧
       ps2.readable.val[v]? = ps.readable.val[v]? := by
@@ -2380,17 +2380,116 @@ theorem src_block_edge_keeps_outside {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     · subst har hps2
       exact blkChain_left_keeps_outside hsb hch hl hov' hbound v hv_ins
     · subst hl
-      exact blockBody_edge_keeps_outside hsb hch hterm hps2 hov' hbound v hv_ins hv_br
+      exact blockBody_edge_keeps_outside (pc := pc) (bi := bi) (nfail := nfail) hsb hch hterm hps2 hov' hbound v hv_ins hv_br
   rcases htail with ⟨t', a', heq, hmore⟩ | ⟨hend, -⟩
   · rcases hmore with ⟨hm, h1, hnext, hbp⟩ | ⟨-, -, hps'⟩
     · obtain ⟨tblk, htblk, hbp_keep⟩ := bind_params_keeps_outside hbp
       have htblk' : f.blocks.val[pc.f_blocks.val[bi.val + 1].val]? = some tblk := by
         rwa [hnext]
-      obtain ⟨he3, hr3⟩ := hbp_keep ⟨v⟩ (by
-        intro hmem; exact hv_par h1 tblk hm htblk' ⟨v⟩ hmem rfl)
-      exact ⟨he3.trans he_ps2, hr3.trans hr_ps2⟩
+      obtain ⟨he3, hr3⟩ := hbp_keep (UScalar.ofNat v) (by
+        intro hmem
+        exact hv_par h1 tblk hm htblk' (UScalar.ofNat v) hmem
+          (Nat.mod_eq_of_lt (by scalar_tac)))
+      have hv_eq : (UScalar.ofNat v : Std.U32).val = v := Nat.mod_eq_of_lt (by scalar_tac)
+      exact ⟨by simpa [hv_eq] using he3.trans he_ps2,
+             by simpa [hv_eq] using hr3.trans hr_ps2⟩
     · subst hps'; exact ⟨he_ps2, hr_ps2⟩
   · rcases hend with ⟨_, hx⟩ | ⟨_, _, hx⟩ <;> cases hx
+
+/-- `ssa.verify.instr_defs si (Vec.new _)` always succeeds and returns `instrDests si`. -/
+private theorem instr_defs_total (si : BeamcCore.Opt.ssa.SsaInstr) :
+    ∃ defs, ssa.verify.instr_defs si (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId) = ok defs ∧
+      defs.val = BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests si := by
+  have hpush1 : ∀ d : BeamcCore.Opt.ssa.ValId,
+      ∃ defs, alloc.vec.Vec.push (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId) d = ok defs ∧
+        defs.val = [d] := fun d => by
+    refine ⟨alloc.vec.Vec.from [d] (by simp; scalar_tac), ?_, rfl⟩
+    simp [alloc.vec.Vec.push, alloc.vec.Vec.new]
+    have hle : 1 ≤ Usize.max := by scalar_tac
+    simp [hle]
+  have hpush2 : ∀ d1 d2 : BeamcCore.Opt.ssa.ValId,
+      ∃ defs, (do
+        let v1 ← alloc.vec.Vec.push (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId) d1
+        alloc.vec.Vec.push v1 d2) = ok defs ∧ defs.val = [d1, d2] := fun d1 d2 => by
+    obtain ⟨v1, hv1, h1⟩ := hpush1 d1
+    refine ⟨alloc.vec.Vec.from [d1, d2] (by simp; scalar_tac), ?_, rfl⟩
+    rw [hv1]
+    simp [alloc.vec.Vec.push, h1]
+    have hle : 2 ≤ Usize.max := by scalar_tac
+    simp [hle]
+  have hclone : ∀ (l : List BeamcCore.Opt.ssa.ValId),
+      ∃ r : { l' : List BeamcCore.Opt.ssa.ValId // l'.length = l.length },
+        List.mapM_with_length BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone.clone l = ok r ∧
+        r.val = l := by
+    intro l
+    induction l with
+    | nil => exact ⟨⟨[], rfl⟩, rfl, rfl⟩
+    | cons a t ih =>
+      obtain ⟨t', ht', hv⟩ := ih
+      refine ⟨⟨a :: t', by simp [hv]⟩, ?_, by simp [hv]⟩
+      simp [List.mapM_with_length, ht', BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone.clone]
+  have hext : ∀ (ds : alloc.vec.Vec BeamcCore.Opt.ssa.ValId),
+      ∃ defs, alloc.vec.Vec.extend_from_slice BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone
+        (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId) (alloc.vec.Vec.deref ds) = ok defs ∧
+        defs.val = ds.val := fun ds => by
+    obtain ⟨r, hr, hrv⟩ := hclone ds.val
+    refine ⟨alloc.vec.Vec.from ds.val ds.property, ?_, rfl⟩
+    simp only [alloc.vec.Vec.new, alloc.vec.Vec.extend_from_slice, alloc.vec.Vec.deref, List.clone]
+    have hle : (alloc.vec.Vec.from ([] : List BeamcCore.Opt.ssa.ValId) (by simp)).length +
+        (Slice.from ds.val ds.property).length ≤ Usize.max := by simpa using ds.property
+    simp only [hle, ↓reduceDIte]
+    rw [hr]
+    simp [hrv]
+  cases si <;>
+    unfold ssa.verify.instr_defs BeamcCore.Opt.ssa.verify.instr_defs <;>
+    dsimp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests]
+  all_goals first
+    | exact hpush1 _
+    | exact hpush2 _ _
+    | exact hext _
+    | exact ⟨_, rfl, rfl⟩
+
+/-- `src_block` only returns `more = true` on `SrcOut.Edge`. -/
+private theorem src_block_more_true_ne_bad {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {ps ps' : certcheck_mach.path_check.P}
+    {bi : Std.Usize} {w w' : Std.U64} {o : certcheck_mach.path_check.SrcOut}
+    (h : certcheck_mach.path_check.src_block ar f px pc ps bi w = ok ((o, true), ar', ps', w')) :
+    ∀ x, o ≠ .Bad x := by
+  intro x hx; subst hx
+  unfold certcheck_mach.path_check.src_block at h
+  peel_bind h as i
+  peel_bind h as b
+  rw [BeamcProofs.SsaSym.Ext.ite_eq_iff] at h
+  rcases h with ⟨-, h⟩ | ⟨-, h⟩
+  · have e := Result.ok_injective h; simp at e
+  peel_bind h as arm
+  peel_bind h as sb
+  peel_bind h as fr
+  peel_bind h as nfail
+  peel_bind h as ⟨ar1, ps1, w1, left⟩
+  change (Std.bind _ _) = _ at h; peel_bind h as byt
+  change (Std.bind _ _) = _ at h; peel_bind h as ⟨ar2, ps2, w2, res⟩
+  change (Std.bind _ _) = _ at h; peel_bind h as lastOnly
+  cases res <;> dsimp only at h
+  · have e := Result.ok_injective h; simp at e
+  · change (Std.bind _ _) = _ at h; peel_bind h as i2
+    rw [BeamcProofs.SsaSym.Ext.ite_eq_iff] at h
+    rcases h with ⟨-, h⟩ | ⟨-, h⟩
+    · rw [BeamcProofs.SsaSym.Ext.ite_eq_iff] at h
+      rcases h with ⟨-, h⟩ | ⟨-, h⟩
+      · have e := Result.ok_injective h; simp at e
+      peel_bind h as i4
+      rw [BeamcProofs.SsaSym.Ext.ite_eq_iff] at h
+      rcases h with ⟨-, h⟩ | ⟨-, h⟩
+      · have e := Result.ok_injective h; simp at e
+      peel_bind h as ⟨b1, ps3⟩
+      change (ite _ _ _) = _ at h
+      rw [BeamcProofs.SsaSym.Ext.ite_eq_iff] at h
+      rcases h with ⟨-, h⟩ | ⟨-, h⟩ <;> (have e := Result.ok_injective h; simp at e)
+    · have e := Result.ok_injective h; simp at e
+  · have e := Result.ok_injective h; simp at e
+  · have e := Result.ok_injective h; simp at e
 
 /-- Along any `SrcRows` prefix, every value allowed by `smf_allow_vals` keeps its `env` and
 `readable` entries from `psS0`. -/
@@ -2404,10 +2503,10 @@ theorem srcRows_allow_keeps_outside {X : CutCtx World} {pi : Std.Usize} {b0 : Na
       ok smf_allow)
     (hovS : arS.overflow = false)
     (hboundS : (BeamcProofs.SsaSym.Ext.absArena arS).length < BeamcProofs.SsaSym.NONE) :
-    ∀ v : Nat, smf_allow.val[v]? = some true →
+    ∀ v : Nat, v < 2 ^ 32 → smf_allow.val[v]? = some true →
       (BeamcProofs.SsaSym.Ext.envOf psS)[v]? = (BeamcProofs.SsaSym.Ext.envOf psS0)[v]? ∧
       psS.readable.val[v]? = psS0.readable.val[v]? := by
-  intro v hv
+  intro v hv32 hv
   obtain ⟨-, hspec⟩ := smf_allow_vals_join_spec hsmf v hv
   have hv_par : ∀ (bi : Nat) (hbi : bi < X.cert.cut.paths.val[pi.val].f_blocks.val.length)
       (blk : BeamcCore.Opt.ssa.SsaBlock),
@@ -2420,16 +2519,8 @@ theorem srcRows_allow_keeps_outside {X : CutCtx World} {pi : Std.Usize} {b0 : Na
       ∀ si ∈ blk.instrs.val,
         ∀ d ∈ BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests si, d.val ≠ v := by
     intro bi hbi blk hblk si hsi d hd
-    cases hdef : ssa.verify.instr_defs si (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId) with
-    | ok defs =>
-      have hd_eq := instr_defs_of_instrDests si defs hdef
-      exact (hspec bi hbi blk hblk).2.1 si hsi defs hdef d (by rw [hd_eq]; exact hd)
-    | fail _ =>
-      exact absurd rfl (by
-        have := BeamcProofs.CertCheck.CutWalk.instr_defs_of_instrDests
-        cases si <;> simp [ssa.verify.instr_defs] at hdef)
-    | div =>
-      cases si <;> simp [ssa.verify.instr_defs] at hdef
+    obtain ⟨defs, hdef, hd_eq⟩ := instr_defs_total si
+    exact (hspec bi hbi blk hblk).2.1 si hsi defs hdef d (by rw [hd_eq]; exact hd)
   have hv_br : ∀ (bi : Nat) (hbi : bi < X.cert.cut.paths.val[pi.val].f_blocks.val.length)
       (blk : BeamcCore.Opt.ssa.SsaBlock),
       X.f.blocks.val[X.cert.cut.paths.val[pi.val].f_blocks.val[bi].val]? = some blk →
@@ -2439,15 +2530,9 @@ theorem srcRows_allow_keeps_outside {X : CutCtx World} {pi : Std.Usize} {b0 : Na
         ∀ si ∈ tb.instrs.val,
           ∀ d ∈ BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests si, d.val ≠ v := by
     intro bi hbi blk hblk cond then_bb then_args else_bb else_args tb htm htb si hsi d hd
-    cases hdef : ssa.verify.instr_defs si (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId) with
-    | ok defs =>
-      have hd_eq := instr_defs_of_instrDests si defs hdef
-      exact (hspec bi hbi blk hblk).2.2 cond then_bb then_args else_bb else_args tb htm htb
-        si hsi defs hdef d (by rw [hd_eq]; exact hd)
-    | fail _ =>
-      cases si <;> simp [ssa.verify.instr_defs] at hdef
-    | div =>
-      cases si <;> simp [ssa.verify.instr_defs] at hdef
+    obtain ⟨defs, hdef, hd_eq⟩ := instr_defs_total si
+    exact (hspec bi hbi blk hblk).2.2 cond then_bb then_args else_bb else_args tb htm htb
+      si hsi defs hdef d (by rw [hd_eq]; exact hd)
   obtain ⟨hpc', hpx, hbody⟩ := hrows
   rcases hbody with ⟨-, -, -, rfl, rfl⟩ | ⟨arB, psB, wB, out, bi, hch, hbm, hrest⟩
   · exact ⟨rfl, rfl⟩
@@ -2538,18 +2623,18 @@ theorem srcRows_allow_keeps_outside {X : CutCtx World} {pi : Std.Usize} {b0 : Na
       cases o' with
       | Edge t a' =>
         obtain ⟨hbi_lt, sb', hsb_bi', hkeep_w⟩ := src_block_edge_keeps_outside hsb_w hov1 hb1
-        obtain ⟨he_w, hr_w⟩ := hkeep_w v (hv_ins bi' hbi_lt sb' hsb_bi')
+        obtain ⟨he_w, hr_w⟩ := hkeep_w v hv32 (hv_ins bi' hbi_lt sb' hsb_bi')
           (hv_br bi' hbi_lt sb' hsb_bi')
           (fun h1 nb _ hnb => hv_par (bi'.val + 1) h1 nb hnb (Nat.succ_pos _))
         exact ⟨ih.1.trans he_w, ih.2.trans hr_w⟩
       | Exit _ | Raise _ _ | Bad _ =>
         exfalso
-        have := src_block_spec hsb_w (by intro x hx; cases hx)
-        -- `more = true` only happens on `Edge`
-        rcases this with ⟨_, _, _, htail⟩
+        subst hmore
+        have hnb := src_block_more_true_ne_bad hsb_w
+        rcases src_block_spec hsb_w hnb with ⟨_, _, _, htail⟩
         rcases htail with ⟨_, _, hx, _⟩ | ⟨_, hm, _⟩
         · cases hx
-        · rw [hm] at hmore; cases hmore
+        · cases hm
     exact hinv c
   obtain ⟨he_w, hr_w⟩ := hwalk_go hch
   exact ⟨he_blk.trans he_w, hr_blk.trans hr_w⟩
