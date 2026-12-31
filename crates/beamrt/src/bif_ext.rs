@@ -1577,38 +1577,96 @@ pub fn binary_at(_: &mut Process, x: &[Eterm]) -> BifResult {
         .ok_or_else(Exc::badarg)
 }
 
-/// The pattern a `binary:compile_pattern/1` result was compiled from.
-fn compiled_pattern_source(t: Eterm) -> Option<Eterm> {
-    let e = if t.is_tuple() { t.tuple_elems() } else { &[] };
-    (e.len() == 2 && (e[0] == crate::atom!("bm") || e[0] == crate::atom!("ac"))).then(|| e[1])
+/// Opaque payload of a `binary:compile_pattern/1` magic reference (`{bm, Ref}` or `{ac, Ref}`).
+/// Stores owned immutable bytes so it stays valid across GC moves and cross-process sends.
+pub(crate) struct CompiledPattern {
+    patterns: Vec<Box<[u8]>>,
 }
 
-/// `binary:compile_pattern/1`: validates the pattern and returns `{bm, P}` (one pattern) or
-/// `{ac, P}` (several), accepted by `match`/`matches`/`split`/`replace`. Matching is done on
-/// demand, so the "compiled" form only carries the validated source pattern.
-pub fn binary_compile_pattern(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let src = compiled_pattern_source(x[0]).unwrap_or(x[0]);
-    let valid_pattern = |term| binary::exact_byte_len(term).is_some_and(|len| len != 0);
-    let n = if valid_pattern(src) {
-        1
-    } else {
-        let mut cur = src;
-        let mut count = 0;
-        while cur.is_cons() && valid_pattern(cur.head()) {
-            count += 1;
-            cur = cur.tail();
-        }
-        if count == 0 || !cur.is_nil() {
-            return Err(Exc::badarg());
-        }
-        count
-    };
-    let kind = if n == 1 {
+impl CompiledPattern {
+    pub(crate) fn is_single(&self) -> bool {
+        self.patterns.len() == 1
+    }
+
+    pub(crate) fn single(&self) -> Option<&[u8]> {
+        (self.patterns.len() == 1).then(|| &*self.patterns[0])
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.patterns.len()
+    }
+
+    pub(crate) fn get(&self, idx: usize) -> Option<&[u8]> {
+        self.patterns.get(idx).map(|b| &**b)
+    }
+}
+
+fn compiled_pattern_type() -> &'static MagicRef<Arc<CompiledPattern>> {
+    static T: OnceLock<MagicRef<Arc<CompiledPattern>>> = OnceLock::new();
+    T.get_or_init(|| MagicRef::new("binary_compiled_pattern"))
+}
+
+/// The compiled pattern carried by a `{bm, Ref}` / `{ac, Ref}` tuple whose tag matches its arity.
+pub(crate) fn compiled_pattern(t: Eterm) -> Option<Arc<CompiledPattern>> {
+    if !t.is_tuple() {
+        return None;
+    }
+    let e = t.tuple_elems();
+    if e.len() != 2 {
+        return None;
+    }
+    let cp = compiled_pattern_type().get(&e[1])?;
+    let expected = if cp.is_single() {
         crate::atom!("bm")
     } else {
         crate::atom!("ac")
     };
-    Ok(heap::make_tuple(p, &[kind, src]))
+    (e[0] == expected).then(|| Arc::clone(cp))
+}
+
+fn copy_pattern_bytes(term: Eterm) -> Result<Box<[u8]>, Exc> {
+    let len = binary::exact_byte_len(term).ok_or_else(Exc::badarg)?;
+    if len == 0 {
+        return Err(Exc::badarg());
+    }
+    if let Some(bytes) = binary::as_bytes(term) {
+        return Ok(bytes.to_vec().into_boxed_slice());
+    }
+    let mut out = vec![0u8; len];
+    binary::read_bytes_range_into(term, 0, &mut out);
+    Ok(out.into_boxed_slice())
+}
+
+/// `binary:compile_pattern/1`: validates the pattern and returns `{bm, Ref}` (one pattern) or
+/// `{ac, Ref}` (several), where `Ref` is an opaque magic reference owning the pattern bytes.
+pub fn binary_compile_pattern(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let src = x[0];
+    let mut patterns = Vec::new();
+    let mut owned_bytes = 0usize;
+    if binary::exact_byte_len(src).is_some() {
+        let bytes = copy_pattern_bytes(src)?;
+        owned_bytes = owned_bytes.saturating_add(bytes.len());
+        patterns.push(bytes);
+    } else {
+        let mut cur = src;
+        while cur.is_cons() {
+            let bytes = copy_pattern_bytes(cur.head())?;
+            owned_bytes = owned_bytes.saturating_add(bytes.len());
+            patterns.push(bytes);
+            cur = cur.tail();
+        }
+        if patterns.is_empty() || !cur.is_nil() {
+            return Err(Exc::badarg());
+        }
+    }
+    let kind = if patterns.len() == 1 {
+        crate::atom!("bm")
+    } else {
+        crate::atom!("ac")
+    };
+    let cp = Arc::new(CompiledPattern { patterns });
+    let r = compiled_pattern_type().make_owning(p, cp, owned_bytes)?;
+    Ok(heap::make_tuple(p, &[kind, r]))
 }
 
 pub fn binary_first(_: &mut Process, x: &[Eterm]) -> BifResult {
@@ -3241,6 +3299,39 @@ mod tests {
         );
         let cp = binary_compile_pattern(&mut p, &[pat_crlf]).unwrap();
         assert_eq!(cp.tuple_elems()[0], crate::atom!("bm"));
+        assert!(cp.tuple_elems()[1].is_ref());
+        let single_list = heap::make_list(&mut p, &[pat_crlf]);
+        let cp_single_list = binary_compile_pattern(&mut p, &[single_list]).unwrap();
+        assert_eq!(cp_single_list.tuple_elems()[0], crate::atom!("bm"));
+        assert!(cp_single_list.tuple_elems()[1].is_ref());
+        assert!(!crate::term::eq_exact(cp, cp_single_list));
+        // Re-compiling a compiled pattern, empty inputs, non-binaries and improper lists are badarg.
+        assert_eq!(binary_compile_pattern(&mut p, &[cp]), Err(Exc::badarg()));
+        assert_eq!(
+            binary_compile_pattern(&mut p, &[empty_unaligned]),
+            Err(Exc::badarg())
+        );
+        assert_eq!(binary_compile_pattern(&mut p, &[Eterm::NIL]), Err(Exc::badarg()));
+        let list_with_empty = heap::make_list(&mut p, &[pat_crlf, empty_unaligned]);
+        assert_eq!(
+            binary_compile_pattern(&mut p, &[list_with_empty]),
+            Err(Exc::badarg())
+        );
+        assert_eq!(
+            binary_compile_pattern(&mut p, &[non_binary_bits]),
+            Err(Exc::badarg())
+        );
+        let improper_pat = heap::make_cons(&mut p, pat_crlf, pat_space);
+        assert_eq!(
+            binary_compile_pattern(&mut p, &[improper_pat]),
+            Err(Exc::badarg())
+        );
+        // Forged {bm, ...} / {ac, ...} tuples and plain refs are rejected.
+        let forged_bm = heap::make_tuple(&mut p, &[crate::atom!("bm"), pat_crlf]);
+        let plain_ref = heap::make_ref(&mut p, crate::scheduler::new_ref_id(), 0);
+        let forged_ref = heap::make_tuple(&mut p, &[crate::atom!("bm"), plain_ref]);
+        assert_eq!(binary_match(&mut p, &[hay, forged_bm]), Err(Exc::badarg()));
+        assert_eq!(binary_match(&mut p, &[hay, forged_ref]), Err(Exc::badarg()));
         let m3 = binary_match(&mut p, &[hay, cp]).unwrap();
         assert_eq!(m3.tuple_elems(), &[Eterm::small(18), Eterm::small(2)]);
         assert_eq!(binary_match(&mut p, &[non_binary_bits, pat_crlf]), Err(Exc::badarg()));
@@ -3250,6 +3341,41 @@ mod tests {
         let pat_list = heap::make_list(&mut p, &[pat_crlf, pat_space]);
         let cp_ac = binary_compile_pattern(&mut p, &[pat_list]).unwrap();
         assert_eq!(cp_ac.tuple_elems()[0], crate::atom!("ac"));
+        assert!(cp_ac.tuple_elems()[1].is_ref());
+        assert_eq!(binary_compile_pattern(&mut p, &[cp_ac]), Err(Exc::badarg()));
+        // Mismatched tag/ref pairs must be rejected as badarg.
+        let wrong_bm = heap::make_tuple(&mut p, &[crate::atom!("bm"), cp_ac.tuple_elems()[1]]);
+        let wrong_ac = heap::make_tuple(&mut p, &[crate::atom!("ac"), cp.tuple_elems()[1]]);
+        assert_eq!(binary_match(&mut p, &[hay, wrong_bm]), Err(Exc::badarg()));
+        assert_eq!(binary_match(&mut p, &[hay, wrong_ac]), Err(Exc::badarg()));
+        // Duplicate patterns still produce {ac, Ref}.
+        let dup_list = heap::make_list(&mut p, &[pat_space, pat_space]);
+        let cp_dup = binary_compile_pattern(&mut p, &[dup_list]).unwrap();
+        assert_eq!(cp_dup.tuple_elems()[0], crate::atom!("ac"));
+        assert!(cp_dup.tuple_elems()[1].is_ref());
+        // Compiled patterns work across split/replace and survive copying to another process.
+        let mut p2 = Process::new(
+            990_342,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        let cp_p2 = heap::copy_term(cp, &mut p2);
+        let hay_p2 = heap::copy_term(hay, &mut p2);
+        let rep_p2 = heap::copy_term(rep, &mut p2);
+        let global_p2 = heap::make_list(&mut p2, &[crate::atom!("global")]);
+        assert_eq!(
+            binary_match(&mut p2, &[hay_p2, cp_p2]).unwrap().tuple_elems(),
+            &[Eterm::small(18), Eterm::small(2)]
+        );
+        let split_p2 = binary_split(&mut p2, &[hay_p2, cp_p2, global_p2]).unwrap();
+        let split_p2_got: Vec<Vec<u8>> = split_p2.list_iter().map(binary::to_bytes).collect();
+        assert_eq!(
+            split_p2_got,
+            vec![b"POST /api HTTP/1.1".to_vec(), b"Host: a".to_vec(), Vec::new(), Vec::new()]
+        );
+        let repl_p2 = binary_replace(&mut p2, &[hay_p2, cp_p2, rep_p2, global_p2]).unwrap();
+        assert_eq!(binary::to_bytes(repl_p2), b"POST /api HTTP/1.1|Host: a||");
         let ms = binary_matches(&mut p, &[hay, cp_ac]).unwrap();
         let ms_vec: Vec<(i64, i64)> = ms
             .list_iter()

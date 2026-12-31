@@ -1,4 +1,5 @@
-use super::{compiled_pattern_source, scope_of, search_opts, SearchOpts};
+use super::{compiled_pattern, scope_of, search_opts, CompiledPattern, SearchOpts};
+use std::sync::Arc;
 use crate::bif::{charge, set_trap, take_trap, BifResult, Exc, BIF_BINARY_SEARCH};
 use crate::binary;
 use crate::heap::{self, ListBuilder};
@@ -68,10 +69,27 @@ impl Bytes {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Pat {
+    Term(Bytes),
+    Compiled { idx: usize, len: usize },
+}
+
+impl Pat {
+    fn len(self) -> usize {
+        match self {
+            Pat::Term(b) => b.len,
+            Pat::Compiled { len, .. } => len,
+        }
+    }
+}
+
 struct Cursor {
     hay: Bytes,
     pending: Eterm,
-    patterns: Vec<Bytes>,
+    compiled: Option<Arc<CompiledPattern>>,
+    compiled_next: usize,
+    patterns: Vec<Pat>,
     finder: Option<memchr::memmem::Finder<'static>>,
     pos: usize,
     end: usize,
@@ -88,7 +106,21 @@ enum SearchStep {
 
 impl Cursor {
     fn step(&mut self) -> Result<SearchStep, Exc> {
-        if !self.pending.is_nil() {
+        if let Some(cp) = &self.compiled {
+            if let Some(bytes) = cp.get(self.compiled_next) {
+                let idx = self.compiled_next;
+                self.compiled_next += 1;
+                if self.compiled_next == cp.len() && self.patterns.is_empty() && bytes.len() <= WINDOW
+                {
+                    self.finder = Some(memchr::memmem::Finder::new(bytes).into_owned());
+                }
+                self.patterns.push(Pat::Compiled {
+                    idx,
+                    len: bytes.len(),
+                });
+                return Ok(SearchStep::Pending);
+            }
+        } else if !self.pending.is_nil() {
             let term = if self.pending.is_cons() {
                 let head = self.pending.head();
                 self.pending = self.pending.tail();
@@ -110,7 +142,7 @@ impl Cursor {
                 });
                 self.finder = Some(finder);
             }
-            self.patterns.push(bytes);
+            self.patterns.push(Pat::Term(bytes));
             return Ok(SearchStep::Pending);
         }
         if self.patterns.is_empty() {
@@ -153,21 +185,29 @@ impl Cursor {
                 SearchStep::Found(start, len)
             });
         };
-        if pat.len <= self.longest || pat.len > self.end - self.pos {
+        let pat_len = pat.len();
+        if pat_len <= self.longest || pat_len > self.end - self.pos {
             self.pattern += 1;
             return Ok(SearchStep::Pending);
         }
         let from = self.compared;
-        let to = pat.len.min(from + WINDOW);
-        let equal = pat.with_range::<WINDOW, _>(from, to, |needle| {
-            self.hay
-                .with_range::<WINDOW, _>(self.pos + from, self.pos + to, |hay| needle == hay)
-        });
+        let to = pat_len.min(from + WINDOW);
+        let equal = match pat {
+            Pat::Term(bytes) => bytes.with_range::<WINDOW, _>(from, to, |needle| {
+                self.hay
+                    .with_range::<WINDOW, _>(self.pos + from, self.pos + to, |hay| needle == hay)
+            }),
+            Pat::Compiled { idx, .. } => {
+                let needle = &self.compiled.as_ref().unwrap().get(idx).unwrap()[from..to];
+                self.hay
+                    .with_range::<WINDOW, _>(self.pos + from, self.pos + to, |hay| needle == hay)
+            }
+        };
         if !equal {
             self.compared = 0;
             self.pattern += 1;
-        } else if to == pat.len {
-            self.longest = pat.len;
+        } else if to == pat_len {
+            self.longest = pat_len;
             self.compared = 0;
             self.pattern += 1;
         } else {
@@ -312,7 +352,8 @@ struct Search {
 impl Search {
     fn new(args: &[Eterm], kind: Kind) -> Result<Self, Exc> {
         let hay = Bytes::new(args[0])?;
-        let pending = compiled_pattern_source(args[1]).unwrap_or(args[1]);
+        let compiled = compiled_pattern(args[1]);
+        let pending = if compiled.is_some() { Eterm::NIL } else { args[1] };
         let opts_arg = args.get(if kind == Kind::Replace { 3 } else { 2 }).copied();
         if let Some(opts) = opts_arg {
             // Only `replace` minds the tail of an improper list, as in OTP.
@@ -355,6 +396,8 @@ impl Search {
             cursor: Cursor {
                 hay,
                 pending,
+                compiled,
+                compiled_next: 0,
                 patterns: Vec::new(),
                 finder: None,
                 pos: opts.scope.0,
@@ -674,11 +717,16 @@ fn short_search(p: &mut Process, args: &[Eterm], kind: Kind) -> Option<BifResult
     if bytes.len() > ALIGNED_WINDOW {
         return None;
     }
-    let mut pattern = compiled_pattern_source(args[1]).unwrap_or(args[1]);
-    if pattern.is_cons() && pattern.tail().is_nil() {
-        pattern = pattern.head();
-    }
-    let needle = binary::as_bytes(pattern)?;
+    let compiled_cp = compiled_pattern(args[1]);
+    let needle = if let Some(cp) = compiled_cp.as_deref() {
+        cp.single()?
+    } else {
+        let mut pattern = args[1];
+        if pattern.is_cons() && pattern.tail().is_nil() {
+            pattern = pattern.head();
+        }
+        binary::as_bytes(pattern)?
+    };
     if needle.is_empty() || needle.len() > WINDOW {
         return None;
     }
