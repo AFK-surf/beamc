@@ -1521,8 +1521,10 @@ fn builtins_answer_through_the_thunks() {
         let opts = crate::ets::TableOpts { named_table: true, ty: crate::ets::TableType::OrderedSet, ..Default::default() };
         crate::ets::new_table(ordered.0, opts, p.pid().0).unwrap();
         crate::ets::whereis(ordered.0).unwrap().insert(p.pid().0, &[object.0, sixth.0]).unwrap();
+        let at = crate::bif_ext::atomics_new(p, &[Eterm::small(2), Eterm::NIL]).unwrap();
+        let ct = crate::bif_ext::counters_new(p, &[Eterm::small(2), Eterm::NIL]).unwrap();
         let (float, digits, decimal) = (heap::make_float(p, 1.5), heap::make_charlist(p, "ok"), heap::make_binary(p, b"-12"));
-        let cases: [Case; 328] = [
+        let cases: [Case; 360] = [
             ("erlang", "get_module_info", vec![Eterm::small(1)], Err((error, "badarg"))),
             ("erlang", "get_module_info", vec![Eterm::small(1), Eterm::OK], Err((error, "badarg"))),
             ("erlang", "halt", vec![Eterm::OK, Eterm::NIL], Err((error, "badarg"))),
@@ -1853,6 +1855,38 @@ fn builtins_answer_through_the_thunks() {
             ("erlang", "external_size", vec![Eterm::OK], Ok("5")),
             ("erlang", "external_size", vec![Eterm::OK, Eterm::NIL], Ok("5")),
             ("erlang", "external_size", vec![Eterm::OK, Eterm::OK], Err((error, "badarg"))),
+            ("ets", "info", vec![crate::atom::atom("not_a_table")], Ok("undefined")),
+            ("ets", "info", vec![Eterm::small(1)], Err((error, "badarg"))),
+            ("ets", "last", vec![ordered], Ok("ok")),
+            ("ets", "last", vec![Eterm::OK], Err((error, "badarg"))),
+            ("ets", "prev", vec![ordered, Eterm::OK], Ok("6")),
+            ("ets", "prev", vec![table, Eterm::FALSE], Err((error, "badarg"))),
+            ("ets", "first_lookup", vec![ordered], Ok("{6,[{6}]}")),
+            ("ets", "first_lookup", vec![Eterm::OK], Err((error, "badarg"))),
+            ("ets", "last_lookup", vec![ordered], Ok("{ok,[{ok,1}]}")),
+            ("ets", "last_lookup", vec![Eterm::OK], Err((error, "badarg"))),
+            ("ets", "next_lookup", vec![ordered, Eterm::small(6)], Ok("{ok,[{ok,1}]}")),
+            ("ets", "next_lookup", vec![table, Eterm::FALSE], Err((error, "badarg"))),
+            ("ets", "prev_lookup", vec![ordered, Eterm::OK], Ok("{6,[{6}]}")),
+            ("ets", "prev_lookup", vec![table, Eterm::FALSE], Err((error, "badarg"))),
+            ("ets", "rename", vec![Eterm::OK, crate::atom::atom("thunk_rn_bad")], Err((error, "badarg"))),
+            ("ets", "rename", vec![crate::atom::atom("thunk_rn_missing"), crate::atom::atom("thunk_rn_dst")], Err((error, "badarg"))),
+            ("ets", "setopts", vec![ordered, heap::make_tuple(p, &[crate::atom!("heir"), crate::atom!("none")])], Ok("true")),
+            ("ets", "setopts", vec![Eterm::OK, Eterm::NIL], Err((error, "badarg"))),
+            ("atomics", "get", vec![at, Eterm::small(2)], Ok("0")),
+            ("atomics", "get", vec![Eterm::OK, Eterm::small(1)], Err((error, "badarg"))),
+            ("atomics", "put", vec![at, Eterm::small(1), Eterm::small(7)], Ok("ok")),
+            ("atomics", "put", vec![Eterm::OK, Eterm::small(1), Eterm::small(7)], Err((error, "badarg"))),
+            ("atomics", "add", vec![at, Eterm::small(1), Eterm::small(3)], Ok("ok")),
+            ("atomics", "add", vec![Eterm::OK, Eterm::small(1), Eterm::small(3)], Err((error, "badarg"))),
+            ("atomics", "add_get", vec![at, Eterm::small(1), Eterm::small(3)], Ok("an integer")),
+            ("atomics", "add_get", vec![Eterm::OK, Eterm::small(1), Eterm::small(3)], Err((error, "badarg"))),
+            ("atomics", "exchange", vec![at, Eterm::small(1), Eterm::small(9)], Ok("an integer")),
+            ("atomics", "exchange", vec![Eterm::OK, Eterm::small(1), Eterm::small(9)], Err((error, "badarg"))),
+            ("erts_internal", "counters_get", vec![ct, Eterm::small(2)], Ok("0")),
+            ("erts_internal", "counters_get", vec![Eterm::OK, Eterm::small(1)], Err((error, "badarg"))),
+            ("erts_internal", "counters_put", vec![ct, Eterm::small(1), Eterm::small(5)], Ok("ok")),
+            ("erts_internal", "counters_put", vec![Eterm::OK, Eterm::small(1), Eterm::small(5)], Err((error, "badarg"))),
         ];
         for row in beamc_core::mach_verify::linear::table::ADMITTED {
             let key = (row.module, row.function, row.arity);
@@ -3412,6 +3446,29 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
     ("erlang", "external_size", |_| vec![Eterm::OK]),
     ("erlang", "external_size", |_| vec![Eterm::OK, Eterm::NIL]),
     ("erlang", "external_size", |_| vec![Eterm::OK, Eterm::OK]),
+    ("ets", "info", |_| vec![crate::atom!("commute_table")]),
+    ("ets", "info", |_| vec![Eterm::small(1)]),
+    ("ets", "last", |p| vec![rows(p, crate::ets::TableType::OrderedSet)]),
+    ("ets", "last", |_| vec![Eterm::OK]),
+    ("ets", "prev", |p| vec![rows(p, crate::ets::TableType::OrderedSet), Eterm::OK]),
+    ("ets", "prev", |p| vec![rows(p, crate::ets::TableType::Set), Eterm::TRUE]),
+    ("ets", "first_lookup", |p| vec![rows(p, crate::ets::TableType::OrderedSet)]),
+    ("ets", "first_lookup", |_| vec![Eterm::OK]),
+    ("ets", "last_lookup", |p| vec![rows(p, crate::ets::TableType::OrderedSet)]),
+    ("ets", "last_lookup", |_| vec![Eterm::OK]),
+    ("ets", "next_lookup", |p| vec![rows(p, crate::ets::TableType::OrderedSet), Eterm::small(1)]),
+    ("ets", "next_lookup", |p| vec![rows(p, crate::ets::TableType::Set), Eterm::TRUE]),
+    ("ets", "prev_lookup", |p| vec![rows(p, crate::ets::TableType::OrderedSet), Eterm::OK]),
+    ("ets", "prev_lookup", |p| vec![rows(p, crate::ets::TableType::Set), Eterm::TRUE]),
+    ("ets", "rename", |_| vec![Eterm::OK, crate::atom!("commute_rn_bad")]),
+    ("ets", "setopts", |_| vec![Eterm::OK, Eterm::NIL]),
+    ("atomics", "get", |_| vec![Eterm::OK, Eterm::small(1)]),
+    ("atomics", "put", |_| vec![Eterm::OK, Eterm::small(1), Eterm::small(7)]),
+    ("atomics", "add", |_| vec![Eterm::OK, Eterm::small(1), Eterm::small(3)]),
+    ("atomics", "add_get", |_| vec![Eterm::OK, Eterm::small(1), Eterm::small(3)]),
+    ("atomics", "exchange", |_| vec![Eterm::OK, Eterm::small(1), Eterm::small(9)]),
+    ("erts_internal", "counters_get", |_| vec![Eterm::OK, Eterm::small(1)]),
+    ("erts_internal", "counters_put", |_| vec![Eterm::OK, Eterm::small(1), Eterm::small(5)]),
     // Controls: an answer that a queued request changes; a queued message, and a queued exit signal, that the
     // builtin has dealt with otherwise; a builtin that puts a message into its caller's own queue.
     ("control: answer", "group_leader", |_| vec![]),

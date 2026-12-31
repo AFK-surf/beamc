@@ -259,6 +259,22 @@ s({erlang, phash2}, [X, Rng]) -> R = erlang:phash2(X, Rng), id(R);
 s({erlang, phash}, [X, Rng]) -> R = erlang:phash(X, Rng), id(R);
 s({erlang, external_size}, [X]) -> R = erlang:external_size(X), id(R);
 s({erlang, external_size}, [X, Opts]) -> R = erlang:external_size(X, Opts), id(R);
+s({ets, info}, [T]) -> R = ets:info(T), id(R);
+s({ets, last}, [T]) -> R = ets:last(T), id(R);
+s({ets, prev}, [T, K]) -> R = ets:prev(T, K), id(R);
+s({ets, first_lookup}, [T]) -> R = ets:first_lookup(T), id(R);
+s({ets, last_lookup}, [T]) -> R = ets:last_lookup(T), id(R);
+s({ets, next_lookup}, [T, K]) -> R = ets:next_lookup(T, K), id(R);
+s({ets, prev_lookup}, [T, K]) -> R = ets:prev_lookup(T, K), id(R);
+s({ets, rename}, [T, N]) -> R = ets:rename(T, N), id(R);
+s({ets, setopts}, [T, O]) -> R = ets:setopts(T, O), id(R);
+s({atomics, get}, [Ref, Ix]) -> R = atomics:get(Ref, Ix), id(R);
+s({atomics, put}, [Ref, Ix, V]) -> R = atomics:put(Ref, Ix, V), id(R);
+s({atomics, add}, [Ref, Ix, V]) -> R = atomics:add(Ref, Ix, V), id(R);
+s({atomics, add_get}, [Ref, Ix, V]) -> R = atomics:add_get(Ref, Ix, V), id(R);
+s({atomics, exchange}, [Ref, Ix, V]) -> R = atomics:exchange(Ref, Ix, V), id(R);
+s({erts_internal, counters_get}, [Ref, Ix]) -> R = erts_internal:counters_get(Ref, Ix), id(R);
+s({erts_internal, counters_put}, [Ref, Ix, V]) -> R = erts_internal:counters_put(Ref, Ix, V), id(R);
 s({ets, take}, [T, K]) -> R = ets:take(T, K), id(R).
 
 t(get_module_info, [M]) -> erlang:get_module_info(M);
@@ -460,6 +476,22 @@ t({erlang, phash2}, [X, Rng]) -> erlang:phash2(X, Rng);
 t({erlang, phash}, [X, Rng]) -> erlang:phash(X, Rng);
 t({erlang, external_size}, [X]) -> erlang:external_size(X);
 t({erlang, external_size}, [X, Opts]) -> erlang:external_size(X, Opts);
+t({ets, info}, [T]) -> ets:info(T);
+t({ets, last}, [T]) -> ets:last(T);
+t({ets, prev}, [T, K]) -> ets:prev(T, K);
+t({ets, first_lookup}, [T]) -> ets:first_lookup(T);
+t({ets, last_lookup}, [T]) -> ets:last_lookup(T);
+t({ets, next_lookup}, [T, K]) -> ets:next_lookup(T, K);
+t({ets, prev_lookup}, [T, K]) -> ets:prev_lookup(T, K);
+t({ets, rename}, [T, N]) -> ets:rename(T, N);
+t({ets, setopts}, [T, O]) -> ets:setopts(T, O);
+t({atomics, get}, [Ref, Ix]) -> atomics:get(Ref, Ix);
+t({atomics, put}, [Ref, Ix, V]) -> atomics:put(Ref, Ix, V);
+t({atomics, add}, [Ref, Ix, V]) -> atomics:add(Ref, Ix, V);
+t({atomics, add_get}, [Ref, Ix, V]) -> atomics:add_get(Ref, Ix, V);
+t({atomics, exchange}, [Ref, Ix, V]) -> atomics:exchange(Ref, Ix, V);
+t({erts_internal, counters_get}, [Ref, Ix]) -> erts_internal:counters_get(Ref, Ix);
+t({erts_internal, counters_put}, [Ref, Ix, V]) -> erts_internal:counters_put(Ref, Ix, V);
 t({ets, take}, [T, K]) -> ets:take(T, K).
 
 %% `{r, Result}` or `{Class, Reason}`
@@ -1380,7 +1412,38 @@ batch14_cases() ->
     bifs("erlang:phash2/2", {erlang, phash2}, [{ok, [1, 100]}, {bad, [1, ok]}]),
     bifs("erlang:phash/2", {erlang, phash}, [{ok, [1, 100]}, {bad, [1, ok]}]),
     bifs("erlang:external_size/1", {erlang, external_size}, [{ok, [ok]}]),
-    bifs("erlang:external_size/2", {erlang, external_size}, [{ok, [ok, []]}, {bad, [ok, ok]}]).
+    bifs("erlang:external_size/2", {erlang, external_size}, [{ok, [ok, []]}, {bad, [ok, ok]}]),
+    bifs("ets:info/1", {ets, info}, [{missing, [no_such_table_ow_i1]}, {bad, [1]}]),
+    [record({"ets:last/1", ok, Form}, fun() -> T = ets:new(ow_la, [ordered_set]), true = ets:insert(T, [{1, a}, {2, b}]), R = bif({ets, last}, [T], Form), ets:delete(T), R end) || Form <- [s, t, a]],
+    bifs("ets:last/1", {ets, last}, [{bad, [no_such_table_ow_la]}]),
+    [record({"ets:prev/2", ok, Form}, fun() -> T = ets:new(ow_pr, [ordered_set]), true = ets:insert(T, [{1, a}, {2, b}]), R = bif({ets, prev}, [T, 2], Form), ets:delete(T), R end) || Form <- [s, t, a]],
+    bifs("ets:prev/2", {ets, prev}, [{bad, [no_such_table_ow_pr, 1]}]),
+    [record({"ets:first_lookup/1", ok, Form}, fun() -> T = ets:new(ow_fl, [ordered_set]), true = ets:insert(T, [{1, a}, {2, b}]), R = bif({ets, first_lookup}, [T], Form), ets:delete(T), R end) || Form <- [s, t, a]],
+    bifs("ets:first_lookup/1", {ets, first_lookup}, [{bad, [no_such_table_ow_fl]}]),
+    [record({"ets:last_lookup/1", ok, Form}, fun() -> T = ets:new(ow_ll, [ordered_set]), true = ets:insert(T, [{1, a}, {2, b}]), R = bif({ets, last_lookup}, [T], Form), ets:delete(T), R end) || Form <- [s, t, a]],
+    bifs("ets:last_lookup/1", {ets, last_lookup}, [{bad, [no_such_table_ow_ll]}]),
+    [record({"ets:next_lookup/2", ok, Form}, fun() -> T = ets:new(ow_nl, [ordered_set]), true = ets:insert(T, [{1, a}, {2, b}]), R = bif({ets, next_lookup}, [T, 1], Form), ets:delete(T), R end) || Form <- [s, t, a]],
+    bifs("ets:next_lookup/2", {ets, next_lookup}, [{bad, [no_such_table_ow_nl, 1]}]),
+    [record({"ets:prev_lookup/2", ok, Form}, fun() -> T = ets:new(ow_pl, [ordered_set]), true = ets:insert(T, [{1, a}, {2, b}]), R = bif({ets, prev_lookup}, [T, 2], Form), ets:delete(T), R end) || Form <- [s, t, a]],
+    bifs("ets:prev_lookup/2", {ets, prev_lookup}, [{bad, [no_such_table_ow_pl, 1]}]),
+    [record({"ets:rename/2", ok, Form}, fun() -> T = ets:new(ow_rn, [named_table]), R = bif({ets, rename}, [T, ow_rn2], Form), ets:delete(ow_rn2), R end) || Form <- [s, t, a]],
+    bifs("ets:rename/2", {ets, rename}, [{bad, [no_such_table_ow_rn, ow_rn2]}]),
+    [record({"ets:setopts/2", ok, Form}, fun() -> T = ets:new(ow_so, [set]), R = bif({ets, setopts}, [T, {heir, none}], Form), ets:delete(T), R end) || Form <- [s, t, a]],
+    bifs("ets:setopts/2", {ets, setopts}, [{bad, [no_such_table_ow_so, {heir, none}]}]),
+    [record({"atomics:get/2", ok, Form}, fun() -> A = atomics:new(2, []), bif({atomics, get}, [A, 1], Form) end) || Form <- [s, t, a]],
+    bifs("atomics:get/2", {atomics, get}, [{bad, [ok, 1]}]),
+    [record({"atomics:put/3", ok, Form}, fun() -> A = atomics:new(2, []), bif({atomics, put}, [A, 1, 7], Form) end) || Form <- [s, t, a]],
+    bifs("atomics:put/3", {atomics, put}, [{bad, [ok, 1, 7]}]),
+    [record({"atomics:add/3", ok, Form}, fun() -> A = atomics:new(2, []), bif({atomics, add}, [A, 1, 3], Form) end) || Form <- [s, t, a]],
+    bifs("atomics:add/3", {atomics, add}, [{bad, [ok, 1, 3]}]),
+    [record({"atomics:add_get/3", ok, Form}, fun() -> A = atomics:new(2, []), bif({atomics, add_get}, [A, 1, 3], Form) end) || Form <- [s, t, a]],
+    bifs("atomics:add_get/3", {atomics, add_get}, [{bad, [ok, 1, 3]}]),
+    [record({"atomics:exchange/3", ok, Form}, fun() -> A = atomics:new(2, []), bif({atomics, exchange}, [A, 1, 9], Form) end) || Form <- [s, t, a]],
+    bifs("atomics:exchange/3", {atomics, exchange}, [{bad, [ok, 1, 9]}]),
+    [record({"erts_internal:counters_get/2", ok, Form}, fun() -> C = case counters:new(2, [write_concurrency]) of {write_concurrency, Ref} -> Ref; Ref -> Ref end, bif({erts_internal, counters_get}, [C, 1], Form) end) || Form <- [s, t, a]],
+    bifs("erts_internal:counters_get/2", {erts_internal, counters_get}, [{bad, [ok, 1]}]),
+    [record({"erts_internal:counters_put/3", ok, Form}, fun() -> C = case counters:new(2, [write_concurrency]) of {write_concurrency, Ref} -> Ref; Ref -> Ref end, bif({erts_internal, counters_put}, [C, 1, 5], Form) end) || Form <- [s, t, a]],
+    bifs("erts_internal:counters_put/3", {erts_internal, counters_put}, [{bad, [ok, 1, 5]}]).
 
 %% ---- send
 

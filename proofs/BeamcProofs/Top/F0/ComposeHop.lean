@@ -327,6 +327,7 @@ theorem hexpF0 : ∀ m f n, F0Builtin (iF0.prog.atomName m) (iF0.prog.atomName f
   have kph2 := not_getD (l := objF0.atoms) (s := "phash2") (by decide) (by decide)
   have kph := not_getD (l := objF0.atoms) (s := "phash") (by decide) (by decide)
   have kes := not_getD (l := objF0.atoms) (s := "external_size") (by decide) (by decide)
+  have katomics := not_getD (l := objF0.atoms) (s := "atomics") (by decide) (by decide)
   simp only [F0Builtin, BeamcProofs.Spec.f0Builtins, List.mem_cons, List.not_mem_nil, or_false,
     Prod.mk.injEq] at hb
   rcases hb with ⟨hm, hf, rfl⟩ | ⟨hm, hf, rfl⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ |
@@ -369,7 +370,10 @@ theorem hexpF0 : ∀ m f n, F0Builtin (iF0.prog.atomName m) (iF0.prog.atomName f
     ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ |
     ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ |
     ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ |
-    ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩
+    ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ |
+    ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ |
+    ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ |
+    ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩
   · rw [km m hm, kf f hf]; exact gmiBuiltin
   · rw [km m hm, kf f hf]; exact gmiBuiltin2
   · exact absurd hf (kd f)
@@ -569,6 +573,22 @@ theorem hexpF0 : ∀ m f n, F0Builtin (iF0.prog.atomName m) (iF0.prog.atomName f
   · exact absurd hf (kph f)
   · exact absurd hf (kes f)
   · exact absurd hf (kes f)
+  · exact absurd hm (kets m)
+  · exact absurd hm (kets m)
+  · exact absurd hm (kets m)
+  · exact absurd hm (kets m)
+  · exact absurd hm (kets m)
+  · exact absurd hm (kets m)
+  · exact absurd hm (kets m)
+  · exact absurd hm (kets m)
+  · exact absurd hm (kets m)
+  · exact absurd hm (katomics m)
+  · exact absurd hm (katomics m)
+  · exact absurd hm (katomics m)
+  · exact absurd hm (katomics m)
+  · exact absurd hm (katomics m)
+  · exact absurd hm (kerts m)
+  · exact absurd hm (kerts m)
 
 /-- **`LitSees` on the F0 run**: its programs have no literals (`stF0_literals`), so no literal
 lookup succeeds. -/
