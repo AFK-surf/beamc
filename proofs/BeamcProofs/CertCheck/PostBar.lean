@@ -952,7 +952,16 @@ theorem clear_defs_keeps_outside {v : Slice (BeamcCore.Opt.ssa.ValId × Std.U32)
     by_cases hlt : d1 < Slice.len v
     · rw [if_pos hlt] at step
       rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨⟨vi, snd1⟩, hidx, step⟩ := step
-      obtain ⟨hdlt, hveq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hidx
+      obtain ⟨hdlt, hveq⟩ : ∃ hi : d1.val < v.val.length, (vi, snd1) = v.val[d1.val] := by
+        unfold Slice.index_usize at hidx
+        split at hidx
+        · simp at hidx
+        · rename_i y hy
+          have hi : d1.val < v.val.length := (List.getElem?_eq_some_iff.mp hy).1
+          exact ⟨hi, by
+            have := Result.ok_injective hidx
+            subst this
+            exact (List.getElem?_eq_some_iff.mp hy).2.symm⟩
       change (do
         let u ← lift (UScalar.cast .Usize vi)
         let (_, index_mut_back) ←
@@ -995,8 +1004,7 @@ theorem clear_defs_keeps_outside {v : Slice (BeamcCore.Opt.ssa.ValId × Std.U32)
         have hne : u.val ≠ w := by
           rw [hu_eq]
           have hmem : v.val[d1.val] ∈ v.val := List.getElem_mem hdlt
-          have hveq' : (vi, snd1) = v.val[d1.val] := by simpa using hveq
-          exact hw _ (hveq' ▸ hmem)
+          exact hw _ (hveq ▸ hmem)
         have ⟨he0, hr0⟩ := hP w hw
         exact ⟨by dsimp only; rw [hback ssa_sym.sym.NONE, List.getElem?_set_ne hne, he0],
                by dsimp only; rw [hback1 false, List.getElem?_set_ne hne, hr0]⟩
@@ -1006,8 +1014,7 @@ theorem clear_defs_keeps_outside {v : Slice (BeamcCore.Opt.ssa.ValId × Std.U32)
         have hne : u.val ≠ w := by
           rw [hu_eq]
           have hmem : v.val[d1.val] ∈ v.val := List.getElem_mem hdlt
-          have hveq' : (vi, snd1) = v.val[d1.val] := by simpa using hveq
-          exact hw _ (hveq' ▸ hmem)
+          exact hw _ (hveq ▸ hmem)
         have ⟨he0, hr0⟩ := hP w hw
         exact ⟨by dsimp only; rw [hback ssa_sym.sym.NONE, List.getElem?_set_ne hne, he0], hr0⟩
     · rw [if_neg hlt] at step
