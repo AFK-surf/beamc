@@ -4124,14 +4124,14 @@ theorem src_row_step (runtime : Runtime World) (code : Program) (names : ExtCtx)
   have hstep : FullSsa.step runtime code s = exec runtime code s rw' :=
     step_at (by rw [at_.1, at_.2]; exact hat)
   have nc : NoCaughtEdge f base ins := (noCaught_of_unrelated hec).resolve_right (by
-    rintro ⟨d0, m0, fn0, xs0, e0, rfl⟩
-    rcases tn with ⟨hk', -⟩ | ⟨hk', -, -, vi, i1, hdefs, -⟩ | ⟨hk', vi, i1, d', ps1, hdefs, -⟩
-    · have h := rel_marker rel hk'
-      simp [recipe] at h
-    · obtain ⟨t, h, -⟩ := rel_pure rel hk' hdefs
-      simp [recipe] at h
-    · obtain ⟨t, u, mid, h, -⟩ := rel_checks rel (hk'.imp id (·.1)) hdefs
-      rcases h with ⟨_, h⟩ | h <;> simp [recipe] at h)
+    rintro (⟨d0, m0, fn0, xs0, e0, rfl⟩ | ⟨d0, m0, fn0, xs0, e0, rfl⟩) <;>
+    · rcases tn with ⟨hk', -⟩ | ⟨hk', -, -, vi, i1, hdefs, -⟩ | ⟨hk', vi, i1, d', ps1, hdefs, -⟩
+      · have h := rel_marker rel hk'
+        simp [recipe] at h
+      · obtain ⟨t, h, -⟩ := rel_pure rel hk' hdefs
+        simp [recipe] at h
+      · obtain ⟨t, u, mid, h, -⟩ := rel_checks rel (hk'.imp id (·.1)) hdefs
+        rcases h with ⟨_, h⟩ | h <;> simp [recipe] at h)
   have inS : ∀ a ∈ args.val.map (·.val), a < (absArena ar1).length :=
     fun a ha => by obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ha; exact inA x hx
   have sound := instrSymR_sound runtime code s wf1 bound2 (by omega) inS
@@ -6524,9 +6524,9 @@ theorem src_taken_sound (runtime : Runtime World) (code : Program) (names : ExtC
   have hstep : FullSsa.step runtime code s = exec runtime code s rw' :=
     step_at (by rw [at_.1, at_.2]; exact hat)
   have nc : NoCaughtEdge f base ins := (noCaught_of_unrelated hec).resolve_right (by
-    rintro ⟨d0, m0, fn0, xs0, e0, rfl⟩
-    obtain ⟨t0, u0, e', mid, h, -⟩ := rel_fallible rel hk' hdefs
-    simp [recipe] at h)
+    rintro (⟨d0, m0, fn0, xs0, e0, rfl⟩ | ⟨d0, m0, fn0, xs0, e0, rfl⟩) <;>
+    · obtain ⟨t0, u0, e', mid, h, -⟩ := rel_fallible rel hk' hdefs
+      simp [recipe] at h)
   have inS : ∀ x ∈ args.val.map (·.val), x < (absArena ar1).length :=
     fun x hx => by obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx; exact inA y hy
   have sound := instrSymR_sound runtime code s wf1 bound2 (by omega) inS nc plain lowered ops literals hnames rel

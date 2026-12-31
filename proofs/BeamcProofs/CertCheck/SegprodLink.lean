@@ -930,7 +930,6 @@ theorem apply_handler_call_nst {p p' : mach_verify.segprod.Prod} {mf : BeamcCore
     (h : mach_verify.segprod.apply_handler_call p mf ar pos s first prev bar lead = ok (r, p', ar', first', prev'))
     (k : StepKind) (ws : alloc.vec.Vec opt_verify.seg.Write) : r ≠ .Ok (.Step k ws) := by
   unfold mach_verify.segprod.apply_handler_call at h
-  simp only [Result.ok.injEq, Prod.mk.injEq] at h
   repeat' first
     | (obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; try dsimp only at h)
     | (split at h)
@@ -943,7 +942,6 @@ theorem apply_handler_call_ndone {p p' : mach_verify.segprod.Prod} {mf : BeamcCo
     (h : mach_verify.segprod.apply_handler_call p mf ar pos s first prev bar lead = ok (r, p', ar', first', prev')) :
     r ≠ .Ok .Done := by
   unfold mach_verify.segprod.apply_handler_call at h
-  simp only [Result.ok.injEq, Prod.mk.injEq] at h
   repeat' first
     | (obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; try dsimp only at h)
     | (split at h)
