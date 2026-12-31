@@ -144,6 +144,7 @@ theorem postBar_of_inv {X : CutCtx World} {entryCsr' : Nat → BitVec 64} {pin :
     {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls}
     {σs' : State World} {σt' : BeamcProofs.Sim.MachEv.State World} {pi ci : Std.Usize}
+    (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
     {ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st1 st2 st3 : certcheck_mach.MState}
     {cur2 : certcheck_mach.Cursor} {ps' : certcheck_mach.path_check.P}
@@ -175,7 +176,7 @@ theorem postBar_of_inv {X : CutCtx World} {entryCsr' : Nat → BitVec 64} {pin :
         BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σp ∧
         (∀ w ov, w ∈ st2.terms.val → ar2.nodes.val[w.val]? = some (.Val ov) →
           ov ≠ ssa_sym.sym.NONE → st2.raw.val[ov.val]? ≠ some true →
-          ¬ BeamcProofs.CertCheck.RawFlowOk.RawId X.f ov →
+          ¬ BeamcProofs.SsaSym.Ext.RawId X.f ov →
           σp.frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry ov) = Es.val ov.val) ∧
         ar2.nodes.val <+: arS.nodes.val ∧
         BeamcProofs.SsaSym.EnvTyped X.f Es ∧
@@ -201,12 +202,13 @@ theorem postBar_of_inv {X : CutCtx World} {entryCsr' : Nat → BitVec 64} {pin :
     hstep ts b k ss k0 sb si ok_k hev hne hlt_ep hpair hrow hblk hinstr hbk hkval hs
   have S := stat Es envT hlit hnames
   let keep : Std.U32 → Prop := fun ov =>
-    ¬ BeamcProofs.CertCheck.RawFlowOk.RawId X.f ov →
+    ¬ BeamcProofs.SsaSym.Ext.RawId X.f ov →
     σp.frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry ov) = Es.val ov.val
+  letI : DecidablePred keep := Classical.decPred keep
   let ev : Std.U32 → Option FullVal :=
     fun ov => if ov ≠ ssa_sym.sym.NONE ∧ keep ov then Es.val ov.val else none
   let ps : PrefixSound X.f ev :=
-    BeamcProofs.CertCheck.StartInv.prefixSound_of_rows_pred S.rows S.raw keep Es
+    prefixSound_of_rows_pred S.rows S.raw keep Es
   have hat0 : ps.At b.val k.val [] :=
     ⟨σp, sb, hblk, hkle, hmod, hpcσ, hsafe,
       fun v ov hr _ hk hnr => by
@@ -222,7 +224,9 @@ theorem postBar_of_inv {X : CutCtx World} {entryCsr' : Nat → BitVec 64} {pin :
   have hnodeS : arS.nodes.val[w.val]? = some (.Val ov) :=
     BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre hnode
   have hes : Es.val ov.val = some v := by
-    simpa [BeamcProofs.SsaSym.Ext.absArena, BeamcProofs.SsaSym.Ext.denote, hnodeS] using hden
+    rcases hden with hd | hdead
+    · simpa [BeamcProofs.SsaSym.Ext.absArena, BeamcProofs.SsaSym.denote, hnodeS] using hd
+    · cases hdead.1
   have hkeep : keep ov := hregs w ov hw hnode hne_ov hnr
   simp [ev, hne_ov, hkeep, hes]
 
