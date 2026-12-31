@@ -616,7 +616,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
       have no1 : ar1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows g1 no2
       have ht_copy := ht
       unfold TgtAt at ht
-      obtain ⟨_, _, _, w1, ar3t, st0', stM0', env, rd, ar4, br, bf, trs0, al0, -, -, hpr, -, -, -, hw⟩ := ht
+      obtain ⟨_, _, _, w1, ar3t, st0', stM0', env, rd, ar4, br, bf, trs0, al0, bar_cont', hsr', hal', hpr, htr', hsm', hbf', hbc', hw⟩ := ht
       have hbr := BeamcProofs.CertCheck.ResVal.walkRun_barRes hw
       rcases l1.2.2.2 r hrm with hin | hnew
       · rcases hv with h0 | ⟨e, he, hes, rfl⟩
@@ -630,17 +630,23 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
           rw [← hbr1]; exact he
         obtain ⟨j', p', ⟨bu', kk', lf'⟩, hp', hep', hx', hnil'⟩ := paired_results_from_left hpr e hbr'
         -- `bars` along the full target walk are strictly increasing in `.step`
-        obtain ⟨_, _, arET, stET, curET, stpET, eET, psET, runT, hlogT, -, -, -⟩ :=
-          tgt_rest R ht_copy hy hs
-        obtain ⟨nET, wET⟩ := walkRun_append_mstep runT hw
+        obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, psET, _, _, _, _, _, _, _, _, _, _, _, _, bar_contS, hsrS, halS, hprS, htrS, hsmS, hbcS, hbfS, hloopS, -, -, -, -, -, rfl, -⟩ := hs
+        obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := BeamcProofs.CertCheck.CutWalk.startRun_det hsrS hsr'
+        obtain rfl := AliveRun.det hal' halS
+        rw [hpr] at hprS
+        simp only [Result.ok.injEq, Prod.mk.injEq, Option.some.injEq] at hprS
+        obtain ⟨rfl, rfl⟩ := hprS
+        rw [htr'] at htrS; obtain rfl := Result.ok_injective htrS
+        rw [hsm'] at hsmS; obtain rfl := Result.ok_injective hsmS
+        rw [hbf'] at hbfS; obtain rfl := Result.ok_injective hbfS
+        rw [hbc'] at hbcS; obtain rfl := Result.ok_injective hbcS
+        obtain ⟨nET, _, _, -, wET⟩ := BeamcProofs.CertCheck.CutWalk.path_loop1_walk hloopS
         obtain ⟨_, _, crun⟩ := ct
         have cr0 : CurRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
             { step := 0#u32, choice := 0#u32 } tr := by
           unfold CurRun; simpa [BeamcProofs.Ssa.deref_val] using crun
-        have hpwET : psET.bars.val.Pairwise (fun a b => a.step.val < b.step.val) :=
+        have hpwS : psET.bars.val.Pairwise (fun a b => a.step.val < b.step.val) :=
           bars_pairwise_lt sf wET rfl cr0 rfl
-        have hpwS : psS0.bars.val.Pairwise (fun a b => a.step.val < b.step.val) := by
-          rw [show psS0.bars = psET.bars from congrArg (·.1) hlogT]; exact hpwET
         have hnodup : (psS0.bars.val.map (·.step)).Nodup := by
           refine List.Nodup.map_on ?_ hpwS.nodup
           intro a ha b hb hab
