@@ -29,7 +29,7 @@ variable {World : Type} {X : CutCtx World} {pi ci : Usize} {ar0 : BeamcCore.Opt.
 theorem steps_prefix {s : opt_verify.seg.Segment} {choices : Slice U32}
     {f : BeamcCore.Opt.ssa.SsaFunction} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool}
     {a b : RState}
-    (h : Relation.ReflTransGen (MStep s choices f bar_cont) a b) :
+    (h : Relation.ReflTransGen (MStep s choices f bar_cont smf_allow) a b) :
     WalkStateAt.Good b.1 → a.1.1.nodes.val <+: b.1.1.nodes.val := by
   induction h with
   | refl => exact fun _ => List.prefix_refl _

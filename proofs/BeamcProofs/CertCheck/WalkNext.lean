@@ -164,6 +164,7 @@ theorem tgtAt_next {X : CutCtx World} {pi ci : Std.Usize}
   obtain rfl := Result.ok_injective (hsm.symm.trans hsm')
   obtain rfl := Result.ok_injective (hbf.symm.trans hbf')
   obtain rfl := Result.ok_injective (hbc.symm.trans hbc')
+  rw [hsmf] at hsmf'; obtain rfl := Result.ok_injective hsmf'
   obtain ⟨z, iz, fz⟩ := walkRun_next rfl hend hw hr
   exact ⟨hpc, hs, z, iz, fz⟩
 

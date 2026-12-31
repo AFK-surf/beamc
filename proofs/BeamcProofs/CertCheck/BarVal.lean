@@ -83,12 +83,13 @@ theorem recAt_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : St
   obtain ⟨hep, he2, -, -, -, hrec⟩ := barrier_epochs R gcG ht hy hs hpc hsg hi hte
   have hlits := hrec q (congrArg Prod.fst hq)
   have hpx : pi.val < X.cert.paths.val.length := ht.choose_spec.choose
-  obtain ⟨bv, sa, st3, hbc, hp, -⟩ := BeamcProofs.CertCheck.MovedRec.postEv_of_tgt_event ht hs hpc hpx hsg hi hte
+  obtain ⟨bv, sa, st3, hbc, hsa_ex, hp, -⟩ := BeamcProofs.CertCheck.MovedRec.postEv_of_tgt_event ht hs hpc hpx hsg hi hte
   have hz : Relation.ReflTransGen (MStep X.segs.val[ci.val]
       (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) X.f (alloc.vec.Vec.deref bv) (alloc.vec.Vec.deref sa)) (y, psT)
       ((ar2, st3, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps') :=
     (Relation.ReflTransGen.single (.iter hi)).tail (.event hte hp)
   obtain ⟨upy, -, ⟨stE, lat, mE, pE, eE⟩, -, ovf⟩ := srcStart_rec R gcG ht hy hs hpc hpx hsg hz (.inl rfl) ⟨bv, hbc, rfl⟩
+    (let ⟨w1, ar3, st0, env, rd, lits, hsr, hsa⟩ := hsa_ex; ⟨sa, w1, ar3, st0, env, rd, lits, hsr, hsa, rfl⟩)
   have hof := (BeamcProofs.CertCheck.SrcMustFacts.postEv_pbf hp).frame
   have lat : Later st2 stE := by
     have h3e : st3.epoch = st2.epoch := by rw [hof]

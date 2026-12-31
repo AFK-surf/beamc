@@ -420,13 +420,21 @@ theorem srcStart_rec (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std
       (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) X.f bar_cont smf_allow) (y, psT) z) (gz : Good z.1)
     (hbc_eq : ∃ bv : alloc.vec.Vec (Std.U32 × Std.Usize × Std.Usize),
       certcheck_mach.path_check.barrier_conts X.f X.cert.cut.paths.val[pi.val]
-        X.cert.paths.val[pi.val] = ok bv ∧ bar_cont = alloc.vec.Vec.deref bv) :
+        X.cert.paths.val[pi.val] = ok bv ∧ bar_cont = alloc.vec.Vec.deref bv)
+    (hsa_eq : ∃ (sa : alloc.vec.Vec Bool) w1 ar3 st env rd lits,
+      StartRun X.f X.cert X.abi X.bifs ci.val ar0 w0 w1 ar3 st env rd lits ∧
+      certcheck_mach.path_check.smf_allow_vals X.f X.cert.cut.paths.val[pi.val]
+        (alloc.vec.Vec.deref rd) = ok sa ∧
+      smf_allow = alloc.vec.Vec.deref sa) :
     UpTo y.2.1 ∧ UpTo z.1.2.1 ∧ (∃ stE : MState, Later z.1.2.1 stE ∧ psS0.moved = stE.moved ∧ psS0.past = stE.past ∧
       psS0.epoch = stE.epoch) ∧ z.1.1.nodes.val <+: arS0.nodes.val ∧ (z.1.1.overflow = true → arS0.overflow = true) := by
   unfold TgtAt at ht
   obtain ⟨hpc1, hpx, hsg1, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont0, smf_allow0, hsr, hal, hpr, htr, hsm, hbf, hbc, hsmf, hw⟩ := ht
   obtain ⟨bv, hbv, rfl⟩ := hbc_eq
   rw [hbc] at hbv; obtain rfl := Result.ok_injective hbv
+  obtain ⟨sa, w1_s, ar3_s, st_s, env_s, rd_s, lits_s, hsr_s, hsa, rfl⟩ := hsa_eq
+  obtain ⟨-, -, -, -, rfl, -⟩ := startRun_det hsr_s hsr
+  rw [hsmf] at hsa; obtain rfl := Result.ok_injective hsa
   obtain ⟨hpc', hpx', hsg', w1', ar3', st', stM', env', rd', lits', ar4', br', bf', tr', ar5, st3, ps, cur,
     tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, al', bar_cont', smf_allow', hsr', hal', hpr', htr', hsm', hbc', hsmf', hbf', hloop, hmem, hh1,
     hst0, hh2, hrm, rfl, rfl⟩ := hs
@@ -483,6 +491,10 @@ theorem postEv_of_tgt_event {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena}
     ∃ (bv : alloc.vec.Vec (Std.U32 × Std.Usize × Std.Usize)) (sa : alloc.vec.Vec Bool) (st3 : MState),
       certcheck_mach.path_check.barrier_conts X.f X.cert.cut.paths.val[pi.val]
         X.cert.paths.val[pi.val] = ok bv ∧
+      (∃ w1 ar3 st0 env rd lits,
+        StartRun X.f X.cert X.abi X.bifs ci.val ar0 w0 w1 ar3 st0 env rd lits ∧
+        certcheck_mach.path_check.smf_allow_vals X.f X.cert.cut.paths.val[pi.val]
+          (alloc.vec.Vec.deref rd) = ok sa) ∧
       BeamcProofs.CertCheck.SrcMustFacts.postEv X.f (alloc.vec.Vec.deref bv) (alloc.vec.Vec.deref sa) ar2 st st2 ev st3 ∧
       (∀ (d : certcheck_mach.MState),
         BeamcProofs.CertCheck.SrcMustFacts.postEv X.f (alloc.vec.Vec.deref bv) (alloc.vec.Vec.deref sa) ar2 st st2 ev d → d = st3) := by
@@ -517,6 +529,6 @@ theorem postEv_of_tgt_event {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena}
       have e := Result.ok_injective (hte.symm.trans hte')
       simp only [Prod.mk.injEq, true_and] at e
       obtain ⟨rfl, rfl, rfl, rfl⟩ := e
-      exact ⟨bv, _, hbc, hp, fun d hd => BeamcProofs.CertCheck.SrcMustFacts.postEv_det hd hp⟩
+      exact ⟨bv, sa, _, hbc, ⟨_, _, _, _, _, _, hsr, hsa⟩, hp, fun d hd => BeamcProofs.CertCheck.SrcMustFacts.postEv_det hd hp⟩
 
 end BeamcProofs.CertCheck.MovedRec
