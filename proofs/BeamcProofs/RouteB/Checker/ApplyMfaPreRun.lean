@@ -194,10 +194,10 @@ theorem applyMfa_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (n
           rw [e'.1] at hr'
           exact BeamcProofs.RouteB.E2.from_residual_not_ok hr'
         have hia3 : ia.val = 3 := by
-          have : (2#usize : Usize).val = 2 := rfl
-          have hia' := congrArg (·.val) (Result.ok_injective hia)
+          have := BeamcProofs.RouteB.E2.uadd_val' hia
           omega
-        rw [hia3] at ha3
+        have ha3' := BeamcProofs.RouteB.E2.vidx_some ha3
+        rw [hia3] at ha3'
         obtain ⟨a1, a2, w1, w2, xs, ara, arb, ha1, ha2, hw1, hw2, hx, hav⟩ :=
           (BeamcProofs.RouteB.E2.apply_words_ok haw).1 rfl
         obtain ⟨r8, hr8, hcall⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcall
@@ -220,10 +220,11 @@ theorem applyMfa_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (n
           obtain ⟨v0, hv0, himm1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp himm1
           simp [alloc.vec.Vec.new, alloc.vec.Vec.push] at himm1
           simpa [Result.ok_injective himm1]
-        exact ⟨_, a3, k, _, _, _, ar1, .inr ⟨rfl, _, hr⟩, ha3, hk,
+        exact ⟨_, a3, k, _, _, _, ar1, .inr ⟨rfl, _, hr⟩, ha3', hk,
           ⟨⟨a1, a2, w1, w2, ara, arb, xs, ha1, ha2, hw1, hw2, hx, hav⟩, count16 kx⟩,
           ((call_clobbers_grows hcc).trans (call_roots_grows hcr)).trans (harA ▸ g), hk', .inr himmv,
-          c.pA, r8, _, ar2, c.arA, by rw [hpA], hr8, rfl, by rw [← hw]; exact hcc, by rw [← harA]; exact hcr, harA ▸ g⟩
+          c.pA, r8, _, ar2, c.arA, by rw [hpA], BeamcProofs.RouteB.E2.vidx_some hr8, rfl,
+          by rw [← hw]; exact hcc, by rw [← harA]; exact hcr, harA ▸ g⟩
     · -- normal call (`apply_call`)
       obtain ⟨a1, a2, a3, k, h1, h2, h3, hk, kx, hpA, -, w1, w2, xs, args, roots, r8, ara, arb, ar1, ar2, hw1, hw2,
         hx, hargs, hr8, hcc, hcr, eq⟩ := BeamcProofs.RouteB.E2.apply_mfa_call_ok hcall
