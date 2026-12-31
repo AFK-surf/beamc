@@ -327,9 +327,25 @@ theorem one_op_ng_CallRt {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt x0 x1) pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub')) :
     ∀ q, r ≠ .Ok (.Goto q) := by
-  unfold mach_verify.segprod.one_op at h
-  simp only at h
-  ng_auto
+  cases x0 with
+  | ApplyMfa =>
+    obtain ⟨⟨-, -, h1⟩ | ⟨-, -, h1, -, -⟩ | ⟨-, h1, -, -⟩, -⟩ := one_op_applyMfa h
+    · unfold mach_verify.segprod.apply_tail at h1
+      ng_auto
+    · rcases apply_handler_call_cases h1 with ⟨⟨_, rfl⟩, -⟩ | ⟨_, _, _, _, rfl, -⟩ <;>
+        intro _ hh <;> cases hh
+    · rcases apply_mfa_call_cases h1 with ⟨⟨_, rfl⟩, -⟩ | ⟨_, _, _, rfl, -⟩ <;>
+        intro _ hh <;> cases hh
+  | ApplyFun =>
+    obtain ⟨⟨-, h1⟩ | ⟨-, h1, -, -⟩, -⟩ := one_op_applyFun h
+    · unfold mach_verify.segprod.apply_tail at h1
+      ng_auto
+    · rcases apply_mfa_call_cases h1 with ⟨⟨_, rfl⟩, -⟩ | ⟨_, _, _, rfl, -⟩ <;>
+        intro _ hh <;> cases hh
+  | _ =>
+    unfold mach_verify.segprod.one_op at h
+    simp only at h
+    ng_auto
 
 set_option maxHeartbeats 1000000 in
 theorem one_op_ng_TailJmpFunc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
@@ -640,10 +656,11 @@ theorem callInd_goto {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (
     have e := Result.ok_injective h1
     simp only [Prod.mk.injEq, core.result.Result.Ok.injEq, mach_verify.segprod.Op.Goto.injEq,
       reduceCtorEq, false_and] at e)
-  obtain ⟨rfl, -⟩ := e
-  have := UScalar.add_equiv c.pos 1#usize
-  rw [‹c.pos + 1#usize = ok _›] at this
-  simp at this
-  omega
+  all_goals (
+    obtain ⟨rfl, -⟩ := e
+    have := UScalar.add_equiv c.pos 1#usize
+    rw [‹c.pos + 1#usize = ok _›] at this
+    simp at this
+    omega)
 
 end BeamcProofs.CertCheck.SegprodTrace
