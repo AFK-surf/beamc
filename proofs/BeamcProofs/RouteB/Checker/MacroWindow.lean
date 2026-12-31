@@ -115,8 +115,8 @@ theorem resolver_handler_ops {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach
   have hc : cmp0_ok = true ∧ call_ok = true ∧ h1 ≠ opt_verify.seg.NONE := by
     cases cmp0_ok <;> cases call_ok <;> cases cmp1_ok <;> simp at h
     split at h
-    · rename_i hne; exact ⟨rfl, rfl, hne⟩
-    · cases Result.ok_injective h
+    · cases h
+    · rename_i hne; exact ⟨rfl, rfl, fun he => hne (congrArg UScalar.val he)⟩
   obtain ⟨rfl, rfl, hne⟩ := hc
   have e1 := op_at hi2 hmo
   have e2 := op_at hi3 hmo1
