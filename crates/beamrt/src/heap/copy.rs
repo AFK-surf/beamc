@@ -174,6 +174,32 @@ fn skip_immediate_prefix(words: &[u64], budget: usize) -> usize {
     visible - rest.len()
 }
 
+/// Whether nothing in the small object at `copy` is to be copied: a pair or a short tuple of immediates.
+///
+/// # Safety
+/// The object has been copied as it was.
+#[inline(always)]
+unsafe fn is_leaf(copy: *const u64, cons: bool) -> bool {
+    const ONE: u64 = tuple_header(1);
+    const TWO: u64 = tuple_header(2);
+    const THREE: u64 = tuple_header(3);
+    const FOUR: u64 = tuple_header(4);
+    // SAFETY: the words read are the object's.
+    unsafe {
+        let word = |n| *copy.add(n);
+        // Words with the tag of an immediate have it together too, and no others.
+        let all = match word(0) {
+            first if cons => first & word(1),
+            ONE => word(1),
+            TWO => word(1) & word(2),
+            THREE => word(1) & word(2) & word(3),
+            FOUR => word(1) & word(2) & word(3) & word(4),
+            _ => return false,
+        };
+        Eterm(all).is_immed()
+    }
+}
+
 /// Maximal scan span and maximal inline destination write. Ordinary objects
 /// are visited in the destination itself. A wide object can span many turns.
 const WRITE_SEGMENT: usize = 256;
@@ -191,6 +217,9 @@ struct ScanChildren {
     next: *mut u64,
     end: *mut u64,
     object_end: *mut u64,
+    /// All that has been written behind the object are copies of its fields, with nothing in them
+    /// to copy: they need no scan.
+    leaves: bool,
 }
 
 struct WritePayload {
@@ -237,7 +266,7 @@ impl WriteCursor {
                 let at = Self::relocate::<MSO>(fields, end, &mut cur, &mut extra, literals, frag);
                 if at != end {
                     scan = at;
-                    self.children = Some(ScanChildren { next: at, end, object_end: next });
+                    self.children = Some(ScanChildren { next: at, end, object_end: next, leaves: false });
                     break 'objects;
                 }
                 scan = next;
@@ -254,13 +283,18 @@ impl WriteCursor {
 
     /// [`Self::segment`] for the next fields of one wide object; whether it got on.
     fn fields<const MSO: bool>(&mut self, budget: &mut usize, literals: &LiteralSnapshot, frag: &mut HeapFrag) -> bool {
-        let Some(children) = &mut self.children else { return false };
+        let first = self.cur;
+        let children = self.children.get_or_insert_with(|| {
+            // SAFETY: the scan is at an initialized object.
+            let (object_end, fields, count) = unsafe { copied_object_slots(self.scan) };
+            self.scan = fields;
+            ScanChildren { next: fields, end: unsafe { fields.add(count) }, object_end, leaves: object_end == first }
+        });
         let start = children.next;
         if self.scan != start {
             return false;
         }
-        let first = self.cur;
-        let mut cur = first;
+        let (mut at, mut cur) = (start, first);
         // SAFETY: as in `segment`.
         unsafe {
             let available = self.end.offset_from(cur) as usize;
@@ -269,12 +303,25 @@ impl WriteCursor {
                 .min(available / INLINE_BOXED_WORDS)
                 .min(*budget / (INLINE_BOXED_WORDS + 1));
             let mut extra = available.min(*budget - range) - range * INLINE_BOXED_WORDS;
-            children.next = Self::relocate::<MSO>(start, start.add(range), &mut cur, &mut extra, literals, frag);
-            *budget -= children.next.offset_from(start) as usize + cur.offset_from(first) as usize;
+            let stop = start.add(range);
+            while at != stop {
+                let child = Eterm(*at);
+                if !child.is_immed() && literals.needs_copy(child) {
+                    let copy = cur;
+                    if !Self::shallow::<MSO>(child, &mut *at, &mut cur, &mut extra, frag) {
+                        break;
+                    }
+                    children.leaves = children.leaves && is_leaf(copy, child.is_cons());
+                }
+                at = at.add(1);
+            }
+            *budget -= at.offset_from(start) as usize + cur.offset_from(first) as usize;
         }
-        self.scan = children.next;
-        self.cur = cur;
-        self.scan != start
+        (children.next, self.scan, self.cur) = (at, at, cur);
+        if at == children.end && children.leaves {
+            (self.scan, self.children) = (cur, None);
+        }
+        at != start
     }
 
     /// Copies what the fields from `at` to `end` refer to; where it had to stop.
@@ -447,7 +494,7 @@ impl WriteCursor {
     fn scan_object(&mut self, budget: &mut usize, literals: &LiteralSnapshot, frag: &mut HeapFrag) {
         let mut children = self.children.take().unwrap_or_else(|| {
             let (object_end, fields, count) = unsafe { copied_object_slots(self.scan) };
-            ScanChildren { next: fields, end: unsafe { fields.add(count) }, object_end }
+            ScanChildren { next: fields, end: unsafe { fields.add(count) }, object_end, leaves: false }
         });
         // SAFETY: all pointers come from the layout of this initialized object.
         unsafe {
@@ -463,6 +510,7 @@ impl WriteCursor {
                 *budget -= 1;
                 let child = Eterm(*slot);
                 if !child.is_immed() && literals.needs_copy(child) {
+                    children.leaves = false;
                     *slot = self.start(child, frag, budget).0;
                     if self.payload.is_some() {
                         break;
@@ -788,7 +836,7 @@ impl TermCopy {
                     continue;
                 }
             }
-            if *budget > WRITE_SEGMENT && self.write.children.is_some() {
+            if *budget > WRITE_SEGMENT {
                 let further = if self.references == 0 {
                     self.write.fields::<false>(budget, &self.literals, frag)
                 } else {
@@ -973,6 +1021,50 @@ mod tests {
         assert!(term::eq_exact(copy.term, direct.term));
         assert_eq!(copy.frag.used_words(), direct.frag.used_words());
         assert_eq!(copy.frag.allocated_bytes(), direct.frag.allocated_bytes());
+    }
+
+    #[test]
+    fn cooperative_copy_goes_through_all_but_leaves_behind_a_wide_object() {
+        let mut src = HeapFrag::new();
+        let [one, two] = [1, 2].map(Eterm::small);
+        let nested = make_tuple(&mut src, &[one, two]);
+        let children = [
+            make_float(&mut src, 1.5),
+            make_binary(&mut src, &[3; 200]),
+            make_cons(&mut src, nested, Eterm::NIL),
+            make_cons(&mut src, one, nested),
+            make_tuple(&mut src, &[one, two, one, nested]),
+            make_tuple(&mut src, &[one; 5]),
+            make_tuple(&mut src, &[nested; WRITE_SEGMENT + 9]),
+        ];
+        // Leaves only, and each of the others at the start, in the midst and at the end.
+        let others = children.into_iter().map(Some).chain([None]);
+        for (other, at) in others.flat_map(|other| [0, 700, 999].map(|at| (other, at))) {
+            let mut fields: Vec<_> = (0..1000)
+                .map(|i| match i % 4 {
+                    0 => Eterm::small(i),
+                    1 => make_cons(&mut src, Eterm::small(i), Eterm::NIL),
+                    n => make_tuple(&mut src, &vec![Eterm::small(i); n as usize]),
+                })
+                .collect();
+            if let Some(other) = other {
+                fields[at] = other;
+            }
+            let wide = make_tuple(&mut src, &fields);
+            // The last has something behind it already when the scan comes to it.
+            let beside = make_tuple(&mut src, &[wide, nested]);
+            for root in [wide, beside] {
+                let direct = OwnedTerm::copy_of(root);
+                for turn in [WRITE_SEGMENT + 1, 1000, 1 << 20] {
+                    let mut copy = unsafe { TermCopy::new(root, false) };
+                    while copy.step(&mut { turn }) == CopyStep::Pending {}
+                    let copy = copy.finish();
+                    assert!(term::eq_exact(copy.term, direct.term));
+                    assert_eq!(copy.frag.used_words(), direct.frag.used_words());
+                }
+                assert!(term::eq_exact(drive(root, false).finish().term, direct.term));
+            }
+        }
     }
 
     #[test]
