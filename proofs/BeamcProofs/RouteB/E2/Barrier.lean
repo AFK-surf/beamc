@@ -354,20 +354,22 @@ theorem one_op_callFunc {func k : Std.U32} (direct : func.val < 4294967040)
   try dsimp only at h
   obtain ⟨t1, ht1, h⟩ := (bind_eq_ok _ _ _).mp h
   have v1 := u32_max_sub (by unfold mach_verify.segprod.THUNK_CALL_BIF_DIRECT at ht1; exact ht1)
-  split at h
-  · rename_i e
+  by_cases e : func = t1
+  · rw [if_pos e] at h
     exfalso
     have := congrArg UScalar.val e
     try simp at v1
     scalar_tac
+  rw [if_neg e] at h
   obtain ⟨t2, ht2, h⟩ := (bind_eq_ok _ _ _).mp h
   have v2 := u32_max_sub (by unfold mach_verify.segprod.THUNK_APPLY_MFA_PACKED at ht2; exact ht2)
-  split at h
-  · rename_i e
+  by_cases e : func = t2
+  · rw [if_pos e] at h
     exfalso
     have := congrArg UScalar.val e
     try simp at v2
     scalar_tac
+  rw [if_neg e] at h
   split at h
   · exfalso
     scalar_tac
@@ -714,14 +716,12 @@ theorem one_op_callBifDirect {func k : Std.U32}
   obtain ⟨t1, ht1, h⟩ := (bind_eq_ok _ _ _).mp h
   rw [hf] at ht1
   cases Result.ok_injective ht1
-  split at h
-  · obtain ⟨⟨r, ar1⟩, hc, h⟩ := (bind_eq_ok _ _ _).mp h
-    try dsimp only at h
-    have e := Result.ok_injective h
-    simp only [Prod.mk.injEq] at e
-    obtain ⟨rfl, rfl, rfl, rfl, -⟩ := e
-    exact ⟨rfl, rfl, hc⟩
-  · rename_i hne
-    exact absurd rfl hne
+  rw [if_pos rfl] at h
+  obtain ⟨⟨r, ar1⟩, hc, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨rfl, rfl, rfl, rfl, -⟩ := e
+  exact ⟨rfl, rfl, hc⟩
 
 end BeamcProofs.RouteB.E2

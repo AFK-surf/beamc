@@ -111,7 +111,7 @@ theorem handed (S : StepTo W ci s y y' a c) (I : Inv W.mf W.sigs W.atoms W.p0 s.
     obtain ⟨-, -, -, a', ha', h⟩ := tail_steps I S.call (c := c) ⟨hr, ho⟩
     rw [S.at_] at ha'
     cases ha'
-    rcases h with ⟨-, _, _, _, h⟩ | ⟨-, h⟩ | ⟨-, h⟩ <;> cases hk.symm.trans h
+    rcases h with ⟨-, _, _, _, _, -, -, h⟩ | ⟨-, h⟩ | ⟨-, h⟩ <;> cases hk.symm.trans h
   have l := lastOf_callee S I hr (ops'.imp_left fun ⟨sym, k, h, _⟩ => ⟨sym, k, h⟩) fun f n _ h =>
     absurd h (notF f n)
   refine ⟨⟨ws, ?_⟩, l⟩

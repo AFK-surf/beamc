@@ -1,6 +1,8 @@
 import BeamcProofs.CertCheck.RaiseAccepted
 import BeamcProofs.RouteB.Checker.RaiseRun
 import BeamcProofs.RouteB.Checker.RaiseSrc
+import BeamcProofs.RouteB.Checker.PropAtBlock
+import BeamcProofs.RouteB.Checker.FrameScan
 import BeamcProofs.Top.CutFollowBoot
 import BeamcProofs.Top.CutFollowedProg
 import BeamcProofs.Top.KeysOf
@@ -34,7 +36,7 @@ open BeamcProofs.CertCheck.CutChecked
 open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.CertCheck.RaiseProgram (gSsa fSsa gLow fLow gMach fMach gOps fOps low machProg certs atomTable)
 open BeamcProofs.CertCheck.Witness (vec)
-open BeamcProofs.Opt.Extracted.CoreToFullSsa (programExt programLink programLink_exportId ExtCtx)
+open BeamcProofs.Opt.Extracted.CoreToFullSsa (programExt programLink programLink_exportId ExtCtx literalTable)
 open BeamcProofs.RouteB.Checker
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.CutWholeRuns (edgeW)
@@ -54,8 +56,11 @@ open BeamcProofs.Top.CutCtxOf BeamcProofs.Top.CutProg BeamcProofs.Top.CutInst Be
 
 /-! ## The linked program -/
 
+noncomputable def rtWitness : Runtime Bool :=
+  { Runtime.arrivalWitness with atomNames := atomTable.val }
+
 noncomputable def env : CutEnv Bool where
-  runtime := Runtime.arrivalWitness
+  runtime := rtWitness
   code := code
   names := ExtCtx.ofProgram ssaProg
   arch := Arch.x86
@@ -234,12 +239,15 @@ theorem exported {m n a : Nat} {id : ssa.FuncId}
     exact ⟨c.1.symm, c.2.1.symm, c.2.2.symm, (Option.some.inj hit).symm⟩
   · cases hit
 
-/-- The arrival runtime names no atom. -/
-theorem notApply (m n a : Nat) : Runtime.arrivalWitness.isApply m n a = false := by
+/-- `atomTable` has no `"apply"`, so `rtWitness.isApply` is always `false`. -/
+theorem notApply (m n a : Nat) : rtWitness.isApply m n a = false := by
   unfold Runtime.isApply
-  have e : Runtime.arrivalWitness.atomNames = [] := rfl
-  rw [e]
-  rfl
+  have h : rtWitness.atomNames[n]? ≠ some "apply" := by
+    intro heq
+    have hmem : "apply" ∈ atomTable.val := List.mem_of_getElem? heq
+    exact absurd hmem (by decide)
+  simp only [Bool.and_eq_false_iff, beq_eq_false_iff_ne]
+  exact Or.inl (Or.inr h)
 
 theorem exports_ok (m n a : Nat) (id : ssa.FuncId) (cf : ssa.SsaFunction) (pc : Nat)
     (hx : (programLink (funIndex := none) ssaProg).exportId m n a = some id)
@@ -328,6 +336,7 @@ theorem progStat (A : ProgData low machProg certs sigs env ssaProg none D W) (cm
 theorem bifLink (pid : EntityId) (apart : env.runtime.F0FetchApart pid low.atom_table.val) :
     BifLink (P D W) low.atom_table.val pid where
   atoms := fun _ => rfl
+  rtNames := rfl
   exports := builtin_exports
   notApply := fun m f a _ => notApply m f a
   apart := apart
@@ -345,6 +354,14 @@ theorem atomNames (i : Nat) (n : String) (h : low.atom_table.val[i]? = some n) :
   show low.atom_table.val.getD i "" = n
   rw [List.getD_eq_getElem?_getD, h]
   rfl
+
+theorem rtWitness_fetchApart {pid : EntityId} {commutes : Nat → Nat → Nat → Prop} :
+    rtWitness.FetchApart pid commutes :=
+  Runtime.fetchApart_of_same
+    (fun _ _ _ modAtom funAtom args => by
+      unfold Runtime.bifStep
+      cases pureOutcome rtWitness.atomNames modAtom funAtom args <;> rfl)
+    (fun _ _ _ _ _ => rfl) fun _ _ => rfl
 
 /-- **`RunsOwe`** of every run from a boot state. -/
 theorem runsOwe (A : ProgData low machProg certs sigs env ssaProg none D W) (s0 : MachEv.State Bool)
@@ -374,11 +391,14 @@ theorem runsOwe (A : ProgData low machProg certs sigs env ssaProg none D W) (s0 
             exact congrArg (fun m => some m.ops.val) (A.mf g hg).symm
           simp [MachEv.Prog.opAt, hf, hmf]
         have m := op_mem hopAt
-        simp [gOps, fOps] at m))
+        simp [gOps, fOps] at m)
+      (fun _ _ f _ h ht => by
+        rw [calls h] at ht
+        exact absurd (show (tbl (W := Bool)).thunkOf 0 = some _ from ht) (by decide)))
     (CutPrim.primOk_of_none (progStat A (runData prog).cm (runData prog).ma (runData prog).pw) noPrim)
     (fun _ _ _ _ h => by rcases rtCalls h with h | h | h | h | h | h | h | h | h | h | h <;> simp [h])
     (fun g hg => (owes A g hg).raw) s0 σ0 b
-    Runtime.arrivalWitness_fetchApart
+    rtWitness_fetchApart
 
 end Owes
 
@@ -393,7 +413,7 @@ def σ0 : FullMachine.State Bool := State.initial ⟨31, 9⟩ process [arg]
 
 theorem repr0 (h : HeapView) : FullRepr h 203 arg := fullRepr_atom (id := 3) (by decide)
 
-theorem bootOk : Sim.F0.BootOk Arch.x86 abiReal prog Runtime.arrivalWitness s0 (cutFuncCert ssaProg fSsa) process
+theorem bootOk : Sim.F0.BootOk Arch.x86 abiReal prog rtWitness s0 (cutFuncCert ssaProg fSsa) process
     [arg] where
   count := rfl
   argsRepr := by
@@ -425,9 +445,15 @@ theorem base9 : baseOf ssaProg fSsa = 9 := by
   have h0 : (programLink ssaProg none).callee fSsa.id = some (fSsa, 9) := by with_unfolding_all rfl
   exact (congrArg Prod.snd (Option.some.inj (h0.symm.trans h))).symm
 
+/-- `RaiseSrc.S` never reads `atomNames`, so `rtWitness` and `Runtime.arrivalWitness` agree on all 11 states. -/
+private theorem step_rtWitness_eq {j : Nat} (hj : j ≤ 10) :
+    FullSsa.step rtWitness code (RaiseSrc.S true j) =
+      FullSsa.step Runtime.arrivalWitness code (RaiseSrc.S true j) := by
+  interval_cases j <;> rfl
+
 /-- A source run from step `j` is at a later state of `RaiseSrc.S`. -/
 theorem on_run {j n : Nat} {tr : Trace} {s : FullMachine.State Bool} (hj : j ≤ 10)
-    (seg : Opt.FullPassSound.Segment (resumeStep (FullSsa.step Runtime.arrivalWitness code)) (RaiseSrc.S true j) n
+    (seg : Opt.FullPassSound.Segment (resumeStep (FullSsa.step rtWitness code)) (RaiseSrc.S true j) n
       tr s) :
     ∃ k ≤ 10, s = RaiseSrc.S true k := by
   induction n generalizing j tr with
@@ -436,18 +462,18 @@ theorem on_run {j n : Nat} {tr : Trace} {s : FullMachine.State Bool} (hj : j ≤
     cases seg with
     | cons first rest =>
       rcases Nat.lt_or_eq_of_le hj with lt | rfl
-      · rw [resumeStep_next (RaiseSrc.run true j lt)] at first
+      · rw [resumeStep_next ((step_rtWitness_eq hj).trans (RaiseSrc.run true j lt))] at first
         cases first
         exact ih lt rest
-      · simp [resumeStep, RaiseSrc.ends] at first
+      · simp [resumeStep, step_rtWitness_eq (Nat.le_refl 10), RaiseSrc.ends] at first
 
 /-- **The source run of `f(error)` is safe.** -/
-theorem safe : SafeFrom (FullSsa.step Runtime.arrivalWitness code) σ0 := by
+theorem safe : SafeFrom (FullSsa.step rtWitness code) σ0 := by
   intro n tr s seg
   obtain ⟨k, hk, rfl⟩ := on_run (j := 0) (Nat.zero_le _) seg
   rcases Nat.lt_or_eq_of_le hk with lt | rfl
-  · rw [RaiseSrc.run true k lt]; exact fun e => by cases e
-  · rw [RaiseSrc.ends]; exact fun e => by cases e
+  · rw [step_rtWitness_eq hk, RaiseSrc.run true k lt]; exact fun e => by cases e
+  · rw [step_rtWitness_eq hk, RaiseSrc.ends]; exact fun e => by cases e
 
 /-- **The boot state** of `f(error)`. -/
 theorem boot (D : Nat → CutFnData) (W : Nat → SegCalls) : Boot (P D W) abiReal (certCut low ssaProg) s0 σ0 where

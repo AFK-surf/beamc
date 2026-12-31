@@ -2005,7 +2005,7 @@ theorem onlyRet_tailMfa {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slic
     (ht : BeamcProofs.CertCheck.SegprodTrace.TailCall c) :
     ∃ a r0, steps[c.pB.steps.val.length]? = some a ∧ c.pB.ri.rets.val[0]? = some r0 ∧
       BarRetReg.OnlyRets [UScalar.cast .U32 r0] a.writes.val := by
-  obtain ⟨a, _, _, _, _, r0, _, _, ha, -, -, hr0, hws⟩ :=
+  obtain ⟨a, _, _, _, _, _, r0, _, _, ha, -, -, -, -, hr0, hws⟩ :=
     BeamcProofs.CertCheck.SegprodTrace.tail_barrier I hc ht
   exact ⟨a, r0, ha, hr0, BarRetReg.callClobbers_onlyRets hws⟩
 

@@ -7450,11 +7450,7 @@ theorem src_term_raise {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     exfalso
     bad_if (arm != 0#u32) as c1 in h6
     bindv h6 as b2 with hb2
-    cases c2 : b2
-    · have e := Result.ok_injective (iteB_f c2 h6); simp at e
-    replace h6 := iteB_t c2 h6
-    bindv h6 as imm1 with himm1
-    bindv h6 as v with hv
+    bindv h6 as ⟨op1, imm1, v1⟩ with hpair
     bindv h6 as ⟨paired, ar2, ps1, w1⟩ with hpb
     bad_if ar2.overflow as c3 in h6
     cases paired with
@@ -7569,17 +7565,23 @@ theorem clone_valid (v : alloc.vec.Vec ssa.ValId) :
   rw [copied, Std.bind_ok]
 
 /-- `src_term` on a `TailCallBif` ending in `Exit ts`: the paired barrier of the call returned one
-result symbol `r`, `ts` returns it, and the called name is one of the walk's BIF keys. -/
+result symbol `r` and `ts` returns it; it is either `B_CALL_BIF` (a key of `ps.bifs`) or a static
+`B_TAIL_APPLY` with `imm = [ma, fa]` (not a key of `ps.bifs`). -/
 theorem src_term_bif {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b : Usize} {arm : U32} {w w' : U64}
     {ts : BeamcCore.CertCheck.ssa_sym.ssa.TermSym} {blk : ssa.SsaBlock}
     {ma fa : U32} {args : alloc.vec.Vec ssa.ValId}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_term ar f px ps b arm w = ok (BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Exit ts, ar', ps', w'))
     (hb : f.blocks.val[b.val]? = some blk) (hbif : blk.term = .TailCallBif ma fa args) :
-    ∃ ar1 imm, ∃ (res : alloc.vec.Vec U32) (r : U32), BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier ar1 f px ps (BeamcCore.CertCheck.certcheck_mach.path_check.B_CALL_BIF, imm, args) w =
+    ∃ ar1 op imm, ∃ (res : alloc.vec.Vec U32) (r : U32), BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier ar1 f px ps (op, imm, args) w =
         ok (some res, ar', ps', w') ∧ res.val = [r] ∧ absTermSym ts = .ret [r.val] ∧
-      BeamcCore.CertCheck.certcheck_mach.path_check.has_key (alloc.vec.Vec.deref ps.bifs)
-        (ma, fa, alloc.vec.Vec.len args) = ok true := by
+      ((op = BeamcCore.CertCheck.certcheck_mach.path_check.B_CALL_BIF ∧
+          BeamcCore.CertCheck.certcheck_mach.path_check.has_key (alloc.vec.Vec.deref ps.bifs)
+            (ma, fa, alloc.vec.Vec.len args) = ok true) ∨
+       (op = BeamcCore.CertCheck.certcheck_mach.path_check.B_TAIL_APPLY ∧
+          imm.val = [UScalar.cast .U64 ma, UScalar.cast .U64 fa] ∧
+          BeamcCore.CertCheck.certcheck_mach.path_check.has_key (alloc.vec.Vec.deref ps.bifs)
+            (ma, fa, alloc.vec.Vec.len args) = ok false)) := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_term at h
   obtain ⟨sb, hsb, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨lt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
@@ -7597,15 +7599,7 @@ theorem src_term_bif {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   rw [eb, hbif] at h6
   bad_if (arm != 0#u32) as c1 in h6
   bindv h6 as b2 with hb2
-  cases c2 : b2
-  · exact absurd (iteB_f c2 h6) (fun e => by have e' := Result.ok_injective e; simp at e')
-  replace h6 := iteB_t c2 h6
-  have hkey : BeamcCore.CertCheck.certcheck_mach.path_check.has_key (alloc.vec.Vec.deref ps.bifs)
-      (ma, fa, alloc.vec.Vec.len args) = ok true := by rw [← c2]; exact hb2
-  bindv h6 as imm1 with himm1
-  bindv h6 as v with hv
-  rw [clone_valid] at hv
-  cases Result.ok_injective hv
+  bindv h6 as ⟨op1, imm1, v1⟩ with hpair
   bindv h6 as ⟨paired, ar2, ps1, w1⟩ with hpb
   bad_if ar2.overflow as c3 in h6
   cases paired with
@@ -7622,7 +7616,42 @@ theorem src_term_bif {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       have hlen : res.val.length = 1 := by
         have := congrArg (fun x : Usize => x.val) c4
         simpa [alloc.vec.Vec.len] using this
-      refine ⟨ar1, imm1, res, res.val[0], hpb, ?_, ?_, hkey⟩
+      have htail : v1 = args ∧
+          ((op1 = BeamcCore.CertCheck.certcheck_mach.path_check.B_CALL_BIF ∧
+              BeamcCore.CertCheck.certcheck_mach.path_check.has_key (alloc.vec.Vec.deref ps.bifs)
+                (ma, fa, alloc.vec.Vec.len args) = ok true) ∨
+           (op1 = BeamcCore.CertCheck.certcheck_mach.path_check.B_TAIL_APPLY ∧
+              imm1.val = [UScalar.cast .U64 ma, UScalar.cast .U64 fa] ∧
+              BeamcCore.CertCheck.certcheck_mach.path_check.has_key (alloc.vec.Vec.deref ps.bifs)
+                (ma, fa, alloc.vec.Vec.len args) = ok false)) := by
+        cases c2 : b2
+        · replace hpair := iteB_f c2 hpair
+          bindv hpair as i2 with hi2
+          bindv hpair as imm with himm
+          bindv hpair as i3 with hi3
+          bindv hpair as imm' with himm'
+          bindv hpair as v2 with hv2
+          rw [clone_valid] at hv2
+          cases Result.ok_injective hv2
+          have ep := Result.ok_injective hpair
+          simp only [Prod.mk.injEq] at ep
+          obtain ⟨rfl, rfl, rfl⟩ := ep
+          have hmi : i2 = UScalar.cast .U64 ma := by simpa [lift] using (Result.ok_injective hi2).symm
+          have hfi : i3 = UScalar.cast .U64 fa := by simpa [lift] using (Result.ok_injective hi3).symm
+          refine ⟨rfl, .inr ⟨rfl, ?_, by rw [← c2]; exact hb2⟩⟩
+          rw [BeamcProofs.Ssa.push_ok _ _ _ himm', BeamcProofs.Ssa.push_ok _ _ _ himm, hmi, hfi]
+          simp [alloc.vec.Vec.new]
+        · replace hpair := iteB_t c2 hpair
+          bindv hpair as imm with himm
+          bindv hpair as v2 with hv2
+          rw [clone_valid] at hv2
+          cases Result.ok_injective hv2
+          have ep := Result.ok_injective hpair
+          simp only [Prod.mk.injEq] at ep
+          obtain ⟨rfl, rfl, rfl⟩ := ep
+          exact ⟨rfl, .inl ⟨rfl, by rw [← c2]; exact hb2⟩⟩
+      obtain ⟨rfl, hkind⟩ := htail
+      refine ⟨ar1, op1, imm1, res, res.val[0], hpb, ?_, ?_, hkind⟩
       · apply List.ext_getElem (by simp [hlen])
         intro n h1 h2
         have : n = 0 := by simp at h2; omega
@@ -7729,8 +7758,8 @@ theorem src_term_left {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         op = BeamcCore.CertCheck.certcheck_mach.path_check.B_TAIL_APPLY ∨
         op = BeamcCore.CertCheck.certcheck_mach.path_check.B_TAIL_FUN) := by
   rcases hl with ⟨m, fn, a, hl⟩ | ⟨m, fn, a, hl⟩ | ⟨fn, a, hl⟩
-  · obtain ⟨ar1, imm, res, r, h1, h2, h3, -⟩ := src_term_bif h hb hl
-    exact ⟨ar1, _, imm, a, res, r, h1, h2, h3, .inl rfl⟩
+  · obtain ⟨ar1, op, imm, res, r, h1, h2, h3, hk⟩ := src_term_bif h hb hl
+    exact ⟨ar1, op, imm, a, res, r, h1, h2, h3, hk.elim (fun x => .inl x.1) (fun x => .inr (.inl x.1))⟩
   · obtain ⟨-, _, _, ar1, ts', us, res, r, -, h0, -, h1, h2, h3⟩ := src_term_apply h (fun e he => by cases he) hb hl
     cases h0
     exact ⟨ar1, _, _, us, res, r, h1, h2, h3, .inr (.inl rfl)⟩
@@ -7803,7 +7832,7 @@ theorem src_exit_bif (runtime : Runtime World) (code : Program)
         ((returnValue { (s.charge runtime 1).2 with process } v).prepend trace).prepend
           (s.charge runtime 1).1 := by
   rw [hbif] at lowered
-  obtain ⟨-, -, -, r, -, -, hts, -⟩ := src_term_bif term hb hbif
+  obtain ⟨-, -, -, -, r, -, -, hts, -⟩ := src_term_bif term hb hbif
   exact ⟨⟨r, hts⟩, tail_bif_exec runtime code lowered hrd hexp notApply hcb⟩
 
 /-- **Rule 8, the tail BIF exit, a raise** (TAIL-BIF-RAISE): the source raises the BIF's exception

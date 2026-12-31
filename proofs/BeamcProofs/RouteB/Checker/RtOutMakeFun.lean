@@ -327,7 +327,8 @@ theorem makeFun_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfu
         rintro ⟨ho, -⟩
         rw [hopE.trans six] at ho
         unfold certcheck_mach.path_check.B_PRIM at ho
-        exact absurd ho (by decide)) H.body seenA H.facts H.noNew
+        exact absurd ho (by decide))
+      (fun e => absurd (e.symm.trans (hopE.trans six)) (by unfold certcheck_mach.path_check.B_TAIL_APPLY; decide)) H.body seenA H.facts H.noNew
       F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap (by rw [eA]; exact al8) (by rw [eA]; exact hnc) hres nn
       (argWord := fun j => xWord mabi σt j)
       (fun coh e1 _ => BeamcProofs.CertCheck.SameArgs.resolver_words S.call.xr S.call.hoff hxw hres nn H.facts.1

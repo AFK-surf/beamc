@@ -221,8 +221,9 @@ theorem tailW_exit {σs : State World} {s s' : MachEv.State World} (hf : s'.func
     refine ⟨atE, f, hl, by rw [ret]; exact he, hm, hpc, hlen, fun j h1 h3 => ?_⟩
     rw [view, xw]
     exact repr j h1 h3
-  · rw [hf] at h
-    exact ⟨atE, (w.2 h).2.imp_right fun e => ret.trans e⟩
+  · have h' : AtApply (P.X s.func) σs ∨ AtStaticTail P σs s := by
+      simpa only [AtStaticTail, hf] using h
+    exact ⟨atE, (w.2 h').2.imp_right fun e => ret.trans e⟩
 
 variable {R : WRun P mabi}
 
@@ -249,8 +250,9 @@ theorem tailW_next (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st) (hP : 
   by_cases hx : AtTailExit P (R.T.st k)
   swap
   · refine ⟨fun evs m pc vs h => absurd (w.1 evs m pc vs h).1 hx, fun h => ?_⟩
-    rw [hf] at h
-    exact absurd (w.2 h).1 hx
+    have h' : AtApply (P.X (R.T.st k).func) σs ∨ AtStaticTail P σs (R.T.st k) := by
+      simpa only [AtStaticTail, hf] using h
+    exact absurd (w.2 h').1 hx
   obtain ⟨q, n, r, ht, hcal, o3, o4, hr, hpc⟩ := exit_ops hP hx
   -- the jump is no step of the path
   have jump : ∀ i, k ≤ i → i < k' → (R.T.st i).func = (R.T.st k).func → (R.T.st i).m.pc = q.val + 4 →

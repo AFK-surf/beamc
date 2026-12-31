@@ -36,8 +36,8 @@ theorem tail_float {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U3
   obtain ⟨hr, hop⟩ := ht
   have heq := c.eq
   rw [hr] at heq
-  obtain ⟨-, -, -, -, _, _, _, _, _, wx, _, _, nd, v, _, _, _, _, _, ar3, ar4, -, -, -, -, hw, -, hi, -, -, -, -, -, -,
-    s1, -⟩ := BeamcProofs.RouteB.E2.one_op_tailRes hop heq
+  obtain ⟨-, -, -, -, _, _, _, _, _, _, wx, _, _, nd, v, _, _, _, _, _, _, ar3, ar4, -, -, -, -, -, -, hw, -, hi,
+    -, -, -, -, -, -, s1, -⟩ := BeamcProofs.RouteB.E2.one_op_tailRes hop heq
   obtain ⟨c', hc', o, -⟩ := I.get j _ hstp
   rw [hc] at hc'
   cases hc'

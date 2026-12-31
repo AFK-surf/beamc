@@ -2089,19 +2089,24 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
                     Some(x) => x,
                     None => (0, 0, 0),
                 };
-                if !admitted_builtin(atoms, m, f, n) {
-                    return Err(ERR_PACKED_MFA_TAIL);
-                }
                 // Its `FrameExit` leaves the function's own frame, as a plain one does (`ERR_FRAME`), so
                 // the tail jump runs at the entry stack pointer.
                 if !own_frame_exit(mf, pos + 3, s) {
                     return Err(ERR_FRAME);
                 }
-                let args = xreg_words(ar, n)?;
                 let r0 = p.ri.rets[0] as u32;
                 let ws = call_clobbers(p, ar, &[r0]);
                 let roots = call_roots(p, mf, ar, pos, s);
-                let b = push_step(p, StepKind::Barrier { op: B_CALL_BIF, imm: two(m as u64, f as u64), args, roots }, ws)?;
+                let b = if admitted_builtin(atoms, m, f, n) {
+                    let args = xreg_words(ar, n)?;
+                    push_step(p, StepKind::Barrier { op: B_CALL_BIF, imm: two(m as u64, f as u64), args, roots }, ws)?
+                } else {
+                    if !packed_tail_apply_ok(atoms, m, f, n) {
+                        return Err(ERR_PACKED_MFA_TAIL);
+                    }
+                    let args = xreg_words(ar, n)?;
+                    push_step(p, StepKind::Barrier { op: B_TAIL_APPLY, imm: two(m as u64, f as u64), args, roots }, ws)?
+                };
                 link(p, first, *prev, b);
                 *prev = b;
                 // The `FrameExit` before the `TailJmpInd`: each saved CSR is reloaded from its
@@ -2447,6 +2452,20 @@ fn admitted_builtin(atoms: &[String], m: u32, f: u32, n: u32) -> bool {
         false
     } else {
         crate::mach_verify::linear::table::f0_builtin(&atoms[m as usize], &atoms[f as usize], n as usize)
+    }
+}
+
+/// `m:f/n` (atom indices) may use `B_TAIL_APPLY`: both atoms are in the program's table, arity fits
+/// the X registers, it is not `erlang:apply/2,3`, and it has no argument row (`ARG_ADMITTED`: the
+/// proof's `BifLink` and `F0FetchApart` cover `f0_builtin` only).
+#[allow(clippy::if_same_then_else)] // Separate branches for the extraction.
+fn packed_tail_apply_ok(atoms: &[String], m: u32, f: u32, n: u32) -> bool {
+    if (m as usize) >= atoms.len() || (f as usize) >= atoms.len() || n > CTX_X_REG_COUNT as u32 {
+        false
+    } else if atoms[m as usize] == "erlang" && atoms[f as usize] == "apply" && (n == 2 || n == 3) {
+        false
+    } else {
+        crate::mach_verify::linear::table::arg_row_from(&atoms[m as usize], &atoms[f as usize], n as usize, 0).is_none()
     }
 }
 
@@ -4863,10 +4882,29 @@ mod tests {
         let mut not_entered = m.clone();
         not_entered.ops[0] = MachOp::MovRI { dst: 1, imm: 0 };
         assert!(run(&not_entered).is_err());
-        // A target that is not an admitted builtin (`m:f/1`, or an atom outside the table): refused.
-        for other in [2 | (3 << 16) | (1 << 32), 9 | (1 << 16) | (1 << 32)] {
+        // A target in the table that is not an admitted builtin (`m:f/1`) emits `B_TAIL_APPLY` with `[m, f]`.
+        m.ops[1] = MachOp::MovRI { dst: 6, imm: 2 | (3 << 16) | (1 << 32) };
+        let out_ta = produce(&mut Arena::new(), &m, Target::LinuxX86_64, 1, &[], &mfa_atoms()).unwrap();
+        let seg_ta = &out_ta.segs[0];
+        let k_ta = kinds(seg_ta);
+        assert_eq!(&k_ta[k_ta.len() - 3..], &[2, 0, 6]);
+        match &seg_ta.steps[k_ta.len() - 3].kind {
+            StepKind::Barrier { op, imm, args, .. } => {
+                assert_eq!(*op, B_TAIL_APPLY);
+                assert_eq!(imm.as_slice(), &[2, 3]);
+                assert_eq!(args.len(), 1);
+            }
+            _ => panic!("expected B_TAIL_APPLY barrier"),
+        }
+        // An atom outside the table, or `erlang:apply/2,3`: still refused.
+        let bad_atoms: Vec<String> = ["", "erlang", "apply"].iter().map(|s| String::from(*s)).collect();
+        for (other, atoms) in [
+            (9 | (1 << 16) | (1 << 32), mfa_atoms()),
+            (1 | (2 << 16) | (2 << 32), bad_atoms.clone()),
+            (1 | (2 << 16) | (3 << 32), bad_atoms),
+        ] {
             m.ops[1] = MachOp::MovRI { dst: 6, imm: other };
-            let r = produce(&mut Arena::new(), &m, Target::LinuxX86_64, 1, &[], &mfa_atoms());
+            let r = produce(&mut Arena::new(), &m, Target::LinuxX86_64, 1, &[], &atoms);
             assert!(matches!(r, Err(ERR_PACKED_MFA_TAIL)));
         }
     }
@@ -5981,5 +6019,22 @@ mod tests {
         assert_eq!(run(two.clone(), 3, &[(0, 0), (1, 1)]), Ok(alloc::vec![0, 1]));
         assert_eq!(run(two.clone(), 3, &[(0, 0), (2, 2)]), Ok(alloc::vec![0, 2]));
         assert_eq!(run(two, 3, &[(0, 0)]), Err(ERR_INTERNAL_LOOP));
+    }
+
+    #[test]
+    fn packed_tail_apply_ok_refuses_arg_admitted() {
+        let atoms = alloc::vec![
+            String::from("erlang"),
+            String::from("apply"),
+            String::from("finish_loading"),
+            String::from("process_flag"),
+            String::from("foo"),
+        ];
+        assert!(!super::packed_tail_apply_ok(&atoms, 0, 1, 2));
+        assert!(!super::packed_tail_apply_ok(&atoms, 0, 1, 3));
+        assert!(!super::packed_tail_apply_ok(&atoms, 0, 2, 1));
+        assert!(!super::packed_tail_apply_ok(&atoms, 0, 3, 2));
+        assert!(super::packed_tail_apply_ok(&atoms, 0, 4, 2));
+        assert!(super::packed_tail_apply_ok(&atoms, 0, 1, 1));
     }
 }

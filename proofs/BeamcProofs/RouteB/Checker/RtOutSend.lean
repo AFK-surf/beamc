@@ -331,7 +331,8 @@ theorem send_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun) 
         rintro ⟨ho, -⟩
         rw [hopE.trans four] at ho
         unfold certcheck_mach.path_check.B_PRIM at ho
-        exact absurd ho (by decide)) H.body seenA H.facts H.noNew
+        exact absurd ho (by decide))
+      (fun e => absurd (e.symm.trans (hopE.trans four)) (by unfold certcheck_mach.path_check.B_TAIL_APPLY; decide)) H.body seenA H.facts H.noNew
       F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap (by rw [eA]; exact al8) (by rw [eA]; exact hnc) hres nn
       (argWord := fun j => P.arch.arg σt.m (1 + j))
       (fun coh e1 e2 => send_words h1 h2 r1 r2 hxs (F.args ci _ cl H.call) hres nn H.facts.1 (gr.1.trans pre)

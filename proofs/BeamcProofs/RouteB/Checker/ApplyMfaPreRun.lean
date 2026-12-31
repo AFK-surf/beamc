@@ -296,14 +296,14 @@ theorem applyMfa_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi 
   have hlt := I.lt hc
   have cap := I.cap
   have ha := List.getElem?_eq_getElem hlt
-  obtain ⟨op0, a3, k, imm0, xs, ro, ar1, which, h3, hk3, hx, gr, hk, -⟩ :=
+  obtain ⟨op0, a3, k, imm0, xs, ro, ar1, which, h3, hk3, hx, gr, hk, himm0, -⟩ :=
     applyMfa_step I (S.table.noErr ci hs) hc hcop ha tl
   have isA : IsApply op0 := which.imp And.left And.left
   have hri := S.args ci _ c hc
   -- the walk takes the barrier
   obtain ⟨hpc, ar, ar2, st, st2, cur, cur2, step, op, imm, args, ps', hi, hte, fa, nnv, pre⟩ :=
     barrier_next (Reads.ofState s.m) hA ct ht hr hs (by omega) ha hk isA.ne_bifCmp
-  obtain ⟨hopE, -, hres, nn⟩ := iter_args hi ha hk
+  obtain ⟨hopE, hii, hres, nn⟩ := iter_args hi ha hk
   have hlen : args.val.length = k.val + 2 := by
     have h := (BeamcProofs.CertCheck.SameArgs.resolveAll_good (Reads.ofState s.m) hres).1
     rw [BeamcProofs.Ssa.deref_val] at h
@@ -337,7 +337,8 @@ theorem applyMfa_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi 
         rcases isA with rfl | rfl <;>
           (simp only [certcheck_mach.path_check.B_PRIM, mach_verify.segprod.B_TAIL_APPLY,
              mach_verify.segprod.B_CALL_APPLY] at ho
-           exact absurd ho (by decide))) hb hseen fa nnv
+           exact absurd ho (by decide)))
+      (fun _ => hii.trans himm0) hb hseen fa nnv
       S.call.lk S.call.lf S.call.stat S.call.small S.edge.wf S.edge.heap (by rw [arch]; exact al8) (by rw [arch]; exact hnc) hres nn
       (argWord := applyWord P.arch mabi s)
       (fun coh e1 e2 => apply_words A.xr A.hoff hx hri hres nn fa.1 (gr.1.trans grown)

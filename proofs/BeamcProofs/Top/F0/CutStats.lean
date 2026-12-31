@@ -38,7 +38,7 @@ namespace BeamcProofs.Top.F0.CutStats
 open BeamcCore.Opt BeamcCore.CertCheck
 open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.CertCheck.SegprodTrace (Call)
-open BeamcProofs.Opt.Extracted.CoreToFullSsa (programExt programLink ExtCtx)
+open BeamcProofs.Opt.Extracted.CoreToFullSsa (programExt programLink ExtCtx literalTable)
 open BeamcProofs.RouteB.Checker
 open BeamcProofs.RouteB.Checker.CallersRun (CallersStat)
 open BeamcProofs.RouteB.Checker.CutUnwind (PropCode)
@@ -372,7 +372,7 @@ theorem stats_of_data {k : Usize}
       keys := KeysOf.keys_of (rd := runData iF0.prog) A (tbl_f0 runtime) atomName_f0 entries_f0 codes_f0
       bifKeys := bifKeys_of (rd := runData iF0.prog) L A
         (instanceOf_f0.bifOfKey.trans (congrArg directBifKeyOf atoms_low.symm)) atomName_f0
-      bifLink := fun pid => BifLinkOf.bifLink_of (rd := runData iF0.prog) h L A U instanceOf_f0.atomName hexpF0
+      bifLink := fun pid => BifLinkOf.bifLink_of (rd := runData iF0.prog) h L A U instanceOf_f0.atomName names hexpF0
         (f0ApplyFree_of_table instanceOf_f0.atomName names) (apart pid)
         instanceOf_f0.xretNe
       raise := fun g hg ci j c hC n hop => CutCallers.raiseCode_of (rd := runData iF0.prog) h L A U hg hC hop
@@ -386,6 +386,203 @@ theorem stats_of_data {k : Usize}
       bifs := fun g hg => MoveStatOf.bifStat_of (rd := runData iF0.prog) A hg atomNames_f0
       stub := fun g hg => StubStatOf.stubStat_of (rd := runData iF0.prog) st L A hg
       seg := fun g hg => SegStatOf.segStat_of st L A hg }
+
+/-- **`ApplyLink` at the sample**: `F0` has no `CallRt ApplyMfa`, and its 3 exports match `lowOf stF0`. -/
+theorem applyLink_f0 (names : runtime.atomNames = stF0.mach.atom_table.val)
+    (A : ProgData stF0.low stF0.mach certs sigs (envF0 runtime) (lowOf stF0) none D W)
+    (S : Stats (progF0 runtime D W) calleeRow (sigsOf (lowOf stF0)) iF0.exportOf stF0.mach.atom_table.val) :
+    RtOutApplyMfa.ApplyLink (progF0 runtime D W) iF0.exportOf where
+  nonzero := fun m f a w h => by
+    obtain ⟨g, hg⟩ := instanceOf_f0.exportEntry m f a w h
+    obtain ⟨_, -, entry⟩ := instanceOf_f0.entryAddr
+    have lt : g < 3 := by rw [← funcs_len3]; exact (entry w g hg).1
+    have hne : ∀ g < 3, ∀ w', iF0.prog.funcAt w' = some g → w' ≠ 0 := by
+      intro g' hg' w' hw' e
+      rw [e] at hw'
+      have : iF0.prog.funcAt 0 = none := by decide
+      rw [this] at hw'; cases hw'
+    exact hne g lt w hg
+  function := fun m f a w _ h => by
+    obtain ⟨g, hg⟩ := instanceOf_f0.exportEntry m f a w h
+    obtain ⟨_, -, entry⟩ := instanceOf_f0.entryAddr
+    have lt : g < 3 := by rw [← funcs_len3]; exact (entry w g hg).1
+    have he : (RunData.imgF0.entries m f a).map (BitVec.ofNat 64) = some w :=
+      (instanceOf_f0.exportOf m f a).symm.trans h
+    unfold RunData.imgF0 Image.ofCompiled CompiledData.tablesF0 at he
+    simp only [Option.getD_some, Option.map_eq_some_iff, Option.bind_eq_some_iff] at he
+    obtain ⟨addr, ⟨⟨m', f', a', x⟩, hfind, hxaddr⟩, rfl⟩ := he
+    have hpred := (List.find?_eq_some_iff_append.mp hfind).1
+    have hmem := List.mem_of_find?_eq_some hfind
+    simp only [Bool.and_eq_true, beq_iff_eq] at hpred
+    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hpred
+    simp only [List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hmem
+    have hrow := row_of A hp_lowOf lt
+    have hDlf : (D g).lf.ssa = (if g = 0 then fnA else if g = 1 then fnB else fnC) := by
+      rcases fn_cases hrow with ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ <;> simp [e]
+    have hbaseA : baseOf (lowOf stF0) fnA = 0 := by
+      have row : (lowOf stF0).functions.val[0]? = some fnA := by rw [low_functions]; rfl
+      have hb := (baseOf_spec idsF0 row).2
+      change (fnA, _) ∈ [(fnA, 0), (fnB, 4), (fnC, 8)] at hb
+      simp only [List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hb
+      rcases hb with ⟨-, hb⟩ | ⟨h1, -⟩ | ⟨h1, -⟩
+      · exact hb
+      · exact absurd (congrArg (fun f : ssa.SsaFunction => f.id.val) h1) (by decide)
+      · exact absurd (congrArg (fun f : ssa.SsaFunction => f.id.val) h1) (by decide)
+    have hbaseC : baseOf (lowOf stF0) fnC = 8 := by
+      have row : (lowOf stF0).functions.val[2]? = some fnC := by rw [low_functions]; rfl
+      have hb := (baseOf_spec idsF0 row).2
+      change (fnC, _) ∈ [(fnA, 0), (fnB, 4), (fnC, 8)] at hb
+      simp only [List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hb
+      rcases hb with ⟨h1, -⟩ | ⟨h1, -⟩ | ⟨-, hb⟩
+      · exact absurd (congrArg (fun f : ssa.SsaFunction => f.id.val) h1) (by decide)
+      · exact absurd (congrArg (fun f : ssa.SsaFunction => f.id.val) h1) (by decide)
+      · exact hb
+    have hf0L : programExt (funIndex := none) (lowOf stF0) (linkExternal RunData.f0Link) =
+        some LinksWitness.f0Lowered := by
+      rw [← Option.some_get LinksWitness.f0_lowLinks_isSome]; rfl
+    have hstep : ∀ {id cf pc}, (programLink (lowOf stF0) none).exportId m' f' a' = some id →
+        LinksWitness.f0Lowered.exports m' f' a' = .function pc →
+        cf = (D g).lf.ssa →
+        cf.mod_atom.val = m' →
+        cf.param_types.val.length = a' →
+        (∀ t ∈ cf.param_types.val, t = .Term) →
+        baseOf (lowOf stF0) cf = pc →
+        ∃ h, h < (progF0 runtime D W).nfun ∧ (progF0 runtime D W).prog.funcAt (BitVec.ofNat 64 addr) = some h ∧
+          m' = ((progF0 runtime D W).X h).m ∧ (progF0 runtime D W).code.exports m' f' a' = .function ((progF0 runtime D W).X h).base ∧
+          ((progF0 runtime D W).X h).f.param_types.val.length = a' ∧ ∀ t ∈ ((progF0 runtime D W).X h).f.param_types.val, t = .Term := by
+      intro id cf pc hx hex hcf hm hp ht hbase
+      refine ⟨g, lt, hg, ?_, ?_, ?_, ?_⟩
+      · show m' = (D g).lf.ssa.mod_atom.val
+        rw [← hcf]; exact hm.symm
+      · show loweredLive.exports m' f' a' = .function (baseOf (lowOf stF0) (D g).lf.ssa)
+        rw [← hcf, hbase]
+        exact (BootEntry.programExt_exports_congr loweredLive_eq hf0L hx).trans hex
+      · show (D g).lf.ssa.param_types.val.length = a'
+        rw [← hcf]; exact hp
+      · show ∀ t ∈ (D g).lf.ssa.param_types.val, t = .Term
+        rw [← hcf]; exact ht
+    have hcases : (m' = 31 ∧ f' = 32 ∧ a' = 0 ∧ x = 342) ∨
+        (m' = 31 ∧ f' = 33 ∧ a' = 0 ∧ x = 347) ∨
+        (m' = 31 ∧ f' = 33 ∧ a' = 1 ∧ x = 352) := hmem
+    have hne0 : x ≠ 0 := by rcases hcases with ⟨_, _, _, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, _, _, rfl⟩ <;> decide
+    have haddr : x = addr := by
+      simp only [hne0, ite_false, Option.some.injEq] at hxaddr
+      exact hxaddr
+    subst haddr
+    rcases hcases with ⟨rfl, rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl, rfl⟩
+    · have hg0 : g = 0 := Option.some.inj (hg.symm.trans (by decide : iF0.prog.funcAt (BitVec.ofNat 64 342) = some 0))
+      subst hg0
+      have he0 : LinksWitness.f0Lowered.exports 31 32 0 = .function 0 := by
+        cases h0 : LinksWitness.f0Lowered.exports 31 32 0 with
+        | function p => exact congrArg Export.function (BootEntry.pc_of_isFunctionAt h0 BootEntry.f0_exports_f0)
+        | _ => have := BootEntry.f0_exports_f0; simp [h0, BootEntry.isFunctionAt] at this
+      exact hstep (id := 0#u32) (cf := fnA) (pc := 0) (by decide +kernel) he0
+        (by simpa using hDlf.symm) rfl rfl (by intro t ht; simp [show fnA.param_types.val = [] from rfl] at ht) hbaseA
+    · have hg1 : g = 1 := Option.some.inj (hg.symm.trans (by decide : iF0.prog.funcAt (BitVec.ofNat 64 347) = some 1))
+      subst hg1
+      have he1 : LinksWitness.f0Lowered.exports 31 33 0 = .function 4 := by
+        cases h1 : LinksWitness.f0Lowered.exports 31 33 0 with
+        | function p => exact congrArg Export.function (BootEntry.pc_of_isFunctionAt h1 BootEntry.f0_exports_mi0)
+        | _ => have := BootEntry.f0_exports_mi0; simp [h1, BootEntry.isFunctionAt] at this
+      exact hstep (id := 1#u32) (cf := fnB) (pc := 4) (by decide +kernel) he1
+        (by simpa using hDlf.symm) rfl rfl (by intro t ht; simp [show fnB.param_types.val = [] from rfl] at ht) ComposeHop.baseB
+    · have hg2 : g = 2 := Option.some.inj (hg.symm.trans (by decide : iF0.prog.funcAt (BitVec.ofNat 64 352) = some 2))
+      subst hg2
+      have he2 : LinksWitness.f0Lowered.exports 31 33 1 = .function 8 := by
+        cases h2 : LinksWitness.f0Lowered.exports 31 33 1 with
+        | function p => exact congrArg Export.function (BootEntry.pc_of_isFunctionAt h2 BootEntry.f0_exports_mi1)
+        | _ => have := BootEntry.f0_exports_mi1; simp [h2, BootEntry.isFunctionAt] at this
+      exact hstep (id := 2#u32) (cf := fnC) (pc := 8) (by decide +kernel) he2
+        (by simpa using hDlf.symm) rfl rfl
+        (by intro t ht; have : fnC.param_types.val = [.Term] := rfl; rw [this] at ht; simpa using ht) hbaseC
+  missing := fun m f a _ hnone hnbif => by
+    have hown : (programLink (lowOf stF0) none).exportId m f a = none := by
+      cases hx : (programLink (lowOf stF0) none).exportId m f a with
+      | none => rfl
+      | some id =>
+        exfalso
+        have h3 := BootEntry.f0_exportId_cases hx
+        rcases h3 with ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ <;>
+          simp [instanceOf_f0.exportOf, RunData.imgF0, Image.ofCompiled, CompiledData.tablesF0] at hnone
+    have hatoms : RunData.objF0.atoms = stF0.mach.atom_table.val := by decide
+    have hnbif' : ¬ BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.BifFirstN RunData.objF0.atoms m f a := by
+      rw [hatoms, ← instanceOf_f0.bifFirst]
+      exact hnbif
+    have hbi : LoadsImageWitness.linkF0.builtin m f a = false := by
+      simp [LoadsImageWitness.linkF0, hnbif']
+    show loweredLive.exports m f a = .undefined
+    rw [BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.programExt_exports_of_none loweredLive_eq hown]
+    simp [linkExternal, hbi]
+  applies := by
+    funext m f n
+    show iF0.prog.isApply m f n = runtime.isApply m f n
+    simp only [MachEv.Prog.isApply, Runtime.isApply, instanceOf_f0.atomName, names, List.getD_eq_getElem?_getD]
+    cases stF0.mach.atom_table.val[m]? <;> cases stF0.mach.atom_table.val[f]? <;> simp
+  code0 := by
+    show iF0.prog.funcAt 0 = none
+    decide
+  lambda := fun m index arity n code hl => by
+    exfalso
+    change iF0.prog.literals.lambda m index arity n = some code at hl
+    have hnone : iF0.prog.literals.lambda m index arity n = none := rfl
+    rw [hnone] at hl
+    cases hl
+  code := fun g hg ci j cl hC n hop => by
+    have hcode : (progF0 runtime D W).prog.funcs[g]? = some ((progF0 runtime D W).W g).mf.ops.val :=
+      ((S.prog (runData iF0.prog).cm (runData iF0.prog).ma (runData iF0.prog).pw).fn g hg).table.code
+    have hopP : (progF0 runtime D W).prog.opAt g cl.pos.val = some (.CallRt .ApplyMfa n) := by
+      unfold MachEv.Prog.opAt
+      rw [hcode]
+      exact hop ▸ cl.atOp
+    exact absurd (S.rt g cl.pos.val .ApplyMfa n hopP) (by simp)
+  rows := fun g hg ci j cl hC n hop _ => by
+    have hcode : (progF0 runtime D W).prog.funcs[g]? = some ((progF0 runtime D W).W g).mf.ops.val :=
+      ((S.prog (runData iF0.prog).cm (runData iF0.prog).ma (runData iF0.prog).pw).fn g hg).table.code
+    have hopP : (progF0 runtime D W).prog.opAt g cl.pos.val = some (.CallRt .ApplyMfa n) := by
+      unfold MachEv.Prog.opAt
+      rw [hcode]
+      exact hop ▸ cl.atOp
+    exact absurd (S.rt g cl.pos.val .ApplyMfa n hopP) (by simp)
+  codeFun := fun g hg ci j cl hC n hop => by
+    have hcode : (progF0 runtime D W).prog.funcs[g]? = some ((progF0 runtime D W).W g).mf.ops.val :=
+      ((S.prog (runData iF0.prog).cm (runData iF0.prog).ma (runData iF0.prog).pw).fn g hg).table.code
+    have hopP : (progF0 runtime D W).prog.opAt g cl.pos.val = some (.CallRt .ApplyFun n) := by
+      unfold MachEv.Prog.opAt
+      rw [hcode]
+      exact hop ▸ cl.atOp
+    exact absurd (S.rt g cl.pos.val .ApplyFun n hopP) (by simp)
+  rowsFun := fun g hg ci j cl hC n hop _ => by
+    have hcode : (progF0 runtime D W).prog.funcs[g]? = some ((progF0 runtime D W).W g).mf.ops.val :=
+      ((S.prog (runData iF0.prog).cm (runData iF0.prog).ma (runData iF0.prog).pw).fn g hg).table.code
+    have hopP : (progF0 runtime D W).prog.opAt g cl.pos.val = some (.CallRt .ApplyFun n) := by
+      unfold MachEv.Prog.opAt
+      rw [hcode]
+      exact hop ▸ cl.atOp
+    exact absurd (S.rt g cl.pos.val .ApplyFun n hopP) (by simp)
+  codePacked := fun g hg ci j cl hC f n hop hf op imm xs roots ws hr hopE => by
+    have e := cl.eq
+    rw [hr, hop] at e
+    obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, hres, -⟩ :=
+      BeamcProofs.RouteB.E2.one_op_applyMfaPacked_export_barrier hf e hopE
+    obtain ⟨_, _, -, -, hci⟩ := BeamcProofs.RouteB.Checker.MacroWindow.resolver_ops hres
+    have hfuncs : iF0.prog.funcs[g]? = some ((progF0 runtime D W).W g).mf.ops.val := by
+      rw [instanceOf_f0.funcs, List.getElem?_map, (A.acc g hg).mf]
+      exact congrArg (fun m => some m.ops.val) (A.mf g hg).symm
+    have hbad := noCallInd_f0 _ (List.mem_of_getElem? hfuncs) _
+      (List.mem_of_getElem? (by simpa [progF0] using hci))
+    simp [noCallInd] at hbad
+  rowsPacked := fun g hg ci j cl hC f n hop hf op imm xs roots ws hr hopE => by
+    have e := cl.eq
+    rw [hr, hop] at e
+    obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, hres, -⟩ :=
+      BeamcProofs.RouteB.E2.one_op_applyMfaPacked_export_barrier hf e hopE
+    obtain ⟨_, _, -, -, hci⟩ := BeamcProofs.RouteB.Checker.MacroWindow.resolver_ops hres
+    have hfuncs : iF0.prog.funcs[g]? = some ((progF0 runtime D W).W g).mf.ops.val := by
+      rw [instanceOf_f0.funcs, List.getElem?_map, (A.acc g hg).mf]
+      exact congrArg (fun m => some m.ops.val) (A.mf g hg).symm
+    have hbad := noCallInd_f0 _ (List.mem_of_getElem? hfuncs) _
+      (List.mem_of_getElem? (by simpa [progF0] using hci))
+    simp [noCallInd] at hbad
 
 /-- **`CutFollowedProg.owes_of` at the sample**: what every run from a boot state owes, from `Stats` and what the
 proof has of the same program (the linked program, the checked data, the propagation codes' lengths, the atom names). -/
@@ -401,20 +598,7 @@ theorem owes_of_data {k : Usize}
   have S := stats_of_data h names apart A
   exact CutFollowedProg.owes_of (rd := runData iF0.prog) h (linked_f0 runtime) A (CutCallers.ulensOf_ok iF0.prog)
     S.prog atomNames_f0 S.bifKeys S.keys (fun pid _ => S.bifLink pid) S.makeFun
-    (RtOutApplyMfa.applyOk_of_none
-      (fun _ _ _ => ⟨fun h => by simpa using S.rt _ _ _ _ h, fun h => by simpa using S.rt _ _ _ _ h⟩)
-      (fun g pc ⟨hg, ci, j, cl, f, n, op, imm, xs, roots, ws, _, hpos, hop, hf, hr, hopE⟩ => by
-        have e := cl.eq
-        rw [hr, hop] at e
-        obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, hres, -⟩ :=
-          BeamcProofs.RouteB.E2.one_op_applyMfaPacked_export_barrier hf e hopE
-        obtain ⟨_, _, -, -, hci⟩ := BeamcProofs.RouteB.Checker.MacroWindow.resolver_ops hres
-        have hfuncs : iF0.prog.funcs[g]? = some ((progF0 runtime D W).W g).mf.ops.val := by
-          rw [instanceOf_f0.funcs, List.getElem?_map, (A.acc g hg).mf]
-          exact congrArg (fun m => some m.ops.val) (A.mf g hg).symm
-        have hbad := noCallInd_f0 _ (List.mem_of_getElem? hfuncs) _
-          (List.mem_of_getElem? (by simpa [progF0, hpos] using hci))
-        simp [noCallInd] at hbad)) S.prims
+    (fun _ _ _ _ => applyLink_f0 names A S) S.prims
     (fun _ _ _ _ h => by rcases S.rt _ _ _ _ h with h | h | h | h | h | h | h | h | h | h | h <;> simp [h])
     (fun g hg => (owes_f0 A g hg).raw) s0 σ0 b
     (apart σ0.process.pid)

@@ -932,12 +932,13 @@ private theorem one_op_packed_export_not_admitted {p p' : mach_verify.segprod.Pr
     (by unfold mach_verify.segprod.THUNK_CALL_BIF_DIRECT at ht1; exact ht1)
   have v0 := BeamcProofs.RouteB.E2.u32_max_sub
     (by unfold mach_verify.segprod.THUNK_APPLY_MFA_PACKED at hf; exact hf)
-  split at h
-  · rename_i e
+  by_cases e : func = t1
+  · rw [if_pos e] at h
     exfalso; have hv : func.val = t1.val := congrArg UScalar.val e
     change func.val + 3 = 4294967295 at v0
     change t1.val + 4 = 4294967295 at v1
     omega
+  rw [if_neg e] at h
   rw [hf] at h
   try dsimp only at h
   obtain ⟨i1', hi1', h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -1347,6 +1348,7 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
       (by rw [hopE]; unfold mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_MUL; decide)
       (by rw [hopE]; unfold mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_CALL_DIRECT; decide)
       (by rw [hopE]; unfold BeamcProofs.CertCheck.CutWalk.IsFunArity mach_verify.segprod.B_CALL_APPLY certcheck_mach.path_check.B_PRIM; intro ⟨h, _⟩; exact absurd h (by decide))
+      (by intro h; rw [hopE] at h; unfold mach_verify.segprod.B_CALL_APPLY certcheck_mach.path_check.B_TAIL_APPLY at h; cases h)
       H.body seenA H.facts H.noNew F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap
       (by rw [eA]; exact al8) (by rw [eA]; exact hnc) hresE nn
       (argWord := fun q => if q = 0 then mv.bv else if q = 1 then fv.bv else xWord abiReal (R.T.st k.1) (q - 2))
@@ -2348,6 +2350,7 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
             (by rw [hopE2]; unfold mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_MUL; decide)
             (by rw [hopE2]; unfold mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_CALL_DIRECT; decide)
             (by rw [hopE2]; unfold BeamcProofs.CertCheck.CutWalk.IsFunArity mach_verify.segprod.B_CALL_APPLY certcheck_mach.path_check.B_PRIM; intro ⟨h, _⟩; exact absurd h (by decide))
+            (by intro h; rw [hopE2] at h; unfold mach_verify.segprod.B_CALL_APPLY certcheck_mach.path_check.B_TAIL_APPLY at h; cases h)
             H'.body seenA2 H'.facts H'.noNew F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap
             (by rw [eA]; exact al8) (by rw [eA]; exact hnc) hresE2 nn2
             (argWord := fun q => if q = 0 then mv2.bv else if q = 1 then fv2.bv else xWord abiReal (R.T.st k.1) (q - 2))

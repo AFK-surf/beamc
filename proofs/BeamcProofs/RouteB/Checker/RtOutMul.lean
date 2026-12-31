@@ -387,8 +387,11 @@ theorem mul_vals (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
   · exfalso
     have hsb : (P.X g).f.blocks.val[bu.val]? = some sb := by rw [h2s.hbu]; exact h2s.hsb
     rcases id hleft with ⟨m, fn, bargs, hterm⟩ | ⟨m, fn, bargs, hterm⟩ | ⟨fn, bargs, hterm⟩
-    · obtain ⟨_, _, _, _, hpb, -⟩ := BeamcProofs.SsaSym.Ext.src_term_bif hst hsb hterm
-      have e := hopOf hpb; rw [e] at ia; exact key_notAnyArith.2.1 ia
+    · obtain ⟨_, opb, _, _, _, hpb, -, -, hkind⟩ := BeamcProofs.SsaSym.Ext.src_term_bif hst hsb hterm
+      have e := hopOf hpb; rw [e] at ia
+      rcases hkind with ⟨rfl, -⟩ | ⟨rfl, -⟩
+      · exact key_notAnyArith.2.1 ia
+      · exact key_notAnyArith.2.2.2.2.2.2.2 ia
     · obtain ⟨-, _, _, _, _, _, _, _, -, -, -, hpb, -⟩ :=
         BeamcProofs.SsaSym.Ext.src_term_apply hst (fun _ h => by cases h) hsb hterm
       have e := hopOf hpb; rw [e] at ia; exact key_notAnyArith.2.2.2.2.2.2.2 ia

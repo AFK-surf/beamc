@@ -195,7 +195,8 @@ structure ResolverOk (P : WProg World) (st : Nat → MachEv.State World) (n : Na
   thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f →
     P.tbl.thunkOf f.val = some .applyMfaPacked
   noEntry : P.prog.funcAt P.prog.xret = none
-  xret : ∀ i, i < n → Resolved P st i → AtPacked P (st i) → (st (i + 1)).m.regs P.arch.retReg = P.prog.xret
+  xret : ∀ i, i < n → Resolved P st i → AtPacked P (st i) → ¬ AtTailResolver P (st i) →
+    (st (i + 1)).m.regs P.arch.retReg = P.prog.xret
 
 /-- **No segment has a step at a folded check** (`folded` of `absorbedAt_of`). -/
 theorem not_produced_of_fold {g : Nat} (T : TableOf P g) {s : MachEv.State World}
@@ -226,7 +227,8 @@ theorem indirect_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (h0 : s0.f
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f →
       P.tbl.thunkOf f.val = some .applyMfaPacked)
     (noEntry : P.prog.funcAt P.prog.xret = none)
-    (xr : ∀ j, i = j + 3 → Resolved P τ.st j → (τ.st (j + 1)).m.regs P.arch.retReg = P.prog.xret)
+    (xr : ∀ j, i = j + 3 → Resolved P τ.st j → ¬ AtTailResolver P (τ.st j) →
+      (τ.st (j + 1)).m.regs P.arch.retReg = P.prog.xret)
     {g : Nat} (T : TableOf P g) {ca : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} {q : Usize} {reg : U8}
     {k : U32} (hf : (τ.st i).func = g) (hp : (τ.st i).m.pc = ca.pos.val) (hr : ca.r = .Ok (.Goto q))
     (ok' : CallOk (P.W g).p0 ca) (hop : ca.op = .CallInd reg k) :
@@ -251,7 +253,14 @@ theorem indirect_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (h0 : s0.f
     simpa using ne
   have rs : Resolved P τ.st j :=
     ⟨⟨⟨_, by rw [f0, p0]; exact hcal, hcrs⟩, ca.pB.resolver_pos, p0, .inl (by rw [f0]; exact hres0)⟩, ne'⟩
-  have hx := xr j rfl rs
+  have ntail : ¬ BeamcProofs.RouteB.Checker.MacroBounds.AtTailResolver P (τ.st j) := by
+    rintro ⟨q', hq', ht'⟩
+    rw [f0] at ht'
+    obtain ⟨_, _, -, -, hfe, -⟩ := MacroWindow.tail_ops ht'
+    have hq : q'.val = ca.pB.resolver_pos.val := by rw [← hq', p0]
+    rw [hq, ← at_, o3] at hfe
+    cases hfe
+  have hx := xr j rfl rs ntail
   -- the resolver returns to the compare
   obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' (by rw [f0, p0]; exact hcal)
     (τ.step j (hin.le (by omega)))
@@ -294,7 +303,7 @@ theorem absorbed_inside (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (h0 : 
     (hin : InLen τ.len (i + 1)) (nb : ¬ B P τ.st (i + 1)) : AbsorbedAt P τ.st g i :=
   absorbedAt_of hin T.code T.below T.uniq
     (fun _ _ _ _ hf hp hr ok' hop => indirect_of hP h0 hz hin R.thunk R.noEntry
-      (fun j e rs => (nb (.inr (.inr (.inl ⟨j, rs, .inl (by omega)⟩)))).elim) T hf hp hr ok' hop)
+      (fun j e rs _ => (nb (.inr (.inr (.inl ⟨j, rs, .inl (by omega)⟩)))).elim) T hf hp hr ok' hop)
     (fun _ _ _ _ hf hp hr np ok' hop => not_produced_of_fold T hf hp hr np ok' hop)
 
 /-- **After a tail resolver's `FrameExit` / `TailJmpInd`** the run is at a boundary. -/

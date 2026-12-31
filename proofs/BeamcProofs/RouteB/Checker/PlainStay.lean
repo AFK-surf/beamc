@@ -181,8 +181,8 @@ theorem off_silent (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz : 
     obtain ⟨-, -, -, a, ha, h⟩ := tail_steps I hc (tailCall_of_tailRes t)
     rw [hstp] at ha
     cases ha
-    rcases h with ⟨-, _, _, _, h⟩ | ⟨h, -⟩ | ⟨-, h⟩
-    · rw [h] at hk
+    rcases h with ⟨-, _, _, _, _, -, -, heq⟩ | ⟨h, -⟩ | ⟨-, h⟩
+    · rw [heq] at hk
       simp at hk
     · exact h
     · rw [h] at hk

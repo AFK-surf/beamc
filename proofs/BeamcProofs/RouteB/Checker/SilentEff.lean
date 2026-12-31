@@ -156,7 +156,7 @@ theorem silent_kind (ne : NoErr (W.C ci)) : SilentAt c j := by
   · obtain ⟨-, -, -, x, hx, h⟩ := tail_steps I hc (tailCall_of_tailRes nt)
     rw [ha] at hx
     cases hx
-    rcases h with ⟨-, _, _, _, h⟩ | ⟨h, -⟩ | ⟨-, h⟩
+    rcases h with ⟨-, _, _, _, _, -, -, h⟩ | ⟨h, -⟩ | ⟨-, h⟩
     · rw [h] at hk; exact hk.elim
     · exact .tail nt h
     · rw [h] at hk; exact hk.elim

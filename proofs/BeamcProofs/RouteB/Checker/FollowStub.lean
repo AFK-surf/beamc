@@ -103,6 +103,7 @@ structure SoFar (σ0 : State World) (τ : Traj (edgeW P mabi) s0) : Prop where
   mem : ∀ n, InLen τ.len n → MemRun τ n
   /-- `ResolverOk.xret`. -/
   xret : ∀ i, InLen τ.len (i + 1) → Resolved P τ.st i → AtPacked P (τ.st i) →
+    RunBounds.XretResolver P (τ.st i) →
     (τ.st (i + 1)).m.regs P.arch.retReg = P.prog.xret
   stub : StubOps τ
   before : ∀ n (hn : InLen τ.len (n + 1)), FollowedTo σ0 (upto τ n (hn.le (Nat.le_succ n))) n
@@ -151,7 +152,7 @@ structure RunsOwe (P : WProg World) (mabi : MachEv.Abi) (row : MachEv.AbiRow) (�
   /-- `ResolverOk.xret`, at the next step. -/
   xret : ∀ (τ : Traj (edgeW P mabi) s0) n (hn : InLen τ.len (n + 1)), SoFar σ0 (upto τ n (hn.le (Nat.le_succ n))) →
     FollowedTo σ0 (upto τ n (hn.le (Nat.le_succ n))) n → Resolved P τ.st n → AtPacked P (τ.st n) →
-    (τ.st (n + 1)).m.regs P.arch.retReg = P.prog.xret
+    RunBounds.XretResolver P (τ.st n) → (τ.st (n + 1)).m.regs P.arch.retReg = P.prog.xret
   /-- T6: a position inside the stub of the branch at `i`, which is in no stub, is at one of the stub's ops. -/
   inside : ∀ (τ : Traj (edgeW P mabi) s0) i j sb, InLen τ.len j → InStubAt P τ.st i j sb → ¬ InStub P τ.st i →
     GoesOnAt (P.W (τ.st i).func).mf.ops.val (τ.st i).m.pc sb.back →
@@ -244,7 +245,7 @@ theorem owesSo (τ : Traj (edgeW P mabi) s0) (H : SoFar σ0 τ) {n : Nat} (hin :
   have S0 : ProgStat P mabi row sigs := S P.cm P.ma P.pw
   obtain ⟨_, _, _, _, init, -⟩ := b.boot
   exact EmptyMoved.boundaryOwes_empty S0.prod _ rfl rfl rfl rfl init.2.2.1 init.2.1 hin
-    ⟨S0.thunk, S0.xret, fun i hi hr hk => H.xret i (hin.le hi) hr hk⟩ S0.facts (fun g hg => (S0.fn g hg).table)
+    ⟨S0.thunk, S0.xret, fun i hi hr hk nt => H.xret i (hin.le hi) hr hk (Or.inl nt)⟩ S0.facts (fun g hg => (S0.fn g hg).table)
     fun k hk hb np _ => noStub_boundary S0.prod (hin.le hk) (fun m hm hs => H.stub m (hin.le (hm.trans hk)) hs) hb np
 
 include R0 S ulens hne hX hcert b O in

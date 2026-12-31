@@ -163,7 +163,7 @@ theorem gc_op (S : StepTo W ci s y y' a c) (I : Inv W.mf W.sigs W.atoms W.p0 s.s
     obtain ⟨-, -, -, a', ha', h⟩ := tail_steps I S.call (c := c) ⟨hr, ho⟩
     rw [S.at_] at ha'
     cases ha'
-    rcases h with ⟨-, _, _, _, h⟩ | ⟨-, h⟩ | ⟨-, h⟩ <;> cases hk.symm.trans h
+    rcases h with ⟨-, _, _, _, _, -, -, h⟩ | ⟨-, h⟩ | ⟨-, h⟩ <;> cases hk.symm.trans h
 
 open BeamcProofs.CertCheck.SegprodBifCmp in
 /-- **A `B_BIFCMP` step's runtime call is the term comparison.** -/

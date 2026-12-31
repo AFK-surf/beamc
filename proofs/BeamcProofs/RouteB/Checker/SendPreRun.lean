@@ -99,7 +99,8 @@ theorem send_vals (F : FnFacts P g) (S : FnStat P mabi sigs g)
         rintro ⟨ho, -⟩
         rw [hopE.trans four] at ho
         unfold certcheck_mach.path_check.B_PRIM at ho
-        exact absurd ho (by decide)) hb hseen fa nnv
+        exact absurd ho (by decide))
+      (fun e => absurd (e.symm.trans (hopE.trans four)) (by unfold certcheck_mach.path_check.B_TAIL_APPLY; decide)) hb hseen fa nnv
       S.call.lk S.call.lf S.call.stat S.call.small S.edge.wf S.edge.heap (by rw [arch]; exact al8) (by rw [arch]; exact hnc) hres nn
       (argWord := fun j => P.arch.arg s.m (1 + j))
       (fun coh e1 e2 => send_words h1 h2 r1 r2 hxs hri hres nn fa.1 (gr.1.trans grown)

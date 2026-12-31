@@ -256,6 +256,7 @@ theorem progStat (A : ProgData low machProg certs sigs env src none D W) (cm ma 
 theorem bifLink (pid : EntityId) (apart : env.runtime.F0FetchApart pid low.atom_table.val) :
     BifLink (P D W) low.atom_table.val pid where
   atoms := fun _ => rfl
+  rtNames := rfl
   exports := fun _ _ _ h => absurd h not_f0Builtin
   notApply := fun _ _ _ h => absurd h not_f0Builtin
   apart := apart
@@ -295,7 +296,8 @@ theorem runsOwe (A : ProgData low machProg certs sigs env src none D W) (s0 : Ma
             rw [List.getElem?_map, (A.acc g hg).mf]
             exact congrArg (fun m => some m.ops.val) (A.mf g hg).symm
           simp [MachEv.Prog.opAt, hf, hmf]
-        rcases ops_cases hopAt with e | e <;> cases e))
+        rcases ops_cases hopAt with e | e <;> cases e)
+      (fun _ _ _ _ h => by rcases ops_cases h with e | e <;> cases e))
     (CutPrim.primOk_of_none (progStat A (runData prog).cm (runData prog).ma (runData prog).pw)
       fun _ _ _ h => by rcases ops_cases h with e | e <;> cases e)
     (fun _ _ _ _ h => by rcases ops_cases h with e | e <;> cases e)

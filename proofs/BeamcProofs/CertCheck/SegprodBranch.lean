@@ -914,6 +914,48 @@ private theorem packed_export_call_p_nb {p p' : mach_verify.segprod.Prod} {mf : 
     obtain ⟨rfl, rfl, -⟩ := e
     exact ⟨rfl, fun k ws hk => absurd hk (from_residual_ne hr1 _)⟩
 
+private theorem tail_ret_new_nb {p2 p' : mach_verify.segprod.Prod}
+    {ar3 ar' : XA} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first1 first' val1 prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {r0 : U32}
+    (h : (do
+      let n1 ← certcheck_mach.in_reg r0
+      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+      let v2 ← mach_verify.segprod.one v1
+      let (r2, p3) ← mach_verify.segprod.push_end p2 (opt_verify.seg.SegEnd.Return v2)
+      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+      match cf2 with
+      | core.ops.control_flow.ControlFlow.Continue val2 =>
+        let (p4, first2) ← mach_verify.segprod.link p3 first1 val1 val2
+        ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4, ar4, sp, onPath, first2, val1, sub)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r3 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          mach_verify.segprod.Op (core.convert.FromSame U16) residual
+        ok (r3, p3, ar4, sp, onPath, first1, val1, sub)) =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    New NotBr p2 p' ∧ StepNB r := by
+  rw [bind_eq_ok] at h; obtain ⟨n1, -, h⟩ := h
+  rw [bind_eq_ok] at h; obtain ⟨⟨v1, ar4⟩, -, h⟩ := h
+  simp only [uncurry_eq] at h
+  rw [bind_eq_ok] at h; obtain ⟨v2, -, h⟩ := h
+  rw [bind_eq_ok] at h; obtain ⟨⟨r2, p3⟩, hp3, h⟩ := h
+  simp only [uncurry_eq] at h
+  rw [bind_eq_ok] at h; obtain ⟨cf2, -, h⟩ := h
+  cases cf2 with
+  | Continue val2 =>
+    rw [bind_eq_ok] at h; obtain ⟨⟨p4, first2⟩, hp4, h⟩ := h
+    simp only [uncurry_eq] at h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl, -⟩ := e
+    exact ⟨(push_end_new hp3).trans (link_new hp4), fun _ _ hk => by cases hk⟩
+  | Break res =>
+    rw [bind_eq_ok] at h; obtain ⟨r3, hr3, h⟩ := h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl, -⟩ := e
+    exact ⟨push_end_new hp3, fun _ _ hk => absurd hk (from_residual_ne hr3 _)⟩
+
 set_option maxHeartbeats 3000000 in
 theorem one_op_new_CallFunc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
@@ -925,17 +967,182 @@ theorem one_op_new_CallFunc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Ma
     New (OpQ ar ar' (.CallFunc x0 x1)) p p' ∧ StepNB r := by
   unfold mach_verify.segprod.one_op at h
   simp only at h
-  constructor
-  · show New NotBr p p'
-    new_auto
-    · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
-      have hp := (packed_export_call_p_nb (r := x.1) (p' := x.2.1) (ar' := x.2.2) hx).1
-      rw [e.2.1.symm.trans hp]
-      exact New.of_len (Ext.resolvedPos _ _ _) rfl
-  · nb_auto
-    · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
-      rw [← e.1]
-      exact (packed_export_call_p_nb (r := x.1) (p' := x.2.1) (ar' := x.2.2) hx).2
+  rw [bind_eq_ok] at h
+  obtain ⟨t1, -, h⟩ := h
+  by_cases h1 : x0 = t1
+  · rw [if_pos h1] at h
+    exact ⟨by show New NotBr p p'; new_auto, by nb_auto⟩
+  · rw [if_neg h1] at h
+    rw [bind_eq_ok] at h
+    obtain ⟨t2, -, h⟩ := h
+    by_cases h2 : x0 = t2
+    · rw [if_pos h2] at h
+      rw [bind_eq_ok] at h; obtain ⟨i2, -, h⟩ := h
+      rw [bind_eq_ok] at h; obtain ⟨o, -, h⟩ := h
+      cases o with
+      | none =>
+        dsimp only at h
+        exact ⟨by show New NotBr p p'; new_auto, by nb_auto⟩
+      | some k =>
+        dsimp only at h
+        rw [bind_eq_ok] at h; obtain ⟨i3, -, h⟩ := h
+        rw [bind_eq_ok] at h; obtain ⟨m, -, h⟩ := h
+        rw [bind_eq_ok] at h; obtain ⟨i4, -, h⟩ := h
+        rw [bind_eq_ok] at h; obtain ⟨i5, -, h⟩ := h
+        rw [bind_eq_ok] at h; obtain ⟨f, -, h⟩ := h
+        rw [bind_eq_ok] at h; obtain ⟨i6, -, h⟩ := h
+        rw [bind_eq_ok] at h; obtain ⟨i7, -, h⟩ := h
+        rw [bind_eq_ok] at h; obtain ⟨n, -, h⟩ := h
+        rw [bind_eq_ok] at h; obtain ⟨b, -, h⟩ := h
+        cases b
+        · rw [if_neg Bool.false_ne_true] at h
+          constructor
+          · show New NotBr p p'; new_auto
+            · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+              have hp := (packed_export_call_p_nb (r := x.1) (p' := x.2.1) (ar' := x.2.2) hx).1
+              rw [e.2.1.symm.trans hp]
+              exact New.of_len (Ext.resolvedPos _ _ _) rfl
+          · nb_auto
+            · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+              rw [← e.1]
+              exact (packed_export_call_p_nb (r := x.1) (p' := x.2.1) (ar' := x.2.2) hx).2
+        · rw [if_pos rfl] at h
+          rw [bind_eq_ok] at h; obtain ⟨i8, -, h⟩ := h
+          rw [bind_eq_ok] at h; obtain ⟨b1, -, h⟩ := h
+          cases b1
+          · rw [if_neg Bool.false_ne_true] at h
+            exact ⟨by show New NotBr p p'; new_auto, by nb_auto⟩
+          · rw [if_pos rfl] at h
+            rw [bind_eq_ok] at h; obtain ⟨i9, -, h⟩ := h
+            rw [bind_eq_ok] at h; obtain ⟨r0, -, h⟩ := h
+            rw [bind_eq_ok] at h; obtain ⟨s, -, h⟩ := h
+            rw [bind_eq_ok] at h; obtain ⟨⟨ws, ar1⟩, -, h⟩ := h
+            try simp only [uncurry_eq] at h
+            rw [bind_eq_ok] at h; obtain ⟨⟨roots, ar2⟩, -, h⟩ := h
+            try simp only [uncurry_eq] at h
+            rw [bind_eq_ok] at h; obtain ⟨b2, -, h⟩ := h
+            cases b2
+            · rw [if_neg Bool.false_ne_true] at h
+              rw [bind_eq_ok] at h; obtain ⟨b3, -, h⟩ := h
+              cases b3
+              · rw [if_neg Bool.false_ne_true] at h
+                exact ⟨by show New NotBr p p'; new_auto, by nb_auto⟩
+              · rw [if_pos rfl] at h
+                rw [bind_eq_ok] at h; obtain ⟨⟨r_x, ar3⟩, -, h⟩ := h
+                simp only [uncurry_eq] at h
+                rw [bind_eq_ok] at h; obtain ⟨cf, -, h⟩ := h
+                cases cf with
+                | Break res =>
+                  rw [bind_eq_ok] at h; obtain ⟨r1, hr1, h⟩ := h
+                  have e := Result.ok_injective h
+                  simp only [Prod.mk.injEq] at e
+                  obtain ⟨rfl, rfl, -⟩ := e
+                  exact ⟨New.of_len (Ext.resolvedPos _ _ _) rfl,
+                    fun _ _ hk => absurd hk (from_residual_ne hr1 _)⟩
+                | Continue val =>
+                  rw [bind_eq_ok] at h; obtain ⟨i10, -, h⟩ := h
+                  rw [bind_eq_ok] at h; obtain ⟨i11, -, h⟩ := h
+                  rw [bind_eq_ok] at h; obtain ⟨v, -, h⟩ := h
+                  rw [bind_eq_ok] at h; obtain ⟨⟨r1, p1⟩, hp1, h⟩ := h
+                  simp only [uncurry_eq] at h
+                  have hnp1 : New NotBr p p1 :=
+                    (New.of_len (Ext.resolvedPos _ _ _) rfl).trans (push_step_new hp1 trivial)
+                  rw [bind_eq_ok] at h; obtain ⟨cf1, -, h⟩ := h
+                  cases cf1 with
+                  | Break res =>
+                    rw [bind_eq_ok] at h; obtain ⟨r2, hr2, h⟩ := h
+                    have e := Result.ok_injective h
+                    simp only [Prod.mk.injEq] at e
+                    obtain ⟨rfl, rfl, -⟩ := e
+                    exact ⟨hnp1, fun _ _ hk => absurd hk (from_residual_ne hr2 _)⟩
+                  | Continue val1 =>
+                    rw [bind_eq_ok] at h; obtain ⟨⟨p2, first1⟩, hp2, h⟩ := h
+                    simp only [uncurry_eq] at h
+                    have hnp2 : New NotBr p p2 := hnp1.trans (link_new hp2)
+                    rw [bind_eq_ok] at h; obtain ⟨mo, -, h⟩ := h
+                    cases mo <;> dsimp only at h
+                    case FrameExit frame =>
+                      rw [bind_eq_ok] at h; obtain ⟨i12, -, h⟩ := h
+                      rw [bind_eq_ok] at h; obtain ⟨⟨ws1, ar4⟩, -, h⟩ := h
+                      simp only [uncurry_eq] at h
+                      rw [bind_eq_ok] at h; obtain ⟨⟨r2, p3⟩, hp3, h⟩ := h
+                      simp only [uncurry_eq] at h
+                      rw [bind_eq_ok] at h; obtain ⟨cf2, -, h⟩ := h
+                      cases cf2 with
+                      | Continue val2 =>
+                        rw [bind_eq_ok] at h; obtain ⟨⟨p4, first2⟩, hp4, h⟩ := h
+                        simp only [uncurry_eq] at h
+                        obtain ⟨hn, hb⟩ := tail_ret_new_nb h
+                        exact ⟨hnp2.trans ((push_step_new hp3 trivial).trans ((link_new hp4).trans hn)), hb⟩
+                      | Break res2 =>
+                        rw [bind_eq_ok] at h; obtain ⟨r3, hr3, h⟩ := h
+                        have e := Result.ok_injective h
+                        simp only [Prod.mk.injEq] at e
+                        obtain ⟨rfl, rfl, -⟩ := e
+                        exact ⟨hnp2.trans (push_step_new hp3 trivial),
+                          fun _ _ hk => absurd hk (from_residual_ne hr3 _)⟩
+                    all_goals
+                      obtain ⟨hn, hb⟩ := tail_ret_new_nb h
+                      exact ⟨hnp2.trans hn, hb⟩
+            · rw [if_pos rfl] at h
+              rw [bind_eq_ok] at h; obtain ⟨⟨r_x, ar3⟩, -, h⟩ := h
+              simp only [uncurry_eq] at h
+              rw [bind_eq_ok] at h; obtain ⟨cf, -, h⟩ := h
+              cases cf with
+              | Break res =>
+                rw [bind_eq_ok] at h; obtain ⟨r1, hr1, h⟩ := h
+                have e := Result.ok_injective h
+                simp only [Prod.mk.injEq] at e
+                obtain ⟨rfl, rfl, -⟩ := e
+                exact ⟨New.of_len (Ext.resolvedPos _ _ _) rfl,
+                  fun _ _ hk => absurd hk (from_residual_ne hr1 _)⟩
+              | Continue val =>
+                rw [bind_eq_ok] at h; obtain ⟨i10, -, h⟩ := h
+                rw [bind_eq_ok] at h; obtain ⟨i11, -, h⟩ := h
+                rw [bind_eq_ok] at h; obtain ⟨v, -, h⟩ := h
+                rw [bind_eq_ok] at h; obtain ⟨⟨r1, p1⟩, hp1, h⟩ := h
+                simp only [uncurry_eq] at h
+                have hnp1 : New NotBr p p1 :=
+                  (New.of_len (Ext.resolvedPos _ _ _) rfl).trans (push_step_new hp1 trivial)
+                rw [bind_eq_ok] at h; obtain ⟨cf1, -, h⟩ := h
+                cases cf1 with
+                | Break res =>
+                  rw [bind_eq_ok] at h; obtain ⟨r2, hr2, h⟩ := h
+                  have e := Result.ok_injective h
+                  simp only [Prod.mk.injEq] at e
+                  obtain ⟨rfl, rfl, -⟩ := e
+                  exact ⟨hnp1, fun _ _ hk => absurd hk (from_residual_ne hr2 _)⟩
+                | Continue val1 =>
+                  rw [bind_eq_ok] at h; obtain ⟨⟨p2, first1⟩, hp2, h⟩ := h
+                  simp only [uncurry_eq] at h
+                  have hnp2 : New NotBr p p2 := hnp1.trans (link_new hp2)
+                  rw [bind_eq_ok] at h; obtain ⟨mo, -, h⟩ := h
+                  cases mo <;> dsimp only at h
+                  case FrameExit frame =>
+                    rw [bind_eq_ok] at h; obtain ⟨i12, -, h⟩ := h
+                    rw [bind_eq_ok] at h; obtain ⟨⟨ws1, ar4⟩, -, h⟩ := h
+                    simp only [uncurry_eq] at h
+                    rw [bind_eq_ok] at h; obtain ⟨⟨r2, p3⟩, hp3, h⟩ := h
+                    simp only [uncurry_eq] at h
+                    rw [bind_eq_ok] at h; obtain ⟨cf2, -, h⟩ := h
+                    cases cf2 with
+                    | Continue val2 =>
+                      rw [bind_eq_ok] at h; obtain ⟨⟨p4, first2⟩, hp4, h⟩ := h
+                      simp only [uncurry_eq] at h
+                      obtain ⟨hn, hb⟩ := tail_ret_new_nb h
+                      exact ⟨hnp2.trans ((push_step_new hp3 trivial).trans ((link_new hp4).trans hn)), hb⟩
+                    | Break res2 =>
+                      rw [bind_eq_ok] at h; obtain ⟨r3, hr3, h⟩ := h
+                      have e := Result.ok_injective h
+                      simp only [Prod.mk.injEq] at e
+                      obtain ⟨rfl, rfl, -⟩ := e
+                      exact ⟨hnp2.trans (push_step_new hp3 trivial),
+                        fun _ _ hk => absurd hk (from_residual_ne hr3 _)⟩
+                  all_goals
+                    obtain ⟨hn, hb⟩ := tail_ret_new_nb h
+                    exact ⟨hnp2.trans hn, hb⟩
+    · rw [if_neg h2] at h
+      exact ⟨by show New NotBr p p'; new_auto, by nb_auto⟩
 
 set_option maxHeartbeats 3000000 in
 theorem one_op_new_CallRt {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}

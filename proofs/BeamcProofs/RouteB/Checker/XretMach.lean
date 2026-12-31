@@ -118,8 +118,8 @@ theorem tailRes_end {W : SegCalls} {ci : Usize} {steps : List SymStep}
   obtain ⟨-, -, -, a0, ha0, hj⟩ := tail_steps I hc (tailCall_of_tailRes tl)
   rw [ha] at ha0
   cases ha0
-  rcases hj with ⟨-, _, _, _, e⟩ | ⟨-, e⟩ | ⟨h, -⟩
-  · rw [hE] at e; cases e
+  rcases hj with ⟨-, _, _, _, _, -, -, heq⟩ | ⟨-, e⟩ | ⟨h, -⟩
+  · rw [hE] at heq; cases heq
   · rw [hE] at e; cases e
   · exact h
 

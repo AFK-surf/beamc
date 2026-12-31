@@ -5,6 +5,7 @@ import BeamcProofs.RouteB.Checker.EdgeArm
 import BeamcProofs.RouteB.Checker.EmptySel
 import BeamcProofs.RouteB.Checker.EndKind
 import BeamcProofs.RouteB.Checker.RetMach
+import BeamcProofs.RouteB.Checker.RunBounds
 import BeamcProofs.RouteB.Checker.StepArm
 import BeamcProofs.RouteB.Checker.TailApplyLeft
 import BeamcProofs.RouteB.Checker.XretMach
@@ -228,6 +229,8 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
     (hs : Stacked P mabi R (StackR P mabi R row) eC ks σs k)
     (xr : (R.T.st k.1).func = g → ∀ cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms, CallOk (P.W g).p0 cl →
       TailRes (P.W g) cl → ∀ {f n : U32}, cl.op = .CallFunc f n → (R.T.st k.1).m.pc = cl.pos.val + 4 →
+      (∃ (ci : Usize) (j : Nat), ci.val < (P.X g).segs.val.length ∧ (P.W g).C ci j = some cl ∧
+        RunBounds.TailBif P g cl) →
         (R.T.st k.1).m.regs cl.pB.ri.cret.val = P.prog.xret)
     (vsafe : RetSafe P R) (one : (P.X g).f.ret_types.val = [.Term]) :
     RetGoal P mabi R (StackR P mabi R row) σs k ev k' := by
@@ -248,14 +251,9 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
           (T.noErr ci H.hs) (sf ci H.hs) tl hf H.tgt H.run H.here H.call (by omega) src)).elim
       · obtain ⟨_, _, _, -, -, -, -, -, src, -⟩ := H.body
         replace src := BeamcProofs.CertCheck.CutWalk.srcPart_of_stop R0 H.tgt H.hpc H.hs H.iter (.inl ⟨_, _, rfl⟩) src
-        obtain ⟨bar, hb, ho⟩ := TailApplyLeft.tail_lastBar R0 gcG H.path.2.1 H.path.2.2.1 H.hpc H.hs (T.inv ci H.hs)
-          (T.noErr ci H.hs) (sf ci H.hs) tl _ _ _ _ _ H.tgt H.run H.here H.call (by omega)
-        have ho' : bar.op = certcheck_mach.path_check.B_TAIL_FUN := by
-          rw [ho, hf]
-          show mach_verify.segprod.B_TAIL_FUN = _
-          unfold mach_verify.segprod.B_TAIL_FUN certcheck_mach.path_check.B_TAIL_FUN
-          rfl
-        exact (H.none hno (BeamcProofs.CertCheck.CutWalk.tailBar_left R0 H.path.2.1 H.tgt H.run hb (Or.inr ho') src)).elim
+        obtain ⟨bar, hb, ho', himm⟩ := TailApplyLeft.tailFun_bar R0 gcG H.path.2.1 H.path.2.2.1 H.hpc H.hs (T.inv ci H.hs)
+          (T.noErr ci H.hs) (sf ci H.hs) tl hf H.tgt H.run H.here H.call (by omega)
+        exact (H.none hno (BeamcProofs.CertCheck.CutWalk.tailBar_left R0 H.path.2.1 H.tgt H.run hb (Or.inr ho') himm src)).elim
     have nop : ∀ {o : beamc_core.mach.MachOp}, cl.op = o → o ≠ .CallFunc f n → False :=
       fun h hn => hn (h.symm.trans hf)
     have he : k.2 = R.E k.1 := StepArm.macro_at fn hRB hC hE abs hg CL stubB sf trav hop hI ep H.path H.here H.call
@@ -269,7 +267,19 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
       (by rw [e1]; exact al8) (by rw [e1]; exact hnc) (T.inv ci H.hs) en no (pre _ _ _ _ _ _ _ H.path.2.1 H.tgt) H.pos H.call tl last
       (by rw [e1]; exact rets0 _ _ _ H.call) S.wf (rets_le rc) (by rw [e1]; exact A.csrs)
     have hpc4 := (BeamcProofs.CertCheck.XretVals.xret_at H.pos H.call tl last).1
-    have hx := xr hfn cl ((T.inv ci H.hs).ok _ _ H.call) tl hf hpc4
+    have hsplit : RunBounds.TailBif P g cl := by
+      obtain ⟨_, _, _, -, -, -, -, -, src, -⟩ := H.body
+      replace src := BeamcProofs.CertCheck.CutWalk.srcPart_of_stop R0 H.tgt H.hpc H.hs H.iter (.inl ⟨_, _, rfl⟩) src
+      have htf : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f := by
+        rcases tl.2.1 with ⟨f0, k0, ht, h⟩ | ⟨k0, h⟩ | ⟨k0, h⟩
+        · rw [hf] at h; cases h; exact ht
+        · rw [hf] at h; cases h
+        · rw [hf] at h; cases h
+      rcases TailApplyLeft.callFunc_tail_split R0 gcG H.path.2.1 H.path.2.2.1 H.hpc H.hs (T.inv ci H.hs)
+          (T.noErr ci H.hs) (sf ci H.hs) tl htf hf H.tgt H.run H.here H.call (by omega) src with hbif | ⟨hleft, -⟩
+      · exact hbif
+      · exact (H.none hno hleft).elim
+    have hx := xr hfn cl ((T.inv ci H.hs).ok _ _ H.call) tl hf hpc4 ⟨ci, _, H.hs, H.call, hsplit⟩
     rw [BeamcProofs.CertCheck.CutWalk.tailResult_xret (X := P.X g) (σ := R.T.st k.1) (by
       rw [e1, e2, ← cret, ← ((T.inv ci H.hs).lp _ _ H.call).2.ri]
       exact hx), e1, e2, mb] at hv

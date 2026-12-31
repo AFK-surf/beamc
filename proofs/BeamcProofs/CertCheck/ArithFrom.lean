@@ -124,11 +124,13 @@ theorem step_func_bar {func k : U32}
   unfold mach_verify.segprod.one_op at h
   dsimp only at h
   obtain ⟨t1, ht1, h⟩ := (bind_eq_ok _ _ _).mp h
-  split at h
-  · rename_i e; subst e; exact hb ht1
+  by_cases e1 : func = t1
+  · subst e1; exact hb ht1
+  simp only [e1, ↓reduceIte] at h
   obtain ⟨t2, ht2, h⟩ := (bind_eq_ok _ _ _).mp h
-  split at h
-  · rename_i e; subst e; exact hm ht2
+  by_cases e2 : func = t2
+  · subst e2; exact hm ht2
+  simp only [e2, ↓reduceIte] at h
   split at h
   · simp at h
   · rename_i hge

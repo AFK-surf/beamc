@@ -839,11 +839,7 @@ theorem src_term_edge {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     exfalso
     bad_if (arm != 0#u32) as c1 in h6
     bindv h6 as b2 with hb2
-    cases c2 : b2
-    · have e := Result.ok_injective (iteB_f c2 h6); simp at e
-    replace h6 := iteB_t c2 h6
-    bindv h6 as imm1 with himm1
-    bindv h6 as v with hv
+    bindv h6 as ⟨op1, imm1, v1⟩ with hpair
     bindv h6 as ⟨paired, ar2, ps1, w1⟩ with hpb
     bad_if ar2.overflow as c3 in h6
     cases paired with
