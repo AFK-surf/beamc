@@ -348,7 +348,79 @@ bif_direct_rows8() ->
     receive {sf_length, V} -> ok end,
     exit(V, kill),
     Why = receive {'DOWN', VMon, process, V, E} -> E end,
+    %% large-key / wide-term builtins that yield mid-call (pre-built outside few_reductions so
+    %% reds_left is still low when the target builtin is entered)
+    WA = 1 bsl id(1000000),
+    WB = 1 bsl id(1000000),
+    WM = maps:from_list([{WA, 1}]),
+    WBin = binary:copy(<<"a">>, id(100000)),
+    WTab = ets_new_tail(id(sf_bd_take), [set, public]),
+    true = ets_insert_tail(WTab, {WA, 1}),
+    WFs = [fun() -> cmp_eq_tail(WA, WB) end,
+           fun() -> cmp_ne_tail(WA, WB) end,
+           fun() -> cmp_same_tail(WA, WB) end,
+           fun() -> cmp_other_tail(WA, WB) end,
+           fun() -> cmp_lt_tail(WA, WB) end,
+           fun() -> cmp_le_tail(WA, WB) end,
+           fun() -> cmp_gt_tail(WA, WB) end,
+           fun() -> cmp_ge_tail(WA, WB) end,
+           fun() -> is_integer(cmp_max_tail(WA, WB)) end,
+           fun() -> is_integer(cmp_min_tail(WA, WB)) end,
+           fun() -> cmp_term_tail(WA, WB) end,
+           fun() -> maps_get_tail(WB, WM) end,
+           fun() -> map_get_tail(WB, WM) end,
+           fun() -> maps_find_tail(WB, WM) end,
+           fun() -> maps_is_key_tail(WB, WM) end,
+           fun() -> is_map_key_tail(WB, WM) end,
+           fun() -> map_size(maps_put_tail(WB, 2, WM)) end,
+           fun() -> map_size(maps_update_tail(WB, 2, WM)) end,
+           fun() -> element(1, maps_take_tail(WB, WM)) end,
+           fun() -> map_size(maps_remove_tail(WB, WM)) end,
+           fun() -> display_tail(WA) end,
+           fun() -> is_integer(system_time_tail(WA)) end,
+           fun() -> bin_is_7bit_tail(WBin) end,
+           fun() -> length(batch_take(WTab, WB)) end],
+    [true, false, true, false, false, true, false, true, true, true, 0,
+     1, 1, {ok, 1}, true, true, 1, 1, 1, 0,
+     true, true, true, 1] = [few_reductions(F) || F <- WFs],
+    ets:delete(WTab),
+    %% ets:info/2 yields only on Busy: hammer it without yielding against two ordered_set batches
+    IT = ets_new_tail(id(sf_bd_info), [ordered_set, public]),
+    IRows = [{I, I} || I <- mk(32768, [])],
+    {IP, IMon} = spawn_monitor(fun() -> Me ! {ready, self()}, info_busy_loop(IT) end),
+    receive {ready, IP} -> ok end,
+    true = ets_insert_tail(IT, IRows),
+    true = ets_insert_tail(IT, [{I + 32768, I} || I <- mk(32768, [])]),
+    IP ! done,
+    receive {'DOWN', IMon, process, IP, normal} -> ok end,
+    ets:delete(IT),
     {bif_direct_rows8, Alone, N, Why}.
+cmp_eq_tail(A, B) -> erlang:'=='(A, B).
+cmp_ne_tail(A, B) -> erlang:'/='(A, B).
+cmp_same_tail(A, B) -> erlang:'=:='(A, B).
+cmp_other_tail(A, B) -> erlang:'=/='(A, B).
+cmp_lt_tail(A, B) -> erlang:'<'(A, B).
+cmp_le_tail(A, B) -> erlang:'=<'(A, B).
+cmp_gt_tail(A, B) -> erlang:'>'(A, B).
+cmp_ge_tail(A, B) -> erlang:'>='(A, B).
+cmp_max_tail(A, B) -> erlang:max(A, B).
+cmp_min_tail(A, B) -> erlang:min(A, B).
+cmp_term_tail(A, B) -> erts_internal:cmp_term(A, B).
+maps_get_tail(K, M) -> maps:get(K, M).
+map_get_tail(K, M) -> erlang:map_get(K, M).
+maps_find_tail(K, M) -> maps:find(K, M).
+maps_is_key_tail(K, M) -> maps:is_key(K, M).
+is_map_key_tail(K, M) -> erlang:is_map_key(K, M).
+maps_put_tail(K, V, M) -> maps:put(K, V, M).
+maps_update_tail(K, V, M) -> maps:update(K, V, M).
+maps_take_tail(K, M) -> maps:take(K, M).
+display_tail(X) -> erlang:display(X).
+info_busy_loop(T) ->
+    receive done -> ok
+    after 0 ->
+        true = is_integer(batch_info(T, size)),
+        info_busy_loop(T)
+    end.
 %% a slice is 4,000 reductions; 100 are about 1,600 elements
 few_reductions(F) ->
     erlang:yield(),
