@@ -2153,6 +2153,17 @@ theorem serialize_prim_notAdm {op : ssa.PrimOp} (out : alloc.vec.Vec Std.U8)
   case MapPutExact => exact absurd rfl h13
   case GetException => exact absurd rfl h18
   case ReRaise => exact absurd rfl h22
+  case FloatArith fo =>
+    clear h8 h11 h12 h13 h18 h22
+    cases fo <;>
+    · dsimp only
+      try simp only [Std.bind_ok]
+      repeat' first
+        | with_reducible refine notAdm_ok ?_ ?_ ?_ ?_ ?_ ?_
+        | (simp only [Std.bind_ok]; with_reducible refine notAdm_ok ?_ ?_ ?_ ?_ ?_ ?_)
+        | with_reducible refine notAdm_bind fun _ => ?_
+        | dsimp only
+      all_goals simp [BeamcCore.CertCheck.ssa.PRIM_FLOAT_ARITH, BeamcCore.CertCheck.ssa.PRIM_OP_CORE_ONLY]
   all_goals
     clear h8 h11 h12 h13 h18 h22
     dsimp only
