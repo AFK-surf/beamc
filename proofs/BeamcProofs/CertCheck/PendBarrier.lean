@@ -290,7 +290,7 @@ theorem res_at (gcG : GcGrows) (R : Reads) {X : CutCtx World} {pi ci : Std.Usize
 private theorem postEv_empty (f : BeamcCore.Opt.ssa.SsaFunction)
     (ar2 : Arena) (st st2 : MState) (ev : certcheck_mach.Ev) :
     BeamcProofs.CertCheck.SrcMustFacts.postEv f (alloc.vec.Vec.deref (alloc.vec.Vec.new _))
-      ar2 st st2 ev st2 := by
+      (alloc.vec.Vec.deref (alloc.vec.Vec.new _)) ar2 st st2 ev st2 := by
   have ⟨ts, hts⟩ : ∃ ts, certcheck_mach.path_check.ev_barrier_step ev = ok ts := by
     cases ev <;> exact ⟨_, rfl⟩
   refine ⟨ts, hts, ?_⟩

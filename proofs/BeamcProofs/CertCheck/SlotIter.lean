@@ -470,21 +470,23 @@ theorem event_nobad {y : WState} {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
 /-- **From one running state to the next**: one iteration, and the event it stopped at, if it did. -/
 inductive Next (s : opt_verify.seg.Segment) (choices : Slice Std.U32)
     (f : BeamcCore.Opt.ssa.SsaFunction)
-    (bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)) :
+    (bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize))
+    (smf_allow : Slice Bool) :
     WState → certcheck_mach.path_check.P → WState → certcheck_mach.path_check.P → Prop
-  | silent {y z ps} : Iter s choices y z → z.2.2.2.2 = true → Next s choices f bar_cont y ps z ps
+  | silent {y z ps} : Iter s choices y z → z.2.2.2.2 = true → Next s choices f bar_cont smf_allow y ps z ps
   | event {y ar st cur ev ps ar2 st2 st3 ps1 cur2} :
       Iter s choices y (ar, st, cur, ev, false) →
       certcheck_mach.path_check.tgt_event ar s st ps cur ev =
         ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2) →
-      BeamcProofs.CertCheck.SrcMustFacts.postEv f bar_cont ar2 st st2 ev st3 →
-      Next s choices f bar_cont y ps
+      BeamcProofs.CertCheck.SrcMustFacts.postEv f bar_cont smf_allow ar2 st st2 ev st3 →
+      Next s choices f bar_cont smf_allow y ps
         (ar2, st3, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps1
 
 theorem Next.det {f : BeamcCore.Opt.ssa.SsaFunction}
     {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {smf_allow : Slice Bool}
     {y z z' : WState} {ps ps1 ps1' : certcheck_mach.path_check.P}
-    (h : Next s choices f bar_cont y ps z ps1) (h' : Next s choices f bar_cont y ps z' ps1') :
+    (h : Next s choices f bar_cont smf_allow y ps z ps1) (h' : Next s choices f bar_cont smf_allow y ps z' ps1') :
     z = z' ∧ ps1 = ps1' := by
   have iu : ∀ {a b : WState}, Iter s choices y a → Iter s choices y b → a = b := by
     intro a b h1 h2

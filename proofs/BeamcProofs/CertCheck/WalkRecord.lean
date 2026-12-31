@@ -45,29 +45,31 @@ abbrev RState := WState × certcheck_mach.path_check.P
 /-- One step of the target walk: an iteration, or an accepted event that does not end it. -/
 inductive MStep (s : opt_verify.seg.Segment) (choices : Slice Std.U32)
     (f : BeamcCore.Opt.ssa.SsaFunction)
-    (bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)) : RState → RState → Prop
-  | iter {y z ps} : Iter s choices y z → MStep s choices f bar_cont (y, ps) (z, ps)
+    (bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize))
+    (smf_allow : Slice Bool) : RState → RState → Prop
+  | iter {y z ps} : Iter s choices y z → MStep s choices f bar_cont smf_allow (y, ps) (z, ps)
   | event {ar st cur ev ps ar2 st2 st3 ps1 cur2} :
       certcheck_mach.path_check.tgt_event ar s st ps cur ev =
         ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2) →
-      BeamcProofs.CertCheck.SrcMustFacts.postEv f bar_cont ar2 st st2 ev st3 →
-      MStep s choices f bar_cont ((ar, st, cur, ev, false), ps)
+      BeamcProofs.CertCheck.SrcMustFacts.postEv f bar_cont smf_allow ar2 st st2 ev st3 →
+      MStep s choices f bar_cont smf_allow ((ar, st, cur, ev, false), ps)
         ((ar2, st3, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps1)
 
 variable {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
   {f : BeamcCore.Opt.ssa.SsaFunction}
   {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+  {smf_allow : Slice Bool}
 
 theorem rtg_of_walkRun {x0 : WState} {ps0 : certcheck_mach.path_check.P} {n : Nat} {y : WState}
-    {ps : certcheck_mach.path_check.P} (h : WalkRun s choices f bar_cont x0 ps0 n y ps) :
-    Relation.ReflTransGen (MStep s choices f bar_cont) (x0, ps0) (y, ps) := by
+    {ps : certcheck_mach.path_check.P} (h : WalkRun s choices f bar_cont smf_allow x0 ps0 n y ps) :
+    Relation.ReflTransGen (MStep s choices f bar_cont smf_allow) (x0, ps0) (y, ps) := by
   induction h with
   | refl => exact .refl
   | iter _ hi ih => exact ih.tail (.iter hi)
   | event _ ht hp ih => exact ih.tail (.event ht hp)
 
 theorem MStep.det {a b c : RState}
-    (h1 : MStep s choices f bar_cont a b) (h2 : MStep s choices f bar_cont a c) : b = c := by
+    (h1 : MStep s choices f bar_cont smf_allow a b) (h2 : MStep s choices f bar_cont smf_allow a c) : b = c := by
   cases h1 with
   | iter h =>
     cases h2 with
@@ -89,7 +91,7 @@ theorem MStep.det {a b c : RState}
 
 /-- The `End` event ends the walk. -/
 theorem end_stuck {ar st cur stp e ps} (d : RState) :
-    ¬ MStep s choices f bar_cont ((ar, st, cur, .End stp e, false), ps) d := by
+    ¬ MStep s choices f bar_cont smf_allow ((ar, st, cur, .End stp e, false), ps) d := by
   intro h
   cases h with
   | iter h => have := iter_running h; cases this
@@ -99,10 +101,10 @@ theorem end_stuck {ar st cur stp e ps} (d : RState) :
     simp at e
 
 /-- **The rest of the walk** from a state it reached. -/
-theorem rtg_rest {a b c : RState} (h1 : Relation.ReflTransGen (MStep s choices f bar_cont) a b)
-    (h2 : Relation.ReflTransGen (MStep s choices f bar_cont) a c)
-    (stuck : ∀ d, ¬ MStep s choices f bar_cont c d) :
-    Relation.ReflTransGen (MStep s choices f bar_cont) b c := by
+theorem rtg_rest {a b c : RState} (h1 : Relation.ReflTransGen (MStep s choices f bar_cont smf_allow) a b)
+    (h2 : Relation.ReflTransGen (MStep s choices f bar_cont smf_allow) a c)
+    (stuck : ∀ d, ¬ MStep s choices f bar_cont smf_allow c d) :
+    Relation.ReflTransGen (MStep s choices f bar_cont smf_allow) b c := by
   induction h1 using Relation.ReflTransGen.head_induction_on with
   | refl => exact h2
   | head hs _ ih =>
@@ -114,7 +116,7 @@ theorem rtg_rest {a b c : RState} (h1 : Relation.ReflTransGen (MStep s choices f
 /-- **Peel an iteration + event step off a walk** that already knows its `tgt_event` result, recovering
 the `postEv` witness and the remainder of the walk. -/
 theorem rtg_rest_event {y : WState} {psT : certcheck_mach.path_check.P} {c : RState}
-    (run : Relation.ReflTransGen (MStep s choices f bar_cont) (y, psT) c)
+    (run : Relation.ReflTransGen (MStep s choices f bar_cont smf_allow) (y, psT) c)
     {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState}
     {cur : certcheck_mach.Cursor} {ev : certcheck_mach.Ev}
     (hi : Iter s choices y (ar, st, cur, ev, false))
@@ -123,8 +125,8 @@ theorem rtg_rest_event {y : WState} {psT : certcheck_mach.path_check.P} {c : RSt
     (hte : certcheck_mach.path_check.tgt_event ar s st psT cur ev =
       ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
     (ne1 : c ≠ (y, psT)) (ne2 : c ≠ ((ar, st, cur, ev, false), psT)) :
-    ∃ st3, BeamcProofs.CertCheck.SrcMustFacts.postEv f bar_cont ar2 st st2 ev st3 ∧
-      Relation.ReflTransGen (MStep s choices f bar_cont)
+    ∃ st3, BeamcProofs.CertCheck.SrcMustFacts.postEv f bar_cont smf_allow ar2 st st2 ev st3 ∧
+      Relation.ReflTransGen (MStep s choices f bar_cont smf_allow)
         ((ar2, st3, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps') c := by
   rcases Relation.ReflTransGen.cases_head run with e | ⟨d1, hs1, r1⟩
   · exact absurd e.symm ne1

@@ -36,12 +36,12 @@ open BeamcProofs.Ssa (bind_eq_ok vidx_ok)
 open BeamcProofs.Opt.Escape (loop_success)
 
 /-- The tgt walk loop returns the path certificate it was given. -/
-theorem path_loop1_pc {ar fi i i1 i2 cc v v1 v2 v3 work pc seg st code ps bar_cont cur e running}
+theorem path_loop1_pc {ar fi i i1 i2 cc v v1 v2 v3 work pc seg st code ps bar_cont smf_allow cur e running}
     {r : BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × BeamcCore.Opt.opt_verify.cut.PathCert ×
       certcheck_mach.MState × Std.U8 × certcheck_mach.path_check.P × certcheck_mach.Cursor ×
       Option opt_verify.seg.SegEnd}
     (h : certcheck_mach.path_check.path_loop1 ar fi i i1 i2 cc v v1 v2 v3 work pc seg st code ps
-        bar_cont cur e running = ok r) :
+        bar_cont smf_allow cur e running = ok r) :
     r.2.2.1 = pc := by
   unfold certcheck_mach.path_check.path_loop1 at h
   refine loop_success _ (fun _ => True) (fun r => r.2.2.1 = pc) (fun _ _ _ _ => trivial) ?_ _ _
@@ -147,9 +147,12 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
         (ps1 : certcheck_mach.path_check.P) (w3 : Std.U64) (tr : alloc.vec.Vec Std.U32)
         (al : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32))
         (mv : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32)) (pst : alloc.vec.Vec certcheck_mach.Past)
-        (bar_cont : alloc.vec.Vec (Std.U32 × Std.Usize × Std.Usize)),
+        (bar_cont : alloc.vec.Vec (Std.U32 × Std.Usize × Std.Usize))
+        (smf_allow : alloc.vec.Vec Bool),
       certcheck_mach.path_check.barrier_conts f cert.cut.paths.val[pi.val] cert.paths.val[pi.val] =
         ok bar_cont ∧
+      certcheck_mach.path_check.smf_allow_vals f cert.cut.paths.val[pi.val]
+        (alloc.vec.Vec.deref rd) = ok smf_allow ∧
       certcheck_mach.path_check.path_loop1 ar4 f.id f.mod_atom f.fun_atom f.arity f.conv
           f.param_types f.ret_types f.blocks f.val_types w1 cert.cut.paths.val[pi.val]
           segs.val[ci.val] st opt_verify.VALID
@@ -165,7 +168,7 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
             stack_lo := abi.stack_lo, stack_hi := abi.stack_hi, alive := al,
             moved := alloc.vec.Vec.new (Std.U32 × Std.U32 × Std.U32),
             past := alloc.vec.Vec.new certcheck_mach.Past, seed := alloc.vec.Vec.new (Std.U32 × Std.U32) }
-          bar_cont { step := 0#u32, choice := 0#u32 } none true =
+          bar_cont smf_allow { step := 0#u32, choice := 0#u32 } none true =
         ok (ar5, w2, cert.cut.paths.val[pi.val], st3, opt_verify.VALID, ps, cur, tend) ∧
       UScalar.cast .Usize cur.choice = alloc.vec.Vec.len cert.cut.paths.val[pi.val].g_arms ∧
       alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32)
@@ -233,6 +236,7 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
   pb h as tr with htr
   pb h as stM with hsm
   pb h as bar_cont with hbc
+  pb h as smf_allow with hsmf
   pb h as ⟨ar5, work2, pc1, st3, code1, ps, cur, tend⟩ with hloop
   have hpc1 := path_loop1_pc hloop
   simp only at hpc1

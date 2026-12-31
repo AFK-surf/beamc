@@ -101,9 +101,10 @@ theorem record_must_tag_frame {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : c
     (h : certcheck_mach.path_check.record_must_tag ar st orig_v tag min_sz check_allow allow = ok st') :
     OnlyFactsChanged st st' := by
   unfold certcheck_mach.path_check.record_must_tag at h
-  split at h
-  · have hr := Result.ok_injective h; subst hr; rfl
-  · cases check_allow
+  by_cases hnone : orig_v = ssa_sym.sym.NONE
+  · rw [if_pos hnone] at h; have hr := Result.ok_injective h; subst hr; rfl
+  · rw [if_neg hnone] at h
+    cases check_allow
     · simp only [Bool.false_eq_true, ite_false] at h
       rw [bind_eq_ok] at h; obtain ⟨i, -, h⟩ := h
       by_cases hlt : i < alloc.vec.Vec.len st.raw
@@ -255,8 +256,7 @@ private theorem record_must_tag_loop2_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena
         have hr := ControlFlow.done.inj (Result.ok_injective step)
         subst hr
         refine .inr ⟨by rw [hweq]; exact List.getElem_mem hwl, ?_⟩
-        obtain ⟨hnl, hneq⟩ := vidx_ok _ _ _ hn
-        rw [List.getElem?_eq_getElem hnl, ← hneq]
+        exact BeamcProofs.CertCheck.ArenaFacts.get_ok hn
       · rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
         nomatch Result.ok_injective step
     all_goals
@@ -291,8 +291,7 @@ private theorem record_must_tag_loop3_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena
         have hr := ControlFlow.done.inj (Result.ok_injective step)
         subst hr
         refine .inr ⟨by rw [hweq]; exact List.getElem_mem hwl, ?_⟩
-        obtain ⟨hnl, hneq⟩ := vidx_ok _ _ _ hn
-        rw [List.getElem?_eq_getElem hnl, ← hneq]
+        exact BeamcProofs.CertCheck.ArenaFacts.get_ok hn
       · rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
         nomatch Result.ok_injective step
     all_goals
@@ -381,10 +380,11 @@ theorem record_must_tag_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : ce
         0 < min_sz.val ∧ orig_v ≠ ssa_sym.sym.NONE ∧ st.raw.val[orig_v.val]? ≠ some true ∧
         (check_allow = true → allow.val[orig_v.val]? = some true))) := by
   unfold certcheck_mach.path_check.record_must_tag at h
-  split at h
-  · have hr := Result.ok_injective h; subst hr
+  by_cases hne : orig_v = ssa_sym.sym.NONE
+  · rw [if_pos hne] at h
+    have hr := Result.ok_injective h; subst hr
     exact ⟨fun _ he => .inl he, fun _ he => .inl he⟩
-  · rename_i hne
+  · rw [if_neg hne] at h
     cases check_allow
     · simp only [Bool.false_eq_true, ite_false] at h
       rw [bind_eq_ok] at h; obtain ⟨i, hi, h⟩ := h
@@ -648,6 +648,8 @@ theorem srcMustStep_below {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : SsaFunctio
     rw [bind_eq_ok] at h; obtain ⟨⟨_, i4⟩, -, h⟩ := h
     change (do let i5 ← lift (UScalar.cast .Usize i4); certcheck_mach.path_check.src_must_facts ar f st i5) = ok st' at h
     rw [bind_eq_ok] at h; obtain ⟨i5, -, h⟩ := h
+    unfold certcheck_mach.path_check.src_must_facts certcheck_mach.path_check.src_must_facts_at at h
+    rw [bind_eq_ok] at h; obtain ⟨s, -, h⟩ := h
     exact src_must_facts_at_loop0_below h
   · rw [if_neg hci] at h
     have hr := Result.ok_injective h; subst hr
@@ -789,8 +791,10 @@ theorem src_must_facts_at_loop0_frame {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f 
 theorem src_must_facts_frame {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : SsaFunction}
     {st st' : certcheck_mach.MState} {start_blk : Std.Usize}
     (h : certcheck_mach.path_check.src_must_facts ar f st start_blk = ok st') :
-    OnlyFactsChanged st st' :=
-  src_must_facts_at_loop0_frame h
+    OnlyFactsChanged st st' := by
+  unfold certcheck_mach.path_check.src_must_facts certcheck_mach.path_check.src_must_facts_at at h
+  rw [bind_eq_ok] at h; obtain ⟨s, -, h⟩ := h
+  exact src_must_facts_at_loop0_frame h
 
 /-- `srcMustStep` only modifies `tags` and `sizes`. -/
 theorem srcMustStep_frame {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : SsaFunction}
@@ -1397,8 +1401,8 @@ theorem src_must_facts_at_loop0_sound
                 obtain ⟨htup, hat'⟩ := ps.tupleGet b1.val i1.val b dst tuple tidx al1.val ov hb_some hsi_some hat hov_eq
                 have hfm := record_must_tag_frame hrmt; unfold OnlyFactsChanged at hfm
                 obtain ⟨ht', hz'⟩ := record_must_tag_sound htm1 hraw1 ht1 hz1
-                  (fun _ _ v hv => by obtain ⟨es, rfl, _⟩ := htup v hv; simp [BeamcProofs.SsaSym.valLane, ptag, abi.TAG_PRIMARY_BOXED])
-                  (fun _ _ _ v hv => by obtain ⟨es, rfl, hlt⟩ := htup v hv; exact ⟨es, rfl, by omega⟩)
+                  (fun _ _ _ v hv => by obtain ⟨es, rfl, _⟩ := htup v hv; simp [BeamcProofs.SsaSym.valLane, ptag, abi.TAG_PRIMARY_BOXED])
+                  (fun _ _ _ _ v hv => by obtain ⟨es, rfl, hlt⟩ := htup v hv; exact ⟨es, rfl, by omega⟩)
                   hrmt
                 have hal_val : al2'.val = al1.val ++ [(dst, ssa_sym.sym.NONE)] :=
                   BeamcProofs.Ssa.push_ok _ _ _ hpush
@@ -1641,10 +1645,10 @@ theorem srcMustStep_sound
       have := Result.ok_injective hi5; subst this
       rw [BeamcProofs.Ssa.cast_usize i4]
       exact congrArg (fun p => p.2.val) heq4
+    unfold certcheck_mach.path_check.src_must_facts certcheck_mach.path_check.src_must_facts_at at h
+    rw [bind_eq_ok] at h; obtain ⟨s, -, h⟩ := h
     exact src_must_facts_at_loop0_sound ps rfl rfl (TagsSound.init _ _ _) (SizesSound.init _ _ _)
-      (fun _ => by rw [hi5_val]; exact hat0 hci_nat) (by
-        unfold certcheck_mach.path_check.src_must_facts certcheck_mach.path_check.src_must_facts_at at h
-        rw [bind_eq_ok] at h; obtain ⟨s, -, h⟩ := h; exact h)
+      (fun _ => by rw [hi5_val]; exact hat0 hci_nat) h
   · rw [if_neg hci] at h
     have hr := Result.ok_injective h; subst hr
     exact ⟨TagsSound.init _ _ _, SizesSound.init _ _ _⟩

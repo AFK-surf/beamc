@@ -410,7 +410,7 @@ theorem stepOb_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi} {paths
       ∀ pi ci ar0 w0 tr, InvPath X c π (i + 1) pi ci ar0 w0 tr →
       ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
         (hs : ci.val < X.segs.val.length)
-        y psT lits ar st cur ev ps' ar2 st2 st3 cur2 bar_cont,
+        y psT lits ar st cur ev ps' ar2 st2 st3 cur2 bar_cont rd smf_allow,
       TgtAt X pi ci ar0 w0 i y psT lits →
       BeamcProofs.RouteB.Checker.Walk.Iter X.segs.val[ci.val]
         (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y
@@ -419,7 +419,10 @@ theorem stepOb_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi} {paths
         ok ((opt_verify.VALID, none), ar2, st2, ps', cur2) →
       certcheck_mach.path_check.barrier_conts X.f X.cert.cut.paths.val[pi.val]
         X.cert.paths.val[pi.val] = ok bar_cont →
-      BeamcProofs.CertCheck.SrcMustFacts.postEv X.f (alloc.vec.Vec.deref bar_cont) ar2 st st2 ev st3 →
+      certcheck_mach.path_check.smf_allow_vals X.f X.cert.cut.paths.val[pi.val]
+        (alloc.vec.Vec.deref rd) = ok smf_allow →
+      BeamcProofs.CertCheck.SrcMustFacts.postEv X.f (alloc.vec.Vec.deref bar_cont)
+        (alloc.vec.Vec.deref smf_allow) ar2 st st2 ev st3 →
       BeamcProofs.CertCheck.Walk.Facts ar2 →
       InvBody X entryCsr pin c (cm k0) (ma k0) (pw k0) W σs σt' pi ci ar0 w0
         (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps' →
