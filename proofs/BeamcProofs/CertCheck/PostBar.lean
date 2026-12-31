@@ -276,6 +276,8 @@ private theorem src_must_facts_at_in_allow {ar : BeamcCore.Opt.ssa_sym.sym.Arena
             · rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨si, -, step⟩ := step
               rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨⟨s2', al2', d2'⟩, hmid, step⟩ := step
               dsimp only at step
+              rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨⟨s3', al3', d3'⟩, -, step⟩ := step
+              dsimp only at step
               rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
               have hr := ControlFlow.cont.inj (Result.ok_injective step)
               obtain ⟨rfl, -, -, -, -, -, -⟩ := by simpa using hr
@@ -371,6 +373,8 @@ private theorem src_must_facts_at_in_allow {ar : BeamcCore.Opt.ssa_sym.sym.Arena
           · rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨b, -, step⟩ := step
             split at step
             · rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
+              rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨⟨_, _, _⟩, -, step⟩ := step
+              dsimp only at step
               rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨⟨_, _, _⟩, -, step⟩ := step
               dsimp only at step
               rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
@@ -485,7 +489,10 @@ theorem postBar_of_inv_allow {X : CutCtx World} {entryCsr' : Nat → BitVec 64} 
     intro ov ha w hw hn hne0 hnr
     have hk : keep ov := ⟨ha, w, hw, hn, hne0, hnr⟩
     simp only [ev, evFull, hne0, hk, and_self, ↓reduceIte, ne_eq, not_false_eq_true, true_and]
-    exact (if_pos (fun _ hnr' => hregs w ov hw hn hne0 hnr ha hnr')).symm
+    split
+    · rfl
+    · rename_i hneg
+      exact absurd (fun _ hnr' => hregs w ov hw hn hne0 hnr ha hnr') hneg
   let ps : PrefixSound X.f ev :=
     prefixSound_of_rows_pred S.rows S.raw keep Es
   have hat0 : ps.At b.val k.val [] :=
@@ -510,14 +517,14 @@ theorem postBar_of_inv_allow {X : CutCtx World} {entryCsr' : Nat → BitVec 64} 
       · exact .inl h
       · have : ov' = ov := by rw [hn] at hn'; cases hn'; rfl
         subst ov'
-        exact .inr ⟨hm, ov, hn, hne', hnr', fun v hv => hf v (by rw [hev_eq ov ha' e.1 hm hn hne' hnr']; exact hv)⟩
+        exact .inr ⟨hm, ov, hn, hne', hnr', fun v hv => hf v (by rw [hev_eq ov (by simpa [BeamcProofs.Ssa.deref_val] using ha') e.1 hm hn hne' hnr']; exact hv)⟩
   · rcases hz_s e he with h | ⟨hm, ov, hn, hne', hnr', hf⟩
     · exact .inl h
     · rcases hz_a e he with h | ⟨ov', hn', ha'⟩
       · exact .inl h
       · have : ov' = ov := by rw [hn] at hn'; cases hn'; rfl
         subst ov'
-        exact .inr ⟨hm, ov, hn, hne', hnr', fun v hv => hf v (by rw [hev_eq ov ha' e.1 hm hn hne' hnr']; exact hv)⟩
+        exact .inr ⟨hm, ov, hn, hne', hnr', fun v hv => hf v (by rw [hev_eq ov (by simpa [BeamcProofs.Ssa.deref_val] using ha') e.1 hm hn hne' hnr']; exact hv)⟩
   · have hlt_ar2 := (List.getElem?_eq_some_iff.mp hnode).1
     have hden := hlink vn npin hsp w.val .Term v (Nat.lt_of_lt_of_le hlt_ar2 hpre.length_le) hvn
     have hnodeS : arS.nodes.val[w.val]? = some (.Val ov) :=
