@@ -7070,8 +7070,11 @@ mod path_check {
 
     /// Find the term node in `st.terms` for entry `Node::Val(orig_v)` and record a primary tag
     /// (and optional minimum boxed tuple word size `min_sz`) proved by `SafeFrom`.
-    fn record_must_tag(ar: &Arena, st: &mut MState, orig_v: u32, tag: u64, min_sz: i64) {
+    fn record_must_tag(ar: &Arena, st: &mut MState, orig_v: u32, tag: u64, min_sz: i64, check_allow: bool, allow: &[bool]) {
         if orig_v == NONE {
+            return;
+        }
+        if check_allow && ((orig_v as usize) >= allow.len() || !allow[orig_v as usize]) {
             return;
         }
         if (orig_v as usize) < st.raw.len() && st.raw[orig_v as usize] {
@@ -7109,6 +7112,10 @@ mod path_check {
     /// Derive primary-tag and lower-bound tuple-size facts from source instructions that must
     /// execute from `(start_blk, start_idx)` before any branch, call, throw, or halt (`SafeFrom`).
     pub(super) fn src_must_facts_at(ar: &Arena, f: &SsaFunction, st: &mut MState, start_blk: usize, start_idx: usize) {
+        src_must_facts_at_in(ar, f, st, start_blk, start_idx, false, &[]);
+    }
+
+    fn src_must_facts_at_in(ar: &Arena, f: &SsaFunction, st: &mut MState, start_blk: usize, start_idx: usize, check_allow: bool, allow: &[bool]) {
         let mut blk = start_blk;
         let mut idx = start_idx;
         let mut aliases: Vec<(u32, u32)> = Vec::new();
@@ -7123,17 +7130,17 @@ mod path_check {
                     SsaInstr::TupleGet { dst, tuple, idx: tidx } => {
                         let ov = resolve_alias(&aliases, tuple.0);
                         let min_sz: i64 = (*tidx as i64) + 2;
-                        record_must_tag(ar, st, ov, crate::abi::TAG_PRIMARY_BOXED, min_sz);
+                        record_must_tag(ar, st, ov, crate::abi::TAG_PRIMARY_BOXED, min_sz, check_allow, allow);
                         aliases.push((dst.0, NONE));
                     }
                     SsaInstr::ConsHead { dst, list } => {
                         let ov = resolve_alias(&aliases, list.0);
-                        record_must_tag(ar, st, ov, crate::abi::TAG_PRIMARY_LIST, 0);
+                        record_must_tag(ar, st, ov, crate::abi::TAG_PRIMARY_LIST, 0, check_allow, allow);
                         aliases.push((dst.0, NONE));
                     }
                     SsaInstr::ConsTail { dst, list } => {
                         let ov = resolve_alias(&aliases, list.0);
-                        record_must_tag(ar, st, ov, crate::abi::TAG_PRIMARY_LIST, 0);
+                        record_must_tag(ar, st, ov, crate::abi::TAG_PRIMARY_LIST, 0, check_allow, allow);
                         aliases.push((dst.0, NONE));
                     }
                     SsaInstr::RedsCheck { .. }
@@ -7267,6 +7274,8 @@ mod path_check {
         // Post-barrier source continuations `(tgt_step, src_blk, src_idx + 1)` for paired barriers
         // that return normally (`left == false`) without an exception/failure edge (`exc/fail == None`).
         let bar_cont = barrier_conts(f, pc, px);
+        // Entry-readable values never overwritten along `pc.f_blocks` (`env[ov] == NONE && readable[ov]`).
+        let smf_allow = smf_allow_vals(f, pc, &ps.readable);
         // 1. The whole tgt walk: barriers get shared results, literals are recorded.
         let mut cur = Cursor { step: 0, choice: 0 };
         let mut end: Option<SegEnd> = None;
@@ -7280,7 +7289,7 @@ mod path_check {
             let (c2, e2) = tgt_event(ar, seg, &mut st, &mut ps, &mut cur, ev);
             // A target step makes no source-value node (LV): fail-closed.
             code = step_code(ar, n0, c2);
-            post_barrier_must_facts(ar, f, &mut st, &bar_cont, bar_step, ep_before, code);
+            post_barrier_must_facts(ar, f, &mut st, &bar_cont, &smf_allow, bar_step, ep_before, code);
             match e2 {
                 Some(e) => {
                     end = Some(e);
@@ -7534,9 +7543,50 @@ mod path_check {
         }
     }
 
+    fn clear_vals(vs: &[ValId], allow: &mut [bool]) {
+        let mut i = 0;
+        while i < vs.len() {
+            let v = vs[i].0 as usize;
+            if v < allow.len() {
+                allow[v] = false;
+            }
+            i += 1;
+        }
+    }
+
+    fn clear_block_defs(blk: &crate::ssa::SsaBlock, clear_params: bool, allow: &mut [bool]) {
+        if clear_params {
+            clear_vals(&blk.params, allow);
+        }
+        let mut k = 0;
+        while k < blk.instrs.len() {
+            let mut defs: Vec<ValId> = Vec::new();
+            crate::ssa::verify::instr_defs(&blk.instrs[k], &mut defs);
+            clear_vals(&defs, allow);
+            k += 1;
+        }
+    }
+
+    /// Entry-readable values never overwritten by any instruction definition in `pc.f_blocks`
+    /// or any block parameter of `pc.f_blocks[1..]`. For every such `ov`, `src_walk` keeps
+    /// `ps.env[ov] == NONE && ps.readable[ov] == true` at every point along `pc.f_blocks`.
+    fn smf_allow_vals(f: &SsaFunction, pc: &crate::certfmt::PathCert, readable: &[bool]) -> Vec<bool> {
+        let mut allow = readable.to_vec();
+        let mut bi = 0;
+        while bi < pc.f_blocks.len() {
+            let b = pc.f_blocks[bi] as usize;
+            if b >= f.blocks.len() {
+                return Vec::new();
+            }
+            clear_block_defs(&f.blocks[b], bi > 0, &mut allow);
+            bi += 1;
+        }
+        allow
+    }
+
     /// Record must-run source facts starting after the paired normal-return barrier `ts`, when
     /// the target event succeeded (`code == VALID`) and advanced the epoch past `ep_before`.
-    fn post_barrier_must_facts(ar: &Arena, f: &SsaFunction, st: &mut MState, bar_cont: &[(u32, usize, usize)], ts: u32, ep_before: u32, code: u8) {
+    fn post_barrier_must_facts(ar: &Arena, f: &SsaFunction, st: &mut MState, bar_cont: &[(u32, usize, usize)], allow: &[bool], ts: u32, ep_before: u32, code: u8) {
         if code != VALID {
             return;
         }
@@ -7549,7 +7599,7 @@ mod path_check {
         let mut i = 0;
         while i < bar_cont.len() {
             if bar_cont[i].0 == ts {
-                src_must_facts_at(ar, f, st, bar_cont[i].1, bar_cont[i].2);
+                src_must_facts_at_in(ar, f, st, bar_cont[i].1, bar_cont[i].2, true, allow);
                 return;
             }
             i += 1;
