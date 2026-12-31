@@ -1763,6 +1763,7 @@ private theorem src_switch_env_readable {ar ar' : BeamcCore.Opt.ssa_sym.sym.Aren
       have e := Result.ok_injective hmid; simp only [Prod.mk.injEq] at e; rw [← e.2.1]; exact I1
     | some d =>
       peel_bind hmid as ⟨jj, a4, w4⟩
+      dsimp only at hmid
       cases jj
       · have e := Result.ok_injective (BeamcProofs.SsaSym.Ext.iteB_f (c := false) rfl hmid)
         simp only [Prod.mk.injEq] at e; rw [← e.2.1]; exact I1
@@ -1808,7 +1809,7 @@ theorem src_term_edge_keeps_outside {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   intro v hv
   obtain ⟨-, hshape⟩ := BeamcProofs.SsaSym.Ext.src_term_edge h hb
   rcases hshape with hj | ⟨val, kind, cases, dflt, dargs, htm⟩ | ⟨args, htm⟩
-  · obtain ⟨uses, ops, ar1, cond, edges, -, -, -, -, -, _, -, he, -, hcase⟩ :=
+  · obtain ⟨uses, ops, ar1, cond, edges, -, -, -, -, hts, _, -, -, -, hcase⟩ :=
       BeamcProofs.SsaSym.Ext.src_term_goto h hb hj
     rcases hcase with ⟨-, -, rfl, -⟩ | ⟨-, -, d, ps1, hnd, -, -, _, -, rfl⟩ |
       ⟨-, -, d, ps1, ar2, w1, hnd, -, -, hbj, -⟩
@@ -1817,20 +1818,24 @@ theorem src_term_edge_keeps_outside {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       exact ⟨rfl, rfl⟩
     · obtain ⟨n, rfl⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd
       obtain ⟨harm1, c2, arJ, hjc, hc2, hjust⟩ := BeamcProofs.SsaSym.Ext.branch_join_step_join hbj
-      obtain ⟨t0, e0, e1, sb, arL, psL, saved, uses', ops', ts, he0, -, ht0, -, -, hsb, -, -, hl0, hovL, -, hsy, hovJ, -, -, -, hl1⟩ :=
+      obtain ⟨t0, e0, e1, sb, arL, psL, saved, uses', ops', ts, he0, he1, ht0, -, -, hsb, -, -, hl0, hovL, -, hsy, hovJ, -, -, -, hl1⟩ :=
         BeamcProofs.SsaSym.Ext.join_cond_T hjc hc2
       have hno : ∀ si ∈ sb.instrs.val,
           ∀ d ∈ BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests si, d.val ≠ v := by
+        have hte := BeamcProofs.SsaSym.Ext.term_sym_eq hts
         rcases hj with ⟨d0, a0, htm⟩ | ⟨c0, t1, a1, t2, a2, htm⟩
         · exfalso
-          rw [htm] at he; simp [certcheck_mach.path_check.term_edges] at he
-          have : edges.val.length = 1 := by simp [← he]
-          have := (List.getElem?_eq_some_iff.mp he0).1
-          rw [ht0] at *; cases he; omega
-        · rw [htm] at he
-          simp [certcheck_mach.path_check.term_edges] at he
+          rw [htm] at hte
+          simp [BeamcProofs.SsaSym.Ext.absTermSym, BeamcProofs.SsaSym.termSym] at hte
+          have hlen := congrArg List.length hte.2
+          have := (List.getElem?_eq_some_iff.mp he1).1
+          omega
+        · rw [htm] at hte
+          simp [BeamcProofs.SsaSym.Ext.absTermSym, BeamcProofs.SsaSym.termSym] at hte
           have he0_eq : e0.1.val = t1.val := by
-            rw [← he] at he0; simp at he0; exact congrArg (·.1.val) he0.symm
+            have := congrArg (·[0]?) hte.2
+            simp [he0] at this
+            exact this.1
           have hsb' : f.blocks.val[t1.val]? = some sb := by rwa [← he0_eq, ← ht0]
           exact hv c0 t1 a1 t2 a2 htm sb hsb'
       have hovJ' : arJ.overflow = false := hovJ
