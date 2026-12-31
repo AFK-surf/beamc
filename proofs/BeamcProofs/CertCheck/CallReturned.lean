@@ -74,7 +74,7 @@ structure CallBack (X : CutCtx World) (A : WArena) (hv' : HeapView) (R' : Reads)
   /-- A builtin's answer is a value, a term. -/
   term : ∀ (b k : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) ins, X.f.blocks.val[b]? = some sb →
     sb.instrs.val[k]? = some ins → σ1.frame.point.pc = blockPc X.f X.base b + k →
-    (∃ d m fn xs t, ins = .CallBif d m fn xs t) →
+    ((∃ d m fn xs t, ins = .CallBif d m fn xs t) ∨ (∃ d m fn xs t, ins = .CallApply d m fn xs t)) →
     ∀ r, res = [r] → ∀ q, RegHolds st2 q r.val → R'.reg q ≠ BeamcProofs.Sim.MachEv.theNonValue
   not_mapGet : ∀ (b k : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) ds pa t,
     X.f.blocks.val[b]? = some sb → sb.instrs.val[k]? = some (.Prim ds .MapGetElements pa (some t)) →
@@ -805,28 +805,28 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
     · -- a raised row
       intro arS0 psS0 wS0 hs hpx x' b' sb bu fr z σ2 tr2 Es h1 h2 hrais hn run2 at2
       obtain ⟨ins, key, hins, hkey⟩ := raisedAt_row h2 hrais
-      obtain ⟨d, m, fn, xs, t, hcb⟩ : ∃ d m fn xs t, sb.instrs.val[z.2.2.2.1.val]? = some (.CallBif d m fn xs (some t)) := by
-        rcases raised_callBif (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais with h | ⟨d, m, fn, xs, t, hca⟩ | ⟨ds, pa, t, hpr⟩
-        · exact h
-        · exfalso
-          obtain rfl := Option.some.inj (hins.symm.trans hca)
-          have hna : BeamcProofs.SsaSym.Ext.addSub ins = false := rfl
-          obtain ⟨rfl, -⟩ := sil_det run run2 stop (at2.atRow h2.hsb hins hkey hna)
-          exact B.not_callApply b' _ sb d m fn xs t h2.hsb hca at2.pc
+      have hcb_or : (∃ d m fn xs t, sb.instrs.val[z.2.2.2.1.val]? = some (.CallBif d m fn xs (some t))) ∨
+          (∃ d m fn xs t, sb.instrs.val[z.2.2.2.1.val]? = some (.CallApply d m fn xs (some t))) := by
+        rcases raised_callBif (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais with h | h | ⟨ds, pa, t, hpr⟩
+        · exact .inl h
+        · exact .inr h
         · exfalso
           obtain rfl := Option.some.inj (hins.symm.trans hpr)
           obtain ⟨rfl, -⟩ := sil_det run run2 stop (at2.atRow h2.hsb hins hkey rfl)
           exact B.not_mapGet b' _ sb ds pa t h2.hsb hpr at2.pc
       have hna : BeamcProofs.SsaSym.Ext.addSub ins = false := by
-        obtain rfl := Option.some.inj (hins.symm.trans hcb)
-        rfl
+        rcases hcb_or with ⟨_, _, _, _, _, hcb⟩ | ⟨_, _, _, _, _, hcb⟩ <;>
+        · obtain rfl := Option.some.inj (hins.symm.trans hcb); rfl
       obtain ⟨rfl, -⟩ := sil_det run run2 stop (at2.atRow h2.hsb hins hkey hna)
       refine off hA ht hpc hsg hi hte _ (fun bar r hbar hr => ?_) arS0 psS0 wS0 hs hpx x' b' sb bu fr z h1 h2 hrais hn
-        (fun ds pa t hpr => by rw [hcb] at hpr; cases hpr)
+        (fun ds pa t hpr => by
+          rcases hcb_or with ⟨_, _, _, _, _, hcb⟩ | ⟨_, _, _, _, _, hcb⟩ <;> (rw [hcb] at hpr; cases hpr))
       obtain rfl : bar0 = bar := Option.some.inj (hbar0.symm.trans hbar)
       obtain ⟨q, hq, hpin⟩ := barPin_held (npin := npin) (fz := fz) (R' := RR ar0 w0 (i + 1))
         (notPend_res r (by rw [hr]; simp)) (one r hr)
-      exact ⟨_, hpin, B.term b' _ sb _ h2.hsb hcb at2.pc ⟨d, m, fn, xs, _, rfl⟩ r hr q hq⟩
+      rcases hcb_or with ⟨d, m, fn, xs, _, hcb⟩ | ⟨d, m, fn, xs, _, hcb⟩
+      · exact ⟨_, hpin, B.term b' _ sb _ h2.hsb hcb at2.pc (.inl ⟨d, m, fn, xs, _, rfl⟩) r hr q hq⟩
+      · exact ⟨_, hpin, B.term b' _ sb _ h2.hsb hcb at2.pc (.inr ⟨d, m, fn, xs, _, rfl⟩) r hr q hq⟩
   · -- returned via `ExcRow` (`GetException` / `MapPutAssoc` / `MapPutExact`): `one` is never needed
     obtain ⟨bE, kE, sbE, insE, keyE, hEb, hEk, hEkey, hEpc, hEexc, hEnmg⟩ := B
     refine srcPart_barrier R0 gcG hA ht hpc hsg sf ct hi hte na nm no2 src coh fa lk lf al nnv termL stat
@@ -1856,8 +1856,7 @@ theorem callBack_exc {A : WArena} {hv' : HeapView} {R' : Reads} {st2 : certcheck
     obtain ⟨_, L, -⟩ := back
     obtain ⟨_, _, _, _, e, -⟩ := L.exc
     rw [e] at ho
-    obtain ⟨_, _, _, _, _, h⟩ := ho
-    cases h
+    rcases ho with ⟨_, _, _, _, _, h⟩ | ⟨_, _, _, _, _, h⟩ <;> cases h
   · exfalso
     obtain ⟨rfl, h⟩ := pos_uniq hb hb' (Nat.le_of_lt hlt) (Nat.le_refl _) (pc.symm.trans pc')
     omega
