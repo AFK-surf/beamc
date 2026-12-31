@@ -106,6 +106,8 @@ out must not hold an atom that the program does not have.
   them pile up in the Mainland's memory until it ends. Answer it only so often, or give it a time limit.
 - **Keep secrets out of the code.** An Island may call every exported function of the Mainland, so it can
   read what those return.
+- **Keep secrets out of atoms.** A message with an atom that the program does not have is refused, so an
+  Island that has the pid of one of your processes can find out which atoms there are.
 - **An application's settings** (`application:get_env`) and its running processes are not in the scope.
   Hand the entry what it needs.
 - **It is not a second operating system process.** A scope does not protect from a flaw in the runtime

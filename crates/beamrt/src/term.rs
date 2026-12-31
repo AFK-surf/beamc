@@ -2203,9 +2203,9 @@ fn hash_walk<W: Walk>(t: Eterm, mut siblings: &'static [u64], init: u64, mut h: 
                 h = mix(h, st | ((term.arity() as u64) << 8));
                 h = hash_atom_into(h, Eterm(fe.module).atom_id());
                 h = mix(h, ((fe.index as u64) << 32) | fe.uniq as u64);
-                let u16 = crate::program::fun_entry_uniq16(fe);
-                h = mix(h, u64::from_le_bytes(u16[0..8].try_into().unwrap()));
-                h = mix(h, u64::from_le_bytes(u16[8..16].try_into().unwrap()));
+                // Not the rest, which may be where the code is: the order of a map tells of hashes.
+                let uniq = crate::program::fun_entry_uniq16(fe);
+                h = mix(h, u64::from_le_bytes(uniq[..8].try_into().unwrap()));
                 h = mix(h, fe.arity as u64);
                 let free = &term.payload()[1..];
                 if !free.is_empty() {
@@ -2461,6 +2461,9 @@ fn fmt_term(t: Eterm, f: &mut impl fmt::Write, depth: usize, lim: &mut PrintLimi
         abi::HDR_REFC_BIN | abi::HDR_HEAP_BIN | abi::HDR_SUB_BIN => {
             let bits = crate::binary::bit_size(t);
             let bytes = crate::binary::to_bytes(t);
+            if bytes.is_empty() && bits != 0 {
+                return Ok(());
+            }
             let whole = (bits / 8) as usize;
             let rem = bits % 8;
             if rem == 0

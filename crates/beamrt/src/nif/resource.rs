@@ -203,9 +203,11 @@ fn ref_table() -> &'static Mutex<crate::pad::FastIdMap<u64, usize>> {
 
 /// Publishes a magic reference's id when it leaves the opaque term as text or
 /// ETF. The table keeps no resource reference and is cleared on destruction.
+/// A scope that may not make a reference from its id does not publish one either: whoever else
+/// reads the id has a reference to nothing, not to what is in that scope.
 pub(crate) unsafe fn serial_id(hdr: *mut ResourceHdr) -> u64 {
     let resource = &*hdr;
-    if !resource.in_ref_table.load(Ordering::Acquire) {
+    if !resource.in_ref_table.load(Ordering::Acquire) && crate::scope::current().makes_identities() {
         let mut refs = ref_table().lock().unwrap_or_else(|e| e.into_inner());
         crate::account::allocations::shared(|| refs.insert(resource.ref_id, hdr as usize));
         resource.in_ref_table.store(true, Ordering::Release);

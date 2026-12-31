@@ -992,18 +992,19 @@ pub fn read_bits(base: *const u8, off: u64, n: u32) -> u64 {
     v
 }
 
-/// Bytes of the bitstring; trailing partial bits are left-aligned in the last byte.
+/// Bytes of the bitstring; trailing partial bits are left-aligned in the last byte. None at all if
+/// the scope has no room for them, which ends it.
 pub fn to_bytes(t: Eterm) -> Vec<u8> {
     if let Some(s) = as_bytes(t) {
         if s.len() > scope::WIDE_BYTES && !(scope::has_room(s.len()) && scope::pass_bytes(s.len())) {
-            return vec![0; s.len()];
+            return Vec::new();
         }
         return s.to_vec();
     }
     let (b, off, size) = parts(t);
     let bytes = size.div_ceil(8) as usize;
     if bytes > scope::WIDE_BYTES && !(scope::has_room(bytes) && scope::pass_bytes(8 * bytes)) {
-        return vec![0; bytes];
+        return Vec::new();
     }
     let mut out = Vec::with_capacity(bytes);
     let mut i = 0;

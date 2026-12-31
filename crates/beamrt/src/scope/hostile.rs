@@ -533,6 +533,50 @@ fn no_scope_makes_what_it_was_not_given() {
     });
 }
 
+/// The program that reads what a scope wrote of a reference to something has a reference to nothing,
+/// though the scope is still there: what is in a scope is reached by messages to its processes only.
+#[test]
+fn nothing_in_a_scope_is_reached_by_its_id() {
+    fn written(h: &mut Proc, reference: Eterm) -> Eterm {
+        let bytes = named(h, "erlang:term_to_binary/1", &[reference]).expect("its bytes");
+        let text = named(h, "erlang:ref_to_list/1", &[reference]).expect("its text");
+        h.tuple(&[bytes, text])
+    }
+    fn read(h: &mut Proc, written: Eterm) -> [Eterm; 2] {
+        let &[bytes, text] = written.tuple_elems() else { panic!("not both") };
+        ["erlang:binary_to_term/1", "erlang:list_to_ref/1"].into_iter().zip([bytes, text]).map(|(name, written)| {
+            let reference = named(h, name, &[written]).expect("a reference");
+            assert!(reference.is_ref());
+            reference
+        }).collect::<Vec<_>>().try_into().unwrap()
+    }
+    fn array(h: &mut Proc) -> Eterm {
+        named(h, "atomics:new/2", &[Eterm::small(8), Eterm::NIL]).expect("an array")
+    }
+    owner(|h| {
+        let own = array(h);
+        h.push_root(own);
+        let of_own = written(h, own);
+        h.push_root(of_own);
+        assert!(read(h, of_own).iter().all(|reference| reference.resource_ref() == own.resource_ref()));
+
+        let parent = h.pid();
+        let entry = body(move |h| {
+            let array = array(h);
+            h.push_root(array);
+            let message = written(h, array);
+            h.send(parent, message);
+            h.receive_any(None);
+        });
+        let (s, scope) = started(h, 32 * MB, entry, Eterm::NIL);
+        let message = h.receive_any(Some(Duration::from_secs(60))).expect("what the scope wrote");
+        h.push_root(message);
+        assert!(read(h, message).iter().all(|reference| reference.resource_ref().is_none()));
+        h.send(s.entry, Eterm::OK);
+        assert_eq!(super::runner::tests::outcome(h, &s, &scope), "{returned,normal}");
+    });
+}
+
 #[test]
 fn no_builtin_does_harm_whatever_it_is_called_with() {
     let (mut told, mut wrong) = (Vec::new(), Vec::new());
@@ -1036,6 +1080,26 @@ fn copying_bytes_is_work() {
         }
     });
     assert_eq!(outcome, "{returned,normal}");
+}
+
+/// A binary that the scope has no room for a copy of is not copied, nor are as many zeros made.
+#[test]
+fn bytes_without_room_are_not_copied() {
+    const BYTES: &[u8] = &[0; 6 << 20];
+    fn shifted(h: &mut Proc) -> Eterm {
+        let whole = h.binary(BYTES);
+        heap::make_sub_binary(h.process(), whole, 4, 8 * (BYTES.len() as u64 - 1))
+    }
+    let copied = ends(8 * MB, |h| {
+        let bytes = shifted(h);
+        assert_eq!(crate::binary::to_bytes(bytes).capacity(), 0);
+    });
+    assert_eq!(copied, "memory_exceeded");
+    let printed = ends(8 * MB, |h| {
+        let bytes = shifted(h);
+        named(h, "erts_internal:term_to_string/2", &[bytes, Eterm::small(10)]);
+    });
+    assert_eq!(printed, "memory_exceeded");
 }
 
 /// Ports stay where they are, another node's too.

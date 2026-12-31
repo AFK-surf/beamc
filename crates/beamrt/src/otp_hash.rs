@@ -128,6 +128,8 @@ fn magnitude(term: Eterm, small: &[u64; 1]) -> (&[u64], bool) {
 /// Bytes of a binary hashed between budget checks; longer binaries hash a chunk per task.
 const HASH_CHUNK: usize = 12 * 1024;
 const _: () = assert!(HASH_CHUNK.is_multiple_of(12));
+// [`crate::binary::to_bytes`] gives a scope any binary up to this size.
+const _: () = assert!(HASH_CHUNK < crate::scope::WIDE_BYTES);
 
 /// [`binary_hash`] of a binary over `HASH_CHUNK` bytes, a chunk at a time.
 struct BinaryHash {
