@@ -980,6 +980,9 @@ theorem clear_defs_keeps_outside {v : Slice (BeamcCore.Opt.ssa.ValId × Std.U32)
         let d1 ← d1 + 1#usize
         ok (ControlFlow.cont ({ p1 with env := v, readable := v1 }, d1))) = ok (ControlFlow.cont (p2, d2)) at step
       rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨⟨v', v1'⟩, hif, step⟩ := step
+      change (do
+        let d1 ← d1 + 1#usize
+        ok (ControlFlow.cont ({ p1 with env := v', readable := v1' }, d1))) = ok (ControlFlow.cont (p2, d2)) at step
       rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
       have heq := ControlFlow.cont.inj (Result.ok_injective step)
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj heq
