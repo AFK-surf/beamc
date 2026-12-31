@@ -942,9 +942,6 @@ theorem Call.goto_next (c : Call mf sigs atoms) {q : Usize} (hr : c.r = .Ok (.Go
 
 /-! ## The two facts -/
 
-/-- **`last_callind` at a position**: where the op before `pos` is a `CallInd` (and `pos` a
-`CmpRI`), or the two before are a `CallInd` and a `CmpRI` (and `pos` a `Jcc`), `last_callind` is the
-`CallInd`'s position: what `call_exc_value` reads at the check of a `CallInd`'s result. -/
 section Readers
 
 variable {p p' : mach_verify.segprod.Prod}
@@ -1062,7 +1059,7 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
   unfold mach_verify.segprod.resolver_handler_call_at at h ⊢
   dsimp only at h ⊢
   obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
-  rw [hi]
+  rw [hi]; simp only [bind_tc_ok] at h ⊢
   by_cases hlt : i ≥ alloc.vec.Vec.len mf.ops
   · rw [if_pos hlt] at h; cases Result.ok_injective h
   rw [if_neg hlt] at h ⊢
@@ -1155,6 +1152,9 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
 
 end Readers
 
+/-- **`last_callind` at a position**: where the op before `pos` is a `CallInd` (and `pos` a
+`CmpRI`), or the two before are a `CallInd` and a `CmpRI` (and `pos` a `Jcc`), `last_callind` is the
+`CallInd`'s position: what `call_exc_value` reads at the check of a `CallInd`'s result. -/
 def CallIndAt (mf : BeamcCore.Mach.mach.PhysMachFunction) (pos : Nat)
     (p : mach_verify.segprod.Prod) : Prop :=
   (∀ a v q r n, mf.ops.val[pos]? = some (.CmpRI a v) → pos = q + 1 →
@@ -1167,13 +1167,13 @@ def CallIndAt (mf : BeamcCore.Mach.mach.PhysMachFunction) (pos : Nat)
 (`q + 1` or `q + 2`).** -/
 def HandlerResAt (mf : BeamcCore.Mach.mach.PhysMachFunction) (pos : Nat)
     (p : mach_verify.segprod.Prod) : Prop :=
-  (∀ a v q k, mf.ops.val[pos]? = some (.CmpRI a v) → pos = q + 1 →
-    mf.ops.val[q]? = some (.CallRt .ApplyMfa k) →
-    mach_verify.segprod.resolver_handler_call_at p mf q = ok true → p.resolver_pos.val = q) ∧
-  (∀ l q a v k, mf.ops.val[pos]? = some (.Jcc .Eq l) → pos = q + 2 →
-    mf.ops.val[q + 1]? = some (.CmpRI a v) →
-    mf.ops.val[q]? = some (.CallRt .ApplyMfa k) →
-    mach_verify.segprod.resolver_handler_call_at p mf q = ok true → p.resolver_pos.val = q)
+  (∀ a v (q : Usize) k, mf.ops.val[pos]? = some (.CmpRI a v) → pos = q.val + 1 →
+    mf.ops.val[q.val]? = some (.CallRt .ApplyMfa k) →
+    mach_verify.segprod.resolver_handler_call_at p mf q = ok true → p.resolver_pos.val = q.val) ∧
+  (∀ l (q : Usize) a v k, mf.ops.val[pos]? = some (.Jcc .Eq l) → pos = q.val + 2 →
+    mf.ops.val[q.val + 1]? = some (.CmpRI a v) →
+    mf.ops.val[q.val]? = some (.CallRt .ApplyMfa k) →
+    mach_verify.segprod.resolver_handler_call_at p mf q = ok true → p.resolver_pos.val = q.val)
 
 /-- **`resolver_pos` is `NOPOS` or a resolver's call.** -/
 def ResolverAt (mf : BeamcCore.Mach.mach.PhysMachFunction) (p : mach_verify.segprod.Prod) : Prop :=
@@ -1248,11 +1248,10 @@ theorem free_succ {pos : Nat} {op : beamc_core.mach.MachOp} (h : mf.ops.val[pos]
   · have hq' : q + 1 = pos := by omega
     rw [hq', h] at hc
     exact absurd (Option.some.inj hc) (h2 a v)
-  · have hq' : q = pos := by omega
-    subst hq'
-    rw [h] at ha
+  · have hq' : q.val = pos := by omega
+    rw [hq', h] at ha
     exact absurd (Option.some.inj ha) (h3 k)
-  · have hq' : q + 1 = pos := by omega
+  · have hq' : q.val + 1 = pos := by omega
     rw [hq', h] at hm
     exact absurd (Option.some.inj hm) (h2 a v)
 
@@ -1281,7 +1280,6 @@ theorem apply_call_rp {p p' : mach_verify.segprod.Prod} {ar ar' : XA} {pos : Usi
     (h : mach_verify.segprod.apply_call p mf ar pos s op lead = ok (.Ok o, p', ar')) :
     p'.resolver_pos = pos := by
   unfold mach_verify.segprod.apply_call at h
-  dsimp only at h
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨o0, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -1323,7 +1321,6 @@ theorem apply_handler_call_rp {p p' : mach_verify.segprod.Prod} {ar ar' : XA} {p
     (h : mach_verify.segprod.apply_handler_call p mf ar pos s op lead = ok (.Ok o, p', ar')) :
     p'.resolver_pos = pos := by
   unfold mach_verify.segprod.apply_handler_call at h
-  dsimp only at h
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨o0, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -1374,14 +1371,12 @@ theorem one_op_applyMfa_handler_rp {p p' : mach_verify.segprod.Prod} {ar ar' : X
   obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
   cases b with
   | true =>
-    dsimp only at h
     obtain ⟨⟨r1, p1, ar1⟩, hac, h⟩ := (bind_eq_ok _ _ _).mp h
     have e := Result.ok_injective h
     simp only [Prod.mk.injEq] at e
     obtain ⟨rfl, rfl, -⟩ := e
     exact apply_call_rp hac
   | false =>
-    dsimp only at h
     obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
     rw [hrh] at hb1
     cases Result.ok_injective hb1
@@ -1418,7 +1413,7 @@ theorem one_op_jcc_handler {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mac
     obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
     have hsub : i.val = pos.val - 2 := by
       have a := UScalar.sub_equiv pos 2#usize
-      rw [hi] at a; simp at a; omega
+      rw [hi]; simp only [bind_tc_ok] at h ⊢ at a; simp at a; omega
     have hrp : p.resolver_pos = i := UScalar.eq_of_val_eq (by omega)
     rw [if_pos hrp] at h
     obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -1435,9 +1430,9 @@ theorem one_op_jcc_handler {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mac
 theorem Call.hr_succ (c : Call mf sigs atoms) (hri : HandlerResAt mf c.pos.val c.pB)
     {o : mach_verify.segprod.Op} (hr : c.r = .Ok o) : HandlerResAt mf (c.pos.val + 1) c.pA := by
   have hat := c.atOp
-  have hrest : Rest c.pB c.pA := (one_op_orig c.eq).rest
+  have hrest : Rest c.pB c.pA := (one_op_ext c.eq).rest
   refine ⟨fun a v q k _ hq ha hrh => ?_, fun l q a v k _ hq hm ha hrh => ?_⟩
-  · have hq' : q = c.pos.val := by omega
+  · have hq' : q = c.pos := UScalar.eq_of_val_eq (by omega)
     subst hq'
     rw [hat] at ha
     have hop := Option.some.inj ha
@@ -1445,7 +1440,7 @@ theorem Call.hr_succ (c : Call mf sigs atoms) (hri : HandlerResAt mf c.pos.val c
     rw [hr, hop] at e
     exact congrArg UScalar.val (one_op_applyMfa_handler_rp e
       (resolver_handler_call_at_congr hrest hrh))
-  · have hp : c.pos.val = q + 1 := by omega
+  · have hp : c.pos.val = q.val + 1 := by omega
     have hop : c.op = .CmpRI a v := by
       have h' := hat
       rw [hp, hm] at h'
