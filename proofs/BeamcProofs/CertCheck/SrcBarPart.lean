@@ -145,31 +145,35 @@ theorem paired_results_from_left {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   · ok_inj h; simp at h
 
 theorem walkRun_append_mstep {s : opt_verify.seg.Segment} {ch : Slice Std.U32}
+    {f : BeamcCore.Opt.ssa.SsaFunction}
+    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
     {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P}
     {a b : BeamcProofs.CertCheck.WalkRecord.RState}
-    (h : Relation.ReflTransGen (BeamcProofs.CertCheck.WalkRecord.MStep s ch) a b)
-    {n : Nat} (w : WalkRun s ch x0 ps0 n a.1 a.2) :
-    ∃ n', WalkRun s ch x0 ps0 n' b.1 b.2 := by
+    (h : Relation.ReflTransGen (BeamcProofs.CertCheck.WalkRecord.MStep s ch f bar_cont) a b)
+    {n : Nat} (w : WalkRun s ch f bar_cont x0 ps0 n a.1 a.2) :
+    ∃ n', WalkRun s ch f bar_cont x0 ps0 n' b.1 b.2 := by
   induction h with
   | refl => exact ⟨n, w⟩
   | @tail u v _ hs ih =>
     obtain ⟨nu, wu⟩ := ih
     cases hs with
     | iter hi => exact ⟨nu + 1, wu.iter hi⟩
-    | event hte => exact ⟨nu, wu.event hte⟩
+    | event hte hp => exact ⟨nu, wu.event hte hp⟩
 
 theorem bars_pairwise_lt {s : opt_verify.seg.Segment}
     (sf : BeamcProofs.CertCheck.BarStepOnce.SegFwd s) {ch : Slice Std.U32}
+    {f : BeamcCore.Opt.ssa.SsaFunction}
+    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
     {tr : List (Nat × Nat)} {x0 : BeamcProofs.RouteB.Checker.Walk.WState}
     {ps0 : certcheck_mach.path_check.P} {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState}
     {ps : certcheck_mach.path_check.P}
-    (w : WalkRun s ch x0 ps0 n y ps) (h0 : x0.2.2.2.2 = true) (c0 : CurRun s ch x0.2.2.1 tr)
+    (w : WalkRun s ch f bar_cont x0 ps0 n y ps) (h0 : x0.2.2.2.2 = true) (c0 : CurRun s ch x0.2.2.1 tr)
     (hb0 : ps0.bars.val = []) :
     ps.bars.val.Pairwise (fun a b => a.step.val < b.step.val) := by
   induction w with
   | refl => rw [hb0]; exact .nil
   | iter _ _ ih => exact ih
-  | @event n' ar st cur ev ps' ar2 st2 ps1 cur2 w' hte ih =>
+  | @event n' ar st cur ev ps' ar2 st2 st3 ps1 cur2 w' hte hp ih =>
     have B := BeamcProofs.CertCheck.BarStepOnce.barsBelow_walk sf w' h0 c0 hb0
     cases ev with
     | Barrier step op imm args =>
