@@ -64,7 +64,7 @@ pub struct Admitted {
 }
 
 /// Number of admitted builtins.
-pub const ADMITTED_COUNT: usize = 186;
+pub const ADMITTED_COUNT: usize = 199;
 
 /// **The admitted builtins**, the one list (lead ruling: a whitelist; BIF model r3, A0): the
 /// builtins certified code may call, the runtime gate's list (`R-RT-BIF-GATE`, beamrt reads it)
@@ -517,6 +517,33 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
     Admitted { module: "erlang", function: "adler32", arity: 2, footprint: 0,
         collects: true, suspends: true, may_exit: true, fetch_local: true },
     Admitted { module: "erlang", function: "tuple_to_list", arity: 1, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    // Pure/world non-yielding and pure yielding map/tuple/binary/hash/etf BIFs (twenty-second batch):
+    Admitted { module: "erlang", function: "unique_integer", arity: 0, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "get", arity: 0, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "ets", function: "is_compiled_ms", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "maps", function: "from_keys", arity: 2, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "make_tuple", arity: 2, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "make_tuple", arity: 3, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    Admitted { module: "binary", function: "copy", arity: 1, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    Admitted { module: "binary", function: "copy", arity: 2, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "phash2", arity: 1, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "phash2", arity: 2, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "phash", arity: 2, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "external_size", arity: 1, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "external_size", arity: 2, footprint: 0,
         collects: true, suspends: true, may_exit: true, fetch_local: true },
 ];
 

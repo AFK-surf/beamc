@@ -8031,6 +8031,7 @@ mod tests {
         }
         let queued = fetch_local_state(p);
         assert!(queued.inbound > 0 && queued.mailbox == 0);
+        let reds = p.ctx.reds_left;
         let undrained = crate::bif::call(p, idx, args);
         let after_call = fetch_local_state(p);
         if after_call != queued {
@@ -8050,6 +8051,7 @@ mod tests {
         assert_ne!(drained_state.links, queued.links);
         assert_ne!(drained_state.monitors, queued.monitors);
         assert_eq!(drained_state.pending_exit, !trap_exit);
+        p.ctx.reds_left = reds;
         let drained = crate::bif::call(p, idx, args);
         if !same(&undrained, &drained) {
             return Err(format!("answers differ: {undrained:?} before the drain, {drained:?} after"));
@@ -8194,6 +8196,19 @@ mod tests {
                 ("adler32", 1) => vec![Eterm::NIL],
                 ("adler32", 2) => vec![Eterm::small(1), Eterm::NIL],
                 ("tuple_to_list", 1) => vec![Eterm::OK],
+                ("unique_integer", 0) => vec![],
+                ("get", 0) => vec![],
+                ("is_compiled_ms", 1) => vec![Eterm::OK],
+                ("from_keys", 2) => vec![Eterm::NIL, Eterm::OK],
+                ("make_tuple", 2) => vec![Eterm::small(0), Eterm::OK],
+                ("make_tuple", 3) => vec![Eterm::small(0), Eterm::OK, Eterm::NIL],
+                ("copy", 1) => vec![Eterm::OK],
+                ("copy", 2) => vec![Eterm::OK, Eterm::small(0)],
+                ("phash2", 1) => vec![Eterm::OK],
+                ("phash2", 2) => vec![Eterm::OK, Eterm::small(1)],
+                ("phash", 2) => vec![Eterm::OK, Eterm::small(1)],
+                ("external_size", 1) => vec![Eterm::OK],
+                ("external_size", 2) => vec![Eterm::OK, Eterm::NIL],
                 ("hd", 1) => vec![Eterm::NIL],
                 ("self", 0) => vec![],
                 _ => panic!("{}:{}/{} has no case here", row.module, row.function, row.arity),
@@ -8203,7 +8218,7 @@ mod tests {
             for trap_exit in [true, false] {
                 let same = if ["alias", "make_ref", "new"].contains(&row.function) {
                     same_fresh_ref
-                } else if matches!((row.function, row.arity), ("monotonic_time", 0) | ("system_time", 0) | ("system_time", 1) | ("time_offset", 0) | ("time_offset", 1) | ("perf_counter", 0)) {
+                } else if matches!((row.function, row.arity), ("monotonic_time", 0) | ("system_time", 0) | ("system_time", 1) | ("time_offset", 0) | ("time_offset", 1) | ("perf_counter", 0) | ("unique_integer", 0)) {
                     same_clock_int
                 } else if (row.function, row.arity) == ("timestamp", 0) {
                     same_clock_tuple

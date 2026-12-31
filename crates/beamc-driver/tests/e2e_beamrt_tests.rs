@@ -1898,7 +1898,7 @@ fn e2e_user_io_ignores_exit_signals_other_than_kill() {
 /// before and after the call, mailbox 3 after the drain).
 #[test]
 fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
-    const COVERED: [&str; 186] = [
+    const COVERED: [&str; 199] = [
         "erlang:get_module_info/1",
         "erlang:get_module_info/2",
         "erlang:display/1",
@@ -2085,6 +2085,19 @@ fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
         "erlang:adler32/1",
         "erlang:adler32/2",
         "erlang:tuple_to_list/1",
+        "erlang:unique_integer/0",
+        "erlang:get/0",
+        "ets:is_compiled_ms/1",
+        "maps:from_keys/2",
+        "erlang:make_tuple/2",
+        "erlang:make_tuple/3",
+        "binary:copy/1",
+        "binary:copy/2",
+        "erlang:phash2/1",
+        "erlang:phash2/2",
+        "erlang:phash/2",
+        "erlang:external_size/1",
+        "erlang:external_size/2",
     ];
     use beamc_core::mach_verify::linear::table::ADMITTED;
     use std::collections::BTreeSet;
@@ -2462,6 +2475,27 @@ fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
             "{adler32_2_bad,true}",
             "{tuple_to_list_1,true}",
             "{tuple_to_list_1_bad,true}",
+            "{unique_integer_0,true}",
+            "{get_0,true}",
+            "{ets_is_compiled_ms_1,true}",
+            "{maps_from_keys_2,true}",
+            "{maps_from_keys_2_bad,true}",
+            "{make_tuple_2,true}",
+            "{make_tuple_2_bad,true}",
+            "{make_tuple_3,true}",
+            "{make_tuple_3_bad,true}",
+            "{binary_copy_1,true}",
+            "{binary_copy_1_bad,true}",
+            "{binary_copy_2,true}",
+            "{binary_copy_2_bad,true}",
+            "{phash2_1,true}",
+            "{phash2_2,true}",
+            "{phash2_2_bad,true}",
+            "{phash_2,true}",
+            "{phash_2_bad,true}",
+            "{external_size_1,true}",
+            "{external_size_2,true}",
+            "{external_size_2_bad,true}",
             "{ets_match_2,true}",
             "{ets_match_2_bad,true}",
             "{ets_select_2,true}",

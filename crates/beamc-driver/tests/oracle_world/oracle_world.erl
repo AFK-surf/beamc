@@ -246,6 +246,19 @@ s({erlang, crc32}, [S, X]) -> R = erlang:crc32(S, X), id(R);
 s({erlang, adler32}, [X]) -> R = erlang:adler32(X), id(R);
 s({erlang, adler32}, [S, X]) -> R = erlang:adler32(S, X), id(R);
 s({erlang, tuple_to_list}, [T]) -> R = erlang:tuple_to_list(T), id(R);
+s({erlang, unique_integer}, []) -> R = erlang:unique_integer(), id(R);
+s({erlang, get}, []) -> R = erlang:get(), id(R);
+s({ets, is_compiled_ms}, [X]) -> R = ets:is_compiled_ms(X), id(R);
+s({maps, from_keys}, [Ks, V]) -> R = maps:from_keys(Ks, V), id(R);
+s({erlang, make_tuple}, [N, D]) -> R = erlang:make_tuple(N, D), id(R);
+s({erlang, make_tuple}, [N, D, I]) -> R = erlang:make_tuple(N, D, I), id(R);
+s({binary, copy}, [B]) -> R = binary:copy(B), id(R);
+s({binary, copy}, [B, N]) -> R = binary:copy(B, N), id(R);
+s({erlang, phash2}, [X]) -> R = erlang:phash2(X), id(R);
+s({erlang, phash2}, [X, Rng]) -> R = erlang:phash2(X, Rng), id(R);
+s({erlang, phash}, [X, Rng]) -> R = erlang:phash(X, Rng), id(R);
+s({erlang, external_size}, [X]) -> R = erlang:external_size(X), id(R);
+s({erlang, external_size}, [X, Opts]) -> R = erlang:external_size(X, Opts), id(R);
 s({ets, take}, [T, K]) -> R = ets:take(T, K), id(R).
 
 t(get_module_info, [M]) -> erlang:get_module_info(M);
@@ -434,6 +447,19 @@ t({erlang, crc32}, [S, X]) -> erlang:crc32(S, X);
 t({erlang, adler32}, [X]) -> erlang:adler32(X);
 t({erlang, adler32}, [S, X]) -> erlang:adler32(S, X);
 t({erlang, tuple_to_list}, [T]) -> erlang:tuple_to_list(T);
+t({erlang, unique_integer}, []) -> erlang:unique_integer();
+t({erlang, get}, []) -> erlang:get();
+t({ets, is_compiled_ms}, [X]) -> ets:is_compiled_ms(X);
+t({maps, from_keys}, [Ks, V]) -> maps:from_keys(Ks, V);
+t({erlang, make_tuple}, [N, D]) -> erlang:make_tuple(N, D);
+t({erlang, make_tuple}, [N, D, I]) -> erlang:make_tuple(N, D, I);
+t({binary, copy}, [B]) -> binary:copy(B);
+t({binary, copy}, [B, N]) -> binary:copy(B, N);
+t({erlang, phash2}, [X]) -> erlang:phash2(X);
+t({erlang, phash2}, [X, Rng]) -> erlang:phash2(X, Rng);
+t({erlang, phash}, [X, Rng]) -> erlang:phash(X, Rng);
+t({erlang, external_size}, [X]) -> erlang:external_size(X);
+t({erlang, external_size}, [X, Opts]) -> erlang:external_size(X, Opts);
 t({ets, take}, [T, K]) -> ets:take(T, K).
 
 %% `{r, Result}` or `{Class, Reason}`
@@ -1341,7 +1367,20 @@ batch14_cases() ->
     bifs("erlang:crc32/2", {erlang, crc32}, [{ok, [0, <<"abc">>]}, {bad, [ok, <<"abc">>]}]),
     bifs("erlang:adler32/1", {erlang, adler32}, [{ok, [<<"abc">>]}, {bad, [ok]}]),
     bifs("erlang:adler32/2", {erlang, adler32}, [{ok, [1, <<"abc">>]}, {bad, [ok, <<"abc">>]}]),
-    bifs("erlang:tuple_to_list/1", {erlang, tuple_to_list}, [{ok, [{1, 2}]}, {empty, [{}]}, {bad, [ok]}]).
+    bifs("erlang:tuple_to_list/1", {erlang, tuple_to_list}, [{ok, [{1, 2}]}, {empty, [{}]}, {bad, [ok]}]),
+    [record({"erlang:unique_integer/0", ok, Form}, fun() -> {r, X} = bif({erlang, unique_integer}, [], Form), {r, is_integer(X)} end) || Form <- [s, t, a]],
+    bifs("erlang:get/0", {erlang, get}, [{empty, []}]),
+    bifs("ets:is_compiled_ms/1", {ets, is_compiled_ms}, [{not_ms, [ok]}]),
+    bifs("maps:from_keys/2", {maps, from_keys}, [{ok, [[a, b], 1]}, {empty, [[], 1]}, {bad, [ok, 1]}]),
+    bifs("erlang:make_tuple/2", {erlang, make_tuple}, [{ok, [2, ok]}, {empty, [0, ok]}, {bad, [ok, ok]}]),
+    bifs("erlang:make_tuple/3", {erlang, make_tuple}, [{ok, [3, ok, [{2, 9}]]}, {bad, [3, ok, ok]}]),
+    bifs("binary:copy/1", {binary, copy}, [{ok, [<<"ab">>]}, {bad, [ok]}]),
+    bifs("binary:copy/2", {binary, copy}, [{ok, [<<"ab">>, 3]}, {zero, [<<"ab">>, 0]}, {bad, [ok, 3]}]),
+    bifs("erlang:phash2/1", {erlang, phash2}, [{int, [1]}, {atom, [ok]}]),
+    bifs("erlang:phash2/2", {erlang, phash2}, [{ok, [1, 100]}, {bad, [1, ok]}]),
+    bifs("erlang:phash/2", {erlang, phash}, [{ok, [1, 100]}, {bad, [1, ok]}]),
+    bifs("erlang:external_size/1", {erlang, external_size}, [{ok, [ok]}]),
+    bifs("erlang:external_size/2", {erlang, external_size}, [{ok, [ok, []]}, {bad, [ok, ok]}]).
 
 %% ---- send
 

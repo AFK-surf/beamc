@@ -669,7 +669,6 @@ fn f0_builtin_matches_the_list() {
         ("erlang", "whereis", 0),
         ("erlang", "whereis", 2),
         ("erlang", "registered", 0),
-        ("erlang", "get", 0),
         ("erlang", "get", 2),
         ("erlang", "put", 2),
         ("erlang", "get_keys", 0),
@@ -702,7 +701,6 @@ fn f0_builtin_matches_the_list() {
         ("maps", "to_list", 1),
         ("erlang", "list_to_integer", 1),
         ("maps", "from_list", 2),
-        ("maps", "from_keys", 2),
         ("lists", "keymember", 2),
         ("erlang", "iolist_to_binary", 2),
         ("unicode", "characters_to_list", 2),
@@ -735,7 +733,7 @@ fn f0_builtin_matches_the_list() {
     for (m, f, a) in near {
         assert!(!f0_builtin(m, f, a), "{m}:{f}/{a}");
     }
-    assert_eq!(ADMITTED.len(), 186);
+    assert_eq!(ADMITTED.len(), 199);
 }
 
 /// `ARG_ADMITTED`: `arg_row_from` walks exactly the rows of a name in table order; no row's name
@@ -2176,6 +2174,16 @@ fn rt_entries_invariants() {
         ("erlang", "adler32", 1),
         ("erlang", "adler32", 2),
         ("erlang", "tuple_to_list", 1),
+        ("maps", "from_keys", 2),
+        ("erlang", "make_tuple", 2),
+        ("erlang", "make_tuple", 3),
+        ("binary", "copy", 1),
+        ("binary", "copy", 2),
+        ("erlang", "phash2", 1),
+        ("erlang", "phash2", 2),
+        ("erlang", "phash", 2),
+        ("erlang", "external_size", 1),
+        ("erlang", "external_size", 2),
     ];
     assert_eq!(suspending, yields);
     let admitted: Vec<_> = RT_ENTRIES.iter().filter(|e| e.admitted).map(|e| e.key).collect();

@@ -108,7 +108,7 @@ map_wf_rows() ->
              {Flat, (maps:remove(id(7), Flat))#{id(70) => {7}}}, {Hamt, (maps:remove(id(70), Hamt))#{id(700) => {70}}},
              {#{a => id(1)}, #{a => id(1.0)}}, {#{id(1) => a}, #{id(1.0) => a}}]],
     %% the control for terms the probe cannot decide: a map as a key, to a builtin that is not admitted
-    _ = erlang:phash2(id(#{id(#{}) => 1, a => 2})),
+    <<131, _/binary>> = erlang:term_to_binary(id(#{id(#{}) => 1, a => 2})),
     [begin
          erlang:display({map_wf, map_size(M)}),
          true = erlang:display([M]),
@@ -211,7 +211,7 @@ bif_direct_rows() ->
     MB = try mono_tail(id(not_a_unit)) catch error:R1 -> R1 end,
     MN = is_integer(erlang:monotonic_time(id(millisecond))),
     XT = try exit_tail(id({sf_exit_tail, 1})) catch exit:R2 -> R2 end,
-    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10(), bif_direct_rows11(), bif_direct_rows12(), bif_direct_rows13(), bif_direct_rows14(), bif_direct_rows15(), bif_direct_rows16(), bif_direct_rows17(), bif_direct_rows18(), bif_direct_rows19(), bif_direct_rows20(), bif_direct_rows21()}.
+    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10(), bif_direct_rows11(), bif_direct_rows12(), bif_direct_rows13(), bif_direct_rows14(), bif_direct_rows15(), bif_direct_rows16(), bif_direct_rows17(), bif_direct_rows18(), bif_direct_rows19(), bif_direct_rows20(), bif_direct_rows21(), bif_direct_rows22()}.
 mono_tail(U) -> erlang:monotonic_time(U).
 exit_tail(R) -> erlang:exit(R).
 %% the CALLBIFDIRECT second batch (ets:whereis/1 (no table, a table), ets:safe_fixtable/2 on a named table,
@@ -568,6 +568,35 @@ bif_direct_rows21() ->
     A2 = few_reductions(fun() -> adler32_tail(1, Flat) end),
     TL = few_reductions(fun() -> length(tuple_to_list_tail(Tup)) end),
     {bif_direct_rows21, TO0, TO1, OTS, OPC, IS, II, LB, BL3, BSL, MV, MD5, C1, C2, A1, A2, TL}.
+
+bif_direct_rows22() ->
+    UI = is_integer(erlang:unique_integer()),
+    G0 = is_list(erlang:get()),
+    ICM = ets:is_compiled_ms(id(ok)),
+    L = mk(3000, []),
+    CopySrc = binary:copy(id(<<"abcdefgh">>), 25000),
+    MFK = few_reductions(fun() -> map_size(from_keys_tail(L, id(1))) end),
+    MT2 = few_reductions(fun() -> tuple_size(make_tuple_tail(id(3000), id(ok))) end),
+    MT3 = few_reductions(fun() -> tuple_size(make_tuple_tail(id(3000), id(ok), id([{2, 9}]))) end),
+    CP1 = few_reductions(fun() -> byte_size(copy_tail(CopySrc)) end),
+    CP2 = few_reductions(fun() -> byte_size(copy_tail(id(<<"abcdefgh">>), id(25000))) end),
+    PH2_1 = few_reductions(fun() -> phash2_tail(L) end),
+    PH2_2 = few_reductions(fun() -> phash2_tail(L, id(1024)) end),
+    PH_2 = few_reductions(fun() -> phash_tail(L, id(1024)) end),
+    ES1 = few_reductions(fun() -> external_size_tail(L) end),
+    ES2 = few_reductions(fun() -> external_size_tail(L, id([])) end),
+    {bif_direct_rows22, UI, G0, ICM, MFK, MT2, MT3, CP1, CP2, PH2_1, PH2_2, PH_2, ES1, ES2}.
+
+from_keys_tail(Ks, V) -> maps:from_keys(Ks, V).
+make_tuple_tail(N, D) -> erlang:make_tuple(N, D).
+make_tuple_tail(N, D, I) -> erlang:make_tuple(N, D, I).
+copy_tail(B) -> binary:copy(B).
+copy_tail(B, N) -> binary:copy(B, N).
+phash2_tail(X) -> erlang:phash2(X).
+phash2_tail(X, R) -> erlang:phash2(X, R).
+phash_tail(X, R) -> erlang:phash(X, R).
+external_size_tail(X) -> erlang:external_size(X).
+external_size_tail(X, O) -> erlang:external_size(X, O).
 
 rem_tail(A, B) -> A rem B.
 iolist_to_binary_tail(L) -> iolist_to_binary(L).

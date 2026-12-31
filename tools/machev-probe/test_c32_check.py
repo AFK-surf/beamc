@@ -21,7 +21,7 @@ def main():
         st[("c32", "of-CallRt Raise")] = st[("c32", "of-CallRt BifCmp")] = rows
         st[("c32", "no-return")] = noret
         for _ in range(control):
-            assert not c32_term(st, "erlang:phash2/1", "arg0", False, term(truncated=True))
+            assert not c32_term(st, "erlang:term_to_binary/1", "arg0", False, term(truncated=True))
         for t in terms:
             c32_term(st, *t)
         return len(c32_missing(st))
