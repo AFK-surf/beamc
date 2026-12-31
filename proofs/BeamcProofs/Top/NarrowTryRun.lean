@@ -26,7 +26,7 @@ open BeamcProofs.Top.NarrowRawTryEdges (GoodE)
 open BeamcProofs.Top.NarrowTryBase
 open BeamcProofs.Top.NarrowTryWorkers
 open BeamcProofs.Top.NarrowTryAll (EffsPushed)
-open BeamcProofs.Top.NarrowRowsAll (certified_not_recv_or_float)
+open BeamcProofs.Top.NarrowRowsAll (certified_not_float)
 
 private theorem branch_continue_eq_ok {α E : Type} {r : core.result.Result α E} {v : α}
     (hb : core.result.Result.Insts.CoreOpsTry.branch r =
@@ -178,16 +178,331 @@ private theorem lift_receive_send_goodE {self after : FnLift} {input : LiftInput
         have hg4 : GoodE input.m s4 := NarrowTryCallEdges.clobber_x_goodE s3 hg3 s4 hclob
         exact NarrowTryCallEdges.goodE_of_fields hg4 rfl rfl rfl rfl
 
-private theorem lift_receive_send_goodE_at {self after : FnLift} {input : LiftInput}
+private theorem new_val_goodE {m : beam.BeamModule} {s s1 : FnLift} {ty : ssa.ValType} {v : ssa.ValId}
+    (hg : GoodE m s) (h : FnLift.new_val s ty = ok (v, s1)) : GoodE m s1 := by
+  unfold FnLift.new_val at h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  simp only [lift, bind_ok] at h
+  obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  exact NarrowTryCallEdges.goodE_of_fields hg rfl rfl rfl rfl
+
+private theorem terminate_blocks_len_eq (s s1 : FnLift) (term : ssa.SsaTerm)
+    (h : FnLift.terminate s term = ok s1) : s.blocks.val.length = s1.blocks.val.length := by
+  unfold FnLift.terminate at h
+  simp only [alloc.vec.Vec.deref_mut, lift, bind_ok] at h
+  obtain ⟨⟨bs, _⟩, htb, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain rfl := Result.ok_injective h
+  have hlen : bs.val.length = s.blocks.slice.val.length := by
+    cases hcur : s.cur with
+    | none =>
+      rw [hcur] at htb
+      simp [ssa.lift.terminate_block] at htb
+      rw [← htb.1]
+    | some c =>
+      rw [hcur] at htb
+      unfold ssa.lift.terminate_block at htb
+      simp only [lift, bind_ok] at htb
+      obtain ⟨⟨_, _⟩, idx1, htb⟩ := (bind_eq_ok _ _ _).mp htb
+      obtain ⟨⟨sb1, back1⟩, idx2, htb⟩ := (bind_eq_ok _ _ _).mp htb
+      obtain ⟨h1, _⟩ := Prod.mk.inj (Result.ok_injective htb)
+      unfold Slice.index_mut_usize at idx1 idx2
+      obtain ⟨_, _, idx1⟩ := (bind_eq_ok _ _ _).mp idx1
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective idx1)
+      obtain ⟨_, _, idx2⟩ := (bind_eq_ok _ _ _).mp idx2
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective idx2)
+      rw [← h1]
+      simp [Slice.set_val_eq]
+  exact hlen.symm
+
+private theorem new_block_blocks_len_le (s s1 : FnLift) {t : ssa.BlockId}
+    (h : FnLift.new_block s = ok (t, s1)) : s.blocks.val.length ≤ s1.blocks.val.length := by
+  unfold FnLift.new_block at h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨bs, hp, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  rw [BeamcProofs.Ssa.push_ok _ _ _ hp, List.length_append]; omega
+
+private theorem emit_notTry_goodE {m : beam.BeamModule} {self after : FnLift} {ins : ssa.SsaInstr}
+    (hg : GoodE m self) (hnot : ¬ BeamcProofs.Top.NarrowHandlerEdge.IsTryEdgeInstr ins)
+    (run : FnLift.emit self ins = ok after) : GoodE m after := by
+  obtain ⟨hpend, hcur, hstk⟩ := hg
+  unfold FnLift.emit at run
+  cases hc : self.cur with
+  | none => simp [hc] at run; subst run; exact ⟨hpend, hcur, hstk⟩
+  | some c =>
+    simp only [hc, lift, bind_ok] at run
+    obtain ⟨⟨sb, back⟩, idxRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨inside, hsb, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ idxRun
+    obtain ⟨v, pushed, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain rfl := Result.ok_injective run
+    have hcast : (UScalar.cast .Usize c : Usize).val = c.val := BeamcProofs.Ssa.cast_usize c
+    have hat : self.blocks.val[c.val]? = some sb := by
+      have := List.getElem?_eq_getElem inside; rwa [← hsb, hcast] at this
+    have hv : v.val = sb.instrs.val ++ [ins] := BeamcProofs.Ssa.push_ok _ _ _ pushed
+    have hblocks : (self.blocks.set (UScalar.cast .Usize c) { sb with instrs := v }).val =
+        self.blocks.val.set c.val { sb with instrs := v } := by
+      rw [alloc.vec.Vec.set_val_eq, hcast]
+    obtain ⟨row', hat', hunreach⟩ := hcur c hc
+    have hrowEq : row' = sb := Option.some.inj (hat'.symm.trans hat)
+    subst hrowEq
+    refine ⟨?_, ?_, hstk⟩
+    · intro k blk atK x hx raw htry hraw
+      have liftTramp : ∀ r, NarrowRawTryEdges.TryTrampoline m self r →
+          NarrowRawTryEdges.TryTrampoline m
+            { self with blocks := self.blocks.set (UScalar.cast .Usize c) { row' with instrs := v } } r :=
+        fun r hr => NarrowRawTryEdges.tryTrampoline_set_unreachable hr hat hunreach hblocks rfl rfl
+      by_cases hkc : k = c.val
+      · subst hkc
+        have hlt : c.val < self.blocks.val.length := (List.getElem?_eq_some_iff.mp hat).1
+        rw [hblocks, List.getElem?_set_self hlt] at atK
+        obtain rfl := Option.some.inj atK
+        change x ∈ v.val at hx; rw [hv] at hx
+        rcases List.mem_append.mp hx with old | single
+        · exact liftTramp raw (hpend c.val row' hat x old raw htry hraw)
+        · obtain rfl := List.mem_singleton.mp single
+          exact absurd htry hnot
+      · rw [hblocks, List.getElem?_set_ne (Ne.symm hkc)] at atK
+        exact liftTramp raw (hpend k blk atK x hx raw htry hraw)
+    · intro c' hc'
+      have hcc' : c' = c := Option.some.inj hc'.symm; rw [hcc']
+      have hlt : c.val < self.blocks.val.length := (List.getElem?_eq_some_iff.mp hat).1
+      exact ⟨{ row' with instrs := v }, by rw [hblocks, List.getElem?_set_self hlt], hunreach⟩
+
+/-- `FnLift.lift_receive` for receive opcodes `21..26` preserves `GoodE` when the output block count
+fits in `U32`. -/
+private theorem lift_receive_recv_goodE {self after : FnLift} {input : LiftInput}
     {a : Slice beam.BeamArg} {op : U16} {idx : Usize}
-    (hop : op = 20#u16)
+    (hop : op = 21#u16 ∨ op = 22#u16 ∨ op = 23#u16 ∨ op = 24#u16 ∨ op = 25#u16 ∨ op = 26#u16)
     (code : ∀ ins ∈ input.m.code.val, LiftAdmit.Certified ins)
     (hg : GoodE input.m self)
     (afits : after.blocks.val.length < 2 ^ 32)
     (run : FnLift.lift_receive self input a op idx = ok (.Ok (), after)) :
     GoodE input.m after := by
-  subst hop
-  exact lift_receive_send_goodE code hg afits run
+  rcases hop with rfl | rfl | rfl | rfl | rfl | rfl
+  · -- 21: remove_message
+    unfold FnLift.lift_receive at run; dsimp only at run
+    obtain ⟨s1, hemit, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact NarrowRawTryEdges.emit_goodE hg (fun _ h => by simp [ssa.verify.instr_edge] at h) hemit
+  · -- 22: timeout
+    unfold FnLift.lift_receive at run; dsimp only at run
+    obtain ⟨s1, hp, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact NarrowTryEdgesWalk.prim0_goodE self _ _ none (fun _ h => by simp at h) hg s1 hp
+  · -- 23: loop_rec
+    unfold FnLift.lift_receive at run; dsimp only at run
+    obtain ⟨⟨msg, s1⟩, hnv1, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨has, s2⟩, hnv2, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨si, hsi, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨s3, hemit, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨r, s4⟩, hbr, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨cf, hcf, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases cf with
+    | Break _ =>
+      obtain ⟨r1, hr1, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨heq, _⟩ := Prod.mk.inj (Result.ok_injective run)
+      exact close_res_ok (heq ▸ hr1)
+    | Continue _ =>
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨⟨r1, s5⟩, hw, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨cf1, hcf1, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases cf1 with
+      | Break _ =>
+        obtain ⟨r2, hr2, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨heq, _⟩ := Prod.mk.inj (Result.ok_injective run)
+        exact close_res_ok (heq ▸ hr2)
+      | Continue _ =>
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+        have hbr' := (branch_continue_eq_ok hcf) ▸ hbr
+        have hw' := (branch_continue_eq_ok hcf1) ▸ hw
+        have hg1 := new_val_goodE hg hnv1
+        have hg2 := new_val_goodE hg1 hnv2
+        unfold ssa.lift.receive_peek_instr at hsi
+        obtain rfl := Result.ok_injective hsi
+        have hg3 := NarrowRawTryEdges.emit_goodE hg2 (fun _ h => by simp [ssa.verify.instr_edge] at h) hemit
+        have hg4 := (NarrowTryBsMatch.branch_on_goodE s3 input has _ idx hbr').2 (by
+          have := NarrowTryBsMatch.write_blocks_len s4 s5 input _ msg idx hw'
+          omega) hg3
+        exact NarrowTryRuntimeSites.write_goodE s4 input _ msg idx hg4 (.Ok (), s5) hw'
+  · -- 24: loop_rec_end
+    unfold FnLift.lift_receive at run; dsimp only at run
+    obtain ⟨s1, hp, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨cf, hcf, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases cf with
+    | Break _ =>
+      obtain ⟨r1, hr1, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨heq, _⟩ := Prod.mk.inj (Result.ok_injective run)
+      exact close_res_ok (heq ▸ hr1)
+    | Continue val =>
+      obtain ⟨t, args⟩ := val
+      obtain ⟨s2, ht, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+      have hg1 := NarrowTryEdgesWalk.prim0_goodE self _ _ none (fun _ h => by simp at h) hg s1 hp
+      exact NarrowTryEdgesWalk.terminate_goodE s1 (.Jump t args) hg1 s2 ht
+  · -- 25: wait
+    unfold FnLift.lift_receive at run; dsimp only at run
+    obtain ⟨si, hsi, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨s1, hemit, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨cf, hcf, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases cf with
+    | Break _ =>
+      obtain ⟨r1, hr1, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨heq, _⟩ := Prod.mk.inj (Result.ok_injective run)
+      exact close_res_ok (heq ▸ hr1)
+    | Continue val =>
+      obtain ⟨t, args⟩ := val
+      obtain ⟨s2, ht, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+      unfold ssa.lift.receive_wait_instr at hsi
+      obtain rfl := Result.ok_injective hsi
+      have hg1 := NarrowRawTryEdges.emit_goodE hg (fun _ h => by simp [ssa.verify.instr_edge] at h) hemit
+      exact NarrowTryEdgesWalk.terminate_goodE s1 (.Jump t args) hg1 s2 ht
+  · -- 26: wait_timeout
+    unfold FnLift.lift_receive at run; dsimp only at run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨r, s1⟩, hrd, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨cf, hcf, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases cf with
+    | Break _ =>
+      obtain ⟨r1, hr1, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨heq, _⟩ := Prod.mk.inj (Result.ok_injective run)
+      exact close_res_ok (heq ▸ hr1)
+    | Continue val =>
+      obtain ⟨⟨r1, s2⟩, hexc, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨cf1, hcf1, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases cf1 with
+      | Break _ =>
+        obtain ⟨r2, hr2, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨heq, _⟩ := Prod.mk.inj (Result.ok_injective run)
+        exact close_res_ok (heq ▸ hr2)
+      | Continue val1 =>
+        have hexc' := (branch_continue_eq_ok hcf1) ▸ hexc
+        have hrd' := (branch_continue_eq_ok hcf) ▸ hrd
+        obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨s3, hp, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨⟨cont1, s4⟩, hnb, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨si, hsi, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨s5, hemit, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨cf2, hcf2, run⟩ := (bind_eq_ok _ _ _).mp run
+        cases cf2 with
+        | Break _ =>
+          obtain ⟨r3, hr3, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨heq, _⟩ := Prod.mk.inj (Result.ok_injective run)
+          exact close_res_ok (heq ▸ hr3)
+        | Continue val2 =>
+          obtain ⟨t, args⟩ := val2
+          obtain ⟨s6, ht, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+          have hlen6 : s6.blocks.val.length < 2 ^ 32 := afits
+          have hlen5 : s5.blocks.val.length = s6.blocks.val.length :=
+            terminate_blocks_len_eq s5 s6 (.Jump t args) ht
+          have hlen4 : s4.blocks.val.length = s5.blocks.val.length :=
+            (NarrowTryOtherSites.emit_blocks_len s4 s5 si hemit).symm
+          have hlen3 : s3.blocks.val.length ≤ s4.blocks.val.length :=
+            new_block_blocks_len_le s3 s4 hnb
+          have hlen2 : s2.blocks.val.length = s3.blocks.val.length :=
+            (NarrowTryBsMatch.prim0_blocks_len s2 s3 _ _ _ hp).symm
+          have hlen1 : s1.blocks.val.length ≤ s2.blocks.val.length :=
+            (NarrowTryBsMatch.exc_edge_goodE_len code hexc').1
+          have hg1 := (NarrowTryCallSites.read_goodE self input _ idx hg (.Ok val, s1) hrd').1
+          obtain ⟨hg2, hEdge2⟩ := (NarrowTryBsMatch.exc_edge_goodE_len code hexc').2 (by omega) hg1
+          have hg3 := NarrowTryEdgesWalk.prim0_goodE s2 _ _ val1
+            (fun raw hraw => by cases val1 with | none => simp at hraw | some e => cases hraw; exact hEdge2 _ rfl)
+            hg2 s3 hp
+          have hg4 := (NarrowTryBsMatch.new_block_goodE_len s3 (by omega) hnb).2 hg3
+          unfold ssa.lift.receive_wait_instr at hsi
+          obtain rfl := Result.ok_injective hsi
+          have hg5 := emit_notTry_goodE hg4 (by simp [BeamcProofs.Top.NarrowHandlerEdge.IsTryEdgeInstr]) hemit
+          have hg6 := NarrowTryEdgesWalk.terminate_goodE s5 (.Jump t args) hg5 s6 ht
+          obtain ⟨hnext, _, _, blk, hblk, hunreach⟩ := NarrowTryData.new_block_fresh s3 (by omega) hnb
+          have hne_em : ∀ c, s4.cur = some c → c.val ≠ cont1.val := by
+            intro c hc
+            have hs4cur : s4.cur = s3.cur := by
+              unfold FnLift.new_block at hnb
+              simp only [lift, bind_ok] at hnb
+              obtain ⟨_, _, hnb⟩ := (bind_eq_ok _ _ _).mp hnb
+              obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hnb)
+              rfl
+            rw [hs4cur] at hc
+            obtain ⟨b0, hb0, _⟩ := hg3.2.1 c hc
+            have hlt0 := (List.getElem?_eq_some_iff.mp hb0).1
+            omega
+          have hblk5 : s5.blocks.val[cont1.val]? = some blk := by
+            unfold FnLift.emit at hemit
+            cases hc4 : s4.cur with
+            | none => simp [hc4] at hemit; subst hemit; exact hblk
+            | some c4 =>
+              simp only [hc4, lift, bind_ok] at hemit
+              obtain ⟨⟨sb4, _⟩, idx4, hemit⟩ := (bind_eq_ok _ _ _).mp hemit
+              obtain ⟨_, _, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ idx4
+              obtain ⟨_, _, hemit⟩ := (bind_eq_ok _ _ _).mp hemit
+              obtain rfl := Result.ok_injective hemit
+              have hc4ne : c4.val ≠ cont1.val := hne_em c4 hc4
+              have hcast4 : (UScalar.cast .Usize c4 : Usize).val = c4.val := BeamcProofs.Ssa.cast_usize c4
+              rw [alloc.vec.Vec.set_val_eq, hcast4, List.getElem?_set_ne hc4ne]
+              exact hblk
+          have hne_tr : ∀ c, s5.cur = some c → c.val ≠ cont1.val := by
+            intro c hc
+            have hcur5 : s5.cur = s4.cur := by
+              unfold FnLift.emit at hemit
+              cases hc4 : s4.cur with
+              | none => simp [hc4] at hemit; subst hemit; exact hc4
+              | some c4 =>
+                simp only [hc4, lift, bind_ok] at hemit
+                obtain ⟨⟨_, _⟩, _, hemit⟩ := (bind_eq_ok _ _ _).mp hemit
+                obtain ⟨_, _, hemit⟩ := (bind_eq_ok _ _ _).mp hemit
+                obtain rfl := Result.ok_injective hemit; rfl
+            rw [hcur5] at hc
+            exact hne_em c hc
+          have hblk6 := NarrowTryData.terminate_preserves_other s5 (.Jump t args) ht hne_tr
+          have hssa5 : s5.ssa_of = s4.ssa_of := by
+            unfold FnLift.emit at hemit
+            cases hc4 : s4.cur with
+            | none => simp [hc4] at hemit; subst hemit; rfl
+            | some c4 =>
+              simp only [hc4, lift, bind_ok] at hemit
+              obtain ⟨⟨_, _⟩, _, hemit⟩ := (bind_eq_ok _ _ _).mp hemit
+              obtain ⟨_, _, hemit⟩ := (bind_eq_ok _ _ _).mp hemit
+              obtain rfl := Result.ok_injective hemit; rfl
+          have hlb5 : s5.label_block = s4.label_block := by
+            unfold FnLift.emit at hemit
+            cases hc4 : s4.cur with
+            | none => simp [hc4] at hemit; subst hemit; rfl
+            | some c4 =>
+              simp only [hc4, lift, bind_ok] at hemit
+              obtain ⟨⟨_, _⟩, _, hemit⟩ := (bind_eq_ok _ _ _).mp hemit
+              obtain ⟨_, _, hemit⟩ := (bind_eq_ok _ _ _).mp hemit
+              obtain rfl := Result.ok_injective hemit; rfl
+          have hcur6 : NarrowRawTryEdges.CurUnreachable { s6 with cur := some cont1 } := by
+            intro c hc
+            have hce : c = cont1 := Option.some.inj hc.symm
+            subst hce
+            exact ⟨blk, by rw [hblk6]; exact hblk5, hunreach⟩
+          exact ⟨hg6.1, hcur6, hg6.2.2⟩
+
+private theorem lift_receive_goodE_at {self after : FnLift} {input : LiftInput}
+    {a : Slice beam.BeamArg} {op : U16} {idx : Usize}
+    (code : ∀ ins ∈ input.m.code.val, LiftAdmit.Certified ins)
+    (hg : GoodE input.m self)
+    (afits : after.blocks.val.length < 2 ^ 32)
+    (run : FnLift.lift_receive self input a op idx = ok (.Ok (), after))
+    (hop : op = 20#u16 ∨ op = 21#u16 ∨ op = 22#u16 ∨ op = 23#u16 ∨ op = 24#u16 ∨ op = 25#u16 ∨ op = 26#u16) :
+    GoodE input.m after := by
+  rcases hop with rfl | h
+  · exact lift_receive_send_goodE code hg afits run
+  · exact lift_receive_recv_goodE h code hg afits run
 
 section
 open Lean Meta Elab Tactic
@@ -482,8 +797,16 @@ elab "dispatch_lift_instr_leaf" : tactic => withMainContext do
              obtain ⟨_, _hs1⟩ := Prod.mk.inj (Result.ok_injective hr)
              subst _hs1
              have h := (branch_continue_eq_ok _hcf) ▸ _hcall
-             exact lift_receive_send_goodE_at (LiftHandlerOrigin.op_of_bv (by assumption))
-               (by assumption) hg0 hfa h
+             exact lift_receive_goodE_at (by assumption) hg0 hfa h (by
+               have ho := LiftHandlerOrigin.op_of_bv (by assumption)
+               first
+                 | exact .inl ho
+                 | exact .inr (.inl ho)
+                 | exact .inr (.inr (.inl ho))
+                 | exact .inr (.inr (.inr (.inl ho)))
+                 | exact .inr (.inr (.inr (.inr (.inl ho))))
+                 | exact .inr (.inr (.inr (.inr (.inr (.inl ho)))))
+                 | exact .inr (.inr (.inr (.inr (.inr (.inr ho))))))
            | Break _residual =>
              obtain ⟨_r1, _hr1, hr⟩ := (bind_eq_ok _ _ _).mp hr
              obtain ⟨_heq, _⟩ := Prod.mk.inj (Result.ok_injective hr)
@@ -623,9 +946,8 @@ theorem lift_instr_goodE {self after : FnLift} {input : LiftInput} {idx b step :
   have insMem : ins ∈ input.m.code.val := by
     obtain ⟨inside, rfl⟩ := vidx_ok _ _ _ insAt
     exact List.getElem_mem inside
-  obtain ⟨⟨nr21, nr22, nr23, nr24, nr25, nr26⟩,
-          ⟨nf96, nf97, nf98, nf99, nf100, nf101, nf102⟩⟩ :=
-    certified_not_recv_or_float (code ins insMem)
+  obtain ⟨nf96, nf97, nf98, nf99, nf100, nf101, nf102⟩ :=
+    certified_not_float (code ins insMem)
   expand_lift_instr_match
   split_lift_instr_dite
   all_goals dispatch_lift_instr_leaf

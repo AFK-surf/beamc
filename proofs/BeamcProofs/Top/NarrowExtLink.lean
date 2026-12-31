@@ -43,6 +43,45 @@ def BifFailRow (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
       ∃ b, f.blocks.val[e.val]? = some b ∧ b.params.val = []
   | _ => False
 
+/-- The seven receive primitives accepted with no exception edge, plus `RecvRemove`. -/
+def RecvPrimRow : ssa.SsaInstr → Prop
+  | .RecvRemove
+  | .Prim _ .RecvNext _ none
+  | .Prim _ .RecvTimeout _ none
+  | .Prim _ .CheckTimeout _ none
+  | .Prim _ .RecvMarkerReserve _ none
+  | .Prim _ .RecvMarkerBind _ none
+  | .Prim _ .RecvMarkerUse _ none
+  | .Prim _ .RecvMarkerClear _ none => True
+  | _ => False
+
+/-- A `RecvPeek` whose destination and flag have types `Term` and `Bool`. -/
+def RecvPeekRow (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
+  | .RecvPeek msg flag =>
+    f.val_types.val[msg.val]? = some .Term ∧ f.val_types.val[flag.val]? = some .Bool
+  | _ => False
+
+/-- A `RecvWait` whose timeout operand and block are either both absent or both present with a
+parameterless timeout block. -/
+def RecvWaitRow (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
+  | .RecvWait none none => True
+  | .RecvWait (some _) (some timedOut) =>
+    ∃ row, f.blocks.val[timedOut.val]? = some row ∧ row.params.val = []
+  | _ => False
+
+/-- `RecvWait` appears only as the last instruction of a block body. -/
+def WaitOnlyAtEnd : List ssa.SsaInstr → Prop
+  | [] => True
+  | [_] => True
+  | i :: r :: rs => (∀ tm tb, i ≠ .RecvWait tm tb) ∧ WaitOnlyAtEnd (r :: rs)
+
+/-- `RecvWait` appears only as the last instruction of a block whose terminator is a valid `Jump`. -/
+def RecvWaitOk (f : ssa.SsaFunction) (b : ssa.SsaBlock) : Prop :=
+  WaitOnlyAtEnd b.instrs.val ∧
+  ∀ i ∈ b.instrs.val, ∀ tm tb, i = .RecvWait tm tb →
+    ∃ dst args row, b.term = .Jump dst args ∧ f.blocks.val[dst.val]? = some row ∧
+      row.params.val.length = args.val.length
+
 /-- A production instruction accepted by both `CoreToFullSsa.instrExt` and `LiftSsaExt.instr`,
 without requiring the function to be handler-free. -/
 def NarrowInstr (link : CoreToFullSsa.Link) (f : ssa.SsaFunction) (i : ssa.SsaInstr) : Prop :=
@@ -63,7 +102,10 @@ def NarrowInstr (link : CoreToFullSsa.Link) (f : ssa.SsaFunction) (i : ssa.SsaIn
   BifFailRow f i ∨
   (∃ dsts unit segs args, i = .Prim dsts (.BsCreateBin unit segs) args none ∧
     ∀ ops : List FullSsa.Operand, ops.length = args.val.length →
-      ∃ tsegs tops, CoreToFullSsa.createBinWithUtf segs.val ops = some (tsegs, tops))
+      ∃ tsegs tops, CoreToFullSsa.createBinWithUtf segs.val ops = some (tsegs, tops)) ∨
+  RecvPrimRow i ∨
+  RecvPeekRow f i ∨
+  RecvWaitRow f i
 
 /-- A terminator accepted by both `CoreToFullSsa.termBlockExt` and `LiftSsaExt.termBlock`. -/
 def NarrowTerm (link : CoreToFullSsa.Link) (f : ssa.SsaFunction) (t : ssa.SsaTerm) : Prop :=
@@ -73,7 +115,8 @@ def NarrowTerm (link : CoreToFullSsa.Link) (f : ssa.SsaFunction) (t : ssa.SsaTer
 /-- A function whose blocks consist solely of `NarrowInstr` rows and `NarrowTerm` terminators. -/
 def NarrowFunction (link : CoreToFullSsa.Link) (f : ssa.SsaFunction) : Prop :=
   f.blocks.val ≠ [] ∧
-    ∀ b ∈ f.blocks.val, (∀ i ∈ b.instrs.val, NarrowInstr link f i) ∧ NarrowTerm link f b.term
+    ∀ b ∈ f.blocks.val,
+      (∀ i ∈ b.instrs.val, NarrowInstr link f i) ∧ RecvWaitOk f b ∧ NarrowTerm link f b.term
 
 /-- Every `RefInstrNif` row in a handler-free function is a `NarrowInstr`. -/
 theorem narrowInstr_of_refInstrNif {link : CoreToFullSsa.Link} {f : ssa.SsaFunction}
@@ -98,9 +141,34 @@ theorem narrowFunction_of_refFunctionNif {link : CoreToFullSsa.Link} {f : ssa.Ss
     (ok : RefFunctionNif link f) : NarrowFunction link f := by
   obtain ⟨nonempty, rows⟩ := ok
   have noHandler := CoreToFullSsa.noHandler_of_nif_rows (fun b member => (rows b member).1)
+  have noWait : ∀ b ∈ f.blocks.val, RecvWaitOk f b := by
+    intro b hb
+    have noneHere : ∀ i ∈ b.instrs.val, ∀ tm tb, i ≠ .RecvWait tm tb := by
+      intro i hi tm tb heq
+      subst heq
+      rcases (rows b hb).1 _ hi with ref | q | c | co | t | mp | bf
+      all_goals try exact ref.elim
+      all_goals try exact q.elim
+      all_goals try exact c.elim
+      all_goals try exact co.elim
+      all_goals try exact t.elim
+      all_goals try exact mp.elim
+      all_goals try exact bf.elim
+    have onlyEnd : ∀ is : List ssa.SsaInstr, (∀ i ∈ is, ∀ tm tb, i ≠ .RecvWait tm tb) →
+        WaitOnlyAtEnd is := by
+      intro is
+      induction is with
+      | nil => intro _; trivial
+      | cons x xs ih =>
+        intro h
+        cases xs with
+        | nil => trivial
+        | cons y ys =>
+          exact ⟨h x List.mem_cons_self, ih (fun z hz => h z (List.mem_cons_of_mem _ hz))⟩
+    exact ⟨onlyEnd b.instrs.val noneHere, fun i hi tm tb heq => absurd heq (noneHere i hi tm tb)⟩
   exact ⟨nonempty, fun b member =>
     ⟨fun i hi => narrowInstr_of_refInstrNif noHandler ((rows b member).1 i hi),
-     .inl (rows b member).2⟩⟩
+     noWait b member, .inl (rows b member).2⟩⟩
 
 open private continuation from BeamcProofs.Opt.Extracted.CoreToFullSsa in
 open private primitiveBlock from BeamcProofs.Sim.BeamToSsa.LiftSsaExt in
@@ -131,12 +199,13 @@ open private primitiveBlock from BeamcProofs.Sim.BeamToSsa.LiftSsaExt in
 /-- Both `instrExt` and `LiftSsaExt.instr` succeed on a `NarrowInstr`. -/
 theorem narrow_instr_some {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : CoreToFullSsa.Link} (resume : Option FullSsa.Edge)
-    {i : ssa.SsaInstr} (ok : NarrowInstr link f i) :
+    {i : ssa.SsaInstr} (ok : NarrowInstr link f i)
+    (waitOk : ∀ tm tb, i = .RecvWait tm tb → resume.isSome) :
     (CoreToFullSsa.instrExt names f base entry i link resume).isSome ∧
       (LiftSsaExt.instr names f base entry i link).isSome := by
   rcases ok with ⟨ref, _⟩ | query | cmp | cons | test | ⟨dsts, rfl⟩ |
       ⟨dsts, args, fail, rfl, failOk⟩ | ⟨ordinary, e, isCall, isHandler, hasCall⟩ | mp | bf |
-      ⟨dsts, unit, segs, args, rfl, valid⟩
+      ⟨dsts, unit, segs, args, rfl, valid⟩ | rp | pk | wt
   · obtain ⟨r, hr, gr⟩ := ref_pair_of_edge (names := names) (base := base) (entry := entry)
       (resume := resume) ref
     exact ⟨by rw [hr]; rfl, by rw [gr]; rfl⟩
@@ -247,19 +316,74 @@ theorem narrow_instr_some {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {
         CoreToFullSsa.lowerPrimitive, continuation]
     · simp [LiftSsaExt.instr, LiftSsaExt.callEdge, CoreToFullSsa.instr, CoreToFullSsa.prim,
         hprimL, LiftSsaExt.rawFailure, primitiveBlock, continuation]
+  · cases i with
+    | RecvRemove =>
+      constructor
+      · simp [CoreToFullSsa.instrExt, CoreToFullSsa.callEdge, CoreToFullSsa.instr,
+          CoreToFullSsa.rawFailure, CoreToFullSsa.primitiveBlock, CoreToFullSsa.lowerPrimitive]
+      · simp [LiftSsaExt.instr, LiftSsaExt.callEdge, CoreToFullSsa.instr,
+          LiftSsaExt.rawFailure, primitiveBlock]
+    | Prim dsts op args fail =>
+      cases op <;> cases fail <;> try exact rp.elim
+      all_goals
+        constructor
+        · simp [CoreToFullSsa.instrExt, CoreToFullSsa.callEdge, CoreToFullSsa.instr,
+            CoreToFullSsa.prim, CoreToFullSsa.primExt, CoreToFullSsa.primitiveWithOperands,
+            CoreToFullSsa.rawFailure, CoreToFullSsa.primitiveBlock,
+            CoreToFullSsa.lowerPrimitive, continuation]
+        · simp [LiftSsaExt.instr, LiftSsaExt.callEdge, CoreToFullSsa.instr,
+            CoreToFullSsa.prim, LiftSsaExt.prim, LiftSsaExt.primitiveWithOperands,
+            LiftSsaExt.rawFailure, primitiveBlock, continuation]
+    | _ => exact rp.elim
+  · cases i with
+    | RecvPeek msg flag =>
+      obtain ⟨hmsg, hflag⟩ := pk
+      constructor
+      · simp [CoreToFullSsa.instrExt, CoreToFullSsa.callEdge, CoreToFullSsa.instr, hmsg, hflag]
+      · simp [LiftSsaExt.instr, LiftSsaExt.callEdge, CoreToFullSsa.instr, hmsg, hflag]
+    | _ => exact pk.elim
+  · cases i with
+    | RecvWait tm tb =>
+      obtain ⟨next, hnext⟩ := Option.isSome_iff_exists.mp (waitOk tm tb rfl)
+      cases tm <;> cases tb <;> try exact wt.elim
+      · constructor
+        · simp [CoreToFullSsa.instrExt, CoreToFullSsa.callEdge, CoreToFullSsa.instr, hnext]
+        · simp [LiftSsaExt.instr, LiftSsaExt.callEdge, CoreToFullSsa.instr]
+      · rename_i dur timedOut
+        obtain ⟨row, hrow, hparams⟩ := wt
+        have hedge : CoreToFullSsa.edge f base entry timedOut [] =
+            some ⟨CoreToFullSsa.blockPc f base timedOut.val, []⟩ := by
+          simp [CoreToFullSsa.edge, hrow, hparams]
+        constructor
+        · simp [CoreToFullSsa.instrExt, CoreToFullSsa.callEdge, CoreToFullSsa.instr, hedge, hnext]
+        · simp [LiftSsaExt.instr, LiftSsaExt.callEdge, CoreToFullSsa.instr, hedge]
+    | _ => exact wt.elim
 
 /-- Both `bodyExt` and `mapM LiftSsaExt.instr` succeed on a list of `NarrowInstr` rows. -/
 theorem narrow_body_some {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : CoreToFullSsa.Link} (resume : Option FullSsa.Edge) :
-    ∀ (is : List ssa.SsaInstr), (∀ i ∈ is, NarrowInstr link f i) →
+    ∀ (is : List ssa.SsaInstr),
+      (∀ i ∈ is, NarrowInstr link f i) →
+      WaitOnlyAtEnd is →
+      ((∃ i ∈ is, ∃ tm tb, i = .RecvWait tm tb) → resume.isSome) →
       (CoreToFullSsa.bodyExt names f base entry link resume is).isSome ∧
         (is.mapM (fun i => LiftSsaExt.instr names f base entry i link)).isSome
-  | [], _ => ⟨by simp [CoreToFullSsa.bodyExt], rfl⟩
-  | i :: rest, ok => by
+  | [], _, _, _ => ⟨by simp [CoreToFullSsa.bodyExt], rfl⟩
+  | i :: rest, ok, onlyEnd, waitRes => by
+    have hwaitRest : WaitOnlyAtEnd rest := by
+      cases rest with
+      | nil => trivial
+      | cons r rs => exact onlyEnd.2
     obtain ⟨hrows, grows⟩ := narrow_body_some (names := names) (base := base)
-      (entry := entry) resume rest (fun j hj => ok j (List.mem_cons_of_mem _ hj))
+      (entry := entry) resume rest (fun j hj => ok j (List.mem_cons_of_mem _ hj)) hwaitRest
+      (fun ⟨j, hj, tm, tb, heq⟩ => waitRes ⟨j, List.mem_cons_of_mem _ hj, tm, tb, heq⟩)
+    have hwaitHead : ∀ tm tb, i = .RecvWait tm tb → (if rest.isEmpty then resume else none).isSome := by
+      intro tm tb heq
+      cases rest with
+      | nil => exact waitRes ⟨i, List.mem_cons_self, tm, tb, heq⟩
+      | cons r rs => exact absurd heq (onlyEnd.1 tm tb)
     obtain ⟨hr, gr⟩ := narrow_instr_some (names := names) (base := base) (entry := entry)
-      (if rest.isEmpty then resume else none) (ok i List.mem_cons_self)
+      (if rest.isEmpty then resume else none) (ok i List.mem_cons_self) hwaitHead
     obtain ⟨r, hr⟩ := Option.isSome_iff_exists.mp hr
     obtain ⟨l, gr⟩ := Option.isSome_iff_exists.mp gr
     obtain ⟨rows, hrows⟩ := Option.isSome_iff_exists.mp hrows
@@ -305,11 +429,15 @@ theorem narrow_termBlock_some {f : ssa.SsaFunction} {base : Nat} {entry : List s
 `NarrowTerm`. -/
 theorem narrow_block_some {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {b : ssa.SsaBlock} (index : Nat)
-    (instrs : ∀ ins ∈ b.instrs.val, NarrowInstr link f ins) (last : NarrowTerm link f b.term) :
+    (instrs : ∀ ins ∈ b.instrs.val, NarrowInstr link f ins)
+    (waitOk : RecvWaitOk f b) (last : NarrowTerm link f b.term) :
     (CoreToFullSsa.blockExt names f base entry link b index).isSome ∧
       (block names f base entry link b).isSome := by
   obtain ⟨hb, glb⟩ := narrow_body_some (names := names) (base := base) (entry := entry)
-    (link := link) (CoreToFullSsa.resumeEdge f base entry b.term) b.instrs.val instrs
+    (link := link) (CoreToFullSsa.resumeEdge f base entry b.term) b.instrs.val instrs waitOk.1
+    (fun ⟨i, hi, tm, tb, heq⟩ => by
+      obtain ⟨dst, args, row, hterm, hrow, hparams⟩ := waitOk.2 i hi tm tb heq
+      simp [CoreToFullSsa.resumeEdge, hterm, CoreToFullSsa.edge, hrow, hparams])
   obtain ⟨ht, glt⟩ := narrow_termBlock_some (base := base) (entry := entry)
     (CoreToFullSsa.blockPc f base index + b.instrs.val.length) last
   obtain ⟨body, bodyExtRun⟩ := Option.isSome_iff_exists.mp hb
@@ -322,14 +450,16 @@ theorem narrow_block_some {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {
 theorem narrow_zipIdx_some {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : CoreToFullSsa.Link} :
     ∀ (xs : List ssa.SsaBlock) (n : Nat),
-      (∀ b ∈ xs, (∀ ins ∈ b.instrs.val, NarrowInstr link f ins) ∧ NarrowTerm link f b.term) →
+      (∀ b ∈ xs, (∀ ins ∈ b.instrs.val, NarrowInstr link f ins) ∧ RecvWaitOk f b ∧
+        NarrowTerm link f b.term) →
       ((xs.zipIdx n).mapM
           (fun bi => CoreToFullSsa.blockExt names f base entry link bi.1 bi.2)).isSome ∧
         (xs.mapM (block names f base entry link)).isSome
   | [], _, _ => ⟨rfl, rfl⟩
   | x :: xs, n, rows => by
     obtain ⟨hr, gr⟩ := narrow_block_some (names := names) (base := base)
-      (entry := entry) n (rows x List.mem_cons_self).1 (rows x List.mem_cons_self).2
+      (entry := entry) n (rows x List.mem_cons_self).1 (rows x List.mem_cons_self).2.1
+      (rows x List.mem_cons_self).2.2
     obtain ⟨hrs, grs⟩ := narrow_zipIdx_some (names := names) (base := base)
       (entry := entry) xs (n + 1) (fun b hb => rows b (List.mem_cons_of_mem _ hb))
     obtain ⟨r, hr⟩ := Option.isSome_iff_exists.mp hr

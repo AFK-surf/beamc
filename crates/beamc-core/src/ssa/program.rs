@@ -1407,6 +1407,8 @@ fn data_opcode(op: u16) -> bool {
         true
     } else if op == 7 || op == 8 || op == 20 {
         true
+    } else if op <= 26 {
+        op >= 21
     } else if op <= 53 {
         op >= 39
     } else if op <= 60 {
@@ -1442,6 +1444,10 @@ fn data_opcode(op: u16) -> bool {
             || op == 164
             || op == 169
             || op == 171
+            || op == 173
+            || op == 174
+            || op == 175
+            || op == 176
             || op == 177
             || op == 180
             || op == 181
@@ -1482,6 +1488,12 @@ fn zero_label(a: &BeamArg) -> bool {
 fn data_narrow(op: u16, args: &[BeamArg]) -> bool {
     if op == OP_BIF0 || op == 7 || op == 8 || op == 20 {
         true
+    } else if op == 21 || op == 22 {
+        args.is_empty()
+    } else if op == 23 || op == 26 {
+        args.len() == 2 && nonzero_label(&args[0])
+    } else if op == 24 || op == 25 {
+        args.len() == 1 && nonzero_label(&args[0])
     } else if bif_opcode(op) {
         args.len() >= 4 && matches!(args[0], BeamArg::Label(_))
     } else if op <= 44 {
@@ -1511,6 +1523,10 @@ fn data_narrow(op: u16, args: &[BeamArg]) -> bool {
         map_keys_narrow(args)
     } else if op == 158 {
         get_map_narrow(args)
+    } else if op == 173 {
+        args.len() == 2
+    } else if op == 174 || op == 175 || op == 176 {
+        args.len() == 1
     } else if op == 177 {
         bs_create_bin_narrow(args)
     } else if op == 181 {
@@ -1865,6 +1881,36 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
         }
         SsaInstr::Prim {
             dsts,
+            op: PrimOp::RecvNext | PrimOp::RecvTimeout,
+            args,
+            fail,
+        } => !(fail.is_none() && args.is_empty() && dsts.is_empty()),
+        SsaInstr::Prim {
+            dsts,
+            op: PrimOp::CheckTimeout | PrimOp::RecvMarkerUse | PrimOp::RecvMarkerClear,
+            args,
+            fail,
+        } => !(fail.is_none() && args.len() == 1 && dsts.is_empty()),
+        SsaInstr::Prim {
+            dsts,
+            op: PrimOp::RecvMarkerBind,
+            args,
+            fail,
+        } => !(fail.is_none() && args.len() == 2 && dsts.is_empty()),
+        SsaInstr::Prim {
+            dsts,
+            op: PrimOp::RecvMarkerReserve,
+            args,
+            fail,
+        } => {
+            if fail.is_none() && args.is_empty() && dsts.len() == 1 {
+                !one_term_val(val_types, dsts)
+            } else {
+                true
+            }
+        }
+        SsaInstr::Prim {
+            dsts,
             op: PrimOp::ReRaise,
             args,
             ..
@@ -1872,7 +1918,8 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
         // Any other primitive row (`Prim`): only the `-nifs` stub's query row (`nif_query_row`),
         // which no admitted opcode produces until `nif_start` (179) is admitted (NIFSTART-ADMIT).
         // With the arms above, every kept `Prim` row is a query, comparison, test, map,
-        // `GetException`, or `ReRaise` row (`LiftHopF0Reference.refFunctionNif_of_rows` reads this).
+        // `BsCreateBin`, `GetException`, `ReRaise`, or `receive` row
+        // (`LiftHopF0Reference.refFunctionNif_of_rows` reads this).
         SsaInstr::Prim {
             dsts,
             op,
@@ -1946,6 +1993,16 @@ fn three_term_vals(val_types: &[ValType], dsts: &[ValId]) -> bool {
         matches!(val_types[d0], ValType::Term)
             && matches!(val_types[d1], ValType::Term)
             && matches!(val_types[d2], ValType::Term)
+    } else {
+        false
+    }
+}
+
+/// The single destination of `RecvMarkerReserve` is in bounds and typed `Term`.
+fn one_term_val(val_types: &[ValType], dsts: &[ValId]) -> bool {
+    let d0 = dsts[0].0 as usize;
+    if d0 < val_types.len() {
+        matches!(val_types[d0], ValType::Term)
     } else {
         false
     }
@@ -4417,6 +4474,70 @@ mod nif_query_row_tests {
         assert!(!nif_query_row(&types, &[], &PrimOp::NifStart, &[], true));
         assert!(!nif_query_row(&types, &[ValId(2)], &PrimOp::NifStart, &three, true));
         assert!(!nif_query_row(&types, &[ValId(1)], &PrimOp::GetException, &three, true));
+    }
+
+    #[test]
+    fn recv_in_the_narrow_fragment() {
+        let ins = |op: u16, args: Vec<BeamArg>| crate::beam::BeamInstr { opcode: op, args };
+        use BeamArg::{Label, XReg, YReg};
+        assert!(narrow_instr(&ins(21, alloc::vec![])));
+        assert!(!narrow_instr(&ins(21, alloc::vec![XReg(0)])));
+        assert!(narrow_instr(&ins(22, alloc::vec![])));
+        assert!(narrow_instr(&ins(23, alloc::vec![Label(3), XReg(0)])));
+        assert!(!narrow_instr(&ins(23, alloc::vec![Label(0), XReg(0)])));
+        assert!(narrow_instr(&ins(24, alloc::vec![Label(3)])));
+        assert!(!narrow_instr(&ins(24, alloc::vec![Label(0)])));
+        assert!(narrow_instr(&ins(25, alloc::vec![Label(3)])));
+        assert!(narrow_instr(&ins(26, alloc::vec![Label(3), YReg(0)])));
+        assert!(!narrow_instr(&ins(26, alloc::vec![Label(0), YReg(0)])));
+        assert!(narrow_instr(&ins(173, alloc::vec![YReg(0), XReg(0)])));
+        assert!(!narrow_instr(&ins(173, alloc::vec![YReg(0)])));
+        assert!(narrow_instr(&ins(174, alloc::vec![YReg(0)])));
+        assert!(narrow_instr(&ins(175, alloc::vec![YReg(0)])));
+        assert!(narrow_instr(&ins(176, alloc::vec![YReg(0)])));
+        let p = SsaProgram {
+            atom_table: Vec::new(),
+            functions: Vec::new(),
+            literals: Vec::new(),
+            records: Vec::new(),
+            exports: Vec::new(),
+            on_load: Vec::new(),
+        };
+        let vt = [ValType::Term, ValType::Bool];
+        let p0 = |op: PrimOp, args: Vec<ValId>, fail: Option<crate::ssa::BlockId>| SsaInstr::Prim {
+            dsts: Vec::new(),
+            op,
+            args,
+            fail,
+        };
+        assert!(!refused_instr(&p, &vt, &p0(PrimOp::RecvNext, alloc::vec![], None)));
+        assert!(refused_instr(&p, &vt, &p0(PrimOp::RecvNext, alloc::vec![], Some(crate::ssa::BlockId(1)))));
+        assert!(!refused_instr(&p, &vt, &p0(PrimOp::RecvTimeout, alloc::vec![], None)));
+        assert!(!refused_instr(&p, &vt, &p0(PrimOp::CheckTimeout, alloc::vec![ValId(0)], None)));
+        assert!(refused_instr(&p, &vt, &p0(PrimOp::CheckTimeout, alloc::vec![ValId(0)], Some(crate::ssa::BlockId(1)))));
+        assert!(!refused_instr(&p, &vt, &p0(PrimOp::RecvMarkerBind, alloc::vec![ValId(0), ValId(0)], None)));
+        assert!(!refused_instr(&p, &vt, &p0(PrimOp::RecvMarkerUse, alloc::vec![ValId(0)], None)));
+        assert!(!refused_instr(&p, &vt, &p0(PrimOp::RecvMarkerClear, alloc::vec![ValId(0)], None)));
+        assert!(!refused_instr(
+            &p,
+            &vt,
+            &SsaInstr::Prim {
+                dsts: alloc::vec![ValId(0)],
+                op: PrimOp::RecvMarkerReserve,
+                args: Vec::new(),
+                fail: None,
+            }
+        ));
+        assert!(refused_instr(
+            &p,
+            &vt,
+            &SsaInstr::Prim {
+                dsts: alloc::vec![ValId(1)],
+                op: PrimOp::RecvMarkerReserve,
+                args: Vec::new(),
+                fail: None,
+            }
+        ));
     }
 }
 

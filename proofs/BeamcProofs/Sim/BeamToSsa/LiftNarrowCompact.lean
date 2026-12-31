@@ -43,6 +43,7 @@ def NarrowEmit (direct made : ssa.FuncId → Nat → Prop) : ssa.SsaInstr → Pr
   | .MakeFun _ id free => made id free.val.length
   | .CallFun _ _ _ _ | .CallApply _ _ _ _ _ => True
   | .Send _ _ _ _ => True
+  | .RecvRemove | .RecvPeek _ _ | .RecvWait _ _ => True
   | .CallBif _ _ _ _ _ | .Add _ _ _ _ | .Sub _ _ _ _ | .Mul _ _ _ _ => True
   | _ => False
 
@@ -83,6 +84,15 @@ theorem set_instr_edge_narrow {ins ins' : ssa.SsaInstr} {map : Slice U32}
       obtain rfl := Result.ok_injective run
       exact shape
   case UnboxI64 | IntDiv | IntRem => simp [NarrowEmit] at shape
+  case RecvWait d t =>
+    simp only [ssa.verify.set_instr_edge] at run
+    cases t with
+    | none => obtain rfl := Result.ok_injective run; exact shape
+    | some b =>
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain rfl := Result.ok_injective run
+      exact shape
   all_goals
     rename_i exc
     cases exc with

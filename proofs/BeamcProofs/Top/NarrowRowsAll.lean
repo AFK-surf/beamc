@@ -140,7 +140,7 @@ theorem _root_.BeamcProofs.Top.NarrowRowsBase.WorkerN.lift_named_call (self : Fn
           have ok2 := WorkerN.new_val s1 _ ok1 _ valRun
           obtain ⟨_, siRun, h⟩ := (bind_eq_ok _ _ _).mp h
           obtain ⟨s3, emitRun, h⟩ := (bind_eq_ok _ _ _).mp h
-          have ok3 := WorkerN.emit s2 _ (call_instr_loose siRun) ok2 _ emitRun
+          have ok3 := WorkerN.emit s2 _ (call_instr_loose siRun) (MadeN.call_instr_notRecv siRun).1 (MadeN.call_instr_notRecv siRun).2 ok2 _ emitRun
           obtain ⟨s4, clobRun, h⟩ := (bind_eq_ok _ _ _).mp h
           have ok4 := WorkerN.clobber_x s3 ok3 s4 clobRun
           obtain ⟨⟨_, _⟩, _, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -184,23 +184,51 @@ theorem _root_.BeamcProofs.Top.NarrowRowsBase.WorkerN.lift_named_call (self : Fn
         have ok3 := WorkerN.call_target s2 _ ok2 _ tRun
         obtain ⟨_, siRun, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨s4, emitRun, h⟩ := (bind_eq_ok _ _ _).mp h
-        have ok4 := WorkerN.emit s3 _ (call_instr_loose siRun) ok3 _ emitRun
+        have ok4 := WorkerN.emit s3 _ (call_instr_loose siRun) (MadeN.call_instr_notRecv siRun).1 (MadeN.call_instr_notRecv siRun).2 ok3 _ emitRun
         obtain ⟨s5, clobRun, h⟩ := (bind_eq_ok _ _ _).mp h
         have ok5 := WorkerN.clobber_x s4 ok4 s5 clobRun
         obtain ⟨⟨_, _⟩, _, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ok5
   by_cases h5 : op = 5#u16
   · subst h5; unfold FnLift.lift_named_call; narrow_effects
-    all_goals (apply holdsN_ok; intro _; first | assumption | exact finish_tail_call_any _ _ _ _ (by assumption) _ (by assumption))
+    all_goals
+      intro hp out run
+      obtain ⟨_, houtEq⟩ := Prod.mk.inj (Result.ok_injective run)
+      rw [← houtEq]
+      first
+      | exact hp
+      | exact ⟨finish_tail_call_any _ _ _ _ hp.1 (_, _) (by assumption),
+          FinishN.finish_tail_call_recv _ _ _ hp.2 (by assumption)⟩
   by_cases h6 : op = 6#u16
   · subst h6; unfold FnLift.lift_named_call; narrow_effects
-    all_goals (apply holdsN_ok; intro _; first | assumption | exact finish_tail_call_any _ _ _ _ (by assumption) _ (by assumption))
+    all_goals
+      intro hp out run
+      obtain ⟨_, houtEq⟩ := Prod.mk.inj (Result.ok_injective run)
+      rw [← houtEq]
+      first
+      | exact hp
+      | exact ⟨finish_tail_call_any _ _ _ _ hp.1 (_, _) (by assumption),
+          FinishN.finish_tail_call_recv _ _ _ hp.2 (by assumption)⟩
   by_cases h8 : op = 8#u16
   · subst h8; unfold FnLift.lift_named_call; narrow_effects
-    all_goals (apply holdsN_ok; intro _; first | assumption | exact finish_tail_call_any _ _ _ _ (by assumption) _ (by assumption))
+    all_goals
+      intro hp out run
+      obtain ⟨_, houtEq⟩ := Prod.mk.inj (Result.ok_injective run)
+      rw [← houtEq]
+      first
+      | exact hp
+      | exact ⟨finish_tail_call_any _ _ _ _ hp.1 (_, _) (by assumption),
+          FinishN.finish_tail_call_recv _ _ _ hp.2 (by assumption)⟩
   by_cases h78 : op = 78#u16
   · subst h78; unfold FnLift.lift_named_call; narrow_effects
-    all_goals (apply holdsN_ok; intro _; first | assumption | exact finish_tail_call_any _ _ _ _ (by assumption) _ (by assumption))
+    all_goals
+      intro hp out run
+      obtain ⟨_, houtEq⟩ := Prod.mk.inj (Result.ok_injective run)
+      rw [← houtEq]
+      first
+      | exact hp
+      | exact ⟨finish_tail_call_any _ _ _ _ hp.1 (_, _) (by assumption),
+          FinishN.finish_tail_call_recv _ _ _ hp.2 (by assumption)⟩
   · unfold FnLift.lift_named_call; narrow_effects
 
 private theorem send_instr_loose {dst pid msg : ssa.ValId} {ins : ssa.SsaInstr}
@@ -247,33 +275,531 @@ private theorem lift_receive_send_ngood (self : FnLift) (input : LiftInput)
           cases val2 with
           | none =>
             obtain ⟨si, hsi, he⟩ := (bind_eq_ok _ _ _).mp hemit
-            exact WorkerN.emit s2 si (send_instr_loose hsi) hg2 s3 he
+            have hnr : (∀ msg flag, si ≠ .RecvPeek msg flag) ∧ (∀ tm tb, si ≠ .RecvWait tm tb) := by
+              unfold ssa.lift.send_instr at hsi; obtain rfl := Result.ok_injective hsi
+              exact And.intro (fun _ _ h => by cases h) (fun _ _ h => by cases h)
+            exact WorkerN.emit s2 si (send_instr_loose hsi) hnr.1 hnr.2 hg2 s3 he
           | some _ =>
             obtain ⟨_, _, hemit⟩ := (bind_eq_ok _ _ _).mp hemit
             obtain ⟨_, _, hemit⟩ := (bind_eq_ok _ _ _).mp hemit
             simp only [lift, bind_ok] at hemit
-            exact WorkerN.emit s2 _ (by trivial) hg2 s3 hemit
+            exact WorkerN.emit s2 _ (by trivial) (by intro _ _ h; cases h) (by intro _ _ h; cases h) hg2 s3 hemit
         obtain ⟨s4, hclob, run⟩ := (bind_eq_ok _ _ _).mp run
         have hg4 : NGoodLoose s4 := WorkerN.clobber_x s3 hg3 s4 hclob
         obtain ⟨⟨_, _⟩, _, run⟩ := (bind_eq_ok _ _ _).mp run
         obtain ⟨_, hout⟩ := Prod.mk.inj (Result.ok_injective run)
         rw [← hout]; exact hg4
 
-private theorem lift_receive_send_ngood_at {self : FnLift} {input : LiftInput}
+private theorem new_val_at {self after : FnLift} {t : ssa.ValType} {id : ssa.ValId}
+    (hvt : self.val_types.val.length < 2 ^ 32)
+    (run : FnLift.new_val self t = ok (id, after)) :
+    after.val_types.val[id.val]? = some t ∧
+    after.blocks = self.blocks ∧
+    after.cur = self.cur ∧
+    (∀ k, k < self.val_types.val.length → after.val_types.val[k]? = self.val_types.val[k]?) := by
+  unfold FnLift.new_val at run
+  obtain ⟨vts, pushed, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨last, minusOne, run⟩ := (bind_eq_ok _ _ _).mp run
+  simp only [lift, bind_ok] at run
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+  have hvts := BeamcProofs.Ssa.push_ok _ _ _ pushed
+  have hlast : last.val = self.val_types.val.length := by
+    have offset := UScalar.sub_equiv (alloc.vec.Vec.len vts) 1#usize
+    rw [minusOne] at offset
+    have htotal : vts.val.length = last.val + 1 := offset.2.1
+    have hlen : vts.val.length = self.val_types.val.length + 1 := by
+      rw [hvts, List.length_append, List.length_singleton]
+    omega
+  have hid : (UScalar.cast UScalarTy.U32 last).val = self.val_types.val.length := by
+    have hnb : UScalarTy.U32.numBits = 32 := rfl
+    rw [UScalar.cast_val_eq, hnb, hlast, Nat.mod_eq_of_lt hvt]
+  refine ⟨by change vts.val[(UScalar.cast UScalarTy.U32 last).val]? = some t; rw [hvts, hid, List.getElem?_append_right (Nat.le_refl _), Nat.sub_self, List.getElem?_cons_zero],
+    rfl, rfl, fun k hk => by change vts.val[k]? = _; rw [hvts, List.getElem?_append_left hk]⟩
+
+private theorem emit_recv_peek_good {self after : FnLift} {msg flag : ssa.ValId}
+    (hg : NGoodLoose self)
+    (hmsg : self.val_types.val[msg.val]? = some .Term)
+    (hflag : self.val_types.val[flag.val]? = some .Bool)
+    (run : FnLift.emit self (.RecvPeek msg flag) = ok after) :
+    NGoodLoose after := by
+  unfold FnLift.emit at run
+  cases hc : self.cur with
+  | none =>
+    simp only [hc] at run; obtain rfl := Result.ok_injective run; exact hg
+  | some c =>
+    simp only [hc, lift, bind_ok] at run
+    obtain ⟨⟨sb, back⟩, idxRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨inside, hsbEq, rfl⟩ := vidx_mut_ok _ _ _ _ idxRun
+    obtain ⟨v, pushed, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain rfl := Result.ok_injective run
+    have hcast : (UScalar.cast .Usize c : Usize).val = c.val := BeamcProofs.Ssa.cast_usize c
+    have hsbAt : self.blocks.val[c.val]? = some sb := by
+      have := List.getElem?_eq_getElem inside; rw [← hsbEq, hcast] at this; exact this
+    have hv : v.val = sb.instrs.val ++ [.RecvPeek msg flag] := BeamcProofs.Ssa.push_ok _ _ _ pushed
+    have hblocks : (self.blocks.set (UScalar.cast .Usize c) { sb with instrs := v }).val =
+        self.blocks.val.set c.val { sb with instrs := v } := by
+      rw [alloc.vec.Vec.set_val_eq, hcast]
+    refine ⟨?_, fun hfit => ?_⟩
+    · change NRowsLoose (self.blocks.set _ _).val; rw [hblocks]
+      refine nRowsLoose_set_instrs hg.1 hsbAt ?_ rfl
+      intro x mem; change x ∈ v.val at mem; rw [hv] at mem
+      rcases List.mem_append.mp mem with old | new
+      · exact (hg.1 _ _ hsbAt).1 x old
+      · obtain rfl := List.mem_singleton.mp new; trivial
+    · have hfit0 : self.blocks.val.length < 2 ^ 32 := by
+        change (self.blocks.set _ _).val.length < 2 ^ 32 at hfit
+        rwa [hblocks, List.length_set] at hfit
+      have hrecv' := hg.2 hfit0
+      refine ⟨?_, ?_⟩
+      · intro k blk atK
+        change (self.blocks.set _ _).val[k]? = some blk at atK; rw [hblocks] at atK
+        by_cases hkc : k = c.val
+        · subst hkc
+          have hlt : c.val < self.blocks.val.length := (List.getElem?_eq_some_iff.mp hsbAt).1
+          rw [List.getElem?_set_self hlt] at atK
+          obtain rfl := Option.some.inj atK
+          have hrb := hrecv'.1 c.val sb hsbAt
+          have hnoW := (hrecv'.2 c hc).2 sb hsbAt
+          refine ⟨?_, ?_, ?_⟩
+          · change WaitOnlyAtEnd v.val; rw [hv]
+            exact waitOnlyAtEnd_append_notWait hrb.1 hnoW
+          · intro m fl mem; change ssa.SsaInstr.RecvPeek m fl ∈ v.val at mem; rw [hv] at mem
+            rcases List.mem_append.mp mem with old | new
+            · exact hrb.2.1 m fl old
+            · cases List.mem_singleton.mp new; exact ⟨hmsg, hflag⟩
+          · intro tm tb mem; change ssa.SsaInstr.RecvWait tm tb ∈ v.val at mem; rw [hv] at mem
+            rcases List.mem_append.mp mem with old | new
+            · exact hrb.2.2 tm tb old
+            · cases List.mem_singleton.mp new
+        · rw [List.getElem?_set_ne (Ne.symm hkc)] at atK
+          exact hrecv'.1 k blk atK
+      · intro c' hc'
+        have hcc' : c' = c := Option.some.inj hc'.symm; rw [hcc']
+        have hlt : c.val < self.blocks.val.length := (List.getElem?_eq_some_iff.mp hsbAt).1
+        refine ⟨by change c.val < (self.blocks.set _ _).val.length; rw [hblocks, List.length_set]; exact hlt, ?_⟩
+        intro blk' atK'
+        change (self.blocks.set _ _).val[c.val]? = some blk' at atK'
+        rw [hblocks, List.getElem?_set_self hlt] at atK'
+        obtain rfl := Option.some.inj atK'
+        intro i hi tm tb; change i ∈ v.val at hi; rw [hv] at hi
+        rcases List.mem_append.mp hi with old | new
+        · exact (hrecv'.2 c hc).2 sb hsbAt i old tm tb
+        · obtain rfl := List.mem_singleton.mp new; intro heq; cases heq
+
+private theorem emit_recv_wait_terminate_jump_good {self mid after : FnLift}
+    {tm : Option ssa.ValId} {tb : Option ssa.BlockId}
+    {t : ssa.BlockId} {args : alloc.vec.Vec ssa.ValId}
+    (hg : NGoodLoose self)
+    (hshape : (tm = none ∧ tb = none) ∨ ∃ d b, tm = some d ∧ tb = some b)
+    (hemit : FnLift.emit self (.RecvWait tm tb) = ok mid)
+    (hterm : FnLift.terminate mid (.Jump t args) = ok after) :
+    NGoodLoose after := by
+  unfold FnLift.emit at hemit
+  cases hc : self.cur with
+  | none =>
+    simp only [hc] at hemit; obtain rfl := Result.ok_injective hemit
+    exact WorkerN.terminate self (.Jump t args) (by trivial) hg after hterm
+  | some c =>
+    simp only [hc, lift, bind_ok] at hemit
+    obtain ⟨⟨sb, back⟩, idxRun, hemit⟩ := (bind_eq_ok _ _ _).mp hemit
+    obtain ⟨inside, hsbEq, rfl⟩ := vidx_mut_ok _ _ _ _ idxRun
+    obtain ⟨v, pushed, hemit⟩ := (bind_eq_ok _ _ _).mp hemit
+    obtain rfl := Result.ok_injective hemit
+    have hcast : (UScalar.cast .Usize c : Usize).val = c.val := BeamcProofs.Ssa.cast_usize c
+    have hsbAt : self.blocks.val[c.val]? = some sb := by
+      have := List.getElem?_eq_getElem inside; rw [← hsbEq, hcast] at this; exact this
+    have hv : v.val = sb.instrs.val ++ [.RecvWait tm tb] := BeamcProofs.Ssa.push_ok _ _ _ pushed
+    have hblocks : (self.blocks.set (UScalar.cast .Usize c) { sb with instrs := v }).val =
+        self.blocks.val.set c.val { sb with instrs := v } := by
+      rw [alloc.vec.Vec.set_val_eq, hcast]
+    have hmid_rows : NRowsLoose ({ self with blocks := self.blocks.set (UScalar.cast .Usize c) { sb with instrs := v } } : FnLift).blocks.val := by
+      change NRowsLoose (self.blocks.set _ _).val; rw [hblocks]
+      refine nRowsLoose_set_instrs hg.1 hsbAt ?_ rfl
+      intro x mem; change x ∈ v.val at mem; rw [hv] at mem
+      rcases List.mem_append.mp mem with old | new
+      · exact (hg.1 _ _ hsbAt).1 x old
+      · obtain rfl := List.mem_singleton.mp new; trivial
+    unfold FnLift.terminate at hterm
+    simp only [lift, bind_ok] at hterm
+    obtain ⟨⟨b1, o1⟩, tr, hterm⟩ := (bind_eq_ok _ _ _).mp hterm
+    obtain rfl := Result.ok_injective hterm
+    have hafter_rows : NRowsLoose b1.val :=
+      FinishN.terminate_block _ (some c) (.Jump t args) (by trivial) hmid_rows (b1, o1) tr
+    refine ⟨hafter_rows, fun hfit => ?_⟩
+    have hlt_c : c.val < self.blocks.val.length := (List.getElem?_eq_some_iff.mp hsbAt).1
+    have hlt_mid : c.val < (self.blocks.set (UScalar.cast .Usize c) { sb with instrs := v }).val.length := by
+      rw [hblocks, List.length_set]; exact hlt_c
+    obtain ⟨actual', done, rows⟩ :=
+      BeamcProofs.Opt.Extracted.LiftEmission.terminate_block_spec
+        (self.blocks.set (UScalar.cast .Usize c) { sb with instrs := v }).slice c (.Jump t args) hlt_mid
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (done.symm.trans tr))
+    have hfit0 : self.blocks.val.length < 2 ^ 32 := by
+      change actual'.val.length < 2 ^ 32 at hfit
+      rw [rows, List.length_set] at hfit
+      change (self.blocks.set _ _).val.length < 2 ^ 32 at hfit
+      rwa [hblocks, List.length_set] at hfit
+    have hrecv' := hg.2 hfit0
+    refine ⟨?_, fun _ hc' => by cases hc'⟩
+    intro k blk atK
+    change actual'.val[k]? = some blk at atK; rw [rows] at atK
+    by_cases hkc : k = c.val
+    · subst hkc
+      have atK' : (((self.blocks.set _ _).val).set c.val _)[c.val]? = some blk := atK
+      rw [List.getElem?_set_self hlt_mid] at atK'
+      obtain rfl := Option.some.inj atK'
+      have hmid_c : (self.blocks.set (UScalar.cast .Usize c) { sb with instrs := v }).val[c.val] =
+          { sb with instrs := v } := by
+        have := List.getElem?_set_self (l := self.blocks.val) (a := { sb with instrs := v }) hlt_c
+        simpa [hblocks, List.getElem?_eq_getElem hlt_mid] using this
+      have hmid_c_val : ((self.blocks.set (UScalar.cast .Usize c) { sb with instrs := v }).slice.val[c.val]).instrs.val = v.val :=
+        congrArg (fun b => b.instrs.val) hmid_c
+      have hrb := hrecv'.1 c.val sb hsbAt
+      have hnoW := (hrecv'.2 c hc).2 sb hsbAt
+      refine ⟨?_, ?_, ?_⟩
+      · change WaitOnlyAtEnd ((self.blocks.set (UScalar.cast .Usize c) { sb with instrs := v }).slice.val[c.val]).instrs.val
+        rw [hmid_c_val, hv]
+        exact waitOnlyAtEnd_append_notWait hrb.1 hnoW
+      · intro m fl mem
+        change ssa.SsaInstr.RecvPeek m fl ∈ ((self.blocks.set (UScalar.cast .Usize c) { sb with instrs := v }).slice.val[c.val]).instrs.val at mem
+        rw [hmid_c_val, hv] at mem
+        rcases List.mem_append.mp mem with old | new
+        · exact hrb.2.1 m fl old
+        · cases List.mem_singleton.mp new
+      · intro tm' tb' mem
+        change ssa.SsaInstr.RecvWait tm' tb' ∈ ((self.blocks.set (UScalar.cast .Usize c) { sb with instrs := v }).slice.val[c.val]).instrs.val at mem
+        rw [hmid_c_val, hv] at mem
+        rcases List.mem_append.mp mem with old | new
+        · exact ⟨(hrb.2.2 tm' tb' old).1, t, args, rfl⟩
+        · cases List.mem_singleton.mp new; exact ⟨hshape, t, args, rfl⟩
+    · rw [List.getElem?_set_ne (Ne.symm hkc)] at atK
+      change (self.blocks.set _ _).val[k]? = some blk at atK
+      rw [hblocks, List.getElem?_set_ne (Ne.symm hkc)] at atK
+      exact hrecv'.1 k blk atK
+
+private theorem new_block_fresh_empty {s s1 : FnLift} {t : ssa.BlockId}
+    (fits : s.blocks.val.length < 2 ^ 32)
+    (hnb : FnLift.new_block s = ok (t, s1)) :
+    t.val = s.blocks.val.length ∧
+    s1.cur = s.cur ∧
+    s1.blocks.val.length = s.blocks.val.length + 1 ∧
+    (∀ i, i < s.blocks.val.length → s1.blocks.val[i]? = s.blocks.val[i]?) ∧
+    ∃ blk0, s1.blocks.val[t.val]? = some blk0 ∧ blk0.instrs.val = [] := by
+  unfold FnLift.new_block at hnb
+  simp only [lift, bind_ok] at hnb
+  obtain ⟨bs, hp, hnb⟩ := (bind_eq_ok _ _ _).mp hnb
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnb)
+  have hval := BeamcProofs.Ssa.push_ok _ _ _ hp
+  have htval : (UScalar.cast UScalarTy.U32 s.blocks.len).val = s.blocks.val.length := by
+    have hnb : UScalarTy.U32.numBits = 32 := rfl
+    rw [UScalar.cast_val_eq, hnb]; exact Nat.mod_eq_of_lt fits
+  exact ⟨htval, rfl, by rw [hval, List.length_append, List.length_singleton],
+    fun i hi => by rw [hval, List.getElem?_append_left hi],
+    _, by rw [htval, hval, List.getElem?_append_right (Nat.le_refl _), Nat.sub_self, List.getElem?_cons_zero], rfl⟩
+
+private theorem terminate_blocks_frame {s s' : FnLift} {t : ssa.SsaTerm}
+    (ht : FnLift.terminate s t = ok s') :
+    s'.blocks.val.length = s.blocks.val.length ∧
+    ∀ k, (∀ c, s.cur = some c → k ≠ c.val) → s'.blocks.val[k]? = s.blocks.val[k]? := by
+  unfold FnLift.terminate at ht
+  simp only [lift, bind_ok] at ht
+  obtain ⟨⟨b1, o1⟩, tr, ht⟩ := (bind_eq_ok _ _ _).mp ht
+  obtain rfl := Result.ok_injective ht
+  cases hcur : s.cur with
+  | none =>
+    rw [hcur] at tr; simp only [ssa.lift.terminate_block] at tr
+    obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective tr)
+    exact ⟨rfl, fun _ _ => rfl⟩
+  | some c0 =>
+    rw [hcur] at tr
+    by_cases inside : c0.val < s.blocks.val.length
+    · obtain ⟨actual', done, rows⟩ :=
+        BeamcProofs.Opt.Extracted.LiftEmission.terminate_block_spec s.blocks.slice c0 t inside
+      obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective (done.symm.trans tr))
+      refine ⟨by change actual'.val.length = _; rw [rows, List.length_set]; rfl, ?_⟩
+      intro k hk
+      change actual'.val[k]? = _
+      rw [rows, List.getElem?_set_ne (Ne.symm (hk c0 rfl))]; rfl
+    · exfalso
+      simp only [ssa.lift.terminate_block, lift, bind_ok] at tr
+      obtain ⟨⟨_, _⟩, rd, _⟩ := (bind_eq_ok _ _ _).mp tr
+      unfold Slice.index_mut_usize at rd
+      obtain ⟨_, idx, _⟩ := (bind_eq_ok _ _ _).mp rd
+      obtain ⟨bound, _⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ idx
+      rw [BeamcProofs.Ssa.cast_usize] at bound; exact inside bound
+
+/-- `FnLift.lift_receive` for receive opcodes `21..26` preserves `NGoodLoose` on `.Ok`. -/
+private theorem lift_receive_recv_ngood (self : FnLift) (input : LiftInput)
+    (a : Slice beam.BeamArg) (op : U16) (idx : Usize)
+    (hop : op = 21#u16 ∨ op = 22#u16 ∨ op = 23#u16 ∨ op = 24#u16 ∨ op = 25#u16 ∨ op = 26#u16) :
+    HoldsN (FnLift.lift_receive self input a op idx)
+      (fun out => (∃ u, out.1 = .Ok u) → out.2.val_types.val.length < 2 ^ 32 → NGoodLoose out.2)
+      (NGoodLoose self) := by
+  intro hg out run
+  rcases hop with rfl | rfl | rfl | rfl | rfl | rfl
+  · -- 21: remove_message
+    unfold FnLift.lift_receive at run
+    dsimp only at run
+    obtain ⟨s1, hemit, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, hout⟩ := Prod.mk.inj (Result.ok_injective run)
+    intro _ _; rw [← hout]
+    exact WorkerN.emit self _ (by trivial) (by intro _ _ h; cases h) (by intro _ _ h; cases h) hg s1 hemit
+  · -- 22: timeout
+    unfold FnLift.lift_receive at run
+    dsimp only at run
+    obtain ⟨s1, hp, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, hout⟩ := Prod.mk.inj (Result.ok_injective run)
+    intro _ _; rw [← hout]
+    exact WorkerN.prim0 self _ _ _ hg s1 hp
+  · -- 23: loop_rec
+    unfold FnLift.lift_receive at run
+    dsimp only at run
+    obtain ⟨⟨msg, s1⟩, hnv1, run⟩ := (bind_eq_ok _ _ _).mp run
+    have hg1 := WorkerN.new_val self .Term hg (msg, s1) hnv1
+    have hlen1 : s1.val_types.val.length = self.val_types.val.length + 1 :=
+      (LiftStartParams.new_val_shape hnv1).2.1
+    obtain ⟨⟨has, s2⟩, hnv2, run⟩ := (bind_eq_ok _ _ _).mp run
+    have hg2 := WorkerN.new_val s1 .Bool hg1 (has, s2) hnv2
+    have hlen2 : s2.val_types.val.length = s1.val_types.val.length + 1 :=
+      (LiftStartParams.new_val_shape hnv2).2.1
+    obtain ⟨si, hsi, run⟩ := (bind_eq_ok _ _ _).mp run
+    unfold ssa.lift.receive_peek_instr at hsi
+    obtain rfl := Result.ok_injective hsi
+    obtain ⟨s3, hemit, run⟩ := (bind_eq_ok _ _ _).mp run
+    have hs3vt : s3.val_types = s2.val_types := by
+      unfold FnLift.emit at hemit
+      cases hc : s2.cur with
+      | none => simp only [hc] at hemit; obtain rfl := Result.ok_injective hemit; rfl
+      | some c =>
+        simp only [hc, lift, bind_ok] at hemit
+        obtain ⟨⟨_, _⟩, _, hemit⟩ := (bind_eq_ok _ _ _).mp hemit
+        obtain ⟨_, _, hemit⟩ := (bind_eq_ok _ _ _).mp hemit
+        obtain rfl := Result.ok_injective hemit; rfl
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨r, s4⟩, hbr, run⟩ := (bind_eq_ok _ _ _).mp run
+    have hs34 : s4.val_types = s3.val_types := by
+      unfold FnLift.branch_on at hbr
+      obtain ⟨_, _, hbr⟩ := (bind_eq_ok _ _ _).mp hbr
+      obtain ⟨cf', _, hbr⟩ := (bind_eq_ok _ _ _).mp hbr
+      cases cf' with
+      | Break _ =>
+        obtain ⟨_, _, hbr⟩ := (bind_eq_ok _ _ _).mp hbr
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hbr); rfl
+      | Continue val =>
+        obtain ⟨⟨_, s'⟩, hnb, hbr⟩ := (bind_eq_ok _ _ _).mp hbr
+        obtain ⟨_, _, hbr⟩ := (bind_eq_ok _ _ _).mp hbr
+        obtain ⟨_, _, hbr⟩ := (bind_eq_ok _ _ _).mp hbr
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hbr)
+        unfold FnLift.new_block at hnb; simp only [lift, bind_ok] at hnb
+        obtain ⟨_, _, hnb⟩ := (bind_eq_ok _ _ _).mp hnb
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hnb); rfl
+    obtain ⟨cf, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases cf with
+    | Break _ =>
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, hout⟩ := Prod.mk.inj (Result.ok_injective run)
+      intro _ hvt; rw [← hout] at hvt ⊢
+      have hvt_s2 : s2.val_types.val.length < 2 ^ 32 := by rwa [hs34, hs3vt] at hvt
+      have hvt1 := new_val_at (by omega) hnv1
+      have hvt2 := new_val_at (by omega) hnv2
+      have hmsg2 : s2.val_types.val[msg.val]? = some .Term := by
+        rw [hvt2.2.2.2 msg.val (List.getElem?_eq_some_iff.mp hvt1.1).1]; exact hvt1.1
+      have hg3 := emit_recv_peek_good hg2 hmsg2 hvt2.1 hemit
+      exact WorkerN.branch_on s3 input has _ idx hg3 (r, s4) hbr
+    | Continue _ =>
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨⟨r1, s5⟩, hw, run⟩ := (bind_eq_ok _ _ _).mp run
+      have hs45 : s5.val_types = s4.val_types := by
+        unfold FnLift.write at hw
+        obtain ⟨o, _, hw⟩ := (bind_eq_ok _ _ _).mp hw
+        cases o with
+        | none =>
+          obtain ⟨_, _, hw⟩ := (bind_eq_ok _ _ _).mp hw
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hw); rfl
+        | some _ =>
+          obtain ⟨_, _, hw⟩ := (bind_eq_ok _ _ _).mp hw
+          obtain ⟨_, _, hw⟩ := (bind_eq_ok _ _ _).mp hw
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hw); rfl
+      have finish_with : out.2 = s5 → (∃ u, out.1 = .Ok u) → out.2.val_types.val.length < 2 ^ 32 → NGoodLoose out.2 := by
+        intro hout _ hvt; rw [hout] at hvt ⊢
+        have hvt_s2 : s2.val_types.val.length < 2 ^ 32 := by rwa [hs45, hs34, hs3vt] at hvt
+        have hvt1 := new_val_at (by omega) hnv1
+        have hvt2 := new_val_at (by omega) hnv2
+        have hmsg2 : s2.val_types.val[msg.val]? = some .Term := by
+          rw [hvt2.2.2.2 msg.val (List.getElem?_eq_some_iff.mp hvt1.1).1]; exact hvt1.1
+        have hg3 := emit_recv_peek_good hg2 hmsg2 hvt2.1 hemit
+        have hg4 := WorkerN.branch_on s3 input has _ idx hg3 (r, s4) hbr
+        exact WorkerN.write s4 input _ msg idx hg4 (r1, s5) hw
+      obtain ⟨cf1, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases cf1 with
+      | Break _ =>
+        obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨_, hout⟩ := Prod.mk.inj (Result.ok_injective run)
+        exact finish_with hout.symm
+      | Continue _ =>
+        obtain ⟨_, hout⟩ := Prod.mk.inj (Result.ok_injective run)
+        exact finish_with hout.symm
+  · -- 24: loop_rec_end
+    unfold FnLift.lift_receive at run
+    dsimp only at run
+    obtain ⟨s1, hp, run⟩ := (bind_eq_ok _ _ _).mp run
+    have hg1 := WorkerN.prim0 self _ _ _ hg s1 hp
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨cf, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases cf with
+    | Break _ =>
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, hout⟩ := Prod.mk.inj (Result.ok_injective run)
+      intro _ _; rw [← hout]; exact hg1
+    | Continue val =>
+      obtain ⟨t, args⟩ := val
+      obtain ⟨s2, ht, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, hout⟩ := Prod.mk.inj (Result.ok_injective run)
+      intro _ _; rw [← hout]
+      exact WorkerN.terminate s1 (.Jump t args) (by trivial) hg1 s2 ht
+  · -- 25: wait
+    unfold FnLift.lift_receive at run
+    dsimp only at run
+    obtain ⟨si, hsi, run⟩ := (bind_eq_ok _ _ _).mp run
+    unfold ssa.lift.receive_wait_instr at hsi
+    obtain rfl := Result.ok_injective hsi
+    obtain ⟨s1, hemit, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨cf, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases cf with
+    | Break err =>
+      obtain ⟨r1, hr1, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases err with
+      | Ok n => nomatch n
+      | Err e =>
+        rw [from_residual_err] at hr1
+        obtain rfl := Result.ok_injective hr1
+        obtain ⟨hres, _⟩ := Prod.mk.inj (Result.ok_injective run)
+        rintro ⟨u, hu⟩; rw [← hres] at hu; cases hu
+    | Continue val =>
+      obtain ⟨t, args⟩ := val
+      obtain ⟨s2, ht, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, hout⟩ := Prod.mk.inj (Result.ok_injective run)
+      intro _ _; rw [← hout]
+      exact emit_recv_wait_terminate_jump_good hg (Or.inl ⟨rfl, rfl⟩) hemit ht
+  · -- 26: wait_timeout
+    unfold FnLift.lift_receive at run
+    dsimp only at run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨r, s1⟩, hrd, run⟩ := (bind_eq_ok _ _ _).mp run
+    have hg1 := WorkerN.read self input _ idx hg (r, s1) hrd
+    obtain ⟨cf, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases cf with
+    | Break _ =>
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, hout⟩ := Prod.mk.inj (Result.ok_injective run)
+      intro _ _; rw [← hout]; exact hg1
+    | Continue val =>
+      obtain ⟨⟨r1, s2⟩, hexc, run⟩ := (bind_eq_ok _ _ _).mp run
+      have hg2 := WorkerN.exc_edge s1 input idx hg1 (r1, s2) hexc
+      obtain ⟨cf1, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases cf1 with
+      | Break _ =>
+        obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨_, hout⟩ := Prod.mk.inj (Result.ok_injective run)
+        intro _ _; rw [← hout]; exact hg2
+      | Continue val1 =>
+        obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨s3, hp, run⟩ := (bind_eq_ok _ _ _).mp run
+        have hg3 := WorkerN.prim0 s2 _ _ _ hg2 s3 hp
+        obtain ⟨⟨cont1, s4⟩, hnb, run⟩ := (bind_eq_ok _ _ _).mp run
+        have hg4 := WorkerN.new_block s3 hg3 (cont1, s4) hnb
+        obtain ⟨si, hsi, run⟩ := (bind_eq_ok _ _ _).mp run
+        unfold ssa.lift.receive_wait_instr at hsi
+        obtain rfl := Result.ok_injective hsi
+        obtain ⟨s5, hemit, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨cf2, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        cases cf2 with
+        | Break err =>
+          obtain ⟨r1, hr1, run⟩ := (bind_eq_ok _ _ _).mp run
+          cases err with
+          | Ok n => nomatch n
+          | Err e =>
+            rw [from_residual_err] at hr1
+            obtain rfl := Result.ok_injective hr1
+            obtain ⟨hres, _⟩ := Prod.mk.inj (Result.ok_injective run)
+            rintro ⟨u, hu⟩; rw [← hres] at hu; cases hu
+        | Continue val2 =>
+          obtain ⟨t, args⟩ := val2
+          obtain ⟨s6, ht, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨_, hout⟩ := Prod.mk.inj (Result.ok_injective run)
+          intro _ _; rw [← hout]
+          have hgood6 := emit_recv_wait_terminate_jump_good (self := s4) hg4 (Or.inr ⟨val, cont1, rfl, rfl⟩) hemit ht
+          have hemit_frame : s5.blocks.val.length = s4.blocks.val.length ∧
+              s5.cur = s4.cur ∧
+              (∀ k, (∀ c4, s4.cur = some c4 → k ≠ c4.val) → s5.blocks.val[k]? = s4.blocks.val[k]?) := by
+            unfold FnLift.emit at hemit
+            cases hc4 : s4.cur with
+            | none => simp only [hc4] at hemit; obtain rfl := Result.ok_injective hemit; exact ⟨rfl, hc4, fun _ _ => rfl⟩
+            | some c4 =>
+              simp only [hc4, lift, bind_ok] at hemit
+              obtain ⟨⟨_, _⟩, idx4, hemit⟩ := (bind_eq_ok _ _ _).mp hemit
+              obtain ⟨_, _, rfl⟩ := vidx_mut_ok _ _ _ _ idx4
+              obtain ⟨_, _, hemit⟩ := (bind_eq_ok _ _ _).mp hemit
+              obtain rfl := Result.ok_injective hemit
+              refine ⟨by dsimp only; rw [alloc.vec.Vec.set_val_eq, List.length_set], rfl, fun k hk => ?_⟩
+              dsimp only
+              rw [alloc.vec.Vec.set_val_eq, BeamcProofs.Ssa.cast_usize, List.getElem?_set_ne (Ne.symm (hk c4 rfl))]
+          refine ⟨hgood6.1, fun hfit => ?_⟩
+          have hfit_s6 : s6.blocks.val.length < 2 ^ 32 := hfit
+          have htf := terminate_blocks_frame ht
+          have hfit_s5 : s5.blocks.val.length < 2 ^ 32 := by rw [← htf.1]; exact hfit_s6
+          have hfit_s4 : s4.blocks.val.length < 2 ^ 32 := by rw [← hemit_frame.1]; exact hfit_s5
+          have hfit_s3 : s3.blocks.val.length < 2 ^ 32 := by
+            have hnbLen : s4.blocks.val.length = s3.blocks.val.length + 1 := by
+              unfold FnLift.new_block at hnb; simp only [lift, bind_ok] at hnb
+              obtain ⟨bs, hp, hnb⟩ := (bind_eq_ok _ _ _).mp hnb
+              obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hnb)
+              change bs.val.length = _
+              rw [BeamcProofs.Ssa.push_ok _ _ _ hp, List.length_append, List.length_singleton]
+            omega
+          obtain ⟨hcont_eq, hs4cur, hlen4, hkeep4, blk1, hblk1, hempty1⟩ := new_block_fresh_empty hfit_s3 hnb
+          have hlt_cont : cont1.val < s6.blocks.val.length := by
+            rw [htf.1, hemit_frame.1]; omega
+          refine ⟨(hgood6.2 hfit_s6).1, fun c hc => ?_⟩
+          have hce : c = cont1 := Option.some.inj hc.symm; rw [hce]
+          refine ⟨hlt_cont, fun blk atK => ?_⟩
+          have hne_cur : ∀ c4, s4.cur = some c4 → cont1.val ≠ c4.val := fun c4 hc4 => by
+            have := ((hg3.2 hfit_s3).2 c4 (by rwa [← hs4cur])).1; omega
+          have hat5 : s5.blocks.val[cont1.val]? = some blk1 := by
+            rw [hemit_frame.2.2 cont1.val hne_cur]; exact hblk1
+          have hat6 : s6.blocks.val[cont1.val]? = some blk := atK
+          have hne5 : ∀ c5, s5.cur = some c5 → cont1.val ≠ c5.val := fun c5 hc5 =>
+            hne_cur c5 (hemit_frame.2.1.symm.trans hc5)
+          rw [htf.2 cont1.val hne5] at hat6
+          obtain rfl := Option.some.inj (hat6.symm.trans hat5)
+          intro i hi; rw [hempty1] at hi; cases hi
+
+private theorem lift_receive_ngood_at {self : FnLift} {input : LiftInput}
     {a : Slice beam.BeamArg} {op : U16} {idx : Usize}
     {res : core.result.Result Unit beamc_core.CompileError × FnLift}
-    (hop : op = 20#u16) (hg : NGoodLoose self)
-    (run : FnLift.lift_receive self input a op idx = ok res) : NGoodLoose res.2 := by
-  subst hop
-  exact lift_receive_send_ngood self input a idx hg res run
+    (hg : NGoodLoose self)
+    (hvt : res.2.val_types.val.length < 2 ^ 32)
+    (run : FnLift.lift_receive self input a op idx = ok res)
+    (hop : op = 20#u16 ∨ op = 21#u16 ∨ op = 22#u16 ∨ op = 23#u16 ∨ op = 24#u16 ∨ op = 25#u16 ∨ op = 26#u16)
+    (hok : ∃ u, res.1 = .Ok u) :
+    NGoodLoose res.2 := by
+  rcases hop with rfl | h
+  · exact lift_receive_send_ngood self input a idx hg res run
+  · exact lift_receive_recv_ngood self input a op idx h hg res run hok hvt
 
-/-- Certified opcodes never invoke `lift_receive` (`21..26`) or `lift_float` (`96..102`).
-Opcode `20` (`send`) is certified and handled by `lift_receive_send_ngood`. -/
-theorem certified_not_recv_or_float {ins : beam.BeamInstr} (h : LiftAdmit.Certified ins) :
-    (ins.opcode ≠ 21#u16 ∧ ins.opcode ≠ 22#u16 ∧ ins.opcode ≠ 23#u16 ∧
-     ins.opcode ≠ 24#u16 ∧ ins.opcode ≠ 25#u16 ∧ ins.opcode ≠ 26#u16) ∧
-    (ins.opcode ≠ 96#u16 ∧ ins.opcode ≠ 97#u16 ∧ ins.opcode ≠ 98#u16 ∧ ins.opcode ≠ 99#u16 ∧
-     ins.opcode ≠ 100#u16 ∧ ins.opcode ≠ 101#u16 ∧ ins.opcode ≠ 102#u16) := by
+/-- Certified opcodes never invoke `lift_float` (`96..102`).
+Opcodes `20..26` are certified and handled by `lift_receive_ngood_at`. -/
+theorem certified_not_float {ins : beam.BeamInstr} (h : LiftAdmit.Certified ins) :
+    ins.opcode ≠ 96#u16 ∧ ins.opcode ≠ 97#u16 ∧ ins.opcode ≠ 98#u16 ∧ ins.opcode ≠ 99#u16 ∧
+     ins.opcode ≠ 100#u16 ∧ ins.opcode ≠ 101#u16 ∧ ins.opcode ≠ 102#u16 := by
   have notIn : ∀ target : U16,
       target.val ∉ LiftAdmit.admittedSpecs.map LiftAdmit.OpSpec.opcode →
       target ∉ LiftAdmit.wideOps →
@@ -283,33 +809,58 @@ theorem certified_not_recv_or_float {ins : beam.BeamInstr} (h : LiftAdmit.Certif
     have mem := adm.opcode_mem
     rw [eq] at mem
     exact notAdm mem
-  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_⟩, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals exact notIn _ (by rw [LiftAdmit.opcodes_eq]; decide) (by decide)
 
+private theorem ok_of_branch_continue {r : core.result.Result Unit beamc_core.CompileError} {u : Unit}
+    (h : core.result.Result.Insts.CoreOpsTry.branch r = ok (core.ops.control_flow.ControlFlow.Continue u)) :
+    ∃ v, r = .Ok v := by
+  cases r with
+  | Ok v => exact ⟨v, rfl⟩
+  | Err _ => simp [core.result.Result.Insts.CoreOpsTry.branch] at h
+
+private theorem not_ok_of_from_residual {residual : core.result.Result Never beamc_core.CompileError} {w : Usize}
+    (h : core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual Usize
+      (core.convert.FromSame beamc_core.CompileError) residual = ok (core.result.Result.Ok w)) : False := by
+  cases residual with
+  | Ok n => nomatch n
+  | Err _ => rw [from_residual_err] at h; cases Result.ok_injective h
+
 /-- Executing one certified instruction preserves `NGoodLoose` whenever it returns `.Ok`. -/
+private theorem holdsN_qmono {α : Type} {act : Result α} {P : Prop} {Q Q' : α → Prop}
+    (h : HoldsN act Q P) (hq : ∀ x, Q x → Q' x) : HoldsN act Q' P :=
+  fun hp x hr => hq x (h hp x hr)
+
+private theorem holdsN_lift_fun_call_any {self : FnLift} {input : LiftInput} {a : Slice beam.BeamArg}
+    {op : U16} {idx b : Usize} :
+    HoldsN (FnLift.lift_fun_call self input a op idx b)
+      (fun out => (∃ s, out.1 = .Ok s) → out.2.val_types.val.length < 2 ^ 32 → NGoodLoose out.2)
+      (NGoodLoose self) :=
+  fun hg out hr _ _ => WorkerN.lift_fun_call self input a op idx b hg out hr
+
 theorem lift_instr_ngood {self after : FnLift} {input : LiftInput} {idx b : Usize}
     {step : Usize} (good : NGoodLoose self)
+    (hvt : after.val_types.val.length < 2 ^ 32)
     (code : ∀ ins ∈ input.m.code.val, LiftAdmit.Certified ins)
     (run : FnLift.lift_instr self input idx b = ok (.Ok step, after)) :
     NGoodLoose after := by
-  refine (show HoldsN (FnLift.lift_instr self input idx b) (fun out => NGoodLoose out.2)
-    (NGoodLoose self) from ?_) good (core.result.Result.Ok step, after) run
+  refine (show HoldsN (FnLift.lift_instr self input idx b)
+    (fun out => (∃ s, out.1 = .Ok s) → out.2.val_types.val.length < 2 ^ 32 → NGoodLoose out.2)
+    (NGoodLoose self) from ?_) good (core.result.Result.Ok step, after) run ⟨step, rfl⟩ hvt
   unfold FnLift.lift_instr
   refine holdsN_bind fun _ ins insAt => ?_
   have insMem : ins ∈ input.m.code.val := by
     obtain ⟨inside, rfl⟩ := vidx_ok _ _ _ insAt
     exact List.getElem_mem inside
-  obtain ⟨⟨nr21, nr22, nr23, nr24, nr25, nr26⟩,
-          ⟨nf96, nf97, nf98, nf99, nf100, nf101, nf102⟩⟩ :=
-    certified_not_recv_or_float (code ins insMem)
-  narrow_effects
+  obtain ⟨nf96, nf97, nf98, nf99, nf100, nf101, nf102⟩ :=
+    certified_not_float (code ins insMem)
+  repeat' first
+    | (apply holdsN_ok; intro hp _ _; exact hp)
+    | (apply holdsN_ok; intro _ ⟨_, h⟩ _; cases h)
+    | (dsimp only; exact holdsN_lift_fun_call_any)
+    | narrow_step
   all_goals first
-    | (exact absurd (LiftHandlerOrigin.op_of_bv (by assumption)) nr21)
-    | (exact absurd (LiftHandlerOrigin.op_of_bv (by assumption)) nr22)
-    | (exact absurd (LiftHandlerOrigin.op_of_bv (by assumption)) nr23)
-    | (exact absurd (LiftHandlerOrigin.op_of_bv (by assumption)) nr24)
-    | (exact absurd (LiftHandlerOrigin.op_of_bv (by assumption)) nr25)
-    | (exact absurd (LiftHandlerOrigin.op_of_bv (by assumption)) nr26)
+    | assumption
     | (exact absurd (LiftHandlerOrigin.op_of_bv (by assumption)) nf96)
     | (exact absurd (LiftHandlerOrigin.op_of_bv (by assumption)) nf97)
     | (exact absurd (LiftHandlerOrigin.op_of_bv (by assumption)) nf98)
@@ -317,9 +868,20 @@ theorem lift_instr_ngood {self after : FnLift} {input : LiftInput} {idx b : Usiz
     | (exact absurd (LiftHandlerOrigin.op_of_bv (by assumption)) nf100)
     | (exact absurd (LiftHandlerOrigin.op_of_bv (by assumption)) nf101)
     | (exact absurd (LiftHandlerOrigin.op_of_bv (by assumption)) nf102)
-    | (apply holdsN_ok; intro _; dsimp only; assumption)
-    | (apply holdsN_ok; intro _; dsimp only
-       exact lift_receive_send_ngood_at (LiftHandlerOrigin.op_of_bv (by assumption)) good (by assumption))
+    | (apply holdsN_ok; intro hp _ _; exact hp)
+    | (apply holdsN_ok; intro _ ⟨_, h⟩ _; cases h)
+    | (first
+       | (exact ⟨And.right (by assumption), FinishN.finish_return_recv _ _ (And.right (And.left (by assumption))) (by assumption)⟩)
+       | (exact ⟨And.right (by assumption), FinishN.finish_raise_recv _ _ _ (And.right (And.left (by assumption))) (by assumption)⟩)
+       | (exact ⟨And.right (by assumption), FinishN.finish_jump_recv _ _ _ (And.right (And.left (by assumption))) (by assumption)⟩)
+       | (exact ⟨And.right (by assumption), FinishN.finish_switch_recv _ _ _ _ _ _ (And.right (And.left (by assumption))) (by assumption)⟩)
+       | (exact ⟨And.right (by assumption), FinishN.finish_tail_call_recv _ _ _ (And.right (And.left (by assumption))) (by assumption)⟩))
+    | (exact False.elim (not_ok_of_from_residual (by assumption)))
+    | (refine lift_receive_ngood_at good ?_ (by assumption) ?_ ?_
+       · assumption
+       · have ho : ins.opcode = _ := LiftHandlerOrigin.op_of_bv (by assumption)
+         rw [ho]; decide
+       · dsimp only; exact ok_of_branch_continue (by assumption))
 
 private theorem rowsGrow_length {a b : List ssa.SsaBlock}
     (h : BeamcProofs.Sim.BeamToSsa.LiftEmissionGrowth.RowsGrow a b) : a.length ≤ b.length := by
@@ -501,38 +1063,33 @@ private theorem block_loop2_done_ok {input : LiftInput} {b : Usize} {s after : F
       exact okS
   · exact block_loop2_tail_done_ok okS doneRun
 
-theorem lift_block_loop2_ngood {input : LiftInput} {b : Usize}
-    (code : ∀ ins ∈ input.m.code.val, LiftAdmit.Certified ins)
-    {self after : FnLift} {i : Usize}
+private theorem vt_le_of_lift_block_loop2 {input : LiftInput} {b : Usize}
+    {self after : FnLift} {i : Usize} {res : core.result.Result Unit beamc_core.CompileError}
     (run : FnLift.lift_block_loop2 self input.atoms input.extra input.m input.mc input.lits b i =
-      ok (core.result.Result.Ok (), after)) :
-    NGoodLoose self → NGoodLoose after := by
-  intro okS
+      ok (res, after)) :
+    self.val_types.val.length ≤ after.val_types.val.length := by
   unfold FnLift.lift_block_loop2 at run
   refine BeamcProofs.Opt.Escape.loop_success _
-    (fun c : FnLift × Usize => NGoodLoose c.1)
-    (fun out => out.1 = core.result.Result.Ok () → NGoodLoose out.2)
-    ?_ ?_ (self, i) (core.result.Result.Ok (), after) okS run rfl
+    (fun c : FnLift × Usize => self.val_types.val.length ≤ c.1.val_types.val.length)
+    (fun out => self.val_types.val.length ≤ out.2.val_types.val.length)
+    ?_ ?_ (self, i) (res, after) (Nat.le_refl _) run
   · rintro ⟨s, j⟩ ⟨s1, j1⟩ inv stepRun
     obtain ⟨_, instrRun⟩ := block_loop2_cont stepRun
-    exact lift_instr_ngood inv code instrRun
-  · rintro ⟨s, j⟩ ⟨res, fin⟩ inv doneRun hres
-    dsimp only at hres; subst hres
-    exact block_loop2_done_ok inv doneRun
+    exact Nat.le_trans inv (lift_instr_grows instrRun).types.length_le
+  · rintro ⟨s, j⟩ ⟨r, fin⟩ inv doneRun
+    exact Nat.le_trans inv (block_finish_grows doneRun).types.length_le
 
-theorem lift_block_ngood {self after : FnLift} {input : LiftInput} {b : Usize}
-    (code : ∀ ins ∈ input.m.code.val, LiftAdmit.Certified ins)
+private theorem vt_le_of_lift_block {self after : FnLift} {input : LiftInput} {b : Usize}
     (run : FnLift.lift_block self input b = ok (core.result.Result.Ok (), after)) :
-    NGoodLoose self → NGoodLoose after := by
-  intro good
+    self.val_types.val.length ≤ after.val_types.val.length := by
   unfold FnLift.lift_block at run
-  obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, v7, _, _, _, _⟩, clearRun, run⟩ := (bind_eq_ok _ _ _).mp run
-  have hclear : v7 = self.blocks := by
+  obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, _, v8, _, _, _⟩, clearRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have hclear : v8 = self.val_types := by
     unfold FnLift.lift_block_loop0 at clearRun
     refine LiftEmissionGrowth.post_loop
       (body := fun (c : FnLift × Usize) => FnLift.lift_block_loop0.body c.1 c.2)
-      (invariant := fun (c : FnLift × Usize) => c.1.blocks = self.blocks)
-      (property := fun out => out.2.2.2.2.2.2.2.2.2.2.1 = self.blocks)
+      (invariant := fun (c : FnLift × Usize) => c.1.val_types = self.val_types)
+      (property := fun out => out.2.2.2.2.2.2.2.2.2.2.2.1 = self.val_types)
       rfl ?_ _ clearRun
     rintro ⟨c, r⟩ hc out step
     dsimp only at hc step
@@ -553,22 +1110,215 @@ theorem lift_block_ngood {self after : FnLift} {input : LiftInput} {b : Usize}
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-  exact lift_block_loop2_ngood code run (by dsimp only [NGoodLoose]; rw [hclear]; exact good)
+  have h := vt_le_of_lift_block_loop2 run
+  dsimp only at h
+  rwa [hclear] at h
+
+theorem lift_block_loop2_ngood {input : LiftInput} {b : Usize}
+    (code : ∀ ins ∈ input.m.code.val, LiftAdmit.Certified ins)
+    {self after : FnLift} {i : Usize}
+    (hvt : after.val_types.val.length < 2 ^ 32)
+    (run : FnLift.lift_block_loop2 self input.atoms input.extra input.m input.mc input.lits b i =
+      ok (core.result.Result.Ok (), after)) :
+    NGoodLoose self → NGoodLoose after := by
+  intro okS
+  unfold FnLift.lift_block_loop2 at run
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun c : FnLift × Usize => c.1.val_types.val.length < 2 ^ 32 → NGoodLoose c.1)
+    (fun out => out.1 = core.result.Result.Ok () → out.2.val_types.val.length < 2 ^ 32 → NGoodLoose out.2)
+    ?_ ?_ (self, i) (core.result.Result.Ok (), after)
+    (fun _ => okS) run rfl hvt
+  · rintro ⟨s, j⟩ ⟨s1, j1⟩ inv stepRun hs1Vt
+    obtain ⟨_, instrRun⟩ := block_loop2_cont stepRun
+    have hsVt : s.val_types.val.length < 2 ^ 32 :=
+      Nat.lt_of_le_of_lt (lift_instr_grows instrRun).types.length_le hs1Vt
+    exact lift_instr_ngood (inv hsVt) hs1Vt code instrRun
+  · rintro ⟨s, j⟩ ⟨res, fin⟩ inv doneRun hres hfinVt
+    dsimp only at hres; subst hres
+    have hsVt : s.val_types.val.length < 2 ^ 32 :=
+      Nat.lt_of_le_of_lt (block_finish_grows doneRun).types.length_le hfinVt
+    exact block_loop2_done_ok (inv hsVt) doneRun
+
+private def PendingNoWait (s : FnLift) (b : Nat) : Prop :=
+  (∀ (b1 b2 : Nat) (id : U32), b1 ≠ b2 →
+    s.ssa_of.val[b1]? = some id → id ≠ ssa.program.NONE → s.ssa_of.val[b2]? ≠ some id) ∧
+  (∀ (b' : Nat) (id : U32), b ≤ b' →
+    s.ssa_of.val[b']? = some id → id ≠ ssa.program.NONE →
+    id.val < s.blocks.val.length ∧
+    ∀ (blk : ssa.SsaBlock), s.blocks.val[id.val]? = some blk →
+      ∀ i ∈ blk.instrs.val, ∀ tm tb, i ≠ .RecvWait tm tb)
+
+private theorem lift_block_loop2_grows {input : LiftInput} {b : Usize}
+    {self after : FnLift} {i : Usize} {res : core.result.Result Unit beamc_core.CompileError}
+    (run : FnLift.lift_block_loop2 self input.atoms input.extra input.m input.mc input.lits b i =
+      ok (res, after)) : Grows self after := by
+  unfold FnLift.lift_block_loop2 at run
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun c : FnLift × Usize => Grows self c.1)
+    (fun out => Grows self out.2)
+    ?_ ?_ (self, i) (res, after) (Grows.refl self) run
+  · rintro ⟨s, j⟩ ⟨s1, j1⟩ inv stepRun
+    obtain ⟨_, instrRun⟩ := block_loop2_cont stepRun
+    exact inv.trans (lift_instr_grows instrRun)
+  · rintro ⟨s, j⟩ ⟨r, fin⟩ inv doneRun
+    exact inv.trans (block_finish_grows doneRun)
+
+theorem lift_block_ngood {self after : FnLift} {input : LiftInput} {b : Usize}
+    (code : ∀ ins ∈ input.m.code.val, LiftAdmit.Certified ins)
+    (hvt : after.val_types.val.length < 2 ^ 32)
+    (hcur : ∀ (c : U32), self.ssa_of.val[b.val]? = some c →
+      self.blocks.val.length < 2 ^ 32 →
+      c.val < self.blocks.val.length ∧
+      ∀ (blk : ssa.SsaBlock), self.blocks.val[c.val]? = some blk →
+        ∀ i ∈ blk.instrs.val, ∀ tm tb, i ≠ .RecvWait tm tb)
+    (run : FnLift.lift_block self input b = ok (core.result.Result.Ok (), after)) :
+    NGoodLoose self → NGoodLoose after ∧
+      after.ssa_of = self.ssa_of ∧
+      self.blocks.val.length ≤ after.blocks.val.length ∧
+      (2 ^ 32 ≤ after.blocks.val.length ∨
+        ∀ (c : U32), c.val < self.blocks.val.length → self.ssa_of.val[b.val]? ≠ some c →
+          after.blocks.val[c.val]? = self.blocks.val[c.val]?) := by
+  intro good
+  unfold FnLift.lift_block at run
+  obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, v7, v8, v9, _, _⟩, clearRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have hclear : v7 = self.blocks ∧ v8 = self.val_types ∧ v9 = self.ssa_of := by
+    unfold FnLift.lift_block_loop0 at clearRun
+    refine LiftEmissionGrowth.post_loop
+      (body := fun (c : FnLift × Usize) => FnLift.lift_block_loop0.body c.1 c.2)
+      (invariant := fun (c : FnLift × Usize) =>
+        c.1.blocks = self.blocks ∧ c.1.val_types = self.val_types ∧ c.1.ssa_of = self.ssa_of)
+      (property := fun out =>
+        out.2.2.2.2.2.2.2.2.2.2.1 = self.blocks ∧
+        out.2.2.2.2.2.2.2.2.2.2.2.1 = self.val_types ∧
+        out.2.2.2.2.2.2.2.2.2.2.2.2.1 = self.ssa_of)
+      ⟨rfl, rfl, rfl⟩ ?_ _ clearRun
+    rintro ⟨c, r⟩ hc out step
+    dsimp only at hc step
+    unfold FnLift.lift_block_loop0.body at step
+    dsimp only at step
+    split at step
+    · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain rfl := Result.ok_injective step; exact hc
+    · obtain rfl := Result.ok_injective step; exact hc
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨i3, i3Run, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  have hi3 : self.ssa_of.val[b.val]? = some i3 := by
+    obtain ⟨inside, eq⟩ := vidx_ok _ _ _ i3Run
+    have h : v9.val[b.val]? = some i3 := by
+      rw [List.getElem?_eq_getElem inside, eq]
+    exact hclear.2.2 ▸ h
+  have hgr := lift_block_loop2_grows run
+  have hgood' : NGoodLoose after := by
+    refine lift_block_loop2_ngood code hvt run ⟨by dsimp only [NGoodLoose]; rw [hclear.1]; exact good.1, ?_⟩
+    intro hfit
+    have hfit0 : self.blocks.val.length < 2 ^ 32 := by
+      change v7.val.length < 2 ^ 32 at hfit; rwa [hclear.1] at hfit
+    refine ⟨by simpa [hclear.1, hclear.2.1] using (good.2 hfit0).1, fun c hc => ?_⟩
+    have hceq : c = i3 := Option.some.inj hc.symm; rw [hceq]
+    obtain ⟨hlt, hnw⟩ := hcur i3 hi3 hfit0
+    refine ⟨by change i3.val < v7.val.length; rwa [hclear.1], fun blk atK => ?_⟩
+    change v7.val[i3.val]? = some blk at atK; rw [hclear.1] at atK
+    exact hnw blk atK
+  refine ⟨hgood', hgr.numbers.trans hclear.2.2, by rw [← hclear.1]; exact hgr.rows.length_le, ?_⟩
+  rcases hgr.frozen with hfull | hfr
+  · exact Or.inl hfull
+  · refine Or.inr fun c hlt hne => ?_
+    have hne' : some i3 ≠ some c := fun h => hne (by cases h; exact hi3)
+    have heq := (hfr c (by rwa [hclear.1]) hne').2
+    simpa only [hclear.1] using heq
 
 theorem function_emission_ngood {input : LiftInput} {start fin : FnLift × Usize}
     (code : ∀ ins ∈ input.m.code.val, LiftAdmit.Certified ins)
     (walk : LiftCfgSim.FunctionEmissionSteps input start fin) :
-    NGoodLoose start.1 → NGoodLoose fin.1 := by
+    NGoodLoose start.1 → PendingNoWait start.1 start.2.val →
+    fin.1.val_types.val.length < 2 ^ 32 → fin.1.blocks.val.length < 2 ^ 32 →
+      NGoodLoose fin.1 ∧ PendingNoWait fin.1 fin.2.val := by
   induction walk with
-  | refl => exact id
-  | skip _ _ _ ih => exact ih
-  | @emit state emitted _ _ _ _ blockRun _ ih => exact fun good => lift_block_ngood code blockRun (ih good)
+  | refl => exact fun g p _ _ => ⟨g, p⟩
+  | @skip state b next _ _ hnext ih =>
+    intro g p hvt hbfit
+    obtain ⟨hg, hp⟩ := ih g p hvt hbfit
+    exact ⟨hg, hp.1, fun b' id hle => hp.2 b' id (Nat.le_trans (by omega : b.val ≤ next.val) hle)⟩
+  | @emit state emitted b next _ hid blockRun hnext ih =>
+    intro g p hvt hbfit
+    have hvt_s : state.val_types.val.length < 2 ^ 32 :=
+      Nat.lt_of_le_of_lt (vt_le_of_lift_block blockRun) hvt
+    have hbfit_s : state.blocks.val.length < 2 ^ 32 := by
+      have hlen : state.blocks.val.length ≤ emitted.blocks.val.length := by
+        unfold FnLift.lift_block at blockRun
+        obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, v7, _, _, _, _⟩, clearRun, blockRun⟩ := (bind_eq_ok _ _ _).mp blockRun
+        have hcb : v7 = state.blocks := by
+          unfold FnLift.lift_block_loop0 at clearRun
+          refine LiftEmissionGrowth.post_loop
+            (body := fun (c : FnLift × Usize) => FnLift.lift_block_loop0.body c.1 c.2)
+            (invariant := fun (c : FnLift × Usize) => c.1.blocks = state.blocks)
+            (property := fun out => out.2.2.2.2.2.2.2.2.2.2.1 = state.blocks)
+            rfl ?_ _ clearRun
+          rintro ⟨c, r⟩ hc out step
+          dsimp only at hc step; unfold FnLift.lift_block_loop0.body at step; dsimp only at step
+          split at step
+          · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+            obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+            obtain rfl := Result.ok_injective step; exact hc
+          · obtain rfl := Result.ok_injective step; exact hc
+        obtain ⟨_, _, blockRun⟩ := (bind_eq_ok _ _ _).mp blockRun
+        obtain ⟨_, _, blockRun⟩ := (bind_eq_ok _ _ _).mp blockRun
+        obtain ⟨_, _, blockRun⟩ := (bind_eq_ok _ _ _).mp blockRun
+        obtain ⟨_, _, blockRun⟩ := (bind_eq_ok _ _ _).mp blockRun
+        obtain ⟨_, _, blockRun⟩ := (bind_eq_ok _ _ _).mp blockRun
+        obtain ⟨_, _, blockRun⟩ := (bind_eq_ok _ _ _).mp blockRun
+        obtain ⟨_, _, blockRun⟩ := (bind_eq_ok _ _ _).mp blockRun
+        obtain ⟨_, _, blockRun⟩ := (bind_eq_ok _ _ _).mp blockRun
+        obtain ⟨_, _, blockRun⟩ := (bind_eq_ok _ _ _).mp blockRun
+        obtain ⟨_, _, blockRun⟩ := (bind_eq_ok _ _ _).mp blockRun
+        have := (lift_block_loop2_grows blockRun).rows.length_le
+        dsimp only at this; rwa [hcb] at this
+      exact Nat.lt_of_le_of_lt hlen hbfit
+    obtain ⟨hg, hp⟩ := ih g p hvt_s hbfit_s
+    obtain ⟨id0, hid0, hne0⟩ := hid
+    have hcur : ∀ (c : U32), state.ssa_of.val[b.val]? = some c →
+        state.blocks.val.length < 2 ^ 32 →
+        c.val < state.blocks.val.length ∧
+        ∀ (blk : ssa.SsaBlock), state.blocks.val[c.val]? = some blk →
+          ∀ i ∈ blk.instrs.val, ∀ tm tb, i ≠ .RecvWait tm tb := by
+      intro c hc _
+      obtain rfl := Option.some.inj (hc.symm.trans hid0)
+      exact hp.2 b.val c (Nat.le_refl _) hc hne0
+    obtain ⟨hg', hnum, hlen, hfr⟩ := lift_block_ngood code hvt hcur blockRun hg
+    refine ⟨hg', ?_, ?_⟩
+    · intro b1 b2 id hne h1 hidn h2
+      rw [hnum] at h1 h2; exact hp.1 b1 b2 id hne h1 hidn h2
+    · intro b' id hle h1 hidn
+      rw [hnum] at h1
+      have hblt : b.val < b' := by dsimp only at hle hnext; omega
+      have hble : b.val ≤ b' := Nat.le_of_lt hblt
+      have hlt0 := (hp.2 b' id hble h1 hidn).1
+      refine ⟨Nat.lt_of_lt_of_le hlt0 hlen, fun blk atK => ?_⟩
+      rcases hfr with hfull | hfr
+      · exact absurd hfull (Nat.not_le_of_lt hbfit)
+      · have hne_b : state.ssa_of.val[b.val]? ≠ some id :=
+          hp.1 b' b.val id (Nat.ne_of_gt hblt) h1 hidn
+        have heq := hfr id hlt0 hne_b
+        rw [heq] at atK
+        exact (hp.2 b' id hble h1 hidn).2 blk atK
 
 theorem lift_all_ngood {ready emitted : FnLift} {input : LiftInput}
     (blocksEmpty : ready.blocks.val = [])
+    (ssaOfEmpty : ready.ssa_of.val = [])
     (code : ∀ ins ∈ input.m.code.val, LiftAdmit.Certified ins)
+    (hvt : emitted.val_types.val.length < 2 ^ 32)
+    (hbfit : emitted.blocks.val.length < 2 ^ 32)
     (run : FnLift.lift_all ready input = ok (core.result.Result.Ok (), emitted)) :
-    NRowsLoose emitted.blocks.val := by
+    NGoodLoose emitted := by
   obtain ⟨start, entry, initialized, params, args, before, scheduled, total,
     allocated, arguments, installed, planned, jump, _, walk⟩ :=
     LiftLiteral.lift_all_start_run run
@@ -606,26 +1356,32 @@ theorem lift_all_ngood {ready emitted : FnLift} {input : LiftInput}
       simp only [LiftLiteral.entryParameters, Prod.mk.injEq] at eq
       obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, rowsEq, -⟩ := eq
       exact rowsEq.symm.trans hc
-  have beforeOk : NRowsLoose before.blocks.val := by
+  have beforeOk : NRowsLoose before.blocks.val ∧
+      ∀ (k : Nat) (blk : ssa.SsaBlock), before.blocks.val[k]? = some blk → blk.instrs.val = [] := by
     unfold LiftLiteral.installEntryParams at installed
     obtain ⟨_, _, installed⟩ := (bind_eq_ok _ _ _).mp installed
     obtain ⟨⟨row, _⟩, opened, installed⟩ := (bind_eq_ok _ _ _).mp installed
     obtain ⟨inside, rowEq, rfl⟩ := vidx_mut_ok _ _ _ _ opened
     obtain ⟨_, _, installed⟩ := (bind_eq_ok _ _ _).mp installed
     obtain rfl := Result.ok_injective installed
-    have initOk : NRowsLoose params.blocks.val := by
+    have initOk : NRowsLoose params.blocks.val ∧
+        ∀ (k : Nat) (blk : ssa.SsaBlock), params.blocks.val[k]? = some blk → blk.instrs.val = [] := by
       obtain ⟨bid, hrows⟩ := entryRows
       rw [paramsBlocks, hrows]
-      intro k blk atK
-      cases k with
-      | zero => simp at atK; subst atK; exact ⟨by simp, by trivial⟩
-      | succ k => simp at atK
-    change NRowsLoose (params.blocks.set _ _).val
-    rw [alloc.vec.Vec.set_val_eq]
+      refine ⟨fun k blk atK => by cases k with | zero => simp at atK; subst atK; exact ⟨by simp, by trivial⟩ | succ k => simp at atK,
+        fun k (blk : ssa.SsaBlock) atK => by cases k with | zero => simp at atK; subst atK; rfl | succ k => simp at atK⟩
     have rowFound : params.blocks.val[(UScalar.cast .Usize entry).val]? = some row := by
       rw [rowEq]; exact List.getElem?_eq_getElem inside
-    exact nRowsLoose_set_instrs initOk rowFound (initOk _ row rowFound).1 rfl
-  have schedOk : NRowsLoose scheduled.blocks.val := by
+    refine ⟨by change NRowsLoose (params.blocks.set _ _).val; rw [alloc.vec.Vec.set_val_eq]; exact nRowsLoose_set_instrs initOk.1 rowFound (initOk.1 _ row rowFound).1 rfl, ?_⟩
+    intro k blk atK
+    change (params.blocks.set _ _).val[k]? = some blk at atK
+    rw [alloc.vec.Vec.set_val_eq] at atK
+    by_cases hke : k = (UScalar.cast .Usize entry).val
+    · subst hke; rw [List.getElem?_set_self inside] at atK; obtain rfl := Option.some.inj atK
+      exact initOk.2 _ row rowFound
+    · rw [List.getElem?_set_ne (Ne.symm hke)] at atK; exact initOk.2 k blk atK
+  have schedOkPair : NRowsLoose scheduled.blocks.val ∧
+      ∀ (k : Nat) (blk : ssa.SsaBlock), scheduled.blocks.val[k]? = some blk → blk.instrs.val = [] := by
     unfold LiftLiteral.entrySchedule FnLift.lift_all_loop1 at planned
     refine LiftEmissionGrowth.post_loop
       (body := fun c => FnLift.lift_all_loop1.body _ _ c.1 c.2.1 c.2.2.1 c.2.2.2.1 c.2.2.2.2.1
@@ -634,10 +1390,12 @@ theorem lift_all_ngood {ready emitted : FnLift} {input : LiftInput}
         c.2.2.2.2.2.2.2.2.2.2.2.2.1 c.2.2.2.2.2.2.2.2.2.2.2.2.2.1
         c.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 c.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
         c.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 c.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2)
-      (invariant := fun c => NRowsLoose c.2.2.2.2.2.2.2.2.2.2.1.val)
-      (property := fun out => NRowsLoose out.2.2.2.2.2.2.2.2.2.2.1.val)
+      (invariant := fun c => NRowsLoose c.2.2.2.2.2.2.2.2.2.2.1.val ∧
+        ∀ (k : Nat) (blk : ssa.SsaBlock), c.2.2.2.2.2.2.2.2.2.2.1.val[k]? = some blk → blk.instrs.val = [])
+      (property := fun out => NRowsLoose out.2.2.2.2.2.2.2.2.2.2.1.val ∧
+        ∀ (k : Nat) (blk : ssa.SsaBlock), out.2.2.2.2.2.2.2.2.2.2.1.val[k]? = some blk → blk.instrs.val = [])
       beforeOk ?_ _ planned
-    intro c hc out step
+    intro c ⟨hc, hcEmpty⟩ out step
     unfold FnLift.lift_all_loop1.body at step
     split at step
     · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -651,18 +1409,21 @@ theorem lift_all_ngood {ready emitted : FnLift} {input : LiftInput}
         obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain rfl := Result.ok_injective step
-        have ok1 : NRowsLoose s1.blocks.val :=
-          WorkerN.new_block
-            { new_lits := c.1, lit_base := c.2.1, fi := c.2.2.1, lay := c.2.2.2.1,
-              bstart := c.2.2.2.2.1, bend := c.2.2.2.2.2.1, label_block := c.2.2.2.2.2.2.1,
-              effs := c.2.2.2.2.2.2.2.1, entry_state := c.2.2.2.2.2.2.2.2.1,
-              live := c.2.2.2.2.2.2.2.2.2.1, blocks := c.2.2.2.2.2.2.2.2.2.2.1,
-              val_types := c.2.2.2.2.2.2.2.2.2.2.2.1, ssa_of := c.2.2.2.2.2.2.2.2.2.2.2.2.1,
-              param_regs := c.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
-              regs := c.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
-              cur := c.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
-              hstack := c.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 }
-            hc (id, s1) nbRun
+        have ok1 : NRowsLoose s1.blocks.val ∧
+            ∀ (k : Nat) (blk : ssa.SsaBlock), s1.blocks.val[k]? = some blk → blk.instrs.val = [] := by
+          unfold FnLift.new_block at nbRun; simp only [lift, bind_ok] at nbRun
+          obtain ⟨bs, hp, nbRun⟩ := (bind_eq_ok _ _ _).mp nbRun
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective nbRun)
+          have hpush := BeamcProofs.Ssa.push_ok _ _ _ hp
+          refine ⟨by change NRowsLoose bs.val; rw [hpush]; exact nRowsLoose_append hc (fun _ h => nomatch h) trivial, ?_⟩
+          intro k blk atK
+          change bs.val[k]? = some blk at atK; rw [hpush] at atK
+          by_cases hlt : k < c.2.2.2.2.2.2.2.2.2.2.1.val.length
+          · rw [List.getElem?_append_left hlt] at atK; exact hcEmpty k blk atK
+          · rw [List.getElem?_append_right (Nat.le_of_not_lt hlt)] at atK
+            cases hkn : k - c.2.2.2.2.2.2.2.2.2.2.1.val.length with
+            | zero => rw [hkn, List.getElem?_cons_zero] at atK; obtain rfl := Option.some.inj atK; rfl
+            | succ _ => simp [hkn] at atK
         have hs2 : s2.blocks = s1.blocks := by
           unfold FnLift.lift_all_loop1_loop0 at lpRun
           refine LiftEmissionGrowth.post_loop
@@ -690,17 +1451,27 @@ theorem lift_all_ngood {ready emitted : FnLift} {input : LiftInput}
               rw [(LiftStartParams.new_val_shape nv).1]; exact hx
             · obtain ⟨rfl, _, _⟩ := Prod.mk.inj (Result.ok_injective hbranch); exact hx
           · obtain rfl := Result.ok_injective st; exact hx
-        have ok2 : NRowsLoose s2.blocks.val := by rw [hs2]; exact ok1
+        have ok2 : NRowsLoose s2.blocks.val := by rw [hs2]; exact ok1.1
+        have ok2E : ∀ (k : Nat) (blk : ssa.SsaBlock), s2.blocks.val[k]? = some blk → blk.instrs.val = [] := by
+          rw [hs2]; exact ok1.2
         obtain ⟨ins, sbEq, rfl⟩ := vidx_mut_ok _ _ _ _ opened
-        change NRowsLoose (s2.blocks.set _ _).val
-        rw [alloc.vec.Vec.set_val_eq]
         have sbAt := (List.getElem?_eq_getElem ins).trans (congrArg some sbEq.symm)
-        exact nRowsLoose_set_instrs ok2 sbAt (ok2 _ sb sbAt).1 rfl
+        refine ⟨by change NRowsLoose (s2.blocks.set _ _).val; rw [alloc.vec.Vec.set_val_eq]; exact nRowsLoose_set_instrs ok2 sbAt (ok2 _ sb sbAt).1 rfl, ?_⟩
+        intro k blk atK
+        change (s2.blocks.set _ _).val[k]? = some blk at atK
+        rw [alloc.vec.Vec.set_val_eq] at atK
+        rw [List.getElem?_set] at atK
+        split at atK
+        · obtain rfl := Option.some.inj atK
+          exact ok2E _ sb sbAt
+        · exact ok2E k blk atK
       · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
-        obtain rfl := Result.ok_injective step; exact hc
-    · obtain rfl := Result.ok_injective step; exact hc
-  have startOk : NRowsLoose start.blocks.val := by
+        obtain rfl := Result.ok_injective step; exact ⟨hc, hcEmpty⟩
+    · obtain rfl := Result.ok_injective step; exact ⟨hc, hcEmpty⟩
+  have schedOk := schedOkPair.1
+  have schedEmpty := schedOkPair.2
+  have startOk : NGoodLoose start := by
     obtain ⟨blocks', regs', cur', _, target, args', started, _, _, finished⟩ := jump
     simp only [ssa.lift.start_entry, lift, bind_ok] at started
     obtain ⟨⟨_, _⟩, eopened, started⟩ := (bind_eq_ok _ _ _).mp started
@@ -725,13 +1496,373 @@ theorem lift_all_ngood {ready emitted : FnLift} {input : LiftInput}
         (LiftLiteral.entryWithRegisters scheduled
           (scheduled.blocks.deref.set (UScalar.cast .Usize entry) { picked with instrs := einstrs })
           regs' (some entry)) := by
-      dsimp only [NGoodLoose, LiftLiteral.entryWithRegisters]
-      change NRowsLoose (scheduled.blocks.deref.set (UScalar.cast .Usize entry)
-        { picked with instrs := einstrs }).val
-      rw [Slice.set_val_eq, deref_val]
-      exact pushedOk
+      have pickAt : scheduled.blocks.val[(UScalar.cast .Usize entry).val]? = some picked := by
+        simpa only [deref_val, pickEq] using List.getElem?_eq_getElem pickInside
+      have hpickedEmpty : picked.instrs.val = [] := schedEmpty _ picked pickAt
+      refine ⟨?_, ?_⟩
+      · dsimp only [NGoodLoose, LiftLiteral.entryWithRegisters]
+        change NRowsLoose (scheduled.blocks.deref.set (UScalar.cast .Usize entry)
+          { picked with instrs := einstrs }).val
+        rw [Slice.set_val_eq, deref_val]
+        exact pushedOk
+      · intro hfit
+        refine ⟨fun k blk atK => ?_, fun c hc => ?_⟩
+        · change (scheduled.blocks.deref.set _ _).val[k]? = some blk at atK
+          rw [Slice.set_val_eq, deref_val] at atK
+          by_cases hke : k = (UScalar.cast .Usize entry).val
+          · subst hke
+            have hlt : (UScalar.cast .Usize entry).val < scheduled.blocks.val.length := by
+              simpa only [deref_val] using pickInside
+            rw [List.getElem?_set_self hlt] at atK
+            obtain rfl := Option.some.inj atK
+            refine ⟨?_, ?_, ?_⟩
+            · change WaitOnlyAtEnd einstrs.val
+              rw [BeamcProofs.Ssa.push_ok _ _ _ epushed, hpickedEmpty]; trivial
+            · intro m fl hm
+              rw [BeamcProofs.Ssa.push_ok _ _ _ epushed, hpickedEmpty] at hm
+              cases List.mem_singleton.mp hm
+            · intro tm tb hm
+              rw [BeamcProofs.Ssa.push_ok _ _ _ epushed, hpickedEmpty] at hm
+              cases List.mem_singleton.mp hm
+          · rw [List.getElem?_set_ne (Ne.symm hke)] at atK
+            have hemp := schedEmpty k blk atK
+            exact ⟨by rw [hemp]; trivial, (fun _ _ h => by rw [hemp] at h; cases h),
+              (fun _ _ h => by rw [hemp] at h; cases h)⟩
+        · have hce : c = entry := Option.some.inj hc.symm
+          rw [hce]
+          have hlt : entry.val < scheduled.blocks.val.length := by
+            rw [← BeamcProofs.Ssa.cast_usize entry]; simpa only [deref_val] using pickInside
+          refine ⟨by change entry.val < (scheduled.blocks.deref.set _ _).val.length; rw [Slice.set_val_eq, deref_val, List.length_set]; exact hlt, ?_⟩
+          intro blk atK
+          change (scheduled.blocks.deref.set _ _).val[entry.val]? = some blk at atK
+          rw [Slice.set_val_eq, deref_val, ← BeamcProofs.Ssa.cast_usize entry, List.getElem?_set_self (by simpa only [deref_val] using pickInside)] at atK
+          obtain rfl := Option.some.inj atK
+          intro i hi tm tb
+          change i ∈ einstrs.val at hi
+          rw [BeamcProofs.Ssa.push_ok _ _ _ epushed, hpickedEmpty] at hi
+          obtain rfl := List.mem_singleton.mp hi; intro h; cases h
     exact WorkerN.terminate _ (ssa.SsaTerm.Jump target args') (by trivial) pushedGood _ finished
-  exact function_emission_ngood code walk startOk
+  have hstart_ssa : start.ssa_of = scheduled.ssa_of := by
+    obtain ⟨_, _, _, _, _, _, started, _, _, finished⟩ := jump
+    simp only [ssa.lift.start_entry, lift, bind_ok] at started
+    obtain ⟨⟨_, _⟩, _, started⟩ := (bind_eq_ok _ _ _).mp started
+    obtain ⟨_, _, started⟩ := (bind_eq_ok _ _ _).mp started
+    obtain ⟨_, _, started⟩ := (bind_eq_ok _ _ _).mp started
+    obtain ⟨rfl, -, -⟩ := Prod.mk.inj (Result.ok_injective started) |>.imp_right Prod.mk.inj
+    unfold FnLift.terminate at finished
+    simp only [lift, bind_ok] at finished
+    obtain ⟨⟨_, _⟩, _, finished⟩ := (bind_eq_ok _ _ _).mp finished
+    obtain rfl := Result.ok_injective finished; rfl
+  have hsched_ssa :
+      scheduled.blocks.val.length < 2 ^ 32 →
+      (∀ (b1 b2 : Nat) (id : U32), b1 ≠ b2 →
+        scheduled.ssa_of.val[b1]? = some id → id ≠ ssa.program.NONE →
+        scheduled.ssa_of.val[b2]? ≠ some id) ∧
+      (∀ (b' : Nat) (id : U32),
+        scheduled.ssa_of.val[b']? = some id → id ≠ ssa.program.NONE →
+        id.val < scheduled.blocks.val.length) := by
+    have hbefore_none : ∀ (k : Nat) (id : U32), before.ssa_of.val[k]? = some id → id = ssa.program.NONE := by
+      have hparams_ssa : params.ssa_of = initialized.ssa_of := by
+        unfold FnLift.lift_all_loop0 at arguments
+        refine LiftEmissionGrowth.post_loop
+          (body := fun (c : FnLift × alloc.vec.Vec ssa.ValId × U32) =>
+            FnLift.lift_all_loop0.body c.1 c.2.1 c.2.2)
+          (invariant := fun c => c.1.ssa_of = initialized.ssa_of)
+          (property := fun out => ∀ f n, out = LiftLiteral.entryParameters f n → f.ssa_of = initialized.ssa_of)
+          rfl ?_ _ arguments params args rfl
+        rintro ⟨c, n, i⟩ hc out step
+        dsimp only at hc step; unfold FnLift.lift_all_loop0.body at step
+        split at step
+        · obtain ⟨⟨_, a⟩, fresh, step⟩ := (bind_eq_ok _ _ _).mp step
+          obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+          obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+          obtain rfl := Result.ok_injective step
+          change a.ssa_of = initialized.ssa_of
+          rw [(LiftStartParams.new_val_shape fresh).1]; exact hc
+        · obtain rfl := Result.ok_injective step
+          intro f n' eq
+          simp only [LiftLiteral.entryParameters, Prod.mk.injEq] at eq
+          obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, ssaEq, -⟩ := eq
+          exact ssaEq.symm.trans hc
+      have hinit_ssa : initialized.ssa_of = ready.ssa_of := by
+        unfold LiftLiteral.allocateEntryBlock at allocated
+        obtain ⟨_, _, allocated⟩ := (bind_eq_ok _ _ _).mp allocated
+        obtain ⟨_, _, allocated⟩ := (bind_eq_ok _ _ _).mp allocated
+        unfold FnLift.new_block at allocated; simp only [lift, bind_ok] at allocated
+        obtain ⟨_, _, allocated⟩ := (bind_eq_ok _ _ _).mp allocated
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective allocated); rfl
+      unfold LiftLiteral.installEntryParams at installed
+      obtain ⟨_, _, installed⟩ := (bind_eq_ok _ _ _).mp installed
+      obtain ⟨⟨_, _⟩, _, installed⟩ := (bind_eq_ok _ _ _).mp installed
+      obtain ⟨nums, hres, installed⟩ := (bind_eq_ok _ _ _).mp installed
+      obtain rfl := Result.ok_injective installed
+      intro k id atK
+      have hspec := alloc.vec.Vec.resize_spec core.clone.CloneU32 params.ssa_of ready.bstart.len
+        ssa.program.NONE rfl
+      have ⟨nums', hnums', hmem⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp hspec
+      cases Result.ok_injective (hnums'.symm.trans hres)
+      change nums.val[k]? = some id at atK
+      simp only [hparams_ssa, hinit_ssa, ssaOfEmpty, List.resize, List.nil_append] at hmem
+      rw [hmem] at atK
+      simp only [Nat.zero_le, if_pos, List.take_nil, List.nil_append, List.length_nil, Nat.sub_zero] at atK
+      exact List.eq_of_mem_replicate (List.mem_of_getElem? atK)
+    unfold LiftLiteral.entrySchedule FnLift.lift_all_loop1 at planned
+    refine LiftEmissionGrowth.post_loop
+      (body := fun c => FnLift.lift_all_loop1.body _ _ c.1 c.2.1 c.2.2.1 c.2.2.2.1 c.2.2.2.2.1
+        c.2.2.2.2.2.1 c.2.2.2.2.2.2.1 c.2.2.2.2.2.2.2.1 c.2.2.2.2.2.2.2.2.1
+        c.2.2.2.2.2.2.2.2.2.1 c.2.2.2.2.2.2.2.2.2.2.1 c.2.2.2.2.2.2.2.2.2.2.2.1
+        c.2.2.2.2.2.2.2.2.2.2.2.2.1 c.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+        c.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 c.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+        c.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 c.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2)
+      (invariant := fun c =>
+        c.2.2.2.2.2.2.2.2.2.2.1.val.length < 2 ^ 32 →
+        (∀ (b1 b2 : Nat) (id : U32), b1 ≠ b2 →
+          c.2.2.2.2.2.2.2.2.2.2.2.2.1.val[b1]? = some id → id ≠ ssa.program.NONE →
+          c.2.2.2.2.2.2.2.2.2.2.2.2.1.val[b2]? ≠ some id) ∧
+        (∀ (b' : Nat) (id : U32),
+          c.2.2.2.2.2.2.2.2.2.2.2.2.1.val[b']? = some id → id ≠ ssa.program.NONE →
+          id.val < c.2.2.2.2.2.2.2.2.2.2.1.val.length))
+      (property := fun out =>
+        out.2.2.2.2.2.2.2.2.2.2.1.val.length < 2 ^ 32 →
+        (∀ (b1 b2 : Nat) (id : U32), b1 ≠ b2 →
+          out.2.2.2.2.2.2.2.2.2.2.2.2.1.val[b1]? = some id → id ≠ ssa.program.NONE →
+          out.2.2.2.2.2.2.2.2.2.2.2.2.1.val[b2]? ≠ some id) ∧
+        (∀ (b' : Nat) (id : U32),
+          out.2.2.2.2.2.2.2.2.2.2.2.2.1.val[b']? = some id → id ≠ ssa.program.NONE →
+          id.val < out.2.2.2.2.2.2.2.2.2.2.1.val.length))
+      (fun _ => ⟨fun b1 _ id _ h1 hn _ => absurd (hbefore_none b1 id h1) hn,
+       fun b' id h1 hn => absurd (hbefore_none b' id h1) hn⟩) ?_ _ planned
+    intro c hinv out step
+    unfold FnLift.lift_all_loop1.body at step
+    split at step
+    · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      dsimp only at step
+      split at step
+      · obtain ⟨⟨id, s1⟩, nbRun, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨_, _⟩, idxSsa, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨insS, _, rfl⟩ := vidx_mut_ok _ _ _ _ idxSsa
+        obtain ⟨⟨s2, _, _⟩, lpRun, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨_, _⟩, opened, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, _, rfl⟩ := vidx_mut_ok _ _ _ _ opened
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain rfl := Result.ok_injective step
+        have hlen0 : s1.blocks.val.length = c.2.2.2.2.2.2.2.2.2.2.1.val.length + 1 := by
+          unfold FnLift.new_block at nbRun; simp only [lift, bind_ok] at nbRun
+          obtain ⟨bs, hp, nbRun⟩ := (bind_eq_ok _ _ _).mp nbRun
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective nbRun)
+          change bs.val.length = _
+          rw [BeamcProofs.Ssa.push_ok _ _ _ hp, List.length_append, List.length_singleton]
+        have hs2 : s2.blocks.val.length = s1.blocks.val.length ∧
+            s2.ssa_of = s1.ssa_of.set c.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 id := by
+          unfold FnLift.lift_all_loop1_loop0 at lpRun
+          refine LiftEmissionGrowth.post_loop
+            (body := fun x => FnLift.lift_all_loop1_loop0.body total _ x.1 x.2.1 x.2.2.1 x.2.2.2)
+            (invariant := fun x => x.1.blocks = s1.blocks ∧ x.1.ssa_of = s1.ssa_of.set c.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 id)
+            (property := fun o => o.1.blocks.val.length = s1.blocks.val.length ∧ o.1.ssa_of = s1.ssa_of.set c.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 id)
+            ⟨rfl, rfl⟩ ?_ _ lpRun
+          rintro ⟨x0, x1, x2, x3⟩ hx out st
+          dsimp only at hx st; unfold FnLift.lift_all_loop1_loop0.body at st
+          split at st
+          · obtain ⟨_, _, st⟩ := (bind_eq_ok _ _ _).mp st
+            obtain ⟨_, _, st⟩ := (bind_eq_ok _ _ _).mp st
+            obtain ⟨⟨self1, _, _⟩, hbranch, st⟩ := (bind_eq_ok _ _ _).mp st
+            obtain ⟨_, _, st⟩ := (bind_eq_ok _ _ _).mp st
+            obtain rfl := Result.ok_injective st
+            split at hbranch
+            · obtain ⟨_, _, hbranch⟩ := (bind_eq_ok _ _ _).mp hbranch
+              obtain ⟨_, _, hbranch⟩ := (bind_eq_ok _ _ _).mp hbranch
+              obtain ⟨_, _, hbranch⟩ := (bind_eq_ok _ _ _).mp hbranch
+              obtain ⟨⟨_, y⟩, nv, hbranch⟩ := (bind_eq_ok _ _ _).mp hbranch
+              obtain ⟨_, _, hbranch⟩ := (bind_eq_ok _ _ _).mp hbranch
+              obtain ⟨rfl, _, _⟩ := Prod.mk.inj (Result.ok_injective hbranch)
+              have hs := (LiftStartParams.new_val_shape nv).1
+              exact ⟨by rw [hs]; exact hx.1, by rw [hs]; exact hx.2⟩
+            · obtain ⟨rfl, _, _⟩ := Prod.mk.inj (Result.ok_injective hbranch); exact hx
+          · obtain rfl := Result.ok_injective st; exact ⟨by rw [hx.1], hx.2⟩
+        have hs1_ssa : s1.ssa_of = c.2.2.2.2.2.2.2.2.2.2.2.2.1 := by
+          unfold FnLift.new_block at nbRun; simp only [lift, bind_ok] at nbRun
+          obtain ⟨_, _, nbRun⟩ := (bind_eq_ok _ _ _).mp nbRun
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective nbRun); rfl
+        have hfin_len : s2.blocks.val.length = c.2.2.2.2.2.2.2.2.2.2.1.val.length + 1 := by
+          rw [hs2.1, hlen0]
+        intro hfit_out
+        have hfit_c : c.2.2.2.2.2.2.2.2.2.2.1.val.length < 2 ^ 32 := by
+          dsimp only at hfit_out; rw [alloc.vec.Vec.set_val_eq, List.length_set, hfin_len] at hfit_out
+          omega
+        obtain ⟨hinj, hlt⟩ := hinv hfit_c
+        have hid_val : id.val = c.2.2.2.2.2.2.2.2.2.2.1.val.length := by
+          unfold FnLift.new_block at nbRun; simp only [lift, bind_ok] at nbRun
+          obtain ⟨_, _, nbRun⟩ := (bind_eq_ok _ _ _).mp nbRun
+          obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective nbRun)
+          have hnb : UScalarTy.U32.numBits = 32 := rfl
+          rw [UScalar.cast_val_eq, hnb]
+          exact Nat.mod_eq_of_lt hfit_c
+        have hid_ne : ∀ (b' : Nat) (old : U32),
+            c.2.2.2.2.2.2.2.2.2.2.2.2.1.val[b']? = some old → old ≠ ssa.program.NONE →
+            old ≠ id := fun b' old h1 hn heq => by
+          have := hlt b' old h1 hn; rw [heq, hid_val] at this; omega
+        refine ⟨?_, ?_⟩
+        · intro b1 b2 x hne h1 hx h2
+          rw [hs2.2, hs1_ssa, alloc.vec.Vec.set_val_eq, List.getElem?_set] at h1 h2
+          by_cases hb1 : c.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val = b1
+          · rw [if_pos hb1] at h1
+            have hnb2 : ¬(c.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val = b2) := by omega
+            rw [if_neg hnb2] at h2
+            by_cases hlt1 : c.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val < c.2.2.2.2.2.2.2.2.2.2.2.2.1.val.length
+            · rw [if_pos hlt1] at h1; obtain rfl := Option.some.inj h1
+              exact hid_ne b2 id h2 hx rfl
+            · rw [if_neg hlt1] at h1; cases h1
+          · rw [if_neg hb1] at h1
+            by_cases hb2 : c.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val = b2
+            · rw [if_pos hb2] at h2
+              by_cases hlt2 : c.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val < c.2.2.2.2.2.2.2.2.2.2.2.2.1.val.length
+              · rw [if_pos hlt2] at h2; obtain rfl := Option.some.inj h2
+                exact hid_ne b1 id h1 hx rfl
+              · rw [if_neg hlt2] at h2; cases h2
+            · rw [if_neg hb2] at h2
+              exact hinj b1 b2 x hne h1 hx h2
+        · intro b' x h1 hx
+          rw [hs2.2, hs1_ssa, alloc.vec.Vec.set_val_eq, List.getElem?_set] at h1
+          dsimp only
+          rw [alloc.vec.Vec.set_val_eq, List.length_set, hfin_len]
+          by_cases hb' : c.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val = b'
+          · rw [if_pos hb'] at h1
+            by_cases hlt' : c.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val < c.2.2.2.2.2.2.2.2.2.2.2.2.1.val.length
+            · rw [if_pos hlt'] at h1; obtain rfl := Option.some.inj h1; omega
+            · rw [if_neg hlt'] at h1; cases h1
+          · rw [if_neg hb'] at h1
+            exact Nat.lt_succ_of_lt (hlt b' x h1 hx)
+      · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain rfl := Result.ok_injective step; exact hinv
+    · obtain rfl := Result.ok_injective step; exact hinv
+  have hsched_ssa_ok := hsched_ssa (by
+    have hstart_len : start.blocks.val.length = scheduled.blocks.val.length := by
+      obtain ⟨_, _, _, _, _, _, started, _, _, finished⟩ := jump
+      simp only [ssa.lift.start_entry, lift, bind_ok] at started
+      obtain ⟨⟨_, _⟩, eopened, started⟩ := (bind_eq_ok _ _ _).mp started
+      obtain ⟨_, _, started⟩ := (bind_eq_ok _ _ _).mp started
+      obtain ⟨_, _, started⟩ := (bind_eq_ok _ _ _).mp started
+      obtain ⟨rfl, -, rfl⟩ := Prod.mk.inj (Result.ok_injective started) |>.imp_right Prod.mk.inj
+      unfold Slice.index_mut_usize at eopened
+      obtain ⟨_, _, eopened⟩ := (bind_eq_ok _ _ _).mp eopened
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective eopened)
+      have htf := terminate_blocks_frame finished
+      rw [htf.1]; simp only [LiftLiteral.entryWithRegisters, alloc.slice.Slice.into_vec]
+      change (scheduled.blocks.deref.set _ _).val.length = scheduled.blocks.val.length
+      rw [Slice.set_val_eq, List.length_set, deref_val]
+    have hwalk_len : ∀ {s0 s1 : FnLift × Usize},
+        LiftCfgSim.FunctionEmissionSteps input s0 s1 →
+        s0.1.blocks.val.length ≤ s1.1.blocks.val.length := by
+      intro s0 s1 w
+      induction w with
+      | refl => exact Nat.le_refl _
+      | skip _ _ _ ih => exact ih
+      | @emit st em _ _ _ _ br _ ih =>
+        refine Nat.le_trans ih ?_
+        unfold FnLift.lift_block at br
+        obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, v7, _, _, _, _⟩, cr, br⟩ := (bind_eq_ok _ _ _).mp br
+        have hcb : v7 = st.blocks := by
+          unfold FnLift.lift_block_loop0 at cr
+          refine LiftEmissionGrowth.post_loop
+            (body := fun (c : FnLift × Usize) => FnLift.lift_block_loop0.body c.1 c.2)
+            (invariant := fun (c : FnLift × Usize) => c.1.blocks = st.blocks)
+            (property := fun out => out.2.2.2.2.2.2.2.2.2.2.1 = st.blocks)
+            rfl ?_ _ cr
+          rintro ⟨c, r⟩ hc out step
+          dsimp only at hc step; unfold FnLift.lift_block_loop0.body at step; dsimp only at step
+          split at step
+          · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+            obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+            obtain rfl := Result.ok_injective step; exact hc
+          · obtain rfl := Result.ok_injective step; exact hc
+        obtain ⟨_, _, br⟩ := (bind_eq_ok _ _ _).mp br
+        obtain ⟨_, _, br⟩ := (bind_eq_ok _ _ _).mp br
+        obtain ⟨_, _, br⟩ := (bind_eq_ok _ _ _).mp br
+        obtain ⟨_, _, br⟩ := (bind_eq_ok _ _ _).mp br
+        obtain ⟨_, _, br⟩ := (bind_eq_ok _ _ _).mp br
+        obtain ⟨_, _, br⟩ := (bind_eq_ok _ _ _).mp br
+        obtain ⟨_, _, br⟩ := (bind_eq_ok _ _ _).mp br
+        obtain ⟨_, _, br⟩ := (bind_eq_ok _ _ _).mp br
+        obtain ⟨_, _, br⟩ := (bind_eq_ok _ _ _).mp br
+        obtain ⟨_, _, br⟩ := (bind_eq_ok _ _ _).mp br
+        have := (lift_block_loop2_grows br).rows.length_le
+        dsimp only at this; rwa [hcb] at this
+    have hlen_walk : start.blocks.val.length ≤ emitted.blocks.val.length := hwalk_len walk
+    omega)
+  have startPending : PendingNoWait start 0 := by
+    refine ⟨by simpa [hstart_ssa] using hsched_ssa_ok.1, fun b' id _ h1 hn => ?_⟩
+    rw [hstart_ssa] at h1
+    have hlt_sched : id.val < scheduled.blocks.val.length := hsched_ssa_ok.2 b' id h1 hn
+    obtain ⟨_, _, _, _, _, _, started, _, _, finished⟩ := jump
+    simp only [ssa.lift.start_entry, lift, bind_ok] at started
+    obtain ⟨⟨_, _⟩, eopened, started⟩ := (bind_eq_ok _ _ _).mp started
+    obtain ⟨einstrs, epushed, started⟩ := (bind_eq_ok _ _ _).mp started
+    obtain ⟨_, _, started⟩ := (bind_eq_ok _ _ _).mp started
+    obtain ⟨rfl, -, rfl⟩ := Prod.mk.inj (Result.ok_injective started) |>.imp_right Prod.mk.inj
+    unfold Slice.index_mut_usize at eopened
+    obtain ⟨picked, read, eopened⟩ := (bind_eq_ok _ _ _).mp eopened
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective eopened)
+    obtain ⟨pickInside, pickEq⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ read
+    have htf := terminate_blocks_frame finished
+    have hlen_mid : (scheduled.blocks.deref.set (UScalar.cast .Usize entry) { picked with instrs := einstrs }).val.length =
+        scheduled.blocks.val.length := by
+      rw [Slice.set_val_eq, List.length_set, deref_val]
+    refine ⟨by rw [htf.1]; change id.val < (scheduled.blocks.deref.set _ _).val.length; rw [hlen_mid]; exact hlt_sched, fun blk atK => ?_⟩
+    have hsame_nw : ∀ (k : Nat) (bk : ssa.SsaBlock),
+        (scheduled.blocks.deref.set (UScalar.cast .Usize entry) { picked with instrs := einstrs }).val[k]? = some bk →
+        ∀ i ∈ bk.instrs.val, ∀ tm tb, i ≠ .RecvWait tm tb := by
+      intro k bk atKb
+      rw [Slice.set_val_eq, deref_val, List.getElem?_set] at atKb
+      by_cases hk_eq : (UScalar.cast .Usize entry : Usize).val = k
+      · rw [if_pos hk_eq] at atKb
+        have hlt_entry : (UScalar.cast .Usize entry : Usize).val < scheduled.blocks.val.length := by
+          simpa only [deref_val] using pickInside
+        rw [if_pos hlt_entry] at atKb
+        obtain rfl := Option.some.inj atKb
+        have pickAt : scheduled.blocks.val[(UScalar.cast .Usize entry).val]? = some picked := by
+          simpa only [deref_val, pickEq] using List.getElem?_eq_getElem pickInside
+        have hpickedEmpty : picked.instrs.val = [] := schedEmpty _ picked pickAt
+        intro i hi tm tb
+        rw [BeamcProofs.Ssa.push_ok _ _ _ epushed, hpickedEmpty] at hi
+        obtain rfl := List.mem_singleton.mp hi; intro h; cases h
+      · rw [if_neg hk_eq] at atKb
+        have hemp := schedEmpty k bk atKb
+        intro i hi; rw [hemp] at hi; cases hi
+    by_cases heq : id.val = entry.val
+    · have hmid_at : (scheduled.blocks.deref.set (UScalar.cast .Usize entry) { picked with instrs := einstrs }).val[id.val]? =
+          some { picked with instrs := einstrs } := by
+        rw [heq, Slice.set_val_eq, deref_val, ← BeamcProofs.Ssa.cast_usize entry, List.getElem?_set_self (by simpa only [deref_val] using pickInside)]
+      have hsame_instrs : blk.instrs.val = einstrs.val := by
+        unfold FnLift.terminate at finished; simp only [lift, bind_ok] at finished
+        obtain ⟨⟨b1, o1⟩, tr, finished⟩ := (bind_eq_ok _ _ _).mp finished
+        obtain rfl := Result.ok_injective finished
+        have hlt_m : entry.val < (scheduled.blocks.deref.set (UScalar.cast .Usize entry) { picked with instrs := einstrs }).val.length := by
+          rw [hlen_mid]; rw [← BeamcProofs.Ssa.cast_usize entry]; simpa only [deref_val] using pickInside
+        obtain ⟨actual', done, rows⟩ :=
+          BeamcProofs.Opt.Extracted.LiftEmission.terminate_block_spec
+            (scheduled.blocks.deref.set (UScalar.cast .Usize entry) { picked with instrs := einstrs }) entry _ hlt_m
+        obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective (done.symm.trans tr))
+        change actual'.val[id.val]? = some blk at atK
+        rw [heq, rows, List.getElem?_set_self hlt_m] at atK
+        obtain rfl := Option.some.inj atK
+        have hmid_at_e : (scheduled.blocks.deref.set (UScalar.cast .Usize entry) { picked with instrs := einstrs }).val[entry.val]? =
+            some { picked with instrs := einstrs } := by rwa [heq] at hmid_at
+        have hm := List.getElem?_eq_getElem hlt_m
+        rw [hmid_at_e] at hm
+        exact (congrArg (fun b => b.instrs.val) (Option.some.inj hm)).symm
+      have pickAt : scheduled.blocks.val[(UScalar.cast .Usize entry).val]? = some picked := by
+        simpa only [deref_val, pickEq] using List.getElem?_eq_getElem pickInside
+      have hpickedEmpty : picked.instrs.val = [] := schedEmpty _ picked pickAt
+      intro i hi tm tb; rw [hsame_instrs, BeamcProofs.Ssa.push_ok _ _ _ epushed, hpickedEmpty] at hi
+      obtain rfl := List.mem_singleton.mp hi; intro h; cases h
+    · have hne : ∀ c, (some entry : Option U32) = some c → id.val ≠ c.val := fun c hc => by
+        cases hc; exact heq
+      rw [htf.2 id.val hne] at atK
+      exact hsame_nw id.val blk atK
+  exact (function_emission_ngood code walk startOk startPending hvt hbfit).1
 
 /-- Every compacted block of a `Certified` function satisfies `NarrowEmit`, `NarrowTermOut`,
 and `NoArithExc` (using `NarrowFacts.primRowsNarrow_of_narrow` to refine `Prim` to `NarrowPrim`). -/
@@ -749,20 +1880,28 @@ theorem lift_function_narrow_rows {prog : beam.BeamProgram} {core : ssa.SsaProgr
     (∀ blk ∈ f.blocks.val,
       (∀ d l r e, ssa.SsaInstr.Add d l r (some e) ∉ blk.instrs.val) ∧
       (∀ d l r e, ssa.SsaInstr.Sub d l r (some e) ∉ blk.instrs.val) ∧
-      (∀ d l r e, ssa.SsaInstr.Mul d l r (some e) ∉ blk.instrs.val)) := by
+      (∀ d l r e, ssa.SsaInstr.Mul d l r (some e) ∉ blk.instrs.val)) ∧
+    (∀ blk ∈ f.blocks.val, RecvBlockOk f.val_types.val blk) := by
   obtain ⟨info, m, mc, atInfo, atModule, atMc, _, _, _, _, _, _, _, ready, emitted, prepared, emission,
-    compacted, _, _⟩ := LiftFunction.lift_function_emission lifted
-  have width : emitted.blocks.val.length < ssa.verify.NONE.val :=
-    (LiftFunction.lengths_fit_of_lift_function lifted atInfo atModule atMc prepared emission).2.1
-  obtain ⟨_, _, _, _, blocksEmpty, _⟩ := LiftF0Split.prepared_frame prepared
-  have rows := lift_all_ngood blocksEmpty (code info m atInfo atModule) emission
-  have out := compacted_loose width compacted rows
-  refine ⟨fun blk hb => ⟨fun ins hi => ?_, (out blk hb).2⟩, ?_⟩
+    compacted, fvtEq, vtEq⟩ := LiftFunction.lift_function_emission lifted
+  have fits := LiftFunction.lengths_fit_of_lift_function lifted atInfo atModule atMc prepared emission
+  have vtFit : emitted.val_types.val.length < 2 ^ 32 := fits.1
+  have width : emitted.blocks.val.length < ssa.verify.NONE.val := fits.2.1
+  obtain ⟨_, _, _, _, blocksEmpty, ssaOfEmpty, _⟩ := LiftF0Split.prepared_frame prepared
+  have hnone : ssa.verify.NONE.val < 2 ^ 32 := by
+    have h := ssa.verify.NONE.hmax
+    change ssa.verify.NONE.val < 2 ^ 32 at h
+    exact h
+  have bFit : emitted.blocks.val.length < 2 ^ 32 := Nat.lt_trans width hnone
+  have good := lift_all_ngood blocksEmpty ssaOfEmpty (code info m atInfo atModule) vtFit bFit emission
+  have out := compacted_loose width compacted good.1
+  have recvOut := compacted_recv width compacted ((good.2 bFit).1)
+  refine ⟨fun blk hb => ⟨fun ins hi => ?_, (out blk hb).2⟩, ?_, fun blk hb => by rw [fvtEq]; exact recvOut blk hb⟩
   · refine narrowEmit_of_loose ((out blk hb).1 ins hi) ?_
     intro d op args exc heq
     subst heq
     rcases NarrowFacts.primRowsNarrow_of_narrow narrow f fMem blk hb d op args exc hi with
-      q | ⟨⟨k, rfl⟩, _⟩ | t | mp | ⟨_, rfl, _, _⟩ | ⟨rfl, _, _⟩ | ⟨_, _, _, rfl, _⟩
+      q | ⟨⟨k, rfl⟩, _⟩ | t | mp | ⟨_, rfl, _, _⟩ | ⟨rfl, _, _⟩ | ⟨_, _, _, rfl, _⟩ | hrecv
     · cases op <;> simp_all [BeamcProofs.Opt.Extracted.CoreToFullSsa.NifStartQuery,
         LiftNarrowCompact.NarrowPrim, LiftF0Compact.F0Prim]
     · simp [LiftNarrowCompact.NarrowPrim, LiftF0Compact.F0Prim]
@@ -774,6 +1913,9 @@ theorem lift_function_narrow_rows {prog : beam.BeamProgram} {core : ssa.SsaProgr
     · simp [LiftNarrowCompact.NarrowPrim]
     · simp [LiftNarrowCompact.NarrowPrim]
     · simp [LiftNarrowCompact.NarrowPrim, LiftF0Compact.F0Prim]
+    · rcases hrecv with ⟨_, h⟩
+      rcases h with ⟨h | h, _⟩ | ⟨h | h | h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ <;> subst h <;>
+        simp [LiftNarrowCompact.NarrowPrim, LiftF0Compact.F0Prim]
   · exact NarrowRowsLift.noArithExc_tuple (fun blk hb ins hi => noArithExc_of_loose ((out blk hb).1 ins hi))
 
 end BeamcProofs.Top.NarrowRowsAll
