@@ -149,10 +149,10 @@ def PastVal (f : BeamcCore.Opt.ssa.SsaFunction) (V : Env) (a : Arena) (q : P) (m
     ∀ m ∈ mv, 0 < m.1.val →
       (m.1.val < cur.val → ∀ x, FullRepr (hv (m.1.val - 1)) (rv (m.1.val - 1) m.2.1.val) x →
         FullRepr (Ev m.1.val).view (rv m.1.val m.2.2.val) x) ∧
-      (∀ e : Nat, m.1.val ≤ e → e < cur.val → NoGc q.gc_epochs.val m.1.val e →
+      (∀ e : Nat, m.1.val ≤ e → e < cur.val → NoMove q m.1.val e →
         ∀ x, FullRepr (hv (m.1.val - 1)) (rv (m.1.val - 1) m.2.1.val) x →
           FullRepr (Ev e).view (rv e m.2.2.val) x) ∧
-      (m.1.val ≤ cur.val → NoGc q.gc_epochs.val m.1.val cur.val → ∃ b, npin m.2.2.val = some b ∧
+      (m.1.val ≤ cur.val → NoMove q m.1.val cur.val → ∃ b, npin m.2.2.val = some b ∧
         ∀ x, FullRepr (hv (m.1.val - 1)) (rv (m.1.val - 1) m.2.1.val) x → FullRepr v b x)
 
 section Past
@@ -260,13 +260,13 @@ theorem PastVal.close (h : PastVal f V a q mv cur npin v hvCur ma lit0) {cur' : 
   · rcases List.mem_append.mp hmem with hm0 | hm0
     · have u := up m hm0
       have n1 : ¬ m.1.val - 1 = cur.val := by omega
-      have hopen : ∀ (ng : NoGc q.gc_epochs.val m.1.val cur.val),
+      have hopen : ∀ (ng : NoMove q m.1.val cur.val),
           ∃ b, npin m.2.2.val = some b ∧ ∀ x, FullRepr (hv (m.1.val - 1)) (rv (m.1.val - 1) m.2.1.val) x →
             FullRepr v b x := fun ng => (hm m hm0 h0).2.2 u ng
       refine ⟨fun _ x hx => ?_, fun e hme he ng x hx => ?_, fun _ ng => ?_⟩
       · simp only [if_neg n1] at hx
         by_cases hc1 : m.1.val = cur.val
-        · obtain ⟨b, hb, r⟩ := hopen ⟨by omega, fun _ _ => by omega⟩
+        · obtain ⟨b, hb, r⟩ := hopen ⟨by omega, fun _ _ _ => by omega⟩
           simp only [if_pos hc1]
           rw [pins _ _ hb]
           exact FullRepr.mono le (r x hx)
@@ -281,12 +281,11 @@ theorem PastVal.close (h : PastVal f V a q mv cur npin v hvCur ma lit0) {cur' : 
           exact FullRepr.mono le (r x hx)
         · simp only [if_neg hec]
           exact (hm m hm0 h0).2.1 e hme (by omega) ng x hx
-      · rcases carry with ⟨hgc, _⟩ | ⟨mpin, _, vle, _, _⟩
-        · rcases ng.2 cur' hgc with hle | hlt <;> omega
-        · have ng0 : NoGc q.gc_epochs.val m.1.val cur.val := ⟨u, fun g hg => by
-            rcases ng.2 g hg with l | r
-            · exact .inl l
-            · exact .inr (by omega)⟩
+      · rcases carry with ⟨hgc, hnnc⟩ | ⟨mpin, _, vle, _, _⟩
+        · rcases ng.2 cur' (by omega) (by omega) with hnot | hnc
+          · exact absurd hgc hnot
+          · exact absurd hnc hnnc
+        · have ng0 : NoMove q m.1.val cur.val := ⟨u, fun j hj1 hj2 => ng.2 j hj1 (by omega)⟩
           obtain ⟨b, hb, r⟩ := hopen ng0
           refine ⟨b, mpin _ _ hb, fun x hx => ?_⟩
           simp only [if_neg n1] at hx

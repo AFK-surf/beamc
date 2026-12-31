@@ -10502,11 +10502,14 @@ mod path_check {
 
     /// Can `moved_words` step back across epoch `ep`: either a collection that named a root
     /// opened `ep`, or `ep` was not opened by a collecting boundary (no term moved).
+    #[allow(clippy::if_same_then_else)] // Separate arms: the shape Aeneas translates (no `||` of calls).
     fn step_carries_moved(ps: &P, ep: u32) -> bool {
         if has_moved(ps, ep) {
             true
+        } else if !is_gc_ep(ps, ep) {
+            true
         } else {
-            !is_gc_ep(ps, ep)
+            is_nc_bar_ep(ps, ep)
         }
     }
 
@@ -12879,6 +12882,63 @@ mod path_check {
             assert!(moved_is(&mut ar, &ps, cons, 2, k, &mut w));
             // If epoch 1 were a collecting boundary, epoch 0's object cannot bridge it.
             ps.gc_epochs = alloc::vec![1, 2];
+            assert!(!moved_is(&mut ar, &ps, cons, 2, k, &mut w));
+        }
+
+        /// A non-collecting barrier (`B_ADD`) records its epoch in `gc_epochs` (so word-carry stops
+        /// at it), but moves no existing object: `moved_start` bridges it, whereas a collecting
+        /// barrier (`B_CALL_BIF`) with no moved entry still stops `moved_start`.
+        #[test]
+        fn moved_is_bridges_non_collecting_barrier() {
+            let mut ar = Arena::new();
+            let mut w = 0u64;
+            let h = ar.val(0);
+            let nil = ar.intern(Node::NilC);
+            let cons = ar.intern(Node::Op(crate::ssa_sym::ssa::OP_MAKE_CONS, h, nil));
+            let mut st = MState::new();
+            st.heap_reg = 9;
+            let top = ar.fresh();
+            reg_set(&mut st, 9, top);
+            st.heap0 = top;
+            st.room = 16;
+            let k8 = ar.imm(8);
+            let k16 = ar.imm(16);
+            let one = ar.imm(crate::abi::TAG_PRIMARY_LIST);
+            let a1 = ar.add(top, k8, false);
+            let end = ar.add(top, k16, false);
+            let ptr = ar.add(top, one, false);
+            let nilw = ar.imm(crate::abi::TERM_NIL);
+            st.mem = alloc::vec![(top, 8, h), (a1, 8, nilw)];
+            reg_set(&mut st, 9, end);
+            reg_set(&mut st, 1, ptr);
+            // Epoch 0 -> 1: collecting boundary moves `ptr` to `k`.
+            assert!(gc_boundary(&mut ar, &mut st, &[Loc::Reg(1)], &[], true).is_some());
+            new_epoch(&mut st);
+            let k = reg_get(&mut ar, &mut st, 1);
+            // Epoch 1 -> 2: non-collecting barrier (`B_ADD`), pushed to `gc_epochs` with no moved entry.
+            let p1 = closed_epoch(&st);
+            st.past.push(p1);
+            new_epoch(&mut st);
+            let mut ps = start_p(Vec::new(), Vec::new());
+            ps.epoch = st.epoch;
+            ps.gc_epochs = alloc::vec![1, 2];
+            ps.moved = st.moved.clone();
+            ps.past = st.past.clone();
+            ps.alive.push((0, alloc::vec![h]));
+            ps.alive.push((1, alloc::vec![h]));
+            ps.bars.push(Bar {
+                step: 0,
+                op: B_ADD,
+                imm: Vec::new(),
+                args: Vec::new(),
+                results: Vec::new(),
+                epoch: 1,
+            });
+            assert!(step_carries_moved(&ps, 2));
+            assert!(moved_is(&mut ar, &ps, cons, 2, k, &mut w));
+            // Same epoch opened by a collecting barrier (`B_CALL_BIF`): must NOT bridge.
+            ps.bars[0].op = B_CALL_BIF;
+            assert!(!step_carries_moved(&ps, 2));
             assert!(!moved_is(&mut ar, &ps, cons, 2, k, &mut w));
         }
 

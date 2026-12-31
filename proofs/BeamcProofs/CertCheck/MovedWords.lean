@@ -54,7 +54,7 @@ structure Epochs (f : BeamcCore.Opt.ssa.SsaFunction) (V : Env) (a : Arena) (ps :
   link : ∀ m ∈ ps.moved.val, 0 < m.1.val → m.1.val ≤ ep.val → ∀ x,
     FullRepr (hv (m.1.val - 1)) (rv (m.1.val - 1) m.2.1.val) x → FullRepr (Ev m.1.val).view (rv m.1.val m.2.2.val) x
   noGc : ∀ m ∈ ps.moved.val, 0 < m.1.val → ∀ e : Nat, m.1.val ≤ e → e ≤ ep.val →
-    NoGc ps.gc_epochs.val m.1.val e → ∀ x,
+    NoMove ps m.1.val e → ∀ x,
       FullRepr (hv (m.1.val - 1)) (rv (m.1.val - 1) m.2.1.val) x → FullRepr (Ev e).view (rv e m.2.2.val) x
   noMove : ∀ y e : U32, y.val ≤ e.val → e.val ≤ ep.val → NoMove ps y.val e.val →
     (hv y.val).Le (hv e.val) ∧
@@ -307,79 +307,6 @@ theorem is_gc_ep_false {i : U32} (h : certcheck_mach.path_check.is_gc_ep ps i = 
       have hlen : j.val ≥ ps.gc_epochs.val.length := by simpa using hge
       exact inv hf k (by omega) (by rw [List.getElem?_eq_getElem hk, hgk])
 
-/-- **`step_carries_moved`**: either a moved entry exists, or the epoch is not in `gc_epochs`. -/
-theorem step_carries_moved_spec {i : U32} (h : certcheck_mach.path_check.step_carries_moved ps i = ok true) :
-    certcheck_mach.path_check.has_moved ps i = ok true ∨ i ∉ ps.gc_epochs.val := by
-  unfold certcheck_mach.path_check.step_carries_moved at h
-  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
-  cases b
-  · obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
-    cases b1
-    · exact .inr (is_gc_ep_false hb1)
-    · simp at h
-  · exact .inl hb
-
-/-- Provenance of a seed: every pair `(n, k)` comes from an entry `m` of `ps.moved` opened at or before `e`, with no
-collection in between (`NoGc`), and whose old word represented `n`'s term value. -/
-def SeedProv (V : Env) (a : Arena) (ps : P) (hv : Nat → HeapView) (rv : Nat → Nat → BitVec 64) (e : Nat)
-    (seed : List (U32 × U32)) : Prop :=
-  ∀ p ∈ seed, ∃ m ∈ ps.moved.val, 0 < m.1.val ∧ m.1.val ≤ e ∧ m.2.2 = p.2 ∧
-    NoGc ps.gc_epochs.val m.1.val e ∧
-    ∀ x, denote (absArena a) V p.1.val = some x →
-      valLane x = .Term ∧ FullRepr (hv (m.1.val - 1)) (rv (m.1.val - 1) m.2.1.val) x
-
-theorem seedProv_nil {V : Env} {a : Arena} {ps : P} {hv : Nat → HeapView} {rv : Nat → Nat → BitVec 64} {e : Nat} :
-    SeedProv V a ps hv rv e [] := fun _ h => absurd h List.not_mem_nil
-
-theorem seedProv_to_ok (G : Epochs f V a ps ep Ev rv hv Mv) {e : Nat} (he : e ≤ ep.val)
-    {seed : List (U32 × U32)} (sp : SeedProv V a ps hv rv e seed) :
-    SeedOK V (Ev e) (rv e) a seed := fun p hp v hv0 => by
-  obtain ⟨m, hm, h0, hle, hk, hng, hrep⟩ := sp p hp
-  obtain ⟨term, hfull⟩ := hrep v hv0
-  have r := G.noGc m hm h0 e hle he hng v hfull
-  rw [hk] at r
-  rw [term]
-  exact r
-
-theorem SeedProv.noGc_step {V : Env} {a : Arena} {ps : P} {hv : Nat → HeapView} {rv : Nat → Nat → BitVec 64}
-    {e i : U32} (hi : e + 1#u32 = ok i) (hng : i ∉ ps.gc_epochs.val) {seed : List (U32 × U32)}
-    (sp : SeedProv V a ps hv rv e.val seed) : SeedProv V a ps hv rv i.val seed := by
-  have hv1 : i.val = e.val + 1 := BeamcProofs.CertCheck.CutWalk.add1_u32 _ _ hi
-  intro p hp
-  obtain ⟨m, hm, h0, hle, hk, ng, hrep⟩ := sp p hp
-  refine ⟨m, hm, h0, by omega, hk, ⟨by omega, fun g hg => ?_⟩, hrep⟩
-  rcases ng.2 g hg with l | r
-  · exact .inl l
-  · right
-    by_contra hcon
-    exact hng ((UScalar.eq_of_val_eq (by omega : g.val = i.val)) ▸ hg)
-
-theorem SeedProv.put {V : Env} {a : Arena} {ps : P} {hv : Nat → HeapView} {rv : Nat → Nat → BitVec 64}
-    {e : Nat} {v v' : alloc.vec.Vec (U32 × U32)} {n k : U32}
-    (h : SeedProv V a ps hv rv e v.val) (hp : certcheck_mach.memo_put v n k = ok v')
-    (hn : ∃ m ∈ ps.moved.val, 0 < m.1.val ∧ m.1.val ≤ e ∧ m.2.2 = k ∧ NoGc ps.gc_epochs.val m.1.val e ∧
-      ∀ x, denote (absArena a) V n.val = some x →
-        valLane x = .Term ∧ FullRepr (hv (m.1.val - 1)) (rv (m.1.val - 1) m.2.1.val) x) :
-    SeedProv V a ps hv rv e v'.val := fun p hm => by
-  rcases BeamcProofs.CertCheck.SubstMemo.memo_put_adds hp p hm with hm | rfl
-  · exact h p hm
-  · exact hn
-
-/-- A name found of a word that represents a term where epoch `e` ended represents it where the next one opened. -/
-theorem Epochs.named (G : Epochs f V a ps ep Ev rv hv Mv) {e i w k : U32} (hi : e + 1#u32 = ok i)
-    (le : i.val ≤ ep.val) (h : certcheck_mach.path_check.name_of ps i w = ok k) (ne : k ≠ ssa_sym.sym.NONE)
-    {x : FullVal} (term : valLane x = .Term)
-    (hw : w ≠ ssa_sym.sym.NONE → LaneRepr (hv e.val) (valLane x) (rv e.val w.val) x) :
-    LaneRepr (Ev i.val).view (valLane x) (rv i.val k.val) x := by
-  obtain ⟨hm, wne⟩ := name_of_spec h ne
-  have hv1 : i.val = e.val + 1 := BeamcProofs.CertCheck.CutWalk.add1_u32 _ _ hi
-  have r := hw wne
-  rw [term] at r ⊢
-  refine G.link _ hm (by simp only; omega) le x ?_
-  have : i.val - 1 = e.val := by omega
-  simp only [this]
-  exact r
-
 /-- **`is_nc_bar_ep`** returns true only for an epoch opened by a non-collecting barrier. -/
 theorem is_nc_bar_ep_true {i : U32} (h : certcheck_mach.path_check.is_nc_bar_ep ps i = ok true) :
     isNcBar ps i.val := by
@@ -436,6 +363,79 @@ theorem is_nc_bar_ep_true {i : U32} (h : certcheck_mach.path_check.is_nc_bar_ep 
         cases Result.ok_injective step
     · cases Result.ok_injective step; exact inv
 
+/-- **`step_carries_moved`**: either a moved entry exists, or the epoch is not in `gc_epochs`, or it was opened by a
+non-collecting barrier (`!barrier_collects`). -/
+theorem step_carries_moved_spec {i : U32} (h : certcheck_mach.path_check.step_carries_moved ps i = ok true) :
+    certcheck_mach.path_check.has_moved ps i = ok true ∨ i ∉ ps.gc_epochs.val ∨ isNcBar ps i.val := by
+  unfold certcheck_mach.path_check.step_carries_moved at h
+  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases b
+  · obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases b1
+    · exact .inr (.inl (is_gc_ep_false hb1))
+    · exact .inr (.inr (is_nc_bar_ep_true h))
+  · exact .inl hb
+
+/-- Provenance of a seed: every pair `(n, k)` comes from an entry `m` of `ps.moved` opened at or before `e`, with no
+collecting boundary in between (`NoMove`), and whose old word represented `n`'s term value. -/
+def SeedProv (V : Env) (a : Arena) (ps : P) (hv : Nat → HeapView) (rv : Nat → Nat → BitVec 64) (e : Nat)
+    (seed : List (U32 × U32)) : Prop :=
+  ∀ p ∈ seed, ∃ m ∈ ps.moved.val, 0 < m.1.val ∧ m.1.val ≤ e ∧ m.2.2 = p.2 ∧
+    NoMove ps m.1.val e ∧
+    ∀ x, denote (absArena a) V p.1.val = some x →
+      valLane x = .Term ∧ FullRepr (hv (m.1.val - 1)) (rv (m.1.val - 1) m.2.1.val) x
+
+theorem seedProv_nil {V : Env} {a : Arena} {ps : P} {hv : Nat → HeapView} {rv : Nat → Nat → BitVec 64} {e : Nat} :
+    SeedProv V a ps hv rv e [] := fun _ h => absurd h List.not_mem_nil
+
+theorem seedProv_to_ok (G : Epochs f V a ps ep Ev rv hv Mv) {e : Nat} (he : e ≤ ep.val)
+    {seed : List (U32 × U32)} (sp : SeedProv V a ps hv rv e seed) :
+    SeedOK V (Ev e) (rv e) a seed := fun p hp v hv0 => by
+  obtain ⟨m, hm, h0, hle, hk, hng, hrep⟩ := sp p hp
+  obtain ⟨term, hfull⟩ := hrep v hv0
+  have r := G.noGc m hm h0 e hle he hng v hfull
+  rw [hk] at r
+  rw [term]
+  exact r
+
+theorem SeedProv.noGc_step {V : Env} {a : Arena} {ps : P} {hv : Nat → HeapView} {rv : Nat → Nat → BitVec 64}
+    {e i : U32} (hi : e + 1#u32 = ok i) (hng : i ∉ ps.gc_epochs.val ∨ isNcBar ps i.val) {seed : List (U32 × U32)}
+    (sp : SeedProv V a ps hv rv e.val seed) : SeedProv V a ps hv rv i.val seed := by
+  have hv1 : i.val = e.val + 1 := BeamcProofs.CertCheck.CutWalk.add1_u32 _ _ hi
+  intro p hp
+  obtain ⟨m, hm, h0, hle, hk, ng, hrep⟩ := sp p hp
+  refine ⟨m, hm, h0, by omega, hk, ⟨by omega, fun j hj1 hj2 => ?_⟩, hrep⟩
+  by_cases hje : j.val = i.val
+  · obtain rfl : j = i := UScalar.eq_of_val_eq hje
+    exact hng
+  · exact ng.2 j hj1 (by omega)
+
+theorem SeedProv.put {V : Env} {a : Arena} {ps : P} {hv : Nat → HeapView} {rv : Nat → Nat → BitVec 64}
+    {e : Nat} {v v' : alloc.vec.Vec (U32 × U32)} {n k : U32}
+    (h : SeedProv V a ps hv rv e v.val) (hp : certcheck_mach.memo_put v n k = ok v')
+    (hn : ∃ m ∈ ps.moved.val, 0 < m.1.val ∧ m.1.val ≤ e ∧ m.2.2 = k ∧ NoMove ps m.1.val e ∧
+      ∀ x, denote (absArena a) V n.val = some x →
+        valLane x = .Term ∧ FullRepr (hv (m.1.val - 1)) (rv (m.1.val - 1) m.2.1.val) x) :
+    SeedProv V a ps hv rv e v'.val := fun p hm => by
+  rcases BeamcProofs.CertCheck.SubstMemo.memo_put_adds hp p hm with hm | rfl
+  · exact h p hm
+  · exact hn
+
+/-- A name found of a word that represents a term where epoch `e` ended represents it where the next one opened. -/
+theorem Epochs.named (G : Epochs f V a ps ep Ev rv hv Mv) {e i w k : U32} (hi : e + 1#u32 = ok i)
+    (le : i.val ≤ ep.val) (h : certcheck_mach.path_check.name_of ps i w = ok k) (ne : k ≠ ssa_sym.sym.NONE)
+    {x : FullVal} (term : valLane x = .Term)
+    (hw : w ≠ ssa_sym.sym.NONE → LaneRepr (hv e.val) (valLane x) (rv e.val w.val) x) :
+    LaneRepr (Ev i.val).view (valLane x) (rv i.val k.val) x := by
+  obtain ⟨hm, wne⟩ := name_of_spec h ne
+  have hv1 : i.val = e.val + 1 := BeamcProofs.CertCheck.CutWalk.add1_u32 _ _ hi
+  have r := hw wne
+  rw [term] at r ⊢
+  refine G.link _ hm (by simp only; omega) le x ?_
+  have : i.val - 1 = e.val := by omega
+  simp only [this]
+  exact r
+
 /-- **`move_floor`**: no collecting boundary lies in `(lo, ep]`. -/
 theorem move_floor_spec {lo : U32} (h : certcheck_mach.path_check.move_floor ps ep = ok lo) :
     NoMove ps lo.val ep.val := by
@@ -489,11 +489,11 @@ private theorem view_name_loop_prov (G : Epochs f V a ps ep Ev rv hv Mv) {e i lo
     ∀ (y : Nat) (y0 : U32), y0.val = y → y0.val ≤ e.val → NoMove ps lo.val y0.val →
       ∀ (ar a1 : Arena) (work work1 : U64) (out k : U32),
         (out ≠ ssa_sym.sym.NONE → ∃ m ∈ ps.moved.val, 0 < m.1.val ∧ m.1.val ≤ i.val ∧ m.2.2 = out ∧
-          NoGc ps.gc_epochs.val m.1.val i.val ∧ ∀ x, denote (absArena a) V n.val = some x →
+          NoMove ps m.1.val i.val ∧ ∀ x, denote (absArena a) V n.val = some x →
             valLane x = .Term ∧ FullRepr (hv (m.1.val - 1)) (rv (m.1.val - 1) m.2.1.val) x) →
         certcheck_mach.path_check.view_name_loop ar ps e n work out lo y0 = ok (k, a1, work1) →
         k ≠ ssa_sym.sym.NONE → Fr a1 a →
-        ∃ m ∈ ps.moved.val, 0 < m.1.val ∧ m.1.val ≤ i.val ∧ m.2.2 = k ∧ NoGc ps.gc_epochs.val m.1.val i.val ∧
+        ∃ m ∈ ps.moved.val, 0 < m.1.val ∧ m.1.val ≤ i.val ∧ m.2.2 = k ∧ NoMove ps m.1.val i.val ∧
           ∀ x, denote (absArena a) V n.val = some x →
             valLane x = .Term ∧ FullRepr (hv (m.1.val - 1)) (rv (m.1.val - 1) m.2.1.val) x := by
   have hv1 : i.val = e.val + 1 := BeamcProofs.CertCheck.CutWalk.add1_u32 _ _ hi
@@ -556,7 +556,7 @@ private theorem view_name_loop_prov (G : Epochs f V a ps ep Ev rv hv Mv) {e i lo
       refine ih y2.val (by omega) y2 rfl (by omega) hnm2 arY a1 wY work1 ky k ?_ hrest ne fr
       intro _
       obtain ⟨hm, wne⟩ := name_of_spec hky hkyne'
-      refine ⟨(i, wy, ky), hm, by dsimp only; omega, le_rfl, rfl, ⟨le_rfl, fun g _ => by dsimp only; omega⟩, fun x hx => ?_⟩
+      refine ⟨(i, wy, ky), hm, by dsimp only; omega, le_rfl, rfl, ⟨le_rfl, fun _ h1 h2 => by dsimp only at h1; omega⟩, fun x hx => ?_⟩
       obtain ⟨p, nv⟩ := G.pre hfrY
       have t := term_of x hx
       have r0 := (G.all y2 leY).wfrom ly alive_y hly ha_y (Array.to_slice (Std.Array.empty (U32 × U32)))
@@ -575,7 +575,7 @@ private theorem view_name_loop_prov (G : Epochs f V a ps ep Ev rv hv Mv) {e i lo
       refine ih y2.val (by omega) y2 rfl (by omega) hnm2 arO a1 wO work1 o1 k ?_ hrest ne fr
       intro ho1ne
       obtain ⟨hm, wne⟩ := name_of_spec ho1 ho1ne
-      refine ⟨(i, oy, o1), hm, by dsimp only; omega, le_rfl, rfl, ⟨le_rfl, fun g _ => by dsimp only; omega⟩, fun x hx => ?_⟩
+      refine ⟨(i, oy, o1), hm, by dsimp only; omega, le_rfl, rfl, ⟨le_rfl, fun _ h1 h2 => by dsimp only at h1; omega⟩, fun x hx => ?_⟩
       obtain ⟨p, nv⟩ := G.pre hfrO
       have t := term_of x hx
       have r0 := alloc_sound G leY (fun _ hp => by cases hp) hqy hoy wne hfrO hx
@@ -591,7 +591,7 @@ theorem view_name_prov (G : Epochs f V a ps ep Ev rv hv Mv) {e i : U32} (hi : e 
     (hq : certcheck_mach.path_check.epoch_view ps e seed = ok q) {ar a1 : Arena} {n k : U32} {work work1 : U64}
     (h : certcheck_mach.path_check.view_name ar ps q n work = ok (k, a1, work1)) (ne : k ≠ ssa_sym.sym.NONE)
     (fr : Fr a1 a) (term_of : ∀ x, denote (absArena a) V n.val = some x → valLane x = .Term) :
-    ∃ m ∈ ps.moved.val, 0 < m.1.val ∧ m.1.val ≤ i.val ∧ m.2.2 = k ∧ NoGc ps.gc_epochs.val m.1.val i.val ∧
+    ∃ m ∈ ps.moved.val, 0 < m.1.val ∧ m.1.val ≤ i.val ∧ m.2.2 = k ∧ NoMove ps m.1.val i.val ∧
       ∀ x, denote (absArena a) V n.val = some x →
         valLane x = .Term ∧ FullRepr (hv (m.1.val - 1)) (rv (m.1.val - 1) m.2.1.val) x := by
   have hv1 : i.val = e.val + 1 := BeamcProofs.CertCheck.CutWalk.add1_u32 _ _ hi
@@ -610,7 +610,7 @@ theorem view_name_prov (G : Epochs f V a ps ep Ev rv hv Mv) {e i : U32} (hi : e 
   split at h
   · cases Result.ok_injective h
     obtain ⟨hm, wne⟩ := name_of_spec hk ne
-    refine ⟨(i, w, k), hm, by dsimp only; omega, le_rfl, rfl, ⟨le_rfl, fun g _ => by dsimp only; omega⟩, fun x hx => ?_⟩
+    refine ⟨(i, w, k), hm, by dsimp only; omega, le_rfl, rfl, ⟨le_rfl, fun _ h1 h2 => by dsimp only at h1; omega⟩, fun x hx => ?_⟩
     obtain ⟨p, nv⟩ := G.pre fr
     have t := term_of x hx
     have r := laneRepr_mono (G.all e le0).vle (fs alive ha _ _ _ _ _ _ hw wne p nv x hx)
@@ -626,7 +626,7 @@ theorem view_name_prov (G : Epochs f V a ps ep Ev rv hv Mv) {e i : U32} (hi : e 
     refine view_name_loop_prov G hi le hnm term_of e.val e rfl le_rfl hnm ar2 a1 w2 work1 out k ?_ h ne fr
     intro hone
     obtain ⟨hm, wne⟩ := name_of_spec hout hone
-    refine ⟨(i, o, out), hm, by dsimp only; omega, le_rfl, rfl, ⟨le_rfl, fun g _ => by dsimp only; omega⟩, fun x hx => ?_⟩
+    refine ⟨(i, o, out), hm, by dsimp only; omega, le_rfl, rfl, ⟨le_rfl, fun _ h1 h2 => by dsimp only at h1; omega⟩, fun x hx => ?_⟩
     have t := term_of x hx
     have r := alloc_sound G le0 sd hq ho wne hfr2 hx
     rw [t] at r
@@ -824,7 +824,7 @@ theorem moved_name_prov (G : Epochs f V a ps ep Ev rv hv Mv) {e i : U32} (hi : e
     (qf : certcheck_mach.path_check.epoch_view ps e sf = ok first) {ar a1 : Arena} {n k : U32} {work work1 : U64}
     (h : certcheck_mach.path_check.moved_name ar ps last first n work = ok (k, a1, work1))
     (ne : k ≠ ssa_sym.sym.NONE) (fr : Fr a1 a) :
-    ∃ m ∈ ps.moved.val, 0 < m.1.val ∧ m.1.val ≤ i.val ∧ m.2.2 = k ∧ NoGc ps.gc_epochs.val m.1.val i.val ∧
+    ∃ m ∈ ps.moved.val, 0 < m.1.val ∧ m.1.val ≤ i.val ∧ m.2.2 = k ∧ NoMove ps m.1.val i.val ∧
       ∀ x, denote (absArena a) V n.val = some x →
         valLane x = .Term ∧ FullRepr (hv (m.1.val - 1)) (rv (m.1.val - 1) m.2.1.val) x := by
   have fr0 : Fr ar a := (gt_moved_name _ h).trans fr
@@ -920,13 +920,13 @@ theorem moved_step_prov (G : Epochs f V a ps ep Ev rv hv Mv) {e i : U32} (hi : e
 
 theorem moved_start_le {e : U32} (h : certcheck_mach.path_check.moved_start ps ep = ok e) :
     e.val ≤ ep.val ∧ ∀ j : U32, e.val < j.val → j.val ≤ ep.val →
-      certcheck_mach.path_check.has_moved ps j = ok true ∨ j ∉ ps.gc_epochs.val := by
+      certcheck_mach.path_check.has_moved ps j = ok true ∨ j ∉ ps.gc_epochs.val ∨ isNcBar ps j.val := by
   unfold certcheck_mach.path_check.moved_start certcheck_mach.path_check.moved_start_loop at h
   refine loop_success _
     (fun x : U32 => x.val ≤ ep.val ∧ ∀ j : U32, x.val < j.val → j.val ≤ ep.val →
-      certcheck_mach.path_check.has_moved ps j = ok true ∨ j ∉ ps.gc_epochs.val)
+      certcheck_mach.path_check.has_moved ps j = ok true ∨ j ∉ ps.gc_epochs.val ∨ isNcBar ps j.val)
     (fun y : U32 => y.val ≤ ep.val ∧ ∀ j : U32, y.val < j.val → j.val ≤ ep.val →
-      certcheck_mach.path_check.has_moved ps j = ok true ∨ j ∉ ps.gc_epochs.val)
+      certcheck_mach.path_check.has_moved ps j = ok true ∨ j ∉ ps.gc_epochs.val ∨ isNcBar ps j.val)
     ?_ ?_ _ _ ⟨le_rfl, fun _ h1 h2 => by omega⟩ h
   · rintro x x' ⟨hle, hcov⟩ step
     unfold certcheck_mach.path_check.moved_start_loop.body at step
@@ -1002,7 +1002,7 @@ theorem moved_words_sound (G : Epochs f V a ps ep Ev rv hv Mv) {ar a1 : Arena} {
     cases bm
     · cases Result.ok_injective hbranch
       obtain ⟨p1, p2⟩ := inv frN
-      have hng : e1 ∉ ps.gc_epochs.val := by
+      have hng : e1 ∉ ps.gc_epochs.val ∨ isNcBar ps e1.val := by
         rcases hcov e1 (by omega) le1 with hm | hng
         · rw [hbm] at hm; exact absurd (Result.ok_injective hm) (by decide)
         · exact hng
@@ -1278,7 +1278,7 @@ theorem epochs_of {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env} {a : Arena} {q :
     have n1 : ¬ m.1.val - 1 = ep.val := by omega
     simp only [if_neg n1] at hx
     by_cases hc1 : m.1.val = ep.val
-    · obtain ⟨b, hb, r⟩ := (hm m hm0 h0).2.2 hle0 ⟨by omega, fun _ _ => by omega⟩
+    · obtain ⟨b, hb, r⟩ := (hm m hm0 h0).2.2 hle0 ⟨by omega, fun _ h1 h2 => by omega⟩
       simp only [if_pos hc1]
       rw [pins _ _ hb]
       exact FullRepr.mono le (r x hx)
