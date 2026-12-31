@@ -1061,8 +1061,83 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
   dsimp only at h1 h2 h3 h4
   subst h1 h2 h3 h4
   unfold mach_verify.segprod.resolver_handler_call_at at h ⊢
-  simp only [stub_at_mk, propBlock_mk] at h ⊢
-  exact h
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  rw [hi, bind_ok]
+  split at h ⊢
+  · exact h
+  · obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+    rw [hi2, bind_ok]
+    obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
+    rw [hmo, bind_ok]
+    obtain ⟨⟨p1, cmp0_ok⟩, hcmp0, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hp1 : p1 = ⟨ri, lp, co, fr, st, en', re', rp', lc', eb'⟩ := by
+      cases mo with
+      | CmpRI a imm =>
+        dsimp only at hcmp0
+        obtain ⟨b1, _, hcmp0⟩ := (bind_eq_ok _ _ _).mp hcmp0
+        exact (Prod.mk.inj (Result.ok_injective hcmp0)).1.symm
+      | _ =>
+        exact (Prod.mk.inj (Result.ok_injective hcmp0)).1.symm
+    subst hp1
+    have hcmp0_goal : _ = ok (⟨ri, lp, co, fr, st, en, re, rp, lc, eb⟩, cmp0_ok) := by
+      cases mo with
+      | CmpRI a imm =>
+        dsimp only at hcmp0 ⊢
+        obtain ⟨b1, hb1, hcmp0⟩ := (bind_eq_ok _ _ _).mp hcmp0
+        have hb1_eq := (Prod.mk.inj (Result.ok_injective hcmp0)).2
+        rw [hb1, bind_ok, hb1_eq]
+      | _ =>
+        dsimp only at hcmp0 ⊢
+        rw [(Prod.mk.inj (Result.ok_injective hcmp0)).2]
+    rw [hcmp0_goal, bind_ok]
+    obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
+    rw [hi3, bind_ok]
+    obtain ⟨mo1, hmo1, h⟩ := (bind_eq_ok _ _ _).mp h
+    rw [hmo1, bind_ok]
+    obtain ⟨h1, hh1, h⟩ := (bind_eq_ok _ _ _).mp h
+    rw [hh1, bind_ok]
+    obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
+    rw [hi4, bind_ok]
+    obtain ⟨mo2, hmo2, h⟩ := (bind_eq_ok _ _ _).mp h
+    rw [hmo2, bind_ok]
+    obtain ⟨⟨p2, call_ok⟩, hcall, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hp2 : p2 = ⟨ri, lp, co, fr, st, en', re', rp', lc', eb'⟩ := by
+      cases mo2 <;> exact (Prod.mk.inj (Result.ok_injective hcall)).1.symm
+    subst hp2
+    have hcall_goal : _ = ok (⟨ri, lp, co, fr, st, en, re, rp, lc, eb⟩, call_ok) := by
+      cases mo2 <;> exact congrArg (fun b => ok (_, b)) (Prod.mk.inj (Result.ok_injective hcall)).2
+    rw [hcall_goal, bind_ok]
+    obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
+    rw [hi5, bind_ok]
+    obtain ⟨mo3, hmo3, h⟩ := (bind_eq_ok _ _ _).mp h
+    rw [hmo3, bind_ok]
+    obtain ⟨⟨p3, cmp1_ok⟩, hcmp1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hp3 : p3 = ⟨ri, lp, co, fr, st, en', re', rp', lc', eb'⟩ := by
+      cases mo3 with
+      | CmpRI a imm =>
+        dsimp only at hcmp1
+        obtain ⟨b1, _, hcmp1⟩ := (bind_eq_ok _ _ _).mp hcmp1
+        exact (Prod.mk.inj (Result.ok_injective hcmp1)).1.symm
+      | _ =>
+        exact (Prod.mk.inj (Result.ok_injective hcmp1)).1.symm
+    subst hp3
+    have hcmp1_goal : _ = ok (⟨ri, lp, co, fr, st, en, re, rp, lc, eb⟩, cmp1_ok) := by
+      cases mo3 with
+      | CmpRI a imm =>
+        dsimp only at hcmp1 ⊢
+        obtain ⟨b1, hb1, hcmp1⟩ := (bind_eq_ok _ _ _).mp hcmp1
+        have hb1_eq := (Prod.mk.inj (Result.ok_injective hcmp1)).2
+        rw [hb1, bind_ok, hb1_eq]
+      | _ =>
+        dsimp only at hcmp1 ⊢
+        rw [(Prod.mk.inj (Result.ok_injective hcmp1)).2]
+    rw [hcmp1_goal, bind_ok]
+    obtain ⟨mo4, hmo4, h⟩ := (bind_eq_ok _ _ _).mp h
+    rw [hmo4, bind_ok]
+    obtain ⟨h2, hh2, h⟩ := (bind_eq_ok _ _ _).mp h
+    rw [hh2, bind_ok]
+    simp only [stub_at_mk, propBlock_mk] at h ⊢
+    exact h
 
 end Readers
 
