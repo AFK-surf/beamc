@@ -2469,6 +2469,10 @@ theorem smf_allow_vals_spec {f : SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut
       · rw [if_neg hge] at step
         rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
         rw [bind_eq_ok] at step; obtain ⟨⟨s, back⟩, -, step⟩ := step
+        change (do
+          let s1 ← certcheck_mach.path_check.clear_block_defs _ (decide (bi1 > 0#usize)) s
+          let bi1 ← bi1 + 1#usize
+          ok (cont (back s1, bi1))) = ok (done r) at step
         rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
         rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
         nomatch Result.ok_injective step
