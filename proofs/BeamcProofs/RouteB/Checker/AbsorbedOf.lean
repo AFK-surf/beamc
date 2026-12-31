@@ -86,6 +86,63 @@ theorem resolver_call_at_congr {p p' : mach_verify.segprod.Prod} (r : Rest p p')
     simp only [prop_block_congr r, r.ri] at hrest
     exact hrest
 
+set_option maxHeartbeats 2000000 in
+/-- `resolver_handler_call_at` reads the register roles and the producer's tables, which no call changes. -/
+theorem resolver_handler_call_at_congr {p p' : mach_verify.segprod.Prod} (r : Rest p p')
+    {mf : BeamcCore.Mach.mach.PhysMachFunction} {pos : Usize}
+    (h : mach_verify.segprod.resolver_handler_call_at p' mf pos = ok true) :
+    mach_verify.segprod.resolver_handler_call_at p mf pos = ok true := by
+  unfold mach_verify.segprod.resolver_handler_call_at at h ⊢
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  refine (bind_eq_ok _ _ _).mpr ⟨i, hi, ?_⟩
+  dsimp only at h ⊢
+  by_cases hlt : i ≥ alloc.vec.Vec.len mf.ops
+  · rw [if_pos hlt] at h
+    cases Result.ok_injective h
+  rw [if_neg hlt] at h ⊢
+  obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+  refine (bind_eq_ok _ _ _).mpr ⟨i2, hi2, ?_⟩
+  obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
+  refine (bind_eq_ok _ _ _).mpr ⟨mo, hmo, ?_⟩
+  obtain ⟨⟨p1, cmp0_ok⟩, hcmp0, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hp1 : p1 = p' := by cases mo <;> simp_all [bind_eq_ok]
+  subst hp1
+  refine (bind_eq_ok _ _ _).mpr ⟨(p, cmp0_ok), ?_, ?_⟩
+  · cases mo <;> simp_all [bind_eq_ok, r.ri]
+  obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
+  refine (bind_eq_ok _ _ _).mpr ⟨i3, hi3, ?_⟩
+  obtain ⟨mo1, hmo1, h⟩ := (bind_eq_ok _ _ _).mp h
+  refine (bind_eq_ok _ _ _).mpr ⟨mo1, hmo1, ?_⟩
+  obtain ⟨h1, hh1, h⟩ := (bind_eq_ok _ _ _).mp h
+  refine (bind_eq_ok _ _ _).mpr ⟨h1, hh1, ?_⟩
+  obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
+  refine (bind_eq_ok _ _ _).mpr ⟨i4, hi4, ?_⟩
+  obtain ⟨mo2, hmo2, h⟩ := (bind_eq_ok _ _ _).mp h
+  refine (bind_eq_ok _ _ _).mpr ⟨mo2, hmo2, ?_⟩
+  obtain ⟨⟨p2, call_ok⟩, hcall, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hp2 : p2 = p' := by cases mo2 <;> simp_all
+  subst hp2
+  refine (bind_eq_ok _ _ _).mpr ⟨(p, call_ok), ?_, ?_⟩
+  · cases mo2 <;> simp_all [r.ri]
+  obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
+  refine (bind_eq_ok _ _ _).mpr ⟨i5, hi5, ?_⟩
+  obtain ⟨mo3, hmo3, h⟩ := (bind_eq_ok _ _ _).mp h
+  refine (bind_eq_ok _ _ _).mpr ⟨mo3, hmo3, ?_⟩
+  obtain ⟨⟨p3, cmp1_ok⟩, hcmp1, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hp3 : p3 = p' := by cases mo3 <;> simp_all [bind_eq_ok]
+  subst hp3
+  refine (bind_eq_ok _ _ _).mpr ⟨(p, cmp1_ok), ?_, ?_⟩
+  · cases mo3 <;> simp_all [bind_eq_ok, r.ri]
+  obtain ⟨mo4, hmo4, h⟩ := (bind_eq_ok _ _ _).mp h
+  refine (bind_eq_ok _ _ _).mpr ⟨mo4, hmo4, ?_⟩
+  obtain ⟨h2, hh2, h⟩ := (bind_eq_ok _ _ _).mp h
+  refine (bind_eq_ok _ _ _).mpr ⟨h2, hh2, ?_⟩
+  obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
+  refine (bind_eq_ok _ _ _).mpr ⟨o, by rw [stub_at_congr r]; exact ho, ?_⟩
+  simp only [uncurry_eq] at h ⊢
+  simp only [prop_block_congr r, r.ri] at h
+  exact h
+
 set_option maxHeartbeats 1000000 in
 /-- **A resolver's call that hands a barrier back**, no tail call: the four ops have the resolver's shape, and the call
 pushed nothing and left the offset. -/
@@ -98,26 +155,32 @@ theorem barrier_of_resOp {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
     {ws : alloc.vec.Vec opt_verify.seg.Write}
     (h : mach_verify.segprod.one_op p mf sigs atoms ar o pos sp start onPath first prev sub =
       ok (.Ok (.Step (.Barrier op imm args roots) ws), p', ar', sp', onPath', first', prev', sub')) :
-    p'.steps = p.steps ∧ sp' = sp ∧ mach_verify.segprod.resolver_call_at p' mf pos = ok true := by
+    p'.steps = p.steps ∧ sp' = sp ∧
+      (mach_verify.segprod.resolver_call_at p' mf pos = ok true ∨
+        mach_verify.segprod.resolver_handler_call_at p' mf pos = ok true) := by
   rcases ho with ⟨f, k0, hf, rfl⟩ | ⟨k0, rfl⟩ | ⟨k0, rfl⟩
   · obtain ⟨_, _, _, _, _, -, -, -, -, hpA, hsp, -, hrA, -⟩ :=
       BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier_or_export hf h
-    exact ⟨by rw [hpA], hsp, hrA⟩
-  · obtain ⟨hr, -, hpA, hsp, -⟩ := one_op_applyMfa_step h
+    exact ⟨by rw [hpA], hsp, .inl hrA⟩
+  · obtain ⟨hr, hpA, hsp, -⟩ := one_op_applyMfa_step h
     subst hpA
-    exact ⟨rfl, hsp, resolver_call_at_congr (p := { p with resolved := none, resolver_pos := pos })
-      (p' := p) ⟨rfl, rfl, rfl, rfl⟩ hr⟩
+    rcases hr with hr | hr
+    · exact ⟨rfl, hsp, .inl (resolver_call_at_congr (p := { p with resolved := none, resolver_pos := pos })
+        (p' := p) ⟨rfl, rfl, rfl, rfl⟩ hr)⟩
+    · exact ⟨rfl, hsp, .inr (resolver_handler_call_at_congr (p := { p with resolved := none, resolver_pos := pos })
+        (p' := p) ⟨rfl, rfl, rfl, rfl⟩ hr)⟩
   · obtain ⟨hr, -, hpA, hsp, -⟩ := one_op_applyFun_step h
     subst hpA
-    exact ⟨rfl, hsp, resolver_call_at_congr (p := { p with resolved := none, resolver_pos := pos })
-      (p' := p) ⟨rfl, rfl, rfl, rfl⟩ hr⟩
+    exact ⟨rfl, hsp, .inl (resolver_call_at_congr (p := { p with resolved := none, resolver_pos := pos })
+      (p' := p) ⟨rfl, rfl, rfl, rfl⟩ hr)⟩
 
 /-- **A `CallInd` the producer goes over ends the resolver's call three ops before it.** -/
 theorem call_ind_resolver {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {pos i : Usize} {reg : U8}
     (h : mach_verify.segprod.call_ind p mf pos reg = ok (.Ok (.Goto i), p')) :
     reg = p.ri.cret ∧ p.resolver_pos ≠ mach_verify.segprod.NOPOS ∧ pos.val = p.resolver_pos.val + 3 ∧
-      mach_verify.segprod.resolver_call_at p mf p.resolver_pos = ok true := by
+      (mach_verify.segprod.resolver_call_at p mf p.resolver_pos = ok true ∨
+        mach_verify.segprod.resolver_handler_call_at p mf p.resolver_pos = ok true) := by
   unfold mach_verify.segprod.call_ind at h
   by_cases h1 : (reg != p.ri.cret) = true
   · rw [if_pos h1] at h
@@ -151,11 +214,16 @@ theorem call_ind_resolver {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach
   have h4' : p.resolver_pos = i1 := UScalar.eq_of_val_eq (by simpa using h4)
   refine ⟨h1', h2, by rw [h4']; omega, ?_⟩
   cases b with
-  | true => exact hb
+  | true => exact .inl hb
   | false =>
     rw [if_neg (by simp)] at h
-    have e := Result.ok_injective h
-    simp at e
+    obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases b1 with
+    | true => exact .inr hb1
+    | false =>
+      rw [if_neg (by simp)] at h
+      have e := Result.ok_injective h
+      simp at e
 
 /-- `call_ind_resolver` of an absorbed call. -/
 theorem Call_callInd_resolver {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
@@ -163,7 +231,8 @@ theorem Call_callInd_resolver {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs 
     {n : U32} (hop : c.op = .CallInd reg n) :
     reg = c.pB.ri.cret ∧ c.pB.resolver_pos ≠ mach_verify.segprod.NOPOS ∧
       c.pos.val = c.pB.resolver_pos.val + 3 ∧
-      mach_verify.segprod.resolver_call_at c.pB mf c.pB.resolver_pos = ok true := by
+      (mach_verify.segprod.resolver_call_at c.pB mf c.pB.resolver_pos = ok true ∨
+        mach_verify.segprod.resolver_handler_call_at c.pB mf c.pB.resolver_pos = ok true) := by
   have h := c.eq
   rw [hr, hop] at h
   unfold mach_verify.segprod.one_op at h
@@ -202,7 +271,10 @@ theorem not_produced_of_fold {g : Nat} (T : TableOf P g) {s : MachEv.State World
     {ca : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} {q : Usize} {cond : beamc_core.mach.Cond} {l : U32}
     (hf : s.func = g) (hp : s.m.pc = ca.pos.val) (hr : ca.r = .Ok (.Goto q))
     (np : ca.pA.steps.val.length = ca.pB.steps.val.length) (ok' : CallOk (P.W g).p0 ca)
-    (hop : ca.op = .Jcc cond l) : ¬ Produced P s := by
+    (hop : ca.op = .Jcc cond l)
+    (hnh : ¬(2 ≤ ca.pos.val ∧ ca.pB.resolver_pos.val = ca.pos.val - 2 ∧
+      mach_verify.segprod.resolver_handler_call_at ca.pB (P.W g).mf ca.pB.resolver_pos = ok true)) :
+    ¬ Produced P s := by
   subst hf
   rintro ⟨-, ci, hs, j, c, hj, hC, hpos, -⟩
   have I := T.inv ci hs
@@ -210,7 +282,7 @@ theorem not_produced_of_fold {g : Nat} (T : TableOf P g) {s : MachEv.State World
   rw [hC] at hc'
   cases hc'
   obtain ⟨⟨q', hg⟩, hlen⟩ := Call.fold_congr ok' (I.ok _ _ hC)
-    (UScalar.eq_of_val_eq (hpos.trans hp)) hop hr np
+    (UScalar.eq_of_val_eq (hpos.trans hp)) hop hr np hnh
   cases o with
   | stepped hr' _ _ _ =>
     rw [hg] at hr'
@@ -237,8 +309,20 @@ theorem indirect_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (h0 : s0.f
   obtain ⟨hreg, hne, hpos, hres⟩ := Call_callInd_resolver ca hr hop
   have hri : ca.pB.ri = (P.W g).p0.ri := ok'.pb.2.ri
   obtain ⟨op0, ho, hcall⟩ := ok'.res hne
-  obtain ⟨l, n1, o1, o2, o3⟩ := resolver_ops hres
-  have hres0 := resolver_call_at_congr ok'.pb.2 hres
+  have o12 : ∃ l, (P.W g).mf.ops.val[ca.pB.resolver_pos.val + 1]? = some (.CmpRI ca.pB.ri.cret 0#i32) ∧
+      (P.W g).mf.ops.val[ca.pB.resolver_pos.val + 2]? = some (.Jcc .Eq l) := by
+    rcases hres with hres | hres
+    · obtain ⟨l, -, o1, o2, -⟩ := resolver_ops hres; exact ⟨l, o1, o2⟩
+    · obtain ⟨o1, l, -, o2, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hres
+      exact ⟨l, o1, o2⟩
+  obtain ⟨l, o1, o2⟩ := o12
+  have o3 : (P.W g).mf.ops.val[ca.pB.resolver_pos.val + 3]? = some (.CallInd ca.pB.ri.cret k) := by
+    rw [← hpos, ca.atOp, hop, hreg]
+  have hres0 : mach_verify.segprod.resolver_call_at (P.W g).p0 (P.W g).mf ca.pB.resolver_pos = ok true ∨
+      mach_verify.segprod.resolver_handler_call_at (P.W g).p0 (P.W g).mf ca.pB.resolver_pos = ok true := by
+    rcases hres with hres | hres
+    · exact .inl (resolver_call_at_congr ok'.pb.2 hres)
+    · exact .inr (resolver_handler_call_at_congr ok'.pb.2 hres)
   rw [← at_] at hcall o1 o2 o3
   obtain ⟨cal, hcal, hcrs⟩ := ResolverOp.callee_of_resOp thunk ho hcall
   -- the run was at the resolver
