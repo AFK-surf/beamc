@@ -3755,11 +3755,10 @@ theorem walkRun_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.GcGrows) 
       have hh0 : st3.heap0 = st2.heap0 := by rw [hof]
       have hterms : st3.terms = st2.terms := by rw [hof]
       have hflags : st3.flags = st2.flags := by rw [hof]
-      have hheap : st3.heap = st2.heap := by rw [hof]
       have hraw : st3.raw = st2.raw := by rw [hof]
       have hmoved : st3.moved = st2.moved := by rw [hof]
       have hpast : st3.past = st2.past := by rw [hof]
       have hepoch : st3.epoch = st2.epoch := by rw [hof]
-      simpa only [hregs, hcsr', hmem, hh0, hterms, hflags, hheap, hraw, hmoved, hpast, hepoch] using nst2⟩
+      simpa only [hregs, hcsr', hmem, hh0, hterms, hflags, hraw, hmoved, hpast, hepoch] using nst2⟩
 
 end BeamcProofs.CertCheck.PendFresh

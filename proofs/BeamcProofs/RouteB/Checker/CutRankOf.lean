@@ -118,11 +118,11 @@ theorem raise_end_barrier {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCor
   have h1 := (raise_pair_lt chE lastE hr rfl _ _ rfl hb0 (.inl rfl)).2
   apply h1
   have h2 : psE.bars = psS0.bars := congrArg (·.1) (walk_cursors chE nbE).log
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ps0', _, _, _, _, _, _, _, _, _, _, _, _,
     _, -, -, -, -, -, -, hloop, -, -, -, -, -, -, _, hpsS0⟩ := hs0
   obtain ⟨n, stp, e1, -, w⟩ := path_loop1_walk hloop
   show psE.bars.val = []
-  rw [h2, show psS0.bars = _ from congrArg (·.bars) hpsS0]
+  rw [h2, show psS0.bars = ps0'.bars from congrArg (·.bars) hpsS0]
   exact (walk_no_bars w rfl c0 nb rfl).1
 
 /-- **Rule 2 for the cut hop** (`RankOb`): every listed path is shorter than `M`, and a path whose

@@ -87,7 +87,7 @@ theorem walk_step (hr : RunAt X c π' i pi ci ar0 w0 tr) :
   obtain ⟨-, hA, ht, hlt, -⟩ := hr
   obtain ⟨y', psT', lits, ht', hrun', fa', -⟩ := tgtAt_facts hA ht (i + 1) hlt
   obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, al, bar_cont, hsr, hal, hpr, htrs, hsm, hbf, hbc, hw⟩ := ht'
-  rcases WalkRun.succ_inv rfl hw with ⟨y, hwy, hi⟩ | ⟨y, ar, st1, cur, ev, ps, hwy, hi, ar2, st2, cur2, hte, rfl⟩
+  rcases WalkRun.succ_inv rfl hw with ⟨y, hwy, hi⟩ | ⟨y, ar, st1, cur, ev, ps, hwy, hi, ar2, st2, st3, cur2, hte, hp, rfl⟩
   · have hT : TgtAt X pi ci ar0 w0 i y psT' lits :=
       ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, al, bar_cont, hsr, hal, hpr, htrs, hsm, hbf, hbc, hwy⟩
     have hy := iter_running hi

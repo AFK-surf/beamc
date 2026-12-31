@@ -183,9 +183,9 @@ theorem walkRun_from {s : opt_verify.seg.Segment} {ch : Slice Std.U32}
     exact .refl
   | succ j ih =>
     intro y' ps' w' hy'
-    rcases WalkRun.succ_inv h0 w' with ⟨z, hz, hi⟩ | ⟨z, ar, st, cur, ev, q, hz, hi, ar2, st2, cur2, ht, rfl⟩
+    rcases WalkRun.succ_inv h0 w' with ⟨z, hz, hi⟩ | ⟨z, ar, st, cur, ev, q, hz, hi, ar2, st2, st3, cur2, ht, hp, rfl⟩
     · exact (ih z ps' hz (iter_running hi)).tail (.iter hi)
-    · exact ((ih z q hz (iter_running hi)).tail (.iter hi)).tail (.event ht)
+    · exact ((ih z q hz (iter_running hi)).tail (.iter hi)).tail (.event ht hp)
 
 /-- **After a tail BIF's barrier the run makes no other.** -/
 theorem left_noBarrier (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {c : Nat} (hA : Accepted X pi ci ar0 w0)
@@ -199,7 +199,7 @@ theorem left_noBarrier (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {c : Nat
       (ar, st, cur, .Barrier step op imm args, false))
     (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT' cur
       (.Barrier step op imm args) = ok ((opt_verify.VALID, none), ar2, st2, ps', cur2)) : False := by
-  obtain ⟨x0, ps0, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hsg ht ht'
+  obtain ⟨x0, ps0, bar_cont, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hsg ht ht'
   obtain ⟨C, hC⟩ := bars_grow R (walkRun_from h0 w hy j y' psT' w' (iter_running hi))
   replace hC : psT'.bars.val = psT.bars.val ++ C := hC
   obtain ⟨arS0, psS0, wS0, hs, -⟩ := id L
@@ -331,8 +331,8 @@ theorem left_ret (R0 : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {g : Nat} (F 
   rw [hkind]
   by_cases hlast : m + 1 = t.length
   · -- the path's last step
-    obtain ⟨⟨vs, _, _, _, w1, ar3, st, stM, env, rd, lits0, ar4, br, bf, trs, al, n, arE, stE, curE, stp, psE, -, -, -, -,
-      -, -, hw⟩, -⟩ := left_end hA L
+    obtain ⟨⟨vs, _, _, _, w1, ar3, st, stM, env, rd, lits0, ar4, br, bf, trs, al, n, arE, stE, curE, stp, psE, _bc, -, -, -, -,
+      -, -, -, hw⟩, -⟩ := left_end hA L
     have c0 : BeamcProofs.CertCheck.CutWalk.CurRun (P.X g).segs.val[ci.val]
         (alloc.vec.Vec.deref ((P.X g).cert.cut.paths.val[pi.val]).g_arms)
         { step := 0#u32, choice := 0#u32 } t := by

@@ -371,14 +371,13 @@ theorem kept_run (R : Reads) (gcG : GcGrows) {s : opt_verify.seg.Segment} {choic
     have hhr : st3.heap_reg = st2.heap_reg := by rw [hof]
     have hflags : st3.flags = st2.flags := by rw [hof]
     have hraw : st3.raw = st2.raw := by rw [hof]
-    have hheap : st3.heap = st2.heap := by rw [hof]
     have hmoved : st3.moved = st2.moved := by rw [hof]
     have hpast : st3.past = st2.past := by rw [hof]
     have hepoch : st3.epoch = st2.epoch := by rw [hof]
     refine ⟨⟨?_, ?_, ?_⟩, ?_, by rw [hhr]; exact hk2.2.2⟩
     · have := hk2.1.1; simpa [BeamcProofs.CertCheck.SubstState.Below, hregs, hcsr, hmem, hterms, hflags, hraw] using this
     · have := hk2.1.2.1; simpa [BeamcProofs.CertCheck.SegStep.BelowM, hmem, hregs, hcsr, hterms, hflags, hraw] using this
-    · have := hk2.1.2.2; simpa [BeamcProofs.CertCheck.Region.RegionBelow, hmem, hh0, hroom, hregs, hterms, hflags, hraw, hheap, hmoved, hpast, hepoch] using this
+    · have := hk2.1.2.2; simpa [BeamcProofs.CertCheck.Region.RegionBelow, hmem, hh0, hroom, hregs, hterms, hflags, hraw, hmoved, hpast, hepoch] using this
     · have := hk2.2.1; simpa [HeapRegFrom, hhr, hh0, hroom, hregs] using this
 
 /-! ## The walk's start -/
