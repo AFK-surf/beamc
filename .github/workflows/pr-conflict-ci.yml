@@ -2,8 +2,8 @@ name: PR conflict CI
 
 # GitHub runs no `pull_request` workflow while a pull request is in conflict with its base (no
 # merge ref), so a head pushed then would have no check run and stall the merge gate. On every
-# push to a branch other than main (ignoring `gh-readonly-queue/**`, `wip/gate-*`,
-# `wip/*-on-gate-queue`, and `wip/*-queue` temporary gate/queue branches) this job finds the open
+# push to a branch other than main (ignoring `gh-readonly-queue/**`, `tmp/**`, and `wip/**`
+# temporary/work-in-progress branches) this job finds the open
 # pull requests into main whose head is
 # that branch, waits for GitHub's mergeability and, only when one is in conflict, starts the PR
 # workflows on the head branch with `workflow_dispatch` (scripts/pr-conflict-dispatch.py).
@@ -17,9 +17,8 @@ on:
     branches-ignore:
       - main
       - 'gh-readonly-queue/**'
-      - 'wip/gate-*'
-      - 'wip/*-on-gate-queue'
-      - 'wip/*-queue'
+      - 'tmp/**'
+      - 'wip/**'
 
 concurrency:
   group: pr-conflict-ci-${{ github.ref }}

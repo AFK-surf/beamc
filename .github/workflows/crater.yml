@@ -159,8 +159,9 @@ jobs:
           rebar3-version: ${{ env.REBAR3_VERSION }}
           version-type: strict
 
-      - name: Cache Hex / rebar3 / Gleam packages
-        uses: actions/cache@v4
+      - name: Restore Hex / rebar3 / Gleam packages
+        id: crater-deps-cache
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/.hex
@@ -198,6 +199,18 @@ jobs:
             args+=(--baseline-beamc "$TC/baseline/beamc" --baseline-runtime "$TC/baseline/libbeamrt.a")
           fi
           python3 harness/crater/run_crater.py run "${args[@]}"
+
+      - name: Save Hex / rebar3 / Gleam packages (main)
+        if: github.ref == 'refs/heads/main' && matrix.shard == 0 && steps.crater-deps-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.hex
+            ~/.mix
+            ~/.cache/rebar3
+            ~/.cache/gleam
+          key: ${{ steps.crater-deps-cache.outputs.cache-primary-key }}
 
       - name: Collect failure logs
         if: always()
