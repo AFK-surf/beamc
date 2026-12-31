@@ -694,9 +694,9 @@ theorem apply_mfa_call_ext {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mac
 set_option maxHeartbeats 3000000 in
 /-- **`apply_handler_call`** (`CallRt ApplyMfa` inside a `try/catch` handler) extends the producer. -/
 theorem apply_handler_call_ext {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    {ar ar' : XA} {pos : Usize} {s : I64} {first prev first' prev' : U32} {op : U32} {lead : Usize}
+    {ar ar' : XA} {pos : Usize} {s : I64} {op : U32} {lead : Usize}
     {r : core.result.Result mach_verify.segprod.Op U16}
-    (h : mach_verify.segprod.apply_handler_call p mf ar pos s first prev op lead = ok (r, p', ar', first', prev')) :
+    (h : mach_verify.segprod.apply_handler_call p mf ar pos s op lead = ok (r, p', ar')) :
     Ext p p' := by
   unfold mach_verify.segprod.apply_handler_call at h
   ext_auto
@@ -717,8 +717,8 @@ theorem one_op_applyMfa {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.m
           ok (r, p', ar', first', prev')) ∨
       (mach_verify.segprod.resolver_call_at p mf pos = ok false ∧
         mach_verify.segprod.resolver_handler_call_at p mf pos = ok true ∧
-        mach_verify.segprod.apply_handler_call p mf ar pos sp first prev mach_verify.segprod.B_CALL_APPLY 2#usize =
-          ok (r, p', ar', first', prev')) ∨
+        mach_verify.segprod.apply_handler_call p mf ar pos sp mach_verify.segprod.B_CALL_APPLY 2#usize =
+          ok (r, p', ar') ∧ first' = first ∧ prev' = prev) ∨
       (mach_verify.segprod.resolver_call_at p mf pos = ok true ∧
         mach_verify.segprod.apply_call p mf ar pos sp mach_verify.segprod.B_CALL_APPLY 2#usize =
           ok (r, p', ar') ∧ first' = first ∧ prev' = prev)) ∧
