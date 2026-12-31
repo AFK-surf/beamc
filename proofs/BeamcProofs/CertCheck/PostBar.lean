@@ -969,14 +969,16 @@ theorem clear_defs_keeps_outside {v : Slice (BeamcCore.Opt.ssa.ValId × Std.U32)
       have hu_eq : u.val = vi.val := by
         have := Result.ok_injective hu; subst this; exact BeamcProofs.Ssa.cast_usize vi
       rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨⟨_, back⟩, hbm, step⟩ := step
-      obtain ⟨hult, hback⟩ := BeamcProofs.CertCheck.SubstMemo.vec_index_mut_ok hbm
+      obtain ⟨-, hback⟩ := BeamcProofs.CertCheck.SubstMemo.vec_index_mut_ok hbm
+      rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨⟨v', v1'⟩, hif, step⟩ := step
+      rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
+      have heq := ControlFlow.cont.inj (Result.ok_injective step)
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj heq
       by_cases hr : u < alloc.vec.Vec.len p1.readable
-      · rw [if_pos hr] at step
-        rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨⟨_, back1⟩, hbm1, step⟩ := step
-        obtain ⟨hrlt, hback1⟩ := BeamcProofs.CertCheck.SubstMemo.vec_index_mut_ok hbm1
-        rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
-        have heq := ControlFlow.cont.inj (Result.ok_injective step)
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj heq
+      · rw [if_pos hr] at hif
+        rw [BeamcProofs.Ssa.bind_eq_ok] at hif; obtain ⟨⟨_, back1⟩, hbm1, hif⟩ := hif
+        obtain ⟨-, hback1⟩ := BeamcProofs.CertCheck.SubstMemo.vec_index_mut_ok hbm1
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hif)
         intro w hw
         have hne : u.val ≠ w := by
           rw [hu_eq]
@@ -984,15 +986,10 @@ theorem clear_defs_keeps_outside {v : Slice (BeamcCore.Opt.ssa.ValId × Std.U32)
           rw [← hveq] at hmem
           exact hw _ hmem
         have ⟨he0, hr0⟩ := hP w hw
-        refine ⟨?_, ?_⟩
-        · dsimp only
-          rw [hback ssa_sym.sym.NONE, List.getElem?_set_ne hne, he0]
-        · dsimp only
-          rw [hback1 false, List.getElem?_set_ne hne, hr0]
-      · rw [if_neg hr] at step
-        rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
-        have heq := ControlFlow.cont.inj (Result.ok_injective step)
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj heq
+        exact ⟨by dsimp only; rw [hback ssa_sym.sym.NONE, List.getElem?_set_ne hne, he0],
+               by dsimp only; rw [hback1 false, List.getElem?_set_ne hne, hr0]⟩
+      · rw [if_neg hr] at hif
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hif)
         intro w hw
         have hne : u.val ≠ w := by
           rw [hu_eq]
