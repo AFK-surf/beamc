@@ -6,7 +6,7 @@
 //!
 //! All traversals (head variable collection, groundness checks, guard/body
 //! validation, pattern matching, and expression evaluation) use explicit work
-//! stacks with zero OS-stack recursion and a per-object step budget.
+//! stacks with zero OS-stack recursion and charge the scope as they go.
 
 use crate::map::Entries;
 use crate::nif::atom;
@@ -16,7 +16,6 @@ use crate::term::{Eterm, ExactKey, InlineStack};
 use core::cmp::Ordering;
 use std::collections::{BTreeSet, HashSet};
 
-pub const STEP_LIMIT: usize = 1_000_000;
 /// After how many steps the scope is asked whether to go on.
 const STEPS_ASKED: usize = 1 << 14;
 
@@ -643,14 +642,13 @@ impl Eval<'_> {
         self.steps <= self.ask_at || self.ask()
     }
 
-    /// Whether to go on, by the scope and by [`STEP_LIMIT`].
     #[cold]
     #[inline(never)]
     fn ask(&mut self) -> bool {
         let steps = core::mem::take(self.unasked) + self.steps - self.asked;
         self.asked = self.steps;
-        self.ask_at = (self.steps + STEPS_ASKED).min(STEP_LIMIT);
-        self.steps <= STEP_LIMIT && scope::pass(steps)
+        self.ask_at = self.steps + STEPS_ASKED;
+        scope::pass(steps)
     }
 
     /// Iterative pattern matching using a work stack that spills for wide terms.
@@ -1190,6 +1188,15 @@ mod tests {
         assert!(!is_ground(pattern));
         let unbound = map(&mut h, pattern, heap::small(7));
         assert!(collect_head_vars(unbound, &mut vars).is_err());
+    }
+
+    #[test]
+    fn a_match_can_take_more_than_a_million_steps() {
+        let mut h = Heap::new();
+        let part = h.tuple(&[atom("_"); 1000]);
+        let row = h.tuple(&[part; 1000]);
+        let spec = MatchSpec::from_object_pattern(row).unwrap();
+        assert_eq!(spec.run(row, &mut h), Some(row));
     }
 
     #[test]
