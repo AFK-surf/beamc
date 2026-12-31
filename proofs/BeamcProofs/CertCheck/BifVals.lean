@@ -3451,23 +3451,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
             obtain ⟨k', hk'⟩ := all_fresh_spec hnm r (by rw [BeamcProofs.Ssa.deref_val]; exact hr)
             rw [BeamcProofs.CertCheck.AddSound.prefix_getElem? preA hu] at hk'
             cases hk'),
-          (fun _ sf tr ct no2 => .inl fun bar hbT r hr u hu => by
-            exfalso
-            have hres1 : rr = res := by
-              obtain ⟨bar', hb1', e', -⟩ := pair_barrier_shape hpb
-              rw [hbz] at hb1'; cases hb1'; exact e'
-            have bd : (absArena z'.1).length < BeamcProofs.SsaSym.NONE := by
-              simp only [absArena, List.length_map, BeamcProofs.SsaSym.NONE]; have := fF.2.1; omega
-            have bd3 : (absArena a3).length < BeamcProofs.SsaSym.NONE :=
-              Nat.lt_of_le_of_lt (Fe.2 fF.1.2.2.1 bd).length_le bd
-            have preA : ar.nodes.val <+: a3.nodes.val := ((p1.trans p2).trans p3).trans
-              (ext_prefix ((Fz.trans (BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ hpb)).2 nov3 bd3))
-            rw [resEq sf tr ct no2 bar hbT, ← hres1] at hr
-            unfold certcheck_mach.path_check.results_named at hnm
-            rw [if_pos rfl] at hnm
-            obtain ⟨k', hk'⟩ := all_fresh_spec hnm r (by rw [BeamcProofs.Ssa.deref_val]; exact hr)
-            rw [BeamcProofs.CertCheck.AddSound.prefix_getElem? preA hu] at hk'
-            cases hk'),
+          (fun _ sf tr ct no2 => .inr (bif_entry R gcG hA ht hpc hsg hi hte hs h1 h2 hins hkey hpb (fun _ => Nat.le_of_eq frv.symm) hn)),
           (fun vs np sub ty reads => fin hpb Fe fF Fz (fun u hu => dom u (sub u hu))
             (fun u hu => S.raw.row sb (List.mem_of_getElem? h2.hsb) _ (List.mem_of_getElem? hins)
               np u (sub u hu)) ty reads),
@@ -3775,7 +3759,8 @@ theorem bifApply_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
             (.callApply (operand X.entry m) (operand X.entry f) (us.val.map (operand X.entry)) (.keep (slot X.entry dst))) hnd) := by
             simpa [BeamcProofs.Opt.Extracted.CoreToFullSsa.instr] using lowered.symm
           rw [hrw_eq] at ns
-          simp only [FullSsa.execExt] at ns
+          unfold FullSsa.exec at ns
+          dsimp only [FullSsa.execExt] at ns
           split at ns
           · exact absurd rfl ns
           · cases hm : (operand X.entry m).read σ1.frame.regs with
