@@ -256,6 +256,12 @@ theorem finishBarrier_epoch (R : BeamcProofs.SsaSym.W.Reads)
           simp only [Prod.mk.injEq] at e
           exact absurd e.1 (by simp)
         · change (Std.bind _ _) = _ at h
+          peel_bind h as nc
+          peel_bind h as st2a with hnk
+          have est2a : st2a.epoch = st1.epoch := by
+            split at hnk
+            · obtain ⟨T', -, rfl⟩ := BeamcProofs.CertCheck.FinishBarrier.name_known_shape hnk; rfl
+            · cases Result.ok_injective hnk; rfl
           peel_bind h as st2 with hne
           peel_bind h as cm
           peel_bind h as v
@@ -263,7 +269,7 @@ theorem finishBarrier_epoch (R : BeamcProofs.SsaSym.W.Reads)
           peel_bind h as v1
           ok_inj h
           obtain ⟨-, -, rfl, -⟩ := h
-          rw [finishBarrierLoop2_epoch hl, newEpoch_epoch hne, g1]
+          rw [finishBarrierLoop2_epoch hl, newEpoch_epoch hne, est2a, g1]
       · ok_inj h; exact absurd h.1 (by simp)
     · ok_inj h; exact absurd h.1 (by simp)
   · ok_inj h; exact absurd h.1 (by simp)
@@ -418,6 +424,8 @@ theorem iter_epoch (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segment)
       change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
       split at h
       · obtain ⟨carry, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨st2a, hnk, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨T', -, rfl⟩ := BeamcProofs.CertCheck.FinishBarrier.name_known_shape hnk
         obtain ⟨st2, hne, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         have e := Result.ok_injective h
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e

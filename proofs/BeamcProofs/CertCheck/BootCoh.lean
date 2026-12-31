@@ -92,7 +92,8 @@ theorem boot_cohAtE_entry {Zn : BeamcProofs.CertCheck.Region.Zones}
     (hrg : BeamcProofs.CertCheck.Region.RegionFacts Zn
       (Eb (wArena ar) E ρ φ w d flv (bootLive (wArena ar) (IsParam ps)))
       (ρb (wArena ar) E ρ φ w d flv) st)
-    (hterms : ∀ t ∈ st.terms.val, ∃ u, ar.nodes.val[t.val]? = some (.Val u) ∧ IsParam ps u.val) :
+    (hterms : ∀ t ∈ st.terms.val, ∃ u, ar.nodes.val[t.val]? = some (.Val u) ∧ IsParam ps u.val)
+    (memSpCtx : BeamcProofs.CertCheck.Coh.MemSpCtx Zn ar (ρb (wArena ar) E ρ φ w d flv) st.mem.val) :
     BeamcProofs.CertCheck.CutWalk.CohAtE Zn R lits (ar, st)
       (Eb (wArena ar) E ρ φ w d flv (bootLive (wArena ar) (IsParam ps)))
       (ρb (wArena ar) E ρ φ w d flv) (φb (wArena ar) E ρ φ w d flv) := by
@@ -120,7 +121,7 @@ theorem boot_cohAtE_entry {Zn : BeamcProofs.CertCheck.Region.Zones}
     ⟨fun hroom => by rw [es.room] at hroom; simp at hroom,
      fun t ht => by obtain ⟨u, hu, -⟩ := hterms t ht; exact lt_of_get hu,
      fun b hb => by rw [es.ctx_slots] at hb; cases hb⟩
-    es.lits es.flags (boot_hv hvn hP) ?_ ?_ (fun x hx => (es.mem x hx).1) hrg ?_
+    es.lits es.flags (boot_hv hvn hP) ?_ ?_ (fun x hx => (es.mem x hx).1) memSpCtx hrg ?_
     es.memFacts (fun M hM j hj _ => by
       have hM' : E.memAt 0 = some M := by rw [es.epoch] at hM; exact hM
       rw [hmemE] at hM'; cases hM'

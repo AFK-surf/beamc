@@ -156,6 +156,7 @@ theorem gc_event_next {s : opt_verify.seg.Segment} {choices : Slice Std.U32} {y 
       split at h
       · peel_bind h
         peel_bind h
+        peel_bind h
         exact yes h rfl
       · exact no h (.inl (by simp))
     · peel_bind h as ⟨a, ar1, st1⟩

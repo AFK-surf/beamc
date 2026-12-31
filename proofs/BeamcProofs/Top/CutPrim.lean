@@ -291,8 +291,9 @@ private theorem serialize_updateRecord_val {sz : U32} {idxs : alloc.vec.Vec U32}
   · simp only [Bool.false_eq_true, ↓reduceIte] at h
     obtain ⟨b2, hb2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨b3, hb3, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨ic, hic, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    refine ⟨rfl, ?_⟩
+    refine ⟨by simp [ssa.prim_opcode, ssa.PRIM_UPDATE_RECORD] at hic; exact hic.symm, ?_⟩
     unfold encode.put_vec_u32 at hb3
     simp only [lift, bind_ok] at hb3
     obtain ⟨b2', hb2', hb3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb3
@@ -301,8 +302,9 @@ private theorem serialize_updateRecord_val {sz : U32} {idxs : alloc.vec.Vec U32}
   · simp only [↓reduceIte] at h
     obtain ⟨b2, hb2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨b3, hb3, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨ic, hic, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    refine ⟨rfl, ?_⟩
+    refine ⟨by simp [ssa.prim_opcode, ssa.PRIM_UPDATE_RECORD] at hic; exact hic.symm, ?_⟩
     unfold encode.put_vec_u32 at hb3
     simp only [lift, bind_ok] at hb3
     obtain ⟨b2', hb2', hb3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb3

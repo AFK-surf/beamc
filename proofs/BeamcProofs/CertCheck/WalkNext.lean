@@ -147,11 +147,13 @@ theorem tgtAt_next {X : CutCtx World} {pi ci : Std.Usize}
       Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y z ∧
         Fine z := by
   obtain ⟨ar', w', hp, -⟩ := acc
-  obtain ⟨hpc, hpx, hs, hk, ar4, w1, st, stM, env, rd, lits1, bf, ar3, br, ar5, w2, st3, ps, cur, tend,
-    mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, tr, al, hst, hal, hsm, hloop, -, -, -, hbf, hbr, htr, -⟩ :=
+  obtain ⟨hpc, hpx, hs, hk, ar4, w1, st, stM, env, rd, lits1, bf, ar3, br, ar5, w2, st3, ps, cur,
+    sp, ar4s, st2s, ps0, tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, tr, al,
+    hst, hal, hsm, hsp, hasp, hloop, -, -, -, hbf, hbr, htr, -⟩ :=
     path_valid_start hp
   obtain ⟨n, stp, e, -, hend⟩ := path_loop1_walk hloop
-  obtain ⟨_, _, _, w1', ar3', st', stM', env', rd', ar4', br', bf', tr', al', hst', hal', hbr', htr', hsm', hbf', hw⟩ := h
+  obtain ⟨_, _, _, w1', ar3', st', stM', env', rd', ar4', br', bf', tr', sp', ar4s', st2s', ps0', al',
+    hst', hal', hbr', htr', hsm', hbf', hsp', hasp', hw⟩ := h
   obtain ⟨-, rfl, rfl, rfl, rfl, rfl⟩ := startRun_det hst hst'
   obtain rfl := AliveRun.det hal hal'
   have e1 := Result.ok_injective (hbr.symm.trans hbr')
@@ -160,6 +162,10 @@ theorem tgtAt_next {X : CutCtx World} {pi ci : Std.Usize}
   obtain rfl := Result.ok_injective (htr.symm.trans htr')
   obtain rfl := Result.ok_injective (hsm.symm.trans hsm')
   obtain rfl := Result.ok_injective (hbf.symm.trans hbf')
+  obtain rfl := Result.ok_injective (hsp.symm.trans hsp')
+  have easp := Result.ok_injective (hasp.symm.trans hasp')
+  simp only [Prod.mk.injEq] at easp
+  obtain ⟨rfl, rfl, rfl⟩ := easp
   obtain ⟨z, iz, fz⟩ := walkRun_next rfl hend hw hr
   exact ⟨hpc, hs, z, iz, fz⟩
 

@@ -117,7 +117,9 @@ theorem Pend.of_push {ps ps' : certcheck_mach.path_check.P} (hr : ps'.bar_res = 
 cover and literal reach for the value-node predicate `¬ Pend ps`. -/
 def PendFree (ps : certcheck_mach.path_check.P) (lits : certcheck_word.Lits)
     (a : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState) : Prop :=
-  LiveWalk.Cov (fun i => ¬ Pend ps i) a.1 a.2 ∧ LiveWalk.LitsRL (fun i => ¬ Pend ps i) a.1 lits
+  LiveWalk.Cov (fun i => ¬ Pend ps i) a.1 a.2 ∧
+  LiveWalk.LitsRL (fun i => ¬ Pend ps i) a.1 lits ∧
+  ∀ q ∈ ps.src_proj_words.val, LiveWalk.RL (fun i => ¬ Pend ps i) a.1 q.2.val
 
 /-- **A pending result already means the value its call will return**, on both sides: in the source
 valuation `Es` and in the walk's map `vn`. So neither changes when the call returns, and what earlier

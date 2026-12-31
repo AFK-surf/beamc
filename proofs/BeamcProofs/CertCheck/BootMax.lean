@@ -286,6 +286,7 @@ theorem boot_max (runtime : Runtime World) (segs : Slice opt_verify.seg.Segment)
   refine BeamcProofs.CertCheck.BootContract.boot_run (ps := [(0#u32 : Std.U32), (1#u32 : Std.U32)])
     (pin := ⟨σt.m.regs arch.spReg, σt.proc.ctxAddr, view⟩) (w := fun u => σt.m.regs u) hk hfacts ?_ ?_
     (fun u j off hj hr => by rcases j with _ | _ | j <;> (try simp at hj) <;> cases hr)
+    (fun u j off hj hr => by rcases j with _ | _ | j <;> (try simp at hj) <;> cases hr)
     (fun _ _ => rfl) ?_ rfl ?_ ?_
     (fun _ _ h => by cases h)
     (fun _ _ _ _ _ _ _ _ _ v _ => BeamcProofs.SsaSym.Ext.rawId_none max_noExc v)

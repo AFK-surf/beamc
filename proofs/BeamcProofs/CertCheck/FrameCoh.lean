@@ -96,7 +96,7 @@ theorem _root_.BeamcProofs.CertCheck.Walk.CohAtP.congrReads {a : Arena × MState
     ⟨fun r x h => (hr r x h).trans (h0.regs r x h),
       fun h c => by rw [R1.condition_eq_all c, hf, ← R.condition_eq_all c]; exact h0.flags h c,
       by rw [hm]; exact h0.mem, h0.facts, h0.view⟩,
-    hc.noOvf, hc.small, hc.mem8, hc.region⟩
+    hc.noOvf, hc.small, hc.mem8, hc.region, hc.memSpCtx⟩
 
 /-- **From the reads with SP / `ctx` put back to the machine's own**: a state that holds no node in
 SP or `ctx` is coherent at both. -/

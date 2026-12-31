@@ -210,6 +210,12 @@ theorem inv0_tgt {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
     {lits : certcheck_word.Lits} (hci : ci.val = c) (ht : TgtAt X pi ci ar0 w0 0 y psT lits)
     (fa : Facts y.1)
+    (asp : ∀ {Zn : BeamcProofs.CertCheck.Region.Zones} {ar4 : BeamcCore.Opt.ssa_sym.sym.Arena}
+      {st : certcheck_mach.MState} {ps : certcheck_mach.path_check.P} {E : WEnv} {ρ : Nat → BitVec 64}
+      {φ : Nat → FlagState},
+      certcheck_mach.path_check.apply_src_projs ar4 st ps ssa_sym.sym.NONE = ok (y.1, y.2.1, psT) →
+      CohAtE Zn (Reads.ofState σt.m) lits (ar4, st) E ρ φ →
+      CohAtE Zn (Reads.ofState σt.m) lits (y.1, y.2.1) E ρ φ)
     (hsrcMust : ∀ Zn Ew ρ st stM ar3 ar4,
       BeamcProofs.CertCheck.SrcMustFacts.srcMustStep ar4 X.f X.cert ci st = ok stM →
       BeamcProofs.CertCheck.Region.RegionFacts Zn Ew ρ st →
@@ -221,12 +227,16 @@ theorem inv0_tgt {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
       CohAtE Zn (Reads.ofState σt.m) lits (y.1, y.2.1) Ew ρ φ ∧
       Ew.csr = (fun r => some (entryCsr r)) := by
   unfold TgtAt at ht
-  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, al, hsr, hal, hpr, _, hsm, _, hw⟩ := ht
-  obtain ⟨rfl, -⟩ := WalkRun.zero hw rfl
+  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al,
+    hsr, hal, hpr, _, hsm, _, _, hasp, hw⟩ := ht
+  obtain ⟨rfl, rfl⟩ := WalkRun.zero hw rfl
   have hmf := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
   have g := paired_results_grow hpr
+  obtain ⟨p4s, o4s, -, -⟩ := apply_src_projs_fields hasp
+  have fa4 : Facts ar4 :=
+    facts_back' (a := (ar4, st)) (b := (ar4s, st2s)) ⟨p4s, o4s⟩ fa
   have fa3 : Facts ar3 :=
-    facts_back' (a := (ar3, st)) (b := (ar4, st)) ⟨g.1, g.2⟩ fa
+    facts_back' (a := (ar3, st)) (b := (ar4, st)) ⟨g.1, g.2⟩ fa4
   obtain ⟨-, -, -, -, -, -, -, -, -, hstart⟩ := hC
   subst hci
   obtain ⟨Zn, Es, Ew, ρ, φ, hco, -, -, -, -, -, -, hcsr, -, -, -, hlb, -⟩ :=
@@ -260,10 +270,11 @@ theorem inv0_tgt {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
     have hmem8' : ∀ x ∈ stM.mem.val, x.2.1 = 8#u8 := by
       rw [hmem]; exact hco.2.2.2.2.1.mem8
     exact ⟨hba', hbm', hrb', hco.2.2.2.1,
-      ⟨hco.2.2.2.2.1.pv, hco.2.2.2.2.1.fv, hhm', hco.2.2.2.2.1.noOvf, hco.2.2.2.2.1.small, hmem8', hregM⟩,
+      ⟨hco.2.2.2.2.1.pv, hco.2.2.2.2.1.fv, hhm', hco.2.2.2.2.1.noOvf, hco.2.2.2.2.1.small, hmem8', hregM,
+        by rw [hmem]; exact hco.2.2.2.2.1.memSpCtx⟩,
       hco.2.2.2.2.2.1, hcovM, hco.2.2.2.2.2.2.2.1, hco.2.2.2.2.2.2.2.2⟩
-  obtain ⟨E', ρ', φ', hco', -, -, hcsr', -⟩ := cohAtE_grow _ hcoM ⟨g.1, g.2⟩ fa hlb
-  refine ⟨Zn, E', ρ', φ', hco', ?_⟩
+  obtain ⟨E', ρ', φ', hco', -, -, hcsr', -⟩ := cohAtE_grow _ hcoM ⟨g.1, g.2⟩ fa4 hlb
+  refine ⟨Zn, E', ρ', φ', asp hasp hco', ?_⟩
   funext r
   exact hcsr' r (entryCsr r) (by rw [hcsr])
 
@@ -322,15 +333,25 @@ theorem inv0_src {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
       EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ X.SrcNames Es ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach X.f (cutBlock X c, 0) ∧
       BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs := by
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, lits, ar4, br, bf, trs, ar5, st3, ps, cur, tend, mem,
-    ar6, st4, heap, st5, heap0, st0, st6, room, al, hsr, hal, hpr, htrs, hsm, hbf, hloop, hmem, hh1, hst0, hh2, hrm,
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, lits, ar4, br, bf, trs, sp, ar4s, st2s, ps0, ar5, st3, ps, cur, tend, mem,
+    ar6, st4, heap, st5, heap0, st0, st6, room, al, hsr, hal, hpr, htrs, hsm, hbf, hsp, hasp, hloop, hmem, hh1, hst0, hh2, hrm,
     rfl, rfl⟩ := hs
+  have hps0 : ps0.env = env ∧ ps0.readable = rd ∧ ps0.next_pair = 0#usize := by
+    unfold certcheck_mach.path_check.apply_src_projs at hasp
+    obtain ⟨⟨_, _, _⟩, -, hasp⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hasp
+    have e := Result.ok_injective hasp
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨-, -, rfl⟩ := e
+    exact ⟨rfl, rfl, rfl⟩
   subst hci
   obtain ⟨-, hmod, hpcσ, -, -, hreach, hsafe, -, -, hstart⟩ := hC
   obtain ⟨-, Es, Ew, ρ, φ, -, -, henv, htyped, hlit, hnames, -, -⟩ :=
     hstart ar0 w0 w1 ar3 st env rd lits hsr (startFacts w1 ar3 st env rd lits hsr)
   obtain ⟨n, stp, e, -, hw⟩ := path_loop1_walk hloop
   obtain ⟨kenv, krd, knp, -⟩ := WalkRun.keep hw
+  have kenv' : ps.env = env := kenv.trans hps0.1
+  have krd' : ps.readable = rd := krd.trans hps0.2.1
+  have knp' : ps.next_pair = 0#usize := knp.trans hps0.2.2
   have henvr := CutWalk.StartRun.env_eq hsr
   have hnone : ∀ i ∈ env.val, i = ssa_sym.sym.NONE := resize_none henvr
   refine ⟨Es, .inl ⟨hpc, hpx, ?_⟩, ?_, hmod, by simpa using hpcσ, ?_, htyped, hlit, hnames, hreach, hsafe⟩
@@ -340,14 +361,14 @@ theorem inv0_src {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
       have hb := srcStartBlock hpc b (by rw [hfb]; rfl)
       simp [hb]
   · simp only
-    rw [knp]
+    rw [knp']
     rfl
   · have e0 := henv { ps with epoch := st3.epoch, mem := mem, heap := heap, heap0 := heap0, room := room,
                               moved := st3.moved, past := st3.past }
-      (by simp only; exact kenv) (by simp only; exact krd)
+      (by simp only; exact kenv') (by simp only; exact krd')
     refine envDenote_unbound e0 ?_
     simp only
-    rw [kenv]
+    rw [kenv']
     exact hnone
 
 end BeamcProofs.CertCheck.CutWalk

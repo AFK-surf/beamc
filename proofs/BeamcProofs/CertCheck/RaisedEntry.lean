@@ -760,11 +760,12 @@ theorem bif_entry (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : CutCtx W
       (List.getElem?_eq_some_iff.mp hins).1 runs ho
   -- so its entry
   unfold TgtAt at ht
-  obtain ⟨_, _, _, w1, ar3, st0', stM', env, rd, ar4, br, bf, trs, al, -, -, hpr, -, hsm, -, hw⟩ := ht
+  obtain ⟨_, _, _, w1, ar3, st0', stM', env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, -, -, hpr, -, hsm, -, -, hasp, hw⟩ := ht
+  obtain ⟨-, -, -, ⟨ws0, hps0⟩⟩ := apply_src_projs_fields hasp
   have hbr := BeamcProofs.CertCheck.ResVal.walkRun_barRes hw
   obtain ⟨e, he, hes⟩ := paired_results_entry hpr hpz fun a sn r hr =>
     pair_results_bif hr row (by rw [hbw]; exact h2.hsb) hins hkey
-  exact ⟨e, by rw [hbr]; exact he, hes.trans est⟩
+  exact ⟨e, by rw [hbr, hps0]; exact he, hes.trans est⟩
 
 /-- **A row that goes on is before the path's taken failure row.** -/
 theorem next_runs {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
@@ -956,14 +957,14 @@ theorem take_succ_snoc {α : Type} {l : List α} {i : Nat} (h : i < l.length) : 
 theorem loop0_last {ps : certcheck_mach.path_check.P} {step : Std.U32} {v0 : alloc.vec.Vec Std.U32} {out : _}
     (h : certcheck_mach.path_check.tgt_event_loop0 ps step v0 0#usize = ok out) :
     out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = ps.bar_res ∧
-      ∀ v, lastAt step ps.bar_res.val = some v → out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 = v := by
+      ∀ v, lastAt step ps.bar_res.val = some v → out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 = v := by
   unfold certcheck_mach.path_check.tgt_event_loop0 at h
   refine loop_success
     (fun (y : alloc.vec.Vec Std.U32 × Std.Usize) =>
       certcheck_mach.path_check.tgt_event_loop0.body ps step y.1 y.2)
     (fun y => ∀ v, lastAt step (ps.bar_res.val.take y.2.val) = some v → y.1 = v)
     (fun out => out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = ps.bar_res ∧
-      ∀ v, lastAt step ps.bar_res.val = some v → out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 = v)
+      ∀ v, lastAt step ps.bar_res.val = some v → out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 = v)
     ?_ ?_ _ _ (fun v hv => by simp [lastAt] at hv) h
   · rintro ⟨vs, jj⟩ y inv step0
     unfold certcheck_mach.path_check.tgt_event_loop0.body at step0
@@ -1126,15 +1127,16 @@ theorem barrier_bar {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify
     {step op imm args}
     (h : certcheck_mach.path_check.tgt_event ar seg st ps cur (.Barrier step op imm args) =
       ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2)) :
-    ∃ vals ar1 res terms, BarParts ar seg st ps cur step vals ar1 res terms ar2 st2 cur2 ∧
+    ∃ vals ar1 res terms,
+      BarParts ar seg st ps cur step vals ar1 res terms ar2 st2 cur2 ∧
       ps1.bars.val = ps.bars.val ++ [{ step, op, imm, args, results := res, epoch := st.epoch }] := by
   unfold certcheck_mach.path_check.tgt_event at h
   simp only at h
   peel_bind h as i with hi
   peel_bind h as ss with hss
   peel_bind h as nres with hn
-  peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, i8r, v6, v7', v8', v9g, isLo, isHi, v10a, vmv, vps, vsd, vlt,
-    vals⟩ with h0
+  peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, i8r, v6, v7', v8', v9g, isLo, isHi, v10a, vmv, vps, vsd,
+    vlt, vsp, vspw, vals⟩ with h0
   have k := BeamcProofs.CertCheck.WalkRecord.loop0_log h0
   simp only at k
   obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := k
