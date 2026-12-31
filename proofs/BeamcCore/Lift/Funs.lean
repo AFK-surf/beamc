@@ -40188,6 +40188,98 @@ def ssa.program.float_bits_finite (bits : Std.U64) : Result Bool := do
   let i1 ← lift (i &&& 2047#u64)
   ok (i1 != 2047#u64)
 
+/-- [beamc_core::ssa::program::bs_create_bin_seg_arity]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.bs_create_bin_seg_arity
+  (seg : ssa.BsSegment) : Result Std.Usize := do
+  match seg.kind with
+  | ssa.BsKind.Integer => ok 2#usize
+  | ssa.BsKind.Float => ok 2#usize
+  | ssa.BsKind.Binary => ok 2#usize
+  | ssa.BsKind.Utf8 => ok 2#usize
+  | ssa.BsKind.Utf16 => ok 2#usize
+  | ssa.BsKind.Utf32 => ok 2#usize
+  | ssa.BsKind.String => ok 0#usize
+  | ssa.BsKind.Append => ok 2#usize
+  | ssa.BsKind.PrivateAppend => ok 2#usize
+
+/-- [beamc_core::ssa::program::bs_create_bin_seg_ok]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.bs_create_bin_seg_ok (seg : ssa.BsSegment) : Result Bool := do
+  match seg.kind with
+  | ssa.BsKind.Integer => ok true
+  | ssa.BsKind.Float => ok true
+  | ssa.BsKind.Binary => ok true
+  | ssa.BsKind.Utf8 => ok true
+  | ssa.BsKind.Utf16 => ok true
+  | ssa.BsKind.Utf32 => ok true
+  | ssa.BsKind.String =>
+    let unit ←
+      if seg.unit = 0#u32
+      then ok 1#u64
+      else ok (UScalar.cast .U64 seg.unit)
+    let i := alloc.vec.Vec.len seg.bytes
+    let len ← lift (UScalar.cast .U64 i)
+    let i1 ← lift (UScalar.cast .U64 core.num.U32.MAX)
+    if len > i1
+    then ok false
+    else let i2 ← len * 8#u64
+         let i3 ← i2 % unit
+         ok (i3 = 0#u64)
+  | ssa.BsKind.Append => ok true
+  | ssa.BsKind.PrivateAppend => ok true
+
+/-- [beamc_core::ssa::program::bs_create_bin_row_ok]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.bs_create_bin_row_ok_loop.body
+  (segments : Slice ssa.BsSegment) (need : Std.Usize) (ok1 : Bool)
+  (k : Std.Usize) :
+  Result (ControlFlow (Std.Usize × Bool × Std.Usize) (Std.Usize × Bool))
+  := do
+  let i := Slice.len segments
+  if k < i
+  then
+    let seg ← Slice.index_usize segments k
+    let b ← ssa.program.bs_create_bin_seg_ok seg
+    let ok2 ← if b
+                then ok ok1
+                else ok false
+    let arity ← ssa.program.bs_create_bin_seg_arity seg
+    let i1 ← core.num.Usize.MAX - arity
+    let (need1, ok3) ←
+      if need <= i1
+      then do
+           let need2 ← need + arity
+           ok (need2, ok2)
+      else ok (need, false)
+    let k1 ← k + 1#usize
+    ok (cont (need1, ok3, k1))
+  else ok (done (need, ok1))
+
+/-- [beamc_core::ssa::program::bs_create_bin_row_ok]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.bs_create_bin_row_ok_loop
+  (segments : Slice ssa.BsSegment) (need : Std.Usize) (ok1 : Bool)
+  (k : Std.Usize) :
+  Result (Std.Usize × Bool)
+  := do
+  loop
+    (fun (need1, ok2, k1) => ssa.program.bs_create_bin_row_ok_loop.body
+      segments need1 ok2 k1)
+    (need, ok1, k)
+
+/-- [beamc_core::ssa::program::bs_create_bin_row_ok]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.bs_create_bin_row_ok
+  (segments : Slice ssa.BsSegment) (args_len : Std.Usize) : Result Bool := do
+  let (need, ok1) ←
+    ssa.program.bs_create_bin_row_ok_loop segments 0#usize true 0#usize
+  if ok1
+  then ok (need = args_len)
+  else ok false
+
 /-- [beamc_core::ssa::program::refused_instr]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.refused_instr
@@ -40580,12 +40672,15 @@ def ssa.program.refused_instr
       let b1 ←
         ssa.program.nif_query_row val_types s ssa.PrimOp.BsInitWritable s1 b
       ok (¬ b1)
-    | ssa.PrimOp.BsCreateBin _ _ =>
-      let s := alloc.vec.Vec.deref dsts
-      let s1 := alloc.vec.Vec.deref args
-      let b := core.option.Option.is_none fail1
-      let b1 ← ssa.program.nif_query_row val_types s po s1 b
-      ok (¬ b1)
+    | ssa.PrimOp.BsCreateBin _ segments =>
+      let b := core.option.Option.is_some fail1
+      if b
+      then ok true
+      else
+        let s := alloc.vec.Vec.deref segments
+        let i := alloc.vec.Vec.len args
+        let b1 ← ssa.program.bs_create_bin_row_ok s i
+        ok (¬ b1)
     | ssa.PrimOp.NifStart =>
       let s := alloc.vec.Vec.deref dsts
       let s1 := alloc.vec.Vec.deref args

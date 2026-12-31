@@ -39,6 +39,48 @@ def HandlerEdgesOk (f : ssa.SsaFunction) : Prop :=
       (CoreToFullSsa.handlerAt f e).isSome ∧
         ∃ row, f.blocks.val[e.val]? = some row ∧ row.params.val = []
 
+private theorem createBinWithUtf_of_row_ok {α : Type} :
+    ∀ (segs : List ssa.BsSegment) (ops : List α),
+      (∀ s ∈ segs, s.kind = .String →
+        s.bytes.val.length < 2 ^ 32 ∧ (s.bytes.val.length * 8) % max 1 s.unit.val = 0) →
+      ops.length = (segs.filter (fun s => decide (s.kind ≠ .String))).length * 2 →
+      ∃ tsegs tops, CoreToFullSsa.createBinWithUtf segs ops = some (tsegs, tops)
+  | [], [], _, _ => ⟨[], [], rfl⟩
+  | [], _ :: _, _, hlen => by simp at hlen
+  | s :: rest, ops, hstr, hlen => by
+    have hstrRest := fun x hx => hstr x (List.mem_cons_of_mem _ hx)
+    by_cases hk : s.kind = .String
+    · have ⟨h1, h2⟩ := hstr s List.mem_cons_self hk
+      have hlen' : ops.length = (rest.filter (fun x => decide (x.kind ≠ .String))).length * 2 := by
+        simpa [hk] using hlen
+      obtain ⟨tsegs, tops, htail⟩ := createBinWithUtf_of_row_ok rest ops hstrRest hlen'
+      have hseg : ∃ op, CoreToFullSsa.createBinSegment s = some op := by
+        obtain ⟨k, u, f, bs⟩ := s
+        simp only at hk h1 h2
+        subst hk
+        exact ⟨_, by simp [CoreToFullSsa.createBinSegment, h1, h2]⟩
+      obtain ⟨op, hop⟩ := hseg
+      exact ⟨op :: tsegs, tops, by simp [LiftBitCreateRows.with_utf_string hk, hop, htail]⟩
+    · have hlen' : ops.length = ((rest.filter (fun x => decide (x.kind ≠ .String))).length + 1) * 2 := by
+        simpa [hk] using hlen
+      match ops with
+      | [] => simp at hlen'
+      | [_] => simp at hlen'
+      | x :: y :: more =>
+        have hmore : more.length = (rest.filter (fun s => decide (s.kind ≠ .String))).length * 2 := by
+          simp at hlen'; omega
+        obtain ⟨tsegs, tops, htail⟩ := createBinWithUtf_of_row_ok rest more hstrRest hmore
+        cases hutf : CoreToFullSsa.utfBinSegment s with
+        | some op =>
+          exact ⟨op :: tsegs, x :: tops, by simp [LiftBitCreateRows.with_utf_point hutf, htail]⟩
+        | none =>
+          have hseg : ∃ op, CoreToFullSsa.createBinSegment s = some op := by
+            obtain ⟨k, u, f, bs⟩ := s
+            cases k <;> simp_all [CoreToFullSsa.utfBinSegment, CoreToFullSsa.createBinSegment]
+          obtain ⟨op, hop⟩ := hseg
+          exact ⟨op :: tsegs, x :: y :: tops,
+            by simp [LiftBitCreateRows.with_utf_sized hk hutf hop, htail]⟩
+
 private theorem vec_eq_new_of_val_nil {α} {v : alloc.vec.Vec α} (h : v.val = []) :
     v = alloc.vec.Vec.new α := by
   apply alloc.vec.Vec.ext
@@ -105,7 +147,8 @@ theorem narrowFunction_of_rows {link : CoreToFullSsa.Link} {f : ssa.SsaFunction}
           CoreToFullSsa.TestRow f (.Prim d op args exc) ∨
           CoreToFullSsa.MapOp op exc ∨
           (exc = none ∧ op = .GetException ∧ args.val = [] ∧ d.val.length = 3) ∨
-          (op = .ReRaise ∧ d.val = [] ∧ args.val.length = 2))
+          (op = .ReRaise ∧ d.val = [] ∧ args.val.length = 2) ∨
+          (exc = none ∧ ∃ u segs, op = .BsCreateBin u segs ∧ Narrow.BsCreateBinRowOk segs.val args.val.length))
     (cmps : ∀ b ∈ f.blocks.val, ∀ dsts k args,
       ssa.SsaInstr.Prim dsts (.Cmp k) args none ∈ b.instrs.val →
       ∃ d, dsts.val = [d] ∧ f.val_types.val[d.val]? = some .Bool)
@@ -119,7 +162,7 @@ theorem narrowFunction_of_rows {link : CoreToFullSsa.Link} {f : ssa.SsaFunction}
     cases ins
     case Prim d op args exc =>
       rcases prims b member d op args exc inside with
-        query | ⟨⟨k, rfl⟩, rfl⟩ | test | map | ⟨rfl, rfl, hargs, _⟩ | ⟨rfl, _, _⟩
+        query | ⟨⟨k, rfl⟩, rfl⟩ | test | map | ⟨rfl, rfl, hargs, _⟩ | ⟨rfl, _, _⟩ | ⟨rfl, u, segs, rfl, hok⟩
       · exact .inr (.inl query)
       · obtain ⟨dd, hd, ty⟩ := cmps b member d k args inside
         exact .inr (.inr (.inl (by simp [CoreToFullSsa.CmpRow, CoreToFullSsa.boxedFor, hd, ty])))
@@ -142,6 +185,8 @@ theorem narrowFunction_of_rows {link : CoreToFullSsa.Link} {f : ssa.SsaFunction}
         | some e =>
           obtain ⟨hH, row, hrow, hparams⟩ := handlers b member _ inside e trivial rfl
           exact .inr ⟨e, row, rfl, hrow, hparams, hH⟩
+      · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨d, u, segs, args, rfl, fun ops hops =>
+          createBinWithUtf_of_row_ok segs.val ops hok.1 (hops.trans hok.2)⟩)))))))))
     case MakeCons d head tail => exact .inr (.inr (.inr (.inl trivial)))
     case ConstSmall d n => exact .inl ⟨typed b member d n inside, fun _ h => by simp [ssa.verify.instr_edge] at h⟩
     case ConstLiteral d id => exact .inl ⟨literals b member d id inside, fun _ h => by simp [ssa.verify.instr_edge] at h⟩
@@ -169,7 +214,7 @@ theorem narrowFunction_of_rows {link : CoreToFullSsa.Link} {f : ssa.SsaFunction}
             call_control_of_ref (ordinary := .CallBif d m n args none) trivial trivial⟩)))))))
         · have noH : CoreToFullSsa.handlerAt f e = none := by
             cases h : CoreToFullSsa.handlerAt f e <;> simp_all
-          refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨noH, ?_⟩))))))))
+          refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨noH, ?_⟩)))))))))
           obtain ⟨k, atK⟩ := List.getElem?_of_mem member
           have kIn := (List.getElem?_eq_some_iff.mp atK).1
           obtain ⟨j, jIn, atJ⟩ := List.getElem_of_mem inside

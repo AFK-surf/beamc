@@ -1,6 +1,7 @@
 import BeamcProofs.Sim.BeamToSsa.LiftF0ExtLink
 import BeamcProofs.Sim.BeamToSsa.LiftProjectExt
 import BeamcProofs.Sim.BeamToSsa.LiftBifFailure
+import BeamcProofs.Top.LiftBitCreateRows
 import Batteries.Tactic.OpenPrivate
 
 /-!
@@ -59,7 +60,10 @@ def NarrowInstr (link : CoreToFullSsa.Link) (f : ssa.SsaFunction) (i : ssa.SsaIn
     (CoreToFullSsa.handlerAt f e).isSome ∧
     ∀ base entry, ∃ call, CoreToFullSsa.instr f base entry ordinary link = some (.control call)) ∨
   MapRow f i ∨
-  BifFailRow f i
+  BifFailRow f i ∨
+  (∃ dsts unit segs args, i = .Prim dsts (.BsCreateBin unit segs) args none ∧
+    ∀ ops : List FullSsa.Operand, ops.length = args.val.length →
+      ∃ tsegs tops, CoreToFullSsa.createBinWithUtf segs.val ops = some (tsegs, tops))
 
 /-- A terminator accepted by both `CoreToFullSsa.termBlockExt` and `LiftSsaExt.termBlock`. -/
 def NarrowTerm (link : CoreToFullSsa.Link) (f : ssa.SsaFunction) (t : ssa.SsaTerm) : Prop :=
@@ -86,7 +90,7 @@ theorem narrowInstr_of_refInstrNif {link : CoreToFullSsa.Link} {f : ssa.SsaFunct
     | CallBif dst m n args exc =>
       cases exc with
       | none => exact bf.elim
-      | some e => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨noHandler e, bf⟩))))))))
+      | some e => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨noHandler e, bf⟩)))))))))
     | _ => exact bf.elim
 
 /-- Every `RefFunctionNif` function (necessarily handler-free) is a `NarrowFunction`. -/
@@ -131,7 +135,8 @@ theorem narrow_instr_some {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {
     (CoreToFullSsa.instrExt names f base entry i link resume).isSome ∧
       (LiftSsaExt.instr names f base entry i link).isSome := by
   rcases ok with ⟨ref, _⟩ | query | cmp | cons | test | ⟨dsts, rfl⟩ |
-      ⟨dsts, args, fail, rfl, failOk⟩ | ⟨ordinary, e, isCall, isHandler, hasCall⟩ | mp | bf
+      ⟨dsts, args, fail, rfl, failOk⟩ | ⟨ordinary, e, isCall, isHandler, hasCall⟩ | mp | bf |
+      ⟨dsts, unit, segs, args, rfl, valid⟩
   · obtain ⟨r, hr, gr⟩ := ref_pair_of_edge (names := names) (base := base) (entry := entry)
       (resume := resume) ref
     exact ⟨by rw [hr]; rfl, by rw [gr]; rfl⟩
@@ -222,6 +227,26 @@ theorem narrow_instr_some {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {
         · rw [LiftBifFailure.instrExt_callBif_failure notH found empty]; rfl
         · rw [LiftBifFailure.instr_callBif_failure notH found empty]; rfl
     | _ => exact bf.elim
+  · obtain ⟨tsegs, tops, hsplit⟩ := valid (args.val.map (CoreToFullSsa.operand entry)) (by simp)
+    have hprim : ∀ ctx, CoreToFullSsa.primitiveWithOperands ctx (.BsCreateBin unit segs)
+        (args.val.map (CoreToFullSsa.operand entry)) = some (.reference (.bsCreateBin tsegs), tops) := by
+      intro ctx
+      unfold CoreToFullSsa.primitiveWithOperands
+      simp only [CoreToFullSsa.primExt]
+      cases plain : segs.val.mapM CoreToFullSsa.createBinSegment with
+      | none => simp [hsplit]
+      | some bin =>
+        obtain ⟨rfl, rfl⟩ := LiftBitCreateRows.with_utf_plain segs.val _ plain hsplit
+        rfl
+    have hprimL : LiftSsaExt.primitiveWithOperands names (.BsCreateBin unit segs)
+        (args.val.map (CoreToFullSsa.operand entry)) = some (.reference (.bsCreateBin tsegs), tops) :=
+      LiftBitCreateRows.create_operands names unit hsplit
+    constructor
+    · simp [CoreToFullSsa.instrExt, CoreToFullSsa.callEdge, CoreToFullSsa.instr, CoreToFullSsa.prim,
+        hprim, CoreToFullSsa.rawFailure, CoreToFullSsa.primitiveBlock,
+        CoreToFullSsa.lowerPrimitive, continuation]
+    · simp [LiftSsaExt.instr, LiftSsaExt.callEdge, CoreToFullSsa.instr, CoreToFullSsa.prim,
+        hprimL, LiftSsaExt.rawFailure, primitiveBlock, continuation]
 
 /-- Both `bodyExt` and `mapM LiftSsaExt.instr` succeed on a list of `NarrowInstr` rows. -/
 theorem narrow_body_some {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
