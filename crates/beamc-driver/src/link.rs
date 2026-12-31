@@ -367,11 +367,6 @@ fn make_command<T>(
             if target.os() == OperatingSystem::MacOs {
                 cmd.arg("-mmacosx-version-min=11.0");
             }
-            if target.os() == OperatingSystem::OpenBsd {
-                // Foreign clang needs the target's compiler-rt builtins.
-                // The CRT files and libraries are handled by direct LLD by default.
-                cmd.arg("-pie");
-            }
             driver_sysroot(&mut cmd, target, sysroot);
             (cmd, false)
         }
@@ -460,6 +455,7 @@ fn make_command<T>(
         }
         OperatingSystem::OpenBsd if !direct => {
             cmd.args([
+                "-pie",
                 "-lpthread",
                 "-lm",
                 "-lc++abi",
@@ -1779,6 +1775,9 @@ mod tests {
                     OperatingSystem::Linux | OperatingSystem::OpenBsd => {
                         assert!(args.contains(&"-Wl,--export-dynamic-symbol=enif_*"));
                         assert_eq!(args.contains(&"-fuse-ld=lld"), target.is_linux());
+                        if target.os() == OperatingSystem::OpenBsd {
+                            assert!(args.contains(&"-pie"));
+                        }
                     }
                     OperatingSystem::MacOs => {
                         assert!(args.contains(&"-Wl,-exported_symbol,_enif_*"));

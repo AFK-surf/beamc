@@ -34,6 +34,10 @@ for target do
         fi
         RUSTC_BOOTSTRAP=${RUSTC_BOOTSTRAP:-1} \
             cargo build --locked --profile runtime --lib -p beamrt-static --target "$triple" "${std[@]}"
+        bash scripts/openbsd-privatize-futex.sh apply \
+            "$triple" \
+            "$target_dir/$triple/runtime/libbeamrt.a" \
+            "$target_dir/$triple/runtime/deps"
     else
         cargo build --locked --profile runtime --lib -p beamrt-static --target "$triple"
     fi

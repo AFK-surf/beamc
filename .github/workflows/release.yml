@@ -352,6 +352,9 @@ jobs:
           cp "target/${{ matrix.triple }}/release/beamc" "${STAGE}/bin/beamc"
           cp "target/${{ matrix.triple }}/runtime/libbeamrt.a" "${STAGE}/lib/beamc/${{ matrix.target }}/libbeamrt.a"
           bash scripts/release-package.sh strip-bitcode "${STAGE}/lib/beamc/${{ matrix.target }}/libbeamrt.a"
+          if [[ "${{ matrix.cross_openbsd }}" == "true" ]]; then
+            bash scripts/openbsd-privatize-futex.sh verify "${STAGE}/lib/beamc/${{ matrix.target }}/libbeamrt.a"
+          fi
           if [ -n "${CERTIFIED_RUNTIME_SHA256:-}" ]; then
             # The shipped archive is the one whose SHA-256 beamc carries.
             echo "${CERTIFIED_RUNTIME_SHA256}  ${STAGE}/lib/beamc/${{ matrix.target }}/libbeamrt.a" | sha256sum -c -
