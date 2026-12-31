@@ -143,7 +143,10 @@ theorem noFail_arith {P : WProg World} {g q0 : Nat} {s : MachEv.State World} {sy
   · have hq : q.val = q0 := by omega
     rw [hq, hat] at hopR
     cases hopR
-    rcases hrc with ⟨_, _, -, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> (cases h; rcases hsym with h' | h' <;> cases h')
+    rcases hrc with ⟨_, _, -, h⟩ | ⟨_, h⟩ | ⟨_, h⟩
+    · cases h
+    · cases h; rcases hs with h' | h' <;> cases h'
+    · cases h; rcases hs with h' | h' <;> cases h'
   obtain ⟨im', k, hcmp, ⟨i1, h1, h2⟩, exc⟩ := K.cmp
   have hq : q.val = q0 := by omega
   have hat' : (P.W s.func).mf.ops.val[q.val]? = some (.CallRt sym n0) := by rwa [hq]
