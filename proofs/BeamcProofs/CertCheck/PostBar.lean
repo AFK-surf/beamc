@@ -951,7 +951,7 @@ theorem clear_defs_keeps_outside {v : Slice (BeamcCore.Opt.ssa.ValId × Std.U32)
     dsimp only at step
     by_cases hlt : d1 < Slice.len v
     · rw [if_pos hlt] at step
-      rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨⟨vi, _⟩, hidx, step⟩ := step
+      rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨⟨vi, snd1⟩, hidx, step⟩ := step
       obtain ⟨hdlt, hveq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hidx
       change (do
         let u ← lift (UScalar.cast .Usize vi)
@@ -995,7 +995,7 @@ theorem clear_defs_keeps_outside {v : Slice (BeamcCore.Opt.ssa.ValId × Std.U32)
         have hne : u.val ≠ w := by
           rw [hu_eq]
           have hmem : v.val[d1.val] ∈ v.val := List.getElem_mem hdlt
-          have hveq' : _ = v.val[d1.val] := by simpa using hveq
+          have hveq' : (vi, snd1) = v.val[d1.val] := by simpa using hveq
           exact hw _ (hveq' ▸ hmem)
         have ⟨he0, hr0⟩ := hP w hw
         exact ⟨by dsimp only; rw [hback ssa_sym.sym.NONE, List.getElem?_set_ne hne, he0],
@@ -1006,7 +1006,7 @@ theorem clear_defs_keeps_outside {v : Slice (BeamcCore.Opt.ssa.ValId × Std.U32)
         have hne : u.val ≠ w := by
           rw [hu_eq]
           have hmem : v.val[d1.val] ∈ v.val := List.getElem_mem hdlt
-          have hveq' : _ = v.val[d1.val] := by simpa using hveq
+          have hveq' : (vi, snd1) = v.val[d1.val] := by simpa using hveq
           exact hw _ (hveq' ▸ hmem)
         have ⟨he0, hr0⟩ := hP w hw
         exact ⟨by dsimp only; rw [hback ssa_sym.sym.NONE, List.getElem?_set_ne hne, he0], hr0⟩
