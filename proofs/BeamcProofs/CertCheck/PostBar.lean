@@ -970,6 +970,15 @@ theorem clear_defs_keeps_outside {v : Slice (BeamcCore.Opt.ssa.ValId × Std.U32)
         have := Result.ok_injective hu; subst this; exact BeamcProofs.Ssa.cast_usize vi
       rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨⟨_, back⟩, hbm, step⟩ := step
       obtain ⟨-, hback⟩ := BeamcProofs.CertCheck.SubstMemo.vec_index_mut_ok hbm
+      change (do
+        let (v, v1) ←
+          if u < alloc.vec.Vec.len p1.readable then do
+            let (_, index_mut_back1) ←
+              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool) p1.readable u
+            ok (back ssa_sym.sym.NONE, index_mut_back1 false)
+          else ok (back ssa_sym.sym.NONE, p1.readable)
+        let d1 ← d1 + 1#usize
+        ok (ControlFlow.cont ({ p1 with env := v, readable := v1 }, d1))) = ok (ControlFlow.cont (p2, d2)) at step
       rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨⟨v', v1'⟩, hif, step⟩ := step
       rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
       have heq := ControlFlow.cont.inj (Result.ok_injective step)
