@@ -583,19 +583,20 @@ theorem path_loop1_walk {fi : BeamcCore.Opt.ssa.FuncId} {i i1 : Std.U32} {i2 : S
     {v2 : alloc.vec.Vec BeamcCore.Opt.ssa.SsaBlock} {v3 : alloc.vec.Vec BeamcCore.Opt.ssa.ValType}
     {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {seg : opt_verify.seg.Segment}
     {bar_cont : alloc.vec.Vec (Std.U32 × Std.Usize × Std.Usize)}
+    {smf_allow : alloc.vec.Vec Bool}
     {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {w : Std.U64} {st : certcheck_mach.MState}
     {ps : certcheck_mach.path_check.P} {cur : certcheck_mach.Cursor}
     {ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {w' : Std.U64} {pc' : BeamcCore.Opt.opt_verify.cut.PathCert}
     {st' : certcheck_mach.MState} {ps' : certcheck_mach.path_check.P}
     {cur' : certcheck_mach.Cursor} {tend : Option opt_verify.seg.SegEnd}
     (h : certcheck_mach.path_check.path_loop1 ar fi i i1 i2 cc v v1 v2 v3 w pc seg st
-        opt_verify.VALID ps bar_cont cur none true =
+        opt_verify.VALID ps bar_cont smf_allow cur none true =
       ok (ar', w', pc', st', opt_verify.VALID, ps', cur', tend)) :
     ∃ n stp e, tend = some e ∧
       WalkRun seg (alloc.vec.Vec.deref pc.g_arms)
         { id := fi, mod_atom := i, fun_atom := i1, arity := i2, conv := cc,
           param_types := v, ret_types := v1, blocks := v2, val_types := v3 }
-        (alloc.vec.Vec.deref bar_cont)
+        (alloc.vec.Vec.deref bar_cont) (alloc.vec.Vec.deref smf_allow)
         (ar, st, cur, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps n
         (ar', st', cur', certcheck_mach.Ev.End stp e, false) ps' := by
   let x0 : BeamcProofs.RouteB.Checker.Walk.WState :=
@@ -603,7 +604,7 @@ theorem path_loop1_walk {fi : BeamcCore.Opt.ssa.FuncId} {i i1 : Std.U32} {i2 : S
   let fn : BeamcCore.Opt.ssa.SsaFunction :=
     { id := fi, mod_atom := i, fun_atom := i1, arity := i2, conv := cc,
       param_types := v, ret_types := v1, blocks := v2, val_types := v3 }
-  let W := WalkRun seg (alloc.vec.Vec.deref pc.g_arms) fn (alloc.vec.Vec.deref bar_cont) x0 ps
+  let W := WalkRun seg (alloc.vec.Vec.deref pc.g_arms) fn (alloc.vec.Vec.deref bar_cont) (alloc.vec.Vec.deref smf_allow) x0 ps
   unfold certcheck_mach.path_check.path_loop1 at h
   refine loop_success _
     (fun x => x.2.2.2.1 = opt_verify.VALID → ∃ n,
@@ -691,10 +692,11 @@ theorem path_loop1_walk {fi : BeamcCore.Opt.ssa.FuncId} {i i1 : Std.U32} {i2 : S
 theorem WalkRun.zero {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     {f : BeamcCore.Opt.ssa.SsaFunction}
     {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {smf_allow : Slice Bool}
     {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {ps : certcheck_mach.path_check.P}
-    (h : WalkRun s choices f bar_cont x0 ps0 0 y ps) (h0 : x0.2.2.2.2 = true) : y = x0 ∧ ps = ps0 := by
-  suffices H : ∀ n y ps, WalkRun s choices f bar_cont x0 ps0 n y ps → n = 0 → y = x0 ∧ ps = ps0 from
+    (h : WalkRun s choices f bar_cont smf_allow x0 ps0 0 y ps) (h0 : x0.2.2.2.2 = true) : y = x0 ∧ ps = ps0 := by
+  suffices H : ∀ n y ps, WalkRun s choices f bar_cont smf_allow x0 ps0 n y ps → n = 0 → y = x0 ∧ ps = ps0 from
     H 0 y ps h rfl
   intro n y ps h
   induction h with
@@ -939,9 +941,10 @@ theorem tgt_event_keep {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.
 theorem WalkRun.keep {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     {f : BeamcCore.Opt.ssa.SsaFunction}
     {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {smf_allow : Slice Bool}
     {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P} {n : Nat}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {ps : certcheck_mach.path_check.P}
-    (h : WalkRun s choices f bar_cont x0 ps0 n y ps) :
+    (h : WalkRun s choices f bar_cont smf_allow x0 ps0 n y ps) :
     ps.env = ps0.env ∧ ps.readable = ps0.readable ∧ ps.next_pair = ps0.next_pair ∧ ps.decided = ps0.decided := by
   induction h with
   | refl => exact ⟨rfl, rfl, rfl, rfl⟩
