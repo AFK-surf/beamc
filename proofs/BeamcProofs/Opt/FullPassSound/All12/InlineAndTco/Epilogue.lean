@@ -21,9 +21,9 @@ private theorem endRoundWithoutSpecs (run : opt.OptRun) (round : U32)
     opt.opt_end_round run round = ok run := by
   have outside : ¬(0#usize : Usize) < run.specs.len := by scalar_tac
   have emptyLoop :
-      opt.opt_end_round_skipping_loop run.p run.fx run.st run.origin run.specs run.no_spec
+      opt.opt_end_round_skipping_loop run.p run.fx run.st run.specs run.no_spec
           emptyKeep (alloc.vec.Vec.new _) 0#usize =
-        ok (run.p, run.fx, run.st, run.origin, run.no_spec, alloc.vec.Vec.new _) := by
+        ok (run.p, run.fx, run.st, run.no_spec, alloc.vec.Vec.new _) := by
     unfold opt.opt_end_round_skipping_loop
     rw [loop.eq_1]
     simp only [opt.opt_end_round_skipping_loop.body, ite_eq_right outside, bind_ok]
@@ -32,14 +32,13 @@ private theorem endRoundWithoutSpecs (run : opt.OptRun) (round : U32)
     simp only [opt.opt_end_round_skipping, redirect, bind_ok]
     change (if round = 0#u32 then
       Aeneas.Std.bind
-        (opt.opt_end_round_skipping_loop run.p run.fx run.st run.origin run.specs run.no_spec
+        (opt.opt_end_round_skipping_loop run.p run.fx run.st run.specs run.no_spec
           emptyKeep (alloc.vec.Vec.new _) 0#usize)
-        (fun (p, facts, stats, origin, noSpec, given) =>
+        (fun (p, facts, stats, noSpec, given) =>
           ok (given, { run with
             p := p
             fx := facts
             st := stats
-            origin := origin
             no_spec := noSpec }))
       else ok (alloc.vec.Vec.new _, run)) = _
     rw [emptyLoop, bind_ok]

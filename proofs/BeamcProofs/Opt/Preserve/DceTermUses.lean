@@ -35,7 +35,7 @@ theorem tu_extend_ok (v : alloc.vec.Vec ssa.ValId) (s : Slice ssa.ValId)
 
 theorem tu_push_all_ok (s : Slice ssa.ValId) (out : alloc.vec.Vec ssa.ValId)
     (h : out.val.length + s.val.length ≤ Usize.max) :
-    ∃ r, opt.ir.push_all s out = ok r ∧ r.val = out.val ++ s.val := by
+    ∃ r, opt.ir.push_all out s = ok r ∧ r.val = out.val ++ s.val := by
   obtain ⟨r, hr, hv⟩ := push_all_suffix s out 0#usize (by simpa using h)
   exact ⟨r, hr, by simpa using hv⟩
 
@@ -260,7 +260,7 @@ theorem verify_term_uses_ok (t : ssa.SsaTerm)
   | Return a | Jump _ a | TailCallDirect _ a | TailCallBif _ _ a =>
     simp only [verifierTerminatorUses] at hl ⊢
     obtain ⟨w, hw, hwv⟩ := tu_extend_ok (alloc.vec.Vec.new ssa.ValId) a.deref (by simp)
-    exact ⟨w, by simp only [ssa.verify.term_uses]; exact hw, by rw [hwv]; simp⟩
+    exact ⟨w, by simp only [ssa.verify.term_uses, ssa.verify.extend_vals]; exact hw, by rw [hwv]; simp⟩
   | Raise _ r =>
     obtain ⟨w, hw, hwv⟩ := tu_push_ok (alloc.vec.Vec.new ssa.ValId) r (by simp; omega)
     exact ⟨w, by simp only [ssa.verify.term_uses]; exact hw, by simpa [verifierTerminatorUses] using hwv⟩
@@ -270,7 +270,7 @@ theorem verify_term_uses_ok (t : ssa.SsaTerm)
     obtain ⟨w2, hw2, hw2v⟩ := tu_extend_ok w1 ys.deref (by simp [hw1v]; omega)
     obtain ⟨w3, hw3, hw3v⟩ := tu_extend_ok w2 ns.deref (by simp [hw2v, hw1v]; omega)
     refine ⟨w3, ?_, by simp [hw3v, hw2v, hw1v]⟩
-    simp only [ssa.verify.term_uses]
+    simp only [ssa.verify.term_uses, ssa.verify.extend_vals]
     simp [hw1, hw2, hw3]
   | TailCallApply m fn a =>
     simp only [verifierTerminatorUses, List.length_cons] at hl ⊢
@@ -278,14 +278,14 @@ theorem verify_term_uses_ok (t : ssa.SsaTerm)
     obtain ⟨w2, hw2, hw2v⟩ := tu_push_ok w1 fn (by simp [hw1v]; omega)
     obtain ⟨w3, hw3, hw3v⟩ := tu_extend_ok w2 a.deref (by simp [hw2v, hw1v]; omega)
     refine ⟨w3, ?_, by simp [hw3v, hw2v, hw1v]⟩
-    simp only [ssa.verify.term_uses]
+    simp only [ssa.verify.term_uses, ssa.verify.extend_vals]
     simp [hw1, hw2, hw3]
   | TailCallFun fn a =>
     simp only [verifierTerminatorUses, List.length_cons] at hl ⊢
     obtain ⟨w1, hw1, hw1v⟩ := tu_push_ok (alloc.vec.Vec.new ssa.ValId) fn (by simp; omega)
     obtain ⟨w2, hw2, hw2v⟩ := tu_extend_ok w1 a.deref (by simp [hw1v]; omega)
     refine ⟨w2, ?_, by simp [hw2v, hw1v]⟩
-    simp only [ssa.verify.term_uses]
+    simp only [ssa.verify.term_uses, ssa.verify.extend_vals]
     simp [hw1, hw2]
 
 /-- The optimizer's enumeration succeeds with the same list when it fits. -/
@@ -488,7 +488,7 @@ theorem dce_term_uses_key {f g : ssa.SsaFunction} (sel : Selection f g)
   obtain ⟨arms, ran⟩ := in_edges_term_arms fit sel.incoming _ (List.getElem_mem hb)
   rw [htf] at ran
   have ne : opt.ir.ARM_ELSE ≠ opt.ir.ARM_THEN := by
-    unfold opt.ir.ARM_ELSE opt.ir.ARM_THEN; decide
+    unfold opt.ir.ARM_ELSE opt.ir.ARM_THEN ssa.TERM_ARM_ELSE ssa.TERM_ARM_THEN; decide
   cases tf <;> cases tg <;> simp only [termShapeAll, reduceCtorEq] at hshape
   case Switch.Switch v k cs d da v' k' cs' d' da' =>
     rw [ssa.SsaTerm.Switch.injEq] at hshape

@@ -19,7 +19,7 @@ open BeamcProofs.Ssa (bind_eq_ok deref_val)
 
 private theorem optimizer_append {before args after : alloc.vec.Vec ssa.ValId}
     (verified : alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone before args.deref = ok after) :
-    opt.ir.push_all args.deref before = ok after := by
+    opt.ir.push_all before args.deref = ok after := by
   have exact := VerifyBounds.extend_val _ _ verified
   have fits := after.slice.property
   change after.val.length ≤ Usize.max at fits

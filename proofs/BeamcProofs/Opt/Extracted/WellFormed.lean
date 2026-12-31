@@ -167,28 +167,30 @@ theorem block_typing {p : ssa.SsaProgram} {f : ssa.SsaFunction} {fid : U32}
     {block : ssa.SsaBlock} {index : Usize}
     (accepted : opt.wf.check_block p f fid block index = ok (.Ok ())) :
     BlockTyping p f fid block index := by
-  simp only [opt.wf.check_block, lift, bind_ok] at accepted
+  simp only [opt.wf.check_block, ssa.block_id_matches_index, lift, bind_ok] at accepted
   split at accepted
-  · simp [bind_eq_ok] at accepted
   · rename_i id
     obtain ⟨result, checked, accepted⟩ := (bind_eq_ok _ _ _).mp accepted
     cases result with
     | Ok acceptedInstructions =>
       cases acceptedInstructions
       simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at accepted
-      refine ⟨by simpa using id, fun i instr found => instructions_checked checked i instr ?_, accepted⟩
+      refine ⟨by
+          have eq : UScalar.cast .Usize block.id = index := by simpa using id
+          simpa using congrArg UScalar.val eq,
+        fun i instr found => instructions_checked checked i instr ?_, accepted⟩
       simpa using found
     | Err error =>
       simp [core.result.Result.Insts.CoreOpsTry.branch,
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at accepted
+  · simp [bind_eq_ok] at accepted
 
 /-- The arenas and the actual dominance scan used on acceptance of a function. -/
 structure FunctionChecks (p : ssa.SsaProgram) (index : Usize) (f : ssa.SsaFunction) : Prop where
   id : f.id = UScalar.cast .U32 index
   entry : ∃ entry, f.blocks.val[0]? = some entry ∧
     entry.params.val.length = f.param_types.val.length ∧
-    opt.wf.Ctx.want_types { p, f, fid := f.id } (alloc.vec.Vec.deref entry.params)
-      (alloc.vec.Vec.deref f.param_types) (toStr "entry param type mismatch") = ok (.Ok ())
+    ssa.check_entry_param_types f = ok 0#u8
   blocks : ∀ (i : Usize) block, f.blocks.val[i.val]? = some block →
     BlockTyping p f f.id block i
   definitions : ∃ defs cfg endIndex,
@@ -214,55 +216,69 @@ theorem function_checks {p : ssa.SsaProgram} {index : Usize}
   · simp [bind_eq_ok] at accepted
   rename_i different
   have id : f.id = UScalar.cast .U32 index := UScalar.eq_of_val_eq (by simpa using different)
-  obtain ⟨empty, _, accepted⟩ := (bind_eq_ok _ _ _).mp accepted
-  cases empty
-  swap
-  · simp [bind_eq_ok] at accepted
-  simp only [Bool.false_eq_true, ite_false] at accepted
-  obtain ⟨entry, readEntry, accepted⟩ := (bind_eq_ok _ _ _).mp accepted
-  have ⟨hasEntry, entryValue⟩ := vidx_ok _ _ _ readEntry
+  obtain ⟨entryCode, entryOk, accepted⟩ := (bind_eq_ok _ _ _).mp accepted
   split at accepted
-  · simp [bind_eq_ok] at accepted
-  rename_i arity
-  have count : entry.params.val.length = f.param_types.val.length := by simpa using arity
-  obtain ⟨types, typed, accepted⟩ := (bind_eq_ok _ _ _).mp accepted
-  cases types with
-  | Err error =>
-    simp [core.result.Result.Insts.CoreOpsTry.branch,
-      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at accepted
-  | Ok checkedEntry =>
-    cases checkedEntry
-    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at accepted
-    obtain ⟨blocks, checked, accepted⟩ := (bind_eq_ok _ _ _).mp accepted
-    cases blocks with
-    | Err error =>
-      simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at accepted
-    | Ok checkedBlocks =>
-      cases checkedBlocks
-      simp only [bind_ok] at accepted
-      obtain ⟨defs, definitionSites, accepted⟩ := (bind_eq_ok _ _ _).mp accepted
-      split at accepted
-      · simp [bind_eq_ok] at accepted
-      rename_i defsCount
-      obtain ⟨endIndex, scanned, accepted⟩ := (bind_eq_ok _ _ _).mp accepted
-      split at accepted
-      · simp [bind_eq_ok] at accepted
-      rename_i allScanned
-      obtain ⟨cfg, built, accepted⟩ := (bind_eq_ok _ _ _).mp accepted
-      obtain ⟨issue, dominated, accepted⟩ := (bind_eq_ok _ _ _).mp accepted
-      cases issue with
-      | Instruction => simp [bind_eq_ok] at accepted
-      | Terminator => simp [bind_eq_ok] at accepted
-      | None =>
-        refine ⟨id, ⟨entry, ?_, count, ?_⟩, ?_, ⟨defs, cfg, endIndex, definitionSites,
-          by simpa using defsCount, scanned, by simpa using allScanned, built, dominated⟩,
-          ⟨cfg, built, ?_⟩⟩
-        · simpa using (List.getElem?_eq_some_iff.mpr ⟨hasEntry, entryValue.symm⟩)
-        · rwa [id]
-        · intro i block found
-          rw [id]
-          exact block_typing (blocks_checked checked i block found)
-        · rwa [id]
+  · unfold ssa.check_entry_structure at entryOk
+    simp only [alloc.vec.Vec.is_empty, bind_ok] at entryOk
+    split at entryOk
+    · rw [bind_eq_ok] at entryOk
+      obtain ⟨hdr, hhdr, entryOk⟩ := entryOk
+      simp at hhdr; subst hhdr
+      simp [ssa.ENTRY_NO_BLOCKS, ssa.ENTRY_OK] at entryOk
+      exact absurd entryOk (by decide)
+    · rename_i notEmpty
+      have hasEntry : 0 < f.blocks.val.length := by
+        have : f.blocks.val.length ≠ 0 := by simpa using notEmpty
+        omega
+      rw [bind_eq_ok] at entryOk
+      obtain ⟨hdr, hhdr, entryOk⟩ := entryOk
+      rw [bind_eq_ok] at hhdr
+      obtain ⟨entry, readEntry, hhdr⟩ := hhdr
+      obtain ⟨_, entryValue⟩ := vidx_ok _ _ _ readEntry
+      have hhdr0 : hdr = ssa.ENTRY_OK := by
+        split at hhdr
+        · simp at hhdr; subst hhdr
+          simp [ssa.ENTRY_PARAM_ARITY, ssa.ENTRY_OK] at entryOk
+          exact absurd entryOk (by decide)
+        · simp at hhdr; exact hhdr.symm
+      have count : entry.params.val.length = f.param_types.val.length := by
+        split at hhdr
+        · simp at hhdr; subst hhdr; simp [ssa.ENTRY_PARAM_ARITY, ssa.ENTRY_OK] at hhdr0
+        · rename_i arity
+          simp only [bne_iff_ne, ne_eq, not_not] at arity
+          simpa [alloc.vec.Vec.len_val] using congrArg UScalar.val arity
+      simp only [hhdr0, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at entryOk
+      obtain ⟨blocks, checked, accepted⟩ := (bind_eq_ok _ _ _).mp accepted
+      cases blocks with
+      | Err error =>
+        simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at accepted
+      | Ok checkedBlocks =>
+        cases checkedBlocks
+        simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at accepted
+        obtain ⟨defs, definitionSites, accepted⟩ := (bind_eq_ok _ _ _).mp accepted
+        split at accepted
+        · simp [bind_eq_ok] at accepted
+        rename_i defsCount
+        obtain ⟨endIndex, scanned, accepted⟩ := (bind_eq_ok _ _ _).mp accepted
+        split at accepted
+        · simp [bind_eq_ok] at accepted
+        rename_i allScanned
+        obtain ⟨cfg, built, accepted⟩ := (bind_eq_ok _ _ _).mp accepted
+        obtain ⟨issue, dominated, accepted⟩ := (bind_eq_ok _ _ _).mp accepted
+        cases issue with
+        | Instruction => simp [bind_eq_ok] at accepted
+        | Terminator => simp [bind_eq_ok] at accepted
+        | None =>
+          refine ⟨id, ⟨entry, ?_, count, entryOk⟩, ?_, ⟨defs, cfg, endIndex, definitionSites,
+            by simpa using defsCount, scanned, by simpa using allScanned, built, dominated⟩,
+            ⟨cfg, built, ?_⟩⟩
+          · simpa using (List.getElem?_eq_some_iff.mpr ⟨hasEntry, entryValue.symm⟩)
+          · intro i block found
+            rw [id]
+            exact block_typing (blocks_checked checked i block found)
+          · rwa [id]
+  all_goals simp [bind_eq_ok] at accepted
 
 theorem program_function_checks {p : ssa.SsaProgram} {index : Usize} {f : ssa.SsaFunction}
     (accepted : opt.wf.check_program p = ok (.Ok ()))

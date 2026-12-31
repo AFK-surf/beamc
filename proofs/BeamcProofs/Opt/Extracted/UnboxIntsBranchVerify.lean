@@ -87,29 +87,37 @@ private theorem k_vec_idx_mut7' {α : Type} (a0 a1 a2 a3 a4 a5 a6 a7 : α) (l : 
 
 /-! ### 1. `check_header` & `build_segments` -/
 
+theorem intBranchUnbox_check_entry_structure :
+    ssa.check_entry_structure intBranchUnboxFn = ok 0#u8 := by
+  unfold ssa.check_entry_structure ssa.check_entry_param_types ssa.check_entry_param_types_loop
+  simp only [intBranchUnboxFn, k_vec_is_empty_cons, bind_ok, Bool.false_eq_true, ↓reduceIte,
+    ssa.ENTRY_OK, k_vec_idx0, intBranchUnboxBlk0, k_vec_len0,
+    show ((0#usize : Usize) != 0#usize) = false by decide,
+    show ((0#u8 : U8) != 0#u8) = false by decide]
+  rw [loop.eq_1]; simp only [ssa.check_entry_param_types_loop.body,
+    k_vec_idx0, intBranchUnboxBlk0, k_vec_len0, k_slice_len0,
+    show ¬ (0#usize < 0#usize) by decide, ↓reduceIte, bind_ok]
+
 private theorem intBranchUnbox_check_header :
     ssa.verify.check_header intBranchUnboxFn = ok 0#u8 := by
-  unfold ssa.verify.check_header ssa.verify.check_header_loop ssa.verify.check_entry_types
-    ssa.verify.check_entry_types_loop
+  unfold ssa.verify.check_header ssa.has_dense_block_ids ssa.has_dense_block_ids_loop
+  simp only [intBranchUnbox_check_entry_structure]
   simp only [intBranchUnboxFn, k_vec_is_empty_cons, bind_ok, Bool.false_eq_true, ↓reduceIte,
-    ssa.verify.VERIFY_OK]
-  rw [loop.eq_1]; simp only [ssa.verify.check_header_loop.body, k_vec_len3,
-    show (0#usize < 3#usize) by decide, ↓reduceIte, k_vec_idx0, bind_ok, intBranchUnboxBlk0,
-    lift, k_cast_u32_usize 0#u32 0#usize rfl, show ((0#usize : Usize) != 0#usize) = false by decide,
-    Bool.false_eq_true, k_usize_add 0#usize 1#usize 1#usize rfl]
+    ssa.verify.VERIFY_OK, ssa.ENTRY_OK]
+  rw [loop.eq_1]; simp only [ssa.has_dense_block_ids_loop.body, ssa.block_id_matches_index,
+    k_vec_len3, show (0#usize < 3#usize) by decide, ↓reduceIte, k_vec_idx0, bind_ok,
+    intBranchUnboxBlk0, lift, k_cast_u32_usize 0#u32 0#usize rfl, decide_true,
+    k_usize_add 0#usize 1#usize 1#usize rfl]
   rw [loop.eq_1]; simp only [show (1#usize < 3#usize) by decide, ↓reduceIte, k_vec_idx1, bind_ok,
-    intBranchUnboxBlk1, k_cast_u32_usize 1#u32 1#usize rfl,
-    show ((1#usize : Usize) != 1#usize) = false by decide, Bool.false_eq_true,
+    intBranchUnboxBlk1, k_cast_u32_usize 1#u32 1#usize rfl, decide_true,
     k_usize_add 1#usize 1#usize 2#usize rfl]
   rw [loop.eq_1]; simp only [show (2#usize < 3#usize) by decide, ↓reduceIte, k_vec_idx2, bind_ok,
-    intBranchUnboxBlk2, k_cast_u32_usize 2#u32 2#usize rfl,
-    show ((2#usize : Usize) != 2#usize) = false by decide, Bool.false_eq_true,
+    intBranchUnboxBlk2, k_cast_u32_usize 2#u32 2#usize rfl, decide_true,
     k_usize_add 2#usize 1#usize 3#usize rfl]
   rw [loop.eq_1]; simp only [show ¬ (3#usize < 3#usize) by decide, ↓reduceIte, bind_ok,
-    show ((0#u8 : U8) != 0#u8) = false by decide, Bool.false_eq_true, k_vec_len0, k_vec_deref,
-    k_cast_u16_usize 0#u16 0#usize rfl, show ((0#usize : Usize) != 0#usize) = false by decide]
-  rw [loop.eq_1]; simp only [ssa.verify.check_entry_types_loop.body, k_slice_len0,
-    show ¬ (0#usize < 0#usize) by decide, ↓reduceIte, bind_ok]
+    k_vec_len0, k_vec_deref, k_cast_u16_usize 0#u16 0#usize rfl,
+    show ((0#usize : Usize) != 0#usize) = false by decide, Bool.false_eq_true]
+  rfl
 
 def intBranchUnboxSegGraph : ssa.verify.SegGraph := {
   base := alloc.vec.Vec.from [0#u32, 1#u32, 3#u32] (by scalar_tac)
@@ -470,7 +478,7 @@ private theorem intBranchUnbox_collect_defs :
   rw [loop.eq_1]; simp only [show ¬ (3#usize < 3#usize) by decide, ↓reduceIte, bind_ok, k_prod_cases]
   rfl
 
-private theorem intBranchUnbox_dominators :
+theorem intBranchUnbox_dominators :
     ssa.verify.dominators intBranchUnboxSegGraph =
       ok (alloc.vec.Vec.from [0#u32, 0#u32, 1#u32, 0#u32] (by scalar_tac),
           alloc.vec.Vec.from [0#u32, 1#u32, 2#u32, 3#u32] (by scalar_tac)) := by
@@ -676,7 +684,7 @@ private theorem intBranchUnbox_dominators :
   rw [loop.eq_1]; simp only [show ¬ (4#usize < 4#usize) by decide, ↓reduceIte, bind_ok, k_prod_cases]
   rw [loop.eq_1]; simp only [Bool.false_eq_true, ↓reduceIte, bind_ok]
 
-private theorem intBranchUnbox_dom_intervals :
+theorem intBranchUnbox_dom_intervals :
     ssa.verify.dom_intervals (Slice.from [0#u32, 0#u32, 1#u32, 0#u32] (by scalar_tac)) =
       ok (alloc.vec.Vec.from [0#u32, 1#u32, 2#u32, 5#u32] (by scalar_tac),
           alloc.vec.Vec.from [7#u32, 4#u32, 3#u32, 6#u32] (by scalar_tac)) := by
@@ -828,11 +836,11 @@ private theorem intBranchUnbox_check_all_uses :
   have k_slice_len8 : ∀ {α : Type} (a b c d e f g h' : α) (hl),
       Slice.len (Slice.from [a, b, c, d, e, f, g, h'] hl) = 8#usize := fun _ _ _ _ _ _ _ _ _ => rfl
   have hsameBool : ssa.verify.same_type .Bool .Bool = ok true := by
-    unfold ssa.verify.same_type; simp
+    unfold ssa.verify.same_type; simp [ssa.same_val_type]
   have hsameI64 : ssa.verify.same_type .I64 .I64 = ok true := by
-    unfold ssa.verify.same_type; simp
+    unfold ssa.verify.same_type; simp [ssa.same_val_type]
   have hsameTerm : ssa.verify.same_type .Term .Term = ok true := by
-    unfold ssa.verify.same_type; simp
+    unfold ssa.verify.same_type; simp [ssa.same_val_type]
   unfold ssa.verify.check_all_uses ssa.verify.check_all_uses_loop
   simp only [ssa.verify.VERIFY_OK]
   -- blk 0: 3 instrs + Branch 2 1 [0] 2 []
@@ -876,7 +884,7 @@ private theorem intBranchUnbox_check_all_uses :
   -- blk0 term: Branch 2 1 [0] 2 [] (uses [2, 0])
   rw [loop.eq_1]; simp only [show ¬ (3#usize < 3#usize) by decide, ↓reduceIte, bind_ok, k_prod_cases,
     show ((0#u8 : U8) != 0#u8) = false by decide, Bool.false_eq_true, k_vec_idx0,
-    ssa.verify.term_uses, k_vec_push0]
+    ssa.verify.term_uses, ssa.verify.extend_vals, k_vec_push0]
   rw [k_extend_from_slice_valId _ _ _ _ (by simp; scalar_tac), bind_ok,
     k_extend_from_slice_valId _ _ _ _ (by simp; scalar_tac), bind_ok]
   simp only [List.cons_append, List.nil_append, List.append_nil,

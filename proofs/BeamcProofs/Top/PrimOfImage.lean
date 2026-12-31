@@ -791,8 +791,9 @@ private theorem serialize_updateRecord_val {sz : Std.U32} {idxs : alloc.vec.Vec 
   · simp only [Bool.false_eq_true, ↓reduceIte] at h
     obtain ⟨b2, hb2, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨b3, hb3, h⟩ := (bind_eq_ok _ _ _).mp h
+    simp only [ssa.prim_opcode, bind_ok] at h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    refine ⟨rfl, ?_⟩
+    refine ⟨by simp [ssa.PRIM_UPDATE_RECORD], ?_⟩
     unfold encode.put_vec_u32 at hb3
     simp only [lift, bind_ok] at hb3
     obtain ⟨b2', hb2', hb3⟩ := (bind_eq_ok _ _ _).mp hb3
@@ -801,8 +802,9 @@ private theorem serialize_updateRecord_val {sz : Std.U32} {idxs : alloc.vec.Vec 
   · simp only [↓reduceIte] at h
     obtain ⟨b2, hb2, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨b3, hb3, h⟩ := (bind_eq_ok _ _ _).mp h
+    simp only [ssa.prim_opcode, bind_ok] at h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    refine ⟨rfl, ?_⟩
+    refine ⟨by simp [ssa.PRIM_UPDATE_RECORD], ?_⟩
     unfold encode.put_vec_u32 at hb3
     simp only [lift, bind_ok] at hb3
     obtain ⟨b2', hb2', hb3⟩ := (bind_eq_ok _ _ _).mp hb3
@@ -874,13 +876,16 @@ theorem code_verify {po : BeamcCore.Opt.ssa.PrimOp} {v bs : alloc.vec.Vec Std.U8
     (h : encode.serialize_prim po v = ok (c, bs)) : c.val = codeOf po := by
   unfold encode.serialize_prim at h
   cases po
+  case FloatArith fo =>
+    cases fo <;> (
+      obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+      simp only [ssa.prim_opcode, bind_ok, Result.ok.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, _⟩ := h
+      simp [codeOf, global_simps])
   all_goals dsimp only at h
   all_goals
     repeat' first
-      | (simp only [Result.ok.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, _⟩ := h; first
-          | rfl
-          | (simp [codeOf, encode.PRIM_GET_EXCEPTION, encode.PRIM_CATCH_VALUE,
-              encode.PRIM_OP_CORE_ONLY] <;> done))
+      | (simp only [ssa.prim_opcode, bind_ok, Result.ok.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, _⟩ := h; simp [codeOf, global_simps])
       | split at h
       | (obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h)
 
@@ -890,13 +895,16 @@ theorem code_cert {po : BeamcCore.Opt.ssa.PrimOp} {v bs : alloc.vec.Vec Std.U8} 
     (h : BeamcCore.CertCheck.encode.serialize_prim po v = ok (c, bs)) : c.val = codeOf po := by
   unfold BeamcCore.CertCheck.encode.serialize_prim at h
   cases po
+  case FloatArith fo =>
+    cases fo <;> (
+      obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+      simp only [BeamcCore.CertCheck.ssa.prim_opcode, bind_ok, Result.ok.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, _⟩ := h
+      simp [codeOf, global_simps])
   all_goals dsimp only at h
   all_goals
     repeat' first
-      | (simp only [Result.ok.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, _⟩ := h; first
-          | rfl
-          | (simp [codeOf, BeamcCore.CertCheck.encode.PRIM_GET_EXCEPTION, BeamcCore.CertCheck.encode.PRIM_CATCH_VALUE,
-              BeamcCore.CertCheck.encode.PRIM_OP_CORE_ONLY] <;> done))
+      | (simp only [BeamcCore.CertCheck.ssa.prim_opcode, bind_ok, Result.ok.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, _⟩ := h; simp [codeOf, global_simps])
       | split at h
       | (obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h)
 

@@ -618,6 +618,14 @@ extract_mach_verify() {
   fi
 }
 
+# ssa_sym.ssa.type_test_code lives inside ssa_sym, where ssa.type_test_code resolves to itself.
+qualify_type_test_code() {
+  local funs="$1" ns="$2"
+  sed "/^def ssa_sym\.ssa\.type_test_code /,/^$/ s/let i ← ssa\.type_test_code t/let i ← _root_.${ns}.ssa.type_test_code t/" \
+    "$funs" >"$funs.tmp" || return 1
+  mv "$funs.tmp" "$funs"
+}
+
 # The cut checkers (`certcheck::check_ssa` / `check_ssa_work`, `certcheck_mach::path_check::check_mach`,
 # with `certcheck_word`, `certfmt`, `opt_verify::{cut,seg}`), the widening's selection gate.
 # `opt_verify::shape` and `ssa::verify` are the Opt slice's: they are `--opaque` here and
@@ -655,6 +663,7 @@ extract_certcheck() {
   mkdir -p "$generated"
   python3 "$HERE/scripts/project-slice.py" "$raw/BeamcCore/CertCheck" "$HERE/BeamcCore" "$generated" \
     BeamcCore.CertCheck || return 1
+  qualify_type_test_code "$generated/Funs.lean" BeamcCore.CertCheck || return 1
   if [ "$CHECK" -eq 1 ]; then
     diff -u "$dst/Types.lean" "$generated/Types.lean" &&
       diff -u "$dst/Funs.lean" "$generated/Funs.lean"
@@ -1075,8 +1084,9 @@ for s in "${SLICES[@]}"; do
     # The generated equality lives next to ValType.Bool, which shadows Lean's Bool.
     funs="$out/BeamcCore/$dir/Funs.lean"
     sed '/^def ssa\.ValType\.Insts\.CoreCmpPartialEqValType\.eq$/,/^[[:space:]]*let self1/ s/: Result Bool :=/: Result _root_.Bool :=/' \
-      "$funs" >"$funs.tmp"
+      "$funs" >"$funs.tmp" || exit 1
     mv "$funs.tmp" "$funs"
+    qualify_type_test_code "$funs" BeamcCore.Opt || exit 1
   fi
   dst="$HERE/BeamcCore/$dir"
   for tmpl in "$out/BeamcCore/$dir"/FunsExternal_Template.lean "$out/BeamcCore/$dir"/TypesExternal_Template.lean; do

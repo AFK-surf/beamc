@@ -10,7 +10,7 @@ open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.Spec FullMachine
 
 theorem sweep_program (rows : RunResult) : resultProgram rows = (finishLoopRun rows).p := by
-  obtain ⟨a, f, e, l, o, r, fx, st, origin, bad, keys, specs, noSpec, fallback, empty⟩ := rows
+  obtain ⟨a, f, e, l, o, r, fx, st, keys, specs, noSpec, fallback, empty⟩ := rows
   rfl
 
 /-- The successful cleanup scan visits the actual program slots in order. -/
@@ -77,7 +77,7 @@ theorem selected_of_run {run : opt.OptRun} {plan : witness.ProgramWitness}
   obtain ⟨flag, skipRun, ran⟩ := (bind_eq_ok _ _ _).mp ran
   cases flag
   · simp only [Bool.false_eq_true, ite_false] at ran
-    obtain ⟨⟨a, f, e, l, o, r, fx, st, origin, bad, keys, specs, noSpec, fallback, empty⟩,
+    obtain ⟨⟨a, f, e, l, o, r, fx, st, keys, specs, noSpec, fallback, empty⟩,
       swept, ran⟩ := (bind_eq_ok _ _ _).mp ran
     obtain ⟨flagged, flags, ran⟩ := (bind_eq_ok _ _ _).mp ran
     obtain ⟨valid, verified, result⟩ := (bind_eq_ok _ _ _).mp ran

@@ -65,19 +65,18 @@ structure beam.etf.EtfReader where
   pos : Std.Usize
   nodes : alloc.vec.Vec beam.etf.EtfNode
 
-/-- [beamc_core::beam::inflate::BitReader]
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-structure beam.inflate.BitReader where
-  data : Slice Std.U8
+/-- [beamc_core::encode::verify::inflate::Bits]
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+structure encode.verify.inflate.Bits where
   pos : Std.Usize
-  bitbuf : Std.U32
-  bitcnt : Std.U32
+  ok : Bool
+  window : Std.Usize
 
-/-- [beamc_core::beam::inflate::Huffman]
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-structure beam.inflate.Huffman where
-  count : Array Std.U16 16#usize
-  symbol : Array Std.U16 288#usize
+/-- [beamc_core::encode::verify::inflate::Huffman]
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+structure encode.verify.inflate.Huffman where
+  count : alloc.vec.Vec Std.U16
+  symbol : alloc.vec.Vec Std.U16
 
 /-- [beamc_core::beam::BeamArg]
     Source: 'crates/beamc-core/src/beam/mod.rs'

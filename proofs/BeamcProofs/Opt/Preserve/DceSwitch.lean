@@ -41,10 +41,10 @@ theorem caseArm_val {k : Nat} (h : 4 + k < 2 ^ 32) : (caseArm k).val = 4 + k := 
   exact Nat.mod_eq_of_lt hk
 
 theorem arm_default_val : opt.ir.ARM_DEFAULT.val = 3 := by
-  unfold opt.ir.ARM_DEFAULT; rfl
+  simp [opt.ir.ARM_DEFAULT, ssa.TERM_ARM_DEFAULT]
 
 theorem arm_case0_val : opt.ir.ARM_CASE0.val = 4 := by
-  unfold opt.ir.ARM_CASE0; rfl
+  simp [opt.ir.ARM_CASE0, ssa.TERM_ARM_CASE0]
 
 theorem caseArm_ne_default {k : Nat} (h : 4 + k < 2 ^ 32) : caseArm k ≠ opt.ir.ARM_DEFAULT := by
   intro e
@@ -97,7 +97,7 @@ theorem reference_arm_numbers_nodup (term : ssa.SsaTerm) :
     ((referenceArmsAll term).map Prod.fst).Nodup := by
   cases term
   case Jump => simp [referenceArmsAll]
-  case Branch => simp [referenceArmsAll, opt.ir.ARM_THEN, opt.ir.ARM_ELSE]
+  case Branch => simp [referenceArmsAll, opt.ir.ARM_THEN, opt.ir.ARM_ELSE, ssa.TERM_ARM_THEN, ssa.TERM_ARM_ELSE]
   case Switch v kind cs d da =>
     simp only [referenceArmsAll]
     split
@@ -170,13 +170,13 @@ private theorem term_arms_loop_spec {cs : alloc.vec.Vec ssa.SwitchCase}
     · rename_i inside
       have kin : k.val < cs.val.length := by simpa using inside
       rw [bind_eq_ok] at step
+      obtain ⟨sc, hsc, step⟩ := step
+      rw [bind_eq_ok] at step
       obtain ⟨i1, hi1, step⟩ := step
       simp only [lift] at hi1
       cases Result.ok_injective hi1
       rw [bind_eq_ok] at step
       obtain ⟨i2, hadd, step⟩ := step
-      rw [bind_eq_ok] at step
-      obtain ⟨sc, hsc, step⟩ := step
       rw [bind_eq_ok] at step
       obtain ⟨out1, hpush, step⟩ := step
       rw [bind_eq_ok] at step
@@ -189,10 +189,10 @@ private theorem term_arms_loop_spec {cs : alloc.vec.Vec ssa.SwitchCase}
         rw [UScalar.cast_val_eq, UScalarTy.U32_numBits_eq]
         exact Nat.mod_eq_of_lt kfit
       have i2v : i2.val = 4 + k.val := by
-        have := UScalar.add_equiv opt.ir.ARM_CASE0 (UScalar.cast .U32 k)
+        have := UScalar.add_equiv ssa.TERM_ARM_CASE0 (UScalar.cast .U32 k)
         rw [hadd] at this
         simp at this
-        rw [this.2.1, arm_case0_val]
+        rw [this.2.1, show ssa.TERM_ARM_CASE0.val = 4 from by simp [ssa.TERM_ARM_CASE0]]
         first
           | rw [Nat.mod_eq_of_lt (show k.val < 4294967296 by omega)]
           | rw [castv]
@@ -214,17 +214,18 @@ theorem term_arms_all {term : ssa.SsaTerm} {arms : alloc.vec.Vec (U32 × ssa.Blo
   all_goals try (rw [← Result.ok_injective listed]; rfl)
   case Jump =>
     rw [push_ok _ _ _ listed]
-    rfl
+    simp [opt.ir.ARM_JUMP, armEdge]
   case Branch =>
     rw [bind_eq_ok] at listed
     obtain ⟨first, pushedFirst, pushedSecond⟩ := listed
     rw [push_ok _ _ _ pushedSecond, push_ok _ _ _ pushedFirst]
-    rfl
+    simp [opt.ir.ARM_THEN, opt.ir.ARM_ELSE, armEdge]
   case Switch v kind cs d da =>
     rw [bind_eq_ok] at listed
     obtain ⟨first, loopRun, pushed⟩ := listed
     obtain ⟨fits, firstVal⟩ := term_arms_loop_spec rfl loopRun
     rw [if_pos fits, push_ok _ _ _ pushed, firstVal, List.map_append]
+    simp only [opt.ir.ARM_DEFAULT, List.map_cons, List.map_nil, armEdge]
     congr 1
     apply List.ext_getElem?
     intro i
@@ -703,7 +704,7 @@ theorem reference_arm_args_all {term : ssa.SsaTerm} {arm : U32} {dest : ssa.Bloc
     simp [opt.ir.arm_args]
   case Branch =>
     simp [referenceArmsAll] at listed
-    have distinct : opt.ir.ARM_ELSE ≠ opt.ir.ARM_THEN := by simp [opt.ir.ARM_ELSE, opt.ir.ARM_THEN]
+    have distinct : opt.ir.ARM_ELSE ≠ opt.ir.ARM_THEN := by simp [opt.ir.ARM_ELSE, opt.ir.ARM_THEN, ssa.TERM_ARM_ELSE, ssa.TERM_ARM_THEN]
     rcases listed with ⟨rfl, _, rfl⟩ | ⟨rfl, _, rfl⟩
     · simp [opt.ir.arm_args]
     · simp [opt.ir.arm_args, distinct]
@@ -835,7 +836,7 @@ theorem reference_arm_arguments_all {term : ssa.SsaTerm} {arm : U32} {dest : ssa
     simp [armArgumentsAll]
   case Branch =>
     simp [referenceArmsAll] at listed
-    have distinct : opt.ir.ARM_ELSE ≠ opt.ir.ARM_THEN := by simp [opt.ir.ARM_ELSE, opt.ir.ARM_THEN]
+    have distinct : opt.ir.ARM_ELSE ≠ opt.ir.ARM_THEN := by simp [opt.ir.ARM_ELSE, opt.ir.ARM_THEN, ssa.TERM_ARM_ELSE, ssa.TERM_ARM_THEN]
     rcases listed with ⟨rfl, _, rfl⟩ | ⟨rfl, _, rfl⟩
     · simp [armArgumentsAll]
     · simp [armArgumentsAll, distinct]
@@ -880,7 +881,7 @@ private theorem no_arguments_to_filter_sw {before after : ssa.SsaTerm} {selected
   exact (Result.ok_injective run).symm
 
 private theorem yes_ne_no_sw : opt.ir.ARM_THEN ≠ opt.ir.ARM_ELSE := by
-  simp [opt.ir.ARM_THEN, opt.ir.ARM_ELSE]
+  simp [opt.ir.ARM_THEN, opt.ir.ARM_ELSE, ssa.TERM_ARM_THEN, ssa.TERM_ARM_ELSE]
 
 private theorem map_set_same {α β : Type} (f : α → β) (l : List α) (i : Nat) (a : α)
     (hi : i < l.length) (h : f a = f l[i]) : (l.set i a).map f = l.map f := by

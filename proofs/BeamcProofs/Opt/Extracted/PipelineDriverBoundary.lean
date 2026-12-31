@@ -47,8 +47,7 @@ theorem begin_with_facts_result
     obtain ⟨_, _, saved⟩ := (bind_eq_ok _ _ _).mp ran
     cases ok_injective saved
     exact .inl rfl
-  · obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
-    simp only [clone_program, bind_ok] at ran
+  · simp only [clone_program, bind_ok] at ran
     obtain ⟨⟨_, _, _, _, _, fromLoop⟩, loopRun, ran⟩ := (bind_eq_ok _ _ _).mp ran
     have same := begin_loop_preserves_program loopRun
     subst fromLoop
@@ -118,12 +117,12 @@ theorem checkpoint_rejects (run : opt.OptRun)
     opt.opt_checkpoint run = ok { run with fell_back := true } := by
   simp [opt.opt_checkpoint, active, rejected, bind_ok]
 
-/-- The final validator accepts only when all three production gates accept in order. -/
+/-- The final validator accepts when program well-formedness and the strict
+SSA verifier both accept. -/
 theorem verify_final_iff (run : opt.OptRun) :
     opt.opt_verify_final run = ok true ↔
       opt.wf.check_program run.p = ok (core.result.Result.Ok ()) ∧
-      opt.verify_all run.p = ok true ∧
-      opt.soft_rt_preserved run.input_bad run.p (alloc.vec.Vec.deref run.origin) = ok true := by
+      opt.verify_all run.p = ok true := by
   constructor
   · intro ran
     unfold opt.opt_verify_final at ran
@@ -131,13 +130,10 @@ theorem verify_final_iff (run : opt.OptRun) :
     cases checked with
     | Ok accepted =>
       cases accepted
-      obtain ⟨valid, coreSSA, soft⟩ := (bind_eq_ok _ _ _).mp ran
-      cases valid
-      · cases ok_injective soft
-      · exact ⟨wf, coreSSA, soft⟩
+      exact ⟨wf, ran⟩
     | Err err => cases ok_injective ran
-  · rintro ⟨wf, coreSSA, soft⟩
-    simpa only [opt.opt_verify_final, wf, coreSSA, bind_ok, ite_true] using soft
+  · rintro ⟨wf, verified⟩
+    simpa only [opt.opt_verify_final, wf, bind_ok] using verified
 
 /-- Semantic links for cleanup at the selected function and for the flag pass. -/
 structure FinishStageRefinements {World : Type} (runtime : Runtime World)
@@ -149,9 +145,9 @@ structure FinishStageRefinements {World : Type} (runtime : Runtime World)
 
 /-- Repack the cleanup loop result in the format consumed by flag sanitization. -/
 def finishLoopRun : RunResult → opt.OptRun
-  | (atoms, functions, exports, literals, onLoad, records, facts, stats, origin, inputBad,
+  | (atoms, functions, exports, literals, onLoad, records, facts, stats,
       keys, specs, noSpec, fellBack, empty) =>
-    ⟨⟨atoms, functions, exports, literals, onLoad, records⟩, facts, stats, origin, inputBad,
+    ⟨⟨atoms, functions, exports, literals, onLoad, records⟩, facts, stats,
       keys, specs, noSpec, fellBack, empty⟩
 
 private theorem finish_loop_refines {World : Type} (runtime : Runtime World)
@@ -194,7 +190,7 @@ theorem finish_refines {World : Type} (runtime : Runtime World)
   obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
   split at ran
   · exact result_refines runtime ran program initial (fun _ => prior)
-  · obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩, loopRun, ran⟩ :=
+  · obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, _, _, _⟩, loopRun, ran⟩ :=
       (bind_eq_ok _ _ _).mp ran
     obtain ⟨_, flags, ran⟩ := (bind_eq_ok _ _ _).mp ran
     obtain ⟨_, _, selected⟩ := (bind_eq_ok _ _ _).mp ran
@@ -219,13 +215,13 @@ theorem finish_final_rejection
     (rejected : opt.opt_verify_final prepared = ok false) :
     opt.opt_finish run original plan =
       ok (original, { prepared.st with fell_back := true }) := by
-  rcases rows with ⟨atoms, functions, exports, literals, onLoad, records, facts, stats, origin,
-    inputBad, keys, specs, noSpec, fellBack, empty⟩
+  rcases rows with ⟨atoms, functions, exports, literals, onLoad, records, facts, stats,
+    keys, specs, noSpec, fellBack, empty⟩
   simp only [opt.opt_finish, active, cleanup, bind_ok, Bool.false_eq_true, ite_false]
   change Std.bind
     (opt.opt_finish_flags
-      (finishLoopRun (atoms, functions, exports, literals, onLoad, records, facts, stats, origin,
-        inputBad, keys, specs, noSpec, fellBack, empty)) plan)
+      (finishLoopRun (atoms, functions, exports, literals, onLoad, records, facts, stats,
+        keys, specs, noSpec, fellBack, empty)) plan)
     (fun finalRun => Std.bind (opt.opt_verify_final finalRun)
       (opt.opt_result finalRun original)) = _
   rw [flags, bind_ok, rejected, bind_ok]

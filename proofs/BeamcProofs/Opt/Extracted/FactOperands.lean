@@ -8,9 +8,9 @@ open BeamcCore.Opt.FactsCheckProofs (armArgs)
 
 theorem append_uses {args : Slice ssa.ValId}
     {before after : alloc.vec.Vec ssa.ValId}
-    (ran : opt.ir.push_all args before = ok after) :
+    (ran : opt.ir.push_all before args = ok after) :
     after.val = before.val ++ args.val := by
-  have body {start : Usize} (run : opt.ir.push_all_loop args before start = ok after) :
+  have body {start : Usize} (run : opt.ir.push_all_loop before args start = ok after) :
       after.val = before.val ++ args.val.drop start.val := by
     let expected := before.val ++ args.val.drop start.val
     unfold opt.ir.push_all_loop at run
@@ -90,7 +90,7 @@ theorem solo_uses {v : ssa.ValId} {uses : alloc.vec.Vec ssa.ValId}
   rfl
 
 theorem args_uses {args uses : alloc.vec.Vec ssa.ValId}
-    (ran : opt.ir.push_all args.deref (alloc.vec.Vec.new ssa.ValId) = ok uses) :
+    (ran : opt.ir.push_all (alloc.vec.Vec.new ssa.ValId) args.deref = ok uses) :
     uses.val = args.val := by
   simpa [deref_val, alloc.vec.Vec.new] using append_uses ran
 

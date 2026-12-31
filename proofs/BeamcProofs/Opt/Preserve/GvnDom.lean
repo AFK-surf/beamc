@@ -122,19 +122,20 @@ private theorem valid_target {f : ssa.SsaFunction} (hn : f.blocks.val.length < 2
 private theorem instr_segment {f : ssa.SsaFunction} {graph : opt.cfg.SegCfg}
     (built : opt.cfg.build_seg f = ok graph) (rows : RowsFit f.blocks.val)
     {b : Nat} (hb : b < f.blocks.val.length) {k : Nat} (hk : k < f.blocks.val[b].instrs.val.length) :
-    ∃ lo tag : Std.U32, graph.ibase.val[b]? = some lo ∧
-      graph.iseg.val[lo.val + k]? = some tag ∧
-      tag.val = blockBase f b + segOffset f.blocks.val[b].instrs.val k := by
+    ∃ start lo rel : Std.U32, graph.seg_start.val[b]? = some start ∧
+      graph.ibase.val[b]? = some lo ∧
+      graph.seg.val[lo.val + k]? = some rel ∧
+      start.val + rel.val = blockBase f b + segOffset f.blocks.val[b].instrs.val k := by
   have fits : FullPassSound.Gvn.instructionCount (f.blocks.val.take b) < 2 ^ 32 := by
     have h := so_instr_sum_lt rows
     have : FullPassSound.Gvn.instructionCount (f.blocks.val.take b) ≤
         FullPassSound.Gvn.instructionCount f.blocks.val :=
       ((List.take_sublist _ _).map _).sum_le_sum (fun _ _ => Nat.zero_le _)
     exact Nat.lt_of_le_of_lt this h
-  obtain ⟨lo, tag, loAt, tagAt, v⟩ :=
+  obtain ⟨start, lo, rel, startAt, loAt, relAt, sv, rv⟩ :=
     FullPassSound.Gvn.production_instruction_segment_read built (layout_at _ hb) hk fits
-  rw [List.length_take_of_le (by omega)] at loAt
-  exact ⟨lo, tag, loAt, tagAt, by rw [v, blockBase_eq, segOffset_eq]⟩
+  rw [List.length_take_of_le (by omega)] at startAt loAt
+  exact ⟨start, lo, rel, startAt, loAt, relAt, by rw [sv, rv, blockBase_eq, segOffset_eq]⟩
 
 /-- Every verifier segment edge is an edge of the optimizer's segment graph. -/
 theorem verifier_edge_successor {f : ssa.SsaFunction} {graph : opt.cfg.SegCfg}
@@ -146,22 +147,26 @@ theorem verifier_edge_successor {f : ssa.SsaFunction} {graph : opt.cfg.SegCfg}
   have blocks := layout_at f.blocks.val hb0
   rcases cases with ⟨s, hs, rfl, rfl⟩ | ⟨k, hk, t, het, ht, rfl, rfl⟩ | ⟨t, ht, htn, rfl, rfl⟩
   · obtain ⟨k, hk, t, het, rfl⟩ := exists_edge_at _ s hs
-    obtain ⟨lo, tag, loAt, tagAt, tv⟩ := instr_segment built rows hb0 hk
+    obtain ⟨start, lo, rel, startAt, loAt, relAt, sv⟩ := instr_segment built rows hb0 hk
     have hnl := node_lt rows hb0 (show segOffset f.blocks.val[b0].instrs.val k + 1 ≤
       segOffset f.blocks.val[b0].instrs.val f.blocks.val[b0].instrs.val.length by omega)
     obtain ⟨nxt, nv⟩ := u32_of_lt (n := blockBase f b0 + segOffset f.blocks.val[b0].instrs.val k + 1)
       (by omega)
-    refine ⟨tag, nxt, tv, nv, ?_⟩
+    obtain ⟨tag, tv⟩ := u32_of_lt (n := start.val + rel.val) (by rw [sv]; omega)
+    refine ⟨tag, nxt, by rw [tv, sv], nv, ?_⟩
     refine FullPassSound.Gvn.source_success_segment_edge blocks (layout_at _ hk) het ?_
+      (by rw [List.length_take_of_le (by omega)]; exact startAt)
       (by rw [List.length_take_of_le (by omega)]; exact loAt)
-      (by rw [List.length_take_of_le (by omega)]; exact tagAt) (by rw [nv, tv])
-    rw [tv, blockBase_eq, segOffset_eq]
-  · obtain ⟨lo, tag, loAt, tagAt, tv⟩ := instr_segment built rows hb0 hk
-    obtain ⟨seg, segAt, sv⟩ := block_start built ht
-    refine ⟨tag, seg, tv, sv, ?_⟩
+      (by rw [List.length_take_of_le (by omega)]; exact relAt) tv (by rw [nv, tv, sv])
+    rw [tv, sv, blockBase_eq, segOffset_eq]
+  · obtain ⟨start, lo, rel, startAt, loAt, relAt, sv⟩ := instr_segment built rows hb0 hk
+    obtain ⟨tag, tv⟩ := u32_of_lt (n := start.val + rel.val)
+      (by rw [sv]; exact node_lt rows hb0 (segOffset_mono (Nat.le_of_lt hk)))
+    obtain ⟨seg, segAt, segv⟩ := block_start built ht
+    refine ⟨tag, seg, by rw [tv, sv], segv, ?_⟩
     refine FullPassSound.Gvn.source_failure_segment_edge blocks (layout_at _ hk) het ?_
       (valid_target hn ht) segAt
-    rw [tv, blockBase_eq, segOffset_eq]
+    rw [tv, sv, blockBase_eq, segOffset_eq]
   · obtain ⟨src, srcv⟩ := u32_of_lt (n := blockBase f b0 +
       segOffset f.blocks.val[b0].instrs.val f.blocks.val[b0].instrs.val.length)
       (node_lt rows hb0 (le_refl _))
@@ -184,7 +189,14 @@ theorem pathDom_of_dominates {f : ssa.SsaFunction} {graph : opt.cfg.SegCfg}
     (hn : f.blocks.val.length < 2 ^ 32) {d u : Std.U32}
     (checked : graph.dominates (UScalar.cast .Usize d) (UScalar.cast .Usize u) = ok true) :
     PathDom G d.val u.val := by
-  rcases FullPassSound.Gvn.production_checked_source_dominates_bounded built fits checked with
+  have hsegFit : FullPassSound.Gvn.instructionCount f.blocks.val < 2 ^ 32 := by
+    have hle : ∀ l : List ssa.SsaBlock,
+        FullPassSound.Gvn.instructionCount l ≤ (l.map fun blk => blk.instrs.val.length + 1).sum := by
+      intro l; induction l with
+      | nil => simp [FullPassSound.Gvn.instructionCount]
+      | cons _ _ ih => simp [FullPassSound.Gvn.instructionCount] at ih ⊢; omega
+    exact lt_of_le_of_lt (hle f.blocks.val) rows
+  rcases FullPassSound.Gvn.production_checked_source_dominates_bounded built hsegFit fits checked with
     zero | avoid
   · subst zero
     intro path hw
@@ -340,8 +352,8 @@ theorem evidence_precedes {f : ssa.SsaFunction} (h : VerifiedFacts f) (rows : Ro
   cases definedAt_unique distinct dlw dw
   obtain ⟨heb, hei, nodeW, posWv⟩ := site_instr_vals spec rows slw
   -- the availability test, in segment numbers
-  obtain ⟨blockE, insE, failure, base, offset, tag, dseg, useg, useAt, blockAt, insAt, failAt,
-    baseAt, offsetAt, tagAt, dsegAt, cases⟩ :=
+  obtain ⟨blockE, insE, failure, tag, dseg, useg, useAt, blockAt, insAt, failAt,
+    instrSegAt, dsegAt, cases⟩ :=
     FullPassSound.Gvn.production_instruction_availability avail
   have blockE_eq : blockE = f.blocks.val[e.block.val] := by
     have := vec_lookup blockAt
@@ -356,18 +368,27 @@ theorem evidence_precedes {f : ssa.SsaFunction} (h : VerifiedFacts f) (rows : Ro
   have failEq : failure = edgeOf f.blocks.val[e.block.val].instrs.val[e.idx.val] :=
     Result.ok_injective (failAt.symm.trans (instr_side_exit_eq _))
   subst failEq
-  obtain ⟨lo, tag', loAt, tagAt', tagv⟩ := instr_segment built rows heb hei
+  obtain ⟨start, lo, rel, startAt, loAt, relAt, tagv⟩ := instr_segment built rows heb hei
+  simp only [opt.cfg.SegCfg.instr_seg, lift, bind_ok, bind_eq_ok] at instrSegAt
+  obtain ⟨start', startRead, base, baseAt, offset, offsetAt, rel', relRead, absAt⟩ := instrSegAt
+  have startEq : start' = start := by
+    have := vec_lookup startRead
+    rw [cast_usize] at this
+    exact Option.some.inj (this.symm.trans startAt)
+  subst startEq
   have baseEq : base = lo := by
     have := vec_lookup baseAt
     rw [cast_usize] at this
     exact Option.some.inj (this.symm.trans loAt)
   subst baseEq
   have offv := add_u32_val offsetAt
-  have tagEq : tag = tag' := by
-    have := vec_lookup tagAt
+  have relEq : rel' = rel := by
+    have := vec_lookup relRead
     rw [cast_usize, offv] at this
-    exact Option.some.inj (this.symm.trans tagAt')
-  subst tagEq
+    exact Option.some.inj (this.symm.trans relAt)
+  subst relEq
+  have tagv : tag.val = blockBase f e.block.val + segOffset f.blocks.val[e.block.val].instrs.val e.idx.val := by
+    rw [add_u32_val absAt, tagv]
   have dsegv : dseg.val = (defs.node.val[e.val.val]'hwn).val := by
     rw [nodeW]
     cases hedge : edgeOf f.blocks.val[e.block.val].instrs.val[e.idx.val] with

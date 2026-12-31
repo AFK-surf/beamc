@@ -430,82 +430,28 @@ private theorem block_succs_loop1_spec {ts : alloc.vec.Vec ssa.BlockId} {out res
       · exact hcurMono dst (hseen i hi1 (by omega) dst hdst hdstLt)
     · cases Result.ok_injective hstep
 
-private theorem term_succs_loop_mem {arms : alloc.vec.Vec (U32 × ssa.BlockId)}
-    {out res : alloc.vec.Vec ssa.BlockId} {i : Usize}
-    (hrun : opt.ir.term_succs_loop out arms i = ok res) :
-    (∀ y ∈ out.val, y ∈ res.val) ∧
-    (∀ j, i.val ≤ j → j < arms.val.length →
-      ∀ a dst, arms.val[j]? = some (a, dst) → dst ∈ res.val) := by
-  unfold opt.ir.term_succs_loop at hrun
-  refine loop_partial _
-    (fun st : alloc.vec.Vec ssa.BlockId × Usize =>
-      (∀ y ∈ out.val, y ∈ st.1.val) ∧
-      (∀ j, i.val ≤ j → j < st.2.val →
-        ∀ a dst, arms.val[j]? = some (a, dst) → dst ∈ st.1.val))
-    (fun res =>
-      (∀ y ∈ out.val, y ∈ res.val) ∧
-      (∀ j, i.val ≤ j → j < arms.val.length →
-        ∀ a dst, arms.val[j]? = some (a, dst) → dst ∈ res.val))
-    ?_ (out, i) ⟨fun _ hy => hy, fun _ h1 h2 => by dsimp only at h2; omega⟩ res hrun
-  rintro ⟨cur, k⟩ ⟨hmono, hseen⟩
-  dsimp only at hmono hseen
-  constructor
-  · intro r hstop
-    simp only [opt.ir.term_succs_loop.body] at hstop
-    split at hstop
-    · simp [bind_eq_ok] at hstop
-    · rename_i hge
-      cases Result.ok_injective hstop
-      have hge' : arms.val.length ≤ k.val := by scalar_tac
-      exact ⟨hmono, fun j h1 h2 => hseen j h1 (Nat.lt_of_lt_of_le h2 hge')⟩
-  · rintro ⟨cur', k'⟩ hstep
-    simp only [opt.ir.term_succs_loop.body] at hstep
-    split at hstep
-    · rename_i hlt
-      obtain ⟨p, hp, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
-      obtain ⟨hpLt, rfl⟩ := vidx_ok _ _ _ hp
-      obtain ⟨cur1, hcur1, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
-      obtain ⟨k1, hk1, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
-      cases Result.ok_injective hstep
-      have hkEq := add1_ok _ _ hk1
-      have hpush := push_ok _ _ _ hcur1
-      dsimp only
-      refine ⟨fun y hy => by rw [hpush]; exact List.mem_append_left _ (hmono y hy),
-        fun j hj1 hj2 a dst had => ?_⟩
-      by_cases hjk : j = k.val
-      · subst hjk
-        rw [List.getElem?_eq_getElem hpLt, Option.some.injEq] at had
-        have h2 : (arms.val.get ⟨k.val, hpLt⟩).2 = dst := by
-          simpa [List.get_eq_getElem] using congrArg Prod.snd had
-        rw [hpush, h2]; simp
-      · rw [hpush]; exact List.mem_append_left _ (hseen j hj1 (by omega) a dst had)
-    · cases Result.ok_injective hstep
-
 private theorem term_succs_mem_of_jumpEdge {tm : ssa.SsaTerm} {dst : ssa.BlockId}
     {args : List ssa.ValId} {ts : alloc.vec.Vec ssa.BlockId}
     (he : TermJumpEdge tm dst args)
     (hrun : opt.ir.term_succs tm (alloc.vec.Vec.new ssa.BlockId) = ok ts) :
     dst ∈ ts.val := by
-  unfold opt.ir.term_succs at hrun
-  obtain ⟨arms, harms, hloop⟩ := (bind_eq_ok _ _ _).mp hrun
-  obtain ⟨_, hmem⟩ := term_succs_loop_mem hloop
   cases he with
   | jump =>
-    unfold opt.ir.term_arms at harms
-    have hp := push_ok _ _ _ harms
-    exact hmem 0 (Nat.zero_le _) (by rw [hp]; simp) opt.ir.ARM_JUMP dst (by rw [hp]; simp)
+    unfold opt.ir.term_succs at hrun
+    have hp := push_ok _ _ _ hrun
+    rw [hp]; simp
   | branchYes =>
-    unfold opt.ir.term_arms at harms
-    obtain ⟨v1, hv1, harms⟩ := (bind_eq_ok _ _ _).mp harms
+    unfold opt.ir.term_succs at hrun
+    obtain ⟨v1, hv1, hrun⟩ := (bind_eq_ok _ _ _).mp hrun
     have hp1 := push_ok _ _ _ hv1
-    have hp2 := push_ok _ _ _ harms
-    exact hmem 0 (Nat.zero_le _) (by rw [hp2, hp1]; simp) opt.ir.ARM_THEN dst (by rw [hp2, hp1]; simp)
+    have hp2 := push_ok _ _ _ hrun
+    rw [hp2, hp1]; simp
   | branchNo =>
-    unfold opt.ir.term_arms at harms
-    obtain ⟨v1, hv1, harms⟩ := (bind_eq_ok _ _ _).mp harms
+    unfold opt.ir.term_succs at hrun
+    obtain ⟨v1, hv1, hrun⟩ := (bind_eq_ok _ _ _).mp hrun
     have hp1 := push_ok _ _ _ hv1
-    have hp2 := push_ok _ _ _ harms
-    exact hmem 1 (Nat.zero_le _) (by rw [hp2, hp1]; simp) opt.ir.ARM_ELSE dst (by rw [hp2, hp1]; simp)
+    have hp2 := push_ok _ _ _ hrun
+    rw [hp2, hp1]; simp
 
 /-- Invariant for `opt.cfg.Dedup`: any value `y` marked with `d.stamp` is already in `out.val`. -/
 private def DedupInv (d : opt.cfg.Dedup) (out : alloc.vec.Vec U32) : Prop :=
@@ -954,75 +900,24 @@ private theorem instr_side_exit_ok (ins : ssa.SsaInstr) :
 private theorem term_succs_ok_of_noSwitch {tm : ssa.SsaTerm}
     (hns : match tm with | .Switch _ _ _ _ _ => False | _ => True) :
     ∃ ts, opt.ir.term_succs tm (alloc.vec.Vec.new ssa.BlockId) = ok ts ∧ ts.val.length ≤ 2 := by
-  have hloop : ∀ (out : alloc.vec.Vec ssa.BlockId) (arms : alloc.vec.Vec (U32 × ssa.BlockId)) (k : Usize),
-      out.val.length + (arms.val.length - k.val) ≤ Usize.max →
-      ∃ ts, opt.ir.term_succs_loop out arms k = ok ts ∧
-        ts.val.length = out.val.length + (arms.val.length - k.val) := by
-    intro out arms k hcap
-    have hgen : ∀ n (out : alloc.vec.Vec ssa.BlockId) (k : Usize),
-        arms.val.length - k.val ≤ n →
-        out.val.length + (arms.val.length - k.val) ≤ Usize.max →
-        ∃ ts, opt.ir.term_succs_loop out arms k = ok ts ∧
-          ts.val.length = out.val.length + (arms.val.length - k.val) := by
-      intro n
-      induction n with
-      | zero =>
-        intro out k hn _
-        unfold opt.ir.term_succs_loop; rw [loop]
-        have hnotLt : ¬ k < alloc.vec.Vec.len arms := by
-          intro h; have : k.val < arms.val.length := h; omega
-        simp [opt.ir.term_succs_loop.body, hnotLt]; omega
-      | succ n ih =>
-        intro out k hn hcap
-        unfold opt.ir.term_succs_loop; rw [loop]
-        by_cases hlt : k < alloc.vec.Vec.len arms
-        · have hkLt : k.val < arms.val.length := hlt
-          simp only [opt.ir.term_succs_loop.body, hlt, ↓reduceIte]
-          have hv := vec_index_slice_ok arms k hkLt
-          rcases hpair : arms.val[k.val]'hkLt with ⟨tag, bi⟩
-          rw [hpair] at hv
-          obtain ⟨out1, hout1, hout1Val⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1
-            (alloc.vec.Vec.push_spec out bi (by omega))
-          have hk1Le : k.val + 1 ≤ Usize.max := by have := arms.property; omega
-          obtain ⟨k1, hk1, hk1Val⟩ := usize_add_one_ok k hk1Le
-          simp only [hv, bind_ok, hk1]
-          obtain ⟨ts, hts, hlen⟩ := ih out1 k1 (by omega) (by simp [hout1Val]; omega)
-          exact ⟨ts, by simpa [opt.ir.term_succs_loop, opt.ir.term_succs_loop.body, hout1] using hts, by simp [hout1Val] at hlen; omega⟩
-        · have hnotLt : ¬ k.val < arms.val.length := hlt
-          simp [opt.ir.term_succs_loop.body, hlt]; omega
-    exact hgen (arms.val.length - k.val) out k (Nat.le_refl _) hcap
   cases tm with
   | Switch _ _ _ _ _ => exact False.elim hns
   | Return _ | TailCallDirect _ _ | Raise _ _ | Unreachable | TailCallApply _ _ _ | TailCallFun _ _ | TailCallBif _ _ _ =>
-    unfold opt.ir.term_succs
-    simp only [opt.ir.term_arms, bind_ok]
-    obtain ⟨ts, hts, hlen⟩ := hloop (alloc.vec.Vec.new ssa.BlockId) (alloc.vec.Vec.new (U32 × ssa.BlockId)) 0#usize
-      (by simp [alloc.vec.Vec.new])
-    exact ⟨ts, hts, by change ts.val.length = 0 + (0 - 0) at hlen; omega⟩
+    exact ⟨alloc.vec.Vec.new ssa.BlockId, rfl, by simp [alloc.vec.Vec.new]⟩
   | Jump target _ =>
-    unfold opt.ir.term_succs
-    simp only [opt.ir.term_arms]
     obtain ⟨a1, ha1, ha1Val⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1
-      (alloc.vec.Vec.push_spec (alloc.vec.Vec.new (U32 × ssa.BlockId)) (opt.ir.ARM_JUMP, target)
+      (alloc.vec.Vec.push_spec (alloc.vec.Vec.new ssa.BlockId) target
         (by simp [alloc.vec.Vec.new]; scalar_tac))
-    simp only [ha1, bind_ok]
-    obtain ⟨ts, hts, hlen⟩ := hloop (alloc.vec.Vec.new ssa.BlockId) a1 0#usize
-      (by simp [alloc.vec.Vec.new, ha1Val]; scalar_tac)
-    exact ⟨ts, hts, by simp [alloc.vec.Vec.new, ha1Val] at hlen; omega⟩
+    exact ⟨a1, ha1, by simp [ha1Val, alloc.vec.Vec.new]⟩
   | Branch _ then_bb _ else_bb _ =>
-    unfold opt.ir.term_succs
-    simp only [opt.ir.term_arms]
     obtain ⟨a1, ha1, ha1Val⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1
-      (alloc.vec.Vec.push_spec (alloc.vec.Vec.new (U32 × ssa.BlockId)) (opt.ir.ARM_THEN, then_bb)
+      (alloc.vec.Vec.push_spec (alloc.vec.Vec.new ssa.BlockId) then_bb
         (by simp [alloc.vec.Vec.new]; scalar_tac))
-    simp only [ha1, bind_ok]
     obtain ⟨a2, ha2, ha2Val⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1
-      (alloc.vec.Vec.push_spec a1 (opt.ir.ARM_ELSE, else_bb)
+      (alloc.vec.Vec.push_spec a1 else_bb
         (by simp [ha1Val, alloc.vec.Vec.new]; scalar_tac))
-    simp only [ha2, bind_ok]
-    obtain ⟨ts, hts, hlen⟩ := hloop (alloc.vec.Vec.new ssa.BlockId) a2 0#usize
-      (by simp [alloc.vec.Vec.new, ha2Val, ha1Val]; scalar_tac)
-    exact ⟨ts, hts, by simp [alloc.vec.Vec.new, ha2Val, ha1Val] at hlen; omega⟩
+    exact ⟨a2, by simp only [opt.ir.term_succs, ha1, bind_ok]; exact ha2,
+      by simp [ha2Val, ha1Val, alloc.vec.Vec.new]⟩
 
 private theorem push_unique_loop_ok (v : alloc.vec.Vec U32) (x : U32) (k : Usize) (found : Bool) :
     ∃ b, opt.cfg.push_unique_loop v x k found = ok b := by
@@ -1373,8 +1268,8 @@ private theorem vec_push_of_len {α : Type} {v1 v2 out1 : alloc.vec.Vec α} {x1 
 
 private theorem push_all_of_len {s1 s2 : Slice ssa.ValId} {b1 b2 a1 : alloc.vec.Vec ssa.ValId}
     (hsLen : s2.val.length = s1.val.length) (hbLen : b2.val.length = b1.val.length)
-    (h1 : opt.ir.push_all s1 b1 = ok a1) :
-    ∃ a2, opt.ir.push_all s2 b2 = ok a2 ∧ a2.val = b2.val ++ s2.val := by
+    (h1 : opt.ir.push_all b1 s1 = ok a1) :
+    ∃ a2, opt.ir.push_all b2 s2 = ok a2 ∧ a2.val = b2.val ++ s2.val := by
   have ha1Eq := FactOperands.append_uses h1
   have hmax : b1.val.length + s1.val.length ≤ Usize.max := by
     have := a1.property
@@ -1384,7 +1279,7 @@ private theorem push_all_of_len {s1 s2 : Slice ssa.ValId} {b1 b2 a1 : alloc.vec.
       s2.val.length - k.val = n →
       k.val ≤ s2.val.length →
       cur.val.length + (s2.val.length - k.val) ≤ Usize.max →
-      ∃ out, opt.ir.push_all_loop s2 cur k = ok out ∧ out.val = cur.val ++ s2.val.drop k.val := by
+      ∃ out, opt.ir.push_all_loop cur s2 k = ok out ∧ out.val = cur.val ++ s2.val.drop k.val := by
     intro n
     induction n with
     | zero =>
@@ -1465,8 +1360,8 @@ private theorem instr_subst_uses_preserves {ins ins' : ssa.SsaInstr} {table : Sl
       simp [alloc.vec.Vec.new, f]⟩
   have hvecUse : ∀ (args args' : Specret.Values) (us : alloc.vec.Vec ssa.ValId),
       args'.val = args.val.map f →
-      opt.ir.push_all args.deref (alloc.vec.Vec.new ssa.ValId) = ok us →
-      ∃ us', opt.ir.push_all args'.deref (alloc.vec.Vec.new ssa.ValId) = ok us' ∧ us'.val = us.val.map f := by
+      opt.ir.push_all (alloc.vec.Vec.new ssa.ValId) args.deref = ok us →
+      ∃ us', opt.ir.push_all (alloc.vec.Vec.new ssa.ValId) args'.deref = ok us' ∧ us'.val = us.val.map f := by
     intro args args' us hargs hu
     obtain ⟨us', hu', hu'Val⟩ := push_all_of_len (s2 := args'.deref) (b2 := alloc.vec.Vec.new ssa.ValId)
       (by simp [BeamcProofs.Ssa.deref_val, hargs]) rfl hu
@@ -2050,7 +1945,7 @@ private theorem emitted_preserves_ssaFuncCoreWf
             exact ⟨us, hus, fun u hu => by have := hlt u hu; omega⟩
           · -- Newly inserted `.Prim em.dsts .BsStartMatch em.args (some exit)` has single use `input`
             have h1Lt : 0 < Usize.max := by scalar_tac
-            have hpush1 : ∃ us1, opt.ir.push_all em.args.deref (alloc.vec.Vec.new ssa.ValId) = ok us1 ∧
+            have hpush1 : ∃ us1, opt.ir.push_all (alloc.vec.Vec.new ssa.ValId) em.args.deref = ok us1 ∧
                 us1.val = [input] := by
               rw [htermOrig] at husOld
               have hlen1 : em.args.val.length = 1 := by rw [em.argument]; rfl

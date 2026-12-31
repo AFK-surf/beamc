@@ -11,11 +11,11 @@ abbrev RunResult :=
   alloc.vec.Vec String × alloc.vec.Vec ssa.SsaFunction ×
     alloc.vec.Vec (U32 × U32 × U32 × ssa.FuncId) × alloc.vec.Vec ssa.LitNode ×
     alloc.vec.Vec ssa.FuncId × alloc.vec.Vec ssa.SsaRecordDef × opt.facts.Facts ×
-    opt.OptStats × alloc.vec.Vec U32 × opt.util.BitSet × alloc.vec.Vec opt.inline.InlineKey ×
+    opt.OptStats × alloc.vec.Vec opt.inline.InlineKey ×
     alloc.vec.Vec opt.dualabi.Spec × opt.util.BitSet × Bool × Bool
 
 def resultProgram : RunResult → ssa.SsaProgram
-  | (atoms, functions, exports, literals, onLoad, records, _, _, _, _, _, _, _, _, _) =>
+  | (atoms, functions, exports, literals, onLoad, records, _, _, _, _, _, _, _) =>
     ⟨atoms, functions, exports, literals, onLoad, records⟩
 
 private theorem fold_loop_refines {World : Type} (runtime : Runtime World)
@@ -58,7 +58,7 @@ theorem fold_refines {World : Type} (runtime : Runtime World)
   split at ran
   · cases ok_injective ran
     exact refines_refl runtime _ _
-  · obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩, loopRun, done⟩ :=
+  · obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, _, _, _⟩, loopRun, done⟩ :=
       (bind_eq_ok _ _ _).mp ran
     rw [fold_done_preserves_program done]
     exact fold_loop_refines runtime program initial loopRun
@@ -114,7 +114,7 @@ theorem inline_tco_refines {World : Type} (runtime : Runtime World)
   · cases ok_injective ran
     exact refines_refl runtime _ _
   · obtain ⟨_, inlineRun, ran⟩ := (bind_eq_ok _ _ _).mp ran
-    obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩, loopRun, done⟩ :=
+    obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, _, _, _⟩, loopRun, done⟩ :=
       (bind_eq_ok _ _ _).mp ran
     rw [tco_done_preserves_program done]
     exact (inlined inlineRun).trans (tco_loop_refines runtime program initial loopRun

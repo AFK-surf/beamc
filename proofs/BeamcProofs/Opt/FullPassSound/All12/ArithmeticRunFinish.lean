@@ -21,10 +21,6 @@ private theorem verifyEval :
     opt.verify_all arithFoldAfterProg = ok true := by
   rcases System.Platform.numBits_eq with h | h <;> cbv
 
-private theorem rtEval :
-    opt.soft_rt_preserved readyRun.input_bad arithFoldAfterProg readyRun.origin.deref = ok true := by
-  rcases System.Platform.numBits_eq with h | h <;> cbv
-
 private theorem cleanupCoreEval : opt.rewrite.cleanup arithFoldAfterFn = ok arithFoldAfterFn := by
   rcases System.Platform.numBits_eq with h | h <;> cbv
 
@@ -60,7 +56,7 @@ theorem finishEval :
     BeamcProofs.Opt.Extracted.KernelEval.k_add_usize _ _ _ rfl
   have valid : opt.opt_verify_final readyRun = ok true :=
     (BeamcProofs.Opt.Extracted.Pipeline.verify_final_iff _).2
-      ⟨realWfCheck_accepts_arithFoldAfter, verifyEval, rtEval⟩
+      ⟨realWfCheck_accepts_arithFoldAfter, verifyEval⟩
   have step : opt.opt_finish_loop.body readyRun 0#usize =
       ok (.cont (readyRun, 1#usize)) := by
     rw [opt.opt_finish_loop.body, ite_eq_left inside]
