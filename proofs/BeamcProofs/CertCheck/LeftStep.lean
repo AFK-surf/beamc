@@ -77,7 +77,7 @@ theorem tgtAt_prev {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.s
   obtain ⟨rfl, rfl⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h1 _ _ _ _ _ w1 w1' hr1 hr'
   obtain ⟨x0, ps0, bar_cont, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hsg ht ht'
   refine ⟨y, psT, lits, ht, hr, fa, vu, ?_⟩
-  rcases WalkRun.succ_inv h0 w' with ⟨z, hz, hit⟩ | ⟨z, ar, st, cur, ev, q, hz, hit, ar2, st2, cur2, hte, rfl⟩ <;>
+  rcases WalkRun.succ_inv h0 w' with ⟨z, hz, hit⟩ | ⟨z, ar, st, cur, ev, q, hz, hit, ar2, st2, st3, cur2, hte, hp, rfl⟩ <;>
     obtain ⟨rfl, rfl⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ w hz hr
       (BeamcProofs.RouteB.Checker.Walk.iter_running hit)
   · exact .inl ⟨hit, rfl⟩

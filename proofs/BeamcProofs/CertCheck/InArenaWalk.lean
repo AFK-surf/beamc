@@ -358,11 +358,21 @@ theorem kept_run (R : Reads) (gcG : GcGrows) {s : opt_verify.seg.Segment} {choic
       first | exact ht.1.1 | exact ht.1
     have g := tgt_event_grow (barGrows gcG) ht
     have hof := (BeamcProofs.CertCheck.SrcMustFacts.postEv_pbf hp).frame
-    unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hof
-    rw [hof]
-    exact tgt_event_kept R ht (ih (.inr hb) (facts_back' g fa))
+    have hprev := ih (.inr hb) (facts_back' g fa)
+    have hk2 := tgt_event_kept R ht hprev
       (BeamcProofs.CertCheck.HomesWalk.homesInv_run R gcG hw (.inr hb) hom)
       (BeamcProofs.CertCheck.ResVal.resVal_run R gcG hw (.inr hb) rv) fa.2.2.1
+    refine ⟨?_, ?_, ?_⟩
+    · have ia := hk2.1
+      unfold InArena BeamcProofs.CertCheck.Walk.InArena at ia ⊢
+      unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hof
+      simpa only [hof] using ia
+    · have hf2 := hk2.2.1
+      unfold HeapRegFrom at hf2 ⊢
+      unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hof
+      simpa only [hof] using hf2
+    · unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hof
+      simpa only [hof] using hk2.2.2
 
 /-! ## The walk's start -/
 
@@ -477,8 +487,8 @@ theorem heapReg_end (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Usiz
     (fa : Facts ar) : Kept X.abi.heap_reg ar st := by
   have hz : TgtAt X pi ci ar0 w0 (i + 1) (ar, st, cur, .End stp e, false) psT lits := by
     unfold TgtAt at ht ⊢
-    obtain ⟨h1, h2, h3, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, a, b, c, d, e, f, hw⟩ := ht
-    exact ⟨h1, h2, h3, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, a, b, c, d, e, f, .iter hw hi⟩
+    obtain ⟨h1, h2, h3, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, a, b, c, d, e, f, g, h, hw⟩ := ht
+    exact ⟨h1, h2, h3, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, a, b, c, d, e, f, g, h, .iter hw hi⟩
   exact heapReg_tgtAt R gcG hz (.inr fun _ h => by cases h) fa
 
 end BeamcProofs.CertCheck.InArenaWalk

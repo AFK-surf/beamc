@@ -44,9 +44,9 @@ theorem walkRun_det (h0 : x0.2.2.2.2 = true) : ∀ {n : Nat} {y y' : WState}
     exact ⟨rfl, rfl⟩
   | succ n ih =>
     intro y y' ps ps' h h' hr hr'
-    rcases WalkRun.succ_inv h0 h with ⟨u, hu, iu⟩ | ⟨u, ar, st, cur, ev, qs, hu, iu, a2, s2, c2, te, rfl⟩ <;>
+    rcases WalkRun.succ_inv h0 h with ⟨u, hu, iu⟩ | ⟨u, ar, st, cur, ev, qs, hu, iu, a2, s2, s3, c2, te, hp, rfl⟩ <;>
       rcases WalkRun.succ_inv h0 h' with
-        ⟨v, hv, iv⟩ | ⟨v, ar', st', cur', ev', qs', hv, iv, a2', s2', c2', te', rfl⟩ <;>
+        ⟨v, hv, iv⟩ | ⟨v, ar', st', cur', ev', qs', hv, iv, a2', s2', s3', c2', te', hp', rfl⟩ <;>
       obtain ⟨rfl, rfl⟩ := ih hu hv (iter_running iu) (iter_running iv)
     · exact ⟨iter_det iu iv, rfl⟩
     · have e := iter_det iu iv
@@ -59,6 +59,8 @@ theorem walkRun_det (h0 : x0.2.2.2.2 = true) : ∀ {n : Nat} {y y' : WState}
       have e2 := Result.ok_injective (te.symm.trans te')
       simp only [Prod.mk.injEq] at e2
       obtain ⟨-, rfl, rfl, rfl, rfl⟩ := e2
+      have hst := BeamcProofs.CertCheck.SrcMustFacts.postEv_det hp hp'
+      subst hst
       exact ⟨rfl, rfl⟩
 
 /-- **What an accepted walk's iteration may end in**: a running state, or an event that is not
@@ -92,7 +94,7 @@ theorem walkRun_pick (h0 : x0.2.2.2.2 = true) : ∀ {n : Nat} {y : WState}
   | zero => intro y ps _ _ i hi; omega
   | succ n ih =>
     intro y ps h hr i hi
-    rcases WalkRun.succ_inv h0 h with ⟨u, hu, iu⟩ | ⟨u, ar, st, cur, ev, qs, hu, iu, a2, s2, c2, te, -⟩
+    rcases WalkRun.succ_inv h0 h with ⟨u, hu, iu⟩ | ⟨u, ar, st, cur, ev, qs, hu, iu, a2, s2, s3, c2, te, hp, -⟩
     · by_cases e : i = n
       · subst e; exact ⟨u, _, _, hu, iter_running iu, iu, .inl hr⟩
       · exact ih hu (iter_running iu) i (by omega)
@@ -123,7 +125,7 @@ theorem walkRun_next (h0 : x0.2.2.2.2 = true) {m i : Nat}
         WalkRun s choices f bar_cont x0 ps0 (n + 1) w qs → w.2.2.2.2 = true → False := by
       intro w qs hw rw'
       rcases WalkRun.succ_inv h0 hw with
-        ⟨v, hv, iv⟩ | ⟨v, ar', st', cur', ev', qs', hv, iv, a2, s2, c2, te, -⟩ <;>
+        ⟨v, hv, iv⟩ | ⟨v, ar', st', cur', ev', qs', hv, iv, a2, s2, s3, c2, te, hp, -⟩ <;>
         obtain ⟨rfl, -⟩ := walkRun_det h0 hv hu (iter_running iv) ru
       · have e := iter_det iv iu
         rw [e] at rw'; cases rw'
@@ -152,7 +154,7 @@ theorem tgtAt_next {X : CutCtx World} {pi ci : Std.Usize}
     mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, tr, al, bar_cont, hst, hal, hsm, hbc, hloop, -, -, -, hbf, hbr, htr, -⟩ :=
     path_valid_start hp
   obtain ⟨n, stp, e, -, hend⟩ := path_loop1_walk hloop
-  obtain ⟨_, _, _, w1', ar3', st', stM', env', rd', ar4', br', bf', tr', al', hst', hal', hbr', htr', hsm', hbf', hw⟩ := h
+  obtain ⟨_, _, _, w1', ar3', st', stM', env', rd', ar4', br', bf', tr', al', bar_cont', hst', hal', hbr', htr', hsm', hbf', hbc', hw⟩ := h
   obtain ⟨-, rfl, rfl, rfl, rfl, rfl⟩ := startRun_det hst hst'
   obtain rfl := AliveRun.det hal hal'
   have e1 := Result.ok_injective (hbr.symm.trans hbr')
@@ -161,6 +163,7 @@ theorem tgtAt_next {X : CutCtx World} {pi ci : Std.Usize}
   obtain rfl := Result.ok_injective (htr.symm.trans htr')
   obtain rfl := Result.ok_injective (hsm.symm.trans hsm')
   obtain rfl := Result.ok_injective (hbf.symm.trans hbf')
+  obtain rfl := Result.ok_injective (hbc.symm.trans hbc')
   obtain ⟨z, iz, fz⟩ := walkRun_next rfl hend hw hr
   exact ⟨hpc, hs, z, iz, fz⟩
 

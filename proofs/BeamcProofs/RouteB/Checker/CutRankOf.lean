@@ -84,7 +84,7 @@ theorem raise_end_barrier {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCor
     unfold CurRun
     simpa using r
   obtain ⟨_, hpx, arS0, psS0, wS0, fo, arE, psE, wE, e, hs0, hwalk,
-    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, we⟩,
+    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, we⟩,
     pairs, -, -⟩ := src_walk_end hA
   obtain ⟨gb, ws, rfl⟩ := he.edge (walk_end we rfl c0)
   -- the source walk ends along an edge too
@@ -119,7 +119,7 @@ theorem raise_end_barrier {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCor
   apply h1
   have h2 : psE.bars = psS0.bars := congrArg (·.1) (walk_cursors chE nbE).log
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
-    -, -, -, -, -, -, hloop, -, -, -, -, -, -, rfl⟩ := hs0
+    -, -, -, -, -, -, -, hloop, -, -, -, -, -, -, rfl⟩ := hs0
   obtain ⟨n, stp, e1, -, w⟩ := path_loop1_walk hloop
   show psE.bars.val = []
   rw [h2]
@@ -156,7 +156,7 @@ theorem rank_of_pathsOf {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     · exact (raise_end_barrier hA hx hs r h1 h2 (BeamcProofs.CertCheck.CutShape.no_barrier_of_src hsrc)).elim
   obtain ⟨ar', w', hacc, -⟩ := hA
   obtain ⟨hpc, hpx, hseg, hk, ar4, w1, st, env, rd, lits, bf, ar3, br, ar5, w2,
-    st3, ps, cur, tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, tr, al, mv, pst, hloop, -, -, -, -, -, -, -, hsw,
+    st3, ps, cur, tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, tr, al, mv, pst, bc, hloop, -, -, -, -, -, -, -, -, hsw,
     hend⟩ := BeamcProofs.CertCheck.PathRank.path_valid hacc
   rcases src_walk_empty hsw he with ⟨tb, a, rfl, hblk⟩ | ⟨c, rfl, hc⟩
   · rcases hend with ⟨_, he'⟩ | ⟨_, _, he'⟩ | he' |

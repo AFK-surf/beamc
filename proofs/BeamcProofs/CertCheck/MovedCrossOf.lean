@@ -306,7 +306,8 @@ theorem rec_next (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usi
     ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 → z.1.1.nodes.val <+: arS0.nodes.val ∧
       (∀ m ∈ y.2.1.moved.val, m.1.val ≤ y.2.1.epoch.val) ∧ ∀ q, Held q = Held psS0 → RecOf psT stB q := by
   intro arS0 psS0 wS0 hs
-  obtain ⟨upy, -, ⟨stE, ⟨le, -, np, ep, fp⟩, -, pE, eE⟩, preS, -⟩ := srcStart_rec R gcG ht hy hs hpc hsg hz gz hbc_eq
+  have hpx : pi.val < X.cert.paths.val.length := ht.choose_spec.choose
+  obtain ⟨upy, -, ⟨stE, ⟨le, -, np, ep, fp⟩, -, pE, eE⟩, preS, -⟩ := srcStart_rec R gcG ht hy hs hpc hpx hsg hz gz hbc_eq
   refine ⟨preS, upy.1, fun q hq => ?_⟩
   obtain ⟨h1, h2⟩ := hlog _ _ _ hs q (congrArg Prod.fst hq)
   have hqe : q.epoch = psS0.epoch := congrArg (fun x => x.2.1) hq
@@ -543,7 +544,8 @@ private theorem postEv_and_rest (R : Reads) {X : CutCtx World} {pi ci : Std.Usiz
         (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) X.f (alloc.vec.Vec.deref bv))
         (y, psT) ((arE, stE, curE, .End stp e, false), psE) ∧
       Log psS0 = Log psE := by
-  obtain ⟨bv, st3, hbc, hp, -⟩ := BeamcProofs.CertCheck.MovedRec.postEv_of_tgt_event ht hs hpc hsg hi hte
+  have hpx : pi.val < X.cert.paths.val.length := ht.choose_spec.choose
+  obtain ⟨bv, st3, hbc, hp, -⟩ := BeamcProofs.CertCheck.MovedRec.postEv_of_tgt_event ht hs hpc hpx hsg hi hte
   have hof := (BeamcProofs.CertCheck.SrcMustFacts.postEv_pbf hp).frame
   have hz : Relation.ReflTransGen (MStep X.segs.val[ci.val]
       (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) X.f (alloc.vec.Vec.deref bv)) (y, psT)
