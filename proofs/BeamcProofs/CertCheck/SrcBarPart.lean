@@ -702,6 +702,7 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
       (.Barrier step op imm args) = ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
     (na : ¬ BeamcProofs.CertCheck.BarrierRow.IsArith op)
     (nm : op ≠ mach_verify.segprod.B_MUL)
+    (nf : ¬ IsFunArity op imm)
     (no2 : ar2.overflow = false)
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {pw : Rets} {σs σ' : State World}
     {rv rv' : Std.U32 → FullVal → Prop} (src : SrcPart X c σs pi ci ar0 w0 psT vn pw y.2.1.epoch.val rv)
@@ -741,6 +742,7 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
       X.f.blocks.val[b']? = some sb → z.2.1.next_pair.val = psT.bars.val.length →
       ∀ ins key, sb.instrs.val[z.2.2.2.1.val]? = some ins →
         certcheck_mach.path_check.barrier_key ins = ok (some key) → BeamcProofs.SsaSym.Ext.addSub ins = false →
+        BeamcProofs.SsaSym.Ext.funArityPrim ins = false →
         (SrcRet X.runtime X.code X.entry ins σ1 σ' ∧
         (∀ d r, verifierDestinations ins = [d] →
           (∃ bar, ps'.bars.val[psT.bars.val.length]? = some bar ∧ bar.results.val = [r]) → Pend psT r.val →
@@ -791,7 +793,8 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
   obtain ⟨hpx, x', b', sb, bu, fr, z, σ1, tr1, h1, h2, h5, hn, st1, er1, at1, -, g, pk1, hreadZ⟩ :=
     barrier_ready R gcG hA ht hy hpc hsg hi hte
       (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) coh fa side aliveLt nnv termL hs sy hnp
-      hmod hpcσ env S link eps reach safe (typed_of_accepted hA _ _ _ hs _ _ _ _ sy)
+      hmod hpcσ env S link (fun i t v hd hv u => (hnd i t v hd hv).2 u) eps reach safe
+      (typed_of_accepted hA _ _ _ hs _ _ _ _ sy)
       (fun _ h => litTuplesOk_of_facts lf hlit hnames.1 h)
   obtain ⟨tr1, st1, er1, -⟩ := sil.1.andThen st1 er1 pk1
   -- the arena at the row
@@ -820,7 +823,42 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
   exact .inl (srcPart_barrier_row R gcG hA ht hpc hsg sf ct hi hte no2 hs
     S hnames (.refl _) h1 h2 hstep hl hq hn at1 link' vin' hndZ
     (pend.of_push gz rfl fun _ hb => hb)
-    fun ins key hins hkey h => land Es b' sb z σ1 tr1 st1 er1 at1 h2.hsb hn ins key hins hkey
-      ((h.resolve_left na).resolve_left nm))
+    fun ins key hins hkey h => by
+      have hnfs : BeamcProofs.SsaSym.Ext.funArityPrim ins = false := by
+        obtain ⟨-, -, -, hnb0', ⟨res, hbar⟩, -⟩ := barrier_epochs R gcG ht hy hs hpc hsg hi hte
+        have hbz : z.2.1.bars.val[z.2.1.next_bar.val]? =
+            some { step, op, imm, args, results := res, epoch := st.epoch } := by
+          obtain ⟨-, -, logZ, curZ, -⟩ := src_sync_facts_of hA hs syZ hnb0 (fun _ he => absurd he hne)
+          rw [show z.2.1.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn]; exact hbar
+        have hleft0 := h2.left
+        have hsb0 := h2.hsb
+        have hbu0 := h2.hbu
+        obtain ⟨arz, ps, w, k0, left⟩ := z
+        simp only at hleft0; subst hleft0
+        obtain ⟨-, -, takes, r0, ar1, ps1, w1, left1, st1', k1', -, hrow, hl1, -, -, rfl⟩ := blk_cont hstep
+        simp only at hl; subst hl
+        obtain rfl := row_left_none hl1
+        cases takes with
+        | true => exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_taken_ne_next
+        | false =>
+          simp only at hq hbz
+          obtain ⟨blk, ins', uses, argsv, ara, hb, hins', -, -, -, -, hcase⟩ :=
+            BeamcProofs.SsaSym.Ext.src_row_barrier_or_bifApply hrow (fun e => by rw [e] at hq; omega)
+          rw [hbu0, hsb0] at hb; cases hb
+          rw [hins] at hins'; cases hins'
+          rcases hcase with ⟨-, s3, arb, -, -, hbar_or⟩ | ⟨dst, m, fn, bargs, exc, b2, hins_cb, -⟩
+          · have ⟨key', ps1', ar3', r', w1', hkey', hpb⟩ :
+                ∃ key' ps1' ar3' r' w1',
+                  certcheck_mach.path_check.barrier_key ins = ok (some key') ∧
+                  certcheck_mach.path_check.pair_barrier arb X.f X.cert.paths.val[pi.val] ps key' w = ok (some r', ar3', ps1', w1') := by
+              rcases hbar_or with ⟨-, key', ps1', ar3', r', w1', _, _, hk', hp', -⟩ | ⟨-, key', ps1', ar3', r', w1', _, hk', hp', -⟩
+              · exact ⟨key', ps1', ar3', r', w1', hk', hp'⟩
+              · exact ⟨key', ps1', ar3', r', w1', hk', hp'⟩
+            have hk : key' = key := Option.some.inj (Result.ok_injective (hkey'.symm.trans hkey))
+            subst hk
+            exact pair_notFunArity hpb hkey hbz nf
+          · subst hins_cb
+            rfl
+      exact land Es b' sb z σ1 tr1 st1 er1 at1 h2.hsb hn ins key hins hkey ((h.resolve_left na).resolve_left nm) hnfs)
 
 end BeamcProofs.CertCheck.CutWalk

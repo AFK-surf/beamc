@@ -69,7 +69,8 @@ theorem op_lanes_spec {o : U16} {la lb r : U8} (h : certcheck_mach.op_lanes o = 
     ssa_sym.ssa.OP_ADD_I64_WRAP, ssa_sym.ssa.OP_SUB_I64_WRAP, ssa_sym.ssa.OP_MUL_I64_WRAP,
     ssa_sym.ssa.OP_EQ_I64, ssa_sym.ssa.OP_LT_I64, ssa_sym.ssa.OP_CONS_HEAD, ssa_sym.ssa.OP_CONS_TAIL,
     ssa_sym.ssa.OP_TEST_ARITY, ssa_sym.ssa.OP_IS_TAGGED_TUPLE, ssa_sym.ssa.OP_BOX_I64, ssa_sym.ssa.OP_UNBOX_I64,
-    ssa_sym.ssa.OP_FLOAT_BOX, ssa_sym.ssa.OP_FLOAT_UNBOX, ssa_sym.ssa.OP_BOX_BOOL] at h
+    ssa_sym.ssa.OP_FLOAT_BOX, ssa_sym.ssa.OP_FLOAT_UNBOX, ssa_sym.ssa.OP_BOX_BOOL,
+    certcheck_mach.OP_IS_FUN_ARITY] at h
   repeat' (replace h := ite_cases h; rcases h with ⟨_, h⟩ | ⟨_, h⟩)
   all_goals
     have e := Result.ok_injective h
@@ -93,7 +94,7 @@ theorem op_lanes_spec {o : U16} {la lb r : U8} (h : certcheck_mach.op_lanes o = 
          first
            | (subst_vars; rfl)
            | (subst_vars; simp [opSig]; done)
-           | (unfold opSig; dsimp only; split <;> first | rfl | (exfalso; scalar_tac) | (split <;> first | rfl | (exfalso; scalar_tac))))
+           | (unfold opSig; dsimp only; split <;> first | rfl | (exfalso; (try simp only [certcheck_mach.OP_IS_FUN_ARITY] at *); scalar_tac) | (split <;> first | rfl | (exfalso; (try simp only [certcheck_mach.OP_IS_FUN_ARITY] at *); scalar_tac))))
 
 /-- A lane the checker reads off a type. -/
 theorem type_lane_spec {t : Ty} {l : U8} (h : certcheck_mach.type_lane t = ok l) : l.val = laneCode t := by

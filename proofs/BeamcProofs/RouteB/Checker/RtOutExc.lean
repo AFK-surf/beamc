@@ -34,7 +34,7 @@ open BeamcProofs.CertCheck.SegprodTrace
 open BeamcProofs.Opt.Extracted.CoreToFullSsa (slot blockPc exec_landing)
 open BeamcProofs.Opt.Extracted.SinkLayout (Defines UniqueDefs)
 open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
-open BeamcProofs.RouteB.Checker.BarTgtRun (BarAnswer RetsOpen back_at barHere_of_run barTgt_at barrier_at)
+open BeamcProofs.RouteB.Checker.BarTgtRun (BarAnswer RetsOpen back_at barHere_of_run barTgt_at_ty barrier_at)
 open BeamcProofs.RouteB.Checker.BranchHopOf
 open BeamcProofs.RouteB.Checker.CallClause (BarHere)
 open BeamcProofs.RouteB.Checker.CallHomes (homes_bar)
@@ -364,7 +364,7 @@ the results come back in, where `RtOutRun.runs_core` reads one register). -/
 theorem runs_prim (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs σt)
     (H : BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args cl)
-    (nar : NotArith cl)
+    (nar : NotArith cl) (nfa : BeamcProofs.RouteB.Checker.CallResume.NotFunArity cl)
     {σ1 σ' : State World} {tr1 tr_s : Trace}
     (run : ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1)
     (stop : AtBarrier (P.X g).f (P.X g).base σ1) {b k : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock}
@@ -407,7 +407,7 @@ theorem runs_prim (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     exact barHere_of_run R0 CutStepGlue.gcGrows F.table H hr hpc hs ht ib hi hte fa2
   refine ⟨?_, ?_, ?_⟩
   · obtain ⟨ch, hn⟩ := H.here
-    exact noArithAt_of F.table H.run hn H.call nar
+    exact noArithAt_of F.table H.run hn H.call nar nfa
   · intro pi ci ar0 w0 t hr hpc hs y psT lits ar st cur step op imm args ps' ar2 st2 cur2 ht _ hi hte _
     exact (tgt _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ (bars hr hpc hs ht hi hte)).1
   · intro σ2 tr2 run2 stop2 _
@@ -471,7 +471,7 @@ theorem prim_tgt (R0 : Reads) (S : ProgStat P mabi row sigs) (r : RunStat R) (x8
     have h1 := BeamcProofs.RouteB.Checker.PrimStep.prim_key_head hpk
     rw [← hii, himm] at h1
     rcases B.row with ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ <;> rw [hc] at h1 <;> cases h1
-  refine ⟨barTgt_at R0 CutStepGlue.gcGrows S r x86 hg G BF hmf frame epo pwo H (.inr ⟨_, hcop⟩) named ha BA hk hin trav
+  refine ⟨barTgt_at_ty (ty := .Term) R0 CutStepGlue.gcGrows S r x86 hg G BF hmf frame epo pwo H (.inr ⟨_, hcop⟩) named ha BA hk hin trav
     pc cb (cb.rootsMove coll) (by rw [seenB]) rfl rfl onlyR ?_ ?_ (fun _ _ => nmd)
     (fun bar hb q hq u hu => .inl (resTy bar hb q hq u hu))
     (BeamcProofs.CertCheck.NoFresh.noFresh_of_accepted_notMap R0 CutStepGlue.gcGrows H.path.2.2.1 H.path.2.1 H.tgt H.hpc
@@ -1680,7 +1680,8 @@ private theorem hasMapFields_noExc {p : mach_verify.segprod.Prod} {mf : BeamcCor
     | some pr =>
       obtain ⟨-, -, hcases⟩ := BeamcProofs.SsaSym.Ext.prim_row_ok ho' pr rfl
       have hq : pr.result = .Query := by
-        rcases hcases with ⟨_, hr⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩
+        rcases hcases with ⟨he, _⟩ | ⟨_, hr⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩
+        · cases he
         · exact hr.1
         all_goals cases he
       simp [hq, mach_verify.linear.table.prim_fail_sentinel,
@@ -1736,7 +1737,8 @@ private theorem mapGet_branchOnly_noExc {p : mach_verify.segprod.Prod} {mf : Bea
     | some pr =>
       obtain ⟨-, -, hcases⟩ := BeamcProofs.SsaSym.Ext.prim_row_ok ho' pr rfl
       have hxt : pr.result = .XRegsTail := by
-        rcases hcases with ⟨he, _⟩ | ⟨he, _⟩ | ⟨_, hr⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩
+        rcases hcases with ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨_, hr⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩
+        · cases he
         · cases he
         · cases he
         · exact hr.1
@@ -1828,34 +1830,38 @@ private theorem prim_key_loop_nil (k : alloc.vec.Vec Std.U64) :
 
 private theorem prim_key_ok_8 : ∃ k, encode.prim_key .HasMapFields = ok (8#u32, k) := by
   have h1 : 1 ≤ Std.U32.max ∨ 1 ≤ Std.Usize.max := .inl (by scalar_tac)
+  have hk8 : ssa.PRIM_HAS_MAP_FIELDS = 8#u32 := by simp [ssa.PRIM_HAS_MAP_FIELDS]
   refine ⟨alloc.vec.Vec.from [UScalar.cast .U64 8#u32] (by scalar_tac), ?_⟩
-  unfold encode.prim_key encode.serialize_prim ssa.prim_opcode
-  simp [ssa.PRIM_HAS_MAP_FIELDS, lift, alloc.vec.Vec.push, alloc.vec.Vec.new, prim_key_loop_nil, h1]
+  unfold encode.prim_key encode.serialize_prim
+  simp [ssa.prim_opcode, Std.bind_ok, hk8, lift, alloc.vec.Vec.push, alloc.vec.Vec.new, prim_key_loop_nil, h1]
 
 private theorem prim_key_ok_11 : ∃ k, encode.prim_key .MapGetElements = ok (11#u32, k) := by
   have h1 : 1 ≤ Std.U32.max ∨ 1 ≤ Std.Usize.max := .inl (by scalar_tac)
+  have hk11 : ssa.PRIM_MAP_GET_ELEMENTS = 11#u32 := by simp [ssa.PRIM_MAP_GET_ELEMENTS]
   refine ⟨alloc.vec.Vec.from [UScalar.cast .U64 11#u32] (by scalar_tac), ?_⟩
-  unfold encode.prim_key encode.serialize_prim ssa.prim_opcode
-  simp [ssa.PRIM_MAP_GET_ELEMENTS, lift, alloc.vec.Vec.push, alloc.vec.Vec.new, prim_key_loop_nil, h1]
+  unfold encode.prim_key encode.serialize_prim
+  simp [ssa.prim_opcode, Std.bind_ok, hk11, lift, alloc.vec.Vec.push, alloc.vec.Vec.new, prim_key_loop_nil, h1]
 
 private theorem prim_key_ok_12 : ∃ k, encode.prim_key .MapPutAssoc = ok (12#u32, k) := by
   have h1 : 1 ≤ Std.U32.max ∨ 1 ≤ Std.Usize.max := .inl (by scalar_tac)
+  have hk12 : ssa.PRIM_MAP_PUT_ASSOC = 12#u32 := by simp [ssa.PRIM_MAP_PUT_ASSOC]
   refine ⟨alloc.vec.Vec.from [UScalar.cast .U64 12#u32] (by scalar_tac), ?_⟩
-  unfold encode.prim_key encode.serialize_prim ssa.prim_opcode
-  simp [ssa.PRIM_MAP_PUT_ASSOC, lift, alloc.vec.Vec.push, alloc.vec.Vec.new, prim_key_loop_nil, h1]
+  unfold encode.prim_key encode.serialize_prim
+  simp [ssa.prim_opcode, Std.bind_ok, hk12, lift, alloc.vec.Vec.push, alloc.vec.Vec.new, prim_key_loop_nil, h1]
 
 private theorem prim_key_ok_13 : ∃ k, encode.prim_key .MapPutExact = ok (13#u32, k) := by
   have h1 : 1 ≤ Std.U32.max ∨ 1 ≤ Std.Usize.max := .inl (by scalar_tac)
+  have hk13 : ssa.PRIM_MAP_PUT_EXACT = 13#u32 := by simp [ssa.PRIM_MAP_PUT_EXACT]
   refine ⟨alloc.vec.Vec.from [UScalar.cast .U64 13#u32] (by scalar_tac), ?_⟩
-  unfold encode.prim_key encode.serialize_prim ssa.prim_opcode
-  simp [ssa.PRIM_MAP_PUT_EXACT, lift, alloc.vec.Vec.push, alloc.vec.Vec.new, prim_key_loop_nil, h1]
+  unfold encode.prim_key encode.serialize_prim
+  simp [ssa.prim_opcode, Std.bind_ok, hk13, lift, alloc.vec.Vec.push, alloc.vec.Vec.new, prim_key_loop_nil, h1]
 
 private theorem prim_key_ok_18 : ∃ k, encode.prim_key .GetException = ok (18#u32, k) := by
   have h1 : 1 ≤ Std.U32.max ∨ 1 ≤ Std.Usize.max := .inl (by scalar_tac)
   have hk18 : ssa.PRIM_GET_EXCEPTION = 18#u32 := by simp [ssa.PRIM_GET_EXCEPTION]
   refine ⟨alloc.vec.Vec.from [UScalar.cast .U64 18#u32] (by scalar_tac), ?_⟩
-  unfold encode.prim_key encode.serialize_prim ssa.prim_opcode
-  simp [hk18, lift, alloc.vec.Vec.push, alloc.vec.Vec.new, prim_key_loop_nil, h1]
+  unfold encode.prim_key encode.serialize_prim
+  simp [ssa.prim_opcode, Std.bind_ok, hk18, lift, alloc.vec.Vec.push, alloc.vec.Vec.new, prim_key_loop_nil, h1]
 
 private theorem clone_valId_vec (us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) :
     alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone us = ok us := by
@@ -1879,23 +1885,15 @@ private theorem clone_valId_vec (us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) :
 private theorem prim_row_8 :
     mach_verify.linear.table.prim_row 8#u32 =
       ok (some ⟨8#u32, .Query, false, mach_verify.linear.table.BAR_PRIM, false⟩) := by
-  unfold mach_verify.linear.table.prim_row mach_verify.linear.table.prim_row_loop
-  rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
-    mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS,
-    Array.to_slice, Array.index_usize, Slice.len, lift]
-
-private theorem prim_row_10 :
-    mach_verify.linear.table.prim_row 10#u32 =
-      ok (some ⟨10#u32, .XRegs 1#u32, true, mach_verify.linear.table.BAR_PRIM, false⟩) := by
   have ha01 : (0#usize + 1#usize : Result Std.Usize) = ok 1#usize := usize_add_ok (by decide)
   unfold mach_verify.linear.table.prim_row mach_verify.linear.table.prim_row_loop
   repeat (rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
     mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS,
     Array.to_slice, Array.index_usize, Slice.len, lift, ha01])
 
-private theorem prim_row_11 :
-    mach_verify.linear.table.prim_row 11#u32 =
-      ok (some ⟨11#u32, .XRegsTail, false, mach_verify.linear.table.BAR_PRIM, true⟩) := by
+private theorem prim_row_10 :
+    mach_verify.linear.table.prim_row 10#u32 =
+      ok (some ⟨10#u32, .XRegs 1#u32, true, mach_verify.linear.table.BAR_PRIM, false⟩) := by
   have ha01 : (0#usize + 1#usize : Result Std.Usize) = ok 1#usize := usize_add_ok (by decide)
   have ha12 : (1#usize + 1#usize : Result Std.Usize) = ok 2#usize := usize_add_ok (by decide)
   unfold mach_verify.linear.table.prim_row mach_verify.linear.table.prim_row_loop
@@ -1903,9 +1901,9 @@ private theorem prim_row_11 :
     mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS,
     Array.to_slice, Array.index_usize, Slice.len, lift, ha01, ha12])
 
-private theorem prim_row_12 :
-    mach_verify.linear.table.prim_row 12#u32 =
-      ok (some ⟨12#u32, .XRegs 1#u32, true, mach_verify.linear.table.BAR_PRIM, false⟩) := by
+private theorem prim_row_11 :
+    mach_verify.linear.table.prim_row 11#u32 =
+      ok (some ⟨11#u32, .XRegsTail, false, mach_verify.linear.table.BAR_PRIM, true⟩) := by
   have ha01 : (0#usize + 1#usize : Result Std.Usize) = ok 1#usize := usize_add_ok (by decide)
   have ha12 : (1#usize + 1#usize : Result Std.Usize) = ok 2#usize := usize_add_ok (by decide)
   have ha23 : (2#usize + 1#usize : Result Std.Usize) = ok 3#usize := usize_add_ok (by decide)
@@ -1914,9 +1912,9 @@ private theorem prim_row_12 :
     mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS,
     Array.to_slice, Array.index_usize, Slice.len, lift, ha01, ha12, ha23])
 
-private theorem prim_row_13 :
-    mach_verify.linear.table.prim_row 13#u32 =
-      ok (some ⟨13#u32, .XRegs 1#u32, true, mach_verify.linear.table.BAR_PRIM, false⟩) := by
+private theorem prim_row_12 :
+    mach_verify.linear.table.prim_row 12#u32 =
+      ok (some ⟨12#u32, .XRegs 1#u32, true, mach_verify.linear.table.BAR_PRIM, false⟩) := by
   have ha01 : (0#usize + 1#usize : Result Std.Usize) = ok 1#usize := usize_add_ok (by decide)
   have ha12 : (1#usize + 1#usize : Result Std.Usize) = ok 2#usize := usize_add_ok (by decide)
   have ha23 : (2#usize + 1#usize : Result Std.Usize) = ok 3#usize := usize_add_ok (by decide)
@@ -1926,9 +1924,9 @@ private theorem prim_row_13 :
     mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS,
     Array.to_slice, Array.index_usize, Slice.len, lift, ha01, ha12, ha23, ha34])
 
-private theorem prim_row_18 :
-    mach_verify.linear.table.prim_row 18#u32 =
-      ok (some ⟨18#u32, .XRegs 3#u32, true, mach_verify.linear.table.BAR_PRIM, false⟩) := by
+private theorem prim_row_13 :
+    mach_verify.linear.table.prim_row 13#u32 =
+      ok (some ⟨13#u32, .XRegs 1#u32, true, mach_verify.linear.table.BAR_PRIM, false⟩) := by
   have ha01 : (0#usize + 1#usize : Result Std.Usize) = ok 1#usize := usize_add_ok (by decide)
   have ha12 : (1#usize + 1#usize : Result Std.Usize) = ok 2#usize := usize_add_ok (by decide)
   have ha23 : (2#usize + 1#usize : Result Std.Usize) = ok 3#usize := usize_add_ok (by decide)
@@ -1938,6 +1936,20 @@ private theorem prim_row_18 :
   repeat (rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
     mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS,
     Array.to_slice, Array.index_usize, Slice.len, lift, ha01, ha12, ha23, ha34, ha45])
+
+private theorem prim_row_18 :
+    mach_verify.linear.table.prim_row 18#u32 =
+      ok (some ⟨18#u32, .XRegs 3#u32, true, mach_verify.linear.table.BAR_PRIM, false⟩) := by
+  have ha01 : (0#usize + 1#usize : Result Std.Usize) = ok 1#usize := usize_add_ok (by decide)
+  have ha12 : (1#usize + 1#usize : Result Std.Usize) = ok 2#usize := usize_add_ok (by decide)
+  have ha23 : (2#usize + 1#usize : Result Std.Usize) = ok 3#usize := usize_add_ok (by decide)
+  have ha34 : (3#usize + 1#usize : Result Std.Usize) = ok 4#usize := usize_add_ok (by decide)
+  have ha45 : (4#usize + 1#usize : Result Std.Usize) = ok 5#usize := usize_add_ok (by decide)
+  have ha56 : (5#usize + 1#usize : Result Std.Usize) = ok 6#usize := usize_add_ok (by decide)
+  unfold mach_verify.linear.table.prim_row mach_verify.linear.table.prim_row_loop
+  repeat (rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
+    mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS,
+    Array.to_slice, Array.index_usize, Slice.len, lift, ha01, ha12, ha23, ha34, ha45, ha56])
 
 private theorem callClobbers_valued_le {p : mach_verify.segprod.Prod} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {rets : Slice Std.U32} {ws : alloc.vec.Vec opt_verify.seg.Write}
@@ -3323,10 +3335,11 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     (ra : ∃ pi ar0 w0 t ch, RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 t ∧
       t[i]? = some (y.2.2.1.step.val, ch))
     (run : ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1)
-    (stop : AtBarrier (P.X g).f (P.X g).base σ1) (pk : ProcKeep σs σ1) {n0 : U32} (hcop : cl.op = .CallRt .Prim n0) :
+    (stop : AtBarrier (P.X g).f (P.X g).base σ1) (pk : ProcKeep σs σ1) {n0 : U32} (hcop : cl.op = .CallRt .Prim n0)
+    (nfa : BeamcProofs.RouteB.Checker.CallResume.NotFunArity cl) :
     RtOut P abiReal R (StackR P abiReal R row) g c k0 (push π i (p.choice i)) i eC pin ks σs σ1 k ev k'
       (movePc (R.T.st k.1) cl.pos.val) := by
-  have split_res := prim_site R0 S r hg nx cs PO init callers hop trav hI hp hx hl hk stack A he ra run stop pk hcop
+  have split_res := prim_site R0 S r hg nx cs PO init callers hop trav hI hp hx hl hk stack A he ra run stop pk hcop nfa
   have split_or : ((PrimSite P abiReal R (movePc (R.T.st k.1) cl.pos.val) σ1 ∧ σ1.frame.caught = none ∧
         ∃ e, RaiseFrom.RaisesFrom P.runtime P.code σ1 [] e σ1 ∧ e.stacktrace = .nil) ∨
       (∃ b kb sb ds us, SrcPrim P abiReal g σ1 (movePc (R.T.st k.1) cl.pos.val) b kb sb ds .GetException us ∧
@@ -3439,9 +3452,9 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
       obtain ⟨pi0, ci0, ar00, w00, t0, y0, psT0, ps0, lits0, arA, arB, stA, stB, curA, curB, step0, op0, imm0,
         args0, H0⟩ := bar_here S hg hp hx hl hk hI A ra
       obtain ⟨_, a0, ha0⟩ := barrier_at H0.iter
-      rcases prim_step (F.table.inv ci0 H0.hs) (F.table.noErr ci0 H0.hs) H0.call hcop ha0 with
+      rcases prim_step (F.table.inv ci0 H0.hs) (F.table.noErr ci0 H0.hs) H0.call hcop ha0 (fun r1 key hr1 hd => nfa n0 r1 key hcop hr1 hd) with
         ⟨_, _, _, _, _, _, B0⟩ | ⟨_, _, _, _, _, MB0⟩
-      · obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', safe', -, -, -, -, -⟩ := prim_pair R0 S hg H0 hcop al8
+      · obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', safe', -, -, -, -, -⟩ := prim_pair R0 S hg H0 hcop nfa al8
           (by
             have hm := r.mem k.1 hin
             exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha0 B0
@@ -3531,9 +3544,10 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
            (∃ e proc' tr', MachEv.evalMapPrim P.runtime (movePc (R.T.st k.1) cl.pos.val) primOp args =
               .failed e proc' tr' ∧ (R.T.st k'.1).m.regs P.arch.retReg = 0 ∧
               MachEv.ExcOf P.arch abiReal P.prog (R.T.st k'.1) e)) := by
-        rcases hprim_arms with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, hrest⟩ | ⟨h, hrest⟩ | ⟨h, -⟩
+        rcases hprim_arms with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, hrest⟩ | ⟨h, hrest⟩ | ⟨h, -⟩
         · rw [isCode] at h; rcases hc1213 with rfl | rfl <;> simp [MachEv.primGetException] at h
         · rw [isCode] at h; rcases hc1213 with rfl | rfl <;> simp [MachEv.primReRaise] at h
+        · rw [isCode] at h; rcases hc1213 with rfl | rfl <;> simp [MachEv.primIsFunctionArity] at h
         · rw [isCode] at h; rcases hc1213 with rfl | rfl <;> simp [MachEv.primHasMapFields] at h
         · rw [isCode] at h; rcases hc1213 with rfl | rfl <;> simp [MachEv.primMapGetElements] at h
         · rcases hc1213 with rfl | rfl
@@ -3664,10 +3678,10 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           obtain ⟨_, a2, ha2⟩ := barrier_at H.iter
           obtain ⟨code2, n2, imm2, xs2, ro2, B2⟩ : ∃ code2 n2 imm2 xs2 ro2,
               MapPrimStep (P.W g) cl a2 code2 n2 imm2 xs2 ro2 := by
-            rcases prim_step (F.table.inv ci H.hs) (F.table.noErr ci H.hs) H.call hcop ha2 with
+            rcases prim_step (F.table.inv ci H.hs) (F.table.noErr ci H.hs) H.call hcop ha2 (fun r1 key hr1 hd => nfa n0 r1 key hcop hr1 hd) with
               ⟨_, _, _, _, _, _, BP2⟩ | h
             · exfalso
-              obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha2 BP2
+              obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H hcop nfa al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha2 BP2
               obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
               rw [eσ] at Q'
               obtain ⟨rfl, rfl⟩ := pos_uniq QM.hb Q'.hb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp QM.hk).1)
@@ -3703,7 +3717,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             rw [eA, hctx]; exact h.trans cb.ctxAddr.symm
           obtain ⟨_, hii2, -, -⟩ := BeamcProofs.RouteB.Checker.GuardPreRun.iter_args H.iter ha2 B2.kind
           have notMap := map_notMap_of_ne (op := op) B2 hii2 hne11
-          have T := barTgt_at R0 CutStepGlue.gcGrows S r x86 hg G BF hmf frame epo pwo H (.inr ⟨_, hcop⟩) named ha2 BA
+          have T := barTgt_at_ty (ty := .Term) R0 CutStepGlue.gcGrows S r x86 hg G BF hmf frame epo pwo H (.inr ⟨_, hcop⟩) named ha2 BA
             (Nat.le_of_lt hlt) hin' trav' pc cb (cb.rootsMove coll) (by rw [seenB]) rfl rfl onlyR
             (by rintro _ ⟨j0, -, rfl⟩; show (R.T.st k'.1).m.mem.read64 (pin.ctx + _) =
                   (R.T.st k'.1).m.mem.read64 ((R.T.st k'.1).m.regs (P.X g).arch.ctxReg + _); rw [hpin])
@@ -3817,10 +3831,10 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         obtain ⟨_, a0, ha0⟩ := barrier_at H0.iter
         obtain ⟨code0, n0', imm0', xs0', ro0', B0⟩ : ∃ code0 n0' imm0' xs0' ro0',
             MapPrimStep (P.W g) cl a0 code0 n0' imm0' xs0' ro0' := by
-          rcases prim_step (F.table.inv ci0 H0.hs) (F.table.noErr ci0 H0.hs) H0.call hcop ha0 with
+          rcases prim_step (F.table.inv ci0 H0.hs) (F.table.noErr ci0 H0.hs) H0.call hcop ha0 (fun r1 key hr1 hd => nfa n0 r1 key hcop hr1 hd) with
             ⟨_, _, _, _, _, _, BP0⟩ | h
           · exfalso
-            obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H0 hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha0 BP0
+            obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H0 hcop nfa al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha0 BP0
             obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
             rw [eσ] at Q'
             obtain ⟨rfl, rfl⟩ := pos_uniq QM.hb Q'.hb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp QM.hk).1)
@@ -3852,7 +3866,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           | none => rfl
           | some x => exact absurd (free1.symm.trans (pk1.caught x hc)) (by simp)
         exact .returned land (homeCsr P.arch P.prog (R.T.st k'.1))
-          (runs_prim R0 S hg hI H0 (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) run stop QM.hb QM.hk QM.pc hs1 rfl (hev.trans htr)
+          (runs_prim R0 S hg hI H0 (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) nfa run stop QM.hb QM.hk QM.pc hs1 rfl (hev.trans htr)
             (stack_makeFun S x86 cs rfl hereS hereE hcal' next (.inr sem) sat stack (pk.trans pk1) freeE) tgt)
           fun ent => entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcal' next sat homes
             (fun h => by rw [coll] at h; cases h) stack.2.1 ent
@@ -3893,10 +3907,10 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           obtain ⟨_, a0, ha0⟩ := barrier_at H0.iter
           obtain ⟨code0, n0', imm0', xs0', ro0', B0⟩ : ∃ code0 n0' imm0' xs0' ro0',
               MapPrimStep (P.W g) cl a0 code0 n0' imm0' xs0' ro0' := by
-            rcases prim_step (F.table.inv ci0 H0.hs) (F.table.noErr ci0 H0.hs) H0.call hcop ha0 with
+            rcases prim_step (F.table.inv ci0 H0.hs) (F.table.noErr ci0 H0.hs) H0.call hcop ha0 (fun r1 key hr1 hd => nfa n0 r1 key hcop hr1 hd) with
               ⟨_, _, _, _, _, _, BP0⟩ | h
             · exfalso
-              obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H0 hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha0 BP0
+              obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H0 hcop nfa al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha0 BP0
               obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
               rw [eσ] at Q'
               obtain ⟨rfl, rfl⟩ := pos_uniq QM.hb Q'.hb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp QM.hk).1)
@@ -3946,9 +3960,10 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
              (∃ e2 proc' tr', MachEv.evalMapPrim P.runtime (movePc (R.T.st k.1) cl.pos.val) primOp args2 =
                 .failed e2 proc' tr' ∧ σt2.m.regs P.arch.retReg = 0 ∧
                 MachEv.ExcOf P.arch abiReal P.prog σt2 e2)) := by
-          rcases harms2 with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, hr⟩ | ⟨h, hr⟩ | ⟨h, -⟩
+          rcases harms2 with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, hr⟩ | ⟨h, hr⟩ | ⟨h, -⟩
           · rw [isCode] at h; rcases hc1213 with rfl | rfl <;> simp [MachEv.primGetException] at h
           · rw [isCode] at h; rcases hc1213 with rfl | rfl <;> simp [MachEv.primReRaise] at h
+          · rw [isCode] at h; rcases hc1213 with rfl | rfl <;> simp [MachEv.primIsFunctionArity] at h
           · rw [isCode] at h; rcases hc1213 with rfl | rfl <;> simp [MachEv.primHasMapFields] at h
           · rw [isCode] at h; rcases hc1213 with rfl | rfl <;> simp [MachEv.primMapGetElements] at h
           · rcases hc1213 with rfl | rfl
@@ -4002,9 +4017,10 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               .values vs proc' tr' ∧ (R.T.st k'.1).m.regs P.arch.retReg = 1) ∨
            (∃ e proc' tr', MachEv.evalMapPrim P.runtime (movePc (R.T.st k.1) cl.pos.val) .hasMapFields args =
               .failed e proc' tr' ∧ (R.T.st k'.1).m.regs P.arch.retReg = 0)) := by
-        rcases hprim_arms with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, hrest⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩
+        rcases hprim_arms with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, hrest⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩
         · rw [isCode] at h; simp [MachEv.primGetException] at h
         · rw [isCode] at h; simp [MachEv.primReRaise] at h
+        · rw [isCode] at h; simp [MachEv.primIsFunctionArity] at h
         · dsimp only at hrest; rw [harg2] at hrest; exact ⟨hrest.1, hrest.2.2⟩
         · rw [isCode] at h; simp [MachEv.primMapGetElements] at h
         · rw [isCode] at h; simp [MachEv.primMapPutAssoc] at h
@@ -4156,10 +4172,10 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         obtain ⟨_, a2, ha2⟩ := barrier_at H.iter
         obtain ⟨code2, n2, imm2, xs2, ro2, B2⟩ : ∃ code2 n2 imm2 xs2 ro2,
             MapPrimStep (P.W g) cl a2 code2 n2 imm2 xs2 ro2 := by
-          rcases prim_step (F.table.inv ci H.hs) (F.table.noErr ci H.hs) H.call hcop ha2 with
+          rcases prim_step (F.table.inv ci H.hs) (F.table.noErr ci H.hs) H.call hcop ha2 (fun r1 key hr1 hd => nfa n0 r1 key hcop hr1 hd) with
             ⟨_, _, _, _, _, _, BP2⟩ | h
           · exfalso
-            obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha2 BP2
+            obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H hcop nfa al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha2 BP2
             obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
             rw [eσ] at Q'
             obtain ⟨rfl, rfl⟩ := pos_uniq QM.hb Q'.hb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp QM.hk).1)
@@ -4194,7 +4210,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         obtain ⟨pc, seenB⟩ := back_at S hg frame H ops (.inr ⟨_, hcop⟩) ha2 BA cb
         obtain ⟨_, hii2, -, -⟩ := BeamcProofs.RouteB.Checker.GuardPreRun.iter_args H.iter ha2 B2.kind
         have notMap := map_notMap_of_ne (op := op) B2 hii2 (by decide : (8#u32) ≠ 11#u32)
-        have T := barTgt_at R0 CutStepGlue.gcGrows S r x86 hg G BF hmf frame epo pwo H (.inr ⟨_, hcop⟩) named ha2 BA
+        have T := barTgt_at_ty (ty := .Bool) R0 CutStepGlue.gcGrows S r x86 hg G BF hmf frame epo pwo H (.inr ⟨_, hcop⟩) named ha2 BA
           (Nat.le_of_lt hlt) hin' trav' pc cb (cb.rootsMove coll) (by rw [seenB]) rfl rfl (onlyR.places _)
           (by rintro _ ⟨q, -, rfl⟩; rfl)
           (by rintro _ ⟨q, hq, rfl⟩
@@ -4316,10 +4332,10 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
       obtain ⟨_, a0, ha0⟩ := barrier_at H0.iter
       obtain ⟨code0, n0', imm0', xs0', ro0', B0⟩ : ∃ code0 n0' imm0' xs0' ro0',
           MapPrimStep (P.W g) cl a0 code0 n0' imm0' xs0' ro0' := by
-        rcases prim_step (F.table.inv ci0 H0.hs) (F.table.noErr ci0 H0.hs) H0.call hcop ha0 with
+        rcases prim_step (F.table.inv ci0 H0.hs) (F.table.noErr ci0 H0.hs) H0.call hcop ha0 (fun r1 key hr1 hd => nfa n0 r1 key hcop hr1 hd) with
           ⟨_, _, _, _, _, _, BP0⟩ | h
         · exfalso
-          obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H0 hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha0 BP0
+          obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H0 hcop nfa al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha0 BP0
           obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
           rw [eσ] at Q'
           obtain ⟨rfl, rfl⟩ := pos_uniq QM.hb Q'.hb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp QM.hk).1)
@@ -4351,7 +4367,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         | none => rfl
         | some x => exact absurd (free1.symm.trans (pk1.caught x hc)) (by simp)
       exact .returned land (homeCsr P.arch P.prog (R.T.st k'.1))
-        (runs_prim R0 S hg hI H0 (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) run stop QM.hb QM.hk QM.pc hs1 rfl (hev.trans htr)
+        (runs_prim R0 S hg hI H0 (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) nfa run stop QM.hb QM.hk QM.pc hs1 rfl (hev.trans htr)
           (stack_makeFun S x86 cs rfl hereS hereE hcal' next (.inr sem) sat stack (pk.trans pk1) freeE) tgt)
         fun ent => entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcal' next sat homes
           (fun h => by rw [coll] at h; cases h) stack.2.1 ent
@@ -4391,7 +4407,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               .failed e proc' tr' ∧ (R.T.st k'.1).m.regs P.arch.retReg = 0 ∧
               ((¬(((P.arch.arg (movePc (R.T.st k.1) cl.pos.val).m 2).toNat / MachEv.primBranchOnlyFlag) % 2 = 1)) →
                 MachEv.ExcOf P.arch abiReal P.prog (R.T.st k'.1) e))) := by
-        rcases hprim_arms with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, hrest⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩
+        rcases hprim_arms with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, hrest⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩
+        · rw [isCode] at h; cases h
         · rw [isCode] at h; cases h
         · rw [isCode] at h; cases h
         · rw [isCode] at h; cases h
@@ -4434,10 +4451,10 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             obtain ⟨_, a0, ha0⟩ := barrier_at H0.iter
             obtain ⟨code0, n0', imm0', xs0', ro0', B0⟩ : ∃ code0 n0' imm0' xs0' ro0',
                 MapPrimStep (P.W g) cl a0 code0 n0' imm0' xs0' ro0' := by
-              rcases prim_step (F.table.inv ci0 H0.hs) (F.table.noErr ci0 H0.hs) H0.call hcop ha0 with
+              rcases prim_step (F.table.inv ci0 H0.hs) (F.table.noErr ci0 H0.hs) H0.call hcop ha0 (fun r1 key hr1 hd => nfa n0 r1 key hcop hr1 hd) with
                 ⟨_, _, _, _, _, _, BP0⟩ | h
               · exfalso
-                obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H0 hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha0 BP0
+                obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H0 hcop nfa al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha0 BP0
                 obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
                 rw [eσ] at Q'
                 obtain ⟨rfl, rfl⟩ := pos_uniq QM.hb Q'.hb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp QM.hk).1)
@@ -4600,10 +4617,10 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             obtain ⟨_, a2, ha2⟩ := barrier_at H.iter
             obtain ⟨code2, n2, imm2, xs2, ro2, B2⟩ : ∃ code2 n2 imm2 xs2 ro2,
                 MapPrimStep (P.W g) cl a2 code2 n2 imm2 xs2 ro2 := by
-              rcases prim_step (F.table.inv ci H.hs) (F.table.noErr ci H.hs) H.call hcop ha2 with
+              rcases prim_step (F.table.inv ci H.hs) (F.table.noErr ci H.hs) H.call hcop ha2 (fun r1 key hr1 hd => nfa n0 r1 key hcop hr1 hd) with
                 ⟨_, _, _, _, _, _, BP2⟩ | h
               · exfalso
-                obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha2 BP2
+                obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H hcop nfa al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha2 BP2
                 obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
                 rw [eσ] at Q'
                 obtain ⟨rfl, rfl⟩ := pos_uniq QM.hb Q'.hb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp QM.hk).1)
@@ -4713,7 +4730,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             have resTyT : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ q ∈ bar.results.val, ∀ u,
                 ar.nodes.val[q.val]? = some (.Val u) → (P.X g).f.val_types.val[u.val]? = some .Term := by
               simpa [if_neg (by decide : (11#u32) ≠ 8#u32)] using resTyT'
-            have T := barTgt_at R0 CutStepGlue.gcGrows S r x86 hg G BF hmf frame epo pwo H (.inr ⟨_, hcop⟩) named ha2 BA
+            have T := barTgt_at_ty (ty := .Term) R0 CutStepGlue.gcGrows S r x86 hg G BF hmf frame epo pwo H (.inr ⟨_, hcop⟩) named ha2 BA
               (Nat.le_of_lt hlt) hin' trav' pc cb (cb.rootsMove coll) (by rw [seenB]) rfl rfl onlyR
               (by rintro _ ⟨j0, -, rfl⟩; show (R.T.st k'.1).m.mem.read64 (pin.ctx + _) =
                     (R.T.st k'.1).m.mem.read64 ((R.T.st k'.1).m.regs (P.X g).arch.ctxReg + _); rw [hpin])
@@ -4834,10 +4851,10 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           obtain ⟨_, a0, ha0⟩ := barrier_at H0.iter
           obtain ⟨code0, n0', imm0', xs0', ro0', B0⟩ : ∃ code0 n0' imm0' xs0' ro0',
               MapPrimStep (P.W g) cl a0 code0 n0' imm0' xs0' ro0' := by
-            rcases prim_step (F.table.inv ci0 H0.hs) (F.table.noErr ci0 H0.hs) H0.call hcop ha0 with
+            rcases prim_step (F.table.inv ci0 H0.hs) (F.table.noErr ci0 H0.hs) H0.call hcop ha0 (fun r1 key hr1 hd => nfa n0 r1 key hcop hr1 hd) with
               ⟨_, _, _, _, _, _, BP0⟩ | h
             · exfalso
-              obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H0 hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha0 BP0
+              obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H0 hcop nfa al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha0 BP0
               obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
               rw [eσ] at Q'
               obtain ⟨rfl, rfl⟩ := pos_uniq QM.hb Q'.hb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp QM.hk).1)
@@ -4869,7 +4886,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             | none => rfl
             | some x => exact absurd (free1.symm.trans (hpk'.caught x hc)) (by simp)
           exact .returned land (homeCsr P.arch P.prog (R.T.st k'.1))
-            (runs_prim R0 S hg hI H0 (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) run stop QM.hb QM.hk QM.pc hs1 rfl (hev.trans htr)
+            (runs_prim R0 S hg hI H0 (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) nfa run stop QM.hb QM.hk QM.pc hs1 rfl (hev.trans htr)
               (stack_makeFun S x86 cs rfl hereS hereE hcal' next (.inr sem) sat stack (pk.trans hpk') freeE) tgt)
             fun ent => entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcal' next sat homes
               (fun h => by rw [coll] at h; cases h) stack.2.1 ent
@@ -4904,10 +4921,10 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             obtain ⟨_, a0, ha0⟩ := barrier_at H0.iter
             obtain ⟨code0, n0', imm0', xs0', ro0', B0⟩ : ∃ code0 n0' imm0' xs0' ro0',
                 MapPrimStep (P.W g) cl a0 code0 n0' imm0' xs0' ro0' := by
-              rcases prim_step (F.table.inv ci0 H0.hs) (F.table.noErr ci0 H0.hs) H0.call hcop ha0 with
+              rcases prim_step (F.table.inv ci0 H0.hs) (F.table.noErr ci0 H0.hs) H0.call hcop ha0 (fun r1 key hr1 hd => nfa n0 r1 key hcop hr1 hd) with
                 ⟨_, _, _, _, _, _, BP0⟩ | h
               · exfalso
-                obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H0 hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha0 BP0
+                obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H0 hcop nfa al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha0 BP0
                 obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
                 rw [eσ] at Q'
                 obtain ⟨rfl, rfl⟩ := pos_uniq QM.hb Q'.hb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp QM.hk).1)
@@ -4959,9 +4976,10 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                   .failed e2 proc' tr' ∧ σt2.m.regs P.arch.retReg = 0 ∧
                   ((¬(((P.arch.arg (movePc (R.T.st k.1) cl.pos.val).m 2).toNat / MachEv.primBranchOnlyFlag) % 2 = 1)) →
                     MachEv.ExcOf P.arch abiReal P.prog σt2 e2))) := by
-            rcases harms2 with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, hr⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩
+            rcases harms2 with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, hr⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩
             · rw [isCode] at h; simp [MachEv.primGetException] at h
             · rw [isCode] at h; simp [MachEv.primReRaise] at h
+            · rw [isCode] at h; simp [MachEv.primIsFunctionArity] at h
             · rw [isCode] at h; simp [MachEv.primHasMapFields] at h
             · dsimp only at hr; rw [harg2_n] at hr; exact hr.2.2
             · rw [isCode] at h; simp [MachEv.primMapPutAssoc] at h
@@ -5005,10 +5023,10 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             obtain ⟨_, a0, ha0⟩ := barrier_at H0.iter
             obtain ⟨code0, n0', imm0', xs0', ro0', B0⟩ : ∃ code0 n0' imm0' xs0' ro0',
                 MapPrimStep (P.W g) cl a0 code0 n0' imm0' xs0' ro0' := by
-              rcases prim_step (F.table.inv ci0 H0.hs) (F.table.noErr ci0 H0.hs) H0.call hcop ha0 with
+              rcases prim_step (F.table.inv ci0 H0.hs) (F.table.noErr ci0 H0.hs) H0.call hcop ha0 (fun r1 key hr1 hd => nfa n0 r1 key hcop hr1 hd) with
                 ⟨_, _, _, _, _, _, BP0⟩ | h
               · exfalso
-                obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H0 hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha0 BP0
+                obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H0 hcop nfa al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha0 BP0
                 obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
                 rw [eσ] at Q'
                 obtain ⟨rfl, rfl⟩ := pos_uniq QM.hb Q'.hb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp QM.hk).1)
@@ -5264,10 +5282,10 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           obtain ⟨_, a2, ha2⟩ := barrier_at H.iter
           obtain ⟨code2, n2, imm2, xs2, ro2, B2⟩ : ∃ code2 n2 imm2 xs2 ro2,
               MapPrimStep (P.W g) cl a2 code2 n2 imm2 xs2 ro2 := by
-            rcases prim_step (F.table.inv ci H.hs) (F.table.noErr ci H.hs) H.call hcop ha2 with
+            rcases prim_step (F.table.inv ci H.hs) (F.table.noErr ci H.hs) H.call hcop ha2 (fun r1 key hr1 hd => nfa n0 r1 key hcop hr1 hd) with
               ⟨_, _, _, _, _, _, BP2⟩ | h
             · exfalso
-              obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha2 BP2
+              obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H hcop nfa al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha2 BP2
               obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
               rw [eσ] at Q'
               obtain ⟨rfl, rfl⟩ := pos_uniq QM.hb Q'.hb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp QM.hk).1)
@@ -6290,10 +6308,10 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         obtain ⟨_, a0, ha0⟩ := barrier_at H0.iter
         obtain ⟨code0, n0', imm0', xs0', ro0', B0⟩ : ∃ code0 n0' imm0' xs0' ro0',
             MapPrimStep (P.W g) cl a0 code0 n0' imm0' xs0' ro0' := by
-          rcases prim_step (F.table.inv ci0 H0.hs) (F.table.noErr ci0 H0.hs) H0.call hcop ha0 with
+          rcases prim_step (F.table.inv ci0 H0.hs) (F.table.noErr ci0 H0.hs) H0.call hcop ha0 (fun r1 key hr1 hd => nfa n0 r1 key hcop hr1 hd) with
             ⟨_, _, _, _, _, _, BP0⟩ | h
           · exfalso
-            obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H0 hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha0 BP0
+            obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H0 hcop nfa al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha0 BP0
             obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
             rw [eσ] at Q'
             obtain ⟨rfl, rfl⟩ := pos_uniq QM.hb Q'.hb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp QM.hk).1)
@@ -6329,7 +6347,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           | none => rfl
           | some x => exact absurd (free1.symm.trans (hpk'.caught x hc)) (by simp)
         exact .returned land (homeCsr P.arch P.prog (R.T.st k'.1))
-          (runs_prim R0 S hg hI H0 (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) run stop QM.hb QM.hk QM.pc hs1'.1 hs1'.2 (hev.trans htr)
+          (runs_prim R0 S hg hI H0 (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) nfa run stop QM.hb QM.hk QM.pc hs1'.1 hs1'.2 (hev.trans htr)
             (stack_makeFun S x86 cs rfl hereS hereE hcal' next (.inr sem) sat stack (pk.trans hpk') freeE) tgt)
           fun ent => entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcal' next sat homes
             (fun h => by rw [coll] at h; cases h) stack.2.1 ent
@@ -6373,7 +6391,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
   obtain ⟨pi0, ci0, ar00, w00, t0, y0, psT0, ps0, lits0, arA, arB, stA, stB, curA, curB, step0, op0, imm0, args0, H⟩ :=
     bar_here S hg hp hx hl hk hI A ra
   obtain ⟨_, a, ha⟩ := barrier_at H.iter
-  rcases prim_step (F.table.inv ci0 H.hs) (F.table.noErr ci0 H.hs) H.call hcop ha with
+  rcases prim_step (F.table.inv ci0 H.hs) (F.table.noErr ci0 H.hs) H.call hcop ha (fun r1 key hr1 hd => nfa n0 r1 key hcop hr1 hd) with
     ⟨code, nr, n, immB, xs, ro, B⟩ | ⟨code, n, immB, xs, ro, MB⟩
   swap
   · -- MapPrimStep can't occur for ReRaise/GetException; handle ReRaise via map_prim_answer_* for homes
@@ -6438,7 +6456,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
          have := Option.some.inj (Q0.hk.symm.trans Q'.hk)
          rcases hmap' with ⟨_, h, _⟩ | ⟨_, h, _⟩ | ⟨_, h, _⟩ | ⟨_, h, _⟩ <;> simp [h] at this)
   obtain ⟨σ1', tr1', b', kb', sb', ds', pop', us', run', stop', safe, Q', -, hcase, -⟩ :=
-    prim_pair R0 S hg H hcop al8 hnc ha B
+    prim_pair R0 S hg H hcop nfa al8 hnc ha B
   -- the homes hold the entry words, before the row and after it
   have nr16 : nr.val ≤ 16 := by
     rcases B.row with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> first | decide | simp | scalar_tac
@@ -6524,9 +6542,10 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, hh, -⟩ := hsat
     rw [sem] at hh
     unfold MachEv.RowSem.holds at hh
-    obtain ⟨htr, -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨-, size, idxsM, hpayM, -, harg2M, tM, valsM, hvalsLenM, htM, hvalsM, hmatch⟩⟩ := hh
+    obtain ⟨htr, -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨-, size, idxsM, hpayM, -, harg2M, tM, valsM, hvalsLenM, htM, hvalsM, hmatch⟩⟩ := hh
     · exact absurd (isUpd.symm.trans h) (by simp [MachEv.primGetException])
     · exact absurd (isUpd.symm.trans h) (by simp [MachEv.primReRaise])
+    · exact absurd (isUpd.symm.trans h) (by simp [MachEv.primIsFunctionArity])
     · exact absurd (isUpd.symm.trans h) (by simp [MachEv.primHasMapFields])
     · exact absurd (isUpd.symm.trans h) (by simp [MachEv.primMapGetElements])
     · exact absurd (isUpd.symm.trans h) (by simp [MachEv.primMapPutAssoc])
@@ -6749,7 +6768,14 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                   (σ1.advance.withRegs (σ1.frame.regs.write (slot (P.X g).entry d0) (.tuple updated))) := by
             intro pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args H
             obtain ⟨_, a2, ha2⟩ := barrier_at H.iter
-            rcases prim_step (F.table.inv ci H.hs) (F.table.noErr ci H.hs) H.call hcop ha2 with
+            have hri_cl : cl.pB.ri = (P.W g).p0.ri := ((F.table.inv ci H.hs).lp _ _ H.call).2.ri
+            have nfaU : ∀ r1' key', cl.pB.ri.args.val[1]? = some r1' →
+                mach_verify.segprod.prim_desc_before (P.W g).mf cl.pos r1' = ok (some (2#u32, key')) → False := by
+              intro r1' key' hr1' hdesc'
+              rw [hri_cl, hr1] at hr1'; cases hr1'
+              rw [hdesc] at hdesc'
+              cases (Prod.mk.inj (Option.some.inj (Result.ok_injective hdesc'))).1
+            rcases prim_step (F.table.inv ci H.hs) (F.table.noErr ci H.hs) H.call hcop ha2 nfaU with
               ⟨code2, nr2, n2, imm2, xs2, ro2, B2⟩ | ⟨code2, n2, imm2, xs2, ro2, MB⟩
             swap
             · exfalso
@@ -6765,7 +6791,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               injection e with _ epop _
               rcases hmap' with ⟨_, hp, _⟩ | ⟨_, hp, _⟩ | ⟨_, hp, _⟩ | ⟨_, hp, _⟩ <;> cases epop.trans hp
             obtain ⟨_, _, _, _, _, _, _, _, -, -, -, -, -, -, resTy, nmd⟩ :=
-              prim_pair R0 S hg H hcop al8 hnc ha2 B2
+              prim_pair R0 S hg H hcop (fun _ _ _ _ hr1' hdesc' => nfaU _ _ hr1' hdesc') al8 hnc ha2 B2
             obtain rfl := code_same B B2
             obtain rfl := one_result B2
             obtain ⟨T, seenB⟩ := prim_tgt R0 S r x86 hg G BF hmf frame epo pwo H hcop named ha2 (by decide) B2
@@ -6813,6 +6839,11 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               exact hx0
           exact .returned land (homeCsr P.arch P.prog (R.T.st k'.1))
             (runs_prim R0 S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩)
+              (fun _ r1' key' _ hr1' hdesc' => by
+                have hri_cl : cl.pB.ri = (P.W g).p0.ri := ((F.table.inv ci0 H.hs).lp _ _ H.call).2.ri
+                rw [hri_cl, hr1] at hr1'; cases hr1'
+                rw [hdesc] at hdesc'
+                cases (Prod.mk.inj (Option.some.inj (Result.ok_injective hdesc'))).1)
               run stop Q.hb Q.hk Q.pc hs1 rfl (hev.trans htr)
               (stack_makeFun S x86 cs rfl hereS hereE hcal' next (.inr sem) sat stack
                 (pk.trans ⟨rfl, rfl, rfl, rfl, id, fun _ h => h⟩) freeE) tgt) ent
@@ -6830,9 +6861,10 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, _, hh', -⟩ := sat'
           rw [sem] at hh'
           unfold MachEv.RowSem.holds at hh'
-          obtain ⟨htr', -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨-, _, _, hpay', -, _, t', vals', hvlen', ht', hvals', hm'⟩⟩ := hh'
+          obtain ⟨htr', -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨-, _, _, hpay', -, _, t', vals', hvlen', ht', hvals', hm'⟩⟩ := hh'
           · exact absurd (isUpd.symm.trans h) (by simp [MachEv.primGetException])
           · exact absurd (isUpd.symm.trans h) (by simp [MachEv.primReRaise])
+          · exact absurd (isUpd.symm.trans h) (by simp [MachEv.primIsFunctionArity])
           · exact absurd (isUpd.symm.trans h) (by simp [MachEv.primHasMapFields])
           · exact absurd (isUpd.symm.trans h) (by simp [MachEv.primMapGetElements])
           · exact absurd (isUpd.symm.trans h) (by simp [MachEv.primMapPutAssoc])
@@ -6856,9 +6888,10 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, _, hh', -⟩ := sat'
         rw [sem] at hh'
         unfold MachEv.RowSem.holds at hh'
-        obtain ⟨htr', -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨-, _, _, hpay', -, _, t', vals', hvlen', ht', hvals', hm'⟩⟩ := hh'
+        obtain ⟨htr', -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨-, _, _, hpay', -, _, t', vals', hvlen', ht', hvals', hm'⟩⟩ := hh'
         · exact absurd (isUpd.symm.trans h) (by simp [MachEv.primGetException])
         · exact absurd (isUpd.symm.trans h) (by simp [MachEv.primReRaise])
+        · exact absurd (isUpd.symm.trans h) (by simp [MachEv.primIsFunctionArity])
         · exact absurd (isUpd.symm.trans h) (by simp [MachEv.primHasMapFields])
         · exact absurd (isUpd.symm.trans h) (by simp [MachEv.primMapGetElements])
         · exact absurd (isUpd.symm.trans h) (by simp [MachEv.primMapPutAssoc])
@@ -6880,9 +6913,10 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
       obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, _, hh', -⟩ := sat'
       rw [sem] at hh'
       unfold MachEv.RowSem.holds at hh'
-      obtain ⟨htr', -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨-, _, _, hpay', -, _, t', vals', hvlen', ht', hvals', hm'⟩⟩ := hh'
+      obtain ⟨htr', -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨-, _, _, hpay', -, _, t', vals', hvlen', ht', hvals', hm'⟩⟩ := hh'
       · exact absurd (isUpd.symm.trans h) (by simp [MachEv.primGetException])
       · exact absurd (isUpd.symm.trans h) (by simp [MachEv.primReRaise])
+      · exact absurd (isUpd.symm.trans h) (by simp [MachEv.primIsFunctionArity])
       · exact absurd (isUpd.symm.trans h) (by simp [MachEv.primHasMapFields])
       · exact absurd (isUpd.symm.trans h) (by simp [MachEv.primMapGetElements])
       · exact absurd (isUpd.symm.trans h) (by simp [MachEv.primMapPutAssoc])
@@ -6936,9 +6970,10 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, h, -⟩ := h
     rw [sem] at h
     unfold MachEv.RowSem.holds at h
-    obtain ⟨htr, -, ⟨-, -, e, h1, -, h2⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩⟩ := h
+    obtain ⟨htr, -, ⟨-, -, e, h1, -, h2⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩⟩ := h
     · exact ⟨htr, e, h1, h2⟩
     · exact absurd (isGet.symm.trans h) (by simp [MachEv.primReRaise])
+    · exact absurd (isGet.symm.trans h) (by simp [MachEv.primIsFunctionArity])
     · exact absurd (isGet.symm.trans h) (by simp [MachEv.primHasMapFields])
     · exact absurd (isGet.symm.trans h) (by simp [MachEv.primMapGetElements])
     · exact absurd (isGet.symm.trans h) (by simp [MachEv.primMapPutAssoc])
@@ -7017,7 +7052,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     obtain ⟨_, a2, ha2⟩ := barrier_at H.iter
     obtain ⟨code2, nr2, n2, imm2, xs2, ro2, B2⟩ : ∃ code2 nr2 n2 imm2 xs2 ro2,
         PrimStep (P.W g) cl a2 code2 nr2 n2 imm2 xs2 ro2 := by
-      rcases prim_step (F.table.inv ci H.hs) (F.table.noErr ci H.hs) H.call hcop ha2 with
+      rcases prim_step (F.table.inv ci H.hs) (F.table.noErr ci H.hs) H.call hcop ha2 (fun r1 key hr1 hd => nfa n0 r1 key hcop hr1 hd) with
         h | ⟨codeM, nM, immM, xsM, roM, MB⟩
       · exact h
       · exfalso
@@ -7031,7 +7066,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         have e := Option.some.inj (Q.hk.symm.trans Q'.hk)
         injection e with _ epop _
         rcases hmap' with ⟨_, hp, _⟩ | ⟨_, hp, _⟩ | ⟨_, hp, _⟩ | ⟨_, hp, _⟩ <;> cases epop.trans hp
-    obtain ⟨_, _, _, _, _, _, _, _, -, -, -, -, -, -, resTy, nmd⟩ := prim_pair R0 S hg H hcop al8 hnc ha2 B2
+    obtain ⟨_, _, _, _, _, _, _, _, -, -, -, -, -, -, resTy, nmd⟩ := prim_pair R0 S hg H hcop nfa al8 hnc ha2 B2
     obtain rfl := code_same B B2
     obtain rfl := three_results B2
     obtain ⟨T, seenB⟩ := prim_tgt R0 S r x86 hg G BF hmf frame epo pwo H hcop named ha2 (by decide) B2 (Nat.le_of_lt hlt) hin' trav'
@@ -7081,7 +7116,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
       · show _ = some (FullVal.tuple (.atom (P.X g).prog.literals.rawMark :: _))
         rw [eP]
   refine .returned land (homeCsr P.arch P.prog (R.T.st k'.1)) ?_ ent
-  exact runs_prim R0 S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩)
+  exact runs_prim R0 S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) nfa
     run stop Q.hb Q.hk Q.pc hs1 rfl (hev.trans htr)
     (stack_makeFun S x86 cs rfl hereS hereE hcal' next (.inr sem) sat stack (pk.trans pk1) freeE) tgt
 

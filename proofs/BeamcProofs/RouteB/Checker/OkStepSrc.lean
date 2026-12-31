@@ -214,7 +214,7 @@ theorem Ok.grow (g : SrcGrowW a a') (wf : (absArena a').WF)
     Ok S f V a' q := by
   refine ⟨KidsIn.grow g wf h.1, ⟨wf, bd⟩, LitsIn.grow g h.2.2.1, h.2.2.2.1.prefix g.absPre,
     fun step0 lit0 pol0 ep e bn => ?_⟩
-  obtain ⟨Ew, ρ, pv, hep, vs, es, al, lts, inner, cmp, ltOk⟩ := h.2.2.2.2 step0 lit0 pol0 ep e bn
+  obtain ⟨Ew, ρ, pv, hep, vs, es, al, lts, inner, cmp, ltOk, pb⟩ := h.2.2.2.2 step0 lit0 pol0 ep e bn
   have typed := ty vs.typed
   have flag : ∀ {l : Nat}, l < a.nodes.val.length → LitFlag (wArena a) ρ l →
       LitFlag (wArena a') ρ l := fun hl => LitFlag.grow g.wPre
@@ -226,7 +226,16 @@ theorem Ok.grow (g : SrcGrowW a a') (wf : (absArena a').WF)
     fun now hn => ?_, fun st l p e2 => ?_,
     fun floor hf => (cmp floor hf).extend g.pre h.1 bd rfl (fun _ _ => rfl)
       fun l hl => by obtain ⟨st, p, hm⟩ := hl; exact (inner st l p hm).2.2.1,
-    ltOk⟩
+    ltOk,
+    fun cond v hv hlv hq t w hvn => by
+      obtain ⟨hlv0, hc⟩ := hlv
+      have hvn' : Ew.valNode cond.val = some (t, w) := by
+        change (if cond.val < a.nodes.val.length then Ew.valNode cond.val else none) = some (t, w) at hvn
+        rwa [if_pos hc] at hvn
+      obtain ⟨tl, htl⟩ := g.pre
+      have hv0 : a.nodes.val[cond.val]? = some (.Val v) := by
+        rw [← htl, List.getElem?_append_left hc] at hv; exact hv
+      exact pb cond v hv0 hlv0 hq t w hvn'⟩
   · obtain ⟨lt, ll, lslt, lf⟩ := lts now hn
     exact ⟨lt, fun p hp => LiveSub.grow g h.1 bd (lslt p hp) (ll p hp),
       fun p hp => Nat.lt_of_lt_of_le (lslt p hp) g.len, fun p hp => flag (lslt p hp) (lf p hp)⟩
@@ -276,9 +285,43 @@ theorem okStep_src {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
   have huses : uses.val = symOperands ins := cc_uses_eq hu
   -- ar2 ⊑ a2
   obtain ⟨pre2, wfup⟩ : absArena ar2 <+: absArena a2 ∧ ((absArena ar2).WF → (absArena a2).WF) := by
-    rcases tn with ⟨-, rfl, -, -⟩ | ⟨-, rfl, -, -⟩ | ⟨-, vi, i1, d, ps1, -, -, hj, nov', -, -⟩
+    rcases tn with ⟨-, rfl, -, -⟩ | ⟨-, -, rfl, -, -⟩ | ⟨-, hfa, -, vi, i0, i2, i3, i4, -, ha, -, -, hin, -, hft⟩ | ⟨-, vi, i1, d, ps1, -, -, hj, nov', -, -⟩
     · exact ⟨List.prefix_refl _, id⟩
     · exact ⟨List.prefix_refl _, id⟩
+    · have hIR := intern_spec hin nov (by omega)
+      refine ⟨hIR.pre, fun wf2 => ?_⟩
+      rcases hIR.shape with heq | heq
+      · rw [heq]; exact wf2
+      · rw [heq]
+        intro j o a b node
+        by_cases inside : j < (absArena ar2).length
+        · rw [List.getElem?_append_left inside] at node
+          exact wf2 j o a b node
+        · have hj : j = (absArena ar2).length := by
+            rcases node with node | node <;>
+            · have := (List.getElem?_eq_some_iff.mp node).1; simp at this; omega
+          subst hj
+          simp only [List.getElem?_append_right (Nat.le_refl _), Nat.sub_self, List.getElem?_cons_zero,
+            Option.some.injEq, absNode, BeamcCore.CertCheck.certcheck_mach.OP_IS_FUN_ARITY] at node
+          rcases node with node | node
+          · have ⟨_, h1, h2⟩ : o = 28673 ∧ i2.val = a ∧ i3.val = b := by
+              simpa using node
+            rw [← h1, ← h2]
+            have hbound2 : (absArena ar2).length < NONE := by have := hIR.pre.length_le; omega
+            have hrel := instr_sym_realizes hq nov2 hbound2
+            have hl1 : (absArena ar1).length ≤ (absArena ar2).length := hrel.1.length_le
+            have hbound1 : (absArena ar1).length < NONE := by omega
+            have g01 : SGrow f a1 ar1 := by
+              unfold certcheck_mach.path_check.syms at hs
+              exact syms_loop_grow a1 _ _ _ _ _ (SGrow.refl f a1) hs
+            obtain ⟨inS0, -, -⟩ := syms_lanes hs nov1 hbound1 hn (fun v i hv ne => (lanes v i hv ne).1)
+              (fun v i hv ne => (lanes v i hv ne).2)
+              (fun ins d n hr => dsafe ins [] d _ (.inl (const_recipe hr [])))
+            exact ⟨Nat.lt_of_lt_of_le (inS0 i2 (by simp [ha])) hl1,
+              .inr (Nat.lt_of_lt_of_le (inS0 i3 (by simp [ha])) hl1)⟩
+          · have e : Node.fails o a b = Node.op 28673 i2.val i3.val := by
+              simp at node
+            cases e
     · exact jframe _ _ _ _ _ _ _ _ _ hj nov' (by omega)
   have l2 := pre2.length_le
   have bound2 : (absArena ar2).length < NONE := by omega
@@ -300,17 +343,106 @@ theorem okStep_src {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
   have inS' : ∀ x ∈ args.val.map (·.val), x < (absArena ar1).length :=
     fun x hx => by obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx; exact inS y hy
   have hkind : (absInstrSym s3).kind ≠ .unsupported := by
-    rcases tn with ⟨hk', -⟩ | ⟨hk', -⟩ | ⟨hk' | ⟨hk', -⟩, -⟩ <;> simp [absInstrSym, absKind, hk']
+    rcases tn with ⟨hk', -⟩ | ⟨hk', -⟩ | ⟨hk' | hk', -⟩ | ⟨hk' | ⟨hk', -⟩, -⟩ <;> simp [absInstrSym, absKind, hk']
   obtain ⟨p12, ns12, w12⟩ := instr_grow rel hkind hlen inS' alanes dsafe bound2
   -- a1 ⊑ ar2: value nodes, well-formed, typed
   have gW : SrcGrowW a1 ar2 := SrcGrowW.of_abs (p01.trans p12) (NewSrc.trans p12 ns01 ns12)
   have wf2 : (absArena ar2).WF := (w12 (w01 wf).1).1
   have ok2 : Ok S f V ar2 q1 := Ok.grow gW wf2 (by simp [absArena] at bound2; omega) ok1
     (fun t => (w12 (w01 wf).1).2 ((w01 wf).2 t)) envT
-  rcases tn with ⟨-, rfl, rfl, -⟩ | ⟨-, rfl, -, vi, i1, -, -, -, -, hl⟩ |
+  rcases tn with ⟨-, rfl, rfl, -⟩ | ⟨-, -, rfl, -, vi, i1, -, -, -, -, hl⟩ |
+      ⟨-, -, -, vi, i0, i2, i3, i4, -, ha, -, -, hin, -, -, ⟨hql, hl⟩, hft⟩ |
       ⟨-, vi, i1, d, ps1, -, hnd, hj, nov', -, -, hl, -⟩
   · exact ⟨ok2, fun _ => ok2⟩
   · exact ⟨ok2, fun _ => Ok.lits hl.1 hl.2 ok2⟩
+  · have hIR := intern_spec hin nov (by omega)
+    have ns2' : NewSrc (absArena ar2) (absArena a2) := by
+      intro j nd hj hnd
+      rcases hIR.shape with heq | heq
+      · exfalso
+        have := (List.getElem?_eq_some_iff.mp hnd).1
+        rw [heq] at this; omega
+      · rw [heq] at hnd
+        have hj' : j = (absArena ar2).length := by
+          have := (List.getElem?_eq_some_iff.mp hnd).1; simp at this; omega
+        subst hj'
+        simp only [List.getElem?_append_right (Nat.le_refl _), Nat.sub_self, List.getElem?_cons_zero,
+          Option.some.injEq] at hnd
+        rw [← hnd]
+        simp [absNode, BeamcCore.CertCheck.certcheck_mach.OP_IS_FUN_ARITY, BeamcProofs.SsaSym.Ext.SrcNode]
+    have ty2' : TypedOps f (absArena ar2) → TypedOps f (absArena a2) := by
+      intro t2
+      rcases hIR.shape with heq | heq
+      · rw [heq]; exact t2
+      · rw [heq]
+        intro j o a b node
+        by_cases inside : j < (absArena ar2).length
+        · have node' : (absArena ar2)[j]? = some (Node.op o a b) ∨ (absArena ar2)[j]? = some (Node.fails o a b) := by
+            simpa [List.getElem?_append_left inside] using node
+          obtain ⟨ins', out', hsig, hfit⟩ := t2 j o a b node'
+          refine ⟨ins', out', hsig, ?_⟩
+          have hl2 := fun k (hk : k < (absArena ar2).length) =>
+            laneOf_prefix (f := f) (List.prefix_append (absArena ar2)
+              [absNode (BeamcCore.Opt.ssa_sym.sym.Node.Op certcheck_mach.OP_IS_FUN_ARITY i2 i3)]) hk
+          have wfj := wf2 j o a b node'
+          cases ins' with
+          | nil => exact hfit
+          | cons x xs =>
+            cases xs with
+            | nil =>
+              refine ⟨?_, hfit.2⟩
+              rw [hl2 a (Nat.lt_trans wfj.1 inside)]; exact hfit.1
+            | cons y ys =>
+              cases ys with
+              | nil =>
+                refine ⟨by rw [hl2 a (Nat.lt_trans wfj.1 inside)]; exact hfit.1, ?_⟩
+                cases y with
+                | none => exact .inr trivial
+                | some t =>
+                  rcases hfit.2 with hb | hb
+                  · exact .inl hb
+                  · exact .inr (by
+                      have hblt : b < j := wfj.2.resolve_left (by
+                        intro e; simp [e] at hb
+                        rw [laneOf, List.getElem?_eq_none (by simp [absArena] at bound; omega)] at hb
+                        simp [LaneFits] at hb)
+                      rw [hl2 b (Nat.lt_trans hblt inside)]; exact hb)
+              | cons _ _ => exact hfit
+        · have hj : j = (absArena ar2).length := by
+            rcases node with node | node <;>
+            · have := (List.getElem?_eq_some_iff.mp node).1; simp at this; omega
+          subst hj
+          simp only [List.getElem?_append_right (Nat.le_refl _), Nat.sub_self, List.getElem?_cons_zero,
+            Option.some.injEq, absNode, BeamcCore.CertCheck.certcheck_mach.OP_IS_FUN_ARITY] at node
+          rcases node with node | node
+          · have ⟨h0, h1, h2⟩ : o = 28673 ∧ i2.val = a ∧ i3.val = b := by
+              simpa using node
+            rw [h0, ← h1, ← h2]
+            obtain ⟨dsts, pargs, d, u0, u1, rfl, -, hpa, -, hu0t, hu1t⟩ := hft
+            have hsyms : symOperands (.Prim dsts .IsFunctionArity pargs none) = [u0, u1] := by
+              simp [symOperands, Opt.Extracted.CoreToFullSsa.instrOperands, hpa]
+            rw [hsyms, ha] at alanes
+            simp only [List.map_cons, List.map_nil] at alanes
+            have al0 := alanes 0 u0 rfl
+            have al1' := alanes 1 u1 rfl
+            have h2lt1 : i2.val < (absArena ar1).length := inS i2 (by simp [ha])
+            have h3lt1 : i3.val < (absArena ar1).length := inS i3 (by simp [ha])
+            have h2lt2 : i2.val < (absArena ar2).length := Nat.lt_of_lt_of_le h2lt1 l1
+            have h3lt2 : i3.val < (absArena ar2).length := Nat.lt_of_lt_of_le h3lt1 l1
+            have hl2a : laneOf f (absArena ar2 ++ [absNode (.Op certcheck_mach.OP_IS_FUN_ARITY i2 i3)]) i2.val = laneOf f (absArena ar1) i2.val :=
+              laneOf_prefix (p12.trans (List.prefix_append _ _)) h2lt1
+            have hl3a : laneOf f (absArena ar2 ++ [absNode (.Op certcheck_mach.OP_IS_FUN_ARITY i2 i3)]) i3.val = laneOf f (absArena ar1) i3.val :=
+              laneOf_prefix (p12.trans (List.prefix_append _ _)) h3lt1
+            refine ⟨[some .Term, some .Term], .Bool, by unfold opSig; norm_num, ?_, ?_⟩
+            · rw [hl2a]; simp [LaneFits, valType, hu0t, valTypeCode, arg] at al0 ⊢; exact al0
+            · exact .inr (by rw [hl3a]; simp [LaneFits, valType, hu1t, valTypeCode, arg] at al1' ⊢; exact al1')
+          · have e : Node.fails o a b = Node.op 28673 i2.val i3.val := by
+              simp at node
+            cases e
+    have ok2' : Ok S f V a2 q1 :=
+      Ok.grow (SrcGrowW.of_abs hIR.pre ns2') (wfup wf2) (by simp [absArena] at bound; omega) ok2
+        ty2' envT
+    exact ⟨ok2', fun _ => Ok.lits hql hl ok2'⟩
   · obtain ⟨n, rfl⟩ := next_dec_shape hnd
     have okj := justOk _ _ _ _ _ _ _ _ _ hj nov' fin (Ok.lits rfl rfl ok2)
     have okq : Ok S f V a2 q1 := Ok.lits rfl rfl okj

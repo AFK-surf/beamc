@@ -788,7 +788,7 @@ private theorem serialize_updateRecord_val {sz : Std.U32} {idxs : alloc.vec.Vec 
   unfold encode.serialize_prim at h
   obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
   cases ip
-  · simp only [Bool.false_eq_true, ↓reduceIte] at h
+  · simp only [Bool.false_eq_true, ↓reduceIte, ssa.prim_opcode, bind_ok, ssa.PRIM_UPDATE_RECORD] at h
     obtain ⟨b2, hb2, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨b3, hb3, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -798,7 +798,7 @@ private theorem serialize_updateRecord_val {sz : Std.U32} {idxs : alloc.vec.Vec 
     obtain ⟨b2', hb2', hb3⟩ := (bind_eq_ok _ _ _).mp hb3
     rw [put_vec_u32_loop_val hb3, put_u32_val hb2', put_u32_val hb2, put_u32_val hb1]
     simp [alloc.vec.Vec.new, alloc.vec.Vec.deref, List.append_assoc]
-  · simp only [↓reduceIte] at h
+  · simp only [↓reduceIte, ssa.prim_opcode, bind_ok, ssa.PRIM_UPDATE_RECORD] at h
     obtain ⟨b2, hb2, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨b3, hb3, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)

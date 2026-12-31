@@ -771,11 +771,15 @@ theorem rule_sound_W_HDR_ARITY {Side : SideT} (hwx : WexpandSoundThm Side) :
   obtain ⟨lo, top, hyo, hol⟩ := facts.view
   have hview := Wexpand.viewAgreesAll_of hyo hol
   obtain ⟨c1, c6, c11, c18, c20, c23, c26, c27, c28⟩ := W_codes
+  have c30 : certcheck_word.W_PRIM_BOOL = 30#u16 := by unfold certcheck_word.W_PRIM_BOOL; rfl
+  have c31 : certcheck_word.W_FUN_ARITY = 31#u16 := by unfold certcheck_word.W_FUN_ARITY; rfl
   obtain ⟨n1, n6, n11, n18, n20, n23, n27, n28⟩ := codes26
   rw [c26] at h
   unfold certcheck_mach.path_check.word_rule at h
-  simp only [c1, c6, c11, c18, c20, c23, c26, c27, c28, n1, n6, n11, n18, n20, n23, n27, n28,
+  simp only [c1, c6, c11, c18, c20, c23, c26, c27, c28, c30, c31, n1, n6, n11, n18, n20, n23, n27, n28,
     W_LIT_SAME_eq, (eq_false (by decide) : ((26#u16 : Std.U16) = 29#u16) = False),
+    (eq_false (by decide) : ((26#u16 : Std.U16) = 30#u16) = False),
+    (eq_false (by decide) : ((26#u16 : Std.U16) = 31#u16) = False),
     if_false, ite_false, ↓reduceIte] at h
   replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨n, hn, h⟩ := h
   have hget := BeamcProofs.CertCheck.ArenaOk.get_ok hn

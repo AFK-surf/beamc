@@ -67,6 +67,14 @@ pub const W_TERM_CMP: u16 = 28;
 /// The decided condition is the target literal itself (same interned node, same polarity): a
 /// BIF call's exception check `SetCC(Eq, r, THE_NON_VALUE)` on its barrier result word (U1).
 pub const W_LIT_SAME: u16 = 29;
+/// A boolean `Val(dst)` produced by a `B_PRIM` barrier whose opcode (`imm[0]`) is an admitted
+/// `PrimResult::Query` primitive: the barrier leaves `0` for `false` and `1` for `true` in
+/// `Val(dst)`, so a target comparison of `Val(dst)` against `0` or `1` decides `cond`.
+pub const W_PRIM_BOOL: u16 = 30;
+/// Inline `is_function(fun, arity)` fast path: premises say `fun` is a boxed `HDR_FUN` closure
+/// (and `arity`, if dynamic, is a small integer), and the literal compares the 4-byte entry arity
+/// at `[Load(fun + 6, ep) + 24]` against `arity >> SMALL_SHIFT` (or its constant small value).
+pub const W_FUN_ARITY: u16 = 31;
 
 /// Bound on the nodes one expansion visits.
 const MAX_EXPAND: usize = 4096;

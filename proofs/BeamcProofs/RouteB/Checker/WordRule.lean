@@ -656,6 +656,7 @@ theorem rule_sound_W_I64_CMP {Side : SideT} (hfr : WexpandFrameThm) (hwx : Wexpa
   intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs _ hlits hlit hsome hll _ _ hawf hsP _
   unfold certcheck_mach.path_check.word_rule at h
   rw [if_neg (by rw [W_LIT_SAME_eq]; unfold certcheck_word.W_I64_CMP; decide)] at h
+  rw [if_neg (by unfold certcheck_word.W_I64_CMP certcheck_word.W_PRIM_BOOL; decide)] at h
   peel_bind h as n with hn
   have hget := BeamcProofs.CertCheck.ArenaOk.get_ok hn
   have c5 : ssa_sym.ssa.OP_EQ_I64 = 5#u16 := by unfold ssa_sym.ssa.OP_EQ_I64; rfl
@@ -825,7 +826,7 @@ theorem W_codes :
   | (unfold certcheck_word.W_TERM_CMP; rfl)
 
 /-- The codes `word_rule` handles. -/
-def handled : List Std.U16 := [1#u16, 6#u16, 11#u16, 18#u16, 20#u16, 23#u16, 26#u16, 27#u16, 28#u16, 29#u16]
+def handled : List Std.U16 := [1#u16, 6#u16, 11#u16, 18#u16, 20#u16, 23#u16, 26#u16, 27#u16, 28#u16, 29#u16, 30#u16, 31#u16]
 
 set_option maxHeartbeats 1000000 in
 /-- A code `word_rule` does not handle is never accepted. -/
@@ -834,6 +835,8 @@ theorem word_rule_unhandled {ar ps pre r cond holds lit pol ep work ar' work'}
     (h : certcheck_mach.path_check.word_rule ar ps pre r cond holds lit pol ep work
       = ok (true, ar', work')) : False := by
   obtain ⟨c1, c6, c11, c18, c20, c23, c26, c27, c28⟩ := W_codes
+  have c30 : certcheck_word.W_PRIM_BOOL = 30#u16 := by unfold certcheck_word.W_PRIM_BOOL; rfl
+  have c31 : certcheck_word.W_FUN_ARITY = 31#u16 := by unfold certcheck_word.W_FUN_ARITY; rfl
   have n1 : r ≠ 1#u16 := fun e => hr (by simp [handled, e])
   have n6 : r ≠ 6#u16 := fun e => hr (by simp [handled, e])
   have n11 : r ≠ 11#u16 := fun e => hr (by simp [handled, e])
@@ -844,9 +847,11 @@ theorem word_rule_unhandled {ar ps pre r cond holds lit pol ep work ar' work'}
   have n27 : r ≠ 27#u16 := fun e => hr (by simp [handled, e])
   have n28 : r ≠ 28#u16 := fun e => hr (by simp [handled, e])
   have n29 : r ≠ 29#u16 := fun e => hr (by simp [handled, e])
+  have n30 : r ≠ 30#u16 := fun e => hr (by simp [handled, e])
+  have n31 : r ≠ 31#u16 := fun e => hr (by simp [handled, e])
   unfold certcheck_mach.path_check.word_rule at h
-  simp only [c1, c6, c11, c18, c20, c23, c26, c27, c28, W_LIT_SAME_eq, n1, n6, n11, n18, n20, n23,
-    n26, n27, n28, n29, if_false] at h
+  simp only [c1, c6, c11, c18, c20, c23, c26, c27, c28, c30, c31, W_LIT_SAME_eq, n1, n6, n11, n18, n20, n23,
+    n26, n27, n28, n29, n30, n31, if_false] at h
   obtain ⟨n, -, h⟩ := (bind_eq_ok _ _ _).mp h
   cases n with
   | Op op a b =>
@@ -927,11 +932,15 @@ theorem word_rule_sound_of {Side : SideT}
     (s11 : RuleSound Side certcheck_word.W_EXACT_EQ_IMM) (s18 : RuleSound Side certcheck_word.W_UNBOX)
     (s20 : RuleSound Side certcheck_word.W_TERM_ORDER) (s23 : RuleSound Side certcheck_word.W_I64_ARITH)
     (s26 : RuleSound Side certcheck_word.W_HDR_ARITY) (s27 : RuleSound Side certcheck_word.W_TYPE_SET)
-    (s28 : RuleSound Side certcheck_word.W_TERM_CMP) (r : Std.U16) : RuleSound Side r := by
+    (s28 : RuleSound Side certcheck_word.W_TERM_CMP)
+    (s30 : RuleSound Side certcheck_word.W_PRIM_BOOL)
+    (s31 : RuleSound Side certcheck_word.W_FUN_ARITY) (r : Std.U16) : RuleSound Side r := by
   obtain ⟨c1, c6, c11, c18, c20, c23, c26, c27, c28⟩ := W_codes
+  have c30 : certcheck_word.W_PRIM_BOOL = 30#u16 := by unfold certcheck_word.W_PRIM_BOOL; rfl
+  have c31 : certcheck_word.W_FUN_ARITY = 31#u16 := by unfold certcheck_word.W_FUN_ARITY; rfl
   by_cases hr : r ∈ handled
   · simp only [handled, List.mem_cons, List.not_mem_nil, or_false] at hr
-    rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
     · rw [← c1]; exact s1
     · rw [← c6]; exact s6
     · rw [← c11]; exact s11
@@ -942,6 +951,8 @@ theorem word_rule_sound_of {Side : SideT}
     · rw [← c27]; exact s27
     · rw [← c28]; exact s28
     · rw [← W_LIT_SAME_eq]; exact rule_sound_W_LIT_SAME
+    · rw [← c30]; exact s30
+    · rw [← c31]; exact s31
   · intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h
     exact (word_rule_unhandled hr h).elim
 

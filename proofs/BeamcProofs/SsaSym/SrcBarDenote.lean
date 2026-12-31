@@ -17,6 +17,25 @@ open BeamcProofs.Spec FullMachine
 open BeamcProofs.Opt.Extracted.CoreToFullSsa
 open BeamcProofs.Opt.FullPassSound.Gvn (verifierDestinations)
 
+private theorem baseRecipe_ne_effect {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : List Nat}
+    {ds : List ssa.ValId} (hcd : ∀ d fn a e, ins ≠ .CallDirect d fn a e) :
+    baseRecipe f ins args ≠ .effect ds := by
+  cases ins with
+  | CallDirect d fn a e => exact absurd rfl (hcd d fn a e)
+  | Prim _ pop _ _ => cases pop <;> (simp only [baseRecipe]; (repeat' split) <;> simp)
+  | _ => simp only [baseRecipe] <;> (repeat' split) <;> simp
+
+private theorem extRecipe_ne_effect {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : List Nat}
+    {ds : List ssa.ValId} (hcd : ∀ d fn a e, ins ≠ .CallDirect d fn a e) :
+    extRecipe f ins args ≠ .effect ds := by
+  cases ins with
+  | Prim dsts pop pargs fl =>
+    cases pop <;> simp only [extRecipe] <;> (repeat' split) <;>
+      first | (simp; done) | exact baseRecipe_ne_effect hcd
+  | _ =>
+    simp only [extRecipe]
+    exact baseRecipe_ne_effect hcd
+
 theorem recipe_effect_dests {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : List Nat}
     {ds : List ssa.ValId} (h : recipe f ins args = .effect ds) :
     verifierDestinations ins = ds ∧

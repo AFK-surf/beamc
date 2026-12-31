@@ -380,6 +380,235 @@ theorem pair_notArith {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.ce
   cases hb'
   exact key_arith hkey (e ▸ na) (e ▸ nm)
 
+/-- A paired barrier of `IsFunctionArity`: `B_PRIM` with immediate code `2`. -/
+def IsFunArity (op : Std.U32) (imm : alloc.vec.Vec Std.U64) : Prop :=
+  op = certcheck_mach.path_check.B_PRIM ∧ ∃ h0 : 0 < imm.val.length, UScalar.cast .U32 imm.val[0] = 2#u32
+
+/-- A pair is of its barrier's operation and immediate words. -/
+theorem pair_bar_op_imm {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {ps ps1 : certcheck_mach.path_check.P} {key} {w w1 : Std.U64} {r : alloc.vec.Vec Std.U32}
+    (h : certcheck_mach.path_check.pair_barrier ar f px ps key w = ok (some r, ar1, ps1, w1)) :
+    ∃ bar, ps.bars.val[ps.next_bar.val]? = some bar ∧ bar.op = key.1 ∧ bar.imm.val = key.2.1.val := by
+  unfold certcheck_mach.path_check.pair_barrier at h
+  have bad : ∀ {a a' : BeamcCore.Opt.ssa_sym.sym.Arena} {q q' : certcheck_mach.path_check.P} {d d' : Std.U64},
+      ok (none, a, q, d) ≠ ok (some r, a', q', d') := fun e => by have e' := Result.ok_injective e; simp at e'
+  by_cases c1 : ps.next_pair >= alloc.vec.Vec.len px.pairs
+  · exact absurd (iteP_t c1 h) bad
+  replace h := iteP_f c1 h
+  by_cases c2 : ps.next_bar >= alloc.vec.Vec.len ps.bars
+  · exact absurd (iteP_t c2 h) bad
+  replace h := iteP_f c2 h
+  obtain ⟨⟨ts, ss⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨bar, h2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases c3 : (ts != bar.step)
+  case true => exact absurd (iteB_t c3 h) bad
+  replace h := iteB_f c3 h
+  cases c4 : (ss != ps.step)
+  case true => exact absurd (iteB_t c4 h) bad
+  replace h := iteB_f c4 h
+  rcases key with ⟨i2, v, v1⟩
+  cases c5 : (bar.op != i2)
+  case true => exact absurd (iteB_t c5 h) bad
+  replace h := iteB_f c5 h
+  obtain ⟨b, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases c6 : b
+  case true => exact absurd (iteB_t c6 h) bad
+  replace h := iteB_f c6 h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases c7 : (alloc.vec.Vec.len bar.args != _)
+  case true => exact absurd (iteB_t c7 h) bad
+  replace h := iteB_f c7 h
+  obtain ⟨⟨b1, ar1', w1'⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases c8 : b1
+  · exact absurd (iteB_f c8 h) bad
+  replace h := iteB_t c8 h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨blt, hbar⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ h2
+  have heq : bar.imm.val = v.val := by
+    subst c6
+    simp only [alloc.vec.partial_eq.PartialEqVec.ne] at hb
+    split at hb
+    · rename_i lengths
+      change bar.imm.val.length = v.val.length at lengths
+      have hfalse : ∀ {l : List (Std.U64 × Std.U64)},
+          List.anyM (fun p : Std.U64 × Std.U64 =>
+            liftFun2 core.cmp.impls.PartialEqU64.ne p.1 p.2) l = ok false →
+          ∀ p ∈ l, p.1 = p.2 := by
+        intro l hl
+        induction l with
+        | nil => intro _ hp; cases hp
+        | cons hd tl ih =>
+          simp only [List.anyM] at hl
+          obtain ⟨b0, hb0, hl'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hl
+          cases b0 with
+          | true => simp [pure] at hl'
+          | false =>
+            simp only [Bool.false_eq_true, ↓reduceIte] at hl'
+            have hhd : hd.1 = hd.2 := by
+              simp only [liftFun2, core.cmp.impls.PartialEqU64.ne, lift] at hb0
+              have := Result.ok_injective hb0
+              exact UScalar.eq_of_val_eq (by simpa [bne_iff_ne] using this)
+            intro p hp
+            rcases List.mem_cons.mp hp with rfl | hp'
+            · exact hhd
+            · exact ih hl' p hp'
+      have pairs := hfalse hb
+      apply List.ext_getElem lengths
+      intro i left right
+      have member : (bar.imm.val[i], v.val[i]) ∈ bar.imm.val.zip v.val := by
+        rw [List.mem_iff_getElem]
+        exact ⟨i, by simp [List.length_zip]; omega, by simp⟩
+      exact pairs _ member
+    · simp at hb
+  exact ⟨bar, hbar ▸ List.getElem?_eq_getElem blt, by simpa using c5, heq⟩
+
+/-- `encode.prim_key .IsFunctionArity` starts with code `2`. -/
+private theorem prim_key_fun_arity_head {key : alloc.vec.Vec Std.U64}
+    (h : encode.prim_key .IsFunctionArity = ok (2#u32, key)) :
+    ∃ h0 : 0 < key.val.length, UScalar.cast .U32 key.val[0] = 2#u32 := by
+  unfold encode.prim_key at h
+  obtain ⟨⟨c, payload⟩, hs, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨i, hi, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨k0, hk0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨k1, hk1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨rfl, rfl⟩ := e
+  have hi' : i = UScalar.cast .U64 2#u32 := by
+    simp only [lift] at hi
+    exact (Result.ok_injective hi).symm
+  subst hi'
+  have hk0' : k0.val = [UScalar.cast .U64 2#u32] := by
+    simpa [alloc.vec.Vec.new] using BeamcProofs.CertCheck.SubstMemo.vec_push_ok hk0
+  have hpre : k0.val <+: k1.val := by
+    have hloop : ∀ (p : alloc.vec.Vec Std.U8) (acc : alloc.vec.Vec Std.U64) (idx : Std.Usize)
+        (res : alloc.vec.Vec Std.U64),
+        encode.prim_key_loop p acc idx = ok res → acc.val <+: res.val := by
+      intro p acc idx res hlp
+      unfold encode.prim_key_loop at hlp
+      refine BeamcProofs.Ssa.loop_ind _ (fun x => p.val.length - x.2.val)
+        (fun x => acc.val <+: x.1.val) (fun r => acc.val <+: r.val)
+        (fun x hx => ?_) (acc, idx) res List.prefix_rfl hlp
+      dsimp only
+      constructor
+      · intro r hr
+        unfold encode.prim_key_loop.body at hr
+        by_cases hlt : x.2 < alloc.vec.Vec.len p
+        · simp only [hlt, ↓reduceIte] at hr
+          obtain ⟨_, -, hr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr
+          obtain ⟨_, -, hr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr
+          obtain ⟨_, -, hr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr
+          obtain ⟨_, -, hr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr
+          simp at hr
+        · simp only [hlt, ↓reduceIte] at hr
+          cases Result.ok_injective hr
+          exact hx
+      · intro y hy
+        unfold encode.prim_key_loop.body at hy
+        by_cases hlt : x.2 < alloc.vec.Vec.len p
+        · simp only [hlt, ↓reduceIte] at hy
+          obtain ⟨a, -, hy⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hy
+          obtain ⟨b, -, hy⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hy
+          obtain ⟨acc1, hpush, hy⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hy
+          obtain ⟨i4, hi4, hy⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hy
+          cases Result.ok_injective hy
+          have hstep : x.1.val <+: acc1.val := by
+            rw [BeamcProofs.CertCheck.SubstMemo.vec_push_ok hpush]; exact List.prefix_append _ _
+          have hi4v : i4.val = x.2.val + 1 := by
+            have hlt' : x.2.val < p.val.length := by simpa [alloc.vec.Vec.len] using hlt
+            have hle : x.2.val + (1#usize).val ≤ Usize.max := by
+              have h1 : (1#usize).val = 1 := by scalar_tac
+              have hp : p.val.length ≤ Usize.max := p.property
+              omega
+            obtain ⟨j, hj, hv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1 (Usize.add_spec (x := x.2) (y := 1#usize) hle)
+            have ej : j = i4 := Result.ok_injective (hj.symm.trans hi4)
+            subst ej
+            simpa using hv
+          refine ⟨hx.trans hstep, ?_⟩
+          have hlt' : x.2.val < p.val.length := by simpa [alloc.vec.Vec.len] using hlt
+          change p.val.length - i4.val < p.val.length - x.2.val
+          omega
+        · simp [hlt] at hy
+    exact hloop payload k0 0#usize k1 hk1
+  obtain ⟨rest, hrest⟩ := hpre
+  rw [hk0'] at hrest
+  have hpos : 0 < k1.val.length := by rw [← hrest]; simp
+  refine ⟨hpos, ?_⟩
+  have h0 : k1.val[0]'hpos = UScalar.cast .U64 2#u32 := by
+    have : k1.val[0]? = some (UScalar.cast .U64 2#u32) := by rw [← hrest]; rfl
+    rw [List.getElem?_eq_getElem hpos] at this
+    exact Option.some.inj this
+  rw [h0]
+  rfl
+
+/-- A key of a barrier that is no `IsFunctionArity` belongs to no `funArityPrim`. -/
+theorem key_notFunArity {ins : BeamcCore.Opt.ssa.SsaInstr} {key}
+    (h : certcheck_mach.path_check.barrier_key ins = ok (some key))
+    (nf : ¬ IsFunArity key.1 key.2.1) : BeamcProofs.SsaSym.Ext.funArityPrim ins = false := by
+  cases ins with
+  | Prim dsts op args exc =>
+    cases op with
+    | IsFunctionArity =>
+      cases exc with
+      | none =>
+        exfalso
+        unfold certcheck_mach.path_check.barrier_key at h
+        simp only at h
+        obtain ⟨b1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        cases b1 with
+        | false => simp at h
+        | true =>
+          simp only [↓reduceIte] at h
+          obtain ⟨o, ho, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          cases o with
+          | none => simp at h
+          | some imm' =>
+            simp only [bind_ok] at h
+            obtain ⟨v, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+            have e := Result.ok_injective h
+            simp only [Option.some.injEq, Prod.mk.injEq] at e
+            obtain ⟨rfl, rfl, -⟩ := e
+            unfold certcheck_mach.path_check.prim_query_key at ho
+            obtain ⟨⟨code, k⟩, hpk, ho⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp ho
+            obtain ⟨ro, -, ho⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp ho
+            cases ro with
+            | none => simp at ho
+            | some _ =>
+              have ek : k = imm' := Option.some.inj (Result.ok_injective ho)
+              subst ek
+              have hc : code = 2#u32 := by
+                unfold encode.prim_key at hpk
+                obtain ⟨⟨c, p⟩, hs, hpk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpk
+                obtain ⟨_, -, hpk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpk
+                obtain ⟨_, -, hpk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpk
+                obtain ⟨_, -, hpk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpk
+                have ec := (Prod.mk.inj (Result.ok_injective hpk)).1
+                subst ec
+                simp only [encode.serialize_prim, BeamcCore.CertCheck.ssa.prim_opcode,
+                  BeamcCore.CertCheck.ssa.PRIM_IS_FUNCTION_ARITY, bind_ok] at hs
+                exact (Prod.mk.inj (Result.ok_injective hs)).1.symm
+              subst hc
+              exact nf ⟨rfl, prim_key_fun_arity_head hpk⟩
+      | some _ => rfl
+    | _ => rfl
+  | _ => rfl
+
+/-- **The row that pairs a barrier is no `IsFunctionArity`.** -/
+theorem pair_notFunArity {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps1 : certcheck_mach.path_check.P} {key} {w w1 : Std.U64}
+    {r : alloc.vec.Vec Std.U32} (h : certcheck_mach.path_check.pair_barrier ar f px ps key w = ok (some r, ar1, ps1, w1))
+    {ins : BeamcCore.Opt.ssa.SsaInstr} (hkey : certcheck_mach.path_check.barrier_key ins = ok (some key))
+    {bar} (hb : ps.bars.val[ps.next_bar.val]? = some bar)
+    (nf : ¬ IsFunArity bar.op bar.imm) : BeamcProofs.SsaSym.Ext.funArityPrim ins = false := by
+  obtain ⟨bar', hb', eo, ei⟩ := pair_bar_op_imm h
+  rw [hb] at hb'
+  cases hb'
+  exact key_notFunArity hkey (fun ⟨ho, h0, h2⟩ => nf ⟨eo.trans ho, by rw [ei]; exact h0, by simpa [ei] using h2⟩)
+
 set_option maxHeartbeats 3000000 in
 /-- **The src side after a paired barrier's call returned.** `σ0`: the state the machine is paired with, `σ'` itself or,
 after an arithmetic call, one a silent run before it (`Lag`). -/
@@ -601,7 +830,8 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
                     · exact hb
                     · simp [hb] at hb1
                   have hcode : code = 11#u32 := by
-                    rcases hr.2.2 with ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨hc, _, _⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩
+                    rcases hr.2.2 with ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨hc, _, _⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩
+                    · rw [hf] at hbo_r; cases hbo_r
                     · rw [hf] at hbo_r; cases hbo_r
                     · rw [hf] at hbo_r; cases hbo_r
                     · exact hc
@@ -617,7 +847,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
                   have hc0 : c0 = 11#u32 := (congrArg Prod.fst (Result.ok_injective hpk)).trans hcode
                   subst hc0
                   have hadm := BeamcProofs.SsaSym.Ext.serialize_prim_admitted hser
-                  have hop_eq : op' = .MapGetElements := hadm.2.2.1 rfl
+                  have hop_eq : op' = .MapGetElements := hadm.2.2.2.1 rfl
                   subst hop_eq
                   exact ⟨ds, pa, f0, rfl⟩
         | Add _ _ _ _ =>
@@ -871,7 +1101,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
       simp only [certcheck_mach.path_check.lit_ep_of, certcheck_mach.path_check.lit_ep_of_loop,
         certcheck_mach.path_check.lit_ep_of_loop.body, lg.2.2.1]
     have ok1 := epochOk_at at1.ok hb0 hle' (by simp only; omega)
-    exact EpochOk.lits lg.2.1 lg.2.2.1 lg.2.2.2.1 lg.2.2.2.2.1 lg.2.2.2.2.2.1 lg.2.2.2.2.2.2
+    exact EpochOk.lits lg.1 lg.2.1 lg.2.2.1 lg.2.2.2.1 lg.2.2.2.2.1 lg.2.2.2.2.2.1 lg.2.2.2.2.2.2
       (ok1.extend n01 at1.ok.1 kids1 wf1.1 typed1 S.envT)
   · -- `CallBif` paired with `B_CALL_APPLY` (`call_bif_apply_row`)
     subst hins_eq
@@ -1078,7 +1308,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
       simp only [certcheck_mach.path_check.lit_ep_of, certcheck_mach.path_check.lit_ep_of_loop,
         certcheck_mach.path_check.lit_ep_of_loop.body, lg.2.2.1]
     have ok1 := epochOk_at at1.ok hbz hle' (by simp only; omega)
-    exact EpochOk.lits lg.2.1 lg.2.2.1 lg.2.2.2.1 lg.2.2.2.2.1 lg.2.2.2.2.2.1 lg.2.2.2.2.2.2
+    exact EpochOk.lits lg.1 lg.2.1 lg.2.2.1 lg.2.2.2.1 lg.2.2.2.2.1 lg.2.2.2.2.2.1 lg.2.2.2.2.2.2
       (ok1.extend n01 at1.ok.1 kids1 wf1.1 typed1 S.envT)
 
 end BeamcProofs.CertCheck.CutWalk

@@ -298,6 +298,9 @@ def extEval (names : List String) (o : Nat) (a : FullVal) (b : Option FullVal) :
     | 22 => ext22 a b
     | 23 => ext23 a b
     | 30 => ext30 a b
+    | 28673 => match b with
+      | some vb => (TypeTest.check .functionArity [a, vb]).map .bool
+      | none => none
     | _ => none
 
 theorem extEval_10 (names : List String) (a : FullVal) (b : Option FullVal) :
@@ -386,6 +389,7 @@ def opSig (o : Nat) : Option (List (Option BeamcCore.Opt.ssa.ValType) × BeamcCo
   | 22 => some ([some .F64], .Term)
   | 23 => some ([T], .F64)
   | 30 => some ([some .Bool], .Term)
+  | 28673 => some ([T, T], .Bool)
   | _ => none
 
 /-- The lane of arena node `i` (`none`: a node without a value lane). -/
@@ -544,13 +548,13 @@ theorem opRow_none_of_ge {o : Nat} (h : 22 ≤ o) (a : FullVal) (b : Option Full
   split <;> first | omega | rfl
 
 theorem opSig_range {o : Nat} {p : List (Option BeamcCore.Opt.ssa.ValType) × BeamcCore.Opt.ssa.ValType}
-    (h : opSig o = some p) : (100 ≤ o ∧ o < 200) ∨ (200 ≤ o ∧ o < 300) ∨ o ≤ 30 := by
+    (h : opSig o = some p) : (100 ≤ o ∧ o < 200) ∨ (200 ≤ o ∧ o < 300) ∨ o ≤ 30 ∨ o = 28673 := by
   unfold opSig at h
   split_ifs at h with h1 h2
   · exact Or.inl h1
   · exact Or.inr (Or.inl h2)
   · right; right
-    split at h <;> first | omega | simp at h
+    split at h <;> first | (left; omega) | (right; rfl) | simp at h
 
 theorem valLane_i64 {x : FullVal} (h : valLane x = .I64) : ∃ y, x = .i64 y := by
   cases x <;> simp_all [valLane]
@@ -591,7 +595,7 @@ theorem evalOpX_lane {names : List String} {o : Nat} {va : FullVal} {vb : Option
     (la : ∀ t, ins.head? = some (some t) → LaneValue t va)
     (lb : ∀ t w, ins[1]? = some (some t) → vb = some w → LaneValue t w)
     (h : evalOpX names o va vb = some v) : LaneValue out v := by
-  rcases opSig_range sig with r | r | r
+  rcases opSig_range sig with r | r | r | r
   · have ge : 22 ≤ o := by omega
     simp only [opSig, r, and_self, if_true, Option.some.injEq, Prod.mk.injEq] at sig
     obtain ⟨-, rfl⟩ := sig
@@ -768,6 +772,21 @@ theorem evalOpX_lane {names : List String} {o : Nat} {va : FullVal} {vb : Option
     | n + 31, r, _, _ => omega
     | 0, _, sig, _ | 24, _, sig, _ | 25, _, sig, _ | 26, _, sig, _ | 27, _, sig, _
     | 28, _, sig, _ | 29, _, sig, _ => simp [opSig] at sig
+  · subst r
+    have n1 : ¬(100 ≤ 28673 ∧ 28673 < 200) := by omega
+    have n2 : ¬(200 ≤ 28673 ∧ 28673 < 300) := by omega
+    simp only [evalOpX, opRow_none_of_ge (by omega : 22 ≤ 28673), extEval, n1, n2, ite_false] at h
+    cases vb with
+    | none => simp at h
+    | some w =>
+      cases hchk : TypeTest.functionArity.check [va, w] with
+      | none => simp [hchk] at h
+      | some b =>
+        simp only [hchk, Option.map_some, Option.some.injEq] at h
+        subst h
+        simp only [opSig, Option.some.injEq, Prod.mk.injEq] at sig
+        obtain ⟨-, rfl⟩ := sig
+        exact laneValue_bool b
 
 /-- **`denoteTyped`** (B3's `ValSem` field), strengthened: under a typed environment, a node of
 lane `t` denotes a value of lane `t`, a term at every depth when `t` is `Term`. -/

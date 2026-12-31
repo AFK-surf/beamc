@@ -326,7 +326,12 @@ theorem send_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun) 
       (by
         rw [hopE.trans four]
         unfold mach_verify.segprod.B_CALL_DIRECT
-        decide) H.body seenA H.facts H.noNew
+        decide)
+      (by
+        rintro ⟨ho, -⟩
+        rw [hopE.trans four] at ho
+        unfold certcheck_mach.path_check.B_PRIM at ho
+        exact absurd ho (by decide)) H.body seenA H.facts H.noNew
       F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap (by rw [eA]; exact al8) (by rw [eA]; exact hnc) hres nn
       (argWord := fun j => P.arch.arg σt.m (1 + j))
       (fun coh e1 e2 => send_words h1 h2 r1 r2 hxs (F.args ci _ cl H.call) hres nn H.facts.1 (gr.1.trans pre)
@@ -391,7 +396,7 @@ theorem send_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun) 
 theorem runs_send (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs σt)
     (H : BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args cl)
-    (nar : NotArith cl)
+    (nar : NotArith cl) (nfa : BeamcProofs.RouteB.Checker.CallResume.NotFunArity cl)
     {σ1 σ' : State World} {tr1 : Trace}
     (run : ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1)
     (stop : AtBarrier (P.X g).f (P.X g).base σ1) {b k : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock}
@@ -421,7 +426,7 @@ theorem runs_send (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
       (Answered P mabi (P.X g) Stack ks σb ev) := by
   have hQ : Answered P mabi (P.X g) Stack ks σb ev σ1 σ' :=
     Or.inl ⟨not_atTail hb hins pcs, ⟨ev, hs1, rfl⟩, after⟩
-  exact runs_core (Q := Answered P mabi (P.X g) Stack ks σb ev) R0 S hg hI H nar run stop hQ
+  exact runs_core (Q := Answered P mabi (P.X g) Stack ks σb ev) R0 S hg hI H nar nfa run stop hQ
     (fun R' st2 res held hreg => .inl ⟨.inl (callBack_row hb pcs hins rfl ty held land ⟨v, val, hv⟩), hreg⟩) tgt
 
 end Here
@@ -746,7 +751,7 @@ theorem out_send (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     rw [hcop] at h
     cases h
     exact ⟨nofun, nofun, nofun⟩
-  exact runs_send R0 S hg hI H nar run stop hb hins pcs ty hs1 land1 val (by rw [eA, eP]; exact hv)
+  exact runs_send R0 S hg hI H nar (BeamcProofs.RouteB.Checker.CallResume.notFunArity_of_ne_prim hcop nofun) run stop hb hins pcs ty hs1 land1 val (by rw [eA, eP]; exact hv)
     (stack_send S x86 cs rfl hereS hereE hcal' next sem sat stack pk (scaught.trans free1) sstack shand hd hm src) tgt
 
 end Run

@@ -622,7 +622,8 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
         lane := fun v i _ hv hn => envF.2.2.2.1 v i hv hn, const := envF.2.2.1,
         defined := fun v i _ hv hn => (envF.2.2.2.2 v i hv hn).imp_left (seen_defined hv hn (envF.1 v i hv hn).2) },
       fun _ => .inl ⟨.inl hne, rfl, rfl⟩⟩
-  rcases last_ready R gcG hA ht nb hs hpc hpx hwalk hsg hi coh fa termL side aliveLt sy hnp hmod hpcσ env S link eps
+  rcases last_ready R gcG hA ht nb hs hpc hpx hwalk hsg hi coh fa termL side aliveLt sy hnp hmod hpcσ env S link
+    (fun i t v hd hv u => (hnd i t v hd hv).2 u) eps
     reach safe (typed_of_accepted hA _ _ _ hs _ _ _ _ (.inl sy))
     (fun _ h => litTuplesOk_of_facts lf hlit hnames.1 h) hne
     with ⟨nedge, -⟩ | ⟨t', a', wS, kk, bi, gE, hfo, hk, nr, h, -, at0⟩

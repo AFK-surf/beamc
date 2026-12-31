@@ -329,11 +329,237 @@ theorem notArith_func {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice 
   rw [h] at h'
   cases h'
 
+/-- **The producer's call is not an `IsFunctionArity` primitive (`CallRt Prim` with descriptor code `2`).** -/
+def NotFunArity {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)} {atoms : Slice String}
+    (cl : Call mf sigs atoms) : Prop :=
+  ∀ n0 r1 key, cl.op = .CallRt .Prim n0 → cl.pB.ri.args.val[1]? = some r1 →
+    mach_verify.segprod.prim_desc_before mf cl.pos r1 = ok (some (2#u32, key)) → False
+
+theorem notFunArity_func {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)} {atoms : Slice String}
+    {cl : Call mf sigs atoms} {f n : U32} (h : cl.op = .CallFunc f n) : NotFunArity cl := by
+  intro n0 _ _ h' _ _
+  rw [h] at h'
+  cases h'
+
+theorem notFunArity_of_ne_prim {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)} {atoms : Slice String}
+    {cl : Call mf sigs atoms} {s : beamc_core.mach.RtSym} {n : U32}
+    (h : cl.op = .CallRt s n) (hs : s ≠ .Prim) : NotFunArity cl := by
+  intro n0 _ _ h' _ _
+  rw [h] at h'
+  cases h'
+  exact hs rfl
+
+set_option maxHeartbeats 2000000 in
+/-- **Only `Prim` has barrier `B_PRIM` (`7`) in `RT_ENTRIES`.** -/
+private theorem row_prim {nt : BeamcCore.Mach.abi_names.native_thunk.NativeThunk}
+    {r : BeamcCore.Verify.mach_verify.linear.table.RtEntry} (h : mach_verify.linear.table.rt_row nt = ok (some r))
+    (hr : r.barrier = certcheck_mach.path_check.B_PRIM) : nt = .Prim := by
+  obtain ⟨a, ha, hmem, hkey⟩ := BeamcProofs.RouteB.E2.rt_row_sound h
+  unfold mach_verify.linear.table.RT_ENTRIES at ha
+  simp [BeamcProofs.RouteB.E2.ctx_exc, BeamcProofs.RouteB.E2.ctx_stack_limit, BeamcProofs.RouteB.E2.ctx_saved_sp,
+    lift] at ha
+  subst ha
+  simp [Std.Array.make] at hmem
+  unfold certcheck_mach.path_check.B_PRIM at hr
+  rcases hmem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+    rfl | rfl | rfl | rfl <;> first
+    | exact hkey.symm
+    | (exfalso
+       simp only [mach_verify.linear.table.BAR_MAKE_FUN, mach_verify.linear.table.BAR_CALL_FUN,
+         mach_verify.linear.table.BAR_PRIM, mach_verify.linear.table.BAR_CALL_APPLY,
+         mach_verify.linear.table.BAR_ADD, mach_verify.linear.table.BAR_SUB,
+         mach_verify.linear.table.BAR_MUL] at hr
+       exact absurd hr (by decide))
+
+set_option maxHeartbeats 2000000 in
+/-- **Only `Prim` has `r.result = .PrimDispatch` in `RT_ENTRIES`.** -/
+private theorem row_prim_dispatch {nt : BeamcCore.Mach.abi_names.native_thunk.NativeThunk}
+    {r : BeamcCore.Verify.mach_verify.linear.table.RtEntry} (h : mach_verify.linear.table.rt_row nt = ok (some r))
+    (hr : r.result = .PrimDispatch) : nt = .Prim := by
+  obtain ⟨a, ha, hmem, hkey⟩ := BeamcProofs.RouteB.E2.rt_row_sound h
+  unfold mach_verify.linear.table.RT_ENTRIES at ha
+  simp [BeamcProofs.RouteB.E2.ctx_exc, BeamcProofs.RouteB.E2.ctx_stack_limit, BeamcProofs.RouteB.E2.ctx_saved_sp,
+    lift] at ha
+  subst ha
+  simp [Std.Array.make] at hmem
+  rcases hmem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+    rfl | rfl | rfl | rfl <;> first | exact hkey.symm | cases hr
+
+/-- **No accepted step of a `TableOf` producer stops at an `IsFunctionArity` barrier** when its call satisfies
+`NotFunArity`. -/
+private theorem notFunArity_from {W : SegCalls} {ci : Usize} {steps : List SymStep}
+    (I : BeamcProofs.CertCheck.SegprodTrace.Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci))
+    {j : Nat} {a : SymStep} (ha : steps[j]? = some a)
+    {b : U32} {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32} {roots : alloc.vec.Vec opt_verify.seg.Loc}
+    (hk : a.kind = .Barrier b imm args roots)
+    (nc : ∀ c : Call W.mf W.sigs W.atoms, W.C ci j = some c → ∀ cond l, c.op ≠ .Jcc cond l)
+    (nfa : ∀ c : Call W.mf W.sigs W.atoms, W.C ci j = some c → NotFunArity c) :
+    ¬ BeamcProofs.CertCheck.CutWalk.IsFunArity b imm := by
+  rintro ⟨hb, h0, h2⟩
+  obtain ⟨c, hc, o, -⟩ := I.get j a ha
+  have ops := BeamcProofs.CertCheck.SegprodTrace.bar_from I ha hk hc (nc c hc)
+  have e := c.eq
+  have neB : BeamcProofs.CertCheck.SegprodTrace.New BeamcProofs.CertCheck.SegprodTrace.BifOnly c.pB c.pA := by
+    rcases ops with ⟨f, n, h⟩ | ⟨s, n, h⟩ <;> rw [h] at e
+    · exact BeamcProofs.CertCheck.SegprodTrace.opBifOnly_CallFunc e
+    · exact BeamcProofs.CertCheck.SegprodTrace.opBifOnly_CallRt e
+  cases o with
+  | @stepped kind ws hr hj same pre =>
+    have s : BeamcProofs.CertCheck.SegprodTrace.skel kind = BeamcProofs.CertCheck.SegprodTrace.skel a.kind := same.1
+    rw [hk] at s
+    have h1 : kind = .Barrier b imm args roots :=
+      BeamcProofs.CertCheck.SegprodTrace.kind_of_skel s.symm fun _ _ _ h => by cases h
+    subst h1
+    rw [hr] at e
+    rcases ops with ⟨f, n, h⟩ | ⟨sym, n, h⟩ <;> rw [h] at e
+    · rcases BeamcProofs.CertCheck.SegprodTrace.step_func_bar e with rfl | rfl | rfl
+      · exact absurd hb (by unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_CALL_DIRECT; decide)
+      · exact absurd hb (by unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_CALL_BIF; decide)
+      · exact absurd hb (by unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_CALL_APPLY; decide)
+    · by_cases hrm : BeamcProofs.CertCheck.SegprodBifCmp.RowSym' sym
+      · have hrc := BeamcProofs.CertCheck.SegprodBifCmp.one_op_callRt_row' hrm e
+        obtain ⟨nt, r, hnt, hrow, -, -, -, -, hres⟩ := BeamcProofs.RouteB.E2.rt_row_call_ok hrc
+        have hntP : nt = .Prim := by
+          rcases hres with ⟨_, _, -, -, ⟨-, -, -, _, _, -, -, -, _, _, -, _, _, _, _, -, -, -, ho⟩ |
+            ⟨hpd, -, _, _, _, _, _, _, _, _, -, -, hp, -, -, -, -, -, hq⟩⟩ | ⟨-, -, ha'⟩
+          · exact row_prim hrow ((BeamcProofs.CertCheck.SegprodBifCmp.bar_op_eq ho) ▸ hb)
+          · exact row_prim_dispatch hrow hpd
+          · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, ho⟩ :=
+              BeamcProofs.RouteB.E2.arith_call_ok ha'
+            exact row_prim hrow ((BeamcProofs.CertCheck.SegprodBifCmp.bar_op_eq ho) ▸ hb)
+        have hsymP : sym = .Prim := by
+          unfold abi_names.native_thunk.NativeThunk.from_rt at hnt
+          cases sym <;> simp only [Result.ok.injEq] at hnt <;> subst hnt <;> cases hntP <;> rfl
+        subst hsymP
+        rcases hres with ⟨_, _, -, -, ⟨hfr, -⟩ |
+          ⟨-, -, r1, code, key, prow, _, _, _, _, hr1, hdesc, hprow, -, -, -, -, -, hq⟩⟩ | ⟨harith, -, ha'⟩
+        · exfalso
+          have := BeamcProofs.RouteB.E2.rt_row_sound hrow
+          obtain ⟨a0, ha0, hmem0, hkey0⟩ := this
+          unfold mach_verify.linear.table.RT_ENTRIES at ha0
+          simp [BeamcProofs.RouteB.E2.ctx_exc, BeamcProofs.RouteB.E2.ctx_stack_limit,
+            BeamcProofs.RouteB.E2.ctx_saved_sp, lift] at ha0
+          subst ha0
+          simp [Std.Array.make] at hmem0
+          rcases hmem0 with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+            rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> first | exact absurd hkey0 (by decide) | (simp_all; try decide)
+        · obtain ⟨args', roots', ws', ho'⟩ := BeamcProofs.RouteB.E2.prim_row_call_bar hprow hq
+          obtain ⟨-, -, hcode_cases⟩ := BeamcProofs.SsaSym.Ext.prim_row_ok hprow prow rfl
+          obtain ⟨_, _, pd, -, -, -, hpk, -⟩ := BeamcProofs.RouteB.E2.prim_desc_before_sound hdesc
+          have hkey_head : key.val[0]? = some (UScalar.cast .U64 code) := by
+            unfold encode.prim_key at hpk
+            obtain ⟨⟨cc, payload⟩, -, hpk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpk
+            try dsimp only at hpk
+            obtain ⟨i0, hi0, hpk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpk
+            obtain ⟨k0, hk0, hpk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpk
+            obtain ⟨k1, hk1, hpk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpk
+            have ee := Prod.mk.inj (Result.ok_injective hpk)
+            rw [← ee.1, ← ee.2, Result.ok_injective hi0]
+            unfold encode.prim_key_loop at hk1
+            refine BeamcProofs.Opt.Escape.loop_success _
+              (fun x : alloc.vec.Vec U64 × Usize => x.1.val[0]? = some i0)
+              (fun y : alloc.vec.Vec U64 => y.val[0]? = some i0) ?_ ?_ (k0, 0#usize) k1 ?_ hk1
+            · rintro ⟨kk, qq⟩ x' inv step
+              dsimp only at inv step
+              unfold encode.prim_key_loop.body at step
+              dsimp only at step
+              split at step
+              · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+                obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+                obtain ⟨k2, hk2, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+                obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+                have e := ControlFlow.cont.inj (Result.ok_injective step)
+                subst e
+                show k2.val[0]? = some i0
+                rw [BeamcProofs.CertCheck.SubstMemo.vec_push_ok hk2,
+                  List.getElem?_append_left (List.getElem?_eq_some_iff.mp inv).1]
+                exact inv
+              · cases Result.ok_injective step
+            · rintro ⟨kk, qq⟩ y inv step
+              dsimp only at inv step
+              unfold encode.prim_key_loop.body at step
+              dsimp only at step
+              split at step
+              · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+                obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+                obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+                obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+                cases Result.ok_injective step
+              · have e := ControlFlow.done.inj (Result.ok_injective step)
+                subst e
+                exact inv
+            · show k0.val[0]? = some i0
+              rw [BeamcProofs.CertCheck.SubstMemo.vec_push_ok hk0]
+              simp
+          have hbar_eq : imm = key := by
+            have := ho'
+            cases this
+            rfl
+          subst hbar_eq
+          rw [List.getElem?_eq_getElem h0] at hkey_head
+          have e0 := Option.some.inj hkey_head
+          rw [e0] at h2
+          rcases hcode_cases with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩
+          · exact nfa c hc n r1 imm h hr1 hdesc
+          all_goals exact absurd h2 (by decide)
+        · exfalso
+          obtain ⟨a0, ha0, hmem0, hkey0⟩ := BeamcProofs.RouteB.E2.rt_row_sound hrow
+          unfold mach_verify.linear.table.RT_ENTRIES at ha0
+          simp [BeamcProofs.RouteB.E2.ctx_exc, BeamcProofs.RouteB.E2.ctx_stack_limit,
+            BeamcProofs.RouteB.E2.ctx_saved_sp, lift] at ha0
+          subst ha0
+          simp [Std.Array.make] at hmem0
+          rcases hmem0 with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+            rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp_all
+      · cases sym <;> simp [BeamcProofs.CertCheck.SegprodBifCmp.RowSym', BeamcProofs.RouteB.E2.RowSym] at hrm
+        case Yield =>
+          obtain ⟨_, _, -, -, -, hk', -⟩ :=
+            BeamcProofs.CertCheck.SegprodGcInline.one_op_callRtGc (sym := .Yield) trivial e
+          cases hk'
+        case GcAlloc =>
+          obtain ⟨_, _, -, -, -, hk', -⟩ :=
+            BeamcProofs.CertCheck.SegprodGcInline.one_op_callRtGc (sym := .GcAlloc) trivial e
+          cases hk'
+        case Raise =>
+          obtain ⟨ho, -⟩ := BeamcProofs.RouteB.E2.one_op_raise e
+          cases ho
+        case ApplyMfa =>
+          obtain ⟨-, -, -, -, _, _, ho⟩ := BeamcProofs.CertCheck.SegprodTrace.one_op_applyMfa_step e
+          have := BeamcProofs.CertCheck.SegprodBifCmp.bar_op_eq ho
+          rw [this] at hb
+          exact absurd hb (by unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_CALL_APPLY; decide)
+        case ApplyFun =>
+          obtain ⟨-, -, -, -, _, _, ho⟩ := BeamcProofs.CertCheck.SegprodTrace.one_op_applyFun_step e
+          have := BeamcProofs.CertCheck.SegprodBifCmp.bar_op_eq ho
+          rw [this] at hb
+          exact absurd hb (by unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_CALL_FUN; decide)
+        case BifCmp =>
+          obtain ⟨-, -, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, _, -, -, -, -,
+            _, -, -, -, ho⟩ := BeamcProofs.RouteB.E2.one_op_bifCmp e
+          have := BeamcProofs.CertCheck.SegprodBifCmp.bar_op_eq ho
+          rw [this] at hb
+          exact absurd hb (by unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_BIFCMP; decide)
+        case Send =>
+          obtain ⟨-, -, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, ho⟩ := BeamcProofs.RouteB.E2.one_op_send e
+          have := BeamcProofs.CertCheck.SegprodBifCmp.bar_op_eq ho
+          rw [this] at hb
+          exact absurd hb (by unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_SEND; decide)
+  | @inCall lo b' hb' same pre =>
+    have s := same.1
+    rw [hk] at s
+    have q := (neB.new j b' lo hb').2
+    rw [s] at q
+    rcases q with q | q | q
+    · rw [q] at hb; exact absurd hb (by unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_CALL_BIF; decide)
+    · rw [q] at hb; exact absurd hb (by unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_TAIL_APPLY; decide)
+    · rw [q] at hb; exact absurd hb (by unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_TAIL_FUN; decide)
+
 /-- **At a call that is no arithmetic one no accepted run of the step stops at an arithmetic barrier** (`arith_from`). -/
 theorem noArithAt_of {g : Nat} (T : TableOf P g) {c : Nat} {π' : Nat → Nat} {i : Nat} {pi0 ci0 : Usize}
     {ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {w1 : U64} {tr0 : List (Nat × Nat)}
     (h0 : RunAt (P.X g) c π' i pi0 ci0 ar1 w1 tr0) {n0 ch0 : Nat} (hn0 : tr0[i]? = some (n0, ch0))
-    {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (hc0 : (P.W g).C ci0 n0 = some cl) (na : NotArith cl) :
+    {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (hc0 : (P.W g).C ci0 n0 = some cl)
+    (na : NotArith cl) (nfa : NotFunArity cl) :
     NoArithAt (P.X g) c π' i := by
   intro pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur step op imm args ht hi
   have I := T.inv ci hs
@@ -359,7 +585,64 @@ theorem noArithAt_of {g : Nat} (T : TableOf P g) {c : Nat} {π' : Nat → Nat} {
     obtain rfl := Option.some.inj hc'
     obtain ⟨a, b, m⟩ := na s n hop
     exact hs'.elim a (fun h => h.elim b m)
-  exact ⟨fun h => not_any (.inl h), fun h => not_any (.inr h)⟩
+  refine ⟨fun h => not_any (.inl h), fun h => not_any (.inr h), ?_⟩
+  rintro ⟨hb, h0, h2⟩
+  have himm : imm.val = imm'.val := by
+    have hi' := hi
+    unfold Iter at hi'
+    obtain ⟨ary, sty, cury, evy, ry⟩ := y
+    simp only at hy; subst hy
+    unfold certcheck_mach.next_event_loop.body at hi'
+    simp only [↓reduceIte] at hi'
+    split at hi'
+    · simp at hi'
+    obtain ⟨_, -, hi'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hi'
+    split at hi'
+    · simp at hi'
+    obtain ⟨i2, hi2, hi'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hi'
+    obtain ⟨stp0, hstp0, hi'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hi'
+    have hs0 := BeamcProofs.CertCheck.CutWalk.step_at hi2 hstp0
+    rw [hstp] at hs0
+    cases hs0
+    rw [hk] at hi'
+    simp only at hi'
+    obtain ⟨bbar, hbbar, hi'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hi'
+    cases bbar with
+    | true =>
+      simp only [↓reduceIte] at hi'
+      exfalso
+      rw [BeamcProofs.CertCheck.BarrierRow.barrier_is_boundary_eq, hb] at hbbar
+      unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_BIFCMP at hbbar
+      simp at hbbar
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at hi'
+      obtain ⟨⟨wa, war1, wst1⟩, -, hi'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hi'
+      obtain ⟨wb1, -, hi'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hi'
+      cases wb1 with
+      | true => simp at hi'
+      | false =>
+        obtain ⟨wb2, -, hi'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hi'
+        cases wb2 with
+        | true => simp at hi'
+        | false =>
+          obtain ⟨immc, himmc, hi'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hi'
+          have := Result.ok_injective hi'
+          simp only [ControlFlow.cont.injEq, Prod.mk.injEq, certcheck_mach.Ev.Barrier.injEq] at this
+          have hc : immc = imm := this.2.2.2.1.2.2.1
+          subst hc
+          unfold alloc.vec.CloneVec.clone at himmc
+          obtain ⟨s, hs, himmc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp himmc
+          have sp := Slice.clone_spec (clone := core.clone.CloneU64.clone) (s := imm'.slice) (fun _ _ => rfl)
+          rw [hs] at sp
+          have e := (Aeneas.Std.WP.spec_ok _).mp sp
+          subst e
+          rw [← Result.ok_injective himmc]
+  have hnf : BeamcProofs.CertCheck.CutWalk.IsFunArity op imm' :=
+    ⟨hb, by rw [← himm]; exact h0, by simpa [himm] using h2⟩
+  exact notFunArity_from I hstp hk
+    (fun c hc cond l hop => BeamcProofs.RouteB.Checker.EmptyArrive.jcc_notBarrier (W := P.W g) I hop hstp hc _ _ _ _ hk)
+    (fun c hc => by rw [e1, e2, hc0] at hc; obtain rfl := Option.some.inj hc; exact nfa)
+    hnf
 
 /-- **`ResumeOk` at a call of a compiled function**: once the callee has returned, on both sides, the caller's invariant
 holds at its next step. `σ1` is the source's `CallDirect` row (`CallVals.call_vals`), `hr0` … `hc0` one accepted run of
@@ -416,7 +699,7 @@ theorem resume_ok (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {row : MachEv.Abi
     · exact hx.2.2 m (by omega)
   have ln : LeftNone (P.X g) c (push π i (p.choice i)) (i + 1) := by
     obtain ⟨σ2, tr2, run2, -, stop2, -, -, h⟩ := call_stops R0 gcG S F.paths F.acc hp hx hl hsrc hI
-      (noArithAt_of T hr0 hn0 hc0 (notArith_func hop))
+      (noArithAt_of T hr0 hn0 hc0 (notArith_func hop) (notFunArity_func hop))
     obtain ⟨rfl, -⟩ := BeamcProofs.RouteB.Cut.Word.sil_det run2 run stop2 stop
     exact h nt
   obtain ⟨e1, e2, -, e4, e5, -⟩ := Sh g hg
@@ -435,7 +718,7 @@ theorem resume_ok (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {row : MachEv.Abi
   obtain rfl : ds.val = ds' := dests_uniq hds
   have runs : CallRuns (P.X g) eC (Callee.homeCsr P.arch P.prog (R.T.st kr)) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0)
       (P.W g) (push π i (p.choice i)) i σs (R.T.st k.1) (R.T.st kr) (fun _ σ' => σ' = σs') := by
-    refine ⟨noArithAt_of T hr0 hn0 hc0 (notArith_func hop), TG, fun σ2 tr2 run2 stop2 _ => ⟨σs', rfl, ?_⟩⟩
+    refine ⟨noArithAt_of T hr0 hn0 hc0 (notArith_func hop) (notFunArity_func hop), TG, fun σ2 tr2 run2 stop2 _ => ⟨σs', rfl, ?_⟩⟩
     obtain ⟨rfl, -⟩ := BeamcProofs.RouteB.Cut.Word.sil_det run2 run stop2 stop
     intro pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur step op imm args ps' ar2 st2 cur2 ht hi hte bar hbar
     obtain ⟨fa, vu, fa2⟩ := facts_next hr hpc hs ht hi hte

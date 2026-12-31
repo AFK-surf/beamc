@@ -386,6 +386,16 @@ structure certcheck_mach.path_check.Moves where
   first : alloc.vec.Vec (Std.U32 × Std.U32)
   last : alloc.vec.Vec (Std.U32 × Std.U32)
 
+/-- [beamc_core::certcheck_mach::path_check::fun_arity_rule::{closure#1}]
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.fun_arity_rule.closure_1 :=
+  Std.U32 × certcheck_word.Lits
+
+/-- [beamc_core::certcheck_mach::path_check::fun_arity_rule::{closure}]
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.fun_arity_rule.closure :=
+  Std.U32 × Std.I64 × Std.U32 × Std.I64
+
 /-- [beamc_core::certcheck_mach::path_check::lit_vs_imm::{closure}]
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[reducible]

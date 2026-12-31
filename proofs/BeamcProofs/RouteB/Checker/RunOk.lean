@@ -65,7 +65,8 @@ def EpochOk (S : Nat → Prop) (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcPro
         LitFlag (wArena a) ρ lit.val) ∧
     (∀ floor, certcheck_mach.path_check.gc_floor (alloc.vec.Vec.deref q.gc_epochs) ep = ok floor →
       TermCmpRun V.names q floor ep a Ew ρ) ∧
-    LitTuplesOk V q
+    LitTuplesOk V q ∧
+    PrimBoolRun q ep a Ew
 
 /-- **The run invariant**: the arena's shape, its literals linked, the recorded src decisions true, and
 `EpochOk` at the epoch of every recorded literal before the next unpaired barrier. `S`: the linked literals (`EnvSide`). -/
@@ -179,17 +180,24 @@ theorem TermCmpRun.of_true {names : List String} {q : certcheck_mach.path_check.
 
 /-- `EpochOk` reads the record only through its literals, `gc_epochs`, `alive` and `lit_tuples`. -/
 theorem EpochOk.lits {S f V a} {q q' : certcheck_mach.path_check.P} {ep : Std.U32}
-    (hl : q'.lits = q.lits) (ha : q'.lit_at = q.lit_at) (he : q'.lits_ep = q.lits_ep)
-    (hv : q'.alive = q.alive) (hg : q'.gc_epochs = q.gc_epochs)
+    (hb : q'.bars = q.bars) (hl : q'.lits = q.lits) (ha : q'.lit_at = q.lit_at)
+    (he : q'.lits_ep = q.lits_ep) (hv : q'.alive = q.alive) (hg : q'.gc_epochs = q.gc_epochs)
     (hlt : q'.lit_tuples = q.lit_tuples) (h : EpochOk S f V a q ep) :
     EpochOk S f V a q' ep := by
   have sameL : certcheck_mach.path_check.lits_at q' ep = certcheck_mach.path_check.lits_at q ep := by
     simp only [certcheck_mach.path_check.lits_at, hl, he]
-  obtain ⟨Ew, ρ, pv, hep, vs, es, al, lts, inner, cmp, ltOk⟩ := h
-  exact ⟨Ew, ρ, pv, hep, vs, by rw [hg]; exact es, al.record hv, fun now hn => lts now (by rw [← sameL]; exact hn),
+  obtain ⟨Ew, ρ, pv, hep, vs, es, al, lts, inner, cmp, ltOk, pb⟩ := h
+  refine ⟨Ew, ρ, pv, hep, vs, by rw [hg]; exact es, al.record hv, fun now hn => lts now (by rw [← sameL]; exact hn),
     fun st l p e2 => inner st l p (by rw [← ha]; exact e2),
     fun floor hf => (cmp floor (by rw [← hg]; exact hf)).record ha,
-    by rw [LitTuplesOk, hlt]; exact ltOk⟩
+    by rw [LitTuplesOk, hlt]; exact ltOk, ?_⟩
+  intro cond v hv' hl' hq t w hvn
+  have sameQ : certcheck_mach.path_check.is_prim_query_bar q' cond ep =
+      certcheck_mach.path_check.is_prim_query_bar q cond ep := by
+    simp only [certcheck_mach.path_check.is_prim_query_bar,
+      certcheck_mach.path_check.is_prim_query_bar_loop,
+      certcheck_mach.path_check.is_prim_query_bar_loop.body, hb]
+  exact pb cond v hv' hl' (by rwa [← sameQ]) t w hvn
 
 /-- **`Ok` when a step has recorded src decisions**, each of them true (`NewDec`). -/
 theorem Ok.dec {S f V a} {q q' : certcheck_mach.path_check.P} (hl : q'.lits = q.lits)
@@ -203,7 +211,7 @@ theorem Ok.dec {S f V a} {q q' : certcheck_mach.path_check.P} (hl : q'.lits = q.
   obtain ⟨hn, ha'⟩ := Prod.mk.inj ha'
   obtain ⟨hv, hlt⟩ := Prod.mk.inj ha'
   refine ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1.dec hd, fun step0 lit0 pol0 ep e bn =>
-    EpochOk.lits hl ha he hv hg hlt ?_⟩
+    EpochOk.lits hb hl ha he hv hg hlt ?_⟩
   refine h.2.2.2.2 step0 lit0 pol0 ep ?_ ?_
   · rw [← e]
     simp only [certcheck_mach.path_check.lit_ep_of, certcheck_mach.path_check.lit_ep_of_loop,

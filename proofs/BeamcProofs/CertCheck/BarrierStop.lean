@@ -49,6 +49,7 @@ theorem barrier_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
       (.Barrier step op imm args) = ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
     (na : ¬ BeamcProofs.CertCheck.BarrierRow.IsArith op)
     (nm : op ≠ mach_verify.segprod.B_MUL)
+    (nf : ¬ IsFunArity op imm)
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {pw : Rets} {σs : State World}
     {rv : Std.U32 → FullVal → Prop} (src : SrcPart X c σs pi ci ar0 w0 psT vn pw y.2.1.epoch.val rv)
     -- the target's valuation before the step
@@ -79,7 +80,7 @@ theorem barrier_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
   obtain ⟨_, _, arS0, psS0, wS0, _, _, _, _, hs, -⟩ := src_walk_of_accepted hA
   obtain ⟨-, -, -, hnb0, ⟨res, hbar⟩, -⟩ := barrier_epochs R gcG ht hy hs hpc hsg hi hte
   rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, σp, sil, sy, hnp, hmod, hpcσ, env, envT, hlit,
-    hnames, ⟨link, vin⟩, -, pend, eps, reach, safe⟩ |
+    hnames, ⟨link, vin⟩, hnd, pend, eps, reach, safe⟩ |
     ⟨-, -, -, -, -, -, psS, -, -, -, -, -, -, -, -, -, -, g5, g6, -, -, -, g10, -⟩
   swap
   · -- the source has left: it has no barrier pair to come
@@ -94,7 +95,8 @@ theorem barrier_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
   obtain ⟨hpx, x', b', sb, bu, fr, z, σ1, tr1, h1, h2, h5, hn, st1, er1, at1, -, -, pk, -⟩ :=
     barrier_ready R gcG hA ht hy hpc hsg hi hte
       (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) coh fa side aliveLt nnv termL hs sy hnp
-      hmod hpcσ env S link eps reach safe (typed_of_accepted hA _ _ _ hs _ _ _ _ sy)
+      hmod hpcσ env S link (fun i t v hd hv u => (hnd i t v hd hv).2 u) eps reach safe
+      (typed_of_accepted hA _ _ _ hs _ _ _ _ sy)
       (fun _ h => litTuplesOk_of_facts lf hlit hnames.1 h)
   obtain ⟨tr1, st1, er1, pk⟩ := sil.1.andThen st1 er1 pk
   suffices h : AtBarrier X.f X.base σ1 ∧ (AtTail X σ1 ↔ LeftAt X c pi ci ar0 w0 (psT.bars.val.length + 1)) from
@@ -113,7 +115,12 @@ theorem barrier_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
         ⟨_, _, _, _, _, hcb⟩ | ⟨_, _, _, _, hcd, -⟩ | ⟨_, _, _, hcb⟩ <;>
       · obtain rfl := Option.some.inj (hins.symm.trans (by first | exact hcb | exact hcd))
         rfl
-    refine ⟨at1.atRow h2.hsb hins hkey hna, fun h => absurd h nt, fun L => ?_⟩
+    have hnf : BeamcProofs.SsaSym.Ext.funArityPrim ins = false := by
+      rcases raised_callBif (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais with
+        ⟨_, _, _, _, _, hcb⟩ | ⟨_, _, _, hcb⟩ <;>
+      · obtain rfl := Option.some.inj (hins.symm.trans hcb)
+        rfl
+    refine ⟨at1.atRow h2.hsb hins hkey hna hnf, fun h => absurd h nt, fun L => ?_⟩
     have := raised_ahead (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais L
     omega
   rotate_left
@@ -172,8 +179,8 @@ theorem barrier_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
       cases hb
       rcases hbn with ⟨-, key, ps1, ar3, r, w1, ps2, ar4, hkey, hpb, -⟩ |
         ⟨-, key, ps1, ar3, r, w1, handler, hkey, hpb, -⟩
-      · exact at1.atRow hsb hins hkey (pair_notArith hpb hkey hbz na nm)
-      · exact at1.atRow hsb hins hkey (pair_notArith hpb hkey hbz na nm)
+      · exact at1.atRow hsb hins hkey (pair_notArith hpb hkey hbz na nm) (pair_notFunArity hpb hkey hbz nf)
+      · exact at1.atRow hsb hins hkey (pair_notArith hpb hkey hbz na nm) (pair_notFunArity hpb hkey hbz nf)
     · rw [hbu, hsb] at hb
       cases hb
       obtain ⟨_, _, b3, _, hb3, -, -, hop3, -⟩ := BeamcProofs.SsaSym.Ext.call_bif_apply_row_next_meta hcall
@@ -202,6 +209,6 @@ theorem barrier_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
             rw [hv1, Std.bind_ok, hv2, Std.bind_ok]⟩
         rw [himm0, Std.bind_ok, BeamcProofs.SsaSym.Ext.clone_valid bargs, Std.bind_ok]
         exact ⟨_, rfl⟩
-      exact at1.atRow hsb hins hkey (by rw [hins']; rfl)
+      exact at1.atRow hsb hins hkey (by rw [hins']; rfl) (by rw [hins']; rfl)
 
 end BeamcProofs.CertCheck.CutWalk
