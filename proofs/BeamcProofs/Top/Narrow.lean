@@ -2374,9 +2374,8 @@ private theorem bs_create_bin_row_ok_loop_true {segments : Slice ssa.BsSegment} 
       exact e.2.1
     have ⟨hok3True, htailStr, htailNeed⟩ := ih (by omega) hloop (by omega)
     have hok2True : ok2 = true ∧ need1.val = need.val + arity.val := by
-      by_cases hcond : need <= i1
-      · simp only [hcond, ↓reduceIte] at hstep
-        obtain ⟨need2, hneed2, hstep⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hstep
+      split at hstep
+      · obtain ⟨need2, hneed2, hstep⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hstep
         have heq := Result.ok_injective hstep
         have hok2Eq : ok2 = ok3 := by simpa using congrArg Prod.snd heq
         have hnEq : need2 = need1 := by simpa using congrArg Prod.fst heq
@@ -2384,8 +2383,7 @@ private theorem bs_create_bin_row_ok_loop_true {segments : Slice ssa.BsSegment} 
         rw [hneed2] at e
         have hval : need2.val = need.val + arity.val := e.2.1
         exact ⟨hok2Eq.trans hok3True, by rw [← hnEq, hval]⟩
-      · simp only [hcond, ↓reduceIte] at hstep
-        have heq := Result.ok_injective hstep
+      · have heq := Result.ok_injective hstep
         have hfalse : false = ok3 := by simpa using congrArg Prod.snd heq
         simp [hok3True] at hfalse
     have ⟨hbTrue, hok1True⟩ : b = true ∧ ok1 = true := by
@@ -2408,9 +2406,10 @@ private theorem bs_create_bin_row_ok_loop_true {segments : Slice ssa.BsSegment} 
       rw [hdrop] at hs
       rcases List.mem_cons.mp hs with rfl | hmem
       · exact hsegStr
-      · exact htailStr s (by rwa [hk1Val] at hmem)
-    · rw [hdrop, hk1Val] at htailNeed ⊢
-      cases hsk : seg.kind <;> rw [hsk] at harityVal htailNeed ⊢ <;>
+      · exact htailStr s (by rwa [hk1Val])
+    · rw [hk1Val] at htailNeed
+      rw [hdrop]
+      cases hsk : seg.kind <;> rw [hsk] at harityVal ⊢ <;>
         simp only [List.filter_cons, ↓reduceIte, Bool.false_eq_true, List.length_cons] at htailNeed ⊢ <;>
         omega
 
