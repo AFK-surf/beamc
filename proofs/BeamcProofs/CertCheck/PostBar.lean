@@ -2220,10 +2220,10 @@ theorem srcTail_taken_keeps_outside {ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   cases k1
   · exact absurd (BeamcProofs.SsaSym.Ext.iteB_t (c := true) rfl h) (fun e => by cases Result.ok_injective e)
   · -- Fallible
-    cases hl : (alloc.vec.Vec.len _ != 1#usize)
+    cases hl : (alloc.vec.Vec.len s0.defs != 1#usize)
     case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hl h) (fun e => by cases Result.ok_injective e)
     replace h := BeamcProofs.SsaSym.Ext.iteB_f hl h
-    by_cases hfn : _ = BeamcCore.CertCheck.ssa_sym.sym.NONE
+    by_cases hfn : s0.fails = BeamcCore.CertCheck.ssa_sym.sym.NONE
     · exact absurd (BeamcProofs.SsaSym.Ext.iteP_t hfn h) (fun e => by cases Result.ok_injective e)
     replace h := BeamcProofs.SsaSym.Ext.iteP_f hfn h
     peel_bind h as ⟨o, ps1⟩ with hnd
@@ -2240,9 +2240,10 @@ theorem srcTail_taken_keeps_outside {ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       replace h := BeamcProofs.SsaSym.Ext.iteB_t (c := true) rfl h
       peel_bind h as dv
       replace h := BeamcProofs.SsaSym.Ext.iteB_t (c := true) rfl h
-      cases _ : _ with
-      | none => nomatch Result.ok_injective h
+      cases hx : s0.exit with
+      | none => rw [hx] at h; nomatch Result.ok_injective h
       | some tt =>
+        rw [hx] at h
         have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1]; exact ⟨rfl, rfl⟩
   · -- Raising
     exact hbar_out (hsup_of (.inl rfl)) rfl h
