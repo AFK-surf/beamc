@@ -1942,7 +1942,7 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             // The resolver's failure check (E2-APPLYMFA-RESTATE) is part of the call its barrier
             // stands for, as the folded `Jcc` and the `CallInd` are: no step. The barrier leaves
             // the flags unknown (`call_clobbers`), as the machine does after the `CallInd`.
-            if after_packed_resolver(mf, pos) && resolver_call_at(p, mf, pos - 1) {
+            if after_packed_resolver(mf, pos) && (resolver_call_at(p, mf, pos - 1) || resolver_handler_call_at(p, mf, pos - 1)) {
                 return Ok(Op::Goto(pos + 1));
             }
             let x = reg(p, ar, *a, s);
@@ -2167,6 +2167,9 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             if arith_check(&mf.ops, p.ri.cret, pos) {
                 return past_check(p, mf, pos, *label);
             }
+            if pos >= 2 && p.resolver_pos == pos - 2 && resolver_handler_call_at(p, mf, pos - 2) {
+                return Ok(Op::Goto(pos + 1));
+            }
             jcc(p, mf, ar, pos, s, *cond, *label, on_path, first, prev, sub)
         }
         // T10.
@@ -2247,7 +2250,7 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             if resolver_call_at(p, mf, pos) {
                 apply_call(p, mf, ar, pos, s, B_CALL_APPLY, 2)
             } else if resolver_handler_call_at(p, mf, pos) {
-                apply_handler_call(p, mf, ar, pos, s, first, prev, B_CALL_APPLY, 2)
+                apply_handler_call(p, mf, ar, pos, s, B_CALL_APPLY, 2)
             } else {
                 apply_tail(p, mf, ar, pos, s, first, prev, B_TAIL_APPLY, 2)
             }
@@ -2425,7 +2428,8 @@ fn resolver_handler_call_at(p: &Prod, mf: &PhysMachFunction, pos: usize) -> bool
 }
 
 /// Emits one `B_CALL_APPLY` barrier with `imm = [1]` (handler-edge mode) for a `try/catch`
-/// `ApplyMfa` call sequence and continues at the `CallInd`'s `THE_NON_VALUE` check (`pos + 4`).
+/// `ApplyMfa` call sequence, recording `resolver_pos` so the following `CmpRI 0`, `Jcc Eq`, and
+/// `CallInd` are absorbed individually as `Goto(pos + 1)` (preserving `goto_op` / `goto_next`).
 #[allow(clippy::too_many_arguments)]
 fn apply_handler_call(
     p: &mut Prod,
@@ -2433,8 +2437,6 @@ fn apply_handler_call(
     ar: &mut Arena,
     pos: usize,
     s: i64,
-    first: &mut u32,
-    prev: &mut u32,
     op: u32,
     lead: usize,
 ) -> Result<Op, u16> {
@@ -2449,13 +2451,12 @@ fn apply_handler_call(
         return Err(ERR_APPLY_ROOTS);
     }
     let args = apply_words(p, ar, lead, n as u32, s)?;
+    p.resolved = None;
+    p.resolver_pos = pos;
     let r0 = p.ri.rets[0] as u32;
     let ws = call_clobbers(p, ar, &[r0]);
     let roots = call_roots(p, mf, ar, pos, s);
-    let b = push_step(p, StepKind::Barrier { op, imm: one(1), args, roots }, ws)?;
-    link(p, first, *prev, b);
-    *prev = b;
-    Ok(Op::Goto(pos + 4))
+    Ok(Op::Step(StepKind::Barrier { op, imm: one(1), args, roots }, ws))
 }
 
 /// The words a dynamic call reads: its target's `lead` words (`m`, `f`, or the fun), and the X registers
@@ -2545,7 +2546,7 @@ fn resolver_call_at(p: &Prod, mf: &PhysMachFunction, pos: usize) -> bool {
 /// nothing in between.
 fn call_ind(p: &mut Prod, mf: &PhysMachFunction, pos: usize, reg: u8) -> Result<Op, u16> {
     let at = p.resolver_pos;
-    if reg != p.ri.cret || at == NOPOS || pos < 3 || at != pos - 3 || !resolver_call_at(p, mf, at) {
+    if reg != p.ri.cret || at == NOPOS || pos < 3 || at != pos - 3 || (!resolver_call_at(p, mf, at) && !resolver_handler_call_at(p, mf, at)) {
         return Err(ERR_CALLIND_UNRESOLVED);
     }
     p.resolved = None;
