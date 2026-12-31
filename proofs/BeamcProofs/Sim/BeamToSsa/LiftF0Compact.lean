@@ -27,7 +27,7 @@ def F0Prim : ssa.PrimOp → Prop
   | .NifStart => True
   | .Cmp _ => True
   | .TypeTest _ | .IsFunctionArity | .TestArity _ | .IsTaggedTuple _ _ | .HasMapFields => True
-  | .MapPutAssoc | .MapPutExact | .UpdateRecord _ _ _ => True
+  | .MapPutAssoc | .MapPutExact | .UpdateRecord _ _ _ | .BsCreateBin _ _ => True
   | .GetException | .ReRaise => True
   | _ => False
 

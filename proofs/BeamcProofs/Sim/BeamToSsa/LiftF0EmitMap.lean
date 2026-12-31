@@ -522,4 +522,167 @@ theorem emit_updateRecord {operands : beam.BeamInstr → Prop} : EmitOk ⟨181, 
       exact upd
   forward_state <;> exact step.lifted
 
+/-! ## `bs_create_bin` -/
+
+/-- The row of a `bs_create_bin` without a failure edge is an F0 row. -/
+theorem bitstring_create_instr_f0 {d : ssa.ValId} {args : alloc.vec.Vec ssa.ValId} {unit : U32}
+    {segments : alloc.vec.Vec ssa.BsSegment} {ins : ssa.SsaInstr}
+    (built : ssa.lift.bitstring_create_instr d args none unit segments = ok ins) :
+    F0Emit direct made ins := by
+  obtain ⟨_, rfl, _⟩ := BeamcProofs.Opt.Extracted.LiftConstructors.bitstring_create_instr built
+  simp [F0Emit, LiftF0Compact.F0Prim]
+
+/-- Reading one `bs_create_bin` segment only appends reads and leaves the handler stack alone. -/
+theorem lift_bs_segment_steps {avoid rows : Nat} (s : FnLift) (input : LiftInput)
+    (l : Slice beam.BeamArg) (k : Usize) (args : alloc.vec.Vec ssa.ValId) (idx : Usize)
+    (good : Good direct made avoid rows s) :
+    Post (FnLift.lift_bs_segment s input l k args idx)
+      (fun out => Steps direct made avoid rows s out.2.1 ∧ out.2.1.hstack = s.hstack) := by
+  have step1 : ∀ (st : FnLift) (ba : beam.BeamArg) (out : core.result.Result ssa.ValId CompileError × FnLift),
+      Steps direct made avoid rows s st → st.hstack = s.hstack →
+      FnLift.read st input ba idx = ok out →
+      Steps direct made avoid rows s out.2 ∧ out.2.hstack = s.hstack :=
+    fun st ba out held hs ran =>
+      ⟨held.trans (read_steps st input ba idx held.1 out ran),
+        (LiftStackFields.Worker.read st input ba idx out ran).trans hs⟩
+  rintro ⟨res, after, outArgs⟩ run
+  have hs := LiftStackFieldsBase.lift_bs_segment s input l k args idx (res, after, outArgs) run
+  refine ⟨?_, hs⟩
+  unfold FnLift.lift_bs_segment at run
+  have close : ∀ {α : Type} (r : Result α) (Q : α → Prop), (∀ x, r = ok x → Q x) →
+      r = ok _ → True := fun _ _ _ _ => trivial
+  repeat first
+    | (obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run)
+    | (obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run); exact Steps.refl good)
+    | (split at run)
+    | (cases ‹core.ops.control_flow.ControlFlow _ _› at run)
+    | (cases ‹core.result.Result _ _› at run)
+  all_goals first
+    | exact Steps.refl good
+    | (simp only [core.result.Result.Insts.CoreOpsTry.branch] at run)
+    | (exact (by assumption))
+
+/-- Walking the segment list of `bs_create_bin` only appends reads and leaves the handler stack alone. -/
+theorem lift_bs_segments_steps {avoid rows : Nat} (s : FnLift) (input : LiftInput)
+    (entries : Slice beam.BeamArg) (idx : Usize) (good : Good direct made avoid rows s) :
+    Post (FnLift.lift_bs_segments s input entries idx)
+      (fun out => Steps direct made avoid rows s out.2 ∧ out.2.hstack = s.hstack) := by
+  rintro ⟨res, after⟩ run
+  unfold FnLift.lift_bs_segments FnLift.lift_bs_segments_loop at run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun st : FnLift × alloc.vec.Vec ssa.BsSegment × alloc.vec.Vec ssa.ValId × Usize =>
+      Steps direct made avoid rows s st.1 ∧ st.1.hstack = s.hstack)
+    (fun out => Steps direct made avoid rows s out.2 ∧ out.2.hstack = s.hstack)
+    ?_ ?_ _ _ ⟨Steps.refl good, rfl⟩ run
+  · rintro ⟨cur, segs, args, k⟩ next ⟨held, hs⟩ step
+    simp only [FnLift.lift_bs_segments_loop.body] at step
+    split at step
+    · obtain ⟨⟨r, s1, args1⟩, segRun, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨stepS, stack1⟩ := lift_bs_segment_steps cur _ entries k args idx held.1 _ segRun
+      have nextH := ⟨held.trans stepS, stack1.trans hs⟩
+      obtain ⟨cf, cfRun, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases r with
+      | Ok val =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+        obtain rfl := Result.ok_injective cfRun
+        reduce_at step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain rfl := ControlFlow.cont.inj (Result.ok_injective step)
+        exact nextH
+      | Err e =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+        obtain rfl := Result.ok_injective cfRun
+        reduce_at step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain rfl := ControlFlow.done.inj (Result.ok_injective step)
+        exact nextH
+    · obtain rfl := ControlFlow.done.inj (Result.ok_injective step)
+      exact ⟨held, hs⟩
+  · rintro ⟨cur, segs, args, k⟩ out ⟨held, hs⟩ step
+    simp only [FnLift.lift_bs_segments_loop.body] at step
+    split at step
+    · obtain ⟨⟨r, s1, args1⟩, segRun, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨stepS, stack1⟩ := lift_bs_segment_steps cur _ entries k args idx held.1 _ segRun
+      have nextH := ⟨held.trans stepS, stack1.trans hs⟩
+      obtain ⟨cf, cfRun, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases r with
+      | Ok val =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+        obtain rfl := Result.ok_injective cfRun
+        reduce_at step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases ControlFlow.cont.inj (Result.ok_injective step)
+      | Err e =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+        obtain rfl := Result.ok_injective cfRun
+        reduce_at step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain rfl := ControlFlow.done.inj (Result.ok_injective step)
+        exact nextH
+    · obtain rfl := ControlFlow.done.inj (Result.ok_injective step)
+      exact ⟨held, hs⟩
+
+/-- `bs_create_bin` (`fail = 0`): segments read, one fresh value, the row and the write. -/
+theorem emit_bsCreateBin : EmitOk ⟨177, bsCreateBinShape⟩ := by
+  emit_start
+  obtain ⟨heap, live, unit, dst, l, args⟩ := shape
+  have h : ins.opcode = 177#u16 := UScalar.eq_of_val_eq (by simpa using op)
+  rw [h] at run
+  reduce_at run
+  obtain ⟨⟨r, s1⟩, createRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have step : Steps direct made avoid rows s s1 := by
+    unfold FnLift.lift_bs_create at createRun
+    obtain ⟨bi, hbi, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
+    have biEq : bi = ins := by
+      have : input.m.code.val[idx.val]? = some bi := by
+        simpa [alloc.vec.Vec.index, Slice.index_usize] using hbi
+      exact Option.some.inj (this.symm.trans atIdx)
+    subst biEq
+    obtain ⟨_, _, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
+    obtain ⟨_, _, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
+    obtain ⟨_, _, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
+    split at createRun
+    · obtain ⟨_, _, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective createRun)
+      exact Steps.refl good
+    · obtain ⟨⟨r0, s2⟩, segsRun, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
+      obtain ⟨first, stack2⟩ := lift_bs_segments_steps s input _ idx good _ segsRun
+      try_ok r0 val0 else first
+      obtain ⟨segments, argsVec⟩ := val0
+      obtain ⟨ba1, hba1, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
+      have ba1Eq : ba1 = .Label 0#u32 := by
+        have := congrArg (fun xs => xs[0]?) args.1
+        simp only [List.getElem?_cons_zero] at this
+        have hget : ins.args.val[0]? = some ba1 := by
+          simpa [alloc.vec.Vec.index, Slice.index_usize] using hba1
+        exact Option.some.inj (hget.symm.trans this)
+      subst ba1Eq
+      obtain ⟨⟨r1, s3⟩, failRun, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
+      have noFail : FnLift.fail_edge s2 input (.Label 0#u32) idx = ok (.Ok none, s2) := by
+        unfold FnLift.fail_edge; simp
+      rw [noFail] at failRun
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective failRun)
+      obtain ⟨cf1, cf1Run, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf1Run
+      obtain rfl := Result.ok_injective cf1Run
+      reduce_at createRun
+      obtain ⟨_, _, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
+      obtain ⟨r2, _, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
+      try_ok r2 uval else first
+      obtain ⟨⟨d, s4⟩, newRun, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
+      have second := first.trans (new_val_steps s2 _ first.1 _ newRun)
+      obtain ⟨si, siRun, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
+      obtain ⟨s5, emitRun, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
+      have third := second.trans (emit_f0 s4 _ (bitstring_create_instr_f0 siRun) second.1 s5 emitRun)
+      obtain ⟨_, _, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
+      obtain ⟨⟨r3, s6⟩, writeRun, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
+      have fourth := third.trans (write_steps s5 input _ d idx third.1 _ writeRun)
+      try_ok r3 _u else fourth
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective createRun)
+      exact fourth
+  forward_state <;> exact step.lifted
+
 end BeamcProofs.Sim.BeamToSsa.LiftF0Rows
