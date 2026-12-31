@@ -543,7 +543,7 @@ theorem tgt_event_gcs {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
       fun _ he => by (cases he)⟩
 
 /-- The record's collections along the walk: none is dropped. -/
-theorem run_gcs {a b : RState} (h : Relation.ReflTransGen (MStep s choices f bar_cont) a b) :
+theorem run_gcs {a b : RState} (h : Relation.ReflTransGen (MStep s choices f bar_cont smf_allow) a b) :
     ∀ g ∈ a.2.gc_epochs.val, g ∈ b.2.gc_epochs.val := by
   induction h with
   | refl => exact fun _ hg => hg
@@ -746,7 +746,7 @@ theorem event_rec {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
 
 /-- **The record along the walk**, from a state whose record is in epoch `e0`. -/
 theorem run_rec (R : BeamcProofs.SsaSym.W.Reads) {a b : RState}
-    (h : Relation.ReflTransGen (MStep s choices f bar_cont) a b) (g : Good b.1) {e0 : Nat} (h0 : EvEp a.1 e0)
+    (h : Relation.ReflTransGen (MStep s choices f bar_cont smf_allow) a b) (g : Good b.1) {e0 : Nat} (h0 : EvEp a.1 e0)
     (r0 : RecOk e0 a.2) :
     ∃ e, e0 ≤ e ∧ EvEp b.1 e ∧ RecOk e b.2 ∧ RecLater e0 a.2 b.2 := by
   induction h with
