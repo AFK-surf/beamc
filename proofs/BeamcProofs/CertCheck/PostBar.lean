@@ -44,13 +44,14 @@ theorem invBody_postEv_of_sound {X : CutCtx World} {entryCsr' : Nat → BitVec 6
     {cur2 : certcheck_mach.Cursor} {ps' : certcheck_mach.path_check.P}
     {ev : certcheck_mach.Ev}
     {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
-    (hp : postEv X.f bar_cont ar2 st1 st2 ev st3)
+    {smf_allow : Slice Bool}
+    (hp : postEv X.f bar_cont smf_allow ar2 st1 st2 ev st3)
     (hb2 : InvBody X entryCsr' pin c cm ma pw W σs' σt' pi ci ar0 w0
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps')
     (hsound : ∀ ts b k, ev_barrier_step_val ev = some ts →
       ts ≠ ssa_sym.sym.NONE → st1.epoch < st2.epoch →
       (ts, b, k) ∈ bar_cont.val →
-      certcheck_mach.path_check.src_must_facts_at ar2 X.f st2 b k = ok st3 →
+      certcheck_mach.path_check.src_must_facts_at_in ar2 X.f st2 b k true smf_allow = ok st3 →
       ∃ entryVal,
         TagsSound ar2 st2 entryVal st3.tags.val ∧
         SizesSound ar2 st2 entryVal st3.sizes.val ∧
@@ -150,7 +151,8 @@ theorem postBar_of_inv {X : CutCtx World} {entryCsr' : Nat → BitVec 64} {pin :
     {cur2 : certcheck_mach.Cursor} {ps' : certcheck_mach.path_check.P}
     {ev : certcheck_mach.Ev}
     {bar_cont : alloc.vec.Vec (Std.U32 × Std.Usize × Std.Usize)}
-    (hp : postEv X.f (alloc.vec.Vec.deref bar_cont) ar2 st1 st2 ev st3)
+    {smf_allow : alloc.vec.Vec Bool}
+    (hp : postEv X.f (alloc.vec.Vec.deref bar_cont) (alloc.vec.Vec.deref smf_allow) ar2 st1 st2 ev st3)
     (hbc : certcheck_mach.path_check.barrier_conts X.f X.cert.cut.paths.val[pi.val]
       X.cert.paths.val[pi.val] = ok bar_cont)
     (hb2 : InvBody X entryCsr' pin c cm ma pw W σs' σt' pi ci ar0 w0
@@ -168,7 +170,7 @@ theorem postBar_of_inv {X : CutCtx World} {entryCsr' : Nat → BitVec 64} {pin :
       sb.instrs.val[k0.val]? = some si →
       certcheck_mach.path_check.barrier_key si = ok (some ok_k) →
       k.val = k0.val + 1 →
-      certcheck_mach.path_check.src_must_facts_at ar2 X.f st2 b k = ok st3 →
+      certcheck_mach.path_check.src_must_facts_at_in ar2 X.f st2 b k true (alloc.vec.Vec.deref smf_allow) = ok st3 →
       ∃ (σp : State World) (Es : Env) (arS : BeamcCore.Opt.ssa_sym.sym.Arena),
         k.val ≤ sb.instrs.val.length ∧
         σp.currentModule = X.m ∧
@@ -217,7 +219,7 @@ theorem postBar_of_inv {X : CutCtx World} {entryCsr' : Nat → BitVec 64} {pin :
       fun v ov hr _ => by
         simp only [smResolve, List.reverse_nil, List.find?_nil] at hr
         subst hr; exact Iff.rfl⟩
-  obtain ⟨ht_s, hz_s⟩ := src_must_facts_at_sound ps hat0 hs
+  obtain ⟨ht_s, hz_s⟩ := src_must_facts_at_in_sound ps hat0 hs
   refine ⟨ev, ht_s, hz_s, fun vn npin hsp w ov v hw hnode hne_ov hnr hvn => ?_⟩
   have hlt_ar2 := (List.getElem?_eq_some_iff.mp hnode).1
   have hden := hlink vn npin hsp w.val .Term v (Nat.lt_of_lt_of_le hlt_ar2 hpre.length_le) hvn

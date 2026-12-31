@@ -86,7 +86,7 @@ def TgtAt (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sy
     (psT : certcheck_mach.path_check.P) (lits : certcheck_word.Lits) : Prop :=
   ∃ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
     (hs : ci.val < X.segs.val.length),
-  ∃ w1 ar3 st stM env rd ar4 br bf tr al bar_cont,
+  ∃ w1 ar3 st stM env rd ar4 br bf tr al bar_cont smf_allow,
     StartRun X.f X.cert X.abi X.bifs ci.val ar0 w0 w1 ar3 st env rd lits ∧
     AliveRun X.f X.cert X.abi ci.val ar0 al ∧
     certcheck_mach.path_check.paired_results ar3 X.f X.cert.cut.paths.val[pi.val]
@@ -96,8 +96,10 @@ def TgtAt (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sy
     alloc.slice.Slice.to_vec (BuiltinClone (Std.U32 × Std.U32 × Std.Usize)) X.bifs = ok bf ∧
     certcheck_mach.path_check.barrier_conts X.f X.cert.cut.paths.val[pi.val]
       X.cert.paths.val[pi.val] = ok bar_cont ∧
+    certcheck_mach.path_check.smf_allow_vals X.f X.cert.cut.paths.val[pi.val]
+      (alloc.vec.Vec.deref rd) = ok smf_allow ∧
     WalkRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
-      X.f (alloc.vec.Vec.deref bar_cont)
+      X.f (alloc.vec.Vec.deref bar_cont) (alloc.vec.Vec.deref smf_allow)
       (ar4, stM, { step := 0#u32, choice := 0#u32 },
         certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)
       (startP env rd lits bf br tr al X.abi.stack_lo X.abi.stack_hi) i y psT
@@ -112,7 +114,7 @@ def SrcStart (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym
     (wS0 : Std.U64) : Prop :=
   ∃ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
     (hs : ci.val < X.segs.val.length),
-  ∃ w1 ar3 st stM env rd lits ar4 br bf tr ar5 st3 ps cur tend mem ar6 st4 heap st5 heap0 st0 st6 room al bar_cont,
+  ∃ w1 ar3 st stM env rd lits ar4 br bf tr ar5 st3 ps cur tend mem ar6 st4 heap st5 heap0 st0 st6 room al bar_cont smf_allow,
     StartRun X.f X.cert X.abi X.bifs ci.val ar0 w0 w1 ar3 st env rd lits ∧
     AliveRun X.f X.cert X.abi ci.val ar0 al ∧
     certcheck_mach.path_check.paired_results ar3 X.f X.cert.cut.paths.val[pi.val]
@@ -121,11 +123,13 @@ def SrcStart (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym
     BeamcProofs.CertCheck.SrcMustFacts.srcMustStep ar4 X.f X.cert ci st = ok stM ∧
     certcheck_mach.path_check.barrier_conts X.f X.cert.cut.paths.val[pi.val]
       X.cert.paths.val[pi.val] = ok bar_cont ∧
+    certcheck_mach.path_check.smf_allow_vals X.f X.cert.cut.paths.val[pi.val]
+      (alloc.vec.Vec.deref rd) = ok smf_allow ∧
     alloc.slice.Slice.to_vec (BuiltinClone (Std.U32 × Std.U32 × Std.Usize)) X.bifs = ok bf ∧
     certcheck_mach.path_check.path_loop1 ar4 X.f.id X.f.mod_atom X.f.fun_atom X.f.arity X.f.conv
       X.f.param_types X.f.ret_types X.f.blocks X.f.val_types w1 X.cert.cut.paths.val[pi.val]
       X.segs.val[ci.val] stM opt_verify.VALID
-      (startP env rd lits bf br tr al X.abi.stack_lo X.abi.stack_hi) bar_cont
+      (startP env rd lits bf br tr al X.abi.stack_lo X.abi.stack_hi) bar_cont smf_allow
       { step := 0#u32, choice := 0#u32 } none true =
       ok (ar5, wS0, X.cert.cut.paths.val[pi.val], st3, opt_verify.VALID, ps, cur, tend) ∧
     alloc.vec.CloneVec.clone (BuiltinClone (Std.U32 × Std.U8 × Std.U32)) st3.mem = ok mem ∧

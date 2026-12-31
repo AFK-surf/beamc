@@ -85,13 +85,14 @@ theorem loop2_cont {fi : BeamcCore.Opt.ssa.FuncId} {i i1 : Std.U32} {i2 : Std.U1
     {v2 : alloc.vec.Vec BeamcCore.Opt.ssa.SsaBlock} {v3 : alloc.vec.Vec BeamcCore.Opt.ssa.ValType}
     {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {seg : opt_verify.seg.Segment}
     {bar_cont : alloc.vec.Vec (Std.U32 × Std.Usize × Std.Usize)}
+    {smf_allow : alloc.vec.Vec Bool}
     {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {w : Std.U64} {st : certcheck_mach.MState}
     {code : Std.U8} {ps : certcheck_mach.path_check.P} {cur : certcheck_mach.Cursor}
     {e : Option opt_verify.seg.SegEnd} {running : Bool}
     {x' : BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × certcheck_mach.MState × Std.U8 ×
       certcheck_mach.path_check.P × certcheck_mach.Cursor × Option opt_verify.seg.SegEnd × Bool}
     (h : certcheck_mach.path_check.path_loop1.body fi i i1 i2 cc v v1 v2 v3 pc seg bar_cont
-        ar w st code ps cur e running = ok (cont x')) :
+        smf_allow ar w st code ps cur e running = ok (cont x')) :
     running = true ∧ code = opt_verify.VALID ∧
     ∃ ev bar_step ar1 st1 cur1 c2 e2 ar2 st2 st3 ps1 cur2 w1,
       certcheck_mach.next_event ar seg st (alloc.vec.Vec.deref pc.g_arms) cur =
@@ -104,7 +105,7 @@ theorem loop2_cont {fi : BeamcCore.Opt.ssa.FuncId} {i i1 : Std.U32} {i2 : Std.U1
       certcheck_mach.path_check.post_barrier_must_facts ar2
         { id := fi, mod_atom := i, fun_atom := i1, arity := i2, conv := cc,
           param_types := v, ret_types := v1, blocks := v2, val_types := v3 }
-        st2 (alloc.vec.Vec.deref bar_cont) bar_step st.epoch code1 = ok st3 ∧
+        st2 (alloc.vec.Vec.deref bar_cont) (alloc.vec.Vec.deref smf_allow) bar_step st.epoch code1 = ok st3 ∧
       x' = (ar2, w1, st3, code1, ps1, cur2, (match e2 with | none => e | some _ => e2),
         e2.isNone) := by
   unfold certcheck_mach.path_check.path_loop1.body at h
@@ -225,29 +226,31 @@ at each event the walk returns `tgt_event` with `VALID` and no end, followed by
 inductive WalkRun (s : opt_verify.seg.Segment) (choices : Slice Std.U32)
     (f : BeamcCore.Opt.ssa.SsaFunction)
     (bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize))
+    (smf_allow : Slice Bool)
     (x0 : BeamcProofs.RouteB.Checker.Walk.WState) (ps0 : certcheck_mach.path_check.P) :
     Nat → BeamcProofs.RouteB.Checker.Walk.WState → certcheck_mach.path_check.P → Prop
-  | refl : WalkRun s choices f bar_cont x0 ps0 0 x0 ps0
-  | iter {n y z ps} : WalkRun s choices f bar_cont x0 ps0 n y ps →
+  | refl : WalkRun s choices f bar_cont smf_allow x0 ps0 0 x0 ps0
+  | iter {n y z ps} : WalkRun s choices f bar_cont smf_allow x0 ps0 n y ps →
       BeamcProofs.RouteB.Checker.Walk.Iter s choices y z →
-      WalkRun s choices f bar_cont x0 ps0 (n + 1) z ps
+      WalkRun s choices f bar_cont smf_allow x0 ps0 (n + 1) z ps
   | event {n ar st cur ev ps ar2 st2 st3 ps1 cur2} :
-      WalkRun s choices f bar_cont x0 ps0 n (ar, st, cur, ev, false) ps →
+      WalkRun s choices f bar_cont smf_allow x0 ps0 n (ar, st, cur, ev, false) ps →
       certcheck_mach.path_check.tgt_event ar s st ps cur ev =
         ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2) →
-      BeamcProofs.CertCheck.SrcMustFacts.postEv f bar_cont ar2 st st2 ev st3 →
-      WalkRun s choices f bar_cont x0 ps0 n
+      BeamcProofs.CertCheck.SrcMustFacts.postEv f bar_cont smf_allow ar2 st st2 ev st3 →
+      WalkRun s choices f bar_cont smf_allow x0 ps0 n
         (ar2, st3, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps1
 
 theorem WalkRun.iters {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     {f : BeamcCore.Opt.ssa.SsaFunction}
     {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {smf_allow : Slice Bool}
     {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P}
     {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState} {ps : certcheck_mach.path_check.P}
-    (h : WalkRun s choices f bar_cont x0 ps0 n y ps)
+    (h : WalkRun s choices f bar_cont smf_allow x0 ps0 n y ps)
     {m : Nat} {xs : Nat → BeamcProofs.RouteB.Checker.Walk.WState}
     (h0 : xs 0 = y) (hs : ∀ j < m, BeamcProofs.RouteB.Checker.Walk.Iter s choices (xs j) (xs (j + 1))) :
-    WalkRun s choices f bar_cont x0 ps0 (n + m) (xs m) ps := by
+    WalkRun s choices f bar_cont smf_allow x0 ps0 (n + m) (xs m) ps := by
   induction m with
   | zero => rw [h0]; exact h
   | succ m ih =>
@@ -633,7 +636,7 @@ theorem path_loop1_walk {fi : BeamcCore.Opt.ssa.FuncId} {i i1 : Std.U32} {i2 : S
       subst he1
       rcases e2 with _ | e
       · have hp : BeamcProofs.CertCheck.SrcMustFacts.postEv fn (alloc.vec.Vec.deref bar_cont)
-            ar3 st2 st3 ev st4 := by
+            (alloc.vec.Vec.deref smf_allow) ar3 st2 st3 ev st4 := by
           cases ev with
           | Barrier step op imm a =>
             have heq := next_event_barrier_epoch hne

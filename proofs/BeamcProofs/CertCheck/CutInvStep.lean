@@ -614,7 +614,7 @@ theorem inv_step {X : CutCtx World} {entryCsr entryCsr' : Nat → BitVec 64} {pi
         (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps')
     (postBar : ∀ pi ci ar0 w0 tr, InvPath X c π (i + 1) pi ci ar0 w0 tr →
       ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
-        (hs : ci.val < X.segs.val.length) y psT lits ar st cur ev ps' ar2 st2 st3 cur2 bar_cont,
+        (hs : ci.val < X.segs.val.length) y psT lits ar st cur ev ps' ar2 st2 st3 cur2 bar_cont rd smf_allow,
       TgtAt X pi ci ar0 w0 i y psT lits →
       Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y
         (ar, st, cur, ev, false) →
@@ -622,7 +622,10 @@ theorem inv_step {X : CutCtx World} {entryCsr entryCsr' : Nat → BitVec 64} {pi
         ok ((opt_verify.VALID, none), ar2, st2, ps', cur2) →
       certcheck_mach.path_check.barrier_conts X.f X.cert.cut.paths.val[pi.val]
         X.cert.paths.val[pi.val] = ok bar_cont →
-      BeamcProofs.CertCheck.SrcMustFacts.postEv X.f (alloc.vec.Vec.deref bar_cont) ar2 st st2 ev st3 →
+      certcheck_mach.path_check.smf_allow_vals X.f X.cert.cut.paths.val[pi.val]
+        (alloc.vec.Vec.deref rd) = ok smf_allow →
+      BeamcProofs.CertCheck.SrcMustFacts.postEv X.f (alloc.vec.Vec.deref bar_cont)
+        (alloc.vec.Vec.deref smf_allow) ar2 st st2 ev st3 →
       Facts ar2 →
       InvBody X entryCsr' pin c cm ma pw W σs' σt' pi ci ar0 w0
         (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps' →
@@ -634,11 +637,11 @@ theorem inv_step {X : CutCtx World} {entryCsr entryCsr' : Nat → BitVec 64} {pi
   have hlt0 : i < tr.length := by omega
   have hpre0 : ∀ j < i, choiceAt tr j = π j := fun j hj => hpre j (by omega)
   have hT' := id ht'
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, al, bar_cont, hsr, hal, hpr, htrs, hsm, hbf, hbc, hw⟩ := ht'
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, al, bar_cont, smf_allow, hsr, hal, hpr, htrs, hsm, hbf, hbc, hsmf, hw⟩ := ht'
   rcases WalkRun.succ_inv rfl hw with ⟨y, hwy, hi⟩ | ⟨y, ar, st1, cur, ev, ps, hwy, hi, ar2, st2, st3, cur2, hte, hp, rfl⟩
   · -- silent
     have ht : TgtAt X pi ci ar0 w0 i y psT' lits :=
-      ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, al, bar_cont, hsr, hal, hpr, htrs, hsm, hbf, hbc, hwy⟩
+      ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, al, bar_cont, smf_allow, hsr, hal, hpr, htrs, hsm, hbf, hbc, hsmf, hwy⟩
     have hi' : Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y y' := hi
     have hy : y.2.2.2.2 = true := iter_running hi
     -- the step grows the arena (V2's `applyGc_grow` for a collection)
@@ -681,7 +684,7 @@ theorem inv_step {X : CutCtx World} {entryCsr entryCsr' : Nat → BitVec 64} {pi
       (fun Zn h hr2 hbw => pfI pi ci ar0 w0 i hpc hsg y psT' lits y' hacc ht hi' σt σt' W Zn _ _ h hr2 hbw) sm
   · -- an event restart
     have ht : TgtAt X pi ci ar0 w0 i y ps lits :=
-      ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, al, bar_cont, hsr, hal, hpr, htrs, hsm, hbf, hbc, hwy⟩
+      ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, al, bar_cont, smf_allow, hsr, hal, hpr, htrs, hsm, hbf, hbc, hsmf, hwy⟩
     have hi' : Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y
         (ar, st1, cur, ev, false) := hi
     have hy : y.2.2.2.2 = true := iter_running hi
@@ -712,7 +715,7 @@ theorem inv_step {X : CutCtx World} {entryCsr entryCsr' : Nat → BitVec 64} {pi
       rw [e1, e2]
     have hb2 := event pi ci ar0 w0 tr path hpc hsg y ps lits ar st1 cur ev psT' ar2 st2 cur2 ht hb hi' hte fa'
       fun e => (opens pi ci ar0 w0 tr path y ps lits _ psT' lits ht hT' hy hrun' (by rwa [hsm_eq])).same hsm_eq.symm rfl
-    exact postBar pi ci ar0 w0 tr path hpc hpx hsg y ps lits ar st1 cur ev psT' ar2 st2 st3 cur2 bar_cont
-      ht hi' hte hbc hp fa' hb2
+    exact postBar pi ci ar0 w0 tr path hpc hpx hsg y ps lits ar st1 cur ev psT' ar2 st2 st3 cur2 bar_cont rd smf_allow
+      ht hi' hte hbc hsmf hp fa' hb2
 
 end BeamcProofs.CertCheck.CutWalk
