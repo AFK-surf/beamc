@@ -2909,18 +2909,16 @@ theorem mark_readable_len {f : BeamcCore.Opt.ssa.SsaFunction}
             obtain ⟨v3, hv3, hu⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hu
             have hv_eq : rd2 = v3 := (Prod.mk.inj (Result.ok_injective hu)).2.symm
             rw [hv_eq]
-            by_cases hlt2 : _
-            · rw [if_pos hlt2] at hv3
-              obtain ⟨_, -, hv3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hv3
+            split at hv3
+            · obtain ⟨_, -, hv3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hv3
               obtain ⟨⟨_, back⟩, hmut, hv3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hv3
               obtain ⟨-, hset⟩ := BeamcProofs.Lift.AtomTable.vec_index_mut_ok hmut
               rw [← Result.ok_injective hv3, hset true, List.length_set]
-            · rw [if_neg hlt2] at hv3
-              rw [← Result.ok_injective hv3]
+            · rw [← Result.ok_injective hv3]
           · rw [if_neg hne] at hu
             rw [(Prod.mk.inj (Result.ok_injective hu)).2]
       exact hlen2.trans hlen
-    · rw [if_neg hlt] at step; cases step
+    · rw [if_neg hlt] at step; cases Result.ok_injective step
   · rintro ⟨f1, rd1, i⟩ y hlen step
     unfold certcheck_mach.path_check.mark_readable_loop.body at step
     dsimp only at hlen step
@@ -2929,7 +2927,7 @@ theorem mark_readable_len {f : BeamcCore.Opt.ssa.SsaFunction}
       obtain ⟨⟨_, _⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       obtain ⟨⟨_, _⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-      cases step
+      cases Result.ok_injective step
     · rw [if_neg hlt] at step
       have eq := Result.ok_injective step
       injection eq with eq'
