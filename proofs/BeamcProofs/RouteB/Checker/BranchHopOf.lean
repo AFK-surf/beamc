@@ -124,7 +124,6 @@ theorem cmpRI_resolver {q : Usize} (hr : c.r = .Ok (.Goto q)) {reg : U8} {imm : 
     obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    dsimp only at h
     obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
     have e := Result.ok_injective h
     simp at e

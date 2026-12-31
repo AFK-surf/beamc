@@ -305,9 +305,10 @@ theorem apply_handler_call_new_end {p p' : mach_verify.segprod.Prod} {mf : Beamc
     (h : mach_verify.segprod.apply_handler_call p mf ar pos s op lead = ok (r, p', ar')) :
     New NotEnd p p' := by
   rcases apply_handler_call_cases h with ⟨-, rfl⟩ | ⟨_, _, _, _, -, rfl⟩
-  · exact .refl p
+  · exact .refl _
   · refine ⟨⟨Mono.refl _, ⟨rfl, rfl, rfl, rfl⟩, .same rfl⟩, fun j b hj hb => ?_⟩
     have := (List.getElem?_eq_some_iff.mp hb).1
+    dsimp only at this
     omega
 
 set_option maxHeartbeats 3000000 in
