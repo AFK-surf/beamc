@@ -120,7 +120,7 @@ macro "ba_step" : tactic => `(tactic| (
     | refine (rt_row_call_new hx).trans ?_
     | refine (apply_mfa_tail_bifOnly hx (by first | exact .inl rfl | exact .inr rfl)).trans ?_
     | refine (apply_mfa_call_new hx).trans ?_
-    | refine (apply_handler_call_new hx).trans ?_
+    | refine (apply_handler_call_bifOnly hx).trans ?_
     | refine (call_ind_new hx).trans ?_
     | skip))
 
@@ -474,6 +474,16 @@ theorem apply_mfa_tail_bifOnly {p p' : mach_verify.segprod.Prod} {mf : BeamcCore
   unfold mach_verify.segprod.apply_tail at h
   ba_auto
 
+/-- **`apply_handler_call`** (`CallRt ApplyMfa` inside a `try/catch` handler) pushes its own barrier only. -/
+theorem apply_handler_call_bifOnly {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {pos : Usize} {s : I64} {op : U32} {lead : Usize}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (h : mach_verify.segprod.apply_handler_call p mf ar pos s op lead = ok (r, p', ar')) :
+    New BifOnly p p' := by
+  rcases apply_handler_call_cases h with ⟨-, rfl⟩ | ⟨_, _, _, _, -, rfl⟩
+  · exact New.refl _
+  · exact New.of_len (Ext.resolvedPos _ _ _) rfl
+
 set_option maxHeartbeats 3000000 in
 theorem opBifOnly_CallRt {x0} {x1} : OpBifOnly (.CallRt x0 x1) := by
   unfold OpBifOnly
@@ -482,7 +492,7 @@ theorem opBifOnly_CallRt {x0} {x1} : OpBifOnly (.CallRt x0 x1) := by
   | ApplyMfa =>
     obtain ⟨⟨-, -, h1⟩ | ⟨-, -, h1, -, -⟩ | ⟨-, h1, -, -⟩, -⟩ := one_op_applyMfa h
     · exact apply_mfa_tail_bifOnly h1 (.inl rfl)
-    · exact apply_handler_call_new h1
+    · exact apply_handler_call_bifOnly h1
     · exact apply_mfa_call_new h1
   | ApplyFun =>
     obtain ⟨⟨-, h1⟩ | ⟨-, h1, -, -⟩, -⟩ := one_op_applyFun h

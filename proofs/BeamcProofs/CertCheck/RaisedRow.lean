@@ -315,8 +315,16 @@ theorem raised_callBif (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa_
              rw [← h1']; dsimp only; decide)
           | (obtain ⟨_, -, h2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
              obtain ⟨_, -, h3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h2
-             have h3' := Option.some.inj (Result.ok_injective h3)
-             rw [← h3']; dsimp only; decide)
+             first
+             | (have h3' := Option.some.inj (Result.ok_injective h3)
+                rw [← h3']; dsimp only; decide)
+             | (obtain ⟨_, -, h4⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h3
+                split at h4
+                · obtain ⟨_, -, h5⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h4
+                  have h5' := Option.some.inj (Result.ok_injective h5)
+                  rw [← h5']; dsimp only; decide
+                · have h4' := Option.some.inj (Result.ok_injective h4)
+                  rw [← h4']; dsimp only; decide))
         exact absurd hk1 e)
     obtain ⟨ds, op, pa, fail1, rfl⟩ := hprim
     unfold certcheck_mach.path_check.barrier_key at hkey
@@ -455,8 +463,10 @@ private theorem mapGet_prim_query_key {imm1 : alloc.vec.Vec Std.U64}
     obtain ⟨⟨c1, p1⟩, hser, hk1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk1
     have hc1 : c1 = 11#u32 := by
       unfold encode.serialize_prim at hser
+      obtain ⟨i, hi, hser⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hser
       simp only [Result.ok.injEq, Prod.mk.injEq] at hser
-      exact hser.1.symm
+      rw [← hser.1]
+      exact Result.ok_injective hi
     subst hc1
     obtain ⟨i1, hi1, hk1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk1
     obtain ⟨k0, hk0, hk1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk1
