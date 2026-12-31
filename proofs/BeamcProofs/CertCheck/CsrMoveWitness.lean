@@ -66,6 +66,7 @@ def st (ep : U32) (past : alloc.vec.Vec certcheck_mach.Past := vec []) : Coh.MSt
   unboxed := vec []
   raw := vec []
   tags := vec []
+  ctx_slots := vec []
   sizes := vec []
   heap_reg := none32
   heap0 := none32
@@ -363,7 +364,7 @@ theorem caller_root_moves : ∃ Zn,
       (fun _ => none) lits (ar, stAfter) ∧
     c0 3 ≠ c1 3 := by
   obtain ⟨Zn, hz⟩ := BeamcProofs.CertCheck.BootMax.max_regionFacts (E := E) (ρ := ρ) (st := st 0#u32)
-    rfl rfl rfl rfl (by decide)
+    rfl rfl rfl rfl rfl (by decide)
   refine ⟨Zn, before hz, ?_, by decide⟩
   refine cohAtP_applyGc_pin (wordStable_frame _ _ _).frame (wordStable_frame _ _ _).frame (rd m0) (rd m1) gc_run
     (before hz) facts ?_ (inArena 1#u32 _) (prem Zn)
