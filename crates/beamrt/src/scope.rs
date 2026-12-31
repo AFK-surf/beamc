@@ -797,6 +797,8 @@ mod allocation_tests {
         let mut heap = Heap::new();
         let tuple = heap.tuple(&[small(1), small(2)]);
         let owner = local_pid(91);
+        // Without the register: how often it grows depends on the addresses, which other tests share.
+        let used = || account.live_allocations().0;
         let cycle = || {
             let table = ets::new_table(crate::atom!("lists").0, Default::default(), owner).unwrap();
             table.insert(owner, &[tuple]).unwrap();
@@ -807,20 +809,20 @@ mod allocation_tests {
             let msg = OwnedTerm::build(|f| crate::heap::make_tuple(f, &[Eterm::OK]));
             let timer = scheduler::send_after(60_000, Eterm::NIL, msg);
             assert!(scheduler::cancel_timer(timer).is_some());
-            let before = account.used();
+            let before = used();
             let binary = RcBinary::from_vec(black_box(vec![3; 1024]));
-            assert_eq!(account.used() - before, 1024 + size_of::<RcBinary>() as i64);
+            assert_eq!(used() - before, 1024 + size_of::<RcBinary>() as i64);
             // SAFETY: the constructor returned one reference, held only here.
             unsafe { RcBinary::dec(binary) };
         };
         for _ in 0..64 {
             cycle();
         }
-        let before = account.used();
+        let before = used();
         for _ in 0..10_000 {
             cycle();
         }
-        assert_eq!(account.used(), before);
+        assert_eq!(used(), before);
         drop(heap);
         assert!(scope.close());
         scope.dissolve();

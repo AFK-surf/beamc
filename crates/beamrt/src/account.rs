@@ -205,7 +205,11 @@ impl Line {
             tally.calls.fetch_add(made.calls.load(Ordering::Relaxed), Ordering::Relaxed);
             tally.frees.fetch_add(made.frees.load(Ordering::Relaxed), Ordering::Relaxed);
         }
-        self.add_other(made.other.live());
+        self.other.shift(made.other.live());
+        // What another scope lent is taken off before it is here. Whoever allocated meanwhile saw too little.
+        if self.limit != i64::MAX {
+            self.pass_mark();
+        }
     }
 
     #[inline]
@@ -496,6 +500,33 @@ mod tests {
         assert_eq!(processes(account.lines()), (2, 1));
         assert_eq!(blocks(account.lines()), Totals { count: 0, bytes: 0, calls: 1, frees: 1 });
         assert!(account.is_over(), "going back under the limit does not undo it");
+    }
+
+    /// A loan is taken off before what was lent is there. What another thread allocates in between
+    /// is looked at again.
+    #[test]
+    fn what_is_allocated_while_a_loan_arrives_counts_against_the_limit() {
+        const MB: usize = 1 << 20;
+        for (more, over) in [(6 * MB, false), (8 * MB, true)] {
+            let receiver = Account::limited(9 * MB as u64);
+            receiver.line().add_other(2 * MB as i64);
+            let mut made = Account::limited(u64::MAX);
+            {
+                let _in = switch(Some(&made));
+                block_new(8 * MB);
+            }
+            let _in = switch(Some(&receiver));
+            made.transfer(|bytes| {
+                other(-bytes);
+                let meanwhile = || {
+                    let _in = switch(Some(&receiver));
+                    block_new(more);
+                };
+                allocations::shared(|| std::thread::scope(|threads| drop(threads.spawn(meanwhile))));
+            });
+            assert_eq!(receiver.used(), (2 * MB + more) as i64);
+            assert_eq!(receiver.is_over(), over);
+        }
     }
 
     #[test]
