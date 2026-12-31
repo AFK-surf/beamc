@@ -166,7 +166,9 @@ NOT_SWITCHED = {"maps:merge/2", "maps:keys/1", "maps:from_list/1", "erlang:integ
                 "erlang:adler32/1", "erlang:adler32/2", "erlang:tuple_to_list/1",
                 "maps:from_keys/2", "erlang:make_tuple/2", "erlang:make_tuple/3",
                 "binary:copy/1", "binary:copy/2", "erlang:phash2/1", "erlang:phash2/2",
-                "erlang:phash/2", "erlang:external_size/1", "erlang:external_size/2"}
+                "erlang:phash/2", "erlang:external_size/1", "erlang:external_size/2",
+                "binary:split/2", "binary:split/3", "binary:match/2", "binary:match/3",
+                "binary:matches/2", "binary:matches/3"}
 # the program in which one of them has to raise after that
 RAISES_LATE = "cutlate"
 

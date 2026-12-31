@@ -541,7 +541,11 @@ def f0Builtins : List (String × String × Nat) :=
     ("ets", "update_counter", 3), ("ets", "update_element", 3),
     ("ets", "slot", 2), ("ets", "match_spec_compile", 1),
     ("erts_internal", "counters_add", 3),
-    ("erts_internal", "map_next", 3), ("erlang", "unique_integer", 1)]
+    ("erts_internal", "map_next", 3), ("erlang", "unique_integer", 1),
+    ("erlang", "append_element", 2), ("erlang", "decode_packet", 3),
+    ("binary", "split", 2), ("binary", "split", 3),
+    ("binary", "match", 2), ("binary", "match", 3),
+    ("binary", "matches", 2), ("binary", "matches", 3)]
 
 /-- A pattern of an argument row (`ARG_ADMITTED`'s `ArgPat`). -/
 inductive F0ArgPat where

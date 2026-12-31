@@ -211,7 +211,7 @@ bif_direct_rows() ->
     MB = try mono_tail(id(not_a_unit)) catch error:R1 -> R1 end,
     MN = is_integer(erlang:monotonic_time(id(millisecond))),
     XT = try exit_tail(id({sf_exit_tail, 1})) catch exit:R2 -> R2 end,
-    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10(), bif_direct_rows11(), bif_direct_rows12(), bif_direct_rows13(), bif_direct_rows14(), bif_direct_rows15(), bif_direct_rows16(), bif_direct_rows17(), bif_direct_rows18(), bif_direct_rows19(), bif_direct_rows20(), bif_direct_rows21(), bif_direct_rows22(), bif_direct_rows23(), bif_direct_rows24()}.
+    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10(), bif_direct_rows11(), bif_direct_rows12(), bif_direct_rows13(), bif_direct_rows14(), bif_direct_rows15(), bif_direct_rows16(), bif_direct_rows17(), bif_direct_rows18(), bif_direct_rows19(), bif_direct_rows20(), bif_direct_rows21(), bif_direct_rows22(), bif_direct_rows23(), bif_direct_rows24(), bif_direct_rows25()}.
 mono_tail(U) -> erlang:monotonic_time(U).
 exit_tail(R) -> erlang:exit(R).
 %% the CALLBIFDIRECT second batch (ets:whereis/1 (no table, a table), ets:safe_fixtable/2 on a named table,
@@ -624,6 +624,26 @@ bif_direct_rows24() ->
     MN = erts_internal:map_next(id(0), id(#{}), id(iterator)),
     UI = is_integer(erlang:unique_integer(id([]))),
     {bif_direct_rows24, IN, UC, UE, SL, MS, DL, CA, MN, UI}.
+
+bif_direct_rows25() ->
+    AE = erlang:append_element(id({1}), id(2)),
+    DP = erlang:decode_packet(id(raw), id(<<"abc">>), id([])),
+    Big = binary:copy(id(<<"abcdefghij">>), 50),
+    Pat = id([<<"zz">>, <<"yy">>]),
+    SP2 = few_reductions(fun() -> length(bsplit_tail(Big, Pat)) end),
+    SP3 = few_reductions(fun() -> length(bsplit_tail(Big, Pat, id([global]))) end),
+    BM2 = few_reductions(fun() -> bmatch_tail(Big, Pat) end),
+    BM3 = few_reductions(fun() -> bmatch_tail(Big, Pat, id([])) end),
+    BMS2 = few_reductions(fun() -> length(bmatches_tail(Big, Pat)) end),
+    BMS3 = few_reductions(fun() -> length(bmatches_tail(Big, Pat, id([]))) end),
+    {bif_direct_rows25, AE, DP, SP2, SP3, BM2, BM3, BMS2, BMS3}.
+
+bsplit_tail(B, P) -> binary:split(B, P).
+bsplit_tail(B, P, O) -> binary:split(B, P, O).
+bmatch_tail(B, P) -> binary:match(B, P).
+bmatch_tail(B, P, O) -> binary:match(B, P, O).
+bmatches_tail(B, P) -> binary:matches(B, P).
+bmatches_tail(B, P, O) -> binary:matches(B, P, O).
 
 from_keys_tail(Ks, V) -> maps:from_keys(Ks, V).
 make_tuple_tail(N, D) -> erlang:make_tuple(N, D).
