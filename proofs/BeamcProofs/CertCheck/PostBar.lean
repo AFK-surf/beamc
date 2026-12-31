@@ -2252,4 +2252,306 @@ theorem srcTail_taken_keeps_outside {ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   · exact absurd h (fun e => by cases Result.ok_injective e)
   · exact absurd h (fun e => by cases Result.ok_injective e)
 
+/-- A taken failure row of `src_row` returning `RowOut.Left` preserves `env[v]` and `readable[v]`
+for every `v` not in `CoreToFullSsa.instrDests ins`. -/
+theorem src_row_taken_keeps_outside {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {ps ps' : certcheck_mach.path_check.P} {b k : Std.Usize} {w w' : Std.U64}
+    {t : Std.U32} {a : alloc.vec.Vec Std.U32}
+    (h : certcheck_mach.path_check.src_row ar f px ps b k true w = ok (.Left t a, ar', ps', w'))
+    (hov' : ar'.overflow = false)
+    (hbound : (BeamcProofs.SsaSym.Ext.absArena ar').length < BeamcProofs.SsaSym.NONE) :
+    ∃ blk ins, f.blocks.val[b.val]? = some blk ∧ blk.instrs.val[k.val]? = some ins ∧
+      ∀ v : Nat, (∀ d ∈ BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests ins, d.val ≠ v) →
+        (BeamcProofs.SsaSym.Ext.envOf ps')[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? ∧
+        ps'.readable.val[v]? = ps.readable.val[v]? := by
+  unfold certcheck_mach.path_check.src_row at h
+  peel_bind h as blk with hb
+  peel_bind h as ins with hi
+  peel_bind h as uses with hu
+  peel_bind h as ⟨args, ar1⟩ with hs
+  cases hov1 : ar1.overflow
+  case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hov1 h) (fun e => by cases Result.ok_injective e)
+  replace h := BeamcProofs.SsaSym.Ext.iteB_f hov1 h
+  peel_bind h as b1 with hb1
+  cases hb1v : b1
+  case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hb1v h) (fun e => by cases Result.ok_injective e)
+  replace h := BeamcProofs.SsaSym.Ext.iteB_f hb1v h
+  obtain ⟨lt1, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hb
+  obtain ⟨lt2, hins⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hi
+  refine ⟨_, ins, List.getElem?_eq_getElem lt1, by rw [hins]; exact List.getElem?_eq_getElem lt2, ?_⟩
+  clear hi hins hu hs hb1
+  cases ins
+  case CallBif x0 x1 x2 x3 x4 =>
+    peel_bind h as hk
+    cases hkv : hk
+    · exact absurd (BeamcProofs.SsaSym.Ext.iteB_f hkv h) (fun e => by cases Result.ok_injective e)
+    · exact srcTail_taken_keeps_outside (BeamcProofs.SsaSym.Ext.iteB_t hkv h) hov' hbound
+  all_goals exact srcTail_taken_keeps_outside h hov' hbound
+
+/-- A `blkBody` chain ending with `left = some (.Left t a)` preserves `env[v]` and `readable[v]`
+for every `v` not defined by any instruction in `sb.instrs`. -/
+theorem blkChain_left_keeps_outside {f : BeamcCore.Opt.ssa.SsaFunction}
+    {px : BeamcCore.Opt.certfmt.PathExt} {b : Std.Usize} {fr : Std.U32} {n : Std.Usize}
+    {sb : BeamcCore.Opt.ssa.SsaBlock} (hsb : f.blocks.val[b.val]? = some sb)
+    {s s' : BState} {t : Std.U32} {a : alloc.vec.Vec Std.U32}
+    (ch : Relation.ReflTransGen (ContStep (blkBody f px b fr n)) s s')
+    (hl : s'.2.2.2.2 = some (.Edge t a))
+    (hov' : s'.1.overflow = false)
+    (hbound : (BeamcProofs.SsaSym.Ext.absArena s'.1).length < BeamcProofs.SsaSym.NONE) :
+    ∀ v : Nat,
+      (∀ si ∈ sb.instrs.val,
+        ∀ d ∈ BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests si, d.val ≠ v) →
+      (BeamcProofs.SsaSym.Ext.envOf s'.2.1)[v]? = (BeamcProofs.SsaSym.Ext.envOf s.2.1)[v]? ∧
+      s'.2.1.readable.val[v]? = s.2.1.readable.val[v]? := by
+  intro v hv
+  have hgo : ∀ {x : BState},
+      Relation.ReflTransGen (ContStep (blkBody f px b fr n)) x s' →
+      x.2.2.2.2 = none →
+      (BeamcProofs.SsaSym.Ext.envOf s'.2.1)[v]? = (BeamcProofs.SsaSym.Ext.envOf x.2.1)[v]? ∧
+      s'.2.1.readable.val[v]? = x.2.1.readable.val[v]? := by
+    intro x c hx0
+    rcases Relation.ReflTransGen.cases_tail c with rfl | ⟨y, c1, hs⟩
+    · rw [hx0] at hl; cases hl
+    · obtain ⟨ar, ps, w, k, left⟩ := y
+      obtain ⟨-, hleft0, takes, r, ar1, ps1, w1, left1, st1, k1, -, hrow, hleft, -, -, hs'⟩ :=
+        blk_cont hs
+      subst hleft0; subst hs'
+      simp only at hl
+      subst hl
+      have hr_left : r = .Left t a := by
+        cases r <;> simp [certcheck_mach.path_check.row_left] at hleft ⊢
+        exact hleft
+      subst hr_left
+      have htf : takes = true := by
+        cases takes
+        · exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_not_left
+        · rfl
+      subst htf
+      obtain ⟨blk', ins, hb', hi', hkeep_last⟩ := src_row_taken_keeps_outside hrow hov' hbound
+      have hbeq : blk' = sb := by rw [hsb] at hb'; exact Option.some.inj hb'.symm
+      subst blk'
+      obtain ⟨he_last, hr_last⟩ := hkeep_last v (hv ins (List.mem_of_getElem? hi'))
+      have hg := BeamcProofs.RouteB.Checker.SrcFrame.gt_src_row _ hrow
+      have hov_y : ar.overflow = false := by
+        by_contra hc; simp only [Bool.not_eq_false] at hc; rw [hg.1 hc] at hov'; cases hov'
+      have hb_y : (BeamcProofs.SsaSym.Ext.absArena ar).length < BeamcProofs.SsaSym.NONE :=
+        Nat.lt_of_le_of_lt (hg.2 hov' hbound).length_le hbound
+      obtain ⟨he_pre, hr_pre⟩ := blkChain_keeps_outside hsb c1 rfl hov_y hb_y v hv
+      exact ⟨by simpa [BeamcProofs.SsaSym.Ext.envOf] using he_last.trans he_pre,
+             by simpa using hr_last.trans hr_pre⟩
+  rcases Relation.ReflTransGen.cases_head ch with rfl | ⟨y, hs, -⟩
+  · cases hs
+  · exact hgo ch (blk_cont hs).2.1
+
+/-- `src_block` returning `(.Edge t a, more)` preserves `env[v]` and `readable[v]` for every `v`
+not defined by `sb.instrs`, `sb`'s `Branch.then_bb`, or (when `more = true`) the next block's params. -/
+theorem src_block_edge_keeps_outside {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {ps ps' : certcheck_mach.path_check.P}
+    {bi : Std.Usize} {w w' : Std.U64} {t : Std.U32} {a : alloc.vec.Vec Std.U32} {more : Bool}
+    (h : certcheck_mach.path_check.src_block ar f px pc ps bi w =
+      ok ((.Edge t a, more), ar', ps', w'))
+    (hov' : ar'.overflow = false)
+    (hbound : (BeamcProofs.SsaSym.Ext.absArena ar').length < BeamcProofs.SsaSym.NONE) :
+    ∃ (hbi : bi.val < pc.f_blocks.val.length) (sb : BeamcCore.Opt.ssa.SsaBlock),
+      f.blocks.val[pc.f_blocks.val[bi.val].val]? = some sb ∧
+      ∀ v : Nat,
+        (∀ si ∈ sb.instrs.val,
+          ∀ d ∈ BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests si, d.val ≠ v) →
+        (∀ cond then_bb then_args else_bb else_args tb,
+          sb.term = .Branch cond then_bb then_args else_bb else_args →
+          f.blocks.val[then_bb.val]? = some tb →
+          ∀ si ∈ tb.instrs.val,
+            ∀ d ∈ BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests si, d.val ≠ v) →
+        (∀ (h1 : bi.val + 1 < pc.f_blocks.val.length) (nb : BeamcCore.Opt.ssa.SsaBlock),
+          more = true → f.blocks.val[pc.f_blocks.val[bi.val + 1].val]? = some nb →
+          ∀ p ∈ nb.params.val, p.val ≠ v) →
+        (BeamcProofs.SsaSym.Ext.envOf ps')[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? ∧
+        ps'.readable.val[v]? = ps.readable.val[v]? := by
+  obtain ⟨b, ps2, hbody, htail⟩ := src_block_spec h (fun x hx => by cases hx)
+  obtain ⟨hbi, arm, sb, fr, nfail, ar1, ps1, w1, left, k1, hbv, -, hsb, -, -, hch, -, hfin⟩ := hbody
+  have hsb' : f.blocks.val[pc.f_blocks.val[bi.val].val]? = some sb := by rwa [← hbv]
+  refine ⟨hbi, sb, hsb', fun v hv_ins hv_br hv_par => ?_⟩
+  have ⟨he_ps2, hr_ps2⟩ :
+      (BeamcProofs.SsaSym.Ext.envOf ps2)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? ∧
+      ps2.readable.val[v]? = ps.readable.val[v]? := by
+    rcases hfin with ⟨hl, har, hps2, -⟩ | ⟨hl, -, ps3, st3, ⟨i2, -, hterm⟩, -, hps2⟩
+    · subst har hps2
+      exact blkChain_left_keeps_outside hsb hch hl hov' hbound v hv_ins
+    · subst hl
+      exact blockBody_edge_keeps_outside hsb hch hterm hps2 hov' hbound v hv_ins hv_br
+  rcases htail with ⟨t', a', heq, hmore⟩ | ⟨hend, -⟩
+  · rcases hmore with ⟨hm, h1, hnext, hbp⟩ | ⟨-, -, hps'⟩
+    · obtain ⟨tblk, htblk, hbp_keep⟩ := bind_params_keeps_outside hbp
+      have htblk' : f.blocks.val[pc.f_blocks.val[bi.val + 1].val]? = some tblk := by
+        rwa [hnext]
+      obtain ⟨he3, hr3⟩ := hbp_keep ⟨v⟩ (by
+        intro hmem; exact hv_par h1 tblk hm htblk' ⟨v⟩ hmem rfl)
+      exact ⟨he3.trans he_ps2, hr3.trans hr_ps2⟩
+    · subst hps'; exact ⟨he_ps2, hr_ps2⟩
+  · rcases hend with ⟨_, hx⟩ | ⟨_, _, hx⟩ <;> cases hx
+
+/-- Along any `SrcRows` prefix, every value allowed by `smf_allow_vals` keeps its `env` and
+`readable` entries from `psS0`. -/
+theorem srcRows_allow_keeps_outside {X : CutCtx World} {pi : Std.Usize} {b0 : Nat}
+    {arS0 arS : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {psS0 psS : certcheck_mach.path_check.P} {wS0 : Std.U64} {b k : Nat}
+    {rd : Slice Bool} {smf_allow : alloc.vec.Vec Bool}
+    (hrows : SrcRows X pi b0 arS0 psS0 wS0 b k arS psS)
+    (hpc : pi.val < X.cert.cut.paths.val.length)
+    (hsmf : certcheck_mach.path_check.smf_allow_vals X.f X.cert.cut.paths.val[pi.val] rd =
+      ok smf_allow)
+    (hovS : arS.overflow = false)
+    (hboundS : (BeamcProofs.SsaSym.Ext.absArena arS).length < BeamcProofs.SsaSym.NONE) :
+    ∀ v : Nat, smf_allow.val[v]? = some true →
+      (BeamcProofs.SsaSym.Ext.envOf psS)[v]? = (BeamcProofs.SsaSym.Ext.envOf psS0)[v]? ∧
+      psS.readable.val[v]? = psS0.readable.val[v]? := by
+  intro v hv
+  obtain ⟨-, hspec⟩ := smf_allow_vals_join_spec hsmf v hv
+  have hv_par : ∀ (bi : Nat) (hbi : bi < X.cert.cut.paths.val[pi.val].f_blocks.val.length)
+      (blk : BeamcCore.Opt.ssa.SsaBlock),
+      X.f.blocks.val[X.cert.cut.paths.val[pi.val].f_blocks.val[bi].val]? = some blk →
+      0 < bi → ∀ p ∈ blk.params.val, p.val ≠ v :=
+    fun bi hbi blk hblk hpos => (hspec bi hbi blk hblk).1 hpos
+  have hv_ins : ∀ (bi : Nat) (hbi : bi < X.cert.cut.paths.val[pi.val].f_blocks.val.length)
+      (blk : BeamcCore.Opt.ssa.SsaBlock),
+      X.f.blocks.val[X.cert.cut.paths.val[pi.val].f_blocks.val[bi].val]? = some blk →
+      ∀ si ∈ blk.instrs.val,
+        ∀ d ∈ BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests si, d.val ≠ v := by
+    intro bi hbi blk hblk si hsi d hd
+    cases hdef : ssa.verify.instr_defs si (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId) with
+    | ok defs =>
+      have hd_eq := instr_defs_of_instrDests si defs hdef
+      exact (hspec bi hbi blk hblk).2.1 si hsi defs hdef d (by rw [hd_eq]; exact hd)
+    | fail _ =>
+      exact absurd rfl (by
+        have := BeamcProofs.CertCheck.CutWalk.instr_defs_of_instrDests
+        cases si <;> simp [ssa.verify.instr_defs] at hdef)
+    | div =>
+      cases si <;> simp [ssa.verify.instr_defs] at hdef
+  have hv_br : ∀ (bi : Nat) (hbi : bi < X.cert.cut.paths.val[pi.val].f_blocks.val.length)
+      (blk : BeamcCore.Opt.ssa.SsaBlock),
+      X.f.blocks.val[X.cert.cut.paths.val[pi.val].f_blocks.val[bi].val]? = some blk →
+      ∀ cond then_bb then_args else_bb else_args tb,
+        blk.term = .Branch cond then_bb then_args else_bb else_args →
+        X.f.blocks.val[then_bb.val]? = some tb →
+        ∀ si ∈ tb.instrs.val,
+          ∀ d ∈ BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests si, d.val ≠ v := by
+    intro bi hbi blk hblk cond then_bb then_args else_bb else_args tb htm htb si hsi d hd
+    cases hdef : ssa.verify.instr_defs si (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId) with
+    | ok defs =>
+      have hd_eq := instr_defs_of_instrDests si defs hdef
+      exact (hspec bi hbi blk hblk).2.2 cond then_bb then_args else_bb else_args tb htm htb
+        si hsi defs hdef d (by rw [hd_eq]; exact hd)
+    | fail _ =>
+      cases si <;> simp [ssa.verify.instr_defs] at hdef
+    | div =>
+      cases si <;> simp [ssa.verify.instr_defs] at hdef
+  obtain ⟨hpc', hpx, hbody⟩ := hrows
+  rcases hbody with ⟨-, -, -, rfl, rfl⟩ | ⟨arB, psB, wB, out, bi, hch, hbm, hrest⟩
+  · exact ⟨rfl, rfl⟩
+  have ⟨hovB, hboundB, he_blk, hr_blk⟩ :
+      arB.overflow = false ∧
+      (BeamcProofs.SsaSym.Ext.absArena arB).length < BeamcProofs.SsaSym.NONE ∧
+      (BeamcProofs.SsaSym.Ext.envOf psS)[v]? = (BeamcProofs.SsaSym.Ext.envOf psB)[v]? ∧
+      psS.readable.val[v]? = psB.readable.val[v]? := by
+    rcases hrest with ⟨-, rfl, rfl⟩ | ⟨wS, kk, sb, arm, fr, bu, hbu, hsb, -, -, hblk_ch, -⟩
+    · exact ⟨hovS, hboundS, rfl, rfl⟩
+    · have hbi_lt : bi.val < X.cert.cut.paths.val[pi.val].f_blocks.val.length := by
+        simp only [Option.map_eq_some_iff] at hbm
+        obtain ⟨bid, hbid, -⟩ := hbm
+        exact (List.getElem?_eq_some_iff.mp hbid).1
+      have hsb_bi : X.f.blocks.val[X.cert.cut.paths.val[pi.val].f_blocks.val[bi.val].val]? = some sb := by
+        simp only [Option.map_eq_some_iff] at hbm
+        obtain ⟨bid, hbid, hbv⟩ := hbm
+        have hb' : X.cert.cut.paths.val[pi.val].f_blocks.val[bi.val] = bid := by
+          rw [List.getElem?_eq_getElem hbi_lt] at hbid; exact Option.some.inj hbid
+        rw [hb', hbv]; exact hsb
+      have hsb_bu : X.f.blocks.val[bu.val]? = some sb := by rwa [hbu]
+      obtain ⟨he_b, hr_b⟩ := blkChain_keeps_outside hsb_bu hblk_ch rfl hovS hboundS v
+        (hv_ins bi hbi_lt sb hsb_bi)
+      have hback_b : ∀ {x y : BState},
+          Relation.ReflTransGen (ContStep (blkBody X.f X.cert.paths.val[pi.val] bu fr
+            (alloc.vec.Vec.len sb.instrs))) x y →
+          y.1.overflow = false →
+          (BeamcProofs.SsaSym.Ext.absArena y.1).length < BeamcProofs.SsaSym.NONE →
+          x.1.overflow = false ∧
+          (BeamcProofs.SsaSym.Ext.absArena x.1).length < BeamcProofs.SsaSym.NONE := by
+        intro x y c
+        induction c with
+        | refl => exact fun h1 h2 => ⟨h1, h2⟩
+        | @tail a b' _ hs ih =>
+          intro h1 h2
+          obtain ⟨ar, ps, w, kk', left⟩ := a
+          obtain ⟨-, -, _, _, _, _, _, _, _, _, -, hrow, -, -, -, rfl⟩ := blk_cont hs
+          have hg := BeamcProofs.RouteB.Checker.SrcFrame.gt_src_row _ hrow
+          have hxov : ar.overflow = false := by
+            by_contra hc; simp only [Bool.not_eq_false] at hc; rw [hg.1 hc] at h1; cases h1
+          exact ih hxov (Nat.lt_of_le_of_lt (hg.2 h1 h2).length_le h2)
+      obtain ⟨hovB', hbB'⟩ := hback_b hblk_ch hovS hboundS
+      exact ⟨hovB', hbB', by simpa [BeamcProofs.SsaSym.Ext.envOf] using he_b, by simpa using hr_b⟩
+  have hwalk_go : ∀ {s : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.path_check.P ×
+      Std.U64 × certcheck_mach.path_check.SrcOut × Std.Usize × Bool},
+      Relation.ReflTransGen
+        (ContStep (walkBody X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val]))
+        s (arB, psB, wB, out, bi, true) →
+      (BeamcProofs.SsaSym.Ext.envOf psB)[v]? = (BeamcProofs.SsaSym.Ext.envOf s.2.1)[v]? ∧
+      psB.readable.val[v]? = s.2.1.readable.val[v]? := by
+    intro s c
+    have hback_w : ∀ {x y : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.path_check.P ×
+        Std.U64 × certcheck_mach.path_check.SrcOut × Std.Usize × Bool},
+        Relation.ReflTransGen
+          (ContStep (walkBody X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val])) x y →
+        y.1.overflow = false →
+        (BeamcProofs.SsaSym.Ext.absArena y.1).length < BeamcProofs.SsaSym.NONE →
+        x.1.overflow = false ∧
+        (BeamcProofs.SsaSym.Ext.absArena x.1).length < BeamcProofs.SsaSym.NONE := by
+      intro x y cw
+      induction cw with
+      | refl => exact fun h1 h2 => ⟨h1, h2⟩
+      | @tail a b' _ hs ih =>
+        intro h1 h2
+        obtain ⟨ar, ps, w, o, bi', going⟩ := a
+        obtain ⟨-, -, o', more, ar1, ps1, w1, bi1, hsb_w, -, rfl⟩ := walk_cont hs
+        have hg := BeamcProofs.RouteB.Checker.SrcFrame.gt_src_block _ hsb_w
+        have hxov : ar.overflow = false := by
+          by_contra hc; simp only [Bool.not_eq_false] at hc; rw [hg.1 hc] at h1; cases h1
+        exact ih hxov (Nat.lt_of_le_of_lt (hg.2 h1 h2).length_le h2)
+    have hinv : ∀ {x},
+        Relation.ReflTransGen
+          (ContStep (walkBody X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val]))
+          x (arB, psB, wB, out, bi, true) →
+        (BeamcProofs.SsaSym.Ext.envOf psB)[v]? = (BeamcProofs.SsaSym.Ext.envOf x.2.1)[v]? ∧
+        psB.readable.val[v]? = x.2.1.readable.val[v]? := by
+      intro x cw
+      refine Relation.ReflTransGen.head_induction_on cw ⟨rfl, rfl⟩ ?_
+      intro a b' hstep rest ih
+      obtain ⟨ar, ps, w, o, bi', going⟩ := a
+      obtain ⟨-, hlt_w, o', more, ar1, ps1, w1, bi1, hsb_w, hbi1, hb'⟩ := walk_cont hstep
+      subst hb'
+      obtain ⟨hov1, hb1⟩ := hback_w rest hovB hboundB
+      have hmore : more = true := by
+        rcases Relation.ReflTransGen.cases_head rest with e | ⟨d, h2, -⟩
+        · exact congrArg (·.2.2.2.2.2) e
+        · exact (walk_cont h2).1
+      cases o' with
+      | Edge t a' =>
+        obtain ⟨hbi_lt, sb', hsb_bi', hkeep_w⟩ := src_block_edge_keeps_outside hsb_w hov1 hb1
+        obtain ⟨he_w, hr_w⟩ := hkeep_w v (hv_ins bi' hbi_lt sb' hsb_bi')
+          (hv_br bi' hbi_lt sb' hsb_bi')
+          (fun h1 nb _ hnb => hv_par (bi'.val + 1) h1 nb hnb (Nat.succ_pos _))
+        exact ⟨ih.1.trans he_w, ih.2.trans hr_w⟩
+      | Exit _ | Raise _ _ | Bad _ =>
+        exfalso
+        have := src_block_spec hsb_w (by intro x hx; cases hx)
+        -- `more = true` only happens on `Edge`
+        rcases this with ⟨_, _, _, htail⟩
+        rcases htail with ⟨_, _, hx, _⟩ | ⟨_, hm, _⟩
+        · cases hx
+        · rw [hm] at hmore; cases hmore
+    exact hinv c
+  obtain ⟨he_w, hr_w⟩ := hwalk_go hch
+  exact ⟨he_blk.trans he_w, hr_blk.trans hr_w⟩
+
 end BeamcProofs.CertCheck.CutWalk
