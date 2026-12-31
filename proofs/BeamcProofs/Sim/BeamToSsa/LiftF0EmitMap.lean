@@ -701,6 +701,7 @@ private theorem seg_lift_eq (state : FnLift) (input : LiftInput) (entries : Slic
     Std.bind_assoc, seg_bind_if, lift, bind_ok, uncurry_apply_pair,
     core.cmp.PartialEq.ne.trait_default, core.cmp.PartialEq.ne.default,
     BeamcCore.Lift.ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq,
+    read_discriminant, Nat.reduceEqDiff, decide_true, decide_false, not_true_eq_false, not_false_eq_true,
     ↓reduceIte, Bool.false_eq_true, eq_self]
   repeat' first
     | rfl
