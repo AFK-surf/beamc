@@ -1088,4 +1088,231 @@ theorem join_row_keeps_outside {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   · have hne : vi.val ≠ w := hw (vi, i1) (by rw [hdefs]; simp)
     exact ⟨by rw [henv, List.getElem?_set_ne hne], by rw [hread, List.getElem?_set_ne hne]⟩
 
+/-- `ssa.verify.instr_defs ins (Vec.new _)` computes `CoreToFullSsa.instrDests ins`. -/
+theorem instr_defs_of_instrDests (ins : BeamcCore.Opt.ssa.SsaInstr) :
+    ∀ defs, ssa.verify.instr_defs ins (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId) = ok defs →
+      defs.val = BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests ins := by
+  have hclone : ∀ (l : List BeamcCore.Opt.ssa.ValId)
+      (r : { l' : List BeamcCore.Opt.ssa.ValId // l'.length = l.length }),
+      List.mapM_with_length BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone.clone l = ok r →
+      r.val = l := by
+    intro l
+    induction l with
+    | nil =>
+      intro r hr
+      simp only [List.mapM_with_length] at hr
+      exact congrArg Subtype.val (Result.ok_injective hr).symm
+    | cons a t ih =>
+      intro r hr
+      simp only [List.mapM_with_length] at hr
+      rw [BeamcProofs.Ssa.bind_eq_ok] at hr; obtain ⟨a', ha', hr⟩ := hr
+      rw [BeamcProofs.Ssa.bind_eq_ok] at hr; obtain ⟨t', ht', hr⟩ := hr
+      have hcl : a' = a := by
+        unfold BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone.clone at ha'
+        exact (Result.ok_injective ha').symm
+      have heq := congrArg Subtype.val (Result.ok_injective hr).symm
+      simp only [heq, hcl, ih t' ht']
+  have hext : ∀ (ds : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) defs,
+      alloc.vec.Vec.extend_from_slice BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone
+        (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId) (alloc.vec.Vec.deref ds) = ok defs →
+      defs.val = ds.val := by
+    intro ds defs h
+    simp only [alloc.vec.Vec.new, alloc.vec.Vec.extend_from_slice, alloc.vec.Vec.deref] at h
+    rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨s', hs', h⟩ := h
+    have h1 := congrArg (·.val) (Result.ok_injective h).symm
+    simpa [hclone ds.val s' hs'] using h1
+  have hpush1 : ∀ (d : BeamcCore.Opt.ssa.ValId) defs,
+      alloc.vec.Vec.push (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId) d = ok defs →
+      defs.val = [d] := by
+    intro d defs h
+    simp only [alloc.vec.Vec.push, alloc.vec.Vec.new] at h
+    split at h
+    · simpa using congrArg (·.val) (Result.ok_injective h).symm
+    · simp at h
+  intro defs h
+  cases ins <;>
+    unfold ssa.verify.instr_defs BeamcCore.Opt.ssa.verify.instr_defs at h <;>
+    dsimp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests] at h ⊢
+  all_goals first
+    | exact hpush1 _ defs h
+    | exact hext _ defs h
+    | (exact congrArg (·.val) (Result.ok_injective h).symm)
+    | (rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨v1, hv1, h⟩ := h
+       have h1 := hpush1 _ v1 hv1
+       simp only [alloc.vec.Vec.push] at h
+       split at h
+       · have h2 := congrArg (·.val) (Result.ok_injective h).symm
+         simpa [h1] using h2
+       · simp at h)
+
+/-- Every supported `Recipe` produced by `BeamcProofs.SsaSym.Ext.recipe` only defines values in
+`CoreToFullSsa.instrDests ins`. -/
+theorem recipeDefs_in_instrDests {f : BeamcCore.Opt.ssa.SsaFunction}
+    {ins : BeamcCore.Opt.ssa.SsaInstr} {args : List Nat}
+    {ar ar' : BeamcProofs.SsaSym.Ext.Arena} {r : BeamcProofs.SsaSym.Ext.InstrSym}
+    (h : BeamcProofs.SsaSym.Ext.RecipeR ar (BeamcProofs.SsaSym.Ext.recipe f ins args) ar' r)
+    (hsup : r.kind ≠ .unsupported) :
+    ∀ p ∈ r.defs, ∃ d ∈ BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests ins, d.val = p.1 := by
+  have hbase : ∀ (rc : BeamcProofs.SsaSym.Ext.Recipe),
+      rc = BeamcProofs.SsaSym.Ext.baseRecipe f ins args →
+      BeamcProofs.SsaSym.Ext.RecipeR ar rc ar' r →
+      r.kind ≠ .unsupported →
+      ∀ p ∈ r.defs, ∃ d ∈ BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests ins, d.val = p.1 := by
+    intro rc hrc hR hk p hp
+    subst hrc
+    cases ins <;>
+      unfold BeamcProofs.SsaSym.Ext.baseRecipe at hR <;>
+      dsimp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests] at hR ⊢
+    all_goals try (simp only [BeamcProofs.SsaSym.Ext.RecipeR] at hR; exact absurd hR.2 hk)
+    all_goals try (
+      split at hR <;> try (split at hR) <;> try (split at hR)
+      all_goals try (simp only [BeamcProofs.SsaSym.Ext.RecipeR] at hR; exact absurd hR.2 hk)
+      all_goals try (
+        simp only [BeamcProofs.SsaSym.Ext.RecipeR] at hR
+        rcases hR with ⟨_, _, hr⟩ | ⟨_, _, _, _, _, hr⟩ | ⟨_, _, _, _, _, hr⟩
+        all_goals (subst hr; simp at hp; exact ⟨_, by simp, hp.1.symm⟩)))
+    case Prim dsts op pargs fail =>
+      cases hdv : dsts.val with
+      | nil => simp [hdv, BeamcProofs.SsaSym.Ext.RecipeR] at hR; exact absurd hR.2 hk
+      | cons d ds =>
+        cases ds with
+        | cons _ _ => simp [hdv, BeamcProofs.SsaSym.Ext.RecipeR] at hR; exact absurd hR.2 hk
+        | nil =>
+          cases fail with
+          | some _ => simp [hdv, BeamcProofs.SsaSym.Ext.RecipeR] at hR; exact absurd hR.2 hk
+          | none =>
+            simp only [hdv] at hR
+            split at hR
+            · cases op <;> cases hps : pargs.val <;> try (
+                simp [hps, BeamcProofs.SsaSym.Ext.RecipeR] at hR; exact absurd hR.2 hk)
+              all_goals (
+                simp only [hps] at hR
+                split at hR <;> try (simp [BeamcProofs.SsaSym.Ext.RecipeR] at hR; exact absurd hR.2 hk)
+                all_goals (
+                  obtain ⟨_, _, hr⟩ := hR
+                  subst hr; simp at hp; exact ⟨d, by simp, hp.1.symm⟩))
+            · simp [BeamcProofs.SsaSym.Ext.RecipeR] at hR; exact absurd hR.2 hk
+    case CallDirect dsts _ _ exc =>
+      split at hR
+      · simp [BeamcProofs.SsaSym.Ext.RecipeR] at hR; exact absurd hR.2 hk
+      · obtain ⟨_, hr⟩ := hR
+        subst hr; simp only [List.mem_map] at hp
+        obtain ⟨d, hd, rfl⟩ := hp
+        exact ⟨d, hd, rfl⟩
+  have hext : ∀ (rc : BeamcProofs.SsaSym.Ext.Recipe),
+      rc = BeamcProofs.SsaSym.Ext.extRecipe f ins args →
+      BeamcProofs.SsaSym.Ext.RecipeR ar rc ar' r →
+      r.kind ≠ .unsupported →
+      ∀ p ∈ r.defs, ∃ d ∈ BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests ins, d.val = p.1 := by
+    intro rc hrc hR hk p hp
+    subst hrc
+    cases ins with
+    | Prim dsts op pargs fail =>
+      cases op with
+      | FloatBox =>
+        unfold BeamcProofs.SsaSym.Ext.extRecipe at hR
+        split at hR
+        · split at hR
+          · obtain ⟨_, _, hr⟩ := hR; subst hr; simp at hp
+            exact ⟨_, by simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests, *], hp.1.symm⟩
+          · simp [BeamcProofs.SsaSym.Ext.RecipeR] at hR; exact absurd hR.2 hk
+        · exact hbase _ rfl hR hk p hp
+      | FloatUnbox =>
+        unfold BeamcProofs.SsaSym.Ext.extRecipe at hR
+        split at hR
+        · split at hR
+          · obtain ⟨_, _, _, _, _, hr⟩ := hR; subst hr; simp at hp
+            exact ⟨_, by simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests, *], hp.1.symm⟩
+          · simp [BeamcProofs.SsaSym.Ext.RecipeR] at hR; exact absurd hR.2 hk
+        · exact hbase _ rfl hR hk p hp
+      | _ => exact hbase _ rfl hR hk p hp
+    | _ => exact hbase _ rfl hR hk p hp
+  cases ins with
+  | Prim dsts op pargs fail =>
+    cases op with
+    | HasMapFields | MapPutAssoc | MapPutExact | GetException | ReRaise =>
+      unfold BeamcProofs.SsaSym.Ext.recipe at h
+      split at h
+      · obtain ⟨_, hr⟩ := h; subst hr; simp only [List.mem_map] at hp
+        obtain ⟨d, hd, rfl⟩ := hp; exact ⟨d, hd, rfl⟩
+      · simp [BeamcProofs.SsaSym.Ext.RecipeR] at h; exact absurd h.2 hsup
+    | MapGetElements =>
+      unfold BeamcProofs.SsaSym.Ext.recipe at h
+      split at h
+      · cases fail with
+        | none =>
+          obtain ⟨_, hr⟩ := h; subst hr; simp only [List.mem_map] at hp
+          obtain ⟨d, hd, rfl⟩ := hp; exact ⟨d, hd, rfl⟩
+        | some e =>
+          obtain ⟨_, hr⟩ := h; subst hr; simp only [List.mem_map] at hp
+          obtain ⟨d, hd, rfl⟩ := hp; exact ⟨d, hd, rfl⟩
+      · simp [BeamcProofs.SsaSym.Ext.RecipeR] at h; exact absurd h.2 hsup
+    | _ => exact hext _ rfl h hsup p hp
+  | CallBif dst _ _ _ fl =>
+    cases fl <;> (
+      unfold BeamcProofs.SsaSym.Ext.recipe at h
+      obtain ⟨_, hr⟩ := h; subst hr; simp at hp
+      exact ⟨dst, by simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests], hp.1.symm⟩)
+  | CallApply dst _ _ _ fl =>
+    cases fl with
+    | none =>
+      unfold BeamcProofs.SsaSym.Ext.recipe at h
+      obtain ⟨_, hr⟩ := h; subst hr; simp at hp
+      exact ⟨dst, by simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests], hp.1.symm⟩
+    | some _ => exact hext _ rfl h hsup p hp
+  | CallFun dst _ _ fl =>
+    cases fl with
+    | none =>
+      unfold BeamcProofs.SsaSym.Ext.recipe at h
+      obtain ⟨_, hr⟩ := h; subst hr; simp at hp
+      exact ⟨dst, by simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests], hp.1.symm⟩
+    | some _ => exact hext _ rfl h hsup p hp
+  | Send dst _ _ _ =>
+    unfold BeamcProofs.SsaSym.Ext.recipe at h
+    obtain ⟨_, hr⟩ := h; subst hr; simp at hp
+    exact ⟨dst, by simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests], hp.1.symm⟩
+  | MakeFun dst _ _ =>
+    unfold BeamcProofs.SsaSym.Ext.recipe at h
+    obtain ⟨_, hr⟩ := h; subst hr; simp at hp
+    exact ⟨dst, by simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests], hp.1.symm⟩
+  | _ => exact hext _ rfl h hsup p hp
+
+/-- Every supported `path_check::instr_sym` call only defines values in
+`CoreToFullSsa.instrDests ins` (and hence in `ssa.verify.instr_defs ins`). -/
+theorem instr_sym_defs_in_instr_defs {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {ins : BeamcCore.Opt.ssa.SsaInstr}
+    {args : Slice Std.U32} {s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym}
+    (h : certcheck_mach.path_check.instr_sym ar f ins args = ok (s3, ar'))
+    (nov : ar'.overflow = false) (bound : (BeamcProofs.SsaSym.Ext.absArena ar').length < BeamcProofs.SsaSym.NONE)
+    (hsup : s3.kind ≠ .Unsupported) :
+    ∀ p ∈ s3.defs.val, ∃ d ∈ BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests ins, d.val = p.1.val := by
+  have hr := BeamcProofs.SsaSym.Ext.instr_sym_realizes h nov bound
+  have hnk : (BeamcProofs.SsaSym.Ext.absInstrSym s3).kind ≠ .unsupported := by
+    cases hk : s3.kind <;> simp [BeamcProofs.SsaSym.Ext.absInstrSym, hk] at hsup ⊢
+  rcases hr.2 with hbad | hR
+  · exact absurd hbad hnk
+  · intro p hp
+    have hmem : (p.1.val, p.2.val) ∈ (BeamcProofs.SsaSym.Ext.absInstrSym s3).defs := by
+      simp only [BeamcProofs.SsaSym.Ext.absInstrSym, List.mem_map]
+      exact ⟨p, hp, rfl⟩
+    exact recipeDefs_in_instrDests hR hnk (p.1.val, p.2.val) hmem
+
+/-- `TailNext` preserves `env[w]` and `readable[w]` for every `w` not defined by `s3.defs`. -/
+theorem tailNext_keeps_outside {px : BeamcCore.Opt.certfmt.PathExt}
+    {ps ps' : certcheck_mach.path_check.P} {w w' : Std.U64}
+    {ins : BeamcCore.Opt.ssa.SsaInstr} {s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym}
+    {ar2 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    (h : BeamcProofs.SsaSym.Ext.TailNext px ps w ins s3 ar2 ar' ps' w') :
+    ∀ v : Nat, (∀ p ∈ s3.defs.val, p.1.val ≠ v) →
+      (BeamcProofs.SsaSym.Ext.envOf ps')[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? ∧
+      ps'.readable.val[v]? = ps.readable.val[v]? := by
+  intro v hv
+  rcases h with ⟨-, -, rfl, -⟩ | ⟨-, -, -, vi, i1, hdefs, -, henv, hread, -⟩ |
+    ⟨-, vi, i1, _, _, hdefs, -, -, -, henv, hread, -⟩
+  · exact ⟨rfl, rfl⟩
+  · have hne : vi.val ≠ v := hv (vi, i1) (by rw [hdefs]; simp)
+    exact ⟨by rw [henv, List.getElem?_set_ne hne], by rw [hread]⟩
+  · have hne : vi.val ≠ v := hv (vi, i1) (by rw [hdefs]; simp)
+    exact ⟨by rw [henv, List.getElem?_set_ne hne], by rw [hread]⟩
+
 end BeamcProofs.CertCheck.CutWalk
