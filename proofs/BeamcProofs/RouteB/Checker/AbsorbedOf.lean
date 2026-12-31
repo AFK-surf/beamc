@@ -261,11 +261,9 @@ theorem not_produced_of_fold {g : Nat} (T : TableOf P g) {s : MachEv.State World
             (P.W s.func).mf.ops.val[ca.pB.resolver_pos.val]? = some rop :=
           ok'.res (by
             intro hno
-            have h1 := congrArg UScalar.val hno
-            unfold mach_verify.segprod.NOPOS at h1
+            have h1 : ca.pB.resolver_pos.val = mach_verify.segprod.NOPOS.val := congrArg UScalar.val hno
             have hlt := (List.getElem?_eq_some_iff.mp ho2).1
-            have hmax := (P.W s.func).mf.ops.property
-            simp [core.num.Usize.MAX, UScalar.max_USize_eq] at h1 hmax
+            have hlen := List.getElem?_eq_none_iff.mp (ops_nopos (P.W s.func).mf)
             omega)
         obtain ⟨rop, hro, hrop⟩ := hrop
         have hcrp : c.pB.resolver_pos.val = ca.pB.resolver_pos.val :=
