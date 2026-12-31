@@ -896,6 +896,71 @@ theorem u32_lt_of_not_ge {a b : U32} (h : ¬ a ≥ b) : a.val < b.val := by scal
 theorem usize_ne_val {a b : Usize} (h : ¬ a = b) : a.val ≠ b.val :=
   fun c => h (UScalar.eq_of_val_eq c)
 
+private theorem is_label_op_ok {mo : mach.MachOp} {b : Bool} (h : mach_verify.cert.is_label mo = .ok b) :
+    b = isLabelOp mo := by
+  cases mo <;> simp only [mach_verify.cert.is_label, isLabelOp, Result.ok.injEq] at h ⊢ <;>
+    exact h.symm
+
+theorem skip_labels_loop_false {ops : Slice mach.MachOp} {i e : Usize}
+    (h : mach_verify.cert.skip_labels_loop ops i false = .ok e) : e = i := by
+  rw [mach_verify.cert.skip_labels_loop] at h
+  split at h
+  · exact (Result.ok_injective h).symm
+  · exact (Result.ok_injective h).symm
+
+theorem skip_labels_loop_ok {ops : Slice mach.MachOp} :
+    ∀ n (i : Usize) (run : Bool) (e : Usize), ops.val.length - i.val = n →
+      mach_verify.cert.skip_labels_loop ops i run = .ok e →
+      e.val = if run then skipLabels ops.val i.val else i.val := by
+  intro n
+  induction n with
+  | zero =>
+    intro i run e hn h
+    rw [mach_verify.cert.skip_labels_loop] at h
+    split at h
+    · rename_i hi; have : i.val < ops.val.length := by simpa [Slice.len] using hi
+      omega
+    · have h' := (Result.ok_injective h).symm; rw [h']
+      have hge : ¬ i.val < ops.val.length := by omega
+      cases run
+      · rfl
+      · simp only [if_true]; rw [skipLabels, dif_neg hge]
+  | succ n ih =>
+    intro i run e hn h
+    rw [mach_verify.cert.skip_labels_loop] at h
+    split at h
+    · rename_i hi
+      have hi' : i.val < ops.val.length := by simpa [Slice.len] using hi
+      split at h
+      · rename_i hrun
+        subst hrun
+        obtain ⟨mo, hmo, h⟩ := bind_ok_iff.mp h
+        obtain ⟨_, hmo'⟩ := slice_index_ok' hmo
+        obtain ⟨b, hb, h⟩ := bind_ok_iff.mp h
+        have hb' := is_label_op_ok hb
+        simp only [if_true]
+        rw [skipLabels, dif_pos hi', ← hmo', ← hb']
+        split at h
+        · rename_i hbt
+          obtain ⟨i2, hi2, h⟩ := bind_ok_iff.mp h
+          have hi2v := add_one_ok hi2
+          have r := ih i2 true e (by omega) h
+          simp only [if_true] at r
+          rw [r, hi2v, if_pos hbt]
+        · rename_i hbt
+          rw [skip_labels_loop_false h, if_neg hbt]
+      · rename_i hrun
+        have h' := (Result.ok_injective h).symm; rw [h']
+        simp [hrun]
+    · rename_i hi; have : ¬ i.val < ops.val.length := by simpa [Slice.len] using hi
+      omega
+
+theorem skip_labels_ok {ops : Slice mach.MachOp} {k : Usize} {e : Usize}
+    (h : mach_verify.cert.skip_labels ops k = .ok e) : e.val = skipLabels ops.val k.val := by
+  unfold mach_verify.cert.skip_labels at h
+  have := skip_labels_loop_ok _ k true e rfl h
+  simpa using this
+
 theorem edge_ops_ok {p kt : Usize} {o : Option Bool}
     (h : mach_verify.cert.edge_ops x p kt = .ok o) :
     o = edgeOpsB x.mf.ops.val (absFx x arch).labels p.val kt.val := by
@@ -918,7 +983,8 @@ theorem edge_ops_ok {p kt : Usize} {o : Option Bool}
       case Label l =>
         simp only at h ⊢
         obtain ⟨i, hi, h⟩ := bind_ok_iff.mp h
-        have hiv := add_one_ok hi
+        have hiv : i.val = skipLabels x.mf.ops.val p.val := by
+          simpa [alloc.vec.Vec.deref] using skip_labels_ok hi
         split at h
         · rename_i hk
           subst hk
@@ -951,8 +1017,8 @@ theorem edge_ops_ok {p kt : Usize} {o : Option Bool}
             case Label l1 =>
               simp only [bind_ok, ↓reduceIte] at h ⊢
               obtain ⟨i2, hi2, h⟩ := bind_ok_iff.mp h
-              have hiv := add_one_ok hi2
-              rw [u32_usize] at hiv
+              have hiv : i2.val = skipLabels x.mf.ops.val q.val := by
+                simpa [alloc.vec.Vec.deref, u32_usize] using skip_labels_ok hi2
               split at h
               · rename_i hk
                 subst hk

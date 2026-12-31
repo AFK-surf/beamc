@@ -81,12 +81,13 @@ entered after the row's moves `pre`. Every value located at the target has its s
 a parameter's argument, or the value itself. -/
 def ArmOk (arch : Arch) (abi : Abi) (prog : Prog) (g : Nat) (fc : FuncCert) (pc : Nat)
     (ops pre : List mach.MachOp) (s : Nat) (target : ssa.BlockId) (args : List ssa.ValId) : Prop :=
+  let s' := skipLabels ops s
   ∃ (b : ssa.SsaBlock) (moves : List mach.MachOp) (kt : Nat),
     fc.fn.blocks.val[target.val]? = some b ∧ b.params.val.Nodup ∧
     List.Forall₂ (fun a p => ∃ ty, SsaSym.TyIs fc.fn a ty ∧ SsaSym.TyIs fc.fn p ty)
       args b.params.val ∧
-    (∀ i (h : i < moves.length), ops[s + i]? = some moves[i]) ∧ MovesOk arch abi prog g moves ∧
-    EdgeOps ops (s + moves.length) kt ∧ fc.opAt (blockPc fc.fn fc.base target.val) = some kt ∧
+    (∀ i (h : i < moves.length), ops[s' + i]? = some moves[i]) ∧ MovesOk arch abi prog g moves ∧
+    EdgeOps ops (s' + moves.length) kt ∧ fc.opAt (blockPc fc.fn fc.base target.val) = some kt ∧
     ∀ id l', fc.loc (blockPc fc.fn fc.base target.val) id = some l' → ∃ l,
       SrcOk arch abi prog g (Src.ofVLoc l') ∧
       SrcOk arch abi prog g (movesSrc arch moves (Src.ofVLoc l')) ∧
@@ -381,14 +382,20 @@ theorem switch_top (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
   have heapP : arch.heapReg ∈ pinned arch := by simp [pinned]
   have keep2 : ∀ r ∈ pinned arch, m2.regs r = s.m.regs r := fun r hr => by
     rw [regs2]; exact keep1 r hr
-  have env2' : MoveEnv arch abi prog ({ s with m := m2 } : MachEv.State W) _ :=
-    env0.with (keep2 _ spP) (keep2 _ ctxP) (keep2 _ heapP) (by
-      rw [mem2]
+  obtain ⟨m2s, run2s, pc2s, regs2s, mem2s, env2s⟩ :=
+    skipLabels_run (arch := arch) (abi := abi) (tbl := tbl) (runtime := runtime) (s := s)
+      pok rel.running hops m2.pc m2 rfl
+  have keep2s : ∀ r ∈ pinned arch, m2s.regs r = s.m.regs r := fun r hr => by
+    rw [regs2s]; exact keep2 r hr
+  have env2' : MoveEnv arch abi prog ({ s with m := m2s } : MachEv.State W) _ :=
+    env0.with (keep2s _ spP) (keep2s _ ctxP) (keep2s _ heapP) (by
+      rw [mem2s, mem2]
       exact untouched1 _ (untouched_ctx abiOk env0 (f := .xExtra) (fun _ h => by cases h)))
+  rw [← pc2s] at laid3 edgeOps
   obtain ⟨m3, run3, pc3, env3, keep3, view3, untouched3, words3⟩ :=
     moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv pok moves
-      ({ s with m := m2 } : MachEv.State W) rel.running hops laid3 movesOk env2'
-  rw [← show m3.pc = m2.pc + moves.length from pc3] at edgeOps
+      ({ s with m := m2s } : MachEv.State W) rel.running hops laid3 movesOk env2'
+  rw [← show m3.pc = m2s.pc + moves.length from pc3] at edgeOps
   obtain ⟨m4, run4, pc4, regs4, mem4, env4⟩ :=
     edge_run (s := s) (arch := arch) (abi := abi) (tbl := tbl) (runtime := runtime) pok
       rel.running hops edgeOps
@@ -401,8 +408,10 @@ theorem switch_top (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
     obtain ⟨s₁, e1, d1, r1⟩ := Run.first_step
       (by simpa only [List.nil_append] using run1.trans runc) (state_m_ne ne)
     refine ⟨s₁, e1, d1, ?_⟩
-    simpa only [List.nil_append] using ((r1.trans runr).trans run3).trans run4
-  have view2 : heapView arch prog { s with m := m2 } = heapView arch prog s := by
+    simpa only [List.nil_append] using (((r1.trans runr).trans run2s).trans run3).trans run4
+  have view2 : heapView arch prog { s with m := m2s } = heapView arch prog s := by
+    rw [show heapView arch prog { s with m := m2s } = heapView arch prog { s with m := m2 } from
+      heapView_eq rfl (congrFun regs2s _) mem2s]
     rw [show heapView arch prog { s with m := m2 } = heapView arch prog { s with m := m1 } from
       heapView_eq rfl (congrFun regs2 _) mem2]
     exact view1
@@ -411,23 +420,23 @@ theorem switch_top (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
       heapView_eq rfl (congrFun regs4 _) mem4]
     exact Eq.trans view3 view2
   have keep4 : ∀ r ∈ pinned arch, m4.regs r = s.m.regs r := fun r hr => by
-    rw [regs4]; exact (keep3 r hr).trans (keep2 r hr)
+    rw [regs4]; exact (keep3 r hr).trans (keep2s r hr)
   have untouched4 : ∀ a, Untouched arch abi prog s a → m4.mem.read64 a = s.m.mem.read64 a := by
     intro a ha
-    have ha2 : Untouched arch abi prog ({ s with m := m2 } : MachEv.State W) a := by
+    have ha2 : Untouched arch abi prog ({ s with m := m2s } : MachEv.State W) a := by
       unfold Untouched at ha ⊢
-      show _ ∧ (_ ≤ (m2.regs _).toNat ∨ (m2.regs _).toNat + _ ≤ _) ∧ _
-      rw [keep2 _ spP]; exact ha
+      show _ ∧ (_ ≤ (m2s.regs _).toNat ∨ (m2s.regs _).toNat + _ ≤ _) ∧ _
+      rw [keep2s _ spP]; exact ha
     rw [mem4, untouched3 a ha2]
-    show m2.mem.read64 a = _
-    rw [mem2]; exact untouched1 a ha
+    show m2s.mem.read64 a = _
+    rw [mem2s, mem2]; exact untouched1 a ha
   -- The chosen edge.
   obtain ⟨sameLen, rfl⟩ := edge_shape hb hedge
   have defined := zip_defined sameLen (execEdge_defined (by rw [← step]; exact safe))
   obtain ⟨tr, t', hexec, htr, -, hstack, rel'⟩ :=
     edge_rel runtime archOk abiOk fits rel hfc top nodup sameLen typedEdge defined (m2 := m4)
       (by rw [pc4]; exact hkt) keep4 view4 untouched4
-      (by rw [env4, env3]; show m2.env = _; rw [env2, env1]) (fun id l' hl' => by
+      (by rw [env4, env3]; show m2s.env = _; rw [env2s, env2, env1]) (fun id l' hl' => by
         obtain ⟨l, srcOk, srcOk', hsrc, origin⟩ := locs id l' hl'
         refine ⟨l, ?_, origin⟩
         have some' : movesSrc arch moves (Src.ofVLoc l') ≠ .none := by
@@ -439,6 +448,9 @@ theorem switch_top (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
         rw [show srcWord arch m4 (Src.ofVLoc l') = srcWord arch m3 (Src.ofVLoc l') by
             cases Src.ofVLoc l' <;> simp [srcWord, regs4, mem4],
           words3 _ srcOk some',
+          show srcWord arch m2s (movesSrc arch moves (Src.ofVLoc l')) =
+              srcWord arch m2 (movesSrc arch moves (Src.ofVLoc l')) by
+            cases movesSrc arch moves (Src.ofVLoc l') <;> simp [srcWord, regs2s, mem2s],
           show srcWord arch m2 (movesSrc arch moves (Src.ofVLoc l')) =
               srcWord arch m1 (movesSrc arch moves (Src.ofVLoc l')) by
             cases movesSrc arch moves (Src.ofVLoc l') <;> simp [srcWord, regs2, mem2],

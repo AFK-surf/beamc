@@ -219,10 +219,29 @@ theorem hopR_kept {tails : Prop} {cert : Cert} {p : ssa.SsaProgram}
           · exact absurd rfl h
           · exact absurd rfl h
           · exact boundaryOp_at hj (by simp) (.inr (.inl (by simp [PlainOp])))
-      · -- a fall-through label: the target row's instance, one op further
+      · -- fall-through labels: the target row's instance, past consecutive labels
         have lt : k < ops.length := (List.getElem?_eq_some_iff.mp hl).1
-        rw [← nextNonLabel_label hl]
-        exact ihn (ops.length - (k + 1)) (by omega) _ _ (Nat.le_refl _) hkt
+        have hstep : k + 1 ≤ skipLabels ops k := by
+          rw [skipLabels, dif_pos lt, if_pos (by
+            have hk := (List.getElem?_eq_some_iff.mp hl).2
+            simp [isLabelOp, hk])]
+          exact le_skipLabels ops (k + 1)
+        have hnn : nextNonLabel ops k = nextNonLabel ops (skipLabels ops k) := by
+          have : ∀ j, nextNonLabel ops j = nextNonLabel ops (skipLabels ops j) := by
+            intro j
+            induction j using skipLabels.induct ops with
+            | case1 j hj hlab ih =>
+              cases hop : ops[j] with
+              | Label lbl =>
+                have hlj : ops[j]? = some (.Label lbl) := by rw [List.getElem?_eq_getElem hj, hop]
+                rw [skipLabels, dif_pos hj, if_pos hlab, ← nextNonLabel_label hlj]
+                exact ih
+              | _ => simp [isLabelOp, hop] at hlab
+            | case2 j hj hlab => rw [skipLabels, dif_pos hj, if_neg hlab]
+            | case3 j hj => rw [skipLabels, dif_neg hj]
+          exact this k
+        rw [hnn]
+        exact ihn (ops.length - skipLabels ops k) (by omega) _ _ (Nat.le_refl _) hkt
       · exact boundaryOp_at hj (by simp) (.inr (.inl (by simp [PlainOp])))
     · exact boundaryOp_moves laid movesOk (fun h => absurd h ne)
   · -- `return`

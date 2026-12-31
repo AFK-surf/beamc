@@ -1230,6 +1230,20 @@ fn reds_row(fx: &Fx, i: usize) -> Result<(), u16> {
     }
 }
 
+/// The first op from `k` on that is not a `Label`.
+fn skip_labels(ops: &[MachOp], k: usize) -> usize {
+    let mut i = k;
+    let mut run = true;
+    while i < ops.len() && run {
+        if is_label(&ops[i]) {
+            i += 1;
+        } else {
+            run = false;
+        }
+    }
+    i
+}
+
 /// `EdgeOps ops p kt`, and whether the edge is a `Jmp` (`JmpEdge`).
 fn edge_ops(fx: &Fx, p: usize, kt: usize) -> Option<bool> {
     if kt == p {
@@ -1237,7 +1251,7 @@ fn edge_ops(fx: &Fx, p: usize, kt: usize) -> Option<bool> {
     }
     match fx.op(p) {
         Some(MachOp::Label(_)) => {
-            if kt == p + 1 {
+            if kt == skip_labels(&fx.mf.ops, p) {
                 Some(false)
             } else {
                 None
@@ -1245,7 +1259,7 @@ fn edge_ops(fx: &Fx, p: usize, kt: usize) -> Option<bool> {
         }
         Some(MachOp::Jmp { label }) => {
             let q = fx.label_pos(label);
-            if q != NONE && matches!(fx.op(q as usize), Some(MachOp::Label(_))) && kt == q as usize + 1 {
+            if q != NONE && matches!(fx.op(q as usize), Some(MachOp::Label(_))) && kt == skip_labels(&fx.mf.ops, q as usize) {
                 Some(true)
             } else {
                 None
@@ -1457,6 +1471,7 @@ fn arm_row(fx: &Fx, i: usize, (k, c): (usize, usize), s: usize, target: usize, a
         return Err(13);
     }
     let kt = kt as usize;
+    let s = skip_labels(&fx.mf.ops, s);
     let mend = moves_end(&fx.mf.ops, s);
     // The moves: the maximal run, or (fall-through into the target) up to its boundary.
     let m = if kt >= s && kt <= mend { kt } else { mend };
