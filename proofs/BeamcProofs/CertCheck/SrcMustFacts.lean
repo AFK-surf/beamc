@@ -2206,7 +2206,11 @@ theorem clear_vals_spec {vs : Slice BeamcCore.Opt.ssa.ValId} {allow allow' : Sli
     · rw [if_pos hlt] at step
       rw [bind_eq_ok] at step; obtain ⟨vi, hvi, step⟩ := step
       rw [bind_eq_ok] at step; obtain ⟨vv, hvv, step⟩ := step
-      obtain ⟨hvil, hvieq⟩ := vidx_ok _ _ _ hvi
+      obtain ⟨hvil, hvieq⟩ : i1.val < vs.length ∧ vs.val[i1.val]'(by scalar_tac) = vi := by
+        have hl : i1.val < vs.length := by scalar_tac
+        have hsp := Slice.index_usize_spec vs i1 hl
+        rw [hvi] at hsp
+        exact ⟨hl, ((WP.spec_ok vi).mp hsp).symm⟩
       have hvv_eq : vv.val = vi.val := by
         have := Result.ok_injective hvv; subst this; exact BeamcProofs.Ssa.cast_usize vi
       have hstep' : ∀ (aMid : Slice Bool),
@@ -2226,7 +2230,7 @@ theorem clear_vals_spec {vs : Slice BeamcCore.Opt.ssa.ValId} {allow allow' : Sli
         refine ⟨h0, fun j hj hjlen => ?_⟩
         rw [hi3_val] at hj
         by_cases hji : j = i1.val
-        · subst hji; rwa [← hvieq]
+        · subst hji; rw [hvieq]; exact hne
         · exact hprevj j (Nat.lt_of_le_of_ne (Nat.lt_succ_iff.mp hj) hji) hjlen
       by_cases hvlt : vv < Slice.len a1
       · simp only [hvlt, ite_true] at step
@@ -2237,7 +2241,7 @@ theorem clear_vals_spec {vs : Slice BeamcCore.Opt.ssa.ValId} {allow allow' : Sli
           unfold Slice.update at hupd
           have hget : a1.val[vv.val]? = some (a1.val[vv.val]'hvlt') := List.getElem?_eq_getElem hvlt'
           rw [hget] at hupd
-          have := Result.ok_injective hupd; subst this; rfl
+          have := Result.ok_injective hupd; subst this; simp [Slice.from]
         by_cases hveq : v = vv.val
         · subst hveq
           rw [hval, List.getElem?_set_self (by scalar_tac)] at hv; cases hv
@@ -2261,8 +2265,7 @@ theorem clear_vals_spec {vs : Slice BeamcCore.Opt.ssa.ValId} {allow allow' : Sli
       · rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
         rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
         nomatch Result.ok_injective step
-      · simp only [bind_tc_ok] at step
-        rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
+      · rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
         nomatch Result.ok_injective step
     · rw [if_neg hlt] at step
       have hr := ControlFlow.done.inj (Result.ok_injective step)
@@ -2434,10 +2437,10 @@ theorem smf_allow_vals_spec {f : SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut
           have := Result.ok_injective hbIdx; subst this; exact BeamcProofs.Ssa.cast_usize biVal
         have hbi_val : biNext.val = bi1.val + 1 := by
           have := UScalar.add_equiv bi1 1#usize; rw [hbiNext] at this; simp at this; omega
-        have hback_val : (back s1).val = s1.val := by
-          simpa using alloc.vec.Vec.deref_mut_back_val hdm s1
-        have hs_val : s.val = a1.val := by
-          simpa using alloc.vec.Vec.deref_mut_val hdm
+        have hdm' : (s, back) = alloc.vec.Vec.deref_mut a1 := (Result.ok_injective hdm).symm
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj hdm'
+        have hback_val : (alloc.vec.Vec.deref_mut a1).2 s1 |>.val = s1.val := rfl
+        have hs_val : (alloc.vec.Vec.deref_mut a1).1.val = a1.val := rfl
         intro v hv
         rw [hback_val] at hv
         obtain ⟨hprev, hp, hnd⟩ := clear_block_defs_spec hcbd v hv
@@ -2448,10 +2451,10 @@ theorem smf_allow_vals_spec {f : SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut
         by_cases hbeq : bi = bi1.val
         · subst hbeq
           have hget : f.blocks.val[pc.f_blocks.val[bi1.val].val]? = some sb := by
-            rw [hbieq, ← hb_eq, List.getElem?_eq_getElem hsbl, ← hsbeq]
+            rw [← hbieq, ← hb_eq, List.getElem?_eq_getElem hsbl, ← hsbeq]
           rw [hget] at hblk; cases hblk
           exact ⟨fun hpos => hp (by simp [hpos]), hnd⟩
-        · exact hprevb bi (by omega) hbil2 blk hblk
+        · exact hprevb bi (Nat.lt_of_le_of_ne (Nat.lt_succ_iff.mp hbilt) hbeq) hbil2 blk hblk
     · rw [if_neg hlt] at step
       nomatch Result.ok_injective step
   · rintro ⟨a1, bi1⟩ r hP step
