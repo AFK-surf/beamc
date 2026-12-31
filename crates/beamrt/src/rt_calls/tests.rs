@@ -1521,10 +1521,15 @@ fn builtins_answer_through_the_thunks() {
         let opts = crate::ets::TableOpts { named_table: true, ty: crate::ets::TableType::OrderedSet, ..Default::default() };
         crate::ets::new_table(ordered.0, opts, p.pid().0).unwrap();
         crate::ets::whereis(ordered.0).unwrap().insert(p.pid().0, &[object.0, sixth.0]).unwrap();
+        let ctr_row = heap::make_tuple(p, &[Eterm::small(99), Eterm::small(0)]);
+        crate::ets::whereis(table.0).unwrap().insert(p.pid().0, &[ctr_row.0]).unwrap();
         let at = crate::bif_ext::atomics_new(p, &[Eterm::small(2), Eterm::NIL]).unwrap();
         let ct = crate::bif_ext::counters_new(p, &[Eterm::small(2), Eterm::NIL]).unwrap();
+        let ms_body = heap::make_list(p, &[Eterm::TRUE]);
+        let ms_rule = heap::make_tuple(p, &[crate::atom!("_"), Eterm::NIL, ms_body]);
+        let ms = heap::make_list(p, &[ms_rule]);
         let (float, digits, decimal) = (heap::make_float(p, 1.5), heap::make_charlist(p, "ok"), heap::make_binary(p, b"-12"));
-        let cases: [Case; 360] = [
+        let cases: [Case; 377] = [
             ("erlang", "get_module_info", vec![Eterm::small(1)], Err((error, "badarg"))),
             ("erlang", "get_module_info", vec![Eterm::small(1), Eterm::OK], Err((error, "badarg"))),
             ("erlang", "halt", vec![Eterm::OK, Eterm::NIL], Err((error, "badarg"))),
@@ -1887,6 +1892,23 @@ fn builtins_answer_through_the_thunks() {
             ("erts_internal", "counters_get", vec![Eterm::OK, Eterm::small(1)], Err((error, "badarg"))),
             ("erts_internal", "counters_put", vec![ct, Eterm::small(1), Eterm::small(5)], Ok("ok")),
             ("erts_internal", "counters_put", vec![Eterm::OK, Eterm::small(1), Eterm::small(5)], Err((error, "badarg"))),
+            ("ets", "insert_new", vec![ordered, object], Ok("false")),
+            ("ets", "insert_new", vec![Eterm::OK, object], Err((error, "badarg"))),
+            ("ets", "update_counter", vec![table, Eterm::small(99), Eterm::small(1)], Ok("an integer")),
+            ("ets", "update_counter", vec![Eterm::OK, Eterm::OK, Eterm::small(1)], Err((error, "badarg"))),
+            ("ets", "update_element", vec![ordered, Eterm::small(99), heap::make_tuple(p, &[Eterm::small(2), Eterm::small(9)])], Ok("false")),
+            ("ets", "update_element", vec![Eterm::OK, Eterm::OK, Eterm::NIL], Err((error, "badarg"))),
+            ("ets", "slot", vec![ordered, Eterm::small(2)], Ok("'$end_of_table'")),
+            ("ets", "slot", vec![Eterm::OK, Eterm::small(0)], Err((error, "badarg"))),
+            ("ets", "match_spec_compile", vec![ms], Ok("a ref")),
+            ("ets", "match_spec_compile", vec![Eterm::OK], Err((error, "badarg"))),
+            ("erts_internal", "counters_add", vec![ct, Eterm::small(1), Eterm::small(2)], Ok("ok")),
+            ("erts_internal", "counters_add", vec![Eterm::OK, Eterm::small(1), Eterm::small(2)], Err((error, "badarg"))),
+            ("erts_internal", "map_next", vec![Eterm::small(0), crate::map::from_pairs(p, &[]), crate::atom::atom("iterator")], Ok("none")),
+            ("erts_internal", "map_next", vec![Eterm::small(0), Eterm::OK, crate::atom::atom("iterator")], Err((error, "badarg"))),
+            ("erts_internal", "map_next", vec![Eterm::OK, crate::map::from_pairs(p, &[]), crate::atom::atom("iterator")], Err((error, "badarg"))),
+            ("erlang", "unique_integer", vec![Eterm::NIL], Ok("an integer")),
+            ("erlang", "unique_integer", vec![Eterm::OK], Err((error, "badarg"))),
         ];
         for row in beamc_core::mach_verify::linear::table::ADMITTED {
             let key = (row.module, row.function, row.arity);
@@ -1913,8 +1935,10 @@ fn builtins_answer_through_the_thunks() {
             let changed: &[&str] = match (name, answers) {
                 ("display", _) => &["output"],
                 ("new", Ok(_)) => &["ets", "scheduler.rs:NEXT_REF"],
+                ("update_counter", Ok(_)) => &["ets"],
                 ("make_ref", _) => &["scheduler.rs:NEXT_REF"],
-                ("unique_integer", _) => &["scheduler.rs:NEXT_REF"],
+                ("match_spec_compile", Ok(_)) => &["scheduler.rs:NEXT_REF"],
+                ("unique_integer", Ok(_)) => &["scheduler.rs:NEXT_REF"],
                 _ => &[],
             };
             let direct = key.map(|key| {
@@ -1946,6 +1970,7 @@ fn builtins_answer_through_the_thunks() {
                             "a tuple" => answer.is_tuple(),
                             "the caller" => answer == p.pid(),
                             "a reference" => answer.is_local_ref(),
+                            "a ref" => show(answer).starts_with("#Ref<"),
                             _ => show(answer) == expected,
                         };
                         assert!(as_expected, "{name}: {}", show(answer));
@@ -3469,6 +3494,16 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
     ("atomics", "exchange", |_| vec![Eterm::OK, Eterm::small(1), Eterm::small(9)]),
     ("erts_internal", "counters_get", |_| vec![Eterm::OK, Eterm::small(1)]),
     ("erts_internal", "counters_put", |_| vec![Eterm::OK, Eterm::small(1), Eterm::small(5)]),
+    ("ets", "insert_new", |_| vec![Eterm::OK, Eterm::OK]),
+    ("ets", "update_counter", |_| vec![Eterm::OK, Eterm::OK, Eterm::small(1)]),
+    ("ets", "update_element", |_| vec![Eterm::OK, Eterm::OK, Eterm::NIL]),
+    ("ets", "slot", |_| vec![Eterm::OK, Eterm::small(0)]),
+    ("ets", "match_spec_compile", |_| vec![Eterm::NIL]),
+    ("ets", "match_spec_compile", |_| vec![Eterm::OK]),
+    ("erts_internal", "counters_add", |_| vec![Eterm::OK, Eterm::small(1), Eterm::small(2)]),
+    ("erts_internal", "map_next", |_| vec![Eterm::small(0), Eterm::OK, crate::atom!("iterator")]),
+    ("erlang", "unique_integer", |_| vec![Eterm::NIL]),
+    ("erlang", "unique_integer", |_| vec![Eterm::OK]),
     // Controls: an answer that a queued request changes; a queued message, and a queued exit signal, that the
     // builtin has dealt with otherwise; a builtin that puts a message into its caller's own queue.
     ("control: answer", "group_leader", |_| vec![]),

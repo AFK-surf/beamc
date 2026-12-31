@@ -8270,6 +8270,14 @@ mod tests {
                 ("exchange", 3) => vec![Eterm::OK, Eterm::small(1), Eterm::small(1)],
                 ("counters_get", 2) => vec![Eterm::OK, Eterm::small(1)],
                 ("counters_put", 3) => vec![Eterm::OK, Eterm::small(1), Eterm::small(1)],
+                ("insert_new", 2) => vec![crate::atom::atom("not_a_table"), Eterm::OK],
+                ("update_counter", 3) => vec![crate::atom::atom("not_a_table"), Eterm::small(1), Eterm::small(1)],
+                ("update_element", 3) => vec![crate::atom::atom("not_a_table"), Eterm::small(1), Eterm::NIL],
+                ("slot", 2) => vec![crate::atom::atom("not_a_table"), Eterm::small(0)],
+                ("match_spec_compile", 1) => vec![Eterm::OK],
+                ("counters_add", 3) => vec![Eterm::OK, Eterm::small(1), Eterm::small(1)],
+                ("map_next", 3) => vec![Eterm::small(0), Eterm::OK, crate::atom::atom("iterator")],
+                ("unique_integer", 1) => vec![Eterm::NIL],
                 ("hd", 1) => vec![Eterm::NIL],
                 ("self", 0) => vec![],
                 _ => panic!("{}:{}/{} has no case here", row.module, row.function, row.arity),
@@ -8279,7 +8287,7 @@ mod tests {
             for trap_exit in [true, false] {
                 let same = if ["alias", "make_ref", "new"].contains(&row.function) {
                     same_fresh_ref
-                } else if matches!((row.function, row.arity), ("monotonic_time", 0) | ("system_time", 0) | ("system_time", 1) | ("time_offset", 0) | ("time_offset", 1) | ("perf_counter", 0) | ("unique_integer", 0)) {
+                } else if matches!((row.function, row.arity), ("monotonic_time", 0) | ("system_time", 0) | ("system_time", 1) | ("time_offset", 0) | ("time_offset", 1) | ("perf_counter", 0) | ("unique_integer", 0) | ("unique_integer", 1)) {
                     same_clock_int
                 } else if (row.function, row.arity) == ("timestamp", 0) {
                     same_clock_tuple

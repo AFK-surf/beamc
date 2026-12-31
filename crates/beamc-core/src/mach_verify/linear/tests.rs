@@ -670,7 +670,6 @@ fn f0_builtin_matches_the_list() {
         ("erlang", "whereis", 2),
         ("erlang", "registered", 0),
         ("erlang", "get", 2),
-        ("erlang", "put", 2),
         ("erlang", "get_keys", 0),
         ("erlang", "node", 2),
         ("erlang", "nodes", 1),
@@ -724,6 +723,7 @@ fn f0_builtin_matches_the_list() {
         ("ets", "match_delete", 2),
         ("ets", "new", 1),
         ("erlang", "make_ref", 1),
+        ("erlang", "put", 2),
         ("erlang", "erase", 0),
         ("erlang", "erase", 1),
         ("persistent_term", "erase", 1),
@@ -731,7 +731,7 @@ fn f0_builtin_matches_the_list() {
     for (m, f, a) in near {
         assert!(!f0_builtin(m, f, a), "{m}:{f}/{a}");
     }
-    assert_eq!(ADMITTED.len(), 215);
+    assert_eq!(ADMITTED.len(), 223);
 }
 
 /// `ARG_ADMITTED`: `arg_row_from` walks exactly the rows of a name in table order; no row's name

@@ -1898,7 +1898,7 @@ fn e2e_user_io_ignores_exit_signals_other_than_kill() {
 /// before and after the call, mailbox 3 after the drain).
 #[test]
 fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
-    const COVERED: [&str; 215] = [
+    const COVERED: [&str; 223] = [
         "erlang:get_module_info/1",
         "erlang:get_module_info/2",
         "erlang:display/1",
@@ -2114,6 +2114,14 @@ fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
         "atomics:exchange/3",
         "erts_internal:counters_get/2",
         "erts_internal:counters_put/3",
+        "ets:insert_new/2",
+        "ets:update_counter/3",
+        "ets:update_element/3",
+        "ets:slot/2",
+        "ets:match_spec_compile/1",
+        "erts_internal:counters_add/3",
+        "erts_internal:map_next/3",
+        "erlang:unique_integer/1",
     ];
     use beamc_core::mach_verify::linear::table::ADMITTED;
     use std::collections::BTreeSet;
@@ -2544,6 +2552,22 @@ fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
             "{counters_get_2_bad,true}",
             "{counters_put_3,true}",
             "{counters_put_3_bad,true}",
+            "{ets_insert_new_2,true}",
+            "{ets_insert_new_2_bad,true}",
+            "{ets_update_counter_3,true}",
+            "{ets_update_counter_3_bad,true}",
+            "{ets_update_element_3,true}",
+            "{ets_update_element_3_bad,true}",
+            "{ets_slot_2,true}",
+            "{ets_slot_2_bad,true}",
+            "{ets_match_spec_compile_1,true}",
+            "{ets_match_spec_compile_1_bad,true}",
+            "{counters_add_3,true}",
+            "{counters_add_3_bad,true}",
+            "{map_next_3,true}",
+            "{map_next_3_bad,true}",
+            "{unique_integer_1,true}",
+            "{unique_integer_1_bad,true}",
             "{ets_match_2,true}",
             "{ets_match_2_bad,true}",
             "{ets_select_2,true}",
