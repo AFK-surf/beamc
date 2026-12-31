@@ -1007,7 +1007,8 @@ pub struct AdmittedPrim {
 /// - a collecting primitive (`may_create_offheap_binary`) waits for the collecting rows of the
 ///   runtime row family;
 /// - changing this list changes the `mach-verify` extraction inputs: re-extract that slice.
-pub const ADMITTED_PRIMS: [AdmittedPrim; 7] = [
+pub const ADMITTED_PRIMS: [AdmittedPrim; 8] = [
+    AdmittedPrim { code: 2, result: PrimResult::Query, collects: false, barrier: BAR_PRIM, branch_only: false }, // PrimOp::IsFunctionArity (V1b)
     AdmittedPrim { code: 8, result: PrimResult::Query, collects: false, barrier: BAR_PRIM, branch_only: false }, // PrimOp::HasMapFields (P3)
     AdmittedPrim { code: 10, result: PrimResult::XRegs(1), collects: true, barrier: BAR_PRIM, branch_only: false }, // PrimOp::UpdateRecord (P4)
     AdmittedPrim { code: 11, result: PrimResult::XRegsTail, collects: false, barrier: BAR_PRIM, branch_only: true }, // PrimOp::MapGetElements (P3)
@@ -1017,8 +1018,6 @@ pub const ADMITTED_PRIMS: [AdmittedPrim; 7] = [
     // 19, `CatchValue`, stays out while the model erases stack traces (STACKTRACE-NIL): it puts the
     // real trace in the term it returns, `{'EXIT', {Reason, Trace}}`.
     AdmittedPrim { code: 22, result: PrimResult::XRegs(0), collects: false, barrier: BAR_PRIM, branch_only: false }, // PrimOp::ReRaise (P2)
-    // AdmittedPrim { code: 2, result: PrimResult::Query, collects: false, barrier: BAR_PRIM },
-    //   // PrimOp::IsFunctionArity (example row, not admitted)
 ];
 
 /// Row `i` of `ADMITTED_PRIMS` (by value, as `rt_entry_at`).

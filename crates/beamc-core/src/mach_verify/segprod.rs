@@ -2737,7 +2737,7 @@ fn prim_query_call(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, 
     use crate::mach_verify::linear::table::PrimResult;
     match row.result {
         PrimResult::Query => {
-            if row.barrier == 0 || branch_only {
+            if row.barrier == 0 || branch_only || (row.code == 2 && n != 2) {
                 return Err(ERR_CALLRT);
             }
             let args = xreg_words(ar, n)?;
@@ -5318,9 +5318,9 @@ mod tests {
         assert_eq!(row.barrier, BAR_PRIM);
         // `certcheck_mach::path_check::B_PRIM`.
         assert_eq!(BAR_PRIM, 7);
-        assert!(prim_row(2).is_none());
-        // `IsFunctionArity` (opcode 2) is not admitted: no barrier.
-        let m = prim_call(alloc::vec![crate::ssa::PrimOp::IsFunctionArity], 2);
+        assert!(prim_row(19).is_none());
+        // `CatchValue` (opcode 19) is not admitted: no barrier.
+        let m = prim_call(alloc::vec![crate::ssa::PrimOp::CatchValue], 1);
         assert!(matches!(run(&m), Err(ERR_CALLRT)));
         // No descriptor before the call.
         let ri = reg_info(Target::LinuxX86_64);
@@ -5477,6 +5477,9 @@ mod tests {
         // A row with no barrier is refused.
         let zero = AdmittedPrim { barrier: 0, ..row };
         assert!(matches!(prim_query_call(&p, &m, &mut ar, 2, 0, zero, alloc::vec![2u64], 2, false), Err(ERR_CALLRT)));
+        // A query row takes exactly two operands.
+        assert!(matches!(prim_query_call(&p, &m, &mut ar, 2, 0, row, alloc::vec![2u64], 1, false), Err(ERR_CALLRT)));
+        assert!(matches!(prim_query_call(&p, &m, &mut ar, 2, 0, row, alloc::vec![2u64], 3, false), Err(ERR_CALLRT)));
         // More operands than the x registers.
         assert!(prim_query_call(&p, &m, &mut ar, 2, 0, row, alloc::vec![2u64], 17, false).is_err());
         let _ = &mut p;

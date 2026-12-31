@@ -1079,6 +1079,10 @@ fn type_lane(t: crate::ssa::ValType) -> u8 {
     }
 }
 
+/// Private op code for the inline fast path of `PrimOp::IsFunctionArity` (outside `ssa_sym`'s
+/// `OP_*` range so the shared symbolic layer stays untouched).
+const OP_IS_FUN_ARITY: u16 = 0x7001;
+
 /// The lanes of an operation code: its first operand, its second (`LANE_NONE`: it has none) and
 /// its result. `None`: no operation the source side gives a value (Lean `opSig`).
 fn op_lanes(o: u16) -> Option<(u8, u8, u8)> {
@@ -1108,7 +1112,7 @@ fn op_lanes(o: u16) -> Option<(u8, u8, u8)> {
         Some((LANE_I64, LANE_I64, LANE_BOOL))
     } else if o == sy::OP_CONS_HEAD || o == sy::OP_CONS_TAIL {
         Some((LANE_TERM, LANE_NONE, LANE_TERM))
-    } else if o == sy::OP_TEST_ARITY || o == sy::OP_IS_TAGGED_TUPLE {
+    } else if o == sy::OP_TEST_ARITY || o == sy::OP_IS_TAGGED_TUPLE || o == OP_IS_FUN_ARITY {
         Some((LANE_TERM, LANE_TERM, LANE_BOOL))
     } else if o == sy::OP_BOX_I64 {
         Some((LANE_I64, LANE_NONE, LANE_TERM))
@@ -6027,11 +6031,49 @@ mod path_check {
     /// it does not fail (`Fallible`); else by the runtime's slow path, which the certificate pairs with
     /// the row (an effect like a BIF call: the call returned, so the row did not fail). Every other
     /// row keeps its kind.
+    fn val_ty_is(f: &SsaFunction, v: crate::ssa::ValId, ty: crate::ssa::ValType) -> bool {
+        let i = v.0 as usize;
+        i < f.val_types.len() && f.val_types[i] == ty
+    }
+
+    fn fun_arity_types_ok(f: &SsaFunction, ins: &SsaInstr) -> bool {
+        match ins {
+            SsaInstr::Prim { dsts, op: crate::ssa::PrimOp::IsFunctionArity, args, fail: None } => {
+                dsts.len() == 1
+                    && args.len() == 2
+                    && val_ty_is(f, dsts[0], crate::ssa::ValType::Bool)
+                    && val_ty_is(f, args[0], crate::ssa::ValType::Term)
+                    && val_ty_is(f, args[1], crate::ssa::ValType::Term)
+            }
+            _ => false,
+        }
+    }
+
+    fn is_fun_arity_prim(ins: &SsaInstr) -> bool {
+        matches!(
+            ins,
+            SsaInstr::Prim { dsts, op: crate::ssa::PrimOp::IsFunctionArity, args, fail: None }
+                if dsts.len() == 1 && args.len() == 2
+        )
+    }
+
+    fn barrier_prim_types_ok(f: &SsaFunction, ins: &SsaInstr) -> bool {
+        if matches!(ins, SsaInstr::Prim { op: crate::ssa::PrimOp::IsFunctionArity, fail: None, .. }) {
+            fun_arity_types_ok(f, ins)
+        } else {
+            true
+        }
+    }
+
     fn arith_kind(ps: &P, px: &crate::certfmt::PathExt, ins: &SsaInstr, s: &InstrSym) -> Kind {
+        let paired = ps.next_pair < px.pairs.len() && px.pairs[ps.next_pair].1 == ps.step;
+        if s.kind == Kind::Effect && is_fun_arity_prim(ins) {
+            return if paired { Kind::Effect } else { Kind::Pure };
+        }
         if s.kind != Kind::Raising || !is_add_sub(ins) {
             return s.kind;
         }
-        if ps.next_pair < px.pairs.len() && px.pairs[ps.next_pair].1 == ps.step {
+        if paired {
             Kind::Effect
         } else {
             Kind::Fallible
@@ -9135,12 +9177,147 @@ mod path_check {
         term_cmp_rule(ar, op, wa, wb, lit, pol, holds, floor, ep)
     }
 
+    fn is_query_prim_code(code: u32) -> bool {
+        use crate::mach_verify::linear::table::{prim_row, PrimResult};
+        match prim_row(code) {
+            Some(r) => match r.result {
+                PrimResult::Query => true,
+                PrimResult::XRegs(_) => false,
+                PrimResult::XRegsTail => false,
+            },
+            None => false,
+        }
+    }
+
+    fn bar_is_prim_query(b: &Bar, cond: u32, ep: u32) -> bool {
+        if b.op == B_PRIM && b.epoch <= ep && b.results.len() == 1 && b.results[0] == cond && !b.imm.is_empty() {
+            is_query_prim_code(b.imm[0] as u32)
+        } else {
+            false
+        }
+    }
+
+    /// Is `cond` the single result of an earlier `B_PRIM` barrier on this path whose opcode
+    /// (`imm[0]`) is an admitted `PrimResult::Query` primitive (and `bar.epoch <= ep`)?
+    fn is_prim_query_bar(ps: &P, cond: u32, ep: u32) -> bool {
+        let mut i = 0;
+        while i < ps.bars.len() {
+            if bar_is_prim_query(&ps.bars[i], cond, ep) {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
+    /// `W_PRIM_BOOL`: `cond` is a `Val(dst)` produced by an admitted `PrimResult::Query` `B_PRIM`
+    /// barrier (`0` for `false`, `1` for `true`) and still alive in epoch `ep`. The literal tests
+    /// `cond == 0` / `!= 0` (or `cond == 1` / `!= 1`).
+    fn prim_bool_rule(ar: &mut Arena, ps: &P, cond: u32, holds: bool, lit: u32, pol: bool, ep: u32) -> bool {
+        let is_val = match ar.get(cond) {
+            Node::Val(_) => true,
+            _ => false,
+        };
+        if !is_val {
+            return false;
+        }
+        let alive = alive_at(ps, ep);
+        if crate::certcheck_word::alive_leaf(&alive, cond) == NONE {
+            return false;
+        }
+        if !is_prim_query_bar(ps, cond, ep) {
+            return false;
+        }
+        let zero = ar.imm(0);
+        let one = ar.imm(1);
+        let eq = cond_code(Cond::Eq);
+        lit_says(ar, lit, pol, eq, cond, zero, !holds)
+            || lit_says(ar, lit, pol, eq, zero, cond, !holds)
+            || lit_says(ar, lit, pol, eq, cond, one, holds)
+            || lit_says(ar, lit, pol, eq, one, cond, holds)
+    }
+
+    /// `W_FUN_ARITY`: inline fast path of `is_function(fun, arity)` on a local closure (`HDR_FUN`).
+    /// Premises say `w_fun` is boxed with header subtag `HDR_FUN` in epoch `ep`, and the literal
+    /// tests the 4-byte entry arity at `Load(w_fun + 6, ep) + 24` equal to `expected` (`Eq`,
+    /// matching `holds` and `pol`, either operand order).
+    #[allow(clippy::too_many_arguments)]
+    fn fun_arity_rule(ar: &mut Arena, pre: &Lits, w_fun: u32, w_arity: u32, holds: bool, lit: u32, pol: bool, ep: u32) -> bool {
+        use crate::abi::{HDR_FUN, SMALL_SHIFT, TAG_PRIMARY_BOXED, TAG_PRIMARY_MASK, TAG_SMALL, TAG_SMALL_MASK};
+        use crate::abi_names::term_layout::{FUN_ENTRY_ARITY_OFFSET, LOCAL_FUN_ENTRY};
+        let k3 = ar.imm(TAG_PRIMARY_MASK);
+        let tag = ar.alu(crate::mach::AluOp::And, w_fun, k3);
+        let boxed = ar.imm(TAG_PRIMARY_BOXED);
+        if !says_eq(ar, pre, tag, boxed) {
+            return false;
+        }
+        let hdr_fun = ar.imm(HDR_FUN);
+        let mut fun_pre = false;
+        let mut i = 0;
+        while i < pre.v.len() && !fun_pre {
+            let (n, np) = pre.v[i];
+            if let Some(sub) = header_subtag_of(ar, n, w_fun, ep) {
+                if lit_says(ar, n, np, cond_code(Cond::Eq), sub, hdr_fun, true) {
+                    fun_pre = true;
+                }
+            }
+            i += 1;
+        }
+        if !fun_pre {
+            return false;
+        }
+        let (a, b) = match ar.get(lit) {
+            Node::SetCC(_, a, b) => (a, b),
+            _ => return false,
+        };
+        let entry_off = (LOCAL_FUN_ENTRY as i64) * 8 - (TAG_PRIMARY_BOXED as i64);
+        let arity_off = FUN_ENTRY_ARITY_OFFSET as i64;
+        let is_actual = |ar: &Arena, x: u32| -> bool {
+            match ar.get(x) {
+                Node::Opaque(k, addr, e) if k == OPQ_LOAD_NARROW + 4 && ar.imm_of(e) == Some(ep as u64) => {
+                    let (base, off) = base_off(ar, addr);
+                    off == arity_off && word_at(ar, base, w_fun, entry_off, ep)
+                }
+                _ => false,
+            }
+        };
+        let is_expected = |ar: &mut Arena, x: u32| -> bool {
+            if let Some(k) = ar.imm_of(x) {
+                if let Some(bits) = ar.imm_of(w_arity) {
+                    return bits & TAG_SMALL_MASK == TAG_SMALL && (bits >> SMALL_SHIFT) == k;
+                }
+                return false;
+            }
+            match ar.get(x) {
+                Node::Shift(sc, src, amt) if sc == shift_code(crate::mach::ShiftOp::Shr) && amt as u32 == SMALL_SHIFT && src == w_arity => {
+                    let sm_mask = ar.imm(TAG_SMALL_MASK);
+                    let atag = ar.alu(crate::mach::AluOp::And, w_arity, sm_mask);
+                    let sm = ar.imm(TAG_SMALL);
+                    says_eq(ar, pre, atag, sm)
+                }
+                _ => false,
+            }
+        };
+        let (actual, expected) = if is_actual(ar, a) && is_expected(ar, b) {
+            (a, b)
+        } else if is_actual(ar, b) && is_expected(ar, a) {
+            (b, a)
+        } else {
+            return false;
+        };
+        let eq = cond_code(Cond::Eq);
+        lit_says(ar, lit, pol, eq, actual, expected, holds)
+    }
+
     /// Word rules for decisions (`W_*`): build the rule's tgt shape from `cond`'s operands.
     /// The operands' words are expanded in the literal's epoch `ep` (the target memory the literal
     /// was taken in: the decision is about the words of that moment).
     fn word_rule(ar: &mut Arena, ps: &P, pre: &Lits, rule: u16, cond: u32, holds: bool, lit: u32, pol: bool, ep: u32, work: &mut u64) -> bool {
         if rule == crate::certcheck_word::W_LIT_SAME {
             return lit_same(ar, cond, holds, lit, pol);
+        }
+        if rule == crate::certcheck_word::W_PRIM_BOOL {
+            return prim_bool_rule(ar, ps, cond, holds, lit, pol, ep);
         }
         let (op, a, b) = match ar.get(cond) {
             Node::Op(op, a, b) => (op, a, b),
@@ -9215,6 +9392,8 @@ mod path_check {
             type_set_rule(ar, &all, op - OP_TYPE_TEST, wa, holds, ep)
         } else if rule == crate::certcheck_word::W_UNBOX && !holds {
             op == (OP_UNBOX_I64 | 0x8000) && is_small(ar, pre, wa)
+        } else if rule == crate::certcheck_word::W_FUN_ARITY && op == OP_IS_FUN_ARITY {
+            fun_arity_rule(ar, pre, wa, wb, holds, lit, pol, ep)
         } else if rule == crate::certcheck_word::W_I64_ARITH && !holds {
             let is_add = op == (OP_ADD_I64 | 0x8000);
             let is_sub = op == (OP_SUB_I64 | 0x8000);
@@ -9659,7 +9838,17 @@ mod path_check {
                 }
             }
             Kind::Pure => {
-                if takes || s.defs.len() != 1 || s.defs[0].1 == NONE {
+                if takes || s.defs.len() != 1 {
+                    return RowOut::Bad(CC_UNDEF);
+                }
+                if is_fun_arity_prim(ins) {
+                    if !fun_arity_types_ok(f, ins) || args.len() != 2 || args[0] == NONE || args[1] == NONE {
+                        return RowOut::Bad(CC_UNDEF);
+                    }
+                    ps.env[s.defs[0].0 .0 as usize] = ar.intern(Node::Op(OP_IS_FUN_ARITY, args[0], args[1]));
+                    return RowOut::Next;
+                }
+                if s.defs[0].1 == NONE {
                     return RowOut::Bad(CC_UNDEF);
                 }
                 ps.env[s.defs[0].0 .0 as usize] = s.defs[0].1;
@@ -9694,6 +9883,9 @@ mod path_check {
             Kind::Unsupported => RowOut::Bad(CC_UNDEF),
             _ => {
                 // An effect: the next tgt barrier, by the certificate's pair.
+                if !barrier_prim_types_ok(f, ins) {
+                    return RowOut::Bad(CC_UNDEF);
+                }
                 let handler = exit_block(&s.exit);
                 if takes_without_edge(takes, handler) {
                     // Exception edges are not related on this side yet (uncovered).

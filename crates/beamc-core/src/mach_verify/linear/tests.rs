@@ -824,9 +824,10 @@ fn admitted_prims_match_the_lean_spec() {
     for code in 0..1024u32 {
         assert_eq!(prim_admitted(code), codes.contains(&code), "code {code}");
     }
-    use crate::ssa::PrimOp;
     use super::table::PrimResult;
+    use crate::ssa::PrimOp;
     let ops = [
+        (PrimOp::IsFunctionArity, PrimResult::Query),
         (PrimOp::HasMapFields, PrimResult::Query),
         (PrimOp::UpdateRecord { size: 0, idxs: Vec::new(), inplace: false }, PrimResult::XRegs(1)),
         (PrimOp::MapGetElements, PrimResult::XRegsTail),
@@ -849,6 +850,7 @@ fn prim_codes_match_the_lean_row() {
     use crate::ssa::PrimOp;
     let text = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../proofs/BeamcProofs/Sim/MachEv.lean"));
     for (name, op) in [
+        ("primIsFunctionArity", PrimOp::IsFunctionArity),
         ("primHasMapFields", PrimOp::HasMapFields),
         ("primUpdateRecord", PrimOp::UpdateRecord { size: 0, idxs: Vec::new(), inplace: false }),
         ("primMapGetElements", PrimOp::MapGetElements),
