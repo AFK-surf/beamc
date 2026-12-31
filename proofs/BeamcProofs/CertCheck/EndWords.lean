@@ -140,6 +140,7 @@ theorem src_end_st (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.U
   rw [hsm] at hsm'; obtain rfl := Result.ok_injective hsm'
   rw [hbf] at hbf'; obtain rfl := Result.ok_injective hbf'
   rw [hbc] at hbc'; obtain rfl := Result.ok_injective hbc'
+  rw [hsmf] at hsmf'; obtain rfl := Result.ok_injective hsmf'
   obtain ⟨n, stp', e', -, hw2⟩ := path_loop1_walk hloop
   have rest := rtg_rest ((rtg_of_walkRun hw).tail (.iter hi)) (rtg_of_walkRun hw2) end_stuck
   rcases Relation.ReflTransGen.cases_head rest with h | ⟨d, h, -⟩
