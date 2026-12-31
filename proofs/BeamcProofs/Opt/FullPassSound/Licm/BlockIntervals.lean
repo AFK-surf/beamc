@@ -33,8 +33,6 @@ theorem production_block_intervals {f : ssa.SsaFunction} {graph : opt.cfg.Cfg}
     production_block_assigned_parents (count := graph.succs.len) order orderSize fits
       parentAllocated parentEntry solved
   obtain ⟨post, postAt, reversed⟩ := reversed_postorder graph.rpo
-  rw [block_child_count_shared reversed] at counted
-  have filled := block_child_fill_shared reversed filled
   obtain ⟨length, widths⟩ := block_child_starts starts
   have prepared (row : Nat) (inside : row < graph.succs.val.length) :
       RowWidth counts numbering.childStarts row ∧
@@ -50,7 +48,7 @@ theorem production_block_intervals {f : ssa.SsaFunction} {graph : opt.cfg.Cfg}
     parentInside (by simpa only [ParentEdge, BeamcProofs.Ssa.deref_val] using lookup) known
   obtain ⟨initial, _, _, _, _, _, allocated, rootSlot, made, advanced, entered, numbered⟩ :=
     numbering.numbered
-  have childRows := production_child_rows contents counted length prepared filled validParent
+  have childRows := production_block_child_rows reversed contents counted length prepared filled validParent
   have childLink : ∀ {parent child first stop : U32} {slot : Nat}, parent.val < graph.succs.len.val →
       numbering.childStarts.val[parent.val]? = some first →
       numbering.childStarts.val[parent.val + 1]? = some stop →

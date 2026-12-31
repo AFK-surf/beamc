@@ -39,9 +39,9 @@ theorem termTargets_arms {term : ssa.SsaTerm} {id : ssa.BlockId}
     simp [BeamcProofs.Ssa.termTargets] at member
     simp [member, alloc.vec.Vec.new]
   case Branch condition yes ys no ns =>
-    obtain ⟨w1, e1⟩ := push_exists (alloc.vec.Vec.new (U32 × ssa.BlockId)) (opt.ir.ARM_THEN, yes)
+    obtain ⟨w1, e1⟩ := push_exists (alloc.vec.Vec.new (U32 × ssa.BlockId)) (ssa.TERM_ARM_THEN, yes)
       (by simp [alloc.vec.Vec.new])
-    obtain ⟨w2, e2⟩ := push_exists w1 (opt.ir.ARM_ELSE, no)
+    obtain ⟨w2, e2⟩ := push_exists w1 (ssa.TERM_ARM_ELSE, no)
       (by rw [BeamcProofs.Ssa.push_ok _ _ _ e1]; simp [alloc.vec.Vec.new])
     have run : opt.ir.term_arms (.Branch condition yes ys no ns) (alloc.vec.Vec.new _) = ok w2 := by
       simp only [opt.ir.term_arms, e1]

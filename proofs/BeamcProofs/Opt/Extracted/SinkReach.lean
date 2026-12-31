@@ -165,7 +165,7 @@ theorem use_blocks_visits {f : ssa.SsaFunction} {site : alloc.vec.Vec U32} (run 
 
 open BeamcProofs.Ssa (bind_eq_ok vidx_ok add1_ok push_ok) in
 theorem push_all_result {args : Slice ssa.ValId} {out result : alloc.vec.Vec ssa.ValId}
-    (run : opt.ir.push_all_loop args out 0#usize = ok result) : result.val = out.val ++ args.val := by
+    (run : opt.ir.push_all_loop out args 0#usize = ok result) : result.val = out.val ++ args.val := by
   unfold opt.ir.push_all_loop at run
   refine Extracted.loop_partial _ (fun (state : alloc.vec.Vec ssa.ValId × Usize) =>
       state.2.val ≤ args.val.length ∧ state.1.val ++ args.val.drop state.2.val = out.val ++ args.val)

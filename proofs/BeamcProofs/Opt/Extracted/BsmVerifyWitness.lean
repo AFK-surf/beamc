@@ -54,25 +54,30 @@ private theorem k_none_eq : ssa.verify.NONE = 4294967295#u32 := by
 
 private theorem twoBlock_check_header :
     ssa.verify.check_header twoBlockArity1Fn = ok 0#u8 := by
-  unfold ssa.verify.check_header ssa.verify.check_header_loop ssa.verify.check_entry_types
-    ssa.verify.check_entry_types_loop
+  unfold ssa.verify.check_header ssa.has_dense_block_ids ssa.has_dense_block_ids_loop
+    ssa.check_entry_structure ssa.check_entry_param_types ssa.check_entry_param_types_loop
   simp only [twoBlockArity1Fn, k_vec_is_empty_cons, bind_ok, Bool.false_eq_true, ↓reduceIte,
-    ssa.verify.VERIFY_OK]
-  rw [loop.eq_1]; simp only [ssa.verify.check_header_loop.body, k_vec_len2,
-    show (0#usize < 2#usize) by decide, ↓reduceIte, k_vec_idx0, bind_ok, twoBlockArity1Blk0,
-    lift, k_cast_u32_usize 0#u32 0#usize rfl, show ((0#usize : Usize) != 0#usize) = false by decide,
-    Bool.false_eq_true, k_usize_add 0#usize 1#usize 1#usize rfl]
-  rw [loop.eq_1]; simp only [show (1#usize < 2#usize) by decide, ↓reduceIte, k_vec_idx1, bind_ok, twoBlockArity1Blk1,
-    k_cast_u32_usize 1#u32 1#usize rfl, show ((1#usize : Usize) != 1#usize) = false by decide,
-    Bool.false_eq_true, k_usize_add 1#usize 1#usize 2#usize rfl]
+    ssa.verify.VERIFY_OK, ssa.ENTRY_OK]
+  rw [loop.eq_1]; simp only [ssa.has_dense_block_ids_loop.body, ssa.block_id_matches_index,
+    k_vec_len2, show (0#usize < 2#usize) by decide, ↓reduceIte, k_vec_idx0, bind_ok,
+    twoBlockArity1Blk0, lift, k_cast_u32_usize 0#u32 0#usize rfl, decide_true,
+    k_usize_add 0#usize 1#usize 1#usize rfl]
+  rw [loop.eq_1]; simp only [show (1#usize < 2#usize) by decide, ↓reduceIte, k_vec_idx1, bind_ok,
+    twoBlockArity1Blk1, k_cast_u32_usize 1#u32 1#usize rfl, decide_true,
+    k_usize_add 1#usize 1#usize 2#usize rfl]
   rw [loop.eq_1]; simp only [show ¬ (2#usize < 2#usize) by decide, ↓reduceIte, bind_ok,
-    show ((0#u8 : U8) != 0#u8) = false by decide, Bool.false_eq_true, k_vec_len1, k_vec_deref, k_cast_u16_usize 1#u16 1#usize rfl,
-    show ((1#usize : Usize) != 1#usize) = false by decide]
-  rw [loop.eq_1]; simp only [ssa.verify.check_entry_types_loop.body, k_slice_len1,
+    k_vec_len1, k_vec_deref, k_cast_u16_usize 1#u16 1#usize rfl,
+    show ((1#usize : Usize) != 1#usize) = false by decide, Bool.false_eq_true,
+    show ((0#u8 : U8) != 0#u8) = false by decide]
+  rw [loop.eq_1]; simp only [ssa.check_entry_param_types_loop.body,
+    k_vec_idx0, twoBlockArity1Blk0, k_vec_len1, k_vec_len2, k_slice_len1,
     show (0#usize < 1#usize) by decide, ↓reduceIte, k_slice_idx0, bind_ok, lift,
     k_cast_u32_usize 0#u32 0#usize rfl, k_slice_len2, show ¬ (0#usize ≥ 2#usize) by decide,
-    ssa.verify.same_type, k_usize_add 0#usize 1#usize 1#usize rfl]
-  rw [loop.eq_1]; simp only [show ¬ (1#usize < 1#usize) by decide, ↓reduceIte, bind_ok]
+    ssa.ENTRY_OK, ssa.entry_param_type_ok, ssa.verify.same_type, ssa.same_val_type,
+    k_usize_add 0#usize 1#usize 1#usize rfl]
+  rw [loop.eq_1]; simp only [k_vec_idx0, twoBlockArity1Blk0, k_vec_len1,
+    show ¬ (1#usize < 1#usize) by decide, ↓reduceIte, bind_ok]
+  rfl
 
 private def twoBlockSegGraph : ssa.verify.SegGraph := {
   base := alloc.vec.Vec.from [0#u32, 1#u32] (by scalar_tac)
@@ -365,7 +370,7 @@ private theorem twoBlock_check_all_uses :
   rw [loop.eq_1]; simp only [ssa.verify.check_block_uses_loop.body, k_vec_idx0, bind_ok,
     twoBlockArity1Blk0, k_vec_len0, show ¬ (0#usize < 0#usize) by decide, ↓reduceIte, k_prod_cases,
     ssa.verify.VERIFY_OK, show ((0#u8 : U8) != 0#u8) = false by decide, Bool.false_eq_true,
-    ssa.verify.term_uses, k_vec_new, k_vec_deref, extend_from_slice_valId_new_eq, ssa.verify.term_node, twoBlockSegGraph, lift,
+    ssa.verify.term_uses, ssa.verify.extend_vals, k_vec_new, k_vec_deref, extend_from_slice_valId_new_eq, ssa.verify.term_node, twoBlockSegGraph, lift,
     k_hcast_usize_i64_zero, ssa.verify.check_uses, ssa.verify.check_uses_loop]
   rw [loop.eq_1]; simp only [ssa.verify.check_uses_loop.body, k_slice_len1,
     show (0#usize < 1#usize) by decide, ↓reduceIte, k_slice_idx0, bind_ok, ssa.verify.check_use,
@@ -384,7 +389,7 @@ private theorem twoBlock_check_all_uses :
     show (0#usize < 1#usize) by decide, ↓reduceIte, k_slice_idx0, bind_ok, lift,
     k_cast_u32_usize 0#u32 0#usize rfl, k_cast_u32_usize 1#u32 1#usize rfl, k_slice_len2,
     show ¬ (0#usize ≥ 2#usize) by decide, show ¬ (1#usize ≥ 2#usize) by decide, k_slice_idx1,
-    ssa.verify.same_type, k_usize_add 0#usize 1#usize 1#usize rfl]
+    ssa.verify.same_type, ssa.same_val_type, k_usize_add 0#usize 1#usize 1#usize rfl]
   rw [loop.eq_1]; simp only [show ¬ (1#usize < 1#usize) by decide, ↓reduceIte, bind_ok]
   -- b = 1
   rw [loop.eq_1]; simp only [show (1#usize < 2#usize) by decide, ↓reduceIte]

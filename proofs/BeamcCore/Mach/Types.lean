@@ -797,4 +797,9 @@ structure mach.CompactColdSummary where
   callees : alloc.vec.Vec Std.U32
   make_funs : alloc.vec.Vec Std.U32
 
+/-- [beamc_core::mach::CompactColdGraph]
+    Source: 'crates/beamc-core/src/mach.rs' -/
+@[reducible]
+def mach.CompactColdGraph := Slice mach.CompactColdSummary
+
 end BeamcCore.Mach

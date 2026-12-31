@@ -19,7 +19,7 @@ open Gvn (verifier_append_operands verifierInstructionUses_eq verifierTerminator
 
 theorem push_all_suffix (args : Slice ssa.ValId) (out : alloc.vec.Vec ssa.ValId)
     (index : Usize) (fits : out.val.length + (args.val.drop index.val).length ≤ Usize.max) :
-    ∃ final, opt.ir.push_all_loop args out index = ok final ∧
+    ∃ final, opt.ir.push_all_loop out args index = ok final ∧
       final.val = out.val ++ args.val.drop index.val := by
   by_cases active : index < args.len
   · have inside : index.val < args.val.length := by simpa using active
@@ -59,7 +59,7 @@ decreasing_by omega
 
 private theorem same_vector_append {before args after : alloc.vec.Vec ssa.ValId}
     (verified : alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone before args.deref = ok after) :
-    opt.ir.push_all args.deref before = ok after := by
+    opt.ir.push_all before args.deref = ok after := by
   have exact := verifier_append_operands verified
   have fits := after.slice.property
   change after.val.length ≤ Usize.max at fits

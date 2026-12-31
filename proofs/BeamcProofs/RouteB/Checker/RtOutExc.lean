@@ -1768,36 +1768,35 @@ private theorem prim_key_loop_nil (k : alloc.vec.Vec Std.U64) :
   rw [loop.eq_def]
   simp [encode.prim_key_loop.body, alloc.vec.Vec.len, alloc.vec.Vec.new]
 
-private theorem prim_key_ok_8 : ∃ k, encode.prim_key .HasMapFields = ok (8#u32, k) := by
+private theorem prim_key_ok_empty {op : BeamcCore.Opt.ssa.PrimOp} {c : Std.U32}
+    (hser : encode.serialize_prim op (alloc.vec.Vec.new Std.U8) =
+      ok (c, alloc.vec.Vec.new Std.U8)) :
+    ∃ k, encode.prim_key op = ok (c, k) := by
   have h1 : 1 ≤ Std.U32.max ∨ 1 ≤ Std.Usize.max := .inl (by scalar_tac)
-  refine ⟨alloc.vec.Vec.from [UScalar.cast .U64 8#u32] (by scalar_tac), ?_⟩
-  unfold encode.prim_key encode.serialize_prim
+  refine ⟨alloc.vec.Vec.from [UScalar.cast .U64 c] (by scalar_tac), ?_⟩
+  unfold encode.prim_key
+  rw [hser]
   simp [lift, alloc.vec.Vec.push, alloc.vec.Vec.new, prim_key_loop_nil, h1]
 
-private theorem prim_key_ok_11 : ∃ k, encode.prim_key .MapGetElements = ok (11#u32, k) := by
-  have h1 : 1 ≤ Std.U32.max ∨ 1 ≤ Std.Usize.max := .inl (by scalar_tac)
-  refine ⟨alloc.vec.Vec.from [UScalar.cast .U64 11#u32] (by scalar_tac), ?_⟩
-  unfold encode.prim_key encode.serialize_prim
-  simp [lift, alloc.vec.Vec.push, alloc.vec.Vec.new, prim_key_loop_nil, h1]
+private theorem prim_key_ok_8 : ∃ k, encode.prim_key .HasMapFields = ok (8#u32, k) :=
+  prim_key_ok_empty (by simp [encode.serialize_prim, BeamcCore.CertCheck.ssa.prim_opcode,
+    BeamcCore.CertCheck.ssa.PRIM_HAS_MAP_FIELDS])
 
-private theorem prim_key_ok_12 : ∃ k, encode.prim_key .MapPutAssoc = ok (12#u32, k) := by
-  have h1 : 1 ≤ Std.U32.max ∨ 1 ≤ Std.Usize.max := .inl (by scalar_tac)
-  refine ⟨alloc.vec.Vec.from [UScalar.cast .U64 12#u32] (by scalar_tac), ?_⟩
-  unfold encode.prim_key encode.serialize_prim
-  simp [lift, alloc.vec.Vec.push, alloc.vec.Vec.new, prim_key_loop_nil, h1]
+private theorem prim_key_ok_11 : ∃ k, encode.prim_key .MapGetElements = ok (11#u32, k) :=
+  prim_key_ok_empty (by simp [encode.serialize_prim, BeamcCore.CertCheck.ssa.prim_opcode,
+    BeamcCore.CertCheck.ssa.PRIM_MAP_GET_ELEMENTS])
 
-private theorem prim_key_ok_13 : ∃ k, encode.prim_key .MapPutExact = ok (13#u32, k) := by
-  have h1 : 1 ≤ Std.U32.max ∨ 1 ≤ Std.Usize.max := .inl (by scalar_tac)
-  refine ⟨alloc.vec.Vec.from [UScalar.cast .U64 13#u32] (by scalar_tac), ?_⟩
-  unfold encode.prim_key encode.serialize_prim
-  simp [lift, alloc.vec.Vec.push, alloc.vec.Vec.new, prim_key_loop_nil, h1]
+private theorem prim_key_ok_12 : ∃ k, encode.prim_key .MapPutAssoc = ok (12#u32, k) :=
+  prim_key_ok_empty (by simp [encode.serialize_prim, BeamcCore.CertCheck.ssa.prim_opcode,
+    BeamcCore.CertCheck.ssa.PRIM_MAP_PUT_ASSOC])
 
-private theorem prim_key_ok_18 : ∃ k, encode.prim_key .GetException = ok (18#u32, k) := by
-  have h1 : 1 ≤ Std.U32.max ∨ 1 ≤ Std.Usize.max := .inl (by scalar_tac)
-  have hk18 : encode.PRIM_GET_EXCEPTION = 18#u32 := by simp [encode.PRIM_GET_EXCEPTION]
-  refine ⟨alloc.vec.Vec.from [UScalar.cast .U64 18#u32] (by scalar_tac), ?_⟩
-  unfold encode.prim_key encode.serialize_prim
-  simp [hk18, lift, alloc.vec.Vec.push, alloc.vec.Vec.new, prim_key_loop_nil, h1]
+private theorem prim_key_ok_13 : ∃ k, encode.prim_key .MapPutExact = ok (13#u32, k) :=
+  prim_key_ok_empty (by simp [encode.serialize_prim, BeamcCore.CertCheck.ssa.prim_opcode,
+    BeamcCore.CertCheck.ssa.PRIM_MAP_PUT_EXACT])
+
+private theorem prim_key_ok_18 : ∃ k, encode.prim_key .GetException = ok (18#u32, k) :=
+  prim_key_ok_empty (by simp [encode.serialize_prim, BeamcCore.CertCheck.ssa.prim_opcode,
+    BeamcCore.CertCheck.ssa.PRIM_GET_EXCEPTION])
 
 private theorem clone_valId_vec (us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) :
     alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone us = ok us := by

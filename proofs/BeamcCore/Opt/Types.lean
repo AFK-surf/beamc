@@ -543,10 +543,21 @@ structure opt.cfg.Cfg where
 structure opt.cfg.SegCfg where
   seg_start : alloc.vec.Vec Std.U32
   ibase : alloc.vec.Vec Std.U32
-  iseg : alloc.vec.Vec Std.U32
+  seg : alloc.vec.Vec Std.U32
   total : Std.U32
   dom_pre : alloc.vec.Vec Std.U32
   dom_last : alloc.vec.Vec Std.U32
+
+/-- [beamc_core::ssa::verify::SegGraph]
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+structure ssa.verify.SegGraph where
+  base : alloc.vec.Vec Std.U32
+  ibase : alloc.vec.Vec Std.U32
+  seg : alloc.vec.Vec Std.U32
+  sstart : alloc.vec.Vec Std.U32
+  slist : alloc.vec.Vec Std.U32
+  pstart : alloc.vec.Vec Std.U32
+  plist : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::opt::cfg::DefSite]
     Source: 'crates/beamc-core/src/opt/cfg.rs'
@@ -887,17 +898,6 @@ structure ssa_sym.sym.Arena where
   table : alloc.vec.Vec Std.U32
   fresh : Std.U32
   overflow : Bool
-
-/-- [beamc_core::ssa::verify::SegGraph]
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-structure ssa.verify.SegGraph where
-  base : alloc.vec.Vec Std.U32
-  ibase : alloc.vec.Vec Std.U32
-  seg : alloc.vec.Vec Std.U32
-  sstart : alloc.vec.Vec Std.U32
-  slist : alloc.vec.Vec Std.U32
-  pstart : alloc.vec.Vec Std.U32
-  plist : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::ssa::verify::DomInfo]
     Source: 'crates/beamc-core/src/ssa/verify.rs' -/

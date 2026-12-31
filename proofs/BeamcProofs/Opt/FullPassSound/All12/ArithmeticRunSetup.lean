@@ -43,9 +43,9 @@ theorem roundEpilogueEval (round : U32) : opt.opt_end_round readyRun round = ok 
         ok (readyRun.p, readyRun.fx) := by
     rcases System.Platform.numBits_eq with h | h <;> cbv
   have noSpecs :
-      opt.opt_end_round_skipping_loop readyRun.p readyRun.fx readyRun.st readyRun.origin
+      opt.opt_end_round_skipping_loop readyRun.p readyRun.fx readyRun.st
           readyRun.specs readyRun.no_spec emptyKeepSet (alloc.vec.Vec.new _) 0#usize =
-        ok (readyRun.p, readyRun.fx, readyRun.st, readyRun.origin, readyRun.no_spec,
+        ok (readyRun.p, readyRun.fx, readyRun.st, readyRun.no_spec,
           alloc.vec.Vec.new _) := by
     rcases System.Platform.numBits_eq with h | h <;> cbv
   have got : opt.opt_end_round_skipping readyRun round emptyKeepSet =
@@ -53,14 +53,13 @@ theorem roundEpilogueEval (round : U32) : opt.opt_end_round readyRun round = ok 
     simp only [opt.opt_end_round_skipping, redirected, bind_ok]
     change (if round = 0#u32 then
       Aeneas.Std.bind
-        (opt.opt_end_round_skipping_loop readyRun.p readyRun.fx readyRun.st readyRun.origin
+        (opt.opt_end_round_skipping_loop readyRun.p readyRun.fx readyRun.st
           readyRun.specs readyRun.no_spec emptyKeepSet (alloc.vec.Vec.new _) 0#usize)
-        (fun (p, facts, stats, origin, noSpec, given) =>
+        (fun (p, facts, stats, noSpec, given) =>
           ok (given, { readyRun with
             p := p
             fx := facts
             st := stats
-            origin := origin
             no_spec := noSpec }))
       else ok (alloc.vec.Vec.new _, readyRun)) = _
     rw [noSpecs, bind_ok]

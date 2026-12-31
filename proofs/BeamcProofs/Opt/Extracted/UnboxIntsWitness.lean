@@ -229,7 +229,8 @@ private theorem k_int_in_edges :
   unfold opt.rewrite.in_edges_loop1
   rw [loop.eq_1]
   simp only [opt.rewrite.in_edges_loop1.body, k_vec_len2, show (0#usize < 2#usize) by decide, ↓reduceIte,
-    k_vec_idx0, bind_ok, intPhiBlk0, opt.ir.term_arms, k_vec_new,
+    k_vec_idx0, bind_ok, intPhiBlk0, opt.ir.term_arms,
+    show ssa.TERM_ARM_JUMP = opt.ir.ARM_JUMP by unfold opt.ir.ARM_JUMP; rfl, k_vec_new,
     k_vec_resize_zero (BuiltinClone (U32 × ssa.BlockId)) _ _ rfl, k_vec_push0]
   unfold opt.rewrite.in_edges_loop1_loop0
   rw [loop.eq_1]
@@ -542,6 +543,7 @@ theorem intPhi_unbox_run :
   rw [loop.eq_1]
   simp only [opt.unbox.unbox_ints_loop10.body, show (0#usize < 2#usize) by decide, ↓reduceIte,
     k_vec_idx_mut0, bind_ok, k_prod_cases, opt.unbox.remap_terminator, opt.ir.term_arms,
+    show ssa.TERM_ARM_JUMP = opt.ir.ARM_JUMP by unfold opt.ir.ARM_JUMP; rfl,
     k_vec_new, k_vec_push0]
   unfold opt.unbox.remap_terminator_loop
   rw [loop.eq_1]

@@ -41,8 +41,8 @@ theorem kind_general {m : BeamModule} {op : U16} {a : BeamArg}
     | (exfalso; have h2 : false = true := Result.ok_injective h; cases h2)
     | (exfalso
        change (do let b ← ok false; if b then ok true else beam.validate.is_source _) = ok true at h
-       simp [beam.validate.is_source] at h)
-    | (exfalso; simp [beam.validate.is_source] at h; done)
+       simp [beam.validate.is_source, beam.is_source_arg] at h)
+    | (exfalso; simp [beam.validate.is_source, beam.is_source_arg] at h; done)
 
 /-! ### The table entries -/
 

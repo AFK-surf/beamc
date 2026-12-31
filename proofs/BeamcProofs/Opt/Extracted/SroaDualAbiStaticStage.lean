@@ -107,7 +107,7 @@ theorem end_round_empty_specs {before after : opt.OptRun} {round : U32}
   obtain ⟨⟨redirected, facts⟩, redirect, finished⟩ := (bind_eq_ok _ _ _).mp finished
   have same := DualAbi.redirect_empty (by simpa only [BeamcProofs.Ssa.deref_val] using empty) redirect
   split at finished
-  · obtain ⟨⟨_, _, _, _, _, _⟩, loopRun, saved⟩ := (bind_eq_ok _ _ _).mp finished
+  · obtain ⟨⟨_, _, _, _, _⟩, loopRun, saved⟩ := (bind_eq_ok _ _ _).mp finished
     cases ok_injective saved
     have outside : ¬ (0#usize : Usize) < before.specs.len := by
       change ¬ 0 < before.specs.val.length

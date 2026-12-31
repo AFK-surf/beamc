@@ -39,9 +39,25 @@ def typeTestCode : ssa.TypeTest → Std.U64
   | .Boolean => 16#u64
   | .AnyNativeRecord => 17#u64
 
+private theorem u64_add_one_ok {x y : Std.U64} (hxy : x.val + 1 = y.val) :
+    (x + 1#u64 : Result Std.U64) = ok y := by
+  have h := UScalar.add_spec (x := x) (y := 1#u64) (by scalar_tac)
+  cases hadd : (x + 1#u64 : Result Std.U64) with
+  | ret r =>
+    rw [hadd] at h
+    have hv : r.val = x.val + (1#u64).val := (Aeneas.Std.WP.spec_ok r).mp h
+    exact congrArg ok (UScalar.eq_of_val_eq (by scalar_tac))
+  | vis e f =>
+    rw [hadd] at h
+    exact ((Aeneas.Std.WP.spec_vis e f).mp h).elim
+  | div =>
+    rw [hadd] at h
+    exact ((Aeneas.Std.WP.spec_div).mp h).elim
+
 theorem production_type_test_code (t : ssa.TypeTest) :
     opt.gvn.type_test_code t = ok (typeTestCode t) := by
-  cases t <;> rfl
+  cases t <;> simp only [opt.gvn.type_test_code, ssa.type_test_code, typeTestCode, lift, bind_ok] <;>
+    exact u64_add_one_ok (by scalar_tac)
 
 /-- The operation and operands of an instruction recognized by production
 GVN. Destination representation and failure destinations are handled by the
@@ -130,7 +146,7 @@ private theorem usize_zero_add_one : (0#usize + 1#usize : Result Usize) = ok 1#u
 
 theorem push_all_singleton {dsts : alloc.vec.Vec ssa.ValId} {d : ssa.ValId}
     {defs : alloc.vec.Vec ssa.ValId} (h : dsts.val = [d]) :
-    opt.ir.push_all dsts.deref defs = alloc.vec.Vec.push defs d := by
+    opt.ir.push_all defs dsts.deref = alloc.vec.Vec.push defs d := by
   unfold opt.ir.push_all opt.ir.push_all_loop
   rw [loop.eq_1]
   have lenEq : Slice.len dsts.deref = 1#usize := by
@@ -540,28 +556,24 @@ theorem production_instruction_availability {segments : opt.cfg.SegCfg} {f : ssa
     {defBlock defIndex useBlock useIndex : Std.U32}
     (available : segments.available f (.Instr defBlock defIndex) useBlock useIndex = ok true) :
     ∃ (block : ssa.SsaBlock) (instruction : ssa.SsaInstr) (failure : Option ssa.BlockId)
-      (base offset instructionSegment definitionSegment useSegment : Std.U32),
+      (instructionSegment definitionSegment useSegment : Std.U32),
       segments.point_seg useBlock useIndex = ok useSegment ∧
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
         f.blocks (UScalar.cast .Usize defBlock) = ok block ∧
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
         block.instrs (UScalar.cast .Usize defIndex) = ok instruction ∧
       opt.ir.instr_side_exit instruction = ok failure ∧
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        segments.ibase (UScalar.cast .Usize defBlock) = ok base ∧
-      base + defIndex = ok offset ∧
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        segments.iseg (UScalar.cast .Usize offset) = ok instructionSegment ∧
+      segments.instr_seg (UScalar.cast .Usize defBlock) defIndex = ok instructionSegment ∧
       (if failure.isSome then instructionSegment + 1#u32 else ok instructionSegment) = ok definitionSegment ∧
       ((definitionSegment = useSegment ∧ defBlock = useBlock ∧ (failure.isSome ∨ defIndex < useIndex)) ∨
         (definitionSegment ≠ useSegment ∧ segments.dominates (UScalar.cast .Usize definitionSegment)
           (UScalar.cast .Usize useSegment) = ok true)) := by
   simp only [opt.cfg.SegCfg.available, lift, bind_ok, bind_eq_ok] at available
   obtain ⟨useSegment, used, block, blockRead, instruction, instructionRead,
-    failure, sideExit, base, baseRead, offset, added, instructionSegment, segmentRead,
+    failure, sideExit, instructionSegment, segmentRead,
     definitionSegment, definitionAt, checked⟩ := available
-  refine ⟨block, instruction, failure, base, offset, instructionSegment, definitionSegment, useSegment,
-    used, blockRead, instructionRead, sideExit, baseRead, added, segmentRead, definitionAt, ?_⟩
+  refine ⟨block, instruction, failure, instructionSegment, definitionSegment, useSegment,
+    used, blockRead, instructionRead, sideExit, segmentRead, definitionAt, ?_⟩
   by_cases sameSegment : definitionSegment = useSegment
   · simp only [sameSegment, ite_true] at checked
     by_cases sameBlock : defBlock = useBlock
