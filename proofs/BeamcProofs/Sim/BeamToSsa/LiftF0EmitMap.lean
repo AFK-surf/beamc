@@ -687,10 +687,9 @@ private theorem seg_bind_if {α β : Type} (c : Prop) [Decidable c] (t e : Resul
     (if c then t else e) >>= f = if c then t >>= f else e >>= f := by
   split <;> rfl
 
-private theorem seg_ite_congr {α : Type} {c : Prop} [Decidable c] {t1 t2 e1 e2 : α}
-    (ht : c → t1 = t2) (he : ¬ c → e1 = e2) :
-    (if c then t1 else e1) = (if c then t2 else e2) := by
-  by_cases h : c <;> simp [h, ht, he]
+private theorem seg_bind_cont_congr {α β : Type} {a : Result α} {f g : α → Result β}
+    (same : ∀ x, f x = g x) : Std.bind a f = Std.bind a g :=
+  congrArg (Std.bind a) (funext same)
 
 set_option maxHeartbeats 900000 in
 private theorem seg_lift_eq (state : FnLift) (input : LiftInput) (entries : Slice beam.BeamArg)
@@ -698,15 +697,11 @@ private theorem seg_lift_eq (state : FnLift) (input : LiftInput) (entries : Slic
     FnLift.lift_bs_segment state input entries k args index = segLift state input entries k args index := by
   simp only [FnLift.lift_bs_segment, segLift, segKind, segRead, segOffsetArg, segReadKind,
     segReadString, segReadValues, segBytes, segDefault, segCont, segChecked,
-    Std.bind_assoc, seg_bind_if, lift, bind_ok, uncurry_apply_pair,
-    core.cmp.PartialEq.ne.trait_default, core.cmp.PartialEq.ne.default,
-    BeamcCore.Lift.ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq,
-    read_discriminant, Nat.reduceEqDiff, decide_true, decide_false, not_true_eq_false, not_false_eq_true,
-    ↓reduceIte, Bool.false_eq_true, eq_self]
+    Std.bind_assoc, seg_bind_if, lift, bind_ok, uncurry_apply_pair]
   repeat' first
     | rfl
-    | (apply congrArg; funext _)
-    | (apply seg_ite_congr <;> intro _)
+    | (apply seg_bind_cont_congr; intro value)
+    | (apply ite_congr rfl <;> intro choice)
     | split
 
 private theorem seg_cont_steps {avoid rows : Nat} {α : Type} {s : FnLift}
