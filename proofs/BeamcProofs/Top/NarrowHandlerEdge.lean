@@ -59,7 +59,8 @@ private theorem createBinWithUtf_of_row_ok {α : Type} :
         obtain ⟨k, u, f, bs⟩ := s
         simp only at hk h1 h2
         subst hk
-        exact ⟨_, by simp [CoreToFullSsa.createBinSegment, h2]⟩
+        exact ⟨.string (bs.val.map fun byte => UInt8.ofNat byte.val), by
+          simp [CoreToFullSsa.createBinSegment, h2]; exact h1⟩
       obtain ⟨op, hop⟩ := hseg
       exact ⟨op :: tsegs, tops, by simp [LiftBitCreateRows.with_utf_string hk, hop, htail]⟩
     · have hnon : (match s.kind with | .String => false | _ => true) = true := by
