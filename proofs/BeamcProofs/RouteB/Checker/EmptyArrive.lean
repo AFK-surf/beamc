@@ -584,7 +584,11 @@ theorem notCut_macro
       rcases Nat.lt_or_ge (j + 3) k' with h | h
       · exact (nB _ (by omega) h (b_of_handler hhj)).elim
       · omega
-    exact na (.inr (.inr (.inr (.inr ⟨j + 2, by omega, hhj⟩))))
+    have hfl : (τ.st (j + 3)).frames.length ≤ (τ.st (j + 2)).frames.length := by
+      have hst2 := τ.step (j + 2) (hin.le (by omega))
+      obtain ⟨-, hmv⟩ := BeamcProofs.RouteB.E2.step_jcc_taken hhj.1 hhj.2.2 hst2
+      rw [hmv]; simp [MState.adv]
+    exact na (.inr (.inr (.inr (.inr ⟨j + 2, by omega, hhj, by rw [show k' = j + 3 by omega]; exact hfl⟩))))
   have hk' : k' = j + 1 := by
     rcases Nat.lt_or_ge (j + 1) k' with h | h
     · exact (nB _ (by omega) h (b_of_produced hpr hst hw hnh)).elim

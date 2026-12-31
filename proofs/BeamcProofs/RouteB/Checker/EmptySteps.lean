@@ -57,7 +57,7 @@ def Arrived (P : WProg World) (st : Nat → MachEv.State World) (k : Nat) : Prop
     (∀ l, opOf P (st i) ≠ some (.Jmp l)) ∧ (∀ g, opOf P (st i) ≠ some (.TailJmpFunc g)) ∧
     (∀ r, opOf P (st i) ≠ some (.TailJmpInd r)) ∧ (st (i + 1)).frames.length ≤ (st i).frames.length) ∨
   (∃ i, k = i + 1 ∧ AtEnd P (st i) ∧ (st (i + 1)).frames.length < (st i).frames.length) ∨
-  ∃ i, k = i + 1 ∧ HandlerJump P (st i)
+  ∃ i, k = i + 1 ∧ HandlerJump P (st i) ∧ (st (i + 1)).frames.length ≤ (st i).frames.length
 
 open Classical in
 /-- The empty steps of the next call. -/
@@ -110,9 +110,11 @@ theorem arr_enter {P : WProg World} {st : Nat → MachEv.State World} {i : Nat} 
     (hw : ¬ PastWindow P st (i + 1)) (hf : (st i).frames.length < (st (i + 1)).frames.length) :
     arr P st (i + 1) = 0 := by
   refine if_neg ?_
-  rintro ⟨-, -, h | h | ⟨i', h, -, -, -, -, hle⟩ | ⟨i', h, -, hle⟩⟩
+  rintro ⟨-, -, h | h | ⟨i', h, -, -, -, -, hle⟩ | ⟨i', h, -, hle⟩ | ⟨i', h, -, hle⟩⟩
   · exact hs h
   · exact hw h
+  · obtain rfl : i' = i := by omega
+    omega
   · obtain rfl : i' = i := by omega
     omega
   · obtain rfl : i' = i := by omega
@@ -131,7 +133,7 @@ theorem arr_jmp {P : WProg World} {st : Nat → MachEv.State World} {i : Nat} {l
     (hs : ¬ StubBack P st (i + 1)) (hw : ¬ AfterWindow P st (i + 1)) (hop : opOf P (st i) = some (.Jmp l)) :
     arr P st (i + 1) = 0 := by
   refine if_neg ?_
-  rintro ⟨-, -, h | h | ⟨i', h, -, hj, -⟩ | ⟨i', h, ⟨op, ho, he⟩, -⟩⟩
+  rintro ⟨-, -, h | h | ⟨i', h, -, hj, -⟩ | ⟨i', h, ⟨op, ho, he⟩, -⟩ | ⟨i', h, ⟨_, ho, -⟩, -⟩⟩
   · exact hs h
   · exact hw h.1
   · obtain rfl : i' = i := by omega
@@ -139,6 +141,8 @@ theorem arr_jmp {P : WProg World} {st : Nat → MachEv.State World} {i : Nat} {l
   · obtain rfl : i' = i := by omega
     obtain rfl : op = .Jmp l := Option.some.inj (ho.symm.trans hop)
     simp [EndOp] at he
+  · obtain rfl : i' = i := by omega
+    cases Option.some.inj (ho.symm.trans hop)
 
 /-- **`FollowedAt`** of a run followed at these boundaries, cut points and propagation codes. -/
 theorem followedAt {P : WProg World} {mabi : MachEv.Abi} {s0 : MachEv.State World}

@@ -352,7 +352,8 @@ theorem emit_of {thunkOf : Nat → Option MachEv.ThunkKind}
       Produced P (τ.st i))
     {i : Nat} (hin : InLen τ.len (i + 1))
     (ne : BeamcProofs.Opt.FullPassSound.eraseInternalEvents (τ.ev i) ≠ []) :
-    B P τ.st (i + 1) ∨ Resolved P τ.st i := by
+    B P τ.st (i + 1) ∨ Resolved P τ.st i ∨
+      (AtHandlerResolver P (τ.st i) ∧ (τ.st (i + 1)).m.regs P.arch.retReg = 0) := by
   have key : ∀ (s s' : MachEv.State World) (tr : Trace),
       MachEvStep P.arch mabi P.prog P.tbl P.runtime s tr s' →
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr ≠ [] →
@@ -376,7 +377,7 @@ theorem emit_of {thunkOf : Nat → Option MachEv.ThunkKind}
     · obtain rfl : i0 = i := by omega
       exact .inr hr
   · by_cases hnh : AtHandlerResolver P (τ.st i) ∧ (τ.st (i + 1)).m.regs P.arch.retReg = 0
-    · exact .inr hnh.1.1
+    · exact .inr (.inr hnh)
     · exact .inl (b_of_produced (called i c hin out hc loud) out' hw hnh)
 
 theorem runEvents_congr {ev ev' : Nat → Trace} : ∀ n, (∀ k, k < n → ev k = ev' k) →
