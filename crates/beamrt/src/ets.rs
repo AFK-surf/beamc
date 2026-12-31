@@ -1883,8 +1883,9 @@ impl Table {
                     }
                 }
                 Store::Ordered(m) => {
+                    let keys = in_order(keys);
                     let m = m.read().unwrap_or_else(|e| e.into_inner());
-                    for k in in_order(keys) {
+                    for k in keys {
                         if let Some(e) = m.get(KeyRef::<Equal>::new(&k)) {
                             f(e.obj());
                         }
@@ -1924,9 +1925,10 @@ impl Table {
         let mut res = Vec::new();
         match &self.store {
             Store::Ordered(m) => {
+                let keys = spec.bound_keys(self.opts.keypos).map(in_order);
                 let m = m.read().unwrap_or_else(|e| e.into_inner());
-                if let Some(keys) = spec.bound_keys(self.opts.keypos) {
-                    for k in in_order(keys).into_iter().rev() {
+                if let Some(keys) = keys {
+                    for k in keys.into_iter().rev() {
                         if let Some(e) = m.get(KeyRef::<Equal>::new(&k)) {
                             if let Some(r) = spec.run_with_pid(e.obj().term(), out, caller) {
                                 res.push(heap::copy_term(r, out));
