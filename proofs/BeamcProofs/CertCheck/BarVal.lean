@@ -91,12 +91,12 @@ theorem recAt_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : St
   obtain ⟨upy, -, ⟨stE, lat, mE, pE, eE⟩, -, ovf⟩ := srcStart_rec R gcG ht hy hs hpc hpx hsg hz (.inl rfl) ⟨bv, hbc, rfl⟩
   have hof := (BeamcProofs.CertCheck.SrcMustFacts.postEv_pbf hp).frame
   have lat : Later st2 stE := by
-    refine ⟨?_, ?_, ?_, ?_, ?_⟩
-    · have := lat.1; rwa [show st3.epoch = st2.epoch by rw [hof]] at this
-    · have := lat.2.1; rwa [show st3.mem = st2.mem by rw [hof]] at this
-    · have := lat.2.2.1; rwa [show st3.moved = st2.moved by rw [hof]] at this
-    · have := lat.2.2.2.1; rwa [show st3.past = st2.past by rw [hof]] at this
-    · have := lat.2.2.2.2; rwa [show st3.epoch = st2.epoch by rw [hof]] at this
+    have h3e : st3.epoch = st2.epoch := by rw [hof]
+    have h3m : st3.moved = st2.moved := by rw [hof]
+    have h3p : st3.past = st2.past := by rw [hof]
+    obtain ⟨l1, ⟨nm, hm1, hm2⟩, ⟨np, hp1, hp2⟩, l4⟩ := lat
+    refine ⟨by rwa [h3e] at l1, ⟨nm, by rwa [h3m] at hm1, fun x hx => by have := hm2 x hx; rwa [h3e] at this⟩,
+      ⟨np, by rwa [h3p] at hp1, fun x hx => by have := hp2 x hx; rwa [h3e] at this⟩, l4⟩
   simp only at lat ovf
   have hqe : q.epoch = psS0.epoch := congrArg (fun x => x.2.1) hq
   have hqm : q.moved = psS0.moved := congrArg (fun x => x.2.2.2.2.2.2.1) hq
@@ -181,8 +181,8 @@ theorem kept_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Us
     BeamcProofs.CertCheck.InArenaWalk.Kept X.abi.heap_reg ar st := by
   have hz : TgtAt X pi ci ar0 w0 (i + 1) (ar, st, cur, ev, false) psT lits := by
     unfold TgtAt at ht ⊢
-    obtain ⟨h1, h2, h3, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, a, b, c, d, e, f, hw⟩ := ht
-    exact ⟨h1, h2, h3, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, a, b, c, d, e, f, .iter hw hi⟩
+    obtain ⟨h1, h2, h3, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, a, b, c, d, e, f, g, h, hw⟩ := ht
+    exact ⟨h1, h2, h3, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, a, b, c, d, e, f, g, h, .iter hw hi⟩
   exact BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R gcG hz (.inr nb) fa
 
 /-- **What the machine owes at the heap register** (`HeapTop`), of a state of the walk it is at. -/
