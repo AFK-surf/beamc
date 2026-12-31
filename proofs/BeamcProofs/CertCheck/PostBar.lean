@@ -2063,7 +2063,7 @@ private theorem prim_bo_row_left_keeps_outside {ar ar' : BeamcCore.Opt.ssa_sym.s
                 simp only [Prod.mk.injEq] at e
                 obtain ⟨-, -, rfl, -⟩ := e
                 obtain ⟨he_cl, hr_cl⟩ := clear_defs_keeps_outside hcl v hv
-                exact ⟨by simpa [BeamcProofs.SsaSym.Ext.envOf, List.getElem?_map] using he_cl,
+                exact ⟨by simp only [BeamcProofs.SsaSym.Ext.envOf, List.getElem?_map, he_cl],
                        by simpa using hr_cl⟩
               · nomatch Result.ok_injective h
             · nomatch Result.ok_injective h
@@ -2094,7 +2094,7 @@ theorem srcTail_taken_keeps_outside {ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hov2 h) (fun e => by cases Result.ok_injective e)
   replace h := BeamcProofs.SsaSym.Ext.iteB_f hov2 h
   have hbar_out : ∀ {s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym},
-      (s3.kind = .Raising ∨ s3.kind = .Effect) →
+      s0.kind ≠ .Unsupported →
       s3.defs = s0.defs →
       (do
         let handler ← certcheck_mach.path_check.exit_block s3.exit
@@ -2146,7 +2146,7 @@ theorem srcTail_taken_keeps_outside {ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       ok (.Left t a, ar', ps', w') →
       (BeamcProofs.SsaSym.Ext.envOf ps')[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? ∧
       ps'.readable.val[v]? = ps.readable.val[v]? := by
-    intro s3 hk hdefs hdo
+    intro s3 hsup hdefs hdo
     peel_bind hdo as handler with hh
     peel_bind hdo as b3 with hb3
     cases hb3v : b3
@@ -2169,9 +2169,6 @@ theorem srcTail_taken_keeps_outside {ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         (BeamcProofs.RouteB.Checker.SrcFrame.gt_prim_bo_row _ hdo)
       have hlen2 : (BeamcProofs.SsaSym.Ext.absArena ar2).length < BeamcProofs.SsaSym.NONE :=
         Nat.lt_of_le_of_lt (g.2 hov' hbound).length_le hbound
-      have hsup : s0.kind ≠ .Unsupported := by
-        intro hbad
-        rcases hk with h0 | h0 <;> simp [hdefs] at h0 hbad
       have hdefs_v : ∀ p ∈ (alloc.vec.Vec.deref s3.defs).val, p.1.val ≠ v := fun p hp => by
         have hp' : p ∈ s0.defs.val := by rw [← hdefs]; simpa [BeamcProofs.Ssa.deref_val] using hp
         obtain ⟨d, hd, hdv⟩ := instr_sym_defs_in_instr_defs hq hov2 hlen2 hsup p hp'
@@ -2199,9 +2196,6 @@ theorem srcTail_taken_keeps_outside {ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         (BeamcProofs.RouteB.Checker.SrcFrame.gt_exc_decide _ hex)
       have hlen2 : (BeamcProofs.SsaSym.Ext.absArena ar2).length < BeamcProofs.SsaSym.NONE :=
         Nat.lt_of_le_of_lt (g.2 (har4 ▸ hov') (har4 ▸ hbound)).length_le (har4 ▸ hbound)
-      have hsup : s0.kind ≠ .Unsupported := by
-        intro hbad
-        rcases hk with h0 | h0 <;> simp [hdefs] at h0 hbad
       have hdefs_v : ∀ p ∈ (alloc.vec.Vec.deref s3.defs).val, p.1.val ≠ v := fun p hp => by
         have hp' : p ∈ s0.defs.val := by rw [← hdefs]; simpa [BeamcProofs.Ssa.deref_val] using hp
         obtain ⟨d, hd, hdv⟩ := instr_sym_defs_in_instr_defs hq hov2 hlen2 hsup p hp'
@@ -2218,7 +2212,12 @@ theorem srcTail_taken_keeps_outside {ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       replace hdo := BeamcProofs.SsaSym.Ext.iteB_f hval hdo
       peel_bind hdo as ps3
       nomatch Result.ok_injective hdo
-  split at h
+  peel_bind h as k1 with hk1
+  have hkind_cases := BeamcProofs.SsaSym.Ext.arith_kind_cases hk1
+  have hsup_of : k1 = .Raising ∨ k1 = .Effect → s0.kind ≠ .Unsupported := by
+    intro hk hbad
+    rcases hk with h0 | h0 <;> rw [h0, hbad] at hkind_cases <;> simp at hkind_cases
+  cases k1
   · exact absurd (BeamcProofs.SsaSym.Ext.iteB_t (c := true) rfl h) (fun e => by cases Result.ok_injective e)
   · -- Fallible
     cases hl : (alloc.vec.Vec.len _ != 1#usize)
@@ -2246,9 +2245,9 @@ theorem srcTail_taken_keeps_outside {ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       | some tt =>
         have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1]; exact ⟨rfl, rfl⟩
   · -- Raising
-    exact hbar_out (.inl (by assumption)) rfl h
+    exact hbar_out (hsup_of (.inl rfl)) rfl h
   · -- Effect
-    exact hbar_out (.inr (by assumption)) rfl h
+    exact hbar_out (hsup_of (.inr rfl)) rfl h
   · exact absurd h (fun e => by cases Result.ok_injective e)
   · exact absurd h (fun e => by cases Result.ok_injective e)
 
