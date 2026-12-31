@@ -1528,8 +1528,11 @@ fn builtins_answer_through_the_thunks() {
         let ms_body = heap::make_list(p, &[Eterm::TRUE]);
         let ms_rule = heap::make_tuple(p, &[crate::atom!("_"), Eterm::NIL, ms_body]);
         let ms = heap::make_list(p, &[ms_rule]);
+        let hay = heap::make_binary(p, b"a,b,a");
+        let pat = heap::make_binary(p, b",");
+        let tup = heap::make_tuple(p, &[Eterm::small(1)]);
         let (float, digits, decimal) = (heap::make_float(p, 1.5), heap::make_charlist(p, "ok"), heap::make_binary(p, b"-12"));
-        let cases: [Case; 377] = [
+        let cases: [Case; 393] = [
             ("erlang", "get_module_info", vec![Eterm::small(1)], Err((error, "badarg"))),
             ("erlang", "get_module_info", vec![Eterm::small(1), Eterm::OK], Err((error, "badarg"))),
             ("erlang", "halt", vec![Eterm::OK, Eterm::NIL], Err((error, "badarg"))),
@@ -1909,6 +1912,22 @@ fn builtins_answer_through_the_thunks() {
             ("erts_internal", "map_next", vec![Eterm::OK, crate::map::from_pairs(p, &[]), crate::atom::atom("iterator")], Err((error, "badarg"))),
             ("erlang", "unique_integer", vec![Eterm::NIL], Ok("an integer")),
             ("erlang", "unique_integer", vec![Eterm::OK], Err((error, "badarg"))),
+            ("erlang", "append_element", vec![tup, Eterm::small(2)], Ok("{1,2}")),
+            ("erlang", "append_element", vec![Eterm::OK, Eterm::small(2)], Err((error, "badarg"))),
+            ("erlang", "decode_packet", vec![crate::atom::atom("raw"), hay, Eterm::NIL], Ok(r#"{ok,<<"a,b,a">>,<<>>}"#)),
+            ("erlang", "decode_packet", vec![crate::atom::atom("raw"), Eterm::OK, Eterm::NIL], Err((error, "badarg"))),
+            ("binary", "split", vec![hay, pat], Ok(r#"[<<"a">>,<<"b,a">>]"#)),
+            ("binary", "split", vec![Eterm::OK, pat], Err((error, "badarg"))),
+            ("binary", "split", vec![hay, pat, heap::make_list(p, &[crate::atom::atom("global")])], Ok(r#"[<<"a">>,<<"b">>,<<"a">>]"#)),
+            ("binary", "split", vec![hay, pat, Eterm::OK], Err((error, "badarg"))),
+            ("binary", "match", vec![hay, pat], Ok("{1,1}")),
+            ("binary", "match", vec![Eterm::OK, pat], Err((error, "badarg"))),
+            ("binary", "match", vec![hay, pat, Eterm::NIL], Ok("{1,1}")),
+            ("binary", "match", vec![hay, pat, Eterm::OK], Err((error, "badarg"))),
+            ("binary", "matches", vec![hay, pat], Ok("[{1,1},{3,1}]")),
+            ("binary", "matches", vec![Eterm::OK, pat], Err((error, "badarg"))),
+            ("binary", "matches", vec![hay, pat, Eterm::NIL], Ok("[{1,1},{3,1}]")),
+            ("binary", "matches", vec![hay, pat, Eterm::OK], Err((error, "badarg"))),
         ];
         for row in beamc_core::mach_verify::linear::table::ADMITTED {
             let key = (row.module, row.function, row.arity);
@@ -3504,6 +3523,22 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
     ("erts_internal", "map_next", |_| vec![Eterm::small(0), Eterm::OK, crate::atom!("iterator")]),
     ("erlang", "unique_integer", |_| vec![Eterm::NIL]),
     ("erlang", "unique_integer", |_| vec![Eterm::OK]),
+    ("erlang", "append_element", |p| vec![heap::make_tuple(p, &[Eterm::small(1)]), Eterm::small(2)]),
+    ("erlang", "append_element", |_| vec![Eterm::OK, Eterm::small(2)]),
+    ("erlang", "decode_packet", |p| vec![crate::atom!("raw"), heap::make_binary(p, b"a"), Eterm::NIL]),
+    ("erlang", "decode_packet", |_| vec![crate::atom!("raw"), Eterm::OK, Eterm::NIL]),
+    ("binary", "split", |p| vec![heap::make_binary(p, b"a,b"), heap::make_binary(p, b",")]),
+    ("binary", "split", |_| vec![Eterm::OK, Eterm::OK]),
+    ("binary", "split", |p| vec![heap::make_binary(p, b"a,b"), heap::make_binary(p, b","), Eterm::NIL]),
+    ("binary", "split", |_| vec![Eterm::OK, Eterm::OK, Eterm::OK]),
+    ("binary", "match", |p| vec![heap::make_binary(p, b"a,b"), heap::make_binary(p, b",")]),
+    ("binary", "match", |_| vec![Eterm::OK, Eterm::OK]),
+    ("binary", "match", |p| vec![heap::make_binary(p, b"a,b"), heap::make_binary(p, b","), Eterm::NIL]),
+    ("binary", "match", |_| vec![Eterm::OK, Eterm::OK, Eterm::OK]),
+    ("binary", "matches", |p| vec![heap::make_binary(p, b"a,b"), heap::make_binary(p, b",")]),
+    ("binary", "matches", |_| vec![Eterm::OK, Eterm::OK]),
+    ("binary", "matches", |p| vec![heap::make_binary(p, b"a,b"), heap::make_binary(p, b","), Eterm::NIL]),
+    ("binary", "matches", |_| vec![Eterm::OK, Eterm::OK, Eterm::OK]),
     // Controls: an answer that a queued request changes; a queued message, and a queued exit signal, that the
     // builtin has dealt with otherwise; a builtin that puts a message into its caller's own queue.
     ("control: answer", "group_leader", |_| vec![]),
@@ -4146,6 +4181,12 @@ const YIELDING: &[(&str, &str, Arguments)] = &[
     ("erlang", "phash", |p| vec![long(p, Eterm::NIL), Eterm::small(1024)]),
     ("erlang", "external_size", |p| vec![long(p, Eterm::NIL)]),
     ("erlang", "external_size", |p| vec![long(p, Eterm::NIL), Eterm::NIL]),
+    ("binary", "split", |p| { let z = heap::make_binary(p, b"zz"); let y = heap::make_binary(p, b"yy"); vec![heap::make_binary(p, &[b'a'; 10_000_000]), heap::make_list(p, &[z, y])] }),
+    ("binary", "split", |p| { let z = heap::make_binary(p, b"zz"); let y = heap::make_binary(p, b"yy"); vec![heap::make_binary(p, &[b'a'; 10_000_000]), heap::make_list(p, &[z, y]), heap::make_list(p, &[crate::atom!("global")])] }),
+    ("binary", "match", |p| { let z = heap::make_binary(p, b"zz"); let y = heap::make_binary(p, b"yy"); vec![heap::make_binary(p, &[b'a'; 10_000_000]), heap::make_list(p, &[z, y])] }),
+    ("binary", "match", |p| { let z = heap::make_binary(p, b"zz"); let y = heap::make_binary(p, b"yy"); vec![heap::make_binary(p, &[b'a'; 10_000_000]), heap::make_list(p, &[z, y]), Eterm::NIL] }),
+    ("binary", "matches", |p| { let z = heap::make_binary(p, b"zz"); let y = heap::make_binary(p, b"yy"); vec![heap::make_binary(p, &[b'a'; 10_000_000]), heap::make_list(p, &[z, y])] }),
+    ("binary", "matches", |p| { let z = heap::make_binary(p, b"zz"); let y = heap::make_binary(p, b"yy"); vec![heap::make_binary(p, &[b'a'; 10_000_000]), heap::make_list(p, &[z, y]), Eterm::NIL] }),
     ("maps", "keys", |p| vec![numbers(p, 0..150_000)]),
     ("maps", "from_list", |p| vec![pairs(p, 20_000, Eterm::NIL)]),
     ("maps", "from_list", |p| vec![pairs(p, 20_000, Eterm::OK)]),

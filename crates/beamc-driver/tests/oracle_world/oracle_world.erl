@@ -283,6 +283,14 @@ s({ets, match_spec_compile}, [MS]) -> R = is_reference(ets:match_spec_compile(MS
 s({erts_internal, counters_add}, [Ref, Ix, V]) -> R = erts_internal:counters_add(Ref, Ix, V), id(R);
 s({erts_internal, map_next}, [I, M, A]) -> R = erts_internal:map_next(I, M, A), id(R);
 s({erlang, unique_integer}, [Opts]) -> R = is_integer(erlang:unique_integer(Opts)), id(R);
+s({erlang, append_element}, [T, E]) -> R = erlang:append_element(T, E), id(R);
+s({erlang, decode_packet}, [Ty, B, O]) -> R = erlang:decode_packet(Ty, B, O), id(R);
+s({binary, split}, [B, P]) -> R = binary:split(B, P), id(R);
+s({binary, split}, [B, P, O]) -> R = binary:split(B, P, O), id(R);
+s({binary, match}, [B, P]) -> R = binary:match(B, P), id(R);
+s({binary, match}, [B, P, O]) -> R = binary:match(B, P, O), id(R);
+s({binary, matches}, [B, P]) -> R = binary:matches(B, P), id(R);
+s({binary, matches}, [B, P, O]) -> R = binary:matches(B, P, O), id(R);
 s({ets, take}, [T, K]) -> R = ets:take(T, K), id(R).
 
 t(get_module_info, [M]) -> erlang:get_module_info(M);
@@ -508,6 +516,14 @@ t({ets, match_spec_compile}, [MS]) -> is_reference(ets:match_spec_compile(MS));
 t({erts_internal, counters_add}, [Ref, Ix, V]) -> erts_internal:counters_add(Ref, Ix, V);
 t({erts_internal, map_next}, [I, M, A]) -> erts_internal:map_next(I, M, A);
 t({erlang, unique_integer}, [Opts]) -> is_integer(erlang:unique_integer(Opts));
+t({erlang, append_element}, [T, E]) -> erlang:append_element(T, E);
+t({erlang, decode_packet}, [Ty, B, O]) -> erlang:decode_packet(Ty, B, O);
+t({binary, split}, [B, P]) -> binary:split(B, P);
+t({binary, split}, [B, P, O]) -> binary:split(B, P, O);
+t({binary, match}, [B, P]) -> binary:match(B, P);
+t({binary, match}, [B, P, O]) -> binary:match(B, P, O);
+t({binary, matches}, [B, P]) -> binary:matches(B, P);
+t({binary, matches}, [B, P, O]) -> binary:matches(B, P, O);
 t({ets, take}, [T, K]) -> ets:take(T, K).
 
 %% `{r, Result}` or `{Class, Reason}`
@@ -1475,7 +1491,15 @@ batch14_cases() ->
     [record({"erts_internal:map_next/3", ok, Form}, fun() -> bif({erts_internal, map_next}, [0, #{}, iterator], Form) end) || Form <- [s, t, a]],
     bifs("erts_internal:map_next/3", {erts_internal, map_next}, [{bad, [0, ok, iterator]}]),
     [record({"erlang:unique_integer/1", ok, Form}, fun() -> R = bif({erlang, unique_integer}, [[]], Form), case R of {r, V} -> {r, is_integer(V) orelse V}; _ -> R end end) || Form <- [s, t, a]],
-    bifs("erlang:unique_integer/1", {erlang, unique_integer}, [{bad, [ok]}]).
+    bifs("erlang:unique_integer/1", {erlang, unique_integer}, [{bad, [ok]}]),
+    bifs("erlang:append_element/2", {erlang, append_element}, [{ok, [{1}, 2]}, {bad, [ok, 2]}]),
+    bifs("erlang:decode_packet/3", {erlang, decode_packet}, [{ok, [raw, <<"abc">>, []]}, {bad, [raw, ok, []]}]),
+    bifs("binary:split/2", {binary, split}, [{ok, [<<"a,b,a">>, <<",">>]}, {bad, [ok, <<",">>]}]),
+    bifs("binary:split/3", {binary, split}, [{ok, [<<"a,b,a">>, <<",">>, [global]]}, {bad, [<<"a,b">>, <<",">>, ok]}]),
+    bifs("binary:match/2", {binary, match}, [{ok, [<<"a,b,a">>, <<",">>]}, {bad, [ok, <<",">>]}]),
+    bifs("binary:match/3", {binary, match}, [{ok, [<<"a,b,a">>, <<",">>, []]}, {bad, [<<"a,b">>, <<",">>, ok]}]),
+    bifs("binary:matches/2", {binary, matches}, [{ok, [<<"a,b,a">>, <<",">>]}, {bad, [ok, <<",">>]}]),
+    bifs("binary:matches/3", {binary, matches}, [{ok, [<<"a,b,a">>, <<",">>, []]}, {bad, [<<"a,b">>, <<",">>, ok]}]).
 
 %% ---- send
 
