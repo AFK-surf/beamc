@@ -1388,7 +1388,7 @@ fn is_x86_csr(r: u8) -> bool {
 }
 
 /// One op of the stub scan (`stub_at`) at `sc.i`.
-#[allow(clippy::manual_is_multiple_of)] // `%`, which Aeneas translates (`is_multiple_of` it does not).
+#[allow(clippy::manual_is_multiple_of, clippy::match_like_matches_macro)] // `%` and explicit `match` for Aeneas extraction.
 fn stub_scan_op(p: &Prod, mf: &PhysMachFunction, frame: i64, sc: &mut StubScan) {
     sc.steps += 1;
     let op = mf.ops[sc.i].clone();
@@ -1459,9 +1459,19 @@ fn stub_scan_op(p: &Prod, mf: &PhysMachFunction, frame: i64, sc: &mut StubScan) 
         }
         MachOp::Jmp { label } => {
             let to = label_at(p, label);
+            let hop_ok = if !sc.saves.is_empty() {
+                true
+            } else if to != NOPOS && to + 1 < mf.ops.len() {
+                match mf.ops[to + 1] {
+                    MachOp::Jmp { .. } => true,
+                    _ => false,
+                }
+            } else {
+                false
+            };
             if !sc.called {
                 sc.ok = false;
-            } else if !sc.hopped && sc.loads.is_empty() && cut_of(p, label) == NONE && to != NOPOS {
+            } else if !sc.hopped && sc.loads.is_empty() && cut_of(p, label) == NONE && to != NOPOS && hop_ok {
                 // Into another stub's shared restore tail (once): the scan goes on there.
                 sc.hopped = true;
                 sc.i = to;
@@ -4757,6 +4767,32 @@ mod tests {
         ];
         let sp = MachSafepoint { line: 0, roots: Vec::new() };
         let out = run(&stub_fn(stub, sp)).unwrap();
+        assert!(!kinds(&out.segs[0]).contains(&4));
+    }
+
+    #[test]
+    fn gc_alloc_stub_without_saves_keeps_heap_room() {
+        // Zero saved registers: `Jmp L2` returns to the hot path rather than hopping into a
+        // shared restore tail, so `stub_at` recognizes the stub and keeps `room = 24`.
+        let ops = alloc::vec![
+            MachOp::FrameEnter { frame: 32 },
+            MachOp::Lea { dst: 10, base: 13, off: 24 },
+            MachOp::Load { dst: 11, base: 15, off: crate::abi::CTX_OFF_HEAP_LIMIT },
+            MachOp::CmpRR { a: 10, b: 11 },
+            MachOp::Jcc { cond: Cond::Ugt, label: 1 },
+            MachOp::Label(2),
+            MachOp::Store { src: 0, base: 13, off: 0 },
+            MachOp::FrameExit { frame: 32 },
+            MachOp::Ret,
+            MachOp::Label(1),
+            MachOp::MovRR { dst: 7, src: 15 },
+            MachOp::MovRI { dst: 6, imm: 3 },
+            MachOp::CallRt { sym: RtSym::GcAlloc, safepoint: 0 },
+            MachOp::Jmp { label: 2 },
+        ];
+        let m = mf(ops, 32, 1, alloc::vec![MachSafepoint { line: 0, roots: Vec::new() }]);
+        let out = run(&m).unwrap();
+        assert_eq!(gc_room(&out), Some(24));
         assert!(!kinds(&out.segs[0]).contains(&4));
     }
 

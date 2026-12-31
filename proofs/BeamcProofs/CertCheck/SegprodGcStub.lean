@@ -2296,6 +2296,8 @@ theorem stub_scan_op_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
           · simp at hb6
     | Jmp label =>
       obtain ⟨tgt, htgt, hm⟩ := (bind_eq_ok _ _ _).mp hm
+      obtain ⟨bsav, -, hm⟩ := (bind_eq_ok _ _ _).mp hm
+      obtain ⟨hop_ok, -, hm⟩ := (bind_eq_ok _ _ _).mp hm
       obtain ⟨⟨i6, b6, b7, i7⟩, hj, hm⟩ := (bind_eq_ok _ _ _).mp hm
       have hm := Result.ok_injective hm
       simp only [Prod.mk.injEq] at hm
@@ -2321,12 +2323,17 @@ theorem stub_scan_op_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
             · rename_i hcn
               split at hh
               · rename_i htn
-                have e := Result.ok_injective hh
-                simp only [Prod.mk.injEq] at e
-                obtain ⟨rfl, rfl, rfl⟩ := e
-                subst hcn
-                exact .inl ⟨by simpa using hhop, vec_is_empty _ hb9 hb9t, hc9, tgt, htgt,
-                  by simpa [bne_iff_ne] using htn, e1, rfl, rfl⟩
+                split at hh
+                · have e := Result.ok_injective hh
+                  simp only [Prod.mk.injEq] at e
+                  obtain ⟨rfl, rfl, rfl⟩ := e
+                  subst hcn
+                  exact .inl ⟨by simpa using hhop, vec_is_empty _ hb9 hb9t, hc9, tgt, htgt,
+                    by simpa [bne_iff_ne] using htn, e1, rfl, rfl⟩
+                · have e := Result.ok_injective hh
+                  simp only [Prod.mk.injEq] at e
+                  obtain ⟨rfl, rfl, rfl⟩ := e
+                  exact .inr ⟨e1, rfl, rfl⟩
               · have e := Result.ok_injective hh
                 simp only [Prod.mk.injEq] at e
                 obtain ⟨rfl, rfl, rfl⟩ := e

@@ -87980,29 +87980,87 @@ def mach_verify.segprod.stub_scan_op
     | beamc_core.mach.MachOp.Jmp label =>
       do
       let «to» ← mach_verify.segprod.label_at p label
-      let (i5, b7, b8, i6) ←
+      let b7 ← alloc.vec.Vec.is_empty sc.saves
+      let hop_ok ←
+        if b7
+        then
+          if «to» != mach_verify.segprod.NOPOS
+          then
+            do
+            let i5 ← «to» + 1#usize
+            let i6 := alloc.vec.Vec.len mf.ops
+            if i5 < i6
+            then
+              let mo1 ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  beamc_core.mach.MachOp) mf.ops i5
+              match mo1 with
+              | beamc_core.mach.MachOp.Label _ => ok false
+              | beamc_core.mach.MachOp.MovRR _ _ => ok false
+              | beamc_core.mach.MachOp.MovRI _ _ => ok false
+              | beamc_core.mach.MachOp.Load _ _ _ => ok false
+              | beamc_core.mach.MachOp.Store _ _ _ => ok false
+              | beamc_core.mach.MachOp.Lea _ _ _ => ok false
+              | beamc_core.mach.MachOp.AluRR _ _ _ => ok false
+              | beamc_core.mach.MachOp.AluRI _ _ _ => ok false
+              | beamc_core.mach.MachOp.MulOvf _ _ => ok false
+              | beamc_core.mach.MachOp.Shift _ _ _ => ok false
+              | beamc_core.mach.MachOp.CmpRR _ _ => ok false
+              | beamc_core.mach.MachOp.CmpRI _ _ => ok false
+              | beamc_core.mach.MachOp.SetCC _ _ => ok false
+              | beamc_core.mach.MachOp.Jmp _ => ok true
+              | beamc_core.mach.MachOp.Jcc _ _ => ok false
+              | beamc_core.mach.MachOp.DivRem _ => ok false
+              | beamc_core.mach.MachOp.CallFunc _ _ => ok false
+              | beamc_core.mach.MachOp.CallRt _ _ => ok false
+              | beamc_core.mach.MachOp.TailJmpFunc _ => ok false
+              | beamc_core.mach.MachOp.GrowStack _ => ok false
+              | beamc_core.mach.MachOp.FrameEnter _ => ok false
+              | beamc_core.mach.MachOp.FrameExit _ => ok false
+              | beamc_core.mach.MachOp.Ret => ok false
+              | beamc_core.mach.MachOp.Trap => ok false
+              | beamc_core.mach.MachOp.LeaSym _ _ => ok false
+              | beamc_core.mach.MachOp.PrimDesc _ _ => ok false
+              | beamc_core.mach.MachOp.CallInd _ _ => ok false
+              | beamc_core.mach.MachOp.TailJmpInd _ => ok false
+              | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => ok false
+              | beamc_core.mach.MachOp.Bswap _ _ => ok false
+              | beamc_core.mach.MachOp.RorRI _ _ => ok false
+              | beamc_core.mach.MachOp.FloatBin _ _ _ _ => ok false
+              | beamc_core.mach.MachOp.FloatSqrt _ _ => ok false
+              | beamc_core.mach.MachOp.FloatNeg _ _ => ok false
+              | beamc_core.mach.MachOp.IntToFloat _ _ => ok false
+              | beamc_core.mach.MachOp.FloatToInt _ _ => ok false
+              | beamc_core.mach.MachOp.FloatCmp _ _ => ok false
+            else ok false
+          else ok false
+        else ok true
+      let (i5, b8, b9, i6) ←
         if sc.called
         then
           do
-          let (i7, b9, i8) ←
+          let (i7, b10, i8) ←
             if sc.hopped
             then ok (sc.i, sc.hopped, label)
             else
               do
-              let b10 ← alloc.vec.Vec.is_empty sc.loads
-              if b10
+              let b11 ← alloc.vec.Vec.is_empty sc.loads
+              if b11
               then
                 let i9 ← mach_verify.segprod.cut_of p label
                 if i9 = opt_verify.seg.NONE
                 then
                   if «to» != mach_verify.segprod.NOPOS
-                  then ok («to», true, sc.back)
+                  then
+                    if hop_ok
+                    then ok («to», true, sc.back)
+                    else ok (sc.i, sc.hopped, label)
                   else ok (sc.i, sc.hopped, label)
                 else ok (sc.i, sc.hopped, label)
               else ok (sc.i, sc.hopped, label)
-          ok (i7, b9, sc.ok, i8)
+          ok (i7, b10, sc.ok, i8)
         else ok (sc.i, sc.hopped, false, sc.back)
-      ok (i5, b7, b8, sc.called, sc.moved, sc.gc_alloc, sc.collects,
+      ok (i5, b8, b9, sc.called, sc.moved, sc.gc_alloc, sc.collects,
         sc.has_words, sc.words, sc.sp, i6, sc.saves, sc.loads)
     | beamc_core.mach.MachOp.Jcc _ _ =>
       ok (sc.i, sc.hopped, false, sc.called, sc.moved, sc.gc_alloc,
@@ -92087,7 +92145,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "erlang"),
        function := (toStr "binary_to_atom"),
        arity := 2#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92097,7 +92155,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "erlang"),
        function := (toStr "binary_to_existing_atom"),
        arity := 2#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92107,7 +92165,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "erlang"),
        function := (toStr "list_to_existing_atom"),
        arity := 1#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92117,7 +92175,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "erlang"),
        function := (toStr "system_time"),
        arity := 0#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92127,7 +92185,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "erlang"),
        function := (toStr "system_time"),
        arity := 1#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92137,7 +92195,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "os"),
        function := (toStr "system_time"),
        arity := 0#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92147,7 +92205,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "erlang"),
        function := (toStr "timestamp"),
        arity := 0#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92157,7 +92215,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "erlang"),
        function := (toStr "time_offset"),
        arity := 0#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92167,7 +92225,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "erlang"),
        function := (toStr "time_offset"),
        arity := 1#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92177,7 +92235,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "os"),
        function := (toStr "timestamp"),
        arity := 0#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92187,7 +92245,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "os"),
        function := (toStr "perf_counter"),
        arity := 0#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92317,7 +92375,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "erlang"),
        function := (toStr "unique_integer"),
        arity := 0#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92327,7 +92385,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "erlang"),
        function := (toStr "get"),
        arity := 0#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92447,7 +92505,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "ets"),
        function := (toStr "info"),
        arity := 1#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92457,7 +92515,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "ets"),
        function := (toStr "last"),
        arity := 1#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92467,7 +92525,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "ets"),
        function := (toStr "prev"),
        arity := 2#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92477,7 +92535,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "ets"),
        function := (toStr "first_lookup"),
        arity := 1#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92487,7 +92545,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "ets"),
        function := (toStr "last_lookup"),
        arity := 1#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92497,7 +92555,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "ets"),
        function := (toStr "next_lookup"),
        arity := 2#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92507,7 +92565,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "ets"),
        function := (toStr "prev_lookup"),
        arity := 2#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92517,7 +92575,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "ets"),
        function := (toStr "rename"),
        arity := 2#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92527,7 +92585,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "ets"),
        function := (toStr "setopts"),
        arity := 2#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92537,7 +92595,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "atomics"),
        function := (toStr "get"),
        arity := 2#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92547,7 +92605,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "atomics"),
        function := (toStr "put"),
        arity := 3#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92557,7 +92615,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "atomics"),
        function := (toStr "add"),
        arity := 3#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92567,7 +92625,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "atomics"),
        function := (toStr "add_get"),
        arity := 3#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92577,7 +92635,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "atomics"),
        function := (toStr "exchange"),
        arity := 3#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92587,7 +92645,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "erts_internal"),
        function := (toStr "counters_get"),
        arity := 2#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92597,7 +92655,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "erts_internal"),
        function := (toStr "counters_put"),
        arity := 3#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
