@@ -127,7 +127,7 @@ theorem resolver_handler_call_at_congr {p p' : mach_verify.segprod.Prod} (r : Re
     | _ =>
       dsimp only at hcmp0 ⊢
       have e2 : false = cmp0_ok := congrArg Prod.snd (Result.ok_injective hcmp0)
-      rw [← e2]
+      exact congrArg (fun b => ok (p, b)) e2
   · obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
     refine (bind_eq_ok _ _ _).mpr ⟨i3, hi3, ?_⟩
     obtain ⟨mo1, hmo1, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -146,12 +146,12 @@ theorem resolver_handler_call_at_congr {p p' : mach_verify.segprod.Prod} (r : Re
     · cases mo2 with
       | CallInd reg k =>
         dsimp only at hcall ⊢
-        have e2 : (reg = p'.ri.cret) = call_ok := congrArg Prod.snd (Result.ok_injective hcall)
-        rw [← e2, r.ri]
+        have e2 : decide (reg = p'.ri.cret) = call_ok := congrArg Prod.snd (Result.ok_injective hcall)
+        exact congrArg (fun b => ok (p, b)) (by rw [r.ri]; exact e2)
       | _ =>
         dsimp only at hcall ⊢
         have e2 : false = call_ok := congrArg Prod.snd (Result.ok_injective hcall)
-        rw [← e2]
+        exact congrArg (fun b => ok (p, b)) e2
     · obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
       refine (bind_eq_ok _ _ _).mpr ⟨i5, hi5, ?_⟩
       obtain ⟨mo3, hmo3, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -179,7 +179,7 @@ theorem resolver_handler_call_at_congr {p p' : mach_verify.segprod.Prod} (r : Re
         | _ =>
           dsimp only at hcmp1 ⊢
           have e2 : false = cmp1_ok := congrArg Prod.snd (Result.ok_injective hcmp1)
-          rw [← e2]
+          exact congrArg (fun b => ok (p, b)) e2
       · obtain ⟨mo4, hmo4, h⟩ := (bind_eq_ok _ _ _).mp h
         refine (bind_eq_ok _ _ _).mpr ⟨mo4, hmo4, ?_⟩
         obtain ⟨h2, hh2, h⟩ := (bind_eq_ok _ _ _).mp h
