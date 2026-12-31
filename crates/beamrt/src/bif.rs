@@ -211,7 +211,11 @@ fn float_result<A: TermAlloc + ?Sized>(a: &mut A, f: f64) -> BifResult {
     }
 }
 
+/// A copy of an integer, which counts by its length.
 fn int_of(t: Eterm) -> Result<Int, Exc> {
+    if t.is_bignum() && !crate::scope::pass_wide(t.payload().len()) {
+        return Err(Exc::system_limit());
+    }
     Int::from_term(t).ok_or_else(Exc::badarith)
 }
 
@@ -501,7 +505,7 @@ pub(crate) fn abs<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm) -> BifResult {
     if x.is_float() {
         return float_result(a, x.float_value().abs());
     }
-    let i = Int::from_term(x).ok_or_else(Exc::badarg)?;
+    let i = int_of(x).map_err(|_| Exc::badarg())?;
     Ok(if i.neg { i.negated().to_term(a) } else { x })
 }
 fn b_abs(p: &mut Process, a: &[Eterm]) -> BifResult {

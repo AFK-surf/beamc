@@ -130,8 +130,8 @@ impl Int {
         match (self.neg, o.neg) {
             (false, true) => Ordering::Greater,
             (true, false) => Ordering::Less,
-            (false, false) => cmp_mag(&self.mag, &o.mag),
-            (true, true) => cmp_mag(&o.mag, &self.mag),
+            (false, false) => cmp_mag_counted(&self.mag, &o.mag),
+            (true, true) => cmp_mag_counted(&o.mag, &self.mag),
         }
     }
     pub fn negated(mut self) -> Self {
@@ -148,7 +148,7 @@ impl Int {
             }
             .norm();
         }
-        match cmp_mag(&self.mag, &o.mag) {
+        match cmp_mag_counted(&self.mag, &o.mag) {
             Ordering::Equal => Int::zero(),
             Ordering::Greater => Int {
                 neg: self.neg,
@@ -439,12 +439,17 @@ fn radix_chunk(radix: u64) -> (u64, usize) {
     (chunk, digits)
 }
 
+/// [`cmp_mag`] as work of the scope: `Equal`, of no meaning, where it ends.
+fn cmp_mag_counted(a: &[u64], b: &[u64]) -> Ordering {
+    if a.len() == b.len() && !crate::scope::pass_wide(a.len()) {
+        return Ordering::Equal;
+    }
+    cmp_mag(a, b)
+}
+
 fn cmp_mag(a: &[u64], b: &[u64]) -> Ordering {
     if a.len() != b.len() {
         return a.len().cmp(&b.len());
-    }
-    if a.len() > crate::scope::WIDE && !crate::scope::pass(a.len()) {
-        return Ordering::Equal;
     }
     for i in (0..a.len()).rev() {
         if a[i] != b[i] {
@@ -1014,7 +1019,7 @@ fn bits_from(x: &[u64], k: usize) -> u128 {
 /// `q * b <= a < (q + 1) * b` — one multiplication pass, no normalized copies of `a` and
 /// `b` as in Knuth D (pidigits divides numbers of nearly equal size for one digit).
 /// `None` = not applicable. `p`, `t` are scratch.
-fn div_small_quotient(p: &mut Vec<u64>, t: &mut Vec<u64>, a: &[u64], b: &[u64]) -> Option<u64> {
+pub(crate) fn div_small_quotient(p: &mut Vec<u64>, t: &mut Vec<u64>, a: &[u64], b: &[u64]) -> Option<u64> {
     let (al, bl) = (bit_len(a), bit_len(b));
     if b.len() < 2 || al < bl {
         return (al < bl).then_some(0);
@@ -1143,7 +1148,7 @@ pub fn add_terms<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm, sub: bool
         let (op, neg) = if xr.neg == yr.neg {
             (WasmMagnitude::Add(xa, ya), xr.neg)
         } else {
-            match cmp_mag(xa, ya) {
+            match cmp_mag_counted(xa, ya) {
                 Ordering::Equal => return Ok(Eterm::small(0)),
                 Ordering::Greater => (WasmMagnitude::Sub(xa, ya), xr.neg),
                 Ordering::Less => (WasmMagnitude::Sub(ya, xa), yr.neg),
@@ -1158,7 +1163,7 @@ pub fn add_terms<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm, sub: bool
             add_mag_into(&mut s.r, xa, ya);
             xr.neg
         } else {
-            match cmp_mag(xa, ya) {
+            match cmp_mag_counted(xa, ya) {
                 Ordering::Equal => return Ok(Eterm::small(0)),
                 Ordering::Greater => {
                     sub_mag_into(&mut s.r, xa, ya);
@@ -1225,6 +1230,10 @@ pub fn bitop_terms<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm, op: u8)
             _ => xi ^ yi,
         };
         return Ok(heap::make_int_i128(a, r));
+    }
+    let limbs = int_ref(x)?.mag().len().max(int_ref(y)?.mag().len());
+    if !crate::scope::pass_wide(limbs) {
+        return Err(Exc::system_limit());
     }
     let (Some(x), Some(y)) = (Int::from_term(x), Int::from_term(y)) else {
         return Err(Exc::badarith());
@@ -1337,7 +1346,12 @@ pub fn divrem_terms<A: TermAlloc + ?Sized>(
 ) -> Option<Option<Eterm>> {
     let (xr, yr) = (IntRef::of(x)?, IntRef::of(y)?);
     let (xa, ya) = (xr.mag(), yr.mag());
-    if ya.is_empty() || !may_take(xa.len().saturating_sub(ya.len()) * ya.len()) {
+    if ya.is_empty() {
+        return Some(None);
+    }
+    // A shorter `x` is the remainder as it is.
+    let longer = xa.len().saturating_sub(ya.len());
+    if (rem || xa.len() >= ya.len()) && !(crate::scope::pass_wide(xa.len()) && may_take(longer * ya.len())) {
         return Some(None);
     }
     Some(Some(with_scratch(|s| {
@@ -1401,6 +1415,10 @@ pub fn cmp_int_float(i: Eterm, f: f64) -> Ordering {
 pub fn to_f64(t: Eterm) -> Option<f64> {
     if let Some(v) = t.as_small() {
         return Some(v as f64);
+    }
+    // Of more than 16 limbs it is at least 2^1024.
+    if t.is_bignum() && t.payload().len() > 16 {
+        return None;
     }
     Int::from_term(t)?.to_f64()
 }

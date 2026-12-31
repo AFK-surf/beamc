@@ -709,11 +709,16 @@ impl Eval<'_> {
         true
     }
 
+    /// What a call in a guard or a body gives. One that failed may have done so because the scope ends.
+    fn or_exit(&mut self, result: Option<Term>, in_body: bool) -> Option<Term> {
+        result.or_else(|| (in_body && self.ask()).then(|| heap::mk_atom("EXIT")))
+    }
+
     /// Iterative guard/body evaluator using explicit frame and value stacks.
     ///
-    /// A call that fails ends a guard (`None`); in a body it gives `'EXIT'` and the rest goes on with that.
+    /// A call that fails ends a guard (`None`); in a body it gives `'EXIT'` and the rest goes on with that
+    /// ([`Self::or_exit`]).
     fn eval(&mut self, root: Term, out: &mut Heap, in_body: bool) -> Option<Term> {
-        let failed = |r: Option<Term>| if in_body { r.or_else(|| Some(heap::mk_atom("EXIT"))) } else { r };
         let mut frames = InlineStack::new();
         frames.push(EvalFrame::Eval(root));
         let mut vals: Vec<Term> = Vec::new();
@@ -763,9 +768,11 @@ impl Eval<'_> {
                                     && self.mode == MatchSpecMode::Trace
                                     && is_valid_trace_action(f, 0)
                                 {
-                                    vals.push(failed(self.run_trace_action(f, &[], out))?);
+                                    let r = self.run_trace_action(f, &[], out);
+                                    vals.push(self.or_exit(r, in_body)?);
                                 } else {
-                                    vals.push(failed(call(f, &[], out, self.self_pid))?);
+                                    let r = call(f, &[], out, self.self_pid);
+                                    vals.push(self.or_exit(r, in_body)?);
                                 }
                                 continue;
                             }
@@ -864,14 +871,16 @@ impl Eval<'_> {
                 }
                 EvalFrame::Call { f, arity } => {
                     let start = vals.len().checked_sub(arity)?;
-                    let r = failed(call(f, &vals[start..], out, self.self_pid))?;
+                    let r = call(f, &vals[start..], out, self.self_pid);
+                    let r = self.or_exit(r, in_body)?;
                     vals.truncate(start);
                     vals.push(r);
                 }
                 EvalFrame::TraceAction { f, arity } => {
                     let start = vals.len().checked_sub(arity)?;
                     let args: Vec<Term> = vals.drain(start..).collect();
-                    let r = failed(self.run_trace_action(f, &args, out))?;
+                    let r = self.run_trace_action(f, &args, out);
+                    let r = self.or_exit(r, in_body)?;
                     vals.push(r);
                 }
                 EvalFrame::AndAlso(args) => {
@@ -879,7 +888,7 @@ impl Eval<'_> {
                     if v == heap::false_term() {
                         vals.push(v);
                     } else if v != heap::true_term() {
-                        vals.push(failed(None)?);
+                        vals.push(self.or_exit(None, in_body)?);
                     } else if let Some((&next, rest)) = args.split_first() {
                         // The value of the last operand is the result, whatever it is.
                         if !rest.is_empty() {
@@ -893,7 +902,7 @@ impl Eval<'_> {
                     if v == heap::true_term() {
                         vals.push(v);
                     } else if v != heap::false_term() {
-                        vals.push(failed(None)?);
+                        vals.push(self.or_exit(None, in_body)?);
                     } else if let Some((&next, rest)) = args.split_first() {
                         if !rest.is_empty() {
                             frames.push(EvalFrame::OrElse(rest));
@@ -965,15 +974,9 @@ fn int(t: Term) -> Option<i128> {
     heap::int_value(t)
 }
 
-/// An operand of arithmetic, which goes through all of it.
-fn operand(t: Term) -> Option<Eterm> {
-    let t = Eterm(t);
-    (!t.is_bignum() || scope::pass_wide(t.arity())).then_some(t)
-}
-
 /// What the builtin of the same name gives; `None` where it fails.
 fn arith(op: &str, a: Term, b: Term, out: &mut Heap) -> Option<Term> {
-    let (a, b) = (operand(a)?, operand(b)?);
+    let (a, b) = (Eterm(a), Eterm(b));
     let result = match op {
         "+" => bif::add(out, a, b),
         "-" => bif::sub(out, a, b),
@@ -989,6 +992,19 @@ fn arith(op: &str, a: Term, b: Term, out: &mut Heap) -> Option<Term> {
         _ => return None,
     };
     Some(result.ok()?.0)
+}
+
+/// The length of a proper list. It is gone through for every object, so the scope is asked on the way.
+fn length(list: Term) -> Option<i64> {
+    let (mut n, mut rest) = (0, Eterm(list));
+    while rest.is_cons() {
+        n += 1;
+        rest = rest.tail();
+        if n % scope::WIDE == 0 && !scope::pass(scope::WIDE) {
+            return None;
+        }
+    }
+    rest.is_nil().then_some(n as i64)
 }
 
 fn call(f: &str, a: &[Term], out: &mut Heap, self_pid: Term) -> Option<Term> {
@@ -1044,9 +1060,9 @@ fn call(f: &str, a: &[Term], out: &mut Heap, self_pid: Term) -> Option<Term> {
         ("or", [x, y]) => b(as_bool(*x)? || as_bool(*y)?),
         ("xor", [x, y]) => b(as_bool(*x)? ^ as_bool(*y)?),
         ("+", [x]) if heap::is_number(*x) => *x,
-        ("-", [x]) => bif::neg(out, operand(*x)?).ok()?.0,
-        ("bnot", [x]) => bif::bnot(out, operand(*x)?).ok()?.0,
-        ("abs", [x]) => bif::abs(out, operand(*x)?).ok()?.0,
+        ("-", [x]) => bif::neg(out, Eterm(*x)).ok()?.0,
+        ("bnot", [x]) => bif::bnot(out, Eterm(*x)).ok()?.0,
+        ("abs", [x]) => bif::abs(out, Eterm(*x)).ok()?.0,
         (
             op @ ("+" | "-" | "*" | "/" | "div" | "rem" | "band" | "bor" | "bxor" | "bsl" | "bsr"),
             [x, y],
@@ -1058,7 +1074,7 @@ fn call(f: &str, a: &[Term], out: &mut Heap, self_pid: Term) -> Option<Term> {
         }
         ("hd", [l]) if heap::is_list(*l) => heap::cons_parts(*l).0,
         ("tl", [l]) if heap::is_list(*l) => heap::cons_parts(*l).1,
-        ("length", [l]) => heap::small(Eterm(*l).proper_list_len()? as i64),
+        ("length", [l]) => heap::small(length(*l)?),
         ("tuple_size", [t]) => heap::small(heap::tuple_elems(*t)?.len() as i64),
         ("size", [t]) => match heap::tuple_elems(*t) {
             Some(e) => heap::small(e.len() as i64),
@@ -1068,11 +1084,11 @@ fn call(f: &str, a: &[Term], out: &mut Heap, self_pid: Term) -> Option<Term> {
         ("bit_size", [t]) => heap::small(heap::binary_data(*t)?.1 as i64),
         ("map_size", [m]) if Eterm(*m).is_map() => heap::small(crate::map::size(Eterm(*m)) as i64),
         ("map_get", [k, m]) => heap::map_get(*m, *k)?,
-        ("float", [x]) => bif::float(out, operand(*x)?).ok()?.0,
-        ("trunc", [x]) => bif::rounding(out, operand(*x)?, f64::trunc).ok()?.0,
-        ("round", [x]) => bif::rounding(out, operand(*x)?, f64::round).ok()?.0,
-        ("ceil", [x]) => bif::rounding(out, operand(*x)?, f64::ceil).ok()?.0,
-        ("floor", [x]) => bif::rounding(out, operand(*x)?, f64::floor).ok()?.0,
+        ("float", [x]) => bif::float(out, Eterm(*x)).ok()?.0,
+        ("trunc", [x]) => bif::rounding(out, Eterm(*x), f64::trunc).ok()?.0,
+        ("round", [x]) => bif::rounding(out, Eterm(*x), f64::round).ok()?.0,
+        ("ceil", [x]) => bif::rounding(out, Eterm(*x), f64::ceil).ok()?.0,
+        ("floor", [x]) => bif::rounding(out, Eterm(*x), f64::floor).ok()?.0,
         ("min", [x, y]) => {
             if heap::compare(*x, *y) == Ordering::Greater {
                 *y

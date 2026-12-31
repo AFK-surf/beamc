@@ -303,6 +303,20 @@ mod tests {
         assert!(ended.starts_with("{stopped,"), "{ended}");
     }
 
+    /// How often a quotient is put right depends on what the comparisons say, which then have to be right.
+    #[test]
+    fn no_comparison_of_a_division_gives_up_when_the_scope_is_stopped() {
+        let ended = outcome(|h| {
+            h.process().scope.island().stop();
+            let mut number = vec![u64::MAX; super::WIDE + 1];
+            *number.last_mut().unwrap() = u64::MAX / 64;
+            assert!(!super::pass(number.len()));
+            let quotient = crate::bignum::div_small_quotient(&mut Vec::new(), &mut Vec::new(), &number, &number);
+            assert_eq!(quotient, Some(1));
+        });
+        assert!(ended.starts_with("{stopped,"), "{ended}");
+    }
+
     fn call(h: &mut Proc, f: fn(&mut Process, &[Eterm]) -> BifResult, args: &[Eterm]) -> Eterm {
         f(h.process(), args).unwrap_or_else(|_| panic!("refused"))
     }

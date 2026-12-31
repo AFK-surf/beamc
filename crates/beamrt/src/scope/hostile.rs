@@ -907,13 +907,13 @@ fn what_is_gone_through_many_times_is_work() {
     assert_eq!(outcome, "{returned,normal}");
 }
 
-/// Matches `NIL` with a specification of one clause: what it gives, `None` where the guards fail.
-fn matched(h: &mut Proc, guards: &[Eterm], body: Eterm) -> Option<Eterm> {
+/// Matches `object` with a specification of one clause: what it gives, `None` where the guards fail.
+fn matched(h: &mut Proc, object: Eterm, guards: &[Eterm], body: Eterm) -> Option<Eterm> {
     let (guards, body) = (h.list(guards), h.list(&[body]));
     let clause = h.tuple(&[atom("_"), guards, body]);
     let spec = crate::ets::ms::MatchSpec::compile(h.list(&[clause]).0).expect("a match specification");
     let mut out = crate::nif::heap::Heap::new();
-    let result = spec.run(Eterm::NIL.0, &mut out)?;
+    let result = spec.run(object.0, &mut out)?;
     Some(heap::copy_term(Eterm(result), h.process()))
 }
 
@@ -922,7 +922,7 @@ fn matched(h: &mut Proc, guards: &[Eterm], body: Eterm) -> Option<Eterm> {
 #[test]
 fn arithmetic_of_match_specifications_is_work() {
     /// An integer of so many limbs that a product of two takes more steps than the scope below has words.
-    const WIDE: usize = 8000;
+    const WIDE: usize = 3000;
     fn numbers(h: &mut Proc) -> [Eterm; 3] {
         let [a, b] = [WIDE, 2 * WIDE].map(|limbs| heap::make_bignum(h.process(), false, &vec![u64::MAX; limbs]));
         [a, b, Eterm::small(0)]
@@ -932,7 +932,7 @@ fn arithmetic_of_match_specifications_is_work() {
         for (name, [x, y]) in [("*", [a, a]), ("div", [b, a]), ("rem", [b, a])] {
             let call = h.tuple(&[atom(name), x, y]);
             h.process().ctx.reds_left = 4000;
-            let result = matched(h, &[], call).unwrap();
+            let result = matched(h, Eterm::NIL, &[], call).unwrap();
             // Four steps are a word, of which there are 64 to a reduction.
             assert!(h.process().ctx.reds_left < 4000 - (WIDE * WIDE / 4 / 64) as i64 * 9 / 10, "{name}");
             h.process().ctx.reds_left = 4000;
@@ -948,15 +948,32 @@ fn arithmetic_of_match_specifications_is_work() {
         // A number of the specification is gone through for every object.
         let shift = h.tuple(&[atom("bsr"), b, Eterm::small(1 << 40)]);
         let shifts = h.list(&vec![shift; 1000]);
-        assert_eq!(matched(h, &[], shifts).map(|list| list.is_cons()), Some(true));
+        assert_eq!(matched(h, Eterm::NIL, &[], shifts).map(|list| list.is_cons()), Some(true));
         assert!(h.process().ctx.reds_left < 4000 - (1000 * 2 * WIDE / 64) as i64 * 9 / 10);
         h.process().ctx.reds_left = 4000;
+        // What does not go through a number does not count, however large it is.
+        let object = atom("$_");
+        for call in [
+            h.tuple(&[atom("trunc"), object]),
+            h.tuple(&[atom("round"), object]),
+            h.tuple(&[atom("ceil"), object]),
+            h.tuple(&[atom("floor"), object]),
+            h.tuple(&[atom("*"), zero, object]),
+            h.tuple(&[atom("div"), Eterm::small(1), object]),
+            h.tuple(&[atom("rem"), Eterm::small(1), object]),
+        ] {
+            let guard = h.tuple(&[atom("is_integer"), call]);
+            assert_eq!(matched(h, b, &vec![guard; 1000], Eterm::TRUE), Some(Eterm::TRUE));
+            // Not a hundredth of what it takes to go through it each time.
+            assert!(h.process().ctx.reds_left > 4000 - (1000 * 2 * WIDE / 64) as i64 / 100, "{call}");
+            h.process().ctx.reds_left = 4000;
+        }
         // Where a builtin fails, a guard does not hold and a body gives 'EXIT'.
         for name in ["div", "rem"] {
             let call = h.tuple(&[atom(name), b, zero]);
             let guard = h.tuple(&[atom("=:="), call, call]);
-            assert_eq!(matched(h, &[guard], Eterm::TRUE), None);
-            assert_eq!(matched(h, &[], call), Some(atom("EXIT")));
+            assert_eq!(matched(h, Eterm::NIL, &[guard], Eterm::TRUE), None);
+            assert_eq!(matched(h, Eterm::NIL, &[], call), Some(atom("EXIT")));
         }
     });
     assert_eq!(counted, "{returned,normal}");
@@ -965,7 +982,7 @@ fn arithmetic_of_match_specifications_is_work() {
         let too_much = ends(8 * MB, move |h| {
             let numbers = numbers(h);
             let call = h.tuple(&[atom(name), numbers[first], numbers[0]]);
-            matched(h, &[], call);
+            matched(h, Eterm::NIL, &[], call);
         });
         assert_eq!(too_much, "memory_exceeded", "{name}");
         let not_evaluated = ends(8 * MB, move |h| {
@@ -974,10 +991,35 @@ fn arithmetic_of_match_specifications_is_work() {
             let is_zero = h.tuple(&[atom("=:="), call, numbers[2]]);
             let either = h.tuple(&[atom("orelse"), Eterm::TRUE, is_zero]);
             let both = h.tuple(&[atom("andalso"), Eterm::FALSE, is_zero]);
-            assert_eq!(matched(h, &[either], both), Some(Eterm::FALSE));
+            assert_eq!(matched(h, Eterm::NIL, &[either], both), Some(Eterm::FALSE));
         });
         assert_eq!(not_evaluated, "{returned,normal}", "{name}");
     }
+}
+
+/// A list is gone through for each `length/1` of a match specification, of which none goes on once the
+/// scope ends.
+#[test]
+fn lengths_in_match_specifications_are_work() {
+    const LONG: usize = 100_000;
+    const MANY: usize = 1000;
+    fn lengths(h: &mut Proc) -> Option<Eterm> {
+        let list = h.list(&vec![Eterm::NIL; LONG]);
+        let length = h.tuple(&[atom("length"), atom("$_")]);
+        let lengths = h.list(&vec![length; MANY]);
+        matched(h, list, &[], lengths)
+    }
+    let counted = ends(256 * MB, |h| {
+        h.process().ctx.reds_left = 4000;
+        let lengths = lengths(h).unwrap();
+        assert!(h.process().ctx.reds_left < 4000 - (LONG * MANY / 64) as i64 * 9 / 10);
+        h.process().ctx.reds_left = 4000;
+        assert_eq!(lengths.proper_list_len(), Some(MANY));
+        assert_eq!(lengths.head(), Eterm::small(LONG as i64));
+    });
+    assert_eq!(counted, "{returned,normal}");
+    let too_many = ends(8 * MB, |h| assert_eq!(lengths(h), Some(atom("EXIT"))));
+    assert_eq!(too_many, "memory_exceeded");
 }
 
 /// Ports stay where they are, another node's too.
