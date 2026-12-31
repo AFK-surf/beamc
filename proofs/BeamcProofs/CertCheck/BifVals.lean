@@ -3325,6 +3325,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       · exact absurd hpr (notPrim ds1 pa1 t1)
     obtain rfl := Option.some.inj (hins0.symm.trans hins)
     have entry := raised_entry R gcG hA ht hpc hsg hi hte hs h1 h2 hrais hn notPrim
+      (fun _ _ _ _ _ hca => by rw [hins0] at hca; cases hca)
     obtain rfl : t0 = t' := Option.some.inj ((callBif_sym_exit hsym).symm.trans hexit)
     obtain ⟨tne, tb, htb, hpar⟩ := hand hins
     obtain ⟨bar, hb1, hbop, hbimm⟩ := pair_barrier_op hpb

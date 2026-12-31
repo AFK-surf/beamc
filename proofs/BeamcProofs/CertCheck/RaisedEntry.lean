@@ -804,45 +804,30 @@ theorem raised_entry (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : CutCt
     (h2 : RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z)
     (h : RaisedAt X.f X.cert.paths.val[pi.val] sb bu fr z)
     (hn : z.2.1.next_pair.val = psT.bars.val.length)
-    (notPrim : ∀ ds pa t, sb.instrs.val[z.2.2.2.1.val]? ≠ some (.Prim ds .MapGetElements pa (some t))) :
+    (notPrim : ∀ ds pa t, sb.instrs.val[z.2.2.2.1.val]? ≠ some (.Prim ds .MapGetElements pa (some t)))
+    (notCallApply : ∀ d m fn xs t, sb.instrs.val[z.2.2.2.1.val]? ≠ some (.CallApply d m fn xs (some t))) :
     ∃ e ∈ psT.bar_res.val, e.1 = step := by
-  have hins0_or : (∃ d m fn xs t, sb.instrs.val[z.2.2.2.1.val]? = some (.CallBif d m fn xs (some t))) ∨
-      (∃ d m fn xs t, sb.instrs.val[z.2.2.2.1.val]? = some (.CallApply d m fn xs (some t))) :=
-    (raised_callBif hA hs (hpc := hpc) (hpx := hpx) h1 h2 h).elim (.inl ·) fun h =>
-      h.elim (.inr ·) fun ⟨ds, pa, t, hpr⟩ => absurd hpr (notPrim ds pa t)
+  obtain ⟨d, m, fn, xs, t, hins0⟩ : ∃ d m fn xs t, sb.instrs.val[z.2.2.2.1.val]? = some (.CallBif d m fn xs (some t)) := by
+    rcases raised_callBif hA hs (hpc := hpc) (hpx := hpx) h1 h2 h with h | ⟨d, m, fn, xs, t, hca⟩ | ⟨ds, pa, t, hpr⟩
+    · exact h
+    · exact absurd hca (notCallApply d m fn xs t)
+    · exact absurd hpr (notPrim ds pa t)
   obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ := raisedAt_exc h2 h
+  obtain rfl := Option.some.inj (hins0.symm.trans hins)
   rcases tk with ⟨-, -, key, _, _, _, _, _, hkey, hpb, -⟩ | ⟨-, -, key, _, _, _, _, hkey', -, -, his', -⟩
   swap
   · exfalso
     unfold certcheck_mach.path_check.is_prim_branch_only at his'
     split at his'
     · rename_i hk1
-      rcases hins0_or with ⟨d, m, fn, xs, t, hins0⟩ | ⟨d, m, fn, xs, t, hins0⟩
-      · obtain rfl := Option.some.inj (hins0.symm.trans hins)
-        unfold certcheck_mach.path_check.barrier_key at hkey'
-        obtain ⟨_, -, hb1'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey'
-        obtain ⟨_, -, hb2'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1'
-        obtain ⟨_, -, hb3'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb2'
-        have := Option.some.inj (Result.ok_injective hb3')
-        rw [← this] at hk1
-        simp only [certcheck_mach.path_check.B_PRIM, certcheck_mach.path_check.B_CALL_BIF] at hk1
-        exact absurd hk1 (by decide)
-      · obtain rfl := Option.some.inj (hins0.symm.trans hins)
-        unfold certcheck_mach.path_check.barrier_key at hkey'
-        obtain ⟨_, -, hb1'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey'
-        obtain ⟨_, -, hb2'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1'
-        obtain ⟨_, -, hb3'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb2'
-        obtain ⟨_, -, hb4'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb3'
-        split at hb4'
-        · obtain ⟨_, -, hb5'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb4'
-          have := Option.some.inj (Result.ok_injective hb5')
-          rw [← this] at hk1
-          simp only [certcheck_mach.path_check.B_PRIM, certcheck_mach.path_check.B_CALL_APPLY] at hk1
-          exact absurd hk1 (by decide)
-        · have := Option.some.inj (Result.ok_injective hb4')
-          rw [← this] at hk1
-          simp only [certcheck_mach.path_check.B_PRIM, certcheck_mach.path_check.B_CALL_APPLY] at hk1
-          exact absurd hk1 (by decide)
+      unfold certcheck_mach.path_check.barrier_key at hkey'
+      obtain ⟨_, -, hb1'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey'
+      obtain ⟨_, -, hb2'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1'
+      obtain ⟨_, -, hb3'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb2'
+      have := Option.some.inj (Result.ok_injective hb3')
+      rw [← this] at hk1
+      simp only [certcheck_mach.path_check.B_PRIM, certcheck_mach.path_check.B_CALL_BIF] at hk1
+      exact absurd hk1 (by decide)
     · exact absurd (Result.ok_injective his') (by decide)
   obtain ⟨z', t', a', hstep, hl, -⟩ := id h
   obtain ⟨-, -, -, -, -, frv⟩ := raisedAt_step hstep hl
