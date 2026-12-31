@@ -118,7 +118,6 @@ impl Snapshot {
 
     fn from_entries(seed: u64, entries: Vec<SnapshotEntry>) -> Self {
         let len = entries.len();
-        crate::scope::pass_wide(len);
         if len == 0 {
             return Self {
                 seed,
@@ -552,7 +551,6 @@ pub fn info() -> (usize, usize) {
 pub(crate) fn get_all_for_process(p: &mut Process) -> Vec<(Eterm, Eterm)> {
     let can_borrow = p.started && !p.is_rust_native();
     read(p.scope, |snapshot| {
-        crate::scope::pass_wide(snapshot.slots.len());
         let mut borrowed = false;
         let mut entries = Vec::new();
         for entry in snapshot.entries() {

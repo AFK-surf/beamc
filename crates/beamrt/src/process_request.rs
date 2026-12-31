@@ -511,12 +511,11 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
             })
         }
         "messages" => {
-            if !pass_wide(process.mbox.len()) {
-                return None;
-            }
-            let messages: Vec<_> = process.mbox.terms().collect();
-            let copies: Vec<_> = messages
-                .into_iter()
+            let copies: Vec<_> = process
+                .mbox
+                .terms()
+                // Those of others are for their senders to pay, but not the copies.
+                .take_while(|_| !current().is_ending())
                 .map(|message| heap::copy_term(message, out))
                 .collect();
             heap::make_list(out, &copies)
@@ -531,9 +530,6 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
                 .chain(process.heap.old_mso.iter())
                 .copied()
                 .collect();
-            if !pass_wide(objs.len()) {
-                return None;
-            }
             // The number is where the binary is.
             let named = current().sees_addresses();
             let mut items = Vec::with_capacity(objs.len());
@@ -578,9 +574,6 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
         }
         "message_queue_data" => process.mbox.data().atom(),
         "links" => {
-            if !pass_wide(process.links.len()) {
-                return None;
-            }
             let links: Vec<_> = process
                 .links
                 .iter()

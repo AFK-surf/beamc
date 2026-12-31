@@ -300,9 +300,6 @@ impl RcBinary {
             unsafe { core::ptr::copy_nonoverlapping(v.as_ptr(), (*rc).data(), v.len()) };
             return rc;
         }
-        if v.len() > scope::WIDE_BYTES {
-            scope::pass_bytes(v.len());
-        }
         LIVE_RC_BINARIES.add(1);
         let mut v = std::mem::ManuallyDrop::new(v);
         let rc = Box::new(RcBinary {
@@ -440,9 +437,6 @@ impl RcBinary {
                 }
                 (raw, INLINE_SLAB_CAPS[class], Self::destroy_pooled)
             } else {
-                if len > scope::WIDE_BYTES {
-                    scope::pass_bytes(len);
-                }
                 let total = header_size.checked_add(len)?;
                 let layout =
                     std::alloc::Layout::from_size_align(total, align_of::<RcBinary>()).ok()?;
@@ -903,7 +897,11 @@ pub(crate) fn iolist_bytes(term: Eterm) -> Option<(&'static [u8], u32)> {
 #[inline]
 pub(crate) fn borrow_or_pack(t: Eterm) -> std::borrow::Cow<'static, [u8]> {
     match as_bytes(t) {
-        Some(bytes) => std::borrow::Cow::Borrowed(bytes),
+        Some(bytes) => {
+            // Whoever asks for them reads them.
+            let refused = bytes.len() > scope::LONG_BYTES && !scope::pass_bytes(bytes.len());
+            std::borrow::Cow::Borrowed(if refused { &[] } else { bytes })
+        }
         None => std::borrow::Cow::Owned(to_bytes(t)),
     }
 }
@@ -1008,7 +1006,7 @@ pub fn read_bits(base: *const u8, off: u64, n: u32) -> u64 {
 /// the scope has no room for them, which ends it.
 pub fn to_bytes(t: Eterm) -> Vec<u8> {
     if let Some(s) = as_bytes(t) {
-        if s.len() > scope::WIDE_BYTES && !(scope::has_room(s.len()) && scope::pass_bytes(s.len())) {
+        if s.len() > scope::WIDE_BYTES && !scope::has_room(s.len()) {
             return Vec::new();
         }
         return s.to_vec();
@@ -1031,6 +1029,21 @@ pub fn to_bytes(t: Eterm) -> Vec<u8> {
     out
 }
 
+/// The order of the bytes of two binaries: of no meaning, as in all that follow, if the scope ends.
+#[inline]
+pub(crate) fn cmp_bytes(a: &[u8], b: &[u8]) -> Ordering {
+    let n = a.len().min(b.len());
+    if n > scope::LONG_BYTES && !scope::pass_bytes(n) {
+        return Ordering::Equal;
+    }
+    a.cmp(b)
+}
+
+#[inline]
+pub(crate) fn eq_bytes(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && (a.len() <= scope::LONG_BYTES || scope::pass_bytes(a.len())) && a == b
+}
+
 pub fn cmp_bitstrings(a: Eterm, b: Eterm) -> Ordering {
     let (ba, oa, sa) = parts(a);
     let (bb, ob, sb) = parts(b);
@@ -1039,13 +1052,10 @@ pub fn cmp_bitstrings(a: Eterm, b: Eterm) -> Ordering {
         let na = (sa / 8) as usize;
         let nb = (sb / 8) as usize;
         let n = na.min(nb);
-        if n > scope::LONG_BYTES && !scope::pass_bytes(n) {
-            return Ordering::Equal;
-        }
         if n > 0 {
             let xa = unsafe { core::slice::from_raw_parts(ba.add((oa / 8) as usize), n) };
             let xb = unsafe { core::slice::from_raw_parts(bb.add((ob / 8) as usize), n) };
-            let o = xa.cmp(xb);
+            let o = cmp_bytes(xa, xb);
             if o != Ordering::Equal {
                 return o;
             }
@@ -1072,11 +1082,7 @@ pub fn cmp_bitstrings(a: Eterm, b: Eterm) -> Ordering {
 #[inline]
 pub(crate) fn eq_bitstrings(a: Eterm, b: Eterm) -> bool {
     match (as_bytes(a), as_bytes(b)) {
-        (Some(a), Some(b)) => {
-            a.len() == b.len()
-                && (a.len() <= scope::LONG_BYTES || scope::pass_bytes(a.len()))
-                && a == b
-        }
+        (Some(a), Some(b)) => eq_bytes(a, b),
         _ => cmp_bitstrings(a, b) == Ordering::Equal,
     }
 }

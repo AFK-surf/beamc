@@ -211,11 +211,7 @@ fn float_result<A: TermAlloc + ?Sized>(a: &mut A, f: f64) -> BifResult {
     }
 }
 
-/// A copy of an integer, which counts by its length.
 fn int_of(t: Eterm) -> Result<Int, Exc> {
-    if t.is_bignum() && !crate::scope::pass_wide(t.payload().len()) {
-        return Err(Exc::system_limit());
-    }
     Int::from_term(t).ok_or_else(Exc::badarith)
 }
 
@@ -688,11 +684,11 @@ fn b_element(_: &mut Process, a: &[Eterm]) -> BifResult {
     }
     Ok(e[i - 1])
 }
-/// `system_limit` when neither the heap of `p` nor the scope has room for a tuple of `n` elements:
+/// `system_limit` when neither the heap `a` nor the scope has room for a tuple of `n` elements:
 /// it is made in one go, before the scope is looked at again.
-fn tuple_room(p: &Process, n: usize) -> Result<(), Exc> {
+pub(crate) fn tuple_room(a: &(impl TermAlloc + ?Sized), n: usize) -> Result<(), Exc> {
     let words = n + 1;
-    match words <= crate::scope::WIDE || words <= p.free_words() || crate::scope::has_room(8 * words) {
+    match words <= crate::scope::WIDE || words <= a.free_words() || crate::scope::has_room(8 * words) {
         true => Ok(()),
         false => Err(Exc::system_limit()),
     }
@@ -3609,7 +3605,7 @@ fn b_get_module_info(p: &mut Process, a: &[Eterm]) -> BifResult {
                 Some("native") => Eterm::FALSE,
                 // The functions of a loaded library: none before `erlang:load_nif/2` succeeds.
                 Some("nifs") => {
-                    let library = crate::atom::name(id).and_then(crate::nif::loaded_module);
+                    let library = crate::atom::name(id).filter(|_| p.scope.is_root()).and_then(crate::nif::loaded_module);
                     let nifs: Vec<_> = library
                         .iter()
                         .flat_map(|library| library.exports())

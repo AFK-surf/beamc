@@ -215,7 +215,7 @@ fn flat_key_index_by_value(keys: &[u64], k: Eterm) -> Option<usize> {
                 let Some(b) = crate::binary::as_bytes(term) else {
                     return term::eq_exact(term, k);
                 };
-                b.len() == k_len && read_prefix8(b) == k_prefix && (k_len <= 8 || b[8..] == kb[8..])
+                b.len() == k_len && read_prefix8(b) == k_prefix && (k_len <= 8 || crate::binary::eq_bytes(&b[8..], &kb[8..]))
             });
         }
     }
@@ -487,7 +487,6 @@ pub fn for_each(m: Eterm, f: &mut dyn FnMut(Eterm, Eterm)) {
 pub(crate) fn entries(m: Eterm) -> Vec<(Eterm, Eterm)> {
     let mut v = Vec::with_capacity(size(m));
     for_each(m, &mut |k, val| v.push((k, val)));
-    crate::scope::pass_wide(v.len());
     v
 }
 
@@ -573,7 +572,7 @@ fn cmp_flat_key(a: Eterm, b: Eterm) -> Ordering {
     }
     if a.is_bitstring() && b.is_bitstring() {
         if let (Some(ab), Some(bb)) = (crate::binary::as_bytes(a), crate::binary::as_bytes(b)) {
-            return ab.cmp(bb);
+            return crate::binary::cmp_bytes(ab, bb);
         }
     }
     term::cmp_exact(a, b)
@@ -750,7 +749,7 @@ struct BinKeyEntry {
 fn cmp_bin_tail(pairs: &[(Eterm, Eterm)], a_idx: u32, b_idx: u32) -> Ordering {
     let a = crate::binary::as_bytes(pairs[a_idx as usize].0).unwrap_or(&[]);
     let b = crate::binary::as_bytes(pairs[b_idx as usize].0).unwrap_or(&[]);
-    a[8..].cmp(&b[8..])
+    crate::binary::cmp_bytes(&a[8..], &b[8..])
 }
 
 #[cold]

@@ -31,7 +31,7 @@ pub fn fits(mag: &[u64]) -> bool {
 /// The integer of sign and magnitude, or `system_limit` when it has more than
 /// `BIG_ARITY_MAX` limbs.
 fn checked_bignum<A: TermAlloc + ?Sized>(a: &mut A, neg: bool, mag: &[u64]) -> BifResult {
-    if crate::scope::pass_wide(mag.len()) && fits(mag) {
+    if fits(mag) {
         Ok(heap::make_bignum(a, neg, mag))
     } else {
         Err(Exc::system_limit())
@@ -859,7 +859,7 @@ impl<'a> WasmMagnitude<'a> {
             // SAFETY: write initialized every limb in the reported prefix.
             let written =
                 unsafe { &*(&slot.limbs()[..len] as *const [MaybeUninit<u64>] as *const [u64]) };
-            if !crate::scope::pass_wide(len) || !fits(written) {
+            if !fits(written) {
                 // Dropping the unfinished slot leaves the heap unchanged.
                 return Err(Exc::system_limit());
             }
@@ -1141,6 +1141,10 @@ fn with_scratch<R>(f: impl FnOnce(&mut Scratch) -> R) -> R {
 /// `system_limit` past `BIG_ARITY_MAX` limbs.
 pub fn add_terms<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm, sub: bool) -> BifResult {
     let (xr, mut yr) = (int_ref(x)?, int_ref(y)?);
+    // The numbers, not what is made: it can be small, and the buffer for it is there already.
+    if !crate::scope::pass_wide(xr.mag().len().max(yr.mag().len())) {
+        return Err(Exc::system_limit());
+    }
     yr.neg ^= sub;
     #[cfg(target_arch = "wasm32")]
     {
@@ -1148,7 +1152,7 @@ pub fn add_terms<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm, sub: bool
         let (op, neg) = if xr.neg == yr.neg {
             (WasmMagnitude::Add(xa, ya), xr.neg)
         } else {
-            match cmp_mag_counted(xa, ya) {
+            match cmp_mag(xa, ya) {
                 Ordering::Equal => return Ok(Eterm::small(0)),
                 Ordering::Greater => (WasmMagnitude::Sub(xa, ya), xr.neg),
                 Ordering::Less => (WasmMagnitude::Sub(ya, xa), yr.neg),
@@ -1163,7 +1167,7 @@ pub fn add_terms<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm, sub: bool
             add_mag_into(&mut s.r, xa, ya);
             xr.neg
         } else {
-            match cmp_mag_counted(xa, ya) {
+            match cmp_mag(xa, ya) {
                 Ordering::Equal => return Ok(Eterm::small(0)),
                 Ordering::Greater => {
                     sub_mag_into(&mut s.r, xa, ya);
@@ -1230,10 +1234,6 @@ pub fn bitop_terms<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm, op: u8)
             _ => xi ^ yi,
         };
         return Ok(heap::make_int_i128(a, r));
-    }
-    let limbs = int_ref(x)?.mag().len().max(int_ref(y)?.mag().len());
-    if !crate::scope::pass_wide(limbs) {
-        return Err(Exc::system_limit());
     }
     let (Some(x), Some(y)) = (Int::from_term(x), Int::from_term(y)) else {
         return Err(Exc::badarith());
@@ -1310,7 +1310,7 @@ pub fn mul_terms<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifRes
         }
         return Ok(heap::make_bignum(a, neg, &buf[..xa.len() + ya.len()]));
     }
-    if !may_take(xa.len() * ya.len()) {
+    if !(crate::scope::pass_wide(xa.len().max(ya.len())) && may_take(xa.len() * ya.len())) {
         return Err(Exc::system_limit());
     }
     #[cfg(target_arch = "wasm32")]

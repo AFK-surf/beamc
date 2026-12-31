@@ -1626,7 +1626,8 @@ pub(crate) fn compiled_pattern(t: Eterm) -> Option<Arc<CompiledPattern>> {
 
 fn copy_pattern_bytes(term: Eterm) -> Result<Box<[u8]>, Exc> {
     let len = binary::exact_byte_len(term).ok_or_else(Exc::badarg)?;
-    if len == 0 {
+    // (A list can name the same binary many times.)
+    if len == 0 || !scope::has_room(len) {
         return Err(Exc::badarg());
     }
     if let Some(bytes) = binary::as_bytes(term) {

@@ -862,7 +862,6 @@ pub fn list_to_vec(mut t: Term) -> Option<Vec<Term>> {
         out.push(h);
         t = tl;
     }
-    crate::scope::pass_wide(out.len());
     (t == NIL).then_some(out)
 }
 

@@ -945,8 +945,13 @@ extern "C" fn grow_stack_impl(ctx: *mut ProcessCtx, need: u64) -> u64 {
     let used = (p.stack_hi() & !15).saturating_sub(limit);
     // Double the committed window while room remains, clamping to `avail` so `used > reserve/2`
     // can still commit the upper half of the virtual stack reservation instead of faulting early.
-    let doubled = used.checked_next_multiple_of(16).unwrap_or(avail);
+    // Where the scope has no room for that, it is by the frame only.
+    let doubled = if used <= crate::scope::room() { used.checked_next_multiple_of(16).unwrap_or(avail) } else { 0 };
     let grow = need_aligned.max(doubled).min(avail);
+    // Compiled code goes on with the reductions it has, whatever the account says afterwards.
+    if !crate::scope::has_room(grow) {
+        return stack_exhausted(p, Caller::Compiled);
+    }
     let new_limit = limit - grow;
     lower_stack_limit(p, new_limit);
     new_limit as u64

@@ -641,7 +641,6 @@ pub fn all_tables() -> Vec<Arc<Table>> {
     let scope = crate::scope::current();
     let r = scope.tables.read().unwrap_or_else(|e| e.into_inner());
     let mut v: Vec<Arc<Table>> = r.by_tid.values().cloned().collect();
-    crate::scope::pass_wide(v.len());
     v.sort_by_key(|t| t.tid);
     v
 }
@@ -1139,10 +1138,7 @@ impl Table {
         let removed = self.remove_objects(caller, key)?;
         Ok(removed
             .as_ref()
-            .map_or(Eterm::NIL, |v| {
-                crate::scope::pass_wide(v.as_slice().len());
-                copy_objects(v.as_slice(), out)
-            }))
+            .map_or(Eterm::NIL, |v| copy_objects(v.as_slice(), out)))
     }
 
     /// Remove the objects and attach their exclusively-owned `HeapFrag`s directly to `p`

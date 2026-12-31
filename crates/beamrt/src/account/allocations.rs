@@ -125,6 +125,8 @@ impl Account {
     pub(crate) fn allocated(&self, ptr: *mut u8, size: usize) {
         if !ptr.is_null() {
             self.change(|r| r.put(ptr.addr(), size));
+            // Whoever makes it goes on to fill it. (So do those of heap blocks and carriers.)
+            crate::scope::pass_wide(size / size_of::<u64>());
         }
     }
 

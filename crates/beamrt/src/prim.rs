@@ -1251,6 +1251,9 @@ fn update_record(p: &mut Process, mut rd: Rd, nargs: usize) -> u64 {
     if !t.is_tuple() || t.arity() != size {
         return err(p, Exc::badarg());
     }
+    if let Err(e) = crate::bif::tuple_room(p, size) {
+        return err(p, e);
+    }
     let r = heap::make_tuple(p, t.tuple_elems());
     let ptr = r.boxed_ptr();
     for k in 0..count {
@@ -1395,9 +1398,10 @@ fn dispatch(p: &mut Process, op: u32, mut rd: Rd, nargs: usize, branch_only: boo
             if !t.is_tuple() || idx >= t.arity() {
                 return err(p, Exc::badarg());
             }
-            let val = x(p, 1);
-            let r = heap::make_tuple(p, t.tuple_elems());
-            unsafe { *r.boxed_ptr().add(1 + idx) = val.0 };
+            if let Err(e) = crate::bif::tuple_room(p, t.arity()) {
+                return err(p, e);
+            }
+            let r = heap::copy_tuple_with(p, t, Some((idx, x(p, 1))), None);
             return ok1(p, r);
         }
         OP_GET_RECORD_FIELD => {
@@ -1663,6 +1667,16 @@ fn recv_timeout(p: &mut Process) {
 /// is always on the heap.
 const fn may_create_offheap_binary(op: u32) -> bool {
     beamc_core::ssa::prim_opcode_may_collect(op)
+}
+
+/// Replaces the first element of the tuple as `set_tuple_element` does, or `update_record`.
+#[cfg(test)]
+pub(crate) fn replace_first(p: &mut Process, op: u32, tuple: Eterm, value: Eterm) -> bool {
+    p.set_x(0, tuple);
+    p.set_x(1, value);
+    let fields = [tuple.arity() as u32, 0, 1, 0];
+    let fields = if op == OP_UPDATE_RECORD { &fields[..] } else { &fields[3..] };
+    dispatch(p, op, Rd { p: fields.as_ptr().cast(), off: 0 }, 2, false) == 1
 }
 
 extern "C" fn prim_impl(ctx: *mut ProcessCtx, desc: u64, nargs: u64) -> u64 {

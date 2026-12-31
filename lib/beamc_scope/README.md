@@ -5,7 +5,7 @@ an execution scope: it has a memory limit, reaches nothing that you do not hand 
 any moment. It needs [beamc](../../README.md); OTP has no counterpart.
 
 **Do not rely on a scope yet to contain hostile code.** That is what scopes are made for, but they are
-new, and audits have found ways out of their limits in every version up to `v2026.12.31`. Run code of
+new, and every audit so far has found ways out of their limits. Run code of
 people you do not trust in an operating system process of its own.
 
 ## Islands

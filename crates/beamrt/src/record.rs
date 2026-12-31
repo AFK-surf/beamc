@@ -211,14 +211,16 @@ pub fn update<A: TermAlloc + ?Sized>(
         return Err(RecordError::BadRecord);
     }
     // Each field is looked for from the first one on.
-    if !crate::scope::pass_wide(updates.len().saturating_mul(field_count(rec)) / 2) {
+    let words = rec.arity();
+    if !crate::scope::pass_wide(updates.len().saturating_mul(field_count(rec)) / 2)
+        || crate::bif::tuple_room(a, words).is_err()
+    {
         return Ok(rec);
     }
     let mut idx = Vec::with_capacity(updates.len());
     for (f, _) in updates {
         idx.push(field_index(rec, *f).ok_or(RecordError::BadField(*f))?);
     }
-    let words = rec.arity();
     let nf = field_count(rec);
     let p = a.alloc_words(1 + words);
     unsafe {

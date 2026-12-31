@@ -568,10 +568,10 @@ unsafe fn release(scope: ScopeRef) {
 }
 
 /// The code for what processes of the current scope do otherwise than those of the root scope;
-/// `None` in the root scope.
+/// `None` in the root scope. Allocations ask for it, so it does not look the root scope up.
 #[inline]
 pub(crate) fn confined() -> Option<&'static Confined> {
-    current().confined
+    running()?.confined
 }
 
 thread_local! {

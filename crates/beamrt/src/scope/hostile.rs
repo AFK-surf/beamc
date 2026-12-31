@@ -319,9 +319,9 @@ fn call_on(h: &mut Proc, calls: &Calls, total: usize) {
         let answer = call(h, entry, &args);
         if let Ok(term) = &answer {
             calls.answered.fetch_add(1, Ordering::Relaxed);
-            // What ends early for want of room answers anything: nobody is left to read it.
+            // Also of one that ends early for want of room: the caller goes on with it until its turn ends.
             let broken = promise.as_mut().zip(given.as_ref()).and_then(|(promise, given)| promise.broken(given, *term));
-            if let Some(broken) = broken.filter(|_| !scope.is_ending()) {
+            if let Some(broken) = broken {
                 let last = calls.last.lock().unwrap();
                 calls.wrong.lock().unwrap().push(format!("{} (call {n}, of {last:?}) {broken}", calls.name));
             }
@@ -912,6 +912,7 @@ fn a_builtin_takes_no_more_than_there_is_room_for() {
 /// What is made in one go is not begun where there is no room for all of it.
 #[test]
 fn what_is_made_in_one_go_is_refused_before() {
+    use crate::scheduler::{spawn_rust, SpawnOpts};
     type Way = (&'static str, fn(&mut Proc));
     // Of 4.6 MB, not made in the scope.
     const NILS: &[Eterm] = &[Eterm::NIL; 600_000];
@@ -919,7 +920,7 @@ fn what_is_made_in_one_go_is_refused_before() {
     fn wide(h: &mut Proc) -> Eterm {
         h.tuple(NILS)
     }
-    let ways: [Way; 11] = [
+    let ways: [Way; 16] = [
         ("a copy", |h| {
             // It fits, but not besides what there is.
             let row = h.tuple(&NILS[..300]);
@@ -957,6 +958,20 @@ fn what_is_made_in_one_go_is_refused_before() {
             let term = wide(h);
             named(h, "erlang:setelement/3", &[Eterm::small(1), term, Eterm::NIL]);
         }),
+        ("set_tuple_element", |h| {
+            let term = wide(h);
+            crate::prim::replace_first(h.process(), beamc_core::encode::PRIM_TUPLE_SET_ELEMENT, term, Eterm::NIL);
+        }),
+        ("update_record", |h| {
+            let term = wide(h);
+            crate::prim::replace_first(h.process(), beamc_core::encode::PRIM_UPDATE_RECORD, term, Eterm::NIL);
+        }),
+        ("a native record", |h| {
+            let field = atom("lists");
+            let updates = crate::map::from_pairs(h.process(), &[(field, Eterm::OK)]);
+            let record = crate::record::make(h.process(), field, field, true, &vec![field; 280_000], &NILS[..280_000]);
+            named(h, "records:update/4", &[record, field, field, updates]);
+        }),
         ("append_element", |h| {
             let term = wide(h);
             named(h, "erlang:append_element/2", &[term, Eterm::NIL]);
@@ -968,15 +983,30 @@ fn what_is_made_in_one_go_is_refused_before() {
         ("make_tuple", |h| {
             named(h, "erlang:make_tuple/2", &[Eterm::small(2 << 20), Eterm::NIL]);
         }),
+        ("copies of a pattern", |h| {
+            let pattern = h.binary(&BYTES[..1000]);
+            let patterns = h.list(&[pattern; 20_000]);
+            named(h, "binary:compile_pattern/1", &[patterns]);
+        }),
         ("re:replace", |h| {
             let (text, other) = (h.binary(&[b'a'; 5 << 20]), h.binary(b"b"));
             named(h, "re:replace/4", &[text, other, other, Eterm::NIL]);
+        }),
+        ("the stack of compiled code", |h| {
+            let deep = |h: &mut Proc| loop {
+                unsafe { crate::exports::beamrt_grow_stack(h.process().ctx_ptr(), 8000) };
+            };
+            let opts = SpawnOpts { stack_reserve: 64 << 20, ..SpawnOpts::default() };
+            spawn_rust(deep, opts, Some(h.process()));
+            h.receive_any(None);
         }),
     ];
     let ends: Vec<_> = ways.into_iter().map(|(name, way)| (name, ends_after(8 * MB, way))).collect();
     println!("{ends:?}");
     // (In place of an object that is refused comes one as wide.)
     assert!(ends.iter().all(|(_, (end, most))| end == "memory_exceeded" && *most < 9 * MB as i64), "{ends:?}");
+    // The stack, which grows to twice its size at a time, can still be most of the memory.
+    assert!(ends.last().unwrap().1.1 > 7 * MB as i64, "{ends:?}");
     // The zeros in front of a number are not copied.
     let (end, most) = ends_after(8 * MB, |h| {
         let zeros = h.binary(&[0; 5 << 20]);
@@ -1435,6 +1465,69 @@ fn a_term_named_in_many_places_is_compared_and_hashed_as_often() {
         }
     });
     assert_eq!(outcome, "{returned,normal}");
+}
+
+/// What a builtin reads or makes at once counts, whatever becomes of it.
+#[test]
+fn what_is_read_or_made_at_once_is_work() {
+    const LONG: usize = 1 << 20;
+    let outcome = ends(256 * MB, |h| {
+        let [digits, same] = [(); 2].map(|()| h.binary(&vec![b'1'; LONG]));
+        let text = h.list(&vec![Eterm::small(97); LONG]);
+        let field = atom("lists");
+        let record = crate::record::make(h.process(), field, field, true, &vec![field; LONG / 8], &vec![Eterm::NIL; LONG / 8]);
+        let map = crate::map::from_pairs(h.process(), &[(digits, Eterm::NIL)]);
+        let mut power = vec![0; LONG / 32];
+        power.push(1);
+        let power = heap::make_bignum(h.process(), false, &power);
+        let next = heap::make_bignum(h.process(), true, &vec![u64::MAX; LONG / 32]);
+        // The words that each goes through at least.
+        for (name, args, words) in [
+            ("erlang:binary_to_float/1", vec![digits], LONG / 64),
+            ("erlang:binary_to_atom/2", vec![digits, atom("utf8")], LONG / 64),
+            ("erlang:binary_to_atom/2", vec![digits, atom("latin1")], LONG / 8),
+            ("erlang:list_to_atom/1", vec![text], LONG / 8),
+            ("records:get_field_names/1", vec![record], LONG / 8),
+            ("erlang:phash2/1", vec![record], LONG / 8),
+            ("erlang:map_get/2", vec![same, map], LONG / 64),
+            // Of the first, 1 is left.
+            ("erlang:+/2", vec![power, next], LONG / 32),
+            ("erlang:*/2", vec![power, Eterm::small(3)], LONG / 32),
+        ] {
+            // The second time, its buffers are there already.
+            for _ in 0..2 {
+                h.process().ctx.reds_left = 4000;
+                let _ = bif::call_entry(h.process(), builtin(name), &args);
+                h.process().trap = None;
+            }
+            assert!(h.process().ctx.reds_left < 4000 - (words / 64) as i64 * 9 / 10, "{name} {}", h.process().ctx.reds_left);
+        }
+        h.process().ctx.reds_left = 4000;
+    });
+    assert_eq!(outcome, "{returned,normal}");
+}
+
+/// Messages of others, which are not the scope's to pay, are not gone through beyond its limit either.
+#[test]
+fn a_list_of_messages_ends_with_the_scope() {
+    const MANY: usize = 200_000;
+    owner(|h| {
+        let entry = body(|h| {
+            while h.process().mbox.len() < MANY {
+                h.yield_now();
+                crate::scheduler::fetch_signals(h.process());
+            }
+            named(h, "erlang:process_info/2", &[h.pid(), atom("messages")]);
+            h.yield_now();
+        });
+        let (s, scope) = started(h, MB, entry, Eterm::NIL);
+        for _ in 0..MANY {
+            h.send(s.entry, Eterm::OK);
+        }
+        assert_eq!(super::runner::tests::outcome(h, &s, &scope), "memory_exceeded");
+        // Not the 7 MB of all of them.
+        assert!(scope.account().peak() < 4 * MB as i64, "{}", scope.account().peak());
+    });
 }
 
 /// What is gone through again for each item of a list or each field is counted each time.

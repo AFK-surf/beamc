@@ -269,7 +269,6 @@ impl ProcDict {
     }
 
     pub(crate) fn sorted_entries(&self) -> Vec<(Eterm, Eterm)> {
-        crate::scope::pass_wide(self.len);
         let mut entries = Vec::with_capacity(self.len);
         entries.extend(
             self.slots
