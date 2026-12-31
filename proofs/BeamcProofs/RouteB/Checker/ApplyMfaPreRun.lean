@@ -118,11 +118,12 @@ resolver's. -/
 theorem applyMfa_cases (hc : W.C ci j = some c) (ne : NoErr (W.C ci)) {k0 : U32} (hop : c.op = .CallRt .ApplyMfa k0) :
     TailRes W c ∨ ((∃ imm args roots ws,
         c.r = .Ok (.Step (.Barrier mach_verify.segprod.B_CALL_APPLY imm args roots) ws)) ∧
-      mach_verify.segprod.resolver_call_at c.pB W.mf c.pos = ok true) := by
+      (mach_verify.segprod.resolver_call_at c.pB W.mf c.pos = ok true ∨
+        mach_verify.segprod.resolver_handler_call_at c.pB W.mf c.pos = ok true)) := by
   rcases EventTgt.rt_answer hc ne (.inl ⟨.ApplyMfa, k0, hop, by nofun⟩) with ⟨kind, ws, hr⟩ | ⟨hr, -⟩
   · have e := c.eq
     rw [hr, hop] at e
-    obtain ⟨hs, -, -, -, args, roots, eq⟩ := one_op_applyMfa_step e
+    obtain ⟨hs, -, -, imm, args, roots, eq⟩ := one_op_applyMfa_step e
     exact .inr ⟨⟨_, _, _, _, hr.trans (congrArg core.result.Result.Ok eq)⟩, hs⟩
   · exact .inl (EventTgt.tailRes_of hr (.inr (.inl ⟨_, hop⟩)))
 
@@ -137,7 +138,7 @@ theorem applyMfa_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (n
       c.pB.ri.args.val[3]? = some a3 ∧
       mach_verify.segprod.count_before W.mf c.pos a3 = ok (some k) ∧
       ApplyArgs c.pB c.sp c.arB ar1 k xs.val ∧ Grows ar1 W.arF ∧
-      a.kind = .Barrier op0 imm xs roots ∧ imm.val = [] ∧
+      a.kind = .Barrier op0 imm xs roots ∧ (imm.val = [] ∨ imm.val = [1#u64]) ∧
       ∃ (q : mach_verify.segprod.Prod) (r0 : U8) (rets : Slice U32) (ar2 ar3 : BeamcCore.Opt.ssa_sym.sym.Arena),
         q.ri = c.pB.ri ∧ c.pB.ri.rets.val[0]? = some r0 ∧ rets.val = [UScalar.cast .U32 r0] ∧
         mach_verify.segprod.call_clobbers q ar1 rets = ok (a.writes, ar2) ∧
@@ -153,16 +154,65 @@ theorem applyMfa_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (n
   swap
   · -- no tail call
     rw [hr, hop] at e
-    obtain ⟨-, hcall, hpA, -, -⟩ := one_op_applyMfa_step e
-    obtain ⟨a1, a2, a3, k, h1, h2, h3, hk, kx, -, -, w1, w2, xs, args, roots, r8, ara, arb, ar1, ar2, hw1, hw2,
-      hx, hargs, hr8, hcc, hcr, eq⟩ := BeamcProofs.RouteB.E2.apply_mfa_call_ok hcall
-    obtain ⟨hk', g, hw⟩ := GuardPreRun.kind_of_step I hc ha hr (by rw [hpA])
-    simp only [opt_verify.seg.StepKind.Barrier.injEq, true_and] at eq
-    obtain ⟨rfl, rfl, rfl⟩ := eq
-    exact ⟨_, a3, k, _, _, _, ar1, .inr ⟨rfl, _, hr⟩, h3, hk,
-      ⟨⟨a1, a2, w1, w2, ara, arb, xs, h1, h2, hw1, hw2, hx, hargs⟩, count16 kx⟩,
-      ((call_clobbers_grows hcc).trans (call_roots_grows hcr)).trans g, hk', by simp [alloc.vec.Vec.new],
-      c.pA, r8, _, ar2, c.arA, by rw [hpA], hr8, rfl, by rw [← hw]; exact hcc, hcr, g⟩
+    obtain ⟨hbr, -, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.one_op_applyMfa e
+    rcases hbr with ⟨-, -, h1⟩ | ⟨-, -, hcall, -, -⟩ | ⟨-, hcall, -, -⟩
+    · exact absurd rfl (BeamcProofs.CertCheck.SegprodLink.apply_mfa_tail_nst h1 _ _)
+    · -- handler call (`apply_handler_call`)
+      unfold mach_verify.segprod.apply_handler_call at hcall
+      obtain ⟨ia, hia, hcall⟩ := (bind_eq_ok _ _ _).mp hcall
+      obtain ⟨a3, ha3, hcall⟩ := (bind_eq_ok _ _ _).mp hcall
+      obtain ⟨ok, hk, hcall⟩ := (bind_eq_ok _ _ _).mp hcall
+      cases ok with
+      | none => cases Result.ok_injective hcall
+      | some k =>
+        dsimp only at hcall
+        split at hcall
+        · cases Result.ok_injective hcall
+        rename_i kx
+        obtain ⟨sp1, hsp1, hcall⟩ := (bind_eq_ok _ _ _).mp hcall
+        obtain ⟨q3, hq3, hcall⟩ := (bind_eq_ok _ _ _).mp hcall
+        obtain ⟨sp2, hsp2, hcall⟩ := (bind_eq_ok _ _ _).mp hcall
+        obtain ⟨sb, hsb, hcall⟩ := (bind_eq_ok _ _ _).mp hcall
+        split at hcall
+        · cases Result.ok_injective hcall
+        obtain ⟨⟨args, ar1⟩, haw, hcall⟩ := (bind_eq_ok _ _ _).mp hcall
+        have hia3 : ia.val = 3 := by
+          have : (2#usize : Usize).val = 2 := rfl
+          have hia' := congrArg (·.val) (Result.ok_injective hia)
+          omega
+        rw [hia3] at ha3
+        obtain ⟨a1, a2, w1, w2, xs, ara, arb, ha1, ha2, hw1, hw2, hx, hav⟩ :=
+          (BeamcProofs.RouteB.E2.apply_words_ok haw).1 rfl
+        obtain ⟨r8, hr8, hcall⟩ := (bind_eq_ok _ _ _).mp hcall
+        obtain ⟨r32, hr32, hcall⟩ := (bind_eq_ok _ _ _).mp hcall
+        obtain ⟨⟨ws, ar2⟩, hcc, hcall⟩ := (bind_eq_ok _ _ _).mp hcall
+        obtain ⟨⟨roots, ar3⟩, hcr, hcall⟩ := (bind_eq_ok _ _ _).mp hcall
+        obtain ⟨imm1, himm1, hcall⟩ := (bind_eq_ok _ _ _).mp hcall
+        obtain ⟨eq, hpA, harA⟩ := Prod.mk.inj (Result.ok_injective hcall)
+        have r32e : r32 = UScalar.cast .U32 r8 := by simpa [lift] using hr32.symm
+        subst r32e
+        have heq := opt_verify.seg.StepKind.Barrier.inj (core.result.Result.Ok.inj eq |> mach_verify.segprod.Op.Step.inj).1
+        obtain ⟨rfl, rfl, rfl⟩ := heq
+        obtain ⟨hk', g, hw⟩ := GuardPreRun.kind_of_step I hc ha hr (by rw [hpA])
+        have himmv : imm1.val = [1#u64] := by
+          unfold mach_verify.segprod.one at himm1
+          obtain ⟨v0, hv0, himm1⟩ := (bind_eq_ok _ _ _).mp himm1
+          simp [alloc.vec.Vec.new, alloc.vec.Vec.push] at himm1
+          simpa [Result.ok_injective himm1]
+        exact ⟨_, a3, k, _, _, _, ar1, .inr ⟨rfl, _, hr⟩, ha3, hk,
+          ⟨⟨a1, a2, w1, w2, ara, arb, xs, ha1, ha2, hw1, hw2, hx, hav⟩, count16 kx⟩,
+          ((call_clobbers_grows hcc).trans (call_roots_grows hcr)).trans (harA ▸ g), hk', .inr himmv,
+          c.pA, r8, _, ar2, c.arA, by rw [hpA], hr8, rfl, by rw [← hw]; exact hcc, by rw [← harA]; exact hcr, harA ▸ g⟩
+    · -- normal call (`apply_call`)
+      obtain ⟨a1, a2, a3, k, h1, h2, h3, hk, kx, hpA, -, w1, w2, xs, args, roots, r8, ara, arb, ar1, ar2, hw1, hw2,
+        hx, hargs, hr8, hcc, hcr, eq⟩ := BeamcProofs.RouteB.E2.apply_mfa_call_ok hcall
+      obtain ⟨hk', g, hw⟩ := GuardPreRun.kind_of_step I hc ha hr (by rw [hpA])
+      simp only [opt_verify.seg.StepKind.Barrier.injEq, true_and] at eq
+      obtain ⟨rfl, rfl, rfl⟩ := eq
+      exact ⟨_, a3, k, _, _, _, ar1, .inr ⟨rfl, _, hr⟩, h3, hk,
+        ⟨⟨a1, a2, w1, w2, ara, arb, xs, h1, h2, hw1, hw2, hx, hargs⟩, count16 kx⟩,
+        ((call_clobbers_grows hcc).trans (call_roots_grows hcr)).trans g, hk', .inl (by simp [alloc.vec.Vec.new]),
+        c.pA, r8, _, ar2, c.arA, by rw [hpA], hr8, rfl, by rw [← hw]; exact hcc, hcr, g⟩
   have hr := hT.1
   have hj := tl hT
   rw [hr, hop] at e
@@ -337,10 +387,61 @@ theorem applyMfa_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi 
       ⟨-, -, b, k, sb, dst, m, fn, bargs, vs, hlen_b, -, -, repr, rm0, rf0⟩
     · rcases isA with e | e
       · exact absurd (hbop.symm.trans (hopE.trans (e.trans tailApply_code))) (barrier_key_ne_tail r.hkey)
-      · obtain ⟨_, _, _, _, vm, vf, vs, -, hins, -, mem, ty, rd⟩ :=
-          r.callApply (hbop.symm.trans (hopE.trans (e.trans callApply_code))) S.edge.wf md
-            (BeamcProofs.SsaSym.Ext.safeFrom_now safe)
-        exact ⟨vm, vf, vs, reads.2.1 _ (by rw [hins]; intro _ _ _; nofun) mem ty rd⟩
+      · obtain ⟨dst, m, fn, us, fail, hins, -, hus⟩ :=
+          BeamcProofs.CertCheck.BifVals.key_callApply r.hkey (hbop.symm.trans (hopE.trans (e.trans callApply_code)))
+        have ns := BeamcProofs.SsaSym.Ext.safeFrom_now safe
+        have hstep : ∃ vm vf vs,
+            (Operand.read σ1.frame.regs (operand (P.X g).entry m) = some vm) ∧
+            (Operand.read σ1.frame.regs (operand (P.X g).entry fn) = some vf) ∧
+            ((us.val.map (operand (P.X g).entry)).mapM (Operand.read σ1.frame.regs) = some vs) ∧
+            (∀ u ∈ us.val, u ∈ BeamcProofs.SsaSym.Ext.symOperands ins) ∧
+            BeamcProofs.SsaSym.AllTy (P.X g).f (m :: fn :: us.val) .Term := by
+          cases fail with
+          | none =>
+            obtain ⟨_, _, _, _, vm, vf, vs, cr, -, -, mem, ty, rd⟩ :=
+              r.callApply (hbop.symm.trans (hopE.trans (e.trans callApply_code))) (by rw [hins]; nofun) S.edge.wf md ns
+            exact ⟨vm, vf, vs, cr.rm, cr.rf, cr.reads, fun u hu => by rw [hus] at mem; exact mem u (by simp [hu]), by rw [hus] at ty; exact ty⟩
+          | some eg =>
+            obtain ⟨blk, rws, hb', hbe, hcode⟩ := r.code
+            obtain rfl : sb = blk := Option.some.inj (r.hb.symm.trans hb')
+            obtain ⟨-, fwd, -⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockExt_rows hbe
+            obtain ⟨rw', hrw, lowered⟩ := fwd _ _ (hins ▸ r.hk)
+            have hst := BeamcProofs.SsaSym.Ext.step_at (runtime := (P.X g).runtime) (by rw [md, r.pc]; exact hcode _ rw' hrw)
+            rw [hst] at ns
+            unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt at lowered
+            rw [show BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge (.CallApply dst m fn us (some eg)) =
+              some (.CallApply dst m fn us none, eg) from rfl] at lowered
+            dsimp only at lowered
+            cases het : BeamcProofs.Opt.Extracted.CoreToFullSsa.exceptionTarget (P.X g).f (P.X g).base eg with
+            | none =>
+              rw [het] at lowered
+              simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.bifFailure] at lowered
+            | some hnd =>
+              rw [het] at lowered
+              have hrw_eq : rw' = .ext (.caughtCall
+                (.callApply (operand (P.X g).entry m) (operand (P.X g).entry fn)
+                  (us.val.map (operand (P.X g).entry)) (.keep (slot (P.X g).entry dst))) hnd) := by
+                simpa [BeamcProofs.Opt.Extracted.CoreToFullSsa.instr] using lowered.symm
+              rw [hrw_eq] at ns
+              unfold FullSsa.exec at ns
+              dsimp only [FullSsa.execExt] at ns
+              split at ns
+              · exact absurd rfl ns
+              · cases hm : (operand (P.X g).entry m).read σ1.frame.regs with
+                | none => simp [execTerm, hm, FullSsa.finishCaughtCall] at ns
+                | some vm =>
+                  cases hf : (operand (P.X g).entry fn).read σ1.frame.regs with
+                  | none => simp [execTerm, hm, hf, FullSsa.finishCaughtCall] at ns
+                  | some vf =>
+                    cases hr : (us.val.map (operand (P.X g).entry)).mapM (Operand.read σ1.frame.regs) with
+                    | none => simp [execTerm, hm, hf, hr, FullSsa.finishCaughtCall] at ns
+                    | some vs =>
+                      have ty := BeamcProofs.CertCheck.SameArgs.callApply_types S.edge.wf r.hb (hins ▸ r.hk)
+                      exact ⟨vm, vf, vs, rfl, rfl, rfl,
+                        fun u hu => by rw [hins]; simp [BeamcProofs.SsaSym.Ext.symOperands, hu], ty.2⟩
+        obtain ⟨vm, vf, vs, rm, rf, rd, mem, ty⟩ := hstep
+        exact ⟨vm, vf, vs, reads.2.1 _ (by rw [hins]; intro _ _ _; nofun)
+          (by rw [hus]; exact mem) (by rw [hus]; exact ty) (by rw [hus]; simp [List.mapM_cons, rm, rf, rd])⟩
     · exact absurd (hopE.symm.trans e) isA.ne_bif
     · exact ⟨vm, vf, vs, repr⟩
     · exfalso

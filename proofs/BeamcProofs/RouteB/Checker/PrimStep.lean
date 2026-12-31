@@ -590,6 +590,10 @@ theorem key_prim {ins : BeamcCore.Opt.ssa.SsaInstr}
   all_goals try exact absurd (Result.ok_injective h) (by simp)
   all_goals
     iterate 6 (try (rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
+  all_goals
+    try split at h
+  all_goals
+    iterate 6 (try (rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
     have e := Option.some.inj (Result.ok_injective h)
     subst e
     first

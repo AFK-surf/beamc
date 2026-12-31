@@ -822,13 +822,37 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
     obtain ⟨hs, -⟩ := A.bar
     exact ((F.table.inv ci hs).lp _ _ A.call).2
   have nfl : AtFail P (R.T.st k'.1) → ¬ LocalCheck P g cl.pos.val := by
-    rintro ⟨-, q, l, im, K, hq, -, -⟩
-    rw [fE] at K
-    have e : q.val = cl.pos.val := by
-      have h := pE.symm.trans hq
-      omega
-    rw [← e]
-    exact not_localCheck_of_checkAt K
+    rintro ⟨-, q, l, im, K | ⟨-, -, -, -, hcmp0, -, -⟩, hq, -, -⟩
+    · rw [fE] at K
+      have e : q.val = cl.pos.val := by
+        have h := pE.symm.trans hq
+        omega
+      rw [← e]
+      exact not_localCheck_of_checkAt K
+    · intro hlc
+      obtain ⟨q', -, hq', hoc, -, -⟩ := hlc
+      have e : q'.val = q.val := by
+        have h := pE.symm.trans hq
+        omega
+      obtain ⟨op1, -, -, h1, -, hc1, -, -⟩ := BeamcProofs.Top.CutCallProp.ownCheckAt_inv hoc
+      rw [BeamcProofs.Ssa.deref_val] at h1
+      rw [fE] at hcmp0
+      rw [e, hcmp0] at h1
+      cases h1
+      unfold BeamcCore.CertCheck.mach_verify.segprod.is_cmp_value at hc1
+      dsimp only at hc1
+      split at hc1
+      · obtain ⟨i1, hi1, hc1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hc1
+        obtain ⟨u1, hu1, hc1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hc1
+        have h0 : i1 = 0#i64 :=
+          (by simpa [lift] using hi1.symm : i1 = IScalar.cast .I64 0#i32).trans (by decide)
+        subst h0
+        have hu0 : u1 = 0#u64 :=
+          (by simpa [lift] using hu1.symm : u1 = IScalar.hcast .U64 0#i64).trans (by decide)
+        subst hu0
+        have := Result.ok_injective hc1
+        simp [BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE] at this
+      · cases Result.ok_injective hc1
   have named : n ≠ opt_verify.seg.NONE := by
     rcases (cs.run.rowRoots g cl.pos.val _ hcal (.inl coll)).1 with ⟨f', n', h, hn⟩ | ⟨_, _, h, -⟩ | ⟨_, _, h, -⟩
     · cases Option.some.inj (h.symm.trans hopP)
