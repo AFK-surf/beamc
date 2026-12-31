@@ -1963,34 +1963,32 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn a_long_conversion_takes_turns() {
-        let run = |h: &mut crate::process::Proc| {
-            let mut n = 1u64;
-            let mut number = |limbs: usize, neg: bool| {
-                let mag = (0..limbs).map(|_| { n = n.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(11).rotate_left(23); n | 1 });
-                Int { neg, mag: mag.collect() }
-            };
-            let sizes = [(300, 200, 100), (3000, 1, 5), (1, 900, 700), (2, 9000, 1), (400, 400, 1), (65_000, 1, 535), (65_000, 1, 536)];
-            for (i, (t, from, to)) in sizes.into_iter().flat_map(|size| [(false, size), (true, size)]).map(|(neg, (t, from, to))| {
-                (number(t, neg), number(from, false), number(to, false))
-            }).enumerate() {
-                assert!(Conversion::long(&t, &from, &to), "{i}");
-                let work = t.mag.len() * from.mag.len() + (t.mag.len() + from.mag.len()) * to.mag.len();
-                let once = convert(&t, &from, &to).ok().filter(|r| crate::bignum::fits(&r.mag));
-                let (mut slices, mut job) = (0, Conversion::new(t, from, to));
-                let answer = loop {
-                    slices += 1;
-                    h.process().ctx.reds_left = 5;
-                    match job.resume(h.process()) {
-                        Err(e) => assert!(e.is_trap()),
-                        Ok(answer) => break answer,
-                    }
-                    job = *crate::bif::take_trap(h.process(), crate::bif::BIF_CONVERT_TIME_UNIT).unwrap();
-                };
-                assert!(slices > 1 || work < 50_000, "{i}");
-                assert_eq!(answer.map(|t| Int::from_term(t).unwrap().mag), once.map(|r| r.mag), "{i}");
-                h.gc_if_needed();
-            }
+        // On the thread of the test: a scheduler would do nothing else until all of it is done.
+        let mut p = Process::new(990_401, crate::process::Entry::Rust(None), crate::process::MIN_HEAP_SIZE, crate::asm_ctx::alloc_stack(64 * 1024));
+        let mut n = 1u64;
+        let mut number = |limbs: usize, neg: bool| {
+            let mag = (0..limbs).map(|_| { n = n.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(11).rotate_left(23); n | 1 });
+            Int { neg, mag: mag.collect() }
         };
-        assert_eq!(scheduler::spawn_and_wait(run, Default::default()).term, Eterm::NORMAL);
+        let sizes = [(300, 200, 100), (3000, 1, 5), (1, 900, 700), (2, 9000, 1), (400, 400, 1), (65_000, 1, 535), (65_000, 1, 536)];
+        for (i, (t, from, to)) in sizes.into_iter().flat_map(|size| [(false, size), (true, size)]).map(|(neg, (t, from, to))| {
+            (number(t, neg), number(from, false), number(to, false))
+        }).enumerate() {
+            assert!(Conversion::long(&t, &from, &to), "{i}");
+            let work = t.mag.len() * from.mag.len() + (t.mag.len() + from.mag.len()) * to.mag.len();
+            let once = convert(&t, &from, &to).ok().filter(|r| crate::bignum::fits(&r.mag));
+            let (mut slices, mut job) = (0, Conversion::new(t, from, to));
+            let answer = loop {
+                slices += 1;
+                p.ctx.reds_left = 5;
+                match job.resume(&mut p) {
+                    Err(e) => assert!(e.is_trap()),
+                    Ok(answer) => break answer,
+                }
+                job = *crate::bif::take_trap(&mut p, crate::bif::BIF_CONVERT_TIME_UNIT).unwrap();
+            };
+            assert!(slices > 1 || work < 50_000, "{i}");
+            assert_eq!(answer.map(|t| Int::from_term(t).unwrap().mag), once.map(|r| r.mag), "{i}");
+        }
     }
 }
