@@ -1516,44 +1516,783 @@ def beam.etf.decode_etf
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
           beam.etf.EtfTerm (core.convert.FromSame CompileError) residual
 
-/-- [beamc_core::beam::inflate::MAXBITS]
+/-- [beamc_core::beam::inflate::inflate_err]:
     Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-@[global_simps, irreducible] def beam.inflate.MAXBITS : Std.Usize := 15#usize
+def beam.inflate.inflate_err (msg : Str) : Result CompileError := do
+  let s ← alloc.string.String.Insts.CoreConvertFromShared0Str.from msg
+  CompileError.new (toStr "beam_inflate") s
 
-/-- [beamc_core::beam::inflate::MAXLCODES]
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
+/-- [beamc_core::encode::verify::inflate::adler32]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop]
+def encode.verify.inflate.adler32_loop
+  (data : Slice Std.U8) (a : Std.U32) (s : Std.U32) (i : Std.Usize) :
+  Result (Std.U32 × Std.U32)
+  := do
+  let i1 := Slice.len data
+  if i < i1
+  then
+    let i2 ← Slice.index_usize data i
+    let i3 ← lift (core.convert.num.FromU32U8.from i2)
+    let i4 ← a + i3
+    let a1 ← i4 % 65521#u32
+    let i5 ← s + a1
+    let s1 ← i5 % 65521#u32
+    let i6 ← i + 1#usize
+    encode.verify.inflate.adler32_loop data a1 s1 i6
+  else ok (a, s)
+partial_fixpoint
+
+/-- [beamc_core::encode::verify::inflate::adler32]:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+def encode.verify.inflate.adler32 (data : Slice Std.U8) : Result Std.U32 := do
+  let (a, s) ← encode.verify.inflate.adler32_loop data 1#u32 0#u32 0#usize
+  let i ← s <<< 16#i32
+  ok (i ||| a)
+
+/-- [beamc_core::encode::verify::inflate::stored]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop]
+def encode.verify.inflate.stored_loop
+  (input : Slice Std.U8) (out : alloc.vec.Vec Std.U8) (start : Std.Usize)
+  (len : Std.Usize) (k : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  if k < len
+  then
+    let i ← start + 4#usize
+    let i1 ← i + k
+    let i2 ← Slice.index_usize input i1
+    let out1 ← alloc.vec.Vec.push out i2
+    let k1 ← k + 1#usize
+    encode.verify.inflate.stored_loop input out1 start len k1
+  else ok out
+partial_fixpoint
+
+/-- [beamc_core::encode::verify::inflate::stored]:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+def encode.verify.inflate.stored
+  (input : Slice Std.U8) (b : encode.verify.inflate.Bits)
+  (out : alloc.vec.Vec Std.U8) (max_out : Std.Usize) :
+  Result (Bool × encode.verify.inflate.Bits × (alloc.vec.Vec Std.U8))
+  := do
+  let start ← core.num.Usize.div_ceil b.pos 8#usize
+  let i ← start + 4#usize
+  let i1 := Slice.len input
+  if i > i1
+  then ok (false, b, out)
+  else
+    let i2 ← Slice.index_usize input start
+    let i3 ← lift (core.convert.num.FromUsizeU8.from i2)
+    let i4 ← start + 1#usize
+    let i5 ← Slice.index_usize input i4
+    let i6 ← lift (core.convert.num.FromUsizeU8.from i5)
+    let i7 ← i6 <<< 8#i32
+    let len ← lift (i3 ||| i7)
+    let i8 ← start + 2#usize
+    let i9 ← Slice.index_usize input i8
+    let i10 ← lift (core.convert.num.FromUsizeU8.from i9)
+    let i11 ← start + 3#usize
+    let i12 ← Slice.index_usize input i11
+    let i13 ← lift (core.convert.num.FromUsizeU8.from i12)
+    let i14 ← i13 <<< 8#i32
+    let nlen ← lift (i10 ||| i14)
+    let i15 ← lift (~~~ nlen)
+    let i16 ← lift (i15 &&& 65535#usize)
+    if len != i16
+    then ok (false, b, out)
+    else
+      let i17 ← i + len
+      let i18 := Slice.len input
+      if i17 > i18
+      then ok (false, b, out)
+      else
+        let i19 := alloc.vec.Vec.len out
+        let i20 ← i19 + len
+        if i20 > max_out
+        then ok (false, b, out)
+        else
+          let out1 ←
+            encode.verify.inflate.stored_loop input out start len 0#usize
+          let i21 ← start + 4#usize
+          let i22 ← i21 + len
+          let i23 ← i22 * 8#usize
+          ok (true, { b with pos := i23 }, out1)
+
+/-- [beamc_core::encode::verify::inflate::get_bits]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop]
+def encode.verify.inflate.get_bits_loop
+  (input : Slice Std.U8) (b : encode.verify.inflate.Bits) (n : Std.U32)
+  (v : Std.U32) (i : Std.U32) :
+  Result (Std.U32 × encode.verify.inflate.Bits)
+  := do
+  if i < n
+  then
+    if b.ok
+    then
+      let byte ← b.pos / 8#usize
+      let i1 := Slice.len input
+      let (i2, b1, v1) ←
+        if byte < i1
+        then
+          do
+          let i3 ← Slice.index_usize input byte
+          let i4 ← b.pos % 8#usize
+          let i5 ← i3 >>> i4
+          let bit ← lift (i5 &&& 1#u8)
+          let i6 ← lift (core.convert.num.FromU32U8.from bit)
+          let i7 ← i6 <<< i
+          let v2 ← lift (v ||| i7)
+          let i8 ← b.pos + 1#usize
+          ok (i8, b.ok, v2)
+        else ok (b.pos, false, v)
+      let i3 ← i + 1#u32
+      encode.verify.inflate.get_bits_loop input { b with pos := i2, ok := b1 }
+        n v1 i3
+    else ok (v, b)
+  else ok (v, b)
+partial_fixpoint
+
+/-- [beamc_core::encode::verify::inflate::get_bits]:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[reducible]
+def encode.verify.inflate.get_bits
+  (input : Slice Std.U8) (b : encode.verify.inflate.Bits) (n : Std.U32) :
+  Result (Std.U32 × encode.verify.inflate.Bits)
+  := do
+  encode.verify.inflate.get_bits_loop input b n 0#u32 0#u32
+
+/-- [beamc_core::encode::verify::inflate::decode]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop]
+def encode.verify.inflate.decode_loop
+  (input : Slice Std.U8) (b : encode.verify.inflate.Bits)
+  (h : encode.verify.inflate.Huffman) (code : Std.I32) (first : Std.I32)
+  (index : Std.I32) (len : Std.Usize) (found : Option Std.U16) :
+  Result (encode.verify.inflate.Bits × (Option Std.U16))
+  := do
+  if len < 16#usize
+  then
+    let b1 := core.option.Option.is_none found
+    if b1
+    then
+      if b.ok
+      then
+        let (i, b2) ← encode.verify.inflate.get_bits input b 1#u32
+        let i1 ← lift (UScalar.hcast .I32 i)
+        let code1 ← lift (code ||| i1)
+        let i2 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U16)
+            h.count len
+        let count ← lift (UScalar.hcast .I32 i2)
+        let i3 ← code1 - count
+        if i3 < first
+        then
+          let i4 ← code1 - first
+          let i5 ← index + i4
+          let «at» ← lift (IScalar.hcast .Usize i5)
+          let i6 := alloc.vec.Vec.len h.symbol
+          if «at» < i6
+          then
+            let i7 ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                Std.U16) h.symbol «at»
+            encode.verify.inflate.decode_loop input b2 h code1 first index len
+              (some i7)
+          else
+            encode.verify.inflate.decode_loop input { b2 with ok := false } h
+              code1 first index len found
+        else
+          let index1 ← index + count
+          let first1 ← first + count
+          let first2 ← first1 * 2#i32
+          let code2 ← code1 * 2#i32
+          let len1 ← len + 1#usize
+          encode.verify.inflate.decode_loop input b2 h code2 first2 index1 len1
+            found
+      else ok (b, found)
+    else ok (b, found)
+  else ok (b, found)
+partial_fixpoint
+
+/-- [beamc_core::encode::verify::inflate::decode]:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+def encode.verify.inflate.decode
+  (input : Slice Std.U8) (b : encode.verify.inflate.Bits)
+  (h : encode.verify.inflate.Huffman) :
+  Result ((Option Std.U16) × encode.verify.inflate.Bits)
+  := do
+  let (b1, found) ←
+    encode.verify.inflate.decode_loop input b h 0#i32 0#i32 0#i32 1#usize none
+  if b1.ok
+  then ok (found, b1)
+  else ok (none, b1)
+
+/-- [beamc_core::encode::verify::inflate::read_lengths]: loop 1:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop]
+def encode.verify.inflate.read_lengths_loop0_loop0
+  (lengths : alloc.vec.Vec Std.U8) («at» : Std.Usize) (ok1 : Bool)
+  (value : Std.U8) (rep : Std.Usize) (k : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U8) × Std.Usize)
+  := do
+  if ok1
+  then
+    if k < rep
+    then
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U8)
+          lengths «at»
+      let at1 ← «at» + 1#usize
+      let k1 ← k + 1#usize
+      let lengths1 := index_mut_back value
+      encode.verify.inflate.read_lengths_loop0_loop0 lengths1 at1 ok1 value rep
+        k1
+    else ok (lengths, «at»)
+  else ok (lengths, «at»)
+partial_fixpoint
+
+/-- [beamc_core::encode::verify::inflate::read_lengths]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop]
+def encode.verify.inflate.read_lengths_loop0
+  (input : Slice Std.U8) (b : encode.verify.inflate.Bits)
+  (lencode : encode.verify.inflate.Huffman) (lengths : alloc.vec.Vec Std.U8)
+  («at» : Std.Usize) (ok1 : Bool) :
+  Result (encode.verify.inflate.Bits × (alloc.vec.Vec Std.U8) × Bool)
+  := do
+  let i := alloc.vec.Vec.len lengths
+  if «at» < i
+  then
+    if ok1
+    then
+      let (o, b1) ← encode.verify.inflate.decode input b lencode
+      match o with
+      | none =>
+        encode.verify.inflate.read_lengths_loop0 input b1 lencode lengths
+          «at» false
+      | some sym =>
+        if sym < 16#u16
+        then
+          let (_, index_mut_back) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              Std.U8) lengths «at»
+          let i1 ← lift (UScalar.cast .U8 sym)
+          let at1 ← «at» + 1#usize
+          let lengths1 := index_mut_back i1
+          encode.verify.inflate.read_lengths_loop0 input b1 lencode lengths1
+            at1 ok1
+        else
+          let (b2, ok2, value, rep) ←
+            if sym = 16#u16
+            then
+              if «at» = 0#usize
+              then ok (b1, false, 0#u8, 0#usize)
+              else
+                do
+                let i1 ← «at» - 1#usize
+                let i2 ←
+                  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                    Std.U8) lengths i1
+                let (i3, b3) ← encode.verify.inflate.get_bits input b1 2#u32
+                let i4 ← lift (UScalar.cast .Usize i3)
+                let i5 ← 3#usize + i4
+                ok (b3, ok1, i2, i5)
+            else
+              do
+              let (b3, i1) ←
+                if sym = 17#u16
+                then
+                  do
+                  let (i2, b4) ←
+                    encode.verify.inflate.get_bits input b1 3#u32
+                  let i3 ← lift (UScalar.cast .Usize i2)
+                  let i4 ← 3#usize + i3
+                  ok (b4, i4)
+                else
+                  do
+                  let (i2, b4) ←
+                    encode.verify.inflate.get_bits input b1 7#u32
+                  let i3 ← lift (UScalar.cast .Usize i2)
+                  let i4 ← 11#usize + i3
+                  ok (b4, i4)
+              ok (b3, ok1, 0#u8, i1)
+          let i1 ← «at» + rep
+          let i2 := alloc.vec.Vec.len lengths
+          let ok3 ← if i1 > i2
+                      then ok false
+                      else ok ok2
+          let (lengths1, at1) ←
+            encode.verify.inflate.read_lengths_loop0_loop0 lengths «at» ok3
+              value rep 0#usize
+          encode.verify.inflate.read_lengths_loop0 input b2 lencode lengths1
+            at1 ok3
+    else ok (b, lengths, ok1)
+  else ok (b, lengths, ok1)
+partial_fixpoint
+
+/-- [beamc_core::encode::verify::inflate::read_lengths]:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+def encode.verify.inflate.read_lengths
+  (input : Slice Std.U8) (b : encode.verify.inflate.Bits)
+  (lencode : encode.verify.inflate.Huffman) (lengths : alloc.vec.Vec Std.U8) :
+  Result (Bool × encode.verify.inflate.Bits × (alloc.vec.Vec Std.U8))
+  := do
+  let (b1, lengths1, ok1) ←
+    encode.verify.inflate.read_lengths_loop0 input b lencode lengths 0#usize
+      true
+  if ok1
+  then ok (b1.ok, b1, lengths1)
+  else ok (false, b1, lengths1)
+
+/-- [beamc_core::encode::verify::inflate::CL_ORDER]
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
 @[global_simps, irreducible]
-def beam.inflate.MAXLCODES : Std.Usize := 288#usize
-
-/-- [beamc_core::beam::inflate::MAXDCODES]
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-@[global_simps, irreducible] def beam.inflate.MAXDCODES : Std.Usize := 30#usize
-
-/-- [beamc_core::beam::inflate::LBASE]
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-@[global_simps, irreducible]
-def beam.inflate.LBASE : Array Std.U16 29#usize :=
-  Array.make 29#usize [
-    3#u16, 4#u16, 5#u16, 6#u16, 7#u16, 8#u16, 9#u16, 10#u16, 11#u16, 13#u16,
-    15#u16, 17#u16, 19#u16, 23#u16, 27#u16, 31#u16, 35#u16, 43#u16, 51#u16,
-    59#u16, 67#u16, 83#u16, 99#u16, 115#u16, 131#u16, 163#u16, 195#u16,
-    227#u16, 258#u16
+def encode.verify.inflate.CL_ORDER : Array Std.U8 19#usize :=
+  Array.make 19#usize [
+    16#u8, 17#u8, 18#u8, 0#u8, 8#u8, 7#u8, 9#u8, 6#u8, 10#u8, 5#u8, 11#u8,
+    4#u8, 12#u8, 3#u8, 13#u8, 2#u8, 14#u8, 1#u8, 15#u8
     ]
 
-/-- [beamc_core::beam::inflate::LEXT]
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
+/-- [beamc_core::encode::verify::inflate::FIXED]
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[global_simps, irreducible] def encode.verify.inflate.FIXED : Std.U8 := 2#u8
+
+/-- [beamc_core::encode::verify::inflate::CODE_LENGTHS]
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
 @[global_simps, irreducible]
-def beam.inflate.LEXT : Array Std.U8 29#usize :=
-  Array.make 29#usize [
-    0#u8, 0#u8, 0#u8, 0#u8, 0#u8, 0#u8, 0#u8, 0#u8, 1#u8, 1#u8, 1#u8, 1#u8,
-    2#u8, 2#u8, 2#u8, 2#u8, 3#u8, 3#u8, 3#u8, 3#u8, 4#u8, 4#u8, 4#u8, 4#u8,
-    5#u8, 5#u8, 5#u8, 5#u8, 0#u8
+def encode.verify.inflate.CODE_LENGTHS : Std.U8 := 0#u8
+
+/-- [beamc_core::encode::verify::inflate::build]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop]
+def encode.verify.inflate.build_loop0
+  (lengths : Slice Std.U8) (count : alloc.vec.Vec Std.U16) (s : Std.Usize) :
+  Result (alloc.vec.Vec Std.U16)
+  := do
+  let i := Slice.len lengths
+  if s < i
+  then
+    let i1 ← Slice.index_usize lengths s
+    let l ← lift (UScalar.cast .Usize i1)
+    let count1 ←
+      if l < 16#usize
+      then
+        do
+        let (i2, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U16) count l
+        let i3 ← i2 + 1#u16
+        ok (index_mut_back i3)
+      else ok count
+    let s1 ← s + 1#usize
+    encode.verify.inflate.build_loop0 lengths count1 s1
+  else ok count
+partial_fixpoint
+
+/-- [beamc_core::encode::verify::inflate::build]: loop 1:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop]
+def encode.verify.inflate.build_loop1
+  (count : alloc.vec.Vec Std.U16) (ok1 : Bool) (left : Std.I32)
+  (max : Std.Usize) (len : Std.Usize) :
+  Result (Bool × Std.I32 × Std.Usize)
+  := do
+  if len < 16#usize
+  then
+    if ok1
+    then
+      let i ← left * 2#i32
+      let i1 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U16)
+          count len
+      let i2 ← lift (UScalar.hcast .I32 i1)
+      let left1 ← i - i2
+      let ok2 ← if left1 < 0#i32
+                  then ok false
+                  else ok ok1
+      let max1 ← if i1 != 0#u16
+                   then ok len
+                   else ok max
+      let len1 ← len + 1#usize
+      encode.verify.inflate.build_loop1 count ok2 left1 max1 len1
+    else ok (ok1, left, max)
+  else ok (ok1, left, max)
+partial_fixpoint
+
+/-- [beamc_core::encode::verify::inflate::build]: loop 2:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop]
+def encode.verify.inflate.build_loop2
+  (count : alloc.vec.Vec Std.U16) (len : Std.Usize)
+  (offs : alloc.vec.Vec Std.U16) :
+  Result (alloc.vec.Vec Std.U16)
+  := do
+  if len < 15#usize
+  then
+    let i ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U16) offs
+        len
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U16) count
+        len
+    let i2 ← i + i1
+    let i3 ← len + 1#usize
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U16)
+        offs i3
+    let offs1 := index_mut_back i2
+    encode.verify.inflate.build_loop2 count i3 offs1
+  else ok offs
+partial_fixpoint
+
+/-- [beamc_core::encode::verify::inflate::build]: loop 3:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop]
+def encode.verify.inflate.build_loop3
+  (lengths : Slice Std.U8) (s : Std.Usize) (offs : alloc.vec.Vec Std.U16)
+  (symbol : alloc.vec.Vec Std.U16) :
+  Result (alloc.vec.Vec Std.U16)
+  := do
+  let i := Slice.len lengths
+  if s < i
+  then
+    let i1 ← Slice.index_usize lengths s
+    let l ← lift (UScalar.cast .Usize i1)
+    let (offs1, symbol1) ←
+      if l != 0#usize
+      then
+        if l < 16#usize
+        then
+          do
+          let i2 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U16)
+              offs l
+          let «at» ← lift (UScalar.cast .Usize i2)
+          let i3 := alloc.vec.Vec.len symbol
+          let symbol2 ←
+            if «at» < i3
+            then
+              do
+              let (_, index_mut_back) ←
+                alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                  Std.U16) symbol «at»
+              let i4 ← lift (UScalar.cast .U16 s)
+              ok (index_mut_back i4)
+            else ok symbol
+          let (i4, index_mut_back) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              Std.U16) offs l
+          let i5 ← i4 + 1#u16
+          let offs2 := index_mut_back i5
+          ok (offs2, symbol2)
+        else ok (offs, symbol)
+      else ok (offs, symbol)
+    let s1 ← s + 1#usize
+    encode.verify.inflate.build_loop3 lengths s1 offs1 symbol1
+  else ok symbol
+partial_fixpoint
+
+/-- [beamc_core::encode::verify::inflate::build]:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+def encode.verify.inflate.build
+  (lengths : Slice Std.U8) (kind : Std.U8) :
+  Result (Option encode.verify.inflate.Huffman)
+  := do
+  let count ←
+    alloc.vec.Vec.resize core.clone.CloneU16 (alloc.vec.Vec.new Std.U16)
+      16#usize 0#u16
+  let count1 ← encode.verify.inflate.build_loop0 lengths count 0#usize
+  let (ok1, left, max) ←
+    encode.verify.inflate.build_loop1 count1 true 1#i32 0#usize 1#usize
+  let ok2 ←
+    if ok1
+    then
+      if left > 0#i32
+      then
+        if max != 0#usize
+        then
+          if kind != encode.verify.inflate.FIXED
+          then
+            if kind = encode.verify.inflate.CODE_LENGTHS
+            then ok false
+            else if max != 1#usize
+                 then ok false
+                 else ok ok1
+          else ok ok1
+        else ok ok1
+      else ok ok1
+    else ok ok1
+  let offs ← encode.verify.inflate.build_loop2 count1 1#usize count
+  let i := Slice.len lengths
+  let symbol ←
+    alloc.vec.Vec.resize core.clone.CloneU16 (alloc.vec.Vec.new Std.U16) i
+      0#u16
+  let symbol1 ← encode.verify.inflate.build_loop3 lengths 0#usize offs symbol
+  if ok2
+  then ok (some { count := count1, symbol := symbol1 })
+  else ok none
+
+/-- [beamc_core::encode::verify::inflate::LENS_OR_DISTS]
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[global_simps, irreducible]
+def encode.verify.inflate.LENS_OR_DISTS : Std.U8 := 1#u8
+
+/-- [beamc_core::encode::verify::inflate::dynamic_tables]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop]
+def encode.verify.inflate.dynamic_tables_loop0
+  (input : Slice Std.U8) (b : encode.verify.inflate.Bits) (ncode : Std.Usize)
+  (cl : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  Result (encode.verify.inflate.Bits × (alloc.vec.Vec Std.U8))
+  := do
+  if i < ncode
+  then
+    let (i1, b1) ← encode.verify.inflate.get_bits input b 3#u32
+    let i2 ← Array.index_usize encode.verify.inflate.CL_ORDER i
+    let i3 ← lift (UScalar.cast .Usize i2)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U8) cl
+        i3
+    let i4 ← lift (UScalar.cast .U8 i1)
+    let i5 ← i + 1#usize
+    let cl1 := index_mut_back i4
+    encode.verify.inflate.dynamic_tables_loop0 input b1 ncode cl1 i5
+  else ok (b, cl)
+partial_fixpoint
+
+/-- [beamc_core::encode::verify::inflate::dynamic_tables]: loop 1:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop]
+def encode.verify.inflate.dynamic_tables_loop1
+  (nlen : Std.Usize) (ndist : Std.Usize) (i : Std.Usize)
+  (lengths : alloc.vec.Vec Std.U8) (lit_l : alloc.vec.Vec Std.U8)
+  (dist_l : alloc.vec.Vec Std.U8) :
+  Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U8))
+  := do
+  let i1 ← nlen + ndist
+  if i < i1
+  then
+    let (lit_l1, dist_l1) ←
+      if i < nlen
+      then
+        do
+        let i2 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
+            lengths i
+        let lit_l2 ← alloc.vec.Vec.push lit_l i2
+        ok (lit_l2, dist_l)
+      else
+        do
+        let i2 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
+            lengths i
+        let dist_l2 ← alloc.vec.Vec.push dist_l i2
+        ok (lit_l, dist_l2)
+    let i2 ← i + 1#usize
+    encode.verify.inflate.dynamic_tables_loop1 nlen ndist i2 lengths lit_l1
+      dist_l1
+  else ok (lit_l, dist_l)
+partial_fixpoint
+
+/-- [beamc_core::encode::verify::inflate::dynamic_tables]:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+def encode.verify.inflate.dynamic_tables
+  (input : Slice Std.U8) (b : encode.verify.inflate.Bits) :
+  Result ((Option (encode.verify.inflate.Huffman ×
+    encode.verify.inflate.Huffman)) × encode.verify.inflate.Bits)
+  := do
+  let (i, b1) ← encode.verify.inflate.get_bits input b 5#u32
+  let i1 ← lift (UScalar.cast .Usize i)
+  let nlen ← i1 + 257#usize
+  let (i2, b2) ← encode.verify.inflate.get_bits input b1 5#u32
+  let i3 ← lift (UScalar.cast .Usize i2)
+  let ndist ← i3 + 1#usize
+  let (i4, b3) ← encode.verify.inflate.get_bits input b2 4#u32
+  let i5 ← lift (UScalar.cast .Usize i4)
+  let ncode ← i5 + 4#usize
+  if b3.ok
+  then
+    if nlen > 286#usize
+    then ok (none, b3)
+    else
+      if ndist > 30#usize
+      then ok (none, b3)
+      else
+        let cl ←
+          alloc.vec.Vec.resize core.clone.CloneU8 (alloc.vec.Vec.new Std.U8)
+            19#usize 0#u8
+        let (b4, cl1) ←
+          encode.verify.inflate.dynamic_tables_loop0 input b3 ncode cl 0#usize
+        let s := alloc.vec.Vec.deref cl1
+        let o ←
+          encode.verify.inflate.build s encode.verify.inflate.CODE_LENGTHS
+        let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+        match cf with
+        | core.ops.control_flow.ControlFlow.Continue val =>
+          let i6 ← nlen + ndist
+          let lengths ←
+            alloc.vec.Vec.resize core.clone.CloneU8 (alloc.vec.Vec.new Std.U8)
+              i6 0#u8
+          let (ok1, b5, lengths1) ←
+            encode.verify.inflate.read_lengths input b4 val lengths
+          if ok1
+          then
+            let i7 ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                Std.U8) lengths1 256#usize
+            if i7 = 0#u8
+            then ok (none, b5)
+            else
+              let (lit_l, dist_l) ←
+                encode.verify.inflate.dynamic_tables_loop1 nlen ndist 0#usize
+                  lengths1 (alloc.vec.Vec.new Std.U8) (alloc.vec.Vec.new
+                  Std.U8)
+              let s1 := alloc.vec.Vec.deref lit_l
+              let o1 ←
+                encode.verify.inflate.build s1
+                  encode.verify.inflate.LENS_OR_DISTS
+              let s2 := alloc.vec.Vec.deref dist_l
+              let o2 ←
+                encode.verify.inflate.build s2
+                  encode.verify.inflate.LENS_OR_DISTS
+              match o1 with
+              | none => ok (none, b5)
+              | some a =>
+                match o2 with
+                | none => ok (none, b5)
+                | some c => ok (some (a, c), b5)
+          else ok (none, b5)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let o1 ←
+            core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+              (encode.verify.inflate.Huffman × encode.verify.inflate.Huffman)
+              residual
+          ok (o1, b4)
+  else ok (none, b3)
+
+/-- [beamc_core::encode::verify::inflate::fixed_tables]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop]
+def encode.verify.inflate.fixed_tables_loop0
+  (l : alloc.vec.Vec Std.U8) (s : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U8) × Std.Usize)
+  := do
+  if s < 256#usize
+  then
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U8) l
+        s
+    let s1 ← s + 1#usize
+    let l1 := index_mut_back 9#u8
+    encode.verify.inflate.fixed_tables_loop0 l1 s1
+  else ok (l, s)
+partial_fixpoint
+
+/-- [beamc_core::encode::verify::inflate::fixed_tables]: loop 1:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop]
+def encode.verify.inflate.fixed_tables_loop1
+  (l : alloc.vec.Vec Std.U8) (s : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  if s < 280#usize
+  then
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U8) l
+        s
+    let s1 ← s + 1#usize
+    let l1 := index_mut_back 7#u8
+    encode.verify.inflate.fixed_tables_loop1 l1 s1
+  else ok l
+partial_fixpoint
+
+/-- [beamc_core::encode::verify::inflate::fixed_tables]:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+def encode.verify.inflate.fixed_tables
+  :
+  Result (Option (encode.verify.inflate.Huffman ×
+    encode.verify.inflate.Huffman))
+  := do
+  let l ←
+    alloc.vec.Vec.resize core.clone.CloneU8 (alloc.vec.Vec.new Std.U8)
+      288#usize 8#u8
+  let (l1, s) ← encode.verify.inflate.fixed_tables_loop0 l 144#usize
+  let l2 ← encode.verify.inflate.fixed_tables_loop1 l1 s
+  let d ←
+    alloc.vec.Vec.resize core.clone.CloneU8 (alloc.vec.Vec.new Std.U8) 30#usize
+      5#u8
+  let s1 := alloc.vec.Vec.deref l2
+  let o ← encode.verify.inflate.build s1 encode.verify.inflate.FIXED
+  let s2 := alloc.vec.Vec.deref d
+  let o1 ← encode.verify.inflate.build s2 encode.verify.inflate.FIXED
+  match o with
+  | none => ok none
+  | some a => match o1 with
+              | none => ok none
+              | some c => ok (some (a, c))
+
+/-- [beamc_core::encode::verify::inflate::copy_back]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop]
+def encode.verify.inflate.copy_back_loop
+  (out : alloc.vec.Vec Std.U8) (dist : Std.Usize) (len : Std.Usize)
+  (k : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  if k < len
+  then
+    let i := alloc.vec.Vec.len out
+    let i1 ← i - dist
+    let byte ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) out i1
+    let out1 ← alloc.vec.Vec.push out byte
+    let k1 ← k + 1#usize
+    encode.verify.inflate.copy_back_loop out1 dist len k1
+  else ok out
+partial_fixpoint
+
+/-- [beamc_core::encode::verify::inflate::copy_back]:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+def encode.verify.inflate.copy_back
+  (out : alloc.vec.Vec Std.U8) (dist : Std.Usize) (len : Std.Usize)
+  (max_out : Std.Usize) (window : Std.Usize) :
+  Result (Bool × (alloc.vec.Vec Std.U8))
+  := do
+  if dist = 0#usize
+  then ok (false, out)
+  else
+    let i := alloc.vec.Vec.len out
+    if dist > i
+    then ok (false, out)
+    else
+      if dist > window
+      then ok (false, out)
+      else
+        let i1 := alloc.vec.Vec.len out
+        let i2 ← i1 + len
+        if i2 > max_out
+        then ok (false, out)
+        else
+          let out1 ←
+            encode.verify.inflate.copy_back_loop out dist len 0#usize
+          ok (true, out1)
+
+/-- [beamc_core::encode::verify::inflate::DIST_EXTRA]
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[global_simps, irreducible]
+def encode.verify.inflate.DIST_EXTRA : Array Std.U8 30#usize :=
+  Array.make 30#usize [
+    0#u8, 0#u8, 0#u8, 0#u8, 1#u8, 1#u8, 2#u8, 2#u8, 3#u8, 3#u8, 4#u8, 4#u8,
+    5#u8, 5#u8, 6#u8, 6#u8, 7#u8, 7#u8, 8#u8, 8#u8, 9#u8, 9#u8, 10#u8, 10#u8,
+    11#u8, 11#u8, 12#u8, 12#u8, 13#u8, 13#u8
     ]
 
-/-- [beamc_core::beam::inflate::DBASE]
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
+/-- [beamc_core::encode::verify::inflate::DIST_BASE]
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
 @[global_simps, irreducible]
-def beam.inflate.DBASE : Array Std.U16 30#usize :=
+def encode.verify.inflate.DIST_BASE : Array Std.U16 30#usize :=
   Array.make 30#usize [
     1#u16, 2#u16, 3#u16, 4#u16, 5#u16, 7#u16, 9#u16, 13#u16, 17#u16, 25#u16,
     33#u16, 49#u16, 65#u16, 97#u16, 129#u16, 193#u16, 257#u16, 385#u16,
@@ -1561,1306 +2300,276 @@ def beam.inflate.DBASE : Array Std.U16 30#usize :=
     6145#u16, 8193#u16, 12289#u16, 16385#u16, 24577#u16
     ]
 
-/-- [beamc_core::beam::inflate::DEXT]
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
+/-- [beamc_core::encode::verify::inflate::LEN_EXTRA]
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
 @[global_simps, irreducible]
-def beam.inflate.DEXT : Array Std.U8 30#usize :=
-  Array.make 30#usize [
-    0#u8, 0#u8, 0#u8, 0#u8, 1#u8, 1#u8, 2#u8, 2#u8, 3#u8, 3#u8, 4#u8, 4#u8,
-    5#u8, 5#u8, 6#u8, 6#u8, 7#u8, 7#u8, 8#u8, 8#u8, 9#u8, 9#u8, 10#u8, 10#u8,
-    11#u8, 11#u8, 12#u8, 12#u8, 13#u8, 13#u8
+def encode.verify.inflate.LEN_EXTRA : Array Std.U8 29#usize :=
+  Array.make 29#usize [
+    0#u8, 0#u8, 0#u8, 0#u8, 0#u8, 0#u8, 0#u8, 0#u8, 1#u8, 1#u8, 1#u8, 1#u8,
+    2#u8, 2#u8, 2#u8, 2#u8, 3#u8, 3#u8, 3#u8, 3#u8, 4#u8, 4#u8, 4#u8, 4#u8,
+    5#u8, 5#u8, 5#u8, 5#u8, 0#u8
     ]
 
-/-- [beamc_core::beam::inflate::CLEN_ORDER]
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
+/-- [beamc_core::encode::verify::inflate::LEN_BASE]
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
 @[global_simps, irreducible]
-def beam.inflate.CLEN_ORDER : Array Std.U8 19#usize :=
-  Array.make 19#usize [
-    16#u8, 17#u8, 18#u8, 0#u8, 8#u8, 7#u8, 9#u8, 6#u8, 10#u8, 5#u8, 11#u8,
-    4#u8, 12#u8, 3#u8, 13#u8, 2#u8, 14#u8, 1#u8, 15#u8
+def encode.verify.inflate.LEN_BASE : Array Std.U16 29#usize :=
+  Array.make 29#usize [
+    3#u16, 4#u16, 5#u16, 6#u16, 7#u16, 8#u16, 9#u16, 10#u16, 11#u16, 13#u16,
+    15#u16, 17#u16, 19#u16, 23#u16, 27#u16, 31#u16, 35#u16, 43#u16, 51#u16,
+    59#u16, 67#u16, 83#u16, 99#u16, 115#u16, 131#u16, 163#u16, 195#u16,
+    227#u16, 258#u16
     ]
 
-/-- [beamc_core::beam::inflate::inflate_err]:
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-def beam.inflate.inflate_err (msg : Str) : Result CompileError := do
-  let s ← alloc.string.String.Insts.CoreConvertFromShared0Str.from msg
-  CompileError.new (toStr "beam_inflate") s
-
-/-- [beamc_core::beam::inflate::{beamc_core::beam::inflate::BitReader<'a>}::bits]: loop 0:
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-@[rust_loop]
-def beam.inflate.BitReader.bits_loop
-  (s : Slice Std.U8) (i : Std.Usize) (i1 : Std.U32) (need : Std.U32)
-  (val : Std.U32) (short : Bool) :
-  Result (Std.Usize × Std.U32 × Std.U32 × Bool)
+/-- [beamc_core::encode::verify::inflate::length_distance]:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+def encode.verify.inflate.length_distance
+  (input : Slice Std.U8) (b : encode.verify.inflate.Bits)
+  (dist : encode.verify.inflate.Huffman) (sym : Std.U16)
+  (out : alloc.vec.Vec Std.U8) (max_out : Std.Usize) :
+  Result (Bool × encode.verify.inflate.Bits × (alloc.vec.Vec Std.U8))
   := do
-  if short
-  then ok (i, i1, val, short)
+  let i ← sym - 257#u16
+  let li ← lift (UScalar.cast .Usize i)
+  if li >= 29#usize
+  then ok (false, b, out)
   else
-    if i1 < need
-    then
-      let i2 := Slice.len s
-      if i >= i2
-      then beam.inflate.BitReader.bits_loop s i i1 need val true
-      else
-        let i3 ← Slice.index_usize s i
-        let i4 ← lift (UScalar.cast .U32 i3)
-        let i5 ← i4 <<< i1
-        let val1 ← lift (val ||| i5)
-        let i6 ← i + 1#usize
-        let i7 ← i1 + 8#u32
-        beam.inflate.BitReader.bits_loop s i6 i7 need val1 short
-    else ok (i, i1, val, short)
-partial_fixpoint
-
-/-- [beamc_core::beam::inflate::{beamc_core::beam::inflate::BitReader<'a>}::bits]:
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-def beam.inflate.BitReader.bits
-  (self : beam.inflate.BitReader) (need : Std.U32) :
-  Result ((core.result.Result Std.U32 CompileError) × beam.inflate.BitReader)
-  := do
-  let (i, i1, val, short) ←
-    beam.inflate.BitReader.bits_loop self.data self.pos self.bitcnt need
-      self.bitbuf false
-  if short
-  then
-    let ce ←
-      beam.inflate.inflate_err (toStr "unexpected end of deflate stream")
-    ok (core.result.Result.Err ce, { self with pos := i, bitcnt := i1 })
-  else
-    let mask ←
-      if need >= 32#u32
-      then ok 4294967295#u32
-      else do
-           let i2 ← 1#u32 <<< need
-           i2 - 1#u32
-    let next_buf ← if need >= 32#u32
-                     then ok 0#u32
-                     else val >>> need
-    let i2 ← i1 - need
-    let i3 ← lift (val &&& mask)
-    ok (core.result.Result.Ok i3,
-      { self with pos := i, bitbuf := next_buf, bitcnt := i2 })
-
-/-- [beamc_core::beam::inflate::{beamc_core::beam::inflate::BitReader<'a>}::align_to_byte]:
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-def beam.inflate.BitReader.align_to_byte
-  (self : beam.inflate.BitReader) : Result beam.inflate.BitReader := do
-  ok { self with bitbuf := 0#u32, bitcnt := 0#u32 }
-
-/-- [beamc_core::beam::inflate::{beamc_core::beam::inflate::Huffman}::new]:
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-def beam.inflate.Huffman.new : Result beam.inflate.Huffman := do
-  let a := Array.repeat 16#usize 0#u16
-  let a1 := Array.repeat 288#usize 0#u16
-  ok { count := a, symbol := a1 }
-
-/-- [beamc_core::beam::inflate::construct]: loop 0:
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-@[rust_loop]
-def beam.inflate.construct_loop0
-  (h : beam.inflate.Huffman) (len : Std.Usize) :
-  Result beam.inflate.Huffman
-  := do
-  if len <= beam.inflate.MAXBITS
-  then
-    let a ← Array.update h.count len 0#u16
-    let len1 ← len + 1#usize
-    beam.inflate.construct_loop0 { h with count := a } len1
-  else ok h
-partial_fixpoint
-
-/-- [beamc_core::beam::inflate::construct]: loop 1:
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-@[rust_loop]
-def beam.inflate.construct_loop1
-  (h : beam.inflate.Huffman) (lengths : Slice Std.U8) (n : Std.Usize)
-  (bad : Bool) (sym : Std.Usize) :
-  Result (beam.inflate.Huffman × Bool)
-  := do
-  if bad
-  then ok (h, bad)
-  else
-    if sym < n
-    then
-      let i ← Slice.index_usize lengths sym
-      let l ← lift (UScalar.cast .Usize i)
-      if l > beam.inflate.MAXBITS
-      then beam.inflate.construct_loop1 h lengths n true sym
-      else
-        let i1 ← Array.index_usize h.count l
-        let i2 ← i1 + 1#u16
-        let a ← Array.update h.count l i2
-        let sym1 ← sym + 1#usize
-        beam.inflate.construct_loop1 { h with count := a } lengths n bad sym1
-    else ok (h, bad)
-partial_fixpoint
-
-/-- [beamc_core::beam::inflate::construct]: loop 2:
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-@[rust_loop]
-def beam.inflate.construct_loop2
-  (a : Array Std.U16 16#usize) (len : Std.Usize) (bad : Bool) (left : Std.I32)
-  :
-  Result (Bool × Std.I32)
-  := do
-  if bad
-  then ok (bad, left)
-  else
-    if len <= beam.inflate.MAXBITS
-    then
-      let left1 ← left <<< 1#i32
-      let i ← Array.index_usize a len
-      let i1 ← lift (UScalar.hcast .I32 i)
-      let left2 ← left1 - i1
-      if left2 < 0#i32
-      then beam.inflate.construct_loop2 a len true left2
-      else
-        let len1 ← len + 1#usize
-        beam.inflate.construct_loop2 a len1 bad left2
-    else ok (bad, left)
-partial_fixpoint
-
-/-- [beamc_core::beam::inflate::construct]: loop 3:
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-@[rust_loop]
-def beam.inflate.construct_loop3
-  (a : Array Std.U16 16#usize) (len : Std.Usize)
-  (offs : Array Std.U16 16#usize) :
-  Result (Array Std.U16 16#usize)
-  := do
-  if len < beam.inflate.MAXBITS
-  then
-    let i ← Array.index_usize offs len
-    let i1 ← Array.index_usize a len
-    let i2 ← i + i1
-    let i3 ← len + 1#usize
-    let a1 ← Array.update offs i3 i2
-    beam.inflate.construct_loop3 a i3 a1
-  else ok offs
-partial_fixpoint
-
-/-- [beamc_core::beam::inflate::construct]: loop 4:
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-@[rust_loop]
-def beam.inflate.construct_loop4
-  (a : Array Std.U16 288#usize) (lengths : Slice Std.U8) (n : Std.Usize)
-  (sym : Std.Usize) (offs : Array Std.U16 16#usize) :
-  Result (Array Std.U16 288#usize)
-  := do
-  if sym < n
-  then
-    let i ← Slice.index_usize lengths sym
-    let l ← lift (UScalar.cast .Usize i)
-    let (a1, offs1) ←
-      if l != 0#usize
-      then
-        do
-        let i1 ← Array.index_usize offs l
-        let i2 ← lift (UScalar.cast .Usize i1)
-        let i3 ← lift (UScalar.cast .U16 sym)
-        let a2 ← Array.update a i2 i3
-        let i4 ← i1 + 1#u16
-        let a3 ← Array.update offs l i4
-        ok (a2, a3)
-      else ok (a, offs)
-    let sym1 ← sym + 1#usize
-    beam.inflate.construct_loop4 a1 lengths n sym1 offs1
-  else ok a
-partial_fixpoint
-
-/-- [beamc_core::beam::inflate::construct]:
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-def beam.inflate.construct
-  (h : beam.inflate.Huffman) (lengths : Slice Std.U8) (n : Std.Usize) :
-  Result ((core.result.Result Std.I32 CompileError) × beam.inflate.Huffman)
-  := do
-  let h1 ← beam.inflate.construct_loop0 h 0#usize
-  let (h2, bad) ← beam.inflate.construct_loop1 h1 lengths n false 0#usize
-  if bad
-  then
-    let ce ← beam.inflate.inflate_err (toStr "invalid code length")
-    ok (core.result.Result.Err ce, h2)
-  else
-    let i ← Array.index_usize h2.count 0#usize
-    let i1 ← lift (UScalar.cast .Usize i)
-    if i1 = n
-    then ok (core.result.Result.Ok 0#i32, h2)
-    else
-      let (bad1, left) ←
-        beam.inflate.construct_loop2 h2.count 1#usize bad 1#i32
-      if bad1
-      then
-        let ce ←
-          beam.inflate.inflate_err (toStr "over-subscribed huffman code")
-        ok (core.result.Result.Err ce, h2)
-      else
-        let offs := Array.repeat 16#usize 0#u16
-        let offs1 ← beam.inflate.construct_loop3 h2.count 1#usize offs
-        let a ←
-          beam.inflate.construct_loop4 h2.symbol lengths n 0#usize offs1
-        ok (core.result.Result.Ok left, { h2 with symbol := a })
-
-/-- [beamc_core::beam::inflate::decode_sym]: loop 0:
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-@[rust_loop]
-def beam.inflate.decode_sym_loop
-  (br : beam.inflate.BitReader) (h : beam.inflate.Huffman) (code : Std.I32)
-  (first : Std.I32) (index : Std.I32) (len : Std.Usize)
-  (result : Option Std.U16) (err : Option CompileError) (stop : Bool) :
-  Result ((Slice Std.U8) × Std.Usize × Std.U32 × Std.U32 × (Option Std.U16)
-    × (Option CompileError))
-  := do
-  if stop
-  then ok (br.data, br.pos, br.bitbuf, br.bitcnt, result, err)
-  else
-    if len <= beam.inflate.MAXBITS
-    then
-      let (r, br1) ← beam.inflate.BitReader.bits br 1#u32
-      match r with
-      | core.result.Result.Ok bit =>
-        let i ← lift (UScalar.hcast .I32 bit)
-        let code1 ← lift (code ||| i)
-        let i1 ← Array.index_usize h.count len
-        let count ← lift (UScalar.hcast .I32 i1)
-        let i2 ← code1 - count
-        if i2 < first
-        then
-          let i3 ← code1 - first
-          let i4 ← index + i3
-          let i5 ← lift (IScalar.hcast .Usize i4)
-          let i6 ← Array.index_usize h.symbol i5
-          beam.inflate.decode_sym_loop br1 h code1 first index len (some i6)
-            err true
-        else
-          let index1 ← index + count
-          let first1 ← first + count
-          let first2 ← first1 <<< 1#i32
-          let code2 ← code1 <<< 1#i32
-          let len1 ← len + 1#usize
-          beam.inflate.decode_sym_loop br1 h code2 first2 index1 len1 result
-            err stop
-      | core.result.Result.Err ce =>
-        beam.inflate.decode_sym_loop br1 h code first index len result (some
-          ce) true
-    else ok (br.data, br.pos, br.bitbuf, br.bitcnt, result, err)
-partial_fixpoint
-
-/-- [beamc_core::beam::inflate::decode_sym]:
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-def beam.inflate.decode_sym
-  (br : beam.inflate.BitReader) (h : beam.inflate.Huffman) :
-  Result ((core.result.Result Std.U16 CompileError) × beam.inflate.BitReader)
-  := do
-  let (s, i, i1, i2, result, err) ←
-    beam.inflate.decode_sym_loop br h 0#i32 0#i32 0#i32 1#usize none none false
-  match err with
-  | none =>
-    match result with
-    | none =>
-      let ce ← beam.inflate.inflate_err (toStr "invalid huffman code")
-      ok (core.result.Result.Err ce,
-        { data := s, pos := i, bitbuf := i1, bitcnt := i2 })
-    | some s1 =>
-      ok (core.result.Result.Ok s1,
-        { data := s, pos := i, bitbuf := i1, bitcnt := i2 })
-  | some ce =>
-    ok (core.result.Result.Err ce,
-      { data := s, pos := i, bitbuf := i1, bitcnt := i2 })
-
-/-- [beamc_core::beam::inflate::inflate_code]: loop 0:
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-@[rust_loop]
-def beam.inflate.inflate_code_loop
-  (br : beam.inflate.BitReader) (out : alloc.vec.Vec Std.U8) (len : Std.Usize)
-  (dist : Std.Usize) (k : Std.Usize) :
-  Result ((Slice Std.U8) × Std.Usize × Std.U32 × Std.U32 × (alloc.vec.Vec
-    Std.U8))
-  := do
-  if k < len
-  then
-    let i := alloc.vec.Vec.len out
-    let i1 ← i - dist
-    let b ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) out i1
-    let out1 ← alloc.vec.Vec.push out b
-    let k1 ← k + 1#usize
-    beam.inflate.inflate_code_loop br out1 len dist k1
-  else ok (br.data, br.pos, br.bitbuf, br.bitcnt, out)
-partial_fixpoint
-
-/-- [beamc_core::beam::inflate::inflate_code]:
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-def beam.inflate.inflate_code
-  (br : beam.inflate.BitReader) (out : alloc.vec.Vec Std.U8)
-  (limit : Std.Usize) (lencode : beam.inflate.Huffman)
-  (distcode : beam.inflate.Huffman) :
-  Result ((core.result.Result Bool CompileError) × beam.inflate.BitReader ×
-    (alloc.vec.Vec Std.U8))
-  := do
-  let (r, br1) ← beam.inflate.decode_sym br lencode
-  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-  match cf with
-  | core.ops.control_flow.ControlFlow.Continue val =>
-    let sym ← lift (UScalar.cast .Usize val)
-    if sym < 256#usize
-    then
-      let i := alloc.vec.Vec.len out
-      if i >= limit
-      then
-        let ce ←
-          beam.inflate.inflate_err (toStr
-            "inflated data exceeds declared size")
-        ok (core.result.Result.Err ce, br1, out)
-      else
-        let i1 ← lift (UScalar.cast .U8 sym)
-        let out1 ← alloc.vec.Vec.push out i1
-        ok (core.result.Result.Ok false, br1, out1)
-    else
-      if sym = 256#usize
-      then ok (core.result.Result.Ok true, br1, out)
-      else
-        let li ← sym - 257#usize
-        if li >= 29#usize
-        then
-          let ce ← beam.inflate.inflate_err (toStr "invalid length symbol")
-          ok (core.result.Result.Err ce, br1, out)
-        else
-          let i ← Array.index_usize beam.inflate.LBASE li
-          let i1 ← lift (UScalar.cast .Usize i)
-          let i2 ← Array.index_usize beam.inflate.LEXT li
-          let i3 ← lift (UScalar.cast .U32 i2)
-          let (r1, br2) ← beam.inflate.BitReader.bits br1 i3
-          let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-          match cf1 with
-          | core.ops.control_flow.ControlFlow.Continue val1 =>
-            let i4 ← lift (UScalar.cast .Usize val1)
-            let len ← i1 + i4
-            let (r2, br3) ← beam.inflate.decode_sym br2 distcode
-            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-            match cf2 with
-            | core.ops.control_flow.ControlFlow.Continue val2 =>
-              let ds ← lift (UScalar.cast .Usize val2)
-              if ds >= 30#usize
-              then
-                let ce ←
-                  beam.inflate.inflate_err (toStr "invalid distance symbol")
-                ok (core.result.Result.Err ce, br3, out)
-              else
-                let i5 ← Array.index_usize beam.inflate.DBASE ds
-                let i6 ← lift (UScalar.cast .Usize i5)
-                let i7 ← Array.index_usize beam.inflate.DEXT ds
-                let i8 ← lift (UScalar.cast .U32 i7)
-                let (r3, br4) ← beam.inflate.BitReader.bits br3 i8
-                let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-                match cf3 with
-                | core.ops.control_flow.ControlFlow.Continue val3 =>
-                  let i9 ← lift (UScalar.cast .Usize val3)
-                  let dist ← i6 + i9
-                  let i10 := alloc.vec.Vec.len out
-                  if dist > i10
-                  then
-                    let ce ←
-                      beam.inflate.inflate_err (toStr "distance too far back")
-                    ok (core.result.Result.Err ce, br4, out)
-                  else
-                    let i11 := alloc.vec.Vec.len out
-                    let i12 ← i11 + len
-                    if i12 > limit
-                    then
-                      let ce ←
-                        beam.inflate.inflate_err (toStr
-                          "inflated data exceeds declared size")
-                      ok (core.result.Result.Err ce, br4, out)
-                    else
-                      let (s, i13, i14, i15, out1) ←
-                        beam.inflate.inflate_code_loop br4 out len dist 0#usize
-                      ok (core.result.Result.Ok false,
-                        { data := s, pos := i13, bitbuf := i14, bitcnt := i15 },
-                        out1)
-                | core.ops.control_flow.ControlFlow.Break residual =>
-                  let r4 ←
-                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                      Bool (core.convert.FromSame CompileError) residual
-                  ok (r4, br4, out)
-            | core.ops.control_flow.ControlFlow.Break residual =>
-              let r3 ←
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                  Bool (core.convert.FromSame CompileError) residual
-              ok (r3, br3, out)
-          | core.ops.control_flow.ControlFlow.Break residual =>
-            let r2 ←
-              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                Bool (core.convert.FromSame CompileError) residual
-            ok (r2, br2, out)
-  | core.ops.control_flow.ControlFlow.Break residual =>
-    let r1 ←
-      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-        Bool (core.convert.FromSame CompileError) residual
-    ok (r1, br1, out)
-
-/-- [beamc_core::beam::inflate::inflate_codes]: loop 0:
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-@[rust_loop]
-def beam.inflate.inflate_codes_loop
-  (br : beam.inflate.BitReader) (out : alloc.vec.Vec Std.U8)
-  (limit : Std.Usize) (lencode : beam.inflate.Huffman)
-  (distcode : beam.inflate.Huffman) (err : Option CompileError) (done1 : Bool)
-  :
-  Result ((Slice Std.U8) × Std.Usize × Std.U32 × Std.U32 × (alloc.vec.Vec
-    Std.U8) × (Option CompileError))
-  := do
-  if done1
-  then ok (br.data, br.pos, br.bitbuf, br.bitcnt, out, err)
-  else
-    let (r, br1, out1) ←
-      beam.inflate.inflate_code br out limit lencode distcode
-    match r with
-    | core.result.Result.Ok «end» =>
-      beam.inflate.inflate_codes_loop br1 out1 limit lencode distcode err
-        «end»
-    | core.result.Result.Err ce =>
-      beam.inflate.inflate_codes_loop br1 out1 limit lencode distcode (some ce)
-        true
-partial_fixpoint
-
-/-- [beamc_core::beam::inflate::inflate_codes]:
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-def beam.inflate.inflate_codes
-  (br : beam.inflate.BitReader) (out : alloc.vec.Vec Std.U8)
-  (limit : Std.Usize) (lencode : beam.inflate.Huffman)
-  (distcode : beam.inflate.Huffman) :
-  Result ((core.result.Result Unit CompileError) × beam.inflate.BitReader ×
-    (alloc.vec.Vec Std.U8))
-  := do
-  let (s, i, i1, i2, out1, err) ←
-    beam.inflate.inflate_codes_loop br out limit lencode distcode none false
-  match err with
-  | none =>
-    ok (core.result.Result.Ok (),
-      { data := s, pos := i, bitbuf := i1, bitcnt := i2 }, out1)
-  | some ce =>
-    ok (core.result.Result.Err ce,
-      { data := s, pos := i, bitbuf := i1, bitcnt := i2 }, out1)
-
-/-- [beamc_core::beam::inflate::inflate_stored]: loop 0:
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-@[rust_loop]
-def beam.inflate.inflate_stored_loop
-  (s : Slice Std.U8) (i : Std.Usize) (out : alloc.vec.Vec Std.U8)
-  (len : Std.Usize) (k : Std.Usize) :
-  Result (alloc.vec.Vec Std.U8)
-  := do
-  if k < len
-  then
-    let i1 ← i + k
-    let i2 ← Slice.index_usize s i1
-    let out1 ← alloc.vec.Vec.push out i2
-    let k1 ← k + 1#usize
-    beam.inflate.inflate_stored_loop s i out1 len k1
-  else ok out
-partial_fixpoint
-
-/-- [beamc_core::beam::inflate::inflate_stored]:
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-def beam.inflate.inflate_stored
-  (br : beam.inflate.BitReader) (out : alloc.vec.Vec Std.U8)
-  (limit : Std.Usize) :
-  Result ((core.result.Result Unit CompileError) × beam.inflate.BitReader ×
-    (alloc.vec.Vec Std.U8))
-  := do
-  let br1 ← beam.inflate.BitReader.align_to_byte br
-  let i ← br1.pos + 4#usize
-  let i1 := Slice.len br1.data
-  if i > i1
-  then
-    let ce ← beam.inflate.inflate_err (toStr "truncated stored block header")
-    ok (core.result.Result.Err ce, br1, out)
-  else
-    let i2 ← Slice.index_usize br1.data br1.pos
-    let i3 ← lift (UScalar.cast .Usize i2)
-    let i4 ← br1.pos + 1#usize
-    let i5 ← Slice.index_usize br1.data i4
+    let i1 ← Array.index_usize encode.verify.inflate.LEN_BASE li
+    let i2 ← lift (UScalar.cast .Usize i1)
+    let i3 ← Array.index_usize encode.verify.inflate.LEN_EXTRA li
+    let i4 ← lift (core.convert.num.FromU32U8.from i3)
+    let (i5, b1) ← encode.verify.inflate.get_bits input b i4
     let i6 ← lift (UScalar.cast .Usize i5)
-    let i7 ← i6 <<< 8#i32
-    let len ← lift (i3 ||| i7)
-    let i8 ← br1.pos + 2#usize
-    let i9 ← Slice.index_usize br1.data i8
-    let i10 ← lift (UScalar.cast .Usize i9)
-    let i11 ← br1.pos + 3#usize
-    let i12 ← Slice.index_usize br1.data i11
-    let i13 ← lift (UScalar.cast .Usize i12)
-    let i14 ← i13 <<< 8#i32
-    let nlen ← lift (i10 ||| i14)
-    let i15 ← lift (~~~ nlen)
-    let i16 ← lift (i15 &&& 65535#usize)
-    if len != i16
-    then
-      let ce ←
-        beam.inflate.inflate_err (toStr "stored block length mismatch")
-      ok (core.result.Result.Err ce, br1, out)
+    let len ← i2 + i6
+    let (o, b2) ← encode.verify.inflate.decode input b1 dist
+    match o with
+    | none => ok (false, b2, out)
+    | some ds =>
+      let di ← lift (UScalar.cast .Usize ds)
+      if di >= 30#usize
+      then ok (false, b2, out)
+      else
+        let i7 ← Array.index_usize encode.verify.inflate.DIST_BASE di
+        let i8 ← lift (UScalar.cast .Usize i7)
+        let i9 ← Array.index_usize encode.verify.inflate.DIST_EXTRA di
+        let i10 ← lift (core.convert.num.FromU32U8.from i9)
+        let (i11, b3) ← encode.verify.inflate.get_bits input b2 i10
+        let i12 ← lift (UScalar.cast .Usize i11)
+        let d ← i8 + i12
+        if b3.ok
+        then
+          let (b4, out1) ←
+            encode.verify.inflate.copy_back out d len max_out b3.window
+          ok (b4, b3, out1)
+        else ok (false, b3, out)
+
+/-- [beamc_core::encode::verify::inflate::codes]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop]
+def encode.verify.inflate.codes_loop
+  (input : Slice Std.U8) (b : encode.verify.inflate.Bits)
+  (lit : encode.verify.inflate.Huffman) (dist : encode.verify.inflate.Huffman)
+  (out : alloc.vec.Vec Std.U8) (max_out : Std.Usize) (ok1 : Bool)
+  (done1 : Bool) :
+  Result (Bool × encode.verify.inflate.Bits × (alloc.vec.Vec Std.U8))
+  := do
+  if ok1
+  then
+    if done1
+    then ok (ok1, b, out)
     else
-      let i17 ← i + len
-      let i18 := Slice.len br1.data
-      if i17 > i18
-      then
-        let ce ← beam.inflate.inflate_err (toStr "truncated stored block")
-        ok (core.result.Result.Err ce, { br1 with pos := i }, out)
-      else
-        let i19 := alloc.vec.Vec.len out
-        let i20 ← i19 + len
-        if i20 > limit
+      let (o, b1) ← encode.verify.inflate.decode input b lit
+      match o with
+      | none =>
+        encode.verify.inflate.codes_loop input b1 lit dist out max_out false
+          done1
+      | some sym =>
+        if sym < 256#u16
         then
-          let ce ←
-            beam.inflate.inflate_err (toStr
-              "inflated data exceeds declared size")
-          ok (core.result.Result.Err ce, { br1 with pos := i }, out)
-        else
-          let out1 ←
-            beam.inflate.inflate_stored_loop br1.data i out len 0#usize
-          let i21 ← i + len
-          ok (core.result.Result.Ok (), { br1 with pos := i21 }, out1)
-
-/-- [beamc_core::beam::inflate::inflate_fixed]: loop 0:
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-@[rust_loop]
-def beam.inflate.inflate_fixed_loop
-  (lengths : Array Std.U8 288#usize) (sym : Std.Usize) :
-  Result (Array Std.U8 288#usize)
-  := do
-  if sym < beam.inflate.MAXLCODES
-  then
-    let i ←
-      if sym < 144#usize
-      then ok 8#u8
-      else
-        if sym < 256#usize
-        then ok 9#u8
-        else if sym < 280#usize
-             then ok 7#u8
-             else ok 8#u8
-    let a ← Array.update lengths sym i
-    let sym1 ← sym + 1#usize
-    beam.inflate.inflate_fixed_loop a sym1
-  else ok lengths
-partial_fixpoint
-
-/-- [beamc_core::beam::inflate::inflate_fixed]:
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-def beam.inflate.inflate_fixed
-  (br : beam.inflate.BitReader) (out : alloc.vec.Vec Std.U8)
-  (limit : Std.Usize) :
-  Result ((core.result.Result Unit CompileError) × beam.inflate.BitReader ×
-    (alloc.vec.Vec Std.U8))
-  := do
-  let lengths := Array.repeat 288#usize 0#u8
-  let lengths1 ← beam.inflate.inflate_fixed_loop lengths 0#usize
-  let lencode ← beam.inflate.Huffman.new
-  let s ← lift (Array.to_slice lengths1)
-  let (r, lencode1) ← beam.inflate.construct lencode s beam.inflate.MAXLCODES
-  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-  match cf with
-  | core.ops.control_flow.ControlFlow.Continue _ =>
-    let dlens := Array.repeat 30#usize 5#u8
-    let s1 ← lift (Array.to_slice dlens)
-    let (r1, distcode) ←
-      beam.inflate.construct lencode s1 beam.inflate.MAXDCODES
-    let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-    match cf1 with
-    | core.ops.control_flow.ControlFlow.Continue _ =>
-      beam.inflate.inflate_codes br out limit lencode1 distcode
-    | core.ops.control_flow.ControlFlow.Break residual =>
-      let r2 ←
-        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-          Unit (core.convert.FromSame CompileError) residual
-      ok (r2, br, out)
-  | core.ops.control_flow.ControlFlow.Break residual =>
-    let r1 ←
-      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-        Unit (core.convert.FromSame CompileError) residual
-    ok (r1, br, out)
-
-/-- [beamc_core::beam::inflate::code_lengths_step]: loop 0:
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-@[rust_loop]
-def beam.inflate.code_lengths_step_loop0
-  (br : beam.inflate.BitReader) (lengths : alloc.vec.Vec Std.U8)
-  (fill : Std.U8) (rep : Std.Usize) (i : Std.Usize) (k : Std.Usize) :
-  Result ((Slice Std.U8) × Std.Usize × Std.U32 × Std.U32 × (alloc.vec.Vec
-    Std.U8) × Std.Usize)
-  := do
-  if k < rep
-  then
-    let (_, index_mut_back) ←
-      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U8)
-        lengths i
-    let i1 ← i + 1#usize
-    let k1 ← k + 1#usize
-    let lengths1 := index_mut_back fill
-    beam.inflate.code_lengths_step_loop0 br lengths1 fill rep i1 k1
-  else ok (br.data, br.pos, br.bitbuf, br.bitcnt, lengths, i)
-partial_fixpoint
-
-/-- [beamc_core::beam::inflate::code_lengths_step]: loop 1:
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-@[rust_loop]
-def beam.inflate.code_lengths_step_loop1
-  (br : beam.inflate.BitReader) (lengths : alloc.vec.Vec Std.U8)
-  (rep : Std.Usize) (i : Std.Usize) (k : Std.Usize) :
-  Result ((Slice Std.U8) × Std.Usize × Std.U32 × Std.U32 × (alloc.vec.Vec
-    Std.U8) × Std.Usize)
-  := do
-  if k < rep
-  then
-    let (_, index_mut_back) ←
-      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U8)
-        lengths i
-    let i1 ← i + 1#usize
-    let k1 ← k + 1#usize
-    let lengths1 := index_mut_back 0#u8
-    beam.inflate.code_lengths_step_loop1 br lengths1 rep i1 k1
-  else ok (br.data, br.pos, br.bitbuf, br.bitcnt, lengths, i)
-partial_fixpoint
-
-/-- [beamc_core::beam::inflate::code_lengths_step]: loop 2:
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-@[rust_loop]
-def beam.inflate.code_lengths_step_loop2
-  (br : beam.inflate.BitReader) (lengths : alloc.vec.Vec Std.U8)
-  (rep : Std.Usize) (i : Std.Usize) (k : Std.Usize) :
-  Result ((Slice Std.U8) × Std.Usize × Std.U32 × Std.U32 × (alloc.vec.Vec
-    Std.U8) × Std.Usize)
-  := do
-  if k < rep
-  then
-    let (_, index_mut_back) ←
-      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U8)
-        lengths i
-    let i1 ← i + 1#usize
-    let k1 ← k + 1#usize
-    let lengths1 := index_mut_back 0#u8
-    beam.inflate.code_lengths_step_loop2 br lengths1 rep i1 k1
-  else ok (br.data, br.pos, br.bitbuf, br.bitcnt, lengths, i)
-partial_fixpoint
-
-/-- [beamc_core::beam::inflate::code_lengths_step]:
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-def beam.inflate.code_lengths_step
-  (br : beam.inflate.BitReader) (lencode : beam.inflate.Huffman)
-  (lengths : alloc.vec.Vec Std.U8) (index : Std.Usize) (total : Std.Usize) :
-  Result ((core.result.Result Std.Usize CompileError) × beam.inflate.BitReader
-    × (alloc.vec.Vec Std.U8))
-  := do
-  let (r, br1) ← beam.inflate.decode_sym br lencode
-  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-  match cf with
-  | core.ops.control_flow.ControlFlow.Continue val =>
-    if val < 16#u16
-    then
-      let (_, index_mut_back) ←
-        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U8)
-          lengths index
-      let i ← lift (UScalar.cast .U8 val)
-      let i1 ← index + 1#usize
-      let lengths1 := index_mut_back i
-      ok (core.result.Result.Ok i1, br1, lengths1)
-    else
-      if val = 16#u16
-      then
-        if index = 0#usize
-        then
-          let ce ←
-            beam.inflate.inflate_err (toStr "repeat with no previous length")
-          ok (core.result.Result.Err ce, br1, lengths)
-        else
-          let i ← index - 1#usize
-          let fill ←
-            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
-              lengths i
-          let (r1, br2) ← beam.inflate.BitReader.bits br1 2#u32
-          let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-          match cf1 with
-          | core.ops.control_flow.ControlFlow.Continue val1 =>
-            let i1 ← lift (UScalar.cast .Usize val1)
-            let rep ← 3#usize + i1
-            let i2 ← index + rep
-            if i2 > total
-            then
-              let ce ←
-                beam.inflate.inflate_err (toStr "too many code lengths")
-              ok (core.result.Result.Err ce, br2, lengths)
-            else
-              let (s, i3, i4, i5, lengths1, i6) ←
-                beam.inflate.code_lengths_step_loop0 br2 lengths fill rep index
-                  0#usize
-              ok (core.result.Result.Ok i6,
-                { data := s, pos := i3, bitbuf := i4, bitcnt := i5 }, lengths1)
-          | core.ops.control_flow.ControlFlow.Break residual =>
-            let r2 ←
-              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                Std.Usize (core.convert.FromSame CompileError) residual
-            ok (r2, br2, lengths)
-      else
-        if val = 17#u16
-        then
-          let (r1, br2) ← beam.inflate.BitReader.bits br1 3#u32
-          let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-          match cf1 with
-          | core.ops.control_flow.ControlFlow.Continue val1 =>
-            let i ← lift (UScalar.cast .Usize val1)
-            let rep ← 3#usize + i
-            let i1 ← index + rep
-            if i1 > total
-            then
-              let ce ←
-                beam.inflate.inflate_err (toStr "too many code lengths")
-              ok (core.result.Result.Err ce, br2, lengths)
-            else
-              let (s, i2, i3, i4, lengths1, i5) ←
-                beam.inflate.code_lengths_step_loop1 br2 lengths rep index
-                  0#usize
-              ok (core.result.Result.Ok i5,
-                { data := s, pos := i2, bitbuf := i3, bitcnt := i4 }, lengths1)
-          | core.ops.control_flow.ControlFlow.Break residual =>
-            let r2 ←
-              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                Std.Usize (core.convert.FromSame CompileError) residual
-            ok (r2, br2, lengths)
-        else
-          let (r1, br2) ← beam.inflate.BitReader.bits br1 7#u32
-          let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-          match cf1 with
-          | core.ops.control_flow.ControlFlow.Continue val1 =>
-            let i ← lift (UScalar.cast .Usize val1)
-            let rep ← 11#usize + i
-            let i1 ← index + rep
-            if i1 > total
-            then
-              let ce ←
-                beam.inflate.inflate_err (toStr "too many code lengths")
-              ok (core.result.Result.Err ce, br2, lengths)
-            else
-              let (s, i2, i3, i4, lengths1, i5) ←
-                beam.inflate.code_lengths_step_loop2 br2 lengths rep index
-                  0#usize
-              ok (core.result.Result.Ok i5,
-                { data := s, pos := i2, bitbuf := i3, bitcnt := i4 }, lengths1)
-          | core.ops.control_flow.ControlFlow.Break residual =>
-            let r2 ←
-              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                Std.Usize (core.convert.FromSame CompileError) residual
-            ok (r2, br2, lengths)
-  | core.ops.control_flow.ControlFlow.Break residual =>
-    let r1 ←
-      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-        Std.Usize (core.convert.FromSame CompileError) residual
-    ok (r1, br1, lengths)
-
-/-- [beamc_core::beam::inflate::inflate_dynamic]: loop 0:
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-@[rust_loop]
-def beam.inflate.inflate_dynamic_loop0
-  (br : beam.inflate.BitReader) (ncode : Std.Usize)
-  (lengths : alloc.vec.Vec Std.U8) (err : Option CompileError)
-  (index : Std.Usize) :
-  Result ((Slice Std.U8) × Std.Usize × Std.U32 × Std.U32 × (alloc.vec.Vec
-    Std.U8) × (Option CompileError))
-  := do
-  if index < ncode
-  then
-    let (r, br1) ← beam.inflate.BitReader.bits br 3#u32
-    match r with
-    | core.result.Result.Ok v =>
-      let i ← Array.index_usize beam.inflate.CLEN_ORDER index
-      let i1 ← lift (UScalar.cast .Usize i)
-      let (_, index_mut_back) ←
-        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U8)
-          lengths i1
-      let i2 ← lift (UScalar.cast .U8 v)
-      let index1 ← index + 1#usize
-      let lengths1 := index_mut_back i2
-      beam.inflate.inflate_dynamic_loop0 br1 ncode lengths1 err index1
-    | core.result.Result.Err ce =>
-      beam.inflate.inflate_dynamic_loop0 br1 ncode lengths (some ce) ncode
-  else ok (br.data, br.pos, br.bitbuf, br.bitcnt, lengths, err)
-partial_fixpoint
-
-/-- [beamc_core::beam::inflate::inflate_dynamic]: loop 1:
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-@[rust_loop]
-def beam.inflate.inflate_dynamic_loop1
-  (br : beam.inflate.BitReader) (nlen : Std.Usize) (ndist : Std.Usize)
-  (lengths : alloc.vec.Vec Std.U8) (err : Option CompileError)
-  (index : Std.Usize) (lencode : beam.inflate.Huffman) :
-  Result ((Slice Std.U8) × Std.Usize × Std.U32 × Std.U32 × (alloc.vec.Vec
-    Std.U8) × (Option CompileError))
-  := do
-  let i ← nlen + ndist
-  if index < i
-  then
-    let (r, br1, lengths1) ←
-      beam.inflate.code_lengths_step br lencode lengths index i
-    match r with
-    | core.result.Result.Ok next =>
-      beam.inflate.inflate_dynamic_loop1 br1 nlen ndist lengths1 err next
-        lencode
-    | core.result.Result.Err ce =>
-      beam.inflate.inflate_dynamic_loop1 br1 nlen ndist lengths1 (some ce) i
-        lencode
-  else ok (br.data, br.pos, br.bitbuf, br.bitcnt, lengths, err)
-partial_fixpoint
-
-/-- [beamc_core::beam::inflate::inflate_dynamic]: loop 2:
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-@[rust_loop]
-def beam.inflate.inflate_dynamic_loop2
-  (nlen : Std.Usize) (ndist : Std.Usize) (lengths : alloc.vec.Vec Std.U8)
-  (dl : Array Std.U8 30#usize) (d : Std.Usize) :
-  Result (Array Std.U8 30#usize)
-  := do
-  if d < ndist
-  then
-    let i ← nlen + d
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
-        lengths i
-    let a ← Array.update dl d i1
-    let d1 ← d + 1#usize
-    beam.inflate.inflate_dynamic_loop2 nlen ndist lengths a d1
-  else ok dl
-partial_fixpoint
-
-/-- [beamc_core::beam::inflate::inflate_dynamic]: loop 3:
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-@[rust_loop]
-def beam.inflate.inflate_dynamic_loop3
-  (nlen : Std.Usize) (ndist : Std.Usize) (lengths : alloc.vec.Vec Std.U8)
-  (dl : Array Std.U8 30#usize) (d : Std.Usize) :
-  Result (Array Std.U8 30#usize)
-  := do
-  if d < ndist
-  then
-    let i ← nlen + d
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
-        lengths i
-    let a ← Array.update dl d i1
-    let d1 ← d + 1#usize
-    beam.inflate.inflate_dynamic_loop3 nlen ndist lengths a d1
-  else ok dl
-partial_fixpoint
-
-/-- [beamc_core::beam::inflate::inflate_dynamic]:
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-def beam.inflate.inflate_dynamic
-  (br : beam.inflate.BitReader) (out : alloc.vec.Vec Std.U8)
-  (limit : Std.Usize) :
-  Result ((core.result.Result Unit CompileError) × beam.inflate.BitReader ×
-    (alloc.vec.Vec Std.U8))
-  := do
-  let (r, br1) ← beam.inflate.BitReader.bits br 5#u32
-  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-  match cf with
-  | core.ops.control_flow.ControlFlow.Continue val =>
-    let i ← lift (UScalar.cast .Usize val)
-    let nlen ← i + 257#usize
-    let (r1, br2) ← beam.inflate.BitReader.bits br1 5#u32
-    let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-    match cf1 with
-    | core.ops.control_flow.ControlFlow.Continue val1 =>
-      let i1 ← lift (UScalar.cast .Usize val1)
-      let ndist ← i1 + 1#usize
-      let (r2, br3) ← beam.inflate.BitReader.bits br2 4#u32
-      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-      match cf2 with
-      | core.ops.control_flow.ControlFlow.Continue val2 =>
-        let i2 ← lift (UScalar.cast .Usize val2)
-        let ncode ← i2 + 4#usize
-        if nlen > 286#usize
-        then
-          let ce ←
-            beam.inflate.inflate_err (toStr "bad dynamic block counts")
-          ok (core.result.Result.Err ce, br3, out)
-        else
-          if ndist > beam.inflate.MAXDCODES
+          let i := alloc.vec.Vec.len out
+          if i < max_out
           then
-            let ce ←
-              beam.inflate.inflate_err (toStr "bad dynamic block counts")
-            ok (core.result.Result.Err ce, br3, out)
+            let i1 ← lift (UScalar.cast .U8 sym)
+            let out1 ← alloc.vec.Vec.push out i1
+            encode.verify.inflate.codes_loop input b1 lit dist out1 max_out ok1
+              done1
           else
-            let i3 ← beam.inflate.MAXLCODES + beam.inflate.MAXDCODES
-            let lengths ←
-              alloc.vec.Vec.resize core.clone.CloneU8 (alloc.vec.Vec.new
-                Std.U8) i3 0#u8
-            let (s, i4, i5, i6, lengths1, err) ←
-              beam.inflate.inflate_dynamic_loop0 br3 ncode lengths none 0#usize
-            match err with
-            | none =>
-              let lencode ← beam.inflate.Huffman.new
-              let s1 := alloc.vec.Vec.deref lengths1
-              let (r3, lencode1) ← beam.inflate.construct lencode s1 19#usize
-              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-              match cf3 with
-              | core.ops.control_flow.ControlFlow.Continue val3 =>
-                if val3 != 0#i32
-                then
-                  let ce ←
-                    beam.inflate.inflate_err (toStr
-                      "incomplete code-length code")
-                  ok (core.result.Result.Err ce,
-                    { data := s, pos := i4, bitbuf := i5, bitcnt := i6 }, out)
-                else
-                  let (s2, i7, i8, i9, lengths2, err1) ←
-                    beam.inflate.inflate_dynamic_loop1
-                      { data := s, pos := i4, bitbuf := i5, bitcnt := i6 } nlen
-                      ndist lengths1 none 0#usize lencode1
-                  match err1 with
-                  | none =>
-                    let i10 ←
-                      alloc.vec.Vec.index
-                        (core.slice.index.SliceIndexUsizeSlice Std.U8) lengths2
-                        256#usize
-                    if i10 = 0#u8
-                    then
-                      let ce ←
-                        beam.inflate.inflate_err (toStr
-                          "missing end-of-block code")
-                      ok (core.result.Result.Err ce,
-                        { data := s2, pos := i7, bitbuf := i8, bitcnt := i9 },
-                        out)
-                    else
-                      let s3 := alloc.vec.Vec.deref lengths2
-                      let (r4, lencode2) ←
-                        beam.inflate.construct lencode1 s3 nlen
-                      let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
-                      match cf4 with
-                      | core.ops.control_flow.ControlFlow.Continue val4 =>
-                        if val4 < 0#i32
-                        then
-                          let ce ←
-                            beam.inflate.inflate_err (toStr
-                              "incomplete literal/length code")
-                          ok (core.result.Result.Err ce,
-                            { data := s2, pos := i7, bitbuf := i8, bitcnt := i9
-                            }, out)
-                        else
-                          if val4 > 0#i32
-                          then
-                            let i11 ←
-                              Array.index_usize lencode2.count 0#usize
-                            let i12 ← lift (UScalar.cast .Usize i11)
-                            let i13 ← nlen - i12
-                            if i13 != 1#usize
-                            then
-                              let ce ←
-                                beam.inflate.inflate_err (toStr
-                                  "incomplete literal/length code")
-                              ok (core.result.Result.Err ce,
-                                {
-                                  data := s2,
-                                  pos := i7,
-                                  bitbuf := i8,
-                                  bitcnt := i9
-                                }, out)
-                            else
-                              let dl := Array.repeat 30#usize 0#u8
-                              let dl1 ←
-                                beam.inflate.inflate_dynamic_loop2 nlen ndist
-                                  lengths2 dl 0#usize
-                              let s4 ← lift (Array.to_slice dl1)
-                              let (r5, distcode) ←
-                                beam.inflate.construct lencode s4 ndist
-                              let cf5 ←
-                                core.result.Result.Insts.CoreOpsTry.branch r5
-                              match cf5 with
-                              | core.ops.control_flow.ControlFlow.Continue val5
-                                =>
-                                if val5 < 0#i32
-                                then
-                                  let ce ←
-                                    beam.inflate.inflate_err (toStr
-                                      "incomplete distance code")
-                                  ok (core.result.Result.Err ce,
-                                    {
-                                      data := s2,
-                                      pos := i7,
-                                      bitbuf := i8,
-                                      bitcnt := i9
-                                    }, out)
-                                else
-                                  if val5 > 0#i32
-                                  then
-                                    let i14 ←
-                                      Array.index_usize distcode.count 0#usize
-                                    let i15 ← lift (UScalar.cast .Usize i14)
-                                    let i16 ← ndist - i15
-                                    if i16 != 1#usize
-                                    then
-                                      let ce ←
-                                        beam.inflate.inflate_err (toStr
-                                          "incomplete distance code")
-                                      ok (core.result.Result.Err ce,
-                                        {
-                                          data := s2,
-                                          pos := i7,
-                                          bitbuf := i8,
-                                          bitcnt := i9
-                                        }, out)
-                                    else
-                                      beam.inflate.inflate_codes
-                                        {
-                                          data := s2,
-                                          pos := i7,
-                                          bitbuf := i8,
-                                          bitcnt := i9
-                                        } out limit lencode2 distcode
-                                  else
-                                    beam.inflate.inflate_codes
-                                      {
-                                        data := s2,
-                                        pos := i7,
-                                        bitbuf := i8,
-                                        bitcnt := i9
-                                      } out limit lencode2 distcode
-                              | core.ops.control_flow.ControlFlow.Break
-                                residual =>
-                                let r6 ←
-                                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                                    Unit (core.convert.FromSame CompileError)
-                                    residual
-                                ok (r6,
-                                  {
-                                    data := s2,
-                                    pos := i7,
-                                    bitbuf := i8,
-                                    bitcnt := i9
-                                  }, out)
-                          else
-                            let dl := Array.repeat 30#usize 0#u8
-                            let dl1 ←
-                              beam.inflate.inflate_dynamic_loop3 nlen ndist
-                                lengths2 dl 0#usize
-                            let s4 ← lift (Array.to_slice dl1)
-                            let (r5, distcode) ←
-                              beam.inflate.construct lencode s4 ndist
-                            let cf5 ←
-                              core.result.Result.Insts.CoreOpsTry.branch r5
-                            match cf5 with
-                            | core.ops.control_flow.ControlFlow.Continue val5
-                              =>
-                              if val5 < 0#i32
-                              then
-                                let ce ←
-                                  beam.inflate.inflate_err (toStr
-                                    "incomplete distance code")
-                                ok (core.result.Result.Err ce,
-                                  {
-                                    data := s2,
-                                    pos := i7,
-                                    bitbuf := i8,
-                                    bitcnt := i9
-                                  }, out)
-                              else
-                                if val5 > 0#i32
-                                then
-                                  let i11 ←
-                                    Array.index_usize distcode.count 0#usize
-                                  let i12 ← lift (UScalar.cast .Usize i11)
-                                  let i13 ← ndist - i12
-                                  if i13 != 1#usize
-                                  then
-                                    let ce ←
-                                      beam.inflate.inflate_err (toStr
-                                        "incomplete distance code")
-                                    ok (core.result.Result.Err ce,
-                                      {
-                                        data := s2,
-                                        pos := i7,
-                                        bitbuf := i8,
-                                        bitcnt := i9
-                                      }, out)
-                                  else
-                                    beam.inflate.inflate_codes
-                                      {
-                                        data := s2,
-                                        pos := i7,
-                                        bitbuf := i8,
-                                        bitcnt := i9
-                                      } out limit lencode2 distcode
-                                else
-                                  beam.inflate.inflate_codes
-                                    {
-                                      data := s2,
-                                      pos := i7,
-                                      bitbuf := i8,
-                                      bitcnt := i9
-                                    } out limit lencode2 distcode
-                            | core.ops.control_flow.ControlFlow.Break residual
-                              =>
-                              let r6 ←
-                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                                  Unit (core.convert.FromSame CompileError)
-                                  residual
-                              ok (r6,
-                                {
-                                  data := s2,
-                                  pos := i7,
-                                  bitbuf := i8,
-                                  bitcnt := i9
-                                }, out)
-                      | core.ops.control_flow.ControlFlow.Break residual =>
-                        let r5 ←
-                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                            Unit (core.convert.FromSame CompileError) residual
-                        ok (r5,
-                          { data := s2, pos := i7, bitbuf := i8, bitcnt := i9 },
-                          out)
-                  | some ce =>
-                    ok (core.result.Result.Err ce,
-                      { data := s2, pos := i7, bitbuf := i8, bitcnt := i9 },
-                      out)
-              | core.ops.control_flow.ControlFlow.Break residual =>
-                let r4 ←
-                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                    Unit (core.convert.FromSame CompileError) residual
-                ok (r4, { data := s, pos := i4, bitbuf := i5, bitcnt := i6 },
-                  out)
-            | some ce =>
-              ok (core.result.Result.Err ce,
-                { data := s, pos := i4, bitbuf := i5, bitcnt := i6 }, out)
-      | core.ops.control_flow.ControlFlow.Break residual =>
-        let r3 ←
-          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-            Unit (core.convert.FromSame CompileError) residual
-        ok (r3, br3, out)
-    | core.ops.control_flow.ControlFlow.Break residual =>
-      let r2 ←
-        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-          Unit (core.convert.FromSame CompileError) residual
-      ok (r2, br2, out)
-  | core.ops.control_flow.ControlFlow.Break residual =>
-    let r1 ←
-      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-        Unit (core.convert.FromSame CompileError) residual
-    ok (r1, br1, out)
-
-/-- [beamc_core::beam::inflate::adler32]: loop 0:
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-@[rust_loop]
-def beam.inflate.adler32_loop
-  (data : Slice Std.U8) (a : Std.U32) (b : Std.U32) (i : Std.Usize) :
-  Result (Std.U32 × Std.U32)
-  := do
-  let i1 := Slice.len data
-  if i < i1
-  then
-    let i2 ← Slice.index_usize data i
-    let i3 ← lift (UScalar.cast .U32 i2)
-    let i4 ← a + i3
-    let a1 ← i4 % 65521#u32
-    let i5 ← b + a1
-    let b1 ← i5 % 65521#u32
-    let i6 ← i + 1#usize
-    beam.inflate.adler32_loop data a1 b1 i6
-  else ok (a, b)
+            encode.verify.inflate.codes_loop input b1 lit dist out max_out
+              false done1
+        else
+          if sym = 256#u16
+          then
+            encode.verify.inflate.codes_loop input b1 lit dist out max_out ok1
+              true
+          else
+            let (ok2, b2, out1) ←
+              encode.verify.inflate.length_distance input b1 dist sym out
+                max_out
+            encode.verify.inflate.codes_loop input b2 lit dist out1 max_out ok2
+              done1
+  else ok (ok1, b, out)
 partial_fixpoint
 
-/-- [beamc_core::beam::inflate::adler32]:
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-def beam.inflate.adler32 (data : Slice Std.U8) : Result Std.U32 := do
-  let (a, b) ← beam.inflate.adler32_loop data 1#u32 0#u32 0#usize
-  let i ← b <<< 16#i32
-  ok (i ||| a)
-
-/-- [beamc_core::beam::inflate::inflate_block]:
-    Source: 'crates/beamc-core/src/beam/inflate.rs' -/
-def beam.inflate.inflate_block
-  (br : beam.inflate.BitReader) (out : alloc.vec.Vec Std.U8)
-  (limit : Std.Usize) :
-  Result ((core.result.Result Bool CompileError) × beam.inflate.BitReader ×
-    (alloc.vec.Vec Std.U8))
+/-- [beamc_core::encode::verify::inflate::codes]:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[reducible]
+def encode.verify.inflate.codes
+  (input : Slice Std.U8) (b : encode.verify.inflate.Bits)
+  (lit : encode.verify.inflate.Huffman) (dist : encode.verify.inflate.Huffman)
+  (out : alloc.vec.Vec Std.U8) (max_out : Std.Usize) :
+  Result (Bool × encode.verify.inflate.Bits × (alloc.vec.Vec Std.U8))
   := do
-  let (r, br1) ← beam.inflate.BitReader.bits br 1#u32
-  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-  match cf with
-  | core.ops.control_flow.ControlFlow.Continue val =>
-    let (r1, br2) ← beam.inflate.BitReader.bits br1 2#u32
-    let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-    match cf1 with
-    | core.ops.control_flow.ControlFlow.Continue val1 =>
-      if val1 = 0#u32
-      then
-        let (r2, br3, out1) ← beam.inflate.inflate_stored br2 out limit
-        let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-        match cf2 with
-        | core.ops.control_flow.ControlFlow.Continue _ =>
-          ok (core.result.Result.Ok (val = 1#u32), br3, out1)
-        | core.ops.control_flow.ControlFlow.Break residual =>
-          let r3 ←
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-              Bool (core.convert.FromSame CompileError) residual
-          ok (r3, br3, out1)
-      else
-        if val1 = 1#u32
-        then
-          let (r2, br3, out1) ← beam.inflate.inflate_fixed br2 out limit
-          let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-          match cf2 with
-          | core.ops.control_flow.ControlFlow.Continue _ =>
-            ok (core.result.Result.Ok (val = 1#u32), br3, out1)
-          | core.ops.control_flow.ControlFlow.Break residual =>
-            let r3 ←
-              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                Bool (core.convert.FromSame CompileError) residual
-            ok (r3, br3, out1)
-        else
-          if val1 = 2#u32
-          then
-            let (r2, br3, out1) ← beam.inflate.inflate_dynamic br2 out limit
-            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-            match cf2 with
-            | core.ops.control_flow.ControlFlow.Continue _ =>
-              ok (core.result.Result.Ok (val = 1#u32), br3, out1)
-            | core.ops.control_flow.ControlFlow.Break residual =>
-              let r3 ←
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                  Bool (core.convert.FromSame CompileError) residual
-              ok (r3, br3, out1)
-          else
-            let ce ←
-              beam.inflate.inflate_err (toStr "invalid deflate block type")
-            ok (core.result.Result.Err ce, br2, out)
-    | core.ops.control_flow.ControlFlow.Break residual =>
-      let r2 ←
-        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-          Bool (core.convert.FromSame CompileError) residual
-      ok (r2, br2, out)
-  | core.ops.control_flow.ControlFlow.Break residual =>
-    let r1 ←
-      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-        Bool (core.convert.FromSame CompileError) residual
-    ok (r1, br1, out)
+  encode.verify.inflate.codes_loop input b lit dist out max_out true false
 
-/-- [beamc_core::beam::inflate::zlib_decompress]: loop 0:
-    Source: 'crates/beamc-core/src/beam/inflate.rs'
-    Visibility: public -/
-@[rust_loop]
-def beam.inflate.zlib_decompress_loop
-  (expected_len : Std.Usize) (br : beam.inflate.BitReader)
-  (out : alloc.vec.Vec Std.U8) (err : Option CompileError) (last : Bool) :
-  Result ((Slice Std.U8) × Std.Usize × Std.U32 × Std.U32 × (alloc.vec.Vec
-    Std.U8) × (Option CompileError))
+/-- [beamc_core::encode::verify::inflate::block]:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+def encode.verify.inflate.block
+  (input : Slice Std.U8) (b : encode.verify.inflate.Bits) (kind : Std.U32)
+  (out : alloc.vec.Vec Std.U8) (max_out : Std.Usize) :
+  Result (Bool × encode.verify.inflate.Bits × (alloc.vec.Vec Std.U8))
   := do
-  if last
-  then ok (br.data, br.pos, br.bitbuf, br.bitcnt, out, err)
+  if kind = 0#u32
+  then encode.verify.inflate.stored input b out max_out
   else
-    let (r, br1, out1) ← beam.inflate.inflate_block br out expected_len
-    match r with
-    | core.result.Result.Ok l =>
-      beam.inflate.zlib_decompress_loop expected_len br1 out1 err l
-    | core.result.Result.Err ce =>
-      beam.inflate.zlib_decompress_loop expected_len br1 out1 (some ce) true
+    if kind = 1#u32
+    then
+      let o ← encode.verify.inflate.fixed_tables
+      match o with
+      | none => ok (false, b, out)
+      | some p =>
+        let (l, d) := p
+        encode.verify.inflate.codes input b l d out max_out
+    else
+      if kind = 2#u32
+      then
+        let (o, b1) ← encode.verify.inflate.dynamic_tables input b
+        match o with
+        | none => ok (false, b1, out)
+        | some p =>
+          let (l, d) := p
+          encode.verify.inflate.codes input b1 l d out max_out
+      else ok (false, b, out)
+
+/-- [beamc_core::encode::verify::inflate::inflate_raw]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop]
+def encode.verify.inflate.inflate_raw_loop
+  (input : Slice Std.U8) (max_out : Std.Usize) (b : encode.verify.inflate.Bits)
+  (out : alloc.vec.Vec Std.U8) (last : Bool) (ok1 : Bool) :
+  Result (encode.verify.inflate.Bits × (alloc.vec.Vec Std.U8) × Bool)
+  := do
+  if ok1
+  then
+    if last
+    then ok (b, out, ok1)
+    else
+      let (i, b1) ← encode.verify.inflate.get_bits input b 1#u32
+      let (kind, b2) ← encode.verify.inflate.get_bits input b1 2#u32
+      if b2.ok
+      then
+        let (ok2, b3, out1) ←
+          encode.verify.inflate.block input b2 kind out max_out
+        encode.verify.inflate.inflate_raw_loop input max_out b3 out1 (i =
+          1#u32) ok2
+      else
+        encode.verify.inflate.inflate_raw_loop input max_out b2 out (i = 1#u32)
+          false
+  else ok (b, out, ok1)
 partial_fixpoint
+
+/-- [beamc_core::encode::verify::inflate::inflate_raw]:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+def encode.verify.inflate.inflate_raw
+  (input : Slice Std.U8) (start : Std.Usize) (max_out : Std.Usize)
+  (window : Std.Usize) :
+  Result (Option ((alloc.vec.Vec Std.U8) × Std.Usize))
+  := do
+  let i ← start * 8#usize
+  let (b, out, ok1) ←
+    encode.verify.inflate.inflate_raw_loop input max_out
+      { pos := i, ok := true, window } (alloc.vec.Vec.new Std.U8) false true
+  if ok1
+  then
+    if b.ok
+    then let i1 ← core.num.Usize.div_ceil b.pos 8#usize
+         ok (some (out, i1))
+    else ok none
+  else ok none
+
+/-- [beamc_core::encode::verify::inflate::inflate_zlib_prefix]:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+def encode.verify.inflate.inflate_zlib_prefix
+  (input : Slice Std.U8) (max_out : Std.Usize) (enforce_cinfo_window : Bool) :
+  Result (Option ((alloc.vec.Vec Std.U8) × Std.Usize))
+  := do
+  let i := Slice.len input
+  if i < 6#usize
+  then ok none
+  else
+    let i1 ← Slice.index_usize input 0#usize
+    let cmf ← lift (core.convert.num.FromU32U8.from i1)
+    let i2 ← Slice.index_usize input 1#usize
+    let flg ← lift (core.convert.num.FromU32U8.from i2)
+    let i3 ← lift (cmf &&& 15#u32)
+    if i3 != 8#u32
+    then ok none
+    else
+      let i4 ← cmf >>> 4#i32
+      if i4 > 7#u32
+      then ok none
+      else
+        let i5 ← cmf * 256#u32
+        let i6 ← i5 + flg
+        let i7 ← i6 % 31#u32
+        if i7 != 0#u32
+        then ok none
+        else
+          let i8 ← lift (flg &&& 32#u32)
+          if i8 != 0#u32
+          then ok none
+          else
+            let window ←
+              if enforce_cinfo_window
+              then do
+                   let i9 ← i4 + 8#u32
+                   1#usize <<< i9
+              else ok 32768#usize
+            let o ←
+              encode.verify.inflate.inflate_raw input 2#usize max_out window
+            let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+            match cf with
+            | core.ops.control_flow.ControlFlow.Continue val =>
+              let (out, «end») := val
+              let i9 ← «end» + 4#usize
+              let i10 := Slice.len input
+              if i9 > i10
+              then ok none
+              else
+                let i11 ← Slice.index_usize input «end»
+                let i12 ← lift (core.convert.num.FromU32U8.from i11)
+                let i13 ← i12 <<< 24#i32
+                let i14 ← «end» + 1#usize
+                let i15 ← Slice.index_usize input i14
+                let i16 ← lift (core.convert.num.FromU32U8.from i15)
+                let i17 ← i16 <<< 16#i32
+                let i18 ← lift (i13 ||| i17)
+                let i19 ← «end» + 2#usize
+                let i20 ← Slice.index_usize input i19
+                let i21 ← lift (core.convert.num.FromU32U8.from i20)
+                let i22 ← i21 <<< 8#i32
+                let i23 ← lift (i18 ||| i22)
+                let i24 ← «end» + 3#usize
+                let i25 ← Slice.index_usize input i24
+                let i26 ← lift (core.convert.num.FromU32U8.from i25)
+                let want ← lift (i23 ||| i26)
+                let s := alloc.vec.Vec.deref out
+                let i27 ← encode.verify.inflate.adler32 s
+                if want = i27
+                then ok (some (out, i9))
+                else ok none
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                ((alloc.vec.Vec Std.U8) × Std.Usize) residual
 
 /-- [beamc_core::beam::inflate::zlib_decompress]:
     Source: 'crates/beamc-core/src/beam/inflate.rs'
@@ -2869,100 +2578,22 @@ def beam.inflate.zlib_decompress
   (data : Slice Std.U8) (expected_len : Std.Usize) :
   Result (core.result.Result (alloc.vec.Vec Std.U8) CompileError)
   := do
-  let i := Slice.len data
-  if i < 6#usize
-  then
-    let ce ← beam.inflate.inflate_err (toStr "zlib stream too short")
+  let o ← encode.verify.inflate.inflate_zlib_prefix data expected_len false
+  match o with
+  | none =>
+    let ce ←
+      beam.inflate.inflate_err (toStr "invalid or oversize zlib stream")
     ok (core.result.Result.Err ce)
-  else
-    let i1 ← Slice.index_usize data 0#usize
-    let cmf ← lift (UScalar.cast .U32 i1)
-    let i2 ← Slice.index_usize data 1#usize
-    let flg ← lift (UScalar.cast .U32 i2)
-    let i3 ← lift (cmf &&& 15#u32)
-    if i3 != 8#u32
+  | some decoded =>
+    let (out, _) := decoded
+    let i := alloc.vec.Vec.len out
+    if i != expected_len
     then
-      let ce ← beam.inflate.inflate_err (toStr "bad zlib header")
+      let ce ←
+        beam.inflate.inflate_err (toStr
+          "inflated size differs from declared size")
       ok (core.result.Result.Err ce)
-    else
-      let i4 ← cmf >>> 4#i32
-      if i4 > 7#u32
-      then
-        let ce ← beam.inflate.inflate_err (toStr "bad zlib header")
-        ok (core.result.Result.Err ce)
-      else
-        let i5 ← cmf <<< 8#i32
-        let i6 ← lift (i5 ||| flg)
-        let i7 ← i6 % 31#u32
-        if i7 != 0#u32
-        then
-          let ce ← beam.inflate.inflate_err (toStr "bad zlib header")
-          ok (core.result.Result.Err ce)
-        else
-          let i8 ← lift (flg &&& 32#u32)
-          if i8 != 0#u32
-          then
-            let ce ←
-              beam.inflate.inflate_err (toStr
-                "zlib preset dictionary not supported")
-            ok (core.result.Result.Err ce)
-          else
-            let initial ←
-              if expected_len > 65536#usize
-              then ok 65536#usize
-              else ok expected_len
-            let out := alloc.vec.Vec.with_capacity Std.U8 initial
-            let (s, i9, i10, i11, out1, err) ←
-              beam.inflate.zlib_decompress_loop expected_len
-                { data, pos := 2#usize, bitbuf := 0#u32, bitcnt := 0#u32 } out
-                none false
-            match err with
-            | none =>
-              let br ←
-                beam.inflate.BitReader.align_to_byte
-                  { data := s, pos := i9, bitbuf := i10, bitcnt := i11 }
-              let i12 ← br.pos + 4#usize
-              let i13 := Slice.len data
-              if i12 > i13
-              then
-                let ce ←
-                  beam.inflate.inflate_err (toStr "missing adler32 trailer")
-                ok (core.result.Result.Err ce)
-              else
-                let i14 ← Slice.index_usize data br.pos
-                let i15 ← lift (UScalar.cast .U32 i14)
-                let i16 ← i15 <<< 24#i32
-                let i17 ← br.pos + 1#usize
-                let i18 ← Slice.index_usize data i17
-                let i19 ← lift (UScalar.cast .U32 i18)
-                let i20 ← i19 <<< 16#i32
-                let i21 ← lift (i16 ||| i20)
-                let i22 ← br.pos + 2#usize
-                let i23 ← Slice.index_usize data i22
-                let i24 ← lift (UScalar.cast .U32 i23)
-                let i25 ← i24 <<< 8#i32
-                let i26 ← lift (i21 ||| i25)
-                let i27 ← br.pos + 3#usize
-                let i28 ← Slice.index_usize data i27
-                let i29 ← lift (UScalar.cast .U32 i28)
-                let want ← lift (i26 ||| i29)
-                let s1 := alloc.vec.Vec.deref out1
-                let i30 ← beam.inflate.adler32 s1
-                if i30 != want
-                then
-                  let ce ←
-                    beam.inflate.inflate_err (toStr "adler32 mismatch")
-                  ok (core.result.Result.Err ce)
-                else
-                  let i31 := alloc.vec.Vec.len out1
-                  if i31 != expected_len
-                  then
-                    let ce ←
-                      beam.inflate.inflate_err (toStr
-                        "inflated size differs from declared size")
-                    ok (core.result.Result.Err ce)
-                  else ok (core.result.Result.Ok out1)
-            | some ce => ok (core.result.Result.Err ce)
+    else ok (core.result.Result.Ok out)
 
 /-- [beamc_core::beam::keys::cmp_bytes]: loop 0:
     Source: 'crates/beamc-core/src/beam/keys.rs'
@@ -13755,9 +13386,9 @@ def beam.validate.unsigned_below
   | beam.BeamArg.Nil => ok false
   | beam.BeamArg.Char _ => ok false
 
-/-- [beamc_core::beam::validate::is_source]:
-    Source: 'crates/beamc-core/src/beam/validate.rs' -/
-def beam.validate.is_source (a : beam.BeamArg) : Result Bool := do
+/-- [beamc_core::beam::is_source_arg]:
+    Source: 'crates/beamc-core/src/beam/mod.rs' -/
+def beam.is_source_arg (a : beam.BeamArg) : Result Bool := do
   match a with
   | beam.BeamArg.LiteralInt _ => ok true
   | beam.BeamArg.BigInt _ => ok true
@@ -13774,6 +13405,11 @@ def beam.validate.is_source (a : beam.BeamArg) : Result Bool := do
   | beam.BeamArg.Unsigned _ => ok false
   | beam.BeamArg.Nil => ok true
   | beam.BeamArg.Char _ => ok true
+
+/-- [beamc_core::beam::validate::is_source]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.is_source (a : beam.BeamArg) : Result Bool := do
+  beam.is_source_arg a
 
 /-- [beamc_core::beam::validate::operand_kind_ok]:
     Source: 'crates/beamc-core/src/beam/validate.rs' -/

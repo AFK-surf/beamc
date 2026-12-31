@@ -377,7 +377,7 @@ private theorem reg_subject_true {a : beam.BeamArg} (h : ssa.program.reg_subject
 
 private theorem source_operand_true {a : beam.BeamArg} (h : ssa.program.source_operand a = ok true) :
     Frontend.IsSource a := by
-  cases a <;> first | trivial | (simp [ssa.program.source_operand] at h)
+  cases a <;> first | trivial | (simp [ssa.program.source_operand, beam.is_source_arg] at h)
 
 /-- `map_pairs_narrow`: an even list of at least one pair, keys that are sources, register destinations. -/
 private theorem map_pairs_true {items : Slice beam.BeamArg}

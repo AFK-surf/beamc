@@ -227,10 +227,10 @@ private theorem production_number_intervals
       child.val < count ∧ AncestorBefore parents order parent child)
     (initial : NumberingState count parents order initialPre initialLast counter stack)
     (rows : TraversedChildRows childStarts children initialPre initialLast stack)
-    (run : opt.cfg.dom_intervals_loop9 initialPre initialLast childStarts children counter stack =
+    (run : opt.cfg.build_graph_loop9 childStarts children initialPre initialLast counter stack =
       ok (pre, last)) :
     NumberingResult parents childStarts children pre last := by
-  unfold opt.cfg.dom_intervals_loop9 at run
+  unfold opt.cfg.build_graph_loop9 at run
   refine Extracted.loop_partial _
     (fun (pre, last, counter, stack) => NumberingState count parents order pre last counter stack ∧
       TraversedChildRows childStarts children pre last stack)
@@ -238,7 +238,7 @@ private theorem production_number_intervals
   rintro ⟨pre, last, counter, stack⟩ ⟨state, tracked⟩
   constructor
   · rintro ⟨answerPre, answerLast⟩ done
-    simp only [opt.cfg.dom_intervals_loop9.body, opt.util.Stack.is_empty, bind_ok] at done
+    simp only [opt.cfg.build_graph_loop9.body, opt.util.Stack.is_empty, bind_ok] at done
     split at done
     · rename_i empty
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (ControlFlow.done.inj (Result.ok_injective done))
@@ -267,7 +267,7 @@ private theorem production_number_intervals
       obtain ⟨_, _, _, _, _, _, done⟩ := done
       split at done <;> simp [bind_eq_ok] at done
   · rintro ⟨nextPre, nextLast, nextCounter, nextStack⟩ step
-    simp only [opt.cfg.dom_intervals_loop9.body, opt.util.Stack.is_empty, bind_ok] at step
+    simp only [opt.cfg.build_graph_loop9.body, opt.util.Stack.is_empty, bind_ok] at step
     split at step
     · simp at step
     · simp only [bind_eq_ok, lift, bind_ok] at step
@@ -466,7 +466,7 @@ theorem production_intervals_from_root
     (made : opt.util.Stack.new (BuiltinCopy (Std.U32 × Std.U32)) = ok emptyStack)
     (advanced : 0#u32 + 1#u32 = ok counter)
     (entered : opt.util.Stack.push (BuiltinCopy (Std.U32 × Std.U32)) emptyStack (0#u32, 0#u32) = ok stack)
-    (numbered : opt.cfg.dom_intervals_loop9 (putRoot 0#u32) initial childStarts children counter stack =
+    (numbered : opt.cfg.build_graph_loop9 childStarts children (putRoot 0#u32) initial counter stack =
       ok (pre, last))
     (childLink : ∀ {parent child first stop : Std.U32} {index : Nat}, parent.val < count.val →
       childStarts.val[parent.val]? = some first → childStarts.val[parent.val + 1]? = some stop →
@@ -549,33 +549,327 @@ theorem production_intervals_from_root
       exact List.getElem?_set_self (by simpa only [UScalar.ofNatCore_val_eq] using rootIn)
   exact production_number_intervals childLink ready tracked numbered
 
-private theorem DominatorComputation.actual_intervals {count starts edges pre last}
-    (run : DominatorComputation count starts edges pre last)
-    (completeStarts : count.val < starts.val.length) (fits : count.val ≤ opt.cfg.NONE.val) :
-    NumberedAncestor run.parents.deref pre last := by
-  obtain ⟨initial, _, putRoot, emptyStack, counter, stack, allocated, rootSlot, made,
-    advanced, entered, numbered⟩ := run.numbered
-  refine (production_intervals_from_root (order := run.reverseIndices.deref)
-    allocated rootSlot made advanced entered numbered ?_).ancestry
-  intro parent child first stop index inside atFirst atStop low high childRead
-  obtain ⟨edge, parentKnown, notRoot, childIn⟩ :=
-    run.child_row completeStarts fits inside atFirst atStop low high childRead
-  have ranked := (run.assigned_parents completeStarts fits).2.2.2 edge parentKnown
-  exact ⟨childIn, Relation.ReflTransGen.tail .refl edge, ranked.1 notRoot⟩
+private def activeNodesOf (stack : alloc.vec.Vec (Std.U32 × Std.U32)) (sp : Std.Usize) :
+    List Std.U32 :=
+  (stack.val.take sp.val).map Prod.fst
+
+private def ActiveChildrenValid (idom : Slice Std.U32) (count : Nat)
+    (stack : alloc.vec.Vec (Std.U32 × Std.U32)) (sp : Std.Usize) : Prop :=
+  ∀ entry ∈ stack.val.take sp.val,
+    entry.2 ≠ ssa.verify.NONE →
+      ParentEdge idom entry.1 entry.2 ∧ entry.1 ≠ ssa.verify.NONE ∧
+      entry.2 ≠ 0#u32 ∧ entry.2.val < count
+
+private theorem linked_next_child_valid {idom : Slice Std.U32}
+    {firstChild nextSib : alloc.vec.Vec Std.U32} {count : Nat}
+    (lc : LinkedChildren idom firstChild nextSib count)
+    {parent child next : Std.U32}
+    (edge : ParentEdge idom parent child) (childLt : child.val < count)
+    (nextAt : nextSib.val[child.val]? = some next) (nextLive : next ≠ ssa.verify.NONE) :
+    ParentEdge idom parent next ∧ parent ≠ ssa.verify.NONE ∧
+    next ≠ 0#u32 ∧ next.val < count := by
+  obtain ⟨par', hpar', hnext, hparLive, hne0, hlt⟩ := lc.nextSound childLt nextAt nextLive
+  have hEq : par' = parent := Option.some.inj (hpar'.symm.trans edge)
+  subst par'
+  exact ⟨hnext, hparLive, hne0, hlt⟩
+
+private theorem vec_read_u32 {table : alloc.vec.Vec Std.U32} {index : Std.Usize} {value : Std.U32}
+    (read : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) table index = ok value) :
+    table.val[index.val]? = some value := by
+  obtain ⟨inside, found⟩ := vidx_ok _ _ _ read
+  rw [List.getElem?_eq_getElem inside, ← found]
+
+private theorem add_u32_val' {a b c : Std.U32} (run : a + b = ok c) : c.val = a.val + b.val := by
+  have fact := UScalar.add_equiv a b
+  rw [run] at fact
+  simp at fact
+  exact fact.2.1
+
+private theorem sub_usize_val' {a b c : Std.Usize} (run : a - b = ok c) : c.val = a.val - b.val := by
+  have fact := UScalar.sub_equiv a b
+  rw [run] at fact
+  simp at fact
+  omega
+
+private theorem production_linked_intervals
+    {idom : Slice Std.U32} {order : Slice Std.U32}
+    {firstChild nextSib initPre initLast pre last : alloc.vec.Vec Std.U32}
+    {count : Std.Usize} {clock : Std.U32}
+    {stack : alloc.vec.Vec (Std.U32 × Std.U32)} {sp : Std.Usize}
+    (lc : LinkedChildren idom firstChild nextSib count.val)
+    (ranked : ∀ {parent child : Std.U32}, ParentEdge idom parent child →
+      parent ≠ ssa.verify.NONE → child ≠ 0#u32 →
+      rpoRank order parent < rpoRank order child)
+    (initState : sp.val ≤ stack.val.length ∧
+      (∀ entry ∈ stack.val.take sp.val, entry.1.val < count.val) ∧
+      ActiveChildrenValid idom count.val stack sp ∧
+      (activeNodesOf stack sp).Pairwise (AncestorBefore idom order) ∧
+      IntervalLabels idom initPre initLast clock.val (activeNodesOf stack sp))
+    (run : ssa.verify.dom_intervals_loop1 firstChild nextSib initPre initLast clock stack sp =
+      ok (pre, last)) :
+    NumberedAncestor idom pre last := by
+  let inv (p l : alloc.vec.Vec Std.U32) (clk : Std.U32)
+      (stk : alloc.vec.Vec (Std.U32 × Std.U32)) (cur : Std.Usize) :=
+    cur.val ≤ stk.val.length ∧
+    (∀ entry ∈ stk.val.take cur.val, entry.1.val < count.val) ∧
+    ActiveChildrenValid idom count.val stk cur ∧
+    (activeNodesOf stk cur).Pairwise (AncestorBefore idom order) ∧
+    IntervalLabels idom p l clk.val (activeNodesOf stk cur)
+  unfold ssa.verify.dom_intervals_loop1 at run
+  refine Extracted.loop_partial _
+    (fun (p, l, clk, stk, cur) => inv p l clk stk cur)
+    (fun (p, l) => NumberedAncestor idom p l)
+    ?_ _ initState _ run
+  rintro ⟨p, l, clk, stk, cur⟩ ⟨hbound, hnodes, hactive, hchain, hlab⟩
+  constructor
+  · rintro ⟨ap, al⟩ done
+    simp only [ssa.verify.dom_intervals_loop1.body] at done
+    split at done
+    · simp [bind_eq_ok, lift, bind_ok] at done
+      obtain ⟨_, _, ⟨_, _⟩, _, done⟩ := done
+      split at done
+      · simp [bind_eq_ok] at done
+      · simp [bind_eq_ok] at done
+    · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (ControlFlow.done.inj (Result.ok_injective done))
+      intro dom tgt d1 d2 fin hd ht hfin hlo hhi
+      rcases hlab.hasExit hd with active | ⟨final, hread, hne⟩
+      · exact hlab.ancestry hd ht hlo (Or.inl active)
+      · have hfinEq : final = fin := Option.some.inj (hread.symm.trans hfin)
+        exact hlab.ancestry hd ht hlo (Or.inr ⟨fin, ⟨hfin, hfinEq ▸ hne⟩, hhi⟩)
+  · rintro ⟨p', l', clk', stk', cur'⟩ step
+    simp only [ssa.verify.dom_intervals_loop1.body] at step
+    split at step
+    · rename_i hpos
+      simp only [bind_eq_ok, lift, bind_ok] at step
+      obtain ⟨idx, idxSub, ⟨node, child⟩, topRead, step⟩ := step
+      have hidxVal : idx.val = cur.val - 1 := sub_usize_val' idxSub
+      obtain ⟨topIn, topEq⟩ := vidx_ok _ _ _ topRead
+      have htakeTop : stk.val.take cur.val = stk.val.take idx.val ++ [(node, child)] := by
+        rw [show cur.val = idx.val + 1 by change 0 < cur.val at hpos; omega,
+          List.take_succ_eq_append_getElem topIn, ← topEq]
+      change (if (child != ssa.verify.NONE) = true then _ else _) =
+        ok (cont (p', l', clk', stk', cur')) at step
+      by_cases hne : (child != ssa.verify.NONE) = true
+      · have hlive : child ≠ ssa.verify.NONE := by simpa using hne
+        rw [ite_eq_left hne] at step
+        simp only [bind_eq_ok, bind_ok] at step
+        obtain ⟨next, nextRead, ⟨⟨stored, _⟩, stkMut⟩, stkMutOk, step⟩ := step
+        obtain ⟨stkIn, stkEq, rfl⟩ := vidx_mut_ok _ _ _ _ stkMutOk
+        have hstored : stored = node := (Prod.mk.inj (stkEq.trans topEq.symm)).1
+        subst stored
+        obtain ⟨⟨_, pPut⟩, pMut, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨pIn, _, rfl⟩ := vidx_mut_ok _ _ _ _ pMut
+        obtain ⟨clk1, clkOk, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨pOut, stkOut⟩, pushBranch, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨cur1, curOk, finalStep⟩ := (bind_eq_ok _ _ _).mp step
+        have heq := ControlFlow.cont.inj (Result.ok_injective finalStep)
+        simp only [Prod.mk.injEq] at heq
+        obtain ⟨hp', hl', hclk', hstk', hcur'⟩ := heq
+        subst p' l' clk' stk' cur'
+        have hclkVal : clk1.val = clk.val + 1 := by simpa using add_u32_val' clkOk
+        have hcurVal : cur1.val = cur.val + 1 := add1_ok _ _ curOk
+        obtain ⟨edge, parLive, childNe0, childLt⟩ :=
+          hactive (node, child) (by rw [htakeTop]; simp) hlive
+        have hnextAt : nextSib.val[child.val]? = some next := by
+          simpa [cast_usize] using vec_read_u32 nextRead
+        have hstk1Len : (stk.set idx (node, next)).val.length = stk.val.length := by
+          rw [alloc.vec.Vec.set_val_eq, List.length_set]
+        have hstk1Take : (stk.val.set idx.val (node, next)).take cur.val =
+            stk.val.take idx.val ++ [(node, next)] := by
+          rw [show cur.val = idx.val + 1 by change 0 < cur.val at hpos; omega,
+            List.take_succ_eq_append_getElem (by simpa using stkIn),
+            List.take_set_of_le (le_refl _)]
+          simp
+        have hpushSpec : ∃ firstChildOf : Std.U32,
+            firstChild.val[child.val]? = some firstChildOf ∧
+            pOut = p.set (UScalar.cast .Usize child) clk ∧
+            cur1.val ≤ stkOut.val.length ∧
+            stkOut.val.take cur1.val =
+              stk.val.take idx.val ++ [(node, next), (child, firstChildOf)] := by
+          split at pushBranch
+          · rename_i hasRoom
+            simp only [bind_eq_ok, lift, bind_ok] at pushBranch
+            obtain ⟨fc, fcRead, ⟨_, stkPut2⟩, stkMut2, pushEq⟩ := pushBranch
+            obtain ⟨hpO, hsO⟩ := Prod.mk.inj (Result.ok_injective pushEq)
+            subst pOut stkOut
+            obtain ⟨slotIn, _, rfl⟩ := vidx_mut_ok _ _ _ _ stkMut2
+            refine ⟨fc, by simpa [cast_usize] using vec_read_u32 fcRead, rfl, ?_, ?_⟩
+            · rw [alloc.vec.Vec.set_val_eq, List.length_set, hcurVal]; exact hasRoom
+            · rw [alloc.vec.Vec.set_val_eq, hcurVal,
+                List.take_succ_eq_append_getElem (by simpa using slotIn),
+                List.take_set_of_le (le_refl _)]
+              rw [List.getElem_set_self, alloc.vec.Vec.set_val_eq, hstk1Take]
+              simp [List.append_assoc]
+          · rename_i atEnd
+            simp only [bind_eq_ok, lift, bind_ok] at pushBranch
+            obtain ⟨fc, fcRead, stkPushed, pushedOk, pushEq⟩ := pushBranch
+            obtain ⟨hpO, hsO⟩ := Prod.mk.inj (Result.ok_injective pushEq)
+            subst pOut stkOut
+            have hcurLen : cur.val = (stk.set idx (node, next)).val.length := by
+              have ge : (stk.set idx (node, next)).val.length ≤ cur.val :=
+                Nat.le_of_not_gt (by simpa using atEnd)
+              omega
+            have hpVal := BeamcProofs.Ssa.push_ok _ _ _ pushedOk
+            refine ⟨fc, by simpa [cast_usize] using vec_read_u32 fcRead, rfl, ?_, ?_⟩
+            · rw [hpVal, List.length_append, List.length_singleton, hcurVal, hcurLen]
+            · have full : stk.val.set idx.val (node, next) =
+                  stk.val.take idx.val ++ [(node, next)] := by
+                have h := hstk1Take
+                rw [hcurLen, alloc.vec.Vec.set_val_eq, List.take_length] at h
+                exact h
+              rw [hpVal, hcurVal, hcurLen, List.take_of_length_le (by simp),
+                alloc.vec.Vec.set_val_eq, full]
+              simp [List.append_assoc]
+        obtain ⟨fc, hfcAt, rfl, hbound', htake'⟩ := hpushSpec
+        have hactOld : activeNodesOf stk cur = activeNodesOf stk idx ++ [node] := by
+          simp [activeNodesOf, htakeTop]
+        have hactNew : activeNodesOf stkOut cur1 = activeNodesOf stk cur ++ [child] := by
+          rw [hactOld]
+          simp [activeNodesOf, htake', List.append_assoc]
+        have edgeFrom (par : Std.U32) (hp : par ∈ activeNodesOf stk cur) :
+            AncestorBefore idom order par child := by
+          rw [hactOld, List.mem_append, List.mem_singleton] at hp
+          rcases hp with hp | rfl
+          · have t := (List.pairwise_append.mp (hactOld ▸ hchain)).2.2 par hp node (by simp)
+            exact ⟨t.1.trans (Relation.ReflTransGen.tail .refl edge),
+              Nat.lt_trans t.2 (ranked edge parLive childNe0)⟩
+          · exact ⟨Relation.ReflTransGen.tail .refl edge, ranked edge parLive childNe0⟩
+        have hchain' : (activeNodesOf stkOut cur1).Pairwise (AncestorBefore idom order) := by
+          rw [hactNew, List.pairwise_append]
+          exact ⟨hchain, List.pairwise_singleton _ _, fun par hp _ hc => by
+            simp only [List.mem_singleton] at hc; subst hc; exact edgeFrom par hp⟩
+        have hlinked : ∀ par ∈ activeNodesOf stk cur, ParentAncestor idom par child :=
+          fun par hp => (edgeFrom par hp).1
+        refine ⟨hbound', ?_, ?_, hchain', ?_⟩
+        · intro e he
+          rw [htake', List.mem_append] at he
+          rcases he with he | he
+          · exact hnodes e (by rw [htakeTop]; exact List.mem_append_left _ he)
+          · simp at he
+            rcases he with rfl | rfl
+            · exact hnodes (node, child) (by rw [htakeTop]; simp)
+            · exact childLt
+        · intro e he hne'
+          rw [htake', List.mem_append] at he
+          rcases he with he | he
+          · exact hactive e (by rw [htakeTop]; exact List.mem_append_left _ he) hne'
+          · simp at he
+            rcases he with rfl | rfl
+            · exact linked_next_child_valid lc edge childLt hnextAt hne'
+            · exact lc.firstSound childLt hfcAt hne'
+        · rw [hactNew, hclkVal]
+          exact hlab.opened (by simpa [cast_usize] using pIn) hlinked
+      · rw [ite_eq_right hne] at step
+        simp only [bind_eq_ok, lift, bind_ok] at step
+        obtain ⟨⟨_, lPut⟩, lMut, step⟩ := step
+        obtain ⟨lIn, _, rfl⟩ := vidx_mut_ok _ _ _ _ lMut
+        obtain ⟨clk1, clkOk, finalStep⟩ := (bind_eq_ok _ _ _).mp step
+        have heq := ControlFlow.cont.inj (Result.ok_injective finalStep)
+        simp only [Prod.mk.injEq] at heq
+        obtain ⟨hp', hl', hclk', hstk', hcur'⟩ := heq
+        subst p' l' clk' stk' cur'
+        have hclkVal : clk1.val = clk.val + 1 := by simpa using add_u32_val' clkOk
+        have hactSplit : activeNodesOf stk cur = activeNodesOf stk idx ++ [node] := by
+          simp [activeNodesOf, htakeTop]
+        have hnodeLt : node.val < count.val := hnodes (node, child) (by rw [htakeTop]; simp)
+        have hclkNe : clk ≠ opt.cfg.NONE := by
+          intro eq
+          have : clk1.val = opt.cfg.NONE.val + 1 := by rw [hclkVal, eq]
+          have : opt.cfg.NONE.val = 2 ^ 32 - 1 := by unfold opt.cfg.NONE core.num.U32.MAX; rfl
+          have : clk1.val < 2 ^ 32 := clk1.bv.isLt
+          omega
+        refine ⟨by omega,
+          fun e he => hnodes e (by rw [htakeTop]; exact List.mem_append_left _ he),
+          fun e he => hactive e (by rw [htakeTop]; exact List.mem_append_left _ he),
+          by rw [hactSplit] at hchain; exact (List.pairwise_append.mp hchain).1, ?_⟩
+        have hlab' : IntervalLabels idom p l clk1.val (activeNodesOf stk idx ++ [node]) :=
+          ⟨fun hr => (hlab.preBefore hr).trans (by omega),
+            fun hr => (hlab.lastBefore hr).trans (by omega),
+            hactSplit ▸ hlab.hasExit, hactSplit ▸ hlab.ancestry⟩
+        exact hlab'.closed (by simpa [cast_usize] using lIn) (by omega : clk.val < clk1.val) hclkNe
+    · simp at step
+
+private theorem DominatorComputation.actual_intervals {g count idom rpoIdx pre last}
+    (run : DominatorComputation g count idom rpoIdx pre last)
+    (trans : PredecessorsTranspose g count.val) (fits : count.val ≤ opt.cfg.NONE.val) :
+    NumberedAncestor idom.deref pre last := by
+  have lc := run.linked_children fits
+  obtain ⟨initial, rootChild, stack, before, setEntry, clock,
+    allocated, rootChildRead, stackMade, rootSlot, clockOk, numbered⟩ := run.numbered
+  have initSpec := alloc.vec.Vec.resize_spec core.clone.CloneU32 (alloc.vec.Vec.new Std.U32)
+    count ssa.verify.NONE rfl
+  rw [allocated] at initSpec
+  have initVal : initial.val = List.replicate count.val opt.cfg.NONE := by
+    simpa [alloc.vec.Vec.new, alloc.vec.Vec.val, alloc.vec.Vec.from, Slice.from_val, List.resize,
+      ssa.verify.NONE, opt.cfg.NONE]
+      using (WP.spec_ok initial).mp initSpec
+  obtain ⟨rootIn, _, rfl⟩ := vidx_mut_ok _ _ _ _ rootSlot
+  have stackVal : stack.val = [(0#u32, rootChild)] := by
+    simpa [alloc.vec.Vec.new, alloc.vec.Vec.val, alloc.vec.Vec.from, Slice.from_val]
+      using BeamcProofs.Ssa.push_ok _ _ _ stackMade
+  have clockVal : clock.val = 1 := by simpa using add_u32_val' clockOk
+  have rootChildAt : run.firstChild.val[0]? = some rootChild := vec_read_u32 rootChildRead
+  have hranked : ∀ {p c : Std.U32}, ParentEdge idom.deref p c → p ≠ ssa.verify.NONE →
+      c ≠ 0#u32 → rpoRank rpoIdx.deref p < rpoRank rpoIdx.deref c :=
+    fun e hp hc =>
+      ((run.assigned_parents trans fits).2.2.2 e
+        (by simpa only [ssa.verify.NONE, opt.cfg.NONE] using hp)).1 hc
+  refine production_linked_intervals (count := count) lc hranked ?_ numbered
+  have hact : activeNodesOf stack 1#usize = [0#u32] := by simp [activeNodesOf, stackVal]
+  refine ⟨by simp [stackVal], ?_, ?_, ?_, ?_⟩
+  · intro e he
+    rw [stackVal, List.take_of_length_le (by simp), List.mem_singleton] at he
+    subst e; exact run.countPos
+  · intro e he hne
+    rw [stackVal, List.take_of_length_le (by simp), List.mem_singleton] at he
+    subst e; exact lc.firstSound run.countPos rootChildAt hne
+  · rw [hact]; simp
+  · rw [hact, clockVal]
+    have unknownLast : ∀ {node label}, ¬NumberedAt initial node label := by
+      intro node label numbered
+      have read := numbered.1
+      rw [initVal, List.getElem?_replicate] at read
+      split at read
+      · exact numbered.2 (Option.some.inj read.symm)
+      · simp at read
+    have onlyRoot : ∀ {node label}, NumberedAt (initial.set 0#usize 0#u32) node label →
+        node = 0#u32 ∧ label = 0#u32 := by
+      intro node label read
+      by_cases isRoot : node = 0#u32
+      · subst node
+        have numeric : (initial.set 0#usize 0#u32).val[0]? = some label := by
+          simpa only [UScalar.ofNatCore_val_eq] using read.1
+        rw [alloc.vec.Vec.set_val_eq, UScalar.ofNatCore_val_eq,
+          List.getElem?_set_self (by simpa only [UScalar.ofNatCore_val_eq] using rootIn)] at numeric
+        exact ⟨rfl, Option.some.inj numeric.symm⟩
+      · have different : 0 ≠ node.val := by
+          intro equal
+          exact isRoot (UScalar.eq_of_val_eq (by simpa using equal.symm))
+        have inherited := read.1
+        rw [alloc.vec.Vec.set_val_eq, UScalar.ofNatCore_val_eq,
+          List.getElem?_set_ne different] at inherited
+        exact (unknownLast ⟨inherited, read.2⟩).elim
+    refine ⟨?_, fun read => (unknownLast read).elim, ?_, ?_⟩
+    · intro node label read
+      rw [(onlyRoot read).2]; simp
+    · intro node label read
+      exact Or.inl (by simp [(onlyRoot read).1])
+    · intro a b pa pb atA atB _ _
+      rw [(onlyRoot atA).1, (onlyRoot atB).1]
 
 /-- The preorder and last-descendant test on the production result implies
 dominance in the original segment graph. -/
-theorem DominatorComputation.interval_dominates {count starts edges pre last}
-    (run : DominatorComputation count starts edges pre last)
-    (completeStarts : count.val < starts.val.length) (fits : count.val ≤ opt.cfg.NONE.val)
+theorem DominatorComputation.interval_dominates {g count idom rpoIdx pre last}
+    (run : DominatorComputation g count idom rpoIdx pre last)
+    (trans : PredecessorsTranspose g count.val) (fits : count.val ≤ opt.cfg.NONE.val)
     {dominator target first current finish : Std.U32}
     (dominatorAt : pre.val[dominator.val]? = some first) (dominatorKnown : first ≠ opt.cfg.NONE)
     (targetAt : pre.val[target.val]? = some current) (targetKnown : current ≠ opt.cfg.NONE)
     (finishAt : last.val[dominator.val]? = some finish)
     (lower : first.val ≤ current.val) (upper : current.val ≤ finish.val) :
-    CsrDominates starts edges dominator target := by
-  apply run.parent_dominates completeStarts fits
-  exact run.actual_intervals completeStarts fits dominator target first current finish
+    CsrDominates g.sstart.deref g.slist.deref dominator target := by
+  apply run.parent_dominates trans fits
+  exact run.actual_intervals trans fits dominator target first current finish
     ⟨dominatorAt, dominatorKnown⟩ ⟨targetAt, targetKnown⟩ finishAt lower upper
 
 end BeamcProofs.Opt.FullPassSound.Gvn

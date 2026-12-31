@@ -88,21 +88,6 @@ private theorem reference_code_at {program : Program} {f : ssa.SsaFunction} {bas
 private theorem edgeOf_eq_sideExit (ins : ssa.SsaInstr) : edgeOf ins = sideExit ins := by
   cases ins <;> rfl
 
-/-- `armTargets` of a two-armed branch. -/
-private theorem armTargets_branch (cond : ssa.ValId) (yes no : ssa.BlockId)
-    (yesArgs noArgs : alloc.vec.Vec ssa.ValId) :
-    armTargets (.Branch cond yes yesArgs no noArgs) = [yes.val, no.val] := by
-  obtain ⟨first, firstRun, firstVal⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1
-    (alloc.vec.Vec.push_spec (alloc.vec.Vec.new (U32 × ssa.BlockId)) (opt.ir.ARM_THEN, yes)
-      (by simp [alloc.vec.Vec.new]; scalar_tac))
-  obtain ⟨second, secondRun, secondVal⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1
-    (alloc.vec.Vec.push_spec first (opt.ir.ARM_ELSE, no) (by rw [firstVal]; simp; scalar_tac))
-  have run : opt.ir.term_arms (.Branch cond yes yesArgs no noArgs) (alloc.vec.Vec.new _) =
-      ok second := by
-    simp only [opt.ir.term_arms, firstRun, bind_ok]; exact secondRun
-  rw [armTargets_eq run, secondVal, firstVal]
-  simp
-
 /-- A lowered terminator's targets are its arms. Lowering rejects `Switch`. -/
 private theorem lowered_target_arm {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
     {resolve : ssa.FuncId → Option Nat} {link : Link} {source : ssa.SsaTerm} {actual : Term}
@@ -116,7 +101,7 @@ private theorem lowered_target_arm {f : ssa.SsaFunction} {base : Nat} {entry : L
     rw [armTargets_jump]; exact List.mem_singleton_self _
   | Branch cond yes yesArgs no noArgs =>
     simp only [termTargets, List.mem_cons, List.not_mem_nil, or_false] at member
-    rw [armTargets_branch]
+    rw [MergeBlocksPreds.armTargets_branch]
     rcases member with rfl | rfl <;> simp
   | Switch => simp [CoreToFullSsa.term] at lowered
   | _ => simp [termTargets] at member

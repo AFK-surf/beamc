@@ -60,8 +60,8 @@ theorem tco_shape {p q : ssa.SsaProgram} {fi : Usize} {fx fx' : opt.facts.Facts}
     · rw [program_of_ok run]
 
 private abbrev InlineRows :=
-  ssa.SsaProgram × opt.facts.Facts × opt.OptStats × alloc.vec.Vec U32 ×
-    opt.util.BitSet × alloc.vec.Vec opt.inline.InlineKey × alloc.vec.Vec opt.dualabi.Spec ×
+  ssa.SsaProgram × opt.facts.Facts × opt.OptStats ×
+    alloc.vec.Vec opt.inline.InlineKey × alloc.vec.Vec opt.dualabi.Spec ×
     opt.util.BitSet × Bool × Bool
 
 private theorem inline_loop {start : opt.OptRun} {i : Usize} {rows : InlineRows}
@@ -96,7 +96,7 @@ theorem opt_inline {run out : opt.OptRun} (ran : opt.opt_inline run = ok out) :
   · cases ok_injective ran
     exact .refl _
   · obtain ⟨rows, loop, ran⟩ := (bind_eq_ok _ _ _).mp ran
-    rcases rows with ⟨_, _, _, _, _, _, _, _, _, _⟩
+    rcases rows with ⟨_, _, _, _, _, _, _, _⟩
     cases ok_injective ran
     exact inline_loop loop
 

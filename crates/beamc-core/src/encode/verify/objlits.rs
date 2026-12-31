@@ -14,7 +14,7 @@
 use alloc::vec::Vec;
 
 use super::super::{CompiledProgram, SymSection};
-use super::lits::{self, decode_areas, literal_index, reloc_is, same_areas, Areas, STORAGE_BASE};
+use super::lits::{self, decode_areas, literal_index, same_areas, Areas, STORAGE_BASE};
 use super::verr;
 use crate::abi;
 use crate::abi_names::tables::{
@@ -163,18 +163,18 @@ fn header_relocs_ok(view: &CompiledProgram, hb: usize, size: usize) -> bool {
     let mut ok = inside.len() == want && lits::rd64(&view.relro, hb) == Some(0);
     if ok {
         let k0 = inside[0];
-        ok = reloc_is(&view.relro_relocs[k0], hb, PURE);
+        ok = lits::is_pure_reloc(&view.relro_relocs[k0], hb);
     }
     if ok && packed {
         let k1 = inside[1];
-        ok = lits::rd64(&view.relro, hb + STORAGE_BASE) == Some(0) && reloc_is(&view.relro_relocs[k1], hb + STORAGE_BASE, STORAGE);
+        ok = lits::rd64(&view.relro, hb + STORAGE_BASE) == Some(0) && lits::is_storage_reloc(&view.relro_relocs[k1], hb + STORAGE_BASE);
     }
     ok
 }
 
 /// The offset of `beamc_pure_literals` in a program whose area symbols were checked.
 fn pure_offset(p: &CompiledProgram) -> Result<u32, CompileError> {
-    match lits::find(p, PURE) {
+    match lits::find_pure(p) {
         Some(i) => Ok(p.symbols[i].offset),
         None => Err(verr("missing literal area")),
     }

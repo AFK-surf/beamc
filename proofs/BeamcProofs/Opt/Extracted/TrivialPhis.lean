@@ -1317,7 +1317,7 @@ private theorem edge_arg_decode_else {f : ssa.SsaFunction} {p : U32} {k : Usize}
     exact sb'.trans (Option.some.inj h1.symm)
   subst sbBlk
   have hne : opt.ir.ARM_ELSE ≠ opt.ir.ARM_THEN := by
-    unfold opt.ir.ARM_ELSE opt.ir.ARM_THEN; decide
+    unfold opt.ir.ARM_ELSE opt.ir.ARM_THEN ssa.TERM_ARM_ELSE ssa.TERM_ARM_THEN; decide
   simp only [hterm, opt.ir.arm_args, hne, ↓reduceIte, bind_ok] at run
   split at run
   swap; · cases Result.ok_injective run
@@ -1488,9 +1488,8 @@ theorem trivial_phi_value_alias {World : Type} {program : Program} {f : ssa.SsaF
       obtain ⟨hargs, hlen⟩ := tBound tEqB
       have eIn : (UScalar.ofNatCore a (by rw [UScalarTy.U32_numBits_eq]; omega), opt.ir.ARM_JUMP) ∈ es.val := by
         rw [hblkA, hterm] at harmsRun
-        simp only [opt.ir.term_arms] at harmsRun
-        have hmemA : (opt.ir.ARM_JUMP, target) ∈ arms.val := by
-          rw [BeamcProofs.Ssa.push_ok _ _ _ harmsRun]; simp
+        have hmemA : (opt.ir.ARM_JUMP, target) ∈ arms.val :=
+          (listed_reference_arm_all harmsRun).mpr ⟨args, by simp [referenceArmsAll]⟩
         have htIn : target.val < edges.val.length := by rw [inSpec.1, tEqB]; exact hb
         have h1 := harmsMem _ hmemA htIn
         have hesEq : edges.val[target.val]'htIn = es :=
@@ -1517,15 +1516,13 @@ theorem trivial_phi_value_alias {World : Type} {program : Program} {f : ssa.SsaF
         by rw [hterm]; unfold CoreToFullSsa.term; simp only [Option.bind_eq_bind]; rw [dyBuilt, dnBuilt]; rfl, hasTarget, ?_⟩
       intro e he hland
       rw [hblkA, hterm] at harmsRun
-      simp only [opt.ir.term_arms] at harmsRun
-      obtain ⟨midA, hpush1, hpush2⟩ := (bind_eq_ok _ _ _).mp harmsRun
       simp only [List.mem_cons, List.not_mem_nil, or_false] at he
       rcases he with rfl | rfl
       · obtain ⟨tLt, tLand, tBound⟩ := edgeShape dyBuilt
         have tEqB : yes.val = b.val := bPcInj tLt (tLand.symm.trans hland)
         obtain ⟨hargs, hlen⟩ := tBound tEqB
-        have hmemA : (opt.ir.ARM_THEN, yes) ∈ arms.val := by
-          rw [BeamcProofs.Ssa.push_ok _ _ _ hpush2, BeamcProofs.Ssa.push_ok _ _ _ hpush1]; simp
+        have hmemA : (opt.ir.ARM_THEN, yes) ∈ arms.val :=
+          (listed_reference_arm_all harmsRun).mpr ⟨ys, by simp [referenceArmsAll]⟩
         have htIn : yes.val < edges.val.length := by rw [inSpec.1, tEqB]; exact hb
         have eIn : (UScalar.ofNatCore a (by rw [UScalarTy.U32_numBits_eq]; omega), opt.ir.ARM_THEN) ∈ es.val := by
           have h1 := harmsMem _ hmemA htIn
@@ -1539,8 +1536,8 @@ theorem trivial_phi_value_alias {World : Type} {program : Program} {f : ssa.SsaF
       · obtain ⟨tLt, tLand, tBound⟩ := edgeShape dnBuilt
         have tEqB : no.val = b.val := bPcInj tLt (tLand.symm.trans hland)
         obtain ⟨hargs, hlen⟩ := tBound tEqB
-        have hmemA : (opt.ir.ARM_ELSE, no) ∈ arms.val := by
-          rw [BeamcProofs.Ssa.push_ok _ _ _ hpush2, BeamcProofs.Ssa.push_ok _ _ _ hpush1]; simp
+        have hmemA : (opt.ir.ARM_ELSE, no) ∈ arms.val :=
+          (listed_reference_arm_all harmsRun).mpr ⟨ns, by simp [referenceArmsAll]⟩
         have htIn : no.val < edges.val.length := by rw [inSpec.1, tEqB]; exact hb
         have eIn : (UScalar.ofNatCore a (by rw [UScalarTy.U32_numBits_eq]; omega), opt.ir.ARM_ELSE) ∈ es.val := by
           have h1 := harmsMem _ hmemA htIn

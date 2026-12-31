@@ -727,8 +727,8 @@ private theorem witnessStackTuple_read_only_uses_idx
     (cidx : alloc.vec.Vec (alloc.vec.Vec (U32 × U32))) :
     opt.escape.read_only_uses_idx witnessStackTupleFn 0#u32 cidx
       (alloc.vec.Vec.deref (alloc.vec.Vec.new Bool)) = ok false := by
-  have hpushEmpty : opt.ir.push_all (alloc.vec.Vec.deref (alloc.vec.Vec.new ssa.ValId))
-      (alloc.vec.Vec.new ssa.ValId) = ok (alloc.vec.Vec.new ssa.ValId) := by
+  have hpushEmpty : opt.ir.push_all (alloc.vec.Vec.new ssa.ValId)
+      (alloc.vec.Vec.deref (alloc.vec.Vec.new ssa.ValId)) = ok (alloc.vec.Vec.new ssa.ValId) := by
     unfold opt.ir.push_all opt.ir.push_all_loop
     rw [loop.eq_1]
     have hlen : Slice.len (alloc.vec.Vec.deref (alloc.vec.Vec.new ssa.ValId)) = 0#usize := rfl
@@ -753,7 +753,7 @@ private theorem witnessStackTuple_read_only_uses_idx
     rw [hpushEmpty, bind_ok, hhasEmpty, bind_ok]
     rfl
   let retVec : alloc.vec.Vec ssa.ValId := alloc.vec.Vec.from [0#u32] (by scalar_tac)
-  have hpushRet : opt.ir.push_all (alloc.vec.Vec.deref retVec) (alloc.vec.Vec.new ssa.ValId) =
+  have hpushRet : opt.ir.push_all (alloc.vec.Vec.new ssa.ValId) (alloc.vec.Vec.deref retVec) =
       ok retVec := by
     unfold opt.ir.push_all opt.ir.push_all_loop
     rw [loop.eq_1]

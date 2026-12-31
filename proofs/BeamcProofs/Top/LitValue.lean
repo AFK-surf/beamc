@@ -150,10 +150,10 @@ theorem litWordRepr_of_view {prog : BeamcCore.Mach.mach.PhysMachProgram}
         EncodeVerify.ObjLits.litIndexOf t = .ok (some n) ∧
         encode.verify.objlits.place_of t pure = .ok (some a) ∧
         encode.verify.objlits.place_of s pv = .ok (some a))
-    (astor : (∀ s ∈ v.symbols.val, beamc_core.utf8Bytes s.name = encode.verify.objlits.STORAGE.val →
+    (astor : (∀ s ∈ v.symbols.val, beamc_core.utf8Bytes s.name = abi_names.tables.LITERAL_STORAGE_SYMBOL.val →
       s.section = .Bss ∧ s.offset = 0#u32) ∧
       (v.literal_bss_size ≠ 0#u32 → ∃ s ∈ v.symbols.val,
-        beamc_core.utf8Bytes s.name = encode.verify.objlits.STORAGE.val))
+        beamc_core.utf8Bytes s.name = abi_names.tables.LITERAL_STORAGE_SYMBOL.val))
     (fromObj : obj.dataSyms = (Image.ofProgram v).dataSyms)
     (linked : ∀ S q, obj.dataSyms S = some q →
       link.dataAddr S = some (link.dataBase q.1 + BitVec.ofNat 64 q.2))
@@ -301,11 +301,11 @@ theorem litWordRepr_of_view {prog : BeamcCore.Mach.mach.PhysMachProgram}
     obtain ⟨ss, hss, hssn⟩ := sex (by
       intro e; apply hstne stne; rw [e]; rfl)
     have nmS : ∀ y : encode.DefinedSymbol, y.name = "beamc_literal_storage" →
-        beamc_core.utf8Bytes y.name = encode.verify.objlits.STORAGE.val := by
-      intro y hy; rw [hy]; unfold encode.verify.objlits.STORAGE; exact EncodeVerify.LitAreas.storage_bytes
+        beamc_core.utf8Bytes y.name = abi_names.tables.LITERAL_STORAGE_SYMBOL.val := by
+      intro y hy; rw [hy]; unfold abi_names.tables.LITERAL_STORAGE_SYMBOL; exact EncodeVerify.LitAreas.storage_bytes
     have ssname : ss.name = "beamc_literal_storage" :=
       BeamcProofs.Lift.AtomTable.utf8Bytes_inj (hssn.trans (by
-        unfold encode.verify.objlits.STORAGE; exact EncodeVerify.LitAreas.storage_bytes.symm))
+        unfold abi_names.tables.LITERAL_STORAGE_SYMBOL; exact EncodeVerify.LitAreas.storage_bytes.symm))
     have dstor : obj.dataSyms "beamc_literal_storage" = some (3, 0) := by
       rw [fromObj, dataSyms_eq]
       cases hf : v.symbols.val.find? (fun s => s.name == "beamc_literal_storage" &&

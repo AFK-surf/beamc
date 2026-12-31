@@ -38290,22 +38290,7 @@ def ssa.program.select_val_narrow
 /-- [beamc_core::ssa::program::source_operand]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.source_operand (a : beam.BeamArg) : Result Bool := do
-  match a with
-  | beam.BeamArg.LiteralInt _ => ok true
-  | beam.BeamArg.BigInt _ => ok true
-  | beam.BeamArg.Atom _ => ok true
-  | beam.BeamArg.XReg _ => ok true
-  | beam.BeamArg.YReg _ => ok true
-  | beam.BeamArg.FReg _ => ok false
-  | beam.BeamArg.Label _ => ok false
-  | beam.BeamArg.LiteralRef _ => ok true
-  | beam.BeamArg.FloatBits _ => ok true
-  | beam.BeamArg.List _ => ok false
-  | beam.BeamArg.AllocList _ => ok false
-  | beam.BeamArg.TypedReg _ _ _ => ok true
-  | beam.BeamArg.Unsigned _ => ok false
-  | beam.BeamArg.Nil => ok true
-  | beam.BeamArg.Char _ => ok true
+  beam.is_source_arg a
 
 /-- [beamc_core::ssa::program::update_record_pos]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/

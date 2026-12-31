@@ -215,19 +215,21 @@ private theorem k_arith_fact_3_4 :
 
 private theorem intBoxArith_check_header :
     ssa.verify.check_header intBoxArithFn = ok 0#u8 := by
-  unfold ssa.verify.check_header ssa.verify.check_header_loop ssa.verify.check_entry_types
-    ssa.verify.check_entry_types_loop
+  unfold ssa.verify.check_header ssa.has_dense_block_ids ssa.has_dense_block_ids_loop
+    ssa.check_entry_structure ssa.check_entry_param_types ssa.check_entry_param_types_loop
   simp only [intBoxArithFn, k_vec_is_empty_cons, bind_ok, Bool.false_eq_true, ↓reduceIte,
-    ssa.verify.VERIFY_OK]
-  rw [loop.eq_1]; simp only [ssa.verify.check_header_loop.body, k_vec_len1,
-    show (0#usize < 1#usize) by decide, ↓reduceIte, k_vec_idx0, bind_ok, intBoxArithBlk0,
-    lift, k_cast_u32_usize 0#u32 0#usize rfl, show ((0#usize : Usize) != 0#usize) = false by decide,
-    Bool.false_eq_true, k_usize_add 0#usize 1#usize 1#usize rfl]
+    ssa.verify.VERIFY_OK, ssa.ENTRY_OK]
+  rw [loop.eq_1]; simp only [ssa.has_dense_block_ids_loop.body, ssa.block_id_matches_index,
+    k_vec_len1, show (0#usize < 1#usize) by decide, ↓reduceIte, k_vec_idx0, bind_ok,
+    intBoxArithBlk0, lift, k_cast_u32_usize 0#u32 0#usize rfl, decide_true,
+    k_usize_add 0#usize 1#usize 1#usize rfl]
   rw [loop.eq_1]; simp only [show ¬ (1#usize < 1#usize) by decide, ↓reduceIte, bind_ok,
-    show ((0#u8 : U8) != 0#u8) = false by decide, Bool.false_eq_true, k_vec_len0, k_vec_deref,
-    k_cast_u16_usize 0#u16 0#usize rfl, show ((0#usize : Usize) != 0#usize) = false by decide]
-  rw [loop.eq_1]; simp only [ssa.verify.check_entry_types_loop.body, k_slice_len0,
+    k_vec_len0, k_vec_deref, k_cast_u16_usize 0#u16 0#usize rfl,
+    show ((0#usize : Usize) != 0#usize) = false by decide, Bool.false_eq_true,
+    show ((0#u8 : U8) != 0#u8) = false by decide]
+  rw [loop.eq_1]; simp only [ssa.check_entry_param_types_loop.body, k_vec_idx0, intBoxArithBlk0, k_vec_len0, k_slice_len0,
     show ¬ (0#usize < 0#usize) by decide, ↓reduceIte, bind_ok]
+  rfl
 
 private def intBoxArithSegGraph : ssa.verify.SegGraph := {
   base := alloc.vec.Vec.from [0#u32] (by scalar_tac)
@@ -559,7 +561,7 @@ private theorem intBoxArith_check_all_uses :
   -- term: Return [3]
   rw [loop.eq_1]; simp only [show ¬ (4#usize < 4#usize) by decide, ↓reduceIte, bind_ok, k_prod_cases,
     show ((0#u8 : U8) != 0#u8) = false by decide, Bool.false_eq_true, k_vec_idx0,
-    ssa.verify.term_uses, BeamcProofs.Opt.Extracted.Bsm.extend_from_slice_valId_new_eq,
+    ssa.verify.term_uses, ssa.verify.extend_vals, BeamcProofs.Opt.Extracted.Bsm.extend_from_slice_valId_new_eq,
     k_vec_deref, ssa.verify.term_node, k_vec_len4, show ¬ (4#usize = 0#usize) by decide, lift,
     k_usize_sub 4#usize 1#usize 3#usize rfl, k_vec_idx3, ssa.verify.instr_edge,
     ssa.verify.SegGraph.seg_of, k_cast_u32_usize 0#u32 0#usize rfl,
@@ -573,7 +575,7 @@ private theorem intBoxArith_check_all_uses :
     show ((0#u8 : U8) != 0#u8) = false by decide, Bool.false_eq_true, ssa.verify.check_term_edges
     ]
   rw [loop.eq_1]; simp only [
-    ssa.verify.same_type]
+    ssa.verify.same_type, ssa.same_val_type]
   rw [loop.eq_1]; simp only [show ¬ (1#usize < 1#usize) by decide, ↓reduceIte, bind_ok
     ]
   simp only [ssa.verify.VERIFY_OK]

@@ -204,55 +204,70 @@ theorem check_all_uses_ok (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : s
       · exact hinv step.1 b hb (by omega)
     · simp at hx'
 
-theorem check_entry_types_ok (vt pt : Slice ssa.ValType) (params : Slice ssa.ValId)
-    (h : ssa.verify.check_entry_types vt pt params = ok 0#u8) :
-    ∀ k (hk : k < params.val.length) (hk' : k < pt.val.length),
-      ∃ hv : params.val[k].val < vt.val.length, vt.val[params.val[k].val] = pt.val[k] := by
-  unfold ssa.verify.check_entry_types ssa.verify.check_entry_types_loop at h
-  rw [c_ok] at h
-  refine loop_ind _ (fun (z : Std.U8 × Std.Usize) => params.val.length - z.2.val)
-    (fun z => z.1 = 0#u8 → ∀ k (hk : k < params.val.length) (hk' : k < pt.val.length), k < z.2.val →
-      ∃ hv : params.val[k].val < vt.val.length, vt.val[params.val[k].val] = pt.val[k])
-    (fun e => e = 0#u8 → ∀ k (hk : k < params.val.length) (hk' : k < pt.val.length),
-      ∃ hv : params.val[k].val < vt.val.length, vt.val[params.val[k].val] = pt.val[k]) ?_ _ _
+theorem check_entry_param_types_ok (f : ssa.SsaFunction) (h0 : 0 < f.blocks.val.length)
+    (h : ssa.check_entry_param_types f = ok 0#u8) :
+    ∀ k (hk : k < f.blocks.val[0].params.val.length) (hk' : k < f.param_types.val.length),
+      ∃ hv : f.blocks.val[0].params.val[k].val < f.val_types.val.length,
+        f.val_types.val[f.blocks.val[0].params.val[k].val] = f.param_types.val[k] := by
+  unfold ssa.check_entry_param_types ssa.check_entry_param_types_loop at h
+  rw [show ssa.ENTRY_OK = 0#u8 by unfold ssa.ENTRY_OK; rfl] at h
+  refine loop_ind _ (fun (z : Std.U8 × Std.Usize) => f.blocks.val[0].params.val.length - z.2.val)
+    (fun z => z.1 = 0#u8 → ∀ k (hk : k < f.blocks.val[0].params.val.length) (hk' : k < f.param_types.val.length), k < z.2.val →
+      ∃ hv : f.blocks.val[0].params.val[k].val < f.val_types.val.length,
+        f.val_types.val[f.blocks.val[0].params.val[k].val] = f.param_types.val[k])
+    (fun e => e = 0#u8 → ∀ k (hk : k < f.blocks.val[0].params.val.length) (hk' : k < f.param_types.val.length),
+      ∃ hv : f.blocks.val[0].params.val[k].val < f.val_types.val.length,
+        f.val_types.val[f.blocks.val[0].params.val[k].val] = f.param_types.val[k]) ?_ _ _
     (fun _ k _ _ hk => by simp at hk) h rfl
   rintro ⟨e1, k⟩ hinv
   simp only at hinv
   constructor
   · intro y hy
-    simp only [ssa.verify.check_entry_types_loop.body] at hy
+    simp only [ssa.check_entry_param_types_loop.body] at hy
+    rw [bind_eq_ok] at hy; obtain ⟨sb, hsb, hy⟩ := hy
+    obtain ⟨_, rfl⟩ := vidx_ok _ _ _ hsb
     split at hy
     · simp [bind_eq_ok] at hy
     · rename_i hge; simp at hy; subst hy
-      exact fun h0 j hj hj' => hinv h0 j hj hj' (by have := hge; simp [Slice.len] at this; scalar_tac)
+      exact fun he j hj hj' => hinv he j hj hj' (by have := hge; simp at this; scalar_tac)
   · intro x' hx'
-    simp only [ssa.verify.check_entry_types_loop.body] at hx'
+    simp only [ssa.check_entry_param_types_loop.body] at hx'
+    rw [bind_eq_ok] at hx'; obtain ⟨sb, hsb, hx'⟩ := hx'
+    obtain ⟨_, rfl⟩ := vidx_ok _ _ _ hsb
     split at hx'
     · rename_i hlt
-      have hkl : k.val < params.val.length := by have := hlt; simp [Slice.len] at this; scalar_tac
-      rw [bind_eq_ok] at hx'; obtain ⟨vi, hvi, hx'⟩ := hx'
-      obtain ⟨hki, rfl⟩ := sidx_ok _ _ _ hvi
-      simp only [lift, bind_ok] at hx'
+      have hkl : k.val < f.blocks.val[0].params.val.length := by have := hlt; simp at this; scalar_tac
       rw [bind_eq_ok] at hx'; obtain ⟨e2, he2, hx'⟩ := hx'
       rw [bind_eq_ok] at hx'; obtain ⟨k1, hk1, hx'⟩ := hx'
       simp at hx'; subst hx'
       have hk1v := add1_ok _ _ hk1
-      refine ⟨fun h0 => ?_, by simp only; omega⟩
-      simp only at h0 ⊢
-      have step : e1 = 0#u8 ∧ ∀ hk' : k.val < pt.val.length,
-          ∃ hv : params.val[k.val].val < vt.val.length, vt.val[params.val[k.val].val] = pt.val[k.val] := by
+      refine ⟨fun he => ?_, by simp only; omega⟩
+      simp only at he ⊢
+      have step : e1 = 0#u8 ∧ ∀ hk' : k.val < f.param_types.val.length,
+          ∃ hv : f.blocks.val[0].params.val[k.val].val < f.val_types.val.length,
+            f.val_types.val[f.blocks.val[0].params.val[k.val].val] = f.param_types.val[k.val] := by
         split at he2
-        · simp at he2; subst he2; unfold ssa.verify.VERIFY_ENTRY_TYPE at h0; simp at h0
-        · rename_i hv
-          rw [bind_eq_ok] at he2; obtain ⟨t1, ht1, he2⟩ := he2
-          rw [bind_eq_ok] at he2; obtain ⟨t2, ht2, he2⟩ := he2
-          obtain ⟨hia, rfl⟩ := sidx_ok _ _ _ ht1
-          obtain ⟨hip, rfl⟩ := sidx_ok _ _ _ ht2
-          rw [bind_eq_ok] at he2; obtain ⟨bb, hbb, he2⟩ := he2
-          cases bb
-          · simp at he2; subst he2; unfold ssa.verify.VERIFY_ENTRY_TYPE at h0; simp at h0
-          · simp at he2; subst he2
-            exact ⟨h0, fun _ => ⟨by simpa using hia, by simpa using same_type_true _ _ hbb⟩⟩
+        · rename_i he1
+          rw [show ssa.ENTRY_OK = 0#u8 by unfold ssa.ENTRY_OK; rfl] at he1
+          rw [bind_eq_ok] at he2; obtain ⟨vi, hvi, he2⟩ := he2
+          obtain ⟨hki, rfl⟩ := vidx_ok _ _ _ hvi
+          simp only [lift, bind_ok] at he2
+          split at he2
+          · simp at he2; subst he2; unfold ssa.ENTRY_PARAM_RANGE at he; simp at he
+          · rename_i hv
+            rw [bind_eq_ok] at he2; obtain ⟨t2, ht2, he2⟩ := he2
+            obtain ⟨hip, rfl⟩ := vidx_ok _ _ _ ht2
+            rw [bind_eq_ok] at he2; obtain ⟨bb, hbb, he2⟩ := he2
+            unfold ssa.entry_param_type_ok at hbb
+            simp only [lift, bind_ok] at hbb
+            rw [bind_eq_ok] at hbb; obtain ⟨t1, ht1, hbb⟩ := hbb
+            obtain ⟨hia, rfl⟩ := vidx_ok _ _ _ ht1
+            cases bb
+            · simp at he2; subst he2; unfold ssa.ENTRY_PARAM_TYPE at he; simp at he
+            · simp at he2; subst he2
+              exact ⟨he1, fun _ => ⟨by simpa using hia, by simpa using same_type_true _ _ hbb⟩⟩
+        · simp at he2; subst he2
+          exact absurd he (by rename_i hne; simpa [ssa.ENTRY_OK] using hne)
       intro j hj hj' hjk
       by_cases e : j = k.val
       · subst e; exact step.2 hj'
@@ -269,74 +284,92 @@ theorem check_header_ok (f : ssa.SsaFunction) (h : ssa.verify.check_header f = o
     have h0 : 0 < f.blocks.val.length := by
       have : f.blocks.val.length ≠ 0 := by simpa using hne
       omega
-    rw [bind_eq_ok] at h; obtain ⟨e, he, h⟩ := h
-    split at h
-    · rename_i hne; simp at h; subst h; exact (ne_ok_false hne rfl).elim
-    · rename_i heq
-      have he0 := eq_of_not_ne heq
+    rw [bind_eq_ok] at h; obtain ⟨b1, hb1, h⟩ := h
+    split at h; swap
+    · simp at h; unfold ssa.verify.VERIFY_BLOCK_ID at h; simp at h
+    · rename_i hb1t
+      subst hb1t
       -- block ids
       have hids : ∀ b (hb : b < f.blocks.val.length), f.blocks.val[b].id.val = b := by
-        unfold ssa.verify.check_header_loop at he
-        rw [c_ok] at he
-        refine loop_ind _ (fun (z : Std.U8 × Std.Usize) => f.blocks.val.length - z.2.val)
-          (fun z => z.1 = 0#u8 → ∀ b (hb : b < f.blocks.val.length), b < z.2.val →
+        unfold ssa.has_dense_block_ids ssa.has_dense_block_ids_loop at hb1
+        refine loop_ind _ (fun (z : Bool × Std.Usize) => f.blocks.val.length - z.2.val)
+          (fun z => z.1 = true → ∀ b (hb : b < f.blocks.val.length), b < z.2.val →
             f.blocks.val[b].id.val = b)
-          (fun e => e = 0#u8 → ∀ b (hb : b < f.blocks.val.length), f.blocks.val[b].id.val = b)
-          ?_ _ _ (fun _ b _ hb => by simp at hb) he he0
-        rintro ⟨e1, k⟩ hinv
+          (fun ok1 => ok1 = true → ∀ b (hb : b < f.blocks.val.length),
+            f.blocks.val[b].id.val = b)
+          ?_ _ _ (fun _ b _ hb => by simp at hb) hb1 rfl
+        rintro ⟨ok1, k⟩ hinv
         simp only at hinv
         constructor
         · intro y hy
-          simp only [ssa.verify.check_header_loop.body] at hy
+          simp only [ssa.has_dense_block_ids_loop.body] at hy
           split at hy
           · simp [bind_eq_ok] at hy
           · rename_i hge; simp at hy; subst hy
-            exact fun h0 b hb => hinv h0 b hb (by have := hge; simp at this; scalar_tac)
+            exact fun ht b hb => hinv ht b hb (by have := hge; simp at this; scalar_tac)
         · intro x' hx'
-          simp only [ssa.verify.check_header_loop.body] at hx'
+          simp only [ssa.has_dense_block_ids_loop.body] at hx'
           split at hx'
           · rename_i hlt
             rw [bind_eq_ok] at hx'; obtain ⟨sb, hsb, hx'⟩ := hx'
             obtain ⟨hkl, rfl⟩ := vidx_ok _ _ _ hsb
-            simp only [lift, bind_ok] at hx'
-            rw [bind_eq_ok] at hx'; obtain ⟨e2, he2, hx'⟩ := hx'
+            rw [bind_eq_ok] at hx'; obtain ⟨bm, hbm, hx'⟩ := hx'
+            unfold ssa.block_id_matches_index at hbm
+            simp only [lift, bind_ok] at hbm
+            rw [bind_eq_ok] at hx'; obtain ⟨ok2, hok2, hx'⟩ := hx'
             rw [bind_eq_ok] at hx'; obtain ⟨k1, hk1, hx'⟩ := hx'
             simp at hx'; subst hx'
             have hk1v := add1_ok _ _ hk1
-            refine ⟨fun h0 => ?_, by simp only; omega⟩
-            simp only at h0 ⊢
-            have step : e1 = 0#u8 ∧ f.blocks.val[k.val].id.val = k.val := by
-              split at he2
-              · simp at he2; subst he2; unfold ssa.verify.VERIFY_BLOCK_ID at h0; simp at h0
-              · rename_i hid; simp at he2; subst he2
-                refine ⟨h0, ?_⟩
-                have : ¬ (UScalar.cast .Usize f.blocks.val[k.val].id ≠ k) := by simpa using hid
-                have := not_not.mp this
-                have := congrArg UScalar.val this
+            refine ⟨fun ht => ?_, by simp only; omega⟩
+            simp only at ht ⊢
+            have step : ok1 = true ∧ f.blocks.val[k.val].id.val = k.val := by
+              cases bm
+              · simp at hok2; subst hok2; cases ht
+              · simp at hok2; subst hok2
+                refine ⟨ht, ?_⟩
+                have := Result.ok_injective hbm
+                have := congrArg UScalar.val (by simpa using this)
                 simpa using this
             intro b hb hbk
             by_cases e : b = k.val
             · subst e; exact step.2
             · exact hinv step.1 b hb (by omega)
           · simp at hx'
-      rw [bind_eq_ok] at h; obtain ⟨sb, hsb, h⟩ := h
-      obtain ⟨hsbl, rfl⟩ := vidx_ok _ _ _ hsb
       simp only [lift, bind_ok] at h
       split at h
       · simp at h; unfold ssa.verify.VERIFY_ENTRY_ARITY at h; simp at h
-      · rename_i ha1
-        split at h
-        · simp at h; unfold ssa.verify.VERIFY_ENTRY_ARITY at h; simp at h
-        · rename_i ha2
-          have hp : f.blocks.val[0].params.val.length = f.arity.val := by
-            have := ha1; simp at this; scalar_tac
-          have hpt : f.param_types.val.length = f.arity.val := by
-            have := ha2; simp at this; scalar_tac
-          refine ⟨h0, hids, hp, hpt, ?_⟩
-          -- entry parameter types
-          have := check_entry_types_ok (alloc.vec.Vec.deref _) (alloc.vec.Vec.deref _)
-            (alloc.vec.Vec.deref _) h
-          simpa using this
+      · rename_i ha2
+        rw [bind_eq_ok] at h; obtain ⟨i2, hi2, h⟩ := h
+        have hi2_0 : i2 = 0#u8 := by
+          split at h
+          · rfl
+          · simp at h; unfold ssa.verify.VERIFY_NO_BLOCKS at h; simp at h
+          · simp at h; unfold ssa.verify.VERIFY_ENTRY_ARITY at h; simp at h
+          · simp at h; unfold ssa.verify.VERIFY_ENTRY_TYPE at h; simp at h
+        subst hi2_0
+        unfold ssa.check_entry_structure at hi2
+        simp only [alloc.vec.Vec.is_empty, bind_ok, ite_eq_right hne] at hi2
+        rw [bind_eq_ok] at hi2; obtain ⟨hdr, hhdr, hi2⟩ := hi2
+        rw [bind_eq_ok] at hhdr; obtain ⟨sb, hsb, hhdr⟩ := hhdr
+        obtain ⟨_, rfl⟩ := vidx_ok _ _ _ hsb
+        have hhdr0 : hdr = ssa.ENTRY_OK := by
+          split at hhdr
+          · rename_i hne'; simp at hhdr; subst hhdr
+            simp only [ssa.ENTRY_PARAM_ARITY, ssa.ENTRY_OK, bne_iff_ne, ne_eq,
+              reduceCtorEq, not_false_eq_true, ↓reduceIte, Result.ok.injEq] at hi2
+            simp at hi2
+          · simp at hhdr; exact hhdr.symm
+        have hp_pt : f.blocks.val[0].params.val.length = f.param_types.val.length := by
+          split at hhdr
+          · simp at hhdr; subst hhdr; unfold ssa.ENTRY_PARAM_ARITY ssa.ENTRY_OK at hhdr0; simp at hhdr0
+          · rename_i heq'
+            simp only [bne_iff_ne, ne_eq, not_not] at heq'
+            simpa [alloc.vec.Vec.len_val] using congrArg UScalar.val heq'
+        have hpt : f.param_types.val.length = f.arity.val := by
+          have := ha2; simp at this; scalar_tac
+        have hp : f.blocks.val[0].params.val.length = f.arity.val := hp_pt.trans hpt
+        simp only [hhdr0, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at hi2
+        exact ⟨h0, hids, hp, hpt, check_entry_param_types_ok f h0 hi2⟩
 
 /-- **Structural soundness of `verify_function`.** -/
 theorem verify_struct (f : ssa.SsaFunction) (h : ssa.verify.verify_code f = ok 0#u8) :

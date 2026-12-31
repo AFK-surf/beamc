@@ -75,37 +75,18 @@ theorem replace_with_hint : opt.opt_sroa_dualabi converted planWithHint = ok con
   have newScan : opt.sroa.sroa converted.p converted.fx planWithHint.sroa_returns.deref visited
       (alloc.vec.Vec.new _) = ok (count, mid, facts, marked, wrappers) := scanned
   rw [newScan, bind_ok]
-  change Std.bind
-    (opt.opt_sroa_dualabi_loop0 mid converted.origin wrappers converted.p.functions.len 0#usize) _ = _
-      at original ⊢
-  obtain ⟨⟨atoms, functions, exports, literals, onLoad, records, origin⟩, tracked, original⟩ :=
-    (bind_eq_ok _ _ _).mp original
-  rw [tracked, bind_ok]
-  let adjusted : ssa.SsaProgram := ⟨atoms, functions, exports, literals, onLoad, records⟩
-  change Std.bind (opt.dualabi.dual_abi adjusted facts emptyProgramWitness.type_hints.deref marked) _ = _
+  change Std.bind (opt.dualabi.dual_abi mid facts emptyProgramWitness.type_hints.deref marked) _ = _
     at original
-  change Std.bind (opt.dualabi.dual_abi adjusted facts planWithHint.type_hints.deref marked) _ = _
+  change Std.bind (opt.dualabi.dual_abi mid facts planWithHint.type_hints.deref marked) _ = _
   have noHints : emptyProgramWitness.type_hints.deref.val = [] := rfl
-  have zero : opt.dualabi.dual_abi adjusted facts emptyProgramWitness.type_hints.deref marked =
-      ok (alloc.vec.Vec.new _, adjusted, facts, marked) := DualAbi.no_type_hints noHints
+  have zero : opt.dualabi.dual_abi mid facts emptyProgramWitness.type_hints.deref marked =
+      ok (alloc.vec.Vec.new _, mid, facts, marked) := DualAbi.no_type_hints noHints
   rw [zero, bind_ok] at original
-  have sameProgram : adjusted = converted.p := by
+  have midSame : mid = converted.p := by
     obtain ⟨_, _, _, seq⟩ := Sroa.production_sequence scanned
-    have midSame := seq.empty (show emptyProgramWitness.sroa_returns.deref.val = [] from rfl)
-    have outside : ¬ converted.p.functions.len < converted.p.functions.len := lt_irrefl _
-    rw [midSame] at tracked
-    unfold opt.opt_sroa_dualabi_loop0 at tracked
-    rw [loop.eq_1] at tracked
-    simp only [opt.opt_sroa_dualabi_loop0.body, ite_eq_right outside, bind_ok] at tracked
-    have tables := congrArg
-      (fun (rows : alloc.vec.Vec String × alloc.vec.Vec ssa.SsaFunction ×
-        alloc.vec.Vec (U32 × U32 × U32 × ssa.FuncId) × alloc.vec.Vec ssa.LitNode ×
-        alloc.vec.Vec ssa.FuncId × alloc.vec.Vec ssa.SsaRecordDef × alloc.vec.Vec U32) =>
-          (⟨rows.1, rows.2.1, rows.2.2.1, rows.2.2.2.1, rows.2.2.2.2.1, rows.2.2.2.2.2.1⟩ :
-            ssa.SsaProgram)) (ok_injective tracked)
-    exact tables.symm
-  have same := no_specialization (p := adjusted)
-    (by rw [sameProgram]; rfl) facts marked
+    exact seq.empty (show emptyProgramWitness.sroa_returns.deref.val = [] from rfl)
+  have same := no_specialization (p := mid)
+    (by rw [midSame]; rfl) facts marked
   rw [same, bind_ok]
   exact original
 
