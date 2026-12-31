@@ -93,6 +93,8 @@ fn unpack_lent(packed: &Packed, lender: Option<Arc<Account>>) -> Option<OwnedTer
         LOANS.make_in(&mut message.frag, Loan { lender, bytes: AtomicI64::new(0) })
     });
     drop(line);
+    // It is the only one, and nothing is put in after it: `HeapFrag::receive` looks at the last object alone.
+    debug_assert!(message.as_ref().is_none_or(|message| loan.is_none() || message.frag.is_lent()));
     let loan = loan.as_ref().map(|loan| LOANS.get(loan).expect("just made"));
     made.transfer(|bytes| match loan {
         Some(loan) => loan.begin(bytes),

@@ -667,11 +667,10 @@ impl Collection {
             }
         }
         p.heap.gc_from.clear();
-        let old_mso = if p.heap.old_mso.is_empty() { &mut p.heap.old_mso } else { &mut Vec::new() };
         release_table(&mut p.heap.gc_from, turn)
             && release_table(&mut p.heap.gc_rebase, turn)
             && release_table(&mut self.sort.merged, turn)
-            && release_table(old_mso, turn)
+            && (!p.heap.old_mso.is_empty() || release_table(&mut p.heap.old_mso, turn))
     }
 
     pub(crate) fn is_given_up(&self) -> bool {
