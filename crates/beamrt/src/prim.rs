@@ -1181,16 +1181,6 @@ fn map_get_elements(p: &mut Process, nargs: usize, branch_only: bool) -> u64 {
     map_get_elements_many(p, m, nargs, branch_only)
 }
 
-/// What an update of a map gives: the map, or that there is not the key it has.
-#[inline]
-fn give_updated(p: &mut Process, updated: Result<Result<Eterm, Eterm>, Exc>) -> u64 {
-    match updated {
-        Ok(Ok(m)) => ok1(p, m),
-        Ok(Err(key)) => err_tag(p, Eterm::from_atom(abi::ATOM_BADKEY), key),
-        Err(_) => give_up(p),
-    }
-}
-
 #[inline(never)]
 fn map_put_many(p: &mut Process, m: Eterm, nargs: usize, exact: bool) -> u64 {
     let n = nargs.min(abi::CTX_X_MAX_ARGS).saturating_sub(1) / 2;
@@ -1200,8 +1190,11 @@ fn map_put_many(p: &mut Process, m: Eterm, nargs: usize, exact: bool) -> u64 {
     }
     // The descriptor's operand count bounds n, and every slot in 0..n was initialized.
     let pairs = unsafe { core::slice::from_raw_parts(pairs.as_ptr().cast(), n) };
-    let updated = map::put_all(p, m, pairs, exact);
-    give_updated(p, updated)
+    match map::put_all(p, m, pairs, exact) {
+        Ok(Ok(m)) => ok1(p, m),
+        Ok(Err(key)) => err_tag(p, Eterm::from_atom(abi::ATOM_BADKEY), key),
+        Err(_) => give_up(p),
+    }
 }
 
 fn map_put(p: &mut Process, nargs: usize, exact: bool) -> u64 {
@@ -1212,8 +1205,11 @@ fn map_put(p: &mut Process, nargs: usize, exact: bool) -> u64 {
     if nargs == 3 {
         let k = p.x(1);
         let v = p.x(2);
-        let updated = map::update(p, m, k, v, exact);
-        return give_updated(p, updated.map(|map| map.ok_or(k)));
+        return match map::update(p, m, k, v, exact) {
+            Ok(Some(map)) => ok1(p, map),
+            Ok(None) => err_tag(p, Eterm::from_atom(abi::ATOM_BADKEY), k),
+            Err(_) => give_up(p),
+        };
     }
     map_put_many(p, m, nargs, exact)
 }

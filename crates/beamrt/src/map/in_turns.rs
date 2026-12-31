@@ -26,6 +26,7 @@ pub(crate) fn find(p: &mut Process, m: Eterm, k: Eterm) -> Result<Option<Eterm>,
 }
 
 /// `M#{K => V}`, or with `exact` `M#{K := V}`, which is none if `K` is absent.
+#[inline]
 pub(crate) fn update(p: &mut Process, m: Eterm, k: Eterm, v: Eterm, exact: bool) -> Result<Option<Eterm>, Exc> {
     let mut glance = Glance::new();
     if p.trap.is_none() {
@@ -303,8 +304,8 @@ fn put_known<A: TermAlloc + ?Sized>(a: &mut A, known: &Known, m: Eterm, k: Eterm
         return hamt_update(a, &mut By::Known(known), m, k, v, known.hash, exact)?;
     }
     match known.at {
-        Some(i) => Some(replace_at(a, m, i, v)),
-        None => (!exact).then(|| insert_at(a, m, known.place, k, v)),
+        Some(i) => Some(replace_at(a, m, flat_vals(m), i, v)),
+        None => (!exact).then(|| insert_at(a, flat_keys(m), flat_vals(m), known.place, k, v)),
     }
 }
 

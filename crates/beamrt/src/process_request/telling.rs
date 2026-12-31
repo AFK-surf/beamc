@@ -3,7 +3,7 @@
 //! the first of them to the last it runs no code, takes no signals and is not collected.
 
 use super::*;
-use crate::heap::{HeapFrag, ListBuilder, OffheapAt};
+use crate::heap::{ListBuilder, OffheapAt};
 use crate::process::{MonEntry, Seek, WORK_TELL};
 use crate::scheduler::CopyProgress;
 
@@ -170,86 +170,13 @@ impl Answer {
 
     /// What `item` has, once it is all there.
     fn value(&mut self, p: &mut Process, item: Item, self_asks: bool, budget: &mut usize) -> Option<Eterm> {
-        use crate::scope::current;
         // What a sensitive process holds reads as if there were none of it.
         if p.sensitive && matches!(item, Item::Messages | Item::Dictionary | Item::Binary) {
             return Some(Eterm::NIL);
         }
         match item {
-            Item::Messages => self.list(budget, |_, at| {
-                let (message, at) = p.mbox.message_after(at)?;
-                Some((Part::Term(message), at))
-            }),
-            Item::Dictionary => self.list(budget, |_, at| {
-                let entry = p.dict.slot(at as usize)?;
-                Some((entry.map_or(Part::Nothing, |(key, value)| Part::Entry(key, value)), at + 1))
-            }),
-            Item::Links => self.list(budget, |out, at| {
-                let link = p.links.get(at as usize)?;
-                Some((Part::Made(heap::copy_term(link.peer, out)), at + 1))
-            }),
-            // The last one is the first.
-            Item::Monitors => self.list(budget, |out, at| {
-                let entry = &p.monitors[p.monitors.len().checked_sub(at as usize + 1)?];
-                let MonEntry::Out { target, registered_name, .. } = *entry else {
-                    return Some((Part::Nothing, at + 1));
-                };
-                // Boxed terms (remote pids) are copied, not shared.
-                let target = heap::copy_term(target, out);
-                let kind = if target.is_local_port() {
-                    "port"
-                } else if registered_name.is_none() && target.is_atom() {
-                    "time_offset"
-                } else {
-                    "process"
-                };
-                let object = if let Some(name) = registered_name {
-                    heap::make_tuple(out, &[Eterm::from_atom(name), crate::term::local_node()])
-                } else {
-                    target
-                };
-                Some((Part::Made(heap::make_tuple(out, &[atom(kind), object])), at + 1))
-            }),
-            Item::MonitoredBy => self.list(budget, |out, at| {
-                if at as usize == p.monitors.len() {
-                    return None;
-                }
-                let watcher = match p.monitors[at as usize] {
-                    MonEntry::In { watcher, .. } if current().may_name(watcher) => Part::Made(heap::copy_term(watcher, out)),
-                    _ => Part::Nothing,
-                };
-                Some((watcher, at + 1))
-            }),
-            Item::Suspending => self.list(budget, |out, at| {
-                let &(pid, count) = p.suspensions.get(at as usize)?;
-                if !scheduler::is_alive(pid) {
-                    return Some((Part::Nothing, at + 1));
-                }
-                let pid = heap::copy_term(pid, out);
-                let entry = [pid, Eterm::small(i64::from(count)), Eterm::small(0)];
-                Some((Part::Made(heap::make_tuple(out, &entry)), at + 1))
-            }),
-            // Off-heap (refc) binaries the heap references: `{Id, Size, RefCount}`.
-            Item::Binary => {
-                let mut received = self.received;
-                let told = self.list(budget, |out, at| {
-                    let (young, old) = (&p.heap.mso, &p.heap.old_mso);
-                    let i = at as usize;
-                    let obj = match young.get(i).or_else(|| old.get(i - young.len())) {
-                        Some(&obj) => Some(obj),
-                        None => p.heap.frags.next_offheap(&mut received)?,
-                    };
-                    // SAFETY: MSO entries of `p` stay live while it is inspected.
-                    let Some((id, size, refc)) = obj.and_then(|obj| unsafe { heap::refc_binary_info(obj) }) else {
-                        return Some((Part::Nothing, at + 1));
-                    };
-                    // The number is where the binary is.
-                    let id = if current().sees_addresses() { id as u64 } else { 0 };
-                    let entry = [id, size as u64, refc as u64].map(|n| heap::make_uint(out, n));
-                    Some((Part::Made(heap::make_tuple(out, &entry)), at + 1))
-                });
-                self.received = if told.is_some() { OffheapAt::default() } else { received };
-                told
+            Item::Messages | Item::Dictionary | Item::Links | Item::Monitors | Item::MonitoredBy | Item::Suspending | Item::Binary => {
+                self.list(p, item, budget)
             }
             // `proc_lib:set_label/1` keeps it in the dictionary (OTP 27+ `process_info/2` item).
             Item::Label => match p.dict.get_in_place(atom("$process_label")).filter(|&label| label != Eterm::UNDEFINED) {
@@ -307,11 +234,10 @@ impl Answer {
         }
     }
 
-    /// The list of all parts that `next` has: it is given how far it has got, which is 0 at first, and tells how far
-    /// that is with the part.
-    fn list(&mut self, budget: &mut usize, mut next: impl FnMut(&mut HeapFrag, u64) -> Option<(Part, u64)>) -> Option<Eterm> {
+    /// The list of all that `item` has.
+    fn list(&mut self, p: &Process, item: Item, budget: &mut usize) -> Option<Eterm> {
         // (After a turn that ends in a part, that part is taken again.)
-        while let Some((part, at)) = next(&mut self.copies.out, self.at) {
+        while let Some((part, at)) = part(p, item, self.at, &mut self.received, &mut self.copies.out) {
             let element = match part {
                 Part::Nothing => None,
                 Part::Made(element) => Some(element),
@@ -336,12 +262,79 @@ impl Answer {
             }
         }
         self.at = 0;
+        self.received = OffheapAt::default();
         Some(std::mem::take(&mut self.list).finish(Eterm::NIL))
     }
 
     fn finish(&mut self, term: Eterm) -> OwnedTerm {
         OwnedTerm { term, frag: std::mem::take(&mut self.copies.out) }
     }
+}
+
+/// What a list that `p` has as `item` has at `at`, which is 0 at first, and where the next is.
+fn part(p: &Process, item: Item, at: u64, received: &mut OffheapAt, out: &mut HeapFrag) -> Option<(Part, u64)> {
+    use crate::scope::current;
+    let i = at as usize;
+    let part = match item {
+        Item::Messages => {
+            let (message, next) = p.mbox.message_after(at)?;
+            return Some((Part::Term(message), next));
+        }
+        Item::Dictionary => p.dict.slot(i)?.map_or(Part::Nothing, |(key, value)| Part::Entry(key, value)),
+        Item::Links => Part::Made(heap::copy_term(p.links.get(i)?.peer, out)),
+        // The last one is the first.
+        Item::Monitors => match p.monitors[p.monitors.len().checked_sub(i + 1)?] {
+            MonEntry::Out { target, registered_name, .. } => {
+                // Boxed terms (remote pids) are copied, not shared.
+                let target = heap::copy_term(target, out);
+                let kind = if target.is_local_port() {
+                    "port"
+                } else if registered_name.is_none() && target.is_atom() {
+                    "time_offset"
+                } else {
+                    "process"
+                };
+                let object = match registered_name {
+                    Some(name) => heap::make_tuple(out, &[Eterm::from_atom(name), crate::term::local_node()]),
+                    None => target,
+                };
+                Part::Made(heap::make_tuple(out, &[atom(kind), object]))
+            }
+            MonEntry::In { .. } => Part::Nothing,
+        },
+        Item::MonitoredBy => match *p.monitors.get(i)? {
+            MonEntry::In { watcher, .. } if current().may_name(watcher) => Part::Made(heap::copy_term(watcher, out)),
+            _ => Part::Nothing,
+        },
+        Item::Suspending => match *p.suspensions.get(i)? {
+            (pid, count) if scheduler::is_alive(pid) => {
+                let pid = heap::copy_term(pid, out);
+                Part::Made(heap::make_tuple(out, &[pid, Eterm::small(i64::from(count)), Eterm::small(0)]))
+            }
+            _ => Part::Nothing,
+        },
+        // Off-heap (refc) binaries the heap references: `{Id, Size, RefCount}`.
+        Item::Binary => {
+            let (young, old) = (&p.heap.mso, &p.heap.old_mso);
+            let obj = match young.get(i).or_else(|| old.get(i - young.len())) {
+                Some(&obj) => Some(obj),
+                None => p.heap.frags.next_offheap(received)?,
+            };
+            // SAFETY: MSO entries of `p` stay live while it is inspected.
+            match obj.and_then(|obj| unsafe { heap::refc_binary_info(obj) }) {
+                Some((id, size, refc)) => {
+                    // The number is where the binary is.
+                    let id = if current().sees_addresses() { id as u64 } else { 0 };
+                    let entry = [id, size as u64, refc as u64].map(|n| heap::make_uint(out, n));
+                    Part::Made(heap::make_tuple(out, &entry))
+                }
+                None => Part::Nothing,
+            }
+        }
+        // (The others are no such lists.)
+        _ => return None,
+    };
+    Some((part, at + 1))
 }
 
 /// What `p` has to say to `question`, if that is little.

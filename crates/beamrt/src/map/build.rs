@@ -10,7 +10,7 @@ use crate::pieces::{Row, Runs};
 use crate::scope::{Paced, PER_RED};
 use crate::term::{equal_with, Comparison, Hashing};
 
-/// An entry, and before it the digits of what its key hashes to ([`path_of`]).
+/// An entry, and before it what its key hashes to, mostly by the digits of that ([`path_of`]).
 type Hashed = (u64, Eterm, Eterm);
 
 #[derive(Default)]
@@ -180,7 +180,7 @@ impl MapBuilder {
     }
 
     /// Goes on with the map once all was given, for about `budget` reductions: how many it took, and the map if that is all.
-    pub(crate) fn step<A: TermAlloc + ?Sized>(&mut self, out: &mut A, budget: usize) -> (usize, Option<Eterm>) {
+    pub(crate) fn step<A: TermAlloc + ?Sized>(&mut self, mut out: &mut A, budget: usize) -> (usize, Option<Eterm>) {
         let n = self.len();
         let given = self.given.iter_from(self.from);
         let making = match &mut self.making {
@@ -199,10 +199,9 @@ impl MapBuilder {
                 making.insert(Box::new(Making { hashed, sorting, stage: Stage::Hash(0, None) }))
             }
         };
-        let given = |at| self.given[self.from + at];
-        let mut few = Paced::new(budget.max(1).saturating_mul(WORDS_PER_RED));
-        let map = making.go_on(out, n, given, &mut few);
-        (few.gone().div_ceil(WORDS_PER_RED), map)
+        let mut walk = Paced::new(budget.max(1).saturating_mul(WORDS_PER_RED));
+        let map = making.go_on(&mut out, n, |at| self.given[self.from + at], &mut walk);
+        (walk.gone().div_ceil(WORDS_PER_RED), map)
     }
 }
 
@@ -219,6 +218,20 @@ pub(super) fn from_all(out: &mut dyn TermAlloc, pairs: &[(Eterm, Eterm)]) -> Ete
     }
 }
 
+/// The tree of more than [`FLAT_MAX`] entries whose keys are known to differ, with the hash of each.
+pub(super) fn tree_of(out: &mut dyn TermAlloc, entries: &[Hashed]) -> Eterm {
+    let (mut hashed, mut walk) = (Runs::new(), Paced::free());
+    let mut sorting = Sorting::<ByPath>::new(&mut hashed, entries.len());
+    entries.iter().for_each(|&(hash, key, value)| sorting.push(&mut hashed, (path_of(hash), key, value)));
+    while sorting.step(&mut hashed, &mut walk) != Some(true) {}
+    let mut large = Large { all: entries.len(), ..Large::default() };
+    loop {
+        if let Some(tree) = large.go_on(out, hashed.of(sorting.sorted()), &mut walk) {
+            return tree;
+        }
+    }
+}
+
 /// The map of `pairs` if all their keys hashed to the same.
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) fn from_colliding<A: TermAlloc + ?Sized>(out: &mut A, pairs: &[(Eterm, Eterm)]) -> Eterm {
@@ -232,7 +245,7 @@ pub(crate) fn from_colliding<A: TermAlloc + ?Sized>(out: &mut A, pairs: &[(Eterm
 }
 
 impl Making {
-    fn go_on<A: TermAlloc + ?Sized>(&mut self, out: &mut A, n: usize, given: impl Fn(usize) -> (Eterm, Eterm), walk: &mut Paced) -> Option<Eterm> {
+    fn go_on(&mut self, out: &mut dyn TermAlloc, n: usize, given: impl Fn(usize) -> (Eterm, Eterm), walk: &mut Paced) -> Option<Eterm> {
         let Self { hashed, sorting, stage } = self;
         loop {
             *stage = match stage {
@@ -394,7 +407,7 @@ impl Large {
     /// What an entry takes ([`Paced::goes`]), with its part of the nodes.
     const ENTRY: usize = 16;
 
-    fn go_on<A: TermAlloc + ?Sized>(&mut self, out: &mut A, entries: &[Hashed], walk: &mut Paced) -> Option<Eterm> {
+    fn go_on(&mut self, out: &mut dyn TermAlloc, entries: &[Hashed], walk: &mut Paced) -> Option<Eterm> {
         while let Some(&(path, key, value)) = entries.get(self.next) {
             alike_up_to(entries, self.next, &mut self.end, walk)?;
             // (No others share as many digits with the first one as there are.)
@@ -428,7 +441,7 @@ impl Large {
 
     #[cold]
     #[inline(never)]
-    fn fill_bucket<A: TermAlloc + ?Sized>(&mut self, out: &mut A, entries: &[Hashed], walk: &mut Paced) -> Option<Eterm> {
+    fn fill_bucket(&mut self, out: &mut dyn TermAlloc, entries: &[Hashed], walk: &mut Paced) -> Option<Eterm> {
         let (node, written) = self.bucket.get_or_insert_with(|| (alloc_collision(out, entries.len()), 0));
         while let Some(&(_, key, value)) = entries.get(*written) {
             // SAFETY: it was allocated for all of them, and nobody else has it yet.
@@ -448,7 +461,7 @@ impl Large {
     }
 
     /// Writes the nodes that are deeper than so, each of which the one above it gets.
-    fn close<A: TermAlloc + ?Sized>(&mut self, out: &mut A, depth: usize) {
+    fn close(&mut self, out: &mut dyn TermAlloc, depth: usize) {
         while self.depth > depth + 1 {
             self.depth -= 1;
             let node = &mut self.nodes[self.depth];
@@ -517,7 +530,7 @@ mod tests {
                 let mut whole = None;
                 for budget in [usize::MAX, 4000, 8, 7, 3, 1] {
                     let mut hashed = Runs::new();
-                    let mut sorting = Sorting::new(&mut hashed, entries.len());
+                    let mut sorting = Sorting::<ByPath>::new(&mut hashed, entries.len());
                     entries.iter().for_each(|&(key, value)| sorting.push(&mut hashed, (path_of(spread(key_hash(key))), key, value)));
                     let making = Some(Box::new(Making { hashed, sorting, stage: Stage::Sort }));
                     let mut builder = MapBuilder { making, ..MapBuilder::default() };
@@ -526,8 +539,9 @@ mod tests {
                     let made = loop {
                         turns += 1;
                         let (used, map) = builder.step(&mut h, budget);
-                        // (128 are put in order at once, after what was not all of a reduction.)
-                        assert!(used <= budget.saturating_add(9), "{used} of {budget}");
+                        // (Two keys are compared at a look, then in steps of as many words, after what was not all of a
+                        // reduction. And 128 are put in order at once.)
+                        assert!(used <= budget.saturating_add(10), "{used} of {budget}");
                         all += used;
                         if let Some(map) = map {
                             break map;

@@ -38,7 +38,7 @@ impl MaxHeap {
         usize::try_from(self.0 & SIZE_MASK).unwrap_or(usize::MAX)
     }
 
-    pub(crate) fn as_map<A: crate::heap::TermAlloc + ?Sized>(self, p: &mut A) -> Eterm {
+    pub(crate) fn as_map(self, p: &mut dyn crate::heap::TermAlloc) -> Eterm {
         map::from_pairs(
             p,
             &[

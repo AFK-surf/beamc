@@ -39,7 +39,7 @@ mod hash;
 mod turns;
 
 pub(crate) use compare::equal_at_a_look;
-pub(crate) use compare::{compare_metered, order_at_a_look, Comparison, Glance};
+pub(crate) use compare::{compare_metered, order_at_a_look, Comparison, Glance, SHORT_TUPLE};
 use hash::finalize_hash;
 pub use hash::hash_term;
 pub(crate) use hash::{hash_at_a_look, hash_metered, Hashing, A_LOOK};
@@ -1283,9 +1283,16 @@ impl<T: Copy, const N: usize> InlineStack<T, N> {
     pub(crate) fn push(&mut self, frame: T) {
         if self.len < N {
             self.inline[self.len].write(frame);
+            self.len += 1;
         } else {
-            self.spill.push(frame);
+            self.push_more(frame);
         }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn push_more(&mut self, frame: T) {
+        self.spill.push(frame);
         self.len += 1;
     }
 

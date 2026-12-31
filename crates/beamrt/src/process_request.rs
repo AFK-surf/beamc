@@ -2,7 +2,7 @@
 //! request after processing the signals ahead of it.
 
 use crate::bif::{BifResult, Exc};
-use crate::heap::{self, OwnedTerm};
+use crate::heap::{self, HeapFrag, OwnedTerm};
 use crate::mailbox::Signal;
 use crate::process::{Priority, ProcDict, Process, Seek, Y_WAIT};
 use crate::scheduler;
@@ -301,7 +301,7 @@ pub(crate) fn process_flag(caller: &mut Process, args: &[Eterm]) -> BifResult {
 
 /// `process_info(Pid, backtrace)`: a text dump in the shape of ERTS's (program counter,
 /// then one return address per frame), as a binary.
-fn backtrace_text<A: heap::TermAlloc + ?Sized>(process: &mut Process, out: &mut A) -> Eterm {
+fn backtrace_text(process: &mut Process, out: &mut HeapFrag) -> Eterm {
     const DEPTH: usize = 64;
     let pcs = crate::gc::capture_trace(process, DEPTH);
     // Quoted as ERTS prints them: tools parse these names back (gproc's `info/2`).
@@ -389,7 +389,7 @@ fn stack_words(process: &Process) -> usize {
 /// heap fragments attached to the process: received message fragments merged into it, BIF
 /// overflow and survivors that did not fit the young block. Messages still queued in the
 /// mailbox are not counted (OTP adds those of an `on_heap` queue), as in `total_heap_size`.
-fn gc_state<A: heap::TermAlloc + ?Sized>(process: &mut Process, out: &mut A) -> Eterm {
+fn gc_state(process: &mut Process, out: &mut HeapFrag) -> Eterm {
     let h = &process.heap;
     let young = h.young.start() as usize;
     let mbuf = h.frag_words
@@ -419,7 +419,7 @@ fn gc_state<A: heap::TermAlloc + ?Sized>(process: &mut Process, out: &mut A) -> 
     result
 }
 
-fn gc_info<A: heap::TermAlloc + ?Sized>(process: &mut Process, out: &mut A) -> Eterm {
+fn gc_info(process: &mut Process, out: &mut HeapFrag) -> Eterm {
     let settings = [
         (atom("max_heap_size"), process.max_heap.as_map(out)),
         (
@@ -448,12 +448,7 @@ fn gc_info<A: heap::TermAlloc + ?Sized>(process: &mut Process, out: &mut A) -> E
 }
 
 /// What an item of a size with a bound has (`telling` has the others).
-fn info_value<A: heap::TermAlloc + ?Sized>(
-    process: &mut Process,
-    out: &mut A,
-    item: Item,
-    inspecting_self: bool,
-) -> Eterm {
+fn info_value(process: &mut Process, out: &mut HeapFrag, item: Item, inspecting_self: bool) -> Eterm {
     match item {
         Item::LastCalls if process.sensitive => Eterm::FALSE,
         Item::Backtrace if process.sensitive => heap::make_binary(out, b""),
@@ -565,7 +560,7 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
 }
 
 /// The group leader, built in `out`.
-fn group_leader_in<A: heap::TermAlloc + ?Sized>(process: &mut Process, out: &mut A) -> Eterm {
+fn group_leader_in(process: &mut Process, out: &mut HeapFrag) -> Eterm {
     let sh = process.shared();
     crate::stdio::group_leader_into(sh, out)
 }

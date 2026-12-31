@@ -120,7 +120,7 @@ fn hash_term_raw(t: Eterm, seed: u64) -> u64 {
 }
 
 /// [`hash_term`] if a quick look settles it, of which `room` is what it may go through ([`A_LOOK`]) and has left.
-#[inline]
+#[inline(never)]
 pub(crate) fn hash_at_a_look(t: Eterm, seed: u64, room: &mut u64) -> Option<u64> {
     if t.is_immed() {
         return Some(finalize_hash(hash_immediate(t, seed)));
@@ -190,7 +190,7 @@ fn hash_quick_from(t: Eterm, init: u64, from: u64, room: &mut u64) -> Result<u64
 
 impl Glance {
     /// [`hash_term`] of a term that is small and not deep.
-    #[inline(never)]
+    #[inline]
     pub(crate) fn hash(&mut self, t: Eterm, seed: u64) -> Option<u64> {
         hash_at_a_look(t, seed, self.room())
     }

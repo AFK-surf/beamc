@@ -275,7 +275,7 @@ struct Updating {
 struct Wrong {
     entries: map::Entries,
     /// The fields of the record, and how many were looked at.
-    names: BTreeSet<u32>,
+    names: BTreeSet<u64>,
     named: usize,
     looked_at: usize,
     /// Of no field, and still to be compared with the first of these so far.
@@ -345,7 +345,7 @@ impl Wrong {
     /// Looks at one more name or update: whether that was all, or `None` if `walk` stops before that is known.
     fn look(&mut self, names: &[u64], updates: Updates, walk: &mut crate::scope::Paced) -> Option<bool> {
         if let Some(&name) = names.get(self.named) {
-            self.names.insert(Eterm(name).atom_id());
+            self.names.insert(name);
             self.named += 1;
             return Some(false);
         }
@@ -358,7 +358,7 @@ impl Wrong {
                 };
                 let Some(key) = next else { return Some(true) };
                 self.looked_at += 1;
-                if key.is_atom() && self.names.contains(&key.atom_id()) {
+                if self.names.contains(&key.0) {
                     return Some(false);
                 }
                 key

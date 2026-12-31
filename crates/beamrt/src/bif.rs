@@ -3001,14 +3001,15 @@ fn b_maps_merge(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[1].is_map() {
         return Err(badmap(p, a[1]));
     }
-    if map::size(a[1]) == 0 {
+    let sizes = [map::size(a[0]), map::size(a[1])];
+    if sizes[1] == 0 {
         return Ok(a[0]);
     }
-    if map::size(a[0]) == 0 {
+    if sizes[0] == 0 {
         return Ok(a[1]);
     }
     if let (true, Some((left_keys, left_values)), Some((right_keys, right_values))) =
-        (p.trap.is_none() && map::size(a[0]).max(map::size(a[1])) <= map::FLAT_MAX, map::flat_parts(a[0]), map::flat_parts(a[1]))
+        (sizes[0].max(sizes[1]) <= map::FLAT_MAX && p.trap.is_none(), map::flat_parts(a[0]), map::flat_parts(a[1]))
     {
         if map::has_ordered_flat_parts(a[0]) && map::has_ordered_flat_parts(a[1]) {
             if let Some(merged) = map::merge_ordered_flat(p, left_keys, left_values, right_keys, right_values) {
@@ -3135,7 +3136,7 @@ fn b_records_create(p: &mut Process, a: &[Eterm]) -> BifResult {
         }
         match *if pair.is_tuple() { pair.tuple_elems() } else { &[] } {
             [key, value] if key.is_atom() => {
-                fields.twice |= !fields.seen.insert(key.atom_id());
+                fields.twice |= !fields.seen.insert(key.0);
                 fields.keys.push(key);
                 fields.values.push(value);
             }
@@ -3167,7 +3168,7 @@ fn b_records_create(p: &mut Process, a: &[Eterm]) -> BifResult {
 /// The fields for a record, as they are read from a list.
 #[derive(Default)]
 struct RecordFields {
-    seen: std::collections::BTreeSet<u32>,
+    seen: std::collections::BTreeSet<u64>,
     keys: Vec<Eterm>,
     values: Vec<Eterm>,
     twice: bool,

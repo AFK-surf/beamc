@@ -16,6 +16,8 @@ use crate::process::{Process, Trap};
 const QUICK: u64 = scope::WIDE as u64 * scope::WORD;
 /// Bitstrings of no more bits are compared at once.
 const SHORT_BITS: u64 = 8 * scope::WIDE_BYTES as u64;
+/// The most words of a tuple that is looked at a word at a time first.
+pub(crate) const SHORT_TUPLE: usize = 16;
 /// Children compared, or steps of other work done, between two looks at whether to go on.
 const STEP: usize = 256;
 
@@ -244,6 +246,22 @@ pub(super) fn equal(a: Eterm, b: Eterm, exact: bool) -> bool {
     }
 }
 
+/// Whether two are equal of which one is a tuple, by their words. `None` if those do not tell.
+#[inline(always)]
+fn equal_short(a: Eterm, b: Eterm) -> Option<bool> {
+    if !a.is_boxed() || !b.is_boxed() || header_subtag(a.header()) != abi::HDR_TUPLE {
+        return None;
+    }
+    if b.header() != a.header() {
+        return Some(false);
+    }
+    let arity = a.arity();
+    match (0..arity.min(SHORT_TUPLE)).find(|&i| a.word(i) != b.word(i)) {
+        None => (arity <= SHORT_TUPLE).then_some(true),
+        Some(i) => (a.word_term(i).is_immed() && b.word_term(i).is_immed()).then_some(false),
+    }
+}
+
 impl Process {
     /// The order of two terms. `None` if the turn is over before that is known: the builtin that asks gives it up,
     /// which leaves the comparison where it is ([`Process::put_trap`]), and asks for the same again.
@@ -264,6 +282,18 @@ impl Process {
         if is_told(a) || is_told(b) || a.is_immed() && b.is_immed() {
             return Some(false);
         }
+        self.equal_open(a, b, exact)
+    }
+
+    /// The same of two that may have to be opened. (Short tuples that differ in a word are what is looked for in most
+    /// lists, and take no call from here.)
+    #[inline(never)]
+    fn equal_open(&mut self, a: Eterm, b: Eterm, exact: bool) -> Option<bool> {
+        equal_short(a, b).or_else(|| self.equal_look(a, b, exact))
+    }
+
+    #[inline(never)]
+    fn equal_look(&mut self, a: Eterm, b: Eterm, exact: bool) -> Option<bool> {
         let mut look = Look::new();
         let found = eq_look(a, b, exact, &mut look);
         look.settled(self, found, false).map(Ordering::is_eq)
@@ -324,7 +354,7 @@ impl Glance {
         self.look.takes((words as u64).saturating_mul(scope::WORD))
     }
 
-    #[inline(never)]
+    #[inline]
     pub(crate) fn equal(&mut self, a: Eterm, b: Eterm, exact: bool) -> Option<bool> {
         match eq_look(a, b, exact, &mut self.look) {
             Quick::Settled(order) => Some(order == Ordering::Equal),
@@ -332,7 +362,7 @@ impl Glance {
         }
     }
 
-    #[inline(never)]
+    #[inline]
     pub(crate) fn order(&mut self, a: Eterm, b: Eterm, exact: bool) -> Option<Ordering> {
         match cmp_look(a, b, exact, &mut self.look) {
             Quick::Settled(order) => Some(order),
@@ -479,7 +509,11 @@ fn cmp_nested<const DEPTH: usize>(a: Eterm, b: Eterm, exact: bool, look: &mut Lo
 #[inline(never)]
 fn cmp_quick_bits(a: Eterm, b: Eterm, exact: bool, look: &mut Look) -> Quick {
     if let (Some(x), Some(y)) = (crate::binary::as_bytes(a), crate::binary::as_bytes(b)) {
-        return if look.takes(x.len().min(y.len()) as u64) { Quick::Settled(x.cmp(y)) } else { look.leave(Frame::Pair(a, b, exact)) };
+        let common = x.len().min(y.len());
+        if !look.takes(common as u64) {
+            return look.leave(Frame::Pair(a, b, exact));
+        }
+        return Quick::Settled(x[..common].cmp(&y[..common]).then(x.len().cmp(&y.len())));
     }
     let bits = crate::binary::Pair::new(a, b);
     if look.takes(bits.time()) { Quick::Settled(bits.order()) } else { look.leave(Frame::Pair(a, b, exact)) }
@@ -1625,6 +1659,7 @@ pub(crate) fn in_every_way(a: Eterm, b: Eterm, exact: bool) -> Ordering {
     assert_eq!(equal(b, a, exact), found.is_eq(), "whether {b} and {a} are equal");
     assert!(order_at_a_look(a, b, exact).is_none_or(|order| order == found), "{a} and {b} at a look");
     assert!(equal_at_a_look(a, b, exact).is_none_or(|equal| equal == found.is_eq()), "whether {a} and {b} are equal at a look");
+    assert!(equal_short(a, b).is_none_or(|equal| equal == found.is_eq()), "whether {a} and {b} are equal by their words");
     for order in [true, false] {
         // Nothing counts twice, or not at all, where it stops.
         let [one, few, all] = [1, 7, 1 << 40].map(|most| stepwise(a, b, order, most));
@@ -1765,6 +1800,28 @@ mod tests {
             for exact in [false, true] {
                 assert_eq!(in_every_way(a, b, exact), defined(a, b, exact), "{a} and {b}, exact {exact}");
             }
+        }
+    }
+
+    /// What is put into a map a key at a time is what it is made of at once, with its keys in the same places.
+    #[test]
+    fn a_new_key_goes_where_it_belongs() {
+        let mut random = Random(9);
+        let mut h = heap::HeapFrag::new();
+        for _ in 0..if cfg!(miri) { 20 } else { 2000 } {
+            let pairs: Vec<_> = (0..random.below(12))
+                .map(|i| {
+                    let elements = [random.term(&mut h, 1), random.term(&mut h, 1)];
+                    let key = if random.below(4) == 0 { elements[0] } else { heap::make_tuple(&mut h, &elements) };
+                    (key, Eterm::small(i as i64))
+                })
+                .collect();
+            let empty = map::empty(&mut h);
+            let put = pairs.iter().fold(empty, |m, &(key, value)| map::put(&mut h, m, key, value));
+            let made = map::from_pairs(&mut h, &pairs);
+            let (ours, theirs) = (map::flat_parts(put).unwrap(), map::flat_parts(made).unwrap());
+            assert_eq!(ours.1, theirs.1, "{put} and {made}");
+            assert!(ours.0.iter().zip(theirs.0).all(|(&k, &l)| defined(Eterm(k), Eterm(l), true).is_eq()), "{put} and {made}");
         }
     }
 

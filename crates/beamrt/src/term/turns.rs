@@ -21,7 +21,7 @@ impl<'p> Turn<'p> {
         let had = p.ctx.reds_left;
         // Whoever ends the turn meanwhile leaves none (`account::Line::pass_limit`).
         p.ctx.reds_left = had.max(1);
-        Self { walk: Paced::new(had.max(1) as usize * scope::WORDS_PER_RED), had, p }
+        Self { walk: Paced::new((had.max(1) as usize).saturating_mul(scope::WORDS_PER_RED)), had, p }
     }
 
     pub(crate) fn walk(&mut self) -> &mut Paced {

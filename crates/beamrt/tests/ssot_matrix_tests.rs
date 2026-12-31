@@ -101,7 +101,7 @@ fn matrix_res_type() -> *const ResourceType {
 /// Builds every immediate and boxed type in `a` and returns `(label, term, etf_exact_roundtrip)`.
 /// Note: magic resources travel over ETF as opaque external references (like ERTS), so their
 /// ETF roundtrip is verified separately rather than `=:=` with the original resource handle.
-fn build_all_types<A: TermAlloc + ?Sized>(alloc: &mut A) -> Vec<(&'static str, Eterm, bool)> {
+fn build_all_types<A: TermAlloc>(alloc: &mut A) -> Vec<(&'static str, Eterm, bool)> {
     let mut out = Vec::with_capacity(32);
 
     // 1. Smalls
