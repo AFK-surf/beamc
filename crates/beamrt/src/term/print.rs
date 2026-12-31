@@ -604,7 +604,7 @@ impl<O: Out> Printer<O> {
             let sorting = match order {
                 Order::Map(entries, sorting) => {
                     if let Some((key, value)) = entries.next() {
-                        sorting.push(runs, key, value);
+                        sorting.push(runs, (key, value));
                         left = left.saturating_sub(4);
                         continue;
                     }
@@ -613,7 +613,7 @@ impl<O: Out> Printer<O> {
                 Order::Fields(of, at, sorting) => {
                     if *at < record::field_count(*of) {
                         let name = Eterm::small(record::field(*of, *at).atom_id().into());
-                        sorting.push(runs, name, Eterm::small(*at as i64));
+                        sorting.push(runs, (name, Eterm::small(*at as i64)));
                         *at += 1;
                         left -= 1;
                         continue;
