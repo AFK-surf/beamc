@@ -953,6 +953,18 @@ theorem clear_defs_keeps_outside {v : Slice (BeamcCore.Opt.ssa.ValId × Std.U32)
     · rw [if_pos hlt] at step
       rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨⟨vi, _⟩, hidx, step⟩ := step
       obtain ⟨hdlt, hveq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hidx
+      change (do
+        let u ← lift (UScalar.cast .Usize vi)
+        let (_, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32) p1.env u
+        let (v, v1) ←
+          if u < alloc.vec.Vec.len p1.readable then do
+            let (_, index_mut_back1) ←
+              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool) p1.readable u
+            ok (index_mut_back ssa_sym.sym.NONE, index_mut_back1 false)
+          else ok (index_mut_back ssa_sym.sym.NONE, p1.readable)
+        let d1 ← d1 + 1#usize
+        ok (cont ({ p1 with env := v, readable := v1 }, d1))) = ok (cont (p2, d2)) at step
       rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨u, hu, step⟩ := step
       have hu_eq : u.val = vi.val := by
         have := Result.ok_injective hu; subst this; exact BeamcProofs.Ssa.cast_usize vi
@@ -996,7 +1008,19 @@ theorem clear_defs_keeps_outside {v : Slice (BeamcCore.Opt.ssa.ValId × Std.U32)
     dsimp only at step
     by_cases hlt : d1 < Slice.len v
     · rw [if_pos hlt] at step
-      rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
+      rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨⟨vi, _⟩, -, step⟩ := step
+      change (do
+        let u ← lift (UScalar.cast .Usize vi)
+        let (_, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32) p1.env u
+        let (v, v1) ←
+          if u < alloc.vec.Vec.len p1.readable then do
+            let (_, index_mut_back1) ←
+              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool) p1.readable u
+            ok (index_mut_back ssa_sym.sym.NONE, index_mut_back1 false)
+          else ok (index_mut_back ssa_sym.sym.NONE, p1.readable)
+        let d1 ← d1 + 1#usize
+        ok (cont ({ p1 with env := v, readable := v1 }, d1))) = ok (done r) at step
       rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
       rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
       by_cases hr : _ < alloc.vec.Vec.len p1.readable
@@ -1028,8 +1052,9 @@ theorem join_row_keeps_outside {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {f : BeamcCore.Opt.ssa.SsaFunction} {ps ps' : certcheck_mach.path_check.P}
     {ins : BeamcCore.Opt.ssa.SsaInstr} {saved saved' : alloc.vec.Vec (Std.Usize × Std.U32)}
     (h : certcheck_mach.path_check.join_row ar f ps ins saved = ok (true, ar', ps', saved')) :
-    ∃ uses args ar1 s3,
-      certcheck_mach.path_check.instr_sym ar1 f ins args.deref = ok (s3, ar') ∧
+    ∃ (uses : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (args : alloc.vec.Vec Std.U32)
+      (ar1 : BeamcCore.Opt.ssa_sym.sym.Arena) (s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym),
+      certcheck_mach.path_check.instr_sym ar1 f ins (alloc.vec.Vec.deref args) = ok (s3, ar') ∧
       ∀ w : Nat, (∀ p ∈ s3.defs.val, p.1.val ≠ w) →
         (BeamcProofs.SsaSym.Ext.envOf ps')[w]? = (BeamcProofs.SsaSym.Ext.envOf ps)[w]? ∧
         ps'.readable.val[w]? = ps.readable.val[w]? := by
