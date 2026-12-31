@@ -244,9 +244,26 @@ theorem instr_may_collect_forces_spill (f : ssa.SsaFunction) (webs : lower_rt.Bs
     lower_rt.instr_forces_spill_w f webs i = ok true := by
   cases i
   case Prim dsts op args fail =>
-    cases op <;> simp [lower_rt.instr_may_collect] at collects <;>
-      (unfold lower_rt.instr_forces_spill_w lower_rt.bs_inline_class
-       split <;> simp [lower_rt.is_bs_op, lower_rt.prim_is_call])
+    have hprim : op = .GetException ∨ ∃ n segs, op = .BsCreateBin n segs := by
+      cases op
+      case FloatArith fo =>
+        cases fo <;> (
+          simp [lower_rt.instr_may_collect, ssa.prim_may_collect,
+            ssa.prim_opcode, ssa.prim_opcode_may_collect,
+            ssa.PRIM_FLOAT_ARITH, ssa.PRIM_OP_CORE_ONLY,
+            ssa.PRIM_BS_CREATE_BIN, ssa.PRIM_GET_EXCEPTION] at collects)
+      all_goals
+        first
+        | exact Or.inl rfl
+        | exact Or.inr ⟨_, _, rfl⟩
+        | (exfalso
+           simp [lower_rt.instr_may_collect, ssa.prim_may_collect,
+             ssa.prim_opcode, ssa.prim_opcode_may_collect,
+             ssa.PRIM_BS_CREATE_BIN, ssa.PRIM_GET_EXCEPTION,
+             global_simps] at collects)
+    rcases hprim with rfl | ⟨n, segs, rfl⟩ <;> (
+      unfold lower_rt.instr_forces_spill_w lower_rt.bs_inline_class
+      split <;> simp [lower_rt.is_bs_op, lower_rt.prim_is_call])
   all_goals simp [lower_rt.instr_may_collect] at collects
   all_goals
     unfold lower_rt.instr_forces_spill_w lower_rt.bs_inline_class

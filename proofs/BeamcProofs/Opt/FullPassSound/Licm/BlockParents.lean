@@ -67,12 +67,8 @@ theorem block_order_ranked {f : ssa.SsaFunction} {graph : opt.cfg.Cfg}
         rpoRank graph.rpo_index.deref node = opt.cfg.NONE.val := by
   obtain ⟨succ, ordered, _, initial, _, _, allocated, ranked⟩ := production_cfg_arrays built
   obtain ⟨post, postAt, reversed⟩ := reversed_postorder graph.rpo
-  have postSize : post.val.length = graph.rpo.val.length := by rw [postAt, List.length_reverse]
-  have unique : post.val.Nodup := by
-    rw [postAt]
-    exact List.nodup_reverse.mpr (production_block_rpo_nodup ordered)
-  rw [block_rank_loop_shared reversed] at ranked
-  obtain ⟨length, unwritten, readRank⟩ := production_reverse_indices unique ranked
+  have unique : graph.rpo.val.Nodup := production_block_rpo_nodup ordered
+  obtain ⟨length, unwritten, readRank⟩ := production_block_reverse_indices unique ranked
   have spec := alloc.vec.Vec.resize_spec core.clone.CloneU32 (alloc.vec.Vec.new U32)
     graph.succs.len opt.cfg.NONE rfl
   rw [allocated] at spec
@@ -82,10 +78,7 @@ theorem block_order_ranked {f : ssa.SsaFunction} {graph : opt.cfg.Cfg}
   have exactRank {rank : Nat} {node : U32} (located : graph.rpo.val[rank]? = some node) :
       rpoRank graph.rpo_index.deref node = rank := by
     have valid := (List.getElem?_eq_some_iff.mp located).1
-    have inPost : rank < post.val.length := by omega
-    have atPost : post.val[post.val.length - 1 - rank]? = some node := by
-      rwa [reversed, List.getElem?_reverse inPost] at located
-    have indexed := readRank rank (by change 0 ≤ rank; exact Nat.zero_le rank) inPost node atPost
+    have indexed := readRank rank (by change 0 ≤ rank; exact Nat.zero_le rank) valid node located
     have sentinel : opt.cfg.NONE.val = 2 ^ 32 - 1 := by unfold opt.cfg.NONE core.num.U32.MAX; rfl
     rw [Nat.mod_eq_of_lt (by omega)] at indexed
     cases atIndex : graph.rpo_index.val[node.val]? with
@@ -122,9 +115,8 @@ theorem block_order_ranked {f : ssa.SsaFunction} {graph : opt.cfg.Cfg}
     have initialContents : initial.val = List.replicate graph.succs.val.length opt.cfg.NONE := by
       simpa [alloc.vec.Vec.new, alloc.vec.Vec.val, alloc.vec.Vec.from, Slice.from_val, List.resize]
         using (WP.spec_ok initial).mp spec
-    have outsidePost : node ∉ post.val := by simpa only [postAt, List.mem_reverse] using missing
     unfold rpoRank
-    rw [BeamcProofs.Ssa.deref_val, unwritten node outsidePost, initialContents,
+    rw [BeamcProofs.Ssa.deref_val, unwritten node missing, initialContents,
       List.getElem?_replicate, ite_eq_left inside, Option.getD_some]
 
 /-- Every path from entry to the target visits the dominator. -/

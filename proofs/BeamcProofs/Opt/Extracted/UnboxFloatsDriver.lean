@@ -70,15 +70,15 @@ private theorem arms_two_inv {masks : Slice (alloc.vec.Vec Bool)} {shadow : Slic
     obtain ⟨arm0, dst0, hat0, harm0⟩ := arms_one_inv h1
     exact ⟨arm0, dst0, _, _, _, hat0, harm0, hat1, harm1⟩
 
-private theorem term_arms_jump_val {dst : ssa.BlockId} {args : Specret.Values}
+theorem term_arms_jump_val {dst : ssa.BlockId} {args : Specret.Values}
     {arms : alloc.vec.Vec (U32 × ssa.BlockId)}
     (h : opt.ir.term_arms (.Jump dst args) (alloc.vec.Vec.new _) = ok arms) :
     arms.val = [(opt.ir.ARM_JUMP, dst)] := by
   unfold opt.ir.term_arms at h
   have hp := push_ok _ _ _ h
-  simpa [alloc.vec.Vec.new] using hp
+  simpa [alloc.vec.Vec.new, opt.ir.ARM_JUMP] using hp
 
-private theorem term_arms_branch_val {cond : ssa.ValId} {yes no : ssa.BlockId}
+theorem term_arms_branch_val {cond : ssa.ValId} {yes no : ssa.BlockId}
     {ys ns : Specret.Values} {arms : alloc.vec.Vec (U32 × ssa.BlockId)}
     (h : opt.ir.term_arms (.Branch cond yes ys no ns) (alloc.vec.Vec.new _) = ok arms) :
     arms.val = [(opt.ir.ARM_THEN, yes), (opt.ir.ARM_ELSE, no)] := by
@@ -87,7 +87,7 @@ private theorem term_arms_branch_val {cond : ssa.ValId} {yes no : ssa.BlockId}
   have hp1 := push_ok _ _ _ h1
   have hp2 := push_ok _ _ _ h2
   simp [alloc.vec.Vec.new] at hp1
-  simpa [hp1] using hp2
+  simpa [hp1, opt.ir.ARM_THEN, opt.ir.ARM_ELSE] using hp2
 
 private theorem term_arms_empty_other {tm : ssa.SsaTerm} {arms : alloc.vec.Vec (U32 × ssa.BlockId)}
     (h : opt.ir.term_arms tm (alloc.vec.Vec.new _) = ok arms)
@@ -158,7 +158,7 @@ private theorem terminatorRewrite_branch {masks : Masks} {shadow : Specret.Value
     cases harm1 with
     | noArgs hopen => simp [opt.ir.arm_args_mut, opt.ir.ARM_ELSE] at hopen
     | withArgs hopen1 hmaskN hargsN =>
-      have hneTE : opt.ir.ARM_ELSE ≠ opt.ir.ARM_THEN := by unfold opt.ir.ARM_ELSE opt.ir.ARM_THEN; decide
+      have hneTE : opt.ir.ARM_ELSE ≠ opt.ir.ARM_THEN := by unfold opt.ir.ARM_ELSE opt.ir.ARM_THEN ssa.TERM_ARM_ELSE ssa.TERM_ARM_THEN; decide
       simp only [opt.ir.arm_args_mut, hneTE, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq] at hopen1
       rcases hopen1 with ⟨h2, hput1⟩
       cases Option.some.inj h2
@@ -370,7 +370,7 @@ private theorem known_of_masked_arm (env : UnboxEnv edit hpwf hsrc htgt)
         rw [htm] at harm; simp only [referenceArms, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at harm
         rcases harm with ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩
         · simp [opt.ir.arm_args, opt.ir.ARM_THEN]
-        · have hne : opt.ir.ARM_ELSE ≠ opt.ir.ARM_THEN := by unfold opt.ir.ARM_ELSE opt.ir.ARM_THEN; decide
+        · have hne : opt.ir.ARM_ELSE ≠ opt.ir.ARM_THEN := by unfold opt.ir.ARM_ELSE opt.ir.ARM_THEN ssa.TERM_ARM_ELSE ssa.TERM_ARM_THEN; decide
           simp [opt.ir.arm_args, hne]
       | _ => rw [htm] at harm; simp [referenceArms] at harm
     rw [hopen, bind_ok]

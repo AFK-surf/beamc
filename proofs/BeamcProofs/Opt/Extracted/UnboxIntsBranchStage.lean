@@ -234,8 +234,8 @@ private theorem intBranchUnbox_refine_arm_else :
     opt.facts.refine_arm intBranchUnboxFn intBranchUnboxDefs.deref
       intBranchUnboxValFacts.deref intBranchUnboxBlk0.term opt.ir.ARM_ELSE =
       ok intBranchUnboxRefineElse := by
-  unfold opt.facts.refine_arm intBranchUnboxBlk0 opt.ir.ARM_ELSE opt.ir.ARM_THEN
-  simp only [show ¬ (1#u32 = 0#u32) by decide, decide_false]
+  unfold opt.facts.refine_arm intBranchUnboxBlk0 opt.ir.ARM_ELSE opt.ir.ARM_THEN ssa.TERM_ARM_ELSE ssa.TERM_ARM_THEN
+  simp only [show ¬ (2#u32 = 1#u32) by decide, decide_false]
   exact intBranchUnbox_refine_else
 
 private theorem intBranchUnbox_edge_arg_0_then :
@@ -328,6 +328,8 @@ theorem intBranchUnbox_check_function (bad : opt.facts.Marks) :
   rw [loop.eq_1]; simp only [show ¬ (3#usize < 3#usize) by decide, ↓reduceIte, bind_ok,
     k_prod_cases, Bool.false_eq_true, hacc0, opt.facts.check_edges, opt.ir.term_arms,
     k_vec_push0, k_vec_push1, opt.facts.check_edges_loop]
+  simp only [show ssa.TERM_ARM_THEN = opt.ir.ARM_THEN by unfold opt.ir.ARM_THEN; rfl,
+    show ssa.TERM_ARM_ELSE = opt.ir.ARM_ELSE by unfold opt.ir.ARM_ELSE; rfl]
   -- arm 0 (THEN -> blk 1, arg 0 narrowed to [0, 9] ≤ param 3 [0, 9])
   rw [loop.eq_1]; simp only [opt.facts.check_edges_loop.body, k_vec_len2,
     show (0#usize < 2#usize) by decide, ↓reduceIte, k_vec_idx0, bind_ok, k_prod_cases, hrefThen,
@@ -347,7 +349,7 @@ theorem intBranchUnbox_check_function (bad : opt.facts.Marks) :
   rw [loop.eq_1]; simp only [show (1#usize < 2#usize) by decide, ↓reduceIte, k_vec_idx1, bind_ok,
     k_prod_cases, hrefElse, show intBranchUnboxRefineElse.feasible = true from rfl, lift,
     k_cast_u32_usize 2#u32 2#usize rfl]
-  simp only [opt.ir.ARM_ELSE, opt.ir.ARM_THEN, show ¬ (2#u32 = 1#u32) by decide, ↓reduceIte,
+  simp only [opt.ir.ARM_ELSE, opt.ir.ARM_THEN, ssa.TERM_ARM_ELSE, ssa.TERM_ARM_THEN, show ¬ (2#u32 = 1#u32) by decide, ↓reduceIte,
     show ¬ (2#usize ≥ 3#usize) by decide, k_vec_idx2, bind_ok, intBranchUnboxBlk2, k_vec_deref,
     k_vec_len0, k_slice_len0, decide_true]
   rw [loop.eq_1]; simp only [k_slice_len0, show ¬ (0#usize < 0#usize) by decide, ↓reduceIte, bind_ok,
@@ -491,8 +493,11 @@ private theorem intBranchUnbox_executable (exec0 : alloc.vec.Vec opt.util.BitSet
   rw [loop.eq_1]; simp only [show (2#usize < 3#usize) by decide, ↓reduceIte, k_slice_idx2, bind_ok,
     k_prod_cases, k_usize_add 2#usize 1#usize 3#usize rfl]
   rw [loop.eq_1]; simp only [show ¬ (3#usize < 3#usize) by decide, ↓reduceIte, bind_ok, k_prod_cases,
-    opt.facts.queue_executable_arms, opt.ir.term_arms, k_vec_new, k_vec_push0, k_vec_push1,
+    opt.facts.queue_executable_arms, opt.ir.term_arms,
+    k_vec_new, k_vec_push0, k_vec_push1,
     opt.facts.queue_executable_arms_loop]
+  simp only [show ssa.TERM_ARM_THEN = opt.ir.ARM_THEN by unfold opt.ir.ARM_THEN; rfl,
+    show ssa.TERM_ARM_ELSE = opt.ir.ARM_ELSE by unfold opt.ir.ARM_ELSE; rfl]
   rw [loop.eq_1]; simp only [opt.facts.queue_executable_arms_loop.body, k_vec_len2,
     show (0#usize < 2#usize) by decide, ↓reduceIte, k_vec_idx0, bind_ok, lift,
     opt.facts.queue_executable_arm, k_cast_u32_usize 1#u32 1#usize rfl, k_vec_len3,

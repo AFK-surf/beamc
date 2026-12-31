@@ -485,8 +485,9 @@ theorem decode_areas_spec {out : encode.CompiledProgram} {d : encode.verify.lits
   have sec : ps.section = .Rodata := (sec_ne hb).mp (by simpa using hbf)
   obtain ⟨hil, hpse⟩ := vidx_ok _ _ _ hps
   have pure_ok : ∃ i s, encode.verify.lits.find out (toStr "beamc_pure_literals") = ok (some i) ∧
-      out.symbols.val[i.val]? = some s ∧ s.section = .Rodata :=
-    ⟨i, ps, ho, by rw [hpse]; exact List.getElem?_eq_getElem hil, sec⟩
+      out.symbols.val[i.val]? = some s ∧ s.section = .Rodata := by
+    unfold encode.verify.lits.find_pure abi_names.tables.PURE_LITERALS_SYMBOL at ho
+    exact ⟨i, ps, ho, by rw [hpse]; exact List.getElem?_eq_getElem hil, sec⟩
   replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨b1, -, h⟩ := h
   split at h; · exact (err_ne h).elim
   replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨ro_base, -, h⟩ := h
@@ -571,15 +572,15 @@ theorem toStr_len_ne :
 or kind 4 (misplaced), and only such a symbol is kind 3. -/
 theorem kind_spec {s : encode.DefinedSymbol} {bss : Std.U32} {k : Std.U8}
     (h : encode.verify.objlits.area_symbol_kind s bss = ok k) :
-    (beamc_core.utf8Bytes s.name = encode.verify.objlits.STORAGE.val →
+    (beamc_core.utf8Bytes s.name = abi_names.tables.LITERAL_STORAGE_SYMBOL.val →
       k = 4#u8 ∨ (k = 3#u8 ∧ s.section = .Bss ∧ s.offset = 0#u32)) ∧
-    (k = 3#u8 → beamc_core.utf8Bytes s.name = encode.verify.objlits.STORAGE.val) := by
+    (k = 3#u8 → beamc_core.utf8Bytes s.name = abi_names.tables.LITERAL_STORAGE_SYMBOL.val) := by
   unfold encode.verify.objlits.area_symbol_kind at h
   have pne := toStr_len_ne
-  unfold encode.verify.objlits.STORAGE
+  unfold abi_names.tables.LITERAL_STORAGE_SYMBOL
   replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨b, hb, h⟩ := h
   have eb := str_eq hb
-  unfold encode.verify.objlits.PURE at eb
+  unfold abi_names.tables.PURE_LITERALS_SYMBOL at eb
   split at h
   · rename_i hbt
     have np := eb.mp hbt
@@ -601,7 +602,7 @@ theorem kind_spec {s : encode.DefinedSymbol} {bss : Std.U32} {k : Std.U8}
     · rename_i hb1f
       replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨b2, hb2, h⟩ := h
       have eb2 := str_eq hb2
-      unfold encode.verify.objlits.STORAGE at eb2
+      unfold abi_names.tables.LITERAL_STORAGE_SYMBOL at eb2
       split at h
       · rename_i hb2t
         replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨b3, hb3, h⟩ := h
@@ -637,10 +638,10 @@ theorem kind_spec {s : encode.DefinedSymbol} {bss : Std.U32} {k : Std.U8}
 empty. -/
 theorem area_symbols_storage {view : encode.CompiledProgram}
     (h : encode.verify.objlits.area_symbols view = ok (.Ok ())) :
-    (∀ s ∈ view.symbols.val, beamc_core.utf8Bytes s.name = encode.verify.objlits.STORAGE.val →
+    (∀ s ∈ view.symbols.val, beamc_core.utf8Bytes s.name = abi_names.tables.LITERAL_STORAGE_SYMBOL.val →
       s.section = .Bss ∧ s.offset = 0#u32) ∧
     (view.literal_bss_size ≠ 0#u32 → ∃ s ∈ view.symbols.val,
-      beamc_core.utf8Bytes s.name = encode.verify.objlits.STORAGE.val) := by
+      beamc_core.utf8Bytes s.name = abi_names.tables.LITERAL_STORAGE_SYMBOL.val) := by
   unfold encode.verify.objlits.area_symbols at h
   replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨bss, pu, hd, st, ok1⟩, hl, h⟩ := h
   change (do let want ← (if bss = 0#u32 then ok 0#usize else ok 1#usize); _) = _ at h
@@ -655,17 +656,17 @@ theorem area_symbols_storage {view : encode.CompiledProgram}
   have := BeamcProofs.Opt.Escape.loop_success
     (I := fun x : Std.Usize × Std.Usize × Std.Usize × Bool × Std.Usize =>
       (x.2.2.2.1 = true → ∀ j < x.2.2.2.2.val, ∀ s, view.symbols.val[j]? = some s →
-        beamc_core.utf8Bytes s.name = encode.verify.objlits.STORAGE.val →
+        beamc_core.utf8Bytes s.name = abi_names.tables.LITERAL_STORAGE_SYMBOL.val →
           s.section = .Bss ∧ s.offset = 0#u32) ∧
       (x.2.2.1.val ≠ 0 → ∃ s ∈ view.symbols.val,
-        beamc_core.utf8Bytes s.name = encode.verify.objlits.STORAGE.val))
+        beamc_core.utf8Bytes s.name = abi_names.tables.LITERAL_STORAGE_SYMBOL.val))
     (Q := fun y : Std.U32 × Std.Usize × Std.Usize × Std.Usize × Bool =>
       y.1 = view.literal_bss_size ∧
       (y.2.2.2.2 = true → ∀ s ∈ view.symbols.val,
-        beamc_core.utf8Bytes s.name = encode.verify.objlits.STORAGE.val →
+        beamc_core.utf8Bytes s.name = abi_names.tables.LITERAL_STORAGE_SYMBOL.val →
           s.section = .Bss ∧ s.offset = 0#u32) ∧
       (y.2.2.2.1.val ≠ 0 → ∃ s ∈ view.symbols.val,
-        beamc_core.utf8Bytes s.name = encode.verify.objlits.STORAGE.val)) _ ?_ ?_ _ _
+        beamc_core.utf8Bytes s.name = abi_names.tables.LITERAL_STORAGE_SYMBOL.val)) _ ?_ ?_ _ _
     ⟨fun _ j hj => by simp at hj, fun h0 => by simp at h0⟩ hl
   · obtain ⟨ebss, hall, hex⟩ := this
     subst ebss
@@ -802,7 +803,7 @@ theorem pure_offset_spec {p : encode.CompiledProgram} {x : Std.U32}
     (h : encode.verify.objlits.pure_offset p = ok (.Ok x)) :
     ∃ i s, encode.verify.lits.find p (toStr "beamc_pure_literals") = ok (some i) ∧
       p.symbols.val[i.val]? = some s ∧ s.offset = x := by
-  unfold encode.verify.objlits.pure_offset encode.verify.objlits.PURE at h
+  unfold encode.verify.objlits.pure_offset encode.verify.lits.find_pure abi_names.tables.PURE_LITERALS_SYMBOL at h
   replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨o, ho, h⟩ := h
   cases o with
   | none => exact (err_ne h).elim

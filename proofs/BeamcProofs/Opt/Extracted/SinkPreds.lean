@@ -14,70 +14,7 @@ namespace BeamcProofs.Opt.Extracted.SinkLayout
 open Aeneas Aeneas.Std Result ControlFlow BeamcCore.Opt
 open BeamcProofs.Ssa (bind_eq_ok vidx_ok add1_ok push_ok)
 open BeamcProofs.Opt.Escape (loop_success vidx_mut_ok)
-open MergeBlocksPreds (sideExit instr_side_exit_eq exitTargets armTargets armTargets_eq blockTargets)
-
-/-! The counting helpers of `MergeBlocksPreds`, for the sink pass's own table. -/
-
-private theorem u32_succ {a b : U32} (h : a + 1#u32 = ok b) : b.val = a.val + 1 := by
-  have := UScalar.add_equiv a 1#u32
-  rw [h] at this; simp at this; simpa using this.2.1
-
-/-- Adding one at `t` adds one occurrence of `t` to every count. -/
-private theorem bump {c : alloc.vec.Vec U32} {t : Usize} {old new : U32}
-    {back : U32 → alloc.vec.Vec U32}
-    (opened : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice U32) c t = ok (old, back))
-    (inc : old + 1#u32 = ok new) :
-    (back new).val.length = c.val.length ∧
-      ∀ s (hs : s < c.val.length) (hs' : s < (back new).val.length),
-        ((back new).val[s]'hs').val = (c.val[s]'hs).val + (if s = t.val then 1 else 0) := by
-  obtain ⟨inside, rfl, rfl⟩ := vidx_mut_ok _ _ _ _ opened
-  have succ := u32_succ inc
-  refine ⟨by simp, fun s hs hs' => ?_⟩
-  simp only [alloc.vec.Vec.set_val_eq, List.getElem_set]
-  by_cases same : s = t.val
-  · subst same; simp [succ]
-  · have different : t.val ≠ s := fun h => same h.symm
-    simp [same, different]
-
-/-- Counts agree with a list of hits on every in-range index. -/
-private def Counts (nb : Nat) (c : alloc.vec.Vec U32) (base : Nat → Nat) (hits : List Nat) : Prop :=
-  c.val.length = nb ∧ ∀ s (hs : s < c.val.length), s < nb → (c.val[s]'hs).val = base s + hits.count s
-
-private theorem counts_step {nb : Nat} {c : alloc.vec.Vec U32} {base : Nat → Nat} {hits : List Nat}
-    (held : Counts nb c base hits) {t : Usize} (inRange : t.val < nb) {old new : U32}
-    {back : U32 → alloc.vec.Vec U32}
-    (opened : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice U32) c t = ok (old, back))
-    (inc : old + 1#u32 = ok new) :
-    Counts nb (back new) base (hits ++ [t.val]) := by
-  obtain ⟨same, values⟩ := bump opened inc
-  refine ⟨same.trans held.1, fun s hs below => ?_⟩
-  have hs' : s < c.val.length := same ▸ hs
-  rw [values s hs' hs, held.2 s hs' below, List.count_append, List.count_singleton]
-  by_cases eq : s = t.val
-  · subst eq; simp; omega
-  · simp [eq, Ne.symm eq]
-
-private theorem counts_skip {nb : Nat} {c : alloc.vec.Vec U32} {base : Nat → Nat} {hits : List Nat}
-    (held : Counts nb c base hits) {t : Nat} (outside : ¬ t < nb) :
-    Counts nb c base (hits ++ [t]) := by
-  refine ⟨held.1, fun s hs below => ?_⟩
-  rw [held.2 s hs below, List.count_append, List.count_singleton]
-  have : s ≠ t := by omega
-  simp [this, Ne.symm this]
-
-private theorem count_split {blocks : List ssa.SsaBlock} {a b : Nat} {blkA : ssa.SsaBlock}
-    (atA : blocks[a]? = some blkA) :
-    (blocks.flatMap blockTargets).count b =
-      ((blocks.take a).flatMap blockTargets).count b + (blockTargets blkA).count b +
-        ((blocks.drop (a + 1)).flatMap blockTargets).count b := by
-  obtain ⟨inside, rfl⟩ := List.getElem?_eq_some_iff.mp atA
-  have split : blocks = blocks.take a ++ blocks[a] :: blocks.drop (a + 1) := by
-    rw [← List.drop_eq_getElem_cons inside]; exact (List.take_append_drop a blocks).symm
-  calc (blocks.flatMap blockTargets).count b
-      = ((blocks.take a ++ blocks[a] :: blocks.drop (a + 1)).flatMap blockTargets).count b := by
-        rw [← split]
-    _ = _ := by simp only [List.flatMap_append, List.flatMap_cons, List.count_append, Nat.add_assoc]
-
+open MergeBlocksPreds (sideExit instr_side_exit_eq exitTargets armTargets armTargets_eq blockTargets Counts counts_step counts_skip count_split)
 
 private theorem degree_instructions {c out : alloc.vec.Vec U32} {blk : ssa.SsaBlock}
     {term : ssa.SsaTerm} {base : Nat → Nat} {hits : List Nat}
@@ -209,38 +146,55 @@ private theorem degree_successors {c out : alloc.vec.Vec U32} {ts : alloc.vec.Ve
 theorem term_succs_targets {term : ssa.SsaTerm} {out : alloc.vec.Vec ssa.BlockId}
     (run : opt.ir.term_succs term (alloc.vec.Vec.new ssa.BlockId) = ok out) :
     out.val.map (·.val) = armTargets term := by
-  unfold opt.ir.term_succs at run
-  obtain ⟨arms, listed, run⟩ := (bind_eq_ok _ _ _).mp run
-  rw [armTargets_eq listed]
-  unfold opt.ir.term_succs_loop at run
-  have done := loop_success _
-    (fun (s : alloc.vec.Vec ssa.BlockId × Usize) => s.1.val = (arms.val.take s.2.val).map (·.2))
-    (fun (r : alloc.vec.Vec ssa.BlockId) => r.val = arms.val.map (·.2))
-    ?_ ?_ _ _ (by simp [alloc.vec.Vec.new]) run
-  · rw [done, List.map_map]
-    rfl
-  · rintro ⟨current, k⟩ next hinv hstep
-    dsimp only at hinv
-    simp only [opt.ir.term_succs_loop.body] at hstep
-    split at hstep
-    · obtain ⟨⟨_, target⟩, read, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
-      obtain ⟨hk, hread⟩ := vidx_ok _ _ _ read
-      obtain ⟨pushed, push, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
-      obtain ⟨k', advance, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
-      cases Result.ok_injective hstep
-      dsimp only
-      rw [push_ok _ _ _ push, hinv, add1_ok _ _ advance, List.take_succ_eq_append_getElem hk, List.map_append]
-      simp [← hread]
-    · simp at hstep
-  · rintro ⟨current, k⟩ out hinv hdone
-    dsimp only at hinv
-    simp only [opt.ir.term_succs_loop.body] at hdone
-    split at hdone
-    · simp [bind_eq_ok] at hdone
-    · rename_i past
-      cases Result.ok_injective hdone
-      have finished : arms.val.length ≤ k.val := by simpa using past
-      simpa [List.take_of_length_le finished] using hinv
+  have exact : out.val = BeamcProofs.Ssa.termTargets term := by
+    cases term with
+    | Return _ | TailCallDirect _ _ | Raise _ _ | Unreachable | TailCallApply _ _ _ | TailCallFun _ _ | TailCallBif _ _ _ =>
+      unfold opt.ir.term_succs at run
+      cases Result.ok_injective run
+      rfl
+    | Jump target _ =>
+      unfold opt.ir.term_succs at run
+      simpa [alloc.vec.Vec.new, BeamcProofs.Ssa.termTargets] using push_ok _ _ _ run
+    | Branch _ yes _ no _ =>
+      unfold opt.ir.term_succs at run
+      obtain ⟨first, firstRun, secondRun⟩ := (bind_eq_ok _ _ _).mp run
+      rw [push_ok _ _ _ secondRun, push_ok _ _ _ firstRun]
+      rfl
+    | Switch _ _ cases dflt _ =>
+      unfold opt.ir.term_succs at run
+      obtain ⟨mid, looped, pushed⟩ := (bind_eq_ok _ _ _).mp run
+      rw [push_ok _ _ _ pushed]
+      unfold opt.ir.term_succs_loop at looped
+      have done := loop_success _
+        (fun (s : alloc.vec.Vec ssa.BlockId × Usize) => s.1.val = (cases.val.take s.2.val).map (·.target))
+        (fun (r : alloc.vec.Vec ssa.BlockId) => r.val = cases.val.map (·.target))
+        ?_ ?_ _ _ (by simp [alloc.vec.Vec.new]) looped
+      · rw [done]
+        simp [BeamcProofs.Ssa.termTargets]
+      · rintro ⟨current, k⟩ next hinv hstep
+        dsimp only at hinv
+        simp only [opt.ir.term_succs_loop.body] at hstep
+        split at hstep
+        · obtain ⟨sc, read, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
+          obtain ⟨hk, hread⟩ := vidx_ok _ _ _ read
+          obtain ⟨pushed', push, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
+          obtain ⟨k', advance, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
+          cases Result.ok_injective hstep
+          dsimp only
+          rw [push_ok _ _ _ push, hinv, add1_ok _ _ advance, List.take_succ_eq_append_getElem hk, List.map_append]
+          simp [← hread]
+        · simp at hstep
+      · rintro ⟨current, k⟩ out' hinv hdone
+        dsimp only at hinv
+        simp only [opt.ir.term_succs_loop.body] at hdone
+        split at hdone
+        · simp [bind_eq_ok] at hdone
+        · rename_i past
+          cases Result.ok_injective hdone
+          have finished : cases.val.length ≤ k.val := by simpa using past
+          simpa [List.take_of_length_le finished] using hinv
+  rw [exact]
+  rfl
 
 /-- **Production incoming-edge counts of the sink pass.** -/
 theorem in_degrees_hits {f : ssa.SsaFunction} {indeg : alloc.vec.Vec U32}

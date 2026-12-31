@@ -51,42 +51,58 @@ private theorem mark_start {instr : ssa.SsaInstr} {prior next : Slice Bool} {ori
     (added : ∀ dsts args exit value, instr = .Prim dsts .BsStartMatch args exit →
       dsts.val = [value] → origin value.val) :
     Tracks next.val origin := by
-  cases instr <;> simp only [opt.bsm.mark_start_destination] at run
-  all_goals try solve | cases Result.ok_injective run; exact before
-  rename_i dsts op args exit
-  cases op <;> simp only at run
-  all_goals try solve | cases Result.ok_injective run; exact before
-  split at run
-  · rename_i length
-    obtain ⟨value, atValue, run⟩ := (bind_eq_ok _ _ _).mp run
-    rw [lift, bind_ok] at run
-    have indexed := read_row atValue
-    have singleton : dsts.val = [value] := by
-      have one : dsts.val.length = 1 := by
-        exact congrArg UScalar.val length
-      cases list : dsts.val with
-      | nil => simp [list] at one
-      | cons hd tl =>
-        have tail : tl = [] := List.length_eq_zero_iff.mp (by simpa [list] using one)
-        have head : hd = value := by simpa [list] using indexed
-        simp [head, tail]
-    exact mark_slot run before (by rw [cast_usize]; exact added _ _ _ _ rfl singleton)
-  · cases Result.ok_injective run
+  unfold opt.bsm.mark_start_destination at run
+  obtain ⟨o, source, updated⟩ := (bind_eq_ok _ _ _).mp run
+  cases o with
+  | none =>
+    cases Result.ok_injective updated
     exact before
+  | some value =>
+    simp only [lift, bind_ok] at updated
+    cases instr <;> simp only [opt.bsm.start_destination] at source
+    all_goals try solve | cases Result.ok_injective source
+    rename_i dsts op args exit
+    cases op <;> simp only at source
+    all_goals try solve | cases Result.ok_injective source
+    split at source
+    · rename_i length
+      obtain ⟨got, atValue, sourceEq⟩ := (bind_eq_ok _ _ _).mp source
+      have same : got = value := Option.some.inj (Result.ok_injective sourceEq)
+      subst got
+      have indexed := read_row atValue
+      have singleton : dsts.val = [value] := by
+        have one : dsts.val.length = 1 := congrArg UScalar.val length
+        cases list : dsts.val with
+        | nil => simp [list] at one
+        | cons hd tl =>
+          have tail : tl = [] := List.length_eq_zero_iff.mp (by simpa [list] using one)
+          have head : hd = value := by simpa [list] using indexed
+          simp [head, tail]
+      exact mark_slot updated before (by rw [cast_usize]; exact added _ _ _ _ rfl singleton)
+    · cases Result.ok_injective source
 
 private theorem mark_term {types : alloc.vec.Vec ssa.ValType} {value : ssa.ValId} {prior next : Slice Bool}
     {origin : Nat → Prop} (run : opt.bsm.mark_term_parameter types.deref value prior = ok next)
     (before : Tracks prior.val origin) (added : types.val[value.val]? = some .Term → origin value.val) :
     Tracks next.val origin := by
-  simp only [opt.bsm.mark_term_parameter, lift, bind_ok] at run
-  obtain ⟨ty, typed, run⟩ := (bind_eq_ok _ _ _).mp run
-  cases ty <;> simp [ssa.ValType.Insts.CoreCmpPartialEqValType.eq, ssa.ValType.read_discriminant] at run
-  all_goals try solve | subst next; exact before
-  apply mark_slot run before
-  rw [cast_usize]
-  have atType := slice_read typed
-  rw [cast_usize] at atType
-  exact added (by simpa [alloc.vec.Vec.deref] using atType)
+  unfold opt.bsm.mark_term_parameter at run
+  obtain ⟨b, typed, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases b with
+  | false =>
+    cases Result.ok_injective run
+    exact before
+  | true =>
+    simp only [lift, bind_ok] at run
+    simp only [opt.bsm.is_term_parameter, lift, bind_ok] at typed
+    split at typed
+    · obtain ⟨ty, atType, eqTerm⟩ := (bind_eq_ok _ _ _).mp typed
+      cases ty <;> simp [ssa.ValType.Insts.CoreCmpPartialEqValType.eq, ssa.ValType.read_discriminant] at eqTerm
+      apply mark_slot run before
+      rw [cast_usize]
+      have hty := slice_read atType
+      rw [cast_usize] at hty
+      exact added (by simpa [alloc.vec.Vec.deref] using hty)
+    · cases Result.ok_injective typed
 
 private theorem seed_starts {row : ssa.SsaBlock} {input output : Slice Bool}
     {params : alloc.vec.Vec ssa.ValId} {origin : Nat → Prop}

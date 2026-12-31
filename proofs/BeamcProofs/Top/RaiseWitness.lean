@@ -311,7 +311,10 @@ theorem owes (A : ProgData low machProg certs sigs env ssaProg none D W) (g : Na
         { index := fun _ h => by cases h
           repr := fun _ _ _ h => by cases h
           ptr := fun _ _ h => by cases h
-          value := fun _ h => by cases h }
+          value := fun _ h => by cases h
+          litTuples := ⟨by change atomTable.val.Nodup; decide +kernel,
+            fun litId elems hmem v hval =>
+              collect_lit_tuples_sound (p := ssaProg) (t := none) (A.acc g hg).litTuples_eq litId elems hmem v hval⟩ }
       takes := fun n ht => absurd ht (LitLeaves.not_takesLit_of noLit (A.acc g hg).mf n)
       stat := fun Es typed lits src' => CutStatics.statics_of code_eq rfl ids (row_of A hp hg) ver
         (CutStatics.rows_of_accepts (A.acc g hg)) raw typed lits src' }

@@ -241,12 +241,12 @@ private theorem reference_arms_match {term : ssa.SsaTerm} (supported : noSwitch 
   all_goals try (rw [← Result.ok_injective listed]; rfl)
   case Jump =>
     rw [push_ok _ _ _ listed]
-    rfl
+    simp [opt.ir.ARM_JUMP]
   case Branch =>
     rw [bind_eq_ok] at listed
     obtain ⟨first, pushedFirst, pushedSecond⟩ := listed
     rw [push_ok _ _ _ pushedSecond, push_ok _ _ _ pushedFirst]
-    rfl
+    simp [opt.ir.ARM_THEN, opt.ir.ARM_ELSE]
   case Switch => contradiction
 
 private theorem one_source_no_duplicate {term : ssa.SsaTerm} (supported : noSwitch term)
@@ -261,7 +261,7 @@ private theorem one_source_no_duplicate {term : ssa.SsaTerm} (supported : noSwit
     unfold incomingPush
     split <;> simp
   case Branch cond yes ys no ns =>
-    have tags : opt.ir.ARM_THEN ≠ opt.ir.ARM_ELSE := by simp [opt.ir.ARM_THEN, opt.ir.ARM_ELSE]
+    have tags : opt.ir.ARM_THEN ≠ opt.ir.ARM_ELSE := by simp [opt.ir.ARM_THEN, opt.ir.ARM_ELSE, ssa.TERM_ARM_THEN, ssa.TERM_ARM_ELSE]
     rw [List.append_nil]
     change ((if dest = yes.val ∧ dest < count then [(pred, opt.ir.ARM_THEN)] else []) ++
       if dest = no.val ∧ dest < count then [(pred, opt.ir.ARM_ELSE)] else []).Nodup
@@ -395,13 +395,13 @@ private theorem reference_arms_run {term : ssa.SsaTerm} (supported : noSwitch te
   all_goals try exact ⟨_, rfl⟩
   case Jump dest _ =>
     obtain ⟨arms, run, _⟩ := small_arm_push (edges := alloc.vec.Vec.new _) (by decide)
-      (opt.ir.ARM_JUMP, dest)
+      (ssa.TERM_ARM_JUMP, dest)
     exact ⟨arms, run⟩
   case Branch _ yes _ no _ =>
     obtain ⟨first, pushFirst, contents⟩ :=
-      small_arm_push (edges := alloc.vec.Vec.new _) (by decide) (opt.ir.ARM_THEN, yes)
+      small_arm_push (edges := alloc.vec.Vec.new _) (by decide) (ssa.TERM_ARM_THEN, yes)
     obtain ⟨arms, pushSecond, _⟩ := small_arm_push (edges := first)
-      (by simp [contents, alloc.vec.Vec.new]) (opt.ir.ARM_ELSE, no)
+      (by simp [contents, alloc.vec.Vec.new]) (ssa.TERM_ARM_ELSE, no)
     exact ⟨arms, by rw [pushFirst, bind_ok]; exact pushSecond⟩
   case Switch => contradiction
 
@@ -434,7 +434,7 @@ theorem reference_arm_destination {term : ssa.SsaTerm}
     (right : (arm, next, later) ∈ referenceArms term) : first = next := by
   cases term <;> simp [referenceArms] at left right
   · exact left.2.1.trans right.2.1.symm
-  · have distinct : opt.ir.ARM_THEN ≠ opt.ir.ARM_ELSE := by simp [opt.ir.ARM_THEN, opt.ir.ARM_ELSE]
+  · have distinct : opt.ir.ARM_THEN ≠ opt.ir.ARM_ELSE := by simp [opt.ir.ARM_THEN, opt.ir.ARM_ELSE, ssa.TERM_ARM_THEN, ssa.TERM_ARM_ELSE]
     rcases left with left | left <;> rcases right with right | right
     · exact left.2.1.trans right.2.1.symm
     · exact (distinct (left.1.symm.trans right.1)).elim

@@ -16,7 +16,7 @@ theorem refine_branch_arm {f : ssa.SsaFunction} {defs : Slice opt.cfg.DefSite}
     opt.facts.refine_arm f defs facts (.Branch cond yes ys no ns)
       (if value then opt.ir.ARM_THEN else opt.ir.ARM_ELSE) =
       opt.facts.refine_edge f defs facts cond value := by
-  cases value <;> simp [opt.facts.refine_arm, opt.ir.ARM_THEN, opt.ir.ARM_ELSE]
+  cases value <;> simp [opt.facts.refine_arm, opt.ir.ARM_THEN, opt.ir.ARM_ELSE, ssa.TERM_ARM_THEN, ssa.TERM_ARM_ELSE]
 
 /-- The taken branch proof supplies exactly the feasibility required
 by the reference execution of the production terminator. -/

@@ -1,4 +1,5 @@
 import BeamcProofs.Opt.Extracted.WellFormed
+import BeamcProofs.Ssa.VerifyWF
 import BeamcProofs.SsaSym.Typed
 /-!
 # `wf` acceptance gives the typed row rules
@@ -1141,7 +1142,17 @@ theorem wfTyped_of_check_function {p : ssa.SsaProgram} {index : Usize} {f : ssa.
   obtain ⟨entry, atEntry, count, params⟩ := checks.entry
   refine ⟨⟨entry, atEntry, forall₂_of_getElem? count ?_⟩, fun b blk atB => ?_⟩
   · intro i a t ha ht
-    exact want_types_ok params i a t (by simpa using ha) (by simpa using ht)
+    have h0 : 0 < f.blocks.val.length := (List.getElem?_eq_some_iff.mp atEntry).1
+    have hEntryEq : f.blocks.val[0] = entry := (List.getElem?_eq_some_iff.mp atEntry).2
+    have hi : i < entry.params.val.length := (List.getElem?_eq_some_iff.mp ha).1
+    have hi' : i < f.param_types.val.length := (List.getElem?_eq_some_iff.mp ht).1
+    obtain ⟨hv, hty⟩ := BeamcProofs.Ssa.check_entry_param_types_ok f h0 params i (by simpa [hEntryEq] using hi) hi'
+    unfold TyIs
+    simp only [hEntryEq] at hv hty
+    have haEq : entry.params.val[i] = a := (List.getElem?_eq_some_iff.mp ha).2
+    have htEq : f.param_types.val[i] = t := (List.getElem?_eq_some_iff.mp ht).2
+    rw [List.getElem?_eq_getElem (by simpa [haEq] using hv)]
+    simpa [haEq, htEq] using congrArg some hty
   · have inside := (List.getElem?_eq_some_iff.mp atB).1
     let i : Usize := UScalar.ofNatCore b (by
       have bound := f.blocks.property

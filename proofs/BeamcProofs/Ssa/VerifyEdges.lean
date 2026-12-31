@@ -12,7 +12,7 @@ namespace BeamcProofs.Ssa
 open BeamcCore.Opt
 
 theorem same_type_true (a b : ssa.ValType) (h : ssa.verify.same_type a b = ok true) : a = b := by
-  cases a <;> cases b <;> simp [ssa.verify.same_type] at h ⊢
+  cases a <;> cases b <;> simp [ssa.verify.same_type, ssa.same_val_type] at h ⊢
 
 /-- An edge to block `t` passing `args`: the block exists, takes as many parameters, and each
 argument has its parameter's type. -/
