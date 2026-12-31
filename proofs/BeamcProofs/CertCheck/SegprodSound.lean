@@ -1368,7 +1368,6 @@ theorem one_op_cmpRI {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
       have e := Result.ok_injective h
       simp at e
     · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       split at h
       · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
         have e := Result.ok_injective h
