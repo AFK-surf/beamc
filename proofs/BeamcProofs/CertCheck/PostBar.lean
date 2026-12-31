@@ -2659,18 +2659,16 @@ theorem hregs_of_srcRows_allow {X : CutCtx World} {pi : Std.Usize} {b0 : Nat}
       ∃ w : Nat, (BeamcProofs.SsaSym.Ext.envOf psS0)[ov.val]? = some w ∧
         w ≠ BeamcProofs.SsaSym.NONE ∧ arS0.nodes.val[w]? = some (.Val ov)) :
     σp.frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry ov) = Es.val ov.val := by
-  obtain ⟨he, hr⟩ := srcRows_allow_keeps_outside hrows hpc hsmf hovS hboundS ov.val ov.val_lt ha
+  obtain ⟨he, hr⟩ := srcRows_allow_keeps_outside hrows hpc hsmf hovS hboundS ov.val (by scalar_tac) ha
   rcases hstart with ⟨he0, hr0⟩ | ⟨w, he0, hwne, hnode0⟩
   · have hreg := hden.2.1 ov (he.trans he0) (hr.trans hr0)
-    simp only [BeamcProofs.SsaSym.Ext.RegIs, hnr, ↓reduceIte] at hreg
-    exact hreg
+    exact hreg.1 hnr
   · have hreg := (hden.1 ov w (he.trans he0) hwne).2
-    simp only [BeamcProofs.SsaSym.Ext.RegIs, hnr, ↓reduceIte] at hreg
     have hnodeS := BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre0 hnode0
     have hd : BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena arS) Es w =
         Es.val ov.val := by
       rw [BeamcProofs.SsaSym.denote]
       simp [BeamcProofs.SsaSym.Ext.absArena, hnodeS, BeamcProofs.SsaSym.Ext.absNode]
-    exact hreg.trans hd
+    exact (hreg.1 hnr).trans hd
 
 end BeamcProofs.CertCheck.CutWalk
