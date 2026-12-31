@@ -38,7 +38,6 @@ mod compare;
 mod hash;
 mod turns;
 
-#[cfg(target_arch = "wasm32")]
 pub(crate) use compare::equal_at_a_look;
 pub(crate) use compare::{compare_metered, order_at_a_look, Comparison, Glance};
 use hash::finalize_hash;

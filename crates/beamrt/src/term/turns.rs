@@ -35,7 +35,7 @@ impl<'p> Turn<'p> {
 pub(crate) fn order_with(a: Eterm, b: Eterm, open: &mut Option<Box<Comparison>>, walk: &mut Paced) -> Option<Ordering> {
     if open.is_none() {
         let mut glance = Glance::new();
-        let order = glance.order(a, b);
+        let order = glance.order(a, b, true);
         walk.took(glance.gone() + scope::WORD);
         if order.is_some() {
             return order;
@@ -51,7 +51,7 @@ pub(crate) fn order_with(a: Eterm, b: Eterm, open: &mut Option<Box<Comparison>>,
 pub(crate) fn equal_with(a: Eterm, b: Eterm, open: &mut Option<Box<Comparison>>, walk: &mut Paced) -> Option<bool> {
     if open.is_none() {
         let mut glance = Glance::new();
-        let equal = glance.equal(a, b);
+        let equal = glance.equal(a, b, true);
         walk.took(glance.gone() + scope::WORD);
         if equal.is_some() {
             return equal;

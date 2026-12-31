@@ -408,7 +408,7 @@ fn is_key(glance: &mut Glance, a: Eterm, b: Eterm) -> Option<bool> {
     if is_short_tuple(b) && a.is_boxed() && a.header() == b.header() && glance.takes(b.arity()) {
         return is_tuple_key(glance, a, b);
     }
-    glance.equal(a, b)
+    glance.equal(a, b, true)
 }
 
 /// The most words of a tuple whose words are compared here.
@@ -424,7 +424,7 @@ fn is_short_tuple(k: Eterm) -> bool {
 fn is_tuple_key(glance: &mut Glance, a: Eterm, b: Eterm) -> Option<bool> {
     for (&x, &y) in a.payload().iter().zip(b.payload()) {
         let (x, y) = (Eterm(x), Eterm(y));
-        if x.0 != y.0 && (x.is_word_only_immed() || y.is_word_only_immed() || !glance.equal(x, y)?) {
+        if x.0 != y.0 && (x.is_word_only_immed() || y.is_word_only_immed() || !glance.equal(x, y, true)?) {
             return Some(false);
         }
     }
@@ -459,7 +459,7 @@ fn flat_key_index_by_value(glance: &mut Glance, keys: &[u64], k: Eterm) -> Optio
                                         unread -= usize::from(b.len() == kb.len());
                                         b == kb
                                     }
-                                    None => match glance.equal(term, k) {
+                                    None => match glance.equal(term, k, true) {
                                         Some(same) => same,
                                         None => {
                                             glance.spare(unread * (kb.len() / WORD as usize));
@@ -845,7 +845,7 @@ fn cmp_flat_key(glance: &mut Glance, a: Eterm, b: Eterm) -> Option<Ordering> {
             if x.is_small() && y.is_small() {
                 return Some((x.0 as i64).cmp(&(y.0 as i64)));
             }
-            let order = glance.order(x, y)?;
+            let order = glance.order(x, y, true)?;
             if order.is_ne() {
                 return Some(order);
             }
@@ -859,7 +859,7 @@ fn cmp_flat_key(glance: &mut Glance, a: Eterm, b: Eterm) -> Option<Ordering> {
             }
         }
     }
-    glance.order(a, b)
+    glance.order(a, b, true)
 }
 
 /// Non-generic two-pointer merge of two already-ordered flat maps into `out` (right wins on
@@ -1022,7 +1022,7 @@ fn cmp_bin_tail(glance: &mut Glance, pairs: &[(Eterm, Eterm)], a_idx: u32, b_idx
     }
     let a = crate::binary::as_bytes(ka).unwrap_or(&[]);
     if a.len() > WIDE_BYTES {
-        return glance.order(ka, kb);
+        return glance.order(ka, kb, true);
     }
     let b = crate::binary::as_bytes(kb).unwrap_or(&[]);
     glance.takes(a.len() / WORD as usize).then(|| a[8..].cmp(&b[8..]))

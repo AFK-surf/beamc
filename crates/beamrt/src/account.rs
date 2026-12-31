@@ -75,8 +75,13 @@ impl Tally {
 
     #[inline]
     pub(crate) fn sub(&self, bytes: i64) {
+        self.sub_many(bytes, 1);
+    }
+
+    #[inline]
+    fn sub_many(&self, bytes: i64, count: u64) {
         self.bytes.live.fetch_sub(bytes, Ordering::Relaxed);
-        self.frees.fetch_add(1, Ordering::Relaxed);
+        self.frees.fetch_add(count, Ordering::Relaxed);
     }
 
     /// Adds `delta` bytes to what is live, without a look at the mark.
@@ -400,6 +405,11 @@ pub(crate) fn block_new(bytes: usize) {
 #[inline]
 pub(crate) fn block_drop(bytes: usize) {
     line().blocks.sub(bytes as i64);
+}
+
+/// A batch of blocks already detached from their owners.
+pub(crate) fn blocks_dropped(bytes: usize, count: usize) {
+    line().blocks.sub_many(bytes as i64, count as u64);
 }
 
 /// A live block shrank in place by `delta` bytes.

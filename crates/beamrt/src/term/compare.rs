@@ -295,7 +295,6 @@ pub(crate) fn order_at_a_look(a: Eterm, b: Eterm, exact: bool) -> Option<Orderin
 }
 
 /// The same for whether they are equal.
-#[cfg(any(target_arch = "wasm32", test))]
 #[inline]
 pub(crate) fn equal_at_a_look(a: Eterm, b: Eterm, exact: bool) -> Option<bool> {
     match eq_look(a, b, exact, &mut Look::new()) {
@@ -326,16 +325,16 @@ impl Glance {
     }
 
     #[inline(never)]
-    pub(crate) fn equal(&mut self, a: Eterm, b: Eterm) -> Option<bool> {
-        match eq_look(a, b, true, &mut self.look) {
+    pub(crate) fn equal(&mut self, a: Eterm, b: Eterm, exact: bool) -> Option<bool> {
+        match eq_look(a, b, exact, &mut self.look) {
             Quick::Settled(order) => Some(order == Ordering::Equal),
             Quick::Rest(_) => None,
         }
     }
 
     #[inline(never)]
-    pub(crate) fn order(&mut self, a: Eterm, b: Eterm) -> Option<Ordering> {
-        match cmp_look(a, b, true, &mut self.look) {
+    pub(crate) fn order(&mut self, a: Eterm, b: Eterm, exact: bool) -> Option<Ordering> {
+        match cmp_look(a, b, exact, &mut self.look) {
             Quick::Settled(order) => Some(order),
             Quick::Rest(_) => None,
         }

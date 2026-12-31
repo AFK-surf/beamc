@@ -78,6 +78,15 @@ impl Paced {
         Self::having(u64::MAX, Then::Again)
     }
 
+    /// `go` goes through as much as `budget` is worth, `words` words a unit. What it did not is left of that, and a
+    /// part of a unit is none.
+    pub(crate) fn spend<T>(budget: &mut usize, words: usize, go: impl FnOnce(&mut Self) -> T) -> T {
+        let mut walk = Self::new(budget.saturating_mul(words));
+        let result = go(&mut walk);
+        *budget = walk.rest() / words;
+        result
+    }
+
     /// Whether to go on.
     #[inline(always)]
     pub(crate) fn more(&mut self) -> bool {

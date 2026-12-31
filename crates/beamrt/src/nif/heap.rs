@@ -16,6 +16,8 @@ use crate::term::{self, BoxedView, Eterm};
 use beamc_core::abi;
 use core::cmp::Ordering;
 use core::mem::MaybeUninit;
+use std::sync::atomic::AtomicU64;
+use std::sync::{Arc, Weak};
 
 /// A raw tagged term word (`Eterm::0`).
 pub type Term = u64;
@@ -942,6 +944,7 @@ enum OwnedBacking {
     /// Legacy NIF `Heap` arena passed in via `OwnedTerm::from_heap` (boxed so `OwnedBacking`
     /// stays at `size_of::<HeapFrag>()`).
     Arena(Box<Heap>),
+    Shared(Box<Shared>),
 }
 
 /// A self-contained term living in its own off-heap storage (for ETS objects,
@@ -954,6 +957,99 @@ pub struct OwnedTerm {
 // SAFETY: an `OwnedTerm` is immutable after construction; shared off-heap data is atomically refcounted.
 unsafe impl Send for OwnedTerm {}
 unsafe impl Sync for OwnedTerm {}
+
+/// The backing is shared only while an ETS search runs without the
+/// shard guard. Keep the indirection out of the size of ordinary rows.
+/// The row owns the only lasting strong reference to the key identity.
+struct Shared {
+    storage: Arc<OwnedTerm>,
+    identity: Option<Arc<AtomicU64>>,
+}
+
+/// Neither a borrow of a slot nor a saved position. The tuple stays
+/// immutable until the last pin on this particular version is gone.
+pub(crate) struct RowPin {
+    storage: Arc<OwnedTerm>,
+    identity: Weak<AtomicU64>,
+}
+
+impl RowPin {
+    /// Only under the same table's guard. An equal replacement can move
+    /// the key to new storage. A detached key has no current word.
+    pub(crate) fn current_key(&self) -> Option<Term> {
+        self.identity.upgrade().map(|id| id.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    pub(crate) fn term(&self) -> Term {
+        self.storage.term()
+    }
+
+    pub(crate) fn release(self) -> Option<OwnedTerm> {
+        Arc::into_inner(self.storage)
+    }
+}
+
+impl OwnedTerm {
+    fn share(&mut self, identity: Arc<AtomicU64>) {
+        assert!(matches!(self.backing, OwnedBacking::Frag(_)));
+        let backing = core::mem::replace(&mut self.backing, OwnedBacking::Frag(rt_heap::HeapFrag::new()));
+        self.backing = OwnedBacking::Shared(Box::new(Shared {
+            storage: Arc::new(OwnedTerm { backing, root: self.root }),
+            identity: Some(identity),
+        }));
+    }
+
+    /// The write guard protects both this transition and changes to
+    /// the word for an equivalent key.
+    pub(crate) fn pin(&mut self, key: Term) -> RowPin {
+        if !matches!(self.backing, OwnedBacking::Shared(_)) {
+            self.share(Arc::new(AtomicU64::new(key)));
+        }
+        let OwnedBacking::Shared(shared) = &self.backing else { unreachable!() };
+        RowPin {
+            storage: shared.storage.clone(),
+            identity: Arc::downgrade(shared.identity.as_ref().unwrap()),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn bound_to(&self, pin: &RowPin) -> bool {
+        matches!(&self.backing, OwnedBacking::Shared(shared)
+            if shared.identity.as_ref().is_some_and(|id| pin.identity.ptr_eq(&Arc::downgrade(id))))
+    }
+
+    #[inline]
+    pub(crate) fn is_shared(&self) -> bool {
+        matches!(self.backing, OwnedBacking::Shared(_))
+    }
+
+    #[inline]
+    pub(crate) fn unbind(&mut self) {
+        if let OwnedBacking::Shared(shared) = &mut self.backing {
+            shared.identity = None;
+        }
+    }
+
+    #[inline]
+    pub(crate) fn replaced_by(&mut self, other: &mut Self, key: Term) {
+        if let OwnedBacking::Shared(shared) = &mut self.backing {
+            if let Some(id) = shared.identity.take() {
+                if Arc::weak_count(&id) != 0 {
+                    id.store(key, std::sync::atomic::Ordering::Relaxed);
+                    other.share(id);
+                }
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn retire(self) -> Option<Self> {
+        match self.backing {
+            OwnedBacking::Shared(shared) => Arc::into_inner(shared.storage),
+            _ => Some(self),
+        }
+    }
+}
 
 impl OwnedTerm {
     /// A tuple of immediate fields already describes its entire copy.
@@ -1055,9 +1151,9 @@ impl OwnedTerm {
     }
 
     #[inline]
-    pub(crate) fn clear_small(&mut self) -> bool {
+    pub(crate) fn clear_small(&mut self, batch: Option<&mut rt_heap::SmallReturns>) -> bool {
         if let OwnedBacking::Frag(frag) = &mut self.backing {
-            if frag.clear_small() {
+            if frag.clear_small(batch) {
                 self.root = Eterm::NIL.0;
                 return true;
             }
@@ -1072,6 +1168,7 @@ impl OwnedTerm {
         match self.backing {
             OwnedBacking::Frag(frag) => Ok((frag, self.root)),
             OwnedBacking::Arena(heap) => Err((*heap, self.root)),
+            OwnedBacking::Shared(_) => unreachable!("shared rows cannot be attached"),
         }
     }
 
@@ -1080,6 +1177,7 @@ impl OwnedTerm {
     pub fn heap_words(&self) -> usize {
         match &self.backing {
             OwnedBacking::Frag(frag) => frag.allocated_bytes() / 8,
+            OwnedBacking::Shared(shared) => shared.storage.heap_words(),
             OwnedBacking::Arena(heap) => heap.capacity_words(),
         }
     }
@@ -1088,6 +1186,7 @@ impl OwnedTerm {
     pub(crate) fn used_words(&self) -> usize {
         match &self.backing {
             OwnedBacking::Frag(frag) => frag.used_words(),
+            OwnedBacking::Shared(shared) => shared.storage.used_words(),
             OwnedBacking::Arena(heap) => heap.capacity_words(),
         }
     }
@@ -1103,7 +1202,7 @@ impl OwnedTerm {
     /// allocation). Returns `false`, changing nothing, when the root is not a tuple with
     /// an element `i` or `v` is not an immediate.
     pub fn set_tuple_immediate(&mut self, i: usize, v: Term) -> bool {
-        if is_list(v) || is_boxed(v) || self.tuple_elem(i).is_none() {
+        if self.is_shared() || is_list(v) || is_boxed(v) || self.tuple_elem(i).is_none() {
             return false;
         }
         // SAFETY: the root tuple lives in `self.heap`, which `&mut self` owns exclusively;

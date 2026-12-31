@@ -1753,6 +1753,59 @@ impl Default for HeapFrag {
     }
 }
 
+/// A small block has no user code to run once its MSO list is empty.
+/// Keep ownership until the batch is charged back, then borrow the pool
+/// just once. No batch holds more than one local bucket's worth of blocks.
+pub(crate) struct SmallReturns {
+    blocks: [Option<BlockAllocation>; SMALL_CLASS_LOCAL_MAX],
+    words: usize,
+    count: usize,
+}
+
+impl SmallReturns {
+    pub(crate) fn new() -> Self {
+        Self { blocks: [const { None }; SMALL_CLASS_LOCAL_MAX], words: 0, count: 0 }
+    }
+
+    #[inline]
+    fn push(&mut self, allocation: BlockAllocation) {
+        self.words += allocation.words;
+        self.blocks[self.count] = Some(allocation);
+        self.count += 1;
+        if self.count == self.blocks.len() {
+            self.flush();
+        }
+    }
+
+    #[inline(never)]
+    fn flush(&mut self) {
+        let blocks = &mut self.blocks[..self.count];
+        crate::account::blocks_dropped(self.words * 8, self.count);
+        let _ = BLOCK_POOL.try_with(|pool| {
+            if let Ok(mut pools) = pool.try_borrow_mut() {
+                for slot in blocks {
+                    let block = slot.take().unwrap();
+                    if let Some(class) = small_class(block.words) {
+                        pools.0.put(class, block);
+                    }
+                }
+            }
+        });
+        // With an unavailable pool any leftovers drop on reuse or
+        // at the end of the slice, like an uncached BlockAllocation.
+        self.words = 0;
+        self.count = 0;
+    }
+}
+
+impl Drop for SmallReturns {
+    fn drop(&mut self) {
+        if self.count != 0 {
+            self.flush();
+        }
+    }
+}
+
 impl HeapFrag {
     #[inline]
     pub const fn new() -> Self {
@@ -1772,6 +1825,36 @@ impl HeapFrag {
         }
     }
 
+    /// Prepend a run of values directly in the free space of this
+    /// fragment. Stop at the first item needing a copy or a new chunk.
+    /// Only the cells actually written become part of the fragment.
+    #[inline]
+    pub(crate) fn prepend<T>(&mut self, items: &[T], mut tail: Eterm, value: impl Fn(&T) -> Option<Eterm>) -> (Eterm, usize) {
+        // SAFETY: this fragment alone owns the tail chunk. The slice
+        // limits the loop to the number of complete cells available.
+        // No pointer escapes until both words of every cell are set.
+        unsafe {
+            let chunk = self.tail;
+            if chunk.is_null() {
+                return (tail, 0);
+            }
+            let used = (*chunk).used_words as usize;
+            let room = (MbufHeader::payload_cap(chunk) - used) / 2;
+            let p = MbufHeader::data_start(chunk).add(used);
+            let mut n = 0;
+            for item in items.iter().rev().take(room) {
+                let Some(head) = value(item) else { break };
+                let cell = p.add(2 * n);
+                *cell = head.0;
+                *cell.add(1) = tail.0;
+                tail = Eterm::make_cons(cell);
+                n += 1;
+            }
+            (*chunk).used_words = (used + 2 * n).try_into().expect("cells fit in the chunk");
+            (tail, n)
+        }
+    }
+
     /// A single small block without an off-heap list has bounded drop
     /// cost. Do not walk the chain even to decide how to dispose of it.
     #[inline]
@@ -1787,7 +1870,7 @@ impl HeapFrag {
     /// Return a bounded, single allocation in place. On success the
     /// ordinary Drop sees an empty fragment, on failure nothing changed.
     #[inline]
-    pub(crate) fn clear_small(&mut self) -> bool {
+    pub(crate) fn clear_small(&mut self, batch: Option<&mut SmallReturns>) -> bool {
         if !self.small_drop() {
             return false;
         }
@@ -1796,7 +1879,10 @@ impl HeapFrag {
             // SAFETY: the sole chunk has no MSOs and ownership just
             // moved out of self. No cleanup pass over the list is needed.
             let allocation = unsafe { MbufHeader::into_block_allocation(tail) };
-            drop(Block { allocation: ManuallyDrop::new(allocation) });
+            match batch {
+                Some(batch) => batch.push(allocation),
+                None => drop(Block { allocation: ManuallyDrop::new(allocation) }),
+            }
         }
         true
     }
@@ -4096,6 +4182,14 @@ pub(crate) fn try_copy_small_owned(t: Eterm) -> Option<OwnedTerm> {
         try_copy_flat_list(t, &lits, Some(SMALL_OWNED_COPY_MAX_WORDS))?
     };
     Some(OwnedTerm { term, frag })
+}
+
+/// Like the flat tuple case of try_copy_small_owned, but always give
+/// ETS a mutable root tuple even when the input is a literal.
+pub(crate) fn try_copy_row(t: Eterm) -> Option<(Eterm, HeapFrag)> {
+    let lits = LiteralSnapshot::capture();
+    try_copy_flat_tuple(t, &lits, Some(SMALL_OWNED_COPY_MAX_WORDS))
+        .or_else(|| plan_fragment_copy::<true>(t, &lits, SMALL_OWNED_COPY_MAX_WORDS))
 }
 
 /// Word count needed to copy a single flat leaf term (`immediate`, literal, `HeapBin`,

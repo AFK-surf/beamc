@@ -14,7 +14,8 @@
 //! * [`ms`] evaluates match specs with a bounded step budget.
 
 mod batch;
-pub(crate) use batch::{Batch, GroupOp, BYTES_PER_RED, SLICE};
+mod search;
+pub(crate) use batch::{field_change, Batch, GroupOp, BYTES_PER_RED, SLICE};
 use batch::{Cleanup, BUSY, DELETED, LIVE};
 pub mod counters;
 pub mod hashed;
@@ -73,9 +74,17 @@ impl PartialOrd for OrderedKey {
     }
 }
 impl Ord for OrderedKey {
-    #[inline]
+    #[inline(always)]
     fn cmp(&self, other: &Self) -> Ordering {
-        heap::compare(self.term(), other.term())
+        let (a, b) = (Eterm(self.term()), Eterm(other.term()));
+        if a.is_small() && b.is_small() {
+            return a.small_value().cmp(&b.small_value());
+        }
+        if a.is_immed() && b.is_immed() {
+            heap::compare(a.0, b.0)
+        } else {
+            search::order(a.0, b.0)
+        }
     }
 }
 
@@ -338,6 +347,7 @@ fn row_words(obj: &OwnedTerm) -> usize {
 
 #[derive(Default)]
 struct OrderedStore {
+    generation: Option<Arc<()>>,
     entries: Entries,
     words: usize,
 }
@@ -373,19 +383,28 @@ impl OrderedStore {
     #[inline]
     fn put<const DEFER: bool>(&mut self, row: OrderedEntry) -> Result<Option<OwnedTerm>, EtsError> {
         let OrderedEntry { obj, key } = row;
-        match self.entries.entry(OrderedKey::new(key)) {
+        let at = self.entries.entry(OrderedKey::new(key));
+        Self::install::<DEFER>(at, obj, key, &mut self.words)
+    }
+
+    #[inline]
+    fn install<const DEFER: bool>(
+        at: Entry<'_, OrderedKey, OwnedTerm>, obj: OwnedTerm, key: Term, total: &mut usize,
+    ) -> Result<Option<OwnedTerm>, EtsError> {
+        match at {
             Entry::Occupied(mut at) => {
                 if DEFER && !at.get().small_drop() {
                     return Err(EtsError::Rebuild);
                 }
                 let words = row_words(&obj);
-                let old = at.insert(obj);
+                let mut old = at.insert(obj);
                 at.key().0.store(key, AO::Relaxed);
-                self.words = self.words - row_words(&old) + words;
+                old.replaced_by(at.get_mut(), key);
+                *total = *total - row_words(&old) + words;
                 Ok(Some(old))
             }
             Entry::Vacant(at) => {
-                self.words += row_words(&obj);
+                *total += row_words(&obj);
                 at.insert(obj);
                 Ok(None)
             }
@@ -413,7 +432,9 @@ impl OrderedStore {
     #[inline(always)]
     fn take(&mut self, key: Term) -> Option<Objs> {
         let Entry::Occupied(at) = self.entries.entry(OrderedKey::new(key)) else { return None };
-        let removed = Objs::one(at.remove());
+        let mut row = at.remove();
+        row.unbind();
+        let removed = Objs::one(row);
         self.words -= removed.words();
         Some(removed)
     }
@@ -421,6 +442,7 @@ impl OrderedStore {
 
 impl lock::Clear for OrderedStore {
     fn clear_all(&mut self) {
+        self.generation = None;
         self.entries.clear();
         self.words = 0;
     }
@@ -854,12 +876,12 @@ pub(crate) struct TableDrain(DetachedStore, Option<Box<batch::Work>>, Cleanup);
 enum DetachedStore {
     Hashed(Vec<HashShard>),
     Ordered(Entries),
-    Rows(Vec<OwnedTerm>),
+    Rows(Vec<OwnedTerm>, batch::Copying, bool),
 }
 
 impl TableDrain {
     pub(crate) fn rows(rows: Vec<OwnedTerm>) -> Self {
-        Self(DetachedStore::Rows(rows), None, Cleanup::default())
+        Self(DetachedStore::Rows(rows, batch::Copying::default(), false), None, Cleanup::default())
     }
 
     pub(crate) fn row(row: OwnedTerm) -> Self {
@@ -870,14 +892,38 @@ impl TableDrain {
 
     // Attach the fragments *of this slice*. Accumulating a single chain
     // until the last turn would leave that turn to walk all its MSO lists.
-    pub(crate) fn take_step(&mut self, p: &mut crate::process::Process, list: &mut Eterm, budget: &mut usize) -> bool {
-        let DetachedStore::Rows(rows) = &mut self.0 else { unreachable!() };
-        let n = rows.len().min(*budget);
-        *budget -= n;
-        if n != 0 {
-            *list = prepend_rows(p, rows.drain(rows.len() - n..).rev(), *list);
+    pub(crate) fn take_step(
+        &mut self, p: &mut crate::process::Process, list: &mut Eterm, budget: &mut usize,
+    ) -> Result<bool, EtsError> {
+        let DetachedStore::Rows(rows, copying, refused) = &mut self.0 else { unreachable!() };
+        if *refused {
+            return if self.step(budget, BYTES_PER_RED) { Err(EtsError::SystemLimit) } else { Ok(false) };
         }
-        rows.is_empty() && batch::release(rows, budget, BYTES_PER_RED)
+        while self.2.finish(budget, BYTES_PER_RED) && *budget != 0 && !rows.is_empty() {
+            let first = rows.len().saturating_sub(*budget);
+            let start = rows[first..].iter().rposition(OwnedTerm::is_shared).map_or(first, |i| first + i + 1);
+            if start < rows.len() {
+                *budget -= rows.len() - start;
+                *list = prepend_rows(p, rows.drain(start..).rev(), *list);
+                continue;
+            }
+            // A suspended comparison may still be reading this version.
+            // Attach only a private copy and retire the old version outside the guard.
+            let root = Eterm(rows.last().unwrap().term());
+            let item = match copying.step(root, false, budget) {
+                Ok(Some(item)) => item,
+                Ok(None) => return Ok(false),
+                Err(EtsError::SystemLimit) => {
+                    *refused = true;
+                    return Ok(false);
+                }
+                Err(_) => unreachable!(),
+            };
+            p.attach_frag(item.frag);
+            *list = rt_heap::make_cons(p, item.term, *list);
+            self.2.row(rows.pop().unwrap());
+        }
+        Ok(rows.is_empty() && self.2.finish(budget, BYTES_PER_RED) && batch::release(rows, budget, BYTES_PER_RED))
     }
 
     pub(crate) fn step(&mut self, budget: &mut usize, bytes_per_credit: usize) -> bool {
@@ -891,7 +937,8 @@ impl TableDrain {
             return false;
         }
         match &mut self.0 {
-            DetachedStore::Rows(rows) => hashed::drain_rows(rows, &mut self.2, budget, bytes_per_credit),
+            DetachedStore::Rows(rows, copying, _) => copying.abort(budget, bytes_per_credit)
+                && hashed::drain_rows(rows, &mut self.2, budget, bytes_per_credit),
             DetachedStore::Hashed(shards) => {
                 while let Some(shard) = shards.last_mut() {
                     if !shard.drain_detached(&mut self.2, budget, bytes_per_credit) {
@@ -1015,10 +1062,24 @@ pub fn on_process_exit(pid: Term) -> Vec<(Term, OwnedTerm)> {
     notes
 }
 
+const KEY_SEED: u64 = 0x5EED;
+
 /// The hash of a `set`/`bag` key: picks its shard (low bits) and its bucket in the shard.
 #[inline]
 pub(crate) fn key_hash(key: Term) -> u64 {
-    heap::hash_exact(key, 0x5EED)
+    heap::hash_exact(key, KEY_SEED)
+}
+
+// A probe that cannot finish here has not changed the shard. The
+// resumable search can start with the original arguments.
+#[inline]
+fn probe_hash<const DEFER: bool>(key: Term) -> Result<u64, EtsError> {
+    if DEFER {
+        crate::term::hash_at_a_look(Eterm(key), KEY_SEED, &mut { crate::term::A_LOOK })
+            .ok_or(EtsError::Rebuild)
+    } else {
+        Ok(key_hash(key))
+    }
 }
 
 #[inline]
@@ -1032,6 +1093,15 @@ fn shard_of(hash: u64, n: usize) -> usize {
 #[inline]
 fn short_read(rows: &[OwnedTerm]) -> bool {
     rows.len() <= SLICE && rows.iter().all(OwnedTerm::small_drop)
+}
+
+#[inline]
+pub(crate) fn copy_row(source: Eterm, out: &mut impl TermAlloc) -> Eterm {
+    if immediate_row(source.0) {
+        rt_heap::make_tuple(out, source.tuple_elems())
+    } else {
+        rt_heap::copy_term(source, out)
+    }
 }
 
 #[inline]
@@ -1281,12 +1351,9 @@ impl Table {
     pub(crate) fn insert_one<const DEFER: bool>(&self, caller: Term, obj: Term, only_new: bool) -> Result<bool, EtsError> {
         self.check(caller, true)?;
         let key = self.key_of(obj)?;
-        if DEFER && !Eterm(key).is_immed() {
-            return Err(EtsError::Rebuild);
-        }
         match &self.store {
             Store::Hashed { shards, bag, dup } => {
-                let h = key_hash(key);
+                let h = probe_hash::<DEFER>(key)?;
                 let mut shard = self.live(shards[shard_of(h, shards.len())].write().unwrap_or_else(|e| e.into_inner()))?;
                 let Some(added) = shard.put_one::<DEFER>(h, key, obj, *bag, *dup, only_new)? else {
                     return Ok(false);
@@ -1296,6 +1363,9 @@ impl Table {
                 }
             }
             Store::Ordered(m) => {
+                if DEFER && !Eterm(key).is_immed() {
+                    return Err(EtsError::Rebuild);
+                }
                 let mut set = self.live(m.write().unwrap_or_else(|e| e.into_inner()))?;
                 if only_new && set.contains_key(&OrderedKey::new(key)) {
                     return Ok(false);
@@ -1339,7 +1409,7 @@ impl Table {
                 }
                 if DEFER && keys.iter().zip(&hashes).any(|(&k, &h)| {
                     let gi = shard_slot[shard_of(h, n)];
-                    guards[gi].1.defer_replace(h, k, *bag || only_new)
+                    guards[gi].1.defer_replace(h, k, *bag || only_new, keys.len())
                 }) {
                     return Err(EtsError::Rebuild);
                 }
@@ -1433,18 +1503,19 @@ impl Table {
 
     #[inline(always)]
     pub(crate) fn remove_objects(&self, caller: Term, key: Term) -> Result<Option<Objs>, EtsError> {
+        self.remove_key::<false>(caller, key)
+    }
+
+    #[inline(always)]
+    pub(crate) fn remove_key<const DEFER: bool>(&self, caller: Term, key: Term) -> Result<Option<Objs>, EtsError> {
         self.check(caller, true)?;
-        let count = |removed: Option<Objs>| {
-            if let Some(objects) = &removed {
-                self.size.add(-(objects.len() as isize));
-            }
-            Ok(removed)
-        };
         match &self.store {
             Store::Hashed { shards, .. } => {
                 let h = key_hash(key);
                 let mut shard = self.live(shards[shard_of(h, shards.len())].write().unwrap_or_else(|e| e.into_inner()))?;
-                count(shard.remove(h, key))
+                let Some(removed) = shard.remove_short::<DEFER>(h, key)? else { return Ok(None) };
+                self.size.add(-(removed.len() as isize));
+                Ok(Some(removed))
             }
             Store::Ordered(m) => {
                 let mut set = self.live(m.write().unwrap_or_else(|e| e.into_inner()))?;
@@ -1463,6 +1534,9 @@ impl Table {
     pub(crate) fn delete_matching<const DEFER: bool>(&self, caller: Term, obj: Term) -> Result<(), EtsError> {
         self.check(caller, true)?;
         let key = self.key_of(obj)?;
+        if DEFER && (!Eterm(key).is_immed() || !immediate_row(obj)) {
+            return Err(EtsError::Rebuild);
+        }
         match &self.store {
             Store::Hashed { shards, .. } => {
                 let h = key_hash(key);
@@ -1528,6 +1602,9 @@ impl Table {
         f: &mut dyn FnMut(Term, &mut Heap) -> Result<Term, EtsError>,
     ) -> Result<bool, EtsError> {
         self.check(caller, true)?;
+        if DEFER && !Eterm(key).is_immed() {
+            return Err(EtsError::Rebuild);
+        }
         // Judged whether or not the key is there.
         if default.is_some_and(|d| !is_object(d, self.opts.keypos)) {
             return Err(EtsError::Badarg);
@@ -1554,7 +1631,7 @@ impl Table {
                 }
                 let h = key_hash(key);
                 let mut m = self.live(shards[shard_of(h, shards.len())].write().unwrap_or_else(|e| e.into_inner()))?;
-                let updated = m.get_mut(h, key).map(|mut v| -> Result<(), EtsError> {
+                let updated = m.edit::<DEFER>(h, key)?.map(|mut v| -> Result<(), EtsError> {
                     if DEFER && !v.as_slice()[0].small_drop() {
                         return Err(EtsError::Rebuild);
                     }
@@ -1568,9 +1645,7 @@ impl Table {
                         let Some(d) = default_obj(&mut scratch)? else {
                             return Ok(false);
                         };
-                        if DEFER && (m.defer(1) && m.slot_for_key(h, key).is_none()
-                            || !Eterm(key).is_immed() && m.defer_replace(h, key, true))
-                        {
+                        if DEFER && m.defer(1) && m.slot_for_key(h, key).is_none() {
                             return Err(EtsError::Rebuild);
                         }
                         let new = f(d, &mut scratch)?;
@@ -1667,7 +1742,7 @@ impl Table {
     /// no allocation); on miss with a default (hashed `set`), the initialized object is built
     /// directly in a single `OwnedTerm` and inserted under the same lock/probe. `Ok(None)`
     /// hands bignum, bag, or ordered-set miss cases to the general path, with the table unchanged.
-    fn update_counter_in_place<const DEFER: bool>(
+    pub(crate) fn update_counter_in_place<const DEFER: bool>(
         &self,
         caller: Term,
         key: Term,
@@ -1705,11 +1780,9 @@ impl Table {
         match &self.store {
             Store::Hashed { bag: true, .. } => Ok(None),
             Store::Hashed { shards, .. } => {
-                let h = key_hash(key);
+                let h = probe_hash::<DEFER>(key)?;
                 let mut m = self.live(shards[shard_of(h, shards.len())].write().unwrap_or_else(|e| e.into_inner()))?;
-                if DEFER && default.is_some() && (m.defer(1) && m.slot_for_key(h, key).is_none()
-                    || !Eterm(key).is_immed() && m.defer_replace(h, key, true))
-                {
+                if DEFER && default.is_some() && m.defer(1) && m.position::<true>(h, key)?.is_none() {
                     return Err(EtsError::Rebuild);
                 }
                 let make_default = || -> Result<Option<(OwnedTerm, i64)>, EtsError> {
@@ -1750,7 +1823,7 @@ impl Table {
                     };
                     Ok(Some((owned, v)))
                 };
-                match m.update_or_insert_one(h, key, bump_live, make_default)? {
+                match m.update_or_insert_one::<DEFER>(h, key, bump_live, make_default)? {
                     Some((v, inserted)) => {
                         if inserted {
                             self.size.add(1);
@@ -1761,9 +1834,13 @@ impl Table {
                 }
             }
             Store::Ordered(m) => {
+                if DEFER && !Eterm(key).is_immed() {
+                    return Err(EtsError::Rebuild);
+                }
                 let m = self.live(m.write().unwrap_or_else(|e| e.into_inner()))?;
-                match m.get(&OrderedKey::new(key)).map(OwnedTerm::term) {
-                    Some(root) => bump_live(root),
+                match m.get(&OrderedKey::new(key)) {
+                    Some(row) if row.is_shared() => Ok(None),
+                    Some(row) => bump_live(row.term()),
                     None if default.is_some() => Ok(None),
                     None => Err(EtsError::Badarg),
                 }
@@ -1780,26 +1857,18 @@ impl Table {
         updates: Option<&[(usize, Term)]>,
         default: Option<Term>,
     ) -> Result<bool, EtsError> {
-        let fields = updates.map(|ops| ops.iter().copied().collect());
-        self.update_fields::<false>(caller, key, fields.as_ref(), default)
+        self.update_fields::<false>(caller, key, updates, default)
     }
 
     pub(crate) fn update_fields<const DEFER: bool>(
-        &self, caller: Term, key: Term,
-        fields: Option<&std::collections::BTreeMap<usize, Term>>, default: Option<Term>,
+        &self, caller: Term, key: Term, fields: Option<&[(usize, Term)]>, default: Option<Term>,
     ) -> Result<bool, EtsError> {
         let mut f = |old: Term, scratch: &mut Heap| -> Result<Term, EtsError> {
-            let fields = fields.ok_or(EtsError::Badarg)?;
-            let old = heap::tuple_elems(old).ok_or(EtsError::Badarg)?;
-            // Overwriting a position cannot remove it from this set. Check
-            // every distinct position, including those updated many times.
-            if fields.contains_key(&self.opts.keypos) || fields.contains_key(&0)
-                || fields.last_key_value().is_some_and(|(&last, _)| last > old.len())
-            {
-                return Err(EtsError::Badarg);
-            }
-            let mut row = old.to_vec();
-            for (&pos, &value) in fields {
+            let mut row = heap::tuple_elems(old).ok_or(EtsError::Badarg)?.to_vec();
+            for &(pos, value) in fields.ok_or(EtsError::Badarg)? {
+                if pos == self.opts.keypos || pos == 0 || pos > row.len() {
+                    return Err(EtsError::Badarg);
+                }
                 if DEFER && !Eterm(value).is_immed() {
                     return Err(EtsError::Rebuild);
                 }
@@ -1821,12 +1890,15 @@ impl Table {
         read: impl FnOnce(&[OwnedTerm]) -> R,
     ) -> Result<R, EtsError> {
         self.check(caller, false)?;
+        if DEFER && !Eterm(key).is_immed() {
+            return Err(EtsError::Rebuild);
+        }
         match &self.store {
             Store::Hashed { shards, .. } => {
                 let h = key_hash(key);
                 let shard = self.live(shards[shard_of(h, shards.len())].read().unwrap_or_else(|e| e.into_inner()))?;
-                let objs = shard.get(h, key).map_or(&[][..], Objs::as_slice);
-                if DEFER && !short_read(objs) {
+                let objs = shard.position::<DEFER>(h, key)?.and_then(|i| shard.live_at(i)).map_or(&[][..], Objs::as_slice);
+                if DEFER && objs.len() > SLICE {
                     return Err(EtsError::Rebuild);
                 }
                 crate::scope::pass_wide(objs.len());
@@ -1835,9 +1907,6 @@ impl Table {
             Store::Ordered(m) => {
                 let tree = self.live(m.read().unwrap_or_else(|e| e.into_inner()))?;
                 let rows = tree.get(&OrderedKey::new(key)).map_or(&[][..], core::slice::from_ref);
-                if DEFER && !short_read(rows) {
-                    return Err(EtsError::Rebuild);
-                }
                 Ok(read(rows))
             }
         }
@@ -1859,7 +1928,12 @@ impl Table {
         key: Term,
         out: &mut impl TermAlloc,
     ) -> Result<Eterm, EtsError> {
-        self.with_objects::<true, _>(caller, key, |objs| copy_objects(objs, out))
+        self.with_objects::<true, _>(caller, key, |objs| {
+            if !short_read(objs) {
+                return Err(EtsError::Rebuild);
+            }
+            Ok(copy_objects(objs, out))
+        })?
     }
 
     /// `ets:lookup_element/3` (`Err(Badarg)` when missing, like ERTS).
@@ -1889,7 +1963,17 @@ impl Table {
             };
             let field = |o: &OwnedTerm| o.tuple_elem(index).map(Eterm).ok_or(EtsError::Badarg);
             if matches!(self.opts.ty, TableType::Set | TableType::OrderedSet) {
-                return Ok(rt_heap::copy_term(field(first)?, out));
+                let value = field(first)?;
+                if value.is_immed() {
+                    return Ok(value);
+                }
+                if DEFER && !first.small_drop() {
+                    return Err(EtsError::Rebuild);
+                }
+                return Ok(rt_heap::copy_term(value, out));
+            }
+            if DEFER && !short_read(objs) {
+                return Err(EtsError::Rebuild);
             }
             let mut list = Eterm::NIL;
             for o in objs.iter().rev() {
@@ -1902,12 +1986,17 @@ impl Table {
 
     /// `ets:member/2`.
     pub fn member(&self, caller: Term, key: Term) -> Result<bool, EtsError> {
+        self.membership::<false>(caller, key)
+    }
+
+    #[inline]
+    pub(crate) fn membership<const DEFER: bool>(&self, caller: Term, key: Term) -> Result<bool, EtsError> {
         self.check(caller, false)?;
         Ok(match &self.store {
             Store::Hashed { shards, .. } => {
                 let h = key_hash(key);
                 self.live(shards[shard_of(h, shards.len())].read().unwrap_or_else(|e| e.into_inner()))?
-                    .contains(h, key)
+                    .member::<DEFER>(h, key)?
             }
             Store::Ordered(m) => self.live(m.read().unwrap_or_else(|e| e.into_inner()))?
                 .contains_key(&OrderedKey::new(key)),
@@ -1937,7 +2026,11 @@ impl Table {
                 for (i, shard) in shards[start..].iter().enumerate() {
                     let guard = self.live(shard.read().unwrap_or_else(|e| e.into_inner()))?;
                     let mut slot = match first {
-                        Some((hash, key)) if i == 0 => guard.slot_for_key(hash, key).ok_or(EtsError::Badarg)? + 1,
+                        Some((hash, key)) if i == 0 => {
+                            let slot = if budget == usize::MAX { guard.slot_for_key(hash, key) }
+                                else { guard.position::<true>(hash, key)? };
+                            slot.ok_or(EtsError::Badarg)? + 1
+                        }
                         _ => 0,
                     };
                     if let Some(rows) = guard.seek(&mut slot, &mut budget)? {
@@ -1958,6 +2051,9 @@ impl Table {
     pub(crate) fn neighbor_term(
         &self, caller: Term, after: Option<Term>, reverse: bool, lookup: bool, out: &mut impl TermAlloc,
     ) -> Result<Option<Eterm>, EtsError> {
+        if after.is_some_and(|key| !Eterm(key).is_immed()) {
+            return Err(EtsError::Rebuild);
+        }
         self.neighbor(caller, after, reverse, SLICE, |key, rows| {
             if (lookup || !Eterm(key).is_immed()) && !short_read(rows) {
                 return Err(EtsError::Rebuild);

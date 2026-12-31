@@ -1175,6 +1175,7 @@ const STATICS: &[(&str, &str, Static)] = &[
     ("ets/counters.rs", "NEXT S", CACHE),
     ("ets/lock.rs", "NEXT SLOT", CACHE),
     ("ets/pterm.rs", "IDX NEXT", CACHE),
+    ("ets/search.rs", "PROBE", CACHE),
     ("exports.rs", "EXPORT_GENERATION FIRST_PROCESS", WORD),
     // Every write of the table counts the generation up.
     ("exports.rs", "EXPORTS", InWorld("exports.rs:EXPORT_GENERATION")),

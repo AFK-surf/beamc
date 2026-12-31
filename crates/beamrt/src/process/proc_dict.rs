@@ -112,11 +112,7 @@ pub(crate) struct Seek {
 
 /// `go` goes through as many words as `budget` is worth.
 fn walk<T>(budget: &mut usize, go: impl FnOnce(&mut Paced) -> T) -> T {
-    const WORDS: usize = crate::scope::WORDS_PER_RED / crate::scheduler::COPY_WORK_PER_RED;
-    let mut few = Paced::new(budget.saturating_mul(WORDS));
-    let result = go(&mut few);
-    *budget = few.rest() / WORDS;
-    result
+    Paced::spend(budget, crate::scope::WORDS_PER_RED / crate::scheduler::COPY_WORK_PER_RED, go)
 }
 
 impl Seek {
