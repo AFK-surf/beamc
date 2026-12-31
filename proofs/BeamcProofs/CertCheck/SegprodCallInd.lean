@@ -1064,7 +1064,7 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
   · rw [if_pos hlt] at h; cases Result.ok_injective h
   rw [if_neg hlt] at h ⊢
   obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
-  rw [hi2]; dsimp only at h ⊢
+  rw [hi2]; apply (bind_eq_ok _ _ _).mpr; refine ⟨i2, rfl, ?_⟩
   obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
   rw [hmo]; dsimp only at h ⊢
   obtain ⟨⟨p1, cmp0_ok⟩, hcmp0, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -1317,7 +1317,8 @@ theorem apply_call_rp {p p' : mach_verify.segprod.Prod} {ar ar' : XA} {pos : Usi
           | Err _ =>
             simp [core.result.Result.Insts.CoreOpsTry.branch,
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at hcf hr2
-            rw [← hr2] at er
+            dsimp only at er
+            rw [hr2] at er
             cases er
       · cases congrArg Prod.fst (Result.ok_injective h)
 
@@ -1365,7 +1366,8 @@ theorem apply_handler_call_rp {p p' : mach_verify.segprod.Prod} {ar ar' : XA} {p
           | Err _ =>
             simp [core.result.Result.Insts.CoreOpsTry.branch,
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at hcf hr2
-            rw [← hr2] at er
+            dsimp only at er
+            rw [hr2] at er
             cases er
       · cases congrArg Prod.fst (Result.ok_injective h)
 
@@ -1391,7 +1393,6 @@ theorem one_op_applyMfa_handler_rp {p p' : mach_verify.segprod.Prod} {ar ar' : X
     obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
     rw [hrh] at hb1
     cases Result.ok_injective hb1
-    dsimp only at h
     obtain ⟨⟨r1, p1, ar1⟩, hah, h⟩ := (bind_eq_ok _ _ _).mp h
     have e := Result.ok_injective h
     simp only [Prod.mk.injEq] at e
