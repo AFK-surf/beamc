@@ -214,8 +214,9 @@ theorem not_inProp_of_ret (hP : ProducerOf P) {n : Nat}
       subst hmf
       have hcmp : (P.W (R.T.st i).func).mf.ops.val[q.val + 1]? =
           some (.CmpRI (P.W (R.T.st i).func).p0.ri.cret 0#i32) := by
-        rcases hshape with h | h
+        rcases hshape with (h | h) | h
         · obtain ⟨_, _, hc, -, -⟩ := resolver_ops h; exact hc
+        · obtain ⟨_, _, hc, -, -⟩ := BeamcProofs.RouteB.Checker.MacroWindow.resolver_handler_ops h; exact hc
         · obtain ⟨_, _, hc, -, -, -⟩ := tail_ops h; exact hc
       have hret' : (P.W (R.T.st i).func).mf.ops.val[q.val + 1]? = some .Ret := by
         have := hr_at
@@ -237,14 +238,12 @@ theorem not_atFail_of_localCheck {s : MachEv.State World} {pc : Nat}
     exact OwnCheck.not_localCheck_of_checkAt K hlc
   · have heq : q.val = pc := by omega
     obtain ⟨q', -, hq', hoc, -, -⟩ := hlc
-    obtain ⟨op1, -, -, h1, -, hc1, -, -⟩ := OwnCheck.ownCheckAt_inv hoc
+    obtain ⟨op1, -, -, h1, -, hc1, -, -⟩ := BeamcProofs.Top.CutCallProp.ownCheckAt_inv hoc
     rw [BeamcProofs.Ssa.deref_val] at h1
     rw [hq', ← heq, hcmp0] at h1
     cases h1
     unfold BeamcCore.CertCheck.mach_verify.segprod.is_cmp_value at hc1
-    simp only [Bool.and_eq_true, beq_iff_eq] at hc1
-    have := hc1
-    simp [BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE] at this
+    simp [BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE] at hc1
 
 /-- After a `Ret` step, `Raising` holds at `n + 1` only if `AtFail` holds there. -/
 theorem not_raising_of_ret (hP : ProducerOf P) {n : Nat}
