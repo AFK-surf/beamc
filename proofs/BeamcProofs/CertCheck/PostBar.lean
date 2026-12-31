@@ -3044,4 +3044,29 @@ theorem barrier_no_exc_spec {ins : BeamcCore.Opt.ssa.SsaInstr}
   · intro _ _ _ fail1 he; subst he; unfold certcheck_mach.path_check.barrier_no_exc at h
     have e := Result.ok_injective h; cases fail1 <;> simp [core.option.Option.is_none] at e ⊢
 
+/-- For any non-`Barrier` event, `postEv` leaves `st2` unchanged, so `InvBody` is unchanged. -/
+theorem invBody_postEv_of_nonbarrier {X : CutCtx World} {entryCsr' : Nat → BitVec 64} {pin : EntryPin}
+    {c : Nat} {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
+    {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
+    {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls}
+    {σs' : State World} {σt' : BeamcProofs.Sim.MachEv.State World} {pi ci : Std.Usize}
+    {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
+    {ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st1 st2 st3 : certcheck_mach.MState}
+    {cur2 : certcheck_mach.Cursor} {ps' : certcheck_mach.path_check.P}
+    {ev : certcheck_mach.Ev}
+    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {smf_allow : Slice Bool}
+    (hnb : ∀ a b d e, ev ≠ .Barrier a b d e)
+    (hp : postEv X.f bar_cont smf_allow ar2 st1 st2 ev st3)
+    (hb2 : InvBody X entryCsr' pin c cm ma pw W σs' σt' pi ci ar0 w0
+      (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps') :
+    InvBody X entryCsr' pin c cm ma pw W σs' σt' pi ci ar0 w0
+      (ar2, st3, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps' := by
+  have hnone : certcheck_mach.path_check.ev_barrier_step ev = ok ssa_sym.sym.NONE := by
+    cases ev with
+    | Barrier a b d e => exact absurd rfl (hnb a b d e)
+    | _ => rfl
+  rw [postEv_eq_of_none hnone hp]
+  exact hb2
+
 end BeamcProofs.CertCheck.CutWalk
