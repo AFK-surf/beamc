@@ -975,7 +975,7 @@ class Ret(gdb.Breakpoint):
                     ctx = s["regs"]["r15"]; i0 = pre["rw0"]
                     s["rw"] = {"polls": rw_polls.get(ctx, [])[i0:]}
                     s["rt"] = rtstate(ctx)
-                if sym in RESULT_ROWS:
+                if sym in RESULT_ROWS or sym == "rt.ApplyMfa":
                     s["rt"] = rtstate(s["regs"]["r15"])
                 if sym in RESULT_ROWS and s["ctx"]:
                     # the words RowSem reads the result from (check.py picks which one applies)
@@ -1145,8 +1145,9 @@ class Entry(gdb.Breakpoint):
         if self.callee == "rt.RecvWait":
             s["rw0"] = rw_mark(s["regs"]["r15"])
             s["rt"] = rtstate(s["regs"]["r15"])
-        if self.callee in RESULT_ROWS:
+        if self.callee in RESULT_ROWS or self.callee == "rt.ApplyMfa":
             s["rt"] = rtstate(s["regs"]["r15"])
+        if self.callee in RESULT_ROWS:
             if self.callee == "thunk.bifDirect":
                 # beamrt_call_bif_direct(ctx, key, arg0, arg1, arg2): the BIF's arguments are C
                 # arguments 2..4, not the x registers (those hold whatever the caller left there).

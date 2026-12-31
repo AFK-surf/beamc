@@ -1,6 +1,7 @@
 -module(sfrows).
 -export([main/0, loop/2, id/1, bifcmp_rows/0, csr_caller/2, csr_callee/2, spec_arith/0, fun_rows/0, etf_tags/0,
-         xextra_rows/0, mfa_rows/0, unwrap_rows/0, uw17/17, arg_rows/0, ref_port_rows/0, entity_rows/0, ref_gc/1, kind_rows/0, kind_gc/7, proc_rows/1, proc_gc/2, both/2, stack_exit_rows/0, deep/1, relocfn_outer/1, relocfn_inner/2, exit_victim/2, self_exit_victim/1, bs_match_rows/0]).
+         xextra_rows/0, mfa_rows/0, unwrap_rows/0, uw17/17, arg_rows/0, ref_port_rows/0, entity_rows/0, ref_gc/1, kind_rows/0, kind_gc/7, proc_rows/1, proc_gc/2, both/2, stack_exit_rows/0, deep/1, relocfn_outer/1, relocfn_inner/2, exit_victim/2, self_exit_victim/1, bs_match_rows/0,
+         cmp_eq_tail/2, cmp_ne_tail/2, maps_put_tail/3]).
 -compile(nowarn_deprecated_catch).
 -record #kinds{held, at}.
 %% Exercises the five MachEv rows: yield (a long loop), raise (throw / error / exit caught),
@@ -350,27 +351,29 @@ bif_direct_rows8() ->
     Why = receive {'DOWN', VMon, process, V, E} -> E end,
     %% large-key / wide-term builtins that yield mid-call (pre-built outside few_reductions so
     %% reds_left is still low when the target builtin is entered)
-    WA = 1 bsl id(1000000),
-    WB = 1 bsl id(1000000),
-    WM = maps:from_list([{WA, 1}]),
+    WA = id(1 bsl id(1000000)),
+    WB = id(1 bsl id(1000000)),
+    WM = id(maps:from_list([{WA, 1}])),
     WBin = binary:copy(<<"a">>, id(100000)),
     WTab = ets_new_tail(id(sf_bd_take), [set, public]),
     true = ets_insert_tail(WTab, {WA, 1}),
+    %% erlc unconditionally rewrites static calls to =</2, >/2, maps:get/2, maps:is_key/2, so call
+    %% those four through apply/3 (rt.ApplyMfa) to reach them under their original MFA name.
     WFs = [fun() -> cmp_eq_tail(WA, WB) end,
            fun() -> cmp_ne_tail(WA, WB) end,
            fun() -> cmp_same_tail(WA, WB) end,
            fun() -> cmp_other_tail(WA, WB) end,
            fun() -> cmp_lt_tail(WA, WB) end,
-           fun() -> cmp_le_tail(WA, WB) end,
-           fun() -> cmp_gt_tail(WA, WB) end,
+           fun() -> apply(id(erlang), id('=<'), [WA, WB]) end,
+           fun() -> apply(id(erlang), id('>'), [WA, WB]) end,
            fun() -> cmp_ge_tail(WA, WB) end,
            fun() -> is_integer(cmp_max_tail(WA, WB)) end,
            fun() -> is_integer(cmp_min_tail(WA, WB)) end,
            fun() -> cmp_term_tail(WA, WB) end,
-           fun() -> maps_get_tail(WB, WM) end,
+           fun() -> apply(id(maps), id(get), [WB, WM]) end,
            fun() -> map_get_tail(WB, WM) end,
            fun() -> maps_find_tail(WB, WM) end,
-           fun() -> maps_is_key_tail(WB, WM) end,
+           fun() -> apply(id(maps), id(is_key), [WB, WM]) end,
            fun() -> is_map_key_tail(WB, WM) end,
            fun() -> map_size(maps_put_tail(WB, 2, WM)) end,
            fun() -> map_size(maps_update_tail(WB, 2, WM)) end,
@@ -400,16 +403,12 @@ cmp_ne_tail(A, B) -> erlang:'/='(A, B).
 cmp_same_tail(A, B) -> erlang:'=:='(A, B).
 cmp_other_tail(A, B) -> erlang:'=/='(A, B).
 cmp_lt_tail(A, B) -> erlang:'<'(A, B).
-cmp_le_tail(A, B) -> erlang:'=<'(A, B).
-cmp_gt_tail(A, B) -> erlang:'>'(A, B).
 cmp_ge_tail(A, B) -> erlang:'>='(A, B).
 cmp_max_tail(A, B) -> erlang:max(A, B).
 cmp_min_tail(A, B) -> erlang:min(A, B).
 cmp_term_tail(A, B) -> erts_internal:cmp_term(A, B).
-maps_get_tail(K, M) -> maps:get(K, M).
 map_get_tail(K, M) -> erlang:map_get(K, M).
 maps_find_tail(K, M) -> maps:find(K, M).
-maps_is_key_tail(K, M) -> maps:is_key(K, M).
 is_map_key_tail(K, M) -> erlang:is_map_key(K, M).
 maps_put_tail(K, V, M) -> maps:put(K, V, M).
 maps_update_tail(K, V, M) -> maps:update(K, V, M).

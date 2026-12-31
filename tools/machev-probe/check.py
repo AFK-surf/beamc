@@ -2538,6 +2538,21 @@ def main():
                 fun_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)),
                           atoms, fun_ids, exc_err, funtab, exports)
                 repr_note(e, fr_allows if fr is not None else None, stats, fails, reprk)
+            if e["callee"] == "rt.ApplyMfa" and named22 and admitted.get(mfa22):
+                # erlc always rewrites static calls to erlang:=</2, erlang:>/2, maps:get/2 and
+                # maps:is_key/2, so sfrows invokes them via apply(M, F, Args) (rt.ApplyMfa); count
+                # a mid-call yield on its builtin return path the same way as RESULT_ROWS below.
+                r0, r1 = e["pre"].get("rt"), e["post"].get("rt")
+                fo = e["post"].get("fun_out") or {}
+                is_builtin_ret = fo.get("rax") == 0 or (fo.get("rax_sym") or "").startswith("beamc_xret")
+                if (is_builtin_ret and r0 and r1 and "context_switches" in r0 and "context_switches" in r1
+                        and e["pre"].get("fetches") is not None and e["post"].get("fetches") is not None):
+                    n = r1["context_switches"] - r0["context_switches"]
+                    d = e["post"]["fetches"] - e["pre"]["fetches"]
+                    if n:
+                        seen = yielded.setdefault(mfa22, [0, 0])
+                        seen[0] += 1
+                        seen[1] += d > 0
             if e["callee"] in ("rt.BsStartMatch", "rt.BsMatch"):
                 bsmatch.check_thunk(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
                 continue
