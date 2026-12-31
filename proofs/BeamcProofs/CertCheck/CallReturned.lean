@@ -734,6 +734,9 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
         (BeamcProofs.CertCheck.Walk.grow_trans g0 (BeamcProofs.CertCheck.Walk.grow_trans gy g1)) no2
     have r0 := BeamcProofs.CertCheck.ResVal.resVal_run R0 gcG hw (.inl (BeamcProofs.RouteB.Checker.Walk.iter_running hi))
       (BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := startP env rd lits bf br tr al) rfl hpr no4)
+    intro e he
+    rw [BeamcProofs.CertCheck.ResVal.tgtEvent_barRes hte] at he
+    exact (r0.mono (gy.1.trans g1.1)) e he
   have hbar0_eq : bar0 = { step, op, imm, args, results := res, epoch := st.epoch } := by
     rw [hbars] at hbar0
     exact Option.some.inj (hbar0.symm.trans List.getElem?_concat_length)
@@ -741,14 +744,20 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
   have no1 : ar1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gF no2
   have ht_copy := ht
   unfold TgtAt at ht
-  obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr_t, al_t, bar_cont, -, -, hpr, -, hsm, -, -, hw⟩ := ht
+  obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr_t, al_t, bar_cont, hsr', hal', hpr, htr', hsm, hbf', hbc', hw⟩ := ht
   have ht := ht_copy
   have hbr_eq : psT.bar_res = br := by
     have := BeamcProofs.CertCheck.ResVal.walkRun_barRes hw
     simpa [startP] using this
   have hbr_eq' : ps'.bar_res = psT.bar_res := BeamcProofs.CertCheck.ResVal.tgtEvent_barRes hte
-  have no4 : ar4.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows
-    (walkRun_grow R0 gcG (barGrows gcG) ((hw.iter hi).event hte) (.inl rfl)) no2
+  have gy := BeamcProofs.RouteB.Checker.WalkStateAt.iter_grow hi
+    (BeamcProofs.RouteB.Checker.WalkStateAt.good_of_event hte)
+  have g4y := walkRun_grow R0 gcG (barGrows gcG) hw (.inl (BeamcProofs.RouteB.Checker.Walk.iter_running hi))
+  have gEv := BeamcProofs.CertCheck.CutWalk.tgt_event_grow (barGrows gcG) hte
+  have no4 : ar4.overflow = false := by
+    cases h0 : ar4.overflow
+    · rfl
+    · exfalso; have := gEv.2 (gy.2 (g4y.2 h0)); simp [no2] at this
   have resV_ar : ResVal psT ar := BeamcProofs.CertCheck.ResVal.resVal_run R0 gcG (hw.iter hi)
     (.inr fun _ h => by cases h)
     (BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := startP env rd lits bf br tr_t al_t) rfl hpr no4)
@@ -1094,14 +1103,23 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
                 ok (some (b0, k0, false)) := by rw [ho_sr, e_sr]
             have hbw_eq : b0.val = b' := eb0.trans hbw
             have hpwS : psS0.bars.val.Pairwise (fun a b => a.step.val < b.step.val) := by
-              obtain ⟨_, _, arET, stET, curET, stpET, eET, psET, runT, hlogT, -, -, -⟩ :=
-                tgt_rest R0 ht_copy hy hs
-              obtain ⟨nET, wET⟩ := BeamcProofs.CertCheck.CutWalk.walkRun_append_mstep runT hw
+              have hs_copy := hs
+              obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, psET, _, _, _, _, _, _, _, _, _, _, _, _, bar_contS, hsrS, halS, hprS, htrS, hsmS, hbcS, hbfS, hloopS, -, -, -, -, -, -, hpsS0_eq⟩ := hs_copy
+              obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := BeamcProofs.CertCheck.CutWalk.startRun_det hsrS hsr'
+              obtain rfl := AliveRun.det hal' halS
+              rw [hpr] at hprS
+              simp only [Result.ok.injEq, Prod.mk.injEq, Option.some.injEq] at hprS
+              obtain ⟨rfl, rfl⟩ := hprS
+              rw [htr'] at htrS; obtain rfl := Result.ok_injective htrS
+              rw [hsm] at hsmS; obtain rfl := Result.ok_injective hsmS
+              rw [hbf'] at hbfS; obtain rfl := Result.ok_injective hbfS
+              rw [hbc'] at hbcS; obtain rfl := Result.ok_injective hbcS
+              obtain ⟨nET, _, _, -, wET⟩ := BeamcProofs.CertCheck.CutWalk.path_loop1_walk hloopS
               obtain ⟨_, _, crun⟩ := ct
               have cr0 : CurRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
                   { step := 0#u32, choice := 0#u32 } tr := by
                 unfold CurRun; simpa [BeamcProofs.Ssa.deref_val] using crun
-              rw [show psS0.bars = psET.bars from congrArg (·.1) hlogT]
+              rw [show psS0.bars = psET.bars from congrArg (·.bars) hpsS0_eq]
               exact BeamcProofs.CertCheck.CutWalk.bars_pairwise_lt sf wET rfl cr0 rfl
             have huniq := step_pairs_uniq (step := step) hA hs hpc hpx hne hpwS
             have hbr := BeamcProofs.CertCheck.ResVal.walkRun_barRes hw

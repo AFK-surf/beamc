@@ -204,7 +204,7 @@ theorem postBar_of_inv {X : CutCtx World} {entryCsr' : Nat → BitVec 64} {pin :
   let keep : Std.U32 → Prop := fun ov =>
     ¬ BeamcProofs.SsaSym.Ext.RawId X.f ov →
     σp.frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry ov) = Es.val ov.val
-  letI : DecidablePred keep := Classical.decPred keep
+  let : DecidablePred keep := Classical.decPred keep
   let ev : Std.U32 → Option FullVal :=
     fun ov => if ov ≠ ssa_sym.sym.NONE ∧ keep ov then Es.val ov.val else none
   let ps : PrefixSound X.f ev :=
@@ -212,10 +212,10 @@ theorem postBar_of_inv {X : CutCtx World} {entryCsr' : Nat → BitVec 64} {pin :
   have hat0 : ps.At b.val k.val [] :=
     ⟨σp, sb, hblk, hkle, hmod, hpcσ, hsafe,
       fun v ov hr _ hk hnr => by
-        simp only [BeamcProofs.CertCheck.StartInv.smResolve, List.reverse_nil, List.find?_nil] at hr
+        simp only [smResolve, List.reverse_nil, List.find?_nil] at hr
         subst hr; exact hk hnr,
       fun v ov hr _ => by
-        simp only [BeamcProofs.CertCheck.StartInv.smResolve, List.reverse_nil, List.find?_nil] at hr
+        simp only [smResolve, List.reverse_nil, List.find?_nil] at hr
         subst hr; exact Iff.rfl⟩
   obtain ⟨ht_s, hz_s⟩ := src_must_facts_at_sound ps hat0 hs
   refine ⟨ev, ht_s, hz_s, fun vn npin hsp w ov v hw hnode hne_ov hnr hvn => ?_⟩
@@ -225,7 +225,10 @@ theorem postBar_of_inv {X : CutCtx World} {entryCsr' : Nat → BitVec 64} {pin :
     BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre hnode
   have hes : Es.val ov.val = some v := by
     rcases hden with hd | hdead
-    · simpa [BeamcProofs.SsaSym.Ext.absArena, BeamcProofs.SsaSym.denote, hnodeS] using hd
+    · rw [BeamcProofs.SsaSym.denote] at hd
+      simp only [BeamcProofs.SsaSym.Ext.absArena, List.getElem?_map, hnodeS, Option.map_some,
+        BeamcProofs.SsaSym.Ext.absNode] at hd
+      exact hd
     · cases hdead.1
   have hkeep : keep ov := hregs w ov hw hnode hne_ov hnr
   simp [ev, hne_ov, hkeep, hes]
