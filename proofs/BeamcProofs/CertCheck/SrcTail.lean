@@ -294,7 +294,7 @@ theorem tail_fresh (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : Std.Us
     refine ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? (g1.1.trans (pre2.trans (preZ.trans n01))) h1', ?_⟩
     rintro ⟨e, he, -, v, hv, hvr⟩
     unfold TgtAt at ht
-    obtain ⟨_, _, _, w1, ar3, st0', _, env, rd, ar4, br, bf, trs, al, -, -, hpr, -, -, -, hw⟩ := ht
+    obtain ⟨_, _, _, w1, ar3, st0', stM', env, rd, ar4, br, bf, trs, al, bar_cont', -, -, hpr, -, hsm, -, -, hw⟩ := ht
     have hbr := BeamcProofs.CertCheck.ResVal.walkRun_barRes hw
     have g4 : ar4.nodes.val <+: y.1.nodes.val := (walkRun_grow R gcG (barGrows gcG) hw (.inl hy)).1
     have g42 := walkRun_grow R gcG (barGrows gcG) ((hw.iter hi).event hte) (.inl rfl)
