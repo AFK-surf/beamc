@@ -1,6 +1,7 @@
 %% cutrt.sh's program for the builtins that give up the processor part-way through a key or a comparison, under --cut-switch: the
 %% comparisons, max/2, min/2 and erts_internal:cmp_term/2 of two equal integers of 1,000,000 bits (the probe reads no larger one), and what
-%% maps have of one of them that is the key of the only entry, each called 64 times, as cutint.erl. A wrong answer matches no clause (Raise).
+%% maps have of one of them that is the key of the only entry, each called 64 times, as cutint.erl; and
+%% erlang:display/1, which alone goes through more than a turn has: twice. A wrong answer matches no clause (Raise).
 -module(cutwide).
 -export([main/0]).
 -compile(no_type_opt).
@@ -29,7 +30,8 @@ run(is_map_key, M, B) -> x64(is_map_key, M, B), run(put, M, B);
 run(put, M, B) -> x64(put, M, B), run(update, M, B);
 run(update, M, B) -> x64(update, M, B), run(take, M, B);
 run(take, M, B) -> x64(take, M, B), run(remove, M, B);
-run(remove, M, B) -> x64(remove, M, B), erlang:halt(0, []).
+run(remove, M, B) -> x64(remove, M, B), run(display, M, B);
+run(display, M, B) -> x2(display, M, B), erlang:halt(0, []).
 do(eq, A, B) -> do_eq(A, B);
 do(ne, A, B) -> do_ne(A, B);
 do(same, A, B) -> do_same(A, B);
@@ -49,7 +51,8 @@ do(is_map_key, M, B) -> do_is_map_key(M, B);
 do(put, M, B) -> do_put(M, B);
 do(update, M, B) -> do_update(M, B);
 do(take, M, B) -> do_take(M, B);
-do(remove, M, B) -> do_remove(M, B).
+do(remove, M, B) -> do_remove(M, B);
+do(display, _, B) -> do_display(B).
 do_eq(A, B) -> R = A == B, yes(R).
 do_ne(A, B) -> R = A /= B, no(R).
 do_same(A, B) -> R = A =:= B, yes(R).
@@ -70,6 +73,7 @@ do_put(M, B) -> R = maps:put(B, 2, M), some(R).
 do_update(M, B) -> R = maps:update(B, 2, M), some(R).
 do_take(M, B) -> R = maps:take(B, M), taken(R).
 do_remove(M, B) -> R = maps:remove(B, M), none(R).
+do_display(B) -> R = erlang:display(B), yes(R).
 yes(true) -> ok.
 no(false) -> ok.
 zero(0) -> ok.
