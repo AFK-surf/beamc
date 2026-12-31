@@ -628,7 +628,8 @@ theorem raise_followed :
       intro j l' ha hj hlb
       have ha' : 28 ≤ j := by have : (27#usize : Usize).val = 27 := rfl; omega
       have hj' : j < 31 := hj
-      interval_cases j <;> simp [fMach, fOps] at hlb
+      rw [show fMach.ops.val = fOps from alloc.vec.Vec.from_val _ _] at hlb
+      interval_cases j <;> simp [fOps] at hlb
     have h2lt : 2 < labels.val.length := by
       rw [htab.1, UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; decide
     have hlab2 : labels.val[2]? = some 27#usize := by
