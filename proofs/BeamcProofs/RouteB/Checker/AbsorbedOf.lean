@@ -257,24 +257,20 @@ theorem not_produced_of_fold {g : Nat} (T : TableOf P g) {s : MachEv.State World
       · have hres_c : mach_verify.segprod.resolver_handler_call_at c.pB (P.W s.func).mf
             ca.pB.resolver_pos = ok true :=
           resolver_handler_call_at_congr ⟨rr.ri.symm, rr.labelPos.symm, rr.isCut.symm, rr.frame.symm⟩ hres'
-        have hrop : ∃ k, (P.W s.func).mf.ops.val[ca.pB.resolver_pos.val]? = some (.CallRt .ApplyMfa k) := by
-          obtain ⟨rop, hro, hget⟩ := ok'.res (by
+        have hrop : ∃ rop, ResCall rop ∧
+            (P.W s.func).mf.ops.val[ca.pB.resolver_pos.val]? = some rop :=
+          ok'.res (by
             intro hno
-            have := congrArg UScalar.val hno
+            have h1 := congrArg UScalar.val hno
+            unfold mach_verify.segprod.NOPOS at h1
             have hlt := (List.getElem?_eq_some_iff.mp ho2).1
-            have := (P.W s.func).mf.ops.property
-            unfold mach_verify.segprod.NOPOS at this
-            simp [core.num.Usize.MAX, UScalar.max_USize_eq] at this
+            have hmax := (P.W s.func).mf.ops.property
+            simp [core.num.Usize.MAX, UScalar.max_USize_eq] at h1 hmax
             omega)
-          rcases hro with ⟨f, k, hf, rfl⟩ | ⟨k, rfl⟩ | ⟨k, rfl⟩
-          · -- `CallFunc` has no `resolver_handler_call_at` branch
-            exact ⟨k, by cases hget⟩
-          · exact ⟨k, hget⟩
-          · exact ⟨k, by cases hget⟩
-        obtain ⟨k, hrop⟩ := hrop
+        obtain ⟨rop, hro, hrop⟩ := hrop
         have hcrp : c.pB.resolver_pos.val = ca.pB.resolver_pos.val :=
-          (I.ok _ _ hC).hr.2 l ca.pB.resolver_pos ca.pB.ri.cret 0#i32 k
-            (by rw [hpos']; exact hat) (by omega) ho1 hrop hres_c
+          (I.ok _ _ hC).hr.2 l ca.pB.resolver_pos ca.pB.ri.cret 0#i32 rop
+            (by rw [hpos']; exact hat) (by omega) ho1 hro hrop hres_c
         have hr_eq : c.pB.resolver_pos = ca.pB.resolver_pos := UScalar.eq_of_val_eq hcrp
         have hnh_c : 2 ≤ ca.pos.val ∧ c.pB.resolver_pos.val = ca.pos.val - 2 ∧
             mach_verify.segprod.resolver_handler_call_at c.pB (P.W s.func).mf c.pB.resolver_pos = ok true :=

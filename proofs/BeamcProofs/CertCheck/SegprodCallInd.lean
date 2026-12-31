@@ -1148,16 +1148,16 @@ def CallIndAt (mf : BeamcCore.Mach.mach.PhysMachFunction) (pos : Nat)
     mf.ops.val[q]? = some (.CallInd r n) → mf.ops.val[q + 1]? = some (.CmpRI a v) →
     p.last_callind.val = q)
 
-/-- **`resolver_pos` is `q` inside a `CallRt .ApplyMfa` `resolver_handler_call_at` window
+/-- **`resolver_pos` is `q` inside a `ResCall` `resolver_handler_call_at` window
 (`q + 1` or `q + 2`).** -/
 def HandlerResAt (mf : BeamcCore.Mach.mach.PhysMachFunction) (pos : Nat)
     (p : mach_verify.segprod.Prod) : Prop :=
-  (∀ a v (q : Usize) k, mf.ops.val[pos]? = some (.CmpRI a v) → pos = q.val + 1 →
-    mf.ops.val[q.val]? = some (.CallRt .ApplyMfa k) →
+  (∀ a v (q : Usize) op, mf.ops.val[pos]? = some (.CmpRI a v) → pos = q.val + 1 →
+    ResCall op → mf.ops.val[q.val]? = some op →
     mach_verify.segprod.resolver_handler_call_at p mf q = ok true → p.resolver_pos.val = q.val) ∧
-  (∀ l (q : Usize) a v k, mf.ops.val[pos]? = some (.Jcc .Eq l) → pos = q.val + 2 →
+  (∀ l (q : Usize) a v op, mf.ops.val[pos]? = some (.Jcc .Eq l) → pos = q.val + 2 →
     mf.ops.val[q.val + 1]? = some (.CmpRI a v) →
-    mf.ops.val[q.val]? = some (.CallRt .ApplyMfa k) →
+    ResCall op → mf.ops.val[q.val]? = some op →
     mach_verify.segprod.resolver_handler_call_at p mf q = ok true → p.resolver_pos.val = q.val)
 
 /-- **`resolver_pos` is `NOPOS` or a resolver's call.** -/
@@ -1220,12 +1220,12 @@ theorem free_zero : Free mf 0 :=
   fun _ => ⟨⟨fun a v q r n _ h1 _ => by omega, fun cc l q r n a v _ h1 _ _ => by omega⟩,
     ⟨fun a v q k _ h1 _ _ => by omega, fun l q a v k _ h1 _ _ _ => by omega⟩⟩
 
-/-- After an op that is neither a `CallInd`, a `CmpRI`, nor a `CallRt .ApplyMfa`. -/
+/-- After an op that is neither a `CallInd`, a `CmpRI`, nor a `ResCall`. -/
 theorem free_succ {pos : Nat} {op : beamc_core.mach.MachOp} (h : mf.ops.val[pos]? = some op)
     (h1 : ∀ r n, op ≠ .CallInd r n) (h2 : ∀ a v, op ≠ .CmpRI a v)
-    (h3 : ∀ k, op ≠ .CallRt .ApplyMfa k := by intro _ hc; rw [← hc] at *; cases hc) : Free mf (pos + 1) := by
+    (h3 : ¬ ResCall op) : Free mf (pos + 1) := by
   refine fun _ => ⟨⟨fun a v q r n _ hq hc => ?_, fun cc l q r n a v _ hq _ hc => ?_⟩,
-    ⟨fun a v q k _ hq ha _ => ?_, fun l q a v k _ hq hm _ _ => ?_⟩⟩
+    ⟨fun a v q rop _ hq hro ha _ => ?_, fun l q a v rop _ hq hm hro ha _ => ?_⟩⟩
   · have hq' : q = pos := by omega
     subst hq'
     rw [h] at hc
@@ -1235,7 +1235,7 @@ theorem free_succ {pos : Nat} {op : beamc_core.mach.MachOp} (h : mf.ops.val[pos]
     exact absurd (Option.some.inj hc) (h2 a v)
   · have hq' : q.val = pos := by omega
     rw [hq', h] at ha
-    exact absurd (Option.some.inj ha) (h3 k)
+    exact absurd (Option.some.inj ha ▸ hro) h3
   · have hq' : q.val + 1 = pos := by omega
     rw [hq', h] at hm
     exact absurd (Option.some.inj hm) (h2 a v)
@@ -1433,27 +1433,103 @@ theorem one_op_jcc_handler {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mac
     obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := e
     exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, i1, hi1, rfl⟩
 
+/-- `apply_tail` returning `Ok o` always returns `o = .Done`. -/
+theorem apply_tail_done {p p' : mach_verify.segprod.Prod} {ar ar' : XA} {pos : Usize} {s : I64}
+    {first prev first' prev' : U32} {op : U32} {lead : Usize} {o : mach_verify.segprod.Op}
+    (h : mach_verify.segprod.apply_tail p mf ar pos s first prev op lead = ok (.Ok o, p', ar', first', prev')) :
+    o = .Done := by
+  unfold mach_verify.segprod.apply_tail at h
+  repeat (first
+    | exact Result.Ok.inj (ok_fst h)
+    | (have hc := ok_fst h; cases hc)
+    | (obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h)
+    | (split at h)
+    | (dsimp only at h))
+
+/-- A `CallRt .ApplyFun` returning `Ok o` with `o ≠ .Done` sets `resolver_pos := pos`. -/
+theorem one_op_applyFun_rp {p p' : mach_verify.segprod.Prod} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {o : mach_verify.segprod.Op} {k : U32}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt .ApplyFun k) pos sp start onPath first prev sub =
+      ok (.Ok o, p', ar', sp', onPath', first', prev', sub'))
+    (hne : o ≠ .Done) : p'.resolver_pos = pos := by
+  rcases (one_op_applyFun h).1 with ⟨-, ht⟩ | ⟨-, hac, -⟩
+  · exact absurd (apply_tail_done ht) hne
+  · exact apply_call_rp hac
+
+set_option maxHeartbeats 3000000 in
+/-- A `CallFunc` with `THUNK_APPLY_MFA_PACKED` returning `Ok o` sets `resolver_pos := pos`. -/
+theorem one_op_callFunc_packed_rp {p p' : mach_verify.segprod.Prod} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {o : mach_verify.segprod.Op} {func k : U32}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallFunc func k) pos sp start onPath first prev sub =
+      ok (.Ok o, p', ar', sp', onPath', first', prev', sub'))
+    (hf : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok func) : p'.resolver_pos = pos := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  obtain ⟨ib, hib, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hne_bif : ¬ (func = ib) := by
+    intro heq; subst heq
+    rw [hib] at hf
+    unfold mach_verify.segprod.THUNK_CALL_BIF_DIRECT at hib
+    unfold mach_verify.segprod.THUNK_APPLY_MFA_PACKED at hf
+    exact absurd (Result.ok_injective hf) (by
+      have := Result.ok_injective hib; subst this; decide)
+  rw [ite_eq_right hne_bif] at h
+  obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+  rw [hf] at hi1
+  have ei1 := Result.ok_injective hi1
+  subst ei1
+  rw [ite_eq_left rfl] at h
+  have hkeep : ∀ {q q' : mach_verify.segprod.Prod}, Kr False pos q q' → q.resolver_pos = pos → q'.resolver_pos = pos :=
+    fun hk hq => (hk.rp.resolve_right fun x => x.1).trans hq
+  -- After `const_before` returns `some k`, every branch starts with `resolver_pos := pos` and preserves it.
+  obtain ⟨i2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨oc, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases oc with
+  | none => cases ok_fst h
+  | some val =>
+    dsimp only at h
+    obtain ⟨i3, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨m, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨i4, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨i5, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨f, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨i6, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨i7, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨n, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hres : Kr False pos { p with resolved := some (m, f, n), resolver_pos := pos } p' := by
+      kr_auto
+    exact hres.rp.resolve_right fun x => x.1
+
 /-- **A call keeps `HandlerResAt` to the next op.** -/
 theorem Call.hr_succ (c : Call mf sigs atoms) (hri : HandlerResAt mf c.pos.val c.pB)
-    {o : mach_verify.segprod.Op} (hr : c.r = .Ok o) : HandlerResAt mf (c.pos.val + 1) c.pA := by
+    {o : mach_verify.segprod.Op} (hr : c.r = .Ok o) (hne : o ≠ .Done) :
+    HandlerResAt mf (c.pos.val + 1) c.pA := by
   have hat := c.atOp
   have hrest : Rest c.pB c.pA := (one_op_ext c.eq).rest
-  refine ⟨fun a v q k _ hq ha hrh => ?_, fun l q a v k _ hq hm ha hrh => ?_⟩
+  refine ⟨fun a v q rop _ hq hro ha hrh => ?_, fun l q a v rop _ hq hm hro ha hrh => ?_⟩
   · have hq' : q = c.pos := UScalar.eq_of_val_eq (by omega)
     subst hq'
     rw [hat] at ha
     have hop := Option.some.inj ha
     have e := c.eq
     rw [hr, hop] at e
-    exact congrArg UScalar.val (one_op_applyMfa_handler_rp e
-      (resolver_handler_call_at_congr hrest hrh))
+    rcases hro with ⟨f, k, hf, rfl⟩ | ⟨k, rfl⟩ | ⟨k, rfl⟩
+    · exact congrArg UScalar.val (one_op_callFunc_packed_rp e hf)
+    · exact congrArg UScalar.val (one_op_applyMfa_handler_rp e
+        (resolver_handler_call_at_congr hrest hrh))
+    · exact congrArg UScalar.val (one_op_applyFun_rp e hne)
   · have hp : c.pos.val = q.val + 1 := by omega
     have hop : c.op = .CmpRI a v := by
       have h' := hat
       rw [hp, hm] at h'
       exact (Option.some.inj h').symm
     have hrhB := resolver_handler_call_at_congr hrest hrh
-    have h1 := hri.1 a v q k (by rw [hat, hop]) hp ha hrhB
+    have h1 := hri.1 a v q rop (by rw [hat, hop]) hp hro ha hrhB
     have kr := (one_op_kr c.eq fun r n e => by (rw [hop] at e; cases e)).rp
     rcases kr with erp | ⟨ho, -⟩
     · rw [erp]; exact h1
@@ -1463,7 +1539,7 @@ theorem Call.hr_succ (c : Call mf sigs atoms) (hri : HandlerResAt mf c.pos.val c
 theorem Call.hr_goto (c : Call mf sigs atoms) (hri : HandlerResAt mf c.pos.val c.pB) (lab : LabOk mf c.pB)
     {q : Usize} (hr : c.r = .Ok (.Goto q)) : HandlerResAt mf q.val c.pA := by
   rcases c.goto_next hr with e | ⟨l, e⟩
-  · rw [e]; exact c.hr_succ hri hr
+  · rw [e]; exact c.hr_succ hri hr (by intro h; cases h)
   · rw [e]; exact (free_labelAt lab l _).2
 
 /-- **A call keeps `CallIndAt` to the next op.** -/

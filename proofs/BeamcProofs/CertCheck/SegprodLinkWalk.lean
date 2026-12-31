@@ -1871,7 +1871,8 @@ theorem TaskInv.free {steps : List SymStep} {ar : XA} {C : Nat → Option (Call 
     rw [← e1]
     split
     · exact free_labelAt hl l
-    · exact free_succ hat (fun _ _ h => by cases h) (fun _ _ h => by cases h) (fun _ h => by cases h)
+    · exact free_succ hat (fun _ _ h => by cases h) (fun _ _ h => by cases h)
+        (by rintro (⟨_, _, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩) <;> cases h)
   · cases e
 
 set_option maxHeartbeats 2000000 in
@@ -1917,8 +1918,8 @@ theorem walk_body_ci {start : Usize}
         c.ci_succ (hci hg) hr
       have gto : ∀ q, r = .Ok (.Goto q) → CallIndAt mf q.val p1 := fun q hr =>
         c.ci_goto (hci hg) lab hr
-      have hnxt : ∀ o, r = .Ok o → HandlerResAt mf (pos.val + 1) p1 := fun o hr =>
-        c.hr_succ (hhr hg) hr
+      have hnxt : ∀ o, r = .Ok o → o ≠ .Done → HandlerResAt mf (pos.val + 1) p1 := fun o hr hne =>
+        c.hr_succ (hhr hg) hr hne
       have hgto : ∀ q, r = .Ok (.Goto q) → HandlerResAt mf q.val p1 := fun q hr =>
         c.hr_goto (hhr hg) lab hr
       clear c
@@ -1963,7 +1964,7 @@ theorem walk_body_ci {start : Usize}
               exact (nxt _ rfl).congr k3.ci
             · dsimp only
               rw [usize_succ hpos1]
-              exact (hnxt _ rfl).congr r3 k3.res
+              exact (hnxt _ rfl (by intro h; cases h)).congr r3 k3.res
         | Goto q =>
           simp only at h3
           have e := Result.ok_injective h3
