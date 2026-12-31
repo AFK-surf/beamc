@@ -256,10 +256,17 @@ theorem raisedOff (X : CutCtx World) : RaisedOff X := by
         obtain ⟨_, -, hb1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
         obtain ⟨_, -, hb2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1
         obtain ⟨_, -, hb3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb2
-        have := Option.some.inj (Result.ok_injective hb3)
-        rw [← this] at hk1
-        simp only [certcheck_mach.path_check.B_PRIM] at hk1
-        exact absurd hk1 (by decide)
+        obtain ⟨_, -, hb4⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb3
+        split at hb4
+        · obtain ⟨_, -, hb5⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb4
+          have := Option.some.inj (Result.ok_injective hb5)
+          rw [← this] at hk1
+          simp only [certcheck_mach.path_check.B_PRIM] at hk1
+          exact absurd hk1 (by decide)
+        · have := Option.some.inj (Result.ok_injective hb4)
+          rw [← this] at hk1
+          simp only [certcheck_mach.path_check.B_PRIM] at hk1
+          exact absurd hk1 (by decide)
       · exact absurd (Result.ok_injective his) (by decide)
     · exact notPrim ds pa t' hpr
   obtain ⟨nb1, held⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_next_bar hp

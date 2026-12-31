@@ -304,9 +304,11 @@ theorem apply_handler_call_new_end {p p' : mach_verify.segprod.Prod} {mf : Beamc
     {r : core.result.Result mach_verify.segprod.Op U16}
     (h : mach_verify.segprod.apply_handler_call p mf ar pos s op lead = ok (r, p', ar')) :
     New NotEnd p p' := by
-  have hs : p'.steps = p.steps := by
-    rcases apply_handler_call_cases h with ⟨-, rfl⟩ | ⟨_, _, _, _, -, rfl⟩ <;> rfl
-  refine ⟨by rw [hs], fun i hi => absurd hi (by rw [hs]; omega)⟩
+  rcases apply_handler_call_cases h with ⟨-, rfl⟩ | ⟨_, _, _, _, -, rfl⟩
+  · exact .refl p
+  · refine ⟨⟨Mono.refl _, ⟨rfl, rfl, rfl, rfl⟩, .same rfl⟩, fun j b hj hb => ?_⟩
+    have := (List.getElem?_eq_some_iff.mp hb).1
+    omega
 
 set_option maxHeartbeats 3000000 in
 theorem opFrom_CallRt {x0} {x1} : OpFrom (.CallRt x0 x1) := by
