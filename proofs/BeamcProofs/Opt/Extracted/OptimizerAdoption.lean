@@ -23,13 +23,13 @@ theorem FinishAdoption.finish_eq {input : opt.OptRun} {plan : witness.ProgramWit
     (adoption : FinishAdoption input plan) (original : ssa.SsaProgram) :
     opt.opt_finish input original plan = ok (adoption.candidate.p, adoption.candidate.st) := by
   obtain ⟨rows, candidate, active, cleanup, flags, nonempty, ready, validated⟩ := adoption
-  rcases rows with ⟨atoms, functions, exports, literals, onLoad, records, facts, stats, origin,
-    inputBad, keys, specs, noSpec, fellBack, empty⟩
+  rcases rows with ⟨atoms, functions, exports, literals, onLoad, records, facts, stats,
+    keys, specs, noSpec, fellBack, empty⟩
   simp only [opt.opt_finish, active, cleanup, bind_ok, Bool.false_eq_true, ite_false]
   change Std.bind
     (opt.opt_finish_flags
       (Pipeline.finishLoopRun (atoms, functions, exports, literals, onLoad, records,
-        facts, stats, origin, inputBad, keys, specs, noSpec, fellBack, empty)) plan)
+        facts, stats, keys, specs, noSpec, fellBack, empty)) plan)
     (fun finalRun => Std.bind (opt.opt_verify_final finalRun)
       (opt.opt_result finalRun original)) = _
   rw [flags, bind_ok, validated, bind_ok]

@@ -50,14 +50,16 @@ private theorem verify_block_id {f : ssa.SsaFunction} {index : Usize} {counts re
   obtain ⟨inside, row⟩ := vidx_ok _ _ _ indexed
   simp only [lift, bind_ok] at rest
   split at rest
-  · exfalso
-    exact reject_ne_success (fun err => (core.result.Result.Err err, counts))
-      (fun _ equal => by cases congrArg Prod.fst equal) rest
   · rename_i same
-    have id : block.id.val = index.val := by simpa using same
+    have id : block.id.val = index.val := by
+      have h := congrArg UScalar.val same
+      simpa [cast_usize] using h
     intro candidate found
     rw [List.getElem?_eq_getElem inside, ← row] at found
     exact Option.some.inj found ▸ id
+  · exfalso
+    exact reject_ne_success (fun err => (core.result.Result.Err err, counts))
+      (fun _ equal => by cases congrArg Prod.fst equal) rest
 
 
 /-- Every block visited by the extracted structural verifier has its index
@@ -66,69 +68,70 @@ theorem function_block_ids {f : ssa.SsaFunction}
     (accepted : lower_rt.verify_function_shape f = ok (.Ok ())) :
     ∀ (i : Nat) (block : ssa.SsaBlock), f.blocks.val[i]? = some block → block.id.val = i := by
   unfold lower_rt.verify_function_shape at accepted
-  obtain ⟨empty, _, body⟩ := (bind_eq_ok _ _ _).mp accepted
+  obtain ⟨i, _, body⟩ := (bind_eq_ok _ _ _).mp accepted
   split at body
+  · obtain ⟨initial, _, loops⟩ := (bind_eq_ok _ _ _).mp body
+    let I (cursor : Nat) :=
+      ∀ i < cursor, ∀ block, f.blocks.val[i]? = some block → block.id.val = i
+    unfold lower_rt.verify_function_shape_loop0 at loops
+    refine loop_partial _ (fun (_, i) => I i.val)
+      (fun out => out = .Ok () → ∀ (i : Nat) (block : ssa.SsaBlock), f.blocks.val[i]? = some block → block.id.val = i)
+      ?_ _ ?_ _ loops rfl
+    · rintro ⟨counts, cursor⟩ scanned
+      constructor
+      · intro out finished result
+        simp only [lower_rt.verify_function_shape_loop0.body] at finished
+        split at finished
+        · simp only [alloc.vec.Vec.deref_mut, lift, bind_ok] at finished
+          obtain ⟨⟨verdict, _⟩, _, returned⟩ := (bind_eq_ok _ _ _).mp finished
+          cases verdict with
+          | Ok value =>
+            simp [core.result.Result.Insts.CoreOpsTry.branch, bind_eq_ok] at returned
+          | Err err =>
+            cases result
+            simp [core.result.Result.Insts.CoreOpsTry.branch,
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at returned
+        · rename_i complete
+          intro i block row
+          have found := Sim.getSome_lt row
+          change ¬ cursor.val < f.blocks.val.length at complete
+          exact scanned i (by omega) block row
+      · rintro ⟨nextCounts, next⟩ stepped
+        simp only [lower_rt.verify_function_shape_loop0.body] at stepped
+        split at stepped
+        · simp only [alloc.vec.Vec.deref_mut, lift, bind_ok] at stepped
+          obtain ⟨⟨verdict, stored⟩, checkedBlock, returned⟩ := (bind_eq_ok _ _ _).mp stepped
+          cases verdict with
+          | Ok value =>
+            cases value
+            dsimp only at returned
+            simp [core.result.Result.Insts.CoreOpsTry.branch] at returned
+            obtain ⟨i, increment, doneStep⟩ := (bind_eq_ok _ _ _).mp returned
+            have position := congrArg Prod.snd (ControlFlow.cont.inj (Result.ok_injective doneStep))
+            change i = next at position
+            subst i
+            have nextIndex := add1_ok _ _ increment
+            intro j earlier block row
+            by_cases old : j < cursor.val
+            · exact scanned j old block row
+            · have here : j = cursor.val := by omega
+              subst j
+              exact verify_block_id checkedBlock block row
+          | Err err =>
+            simp [core.result.Result.Insts.CoreOpsTry.branch,
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at returned
+        · obtain ⟨_, _, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+          split at stepped
+          · simp [bind_eq_ok] at stepped
+          · obtain ⟨_, _, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+            split at stepped <;> simp [bind_eq_ok] at stepped
+    · intro i below
+      change i < 0 at below
+      omega
   · exact (reject_ne_success (fun err => core.result.Result.Err err)
       (fun _ impossible => by cases impossible) body).elim
-  · obtain ⟨first, _, checked⟩ := (bind_eq_ok _ _ _).mp body
-    dsimp only at checked
-    split at checked
-    · exact (reject_ne_success (fun err => core.result.Result.Err err)
-        (fun _ impossible => by cases impossible) checked).elim
-    · obtain ⟨initial, _, loops⟩ := (bind_eq_ok _ _ _).mp checked
-      let I (cursor : Nat) :=
-        ∀ i < cursor, ∀ block, f.blocks.val[i]? = some block → block.id.val = i
-      unfold lower_rt.verify_function_shape_loop0 at loops
-      refine loop_partial _ (fun (_, i) => I i.val)
-        (fun out => out = .Ok () → ∀ (i : Nat) (block : ssa.SsaBlock), f.blocks.val[i]? = some block → block.id.val = i)
-        ?_ _ ?_ _ loops rfl
-      · rintro ⟨counts, cursor⟩ scanned
-        constructor
-        · intro out finished result
-          simp only [lower_rt.verify_function_shape_loop0.body] at finished
-          split at finished
-          · simp only [alloc.vec.Vec.deref_mut, lift, bind_ok] at finished
-            obtain ⟨⟨verdict, _⟩, _, returned⟩ := (bind_eq_ok _ _ _).mp finished
-            cases verdict with
-            | Ok value =>
-              simp [core.result.Result.Insts.CoreOpsTry.branch, bind_eq_ok] at returned
-            | Err err =>
-              cases result
-              simp [core.result.Result.Insts.CoreOpsTry.branch,
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at returned
-          · rename_i complete
-            intro i block row
-            have found := Sim.getSome_lt row
-            change ¬ cursor.val < f.blocks.val.length at complete
-            exact scanned i (by omega) block row
-        · rintro ⟨nextCounts, next⟩ stepped
-          simp only [lower_rt.verify_function_shape_loop0.body] at stepped
-          split at stepped
-          · simp only [alloc.vec.Vec.deref_mut, lift, bind_ok] at stepped
-            obtain ⟨⟨verdict, stored⟩, checkedBlock, returned⟩ := (bind_eq_ok _ _ _).mp stepped
-            cases verdict with
-            | Ok value =>
-              cases value
-              dsimp only at returned
-              simp [core.result.Result.Insts.CoreOpsTry.branch] at returned
-              obtain ⟨i, increment, doneStep⟩ := (bind_eq_ok _ _ _).mp returned
-              have position := congrArg Prod.snd (ControlFlow.cont.inj (Result.ok_injective doneStep))
-              change i = next at position
-              subst i
-              have nextIndex := add1_ok _ _ increment
-              intro j earlier block row
-              by_cases old : j < cursor.val
-              · exact scanned j old block row
-              · have here : j = cursor.val := by omega
-                subst j
-                exact verify_block_id checkedBlock block row
-            | Err err =>
-              simp [core.result.Result.Insts.CoreOpsTry.branch,
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at returned
-          · simp [bind_eq_ok] at stepped
-      · intro i below
-        change i < 0 at below
-        omega
+  · exact (reject_ne_success (fun err => core.result.Result.Err err)
+      (fun _ impossible => by cases impossible) body).elim
 
 /-- An accepted function's block count fits the reduction verifier's
 vertex bound because every block index is stored as a U32 identifier. -/

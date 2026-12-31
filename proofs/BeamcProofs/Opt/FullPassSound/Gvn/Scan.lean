@@ -409,8 +409,8 @@ theorem scanShape_available {f : ssa.SsaFunction} {other : alloc.vec.Vec ssa.Ssa
     (scanned : graph.available { f with blocks := other }
       (.Instr defRow defIndex) useRow useIndex = ok true) :
     graph.available f (.Instr defRow defIndex) useRow useIndex = ok true := by
-  obtain ⟨block, instruction, failure, base, offset, tag, definition, use, useAt, blockAt,
-    instrAt, failureAt, baseAt, offsetAt, tagAt, definitionAt, checked⟩ :=
+  obtain ⟨block, instruction, failure, tag, definition, use, useAt, blockAt,
+    instrAt, failureAt, tagAt, definitionAt, checked⟩ :=
     production_instruction_availability scanned
   obtain ⟨insideBlock, atBlock⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ blockAt
   obtain ⟨insideInstr, atInstr⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ instrAt
@@ -427,7 +427,7 @@ theorem scanShape_available {f : ssa.SsaFunction} {other : alloc.vec.Vec ssa.Ssa
   have secondRead := scan_vector_read (index := UScalar.cast .Usize defIndex)
     (by simpa only [BeamcProofs.Ssa.cast_usize] using point)
   simp only [opt.cfg.SegCfg.available, useAt, firstRead, secondRead,
-    originalSide, failureAt, baseAt, offsetAt, tagAt, lift, bind_ok]
+    originalSide, failureAt, tagAt, lift, bind_ok]
   change (do
     let dseg ← if failure.isSome then tag + 1#u32 else ok tag
     if dseg = use then

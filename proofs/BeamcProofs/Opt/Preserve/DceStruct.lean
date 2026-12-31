@@ -193,7 +193,7 @@ theorem dce_term {f g : ssa.SsaFunction} (sel : Selection f g)
   generalize f.blocks.val[b].term = tf at h hshape edge ran
   generalize g.blocks.val[b].term = tg at hshape argsG ⊢
   have ne : opt.ir.ARM_ELSE ≠ opt.ir.ARM_THEN := by
-    unfold opt.ir.ARM_ELSE opt.ir.ARM_THEN; decide
+    unfold opt.ir.ARM_ELSE opt.ir.ARM_THEN ssa.TERM_ARM_ELSE ssa.TERM_ARM_THEN; decide
   cases tf <;> cases tg <;> (try simp only [termShapeAll, reduceCtorEq] at hshape) <;>
     (try simp only [BeamcProofs.Ssa.TermOK] at h ⊢)
   case Switch.Switch v k cs d da v' k' cs' d' da' =>

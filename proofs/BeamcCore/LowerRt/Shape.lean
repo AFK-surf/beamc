@@ -361,11 +361,8 @@ def lower_rt.verify_block_shape
       f.blocks b
   let i := blk.id
   let i1 ← lift (UScalar.cast .Usize i)
-  if i1 != b
+  if i1 = b
   then
-    let ce ← lower_rt.err (toStr "block id does not match its index")
-    ok (core.result.Result.Err ce, def_count)
-  else
     let s := alloc.vec.Vec.deref blk.params
     let b1 ← lower_rt.check_vals f s
     if b1
@@ -442,76 +439,95 @@ def lower_rt.verify_block_shape
     else
       let ce ← lower_rt.err (toStr "block parameter out of range")
       ok (core.result.Result.Err ce, def_count)
+  else
+    let ce ← lower_rt.err (toStr "block id does not match its index")
+    ok (core.result.Result.Err ce, def_count)
+
+/-- [beamc_core::lower_rt::entry_param_type_ok]:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+def lower_rt.entry_param_type_ok
+  (f : ssa.SsaFunction) (v : ssa.ValId) (want : ssa.ValType) :
+  Result Bool
+  := do
+  let vt ← lower_rt.val_type f v
+  ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt want
+
+/-- [beamc_core::lower_rt::check_entry_header]:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+def lower_rt.check_entry_header (f : ssa.SsaFunction) : Result Std.U8 := do
+  let b ← alloc.vec.Vec.is_empty f.blocks
+  if b
+  then ok ssa.ENTRY_NO_BLOCKS
+  else
+    let sb ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        f.blocks 0#usize
+    let i := alloc.vec.Vec.len sb.params
+    let i1 := alloc.vec.Vec.len f.param_types
+    if i != i1
+    then ok ssa.ENTRY_PARAM_ARITY
+    else ok ssa.ENTRY_OK
+
+/-- [beamc_core::lower_rt::check_entry_param_types]: loop body 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop_body]
+def lower_rt.check_entry_param_types_loop.body
+  (f : ssa.SsaFunction) (res : Std.U8) (k : Std.Usize) :
+  Result (ControlFlow (Std.U8 × Std.Usize) Std.U8)
+  := do
+  let sb ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+      f.blocks 0#usize
+  let i := alloc.vec.Vec.len sb.params
+  if k < i
+  then
+    let res1 ←
+      if res = ssa.ENTRY_OK
+      then
+        do
+        let param ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
+            sb.params k
+        let v ← lift (UScalar.cast .Usize param)
+        let i1 := alloc.vec.Vec.len f.val_types
+        if v >= i1
+        then ok ssa.ENTRY_PARAM_RANGE
+        else
+          let vt ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              ssa.ValType) f.param_types k
+          let b ← lower_rt.entry_param_type_ok f param vt
+          if b
+          then ok res
+          else ok ssa.ENTRY_PARAM_TYPE
+      else ok res
+    let k1 ← k + 1#usize
+    ok (cont (res1, k1))
+  else ok (done res)
+
+/-- [beamc_core::lower_rt::check_entry_param_types]: loop 0:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop]
+def lower_rt.check_entry_param_types_loop
+  (f : ssa.SsaFunction) (res : Std.U8) (k : Std.Usize) : Result Std.U8 := do
+  loop
+    (fun (res1, k1) => lower_rt.check_entry_param_types_loop.body f res1 k1)
+    (res, k)
+
+/-- [beamc_core::lower_rt::check_entry_param_types]:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[reducible]
+def lower_rt.check_entry_param_types
+  (f : ssa.SsaFunction) : Result Std.U8 := do
+  lower_rt.check_entry_param_types_loop f ssa.ENTRY_OK 0#usize
 
 /-- [beamc_core::lower_rt::verify_function_shape]: loop body 1:
     Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.verify_function_shape_loop0_loop0.body
-  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
-  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
-  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
-  (v3 : alloc.vec.Vec ssa.ValType) (p : Std.Usize) (ok1 : Bool) :
+  (def_count : alloc.vec.Vec Std.U8) (v : Std.Usize) (ok1 : Bool) :
   Result (ControlFlow (Std.Usize × Bool) Bool)
-  := do
-  let i3 := alloc.vec.Vec.len v
-  if p < i3
-  then
-    let sb ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
-        v2 0#usize
-    let vi ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
-        sb.params p
-    let vt ←
-      lower_rt.val_type
-        {
-          id := fi,
-          mod_atom := i,
-          fun_atom := i1,
-          arity := i2,
-          conv := cc,
-          param_types := v,
-          ret_types := v1,
-          blocks := v2,
-          val_types := v3
-        } vi
-    let vt1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValType) v
-        p
-    let b ←
-      core.cmp.PartialEq.ne.trait_default
-        ssa.ValType.Insts.CoreCmpPartialEqValType vt vt1
-    let ok2 ← if b
-                then ok false
-                else ok ok1
-    let p1 ← p + 1#usize
-    ok (cont (p1, ok2))
-  else ok (done ok1)
-
-/-- [beamc_core::lower_rt::verify_function_shape]: loop 1:
-    Source: 'crates/beamc-core/src/lower_rt.rs'
-    Visibility: public -/
-@[rust_loop]
-def lower_rt.verify_function_shape_loop0_loop0
-  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
-  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
-  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
-  (v3 : alloc.vec.Vec ssa.ValType) (p : Std.Usize) (ok1 : Bool) :
-  Result Bool
-  := do
-  loop
-    (fun (p1, ok2) => lower_rt.verify_function_shape_loop0_loop0.body fi i i1
-      i2 cc v v1 v2 v3 p1 ok2)
-    (p, ok1)
-
-/-- [beamc_core::lower_rt::verify_function_shape]: loop body 2:
-    Source: 'crates/beamc-core/src/lower_rt.rs'
-    Visibility: public -/
-@[rust_loop_body]
-def lower_rt.verify_function_shape_loop0_loop1.body
-  (def_count : alloc.vec.Vec Std.U8) (ok1 : Bool) (v : Std.Usize) :
-  Result (ControlFlow (Bool × Std.Usize) Bool)
   := do
   let i := alloc.vec.Vec.len def_count
   if v < i
@@ -523,21 +539,21 @@ def lower_rt.verify_function_shape_loop0_loop1.body
                 then ok false
                 else ok ok1
     let v1 ← v + 1#usize
-    ok (cont (ok2, v1))
+    ok (cont (v1, ok2))
   else ok (done ok1)
 
-/-- [beamc_core::lower_rt::verify_function_shape]: loop 2:
+/-- [beamc_core::lower_rt::verify_function_shape]: loop 1:
     Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
-def lower_rt.verify_function_shape_loop0_loop1
-  (def_count : alloc.vec.Vec Std.U8) (ok1 : Bool) (v : Std.Usize) :
+def lower_rt.verify_function_shape_loop0_loop0
+  (def_count : alloc.vec.Vec Std.U8) (v : Std.Usize) (ok1 : Bool) :
   Result Bool
   := do
   loop
-    (fun (ok2, v1) => lower_rt.verify_function_shape_loop0_loop1.body def_count
-      ok2 v1)
-    (ok1, v)
+    (fun (v1, ok2) => lower_rt.verify_function_shape_loop0_loop0.body def_count
+      v1 ok2)
+    (v, ok1)
 
 /-- [beamc_core::lower_rt::verify_function_shape]: loop body 0:
     Source: 'crates/beamc-core/src/lower_rt.rs'
@@ -581,22 +597,32 @@ def lower_rt.verify_function_shape_loop0.body
           Unit (core.convert.FromSame CompileError) residual
       ok (done r1)
   else
-    let ok1 ←
-      lower_rt.verify_function_shape_loop0_loop0 fi i i1 i2 cc v v1 v2 v3
-        0#usize true
-    if ok1
+    let i4 ←
+      lower_rt.check_entry_param_types
+        {
+          id := fi,
+          mod_atom := i,
+          fun_atom := i1,
+          arity := i2,
+          conv := cc,
+          param_types := v,
+          ret_types := v1,
+          blocks := v2,
+          val_types := v3
+        }
+    if i4 != ssa.ENTRY_OK
     then
-      let ok2 ←
-        lower_rt.verify_function_shape_loop0_loop1 def_count ok1 0#usize
-      if ok2
+      let ce ← lower_rt.err (toStr "entry parameter type mismatch")
+      ok (done (core.result.Result.Err ce))
+    else
+      let ok1 ←
+        lower_rt.verify_function_shape_loop0_loop0 def_count 0#usize true
+      if ok1
       then ok (done (core.result.Result.Ok ()))
       else
         let ce ←
           lower_rt.err (toStr "value defined more than once (not SSA)")
         ok (done (core.result.Result.Err ce))
-    else
-      let ce ← lower_rt.err (toStr "entry parameter type mismatch")
-      ok (done (core.result.Result.Err ce))
 
 /-- [beamc_core::lower_rt::verify_function_shape]: loop 0:
     Source: 'crates/beamc-core/src/lower_rt.rs'
@@ -620,29 +646,21 @@ def lower_rt.verify_function_shape_loop0
     Visibility: public -/
 def lower_rt.verify_function_shape
   (f : ssa.SsaFunction) : Result (core.result.Result Unit CompileError) := do
-  let b ← alloc.vec.Vec.is_empty f.blocks
-  if b
-  then
+  let i ← lower_rt.check_entry_header f
+  match i with
+  | 0#uscalar =>
+    let i1 := alloc.vec.Vec.len f.val_types
+    let def_count ←
+      alloc.vec.Vec.resize core.clone.CloneU8 (alloc.vec.Vec.new Std.U8) i1
+        0#u8
+    lower_rt.verify_function_shape_loop0 f.id f.mod_atom f.fun_atom f.arity
+      f.conv f.param_types f.ret_types f.blocks f.val_types def_count 0#usize
+  | 1#uscalar =>
     let ce ← lower_rt.err (toStr "function has no blocks")
     ok (core.result.Result.Err ce)
-  else
-    let sb ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
-        f.blocks 0#usize
-    let i := alloc.vec.Vec.len sb.params
-    let i1 := alloc.vec.Vec.len f.param_types
-    if i != i1
-    then
-      let ce ←
-        lower_rt.err (toStr "entry block parameters do not match param_types")
-      ok (core.result.Result.Err ce)
-    else
-      let i2 := alloc.vec.Vec.len f.val_types
-      let def_count ←
-        alloc.vec.Vec.resize core.clone.CloneU8 (alloc.vec.Vec.new Std.U8) i2
-          0#u8
-      lower_rt.verify_function_shape_loop0 f.id f.mod_atom f.fun_atom
-        f.arity f.conv f.param_types f.ret_types f.blocks f.val_types def_count
-        0#usize
+  | _ =>
+    let ce ←
+      lower_rt.err (toStr "entry block parameters do not match param_types")
+    ok (core.result.Result.Err ce)
 
 end BeamcCore.LowerRt

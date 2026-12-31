@@ -221,10 +221,11 @@ theorem lowered_reference_successor {f : ssa.SsaFunction} {graph : opt.cfg.SegCf
         have flat : instructionCount before < 2 ^ 32 := by
           rw [layout, reference_instruction_count_append] at fits
           omega
-        obtain ⟨lo, tag, offsetAt, tagAt, stored⟩ :=
+        obtain ⟨start, lo, rel, startAt, offsetAt, relAt, startStored, relStored⟩ :=
           production_instruction_segment_read built layout
             (List.getElem?_eq_some_iff.mp found).1 flat
-        have same : tag = source := UScalar.eq_of_val_eq (stored.trans sourceAt.symm)
+        have same : start.val + rel.val = source.val := by
+          rw [startStored, relStored, sourceAt]
         have increment : target.val = source.val + 1 := by
           rw [numeric]
           simp only [n, reference_trim_next found, exits, sourceAt, Option.isSome_some,
@@ -242,7 +243,7 @@ theorem lowered_reference_successor {f : ssa.SsaFunction} {graph : opt.cfg.SegCf
           rw [split, ← lengthAt, List.take_left]
         refine ⟨target, targetAt, .inr ?_⟩
         exact source_success_segment_edge layout split exits (by rwa [earlierInstr] at sourceAt)
-          offsetAt (by rwa [same, ← lengthAt] at tagAt) increment
+          startAt offsetAt (by rwa [← lengthAt] at relAt) same.symm increment
     · obtain ⟨target, stored, targetAt⟩ := reference_at_block_entry (base := base) built valid
       refine ⟨target, jump ▸ targetAt, .inr ?_⟩
       obtain ⟨inCode, get⟩ := List.getElem?_eq_some_iff.mp found
@@ -407,7 +408,7 @@ theorem ReferenceFunctionCode.checked_dominates {program : Program} {f : ssa.Ssa
     definition = 0#u32 ∨ ¬Relation.ReflTransGen
       (fun source target => (∃ writes, code.cfg.edge source target writes) ∧
         ¬referenceSegment f base target definition) base pc := by
-  rcases production_checked_source_dominates_bounded built edgesFit checked with root | dominates
+  rcases production_checked_source_dominates_bounded built fits edgesFit checked with root | dominates
   · exact .inl root
   · refine .inr fun avoids => ?_
     obtain ⟨last, assigned, path⟩ := code.project_avoiding built fits avoids
@@ -488,18 +489,21 @@ private theorem definition_continuation_label {graph : opt.cfg.SegCfg} {f : ssa.
     (found : block.instrs.val[index.val]? = some original)
     (fits : instructionCount f.blocks.val < 2 ^ 32)
     (side : opt.ir.instr_side_exit original = ok failure)
-    {blockBase offset : Std.U32}
-    (baseAt : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-      graph.ibase (UScalar.cast .Usize row) = ok blockBase)
-    (offsetAt : blockBase + index = ok offset)
-    (tagAt : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-      graph.iseg (UScalar.cast .Usize offset) = ok label)
+    (tagRead : graph.instr_seg (UScalar.cast .Usize row) index = ok label)
     (definitionAt : (if failure.isSome then label + 1#u32 else ok label) = ok definition) :
     referenceSegment f base (blockPc f base row.val + index.val + 1) definition := by
+  simp only [opt.cfg.SegCfg.instr_seg, lift, bind_ok, bind_eq_ok] at tagRead
+  obtain ⟨start, startAt, blockBase, baseAt, offset, offsetAt, rel, relAt, addTag⟩ := tagRead
   have inside := (List.getElem?_eq_some_iff.mp found).1
   have wholeBlock := reference_block_fits layout fits
-  obtain ⟨lo, tag, loAt, atTag, numeric⟩ :=
+  obtain ⟨st, lo, rl, stAt, loAt, atRl, stNum, rlNum⟩ :=
     production_instruction_segment_read built layout inside (by omega)
+  obtain ⟨stInside, stNumeric⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ startAt
+  have stRead : graph.seg_start.val[before.length]? = some start := by
+    simpa only [BeamcProofs.Ssa.cast_usize, rowAt] using
+      (List.getElem?_eq_getElem stInside).trans (congrArg some stNumeric.symm)
+  have sameStart := Option.some.inj (stAt.symm.trans stRead)
+  subst st
   obtain ⟨loInside, loNumeric⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ baseAt
   have loRead : graph.ibase.val[before.length]? = some blockBase := by
     simpa only [BeamcProofs.Ssa.cast_usize, rowAt] using
@@ -510,14 +514,18 @@ private theorem definition_continuation_label {graph : opt.cfg.SegCfg} {f : ssa.
   rw [offsetAt] at advanced
   simp at advanced
   have offsetValue : offset.val = blockBase.val + index.val := advanced.2.1
-  obtain ⟨tagInside, tagNumeric⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ tagAt
-  have tagRead : graph.iseg.val[blockBase.val + index.val]? = some label := by
+  obtain ⟨relInside, relNumeric⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ relAt
+  have relRead : graph.seg.val[blockBase.val + index.val]? = some rel := by
     simpa only [BeamcProofs.Ssa.cast_usize, offsetValue] using
-      (List.getElem?_eq_getElem tagInside).trans (congrArg some tagNumeric.symm)
+      (List.getElem?_eq_getElem relInside).trans (congrArg some relNumeric.symm)
+  have sameRel := Option.some.inj (atRl.symm.trans relRead)
+  subst rl
+  have sumSpec := UScalar.add_equiv start rel
+  rw [addTag] at sumSpec
+  simp at sumSpec
   have first : label.val =
       segmentCount before + sideExitCount (block.instrs.val.take index.val) := by
-    rw [← Option.some.inj (atTag.symm.trans tagRead)]
-    exact numeric
+    rw [sumSpec.2.1, stNum, rlNum]
   have edgeCase : opt.ir.instr_side_exit original = ok (edgeOf original) := by
     cases original <;> rfl
   have branch : edgeOf original = failure := Result.ok_injective (edgeCase.symm.trans side)
@@ -556,8 +564,8 @@ theorem available_reference_points {f : ssa.SsaFunction} {graph : opt.cfg.SegCfg
       ((definition = use ∧ defRow = useRow ∧ defIndex.val < useIndex.val) ∨
         (definition ≠ use ∧
           graph.dominates (UScalar.cast .Usize definition) (UScalar.cast .Usize use) = ok true)) := by
-  obtain ⟨block, instruction, failure, lo, offset, tag, definition, use, usingPoint,
-    defBlockRead, defInstrRead, side, baseAt, offsetAt, tagAt, definitionAt, checks⟩ :=
+  obtain ⟨block, instruction, failure, tag, definition, use, usingPoint,
+    defBlockRead, defInstrRead, side, tagRead, definitionAt, checks⟩ :=
     production_instruction_availability available
   obtain ⟨defIn, defBlock⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ defBlockRead
   obtain ⟨defInstrIn, defInstr⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ defInstrRead
@@ -571,7 +579,7 @@ theorem available_reference_points {f : ssa.SsaFunction} {graph : opt.cfg.SegCfg
   obtain ⟨beforeUse, afterUse, useLayout, useRowAt⟩ := block_layout_for_lookup (f := f) atUse
   refine ⟨definition, use, ?_, ?_, ?_⟩
   · exact definition_continuation_label built defLayout defRowAt.symm atDef fits
-      side baseAt offsetAt tagAt definitionAt
+      side tagRead definitionAt
   · have actual := production_point_segment built useLayout useRowAt.symm useInside
       (reference_block_fits useLayout fits) usingPoint
     rw [segmentNumbers_get useInside] at actual
@@ -586,7 +594,7 @@ theorem available_reference_points {f : ssa.SsaFunction} {graph : opt.cfg.SegCfg
       rw [same] at definitionAt
       exact production_same_segment_order built defLayout defRowAt.symm
         (List.getElem?_eq_some_iff.mp atDef).1 useInside
-        (reference_block_fits defLayout fits) baseAt offsetAt tagAt usingPoint definitionAt ordered
+        (reference_block_fits defLayout fits) tagRead usingPoint definitionAt ordered
     · exact .inr cross
 
 
@@ -974,7 +982,7 @@ theorem ReferenceFunctionCode.available_run_step {program : Program} {f : ssa.Ss
       FunctionSuffix code.cfg runtime program continuation state := by
   obtain ⟨definition, use, definitionAt, useAt, checked⟩ :=
     available_reference_points (base := base) built fits atUse inside available
-  obtain ⟨defBlock, _, _, _, _, _, _, _, _, defBlockRead, defInstrRead, _⟩ :=
+  obtain ⟨defBlock, _, _, _, _, _, _, defBlockRead, defInstrRead, _⟩ :=
     production_instruction_availability available
   obtain ⟨blockIn, blockAt⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ defBlockRead
   obtain ⟨instrIn, _⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ defInstrRead
@@ -1324,7 +1332,7 @@ theorem ReferenceFunctionCode.available_dominates_pc {program : Program} {f : ss
       base (blockPc f base useRow.val + useIndex.val) := by
   obtain ⟨definition, use, defAt, useAt, checked⟩ :=
     available_reference_points (base := base) built fits atUse inside available
-  obtain ⟨defBlock, _, _, _, _, _, _, _, _, defBlockRead, defInstrRead, _⟩ :=
+  obtain ⟨defBlock, _, _, _, _, _, _, defBlockRead, defInstrRead, _⟩ :=
     production_instruction_availability available
   obtain ⟨blockIn, blockAt⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ defBlockRead
   obtain ⟨instrIn, _⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ defInstrRead

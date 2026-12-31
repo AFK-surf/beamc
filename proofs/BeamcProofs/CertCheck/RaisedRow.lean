@@ -457,7 +457,8 @@ private theorem mapGet_prim_query_key {imm1 : alloc.vec.Vec Std.U64}
     obtain ⟨⟨c1, p1⟩, hser, hk1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk1
     have hc1 : c1 = 11#u32 := by
       unfold encode.serialize_prim at hser
-      simp only [Result.ok.injEq, Prod.mk.injEq] at hser
+      simp only [BeamcCore.CertCheck.ssa.prim_opcode, bind_ok,
+        BeamcCore.CertCheck.ssa.PRIM_MAP_GET_ELEMENTS, Result.ok.injEq, Prod.mk.injEq] at hser
       exact hser.1.symm
     subst hc1
     obtain ⟨i1, hi1, hk1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk1

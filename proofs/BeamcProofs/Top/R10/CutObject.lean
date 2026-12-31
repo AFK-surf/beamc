@@ -102,7 +102,7 @@ theorem decode_r10 :
     exact (Option.some.inj this).symm
   refine ⟨encode.verify.lits.Decoded.mk { ro := ro, storage := alloc.vec.Vec.new _ } 0#usize 16#usize,
     ?_, List.eq_nil_of_length_eq_zero (by simpa using vro), rfl⟩
-  unfold encode.verify.lits.decode_areas
+  unfold encode.verify.lits.decode_areas encode.verify.lits.find_pure abi_names.tables.PURE_LITERALS_SYMBOL
   rw [find_pure, bind_ok]
   dsimp only
   rw [find_header, bind_ok]

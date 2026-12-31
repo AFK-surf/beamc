@@ -36,7 +36,7 @@ theorem term_arms_into {term : ssa.SsaTerm} {out arms : alloc.vec.Vec (U32 × ss
     rcases List.mem_append.mp mem with h | h
     · exact .inl h
     · rw [List.mem_singleton] at h; subst h
-      exact .inr (.inl ⟨t, args, rfl, rfl, rfl⟩)
+      exact .inr (.inl ⟨t, args, rfl, (by simp only [opt.ir.ARM_JUMP]), rfl⟩)
   | Branch cond yes ys no ns =>
     simp only [opt.ir.term_arms] at run
     obtain ⟨mid, first, second⟩ := (bind_eq_ok _ _ _).mp run
@@ -44,8 +44,8 @@ theorem term_arms_into {term : ssa.SsaTerm} {out arms : alloc.vec.Vec (U32 × ss
     simp only [List.mem_append, List.mem_singleton] at mem
     rcases mem with (h | h) | h
     · exact .inl h
-    · subst h; exact .inr (.inr (.inl ⟨cond, yes, ys, no, ns, rfl, rfl, rfl⟩))
-    · subst h; exact .inr (.inr (.inr (.inl ⟨cond, yes, ys, no, ns, rfl, rfl, rfl⟩)))
+    · subst h; exact .inr (.inr (.inl ⟨cond, yes, ys, no, ns, rfl, (by simp only [opt.ir.ARM_THEN]), rfl⟩))
+    · subst h; exact .inr (.inr (.inr (.inl ⟨cond, yes, ys, no, ns, rfl, (by simp only [opt.ir.ARM_ELSE]), rfl⟩)))
   | Switch v kind cases dflt args =>
     exact .inr (.inr (.inr (.inr ⟨v, kind, cases, dflt, args, rfl⟩)))
   | _ =>

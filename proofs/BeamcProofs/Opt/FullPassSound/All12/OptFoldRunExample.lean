@@ -17,8 +17,6 @@ def initial (stats : opt.OptStats) : opt.OptRun where
   p := input
   fx := initialFacts
   st := stats
-  origin := vector []
-  input_bad := ⟨vector [0#u64]⟩
   keys := vector []
   specs := vector []
   no_spec := ⟨vector []⟩
@@ -26,7 +24,7 @@ def initial (stats : opt.OptStats) : opt.OptRun where
   empty := false
 
 def finished (stats : opt.OptStats) : opt.OptRun :=
-  { initial stats with p := cleaned, fx := finalFacts, origin := vector [0#u32] }
+  { initial stats with p := cleaned, fx := finalFacts }
 
 theorem fold_run :
     opt.fold.fold_function input 0#usize initialFacts true = ok (output, finalFacts) := by

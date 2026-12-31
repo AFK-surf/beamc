@@ -78,7 +78,7 @@ theorem history_of_run {initial out : opt.OptRun}
   split at run
   · cases ok_injective run
     exact ⟨_, 0#usize, .start⟩
-  · obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩, sweep, done⟩ :=
+  · obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, _, _, _⟩, sweep, done⟩ :=
       (bind_eq_ok _ _ _).mp run
     rw [Pipeline.fold_done_preserves_program done]
     exact loop_history sweep

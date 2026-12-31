@@ -58,18 +58,13 @@ private theorem verify_before : ssa.verify.verify_code beforeFn = ok 0#u8 := by
     with_unfolding_all rfl
 
 private theorem gvn_edges {graph : opt.cfg.SegCfg}
-    (built : opt.cfg.build_seg beforeFn = ok graph) : SegmentEdgesFit beforeFn graph := by
+    (_built : opt.cfg.build_seg beforeFn = ok graph) : SegmentEdgesFit beforeFn graph := by
+  intro g hg
   rcases System.Platform.numBits_eq with bits | bits
   all_goals
-    conv_lhs at built => cbv
-    cases Result.ok_injective built
-    intro capacity dedup starts edges capacityAt dedupAt filled
-    conv_lhs at capacityAt => cbv
-    cases Result.ok_injective capacityAt
-    conv_lhs at dedupAt => cbv
-    cases Result.ok_injective dedupAt
-    conv_lhs at filled => cbv
-    cases Result.ok_injective filled
+    conv_lhs at hg => cbv
+    cases Result.ok_injective hg
+    change 0 < 2 ^ 32
     decide
 
 private theorem verifier_edges {graph}

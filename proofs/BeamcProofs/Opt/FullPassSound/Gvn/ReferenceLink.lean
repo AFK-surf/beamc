@@ -323,7 +323,7 @@ theorem lowered_keyed_result {f : ssa.SsaFunction} {base : Nat}
                 have ha : ssa.ValId.Insts.CoreCloneClone.clone arg = Result.ok arg := rfl
                 simp only [List.mapM_with_length, pure, Pure.pure, bind_tc_eq, hnil, ha, bind_ok]
               have hclone := hcl args.deref.val ((BeamcProofs.Ssa.deref_val _).trans hargs)
-              simp only [ssa.verify.instr_uses, alloc.vec.Vec.extend_from_slice, hle, ↓reduceDIte,
+              simp only [ssa.verify.instr_uses, ssa.verify.extend_vals, alloc.vec.Vec.extend_from_slice, hle, ↓reduceDIte,
                 bind_tc_eq, hclone, bind_ok] at actual
               have hval : values.val = [arg] := by
                 have := Result.ok_injective actual
