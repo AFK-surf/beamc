@@ -54,8 +54,10 @@ measure() { # name, beamc's arguments...
   python3 "$here/crossing.py" "${image[@]}" --record "$out/$n.crossings" || rc=$?
   case "$rc" in 0) ;; 3) status=4;; *) exit 2;; esac
 }
+# prim_socket:on_load/1 spawns socket_registry:start/0 before kernel:start/2; add this one module (leaving frozen hello88.txt untouched) to avoid <0.3.0> undef and logger_simple_h stdout avalanche races.
+socket_registry=("$otp"/lib/*/ebin/socket_registry.beam)
 measure hello88 --entry init:boot/1 --keep-boot "$otp/bin/start.boot" --keep-module hello --boot-arg -noshell --boot-arg -s \
-  --boot-arg hello --boot-arg main --boot-arg -s --boot-arg init --boot-arg stop "${hello88[@]}"
+  --boot-arg hello --boot-arg main --boot-arg -s --boot-arg init --boot-arg stop "${hello88[@]}" "${socket_registry[0]}"
 measure xuser --entry xuser:main/0 "$out/wd/xuser.beam"
 measure xspawn --entry xspawn:main/0 "$out/wd/xspawn.beam"
 [ "$status" -eq 0 ] || echo "::error title=crossing check::control went between compiled code and beamrt at a place that is not registered, listed above"
