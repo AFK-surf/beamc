@@ -1504,7 +1504,7 @@ theorem apply_tail_done {p p' : mach_verify.segprod.Prod} {ar ar' : XA} {pos : U
                 | Continue val3 =>
                   dsimp only at h
                   obtain ⟨⟨p6, first3⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                  exact Result.Ok.inj (ok_fst h)
+                  exact (core.result.Result.Ok.inj (ok_fst h)).symm
         · cases ok_fst h
       · cases ok_fst h
 
