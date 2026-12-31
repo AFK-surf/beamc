@@ -2788,9 +2788,9 @@ theorem srcStart_of_accepted_gen {X : CutCtx World} {pi ci : Std.Usize}
   simp only [Prod.mk.injEq] at e1
   obtain ⟨-, -, rfl, rfl, rfl, rfl, rfl, rfl, rfl, -, -⟩ := e1
   change (if _ then _ else _) = _ at h
-  split at h
-  · rename_i hc; have h1 := (Prod.mk.inj (Result.ok_injective h)).1; simp [h1] at hc
-  rename_i hcode
+  rw [ite_eq_iff] at h
+  rcases h with ⟨hc, h⟩ | ⟨hcode, h⟩
+  · have h1 := (Prod.mk.inj (Result.ok_injective h)).1; simp [h1] at hc
   have hcode' : code = opt_verify.VALID := by
     by_contra hne; exact hcode (by simp [hne])
   subst hcode'
@@ -2818,16 +2818,17 @@ theorem srcStart_of_accepted_gen {X : CutCtx World} {pi ci : Std.Usize}
   simp only at hpc1
   subst hpc1
   change (if _ then _ else _) = _ at h
-  split at h
-  · rename_i hc; have h1 := (Prod.mk.inj (Result.ok_injective h)).1; simp [h1] at hc
-  rename_i hcode1
+  rw [ite_eq_iff] at h
+  rcases h with ⟨hc, h⟩ | ⟨hcode1, h⟩
+  · have h1 := (Prod.mk.inj (Result.ok_injective h)).1; simp [h1] at hc
   have hcode1' : code1 = opt_verify.VALID := by
     by_contra hne; exact hcode1 (by simp [hne])
   subst hcode1'
   obtain ⟨i5, hi5, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   change (if _ then _ else _) = _ at h
-  split at h
-  · rename_i hc; have h1 := (Prod.mk.inj (Result.ok_injective h)).1; simp [h1] at hc
+  rw [ite_eq_iff] at h
+  rcases h with ⟨hc, h⟩ | ⟨-, h⟩
+  · have h1 := (Prod.mk.inj (Result.ok_injective h)).1; simp [h1] at hc
   obtain ⟨v16, hv16, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨⟨ar7, stH, hpv⟩, hh1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨⟨stH2, hp0⟩, hh2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
