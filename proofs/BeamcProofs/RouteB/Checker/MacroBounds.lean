@@ -184,7 +184,8 @@ def InProp (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop 
   (∃ i, i < j ∧ (UnwindJump P (st i) ∨ BifRaised P st i) ∧ ∀ m, i < m → m < j →
     ∃ ops, P.prog.funcs[(st m).func]? = some ops ∧ (st (m + 1)).func = (st m).func ∧
       RunOp P.arch P.prog (st m).func ops (st m).m.pc (st (m + 1)).m.pc) ∨
-  ∃ i, i < j ∧ j ≤ i + 2 ∧ AtResolver P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg = 0
+  ∃ i, i < j ∧ j ≤ i + 2 ∧ AtResolver P (st i) ∧ ¬ AtHandlerResolver P (st i) ∧
+    (st (i + 1)).m.regs P.arch.retReg = 0
 
 /-- The state is at the resolver of a tail call (`tail_mfa_at`: `FrameExit`, `TailJmpInd` after the
 failure check). -/
@@ -258,9 +259,9 @@ theorem b_of_handler {P : WProg World} {st : Nat → MachEv.State World} {i : Na
 whose builtin raised the next state is a boundary, in the code. -/
 theorem returned_of_np {P : WProg World} {st : Nat → MachEv.State World} {k k' i : Nat}
     (nB : ∀ j, k < j → j < k' → ¬ B P st j) (np : ¬ InProp P st k') (h1 : k ≤ i) (h2 : i < k')
-    (hr : AtResolver P (st i)) : (st (i + 1)).m.regs P.arch.retReg ≠ 0 := by
+    (hr : AtResolver P (st i)) (nh : ¬ AtHandlerResolver P (st i)) : (st (i + 1)).m.regs P.arch.retReg ≠ 0 := by
   intro z
-  have h : InProp P st (i + 1) := .inr ⟨i, Nat.lt_succ_self i, by omega, hr, z⟩
+  have h : InProp P st (i + 1) := .inr ⟨i, Nat.lt_succ_self i, by omega, hr, nh, z⟩
   rcases Nat.lt_or_eq_of_le (Nat.succ_le_of_lt h2) with h3 | rfl
   · exact nB (i + 1) (by omega) h3 (.inr (.inr (.inr (.inl h))))
   · exact np h

@@ -325,13 +325,16 @@ theorem step_jccDefined {s s' : MachEv.State World} {tr : Trace} {c : beamc_core
 /-- **Position `i` is among a resolver's ops**: the run was at a resolver less than four steps before, whether it
 returned or raised. -/
 def InRes (P : WProg World) (st : Nat → MachEv.State World) (i : Nat) : Prop :=
-  ∃ j, j < i ∧ i < j + 4 ∧ AtResolver P (st j)
+  ∃ j, j < i ∧ i < j + 4 ∧ AtResolver P (st j) ∧
+    ¬ (i = j + 3 ∧ AtHandlerResolver P (st j) ∧ (st (j + 1)).m.regs P.arch.retReg = 0)
 
 theorem not_inRes_succ {st : Nat → MachEv.State World} {i : Nat} (h : ¬ InRes P st i)
     (hc : P.tbl.calleeAt P.prog (st i).func (st i).m.pc = none) : ¬ InRes P st (i + 1) := by
-  rintro ⟨j, h1, h2, a⟩
+  rintro ⟨j, h1, h2, a, nh⟩
   rcases Nat.lt_or_ge j i with hj | hj
-  · exact h ⟨j, hj, by omega, a⟩
+  · refine h ⟨j, hj, by omega, a, ?_⟩
+    rintro ⟨rfl, -⟩
+    omega
   · obtain rfl : j = i := by omega
     obtain ⟨⟨_, h1, -⟩, -⟩ := a
     cases h1.symm.trans hc
@@ -612,7 +615,7 @@ theorem notB_of_passed {st : Nat → MachEv.State World} {k j : Nat} (R : Branch
   have out : ¬ InRes P st k := by
     obtain ⟨hfn, ca, q, hp, hr, -⟩ := (h k (Nat.le_refl k) hj).goto
     exact R.res ca.op (call_opAt ca hfn hp) (goto_notExit ca hr)
-  rintro (⟨hc, -⟩ | ⟨i, sb, hi, hat, -, nobk⟩ | ⟨i, rs, hi⟩ | (⟨i, hi, hu, hall⟩ | ⟨i, hi, hi2, rs, -⟩) | ⟨i, rfl, hi⟩)
+  rintro (⟨hc, -⟩ | ⟨i, sb, hi, hat, -, nobk⟩ | ⟨i, rs, hi⟩ | (⟨i, hi, hu, hall⟩ | ⟨i, hi, hi2, rs, -, -⟩) | ⟨i, rfl, hi⟩)
   · obtain ⟨m, rfl⟩ : ∃ m, j = m + 1 := ⟨j - 1, by omega⟩
     exact (h m (by omega) (by omega)).cut hc
   · rcases Nat.lt_or_ge i k with hik | hik
@@ -689,7 +692,7 @@ theorem inRes_of {i : Nat} (hin : InLen τ.len (i + 1)) {ca : Call (P.W g).mf (P
     obtain ⟨cal, hcal, hcr⟩ := ResolverOp.callee_of_resOp thunk ho hcall
     obtain ⟨j, rfl, f0, p0, -⟩ := resolver_back h0 hz hin0 run hf (hp.trans hpos)
       (by simp [MachEv.AbiTable.calleeAt, o3]) (fun _ h => by rw [o3] at h; cases h) o1 o2 hcal
-    exact ⟨j, by omega, by omega, res hcal hcr hres f0 p0⟩
+    exact ⟨j, by omega, by omega, res hcal hcr hres f0 p0, fun ⟨h3, -⟩ => by omega⟩
   · obtain ⟨q0, op0, hpos, ho, hcall, hres⟩ := cmpRI_resolver ca hr hop
     have o : P.prog.opAt g (q0.val + 1) = some (.CmpRI reg imm) := by rw [at_, ← hpos, ca.atOp, hop]
     rw [← at_] at hcall
@@ -697,7 +700,7 @@ theorem inRes_of {i : Nat} (hin : InLen τ.len (i + 1)) {ca : Call (P.W g).mf (P
     obtain ⟨j, rfl, f0, p0⟩ := pred_at (p := q0.val) h0 hz hin0 run hf (hp.trans hpos)
       (by simp [MachEv.AbiTable.calleeAt, o]) (fun _ h => by rw [o] at h; cases h)
       (fun h => by rw [h.1] at hcal; cases hcal)
-    exact ⟨j, by omega, by omega, res hcal hcr hres f0 p0⟩
+    exact ⟨j, by omega, by omega, res hcal hcr hres f0 p0, fun ⟨h3, -⟩ => by omega⟩
 
 /-- **An absorbed op outside a resolver's call only moves the pc**, to where the producer goes on, at the same offset,
 unless it is an unwinding jump. -/

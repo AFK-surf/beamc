@@ -261,7 +261,7 @@ theorem unwPos_jump {i L j k : Nat} {σs : State World} (hi : i < k)
     obtain ⟨h1, -⟩ := run m (by omega) (hin.le (by omega))
     have hr := code_last (by omega) h1
     rw [hRB]
-    exact .inr (.inr (.inr (.inr ⟨k + m, rfl, .inr ⟨.Ret, hr, trivial⟩⟩)))
+    exact .inr (.inr (.inr (.inr ⟨k + m, rfl, .inr (.inl ⟨.Ret, hr, trivial⟩)⟩)))
 
 /-- **After a runtime call that raised** (`CutUnwindEntry.unwW_entry_bif`'s landing), whether the code checks it or
 hands the non-value on (CALL-PROP-CHECK): every position from the call on is in the code. -/
@@ -320,6 +320,8 @@ theorem unwPos_check {L k : Nat} {σs : State World} {r : U8} {imm : I32} {l : U
     (hop : opOf P (R.T.st k) = some (.CmpRI r imm)) (h0 : 0 < (R.T.st k).m.pc)
     (hj : P.prog.opAt (R.T.st k).func ((R.T.st k).m.pc + 1) = some (.Jcc .Eq l))
     (fold : ¬ StepAt P (R.T.st k).func ((R.T.st k).m.pc + 1)) (b1 : InLen R.T.len (k + 1) → B P R.T.st (k + 1))
+    (nh : ¬ ∃ q : Usize, (R.T.st k).m.pc + 1 = q.val + 2 ∧
+      BeamcCore.CertCheck.mach_verify.segprod.resolver_handler_call_at (P.W (R.T.st k).func).p0 (P.W (R.T.st k).func).mf q = ok true)
     (hL : L ∈ P.ulens) (hu : unwW P mabi L 0 σs (R.T.st k)) : R.UnwPos L 0 k := by
   have hj1 : 0 + 1 < L := by
     rcases Nat.lt_or_eq_of_le (show 0 + 1 ≤ L from code_pos hu) with h | h
@@ -339,9 +341,12 @@ theorem unwPos_check {L k : Nat} {σs : State World} {r : U8} {imm : I32} {l : U
     rw [ef, ep]
     exact hj
   have uj : UnwindJump P (R.T.st (k + 1)) := by
-    refine .inl ⟨l, hop1, fun h => fold ?_, code_taken hu1 hop1⟩
-    unfold Produced at h
-    rwa [ef, ep] at h
+    refine .inl ⟨l, hop1, fun h => fold ?_, ?_, code_taken hu1 hop1⟩
+    · unfold Produced at h
+      rwa [ef, ep] at h
+    · rintro ⟨q, hq, hres⟩
+      rw [ef, ep] at hq hres
+      exact nh ⟨q, hq, hres⟩
   refine unwPos_atJump hP hA hRB hE ?_ uj hL hu1
   rw [hE]
   exact E_off hW cl hop1 (by simp) (by omega)
@@ -369,6 +374,7 @@ theorem b_check {st : Nat → MachEv.State World} {k : Nat} {r : U8} {imm : I32}
 
 /-- **After a packed resolver whose builtin raised** (RAISE-RESOLVER). `fold`: the producer goes over the check. -/
 theorem unwPos_resolver {L k : Nat} {σs : State World} (hin : InLen R.T.len (k + 1)) (hr : AtResolver P (R.T.st k))
+    (nh : ¬ AtHandlerResolver P (R.T.st k))
     (hz : (R.T.st (k + 1)).m.regs P.arch.retReg = 0)
     (fold : ¬ StepAt P (R.T.st k).func ((R.T.st k).m.pc + 2))
     (hL : L ∈ P.ulens) (hu : unwW P mabi L 0 σs (R.T.st (k + 1))) : R.UnwPos L 0 (k + 1) := by
@@ -400,7 +406,7 @@ theorem unwPos_resolver {L k : Nat} {σs : State World} (hin : InLen R.T.len (k 
     simp [MachEv.Prog.opAt, hops]
   refine unwPos_check hP hA hRB hE hW cl lp below (r := (P.W (R.T.st k).func).p0.ri.cret) (imm := 0#i32) (l := l)
     ?_ (by omega) ?_ ?_
-    (fun _ => .inr (.inr (.inr (.inl (.inr ⟨k, by omega, by omega, hr, hz⟩))))) hL hu
+    (fun _ => .inr (.inr (.inr (.inl (.inr ⟨k, by omega, by omega, hr, nh, hz⟩))))) ?_ hL hu
   · show P.prog.opAt _ _ = _
     rw [hfn, hpc, at_, hq]
     exact h1
@@ -408,6 +414,12 @@ theorem unwPos_resolver {L k : Nat} {σs : State World} (hin : InLen R.T.len (k 
     exact h2
   · rw [hfn, hpc]
     exact fold
+  · rintro ⟨q', hq', hres'⟩
+    have hq'' : q.val + 1 + 1 = q'.val + 2 := by rw [← hq, ← hpc, ← hq']
+    have eqq : q' = q := UScalar.eq_of_val_eq (by omega)
+    subst eqq
+    rw [hfn] at hres'
+    exact nh ⟨⟨c, hcal, hcr⟩, q, hq, hres'⟩
 
 /-- **After a primitive that raised** (`CutUnwindEntry.unwW_entry_applyMfa`'s landing at a `CallRt Prim`): it returned
 `0`, and the check right after it (`site`) is folded. `ns`: the call is in no cold stub. -/
