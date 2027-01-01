@@ -1281,7 +1281,6 @@ theorem jcc_lk {p p' : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
                 obtain ⟨g7, hr2⟩ := good_push_step g5 hp7 (by simp [Bare])
                 rcases hr2 with ⟨rfl, rfl⟩ | ⟨val2, rfl, hcl1, hcl2, hcl3, hcl4, hclN⟩
                 · obtain ⟨cf2, hcf2, h16⟩ := (bind_eq_ok _ _ _).mp h16
-                  simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf2
                   cases Result.ok_injective hcf2
                   obtain ⟨r3, hr3, h16⟩ := (bind_eq_ok _ _ _).mp h16
                   have e := Result.ok_injective h16
@@ -1291,7 +1290,6 @@ theorem jcc_lk {p p' : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
                     fun q hq _ => absurd hq (from_residual_ne hr3 _),
                     fun k ws hk => absurd hk (from_residual_ne hr3 _)⟩
                 · obtain ⟨cf2, hcf2, h16⟩ := (bind_eq_ok _ _ _).mp h16
-                  simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf2
                   cases Result.ok_injective hcf2
                   obtain ⟨i2, hi2, h16⟩ := (bind_eq_ok _ _ _).mp h16
                   have hi2v : i2.val = val2.val := by
@@ -1312,11 +1310,15 @@ theorem jcc_lk {p p' : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
                   have e := Result.ok_injective h16
                   simp only [Prod.mk.injEq] at e
                   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := e
-                  have g7c := good_setNext g7 hmc (by omega) (.inr ⟨by omega, by omega⟩)
+                  have g7c := good_setNext g7 hmc (by omega) (nx := e) (.inr ⟨by omega, by omega⟩)
+                  have hlc : (backc { ssc with next := e }).val.length = p7.steps.val.length := by
+                    rw [(index_mut_elem hmc).2.2 { ssc with next := e }, List.length_set]
                   obtain ⟨hlt1, hss1, hset1⟩ := index_mut_elem hm1
-                  have ha0 : ArmsIn p.steps.val.length p7.steps.val.length ss1.kind :=
-                    (g7c.new i3.val ss1 (by omega) (by rw [hss1]; exact List.getElem?_eq_getElem hlt1)).2
-                  have ha : ArmsIn p.steps.val.length p7.steps.val.length sk := by
+                  have ha0 : ArmsIn p.steps.val.length (backc { ssc with next := e }).val.length ss1.kind :=
+                    (g7c.new i3.val ss1 (by omega) (by rw [List.getElem?_eq_getElem hlt1, ← hss1])).2
+                  rw [hlc] at ha0
+                  have ha : ArmsIn p.steps.val.length (backc { ssc with next := e }).val.length sk := by
+                    rw [hlc]
                     generalize ss1.kind = k at hsk ha0
                     cases k <;> simp only at hsk <;> (have e := Result.ok_injective hsk; subst e) <;>
                       simp only [ArmsIn] at ha0 ⊢ <;> first | trivial | exact ⟨.inr ⟨by omega, by omega⟩, ha0.2⟩
@@ -1331,7 +1333,6 @@ theorem jcc_lk {p p' : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
                   refine ⟨hb1, ?_, rfl, ⟨cond, label, rfl, ?_⟩, hbN, rfl⟩
                   · show b.val < (back1 _).val.length
                     simp only [hset1, List.length_set]
-                    have := (index_mut_elem hmc).2.2
                     omega
                   · simp [hi4v]
               · rw [if_neg hhj] at h16
