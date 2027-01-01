@@ -52,13 +52,13 @@ structure MacroStepsCut {S World : Type} {edge : S → Trace → S → Prop}
   /-- On an infinite run there is a boundary strictly after every position. -/
   later : τ.len = none → ∀ k, ∃ k', k < k' ∧ D.B k' ∧ ∀ j, k < j → j < k' → ¬ D.B j
   /-- An end inside a macro step that has not emitted is matched from the last boundary. -/
-  endsIn : ∀ {k n output final}, D.Last k n → InLen τ.len n → Quiet τ k n →
+  endsIn : ∀ {k n output final}, D.Last k n → k < n → ¬ D.B n → InLen τ.len n → Quiet τ k n →
     ends (τ.st n) output final →
     ∀ {K trace σ o w}, D.At k K trace σ o w →
       ∃ k' before σ' last, RelSeg srcEdge σ k' before σ' ∧ EndsUpTo srcEnds σ' last final ∧
         eraseInternalEvents (before ++ last) = eraseInternalEvents (o ++ output)
   /-- No end inside a macro step that has already emitted. -/
-  noEnds : ∀ {k n output final}, D.Last k n → InLen τ.len n → ¬ Quiet τ k n →
+  noEnds : ∀ {k n output final}, D.Last k n → k < n → ¬ D.B n → InLen τ.len n → ¬ Quiet τ k n →
     ¬ ends (τ.st n) output final
 
 /-- Relational analogue of `RunsOfBoundaries.Resettles` for `BoundariesCut`. -/
@@ -186,17 +186,29 @@ theorem runFactsRel_of_boundariesCut {S World : Type} {edge : S → Trace → S 
     have hin : InLen τ.len n := fun m e => by rw [h1] at e; cases e; exact Nat.le_refl _
     obtain ⟨k, hk1, hkB, hkno⟩ := (fam τ).exists_last n
     have hlast : (fam τ).Last k n := ⟨hk1, hkB, fun j hj1 hj2 => hkno j hj1 (Nat.le_of_lt hj2)⟩
-    by_cases hq : Quiet τ k n
-    · obtain ⟨K, trace, σ, o, w, h⟩ := (fam τ).settled k hkB (hin.le hk1)
-      obtain ⟨k', before, σ', last, q, hend, eq⟩ := (macros τ).endsIn hlast hin hq he h
-      obtain ⟨pseg, -, heq⟩ := h
+    by_cases hkn : k = n
+    · subst hkn
+      obtain ⟨K, trace, σ, o, w, h⟩ := (fam τ).settled k hkB (hin.le hk1)
+      obtain ⟨pseg, hr, heq⟩ := h
+      obtain ⟨k', before, σ', last, q, hend, eq⟩ := (fam τ).endsAt hr he
       refine ⟨K + k', trace ++ before, σ', last, pseg.append q, hend, ?_⟩
-      have hq' : eraseInternalEvents (runEvents τ.ev n) = eraseInternalEvents (runEvents τ.ev k) := hq.symm
       have eq' : eraseInternalEvents before ++ eraseInternalEvents last =
           eraseInternalEvents o ++ eraseInternalEvents output := by
         simpa [eraseInternalEvents_append] using eq
-      simp only [eraseInternalEvents_append, List.append_assoc, hq', heq, eq']
-    · exact ((macros τ).noEnds hlast hin hq he).elim
+      simp only [eraseInternalEvents_append, List.append_assoc, heq, eq']
+    · have hlt : k < n := Nat.lt_of_le_of_ne hk1 hkn
+      have hnoB : ¬ (fam τ).B n := hkno n hlt (Nat.le_refl n)
+      by_cases hq : Quiet τ k n
+      · obtain ⟨K, trace, σ, o, w, h⟩ := (fam τ).settled k hkB (hin.le hk1)
+        obtain ⟨k', before, σ', last, q, hend, eq⟩ := (macros τ).endsIn hlast hlt hnoB hin hq he h
+        obtain ⟨pseg, -, heq⟩ := h
+        refine ⟨K + k', trace ++ before, σ', last, pseg.append q, hend, ?_⟩
+        have hq' : eraseInternalEvents (runEvents τ.ev n) = eraseInternalEvents (runEvents τ.ev k) := hq.symm
+        have eq' : eraseInternalEvents before ++ eraseInternalEvents last =
+            eraseInternalEvents o ++ eraseInternalEvents output := by
+          simpa [eraseInternalEvents_append] using eq
+        simp only [eraseInternalEvents_append, List.append_assoc, hq', heq, eq']
+      · exact ((macros τ).noEnds hlast hlt hnoB hin hq he).elim
   guarded := guarded
   dead := dead
 

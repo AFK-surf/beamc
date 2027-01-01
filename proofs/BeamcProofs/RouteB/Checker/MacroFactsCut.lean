@@ -33,7 +33,7 @@ structure MacroFactsCut {τ : Traj (edgeW P mabi) s0}
   emit : ∀ i, InLen τ.len (i + 1) → eraseInternalEvents (τ.ev i) ≠ [] →
     F.B (i + 1) ∨ MacroBounds.Resolved P τ.st i
   /-- 3. An end inside a macro step that has not emitted is matched from the boundary before it. -/
-  endsIn : ∀ {k j σ o w output final}, F.boundaries.Last k j → InLen τ.len j → Quiet τ k j →
+  endsIn : ∀ {k j σ o w output final}, F.boundaries.Last k j → k < j → ¬ F.B j → InLen τ.len j → Quiet τ k j →
     MachEv.Ends P.arch mabi P.prog P.tbl (τ.st j) output final →
     ∀ {K trace}, F.boundaries.At k K trace σ o w →
       ∃ K' before σ' last,
@@ -97,22 +97,17 @@ theorem quiet_or_window_cut {τ : Traj (edgeW P mabi) s0}
   have := go (j - k) (by have := hl.1; omega)
   rwa [show k + (j - k) = j by have := hl.1; omega] at this
 
-/-- **`MacroStepsCut` from `MacroFactsCut`** (when `j` is not itself a boundary for `noEnds`). -/
+/-- **`MacroStepsCut` from `MacroFactsCut`.** -/
 theorem macroStepsCut_of {τ : Traj (edgeW P mabi) s0}
-    {F : FollowedCut P mabi drainPrefix σ0 τ} (h : MacroFactsCut F)
-    (noEndsB : ∀ {k j output final}, F.boundaries.Last k j → InLen τ.len j → ¬ Quiet τ k j →
-      F.B j → ¬ MachEv.Ends P.arch mabi P.prog P.tbl (τ.st j) output final) :
+    {F : FollowedCut P mabi drainPrefix σ0 τ} (h : MacroFactsCut F) :
     MacroStepsCut F.boundaries where
   later := h.later
   endsIn := by
-    intro _ _ _ _ hl hin hq he _ _ _ _ _ hat
-    exact h.endsIn hl hin hq he hat
+    intro _ _ _ _ hl hlt hnoB hin hq he _ _ _ _ _ hat
+    exact h.endsIn hl hlt hnoB hin hq he hat
   noEnds := by
-    classical
-    intro _ j _ _ hl hin hq he
-    by_cases hBj : F.B j
-    · exact noEndsB hl hin hq hBj he
-    · exact (quiet_or_window_cut h hl hBj hin).elim hq fun hw => h.windowEnds hin hw he
+    intro _ _ _ _ hl _ hnoB hin hq he
+    exact (quiet_or_window_cut h hl hnoB hin).elim hq fun hw => h.windowEnds hin hw he
 
 /-- **`ResettlesCut` from `MacroFactsCut` and `SettlesCut`.** -/
 theorem resettlesCut_of {F : ∀ τ : Traj (edgeW P mabi) s0, FollowedCut P mabi drainPrefix σ0 τ}
