@@ -2086,4 +2086,37 @@ theorem projectHopSyncAt {core : BeamcCore.Opt.ssa.SsaProgram} {external : Expor
         drain := by rintro _ s pending w' ⟨rfl, plain⟩ _; exact ⟨rfl, plain⟩ } },
       by rintro _ s ⟨rfl, -⟩; exact ⟨rfl, rfl⟩⟩
 
+/-- **Compose `lowHop_generic_syncAt` + `projectHopSyncAt` directly into `LiftSsaExt`**:
+any `isSyncCallSite` in `lowered` transfers to `AtSyncChain (LiftVertical.project lifted)` at the
+exact current `LiftSsaExt` point, and is strictly disjoint from `WaitPair`. -/
+theorem atSyncChain_of_lowHop_and_projectHopSyncAt
+    {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {external : Exports} {funIndex : Option Opt.Extracted.CoreToFullSsa.FunIndexTable}
+    {lifted : LiftSsaExt.Program} {input lowered : FullSsa.Program}
+    {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    (linked : LiftSsaExt.program core external funIndex = some lifted)
+    (full : Opt.Extracted.CoreToFullSsa.programExt core external funIndex = some input)
+    {s t : Point} {process : Process World} {args : List FullVal}
+    {low : ResumableHopSync runtime commutes drainPrefix
+      (FullSsa.step runtime lowered) (FullSsa.step runtime input)
+      (FullMachine.State.initial t process args) (FullMachine.State.initial s process args)}
+    (pres : ∀ {u v}, low.hop.sim.related u v →
+      AtSyncChainOf Sim.SsaToMach.LowerRtReductionTrace.ErasableCheck lowered u.currentModule u.frame.point.pc →
+      AtSyncChainOf Sim.SsaToMach.LowerRtReductionTrace.ErasableCheck input v.currentModule v.frame.point.pc)
+    {u v r : FullMachine.State World}
+    (relLow : low.hop.sim.related u v)
+    (relProj : (projectHopSyncAt runtime (commutes := commutes) (drainPrefix := drainPrefix)
+      linked full s process args).choose.hop.sim.related v r)
+    (hs : isSyncCallSite lowered u) :
+    AtSyncChain (LiftVertical.project lifted) r.currentModule r.frame.point.pc ∧
+    ∀ {src : LiftGuard.SourceProgram} {a : FullMachine.State World},
+      ¬ LiftReceiveWait.WaitPair runtime src lifted core a r := by
+  have heq := LiftProjectExt.liftProject_ext linked full
+  have hpt := (projectHopSyncAt runtime (commutes := commutes) (drainPrefix := drainPrefix)
+    linked full s process args).choose_spec relProj
+  have hc := atSyncChain_of_lowHop_sync pres relLow hs
+  rw [← heq, hpt.1, hpt.2] at hc
+  exact ⟨hc, fun wp => not_waitPair_of_atSyncChain_project hc wp⟩
+
 end BeamcProofs.Top.CutEndToEndSync
