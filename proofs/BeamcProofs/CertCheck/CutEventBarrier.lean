@@ -99,14 +99,12 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
     (liftAsp : ∀ arB stB psMid psAsp,
       psMid.src_proj_words.val = [] →
       certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) →
-      CohAtP (CutEnvV X entryCsr' pin (ma pi ar0 w0) Zn'
-          (fun x => if BeamcProofs.CertCheck.PendPin.Pend ps' x then (fz x).or (npin x) else mv x)
+      CohAtP (CutEnvV X entryCsr' pin (ma pi ar0 w0) Zn' npin'
           (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps')
         Zn' (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m)
         (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (cm pi ar0 w0) (ma pi ar0 w0) vn
         (fun x => if BeamcProofs.CertCheck.PendPin.Pend ps' x then (fz x).or (npin x) else mv x) ps'.lits (arB, stB) →
-      CohAtP (CutEnvV X entryCsr' pin (ma pi ar0 w0) Zn'
-          (fun x => if BeamcProofs.CertCheck.PendPin.Pend ps' x then (fz x).or (npin x) else mv x)
+      CohAtP (CutEnvV X entryCsr' pin (ma pi ar0 w0) Zn' npin'
           (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps')
         Zn' (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m)
         (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (cm pi ar0 w0) (ma pi ar0 w0) vn
