@@ -64,10 +64,16 @@ theorem cond_defined (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz 
     obtain ⟨-, _, c0, d, -, -, hc0, hpos, -⟩ := id ht
     rw [hc] at hc0
     cases hc0
-    rcases hpos with ⟨h, -⟩ | ⟨⟨-, h, -⟩, -⟩ | ⟨⟨-, -, b1, hb1, hk1⟩, -⟩
+    rcases hpos with ⟨h, -⟩ | ⟨⟨-, h, -⟩, -⟩ | ⟨hE | hCl, -⟩
     · exact ⟨d, h⟩
     · exact (h.ne_jcc _ _ hj).elim
-    · rw [hb0] at hb1
+    · obtain ⟨-, -, b1, hb1, hk1⟩ := hE
+      rw [hb0] at hb1
+      cases hb1
+      rw [bk] at hk1
+      cases hk1
+    · obtain ⟨-, -, -, b1, -, hb1, hk1, -⟩ := hCl
+      rw [hb0] at hb1
       cases hb1
       rw [bk] at hk1
       cases hk1

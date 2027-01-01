@@ -223,7 +223,7 @@ theorem jcc_first (ne : NoErr (W.C ci)) {cond : beamc_core.mach.Cond} {l : U32} 
       obtain ⟨ks, k1, rfl | ⟨_, _, _, rfl⟩ | ⟨err, _, _, _, hr, hne, rfl⟩⟩ := h4 hst
       · exact (none_ k1 (by simp)).elim
       · exact (none_ k1 (by simp [Sil])).elim
-      · exact absurd (ne _ hc hr) hne
+      · exact absurd (ne _ _ _ hc hr) hne
     | some sb =>
       left
       refine ⟨.inr (.inr (.inr ⟨cond, l, sb, hop, hst⟩)), ?_⟩
@@ -231,32 +231,32 @@ theorem jcc_first (ne : NoErr (W.C ci)) {cond : beamc_core.mach.Cond} {l : U32} 
       · exact first_ k1 (by simp [Sil])
       · exact (none_ k1 (by simp)).elim
       · exact first_ k1 (by simp)
-    · rcases hks with rfl | rfl
-      · exact (none_ k1 (by simp)).elim
-      · right
-        obtain ⟨m, hj, hm⟩ := kind_at lo hb k1
-        have hm1 : m = 1 := by
-          rcases m with _ | _ | m
-          · simp at hm; rw [hm] at hsb; simp [Sil] at hsb
-          · rfl
-          · have := (List.getElem?_eq_some_iff.mp hm).1
-            simp only [List.length_append, List.length_cons, List.length_nil] at this
-            omega
-        subst hm1
-        have hlen := congrArg List.length k1
-        simp only [List.length_append, List.length_cons, List.length_nil, kinds, List.length_map] at hlen
-        have hlt2 : j + 1 < c.pA.steps.val.length := by omega
-        have hend : c.pA.steps.val[j + 1]? = some (c.pA.steps.val[j + 1]'hlt2) := List.getElem?_eq_getElem hlt2
-        have hbf : b.kind = .Float := by simpa using hm.symm
-        have hendk : (c.pA.steps.val[j + 1]'hlt2).kind = .End := by
-          have hk2 := congrArg (fun L => L[c.pB.steps.val.length + 2]?) k1
-          simp only [kinds, List.getElem?_map, List.getElem?_append_right (by omega : c.pB.steps.val.length ≤ c.pB.steps.val.length + 2)] at hk2
-          rw [show c.pB.steps.val.length + 2 - c.pB.steps.val.length = 2 by omega] at hk2
-          simp only [List.cons_append, List.nil_append, List.getElem?_cons_succ, List.getElem?_cons_zero] at hk2
-          rw [show j + 1 = c.pB.steps.val.length + 2 by omega] at hk2
-          rw [List.getElem?_eq_getElem _] at hk2
-          exact Option.some.inj (by simpa using hk2)
-        exact ⟨hr_done, ⟨cond, l, hop⟩, hj, b, _, hb, hbf, hend, hendk⟩
+  · rcases hks with rfl | rfl
+    · exact (none_ k1 (by simp)).elim
+    · right
+      obtain ⟨m, hj, hm⟩ := kind_at lo hb k1
+      have hm1 : m = 1 := by
+        rcases m with _ | _ | m
+        · simp at hm; rw [hm] at hsb; simp [Sil] at hsb
+        · rfl
+        · have := (List.getElem?_eq_some_iff.mp hm).1
+          simp only [List.length_append, List.length_cons, List.length_nil] at this
+          omega
+      subst hm1
+      have hlen := congrArg List.length k1
+      simp only [List.length_append, List.length_cons, List.length_nil, kinds, List.length_map] at hlen
+      have hlt2 : j + 1 < c.pA.steps.val.length := by omega
+      have hend : c.pA.steps.val[j + 1]? = some (c.pA.steps.val[j + 1]'hlt2) := List.getElem?_eq_getElem hlt2
+      have hbf : b.kind = .Float := by simpa using hm.symm
+      have hendk : (c.pA.steps.val[j + 1]'hlt2).kind = .End := by
+        have hk2 := congrArg (fun L => L[c.pB.steps.val.length + 2]?) k1
+        simp only [kinds, List.getElem?_map, List.getElem?_append_right (by omega : c.pB.steps.val.length ≤ c.pB.steps.val.length + 2)] at hk2
+        rw [show c.pB.steps.val.length + 2 - c.pB.steps.val.length = 2 by omega] at hk2
+        simp only [List.cons_append, List.nil_append, List.getElem?_cons_succ, List.getElem?_cons_zero] at hk2
+        rw [show j + 1 = c.pB.steps.val.length + 2 by omega] at hk2
+        rw [List.getElem?_eq_getElem _] at hk2
+        exact Option.some.inj (by simpa using hk2)
+      exact ⟨hr_done, ⟨cond, l, hop⟩, hj, b, _, hb, hbf, hend, hendk⟩
   · left
     refine ⟨.inr (.inr (.inr ⟨cond, l, sb, hop, hs⟩)), ?_⟩
     rw [List.cons_append] at k1

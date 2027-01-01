@@ -199,19 +199,25 @@ theorem cutAt_xentered (hP : ProducerOf P) {s0 : MachEv.State World} {τ : Traj 
     rcases hk with ⟨-, _, _, h⟩ | ⟨-, _, h⟩ | ⟨-, ⟨_, _, h⟩ | ⟨_, h⟩⟩ <;> cases h
   refine ⟨⟨hat, hns⟩, ?_⟩
   show 0 = arr P τ.st (i + 1)
-  refine (if_neg ?_).symm
-  rintro ⟨-, -, h | h | ⟨i', h, -, -, -, hf, -⟩ | ⟨i', h, -, hl⟩ | ⟨i', h, hj, -⟩⟩
-  · exact hnb h
-  · exact hw h.1
-  · obtain rfl : i' = i := by omega
-    exact hf r hop
-  · obtain rfl : i' = i := by omega
-    omega
-  · obtain rfl : i' = i := by omega
-    obtain ⟨l', hh, -⟩ := hj
-    unfold opOf at hh
-    rw [hop] at hh
-    cases hh
+  unfold arr
+  rw [if_neg, if_neg]
+  · rintro ⟨-, -, h | h | ⟨i', h, -, -, -, hf, -⟩ | ⟨i', h, -, hl⟩ | ⟨i', h, hj, -⟩⟩
+    · exact hnb h
+    · exact hw h.1
+    · obtain rfl : i' = i := by omega
+      exact hf r hop
+    · obtain rfl : i' = i := by omega
+      omega
+    · obtain rfl : i' = i := by omega
+      obtain ⟨l', hh, -⟩ := hj
+      unfold opOf at hh
+      rw [hop] at hh
+      cases hh
+  · rintro ⟨-, -, i', h, ⟨⟨_, _, ho⟩, -⟩, -⟩
+    obtain rfl : i' = i := by omega
+    unfold opOf at ho
+    rw [hop] at ho
+    cases ho
 
 /-! ## The exit keeps what the source's step needs -/
 

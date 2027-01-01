@@ -433,7 +433,7 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
       · exact absurd hh (nha he)
     · exact absurd hh (nha he)
     · obtain ⟨hd, -, -, b, -, hb, hkb, -⟩ := hCl
-      obtain ⟨-, b', hb', same⟩ := pushed_step I (fun _ _ hr => by rw [hd] at hr; cases hr) ha hc
+      obtain ⟨-, b', hb', same⟩ := BeamcProofs.RouteB.Checker.EmptyMoved.pushed_step I (fun _ _ hr => by rw [hd] at hr; cases hr) ha hc
       rw [hb] at hb'
       cases hb'
       have hkf : a.kind = .Float := kind_of_skel (by have h1 := same.1; rw [hkb] at h1; exact h1) fun _ _ _ e => by cases e
@@ -669,7 +669,8 @@ theorem plain_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs
       (R.T.st k.1)) (ep : EmptyPos (P.X g) (P.W g) R.Cut c π i k)
     (run : k.2 = R.E k.1 → BranchRun P R.T.st k.1) {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i)
-    (hl : ¬ i + 1 < p.shape.len) (hk : P.kind g p i = .plain) :
+    (hl : ¬ i + 1 < p.shape.len) (hk : P.kind g p i = .plain)
+    (nha : k.2 < R.E k.1 → ¬ HandlerClobArr P R.T.st k.1) :
     (R.Cut k' ∧ ¬ R.U k'.1) ∧ ev = [] ∧
     ∃ (pi ci : Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : U64) (t : List (Nat × Nat))
       (hs : ci.val < (P.X g).segs.val.length) (hpx : pi.val < (P.X g).cert.cut.paths.val.length) (n ch : Nat)
@@ -691,7 +692,7 @@ theorem plain_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.
     · obtain ⟨b, ws, rfl⟩ := entry_edge hk1 ha hkE hm hv (F.ends ci hsg).sorted
       exact absurd rfl (hne b ws)
   obtain ⟨hcut, hev, l', q, het, hst⟩ :=
-    cut_end fn hRB hC hU hE h0 hz thunk abs hnd hg T CL sf stubB trav hop hI ep run ip hsg hn ha hkE hc ops
+    cut_end fn hRB hC hU hE h0 hz thunk abs hnd hg T CL sf stubB trav hop hI ep run ip hsg hn ha hkE hc ops nha
   exact ⟨hcut, hev, pi, ci, ar0, w0, t, hsg, hxp, n, ch, a, cl, l', q, ip, hpe, hlen, hn, ha, hkE, hc, het, hst⟩
 
 end BeamcProofs.RouteB.Checker.EmptyEnd
