@@ -31,7 +31,7 @@ variable {World : Type}
 /-- `drainState` leaves `CleanEntry` unchanged. -/
 theorem cleanEntry_drainState_iff (s : State World) (pending : List (Bool × FullVal)) (w' : World) :
     CleanEntry (drainState s pending w') ↔ CleanEntry s :=
-  Iff.rfl
+  ⟨fun h => ⟨h.1, h.2, h.3⟩, fun h => ⟨h.1, h.2, h.3⟩⟩
 
 /-- `drainState` leaves `TabledEntry` unchanged. -/
 theorem tabledEntry_drainState_iff (folded : LiftGuard.SourceProgram) (s : State World)
@@ -43,7 +43,7 @@ theorem tabledEntry_drainState_iff (folded : LiftGuard.SourceProgram) (s : State
 theorem caughtInv_drainState_iff (program : LiftGuard.SourceProgram) (s : State World)
     (pending : List (Bool × FullVal)) (w' : World) :
     CaughtInv program (drainState s pending w') ↔ CaughtInv program s :=
-  Iff.rfl
+  ⟨fun h => ⟨h.1, h.2, h.3⟩, fun h => ⟨h.1, h.2, h.3⟩⟩
 
 /-- `StatesAgree` is preserved when both states drain the same `pending` batch into `w'`. -/
 theorem statesAgree_drainState {core : ssa.SsaProgram} [ProgOf core]
