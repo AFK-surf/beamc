@@ -1300,10 +1300,11 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
           peel_bind hbr as cb2
           ok_inj hbr
           obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hbr
-          refine ⟨rfl, hv4_eq, by omega,
-            fun hle1 => hp_bef (by omega) (hbef (by omega)),
-            fun h _ => by cases h,
-            m, rows, by omega, fun h _ => by cases h,
+          have hle_n : ss1.val ≤ n.val := by omega
+          refine ⟨rfl, hv4_eq, hle_n,
+            (fun hle1 => hp_bef (by omega) (hbef (by omega))),
+            (fun h _ => by cases h),
+            m, rows, (by omega), (fun h _ => by cases h),
             hopenM, hpw, hrl, hflen, hidx, hline⟩
         | some t =>
           rcases t with ⟨b, k, left⟩
@@ -1341,9 +1342,9 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
             · -- `left = true`: closes projection window
               ok_inj hbr; obtain ⟨rfl, rfl, rfl, rfl⟩ := hbr
               exact ⟨rfl, hv4_eq, by omega,
-                fun hle1 => hp_bef (by omega) (hbef (by omega)),
-                fun h _ => by cases h,
-                m, rows, by omega, fun h _ => by cases h,
+                (fun hle1 => hp_bef (by omega) (hbef (by omega))),
+                (fun h _ => by cases h),
+                m, rows, (by omega), (fun h _ => by cases h),
                 hopenM, hpw, hrl, hflen, hidx, hline⟩
             · -- `left = false`: instruction row
               rename_i hnf
