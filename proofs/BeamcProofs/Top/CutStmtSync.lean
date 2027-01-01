@@ -82,7 +82,7 @@ structure OpenObligationsCut {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBa
   canSyncCore : State World → Prop
   canSyncSrc : State World → Prop
   lowSync : StageResumableSync model.runtime (commutesOf model.link.names) drainPrefix
-    (linkExternal model.link) (some st.funIndex) st.optimized st.low
+    (linkExternal model.link) (some st.funIndex) st.optimized (loweredProgram st.optimized st.low)
   optEq : st.optimized = st.core
   liftHopSync : ∀ plan raw names, BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan) →
     LiftSourceNames.projectModules model.link plan (moduleLiterals model.link st.beam.modules.val) =
@@ -132,7 +132,7 @@ theorem refinesCut_of_addSyncEdge {World : Type} (isa : Spec.Mach.LTS) (reds : R
     (model : NativeModel isa.St World) (obj : Image)
     (drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop)
     (source : BeamToSsa.LiftGuard.SourceProgram)
-    (call : Opt.FullPassSound.ExportedCall) (process : Process World)
+    (_call : Opt.FullPassSound.ExportedCall) (_process : Process World)
     (native : EventState isa.St World) (start : State World)
     (h : NativeRefinesCut
       (stripEdge (NativeEdge isa reds model obj))
