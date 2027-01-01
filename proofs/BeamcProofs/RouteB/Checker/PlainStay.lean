@@ -393,8 +393,9 @@ theorem stay_next {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun 
         (fun he => (mac he).1) he pi ci ar0 w0 tr hr hpc hs y psT lits y' cl hT hi hy' hc nt hfe hfx
         (ncl ci cl y (by
           obtain ⟨fa, vu⟩ := BeamcProofs.RouteB.Checker.EmptyWire.facts_at hr.2.1 hr.2.2.1 (by have := hr.2.2.2.1; omega) hT (BeamcProofs.RouteB.Checker.Walk.iter_running hi)
-          exact (hI pi ci ar0 w0 tr hr.1 hr.2.1 hr.2.2.1 (by have := hr.2.2.2.1; omega)
-            (fun j hj => (hr.2.2.2.2 j (by omega)).trans (push_same j hj)) y psT lits hT fa vu (BeamcProofs.RouteB.Checker.Walk.iter_running hi)).2.2.2.2.2.2.2.2.2) hc))
+          obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ := hI pi ci ar0 w0 tr hr.1 hr.2.1 hr.2.2.1 (by have := hr.2.2.2.1; omega)
+            (fun j hj => (hr.2.2.2.2 j (by omega)).trans (push_same j hj)) y psT lits hT fa vu (BeamcProofs.RouteB.Checker.Walk.iter_running hi)
+          exact h) hc))
     (fun he => (mac he).1) ahead np keep ncl nha nclE
   have hfg : (R.T.st k.1).func = g := by
     obtain ⟨pi, ci, ar0, w0, tr, hr⟩ := runAt_of (fn g hg) hp hx hl
