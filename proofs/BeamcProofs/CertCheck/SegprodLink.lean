@@ -653,6 +653,8 @@ structure TaskOK (p p' : Prod') (op : beamc_core.mach.MachOp) (pos : Usize) (sp 
     t.pos.val = if t.fix_then then labelAt p label else pos.val + 1
   ne : t.fix_step ≠ opt_verify.seg.NONE
   start : t.start = mach_verify.segprod.NOPOS
+  armNone : ∀ b cd th el, t.fix_then = true → p'.steps.val[t.fix_step.val]? = some b →
+    b.kind = .Branch cd th el → th = opt_verify.seg.NONE
 
 /-- A call after which the walk goes on (`Goto`, or `Step`, before the walk pushes its step) pushed
 nothing and keeps the pending step and the first one, or hands back one of its own steps as the
@@ -1334,6 +1336,7 @@ theorem jcc_lk {p p' : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
                     simp only [hset1, List.length_set]
                     omega
                   · simp [hi4v]
+                  · intro _ _ _ _ hft; cases hft
             · rw [if_neg hhj] at h14
               obtain ⟨⟨r1, p5⟩, hp5, h14⟩ := (bind_eq_ok _ _ _).mp h14
               simp only [uncurry_eq] at h14
@@ -1393,6 +1396,7 @@ theorem jcc_lk {p p' : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
                   obtain ⟨-, -, hset⟩ := index_mut_elem hidx
                   simp only [hset, List.length_set]; omega
                 · simp [hi2v]
+                · intro _ _ _ _ hft; cases hft
           · rw [if_neg hcut] at h13
             obtain ⟨v, -, h14⟩ := (bind_eq_ok _ _ _).mp h13
             obtain ⟨sub1, hsub1, h15⟩ := (bind_eq_ok _ _ _).mp h14
@@ -1409,9 +1413,37 @@ theorem jcc_lk {p p' : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
               fun q hq hd => (by cases hq; exact absurd rfl hd), fun k ws hk => (by cases hk)⟩
             intro t ht
             simp only [List.mem_append, List.mem_singleton] at ht
+            have hb_none : ∀ st cd th el, p4.steps.val[b.val]? = some st →
+                st.kind = .Branch cd th el → th = opt_verify.seg.NONE := by
+              intro st cd th el hst hkb
+              have hb2_kind : ∀ st2, p2.steps.val[b.val]? = some st2 → st2.kind = .Branch cond opt_verify.seg.NONE opt_verify.seg.NONE := by
+                intro st2 hst2
+                rcases push_step_ok hp2 with ⟨_, e2⟩ | ⟨i', hi', hi'v, hs2, -, -⟩
+                · cases hr
+                · have hbv : b.val = p.steps.val.length := by rw [← Result.ok_injective hi' ▸ hr]; exact hi'v
+                  rw [hs2, hbv, List.getElem?_append_right (le_refl _)] at hst2
+                  simp only [Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hst2
+                  rw [← hst2]
+              obtain ⟨-, -, -, hn4, hs4⟩ := link_ok hp4
+              by_cases hpv : prev = opt_verify.seg.NONE
+              · rw [hn4 hpv, hs3] at hst
+                have hk := hb2_kind st hst; rw [hk] at hkb; cases hkb; rfl
+              · obtain ⟨hlt4, hset4⟩ := hs4 hpv
+                rw [hset4] at hst
+                by_cases hbeq : b.val = prev.val
+                · rw [hbeq, List.getElem?_set_self hlt4] at hst
+                  cases hst
+                  have hst3 : p3.steps.val[prev.val]? = some p3.steps.val[prev.val] := List.getElem?_eq_getElem hlt4
+                  rw [hs3, ← hbeq] at hst3
+                  have hk := hb2_kind _ hst3
+                  dsimp only at hkb; rw [hk] at hkb; cases hkb; rfl
+                · rw [List.getElem?_set_ne hbeq, hs3] at hst
+                  have hk := hb2_kind st hst; rw [hk] at hkb; cases hkb; rfl
             rcases ht with rfl | rfl
-            · exact ⟨hb1, by dsimp only; omega, rfl, ⟨cond, label, rfl, by simp [htpv]⟩, hbN, rfl⟩
-            · exact ⟨hb1, by dsimp only; omega, rfl, ⟨cond, label, rfl, by simp [hi1v]⟩, hbN, rfl⟩
+            · exact ⟨hb1, by dsimp only; omega, rfl, ⟨cond, label, rfl, by simp [htpv]⟩, hbN, rfl,
+                fun st cd th el _ hst hkb => hb_none st cd th el hst hkb⟩
+            · exact ⟨hb1, by dsimp only; omega, rfl, ⟨cond, label, rfl, by simp [hi1v]⟩, hbN, rfl,
+                fun _ _ _ _ hft => by cases hft⟩
 
 set_option maxHeartbeats 1000000 in
 theorem one_op_lk_Jcc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}

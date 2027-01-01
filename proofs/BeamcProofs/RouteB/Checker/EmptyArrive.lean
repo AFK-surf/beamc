@@ -864,7 +864,7 @@ theorem edge_atCut {pin : EntryPin} {ci : Usize} (hs : ci.val < (P.X g).segs.val
         have hvt : v.val = t0.val := by
           have ht_ne : t ≠ opt_verify.seg.NONE := by
             have := I.lt hc'; have := I.cap; have := (hch cd t e hk).1; intro heq; rw [heq] at this; omega
-          rcases I.arm_keep _ _ _ _ cd0 t0 e0 cd t e ha hc hb_a hkm0.symm hk ht_ne with h | h
+          rcases I.arm_keep _ _ _ _ cd0 t0 e0 cd t e ha hc hb_a hkm0.symm hk ht_ne with h | ⟨_, h⟩
           · rw [← h]; exact (hch cd t e hk).1
           · exfalso
             have hv := (hch cd t e hk).1
@@ -1210,16 +1210,14 @@ private theorem jcc_cut_ne_noEnd {p p' : mach_verify.segprod.Prod} {mf : BeamcCo
                 have hic7' := Result.ok_injective hic7; rw [← hic7']
                 have hcast := UScalar.cast_val_eq .Usize val2
                 have hb2 : val2.val < 2 ^ 32 := val2.hBounds
-                rw [hcast]; exact Nat.mod_eq_of_lt (by
-                  have hnb : UScalarTy.Usize.numBits = System.Platform.numBits := rfl
-                  rw [hnb]; cases System.Platform.numBits_eq <;> omega)
+                rw [hcast]; have hnb : UScalarTy.Usize.numBits = System.Platform.numBits := rfl
+                rw [hnb]; rcases System.Platform.numBits_eq with h | h <;> rw [h] <;> exact Nat.mod_eq_of_lt (by omega)
               have hi8_val : ic8.val = val1.val := by
                 have hic8' := Result.ok_injective hic8; rw [← hic8']
                 have hcast := UScalar.cast_val_eq .Usize val1
                 have hb1 : val1.val < 2 ^ 32 := val1.hBounds
-                rw [hcast]; exact Nat.mod_eq_of_lt (by
-                  have hnb : UScalarTy.Usize.numBits = System.Platform.numBits := rfl
-                  rw [hnb]; cases System.Platform.numBits_eq <;> omega)
+                rw [hcast]; have hnb : UScalarTy.Usize.numBits = System.Platform.numBits := rfl
+                rw [hnb]; rcases System.Platform.numBits_eq with h | h <;> rw [h] <;> exact Nat.mod_eq_of_lt (by omega)
               obtain ⟨ks_ne, hk_ne, hnotin⟩ := hnoEnd
               have h_kind : p'.steps.val[p5.steps.val.length]? = some st_e := by
                 rw [← e.2.1]
@@ -1313,9 +1311,8 @@ private theorem jcc_cut_ne_noEnd {p p' : mach_verify.segprod.Prod} {mf : BeamcCo
               have hic' := Result.ok_injective hic; rw [← hic']
               have hcast := UScalar.cast_val_eq .Usize val1
               have hb1 : val1.val < 2 ^ 32 := val1.hBounds
-              rw [hcast]; exact Nat.mod_eq_of_lt (by
-                have hnb : UScalarTy.Usize.numBits = System.Platform.numBits := rfl
-                rw [hnb]; cases System.Platform.numBits_eq <;> omega)
+              rw [hcast]; have hnb : UScalarTy.Usize.numBits = System.Platform.numBits := rfl
+              rw [hnb]; rcases System.Platform.numBits_eq with h | h <;> rw [h] <;> exact Nat.mod_eq_of_lt (by omega)
             obtain ⟨ks_ne, hk_ne, hnotin⟩ := hnoEnd
             have h_kind : p'.steps.val[p4.steps.val.length]? = some st_e := by
               rw [← e.2.1]
@@ -1761,8 +1758,8 @@ theorem emptyPos_macro
         have hop_j : opOf P (movePc (τ.st k) cl.pos.val) = some (.Jcc cond l) := by
           rw [← hop]; exact call_opAt cl (by rw [hfn_j]; exact T.code) hpc_j
         rcases hks with rfl | rfl
-        · have hk1' : kinds cl.pA = kinds cl.pB ++ ([.Branch _ _ _] ++ [.End]) := by simpa using k1
-          have := (jcc_handler_clob_iff hfn_j T.code cl hop hst0 (hI'.ok _ _ hc) hk1' ⟨_, _, _, .inl rfl⟩ hop_j hpc_j).1.mp hclA
+        · simp only [List.cons_append, List.nil_append] at k1
+          have := (jcc_handler_clob_iff hfn_j T.code cl hop hst0 (hI'.ok _ _ hc) k1 ⟨_, _, _, .inl rfl⟩ hop_j hpc_j).1.mp hclA
           rcases this with ⟨_, _, _, h⟩; cases h
         · have hlen_tot : cl.pA.steps.val.length = cl.pB.steps.val.length + 3 := by
             have := congrArg List.length k1
@@ -1816,13 +1813,17 @@ theorem emptyPos_macro
                 have hlt_v := hI'.lt hc'
                 have hcap := hI'.cap
                 intro h0; rw [h0] at hbr_t; omega
-              rcases hI'.arm_keep _ _ _ _ _ _ _ cd t e ha hc hb hkm.symm hk_br ht_ne with h | h
+              rcases hI'.arm_keep _ _ _ _ _ _ _ cd t e ha hc hb hkm.symm hk_br ht_ne with h | ⟨htn, _⟩
               · rw [hbr_t, h, ht0]
-              · exact absurd (h cl' (by rw [← hbr_t]; exact hc')) (by omega)
+              · have hlt_v := hI'.lt hc'
+                have hcap := hI'.cap
+                rw [htn] at ht0
+                omega
           have h_cl_v := hI'.span y.2.2.1.step.val cl hc lo (by omega) v.val (by omega) (by omega)
           rw [h_cl_v] at hc'; cases hc'
           exact absurd h_first (by omega)
       · rw [hst_cl] at h; cases Result.ok_injective h
+    obtain ⟨lo, -, -, -⟩ := pushed_step hI' (jcc_noStep hop) ha hc
     exact absurd h_first (by rw [hstep_cl] at hc'; cases hc'; omega)
   · -- ncl2_other
     intro pi ci ar0 w0 tr hr hs y ch v cl hpc hstep hc hc' lt h_other hc2
