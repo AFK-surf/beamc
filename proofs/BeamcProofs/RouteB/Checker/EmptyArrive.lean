@@ -934,6 +934,7 @@ theorem emptyPos_macro
       CallOk (P.W g).p0 cl → (P.W g).C ci y.2.2.1.step.val = some cl →
         y.2.2.1.step.val = cl.pB.steps.val.length + 1 → ¬ AtCut P (τ.st k'))
     (win : ¬ InWindow P τ.st k')
+    (stubOp : ∀ m, m < k' → InStub P τ.st m → ∃ op, opOf P (τ.st m) = some op ∧ StubBounds.StubLike op)
     (hP : BeamcProofs.RouteB.Checker.MacroWindow.ProducerOf P)
     (back : ∀ ci n (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) cond l sb y,
       TgtPc (P.X g) (P.W g) pin ci (τ.st k) y → y.2.2.1.step.val = n → (P.W g).C ci n = some cl →
@@ -993,13 +994,14 @@ theorem emptyPos_macro
       rw [ite_eq_right fun h => hn h.2.2] at h2
       split at h2 <;> omega
     obtain ⟨i', hi', hclA, hpr', -⟩ := hclA_ex
+    have hf_k := hpc.1.trans F.func
     obtain ⟨-, _, cl1, d, -, I, hc1, pos, -⟩ := hpc
     rw [hc] at hc1; cases hc1
     have ha0 : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((τ.st k).m.pc, d) cl.entry := by
       rcases pos with ⟨h, -⟩ | h | h
       · exact h
-      · obtain ⟨-, -, r⟩ := hr.2.2.1
-        obtain ⟨a1, h1, h2⟩ := armRun_succ r hstep (List.getElem?_eq_getElem hr.2.2.2.1)
+      · obtain ⟨⟨-, -, r⟩, hl, -⟩ := hr.2.2
+        obtain ⟨a1, h1, h2⟩ := armRun_succ r hstep (List.getElem?_eq_getElem hl)
         have nE' : a1.kind ≠ .End := by
           rcases h2 with ⟨h2, -⟩ | ⟨_, _, _, h2, -⟩
           · exact h2
@@ -1024,8 +1026,8 @@ theorem emptyPos_macro
           · rw [h3] at h2; cases h2
         · exact (ncl pi ci ar0 w0 tr hr y ch cl hpc hstep hc hCl).elim
     obtain ⟨j, hkj, hjk, hsj⟩ := reach_op h0 hz thunk T CL hlt hin R (fun h => notB_of_passed R hlt h hB)
-      (by have := hpc.1; exact this.trans F.func) nl ha0
-    have hfj : (τ.st j).func = g := by rw [hsj]; exact hpc.1.trans F.func
+      hf_k nl ha0
+    have hfj : (τ.st j).func = g := by rw [hsj]; exact hf_k
     have hpj : (τ.st j).m.pc = cl.pos.val := by rw [hsj]; rfl
     have hopj : opOf P (τ.st j) = some cl.op := call_opAt cl (by rw [hfj]; exact T.code) hpj
     have hpr_j : Produced P (τ.st j) := by
@@ -1034,23 +1036,19 @@ theorem emptyPos_macro
     obtain rfl : j = i' := by
       have noB : NoTrapRun.NoB P τ.st j (k' - 1) := fun m a b => nB m (by omega) (by omega)
       by_cases hst : InStub P τ.st (j + 1)
-      · obtain ⟨i0, sb, hi0, hat, nobk⟩ := NoTrapRun.stub_stays hst (Nat.le_succ j) (by omega) noB
-        have hst' : InStub P τ.st k' := ⟨i0, sb, by omega, hat, fun m a b => by
-          rcases Nat.lt_or_eq_of_le b with h | rfl
-          · exact nobk m a (by omega)
-          · exfalso; exact nB (k' - 1) (by omega) (by omega) (by omega)⟩
-        exact (stubB hcut_k'.1 hst').elim
+      · exfalso
+        obtain ⟨i0, sb, hi0, hat, nobk⟩ := NoTrapRun.stub_stays hst (Nat.le_succ j) (by omega) noB
+        have hst_i' : InStub P τ.st i' := ⟨i0, sb, by omega, hat, fun m a b => nobk m a (by omega)⟩
+        obtain ⟨op, hop_s, hlike⟩ := stubOp i' (by omega) hst_i'
+        obtain ⟨⟨cond', l', hop', -⟩, -⟩ := hclA
+        rw [hop'] at hop_s; cases hop_s
+        simp [StubBounds.StubLike] at hlike
       by_cases hw : InWindow P τ.st (j + 1)
       · obtain ⟨i0, h3, h4, rs, h5⟩ := NoTrapRun.window_stays hw (Nat.le_succ j) (by omega) noB
-        have hx : ¬ (k' ≤ i0 + 4 ∧ (∀ ht : rs.1 = .tail, k' ≤ i0 + 3)) := by
-          intro hx; exact win ⟨i0, by omega, hx.1, rs, hx.2⟩
         have h4' : i0 + 4 = k' := by
           by_contra hne
           exact nB (i0 + 4) (by omega) (by omega) (.inr (.inr (.inl ⟨i0, rs, .inl rfl⟩)))
-        -- `k' - 1 = i0 + 3` is inside resolver window, not a `handler_jcc`
-        have hlt_i' : i' = i0 + 3 := by omega
-        subst hlt_i'
-        exact (win ⟨i0, by omega, by omega, rs, fun _ => by omega⟩).elim
+        exact absurd (⟨i0, by omega, by omega, rs, fun _ => by omega⟩ : InWindow P τ.st k') win
       by_cases hnh : AtHandlerResolver P (τ.st j) ∧ (τ.st (j + 1)).m.regs P.arch.retReg = 0
       · obtain ⟨⟨c', hcal, hcr⟩, q, hq, hres⟩ := hnh.1
         have hstepj := τ.step j (hin.le (by omega))
@@ -1107,9 +1105,9 @@ theorem emptyPos_macro
       · exact (nB _ (by omega) hlt' (b_of_produced hpr_j hst hw hnh)).elim
       · omega
     obtain ⟨⟨cond, l, hop', hst0⟩, -⟩ := hclA
-    rw [hopj] at hop'; cases hop'
+    have hop_eq : cl.op = .Jcc cond l := Option.some.inj (hopj.symm.trans hop')
     rw [hfj] at hst0
-    exact ⟨cond, l, rfl, hst0, by rw [← hsj]; exact hclA⟩
+    exact ⟨cond, l, hop_eq, hst0, by rw [← hsj]; exact hclA⟩
   refine emptyPos_arrive hI same T.noErr sf gone ?_ ?_ ?_ ?_
   · -- ncl2_edge
     intro pi ci ar0 w0 tr hr hs y ch v a cl hpc hstep ha hc hc' lt hb es hc2
@@ -1247,8 +1245,8 @@ theorem emptyPos_macro
       · exact h2 h3
       · rw [h3] at h2; cases h2
     obtain ⟨cond, l, hop, hst0, hclA⟩ := hcl_of_cut2 hr hs hpc hstep ha hc nl hc2
-    obtain ⟨-, _, r⟩ := hr.2.2
-    obtain ⟨a1, h1, h2⟩ := armRun_succ r hstep (List.getElem?_eq_getElem hr.2.2.2.1)
+    obtain ⟨-, -, ⟨_, _, r⟩, hlt_tr, -⟩ := hr
+    obtain ⟨a1, h1, h2⟩ := armRun_succ r hstep (List.getElem?_eq_getElem hlt_tr)
     have hne_end : a1.kind ≠ .End := by
       rcases h2 with ⟨h2, -⟩ | ⟨_, _, _, h2, -⟩
       · exact h2
