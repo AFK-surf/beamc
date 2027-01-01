@@ -491,21 +491,26 @@ set_option maxHeartbeats 400000 in
 /-- `codeOf` is the encoder's code, in the checker's extraction. -/
 theorem code_cert {po : BeamcCore.Opt.ssa.PrimOp} {v bs : alloc.vec.Vec Std.U8} {c : Std.U32}
     (h : BeamcCore.CertCheck.encode.serialize_prim po v = ok (c, bs)) : c.val = codeOf po := by
+  have done_ok : ∀ {x : Std.U32} {y : alloc.vec.Vec Std.U8}, ok (x, y) = ok (c, bs) → c = x := fun hx =>
+    ((Prod.mk.inj (Result.ok_injective hx)).1).symm
   unfold BeamcCore.CertCheck.encode.serialize_prim at h
   cases po
-  all_goals dsimp only at h
   all_goals
-    repeat' first
-      | split at h
-      | (obtain ⟨_, _, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h)
+    first
+      | (obtain ⟨_, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+         unfold BeamcCore.CertCheck.ssa.prim_opcode at h1
+         have := done_ok h; subst this; cases Result.ok_injective h1
+         simp [codeOf, BeamcCore.CertCheck.ssa.PRIM_GET_EXCEPTION,
+           BeamcCore.CertCheck.ssa.PRIM_CATCH_VALUE, BeamcCore.CertCheck.ssa.PRIM_OP_CORE_ONLY]; done)
+      | (dsimp only at h
+         repeat' first
+           | (have := done_ok h; subst this; unfold BeamcCore.CertCheck.ssa.prim_opcode; done)
+           | split at h
+           | (obtain ⟨_, _, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h))
   all_goals
-    unfold BeamcCore.CertCheck.ssa.prim_opcode at h
-    dsimp only at h
-    have e := Result.ok_injective h
-    simp only [Prod.mk.injEq] at e
-    obtain ⟨rfl, _⟩ := e
-    simp [codeOf, BeamcCore.CertCheck.ssa.PRIM_GET_EXCEPTION,
-      BeamcCore.CertCheck.ssa.PRIM_CATCH_VALUE, BeamcCore.CertCheck.ssa.PRIM_OP_CORE_ONLY]
+    simp only [codeOf, BeamcCore.CertCheck.ssa.PRIM_GET_EXCEPTION,
+      BeamcCore.CertCheck.ssa.PRIM_CATCH_VALUE, BeamcCore.CertCheck.ssa.PRIM_OP_CORE_ONLY] at h ⊢
+    try (have := done_ok h; subst this; rfl)
 
 /-- **The checker's `prim_key` and the validator's `serialize_prim` give a descriptor one code.** -/
 theorem code_same {po : BeamcCore.Opt.ssa.PrimOp} {v bs : alloc.vec.Vec Std.U8} {c code : Std.U32}
