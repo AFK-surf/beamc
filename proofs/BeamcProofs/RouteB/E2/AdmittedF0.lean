@@ -32,7 +32,7 @@ theorem str_cmp_zero {s t : String} {a b : Slice U8} (ha : a.val = beamc_core.ut
 def Row (e : BeamcCore.MachVerify.mach_verify.linear.table.Admitted) (t : String × String × Nat) : Prop :=
   e.module.val = beamc_core.utf8Bytes t.1 ∧ e.function.val = beamc_core.utf8Bytes t.2.1 ∧ e.arity.val = t.2.2
 
-private theorem f0Builtins_length : f0Builtins.length = 231 := by decide +kernel
+private theorem f0Builtins_length : f0Builtins.length = 237 := by decide +kernel
 
 private theorem admitted_count_val :
     mach_verify.linear.table.ADMITTED_COUNT.val = f0Builtins.length := by

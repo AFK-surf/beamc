@@ -1898,7 +1898,7 @@ fn e2e_user_io_ignores_exit_signals_other_than_kill() {
 /// before and after the call, mailbox 3 after the drain).
 #[test]
 fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
-    const COVERED: [&str; 231] = [
+    const COVERED: [&str; 237] = [
         "erlang:get_module_info/1",
         "erlang:get_module_info/2",
         "erlang:display/1",
@@ -2130,6 +2130,12 @@ fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
         "binary:match/3",
         "binary:matches/2",
         "binary:matches/3",
+        "binary:compile_pattern/1",
+        "ets:match_spec_run_r/3",
+        "erlang:term_to_binary/1",
+        "erlang:term_to_binary/2",
+        "erlang:term_to_iovec/1",
+        "erlang:term_to_iovec/2",
     ];
     use beamc_core::mach_verify::linear::table::ADMITTED;
     use std::collections::BTreeSet;
@@ -2592,6 +2598,16 @@ fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
             "{binary_matches_2_bad,true}",
             "{binary_matches_3,true}",
             "{binary_matches_3_bad,true}",
+            "{compile_pattern_1,true}",
+            "{compile_pattern_1_bad,true}",
+            "{match_spec_run_r_3,true}",
+            "{match_spec_run_r_3_bad,true}",
+            "{term_to_binary_1,true}",
+            "{term_to_binary_2,true}",
+            "{term_to_binary_2_bad,true}",
+            "{term_to_iovec_1,true}",
+            "{term_to_iovec_2,true}",
+            "{term_to_iovec_2_bad,true}",
             "{ets_match_2,true}",
             "{ets_match_2_bad,true}",
             "{ets_select_2,true}",

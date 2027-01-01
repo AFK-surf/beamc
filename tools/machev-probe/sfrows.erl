@@ -108,7 +108,7 @@ map_wf_rows() ->
              {Flat, (maps:remove(id(7), Flat))#{id(70) => {7}}}, {Hamt, (maps:remove(id(70), Hamt))#{id(700) => {70}}},
              {#{a => id(1)}, #{a => id(1.0)}}, {#{id(1) => a}, #{id(1.0) => a}}]],
     %% the control for terms the probe cannot decide: a map as a key, to a builtin that is not admitted
-    <<131, _/binary>> = erlang:term_to_binary(id(#{id(#{}) => 1, a => 2})),
+    [_, _] = maps:to_list(id(#{id(#{}) => 1, a => 2})),
     [begin
          erlang:display({map_wf, map_size(M)}),
          true = erlang:display([M]),
@@ -211,7 +211,7 @@ bif_direct_rows() ->
     MB = try mono_tail(id(not_a_unit)) catch error:R1 -> R1 end,
     MN = is_integer(erlang:monotonic_time(id(millisecond))),
     XT = try exit_tail(id({sf_exit_tail, 1})) catch exit:R2 -> R2 end,
-    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10(), bif_direct_rows11(), bif_direct_rows12(), bif_direct_rows13(), bif_direct_rows14(), bif_direct_rows15(), bif_direct_rows16(), bif_direct_rows17(), bif_direct_rows18(), bif_direct_rows19(), bif_direct_rows20(), bif_direct_rows21(), bif_direct_rows22(), bif_direct_rows23(), bif_direct_rows24(), bif_direct_rows25()}.
+    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10(), bif_direct_rows11(), bif_direct_rows12(), bif_direct_rows13(), bif_direct_rows14(), bif_direct_rows15(), bif_direct_rows16(), bif_direct_rows17(), bif_direct_rows18(), bif_direct_rows19(), bif_direct_rows20(), bif_direct_rows21(), bif_direct_rows22(), bif_direct_rows23(), bif_direct_rows24(), bif_direct_rows25(), bif_direct_rows26()}.
 mono_tail(U) -> erlang:monotonic_time(U).
 exit_tail(R) -> erlang:exit(R).
 %% the CALLBIFDIRECT second batch (ets:whereis/1 (no table, a table), ets:safe_fixtable/2 on a named table,
@@ -644,6 +644,23 @@ bmatch_tail(B, P) -> binary:match(B, P).
 bmatch_tail(B, P, O) -> binary:match(B, P, O).
 bmatches_tail(B, P) -> binary:matches(B, P).
 bmatches_tail(B, P, O) -> binary:matches(B, P, O).
+
+bif_direct_rows26() ->
+    CP = binary:match(id(<<"abc">>), binary:compile_pattern(id(<<"b">>))),
+    L = lists_seq(1, 4000),
+    MS = ets:match_spec_compile(id([{'$1', [], ['$1']}])),
+    MSR = few_reductions(fun() -> length(msr_tail(L, MS, [])) end),
+    T2B1 = few_reductions(fun() -> byte_size(t2b_tail(L)) end),
+    T2B2 = few_reductions(fun() -> byte_size(t2b_tail(L, id([]))) end),
+    T2I1 = few_reductions(fun() -> iolist_size(t2i_tail(L)) end),
+    T2I2 = few_reductions(fun() -> iolist_size(t2i_tail(L, id([]))) end),
+    {bif_direct_rows26, CP, MSR, T2B1, T2B2, T2I1, T2I2}.
+
+msr_tail(L, MS, A) -> ets:match_spec_run_r(L, MS, A).
+t2b_tail(T) -> erlang:term_to_binary(T).
+t2b_tail(T, O) -> erlang:term_to_binary(T, O).
+t2i_tail(T) -> erlang:term_to_iovec(T).
+t2i_tail(T, O) -> erlang:term_to_iovec(T, O).
 
 from_keys_tail(Ks, V) -> maps:from_keys(Ks, V).
 make_tuple_tail(N, D) -> erlang:make_tuple(N, D).

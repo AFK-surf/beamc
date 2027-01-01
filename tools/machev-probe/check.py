@@ -1126,8 +1126,8 @@ def c32_term(stats, mfa, side, adm, d):
     if d is not None and not d["truncated"]:
         return True
     stats[("c32", "undecided-%d" % adm)] += 1
-    # the control: sfrows hands term_to_binary/1 (not admitted) a map with a map for a key
-    stats[("c32", "control")] += (mfa, side) == ("erlang:term_to_binary/1", "arg0")
+    # the control: sfrows hands maps:to_list/1 (not admitted) a map with a map for a key
+    stats[("c32", "control")] += (mfa, side) == ("maps:to_list/1", "arg0")
     return False
 
 def c32_missing(stats):

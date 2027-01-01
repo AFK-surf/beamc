@@ -64,7 +64,7 @@ pub struct Admitted {
 }
 
 /// Number of admitted builtins.
-pub const ADMITTED_COUNT: usize = 231;
+pub const ADMITTED_COUNT: usize = 237;
 
 /// **The admitted builtins**, the one list (lead ruling: a whitelist; BIF model r3, A0): the
 /// builtins certified code may call, the runtime gate's list (`R-RT-BIF-GATE`, beamrt reads it)
@@ -611,6 +611,19 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
     Admitted { module: "binary", function: "matches", arity: 2, footprint: 0,
         collects: true, suspends: true, may_exit: true, fetch_local: true },
     Admitted { module: "binary", function: "matches", arity: 3, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    // Pattern-compile / match-spec-run / term-encoding BIFs (twenty-sixth batch):
+    Admitted { module: "binary", function: "compile_pattern", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "ets", function: "match_spec_run_r", arity: 3, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "term_to_binary", arity: 1, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "term_to_binary", arity: 2, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "term_to_iovec", arity: 1, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "term_to_iovec", arity: 2, footprint: 0,
         collects: true, suspends: true, may_exit: true, fetch_local: true },
 ];
 
