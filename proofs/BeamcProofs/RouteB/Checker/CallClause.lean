@@ -300,27 +300,27 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
         have e := cl.eq; rw [hf] at e
         unfold mach_verify.segprod.one_op at e
         dsimp only at e
-        obtain ⟨i, hi, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-        have h1 : f ≠ i := by
+        obtain ⟨t1, ht1, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+        have h1 : f ≠ t1 := by
           intro heq; subst heq
           have hd := H.direct
-          have hi_val : i.val = 4294967291 := by
-            unfold mach_verify.segprod.THUNK_CALL_BIF_DIRECT at hi
+          have hval : f.val = 4294967291 := by
+            unfold mach_verify.segprod.THUNK_CALL_BIF_DIRECT at ht1
             have : core.num.U32.MAX - 4#u32 = ok 4294967291#u32 := by unfold core.num.U32.MAX; rfl
-            exact congrArg UScalar.val (Result.ok_injective (hi.symm.trans this))
+            exact congrArg UScalar.val (Result.ok_injective (ht1.symm.trans this))
           omega
         rw [ite_eq_right h1] at e
-        obtain ⟨i1, hi1, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-        have h2 : f ≠ i1 := by
+        obtain ⟨t2, ht2, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+        have h2 : f ≠ t2 := by
           intro heq; subst heq
           have hd := H.direct
-          have hi_val : i1.val = 4294967292 := by
-            unfold mach_verify.segprod.THUNK_APPLY_MFA_PACKED at hi1
+          have hval : f.val = 4294967292 := by
+            unfold mach_verify.segprod.THUNK_APPLY_MFA_PACKED at ht2
             have : core.num.U32.MAX - 3#u32 = ok 4294967292#u32 := by unfold core.num.U32.MAX; rfl
-            exact congrArg UScalar.val (Result.ok_injective (hi1.symm.trans this))
+            exact congrArg UScalar.val (Result.ok_injective (ht2.symm.trans this))
           omega
         rw [ite_eq_right h2] at e
-        have h3 : ¬ f.val ≥ 4294967040 := by have := H.direct; omega
+        have h3 : ¬ (f.val ≥ 4294967040) := by have := H.direct; omega
         repeat' (first
           | (rw [BeamcProofs.Ssa.bind_eq_ok] at e; obtain ⟨_, _, e⟩ := e)
           | (split at e)
