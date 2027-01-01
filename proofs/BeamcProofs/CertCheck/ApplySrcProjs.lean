@@ -1336,6 +1336,7 @@ private theorem fact_of_snoc_ne {xs ys : alloc.vec.Vec (U32 × U64)} {w1 b : U32
     · simp only [ho, ↓reduceIte] at hr_y
       obtain ⟨⟨a, t⟩, hidx, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
       obtain ⟨_, hget⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hidx
+      simp only [alloc.vec.Vec.deref] at hget
       rw [heq, hie, List.getElem?_append_right (le_refl _)] at hget
       simp at hget; obtain ⟨rfl, rfl⟩ := hget
       have hne : w1 ≠ b := hbw.symm
@@ -1369,6 +1370,7 @@ private theorem fact_of_snoc_ne {xs ys : alloc.vec.Vec (U32 × U64)} {w1 b : U32
     · simp only [ho, ↓reduceIte] at hr_y ⊢
       obtain ⟨⟨a, t⟩, hidx, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
       obtain ⟨_, hget_y⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hidx
+      simp only [alloc.vec.Vec.deref] at hget_y
       have hget_x : xs.val[i.val]? = some (a, t) := by
         rwa [heq, List.getElem?_append_left (by omega)] at hget_y
       have hilt_x : i.val < xs.deref.val.length := by simp [alloc.vec.Vec.deref]; omega
@@ -1379,8 +1381,9 @@ private theorem fact_of_snoc_ne {xs ys : alloc.vec.Vec (U32 × U64)} {w1 b : U32
           have := List.getElem?_eq_getElem hilt_x
           rw [show xs.deref.val = xs.val from rfl] at this
           rw [hget_x] at this; exact Option.some.inj this.symm
-        simp [hg']
+        rw [hg']
       rw [hidx_x, bind_ok]
+      dsimp only at hr_y ⊢
       obtain ⟨o1, ho1, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
       obtain ⟨i4, hi4, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
       have hr_eq := Result.ok_injective hr_y; subst hr_eq
@@ -1389,7 +1392,7 @@ private theorem fact_of_snoc_ne {xs ys : alloc.vec.Vec (U32 × U64)} {w1 b : U32
       exact ih i4 o1 (by have := usize_add_one hi4; omega) (by have := usize_add_one hi4; omega) hl_y
     · simp only [ho, ↓reduceIte] at hr_y ⊢
       have hr_eq := Result.ok_injective hr_y; subst hr_eq
-      dsimp only at hl_y ⊢
+      simp only [bind_ok] at hl_y ⊢
       exact hl_y
 
 private theorem size_of_obj_snoc_ne {xs ys : alloc.vec.Vec (U32 × I64)} {w1 b : U32} {sv : I64}
@@ -1414,6 +1417,7 @@ private theorem size_of_obj_snoc_ne {xs ys : alloc.vec.Vec (U32 × I64)} {w1 b :
     simp only [hlt_y, hge_x, ↓reduceIte] at hr_y ⊢
     obtain ⟨⟨a, t⟩, hidx, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
     obtain ⟨_, hget⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hidx
+    simp only [alloc.vec.Vec.deref] at hget
     rw [heq, hie, List.getElem?_append_right (le_refl _)] at hget
     simp at hget; obtain ⟨rfl, rfl⟩ := hget
     have hne : w1 ≠ b := hbw.symm
@@ -1439,6 +1443,7 @@ private theorem size_of_obj_snoc_ne {xs ys : alloc.vec.Vec (U32 × I64)} {w1 b :
     simp only [hlt_x, hlt_y, ↓reduceIte] at hr_y ⊢
     obtain ⟨⟨a, t⟩, hidx, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
     obtain ⟨_, hget_y⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hidx
+    simp only [alloc.vec.Vec.deref] at hget_y
     have hget_x : xs.val[i.val]? = some (a, t) := by
       rwa [heq, List.getElem?_append_left (by omega)] at hget_y
     have hilt_x : i.val < xs.deref.val.length := by simp [alloc.vec.Vec.deref]; omega
@@ -1449,8 +1454,9 @@ private theorem size_of_obj_snoc_ne {xs ys : alloc.vec.Vec (U32 × I64)} {w1 b :
         have := List.getElem?_eq_getElem hilt_x
         rw [show xs.deref.val = xs.val from rfl] at this
         rw [hget_x] at this; exact Option.some.inj this.symm
-      simp [hg']
+      rw [hg']
     rw [hidx_x, bind_ok]
+    dsimp only at hr_y ⊢
     obtain ⟨o1, ho1, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
     obtain ⟨i4, hi4, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
     have hr_eq := Result.ok_injective hr_y; subst hr_eq
@@ -1473,7 +1479,11 @@ private theorem termWord_back_of_ne {s s4 : MState} {w1 b : U32} {k : I64} {wd :
     · exact contains_of_push_ne h hbw hc
   · rcases htags_eq with h | h
     · have hd : s4.tags.deref = s.tags.deref := by
-        cases h1 : s4.tags; cases h2 : s.tags; simp only [h1, h2] at h; subst h; rfl
+        cases h1 : s4.tags with | mk sl1 =>
+        cases h2 : s.tags with | mk sl2 =>
+        simp only [h1, h2] at h
+        have h' : sl1 = sl2 := h
+        rw [h']
       rw [← hd]; exact hft
     · exact fact_of_snoc_ne h hbw hft
   · rcases hbc with hb | hcn
@@ -1481,21 +1491,23 @@ private theorem termWord_back_of_ne {s s4 : MState} {w1 b : U32} {k : I64} {wd :
       unfold BeamcProofs.CertCheck.Region.boxedTest at hb ⊢
       rcases hsizes_eq with h | ⟨_, h⟩
       · have hd : s4.sizes.deref = s.sizes.deref := by
-          cases h1 : s4.sizes; cases h2 : s.sizes; simp only [h1, h2] at h; subst h; rfl
+          cases h1 : s4.sizes with | mk sl1 =>
+          cases h2 : s.sizes with | mk sl2 =>
+          simp only [h1, h2] at h
+          have h' : sl1 = sl2 := h
+          rw [h']
         rw [← hd]; exact hb
       · split at hb
         · split at hb
           · peel_bind hb as i1; peel_bind hb as i2
             split at hb
             · peel_bind hb as i3; peel_bind hb as i4
-              split at hb
-              · peel_bind hb as sz with hsz
-                have hsz0 := size_of_obj_snoc_ne h hbw hsz
-                simp only [hsz0, bind_ok] at hb ⊢; exact hb
-              · exact hb
-            · exact hb
-          · exact hb
-        · exact hb
+              peel_bind hb as sz with hsz
+              have hsz0 := size_of_obj_snoc_ne h hbw hsz
+              simp only [hsz0, bind_ok] at hb ⊢; exact hb
+            · simp at hb
+          · simp at hb
+        · simp at hb
     · exact .inr hcn
 
 private theorem termWord_region_step_gen {Zn : Zones} {hv : BeamcProofs.Sim.HeapView}
@@ -1691,7 +1703,7 @@ theorem cohAtP_apply_src_projs_barrier {P : WEnv → Prop} (hP : FrameStable P)
   induction m with
   | zero =>
     intro j a s ws kl idx cur npinC EC ρC φC hm hle _ _ _ hstep _ hmono
-      baC bmC rbC lbC hcoC opqC covC ltC lrlC vwC ciC ecmC emaC evnC pnC hPEC nfC _ _ _ _ _ hwsC _ _
+      baC bmC rbC lbC hcoC opqC covC ltC lrlC vwC ciC ecmC emaC evnC pnC hPEC nfC _ _ _ _ hwsC _ _ _
     unfold certcheck_mach.path_check.apply_src_projs_loop at hstep
     rw [loop.eq_1] at hstep
     unfold certcheck_mach.path_check.apply_src_projs_loop.body at hstep; dsimp only at hstep
@@ -2493,11 +2505,15 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
     (fun e he a' ha' => by
       have hv0 := hTags0 e he
       have hw := BeamcProofs.CertCheck.Rebuild.w_plain ha' (by simp [decodeLeaf])
-      simp [wArena, ha', hw, BeamcProofs.SsaSym.W.isValueNode, ofExtracted] at hv0)
+      simp [wArena, ha', hw, BeamcProofs.SsaSym.W.isValueNode, ofExtracted,
+        BeamcProofs.RouteB.Checker.MachInv.ofExtractedLeaf,
+        BeamcProofs.RouteB.Checker.MachInv.decodeLeaf] at hv0)
     (fun e he a' ha' => by
       have hv0 := hSizes0 e he
       have hw := BeamcProofs.CertCheck.Rebuild.w_plain ha' (by simp [decodeLeaf])
-      simp [wArena, ha', hw, BeamcProofs.SsaSym.W.isValueNode, ofExtracted] at hv0)
+      simp [wArena, ha', hw, BeamcProofs.SsaSym.W.isValueNode, ofExtracted,
+        BeamcProofs.RouteB.Checker.MachInv.ofExtractedLeaf,
+        BeamcProofs.RouteB.Checker.MachInv.decodeLeaf] at hv0)
     hpw0 zone hMem hHasMem hVal hTermTy hLen hPw hStep hFrame hGap
 
 end BeamcProofs.CertCheck.ApplySrcProjs
