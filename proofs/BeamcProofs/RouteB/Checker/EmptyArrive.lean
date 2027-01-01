@@ -574,7 +574,7 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
                 have e := Result.ok_injective hjcc; simp only [Prod.mk.injEq] at e
                 cases r2 with
                 | Err e2 =>
-                  have hp6_eq := BeamcProofs.CertCheck.JccSteps.edge_err hp6 rfl
+                  have hp6_eq := BeamcProofs.CertCheck.JccSteps.edge_err hp6
                   have hlen := congrArg List.length hk
                   simp only [kinds, List.length_map, List.length_append, List.length_cons, List.length_nil] at hlen
                   rw [← e.2.1, hp6_eq] at hlen
@@ -614,7 +614,7 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
                 · refine ⟨⟨fun _ => ⟨cd, t, e, rfl⟩, fun _ => rfl⟩, ?_⟩
                   intro cd' t' e' hks_eq
                   simp only [List.cons.injEq, and_true] at hks_eq
-                  cases hks_eq.1
+                  cases hks_eq
                   have hval2_eq : val2'.val = c.pB.steps.val.length + 1 := by omega
                   have h_i3_eq : i3.val = c.pB.steps.val.length := by
                     have h_val : val1.val = c.pB.steps.val.length := by
@@ -653,7 +653,7 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
               have e := Result.ok_injective hjcc; simp only [Prod.mk.injEq] at e
               cases r2 with
               | Err e2 =>
-                have hp5_eq := BeamcProofs.CertCheck.JccSteps.edge_err hp5 rfl
+                have hp5_eq := BeamcProofs.CertCheck.JccSteps.edge_err hp5
                 have hlen := congrArg List.length hk
                 simp only [kinds, List.length_map, List.length_append, List.length_cons, List.length_nil] at hlen
                 rw [← e.2.1, hp5_eq, hlen4, hlen3, hlen2] at hlen
@@ -683,7 +683,7 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
                 rw [congrArg (·.steps) e'.2.1.symm, h_imb_eq, List.length_set]
               have hlen_tot : c.pA.steps.val.length = c.pB.steps.val.length + 2 := by omega
               rcases hbk with ⟨cd, t, e, rfl | rfl⟩
-              · refine ⟨⟨fun h => by cases h, fun h => by rcases h with ⟨_, _, _, h⟩; cases h⟩, fun _ _ _ h => by cases h⟩
+              · refine ⟨⟨(fun h => by cases h), (fun ⟨_, _, _, h⟩ => by cases h)⟩, (fun _ _ _ h => by cases h)⟩
               · have hlen := congrArg List.length hk
                 simp only [kinds, List.length_map, List.length_append, List.length_cons, List.length_nil] at hlen
                 omega
