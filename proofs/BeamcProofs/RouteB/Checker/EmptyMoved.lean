@@ -551,7 +551,7 @@ theorem moved_of (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB 
     unfold AtCut
     rw [hpcT.1, F.func]
     exact ⟨hg, e, he, hp.trans hpe⟩
-  rcases at_cut fn hB hC hE abs hnd ⟨hat, stubB hat⟩ h hc with ⟨-, h1⟩ | ⟨h1, -⟩
+  rcases at_cut fn hB hC hE abs hnd htr ⟨hat, stubB hat⟩ h hc with ⟨-, h1⟩ | ⟨h1, -⟩
   · exact h1 l hl hp.symm
   · exact h1 l hl
 
@@ -623,7 +623,7 @@ theorem notEdge_of (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
     exact h
   obtain ⟨hf, hs, _, _, -, I, -⟩ := hpcT
   obtain ⟨hat, hpos⟩ := edgeAt_atCut F hg hs I (hf.trans F.func) hc ed
-  rcases at_cut fn hB hC hE abs hnd ⟨hat, stubB hat⟩ h hc with ⟨hz, -⟩ | ⟨-, h1, h2⟩
+  rcases at_cut fn hB hC hE abs hnd htr ⟨hat, stubB hat⟩ h hc with ⟨hz, -⟩ | ⟨-, h1, h2⟩
   · omega
   · exact ed.1.elim h1 h2
 
@@ -744,8 +744,10 @@ theorem hnd_of (hP : MacroWindow.ProducerOf P) {τ : Traj (edgeW P mabi) s0} :
   have ho8 : P.prog.opAt (τ.st (i + 8)).func (τ.st (i + 8)).m.pc = some (.Jcc .Eq h1l) := by
     rw [f8, p8, at_]; exact hj2
   rcases hl with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨sb, _, l, h, hst⟩ <;> (unfold opOf at h; rw [ho8] at h; cases h)
-  obtain ⟨-, -, _, _, _, _, -, -, -, -, -, -, -, hnoStub⟩ :=
+  obtain ⟨-, -, _, _, _, _, -, -, -, -, -, hj2', -, hnoStub⟩ :=
     BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hshape
+  have heq_h1 := Option.some.inj (hj2.symm.trans hj2')
+  cases heq_h1
   rw [f8] at hst
   rw [hnoStub] at hst
   cases hst
@@ -777,10 +779,11 @@ theorem boundaryOwes_empty (hP : MacroWindow.ProducerOf P) {τ : Traj (edgeW P m
         (τ.st (i0 + 1)).m.regs (CutWholeBootRun.withProph P F.cm F.ma F.pw).arch.retReg = 0 := by
     intro i hi ht
     obtain ⟨q, c, l, hp, hcal, hcr, hshape, -, hcond⟩ := ht
+    have hcal_p : P.tbl.calleeAt P.prog (τ.st i).func q.val = some c := hcal
     obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st i).func]? = some ops := by
       cases hf' : P.prog.funcs[(τ.st i).func]? with
       | some ops => exact ⟨ops, rfl⟩
-      | none => simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hf'] at hcal
+      | none => simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hf'] at hcal_p
     have hmf := hP.ops _ _ hops
     subst hmf
     obtain ⟨o1, l', -, -, -, o2, -, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hshape
@@ -799,7 +802,7 @@ theorem boundaryOwes_empty (hP : MacroWindow.ProducerOf P) {τ : Traj (edgeW P m
     obtain ⟨i0, rfl, f0, p0⟩ := MacroPred.pred_at (p := q.val) h0 hz in1
       (MacroPred.edge_running (τ.step i1 (hi.le (by omega)))) f1 p1
       (by simp [MachEv.AbiTable.calleeAt, ho1]) (fun _ h => by rw [ho1] at h; cases h) (by
-      rintro ⟨h, -⟩; rw [hcal] at h; cases h)
+      rintro ⟨h, -⟩; rw [hcal_p] at h; cases h)
     have hr0 : AtHandlerResolver (CutWholeBootRun.withProph P F.cm F.ma F.pw) (τ.st i0) :=
       ⟨⟨c, by rw [f0, p0]; exact hcal, hcr⟩, q, p0, by rw [f0]; exact hshape⟩
     obtain ⟨-, e2⟩ := BeamcProofs.RouteB.E2.step_cmpRI (by rw [f1, p1]; exact ho1) (τ.step (i0 + 1) (hi.le (by omega)))

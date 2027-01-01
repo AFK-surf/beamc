@@ -770,12 +770,12 @@ theorem absorbed_silent {i : Nat} (hin : InLen τ.len (i + 1)) (out : ¬ InRes P
         by_cases hj : IsHandlerJcc P (τ.st i)
         · rcases hj with ⟨q', c', hpc' | hpc', hcal', hcr', hres'⟩
           · exact (out (by
-              obtain ⟨o1, _, _, _, _, o2, -, -, -⟩ :=
+              obtain ⟨o1, l', -, -, -, o2, -, -, -⟩ :=
                 BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hres'
               have ho1 : P.prog.opAt (τ.st i).func (q'.val + 1) =
                   some (.CmpRI (P.W (τ.st i).func).p0.ri.cret 0#i32) := by
                 rw [hf]; simp only [MachEv.Prog.opAt, T.code, Option.bind_eq_bind, Option.bind_some]; rwa [← hf]
-              have ho2 : P.prog.opAt (τ.st i).func (q'.val + 2) = some (.Jcc .Eq _) := by
+              have ho2 : P.prog.opAt (τ.st i).func (q'.val + 2) = some (.Jcc .Eq l') := by
                 rw [hf]; simp only [MachEv.Prog.opAt, T.code, Option.bind_eq_bind, Option.bind_some]; rwa [← hf]
               have hruni : (τ.st i).outcome = .running := edge_running hst
               obtain ⟨i1, hi1, f1, p1⟩ := pred_at (p := q'.val + 1) h0 hz (hin.le (by omega)) hruni rfl hpc'
