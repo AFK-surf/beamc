@@ -142,7 +142,8 @@ theorem runFactsRel_of_boundariesCut {S World : Type} {edge : S → Trace → S 
       apply at_realized h
       have hsplit : runEvents τ.ev n = runEvents τ.ev k ++ runEvents (fun i => τ.ev (k + i)) (n - k) := by
         simpa [Nat.add_sub_cancel' hk1] using runEvents_add τ.ev k (n - k)
-      rw [hsplit, eraseInternalEvents_append, hq, List.append_nil]
+      conv_lhs => rw [hsplit]
+      rw [eraseInternalEvents_append, hq, List.append_nil]
     · obtain ⟨τ', k', hin', hB', e⟩ := resettles τ hlast hin hq
       obtain ⟨K, trace, σ, o, w, h⟩ := (fam τ').settled k' hB' hin'
       exact at_realized h e
@@ -181,25 +182,26 @@ theorem runFactsRel_of_boundariesCut {S World : Type} {edge : S → Trace → S 
         | succ m ih =>
           rw [runEvents_succ, eraseInternalEvents_append, ih, List.nil_append]
           exact hN (N + m) (by omega)
-      rw [hsplit, eraseInternalEvents_append, hq, List.append_nil]
+      conv_lhs => rw [hsplit]
+      rw [eraseInternalEvents_append, hq, List.append_nil]
   finishes := by
     intro n tr t output final p he
     obtain ⟨τ, h1, h2, rfl⟩ := exists_traj p
     have hin : InLen τ.len n := fun m e => by rw [h1] at e; cases e; exact Nat.le_refl _
     obtain ⟨k, hk1, hkB, hkno⟩ := (fam τ).exists_last n
     have hlast : (fam τ).Last k n := ⟨hk1, hkB, fun j hj1 hj2 => hkno j hj1 (Nat.le_of_lt hj2)⟩
-    have he' : ends (τ.st n) output final := by rwa [← h2]
     by_cases hq : Quiet τ k n
     · obtain ⟨K, trace, σ, o, w, h⟩ := (fam τ).settled k hkB (hin.le hk1)
-      obtain ⟨k', before, σ', last, q, hend, eq⟩ := (macros τ).endsIn hlast hin hq he' h
+      obtain ⟨k', before, σ', last, q, hend, eq⟩ := (macros τ).endsIn hlast hin hq he h
       obtain ⟨pseg, -, heq⟩ := h
       refine ⟨K + k', trace ++ before, σ', last, pseg.append q, hend, ?_⟩
       have hsplit : runEvents τ.ev n = runEvents τ.ev k ++ runEvents (fun i => τ.ev (k + i)) (n - k) := by
         simpa [Nat.add_sub_cancel' hk1] using runEvents_add τ.ev k (n - k)
-      rw [hsplit, List.append_assoc, eraseInternalEvents_append, hq, List.nil_append]
-      rw [heq, eraseInternalEvents_append, List.append_assoc, eraseInternalEvents_append,
-        eraseInternalEvents_append, eq, eraseInternalEvents_append]
-    · exact ((macros τ).noEnds hlast hin hq he').elim
+      have eq' : eraseInternalEvents before ++ eraseInternalEvents last =
+          eraseInternalEvents o ++ eraseInternalEvents output := by
+        simpa [eraseInternalEvents_append] using eq
+      simp only [hsplit, eraseInternalEvents_append, List.append_assoc, hq, List.nil_append, heq, eq']
+    · exact ((macros τ).noEnds hlast hin hq he).elim
   guarded := guarded
   dead := dead
 
