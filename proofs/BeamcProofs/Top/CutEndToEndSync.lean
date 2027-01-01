@@ -215,7 +215,7 @@ theorem nativeRefinesCut_of_runFactsRel
         rw [← eraseInternalEvents_map_strip, ← eraseInternalEvents_map_strip, hlastM]
       have hsum : eraseInternalEvents (mtr ++ before ++ last') = eraseInternalEvents (raw ++ lastRaw) := by
         simp only [List.nil_append, eraseInternalEvents_append, List.append_assoc] at eqM eq2 ⊢
-        rw [eq2, eqM]
+        rw [eq2, eqM, List.append_assoc]
       calc (eraseInternalEvents (mtr ++ before ++ lastM')).map Event.strip
           = ((eraseInternalEvents mtr ++ eraseInternalEvents before) ++ eraseInternalEvents lastM').map Event.strip := by
               simp only [eraseInternalEvents_append]
@@ -275,7 +275,6 @@ theorem liftHopSyncAt_of_shape (runtime : Runtime World)
     Nonempty (ResumableHopSyncAt runtime commutes drainPrefix canSyncIn (fun _ => True)
       (FullSsa.step runtime input) (LiftGuard.sourceStep runtime real.canonical)
       (FullMachine.State.initial s process call.args) start) := by
-  letI : LiftMixed.ProgOf core := real.progOf
   have setting : Setting runtime core real lifted real.folded := ⟨linked, rfl, atoms, rfl⟩
   have safeFold : SafeFrom (LiftGuard.sourceStep runtime real.folded) start := by
     let fold := Classical.choice (LiftTailSource.folded_resumableHop_sync (commutes := commutes)
