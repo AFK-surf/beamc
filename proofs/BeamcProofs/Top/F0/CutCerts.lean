@@ -31,18 +31,15 @@ def cert0 : BeamcCore.Opt.certfmt.Cert :=
 /-- Function 1's certificate. -/
 def cert1 : BeamcCore.Opt.certfmt.Cert :=
   (BeamcCore.Opt.certfmt.Cert.mk (BeamcCore.Opt.opt_verify.cut.CutCert.mk (vec [(0#u32, 0#u32)]) (vec
-    [(BeamcCore.Opt.opt_verify.cut.PathCert.mk (vec [0#u32]) (vec [0#u32]) (vec [0#u32, 1#u32]) (vec [0#u32,
-    0#u32]) BeamcCore.Opt.opt_verify.cut.PathEnd.Exit), (BeamcCore.Opt.opt_verify.cut.PathCert.mk (vec
-    [0#u32]) (vec [1#u32]) (vec [0#u32, 1#u32]) (vec [0#u32, 0#u32])
-    BeamcCore.Opt.opt_verify.cut.PathEnd.Exit)]) (vec [(BeamcCore.Opt.opt_verify.cut.CutInv.mk (vec []) (vec
-    []))]) (vec [])) (vec [(BeamcCore.Opt.certfmt.ContractExt.mk (vec []) (vec []) (vec []) (vec []) (vec [])
-    (BeamcCore.Opt.certfmt.MachCarry.mk false none false false) (vec [((BeamcCore.Opt.certfmt.MachLoc.Reg
-    3#u32), (BeamcCore.Opt.certfmt.LocMeaning.EntryWord 3#u32)), ((BeamcCore.Opt.certfmt.MachLoc.Reg 5#u32),
-    (BeamcCore.Opt.certfmt.LocMeaning.EntryWord 5#u32)), ((BeamcCore.Opt.certfmt.MachLoc.Reg 12#u32),
-    (BeamcCore.Opt.certfmt.LocMeaning.EntryWord 12#u32))]))]) (vec [(BeamcCore.Opt.certfmt.PathExt.mk (vec
-    [(9#u32, 3#u32)]) (vec []) (vec []) 4294967295#u32 (vec [(BeamcCore.Opt.certfmt.WordPremise.TgtLit 2#u32
-    true)]) (vec [])), (BeamcCore.Opt.certfmt.PathExt.mk (vec [(15#u32, 3#u32)]) (vec []) (vec [])
-    4294967295#u32 (vec [(BeamcCore.Opt.certfmt.WordPremise.TgtLit 2#u32 false)]) (vec []))]) (vec [1#u32]))
+    [(BeamcCore.Opt.opt_verify.cut.PathCert.mk (vec [0#u32]) (vec []) (vec [0#u32, 1#u32]) (vec [0#u32,
+    0#u32]) BeamcCore.Opt.opt_verify.cut.PathEnd.Exit)]) (vec [(BeamcCore.Opt.opt_verify.cut.CutInv.mk (vec
+    []) (vec []))]) (vec [])) (vec [(BeamcCore.Opt.certfmt.ContractExt.mk (vec []) (vec []) (vec []) (vec [])
+    (vec []) (BeamcCore.Opt.certfmt.MachCarry.mk false none false false) (vec
+    [((BeamcCore.Opt.certfmt.MachLoc.Reg 3#u32), (BeamcCore.Opt.certfmt.LocMeaning.EntryWord 3#u32)),
+    ((BeamcCore.Opt.certfmt.MachLoc.Reg 5#u32), (BeamcCore.Opt.certfmt.LocMeaning.EntryWord 5#u32)),
+    ((BeamcCore.Opt.certfmt.MachLoc.Reg 12#u32), (BeamcCore.Opt.certfmt.LocMeaning.EntryWord 12#u32))]))])
+    (vec [(BeamcCore.Opt.certfmt.PathExt.mk (vec [(7#u32, 3#u32)]) (vec []) (vec []) 4294967295#u32 (vec [])
+    (vec []))]) (vec [1#u32]))
 
 /-- Function 2's certificate. -/
 def cert2 : BeamcCore.Opt.certfmt.Cert :=
