@@ -121,8 +121,8 @@ private theorem replay_relSeg {M S : Type} {e1 : M → Trace → M → Prop} {f1
     obtain ⟨n2, raw2, s2, owed2, seg2, rel2, eq2⟩ := ih (reach.append seg1) rel1
     refine ⟨n1 + n2, raw1 ++ raw2, s2, owed2, seg1.append seg2, rel2, ?_⟩
     rw [← List.append_assoc, eraseInternalEvents_append, eq1,
-      ← eraseInternalEvents_append, List.append_assoc, eraseInternalEvents_append, eq2,
-      ← eraseInternalEvents_append, ← List.append_assoc, ← eraseInternalEvents_append]
+      ← eraseInternalEvents_append, List.append_assoc, eraseInternalEvents_append, eq2]
+    simp only [eraseInternalEvents_append, List.append_assoc]
 
 /-- Build `NativeRefinesCut` on the lowered program directly from `FirstHopI`, `RunFactsRel`,
 and a per-infinite-run positive `RelSeg` chain over `lowCut`. -/
@@ -192,7 +192,7 @@ theorem nativeRefinesCut_of_runFactsRel
       have hpre : eraseInternalEvents raw <+: eraseInternalEvents (mtr ++ (more ++ lastM)) := by
         rw [hraw_eq, eraseInternalEvents_append]
         exact (List.prefix_append_right_inj _).mpr hcov
-      refine ⟨k, before.map Event.strip, σ', .inr ⟨last.map Event.strip, finalM.strip,
+      refine ⟨k, before.map Event.strip, σ', relSeg_lowCut_strip segS, .inr ⟨last.map Event.strip, finalM.strip,
         endsUpTo_strip endS, ?_⟩⟩
       rw [← List.map_append, eraseInternalEvents_map_strip, eraseInternalEvents_map_strip, eqS]
       rw [List.append_assoc] at hpre
@@ -202,7 +202,7 @@ theorem nativeRefinesCut_of_runFactsRel
     rw [eventFinal_strip] at ended
     obtain ⟨lastRaw, finalRaw, hendN, rfl, rfl⟩ := ended
     obtain ⟨n, mtr, t, owed, segM, relM, eqM⟩ := replay_relSeg outer rf.guarded (.nil s0) segN rel0
-    obtain ⟨m, before, last', t', seg2, endM, eq2⟩ := outer.finished relM (rf.guarded segM) hendN
+    obtain ⟨m, before, t', last', seg2, endM, eq2⟩ := outer.finished relM (rf.guarded segM) hendN
     obtain ⟨lastM', finalM', endExact, hlastM, hfinalM⟩ := endM
     obtain ⟨k, sBefore, σ', sLast, segS, endS, eqS⟩ := rf.finishes (segM.append seg2) endExact
     refine ⟨k, sBefore.map Event.strip, σ', sLast.map Event.strip,
