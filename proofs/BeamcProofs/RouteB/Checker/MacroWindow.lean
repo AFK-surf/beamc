@@ -578,7 +578,7 @@ theorem resolver_tramp_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
   obtain ⟨lp_rerr, d_nv, imm_nv, hlp0, hlbl_rerr, hd_at, hm6, himm_nv, hm7⟩ := htramp
   exact ⟨lp_rerr, d_nv, imm_nv, imm_chk, hj1, hlp0, hlbl_rerr, hd_at, hm6, himm_nv, hm7, hlbl, hcmp1_s, himm_chk, hj2⟩
 
-private theorem local_step_jccTaken {s s' : MachEv.State World} {tr : Trace} {c : beamc_core.mach.Cond} {l : U32}
+theorem local_step_jccTaken {s s' : MachEv.State World} {tr : Trace} {c : beamc_core.mach.Cond} {l : U32}
     {ops : List beamc_core.mach.MachOp} (hfun : P.prog.funcs[s.func]? = some ops)
     (hop : P.prog.opAt s.func s.m.pc = some (.Jcc c l)) (hcond : s.m.condition c = some true)
     (e : MachEvStep P.arch mabi P.prog P.tbl P.runtime s tr s') :
@@ -594,7 +594,7 @@ private theorem local_step_jccTaken {s s' : MachEv.State World} {tr : Trace} {c 
   | rtCall _ hc _ _ => simp [MachEv.AbiTable.calleeAt, hop] at hc
   | _ => simp_all [MachEv.Prog.opAt]
 
-private theorem local_step_label {s s' : MachEv.State World} {tr : Trace} {l : U32}
+theorem local_step_label {s s' : MachEv.State World} {tr : Trace} {l : U32}
     {ops : List beamc_core.mach.MachOp} (hfun : P.prog.funcs[s.func]? = some ops)
     (hop : P.prog.opAt s.func s.m.pc = some (.Label l))
     (e : MachEvStep P.arch mabi P.prog P.tbl P.runtime s tr s') :
@@ -607,7 +607,7 @@ private theorem local_step_label {s s' : MachEv.State World} {tr : Trace} {l : U
   | rtCall _ hc _ _ => simp [MachEv.AbiTable.calleeAt, hop] at hc
   | _ => simp_all [MachEv.Prog.opAt]
 
-private theorem local_step_movRI {s s' : MachEv.State World} {tr : Trace} {d : U8} {imm : U64}
+theorem local_step_movRI {s s' : MachEv.State World} {tr : Trace} {d : U8} {imm : U64}
     {ops : List beamc_core.mach.MachOp} (hfun : P.prog.funcs[s.func]? = some ops)
     (hop : P.prog.opAt s.func s.m.pc = some (.MovRI d imm))
     (e : MachEvStep P.arch mabi P.prog P.tbl P.runtime s tr s') :
@@ -620,7 +620,7 @@ private theorem local_step_movRI {s s' : MachEv.State World} {tr : Trace} {d : U
   | rtCall _ hc _ _ => simp [MachEv.AbiTable.calleeAt, hop] at hc
   | _ => simp_all [MachEv.Prog.opAt]
 
-private theorem local_step_jmp {s s' : MachEv.State World} {tr : Trace} {l : U32}
+theorem local_step_jmp {s s' : MachEv.State World} {tr : Trace} {l : U32}
     {ops : List beamc_core.mach.MachOp} (hfun : P.prog.funcs[s.func]? = some ops)
     (hop : P.prog.opAt s.func s.m.pc = some (.Jmp l))
     (e : MachEvStep P.arch mabi P.prog P.tbl P.runtime s tr s') :
