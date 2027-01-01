@@ -2681,7 +2681,7 @@ theorem fullSsa_execTerm_pure_drain
       · simp only [hacc, ↓reduceIte, FullMachine.callLocal, FullMachine.State.charge,
           FullMachine.enterCall, drainState] at hnext ⊢
         cases mode <;> simp only [TracedStep.prepend, TracedStep.next.injEq] at hnext ⊢ <;>
-          obtain ⟨rfl, rfl⟩ := hnext <;> exact ⟨by simp, rfl, rfl⟩
+          obtain ⟨rfl, rfl⟩ := hnext <;> exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
       · simp [hacc] at hnext
   | checkReductions cost =>
     simp only [FullSsa.execTerm, FullMachine.State.charge, FullMachine.State.advance,
@@ -2758,7 +2758,7 @@ theorem liftGuard_pure_source_drain
           let operands ← d.args.mapM (FullBeam.Src.read s.frame.regs)
           let results ← d.op.eval operands
           s.frame.regs.writeMany d.writes results) with
-      | none => simp [hd] at hnext
+      | none => simp only [hd, show (drainState s pending w').frame.regs = s.frame.regs from rfl] at hnext; cases hnext
       | some regs =>
         simp only [hd, show (drainState s pending w').frame.regs = s.frame.regs from rfl,
           FullMachine.State.advance, FullMachine.State.withRegs, drainState,
@@ -2778,14 +2778,28 @@ theorem liftGuard_pure_source_drain
           s'.process.world = proc.world := by
         intro proc exc fr stk
         induction stk generalizing fr with
-        | nil => simp [FullMachine.unwind]
-        | cons cont rest ih =>
-          cases fr.handlers with
-          | nil => intro hu; exact ih cont.frame hu
+        | nil =>
+          cases hh : fr.handlers with
+          | nil => simp [FullMachine.unwind, hh]
           | cons h hs =>
-            simp only [FullMachine.unwind, TracedStep.next.injEq]
-            intro ⟨rfl, rfl⟩
+            simp only [FullMachine.unwind, hh, TracedStep.next.injEq]
+            rintro ⟨rfl, rfl⟩
             exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+        | cons cont rest ih =>
+          cases hh : fr.handlers with
+          | cons h hs =>
+            simp only [FullMachine.unwind, hh, TracedStep.next.injEq]
+            rintro ⟨rfl, rfl⟩
+            exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+          | nil =>
+            cases hc : cont.callHandler with
+            | some h =>
+              simp only [FullMachine.unwind, hh, hc, TracedStep.next.injEq]
+              rintro ⟨rfl, rfl⟩
+              exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+            | none =>
+              simp only [FullMachine.unwind, hh, hc]
+              exact ih cont.frame
       cases hr : r.reason s.frame.regs with
       | none => simp [hr] at hnext
       | some reason =>
