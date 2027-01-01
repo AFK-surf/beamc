@@ -262,7 +262,7 @@ theorem not_atFail_of_localCheckOrLabel {s : MachEv.State World} {pc : Nat}
   rcases hlc with hlc | ⟨l_chk, -, -, hlbl, -⟩
   · rw [← heq] at hlc
     exact OwnCheck.not_localCheck_of_checkAt K hlc
-  · have hcmp := K.cmp
+  · obtain ⟨imm, hcmp⟩ := K.cmp
     rw [heq] at hcmp
     rw [hcmp] at hlbl
     cases hlbl
