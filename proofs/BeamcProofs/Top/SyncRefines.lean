@@ -535,4 +535,211 @@ theorem RankedSimulationRel.refinesCut_of_flush {St World : Type}
       refine ⟨suffix ++ eraseInternalEvents rest, ?_⟩
       rw [← hacc_nt, ← hrest, eraseInternalEvents_append, hsuffix, List.append_assoc]
 
+/-! ## Composing `NativeRefinesCut` through a `ResumableHopSyncAt` -/
+
+/-- `ResumableHopSyncAt` commutes with `stripStep` (stack-trace erasure leaves `related` unchanged). -/
+noncomputable def ResumableHopSyncAt.strip {World : Type} {runtime : Runtime World}
+    {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {canSyncTgt canSyncSrc : State World → Prop}
+    {target source : Opt.FullPassSound.StepFn (State World)}
+    {targetStart sourceStart : State World}
+    (hs : ResumableHopSyncAt runtime commutes drainPrefix canSyncTgt canSyncSrc
+      target source targetStart sourceStart) :
+    ResumableHopSyncAt runtime commutes drainPrefix canSyncTgt canSyncSrc
+      (stripStep target) (stripStep source) targetStart sourceStart where
+  hop := hs.hop.strip
+  sync := hs.sync
+
+/-- Enlarge `srcEdge` inside `NativeRefinesCut` (e.g. `addSyncEdgeAt` → `addSyncEdge`). -/
+theorem NativeRefinesCut.mono_srcEdge {S World : Type}
+    {edge : EventState S World → Trace → EventState S World → Prop}
+    {abi : EventABI S World} {native : EventState S World}
+    {srcEdge₁ srcEdge₂ : State World → Trace → State World → Prop}
+    {srcEnds : State World → Trace → Final → Prop}
+    {srcBlock : State World → Trace → State World → Prop}
+    {start : State World}
+    (hmono : ∀ {a tr b}, srcEdge₁ a tr b → srcEdge₂ a tr b)
+    (h : NativeRefinesCut edge abi native srcEdge₁ srcEnds srcBlock start) :
+    NativeRefinesCut edge abi native srcEdge₂ srcEnds srcBlock start where
+  prefixes trace reached path := by
+    obtain ⟨k, ev, s', seg, out⟩ := h.prefixes trace reached path
+    exact ⟨k, ev, s', seg.mono hmono, out⟩
+  terminal trace reached last final path ended := by
+    obtain ⟨k, before, s', last', seg, done, eq⟩ := h.terminal trace reached last final path ended
+    exact ⟨k, before, s', last', seg.mono hmono, done, eq⟩
+  progress := h.progress
+  diverges states events run := by
+    rcases h.diverges states events run with ⟨os, oe, ⟨h0, hstep⟩, hvis⟩ |
+      ⟨blocked, ⟨k, pre, s, tr, t, seg, hblk, hbeq⟩, hvis⟩
+    · exact .inl ⟨os, oe, ⟨h0, fun n => hmono (hstep n)⟩, hvis⟩
+    · exact .inr ⟨blocked, ⟨k, pre, s, tr, t, seg.mono hmono, hblk, hbeq⟩, hvis⟩
+
+/-- Lift a single `addSyncEdgeAt` step through `ResumableHopSyncAt`, returning a `RelSeg` on the
+source with identical visible events and the new relation witness. -/
+private theorem step_replay_syncAt {World : Type} {runtime : Runtime World}
+    {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {canSyncTgt canSyncSrc : State World → Prop}
+    {target source : Opt.FullPassSound.StepFn (State World)}
+    {targetStart sourceStart : State World}
+    (hs : ResumableHopSyncAt runtime commutes drainPrefix canSyncTgt canSyncSrc
+      target source targetStart sourceStart)
+    {t t' s : State World} {tr : Trace}
+    (step : addSyncEdgeAt runtime commutes drainPrefix canSyncTgt (resumeStep target) t tr t')
+    (rel : hs.hop.sim.related t s) :
+    ∃ k srcTr s',
+      RelSeg (addSyncEdgeAt runtime commutes drainPrefix canSyncSrc (resumeStep source)) s k srcTr s' ∧
+      hs.hop.sim.related t' s' ∧
+      eraseInternalEvents srcTr = eraseInternalEvents tr ∧
+      (k = 0 → hs.hop.sim.rank t' s' < hs.hop.sim.rank t s) := by
+  rcases step with base | ⟨hct, rfl, pending, w', hsync, rfl⟩
+  · obtain ⟨k, srcTr, s', seg, rel', eq, hdec⟩ := hs.hop.sim.continuing rel base
+    exact ⟨k, srcTr, s', seg.toAddSyncEdgeAt, rel', eq, hdec⟩
+  · have hsyncS : SyncStep runtime s.process.pid commutes drainPrefix s.process.world pending w' := by
+      rw [← hs.sync.pid_eq rel, ← hs.sync.world_eq rel]
+      exact hsync
+    have hcs := hs.sync.canSync_src rel hct
+    have rel' := hs.sync.drain rel hct hsyncS
+    exact ⟨1, [], drainState s pending w',
+      .cons (.inr ⟨hcs, rfl, pending, w', hsyncS, rfl⟩) (.nil _), rel', rfl,
+      fun h => absurd h (Nat.one_ne_zero)⟩
+
+/-- Replay an infinite `addSyncEdgeAt` run through a `ResumableHopSyncAt`: the source always moves
+infinitely often (stuttering base steps strictly decrease `rank`, and `SyncStep` emits `k = 1`). -/
+private theorem replay_infinite_syncAt {World : Type} {runtime : Runtime World}
+    {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {canSyncTgt canSyncSrc : State World → Prop}
+    {target source : Opt.FullPassSound.StepFn (State World)}
+    {targetStart sourceStart : State World}
+    (hs : ResumableHopSyncAt runtime commutes drainPrefix canSyncTgt canSyncSrc
+      target source targetStart sourceStart)
+    (os : Nat → State World) (oe : Nat → Trace)
+    (h0 : os 0 = targetStart)
+    (hstep : ∀ n, addSyncEdgeAt runtime commutes drainPrefix canSyncTgt (resumeStep target)
+      (os n) (oe n) (os (n + 1))) :
+    ∃ (ss : Nat → State World) (se : Nat → Trace),
+      ss 0 = sourceStart ∧
+      (∀ n, addSyncEdgeAt runtime commutes drainPrefix canSyncSrc (resumeStep source)
+        (ss n) (se n) (ss (n + 1))) ∧
+      ∀ visible, Opt.FullPassSound.VisiblePrefix se visible ↔
+        Opt.FullPassSound.VisiblePrefix oe visible := by
+  let P : Nat → State World → Prop := fun n s => hs.hop.sim.related (os n) s
+  have hP0 : P 0 sourceStart := by
+    show hs.hop.sim.related (os 0) sourceStart
+    rw [h0]; exact hs.hop.initial
+  let nextS : ∀ n, { s // P n s } →
+      Σ (k : Nat) (tr : Trace) (s' : { s // P (n + 1) s }),
+        PLift (RelSeg (addSyncEdgeAt runtime commutes drainPrefix canSyncSrc (resumeStep source))
+          s.1 k tr s'.1 ∧
+          eraseInternalEvents tr = eraseInternalEvents (oe n) ∧
+          (k = 0 → hs.hop.sim.rank (os (n + 1)) s'.1 < hs.hop.sim.rank (os n) s.1)) := by
+    intro n s
+    classical
+    have hex := step_replay_syncAt hs (hstep n) s.2
+    let k := Classical.choose hex
+    have hex1 := Classical.choose_spec hex
+    let tr := Classical.choose hex1
+    have hex2 := Classical.choose_spec hex1
+    let s' := Classical.choose hex2
+    have hspec := Classical.choose_spec hex2
+    exact ⟨k, tr, ⟨s', hspec.2.1⟩, ⟨hspec.1, hspec.2.2.1, hspec.2.2.2⟩⟩
+  let seq : ∀ n, { s // P n s } := fun n =>
+    Nat.rec ⟨sourceStart, hP0⟩ (fun m cur => (nextS m cur).2.2.1) n
+  let k : Nat → Nat := fun n => (nextS n (seq n)).1
+  let tr : Nat → Trace := fun n => (nextS n (seq n)).2.1
+  let s : Nat → State World := fun n => (seq n).1
+  have hseg : ∀ n, RelSeg (addSyncEdgeAt runtime commutes drainPrefix canSyncSrc (resumeStep source))
+      (s n) (k n) (tr n) (s (n + 1)) := fun n => (nextS n (seq n)).2.2.2.down.1
+  have heq : ∀ n, eraseInternalEvents (tr n) = eraseInternalEvents (oe n) :=
+    fun n => (nextS n (seq n)).2.2.2.down.2.1
+  have hdec : ∀ n, k n = 0 →
+      hs.hop.sim.rank (os (n + 1)) (s (n + 1)) < hs.hop.sim.rank (os n) (s n) :=
+    fun n hk => (nextS n (seq n)).2.2.2.down.2.2 hk
+  have hmove : ∀ i, ∃ t, 0 < k (i + t) := by
+    intro i
+    by_contra hall
+    push Not at hall
+    have hzero : ∀ t, k (i + t) = 0 := fun t => Nat.eq_zero_of_le_zero (hall t)
+    have hlt : ∀ t, hs.hop.sim.rank (os (i + t + 1)) (s (i + t + 1)) <
+        hs.hop.sim.rank (os (i + t)) (s (i + t)) := fun t => hdec (i + t) (hzero t)
+    have hbound : ∀ t, hs.hop.sim.rank (os (i + t)) (s (i + t)) + t ≤
+        hs.hop.sim.rank (os i) (s i) := by
+      intro t
+      induction t with
+      | zero => simp
+      | succ t ih =>
+        have := hlt t
+        omega
+    have := hbound (hs.hop.sim.rank (os i) (s i) + 1)
+    omega
+  obtain ⟨ss, se, hrun, hvis⟩ := flatten_relSegs s k tr hseg hmove
+  have hacc : ∀ n, eraseInternalEvents (accumulated tr n) =
+      eraseInternalEvents (accumulated oe n) := by
+    intro n
+    induction n with
+    | zero => rfl
+    | succ n ih =>
+      show eraseInternalEvents (accumulated tr n ++ tr n) =
+        eraseInternalEvents (accumulated oe n ++ oe n)
+      rw [eraseInternalEvents_append, eraseInternalEvents_append, ih, heq n]
+  refine ⟨ss, se, hrun.1, hrun.2, fun visible => ?_⟩
+  rw [hvis]
+  exact exists_congr fun n => by rw [hacc n]
+
+/-- **Compose `NativeRefinesCut` through a `ResumableHopSyncAt`** (on `addSyncEdgeAt`, matching
+`stripStep`). -/
+theorem NativeRefinesCut.composeHopSyncAt {St World : Type} {runtime : Runtime World}
+    {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {canSyncTgt canSyncSrc : State World → Prop}
+    {edge : EventState St World → Trace → EventState St World → Prop}
+    {abi : EventABI St World} {native : EventState St World}
+    {target source : Opt.FullPassSound.StepFn (State World)}
+    {targetStart sourceStart : State World}
+    (h : NativeRefinesCut edge abi native
+      (addSyncEdgeAt runtime commutes drainPrefix canSyncTgt (resumeStep target))
+      (stepEnds (resumeStep target))
+      (fun s tr s' => target s = .blocked tr s')
+      targetStart)
+    (hs : ResumableHopSyncAt runtime commutes drainPrefix canSyncTgt canSyncSrc
+      target source targetStart sourceStart) :
+    NativeRefinesCut edge abi native
+      (addSyncEdgeAt runtime commutes drainPrefix canSyncSrc (resumeStep source))
+      (stepEnds (resumeStep source))
+      (fun s tr s' => source s = .blocked tr s')
+      sourceStart where
+  prefixes trace reached path := by
+    obtain ⟨k, events, t', seg, hpref | ⟨last, final, done, hpref⟩⟩ := h.prefixes trace reached path
+    · obtain ⟨k', srcTr, s', seg', _, eq⟩ := hs.replay seg hs.hop.initial
+      refine ⟨k', srcTr, s', seg', .inl ?_⟩
+      rwa [eq]
+    · obtain ⟨k', srcTr, s', seg', rel', eq⟩ := hs.replay seg hs.hop.initial
+      obtain ⟨m, before, s'', last', seg2, done', eq2⟩ := hs.hop.sim.finished rel' done
+      refine ⟨k' + m, srcTr ++ before, s'', seg'.append seg2.toAddSyncEdgeAt,
+        .inr ⟨last', final, done', ?_⟩⟩
+      simp only [eraseInternalEvents_append, List.append_assoc] at eq eq2 hpref ⊢
+      rwa [eq, eq2]
+  terminal trace reached last final path ended := by
+    obtain ⟨k, before, t', last', seg, done, eq⟩ := h.terminal trace reached last final path ended
+    obtain ⟨k', srcTr, s', seg', rel', eq1⟩ := hs.replay seg hs.hop.initial
+    obtain ⟨m, srcMid, s'', srcLast, seg2, done', eq2⟩ := hs.hop.sim.finished rel' done
+    refine ⟨k' + m, srcTr ++ srcMid, s'', srcLast, seg'.append seg2.toAddSyncEdgeAt, done', ?_⟩
+    simp only [eraseInternalEvents_append, List.append_assoc] at eq eq1 eq2 ⊢
+    rw [eq1, eq2, eq]
+  progress := h.progress
+  diverges states events run := by
+    rcases h.diverges states events run with ⟨os, oe, ⟨h0, hstep⟩, hvis⟩ |
+      ⟨blocked, ⟨k, pre, t, tr, t', seg, hblk, hbeq⟩, hvis⟩
+    · obtain ⟨ss, se, hs0, hss, hvis'⟩ := replay_infinite_syncAt hs os oe h0 hstep
+      exact .inl ⟨ss, se, ⟨hs0, hss⟩, fun visible => (hvis' visible).trans (hvis visible)⟩
+    · obtain ⟨k', srcPre, s, seg', rel', eq1⟩ := hs.replay seg hs.hop.initial
+      obtain ⟨m, midTr, s', srcTr, s'', seg2, hblk', eq2⟩ := hs.hop.sim.suspended rel' hblk
+      refine .inr ⟨(srcPre ++ midTr) ++ srcTr,
+        ⟨k' + m, srcPre ++ midTr, s', srcTr, s'', seg'.append seg2.toAddSyncEdgeAt, hblk', rfl⟩,
+        fun visible => (hvis visible).trans ?_⟩
+      simp only [hbeq, eraseInternalEvents_append, List.append_assoc] at eq1 eq2 ⊢
+      rw [eq1, eq2]
+
 end BeamcProofs.Top
