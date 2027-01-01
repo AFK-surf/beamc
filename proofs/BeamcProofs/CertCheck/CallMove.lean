@@ -164,58 +164,78 @@ theorem bar_step_ne_none {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
   unfold certcheck_mach.next_event_loop.body at hi
   simp only [↓reduceIte] at hi
   by_cases hne : y.2.2.1.step = ssa_sym.sym.NONE
-  · rw [if_pos hne] at hi; cases hi
+  · rw [if_pos hne] at hi
+    have e := Result.ok_injective hi; simp at e
   · rw [if_neg hne] at hi
     peel_bind hi as i with hi0
     split at hi
-    · cases hi
+    · have e := Result.ok_injective hi; simp at e
     · peel_bind hi as i2 with hi2
       peel_bind hi as stp with hstp
+      have bad : ∀ {a : BeamcCore.Opt.ssa_sym.sym.Arena} {s1 : certcheck_mach.MState}
+          {c1 : certcheck_mach.Cursor} {ev : certcheck_mach.Ev} {b : Bool},
+          (b = true ∨ ∀ s o i args, ev ≠ .Barrier s o i args) →
+          ok (ControlFlow.cont (a, s1, c1, ev, b)) ≠
+            ok (ControlFlow.cont (ar, st, cur, .Barrier step op imm args, false)) := by
+        intro a s1 c1 ev b h e
+        have e' := Result.ok_injective e
+        simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e'
+        rcases h with rfl | hne_ev
+        · cases e'.2.2.2.2
+        · exact hne_ev _ _ _ _ e'.2.2.2.1
       cases hk : stp.kind with
       | Float =>
         rw [hk] at hi; dsimp only at hi
         split at hi
         · peel_bind hi as _; split at hi
-          · cases hi
+          · exact (bad (.inr (by simp)) hi).elim
           · peel_bind hi as _; peel_bind hi as _
             split at hi
-            · peel_bind hi as _
-              split at hi
-              · cases hi
-              · peel_bind hi as _
-                split at hi
-                · cases hi
-                · peel_bind hi as _; split at hi <;> cases hi
+            · exact (bad (.inr (by simp)) hi).elim
             · peel_bind hi as _
               peel_bind hi as _
               peel_bind hi as ⟨p, ar1, st1⟩
+              dsimp only at hi
               split at hi
-              · cases hi
-              · peel_bind hi as _; split at hi <;> cases hi
-        · peel_bind hi as ⟨b, _, _⟩; split at hi <;> cases hi
+              · exact (bad (.inr (by simp)) hi).elim
+              · peel_bind hi as _
+                split at hi
+                · exact (bad (.inl rfl) hi).elim
+                · exact (bad (.inr (by simp)) hi).elim
+        · peel_bind hi as ⟨b, ar1, st1⟩; dsimp only at hi
+          split at hi
+          · exact (bad (.inl rfl) hi).elim
+          · exact (bad (.inr (by simp)) hi).elim
       | Branch _ _ _ =>
         rw [hk] at hi; dsimp only at hi
         peel_bind hi as _; split at hi
-        · cases hi
+        · exact (bad (.inr (by simp)) hi).elim
         · peel_bind hi as _; peel_bind hi as _
           split at hi
-          · cases hi
+          · exact (bad (.inr (by simp)) hi).elim
           · peel_bind hi as _; peel_bind hi as _
-            split at hi <;> cases hi
+            split at hi
+            · exact (bad (.inr (by simp)) hi).elim
+            · exact (bad (.inr (by simp)) hi).elim
       | Gc _ _ _ _ =>
         rw [hk] at hi; dsimp only at hi
-        peel_bind hi as ⟨b, _, _⟩; split at hi <;> cases hi
+        peel_bind hi as ⟨b, ar1, st1⟩; dsimp only at hi
+        split at hi
+        · exact (bad (.inr (by simp)) hi).elim
+        · exact (bad (.inr (by simp)) hi).elim
       | Barrier _ _ _ _ =>
         rw [hk] at hi; dsimp only at hi
         peel_bind hi as _; split at hi
-        · cases hi
-        · ok_inj hi; obtain ⟨-, -, -, hst, -⟩ := hi; subst hst; exact hne
+        · exact (bad (.inr (by simp)) hi).elim
+        · have e := Result.ok_injective hi
+          simp only [ControlFlow.cont.injEq, Prod.mk.injEq, certcheck_mach.Ev.Barrier.injEq] at e
+          rw [← e.2.2.2.1.1]; exact hne
       | End =>
-        rw [hk] at hi; cases hi
+        rw [hk] at hi; exact (bad (.inr (by simp)) hi).elim
       | Stutter =>
-        rw [hk] at hi; cases hi
+        rw [hk] at hi; exact (bad (.inr (by simp)) hi).elim
       | Join =>
-        rw [hk] at hi; cases hi
+        rw [hk] at hi; exact (bad (.inr (by simp)) hi).elim
 
 /-- **Discharge `LiftAsp` trivially when `src_projs` emits no projections for `step`**
 (including every raising barrier row with `left = true` or `instr_edge.isSome = true` via
