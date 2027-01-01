@@ -2304,4 +2304,41 @@ theorem liftAsp_of_barrier {X : CutCtx World} {entryCsr' : Nat → BitVec 64}
   obtain ⟨npinA, moreA, hcoA, nfA, -⟩ := hres
   exact ⟨npinA, moreA, hcoA, nfA⟩
 
+/-- For an accepted path whose source sync sits at `psS.next_pair = psT.bars.len` and whose target
+walk emits a `Barrier` event at `step`, advance the source walk to the paired row and return its
+`RowAt` / `PairsAt` witness. -/
+theorem src_bar_at_step (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
+    {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
+    (hA : Accepted X pi ci ar0 w0) {i : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState}
+    {psT ps' : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
+    (ht : TgtAt X pi ci ar0 w0 i y psT lits)
+    (hpc : pi.val < X.cert.cut.paths.val.length)
+    (hsg : ci.val < X.segs.val.length)
+    {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st st2 : certcheck_mach.MState}
+    {cur cur2 : certcheck_mach.Cursor} {step op imm args}
+    (hi : BeamcProofs.RouteB.Checker.Walk.Iter X.segs.val[ci.val]
+      (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y
+      (ar, st, cur, .Barrier step op imm args, false))
+    (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur
+      (.Barrier step op imm args) = ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
+    {arS0 arS : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 psS : certcheck_mach.path_check.P}
+    {wS0 : Std.U64} (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0)
+    {b k : Nat} (sy : SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS)
+    (hnp : psS.next_pair.val = psT.bars.val.length) :
+    ∃ (hpx : pi.val < X.cert.paths.val.length) (wS : Std.U64) (x' : WSt) (b' : Nat)
+      (sb : BeamcCore.Opt.ssa.SsaBlock) (bu : Std.Usize) (fr : Std.U32) (z : BState),
+      Relation.ReflTransGen (ContStep (walkBody X.f X.cert.paths.val[pi.val]
+        X.cert.cut.paths.val[pi.val])) (arS0, psS0, wS0, .Bad certcheck.CC_END, 0#usize, true) x' ∧
+      RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z ∧
+      Sil X.linked X.f X.cert.cut.paths.val[pi.val] b k (arS, psS, wS) b' z.2.2.2.1.val (z.1, z.2.1, z.2.2.1) ∧
+      z.2.1.next_pair.val = psT.bars.val.length ∧
+      PairsAt X.f X.cert.paths.val[pi.val] sb bu fr z ∧
+      ∃ resB, psS0.bars.val[psT.bars.val.length]? = some { step, op, imm, args, results := resB, epoch := st.epoch } := by
+  have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
+  obtain ⟨-, -, -, hnb0, ⟨resB, hbarB⟩, -⟩ := barrier_epochs R0 gcG ht hy hs hpc hsg hi hte
+  have more : psS.next_pair.val < psS0.bars.val.length := by
+    rw [hnp]; exact (List.getElem?_eq_some_iff.mp hbarB).1
+  obtain ⟨_, hpx, wS, x', b', sb, bu, fr, z, h1, h2, h3, h4, h5⟩ := src_to_next hA hs sy hnb0 more
+  exact ⟨hpx, wS, x', b', sb, bu, fr, z, h1, h2, h3, by rw [h4]; exact hnp, h5, ⟨resB, hbarB⟩⟩
+
 end BeamcProofs.CertCheck.CutWalk
