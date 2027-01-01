@@ -1588,7 +1588,7 @@ theorem invBody_event_barrier (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryC
               rcases hnp_or_hr with hnp | hr
               · rw [hnp] at hn; cases hn
               · exact absurd hr hnr
-            · exact .inl (moreA0 x wb (by rw [if_neg hp]; exact hm)))
+            · exact .inl (moreA0 x wb (by simp only [hp, ↓reduceIte]; exact hm)))
       exact ⟨npinA, fun x w hx => by simp only [npinA, hx, Option.some_or], hcoA, nf2⟩
     · exact ⟨npinB, fun _ _ h => h, hn_prem.repin (barPin_kept sia hold hmv), nfSt.keep hfk gEv.1⟩
   obtain ⟨npinA, moreA, hcoB, nf2⟩ := hcoB_nf
