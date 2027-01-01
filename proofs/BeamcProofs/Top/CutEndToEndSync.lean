@@ -2040,15 +2040,15 @@ theorem projectHopSyncAt {core : BeamcCore.Opt.ssa.SsaProgram} {external : Expor
     exact ⟨.refl runtime commutes drainPrefix _ _, by rintro _ _ rfl; exact ⟨rfl, rfl⟩⟩
   | extended tables blocks =>
     let p := LiftSsaExt.Program.extended tables blocks
-    have runs : LiftProjectStep.Runs p := LiftProjectExt.runs_of_link linked full
-    have steps (s : FullMachine.State World) (plain : LiftProjectStep.Plain s.stack) :
+    have runs : LiftProjectExt.Runs p := LiftProjectExt.runs_of_link linked full
+    have steps (s : FullMachine.State World) (plain : FullMachine.Plain s.stack) :
         FullSsa.step runtime (LiftVertical.project p) (LiftProjectStep.projectState p s) =
             LiftProjectStep.mapStep (LiftProjectStep.projectState p) (LiftSsaExt.step runtime p s) ∧
-          LiftProjectStep.PlainResult (LiftSsaExt.step runtime p s) :=
+          FullMachine.PlainResult (LiftSsaExt.step runtime p s) :=
       LiftProjectStep.step_projectState runtime runs s plain
     let sim : Opt.FullPassSound.StutteringSimulation
         (FullSsa.step runtime (LiftVertical.project p)) (LiftSsaExt.step runtime p) := {
-      related := fun t s => t = LiftProjectStep.projectState p s ∧ LiftProjectStep.Plain s.stack
+      related := fun t s => t = LiftProjectStep.projectState p s ∧ FullMachine.Plain s.stack
       rank := fun _ _ => 0
       continuing := by
         rintro _ s ⟨rfl, plain⟩ output t' executed
