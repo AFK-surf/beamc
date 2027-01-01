@@ -133,11 +133,15 @@ theorem arr_enter {P : WProg World} {st : Nat → MachEv.State World} {i : Nat} 
   · rintro ⟨-, -, h | h | ⟨i', h, -, -, -, -, hle⟩ | ⟨i', h, -, hle⟩ | ⟨i', h, -, hle⟩⟩
     · exact hs h
     · exact hw h
-    · obtain rfl : i' = i := by omega; omega
-    · obtain rfl : i' = i := by omega; omega
-    · obtain rfl : i' = i := by omega; omega
+    · obtain rfl : i' = i := by omega
+      omega
+    · obtain rfl : i' = i := by omega
+      omega
+    · obtain rfl : i' = i := by omega
+      omega
   · rintro ⟨-, -, i', h, -, -, hle⟩
-    obtain rfl : i' = i := by omega; omega
+    obtain rfl : i' = i := by omega
+    omega
 
 /-- **Where a resolver's `CallInd` entered an export the call is not done**: the frames are deeper than at each of its
 ops. -/
