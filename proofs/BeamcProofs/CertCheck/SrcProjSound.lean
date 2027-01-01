@@ -1405,7 +1405,7 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                 obtain ⟨hm_eq, hss_gt⟩ := hmop ho0 ha0
                 have hal1e := hal1_step ho1 ha1
                 split at hmatch
-                · cases ins with
+                · cases ins1 with
                   | TupleGet dst tuple idx =>
                     dsimp only at hmatch
                     peel_bind hmatch as i1 with hi1
@@ -1571,7 +1571,7 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                       have hpure := row_closes_proj_false_pure hb2
                       simp at hpure),
                       hopenM, hpw, hrl, hflen, hidx, hline⟩
-                · ok_inj hmatch; rw [← hmatch.1]
+                · rw [← (Prod.mk.inj (Result.ok_injective hmatch)).1]
                   exact ⟨m, rows, by omega, fun hob _ => absurd (hkeep_inv hob).2.1 (by assumption),
                     hopenM, hpw, hrl, hflen, hidx, hline⟩
               · -- `¬ (op1 = true ∧ at1 = step)`: no `step`-tagged projection can be pushed
@@ -1579,7 +1579,7 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                   split at hmatch
                   · rename_i ho1
                     have hat_ne : at1 ≠ step := fun h => hact ⟨ho1, h⟩
-                    cases ins <;> dsimp only at hmatch <;> first
+                    cases ins1 <;> dsimp only at hmatch <;> first
                       | (ok_inj hmatch; rw [← hmatch.1])
                       | (peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
                          peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
