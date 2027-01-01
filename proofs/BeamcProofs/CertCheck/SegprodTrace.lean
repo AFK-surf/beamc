@@ -1419,13 +1419,25 @@ theorem one_op_jcc_arith {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
   obtain ⟨rfl, rfl, -, rfl, -⟩ := e
   exact ⟨rfl, rfl, hr⟩
 
-/-- **What `resolver_handler_call_at p mf rpos = ok true` guarantees**: `ops[rpos + 1]` is `CmpRI p.ri.cret 0`,
-`ops[rpos + 2]` is `Jcc Eq h1` where `h1 ≠ NONE`, `prop_block p mf h1 = ok false`, and `stub_at p mf h1 = ok none`. -/
-theorem resolver_handler_call_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+/-- **What `resolver_handler_call_at p mf rpos = ok true` guarantees** (cold-trampoline form):
+`ops[rpos + 1]` is `CmpRI p.ri.cret 0`, `ops[rpos + 2]` is `Jcc Eq l_rerr` (`l_rerr ≠ NONE`) branching
+to the cold trampoline `MovRI r0, TERM_THE_NON_VALUE; Jmp l_chk`, `ops[rpos + 3]` is `CallInd cret`,
+`ops[rpos + 4]` is `Label l_chk`, `ops[rpos + 5]` is `CmpRI cret, TERM_THE_NON_VALUE`, and
+`ops[rpos + 6]` is `Jcc Eq h1` where `h1 ≠ NONE`, `prop_block p mf h1 = ok false`, and
+`stub_at p mf h1 = ok none`. -/
+theorem resolver_handler_call_spec_tramp {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {rpos : Usize} (h : mach_verify.segprod.resolver_handler_call_at p mf rpos = ok true) :
     mf.ops.val[rpos.val + 1]? = some (.CmpRI p.ri.cret 0#i32) ∧
-      ∃ h1, h1 ≠ opt_verify.seg.NONE ∧
-        mf.ops.val[rpos.val + 2]? = some (.Jcc .Eq h1) ∧
+      ∃ l_rerr l_chk h1,
+        l_rerr ≠ opt_verify.seg.NONE ∧
+        l_chk ≠ opt_verify.seg.NONE ∧
+        h1 ≠ opt_verify.seg.NONE ∧
+        mf.ops.val[rpos.val + 2]? = some (.Jcc .Eq l_rerr) ∧
+        (∃ sp, mf.ops.val[rpos.val + 3]? = some (.CallInd p.ri.cret sp)) ∧
+        mf.ops.val[rpos.val + 4]? = some (.Label l_chk) ∧
+        (∃ imm, mf.ops.val[rpos.val + 5]? = some (.CmpRI p.ri.cret imm) ∧
+          (IScalar.hcast .U64 (IScalar.cast .I64 imm) : Result U64) = ok abi.TERM_THE_NON_VALUE) ∧
+        mf.ops.val[rpos.val + 6]? = some (.Jcc .Eq h1) ∧
         mach_verify.segprod.prop_block p mf h1 = ok false ∧
         mach_verify.segprod.stub_at p mf h1 = ok none := by
   unfold mach_verify.segprod.resolver_handler_call_at at h
@@ -1455,25 +1467,64 @@ theorem resolver_handler_call_spec {p : mach_verify.segprod.Prod} {mf : BeamcCor
       rw [show rpos.val + 2 = i3.val by omega]
       change mf.ops.slice.val[i3.val]? = some mo1
       rw [List.getElem?_eq_getElem hlt2, ← eop2]
-    obtain ⟨h1, hh1, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨i4, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨mo2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨l_rerr, hl_rerr, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨mo2, hmo2, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hmo2_get : mf.ops.val[rpos.val + 3]? = some mo2 := by
+      rw [alloc.vec.Vec.index_slice_index] at hmo2
+      obtain ⟨hlt3, eop3⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hmo2
+      have a := UScalar.add_equiv rpos 3#usize
+      rw [hi4] at a; simp at a
+      rw [show rpos.val + 3 = i4.val by omega]
+      change mf.ops.slice.val[i4.val]? = some mo2
+      rw [List.getElem?_eq_getElem hlt3, ← eop3]
     obtain ⟨⟨p2, call_ok⟩, hcall, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨i5, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨mo3, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨mo3, hmo3, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hmo3_get : mf.ops.val[rpos.val + 4]? = some mo3 := by
+      rw [alloc.vec.Vec.index_slice_index] at hmo3
+      obtain ⟨hlt4, eop4⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hmo3
+      have a := UScalar.add_equiv rpos 4#usize
+      rw [hi5] at a; simp at a
+      rw [show rpos.val + 4 = i5.val by omega]
+      change mf.ops.slice.val[i5.val]? = some mo3
+      rw [List.getElem?_eq_getElem hlt4, ← eop4]
+    obtain ⟨l_chk, hl_chk, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨i6, hi6, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨mo4, hmo4, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hmo4_get : mf.ops.val[rpos.val + 5]? = some mo4 := by
+      rw [alloc.vec.Vec.index_slice_index] at hmo4
+      obtain ⟨hlt5, eop5⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hmo4
+      have a := UScalar.add_equiv rpos 5#usize
+      rw [hi6] at a; simp at a
+      rw [show rpos.val + 5 = i6.val by omega]
+      change mf.ops.slice.val[i6.val]? = some mo4
+      rw [List.getElem?_eq_getElem hlt5, ← eop5]
     obtain ⟨⟨p3, cmp1_ok⟩, hcmp1, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨mo4, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨h2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨mo5, hmo5, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hmo5_get : mf.ops.val[rpos.val + 6]? = some mo5 := by
+      rw [alloc.vec.Vec.index_slice_index] at hmo5
+      obtain ⟨hlt6, eop6⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hmo5
+      have a := UScalar.add_equiv rpos 6#usize
+      rw [hi] at a; simp at a
+      rw [show rpos.val + 6 = i.val by omega]
+      change mf.ops.slice.val[i.val]? = some mo5
+      rw [List.getElem?_eq_getElem hlt6, ← eop6]
+    obtain ⟨h1, hh1, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨p4, tramp_ok⟩, htramp, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨not_stub, hns, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨i6, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨i7, -, h⟩ := (bind_eq_ok _ _ _).mp h
     split at h; swap; · cases Result.ok_injective h
     rename_i hcmp0t
     split at h; swap; · cases Result.ok_injective h
+    rename_i hcallt
     split at h; swap; · cases Result.ok_injective h
+    rename_i hcmp1t
+    split at h; swap; · cases Result.ok_injective h
+    rename_i htrampt
     split at h; swap; · cases Result.ok_injective h
     rename_i hne_none
-    split at h; swap; · cases Result.ok_injective h
     split at h; swap; · cases Result.ok_injective h
     obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
     split at h
@@ -1487,10 +1538,28 @@ theorem resolver_handler_call_spec {p : mach_verify.segprod.Prod} {mf : BeamcCor
       have hp2 : p2 = p1 := by
         cases mo2 <;> cases Result.ok_injective hcall <;> rfl
       have hp3 : p3 = p2 := by
-        cases mo3 <;> simp only at hcmp1 <;> first | (cases Result.ok_injective hcmp1; rfl) | (
+        cases mo4 <;> simp only at hcmp1 <;> first | (cases Result.ok_injective hcmp1; rfl) | (
           obtain ⟨_, _, hcmp1⟩ := (bind_eq_ok _ _ _).mp hcmp1
           cases Result.ok_injective hcmp1; rfl)
       have hp3p : p3 = p := hp3.trans (hp2.trans hp1)
+      have htramp_eq : tramp_ok = true := by simpa using htrampt
+      have htramp_ne : l_rerr ≠ opt_verify.seg.NONE ∧ l_chk ≠ opt_verify.seg.NONE ∧
+          p4.ri = p3.ri ∧ p4.label_pos = p3.label_pos ∧ p4.frame = p3.frame := by
+        rw [htramp_eq] at htramp
+        split at htramp
+        · rename_i hlr
+          split at htramp
+          · rename_i hlc
+            obtain ⟨_, -, htramp⟩ := (bind_eq_ok _ _ _).mp htramp
+            obtain ⟨⟨r, br⟩, -, htramp⟩ := (bind_eq_ok _ _ _).mp htramp
+            have e := Result.ok_injective htramp
+            simp only [Prod.mk.injEq] at e
+            refine ⟨by simpa [bne_iff_ne] using hlr, by simpa [bne_iff_ne] using hlc, ?_, by rw [← e.1], by rw [← e.1]⟩
+            exact (by rw [← e.1] : p4.ri = r) ▸ (by
+              -- `p4 = { p3 with ri := r }` only changes `ri`, and `mov_ok` keeps `p3.ri`
+              cases r; rfl)
+          · have e := Result.ok_injective htramp; simp at e
+        · have e := Result.ok_injective htramp; simp at e
       have hcmp0_eq : mo = .CmpRI p.ri.cret 0#i32 := by
         cases mo <;> simp only at hcmp0
         all_goals try (have := Result.ok_injective hcmp0; simp only [Prod.mk.injEq] at this; exact absurd this.2 (by simp [hcmp0t]))
@@ -1505,10 +1574,50 @@ theorem resolver_handler_call_spec {p : mach_verify.segprod.Prod} {mf : BeamcCor
           have hi0 : imm = 0#i32 := by simpa using Result.ok_injective hb0
           rw [ha, hi0]
         · cases Result.ok_injective hb0
+      have hcall_eq : ∃ sp, mo2 = .CallInd p.ri.cret sp := by
+        cases mo2 <;> simp only at hcall
+        all_goals try (have := Result.ok_injective hcall; simp only [Prod.mk.injEq] at this; exact absurd this.2 (by simp [hcallt]))
+        rename_i reg sp
+        have e := Result.ok_injective hcall
+        simp only [Prod.mk.injEq] at e
+        have hr : reg = p1.ri.cret := by simpa [hcallt] using e.2
+        exact ⟨sp, by rw [hr, hp1]⟩
+      have hlbl_eq : mo3 = .Label l_chk := by
+        cases mo3 <;> simp only at hl_chk
+        all_goals try (have e := Result.ok_injective hl_chk; exact absurd e.symm htramp_ne.2.1)
+        exact congrArg _ (Result.ok_injective hl_chk)
+      have hcmp1_eq : ∃ imm, mo4 = .CmpRI p.ri.cret imm ∧
+          (IScalar.hcast .U64 (IScalar.cast .I64 imm) : Result U64) = ok abi.TERM_THE_NON_VALUE := by
+        cases mo4 <;> simp only at hcmp1
+        all_goals try (have := Result.ok_injective hcmp1; simp only [Prod.mk.injEq] at this; exact absurd this.2 (by simp [hcmp1t]))
+        rename_i a imm
+        obtain ⟨b1, hb1, hcmp1⟩ := (bind_eq_ok _ _ _).mp hcmp1
+        have heq := Result.ok_injective hcmp1
+        simp only [Prod.mk.injEq] at heq
+        have hb1t : b1 = true := heq.2.trans (by simpa using hcmp1t)
+        rw [hb1t] at hb1
+        split at hb1
+        · rename_i ha
+          obtain ⟨c1, hc1, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
+          obtain ⟨c2, hc2, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
+          have hce : c2 = abi.TERM_THE_NON_VALUE := by simpa using Result.ok_injective hb1
+          refine ⟨imm, by rw [ha, hp2, hp1], ?_⟩
+          simp only [lift] at hc1 hc2
+          rw [← hce, ← hc2]
+          exact hc1
+        · cases Result.ok_injective hb1
       have hne : h1 ≠ opt_verify.seg.NONE := by
         intro heq; subst heq; simp at hne_none
-      have hjcc_eq : mo1 = .Jcc .Eq h1 := by
-        cases mo1 <;> simp only at hh1
+      have hjcc_rerr : mo1 = .Jcc .Eq l_rerr := by
+        cases mo1 <;> simp only at hl_rerr
+        all_goals try (have := Result.ok_injective hl_rerr; exact absurd this.symm htramp_ne.1)
+        rename_i c lbl
+        cases c <;> simp only at hl_rerr
+        all_goals try (have := Result.ok_injective hl_rerr; exact absurd this.symm htramp_ne.1)
+        have := Result.ok_injective hl_rerr
+        subst this; rfl
+      have hjcc_h1 : mo5 = .Jcc .Eq h1 := by
+        cases mo5 <;> simp only at hh1
         all_goals try (have := Result.ok_injective hh1; exact absurd this.symm hne)
         rename_i c lbl
         cases c <;> simp only at hh1
@@ -1520,12 +1629,31 @@ theorem resolver_handler_call_spec {p : mach_verify.segprod.Prod} {mf : BeamcCor
         cases o with
         | none => rfl
         | some _ => simp only at hns; cases Result.ok_injective hns; cases hnst
-      rw [hp3p] at hb ho
       rw [hcmp0_eq] at hmo_get
-      rw [hjcc_eq] at hmo1_get
+      rw [hjcc_rerr] at hmo1_get
+      rw [hlbl_eq] at hmo3_get
+      rw [hjcc_h1] at hmo5_get
       rw [hbf] at hb
       rw [ho_none] at ho
-      exact ⟨hmo_get, h1, hne, hmo1_get, hb, ho⟩
+      exact ⟨hmo_get, l_rerr, l_chk, h1, htramp_ne.1, htramp_ne.2.1, hne, hmo1_get,
+        by obtain ⟨sp, hsp⟩ := hcall_eq; rw [hsp] at hmo2_get; exact ⟨sp, hmo2_get⟩,
+        hmo3_get,
+        by obtain ⟨imm, himm, hnv⟩ := hcmp1_eq; rw [himm] at hmo4_get; exact ⟨imm, hmo4_get, hnv⟩,
+        hmo5_get, hb, ho⟩
+
+/-- **What `resolver_handler_call_at p mf rpos = ok true` guarantees**: `ops[rpos + 1]` is `CmpRI p.ri.cret 0`,
+`ops[rpos + 2]` is `Jcc Eq l_rerr` where `l_rerr ≠ NONE`, and `ops[rpos + 6]` is `Jcc Eq h1` where `h1 ≠ NONE`,
+`prop_block p mf h1 = ok false`, and `stub_at p mf h1 = ok none`. -/
+theorem resolver_handler_call_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {rpos : Usize} (h : mach_verify.segprod.resolver_handler_call_at p mf rpos = ok true) :
+    mf.ops.val[rpos.val + 1]? = some (.CmpRI p.ri.cret 0#i32) ∧
+      ∃ l_rerr h1, l_rerr ≠ opt_verify.seg.NONE ∧ h1 ≠ opt_verify.seg.NONE ∧
+        mf.ops.val[rpos.val + 2]? = some (.Jcc .Eq l_rerr) ∧
+        mf.ops.val[rpos.val + 6]? = some (.Jcc .Eq h1) ∧
+        mach_verify.segprod.prop_block p mf h1 = ok false ∧
+        mach_verify.segprod.stub_at p mf h1 = ok none := by
+  obtain ⟨hcmp0, l_rerr, _, h1, hlr, _, hh1, hj1, -, -, -, hj2, hpb, hst⟩ := resolver_handler_call_spec_tramp h
+  exact ⟨hcmp0, l_rerr, h1, hlr, hh1, hj1, hj2, hpb, hst⟩
 
 /-- **`one_op` on a `Jcc` that is neither a folded arithmetic check nor an absorbed handler-call check is `jcc`.** -/
 theorem one_op_jcc_plain {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
