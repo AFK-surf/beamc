@@ -3548,6 +3548,7 @@ theorem invokeExport_drain_of_bif
   · rw [FullMachine.invokeExport_of_apply _ _ _ _ _ ha] at hnext ⊢
     cases hu : FullMachine.unwrapApply runtime modAtom funAtom args with
     | call m f xs evs cost =>
+      rw [hu] at hnext
       dsimp only at hnext ⊢
       rw [hcd1 cost, hcd2 cost]
       cases hi : FullMachine.invokeResolved runtime exports (s.charge runtime cost).2 m f xs mode with
@@ -3564,6 +3565,7 @@ theorem invokeExport_drain_of_bif
       | blocked _ _ => rw [hi] at hnext; simp [TracedStep.prepend] at hnext
       | stuck => rw [hi] at hnext; simp [TracedStep.prepend] at hnext
     | localFun funVal m index arity captures xs evs cost =>
+      rw [hu] at hnext
       dsimp only at hnext ⊢
       rw [hcd1 cost, hcd2 cost]
       cases hl : FullMachine.enterLocalFun runtime funs (s.charge runtime cost).2 funVal m index arity captures xs mode with
@@ -3579,6 +3581,7 @@ theorem invokeExport_drain_of_bif
       | blocked _ _ => rw [hl] at hnext; simp [TracedStep.prepend] at hnext
       | stuck => rw [hl] at hnext; simp [TracedStep.prepend] at hnext
     | raise exc evs cost =>
+      rw [hu] at hnext
       dsimp only at hnext ⊢
       rw [hcd1 cost, hcd2 cost]
       cases hr : (s.charge runtime cost).2.raise exc with
