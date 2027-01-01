@@ -1362,11 +1362,12 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
       obtain ⟨hklt, -, takes, r, ar1, ps1, w1, left1, st1', k1, -, hrow, hleft, -, -, rfl⟩ := blk_cont hstep
       simp only at hedg; subst hedg
       obtain ⟨rfl, rfl, rfl⟩ : r = .Left t' a' := by
+        unfold certcheck_mach.path_check.row_left at hleft
         cases r with
-        | Next => simp [BeamcProofs.CertCheck.CutWalk.blkBody] at hleft
+        | Next => simp at hleft
         | Left t'' a'' =>
-          have h := Option.some.inj hleft
-          rw [h]; exact ⟨rfl, rfl, rfl⟩
+          have h := Result.ok_injective hleft
+          cases h; exact ⟨rfl, rfl, rfl⟩
         | Bad e => simp at hleft
       obtain ⟨ar3', rd', out', ar4', hpr'⟩ := hpr
       have syZ : SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b' k'.val arz ps :=
@@ -1382,7 +1383,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
         cases takes with
         | false => exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_not_left
         | true =>
-          obtain ⟨_, _, _, _, _, _, _, _, _, _, -, _, -, -, htkn, -⟩ :=
+          obtain ⟨_, _, _, _, _, _, _, _, _, _, -, _, -, -, -, htkn, -⟩ :=
             BeamcProofs.SsaSym.Ext.src_row_taken hrow
           rcases htkn with ht1 | ht1 | ht1
           · obtain ⟨_, _, _, _, _, _, _, _, _, _, -⟩ := ht1
@@ -1392,7 +1393,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
             · simp [BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext, BeamcCore.CertCheck.ssa_sym.ssa.instr_sym] at *
             · simp [BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext, BeamcCore.CertCheck.ssa_sym.ssa.instr_sym] at *
             · simp [BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext, BeamcCore.CertCheck.ssa_sym.ssa.instr_sym] at *
-          · obtain ⟨_, _, _, _, _, _, _, hpb, -⟩ := ht1.2.2
+          · obtain ⟨_, _, _, _, _, _, _, _, hpb, -⟩ := ht1.2.2
             obtain ⟨bar_pb, hb_pb, hq_pb, -⟩ := pair_barrier_pairs hpb
             rw [← hbq_eq bar_pb hb_pb]; exact List.mem_of_getElem? hq_pb
           · obtain ⟨_, _, _, _, _, _, hpb, -⟩ := ht1.2.2
