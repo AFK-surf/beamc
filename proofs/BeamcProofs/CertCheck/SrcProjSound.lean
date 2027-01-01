@@ -1363,7 +1363,7 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                 obtain ⟨_, _, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
                 obtain ⟨b4, hb4, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
                 replace hoh := Result.ok_injective hoh; simp only [Prod.mk.injEq] at hoh
-                split at hb4 <;> (replace hb4 := Result.ok_injective hb4; rw [← hoh.2, ← hb4] at hb2; first | exact hb2 | (cases hb2; rfl))
+                split at hb4 <;> (replace hb4 := Result.ok_injective hb4; rw [← hoh.2, ← hb4] at hb2; first | exact hb2 | cases hb2)
             refine ⟨hsf1, hv4_eq, hle_n, ?_, ?_, ?_⟩
             · intro hle1
               dsimp only at hle1 ⊢
