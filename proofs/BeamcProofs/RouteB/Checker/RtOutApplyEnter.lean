@@ -346,11 +346,18 @@ private theorem resume_function_caught (R0 : Reads) (S : ProgStat P abiReal row 
           (fun s n' h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩))
     obtain ⟨rfl, -⟩ := sil_det run2 run stop2 stop
     exact h nt
-  refine CallCaught.resume_ok_with_exc R0 CutStepGlue.gcGrows FF F.call hp hx hl hsrc rfl rfl rfl
-    (chOf_length p (i + 1)) (by dsimp only; exact same)
-    (by have := mem_resumes hg hp (by omega : i < p.shape.len) (.inr hk); rwa [hx.1] at this)
-    (by dsimp only; exact leftNone_congr ln same) (fun _ _ => rfl) ?_ hI
-    (fun kr _ trav1 => r.opens (g := g) trav1.1 _ _) runsExc
+  unfold ResumeOk
+  simp only [chOf_length]
+  refine ⟨by have := mem_resumes hg hp (by omega : i < p.shape.len) (.inr hk); rwa [hx.1] at this,
+    leftNone_congr ln same, fun _ _ => rfl, ?_, ?_⟩
+  swap
+  · intro xh hxh kr hret trav rest e pr safe tb hpcK hretReg hexc htn
+    have htrav' : R.Trav g c k0 (i + 1) (kr, 0) := by rwa [← chOf_length p (i + 1)]
+    have hr := runsExc xh hxh kr hret htrav' rest e pr safe tb hpcK hretReg hexc htn
+    obtain ⟨_, _, _, -, -, -, rfl, -, -, hinv⟩ :=
+      inv_call R0 CutStepGlue.gcGrows CutStepGlue.gcGrows.2 F.call FF.link FF.lits FF.paths FF.acc hp hx hl hsrc hI hr
+        (r.opens (g := g) htrav'.1 _ _)
+    exact inv_congr hinv same
   intro kr hret trav rest ts vals σs' back safe tb rt repr
   have tT : ts = [.Term] := by
     obtain ⟨ds', -, hds, tys⟩ := rt
@@ -904,6 +911,150 @@ theorem enter_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSt
       · exact hd3.clear q hq
   · exact EntryCsrOf.entryCsr_enter reg34 S.ret.fc slots34 le34 csr3
 
+/-- At a `resolver_handler_call_at` position `pos`, the `CallInd` at `pos + 3` satisfies
+`MacroBounds.LocalCheck` (its `CmpRI cret, THE_NON_VALUE; Jcc Eq, h1` jumps to the non-propagating handler `h1`). -/
+private theorem localCheck_of_resolver_handler_call_at {g : Nat} {pos : Usize}
+    (h : mach_verify.segprod.resolver_handler_call_at (P.W g).p0 (P.W g).mf pos = ok true) :
+    MacroBounds.LocalCheck P g (pos.val + 3) := by
+  unfold mach_verify.segprod.resolver_handler_call_at at h
+  dsimp only at h
+  obtain ⟨i, hi, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  split at h
+  · cases Result.ok_injective h
+  rename_i hlt
+  have hlt_val : i.val < (P.W g).mf.ops.val.length := by
+    simp only [ge_iff_le, decide_eq_true_eq, not_le] at hlt
+    exact hlt
+  have hi_val : i.val = pos.val + 5 := by
+    have a := UScalar.add_equiv pos 5#usize
+    rw [hi] at a; simp at a; omega
+  obtain ⟨i2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨mo, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨p1, cmp0_ok⟩, hcmp0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨i3, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨mo1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨h1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨i4, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨mo2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨p2, call_ok⟩, hcall, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨i5, hi5, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨mo3, hmo3, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨p3, cmp1_ok⟩, hcmp1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨mo4, hmo4, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨h2, hh2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨o, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨not_stub, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨i6, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  split at h; swap; · cases Result.ok_injective h
+  split at h; swap; · cases Result.ok_injective h
+  split at h; swap; · cases Result.ok_injective h
+  rename_i hcmp1_t
+  split at h; swap; · cases Result.ok_injective h
+  rename_i h1_ne
+  split at h; swap; · cases Result.ok_injective h
+  rename_i h2_eq
+  split at h; swap; · cases Result.ok_injective h
+  rename_i hnot_stub
+  split at h; swap; · cases Result.ok_injective h
+  obtain ⟨pb, hpb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  split at h
+  · cases Result.ok_injective h
+  rename_i hpb_f
+  have hpbf : pb = false := by
+    cases pb with
+    | true => exact absurd rfl hpb_f
+    | false => rfl
+  have hp1 : p1 = (P.W g).p0 := by
+    cases mo <;> simp only at hcmp0 <;> first
+      | (cases Result.ok_injective hcmp0; rfl)
+      | (obtain ⟨_, _, hcmp0⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcmp0
+         cases Result.ok_injective hcmp0; rfl)
+  have hp2 : p2 = p1 := by
+    cases mo2 <;> cases Result.ok_injective hcall <;> rfl
+  have hp3 : p3 = p2 := by
+    cases mo3 <;> simp only at hcmp1 <;> first
+      | (cases Result.ok_injective hcmp1; rfl)
+      | (obtain ⟨_, _, hcmp1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcmp1
+         cases Result.ok_injective hcmp1; rfl)
+  have hp3p : p3 = (P.W g).p0 := hp3.trans (hp2.trans hp1)
+  have hh2_eq : h2 = h1 := by
+    simpa [beq_iff_eq] using h2_eq
+  have h1ne : h1 ≠ opt_verify.seg.NONE := by
+    simpa [bne_iff_ne] using h1_ne
+  have hmo4_get : (P.W g).mf.ops.val[pos.val + 5]? = some mo4 := by
+    rw [alloc.vec.Vec.index_slice_index] at hmo4
+    obtain ⟨hlt4, eop4⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hmo4
+    rw [show pos.val + 5 = i.val by omega]
+    change (P.W g).mf.ops.slice.val[i.val]? = some mo4
+    rw [List.getElem?_eq_getElem hlt4, ← eop4]
+  have hmo3_get : (P.W g).mf.ops.val[pos.val + 4]? = some mo3 := by
+    rw [alloc.vec.Vec.index_slice_index] at hmo3
+    obtain ⟨hlt3, eop3⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hmo3
+    have a := UScalar.add_equiv pos 4#usize
+    rw [hi5] at a; simp at a
+    rw [show pos.val + 4 = i5.val by omega]
+    change (P.W g).mf.ops.slice.val[i5.val]? = some mo3
+    rw [List.getElem?_eq_getElem hlt3, ← eop3]
+  have hcmp1_eq : mo3 = .CmpRI (P.W g).p0.ri.cret _ := by
+    cases mo3 <;> simp only at hcmp1
+    all_goals try (have e := Result.ok_injective hcmp1; simp only [Prod.mk.injEq] at e; exact absurd e.2 (by simp_all))
+    exact rfl
+  have hmo4_eq : mo4 = .Jcc .Eq h1 := by
+    cases mo4 <;> simp only at hh2
+    all_goals try (have e := Result.ok_injective hh2; exact absurd (e.symm.trans hh2_eq.symm) h1ne)
+    rename_i c lbl
+    cases c <;> simp only at hh2
+    all_goals try (have e := Result.ok_injective hh2; exact absurd (e.symm.trans hh2_eq.symm) h1ne)
+    have e := Result.ok_injective hh2
+    rw [e, hh2_eq]
+  have hq : ∃ q : Usize, q.val = pos.val + 3 := ⟨⟨pos.val + 3, by omega⟩, rfl⟩
+  obtain ⟨q, hqv⟩ := hq
+  refine ⟨q, h1, hqv, ?_, by rw [hmo4_get, hmo4_eq], by rw [hpb, hpbf]; decide⟩
+  unfold mach_verify.segprod.own_check_at
+  have hq1 : q + 1#usize = ok i5 := by
+    apply Result.ok_inj
+    have a := UScalar.add_equiv q 1#usize
+    exact UScalar.eq_of_val_eq (by
+      have a5 := UScalar.add_equiv pos 4#usize
+      rw [hi5] at a5; simp at a5
+      omega)
+  have hq2 : q + 2#usize = ok i := by
+    apply Result.ok_inj
+    exact UScalar.eq_of_val_eq (by omega)
+  simp only [hq1, hq2, hlt, ↓reduceIte, bind_ok]
+  rw [alloc.vec.Vec.index_slice_index] at hmo3 hmo4
+  obtain ⟨hlt3, eop3⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hmo3
+  obtain ⟨hlt4, eop4⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hmo4
+  have hg3 : Slice.index_usize (alloc.vec.Vec.deref (P.W g).mf.ops) i5 = ok mo3 := by
+    simp [Slice.index_usize, hlt3, ← eop3]
+  have hg4 : Slice.index_usize (alloc.vec.Vec.deref (P.W g).mf.ops) i = ok mo4 := by
+    simp [Slice.index_usize, hlt4, ← eop4]
+  rw [hg3, hg4, bind_ok, bind_ok]
+  cases mo3 <;> simp only at hcmp1_eq
+  rename_i r imm
+  have hcmp1_val : r = (P.W g).p0.ri.cret ∧
+      (IScalar.hcast UScalarTy.U64 (IScalar.cast IScalarTy.I64 imm) = abi.TERM_THE_NON_VALUE) := by
+    obtain ⟨b1, hb1, h1'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcmp1
+    have e := Result.ok_injective h1'
+    simp only [Prod.mk.injEq] at e
+    have hb1t : b1 = true := by
+      have : cmp1_ok = true := by simp_all
+      exact e.2.trans this
+    rw [hb1t] at hb1
+    split at hb1
+    · rename_i hr
+      obtain ⟨c1, hc1, hb1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1
+      obtain ⟨c2, hc2, hb1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1
+      refine ⟨by simpa [hp3p] using hr, ?_⟩
+      have hd : decide (c2 = abi.TERM_THE_NON_VALUE) = true := Result.ok_injective hb1
+      have hce : c2 = abi.TERM_THE_NON_VALUE := of_decide_eq_true hd
+      simp [lift] at hc1 hc2
+      rw [← hc1] at hc2
+      exact hc2.trans hce
+    · cases Result.ok_injective hb1
+  rw [hcmp1_val.1, hmo4_eq]
+  simp [hcmp1_val.2, h1ne]
+
 set_option maxHeartbeats 400000 in
 /-- **The `CallInd` enters the function the resolver found at a caught `CallApply`** (`callHandler = some xt.handler`). -/
 private theorem enter_function_caught (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) (x86 : P.arch = Arch.x86) {g : Nat}
@@ -1211,7 +1362,53 @@ private theorem enter_function_caught (R0 : Reads) (S : ProgStat P abiReal row s
     · cases Option.some.inj (h.symm.trans hopP)
       exact fun e => hn (by rw [e]; exact BeamcProofs.CertCheck.SegprodSound.seg_none_val)
   have hlc3 : MacroBounds.LocalCheck P (R.T.st (j + 3)).func (R.T.st (j + 3)).m.pc := by
-    rw [f3, p3]; exact localCheck_of_resolver_handler_call_at hH
+    rw [f3, p3]
+    unfold MacroBounds.LocalCheck
+    have hsp := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hH
+    obtain ⟨_, h1, h1ne, -, -, -⟩ := hsp
+    have h1get : (P.W g).mf.ops.val[cl.pos.val + 5]? = some (.Jcc .Eq h1) := by
+      unfold mach_verify.segprod.resolver_handler_call_at at hH
+      dsimp only at hH
+      obtain ⟨i5, hi5, hH⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hH
+      split at hH; · cases Result.ok_injective hH
+      obtain ⟨_, -, hH⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hH
+      obtain ⟨_, -, hH⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hH
+      obtain ⟨_, -, hH⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hH
+      obtain ⟨_, -, hH⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hH
+      obtain ⟨_, -, hH⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hH
+      obtain ⟨h1', -, hH⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hH
+      obtain ⟨_, -, hH⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hH
+      obtain ⟨_, -, hH⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hH
+      obtain ⟨_, -, hH⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hH
+      obtain ⟨_, -, hH⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hH
+      obtain ⟨_, -, hH⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hH
+      obtain ⟨_, -, hH⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hH
+      obtain ⟨mo4, hmo4, hH⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hH
+      obtain ⟨h2, hh2, hH⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hH
+      obtain ⟨_, -, hH⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hH
+      obtain ⟨_, -, hH⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hH
+      obtain ⟨_, -, hH⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hH
+      split at hH; swap; · cases Result.ok_injective hH
+      split at hH; swap; · cases Result.ok_injective hH
+      split at hH; swap; · cases Result.ok_injective hH
+      split at hH; swap; · cases Result.ok_injective hH
+      split at hH; swap; · cases Result.ok_injective hH
+      rename_i h2eq
+      split at hH; swap; · cases Result.ok_injective hH
+      split at hH; swap; · cases Result.ok_injective hH
+      obtain ⟨_, -, hH⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hH
+      rw [alloc.vec.Vec.index_slice_index] at hmo4
+      obtain ⟨hlt4, eop4⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hmo4
+      have a := UScalar.add_equiv cl.pos 5#usize
+      rw [hi5] at a; simp at a
+      have hg4 : (P.W g).mf.ops.val[cl.pos.val + 5]? = some mo4 := by
+        rw [show cl.pos.val + 5 = i5.val by omega]
+        change (P.W g).mf.ops.slice.val[i5.val]? = some mo4
+        rw [List.getElem?_eq_getElem hlt4, ← eop4]
+      cases mo4 <;> simp only at hh2 <;> try (exact absurd h1ne (by rw [← Result.ok_injective hh2]; exact h2eq ▸ rfl))
+      rename_i c lbl; cases c <;> simp only at hh2 <;> try (exact absurd h1ne (by rw [← Result.ok_injective hh2]; exact h2eq ▸ rfl))
+      exact hg4
+    exact localCheck_of_resolver_handler_call_at hH
   have resume := resume_function_caught R0 S r x86 hg G B hmf frame epo pwo hI hp hx hl hk A ra run stop hcop named hr
     (xt := xt) hbRow pcRow tyRow ntRow hkRow honeRow hneRow p3
     cb1 (hereS.frames.entered upS) lims3.1 (AL.rows g hg ci _ cl A.call n hcop nT) hnmRow
@@ -1236,7 +1433,7 @@ private theorem enter_function_caught (R0 : Reads) (S : ProgStat P abiReal row s
       let σe : State World := ⟨BeamcProofs.RouteB.Checker.RaiseFrom.landed
         { applyCont σ1 (slot (P.X g).entry dst) with callHandler := some xt.handler } xt.handler e, rest, pr⟩
       have rs : BeamcProofs.CertCheck.CutWalk.RaisedStep (P.X g) σ1 σe :=
-        .inr ⟨b, jj, sb, m, fn, us, eg, xt, hbRow, cRow.hk, pcRow, het, X.md, rfl, rfl, by rw [e4, e5]; exact safe⟩
+        .inr ⟨b, jj, sb, dst, m, fn, us, eg, xt, hbRow, cRow.hk, pcRow, het, X.md, rfl, rfl, safe⟩
       refine runs_core (ret := (R.T.st kr).m.regs P.arch.retReg) R0 S hg hI H
         (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) run stop rfl
         (fun R' st2 res held hreg =>
@@ -1404,6 +1601,9 @@ private theorem enter_function_caught (R0 : Reads) (S : ProgStat P abiReal row s
     · have hq : q ∈ { applyCont σ1 (slot (P.X g).entry dst) with callHandler := some xt.handler } :: σ1.stack := hq
       rcases List.mem_cons.mp hq with rfl | hq
       · refine ⟨nh3.1, ?_⟩
+        intro x hx
+        cases hx
+        dsimp only
         obtain ⟨_, _, _, -, hcode, -⟩ := S.shared g hg
         have hmd1 : σ1.advance.frame.point.modAtom = (P.X g).m := X.md
         rw [hmd1]
@@ -1414,149 +1614,6 @@ private theorem enter_function_caught (R0 : Reads) (S : ProgStat P abiReal row s
       · exact free
       · exact hd3.clear q hq
   · exact EntryCsrOf.entryCsr_enter reg34 S.ret.fc slots34 le34 csr3
-
-/-- At a `resolver_handler_call_at` position `pos`, the `CallInd` at `pos + 3` satisfies
-`MacroBounds.LocalCheck` (its `CmpRI cret, THE_NON_VALUE; Jcc Eq, h1` jumps to the non-propagating handler `h1`). -/
-private theorem localCheck_of_resolver_handler_call_at {g : Nat} {pos : Usize}
-    (h : mach_verify.segprod.resolver_handler_call_at (P.W g).p0 (P.W g).mf pos = ok true) :
-    MacroBounds.LocalCheck P g (pos.val + 3) := by
-  unfold mach_verify.segprod.resolver_handler_call_at at h
-  dsimp only at h
-  obtain ⟨i, hi, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  split at h
-  · cases Result.ok_injective h
-  rename_i hlt
-  have hlt_val : i.val < (P.W g).mf.ops.val.length := by
-    simp only [ge_iff_le, decide_eq_true_eq, not_le] at hlt
-    exact hlt
-  have hi_val : i.val = pos.val + 5 := by
-    have a := UScalar.add_equiv pos 5#usize
-    rw [hi] at a; simp at a; omega
-  obtain ⟨i2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨mo, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨⟨p1, cmp0_ok⟩, hcmp0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨i3, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨mo1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨h1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨i4, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨mo2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨⟨p2, call_ok⟩, hcall, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨i5, hi5, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨mo3, hmo3, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨⟨p3, cmp1_ok⟩, hcmp1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨mo4, hmo4, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨h2, hh2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨o, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨not_stub, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨i6, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  split at h; swap; · cases Result.ok_injective h
-  split at h; swap; · cases Result.ok_injective h
-  split at h; swap; · cases Result.ok_injective h
-  rename_i hcmp1_t
-  split at h; swap; · cases Result.ok_injective h
-  rename_i h1_ne
-  split at h; swap; · cases Result.ok_injective h
-  rename_i hnot_stub
-  split at h; swap; · cases Result.ok_injective h
-  rename_i h2_eq
-  obtain ⟨pb, hpb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  split at h
-  · cases Result.ok_injective h
-  rename_i hpb_f
-  have hpbf : pb = false := by
-    cases pb with
-    | true => exact absurd rfl hpb_f
-    | false => rfl
-  have hp1 : p1 = (P.W g).p0 := by
-    cases mo <;> simp only at hcmp0 <;> first
-      | (cases Result.ok_injective hcmp0; rfl)
-      | (obtain ⟨_, _, hcmp0⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcmp0
-         cases Result.ok_injective hcmp0; rfl)
-  have hp2 : p2 = p1 := by
-    cases mo2 <;> cases Result.ok_injective hcall <;> rfl
-  have hp3 : p3 = p2 := by
-    cases mo3 <;> simp only at hcmp1 <;> first
-      | (cases Result.ok_injective hcmp1; rfl)
-      | (obtain ⟨_, _, hcmp1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcmp1
-         cases Result.ok_injective hcmp1; rfl)
-  have hp3p : p3 = (P.W g).p0 := hp3.trans (hp2.trans hp1)
-  have hh2_eq : h2 = h1 := by
-    simpa [beq_iff_eq] using h2_eq
-  have h1ne : h1 ≠ opt_verify.seg.NONE := by
-    simpa [bne_iff_ne] using h1_ne
-  have hmo4_get : (P.W g).mf.ops.val[pos.val + 5]? = some mo4 := by
-    rw [alloc.vec.Vec.index_slice_index] at hmo4
-    obtain ⟨hlt4, eop4⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hmo4
-    rw [show pos.val + 5 = i.val by omega]
-    change (P.W g).mf.ops.slice.val[i.val]? = some mo4
-    rw [List.getElem?_eq_getElem hlt4, ← eop4]
-  have hmo3_get : (P.W g).mf.ops.val[pos.val + 4]? = some mo3 := by
-    rw [alloc.vec.Vec.index_slice_index] at hmo3
-    obtain ⟨hlt3, eop3⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hmo3
-    have a := UScalar.add_equiv pos 4#usize
-    rw [hi5] at a; simp at a
-    rw [show pos.val + 4 = i5.val by omega]
-    change (P.W g).mf.ops.slice.val[i5.val]? = some mo3
-    rw [List.getElem?_eq_getElem hlt3, ← eop3]
-  have hcmp1_eq : mo3 = .CmpRI (P.W g).p0.ri.cret _ := by
-    cases mo3 <;> simp only at hcmp1
-    all_goals try (have e := Result.ok_injective hcmp1; simp only [Prod.mk.injEq] at e; exact absurd e.2 (by simp_all))
-    exact rfl
-  have hmo4_eq : mo4 = .Jcc .Eq h1 := by
-    cases mo4 <;> simp only at hh2
-    all_goals try (have e := Result.ok_injective hh2; exact absurd (e.symm.trans hh2_eq.symm) h1ne)
-    rename_i c lbl
-    cases c <;> simp only at hh2
-    all_goals try (have e := Result.ok_injective hh2; exact absurd (e.symm.trans hh2_eq.symm) h1ne)
-    have e := Result.ok_injective hh2
-    rw [e, hh2_eq]
-  have hq : ∃ q : Usize, q.val = pos.val + 3 := ⟨⟨pos.val + 3, by omega⟩, rfl⟩
-  obtain ⟨q, hqv⟩ := hq
-  refine ⟨q, h1, hqv, ?_, by rw [hmo4_get, hmo4_eq], by rw [hpb, hpbf]; decide⟩
-  unfold mach_verify.segprod.own_check_at
-  have hq1 : q + 1#usize = ok i5 := by
-    apply Result.ok_inj
-    have a := UScalar.add_equiv q 1#usize
-    exact UScalar.eq_of_val_eq (by
-      have a5 := UScalar.add_equiv pos 4#usize
-      rw [hi5] at a5; simp at a5
-      omega)
-  have hq2 : q + 2#usize = ok i := by
-    apply Result.ok_inj
-    exact UScalar.eq_of_val_eq (by omega)
-  simp only [hq1, hq2, hlt, ↓reduceIte, bind_ok]
-  rw [alloc.vec.Vec.index_slice_index] at hmo3 hmo4
-  obtain ⟨hlt3, eop3⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hmo3
-  obtain ⟨hlt4, eop4⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hmo4
-  have hg3 : Slice.index_usize (alloc.vec.Vec.deref (P.W g).mf.ops) i5 = ok mo3 := by
-    simp [Slice.index_usize, hlt3, ← eop3]
-  have hg4 : Slice.index_usize (alloc.vec.Vec.deref (P.W g).mf.ops) i = ok mo4 := by
-    simp [Slice.index_usize, hlt4, ← eop4]
-  rw [hg3, hg4, bind_ok, bind_ok]
-  cases mo3 <;> simp only at hcmp1_eq
-  rename_i r imm
-  have hcmp1_val : r = (P.W g).p0.ri.cret ∧
-      (IScalar.hcast UScalarTy.U64 (IScalar.cast IScalarTy.I64 imm) = abi.TERM_THE_NON_VALUE) := by
-    obtain ⟨b1, hb1, h1'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcmp1
-    have e := Result.ok_injective h1'
-    simp only [Prod.mk.injEq] at e
-    have hb1t : b1 = true := by
-      have : cmp1_ok = true := by simp_all
-      exact e.2.trans this
-    rw [hb1t] at hb1
-    split at hb1
-    · rename_i hr
-      obtain ⟨c1, hc1, hb1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1
-      obtain ⟨c2, hc2, hb1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1
-      refine ⟨by simpa [hp3p] using hr, ?_⟩
-      have hd : decide (c2 = abi.TERM_THE_NON_VALUE) = true := Result.ok_injective hb1
-      have hce : c2 = abi.TERM_THE_NON_VALUE := of_decide_eq_true hd
-      simp [lift] at hc1 hc2
-      rw [← hc1] at hc2
-      exact hc2.trans hce
-    · cases Result.ok_injective hb1
-  rw [hcmp1_val.1, hmo4_eq]
-  simp [hcmp1_val.2, h1ne]
 
 /-- When `resolver_handler_call_at` holds at a non-tail `CallRt ApplyMfa`, `ApplySrc` must be the
 `CallApplyCaughtRow` arm (`CallApplyRow` and `CallBifApplyRow` both carry `imm = []`, which forces
@@ -1837,8 +1894,11 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
           · exact congrArg eraseInternalEvents hh.1
         exact ⟨tr', σ', hs', pc', ⟨_, ca'⟩, hd', st', er'.trans hev_nil.symm⟩
     have safe' := BeamcProofs.SsaSym.Ext.safeFrom_next X.safe (BeamcProofs.Top.resumeStep_next hs1)
-    have rs : BeamcProofs.CertCheck.CutWalk.RaisedStep (P.X g) σ1 σ' :=
-      .inr ⟨b, jj, sb, dst, m, fn, us, eg, xt, cRow.hb, cRow.hk, cRow.pc, het, X.md, hpc', rfl, safe'⟩
+    have rs : BeamcProofs.CertCheck.CutWalk.RaisedStep (P.X g) σ1 σ' := by
+      refine .inr ⟨b, jj, sb, dst, m, fn, us, eg, xt, cRow.hb, cRow.hk, cRow.pc, het, ?_, ?_, ?_, safe'⟩
+      · exact hpc' ▸ X.md
+      · rw [hpc']; exact (BeamcProofs.Opt.Extracted.CoreToFullSsa.exceptionTarget_target het).symm
+      · rfl
     have hst_i : R.T.st j = movePc (R.T.st k.1) cl.pos.val := hsi
     have hkj3 : k'.1 = j + 3 := by
       have hge : j + 3 ≤ k'.1 := by
@@ -2052,6 +2112,7 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
     simp only [BeamcProofs.RouteB.Checker.ApplyUnwrapRow.run, invokeResolved, buX, Runtime.callBif,
       Runtime.bifCall_of_no_ctx (BeamcProofs.Sim.F0.argsRepr_no_ctx sameX),
       State.charge, Spec.charge, State.currentModule, FullSsa.finishCaughtCall, TracedStep.prepend] at hstep_eq'
+    simp only [State.currentModule] at hb
     rw [hb] at hstep_eq'
     have hσ' : σ' = { ({ σ1 with process := { (σ1.charge (P.X g).runtime 1).2.process with world := w } } : State World).advance.withRegs
         (σ1.frame.regs.write (slot (P.X g).entry dst) v) with
@@ -2079,6 +2140,7 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
     simp only [BeamcProofs.RouteB.Checker.ApplyUnwrapRow.run, invokeResolved, buX, Runtime.callBif,
       Runtime.bifCall_of_no_ctx (BeamcProofs.Sim.F0.argsRepr_no_ctx sameX),
       State.charge, Spec.charge, State.currentModule, FullSsa.finishCaughtCall, TracedStep.prepend] at hstep_eq'
+    simp only [State.currentModule] at hb
     rw [hb] at hstep_eq'
     have hσ' : σ' = { ({ σ1 with process := { (σ1.charge (P.X g).runtime 1).2.process with world := w } } : State World).advance.withRegs
         (σ1.frame.regs.write (slot (P.X g).entry dst) v) with
