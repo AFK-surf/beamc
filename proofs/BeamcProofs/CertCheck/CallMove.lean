@@ -1379,17 +1379,20 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
         cases takes with
         | false => exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_not_left
         | true =>
-          obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, _, _, -, -, htkn, -⟩ :=
+          obtain ⟨blk, ins, _, _, _, hb', hi', -, -, -, -, -, s3, _, his', -, htkn, -⟩ :=
             BeamcProofs.SsaSym.Ext.src_row_taken hrow
           rcases htkn with ht1 | ht1 | ht1
-          · obtain ⟨_, _, _, _, _, _, _, _, _, _, -⟩ := ht1
-            exfalso
+          · exfalso
             rcases ht1 with ⟨hk, -⟩
+            rw [h2.hbu, h2.hsb] at hb'; cases hb'
             rcases hrc with ⟨d, m, fn, xs, t, hcb⟩ | ⟨ds, fn, xs, t, hcd, -⟩ | ⟨ds, pa, t, hpr'⟩
-            · simp [BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext, BeamcCore.CertCheck.ssa_sym.ssa.instr_sym] at *
-            · simp [BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext, BeamcCore.CertCheck.ssa_sym.ssa.instr_sym] at *
-            · simp [BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext, BeamcCore.CertCheck.ssa_sym.ssa.instr_sym] at *
-          · obtain ⟨_, _, _, _, _, _, _, _, hpb, -⟩ := ht1.2.2
+            · rw [hcb] at hi' his'; cases hi'
+              simp [BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext, BeamcCore.CertCheck.ssa_sym.ssa.instr_sym] at his'
+            · rw [hcd] at hi' his'; cases hi'
+              simp [BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext, BeamcCore.CertCheck.ssa_sym.ssa.instr_sym] at his'
+            · rw [hpr'] at hi' his'; cases hi'
+              simp [BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext, BeamcCore.CertCheck.ssa_sym.ssa.instr_sym] at his'
+          · obtain ⟨_, _, _, _, _, _, _, hpb, -⟩ := ht1.2.2
             obtain ⟨bar_pb, hb_pb, hq_pb, -⟩ := pair_barrier_pairs hpb
             rw [← hbq_eq bar_pb hb_pb]; exact List.mem_of_getElem? hq_pb
           · obtain ⟨_, _, _, _, _, _, hpb, -⟩ := ht1.2.2
