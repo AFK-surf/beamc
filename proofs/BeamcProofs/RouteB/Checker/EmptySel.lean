@@ -464,7 +464,7 @@ theorem empty_next {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 :
   have hp : InvPath (P.X g) c π i pi ci ar0 w0 tr :=
     ⟨hcc, hA, ht, by omega, fun j hj => (hch j (by omega)).trans (same j hj)⟩
   obtain ⟨y, ch, hpc, hstep⟩ := at_inv hI hp
-  obtain ⟨cl, hc, h⟩ := empty_call fn hB hC hE abs hnd hg CL stubB sf trav he hcc ht hstep hpc
+  obtain ⟨cl, hc, h⟩ := empty_call fn hB hC hE abs hnd htr hg CL stubB sf trav he hcc ht hstep hpc
     (fun cl hc h0 => (ep pi ci ar0 w0 tr hp _ ch cl hstep hc).1 (.inl h0))
     (fun cl hc he0 hnc => (ep pi ci ar0 w0 tr hp _ ch cl hstep hc).2.2.1 he0 hnc)
   obtain ⟨-, hs, _, _, -, I, -⟩ := hpc
@@ -504,7 +504,7 @@ theorem emptyPos_empty
     EmptyPos (P.X g) (P.W g) R.Cut c π' (i + 1) (k, e + 1) := by
   intro pi ci ar0 w0 tr hr n' ch' cl h' hc'
   obtain ⟨nc, hs, n, ch, n1, ch1, c1, a, -, h1, -, lc, hn, -, -, lt, hc1, -, ne⟩ :=
-    empty_next fn hB hC hE abs hnd hg CL stubB sf trav he hI ep same hr nha (ncl pi ci ar0 w0 tr hr)
+    empty_next fn hB hC hE abs hnd htr hg CL stubB sf trav he hI ep same hr nha (ncl pi ci ar0 w0 tr hr)
   rw [h1] at h'
   cases h'
   rw [hc1] at hc'
@@ -550,7 +550,7 @@ theorem tgtSel_empty {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0
   intro hry
   refine ⟨fun _ => ?_, fun h => absurd h (Nat.ne_of_lt he)⟩
   obtain ⟨-, _, n, ch, n', ch', cl, a, h1, -, hc, lc, hn, ha, rfl, -, hc', cap, ne⟩ :=
-    empty_next fn hB hC hE abs hnd hg CL stubB sf trav he hI ep same hr nha ncl
+    empty_next fn hB hC hE abs hnd htr hg CL stubB sf trav he hI ep same hr nha ncl
   obtain ⟨stp, hs1, hn1⟩ := iter_silent_next hi hry
   obtain rfl : y.2.2.1.step.val = n := by
     rcases step_of_trace hT hr.2.2.1 (BeamcProofs.RouteB.Checker.Walk.iter_running hi) with ⟨ch1, h⟩ | h

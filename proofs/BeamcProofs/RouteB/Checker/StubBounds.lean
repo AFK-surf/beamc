@@ -448,7 +448,7 @@ theorem noStub_boundary (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : N
     · obtain ⟨op', ho', hs⟩ := ops i (by omega) (inStub_sub h h1 (by omega))
       exact hs.1 .Eq l' (Option.some.inj (ho'.symm.trans hop'))
     · cases Option.some.inj (hop.symm.trans hop')
-      obtain ⟨-, -, _, _, h1, _, -, -, -, -, -, hj2, -, hnoStub⟩ :=
+      obtain ⟨-, _, _, h1, -, -, -, -, -, -, -, hj2, -, hnoStub⟩ :=
         BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hres
       obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st i0).func]? = some ops := by
         cases hf' : P.prog.funcs[(τ.st i0).func]? with
