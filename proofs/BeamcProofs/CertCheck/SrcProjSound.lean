@@ -1103,7 +1103,7 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
       px0.pairs = px.pairs →
       (ss.val < ss0.val → at0 ≠ step → at1 ≠ step) ∧
       (ss.val = ss0.val → oh0 = false → at0 ≠ step → at1 = step → oh1 = true) ∧
-      (ss0.val < ss.val → (at1 = step ∧ op1 = true → at0 = step ∧ op0 = true ∧ oh1 = false)) ∧
+      (ss0.val < ss.val → oh0 = false → (at1 = step ∧ op1 = true → at0 = step ∧ op0 = true ∧ oh1 = false)) ∧
       (oh1 = true → oh0 = true ∨ ∃ pr ∈ px.pairs.val, pr.1 = at1 ∧ pr.2 = ss) ∧
       (al1.val = [] ∨ al1 = al0) := by
     intro px0 al0 at0 op0 ss oh0 pi0 v4 v5 v6 v7 v8 al1 at1 op1 oh1 i0 hpl hpxeq
@@ -1112,13 +1112,13 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
       (fun y =>
         (ss.val < ss0.val → at0 ≠ step → y.2.1 ≠ step) ∧
         (ss.val = ss0.val → oh0 = false → at0 ≠ step → y.2.1 = step → y.2.2.2.1 = true) ∧
-        (ss0.val < ss.val → (y.2.1 = step ∧ y.2.2.1 = true → at0 = step ∧ op0 = true ∧ y.2.2.2.1 = false)) ∧
+        (ss0.val < ss.val → oh0 = false → (y.2.1 = step ∧ y.2.2.1 = true → at0 = step ∧ op0 = true ∧ y.2.2.2.1 = false)) ∧
         (y.2.2.2.1 = true → oh0 = true ∨ ∃ pr ∈ px.pairs.val, pr.1 = y.2.1 ∧ pr.2 = ss) ∧
         (y.1.val = [] ∨ y.1 = al0))
       (fun r =>
         (ss.val < ss0.val → at0 ≠ step → r.2.2.2.2.2.2.2.1 ≠ step) ∧
         (ss.val = ss0.val → oh0 = false → at0 ≠ step → r.2.2.2.2.2.2.2.1 = step → r.2.2.2.2.2.2.2.2.2 = true) ∧
-        (ss0.val < ss.val → (r.2.2.2.2.2.2.2.1 = step ∧ r.2.2.2.2.2.2.2.2.1 = true →
+        (ss0.val < ss.val → oh0 = false → (r.2.2.2.2.2.2.2.1 = step ∧ r.2.2.2.2.2.2.2.2.1 = true →
           at0 = step ∧ op0 = true ∧ r.2.2.2.2.2.2.2.2.2 = false)) ∧
         (r.2.2.2.2.2.2.2.2.2 = true → oh0 = true ∨ ∃ pr ∈ px.pairs.val, pr.1 = r.2.2.2.2.2.2.2.1 ∧ pr.2 = ss) ∧
         (r.2.2.2.2.2.2.1.val = [] ∨ r.2.2.2.2.2.2.1 = al0))
@@ -1136,9 +1136,13 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
             replace hb := Result.ok_injective hb; simp only [Prod.mk.injEq] at hb
             obtain ⟨rfl, rfl, rfl, rfl⟩ := hb
             refine ⟨?_, ?_, ?_, ?_, .inl rfl⟩
-            · intro hlt _ hp1; have hp2 := congrArg UScalar.val ((huniq (p1, p2) hmem).mp hp1); omega
+            · intro hlt _ hp1
+              have hp2 : p2 = ss0 := (huniq (p1, p2) hmem).mp hp1
+              rw [hp2] at heq2v; omega
             · intro _ _ _ _; rfl
-            · intro hgt ⟨hp1, _⟩; have hp2 := congrArg UScalar.val ((huniq (p1, p2) hmem).mp hp1); omega
+            · intro hgt _ ⟨hp1, _⟩
+              have hp2 : p2 = ss0 := (huniq (p1, p2) hmem).mp hp1
+              rw [hp2] at heq2v; omega
             · intro _; exact .inr ⟨(p1, p2), hmem, rfl, heq2⟩
           · replace hb := Result.ok_injective hb; simp only [Prod.mk.injEq] at hb
             obtain ⟨rfl, rfl, rfl, rfl⟩ := hb
@@ -1149,7 +1153,7 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
         split at st
         · peel_bind st as ⟨_, _⟩; peel_bind st as ⟨_, _, _, _⟩; peel_bind st as _; simp at st
         · ok_inj st; subst st; exact hinv)
-      _ _ ⟨fun _ h => h, fun _ _ hne heq => absurd heq hne, fun _ ⟨h1, h2⟩ => ⟨h1, h2, rfl⟩,
+      _ _ ⟨fun _ h => h, fun _ _ hne heq => absurd heq hne, fun _ hoh ⟨h1, h2⟩ => ⟨h1, h2, hoh⟩,
         fun h => .inl h, .inr rfl⟩ hpl
   have hgoal : ∃ (m : Nat) (rows : List Nat),
       m ≤ n.val ∧
@@ -1284,12 +1288,14 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                   · peel_bind st as ⟨_, _⟩; peel_bind st as ⟨_, _, _, _⟩; peel_bind st as _; simp at st
                   · ok_inj st; subst st; exact hi)
                 _ _ (fun h => by cases h) hpl hoht
-          · obtain ⟨ha0, ho0, _⟩ := hp_aft hgt0 ⟨ha1, ho1⟩
+          · obtain ⟨ha0, ho0, _⟩ := hp_aft hgt0 rfl ⟨ha1, ho1⟩
             rcases hp_al with h | rfl
             · exact h
             · exact hal_step ho0 ha0
         cases row with
         | none =>
+          dsimp only at hbr
+          peel_bind hbr as cb2
           ok_inj hbr
           obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hbr
           exact ⟨rfl, hpxeq, by omega, fun hle1 => by
@@ -1301,15 +1307,15 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
             hopenM, hpw, hrl, hflen, hidx, hline⟩
         | some t =>
           rcases t with ⟨b, k, left⟩
-          change (do
-            let (sf, v9, v10, b1) ←
-              if oh1 = true then ok (f, o, al1, op1)
-              else if left = true then ok (f, o, alloc.vec.Vec.new _, false)
-              else _
-            ok (sf, v9, v10, b1, cur_bi)) = ok (f2, o2, al2, op2, cb1) at hbr
+          dsimp only at hbr
+          peel_bind hbr as ⟨sf, v9, v10, b1⟩ with hbr_in
+          ok_inj hbr
+          obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hbr
+          rename_i h_unused
+          have hbr := hbr_in
           split at hbr
           · rename_i hoh_t
-            ok_inj hbr; obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hbr
+            ok_inj hbr; obtain ⟨rfl, rfl, rfl, rfl⟩ := hbr
             refine ⟨rfl, hpxeq, by omega, ?_, ?_, ?_⟩
             · intro hle1
               rcases hp_oh hoh_t with h | ⟨pr, hmem, hp1, hp2⟩
@@ -1335,7 +1341,7 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
             have hoh1f : oh1 = false := by cases oh1 with | false => rfl | true => exact absurd rfl hoh_f
             split at hbr
             · -- `left = true`: closes projection window
-              ok_inj hbr; obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hbr
+              ok_inj hbr; obtain ⟨rfl, rfl, rfl, rfl⟩ := hbr
               exact ⟨rfl, hpxeq, by omega,
                 fun hle1 => hp_bef (by omega) (hbef (by omega)),
                 fun h _ => by cases h,
@@ -1353,7 +1359,7 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
               peel_bind hbr as bp with hbp
               cases bp with | mk al_b op_b =>
               replace hbr := Result.ok_injective hbr; simp only [Prod.mk.injEq] at hbr
-              obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hbr
+              obtain ⟨rfl, rfl, rfl, rfl⟩ := hbr
               obtain ⟨hblt, hsbget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
               obtain ⟨hklt, hinsget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hins
               have hkeep_inv : op_b = true → b2 = false ∧ op1 = true ∧ al_b = al1 := by
