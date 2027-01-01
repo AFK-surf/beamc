@@ -269,7 +269,7 @@ theorem refinesCut_of_lowered_and_hop {World : Type} (isa : Spec.Mach.LTS) (reds
           rcases step with base | ⟨_, rfl, pending, w', hsync, rfl⟩
           · refine .cons (.inl ?_) ih
             rw [resumeStep_stripStep]
-            exact stripStep_next.mpr base
+            exact stripStep_next.mpr ⟨hd, base, rfl⟩
           · refine .cons (.inr ⟨rfl, pending, w', hsync, rfl⟩) ih
       exact go seg
     have segCut : RelSeg (sourceStepCutResumed model.runtime model.link.names drainPrefix source)
@@ -289,7 +289,7 @@ theorem refinesCut_of_lowered_and_hop {World : Type} (isa : Spec.Mach.LTS) (reds
       (sourceDoneCut model.runtime source)
       (fun s tr s' => stripStep (BeamToSsa.LiftGuard.sourceStep model.runtime source) s = .blocked tr s')
       srcStart :=
-    composed.mono_srcEdge addSyncEdgeAt_le_addSyncEdge
+    NativeRefinesCut.mono_srcEdge addSyncEdgeAt_le_addSyncEdge composed
   exact NativeRefinesCut.congr_srcEdge
     (sourceStepCutResumed_eq_addSyncEdge model.runtime model.link.names drainPrefix source).symm
     widened
