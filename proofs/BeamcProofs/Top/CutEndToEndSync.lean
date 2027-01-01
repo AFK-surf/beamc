@@ -2376,21 +2376,21 @@ theorem hdiv_of_followedCut_run
         exact ⟨n, y, σ', o', w', hruntime ▸ p, r', e', m⟩,
       realize := fun r => by
         obtain ⟨K, y, σ', p, h⟩ := D.realize r
-        exact ⟨K, y, σ', hruntime ▸ p, h⟩,
+        exact ⟨K, y, σ', hruntime ▸ p, hruntime ▸ h⟩,
       endsAt := fun r he => by
         have he' : MachEv.Ends P.arch i.abi P.prog P.tbl (τ.st _) _ _ := by
-          rw [harch, hprog, htbl]; exact he
+          unfold MachEv.Ends at he ⊢; rwa [harch, hprog, htbl]
         obtain ⟨K, tr, σ', last', p, eu, eq⟩ := D.endsAt r he'
         exact ⟨K, tr, σ', last', hruntime ▸ p, hruntime ▸ eu, eq⟩ },
       ⟨{ later := M.later,
          endsIn := fun hl hlt hnoB hin hq he hat => by
            have he' : MachEv.Ends P.arch i.abi P.prog P.tbl (τ.st _) _ _ := by
-             rw [harch, hprog, htbl]; exact he
+             unfold MachEv.Ends at he ⊢; rwa [harch, hprog, htbl]
            have hat' : D.At _ _ _ _ _ _ := ⟨hruntime.symm ▸ hat.1, hat.2.1, hat.2.2⟩
            obtain ⟨k', before, σ', last, p, eu, eq⟩ := M.endsIn hl hlt hnoB hin hq he' hat'
            exact ⟨k', before, σ', last, hruntime ▸ p, hruntime ▸ eu, eq⟩,
          noEnds := fun hl hlt hnoB hin hq he =>
-           M.noEnds hl hlt hnoB hin hq (by rw [harch, hprog, htbl]; exact he) }⟩⟩
+           M.noEnds hl hlt hnoB hin hq (by unfold MachEv.Ends at he ⊢; rwa [harch, hprog, htbl]) }⟩⟩
   have hfo : ∀ (τ : Traj (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime) s0)
       (k : Nat → Nat) (y o : Nat → Trace),
       (∀ j, k j < k (j + 1)) →
