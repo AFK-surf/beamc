@@ -1771,4 +1771,69 @@ theorem span_drain_of_commute
     obtain ⟨tk0, hseg0⟩ := hdet hk hseg
     exact span.after hjk hk hseg0
 
+/-- Transfer `RelR.pre` across `drainState` when the drained entry pairs and `Span` hold. -/
+theorem relR_pre_drain
+    {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {folded : LiftGuard.SourceProgram} {lifted : LiftSsaExt.Program}
+    {rc : LiftResumable.ResumableCoverage core runtime folded lifted}
+    {s0 t0 s' t' t : FullMachine.State World} {events raw pre : Trace} {n j k : Nat}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (pairD : LiftResumable.Pair rc (drainState s0 pending w') (drainState t0 pending w'))
+    (pairD' : LiftResumable.Pair rc (drainState s' pending w') (drainState t' pending w'))
+    (spanD : LiftResumable.Span (runtime := runtime) (source := folded) (target := lifted)
+      (drainState s0 pending w') (drainState t0 pending w')
+      (drainState s' pending w') (drainState t' pending w') events raw n j)
+    (hk : k ≤ j)
+    (prefD : Opt.FullPassSound.Segment (LiftSsaExt.step runtime lifted)
+      (drainState t0 pending w') k pre (drainState t pending w')) :
+    LiftResumable.RelR rc (j - k) (drainState t pending w') (drainState s0 pending w') :=
+  .pre pairD pairD' spanD hk prefD
+
+/-- Transfer `RelR.post` across `drainState` when the drained `Span`, prefix, and tail `RelR` hold. -/
+theorem relR_post_drain
+    {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {folded : LiftGuard.SourceProgram} {lifted : LiftSsaExt.Program}
+    {rc : LiftResumable.ResumableCoverage core runtime folded lifted}
+    {s0 t0 s' t' t : FullMachine.State World} {events raw pre : Trace} {n j k r : Nat}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (spanD : LiftResumable.Span (runtime := runtime) (source := folded) (target := lifted)
+      (drainState s0 pending w') (drainState t0 pending w')
+      (drainState s' pending w') (drainState t' pending w') events raw n j)
+    (hjk : j < k) (hk : k < n)
+    (prefD : Opt.FullPassSound.Segment (LiftSsaExt.step runtime lifted)
+      (drainState t0 pending w') k pre (drainState t pending w'))
+    (tailD : LiftResumable.RelR rc r (drainState t' pending w') (drainState s' pending w')) :
+    LiftResumable.RelR rc (n - k + r) (drainState t pending w') (drainState s' pending w') :=
+  .post spanD hjk hk prefD tailD
+
+/-- Transfer `RelR.stop` across `drainState` when the source remains stopped, the quiet prelude
+lifts identically, and `StopMatch` holds on the drained endpoint. -/
+theorem relR_stop_drain
+    {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {folded : LiftGuard.SourceProgram} {lifted : LiftSsaExt.Program}
+    {rc : LiftResumable.ResumableCoverage core runtime folded lifted}
+    {s t atEnd : FullMachine.State World} {setup : Trace} {r : Nat}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (noNextD : ∀ events s', LiftGuard.sourceStep runtime folded (drainState s pending w') ≠ .next events s')
+    (preludeD : Opt.FullPassSound.Segment (LiftSsaExt.step runtime lifted)
+      (drainState t pending w') r setup (drainState atEnd pending w'))
+    (quiet : eraseInternalEvents setup = [])
+    (matchD : LiftResumable.StopMatch rc
+      (LiftGuard.sourceStep runtime folded (drainState s pending w'))
+      (LiftSsaExt.step runtime lifted (drainState atEnd pending w'))) :
+    LiftResumable.RelR rc r (drainState t pending w') (drainState s pending w') :=
+  .stop noNextD preludeD quiet matchD
+
+/-- `VisiblePrefix` equivalence directly from `eraseInternalEvents (owed n)` having a finite
+realization prefix on the **actual** continuation `trSeq` (no determinism assumption on
+`MachEvStep`). -/
+theorem visiblePrefix_of_finite_owed_bound {a b owed : Nat → Trace}
+    (h0 : owed 0 = [])
+    (hstep : ∀ i, eraseInternalEvents (owed i ++ a i) =
+      eraseInternalEvents (b i ++ owed (i + 1)))
+    (hrealize : ∀ n, ∃ d, eraseInternalEvents (owed n) <+:
+      eraseInternalEvents (Opt.FullPassSound.accumulated (fun j => b (n + j)) d)) :
+    ∀ visible, VisiblePrefix b visible ↔ VisiblePrefix a visible :=
+  visiblePrefix_iff_of_owed h0 hstep hrealize
+
 end BeamcProofs.Top.CutEndToEndSync
