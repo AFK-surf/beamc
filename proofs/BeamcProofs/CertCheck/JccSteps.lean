@@ -608,7 +608,7 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
             fun _ => ⟨_, (a4.trans a5).eqk, .inr ⟨_, _, _, .inr rfl⟩⟩⟩
         dsimp only at h15
         obtain ⟨e', v', ⟨k6, o6⟩, hc6, hne6, hv6, he6⟩ :=
-          edge_after (a4.trans a5) (by rw [cut_of_congr a5.rest.isCut] at hbc; exact hbc) (by simpa using hcut) hp6
+          edge_after (a4.trans a5) (by rw [← cut_of_congr a5.rest.isCut] at hbc; exact hbc) (by simpa using hcut) hp6
         obtain ⟨i2, hi2, h16⟩ := (bind_eq_ok _ _ _).mp h15
         obtain ⟨⟨ssc, backc⟩, hmc, h16⟩ := (bind_eq_ok _ _ _).mp h16
         obtain ⟨i3, hi3, h16⟩ := (bind_eq_ok _ _ _).mp h16
