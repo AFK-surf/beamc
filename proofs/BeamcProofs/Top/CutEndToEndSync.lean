@@ -2635,7 +2635,7 @@ theorem fullSsa_execTerm_pure_drain
         intro e he
         unfold FullSsa.execEdge at he ⊢
         change (match e.arguments.mapM (fun x => (x.2.read s.frame.regs).map (x.1, ·)) with
-          | none => .stuck | some args => _) = _ at he ⊢
+          | none => TracedStep.stuck | some args => _) = _ at he ⊢
         cases hargs : e.arguments.mapM (fun x => (x.2.read s.frame.regs).map (x.1, ·)) with
         | none => simp [hargs] at he
         | some args =>
@@ -2681,7 +2681,7 @@ theorem fullSsa_execTerm_pure_drain
       · simp only [hacc, ↓reduceIte, FullMachine.callLocal, FullMachine.State.charge,
           FullMachine.enterCall, drainState] at hnext ⊢
         cases mode <;> simp only [TracedStep.prepend, TracedStep.next.injEq] at hnext ⊢ <;>
-          obtain ⟨rfl, rfl⟩ := hnext <;> exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+          obtain ⟨rfl, rfl⟩ := hnext <;> exact ⟨rfl, rfl, rfl⟩
       · simp [hacc] at hnext
   | checkReductions cost =>
     simp only [FullSsa.execTerm, FullMachine.State.charge, FullMachine.State.advance,
@@ -2693,35 +2693,39 @@ theorem fullSsa_execTerm_pure_drain
     cases hop : op.read s.frame.regs with
     | none => simp [hop] at hnext
     | some val =>
-      simp only [hop, FullMachine.returnValue, FullMachine.returnValues] at hnext ⊢
+      simp only [show (drainState s pending w').frame.regs = s.frame.regs from rfl,
+        hop, FullMachine.returnValue, FullMachine.returnValues] at hnext ⊢
       cases hs : s.stack with
       | nil => simp [hs] at hnext
       | cons cont rest =>
-        simp only [hs, drainState] at hnext ⊢
+        simp only [show (drainState s pending w').stack = s.stack from rfl,
+          hs, drainState] at hnext ⊢
         cases hw : cont.frame.regs.writeMany (cont.workerDsts.getD [cont.dst]) [val] with
         | none => simp [hw] at hnext
         | some regs =>
           simp only [hw, TracedStep.next.injEq] at hnext ⊢
           obtain ⟨rfl, rfl⟩ := hnext
-          exact ⟨rfl, rfl, rfl⟩
+          exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
   | retMany ops =>
     simp only [FullSsa.execTerm] at hnext ⊢
     cases hops : ops.mapM (FullSsa.Operand.read s.frame.regs) with
     | none => simp [hops] at hnext
     | some vals =>
-      simp only [hops, FullMachine.returnValues] at hnext ⊢
+      simp only [show (drainState s pending w').frame.regs = s.frame.regs from rfl,
+        hops, FullMachine.returnValues] at hnext ⊢
       cases hs : s.stack with
       | nil => cases vals with
         | nil => simp [hs] at hnext
         | cons v vs => cases vs <;> simp [hs] at hnext
       | cons cont rest =>
-        simp only [hs, drainState] at hnext ⊢
+        simp only [show (drainState s pending w').stack = s.stack from rfl,
+          hs, drainState] at hnext ⊢
         cases hw : cont.frame.regs.writeMany (cont.workerDsts.getD [cont.dst]) vals with
         | none => simp [hw] at hnext
         | some regs =>
           simp only [hw, TracedStep.next.injEq] at hnext ⊢
           obtain ⟨rfl, rfl⟩ := hnext
-          exact ⟨rfl, rfl, rfl⟩
+          exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
   | _ => cases hpure
 
 /-- `LiftGuard.sourceStep` on any `.data`, `.raise`, or `.trim` instruction never inspects
@@ -2748,33 +2752,39 @@ theorem liftGuard_pure_source_drain
       show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl, hf]
     cases ins with
     | data d =>
+      dsimp only at hnext ⊢
       have : d.step (drainState s pending w') =
           match d.step s with
           | .next e t => .next e (drainState t pending w')
           | .done e v => .done e v
           | .blocked e t => .blocked e (drainState t pending w')
           | .stuck => .stuck := by
-        cases d <;> simp [LiftGuard.SourceData.step, drainState]
+        cases d <;> simp [LiftGuard.SourceData.step, drainState] <;>
+          split <;> simp [drainState]
       rw [this, hnext]
       exact ⟨rfl, rfl, rfl⟩
     | raise r =>
+      dsimp only at hnext ⊢
       have : r.step (drainState s pending w') =
           match r.step s with
           | .next e t => .next e (drainState t pending w')
           | .done e v => .done e v
           | .blocked e t => .blocked e (drainState t pending w')
           | .stuck => .stuck := by
-        cases r <;> simp [LiftGuard.SourceRaise.step, drainState]
+        cases r <;> simp [LiftGuard.SourceRaise.step, drainState] <;>
+          split <;> simp [drainState]
       rw [this, hnext]
       exact ⟨rfl, rfl, rfl⟩
     | trim t =>
+      dsimp only at hnext ⊢
       have : t.step (drainState s pending w') =
           match t.step s with
           | .next e u => .next e (drainState u pending w')
           | .done e v => .done e v
           | .blocked e u => .blocked e (drainState u pending w')
           | .stuck => .stuck := by
-        cases t <;> simp [LiftGuard.SourceTrim.step, drainState]
+        cases t <;> simp [LiftGuard.SourceTrim.step, drainState] <;>
+          split <;> simp [drainState]
       rw [this, hnext]
       exact ⟨rfl, rfl, rfl⟩
     | _ => exact hpure.elim
