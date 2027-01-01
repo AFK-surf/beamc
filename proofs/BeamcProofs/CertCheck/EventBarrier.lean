@@ -363,6 +363,7 @@ def CPrem (K : Nat → Prop) [DecidablePred K] (R R' : Reads) (Zn' : BeamcProofs
         step ar1 st (alloc.vec.Vec.deref res) (alloc.vec.Vec.deref terms) arB st1 P P' mv ∧
       FinishBarrierCollect.BarPendOK K R lits seg step ar1 st (alloc.vec.Vec.deref res)
         (alloc.vec.Vec.deref terms) arB st1 ∧
+      InArena (arB, stB) ∧
       (∀ cs, stB = { st1 with ctx_slots := cs } →
         ∀ E ρ φ, BeamcProofs.CertCheck.Coh.Coh Zn' R' arB st1 E ρ φ →
         ∀ b k w, 0 < w.val →
@@ -455,9 +456,9 @@ theorem cohAtP_event_barrier_c {P P' : WEnv → Prop} (hP : FrameStable P)
     (nnvR.right (by simpa [wArena] using g01.1.length_le)).left
       (BeamcProofs.CertCheck.Coh.wArena_prefix hpreB2)
   obtain ⟨st1, hf, cs, rfl⟩ := bp.2.2.2.1
-  obtain ⟨gcPrem, pok, hcur⟩ := barPrem st1 hf ⟨cs, rfl⟩
+  obtain ⟨gcPrem, pok, siaB, hcur⟩ := barPrem st1 hf ⟨cs, rfl⟩
   have sia1 : InArena (arB, st1) := by
-    refine ⟨sia.1, sia.2.1, sia.2.2.1, sia.2.2.2.1, ?_⟩
+    refine ⟨siaB.1, siaB.2.1, siaB.2.2.1, siaB.2.2.2.1, ?_⟩
     obtain ⟨stp, ws, cc, arA, stA, st2', vt, st3, run⟩ :=
       FinishBarrierRun.finish_barrier_spec1 hf
         (fun _ c _ _ _ _ hg => BarrierSorted.barrierGc_sorted R hg c1.1.1)
@@ -485,7 +486,7 @@ theorem cohAtP_event_barrier_c {P P' : WEnv → Prop} (hP : FrameStable P)
       ⟨hc.region.stack, hc.region.ctx, hc.region.alloc, hc.region.term, hcur cs rfl E ρ φ hc⟩,
       hc.memSpCtx⟩
   exact ⟨arB, { st1 with ctx_slots := cs }, psMid, psAsp, hpw0, hasp,
-    ⟨ba, bm, sia1.2.2, lb, E, ρ, φ, hc', opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩⟩
+    ⟨ba, bm, siaB.2.2, lb, E, ρ, φ, hc', opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩⟩
 
 /-- `cohAtP_event_barrier_c` for the cut walk's `CohAtW` (the frame and the run's constants kept: `GcMachPin`'s `EnvAgree`). -/
 theorem cohAtW_event_barrier_c (entryCsr entryCsr' : Nat → BitVec 64) (sp ctx : BitVec 64) {Y : Syms}
