@@ -1849,7 +1849,7 @@ theorem src_projs_step_empty_of_exc
           subst hss_eq
           rcases hne0 with hmax | hnone | ⟨b0, k0, left0, hrow0', hexc⟩
           · have hnb : n.val < 4294967296 := n.hBounds
-            have hlt_v : ss.val < n.val := by simpa [LT.lt, UScalar.lt] using hlt_n
+            have hlt_v : ss.val < n.val := by simpa using hlt_n
             omega
           · cases Result.ok_injective (hrow.symm.trans hnone)
           have hrow_eq := Result.ok_injective (hrow.symm.trans hrow0')
