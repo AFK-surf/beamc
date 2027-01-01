@@ -2017,4 +2017,73 @@ theorem nativeRefinesCut_source_of_closed_low
   exact refinesCut_of_chain_and_hop model obj drainPrefix hLow.prefixes hLow.terminal
     hLow.progress hdiv_strip hop safe
 
+/-- `LiftProjectStep.projectHopSync` paired with exact point equality
+(`t.frame.point = s.frame.point`), built directly from `LiftProjectStep.step_projectState`
+without modifying `LiftProjectStep.lean`. -/
+theorem projectHopSyncAt {core : BeamcCore.Opt.ssa.SsaProgram} {external : Exports}
+    {funIndex : Option Opt.Extracted.CoreToFullSsa.FunIndexTable} {lifted : LiftSsaExt.Program}
+    {input : FullSsa.Program} (runtime : Runtime World)
+    {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    (linked : LiftSsaExt.program core external funIndex = some lifted)
+    (full : Opt.Extracted.CoreToFullSsa.programExt core external funIndex = some input)
+    (point : Point) (process : Process World) (args : List FullVal) :
+    ∃ hop : ResumableHopSync runtime commutes drainPrefix
+        (FullSsa.step runtime input) (LiftSsaExt.step runtime lifted)
+        (FullMachine.State.initial point process args) (FullMachine.State.initial point process args),
+      ∀ {t s}, hop.hop.sim.related t s →
+        t.currentModule = s.currentModule ∧ t.frame.point.pc = s.frame.point.pc := by
+  have heq := LiftProjectExt.liftProject_ext linked full
+  rw [← heq]
+  cases lifted with
+  | reference code =>
+    exact ⟨.refl runtime commutes drainPrefix _ _, by rintro _ _ rfl; exact ⟨rfl, rfl⟩⟩
+  | extended tables blocks =>
+    let p := LiftSsaExt.Program.extended tables blocks
+    have runs : LiftProjectStep.Runs p := LiftProjectExt.runs_of_link linked full
+    have steps (s : FullMachine.State World) (plain : LiftProjectStep.Plain s.stack) :
+        FullSsa.step runtime (LiftVertical.project p) (LiftProjectStep.projectState p s) =
+            LiftProjectStep.mapStep (LiftProjectStep.projectState p) (LiftSsaExt.step runtime p s) ∧
+          LiftProjectStep.PlainResult (LiftSsaExt.step runtime p s) :=
+      LiftProjectStep.step_projectState runtime runs s plain
+    let sim : Opt.FullPassSound.StutteringSimulation
+        (FullSsa.step runtime (LiftVertical.project p)) (LiftSsaExt.step runtime p) := {
+      related := fun t s => t = LiftProjectStep.projectState p s ∧ LiftProjectStep.Plain s.stack
+      rank := fun _ _ => 0
+      continuing := by
+        rintro _ s ⟨rfl, plain⟩ output t' executed
+        obtain ⟨same, kept⟩ := steps s plain
+        rw [same] at executed
+        cases hL : LiftSsaExt.step runtime p s <;> rw [hL] at executed kept <;>
+          simp only [LiftProjectStep.mapStep, reduceCtorEq, TracedStep.next.injEq] at executed
+        obtain ⟨rfl, rfl⟩ := executed
+        exact ⟨1, _, _, .cons hL (.nil _), ⟨rfl, kept⟩, by rw [List.append_nil], fun zero => by omega⟩
+      finished := by
+        rintro _ s ⟨rfl, plain⟩ output final executed
+        rw [(steps s plain).1] at executed
+        cases hL : LiftSsaExt.step runtime p s <;> rw [hL] at executed <;>
+          simp only [LiftProjectStep.mapStep, reduceCtorEq, TracedStep.done.injEq] at executed
+        obtain ⟨rfl, rfl⟩ := executed
+        exact ⟨0, [], _, s, .nil s, hL, rfl⟩
+      suspended := by
+        rintro _ s ⟨rfl, plain⟩ output t' executed
+        obtain ⟨same, kept⟩ := steps s plain
+        rw [same] at executed
+        cases hL : LiftSsaExt.step runtime p s <;> rw [hL] at executed kept <;>
+          simp only [LiftProjectStep.mapStep, reduceCtorEq, TracedStep.blocked.injEq] at executed
+        obtain ⟨rfl, rfl⟩ := executed
+        exact ⟨0, [], _, s, _, .nil s, hL, ⟨rfl, kept⟩, rfl⟩ }
+    exact ⟨{
+      hop := ResumableHop.ofStuttering sim ⟨rfl, fun c m => by cases m⟩ (by
+        rintro _ s ⟨rfl, plain⟩ stuck
+        rw [(steps s plain).1] at stuck
+        cases hL : LiftSsaExt.step runtime p s <;> rw [hL] at stuck <;>
+          simp only [LiftProjectStep.mapStep, reduceCtorEq] at stuck
+        exact ⟨0, [], s, .nil s, hL⟩)
+      sync := {
+        pid_eq := by rintro _ s ⟨rfl, -⟩; rfl
+        world_eq := by rintro _ s ⟨rfl, -⟩; rfl
+        drain := by rintro _ s pending w' ⟨rfl, plain⟩ _; exact ⟨rfl, plain⟩ } },
+      by rintro _ s ⟨rfl, -⟩; exact ⟨rfl, rfl⟩⟩
+
 end BeamcProofs.Top.CutEndToEndSync
