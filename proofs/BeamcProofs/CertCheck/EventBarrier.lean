@@ -2,6 +2,7 @@ import BeamcProofs.CertCheck.BarrierSorted
 import BeamcProofs.CertCheck.TgtBarrier
 import BeamcProofs.CertCheck.CutTrace
 import BeamcProofs.CertCheck.PendPin
+import BeamcProofs.CertCheck.CutInv
 
 /-! # The tgt walk across an accepted `Barrier` event (LV, CUT-P-BARRIER composition)
 
