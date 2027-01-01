@@ -241,17 +241,16 @@ theorem off_branch (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz : 
   rw [hc] at hc0
   cases hc0
   obtain ⟨cond, l, b, t0, e0, hj, lo, hb1, bk⟩ := branch_call o hk
-  obtain ⟨hst, -⟩ := branch_then cl hj lo hb1 bk
+  obtain ⟨hst, -⟩ := branch_then cl hj lo hb1 bk (fun err h => by
+    have := (I.ok _ _ hc).noErr; rw [h] at this; exact this rfl)
   have hst0 : mach_verify.segprod.stub_at (P.W g).p0 (P.W g).mf l = ok none :=
     (stub_at_congr (I.ok _ _ hc).pb.2 l).symm.trans hst
   have ha : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((R.T.st k.1).m.pc, d) cl.entry := by
-    rcases pos with ⟨h, -⟩ | ⟨⟨-, h, -⟩, -⟩ | ⟨⟨-, -, b1, hb2, hk1⟩, -⟩
+    rcases pos with ⟨h, -⟩ | ⟨⟨-, h, -⟩, -⟩ | ⟨hE, -⟩
     · exact h
     · exact (h.ne_jcc _ _ hj).elim
-    · rw [hb1] at hb2
-      cases hb2
-      rw [bk] at hk1
-      cases hk1
+    · rcases hE with ⟨-, -, b1, hb2, hk1⟩ | ⟨-, -, -, b1, -, hb2, hk1, -⟩ <;>
+        (rw [hb1] at hb2; cases hb2; rw [bk] at hk1; cases hk1)
   exact kept_branch htbl hRB h0 hz thunk T hg hop he run ahead np keep CL hf hs hc hj hst0 ha view
 
 end Off

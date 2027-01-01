@@ -43,19 +43,33 @@ theorem tgtPc_stubEdge {P : WProg World} {g : Nat} (F : FnFacts P g) {pin : Entr
   have nEnd : ¬ EndOp c.op := by rw [ho]; simp [EndOp]
   have nT : ¬ TailRes (P.W g) c := by
     exact fun t => t.2.1.ne_jcc _ _ ho
-  have nE : ¬ EdgeStep (P.W g) c y.2.2.1.step.val := by
-    rintro ⟨hr, -, b, hb, hbk⟩
-    obtain ⟨c1, hc1, o, -⟩ := I.get _ _ ha
-    rw [hc] at hc1
-    cases hc1
-    cases o with
-    | stepped hst _ _ _ => rw [hr] at hst; cases hst
-    | inCall _ hb' same _ =>
-      rw [hb] at hb'
-      cases hb'
-      have s := same.1
-      rw [hbk] at s
-      exact hk (kind_of_skel s (fun _ _ _ h => by cases h))
+  have nE : ¬ EdgeStep (P.W g) c y.2.2.1.step.val ∧ ¬ HandlerClobStep (P.W g) c y.2.2.1.step.val := by
+    refine ⟨?_, ?_⟩
+    · rintro ⟨hr, -, b, hb, hbk⟩
+      obtain ⟨c1, hc1, o, -⟩ := I.get _ _ ha
+      rw [hc] at hc1
+      cases hc1
+      cases o with
+      | stepped hst _ _ _ => rw [hr] at hst; cases hst
+      | inCall _ hb' same _ =>
+        rw [hb] at hb'
+        cases hb'
+        have s := same.1
+        rw [hbk] at s
+        exact hk (kind_of_skel s (fun _ _ _ h => by cases h))
+    · rintro ⟨hr, -, -, b, -, hb, hbk, -⟩
+      obtain ⟨c1, hc1, o, -⟩ := I.get _ _ ha
+      rw [hc] at hc1
+      cases hc1
+      cases o with
+      | stepped hst _ _ _ => rw [hr] at hst; cases hst
+      | inCall _ hb' same _ =>
+        rw [hb] at hb'
+        cases hb'
+        have s := same.1
+        rw [hbk] at s
+        have := kind_of_skel s (fun _ _ _ h => by cases h)
+        cases this.symm.trans hk
   exact tgtPc_backEdge ht hc spR ctxR nEnd nT nE hc'
     (EdgeAtPc.edgeAt_back F hs I ha' hk' hc' ho hg stub at') back
 

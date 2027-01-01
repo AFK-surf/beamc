@@ -73,6 +73,33 @@ theorem edgeAt_taken {σ : MachEv.State World} {tr : BeamcProofs.Spec.Trace}
     (.inl ⟨(BeamcProofs.CertCheck.SegprodTrace.stub_at_congr (I.ok _ _ hc).pb.2 l).trans noStub, rfl⟩)
     (MacroPred.jccTaken_label step hop hcond)
 
+/-- **After a taken `handler_jcc` to a cut** (walk sits on the `Float [Reg cret := NONE]` clobber at
+`len + 1`, right before `End Edge` at `len + 2`). -/
+theorem edgeAt_taken_clob {σ : MachEv.State World} {tr : BeamcProofs.Spec.Trace}
+    (hj : y.2.2.1.step.val = c.pB.steps.val.length + 1)
+    {b b' : opt_verify.seg.SymStep}
+    (hb : c.pA.steps.val[y.2.2.1.step.val]? = some b) (hbk : b.kind = .Float)
+    (hb' : c.pA.steps.val[y.2.2.1.step.val + 1]? = some b') (hb'k : b'.kind = .End)
+    (step : MachEvStep P.arch mabi P.prog P.tbl P.runtime σ tr σt)
+    (hop : P.prog.opAt σ.func σ.m.pc = some (.Jcc cond l)) (hcond : σ.m.condition cond = some true)
+    (noStub : mach_verify.segprod.stub_at (P.W g).p0 (P.W g).mf l = ok none) :
+    EdgeAt (P.W g) c σt c.sp y := by
+  obtain ⟨hr, l2, _, e, _, hl, -, -, -, hcc, ⟨hne, -⟩, -, -⟩ := jcc_end c ho (by omega) hb' hb'k
+  have h1 : EdgeLabel (P.W g) c l l :=
+    .inl ⟨(BeamcProofs.CertCheck.SegprodTrace.stub_at_congr (I.ok _ _ hc).pb.2 l).trans noStub, rfl⟩
+  have h2 : EdgeLabel (P.W g) c l l2 := by
+    rcases hl with ⟨h1', h2', -⟩ | ⟨sb, h1', h2', -⟩
+    · exact .inl ⟨h1', h2'⟩
+    · exact .inr ⟨sb, h1', h2'⟩
+  rw [edgeLabel_unique h2 h1] at hcc
+  have hat : (P.W g).mf.ops.val[σt.m.pc]? = some (.Label l) := by
+    have h := MacroPred.jccTaken_label step hop hcond
+    unfold opOf MachEv.Prog.opAt at h
+    rw [hf, F.code] at h
+    exact h
+  exact ⟨.inr ⟨hr, ⟨cond, l, ho⟩, hj, b, b', hb, hbk, hb', hb'k⟩, rfl, cond, l, l, ho, h1,
+    (F.edgePc ci hs _ c l e _ hc hcc hne hat).symm⟩
+
 /-- **Back from a cold stub whose way back is a cut**, whether the `Jcc` was taken or not. -/
 theorem edgeAt_back {sb : mach_verify.segprod.Stub}
     (stub : mach_verify.segprod.stub_at (P.W g).p0 (P.W g).mf l = ok (some sb)) (back : AtBack P σt sb) :

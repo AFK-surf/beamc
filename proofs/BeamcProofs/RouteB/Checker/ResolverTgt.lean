@@ -932,8 +932,11 @@ theorem tgtPc_resolver_of {σt σt' : MachEv.State World} {pin : EntryPin} {ci :
     hrA.imp (resolver_call_at_congr (ok'.pb.2.trans (one_op_ext c.eq).rest))
       (resolver_handler_call_at_congr (ok'.pb.2.trans (one_op_ext c.eq).rest))
   obtain ⟨c', hc', ne, hfo, first⟩ := S.follows sf I (lastOf_of S I (.inl (by rw [hpA])))
-  refine tgtPc_back ht S.call hc' spR ctxR (ResolverOp.notEnd ho) (fun t => ?_) (fun t => ?_) (fun _ => first)
+  refine tgtPc_back ht S.call hc' spR ctxR (ResolverOp.notEnd ho) (fun t => ?_) ⟨fun t => ?_, fun t => ?_⟩ (fun _ => first)
     fun d ab => ?_
+  · have h := t.1
+    rw [hr] at h
+    cases h
   · have h := t.1
     rw [hr] at h
     cases h

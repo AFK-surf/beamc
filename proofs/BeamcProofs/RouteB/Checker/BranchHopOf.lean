@@ -205,9 +205,13 @@ theorem jcc_label_ne (hst : mach_verify.segprod.stub_at c.pB mf l = ok none)
 
 /-- **After its `Branch` a `Jcc` call pushes its cut edge only**, and its label is no cold stub's. -/
 theorem branch_then {j : Nat} {b : SymStep} (lo : c.pB.steps.val.length ≤ j)
-    (hb : c.pA.steps.val[j]? = some b) {cd t e : U32} (hk : b.kind = .Branch cd t e) :
+    (hb : c.pA.steps.val[j]? = some b) {cd t e : U32} (hk : b.kind = .Branch cd t e)
+    (hr : ∀ err, c.r ≠ .Err err) :
     mach_verify.segprod.stub_at c.pB mf l = ok none ∧
-      ∀ j' b', j < j' → c.pA.steps.val[j']? = some b' → b'.kind = .End := by
+      ∀ j' b', j < j' → c.pA.steps.val[j']? = some b' →
+        b'.kind = .End ∨
+          (b'.kind = .Float ∧ j' = c.pB.steps.val.length + 1 ∧
+            ∃ b'', c.pA.steps.val[j' + 1]? = some b'' ∧ b''.kind = .End) := by
   have at_ : ∀ {K : List opt_verify.seg.StepKind} {i : Nat} {b : SymStep}, kinds c.pA = kinds c.pB ++ K →
       c.pB.steps.val.length ≤ i → c.pA.steps.val[i]? = some b →
       K[i - c.pB.steps.val.length]? = some b.kind := by
@@ -221,7 +225,7 @@ theorem branch_then {j : Nat} {b : SymStep} (lo : c.pB.steps.val.length ≤ j)
     fun k1 h => h _ (List.mem_of_getElem? (at_ k1 lo hb)) _ _ _ hk
   obtain ⟨o, hst⟩ := jcc_stub c ho (Nat.lt_of_le_of_lt lo (List.getElem?_eq_some_iff.mp hb).1)
   rcases call_shape c ho with ⟨-, -, hs, hn⟩ |
-    ⟨-, l', ks, ⟨_, _, ⟨k1, -⟩, -⟩, ⟨h0, -, _, _, _, rfl⟩ | ⟨_, -, -, _, _, _, _, rfl⟩⟩
+    ⟨-, l', ks, ⟨_, _, ⟨k1, -⟩, -⟩, ⟨h0, -, _, _, _, rfl | rfl⟩ | ⟨_, -, -, _, _, _, _, rfl⟩⟩
   · cases o with
     | some sb =>
       exfalso
@@ -229,17 +233,48 @@ theorem branch_then {j : Nat} {b : SymStep} (lo : c.pB.steps.val.length ≤ j)
     | none =>
       refine ⟨hst, fun j' b' hj hb' => ?_⟩
       exfalso
-      obtain ⟨ks, k1, rfl | ⟨_, _, _, rfl⟩⟩ := hn hst
+      obtain ⟨ks, k1, rfl | ⟨_, _, _, rfl⟩ | ⟨err, _, _, _, herr, rfl⟩⟩ := hn hst
       · exact no k1 (by simp)
       · have h := (List.getElem?_eq_some_iff.mp (at_ k1 (by omega) hb')).1
         simp only [List.length_singleton] at h
         omega
+      · exact absurd herr (hr err)
   · refine ⟨h0, fun j' b' hj hb' => ?_⟩
     have h := at_ k1 (by omega) hb'
     have hl := (List.getElem?_eq_some_iff.mp h).1
     simp only [List.length_append, List.length_singleton] at hl
     rw [show j' - c.pB.steps.val.length = 1 by omega] at h
-    exact (Option.some.inj h).symm
+    exact .inl (Option.some.inj h).symm
+  · refine ⟨h0, fun j' b' hj hb' => ?_⟩
+    have hj0 : j = c.pB.steps.val.length := by
+      have h := at_ k1 lo hb
+      have hl := (List.getElem?_eq_some_iff.mp h).1
+      simp only [List.length_append, List.length_cons, List.length_nil] at hl
+      have hc : j - c.pB.steps.val.length = 0 ∨ j - c.pB.steps.val.length = 1 ∨
+          j - c.pB.steps.val.length = 2 := by omega
+      rcases hc with hc | hc | hc
+      · omega
+      · rw [hc] at h; simp at h
+      · rw [hc] at h; simp at h
+    have h := at_ k1 (by omega) hb'
+    have hl := (List.getElem?_eq_some_iff.mp h).1
+    simp only [List.length_append, List.length_cons, List.length_nil] at hl
+    have hc : j' - c.pB.steps.val.length = 1 ∨ j' - c.pB.steps.val.length = 2 := by omega
+    rcases hc with hc | hc
+    · rw [hc] at h
+      refine .inr ⟨(Option.some.inj h).symm, by omega, ?_⟩
+      have h2' : (kinds c.pA)[c.pB.steps.val.length + 2]? = some .End := by
+        rw [k1, List.getElem?_append_right (by rw [kinds_length]; omega), kinds_length]
+        simp
+      unfold BeamcProofs.CertCheck.JccSteps.kinds at h2'
+      rw [List.getElem?_map] at h2'
+      cases hg : c.pA.steps.val[c.pB.steps.val.length + 2]? with
+      | none => simp [hg] at h2'
+      | some b'' =>
+        rw [hg, Option.map_some, Option.some.injEq] at h2'
+        exact ⟨b'', by rw [show j' + 1 = c.pB.steps.val.length + 2 by omega]; exact hg, h2'⟩
+    · rw [hc] at h
+      exact .inl (Option.some.inj h).symm
   · exact (no k1 (by simp)).elim
 
 end
@@ -900,8 +935,9 @@ theorem branchHop_of {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s
   rw [hc] at hc0
   cases hc0
   obtain ⟨cond, l, b, t0, e0, hop, lo, hb, bk⟩ := branch_call o hk
-  obtain ⟨hst, hend⟩ := branch_then c hop lo hb bk
   have ok' := I.ok _ _ hc
+  obtain ⟨hst, hend⟩ := branch_then c hop lo hb bk (fun err h => by
+    have := ok'.noErr; rw [h] at this; exact this rfl)
   have hst0 : mach_verify.segprod.stub_at (P.W g).p0 (P.W g).mf l = ok none :=
     (stub_at_congr ok'.pb.2 l).symm.trans hst
   have nT : ¬ TailRes (P.W g) c := by
@@ -910,11 +946,8 @@ theorem branchHop_of {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s
     rcases hpos with ⟨h, -⟩ | h | h
     · exact h
     · exact absurd h.1 nT
-    · obtain ⟨⟨-, -, b1, hb1, hk1⟩, -⟩ := h
-      rw [hb] at hb1
-      cases hb1
-      rw [bk] at hk1
-      cases hk1
+    · rcases h.1 with ⟨-, -, b1, hb1, hk1⟩ | ⟨-, -, -, b1, -, hb1, hk1, -⟩ <;>
+        (rw [hb] at hb1; cases hb1; rw [bk] at hk1; cases hk1)
   have hun0 : BeamcProofs.RouteB.E2.Unent ((P.X g).prog.saved (P.X g).arch (P.X g).func) (τ.st k) d.val := by
     rcases hun with h | h | h
     · exact h
@@ -993,7 +1026,7 @@ theorem branchHop_of {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s
     obtain ⟨c1, h1, o', -⟩ := I.get _ _ ha'
     rw [hc'] at h1
     cases h1
-    have hk' : a'.kind = .End := by
+    have ed : EdgeAt (P.W g) c (τ.st (i + 1)) c.sp y' := by
       cases o' with
       | stepped hr _ _ _ =>
         exfalso
@@ -1002,11 +1035,14 @@ theorem branchHop_of {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s
         · rw [hr'] at hr
           cases hr
       | inCall lo' hb' same _ =>
-        have s := same.1
-        rw [hend _ _ hgt hb'] at s
-        exact kind_of_skel s (fun _ _ _ h => by cases h)
-    have ed := EdgeAtPc.edgeAt_taken F hs I ha' hk' hc' hop (σt := τ.st (i + 1)) (by rw [hσ]; exact hf0) hstep hopi hcd
-      hst0
+        rcases hend _ _ hgt hb' with hke | ⟨hfl, hj1, b'', hb'', hb''k⟩
+        · have s := same.1
+          rw [hke] at s
+          have hk' : a'.kind = .End := kind_of_skel s (fun _ _ _ h => by cases h)
+          exact EdgeAtPc.edgeAt_taken F hs I ha' hk' hc' hop (σt := τ.st (i + 1)) (by rw [hσ]; exact hf0)
+            hstep hopi hcd hst0
+        · exact EdgeAtPc.edgeAt_taken_clob F hs I hc' hop (σt := τ.st (i + 1)) (by rw [hσ]; exact hf0)
+            hj1 hb' hfl hb'' hb''k hstep hopi hcd hst0
     rw [hσ] at ed ⊢
     exact ⟨hf, hs, c, c.sp, hfn, I, hc', .inr (.inr ed), hctx, hsp, hen, .inl hun0⟩
   · have ri : c'.pB.ri = c.pB.ri := BeamcProofs.CertCheck.SegprodLand.riConst_of_inv I _ _ _ _ hc hc'

@@ -341,7 +341,9 @@ def JccShape (p p' : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMac
   (NoEnd p p' ∧ NoStep r ∧
     ((∃ sb, mach_verify.segprod.stub_at p mf label = ok (some sb)) → StubPart p p' r) ∧
     (mach_verify.segprod.stub_at p mf label = ok none →
-      ∃ ks, kinds p' = kinds p ++ ks ∧ (ks = [] ∨ BranchKinds ks))) ∨
+      ∃ ks, kinds p' = kinds p ++ ks ∧
+        (ks = [] ∨ (∃ c t e, ks = [.Branch c t e]) ∨
+          (∃ err c t e, r = .Err err ∧ ks = [.Branch c t e, .Float])))) ∨
   (r = .Ok .Done ∧ ∃ l' ks, EndEdge p p' mf s l' ks ∧
     ((mach_verify.segprod.stub_at p mf label = ok none ∧ l' = label ∧ BranchKinds ks) ∨
       ∃ sb, mach_verify.segprod.stub_at p mf label = ok (some sb) ∧ l' = sb.back ∧ StubKinds ks))
@@ -553,7 +555,7 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
       simp only [Prod.mk.injEq] at e
       obtain ⟨rfl, rfl, -⟩ := e
       exact .inl ⟨a4.noEnd (by simp), fun _ _ h => (by cases h), fun h => (ns h).elim,
-        fun _ => ⟨_, a4.eqk, .inr ⟨_, _, _, .inl rfl⟩⟩⟩
+        fun _ => ⟨_, a4.eqk, .inr (.inl ⟨_, _, _, rfl⟩)⟩⟩
     rw [if_pos hcut] at h13
     obtain ⟨⟨mf2, hj⟩, hmf2, h14⟩ := (bind_eq_ok _ _ _).mp h13
     have hmf2eq : mf2 = mf := by
@@ -585,7 +587,7 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
           simp only [Prod.mk.injEq] at e
           obtain ⟨rfl, rfl, -⟩ := e
           exact .inl ⟨a4.noEnd (by simp), noStep_err _, fun h => (ns h).elim,
-            fun _ => ⟨_, a4.eqk, .inr ⟨_, _, _, .inl rfl⟩⟩⟩
+            fun _ => ⟨_, a4.eqk, .inr (.inl ⟨_, _, _, rfl⟩)⟩⟩
       · subst hr1
         rw [show core.result.Result.Insts.CoreOpsTry.branch
           (core.result.Result.Ok val1 : core.result.Result U32 U16) =
@@ -605,7 +607,7 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
           have e5 := edge_err (first := first) (prev := prev) hp6
           subst e5
           exact .inl ⟨(a4.trans a5).noEnd (by simp), noStep_err _, fun h => (ns h).elim,
-            fun _ => ⟨_, (a4.trans a5).eqk, .inr ⟨_, _, _, .inr rfl⟩⟩⟩
+            fun _ => ⟨_, (a4.trans a5).eqk, .inr (.inr ⟨_, _, _, _, rfl, rfl⟩)⟩⟩
         dsimp only at h15
         obtain ⟨e', v', ⟨k6, o6⟩, hc6, hne6, hv6, he6⟩ :=
           edge_after (a4.trans a5) (by rw [← cut_of_congr a5.rest.isCut] at hbc; exact hbc) (by simpa using hcut) hp6
@@ -669,7 +671,7 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
         have e4 := edge_err (first := first) (prev := prev) hp5
         subst e4
         exact .inl ⟨a4.noEnd (by simp), noStep_err _, fun h => (ns h).elim,
-          fun _ => ⟨_, a4.eqk, .inr ⟨_, _, _, .inl rfl⟩⟩⟩
+          fun _ => ⟨_, a4.eqk, .inr (.inl ⟨_, _, _, rfl⟩)⟩⟩
       dsimp only at h15
       obtain ⟨e', v', ⟨k5, o5⟩, hc5, hne5, hv5, he5⟩ :=
         edge_after a4 hbc (by simpa using hcut) hp5

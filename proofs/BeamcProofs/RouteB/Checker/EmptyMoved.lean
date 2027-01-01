@@ -532,28 +532,42 @@ theorem edgeAt_atCut {g : Nat} (F : FnFacts P g) (hg : g < P.nfun) {ci : Usize}
       ((P.W g).C ci)) {σt : MachEv.State World} (hf : σt.func = g) {y : BeamcProofs.RouteB.Checker.Walk.WState}
     {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} {d : I64} (hc : (P.W g).C ci y.2.2.1.step.val = some c)
     (h : EdgeAt (P.W g) c σt d y) : AtCut P σt ∧ 0 < y.2.2.1.step.val := by
-  obtain ⟨⟨hd, -, b, hb', hk⟩, -, cond, l, l', hop, hel, hp⟩ := h
-  -- the step is one the call pushed
-  have ha := List.getElem?_eq_getElem (I.lt hc)
-  obtain ⟨c1, h1, o, -⟩ := I.get _ _ ha
-  rw [hc] at h1
-  cases h1
-  have lo : c.pB.steps.val.length ≤ y.2.2.1.step.val := by
-    cases o with
-    | stepped hr _ _ _ => rw [hd] at hr; cases hr
-    | inCall lo _ _ _ => exact lo
-  obtain ⟨-, l2, ks, e, v, hl2, -, hj, -, hcc, ⟨hne, -⟩, -⟩ :=
-    BeamcProofs.CertCheck.JccSteps.jcc_end c hop lo hb' hk
-  have hll : l2 = l' ∧ 0 < ks.length := by
-    rcases hl2 with ⟨h1, h2, _, _, _, h3 | h3⟩ | ⟨sb, h1, h2, _, _, _, _, h3⟩ <;>
-      rcases hel with ⟨h4, h5⟩ | ⟨sb', h4, h5⟩ <;> rw [h1] at h4 <;> cases Result.ok_injective h4 <;>
-        exact ⟨h2.trans h5.symm, by rw [h3]; simp⟩
-  obtain ⟨rfl, hks⟩ := hll
-  refine ⟨?_, by omega⟩
-  obtain ⟨e', he, hpe⟩ := F.edgeCut ci hs _ c l2 e hc hcc hne
-  unfold AtCut
-  rw [hf]
-  exact ⟨hg, e', he, hp.trans hpe⟩
+  obtain ⟨hstepE, -, cond, l, l', hop, hel, hp⟩ := h
+  rcases hstepE with ⟨hd, -, b, hb', hk⟩ | ⟨hd, -, hj1, b, b', hb, hbk, hb', hk⟩
+  · -- the step is one the call pushed
+    have ha := List.getElem?_eq_getElem (I.lt hc)
+    obtain ⟨c1, h1, o, -⟩ := I.get _ _ ha
+    rw [hc] at h1
+    cases h1
+    have lo : c.pB.steps.val.length ≤ y.2.2.1.step.val := by
+      cases o with
+      | stepped hr _ _ _ => rw [hd] at hr; cases hr
+      | inCall lo _ _ _ => exact lo
+    obtain ⟨-, l2, ks, e, v, hl2, -, hj, -, hcc, ⟨hne, -⟩, -⟩ :=
+      BeamcProofs.CertCheck.JccSteps.jcc_end c hop lo hb' hk
+    have hll : l2 = l' ∧ 0 < ks.length := by
+      rcases hl2 with ⟨h1, h2, _, _, _, h3 | h3⟩ | ⟨sb, h1, h2, _, _, _, _, h3⟩ <;>
+        rcases hel with ⟨h4, h5⟩ | ⟨sb', h4, h5⟩ <;> rw [h1] at h4 <;> cases Result.ok_injective h4 <;>
+          exact ⟨h2.trans h5.symm, by rw [h3]; simp⟩
+    obtain ⟨rfl, hks⟩ := hll
+    refine ⟨?_, by omega⟩
+    obtain ⟨e', he, hpe⟩ := F.edgeCut ci hs _ c l2 e hc hcc hne
+    unfold AtCut
+    rw [hf]
+    exact ⟨hg, e', he, hp.trans hpe⟩
+  · -- `handler_jcc` clobber right before the `End Edge`
+    obtain ⟨-, l2, ks, e, v, hl2, -, -, -, hcc, ⟨hne, -⟩, -⟩ :=
+      BeamcProofs.CertCheck.JccSteps.jcc_end c hop (by omega) hb' hk
+    have hll : l2 = l' := by
+      rcases hl2 with ⟨h1, h2, -⟩ | ⟨sb, h1, h2, -⟩ <;>
+        rcases hel with ⟨h4, h5⟩ | ⟨sb', h4, h5⟩ <;> rw [h1] at h4 <;> cases Result.ok_injective h4 <;>
+          exact h2.trans h5.symm
+    subst hll
+    refine ⟨?_, by omega⟩
+    obtain ⟨e', he, hpe⟩ := F.edgeCut ci hs _ c l2 e hc hcc hne
+    unfold AtCut
+    rw [hf]
+    exact ⟨hg, e', he, hp.trans hpe⟩
 
 /-- **`notEdge`**: past a boundary's empty steps the walk has no `Jcc`'s cut edge left to take. -/
 theorem notEdge_of (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB : R.B = B P R.T.st)

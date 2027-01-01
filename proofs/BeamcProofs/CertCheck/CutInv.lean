@@ -370,17 +370,27 @@ def EdgeStep (W : SegCalls) (c : BeamcProofs.CertCheck.SegprodTrace.Call W.mf W.
   c.r = .Ok .Done ∧ (∃ cond l, c.op = .Jcc cond l) ∧
     ∃ b, c.pA.steps.val[j]? = some b ∧ b.kind = .End
 
+/-- **Step `j` is the `Float [Reg cret := NONE]` clobber a `handler_jcc` `Jcc` call pushed right
+before its `End Edge`** (`Branch` at `len`, `Float` at `len + 1`, `End Edge` at `len + 2`). -/
+def HandlerClobStep (W : SegCalls) (c : BeamcProofs.CertCheck.SegprodTrace.Call W.mf W.sigs W.atoms)
+    (j : Nat) : Prop :=
+  c.r = .Ok .Done ∧ (∃ cond l, c.op = .Jcc cond l) ∧
+    j = c.pB.steps.val.length + 1 ∧
+    ∃ b b', c.pA.steps.val[j]? = some b ∧ b.kind = .Float ∧
+      c.pA.steps.val[j + 1]? = some b' ∧ b'.kind = .End
+
 /-- **The machine past a `Jcc` whose cut edge is still to walk** (EMPTY-STEPS, LV / P4 12-22): the
 branch was taken to a cut, or the run is past a cold stub whose `back` is one: back from the stub, or on
 the hot path, where the call's `Gc` is walked too and the ops go on at `pos + 1` with `Label back` or
 `Jmp back` (`segprod.rs` `falls_to`). The machine is at the cut's `Label` (so the step that comes here
-has run that `Jmp`: `pos + 1` is no boundary then), the walk at the `End Edge` of the same call, at the
-call's offset. -/
+has run that `Jmp`: `pos + 1` is no boundary then), the walk at the `End Edge` (or, on a `handler_jcc`,
+the preceding `Float [Reg cret := NONE]` clobber) of the same call, at the call's offset. -/
 def EdgeAt (W : SegCalls) (c : BeamcProofs.CertCheck.SegprodTrace.Call W.mf W.sigs W.atoms)
     (σt : BeamcProofs.Sim.MachEv.State World) (d : Std.I64)
     (y : BeamcProofs.RouteB.Checker.Walk.WState) : Prop :=
-  EdgeStep W c y.2.2.1.step.val ∧ d = c.sp ∧ ∃ cond l l', c.op = .Jcc cond l ∧ EdgeLabel W c l l' ∧
-    σt.m.pc = BeamcProofs.CertCheck.SegprodTrace.labelAt c.pB l'
+  (EdgeStep W c y.2.2.1.step.val ∨ HandlerClobStep W c y.2.2.1.step.val) ∧ d = c.sp ∧
+    ∃ cond l l', c.op = .Jcc cond l ∧ EdgeLabel W c l l' ∧
+      σt.m.pc = BeamcProofs.CertCheck.SegprodTrace.labelAt c.pB l'
 
 /-- **The machine side of the walk position** (SEGPROD, P4; lead ruling (A) 12-19 13:48): `σt`
 runs `X`'s compiled function; its op reaches, over ops the producer absorbs (`Absorb`: a cut

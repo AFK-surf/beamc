@@ -379,7 +379,7 @@ theorem tgtPc_back {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : Std.
     {c c' : Call W.mf W.sigs W.atoms} (hc : W.C ci y.2.2.1.step.val = some c)
     (hc' : W.C ci y'.2.2.1.step.val = some c')
     (spR : c.pB.ri.sp.val = X.arch.spReg) (ctxR : c.pB.ri.ctx.val = X.arch.ctxReg)
-    (nEnd : ¬ EndOp c.op) (nT : ¬ TailRes W c) (nE : ¬ EdgeStep W c y.2.2.1.step.val)
+    (nEnd : ¬ EndOp c.op) (nT : ¬ TailRes W c) (nE : ¬ EdgeStep W c y.2.2.1.step.val ∧ ¬ HandlerClobStep W c y.2.2.1.step.val)
     (first : TailRes W c' → y'.2.2.1.step.val = c'.pB.steps.val.length)
     (back : ∀ d, Absorb W.mf W.sigs W.atoms W.p0 (σt.m.pc, d) c.entry →
       ∃ p, BackAtPc X σt σt' d p ∧ Absorb W.mf W.sigs W.atoms W.p0 (p, d) c'.entry ∧
@@ -389,7 +389,10 @@ theorem tgtPc_back {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : Std.
   rw [hc] at hc0
   obtain rfl := Option.some.inj hc0
   have ntail : ¬ TailAt W c σt d y := fun h => nT h.1
-  have ha0 := (ha.resolve_right fun h => h.elim ntail fun e => nE e.1).1
+  have ha0 := (ha.resolve_right fun h => h.elim ntail fun e => by
+    rcases e.1 with e1 | e1
+    · exact nE.1 e1
+    · exact nE.2 e1).1
   have hun0 := (hun.resolve_right fun h => h.elim nEnd ntail)
   obtain ⟨p, B, a', hst⟩ := back d ha0
   have hri := SegprodLand.riConst_of_inv hinv _ _ _ _ hc hc'
@@ -409,14 +412,17 @@ theorem tgtPc_backEdge {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : 
     {σt σt' : BeamcProofs.Sim.MachEv.State World} {y y' : WState} (ht : TgtPc X W pin ci σt y)
     {c : Call W.mf W.sigs W.atoms} (hc : W.C ci y.2.2.1.step.val = some c)
     (spR : c.pB.ri.sp.val = X.arch.spReg) (ctxR : c.pB.ri.ctx.val = X.arch.ctxReg)
-    (nEnd : ¬ EndOp c.op) (nT : ¬ TailRes W c) (nE : ¬ EdgeStep W c y.2.2.1.step.val)
+    (nEnd : ¬ EndOp c.op) (nT : ¬ TailRes W c) (nE : ¬ EdgeStep W c y.2.2.1.step.val ∧ ¬ HandlerClobStep W c y.2.2.1.step.val)
     (hc' : W.C ci y'.2.2.1.step.val = some c) (at' : EdgeAt W c σt' c.sp y') {p : Nat}
     (back : BackAtPc X σt σt' c.sp p) : TgtPc X W pin ci σt' y' := by
   obtain ⟨hf, hs, c0, d, hops, hinv, hc0, ha, hctx, hsp, hen, hun⟩ := ht
   rw [hc] at hc0
   obtain rfl := Option.some.inj hc0
   have ntail : ¬ TailAt W c σt d y := fun h => nT h.1
-  have ha0 := (ha.resolve_right fun h => h.elim ntail fun e => nE e.1).1
+  have ha0 := (ha.resolve_right fun h => h.elim ntail fun e => by
+    rcases e.1 with e1 | e1
+    · exact nE.1 e1
+    · exact nE.2 e1).1
   have hun0 := (hun.resolve_right fun h => h.elim nEnd ntail)
   obtain rfl : c.sp = d := absorb_offset ha0
   refine ⟨back.func.trans hf, hs, c, c.sp, hops, hinv, hc', .inr (.inr at'), ?_, ?_, hen.keep back.entered,
@@ -445,7 +451,8 @@ theorem tgtPc_tailBarrier {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci
   have ntail : ¬ TailAt W c σt d y := by
     rintro ⟨-, ⟨h, -⟩ | ⟨h, -⟩⟩ <;> omega
   have nedge : ¬ EdgeAt W c σt d y := by
-    rintro ⟨⟨-, ⟨_, _, h⟩, -⟩, -⟩
+    rintro ⟨⟨-, ⟨_, _, h⟩, -⟩ | ⟨-, ⟨_, _, h⟩, -⟩, -⟩
+    exact hT.2.1.ne_jcc _ _ h
     exact hT.2.1.ne_jcc _ _ h
   obtain rfl : c.sp = d := absorb_offset (ha.resolve_right fun h => h.elim ntail nedge).1
   have at' : TailAt W c σt' c.sp y' := ⟨hT, .inl ⟨atF, back.pc, rfl⟩⟩

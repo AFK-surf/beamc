@@ -128,7 +128,10 @@ theorem tgtPc_stepped {World : Type} {X : CutCtx World} {W : SegCalls} {pin : En
     (back : BackAtPc X σt σt' c.sp (c.pos.val + 1)) : TgtPc X W pin ci σt' y' := by
   obtain ⟨-, _, _, _, -, I, -⟩ := id ht
   obtain ⟨c', hc', ne, hf, first⟩ := S.follows sf I last
-  refine tgtPc_back ht S.call hc' spR ctxR nEnd (fun t => ?_) (fun t => ?_) (fun _ => first) fun d ab => ?_
+  refine tgtPc_back ht S.call hc' spR ctxR nEnd (fun t => ?_) ⟨fun t => ?_, fun t => ?_⟩ (fun _ => first) fun d ab => ?_
+  · have h := t.1
+    rw [hr] at h
+    cases h
   · have h := t.1
     rw [hr] at h
     cases h
@@ -425,8 +428,11 @@ theorem tgtPc_stubGoto {World : Type} {P : WProg World} {g : Nat} (T : TableOf P
     rw [hq]
     exact T.uniq _ _ _ hla hl
   obtain ⟨c', hc', ne, hfo, first⟩ := S.follows sf I (lastOf_stub S I ho hst hr)
-  refine tgtPc_back ht S.call hc' spR ctxR (by rw [ho]; simp [EndOp]) (fun t => ?_) (fun t => ?_) (fun _ => first)
+  refine tgtPc_back ht S.call hc' spR ctxR (by rw [ho]; simp [EndOp]) (fun t => ?_) ⟨fun t => ?_, fun t => ?_⟩ (fun _ => first)
     fun d ab => ?_
+  · have h := t.1
+    rw [hr] at h
+    cases h
   · have h := t.1
     rw [hr] at h
     cases h
