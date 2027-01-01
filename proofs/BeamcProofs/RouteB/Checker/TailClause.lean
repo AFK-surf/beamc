@@ -131,14 +131,65 @@ theorem tail_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     (fun _ h => nop h nofun) (fun _ _ h => nop h nofun)
     (fun h => by rcases h with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> exact nop h nofun)
     (fun _ => by
-      have h := cl.eq
-      rw [hf] at h
-      unfold mach_verify.segprod.one_op at h
-      dsimp only at h
-      repeat' (first
-        | (split at h)
-        | (rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h)
-        | (have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; omega)))
+      obtain ⟨c1, hc1, o, -⟩ := (T.inv ci H.hs).get _ _ H.step
+      rw [H.call] at hc1; cases hc1
+      have hlen : cl.pA.steps.val.length ≤ cl.pB.steps.val.length + 1 ∧
+          ∀ k ws, cl.r ≠ .Ok (.Step k ws) := by
+        have e := cl.eq; rw [hf] at e
+        unfold mach_verify.segprod.one_op at e
+        obtain ⟨i, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+        by_cases hge : i >= Slice.len (P.W g).sigs
+        · rw [if_pos hge] at e
+          have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'
+          exact ⟨by rw [← e'.2.1]; exact Nat.le_succ _, fun _ _ hk => by rw [← e'.1] at hk; cases hk⟩
+        · rw [if_neg hge] at e
+          obtain ⟨i2, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+          obtain ⟨⟨np, _⟩, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+          obtain ⟨⟨r0, ar1⟩, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+          obtain ⟨cf, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+          cases cf with
+          | Continue val =>
+            obtain ⟨⟨r1, p1⟩, hpe, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+            have h1 : p1.steps.val.length ≤ cl.pB.steps.val.length + 1 := by
+              rcases BeamcProofs.CertCheck.SegprodTrace.push_end_ok hpe with ⟨-, rfl⟩ | ⟨_, -, -, hs, -, -⟩
+              · exact Nat.le_succ _
+              · simp [hs]
+            obtain ⟨cf1, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+            cases cf1 with
+            | Continue val1 =>
+              obtain ⟨⟨p2, f1⟩, hl, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+              have h2 := (BeamcProofs.CertCheck.SegprodTrace.link_mono hl).2.1
+              have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'
+              exact ⟨by rw [← e'.2.1, h2]; exact h1, fun _ _ hk => by rw [← e'.1] at hk; cases hk⟩
+            | Break res =>
+              obtain ⟨r2, hr2, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+              have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'
+              refine ⟨by rw [← e'.2.1]; exact h1, fun _ _ hk => ?_⟩
+              rw [← e'.1] at hk
+              unfold core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual at hr2
+              cases res with
+              | Ok x => cases x
+              | Err e0 =>
+                obtain ⟨_, -, hr2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr2
+                have hr2' := Result.ok_injective hr2
+                rw [← hr2'] at hk; cases hk
+          | Break res =>
+            obtain ⟨r1, hr1, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+            have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'
+            refine ⟨by rw [← e'.2.1]; exact Nat.le_succ _, fun _ _ hk => ?_⟩
+            rw [← e'.1] at hk
+            unfold core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual at hr1
+            cases res with
+            | Ok x => cases x
+            | Err e0 =>
+              obtain ⟨_, -, hr1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr1
+              have hr1' := Result.ok_injective hr1
+              rw [← hr1'] at hk; cases hk
+      cases o with
+      | stepped h _ _ _ => exact absurd h (hlen.2 _ _)
+      | inCall _ hb _ _ =>
+        have hlt := (List.getElem?_eq_some_iff.mp hb).1
+        omega)
   obtain ⟨d, ab⟩ := absorb_here H.pos H.call
     (fun h => by rcases h with ⟨_, _, -, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> exact nop h nofun) fun _ _ h => nop h nofun
   obtain ⟨e1, e2, -, e4, e5, e6⟩ := Sh g hg

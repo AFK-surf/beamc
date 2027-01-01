@@ -541,13 +541,35 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
     StepArm.macro_at fn hRB hC hE abs (EmptyMoved.hnd_of hW (τ := EmptyWire.trajOf R)) hg (CL g hg) stubB (fun ci h => CS.fwd ci.val h) trav hop hI ep
       ip hn A.call nl nj nc
       (fun _ => by
-        have h := cl.eq
-        unfold mach_verify.segprod.one_op at h
-        dsimp only at h
-        repeat' (first
-          | (split at h)
-          | (rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h)
-          | (have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; omega)))
+        obtain ⟨hs', a0, b0, imm0, args0, roots0, ha0, hk0, -, -⟩ := A.bar
+        obtain ⟨c1, hc1, o, -⟩ := (T.inv ci hs').get _ _ ha0
+        rw [A.call] at hc1; cases hc1
+        have hlen : cl.pA.steps.val = cl.pB.steps.val := by
+          -- Every `Barrier` call (`CallFunc` / `CallRt` ≠ `Yield`/`GcAlloc`/`Raise`) leaves `p.steps` unchanged
+          -- except `apply_tail` (which is `TailRes`, excluded here).
+          rcases A.op with ⟨f, n', hf⟩ | ⟨sym, n', hsym, hy, hg'⟩
+          · have e := cl.eq; rw [hf] at e
+            unfold mach_verify.segprod.one_op at e
+            dsimp only at e
+            repeat' (first
+              | (split at e)
+              | (rw [BeamcProofs.Ssa.bind_eq_ok] at e; obtain ⟨_, _, e⟩ := e)
+              | (have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]))
+          · have e := cl.eq; rw [hsym] at e
+            cases sym <;> try exact absurd rfl hy <;> try exact absurd rfl hg'
+            all_goals
+              unfold mach_verify.segprod.one_op at e
+              dsimp only at e
+              repeat' (first
+                | (split at e)
+                | (rw [BeamcProofs.Ssa.bind_eq_ok] at e; obtain ⟨_, _, e⟩ := e)
+                | (have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]))
+        cases o with
+        | stepped _ _ _ _ => rw [hlen] at *; omega
+        | inCall lo hb _ _ =>
+          have hlt := (List.getElem?_eq_some_iff.mp hb).1
+          rw [hlen] at hlt
+          omega)
   obtain ⟨-, -, -, e4, e5, e6⟩ := Sh g hg
   have hfg : (R.T.st k.1).func = g := A.pos.1.trans e6
   -- where a call that landed in the frame leaves the walk
