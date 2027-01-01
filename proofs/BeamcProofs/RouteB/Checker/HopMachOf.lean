@@ -400,7 +400,7 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
       exfalso
       obtain ⟨_, l', ks, e, v, hl, hk1, hj_eq, -, -⟩ := BeamcProofs.CertCheck.JccSteps.jcc_end cl hop (by omega) hb' hkb'
       rcases hl with ⟨hnone, -, -⟩ | ⟨_, -, -, sp0, roots0, lv0, room0, rfl⟩
-      · cases h_stub.symm.trans hnone
+      · cases Result.ok_injective (h_stub.symm.trans hnone)
       · have hk_get : (BeamcProofs.CertCheck.JccSteps.kinds cl.pA)[y.2.2.1.step.val]? = some b.kind := by
           unfold BeamcProofs.CertCheck.JccSteps.kinds
           rw [List.getElem?_map, hb, Option.map_some]
@@ -428,7 +428,8 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
           · exact (Prod.mk.inj (Result.ok_injective hp1)).1.symm
         · exact (Prod.mk.inj (Result.ok_injective hp1)).1.symm
       subst hp1_eq
-      dsimp only at h_eq
+      dsimp only [Prod.casesOn] at h_eq
+      simp only [] at h_eq
       split at h_eq
       · obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
         have ep := Result.ok_injective h_eq; simp only [Prod.mk.injEq] at ep
@@ -572,7 +573,7 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
         have ep := Result.ok_injective h_eq
         simp only [Prod.mk.injEq] at ep
         obtain ⟨-, rfl, -⟩ := ep
-        have ⟨_, hlen5, -, -⟩ := BeamcProofs.CertCheck.JccSteps.edge_step_ok hp5
+        obtain ⟨_, hlen5, -, -⟩ := BeamcProofs.CertCheck.JccSteps.edge_step_ok hp5
         have hset_len : (back1 { ss1 with kind := sk0 }).val.length = p5.steps.val.length := by
           obtain ⟨-, -, hset1⟩ := BeamcProofs.CertCheck.SubstMemo.index_mut_elem hm1
           rw [hset1, List.length_set]
