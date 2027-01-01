@@ -1834,7 +1834,7 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
           exact .inl (fzNew_of _ _ _ _ _ _ x w hx)
       · simp only [fz, dite_eq_right hmg] at hx
         exact .inl (fzNew_of _ _ _ _ _ _ x w hx),
-    colS, fun st1 hfin hc => ⟨?_, ?_, ?_⟩⟩
+    colS, fun st1 hfin hc => ⟨?_, ?_, ?_, ?_⟩⟩
   · -- the collection
     intro stp' ws cc arA stA stN v st3 run op1 imm1 args1 roots1 sv hk1 hsv hgb
     obtain ⟨cs, hcs⟩ := hc
@@ -3753,7 +3753,7 @@ theorem barTgt_places_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bi
     · simp only [List.mem_singleton] at h2; subst h2
       rw [hbop, hcol] at hbf
       exact Bool.noConfusion (Result.ok_injective hbf)
-  exact ⟨Zn', fz, none, .inl ⟨h, hnnc⟩, M.zones⟩
+  exact ⟨Zn', fz, fun _ => none, .inl ⟨h, hnnc⟩, M.zones⟩
 
 /-- **`BarTgt` at a call of an accepted path, from the machine's half** (BAR-TGT, the checker's half): the call
 returns in the places `Ret`. -/
@@ -3861,7 +3861,7 @@ theorem barTgt_places (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVe
   rw [pwE] at vo
   obtain ⟨Zn', M⟩ := mach Zn npin hz
   rw [hRR] at retW cxE
-  obtain ⟨fz, mv, h⟩ := barPrem_walk_ty (npin := npin) gcG hA ct hlt ht hpc hsg hi hte fa2 uq2 sia2 hstp hk hcol' noBsm pre chk s8 off sees memOpen
+  obtain ⟨fz, mv, h⟩ := barPrem_walk_ty (ty := .Term) (npin := npin) gcG hA ct hlt ht hpc hsg hi hte fa2 uq2 sia2 hstp hk hcol' noBsm pre chk s8 off sees memOpen
     (BeamcProofs.CertCheck.SlotRun.seen_mem X W ci σt'
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true))
     hRR hH onlyR cxE (fun p hp => by
@@ -3943,7 +3943,7 @@ theorem barTgt_places_mapGet (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat �
   rw [pwE] at vo
   obtain ⟨Zn', M⟩ := mach Zn npin hz
   rw [hRR] at retW cxE
-  obtain ⟨fz, mv, h⟩ := barPrem_walk_ty (npin := npin) gcG hA ct hlt ht hpc hsg hi hte fa2 uq2 sia2 hstp hk hcol' noBsm pre chk s8 off sees memOpen
+  obtain ⟨fz, mv, h⟩ := barPrem_walk_ty (ty := .Term) (npin := npin) gcG hA ct hlt ht hpc hsg hi hte fa2 uq2 sia2 hstp hk hcol' noBsm pre chk s8 off sees memOpen
     (BeamcProofs.CertCheck.SlotRun.seen_mem X W ci σt'
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true))
     hRR hH onlyR cxE (fun p hp => by
@@ -4021,7 +4021,7 @@ theorem barTgt_places_mapGet_empty (gcG : GcGrows) {X : CutCtx World} {eC eC' : 
   rw [pwE] at vo
   obtain ⟨Zn', M⟩ := mach Zn npin hz
   rw [hRR] at retW cxE
-  obtain ⟨fz, mv, h⟩ := barPrem_walk_ty (npin := npin) gcG hA ct hlt ht hpc hsg hi hte fa2 uq2 sia2 hstp hk hcol' noBsm pre chk s8 off sees memOpen
+  obtain ⟨fz, mv, h⟩ := barPrem_walk_ty (ty := .Term) (npin := npin) gcG hA ct hlt ht hpc hsg hi hte fa2 uq2 sia2 hstp hk hcol' noBsm pre chk s8 off sees memOpen
     (BeamcProofs.CertCheck.SlotRun.seen_mem X W ci σt'
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true))
     hRR hH onlyR cxE (fun p hp => by
@@ -4084,7 +4084,7 @@ theorem barTgt_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec 
     intro w hw hne
     obtain ⟨r, hr, hloc⟩ := onlyR w hw hne
     exact ⟨.reg r.val, ⟨r, hr, rfl⟩, ⟨r, hloc, rfl⟩⟩
-  obtain ⟨fz, mv, h⟩ := barPrem_walk_ty gcG hA ct hlt ht hpc hsg hi hte fa2 uq2 sia2 hstp hk hcol' noBsm pre chk s8 off sees memOpen
+  obtain ⟨fz, mv, h⟩ := barPrem_walk_ty (ty := .Term) gcG hA ct hlt ht hpc hsg hi hte fa2 uq2 sia2 hstp hk hcol' noBsm pre chk s8 off sees memOpen
     (BeamcProofs.CertCheck.SlotRun.seen_mem X W ci σt'
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true))
     hRR hH onlyP (fun p hp => by obtain ⟨r, -, rfl⟩ := hp; rfl)
