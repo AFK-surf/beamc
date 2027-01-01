@@ -1834,7 +1834,7 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
           exact .inl (fzNew_of _ _ _ _ _ _ x w hx)
       · simp only [fz, dite_eq_right hmg] at hx
         exact .inl (fzNew_of _ _ _ _ _ _ x w hx),
-    colS, fun st1 hfin hc => ⟨?_, ?_, ?_, ?_⟩⟩
+    colS, fun st1 hfin hc => ⟨?_, ?_, ?_, ?_⟩⟩⟩
   · -- the collection
     intro stp' ws cc arA stA stN v st3 run op1 imm1 args1 roots1 sv hk1 hsv hgb
     obtain ⟨cs, hcs⟩ := hc
@@ -3712,7 +3712,7 @@ theorem barTgt_places_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bi
   rw [pwE] at vo
   obtain ⟨Zn', M⟩ := mach Zn npin hz
   rw [hRR] at retW cxE
-  obtain ⟨fz, h⟩ := barPrem_walk_ty gcG hA ct hlt ht hpc hsg hi hte fa2 uq2 sia2 hstp hk hcol' noBsm pre chk s8 off sees memOpen
+  obtain ⟨fz, mv, h⟩ := barPrem_walk_ty gcG hA ct hlt ht hpc hsg hi hte fa2 uq2 sia2 hstp hk hcol' noBsm pre chk s8 off sees memOpen
     (BeamcProofs.CertCheck.SlotRun.seen_mem X W ci σt'
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true))
     hRR hH (ty := ty) onlyR cxE (fun p hp => by
@@ -3722,7 +3722,8 @@ theorem barTgt_places_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bi
       · exact .inr (.inr (.inl h))) memNamed resTy (.inl noF) coh0.1 pf0 al0 vo coh M
   have hnnc : ¬ BeamcProofs.CertCheck.MovedWords.isNcBar ps' st2.epoch.val := by
     rintro ⟨_, b, hb, hbe, hbf⟩
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hwr⟩ := ht
+    obtain ⟨a1, b1, c1, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, sp0, ar4s, st2s, ps0, al,
+      -, -, -, -, -, -, -, -, hwr⟩ := ht
     have hblt := walkRun_bars_lt (Reads.ofState σt.m) (fun _ h0 => by cases h0) hwr
       (.inl (BeamcProofs.RouteB.Checker.Walk.iter_running hi))
     have hss := BeamcProofs.CertCheck.CallMove.stop_sstep (Reads.ofState (seen X W ci σt y).m) hi
@@ -3753,7 +3754,7 @@ theorem barTgt_places_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bi
     · simp only [List.mem_singleton] at h2; subst h2
       rw [hbop, hcol] at hbf
       exact Bool.noConfusion (Result.ok_injective hbf)
-  exact ⟨Zn', fz, fun _ => none, .inl ⟨h, hnnc⟩, M.zones⟩
+  exact ⟨Zn', fz, mv, .inl ⟨h, hnnc⟩, M.zones⟩
 
 /-- **`BarTgt` at a call of an accepted path, from the machine's half** (BAR-TGT, the checker's half): the call
 returns in the places `Ret`. -/
