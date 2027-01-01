@@ -3538,17 +3538,19 @@ theorem invokeExport_drain_of_bif
       modAtom funAtom args mode = .next ev (drainState s' pending w') ∧
     s'.process.pid = s.process.pid ∧
     s'.process.world = s.process.world := by
+  have hcd1 : ∀ cost, ((drainState s pending w').charge runtime cost).1 =
+      (s.charge runtime cost).1 := fun _ => rfl
+  have hcd2 : ∀ cost, ((drainState s pending w').charge runtime cost).2 =
+      drainState (s.charge runtime cost).2 pending w' := by
+    intro cost
+    simp [FullMachine.State.charge, drainState, drainProc]
   by_cases ha : runtime.isApply modAtom funAtom args.length = true
   · rw [FullMachine.invokeExport_of_apply _ _ _ _ _ ha] at hnext ⊢
     cases hu : FullMachine.unwrapApply runtime modAtom funAtom args with
     | call m f xs evs cost =>
       dsimp only at hnext ⊢
+      rw [hcd1 cost, hcd2 cost]
       let c := s.charge runtime cost
-      have hcd1 : ((drainState s pending w').charge runtime cost).1 = c.1 := by
-        simp [c, FullMachine.State.charge, drainState]
-      have hcd2 : ((drainState s pending w').charge runtime cost).2 = drainState c.2 pending w' := by
-        simp [c, FullMachine.State.charge, drainState]
-      rw [hcd1, hcd2]
       cases hi : FullMachine.invokeResolved runtime exports c.2 m f xs mode with
       | next iev is =>
         rw [hi] at hnext
@@ -3564,12 +3566,8 @@ theorem invokeExport_drain_of_bif
       | stuck => rw [hi] at hnext; simp [TracedStep.prepend] at hnext
     | localFun funVal m index arity captures xs evs cost =>
       dsimp only at hnext ⊢
+      rw [hcd1 cost, hcd2 cost]
       let c := s.charge runtime cost
-      have hcd1 : ((drainState s pending w').charge runtime cost).1 = c.1 := by
-        simp [c, FullMachine.State.charge, drainState]
-      have hcd2 : ((drainState s pending w').charge runtime cost).2 = drainState c.2 pending w' := by
-        simp [c, FullMachine.State.charge, drainState]
-      rw [hcd1, hcd2]
       cases hl : FullMachine.enterLocalFun runtime funs c.2 funVal m index arity captures xs mode with
       | next lev ls =>
         rw [hl] at hnext
@@ -3584,12 +3582,8 @@ theorem invokeExport_drain_of_bif
       | stuck => rw [hl] at hnext; simp [TracedStep.prepend] at hnext
     | raise exc evs cost =>
       dsimp only at hnext ⊢
+      rw [hcd1 cost, hcd2 cost]
       let c := s.charge runtime cost
-      have hcd1 : ((drainState s pending w').charge runtime cost).1 = c.1 := by
-        simp [c, FullMachine.State.charge, drainState]
-      have hcd2 : ((drainState s pending w').charge runtime cost).2 = drainState c.2 pending w' := by
-        simp [c, FullMachine.State.charge, drainState]
-      rw [hcd1, hcd2]
       cases hr : c.2.raise exc with
       | next rev rs =>
         rw [hr] at hnext
