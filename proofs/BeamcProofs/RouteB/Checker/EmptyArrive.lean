@@ -1165,13 +1165,9 @@ private theorem jcc_cut_ne_noEnd {p p' : mach_verify.segprod.Prod} {mf : BeamcCo
                     have h_rb' : rb = core.result.Result.Err mach_verify.segprod.ERR_SEGMENT_SIZE := by
                       simpa [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] using hrb.symm
                     have h_r2 : core.result.Result.Err (T := U32) e3 = core.result.Result.Err mach_verify.segprod.ERR_SEGMENT_SIZE :=
-                      ea.1.trans h_rb'
+                      ea.1.symm.trans h_rb'
                     cases h_r2; simp [mach_verify.segprod.ERR_SEGMENT_SIZE]
-                  · obtain ⟨⟨ra', pa'⟩, hps', hpe⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpe
-                    have ea_ps := Result.ok_injective (hps'.symm.trans hps)
-                    simp only [Prod.mk.injEq] at ea_ps
-                    rcases ea_ps with ⟨rfl, rfl⟩
-                    rw [hra] at hpe
+                  · rw [hra] at hpe
                     obtain ⟨cfa, hcfa, hpe⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpe
                     have hcfa' : cfa = .Continue va := by
                       simp [core.result.Result.Insts.CoreOpsTry.branch] at hcfa; exact hcfa.symm
@@ -1214,12 +1210,16 @@ private theorem jcc_cut_ne_noEnd {p p' : mach_verify.segprod.Prod} {mf : BeamcCo
                 have hic7' := Result.ok_injective hic7; rw [← hic7']
                 have hcast := UScalar.cast_val_eq .Usize val2
                 have hb2 := val2.hBounds
-                rw [hcast]; exact Nat.mod_eq_of_lt (by cases System.Platform.numBits_eq <;> simp [UScalarTy.Usize_numBits] <;> omega)
+                rw [hcast]; exact Nat.mod_eq_of_lt (by
+                  have hnb : UScalarTy.Usize.numBits = System.Platform.numBits := rfl
+                  rw [hnb]; cases System.Platform.numBits_eq <;> omega)
               have hi8_val : ic8.val = val1.val := by
                 have hic8' := Result.ok_injective hic8; rw [← hic8']
                 have hcast := UScalar.cast_val_eq .Usize val1
                 have hb1 := val1.hBounds
-                rw [hcast]; exact Nat.mod_eq_of_lt (by cases System.Platform.numBits_eq <;> simp [UScalarTy.Usize_numBits] <;> omega)
+                rw [hcast]; exact Nat.mod_eq_of_lt (by
+                  have hnb : UScalarTy.Usize.numBits = System.Platform.numBits := rfl
+                  rw [hnb]; cases System.Platform.numBits_eq <;> omega)
               obtain ⟨ks_ne, hk_ne, hnotin⟩ := hnoEnd
               have h_kind : p'.steps.val[p5.steps.val.length]? = some st_e := by
                 rw [← e.2.1]
@@ -1274,7 +1274,7 @@ private theorem jcc_cut_ne_noEnd {p p' : mach_verify.segprod.Prod} {mf : BeamcCo
                   have h_rb' : rb = core.result.Result.Err mach_verify.segprod.ERR_SEGMENT_SIZE := by
                     simpa [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] using hrb.symm
                   have h_r2 : core.result.Result.Err (T := U32) e3 = core.result.Result.Err mach_verify.segprod.ERR_SEGMENT_SIZE :=
-                    ea.1.trans h_rb'
+                    ea.1.symm.trans h_rb'
                   cases h_r2; simp [mach_verify.segprod.ERR_SEGMENT_SIZE]
                 · rw [hra] at hpe''
                   obtain ⟨cfa, hcfa, hpe''⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpe''
@@ -1313,7 +1313,9 @@ private theorem jcc_cut_ne_noEnd {p p' : mach_verify.segprod.Prod} {mf : BeamcCo
               have hic' := Result.ok_injective hic; rw [← hic']
               have hcast := UScalar.cast_val_eq .Usize val1
               have hb1 := val1.hBounds
-              rw [hcast]; exact Nat.mod_eq_of_lt (by cases System.Platform.numBits_eq <;> simp [UScalarTy.Usize_numBits] <;> omega)
+              rw [hcast]; exact Nat.mod_eq_of_lt (by
+                have hnb : UScalarTy.Usize.numBits = System.Platform.numBits := rfl
+                rw [hnb]; cases System.Platform.numBits_eq <;> omega)
             obtain ⟨ks_ne, hk_ne, hnotin⟩ := hnoEnd
             have h_kind : p'.steps.val[p4.steps.val.length]? = some st_e := by
               rw [← e.2.1]
@@ -1494,8 +1496,9 @@ theorem emptyPos_macro
                 | none => simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hf'] at hcal
               have hmf := hP.ops _ _ hops
               rw [hfn_i, hqi_add] at hind
-              simp only [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hops, hmf, hq0, Option.bind_some, hind] at hcal
-              cases hcal
+              simp only [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hops, hmf, hq0] at hcal
+              dsimp only [bind, Option.bind] at hcal
+              rw [hind] at hcal; cases hcal
           · exact absurd (⟨i0, by omega, hgt4, rs, fun ht => (htail ht).elim⟩ : InWindow P τ.st k') win
       by_cases hnh : AtHandlerResolver P (τ.st j) ∧ (τ.st (j + 1)).m.regs P.arch.retReg = 0
       · obtain ⟨⟨c', hcal, hcr⟩, q, hq, hres⟩ := hnh.1
@@ -1793,7 +1796,9 @@ theorem emptyPos_macro
             have ht0 := (jcc_handler_clob_iff hfn_j T.code cl hop hst0 (hI'.ok _ _ hc) k1 ⟨_, _, _, .inr rfl⟩ hop_j hpc_j).2 _ _ _ rfl
             rcases h2 with ⟨h2_ne, h2_nb, -⟩ | ⟨cd, t, e, hk_br, hbr⟩
             · rw [ha] at h1; cases h1
-              exact (h2_nb _ _ _ (kind_of_skel (by have hs := same.1; rw [← hkm] at hs; exact hs) fun _ _ _ e => by cases e)).elim
+              have hs := same.1
+              rw [← hkm] at hs
+              cases hak : a.kind <;> rw [hak] at hs <;> first | exact (h2_nb _ _ _ rfl).elim | cases hs
             · rw [ha] at h1; cases h1
               have hch0 : ch = 0 := by
                 have hdec := arm pi ci ar0 w0 tr hr hs _ ch a cl cd t e cond l true hstep ha hc hk_br hop hcd_cl
@@ -1810,7 +1815,7 @@ theorem emptyPos_macro
               have ht_ne : t ≠ opt_verify.seg.NONE := by
                 have hlt_v := hI'.lt hc'
                 have hcap := hI'.cap
-                intro h0; rw [h0] at hbr_t; simp [opt_verify.seg.NONE] at hbr_t; omega
+                intro h0; rw [h0] at hbr_t; omega
               rcases hI'.arm_keep _ _ _ _ _ _ _ cd t e ha hc hb hkm.symm hk_br ht_ne with h | h
               · rw [hbr_t, h, ht0]
               · exact absurd (h cl' (by rw [← hbr_t]; exact hc')) (by omega)
