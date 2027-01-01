@@ -3024,16 +3024,22 @@ theorem owed_flush_of_no_silent_when_owed
   by_cases ho : RouteB.Checker.CutWhole.oweW P (c j) (σ j) (k j) = []
   · exact ⟨0, by rw [ho]; exact ⟨_, rfl⟩⟩
   · refine ⟨1, ?_⟩
-    have hm : ∃ m', m j = m' + 1 := ⟨m j - 1, by have := hpos j; omega⟩
-    obtain ⟨m', hm'⟩ := hm
-    have hs := hseg j
-    rw [hm'] at hs
-    cases hs with
-    | @cons _ _ _ _ hd tl hstep _ =>
-      rcases hstep with hlow | ⟨hsync, _⟩
-      · simpa only [Opt.FullPassSound.accumulated, List.nil_append, Nat.add_zero] using
-          oweW_prefix_of_next_append P (c j) (σ j) _ (k j) hd tl hlow
-      · exact absurd hsync (hnoSilent j ho)
+    have aux : ∀ {s s' : FullMachine.State World} {n : Nat} {tr : Trace},
+        RelSeg (lowCut P.runtime P.prog.f0Adm drainPrefix P.code) s n tr s' →
+        0 < n →
+        (RouteB.Checker.CutWhole.oweW P (c j) s (k j) ≠ [] → ¬ isSyncCallSite P.code s) →
+        RouteB.Checker.CutWhole.oweW P (c j) s (k j) ≠ [] →
+        eraseInternalEvents (RouteB.Checker.CutWhole.oweW P (c j) s (k j)) <+:
+          eraseInternalEvents tr := by
+      intro s s' n tr hs hn hns hne
+      cases hs with
+      | nil _ => omega
+      | @cons _ _ _ _ hd tl hstep _ =>
+        rcases hstep with hlow | ⟨hsync, _⟩
+        · exact oweW_prefix_of_next_append P (c j) s _ (k j) hd tl hlow
+        · exact absurd hsync (hns hne)
+    simpa only [Opt.FullPassSound.accumulated, List.nil_append, Nat.add_zero] using
+      aux (hseg j) (hpos j) (hnoSilent j) ho
 
 /-- Variant of `hdiv_of_followedCut_run` that passes `outer`'s **actual** `sSeq`/`trSeq`/`owedSeq`
 trajectory (with `outer.related` and `RelSeg`) directly to `hflushOuter`, avoiding any
