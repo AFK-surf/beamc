@@ -1043,7 +1043,10 @@ theorem tgtSel_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCall
     CutWalk.TgtSel X W T E pin ci k k' y y' := by
   intro hr
   refine ⟨fun hlt => ⟨CutWalk.staySel_of I hi hr (hnx hr) (same hlt),
-    fun c hc => ⟨notail hlt c hc, not_edgeStep I hi hr hc, noedge hlt c hc, nocl hlt c hc⟩⟩, fun heq => ?_⟩
+    fun c hc => ⟨notail hlt c hc, not_edgeStep I hi hr hc,
+      fun hCl => absurd hCl (nocl hlt c hc),
+      fun _ => noedge hlt c hc,
+      fun _ hCl => absurd hCl (nocl hlt c hc)⟩⟩, fun heq => ?_⟩
   rcases diff hr heq with dne | tl
   swap
   · exact .inr tl
