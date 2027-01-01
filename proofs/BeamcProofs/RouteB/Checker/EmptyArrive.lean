@@ -492,17 +492,21 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
                 | ApplyMfa =>
                   have hr4_sym : BeamcProofs.CertCheck.SegprodTrace.Rest p4 (P.W g).p0 :=
                     ⟨hrest4.ri.symm, hrest4.labelPos.symm, hrest4.isCut.symm, hrest4.frame.symm⟩
-                  exact Result.ok_injective ((BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_at_congr hr4_sym hres).symm.trans hb0)
+                  exact Result.ok_injective (hb0.symm.trans (BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_at_congr hr4_sym hres))
                 | _ =>
                   obtain ⟨n0, hn0⟩ := hca
                   rw [hf] at hn0
-                  have hm := BeamcProofs.RouteB.Checker.MacroWindow.op_at (show i1 + 0#usize = ok i1 by simp) hmo
-                  simp at hm; rw [hm] at hn0; cases hn0
+                  obtain ⟨hlt_mo, rfl_mo⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hmo
+                  have hm : (P.W g).mf.ops.val[i1.val]? = some _ := by
+                    rw [List.getElem?_eq_getElem hlt_mo, ← rfl_mo]
+                  rw [hm] at hn0; cases hn0
               | _ =>
                 obtain ⟨n0, hn0⟩ := hca
                 rw [hf] at hn0
-                have hm := BeamcProofs.RouteB.Checker.MacroWindow.op_at (show i1 + 0#usize = ok i1 by simp) hmo
-                simp at hm; rw [hm] at hn0; cases hn0
+                obtain ⟨hlt_mo, rfl_mo⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hmo
+                have hm : (P.W g).mf.ops.val[i1.val]? = some _ := by
+                  rw [List.getElem?_eq_getElem hlt_mo, ← rfl_mo]
+                rw [hm] at hn0; cases hn0
             · intro hbt
               subst hbt
               refine ⟨⟨cond, l, hopS⟩, ?_⟩
@@ -522,8 +526,8 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
                   | CallRt rs n =>
                     cases rs with
                     | ApplyMfa =>
-                      have hm := BeamcProofs.RouteB.Checker.MacroWindow.op_at (show i1 + 0#usize = ok i1 by simp) hmo
-                      simp at hm; exact ⟨n, hm⟩
+                      obtain ⟨hlt_mo, rfl_mo⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hmo
+                      exact ⟨n, by rw [List.getElem?_eq_getElem hlt_mo, ← rfl_mo]⟩
                     | _ => cases Result.ok_injective hb0
                   | _ => cases Result.ok_injective hb0
                 · rw [hf]
