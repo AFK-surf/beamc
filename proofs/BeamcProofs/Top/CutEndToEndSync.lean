@@ -16,7 +16,7 @@ Bridges the verified GREEN modules without modifying `Stmt.endToEndStrict` or `O
   over `resumeStep (FullSsa.step runtime code)`.
 * `relSeg_lowCut_strip`: strips events along any `RelSeg (lowCut ...)` into
   `RelSeg (addSyncEdgeAt ... (isSyncCallSite code) (resumeStep (stripStep (FullSsa.step ...))))`.
-* `nativeRefinesCut_of_runFactsRel`: turns `FirstHopI`, `FirstLocal`, `RunFactsRel`, and a
+* `nativeRefinesCut_of_runFactsRel`: turns `FirstHopI`, `RunFactsRel`, and a
   per-infinite-run positive `RelSeg` chain (`CutSelHopSync.chain_of_boundariesCut`) into
   `NativeRefinesCut` on the lowered program (`SyncRefines.nativeRefinesCut_of_chain`).
 * `liftHopSyncAt_of_shape`: `Sync`-preserving analogue of `LiftHopGeneral.liftHop_of_shape`,
@@ -32,7 +32,8 @@ open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.RouteB.Checker
 open BeamcProofs.RouteB.Checker.CutWhole (isSyncCallSite)
-open BeamcProofs.RouteB.Checker.FollowCut (lowCut RunFactsRel)
+open BeamcProofs.RouteB.Checker.FollowCut (lowCut)
+open BeamcProofs.RouteB.Checker.FollowCutRuns (RunFactsRel)
 open BeamcProofs.Top
 open BeamcProofs.Top.General
 open BeamcProofs.Top.ComposeX86
@@ -66,7 +67,7 @@ theorem lowCut_eq_addSyncEdgeAt (runtime : Runtime World) (f0Adm : Nat → Nat �
 /-- Map a `RelSeg` of `lowCut` to a `RelSeg` of `addSyncEdgeAt` over the stripped resumed step. -/
 theorem relSeg_lowCut_strip {runtime : Runtime World} {f0Adm : Nat → Nat → Nat → Prop}
     {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
-    {code : FullSsa.Program} {a b : State World} {k : Nat} {tr : Trace}
+    {code : FullSsa.Program} {a b : FullMachine.State World} {k : Nat} {tr : Trace}
     (seg : RelSeg (lowCut runtime f0Adm drainPrefix code) a k tr b) :
     RelSeg (addSyncEdgeAt runtime f0Adm drainPrefix (isSyncCallSite code)
       (resumeStep (stripStep (FullSsa.step runtime code)))) a k (tr.map Event.strip) b := by
@@ -82,12 +83,13 @@ theorem relSeg_lowCut_strip {runtime : Runtime World} {f0Adm : Nat → Nat → N
 
 /-- Map an `EndsUpTo (stepEnds (resumeStep (FullSsa.step ...)))` to its stripped counterpart. -/
 theorem endsUpTo_strip {runtime : Runtime World} {code : FullSsa.Program}
-    {s : State World} {last : Trace} {final : Final}
+    {s : FullMachine.State World} {last : Trace} {final : Final}
     (h : EndsUpTo (fun s last final => CutCompose.low runtime code s = .done last final) s last final) :
     EndsUpTo (stepEnds (resumeStep (stripStep (FullSsa.step runtime code))))
       s (last.map Event.strip) final := by
   obtain ⟨final', hd, eq⟩ := h
   refine ⟨final', ?_, eq⟩
+  change resumeStep (stripStep (FullSsa.step runtime code)) s = .done (last.map Event.strip) final'
   rw [resumeStep_stripStep]
   exact stripStep_done.mpr ⟨last, hd, rfl⟩
 
@@ -97,12 +99,38 @@ theorem eraseInternalEvents_map_strip (tr : Trace) :
   induction tr with
   | nil => rfl
   | cons e es ih =>
-    cases e with
-    | internal tag => simp [eraseInternalEvents, Event.strip, ih]
-    | _ => simp [eraseInternalEvents, Event.strip, ih]
+    cases e <;> simp only [List.map_cons, eraseInternalEvents, Event.strip, List.filter_cons, ih]
 
-/-- Build `NativeRefinesCut` on the lowered program directly from `FirstHopI`, `FirstLocal`,
-`RunFactsRel`, and a per-infinite-run positive `RelSeg` chain over `lowCut`. -/
+/-- Unstrip an `EventPath (stripEdge edge)` into a `RelSeg edge` with matching stripped trace. -/
+private theorem relSeg_unstrip_of_eventPath {S : Type} {edge : S → Trace → S → Prop}
+    {a b : S} {trace : Trace} (path : EventPath (stripEdge edge) a trace b) :
+    ∃ k raw, RelSeg edge a k raw b ∧ raw.map Event.strip = trace := by
+  induction path with
+  | refl s => exact ⟨0, [], .nil s, rfl⟩
+  | step hstep _ ih =>
+    obtain ⟨evRaw, hs, rfl⟩ := hstep
+    obtain ⟨k, raw, seg, rfl⟩ := ih
+    exact ⟨k + 1, evRaw ++ raw, .cons hs seg, by rw [List.map_append]⟩
+
+/-- Unstrip a `RelSeg` through `outer : FirstHopI` directly into a `RelSeg` of `MachEvStep`. -/
+private theorem replay_relSeg {M S : Type} {e1 : M → Trace → M → Prop} {f1 : M → Trace → Final → Prop}
+    {e2 : S → Trace → S → Prop} {f2 : S → Trace → Final → Prop}
+    {guard : S → Prop} (sim : RankedSimulationRel e1 f1 e2 f2 guard)
+    {m m' : M} {s : S} {k : Nat} {tr : Trace} {owed : Trace}
+    (seg : RelSeg e1 m k tr m') (rel : sim.related m s owed) :
+    ∃ n raw s' owed', RelSeg e2 s n raw s' ∧ sim.related m' s' owed' ∧
+      eraseInternalEvents (raw ++ owed') = eraseInternalEvents (owed ++ tr) := by
+  induction seg generalizing s owed with
+  | nil _ => exact ⟨0, [], s, owed, .nil s, rel, by simp⟩
+  | @cons x y z len hd tl step rest ih =>
+    obtain ⟨n1, raw1, s1, owed1, seg1, rel1, eq1⟩ := sim.continuing rel step
+    obtain ⟨n2, raw2, s2, owed2, seg2, rel2, eq2⟩ := ih rel1
+    refine ⟨n1 + n2, raw1 ++ raw2, s2, owed2, seg1.append seg2, rel2, ?_⟩
+    simp only [eraseInternalEvents_append, List.append_assoc] at eq1 eq2 ⊢
+    rw [eq2, eq1]
+
+/-- Build `NativeRefinesCut` on the lowered program directly from `FirstHopI`, `RunFactsRel`,
+and a per-infinite-run positive `RelSeg` chain over `lowCut`. -/
 theorem nativeRefinesCut_of_runFactsRel
     {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
     {model : NativeModel isa.St World} {obj : Image}
@@ -110,7 +138,7 @@ theorem nativeRefinesCut_of_runFactsRel
     {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
     {f0Adm : Nat → Nat → Nat → Prop}
     {lowered : FullSsa.Program}
-    {native : EventState isa.St World} {s0 : MachEv.State World} {σ0 : State World}
+    {native : EventState isa.St World} {s0 : MachEv.State World} {σ0 : FullMachine.State World}
     (outer : FirstHopI isa reds model obj i guard)
     (rel0 : outer.related native s0 [])
     (rf : RunFactsRel
@@ -127,7 +155,7 @@ theorem nativeRefinesCut_of_runFactsRel
         ∃ e, model.abi.strip.envEndAt reached.cpu reached.world e)
     (hdiv : ∀ states events,
       NativeInfiniteRun (stripEdge (NativeEdge isa reds model obj)) native states events →
-      ∃ (s : Nat → State World) (m : Nat → Nat) (y : Nat → Trace),
+      ∃ (s : Nat → FullMachine.State World) (m : Nat → Nat) (y : Nat → Trace),
         s 0 = σ0 ∧ (∀ j, 0 < m j) ∧
         (∀ j, RelSeg (lowCut model.runtime f0Adm drainPrefix lowered) (s j) (m j) (y j) (s (j + 1))) ∧
         ∀ visible, VisiblePrefix (fun j => (y j).map Event.strip) visible ↔
@@ -143,50 +171,35 @@ theorem nativeRefinesCut_of_runFactsRel
       σ0 := by
   refine nativeRefinesCut_of_chain ?_ ?_ hprog ?_
   · intro trace reached path
-    have pathUnstrip : ∃ raw, EventPath (NativeEdge isa reds model obj) native raw reached ∧
-        raw.map Event.strip = trace := by
-      clear hprog hdiv rf rel0 outer
-      induction path with
-      | nil => exact ⟨[], .nil _, rfl⟩
-      | @step tr r nxt ev p hstep ih =>
-        obtain ⟨raw, praw, rfl⟩ := ih
-        obtain ⟨evRaw, hs, rfl⟩ := hstep
-        exact ⟨raw ++ evRaw, .step praw hs, by rw [List.map_append]⟩
-    obtain ⟨raw, praw, rfl⟩ := pathUnstrip
-    have outerS := outer.replay praw.toPath rel0
-    obtain ⟨n, mtr, t, segM, _, eqM⟩ := outerS
+    obtain ⟨_, raw, segN, rfl⟩ := relSeg_unstrip_of_eventPath path
+    obtain ⟨n, mtr, t, owed, segM, _, eqM⟩ := replay_relSeg outer segN rel0
     obtain ⟨k, evs, σ', segS, rest⟩ := rf.emits segM
     refine ⟨k, evs.map Event.strip, σ', relSeg_lowCut_strip segS, ?_⟩
-    rw [eraseInternalEvents_map_strip, eraseInternalEvents_map_strip]
+    simp only [List.nil_append, eraseInternalEvents_append] at eqM
+    have hpreRaw : eraseInternalEvents raw <+: eraseInternalEvents mtr := by
+      have h : eraseInternalEvents mtr ++ eraseInternalEvents owed = eraseInternalEvents raw := eqM
+      exact ⟨eraseInternalEvents owed, h⟩
     rcases rest with hp | ⟨last, final, hend, hp⟩
     · left
-      rw [eqM]
-      exact hp.map Event.strip
+      rw [eraseInternalEvents_map_strip, eraseInternalEvents_map_strip]
+      exact (hpreRaw.trans hp).map Event.strip
     · right
       refine ⟨last.map Event.strip, final, endsUpTo_strip hend, ?_⟩
-      rw [← List.map_append, eraseInternalEvents_map_strip, eqM]
-      exact hp.map Event.strip
+      rw [← List.map_append, eraseInternalEvents_map_strip, eraseInternalEvents_map_strip]
+      exact (hpreRaw.trans hp).map Event.strip
   · intro trace reached last final path ended
-    have pathUnstrip : ∃ raw, EventPath (NativeEdge isa reds model obj) native raw reached ∧
-        raw.map Event.strip = trace := by
-      clear hprog hdiv rf rel0 outer ended
-      induction path with
-      | nil => exact ⟨[], .nil _, rfl⟩
-      | @step tr r nxt ev p hstep ih =>
-        obtain ⟨raw, praw, rfl⟩ := ih
-        obtain ⟨evRaw, hs, rfl⟩ := hstep
-        exact ⟨raw ++ evRaw, .step praw hs, by rw [List.map_append]⟩
-    obtain ⟨raw, praw, rfl⟩ := pathUnstrip
-    obtain ⟨lastRaw, hlast, rfl⟩ := ended
-    obtain ⟨n, mtr, t, segM, relM, eqM⟩ := outer.replay praw.toPath rel0
-    obtain ⟨m, before, last', t', seg2, endM, eq2⟩ := outer.finished relM hlast
+    obtain ⟨_, raw, segN, rfl⟩ := relSeg_unstrip_of_eventPath path
+    rw [eventFinal_strip] at ended
+    obtain ⟨lastRaw, finalRaw, hendN, rfl, rfl⟩ := ended
+    obtain ⟨n, mtr, t, owed, segM, relM, eqM⟩ := replay_relSeg outer segN rel0
+    obtain ⟨m, before, last', t', seg2, endM, eq2⟩ := outer.finished relM hendN
     obtain ⟨k, sBefore, σ', sLast, segS, endS, eqS⟩ := rf.finishes (segM.append seg2) endM
     refine ⟨k, sBefore.map Event.strip, σ', sLast.map Event.strip,
       relSeg_lowCut_strip segS, endsUpTo_strip endS, ?_⟩
     rw [← List.map_append, ← List.map_append,
       eraseInternalEvents_map_strip, eraseInternalEvents_map_strip, eqS]
-    simp only [eraseInternalEvents_append, List.append_assoc] at eqM eq2 ⊢
-    rw [eqM, eq2]
+    simp only [List.nil_append, eraseInternalEvents_append, List.append_assoc] at eqM eq2 ⊢
+    rw [eq2, eqM]
   · intro states events run
     obtain ⟨s, m, y, h0, hpos, hseg, hvis⟩ := hdiv states events run
     exact ⟨s, m, fun j => (y j).map Event.strip, h0, hpos,
@@ -204,27 +217,37 @@ theorem liftHopSyncAt_of_shape (runtime : Runtime World)
     {lifted : LiftSsaExt.Program} {input : FullSsa.Program}
     (linked : LiftSsaExt.program core (linkExternal real.link) real.funTable = some lifted)
     (full : Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) real.funTable = some input)
-    {call : BeamcProofs.Opt.FullPassSound.ExportedCall} {process : Process World} {start : State World}
-    {s : Point} (boot : SourceBoot real.canonical call process start) (entry : call.entry input = some s)
+    {call : BeamcProofs.Opt.FullPassSound.ExportedCall} {process : Process World}
+    {start : FullMachine.State World} {s : Point}
+    (boot : SourceBoot real.canonical call process start) (entry : call.entry input = some s)
     (safe : SafeFrom (LiftGuard.sourceStep runtime real.canonical) start)
     (safeCut : ∀ n tr s'',
       RelSeg (addSyncEdge runtime commutes drainPrefix
         (resumeStep (LiftGuard.sourceStep runtime (LiftIndirect.foldClosureTails real.tailSites real.canonical))))
         start n tr s'' →
       LiftGuard.sourceStep runtime (LiftIndirect.foldClosureTails real.tailSites real.canonical) s'' ≠ .stuck)
-    {canSyncIn : State World → Prop}
-    (hcsMid : ∀ (prefixSteps : Opt.Extracted.ProgramSimulation.Steps (LiftSsaExt.step runtime lifted)
-        (State.initial s process call.args) _ _)
-      (quiet : eraseInternalEvents _ = [])
-      (covered : JoinedCoveredSync runtime commutes drainPrefix core
-        (LiftIndirect.foldClosureTails real.tailSites real.canonical) lifted start _ _),
+    {canSyncIn : FullMachine.State World → Prop}
+    (hcsMid : ∀ (prefixEvents : Trace) (landed : FullMachine.State World)
+      (prefixSteps : Opt.Extracted.ProgramSimulation.Steps (LiftSsaExt.step runtime lifted)
+        (FullMachine.State.initial s process call.args) prefixEvents landed)
+      (quiet : eraseInternalEvents prefixEvents = [])
+      (covered : @JoinedCoveredSync World runtime commutes drainPrefix core real.progOf
+        (LiftIndirect.foldClosureTails real.tailSites real.canonical) lifted start landed
+        (fun a b => @LiftMixed.StatesAgree World core real.progOf lifted a b ∨
+          @LiftReceiveWait.WaitPair World runtime
+            (LiftIndirect.foldClosureTails real.tailSites real.canonical) lifted core real.progOf a b)),
       ∀ {t u},
         (Classical.choice (LiftProjectStep.projectHopSync (commutes := commutes)
           (drainPrefix := drainPrefix) runtime linked full s process call.args)).hop.sim.related t u →
-        canSyncIn t → canSyncOfSync prefixSteps quiet covered u) :
+        canSyncIn t → @canSyncOfSync World runtime commutes drainPrefix core real.progOf
+          (LiftIndirect.foldClosureTails real.tailSites real.canonical) lifted
+          start (FullMachine.State.initial s process call.args) landed
+          (fun a b => @LiftReceiveWait.WaitPair World runtime
+            (LiftIndirect.foldClosureTails real.tailSites real.canonical) lifted core real.progOf a b)
+          prefixEvents prefixSteps quiet covered u) :
     Nonempty (ResumableHopSyncAt runtime commutes drainPrefix canSyncIn (fun _ => True)
       (FullSsa.step runtime input) (LiftGuard.sourceStep runtime real.canonical)
-      (State.initial s process call.args) start) := by
+      (FullMachine.State.initial s process call.args) start) := by
   letI : LiftMixed.ProgOf core := real.progOf
   have setting : Setting runtime core real lifted real.folded := ⟨linked, rfl, atoms, rfl⟩
   have safeFold : SafeFrom (LiftGuard.sourceStep runtime real.folded) start := by
@@ -243,6 +266,6 @@ theorem liftHopSyncAt_of_shape (runtime : Runtime World)
   have covered := joinedCoveredSync_of_entry setting shape bifs clean exported safeFold safeCut agreement
   let mid := midHopSyncAt_of_sync prefixSteps quiet covered (fun _ _ => trivial)
   exact liftHopSyncAt_of_mid runtime real.tailSites real.canonical linked full s process call.args start
-    (fun _ _ => trivial) (hcsMid prefixSteps quiet covered) mid
+    (fun _ _ => trivial) (hcsMid prefixEvents landed prefixSteps quiet covered) mid
 
 end BeamcProofs.Top.CutEndToEndSync
