@@ -597,4 +597,26 @@ theorem isSyncCallSite_compact_of_sync
       ((Sim.SsaToMach.LowerRtReductionTrace.layout retained).state s) :=
   (isSyncCallSite_compact_of_retained (retained_of_isSyncCallSite safe hs)).mpr hs
 
+/-- `isSyncCallSite` propagates through any `compactHopSync` step (`target → compact → source`)
+when `s` is at a retained position of `sourceKeep`. -/
+theorem isSyncCallSite_compact_fwd_bwd
+    {source target : FullSsa.Program}
+    {sourceKeep targetKeep : Nat → Nat → Bool}
+    (targetSafe : Sim.SsaToMach.LowerRtReductionTrace.RemovesOnlyChecks targetKeep target)
+    (code : Sim.SsaToMach.LowerRtReductionTrace.compact targetKeep target =
+      Sim.SsaToMach.LowerRtReductionTrace.compact sourceKeep source)
+    {t s : FullMachine.State World}
+    (hretS : sourceKeep s.currentModule s.frame.point.pc = true)
+    (hrel : (Sim.SsaToMach.LowerRtReductionTrace.layout targetKeep).state
+        (Opt.FullPassSound.Licm.withBudget t 0) =
+      (Sim.SsaToMach.LowerRtReductionTrace.layout sourceKeep).state
+        (Opt.FullPassSound.Licm.withBudget s 0))
+    (hs : isSyncCallSite target t) :
+    isSyncCallSite source s := by
+  have h1 := isSyncCallSite_compact_of_sync targetSafe
+    (s := Opt.FullPassSound.Licm.withBudget t 0) hs
+  rw [code, hrel] at h1
+  exact (isSyncCallSite_compact_of_retained
+    (s := Opt.FullPassSound.Licm.withBudget s 0) hretS).mp h1
+
 end BeamcProofs.Top.CutEndToEndSync
