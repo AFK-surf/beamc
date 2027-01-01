@@ -1050,7 +1050,10 @@ theorem not_prop_of_resolver_handler_call {p : mach_verify.segprod.Prod} {mf : B
            exact ⟨_, _, rfl⟩)
     have hmo7_eq : mo7 = .Jmp l_chk := by
       cases mo7 <;> simp only at hjmp <;> first
-        | (rename_i lc; have : lc = l_chk := by simpa [hjmpt] using Result.ok_injective hjmp; rw [this])
+        | (rename_i lc; have : lc = l_chk := by
+             have := Result.ok_injective hjmp
+             exact of_decide_eq_true (this.trans hjmpt)
+           rw [this])
         | (cases Result.ok_injective hjmp; simp at hjmpt)
     obtain ⟨d, v, rfl⟩ := hmo6_eq
     rw [hmo7_eq] at hm7
@@ -1094,7 +1097,7 @@ theorem not_prop_of_resolver_handler_call {p : mach_verify.segprod.Prod} {mf : B
         · exact he
         · omega
       have hl''_eq : l'' = l_chk := UScalar.eq_of_val_eq hle
-      subst hl''_eq
+      rw [hl''_eq] at hlb
       have htgt_eq : tgt.val = rpos.val + 4 := huniq l_chk tgt.val (rpos.val + 4) hlb hlbl
       rw [htgt_eq] at htb hncl2
       have h5b : rpos.val + 5 < b := by
@@ -1317,7 +1320,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
             exact Option.some.inj hget.symm
           rw [hmo1_eq] at hjcc_ok
           have hlp0 : LP (P.W g).mf (P.W g).p0.label_pos := by
-            rw [hok.pb.2.labelPos]; exact hok.pb.1
+            rw [← hok.pb.2.labelPos]; exact hok.pb.1
           exact not_prop_of_resolver_handler_call hrH hjcc hlp0 F.table.below F.table.uniq hjcc_ok
         · exact absurd hT hnt
       refine .resolver ⟨atR, nhR, ?_, RetSiteOf.not_stepAt_resolver (by rw [ft]; exact F.table) S.uniq atR,
