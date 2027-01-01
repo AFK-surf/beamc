@@ -576,12 +576,12 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
                 | Err e2 =>
                   have hp6_eq : p6 = p5 :=
                     BeamcProofs.CertCheck.JccSteps.edge_err (first := opt_verify.seg.NONE) (prev := opt_verify.seg.NONE) hp6
-                  have hlast := congrArg List.getLast? hk
-                  rw [← e.2.1, hp6_eq] at hlast
-                  simp only [kinds, hp5_s, List.map_append, List.map_cons, List.map_nil, fresh,
-                    List.append_assoc, List.getLast?_append_of_ne_nil _ (List.cons_ne_nil _ _),
-                    List.getLast?_singleton] at hlast
-                  cases hlast
+                  have hl1 : (kinds c.pA).getLast? = some .End := by
+                    rw [hk, ← List.append_assoc, List.getLast?_append_of_ne_nil _ (List.cons_ne_nil _ _), List.getLast?_singleton]
+                  have hl2 : (kinds c.pA).getLast? = some .Float := by
+                    rw [← e.2.1, hp6_eq]
+                    simp [kinds, hp5_s, fresh]
+                  rw [hl1] at hl2; cases hl2
                 | Ok v2 =>
                   simp [core.result.Result.Insts.CoreOpsTry.branch] at hcf3
               | Continue val3 =>
@@ -625,10 +625,14 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
                       · rw [hr1] at h; cases h
                       · rw [hr1] at h; cases h; exact hv
                     have hcast : i3.val = val1.val := by
-                      have hb1 := val1.hBounds
-                      have := Result.ok_injective hi3
-                      rw [← this, UScalar.cast_val_eq .Usize val1]
-                      exact Nat.mod_eq_of_lt (by cases System.Platform.numBits_eq with | inl h => simp_all [UScalarTy.numBits] | inr h => simp_all [UScalarTy.numBits]; omega)
+                      have hb1 : val1.val < 2 ^ 32 := val1.hBounds
+                      have hi3_eq := Result.ok_injective hi3
+                      rw [← hi3_eq, UScalar.cast_val_eq .Usize val1]
+                      change val1.val % 2 ^ System.Platform.numBits = val1.val
+                      refine Nat.mod_eq_of_lt ?_
+                      cases System.Platform.numBits_eq with
+                      | inl h => rw [h]; exact hb1
+                      | inr h => rw [h]; exact Nat.lt_trans hb1 (by decide)
                     omega
                   have hget : c.pA.steps.val[c.pB.steps.val.length]? = some { ss1 with kind := sk } := by
                     rw [hpa, h_imb1_eq, ← h_i3_eq, List.getElem?_set_self h_i3_lt]
