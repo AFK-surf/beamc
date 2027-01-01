@@ -128,9 +128,12 @@ theorem tgtEvent_src_projs {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
     peel_bind h as _
     peel_bind h as _
     ok_inj h; obtain ⟨-, -, -, rfl, -⟩ := h; rfl
+  | End =>
+    unfold certcheck_mach.path_check.tgt_event at h
+    ok_inj h
+    exact absurd h.1.1 (by unfold opt_verify.VALID; decide)
   | Bad _ =>
     unfold certcheck_mach.path_check.tgt_event at h
-    simp only at h
     ok_inj h
     exact absurd h.1.1 (by unfold opt_verify.VALID; decide)
 
@@ -232,9 +235,9 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
           peel_bind stp as bi1 with hbi1
           ok_inj stp; subst stp; dsimp only
           split at hbr
-          · ok_inj hbr; obtain ⟨-, -, hbf⟩ := hbr; exact absurd hbf (by decide)
+          · ok_inj hbr; obtain ⟨-, -, hbf⟩ := hbr; cases hbf
           · split at hbr
-            · ok_inj hbr; obtain ⟨-, -, hbf⟩ := hbr; exact absurd hbf (by decide)
+            · ok_inj hbr; obtain ⟨-, -, hbf⟩ := hbr; cases hbf
             · rename_i hb1lt_n harm_n
               peel_bind hbr as sb with hsb
               obtain ⟨hb1lt, hsbg⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
@@ -257,6 +260,10 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
               peel_bind hout2 as i6 with hi6
               have hi6v : i6.val = ss0.val - step.val := by
                 have := congrArg UScalar.val (Result.ok_injective hi6).symm; simp [lift] at this; omega
+              have hsub' : ∃ w, ss' - step = ok w ∧ w.val = ss'.val - step.val := by
+                have hspec := UScalar.sub_spec (x := ss') (y := step) (by change step.val ≤ ss'.val; omega)
+                obtain ⟨w, hw, hwv⟩ := hspec
+                exact ⟨w, hw, by omega⟩
               by_cases hlt0 : i6 < n
               · rw [ite_eq_left hlt0] at hout2
                 peel_bind hout2 as kv with hkv
@@ -269,24 +276,22 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                 have ⟨hlt', hne'⟩ := hbound bi step b sb arm fr n hb_get hsb_get harm_get hfr hn
                   (by rw [← hb1v]) (by change step.val ≤ ss0.val; exact hstep_le)
                   (by have : i6.val < n.val := hlt0; omega)
+                obtain ⟨w', hw', hw'v⟩ := hsub'
+                have hlt_u : Std.Usize.ofNatCore (ss'.val - step.val) (by scalar_tac) < n := by
+                  show ss'.val - step.val < n.val; omega
+                have hne_u : Std.U32.ofNatCore (ss'.val - step.val) (by omega) ≠ fr := fun he =>
+                  hne' (by have := congrArg UScalar.val he; simp at this; omega)
                 refine ⟨Std.Usize.ofNatCore (ss'.val - step.val) (by scalar_tac), hpre _ ?_, by simp; omega⟩
                 unfold certcheck_mach.path_check.src_row_at_loop
                 rw [loop.eq_1]
                 unfold certcheck_mach.path_check.src_row_at_loop.body
                 have hge' : ss' ≥ step := by change step.val ≤ ss'.val; omega
-                have hsub' : (ss' - step) = ok (Std.U32.ofNatCore (ss'.val - step.val) (by omega)) := by
-                  have := UScalar.sub_equiv ss' step
-                  cases hs' : ss' - step with
-                  | ok w => rw [hs'] at this; simp at this; congr 1; exact UScalar.eq_of_val_eq (by simp [this])
-                  | fail _ => rw [hs'] at this; simp at this; omega
-                  | div => rw [hs'] at this; simp at this
-                have hlt_u : (Std.Usize.ofNatCore (ss'.val - step.val) (by scalar_tac)) < n := by
-                  show ss'.val - step.val < n.val; omega
-                have hne_u : Std.U32.ofNatCore (ss'.val - step.val) (by omega) ≠ fr := fun he =>
-                  hne' (by have := congrArg UScalar.val he; simp at this; omega)
+                have hw'_eq : w' = Std.U32.ofNatCore (ss'.val - step.val) (by omega) :=
+                  UScalar.eq_of_val_eq (by simp [hw'v])
+                subst hw'_eq
                 simp only [hbilt, ↓reduceIte, core.option.Option.is_none, Bool.false_eq_true,
                   hb, hb1, bind_ok, hb1lt_n, harm_n, hsb, harm, hfr, hn,
-                  hge', hsub', lift, hlt_u, hn32, hstep2, hstep3, hbi1]
+                  hge', hw', lift, hlt_u, hn32, hstep2, hstep3, hbi1]
                 rw [show decide (Std.U32.ofNatCore (ss'.val - step.val) (by omega) = fr) = false by
                   simp [hne_u]]
                 simp only [bind_ok]
@@ -297,39 +302,35 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                 have ho2 : out2 = none := (Result.ok_injective hout2).symm
                 subst ho2
                 refine ⟨rfl, fun _ => ⟨?_, ?_⟩, fun _ h => by cases h⟩
-                · have hge : n.val ≤ ss0.val - step.val := Nat.not_lt.mp hlt0
+                · have hge : n.val ≤ ss0.val - step.val := by
+                    have := Nat.not_lt.mp hlt0; change n.val ≤ i6.val at this; omega
                   have hst2 := Result.ok_injective hstep2
                   have hn32v : n32.val = n.val := by
                     have := congrArg UScalar.val (Result.ok_injective hn32).symm; simp [lift] at this; omega
+                  have hst2_le : step2.val ≤ step.val + n.val := by
+                    rw [← hst2]; simp [core.num.U32.saturating_add, hn32v]; omega
                   split at hstep3
-                  · have := Result.ok_injective hstep3; subst this
-                    have : step2.val ≤ step.val + n.val := by
-                      rw [← hst2]; simp [core.num.U32.saturating_add, hn32v]; omega
-                    omega
+                  · have := Result.ok_injective hstep3; subst this; omega
                   · rename_i hfrnone
-                    have hfr_eq : fr = ssa_sym.sym.NONE := by simpa [bne] using hfrnone
                     have := Result.ok_injective hstep3
-                    rw [← this]; simp [core.num.U32.saturating_add]
-                    have : step2.val ≤ step.val + n.val := by
-                      rw [← hst2]; simp [core.num.U32.saturating_add, hn32v]; omega
-                    omega
+                    rw [← this]; simp [core.num.U32.saturating_add]; omega
                 · intro q hq
                   apply hpre
                   unfold certcheck_mach.path_check.src_row_at_loop
                   rw [loop.eq_1]
                   unfold certcheck_mach.path_check.src_row_at_loop.body
                   have hge' : ss' ≥ step := by change step.val ≤ ss'.val; omega
-                  have hsub' : (ss' - step) = ok (Std.U32.ofNatCore (ss'.val - step.val) (by omega)) := by
-                    have := UScalar.sub_equiv ss' step
-                    cases hs' : ss' - step with
-                    | ok w => rw [hs'] at this; simp at this; congr 1; exact UScalar.eq_of_val_eq (by simp [this])
-                    | fail _ => rw [hs'] at this; simp at this; omega
-                    | div => rw [hs'] at this; simp at this
+                  obtain ⟨w', hw', hw'v⟩ := hsub'
+                  have hw'_eq : w' = Std.U32.ofNatCore (ss'.val - step.val) (by omega) :=
+                    UScalar.eq_of_val_eq (by simp [hw'v])
+                  subst hw'_eq
                   have hlt_f' : ¬ (Std.Usize.ofNatCore (ss'.val - step.val) (by scalar_tac)) < n := by
-                    intro h; have : ss'.val - step.val < n.val := h; exact absurd (by omega) hlt0
+                    intro h; have h1 : ss'.val - step.val < n.val := h
+                    have h2 : n.val ≤ i6.val := Nat.not_lt.mp hlt0
+                    omega
                   simp only [hbilt, ↓reduceIte, core.option.Option.is_none, Bool.false_eq_true,
                     hb, hb1, bind_ok, hb1lt_n, harm_n, hsb, harm, hfr, hn,
-                    hge', hsub', lift, hlt_f', hn32, hstep2, hstep3, hbi1]
+                    hge', hw', lift, hlt_f', hn32, hstep2, hstep3, hbi1]
                   exact hq
       · simp at stp
     · rintro ⟨step, out, bd, bi⟩ r ⟨hbd, hnone, hsome⟩ stp
