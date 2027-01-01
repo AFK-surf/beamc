@@ -2849,14 +2849,15 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       have h := BeamcProofs.RouteB.Checker.SrcFrame.node_exc_next hexc nova bd
         (hleaf j _ r (List.getElem?_eq_getElem hjd) (by rw [List.getElem?_eq_getElem hj, ej]))
       obtain ⟨vals, arf, res0, _, hvals, l1, hfin, hb1⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
-      obtain ⟨st1, hfin, cs, rfl⟩ := hfin
+      obtain ⟨arB, st1, hfin, pB2, oB2, cs, ts, tg, sz, hst2A⟩ := hfin
       have hb2 : ps'.bars.val[psT.bars.val.length]? =
           some { step, op, imm, args, results := res0, epoch := st.epoch } := by
         rw [hb1]
         simp
       obtain rfl : res0 = res := resNew _ hb2
       have gF := BeamcProofs.CertCheck.CutWalk.finishBarrier_grow gcG.2 hfin
-      have no1 : arf.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gF no2
+      have noB : arB.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows ⟨pB2, oB2⟩ no2
+      have no1 : arf.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gF noB
       have pre1 : arf.nodes.val <+: a.nodes.val :=
         gF.1.trans ((p2.trans p3).trans (ext_prefix ((Fz.trans Fc).2 nova bd)))
       by_cases lt : r.val < ar.nodes.val.length
