@@ -3639,8 +3639,14 @@ theorem callExt_drain_of_bif
     simp only [TracedStep.prepend, TracedStep.next.injEq] at hnext
     obtain ⟨rfl, rfl⟩ := hnext
     have ⟨hiD, hpid, hworld⟩ := invokeExport_drain_of_bif
+      (s := (s.charge runtime 1).2) (pending := pending) (w' := w')
       (fun s1 m f xs out proc tr hm hp hw hmb hexp hcb =>
-        hbif s1 m f xs out proc tr hm hp hw hmb hexp hcb) hi
+        hbif s1 m f xs out proc tr
+          (hm.trans (by simp [FullMachine.State.charge]))
+          (hp.trans (by simp [FullMachine.State.charge]))
+          (hw.trans (by simp [FullMachine.State.charge]))
+          (hmb.trans (by simp [FullMachine.State.charge]))
+          hexp hcb) hi
     refine ⟨?_, hpid, hworld⟩
     simpa only [drainState, TracedStep.prepend] using
       congrArg (TracedStep.prepend (s.charge runtime 1).1) hiD
