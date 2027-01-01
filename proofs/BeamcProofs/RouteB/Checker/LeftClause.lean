@@ -137,8 +137,7 @@ theorem left_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     (hrg : ∀ f, f < P.nfun → (R.T.st k'.1).func = f → (R.T.st k'.1).m.pc = 0 → (R.T.st k'.1).outcome = .running →
       CutBoot.EntryRegions (P.X f) (R.T.st k'.1) ((R.T.st k'.1).m.regs P.arch.spReg) (R.T.st k'.1).proc.ctxAddr)
     (heap : MachEv.Separated P.arch mabi (R.T.st k'.1) ∧ MachEv.OffSeparated mabi P.prog (R.T.st k'.1) ∧
-      MachEv.OffInMem P.prog (R.T.st k'.1))
-    (nha : k.2 < R.E k.1 → ¬ HandlerClobArr P R.T.st k.1) :
+      MachEv.OffInMem P.prog (R.T.st k'.1)) :
     LeftGoal P mabi R (StackR P mabi R row) σs k ev k' := by
   have F := fn g hg
   have rt := one g hg
@@ -158,7 +157,7 @@ theorem left_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
       · exact h2 n (h.symm.trans hf)
       · exact h3 n (h.symm.trans hf)
     have he : k.2 = R.E k.1 := StepArm.macro_at fn hRB hC hE abs (EmptyMoved.hnd_of hP (τ := EmptyWire.trajOf R)) hg CL stubB sf trav hop hI ep H.path H.here H.call
-      (fun _ h => nop h nofun nofun nofun) (fun _ _ h => nop h nofun nofun nofun) (fun h => EmptySel.lead_notTail h tl) nha
+      (fun _ h => nop h nofun nofun nofun) (fun _ _ h => nop h nofun nofun nofun) (fun h => EmptySel.lead_notTail h tl)
     obtain ⟨safe, leaves, hcsr⟩ := BeamcProofs.CertCheck.LeftVals.left_xret_vals R0 gcG H.path.2.1 H.tgt H.hpc
       H.hs H.iter H.body (H.left la) H.facts H.run lk lf S.heap S.ret (by rw [e1]; exact al8)
       (by rw [e1]; exact fun a h1 h2 => sep.2.2.2.2.2 a h1 (h2.trans sep.1)) (T.inv ci H.hs) en no
@@ -235,7 +234,7 @@ theorem left_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
   have nop : ∀ {o : beamc_core.mach.MachOp}, cl.op = o → o ≠ .Ret → False := fun h hn => hn (h.symm.trans hret)
   have he : k.2 = R.E k.1 := StepArm.macro_at fn hRB hC hE abs (EmptyMoved.hnd_of hP (τ := EmptyWire.trajOf R)) hg CL stubB sf trav hop hI ep H.path H.here H.call
     (fun _ h => nop h nofun) (fun _ _ h => nop h nofun)
-    (fun h => by rcases h with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> exact nop h nofun) nha
+    (fun h => by rcases h with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> exact nop h nofun)
   obtain ⟨d, ab⟩ := absorb_here H.pos H.call
     (fun h => by rcases h with ⟨_, _, -, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> exact nop h nofun) fun _ _ h => nop h nofun
   obtain ⟨safe, leaves, hcsr⟩ := BeamcProofs.CertCheck.LeftVals.left_ret_vals R0 gcG H.path.2.1 H.tgt H.hpc H.hs

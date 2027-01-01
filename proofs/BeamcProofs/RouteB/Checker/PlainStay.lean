@@ -291,10 +291,7 @@ theorem kept_next {σa : State World} (run : k.2 = R.E k.1 → BranchRun P R.T.s
       KeepsCallers P mabi (R.T.st m) (R.T.st (m + 1)))
     (ncl : ∀ ci (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) y,
       TgtPc (P.X g) (P.W g) pin ci (R.T.st k.1) y → (P.W g).C ci y.2.2.1.step.val = some cl →
-        ¬ HandlerClobStep (P.W g) cl y.2.2.1.step.val)
-    (nha : k.2 < R.E k.1 → ¬ HandlerClobArr P R.T.st k.1)
-    (nclE : k.2 < R.E k.1 → ∀ pi ci ar0 w0 tr, RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 tr → ∀ n ch cl,
-      tr[i]? = some (n, ch) → (P.W g).C ci n = some cl → ¬ HandlerClobStep (P.W g) cl n) :
+        ¬ HandlerClobStep (P.W g) cl y.2.2.1.step.val) :
     Kept P mabi σa (R.T.st k.1) ev (R.T.st k'.1) := by
   by_cases he : k.2 = R.E k.1
   swap
@@ -396,7 +393,7 @@ theorem stay_next {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun 
           obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ := hI pi ci ar0 w0 tr hr.1 hr.2.1 hr.2.2.1 (by have := hr.2.2.2.1; omega)
             (fun j hj => (hr.2.2.2.2 j (by omega)).trans (push_same j hj)) y psT lits hT fa vu (BeamcProofs.RouteB.Checker.Walk.iter_running hi)
           exact h) hc))
-    (fun he => (mac he).1) ahead np keep ncl nha nclE
+    (fun he => (mac he).1) ahead np keep ncl
   have hfg : (R.T.st k.1).func = g := by
     obtain ⟨pi, ci, ar0, w0, tr, hr⟩ := runAt_of (fn g hg) hp hx hl
     obtain ⟨y, ch, htp, -⟩ := EmptySel.at_inv hI (pi := pi) (ci := ci) (ar0 := ar0) (w0 := w0) (tr := tr)

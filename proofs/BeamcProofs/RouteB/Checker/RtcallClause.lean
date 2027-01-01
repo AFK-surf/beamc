@@ -518,10 +518,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
       SlotOpens (P.X g) c (P.cm g k0) (push π i (p.choice i)) i (R.T.st k'.1))
     (ncl : ∀ ci (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) y,
       TgtPc (P.X g) (P.W g) pin ci (R.T.st k.1) y → (P.W g).C ci y.2.2.1.step.val = some cl →
-        ¬ HandlerClobStep (P.W g) cl y.2.2.1.step.val)
-    (nha : k.2 < R.E k.1 → ¬ HandlerClobArr P R.T.st k.1)
-    (nclE : k.2 < R.E k.1 → ∀ pi ci ar0 w0 tr, BeamcProofs.CertCheck.CutChecked.RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 tr → ∀ n ch cl,
-      tr[i]? = some (n, ch) → (P.W g).C ci n = some cl → ¬ HandlerClobStep (P.W g) cl n) :
+        ¬ HandlerClobStep (P.W g) cl y.2.2.1.step.val) :
     (∃ σs' evs, (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧ (semW P mabi R).SrcPlus σs evs σs' ∧
       (wholeChecked P mabi R Stack).Contract (wc (.resume g c (chOf p (i + 1)))) σs' k') ∨
     RaiseTo P mabi R Stack σs k ev k' ∨
@@ -542,7 +539,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
   obtain ⟨nl, nj, nc⟩ := A.plain
   have he : k.2 = R.E k.1 :=
     StepArm.macro_at fn hRB hC hE abs (EmptyMoved.hnd_of hW (τ := EmptyWire.trajOf R)) hg (CL g hg) stubB (fun ci h => CS.fwd ci.val h) trav hop hI ep
-      ip hn A.call nl nj nc nha
+      ip hn A.call nl nj nc
   obtain ⟨-, -, -, e4, e5, e6⟩ := Sh g hg
   have hfg : (R.T.st k.1).func = g := A.pos.1.trans e6
   -- where a call that landed in the frame leaves the walk
@@ -550,7 +547,8 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
       ¬ R.U k'.1) ∧ EmptyPos (P.X g) (P.W g) R.Cut c (push π i (p.choice i)) (i + 1) k' := fun land =>
     (EmptyWire.plain_next fn hRB hC hU hE h0 hz hW thunk abs (EmptyMoved.hnd_of hW (τ := EmptyWire.trajOf R)) hg T (CL g hg) no
       (fun ci h => CS.fwd ci.val h) stubB trav ep hI pre hop hp hx
-      (fun _ => onArm_barrier F hp hx hsrc fun ci hs => (T.inv ci hs).cap) ncl nha nclE fun _ =>
+      (fun _ => onArm_barrier F hp hx hsrc fun ci hs => (T.inv ci hs).cap) ncl
+      (fun h => absurd he (Nat.ne_of_lt h)) (fun h => absurd he (Nat.ne_of_lt h)) fun _ =>
       ⟨br he, land.stub, land.func, land.frames, land.prop, land.window, fun ci cl d y h ok _ fl => by
         obtain ⟨k, e⟩ := k
         obtain ⟨k', e'⟩ := k'

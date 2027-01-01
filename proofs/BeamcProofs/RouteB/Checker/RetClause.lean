@@ -234,8 +234,7 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
     (xr : (R.T.st k.1).func = g → ∀ cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms, CallOk (P.W g).p0 cl →
       TailRes (P.W g) cl → ∀ {f n : U32}, cl.op = .CallFunc f n → (R.T.st k.1).m.pc = cl.pos.val + 4 →
         (R.T.st k.1).m.regs cl.pB.ri.cret.val = P.prog.xret)
-    (vsafe : RetSafe P R) (one : (P.X g).f.ret_types.val = [.Term])
-    (nha : k.2 < R.E k.1 → ¬ HandlerClobArr P R.T.st k.1) :
+    (vsafe : RetSafe P R) (one : (P.X g).f.ret_types.val = [.Term]) :
     RetGoal P mabi R (StackR P mabi R row) σs k ev k' := by
   have F := fn g hg
   obtain ⟨T, segs, sf⟩ := prog g hg
@@ -265,7 +264,7 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
     have nop : ∀ {o : beamc_core.mach.MachOp}, cl.op = o → o ≠ .CallFunc f n → False :=
       fun h hn => hn (h.symm.trans hf)
     have he : k.2 = R.E k.1 := StepArm.macro_at fn hRB hC hE abs hnd hg CL stubB sf trav hop hI ep H.path H.here H.call
-      (fun _ h => nop h nofun) (fun _ _ h => nop h nofun) (fun h => EmptySel.lead_notTail h tl) nha
+      (fun _ h => nop h nofun) (fun _ _ h => nop h nofun) (fun h => EmptySel.lead_notTail h tl)
     obtain ⟨e1, e2, -, -, -, e6⟩ := Sh g hg
     have hfn : (R.T.st k.1).func = g := H.pos.1.trans e6
     have rc := hs.1.2.2.2.1
@@ -296,7 +295,7 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
   have nop : ∀ {o : beamc_core.mach.MachOp}, cl.op = o → o ≠ .Ret → False := fun h hn => hn (h.symm.trans hret)
   have he : k.2 = R.E k.1 := StepArm.macro_at fn hRB hC hE abs hnd hg CL stubB sf trav hop hI ep H.path H.here H.call
     (fun _ h => nop h nofun) (fun _ _ h => nop h nofun)
-    (fun h => by rcases h with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> exact nop h nofun) nha
+    (fun h => by rcases h with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> exact nop h nofun)
   obtain ⟨d, ab⟩ := absorb_here H.pos H.call
     (fun h => by rcases h with ⟨_, _, -, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> exact nop h nofun) fun _ _ h => nop h nofun
   obtain ⟨e1, e2, -, -, -, e6⟩ := Sh g hg

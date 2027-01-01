@@ -270,8 +270,7 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     (hrg : ∀ f, f < P.nfun → (R.T.st k'.1).func = f → (R.T.st k'.1).m.pc = 0 → (R.T.st k'.1).outcome = .running →
       EntryRegions (P.X f) (R.T.st k'.1) ((R.T.st k'.1).m.regs P.arch.spReg) (R.T.st k'.1).proc.ctxAddr)
     (heap : MachEv.Separated P.arch mabi (R.T.st k'.1) ∧ MachEv.OffSeparated mabi P.prog (R.T.st k'.1) ∧
-      MachEv.OffInMem P.prog (R.T.st k'.1))
-    (nha : k.2 < R.E k.1 → ¬ HandlerClobArr P R.T.st k.1) :
+      MachEv.OffInMem P.prog (R.T.st k'.1)) :
     ∃ h σs' evs, h < P.nfun ∧ (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧
       (semW P mabi R).SrcPlus σs evs σs' ∧
       (wholeChecked P mabi R (StackR P mabi R row)).Contract (wc (.cut h (P.entry h))) σs' k' := by
@@ -292,7 +291,7 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
   have he : k.2 = R.E k.1 := StepArm.macro_at fn hRB hC hE abs hnd hg CL stubB
     (fun ci h => CS.fwd ci.val h) trav hop hI ep H.path hn H.call
     (fun _ h => nop h nofun) (fun _ _ h => nop h nofun)
-    (fun h => by rcases h with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> exact nop h nofun) nha
+    (fun h => by rcases h with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> exact nop h nofun)
   obtain ⟨d, ab⟩ := absorb_direct hpos H.call hf H.direct
   have at_ : AtDirect P g (R.T.st k.1) cl.pos.val f n := ⟨ci, _, cl, d, H.call, rfl, hf, H.direct, ab⟩
   obtain ⟨e1, e2, -, e4, e5, e6⟩ := Sh g hg

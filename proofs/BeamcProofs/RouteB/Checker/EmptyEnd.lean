@@ -412,10 +412,15 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
   · -- an empty step: the machine is at the cut
     cases hk1
     obtain ⟨hcc, -, ht, -, -⟩ := hp
-    obtain ⟨c1, hc1, h⟩ := empty_call fn hRB hC hE abs hnd hg CL stubB sf trav he hcc ht hstep hpc fun c1 h1 h0 => by
-      rw [hc] at h1
-      cases h1
-      exact epk.1 (.inl h0)
+    obtain ⟨c1, hc1, h⟩ := empty_call fn hRB hC hE abs hnd hg CL stubB sf trav he hcc ht hstep hpc
+      (fun c1 h1 h0 => by
+        rw [hc] at h1
+        cases h1
+        exact epk.1 (.inl h0))
+      (fun c1 h1 he0 hnc => by
+        rw [hc] at h1
+        cases h1
+        exact (epk.2 he0 hnc).1)
     rw [hc] at hc1
     cases hc1
     rcases h with ⟨lc, hf1, -⟩ | ⟨-, h, at'⟩ | hh | hCl
@@ -431,7 +436,7 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
         · exact ⟨l, _, .inl ⟨h1, h2.symm⟩, rfl⟩
         · exact ⟨l', _, .inr (.inr ⟨cond, l, h1, h2, h3⟩), rfl⟩
       · exact absurd hh (nha he)
-    · exact absurd hh (nha he)
+    · exact absurd hh.1 (nha he)
     · obtain ⟨hd, -, -, b, -, hb, hkb, -⟩ := hCl
       obtain ⟨-, b', hb', same⟩ := BeamcProofs.RouteB.Checker.EmptyInner.pushed_step I (fun _ _ hr => by rw [hd] at hr; cases hr) ha hc
       rw [hb] at hb'
