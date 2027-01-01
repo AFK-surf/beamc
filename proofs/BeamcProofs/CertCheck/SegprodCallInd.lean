@@ -311,55 +311,24 @@ theorem jcc_kr {T : Prop} {pos0 : Usize} {p p' : mach_verify.segprod.Prod} {mf :
           refine (link_kr hp4).trans ?_
           obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
           split at h
-          · obtain ⟨⟨mf2, hj⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-            simp only [uncurry_apply_pair] at h
-            split at h
-            · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          · obtain ⟨⟨_, p5⟩, hp5, h⟩ := (bind_eq_ok _ _ _).mp h
+            simp only [uncurry_eq] at h
+            refine (push_edge_kr hp5).trans ?_
+            obtain ⟨cf1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            cases cf1 with
+            | Continue val1 =>
               obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-              obtain ⟨⟨_, p5⟩, hp5, h⟩ := (bind_eq_ok _ _ _).mp h
-              refine (push_step_kr hp5).trans ?_
-              obtain ⟨cf1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-              cases cf1 with
-              | Continue val1 =>
-                obtain ⟨⟨_, p6⟩, hp6, h⟩ := (bind_eq_ok _ _ _).mp h
-                refine (push_edge_kr hp6).trans ?_
-                obtain ⟨cf2, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                split at h
-                · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                  obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                  obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                  have ep := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
-                  subst ep; exact ⟨rfl, .inl rfl⟩
-                · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                  have ep := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
-                  subst ep; exact Kr.refl _
-              | Break _ =>
-                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                have ep := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
-                subst ep; exact Kr.refl _
-            · obtain ⟨⟨_, p5⟩, hp5, h⟩ := (bind_eq_ok _ _ _).mp h
-              simp only [uncurry_eq] at h
-              refine (push_edge_kr hp5).trans ?_
-              obtain ⟨cf1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-              cases cf1 with
-              | Continue val1 =>
-                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                have ep := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
-                subst ep; exact ⟨rfl, .inl rfl⟩
-              | Break _ =>
-                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                have ep := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
-                subst ep; exact Kr.refl _
+              obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              have ep := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
+              subst ep; exact ⟨rfl, .inl rfl⟩
+            | Break _ =>
+              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              have ep := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
+              subst ep; exact Kr.refl _
           · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
             obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
             obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -1190,10 +1159,13 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
         exact congrArg (fun b => ok (_, b)) (Prod.mk.inj (Result.ok_injective hcall)).2
     obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨mo3, hmo3, h⟩ := (bind_eq_ok _ _ _).mp h
-    simp only [hi5, hmo3, bind_ok]
+    obtain ⟨l_chk, hl_chk, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨i6, hi6, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨mo4, hmo4, h⟩ := (bind_eq_ok _ _ _).mp h
+    simp only [hi5, hmo3, hl_chk, hi6, hmo4, bind_ok]
     obtain ⟨⟨p3, cmp1_ok⟩, hcmp1, h⟩ := (bind_eq_ok _ _ _).mp h
     have hp3 : p3 = ⟨ri', lp', co', fr', st', en', re', rp', lc', eb'⟩ := by
-      cases mo3 with
+      cases mo4 with
       | CmpRI a imm =>
         dsimp only at hcmp1
         obtain ⟨b1, _, hcmp1⟩ := (bind_eq_ok _ _ _).mp hcmp1
@@ -1203,7 +1175,7 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
     subst hp3
     refine (bind_eq_ok _ _ _).mpr
       ⟨(⟨ri', lp', co', fr', st, en, re, rp, lc, eb⟩, cmp1_ok), ?_, ?_⟩
-    · cases mo3 with
+    · cases mo4 with
       | CmpRI a imm =>
         dsimp only at hcmp1 ⊢
         obtain ⟨b1, hb1, hcmp1⟩ := (bind_eq_ok _ _ _).mp hcmp1
@@ -1211,11 +1183,136 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
       | _ =>
         dsimp only at hcmp1 ⊢
         rw [(Prod.mk.inj (Result.ok_injective hcmp1)).2]
-    obtain ⟨mo4, hmo4, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨mo5, hmo5, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨h2, hh2, h⟩ := (bind_eq_ok _ _ _).mp h
-    simp only [hmo4, hh2, bind_ok]
-    have hr : Rest ⟨ri', lp', co', fr', st, en, re, rp, lc, eb⟩
-        ⟨ri', lp', co', fr', st', en', re', rp', lc', eb'⟩ := ⟨rfl, rfl, rfl, rfl⟩
+    simp only [hmo5, hh2, bind_ok]
+    obtain ⟨⟨p4, tramp_ok⟩, htramp, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hp4_tr :
+        ∃ (p4' : mach_verify.segprod.Prod),
+          (if h1 != opt_verify.seg.NONE then
+            if l_chk != opt_verify.seg.NONE then
+              do
+              let i7 ← lift (UScalar.cast .Usize h1)
+              let i8 := alloc.vec.Vec.len lp'
+              let (r, b) ←
+                if i7 < i8 then
+                  do
+                  let i9 ← lift (UScalar.cast .Usize h1)
+                  let «at» ←
+                    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.Usize) lp' i9
+                  if «at» != mach_verify.segprod.NOPOS then
+                    let i10 ← «at» + 2#usize
+                    let i11 := alloc.vec.Vec.len mf.ops
+                    if i10 < i11 then
+                      let i12 ← «at» + 1#usize
+                      let mo6 ←
+                        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beamc_core.mach.MachOp) mf.ops i12
+                      let (r1, mov_ok) ←
+                        match mo6 with
+                        | beamc_core.mach.MachOp.MovRI dst imm =>
+                          do
+                          let i13 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) ri'.rets 0#usize
+                          let b1 ← if dst = i13 then ok (imm = abi.TERM_THE_NON_VALUE) else ok false
+                          ok (ri', b1)
+                        | _ => ok (ri', false)
+                      let mo7 ←
+                        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beamc_core.mach.MachOp) mf.ops i10
+                      let tramp_ok1 ←
+                        match mo7 with
+                        | beamc_core.mach.MachOp.Jmp label => ok (label = l_chk)
+                        | _ => ok false
+                      let b1 ← if mov_ok = true then ok tramp_ok1 else ok false
+                      ok (r1, b1)
+                    else ok (ri', false)
+                  else ok (ri', false)
+                else ok (ri', false)
+              ok ({ ri := ri', label_pos := lp', is_cut := co', frame := fr', steps := st, entry := en,
+                    resolved := re, resolver_pos := rp, last_callind := lc, entry_back := eb }, b)
+            else ok (⟨ri', lp', co', fr', st, en, re, rp, lc, eb⟩, false)
+          else ok (⟨ri', lp', co', fr', st, en, re, rp, lc, eb⟩, false)) = ok (p4', tramp_ok) ∧
+          Rest p4' p4 := by
+      split at htramp
+      · split at htramp
+        · obtain ⟨i7, hi7, htramp⟩ := (bind_eq_ok _ _ _).mp htramp
+          obtain ⟨⟨r, b⟩, hrb, htramp⟩ := (bind_eq_ok _ _ _).mp htramp
+          have hpe := Result.ok_injective htramp
+          have hp4e : p4 = { ⟨ri', lp', co', fr', st', en', re', rp', lc', eb'⟩ with ri := r } :=
+            (Prod.mk.inj hpe).1.symm
+          have hbt : tramp_ok = b := (Prod.mk.inj hpe).2.symm
+          have hri_eq : r = ri' := by
+            split at hrb
+            · obtain ⟨i9, -, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
+              obtain ⟨at0, -, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
+              split at hrb
+              · obtain ⟨i10, -, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
+                split at hrb
+                · obtain ⟨i12, -, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
+                  obtain ⟨mo6, -, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
+                  obtain ⟨⟨r1, _⟩, hr1, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
+                  obtain ⟨mo7, -, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
+                  obtain ⟨_, -, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
+                  obtain ⟨_, -, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
+                  have hre := (Prod.mk.inj (Result.ok_injective hrb)).1.symm
+                  have hr1e : r1 = ri' := by
+                    cases mo6 with
+                    | MovRI dst imm =>
+                      dsimp only at hr1
+                      obtain ⟨_, -, hr1⟩ := (bind_eq_ok _ _ _).mp hr1
+                      obtain ⟨_, -, hr1⟩ := (bind_eq_ok _ _ _).mp hr1
+                      exact (Prod.mk.inj (Result.ok_injective hr1)).1.symm
+                    | _ => exact (Prod.mk.inj (Result.ok_injective hr1)).1.symm
+                  exact hre.trans hr1e
+                · exact (Prod.mk.inj (Result.ok_injective hrb)).1.symm
+              · exact (Prod.mk.inj (Result.ok_injective hrb)).1.symm
+            · exact (Prod.mk.inj (Result.ok_injective hrb)).1.symm
+          have hp4' : p4 = ⟨ri', lp', co', fr', st', en', re', rp', lc', eb'⟩ := by rw [hp4e, hri_eq]
+          refine ⟨⟨ri', lp', co', fr', st, en, re, rp, lc, eb⟩, ?_, by rw [hp4']; exact ⟨rfl, rfl, rfl, rfl⟩⟩
+          rw [hi7, bind_ok]
+          have hrb_eq :
+              (if i7 < alloc.vec.Vec.len lp' then
+                do
+                let i9 ← lift (UScalar.cast .Usize h1)
+                let «at» ←
+                  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.Usize) lp' i9
+                if «at» != mach_verify.segprod.NOPOS then
+                  let i10 ← «at» + 2#usize
+                  let i11 := alloc.vec.Vec.len mf.ops
+                  if i10 < i11 then
+                    let i12 ← «at» + 1#usize
+                    let mo6 ←
+                      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beamc_core.mach.MachOp) mf.ops i12
+                    let (r1, mov_ok) ←
+                      match mo6 with
+                      | beamc_core.mach.MachOp.MovRI dst imm =>
+                        do
+                        let i13 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) ri'.rets 0#usize
+                        let b1 ← if dst = i13 then ok (imm = abi.TERM_THE_NON_VALUE) else ok false
+                        ok (ri', b1)
+                      | _ => ok (ri', false)
+                    let mo7 ←
+                      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beamc_core.mach.MachOp) mf.ops i10
+                    let tramp_ok1 ←
+                      match mo7 with
+                      | beamc_core.mach.MachOp.Jmp label => ok (label = l_chk)
+                      | _ => ok false
+                    let b1 ← if mov_ok = true then ok tramp_ok1 else ok false
+                    ok (r1, b1)
+                  else ok (ri', false)
+                else ok (ri', false)
+              else ok (ri', false)) = ok (r, b) := by
+            convert hrb using 1
+          rw [hrb_eq, bind_ok, hbt]
+        · have he := Result.ok_injective htramp
+          refine ⟨⟨ri', lp', co', fr', st, en, re, rp, lc, eb⟩,
+            by rw [(Prod.mk.inj he).2],
+            by rw [← (Prod.mk.inj he).1]; exact ⟨rfl, rfl, rfl, rfl⟩⟩
+      · have he := Result.ok_injective htramp
+        refine ⟨⟨ri', lp', co', fr', st, en, re, rp, lc, eb⟩,
+          by rw [(Prod.mk.inj he).2],
+          by rw [← (Prod.mk.inj he).1]; exact ⟨rfl, rfl, rfl, rfl⟩⟩
+    obtain ⟨p4', htramp', hr⟩ := hp4_tr
+    refine (bind_eq_ok _ _ _).mpr ⟨(p4', tramp_ok), ?_, ?_⟩
+    · convert htramp' using 1
     rw [stub_at_congr hr, propBlock_congr hr] at h
     simp only [mach_verify.segprod.cut_of] at h ⊢
     exact h
