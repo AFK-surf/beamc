@@ -832,8 +832,7 @@ theorem atSyncChain_compact_fwd
       | prim p => cases p with | mk op _ _ _ => cases op <;> exact hc
       | control c => cases c <;> exact hc
       | ext e => cases e <;> exact hc
-  | check hblk her _ ih =>
-    rename_i blk pc
+  | @check pc blk hblk her hnext ih =>
     cases hr : retained m pc with
     | false =>
       have hpos : Opt.FullPassSound.Compaction.position (retained m) (pc + 1) =
@@ -928,12 +927,16 @@ theorem atSyncChain_compact_bwd
                 cases her'
                 cases op <;> simp [Opt.FullPassSound.rewriteBlock] at heq
                 obtain ⟨_, hargs, hrepl, hfail⟩ := heq
-                cases hargs; cases hrepl; cases hfail
+                have hargs' : args = [] := by simpa [List.map_eq_nil_iff] using hargs.symm
+                have hrepl' : repl = [] := hrepl.symm
+                have hfail' : fail = none := by simpa [Option.map_eq_none_iff] using hfail.symm
+                cases hargs'; cases hrepl'; cases hfail'
                 exact .check hblk (.heap _) (ih (pc + 1) (by omega) hnext)
             | control c =>
               cases her'
-              cases c <;> simp [Opt.FullPassSound.rewriteBlock] at heq
-              exact .check hblk (.reductions _) (ih (pc + 1) (by omega) hnext)
+              cases c <;> first
+                | exact .check hblk (.reductions _) (ih (pc + 1) (by omega) hnext)
+                | (change FullSsa.Block.control _ = FullSsa.Block.control _ at heq; cases heq)
             | ext e =>
               cases her' <;> cases e <;> simp [Opt.FullPassSound.rewriteBlock] at heq
   exact go ((program.blocks m).size - pc) pc (Nat.le_refl _) h
