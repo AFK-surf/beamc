@@ -553,18 +553,12 @@ theorem resolver_tramp_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
            have hbt : b2 = true := by
              cases b2 with
              | true => rfl
-             | false => exfalso; exact Bool.false_ne_true (hpr.2.symm.trans hmovt)
-           have hdt : d = p.ri.cret := by
-             have : d' = p.ri.cret := by
-               cases hb : (d == p.ri.cret) with
-               | true => exact of_decide_eq_true (by simpa [beq_iff_eq] using hb)
-               | false =>
-                 simp [hb] at hd'
-             exact this
-           have hce : imm_nv = BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE := by
+             | false => exfalso; exact Bool.false_ne_true (hmovt.symm.trans hpr.2)
+           have hd_eq : d' = p.ri.cret := by simpa using Result.ok_injective hd'
+           have hboth : d = d' ∧ imm_nv = BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE := by
              rw [hbt] at hb2
              exact of_decide_eq_true (by simpa [beq_iff_eq] using hb2)
-           exact ⟨imm_nv, by rw [hdt], hce⟩)
+           exact ⟨imm_nv, by rw [hboth.1, hd_eq], hboth.2⟩)
     have hmo7_eq : mo7 = .Jmp l_chk := by
       cases mo7 <;> simp only at hjmp <;> first
         | (rename_i lc; have : lc = l_chk := by
@@ -692,10 +686,6 @@ theorem handler_state (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : N
     rw [hP.cret, z]; simp
   obtain ⟨q3, hq3_lbl, e3⟩ := local_step_jccTaken (by rw [f2]; exact hops) ho2 hcond2 (τ.step (i + 2) (hin.le (by omega)))
   have hq3_eq : q3 = lp_rerr.val := by
-    have hok := BeamcProofs.CertCheck.SegprodTrace.labelPosOK_of_lp hlp hbelow l_rerr
-    have hne : mach_verify.segprod.labelAt (P.W (τ.st i).func).p0.label_pos l_rerr ≠ none := by
-      unfold mach_verify.segprod.labelAt
-      simp [hlp_rerr, hlbl_rerr]
     obtain ⟨l', hl', heq⟩ := hlp.2 l_rerr.val lp_rerr hlp_rerr hlbl_rerr
     rcases heq with heq | hlast
     · exact (huniq l_rerr q3 lp_rerr.val hq3_lbl (by rwa [UScalar.eq_of_val_eq heq] at hl')).symm
