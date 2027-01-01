@@ -1023,7 +1023,7 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                       hopenM, hnpM, hpw, hrl, hflen, hidx, hline⟩
                 · -- `at1 ≠ NONE32`: no `NONE`-tagged projection can be pushed
                   have hfilt_eq : o3.val.filter (fun p => p.at == NONE32) = o.val.filter (fun p => p.at == NONE32) := by
-                    cases ins1 <;> dsimp only at hmatch <;> first
+                    cases ins1 <;> first
                       | (ok_inj hmatch; rw [← hmatch.1])
                       | (peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
                          peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
@@ -1657,7 +1657,7 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                   split at hmatch
                   · rename_i ho1
                     have hat_ne : at1 ≠ step := fun h => hact ⟨ho1, h⟩
-                    cases ins1 <;> dsimp only at hmatch <;> first
+                    cases ins1 <;> first
                       | (ok_inj hmatch; rw [← hmatch.1])
                       | (peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
                          peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
@@ -1777,40 +1777,38 @@ theorem src_projs_step_empty_of_exc
         intro px0 al0 at0 op0 oh0 pi0 v4 v5 v6 v7 v8 al1 at1 op1 oh1 i0 hpeq hc0 ho0 hlo
         unfold certcheck_mach.path_check.src_projs_loop1_loop0 at hlo
         exact BeamcProofs.Opt.Escape.loop_success _
-          (fun z =>
-            z.1.pairs = px.pairs ∧
-            (z.2.2.2.2.2.1 = false → z.2.2.2.1 = true → z.2.2.1 ≠ step) ∧
-            (z.2.2.2.2.2.1 = true → z.2.2.1 = step → ss.val = ss0.val))
-          (fun z =>
-            z.1.pairs = px.pairs ∧
-            (z.2.2.2.2.2.1 = false → z.2.2.2.1 = true → z.2.2.1 ≠ step) ∧
-            (z.2.2.2.2.2.1 = true → z.2.2.1 = step → ss.val = ss0.val))
-          (fun ⟨pxa, ala, ata, opa, ss_, oha, pia⟩ z' ⟨hpa, hca, hoa⟩ st => by
+          (fun y =>
+            (y.2.2.2.1 = false → y.2.2.1 = true → y.2.1 ≠ step) ∧
+            (y.2.2.2.1 = true → y.2.1 = step → ss.val = ss0.val))
+          (fun r =>
+            r.1 = px.pairs ∧
+            (r.2.2.2.2.2.2.2.2.2 = false → r.2.2.2.2.2.2.2.2.1 = true → r.2.2.2.2.2.2.2.1 ≠ step) ∧
+            (r.2.2.2.2.2.2.2.2.2 = true → r.2.2.2.2.2.2.2.1 = step → ss.val = ss0.val))
+          (fun ⟨a0, at', op', oh', j⟩ _ ⟨hca, hoa⟩ st => by
             unfold certcheck_mach.path_check.src_projs_loop1_loop0.body at st; dsimp only at st
             split at st
-            · obtain ⟨pr, hpr, st⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp st
-              obtain ⟨hpi, hget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hpr
-              have hmem : pr ∈ px.pairs.val := by rw [← hpa, hget]; exact List.getElem_mem hpi
-              obtain ⟨⟨_, _, _⟩, hif, st⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp st
-              obtain ⟨_, _, st⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp st
-              ok_inj st; subst st
-              split at hif
+            · peel_bind st as ⟨p1, p2⟩ with hp
+              obtain ⟨hpi, hget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hp
+              have hmem : (p1, p2) ∈ px.pairs.val := by rw [← hpeq, hget]; exact List.getElem_mem hpi
+              peel_bind st as ⟨al', at'', op'', oh''⟩ with hb
+              peel_bind st as _; ok_inj st; subst st
+              split at hb
               · rename_i heqss
-                ok_inj hif; obtain ⟨rfl, rfl, rfl, rfl⟩ := hif
-                refine ⟨hpa, (fun h => by cases h), fun _ hpr1 => ?_⟩
-                have h2 := (huniq pr hmem).mp hpr1
+                replace hb := Result.ok_injective hb; simp only [Prod.mk.injEq] at hb
+                obtain ⟨rfl, rfl, rfl, rfl⟩ := hb
+                refine ⟨(fun h => by cases h), fun _ hpr1 => ?_⟩
+                have h2 := (huniq (p1, p2) hmem).mp hpr1
                 exact (congrArg UScalar.val heqss).symm.trans (congrArg UScalar.val h2)
-              · ok_inj hif; obtain ⟨rfl, rfl, rfl, rfl⟩ := hif
-                exact ⟨hpa, hca, hoa⟩
+              · replace hb := Result.ok_injective hb; simp only [Prod.mk.injEq] at hb
+                obtain ⟨rfl, rfl, rfl, rfl⟩ := hb
+                exact ⟨hca, hoa⟩
             · simp at st)
-          (fun ⟨pxa, ala, ata, opa, ss_, oha, pia⟩ z' ⟨hpa, hca, hoa⟩ st => by
+          (fun ⟨a0, at', op', oh', j⟩ _ hinv st => by
             unfold certcheck_mach.path_check.src_projs_loop1_loop0.body at st; dsimp only at st
             split at st
-            · obtain ⟨_, _, st⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp st
-              obtain ⟨_, _, st⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp st
-              obtain ⟨_, _, st⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp st; simp at st
-            · ok_inj st; subst st; exact ⟨hpa, hca, hoa⟩)
-          _ _ ⟨hpeq, fun _ => hc0, ho0⟩ hlo
+            · peel_bind st as ⟨_, _⟩; peel_bind st as ⟨_, _, _, _⟩; peel_bind st as _; simp at st
+            · ok_inj st; subst st; exact ⟨hpeq, hinv⟩)
+          _ _ ⟨fun _ => hc0, ho0⟩ hlo
       obtain ⟨hpx1, hcl1, hoh1⟩ := hpl_inv hpxeq hcl (fun h => by cases h) hpl
       obtain ⟨row, hrow, step'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step'
       obtain ⟨⟨f2, o2, al2, op2, cb1⟩, hbr, step'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step'
@@ -1851,8 +1849,7 @@ theorem src_projs_step_empty_of_exc
           rcases hexc with rfl | ⟨sb0, ins0, e0, hsb0, hins0, hsome0⟩
           · replace hoh := Result.ok_injective hoh; simp only [Prod.mk.injEq] at hoh
             rw [← hoh.2] at hb2; cases hb2
-          · dsimp only at hoh
-            obtain ⟨sb1, hsb1, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
+          · obtain ⟨sb1, hsb1, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
             obtain ⟨ins1, hins1, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
             obtain ⟨o1, ho1, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
             obtain ⟨b4, hb4, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
@@ -1887,7 +1884,7 @@ theorem src_projs_step_empty_of_exc
               split at hmatch
               · rename_i ho1
                 have hat_ne : at1 ≠ step := hcl1' ho1
-                cases ins1 <;> dsimp only at hmatch <;> first
+                cases ins1 <;> first
                   | (ok_inj hmatch; rw [← hmatch.1]; exact hno)
                   | (peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
                      peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
