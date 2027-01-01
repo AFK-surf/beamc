@@ -128,7 +128,7 @@ theorem tgtPc_start {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {c : Nat}
   have z := I.at_zero h0
   have rest := (I.lp _ _ h0).2
   refine ⟨hf, hs, c0, d, code, I, by rw [hy]; exact h0, .inl ⟨by rw [hpc]; exact ha, fun _ => by rw [hy, z],
-    .inr ⟨h0, ?_, fun ⟨-, -, hj, -⟩ => by omega⟩⟩, ?_, ?_, ei, .inl un⟩
+    .inr ⟨h0, ?_, by rintro ⟨-, -, hj, -⟩; omega⟩⟩, ?_, ?_, ei, .inl un⟩
   · rintro ⟨-, ⟨cond, l, hop⟩, e, he, hk⟩
     rw [hy] at he
     obtain ⟨-, _, ks, _, _, hl, -, hj, -⟩ :=
