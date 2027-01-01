@@ -207,6 +207,7 @@ theorem bar_lits_kept {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : ce
     peel_bind h as v13
     peel_bind h
     peel_bind h
+    peel_bind h
     peel_bind h as b1 with hb1
     obtain rfl := Result.ok_injective (hb1.symm.trans hcol)
     change (ite _ _ _) = _ at h
@@ -1475,8 +1476,7 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
     ∃ fz mv, CPrem (Zn := Zn) (hv := heapView X.arch X.prog σt) (Pend ps') R R' Zn' (heapView X.arch X.prog σt') ma
       (excVn psT ps' npin vn) npin fz ps'.lits ar X.segs.val[ci.val] st psT cur step ar2 st2 cur2
       (CutEnvV X eC pin ma Zn npin y psT) (CutEnvV X eC' pin ma Zn' (barPin ps' npin fz st2 R' mv)
-        (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps') mv ∧
-      NodeFacts ar2 st2 (excVn psT ps' npin vn) := by
+        (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps') mv := by
   have hr := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   have g2 : Grow (ar, st) (ar2, st2) := tgt_event_grow (barGrows gcG) hte
   have fa : Facts ar := BeamcProofs.CertCheck.Walk.facts_back' (a := (ar, st)) (b := (ar2, st2)) g2 fa2
@@ -1834,112 +1834,7 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
           exact .inl (fzNew_of _ _ _ _ _ _ x w hx)
       · simp only [fz, dite_eq_right hmg] at hx
         exact .inl (fzNew_of _ _ _ _ _ _ x w hx),
-    colS, fun st1 hfin hc => ⟨?_, ?_, ?_⟩⟩,
-    by
-      obtain ⟨st1_0, hf_0, cs0, hcs0⟩ := bp.2.2.2.1
-      obtain ⟨stp0, ws0, c0, arA0, stA0, stN0, v0, st30, run0⟩ :=
-        BeamcProofs.CertCheck.FinishBarrierRun.finish_barrier_spec1 hf_0
-          (fun _ _ _ _ _ _ h => BeamcProofs.CertCheck.BarrierSorted.barrierGc_sorted R h coh.1.1)
-      have es0 : stp0 = stp := Option.some.inj (run0.1.symm.trans hstp)
-      rcases BeamcProofs.CertCheck.BarResPin.barrierGc_cases R run0.2.1 with ⟨_, _, arB0', stB0', out0⟩ | ⟨-, harA0, hstA0⟩
-      · obtain ⟨vv0, T0, G0, Z0, Mv0, Pa0, C0, hstA0, ⟨-, hrec0⟩, ch0, hep0, -, hcar0, g120, -, hregOK0, hG0, -, hZ0, -⟩ := out0
-        obtain ⟨-, -, ⟨Tnk0, -, hTnk0, hne0⟩, -, wi0, ⟨v10, -, est20⟩, -⟩ := run0
-        have hTnkEq0 : Tnk0 = stA0.terms := hTnk0 op' imm' args' ro (es0 ▸ hk) hcol'
-        obtain ⟨ie0, ve0, -, -, estN0⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hne0
-        obtain ⟨fg0, est30, -⟩ := wi0
-        have gA20 : BeamcProofs.CertCheck.AddSound.Grows arA0 ar2 := ⟨fg0.1.trans hpreB2, fun ho => hovB2 (fg0.2.1 ho)⟩
-        have noA0 : arA0.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gA20 fa2.2.2.1
-        have hst2_tags : stB.tags = G0 := by rw [hcs0, est20, est30, estN0, hstA0]
-        have hst2_sizes : stB.sizes = Z0 := by rw [hcs0, est20, est30, estN0, hstA0]
-        have hMvB0 : ∀ m ∈ stB0'.moved.val, m.1.val ≤ stB0'.epoch.val := by
-          rw [(TagsWalk.step_facts ch0.1).2.1, ch0.1.2.2.2.2.1,
-            (TagsWalk.step_facts ss.1).2.1, ss.1.2.2.2.2.1]
-          exact (BeamcProofs.CertCheck.MovedRec.tgtAt_upTo R ht hr).1
-        have nfB0 : NodeFacts arB0' stB0' (excVn psT ps' npin vn) :=
-          nfE.keep (.of_eq (TagsWalk.step_facts ch0.1).1) (pre1.trans ch0.1.1.1)
-        have moved_fresh0 : ∀ {ep' w t}, ep'.val = stB0'.epoch.val + 1 → (ep', w, t) ∈ Mv0.val →
-            arB0'.nodes.val.length ≤ t.val ∧ t.val < ar2.nodes.val.length ∧
-            ∃ kf, ar2.nodes.val[t.val]? = some (.Fresh kf) := by
-          intro ep' w t hep' hm
-          obtain ⟨-, nw, hMvEq, hnw⟩ := hrec0
-          have hmnw : (ep', w, t) ∈ nw := by
-            rw [hMvEq] at hm
-            rcases List.mem_append.mp hm with h0 | h1
-            · have hle := hMvB0 _ h0; dsimp only at hle; omega
-            · exact h1
-          rcases hnw _ hmnw with ⟨_, hne, j, hj1, hj2, he1, he2, -⟩ | ⟨-, -, -, -, hge0, u, -, -, hcmem⟩
-          · rcases (hregOK0 j hj1 hj2).2 with ⟨heq, -⟩ | hf
-            · rw [he1, he2] at heq; exact absurd heq.symm hne
-            · obtain ⟨hge, kf, hkf⟩ := hf noA0
-              rw [he2] at hge hkf
-              exact ⟨hge, lt_of_lt_of_le (List.getElem?_eq_some_iff.mp hkf).1 gA20.1.length_le,
-                kf, BeamcProofs.CertCheck.AddSound.prefix_getElem? gA20.1 hkf⟩
-          · have hge := hge0 noA0; dsimp only at hge
-            have noB0 : arB0'.overflow = false :=
-              BeamcProofs.CertCheck.LiveWalk.ovf_of_grows ⟨g120.1, g120.2.1⟩ noA0
-            rcases hcar0 rfl (u.1, 8#u8, t) hcmem with
-              ⟨-, -, -, -, -, -, w, hw, -⟩ | ⟨-, -, ⟨r, -, -, hn⟩, -⟩ | ⟨-, -, -, -, -, -, -, hvs⟩ | ⟨-, -, -, -, hfr⟩
-            · have := (List.getElem?_eq_some_iff.mp hw).1
-              simp only [wArena, List.length_map] at this; omega
-            · have := (List.getElem?_eq_some_iff.mp (hn noB0)).1
-              simp only [wArena, List.length_map] at this; omega
-            · rcases hvs noB0 with ⟨hv, -⟩ | ⟨hsv, -⟩
-              · cases hw : (wArena arB0')[t.val]? with
-                | none => simp [hw] at hv
-                | some w =>
-                  have := (List.getElem?_eq_some_iff.mp hw).1
-                  simp only [wArena, List.length_map] at this; omega
-              · obtain ⟨w, hw, -⟩ := hsv _ .refl
-                have := (List.getElem?_eq_some_iff.mp hw).1
-                simp only [wArena, List.length_map] at this; omega
-            · obtain ⟨-, hltA, kf, hkf⟩ := hfr noA0
-              exact ⟨hge, lt_of_lt_of_le hltA gA20.1.length_le,
-                kf, BeamcProofs.CertCheck.AddSound.prefix_getElem? gA20.1 hkf⟩
-        refine ⟨fun e he => ?_, fun e he => ?_, fun e he => ?_, fun t vt hv hvn => ⟨?_, ?_⟩⟩
-        · rw [hst2_tags] at he
-          rcases hG0 e he with ⟨h1, -⟩ | ⟨ep', w, _, hep', hm, -, -⟩
-          · exact Nat.lt_of_lt_of_le (nfB0.tagsIn e h1) (g120.1.trans gA20.1).length_le
-          · exact (moved_fresh0 hep' hm).2.1
-        · rw [hst2_sizes] at he
-          rcases hZ0 e he with ⟨h1, -⟩ | ⟨ep', w, _, hep', hm, -, -⟩
-          · exact Nat.lt_of_lt_of_le (nfB0.sizesIn e h1) (g120.1.trans gA20.1).length_le
-          · exact (moved_fresh0 hep' hm).2.1
-        · rw [hst2_sizes] at he
-          rcases hZ0 e he with ⟨h1, -⟩ | ⟨ep', w, tag, hep', hm, ⟨kn, hkt, hmem⟩, -⟩
-          · exact nfB0.sizesPos e h1
-          · have hkm := BeamcProofs.CertCheck.FinishBarrier.known_terms_mem_full hkt (w, tag, e.2) hmem
-            rcases BeamcProofs.CertCheck.HeapZoneOf.size_of_entry hkm.2.2.2 with h0 | ⟨es, hes, -, hes2⟩
-            · rw [h0]
-            · dsimp only at hes2; rw [← hes2]
-              exact nfB0.sizesPos es (by rw [ch0.1.2.2.2.2.2.2.2.2.2.1]; simpa [BeamcProofs.Ssa.deref_val] using hes)
-        · rintro e he rfl
-          rw [hst2_tags] at he
-          rcases hG0 e he with ⟨h1, -⟩ | ⟨ep', w, _, hep', hm, -, -⟩
-          · have hlt : e.1.val < (wArena arB0').length := by simpa [wArena] using nfB0.tagsIn e h1
-            have hv1 : ((wArena arB0')[e.1.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true := by
-              rwa [BeamcProofs.CertCheck.AddSound.prefix_getElem? (BeamcProofs.CertCheck.Coh.wArena_prefix (g120.1.trans gA20.1))
-                (List.getElem?_eq_getElem hlt), ← List.getElem?_eq_getElem hlt] at hv
-            exact (nfB0.val e.1 vt hv1 hvn).1 e h1 rfl
-          · obtain ⟨-, -, kf, hkf⟩ := moved_fresh0 hep' hm
-            have hwf := BeamcProofs.CertCheck.Rebuild.w_plain hkf (by simp [decodeLeaf])
-            rw [hwf] at hv; simp [BeamcProofs.SsaSym.W.isValueNode, ofExtracted] at hv
-        · rintro e he rfl
-          rw [hst2_sizes] at he
-          rcases hZ0 e he with ⟨h1, -⟩ | ⟨ep', w, _, hep', hm, -, -⟩
-          · have hlt : e.1.val < (wArena arB0').length := by simpa [wArena] using nfB0.sizesIn e h1
-            have hv1 : ((wArena arB0')[e.1.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true := by
-              rwa [BeamcProofs.CertCheck.AddSound.prefix_getElem? (BeamcProofs.CertCheck.Coh.wArena_prefix (g120.1.trans gA20.1))
-                (List.getElem?_eq_getElem hlt), ← List.getElem?_eq_getElem hlt] at hv
-            exact (nfB0.val e.1 vt hv1 hvn).2 e h1 rfl
-          · obtain ⟨-, -, kf, hkf⟩ := moved_fresh0 hep' hm
-            have hwf := BeamcProofs.CertCheck.Rebuild.w_plain hkf (by simp [decodeLeaf])
-            rw [hwf] at hv; simp [BeamcProofs.SsaSym.W.isValueNode, ofExtracted] at hv
-      · obtain ⟨-, -, ⟨Tnk0, -, hTnk0, hne0⟩, -, wi0, ⟨v10, -, est20⟩, -⟩ := run0
-        obtain ⟨ie0, ve0, -, -, estN0⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hne0
-        obtain ⟨fg0, est30, -⟩ := wi0
-        have heqT : stB.tags = st.tags := by rw [hcs0, est20, est30, estN0, hstA0]
-        have heqZ : stB.sizes = st.sizes := by rw [hcs0, est20, est30, estN0, hstA0]
-        exact nfE.keep ⟨fun e he => heqT ▸ he, fun e he => heqZ ▸ he⟩ pre2⟩
+    colS, fun st1 hfin hc => ⟨?_, ?_, ?_⟩⟩
   · -- the collection
     intro stp' ws cc arA stA stN v st3 run op1 imm1 args1 roots1 sv hk1 hsv hgb
     obtain ⟨cs, hcs⟩ := hc
@@ -3966,7 +3861,7 @@ theorem barTgt_places (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVe
   rw [pwE] at vo
   obtain ⟨Zn', M⟩ := mach Zn npin hz
   rw [hRR] at retW cxE
-  obtain ⟨fz, mv, h, hnf⟩ := barPrem_walk (npin := npin) gcG hA ct hlt ht hpc hsg hi hte fa2 uq2 sia2 hstp hk hcol' noBsm pre chk s8 off sees memOpen
+  obtain ⟨fz, mv, h⟩ := barPrem_walk_ty (npin := npin) gcG hA ct hlt ht hpc hsg hi hte fa2 uq2 sia2 hstp hk hcol' noBsm pre chk s8 off sees memOpen
     (BeamcProofs.CertCheck.SlotRun.seen_mem X W ci σt'
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true))
     hRR hH onlyR cxE (fun p hp => by
@@ -4048,7 +3943,7 @@ theorem barTgt_places_mapGet (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat �
   rw [pwE] at vo
   obtain ⟨Zn', M⟩ := mach Zn npin hz
   rw [hRR] at retW cxE
-  obtain ⟨fz, mv, h, hnf⟩ := barPrem_walk (npin := npin) gcG hA ct hlt ht hpc hsg hi hte fa2 uq2 sia2 hstp hk hcol' noBsm pre chk s8 off sees memOpen
+  obtain ⟨fz, mv, h⟩ := barPrem_walk_ty (npin := npin) gcG hA ct hlt ht hpc hsg hi hte fa2 uq2 sia2 hstp hk hcol' noBsm pre chk s8 off sees memOpen
     (BeamcProofs.CertCheck.SlotRun.seen_mem X W ci σt'
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true))
     hRR hH onlyR cxE (fun p hp => by
@@ -4126,7 +4021,7 @@ theorem barTgt_places_mapGet_empty (gcG : GcGrows) {X : CutCtx World} {eC eC' : 
   rw [pwE] at vo
   obtain ⟨Zn', M⟩ := mach Zn npin hz
   rw [hRR] at retW cxE
-  obtain ⟨fz, mv, h, hnf⟩ := barPrem_walk (npin := npin) gcG hA ct hlt ht hpc hsg hi hte fa2 uq2 sia2 hstp hk hcol' noBsm pre chk s8 off sees memOpen
+  obtain ⟨fz, mv, h⟩ := barPrem_walk_ty (npin := npin) gcG hA ct hlt ht hpc hsg hi hte fa2 uq2 sia2 hstp hk hcol' noBsm pre chk s8 off sees memOpen
     (BeamcProofs.CertCheck.SlotRun.seen_mem X W ci σt'
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true))
     hRR hH onlyR cxE (fun p hp => by
@@ -4189,7 +4084,7 @@ theorem barTgt_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec 
     intro w hw hne
     obtain ⟨r, hr, hloc⟩ := onlyR w hw hne
     exact ⟨.reg r.val, ⟨r, hr, rfl⟩, ⟨r, hloc, rfl⟩⟩
-  obtain ⟨fz, mv, h, hnf⟩ := barPrem_walk gcG hA ct hlt ht hpc hsg hi hte fa2 uq2 sia2 hstp hk hcol' noBsm pre chk s8 off sees memOpen
+  obtain ⟨fz, mv, h⟩ := barPrem_walk_ty gcG hA ct hlt ht hpc hsg hi hte fa2 uq2 sia2 hstp hk hcol' noBsm pre chk s8 off sees memOpen
     (BeamcProofs.CertCheck.SlotRun.seen_mem X W ci σt'
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true))
     hRR hH onlyP (fun p hp => by obtain ⟨r, -, rfl⟩ := hp; rfl)
