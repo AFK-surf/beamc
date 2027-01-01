@@ -235,6 +235,37 @@ theorem typed_reachable_sync
         (stateHeld_drainState_iff x pending w').mpr ih.2⟩
   exact go.2
 
+/-- Every `ReachableSync` state is reached by a finite `RelSeg (addSyncEdge ... step)`. -/
+theorem relSeg_of_reachableSync
+    {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {step : Opt.FullPassSound.StepFn (State World)} {entry s : State World}
+    (hr : ReachableSync runtime commutes drainPrefix step entry s) :
+    ∃ n tr, RelSeg (addSyncEdge runtime commutes drainPrefix step) entry n tr s := by
+  induction hr with
+  | refl => exact ⟨0, [], .nil _⟩
+  | @step x y tr _ hstep ih =>
+    obtain ⟨n, t0, seg⟩ := ih
+    exact ⟨n + 1, t0 ++ tr, seg.append (by
+      simpa using RelSeg.cons (edge := addSyncEdge runtime commutes drainPrefix step)
+        (Or.inl hstep) (.nil _))⟩
+  | @drain x pending w' _ hsync ih =>
+    obtain ⟨n, t0, seg⟩ := ih
+    exact ⟨n + 1, t0 ++ [], seg.append (by
+      simpa using RelSeg.cons (edge := addSyncEdge runtime commutes drainPrefix step)
+        (Or.inr ⟨rfl, pending, w', hsync, rfl⟩) (.nil _))⟩
+
+/-- `SyncStep`-aware analogue of `LiftCleanEntry.resumed_not_stuck`. -/
+theorem resumed_not_stuck_sync
+    {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {step : Opt.FullPassSound.StepFn (State World)} {entry s : State World}
+    (safe : SafeFromCut (addSyncEdge runtime commutes drainPrefix (resumeStep step)) step entry)
+    (hr : ReachableSync runtime commutes drainPrefix (resumeStep step) entry s) :
+    step s ≠ .stuck := by
+  obtain ⟨n, tr, seg⟩ := relSeg_of_reachableSync hr
+  exact safe n tr s seg
+
 end BeamcProofs.Top.LiftSyncCaught
 
 /-!
