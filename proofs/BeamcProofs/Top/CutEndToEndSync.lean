@@ -701,9 +701,9 @@ theorem not_isSyncOrCheck_of_pureChainOp
   rcases hs with hcall | ⟨blk', hblk', her⟩
   · unfold isSyncCallSite at hcall
     rw [hblk] at hcall
-    cases hop : pb.op <;>
-      simp only [hop, Sim.SsaToMach.LowerRtSplitWide.StepExt.PureChainOp] at hpure hcall <;>
-      first | exact hcall | exact hpure
+    cases pb with
+    | mk op a b c =>
+      cases op <;> simp [Sim.SsaToMach.LowerRtSplitWide.StepExt.PureChainOp] at hpure hcall
   · rw [hblk] at hblk'
     cases Option.some.inj hblk'
     cases her with
