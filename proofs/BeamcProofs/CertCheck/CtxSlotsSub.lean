@@ -795,8 +795,10 @@ theorem tgtEvent_ctx_sub (R : Reads) {s : opt_verify.seg.Segment}
     ∀ b ∈ st2.ctx_slots.val, b ∈ st2.terms.val := by
   cases ev with
   | Barrier step op imm args =>
-    obtain ⟨vals, ar1, res, terms, st1, -, -, -, hf, cs, rfl, hcm⟩ :=
+    obtain ⟨vals, ar1, arB, res, terms, st1, cs, psMid, psAsp, -, -, -, hf, -, hasp, -, hcm⟩ :=
       BeamcProofs.CertCheck.TgtBarrier.tgtEvent_barrier_ctx_mem h
+    obtain ⟨-, -, ⟨_, _, _, hst2A⟩, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
+    have hterms_sub := (BeamcProofs.CertCheck.ApplySrcProjs.apply_src_projs_tts_sub hasp).1
     have hsub1 := finishBarrier_ctx_sub R hf
       (fun _ _ _ _ _ _ hg => BeamcProofs.CertCheck.BarrierSorted.barrierGc_sorted R hg srt) hsub
     obtain ⟨stp, ws, c, arA, stA, st2', vt, st3, run⟩ :=
@@ -809,6 +811,8 @@ theorem tgtEvent_ctx_sub (R : Reads) {s : opt_verify.seg.Segment}
       rw [est', wi.2.1]; dsimp only
       rcases hne with ⟨_, _, -, -, he⟩; rw [hvt, he]; simp [BeamcProofs.Ssa.deref_val]
     intro b hb
+    rw [hst2A] at hb
+    apply hterms_sub b
     rcases hcm b hb with hb1 | hbt
     · exact hsub1 b hb1
     · show b ∈ st1.terms.val
