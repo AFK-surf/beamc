@@ -36,11 +36,11 @@ theorem srcStart_of {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.
     ∃ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 := by
   obtain ⟨a, w, h, -⟩ := hA
   obtain ⟨hpc, hpx, hseg, hk, ar4, w1, st, stM, env, rd, lits, bf, ar3, br, ar5, w2, st3, ps, cur,
-    tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, trs, al, bar_cont, hsr, hal, hsm, hbc, hl2, -, -, -, hbf, hpr, htr, hmem, -⟩ :=
+    tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, trs, al, bar_cont, smf_allow, hsr, hal, hsm, hbc, hsmf, hl2, -, -, -, hbf, hpr, htr, hmem, -⟩ :=
     path_valid_start h
   obtain ⟨st0, h0⟩ := mstate_new
   exact ⟨ar5, _, w2, hpc, hpx, hseg, w1, ar3, st, stM, env, rd, lits, ar4, br, bf, trs, ar5, st3, ps, cur,
-    tend, mem, ar5, st3, ssa_sym.sym.NONE, st3, ssa_sym.sym.NONE, st0, st3, 0#i64, al, bar_cont, hsr, hal, hpr, htr, hsm, hbc, hbf,
+    tend, mem, ar5, st3, ssa_sym.sym.NONE, st3, ssa_sym.sym.NONE, st0, st3, 0#i64, al, bar_cont, smf_allow, hsr, hal, hpr, htr, hsm, hbc, hsmf, hbf,
     hl2, hmem, by rw [if_pos hheap], h0, by rw [if_pos hheap], by rw [if_pos rfl], rfl, rfl⟩
 
 theorem xmaxW_heap (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.Arch) (prog : BeamcProofs.Sim.MachEv.Prog) (tbl : BeamcProofs.Sim.MachEv.AbiTable World) :

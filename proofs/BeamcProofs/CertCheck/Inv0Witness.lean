@@ -264,9 +264,9 @@ theorem tgtAt0 {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_s
     ∃ y psT lits, TgtAt X pi ci ar0 w0 0 y psT lits ∧ y.2.2.2.2 = true := by
   obtain ⟨a, w, h, -⟩ := hA
   obtain ⟨hpc, hpx, hseg, hk, ar4, w1, st, stM, env, rd, lits, bf, ar3, br, ar5, w2, st3, ps, cur,
-    tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, trs, al, bar_cont, hsr, hal, hsm, hbc, -, -, -, -, hbf, hpr, htr, -⟩ :=
+    tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, trs, al, bar_cont, smf_allow, hsr, hal, hsm, hbc, hsmf, -, -, -, -, hbf, hpr, htr, -⟩ :=
     path_valid_start h
-  exact ⟨_, _, lits, ⟨hpc, hpx, hseg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, al, bar_cont, hsr, hal, hpr, htr, hsm, hbf, hbc, .refl⟩,
+  exact ⟨_, _, lits, ⟨hpc, hpx, hseg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, al, bar_cont, smf_allow, hsr, hal, hpr, htr, hsm, hbf, hbc, hsmf, .refl⟩,
     rfl⟩
 
 /-- An arm trace is never empty. -/

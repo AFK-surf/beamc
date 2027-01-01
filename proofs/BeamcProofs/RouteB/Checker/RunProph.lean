@@ -185,9 +185,9 @@ theorem tgtAt_back {X : CutCtx World} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_s
     {z : WState} {ps' : certcheck_mach.path_check.P} {l : certcheck_word.Lits}
     (h : TgtAt X pi ci ar0 w0 (i + 1) z ps' l) (hz : z.2.2.2.2 = true) :
     ∃ y ps, TgtAt X pi ci ar0 w0 i y ps l ∧ y.2.2.2.2 = true ∧ ∃ s choices, Next s choices y ps z ps' := by
-  obtain ⟨hpc, hpx, hs, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont, hsr, hal, hpr, htr, hsm, hbf, hbc, hw⟩ := h
+  obtain ⟨hpc, hpx, hs, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont, smf_allow, hsr, hal, hpr, htr, hsm, hbf, hbc, hsmf, hw⟩ := h
   obtain ⟨y, ps, hw', hy, n⟩ := run_succ hw hz
-  exact ⟨y, ps, ⟨hpc, hpx, hs, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont, hsr, hal, hpr, htr, hsm, hbf, hbc, hw'⟩, hy, _, _, n⟩
+  exact ⟨y, ps, ⟨hpc, hpx, hs, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont, smf_allow, hsr, hal, hpr, htr, hsm, hbf, hbc, hsmf, hw'⟩, hy, _, _, n⟩
 
 /-- **SLOT-MONO between two indices of one walk.** -/
 theorem tgtAt_slotLe (R0 : Reads) {X : CutCtx World} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64}
