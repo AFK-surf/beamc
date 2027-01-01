@@ -3723,4 +3723,112 @@ theorem apply_drain_of_bif
     | blocked _ _ => rw [hr] at hnext; simp [TracedStep.prepend] at hnext
     | stuck => rw [hr] at hnext; simp [TracedStep.prepend] at hnext
 
+/-- `FullMachine.callFun` commutes identically with `drainState` whenever resolved `.builtin` calls
+commute with draining `pending` into the process mailbox. -/
+theorem callFun_drain_of_bif
+    {runtime : Runtime World} {exports : FullMachine.Exports} {funs : FullMachine.FunEntries}
+    {s s' : FullMachine.State World} {funVal : FullVal}
+    {args : List FullVal} {mode : FullMachine.CallMode} {ev : Trace}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hbif : ∀ (s1 : FullMachine.State World) (m f : Nat) (xs : List FullVal)
+      (out : Spec.BifOutcome) (proc : Process World) (tr : Trace),
+      s1.currentModule = s.currentModule →
+      s1.process.pid = s.process.pid →
+      s1.process.world = s.process.world →
+      s1.process.mailbox = s.process.mailbox →
+      exports m f xs.length = .builtin →
+      runtime.callBif s1.process s1.currentModule m f xs = (out, proc, tr) →
+      runtime.callBif (drainState s1 pending w').process s1.currentModule m f xs =
+        (out, { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending }, tr) ∧
+      proc.pid = s1.process.pid ∧ proc.world = s1.process.world)
+    (hnext : FullMachine.callFun runtime exports funs s funVal args mode = .next ev s') :
+    FullMachine.callFun runtime exports funs (drainState s pending w')
+      funVal args mode = .next ev (drainState s' pending w') ∧
+    s'.process.pid = s.process.pid ∧
+    s'.process.world = s.process.world := by
+  have hcd1 : ((drainState s pending w').charge runtime 1).1 = (s.charge runtime 1).1 := rfl
+  have hcd2 : ((drainState s pending w').charge runtime 1).2 =
+      drainState (s.charge runtime 1).2 pending w' := by
+    simp [FullMachine.State.charge, drainState, drainProc]
+  have hra : ∀ (exc : Exception) (evs : Trace),
+      TracedStep.prepend (s.charge runtime 1).1
+        (TracedStep.prepend evs ((s.charge runtime 1).2.raise exc)) = .next ev s' →
+      TracedStep.prepend (s.charge runtime 1).1
+        (TracedStep.prepend evs ((drainState (s.charge runtime 1).2 pending w').raise exc)) =
+          .next ev (drainState s' pending w') ∧
+      s'.process.pid = s.process.pid ∧ s'.process.world = s.process.world := by
+    intro exc evs hr
+    cases hu : (s.charge runtime 1).2.raise exc with
+    | next rev rs =>
+      rw [hu] at hr
+      simp only [TracedStep.prepend, TracedStep.next.injEq] at hr
+      obtain ⟨rfl, rfl⟩ := hr
+      have ⟨huD, hpid, hworld⟩ := unwind_drain (pending := pending) (w' := w') hu
+      refine ⟨?_, hpid, hworld⟩
+      simpa only [FullMachine.State.raise, drainState, drainProc, TracedStep.prepend] using
+        congrArg (fun x => TracedStep.prepend (s.charge runtime 1).1 (TracedStep.prepend evs x)) huD
+    | done _ _ => rw [hu] at hr; simp [TracedStep.prepend] at hr
+    | blocked _ _ => rw [hu] at hr; simp [TracedStep.prepend] at hr
+    | stuck => rw [hu] at hr; simp [TracedStep.prepend] at hr
+  unfold FullMachine.callFun at hnext ⊢
+  dsimp only at hnext ⊢
+  rw [hcd1, hcd2]
+  cases funVal with
+  | fn target captures =>
+    dsimp only at hnext ⊢
+    cases target with
+    | local modAtom index arity =>
+      dsimp only at hnext ⊢
+      by_cases hlen : args.length ≠ arity
+      · rw [if_pos hlen] at hnext ⊢
+        exact hra _ _ hnext
+      · rw [if_neg hlen] at hnext ⊢
+        cases hf : funs modAtom index with
+        | none => simp only [hf] at hnext ⊢; exact hra _ _ hnext
+        | some entry =>
+          simp only [hf] at hnext ⊢
+          by_cases hsig : entry.signature = ⟨arity, captures.length⟩
+          · rw [if_pos hsig] at hnext ⊢
+            simp only [FullMachine.enterCall, drainState, TracedStep.prepend] at hnext ⊢
+            cases mode <;> simp only [TracedStep.next.injEq] at hnext ⊢ <;>
+              obtain ⟨rfl, rfl⟩ := hnext <;> exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+          · rw [if_neg hsig] at hnext ⊢
+            exact hra _ _ hnext
+    | exported modAtom funAtom arity =>
+      dsimp only at hnext ⊢
+      by_cases hlen : args.length = arity
+      · rw [if_pos hlen] at hnext ⊢
+        cases hi : FullMachine.invokeExport runtime exports funs (s.charge runtime 1).2
+            modAtom funAtom args mode with
+        | next iev is =>
+          rw [hi] at hnext
+          simp only [TracedStep.prepend, TracedStep.next.injEq] at hnext
+          obtain ⟨rfl, rfl⟩ := hnext
+          have ⟨hiD, hpid, hworld⟩ := invokeExport_drain_of_bif
+            (s := (s.charge runtime 1).2) (pending := pending) (w' := w')
+            (fun s1 m f xs out proc tr hm hp hw hmb hexp hcb =>
+              hbif s1 m f xs out proc tr
+                (hm.trans (by simp [FullMachine.State.charge]))
+                (hp.trans (by simp [FullMachine.State.charge]))
+                (hw.trans (by simp [FullMachine.State.charge]))
+                (hmb.trans (by simp [FullMachine.State.charge]))
+                hexp hcb) hi
+          refine ⟨?_, hpid, hworld⟩
+          simpa only [drainState, TracedStep.prepend] using
+            congrArg (fun x => TracedStep.prepend (s.charge runtime 1).1
+              (TracedStep.prepend [.evFunCall (.exported modAtom funAtom arity) args] x)) hiD
+        | done _ _ => rw [hi] at hnext; simp [TracedStep.prepend] at hnext
+        | blocked _ _ => rw [hi] at hnext; simp [TracedStep.prepend] at hnext
+        | stuck => rw [hi] at hnext; simp [TracedStep.prepend] at hnext
+      · rw [if_neg hlen] at hnext ⊢
+        exact hra _ _ hnext
+    | legacy _ =>
+      dsimp only at hnext ⊢
+      exact hra _ _ hnext
+  | _ =>
+    dsimp only at hnext ⊢
+    exact by
+      have h := hra ⟨.error, .tuple [.atom FullMachine.atomBadfun, _], .nil⟩ [] (by simpa [TracedStep.prepend] using hnext)
+      simpa [TracedStep.prepend] using h
+
 end BeamcProofs.Top.CutEndToEndSync
