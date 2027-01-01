@@ -1005,6 +1005,90 @@ def NoArithAt (X : CutCtx World) (c : Nat) (π' : Nat → Nat) (i : Nat) : Prop 
     ¬ BeamcProofs.CertCheck.BarrierRow.IsArith op ∧ op ≠ mach_verify.segprod.B_MUL ∧
       ¬ BeamcProofs.CertCheck.CutWalk.IsFunArity op imm
 
+/-- Reusable `LiftAsp` producer for `CallMove`, `ArithMove`, and `RtOutFunArity`:
+discharges `LiftAsp` via `liftAsp_of_empty_step` + `src_projs_step_empty_of_exc` on any
+raising/`left` barrier row, and via `CallReturned.liftAsp_of_barrier` + `hrow_blk_of_open`
+when the barrier opens a non-exceptional `src_projs` window. -/
+theorem liftAsp_of_barrier_row (R0 : Reads) {X : CutCtx World} (S : CallStat X)
+    {entryCsr' : Nat → BitVec 64} {pin : EntryPin}
+    {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
+    {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
+    {W : SegCalls} {σt' : BeamcProofs.Sim.MachEv.State World} {pi ci : Std.Usize}
+    {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
+    {tr : List (Nat × Nat)} (hA : Accepted X pi ci ar0 w0) (ct : PathTrace X pi ci tr)
+    {i : Nat} {y : WState} {psT ps' : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
+    (ht : TgtAt X pi ci ar0 w0 i y psT lits)
+    (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
+    (hsg : ci.val < X.segs.val.length)
+    {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st st2 : certcheck_mach.MState}
+    {cur cur2 : certcheck_mach.Cursor} {step op imm args}
+    (hi : Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y
+      (ar, st, cur, .Barrier step op imm args, false))
+    (fa2 : Facts ar2)
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
+    {npin fz mv : Nat → Option (BitVec 64)}
+    {ss0 : Std.U32} {b0 k0 : Std.Usize} {left0 : Bool}
+    (hne_fb : (X.cert.cut.paths.val[pi.val]).f_blocks.val ≠ [])
+    (hmem : (step, ss0) ∈ X.cert.paths.val[pi.val].pairs.val)
+    (hrow0 : certcheck_mach.path_check.src_row_at X.f X.cert.cut.paths.val[pi.val] ss0 = ok (some (b0, k0, left0)))
+    (hpost : left0 = false →
+      (∀ sb ins e, X.f.blocks.val[b0.val]? = some sb → sb.instrs.val[k0.val]? = some ins →
+        BeamcCore.CertCheck.ssa.verify.instr_edge ins ≠ ok (some e)) →
+      ∃ (sb0 : BeamcCore.Opt.ssa.SsaBlock) (σ0 : State World) (Es : Env),
+        X.f.blocks.val[b0.val]? = some sb0 ∧
+        EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ X.SrcNames Es ∧
+        σ0.currentModule = X.m ∧
+        σ0.frame.point.pc = BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base b0.val + (k0.val + 1) ∧
+        BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ0 ∧
+        (∀ {arB stB psMid psAsp},
+          certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) →
+          ∀ w v x, w ∈ stB.terms.val → arB.nodes.val[w.val]? = some (.Val v) →
+            excVn psT ps' npin vn w.val = some (.Term, x) →
+            σ0.frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry v) = some x)) :
+    LiftAsp X entryCsr' pin cm ma W σt' pi ci ar0 w0 psT ps' step ar2 st2 cur2 vn npin fz mv := by
+  obtain ⟨_, _, _, w1, ar3, st0, stM, env0, rd0, ar4, br0, bf0, trs0, sp0, ar4s, st2s, ps0, al0,
+    -, -, -, -, -, -, hsp_src, hasp0, hw0⟩ := ht
+  obtain ⟨-, -, -, ⟨_, hps0⟩⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp0
+  have hpsT : psT.src_projs = sp0 := (walkRun_src_projs hw0).trans hps0
+  have hstep_ne : step ≠ ssa_sym.sym.NONE := bar_step_ne_none hi
+  obtain ⟨_, _, arS0, psS0, wS0, _, _, _, _, hs0, -⟩ := src_walk_of_accepted hA
+  have hpwS : psS0.bars.val.Pairwise (fun a b => a.step.val < b.step.val) := by
+    obtain ⟨_, _, arET, stET, curET, stpET, eET, psET, runT, hlogT, -, -, -⟩ :=
+      BeamcProofs.CertCheck.CutWalk.tgt_rest R0 ht (BeamcProofs.RouteB.Checker.Walk.iter_running hi) hs0
+    obtain ⟨nET, wET⟩ := BeamcProofs.CertCheck.CutWalk.walkRun_append_mstep runT hw0
+    obtain ⟨_, _, crun⟩ := ct
+    have cr0 : CurRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
+        { step := 0#u32, choice := 0#u32 } tr := by
+      unfold CurRun; simpa [BeamcProofs.Ssa.deref_val] using crun
+    rw [show psS0.bars = psET.bars from congrArg (·.1) hlogT]
+    exact BeamcProofs.CertCheck.CutWalk.bars_pairwise_lt (S.fwd _ hsg) wET rfl cr0
+      (by simp [CutWalk.startP, hps0])
+  have huniq : ∀ pr ∈ X.cert.paths.val[pi.val].pairs.val, pr.1 = step → pr.2 = ss0 := by
+    intro pr hprm hpr1
+    obtain ⟨j1, hj1, h1⟩ := List.getElem?_of_mem hprm
+    obtain ⟨j2, hj2, h2⟩ := List.getElem?_of_mem hmem
+    rw [← hpr1] at hj1
+    exact BeamcProofs.CertCheck.CutWalk.step_pairs_uniq (step := step) hA hs0 hpc hpx hne_fb hpwS
+      j1 j2 pr.2 ss0 (by rwa [show pr = (pr.1, pr.2) from rfl] at h1) h2
+  by_cases hexc : left0 = true ∨ ∃ sb ins e, X.f.blocks.val[b0.val]? = some sb ∧
+      sb.instrs.val[k0.val]? = some ins ∧ BeamcCore.CertCheck.ssa.verify.instr_edge ins = ok (some e)
+  · exact liftAsp_of_empty_step (by
+      rw [hpsT]
+      exact BeamcProofs.CertCheck.SrcProjSound.src_projs_step_empty_of_exc
+        hsp_src hstep_ne huniq hrow0 hexc)
+  · push_neg at hexc
+    have hl0f : left0 = false := by cases left0 <;> simp_all
+    subst hl0f
+    obtain ⟨sb0, σ0, Es, hb0, envT, hlit, hnames, hmod, hpc_s, hsafe, hVal⟩ :=
+      hpost rfl (fun sb ins e hsb hins => hexc.2 sb ins e hsb hins)
+    have hb0_lt : b0.val < X.f.blocks.val.length := (List.getElem?_eq_some_iff.mp hb0).1
+    have hrows_at := (S.stat Es envT hlit hnames).rows b0.val hb0_lt
+    exact BeamcProofs.CertCheck.CutWalk.liftAsp_of_barrier
+      hsp_src hstep_ne huniq hrows_at hb0
+      (fun ss' hss' hgt hopen b k sb ins hrow _ _ =>
+        hrow_blk_of_open hrow0 hss' hgt hopen hrow)
+      hmod hpc_s hsafe fa2 hpsT hVal
+
 /-- **One path's `EventPrem` when the paired call has returned** (`back`): `srcPart_barrier_back` gives the source's
 half, whatever the valuation. `pwE`: the run's prophecy is the one read off the target's run. -/
 theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : CallStat X)
