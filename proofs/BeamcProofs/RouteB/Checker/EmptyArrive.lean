@@ -472,7 +472,7 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
           have hiff : HandlerClobAt P s ↔ hb = true := by
             unfold HandlerClobAt
             constructor
-            · rintro ⟨-, h5, q, hq, hres⟩
+            · rintro ⟨-, h5, q, hq, hca, hres⟩
               have h5' : c.pos ≥ 5#usize := by change 5 ≤ c.pos.val; omega
               rw [ite_eq_left h5'] at hhb
               obtain ⟨i1, hi1, hhb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hhb
@@ -486,16 +486,21 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
               rw [← he.2]
               rw [hf] at hres
               obtain ⟨hopM, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hres
-              have hmo_eq : mo = .CallRt .ApplyMfa _ := by
-                have := BeamcProofs.RouteB.Checker.MacroWindow.op_at (by omega : i1.val < _) hmo
-                exact (Option.some.inj (this.symm.trans hopM)).symm
               cases mo with
               | CallRt rs n =>
                 cases rs with
                 | ApplyMfa =>
                   exact Result.ok_injective ((BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_at_congr hrest4 hres).symm.trans hb0)
-                | _ => cases hmo_eq
-              | _ => cases hmo_eq
+                | _ =>
+                  obtain ⟨n0, hn0⟩ := hca
+                  rw [hf] at hn0
+                  have hm := BeamcProofs.RouteB.Checker.MacroWindow.op_at (show q + 0#usize = ok q by simp) hmo
+                  simp at hm; rw [hm] at hn0; cases hn0
+              | _ =>
+                obtain ⟨n0, hn0⟩ := hca
+                rw [hf] at hn0
+                have hm := BeamcProofs.RouteB.Checker.MacroWindow.op_at (show q + 0#usize = ok q by simp) hmo
+                simp at hm; rw [hm] at hn0; cases hn0
             · intro hbt
               subst hbt
               refine ⟨⟨cond, l, hopS⟩, ?_⟩
@@ -509,21 +514,30 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
                 have hi1_val : i1.val = s.m.pc - 5 := by
                   have hsub := UScalar.sub_equiv c.pos 5#usize
                   rw [hi1] at hsub; simp at hsub; rw [hpc]; omega
-                refine ⟨by change 5 ≤ s.m.pc; rw [hpc]; exact h5', i1, hi1_val, ?_⟩
-                rw [hf]
-                cases mo with
-                | CallRt rs n =>
-                  cases rs with
-                  | ApplyMfa =>
-                    exact BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_at_congr hrest4 hb0
+                refine ⟨by change 5 ≤ s.m.pc; rw [hpc]; exact h5', i1, hi1_val, ?_, ?_⟩
+                · rw [hf]
+                  cases mo with
+                  | CallRt rs n =>
+                    cases rs with
+                    | ApplyMfa =>
+                      have hm := BeamcProofs.RouteB.Checker.MacroWindow.op_at (show i1 + 0#usize = ok i1 by simp) hmo
+                      simp at hm; exact ⟨n, hm⟩
+                    | _ => cases Result.ok_injective hb0
                   | _ => cases Result.ok_injective hb0
-                | _ => cases Result.ok_injective hb0
+                · rw [hf]
+                  cases mo with
+                  | CallRt rs n =>
+                    cases rs with
+                    | ApplyMfa =>
+                      exact BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_at_congr hrest4 hb0
+                    | _ => cases Result.ok_injective hb0
+                  | _ => cases Result.ok_injective hb0
               · rw [ite_eq_right h5'] at hhb
                 have he := Result.ok_injective hhb; simp at he
           rw [hiff]
           cases hb with
           | true =>
-            simp only [Bool.true_eq_true, ↓reduceIte] at hjcc
+            simp +zetaDelta only [↓reduceIte] at hjcc
             obtain ⟨i1, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
             obtain ⟨v0, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
             obtain ⟨⟨r1', p5⟩, hp5, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
@@ -604,7 +618,7 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
                   | Join => rw [hsk_k] at hsk; rw [← Result.ok_injective hsk] at hkm0; cases hkm0
                   | End => rw [hsk_k] at hsk; rw [← Result.ok_injective hsk] at hkm0; cases hkm0
           | false =>
-            simp only [Bool.false_eq_true, ↓reduceIte] at hjcc
+            simp +zetaDelta only [Bool.false_eq_true, ↓reduceIte] at hjcc
             obtain ⟨⟨r2, p5⟩, hp5, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
             have hlen5 : p5.steps.val.length = p4.steps.val.length + 1 :=
               (BeamcProofs.CertCheck.JccSteps.edge_push hp5 rfl).1
@@ -630,7 +644,8 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
           have e := Result.ok_injective hjcc; simp only [Prod.mk.injEq] at e
           have hlen := congrArg List.length hk
           simp only [kinds, List.length_map, List.length_append, List.length_cons, List.length_nil] at hlen
-          rw [← e.2.1, hlen4, hlen3, hlen2] at hlen; omega
+          rw [← e.2.1, hlen4, hlen3, hlen2] at hlen
+          rcases hbk with ⟨_, _, _, rfl | rfl⟩ <;> (simp only [List.length_cons, List.length_nil] at hlen; omega)
 
 include hg F in
 /-- **At a `Jcc`'s `End Edge` the machine is at a cut** after a macro step from an earlier step of the same call. -/
@@ -759,10 +774,14 @@ theorem edge_atCut {pin : EntryPin} {ci : Usize} (hs : ci.val < (P.X g).segs.val
         subst hm0_0
         simp only [List.cons_append, List.nil_append, List.getElem?_cons_zero, Option.some.injEq] at hkm0
         have hvt : v.val = t0.val := by
-          have h1 := same_a.1
-          rw [hkm0, hk] at h1
-          cases h1
-          exact (hch cd t e hk).1
+          have ht_ne : t ≠ opt_verify.seg.NONE := by
+            have := I.lt hc'; have := I.cap; have := (hch cd t e hk).1; intro heq; rw [heq] at this; omega
+          rcases I.arm_keep _ _ _ _ cd0 t0 e0 cd t e ha hc hb_a hkm0 hk ht_ne with h | h
+          · rw [← h]; exact (hch cd t e hk).1
+          · exfalso
+            have hv := (hch cd t e hk).1
+            have := h c (by rw [← hv]; exact hc')
+            omega
         simp only [List.length_cons, List.length_nil] at hj
         omega
       · rw [hst] at hs'; cases Result.ok_injective hs'

@@ -65,6 +65,7 @@ def HandlerClobAt (P : WProg World) (s : MachEv.State World) : Prop :=
   (∃ cond l, opOf P s = some (.Jcc cond l)) ∧
   5 ≤ s.m.pc ∧
   ∃ q : Aeneas.Std.Usize, q.val = s.m.pc - 5 ∧
+    (∃ n, (P.W s.func).mf.ops.val[q.val]? = some (.CallRt .ApplyMfa n)) ∧
     BeamcCore.CertCheck.mach_verify.segprod.resolver_handler_call_at (P.W s.func).p0 (P.W s.func).mf q = .ok true
 
 /-- **The machine came to `k` by a `handler_jcc` taken jump**: `Branch -> Float [cret := NONE] -> End Edge`,

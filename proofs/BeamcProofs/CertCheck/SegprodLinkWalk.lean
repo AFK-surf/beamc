@@ -1037,12 +1037,16 @@ structure Inv (p0 : mach_verify.segprod.Prod) (steps : List SymStep) (ar : XA)
   ent : ∀ j a c, steps[j]? = some a → C j = some c → EntAt C c a
   /-- A `Float` inside its call links into it, as does any step inside a call that ended the walk. -/
   stay : ∀ j a c, steps[j]? = some a → C j = some c → Stay C c j a
+  /-- A `Branch`'s non-`NONE` taken arm keeps its call's value, unless reset to a call's first step. -/
+  arm_keep : ∀ j a c b cd th el cd' th' el', steps[j]? = some a → C j = some c →
+    c.pA.steps.val[j]? = some b → b.kind = .Branch cd th el → a.kind = .Branch cd' th' el' →
+    th' ≠ opt_verify.seg.NONE → th' = th ∨ First C th'
   /-- No step has the index `NONE` (`push_step`'s `MAX_STEPS`; SEG-SMALL). -/
   cap : steps.length ≤ opt_verify.seg.NONE.val
 
 theorem Inv.nil (ar : XA) : Inv mf sigs atoms p0 [] ar (fun _ => none) :=
   ⟨fun _ _ => rfl, fun j a h => by simp at h, fun j c h => by simp at h,
-    fun j a c h => by simp at h, fun j a c h => by simp at h, by simp⟩
+    fun j a c h => by simp at h, fun j a c h => by simp at h, fun j a _ _ _ _ _ _ _ _ h => by simp at h, by simp⟩
 
 /-- Every call reads the function's real label table and `p0`'s register roles, cuts and frame. -/
 theorem Inv.lp {steps : List SymStep} {ar : XA} {C : Nat → Option (Call mf sigs atoms)}
@@ -1074,7 +1078,7 @@ theorem Inv.at_zero {steps : List SymStep} {ar : XA} {C : Nat → Option (Call m
 
 theorem Inv.grow {steps : List SymStep} {ar ar' : XA} {C : Nat → Option (Call mf sigs atoms)}
     (I : Inv mf sigs atoms p0 steps ar C) (g : Grows ar ar') : Inv mf sigs atoms p0 steps ar' C := by
-  refine ⟨I.out, fun j a h => ?_, I.ok, I.ent, I.stay, I.cap⟩
+  refine ⟨I.out, fun j a h => ?_, I.ok, I.ent, I.stay, I.arm_keep, I.cap⟩
   obtain ⟨c, hc, o, l⟩ := I.get j a h
   exact ⟨c, hc, o.mono (Same.refl a) g, l⟩
 
@@ -1377,7 +1381,29 @@ theorem inv_call (c : Call mf sigs atoms) {C : Nat → Option (Call mf sigs atom
   have hext := one_op_ext c.eq
   have hgr := one_op_grows c.eq
   refine ⟨fun j hj => extC_out lk.len hj, fun j a ha => ?_, extC_ok I.ok hok,
-    inv_call_ent c I lk, inv_call_stay c I lk pl, lk.cap I.cap⟩
+    inv_call_ent c I lk, inv_call_stay c I lk pl, fun j a c0 b cd th el cd' th' el' ha hC hb hkb hka hne => by
+      by_cases hj : j < c.pB.steps.val.length
+      · have ha0 : c.pB.steps.val[j]? = some c.pB.steps.val[j] := List.getElem?_eq_getElem hj
+        obtain ⟨c1, hc1, -, l0⟩ := I.get j _ ha0
+        rw [extC_old hj hc1] at hC
+        cases hC
+        obtain ⟨b', hb', hk, -⟩ := lk.old j _ hj ha0
+        rw [ha] at hb'
+        cases hb'
+        rcases I.arm_keep j _ _ b cd th el cd' th' el' ha0 hc1 hb hkb (hk.symm.trans hka) hne with h | h
+        · exact .inl h
+        · refine .inr (fun c' hc' => ?_)
+          obtain ⟨c2, hc2, -⟩ := (l0.2 cd' th' el' (hk.symm.trans hka)).1 hne
+          have hlt := I.lt hc2
+          rw [extC_old hlt hc2] at hc'
+          cases hc'
+          exact h c2 hc2
+      · have hlt : j < c.pA.steps.val.length := (List.getElem?_eq_some_iff.mp ha).1
+        rw [extC_new (by omega) hlt] at hC
+        cases hC
+        rw [ha] at hb; cases hb
+        rw [hka] at hkb; cases hkb
+        exact .inl rfl, lk.cap I.cap⟩
   by_cases hj : j < c.pB.steps.val.length
   · obtain ⟨a0, ha0⟩ : ∃ a0, c.pB.steps.val[j]? = some a0 :=
       ⟨_, List.getElem?_eq_getElem hj⟩
@@ -1442,6 +1468,28 @@ theorem inv_push (c : Call mf sigs atoms) {C : Nat → Option (Call mf sigs atom
         simp only [Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at ha
         subst ha
         exact absurd rfl hne,
+    fun j a c0 b cd th el cd' th' el' ha hC hb hkb hka hne => by
+      by_cases hj : j < c.pA.steps.val.length
+      · rw [hs, List.getElem?_append_left hj] at ha
+        obtain ⟨c1, hc1, -, l0⟩ := I.get j a ha
+        rw [extC_old hj hc1] at hC
+        cases hC
+        rcases I.arm_keep j a _ b cd th el cd' th' el' ha hc1 hb hkb hka hne with h | h
+        · exact .inl h
+        · exact .inr (fun c' hc' => by
+            obtain ⟨c2, hc2, -⟩ := (l0.2 cd' th' el' hka).1 hne
+            have hlt := I.lt hc2
+            rw [extC_old hlt hc2] at hc'
+            cases hc'
+            exact h c2 hc2)
+      · have hj2 : j = c.pA.steps.val.length := by
+          have := (List.getElem?_eq_some_iff.mp ha).1
+          rw [hs] at this; simp at this; omega
+        subst hj2
+        rw [hs] at ha; simp at ha; subst ha
+        simp only [fresh] at hka
+        subst hka
+        exact absurd hb.1 hne,
     by rw [hs]; simpa using hcap⟩
   rotate_left
   · by_cases hj : j < c.pA.steps.val.length
@@ -1505,7 +1553,16 @@ theorem inv_link {p p' : Prod'} {ar : XA} {C : Nat → Option (Call mf sigs atom
           obtain ⟨h1, kd, ws, h2⟩ := st _ c0 hp (List.getElem?_eq_getElem hlt) hk hC hin
           exact ⟨h1, fun hn => absurd h2 (hn kd ws)⟩
         · rw [List.getElem?_set_ne (Ne.symm hjv)] at ha
-          exact I.stay j a c0 ha hC, by simpa using I.cap⟩
+          exact I.stay j a c0 ha hC,
+      fun j a c0 b cd th el cd' th' el' ha hC hb hkb hka hne => by
+        by_cases hjv : j = v.val
+        · subst hjv
+          rw [List.getElem?_set_self hlt] at ha
+          cases ha
+          exact I.arm_keep v.val _ c0 b cd th el cd' th' el' (List.getElem?_eq_getElem hlt) hC hb hkb hka hne
+        · rw [List.getElem?_set_ne (Ne.symm hjv)] at ha
+          exact I.arm_keep j a c0 b cd th el cd' th' el' ha hC hb hkb hka hne,
+      by simpa using I.cap⟩
     rotate_left
     · by_cases hjv : j = v.val
       · subst hjv
@@ -1613,7 +1670,25 @@ theorem inv_setArm {p p' : Prod'} {ar : XA} {C : Nat → Option (Call mf sigs at
           · have h := I.stay b.val _ c0 (List.getElem?_eq_getElem hlt) hC hin (.inr hd) hne
             exact h
         · rw [List.getElem?_set_ne (Ne.symm hjv)] at ha
-          exact I.stay j a c0 ha hC, by simpa using I.cap⟩
+          exact I.stay j a c0 ha hC,
+      fun j a c0 b' cd th' el' cd'' th'' el'' ha hC hb' hkb' hka' hne => by
+        by_cases hjv : j = b.val
+        · subst hjv
+          rw [List.getElem?_set_self hlt] at ha
+          cases ha
+          cases th
+          · simp only [Bool.false_eq_true, ↓reduceIte] at hka'
+            simp only [opt_verify.seg.StepKind.Branch.injEq] at hka'
+            obtain ⟨rfl, rfl, rfl⟩ := hka'
+            exact I.arm_keep b.val _ c0 b' cd th' el' cond t e0 (List.getElem?_eq_getElem hlt) hC hb' hkb' hk hne
+          · simp only [↓reduceIte] at hka'
+            simp only [opt_verify.seg.StepKind.Branch.injEq] at hka'
+            obtain ⟨rfl, rfl, rfl⟩ := hka'
+            obtain ⟨_, _, _, -, -, en⟩ := fol hne
+            exact .inr en
+        · rw [List.getElem?_set_ne (Ne.symm hjv)] at ha
+          exact I.arm_keep j a c0 b' cd th' el' cd'' th'' el'' ha hC hb' hkb' hka' hne,
+      by simpa using I.cap⟩
     rotate_left
     · by_cases hjv : j = b.val
       · subst hjv
