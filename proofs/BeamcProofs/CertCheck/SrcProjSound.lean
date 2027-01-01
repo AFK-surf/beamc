@@ -1357,7 +1357,7 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
             have hb2_op : b2 = true → op1 = true := by
               intro hb2
               split at hoh
-              · replace hoh := Result.ok_injective hoh; simp only [Prod.mk.injEq] at hoh; cases hoh.2 ▸ hb2
+              · replace hoh := Result.ok_injective hoh; simp only [Prod.mk.injEq] at hoh; rw [← hoh.2] at hb2; cases hb2
               · obtain ⟨_, _, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
                 obtain ⟨_, _, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
                 obtain ⟨_, _, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
