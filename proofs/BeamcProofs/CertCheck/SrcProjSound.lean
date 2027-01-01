@@ -1464,7 +1464,8 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                         · simpa [List.getElem_append_left hlt'] using hqr
                       · have heq' : idx' = rows.length := by omega
                         subst heq'
-                        refine ⟨_, by simp [ss.hBounds], b, k, sb, .TupleGet dst tuple idx, ?_, ?_,
+                        refine ⟨certcheck_mach.path_check.SrcProj.mk at1 i1 abi.TAG_PRIMARY_BOXED i3 dst i6,
+                          by simp [ss.hBounds], b, k, sb, .TupleGet dst tuple idx, ?_, ?_,
                           by rw [List.getElem?_eq_getElem hblt, hsbget],
                           by rw [List.getElem?_eq_getElem hklt, hinsget],
                           ⟨hi1eq, rfl, hi3v, rfl, hi6v⟩⟩
@@ -1599,16 +1600,7 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                       have hpure := row_closes_proj_false_pure hb2
                       simp at hpure),
                       hopenM, hpw, hrl, hflen, hidx, hline⟩
-                · have hm : o = o3 := by
-                    cases ins1 <;> dsimp only at hmatch <;> first
-                      | (ok_inj hmatch; exact hmatch.1)
-                      | (peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
-                         peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
-                         peel_bind hmatch as _; ok_inj hmatch; exact hmatch.1)
-                      | (peel_bind hmatch as _; peel_bind hmatch as _; ok_inj hmatch; exact hmatch.1)
-                  rw [← hm]
-                  exact ⟨m, rows, by omega, fun hob _ => absurd (hkeep_inv hob).2.1 (by assumption),
-                    hopenM, hpw, hrl, hflen, hidx, hline⟩
+                · rename_i hno_op; exact absurd ho1 hno_op
               · -- `¬ (op1 = true ∧ at1 = step)`: no `step`-tagged projection can be pushed
                 have hfilt_eq : o3.val.filter (fun p => p.at == step) = o.val.filter (fun p => p.at == step) := by
                   split at hmatch
