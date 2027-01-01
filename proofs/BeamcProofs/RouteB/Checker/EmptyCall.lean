@@ -328,7 +328,7 @@ theorem cutAt_entered {st : Nat → MachEv.State World} {i : Nat} {tr : Trace}
       · obtain rfl : i' = i := by omega
         omega
       · obtain rfl : i' = i := by omega
-        obtain ⟨l', hh, -⟩ := hj
+        obtain ⟨_, _, l', -, -, -, -, hh, -⟩ := hj
         rw [ht] at hh
         cases hh
     rw [ite_eq_right hna, ite_eq_right hnb']

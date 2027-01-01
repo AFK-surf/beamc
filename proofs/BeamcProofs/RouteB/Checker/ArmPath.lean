@@ -147,7 +147,7 @@ theorem arm_path (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.s
     obtain ⟨fa, vu⟩ := facts_at hA hT hi ht hr
     have hb := hI pi ci ar0 w0 tr hci hA hT hi hcs' y psT lits ht fa vu hr
     subst hci
-    exact EmptyArm.armTaken_empty fn hRB hC hE abs hnd hlt CL no (sf ci)
+    exact EmptyArm.armTaken_empty fn hRB hC hE abs hnd htr hlt CL no (sf ci)
       ⟨hg, k0, eC, pi, ar0, w0, tr, i, psT, lits, σs, trav, hA, hT, hi, ht, hr, fa, hb⟩ hs
       (pre pi ci ar0 w0 y psT lits hA ht) eC _
 
