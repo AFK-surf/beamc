@@ -277,17 +277,15 @@ theorem not_inRes (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {k : Nat} (h
           have hres_j : BeamcProofs.RouteB.E2.ResOp opj := by
             rcases hres_j' with ⟨f, n, rfl⟩ | ⟨n, rfl⟩ | ⟨n, rfl⟩
             · have hc' : P.tbl.thunkOf f.val = some .applyMfaPacked := by
+                have hopj' : P.prog.opAt (τ.st j).func (τ.st j).m.pc = some (.CallFunc f n) := hopj
                 have hcal' := hcal
-                simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, show P.prog.opAt (τ.st j).func (τ.st j).m.pc = some (.CallFunc f n) from hopj] at hcal'
+                unfold MachEv.AbiTable.calleeAt at hcal'
+                rw [hopj'] at hcal'
                 cases hth : P.tbl.thunkOf f.val with
-                | none =>
-                  rw [hth] at hcal'
-                  cases hcal'
-                  cases hcr
+                | none => simp [hth] at hcal'
                 | some tk =>
-                  rw [hth] at hcal'
-                  dsimp only at hcal'
-                  cases hcal'
+                  simp [hth] at hcal'
+                  subst hcal'
                   cases hcr
                   rfl
               exact .inl ⟨f, n, uniq f hc', rfl⟩
