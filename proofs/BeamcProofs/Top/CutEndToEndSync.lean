@@ -833,7 +833,7 @@ theorem atSyncChain_compact_fwd
       | control c => cases c <;> exact hc
       | ext e => cases e <;> exact hc
   | check hblk her _ ih =>
-    rename_i pc blk
+    rename_i blk pc
     cases hr : retained m pc with
     | false =>
       have hpos : Opt.FullPassSound.Compaction.position (retained m) (pc + 1) =
@@ -925,15 +925,17 @@ theorem atSyncChain_compact_bwd
             | prim p =>
               cases p with
               | mk op args repl fail =>
-                cases op <;> cases her' <;> simp [Opt.FullPassSound.rewriteBlock] at heq
+                cases her'
+                cases op <;> simp [Opt.FullPassSound.rewriteBlock] at heq
                 obtain ⟨_, hargs, hrepl, hfail⟩ := heq
                 cases hargs; cases hrepl; cases hfail
                 exact .check hblk (.heap _) (ih (pc + 1) (by omega) hnext)
             | control c =>
-              cases c <;> cases her' <;> simp [Opt.FullPassSound.rewriteBlock] at heq
+              cases her'
+              cases c <;> simp [Opt.FullPassSound.rewriteBlock] at heq
               exact .check hblk (.reductions _) (ih (pc + 1) (by omega) hnext)
             | ext e =>
-              cases e <;> cases her' <;> simp [Opt.FullPassSound.rewriteBlock] at heq
+              cases her' <;> cases e <;> simp [Opt.FullPassSound.rewriteBlock] at heq
   exact go ((program.blocks m).size - pc) pc (Nat.le_refl _) h
 
 end BeamcProofs.Top.CutEndToEndSync
