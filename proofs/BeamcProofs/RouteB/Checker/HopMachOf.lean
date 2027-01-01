@@ -429,14 +429,13 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
           · exact (Prod.mk.inj (Result.ok_injective hp1)).1.symm
         · exact (Prod.mk.inj (Result.ok_injective hp1)).1.symm
       dsimp only at h_eq
-      by_cases hfold : fold = true
-      · rw [if_pos hfold] at h_eq
-        obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
+      subst hp1_eq
+      cases fold
+      swap
+      · obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
         have ep := Result.ok_injective h_eq; simp only [Prod.mk.injEq] at ep
         obtain ⟨-, hp_eq, -⟩ := ep
-        have := (List.getElem?_eq_some_iff.mp hb').1; rw [← hp_eq, hp1_eq] at this; omega
-      rw [if_neg hfold] at h_eq
-      subst hp1_eq
+        have := (List.getElem?_eq_some_iff.mp hb').1; rw [← hp_eq] at this; omega
       obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
       obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
       obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
@@ -609,7 +608,7 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
       have hne_y' : y'.2.2.1.step ≠ opt_verify.seg.NONE := hnx
       have hc' : (P.W g).C ci y'.2.2.1.step.val = some cl := by
         obtain ⟨-, -, hj, -, b', -, -, hb', -⟩ := hCl_now
-        have hlt_a : cl.pB.steps.val.length + 2 < cl.pA.steps.val.length := (List.getElem?_eq_some_iff.mp hb').1
+        have hlt_a : y.2.2.1.step.val + 1 < cl.pA.steps.val.length := (List.getElem?_eq_some_iff.mp hb').1
         exact I.span _ cl hc (by omega) (by omega) _ (by omega) (by omega)
       have hseen_y : seen (P.X g) (P.W g) ci (R.T.st k) y = R.T.st k :=
         ite_eq_right (by rintro ⟨c0, h0, ht0, -⟩; rw [hc] at h0; cases h0; exact hnt_cl ht0)
