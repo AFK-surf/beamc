@@ -419,4 +419,57 @@ theorem RankedSimulationRel.refinesCut_lagFree {St World : Type}
     · rwa [← hacc n]
     · rwa [hacc n]
 
+/-- **Prefixes field of `NativeRefinesCut` with arbitrary `owed` lag** (no `lagFree` or
+determinism assumption). -/
+theorem RankedSimulationRel.prefixesCut {St World : Type}
+    {edge : EventState St World → Trace → EventState St World → Prop}
+    {abi : EventABI St World}
+    {srcEdge : State World → Trace → State World → Prop}
+    {srcEnds : State World → Trace → Final → Prop}
+    (sim : RankedSimulationRel edge (EventFinal abi) srcEdge srcEnds)
+    {native : EventState St World} {start : State World}
+    (initial : sim.related native start [])
+    {trace : Trace} {reached : EventState St World}
+    (path : EventPath edge native trace reached) :
+    ∃ k events s', RelSeg srcEdge start k events s' ∧
+      (eraseInternalEvents trace <+: eraseInternalEvents events ∨
+        ∃ last final, srcEnds s' last final ∧
+          eraseInternalEvents trace <+: eraseInternalEvents (events ++ last)) := by
+  obtain ⟨k, sourceTrace, s, owed, seg, same, here⟩ := path_segment_rel sim initial path
+  obtain ⟨k', more, stop, extra, outcome⟩ := sim.realized here trivial
+  rw [List.nil_append] at same
+  refine ⟨k + k', sourceTrace ++ more, stop, seg.append extra, ?_⟩
+  rcases outcome with covered | ⟨last, final, done, covered⟩
+  · left
+    rw [same]
+    simp only [eraseInternalEvents_append] at covered ⊢
+    exact prefix_cat' covered
+  · right
+    refine ⟨last, final, done, ?_⟩
+    rw [same]
+    simp only [eraseInternalEvents_append, List.append_assoc] at covered ⊢
+    exact prefix_cat' covered
+
+/-- **Terminal field of `NativeRefinesCut` with arbitrary `owed` lag** (no `lagFree` or
+determinism assumption). -/
+theorem RankedSimulationRel.terminalCut {St World : Type}
+    {edge : EventState St World → Trace → EventState St World → Prop}
+    {abi : EventABI St World}
+    {srcEdge : State World → Trace → State World → Prop}
+    {srcEnds : State World → Trace → Final → Prop}
+    (sim : RankedSimulationRel edge (EventFinal abi) srcEdge srcEnds)
+    {native : EventState St World} {start : State World}
+    (initial : sim.related native start [])
+    {trace last : Trace} {reached : EventState St World} {final : Final}
+    (path : EventPath edge native trace reached)
+    (ended : EventFinal abi reached last final) :
+    ∃ k before s' last', RelSeg srcEdge start k before s' ∧ srcEnds s' last' final ∧
+      eraseInternalEvents (before ++ last') = eraseInternalEvents (trace ++ last) := by
+  obtain ⟨k, sourceTrace, s, owed, seg, same, here⟩ := path_segment_rel sim initial path
+  obtain ⟨k', before, s', lastSource, rest, done, projected⟩ := sim.finished here trivial ended
+  refine ⟨k + k', sourceTrace ++ before, s', lastSource, seg.append rest, done, ?_⟩
+  rw [List.nil_append] at same
+  simp only [eraseInternalEvents_append, List.append_assoc] at same projected ⊢
+  rw [projected, ← List.append_assoc, ← same]
+
 end BeamcProofs.Top
