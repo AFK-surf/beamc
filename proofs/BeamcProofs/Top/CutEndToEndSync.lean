@@ -985,9 +985,13 @@ theorem atSyncChain_of_splitCodeExt
         cases op <;> simp [Sim.SsaToMach.LowerRtSplitWide.StepExt.PureChainOp] at hpure hcall
     | check hblk' her _ =>
       rw [hblkT] at hblk'
-      cases Option.some.inj hblk'
       cases her with
-      | heap _ => simp [Sim.SsaToMach.LowerRtSplitWide.StepExt.PureChainOp] at hpure
+      | reductions _ => cases Option.some.inj hblk'
+      | heap words =>
+        have hprim := FullSsa.Block.prim.inj (Option.some.inj hblk')
+        have hop := congrArg FullSsa.PrimBlock.op hprim
+        rw [hop] at hpure
+        simp [Sim.SsaToMach.LowerRtSplitWide.StepExt.PureChainOp] at hpure
   induction h with
   | call hc =>
     rename_i pc
