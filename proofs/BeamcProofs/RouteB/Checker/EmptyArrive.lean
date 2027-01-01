@@ -1211,10 +1211,10 @@ theorem emptyPos_macro
           subst hi'1
           obtain ⟨q', -, -, hpq', -, -, hrh', -, -⟩ := hhj
           obtain ⟨-, h5_i, q_i, hqi_val, ⟨_, hcall_i⟩, -⟩ := hclA
-          have hqi_eq : q_i.val = q'.val + 5 := by omega
-          obtain ⟨-, -, -, -, -, -, -, -, -, -, ⟨_, hcmp1, -⟩, -, -, -⟩ :=
+          have hqi_eq : q_i.val = q'.val + 1 := by omega
+          obtain ⟨hcmp0, -, -, -, -, -, -, -, -, -, -, -, -, -⟩ :=
             BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hrh'
-          rw [hqi_eq, hcmp1] at hcall_i
+          rw [hqi_eq, hcmp0] at hcall_i
           cases hcall_i
       exact (nB _ (by omega) hlt' (b_of_produced hpr_j hst hw hnh hhj)).elim
     have hclA_orig := hclA
