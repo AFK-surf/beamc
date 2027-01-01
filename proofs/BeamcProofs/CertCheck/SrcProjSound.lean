@@ -1057,7 +1057,7 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
     {out : alloc.vec.Vec certcheck_mach.path_check.SrcProj} {step ss0 : U32}
     (h : certcheck_mach.path_check.src_projs f pc px = ok out)
     (hstep : step ≠ NONE32)
-    (huniq : ∀ pr ∈ px.pairs.val, pr.1 = step ↔ pr.2 = ss0) :
+    (huniq : ∀ pr ∈ px.pairs.val, pr.1 = step → pr.2 = ss0) :
     ∃ (n : U32) (m : Nat) (rows : List Nat),
       m ≤ n.val ∧
       (∀ ss', ss0.val < ss' → ss' < m → ∀ (hss' : ss' < 2 ^ 32),
@@ -1167,11 +1167,11 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
             obtain ⟨rfl, rfl, rfl, rfl⟩ := hb
             refine ⟨?_, ?_, ?_, ?_, .inl rfl⟩
             · intro hlt _ hp1
-              have hp2 : p2 = ss0 := (huniq (p1, p2) hmem).mp hp1
+              have hp2 : p2 = ss0 := huniq (p1, p2) hmem hp1
               rw [hp2] at heq2v; omega
             · intro _ _ _ _; rfl
             · intro hgt _ ⟨hp1, _⟩
-              have hp2 : p2 = ss0 := (huniq (p1, p2) hmem).mp hp1
+              have hp2 : p2 = ss0 := huniq (p1, p2) hmem hp1
               rw [hp2] at heq2v; omega
             · intro _; exact .inr ⟨(p1, p2), hmem, rfl, heq2⟩
           · replace hb := Result.ok_injective hb; simp only [Prod.mk.injEq] at hb
@@ -1371,14 +1371,14 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
               · cases h
               · have hss_eq : ss.val = pr.2.val := congrArg UScalar.val hp2.symm
                 intro hat1
-                have := congrArg UScalar.val ((huniq pr hmem).mp (by rw [hp1, hat1]))
+                have := congrArg UScalar.val (huniq pr hmem (by rw [hp1, hat1]))
                 omega
             · exact fun ho1 ha1 => hal1_step (hb2_op ho1) ha1
             · by_cases ha1 : at1 = step ∧ b2 = true
               · rcases hp_oh hoh_t with h | ⟨pr, hmem, hp1, hp2⟩
                 · cases h
                 · have hss0_eq : ss.val = ss0.val := by
-                    have h1 := congrArg UScalar.val ((huniq pr hmem).mp (by rw [hp1, ha1.1]))
+                    have h1 := congrArg UScalar.val (huniq pr hmem (by rw [hp1, ha1.1]))
                     have h2 := congrArg UScalar.val hp2
                     omega
                   refine ⟨ss1.val, rows, Nat.le_refl _, fun _ _ => ⟨rfl, by rw [hss1v, hss0_eq]; omega⟩,
@@ -1702,7 +1702,7 @@ theorem src_projs_step_empty_of_exc
     {b0 k0 : Usize} {left0 : Bool}
     (h : certcheck_mach.path_check.src_projs f pc px = ok out)
     (hstep : step ≠ NONE32)
-    (huniq : ∀ pr ∈ px.pairs.val, pr.1 = step ↔ pr.2 = ss0)
+    (huniq : ∀ pr ∈ px.pairs.val, pr.1 = step → pr.2 = ss0)
     (hrow0 : certcheck_mach.path_check.src_row_at f pc ss0 = ok (some (b0, k0, left0)))
     (hexc : left0 = true ∨ ∃ sb ins e, f.blocks.val[b0.val]? = some sb ∧
       sb.instrs.val[k0.val]? = some ins ∧ BeamcCore.CertCheck.ssa.verify.instr_edge ins = ok (some e)) :
@@ -1797,7 +1797,7 @@ theorem src_projs_step_empty_of_exc
                 replace hb := Result.ok_injective hb; simp only [Prod.mk.injEq] at hb
                 obtain ⟨rfl, rfl, rfl, rfl⟩ := hb
                 refine ⟨(fun h => by cases h), fun _ hpr1 => ?_⟩
-                have h2 := (huniq (p1, p2) hmem).mp hpr1
+                have h2 := huniq (p1, p2) hmem hpr1
                 exact (congrArg UScalar.val heqss).symm.trans (congrArg UScalar.val h2)
               · replace hb := Result.ok_injective hb; simp only [Prod.mk.injEq] at hb
                 obtain ⟨rfl, rfl, rfl, rfl⟩ := hb

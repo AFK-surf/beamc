@@ -2126,7 +2126,7 @@ theorem liftAsp_of_barrier {X : CutCtx World} {entryCsr' : Nat → BitVec 64}
     {b0 k0 : Nat} {sb0 : BeamcCore.Opt.ssa.SsaBlock} {σ0 : State World}
     (hsp_src : certcheck_mach.path_check.src_projs X.f pc px = ok sp)
     (hstep : step ≠ ssa_sym.sym.NONE)
-    (huniq : ∀ pr ∈ px.pairs.val, pr.1 = step ↔ pr.2 = ss0)
+    (huniq : ∀ pr ∈ px.pairs.val, pr.1 = step → pr.2 = ss0)
     (hrows_at : BeamcProofs.SsaSym.Ext.RowsAt X.names X.code X.m X.f X.base X.entry X.link b0)
     (hb0 : X.f.blocks.val[b0]? = some sb0)
     (hrow_blk : ∀ ss' (hss' : ss' + 1 < 2 ^ 32), ss0.val < ss' →
