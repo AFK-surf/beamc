@@ -555,8 +555,8 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
           obtain ⟨_, -, hb1'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
           obtain ⟨_, -, hb2'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1'
           obtain ⟨_, -, hb3'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb2'
-          obtain ⟨_, -, hb4'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb3'
-          by_cases hne : _ = true
+          obtain ⟨ei, -, hb4'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb3'
+          by_cases hne : (ei != ssa_sym.sym.NONE) = true
           · rw [if_pos hne] at hb4'
             obtain ⟨_, -, hb5'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb4'
             have := Option.some.inj (Result.ok_injective hb5')
@@ -711,7 +711,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
         (BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ hp))).2 nov3 (by have := p3.length_le; simp only; omega)
   have n01 : z.1.nodes.val <+: z'.1.nodes.val := ext_prefix (pz3.trans p3)
   -- the pair's barrier is the target's
-  obtain ⟨bar1, hbar1, hrr, -, hpr, hdec⟩ := pair_barrier_shape hp
+  obtain ⟨bar1, hbar1, hrr, henvP, hreadP, hdec⟩ := pair_barrier_shape hp
   have hbb : bar1 = bar0 := by
     have h := hbar1
     rw [show z.2.1.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn, hbS] at h
@@ -746,10 +746,10 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
         (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (hpc1'.symm.trans at1.pc)
       have h' := hins; rw [hse', hke', hi1'] at h'
       obtain rfl := Option.some.inj h'
-      have ht0_eq : t0 = t' := by
+      have htt' : t0 = t' := by
         have := callApply_sym_exit hsym
         exact Option.some.inj (this.symm.trans hx)
-      subst ht0_eq
+      rw [htt'] at pc'
       have ⟨_, hsh⟩ := BeamcProofs.SsaSym.Ext.exc_decide_shape hex
       have env_ps2 : BeamcProofs.SsaSym.Ext.EnvDenote (absArena z.1) Es X.f X.entry ps2 σ1.frame.regs
           (b', z.2.2.2.1.val) :=
@@ -761,13 +761,12 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
         BeamcProofs.SsaSym.Ext.envDenote_cleared env_ps2 hcl
       have hedge_step : BeamcProofs.Opt.Extracted.Sroa.PosEdge X.f (b', z.2.2.2.1.val) (t'.val, 0) :=
         ⟨sb, h2.hsb, .inr (.inl ⟨_, t, hins, by simp [BeamcProofs.Opt.Extracted.MergeBlocksPreds.sideExit],
-          by simp [htt'], by rwa [htt']⟩)⟩
+          by simp [htt], by rwa [htt]⟩)⟩
       have hedge : BeamcProofs.Opt.Extracted.Sroa.PReach X.f (t'.val, 0) :=
         Relation.ReflTransGen.tail at1.reach hedge_step
-      have envc_edge : BeamcProofs.SsaSym.Ext.EnvDenote (absArena z'.1) Es X.f X.entry psr σ1.frame.regs
+      have envc_edge : BeamcProofs.SsaSym.Ext.EnvDenote (absArena z.1) Es X.f X.entry psr σ1.frame.regs
           (t'.val, 0) := by
-        have envc' := BeamcProofs.SsaSym.Ext.envDenote_mono envc n01
-        obtain ⟨ea, eb, ec, ed, ee⟩ := envc'
+        obtain ⟨ea, eb, ec, ed, ee⟩ := envc
         refine ⟨ea, eb, ?_, ed, ee⟩
         intro blk ins v n hbm him hrec hdom
         refine ec blk ins v n hbm him hrec ?_
@@ -783,11 +782,14 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
             | some _ => simp [BeamcProofs.Opt.Extracted.Sroa.site] at hs0
             | none =>
               subst hbd
-              have := (hpar ▸ hdef)
-              cases this
-          exact fun p => hpa (by
-            exact Relation.ReflTransGen.tail p hedge_step)
-      exact ⟨md', pc', by rw [regs']; exact envc_edge, hedge, safe'⟩
+              obtain ⟨blk', hb', hmem⟩ := hdef
+              rw [htb] at hb'
+              cases hb'
+              simp [hpar] at hmem
+          exact Relation.ReflTransGen.tail hpa ⟨hedge_step, hne_end.symm⟩
+      refine ⟨md', pc', ?_, hedge, safe'⟩
+      rw [regs']
+      exact BeamcProofs.SsaSym.Ext.envDenote_prefix envc_edge (pz3.trans p3)
   -- no pending value is a result of the call: the path's results are `Fresh`
   have evn : excVn psT ps' npin vn = vn := by
     refine excVn_eq fun x hpx' hrx _ => ?_
@@ -1031,7 +1033,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
     obtain ⟨_, hsh⟩ := BeamcProofs.SsaSym.Ext.exc_decide_shape hex
     rw [hzp] at hw
     have hw2 := (hcl.2.2 w hw).1
-    rw [hsh, hpr] at hw2
+    rw [hsh, hreadP] at hw2
     exact hw2
   refine .inl ⟨t'.val, 0, z'.1, z'.2.1, Es, σ', .refl _, sync, by rw [hbars, hq, hn]; simp, md', by rw [pc', Nat.add_zero], by
       rw [hzp]; exact BeamcProofs.SsaSym.Ext.envDenote_keep env' rfl rfl,
@@ -1047,8 +1049,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
           omega) (by rw [hzp]; exact BeamcProofs.SsaSym.Ext.envDenote_keep env' rfl rfl) i t v hd hv
       ⟨by obtain ⟨bar, hb, hop, hi, r, hr, rfl⟩ := h0.1
           exact ⟨bar, by rw [hbars]; exact List.mem_append_left _ hb, hop, hi, r, hr, rfl⟩, h0.2⟩),
-    pendZ.of_push n01 hps.1 hps.2, ?_, reach',
-    BeamcProofs.SsaSym.Ext.safeFrom_next at1.safe hres⟩
+    pendZ.of_push n01 hps.1 hps.2, ?_, reach', safe'⟩
   -- the raise records no source decision
   have hdec1 : z'.2.1.decided = z.2.1.decided := by
     refine Eq.trans ?_ hdec
