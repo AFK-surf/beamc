@@ -381,12 +381,17 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
   unfold mach_verify.segprod.jcc at hjcc
   obtain ⟨st0, hst0, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
   have hst0' : st0 = none := by
-    have := (BeamcProofs.CertCheck.SegprodTrace.stub_at_congr hok.pb.2 l).symm.trans hst
+    have := (BeamcProofs.CertCheck.SegprodTrace.stub_at_congr hok.pb.2 l).trans hst
     exact Option.some.inj (Result.ok_injective (hst0.symm.trans this))
   subst hst0'
   obtain ⟨c1, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
-  by_cases hc1 : c1 != opt_verify.seg.NONE
-  · rw [ite_eq_left hc1] at hjcc
+  by_cases hc1 : c1 = mach_verify.segprod.NOPOS
+  · rw [if_pos hc1] at hjcc
+    have e := Result.ok_injective hjcc; simp only [Prod.mk.injEq] at e
+    have hlen := congrArg List.length hk
+    simp only [kinds, List.length_map, List.length_append, List.length_cons, List.length_nil] at hlen
+    rw [← e.2.1] at hlen; omega
+  · rw [if_neg hc1] at hjcc
     obtain ⟨⟨p1, mf1, fold⟩, hfold, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
     have hp1_eq : p1 = c.pB ∧ mf1 = (P.W g).mf := by
       by_cases hgt : c.pos > 0#usize
@@ -562,7 +567,7 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
           have hlen := congrArg List.length hk
           simp only [kinds, List.length_map, List.length_append, List.length_cons, List.length_nil] at hlen
           rw [← e.2.1] at hlen; omega
-  · rw [ite_eq_right hc1] at hjcc
+  · rw [if_neg hc1] at hjcc
     have e := Result.ok_injective hjcc; simp only [Prod.mk.injEq] at e
     have hlen := congrArg List.length hk
     simp only [kinds, List.length_map, List.length_append, List.length_cons, List.length_nil] at hlen
@@ -680,26 +685,25 @@ theorem edge_atCut {pin : EntryPin} {ci : Usize} (hs : ci.val < (P.X g).segs.val
       unfold Produced; rw [hfi]
       exact ⟨hg, ci, hs, _, c, I.lt hc, hc, by rw [hsi]; rfl, fun _ h => by rw [hop] at h; cases h⟩
     have hnh : ¬ HandlerClobAt P (τ.st i) := by
-      obtain ⟨_, _, ks, _, _, hl, hk1, -, -⟩ := jcc_end c hop
-        (Nat.le_of_lt (by omega : c.pB.steps.val.length < y'.2.2.1.step.val))
-        (by
-          obtain ⟨-, b', hb', same⟩ := pushed_step I (fun _ _ hr => by rw [es.1] at hr; cases hr) ha' hc'
-          exact hb')
-        (by
-          obtain ⟨-, -, b, hb, hkb⟩ := es
-          obtain ⟨-, b', hb', same⟩ := pushed_step I (fun _ _ hr => by rw [es.1] at hr; cases hr) ha' hc'
-          rw [hb] at hb'; cases hb'
-          exact hkb)
+      obtain ⟨-, b, hb, hkb⟩ := es.2
+      obtain ⟨-, _, ks, _, _, hl, hk1, hj, -⟩ := BeamcProofs.CertCheck.JccSteps.jcc_end c hop
+        (Nat.le_of_lt (by omega : c.pB.steps.val.length < y'.2.2.1.step.val)) hb hkb
       rcases hl with ⟨-, -, hbk⟩ | ⟨sb', hs', -⟩
       · intro hclA
-        have ⟨cd0, t0, e0, hks⟩ := (jcc_handler_clob_iff hfi (by rw [← hfi]; exact T.code) c hop hst0 (I.ok _ _ hc) hk1 hbk hopi
+        obtain ⟨cd0, t0, e0, hks⟩ := (jcc_handler_clob_iff hfi (by rw [← hfi]; exact T.code) c hop hst0 (I.ok _ _ hc) hk1 hbk hopi
           (by rw [hsi]; rfl)).mp hclA
         subst hks
-        have := congrArg List.length hk1
-        simp only [kinds, List.length_map, List.length_append, List.length_cons, List.length_nil] at this
-        have hj' := (List.getElem?_eq_some_iff.mp es.2.2.choose_spec.1).1
-        -- non-clob edge has length 2, not 3
-        have hlen := (jcc_end c hop (by omega) es.2.2.choose_spec.1 es.2.2.choose_spec.2).2.2.2.2.1
+        simp only [List.length_cons, List.length_nil] at hj
+        -- In the non-clob branch `EdgeStep` has `j = len + 1`, so `len + 2` contradicts `y'.step = len + 1`
+        obtain ⟨lo_a, b_a, hb_a, -⟩ := pushed_step I (jcc_noStep hop) ha hc
+        obtain ⟨m, hm, hkm⟩ := kind_at lo_a hb_a hk1
+        have hm0 : m = 0 := by omega
+        subst hm0
+        obtain ⟨-, b_a', hb_a', -⟩ := pushed_step I (jcc_noStep hop) ha hc
+        have : y.2.2.1.step.val = c.pB.steps.val.length := h0_eq
+        have : y'.2.2.1.step.val = c.pB.steps.val.length + 1 := by
+          obtain ⟨m', -, -⟩ := kind_at (by omega : c.pB.steps.val.length ≤ y'.2.2.1.step.val) hb hk1
+          omega
         omega
       · rw [hst0] at hs'; cases Result.ok_injective hs'
     refine ⟨hat, .inr (.inr (.inl ⟨i, rfl, hpr, fun _ h => by cases hopi.symm.trans h,
@@ -793,11 +797,12 @@ theorem emptyPos_macro
        obtain ⟨-, -, b, hb, hkb⟩ := es
        obtain ⟨-, -, -, b', _, hb', hkb', -⟩ := hCl
        rw [hb] at hb'; cases hb'; rw [hkb] at hkb'; cases hkb'⟩
-  · refine ⟨fun hE => by
-       obtain ⟨-, -, b, hb, hkb⟩ := hE
-       obtain ⟨-, -, -, b', _, hb', hkb', -⟩ := hCl
-       rw [hb] at hb'; cases hb'; rw [hkb] at hkb'; cases hkb',
-     fun _ => by
+  · constructor
+    · intro hE
+      obtain ⟨-, -, b, hb, hkb⟩ := hE
+      obtain ⟨-, -, -, b', _, hb', hkb', -⟩ := hCl
+      rw [hb] at hb'; cases hb'; rw [hkb] at hkb'; cases hkb'
+    · intro _
        obtain ⟨hd, ⟨cond, l, hop⟩, hj, b, b', hb0, hkb, hb', hkb'⟩ := hCl
        have hltC : cl.pB.steps.val.length < cl.pA.steps.val.length := by
          have := (List.getElem?_eq_some_iff.mp hb0).1; omega
