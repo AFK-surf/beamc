@@ -2158,4 +2158,58 @@ theorem oweW_eq_of_next
     unfold RouteB.Checker.CutWhole.oweL
     rw [hnext]
 
+/-- If `CutCompose.low` takes `.next hd σ1` at the start of `y j` (`y j = hd ++ tl`), then
+`eraseInternalEvents (oweW P c σs k)` is immediately a prefix of `eraseInternalEvents (y j)`
+(zero `MachEvStep` determinism assumption). -/
+theorem oweW_prefix_of_next_append
+    (P : RouteB.Checker.CutWhole.WProg World) (c : Option Nat)
+    (σs σ1 : FullMachine.State World) (k : Nat × Nat) (hd tl : Trace)
+    (hnext : CutCompose.low P.runtime P.code σs = .next hd σ1) :
+    eraseInternalEvents (RouteB.Checker.CutWhole.oweW P c σs k) <+:
+      eraseInternalEvents (hd ++ tl) := by
+  rw [eraseInternalEvents_append]
+  rcases oweW_eq_of_next P c σs σ1 k hd hnext with h0 | heq
+  · rw [h0]; exact ⟨_, rfl⟩
+  · rw [heq]; exact ⟨_, rfl⟩
+
+/-- **`hflushInner` for `hdiv_of_boundariesCut`**: from a strictly increasing sequence of
+boundary indices `k j`, the `D.At` running invariant, and the 1-step `oweW` flush witness,
+prove `VisiblePrefix y visible ↔ VisiblePrefix τ.ev visible` with zero `MachEvStep`
+determinism assumption. -/
+theorem visiblePrefix_of_oweW_chain
+    (ev : Nat → Trace) (k : Nat → Nat) (y o : Nat → Trace)
+    (hk : ∀ j, k j < k (j + 1))
+    (hat : ∀ j, eraseInternalEvents (runEvents ev (k j)) =
+      eraseInternalEvents (Opt.FullPassSound.accumulated y j ++ o j))
+    (hflush : ∀ j, ∃ d, eraseInternalEvents (o j) <+:
+      eraseInternalEvents (Opt.FullPassSound.accumulated (fun i => y (j + i)) d)) :
+    ∀ visible, VisiblePrefix y visible ↔ VisiblePrefix ev visible := by
+  have hk_ge : ∀ j, j ≤ k j := by
+    intro j
+    induction j with
+    | zero => exact Nat.zero_le _
+    | succ j ih => have := hk j; omega
+  intro visible
+  constructor
+  · rintro ⟨j, suf, h⟩
+    refine ⟨k j, suf ++ eraseInternalEvents (o j), ?_⟩
+    rw [← runEvents_eq_accumulated, hat j, eraseInternalEvents_append, h, List.append_assoc]
+  · rintro ⟨n, suf, h⟩
+    have hn_le : n ≤ k n := hk_ge n
+    obtain ⟨ext, hext⟩ : ∃ ext, eraseInternalEvents (Opt.FullPassSound.accumulated ev (k n)) =
+        eraseInternalEvents (Opt.FullPassSound.accumulated ev n) ++ ext := by
+      rw [show k n = n + (k n - n) by omega, accumulated_add, eraseInternalEvents_append]
+      exact ⟨_, rfl⟩
+    have hpre : visible <+:
+        eraseInternalEvents (Opt.FullPassSound.accumulated y n) ++ eraseInternalEvents (o n) := by
+      rw [← eraseInternalEvents_append, ← hat n, runEvents_eq_accumulated, hext, h, List.append_assoc]
+      exact ⟨_, rfl⟩
+    obtain ⟨d, sufD, hD⟩ := hflush n
+    have hpre2 : visible <+:
+        eraseInternalEvents (Opt.FullPassSound.accumulated y (n + d)) := by
+      rw [accumulated_add y n d, eraseInternalEvents_append]
+      exact hpre.trans ((List.prefix_append_right_inj _).mpr ⟨sufD, hD⟩)
+    obtain ⟨suf2, hsuf2⟩ := hpre2
+    exact ⟨n + d, suf2, hsuf2.symm⟩
+
 end BeamcProofs.Top.CutEndToEndSync
