@@ -1200,6 +1200,7 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
               obtain ⟨at0, -, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
               split at hrb
               · obtain ⟨i10, -, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
+                dsimp only at hrb
                 split at hrb
                 · obtain ⟨i12, -, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
                   obtain ⟨mo6, -, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
@@ -1231,17 +1232,15 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
           if l_chk != opt_verify.seg.NONE then
             do
             let i7 ← lift (UScalar.cast .Usize h1)
-            let i8 := alloc.vec.Vec.len lp'
             let (r, b) ←
-              if i7 < i8 then
+              if i7 < lp'.len then
                 do
                 let i9 ← lift (UScalar.cast .Usize h1)
                 let «at» ←
                   alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.Usize) lp' i9
                 if «at» != mach_verify.segprod.NOPOS then
                   let i10 ← «at» + 2#usize
-                  let i11 := alloc.vec.Vec.len mf.ops
-                  if i10 < i11 then
+                  if i10 < mf.ops.len then
                     let i12 ← «at» + 1#usize
                     let mo6 ←
                       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beamc_core.mach.MachOp) mf.ops i12
@@ -1282,7 +1281,9 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
           rw [(Prod.mk.inj (Result.ok_injective htramp)).2]
       · rw [if_neg h1n] at htramp ⊢
         rw [(Prod.mk.inj (Result.ok_injective htramp)).2]
-    refine (bind_eq_ok _ _ _).mpr ⟨(p_lhs, tramp_ok), htramp', ?_⟩
+    refine (bind_eq_ok _ _ _).mpr ⟨(p_lhs, tramp_ok), ?_, ?_⟩
+    · convert htramp' using 1
+      dsimp only [p_lhs]
     dsimp only [p_lhs]
     have hr : Rest ⟨ri', lp', co', fr', st, en, re, rp, lc, eb⟩
         ⟨ri', lp', co', fr', st', en', re', rp', lc', eb'⟩ := ⟨rfl, rfl, rfl, rfl⟩
