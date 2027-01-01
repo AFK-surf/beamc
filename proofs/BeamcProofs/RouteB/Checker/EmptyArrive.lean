@@ -1210,7 +1210,7 @@ theorem emptyPos_macro
         · have hi'1 : i' = j + 1 := by omega
           subst hi'1
           obtain ⟨q', -, -, hpq', -, -, hrh', -, -⟩ := hhj
-          obtain ⟨-, -, q_i, hqi_val, ⟨_, hcall_i⟩, -⟩ := hclA
+          obtain ⟨-, h5_i, q_i, hqi_val, ⟨_, hcall_i⟩, -⟩ := hclA
           have hqi_eq : q_i.val = q'.val + 5 := by omega
           obtain ⟨-, -, -, -, -, -, -, -, -, -, ⟨_, hcmp1, -⟩, -, -, -⟩ :=
             BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hrh'
