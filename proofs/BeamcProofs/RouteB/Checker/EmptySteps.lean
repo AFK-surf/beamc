@@ -171,9 +171,9 @@ theorem arr_jmp {P : WProg World} {st : Nat → MachEv.State World} {i : Nat} {l
       simp [EndOp] at he
     · obtain rfl : i' = i := by omega
       rw [hop] at ho
-      cases ho
+      simp at ho
   · rintro ⟨-, -, i', h, hhj, -⟩
-    obtain ⟨_, _, _, -, -, -, -, ho, -⟩ := hhj
+    obtain ⟨⟨_, _, ho, -⟩, -⟩ := hhj
     obtain rfl : i' = i := by omega
     rw [hop] at ho
     exact absurd ho (by simp)
