@@ -176,7 +176,7 @@ theorem at_inv {X : CutCtx World} {W : SegCalls} {eC : Nat → BitVec 64} {pin :
   obtain ⟨hcc, hA, ht, hlt, hch⟩ := hp
   obtain ⟨y, psT, lits, hT, hr, fa, vu⟩ := tgtAt_facts hA ht i hlt
   have hpcT : TgtPc X W pin ci σt y := by
-    obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ := hI pi ci ar0 w0 tr hcc hA ht hlt hch y psT lits hT fa vu hr
+    obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ := (hI pi ci ar0 w0 tr hcc hA ht hlt hch y psT lits hT fa vu hr).1
     exact h
   have h' := hpcT
   obtain ⟨-, _, c1, _, -, I, hc, -⟩ := h'

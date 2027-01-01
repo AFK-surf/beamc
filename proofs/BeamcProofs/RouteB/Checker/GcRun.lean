@@ -283,11 +283,31 @@ theorem epoch_run (R0 : Reads) (epo : EpochOpens R) (ha : R.ATrav k0 (i + 1) k')
       MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k'.1)) ∧
     (ps'.gc_epochs.val = psT.gc_epochs.val → (P.ma g k0 pi ar0 w0).view st2.epoch.val =
       (P.ma g k0 pi ar0 w0).view y.2.1.epoch.val) := by
-  have hT1 : TgtAt (P.X g) pi ci ar0 w0 (i + 1) (restart ar2 st2 cur2) ps' lits := by
-    obtain ⟨a1, b1, c1, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, sp0, ar4s, st2s, ps0, al,
-      h1, h2, h3, h4, h5, h6, h7, h8, w⟩ := hT
-    exact ⟨a1, b1, c1, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, sp0, ar4s, st2s, ps0, al,
-      h1, h2, h3, h4, h5, h6, h7, h8, .event (.iter w hi) hte⟩
+  have hT1 : ∃ lits', TgtAt (P.X g) pi ci ar0 w0 (i + 1) (restart ar2 st2 cur2) ps' lits' := by
+    obtain ⟨y', ps'', lits', hT', hy', -, -⟩ :=
+      BeamcProofs.RouteB.Checker.WalkPos.tgtAt_facts hr.2.1 hr.2.2.1 (i + 1) (by have := hr.2.2.2.1; omega)
+    have hpx : pi.val < (P.X g).cert.paths.val.length := by obtain ⟨_, hpx, _⟩ := hT; exact hpx
+    have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
+    obtain ⟨x0, ps0, q0, qy, qy', h0, w, w'⟩ :=
+      BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hpx hs hT hT'
+    cases w' with
+    | iter hz hi' =>
+      obtain ⟨rfl, rfl, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ _ _ w hz hy (BeamcProofs.RouteB.Checker.Walk.iter_running hi')
+      have := BeamcProofs.CertCheck.RetWord.iter_det hi hi'
+      rw [this] at hy'; cases hy'
+    | event hz hte_ hsmf_ =>
+      cases hz with
+      | iter hz' hi' =>
+        obtain ⟨rfl, rfl, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ _ _ w hz' hy (BeamcProofs.RouteB.Checker.Walk.iter_running hi')
+        have ed := BeamcProofs.CertCheck.RetWord.iter_det hi hi'
+        simp only [Prod.mk.injEq] at ed
+        obtain ⟨rfl, rfl, rfl, rfl, -⟩ := ed
+        rw [hte] at hte_
+        simp only [Result.ok.injEq, Prod.mk.injEq] at hte_
+        obtain ⟨-, rfl, rfl, rfl, rfl⟩ := hte_
+        obtain ⟨rfl, -⟩ := hsmf_.nonbranch (by simp)
+        exact ⟨lits', hT'⟩
+  obtain ⟨lits', hT1⟩ := hT1
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   have e := tgt_gc_epoch R0 hy hi hte
   exact epo ha hr.2.1 hT hT1 hy rfl (by show y.2.1.epoch.val < st2.epoch.val; omega)

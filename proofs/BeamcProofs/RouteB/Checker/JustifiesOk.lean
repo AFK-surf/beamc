@@ -81,7 +81,7 @@ theorem justOk_of
     (h : certcheck_mach.path_check.justifies ar ps px d node holds w = ok (b, ar', w'))
     (kids : KidsIn ar') (wf : ArenaWF ar') (lin : LitsIn S ar') (hok : Ok S f V ar ps) : Ok S f V ar' ps := by
   have fr : FrW ar ar' := wordGrow_justifies gtw_derive_decision h
-  exact Ok.growWords ⟨fr.1.1, fr.2⟩ kids wf lin hok
+  exact Ok.growWords ⟨fr.1.1, fr.2.1⟩ kids wf lin hok
 
 /-- The `justOk` hypothesis of `okStep_src` and its `SwitchSrc` / goto siblings (accepting). -/
 theorem justOk_forall
@@ -99,7 +99,7 @@ theorem justOk_forall'
       ar'.overflow = false → KidsIn ar' ∧ ArenaWF ar' ∧ LitsIn S ar' → ∀ q, Ok S f V ar q → Ok S f V ar' q :=
   fun _ _ _ _ _ _ _ _ _ h _ fin q o =>
     have fr := wordGrow_justifies gtw_derive_decision h
-    Ok.growWords ⟨fr.1.1, fr.2⟩ fin.1 fin.2.1 fin.2.2 o
+    Ok.growWords ⟨fr.1.1, fr.2.1⟩ fin.1 fin.2.1 fin.2.2 o
 
 /-- The `jframe` hypothesis of `okStep_src` and its siblings, unchanged in shape: the accepted
 arena extends the input on the mirror and keeps it well formed. -/
@@ -110,7 +110,7 @@ theorem jframe_forall :
       absArena ar <+: absArena ar' ∧ ((absArena ar).WF → (absArena ar').WF) := by
   intro ar ps px d node holds w ar' w' h _ _
   have fr : FrW ar ar' := wordGrow_justifies gtw_derive_decision h
-  have g : WordGrow ar ar' := ⟨fr.1.1, fr.2⟩
+  have g : WordGrow ar ar' := ⟨fr.1.1, fr.2.1⟩
   exact ⟨g.absPre, absWF_wordGrow g⟩
 
 /-- The `jframe` hypothesis of `switch_step` / `switch_loop` / `ok_src_switch` / `src_switch_sound`:
@@ -122,7 +122,7 @@ theorem jframe_forall' :
       absArena ar <+: absArena ar' ∧ ((absArena ar).WF → (absArena ar').WF) ∧ ar.overflow = false := by
   intro ar ps px d node holds w ar' w' h nov _
   have fr : FrW ar ar' := wordGrow_justifies gtw_derive_decision h
-  have g : WordGrow ar ar' := ⟨fr.1.1, fr.2⟩
+  have g : WordGrow ar ar' := ⟨fr.1.1, fr.2.1⟩
   refine ⟨g.absPre, absWF_wordGrow g, ?_⟩
   cases e : ar.overflow
   · rfl
@@ -136,7 +136,7 @@ theorem jframe_forall_false' :
       absArena ar <+: absArena ar' ∧ ((absArena ar).WF → (absArena ar').WF) ∧ ar.overflow = false := by
   intro ar ps px d node holds w ar' w' h nov _
   have fr : FrW ar ar' := wordGrow_justifies gtw_derive_decision h
-  have g : WordGrow ar ar' := ⟨fr.1.1, fr.2⟩
+  have g : WordGrow ar ar' := ⟨fr.1.1, fr.2.1⟩
   refine ⟨g.absPre, absWF_wordGrow g, ?_⟩
   cases e : ar.overflow
   · rfl
@@ -150,6 +150,6 @@ theorem justOk_forall_false'
       ar'.overflow = false → KidsIn ar' ∧ ArenaWF ar' ∧ LitsIn S ar' → ∀ q, Ok S f V ar q → Ok S f V ar' q :=
   fun _ _ _ _ _ _ _ _ _ h _ fin q o =>
     have fr := wordGrow_justifies gtw_derive_decision h
-    Ok.growWords ⟨fr.1.1, fr.2⟩ fin.1 fin.2.1 fin.2.2 o
+    Ok.growWords ⟨fr.1.1, fr.2.1⟩ fin.1 fin.2.1 fin.2.2 o
 
 end BeamcProofs.RouteB.Cut.Word

@@ -316,7 +316,7 @@ theorem prefix_down {f : BeamcCore.Opt.ssa.SsaFunction} {S : Nat → Prop} {a e 
 theorem endFacts_down {f : BeamcCore.Opt.ssa.SsaFunction} {S : Nat → Prop} {a e : Arena} (g : Fr a e)
     (h : EndFacts f S e) : EndFacts f S a := by
   have pre := prefix_down g h
-  obtain ⟨fa, bd, ty, vu, li⟩ := h
+  obtain ⟨fa, bd, ty, vu, li, hmax⟩ := h
   have hst : ∃ st : certcheck_mach.MState, certcheck_mach.MState.new = ok st := by
     unfold certcheck_mach.MState.new
     exact ⟨_, rfl⟩
@@ -324,7 +324,8 @@ theorem endFacts_down {f : BeamcCore.Opt.ssa.SsaFunction} {S : Nat → Prop} {a 
   have fa' : BeamcProofs.CertCheck.Walk.Facts a :=
     BeamcProofs.CertCheck.Walk.facts_back' (a := (a, st)) (b := (e, st)) ⟨pre, g.1⟩ fa
   refine ⟨fa', by have := pre.length_le; omega, typedOps_down (pre.map _)
-    (BeamcProofs.RouteB.Cut.Word.finPre_of_facts fa' a (List.prefix_refl _)).2.1 ?_ ty, vu.of_prefix pre, li.of_prefix pre⟩
+    (BeamcProofs.RouteB.Cut.Word.finPre_of_facts fa' a (List.prefix_refl _)).2.1 ?_ ty,
+    vu.of_prefix pre, li.of_prefix pre, by have := pre.length_le; omega⟩
   simp only [BeamcProofs.SsaSym.Ext.absArena, List.length_map, BeamcProofs.SsaSym.NONE]
   omega
 
@@ -402,6 +403,8 @@ theorem path_fr (gcG : GcGrows) {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
   pb h as stM
   pb h as sp
   pb h as ⟨ar4s, st2s, ps0⟩ with hasp
+  pb h as startBlk
+  pb h as smf
   pb h as ⟨ar5, work2, pc1, st3, code1, ps, cur, tend⟩ with hloop
   isplit h
   · ok_inj h; rename_i hne; simp [h.1] at hne
@@ -475,7 +478,7 @@ theorem path_fr (gcG : GcGrows) {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
       · ok_inj step; subst step; exact hfr
   -- the target walk
   have g7 : Fr ar4s ar5 := by
-    obtain ⟨n, stp, e, -, hw⟩ := path_loop1_walk hloop
+    obtain ⟨n, stp, e, q', -, hw⟩ := path_loop1_walk hloop
     have g := walkRun_grow ⟨fun _ => 0, fun _ => 0, none, none, none⟩ gcG (barGrows gcG) hw
       (.inr fun k hk => by cases hk)
     exact Fr.of_grows ⟨g.1, g.2⟩

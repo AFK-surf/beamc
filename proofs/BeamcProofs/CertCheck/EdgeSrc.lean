@@ -590,7 +590,7 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
         noDead := fun i u t v hu hv hd =>
           False.elim ((hnd i t v (har ▸ hd) hv).2 u (har ▸ hu)),
         run := .refl _, er := rfl,
-        pk := .refl _, fin := finE, md := hmod, pc := hpcσ, safe := safe, reach := reach,
+        pk := .refl _, fin := finE, md := hmod, pc := hpcσ, safe := safe.1, reach := reach,
         vals := srcVals_seen fun v i _ hv hn => (env.1 v i (old v i hv) hn).1,
         seen := fun v i _ hv br => seen_of hv (fun hn => (env.1 v i (old v i hv) hn).2)
           (fun e hr => env.2.1 v (e ▸ old v i hv) hr) br,
@@ -615,7 +615,7 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
         noDead := fun i u t v hu hv hd =>
           False.elim ((DeadIsMapGet.grow (BeamcProofs.SsaSym.Ext.ext_prefix (frS.2 finE.1 bdE)) vin hnd i t v hd hv).2 u hu),
         run := .refl _, er := rfl,
-        pk := .refl _, fin := finE, md := hmod, pc := hpcσ, safe := safe, reach := reach,
+        pk := .refl _, fin := finE, md := hmod, pc := hpcσ, safe := safe.1, reach := reach,
         vals := srcVals_seen fun v i _ hv hn => (envF.1 v i hv hn).1,
         seen := fun v i _ hv br => seen_of hv (fun hn => (envF.1 v i hv hn).2)
           (fun e hr => envF.2.1 v (e ▸ hv) hr) br,
@@ -624,7 +624,7 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
       fun _ => .inl ⟨.inl hne, rfl, rfl⟩⟩
   rcases last_ready R gcG hA ht nb hs hpc hpx hwalk hsg hi coh fa termL side aliveLt sy hnp hmod hpcσ env S link
     (fun i t v hd hv u => (hnd i t v hd hv).2 u) eps
-    reach safe (typed_of_accepted hA _ _ _ hs _ _ _ _ (.inl sy))
+    reach safe.1 (typed_of_accepted hA _ _ _ hs _ _ _ _ (.inl sy))
     (fun _ h => litTuplesOk_of_facts lf hlit hnames.1 h) hne
     with ⟨nedge, -⟩ | ⟨t', a', wS, kk, bi, gE, hfo, hk, nr, h, -, at0⟩
   · exact absurd rfl (nedge t a)

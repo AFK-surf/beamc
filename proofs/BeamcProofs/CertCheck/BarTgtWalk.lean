@@ -588,7 +588,7 @@ theorem pendVal_of_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} 
     (src : SrcPart X c σs pi ci ar0 w0 psT vn pw ep rv) (rvl : ResVal psT y.1) :
     ∃ Es, PendVal pw y.1 psT vn Es := by
   obtain ⟨_, _, arS0, psS0, wS0, _, _, _, _, hs, -⟩ := src_walk_of_accepted hA
-  obtain ⟨_, _, _, _, _, _, _, _, run, -, preE, -, h0⟩ := tgt_rest R ht hy hs
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, run, -, preE, -, h0⟩ := tgt_rest R ht hy hs
   have pre0 : y.1.nodes.val <+: arS0.nodes.val :=
     (rtg_grow R gcG run (.inr fun k hk => by cases hk)).trans preE
   have back : ∀ {arS : Arena} {Es : Env}, y.1.nodes.val <+: arS.nodes.val → PendVal pw arS psT vn Es →
@@ -847,7 +847,7 @@ theorem bar_once (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Usize} 
     (∀ b ∈ psT.bars.val, b.step ≠ step) ∧ vals.val.Nodup := by
   have hr := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   unfold TgtAt at ht
-  obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, trs, sp0, ar4s, st2s, ps0, al, -, -, hpr, -, hsm, -, -, hasp, hw⟩ := ht
+  obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, trs, sp0, ar4s, st2s, ps0, al, smf0, q0, -, -, hpr, -, hsm, -, -, hasp, -, hw⟩ := ht
   obtain ⟨_, _, crun⟩ := ct
   have c0 : CurRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
       { step := 0#u32, choice := 0#u32 } tr := by
@@ -1506,7 +1506,7 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
   have pv : PendVal (pwOf X RR H ci pi ar0 w0) ar psT vn EsP := pv0.of_push preY rfl (fun _ h => h)
   have hub : certcheck_mach.path_check.unboxed_lanes X.f = ok y.2.1.unboxed := by
     unfold TgtAt at ht
-    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, hsr, _, _, _, hsm, _, _, hasp, hw⟩ := ht
+    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, smf0, q0, hsr, _, _, _, hsm, _, _, hasp, -, hw⟩ := ht
     obtain ⟨-, -, ⟨_, _, _, hst2s⟩, -⟩ := apply_src_projs_fields hasp
     have hmf := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
     rw [BeamcProofs.CertCheck.RegsIn.unboxed_run R hw (.inl hr), hst2s]
@@ -1592,7 +1592,7 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
   obtain ⟨_, _, nres, _, -, -, -, -, -, hl, -⟩ := bp.2.2.2.2
   obtain ⟨once, nodup⟩ : (∀ b ∈ psT.bars.val, b.step ≠ step) ∧ vals.val.Nodup := by
     unfold TgtAt at ht
-    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, -, -, hpr, -, hsm, -, _, hasp, hw⟩ := ht
+    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, smf0, q0, -, -, hpr, -, hsm, -, _, hasp, -, hw⟩ := ht
     obtain ⟨p4s, o4s, -, ⟨ws0, hps0⟩⟩ := apply_src_projs_fields hasp
     obtain ⟨_, _, crun⟩ := ct
     have c0 : CurRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
@@ -3754,9 +3754,9 @@ private theorem not_isNcBar_of_collects {X : CutCtx World} {pi ci : Usize} {ar0 
     ¬ BeamcProofs.CertCheck.MovedWords.isNcBar ps' st2.epoch.val := by
   rintro ⟨_, b, hb, hbe, hbf⟩
   unfold TgtAt at ht
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hasp, hwr⟩ := ht
-  obtain ⟨-, -, -, ⟨_, hps⟩⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
-  have hblt := walkRun_bars_lt (Reads.ofState σt.m) (fun _ h0 => by simp [startP, hps] at h0) hwr
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hasp, _, hwr⟩ := ht
+  have hblt := walkRun_bars_lt (Reads.ofState σt.m)
+    (fun _ h0 => by rw [BeamcProofs.CertCheck.CutWalk.apply_src_projs_bars hasp] at h0; simp [startP] at h0) hwr
     (.inl (BeamcProofs.RouteB.Checker.Walk.iter_running hi))
   have hss := BeamcProofs.CertCheck.CallMove.stop_sstep (Reads.ofState (seen X W ci σt y).m) hi
   have hep : st.epoch = y.2.1.epoch := hss.1.2.2.2.2.1

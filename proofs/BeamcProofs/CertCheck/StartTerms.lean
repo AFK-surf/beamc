@@ -348,9 +348,9 @@ theorem terms_tgtAt {World : Type} {X : CutCtx World} {pi ci : Usize} {ar0 : Bea
         X.f.val_types.val[u.val]? = some BeamcCore.Opt.ssa.ValType.Term) ∨
       ∃ p ∈ psT.src_proj_words.val, p.2 = t := by
   unfold TgtAt at ht
-  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al,
-    hsr, -, hpr, -, hsm, -, -, hasp, hw⟩ := ht
-  obtain ⟨rfl, rfl⟩ := BeamcProofs.CertCheck.CutWalk.WalkRun.zero hw rfl
+  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, smf0, q,
+    hsr, -, hpr, -, hsm, -, -, hasp, _, hw⟩ := ht
+  obtain ⟨rfl, rfl, -⟩ := BeamcProofs.CertCheck.CutWalk.WalkRun.zero hw rfl
   obtain ⟨p4s, o4s, -, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
   have hm := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
   intro t ht'

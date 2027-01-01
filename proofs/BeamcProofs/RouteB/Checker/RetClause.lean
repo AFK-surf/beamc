@@ -101,7 +101,7 @@ theorem end_here {g c k0 i : Nat} (F : FnFacts P g) (T : TableOf P g) (tr : P.Tr
     rw [hn] at hcy
     exact Prod.mk.inj (Option.some.inj hcy)
   exact ⟨pi, ci, ar0, w0, t, y, psT, lits, ar, st, stp, e, a, cl, ip, hpc, hsg, hT, hy, fa, hi, hn, ha, hE, hc, hkd,
-    hI pi ci ar0 w0 t hci hA ht hit hch y psT lits hT fa vu hy⟩
+    (hI pi ci ar0 w0 t hci hA ht hit hch y psT lits hT fa vu hy).1⟩
 
 section Here
 variable {g c k0 i : Nat} {π : Nat → Nat} {eC : Nat → BitVec 64} {pin : EntryPin} {σs : State World}

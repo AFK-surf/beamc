@@ -116,7 +116,7 @@ theorem cmp_next (R0 : Reads) (hA : Accepted X pi ci ar0 w0) (ct : PathTrace X p
   obtain ⟨ch, hn⟩ := (step_of_trace ht ct hr).resolve_right small
   have hlt : i + 1 < tr.length := armRun_next r i _ ch a hn ha ⟨_, _, _, _, hk⟩
   obtain ⟨y', ps1, lits1, ht', hr', fa', -, -, li⟩ := BeamcProofs.RouteB.Checker.WalkPos.tgtAt_factsL hA ct (i + 1) hlt
-  obtain ⟨x0, ps0, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hsg ht ht'
+  obtain ⟨x0, ps0, q0, q1, q2, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc ht.2.1 hsg ht ht'
   have inv : ∀ {z : WState}, Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y z →
       (z.2.2.2.2 = false → ∀ k, z.2.2.2.1 ≠ certcheck_mach.Ev.Bad k) →
       ∃ out A0 S0 S, certcheck_mach.resolve_all y.1 y.2.1 (alloc.vec.Vec.deref xs) = ok (out, A0, S0) ∧
@@ -133,13 +133,13 @@ theorem cmp_next (R0 : Reads) (hA : Accepted X pi ci ar0 w0) (ct : PathTrace X p
     obtain ⟨_, _, _, _, _, -, -, -, -, h5⟩ := BeamcProofs.CertCheck.EventZones.bifcmp_shape _ _ a hi ha hk nb
     exact ⟨out, A0, S0, S, h1, h2, h3, h4, _, h5.2⟩
   rcases WalkRun.succ_inv h0 w' with
-      ⟨z, hz, hit⟩ | ⟨z, ar, st, cur, ev, q, hz, hit, ar2, st2, cur2, hte, rfl⟩
-  · obtain ⟨rfl, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ w hz hr
+      ⟨z, hz, hit⟩ | ⟨z, ar, st, cur, ev, q, qz, hz, hit, ar2, st2, st3, cur2, hte, -, rfl⟩
+  · obtain ⟨rfl, -, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ _ _ w hz hr
       (BeamcProofs.RouteB.Checker.Walk.iter_running hit)
     obtain ⟨_, _, _, _, -, -, -, hf, -⟩ := inv hit (fun e => by rw [hr'] at e; cases e)
     rw [hr'] at hf
     cases hf
-  · obtain ⟨rfl, rfl⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ w hz hr
+  · obtain ⟨rfl, rfl, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ _ _ w hz hr
       (BeamcProofs.RouteB.Checker.Walk.iter_running hit)
     obtain ⟨out, A0, S0, S, hres, hok, hw, -, k, hk'⟩ := inv hit
       (fun _ => nobad_of_event ct ht hpc hsg hit hte)

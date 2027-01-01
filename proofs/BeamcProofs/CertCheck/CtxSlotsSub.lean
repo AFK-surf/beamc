@@ -863,10 +863,13 @@ theorem tgtEvent_ctx_sub (R : Reads) {s : opt_verify.seg.Segment}
 theorem walkRun_ctx_sub' {World : Type} (R : Reads)
     (gcG : BeamcProofs.CertCheck.CutWalk.GcGrows)
     {s : opt_verify.seg.Segment} {choices : Slice U32}
+    {cfg : BeamcProofs.CertCheck.CutWalk.SmfCtx}
     {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P}
+    {q0 : BeamcProofs.CertCheck.CutWalk.SmfState}
     {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState} {ps : certcheck_mach.path_check.P}
+    {q : BeamcProofs.CertCheck.CutWalk.SmfState}
     {hr : U32} {arH : BeamcCore.Opt.ssa_sym.sym.Arena}
-    (hw : WalkRun s choices x0 ps0 n y ps)
+    (hw : WalkRun s choices cfg x0 ps0 q0 n y ps q)
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID)
     (fa : BeamcProofs.CertCheck.Walk.Facts y.1)
     (hom : BeamcProofs.CertCheck.HomesSp.HomesInv arH (x0.1, x0.2.1))
@@ -878,7 +881,7 @@ theorem walkRun_ctx_sub' {World : Type} (R : Reads)
     ∀ b ∈ y.2.1.ctx_slots.val, b ∈ y.2.1.terms.val := by
   induction hw with
   | refl => exact h0
-  | @iter m z w pz hw' hi ih =>
+  | @iter m z w pz q hw' hi ih =>
     have hrun := BeamcProofs.RouteB.Checker.Walk.iter_running hi
     rcases z with ⟨ar, st, cur, ev, run⟩
     rcases w with ⟨ar', st', cur', ev', run'⟩
@@ -903,7 +906,7 @@ theorem walkRun_ctx_sub' {World : Type} (R : Reads)
       have fa_pre := BeamcProofs.CertCheck.Walk.facts_back' g fa
       have hkept := (BeamcProofs.CertCheck.InArenaWalk.kept_run R gcG hw' (.inl rfl) fa_pre hom rv hk0 hMv0 hpw0).1
       exact iter_ctx_sub R s choices hi hkept.1 fa.2.2.1 (ih (.inl rfl) fa_pre) nobad
-  | @event m ar st cur ev pz ar2 st2 ps1 cur2 hw' ht ih =>
+  | @event m ar st cur ev pz q ar2 st2 st3 ps1 cur2 q2 hw' ht hsmf ih =>
     have hb : ∀ k, ev = .Bad k → k = opt_verify.VALID := by
       intro k hk
       subst hk
@@ -915,7 +918,9 @@ theorem walkRun_ctx_sub' {World : Type} (R : Reads)
     have g := BeamcProofs.CertCheck.CutWalk.tgt_event_grow (BeamcProofs.CertCheck.CutWalk.barGrows gcG) ht
     have fa_pre := BeamcProofs.CertCheck.Walk.facts_back' g fa
     have hkept := (BeamcProofs.CertCheck.InArenaWalk.kept_run R gcG hw' (.inr hb) fa_pre hom rv hk0 hMv0 hpw0).1
-    exact tgtEvent_ctx_sub R ht hkept.1.1.1 (ih (.inr hb) fa_pre)
+    have hfm : st3 = { st2 with tags := st3.tags, sizes := st3.sizes } := hsmf.frame
+    have hres := tgtEvent_ctx_sub R ht hkept.1.1.1 (ih (.inr hb) fa_pre)
+    rw [hfm]; simpa using hres
 
 /-- At every running state of an accepted path's target walk, `ctx_slots ⊆ terms`. -/
 theorem ctxSub_tgtAt {World : Type} (R : Reads)
@@ -928,8 +933,8 @@ theorem ctxSub_tgtAt {World : Type} (R : Reads)
     (fa : BeamcProofs.CertCheck.Walk.Facts y.1) :
     ∀ b ∈ y.2.1.ctx_slots.val, b ∈ y.2.1.terms.val := by
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al,
-    hsr, -, hpr, htr, hsm, hbf, hsp, hasp, hw⟩ := ht
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, smf0, q0,
+    hsr, -, hpr, htr, hsm, hbf, hsp, hasp, hsmf0, hw⟩ := ht
   obtain ⟨homes, ar1, hch, hh⟩ := BeamcProofs.CertCheck.HomesStart.startRun_homes hsr
   have g13 := BeamcProofs.CertCheck.StartGrows.startGrows X ci.val ar0 w0 w1 ar3 st env rd lits hsr homes ar1 hch
   have g34 := BeamcProofs.CertCheck.CutWalk.paired_results_grow hpr

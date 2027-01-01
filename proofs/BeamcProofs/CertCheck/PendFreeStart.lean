@@ -246,8 +246,8 @@ theorem pendFree_start {X : CutCtx World} {c : Nat} (hs : StartReads X c) :
       BeamcProofs.CertCheck.PendPin.PendFree psT lits (y.1, y.2.1) := by
   intro pi ci ar0 w0 y psT lits hci _ ht
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hw⟩ := ht
-  obtain ⟨rfl, rfl⟩ := WalkRun.zero hw rfl
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, smf0, q0, hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hw⟩ := ht
+  obtain ⟨rfl, rfl, -⟩ := WalkRun.zero hw.2 rfl
   subst hci
   have g := paired_results_grow hpr
   obtain ⟨p4s, o4s, -, ⟨ws, hps0⟩⟩ := apply_src_projs_fields hasp
@@ -298,7 +298,7 @@ theorem valsVal_at (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : CutCtx 
     ∀ t ∈ vals.val, (∃ k, y.1.nodes.val[t.val]? = some (.Val k)) ∨
       ∃ j, y.1.nodes.val[t.val]? = some (.Fresh j) := by
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hw⟩ := ht
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, smf0, q0, hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, -, hw⟩ := ht
   have g := walkRun_grow R gcG (barGrows gcG) hw (.inr hy)
   obtain ⟨p4s, o4s, -, ⟨ws, hps0⟩⟩ := apply_src_projs_fields hasp
   have g4s : Grows ar4 ar4s := ⟨p4s, o4s⟩

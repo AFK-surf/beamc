@@ -807,7 +807,7 @@ theorem prim_query_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.
     barrier_epochs R0 CutStepGlue.gcGrows ht hy hss hpc hs hi hte
   have hlt := (List.getElem?_eq_some_iff.mp hbar).1
   obtain ⟨hpx, x', b', sb, bu, fr, z, σ1, tr1, Es, h1, h2, h5, hn, st1, er1, pk, at1,
-      ⟨envT, hlit, hnames⟩, -, -, pairW⟩ :=
+      ⟨envT, hlit, hnames⟩, -, -, -, pairW, -⟩ :=
     BeamcProofs.CertCheck.BifVals.pair_at R0 CutStepGlue.gcGrows hA ht hpc hs hi hte coh zin mvi.1 al src fa nnv
       F.call.lk F.call.lf F.call.stat F.edge.heap (by rw [eA]; exact al8) (by rw [eA]; exact hnc) hres nn
       (argWord := fun j => xWord mabi σt j)
@@ -961,9 +961,9 @@ theorem prim_query_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.
       rcases hu with rfl | rfl
       · exact hu0ty
       · exact hu1ty
-    have w0 := pairW.2 hpb Fe fF Fz (fun u hu => hdom u (hus_sub u hu)) hty_us hreads 0 u0 fv
+    have w0 := pairW hpb Fe fF Fz (fun u hu => hdom u (hus_sub u hu)) hty_us hreads 0 u0 fv
       (by simp [hkus, hus]) rfl
-    have w1 := pairW.2 hpb Fe fF Fz (fun u hu => hdom u (hus_sub u hu)) hty_us hreads 1 u1 av
+    have w1 := pairW hpb Fe fF Fz (fun u hu => hdom u (hus_sub u hu)) hty_us hreads 1 u1 av
       (by simp [hkus, hus]) rfl
     have hnr0 : ¬ BeamcProofs.SsaSym.Ext.RawId (P.X g).f u0 :=
       hStat.raw.row sb (List.mem_of_getElem? hsb) _ (List.mem_of_getElem? hins)
@@ -1027,15 +1027,18 @@ theorem prim_query_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.
         · have resV : BeamcProofs.CertCheck.ResVal.ResVal psT ar := by
             have ht' := ht
             unfold TgtAt at ht'
-            obtain ⟨_, _, _, w1, ar3', st0', stM', env', rd', ar4, br, bf, trs, sp, ar4s, st2s, ps0, al', -, -, hpr, -, hsm', -, -, hasp, hw⟩ := ht'
+            obtain ⟨_, _, _, w1, ar3', st0', stM', env', rd', ar4, br, bf, trs, sp, ar4s, st2s, ps0, al', smf0, q0,
+              _, _, hpr, -, hsm', -, -, hasp, _, hw⟩ := ht'
             obtain ⟨p4s, -, -, ⟨ws0, hps0⟩⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
             have no4 : ar4.overflow = false := by
               cases h0 : ar4.overflow
               · rfl
               · exfalso
                 obtain ⟨-, o4s, -, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
-                have := (walkRun_grow R0 CutStepGlue.gcGrows (barGrows CutStepGlue.gcGrows)
-                  ((hw.iter hi).event hte) (.inl rfl)).2 (o4s h0)
+                have hgr_w := walkRun_grow R0 CutStepGlue.gcGrows (barGrows CutStepGlue.gcGrows) hw (.inl (BeamcProofs.RouteB.Checker.Walk.iter_running hi))
+                have hgr_i := iter_grow hi (good_of_event hte)
+                have hgr_e := tgt_event_grow (barGrows CutStepGlue.gcGrows) hte
+                have := hgr_e.2 (hgr_i.2 (hgr_w.2 (o4s h0)))
                 rw [no2] at this; cases this
             have rv4 : BeamcProofs.CertCheck.ResVal.ResVal ps0 ar4 :=
               BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := ps0) (by rw [hps0]; rfl) hpr no4
@@ -1378,7 +1381,7 @@ private theorem prim_query_srcPart (R0 : Reads) (S : ProgStat P mabi row sigs) (
     barrier_epochs R0 CutStepGlue.gcGrows ht hy hss hpc hs hi hte
   have hltB := (List.getElem?_eq_some_iff.mp hbar).1
   obtain ⟨hpx, x', b', sb, bu, fr, z, σ1, tr1, Es, h1, h2, h5, hn, st1, er1, pk, at1,
-      ⟨envT, hlit, hnames⟩, ⟨link, vin⟩, noDead, pend, pairW⟩ :=
+      ⟨envT, hlit, hnames⟩, ⟨link, vin⟩, noDead, pend, pairW, hSmf⟩ :=
     BeamcProofs.CertCheck.BifVals.pair_at R0 CutStepGlue.gcGrows hA ht hpc hs hi hte coh zin mvi al src fa nnv
       F.call.lk F.call.lf F.call.stat F.edge.heap (by rw [eA]; exact al8) (by rw [eA]; exact hnc) hres nn
       (argWord := fun j => xWord mabi σt j)
@@ -1576,7 +1579,10 @@ private theorem prim_query_srcPart (R0 : Reads) (S : ProgStat P mabi row sigs) (
             · exact .inl ⟨rfl, rfl⟩
             · exact .inr ⟨rfl, rfl⟩))
     rw [pwE]
-    exact .inl hS0
+    have hmp : BeamcProofs.CertCheck.CutWalk.measureP psT < BeamcProofs.CertCheck.CutWalk.measureP ps' :=
+      BeamcProofs.CertCheck.CutWalk.recStep_barrier_lt (BeamcProofs.CertCheck.WalkRecord.tgt_event_rec R0 hte)
+    exact .inl (hS0 (BeamcProofs.CertCheck.CutWalk.smfForEs_of_nonbranch R0 CutStepGlue.gcGrows
+      ht hpc hs hi hte (fun _ _ _ h => by cases h) (iter_grow hi (good_of_event hte)).1 hmp hSmf))
   · -- Tail call barrier cannot be `B_PRIM`
     exfalso
     have hsb_u : (P.X g).f.blocks.val[bu.val]? = some sb := by rw [h2.hbu]; exact h2.hsb
@@ -1996,14 +2002,14 @@ theorem out_funArity (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
         have hb := hI pi ci ar0 w0 tr hr.1 hr.2.1 hr.2.2.1 (by have := hr.2.2.2.1; omega)
           (fun j hj => (hr.2.2.2.2 j (by omega)).trans (by unfold push; rw [ite_eq_right (by omega)]))
           y psT lits ht fa vu hy
-        obtain ⟨Zn, vn, npin, coh, zin, ⟨hpx_c, -, -, -, mvi⟩, -, ⟨-, al⟩, src, -⟩ := id hb
+        obtain ⟨Zn, vn, npin, coh, zin, ⟨hpx_c, -, -, -, mvi⟩, -, ⟨-, al⟩, src, -⟩ := id hb.1
         have faA : BeamcProofs.CertCheck.Walk.Facts ar :=
           BeamcProofs.CertCheck.Walk.facts_back' (a := (ar, st)) (b := (ar2, st2))
             (BeamcProofs.CertCheck.CutWalk.tgt_event_grow (BeamcProofs.CertCheck.CutWalk.barGrows CutStepGlue.gcGrows) hte) fa2
         have nnv := (BeamcProofs.CertCheck.NoNewValue.event_noNew R0 hr.2.1 hr.2.2.1 hr.2.2.2.1 ht hpc hs hi hte).1
         have I' := F.table.inv ci hs
         obtain ⟨ch', hn'⟩ := (BeamcProofs.RouteB.Checker.EmptyMoved.step_of_trace ht hr.2.2.1 hy).resolve_right (by
-          obtain ⟨_, _, _, -, -, -, -, -, -, -, -, c1, -, -, -, hc1, -⟩ := id hb
+          obtain ⟨_, _, _, -, -, -, -, -, -, -, -, c1, -, -, -, hc1, -⟩ := id hb.1
           have := I'.lt hc1; have := I'.cap; omega)
         obtain ⟨pi0', ar00', w00', t0', ch0', ra0', hn0'⟩ := ra
         obtain ⟨eci, est⟩ := BeamcProofs.RouteB.Checker.CallResume.same_step hr ra0' hn' hn0'
@@ -2022,7 +2028,7 @@ theorem out_funArity (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
         have ba := (BeamcProofs.CertCheck.CutWalk.stop_coh
           (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) hi faA nnv coh).1
         have pfB : BeamcProofs.CertCheck.PendPin.PendFree psT psT.lits (ar, st) := by
-          obtain ⟨_, _, _, -, -, -, -, ⟨pf, -⟩, -⟩ := id hb
+          obtain ⟨_, _, _, -, -, -, -, ⟨pf, -⟩, -⟩ := id hb.1
           exact BeamcProofs.CertCheck.CallMove.pendFree_stop R0 hi coh.1 pf
         obtain ⟨_, _, arS0, psS0, wS0, -, -, -, -, hss, -, -, -⟩ := src_walk_of_accepted hr.2.1
         obtain ⟨-, a'', ha''⟩ := barrier_at hi
@@ -2142,7 +2148,14 @@ theorem out_funArity (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
         absurd hy' (no pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi))
       (fun pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi hy' =>
         absurd hy' (no pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi))
-      (r.opens trav' c (push π i (p.choice i))) ?_
+      (r.opens trav' c (push π i (p.choice i))) ?_ (fun pi ci ar0 w0 tr hr hpc hpx hs y psT lits ar st cur ev ps' ar2 st2 st3 cur2 q q' Zn vn npin
+        ht hi hte fa2 hsmf hww hco hal hsrc_br hnf hvl hsmfDen hsrc_es => by
+      have nb := BeamcProofs.CertCheck.CutWalk.nobad_of_event hr.2.2.1 ht hpc hs hi hte
+      obtain ⟨-, step1, op1, imm1, args1, rfl⟩ :=
+        BeamcProofs.CertCheck.CallMove.barrier_of_move FF.paths hp hx hsrc hr hs ht hi (fun _ => nb)
+      obtain ⟨hst3, hq3⟩ := hsmf.nonbranch (fun _ _ _ h => by cases h)
+      obtain ⟨Es, hden, hlit, hety, hsn⟩ := hsmfDen
+      exact ⟨hst3 ▸ hnf, fun _ h => hst3 ▸ h, fun _ _ _ _ _ _ _ _ h => hst3 ▸ h, Es, hq3 ▸ hden, hlit, hety, hsn⟩)
     intro pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hb hi hte fa2 sm
     have nb := BeamcProofs.CertCheck.CutWalk.nobad_of_event hr.2.2.1 ht hpc hs hi hte
     obtain ⟨-, step1, op1, imm1, args1, rfl⟩ :=
@@ -2207,6 +2220,7 @@ theorem out_funArity (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     refine BeamcProofs.CertCheck.CutWalk.invBody_event CutStepGlue.gcGrows CutStepGlue.gcGrows.2 hr.2.1 ht hpc hs hb
       hi hte fa2 (fun _ h => by cases h) (fun _ _ _ h => by cases h) FF.link FF.lits
       BeamcProofs.CertCheck.BootShape.termLane sm
+      (fun h => absurd rfl (h _ _ _ _))
       (fun _ _ _ h => by cases h) (fun _ => P'.op) (fun _ => P'.mv) (fun _ h => by cases h) ?_
     intro s' o' i' a0' e
     simp only [certcheck_mach.Ev.Barrier.injEq] at e

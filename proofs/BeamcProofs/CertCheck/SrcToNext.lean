@@ -73,6 +73,9 @@ theorem SrcStart.det {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt
   have e1b := Result.ok_injective (hasp.symm.trans hasp')
   simp only [Prod.mk.injEq] at e1b
   obtain ⟨rfl, rfl, rfl⟩ := e1b
+  obtain ⟨smf, hsmf, hloop⟩ := hloop
+  obtain ⟨smf', hsmf', hloop'⟩ := hloop'
+  obtain rfl := Result.ok_injective (hsmf.symm.trans hsmf')
   have e2 := Result.ok_injective (hloop.symm.trans hloop')
   simp only [Prod.mk.injEq, true_and] at e2
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := e2
@@ -161,7 +164,21 @@ theorem src_walk_of_path {X : CutCtx World} {pi ci : Std.Usize}
   pb h as stM' with hsm'
   pb h as sp' with hsp'
   pb h as ⟨ar4s, st2s, ps0⟩ with hasp
-  obtain ⟨⟨ar5', work2, pc1, st3', code1, ps', cur', tend'⟩, hloop', h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  pb h as startBlk' with hsb'
+  have hsb_eq' : startBlk' = startBlkOf X.cert ci := by
+    unfold startBlkOf
+    by_cases hci : ci.val < X.cert.cut.cuts.val.length
+    · rw [dif_pos hci]
+      rw [if_pos (by simpa [alloc.vec.Vec.len] using hci)] at hsb'
+      pb hsb' as ⟨_, i6⟩ with hidx
+      obtain ⟨_, heq⟩ := vidx_ok _ _ _ hidx
+      rw [← heq]; exact (Result.ok_injective hsb').symm
+    · rw [dif_neg hci]
+      rw [if_neg (by simpa [alloc.vec.Vec.len] using hci)] at hsb'
+      exact (Result.ok_injective hsb').symm
+  subst hsb_eq'
+  pb h as smf' with hsmf'
+  pb h as ⟨ar5', work2, pc1, st3', code1, ps', cur', tend'⟩ with hloop'
   have hpc1 := BeamcProofs.CertCheck.PathRank.path_loop1_pc hloop'
   simp only at hpc1
   subst hpc1
@@ -189,7 +206,7 @@ theorem src_walk_of_path {X : CutCtx World} {pi ci : Std.Usize}
   refine ⟨hpcl, hpxl, ar7, _, work2, fo, ar8, ps1, work3,
     ⟨hpcl, hpxl, hsegl, work1, ar40, _, stM', v13, v15, l1, ar4', br', v12, tr', sp', ar4s, st2s, ps0, ar5', st3', ps', cur', tend',
       v16, ar7, stH, hpv, stH2, hp0, st0, stH3, rm, al', hstart,
-      ⟨hkl, homes, ar1, alive0, ar1a, hhomes, hal0, hal'⟩, hpr', htr', hsm', hv12, hsp', hasp, hloop', hv16, hh1, hst0, hh2, hh3,
+      ⟨hkl, homes, ar1, alive0, ar1a, hhomes, hal0, hal'⟩, hpr', htr', hsm', hv12, hsp', hasp, ⟨smf', hsmf', hloop'⟩, hv16, hh1, hst0, hh2, hh3,
       rfl, rfl⟩, hsrc, ?_, ?_, ?_⟩
   · intro e he
     subst he
@@ -311,7 +328,7 @@ theorem fin_of_accepted {X : CutCtx World} {pi ci : Std.Usize}
       fo arE psE wE, certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
         X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE) → ArOK X.linked arE := by
   intro arS0 psS0 wS0 hs hpc hpx fo arE psE wE hw
-  obtain ⟨fa, bd, -, -, lin⟩ := end_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ hw
+  obtain ⟨fa, bd, -, -, lin, -⟩ := end_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ hw
   refine ⟨fa.2.2.1, ?_, fun a pre =>
     have h := BeamcProofs.RouteB.Cut.Word.finPre_of_facts fa a pre
     ⟨h.1, h.2, lin.of_prefix pre⟩⟩

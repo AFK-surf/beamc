@@ -37,10 +37,10 @@ theorem last_iter {X : CutCtx World} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sy
   obtain ⟨a, w, h, -⟩ := id hA
   obtain ⟨hpc, hpx, hseg, hk, ar4, w1, st, stM, env, rd, lits, bf, ar3, br, ar5, w2, st3, ps, cur,
     sp, ar4s, st2s, ps0, tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, trs, al,
-    hsr, hal, hsm, hsp, hasp, hloop, -, -, -, hbf, hpr, htr, -, -⟩ :=
+    hsr, hal, hsm, hsp, hasp, ⟨smf0, hsmf0, hloop⟩, -, -, -, hbf, hpr, htr, -, -⟩ :=
     path_valid_start h
   obtain ⟨_, _, r⟩ := id ht
-  obtain ⟨n, stp, e, -, hw⟩ := path_loop1_walk hloop
+  obtain ⟨n, stp, e, qE, -, hw⟩ := path_loop1_walk hloop
   have c0 : CurRun X.segs.val[ci.val] (alloc.vec.Vec.deref (X.cert.cut.paths.val[pi.val]).g_arms)
       { step := 0#u32, choice := 0#u32 } tr := by
     unfold CurRun
@@ -50,8 +50,8 @@ theorem last_iter {X : CutCtx World} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sy
   obtain ⟨m, y, hm, hw', hit⟩ := WalkRun.stopped_inv rfl hw rfl
   obtain rfl : m = i := by omega
   have hT : TgtAt X pi ci ar0 w0 m y ps lits :=
-    ⟨hpc, hpx, hseg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al,
-      hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hw'⟩
+    ⟨hpc, hpx, hseg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, smf0, qE,
+      hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hsmf0, hw'⟩
   have hy := Walk.iter_running hit
   obtain ⟨fa, vu⟩ := facts_at hA ht (by omega) hT hy
   refine ⟨hpc, hseg, y, ps, lits, ar5, st3, cur, stp, e, hT, hy, fa, vu, hit, ?_, ?_, hef⟩

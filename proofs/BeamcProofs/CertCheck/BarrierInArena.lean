@@ -352,8 +352,14 @@ theorem open_barrier' (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : St
     (hpwIn : ∀ q ∈ psT.src_proj_words.val, q.2.val < y.1.nodes.val.length) :
     InArena (ar2, st2) ∧ PendFree ps' ps'.lits (ar2, st2) ∧ AliveIn ar2 ps' st2.epoch := by
   have hr := BeamcProofs.RouteB.Checker.Walk.iter_running hi
-  have g := walkRun_grow R gcG (barGrows gcG) (((WalkRun.refl (ps0 := psT)).iter hi).event hte) (.inl rfl)
-  obtain ⟨rv, -⟩ := BeamcProofs.CertCheck.PendBarrier.res_at gcG R ht hr (ovf_of_grows g no)
+  have gy := BeamcProofs.RouteB.Checker.WalkStateAt.iter_grow hi
+    (BeamcProofs.RouteB.Checker.WalkStateAt.good_of_event hte)
+  have gte := tgt_event_grow (barGrows gcG) hte
+  have no_y : y.1.overflow = false := by
+    cases h0 : y.1.overflow
+    · rfl
+    · exfalso; have := gte.2 (gy.2 h0); simp [no] at this
+  obtain ⟨rv, -⟩ := BeamcProofs.CertCheck.PendBarrier.res_at gcG R ht hr no_y
   have ss := BeamcProofs.CertCheck.CallMove.stop_sstep R hi
   have noA : ar.overflow = false := ovf_of_grows (tgt_event_grow (barGrows gcG) hte) no
   obtain ⟨arH, hom⟩ := BeamcProofs.CertCheck.StartGrows.homesInv_tgtAt' R gcG ht (.inl hr)

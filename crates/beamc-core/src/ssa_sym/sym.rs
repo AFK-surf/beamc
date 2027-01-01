@@ -208,6 +208,15 @@ impl Arena {
         self.overflow = false;
     }
 
+    pub fn snapshot(&self) -> Arena {
+        Arena {
+            nodes: self.nodes.clone(),
+            table: self.table.clone(),
+            fresh: self.fresh,
+            overflow: self.overflow,
+        }
+    }
+
     fn grow(&mut self) {
         let n = self.table.len() * 2;
         self.table = Vec::new();

@@ -192,8 +192,8 @@ theorem arith_first (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
   obtain ⟨y, psT, lits, ar, st, cur, step, op, imm, args, ar2, st2, cur2, ps', ht, hrun, fa, vu, hi, hte, fa2⟩ :=
     barrier_of_src hA ct hlt' hpc hsg (hm.symm.trans hsrc)
   have hb : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT :=
-    hI pi ci ar0 w0 tr hci hA ct (by omega)
-      (fun j hj => (hpre j (by omega)).trans (by unfold push; rw [if_neg (by omega)])) y psT lits ht fa vu hrun
+    (hI pi ci ar0 w0 tr hci hA ct (by omega)
+      (fun j hj => (hpre j (by omega)).trans (by unfold push; rw [if_neg (by omega)])) y psT lits ht fa vu hrun).1
   obtain ⟨Zn, vn, npin, coh, zin, ⟨-, -, -, -, mvi, -⟩, -, ⟨-, al⟩, src, -⟩ := id hb
   replace src := srcPart_of_stop R0 ht hpc hsg hi (.inr (.inr ⟨_, _, _, _, rfl⟩)) src
   obtain ⟨_, _, arS0, psS0, wS0, _, _, _, _, hs, -⟩ := src_walk_of_accepted hA
@@ -306,6 +306,7 @@ theorem arith_move (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
   refine
     { nobad := fun _ h => by cases h
       nofail := fun _ _ _ h => by cases h
+      smfEs := fun h => absurd rfl (h _ _ _ _)
       br := fun _ _ _ h => by cases h
       op := fun _ => P.op
       mv := fun _ => P.mv
@@ -362,7 +363,7 @@ theorem inv_arith (R0 : Reads) (gcG : GcGrows) (bgc : BarrierGcGrowsP) (S : Call
     fun pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hy fa vu hi hte fa2 =>
       iff_of_false nt (evt pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht
         (hI pi ci ar0 w0 tr hr.1 hr.2.1 hr.2.2.1 (by have := hr.2.2.2.1; omega)
-          (fun j hj => (hr.2.2.2.2 j (by omega)).trans (by unfold push; rw [if_neg (by omega)])) y psT lits ht fa vu hy)
+          (fun j hj => (hr.2.2.2.2 j (by omega)).trans (by unfold push; rw [if_neg (by omega)])) y psT lits ht fa vu hy).1
         hi hte fa2).1
   refine ⟨σs', tr1, plus, er, pk, ln nt, ?_⟩
   refine inv_step (inv_congr hI fun j hj => by unfold push; rw [if_neg (by omega)]) gcG
@@ -370,11 +371,20 @@ theorem inv_arith (R0 : Reads) (gcG : GcGrows) (bgc : BarrierGcGrowsP) (S : Call
     (fun pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi _ hy' =>
       absurd hy' (no pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi))
     (fun pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi hy' =>
-      absurd hy' (no pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi)) opens ?_
-  intro pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hb hi hte fa sm
-  have e := (evt pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hb hi hte fa).2
-  exact invBody_event gcG bgc hr.2.1 ht hpc hs hb hi hte fa e.nobad e.nofail S.lk S.lf
-    BeamcProofs.CertCheck.BootShape.termLane sm e.br e.op e.mv e.gc e.bar
+      absurd hy' (no pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi)) opens ?_ ?_
+  · intro pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hb hi hte fa sm
+    have e := (evt pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hb hi hte fa).2
+    exact invBody_event gcG bgc hr.2.1 ht hpc hs hb hi hte fa e.nobad e.nofail S.lk S.lf
+      BeamcProofs.CertCheck.BootShape.termLane sm e.smfEs e.br e.op e.mv e.gc e.bar
+  · intro pi ci ar0 w0 tr hr hpc _ hs y psT lits ar st cur ev ps' ar2 st2 st3 cur2 q q' Zn vn npin ht hi hte _ hsmf _ _ _ _ hnf _ hsmfDen _
+    have hnb : ∀ a b c, ev ≠ .Branch a b c := by
+      intro a b c heq; subst heq
+      obtain ⟨-, _, _, _, _, hbar⟩ := barrier_of_move hP hp hext hsrc hr hs ht hi
+        (fun _ => nobad_of_event hr.2.2.1 ht hpc hs hi hte)
+      cases hbar
+    obtain ⟨hq1, hst3⟩ := hsmf.nonbranch hnb
+    rw [hq1, hst3]
+    exact ⟨hnf, fun _ h => h, fun _ _ _ _ _ _ _ _ hr => hr, hsmfDen⟩
 
 end Step
 

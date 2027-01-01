@@ -210,16 +210,16 @@ def BarsBelow (s : opt_verify.seg.Segment) (y : BeamcProofs.RouteB.Checker.Walk.
 
 set_option maxHeartbeats 1000000 in
 theorem barsBelow_walk {s : opt_verify.seg.Segment} (sf : SegFwd s) {ch : Slice Std.U32}
-    {tr : List (Nat × Nat)} {x0 : BeamcProofs.RouteB.Checker.Walk.WState}
-    {ps0 : certcheck_mach.path_check.P} {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState}
-    {ps : certcheck_mach.path_check.P}
-    (w : WalkRun s ch x0 ps0 n y ps) (h0 : x0.2.2.2.2 = true) (c0 : CurRun s ch x0.2.2.1 tr)
+    {cfg : SmfCtx} {tr : List (Nat × Nat)} {x0 : BeamcProofs.RouteB.Checker.Walk.WState}
+    {ps0 : certcheck_mach.path_check.P} {q0 : SmfState} {n : Nat}
+    {y : BeamcProofs.RouteB.Checker.Walk.WState} {ps : certcheck_mach.path_check.P} {q : SmfState}
+    (w : WalkRun s ch cfg x0 ps0 q0 n y ps q) (h0 : x0.2.2.2.2 = true) (c0 : CurRun s ch x0.2.2.1 tr)
     (hb0 : ps0.bars.val = []) : BarsBelow s y ps := by
   induction w with
   | refl =>
     unfold BarsBelow
     refine ⟨fun _ b hb => by rw [hb0] at hb; simp at hb, fun h => by rw [h0] at h; cases h⟩
-  | @iter n y z ps w' hit ih =>
+  | @iter n y z ps q w' hit ih =>
     have I := runInv_walk w' h0 c0
     have hr := BeamcProofs.RouteB.Checker.Walk.iter_running hit
     unfold BarsBelow at ih ⊢
@@ -254,7 +254,7 @@ theorem barsBelow_walk {s : opt_verify.seg.Segment} (sf : SegFwd s) {ch : Slice 
     subst he
     obtain ⟨-, rfl, stp0, hs, hpl⟩ := body_barrier hit rfl
     exact ⟨stp0, hs, hpl⟩
-  | @event n ar st cur ev ps ar2 st2 ps1 cur2 w' ht ih =>
+  | @event n ar st cur ev ps q ar2 st2 st3 ps1 cur2 q2 w' ht hsmf ih =>
     unfold BarsBelow at ih ⊢
     refine ⟨fun _ b hb => ?_, fun h => by cases h⟩
     show b.step.val < cur2.step.val
@@ -301,11 +301,12 @@ theorem barsBelow_walk {s : opt_verify.seg.Segment} (sf : SegFwd s) {ch : Slice 
 
 /-- **BAR-STEP-ONCE** at a barrier event of a walk from a running start with no passed barrier. -/
 theorem barStep_once {s : opt_verify.seg.Segment} (sf : SegFwd s) {ch : Slice Std.U32}
-    {tr : List (Nat × Nat)} {x0 : BeamcProofs.RouteB.Checker.Walk.WState}
-    {ps0 : certcheck_mach.path_check.P} {n : Nat} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {cfg : SmfCtx} {tr : List (Nat × Nat)} {x0 : BeamcProofs.RouteB.Checker.Walk.WState}
+    {ps0 : certcheck_mach.path_check.P} {q0 : SmfState} {n : Nat} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {st : certcheck_mach.MState} {cur : certcheck_mach.Cursor} {step op : Std.U32}
     {imm : alloc.vec.Vec Std.U64} {a : alloc.vec.Vec Std.U32} {ps : certcheck_mach.path_check.P}
-    (w : WalkRun s ch x0 ps0 n (ar, st, cur, .Barrier step op imm a, false) ps)
+    {q : SmfState}
+    (w : WalkRun s ch cfg x0 ps0 q0 n (ar, st, cur, .Barrier step op imm a, false) ps q)
     (h0 : x0.2.2.2.2 = true) (c0 : CurRun s ch x0.2.2.1 tr) (hb0 : ps0.bars.val = []) :
     ∀ b ∈ ps.bars.val, b.step ≠ step := by
   have B := barsBelow_walk sf w h0 c0 hb0

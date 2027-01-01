@@ -26,8 +26,8 @@ variable {World : Type} {X : CutCtx World} {pi ci : Usize} {ar0 : BeamcCore.Opt.
   {lits : certcheck_word.Lits}
 
 /-- The arena only grows along the walk's steps to a state that is no rejection. -/
-theorem steps_prefix {s : opt_verify.seg.Segment} {choices : Slice U32} {a b : RState}
-    (h : Relation.ReflTransGen (MStep s choices) a b) :
+theorem steps_prefix {s : opt_verify.seg.Segment} {choices : Slice U32} {cfg : SmfCtx} {a b : RState}
+    (h : Relation.ReflTransGen (MStep s choices cfg) a b) :
     WalkStateAt.Good b.1 → a.1.1.nodes.val <+: b.1.1.nodes.val := by
   induction h with
   | refl => exact fun _ => List.prefix_refl _
@@ -38,7 +38,7 @@ theorem steps_prefix {s : opt_verify.seg.Segment} {choices : Slice U32} {a b : R
       refine (ih fun hf => ?_).trans (WalkStateAt.iter_grow hi good).1
       rw [BeamcProofs.RouteB.Checker.Walk.iter_running hi] at hf
       cases hf
-    | event ht => exact (ih (WalkStateAt.good_of_event ht)).trans (tgt_event_grow (barGrows CutStepGlue.gcGrows) ht).1
+    | event ht _ => exact (ih (WalkStateAt.good_of_event ht)).trans (tgt_event_grow (barGrows CutStepGlue.gcGrows) ht).1
 
 /-- **A running state's arena is a prefix of the accepted path's end arena.** -/
 theorem tgtAt_prefix {a : BeamcCore.Opt.ssa_sym.sym.Arena} {w : U64}
@@ -46,7 +46,7 @@ theorem tgtAt_prefix {a : BeamcCore.Opt.ssa_sym.sym.Arena} {w : U64}
     (hE : BeamcProofs.CertCheck.CutWalk.EndFacts X.f X.linked a)
     (ht : TgtAt X pi ci ar0 w0 i y psT lits) (hy : y.2.2.2.2 = true) : y.1.nodes.val <+: a.nodes.val := by
   obtain ⟨_, _, arS0, psS0, wS0, fo, arE, psE, wE, hs, hw, -, -, g⟩ := src_walk_of_path h
-  obtain ⟨_, _, arT, stT, curT, stp, e, psT', run, -, preT, -, -⟩ :=
+  obtain ⟨_, _, _, arT, stT, curT, stp, e, psT', qT, qE, run, -, preT, -, -⟩ :=
     tgt_rest ⟨fun _ => 0, fun _ => 0, none, none, none⟩ ht hy hs
   have p1 : y.1.nodes.val <+: arT.nodes.val := steps_prefix run (fun _ k hk => by cases hk)
   have g2 : BeamcProofs.RouteB.Checker.ArenaFrame.Fr arS0 a := (PathGrows.gt_src_walk _ hw).trans g

@@ -264,14 +264,17 @@ theorem res_distinct {ar ar1 arB : Arena} {nres : Std.Usize} {vals res : alloc.v
 (`BarParts`), which the walk keeps (`walkRun_barRes`) and `paired_results` made of distinct values
 (`PairedVal.paired_results_nodup`; no overflow at the table's arena). -/
 theorem vals_nodup {s : opt_verify.seg.Segment} {ch : Slice U32}
-    {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {n : Nat}
+    {cfg : BeamcProofs.CertCheck.CutWalk.SmfCtx}
+    {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {q0 : BeamcProofs.CertCheck.CutWalk.SmfState}
+    {n : Nat}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {ps : certcheck_mach.path_check.P}
+    {q : BeamcProofs.CertCheck.CutWalk.SmfState}
     {env : alloc.vec.Vec U32} {rd : alloc.vec.Vec Bool} {lits : certcheck_word.Lits}
     {bf : alloc.vec.Vec (U32 × U32 × Usize)} {br : alloc.vec.Vec (U32 × alloc.vec.Vec U32)}
     {tr : alloc.vec.Vec U32} {al : alloc.vec.Vec (U32 × alloc.vec.Vec U32)} {sLo sHi : Std.I64}
-    {lt : alloc.vec.Vec (U32 × alloc.vec.Vec U64)}
-    (w : BeamcProofs.CertCheck.CutWalk.WalkRun s ch x0
-      (BeamcProofs.CertCheck.CutWalk.startP env rd lits bf br tr al sLo sHi lt) n y ps)
+{lt : alloc.vec.Vec (U32 × alloc.vec.Vec U64)}
+    (w : BeamcProofs.CertCheck.CutWalk.WalkRun s ch cfg x0
+      (BeamcProofs.CertCheck.CutWalk.startP env rd lits bf br tr al sLo sHi lt) q0 n y ps q)
     {ar ar4 : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
     {px : BeamcCore.Opt.certfmt.PathExt} {rd' : Slice Bool}
     (hp : certcheck_mach.path_check.paired_results ar f pc px rd' = ok (some br, ar4))

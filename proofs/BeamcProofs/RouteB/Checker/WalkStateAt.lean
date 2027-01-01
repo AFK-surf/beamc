@@ -59,34 +59,36 @@ theorem good_of_event {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {s : opt_verify
   exact e.1.1
 
 /-- **Every earlier index of a walk has a running state**, and the arena only grows from it. -/
-theorem walk_at {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {x0 : WState}
-    {ps0 : certcheck_mach.path_check.P} {N : Nat} {z : WState} {ps : certcheck_mach.path_check.P}
-    (w : WalkRun s ch x0 ps0 N z ps) (good : Good z) :
-    ∀ i, i < N → ∃ y psi, WalkRun s ch x0 ps0 i y psi ∧ y.2.2.2.2 = true ∧
+theorem walk_at {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {cfg : SmfCtx} {x0 : WState}
+    {ps0 : certcheck_mach.path_check.P} {q0 : SmfState} {N : Nat} {z : WState}
+    {ps : certcheck_mach.path_check.P} {q : SmfState}
+    (w : WalkRun s ch cfg x0 ps0 q0 N z ps q) (good : Good z) :
+    ∀ i, i < N → ∃ y psi qi, WalkRun s ch cfg x0 ps0 q0 i y psi qi ∧ y.2.2.2.2 = true ∧
       Grow (y.1, y.2.1) (z.1, z.2.1) := by
   induction w with
   | refl => intro i hi; exact absurd hi (Nat.not_lt_zero i)
-  | @iter n y z ps hw hi ih =>
+  | @iter n y z ps q hw hi ih =>
     intro i hin
     have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
     have g := iter_grow hi good
     rcases Nat.lt_or_ge i n with h | h
-    · obtain ⟨y1, psi, w1, r1, g1⟩ := ih (fun hf => by rw [hy] at hf; cases hf) i h
-      exact ⟨y1, psi, w1, r1, grow_trans g1 g⟩
+    · obtain ⟨y1, psi, qi, w1, r1, g1⟩ := ih (fun hf => by rw [hy] at hf; cases hf) i h
+      exact ⟨y1, psi, qi, w1, r1, grow_trans g1 g⟩
     · obtain rfl : i = n := by omega
-      exact ⟨y, ps, hw, hy, g⟩
-  | event hw ht ih =>
+      exact ⟨y, ps, q, hw, hy, g⟩
+  | @event n ar' st' cur' ev' ps' q' ar2 st2 st3 ps1 cur2 q2 hw ht hsmf ih =>
     intro i hin
-    obtain ⟨y1, psi, w1, r1, g1⟩ := ih (good_of_event ht) i hin
-    exact ⟨y1, psi, w1, r1, grow_trans g1 (tgt_event_grow (barGrows CutStepGlue.gcGrows) ht)⟩
+    obtain ⟨y1, psi, qi, w1, r1, g1⟩ := ih (good_of_event ht) i hin
+    have g2 : Grow (ar2, st2) (ar2, st3) := ⟨List.prefix_refl _, id⟩
+    exact ⟨y1, psi, qi, w1, r1, grow_trans g1 (grow_trans (tgt_event_grow (barGrows CutStepGlue.gcGrows) ht) g2)⟩
 
 /-- **The walk makes one iteration per step of the trace.** -/
-theorem walk_length {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {tr : List (Nat × Nat)}
-    {x0 : WState} {ps0 : certcheck_mach.path_check.P} {N : Nat}
-    {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState}
+theorem walk_length {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {cfg : SmfCtx}
+    {tr : List (Nat × Nat)} {x0 : WState} {ps0 : certcheck_mach.path_check.P} {q0 : SmfState}
+    {N : Nat} {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState}
     {cur : certcheck_mach.Cursor} {stp : Std.U32} {e : opt_verify.seg.SegEnd}
-    {ps : certcheck_mach.path_check.P}
-    (w : WalkRun s ch x0 ps0 N (ar, st, cur, .End stp e, false) ps) (h0 : x0.2.2.2.2 = true)
+    {ps : certcheck_mach.path_check.P} {q : SmfState}
+    (w : WalkRun s ch cfg x0 ps0 q0 N (ar, st, cur, .End stp e, false) ps q) (h0 : x0.2.2.2.2 = true)
     (c0 : CurRun s ch x0.2.2.1 tr) : N = tr.length := by
   obtain ⟨n, y, rfl, hw, hi⟩ := WalkRun.stopped_inv h0 w rfl
   have hr := BeamcProofs.RouteB.Checker.Walk.iter_running hi
@@ -120,8 +122,9 @@ theorem tgtAt_exists {X : CutCtx World} {pi ci : Std.Usize}
     sp, ar4s, st2s, ps0, tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, trs, al,
     hsr, hal, hsm, hsp, hasp, hloop, -, -, -, hbf, hpr, htr, -⟩ :=
     path_valid_start h
+  obtain ⟨smf, hsmf, hloop⟩ := hloop
   obtain ⟨hpc', hs', r⟩ := ht
-  obtain ⟨n, stp, e, -, hw⟩ := path_loop1_walk hloop
+  obtain ⟨n, stp, e, q', -, hw⟩ := path_loop1_walk hloop
   have c0 : CurRun X.segs.val[ci.val]
       (alloc.vec.Vec.deref (X.cert.cut.paths.val[pi.val]).g_arms)
       { step := 0#u32, choice := 0#u32 } tr := by
@@ -129,8 +132,8 @@ theorem tgtAt_exists {X : CutCtx World} {pi ci : Std.Usize}
     simpa using r
   have hlen := walk_length hw rfl c0
   refine ⟨(ar5, st3), fun i hi => ?_⟩
-  obtain ⟨y, psi, w1', hr, g⟩ := walk_at hw (fun _ k hk => by cases hk) i (by omega)
-  exact ⟨y, psi, lits, ⟨hpc, hpx, hseg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al,
-    hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, w1'⟩, hr, g⟩
+  obtain ⟨y, psi, qi, w1', hr, g⟩ := walk_at hw (fun _ k hk => by cases hk) i (by omega)
+  exact ⟨y, psi, lits, ⟨hpc, hpx, hseg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, smf, qi, hsr, hal, hpr, htr,
+    hsm, hbf, hsp, hasp, hsmf, w1'⟩, hr, g⟩
 
 end BeamcProofs.RouteB.Checker.WalkStateAt

@@ -298,7 +298,7 @@ theorem sync_paired (hA : Accepted X pi ci ar0 w0) {arS0 arS : BeamcCore.Opt.ssa
 theorem SrcLeft.leftAt {c : Nat} {σs : State World} {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {psS0 psT : certcheck_mach.path_check.P} {wS0 : Std.U64} {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}
     {pw : Rets} {ep : Nat} {rv : Std.U32 → FullVal → Prop} (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0)
-    (h : SrcLeft X c σs pi ci arS0 psS0 wS0 psT vn pw ep rv) : LeftAt X c pi ci ar0 w0 psT.bars.val.length := by
+    (h : SrcLeft X c σs pi ci ar0 w0 arS0 psS0 wS0 psT vn pw ep rv) : LeftAt X c pi ci ar0 w0 psT.bars.val.length := by
   obtain ⟨hpx, bu, sb, arZ, arS, psZ, psS, arm, w, w', rs, r, Es, hsb, ⟨sy, hbif, hne⟩, hst, -,
     hn, -⟩ := h
   obtain ⟨_, _, _, _, _, _, hpb, -⟩ := src_term_left hst hsb hbif
@@ -311,7 +311,7 @@ theorem srcPart_left {c : Nat} {σs : State World} {psT : certcheck_mach.path_ch
     (hA : Accepted X pi ci ar0 w0) (L : LeftAt X c pi ci ar0 w0 psT.bars.val.length)
     {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
     (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) (src : SrcPart X c σs pi ci ar0 w0 psT vn pw ep rv) :
-    SrcLeft X c σs pi ci arS0 psS0 wS0 psT vn pw ep rv := by
+    SrcLeft X c σs pi ci ar0 w0 arS0 psS0 wS0 psT vn pw ep rv := by
   rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, _, -, sy, hnp, -⟩ | h
   · have := left_ahead hA hs sy L
     omega
@@ -322,7 +322,7 @@ theorem srcPart_noLeft {c : Nat} {σs : State World} {psT : certcheck_mach.path_
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {pw : Rets} {ep : Nat} {rv : Std.U32 → FullVal → Prop}
     (nl : ¬ LeftAt X c pi ci ar0 w0 psT.bars.val.length)
     {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
-    (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) : ¬ SrcLeft X c σs pi ci arS0 psS0 wS0 psT vn pw ep rv :=
+    (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) : ¬ SrcLeft X c σs pi ci ar0 w0 arS0 psS0 wS0 psT vn pw ep rv :=
   fun h => nl (h.leftAt hs)
 
 /-- **After a `B_TAIL_APPLY` barrier the source waits at a `LeftTerm`**: no row pairs it (`Paired`). -/
@@ -436,8 +436,8 @@ theorem leftNone_congr {X : CutCtx World} {c : Nat} {π π' : Nat → Nat} {i : 
 theorem leftNone_start (X : CutCtx World) (c : Nat) (π : Nat → Nat) : LeftNone X c π 0 := by
   intro pi ci ar0 w0 tr _ _ _ _ _ y psT lits ht hr L
   unfold TgtAt at ht
-  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, -, -, -, -, -, -, -, hasp, hw⟩ := ht
-  obtain ⟨-, rfl⟩ := WalkRun.zero hw rfl
+  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, smf0, q0, -, -, -, -, -, -, -, hasp, -, hw⟩ := ht
+  obtain ⟨-, rfl, -⟩ := WalkRun.zero hw rfl
   obtain ⟨_, _, _, -, _, _, _, _, -, -, -, hn, -⟩ := L
   obtain ⟨_, _, -, ⟨ws0, hps0⟩⟩ := apply_src_projs_fields hasp
   rw [hps0] at hn

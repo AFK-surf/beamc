@@ -93,10 +93,9 @@ theorem walk_next {X : CutCtx World} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sy
     (hy' : y'.2.2.2.2 = true) :
     TgtAt X pi ci ar0 w0 (i + 1) y' psT lits ∧ y'.2.2.1.step ≠ opt_verify.seg.NONE := by
   have hT' : TgtAt X pi ci ar0 w0 (i + 1) y' psT lits := by
-    obtain ⟨a, b, c, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, sp0, ar4s, st2s, ps0, al,
-      h1, h2, h3, h4, h5, h6, h7, h8, w⟩ := hT
-    exact ⟨a, b, c, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, sp0, ar4s, st2s, ps0, al,
-      h1, h2, h3, h4, h5, h6, h7, h8, .iter w hi⟩
+    obtain ⟨a, b, c, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, sp0, ar4s, st2s, ps0, al, smf0, q0, h1, h2, h3, h4, h5, h6, h7, h8, h9, w⟩ := hT
+    exact ⟨a, b, c, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, sp0, ar4s, st2s, ps0, al, smf0, q0,
+      h1, h2, h3, h4, h5, h6, h7, h8, h9, .iter w hi⟩
   refine ⟨hT', fun hn => ?_⟩
   obtain ⟨_, _, z, hz, fine⟩ := BeamcProofs.CertCheck.WalkNext.tgtAt_next hA hT' hy'
   obtain ⟨ar, st, cur, ev, r⟩ := y'
@@ -295,8 +294,8 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
   obtain ⟨hcc, hA, ht, hlt, hch⟩ := id hr
   obtain ⟨fa, vu⟩ := BeamcProofs.RouteB.Checker.EmptyWire.facts_at hA ht (by omega) hT hy
   obtain ⟨hT', hnx⟩ := walk_next hA hpc hs hT hi hy'
-  have hb := hI pi ci ar0 w0 tr hcc hA ht (by omega) (fun j hj => (hch j (by omega)).trans (same j hj)) y psT lits hT
-    fa vu hy
+  have hb := (hI pi ci ar0 w0 tr hcc hA ht (by omega) (fun j hj => (hch j (by omega)).trans (same j hj)) y psT lits hT
+    fa vu hy).1
   obtain ⟨_, _, _, -, -, ⟨-, -, sm⟩, -, -, -, tpc⟩ := id hb
   obtain ⟨hf0, -, cl, d, -, -, hc, pos, -⟩ := id tpc
   have hf : (R.T.st k.1).func = g := hf0.trans eF

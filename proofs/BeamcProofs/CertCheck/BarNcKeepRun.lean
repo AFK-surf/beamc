@@ -35,9 +35,12 @@ theorem regsIn_checkMach {arA arA' : BeamcCore.Opt.ssa_sym.sym.Arena}
       ok (opt_verify.VALID, arA'))
     (R : BeamcProofs.SsaSym.W.Reads) {i : Nat} {s : opt_verify.seg.Segment}
     (hs : segs.val[i]? = some s)
-    {choices : Slice U32} {x0 : BeamcProofs.RouteB.Checker.Walk.WState}
-    {ps0 : certcheck_mach.path_check.P} {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState}
-    {ps : certcheck_mach.path_check.P} (h : BeamcProofs.CertCheck.CutWalk.WalkRun s choices x0 ps0 n y ps)
+    {choices : Slice U32} {cfg : BeamcProofs.CertCheck.CutWalk.SmfCtx}
+    {x0 : BeamcProofs.RouteB.Checker.Walk.WState}
+    {ps0 : certcheck_mach.path_check.P} {q0 : BeamcProofs.CertCheck.CutWalk.SmfState} {n : Nat}
+    {y : BeamcProofs.RouteB.Checker.Walk.WState} {ps : certcheck_mach.path_check.P}
+    {q : BeamcProofs.CertCheck.CutWalk.SmfState}
+    (h : BeamcProofs.CertCheck.CutWalk.WalkRun s choices cfg x0 ps0 q0 n y ps q)
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID)
     (pre : y.1.nodes.val <+: arA'.nodes.val) (h0 : SIn (InRoles abi) x0.2.1) :
     RegsIn (InRoles abi) y.2.1 := by

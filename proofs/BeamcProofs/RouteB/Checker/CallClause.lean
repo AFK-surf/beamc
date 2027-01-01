@@ -160,7 +160,7 @@ theorem call_here (R0 : Reads) (gcG : GcGrows) {g c k0 i : Nat} (F : FnFacts P g
   obtain ⟨y, psT, lits, ar, st, cur, step, op, imm, args, ar2, st2, cur2, ps', ht, hy, fa, vu, hi, hte, fa2⟩ :=
     barrier_of_src hA ct (by omega) hxp hsg (e.symm.trans hsrc)
   obtain ⟨hci, -, -, hit, hch'⟩ := id ip
-  have hb := hI pi ci ar0 w0 t hci hA ct hit hch' y psT lits ht fa vu hy
+  have hb := (hI pi ci ar0 w0 t hci hA ct hit hch' y psT lits ht fa vu hy).1
   have I := T.inv ci hsg
   obtain ⟨ch, hn⟩ := (BeamcProofs.RouteB.Checker.EmptyMoved.step_of_trace ht ct hy).resolve_right (by
     obtain ⟨_, _, _, _, _, _, _, _, _, -, _, c1, _, -, -, hc1, -⟩ := id hb
@@ -418,9 +418,9 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
               ht' hi' hte' bar' hbar'
             obtain ⟨fa', vu', fa2'⟩ := facts_next hr' hpc' hs' ht' hi' hte'
             have hy' := BeamcProofs.RouteB.Checker.Walk.iter_running hi'
-            have ib' := hI pi' ci' ar0' w0' tr' hr'.1 hr'.2.1 hr'.2.2.1 (by have := hr'.2.2.2.1; omega)
+            have ib' := (hI pi' ci' ar0' w0' tr' hr'.1 hr'.2.1 hr'.2.2.1 (by have := hr'.2.2.2.1; omega)
               (fun j hj => (hr'.2.2.2.2 j (by omega)).trans (by unfold push; rw [if_neg (by omega)])) y' psT' lits' ht'
-              fa' vu' hy'
+              fa' vu' hy').1
             have I' := T.inv ci' hs'
             have hc' : (P.W g).C ci' y'.2.2.1.step.val = some cl := by
               have hstep' := (BeamcProofs.RouteB.Checker.EmptyMoved.step_of_trace ht' hr'.2.2.1 hy').resolve_right (by
@@ -490,9 +490,9 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
             ht' hi' hte' bar' hbar'
           obtain ⟨fa', vu', fa2'⟩ := facts_next hr' hpc'' hs' ht' hi' hte'
           have hy' := BeamcProofs.RouteB.Checker.Walk.iter_running hi'
-          have ib' := hI pi' ci' ar0' w0' tr' hr'.1 hr'.2.1 hr'.2.2.1 (by have := hr'.2.2.2.1; omega)
+          have ib' := (hI pi' ci' ar0' w0' tr' hr'.1 hr'.2.1 hr'.2.2.1 (by have := hr'.2.2.2.1; omega)
             (fun j hj => (hr'.2.2.2.2 j (by omega)).trans (by unfold push; rw [if_neg (by omega)])) y' psT' lits' ht'
-            fa' vu' hy'
+            fa' vu' hy').1
           have I' := T.inv ci' hs'
           have hc' : (P.W g).C ci' y'.2.2.1.step.val = some cl := by
             have hstep' := (BeamcProofs.RouteB.Checker.EmptyMoved.step_of_trace ht' hr'.2.2.1 hy').resolve_right (by

@@ -144,32 +144,32 @@ theorem paired_results_from_left {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     exact inv
   · ok_inj h; simp at h
 
-theorem walkRun_append_mstep {s : opt_verify.seg.Segment} {ch : Slice Std.U32}
-    {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P}
+theorem walkRun_append_mstep {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {cfg : SmfCtx}
+    {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P} {q0 : SmfState}
     {a b : BeamcProofs.CertCheck.WalkRecord.RState}
-    (h : Relation.ReflTransGen (BeamcProofs.CertCheck.WalkRecord.MStep s ch) a b)
-    {n : Nat} (w : WalkRun s ch x0 ps0 n a.1 a.2) :
-    ∃ n', WalkRun s ch x0 ps0 n' b.1 b.2 := by
+    (h : Relation.ReflTransGen (BeamcProofs.CertCheck.WalkRecord.MStep s ch cfg) a b)
+    {n : Nat} (w : WalkRun s ch cfg x0 ps0 q0 n a.1 a.2.1 a.2.2) :
+    ∃ n', WalkRun s ch cfg x0 ps0 q0 n' b.1 b.2.1 b.2.2 := by
   induction h with
   | refl => exact ⟨n, w⟩
   | @tail u v _ hs ih =>
     obtain ⟨nu, wu⟩ := ih
     cases hs with
     | iter hi => exact ⟨nu + 1, wu.iter hi⟩
-    | event hte => exact ⟨nu, wu.event hte⟩
+    | event hte hsmf => exact ⟨nu, wu.event hte hsmf⟩
 
 theorem bars_pairwise_lt {s : opt_verify.seg.Segment}
-    (sf : BeamcProofs.CertCheck.BarStepOnce.SegFwd s) {ch : Slice Std.U32}
+    (sf : BeamcProofs.CertCheck.BarStepOnce.SegFwd s) {ch : Slice Std.U32} {cfg : SmfCtx}
     {tr : List (Nat × Nat)} {x0 : BeamcProofs.RouteB.Checker.Walk.WState}
-    {ps0 : certcheck_mach.path_check.P} {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState}
-    {ps : certcheck_mach.path_check.P}
-    (w : WalkRun s ch x0 ps0 n y ps) (h0 : x0.2.2.2.2 = true) (c0 : CurRun s ch x0.2.2.1 tr)
+    {ps0 : certcheck_mach.path_check.P} {q0 : SmfState} {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState}
+    {ps : certcheck_mach.path_check.P} {q : SmfState}
+    (w : WalkRun s ch cfg x0 ps0 q0 n y ps q) (h0 : x0.2.2.2.2 = true) (c0 : CurRun s ch x0.2.2.1 tr)
     (hb0 : ps0.bars.val = []) :
     ps.bars.val.Pairwise (fun a b => a.step.val < b.step.val) := by
   induction w with
   | refl => rw [hb0]; exact .nil
   | iter _ _ ih => exact ih
-  | @event n' ar st cur ev ps' ar2 st2 ps1 cur2 w' hte ih =>
+  | @event n' ar st cur ev ps' q' ar2 st2 st3 ps1 cur2 q2 w' hte _ ih =>
     have B := BeamcProofs.CertCheck.BarStepOnce.barsBelow_walk sf w' h0 c0 hb0
     cases ev with
     | Barrier step op imm args =>
@@ -759,7 +759,8 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
       RaisedAt X.f X.cert.paths.val[pi.val] sb bu fr z → z.2.1.next_pair.val = psT.bars.val.length →
       ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ1 →
       SrcAtPos X.linked X.runtime X.code X.f X.base X.m X.entry Es b' z.2.2.2.1.val z.1 z.2.1 σ1 →
-      SrcOff X pi ci ar0 w0 ps' st2.epoch.val npin') :
+      SrcOff X pi ci ar0 w0 ps' st2.epoch.val npin')
+    (smf : ∀ Es, SmfForEs X pi ci ar0 w0 psT Es → SmfForEs X pi ci ar0 w0 ps' Es) :
     SrcPart X c σ' pi ci ar0 w0 ps' (excVn psT ps' npin vn) pw st2.epoch.val rv' ∨
       SrcOff X pi ci ar0 w0 ps' st2.epoch.val npin' := by
   by_cases hoff : SrcOff X pi ci ar0 w0 ps' st2.epoch.val npin'
@@ -772,9 +773,17 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
     rcases ev with ⟨⟨-, k, hk⟩, -⟩ | ⟨-, h⟩
     · cases hk
     · exact UScalar.eq_of_val_eq h
-  have pre : y.1.nodes.val <+: ar.nodes.val :=
-    rtg_grow R gcG (b := ((ar, st, cur, certcheck_mach.Ev.Barrier step op imm args, false), psT))
-      (Relation.ReflTransGen.single (.iter (ps := psT) hi)) (.inr fun _ h => by cases h)
+  have pre : y.1.nodes.val <+: ar.nodes.val := by
+    rcases y with ⟨arY, stY, curY, evY, runY⟩
+    simp only at hy; subst hy
+    unfold BeamcProofs.RouteB.Checker.Walk.Iter at hi
+    rcases hstp : X.segs.val[ci.val].steps.val[curY.step.val]? with _ | stp
+    · obtain ⟨rfl, -⟩ := BeamcProofs.CertCheck.CutWalk.iter_nostep hi hstp
+      exact List.prefix_refl _
+    · exact (BeamcProofs.CertCheck.Walk.iter_grows_v R X.segs.val[ci.val]
+        (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) stp hi hstp
+        (fun _ k hk => by cases hk)
+        (fun roots kept room en arF stF hg => gcG.1 _ _ _ _ roots kept room en hg)).1
   intro arS0 psS0 wS0 hs
   obtain ⟨-, -, ⟨-, pre2⟩, hnb0, ⟨res, hbar⟩, -⟩ := barrier_epochs R gcG ht hy hs hpc hsg hi hte
   rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, σp, sil, sy, hnp, hmod, hpcσ, env, envT, hlit,
@@ -793,7 +802,7 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
   obtain ⟨hpx, x', b', sb, bu, fr, z, σ1, tr1, h1, h2, h5, hn, st1, er1, at1, -, g, pk1, hreadZ⟩ :=
     barrier_ready R gcG hA ht hy hpc hsg hi hte
       (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) coh fa side aliveLt nnv termL hs sy hnp
-      hmod hpcσ env S link (fun i t v hd hv u => (hnd i t v hd hv).2 u) eps reach safe
+      hmod hpcσ env S link (fun i t v hd hv u => (hnd i t v hd hv).2 u) eps reach safe.1
       (typed_of_accepted hA _ _ _ hs _ _ _ _ sy)
       (fun _ h => litTuplesOk_of_facts lf hlit hnames.1 h)
   obtain ⟨tr1, st1, er1, -⟩ := sil.1.andThen st1 er1 pk1
@@ -819,11 +828,12 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
   · exact .inr (srcLeft_of_row R gcG hA ht hpc hsg sf ct hi hte no2 hs envT hlit hnames h1 h2 hidx hterm hst hnp1
       hn at1 link' vin' hndZ (pend.of_push gz rfl fun _ hb => hb)
       (gone arS0 psS0 wS0 hs hpx x' b' sb bu fr z arm ts ar' ps1 w' h1 h2 hidx hterm hst hnp1 hn Es σ1 tr1
-        envT hlit hnames link' vin' (pend.of_push gz rfl fun _ hb => hb) st1 er1 at1))
+        envT hlit hnames link' vin' (pend.of_push gz rfl fun _ hb => hb) st1 er1 at1)
+      (smf Es safe.2))
   exact .inl (srcPart_barrier_row R gcG hA ht hpc hsg sf ct hi hte no2 hs
     S hnames (.refl _) h1 h2 hstep hl hq hn at1 link' vin' hndZ
     (pend.of_push gz rfl fun _ hb => hb)
-    fun ins key hins hkey h => by
+    (fun ins key hins hkey h => by
       have hnfs : BeamcProofs.SsaSym.Ext.funArityPrim ins = false := by
         obtain ⟨-, -, -, hnb0', ⟨res, hbar⟩, -⟩ := barrier_epochs R gcG ht hy hs hpc hsg hi hte
         have hbz : z.2.1.bars.val[z.2.1.next_bar.val]? =
@@ -860,5 +870,6 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
           · subst hins_cb
             rfl
       exact land Es b' sb z σ1 tr1 st1 er1 at1 h2.hsb hn ins key hins hkey ((h.resolve_left na).resolve_left nm) hnfs)
+    (smf Es safe.2))
 
 end BeamcProofs.CertCheck.CutWalk

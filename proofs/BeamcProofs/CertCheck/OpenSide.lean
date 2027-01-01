@@ -243,8 +243,10 @@ theorem callPrem_of (R : Reads) (gcG : GcGrows) {X : CutCtx World} {entryCsr ent
       ar2 st2 cur2 := by
   obtain ⟨_, _, _, coh, -, -, -, ⟨pf, al⟩, -⟩ := hb
   have hr := BeamcProofs.RouteB.Checker.Walk.iter_running hi
-  have g := BeamcProofs.CertCheck.CutWalk.walkRun_grow R gcG (BeamcProofs.CertCheck.CutWalk.barGrows gcG)
-    (((BeamcProofs.CertCheck.CutWalk.WalkRun.refl (ps0 := psT)).iter hi).event hte) (.inl rfl)
+  have g := BeamcProofs.CertCheck.LiveWalk.grows_trans
+    (BeamcProofs.RouteB.Checker.WalkStateAt.iter_grow hi
+      (BeamcProofs.RouteB.Checker.WalkStateAt.good_of_event hte))
+    (BeamcProofs.CertCheck.CutWalk.tgt_event_grow (BeamcProofs.CertCheck.CutWalk.barGrows gcG) hte)
   have hpwIn := (BeamcProofs.CertCheck.InArenaWalk.kept_pwIn_tgtAt R gcG ht (.inl hr)
     (BeamcProofs.CertCheck.Walk.facts_back' g fa2)).2
   obtain ⟨sia, pf2, al2⟩ := BeamcProofs.CertCheck.BarrierInArena.open_barrier' R gcG ht hi hte fa2.2.2.1

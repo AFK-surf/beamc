@@ -174,22 +174,26 @@ theorem tgtAt_det {X : CutCtx World} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sy
   have hpc : pi.val < X.cert.cut.paths.val.length := by
     obtain ⟨a, -⟩ := id h
     exact a
+  have hpx : pi.val < X.cert.paths.val.length := by
+    obtain ⟨-, a, -⟩ := id h
+    exact a
   have hs : ci.val < X.segs.val.length := by
     obtain ⟨-, -, a, -⟩ := id h
     exact a
-  obtain ⟨x0, ps0, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hs h h'
+  obtain ⟨x0, ps0, q0, qy, qy', h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hpx hs h h'
   exact (run_unique h0 w hy w' hy').1
 
 /-- The running state before a running state of the walk, one walk step back. -/
 theorem tgtAt_back {X : CutCtx World} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64} {i : Nat}
     {z : WState} {ps' : certcheck_mach.path_check.P} {l : certcheck_word.Lits}
     (h : TgtAt X pi ci ar0 w0 (i + 1) z ps' l) (hz : z.2.2.2.2 = true) :
-    ∃ y ps, TgtAt X pi ci ar0 w0 i y ps l ∧ y.2.2.2.2 = true ∧ ∃ s choices, Next s choices y ps z ps' := by
-  obtain ⟨hpc, hpx, hs, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al,
-    hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hw⟩ := h
-  obtain ⟨y, ps, hw', hy, n⟩ := run_succ hw hz
-  exact ⟨y, ps, ⟨hpc, hpx, hs, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al,
-    hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hw'⟩, hy, _, _, n⟩
+    ∃ y ps, TgtAt X pi ci ar0 w0 i y ps l ∧ y.2.2.2.2 = true ∧
+      ∃ s choices cfg q q', Next s choices cfg y ps q z ps' q' := by
+  obtain ⟨hpc, hpx, hs, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, smf0, q0,
+    hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hsmf0, hw⟩ := h
+  obtain ⟨y, ps, q, hw', hy, n⟩ := run_succ hw hz
+  exact ⟨y, ps, ⟨hpc, hpx, hs, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, smf0, q,
+    hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hsmf0, hw'⟩, hy, _, _, _, _, _, n⟩
 
 /-- **SLOT-MONO between two indices of one walk.** -/
 theorem tgtAt_slotLe (R0 : Reads) {X : CutCtx World} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64}
@@ -205,7 +209,7 @@ theorem tgtAt_slotLe (R0 : Reads) {X : CutCtx World} {pi ci : Usize} {ar0 : Beam
     exact slotLe_refl _
   | step _ ih =>
     intro y ps l hy ry
-    obtain ⟨x, _, hx, rx, _, _, n⟩ := tgtAt_back hy ry
+    obtain ⟨x, _, hx, rx, _, _, _, _, _, n⟩ := tgtAt_back hy ry
     exact slotLe_trans (ih hx rx) (slotLe_of_slotStep (n.slot R0))
 
 /-- **The running states of path `pi`'s target walk from `(ar0, w0)`**, at the path's own cut. -/
@@ -280,11 +284,14 @@ theorem tgtAt_rec {X : CutCtx World} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sy
   have hpc : pi.val < X.cert.cut.paths.val.length := by
     obtain ⟨a, -⟩ := id h
     exact a
+  have hpx : pi.val < X.cert.paths.val.length := by
+    obtain ⟨-, a, -⟩ := id h
+    exact a
   have hs : ci.val < X.segs.val.length := by
     obtain ⟨-, -, a, -⟩ := id h
     exact a
-  obtain ⟨x0, ps0, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hs h h'
-  exact (run_unique h0 w hy w' hy').2
+  obtain ⟨x0, ps0, q0, qy, qy', h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hpx hs h h'
+  exact (run_unique h0 w hy w' hy').2.1
 
 theorem opensAt_iff {X : CutCtx World} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64} {i : Nat}
     {y y' : WState} {ps ps' : certcheck_mach.path_check.P} {l l' : certcheck_word.Lits} (hc : CutOfPath X pi ci)
@@ -312,7 +319,7 @@ theorem viewAt_same (R0 : Reads) {R : WRun P mabi} {g k0 : Nat} {pi ci : Usize}
   | refl => intro y ps l _ _ _; rfl
   | step hle ih =>
     intro y ps l hy ry e
-    obtain ⟨x, px, hx, rx, _, _, n⟩ := tgtAt_back hy ry
+    obtain ⟨x, px, hx, rx, _, _, _, _, _, n⟩ := tgtAt_back hy ry
     have a := tgtAt_slotLe R0 hz rz hle hx rx
     have b := slotLe_of_slotStep (n.slot R0)
     unfold SlotLe slotOf at a b
@@ -474,7 +481,7 @@ end Steps
 theorem running_zero {X : CutCtx World} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64} {y : WState}
     {ps : certcheck_mach.path_check.P} {l : certcheck_word.Lits} (h : TgtAt X pi ci ar0 w0 0 y ps l) :
     y.2.2.2.2 = true := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, hw⟩ := h
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hw⟩ := h
   obtain ⟨rfl, -⟩ := WalkRun.zero hw rfl
   rfl
 
@@ -488,7 +495,8 @@ theorem startFacts_run (R : WRun P mabi) {g c k : Nat} {pin : EntryPin}
     (fin : ∀ a, (((R.T.st k).proc.off a).orElse fun _ => (P.X g).prog.literals a).isSome → a + 8 ≤ 2 ^ 64)
     (sorted : ∀ ct, (P.X g).cert.contracts.val[c]? = some ct → certcheck_mach.path_check.locs_sorted ct = ok true)
     (reads : BeamcProofs.CertCheck.PendFreeStart.StartReads (P.X g) c)
-    (smSound : BeamcProofs.CertCheck.CutWalk.SmSound (P.X g) c) : StartFacts (withRun R) g c pin k where
+    (smSound : BeamcProofs.CertCheck.CutWalk.SmSound (P.X g) c) :
+    StartFacts (withRun R) g c pin k where
   smSound := smSound
   side := {
     sees := sees

@@ -61,10 +61,24 @@ theorem valUniq_next {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt
       (ar, st, cur, ev, false))
     (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur ev =
       ok ((opt_verify.VALID, none), ar2, st2, ps', cur2)) : ValUniq ar2 := by
+  have hpx : pi.val < X.cert.paths.val.length := by obtain ⟨_, hpx, _⟩ := ht; exact hpx
   obtain ⟨y', ps1, lits1, ht', hr', -, vu'⟩ := BeamcProofs.RouteB.Checker.WalkPos.tgtAt_facts hA ct (i + 1) hlt
-  obtain ⟨x0, ps0, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hsg ht ht'
-  obtain ⟨rfl, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 (i + 1) _ _ _ _ ((w.iter hi).event hte) w' rfl hr'
-  exact vu'
+  obtain ⟨x0, ps0, q0, qy, qy', h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hpx hsg ht ht'
+  rcases WalkRun.succ_inv h0 w' with ⟨z, hz, hit⟩ |
+      ⟨z, ar0', st0', cur0', ev0', p0', qu0', hz, hit, ar20, st20, st30, cur20, ht0, _, rfl⟩
+  · obtain ⟨rfl, -, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ _ _ w hz
+      (BeamcProofs.RouteB.Checker.Walk.iter_running hi) (BeamcProofs.RouteB.Checker.Walk.iter_running hit)
+    have e0 := BeamcProofs.CertCheck.RetWord.iter_det hi hit
+    rw [e0] at hr'; cases hr'
+  · obtain ⟨rfl, rfl, rfl⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ _ _ w hz
+      (BeamcProofs.RouteB.Checker.Walk.iter_running hi) (BeamcProofs.RouteB.Checker.Walk.iter_running hit)
+    have e0 := BeamcProofs.CertCheck.RetWord.iter_det hit hi
+    simp only [Prod.mk.injEq, and_true] at e0
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := e0
+    rw [hte] at ht0
+    simp only [Result.ok.injEq, Prod.mk.injEq, true_and] at ht0
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := ht0
+    exact vu'
 
 /-- **The function's static facts** the source's move at a call reads. `raised`: SRC-OFF, a fact of
 the checker. -/
@@ -143,6 +157,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
       ar2 st2 cur2 where
   nobad := fun _ h => by cases h
   nofail := fun _ _ _ h => by cases h
+  smfEs := fun h => absurd rfl (h _ _ _ _)
   br := fun _ _ _ h => by cases h
   op := fun _ => P.op
   mv := fun _ => P.mv
@@ -163,8 +178,8 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
     rw [← hR] at back
     rw [pwE] at src pp
     have pre : y.1.nodes.val <+: ar.nodes.val :=
-      rtg_grow R0 gcG (b := ((ar, st, cur, certcheck_mach.Ev.Barrier step op imm args, false), psT))
-        (Relation.ReflTransGen.single (.iter (ps := psT) hi)) (.inr fun _ h => by cases h)
+      (BeamcProofs.RouteB.Checker.WalkStateAt.iter_grow hi
+        (BeamcProofs.RouteB.Checker.WalkStateAt.good_of_event hte)).1
     have key := srcPart_barrier_back R0 gcG hA ht hpc hsg (S.fwd _ hsg) ct hi hte na nm nf fa2
       (valUniq_next hA ct hlt ht hpc hsg hi hte) coh'.1 (pendFree_stop R0 hi coh.1 pf) P.op.pf src coh fa S.lk S.lf
       al P.nnv (BeamcProofs.CertCheck.BootShape.termLane) S.stat
@@ -186,9 +201,11 @@ theorem barrier_of_src {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.O
         ok ((opt_verify.VALID, none), ar2, st2, ps', cur2) ∧ Facts ar2 := by
   obtain ⟨y, psT, lits, ht, hr, fa, vu⟩ := BeamcProofs.RouteB.Checker.WalkPos.tgtAt_facts hA ct i (by omega)
   obtain ⟨y', ps1, lits1, ht', hr', fa', -⟩ := BeamcProofs.RouteB.Checker.WalkPos.tgtAt_facts hA ct (i + 1) hlt
-  obtain ⟨x0, ps0, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hsg ht ht'
-  rcases WalkRun.succ_inv h0 w' with ⟨z, hz, hit⟩ | ⟨z, ar, st, cur, ev, q, hz, hit, ar2, st2, cur2, hte, rfl⟩ <;>
-    obtain ⟨rfl, rfl⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ w hz hr
+  have hpx : pi.val < X.cert.paths.val.length := by obtain ⟨_, hpx, _⟩ := ht; exact hpx
+  obtain ⟨x0, ps0, q0, qy, qy', h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hpx hsg ht ht'
+  rcases WalkRun.succ_inv h0 w' with ⟨z, hz, hit⟩ |
+      ⟨z, ar, st, cur, ev, q, qu, hz, hit, ar2, st2, st3, cur2, hte, hs, rfl⟩ <;>
+    obtain ⟨rfl, rfl, rfl⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ _ _ w hz hr
       (BeamcProofs.RouteB.Checker.Walk.iter_running hit)
   · obtain ⟨ar', st', cur', ev', run'⟩ := y'
     simp only at hr'
@@ -197,6 +214,7 @@ theorem barrier_of_src {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.O
     cases this.1
   · have nb := nobad_of_event ct ht hpc hsg hit hte
     obtain ⟨-, a, b, d, e, rfl⟩ := (srcAt_iff ct ht hsg hit (fun _ => nb) (by omega) moves).mp hsrc
+    obtain ⟨rfl, -⟩ := hs.nonbranch (by intros _ _ _; simp)
     exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, ht, hr, fa, vu, hit, hte, fa'⟩
 
 /-- **The source has made the call's step** (a call with a next row): one step past the row `σ1`, its events the
@@ -293,8 +311,8 @@ theorem call_move (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : CallStat 
   obtain ⟨y, psT, lits, ar, st, cur, step, op, imm, args, ar2, st2, cur2, ps', ht, hrun, fa, vu, hi, hte, fa2⟩ :=
     barrier_of_src hA ct hlt hpc hsg hsrc
   have hb : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT :=
-    hI pi ci ar0 w0 tr hci hA ct (by omega) (fun j hj => (hpre j (by omega)).trans (same j hj)) y psT lits ht fa vu
-      hrun
+    (hI pi ci ar0 w0 tr hci hA ct (by omega) (fun j hj => (hpre j (by omega)).trans (same j hj)) y psT lits ht fa vu
+      hrun).1
   obtain ⟨σ1, tr1, run, er1, stop, pk, -⟩ := stops pi ci ar0 w0 tr hr hpc hsg y psT lits ar st cur step op imm args
     ps' ar2 st2 cur2 ht hb hi hte fa2
   obtain ⟨σ', hQ, back⟩ := ret σ1 tr1 run stop pk

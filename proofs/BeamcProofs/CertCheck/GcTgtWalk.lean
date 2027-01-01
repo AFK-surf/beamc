@@ -463,7 +463,7 @@ theorem gcOut_lanes (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σ
   have nnv := (BeamcProofs.CertCheck.NoNewValue.event_noNew R hA ct hlt ht hpc hsg hi hte).1
   have hub : certcheck_mach.path_check.unboxed_lanes X.f = ok y.2.1.unboxed := by
     unfold TgtAt at ht
-    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, hsr, _, _, _, hsm, _, _, hasp, hw⟩ := ht
+    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, smf0, q0, hsr, _, _, _, hsm, _, _, hasp, -, hw⟩ := ht
     obtain ⟨-, -, ⟨_, _, _, hst2s⟩, -⟩ := apply_src_projs_fields hasp
     have hmf := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
     rw [BeamcProofs.CertCheck.RegsIn.unboxed_run R hw (.inl hr), hst2s]
@@ -603,8 +603,8 @@ theorem gcTgt_walk (gcG : GcGrows) {X : CutCtx World} {entryCsr entryCsr' : Nat 
   have nnv := (BeamcProofs.CertCheck.NoNewValue.event_noNew R hA ct hlt ht hpc hsg hi hte).1
   have hz : TgtAt X pi ci ar0 w0 (i + 1) (ar, st, cur, .Gc k, false) psT lits := by
     unfold TgtAt at ht ⊢
-    obtain ⟨h1, h2, h3, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, a, b, c, d, m, f, g, h, hw⟩ := ht
-    exact ⟨h1, h2, h3, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, a, b, c, d, m, f, g, h, .iter hw hi⟩
+    obtain ⟨h1, h2, h3, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, smf0, q0, a, b, c, d, m, f, g, h, hsmf0, hw⟩ := ht
+    exact ⟨h1, h2, h3, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, smf0, q0, a, b, c, d, m, f, g, h, hsmf0, .iter hw hi⟩
   have sia := (BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R gcG hz (.inr fun _ h => by cases h) fa).1
   obtain ⟨arH, hom⟩ := BeamcProofs.CertCheck.StartGrows.homesInv_tgtAt' R gcG ht (.inl hr)
   obtain ⟨rv, -⟩ := BeamcProofs.CertCheck.PendBarrier.res_at gcG R ht hr fy.2.2.1

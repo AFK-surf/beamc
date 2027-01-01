@@ -55,7 +55,7 @@ literal address in it is one of `S`, the literals the image has an address for (
 def EndFacts (f : BeamcCore.Opt.ssa.SsaFunction) (S : Nat → Prop) (a : BeamcCore.Opt.ssa_sym.sym.Arena) : Prop :=
   BeamcProofs.CertCheck.Walk.Facts a ∧ a.nodes.val.length + 4 < 4294967295 ∧
     BeamcProofs.SsaSym.TypedOps f (absArena a) ∧ BeamcProofs.CertCheck.Walk.ValUniq a ∧
-    BeamcProofs.RouteB.Cut.Word.LitsIn S a
+    BeamcProofs.RouteB.Cut.Word.LitsIn S a ∧ a.nodes.val.length ≤ 2 ^ 20
 
 /-- **Certificate path `pi` starts at cut `ci`** (rule 4: `path_of_cut`, the cut `find_cut` gives for its block).
 `path` itself takes `ci` as given; `check_mach` runs it at this one only, so a path has one cut and its run's
@@ -198,15 +198,21 @@ theorem apply_src_projs_fields {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
       · peel_bind step as q; peel_bind step as ⟨a1, s1, ws1, kl1⟩; peel_bind step as j1; simp at step
       · ok_inj step; subst step; exact hI
 
+/-- The source start block passed to `smf_cur_init` for cut `ci`. -/
+def startBlkOf (cert : BeamcCore.Opt.certfmt.Cert) (ci : Std.Usize) : Std.Usize :=
+  if h : ci.val < cert.cut.cuts.val.length then
+    UScalar.cast .Usize (cert.cut.cuts.val[ci.val].2)
+  else core.num.Usize.MAX
+
 /-- **The tgt walk of path `pi` from `(ar0, w0)` at index `i`**: state `y` and record `psT` after
 `i` walk iterations from the run's start (`StartRun`, then `paired_results`, `term_results`,
-`src_projs`, `apply_src_projs`). -/
+`src_projs`, `apply_src_projs`), with the deterministic `SmfCtx` and `SmfState` cursor/work state. -/
 def TgtAt (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena)
     (w0 : Std.U64) (i : Nat) (y : BeamcProofs.RouteB.Checker.Walk.WState)
     (psT : certcheck_mach.path_check.P) (lits : certcheck_word.Lits) : Prop :=
   ∃ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
     (hs : ci.val < X.segs.val.length),
-  ∃ w1 ar3 st stM env rd ar4 br bf tr sp ar4s st2s ps0 al,
+  ∃ w1 ar3 st stM env rd ar4 br bf tr sp ar4s st2s ps0 al smf0 q,
     StartRun X.f X.cert X.abi X.bifs ci.val ar0 w0 w1 ar3 st env rd lits ∧
     AliveRun X.f X.cert X.abi ci.val ar0 al ∧
     certcheck_mach.path_check.paired_results ar3 X.f X.cert.cut.paths.val[pi.val]
@@ -216,10 +222,13 @@ def TgtAt (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sy
     alloc.slice.Slice.to_vec (BuiltinClone (Std.U32 × Std.U32 × Std.Usize)) X.bifs = ok bf ∧
     certcheck_mach.path_check.src_projs X.f X.cert.cut.paths.val[pi.val] X.cert.paths.val[pi.val] = ok sp ∧
     certcheck_mach.path_check.apply_src_projs ar4 stM { startP env rd lits bf br tr al X.abi.stack_lo X.abi.stack_hi X.abi.lit_tuples with src_projs := sp } ssa_sym.sym.NONE = ok (ar4s, st2s, ps0) ∧
+    certcheck_mach.path_check.smf_cur_init ar4s X.f st2s (startBlkOf X.cert ci)
+      X.cert.cut.paths.val[pi.val] = ok smf0 ∧
     WalkRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
+      { f := X.f, pc := X.cert.cut.paths.val[pi.val], px := X.cert.paths.val[pi.val] }
       (ar4s, st2s, { step := 0#u32, choice := 0#u32 },
         certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)
-      ps0 i y psT
+      ps0 (smf0, w1) i y psT q
 
 /-- **The src walk's start in path `pi`'s run from `(ar0, w0)`**: `path` runs the tgt walk to its end
 (`path_loop1`), reads the heap register, takes the young-generation start `heap0` (when room is
@@ -241,9 +250,14 @@ def SrcStart (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym
     alloc.slice.Slice.to_vec (BuiltinClone (Std.U32 × Std.U32 × Std.Usize)) X.bifs = ok bf ∧
     certcheck_mach.path_check.src_projs X.f X.cert.cut.paths.val[pi.val] X.cert.paths.val[pi.val] = ok sp ∧
     certcheck_mach.path_check.apply_src_projs ar4 stM { startP env rd lits bf br tr al X.abi.stack_lo X.abi.stack_hi X.abi.lit_tuples with src_projs := sp } ssa_sym.sym.NONE = ok (ar4s, st2s, ps0) ∧
-    certcheck_mach.path_check.path_loop1 ar4s w1 X.cert.cut.paths.val[pi.val] X.segs.val[ci.val] st2s
-      opt_verify.VALID ps0 { step := 0#u32, choice := 0#u32 } none true =
-      ok (ar5, wS0, X.cert.cut.paths.val[pi.val], st3, opt_verify.VALID, ps, cur, tend) ∧
+    (∃ smf,
+      certcheck_mach.path_check.smf_cur_init ar4s X.f st2s (startBlkOf X.cert ci)
+        X.cert.cut.paths.val[pi.val] = ok smf ∧
+      certcheck_mach.path_check.path_loop1 ar4s X.f.id X.f.mod_atom X.f.fun_atom X.f.arity X.f.conv
+        X.f.param_types X.f.ret_types X.f.blocks X.f.val_types w1 X.cert.cut.paths.val[pi.val]
+        X.cert.paths.val[pi.val] X.segs.val[ci.val] st2s
+        opt_verify.VALID ps0 smf { step := 0#u32, choice := 0#u32 } none true =
+        ok (ar5, wS0, X.cert.cut.paths.val[pi.val], st3, opt_verify.VALID, ps, cur, tend)) ∧
     alloc.vec.CloneVec.clone (BuiltinClone (Std.U32 × Std.U8 × Std.U32)) st3.mem = ok mem ∧
     (if X.abi.heap_reg = ssa_sym.sym.NONE then Result.ok (ar5, st3, ssa_sym.sym.NONE)
       else do
@@ -636,6 +650,97 @@ def AliveNode (ps : certcheck_mach.path_check.P) (ep : Nat) (r : Std.U32) : Prop
   ∃ (e : Std.U32) (alv : alloc.vec.Vec Std.U32), e.val = ep ∧
     certcheck_mach.path_check.alive_at ps e = ok alv ∧ r ∈ alv.val
 
+/-- Full denotation agreement between `smf.env` and `σ.frame.regs` under `E : SsaSym.Env`
+(for non-raw SSA values, since `RawId` holds the memory tuple in `E` and `.rawStacktrace` in `regs`). -/
+def EnvDenoteSmf (f : BeamcCore.Opt.ssa.SsaFunction) (entry : List BeamcCore.Opt.ssa.ValId)
+    (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
+    (E : BeamcProofs.SsaSym.Env)
+    (env : List Std.U32)
+    (regs : BeamcProofs.Spec.FullMachine.RegFile) : Prop :=
+  ∀ (u : Std.U32) (w : Std.U32), env[u.val]? = some w → w ≠ ssa_sym.sym.NONE →
+    w.val < ar.nodes.val.length ∧
+    (¬ BeamcProofs.SsaSym.Ext.RawId f u →
+      denote (BeamcProofs.SsaSym.Ext.absArena ar) E w.val = regs (slot entry u))
+
+/-- Concrete denotation-preserving execution invariant carried across `advance_smf_after_branch`. -/
+structure SmfDenoteAt (runtime : BeamcProofs.Spec.Runtime World)
+    (p : BeamcProofs.Spec.FullSsa.Program) (m : Nat)
+    (f : BeamcCore.Opt.ssa.SsaFunction) (base : Nat) (entry : List BeamcCore.Opt.ssa.ValId)
+    (pc : BeamcCore.Opt.opt_verify.cut.PathCert)
+    (E : BeamcProofs.SsaSym.Env)
+    (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
+    (sm : certcheck_mach.path_check.SmfCur) : Prop where
+  envIn : ∀ (u : Nat) (w : Std.U32), sm.env.val[u]? = some w → w ≠ ssa_sym.sym.NONE →
+    w.val < ar.nodes.val.length
+  atDone : sm.done = false →
+    ∃ (blk : Std.U32) (b : BeamcCore.Opt.ssa.SsaBlock) (σ : State World),
+      pc.f_blocks.val[sm.bi.val]? = some blk ∧
+      f.blocks.val[blk.val]? = some b ∧
+      σ.currentModule = m ∧
+      σ.frame.point.pc = blockPc f base blk.val + sm.idx.val ∧
+      BeamcProofs.Top.SafeFrom (BeamcProofs.Spec.FullSsa.step runtime p) σ ∧
+      EnvDenoteSmf f entry ar E sm.env.val σ.frame.regs
+
+/-- Growing the arena by prefix preserves `EnvDenoteSmf`. -/
+theorem EnvDenoteSmf.mono_prefix {f : BeamcCore.Opt.ssa.SsaFunction} {entry : List BeamcCore.Opt.ssa.ValId}
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {E : BeamcProofs.SsaSym.Env}
+    {env : List Std.U32} {regs : BeamcProofs.Spec.FullMachine.RegFile}
+    (hpre : ar.nodes.val <+: ar'.nodes.val) (h : EnvDenoteSmf f entry ar E env regs) :
+    EnvDenoteSmf f entry ar' E env regs := by
+  intro u w hw hwne
+  obtain ⟨hlt, hden⟩ := h u w hw hwne
+  have hpreA : BeamcProofs.SsaSym.Ext.absArena ar <+: BeamcProofs.SsaSym.Ext.absArena ar' := by
+    obtain ⟨t, ht⟩ := hpre
+    exact ⟨t.map BeamcProofs.SsaSym.Ext.absNode, by simp [BeamcProofs.SsaSym.Ext.absArena, ← ht]⟩
+  have hlt_abs : w.val < (BeamcProofs.SsaSym.Ext.absArena ar).length := by
+    simp [BeamcProofs.SsaSym.Ext.absArena, hlt]
+  refine ⟨Nat.lt_of_lt_of_le hlt hpre.length_le, fun hnr => ?_⟩
+  rw [denote_prefix E hpreA w.val hlt_abs]
+  exact hden hnr
+
+/-- Growing the arena by prefix preserves `SmfDenoteAt`. -/
+theorem SmfDenoteAt.mono_prefix {runtime : BeamcProofs.Spec.Runtime World}
+    {p : BeamcProofs.Spec.FullSsa.Program} {m : Nat}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {base : Nat} {entry : List BeamcCore.Opt.ssa.ValId}
+    {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {E : BeamcProofs.SsaSym.Env}
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {sm : certcheck_mach.path_check.SmfCur}
+    (hpre : ar.nodes.val <+: ar'.nodes.val)
+    (h : SmfDenoteAt runtime p m f base entry pc E ar sm) :
+    SmfDenoteAt runtime p m f base entry pc E ar' sm where
+  envIn u w hw hwne := Nat.lt_of_lt_of_le (h.envIn u w hw hwne) hpre.length_le
+  atDone hd := by
+    obtain ⟨blk, b, σ, h1, h2, h3, h4, h5, h6⟩ := h.atDone hd
+    exact ⟨blk, b, σ, h1, h2, h3, h4, h5, h6.mono_prefix hpre⟩
+
+/-- `SmfCur` denotation invariant tied directly to `SrcPart`'s `Es` (single `Es` SSOT). -/
+def SmfForEs (X : CutCtx World) (pi ci : Std.Usize)
+    (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64)
+    (psT : certcheck_mach.path_check.P) (Es : Env) : Prop :=
+  ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
+    (hs : ci.val < X.segs.val.length) (lits : certcheck_word.Lits)
+    (y : BeamcProofs.RouteB.Checker.Walk.WState) (q : SmfState),
+    (∃ w1 ar3 st0 stM env rd ar4 br bf trs sp ar4s st2s ps0 al smf0 n,
+      StartRun X.f X.cert X.abi X.bifs ci.val ar0 w0 w1 ar3 st0 env rd lits ∧
+      AliveRun X.f X.cert X.abi ci.val ar0 al ∧
+      certcheck_mach.path_check.paired_results ar3 X.f X.cert.cut.paths.val[pi.val]
+        X.cert.paths.val[pi.val] (alloc.vec.Vec.deref rd) = ok (some br, ar4) ∧
+      certcheck_mach.path_check.term_results ar4 X.f (alloc.vec.Vec.deref br) = ok trs ∧
+      BeamcProofs.CertCheck.SrcMustFacts.srcMustStep ar4 X.f X.cert ci st0 = ok stM ∧
+      alloc.slice.Slice.to_vec (BuiltinClone (Std.U32 × Std.U32 × Std.Usize)) X.bifs = ok bf ∧
+      certcheck_mach.path_check.src_projs X.f X.cert.cut.paths.val[pi.val] X.cert.paths.val[pi.val] = ok sp ∧
+      certcheck_mach.path_check.apply_src_projs ar4 stM
+        { startP env rd lits bf br trs al X.abi.stack_lo X.abi.stack_hi X.abi.lit_tuples with src_projs := sp }
+        ssa_sym.sym.NONE = ok (ar4s, st2s, ps0) ∧
+      certcheck_mach.path_check.smf_cur_init ar4s X.f st2s (startBlkOf X.cert ci)
+        X.cert.cut.paths.val[pi.val] = ok smf0 ∧
+      WalkRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
+        { f := X.f, pc := X.cert.cut.paths.val[pi.val], px := X.cert.paths.val[pi.val] }
+        (ar4s, st2s, { step := 0#u32, choice := 0#u32 },
+          certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)
+        ps0 (smf0, w1) n y psT q) →
+    y.2.2.2.2 = true →
+    SmfDenoteAt X.runtime X.code X.m X.f X.base X.entry X.cert.cut.paths.val[pi.val] Es y.1 q.1
+
 /-- **The src side after a barrier paired with a `TailCallBif`** (SRC-TAIL-LEFT): the walk is at its exit `Return r`
 (the accepted src walk's own end: `src_walk`'s answer and arena), every barrier pair consumed, and the source waits at
 that `TailCallBif`, whose step returns `r`'s value `v` (`SrcGone`), or at a `TailCallApply` whose step enters an
@@ -646,6 +751,7 @@ its word represents `v` is `rv` (`LeftWord`), known while `r` is alive: a barrie
 after a collection (which may move the value) no `Fresh` node is alive (`gc_fresh_dead`), so the checker no longer
 accepts it. -/
 def SrcLeft (X : CutCtx World) (c : Nat) (σs : State World) (pi ci : Std.Usize)
+    (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64)
     (arS0 : BeamcCore.Opt.ssa_sym.sym.Arena) (psS0 : certcheck_mach.path_check.P) (wS0 : Std.U64)
     (psT : certcheck_mach.path_check.P)
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)) (pw : BeamcProofs.CertCheck.PendPin.Rets)
@@ -671,10 +777,11 @@ def SrcLeft (X : CutCtx World) (c : Nat) (σs : State World) (pi ci : Std.Usize)
     BeamcProofs.RouteB.Cut.Word.EpsOk X.linked X.f Es arS psS ep ∧
     BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs ∧ X.SrcNames Es ∧
     σs.frame.point.pc = blockPc X.f X.base bu.val + sb.instrs.val.length ∧
-    ∀ (hpc : pi.val < X.cert.cut.paths.val.length) fo arE psE wE,
+    (∀ (hpc : pi.val < X.cert.cut.paths.val.length) fo arE psE wE,
       certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val]
         psS0 wS0 = ok (fo, arE, psE, wE) →
-        fo = .Exit (.Return rs) ∧ arE = arS ∧ psE.env = psS.env ∧ psE.readable = psS.readable
+        fo = .Exit (.Return rs) ∧ arE = arS ∧ psE.env = psS.env ∧ psE.readable = psS.readable) ∧
+    SmfForEs X pi ci ar0 w0 psT Es
 
 /-- **The src side of `Inv`** for path `pi`'s run from `(ar0, w0)` whose tgt walk recorded the barrier pairs of `psT`,
 the tgt valuation `Ew`: the src walk is at the row boundary after those pairs, its environment denotes the registers
@@ -700,8 +807,9 @@ abbrev SrcPart (X : CutCtx World) (c : Nat) (σs : State World) (pi ci : Std.Usi
       BeamcProofs.CertCheck.PendPin.PendVal pw arS psT vn Es ∧
       BeamcProofs.RouteB.Cut.Word.EpsOk X.linked X.f Es arS psS ep ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach X.f (b, k) ∧
-      BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σp) ∨
-    SrcLeft X c σs pi ci arS0 psS0 wS0 psT vn pw ep rv
+      BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σp ∧
+      SmfForEs X pi ci ar0 w0 psT Es) ∨
+    SrcLeft X c σs pi ci ar0 w0 arS0 psS0 wS0 psT vn pw ep rv
 
 /-- **The path claims the other outcome of the call it passed last** (U1, SRC-OFF): the source row of the epoch's
 barrier has an exception edge, and the path's arm there is not the call's outcome. The checker takes such a path only
@@ -993,6 +1101,34 @@ abbrev InvPath (X : CutCtx World) (c : Nat) (π : Nat → Nat) (i : Nat) (pi ci 
   ci.val = c ∧ Accepted X pi ci ar0 w0 ∧ PathTrace X pi ci tr ∧ i < tr.length ∧
     ∀ j < i, choiceAt tr j = π j
 
+/-- `SmfCur` denotation invariant at step `i` of an accepted cut-walk path. -/
+def SmfInvAt (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64)
+    (i : Nat) (y : BeamcProofs.RouteB.Checker.Walk.WState) (psT : certcheck_mach.path_check.P) : Prop :=
+  ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
+    (hs : ci.val < X.segs.val.length) (lits : certcheck_word.Lits) (q : SmfState),
+    (∃ w1 ar3 st0 stM env rd ar4 br bf trs sp ar4s st2s ps0 al smf0,
+      StartRun X.f X.cert X.abi X.bifs ci.val ar0 w0 w1 ar3 st0 env rd lits ∧
+      AliveRun X.f X.cert X.abi ci.val ar0 al ∧
+      certcheck_mach.path_check.paired_results ar3 X.f X.cert.cut.paths.val[pi.val]
+        X.cert.paths.val[pi.val] (alloc.vec.Vec.deref rd) = ok (some br, ar4) ∧
+      certcheck_mach.path_check.term_results ar4 X.f (alloc.vec.Vec.deref br) = ok trs ∧
+      BeamcProofs.CertCheck.SrcMustFacts.srcMustStep ar4 X.f X.cert ci st0 = ok stM ∧
+      alloc.slice.Slice.to_vec (BuiltinClone (Std.U32 × Std.U32 × Std.Usize)) X.bifs = ok bf ∧
+      certcheck_mach.path_check.src_projs X.f X.cert.cut.paths.val[pi.val] X.cert.paths.val[pi.val] = ok sp ∧
+      certcheck_mach.path_check.apply_src_projs ar4 stM
+        { startP env rd lits bf br trs al X.abi.stack_lo X.abi.stack_hi X.abi.lit_tuples with src_projs := sp }
+        ssa_sym.sym.NONE = ok (ar4s, st2s, ps0) ∧
+      certcheck_mach.path_check.smf_cur_init ar4s X.f st2s (startBlkOf X.cert ci)
+        X.cert.cut.paths.val[pi.val] = ok smf0 ∧
+      WalkRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
+        { f := X.f, pc := X.cert.cut.paths.val[pi.val], px := X.cert.paths.val[pi.val] }
+        (ar4s, st2s, { step := 0#u32, choice := 0#u32 },
+          certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)
+        ps0 (smf0, w1) i y psT q) →
+    ∃ (E : Env),
+      SmfDenoteAt X.runtime X.code X.m X.f X.base X.entry X.cert.cut.paths.val[pi.val] E y.1 q.1 ∧
+      E.literal = X.link.literal ∧ EnvTyped X.f E ∧ X.SrcNames E
+
 /-- **The cut walk invariant**, for the run's prophecies `cm` / `ma` / `pw` (per path). `Facts` and `ValUniq`
 (no value has two leaves) are antecedents: `arena_facts_ok` checks them on the final arena of one
 `check_mach` run, so they hold of that run's arenas (`ValUniq.of_prefix`), not of every start arena `ar0`. -/
@@ -1005,6 +1141,7 @@ def Inv (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin)
     i < tr.length → (∀ j < i, choiceAt tr j = π j) →
     ∀ y psT lits, TgtAt X pi ci ar0 w0 i y psT lits →
       BeamcProofs.CertCheck.Walk.Facts y.1 → BeamcProofs.CertCheck.Walk.ValUniq y.1 → y.2.2.2.2 = true →
-      InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT
+      InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT ∧
+      SmfInvAt X pi ci ar0 w0 i y psT
 
 end BeamcProofs.CertCheck.CutWalk

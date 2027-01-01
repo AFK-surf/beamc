@@ -48,7 +48,8 @@ open BeamcProofs.Spec FullMachine FullSsa
 
 /-- **The source half of a path** (`SrcPart`'s first disjunct) from one start of its source walk, the machine paired
 with `σ0`. -/
-def LandAt {World : Type} (X : CutCtx World) (c : Nat) (pi : Usize) (arS0 : BeamcCore.Opt.ssa_sym.sym.Arena)
+def LandAt {World : Type} (X : CutCtx World) (c : Nat) (pi ci : Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena)
+    (w0 : U64) (arS0 : BeamcCore.Opt.ssa_sym.sym.Arena)
     (psS0 : certcheck_mach.path_check.P) (wS0 : U64) (ps' : certcheck_mach.path_check.P)
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)) (pw : BeamcProofs.CertCheck.PendPin.Rets) (ep : Nat)
     (σ0 : State World) : Prop :=
@@ -64,7 +65,8 @@ def LandAt {World : Type} (X : CutCtx World) (c : Nat) (pi : Usize) (arS0 : Beam
     BeamcProofs.CertCheck.PendPin.PendVal pw arS ps' vn Es ∧
     BeamcProofs.RouteB.Cut.Word.EpsOk X.linked X.f Es arS psS ep ∧
     BeamcProofs.Opt.Extracted.Sroa.PReach X.f (b, k) ∧
-    BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σp
+    BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σp ∧
+    SmfForEs X pi ci ar0 w0 ps' Es
 
 /-- **What one start of a path gives at an arithmetic call** `o` on the values `va`, `vb`: the source's silent run to
 the row `σ1` the path pairs with it, and the row's step; `σs` holds no exception, `σ1` being at no landing. `pw`: the
@@ -89,7 +91,7 @@ def Starts {World : Type} (X : CutCtx World) (c : Nat) (pi ci : Usize) (ar0 : Be
         (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, (∃ q, RegHolds st2 q r.val) ∧
           ∀ q, RegHolds st2 q r.val → (RR ar0 w0 (i + 1)).reg q = ret) →
         ∀ σ0, SilTo X σ0 σ' →
-          LandAt X c pi arS0 psS0 wS0 ps' (excVn psT ps' npin vn) pw st2.epoch.val σ0)
+          LandAt X c pi ci ar0 w0 arS0 psS0 wS0 ps' (excVn psT ps' npin vn) pw st2.epoch.val σ0)
 
 variable {World : Type} {X : CutCtx World} {c : Nat} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64}
   {i : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT ps' : certcheck_mach.path_check.P}
@@ -141,7 +143,7 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
   obtain ⟨-, -, ⟨p1, p2⟩, hnb0, ⟨res, hbar⟩, hrec⟩ := barrier_epochs R gcG ht hy hs hpc hsg hi hte
   have hlt := (List.getElem?_eq_some_iff.mp hbar).1
   obtain ⟨hpx, x', b', sb, bu, fr, z, σ1, tr1, Es, h1, h2, h5, hn, st1, er1, pk, at1, ⟨envT, hlit, hnames⟩,
-    ⟨link, vin⟩, hnd, pend, fin⟩ :=
+    ⟨link, vin⟩, hnd, pend, fin, smfEs⟩ :=
     pair_at R gcG hA ht hpc hsg hi hte coh zin mvi al src fa nnv lk lf stat hreg al8 hnc hres nn words hs
   have S := stat Es envT hlit hnames
   have ns := safeFrom_now at1.safe
@@ -303,7 +305,13 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
   refine ⟨σ1, tr1, st1, er1, pk, quiet, nl,
     arithRow_free S.rows (arithRow_at rows hsb at1.md at1.pc hins t1) st1 pk, bad, fun v hv => ?_⟩
   obtain ⟨σ', next, land, pk', at'⟩ := arith_lands (l := l) (r := r) (op := arithOp op) at1.safe (good v hv)
-  refine ⟨σ', next, pk', fun RR H pwE ret hret held σ0 sil0 => after σ' σ0 sil0 fun ins' key' hins' _ _ => ?_⟩
+  have preY : y.1.nodes.val <+: ar.nodes.val :=
+    (BeamcProofs.RouteB.Checker.WalkStateAt.iter_grow hi
+      (BeamcProofs.RouteB.Checker.WalkStateAt.good_of_event hte)).1
+  have smf' : SmfForEs X pi ci ar0 w0 ps' Es :=
+    smfForEs_of_nonbranch R gcG ht hpc hsg hi hte (by simp) preY
+      (recStep_barrier_lt (BeamcProofs.CertCheck.WalkRecord.tgt_event_rec R hte)) smfEs
+  refine ⟨σ', next, pk', fun RR H pwE ret hret held σ0 sil0 => after σ' σ0 sil0 (fun ins' key' hins' _ _ => ?_) smf'⟩
   obtain rfl := Option.some.inj (hins.symm.trans hins')
   refine .inl ⟨land, fun d' r' hd hbar' hp hnp hv' => ?_⟩
   rw [arithIns_dests] at hd

@@ -122,14 +122,14 @@ theorem src_end_st (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.U
     ∃ st4, EndRead X.abi.heap_reg ar st arS0 st4 psS0 ∧ psS0.epoch = st.epoch ∧ psS0.mem.val = st.mem.val ∧
       y.1.nodes.val <+: ar.nodes.val ∧ NoNewVal (wArena y.1) (wArena ar) ∧ psS0.moved = st.moved := by
   have prey : y.1.nodes.val <+: ar.nodes.val :=
-    rtg_grow R gcG (b := ((ar, st, cur, certcheck_mach.Ev.End stp e, false), psT))
-      (Relation.ReflTransGen.single (.iter (ps := psT) hi)) (.inr fun _ h => by cases h)
+    (BeamcProofs.RouteB.Checker.WalkStateAt.iter_grow hi (by intro _ k hk; cases hk)).1
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   unfold TgtAt at ht
-  obtain ⟨_, hpx, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hw⟩ := ht
+  obtain ⟨_, hpx, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, smf0, q0, hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hsmf0, hw⟩ := ht
   obtain ⟨_, hpx', _, w1', ar3', st0', stM', env', rd', lits', ar4', br', bf', tr', sp', ar4s', st2s', ps0', ar5, st3, ps, cur',
     tend, mem, ar6, st4, heap, st5, heap0, st0n, st6, room, al', hsr', hal', hpr', htr', hsm', hbf', hsp', hasp', hloop, hmem, hh1,
     -, hh2, hrm, rfl, rfl⟩ := hs
+  obtain ⟨smf', hsmf', hloop⟩ := hloop
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := startRun_det hsr' hsr
   obtain rfl := AliveRun.det hal hal'
   rw [hpr] at hpr'
@@ -143,13 +143,14 @@ theorem src_end_st (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.U
   have easp := Result.ok_injective hasp'
   simp only [Prod.mk.injEq] at easp
   obtain ⟨rfl, rfl, rfl⟩ := easp
-  obtain ⟨n, stp', e', -, hw2⟩ := path_loop1_walk hloop
+  rw [hsmf0] at hsmf'; obtain rfl := Result.ok_injective hsmf'
+  obtain ⟨n, stp', e', q', -, hw2⟩ := path_loop1_walk hloop
   have rest := rtg_rest ((rtg_of_walkRun hw).tail (.iter hi)) (rtg_of_walkRun hw2) end_stuck
   rcases Relation.ReflTransGen.cases_head rest with h | ⟨d, h, -⟩
   swap
   · exact absurd h (end_stuck d)
   simp only [Prod.mk.injEq] at h
-  obtain ⟨⟨rfl, rfl, -⟩, rfl⟩ := h
+  obtain ⟨⟨rfl, rfl, -⟩, rfl, -⟩ := h
   have g0 := (walkRun_grow R gcG (barGrows gcG) hw (.inl hy)).1
   exact ⟨st4, endRead_of hh1 hh2 hrm, rfl, BeamcProofs.CertCheck.ApplyGcSpec.clone_val hmem, prey,
     (BeamcProofs.CertCheck.NoNewValue.path_loop1_noNew R hloop).2.right
@@ -362,7 +363,7 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
       show (Slice.from alv.val alv.property).val = alv.val
       rw [Slice.from_val]
     refine ⟨?_, fun u hu => (al' alv ha u (dv ▸ hu)).1⟩
-    refine BeamcProofs.RouteB.Cut.Wexpand.wexpandSideAt_of pv' fF.1.2.2.2.1 fF.1.2.2.1 es' fF.2.2.2.2 src hepE' ?_ _
+    refine BeamcProofs.RouteB.Cut.Wexpand.wexpandSideAt_of pv' fF.1.2.2.2.1 fF.1.2.2.1 es' fF.2.2.2.2.1 src hepE' ?_ _
     rw [lts]; exact fun p hp => (one p hp).2.2.2
   obtain ⟨M, hM, hMr⟩ := hc.hm.mem
   have hMe : ma psE.epoch.val = some M := by rw [ep, ← e4, ← ema]; exact hM
@@ -461,7 +462,7 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
     wfrom := fun alv ha a a1 u w k k1 h ne p nov x dx => by
       have ha' := ha
       rw [ale, ep] at ha'
-      refine BeamcProofs.RouteB.Cut.Wexpand.wexpand_from_at pv' fF.1.2.2.2.1 fF.1.2.2.1 vs es' fF.2.2.2.2 src hepE'
+      refine BeamcProofs.RouteB.Cut.Wexpand.wexpand_from_at pv' fF.1.2.2.2.1 fF.1.2.2.1 vs es' fF.2.2.2.2.1 src hepE'
         ltE (by rw [lts]; exact fun p hp => (one p hp).2.2.2) (fun p hp => ?_)
         (fun y hy _ _ => (al' alv ha' y (by simpa using hy)).1) h ne p nov dx
       rw [BeamcProofs.Ssa.deref_val, hseed, seed0] at hp

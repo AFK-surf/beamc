@@ -345,14 +345,16 @@ theorem iter_rec (R : Reads) {y z : WState} (h : Iter s choices y z) (g : Good z
     · exact .inr ⟨applyGc_collected R hg, applyGc_epoch R hg⟩
     · exact .inl ⟨k, le⟩
 
-theorem step_later (R : Reads) {a b : RState} (h : MStep s choices a b) (g : Good b.1) :
+theorem step_later (R : Reads) {cfg : SmfCtx} {a b : RState} (h : MStep s choices cfg a b) (g : Good b.1) :
     Later a.1.2.1 b.1.2.1 ∧ (UpTo a.1.2.1 → UpTo b.1.2.1) := by
   cases h with
   | iter hi =>
     rcases iter_rec R hi g with ⟨k, le⟩ | ⟨c, e⟩
     · exact later_of_eq k le
     · exact later_of_collected c e
-  | @event ar st cur ev ps ar2 st2 ps1 cur2 ht =>
+  | @event ar st cur ev ps q ar2 st2 st3 ps1 cur2 q2 ht hsmf =>
+    have hf := hsmf.frame
+    unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hf
     have rs := tgt_event_rec R ht
     have le : st.epoch.val ≤ st2.epoch.val := by
       cases rs with
@@ -360,12 +362,16 @@ theorem step_later (R : Reads) {a b : RState} (h : MStep s choices a b) (g : Goo
       | lit _ _ _ _ _ e => rw [e]
       | gc _ _ _ _ e => rw [e]
       | barrier _ _ _ _ e => omega
-    rcases event_rec' R ht with k | ⟨c, _, _, _, _, rfl⟩
-    · exact later_of_eq k le
-    · cases rs with
-      | same _ nb _ _ => exact absurd rfl (nb _ _ _ _)
-      | lit _ _ _ _ nb => exact absurd rfl (nb _ _ _ _)
-      | barrier _ _ _ _ e => exact later_of_collected c e
+    have hlat : Later st st2 ∧ (UpTo st → UpTo st2) := by
+      rcases event_rec' R ht with k | ⟨c, _, _, _, _, rfl⟩
+      · exact later_of_eq k le
+      · cases rs with
+        | same _ nb _ _ => exact absurd rfl (nb _ _ _ _)
+        | lit _ _ _ _ nb => exact absurd rfl (nb _ _ _ _)
+        | barrier _ _ _ _ e => exact later_of_collected c e
+    dsimp only
+    rw [hf]
+    exact hlat
 
 /-- An accepted event is not a failure. -/
 theorem good_event {ar ar2 : Arena} {st st2 : MState} {ps ps1 : certcheck_mach.path_check.P}
@@ -381,7 +387,7 @@ theorem good_event {ar ar2 : Arena} {st st2 : MState} {ps ps1 : certcheck_mach.p
   exact e.1.1
 
 /-- **The record along the walk.** -/
-theorem run_later (R : Reads) {a b : RState} (h : Relation.ReflTransGen (MStep s choices) a b) (g : Good b.1) :
+theorem run_later (R : Reads) {cfg : SmfCtx} {a b : RState} (h : Relation.ReflTransGen (MStep s choices cfg) a b) (g : Good b.1) :
     Later a.1.2.1 b.1.2.1 ∧ (UpTo a.1.2.1 → UpTo b.1.2.1) := by
   induction h with
   | refl => exact ⟨.refl _, id⟩
@@ -390,13 +396,13 @@ theorem run_later (R : Reads) {a b : RState} (h : Relation.ReflTransGen (MStep s
     have ga := ih (by
       cases hs with
       | iter hi => exact .inl (iter_running hi)
-      | event ht => exact good_event ht)
+      | event ht _ => exact good_event ht)
     exact ⟨ga.1.trans gb.1, fun h => gb.2 (ga.2 h)⟩
 
 /-- The arena along the walk. -/
-theorem run_grow (R : Reads) (gcG : GcGrows) {a b : RState} (h : Relation.ReflTransGen (MStep s choices) a b)
+theorem run_grow (R : Reads) (gcG : GcGrows) {cfg : SmfCtx} {a b : RState} (h : Relation.ReflTransGen (MStep s choices cfg) a b)
     (g : Good b.1) : Grow (a.1.1, a.1.2.1) (b.1.1, b.1.2.1) := by
-  have key : ∃ m, WalkRun s choices a.1 a.2 m b.1 b.2 := by
+  have key : ∃ m, WalkRun s choices cfg a.1 a.2.1 a.2.2 m b.1 b.2.1 b.2.2 := by
     clear g
     induction h with
     | refl => exact ⟨0, .refl⟩
@@ -405,9 +411,9 @@ theorem run_grow (R : Reads) (gcG : GcGrows) {a b : RState} (h : Relation.ReflTr
       | iter hi =>
         obtain ⟨m, hm⟩ := ih
         exact ⟨m + 1, .iter hm hi⟩
-      | event ht =>
+      | event ht hsmf =>
         obtain ⟨m, hm⟩ := ih
-        exact ⟨m, .event hm ht⟩
+        exact ⟨m, .event hm ht hsmf⟩
   obtain ⟨m, hm⟩ := key
   exact walkRun_grow R gcG (barGrows gcG) hm g
 
@@ -420,8 +426,8 @@ theorem tgtAt_upTo (R : Reads) {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Are
     {i : Nat} {y : WState} {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
     (ht : TgtAt X pi ci ar0 w0 i y psT lits) (hy : y.2.2.2.2 = true) : UpTo y.2.1 := by
   unfold TgtAt at ht
-  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al,
-    hsr, -, -, -, hsm, -, -, hasp, hw⟩ := ht
+  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, smf0, q0,
+    hsr, -, -, -, hsm, -, -, hasp, -, hw⟩ := ht
   have up0 : UpTo st2s := by
     obtain ⟨-, h1, h2⟩ := BeamcProofs.CertCheck.TagsWalk.startRun_facts hsr
     have hmf := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
@@ -436,15 +442,27 @@ theorem srcStart_rec (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std
     {i : Nat} {y : WState} {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
     (ht : TgtAt X pi ci ar0 w0 i y psT lits) (hy : y.2.2.2.2 = true) {arS0 : Arena}
     {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64} (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0)
-    (hpc : pi.val < X.cert.cut.paths.val.length) (hsg : ci.val < X.segs.val.length) {z : RState}
-    (hz : Relation.ReflTransGen (MStep X.segs.val[ci.val]
-      (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)) (y, psT) z) (gz : Good z.1) :
+    (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
+    (hsg : ci.val < X.segs.val.length) {z : WState × certcheck_mach.path_check.P}
+    (hz : ∀ {qT qE arE stE curE stp e psE},
+      Relation.ReflTransGen (MStep X.segs.val[ci.val]
+        (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
+        { f := X.f, pc := X.cert.cut.paths.val[pi.val], px := X.cert.paths.val[pi.val] }) (y, psT, qT)
+        ((arE, stE, curE, .End stp e, false), psE, qE) →
+      ∃ qZ, Relation.ReflTransGen (MStep X.segs.val[ci.val]
+        (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
+        { f := X.f, pc := X.cert.cut.paths.val[pi.val], px := X.cert.paths.val[pi.val] }) (y, psT, qT) (z.1, z.2, qZ) ∧
+        Relation.ReflTransGen (MStep X.segs.val[ci.val]
+          (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
+          { f := X.f, pc := X.cert.cut.paths.val[pi.val], px := X.cert.paths.val[pi.val] }) (z.1, z.2, qZ)
+          ((arE, stE, curE, .End stp e, false), psE, qE))
+    (gz : Good z.1) :
     UpTo y.2.1 ∧ UpTo z.1.2.1 ∧ (∃ stE : MState, Later z.1.2.1 stE ∧ psS0.moved = stE.moved ∧ psS0.past = stE.past ∧
       psS0.epoch = stE.epoch) ∧ z.1.1.nodes.val <+: arS0.nodes.val ∧ (z.1.1.overflow = true → arS0.overflow = true) := by
   unfold TgtAt at ht
-  obtain ⟨hpc1, hpx, hsg1, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hw⟩ := ht
+  obtain ⟨hpc1, hpx, hsg1, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, smf0, q0, hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hsmf0, hw⟩ := ht
   obtain ⟨hpc', hpx', hsg', w1', ar3', st', stM', env', rd', lits', ar4', br', bf', tr', sp', ar4s', st2s', ps0', ar5, st3, ps, cur,
-    tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, al', hsr', hal', hpr', htr', hsm', hbf', hsp', hasp', hloop, hmem, hh1,
+    tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, al', hsr', hal', hpr', htr', hsm', hbf', hsp', hasp', ⟨smf0', hsmf0', hloop⟩, hmem, hh1,
     hst0, hh2, hrm, rfl, rfl⟩ := hs
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := startRun_det hsr' hsr
   obtain rfl := AliveRun.det hal hal'
@@ -459,7 +477,8 @@ theorem srcStart_rec (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std
   have easp := Result.ok_injective hasp'
   simp only [Prod.mk.injEq] at easp
   obtain ⟨rfl, rfl, rfl⟩ := easp
-  obtain ⟨n, stp, e, -, hw2⟩ := path_loop1_walk hloop
+  rw [hsmf0] at hsmf0'; obtain rfl := Result.ok_injective hsmf0'
+  obtain ⟨n, stp, e, qE, -, hw2⟩ := path_loop1_walk hloop
   have r1 := rtg_of_walkRun hw
   have hmf := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
   have up0 : UpTo st2s := by
@@ -468,7 +487,8 @@ theorem srcStart_rec (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std
     unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hmf
     exact ⟨by rw [hst2s, hmf, h1]; simp, by rw [hst2s, hmf, h2]; simp⟩
   have upy := (run_later R r1 (.inl hy)).2 up0
-  have rest := rtg_rest (r1.trans hz) (rtg_of_walkRun hw2) end_stuck
+  have r_end := rtg_rest r1 (rtg_of_walkRun hw2) end_stuck
+  obtain ⟨qZ, hz1, rest⟩ := hz r_end
   have gE : Good (ar5, st3, cur, certcheck_mach.Ev.End stp e, false) := .inr fun k hk => by cases hk
   have lat := (run_later R rest gE).1
   have gr := run_grow R gcG rest gE
@@ -483,6 +503,6 @@ theorem srcStart_rec (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std
       simp only [Prod.mk.injEq] at e
       rw [← e.1]
       exact (reg_get_holds hg).1.1
-  exact ⟨upy, (run_later R hz gz).2 upy, ⟨st3, lat, rfl, rfl, rfl⟩, gr.1.trans g6.1, fun e => g6.2 (gr.2 e)⟩
+  exact ⟨upy, (run_later R hz1 gz).2 upy, ⟨st3, lat, rfl, rfl, rfl⟩, gr.1.trans g6.1, fun e => g6.2 (gr.2 e)⟩
 
 end BeamcProofs.CertCheck.MovedRec

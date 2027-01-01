@@ -1,4 +1,5 @@
 import BeamcProofs.CertCheck.StayOf
+import BeamcProofs.CertCheck.SmfForEs
 import BeamcProofs.RouteB.Checker.CutPathsOf
 
 /-!
@@ -48,7 +49,7 @@ def SrcStay (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (T : MTrace X
     Extends p c π i → OnArm X entryCsr pin c π i p (T.st k.1) → AheadX X σs (T.st k.1) →
     (semOfTrace X mabi T B E).tgtStep k ev k' → i + 1 < p.shape.len → p.shape.src i = false →
     (semOfTrace X mabi T B E).erase ev = [] ∧ AheadX X σs (T.st k'.1) ∧
-      ∀ pi ci ar0 w0 tr, RunAt X c (push π i (p.choice i)) i pi ci ar0 w0 tr →
+      (∀ pi ci ar0 w0 tr, RunAt X c (push π i (p.choice i)) i pi ci ar0 w0 tr →
         ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length)
           y psT lits ar st cur ev' ps' ar2 st2 cur2,
         TgtAt X pi ci ar0 w0 i y psT lits →
@@ -59,7 +60,71 @@ def SrcStay (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (T : MTrace X
           ok ((opt_verify.VALID, none), ar2, st2, ps', cur2) → Facts ar2 →
         (∀ a b d e, ev' ≠ .Barrier a b d e) →
         StayTgt X entryCsr entryCsr pin c (cm k0) (ma k0) (pw k0) W σs (T.st k.1) (T.st k'.1) pi ci ar0 w0
-          X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y psT ps' ev' ar2 st2 cur2
+          X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y psT ps' ev' ar2 st2 cur2) ∧
+      (∀ pi ci ar0 w0 tr, RunAt X c (push π i (p.choice i)) i pi ci ar0 w0 tr →
+        ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
+          (hs : ci.val < X.segs.val.length)
+          y psT lits ar st cur ev' ps' ar2 st2 st3 cur2 q q' Zn vn npin,
+        TgtAt X pi ci ar0 w0 i y psT lits →
+        Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y
+          (ar, st, cur, ev', false) →
+        certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur ev' =
+          ok ((opt_verify.VALID, none), ar2, st2, ps', cur2) →
+        BeamcProofs.CertCheck.Walk.Facts ar2 →
+        smfStep { f := X.f, pc := X.cert.cut.paths.val[pi.val], px := X.cert.paths.val[pi.val] }
+          ar2 ps' st2 ev' q st3 q' →
+        (∃ w1 ar3 st0 stM env rd ar4 br bf trs sp ar4s st2s ps0 al smf0,
+          StartRun X.f X.cert X.abi X.bifs ci.val ar0 w0 w1 ar3 st0 env rd lits ∧
+          AliveRun X.f X.cert X.abi ci.val ar0 al ∧
+          certcheck_mach.path_check.paired_results ar3 X.f X.cert.cut.paths.val[pi.val]
+            X.cert.paths.val[pi.val] (alloc.vec.Vec.deref rd) = ok (some br, ar4) ∧
+          certcheck_mach.path_check.term_results ar4 X.f (alloc.vec.Vec.deref br) = ok trs ∧
+          BeamcProofs.CertCheck.SrcMustFacts.srcMustStep ar4 X.f X.cert ci st0 = ok stM ∧
+          alloc.slice.Slice.to_vec (BuiltinClone (Std.U32 × Std.U32 × Std.Usize)) X.bifs = ok bf ∧
+          certcheck_mach.path_check.src_projs X.f X.cert.cut.paths.val[pi.val] X.cert.paths.val[pi.val] = ok sp ∧
+          certcheck_mach.path_check.apply_src_projs ar4 stM
+            { startP env rd lits bf br trs al X.abi.stack_lo X.abi.stack_hi X.abi.lit_tuples with src_projs := sp }
+            ssa_sym.sym.NONE = ok (ar4s, st2s, ps0) ∧
+          certcheck_mach.path_check.smf_cur_init ar4s X.f st2s (startBlkOf X.cert ci)
+            X.cert.cut.paths.val[pi.val] = ok smf0 ∧
+          WalkRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
+            { f := X.f, pc := X.cert.cut.paths.val[pi.val], px := X.cert.paths.val[pi.val] }
+            (ar4s, st2s, { step := 0#u32, choice := 0#u32 },
+              certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)
+            ps0 (smf0, w1) i y psT q) →
+        BeamcProofs.CertCheck.Walk.CohAtP
+          (CutEnvV X entryCsr pin (ma k0 pi ar0 w0) Zn npin
+            (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps')
+          Zn (Reads.ofState (seen X W ci (T.st k'.1)
+            (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m)
+          (BeamcProofs.Sim.MachEv.heapView X.arch X.prog (T.st k'.1)) (cm k0 pi ar0 w0) (ma k0 pi ar0 w0)
+          vn npin ps'.lits (ar2, st2) →
+        BeamcProofs.CertCheck.Walk.AliveIn ar2 ps' st2.epoch →
+        (∀ a b cc, ev' = .Branch a b cc →
+          SrcPart X c σs pi ci ar0 w0 psT vn (pw k0 pi ar0 w0) st2.epoch.val
+            (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog (T.st k'.1)) npin)) →
+        BeamcProofs.CertCheck.FactDefs.NodeFacts ar2 st2 vn →
+        BeamcProofs.CertCheck.VnLane.VnLane vn →
+        (∃ Es, SmfDenoteAt X.runtime X.code X.m X.f X.base X.entry
+          X.cert.cut.paths.val[pi.val] Es ar2 q.1 ∧ Es.literal = X.link.literal ∧
+          BeamcProofs.SsaSym.EnvTyped X.f Es ∧ X.SrcNames Es) →
+        (∀ Es, SmfForEs X pi ci ar0 w0 psT Es →
+          SmfDenoteAt X.runtime X.code X.m X.f X.base X.entry
+            X.cert.cut.paths.val[pi.val] Es ar2 q.1) →
+        BeamcProofs.CertCheck.FactDefs.NodeFacts ar2 st3 vn ∧
+          (∀ v, ViewFacts X.f Zn npin ar2 st2 v → ViewFacts X.f Zn npin ar2 st3 v) ∧
+          (∀ E ρ,
+            BeamcProofs.RouteB.Checker.MachInv.PathVal (BeamcProofs.RouteB.Checker.MachInv.wArena ar2) E ρ →
+            E.valNode = vn →
+            BeamcProofs.CertCheck.Walk.Pinned npin ar2.nodes.val.length ρ →
+            BeamcProofs.CertCheck.LiveWalk.Cov E.live ar2 st2 →
+            ViewFacts X.f Zn npin ar2 st2 E.view →
+            (∀ a x, E.view.stable a = some x → a + 8 ≤ 2 ^ 64) →
+            BeamcProofs.CertCheck.Region.RegionFacts Zn E ρ st2 →
+            BeamcProofs.CertCheck.Region.RegionFacts Zn E ρ st3) ∧
+          (∃ Es, SmfDenoteAt X.runtime X.code X.m X.f X.base X.entry
+            X.cert.cut.paths.val[pi.val] Es ar2 q'.1 ∧ Es.literal = X.link.literal ∧
+            BeamcProofs.SsaSym.EnvTyped X.f Es ∧ X.SrcNames Es))
 
 /-- **Before a path's last step, at a paired call** (named premise): each path's target half (`CallTgt`: BAR-TGT,
 OPEN-SIDE, SRC-ROW-AT-DST), the prophecy `cm` at the slot the call opens (`SlotOpens`) and the call's row
@@ -206,6 +271,22 @@ theorem eventPrem_stay (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {paths : 
   exact
     { nobad := nobad_of_event hr.2.2.1 ht hpc hs hi hte
       nofail := P.nofail
+      smfEs := fun hnbB arS psS Es vn hety hlit hnames hvl hdead heps arS0 psS0 wS0 hsS hsrcS hterms hco' hEs => by
+        have h := prem nbar
+        rcases event_cases hte (nobad_of_event hr.2.2.1 ht hpc hs hi hte) P.nofail with
+          ⟨a, o, im, xs, rfl⟩ | ⟨k, rfl⟩ | ⟨a, cc, t, rfl⟩
+        · exact absurd rfl (hnbB _ _ _ _)
+        · exact smfForEs_of_nonbranch R0 gcG ht hpc hs hi hte (by simp)
+            (BeamcProofs.RouteB.Checker.WalkStateAt.iter_grow hi
+              (BeamcProofs.RouteB.Checker.WalkStateAt.good_of_event hte)).1
+            (by
+              have hr := BeamcProofs.CertCheck.WalkRecord.tgt_event_rec R0 hte
+              cases hr with
+              | same ng _ _ _ => exact absurd rfl (ng _)
+              | lit _ _ _ ng _ _ _ _ _ _ _ => exact absurd rfl (ng _)
+              | gc _ _ _ _ _ _ _ hlit hbar _ ha => simp [measureP, hlit, hbar, ha])
+            hEs
+        · exact h.smfBr a cc t rfl arS psS Es vn hety hlit hnames hvl hdead heps arS0 psS0 wS0 hsS hsrcS hterms hco' hEs
       br := P.br
       op := P.op
       mv := P.mv
@@ -320,9 +401,9 @@ theorem srcMove_of (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : CallStat
   by_cases hlt : i + 1 < p.shape.len
   · cases hsrc : p.shape.src i with
     | false =>
-      obtain ⟨her, hA', prem⟩ := stay k0 entryCsr pin c π i σs k ev k' p htv hat hI hp hext harm hA hstep hlt hsrc
+      obtain ⟨her, hA', prem, hsmfFacts⟩ := stay k0 entryCsr pin c π i σs k ev k' p htv hat hI hp hext harm hA hstep hlt hsrc
       refine ⟨σs, [], ((semOfTrace X mabi T B E).erase_nil).trans her.symm,
-        by rw [if_neg Bool.false_ne_true]; exact ⟨rfl, rfl⟩, fun _ => ⟨hA', ?_, ?_⟩,
+        by rw [if_neg Bool.false_ne_true]; exact ⟨rfl, rfl⟩, fun _ => ⟨hA', ?_, ?_, hsmfFacts⟩,
         fun h => absurd hlt h⟩
       · intros; rfl
       · intro pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev' ps' ar2 st2 cur2 ht hb hi hte fa
@@ -338,7 +419,7 @@ theorem srcMove_of (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : CallStat
         simp [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, er1, her]
       refine ⟨σ', List.append tr1 e, her, ?_, fun _ => ⟨hA', ?_, fun pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev'
         ps' ar2 st2 cur2 ht hb hi hte fa => (evt pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev' ps' ar2 st2 cur2
-          ht hb hi hte fa).2⟩, fun h => absurd hlt h⟩
+          ht hb hi hte fa).2, ?_⟩, fun h => absurd hlt h⟩
       · rw [if_pos rfl]
         exact srcPlus_of run hres
       · intro pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi hy'
@@ -347,6 +428,13 @@ theorem srcMove_of (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : CallStat
         simp only at hy'
         subst hy'
         cases (barrier_of_move hP hp hext hsrc hr hs ht hi (fun h => by cases h)).1
+      · intro pi ci ar0 w0 tr hr hpc hpx hs y psT lits ar st cur ev' ps' ar2 st2 st3 cur2 q q' Zn vn npin
+          ht hi hte _ hsmf _ _ _ _ hnf _ hsmfDen _
+        obtain ⟨_, _, _, _, rfl⟩ := (barrier_of_move hP hp hext hsrc hr hs ht hi
+          (fun _ => nobad_of_event hr.2.2.1 ht hpc hs hi hte)).2
+        obtain ⟨hq1, hst3⟩ := hsmf.nonbranch (fun _ _ _ h => by cases h)
+        rw [hq1, hst3]
+        exact ⟨hnf, fun _ h => h, fun _ _ _ _ _ _ _ _ h => h, hsmfDen⟩
   · obtain ⟨σs', evs, her, hsrc, hend⟩ := last k0 entryCsr pin c π i σs k ev k' p htv hat hI hp hext harm hA hstep hlt
     exact ⟨σs', evs, her, hsrc, fun h => absurd h hlt, fun _ => hend⟩
 

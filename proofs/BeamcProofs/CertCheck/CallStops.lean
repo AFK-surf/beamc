@@ -62,8 +62,8 @@ theorem listed_barrier (hP : PathsOf X paths)
   obtain ⟨y, psT, lits, ar, st, cur, step, op, imm, args, ar2, st2, cur2, ps', ht, hrun, fa, vu, hi, hte, fa2⟩ :=
     barrier_of_src hA ct hl hpc hsg (hm.symm.trans hsrc)
   exact ⟨pi, ci, ar0, w0, tr, hr, hpc, hsg, y, psT, lits, ar, st, cur, step, op, imm, args, ar2, st2, cur2, ps', ht,
-    hI pi ci ar0 w0 tr hci hA ct (by omega)
-      (fun j hj => (hpre j (by omega)).trans (by unfold push; rw [if_neg (by omega)])) y psT lits ht fa vu hrun,
+    (hI pi ci ar0 w0 tr hci hA ct (by omega)
+      (fun j hj => (hpre j (by omega)).trans (by unfold push; rw [if_neg (by omega)])) y psT lits ht fa vu hrun).1,
     hi, hte, fa2⟩
 
 /-- **Every accepted run at the call stops its source at the barrier's row** (`barrier_stop` from the invariant). -/
@@ -114,8 +114,8 @@ theorem call_stops (R0 : Reads) (gcG : GcGrows) (S : CallStat X) (hP : PathsOf X
   intro pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hy fa vu hi hte fa2
   obtain ⟨-, _, _, _, _, rfl⟩ := barrier_of_move hP hp hext hsrc hr hs ht hi
     (fun _ => nobad_of_event hr.2.2.1 ht hpc hs hi hte)
-  have hb := hI pi ci ar0 w0 tr hr.1 hr.2.1 hr.2.2.1 (by have := hr.2.2.2.1; omega)
-    (fun j hj => (hr.2.2.2.2 j (by omega)).trans (by unfold push; rw [if_neg (by omega)])) y psT lits ht fa vu hy
+  have hb := (hI pi ci ar0 w0 tr hr.1 hr.2.1 hr.2.2.1 (by have := hr.2.2.2.1; omega)
+    (fun j hj => (hr.2.2.2.2 j (by omega)).trans (by unfold push; rw [if_neg (by omega)])) y psT lits ht fa vu hy).1
   obtain ⟨σ2, tr2, run2, -, stop2, -, side⟩ := run_stops R0 gcG S hr hpc hs ht hb hi hte
     (na _ _ _ _ _ hr hpc hs _ _ _ _ _ _ _ _ _ _ ht hi).1
     (na _ _ _ _ _ hr hpc hs _ _ _ _ _ _ _ _ _ _ ht hi).2.1

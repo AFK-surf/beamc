@@ -459,7 +459,7 @@ theorem res_at (gcG : GcGrows) (R : Reads) {X : CutCtx World} {pi ci : Std.Usize
     (ht : TgtAt X pi ci ar0 w0 i y psT lits) (hr : y.2.2.2.2 = true) (no : y.1.overflow = false) :
     ResVal psT y.1 ∧ ResDisj psT := by
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hw⟩ := ht
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, smf0, q0, hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hsmf0, hw⟩ := ht
   obtain ⟨p4s, o4s, -, ⟨ws0, hps0⟩⟩ := apply_src_projs_fields hasp
   have g := walkRun_grow R gcG (barGrows gcG) hw (.inl hr)
   have nov4s : ar4s.overflow = false := ovf_of_grows g no
@@ -486,10 +486,19 @@ theorem alive_event (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.
       ok ((opt_verify.VALID, none), ar2, st2, ps', cur2)) (no : ar2.overflow = false)
     (al : AliveIn y.1 psT y.2.1.epoch) : AliveIn ar2 ps' st2.epoch := by
   have hr := BeamcProofs.RouteB.Checker.Walk.iter_running hi
-  have w := ((WalkRun.refl (ps0 := psT)).iter hi).event hte
-  have g := walkRun_grow R gcG (barGrows gcG) w (.inl rfl)
-  obtain ⟨rv, dj⟩ := res_at gcG R ht hr (ovf_of_grows g no)
-  exact BeamcProofs.CertCheck.AliveStep.aliveIn_run R gcG w rfl no rv dj hr al
+  have gy := BeamcProofs.RouteB.Checker.WalkStateAt.iter_grow hi
+    (BeamcProofs.RouteB.Checker.WalkStateAt.good_of_event hte)
+  have gte := tgt_event_grow (barGrows gcG) hte
+  have no_y : y.1.overflow = false := by
+    cases h0 : y.1.overflow
+    · rfl
+    · exfalso; have := gte.2 (gy.2 h0); simp [no] at this
+  obtain ⟨rv, dj⟩ := res_at gcG R ht hr no_y
+  have he := BeamcProofs.CertCheck.WalkRecord.iter_evEp R hi
+    (.inr (BeamcProofs.RouteB.Checker.WalkStateAt.good_of_event hte rfl)) (.inr ⟨.inl hr, rfl⟩)
+  have al_ar : AliveIn ar psT y.2.1.epoch := fun alv ha x hx =>
+    ⟨lt_of_lt_of_le (al alv ha x hx).1 gy.1.length_le, (al alv ha x hx).2⟩
+  exact BeamcProofs.CertCheck.AliveStep.aliveIn_event R gcG.2 hte he (rv.mono gy.1) dj no al_ar
 
 /-- **`OpenPrem`'s `pf` and `al` after a barrier** of an accepted path. -/
 theorem open_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena}
@@ -502,8 +511,14 @@ theorem open_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std
     (sia : InArena (ar2, st2)) (ba : Below (y.1, y.2.1)) (pf : PendFree psT psT.lits (y.1, y.2.1))
     (al : AliveIn y.1 psT y.2.1.epoch) : PendFree ps' ps'.lits (ar2, st2) ∧ AliveIn ar2 ps' st2.epoch := by
   have hr := BeamcProofs.RouteB.Checker.Walk.iter_running hi
-  have g := walkRun_grow R gcG (barGrows gcG) (((WalkRun.refl (ps0 := psT)).iter hi).event hte) (.inl rfl)
-  obtain ⟨rv, dj⟩ := res_at gcG R ht hr (ovf_of_grows g no)
+  have gy := BeamcProofs.RouteB.Checker.WalkStateAt.iter_grow hi
+    (BeamcProofs.RouteB.Checker.WalkStateAt.good_of_event hte)
+  have gte := tgt_event_grow (barGrows gcG) hte
+  have no_y : y.1.overflow = false := by
+    cases h0 : y.1.overflow
+    · rfl
+    · exfalso; have := gte.2 (gy.2 h0); simp [no] at this
+  obtain ⟨rv, dj⟩ := res_at gcG R ht hr no_y
   have ss := BeamcProofs.CertCheck.CallMove.stop_sstep R hi
   have g0 : Grows y.1 ar := ss.1.1
   have noA : ar.overflow = false :=

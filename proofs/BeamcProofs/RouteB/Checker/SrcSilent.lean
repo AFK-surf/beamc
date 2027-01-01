@@ -292,7 +292,7 @@ theorem jframe_any :
       absArena ar <+: absArena ar' ∧ ((absArena ar).WF → (absArena ar').WF) := by
   intro ar ps px d node holds b w ar' w' h _ _
   have fr : FrW ar ar' := wordGrow_justifies gtw_derive_decision h
-  have g : WordGrow ar ar' := ⟨fr.1.1, fr.2⟩
+  have g : WordGrow ar ar' := ⟨fr.1.1, fr.2.1⟩
   exact ⟨g.absPre, absWF_wordGrow g⟩
 
 theorem justOk_any {Ls : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env} :
@@ -309,7 +309,7 @@ theorem bvjFrame_any {f : BeamcCore.Opt.ssa.SsaFunction} :
       absArena ar <+: absArena ar' ∧ ((absArena ar).WF → (absArena ar').WF) := by
   intro ar ps d node holds b w ar' w' h _ _
   have fr : FrW ar ar' := gtw_bool_val_justified _ h
-  have g : WordGrow ar ar' := ⟨fr.1.1, fr.2⟩
+  have g : WordGrow ar ar' := ⟨fr.1.1, fr.2.1⟩
   exact ⟨g.absPre, absWF_wordGrow g⟩
 
 theorem bvjOk_any {Ls : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env} :
@@ -318,7 +318,7 @@ theorem bvjOk_any {Ls : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction} {V : E
       KidsIn ar' ∧ ArenaWF ar' ∧ LitsIn Ls ar' → Ok Ls f V ar ps → Ok Ls f V ar' ps := by
   intro ar ps d node holds b w ar' w' h fin o
   have fr : FrW ar ar' := gtw_bool_val_justified _ h
-  exact Ok.growWords ⟨fr.1.1, fr.2⟩ fin.1 fin.2.1 fin.2.2 o
+  exact Ok.growWords ⟨fr.1.1, fr.2.1⟩ fin.1 fin.2.1 fin.2.2 o
 
 /-- **The src machine takes the walk's step from a block to the next**, with at least one step of its own, emitting
 nothing. -/

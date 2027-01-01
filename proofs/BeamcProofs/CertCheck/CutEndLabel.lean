@@ -808,23 +808,32 @@ theorem runInv_event {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {tr : Lis
     simp at ht
 
 /-- **The walk invariant along a `WalkRun`** from a running start whose cursor starts the trace. -/
-theorem runInv_walk {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {tr : List (Nat × Nat)}
+theorem runInv_walk {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {cfg : CutWalk.SmfCtx}
+    {tr : List (Nat × Nat)}
     {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P}
+    {q0 : CutWalk.SmfState}
     {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState} {ps : certcheck_mach.path_check.P}
-    (w : WalkRun s ch x0 ps0 n y ps) (h0 : x0.2.2.2.2 = true) (c0 : CurRun s ch x0.2.2.1 tr) :
+    {q : CutWalk.SmfState}
+    (w : WalkRun s ch cfg x0 ps0 q0 n y ps q) (h0 : x0.2.2.2.2 = true) (c0 : CurRun s ch x0.2.2.1 tr) :
     RunInv s ch tr n y := by
   induction w with
   | refl => exact ⟨fun _ => .inl (by simpa using c0), fun h => by rw [h0] at h; cases h⟩
   | iter _ hit ih => exact runInv_iter ih hit
-  | event _ ht ih => exact runInv_event ih ht
+  | event _ ht hsmf ih =>
+    have h1 := runInv_event ih ht
+    have hf := hsmf.frame
+    unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hf
+    exact h1
 
 /-- **The walk's end is the trace's last step's segment end.** -/
-theorem walk_end {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {tr : List (Nat × Nat)}
-    {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P} {n : Nat}
+theorem walk_end {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {cfg : CutWalk.SmfCtx}
+    {tr : List (Nat × Nat)}
+    {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P}
+    {q0 : CutWalk.SmfState} {n : Nat}
     {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState}
     {cur : certcheck_mach.Cursor} {stp : Std.U32} {e : opt_verify.seg.SegEnd}
-    {ps : certcheck_mach.path_check.P}
-    (w : WalkRun s ch x0 ps0 n (ar, st, cur, .End stp e, false) ps) (h0 : x0.2.2.2.2 = true)
+    {ps : certcheck_mach.path_check.P} {q : CutWalk.SmfState}
+    (w : WalkRun s ch cfg x0 ps0 q0 n (ar, st, cur, .End stp e, false) ps q) (h0 : x0.2.2.2.2 = true)
     (c0 : CurRun s ch x0.2.2.1 tr) : EndFacts s tr cur e := by
   rcases (runInv_walk w h0 c0).2 rfl with ⟨k, hev, -⟩ | ⟨hmv, -⟩ | ⟨_, _, _, _, hev, -⟩ | ⟨r, hev, hf⟩
   · cases hev

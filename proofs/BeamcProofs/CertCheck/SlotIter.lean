@@ -22,7 +22,7 @@ open Aeneas Aeneas.Std Result ControlFlow
 namespace BeamcProofs.CertCheck.SlotRun
 
 open BeamcCore.CertCheck
-open BeamcProofs.CertCheck.CutWalk (WalkRun iter_running)
+open BeamcProofs.CertCheck.CutWalk (WalkRun iter_running SmfCtx SmfState smfStep)
 open BeamcProofs.CertCheck.WalkEpoch
 open BeamcProofs.CertCheck.WalkRecord
 open BeamcProofs.CertCheck.Coh
@@ -468,19 +468,24 @@ theorem event_nobad {y : WState} {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
   simp only [Prod.mk.injEq] at e
   exact BeamcProofs.CertCheck.CutEndLabel.body_bad hi rfl e.1.1
 
-/-- **From one running state to the next**: one iteration, and the event it stopped at, if it did. -/
-inductive Next (s : opt_verify.seg.Segment) (choices : Slice Std.U32) :
-    WState → certcheck_mach.path_check.P → WState → certcheck_mach.path_check.P → Prop
-  | silent {y z ps} : Iter s choices y z → z.2.2.2.2 = true → Next s choices y ps z ps
-  | event {y ar st cur ev ps ar2 st2 ps1 cur2} :
+/-- **From one running state to the next**: one iteration, and the event (with its deterministic
+`smfStep`) it stopped at, if it did. -/
+inductive Next (s : opt_verify.seg.Segment) (choices : Slice Std.U32) (cfg : SmfCtx) :
+    WState → certcheck_mach.path_check.P → SmfState →
+    WState → certcheck_mach.path_check.P → SmfState → Prop
+  | silent {y z ps q} : Iter s choices y z → z.2.2.2.2 = true → Next s choices cfg y ps q z ps q
+  | event {y ar st cur ev ps q ar2 st2 st3 ps1 cur2 q2} :
       Iter s choices y (ar, st, cur, ev, false) →
       certcheck_mach.path_check.tgt_event ar s st ps cur ev =
         ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2) →
-      Next s choices y ps
-        (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps1
+      smfStep cfg ar2 ps1 st2 ev q st3 q2 →
+      Next s choices cfg y ps q
+        (ar2, st3, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps1 q2
 
-theorem Next.det {y z z' : WState} {ps ps1 ps1' : certcheck_mach.path_check.P}
-    (h : Next s choices y ps z ps1) (h' : Next s choices y ps z' ps1') : z = z' ∧ ps1 = ps1' := by
+theorem Next.det {cfg : SmfCtx} {y z z' : WState}
+    {ps ps1 ps1' : certcheck_mach.path_check.P} {q q1 q1' : SmfState}
+    (h : Next s choices cfg y ps q z ps1 q1) (h' : Next s choices cfg y ps q z' ps1' q1') :
+    z = z' ∧ ps1 = ps1' ∧ q1 = q1' := by
   have iu : ∀ {a b : WState}, Iter s choices y a → Iter s choices y b → a = b := by
     intro a b h1 h2
     have e := Result.ok_injective (h1.symm.trans h2)
@@ -488,78 +493,92 @@ theorem Next.det {y z z' : WState} {ps ps1 ps1' : certcheck_mach.path_check.P}
   cases h with
   | silent hi hr =>
     cases h' with
-    | silent hi' _ => exact ⟨iu hi hi', rfl⟩
-    | event hi' _ => rw [iu hi hi'] at hr; cases hr
-  | event hi ht =>
+    | silent hi' _ => exact ⟨iu hi hi', rfl, rfl⟩
+    | event hi' _ _ => rw [iu hi hi'] at hr; cases hr
+  | event hi ht hs =>
     cases h' with
     | silent hi' hr => rw [← iu hi hi'] at hr; cases hr
-    | event hi' ht' =>
+    | event hi' ht' hs' =>
       have e := iu hi hi'
       simp only [Prod.mk.injEq, and_true] at e
       obtain ⟨rfl, rfl, rfl, rfl⟩ := e
       have e := Result.ok_injective (ht.symm.trans ht')
       simp only [Prod.mk.injEq, true_and] at e
       obtain ⟨rfl, rfl, rfl, rfl⟩ := e
-      exact ⟨rfl, rfl⟩
+      obtain ⟨rfl, rfl⟩ := smfStep.det hs hs'
+      exact ⟨rfl, rfl, rfl⟩
 
 /-- **`SLOT-MONO` for one step of the run.** -/
-theorem Next.slot (R : Reads) {y z : WState} {ps ps1 : certcheck_mach.path_check.P}
-    (h : Next s choices y ps z ps1) : SlotStep y.2.1 z.2.1 := by
+theorem Next.slot (R : Reads) {cfg : SmfCtx} {y z : WState}
+    {ps ps1 : certcheck_mach.path_check.P} {q q1 : SmfState}
+    (h : Next s choices cfg y ps q z ps1 q1) : SlotStep y.2.1 z.2.1 := by
   cases h with
   | silent hi hr => exact (iter_slot_of R hi fun hf => by rw [hr] at hf; cases hf).1
-  | event hi ht =>
-    exact slotStep_trans (iter_slot_of R hi fun _ => event_nobad hi ht).1 (event_slot R ht)
+  | event hi ht hs =>
+    have hf := hs.frame
+    unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hf
+    have hev := event_slot R ht
+    refine slotStep_trans (iter_slot_of R hi fun _ => event_nobad hi ht).1 ?_
+    dsimp only at hev ⊢
+    rw [hf]
+    exact hev
 
 /-- The running state after `n + 1` iterations comes from the one after `n`. -/
-theorem run_succ {x0 : WState} {ps0 : certcheck_mach.path_check.P} {n : Nat} {z : WState}
-    {ps1 : certcheck_mach.path_check.P} (h : WalkRun s choices x0 ps0 (n + 1) z ps1)
-    (hz : z.2.2.2.2 = true) :
-    ∃ y ps, WalkRun s choices x0 ps0 n y ps ∧ y.2.2.2.2 = true ∧ Next s choices y ps z ps1 := by
+theorem run_succ {cfg : SmfCtx} {x0 : WState} {ps0 : certcheck_mach.path_check.P} {q0 : SmfState}
+    {n : Nat} {z : WState} {ps1 : certcheck_mach.path_check.P} {q1 : SmfState}
+    (h : WalkRun s choices cfg x0 ps0 q0 (n + 1) z ps1 q1) (hz : z.2.2.2.2 = true) :
+    ∃ y ps q, WalkRun s choices cfg x0 ps0 q0 n y ps q ∧ y.2.2.2.2 = true ∧
+      Next s choices cfg y ps q z ps1 q1 := by
   cases h with
-  | iter hw hi => exact ⟨_, _, hw, iter_running hi, .silent hi hz⟩
-  | event hw ht =>
+  | iter hw hi => exact ⟨_, _, _, hw, iter_running hi, .silent hi hz⟩
+  | event hw ht hs =>
     cases hw with
-    | iter hw' hi => exact ⟨_, _, hw', iter_running hi, .event hi ht⟩
+    | iter hw' hi => exact ⟨_, _, _, hw', iter_running hi, .event hi ht hs⟩
 
 /-- **One running state for each number of iterations.** -/
-theorem run_unique {x0 : WState} {ps0 : certcheck_mach.path_check.P} (h0 : x0.2.2.2.2 = true) :
-    ∀ {n : Nat} {y y' : WState} {ps ps' : certcheck_mach.path_check.P},
-      WalkRun s choices x0 ps0 n y ps → y.2.2.2.2 = true →
-      WalkRun s choices x0 ps0 n y' ps' → y'.2.2.2.2 = true → y = y' ∧ ps = ps' := by
+theorem run_unique {cfg : SmfCtx} {x0 : WState} {ps0 : certcheck_mach.path_check.P} {q0 : SmfState}
+    (h0 : x0.2.2.2.2 = true) :
+    ∀ {n : Nat} {y y' : WState} {ps ps' : certcheck_mach.path_check.P} {q q' : SmfState},
+      WalkRun s choices cfg x0 ps0 q0 n y ps q → y.2.2.2.2 = true →
+      WalkRun s choices cfg x0 ps0 q0 n y' ps' q' → y'.2.2.2.2 = true →
+      y = y' ∧ ps = ps' ∧ q = q' := by
   intro n
   induction n with
   | zero =>
-    intro y y' ps ps' h _ h' _
-    obtain ⟨rfl, rfl⟩ := WalkRun.zero h h0
-    obtain ⟨rfl, rfl⟩ := WalkRun.zero h' h0
-    exact ⟨rfl, rfl⟩
+    intro y y' ps ps' q q' h _ h' _
+    obtain ⟨rfl, rfl, rfl⟩ := WalkRun.zero h h0
+    obtain ⟨rfl, rfl, rfl⟩ := WalkRun.zero h' h0
+    exact ⟨rfl, rfl, rfl⟩
   | succ n ih =>
-    intro y y' ps ps' h hy h' hy'
-    obtain ⟨a, pa, ha, ra, na⟩ := run_succ h hy
-    obtain ⟨b, pb, hb, rb, nb⟩ := run_succ h' hy'
-    obtain ⟨rfl, rfl⟩ := ih ha ra hb rb
+    intro y y' ps ps' q q' h hy h' hy'
+    obtain ⟨a, pa, qa, ha, ra, na⟩ := run_succ h hy
+    obtain ⟨b, pb, qb, hb, rb, nb⟩ := run_succ h' hy'
+    obtain ⟨rfl, rfl, rfl⟩ := ih ha ra hb rb
     exact na.det nb
 
-/-- **The running states of a path's target walk**: `ys j` (record `pss j`) is the one after `j`
-iterations, for every `j ≤ i`. -/
-structure TgtRun (s : opt_verify.seg.Segment) (choices : Slice Std.U32) (x0 : WState)
-    (ps0 : certcheck_mach.path_check.P) (i : Nat) (ys : Nat → WState)
-    (pss : Nat → certcheck_mach.path_check.P) : Prop where
+/-- **The running states of a path's target walk**: `ys j` (record `pss j`, smf `qs j`) is the one
+after `j` iterations, for every `j ≤ i`. -/
+structure TgtRun (s : opt_verify.seg.Segment) (choices : Slice Std.U32) (cfg : SmfCtx)
+    (x0 : WState) (ps0 : certcheck_mach.path_check.P) (q0 : SmfState) (i : Nat)
+    (ys : Nat → WState) (pss : Nat → certcheck_mach.path_check.P) (qs : Nat → SmfState) : Prop where
   start : x0.2.2.2.2 = true
-  at_ : ∀ j ≤ i, WalkRun s choices x0 ps0 j (ys j) (pss j)
+  at_ : ∀ j ≤ i, WalkRun s choices cfg x0 ps0 q0 j (ys j) (pss j) (qs j)
   running : ∀ j ≤ i, (ys j).2.2.2.2 = true
 
-theorem TgtRun.next {x0 : WState} {ps0 : certcheck_mach.path_check.P} {i : Nat} {ys : Nat → WState}
-    {pss : Nat → certcheck_mach.path_check.P} (r : TgtRun s choices x0 ps0 i ys pss) {j : Nat}
-    (hj : j < i) : Next s choices (ys j) (pss j) (ys (j + 1)) (pss (j + 1)) := by
-  obtain ⟨y, ps, hw, hy, hn⟩ := run_succ (r.at_ (j + 1) hj) (r.running (j + 1) hj)
-  obtain ⟨rfl, rfl⟩ := run_unique r.start hw hy (r.at_ j (by omega)) (r.running j (by omega))
+theorem TgtRun.next {cfg : SmfCtx} {x0 : WState} {ps0 : certcheck_mach.path_check.P}
+    {q0 : SmfState} {i : Nat} {ys : Nat → WState}
+    {pss : Nat → certcheck_mach.path_check.P} {qs : Nat → SmfState}
+    (r : TgtRun s choices cfg x0 ps0 q0 i ys pss qs) {j : Nat} (hj : j < i) :
+    Next s choices cfg (ys j) (pss j) (qs j) (ys (j + 1)) (pss (j + 1)) (qs (j + 1)) := by
+  obtain ⟨y, ps, q, hw, hy, hn⟩ := run_succ (r.at_ (j + 1) hj) (r.running (j + 1) hj)
+  obtain ⟨rfl, rfl, rfl⟩ := run_unique r.start hw hy (r.at_ j (by omega)) (r.running j (by omega))
   exact hn
 
 /-- **`SLOT-MONO`** along the target walk of a path. -/
-theorem slotMono_run (R : Reads) {x0 : WState} {ps0 : certcheck_mach.path_check.P} {i : Nat}
-    {ys : Nat → WState} {pss : Nat → certcheck_mach.path_check.P}
-    (r : TgtRun s choices x0 ps0 i ys pss) : SlotMono (fun j => (ys j).2.1) i :=
+theorem slotMono_run (R : Reads) {cfg : SmfCtx} {x0 : WState}
+    {ps0 : certcheck_mach.path_check.P} {q0 : SmfState} {i : Nat}
+    {ys : Nat → WState} {pss : Nat → certcheck_mach.path_check.P} {qs : Nat → SmfState}
+    (r : TgtRun s choices cfg x0 ps0 q0 i ys pss qs) : SlotMono (fun j => (ys j).2.1) i :=
   slotMono_of_steps fun _ hj => (r.next hj).slot R
 
 end BeamcProofs.CertCheck.SlotRun

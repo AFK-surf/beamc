@@ -223,11 +223,11 @@ theorem epochAt_of {f : BeamcCore.Opt.ssa.SsaFunction} {S : Nat → Prop} {V : E
     have vsy : ValSem f V a { E' with epoch := y.val } := ⟨vs.sem, vs.typed, vs.denoteTyped⟩
     refine BeamcProofs.CertCheck.FinishBarrierWalk.laneRepr_mono vle
       (BeamcProofs.RouteB.Cut.Wexpand.wexpand_from_at (BeamcProofs.RouteB.Cut.Word.pathVal_epoch pv y.val)
-        fF.1.2.2.2.1 fF.1.2.2.1 vsy esy fF.2.2.2.2 src rfl (fun p hp => (one p (el ▸ hp)).1)
+        fF.1.2.2.2.1 fF.1.2.2.1 vsy esy fF.2.2.2.2.1 src rfl (fun p hp => (one p (el ▸ hp)).1)
         (fun p hp => (one p (el ▸ hp)).2) (fun p hp => by rw [hs] at hp; cases hp) (fun z hz _ _ => ?_) h' ne pre
         nov hx)
     exact (al alv (r.alive alv ha) z (by rw [BeamcProofs.Ssa.deref_val] at hz; exact hz)).1
-  refine BeamcProofs.RouteB.Cut.Wexpand.wexpand_from_at pvw fF.1.2.2.2.1 fF.1.2.2.1 vsw esw fF.2.2.2.2 src
+  refine BeamcProofs.RouteB.Cut.Wexpand.wexpand_from_at pvw fF.1.2.2.2.1 fF.1.2.2.1 vsw esw fF.2.2.2.2.1 src
     (show Ew.epoch = st.epoch.val from hep) (fun p hp => (one p (el ▸ hp)).1) (fun p hp => (one p (el ▸ hp)).2)
     hseed (fun y hy _ _ => ?_) h ne pre nov hx
   exact (al alv (r.alive alv ha) y (by rw [BeamcProofs.Ssa.deref_val] at hy; exact hy)).1

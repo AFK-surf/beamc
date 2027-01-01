@@ -1506,6 +1506,44 @@ fn node_typed(ar: &Arena, f: &crate::ssa::SsaFunction, raw: &[bool], n: Node) ->
 /// that code asks (SRC-TYPED, Lean `TypedOps`), and the raw stack traces of `f`, which no operation
 /// takes, flow as EXC-RAW allows. The meaning of a value node, and so every word
 /// rule about one, is read at these lanes; an operation outside them has no value.
+/// O(delta) tail check for `advance_smf_after_branch`'s local arena snapshot: checks that every
+/// node in `start..ar.nodes.len()` has operands `NONE` or `< i` (mirroring `arena_facts_ok`) and
+/// satisfies `node_typed` (mirroring `typed_ops_ok`), and that `ar.nodes.len() <= MAX_NODES`.
+pub fn smf_tail_ok(ar: &Arena, f: &crate::ssa::SsaFunction, start: usize) -> bool {
+    use crate::ssa_sym::sym::MAX_NODES;
+    let len = ar.nodes.len();
+    if len > MAX_NODES {
+        return false;
+    }
+    let raw = raw_vals(f);
+    let mut ok = true;
+    let mut i = start;
+    while i < len && ok {
+        let n = ar.nodes[i];
+        let k = children(n);
+        let need = kids_needed(n);
+        let mut j = 0;
+        while j < 3 {
+            if k[j] == NONE {
+                if j < 2 && (need >> j) & 1 == 1 {
+                    ok = false;
+                }
+            } else if (k[j] as usize) >= i {
+                ok = false;
+            }
+            j += 1;
+        }
+        if matches!(n, Node::Literal(_)) {
+            ok = false;
+        }
+        if !node_typed(ar, f, &raw, n) {
+            ok = false;
+        }
+        i += 1;
+    }
+    ok
+}
+
 pub fn typed_ops_ok(ar: &Arena, f: &crate::ssa::SsaFunction) -> bool {
     let raw = raw_vals(f);
     let mut ok = raw_flow_ok(f, &raw);
@@ -7573,9 +7611,12 @@ mod path_check {
     /// Derive primary-tag and lower-bound tuple-size facts from source instructions that must
     /// execute from `start_blk` before any branch, call, throw, or halt (`SafeFrom`).
     pub(super) fn src_must_facts(ar: &Arena, f: &SsaFunction, st: &mut MState, start_blk: usize) {
+        src_must_facts_from(ar, f, st, start_blk, Vec::new());
+    }
+
+    fn src_must_facts_from(ar: &Arena, f: &SsaFunction, st: &mut MState, start_blk: usize, mut aliases: Vec<(u32, u32)>) {
         let mut blk = start_blk;
         let mut idx = 0usize;
-        let mut aliases: Vec<(u32, u32)> = Vec::new();
         let mut steps = 0usize;
         let mut jumps = 0usize;
         let mut done = false;
@@ -7648,6 +7689,329 @@ mod path_check {
                 }
             }
         }
+    }
+
+    struct SmfCur {
+        bi: usize,
+        idx: usize,
+        dec: usize,
+        done: bool,
+        env: Vec<u32>,
+    }
+
+    fn smf_cur_init(ar: &Arena, f: &SsaFunction, st: &MState, start_blk: usize, pc: &crate::certfmt::PathCert) -> SmfCur {
+        let mut env = Vec::new();
+        env.resize(f.val_types.len(), NONE);
+        let mut i = 0;
+        while i < st.terms.len() {
+            let w = st.terms[i];
+            if let Node::Val(u) = ar.get(w) {
+                if (u as usize) < env.len() {
+                    env[u as usize] = w;
+                }
+            }
+            i += 1;
+        }
+        let done = pc.f_blocks.is_empty() || pc.f_blocks[0] as usize != start_blk || start_blk >= f.blocks.len() || f.val_types.len() >= NONE as usize;
+        SmfCur { bi: 0, idx: 0, dec: 0, done, env }
+    }
+
+    fn is_branch_event(ev: &Ev) -> bool {
+        match ev {
+            Ev::Branch { .. } => true,
+            _ => false,
+        }
+    }
+
+    fn env_get(env: &[u32], u: usize) -> u32 {
+        if u < env.len() {
+            env[u]
+        } else {
+            NONE
+        }
+    }
+
+    fn node_orig_val(ar: &Arena, w: u32) -> u32 {
+        if w != NONE {
+            match ar.get(w) {
+                Node::Val(orig_u) => orig_u,
+                _ => NONE,
+            }
+        } else {
+            NONE
+        }
+    }
+
+    fn smf_take_branch(
+        ar: &mut Arena,
+        f: &SsaFunction,
+        pc: &crate::certfmt::PathCert,
+        st: &mut MState,
+        smf: &mut SmfCur,
+        next_blk: usize,
+        next_args: &[crate::ssa::ValId],
+    ) -> bool {
+        if smf.bi + 1 >= pc.f_blocks.len() || pc.f_blocks[smf.bi + 1] as usize != next_blk || next_blk >= f.blocks.len() {
+            smf.done = true;
+            false
+        } else {
+            let prm = &f.blocks[next_blk].params;
+            if prm.len() != next_args.len() {
+                smf.done = true;
+                false
+            } else {
+                let mut vals: Vec<u32> = Vec::new();
+                let mut ai = 0;
+                while ai < next_args.len() {
+                    let u = next_args[ai].0 as usize;
+                    vals.push(env_get(&smf.env, u));
+                    ai += 1;
+                }
+                let mut init_aliases: Vec<(u32, u32)> = Vec::new();
+                let mut ei = 0usize;
+                while ei < smf.env.len() {
+                    let w = smf.env[ei];
+                    let mapped = node_orig_val(ar, w);
+                    if mapped != ei as u32 {
+                        init_aliases.push((ei as u32, mapped));
+                    }
+                    ei += 1;
+                }
+                let mut pi = 0;
+                while pi < prm.len() {
+                    let w = vals[pi];
+                    let mapped = node_orig_val(ar, w);
+                    init_aliases.push((prm[pi].0, mapped));
+                    if (prm[pi].0 as usize) < smf.env.len() {
+                        smf.env[prm[pi].0 as usize] = w;
+                    }
+                    pi += 1;
+                }
+                smf.dec += 1;
+                smf.bi += 1;
+                smf.idx = 0;
+                src_must_facts_from(ar, f, st, next_blk, init_aliases);
+                true
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn maybe_advance_smf(
+        code: u8,
+        is_branch_ev: bool,
+        ar: &Arena,
+        f: &SsaFunction,
+        pc: &crate::certfmt::PathCert,
+        px: &crate::certfmt::PathExt,
+        ps: &P,
+        st: &mut MState,
+        smf: &mut SmfCur,
+        work: &mut u64,
+    ) {
+        if code == VALID {
+            if is_branch_ev && !smf.done {
+                let n = ar.nodes.len();
+                let mut ar_smf = ar.snapshot();
+                advance_smf_after_branch(&mut ar_smf, f, pc, px, ps, st, smf, work);
+                let mut i = 0;
+                while i < smf.env.len() {
+                    let w = smf.env[i];
+                    if w != NONE && (w as usize) >= n {
+                        smf.env[i] = NONE;
+                    }
+                    i += 1;
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments, clippy::if_same_then_else)]
+    fn advance_smf_after_branch(
+        ar: &mut Arena,
+        f: &SsaFunction,
+        pc: &crate::certfmt::PathCert,
+        px: &crate::certfmt::PathExt,
+        ps: &P,
+        st: &mut MState,
+        smf: &mut SmfCur,
+        work: &mut u64,
+    ) {
+        let n0 = ar.nodes.len();
+        let mut hops = 0usize;
+        let mut steps = 0usize;
+        let mut pause = false;
+        while !smf.done && !pause && hops < 32 && steps < 1024 {
+            if smf.bi >= pc.f_blocks.len() {
+                smf.done = true;
+            } else {
+                let blk = pc.f_blocks[smf.bi] as usize;
+                if blk >= f.blocks.len() {
+                    smf.done = true;
+                } else {
+                    let b = &f.blocks[blk];
+                    if smf.idx < b.instrs.len() {
+                        steps += 1;
+                        let ins = &b.instrs[smf.idx];
+                        match ins {
+                            SsaInstr::RedsCheck { .. } | SsaInstr::HeapCheck { .. } | SsaInstr::Line { .. } => {
+                                smf.idx += 1;
+                            }
+                            _ => {
+                                let mut uses: Vec<crate::ssa::ValId> = Vec::new();
+                                crate::ssa::verify::instr_uses(ins, &mut uses);
+                                let mut args: Vec<u32> = Vec::new();
+                                let mut missing = false;
+                                let mut ui = 0;
+                                while ui < uses.len() && !missing {
+                                    let u = uses[ui].0 as usize;
+                                    let v = env_get(&smf.env, u);
+                                    if v == NONE {
+                                        missing = true;
+                                    } else {
+                                        args.push(v);
+                                        ui += 1;
+                                    }
+                                }
+                                if missing {
+                                    smf.done = true;
+                                } else {
+                                    let isym = instr_sym(ar, f, ins, &args);
+                                    if ar.overflow {
+                                        smf.done = true;
+                                    } else if isym.kind == Kind::Pure && isym.fails == NONE && isym.exit.is_none() {
+                                        let mut di = 0;
+                                        while di < isym.defs.len() {
+                                            let (d, node) = isym.defs[di];
+                                            if (d.0 as usize) < smf.env.len() {
+                                                smf.env[d.0 as usize] = node;
+                                            }
+                                            di += 1;
+                                        }
+                                        smf.idx += 1;
+                                    } else {
+                                        smf.done = true;
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        match &b.term {
+                            SsaTerm::Jump { target, args } => {
+                                let next_blk = target.0 as usize;
+                                if smf.bi + 1 >= pc.f_blocks.len() || pc.f_blocks[smf.bi + 1] as usize != next_blk || next_blk >= f.blocks.len() {
+                                    smf.done = true;
+                                } else {
+                                    let prm = &f.blocks[next_blk].params;
+                                    if prm.len() != args.len() {
+                                        smf.done = true;
+                                    } else {
+                                        let mut vals: Vec<u32> = Vec::new();
+                                        let mut ai = 0;
+                                        while ai < args.len() {
+                                            let u = args[ai].0 as usize;
+                                            vals.push(env_get(&smf.env, u));
+                                            ai += 1;
+                                        }
+                                        let mut pi = 0;
+                                        while pi < prm.len() {
+                                            if (prm[pi].0 as usize) < smf.env.len() {
+                                                smf.env[prm[pi].0 as usize] = vals[pi];
+                                            }
+                                            pi += 1;
+                                        }
+                                        smf.bi += 1;
+                                        smf.idx = 0;
+                                        hops += 1;
+                                    }
+                                }
+                            }
+                            SsaTerm::Branch { cond, then_bb, then_args, else_bb, else_args } => {
+                                if smf.bi >= pc.f_arms.len() || smf.dec >= px.decisions.len() {
+                                    smf.done = true;
+                                } else {
+                                    let arm = pc.f_arms[smf.bi];
+                                    if arm > 1 {
+                                        smf.done = true;
+                                    } else {
+                                        let cond_node = env_get(&smf.env, cond.0 as usize);
+                                        if cond_node == NONE {
+                                            smf.done = true;
+                                        } else if !justifies(ar, ps, px, px.decisions[smf.dec], cond_node, arm == 0, work) {
+                                            pause = true;
+                                        } else if ar.overflow {
+                                            smf.done = true;
+                                        } else if !smf_tail_ok(ar, f, n0) {
+                                            smf.done = true;
+                                        } else {
+                                            let took = if arm == 0 {
+                                                smf_take_branch(ar, f, pc, st, smf, then_bb.0 as usize, then_args)
+                                            } else {
+                                                smf_take_branch(ar, f, pc, st, smf, else_bb.0 as usize, else_args)
+                                            };
+                                            if took {
+                                                hops += 1;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            _ => {
+                                smf.done = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_advance_smf_after_branch(
+        ar: &mut Arena,
+        f: &SsaFunction,
+        pc: &crate::certfmt::PathCert,
+        px: &crate::certfmt::PathExt,
+        st: &mut MState,
+        cond_node: u32,
+        cond_val: usize,
+    ) -> usize {
+        let ps = P {
+            env: Vec::new(),
+            readable: Vec::new(),
+            lits: Lits::new(),
+            lit_at: Vec::new(),
+            lits_ep: Vec::new(),
+            bars: Vec::new(),
+            next_bar: 0,
+            next_pair: 0,
+            next_dec: 0,
+            step: 0,
+            epoch: 0,
+            bifs: Vec::new(),
+            mem: Vec::new(),
+            heap: NONE,
+            heap0: NONE,
+            room: 0,
+            bar_res: Vec::new(),
+            decided: Vec::new(),
+            term_res: Vec::new(),
+            gc_epochs: Vec::new(),
+            stack_lo: 0,
+            stack_hi: 0,
+            alive: Vec::new(),
+            moved: Vec::new(),
+            past: Vec::new(),
+            seed: Vec::new(),
+            lit_tuples: Vec::new(),
+            src_proj_words: Vec::new(),
+            src_projs: Vec::new(),
+        };
+        let mut smf = smf_cur_init(ar, f, st, 0, pc);
+        smf.env[cond_val] = cond_node;
+        let mut work = 0u64;
+        advance_smf_after_branch(ar, f, pc, px, &ps, st, &mut smf, &mut work);
+        smf.bi
     }
 
     fn path(ar: &mut Arena, f: &SsaFunction, segs: &[Segment], cert: &Cert, pi: usize, ci: usize, bifs: &[(u32, u32, usize)], abi: &Abi, work: &mut u64) -> u8 {
@@ -7733,6 +8097,7 @@ mod path_check {
         }
         ps.src_projs = src_projs(f, pc, px);
         apply_src_projs(ar, &mut st, &mut ps, NONE);
+        let mut smf = smf_cur_init(ar, f, &st, if ci < c.cuts.len() { c.cuts[ci].1 as usize } else { usize::MAX }, pc);
         // 1. The whole tgt walk: barriers get shared results, literals are recorded.
         let mut cur = Cursor { step: 0, choice: 0 };
         let mut end: Option<SegEnd> = None;
@@ -7741,9 +8106,11 @@ mod path_check {
             let n0 = ar.nodes.len();
             let ev = next_event(ar, seg, &mut st, &pc.g_arms, &mut cur);
             *work += 1;
+            let is_branch_ev = is_branch_event(&ev);
             let (c2, e2) = tgt_event(ar, seg, &mut st, &mut ps, &mut cur, ev);
             // A target step makes no source-value node (LV): fail-closed.
             code = step_code(ar, n0, c2);
+            maybe_advance_smf(code, is_branch_ev, ar, f, pc, px, &ps, &mut st, &mut smf, work);
             match e2 {
                 Some(e) => {
                     end = Some(e);
@@ -15962,6 +16329,138 @@ mod cut_tests {
         assert_eq!(size_of_obj(&st.sizes, v2), 1);
         assert_eq!(fact_of(&st.tags, v3), u64::MAX);
         assert_eq!(size_of_obj(&st.sizes, v3), 1);
+    }
+
+    #[test]
+    fn smf_after_branch_requires_justified_decision_and_tracks_aliases() {
+        use alloc::vec;
+        use crate::certfmt::{Decision, PathCert, PathEnd, PathExt};
+        use crate::ssa::{BlockId, SsaBlock, SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
+        let mut ar = Arena::new();
+        let v0 = ar.intern(Node::Val(0));
+        let v1 = ar.intern(Node::Val(1));
+        let b_true = ar.intern(Node::BoolC(true));
+
+        let f = SsaFunction {
+            id: crate::ssa::FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 2,
+            conv: crate::ssa::CallConv::Boxed,
+            param_types: vec![ValType::Term; 2],
+            ret_types: vec![ValType::Term],
+            val_types: vec![ValType::Term; 12],
+            blocks: vec![
+                SsaBlock {
+                    id: BlockId(0),
+                    params: vec![ValId(0), ValId(1)],
+                    instrs: vec![],
+                    term: SsaTerm::Branch {
+                        cond: ValId(0),
+                        then_bb: BlockId(1),
+                        then_args: vec![ValId(1)],
+                        else_bb: BlockId(2),
+                        else_args: vec![ValId(1)],
+                    },
+                },
+                SsaBlock {
+                    id: BlockId(1),
+                    params: vec![ValId(10)],
+                    instrs: vec![SsaInstr::ConsHead { dst: ValId(11), list: ValId(10) }],
+                    term: SsaTerm::Unreachable,
+                },
+                SsaBlock {
+                    id: BlockId(2),
+                    params: vec![ValId(10)],
+                    instrs: vec![SsaInstr::ConsHead { dst: ValId(11), list: ValId(10) }],
+                    term: SsaTerm::Unreachable,
+                },
+            ],
+        };
+
+        let px = PathExt {
+            pairs: vec![],
+            decisions: vec![Decision::Const],
+            tgt_decisions: vec![],
+            infeasible_fact: 0,
+            word_premises: vec![],
+            derive_steps: vec![],
+        };
+
+        // Unjustified branch decision (cond = BoolC(true), arm = 1): must NOT emit tag fact.
+        let pc_bad = PathCert { g_blocks: vec![], g_arms: vec![], f_blocks: vec![0, 2], f_arms: vec![1], end: PathEnd::Exit };
+        let mut st_bad = MState::new();
+        st_bad.terms.push(v0);
+        st_bad.terms.push(v1);
+        let bi_bad = path_check::test_advance_smf_after_branch(&mut ar, &f, &pc_bad, &px, &mut st_bad, b_true, 0);
+        assert_eq!(fact_of(&st_bad.tags, v1), u64::MAX);
+        assert_eq!(bi_bad, 0);
+
+        // Justified branch decision (cond = BoolC(true), arm = 0): tracks ValId(10) -> v1 and emits TAG_PRIMARY_LIST.
+        let pc_ok = PathCert { g_blocks: vec![], g_arms: vec![], f_blocks: vec![0, 1], f_arms: vec![0], end: PathEnd::Exit };
+        let mut st_ok = MState::new();
+        st_ok.terms.push(v0);
+        st_ok.terms.push(v1);
+        let bi_ok = path_check::test_advance_smf_after_branch(&mut ar, &f, &pc_ok, &px, &mut st_ok, b_true, 0);
+        assert_eq!(fact_of(&st_ok.tags, v1), crate::abi::TAG_PRIMARY_LIST);
+        assert_eq!(fact_of(&st_ok.tags, v0), u64::MAX);
+        assert_eq!(bi_ok, 1);
+
+        // P1/P2 regression: non-param ValIds remapped via Jump or defined to non-Val nodes must
+        // keep their remapped/NONE alias across Branch (never fall back to Node::Val(x)).
+        let f_remap = SsaFunction {
+            id: crate::ssa::FuncId(1),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 3,
+            conv: crate::ssa::CallConv::Boxed,
+            param_types: vec![ValType::Term; 3],
+            ret_types: vec![ValType::Term],
+            val_types: vec![ValType::Term; 13],
+            blocks: vec![
+                SsaBlock {
+                    id: BlockId(0),
+                    params: vec![ValId(0), ValId(1), ValId(2)],
+                    instrs: vec![],
+                    term: SsaTerm::Jump {
+                        target: BlockId(1),
+                        args: vec![ValId(1)],
+                    },
+                },
+                SsaBlock {
+                    id: BlockId(1),
+                    params: vec![ValId(0)],
+                    instrs: vec![SsaInstr::ConstSmall { dst: ValId(2), val: 7 }],
+                    term: SsaTerm::Branch {
+                        cond: ValId(10),
+                        then_bb: BlockId(2),
+                        then_args: vec![],
+                        else_bb: BlockId(2),
+                        else_args: vec![],
+                    },
+                },
+                SsaBlock {
+                    id: BlockId(2),
+                    params: vec![],
+                    instrs: vec![
+                        SsaInstr::ConsHead { dst: ValId(11), list: ValId(0) },
+                        SsaInstr::TupleGet { dst: ValId(12), tuple: ValId(2), idx: 0 },
+                    ],
+                    term: SsaTerm::Unreachable,
+                },
+            ],
+        };
+        let v2 = ar.intern(Node::Val(2));
+        let pc_rm = PathCert { g_blocks: vec![], g_arms: vec![], f_blocks: vec![0, 1, 2], f_arms: vec![0, 0], end: PathEnd::Exit };
+        let mut st_rm = MState::new();
+        st_rm.terms.push(v0);
+        st_rm.terms.push(v1);
+        st_rm.terms.push(v2);
+        let bi_rm = path_check::test_advance_smf_after_branch(&mut ar, &f_remap, &pc_rm, &px, &mut st_rm, b_true, 10);
+        assert_eq!(bi_rm, 2);
+        assert_eq!(fact_of(&st_rm.tags, v1), crate::abi::TAG_PRIMARY_LIST);
+        assert_eq!(fact_of(&st_rm.tags, v0), u64::MAX);
+        assert_eq!(fact_of(&st_rm.tags, v2), u64::MAX);
     }
 
     #[test]

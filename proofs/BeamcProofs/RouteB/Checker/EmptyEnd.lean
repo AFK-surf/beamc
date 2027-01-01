@@ -340,7 +340,7 @@ theorem onWalk_at (hg : g < P.nfun) {x : Nat × Nat} (trav : R.Trav g c k0 i x)
       tr[i]? = some (y.2.2.1.step.val, ch) := by
   obtain ⟨hcc, hA, ht, hlt, hch⟩ := hp
   obtain ⟨y, psT, lits, hT, hr, fa, vu⟩ := tgtAt_facts hA ht i hlt
-  have hb := hI pi ci ar0 w0 tr hcc hA ht hlt hch y psT lits hT fa vu hr
+  have hb := (hI pi ci ar0 w0 tr hcc hA ht hlt hch y psT lits hT fa vu hr).1
   have hpcT : TgtPc (P.X g) (P.W g) pin ci (R.T.st x.1) y := by
     obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ := hb
     exact h

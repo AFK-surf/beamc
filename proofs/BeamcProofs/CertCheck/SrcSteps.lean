@@ -1018,9 +1018,9 @@ theorem srcStart_zero {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Op
     (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) :
     psS0.step.val = 0 ∧ psS0.next_pair.val = 0 ∧ psS0.next_bar.val = 0 := by
   obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, lits, ar4, br, bf, tr, sp, ar4s, st2s, ps0, ar5, st3, ps, cur, tend, mem, ar6, st4,
-    heap, st5, heap0, st0, st6, room, al, -, -, -, -, -, -, -, hasp, hloop, -, -, -, -, -, -, rfl⟩ := hs
+    heap, st5, heap0, st0, st6, room, al, -, -, -, -, -, -, -, hasp, ⟨smf, -, hloop⟩, -, -, -, -, -, -, rfl⟩ := hs
   obtain ⟨-, -, -, ⟨ws, hps0⟩⟩ := apply_src_projs_fields hasp
-  obtain ⟨n, stp, e, -, hw⟩ := path_loop1_walk hloop
+  obtain ⟨n, stp, e, qE, -, hw⟩ := path_loop1_walk hloop
   have a := WalkRun.srcStep hw
   have b := (WalkRun.keep hw).2.2.1
   have c := WalkRun.nextBar hw
@@ -1040,7 +1040,7 @@ theorem bars_before (R : BeamcProofs.SsaSym.W.Reads) {X : CutCtx World} {pi ci :
     {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
     (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) :
     ∀ j < psT.bars.val.length, psS0.bars.val[j]? = psT.bars.val[j]? := by
-  obtain ⟨_, _, arE, stE, curE, stp, e, psE, run, hlog, -, -, -⟩ := tgt_rest R ht hy hs
+  obtain ⟨_, hpx, _, arE, stE, curE, stp, e, psE, qT, qE, run, hlog, -, -, -⟩ := tgt_rest R ht hy hs
   obtain ⟨C, hC⟩ := bars_grow R run
   simp only at hC
   intro j hj

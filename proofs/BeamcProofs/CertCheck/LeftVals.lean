@@ -159,7 +159,7 @@ theorem left_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   obtain ⟨Zn, vn, npin, coh, zin, ⟨-, -, -, -, mvi, -⟩, -, ⟨-, al⟩, src, -⟩ := hb
   replace src := BeamcProofs.CertCheck.CutWalk.srcPart_of_stop R ht hpc hsg hi (.inl ⟨_, _, rfl⟩) src
   obtain ⟨_, _, _, _, arS, _, _, _, _, _, rs, r, Es, -, -, -, hrs, -, -, -, -, -, -, -, ⟨k, hk⟩, gone, envT,
-    hlit, ⟨link, vin⟩, hnd, -, -, safe, hnames, -, hend⟩ := srcPart_left hA L hs src
+    hlit, ⟨link, vin⟩, hnd, -, -, safe, hnames, -, hend, -⟩ := srcPart_left hA L hs src
   obtain ⟨h1, rfl, henvE, hreadE⟩ := hend hpc _ _ _ _ hwalk
   cases h1
   have nb : ∀ e, certcheck_mach.path_check.SrcOut.Exit (.Return rs) ≠ .Bad e := fun _ h => by cases h

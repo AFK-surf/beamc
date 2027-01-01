@@ -392,14 +392,16 @@ theorem tgtEvent_termRes {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
     unfold certcheck_mach.path_check.tgt_event at h
     simp only at h; ok_inj h; obtain ⟨-, -, -, rfl, -⟩ := h; rfl
 
-theorem walkRun_termRes {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
-    {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P} {n : Nat}
+theorem walkRun_termRes {s : opt_verify.seg.Segment} {choices : Slice Std.U32} {cfg : SmfCtx}
+    {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P}
+    {q0 : SmfState} {n : Nat}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {ps : certcheck_mach.path_check.P}
-    (h : WalkRun s choices x0 ps0 n y ps) : ps.term_res = ps0.term_res := by
+    {q : SmfState}
+    (h : WalkRun s choices cfg x0 ps0 q0 n y ps q) : ps.term_res = ps0.term_res := by
   induction h with
   | refl => rfl
   | iter _ _ ih => exact ih
-  | event _ he ih => exact (tgtEvent_termRes he).trans ih
+  | event _ he _ ih => exact (tgtEvent_termRes he).trans ih
 
 /-- The path's `Term`-typed paired results are such leaves at every state of the walk. -/
 theorem termRes_at {World : Type} (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : CutCtx World}
@@ -409,7 +411,7 @@ theorem termRes_at {World : Type} (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrow
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID) :
     ∀ t ∈ psT.term_res.val, TermLeaf X.f y.1 t := by
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hw⟩ := ht
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, smf0, q, hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hsmf0, hw⟩ := ht
   obtain ⟨-, -, -, ⟨ws, hps0⟩⟩ := apply_src_projs_fields hasp
   intro t ht
   rw [walkRun_termRes hw, hps0] at ht

@@ -381,7 +381,74 @@ def StepSrc (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (T : MTrace X
           (BeamcProofs.CertCheck.CmpProphecyRun.slotOf st2 ≠ BeamcProofs.CertCheck.CmpProphecyRun.slotOf y.2.1 →
             SlotMem (cm k0 pi ar0 w0) st2 (T.st k'.1)) →
           InvBody X entryCsr pin c (cm k0) (ma k0) (pw k0) W σs' (T.st k'.1) pi ci ar0 w0
-            (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps')) ∧
+            (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps' ∧
+          (∀ a b cc, ev' = .Branch a b cc →
+            InvBodySrc X entryCsr pin c (cm k0) (ma k0) (pw k0) W σs' (T.st k'.1) pi ci ar0 w0
+              (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps' psT)) ∧
+        (∀ pi ci ar0 w0 tr, RunAt X c (push π i (p.choice i)) i pi ci ar0 w0 tr →
+          ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
+            (hs : ci.val < X.segs.val.length)
+            y psT lits ar st cur ev' ps' ar2 st2 st3 cur2 q q' Zn vn npin,
+          TgtAt X pi ci ar0 w0 i y psT lits →
+          BeamcProofs.RouteB.Checker.Walk.Iter X.segs.val[ci.val]
+            (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y (ar, st, cur, ev', false) →
+          certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur ev' =
+            ok ((opt_verify.VALID, none), ar2, st2, ps', cur2) →
+          BeamcProofs.CertCheck.Walk.Facts ar2 →
+          smfStep { f := X.f, pc := X.cert.cut.paths.val[pi.val], px := X.cert.paths.val[pi.val] }
+            ar2 ps' st2 ev' q st3 q' →
+          (∃ w1 ar3 st0 stM env rd ar4 br bf trs sp ar4s st2s ps0 al smf0,
+            StartRun X.f X.cert X.abi X.bifs ci.val ar0 w0 w1 ar3 st0 env rd lits ∧
+            AliveRun X.f X.cert X.abi ci.val ar0 al ∧
+            certcheck_mach.path_check.paired_results ar3 X.f X.cert.cut.paths.val[pi.val]
+              X.cert.paths.val[pi.val] (alloc.vec.Vec.deref rd) = ok (some br, ar4) ∧
+            certcheck_mach.path_check.term_results ar4 X.f (alloc.vec.Vec.deref br) = ok trs ∧
+            BeamcProofs.CertCheck.SrcMustFacts.srcMustStep ar4 X.f X.cert ci st0 = ok stM ∧
+            alloc.slice.Slice.to_vec (BuiltinClone (Std.U32 × Std.U32 × Std.Usize)) X.bifs = ok bf ∧
+            certcheck_mach.path_check.src_projs X.f X.cert.cut.paths.val[pi.val] X.cert.paths.val[pi.val] = ok sp ∧
+            certcheck_mach.path_check.apply_src_projs ar4 stM
+              { startP env rd lits bf br trs al X.abi.stack_lo X.abi.stack_hi X.abi.lit_tuples with src_projs := sp }
+              ssa_sym.sym.NONE = ok (ar4s, st2s, ps0) ∧
+            certcheck_mach.path_check.smf_cur_init ar4s X.f st2s (startBlkOf X.cert ci)
+              X.cert.cut.paths.val[pi.val] = ok smf0 ∧
+            WalkRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
+              { f := X.f, pc := X.cert.cut.paths.val[pi.val], px := X.cert.paths.val[pi.val] }
+              (ar4s, st2s, { step := 0#u32, choice := 0#u32 },
+                certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)
+              ps0 (smf0, w1) i y psT q) →
+          BeamcProofs.CertCheck.Walk.CohAtP
+            (CutEnvV X entryCsr pin (ma k0 pi ar0 w0) Zn npin
+              (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps')
+            Zn (BeamcProofs.SsaSym.W.Reads.ofState (seen X W ci (T.st k'.1)
+              (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m)
+            (BeamcProofs.Sim.MachEv.heapView X.arch X.prog (T.st k'.1)) (cm k0 pi ar0 w0) (ma k0 pi ar0 w0)
+            vn npin ps'.lits (ar2, st2) →
+          BeamcProofs.CertCheck.Walk.AliveIn ar2 ps' st2.epoch →
+          (∀ a b cc, ev' = .Branch a b cc →
+            SrcPart X c σs' pi ci ar0 w0 psT vn (pw k0 pi ar0 w0) st2.epoch.val
+              (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog (T.st k'.1)) npin)) →
+          BeamcProofs.CertCheck.FactDefs.NodeFacts ar2 st2 vn →
+          BeamcProofs.CertCheck.VnLane.VnLane vn →
+          (∃ Es, SmfDenoteAt X.runtime X.code X.m X.f X.base X.entry
+            X.cert.cut.paths.val[pi.val] Es ar2 q.1 ∧ Es.literal = X.link.literal ∧
+            BeamcProofs.SsaSym.EnvTyped X.f Es ∧ X.SrcNames Es) →
+          (∀ Es, SmfForEs X pi ci ar0 w0 psT Es →
+            SmfDenoteAt X.runtime X.code X.m X.f X.base X.entry
+              X.cert.cut.paths.val[pi.val] Es ar2 q.1) →
+          BeamcProofs.CertCheck.FactDefs.NodeFacts ar2 st3 vn ∧
+            (∀ v, ViewFacts X.f Zn npin ar2 st2 v → ViewFacts X.f Zn npin ar2 st3 v) ∧
+            (∀ E ρ,
+              BeamcProofs.RouteB.Checker.MachInv.PathVal (wArena ar2) E ρ →
+              E.valNode = vn →
+              BeamcProofs.CertCheck.Walk.Pinned npin ar2.nodes.val.length ρ →
+              BeamcProofs.CertCheck.LiveWalk.Cov E.live ar2 st2 →
+              ViewFacts X.f Zn npin ar2 st2 E.view →
+              (∀ a x, E.view.stable a = some x → a + 8 ≤ 2 ^ 64) →
+              BeamcProofs.CertCheck.Region.RegionFacts Zn E ρ st2 →
+              BeamcProofs.CertCheck.Region.RegionFacts Zn E ρ st3) ∧
+            (∃ Es, SmfDenoteAt X.runtime X.code X.m X.f X.base X.entry
+              X.cert.cut.paths.val[pi.val] Es ar2 q'.1 ∧ Es.literal = X.link.literal ∧
+              BeamcProofs.SsaSym.EnvTyped X.f Es ∧ X.SrcNames Es))) ∧
       (¬ i + 1 < p.shape.len →
         (Cut k' ∧ ∃ entryCsr' pin', CutContract X entryCsr' pin' p.shape.endCut σs' (T.st k'.1) ∧
             AheadX X σs' (T.st k'.1)) ∨
@@ -413,14 +480,14 @@ theorem stepOb_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi} {paths
   refine ⟨p, hp, hext, σs', evs, her, hsrc, ?_⟩
   by_cases hlt : i + 1 < p.shape.len
   · rw [if_pos hlt]
-    obtain ⟨hA', sil, evt⟩ := hnext hlt
+    obtain ⟨hA', sil, evt, smfF⟩ := hnext hlt
     have hI' : Inv X eC pin (cm k0) (ma k0) (pw k0) W c (push π i (p.choice i)) i σs (T.st k.1) :=
       inv_congr hI (fun j hj => by unfold push; rw [if_neg (by omega)])
     have hm : T.astep B E k ev k' := hstep
     refine ⟨k0, eC, pin, ?_, (hnc hlt).2, inv_step hI' gcG pfI
       (fun pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi fa _ => hhop pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi fa)
       (fun pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi hy' =>
-        ⟨sil pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi hy', rfl⟩) opens evt, hA'⟩
+        ⟨sil pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi hy', rfl⟩) opens evt smfF, hA'⟩
     rcases hm with hm | ⟨kr, hr, rfl, -⟩
     · exact .hop htv hm (hnc hlt).1
     · exact .call htv hr (hnc hlt).1

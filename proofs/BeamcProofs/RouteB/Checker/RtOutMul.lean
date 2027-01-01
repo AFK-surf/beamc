@@ -360,7 +360,7 @@ theorem mul_vals (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     BeamcProofs.CertCheck.CutWalk.src_walk_of_accepted hA
   rw [hseen] at coh0
   obtain ⟨hpx, x', b', sb, bu, fr, z, σ1, tr1, Es, h1s, h2s, h5, hn, st1, er1, pk, at1, ⟨envT, hlit, hnames⟩,
-    ⟨link, vin⟩, hnd, pend, fin⟩ :=
+    ⟨link, vin⟩, hnd, pend, fin, -⟩ :=
     pair_at R0 CutStepGlue.gcGrows hA ht hpc hsg hi hte coh0 zi0 mvi0.1 al0 srcP fa nnv
       F.call.lk F.call.lf F.call.stat F.edge.heap (by rw [eA]; exact al8) (by rw [eA]; exact hnc) hres nn words hsS
   have S1 := F.call.stat Es envT hlit hnames
@@ -642,9 +642,9 @@ theorem out_arith_mul (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
     have fY0 : Facts y'.1 := ey0 ▸ fY0
     have uY0 : BeamcProofs.CertCheck.Walk.ValUniq y'.1 := ey0 ▸ uY0
     have hb' : BeamcProofs.CertCheck.CutWalk.InvBody (P.X g) eC pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) σs
-        (R.T.st k.1) pi ci' ar0 w0 y' psT := hI pi ci' ar0 w0 tr' hRun.1 hRun.2.1 hRun.2.2.1
+        (R.T.st k.1) pi ci' ar0 w0 y' psT := (hI pi ci' ar0 w0 tr' hRun.1 hRun.2.1 hRun.2.2.1
       (Nat.lt_of_succ_lt hRun.2.2.2.1) (fun j hj => (hRun.2.2.2.2 j (Nat.lt_succ_of_lt hj)).trans
-        (by unfold push; rw [if_neg (Nat.ne_of_lt hj)])) y' psT lits ht' fY0 uY0 hy'
+        (by unfold push; rw [if_neg (Nat.ne_of_lt hj)])) y' psT lits ht' fY0 uY0 hy').1
     obtain ⟨ch', hn'⟩ := (step_of_trace ht' hRun.2.2.1 hy').resolve_right (by
       obtain ⟨_, _, _, _, _, _, _, _, _, -, _, c1, _, -, -, hc1, -⟩ := id hb'
       have := I'.lt hc1
@@ -676,16 +676,16 @@ theorem out_arith_mul (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
     obtain ⟨y1, psT1, lits1, ht1, hy1, fY1, -⟩ :=
       BeamcProofs.RouteB.Checker.WalkPos.tgtAt_facts hRun.2.1 hRun.2.2.1 (i + 1) hRun.2.2.2.1
     have faAr : Facts ar := by
-      obtain ⟨x0, ps0, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hsg ht' ht1
+      obtain ⟨x0, ps0, q0, q1, q2, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc ht'.2.1 hsg ht' ht1
       rcases WalkRun.succ_inv h0 w' with
-        ⟨z, hz, hit⟩ | ⟨z, arZ, stZ, curZ, evZ, qZ, hz, hit, ar2Z, st2Z, cur2Z, hteZ, hzy1⟩
-      · obtain ⟨rfl, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ w hz hy'
+        ⟨z, hz, hit⟩ | ⟨z, arZ, stZ, curZ, evZ, qZ, quZ, hz, hit, ar2Z, st2Z, st3Z, cur2Z, hteZ, -, hzy1⟩
+      · obtain ⟨rfl, -, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ _ _ w hz hy'
           (BeamcProofs.RouteB.Checker.Walk.iter_running hit)
         have e1 := BeamcProofs.CertCheck.RetWord.iter_det hit hi'
         have hfalse : y1.2.2.2.2 = false := by rw [← e1]
         rw [hfalse] at hy1
         exact (Bool.false_ne_true hy1).elim
-      · obtain ⟨rfl, rfl⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ w hz hy'
+      · obtain ⟨rfl, rfl, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ _ _ w hz hy'
           (BeamcProofs.RouteB.Checker.Walk.iter_running hit)
         have e1 := BeamcProofs.CertCheck.RetWord.iter_det hit hi'
         have ear : arZ = ar := (congrArg Prod.fst e1).symm

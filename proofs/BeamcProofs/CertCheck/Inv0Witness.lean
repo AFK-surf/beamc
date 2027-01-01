@@ -225,7 +225,7 @@ theorem noLitB_arEnd : noLitB arEnd.nodes.val = true := by
 theorem endFacts_arEnd (S : Nat → Prop) : EndFacts maxFn S arEnd := by
   obtain ⟨fa, len⟩ := BeamcProofs.CertCheck.ArenaFactsOk.facts_of_ok arenaFacts_ok rfl
   exact ⟨fa, by omega, typedB_sound typedB_arEnd, (valsB_sound _ _ valsB_arEnd).2,
-    fun i n hi => (noLitB_sound _ noLitB_arEnd i n hi).elim⟩
+    fun i n hi => (noLitB_sound _ noLitB_arEnd i n hi).elim, by omega⟩
 
 theorem valid_eq : opt_verify.VALID = 0#u8 := by simp [opt_verify.VALID]
 

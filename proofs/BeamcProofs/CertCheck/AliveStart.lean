@@ -866,9 +866,8 @@ theorem aliveNode_start {X : CutCtx World} {pi ci : Usize} {ar0 : XAr} {w0 : U64
     (cov : Cov L y.1 y.2.1) : ∀ alv, certcheck_mach.path_check.alive_at psT y.2.1.epoch = ok alv →
       ∀ x ∈ alv.val, x.val < y.1.nodes.val.length ∧ L x.val := by
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al,
-    hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hw⟩ := ht
-  obtain ⟨rfl, rfl⟩ := WalkRun.zero hw rfl
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, smf0, q0, hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hw⟩ := ht
+  obtain ⟨rfl, rfl, -⟩ := WalkRun.zero hw.2 rfl
   have hmf := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
   unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hmf
   obtain ⟨p4s, o4s, ⟨ts, tg, sz, hst2s⟩, ⟨ws, hps0⟩⟩ := apply_src_projs_fields hasp

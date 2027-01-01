@@ -36,24 +36,26 @@ open BeamcProofs.Ssa (bind_eq_ok vidx_ok)
 open BeamcProofs.Opt.Escape (loop_success)
 
 /-- The tgt walk loop returns the path certificate it was given. -/
-theorem path_loop1_pc {ar work pc seg st code ps cur e running}
+theorem path_loop1_pc {ar fi ma fa arity cc pt rt blks vts work pc px seg st code ps smf cur e running}
     {r : BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × BeamcCore.Opt.opt_verify.cut.PathCert ×
       certcheck_mach.MState × Std.U8 × certcheck_mach.path_check.P × certcheck_mach.Cursor ×
       Option opt_verify.seg.SegEnd}
-    (h : certcheck_mach.path_check.path_loop1 ar work pc seg st code ps cur e running = ok r) :
+    (h : certcheck_mach.path_check.path_loop1 ar fi ma fa arity cc pt rt blks vts work pc px seg st code ps smf cur e running = ok r) :
     r.2.2.1 = pc := by
   unfold certcheck_mach.path_check.path_loop1 at h
   refine loop_success _ (fun _ => True) (fun r => r.2.2.1 = pc) (fun _ _ _ _ => trivial) ?_ _ _
     trivial h
-  rintro ⟨ar1, work1, st1, code1, ps1, cur1, end1, running1⟩ y - step
+  rintro ⟨ar1, work1, st1, code1, ps1, smf1, cur1, end1, running1⟩ y - step
   unfold certcheck_mach.path_check.path_loop1.body at step
   dsimp only at step
   split at step
   · split at step
     · peel_bind step as ⟨ev, ar2, st2, cur2⟩
       peel_bind step
+      peel_bind step
       peel_bind step as ⟨⟨c2, e2⟩, ar3, st3, ps2, cur3⟩
       peel_bind step
+      peel_bind step as ⟨st4, smf2, work2⟩
       rcases e2 with _ | _ <;> simp at step
     · ok_inj step; subst step; rfl
   · ok_inj step; subst step; rfl
@@ -147,7 +149,8 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
         (lt : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U64))
         (sps : alloc.vec.Vec certcheck_mach.path_check.SrcProj)
         (arS : BeamcCore.Opt.ssa_sym.sym.Arena) (stS : certcheck_mach.MState)
-        (ps0 : certcheck_mach.path_check.P),
+        (ps0 : certcheck_mach.path_check.P)
+        (smf : certcheck_mach.path_check.SmfCur),
       certcheck_mach.path_check.src_projs f cert.cut.paths.val[pi.val] cert.paths.val[pi.val] = ok sps ∧
       certcheck_mach.path_check.apply_src_projs ar4 st
         { env := env, readable := rd, lits := lits,
@@ -166,9 +169,13 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
           src_projs := sps,
           src_proj_words := alloc.vec.Vec.new (Std.U32 × Std.U32) } ssa_sym.sym.NONE =
         ok (arS, stS, ps0) ∧
-      certcheck_mach.path_check.path_loop1 arS w1 cert.cut.paths.val[pi.val] segs.val[ci.val] stS
-          opt_verify.VALID ps0
-          { step := 0#u32, choice := 0#u32 } none true =
+      certcheck_mach.path_check.smf_cur_init arS f stS
+        (if h : ci.val < cert.cut.cuts.val.length then UScalar.cast .Usize (cert.cut.cuts.val[ci.val].2)
+         else core.num.Usize.MAX) cert.cut.paths.val[pi.val] = ok smf ∧
+      certcheck_mach.path_check.path_loop1 arS f.id f.mod_atom f.fun_atom f.arity f.conv
+          f.param_types f.ret_types f.blocks f.val_types w1 cert.cut.paths.val[pi.val]
+          cert.paths.val[pi.val] segs.val[ci.val] stS
+          opt_verify.VALID ps0 smf { step := 0#u32, choice := 0#u32 } none true =
         ok (ar5, w2, cert.cut.paths.val[pi.val], st3, opt_verify.VALID, ps, cur, tend) ∧
       UScalar.cast .Usize cur.choice = alloc.vec.Vec.len cert.cut.paths.val[pi.val].g_arms ∧
       alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32)
@@ -238,6 +245,22 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
   pb h as stM with hsm
   pb h as sps with hsps
   pb h as ⟨arS, stS, ps0⟩ with hap
+  pb h as startBlk with hsb
+  have hsb_eq : startBlk =
+      if h : ci.val < cert.cut.cuts.val.length then UScalar.cast .Usize (cert.cut.cuts.val[ci.val].2)
+      else core.num.Usize.MAX := by
+    by_cases hci : ci.val < cert.cut.cuts.val.length
+    · rw [dif_pos hci]
+      rw [if_pos (by simpa [alloc.vec.Vec.len] using hci)] at hsb
+      obtain ⟨⟨_, c0⟩, hc0, hsb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsb
+      have hc0_eq := (BeamcProofs.Ssa.vidx_ok _ _ _ hc0).2
+      rw [hc0_eq] at hsb
+      exact (Result.ok_injective hsb).symm
+    · rw [dif_neg hci]
+      rw [if_neg (by simpa [alloc.vec.Vec.len] using hci)] at hsb
+      exact (Result.ok_injective hsb).symm
+  pb h as smf with hsmf
+  rw [hsb_eq] at hsmf
   pb h as ⟨ar5, work2, pc1, st3, code1, ps, cur, tend⟩ with hloop
   have hpc1 := path_loop1_pc hloop
   simp only at hpc1
@@ -262,7 +285,7 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
   pb h as pst
   pb h as ⟨fo, ar8, ps1, work3⟩ with hsrc
   refine ⟨_, _, _, v13, v15, l1, v12, ar40, br, ar5, work2, st3, ps, cur, tend, v16, i7, i8, i9, ar6,
-    fo, ar8, ps1, work3, tr, al, mv, pst, lt, sps, arS, stS, ps0, hsps, hap, hloop, hch', hv13, ⟨v14, hv14, hv15⟩, hv12, hpr, htr, hv16, hsrc, ?_⟩
+    fo, ar8, ps1, work3, tr, al, mv, pst, lt, sps, arS, stS, ps0, smf, hsps, hap, hsmf, hloop, hch', hv13, ⟨v14, hv14, hv15⟩, hv12, hpr, htr, hv16, hsrc, ?_⟩
   rcases fo with ⟨t, a⟩ | ⟨t⟩ | ⟨c, r⟩ | ⟨x⟩
   · -- `Edge t a`
     change (ite _ _ _) = _ at h

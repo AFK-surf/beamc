@@ -224,7 +224,7 @@ theorem window_at (R : Reads) {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Beam
     (hk : ∀ x ∈ (X.cert.contracts.val[ci.val]).mach_locs.val, SimpleMean x.2)
     (hfacts : ∀ (hi : ci.val < X.cert.cut.inv.val.length), (X.cert.cut.inv.val[ci.val]).facts.val = []) :
     y.2.1.stack_lo = X.abi.stack_lo ∧ y.2.1.stack_hi = X.abi.stack_hi := by
-  obtain ⟨_, _, _, w1, ar3, st0, stM0, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, hsr, -, -, -, hsm, -, -, hasp, hw⟩ := ht
+  obtain ⟨_, _, _, w1, ar3, st0, stM0, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, smf0, q0, hsr, -, -, -, hsm, -, -, hasp, -, hw⟩ := ht
   obtain ⟨-, -, ⟨_, _, _, hst2s⟩, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
   obtain ⟨-, l0, h0⟩ := StartWords.startRun_words hc hk hfacts hsr
   have hmf := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm

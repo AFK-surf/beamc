@@ -1,4 +1,5 @@
 import BeamcProofs.RouteB.Checker.ArenaFrame
+import BeamcProofs.CertCheck.ArenaOk
 
 /-!
 # `JUSTIFIES-GROW`: the decision check only extends the arena (B3)
@@ -52,20 +53,22 @@ def NewWords (a b : Arena) : Prop :=
   ∀ j x, a.nodes.val.length ≤ j → b.nodes.val[j]? = some x →
     BeamcProofs.SsaSym.W.isValueNode (ofExtractedLeaf x) = false
 
-/-- `b` extends `a` (sticky overflow) by machine-word nodes only. -/
-def FrW (a b : Arena) : Prop := BeamcProofs.RouteB.Cut.Wexpand.Grows a b ∧ NewWords a b
+/-- `b` extends `a` (sticky overflow) by machine-word nodes only, preserving `MAX_NODES = 2^20`. -/
+def FrW (a b : Arena) : Prop :=
+  BeamcProofs.RouteB.Cut.Wexpand.Grows a b ∧ NewWords a b ∧
+    (a.nodes.val.length ≤ 2 ^ 20 → b.nodes.val.length ≤ 2 ^ 20)
 
 theorem FrW.refl (a : Arena) : FrW a a :=
   ⟨BeamcProofs.RouteB.Cut.Wexpand.Grows.refl a,
-    fun j x hj hx => absurd (List.getElem?_eq_some_iff.mp hx).1 (by omega)⟩
+    fun j x hj hx => absurd (List.getElem?_eq_some_iff.mp hx).1 (by omega), id⟩
 
 theorem FrW.trans {a b c : Arena} (h1 : FrW a b) (h2 : FrW b c) : FrW a c := by
-  refine ⟨h1.1.trans h2.1, fun j x hj hx => ?_⟩
+  refine ⟨h1.1.trans h2.1, fun j x hj hx => ?_, fun ha => h2.2.2 (h1.2.2 ha)⟩
   by_cases hb : j < b.nodes.val.length
   · obtain ⟨t, ht⟩ := h2.1.1
     rw [← ht, List.getElem?_append_left hb] at hx
-    exact h1.2 j x hj hx
-  · exact h2.2 j x (by omega) hx
+    exact h1.2.1 j x hj hx
+  · exact h2.2.1 j x (by omega) hx
 
 theorem FrW.fr {a b : Arena} (h : FrW a b) : Fr a b := Fr.of_grows h.1
 
@@ -124,7 +127,8 @@ theorem gtw_intern {ar : Arena} {n : BeamcCore.Opt.ssa_sym.sym.Node}
     (hn : BeamcProofs.SsaSym.W.isValueNode (ofExtractedLeaf n) = false) :
     GTW ar (ssa_sym.sym.Arena.intern ar n) (fun x => x.2) := by
   rintro ⟨_, ar'⟩ h
-  refine ⟨BeamcProofs.RouteB.Cut.Wexpand.intern_grows h, fun j x hj hx => ?_⟩
+  refine ⟨BeamcProofs.RouteB.Cut.Wexpand.intern_grows h, fun j x hj hx => ?_,
+    fun ha => BeamcProofs.CertCheck.ArenaOk.intern_small h ha⟩
   rcases (BeamcProofs.CertCheck.ArenaFacts.intern_nodes h).1 with e | e
   · rw [e] at hx; exact absurd (List.getElem?_eq_some_iff.mp hx).1 (by omega)
   · rw [e] at hx

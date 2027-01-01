@@ -160,28 +160,73 @@ theorem round_grow (R : Reads) {s : opt_verify.seg.Segment} {ch : Slice Std.U32}
       ok ((opt_verify.VALID, e2), ar2, st2, ps1, cur2)) : ar.nodes.val <+: ar2.nodes.val := by
   obtain ⟨m, xs, h0, hs, hlast⟩ := next_event_trace hne
   obtain ⟨hrun, hres⟩ := walk_body_done hlast
-  have hw := (WalkRun.refl (s := s) (choices := ch) (x0 := (ar, st, cur, .Bad certcheck_mach.CM_SEGMENT, true))
-    (ps0 := ps)).iters h0 hs
   have hxs : xs m = (ar1, st1, cur1, ev, false) := by
     rcases hm : xs m with ⟨a, b, c, d, f⟩
     rw [hm] at hres hrun
     simp only [Prod.mk.injEq] at hres hrun ⊢
     exact ⟨hres.2.1.symm, hres.2.2.1.symm, hres.2.2.2.symm, hres.1.symm, hrun⟩
-  rw [hxs] at hw
-  rcases e2 with _ | e
-  · exact (walkRun_grow R BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows
-      (barGrows BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows) (hw.event hte) (.inl rfl)).1
-  · obtain ⟨stp, rfl, -, rfl, rfl, rfl, rfl⟩ := tgt_event_some hte
-    exact (walkRun_grow R BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows
-      (barGrows BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows) hw (.inr fun k hk => by cases hk)).1
+  have hgood_ev : ∀ c, ev = certcheck_mach.Ev.Bad c → c = opt_verify.VALID := by
+    cases e2 with
+    | none => exact fun c hc => good_of_event hte rfl c hc
+    | some _ =>
+      obtain ⟨_, hev, -⟩ := tgt_event_some hte
+      intro _ hc; rw [hev] at hc; cases hc
+  have hg : ar.nodes.val <+: ar1.nodes.val := by
+    have hgood : ∀ k < m, (xs (k + 1)).2.2.2.2 = false → ∀ c, (xs (k + 1)).2.2.2.1 = certcheck_mach.Ev.Bad c →
+        c = opt_verify.VALID := by
+      intro k hkm hrf c hc
+      by_cases hlt : k + 1 < m
+      · have hrt := BeamcProofs.RouteB.Checker.Walk.iter_running (hs (k + 1) hlt)
+        rw [hrt] at hrf; cases hrf
+      · have heq : k + 1 = m := by omega
+        rw [heq, hxs] at hc
+        exact hgood_ev c hc
+    have hchain : ∀ j ≤ m, (xs 0).1.nodes.val <+: (xs j).1.nodes.val := by
+      intro j hj
+      induction j with
+      | zero => exact List.prefix_refl _
+      | succ k ih =>
+        have hkm : k < m := by omega
+        have gp : (xs k).1.nodes.val <+: (xs (k + 1)).1.nodes.val := by
+          have hk := hs k hkm
+          have hg' := hgood k hkm
+          rcases hxk : xs k with ⟨arY, stY, curY, evY, runY⟩
+          rcases hxk1 : xs (k + 1) with ⟨arZ, stZ, curZ, evZ, runZ⟩
+          rw [hxk, hxk1] at hk
+          rw [hxk1] at hg'
+          have hr := BeamcProofs.RouteB.Checker.Walk.iter_running hk
+          simp only at hr; subst hr
+          unfold BeamcProofs.RouteB.Checker.Walk.Iter at hk
+          rcases hstp : s.steps.val[curY.step.val]? with _ | stp
+          · obtain ⟨rfl, -⟩ := BeamcProofs.CertCheck.CutWalk.iter_nostep hk hstp
+            exact List.prefix_refl _
+          · exact (BeamcProofs.CertCheck.Walk.iter_grows_v R s ch stp hk hstp hg'
+              (fun roots kept room en arF stF hg =>
+                BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows.1 _ _ _ _ roots kept room en hg)).1
+        exact (ih (by omega)).trans gp
+    have h := hchain m (le_refl m)
+    rw [h0, hxs] at h
+    exact h
+  cases e2 with
+  | none => exact hg.trans (tgt_event_grow (barGrows BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows) hte).1
+  | some _ =>
+    obtain ⟨_, _, _, rfl, -⟩ := tgt_event_some hte
+    exact hg
 
 /-- **An accepted path's target walk interns no value node.** -/
-theorem path_loop1_noNew (R : Reads) {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {seg : opt_verify.seg.Segment}
+theorem path_loop1_noNew (R : Reads)
+    {fi : BeamcCore.Opt.ssa.FuncId} {ma fa : Std.U32} {arity : Std.U16}
+    {cc : BeamcCore.Opt.ssa.CallConv}
+    {pt rt vts : alloc.vec.Vec BeamcCore.Opt.ssa.ValType}
+    {blks : alloc.vec.Vec BeamcCore.Opt.ssa.SsaBlock}
+    {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {px : BeamcCore.Opt.certfmt.PathExt}
+    {seg : opt_verify.seg.Segment}
     {ar : Arena} {w : Std.U64} {st : certcheck_mach.MState} {ps : certcheck_mach.path_check.P}
+    {smf : certcheck_mach.path_check.SmfCur}
     {cur : certcheck_mach.Cursor} {ar' : Arena} {w' : Std.U64} {pc' : BeamcCore.Opt.opt_verify.cut.PathCert}
     {st' : certcheck_mach.MState} {ps' : certcheck_mach.path_check.P} {cur' : certcheck_mach.Cursor}
     {tend : Option opt_verify.seg.SegEnd}
-    (h : certcheck_mach.path_check.path_loop1 ar w pc seg st opt_verify.VALID ps cur none true =
+    (h : certcheck_mach.path_check.path_loop1 ar fi ma fa arity cc pt rt blks vts w pc px seg st opt_verify.VALID ps smf cur none true =
       ok (ar', w', pc', st', opt_verify.VALID, ps', cur', tend)) :
     ar.nodes.val <+: ar'.nodes.val ∧ NoNewVal (wArena ar) (wArena ar') := by
   unfold certcheck_mach.path_check.path_loop1 at h
@@ -190,9 +235,9 @@ theorem path_loop1_noNew (R : Reads) {pc : BeamcCore.Opt.opt_verify.cut.PathCert
     (fun y => y.2.2.2.2.1 = opt_verify.VALID → ar.nodes.val <+: y.1.nodes.val ∧
       NoNewVal (wArena ar) (wArena y.1))
     ?_ ?_ _ _ (fun _ => ⟨List.prefix_refl _, noNewVal_refl _⟩) h rfl
-  · rintro ⟨ar1, w1, st1, c1, ps1, cur1, e1, r1⟩ x' hI hstep
-    obtain ⟨hr, hc, ev, ar2, st2, cur2, c2, e2, ar3, st3, ps2, cur3, w2, hne, hte, -, code1, hsc, rfl⟩ :=
-      loop2_cont hstep
+  · rintro ⟨ar1, w1, st1, c1, ps1, smf1, cur1, e1, r1⟩ x' hI hstep
+    obtain ⟨hr, hc, ev, ar2, st2, cur2, c2, e2, ar3, st3, ps2, cur3, w2, isb, code1, st4, smf2, w3,
+      hne, -, hte, -, hsc, -, rfl⟩ := loop2_cont hstep
     intro hc2
     simp only at hc2
     rw [hc2] at hsc
@@ -201,7 +246,7 @@ theorem path_loop1_noNew (R : Reads) {pc : BeamcCore.Opt.opt_verify.cut.PathCert
     obtain ⟨p, nn⟩ := hI rfl
     have g := round_grow R hne hte
     exact ⟨p.trans g, NoNewVal.trans nn (noNewVal_of_code hsc) (BeamcProofs.CertCheck.Coh.wArena_prefix g)⟩
-  · rintro ⟨ar1, w1, st1, c1, ps1, cur1, e1, r1⟩ y hI hdone hcy
+  · rintro ⟨ar1, w1, st1, c1, ps1, smf1, cur1, e1, r1⟩ y hI hdone hcy
     unfold certcheck_mach.path_check.path_loop1.body at hdone
     cases r1
     · simp only [Bool.false_eq_true, if_false] at hdone
@@ -211,8 +256,10 @@ theorem path_loop1_noNew (R : Reads) {pc : BeamcCore.Opt.opt_verify.cut.PathCert
       split at hdone
       · peel_bind hdone as ⟨ev, ar2, st2, cur2⟩
         peel_bind hdone
+        peel_bind hdone
         peel_bind hdone as ⟨⟨c2, e2⟩, ar3, st3, ps2, cur3⟩
         peel_bind hdone
+        peel_bind hdone as ⟨st4, smf2, w3⟩
         rcases e2 with _ | _ <;> simp at hdone
       · ok_inj hdone; subst hdone; exact absurd hcy (by assumption)
 
@@ -227,10 +274,10 @@ theorem tgtAt_span (R : Reads) {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Are
   obtain ⟨a, w, h, -⟩ := hA
   obtain ⟨hpc, hpx, hseg, hk, ar4, w1, st, stM, env, rd, lits, bf, ar3, br, ar5, w2, st3, ps, cur,
     sp, ar4s, st2s, ps0, tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, trs, al,
-    hsr, hal, hsm, hsp, hasp, hloop, -, -, -, hbf, hpr, htr, -⟩ :=
+    hsr, hal, hsm, hsp, hasp, ⟨smf, hsmf, hloop⟩, -, -, -, hbf, hpr, htr, -⟩ :=
     path_valid_start h
   obtain ⟨hpc', hs', r⟩ := ht
-  obtain ⟨n, stp, e, -, hw⟩ := path_loop1_walk hloop
+  obtain ⟨n, stp, e, qE, -, hw⟩ := path_loop1_walk hloop
   have c0 : CurRun X.segs.val[ci.val]
       (alloc.vec.Vec.deref (X.cert.cut.paths.val[pi.val]).g_arms)
       { step := 0#u32, choice := 0#u32 } tr := by
@@ -238,9 +285,9 @@ theorem tgtAt_span (R : Reads) {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Are
     simpa using r
   have hlen := walk_length hw rfl c0
   refine ⟨ar4s, ar5, (path_loop1_noNew R hloop).2, fun i hi => ?_⟩
-  obtain ⟨y, psi, w1', hr, g⟩ := walk_at hw (fun _ k hk => by cases hk) i (by omega)
-  exact ⟨y, psi, lits, ⟨hpc, hpx, hseg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al,
-    hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, w1'⟩, hr, (walkRun_grow R BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows
+  obtain ⟨y, psi, qi, w1', hr, g⟩ := walk_at hw (fun _ k hk => by cases hk) i (by omega)
+  exact ⟨y, psi, lits, ⟨hpc, hpx, hseg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, smf, qi, hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hsmf,
+    w1'⟩, hr, (walkRun_grow R BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows
       (barGrows BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows) w1' (.inl hr)).1, g.1⟩
 
 /-- **Between two running states of one walk no value node is interned.** -/
@@ -251,13 +298,14 @@ theorem tgtAt_noNew (R : Reads) {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Ar
     (hz : TgtAt X pi ci ar0 w0 j z ps' lits') (ry : y.2.2.2.2 = true) (rz : z.2.2.2.2 = true)
     (pre : y.1.nodes.val <+: z.1.nodes.val) : NoNewVal (wArena y.1) (wArena z.1) := by
   obtain ⟨hpc, hsg, -⟩ := id ct
+  have hpx : pi.val < X.cert.paths.val.length := by obtain ⟨_, hpx, _⟩ := hy; exact hpx
   obtain ⟨a, b, nn, all⟩ := tgtAt_span R hA ct
   obtain ⟨y1, q1, l1, t1, r1, p1, -⟩ := all i hi
   obtain ⟨z1, q2, l2, t2, r2, -, p2⟩ := all j hj
-  obtain ⟨x0, ps0, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hsg hy t1
-  obtain ⟨rfl, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ w w' ry r1
-  obtain ⟨x0', ps0', h0', v, v'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hsg hz t2
-  obtain ⟨rfl, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0' j _ _ _ _ v v' rz r2
+  obtain ⟨x0, ps0, q0, qy, qy1, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hpx hsg hy t1
+  obtain ⟨rfl, -, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ _ _ w w' ry r1
+  obtain ⟨x0', ps0', q0', qz, qz1, h0', v, v'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hpx hsg hz t2
+  obtain ⟨rfl, -, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0' j _ _ _ _ _ _ v v' rz r2
   exact (nn.right (BeamcProofs.CertCheck.Coh.wArena_prefix p1).length_le).left
     (BeamcProofs.CertCheck.Coh.wArena_prefix p2) |>.left (List.prefix_refl _)
 
@@ -275,12 +323,33 @@ theorem event_noNew (R : Reads) {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Ar
     NoNewVal (wArena y.1) (wArena ar) ∧ NoNewVal (wArena ar) (wArena ar2) := by
   have g1 := iter_grow hi (good_of_event hte)
   have g2 := tgt_event_grow (barGrows BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows) hte
-  have t2 : TgtAt X pi ci ar0 w0 (i + 1) (ar2, st2, cur2, .Bad certcheck_mach.CM_SEGMENT, true) ps' lits := by
-    obtain ⟨a1, a2, a3, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, b1, b2, b3, b4, b5, b6, b7, b8, hw⟩ := ht
-    exact ⟨a1, a2, a3, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, b1, b2, b3, b4, b5, b6, b7, b8, (hw.iter hi).event hte⟩
-  have nn := tgtAt_noNew R hA ct (by omega) hlt ht t2 (BeamcProofs.RouteB.Checker.Walk.iter_running hi) rfl
-    (g1.1.trans g2.1)
-  exact nn.split (BeamcProofs.CertCheck.Coh.wArena_prefix g1.1) (BeamcProofs.CertCheck.Coh.wArena_prefix g2.1)
+  have hpx : pi.val < X.cert.paths.val.length := by obtain ⟨_, hpx, _⟩ := ht; exact hpx
+  obtain ⟨a, b, nn, all⟩ := tgtAt_span R hA ct
+  obtain ⟨y1, q1, l1, t1, r1, p1, -⟩ := all i (by omega)
+  obtain ⟨y2, q2, l2, t2, r2, -, p2⟩ := all (i + 1) hlt
+  obtain ⟨x0, ps0, q0, qy, qy1, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hpx hsg ht t1
+  obtain ⟨rfl, rfl, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ _ _ w w' (BeamcProofs.RouteB.Checker.Walk.iter_running hi) r1
+  obtain ⟨x0', ps0', q0', qz, qz1, h0', v, v'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hpx hsg t1 t2
+  have nn' := (nn.right (BeamcProofs.CertCheck.Coh.wArena_prefix p1).length_le).left
+    (BeamcProofs.CertCheck.Coh.wArena_prefix p2)
+  cases v' with
+  | iter hz hi' =>
+    obtain ⟨rfl, -, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0' i _ _ _ _ _ _ v hz r1 (BeamcProofs.RouteB.Checker.Walk.iter_running hi')
+    have := BeamcProofs.CertCheck.RetWord.iter_det hi hi'
+    rw [this] at r2; cases r2
+  | event hz hte_ _ =>
+    cases hz with
+    | iter hz' hi' =>
+      obtain ⟨hz_eq, hps_eq, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0' i _ _ _ _ _ _ v hz' r1 (BeamcProofs.RouteB.Checker.Walk.iter_running hi')
+      subst hz_eq
+      subst hps_eq
+      have ed := BeamcProofs.CertCheck.RetWord.iter_det hi hi'
+      simp only [Prod.mk.injEq] at ed
+      obtain ⟨rfl, rfl, rfl, rfl, -⟩ := ed
+      rw [hte] at hte_
+      simp only [Result.ok.injEq, Prod.mk.injEq] at hte_
+      obtain ⟨-, rfl, rfl, -, -⟩ := hte_
+      exact nn'.split (BeamcProofs.CertCheck.Coh.wArena_prefix g1.1) (BeamcProofs.CertCheck.Coh.wArena_prefix g2.1)
 
 /-! ## A branch's condition -/
 

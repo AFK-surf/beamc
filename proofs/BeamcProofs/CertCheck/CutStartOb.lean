@@ -227,9 +227,8 @@ theorem inv0_tgt {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
       CohAtE Zn (Reads.ofState σt.m) lits (y.1, y.2.1) Ew ρ φ ∧
       Ew.csr = (fun r => some (entryCsr r)) := by
   unfold TgtAt at ht
-  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al,
-    hsr, hal, hpr, _, hsm, _, _, hasp, hw⟩ := ht
-  obtain ⟨rfl, rfl⟩ := WalkRun.zero hw rfl
+  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, smf0, q0, hsr, hal, hpr, _, hsm, _, _, hasp, hw⟩ := ht
+  obtain ⟨rfl, rfl, -⟩ := WalkRun.zero hw.2 rfl
   have hmf := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
   have g := paired_results_grow hpr
   obtain ⟨p4s, o4s, -, -⟩ := apply_src_projs_fields hasp
@@ -334,7 +333,7 @@ theorem inv0_src {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
       BeamcProofs.Opt.Extracted.Sroa.PReach X.f (cutBlock X c, 0) ∧
       BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs := by
   obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, lits, ar4, br, bf, trs, sp, ar4s, st2s, ps0, ar5, st3, ps, cur, tend, mem,
-    ar6, st4, heap, st5, heap0, st0, st6, room, al, hsr, hal, hpr, htrs, hsm, hbf, hsp, hasp, hloop, hmem, hh1, hst0, hh2, hrm,
+    ar6, st4, heap, st5, heap0, st0, st6, room, al, hsr, hal, hpr, htrs, hsm, hbf, hsp, hasp, ⟨smf, hsmf0, hloop⟩, hmem, hh1, hst0, hh2, hrm,
     rfl, rfl⟩ := hs
   have hps0 : ps0.env = env ∧ ps0.readable = rd ∧ ps0.next_pair = 0#usize := by
     unfold certcheck_mach.path_check.apply_src_projs at hasp
@@ -347,7 +346,7 @@ theorem inv0_src {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
   obtain ⟨-, hmod, hpcσ, -, -, hreach, hsafe, -, -, hstart⟩ := hC
   obtain ⟨-, Es, Ew, ρ, φ, -, -, henv, htyped, hlit, hnames, -, -⟩ :=
     hstart ar0 w0 w1 ar3 st env rd lits hsr (startFacts w1 ar3 st env rd lits hsr)
-  obtain ⟨n, stp, e, -, hw⟩ := path_loop1_walk hloop
+  obtain ⟨n, stp, e, q', -, hw⟩ := path_loop1_walk hloop
   obtain ⟨kenv, krd, knp, -⟩ := WalkRun.keep hw
   have kenv' : ps.env = env := kenv.trans hps0.1
   have krd' : ps.readable = rd := krd.trans hps0.2.1

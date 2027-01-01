@@ -44,8 +44,22 @@ theorem stop_lits (R : Reads) {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Beam
     (hev : (∃ stp e, ev = .End stp e) ∨ (∃ k, ev = .Gc k) ∨ ∃ a b d e, ev = .Barrier a b d e)
     {l : List LitAt} (hl : psS0.lit_at.val = psT.lit_at.val ++ l) : ∀ x ∈ l, x.2.2.2.val ≠ y.2.1.epoch.val := by
   have hy : y.2.2.2.2 = true := BeamcProofs.RouteB.Checker.Walk.iter_running hi
-  obtain ⟨_, _, arE, stE, curE, stp, e, psE, run, hlog, -, rk, -⟩ := tgt_rest R ht hy hs
-  have rest := rtg_rest (Relation.ReflTransGen.single (.iter hi)) run end_stuck
+  obtain ⟨_, hpx, _, arE, stE, curE, stp, e, psE, qT, qE, run, hlog, -, rk, -⟩ := tgt_rest R ht hy hs
+  have rest : ∃ q1, Relation.ReflTransGen (MStep X.segs.val[ci.val]
+      (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
+      { f := X.f, pc := X.cert.cut.paths.val[pi.val], px := X.cert.paths.val[pi.val] })
+      ((ar, st, cur, ev, false), psT, qT) ((arE, stE, curE, .End stp e, false), psE, q1) := by
+    rcases Relation.ReflTransGen.cases_head run with h | ⟨⟨m1, p1, q1⟩, h1, r1⟩
+    · have : y.2.2.2.2 = false := congrArg (fun z => z.1.2.2.2.2) h
+      rw [hy] at this; cases this
+    · cases h1 with
+      | iter hi1 =>
+        have hdet : m1 = (ar, st, cur, ev, false) :=
+          ControlFlow.cont.inj (Result.ok_injective (hi1.symm.trans hi))
+        subst hdet
+        exact ⟨qE, r1⟩
+      | event _ _ => cases hy
+  obtain ⟨q1, rest⟩ := rest
   have good : Good (ar, st, cur, ev, false) := .inr fun k hk => by
     simp only at hk
     rcases hev with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, _, _, _, rfl⟩ <;> cases hk
@@ -54,21 +68,24 @@ theorem stop_lits (R : Reads) {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Beam
   have el : psE.lit_at.val = psT.lit_at.val ++ l := by rw [← hlog.2.2.1]; exact hl
   rcases Relation.ReflTransGen.cases_head rest with e1 | ⟨d, h', r'⟩
   · simp only [Prod.mk.injEq] at e1
-    rw [← e1.2] at el
+    rw [← e1.2.1] at el
     have hn : l = [] := by simpa using el
     intro x hx
     rw [hn] at hx
     cases hx
   cases h' with
   | iter h => have := BeamcProofs.RouteB.Checker.Walk.iter_running h; cases this
-  | @event _ _ _ _ _ ar2 st2 ps1 cur2 hte =>
+  | @event _ _ _ _ _ _ ar2 st2 st3 ps1 cur2 _ hte hsmf =>
     have hrec := tgt_event_rec R hte
     obtain ⟨e1, -, ev1, rk1, -⟩ := event_rec (ar2 := ar2) (cur2 := cur2) hrec evz rk
     have he1 := ev1.of_run rfl
     simp only at he1
+    have hnb : ∀ a b c, ev ≠ certcheck_mach.Ev.Branch a b c := by
+      rcases hev with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, _, _, _, rfl⟩ <;> intro a b c h <;> cases h
+    obtain ⟨rfl, -⟩ := hsmf.nonbranch hnb
     have key : psT.lit_at = ps1.lit_at ∧ y.2.1.epoch.val < e1 := by
       rcases hev with ⟨_, _, rfl⟩ | ⟨k, rfl⟩ | ⟨_, _, _, _, rfl⟩
-      · exact (end_stuck (choices := alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) _ (.event hte)).elim
+      · exact (end_stuck (choices := alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) _ (.event hte hsmf)).elim
       · have hst : st.epoch.val = y.2.1.epoch.val + 1 := by
           rcases evz with ⟨-, h⟩ | ⟨h | h, -⟩
           · exact h
@@ -109,8 +126,21 @@ theorem branch_lits (R : Reads) {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Be
     {l : List LitAt} (hl : psS0.lit_at.val = psT.lit_at.val ++ l) :
     ∃ e l', l = (step, cc, taken, e) :: l' ∧ e.val = y.2.1.epoch.val := by
   have hy : y.2.2.2.2 = true := BeamcProofs.RouteB.Checker.Walk.iter_running hi
-  obtain ⟨_, _, arE, stE, curE, stp, e, psE, run, hlog, -, rk, -⟩ := tgt_rest R ht hy hs
-  have rest := rtg_rest (Relation.ReflTransGen.single (.iter hi)) run end_stuck
+  obtain ⟨_, hpx, _, arE, stE, curE, stp, e, psE, qT, qE, run, hlog, -, rk, -⟩ := tgt_rest R ht hy hs
+  have rest : Relation.ReflTransGen (MStep X.segs.val[ci.val]
+      (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
+      { f := X.f, pc := X.cert.cut.paths.val[pi.val], px := X.cert.paths.val[pi.val] })
+      ((ar, st, cur, .Branch step cc taken, false), psT, qT) ((arE, stE, curE, .End stp e, false), psE, qE) := by
+    rcases Relation.ReflTransGen.cases_head run with h | ⟨⟨m1, p1, q1⟩, h1, r1⟩
+    · have : y.2.2.2.2 = false := congrArg (fun z => z.1.2.2.2.2) h
+      rw [hy] at this; cases this
+    · cases h1 with
+      | iter hi1 =>
+        have hdet : m1 = (ar, st, cur, .Branch step cc taken, false) :=
+          ControlFlow.cont.inj (Result.ok_injective (hi1.symm.trans hi))
+        subst hdet
+        exact r1
+      | event _ _ => cases hy
   have evz := iter_evEp R hi (.inr fun k hk => by cases hk) (e := y.2.1.epoch.val) (.inr ⟨.inl hy, rfl⟩)
   have hst : st.epoch.val = y.2.1.epoch.val := by
     rcases evz with ⟨⟨-, _, h⟩, -⟩ | ⟨-, h⟩
@@ -122,9 +152,15 @@ theorem branch_lits (R : Reads) {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Be
   · simp at e1
   cases h' with
   | iter h => have := BeamcProofs.RouteB.Checker.Walk.iter_running h; cases this
-  | @event _ _ _ _ _ ar2 st2 ps1 cur2 hte =>
+  | @event _ _ _ _ _ _ ar2 st2 st3 ps1 cur2 _ hte hsmf =>
     obtain ⟨e1, -, ev1, rk1, -⟩ := event_rec (ar2 := ar2) (cur2 := cur2) (tgt_event_rec R hte) evz rk
-    obtain ⟨_, -, -, -, ⟨A, hA, -⟩, -⟩ := run_rec R r' (.inr (fun k hk => by cases hk)) ev1 rk1
+    have ev1' : EvEp (ar2, st3, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) e1 := by
+      have hf := hsmf.frame
+      unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hf
+      rcases ev1 with ⟨h1, h2⟩ | ⟨h1, h2⟩
+      · exact .inl ⟨h1, by rw [hf]; exact h2⟩
+      · exact .inr ⟨h1, by rw [hf]; exact h2⟩
+    obtain ⟨_, -, -, -, ⟨A, hA, -⟩, -⟩ := run_rec R r' (.inr (fun k hk => by cases hk)) ev1' rk1
     simp only at hA
     have hp : ps1.lit_at.val = psT.lit_at.val ++ [(step, cc, taken, st.epoch)] := by
       unfold certcheck_mach.path_check.tgt_event at hte
@@ -191,10 +227,25 @@ theorem srcPart_of_branch (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Na
   -- the walk's arena has its nodes
   have pre : ar.nodes.val <+: arF.nodes.val := by
     refine List.IsPrefix.trans ?_ preF
-    obtain ⟨_, _, arE, stE, curE, stp', e2, psE, run, -, preE, -, -⟩ :=
+    obtain ⟨_, hpx, _, arE, stE, curE, stp', e2, psE, qT, qE, run, -, preE, -, -⟩ :=
       tgt_rest R ht (BeamcProofs.RouteB.Checker.Walk.iter_running hi) hs
-    exact (rtg_grow R gcG (rtg_rest (Relation.ReflTransGen.single (.iter hi)) run end_stuck)
-      (.inr fun k hk => by cases hk)).trans preE
+    have rest : Relation.ReflTransGen (MStep X.segs.val[ci.val]
+        (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
+        { f := X.f, pc := X.cert.cut.paths.val[pi.val], px := X.cert.paths.val[pi.val] })
+        ((ar, st, cur, .Branch step c1 tk, false), psT, qT) ((arE, stE, curE, .End stp' e2, false), psE, qE) := by
+      rcases Relation.ReflTransGen.cases_head run with h | ⟨⟨m1, p1, q1⟩, h1, r1⟩
+      · have : y.2.2.2.2 = false := congrArg (fun z => z.1.2.2.2.2) h
+        rw [BeamcProofs.RouteB.Checker.Walk.iter_running hi] at this; cases this
+      · cases h1 with
+        | iter hi1 =>
+          have hdet : m1 = (ar, st, cur, .Branch step c1 tk, false) :=
+            ControlFlow.cont.inj (Result.ok_injective (hi1.symm.trans hi))
+          subst hdet
+          exact r1
+        | event _ _ =>
+          have := BeamcProofs.RouteB.Checker.Walk.iter_running hi
+          cases this
+    exact (rtg_grow R gcG rest (.inr fun k hk => by cases hk)).trans preE
   have back : ∀ {x : Nat} {n}, x < ar.nodes.val.length → arF.nodes.val[x]? = some n →
       ar.nodes.val[x]? = some n := by
     intro x n hx hn

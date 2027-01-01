@@ -62,11 +62,10 @@ theorem tgtAt_factsL {X : CutCtx World} {pi ci : Std.Usize}
         (fun r => ∃ q ∈ (alloc.vec.Vec.deref X.abi.reg_roles).val, q.val = r) y.1 ∧
       BeamcProofs.RouteB.Cut.Word.LitsIn X.linked y.1 := by
   obtain ⟨hpc, hpx, arS0, psS0, wS0, fo, arE, psE, wE, hstart, hsrc, -, -, hE, hL⟩ := src_walk_of_acceptedL hA
-  obtain ⟨_, _, hseg, w1, ar3, st, stM, env, rd, lits, ar4, br, bf, trs, sp, ar4s, st2s, ps0, ar5, st3, ps, cur, tend, mem, ar6, st4, heap,
-    st5, heap0, st0, st6, room, al, hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hloop, -, hh1, -, -, -, e6, -⟩ := hstart
+  obtain ⟨_, _, hseg, w1, ar3, st, stM, env, rd, lits, ar4, br, bf, trs, sp, ar4s, st2s, ps0, ar5, st3, ps, cur, tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, al, hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, ⟨smf0, hsmf0, hloop⟩, -, hh1, -, -, -, e6, -⟩ := hstart
   subst e6
   obtain ⟨hpc', hs', r⟩ := ht
-  obtain ⟨n, stp, e, -, hw⟩ := path_loop1_walk hloop
+  obtain ⟨n, stp, e, qE, -, hw⟩ := path_loop1_walk hloop
   have c0 : CurRun X.segs.val[ci.val]
       (alloc.vec.Vec.deref (X.cert.cut.paths.val[pi.val]).g_arms)
       { step := 0#u32, choice := 0#u32 } tr := by
@@ -81,11 +80,10 @@ theorem tgtAt_factsL {X : CutCtx World} {pi ci : Std.Usize}
   have h5 := endFacts_down (g.trans (gt_src_walk _ hsrc)) hE
   have l5 := hL.of_prefix (prefix_down (g.trans (gt_src_walk _ hsrc)) hE)
   intro i hi
-  obtain ⟨y, psi, w1', hr, gy⟩ := walk_at hw (fun _ k hk => by cases hk) i (by omega)
-  exact ⟨y, psi, lits, ⟨hpc, hpx, hseg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al,
-    hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, w1'⟩,
+  obtain ⟨y, psi, qi, w1', hr, gy⟩ := walk_at hw (fun _ k hk => by cases hk) i (by omega)
+  exact ⟨y, psi, lits, ⟨hpc, hpx, hseg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, smf0, qi, hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hsmf0, w1'⟩,
     hr, facts_back' (a := (y.1, y.2.1)) (b := (ar5, st3)) gy h5.1, h5.2.2.2.1.of_prefix gy.1,
-    l5.of_prefix gy.1, h5.2.2.2.2.of_prefix gy.1⟩
+    l5.of_prefix gy.1, h5.2.2.2.2.1.of_prefix gy.1⟩
 
 /-- `tgtAt_factsL` without the leaves and the literals. -/
 theorem tgtAt_facts {X : CutCtx World} {pi ci : Std.Usize}
@@ -206,7 +204,7 @@ theorem onWalk_of {R : WRun P mabi} (fn : ∀ g, g < P.nfun → FnFacts P g) {g 
   obtain ⟨y, psT, lits, hT, hr, fa, vu⟩ := tgtAt_facts hA ht _ hlt
   rw [cst] at hinv trav
   exact ⟨g, pin, ci, y, hg, k0, eC, pi, ar0, w0, tr, m, psT, lits, trav, hA, ht, hlt, hT, hr, fa,
-    hinv pi ci ar0 w0 tr rfl hA ht hlt (fun j hj => (chp j).symm.trans (hch j hj)) y psT lits hT fa vu hr⟩
+    (hinv pi ci ar0 w0 tr rfl hA ht hlt (fun j hj => (chp j).symm.trans (hch j hj)) y psT lits hT fa vu hr).1⟩
 
 /-- **Where the whole program's `Inv` holds on a listed piece** the machine is at a walk position, or in a
 propagation code. At a walk position the stack relation holds too, of the same source state: `Stack`, or `StackL`

@@ -82,11 +82,43 @@ theorem recAt_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : St
     RecAt psT st q := by
   obtain ⟨hep, he2, -, -, -, hrec⟩ := barrier_epochs R gcG ht hy hs hpc hsg hi hte
   have hlits := hrec q (congrArg Prod.fst hq)
-  have hz : Relation.ReflTransGen (MStep X.segs.val[ci.val]
-      (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)) (y, psT)
-      ((ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps') :=
-    (Relation.ReflTransGen.single (.iter hi)).tail (.event hte)
-  obtain ⟨upy, -, ⟨stE, lat, mE, pE, eE⟩, -, ovf⟩ := srcStart_rec R gcG ht hy hs hpc hsg hz (.inl rfl)
+  have hpx : pi.val < X.cert.paths.val.length := by obtain ⟨_, hpx, _⟩ := ht; exact hpx
+  have hz : ∀ {qT qE arE stE curE stp e psE},
+      Relation.ReflTransGen (MStep X.segs.val[ci.val]
+        (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
+        { f := X.f, pc := X.cert.cut.paths.val[pi.val], px := X.cert.paths.val[pi.val] }) (y, psT, qT)
+        ((arE, stE, curE, .End stp e, false), psE, qE) →
+      ∃ qZ, Relation.ReflTransGen (MStep X.segs.val[ci.val]
+        (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
+        { f := X.f, pc := X.cert.cut.paths.val[pi.val], px := X.cert.paths.val[pi.val] }) (y, psT, qT)
+        ((ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps', qZ) ∧
+        Relation.ReflTransGen (MStep X.segs.val[ci.val]
+          (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
+          { f := X.f, pc := X.cert.cut.paths.val[pi.val], px := X.cert.paths.val[pi.val] })
+          ((ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps', qZ)
+          ((arE, stE, curE, .End stp e, false), psE, qE) := by
+    intro qT qE arE stE curE stp e psE hrun
+    rcases Relation.ReflTransGen.cases_head hrun with h | ⟨_, h1, hrest⟩
+    · exfalso; have := congrArg (fun x => x.1.2.2.2.2) h; rw [hy] at this; cases this
+    · cases h1 with
+      | iter hi' =>
+        have e1 := Result.ok_injective (hi'.symm.trans hi)
+        simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e1
+        obtain ⟨rfl, rfl, rfl, rfl, -⟩ := e1
+        rcases Relation.ReflTransGen.cases_head hrest with h' | ⟨_, h2, hrest2⟩
+        · exfalso; have := congrArg (fun x => x.1.2.2.2.1) h'; simp at this
+        · cases h2 with
+          | iter hi2 => exfalso; unfold BeamcProofs.RouteB.Checker.Walk.Iter certcheck_mach.next_event_loop.body at hi2; simp at hi2
+          | event hte' hsmf' =>
+            have e2 := Result.ok_injective (hte'.symm.trans hte)
+            simp only [Prod.mk.injEq, true_and] at e2
+            obtain ⟨rfl, rfl, rfl, rfl⟩ := e2
+            obtain ⟨rfl, -⟩ := hsmf'.nonbranch (fun _ _ _ h => by cases h)
+            exact ⟨_, (Relation.ReflTransGen.single (.iter hi')).tail (.event hte' hsmf'), hrest2⟩
+      | event _ _ => exfalso; simp at *
+  obtain ⟨upy, -, ⟨stE, lat, mE, pE, eE⟩, -, ovf⟩ :=
+    srcStart_rec (z := ((ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps'))
+      R gcG ht hy hs hpc hpx hsg hz (.inl rfl)
   simp only at lat ovf
   have hqe : q.epoch = psS0.epoch := congrArg (fun x => x.2.1) hq
   have hqm : q.moved = psS0.moved := congrArg (fun x => x.2.2.2.2.2.2.1) hq
@@ -108,8 +140,8 @@ theorem recAt_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : St
   have hstW : st.stack_lo = X.abi.stack_lo ∧ st.stack_hi = X.abi.stack_hi := by
     have hz : TgtAt X pi ci ar0 w0 (i + 1) (ar, st, cur, .Barrier step op imm args, false) psT lits := by
       unfold TgtAt at ht ⊢
-      obtain ⟨hpc', hpx', hsg', w1, ar3, st0, stM0, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, hsr, hal, hpr, htr, hsm, hbf, hsb, hasp, hw⟩ := ht
-      exact ⟨hpc', hpx', hsg', w1, ar3, st0, stM0, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, hsr, hal, hpr, htr, hsm, hbf, hsb, hasp, .iter hw hi⟩
+      obtain ⟨hpc', hpx', hsg', w1, ar3, st0, stM0, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, smf0, q0, hsr, hal, hpr, htr, hsm, hbf, hsb, hasp, hsmf0, hw⟩ := ht
+      exact ⟨hpc', hpx', hsg', w1, ar3, st0, stM0, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, smf0, q0, hsr, hal, hpr, htr, hsm, hbf, hsb, hasp, hsmf0, .iter hw hi⟩
     exact BeamcProofs.CertCheck.HomesStart.window_tgtAt R hz (.inr fun k hk => by cases hk)
   have hqW : q.stack_lo = X.abi.stack_lo ∧ q.stack_hi = X.abi.stack_hi := by
     have hps := srcStart_stack hs
@@ -171,8 +203,8 @@ theorem kept_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Us
     BeamcProofs.CertCheck.InArenaWalk.Kept X.abi.heap_reg ar st := by
   have hz : TgtAt X pi ci ar0 w0 (i + 1) (ar, st, cur, ev, false) psT lits := by
     unfold TgtAt at ht ⊢
-    obtain ⟨h1, h2, h3, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, a, b, c, d, e, f, g, h, hw⟩ := ht
-    exact ⟨h1, h2, h3, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, a, b, c, d, e, f, g, h, .iter hw hi⟩
+    obtain ⟨h1, h2, h3, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, smf0, q0, a, b, c, d, e, f, g, h, hsmf0, hw⟩ := ht
+    exact ⟨h1, h2, h3, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, smf0, q0, a, b, c, d, e, f, g, h, hsmf0, .iter hw hi⟩
   exact BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R gcG hz (.inr nb) fa
 
 /-- **What the machine owes at the heap register** (`HeapTop`), of a state of the walk it is at. -/
@@ -293,7 +325,7 @@ theorem bar_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
   refine ⟨?_, fun u hu => (al' alv ha u (dv ▸ hu)).1⟩
   refine BeamcProofs.RouteB.Cut.Wexpand.wexpandSoundThm X.f Es E' ρ' a ls _ st.epoch fF.1.2.2.1 pv' hep' vs
     (fun p hp => (one p (hls ▸ hp)).1) wf' ?_
-  exact BeamcProofs.RouteB.Cut.Wexpand.wexpandSideAt_of pv' fF.1.2.2.2.1 fF.1.2.2.1 es' fF.2.2.2.2 src hep'
+  exact BeamcProofs.RouteB.Cut.Wexpand.wexpandSideAt_of pv' fF.1.2.2.2.1 fF.1.2.2.1 es' fF.2.2.2.2.1 src hep'
     (fun p hp => (one p (hls ▸ hp)).2.2.2) _
 
 end BeamcProofs.CertCheck.CutWalk

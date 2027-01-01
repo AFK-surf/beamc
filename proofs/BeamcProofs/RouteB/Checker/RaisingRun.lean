@@ -430,8 +430,8 @@ theorem body_here {g : Nat} (F : FnFacts P g) {eC : Nat → BitVec 64} {pin : En
   have ht : PathTrace (P.X g) pi ci t := ⟨hxp, hsg, harm⟩
   have hit : i < t.length := by omega
   obtain ⟨y, psT, lits, hT, hr, fa, vu⟩ := WalkPos.tgtAt_facts hA ht i hit
-  exact ⟨pi, ci, ar0, w0, y, psT, hI pi ci ar0 w0 t (cst.symm.trans hc0) hA ht hit
-    (fun j hj => by rw [← chp]; exact hch j hj) y psT lits hT fa vu hr⟩
+  exact ⟨pi, ci, ar0, w0, y, psT, (hI pi ci ar0 w0 t (cst.symm.trans hc0) hA ht hit
+    (fun j hj => by rw [← chp]; exact hch j hj) y psT lits hT fa vu hr).1⟩
 
 /-- **The walk's position** where the invariant holds and a listed path goes on. -/
 theorem tgtPc_here {g : Nat} (F : FnFacts P g) {eC : Nat → BitVec 64} {pin : EntryPin}

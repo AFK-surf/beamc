@@ -54,8 +54,9 @@ theorem facts_at (hA : Accepted X pi ci ar0 w0) (ht : PathTrace X pi ci tr) (hi 
     (hT : TgtAt X pi ci ar0 w0 i y psT lits) (hr : y.2.2.2.2 = true) : Facts y.1 ∧ ValUniq y.1 := by
   obtain ⟨y1, q1, l1, t1, r1, fa, vu⟩ := tgtAt_facts hA ht i hi
   obtain ⟨hpc, hs, -⟩ := id ht
-  obtain ⟨x0, ps0, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hs hT t1
-  obtain ⟨rfl, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ w w' hr r1
+  have hpx : pi.val < X.cert.paths.val.length := by obtain ⟨_, hpx, _⟩ := hT; exact hpx
+  obtain ⟨x0, ps0, q0, qy, qy', h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hpx hs hT t1
+  obtain ⟨rfl, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ _ _ w w' hr r1
   exact ⟨fa, vu⟩
 
 /-- The register read leaves of the arena at every running state of an accepted path are role registers. -/
@@ -64,8 +65,9 @@ theorem leaves_at (hA : Accepted X pi ci ar0 w0) (ht : PathTrace X pi ci tr) (hi
       (fun r => ∃ q ∈ (alloc.vec.Vec.deref X.abi.reg_roles).val, q.val = r) y.1 := by
   obtain ⟨y1, q1, l1, t1, r1, -, -, l, -⟩ := tgtAt_factsL hA ht i hi
   obtain ⟨hpc, hs, -⟩ := id ht
-  obtain ⟨x0, ps0, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hs hT t1
-  obtain ⟨rfl, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ w w' hr r1
+  have hpx : pi.val < X.cert.paths.val.length := by obtain ⟨_, hpx, _⟩ := hT; exact hpx
+  obtain ⟨x0, ps0, q0, qy, qy', h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hpx hs hT t1
+  obtain ⟨rfl, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ _ _ w w' hr r1
   exact l
 
 /-- **At a `Branch` the walk reads the path's choice** of its trace. -/
@@ -75,7 +77,7 @@ theorem branch_choice (ht : PathTrace X pi ci tr) (hT : TgtAt X pi ci ar0 w0 i y
     n = y.2.2.1.step.val ∧ ∀ a cd t e, X.segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some a →
       a.kind = .Branch cd t e → ∃ v : U32,
         (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms).val[y.2.2.1.choice.val]? = some v ∧ v.val = ch := by
-  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, trm, sp, ar4s, st2s, ps0, al, -, -, -, -, -, -, -, -, w⟩ := hT
+  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, trm, sp, ar4s, st2s, ps0, al, smf0, q0, -, -, -, -, -, -, -, -, -, w⟩ := hT
   obtain ⟨_, _, r⟩ := ht
   have c0 : CurRun X.segs.val[ci.val] (alloc.vec.Vec.deref (X.cert.cut.paths.val[pi.val]).g_arms)
       { step := 0#u32, choice := 0#u32 } tr := by
@@ -132,8 +134,8 @@ theorem arm_of_onArm {cm : Usize → BeamcProofs.CertCheck.PendPin.PathCm}
   have hr' := hr
   obtain ⟨hcc, hA, ht, hl, hch⟩ := hr'
   obtain ⟨y, psT, lits, hT, hy, fa, vu⟩ := tgtAt_facts hA ht i (by omega)
-  have hb := hI pi ci ar0 w0 tr hcc hA ht (by omega)
-    (fun j hj => (hch j (by omega)).trans (push_same j hj)) y psT lits hT fa vu hy
+  have hb := (hI pi ci ar0 w0 tr hcc hA ht (by omega)
+    (fun j hj => (hch j (by omega)).trans (push_same j hj)) y psT lits hT fa vu hy).1
   have hpc : pi.val < (P.X g).cert.cut.paths.val.length := ht.1
   have hn : y.2.2.1.step.val ≠ opt_verify.seg.NONE.val := by
     have hpcT : TgtPc (P.X g) (P.W g) pin ci σt y := by
@@ -170,8 +172,8 @@ theorem step_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
   intro pi ci ar0 w0 tr hr hpc hs y psT lits hT hy
   obtain ⟨hcc, hA, ht, hl, hch⟩ := hr
   obtain ⟨fa, vu⟩ := facts_at hA ht (by omega) hT hy
-  have hb := hI pi ci ar0 w0 tr hcc hA ht (by omega)
-    (fun j hj => (hch j (by omega)).trans (push_same j hj)) y psT lits hT fa vu hy
+  have hb := (hI pi ci ar0 w0 tr hcc hA ht (by omega)
+    (fun j hj => (hch j (by omega)).trans (push_same j hj)) y psT lits hT fa vu hy).1
   subst hcc
   exact EmptyArm.armTaken_empty fn hB hC hE abs he CL no (fun h => sf ci h)
     ⟨hg, k0, eC, pi, ar0, w0, tr, i, psT, lits, σs, trav, hA, ht, by omega, hT, hy, fa, hb⟩ hs

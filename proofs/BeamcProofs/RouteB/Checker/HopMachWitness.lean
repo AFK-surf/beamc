@@ -481,7 +481,7 @@ theorem endFacts_of (S : Nat → Prop) {a : BeamcCore.Opt.ssa_sym.sym.Arena}
     (ht : typedB maxFn (BeamcProofs.SsaSym.Ext.absArena a) = true) (hv : valsB a.nodes.val [] = true)
     (hl : noLitB a.nodes.val = true) : EndFacts maxFn S a := by
   obtain ⟨fa, len⟩ := BeamcProofs.CertCheck.ArenaFactsOk.facts_of_ok h ho
-  exact ⟨fa, by omega, typedB_sound ht, (valsB_sound _ _ hv).2, fun i n hi => (noLitB_sound _ hl i n hi).elim⟩
+  exact ⟨fa, by omega, typedB_sound ht, (valsB_sound _ _ hv).2, fun i n hi => (noLitB_sound _ hl i n hi).elim, by omega⟩
 
 theorem typedMid : typedB maxFn (BeamcProofs.SsaSym.Ext.absArena arMid) = true := by certcheck_eval
 theorem typedEnd : typedB maxFn (BeamcProofs.SsaSym.Ext.absArena arEnd) = true := by certcheck_eval

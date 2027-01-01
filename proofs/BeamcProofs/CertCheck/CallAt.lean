@@ -64,7 +64,7 @@ theorem inv_call (R0 : Reads) (gcG : GcGrows) (bgc : BarrierGcGrowsP) {X : CutCt
     fun pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hy fa vu hi hte fa2 =>
       (evt pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht
         (hI pi ci ar0 w0 tr hr.1 hr.2.1 hr.2.2.1 (by have := hr.2.2.2.1; omega)
-          (fun j hj => (hr.2.2.2.2 j (by omega)).trans (by unfold push; rw [if_neg (by omega)])) y psT lits ht fa vu hy)
+          (fun j hj => (hr.2.2.2.2 j (by omega)).trans (by unfold push; rw [if_neg (by omega)])) y psT lits ht fa vu hy).1
         hi hte fa2).1
   refine ⟨σ1, tr1, σ', run, er1, pk, hQ, la, ln, ?_⟩
   refine inv_step (inv_congr hI fun j hj => by unfold push; rw [if_neg (by omega)]) gcG
@@ -72,10 +72,19 @@ theorem inv_call (R0 : Reads) (gcG : GcGrows) (bgc : BarrierGcGrowsP) {X : CutCt
     (fun pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi _ hy' =>
       absurd hy' (no pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi))
     (fun pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi hy' =>
-      absurd hy' (no pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi)) opens ?_
+      absurd hy' (no pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi)) opens ?_ ?_
   · intro pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hb hi hte fa sm
     have e := (evt pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hb hi hte fa).2
     exact invBody_event gcG bgc hr.2.1 ht hpc hs hb hi hte fa e.nobad e.nofail lk lf
-      BeamcProofs.CertCheck.BootShape.termLane sm e.br e.op e.mv e.gc e.bar
+      BeamcProofs.CertCheck.BootShape.termLane sm e.smfEs e.br e.op e.mv e.gc e.bar
+  · intro pi ci ar0 w0 tr hr hpc _ hs y psT lits ar st cur ev ps' ar2 st2 st3 cur2 q q' Zn vn npin ht hi hte _ hsmf _ _ _ _ hnf _ hsmfDen _
+    have hnb : ∀ a b c, ev ≠ .Branch a b c := by
+      intro a b c heq; subst heq
+      obtain ⟨-, _, _, _, _, hbar⟩ := barrier_of_move hP hp hext hsrc hr hs ht hi
+        (fun _ => nobad_of_event hr.2.2.1 ht hpc hs hi hte)
+      cases hbar
+    obtain ⟨hq1, hst3⟩ := hsmf.nonbranch hnb
+    rw [hq1, hst3]
+    exact ⟨hnf, fun _ h => h, fun _ _ _ _ _ _ _ _ hr => hr, hsmfDen⟩
 
 end BeamcProofs.CertCheck.CallMove

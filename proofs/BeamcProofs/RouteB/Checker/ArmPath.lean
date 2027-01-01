@@ -119,7 +119,7 @@ theorem arm_path (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.s
   · refine CutArmSel.onArm_select (fn g hg).paths good sf (fun ci hs => T.inv ci hs) no hp hx pre ?_
     intro pi ci ar0 w0 tr ⟨hci, hA, hT, hlt, hcs⟩ hs y psT lits ht hr stp cd th el hstp hk cl cond l hC' hj
     obtain ⟨fa, vu⟩ := facts_at hA hT hlt ht hr
-    obtain ⟨_, _, _, -, -, -, -, -, -, hpc⟩ := hI pi ci ar0 w0 tr hci hA hT hlt hcs y psT lits ht fa vu hr
+    obtain ⟨_, _, _, -, -, -, -, -, -, hpc⟩ := (hI pi ci ar0 w0 tr hci hA hT hlt hcs y psT lits ht fa vu hr).1
     exact cond_defined hRB h0 hz thunk (fn g hg) T CL hop he (run he) hpc hs hstp hk hC' hj
   · have hlt : k.2 < R.E k.1 := by
       rcases hop with ⟨h, -⟩ | ⟨h, -⟩
@@ -133,7 +133,7 @@ theorem arm_path (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.s
       unfold push
       rw [if_neg (by omega)]
     obtain ⟨fa, vu⟩ := facts_at hA hT hi ht hr
-    have hb := hI pi ci ar0 w0 tr hci hA hT hi hcs' y psT lits ht fa vu hr
+    have hb := (hI pi ci ar0 w0 tr hci hA hT hi hcs' y psT lits ht fa vu hr).1
     subst hci
     exact EmptyArm.armTaken_empty fn hRB hC hE abs hlt CL no (sf ci)
       ⟨hg, k0, eC, pi, ar0, w0, tr, i, psT, lits, σs, trav, hA, hT, hi, ht, hr, fa, hb⟩ hs

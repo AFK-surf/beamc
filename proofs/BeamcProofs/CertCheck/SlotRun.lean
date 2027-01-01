@@ -59,35 +59,46 @@ theorem cmpProphecyAt_upto {R : Nat → Reads} {st : Nat → certcheck_mach.MSta
 theorem tgtRun_of_tgtAt {X : CutCtx World} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} {i : Nat} {ys : Nat → WState}
     {pss : Nat → certcheck_mach.path_check.P} {lits : Nat → certcheck_word.Lits}
-    (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length)
+    (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length) (hs : ci.val < X.segs.val.length)
     (ht : ∀ j ≤ i, TgtAt X pi ci ar0 w0 j (ys j) (pss j) (lits j))
     (hy : ∀ j ≤ i, (ys j).2.2.2.2 = true) :
-    ∃ x0 ps0, TgtRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
-      x0 ps0 i ys pss := by
+    ∃ x0 ps0 q0 qs, TgtRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
+      { f := X.f, pc := X.cert.cut.paths.val[pi.val], px := X.cert.paths.val[pi.val] }
+      x0 ps0 q0 i ys pss qs := by
   have h0 := ht 0 (Nat.zero_le _)
   unfold TgtAt at h0
-  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, -⟩ := h0
+  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, smf0, q0, hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hsmf0, -⟩ := h0
+  have hrun : ∀ j ≤ i, ∃ qj, WalkRun X.segs.val[ci.val]
+      (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
+      { f := X.f, pc := X.cert.cut.paths.val[pi.val], px := X.cert.paths.val[pi.val] }
+      (ar4s, st2s, { step := 0#u32, choice := 0#u32 },
+        certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)
+      ps0 (smf0, w1) j (ys j) (pss j) qj := by
+    intro j hj
+    have hj' := ht j hj
+    unfold TgtAt at hj'
+    obtain ⟨_, _, _, w1', ar3', st', stM', env', rd', ar4', br', bf', tr', sp', ar4s', st2s', ps0', al', smf0', q0', hsr', hal', hpr', htr', hsm', hbf', hsp', hasp', hsmf0', hw⟩ := hj'
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, hl⟩ := startRun_det hsr hsr'
+    obtain rfl := AliveRun.det hal hal'
+    rw [hpr] at hpr'
+    simp only [Result.ok.injEq, Prod.mk.injEq, Option.some.injEq] at hpr'
+    obtain ⟨rfl, rfl⟩ := hpr'
+    rw [htr] at htr'; obtain rfl := Result.ok_injective htr'
+    rw [hsm] at hsm'; obtain rfl := Result.ok_injective hsm'
+    rw [hbf] at hbf'; obtain rfl := Result.ok_injective hbf'
+    rw [hsp] at hsp'; obtain rfl := Result.ok_injective hsp'
+    rw [hl] at hasp'
+    rw [hasp] at hasp'
+    have easp := Result.ok_injective hasp'
+    simp only [Prod.mk.injEq] at easp
+    obtain ⟨rfl, rfl, rfl⟩ := easp
+    rw [hsmf0] at hsmf0'; obtain rfl := Result.ok_injective hsmf0'
+    exact ⟨q0', hw⟩
+  classical
   refine ⟨(ar4s, st2s, { step := 0#u32, choice := 0#u32 },
-    certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps0,
-    ⟨rfl, fun j hj => ?_, hy⟩⟩
-  have hj' := ht j hj
-  unfold TgtAt at hj'
-  obtain ⟨_, _, _, w1', ar3', st', stM', env', rd', ar4', br', bf', tr', sp', ar4s', st2s', ps0', al', hsr', hal', hpr', htr', hsm', hbf', hsp', hasp', hw⟩ := hj'
-  obtain ⟨rfl, rfl, rfl, rfl, rfl, hl⟩ := startRun_det hsr hsr'
-  obtain rfl := AliveRun.det hal hal'
-  rw [hpr] at hpr'
-  simp only [Result.ok.injEq, Prod.mk.injEq, Option.some.injEq] at hpr'
-  obtain ⟨rfl, rfl⟩ := hpr'
-  rw [htr] at htr'; obtain rfl := Result.ok_injective htr'
-  rw [hsm] at hsm'; obtain rfl := Result.ok_injective hsm'
-  rw [hbf] at hbf'; obtain rfl := Result.ok_injective hbf'
-  rw [hsp] at hsp'; obtain rfl := Result.ok_injective hsp'
-  rw [hl] at hasp'
-  rw [hasp] at hasp'
-  have easp := Result.ok_injective hasp'
-  simp only [Prod.mk.injEq] at easp
-  obtain ⟨rfl, rfl, rfl⟩ := easp
-  exact hw
+    certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps0, (smf0, w1),
+    fun j => if hj : j ≤ i then (hrun j hj).choose else (smf0, w1),
+    ⟨rfl, fun j hj => by rw [dif_pos hj]; exact (hrun j hj).choose_spec, hy⟩⟩
 
 /-- **`SLOT-MONO`** at the walk states `TgtAt` gives. -/
 theorem slotMono_tgtAt (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
@@ -97,8 +108,8 @@ theorem slotMono_tgtAt (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
     (hy : ∀ j ≤ i, (ys j).2.2.2.2 = true) : SlotMono (fun j => (ys j).2.1) i := by
   have h0 := ht 0 (Nat.zero_le _)
   unfold TgtAt at h0
-  obtain ⟨hpc, -, hs, -⟩ := h0
-  obtain ⟨x0, ps0, r⟩ := tgtRun_of_tgtAt hpc hs ht hy
+  obtain ⟨hpc, hpx, hs, -⟩ := h0
+  obtain ⟨x0, ps0, q0, qs, r⟩ := tgtRun_of_tgtAt hpc hpx hs ht hy
   exact slotMono_run R r
 
 /-! ## Same slot, same memory -/
@@ -111,8 +122,8 @@ theorem next_mem (R : Reads) {X : CutCtx World} {entryCsr : Nat → BitVec 64} {
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls} {σs : State World}
     {σt σt' : BeamcProofs.Sim.MachEv.State World} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} (hs : ci.val < X.segs.val.length)
-    {choices : Slice Std.U32} {y z : WState} {psT ps1 : certcheck_mach.path_check.P}
-    (hn : Next X.segs.val[ci.val] choices y psT z ps1)
+    {choices : Slice Std.U32} {cfg : SmfCtx} {y z : WState} {psT ps1 : certcheck_mach.path_check.P} {q q1 : SmfState}
+    (hn : Next X.segs.val[ci.val] choices cfg y psT q z ps1 q1)
     (inv : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT)
     (hop : Iter X.segs.val[ci.val] choices y z → z.2.2.2.2 = true →
       ∀ Zn, Hop X W ci σt σt' Zn psT.lits psT (cm pi ar0 w0) (ma pi ar0 w0) X.segs.val[ci.val] choices y z)
@@ -125,12 +136,18 @@ theorem next_mem (R : Reads) {X : CutCtx World} {entryCsr : Nat → BitVec 64} {
   | silent hi hr =>
     exact hop_mem (hop hi hr Zn) hr
       (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) (fun _ h => h.1) htp hco hzi
-      ((Next.silent (ps := psT) hi hr).slot R) same
-  | @event ar st cur ev _ ar2 st2 _ cur2 hi ht =>
+      ((Next.silent (cfg := cfg) (q := q) (ps := psT) hi hr).slot R) same
+  | @event ar st cur ev _ _ ar2 st2 st3 _ cur2 _ hi ht hsmf =>
     have nobad := event_nobad hi ht
     obtain ⟨s1, stop⟩ := iter_slot_of R hi fun _ => nobad
     obtain ⟨stp, hstp, nofl, gcep⟩ := stop rfl
-    have epz : st2.epoch.val = y.2.1.epoch.val := congrArg Prod.fst same
+    have hep3 : st3.epoch = st2.epoch := by
+      have hf := hsmf.frame
+      unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hf
+      rw [hf]
+    have epz : st2.epoch.val = y.2.1.epoch.val := by
+      rw [← hep3]
+      exact congrArg Prod.fst same
     have le1 : y.2.1.epoch.val ≤ st.epoch.val := by
       rcases s1 with ⟨e, -⟩ | l
       · exact Nat.le_of_eq e.symm
@@ -162,9 +179,9 @@ theorem slotMemSame_run (R : Reads) {X : CutCtx World} {entryCsr : Nat → BitVe
     {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} (hs : ci.val < X.segs.val.length)
-    {choices : Slice Std.U32} {x0 : WState} {ps0 : certcheck_mach.path_check.P} {i : Nat}
-    {ys : Nat → WState} {pss : Nat → certcheck_mach.path_check.P}
-    (r : TgtRun X.segs.val[ci.val] choices x0 ps0 i ys pss)
+    {choices : Slice Std.U32} {cfg : SmfCtx} {x0 : WState} {ps0 : certcheck_mach.path_check.P} {q0 : SmfState} {i : Nat}
+    {ys : Nat → WState} {pss : Nat → certcheck_mach.path_check.P} {qs : Nat → SmfState}
+    (r : TgtRun X.segs.val[ci.val] choices cfg x0 ps0 q0 i ys pss qs)
     {σs : Nat → State World} {σ : Nat → BeamcProofs.Sim.MachEv.State World}
     (inv : ∀ j < i, InvBody X entryCsr pin c cm ma pw W (σs j) (σ j) pi ci ar0 w0 (ys j) (pss j))
     (hop : ∀ j < i, Iter X.segs.val[ci.val] choices (ys j) (ys (j + 1)) → (ys (j + 1)).2.2.2.2 = true →

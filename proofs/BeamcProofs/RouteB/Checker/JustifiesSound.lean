@@ -1005,7 +1005,7 @@ theorem swRangeOk_ok {S : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction}
   intro ar ps px d vsym cases a work ar' work' h nov bound
   have fr : BeamcProofs.RouteB.Checker.JustifiesFrame.FrW ar ar' :=
     gtw_switch_small_range_taken h
-  have g : WordGrow ar ar' := ⟨fr.1.1, fr.2⟩
+  have g : WordGrow ar ar' := ⟨fr.1.1, fr.2.1⟩
   have nov0 : ar.overflow = false := by
     cases ha : ar.overflow
     · rfl
@@ -1146,7 +1146,7 @@ theorem bool_val_justified_ok {S : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunct
   intro ar ps d node holds w ar' w' h nov bound
   have fr : BeamcProofs.RouteB.Checker.JustifiesFrame.FrW ar ar' :=
     BeamcProofs.RouteB.Checker.JustifiesFrame.gtw_bool_val_justified _ h
-  have g : WordGrow ar ar' := ⟨fr.1.1, fr.2⟩
+  have g : WordGrow ar ar' := ⟨fr.1.1, fr.2.1⟩
   refine ⟨g.absPre, absWF_wordGrow g, ?_, ?_⟩
   · by_contra ho
     have hov : ar.overflow = true := by simpa using ho

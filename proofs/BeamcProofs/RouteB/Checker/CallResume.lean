@@ -221,12 +221,26 @@ theorem facts_next {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 :
     (by have := hr.2.2.2.1; omega)
   obtain ⟨y', ps1, lits1, ht', hr', fa', -⟩ := BeamcProofs.RouteB.Checker.WalkPos.tgtAt_facts hr.2.1 hr.2.2.1 (i + 1)
     hr.2.2.2.1
-  obtain ⟨x0, ps0, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hsg ht ht'
-  obtain ⟨rfl, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 (i + 1) _ _ _ _ ((w.iter hi).event hte) w' rfl hr'
-  obtain ⟨x1, ps1, h1, z, z'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hsg ht ht0
-  obtain ⟨rfl, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h1 i _ _ _ _ z z'
-    (BeamcProofs.RouteB.Checker.Walk.iter_running hi) hr0
-  exact ⟨fa0, vu0, fa'⟩
+  have hpx : pi.val < X.cert.paths.val.length := by obtain ⟨_, hpx, _⟩ := ht; exact hpx
+  obtain ⟨x0, ps0, q0, qy, qy', h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hpx hsg ht ht'
+  rcases WalkRun.succ_inv h0 w' with ⟨z, hz, hit⟩ |
+      ⟨z, ar0', st0', cur0', ev0', p0', qu0', hz, hit, ar20, st20, st30, cur20, hte0, _, rfl⟩
+  · obtain ⟨rfl, -, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ _ _ w hz
+      (BeamcProofs.RouteB.Checker.Walk.iter_running hi) (BeamcProofs.RouteB.Checker.Walk.iter_running hit)
+    have e0 := BeamcProofs.CertCheck.RetWord.iter_det hi hit
+    rw [e0] at hr'; cases hr'
+  · obtain ⟨rfl, rfl, rfl⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ _ _ w hz
+      (BeamcProofs.RouteB.Checker.Walk.iter_running hi) (BeamcProofs.RouteB.Checker.Walk.iter_running hit)
+    have e0 := BeamcProofs.CertCheck.RetWord.iter_det hit hi
+    simp only [Prod.mk.injEq, and_true] at e0
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := e0
+    rw [hte] at hte0
+    simp only [Result.ok.injEq, Prod.mk.injEq, true_and] at hte0
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := hte0
+    obtain ⟨x1, ps1, q1, qz, qz', h1, z, z'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hpx hsg ht ht0
+    obtain ⟨rfl, -, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h1 i _ _ _ _ _ _ z z'
+      (BeamcProofs.RouteB.Checker.Walk.iter_running hi) hr0
+    exact ⟨fa0, vu0, fa'⟩
 
 /-- **The target's half of `CallRuns`**, at every accepted run of the call's step, the machine back at `σt'`. -/
 def TgtRuns (X : CutCtx World) (entryCsr entryCsr' : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
@@ -807,8 +821,8 @@ theorem resume_ok (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {row : MachEv.Abi
     intro pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur step op imm args ps' ar2 st2 cur2 ht hi hte bar hbar
     obtain ⟨fa, vu, fa2⟩ := facts_next hr hpc hs ht hi hte
     have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
-    have ib := hI pi ci ar0 w0 tr hr.1 hr.2.1 hr.2.2.1 (by have := hr.2.2.2.1; omega)
-      (fun j hj => (hr.2.2.2.2 j (by omega)).trans (by unfold push; rw [if_neg (by omega)])) y psT lits ht fa vu hy
+    have ib := (hI pi ci ar0 w0 tr hr.1 hr.2.1 hr.2.2.1 (by have := hr.2.2.2.1; omega)
+      (fun j hj => (hr.2.2.2.2 j (by omega)).trans (by unfold push; rw [if_neg (by omega)])) y psT lits ht fa vu hy).1
     have I := T.inv ci hs
     -- the run is at the producer's call
     have hc : (P.W g).C ci y.2.2.1.step.val = some cl := by

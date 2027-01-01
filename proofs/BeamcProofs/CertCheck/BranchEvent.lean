@@ -461,9 +461,30 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
         (pw pi ar0 w0) pi ci ar0 w0 σs σt y psT cc taken st2)
     (hop : BranchHop X W pin ci σt σt' y
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true))
-    (sm : SlotMem (cm pi ar0 w0) st2 σt') :
-    InvBody X entryCsr pin c cm ma pw W σs σt' pi ci ar0 w0
-      (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps' := by
+    (sm : SlotMem (cm pi ar0 w0) st2 σt')
+    (smf : ∀ (arS : BeamcCore.Opt.ssa_sym.sym.Arena) (psS : certcheck_mach.path_check.P)
+      (Es : BeamcProofs.SsaSym.Env) (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)),
+      BeamcProofs.SsaSym.EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es →
+      ValLinkV arS arS vn Es → DeadIsMapGet arS psS psT vn Es →
+      BeamcProofs.RouteB.Cut.Word.EpsOk X.linked X.f Es arS psS y.2.1.epoch.val →
+      ∀ (arS0 : BeamcCore.Opt.ssa_sym.sym.Arena) (psS0 : certcheck_mach.path_check.P) (wS0 : Std.U64),
+        SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
+        ((∃ b k, SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS) ∨
+          (BeamcProofs.RouteB.Cut.Word.ArOK X.linked arS ∧ arS0.nodes.val <+: arS.nodes.val ∧
+            BeamcProofs.SsaSym.Ext.Log psS = BeamcProofs.SsaSym.Ext.Log psS0)) →
+      (∀ w ∈ st2.terms.val, w.val < ar2.nodes.val.length) →
+      (∃ Zn' npin',
+        BeamcProofs.CertCheck.Walk.CohAtP
+          (CutEnvV X entryCsr pin (ma pi ar0 w0) Zn' npin'
+            (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps')
+          Zn' (Reads.ofState (seen X W ci σt'
+            (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m)
+          (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (cm pi ar0 w0) (ma pi ar0 w0)
+          vn npin' ps'.lits (ar2, st2) ∧
+        BeamcProofs.CertCheck.Walk.AliveIn ar2 ps' st2.epoch) →
+      SmfForEs X pi ci ar0 w0 psT Es → SmfForEs X pi ci ar0 w0 ps' Es) :
+    InvBodySrc X entryCsr pin c cm ma pw W σs σt' pi ci ar0 w0
+      (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps' psT := by
   obtain ⟨Zn, vn, npin, hco, hzi, ⟨hpx, vnl, -, nf, mvi, hcp⟩, hpp, ⟨hfr, hal⟩, hsrc, -⟩ := hb
   have here := hop.here
   rw [here] at hco
@@ -544,29 +565,20 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     intro alv ha x hx
     exact hal.mono pre alv ((BeamcProofs.RouteB.Cut.Word.alive_at_congr rfl _).trans ha) x hx
   -- the new terms are pinned to their words in this valuation
-  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, h⟩ := co
+  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, cmpi, ecm, ema, evn, pn, h⟩ := co
   have more := termPins_le (st := sy) (st' := st) pn
   have pins : BeamcProofs.CertCheck.Walk.Pinned (termPins npin sy st ρ) ar.nodes.val.length ρ :=
     termPins_pinned pn rb.2.1
-  refine ⟨Zn, vn, termPins npin sy st ρ, ?_, hop.zones Zn hzi, ⟨hpx.trans hop.ctxAddr.symm, vnl, sm, nf2,
-    (mvi.pins more).keep pre
-      (by rw [est]; exact congrArg (·.val) (BeamcProofs.CertCheck.TagsWalk.step_facts ss.1).2.1) hep (fun _ => rfl)
-      hop.view,
-    ⟨fun alv ha z hz => by
-      obtain ⟨b, hb⟩ := hcp.1 alv (by rw [← hep]; exact (BeamcProofs.RouteB.Cut.Word.alive_at_congr rfl _).trans ha) z hz
-      exact ⟨b, more _ _ hb⟩,
-     fun hpos hne => by
-      obtain ⟨b, hb⟩ := hcp.2
-        (by rw [est] at hpos; rwa [← (BeamcProofs.CertCheck.YoungBelowHeap0.sameAlloc_of_step ss.1).2.1])
-        (by rw [est] at hne; rwa [← (BeamcProofs.CertCheck.YoungBelowHeap0.sameAlloc_of_step ss.1).1])
-      exact ⟨b, more _ _ (by rw [est]; rwa [(BeamcProofs.CertCheck.YoungBelowHeap0.sameAlloc_of_step ss.1).1])⟩⟩⟩, hpp.keep pre fun x hx nF => by
-        rcases hpp x hx with ⟨j, hj⟩ | ⟨k, w, -, -, hw⟩
-        · exact absurd hj (nF j)
-        · exact (more _ _ hw).trans hw.symm,
-    ⟨pf, al'⟩, ?_, hop.tgt⟩
-  · rw [hop.reads]
+  have hco' : BeamcProofs.CertCheck.Walk.CohAtP
+      (CutEnvV X entryCsr pin (ma pi ar0 w0) Zn (termPins npin sy st ρ)
+        (ar, st, cur, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) { psT with lits := l, lit_at := v })
+      Zn (Reads.ofState (seen X W ci σt'
+        (ar, st, cur, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m)
+      (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (cm pi ar0 w0) (ma pi ar0 w0)
+      vn (termPins npin sy st ρ) l (ar, st) := by
+    rw [hop.reads]
     refine BeamcProofs.CertCheck.Walk.CohAtP.viewMono hop.view
-      ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pins, h.1, ?_⟩
+      ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, cmpi, ecm, ema, evn, pins, h.1, ?_⟩
     simp only
     rw [hep]
     obtain ⟨m, hm, hw⟩ := mem1 E h
@@ -587,13 +599,71 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     obtain ⟨⟨alv, ha, x, hx, rfl⟩, hvn, hnp⟩ := hu
     exact BeamcProofs.CertCheck.Walk.AliveVal.back hal pre
       ⟨⟨alv, (BeamcProofs.RouteB.Cut.Word.alive_at_congr rfl _).trans ha, x, hx, rfl⟩, hvn, hnp⟩
+  refine ⟨Zn, vn, termPins npin sy st ρ, hco', hop.zones Zn hzi, ⟨hpx.trans hop.ctxAddr.symm, vnl, sm, nf2,
+    (mvi.pins more).keep pre
+      (by rw [est]; exact congrArg (·.val) (BeamcProofs.CertCheck.TagsWalk.step_facts ss.1).2.1) hep (fun _ => rfl)
+      hop.view,
+    ⟨fun alv ha z hz => by
+      obtain ⟨b, hb⟩ := hcp.1 alv (by rw [← hep]; exact (BeamcProofs.RouteB.Cut.Word.alive_at_congr rfl _).trans ha) z hz
+      exact ⟨b, more _ _ hb⟩,
+     fun hpos hne => by
+      obtain ⟨b, hb⟩ := hcp.2
+        (by rw [est] at hpos; rwa [← (BeamcProofs.CertCheck.YoungBelowHeap0.sameAlloc_of_step ss.1).2.1])
+        (by rw [est] at hne; rwa [← (BeamcProofs.CertCheck.YoungBelowHeap0.sameAlloc_of_step ss.1).1])
+      exact ⟨b, more _ _ (by rw [est]; rwa [(BeamcProofs.CertCheck.YoungBelowHeap0.sameAlloc_of_step ss.1).1])⟩⟩⟩, hpp.keep pre fun x hx nF => by
+        rcases hpp x hx with ⟨j, hj⟩ | ⟨k, w, -, -, hw⟩
+        · exact absurd hj (nF j)
+        · exact (more _ _ hw).trans hw.symm,
+    ⟨pf, al'⟩, ?_, ?_, hop.tgt⟩
   · simp only
     rw [hep]
-    refine .inl <| srcPart_event hsrc (fun _ _ _ _ _ r v _ _ ⟨e, alv, he, ha, hr⟩ =>
+    refine srcPart_event hsrc (fun _ _ _ _ _ r v _ _ ⟨e, alv, he, ha, hr⟩ =>
       ⟨⟨e, alv, he, (BeamcProofs.RouteB.Cut.Word.alive_at_congr rfl _).trans ha, hr⟩, fun h => ?_⟩)
       rfl rfl (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h => h)
       (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h => h)
+      (fun arS psS Es hety hlit hnames hvl hdead heps arS0 psS0 wS0 hs hsrcS hsmf =>
+        smf arS psS Es vn hety hlit hnames hvl hdead heps arS0 psS0 wS0 hs hsrcS rb.2.1 ⟨Zn, termPins npin sy st ρ, hco', al'⟩ hsmf)
     obtain ⟨w, hw, hrep⟩ := h
     exact ⟨w, more _ _ hw, BeamcProofs.CertCheck.FinishBarrierWalk.laneRepr_mono hop.view hrep⟩
+  · simp only
+    rw [hep]
+    refine srcPart_event hsrc (fun _ _ _ _ _ r v _ _ ha => ⟨ha, fun h => ?_⟩)
+      rfl rfl (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h => h)
+      (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h => h)
+      (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ h => h)
+    obtain ⟨w, hw, hrep⟩ := h
+    exact ⟨w, more _ _ hw, BeamcProofs.CertCheck.FinishBarrierWalk.laneRepr_mono hop.view hrep⟩
+
+/-- **`Ok` at a branch**: every recorded literal precedes the next barrier (whose epoch is at most
+the current one `ep`), or if no barrier remains, has epoch at most `ep`. -/
+theorem ok_of_branch {S : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction}
+    {V : BeamcProofs.SsaSym.Env} {a : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {q : certcheck_mach.path_check.P} {ep : Std.U32}
+    (hle : ∀ bar, q.bars.val[q.next_bar.val]? = some bar → bar.epoch.val ≤ ep.val)
+    (h : BeamcProofs.RouteB.Cut.Word.OkBelow S f V a q ep.val)
+    (cur : BeamcProofs.RouteB.Cut.Word.EpochOk S f V a q ep)
+    (hno_bar : q.bars.val.length ≤ q.next_bar.val →
+      ∀ step0 lit0 pol0 ep0,
+        certcheck_mach.path_check.lit_ep_of q step0 = ok (some (lit0, pol0, ep0)) →
+        ep0.val ≤ ep.val) :
+    BeamcProofs.RouteB.Cut.Word.Ok S f V a q := by
+  refine ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, fun step0 lit0 pol0 ep0 e bn => ?_⟩
+  have le : ep0.val ≤ ep.val := by
+    unfold certcheck_mach.path_check.before_next_bar at bn
+    dsimp only at bn
+    split at bn
+    · rename_i hge
+      exact hno_bar hge step0 lit0 pol0 ep0 e
+    · rename_i hlt
+      rw [BeamcProofs.Ssa.bind_eq_ok] at bn; obtain ⟨b, hbi, bn⟩ := bn
+      obtain ⟨hblt, hb_eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hbi
+      have hbl := hle b (by rw [List.getElem?_eq_getElem hblt, hb_eq])
+      have hbep : ep0.val ≤ b.epoch.val := by
+        simpa using Result.ok_injective bn
+      omega
+  rcases Nat.lt_or_eq_of_le le with lt | eq
+  · exact h.2.2.2.2 step0 lit0 pol0 ep0 e lt
+  · obtain rfl : ep0 = ep := UScalar.eq_of_val_eq eq
+    exact cur
 
 end BeamcProofs.CertCheck.CutWalk

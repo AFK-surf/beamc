@@ -86,18 +86,17 @@ theorem walk_step (hr : RunAt X c π' i pi ci ar0 w0 tr) :
             ok ((opt_verify.VALID, none), ar2, st2, ps', cur2) ∧ Facts ar2) := by
   obtain ⟨-, hA, ht, hlt, -⟩ := hr
   obtain ⟨y', psT', lits, ht', hrun', fa', -⟩ := tgtAt_facts hA ht (i + 1) hlt
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al,
-    hsr, hal, hpr, htrs, hsm, hbf, hsp, hasp, hw⟩ := ht'
-  rcases WalkRun.succ_inv rfl hw with ⟨y, hwy, hi⟩ | ⟨y, ar, st1, cur, ev, ps, hwy, hi, ar2, st2, cur2, hte, rfl⟩
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, smf0, q0, hsr, hal, hpr, htrs, hsm, hbf, hsp, hasp, hsmf0, hw⟩ := ht'
+  rcases WalkRun.succ_inv rfl hw with ⟨y, hwy, hi⟩ | ⟨y, ar, st1, cur, ev, ps, qu, hwy, hi, ar2, st2, st3, cur2, hte, hsmf, rfl⟩
   · have hT : TgtAt X pi ci ar0 w0 i y psT' lits :=
-      ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al,
-        hsr, hal, hpr, htrs, hsm, hbf, hsp, hasp, hwy⟩
+      ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, smf0, q0,
+        hsr, hal, hpr, htrs, hsm, hbf, hsp, hasp, hsmf0, hwy⟩
     have hy := iter_running hi
     obtain ⟨fa, vu⟩ := facts_at hA ht (by omega) hT hy
     exact ⟨hpc, hsg, y, psT', lits, hT, hy, fa, vu, .inl ⟨y', hi, hrun', fa'⟩⟩
   · have hT : TgtAt X pi ci ar0 w0 i y ps lits :=
-      ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al,
-        hsr, hal, hpr, htrs, hsm, hbf, hsp, hasp, hwy⟩
+      ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, smf0, qu,
+        hsr, hal, hpr, htrs, hsm, hbf, hsp, hasp, hsmf0, hwy⟩
     have hy := iter_running hi
     obtain ⟨fa, vu⟩ := facts_at hA ht (by omega) hT hy
     exact ⟨hpc, hsg, y, ps, lits, hT, hy, fa, vu, .inr ⟨ar, st1, cur, ev, psT', ar2, st2, cur2, hi, hte, fa'⟩⟩
@@ -301,8 +300,8 @@ theorem kept_next {σa : State World} (run : k.2 = R.E k.1 → BranchRun P R.T.s
   obtain ⟨hpc, hs, y, psT, lits, hT, hy, fa, vu, w⟩ := walk_step hr
   have I := T.inv ci hs
   obtain ⟨eA, eP, -, -, -, eF⟩ := Sh g hg
-  have hb := hI pi ci ar0 w0 tr hr.1 hr.2.1 hr.2.2.1 (by have := hr.2.2.2.1; omega)
-    (fun j hj => (hr.2.2.2.2 j (by omega)).trans (push_same j hj)) y psT lits hT fa vu hy
+  have hb := (hI pi ci ar0 w0 tr hr.1 hr.2.1 hr.2.2.1 (by have := hr.2.2.2.1; omega)
+    (fun j hj => (hr.2.2.2.2 j (by omega)).trans (push_same j hj)) y psT lits hT fa vu hy).1
   have tpc : TgtPc (P.X g) (P.W g) pin ci (R.T.st k.1) y := by
     obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ := id hb
     exact h

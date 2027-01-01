@@ -276,7 +276,7 @@ theorem homesInv_tgtAt (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : Cut
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID) :
     ∃ arH, HomesInv arH (y.1, y.2.1) := by
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, hsr, -, hpr, htr, hsm, hbf, hsp, hasp, hw⟩ := ht
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, smf0, q0, hsr, -, hpr, htr, hsm, hbf, hsp, hasp, -, hw⟩ := ht
   subst hci
   obtain ⟨homes, ar1, hch, hh⟩ := startRun_homes hsr
   have g13 := sg ar0 w0 w1 ar3 st env rd lits hsr homes ar1 hch
@@ -327,8 +327,7 @@ theorem window_tgtAt (R : BeamcProofs.SsaSym.W.Reads) {X : CutCtx World} {pi ci 
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID) :
     y.2.1.stack_lo = X.abi.stack_lo ∧ y.2.1.stack_hi = X.abi.stack_hi := by
   unfold TgtAt at ht
-  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al,
-    hsr, -, -, -, hsm, -, -, hasp, hw⟩ := ht
+  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, smf0, q0, hsr, -, -, -, hsm, -, -, hasp, -, hw⟩ := ht
   obtain ⟨l0, h0⟩ := startRun_window hsr
   have hmf := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
   unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hmf

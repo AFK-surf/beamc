@@ -292,7 +292,7 @@ theorem acc_of_checkMach (gcG : GcGrows) {X : BeamcProofs.CertCheck.CutWalk.CutC
   obtain ⟨w'', hrun⟩ := H ci' hpoc (by rw [hcx]; exact lt_of_lt_of_le hci hseg)
   refine ⟨p', ci', ar0, w0, hpx, hcx, ar'', w'', ?_,
     BeamcProofs.CertCheck.PathGrows.endFacts_down fr
-      ⟨fa, by omega, typed, BeamcProofs.CertCheck.ValKeys.valUniq_of_check hfa, lin⟩, ?_⟩
+      ⟨fa, by omega, typed, BeamcProofs.CertCheck.ValKeys.valUniq_of_check hfa, lin, by omega⟩, ?_⟩
   · rw [hbifs]; exact hrun
   · refine ⟨?_, ⟨hpoc, by rw [hcx]; exact Nat.lt_of_lt_of_le hci hseg⟩,
       hreg.of_prefix (nodes_of_fr fr (Fr.refl _) no (by omega))⟩

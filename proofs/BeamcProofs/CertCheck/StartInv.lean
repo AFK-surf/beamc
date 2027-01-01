@@ -52,9 +52,9 @@ theorem startLift_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : En
   have words := pwAll pi ci ar0 w0 y psT lits hci hacc ht
   have hm := hma pi ci ar0 w0 y psT lits hci hacc ht
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1', ar3', st', stM', env', rd', ar4', br', bf', tr', sp', ar4s', st2s', ps0', al',
-    hsr', hal', hpr', htr', hsm', hbf', hsps', hasp', hw⟩ := ht
-  obtain ⟨rfl, rfl⟩ := WalkRun.zero hw rfl
+  obtain ⟨hpc, hpx, hsg, w1', ar3', st', stM', env', rd', ar4', br', bf', tr', sp', ar4s', st2s', ps0', al', smf0, q0,
+    hsr', hal', hpr', htr', hsm', hbf', hsps', hasp', hsmf0, hw⟩ := ht
+  obtain ⟨rfl, rfl, -⟩ := WalkRun.zero hw rfl
   obtain ⟨rfl, rfl, rfl, rfl, rfl, -⟩ := startRun_det hsr hsr'
   obtain rfl := AliveRun.det hal hal'
   rw [hpr] at hpr'
@@ -233,6 +233,91 @@ private def badNextBar : ControlFlow (BeamcCore.Opt.ssa_sym.sym.Arena × certche
   | _ => False
 
 set_option maxHeartbeats 800000 in
+private theorem next_event_step_avoid {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
+    (ar1 : BeamcCore.Opt.ssa_sym.sym.Arena) (st1 : certcheck_mach.MState)
+    (cur1 : certcheck_mach.Cursor) (ev1 : certcheck_mach.Ev) (run1 : Bool)
+    (hx : ∀ s0 o0 i0 a0, ev1 = .Barrier s0 o0 i0 a0 → s0 ≠ ssa_sym.sym.NONE) :
+    Avoid badNextBar
+      (certcheck_mach.next_event_loop.body s choices ar1 st1 cur1 ev1 run1) := by
+  have hleaf_bad : ∀ a b c d e, Avoid badNextBar
+      (ok (ControlFlow.cont (a, b, c, certcheck_mach.Ev.Bad d, e))) :=
+    fun _ _ _ _ _ => avoid_ok id
+  have hleaf_ev1 : ∀ a b c e, Avoid badNextBar
+      (ok (ControlFlow.cont (a, b, c, ev1, e))) :=
+    fun _ _ _ _ => avoid_ok (by cases ev1 <;> first | exact id | exact hx _ _ _ _ rfl)
+  have hleaf_end : ∀ a b c d e f, Avoid badNextBar
+      (ok (ControlFlow.cont (a, b, c, certcheck_mach.Ev.End d e, f))) :=
+    fun _ _ _ _ _ _ => avoid_ok id
+  have hleaf_br : ∀ a b c d e f g, Avoid badNextBar
+      (ok (ControlFlow.cont (a, b, c, certcheck_mach.Ev.Branch d e f, g))) :=
+    fun _ _ _ _ _ _ _ => avoid_ok id
+  have hleaf_gc : ∀ a b c d e, Avoid badNextBar
+      (ok (ControlFlow.cont (a, b, c, certcheck_mach.Ev.Gc d, e))) :=
+    fun _ _ _ _ _ => avoid_ok id
+  have hleaf_fl : ∀ a b c d e f g, Avoid badNextBar
+      (ok (ControlFlow.cont (a, b, c, certcheck_mach.Ev.Fails d e f, g))) :=
+    fun _ _ _ _ _ _ _ => avoid_ok id
+  unfold certcheck_mach.next_event_loop.body
+  cases run1
+  · simp only [Bool.false_eq_true, ite_false]
+    exact avoid_ok (by cases ev1 <;> first | exact id | exact hx _ _ _ _ rfl)
+  · refine avoid_ite_true rfl ?_
+    by_cases hnone : cur1.step = ssa_sym.sym.NONE
+    · rw [ite_eq_left hnone]; exact hleaf_bad _ _ _ _ _
+    · rw [ite_eq_right hnone]
+      have hleaf_bar : ∀ a b c o imm' args' e, Avoid badNextBar
+          (ok (ControlFlow.cont (a, b, c, certcheck_mach.Ev.Barrier cur1.step o imm' args', e))) :=
+        fun _ _ _ _ _ _ _ => avoid_ok hnone
+      refine avoid_bind fun _ => ?_
+      dsimp only
+      refine avoid_ite (hleaf_bad _ _ _ _ _) ?_
+      refine avoid_bind fun _ => ?_
+      refine avoid_bind fun stp => ?_
+      cases stp.kind with
+      | Float =>
+        refine avoid_ite ?_ ?_
+        · refine avoid_bind fun _ => avoid_ite (hleaf_bad _ _ _ _ _) ?_
+          refine avoid_bind fun _ => avoid_bind fun _ => avoid_ite (hleaf_bad _ _ _ _ _) ?_
+          refine avoid_bind fun _ => avoid_bind fun _ => avoid_bind fun _ => ?_
+          refine avoid_bind fun _ => avoid_ite (hleaf_bad _ _ _ _ _) ?_
+          refine avoid_ite ?_ ?_
+          · exact avoid_ite (hleaf_fl _ _ _ _ _ _ _) (hleaf_fl _ _ _ _ _ _ _)
+          · refine avoid_bind fun _ => avoid_ite ?_ (hleaf_bad _ _ _ _ _)
+            exact avoid_ite (hleaf_fl _ _ _ _ _ _ _) (hleaf_fl _ _ _ _ _ _ _)
+        · refine avoid_bind fun _ => avoid_ite (hleaf_ev1 _ _ _ _) (hleaf_bad _ _ _ _ _)
+      | Stutter =>
+        refine avoid_bind fun _ => avoid_ite (hleaf_ev1 _ _ _ _) (hleaf_bad _ _ _ _ _)
+      | Barrier op' imm' args' a' =>
+        refine avoid_bind fun _ => avoid_ite ?_ ?_
+        · refine avoid_bind fun _ => avoid_bind fun _ => avoid_ite (hleaf_bad _ _ _ _ _) ?_
+          refine avoid_bind fun _ => avoid_ite ?_ (hleaf_bad _ _ _ _ _)
+          refine avoid_bind fun _ => avoid_ite ?_ (hleaf_bad _ _ _ _ _)
+          refine avoid_bind fun _ => avoid_bind fun _ => avoid_bind fun _ => ?_
+          exact hleaf_gc _ _ _ _ _
+        · refine avoid_bind fun _ => avoid_bind fun _ => avoid_ite (hleaf_bad _ _ _ _ _) ?_
+          refine avoid_bind fun _ => avoid_ite (hleaf_bad _ _ _ _ _) ?_
+          refine avoid_bind fun _ => hleaf_bar _ _ _ _ _ _ _
+      | Gc sp roots kept room =>
+        refine avoid_bind fun _ => avoid_ite (hleaf_gc _ _ _ _ _) (hleaf_bad _ _ _ _ _)
+      | Branch cond th el =>
+        refine avoid_bind fun _ => avoid_ite (hleaf_bad _ _ _ _ _) ?_
+        refine avoid_bind fun _ => avoid_bind fun _ => avoid_ite (hleaf_bad _ _ _ _ _) ?_
+        refine avoid_bind fun _ => avoid_bind fun _ => avoid_bind fun _ => ?_
+        refine avoid_bind fun _ => avoid_ite (hleaf_bad _ _ _ _ _) ?_
+        refine avoid_bind fun _ => avoid_ite (hleaf_br _ _ _ _ _ _ _) (hleaf_br _ _ _ _ _ _ _)
+      | Join =>
+        refine avoid_bind fun _ => avoid_ite (hleaf_ev1 _ _ _ _) (hleaf_bad _ _ _ _ _)
+      | End =>
+        refine avoid_bind fun o => ?_
+        cases o with
+        | none => exact hleaf_bad _ _ _ _ _
+        | some e =>
+          refine avoid_bind fun ⟨o1, ar1', st1'⟩ => ?_
+          cases o1 with
+          | none => exact hleaf_bad _ _ _ _ _
+          | some r =>
+            refine avoid_bind fun _ => avoid_ite (hleaf_bad _ _ _ _ _) (hleaf_end _ _ _ _ _ _)
+
 theorem next_event_barrier_ne_none {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : certcheck_mach.MState}
     {cur cur' : certcheck_mach.Cursor} {ev : certcheck_mach.Ev}
@@ -241,96 +326,12 @@ theorem next_event_barrier_ne_none {s : opt_verify.seg.Segment} {choices : Slice
     (hev : ev = .Barrier step op imm args) :
     step ≠ ssa_sym.sym.NONE := by
   unfold certcheck_mach.next_event certcheck_mach.next_event_loop at h
-  have step_avoid : ∀ (ar1 : BeamcCore.Opt.ssa_sym.sym.Arena) (st1 : certcheck_mach.MState)
-      (cur1 : certcheck_mach.Cursor) (ev1 : certcheck_mach.Ev) (run1 : Bool),
-      (∀ s0 o0 i0 a0, ev1 = .Barrier s0 o0 i0 a0 → s0 ≠ ssa_sym.sym.NONE) →
-      Avoid badNextBar
-        (certcheck_mach.next_event_loop.body s choices ar1 st1 cur1 ev1 run1) := by
-    intro ar1 st1 cur1 ev1 run1 hx
-    have hleaf_bad : ∀ a b c d e, Avoid badNextBar
-        (ok (ControlFlow.cont (a, b, c, certcheck_mach.Ev.Bad d, e))) :=
-      fun _ _ _ _ _ => avoid_ok id
-    have hleaf_ev1 : ∀ a b c e, Avoid badNextBar
-        (ok (ControlFlow.cont (a, b, c, ev1, e))) :=
-      fun _ _ _ _ => avoid_ok (by cases ev1 <;> first | exact id | exact hx _ _ _ _ rfl)
-    have hleaf_end : ∀ a b c d e f, Avoid badNextBar
-        (ok (ControlFlow.cont (a, b, c, certcheck_mach.Ev.End d e, f))) :=
-      fun _ _ _ _ _ _ => avoid_ok id
-    have hleaf_br : ∀ a b c d e f g, Avoid badNextBar
-        (ok (ControlFlow.cont (a, b, c, certcheck_mach.Ev.Branch d e f, g))) :=
-      fun _ _ _ _ _ _ _ => avoid_ok id
-    have hleaf_gc : ∀ a b c d e, Avoid badNextBar
-        (ok (ControlFlow.cont (a, b, c, certcheck_mach.Ev.Gc d, e))) :=
-      fun _ _ _ _ _ => avoid_ok id
-    have hleaf_fl : ∀ a b c d e f g, Avoid badNextBar
-        (ok (ControlFlow.cont (a, b, c, certcheck_mach.Ev.Fails d e f, g))) :=
-      fun _ _ _ _ _ _ _ => avoid_ok id
-    unfold certcheck_mach.next_event_loop.body
-    cases run1
-    · simp only [Bool.false_eq_true, ite_false]
-      exact avoid_ok (by cases ev1 <;> first | exact id | exact hx _ _ _ _ rfl)
-    · refine avoid_ite_true rfl ?_
-      by_cases hnone : cur1.step = ssa_sym.sym.NONE
-      · rw [ite_eq_left hnone]; exact hleaf_bad _ _ _ _ _
-      · rw [ite_eq_right hnone]
-        have hleaf_bar : ∀ a b c o imm' args' e, Avoid badNextBar
-            (ok (ControlFlow.cont (a, b, c, certcheck_mach.Ev.Barrier cur1.step o imm' args', e))) :=
-          fun _ _ _ _ _ _ _ => avoid_ok hnone
-        refine avoid_bind fun _ => ?_
-        dsimp only
-        refine avoid_ite (hleaf_bad _ _ _ _ _) ?_
-        refine avoid_bind fun _ => ?_
-        refine avoid_bind fun stp => ?_
-        cases stp.kind with
-        | Float =>
-          refine avoid_ite ?_ ?_
-          · refine avoid_bind fun _ => avoid_ite (hleaf_bad _ _ _ _ _) ?_
-            refine avoid_bind fun _ => avoid_bind fun _ => avoid_ite (hleaf_bad _ _ _ _ _) ?_
-            refine avoid_bind fun _ => avoid_bind fun _ => avoid_bind fun _ => ?_
-            refine avoid_bind fun _ => avoid_ite (hleaf_bad _ _ _ _ _) ?_
-            refine avoid_ite ?_ ?_
-            · exact avoid_ite (hleaf_fl _ _ _ _ _ _ _) (hleaf_fl _ _ _ _ _ _ _)
-            · refine avoid_bind fun _ => avoid_ite ?_ (hleaf_bad _ _ _ _ _)
-              exact avoid_ite (hleaf_fl _ _ _ _ _ _ _) (hleaf_fl _ _ _ _ _ _ _)
-          · refine avoid_bind fun _ => avoid_ite (hleaf_ev1 _ _ _ _) (hleaf_bad _ _ _ _ _)
-        | Stutter =>
-          refine avoid_bind fun _ => avoid_ite (hleaf_ev1 _ _ _ _) (hleaf_bad _ _ _ _ _)
-        | Barrier op' imm' args' a' =>
-          refine avoid_bind fun _ => avoid_ite ?_ ?_
-          · refine avoid_bind fun _ => avoid_bind fun _ => avoid_ite (hleaf_bad _ _ _ _ _) ?_
-            refine avoid_bind fun _ => avoid_ite ?_ (hleaf_bad _ _ _ _ _)
-            refine avoid_bind fun _ => avoid_ite ?_ (hleaf_bad _ _ _ _ _)
-            refine avoid_bind fun _ => avoid_bind fun _ => avoid_bind fun _ => ?_
-            exact hleaf_gc _ _ _ _ _
-          · refine avoid_bind fun _ => avoid_bind fun _ => avoid_ite (hleaf_bad _ _ _ _ _) ?_
-            refine avoid_bind fun _ => avoid_ite (hleaf_bad _ _ _ _ _) ?_
-            refine avoid_bind fun _ => hleaf_bar _ _ _ _ _ _ _
-        | Gc sp roots kept room =>
-          refine avoid_bind fun _ => avoid_ite (hleaf_gc _ _ _ _ _) (hleaf_bad _ _ _ _ _)
-        | Branch cond th el =>
-          refine avoid_bind fun _ => avoid_ite (hleaf_bad _ _ _ _ _) ?_
-          refine avoid_bind fun _ => avoid_bind fun _ => avoid_ite (hleaf_bad _ _ _ _ _) ?_
-          refine avoid_bind fun _ => avoid_bind fun _ => avoid_bind fun _ => ?_
-          refine avoid_bind fun _ => avoid_ite (hleaf_bad _ _ _ _ _) ?_
-          refine avoid_bind fun _ => avoid_ite (hleaf_br _ _ _ _ _ _ _) (hleaf_br _ _ _ _ _ _ _)
-        | Join =>
-          refine avoid_bind fun _ => avoid_ite (hleaf_ev1 _ _ _ _) (hleaf_bad _ _ _ _ _)
-        | End =>
-          refine avoid_bind fun o => ?_
-          cases o with
-          | none => exact hleaf_bad _ _ _ _ _
-          | some e =>
-            refine avoid_bind fun ⟨o1, ar1', st1'⟩ => ?_
-            cases o1 with
-            | none => exact hleaf_bad _ _ _ _ _
-            | some r =>
-              refine avoid_bind fun _ => avoid_ite (hleaf_bad _ _ _ _ _) (hleaf_end _ _ _ _ _ _)
   have hinv := BeamcProofs.Opt.Escape.loop_success _
     (fun r => ∀ s0 o0 i0 a0, r.2.2.2.1 = .Barrier s0 o0 i0 a0 → s0 ≠ ssa_sym.sym.NONE)
     (fun r => ∀ s0 o0 i0 a0, r.1 = .Barrier s0 o0 i0 a0 → s0 ≠ ssa_sym.sym.NONE)
     (fun x x' hx stp => by
       obtain ⟨ar1, st1, cur1, ev1, run1⟩ := x
-      have hnb := step_avoid ar1 st1 cur1 ev1 run1 hx (ControlFlow.cont x') stp
+      have hnb := next_event_step_avoid ar1 st1 cur1 ev1 run1 hx (ControlFlow.cont x') stp
       intro s0 o0 i0 a0 hev1 heq
       obtain ⟨a, b, c, d, e⟩ := x'
       dsimp only at hev1
@@ -338,7 +339,7 @@ theorem next_event_barrier_ne_none {s : opt_verify.seg.Segment} {choices : Slice
       exact hnb heq)
     (fun x r hx stp => by
       obtain ⟨ar1, st1, cur1, ev1, run1⟩ := x
-      have hnb := step_avoid ar1 st1 cur1 ev1 run1 hx (ControlFlow.done r) stp
+      have hnb := next_event_step_avoid ar1 st1 cur1 ev1 run1 hx (ControlFlow.done r) stp
       intro s0 o0 i0 a0 hev1 heq
       obtain ⟨a, b, c, d⟩ := r
       dsimp only at hev1
@@ -452,42 +453,41 @@ theorem tgtEvent_bars_ne_none {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
     exact av _ h ⟨hc, bar, hb, heq⟩
 
 /-- Every barrier pushed during `path_loop1` has `step ≠ ssa_sym.sym.NONE`. -/
-theorem path_loop1_bars_ne_none
-    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {w w' : Std.U64}
-    {pc pc' : BeamcCore.Opt.opt_verify.cut.PathCert} {seg : opt_verify.seg.Segment}
-    {st st' : certcheck_mach.MState} {code code' : Std.U8}
-    {ps ps' : certcheck_mach.path_check.P} {cur cur' : certcheck_mach.Cursor}
-    {e e' : Option opt_verify.seg.SegEnd} {run : Bool}
-    (h : certcheck_mach.path_check.path_loop1 ar w pc seg st code ps cur e run =
-      ok (ar', w', pc', st', code', ps', cur', e'))
-    (h0 : ∀ bar ∈ ps.bars.val, bar.step ≠ ssa_sym.sym.NONE) :
-    ∀ bar ∈ ps'.bars.val, bar.step ≠ ssa_sym.sym.NONE := by
-  unfold certcheck_mach.path_check.path_loop1 at h
-  exact BeamcProofs.Opt.Escape.loop_success _
-    (fun r => ∀ bar ∈ r.2.2.2.2.1.bars.val, bar.step ≠ ssa_sym.sym.NONE)
-    (fun r => ∀ bar ∈ r.2.2.2.2.2.1.bars.val, bar.step ≠ ssa_sym.sym.NONE)
-    (fun x x' hx stp => by
-      obtain ⟨ar1, w1, st1, c1, ps1, cur1, e1, run1⟩ := x
-      obtain ⟨hr, hc, ev, ar2, st2, cur2, c2, e2, ar3, st3, ps2, cur3, w1', hne, hte, -, code1, -, hx'⟩ :=
-        loop2_cont stp
-      subst hx'
-      exact tgtEvent_bars_ne_none hte hx (fun _ _ _ _ hev => next_event_barrier_ne_none hne hev))
-    (fun x r hx stp => by
-      obtain ⟨ar1, w1, st1, c1, ps1, cur1, e1, run1⟩ := x
-      unfold certcheck_mach.path_check.path_loop1.body at stp
-      dsimp only at stp hx
-      by_cases hr : run1 = true
-      · subst hr; simp only [↓reduceIte] at stp
-        by_cases hc : c1 = opt_verify.VALID
-        · subst hc; simp only [↓reduceIte] at stp
-          obtain ⟨_, -, stp⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp stp
-          obtain ⟨_, -, stp⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp stp
-          obtain ⟨_, -, stp⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp stp
-          obtain ⟨_, -, stp⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp stp
-          split at stp <;> simp at stp
-        · rw [ite_eq_right hc] at stp; ok_inj stp; subst stp; exact hx
-      · rw [ite_eq_right (by simpa using hr)] at stp; ok_inj stp; subst stp; exact hx)
-    _ _ h0 h
+private theorem walkRun_bars_ne_none_aux
+    {seg : opt_verify.seg.Segment} {ch : Slice Std.U32} {cfg : SmfCtx}
+    {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P}
+    {q0 : SmfState} {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState}
+    {ps : certcheck_mach.path_check.P} {q : SmfState}
+    (h0ev : ∀ s0 o0 i0 a0, x0.2.2.2.1 = .Barrier s0 o0 i0 a0 → s0 ≠ ssa_sym.sym.NONE)
+    (h : WalkRun seg ch cfg x0 ps0 q0 n y ps q)
+    (h0 : ∀ bar ∈ ps0.bars.val, bar.step ≠ ssa_sym.sym.NONE) :
+    (∀ s0 o0 i0 a0, y.2.2.2.1 = .Barrier s0 o0 i0 a0 → s0 ≠ ssa_sym.sym.NONE) ∧
+    (∀ bar ∈ ps.bars.val, bar.step ≠ ssa_sym.sym.NONE) := by
+  induction h with
+  | refl => exact ⟨h0ev, h0⟩
+  | @iter _ y' z' _ _ _ hi ih =>
+    refine ⟨?_, ih.2⟩
+    rcases y' with ⟨ar1, st1, cur1, ev1, run1⟩
+    rcases z' with ⟨a, b, c, d, e⟩
+    have hnb := next_event_step_avoid ar1 st1 cur1 ev1 run1 ih.1
+      (ControlFlow.cont (a, b, c, d, e)) hi
+    intro s0 o0 i0 a0 hev1 heq
+    dsimp only at hev1
+    rw [hev1] at hnb
+    exact hnb heq
+  | @event _ ar st cur ev ps1 _ _ _ _ _ _ _ _ ht _ ih =>
+    exact ⟨(fun _ _ _ _ hh => by cases hh), tgtEvent_bars_ne_none ht ih.2 ih.1⟩
+
+theorem walkRun_bars_ne_none
+    {seg : opt_verify.seg.Segment} {ch : Slice Std.U32} {cfg : SmfCtx}
+    {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P}
+    {q0 : SmfState} {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState}
+    {ps : certcheck_mach.path_check.P} {q : SmfState}
+    (h0ev : ∀ s0 o0 i0 a0, x0.2.2.2.1 = .Barrier s0 o0 i0 a0 → s0 ≠ ssa_sym.sym.NONE)
+    (h : WalkRun seg ch cfg x0 ps0 q0 n y ps q)
+    (h0 : ∀ bar ∈ ps0.bars.val, bar.step ≠ ssa_sym.sym.NONE) :
+    ∀ bar ∈ ps.bars.val, bar.step ≠ ssa_sym.sym.NONE :=
+  (walkRun_bars_ne_none_aux h0ev h h0).2
 
 /-- `apply_src_projs` preserves `ps.bars`. -/
 theorem apply_src_projs_bars {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
@@ -725,13 +725,14 @@ theorem pairs_ne_none_of_accepted {X : CutCtx World} {pi ci : Std.Usize}
     unfold SrcStart at hss
     obtain ⟨hpc0, hpx0, hs0, w1, ar3, st, stM, env, rd, lits, ar4, br, bf, tr, sp, ar4s, st2s, ps0,
       ar5, st3, ps, cur, tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, al,
-      hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hlp1, hmem, hheap, hnew, hh0, hroom, harEq, hpsEq⟩ := hss
+      hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, ⟨smf0, -, hlp1⟩, hmem, hheap, hnew, hh0, hroom, harEq, hpsEq⟩ := hss
     have hb0 : ∀ bar ∈ ps0.bars.val, bar.step ≠ ssa_sym.sym.NONE := by
       rw [apply_src_projs_bars hasp]
       simp [startP]
     rw [hpsEq]
     change ∀ bar ∈ ps.bars.val, bar.step ≠ ssa_sym.sym.NONE
-    exact path_loop1_bars_ne_none hlp1 hb0
+    obtain ⟨_, _, _, qE, -, hw⟩ := BeamcProofs.CertCheck.CutWalk.path_loop1_walk hlp1
+    exact walkRun_bars_ne_none (fun _ _ _ _ hh => by cases hh) hw hb0
   by_cases hemp : X.cert.cut.paths.val[pi.val].f_blocks.val = []
   · have hpsEq := src_walk_empty_ps hwalk hemp
     obtain ⟨-, hnp0, -⟩ := srcStart_zero hss
@@ -2283,7 +2284,36 @@ theorem inv0_start {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entr
     (startLift_of sd.mem pwAll) tpc reads pwT
     (srcProjsStartOb_of hC stat mean facts smSound.rows smSound.rf smSound.named
       (smSound.sm σs hC.2.1 hC.2.2.1 hC.2.2.2.2.2.2.1))
-    (smSound.sm σs hC.2.1 hC.2.2.1 hC.2.2.2.2.2.2.1)
+    (fun ci ar0 w0 w1 ar3 ar4 st stM env rd lits Es hci hsr hno3 hpre henv hsmust =>
+      let ⟨ht, hz⟩ := smSound.sm σs hC.2.1 hC.2.2.1 hC.2.2.2.2.2.2.1
+        ci ar0 w0 w1 ar3 ar4 st stM env rd lits Es hci hsr hno3 hpre henv hsmust
+      ⟨ht, hz, fun w ov hwm hnode => by
+        subst hci
+        have hsr' := hsr
+        obtain ⟨hc_lt, _, _, _, _, _, _, _, _, _, _, v14, _, _,
+          _, _, _, _, _, _, _, _, _, henv_res, hv14_res, hmr_res, _⟩ := hsr'
+        have hsw := (BeamcProofs.CertCheck.StartWords.startRun_words hc_lt (mean ci.val hc_lt)
+          (fun hi => facts ci.val hi) hsr).1
+        obtain ⟨l, lane, u, hmem_loc, hty_u, har3_node⟩ := hsw.terms w hwm
+        have hov_eq : u = ov := by
+          have hsub := BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre (har3_node hno3)
+          rw [hnode] at hsub; cases hsub; rfl
+        subst hov_eq
+        have hu_lt : u.val < X.f.val_types.val.length := (List.getElem?_eq_some_iff.mp hty_u).1
+        have hlen_v14 : v14.val.length = X.f.val_types.val.length := by
+          rw [BeamcProofs.CertCheck.SegprodGcStub.resize_new_false hv14_res, List.length_replicate]; rfl
+        have hrd_u : rd.val[u.val]? = some true :=
+          BeamcProofs.CertCheck.StartReadsOf.mark_readable_marks (mean ci.val hc_lt) hlen_v14
+            hmr_res l lane u hmem_loc hu_lt
+            (fun heq => smSound.named ci.val hc_lt u.val ⟨l, lane, u, hmem_loc, rfl⟩ (by rw [heq]))
+        have henv_u : env.val[u.val]? = some ssa_sym.sym.NONE := by
+          have spec := alloc.vec.Vec.resize_spec core.clone.CloneU32 (alloc.vec.Vec.new Std.U32)
+            (alloc.vec.Vec.len X.f.val_types) ssa_sym.sym.NONE rfl
+          rw [henv_res] at spec
+          have content : env.val = List.replicate X.f.val_types.val.length ssa_sym.sym.NONE := by
+            simpa [List.resize] using (WP.spec_ok env).mp spec
+          rw [content, List.getElem?_replicate, ite_eq_left hu_lt]
+        exact ⟨henv_u, hrd_u⟩⟩)
 
 /-! ## General soundness of `src_must_facts` from `SafeFrom` and `RowsAt` -/
 
@@ -3184,6 +3214,36 @@ theorem smSound_of_rows {X : CutCtx World} {c : Nat}
               (by rw [hterm]; exact ⟨rfl, rfl⟩) hnb q av pk haq hpq
             exact hiff.symm.trans (hraw' av ov hr hne)
   }
+  have hStartRead : ∀ (w ov : Std.U32), w ∈ st.terms.val →
+      ar4.nodes.val[w.val]? = some (.Val ov) →
+      env.val[ov.val]? = some ssa_sym.sym.NONE ∧ rd.val[ov.val]? = some true := by
+    intro w ov hwm hnode
+    have hsr' := hsr
+    obtain ⟨hc_lt, _, _, _, _, _, _, _, _, _, _, v14, _, _,
+      _, _, _, _, _, _, _, _, _, henv_res, hv14_res, hmr_res, _⟩ := hsr'
+    have hsw := (BeamcProofs.CertCheck.StartWords.startRun_words hc_lt (mean ci.val hc_lt)
+      (fun hi => facts ci.val hi) hsr).1
+    obtain ⟨l, lane, u, hmem_loc, hty_u, har3_node⟩ := hsw.terms w hwm
+    have hov_eq : u = ov := by
+      have hsub := BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre (har3_node hno3)
+      rw [hnode] at hsub; cases hsub; rfl
+    subst hov_eq
+    have hu_lt : u.val < X.f.val_types.val.length := (List.getElem?_eq_some_iff.mp hty_u).1
+    have hlen_v14 : v14.val.length = X.f.val_types.val.length := by
+      rw [BeamcProofs.CertCheck.SegprodGcStub.resize_new_false hv14_res, List.length_replicate]; rfl
+    have hne : u ≠ ssa_sym.sym.NONE :=
+      fun heq => named ci.val hc_lt u.val ⟨l, lane, u, hmem_loc, rfl⟩ (by rw [heq])
+    have hrd_u : rd.val[u.val]? = some true :=
+      BeamcProofs.CertCheck.StartReadsOf.mark_readable_marks (mean ci.val hc_lt) hlen_v14
+        hmr_res l lane u hmem_loc hu_lt hne
+    have henv_u : env.val[u.val]? = some ssa_sym.sym.NONE := by
+      have spec := alloc.vec.Vec.resize_spec core.clone.CloneU32 (alloc.vec.Vec.new Std.U32)
+        (alloc.vec.Vec.len X.f.val_types) ssa_sym.sym.NONE rfl
+      rw [henv_res] at spec
+      have content : env.val = List.replicate X.f.val_types.val.length ssa_sym.sym.NONE := by
+        simpa [List.resize] using (WP.spec_ok env).mp spec
+      rw [content, List.getElem?_replicate, ite_eq_left hu_lt]
+    exact ⟨henv_u, hrd_u⟩
   -- Handle out-of-range cut block without needing `b0`
   by_cases hcb_in : ∀ hci : ci.val < X.cert.cut.cuts.val.length,
       X.cert.cut.cuts.val[ci.val].2.val < X.f.blocks.val.length
@@ -3203,21 +3263,22 @@ theorem smSound_of_rows {X : CutCtx World} {c : Nat}
       rw [BeamcProofs.Ssa.cast_usize i4]
       exact congrArg (fun p => p.2.val) heq4
     unfold certcheck_mach.path_check.src_must_facts at hsmust
-    unfold certcheck_mach.path_check.src_must_facts_loop0 at hsmust
+    unfold certcheck_mach.path_check.src_must_facts_from at hsmust
+    unfold certcheck_mach.path_check.src_must_facts_from_loop0 at hsmust
     have hblk_ge : ¬ (i5 < alloc.vec.Vec.len X.f.blocks) := by
       intro hlt; have : i5.val < X.f.blocks.val.length := hlt; omega
     have hst_eq : stM = st := by
       refine BeamcProofs.Opt.Escape.loop_success
-        (fun (x : certcheck_mach.MState × Std.Usize × Std.Usize ×
-            alloc.vec.Vec (Std.U32 × Std.U32) × Std.Usize × Std.Usize × Bool) =>
-          certcheck_mach.path_check.src_must_facts_loop0.body ar4 X.f x.1 x.2.1 x.2.2.1 x.2.2.2.1
+        (fun (x : certcheck_mach.MState × alloc.vec.Vec (Std.U32 × Std.U32) × Std.Usize × Std.Usize ×
+            Std.Usize × Std.Usize × Bool) =>
+          certcheck_mach.path_check.src_must_facts_from_loop0.body ar4 X.f x.1 x.2.1 x.2.2.1 x.2.2.2.1
             x.2.2.2.2.1 x.2.2.2.2.2.1 x.2.2.2.2.2.2)
-        (fun x => x.1 = st ∧ x.2.1 = i5)
+        (fun x => x.1 = st ∧ x.2.2.1 = i5)
         (fun r => r = st)
-        ?_ ?_ (st, i5, 0#usize, alloc.vec.Vec.new _, 0#usize, 0#usize, false) stM
+        ?_ ?_ (st, alloc.vec.Vec.new _, i5, 0#usize, 0#usize, 0#usize, false) stM
         ⟨rfl, rfl⟩ hsmust
-      · rintro ⟨s1, b1, i1, al1, sp1, jp1, d1⟩ ⟨s2, b2, i2, al2, sp2, jp2, d2⟩ ⟨rfl, rfl⟩ step
-        unfold certcheck_mach.path_check.src_must_facts_loop0.body at step
+      · rintro ⟨s1, al1, b1, i1, sp1, jp1, d1⟩ ⟨s2, al2, b2, i2, sp2, jp2, d2⟩ ⟨rfl, rfl⟩ step
+        unfold certcheck_mach.path_check.src_must_facts_from_loop0.body at step
         dsimp only at step
         cases d1
         · simp only [Bool.false_eq_true, ite_false] at step
@@ -3228,8 +3289,8 @@ theorem smSound_of_rows {X : CutCtx World} {c : Nat}
           · simp [hsp] at step
         · simp only [ite_true] at step
           cases Result.ok_injective step
-      · rintro ⟨s1, b1, i1, al1, sp1, jp1, d1⟩ r ⟨rfl, rfl⟩ done
-        unfold certcheck_mach.path_check.src_must_facts_loop0.body at done
+      · rintro ⟨s1, al1, b1, i1, sp1, jp1, d1⟩ r ⟨rfl, rfl⟩ done
+        unfold certcheck_mach.path_check.src_must_facts_from_loop0.body at done
         dsimp only at done
         cases d1
         · simp only [Bool.false_eq_true, ite_false] at done

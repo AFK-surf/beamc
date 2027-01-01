@@ -941,11 +941,11 @@ theorem prim_nif_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nf
       · exact hu0ty
       · exact hu1ty
       · exact hu2ty
-    have word0 := pairW.2 hpb Fe fF Fz (fun u hu => hdom u (hus_sub u hu)) hty_us hreads 0 u0 mv
+    have word0 := pairW.2.1 hpb Fe fF Fz (fun u hu => hdom u (hus_sub u hu)) hty_us hreads 0 u0 mv
       (by simp [hkus, hus]) rfl
-    have word1 := pairW.2 hpb Fe fF Fz (fun u hu => hdom u (hus_sub u hu)) hty_us hreads 1 u1 fv
+    have word1 := pairW.2.1 hpb Fe fF Fz (fun u hu => hdom u (hus_sub u hu)) hty_us hreads 1 u1 fv
       (by simp [hkus, hus]) rfl
-    have word2 := pairW.2 hpb Fe fF Fz (fun u hu => hdom u (hus_sub u hu)) hty_us hreads 2 u2 av
+    have word2 := pairW.2.1 hpb Fe fF Fz (fun u hu => hdom u (hus_sub u hu)) hty_us hreads 2 u2 av
       (by simp [hkus, hus]) rfl
     have hnr0 : ¬ BeamcProofs.SsaSym.Ext.RawId (P.X g).f u0 :=
       hStat.raw.row sb (List.mem_of_getElem? hsb) _ (List.mem_of_getElem? hins)
@@ -1025,17 +1025,21 @@ theorem prim_nif_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nf
         · have resV : BeamcProofs.CertCheck.ResVal.ResVal psT ar := by
             have ht' := ht
             unfold TgtAt at ht'
-            obtain ⟨_, _, _, w1, ar3', st0', stM', env', rd', ar4, br, bf, trs, sp, ar4s, st2s, ps0, al', -, -, hpr, -, hsm', -, -, hasp, hw⟩ := ht'
+            obtain ⟨_, _, _, w1, ar3', st0', stM', env', rd', ar4, br, bf, trs, sp, ar4s, st2s, ps0, al', smf0, q0,
+              _, _, hpr, -, hsm', -, -, hasp, _, hw⟩ := ht'
             obtain ⟨p4s, -, -, ⟨ws0, hps0⟩⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
             have no4 : ar4.overflow = false := by
               cases h0 : ar4.overflow
               · rfl
               · exfalso
                 obtain ⟨-, o4s, -, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
-                have := (BeamcProofs.CertCheck.CutWalk.walkRun_grow R0 CutStepGlue.gcGrows
-                  (BeamcProofs.CertCheck.CutWalk.barGrows CutStepGlue.gcGrows)
-                  (BeamcProofs.CertCheck.CutWalk.WalkRun.event
-                    (BeamcProofs.CertCheck.CutWalk.WalkRun.iter hw hi) hte) (.inl rfl)).2 (o4s h0)
+                have hgr_w := BeamcProofs.CertCheck.CutWalk.walkRun_grow R0 CutStepGlue.gcGrows
+                  (BeamcProofs.CertCheck.CutWalk.barGrows CutStepGlue.gcGrows) hw
+                  (.inl (BeamcProofs.RouteB.Checker.Walk.iter_running hi))
+                have hgr_i := iter_grow hi (good_of_event hte)
+                have hgr_e := BeamcProofs.CertCheck.CutWalk.tgt_event_grow
+                  (BeamcProofs.CertCheck.CutWalk.barGrows CutStepGlue.gcGrows) hte
+                have := hgr_e.2 (hgr_i.2 (hgr_w.2 (o4s h0)))
                 rw [no2] at this; cases this
             have rv4 : BeamcProofs.CertCheck.ResVal.ResVal ps0 ar4 :=
               BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := ps0) (by rw [hps0]; rfl) hpr no4

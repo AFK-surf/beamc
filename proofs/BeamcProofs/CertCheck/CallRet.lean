@@ -79,16 +79,22 @@ theorem call_held (R0 : Reads) (gcG : GcGrows) {pi ci : Std.Usize} {ar0 : BeamcC
     rcases hvals with h0 | ⟨e, he, hes, rfl⟩
     · rw [h0] at hin; cases hin
     unfold TgtAt at ht
-    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, -, -, hpr, -, hsm, -, -, hasp, hw⟩ := ht
+    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, smf0, q0, -, -, hpr, -, hsm, -, -, hasp, -, hw⟩ := ht
     obtain ⟨p4s, o4s, -, ⟨ws0, hps0⟩⟩ := apply_src_projs_fields hasp
     obtain ⟨_, _, crun⟩ := ct
     have c0 : CurRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
         { step := 0#u32, choice := 0#u32 } tr := by
       unfold CurRun
       simpa [BeamcProofs.Ssa.deref_val] using crun
+    have gy := BeamcProofs.RouteB.Checker.WalkStateAt.iter_grow hi
+      (BeamcProofs.RouteB.Checker.WalkStateAt.good_of_event hte)
+    have gte := tgt_event_grow (barGrows gcG) hte
+    have g4 := walkRun_grow R0 gcG (barGrows gcG) hw (.inl (BeamcProofs.RouteB.Checker.Walk.iter_running hi))
     have no4 : ar4.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows
       (BeamcProofs.CertCheck.LiveWalk.grows_trans ⟨p4s, o4s⟩
-        (walkRun_grow R0 gcG (barGrows gcG) ((hw.iter hi).event hte) (.inl rfl))) fa2.2.2.1
+        (BeamcProofs.CertCheck.LiveWalk.grows_trans
+          (walkRun_grow R0 gcG (barGrows gcG) (hw.iter hi) (.inr fun _ h => by cases h))
+          gte)) fa2.2.2.1
     have h0 : BeamcProofs.CertCheck.ResVal.ResVal ps0 ar4s := by
       intro e he v hv
       rw [hps0] at he

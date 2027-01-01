@@ -445,9 +445,9 @@ theorem runs_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
         args cl := by
     intro pi ci ar0 w0 t hr hpc hs y psT lits ar st cur step op imm args ps' ar2 st2 cur2 ht hi hte
     obtain ⟨fa, vu, fa2⟩ := facts_next hr hpc hs ht hi hte
-    have ib := hI pi ci ar0 w0 t hr.1 hr.2.1 hr.2.2.1 (by have := hr.2.2.2.1; omega)
+    have ib := (hI pi ci ar0 w0 t hr.1 hr.2.1 hr.2.2.1 (by have := hr.2.2.2.1; omega)
       (fun j hj => (hr.2.2.2.2 j (by omega)).trans (by unfold push; rw [if_neg (by omega)])) y psT lits ht fa vu
-      (BeamcProofs.RouteB.Checker.Walk.iter_running hi)
+      (BeamcProofs.RouteB.Checker.Walk.iter_running hi)).1
     exact barHere_of_run R0 CutStepGlue.gcGrows F.table H hr hpc hs ht ib hi hte fa2
   refine ⟨?_, ?_, ?_⟩
   · obtain ⟨ch, hn⟩ := H.here

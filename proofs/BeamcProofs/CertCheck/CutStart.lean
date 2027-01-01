@@ -212,10 +212,16 @@ theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
       BeamcProofs.CertCheck.SrcMustFacts.srcMustStep ar4 f cert ci st = ok stM ∧
       certcheck_mach.path_check.src_projs f cert.cut.paths.val[pi.val] cert.paths.val[pi.val] = ok sp ∧
       certcheck_mach.path_check.apply_src_projs ar4 stM { startP env rd lits bf br tr al abi.stack_lo abi.stack_hi abi.lit_tuples with src_projs := sp } ssa_sym.sym.NONE = ok (ar4s, st2s, ps0) ∧
-      certcheck_mach.path_check.path_loop1 ar4s w1 cert.cut.paths.val[pi.val] segs.val[ci.val] st2s
+      (∃ smf,
+        certcheck_mach.path_check.smf_cur_init ar4s f st2s
+          (if h : ci.val < cert.cut.cuts.val.length then UScalar.cast .Usize (cert.cut.cuts.val[ci.val].2)
+           else core.num.Usize.MAX) cert.cut.paths.val[pi.val] = ok smf ∧
+        certcheck_mach.path_check.path_loop1 ar4s f.id f.mod_atom f.fun_atom f.arity f.conv
+          f.param_types f.ret_types f.blocks f.val_types w1 cert.cut.paths.val[pi.val]
+          cert.paths.val[pi.val] segs.val[ci.val] st2s
           opt_verify.VALID ps0
-          { step := 0#u32, choice := 0#u32 } none true =
-        ok (ar5, w2, cert.cut.paths.val[pi.val], st3, opt_verify.VALID, ps, cur, tend) ∧
+          smf { step := 0#u32, choice := 0#u32 } none true =
+        ok (ar5, w2, cert.cut.paths.val[pi.val], st3, opt_verify.VALID, ps, cur, tend)) ∧
       UScalar.cast .Usize cur.choice = alloc.vec.Vec.len cert.cut.paths.val[pi.val].g_arms ∧
       alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32)
         (alloc.vec.Vec.len f.val_types) ssa_sym.sym.NONE = ok env ∧
@@ -284,6 +290,21 @@ theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
   pb h as stM with hsm
   pb h as sp with hsp
   pb h as ⟨ar4s, st2s, ps0⟩ with haps
+  pb h as startBlk with hsb
+  have hsb_eq : startBlk =
+      if h : ci.val < cert.cut.cuts.val.length then UScalar.cast .Usize (cert.cut.cuts.val[ci.val].2)
+      else core.num.Usize.MAX := by
+    by_cases hci : ci.val < cert.cut.cuts.val.length
+    · rw [dif_pos hci]
+      rw [if_pos (by simpa [alloc.vec.Vec.len] using hci)] at hsb
+      pb hsb as ⟨_, i6⟩ with hidx
+      obtain ⟨_, heq⟩ := vidx_ok _ _ _ hidx
+      rw [← heq]; exact (Result.ok_injective hsb).symm
+    · rw [dif_neg hci]
+      rw [if_neg (by simpa [alloc.vec.Vec.len] using hci)] at hsb
+      exact (Result.ok_injective hsb).symm
+  subst hsb_eq
+  pb h as smf with hsmf
   pb h as ⟨ar5, work2, pc1, st3, code1, ps, cur, tend⟩ with hloop
   have hpc1 := path_loop1_pc hloop
   simp only at hpc1
@@ -313,7 +334,7 @@ theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
     ⟨hkl, hil, st0, st1, st2, ar1, ar2, ar3, vub, homes, v11, v14, l, v12, hst0, hvub, hhomes,
       ⟨alive0, ar1a, hal0, vraw, hvraw, h1⟩, hheap, hv11, rfl, hl, hv12, hv13, hv14, hv15, hsf⟩
   refine ⟨_, _, _, _, v13, v15, l1, v12, ar40, br, ar5, work2, st3, ps, cur, sp, ar4s, st2s, ps0, tend, v16, hpv,
-    hp0, rm, ar7, fo, ar8, ps1, work3, tr, al, hstart, ⟨hkl, homes, ar1, alive0, ar1a, hhomes, hal0, hal⟩, hsm, hsp, haps, hloop, hch', hv13, ⟨v14, hv14, hv15⟩, hv12, hpr, htr,
+    hp0, rm, ar7, fo, ar8, ps1, work3, tr, al, hstart, ⟨hkl, homes, ar1, alive0, ar1a, hhomes, hal0, hal⟩, hsm, hsp, haps, ⟨smf, hsmf, hloop⟩, hch', hv13, ⟨v14, hv14, hv15⟩, hv12, hpr, htr,
     hv16, hsrc, ?_⟩
   rcases fo with ⟨t, a⟩ | ⟨t⟩ | ⟨c, r⟩ | ⟨x⟩
   · -- `Edge t a`

@@ -414,7 +414,7 @@ theorem silent_op {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi} (hRB :
   obtain ⟨fa, vu⟩ := facts_at hA ht (by omega) hT hy
   have tpc : TgtPc (P.X g) (P.W g) pin ci (R.T.st k.1) y := by
     obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ :=
-      hI pi ci ar0 w0 tr hp.1 hp.2.1 hp.2.2.1 hp.2.2.2.1 hp.2.2.2.2 y psT lits hT fa vu hy
+      (hI pi ci ar0 w0 tr hp.1 hp.2.1 hp.2.2.1 hp.2.2.2.1 hp.2.2.2.2 y psT lits hT fa vu hy).1
     exact h
   obtain ⟨ch, hstep⟩ : ∃ ch, tr[i]? = some (y.2.2.1.step.val, ch) := by
     rcases step_of_trace hT ht hy with h | h

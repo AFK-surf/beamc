@@ -146,7 +146,7 @@ theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
   have I := T.inv ci hs
   obtain ⟨b, ws, rfl, -, -, hoff⟩ := edge_end_at hs I (F.ends ci hs) hc het hy hi
   obtain ⟨args, rfl⟩ := BeamcProofs.CertCheck.CutEndLabel.resolveEnd_edge hres
-  have hb := hI pi ci ar0 w0 t hci hA ht hit hch y psT lits hT fa vu hy
+  have hb := (hI pi ci ar0 w0 t hci hA ht hit hch y psT lits hT fa vu hy).1
   have nl := hno pi ci ar0 w0 t hci hA ht hit hch y psT lits hT hy
   have eF := (Sh g hg).2.2.2.2.2
   have hf : (R.T.st k.1).func = (P.X g).func := by

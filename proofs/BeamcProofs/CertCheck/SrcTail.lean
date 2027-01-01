@@ -264,7 +264,7 @@ theorem tail_fresh (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : Std.Us
     · rw [h0] at hin; cases hin
     have before := bars_before R ht hy hs
     unfold TgtAt at ht
-    obtain ⟨_, _, _, w1, ar3, st0', stM', env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, -, -, hpr, -, hsm, -, -, hasp, hw⟩ := ht
+    obtain ⟨_, _, _, w1, ar3, st0', stM', env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, smf0, q0, -, -, hpr, -, hsm, -, -, hasp, -, hw⟩ := ht
     obtain ⟨-, -, -, ⟨ws0, hps0⟩⟩ := apply_src_projs_fields hasp
     obtain ⟨_, _, crun⟩ := ct
     have cr0 : CurRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
@@ -295,26 +295,25 @@ theorem tail_fresh (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : Std.Us
     refine ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? (g1.1.trans (pre2.trans (preZ.trans n01))) h1', ?_⟩
     rintro ⟨e, he, -, v, hv, hvr⟩
     unfold TgtAt at ht
-    obtain ⟨_, _, _, w1, ar3, st0', _, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, -, -, hpr, -, -, -, -, hasp, hw⟩ := ht
+    obtain ⟨_, _, _, w1, ar3, st0', _, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, smf0, q0, -, -, hpr, -, -, -, -, hasp, -, hw⟩ := ht
     obtain ⟨p4s, o4s, -, ⟨ws0, hps0⟩⟩ := apply_src_projs_fields hasp
     have hbr := BeamcProofs.CertCheck.ResVal.walkRun_barRes hw
     have g4 : ar4.nodes.val <+: y.1.nodes.val := p4s.trans (walkRun_grow R gcG (barGrows gcG) hw (.inl hy)).1
-    have g42 := walkRun_grow R gcG (barGrows gcG) ((hw.iter hi).event hte) (.inl rfl)
-    have no4 : ar4.overflow = false := by
-      cases h0 : ar4.overflow
-      · rfl
-      · exfalso
-        have := g42.2 (o4s h0)
-        simp [no2] at this
-    have gy := BeamcProofs.RouteB.Checker.WalkStateAt.iter_grow hi
-      (BeamcProofs.RouteB.Checker.WalkStateAt.good_of_event hte)
+    have g42 := BeamcProofs.CertCheck.LiveWalk.grows_trans
+      (walkRun_grow R gcG (barGrows gcG) (WalkRun.iter hw hi) (.inr fun k hk => by cases hk))
+      (tgt_event_grow (barGrows gcG) hte)
+    have no4 : ar4.overflow = false :=
+      BeamcProofs.CertCheck.LiveWalk.ovf_of_grows
+        (BeamcProofs.CertCheck.LiveWalk.grows_trans ⟨p4s, o4s⟩ g42) no2
     obtain ⟨_, hfr⟩ := BeamcProofs.CertCheck.PairedVal.paired_results_fresh hpr
     have hlen : v.val < ar4.nodes.val.length := by
       rcases hfr e (by rw [hbr, hps0] at he; exact he) v hv with h | ⟨_, h, -⟩ | ⟨_, h, -⟩
       · rw [no4] at h; cases h
       · exact (List.getElem?_eq_some_iff.mp h).1
       · exact (List.getElem?_eq_some_iff.mp h).1
-    have hlenG : ar4.nodes.val.length ≤ ar.nodes.val.length := (g4.trans gy.1).length_le
+    have hlenG : ar4.nodes.val.length ≤ ar.nodes.val.length :=
+      (p4s.trans (walkRun_grow R gcG (barGrows gcG) (WalkRun.iter hw hi)
+        (.inr fun k hk => by cases hk)).1).length_le
     omega
 
 set_option maxHeartbeats 2000000 in
@@ -361,8 +360,9 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
     (gone : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ' ∧
       σ'.frame.point.pc = BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base b' + sb.instrs.val.length ∧
       SrcLeaves X σ' fun v =>
-      ∀ bar r, ps'.bars.val[psT.bars.val.length]? = some bar → bar.results.val = [r] → rv r v) :
-    SrcLeft X c σ' pi ci arS0 psS0 wS0 ps' (excVn psT ps' npin vn) pw st2.epoch.val rv := by
+      ∀ bar r, ps'.bars.val[psT.bars.val.length]? = some bar → bar.results.val = [r] → rv r v)
+    (hsmf : SmfForEs X pi ci ar0 w0 ps' Es) :
+    SrcLeft X c σ' pi ci ar0 w0 arS0 psS0 wS0 ps' (excVn psT ps' npin vn) pw st2.epoch.val rv := by
   have hsb : X.f.blocks.val[bu.val]? = some sb := by rw [h2.hbu]; exact h2.hsb
   have syZ : SrcRows X pi (cutBlock X c) arS0 psS0 wS0 b' z.2.2.2.1.val z.1 z.2.1 :=
     srcRows_row (hpc := hpc) (hpx := hpx) h1 h2
@@ -442,7 +442,7 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
         exact ⟨bar, hps.2 bar hb, hop, himm, hr'⟩
       · exact h0.2),
     pend.of_push n01 hps.1 hps.2, ?_, safe, hnames,
-    by rw [h2.hbu]; exact hpcσ, fun _ _ _ _ _ hw => ?_⟩
+    by rw [h2.hbu]; exact hpcσ, ⟨fun _ _ _ _ _ hw => ?_, hsmf⟩⟩
   · exact ⟨by rw [h2.hbu, ← hk]; exact syZ, hbif, fun _ => hne⟩
   · have e4 : ps1.next_bar.val = ps1.bars.val.length := by
       rw [← e2, hbarE, ← e3]; rfl

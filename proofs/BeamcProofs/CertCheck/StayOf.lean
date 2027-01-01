@@ -57,6 +57,28 @@ structure StayPrem (X : CutCtx World) (entryCsr entryCsr' : Nat → BitVec 64) (
       (ma pi ar0 w0) (pw pi ar0 w0) W pi
       ci ar0 w0
     σs σs σt σt' s choices y (restart ar2 st2 cur2) psT cc t
+  smfBr : ∀ a cc t, ev = .Branch a cc t →
+    ∀ (arS : BeamcCore.Opt.ssa_sym.sym.Arena) (psS : certcheck_mach.path_check.P)
+      (Es : BeamcProofs.SsaSym.Env) (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)),
+      BeamcProofs.SsaSym.EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es →
+      ValLinkV arS arS vn Es → DeadIsMapGet arS psS psT vn Es →
+      BeamcProofs.RouteB.Cut.Word.EpsOk X.linked X.f Es arS psS y.2.1.epoch.val →
+      ∀ (arS0 : BeamcCore.Opt.ssa_sym.sym.Arena) (psS0 : certcheck_mach.path_check.P) (wS0 : Std.U64),
+        SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
+        ((∃ b k, SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS) ∨
+          (BeamcProofs.RouteB.Cut.Word.ArOK X.linked arS ∧ arS0.nodes.val <+: arS.nodes.val ∧
+            BeamcProofs.SsaSym.Ext.Log psS = BeamcProofs.SsaSym.Ext.Log psS0)) →
+      (∀ w ∈ st2.terms.val, w.val < ar2.nodes.val.length) →
+      (∃ Zn' npin',
+        BeamcProofs.CertCheck.Walk.CohAtP
+          (CutEnvV X entryCsr' pin (ma pi ar0 w0) Zn' npin'
+            (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps')
+          Zn' (Reads.ofState (seen X W ci σt'
+            (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m)
+          (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (cm pi ar0 w0) (ma pi ar0 w0)
+          vn npin' ps'.lits (ar2, st2) ∧
+        BeamcProofs.CertCheck.Walk.AliveIn ar2 ps' st2.epoch) →
+      SmfForEs X pi ci ar0 w0 psT Es → SmfForEs X pi ci ar0 w0 ps' Es
   op : (∀ a cc t, ev ≠ .Branch a cc t) → OpenPrem X W pin ci σt σt' (restart ar2 st2 cur2) ps'
   mv : (∀ a cc t, ev ≠ .Branch a cc t) →
     MovedCross X entryCsr entryCsr' pin c cm ma pw W σs σt σt' pi ci ar0 w0 y (restart ar2 st2 cur2) psT ps'
@@ -78,6 +100,28 @@ structure StayTgt (X : CutCtx World) (entryCsr entryCsr' : Nat → BitVec 64) (p
       (ma pi ar0 w0) (pw pi ar0 w0) W pi
       ci ar0 w0
     σs σs σt σt' s choices y (restart ar2 st2 cur2) psT cc t
+  smfBr : ∀ a cc t, ev = .Branch a cc t →
+    ∀ (arS : BeamcCore.Opt.ssa_sym.sym.Arena) (psS : certcheck_mach.path_check.P)
+      (Es : BeamcProofs.SsaSym.Env) (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)),
+      BeamcProofs.SsaSym.EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es →
+      ValLinkV arS arS vn Es → DeadIsMapGet arS psS psT vn Es →
+      BeamcProofs.RouteB.Cut.Word.EpsOk X.linked X.f Es arS psS y.2.1.epoch.val →
+      ∀ (arS0 : BeamcCore.Opt.ssa_sym.sym.Arena) (psS0 : certcheck_mach.path_check.P) (wS0 : Std.U64),
+        SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
+        ((∃ b k, SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS) ∨
+          (BeamcProofs.RouteB.Cut.Word.ArOK X.linked arS ∧ arS0.nodes.val <+: arS.nodes.val ∧
+            BeamcProofs.SsaSym.Ext.Log psS = BeamcProofs.SsaSym.Ext.Log psS0)) →
+      (∀ w ∈ st2.terms.val, w.val < ar2.nodes.val.length) →
+      (∃ Zn' npin',
+        BeamcProofs.CertCheck.Walk.CohAtP
+          (CutEnvV X entryCsr' pin (ma pi ar0 w0) Zn' npin'
+            (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps')
+          Zn' (Reads.ofState (seen X W ci σt'
+            (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m)
+          (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (cm pi ar0 w0) (ma pi ar0 w0)
+          vn npin' ps'.lits (ar2, st2) ∧
+        BeamcProofs.CertCheck.Walk.AliveIn ar2 ps' st2.epoch) →
+      SmfForEs X pi ci ar0 w0 psT Es → SmfForEs X pi ci ar0 w0 ps' Es
   ctxAddr : ∀ k, ev = .Gc k → σt'.proc.ctxAddr = σt.proc.ctxAddr
   pc : ∀ k, ev = .Gc k → TgtPc X W pin ci σt' (restart ar2 st2 cur2)
   mv : ∀ k, ev = .Gc k →
@@ -113,7 +157,7 @@ theorem stayPrem_of (R : Reads) (gcG : GcGrows) {X : CutCtx World} {entryCsr ent
     obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ := id hb
     exact h
   have nofail := event_nofail R hs htp hi hte
-  refine ⟨nofail, P.br, fun nbr => ?_, fun nbr => ?_, P.gc⟩
+  refine ⟨nofail, P.br, P.smfBr, fun nbr => ?_, fun nbr => ?_, P.gc⟩
   on_goal 2 =>
     rcases event_cases hte (BeamcProofs.CertCheck.SlotRun.event_nobad hi hte) nofail with
       ⟨a, b, d, e, he⟩ | ⟨k, he⟩ | ⟨a, cc, t, he⟩

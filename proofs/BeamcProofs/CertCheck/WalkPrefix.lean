@@ -465,14 +465,17 @@ theorem tgt_event_grow (bar : BarGrows) {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Aren
 /-- **The target walk only grows the arena**: from its start to every state of the run that is
 running or whose stop the path accepts (a `Bad` stop's code `VALID`: none, by `cm_ne`). -/
 theorem walkRun_grow (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) (bar : BarGrows) {s : opt_verify.seg.Segment}
-    {choices : Slice Std.U32} {x0 : BeamcProofs.RouteB.Checker.Walk.WState}
-    {ps0 : certcheck_mach.path_check.P} {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState}
-    {ps : certcheck_mach.path_check.P} (h : WalkRun s choices x0 ps0 n y ps)
+    {choices : Slice Std.U32} {cfg : SmfCtx}
+    {x0 : BeamcProofs.RouteB.Checker.Walk.WState}
+    {ps0 : certcheck_mach.path_check.P} {q0 : SmfState} {n : Nat}
+    {y : BeamcProofs.RouteB.Checker.Walk.WState}
+    {ps : certcheck_mach.path_check.P} {q : SmfState}
+    (h : WalkRun s choices cfg x0 ps0 q0 n y ps q)
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID) :
     Grow (x0.1, x0.2.1) (y.1, y.2.1) := by
   induction h with
   | refl => exact ⟨List.prefix_refl _, id⟩
-  | @iter n y z ps hw hi ih =>
+  | @iter n y z ps q hw hi ih =>
     have g0 := ih (.inl (iter_running hi))
     rcases y with ⟨ar, st, cur, ev, run⟩
     rcases z with ⟨ar', st', cur', ev', run'⟩
@@ -489,7 +492,7 @@ theorem walkRun_grow (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) (bar : Bar
       rcases hy with hy | hy
       · simp only at hy; rw [hy] at hf; cases hf
       · exact hy k hk
-  | @event n ar st cur ev ps ar2 st2 ps1 cur2 hw ht ih =>
+  | @event n ar st cur ev ps q ar2 st2 st3 ps1 cur2 q2 hw ht hsmf ih =>
     have hb : ∀ k, ev = .Bad k → k = opt_verify.VALID := by
       intro k hk
       subst hk
@@ -497,6 +500,8 @@ theorem walkRun_grow (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) (bar : Bar
       simp only at ht
       ok_inj ht
       first | exact ht.1.1 | exact ht.1
-    exact grow_trans (ih (.inr hb)) (tgt_event_grow bar ht)
+    have g0 := ih (.inr hb)
+    have g1 := tgt_event_grow bar ht
+    exact ⟨g0.1.trans g1.1, fun h => g1.2 (g0.2 h)⟩
 
 end BeamcProofs.CertCheck.CutWalk

@@ -605,8 +605,8 @@ theorem next_run {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row si
   obtain ⟨pi, ci, ar0, w0, tr, hr⟩ := runAt_of F hp hx hl
   obtain ⟨hpc, hs, y, psT, lits, hT, hy, fa, vu, w⟩ := walk_step hr
   have I := T.inv ci hs
-  have hb := hI pi ci ar0 w0 tr hr.1 hr.2.1 hr.2.2.1 (by have := hr.2.2.2.1; omega)
-    (fun j hj => (hr.2.2.2.2 j (by omega)).trans (push_same j hj)) y psT lits hT fa vu hy
+  have hb := (hI pi ci ar0 w0 tr hr.1 hr.2.1 hr.2.2.1 (by have := hr.2.2.2.1; omega)
+    (fun j hj => (hr.2.2.2.2 j (by omega)).trans (push_same j hj)) y psT lits hT fa vu hy).1
   have tpc : TgtPc (P.X g) (P.W g) pin ci (R.T.st k.1) y := by
     obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ := id hb
     exact h

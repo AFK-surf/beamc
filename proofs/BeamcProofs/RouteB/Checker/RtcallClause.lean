@@ -143,7 +143,7 @@ theorem rt_here {g c k0 i : Nat} (F : FnFacts P g) (T : TableOf P g) (tr : P.Tra
   obtain ⟨y, psT, lits, ar, st, cur, step, op, imm, args, ar2, st2, cur2, ps', ht, hy, fa, vu, hi, hte, fa2⟩ :=
     barrier_of_src hA ct (by omega) hxp hsg (e.symm.trans hsrc)
   obtain ⟨hci, -, -, hit, hch'⟩ := id ip
-  have hb := hI pi ci ar0 w0 t hci hA ct hit hch' y psT lits ht fa vu hy
+  have hb := (hI pi ci ar0 w0 t hci hA ct hit hch' y psT lits ht fa vu hy).1
   have hpos : TgtPc (P.X g) (P.W g) pin ci σt y := by
     obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ := hb
     exact h

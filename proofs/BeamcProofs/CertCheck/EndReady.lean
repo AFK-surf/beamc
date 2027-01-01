@@ -67,7 +67,7 @@ def TgtEndAt (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym
     (e : opt_verify.seg.SegEnd) (arE : BeamcCore.Opt.ssa_sym.sym.Arena) (stE : certcheck_mach.MState) : Prop :=
   ∃ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
     (hs : ci.val < X.segs.val.length),
-  ∃ w1 ar3 st stM env rd lits ar4 br bf tr sp ar4s st2s ps0 al n curE stp psE,
+∃ w1 ar3 st stM env rd lits ar4 br bf tr sp ar4s st2s ps0 al smf0 n curE stp psE qE,
     StartRun X.f X.cert X.abi X.bifs ci.val ar0 w0 w1 ar3 st env rd lits ∧
     AliveRun X.f X.cert X.abi ci.val ar0 al ∧
     certcheck_mach.path_check.paired_results ar3 X.f X.cert.cut.paths.val[pi.val]
@@ -77,11 +77,14 @@ def TgtEndAt (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym
     alloc.slice.Slice.to_vec (BuiltinClone (Std.U32 × Std.U32 × Std.Usize)) X.bifs = ok bf ∧
     certcheck_mach.path_check.src_projs X.f X.cert.cut.paths.val[pi.val] X.cert.paths.val[pi.val] = ok sp ∧
     certcheck_mach.path_check.apply_src_projs ar4 stM { startP env rd lits bf br tr al X.abi.stack_lo X.abi.stack_hi X.abi.lit_tuples with src_projs := sp } ssa_sym.sym.NONE = ok (ar4s, st2s, ps0) ∧
+    certcheck_mach.path_check.smf_cur_init ar4s X.f st2s (startBlkOf X.cert ci)
+      X.cert.cut.paths.val[pi.val] = ok smf0 ∧
     WalkRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
+      { f := X.f, pc := X.cert.cut.paths.val[pi.val], px := X.cert.paths.val[pi.val] }
       (ar4s, st2s, { step := 0#u32, choice := 0#u32 },
         certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)
-      ps0 n
-      (arE, stE, curE, .End stp e, false) psE
+      ps0 (smf0, w1) n
+      (arE, stE, curE, .End stp e, false) psE qE
 
 /-- **The segment end the target walk of path `pi` stops at.** -/
 def TgtEnd (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64)
@@ -217,6 +220,24 @@ theorem src_walk_end {X : CutCtx World} {pi ci : Std.Usize}
   pb h as stM' with hsm'
   pb h as sp' with hsp'
   pb h as ⟨ar4s', st2s', ps0'⟩ with hasp'
+  pb h as i5sb with hi5sb
+  have hsb_eq : i5sb = startBlkOf X.cert ci := by
+    unfold startBlkOf
+    by_cases hci_lt : ci.val < X.cert.cut.cuts.val.length
+    · rw [dif_pos hci_lt]
+      rw [if_pos (by simpa [alloc.vec.Vec.len] using hci_lt)] at hi5sb
+      obtain ⟨⟨_, i6⟩, hidx, hi5sb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hi5sb
+      obtain ⟨_, hval⟩ := vidx_ok _ _ _ hidx
+      have := Result.ok_injective hi5sb
+      rw [← this]
+      have : i6 = (X.cert.cut.cuts.val[ci.val]'hci_lt).2 := by
+        have := congrArg Prod.snd hval; exact this
+      rw [this]
+    · rw [dif_neg hci_lt]
+      rw [if_neg (by simpa [alloc.vec.Vec.len] using hci_lt)] at hi5sb
+      exact (Result.ok_injective hi5sb).symm
+  pb h as smf0 with hsmf0
+  rw [hsb_eq] at hsmf0
   pb h as ⟨ar5', work2, pc1, st3', code1, ps', cur', tend'⟩ with hloop'
   have hpc1 := BeamcProofs.CertCheck.PathRank.path_loop1_pc hloop'
   simp only at hpc1
@@ -242,13 +263,13 @@ theorem src_walk_end {X : CutCtx World} {pi ci : Std.Usize}
     ⟨hkl, hil, st0, st1, st2, ar1, ar2, ar3', vub, homes, v11, v14, l, v12, hst0, hvub, hhomes,
       ⟨alive0, ar1a, hal0, vraw, hvraw, h1⟩, hheap, hv11, rfl, hl, hv12, hv13, hv14, hv15, hsf⟩
   have halive : AliveRun X.f X.cert X.abi ci.val ar0 al' := ⟨hkl, homes, ar1, alive0, ar1a, hhomes, hal0, hal'⟩
-  obtain ⟨n, stp, e, rfl, hw⟩ := path_loop1_walk hloop'
+  obtain ⟨n, stp, e, qE, rfl, hw⟩ := path_loop1_walk hloop'
   have hte : TgtEndAt X pi ci ar0 w0 e ar5' st3' :=
-    ⟨hpcl, hpxl, hsegl, work1, ar40, _, stM', v13, v15, l1, ar4', br', v12, tr', sp', ar4s', st2s', ps0', al', n, cur', stp, ps',
-      hstart, halive, hpr', htr', hsm', hv12, hsp', hasp', hw⟩
+    ⟨hpcl, hpxl, hsegl, work1, ar40, _, stM', v13, v15, l1, ar4', br', v12, tr', sp', ar4s', st2s', ps0', al', smf0, n, cur', stp, ps', qE,
+      hstart, halive, hpr', htr', hsm', hv12, hsp', hasp', hsmf0, hw⟩
   refine ⟨hpcl, hpxl, ar7, _, work2, fo, ar8, ps1, work3, e,
     ⟨hpcl, hpxl, hsegl, work1, ar40, _, stM', v13, v15, l1, ar4', br', v12, tr', sp', ar4s', st2s', ps0', ar5', st3', ps', cur', some e,
-      v16, ar7, stH, hpv, stH2, hp0, st0, stH3, rm, al', hstart, halive, hpr', htr', hsm', hv12, hsp', hasp', hloop', hv16, hh1,
+      v16, ar7, stH, hpv, stH2, hp0, st0, stH3, rm, al', hstart, halive, hpr', htr', hsm', hv12, hsp', hasp', ⟨smf0, hsmf0, hloop'⟩, hv16, hh1,
       hst0, hh2, hh3, rfl, rfl⟩, hsrc,
     ⟨ar5', st3', hte⟩, ?_⟩
   have key : ∀ {c1 : Std.U8} {k1 : Result (Std.U8 × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64)},
@@ -412,9 +433,8 @@ theorem TgtEndAt.of_iter {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore
     (hi : BeamcProofs.RouteB.Checker.Walk.Iter X.segs.val[ci.val]
       (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y (ar, st, cur, .End stp e', false)) :
     e' = e ∧ ar = arE ∧ st = stE := by
-  obtain ⟨_, _, _, w1, ar3, st0, stM0, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hw⟩ := ht
-  obtain ⟨_, _, _, w1', ar3', st0', stM0', env', rd', lits', ar4', br', bf', tr', sp', ar4s', st2s', ps0', al', n, curE, stpE, psE, hsr',
-    hal', hpr', htr', hsm', hbf', hsp', hasp', hw'⟩ := h
+  obtain ⟨_, _, _, w1, ar3, st0, stM0, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, smf0, q0, hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hsmf0, hw⟩ := ht
+  obtain ⟨_, _, _, w1', ar3', st0', stM0', env', rd', lits', ar4', br', bf', tr', sp', ar4s', st2s', ps0', al', smf0', n, curE, stpE, psE, qE, hsr', hal', hpr', htr', hsm', hbf', hsp', hasp', hsmf0', hw'⟩ := h
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := startRun_det hsr' hsr
   obtain rfl := AliveRun.det hal hal'
   rw [hpr] at hpr'
@@ -428,6 +448,7 @@ theorem TgtEndAt.of_iter {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore
   have easp := Result.ok_injective hasp'
   simp only [Prod.mk.injEq] at easp
   obtain ⟨rfl, rfl, rfl⟩ := easp
+  rw [hsmf0] at hsmf0'; obtain rfl := Result.ok_injective hsmf0'
   have rest := rtg_rest ((rtg_of_walkRun hw).tail (.iter hi)) (rtg_of_walkRun hw') end_stuck
   rcases Relation.ReflTransGen.cases_head rest with h | ⟨d, h, -⟩
   · simp only [Prod.mk.injEq, certcheck_mach.Ev.End.injEq] at h
@@ -1205,12 +1226,26 @@ theorem end_epochs (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
       (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y (ar, st, cur, .End stp e, false)) :
     Log psS0 = Log psT ∧ ar.nodes.val <+: arS0.nodes.val ∧ RecOk y.2.1.epoch.val psT ∧
       psS0.next_bar.val = psS0.next_pair.val := by
-  obtain ⟨_, _, arE, stE, curE, stpE, eE, psE, run, hlog, preE, rk, hnb⟩ :=
+  obtain ⟨_, hpx, _, arE, stE, curE, stpE, eE, psE, qT, qE, run, hlog, preE, rk, hnb⟩ :=
     tgt_rest R ht (BeamcProofs.RouteB.Checker.Walk.iter_running hi) hs
-  have rest := rtg_rest (Relation.ReflTransGen.single (.iter (ps := psT) hi)) run end_stuck
+  have rest : Relation.ReflTransGen (MStep X.segs.val[ci.val]
+      (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
+      { f := X.f, pc := X.cert.cut.paths.val[pi.val], px := X.cert.paths.val[pi.val] })
+      ((ar, st, cur, .End stp e, false), psT, qT) ((arE, stE, curE, .End stpE eE, false), psE, qE) := by
+    rcases Relation.ReflTransGen.cases_head run with h | ⟨⟨m1, p1, q1⟩, h1, r1⟩
+    · have : y.2.2.2.2 = false := congrArg (fun z => z.1.2.2.2.2) h
+      rw [BeamcProofs.RouteB.Checker.Walk.iter_running hi] at this; cases this
+    · cases h1 with
+      | iter hi1 =>
+        have hdet : m1 = (ar, st, cur, .End stp e, false) :=
+          ControlFlow.cont.inj (Result.ok_injective (hi1.symm.trans hi))
+        subst hdet
+        exact r1
+      | event _ _ =>
+        have := BeamcProofs.RouteB.Checker.Walk.iter_running hi; cases this
   rcases Relation.ReflTransGen.cases_head rest with h | ⟨d, h, -⟩
   · simp only [Prod.mk.injEq] at h
-    obtain ⟨⟨rfl, -⟩, rfl⟩ := h
+    obtain ⟨⟨rfl, -⟩, rfl, -⟩ := h
     exact ⟨hlog, preE, rk, hnb⟩
   · exact absurd h (end_stuck d)
 
@@ -1250,9 +1285,12 @@ theorem ok_at_end (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Us
     Ok X.linked X.f Es arS psS := by
   obtain ⟨hlog, pre0, rk, hnb⟩ := end_epochs R ht hs hpc hsg hi
   obtain ⟨okS, preS, hlS, -, -⟩ := src_sync_facts_of hA hs sy hnb (fun _ he => absurd he hne)
-  have prey : y.1.nodes.val <+: ar.nodes.val :=
-    rtg_grow R gcG (b := ((ar, st, cur, certcheck_mach.Ev.End stp e, false), psT))
-      (Relation.ReflTransGen.single (.iter (ps := psT) hi)) (.inr fun _ h => by cases h)
+  have prey : y.1.nodes.val <+: ar.nodes.val := by
+    obtain ⟨_, hpx, _, _, _, _, _, _, _, qT, _, -, -, -, -, -⟩ :=
+      tgt_rest R ht (BeamcProofs.RouteB.Checker.Walk.iter_running hi) hs
+    exact rtg_grow R gcG (cfg := { f := X.f, pc := X.cert.cut.paths.val[pi.val], px := X.cert.paths.val[pi.val] })
+      (b := ((ar, st, cur, certcheck_mach.Ev.End stp e, false), psT, qT))
+      (Relation.ReflTransGen.single (.iter (ps := psT) (q := qT) hi)) (.inr fun _ h => by cases h)
   have pre := (prey.trans pre0).trans preS
   have hl := hlS.trans hlog
   simp only [Prod.mk.injEq] at hl
@@ -1565,7 +1603,7 @@ theorem no_unreachable (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} 
       (Vw := ViewFacts X.f Zn npin y.1 y.2.1) rfl al (List.prefix_refl _) hlit hnames
     obtain ⟨b', sb, bu, z, σ1, tr, hbu, hsb, ⟨hk, nbif, arm, ar', ps', w', hterm, -⟩, -, -, -, at1, -, -⟩ :=
       end_ready R gcG hA ht (fun _ h => by cases h) (fun _ _ h => by cases h) hs hpc hpx hwalk hsg hi coh fa termL
-        side aliveLt sy hnp hmod hpcσ env S link (fun i t v hd hv u => (hnd i t v hd hv).2 u) eps reach safe
+        side aliveLt sy hnp hmod hpcσ env S link (fun i t v hd hv u => (hnd i t v hd hv).2 u) eps reach safe.1
         (typed_of_accepted hA _ _ _ hs _ _ _ _ sy)
         (fun _ h => litTuplesOk_of_facts lf hlit hnames.1 h)
     subst hbu

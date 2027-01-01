@@ -57,12 +57,35 @@ theorem barrier_lits (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
       (∀ x ∈ ps'.lit_at.val, x.2.2.2.val ≤ st.epoch.val) ∧
       ∃ bar, psS0.bars.val[psT.bars.val.length]? = some bar ∧ ps'.bars.val[psT.bars.val.length]? = some bar ∧
         bar.epoch = st.epoch := by
-  obtain ⟨_, _, arE, stE, curE, stp, e, psE, run, hlog, -, rk, -⟩ := tgt_rest R ht hy hs
-  have hz : Relation.ReflTransGen (MStep X.segs.val[ci.val]
-      (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)) (y, psT)
-      ((ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps') :=
-    (Relation.ReflTransGen.single (.iter hi)).tail (.event hte)
-  have rest := rtg_rest hz run end_stuck
+  obtain ⟨_, _, _, arE, stE, curE, stp, e, psE, qT, qE, run, hlog, -, rk, -⟩ := tgt_rest R ht hy hs
+  have ⟨q2, hz, rest⟩ : ∃ q2,
+      Relation.ReflTransGen (MStep X.segs.val[ci.val]
+        (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
+        { f := X.f, pc := X.cert.cut.paths.val[pi.val], px := X.cert.paths.val[pi.val] }) (y, psT, qT)
+        ((ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps', q2) ∧
+      Relation.ReflTransGen (MStep X.segs.val[ci.val]
+        (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
+        { f := X.f, pc := X.cert.cut.paths.val[pi.val], px := X.cert.paths.val[pi.val] })
+        ((ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps', q2)
+        ((arE, stE, curE, .End stp e, false), psE, qE) := by
+    rcases Relation.ReflTransGen.cases_head run with h0 | ⟨⟨m1, p1, q1⟩, h1, r1⟩
+    · have e := congrArg (fun x => x.1.2.2.2.2) h0; simp [hy] at e
+    · cases h1 with
+      | iter hi1 =>
+        have hdet : m1 = (ar, st, cur, .Barrier step op imm args, false) :=
+          ControlFlow.cont.inj (Result.ok_injective (hi1.symm.trans hi))
+        subst hdet
+        rcases Relation.ReflTransGen.cases_head r1 with h2 | ⟨⟨m2, p2, q2⟩, h2, r2⟩
+        · simp at h2
+        · cases h2 with
+          | iter hi2 => exact absurd (BeamcProofs.RouteB.Checker.Walk.iter_running hi2) (by simp)
+          | event hte2 hsmf2 =>
+            have e2 := Result.ok_injective (hte2.symm.trans hte)
+            simp only [Prod.mk.injEq] at e2
+            obtain ⟨-, rfl, rfl, rfl, rfl⟩ := e2
+            obtain ⟨rfl, -⟩ := hsmf2.nonbranch (fun _ _ _ h => by cases h)
+            exact ⟨q2, (Relation.ReflTransGen.single (.iter hi)).tail (.event hte hsmf2), r2⟩
+      | event _ _ => cases hy
   have evz := iter_evEp R hi (.inr (fun k hk => by cases hk)) (.inr ⟨.inl hy, rfl⟩)
   have hep : st.epoch.val = y.2.1.epoch.val := by
     rcases evz with ⟨⟨-, k, hk⟩, -⟩ | ⟨-, h⟩

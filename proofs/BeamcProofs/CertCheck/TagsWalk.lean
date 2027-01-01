@@ -931,9 +931,13 @@ open BeamcProofs.CertCheck.Walk (Grow iter_grows_v) in
 open BeamcProofs.CertCheck.CutWalk in
 /-- **TAGS-BELOW along the target walk.** -/
 theorem tagsBelow_run (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {s : opt_verify.seg.Segment}
-    {choices : Slice Std.U32} {x0 : BeamcProofs.RouteB.Checker.Walk.WState}
-    {ps0 : certcheck_mach.path_check.P} {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState}
-    {ps : certcheck_mach.path_check.P} (h : WalkRun s choices x0 ps0 n y ps)
+    {choices : Slice Std.U32} {cfg : SmfCtx} {x0 : BeamcProofs.RouteB.Checker.Walk.WState}
+    {ps0 : certcheck_mach.path_check.P} {q0 : SmfState} {n : Nat}
+    {y : BeamcProofs.RouteB.Checker.Walk.WState} {ps : certcheck_mach.path_check.P} {q : SmfState}
+    (h : WalkRun s choices cfg x0 ps0 q0 n y ps q)
+    (hTerms : ∀ n' ar' st' cur' ev' run' ps' q',
+      WalkRun s choices cfg x0 ps0 q0 n' (ar', st', cur', ev', run') ps' q' →
+      ∀ t ∈ st'.terms.val, t.val < ar'.nodes.val.length)
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID)
     (wf : Arena.WF (wArena y.1)) (no : y.1.overflow = false) (h0 : TagsBelow x0.1 x0.2.1)
     (hstep : ∀ ar st ps' ar2 st2 ps1 cur cur2 ev,
@@ -945,14 +949,14 @@ theorem tagsBelow_run (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {s : opt_
         (∀ m ∈ stB.moved.val, m.2.2.val < arB.nodes.val.length) ∧
         (∀ t ∈ stB.terms.val, t.val < arB.nodes.val.length) ∧
         (∀ p ∈ psB.src_proj_words.val, p.2.val < arB.nodes.val.length))
-    (hmv : ∀ n' y' ps', WalkRun s choices x0 ps0 n' y' ps' →
+    (hmv : ∀ n' y' ps' q', WalkRun s choices cfg x0 ps0 q0 n' y' ps' q' →
       ∀ m ∈ y'.2.1.moved.val, m.2.2.val < y'.1.nodes.val.length) :
     TagsBelow y.1 y.2.1 := by
   have back : ∀ {a b : Arena}, a.nodes.val <+: b.nodes.val → Arena.WF (wArena b) → Arena.WF (wArena a) :=
     fun pre w i n hi => w i n (BeamcProofs.CertCheck.AddSound.prefix_getElem? (wArena_prefix pre) hi)
   induction h with
   | refl => exact h0
-  | @iter n y z ps hw hi ih =>
+  | @iter n y z ps q hw hi ih =>
     have hrun := iter_running hi
     rcases y with ⟨ar, st, cur, ev, run⟩
     rcases z with ⟨ar', st', cur', ev', run'⟩
@@ -974,11 +978,11 @@ theorem tagsBelow_run (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {s : opt_
         | false => rfl
         | true => rw [g.2 h] at no; cases no
       refine (ih (.inl rfl) (back g.1 wf) no0).next (iter_tags R s choices stp hi hs ?_
-        (hmv _ _ _ (.iter hw hi))) g.1 wf
+        (hmv _ _ _ _ (.iter hw hi))) g.1 wf
       intro hf k hk
       subst hk
       exact BeamcProofs.CertCheck.CutEndLabel.body_bad hi hf (hv hf k rfl)
-  | @event n ar st cur ev ps ar2 st2 ps1 cur2 hw ht ih =>
+  | @event n ar st cur ev ps q ar2 st2 st3 ps1 cur2 q2 hw ht hsmf ih =>
     have hb : ∀ k, ev = .Bad k → k = opt_verify.VALID := by
       intro k hk
       subst hk
@@ -991,7 +995,21 @@ theorem tagsBelow_run (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {s : opt_
       cases h : ar.overflow with
       | false => rfl
       | true => rw [g.2 h] at no; cases no
-    exact (ih (.inr hb) (back g.1 wf) no0).next (tgt_event_facts R ht (hmv _ _ _ (.event hw ht))) g.1 wf
+    obtain ⟨isb, w1, hisb, hw1, hma⟩ := hsmf
+    have hfm := BeamcProofs.CertCheck.SrcMustFacts.maybe_advance_smf_frame hma
+    have hmv2 : ∀ m ∈ st2.moved.val, m.2.2.val < ar2.nodes.val.length := by
+      have hm := hmv _ _ _ _ (.event hw ht ⟨isb, w1, hisb, hw1, hma⟩)
+      dsimp only at hm
+      rw [show st3.moved = st2.moved by unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hfm; rw [hfm]] at hm
+      exact hm
+    have htb : TagsBelow ar2 st2 :=
+      (ih (.inr hb) (back g.1 wf) no0).next (tgt_event_facts R ht hmv2) g.1 wf
+    have htm := BeamcProofs.CertCheck.SrcMustFacts.maybe_advance_smf_terms hma
+    have htrm := hTerms _ _ _ _ _ _ _ _ (.event hw ht ⟨isb, w1, hisb, hw1, hma⟩)
+    intro e he
+    rcases htm.2.1 e he with he2 | hmem
+    · exact htb e he2
+    · exact htrm e.1 (htm.1 ▸ hmem)
 
 /-! ## The walk's start -/
 
@@ -1217,6 +1235,9 @@ theorem tagsBelow_tgtAt (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : Cu
     {pi ci : Std.Usize} {ar0 : Arena} {w0 : Std.U64} {i : Nat}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
     {lits : certcheck_word.Lits} (ht : TgtAt X pi ci ar0 w0 i y psT lits)
+    (hTerms : ∀ j ar' st' cur' ev' run' ps' lits',
+      TgtAt X pi ci ar0 w0 j (ar', st', cur', ev', run') ps' lits' →
+      ∀ t ∈ st'.terms.val, t.val < ar'.nodes.val.length)
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID)
     (wf : Arena.WF (wArena y.1)) (no : y.1.overflow = false)
     (hstep : ∀ ar st ps' ar2 st2 ps1 cur cur2 ev,
@@ -1228,12 +1249,12 @@ theorem tagsBelow_tgtAt (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : Cu
         (∀ m ∈ stB.moved.val, m.2.2.val < arB.nodes.val.length) ∧
         (∀ t ∈ stB.terms.val, t.val < arB.nodes.val.length) ∧
         (∀ p ∈ psB.src_proj_words.val, p.2.val < arB.nodes.val.length))
-    (hmv : ∀ s choices x0 ps0 n' y' ps', WalkRun s choices x0 ps0 n' y' ps' →
+    (hmv : ∀ s choices cfg x0 ps0 q0 n' y' ps' q', WalkRun s choices cfg x0 ps0 q0 n' y' ps' q' →
       ∀ m ∈ y'.2.1.moved.val, m.2.2.val < y'.1.nodes.val.length)
     (htr0 : ∀ w1 ar3 st env rd, StartRun X.f X.cert X.abi X.bifs ci.val ar0 w0 w1 ar3 st env rd lits →
       ∀ t ∈ st.terms.val, t.val < ar3.nodes.val.length) : TagsBelow y.1 y.2.1 := by
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, hsr, -, hpr, htr, hsm, hbf, hsp, hasp, hw⟩ := ht
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, smf0, q0, hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hsmf0, hw⟩ := ht
   have gw := walkRun_grow R gcG (barGrows gcG) hw hy
   have no4s : ar4s.overflow = false := by
     cases ho : ar4s.overflow with
@@ -1246,8 +1267,13 @@ theorem tagsBelow_tgtAt (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : Cu
       rw [show stM.terms = st.terms by unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hm; rw [hm]] at ht'
       exact Nat.lt_of_lt_of_le (htr0 w1 ar3 st env rd hsr t ht') g34.1.length_le)
     (fun p hp => by simp [startP] at hp) no4s
-  refine tagsBelow_run R gcG hw hy wf no (fun e he => ?_) (fun ar st ps' ar2 st2 ps1 cur cur2 ev ht' =>
-    hstep ar st ps' ar2 st2 ps1 cur cur2 ev _ ht') (fun n' y' ps' hw' => hmv _ _ _ _ n' y' ps' hw')
+  refine tagsBelow_run R gcG hw
+    (fun n' ar' st' cur' ev' run' ps' q' hw' =>
+      hTerms n' ar' st' cur' ev' run' ps' lits
+        ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, smf0, q',
+          hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hsmf0, hw'⟩)
+    hy wf no (fun e he => ?_) (fun ar st ps' ar2 st2 ps1 cur cur2 ev ht' =>
+    hstep ar st ps' ar2 st2 ps1 cur cur2 ev _ ht') (fun n' y' ps' q' hw' => hmv _ _ _ _ _ _ n' y' ps' q' hw')
   rcases htf e he with h0 | h0
   · rcases (BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_below hsm).2.1 e h0 with h1 | ⟨_, hlt⟩
     · rw [(startRun_facts hsr).1.1] at h1; cases h1
