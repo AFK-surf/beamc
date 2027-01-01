@@ -207,12 +207,26 @@ theorem edge_err_ne_zero {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
   · have e := (Prod.mk.inj (Result.ok_injective h)).1
     cases e; simp [mach_verify.segprod.ERR_FRAME]
   · unfold mach_verify.segprod.push_end at h
-    dsimp only at h
-    split at h
-    · have e := (Prod.mk.inj (Result.ok_injective h)).1
+    obtain ⟨⟨r, p1⟩, hr, h⟩ := (bind_eq_ok _ _ _).mp h
+    rcases push_step_ok hr with ⟨rfl, rfl⟩ | ⟨val, rfl, -⟩
+    · obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+      cases Result.ok_injective hcf
+      dsimp only at h
+      obtain ⟨r1, hr1, h⟩ := (bind_eq_ok _ _ _).mp h
+      have hr1e : r1 = .Err mach_verify.segprod.ERR_SEGMENT_SIZE := by
+        unfold core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual at hr1
+        dsimp only at hr1
+        obtain ⟨_, hr1', hr1⟩ := (bind_eq_ok _ _ _).mp hr1
+        cases Result.ok_injective hr1'
+        exact (Result.ok_injective hr1).symm
+      subst hr1e
+      have e := (Prod.mk.inj (Result.ok_injective h)).1
       cases e; simp [mach_verify.segprod.ERR_SEGMENT_SIZE]
-    · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    · obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+      cases Result.ok_injective hcf
+      dsimp only at h
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       have e := (Prod.mk.inj (Result.ok_injective h)).1
       cases e
