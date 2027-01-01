@@ -2185,7 +2185,7 @@ theorem liftAsp_of_barrier {X : CutCtx World} {entryCsr' : Nat → BitVec 64}
     if h : v < 2 ^ UScalarTy.U32.numBits then
       (σs' (min (k - (ss0.val + 1)) mP)).frame.regs (slot X.entry (Std.U32.ofNatCore v h))
     else none
-  intro Zn' vn npin fz mv arB stB psMid psAsp hpw0 hasp hco0 nfB
+  intro Zn' vn npin fz mv arB stB psMid psAsp R' npinB npinK hpw0 hasp hco0 nfB
   have hsp_mid := hsp_eq hasp
   have hres := BeamcProofs.CertCheck.ApplySrcProjs.cohAtP_apply_src_projs_barrier
     (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _)
