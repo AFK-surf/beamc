@@ -107,7 +107,8 @@ theorem raise_step (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
       ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1 →
       ProcKeep σs σ1 → ((P.X g).code.blocks σ1.currentModule)[σ1.frame.point.pc]? =
         some (.control (.throwException cls o (.constant .nil))) → o.read σ1.frame.regs = some x →
-      UnwStacked P mabi R Stack σ1 k'.1) :
+      UnwStacked P mabi R Stack σ1 k'.1)
+    (nha : k.2 < R.E k.1 → ¬ HandlerClobArr P R.T.st k.1) :
     RaiseTo P mabi R Stack σs k ev k' := by
   have F := fn g hg
   obtain ⟨pi, ci, ar0, w0, t, y, psT, lits, ar, st, stp, e, a, cl, H⟩ :=
@@ -118,8 +119,8 @@ theorem raise_step (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
   have nop : ∀ {o : beamc_core.mach.MachOp}, cl.op = o → o ≠ .CallRt .Raise n → False := fun h hn =>
     hn (h.symm.trans hr)
   have he : k.2 = R.E k.1 := StepArm.macro_at fn hRB hC hE abs (EmptyMoved.hnd_of hW (τ := EmptyWire.trajOf R)) hg (CL g hg) stubB sf trav hop hI ep H.path H.here H.call
-    (fun _ h => nop h nofun) (fun _ _ h => nop h nofun) fun h => by
-      rcases h with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> exact nop h nofun
+    (fun _ h => nop h nofun) (fun _ _ h => nop h nofun)
+    (fun h => by rcases h with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> exact nop h nofun) nha
   obtain ⟨e1, e2, -, -, -, -⟩ := Sh g hg
   obtain ⟨σ1, tr1, a1, a2, xc, cls, o, x, run, er, pk, row, read, h1, h2, hcls, hw, hx', hom⟩ :=
     BeamcProofs.CertCheck.RaiseVals.raise_vals R0 gcG H.path.2.1 H.tgt H.hpc H.hs H.iter H.body (H.none hno) H.facts
