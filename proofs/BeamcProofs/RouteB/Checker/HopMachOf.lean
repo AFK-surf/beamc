@@ -429,7 +429,6 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
         · exact (Prod.mk.inj (Result.ok_injective hp1)).1.symm
       subst hp1_eq
       dsimp only [Prod.casesOn] at h_eq
-      simp only [] at h_eq
       split at h_eq
       · obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
         have ep := Result.ok_injective h_eq; simp only [Prod.mk.injEq] at ep
@@ -606,24 +605,13 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
         rw [hn, hnext_eq]
       have hne_y' : y'.2.2.1.step ≠ opt_verify.seg.NONE := hnx
       have hc' : (P.W g).C ci y'.2.2.1.step.val = some cl := by
-        obtain ⟨c1, hc1, -, lk, -⟩ := I.get _ _ hstp
-        rw [hc] at hc1; cases hc1
-        obtain ⟨c', hc', hf⟩ := lk (hn ▸ hnx)
-        rw [← hn] at hc'
-        rcases hf with rfl | ⟨_, _, -⟩
-        · exact hc'
-        · exfalso
-          obtain ⟨-, ⟨cond, l, hop⟩, hj, b, b', -, -, hb', hkb'⟩ := hCl_now
-          have hcl_lt : y'.2.2.1.step.val = cl.pB.steps.val.length + 2 := by omega
-          exact absurd rfl (by
-            have := (I.get _ _ (List.getElem?_eq_getElem (I.lt hc'))).2.2.1
-            cases this with
-            | inCall _ _ _ _ => rfl
-            | stepped _ h _ _ => omega)
+        obtain ⟨-, -, hj, -, b', -, hb', -⟩ := hCl_now
+        have hlt_a : cl.pB.steps.val.length + 2 < cl.pA.steps.val.length := (List.getElem?_eq_some_iff.mp hb').1
+        exact I.span _ cl hc (by omega) (by omega) _ (by omega) (by omega)
       have hseen_y : seen (P.X g) (P.W g) ci (R.T.st k) y = R.T.st k :=
-        if_neg fun ⟨c0, h0, ht0, -⟩ => by rw [hc] at h0; cases h0; exact hnt_cl ht0
+        ite_eq_right (by rintro ⟨c0, h0, ht0, -⟩; rw [hc] at h0; cases h0; exact hnt_cl ht0)
       have hseen_y' : seen (P.X g) (P.W g) ci (R.T.st k) y' = R.T.st k :=
-        if_neg fun ⟨c0, h0, ht0, -⟩ => by rw [hc'] at h0; cases h0; exact hnt_cl ht0
+        ite_eq_right (by rintro ⟨c0, h0, ht0, -⟩; rw [hc'] at h0; cases h0; exact hnt_cl ht0)
       have eff' : ∀ entryCsr (pin : EntryPin), TgtPc (P.X g) (P.W g) pin ci (R.T.st k) y →
           ∀ {Zn : BeamcProofs.CertCheck.Region.Zones} E ρ φ, BeamcProofs.CertCheck.Coh.Coh Zn
             (Reads.ofState (seen (P.X g) (P.W g) ci (R.T.st k) y).m) y.1 y.2.1 E ρ φ →
