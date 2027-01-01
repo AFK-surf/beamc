@@ -130,10 +130,10 @@ private theorem pairs_loop_preserves {f : ssa.SsaFunction} {pc : opt_verify.cut.
     {ss : Nat} {ss_u : U32} (hss_eq : ss_u.val = ss)
     {px : certfmt.PathExt}
     {al al1 : alloc.vec.Vec (U32 × U32)}
-    {at_ at1 : U32} {open_ open1 : Bool} {pi : Usize}
+    {at_ at1 : U32} {open_ open1 : Bool} {oh oh1 : Bool} {pi : Usize}
     {v4 v5 v6 i v7 v8}
-    (h : certcheck_mach.path_check.src_projs_loop1_loop0 px al at_ open_ ss_u pi =
-      ok (v4, v5, v6, i, v7, v8, al1, at1, open1))
+    (h : certcheck_mach.path_check.src_projs_loop1_loop0 px al at_ open_ ss_u oh pi =
+      ok (v4, v5, v6, i, v7, v8, al1, at1, open1, oh1))
     (hpx : ∀ pr ∈ px.pairs.val, pr.1 ≠ NONE32)
     (hal0 : al.val = [])
     (hopen : open_ = true → at_ = NONE32 →
@@ -141,38 +141,43 @@ private theorem pairs_loop_preserves {f : ssa.SsaFunction} {pc : opt_verify.cut.
     (hpi : ∀ k < pi.val, ∀ pr, px.pairs.val[k]? = some pr → pr.2 ≠ ss_u) :
     v4 = px.pairs ∧
     al1.val = [] ∧
+    (oh1 = true → oh = true ∨ at1 ≠ NONE32) ∧
     (open1 = true → at1 = NONE32 →
       OpenBefore f pc ss ∧ ∀ pr ∈ px.pairs.val, ss < pr.2.val) := by
   unfold certcheck_mach.path_check.src_projs_loop1_loop0 at h
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun y => y.1.val = [] ∧
+      (y.2.2.2.1 = true → oh = true ∨ y.2.1 ≠ NONE32) ∧
       (y.2.2.1 = true → y.2.1 = NONE32 →
         open_ = true ∧ at_ = NONE32 ∧
         OpenBefore f pc ss ∧
-        ∀ k < y.2.2.2.val, ∀ pr, px.pairs.val[k]? = some pr → pr.2 ≠ ss_u))
+        ∀ k < y.2.2.2.2.val, ∀ pr, px.pairs.val[k]? = some pr → pr.2 ≠ ss_u))
     (fun r => r.1 = px.pairs ∧
       r.2.2.2.2.2.2.1.val = [] ∧
-      (r.2.2.2.2.2.2.2.2 = true → r.2.2.2.2.2.2.2.1 = NONE32 →
+      (r.2.2.2.2.2.2.2.2.2 = true → oh = true ∨ r.2.2.2.2.2.2.2.1 ≠ NONE32) ∧
+      (r.2.2.2.2.2.2.2.2.1 = true → r.2.2.2.2.2.2.2.1 = NONE32 →
         OpenBefore f pc ss ∧ ∀ pr ∈ px.pairs.val, ss < pr.2.val))
-    ?_ ?_ (al, at_, open_, pi) _
-    ⟨hal0, fun ho ha => ⟨ho, ha, (hopen ho ha).1, hpi⟩⟩ h
-  · rintro ⟨a, at0, op, j⟩ x' ⟨ha0, hop⟩ step
+    ?_ ?_ (al, at_, open_, oh, pi) _
+    ⟨hal0, fun hoh => .inl hoh, fun ho ha => ⟨ho, ha, (hopen ho ha).1, hpi⟩⟩ h
+  · rintro ⟨a, at0, op, oh0, j⟩ x' ⟨ha0, hoh_inv, hop⟩ step
     unfold certcheck_mach.path_check.src_projs_loop1_loop0.body at step
     dsimp only at step
     split at step
     · peel_bind step as ⟨p1, p2⟩ with hp
       obtain ⟨hjlt, hget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hp
       have hne : p1 ≠ NONE32 := hpx (p1, p2) (by rw [hget]; exact List.getElem_mem hjlt)
-      peel_bind step as ⟨a1, at1', op1'⟩ with hbr
+      peel_bind step as ⟨a1, at1', op1', oh1'⟩ with hbr
       peel_bind step as j1 with hj1
       ok_inj step; subst step
       split at hbr
       · replace hbr := Result.ok_injective hbr; simp only [Prod.mk.injEq] at hbr
-        refine ⟨by rw [← hbr.1]; rfl, fun _ ha => absurd (by rw [← hbr.2.1] at ha; exact ha) hne⟩
+        refine ⟨by rw [← hbr.1]; rfl,
+          fun _ => .inr (by rw [← hbr.2.1]; exact hne),
+          fun _ ha => absurd (by rw [← hbr.2.1] at ha; exact ha) hne⟩
       · rename_i hne2
         replace hbr := Result.ok_injective hbr; simp only [Prod.mk.injEq] at hbr
-        rw [← hbr.1, ← hbr.2.1, ← hbr.2.2]
-        refine ⟨ha0, fun hop' ha' => ?_⟩
+        rw [← hbr.1, ← hbr.2.1, ← hbr.2.2.1, ← hbr.2.2.2]
+        refine ⟨ha0, hoh_inv, fun hop' ha' => ?_⟩
         obtain ⟨h1, h2, h3, h4⟩ := hop hop' ha'
         refine ⟨h1, h2, h3, fun k hk pr hpr => ?_⟩
         have hj1v := usize_add_one hj1
@@ -183,16 +188,16 @@ private theorem pairs_loop_preserves {f : ssa.SsaFunction} {pc : opt_verify.cut.
           rw [List.getElem?_eq_getElem hjlt, ← hget] at hpr
           cases hpr; exact hne2
     · simp at step
-  · rintro ⟨a, at0, op, j⟩ r ⟨ha0, hop⟩ step
+  · rintro ⟨a, at0, op, oh0, j⟩ r ⟨ha0, hoh_inv, hop⟩ step
     unfold certcheck_mach.path_check.src_projs_loop1_loop0.body at step
     dsimp only at step
     split at step
     · peel_bind step as ⟨p1, p2⟩
-      peel_bind step as ⟨a1, at1', op1'⟩
+      peel_bind step as ⟨a1, at1', op1', oh1'⟩
       peel_bind step as j1; simp at step
     · rename_i hge
       ok_inj step; subst step
-      refine ⟨rfl, ha0, fun hop' ha' => ?_⟩
+      refine ⟨rfl, ha0, hoh_inv, fun hop' ha' => ?_⟩
       obtain ⟨h1, h2, h3, h4⟩ := hop hop' ha'
       refine ⟨h3, fun pr hpr => ?_⟩
       obtain ⟨k, hget⟩ := List.mem_iff_getElem?.mp hpr
@@ -280,11 +285,13 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
       split at step
       · rename_i hlt
         have hsslt : ss.val < n.val := by simpa using hlt
-        obtain ⟨⟨v4, v5, v6, i, v7, v8, al1, at1, op1⟩, hpl, step⟩ :=
+        obtain ⟨⟨v4, v5, v6, i, v7, v8, al1, at1, op1, oh1⟩, hpl, step⟩ :=
           (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-        obtain ⟨hpx_eq, hal1, hop1⟩ := pairs_loop_preserves (ss := ss.val) rfl hpl hpx1 hal0
+        obtain ⟨hpx_eq, hal1, hoh1, hop1⟩ := pairs_loop_preserves (ss := ss.val) rfl hpl hpx1 hal0
           (fun h1 h2 => ⟨(hop h1 h2).1, fun pr hpr => (hop h1 h2).2 pr (by dsimp only at hpxeq; rwa [← hpxeq])⟩)
           (fun k hk => absurd hk (Nat.not_lt_zero k))
+        have hoh1_ne : oh1 = true → at1 ≠ NONE32 := fun h => by
+          rcases hoh1 h with h' | h' <;> [cases h'; exact h']
         have hop1' : op1 = true → at1 = NONE32 →
             OpenBefore f pc' ss.val ∧ ∀ pr ∈ px.pairs.val, ss.val < pr.2.val := fun h1 h2 =>
           ⟨(hop1 h1 h2).1, fun pr hpr => (hop1 h1 h2).2 pr (by dsimp only at hpxeq; rwa [hpxeq])⟩
@@ -313,26 +320,32 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
           · rw [← hbr.1]
             split at hsm
             · ok_inj hsm; exact hsm.1.symm
-            · peel_bind hsm as _; peel_bind hsm as _; peel_bind hsm as mp
-              cases mp with | mk o3 ins1 =>
-              peel_bind hsm as _; peel_bind hsm as bp
-              cases bp with | mk v11 b3 =>
-              replace hsm := Result.ok_injective hsm; simp only [Prod.mk.injEq] at hsm; exact hsm.1.symm
+            · split at hsm
+              · ok_inj hsm; exact hsm.1.symm
+              · peel_bind hsm as _; peel_bind hsm as _; peel_bind hsm as mp
+                cases mp with | mk o3 ins1 =>
+                peel_bind hsm as _; peel_bind hsm as bp
+                cases bp with | mk v11 b3 =>
+                replace hsm := Result.ok_injective hsm; simp only [Prod.mk.injEq] at hsm; exact hsm.1.symm
           · dsimp only; rw [← hbr.2.2.1]
             split at hsm
-            · ok_inj hsm; rw [← hsm.2.2.1]; rfl
-            · peel_bind hsm as _; peel_bind hsm as _; peel_bind hsm as mp
-              cases mp with | mk o3 ins1 =>
-              peel_bind hsm as _; peel_bind hsm as bp with hbp
-              cases bp with | mk v11 b3 =>
-              replace hsm := Result.ok_injective hsm; simp only [Prod.mk.injEq] at hsm; rw [← hsm.2.2.1]
-              split at hbp <;> (ok_inj hbp; rw [← hbp.1]; first | rfl | exact hal1)
+            · ok_inj hsm; rw [← hsm.2.2.1]; exact hal1
+            · split at hsm
+              · ok_inj hsm; rw [← hsm.2.2.1]; rfl
+              · peel_bind hsm as _; peel_bind hsm as _; peel_bind hsm as mp
+                cases mp with | mk o3 ins1 =>
+                peel_bind hsm as _; peel_bind hsm as bp with hbp
+                cases bp with | mk v11 b3 =>
+                replace hsm := Result.ok_injective hsm; simp only [Prod.mk.injEq] at hsm; rw [← hsm.2.2.1]
+                split at hbp <;> (ok_inj hbp; rw [← hbp.1]; first | rfl | exact hal1)
           · dsimp only; rw [← hbr.2.1]
             split at hsm
             · ok_inj hsm; rw [← hsm.2.1]; exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho
-            · rename_i hnf
-              have hleft : left = false := by cases left with | false => rfl | true => exact absurd rfl hnf
-              subst hleft
+            · split at hsm
+              · ok_inj hsm; rw [← hsm.2.1]; exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho
+              · rename_i hnf
+                have hleft : left = false := by cases left with | false => rfl | true => exact absurd rfl hnf
+                subst hleft
               peel_bind hsm as sb with hsb
               peel_bind hsm as ins with hins
               peel_bind hsm as mp with hmatch
@@ -445,10 +458,12 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
             dsimp only at hop2 ha1
             rw [← hbr.2.2.2.1] at hop2
             split at hsm
-            · ok_inj hsm; rw [← hsm.2.2.2] at hop2; cases hop2
-            · rename_i hnf
-              have hleft : left = false := by cases left with | false => rfl | true => exact absurd rfl hnf
-              subst hleft
+            · rename_i hoh1_t; exact absurd ha1 (hoh1_ne hoh1_t)
+            · split at hsm
+              · ok_inj hsm; rw [← hsm.2.2.2] at hop2; cases hop2
+              · rename_i hnf
+                have hleft : left = false := by cases left with | false => rfl | true => exact absurd rfl hnf
+                subst hleft
               peel_bind hsm as sb with hsb
               peel_bind hsm as ins with hins
               peel_bind hsm as mp with hmatch
@@ -498,7 +513,7 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
       unfold certcheck_mach.path_check.src_projs_loop1.body at step
       dsimp only at step
       split at step
-      · peel_bind step as ⟨_, _, _, _, _, _, _, _, _⟩
+      · peel_bind step as ⟨_, _, _, _, _, _, _, _, _, _⟩
         peel_bind step as row
         peel_bind step as ⟨_, _, _, _, _⟩
         peel_bind step as ss1; simp at step
@@ -682,12 +697,14 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
       split at step
       · rename_i hlt
         have hsslt : ss.val < n.val := by simpa using hlt
-        obtain ⟨⟨v4, v5, v6, i, v7, v8, al1, at1, op1⟩, hpl, step⟩ :=
+        obtain ⟨⟨v4, v5, v6, i, v7, v8, al1, at1, op1, oh1⟩, hpl, step⟩ :=
           (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-        obtain ⟨hpx_eq, hal1, hop1⟩ := pairs_loop_preserves (ss := ss.val) rfl hpl hpx1 hal0
+        obtain ⟨hpx_eq, hal1, hoh1, hop1⟩ := pairs_loop_preserves (ss := ss.val) rfl hpl hpx1 hal0
           (fun h1 h2 => ⟨by rw [← hmop h1 h2]; exact hopenM,
             fun pr hpr => by rw [← hmop h1 h2]; exact hnpM pr (by dsimp only at hpxeq; rwa [← hpxeq])⟩)
           (fun k hk => absurd hk (Nat.not_lt_zero k))
+        have hoh1_ne : oh1 = true → at1 ≠ NONE32 := fun h => by
+          rcases hoh1 h with h' | h' <;> [cases h'; exact h']
         have hop1' : op1 = true → at1 = NONE32 →
             OpenBefore f pc' ss.val ∧ ∀ pr ∈ px.pairs.val, ss.val < pr.2.val := fun h1 h2 =>
           ⟨(hop1 h1 h2).1, fun pr hpr => (hop1 h1 h2).2 pr (by dsimp only at hpxeq; rwa [hpxeq])⟩
@@ -702,24 +719,24 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
             unfold certcheck_mach.path_check.src_projs_loop1_loop0 at hpl
             exact BeamcProofs.Opt.Escape.loop_success _
               (fun y => (y.2.2.1 = true → y.2.1 = NONE32 → op = true ∧ a = NONE32))
-              (fun r => r.2.2.2.2.2.2.2.2 = true → r.2.2.2.2.2.2.2.1 = NONE32 → op = true ∧ a = NONE32)
-              (fun ⟨a0, at0, op0, j⟩ _ hinv st => by
+              (fun r => r.2.2.2.2.2.2.2.2.1 = true → r.2.2.2.2.2.2.2.1 = NONE32 → op = true ∧ a = NONE32)
+              (fun ⟨a0, at0, op0, oh0, j⟩ _ hinv st => by
                 unfold certcheck_mach.path_check.src_projs_loop1_loop0.body at st; dsimp only at st
                 split at st
                 · peel_bind st as ⟨p1, p2⟩ with hp
                   obtain ⟨hjlt, hget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hp
                   have hne := hpx1 (p1, p2) (by rw [hget]; exact List.getElem_mem hjlt)
-                  peel_bind st as ⟨_, at1', op1'⟩ with hb; peel_bind st as _; ok_inj st; subst st
+                  peel_bind st as ⟨_, at1', op1', oh1'⟩ with hb; peel_bind st as _; ok_inj st; subst st
                   split at hb
                   · replace hb := Result.ok_injective hb; simp only [Prod.mk.injEq] at hb
                     intro _ ha; exact absurd (by rw [← hb.2.1] at ha; exact ha) hne
                   · replace hb := Result.ok_injective hb; simp only [Prod.mk.injEq] at hb
-                    intro ho ha; exact hinv (by rw [← hb.2.2] at ho; exact ho) (by rw [← hb.2.1] at ha; exact ha)
+                    intro ho ha; exact hinv (by rw [← hb.2.2.1] at ho; exact ho) (by rw [← hb.2.1] at ha; exact ha)
                 · simp at st)
-              (fun ⟨a0, at0, op0, j⟩ _ hinv st => by
+              (fun ⟨a0, at0, op0, oh0, j⟩ _ hinv st => by
                 unfold certcheck_mach.path_check.src_projs_loop1_loop0.body at st; dsimp only at st
                 split at st
-                · peel_bind st as ⟨_, _⟩; peel_bind st as ⟨_, _, _⟩; peel_bind st as _; simp at st
+                · peel_bind st as ⟨_, _⟩; peel_bind st as ⟨_, _, _, _⟩; peel_bind st as _; simp at st
                 · ok_inj st; subst st; exact hinv)
               _ _ (fun h1 h2 => ⟨h1, h2⟩) hpl h1 h2
           exact hmop hsrc.1 hsrc.2
@@ -808,27 +825,35 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
           · rw [← hbr.1]
             split at hsm
             · ok_inj hsm; exact hsm.1.symm
-            · peel_bind hsm as _; peel_bind hsm as _; peel_bind hsm as mp
-              cases mp with | mk o3 ins1 =>
-              peel_bind hsm as _; peel_bind hsm as bp
-              cases bp with | mk v11 b3 =>
-              replace hsm := Result.ok_injective hsm; simp only [Prod.mk.injEq] at hsm; exact hsm.1.symm
+            · split at hsm
+              · ok_inj hsm; exact hsm.1.symm
+              · peel_bind hsm as _; peel_bind hsm as _; peel_bind hsm as mp
+                cases mp with | mk o3 ins1 =>
+                peel_bind hsm as _; peel_bind hsm as bp
+                cases bp with | mk v11 b3 =>
+                replace hsm := Result.ok_injective hsm; simp only [Prod.mk.injEq] at hsm; exact hsm.1.symm
           · dsimp only; rw [← hbr.2.2.1]
             split at hsm
-            · ok_inj hsm; rw [← hsm.2.2.1]; rfl
-            · peel_bind hsm as _; peel_bind hsm as _; peel_bind hsm as mp
-              cases mp with | mk o3 ins1 =>
-              peel_bind hsm as _; peel_bind hsm as bp with hbp
-              cases bp with | mk v11 b3 =>
-              replace hsm := Result.ok_injective hsm; simp only [Prod.mk.injEq] at hsm; rw [← hsm.2.2.1]
-              split at hbp <;> (ok_inj hbp; rw [← hbp.1]; first | rfl | exact hal1)
+            · ok_inj hsm; rw [← hsm.2.2.1]; exact hal1
+            · split at hsm
+              · ok_inj hsm; rw [← hsm.2.2.1]; rfl
+              · peel_bind hsm as _; peel_bind hsm as _; peel_bind hsm as mp
+                cases mp with | mk o3 ins1 =>
+                peel_bind hsm as _; peel_bind hsm as bp with hbp
+                cases bp with | mk v11 b3 =>
+                replace hsm := Result.ok_injective hsm; simp only [Prod.mk.injEq] at hsm; rw [← hsm.2.2.1]
+                split at hbp <;> (ok_inj hbp; rw [← hbp.1]; first | rfl | exact hal1)
           · dsimp only; rw [← hbr.2.1, ← hbr.2.2.2.1]
             split at hsm
-            · ok_inj hsm; rw [← hsm.2.1, ← hsm.2.2.2]
-              exact ⟨m, rows, by omega, (fun h => by cases h), hopenM, hnpM, hpw, hrl, hflen, hidx, hline⟩
-            · rename_i hnf
-              have hleft : left = false := by cases left with | false => rfl | true => exact absurd rfl hnf
-              subst hleft
+            · rename_i hoh1_t
+              ok_inj hsm; rw [← hsm.2.1, ← hsm.2.2.2]
+              exact ⟨m, rows, by omega, (fun _ ha => absurd ha (hoh1_ne hoh1_t)), hopenM, hnpM, hpw, hrl, hflen, hidx, hline⟩
+            · split at hsm
+              · ok_inj hsm; rw [← hsm.2.1, ← hsm.2.2.2]
+                exact ⟨m, rows, by omega, (fun h => by cases h), hopenM, hnpM, hpw, hrl, hflen, hidx, hline⟩
+              · rename_i hnf
+                have hleft : left = false := by cases left with | false => rfl | true => exact absurd rfl hnf
+                subst hleft
               peel_bind hsm as sb with hsb
               peel_bind hsm as ins with hins
               peel_bind hsm as mp with hmatch
@@ -988,7 +1013,7 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
       unfold certcheck_mach.path_check.src_projs_loop1.body at step
       dsimp only at step
       split at step
-      · peel_bind step as ⟨_, _, _, _, _, _, _, _, _⟩
+      · peel_bind step as ⟨_, _, _, _, _, _, _, _, _, _⟩
         peel_bind step as row
         peel_bind step as ⟨_, _, _, _, _⟩
         peel_bind step as ss1; simp at step
