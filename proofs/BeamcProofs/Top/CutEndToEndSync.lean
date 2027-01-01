@@ -3828,7 +3828,7 @@ theorem callFun_drain_of_bif
   | _ =>
     dsimp only at hnext ⊢
     exact by
-      have h := hra ⟨.error, .tuple [.atom FullMachine.atomBadfun, _], .nil⟩ [] (by simpa [TracedStep.prepend] using hnext)
+      have h := hra _ [] (by simpa [TracedStep.prepend] using hnext)
       simpa [TracedStep.prepend] using h
 
 end BeamcProofs.Top.CutEndToEndSync
