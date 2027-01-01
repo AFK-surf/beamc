@@ -1262,8 +1262,6 @@ theorem jcc_lk {p p' : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
                   fun q hq _ => absurd hq (from_residual_ne hr2 _),
                   fun k ws hk => absurd hk (from_residual_ne hr2 _)⟩
               · subst hr1e
-                rw [hp5] at h14
-                simp only [Std.bind_ok, uncurry_apply_pair] at h14
                 rw [show core.result.Result.Insts.CoreOpsTry.branch
                   (core.result.Result.Ok val1 : core.result.Result U32 U16) =
                   ok (core.ops.control_flow.ControlFlow.Continue val1) from rfl] at h14
