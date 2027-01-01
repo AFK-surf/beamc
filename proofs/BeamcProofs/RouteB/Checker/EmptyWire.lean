@@ -193,7 +193,7 @@ theorem step_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
       obtain ⟨y0, ch0, hpc0, hstep0⟩ := EmptySel.at_inv hI hp'
       obtain ⟨-, hs0, _, _, -, I0, -⟩ := hpc0
       obtain ⟨_, _, r0⟩ := hr'.2.2.1
-      obtain ⟨a0, ha0, h1⟩ := EmptyMoved.armRun_succ r0 hstep0 h'
+      obtain ⟨a0, ha0, h1⟩ := EmptyInner.armRun_succ r0 hstep0 h'
       obtain ⟨cl0, hc0, -⟩ := I0.get _ _ ha0
       have hCl0 : HandlerClobStep (P.W g) cl0 y0.2.2.1.step.val :=
         (ep pi' ci' ar0' w0' tr' hp' _ ch0 cl0 hstep0 hc0).2.1 rfl hnc0 hcut2
@@ -244,7 +244,7 @@ theorem step_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
         obtain ⟨-, hs0, _, _, -, I0, -⟩ := hpc0
         obtain ⟨_, _, r0⟩ := ht
         obtain ⟨⟨n', ch'⟩, h'⟩ : ∃ q, tr[i + 1]? = some q := ⟨_, List.getElem?_eq_getElem hlt⟩
-        obtain ⟨a0, ha0, h1⟩ := EmptyMoved.armRun_succ r0 hstep0 h'
+        obtain ⟨a0, ha0, h1⟩ := EmptyInner.armRun_succ r0 hstep0 h'
         obtain ⟨cl0, hc0, -⟩ := I0.get _ _ ha0
         have hE0 : EdgeStep (P.W g) cl0 y0.2.2.1.step.val :=
           (ep pi ci ar0 w0 tr hp _ ch0 cl0 hstep0 hc0).2.2.2 he1 hnc1 hcut2
@@ -275,7 +275,7 @@ theorem step_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
             split at this <;> omega
           by_cases he0 : e = 0
           · exact hnot2 ⟨he0, fun hc0 => by rw [hC] at hc0; have : 0 = arr P R.T.st k := hc0.2; omega, by rw [hC]; exact ⟨hcut_k, h2.symm⟩⟩
-          · exact hnot1 ⟨by omega, fun hc1 => by rw [hC] at hc1; have : e = arr P R.T.st k := hc1.2; omega, by rw [hC]; exact ⟨hcut_k, h2.symm⟩⟩
+          · exact hnot1 ⟨by omega, fun hc1 => by rw [hC] at hc1; have : 1 = arr P R.T.st k := hc1.2; omega, by rw [hC]; exact ⟨hcut_k, h2.symm⟩⟩
         have hncl_all : ∀ pi' ci' ar0' w0' tr', RunAt (P.X g) c (push π i (p.choice i)) i pi' ci' ar0' w0' tr' →
             ∀ n ch cl, tr'[i]? = some (n, ch) → (P.W g).C ci' n = some cl → ¬ HandlerClobStep (P.W g) cl n := by
           intro pi' ci' ar0' w0' tr' hr' n ch cl hst hc hCl
