@@ -363,7 +363,7 @@ theorem pendFree_barrier (R : Reads) {s : opt_verify.seg.Segment} {ar ar2 : Aren
     (ba : Below (ar, st)) {arH : Arena} (hom : HomesInv arH (ar, st)) (rv : ResVal ps ar) (dj : ResDisj ps)
     (sia : InArena (ar2, st2)) (pf : PendFree ps ps.lits (ar, st))
     (hMv : ∀ m ∈ st.moved.val, m.1.val ≤ st.epoch.val) : PendFree ps1 ps1.lits (ar2, st2) := by
-  obtain ⟨vals, ar1, res, terms, arB, stB, psMid, psAsp, ⟨hv, l1, trm, hf, -⟩, hpw0, hasp, hrm⟩ :=
+  obtain ⟨vals, ar1, res, terms, arB, stB, psMid, psAsp, ⟨hv, l1, trm, hf, -⟩, hpw0, hasp, hrm, -⟩ :=
     BeamcProofs.CertCheck.EventBarrier.barParts_of_remap h
   obtain ⟨hpreB2, hovB2, -, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
   have gB2 : Grows arB ar2 := ⟨hpreB2, hovB2⟩

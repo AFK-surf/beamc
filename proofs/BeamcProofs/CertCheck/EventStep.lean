@@ -1412,6 +1412,7 @@ abbrev LiftAsp {World : Type} (X : CutCtx World) (entryCsr' : Nat → BitVec 64)
     let npinB := barPin ps' npin fz st2 R' mv
     let npinK := fun x => if Pend ps' x then (fz x).or (npin x) else mv x
     psMid.src_proj_words.val = [] →
+    psMid.src_projs = psT.src_projs →
     certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) →
     CohAtP (CutEnvV X entryCsr' pin (ma pi ar0 w0) Zn' npinB
         (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps') Zn' R'
@@ -1550,7 +1551,7 @@ theorem invBody_event_barrier (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryC
         (excVn psT ps' npin vn) npinA ps'.lits (ar2, st2) ∧
       BeamcProofs.CertCheck.FactDefs.NodeFacts ar2 st2 (excVn psT ps' npin vn) := by
     rcases prem with ⟨hc_prem, _⟩ | ⟨hn_prem, hold, hmv, hfk, _⟩
-    · obtain ⟨vals, ar1, res, terms, arB, stB, psMid, psAsp, bp, hpw0, hasp, hco0⟩ :=
+    · obtain ⟨vals, ar1, res, terms, arB, stB, psMid, psAsp, bp, hpw0, hspMid, hasp, hco0⟩ :=
         BeamcProofs.CertCheck.EventBarrier.cohAtP_event_barrier_c (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _)
           (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) bgc
           (Reads.ofState (seen X W ci σt y).m) _ hte
@@ -1562,7 +1563,7 @@ theorem invBody_event_barrier (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryC
       obtain ⟨hpreB2, hovB2, -, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
       have hnoB : arB.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows ⟨hpreB2, hovB2⟩ fa.2.2.1
       have nfB := nodeFacts_of_barParts (Reads.ofState σt.m) bp hMv coh'.2.1 nfSt hnoB
-      obtain ⟨npinA0, moreA0, hcoA0, nf2⟩ := liftAsp Zn' vn npin fz mv arB stB psMid psAsp hpw0 hasp hco0 nfB
+      obtain ⟨npinA0, moreA0, hcoA0, nf2⟩ := liftAsp Zn' vn npin fz mv arB stB psMid psAsp hpw0 hspMid hasp hco0 nfB
       let npinA : Nat → Option (BitVec 64) := fun x => (npinB x).or (npinA0 x)
       have hcoA : BeamcProofs.CertCheck.Walk.CohAtP (CutEnvV X entryCsr' pin (ma pi ar0 w0) Zn' npinB
           (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps') Zn' R'
