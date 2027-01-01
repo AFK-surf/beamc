@@ -471,13 +471,20 @@ theorem off_slots {row : MachEv.AbiRow} {R : WRun P abiReal} (r : RunStat R) {k 
       (SiteOk P.arch abiReal P.prog) (AtCall P.arch P.prog) ks σa (R.T.st k.1)) (o : AheadStay.OffAt R k k') :
     ∀ kt ∈ ks.head?, Callee.SameRoots P.arch P.prog kt.call (R.T.st k.1) (R.T.st k'.1) := by
   intro kt hkt
-  obtain ⟨i, q, hk, hin, hsi, off, st⟩ := o
   obtain ⟨site, top⟩ := top_of_stack stack kt hkt
-  have h := r.slots i hin st (fun cal hcal => by rw [off] at hcal; cases hcal) kt.call site
-    (by rw [hsi]; exact AheadStay.kept_move top)
-  rw [hsi] at h
-  rw [hk]
-  exact h
+  rcases o with ⟨i, q, hk, hin, hsi, off, st⟩ | ⟨i, q, hk, hin, hsi, off1, st1, off2, st2⟩
+  · have h := r.slots i hin st (fun cal hcal => by rw [off] at hcal; cases hcal) kt.call site
+      (by rw [hsi]; exact AheadStay.kept_move top)
+    rw [hsi] at h
+    rw [hk]
+    exact h
+  · have h1 := r.slots i (hin.le (by omega)) st1 (fun cal hcal => by rw [off1] at hcal; cases hcal) kt.call site
+      (by rw [hsi]; exact AheadStay.kept_move top)
+    have top1 := r.keep i (hin.le (by omega)) st1 kt.call site (by rw [hsi]; exact AheadStay.kept_move top)
+    have h2 := r.slots (i + 1) hin st2 (fun cal hcal => by rw [off2] at hcal; cases hcal) kt.call site top1
+    rw [hsi] at h1
+    rw [hk]
+    exact h1.trans h2
 
 section Step
 variable {row : MachEv.AbiRow} {sigs : Sigs} {R : WRun P abiReal}

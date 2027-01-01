@@ -290,10 +290,14 @@ def SlotsStay (R : WRun P mabi) : Prop :=
   ∀ m, InLen R.T.len (m + 1) → StaysAt P (R.T.st m) (R.T.st (m + 1)) → NoMove P (R.T.st m) →
     KeepsSlots P mabi (R.T.st m) (R.T.st (m + 1))
 
-/-- **The macro step `k → k'` is absorbed ops and one step at no runtime call that stays.** -/
+/-- **The macro step `k → k'` is absorbed ops and one step at no runtime call that stays** (or two when the second is a
+`HandlerJump`, which is not a boundary after the `CmpRI`). -/
 def OffAt (R : WRun P mabi) (k k' : Nat × Nat) : Prop :=
-  ∃ i q, k' = (i + 1, 0) ∧ InLen R.T.len (i + 1) ∧ R.T.st i = movePc (R.T.st k.1) q ∧
-    P.tbl.calleeAt P.prog (R.T.st i).func (R.T.st i).m.pc = none ∧ StaysAt P (R.T.st i) (R.T.st (i + 1))
+  (∃ i q, k' = (i + 1, 0) ∧ InLen R.T.len (i + 1) ∧ R.T.st i = movePc (R.T.st k.1) q ∧
+      P.tbl.calleeAt P.prog (R.T.st i).func (R.T.st i).m.pc = none ∧ StaysAt P (R.T.st i) (R.T.st (i + 1))) ∨
+    (∃ i q, k' = (i + 2, 0) ∧ InLen R.T.len (i + 2) ∧ R.T.st i = movePc (R.T.st k.1) q ∧
+      P.tbl.calleeAt P.prog (R.T.st i).func (R.T.st i).m.pc = none ∧ StaysAt P (R.T.st i) (R.T.st (i + 1)) ∧
+      P.tbl.calleeAt P.prog (R.T.st (i + 1)).func (R.T.st (i + 1)).m.pc = none ∧ StaysAt P (R.T.st (i + 1)) (R.T.st (i + 2)))
 
 /-- A step at no runtime call leaves the process. -/
 theorem proc_off {s s' : MachEv.State World} {tr : Trace} (h : MachEvStep P.arch mabi P.prog P.tbl P.runtime s tr s')
@@ -430,7 +434,7 @@ theorem kept_off {R : WRun P mabi} {σs : State World} {k k' : Nat × Nat} {ev :
   obtain ⟨h1, h2⟩ := still_step (R.T.step i hin) off' hop' nc ni ne nt
   have st : StaysAt P (R.T.st i) (R.T.st (i + 1)) :=
     .inl ⟨off', h1, h2, by rw [hsi]; rw [hk] at view; exact view⟩
-  exact ⟨kept_one htbl hk hev hin hsi st a np keep, i, q, hk, hin, hsi, off', st⟩
+  exact ⟨kept_one htbl hk hev hin hsi st a np keep, .inl ⟨i, q, hk, hin, hsi, off', st⟩⟩
 
 omit htbl in
 /-- **An empty step.** -/
@@ -615,29 +619,104 @@ theorem kept_silent (hP : ProducerOf P) (F : FnFacts P g) (E0 : EntryLabel P g) 
     (nl : ∀ l, c.op ≠ .Label l) (nj : ∀ cond l, c.op ≠ .Jcc cond l)
     (off : P.tbl.calleeAt P.prog g c.pos.val = none) (nc : ∀ f n, c.op ≠ .CallFunc f n)
     (ni : ∀ r n, c.op ≠ .CallInd r n) (ne : ¬ EndOp c.op) (nt : c.op ≠ .Trap)
-    (view : (MachEv.heapView P.arch P.prog (R.T.st k.1)).Le (MachEv.heapView P.arch P.prog (R.T.st k'.1)))
-    (nhj : ∀ m, k.1 ≤ m → InLen R.T.len (m + 1) → R.T.st m = movePc (R.T.st k.1) c.pos.val → ¬ HandlerJump P (R.T.st (m + 1))) :
+    (view : (MachEv.heapView P.arch P.prog (R.T.st k.1)).Le (MachEv.heapView P.arch P.prog (R.T.st k'.1))) :
     Kept P mabi σs (R.T.st k.1) ev (R.T.st k'.1) ∧ OffAt R k k' := by
   have hopc : P.prog.opAt g c.pos.val = some c.op := by
     unfold MachEv.Prog.opAt
     rw [T.code]
     exact c.atOp
-  have far : ¬ InRes P R.T.st k.1 → Kept P mabi σs (R.T.st k.1) ev (R.T.st k'.1) ∧ OffAt R k k' :=
-      fun out => by
-    obtain ⟨i, -, hk', hev, hin, hsi, -⟩ := op_step_out hRB h0 hz thunk T (cutLabels_of F E0) hop he run hf ha nl out
-      fun i hki hik hsi out _ pass => by
-        have hfi : (R.T.st i).func = g := by rw [hsi]; exact hf
-        have hpi : (R.T.st i).m.pc = c.pos.val := by rw [hsi]; rfl
-        refine b_after hg hs ((T.inv ci hs).lt hc) hc run hki hfi hpi nl out pass ?_ ?_ (nhj i hki hik hsi)
-        · rintro sb ⟨cd, l, h, -⟩
-          unfold opOf at h
-          rw [hfi, hpi, hopc] at h
-          exact nj _ _ (Option.some.inj h)
-        · rintro ⟨⟨_, h, -⟩, -⟩
-          rw [hfi, hpi, off] at h
-          cases h
-    exact kept_off htbl (op := c.op) hk' hev hin hsi (by rw [hf]; exact hopc) (by rw [hf]; exact off) nc ni ne nt view
-      ahead np keep
+  have far : ¬ InRes P R.T.st k.1 → Kept P mabi σs (R.T.st k.1) ev (R.T.st k'.1) ∧ OffAt R k k' := by
+    intro out
+    obtain ⟨k0, e0⟩ := k
+    obtain ⟨k1, e1⟩ := k'
+    rcases hop with ⟨h, -⟩ | ⟨-, h2, hlt, hB, nB, hlen, hev⟩
+    · exact absurd he (Nat.ne_of_lt h)
+    obtain rfl : e1 = 0 := h2
+    have hlt : k0 < k1 := hlt
+    have hin : InLen R.T.len k1 := fun n h => by
+      have := hlen (k1 - 1) (by show k1 - 1 < k1; omega) n h
+      omega
+    rw [hRB] at hB nB
+    obtain ⟨i, hki, hik, hsi, out', pass⟩ :=
+      to_call_out (τ := trajOf R) h0 hz thunk T (cutLabels_of F E0) hlt hin hB run hf ha nl out
+    have hsi : R.T.st i = movePc (R.T.st k0) c.pos.val := hsi
+    have hfi : (R.T.st i).func = g := by rw [hsi]; exact hf
+    have hpi : (R.T.st i).m.pc = c.pos.val := by rw [hsi]; rfl
+    have nst : ¬ InStub P R.T.st i := by
+      rintro ⟨i0, sb, hi0, hat, nobk⟩
+      rcases Nat.lt_or_ge i0 k0 with h | h
+      · exact run.stub ⟨i0, sb, h, hat, fun m a b => nobk m a (by omega)⟩
+      · exact onGoto_noStub (pass i0 h hi0).goto sb hat
+    have hnstub : ∀ sb, ¬ AtStub P (R.T.st i) sb := fun sb hat => nst ⟨i, sb, Nat.le_refl i, hat, fun _ a b => by omega⟩
+    have hnres : ¬ AtResolver P (R.T.st i) := by
+      rintro ⟨⟨_, h, -⟩, -⟩
+      rw [hfi, hpi, off] at h
+      cases h
+    have hns_i : ∀ sb, ¬ AtStub P (R.T.st i) sb := by
+      rintro sb ⟨cd, l, h, -⟩
+      unfold opOf at h
+      rw [hfi, hpi, hopc] at h
+      exact nj _ _ (Option.some.inj h)
+    have h_ev_i : R.T.evs k0 (i + 1 - k0) = R.T.ev i := by
+      obtain ⟨n, rfl⟩ : ∃ n, i = k0 + n := ⟨i - k0, by omega⟩
+      rw [show k0 + n + 1 - k0 = n + 1 by omega]
+      exact evs_last R.T n k0 fun m h1 h2 =>
+        silent_off (R.T.step m (hlen m (by show m < k0 + n + 1; omega))) (pass m h1 h2).call
+    by_cases hB1 : B P R.T.st (i + 1)
+    · obtain rfl : k1 = i + 1 := by
+        rcases Nat.lt_or_ge (i + 1) k1 with h | h
+        · exact absurd hB1 (nB _ (by show k0 < i + 1; omega) h)
+        · omega
+      exact kept_off htbl (op := c.op) rfl (by rw [hev, h_ev_i]) hin hsi (by rw [hf]; exact hopc) (by rw [hf]; exact off)
+        nc ni ne nt view ahead np keep
+    · have hhj : HandlerJump P (R.T.st (i + 1)) := by
+        by_contra hnhj
+        exact hB1 (b_after hg hs ((T.inv ci hs).lt hc) hc run hki hfi hpi nl out' pass hns_i hnres hnhj)
+      have hlt' : i + 1 < k1 := by
+        rcases Nat.lt_or_ge (i + 1) k1 with h | h
+        · exact h
+        · have : i + 1 = k1 := by omega
+          exact absurd (this ▸ hB) hB1
+      have hB2 : B P R.T.st (i + 2) := MacroBounds.b_of_handler hhj
+      obtain rfl : k1 = i + 2 := by
+        rcases Nat.lt_or_ge (i + 2) k1 with h | h
+        · exact absurd hB2 (nB _ (by show k0 < i + 2; omega) h)
+        · omega
+      obtain ⟨q_h, cal_h, l_h, -, -, -, -, hop1, hcond1⟩ := hhj
+      obtain ⟨ops_h, hops_h⟩ : ∃ ops, P.prog.funcs[(R.T.st (i + 1)).func]? = some ops := by
+        cases hf' : P.prog.funcs[(R.T.st (i + 1)).func]? with
+        | some ops => exact ⟨ops, rfl⟩
+        | none => simp [opOf, MachEv.Prog.opAt, hf'] at hop1
+      obtain ⟨q_l, -, e_jcc⟩ := BranchHopOf.step_jccTaken hops_h hop1 hcond1 (R.T.step (i + 1) hin)
+      have hop_i : P.prog.opAt (R.T.st i).func (R.T.st i).m.pc = some c.op := by rw [hsi, hf]; exact hopc
+      have off_i : P.tbl.calleeAt P.prog (R.T.st i).func (R.T.st i).m.pc = none := by rw [hsi, hf]; exact off
+      have off_i1 : P.tbl.calleeAt P.prog (R.T.st (i + 1)).func (R.T.st (i + 1)).m.pc = none := by
+        simp [MachEv.AbiTable.calleeAt, show P.prog.opAt (R.T.st (i + 1)).func (R.T.st (i + 1)).m.pc = some (.Jcc .Eq l_h) from hop1]
+      have hview_eq : MachEv.heapView P.arch P.prog (R.T.st (i + 2)) = MachEv.heapView P.arch P.prog (R.T.st (i + 1)) := by
+        rw [e_jcc]; rfl
+      have hview_i : (MachEv.heapView P.arch P.prog (R.T.st i)).Le (MachEv.heapView P.arch P.prog (R.T.st (i + 1))) := by
+        rw [← hview_eq, hsi]; exact view
+      obtain ⟨f_i, o_i⟩ := still_step (R.T.step i (hin.le (by omega))) off_i hop_i nc ni ne nt
+      have st1 : StaysAt P (R.T.st i) (R.T.st (i + 1)) := .inl ⟨off_i, f_i, o_i, hview_i⟩
+      have st2 : StaysAt P (R.T.st (i + 1)) (R.T.st (i + 2)) :=
+        .inl ⟨off_i1, by rw [e_jcc], by rw [e_jcc], by rw [hview_eq]; exact viewLe_refl _⟩
+      have k1' : Kept P mabi σs (R.T.st i) (R.T.ev i) (R.T.st (i + 1)) :=
+        kept_step htbl (R.T.step i (hin.le (by omega))) st1 (ahead_move hsi ahead) (by rw [hsi]; exact np)
+          (keep i (hin.le (by omega)) st1)
+      have k2' : Kept P mabi σs (R.T.st (i + 1)) (R.T.ev (i + 1)) (R.T.st (i + 2)) :=
+        kept_step htbl (R.T.step (i + 1) hin) st2 k1'.ahead k1'.alive (keep (i + 1) hin st2)
+      have kt := k1'.trans k2'
+      have hev2 : ev = R.T.ev i ++ R.T.ev (i + 1) := by
+        rw [hev, show i + 2 - k0 = (i + 1 - k0) + 1 by omega]
+        unfold BeamcProofs.Top.Traj.evs
+        rw [List.flatMap_append]
+        change R.T.evs k0 (i + 1 - k0) ++ _ = _
+        rw [h_ev_i]
+        simp [show k0 + (i + 1 - k0) = i + 1 by omega]
+      refine ⟨?_, .inr ⟨i, c.pos.val, rfl, hin, hsi, off_i, st1, off_i1, st2⟩⟩
+      rw [hev2]
+      exact ⟨kt.quiet, kt.ahead, kt.alive, kt.frames.trans (by rw [hsi]), kt.outcome.trans (by rw [hsi]),
+        keeps_move hsi kt.callers⟩
   by_cases hx : ∃ f, c.op = .FrameExit f
   swap
   · exact far (run.out hf T.code ha fun f h => hx ⟨f, h⟩)
