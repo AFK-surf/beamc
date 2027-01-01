@@ -1439,6 +1439,7 @@ fn data_opcode_high(op: u16) -> bool {
         || op == 114
         || op == 115
         || op == 129
+        || op == 133
         || op == 136
         || op == 154
         || op == 155
@@ -1546,6 +1547,8 @@ fn data_narrow_high(op: u16, args: &[BeamArg]) -> bool {
         map_keys_narrow(args)
     } else if op == 158 {
         get_map_narrow(args)
+    } else if op == 133 {
+        args.is_empty()
     } else if op == 165 || op == 167 {
         args.len() == 3
     } else if op == 168 {
@@ -1906,13 +1909,23 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
         }
         // A float constant that is an infinity or a NaN: no Erlang float is one (`FLOAT-FINITE`).
         SsaInstr::ConstFloatBits { bits, .. } => !float_bits_finite(*bits),
-        // A map, tuple-update or binary-construction row raises, so it has no failure edge;
-        // a map read has one (`LiftF0Compact.F0Emit`).
+        // A tuple-update row raises, so it has no failure edge; map writes and reads may carry
+        // one (`LiftF0Compact.F0Emit`, `NarrowExtLink.MapPutFailRow`).
         SsaInstr::Prim {
-            op: PrimOp::MapPutAssoc | PrimOp::MapPutExact | PrimOp::UpdateRecord { .. },
+            op: PrimOp::UpdateRecord { .. },
             fail,
             ..
         } => fail.is_some(),
+        SsaInstr::Prim {
+            op: PrimOp::MapPutAssoc | PrimOp::MapPutExact,
+            ..
+        } => false,
+        SsaInstr::Prim {
+            dsts,
+            op: PrimOp::BsInitWritable,
+            args,
+            fail,
+        } => !(fail.is_none() && args.len() == 1 && dsts.len() == 1 && one_term_val(val_types, dsts)),
         SsaInstr::Prim {
             op: PrimOp::BsCreateBin { segments, .. },
             args,
@@ -4830,6 +4843,14 @@ mod nif_query_row_tests {
         assert!(!refused_instr(&p, &vt, &prim(alloc::vec![ValId(1)], PrimOp::BsEnsureExactly { bits: 8 }, alloc::vec![ValId(0)], None)));
         assert!(!refused_instr(&p, &vt, &prim(alloc::vec![ValId(1)], PrimOp::BsEqual { bits: 8, value: 42 }, alloc::vec![ValId(0)], None)));
         assert!(refused_instr(&p, &vt, &prim(alloc::vec![ValId(1)], PrimOp::BsEqual { bits: 65, value: 42 }, alloc::vec![ValId(0)], None)));
+        assert!(narrow_instr(&ins(133, Vec::new())));
+        assert!(!narrow_instr(&ins(133, alloc::vec![XReg(0)])));
+        assert!(!refused_instr(&p, &vt, &prim(alloc::vec![ValId(0)], PrimOp::BsInitWritable, alloc::vec![ValId(0)], None)));
+        assert!(refused_instr(&p, &vt, &prim(alloc::vec![ValId(0)], PrimOp::BsInitWritable, alloc::vec![ValId(0)], b1)));
+        assert!(refused_instr(&p, &vt, &prim(alloc::vec![], PrimOp::BsInitWritable, alloc::vec![ValId(0)], None)));
+        assert!(refused_instr(&p, &vt, &prim(alloc::vec![ValId(1)], PrimOp::BsInitWritable, alloc::vec![ValId(0)], None)));
+        assert!(!refused_instr(&p, &vt, &prim(alloc::vec![ValId(0)], PrimOp::MapPutAssoc, alloc::vec![ValId(0)], b1)));
+        assert!(!refused_instr(&p, &vt, &prim(alloc::vec![ValId(0)], PrimOp::MapPutExact, alloc::vec![ValId(0)], b1)));
     }
 }
 

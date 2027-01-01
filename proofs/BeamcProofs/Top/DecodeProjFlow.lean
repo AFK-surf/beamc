@@ -1222,6 +1222,17 @@ theorem opInfo_168 : beam.opcodes.op_info 168#u32 = ok (some
   · apply UScalar.eq_of_val_eq; simp
   · unfold beam.opcodes.OPCODES; rfl
 
+/-- `bs_init_writable` 133 (no operands). -/
+theorem proj_bsInitWritable : ProjOk ⟨133, BeamcProofs.Sim.BeamToSsa.LiftAdmit.recvEmptyShape⟩ := by
+  intro link m d bytes hd hm atomsIn _ lits litsTotal ctx hctx i ins insAt op shape pc _
+  have args : ins.args.val = [] := shape
+  exact Loader.lowerSource_of_lowerInstruction
+    (by
+      have h : lowerSingle ctx pc 133 [] = some (.exec .move [.lit (.bitstring ⟨[]⟩)] [0]) := by
+        simp [lowerSingle, lowerComparison, lowerBits, lowerStructured,
+          lowerFloat, lowerBitsExtra, lowerRecords, lowerFrameAndTypes]
+      simp [lowerInstruction, op, args, h])
+
 /-- `bs_get_tail` 165 `SDU`. -/
 theorem proj_bsGetTail : ProjOk ⟨165, BeamcProofs.Sim.BeamToSsa.LiftAdmit.bsMatchArg3Shape⟩ := by
   intro link m d bytes hd hm atomsIn _ lits litsTotal ctx hctx i ins insAt op _ pc _
@@ -1297,7 +1308,7 @@ theorem projects_wide : ∀ n ∈ wideOpcodes, n ≠ 177 → n ∉ Fragment.floa
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact proj_typeTest (by simp [typeTestOpcodes])
   · exact proj_typeTest (by simp [typeTestOpcodes])
   · exact proj_typeTest (by simp [typeTestOpcodes])
@@ -1313,6 +1324,7 @@ theorem projects_wide : ∀ n ∈ wideOpcodes, n ≠ 177 → n ∉ Fragment.floa
   · exact proj_typeTest (by simp [typeTestOpcodes])
   · exact proj_typeTest (by simp [typeTestOpcodes])
   · exact proj_typeTest (by simp [typeTestOpcodes])
+  · exact proj_bsInitWritable
   · exact proj_testArity
   · exact proj_isTaggedTuple
   · exact proj_getList

@@ -32,7 +32,7 @@ def F0Prim : ssa.PrimOp → Prop
   | .RecvMarkerUse | .RecvMarkerClear => True
   | .FloatBox | .FloatUnbox | .FloatFromTerm | .FloatArith _ => True
   | .BsStartMatch | .BsGetTail | .BsGetPosition | .BsSetPosition => True
-  | .BsGet _ _ _ | .BsSkip _ _ _ => True
+  | .BsGet _ _ _ | .BsSkip _ _ _ | .BsInitWritable => True
   | .BsEnsureAtLeast _ _ | .BsEnsureExactly _ | .BsEqual _ _ => True
   | .GetException | .ReRaise => True
   | _ => False
@@ -41,7 +41,7 @@ def F0Prim : ssa.PrimOp → Prop
 `get_map_elements`, whose edge goes to a block of no parameters that jumps to the fail label
 (`FnLift.trampoline`). -/
 def F0EdgePrim : ssa.PrimOp → Prop
-  | .MapGetElements => True
+  | .MapGetElements | .MapPutAssoc | .MapPutExact => True
   | .BsStartMatch | .BsGetTail | .BsGet _ _ _ | .BsSkip _ _ _ => True
   | _ => False
 

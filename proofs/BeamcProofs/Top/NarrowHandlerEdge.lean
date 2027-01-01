@@ -160,7 +160,8 @@ theorem narrowFunction_of_rows {link : CoreToFullSsa.Link} {f : ssa.SsaFunction}
           (exc = none ∧ ∃ u segs, op = .BsCreateBin u segs ∧ Narrow.BsCreateBinRowOk segs.val args.val.length) ∨
           Narrow.RecvPrimOk (alloc.vec.Vec.deref f.val_types) op d args exc ∨
           Narrow.FloatPrimOk (alloc.vec.Vec.deref f.val_types) op d args exc ∨
-          Narrow.BsMatchPrimOk (alloc.vec.Vec.deref f.val_types) op d args exc)
+          Narrow.BsMatchPrimOk (alloc.vec.Vec.deref f.val_types) op d args exc ∨
+          Narrow.TailPrimOk (alloc.vec.Vec.deref f.val_types) op d args exc)
     (cmps : ∀ b ∈ f.blocks.val, ∀ dsts k args,
       ssa.SsaInstr.Prim dsts (.Cmp k) args none ∈ b.instrs.val →
       ∃ d, dsts.val = [d] ∧ f.val_types.val[d.val]? = some .Bool)
@@ -194,7 +195,7 @@ theorem narrowFunction_of_rows {link : CoreToFullSsa.Link} {f : ssa.SsaFunction}
     cases ins
     case Prim d op args exc =>
       rcases prims b member d op args exc inside with
-        query | ⟨⟨k, rfl⟩, rfl⟩ | test | map | ⟨rfl, rfl, hargs, _⟩ | ⟨rfl, _, _⟩ | ⟨rfl, u, segs, rfl, hok⟩ | hrecv | hflt | hbsm
+        query | ⟨⟨k, rfl⟩, rfl⟩ | test | map | ⟨rfl, rfl, hargs, _⟩ | ⟨rfl, _, _⟩ | ⟨rfl, u, segs, rfl, hok⟩ | hrecv | hflt | hbsm | htl
       · exact .inr (.inl query)
       · obtain ⟨dd, hd, ty⟩ := cmps b member d k args inside
         exact .inr (.inr (.inl (by simp [CoreToFullSsa.CmpRow, CoreToFullSsa.boxedFor, hd, ty])))
@@ -260,7 +261,7 @@ theorem narrowFunction_of_rows {link : CoreToFullSsa.Link} {f : ssa.SsaFunction}
             exact h
           obtain ⟨ht, empty⟩ := ok e he
           exact ⟨_, List.getElem?_eq_getElem ht, empty⟩
-        refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ?_))))))))))))))
+        refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ?_)))))))))))))))
         rcases hbsm with ⟨rfl | rfl, _⟩ | ⟨rfl, rfl, _⟩ | ⟨rfl, rfl, _⟩ |
           ⟨kind, unit, flags, rfl, hk, _⟩ | ⟨kind, unit, flags, rfl, hk, _⟩ |
           ⟨hbool, rfl, dst, hdst, hty⟩
@@ -282,6 +283,29 @@ theorem narrowFunction_of_rows {link : CoreToFullSsa.Link} {f : ssa.SsaFunction}
             | some e => exact .inr ⟨e, _, rfl, (hfailOk e rfl).choose_spec.1, (hfailOk e rfl).choose_spec.2⟩⟩
         · rcases hbool with ⟨bits, unit, rfl⟩ | ⟨bits, rfl⟩ | ⟨bits, value, rfl, _⟩ <;>
             exact ⟨dst, hdst, by simpa [alloc.vec.Vec.deref] using hty⟩
+      · refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ?_)))))))))))))))
+        rcases htl with ⟨rfl, rfl, _⟩ | ⟨rfl | rfl, e, rfl⟩
+        · trivial
+        · obtain ⟨k, atK⟩ := List.getElem?_of_mem member
+          have kIn := (List.getElem?_eq_some_iff.mp atK).1
+          obtain ⟨j, jIn, atJ⟩ := List.getElem_of_mem inside
+          have hb := (List.getElem?_eq_some_iff.mp atK).2
+          have ok : BeamcProofs.Ssa.ExcOK f (.Prim d .MapPutAssoc args (some e)) := by
+            have h := (blocksOk k kIn).2 j (by rw [hb]; exact jIn)
+            simp only [hb, atJ] at h
+            exact h
+          obtain ⟨ht, empty⟩ := ok e rfl
+          exact ⟨_, List.getElem?_eq_getElem ht, empty⟩
+        · obtain ⟨k, atK⟩ := List.getElem?_of_mem member
+          have kIn := (List.getElem?_eq_some_iff.mp atK).1
+          obtain ⟨j, jIn, atJ⟩ := List.getElem_of_mem inside
+          have hb := (List.getElem?_eq_some_iff.mp atK).2
+          have ok : BeamcProofs.Ssa.ExcOK f (.Prim d .MapPutExact args (some e)) := by
+            have h := (blocksOk k kIn).2 j (by rw [hb]; exact jIn)
+            simp only [hb, atJ] at h
+            exact h
+          obtain ⟨ht, empty⟩ := ok e rfl
+          exact ⟨_, List.getElem?_eq_getElem ht, empty⟩
     case ConstFloatBits d bits =>
       exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr
         (.inl (.inl ((recvOk b member).2.2.2 d bits inside))))))))))))))))

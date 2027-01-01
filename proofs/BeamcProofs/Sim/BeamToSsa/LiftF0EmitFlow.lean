@@ -1659,6 +1659,34 @@ theorem emit_float {operands : beam.BeamInstr → Prop} {code : Nat}
           exact ((st1.trans st2).trans st3).lifted
     forward_state <;> exact step
 
+private theorem emit_bsInitWritable {operands : beam.BeamInstr → Prop} :
+    EmitOk ⟨(133#u16 : U16).val, operands⟩ := by
+  emit_start
+  have h : ins.opcode = 133#u16 := UScalar.eq_of_val_eq (by simpa using op)
+  rw [h] at run; reduce_at run
+  obtain ⟨⟨r, s1⟩, rtRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have step : Lifted direct made avoid rows s s1 := by
+    unfold FnLift.lift_runtime at rtRun; reduce_at rtRun
+    obtain ⟨rv, rd, rtRun⟩ := (bind_eq_ok _ _ _).mp rtRun
+    obtain ⟨cf, hcf, rtRun⟩ := (bind_eq_ok _ _ _).mp rtRun
+    cases rv with
+    | Err _ =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf; obtain rfl := Result.ok_injective hcf
+      obtain ⟨_, _, rtRun⟩ := (bind_eq_ok _ _ _).mp rtRun
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective rtRun)
+      exact (Steps.refl good).lifted
+    | Ok val =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf; obtain rfl := Result.ok_injective hcf
+      obtain ⟨_, _, rtRun⟩ := (bind_eq_ok _ _ _).mp rtRun
+      obtain ⟨⟨d, s2⟩, pr, rtRun⟩ := (bind_eq_ok _ _ _).mp rtRun
+      obtain ⟨s3, cl, rtRun⟩ := (bind_eq_ok _ _ _).mp rtRun
+      obtain ⟨⟨_, back⟩, imb, rtRun⟩ := (bind_eq_ok _ _ _).mp rtRun
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective rtRun)
+      have st1 := prim1_f0_steps s .BsInitWritable _ .Term good (by simp [LiftF0Compact.F0Prim]) _ pr
+      have st2 := st1.trans (clobber_x_steps s2 st1.1 _ cl)
+      exact st2.lifted
+  forward_state <;> exact step
+
 private theorem emit_bsGetTail {operands : beam.BeamInstr → Prop} :
     EmitOk ⟨(165#u16 : U16).val, operands⟩ := by
   emit_start
@@ -2610,8 +2638,9 @@ theorem emits_wide : ∀ op ∈ wideOps, EmitOk ⟨op.val, wideShape op.val⟩ :
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl
   iterate 15 exact emit_typeTest (by simp [typeTestOps])
+  · exact emit_bsInitWritable
   · rw [show (58#u16 : U16).val = 58 by simp]; exact emit_testArity
   · rw [show (159#u16 : U16).val = 159 by simp]; exact emit_isTaggedTuple
   · exact emit_data (.inl rfl)

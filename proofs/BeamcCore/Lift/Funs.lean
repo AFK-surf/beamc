@@ -38868,51 +38868,54 @@ def ssa.program.data_narrow_high
         if op = 158#u16
         then ssa.program.get_map_narrow args
         else
-          if op = 165#u16
-          then let i := Slice.len args
-               ok (i = 3#usize)
+          if op = 133#u16
+          then core.slice.Slice.is_empty args
           else
-            if op = 167#u16
+            if op = 165#u16
             then let i := Slice.len args
                  ok (i = 3#usize)
             else
-              if op = 168#u16
+              if op = 167#u16
               then let i := Slice.len args
-                   ok (i = 2#usize)
+                   ok (i = 3#usize)
               else
-                if op = 166#u16
+                if op = 168#u16
                 then let i := Slice.len args
-                     ok (i = 4#usize)
+                     ok (i = 2#usize)
                 else
-                  if op = 170#u16
+                  if op = 166#u16
                   then let i := Slice.len args
                        ok (i = 4#usize)
                   else
-                    if op = 173#u16
+                    if op = 170#u16
                     then let i := Slice.len args
-                         ok (i = 2#usize)
+                         ok (i = 4#usize)
                     else
-                      if op = 174#u16
+                      if op = 173#u16
                       then let i := Slice.len args
-                           ok (i = 1#usize)
+                           ok (i = 2#usize)
                       else
-                        if op = 175#u16
+                        if op = 174#u16
                         then let i := Slice.len args
                              ok (i = 1#usize)
                         else
-                          if op = 176#u16
+                          if op = 175#u16
                           then let i := Slice.len args
                                ok (i = 1#usize)
                           else
-                            if op = 177#u16
-                            then ssa.program.bs_create_bin_narrow args
+                            if op = 176#u16
+                            then let i := Slice.len args
+                                 ok (i = 1#usize)
                             else
-                              if op = 181#u16
-                              then ssa.program.update_record_narrow args
+                              if op = 177#u16
+                              then ssa.program.bs_create_bin_narrow args
                               else
-                                if op = 182#u16
-                                then ssa.program.bs_match_narrow args
-                                else ok true
+                                if op = 181#u16
+                                then ssa.program.update_record_narrow args
+                                else
+                                  if op = 182#u16
+                                  then ssa.program.bs_match_narrow args
+                                  else ok true
 
 /-- [beamc_core::ssa::program::bif_opcode]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
@@ -39206,73 +39209,78 @@ def ssa.program.data_opcode_high (op : Std.U16) : Result Bool := do
                       if op = 129#u16
                       then ok true
                       else
-                        if op = 136#u16
+                        if op = 133#u16
                         then ok true
                         else
-                          if op = 154#u16
+                          if op = 136#u16
                           then ok true
                           else
-                            if op = 155#u16
+                            if op = 154#u16
                             then ok true
                             else
-                              if op = 156#u16
+                              if op = 155#u16
                               then ok true
                               else
-                                if op = 157#u16
+                                if op = 156#u16
                                 then ok true
                                 else
-                                  if op = 158#u16
+                                  if op = 157#u16
                                   then ok true
                                   else
-                                    if op = 159#u16
+                                    if op = 158#u16
                                     then ok true
                                     else
-                                      if op = 162#u16
+                                      if op = 159#u16
                                       then ok true
                                       else
-                                        if op = 163#u16
+                                        if op = 162#u16
                                         then ok true
                                         else
-                                          if op = 164#u16
+                                          if op = 163#u16
                                           then ok true
                                           else
-                                            if op = 165#u16
+                                            if op = 164#u16
                                             then ok true
                                             else
-                                              if op = 166#u16
+                                              if op = 165#u16
                                               then ok true
                                               else
-                                                if op = 167#u16
+                                                if op = 166#u16
                                                 then ok true
                                                 else
-                                                  if op = 168#u16
+                                                  if op = 167#u16
                                                   then ok true
                                                   else
-                                                    if op = 169#u16
+                                                    if op = 168#u16
                                                     then ok true
                                                     else
-                                                      if op = 170#u16
+                                                      if op = 169#u16
                                                       then ok true
                                                       else
-                                                        if op = 171#u16
+                                                        if op = 170#u16
                                                         then ok true
                                                         else
-                                                          if op = 173#u16
+                                                          if op = 171#u16
                                                           then ok true
                                                           else
-                                                            if op = 174#u16
+                                                            if op = 173#u16
                                                             then ok true
                                                             else
-                                                              if op = 175#u16
+                                                              if op = 174#u16
                                                               then ok true
                                                               else
-                                                                if op = 176#u16
+                                                                if op = 175#u16
                                                                 then ok true
                                                                 else
                                                                   if op =
-                                                                    177#u16
+                                                                    176#u16
                                                                   then ok true
                                                                   else
+                                                                    if op =
+                                                                    177#u16
+                                                                    then
+                                                                    ok true
+                                                                    else
                                                                     if op =
                                                                     180#u16
                                                                     then
@@ -40437,8 +40445,8 @@ def ssa.program.refused_instr
       ok (¬ b1)
     | ssa.PrimOp.UpdateRecord _ _ _ => ok (core.option.Option.is_some fail1)
     | ssa.PrimOp.MapGetElements => ok (core.option.Option.is_none fail1)
-    | ssa.PrimOp.MapPutAssoc => ok (core.option.Option.is_some fail1)
-    | ssa.PrimOp.MapPutExact => ok (core.option.Option.is_some fail1)
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
     | ssa.PrimOp.PutRecord _ _ _ =>
       let s := alloc.vec.Vec.deref dsts
       let s1 := alloc.vec.Vec.deref args
@@ -40917,11 +40925,21 @@ def ssa.program.refused_instr
         else ok false
       ok (¬ args_ok1)
     | ssa.PrimOp.BsInitWritable =>
-      let s := alloc.vec.Vec.deref dsts
-      let s1 := alloc.vec.Vec.deref args
       let b := core.option.Option.is_none fail1
       let b1 ←
-        ssa.program.nif_query_row val_types s ssa.PrimOp.BsInitWritable s1 b
+        if b
+        then
+          let i := alloc.vec.Vec.len args
+          if i = 1#usize
+          then
+            let i1 := alloc.vec.Vec.len dsts
+            if i1 = 1#usize
+            then
+              let s := alloc.vec.Vec.deref dsts
+              ssa.program.one_term_val val_types s
+            else ok false
+          else ok false
+        else ok false
       ok (¬ b1)
     | ssa.PrimOp.BsCreateBin _ segments =>
       let b := core.option.Option.is_some fail1

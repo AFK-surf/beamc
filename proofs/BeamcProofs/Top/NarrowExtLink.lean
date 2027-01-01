@@ -97,6 +97,15 @@ def BsMatchRow (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
     ∃ dst, dsts.val = [dst] ∧ f.val_types.val[dst.val]? = some .Bool
   | _ => False
 
+/-- Tail primitive rows admitted by `Narrow.TailPrimOk`: `BsInitWritable` (no edge) and
+`MapPutAssoc`/`MapPutExact` carrying a failure edge to a parameterless block. -/
+def TailPrimRow (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
+  | .Prim _ .BsInitWritable _ none => True
+  | .Prim _ .MapPutAssoc _ (some e)
+  | .Prim _ .MapPutExact _ (some e) =>
+    ∃ row, f.blocks.val[e.val]? = some row ∧ row.params.val = []
+  | _ => False
+
 /-- A `RecvWait` whose timeout operand and block are either both absent or both present with a
 parameterless timeout block. -/
 def RecvWaitRow (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
@@ -143,7 +152,8 @@ def NarrowInstr (link : CoreToFullSsa.Link) (f : ssa.SsaFunction) (i : ssa.SsaIn
   RecvPeekRow f i ∨
   RecvWaitRow f i ∨
   FloatRow f i ∨
-  BsMatchRow f i
+  BsMatchRow f i ∨
+  TailPrimRow f i
 
 /-- A terminator accepted by both `CoreToFullSsa.termBlockExt` and `LiftSsaExt.termBlock`. -/
 def NarrowTerm (link : CoreToFullSsa.Link) (f : ssa.SsaFunction) (t : ssa.SsaTerm) : Prop :=
@@ -243,7 +253,7 @@ theorem narrow_instr_some {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {
       (LiftSsaExt.instr names f base entry i link).isSome := by
   rcases ok with ⟨ref, _⟩ | query | cmp | cons | test | ⟨dsts, rfl⟩ |
       ⟨dsts, args, fail, rfl, failOk⟩ | ⟨ordinary, e, isCall, isHandler, hasCall⟩ | mp | bf |
-      ⟨dsts, unit, segs, args, rfl, valid⟩ | rp | pk | wt | flt | bsm
+      ⟨dsts, unit, segs, args, rfl, valid⟩ | rp | pk | wt | flt | bsm | tl
   · obtain ⟨r, hr, gr⟩ := ref_pair_of_edge (names := names) (base := base) (entry := entry)
       (resume := resume) ref
     exact ⟨by rw [hr]; rfl, by rw [gr]; rfl⟩
@@ -576,6 +586,38 @@ theorem narrow_instr_some {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {
             CoreToFullSsa.primitiveBlock, primitiveBlock, CoreToFullSsa.lowerPrimitive,
             CoreToFullSsa.boolRep, hdst, hty, continuation]
     | _ => exact bsm.elim
+  · cases i with
+    | Prim dsts op args fail =>
+      cases op <;> try exact tl.elim
+      case BsInitWritable =>
+        cases fail <;> try exact tl.elim
+        constructor <;>
+          simp [CoreToFullSsa.instrExt, LiftSsaExt.instr, CoreToFullSsa.callEdge, LiftSsaExt.callEdge,
+            CoreToFullSsa.instr, CoreToFullSsa.prim, CoreToFullSsa.primExt, LiftSsaExt.prim,
+            CoreToFullSsa.primitiveWithOperands, LiftSsaExt.primitiveWithOperands,
+            CoreToFullSsa.rawFailure, LiftSsaExt.rawFailure,
+            CoreToFullSsa.primitiveBlock, primitiveBlock, CoreToFullSsa.lowerPrimitive, continuation]
+      case MapPutAssoc =>
+        cases fail with
+        | none => exact tl.elim
+        | some e =>
+          obtain ⟨row, hrow, hparams⟩ := tl
+          have next := LiftSsaExt.continuation_some (base := base) hrow hparams
+          simp only [CoreToFullSsa.instrExt, LiftSsaExt.instr, CoreToFullSsa.callEdge, LiftSsaExt.callEdge,
+            CoreToFullSsa.instr, CoreToFullSsa.prim, next, CoreToFullSsa.rawFailure, LiftSsaExt.rawFailure,
+            CoreToFullSsa.primitiveBlock, primitiveBlock]
+          cases hH : CoreToFullSsa.exceptionTarget f base e <;> simp [hH]
+      case MapPutExact =>
+        cases fail with
+        | none => exact tl.elim
+        | some e =>
+          obtain ⟨row, hrow, hparams⟩ := tl
+          have next := LiftSsaExt.continuation_some (base := base) hrow hparams
+          simp only [CoreToFullSsa.instrExt, LiftSsaExt.instr, CoreToFullSsa.callEdge, LiftSsaExt.callEdge,
+            CoreToFullSsa.instr, CoreToFullSsa.prim, next, CoreToFullSsa.rawFailure, LiftSsaExt.rawFailure,
+            CoreToFullSsa.primitiveBlock, primitiveBlock]
+          cases hH : CoreToFullSsa.exceptionTarget f base e <;> simp [hH]
+    | _ => exact tl.elim
 
 /-- Both `bodyExt` and `mapM LiftSsaExt.instr` succeed on a list of `NarrowInstr` rows. -/
 theorem narrow_body_some {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
