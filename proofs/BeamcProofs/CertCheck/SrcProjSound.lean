@@ -1416,9 +1416,6 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                     peel_bind hmatch as i6 with hi6
                     peel_bind hmatch as o4 with ho4
                     ok_inj hmatch; rw [← hmatch.1, BeamcProofs.Ssa.push_ok _ _ _ ho4]
-                    have hfilt_push : (o.val ++ [_]).filter (fun q => q.at == step) =
-                        o.val.filter (fun q => q.at == step) ++ [_] := by
-                      rw [List.filter_append]; simp [ha1]
                     refine ⟨ss1.val, rows ++ [ss.val], Nat.le_refl _, fun _ _ => ⟨rfl, by omega⟩,
                       ?_, ?_, ?_, ?_, ?_, ?_⟩
                     · intro ss' h1 h2 hss'
@@ -1435,13 +1432,14 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                     · intro r hr; rcases List.mem_append.mp hr with hr | hr
                       · have := hrl r hr; exact ⟨this.1, by omega⟩
                       · simp only [List.mem_singleton] at hr; subst hr; exact ⟨hgt0, by omega⟩
-                    · rw [hfilt_push, List.length_append, List.length_append]; simp [hflen]
+                    · simp only [List.filter_append, List.filter_cons, List.filter_nil, ha1, beq_self_eq_true, ↓reduceIte,
+                        List.length_append, List.length_singleton, hflen]
                     · intro idx' hi'
                       rw [List.length_append, List.length_singleton] at hi'
                       by_cases hlt' : idx' < rows.length
                       · obtain ⟨q, hqss, b', k', sb', ins', hqf, hqr, hqb, hqk, hqpm⟩ := hidx idx' hlt'
                         refine ⟨q, by simp [List.getElem_append_left hlt', hqss], b', k', sb', ins', ?_, ?_, hqb, hqk, hqpm⟩
-                        · rw [hfilt_push, List.getElem?_append_left (by rw [hflen]; exact hlt')]; exact hqf
+                        · rw [List.filter_append, List.getElem?_append_left (by rw [hflen]; exact hlt')]; exact hqf
                         · simpa [List.getElem_append_left hlt'] using hqr
                       · have heq' : idx' = rows.length := by omega
                         subst heq'
@@ -1449,7 +1447,8 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                           by rw [List.getElem?_eq_getElem hblt, hsbget],
                           by rw [List.getElem?_eq_getElem hklt, hinsget],
                           by refine ⟨⟨hi1, hi2, hi3, hi4, hi5, hi6⟩, rfl, rfl⟩⟩
-                        · rw [hfilt_push, List.getElem?_append_right (by rw [hflen])]; simp [hflen]
+                        · simp only [List.filter_append, List.filter_cons, List.filter_nil, ha1, beq_self_eq_true, ↓reduceIte]
+                          rw [List.getElem?_append_right (by rw [hflen])]; simp [hflen]
                         · simp only [List.getElem_append_right (le_refl _), Nat.sub_self, List.getElem_cons_zero]
                           rw [show U32.ofNatCore ss.val ss.hBounds = ss from UScalar.eq_of_val_eq rfl]; exact hrow
                     · intro ss' h1 h2 hnot
@@ -1543,7 +1542,7 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                       exact hline ss' h1 (by omega) (fun hm' => hnot (List.mem_append_left _ hm'))
                   | Line ln =>
                     dsimp only at hmatch; ok_inj hmatch; rw [← hmatch.1]
-                    refine ⟨ss1.val, rows, Nat.le_refl _, fun _ _ => ⟨rfl, by omega⟩,
+                    refine ⟨ss1.val, rows, Nat.le_refl _, fun _ _ => ⟨rfl, by rw [hss1v]; omega⟩,
                       ?_, hpw, (fun r hr => ⟨(hrl r hr).1, by have := (hrl r hr).2; omega⟩),
                       hflen, hidx, ?_⟩
                     · intro ss' h1 h2 hss'
@@ -1571,7 +1570,10 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                       have hpure := row_closes_proj_false_pure hb2
                       simp at hpure),
                       hopenM, hpw, hrl, hflen, hidx, hline⟩
-                · rw [← (Prod.mk.inj (Result.ok_injective hmatch)).1]
+                · have hm : o = o3 := by
+                    have := Result.ok_injective hmatch
+                    exact (Prod.mk.inj this).1
+                  rw [← hm]
                   exact ⟨m, rows, by omega, fun hob _ => absurd (hkeep_inv hob).2.1 (by assumption),
                     hopenM, hpw, hrl, hflen, hidx, hline⟩
               · -- `¬ (op1 = true ∧ at1 = step)`: no `step`-tagged projection can be pushed
