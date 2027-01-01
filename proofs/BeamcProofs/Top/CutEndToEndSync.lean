@@ -2354,6 +2354,10 @@ theorem hdiv_of_followedCut_run
       MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime := by
     unfold RouteB.Checker.CutWholeRuns.edgeW
     rw [harch, hprog, htbl, hruntime]
+  let mkTraj : Traj (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime) s0 →
+      Traj (RouteB.Checker.CutWholeRuns.edgeW P i.abi) s0 :=
+    fun τ => { st := τ.st, ev := τ.ev, len := τ.len, start := τ.start,
+               step := fun k hk => hedge.symm ▸ τ.step k hk }
   have hmk : ∀ (τ : Traj (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime) s0),
       τ.len = none →
       Σ (D : RouteB.Checker.FollowCut.BoundariesCut
@@ -2363,23 +2367,38 @@ theorem hdiv_of_followedCut_run
           (fun s last final => CutCompose.low model.runtime P.code s = .done last final) σ0 τ),
         PLift (RouteB.Checker.FollowCutRuns.MacroStepsCut D) := by
     intro τ _
-    have h := mkBound_of_macroFactsCut F mf (hedge.symm ▸ τ)
-    rw [hedge, harch, hprog, htbl, hruntime] at h
-    exact h
+    obtain ⟨D, ⟨M⟩⟩ := mkBound_of_macroFactsCut F mf (mkTraj τ)
+    refine ⟨{
+      W := D.W, lt := D.lt, wf := D.wf, B := D.B, rel := D.rel,
+      zero := D.zero, start := D.start,
+      next := fun r hk hB hno hin => by
+        obtain ⟨n, y, σ', o', w', p, r', e', m⟩ := D.next r hk hB hno hin
+        exact ⟨n, y, σ', o', w', hruntime ▸ p, r', e', m⟩,
+      realize := fun r => by
+        obtain ⟨K, y, σ', p, h⟩ := D.realize r
+        exact ⟨K, y, σ', hruntime ▸ p, h⟩,
+      endsAt := fun r he => by
+        have he' : MachEv.Ends P.arch i.abi P.prog P.tbl (τ.st _) _ _ := by
+          rw [harch, hprog, htbl]; exact he
+        obtain ⟨K, tr, σ', last', p, eu, eq⟩ := D.endsAt r he'
+        exact ⟨K, tr, σ', last', hruntime ▸ p, hruntime ▸ eu, eq⟩ },
+      ⟨{ later := M.later,
+         endsIn := fun hl hlt hnoB hin hq he hat => by
+           have he' : MachEv.Ends P.arch i.abi P.prog P.tbl (τ.st _) _ _ := by
+             rw [harch, hprog, htbl]; exact he
+           have hat' : D.At _ _ _ _ _ _ := ⟨hruntime.symm ▸ hat.1, hat.2.1, hat.2.2⟩
+           obtain ⟨k', before, σ', last, p, eu, eq⟩ := M.endsIn hl hlt hnoB hin hq he' hat'
+           exact ⟨k', before, σ', last, hruntime ▸ p, hruntime ▸ eu, eq⟩,
+         noEnds := fun hl hlt hnoB hin hq he =>
+           M.noEnds hl hlt hnoB hin hq (by rw [harch, hprog, htbl]; exact he) }⟩⟩
   have hfo : ∀ (τ : Traj (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime) s0)
       (k : Nat → Nat) (y o : Nat → Trace),
       (∀ j, k j < k (j + 1)) →
       (∀ j, eraseInternalEvents (runEvents τ.ev (k j)) =
         eraseInternalEvents (Opt.FullPassSound.accumulated y j ++ o j)) →
       ∀ j, ∃ d, eraseInternalEvents (o j) <+:
-        eraseInternalEvents (Opt.FullPassSound.accumulated (fun r => y (j + r)) d) := by
-    intro τ k y o hk hat
-    exact hflushOwe (hedge.symm ▸ τ) k y o hk (by
-      intro j
-      have hev : (hedge.symm ▸ τ : Traj (RouteB.Checker.CutWholeRuns.edgeW P i.abi) s0).ev = τ.ev := by
-        cases hedge; rfl
-      rw [hev]
-      exact hat j)
+        eraseInternalEvents (Opt.FullPassSound.accumulated (fun r => y (j + r)) d) :=
+    fun τ k y o hk hat => hflushOwe (mkTraj τ) k y o hk hat
   exact hdiv_of_boundariesCut_oweW outer rel0 hguard hmk hflushOuter hfo
 
 end BeamcProofs.Top.CutEndToEndSync
