@@ -1341,7 +1341,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
       have hfrN : fr = ssa_sym.sym.NONE := by
         by_contra hneF
         have hlt := r2 h2.left fr.val (Nat.zero_le _) (by
-          have := hidx; omega) ⟨hneF, rfl⟩
+          rw [hidx]; exact BeamcProofs.CertCheck.CutWalk.failure_row_lt hfr' hneF) ⟨hneF, rfl⟩
         exact hlt
       obtain ⟨iw, hiw, hbw⟩ := Option.map_eq_some_iff.mp h2.blk
       have ho_none : o_sr = none :=
@@ -1393,7 +1393,6 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
               · exfalso
                 unfold certcheck_mach.path_check.instr_sym at his'
                 simp only [Std.bind_ok] at his'
-                dsimp only at his'
                 unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext
                   BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at his'
                 dsimp only at his'
@@ -1404,7 +1403,6 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
               · exfalso
                 unfold certcheck_mach.path_check.instr_sym at his'
                 simp only [Std.bind_ok] at his'
-                dsimp only at his'
                 unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext
                   BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at his'
                 dsimp only at his'
@@ -1415,7 +1413,6 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
               · exfalso
                 unfold certcheck_mach.path_check.instr_sym at his'
                 simp only [Std.bind_ok] at his'
-                dsimp only at his'
                 unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext
                   BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at his'
                 dsimp only at his'
