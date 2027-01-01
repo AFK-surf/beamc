@@ -437,6 +437,16 @@ structure mach_verify.segprod.Prod where
   last_callind : Std.Usize
   exc_branches : alloc.vec.Vec Std.U32
 
+/-- [beamc_core::mach_verify::segprod::Stub]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+structure mach_verify.segprod.Stub where
+  sp : Std.U32
+  collects : Bool
+  regs : alloc.vec.Vec Std.U32
+  back : Std.U32
+  alloc_words : Option Std.U64
+  slots : alloc.vec.Vec Std.I32
+
 /-- [beamc_core::mach_verify::segprod::StubScan]
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 structure mach_verify.segprod.StubScan where
@@ -454,16 +464,6 @@ structure mach_verify.segprod.StubScan where
   back : Std.U32
   saves : alloc.vec.Vec (Std.U32 × Std.I32)
   loads : alloc.vec.Vec (Std.U32 × Std.I32)
-
-/-- [beamc_core::mach_verify::segprod::Stub]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
-structure mach_verify.segprod.Stub where
-  sp : Std.U32
-  collects : Bool
-  regs : alloc.vec.Vec Std.U32
-  back : Std.U32
-  alloc_words : Option Std.U64
-  slots : alloc.vec.Vec Std.I32
 
 /-- [beamc_core::mach_verify::segprod::Op]
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
