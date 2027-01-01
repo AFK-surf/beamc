@@ -311,15 +311,19 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                       change ss'.val - step.val < n.val; omega
                     have hne_u : Std.U32.ofNatCore (ss'.val - step.val) hlt_w ≠ fr := fun he =>
                       hne' (by have := congrArg UScalar.val he; simp at this; omega)
-                    refine ⟨Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize, hpre _ ?_, by change ss'.val - step.val = kv.val + (ss'.val - ss0.val); omega⟩
+                    refine ⟨Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize, hpre _ ?_, by
+                      change ss'.val - step.val = kv.val + (ss'.val - ss0.val)
+                      rw [hkvv]; omega⟩
                     unfold certcheck_mach.path_check.src_row_at_loop
                     rw [loop.eq_1]
                     unfold certcheck_mach.path_check.src_row_at_loop.body
                     have hge' : ss' ≥ step := by change step.val ≤ ss'.val; omega
-                    simp only [hbilt, ↓reduceIte, core.option.Option.is_none, Bool.false_eq_true,
-                      hb, hb1, bind_ok, hb1lt_n, harm_n, hsb, harm, hfr, hn,
+                    simp only [hbilt, ↓reduceIte, core.option.Option.is_none, Option.isNone_none,
+                      Bool.false_eq_true, hb, hb1, bind_ok, hb1lt_n, harm_n, hsb, harm, hfr, hn,
                       hge', hw', lift, hlt_u, hn32, hstep2, hstep3, hbi1, hne_u, decide_false]
-                    rfl
+                    rw [loop.eq_1]
+                    unfold certcheck_mach.path_check.src_row_at_loop.body
+                    simp [core.option.Option.is_none]
                   · rw [ite_eq_right hlt0] at hout2
                     have ho2 : out2 = none := (Result.ok_injective hout2).symm
                     subst ho2
@@ -351,8 +355,8 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                         intro h; have h1 : ss'.val - step.val < n.val := h
                         have h2 : n.val ≤ i6.val := Nat.not_lt.mp hlt0
                         omega
-                      simp only [hbilt, ↓reduceIte, core.option.Option.is_none, Bool.false_eq_true,
-                        hb, hb1, bind_ok, hb1lt_n, harm_n, hsb, harm, hfr, hn,
+                      simp only [hbilt, ↓reduceIte, core.option.Option.is_none, Option.isNone_none,
+                        Bool.false_eq_true, hb, hb1, bind_ok, hb1lt_n, harm_n, hsb, harm, hfr, hn,
                         hge', hw', lift, hlt_f', hn32, hstep2, hstep3, hbi1]
                       unfold certcheck_mach.path_check.src_row_at_loop at hq
                       exact hq
