@@ -320,8 +320,18 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                     unfold certcheck_mach.path_check.src_row_at_loop.body
                     have hge' : ss' ≥ step := by change step.val ≤ ss'.val; omega
                     simp only [hbilt, ↓reduceIte, core.option.Option.is_none, Option.isNone_none,
-                      Bool.false_eq_true, hb, lift, hb1e, bind_ok, hb1lt_n, harm_n, hsb, harm, hfr, hn,
+                      Bool.false_eq_true, hb, hb1, bind_ok, hb1lt_n, harm_n, hsb, harm, hfr, hn,
                       hge', hw', hlt_u, hn32, hstep2, hstep3, hbi1, hne_u, decide_false]
+                    rw [show UScalar.cast .Usize (Std.U32.ofNatCore (ss'.val - step.val) hlt_w) =
+                        Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize from
+                      UScalar.eq_of_val_eq (by
+                        simp only [UScalar.cast_val_mod_pow_of_inBounds_eq .Usize _ (by
+                          have := hlt_w; cases UScalarTy.Usize.numBits <;> omega), UScalar.val_ofNatCore])]
+                    rw [show UScalar.cast .U32 (Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize) =
+                        Std.U32.ofNatCore (ss'.val - step.val) hlt_w from
+                      UScalar.eq_of_val_eq (by
+                        simp only [UScalar.cast_val_mod_pow_of_inBounds_eq .U32 _ (by omega), UScalar.val_ofNatCore])]
+                    simp only [hlt_u, ↓reduceIte, hne_u, decide_false, bind_ok, hn32, hstep2, hstep3, hbi1]
                     rw [loop.eq_1]
                     unfold certcheck_mach.path_check.src_row_at_loop.body
                     simp [core.option.Option.is_none]
@@ -357,11 +367,16 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                         have h2 : n.val ≤ i6.val := Nat.not_lt.mp hlt0
                         omega
                       simp only [hbilt, ↓reduceIte, core.option.Option.is_none, Option.isNone_none,
-                        Bool.false_eq_true, hb, lift, hb1e, bind_ok, hb1lt_n, harm_n, hsb, harm, hfr, hn,
+                        Bool.false_eq_true, hb, hb1, bind_ok, hb1lt_n, harm_n, hsb, harm, hfr, hn,
                         hge', hw', hlt_f', hn32, hstep2, hstep3, hbi1]
+                      rw [show UScalar.cast .Usize (Std.U32.ofNatCore (ss'.val - step.val) hlt_w) =
+                          Std.Usize.ofNatCore (ss'.val - step.val) (by scalar_tac) from
+                        UScalar.eq_of_val_eq (by
+                          simp only [UScalar.cast_val_mod_pow_of_inBounds_eq .Usize _ (by
+                            have := hlt_w; cases UScalarTy.Usize.numBits <;> omega), UScalar.val_ofNatCore])]
+                      simp only [hlt_f', ↓reduceIte, bind_ok, hn32, hstep2, hstep3, hbi1]
                       unfold certcheck_mach.path_check.src_row_at_loop at hq
-                      convert hq using 1
-                      rfl
+                      exact hq
                     · exact .inr (Nat.lt_of_not_ge hle3)
             · simp only [core.option.Option.is_none, ↓reduceIte, Bool.false_eq_true] at stp
               peel_bind stp as b; peel_bind stp as b1
