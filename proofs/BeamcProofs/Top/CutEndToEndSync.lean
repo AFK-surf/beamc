@@ -1079,8 +1079,6 @@ theorem atSyncChain_of_atSyncChainOf {code : FullSsa.Program} {m pc : Nat}
   induction h with
   | @call pc blk hblk hc =>
     refine .call ?_
-    unfold isSyncCallSite
-    dsimp only [FullMachine.State.currentModule]
     rw [hblk]
     cases blk with
     | prim p => cases p with | mk op _ _ _ => cases op <;> exact hc
@@ -1183,9 +1181,13 @@ theorem lift_nativeInfiniteRun_to_machEv
         eraseInternalEvents (st.2.2.1 ++ events st.1) = eraseInternalEvents (tr ++ st'.2.2.1) ∧
         (k = 0 → sim.lt (sim.rank (states st'.1) st'.2.1 st'.2.2.1)
           (sim.rank (states st.1) st.2.1 st.2.2.1))) := by
-    intro ⟨i, s, owed, ⟨hrel, n, acc, hreach⟩⟩
+    intro ⟨i, s, owed, ⟨hrel, hreach⟩⟩
     have hstep := hsteps i
-    have hex := sim.continuing hrel (hg hreach) hstep
+    have hex : ∃ k trace m' owed', RelSeg e2 s k trace m' ∧ sim.related (states (i + 1)) m' owed' ∧
+        eraseInternalEvents (owed ++ events i) = eraseInternalEvents (trace ++ owed') ∧
+        (k = 0 → sim.lt (sim.rank (states (i + 1)) m' owed') (sim.rank (states i) s owed)) := by
+      obtain ⟨n, acc, hr⟩ := hreach
+      exact sim.continuing hrel (hg hr) hstep
     let k := Classical.choose hex
     have h1 := Classical.choose_spec hex
     let tr := Classical.choose h1
@@ -1194,7 +1196,10 @@ theorem lift_nativeInfiniteRun_to_machEv
     have h3 := Classical.choose_spec h2
     let owed' := Classical.choose h3
     have hs := Classical.choose_spec h3
-    exact ⟨k, tr, ⟨i + 1, s', owed', ⟨hs.2.1, n + k, acc ++ tr, hreach.append hs.1⟩⟩,
+    have hreach' : ∃ n acc, RelSeg e2 s0 n acc s' := by
+      obtain ⟨n, acc, hr⟩ := hreach
+      exact ⟨n + k, acc ++ tr, hr.append hs.1⟩
+    exact ⟨k, tr, ⟨i + 1, s', owed', ⟨hs.2.1, hreach'⟩⟩,
       ⟨hs.1, hs.2.2.1, hs.2.2.2⟩⟩
   let seq : Nat → St := Nat.rec
     ⟨0, s0, [], ⟨h0 ▸ rel0, 0, [], .nil s0⟩⟩
@@ -1206,17 +1211,24 @@ theorem lift_nativeInfiniteRun_to_machEv
     by_contra hall
     push_neg at hall
     have hzero : ∀ t, (step (seq (i + t))).1 = 0 := fun t => Nat.eq_zero_of_le_zero (hall t)
-    have hdesc : ∀ t, sim.lt
-        (sim.rank (states (seq (i + (t + 1))).1) (seq (i + (t + 1))).2.1 (seq (i + (t + 1))).2.2.1)
-        (sim.rank (states (seq (i + t)).1) (seq (i + t)).2.1 (seq (i + t)).2.2.1) := by
+    let rk : Nat → sim.Rank := fun t =>
+      sim.rank (states (seq (i + t)).1) (seq (i + t)).2.1 (seq (i + t)).2.2.1
+    have hdesc : ∀ t, sim.lt (rk (t + 1)) (rk t) := by
       intro t
       have := (step (seq (i + t))).2.2.2.down.2.2 (hzero t)
-      simpa only [seq, Nat.add_assoc] using this
-    exact (WellFounded.not_infinite_descending sim.wf) ⟨_, hdesc⟩
+      have heq : seq (i + (t + 1)) = (step (seq (i + t))).2.2.1 := by
+        rw [show i + (t + 1) = (i + t) + 1 by omega]
+      dsimp only [rk]
+      rw [heq]
+      exact this
+    obtain ⟨_, ⟨t, rfl⟩, hmin⟩ := sim.wf.has_min { r | ∃ t, rk t = r } ⟨rk 0, 0, rfl⟩
+    exact hmin (rk (t + 1)) ⟨t + 1, rfl⟩ (hdesc t)
   refine ⟨states, fun i => (seq i).2.1, fun i => (step (seq i)).1, fun i => (step (seq i)).2.1,
     fun i => (seq i).2.2.1, rfl, rfl,
     fun i => (step (seq i)).2.2.2.down.1,
-    fun i => by rw [← idx_eq i]; exact (seq i).2.2.2.down.1,
+    fun i => by
+      have hr := (seq i).2.2.2.down.1
+      rwa [idx_eq i] at hr,
     fun i => by
       have := (step (seq i)).2.2.2.down.2.1
       rwa [idx_eq i] at this,
