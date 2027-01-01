@@ -305,13 +305,13 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                     have hw'_eq : w' = Std.U32.ofNatCore (ss'.val - step.val) hlt_w :=
                       UScalar.eq_of_val_eq (by simp [hw'v])
                     subst hw'_eq
-                    have hlt_u : Std.Usize.ofNatCore (ss'.val - step.val) (Nat.lt_trans hlt' (Nat.lt_of_le_of_lt (Nat.le_add_left _ _) (by
-                      have := n.hBounds; exact by omega))) < n := by
+                    have hlt_usize : ss'.val - step.val < 2 ^ UScalarTy.Usize.numBits :=
+                      Nat.lt_trans (Nat.sub_lt_left_of_lt_add (Nat.le_trans hstep_le hle) hlt') n.hBounds
+                    have hlt_u : Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize < n := by
                       change ss'.val - step.val < n.val; omega
                     have hne_u : Std.U32.ofNatCore (ss'.val - step.val) hlt_w ≠ fr := fun he =>
                       hne' (by have := congrArg UScalar.val he; simp at this; omega)
-                    refine ⟨Std.Usize.ofNatCore (ss'.val - step.val) (Nat.lt_trans hlt' (Nat.lt_of_le_of_lt (Nat.le_add_left _ _) (by
-                      have := n.hBounds; exact by omega))), hpre _ ?_, by change ss'.val - step.val = kv.val + (ss'.val - ss0.val); omega⟩
+                    refine ⟨Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize, hpre _ ?_, by change ss'.val - step.val = kv.val + (ss'.val - ss0.val); omega⟩
                     unfold certcheck_mach.path_check.src_row_at_loop
                     rw [loop.eq_1]
                     unfold certcheck_mach.path_check.src_row_at_loop.body
@@ -354,7 +354,8 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                       simp only [hbilt, ↓reduceIte, core.option.Option.is_none, Bool.false_eq_true,
                         hb, hb1, bind_ok, hb1lt_n, harm_n, hsb, harm, hfr, hn,
                         hge', hw', lift, hlt_f', hn32, hstep2, hstep3, hbi1]
-                      simpa [certcheck_mach.path_check.src_row_at_loop] using hq
+                      unfold certcheck_mach.path_check.src_row_at_loop at hq
+                      exact hq
                     · exact .inr (Nat.lt_of_not_ge hle3)
             · simp only [core.option.Option.is_none, ↓reduceIte, Bool.false_eq_true] at stp
               peel_bind stp as b; peel_bind stp as b1
