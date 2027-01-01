@@ -10,7 +10,8 @@
 //! The loops are generic over [`Walk`], and choose once, where a term turns out to be nested. The bounded
 //! ones are in [`Confined`](super::confined::Confined).
 
-use super::{confined, ScopeRef};
+use super::confined;
+use crate::account::{self, Line};
 use crate::term::Eterm;
 use std::cell::Cell;
 use std::sync::atomic::Ordering;
@@ -44,7 +45,8 @@ impl Walk for Free {
 
 /// Goes through what fits in the scope's memory.
 pub(crate) struct Meter {
-    scope: ScopeRef,
+    /// Who pays: the scope, or whoever sends it what is made here.
+    line: &'static Line,
     left: usize,
     /// Words gone through since the last [`Meter::poll`], in this walk and those before.
     unpolled: usize,
@@ -126,7 +128,7 @@ pub(crate) fn pass_bytes(bytes: usize) -> bool {
 #[cold]
 #[inline(never)]
 pub(crate) fn has_room(bytes: usize) -> bool {
-    crate::account::has_room(bytes)
+    account::has_room(bytes)
 }
 
 /// [`has_room`] for `n` of `T`.
@@ -163,30 +165,33 @@ pub(crate) fn append(out: &mut Vec<u8>, bytes: &[u8]) -> bool {
 impl Meter {
     /// The bound on a walk that starts now in the current scope.
     pub(crate) fn new() -> Self {
-        let scope = super::current();
-        // The program's constants count for no scope, and any may be compared. What is refused
-        // once is refused again.
-        let bytes = if scope.is_ending() { 0 } else { crate::account::limit().saturating_add(crate::heap::literal_bytes()) };
-        Self { scope, left: bytes / size_of::<u64>(), unpolled: scope.island().unpolled.load(Ordering::Relaxed) }
+        let line = account::line();
+        // What is refused once is refused again.
+        let left = if line.is_ending() { 0 } else { Self::all(line) };
+        Self { line, left, unpolled: line.unpolled.load(Ordering::Relaxed) }
+    }
+
+    /// The words that fit in its memory. The program's constants count for no scope, and any may be compared.
+    fn all(line: &Line) -> usize {
+        line.limit().saturating_add(crate::heap::literal_bytes()) / size_of::<u64>()
     }
 
     #[cold]
     #[inline(never)]
     fn poll(&mut self) -> bool {
         let reds = std::mem::take(&mut self.unpolled) / WORDS_PER_RED;
-        let all = crate::account::limit().saturating_add(crate::heap::literal_bytes()) / size_of::<u64>();
-        let most = (TIMES_ALL * (all / WORDS_PER_RED)).max(beamc_core::abi::CONTEXT_REDS as usize);
-        if crate::account::charge_running(reds as i64) < -(most as i64) {
+        let most = (TIMES_ALL * (Self::all(self.line) / WORDS_PER_RED)).max(beamc_core::abi::CONTEXT_REDS as usize);
+        if account::charge_running(reds as i64) < -(most as i64) {
             return self.refuse();
         }
-        !self.scope.is_ending()
+        !self.line.is_ending()
     }
 
     #[cold]
     #[inline(never)]
     fn refuse(&mut self) -> bool {
         self.left = 0;
-        self.scope.account().line().pass_limit();
+        self.line.pass_limit();
         false
     }
 
@@ -247,7 +252,7 @@ impl Drop for Admitted {
 
 impl Drop for Meter {
     fn drop(&mut self) {
-        self.scope.island().unpolled.store(self.unpolled, Ordering::Relaxed);
+        self.line.unpolled.store(self.unpolled, Ordering::Relaxed);
     }
 }
 
@@ -343,7 +348,7 @@ mod tests {
             let scope = h.process().scope;
             let sort = super::admit_sort([a, b].into_iter().chain(nested));
             assert!(sort.is_some());
-            scope.island().stop();
+            scope.stop();
             // Within one another, too.
             drop(super::admit_sort([a].into_iter()));
             assert!(term::cmp_exact(a, b).is_lt() && term::cmp_exact(b, a).is_gt());
@@ -362,7 +367,7 @@ mod tests {
     #[test]
     fn no_comparison_of_a_division_gives_up_when_the_scope_is_stopped() {
         let ended = outcome(|h| {
-            h.process().scope.island().stop();
+            h.process().scope.stop();
             let mut number = vec![u64::MAX; super::WIDE + 1];
             *number.last_mut().unwrap() = u64::MAX / 64;
             assert!(!super::pass(number.len()));
@@ -403,7 +408,7 @@ mod tests {
             for (name, result) in calls(h.process()) {
                 assert!(result.is_ok(), "{name}");
             }
-            h.process().scope.island().stop();
+            h.process().scope.stop();
             for (name, result) in calls(h.process()) {
                 assert!(result.is_err(), "{name}");
             }
@@ -429,7 +434,7 @@ mod tests {
                 heap::make_bignum(h.process(), false, &limbs)
             });
             let pairs = [[a, b], [short_a, short_b], [odd_a, odd_b], number, [folded(h), folded(h)]];
-            h.process().scope.island().stop();
+            h.process().scope.stop();
             for [x, y] in pairs {
                 assert!(!term::eq_exact(x, y) && !term::eq(x, y), "{}", term::cmp(x, y) as i8);
                 assert!(term::cmp(x, y).is_ne() && term::cmp_exact(x, y).is_ne());

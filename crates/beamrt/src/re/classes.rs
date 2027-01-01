@@ -297,6 +297,9 @@ impl Making {
                 *page = SAME | class;
             } else {
                 if *page & SAME != 0 {
+                    if !crate::scope::grow(&mut made.blocks, 1) {
+                        return Err(Error { msg: TOO_LARGE.into(), offset: 0 });
+                    }
                     made.blocks.push([*page & !SAME; 64]);
                     *page = made.blocks.len() as u16 - 1;
                 }

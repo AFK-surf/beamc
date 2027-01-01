@@ -11,7 +11,7 @@ use super::{current, enter, home, ScopeRef, Stay};
 use crate::account::{self, Account};
 use crate::bif::Exc;
 use crate::heap::OwnedTerm;
-use crate::mailbox::{Signal, UncountedNode, SIGNAL_BYTES};
+use crate::mailbox::{Signal, UncountedNode, PLACE_BYTES, SIGNAL_BYTES};
 use crate::nif::builtin::MagicRef;
 use crate::nif::resource;
 use crate::process::Process;
@@ -19,7 +19,7 @@ use crate::scheduler::{self, BadDest};
 use crate::term::Eterm;
 use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 
 /// Bytes of an exit reason, encoded, that another scope is told of.
 pub(super) const REASON_BYTES: usize = 1 << 16;
@@ -31,25 +31,26 @@ static LOANS: LazyLock<MagicRef<Loan>> = LazyLock::new(|| MagicRef::new("message
 
 /// Who a message from another scope is charged to while nobody has received it: its sender. The
 /// message is in the receiver's memory, so its account is relieved of what the message adds to it, no
-/// more and no less: a scope full of unread messages has the room it had without them. The fragment of
-/// the message holds the loan among its off-heap objects, and the loan ends when the message is
-/// received ([`received`]) or freed, both in the receiver's scope.
+/// more: a scope full of unread messages has the room it had without them. The fragment of the message
+/// holds the loan among its off-heap objects, and the loan ends when the message is received
+/// ([`received`]) or freed, both in the receiver's scope.
 struct Loan {
     /// `None` for the root scope.
     lender: Option<Arc<Account>>,
     /// Bytes of the term; 0 once the loan has ended.
     bytes: AtomicI64,
-    /// Bytes by which the queue of its process grew for the message.
-    grown: AtomicI64,
+    /// Those of the queue the message waits in, if that has a limit.
+    places: OnceLock<Arc<Places>>,
 }
 
 impl Loan {
-    /// What the sender pays for each message besides: the signal that brings it, and the loan.
-    /// Neither is in the receiver's account.
-    const PRICE: i64 = (SIGNAL_BYTES + resource::HDR_SIZE + size_of::<Loan>()) as i64;
+    /// What the sender pays for each message besides: the signal that brings it, the loan, and two places
+    /// in a queue, as many as there can be for one when that has grown. So no message costs more because of
+    /// how many others there are. None of it is in the receiver's account, but for the places ([`Places`]).
+    const PRICE: i64 = (SIGNAL_BYTES + resource::HDR_SIZE + size_of::<Loan>() + Places::EACH) as i64;
 
     fn new(lender: Option<Arc<Account>>) -> Self {
-        Self { lender, bytes: AtomicI64::new(0), grown: AtomicI64::new(0) }
+        Self { lender, bytes: AtomicI64::new(0), places: OnceLock::new() }
     }
 
     /// By how many bytes the receiver's account is changed.
@@ -59,27 +60,48 @@ impl Loan {
         -bytes
     }
 
-    fn queue_grows(&self, bytes: i64) {
-        self.grown.store(bytes, Ordering::Relaxed);
-        account::charge(self.lender.as_deref(), bytes);
-        account::other(-in_register(bytes));
-    }
-
     /// The message is the receiver's now, or gone.
     fn end(&self) {
         let bytes = self.bytes.swap(0, Ordering::Relaxed);
         if bytes != 0 {
-            let grown = self.grown.load(Ordering::Relaxed);
-            account::charge(self.lender.as_deref(), -(bytes + Self::PRICE + grown));
-            account::other(bytes + in_register(grown));
+            account::charge(self.lender.as_deref(), -(bytes + Self::PRICE));
+            account::other(bytes);
+            if let Some(places) = self.places.get() {
+                places.change(-1, 0);
+            }
         }
     }
 }
 
-/// `bytes` of an ordinary allocation, as the account of the current scope counts them: the root
-/// scope's does not.
-fn in_register(bytes: i64) -> i64 {
-    if account::is_limited() { bytes } else { 0 }
+/// What a queue in a scope with a limit takes, and how much of that the senders of messages in it pay:
+/// their two places for each, but never more than there is. That is what the account of the scope is
+/// relieved of. (All of this happens in that scope, by the process the queue is of.)
+#[derive(Default)]
+pub(crate) struct Places {
+    lent: AtomicI64,
+    bytes: AtomicI64,
+    relief: AtomicI64,
+}
+
+impl Places {
+    const EACH: usize = 2 * PLACE_BYTES;
+
+    /// Those of a queue of `bytes` in the current scope, if that has a limit.
+    pub(crate) fn new(bytes: usize) -> Option<Arc<Self>> {
+        account::is_limited().then(|| {
+            let places = account::allocations::shared(Arc::<Self>::default);
+            places.change(0, bytes as i64);
+            places
+        })
+    }
+
+    /// The queue gets `lent` more messages of others, and `bytes` more.
+    pub(crate) fn change(&self, lent: i64, bytes: i64) {
+        let lent = self.lent.fetch_add(lent, Ordering::Relaxed) + lent;
+        let bytes = self.bytes.fetch_add(bytes, Ordering::Relaxed) + bytes;
+        let relief = bytes.min(lent * Self::EACH as i64);
+        account::other(self.relief.swap(relief, Ordering::Relaxed) - relief);
+    }
 }
 
 impl Drop for Loan {
@@ -103,24 +125,32 @@ pub(crate) fn received(obj: Eterm) {
     }
 }
 
-/// The queue of its process is about to grow by `bytes` for the message with `loan`.
+/// The message with `loan` is put into the queue with `places`.
 #[cold]
-pub(crate) fn queue_grows(loan: Eterm, bytes: usize) {
-    LOANS.get(&loan).expect("a loan").queue_grows(bytes as i64);
+pub(crate) fn placed(loan: Eterm, places: &Arc<Places>) {
+    if LOANS.get(&loan).is_some_and(|loan| loan.places.set(Arc::clone(places)).is_ok()) {
+        places.change(1, 0);
+    }
 }
 
-/// The term in `packed`, made in the current scope and lent to it by `lender`. (An atom that is new
-/// there belongs to the scope's own table at once, and can pass its limit before the message is received.)
-fn unpack_lent(packed: &Packed, lender: Option<Arc<Account>>) -> Option<OwnedTerm> {
-    // Counted apart: the receiver's limit is not to be passed by what it did not ask for. Nor by this
-    // account itself: on Darwin its lock is an allocation.
-    let mut made = account::allocations::shared(|| Account::limited(u64::MAX));
+/// The term in `packed`, made in the current scope and lent to it by `lender`, which has to have room for all
+/// that is made. (An atom that is new there belongs to the scope's own table at once, and can pass its limit
+/// before the message is received.) No scope may hold some terms, such as a map whose keys all share one
+/// place ([`super::crowd`]).
+fn unpack_lent(packed: &Packed, lender: Option<Arc<Account>>) -> Result<OwnedTerm, Refused> {
+    // Counted apart, as if the lender had it: the receiver's limit is not to be passed by what it did not
+    // ask for. Nor by this account itself: on Darwin its lock is an allocation.
+    let (held, limit) = lender.as_deref().map_or((0, u64::MAX), |lender| (lender.used(), lender.limit() as u64));
+    let mut made = account::allocations::shared(|| Account::limited(limit));
+    account::charge(Some(&made), held);
     let line = account::switch(Some(&made));
-    let mut message = packed.unpack().ok();
+    let mut message = packed.unpack().ok().filter(|_| !made.is_over());
+    let refused = if lender.is_some() && made.is_over() { Refused::Memory } else { Refused::Term };
     let loan = message.as_mut().and_then(|message| {
         LOANS.make_in(&mut message.frag, Loan::new(lender))
     });
     drop(line);
+    account::charge(Some(&made), -held);
     let loan = loan.as_ref().map(|loan| LOANS.get(loan).expect("just made"));
     made.transfer(|bytes| match loan {
         Some(loan) => loan.begin(bytes),
@@ -129,7 +159,7 @@ fn unpack_lent(packed: &Packed, lender: Option<Arc<Account>>) -> Option<OwnedTer
             0
         }
     });
-    message
+    message.ok_or(refused)
 }
 
 /// The code for all this, once there is more than one scope.
@@ -201,7 +231,14 @@ pub(super) fn deliver_across(id: u64, alias: Option<u64>, priority: bool, packed
     if there.with(id, |_| ()).is_none() {
         return Ok(());
     }
-    let msg = unpack_lent(packed, here.account.clone()).ok_or(BadDest)?;
+    let msg = match unpack_lent(packed, here.account.clone()) {
+        Ok(msg) => msg,
+        Err(Refused::Term) => return Err(BadDest),
+        Err(Refused::Memory) => {
+            here.account().line().pass_limit();
+            return Ok(());
+        }
+    };
     let message = Signal::Foreign { alias: alias.and_then(NonZeroU64::new), priority, msg, node: UncountedNode::new() };
     // If the process ended since, the message is dropped, here in its scope.
     let _ = scheduler::deliver_to_pid(there.scope, id, message, priority);
@@ -657,7 +694,7 @@ mod tests {
             let me = h.pid();
             let (s, scope) = started(h, 64 * MB, entry, me);
             arrived(h, 1);
-            scope.island().stop();
+            scope.stop();
             while scheduler::is_alive(s.runner) {
                 h.yield_now();
             }
@@ -749,67 +786,117 @@ mod tests {
     }
 
     #[test]
-    fn unread_messages_change_nothing_for_their_receiver() {
+    fn unread_messages_take_no_room_from_their_receiver() {
         const N: usize = 5000;
         owner(|_| {
             let sender = Arc::new(Account::limited(64 * MB));
             let packed = Packed::new(Eterm::OK, None).unwrap();
             let message = || unpack_lent(&packed, Some(sender.clone())).expect("a message");
+            let mut came = Vec::with_capacity(N);
             let target = Scope::limited(0, MB);
             let _in = enter(ScopeRef::new(&target));
             let account = target.account();
             // (Its register may grow by a few entries.)
             let used = || account.used() - account.live_allocations().2 as i64;
             // With messages of its own in the queue, or none.
-            for own in [0, 1000] {
+            for own in [0, 1000usize] {
                 let mut messages = mailbox::MsgQueue::new();
                 for _ in 0..own {
                     messages.push(OwnedTerm::immediate(Eterm::OK), false);
                 }
                 super::super::settle_signals();
                 let index = messages.index_bytes();
-                let fill = account.room() as i64 - 4096;
+                let fill = account.room() as i64 - 4096 - (own * PLACE_BYTES) as i64;
                 account::other(fill);
-                let full = used();
-                let unchanged = |step: &str| {
+                // Its own may have two places each, as they can get without the others. Nor is it ever relieved
+                // of more than what the queue takes.
+                let (empty, full) = (used() - index as i64, used() + (own * PLACE_BYTES) as i64);
+                let no_more = |step: &str| {
                     super::super::settle_signals();
-                    assert_eq!(used(), full, "{own}, {step}");
-                    assert!(!account.is_over(), "{own}, {step}");
+                    assert!((empty..=full).contains(&used()) && !account.is_over(), "{own}, {step}: {} of {empty}..={full}", used());
                 };
                 let signals = mailbox::SignalQueue::new();
                 for _ in 0..N {
                     signals.push(Signal::Foreign { alias: None, priority: false, msg: message(), node: UncountedNode::new() });
-                    unchanged("as signals");
+                    no_more("as signals");
                 }
+                assert_eq!(used(), empty + index as i64, "nothing of them is in the queue");
                 let paid = sender.used();
                 signals.drain_all(|signal| {
                     let Signal::Foreign { msg, .. } = signal else { unreachable!() };
-                    messages.push_foreign(msg, false);
+                    came.push(msg);
                 });
-                unchanged("in the queue");
-                let grown = (messages.index_bytes() - index) as i64;
-                assert!(grown > 0);
-                assert_eq!(sender.used(), paid + grown);
+                for msg in came.drain(..) {
+                    messages.push_foreign(msg, false);
+                    no_more("in the queue");
+                }
+                assert!(messages.index_bytes() > index);
+                assert_eq!(sender.used(), paid, "what is in the queue is not the sender's");
                 // The process ends, a few of them at a time.
                 for _ in 0..N {
                     step_by_step(messages.take_exit_fragment().expect("a message"));
-                    unchanged("at its end");
+                    no_more("at its end");
                 }
                 assert_eq!((messages.index_bytes(), sender.used()), (index, 0));
                 account::other(-fill);
                 messages.clear();
+                // One of them costs its sender the same, however many there are.
+                for _ in 0..=messages.index_bytes() / PLACE_BYTES {
+                    messages.push(OwnedTerm::immediate(Eterm::OK), false);
+                }
+                let one = message();
+                let alone = sender.used();
+                messages.push_foreign(one, false);
+                assert!(sender.used() == alone && alone < 2 * Loan::PRICE, "{alone}");
+                messages.clear();
                 // Those that are received are the receiver's, and so are their places.
-                let before = used();
+                let (before, index) = (used(), messages.index_bytes() as i64);
                 for _ in 0..N {
                     messages.push_foreign(message(), false);
                 }
                 while messages.peek().is_some() {
                     received_from(&mut messages);
+                    super::super::settle_signals();
+                    assert!(used() >= before - index);
+                }
+                // And for those that come into places that are there.
+                for _ in 0..N {
+                    messages.push_foreign(message(), false);
+                }
+                super::super::settle_signals();
+                assert!(used() >= before - index);
+                while messages.peek().is_some() {
+                    received_from(&mut messages);
                 }
                 super::super::settle_signals();
                 assert_eq!(sender.used(), 0);
-                assert_eq!(used() - before, (messages.index_bytes() - index) as i64);
+                assert_eq!(used() - before, messages.index_bytes() as i64 - index);
             }
+            assert!(target.close());
+            target.dissolve();
+        });
+    }
+
+    /// Who looks into what is made for a scope is not its process yet.
+    #[test]
+    fn making_a_message_ends_no_scope_but_the_senders() {
+        owner(|_| {
+            let target = Scope::limited(0, MB);
+            let _in = enter(ScopeRef::new(&target));
+            let made = Account::limited(u64::MAX);
+            let line = account::switch(Some(&made));
+            super::super::crowd(super::super::CROWD + 1);
+            drop(line);
+            assert!(made.is_over() && !target.is_ending());
+            // Nor does it matter to whoever sends that the scope ends just now.
+            target.account().stop();
+            let names: Vec<_> = (0..300).map(|i| (Eterm::small(i), Eterm::NIL)).collect();
+            let packed = {
+                let _root = enter(scheduler::runtime().root());
+                let mut storage = heap::HeapFrag::new();
+                Packed::new(crate::map::from_pairs(&mut storage, &names), None).unwrap()
+            };
+            assert!(unpack_lent(&packed, None).is_ok());
             assert!(target.close());
             target.dissolve();
         });

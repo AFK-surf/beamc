@@ -123,7 +123,13 @@ by_name([Plugin, Other]) ->
     Asked = fun(Name, Args) -> {ok, Answer} = beamc_scope:run(?LIMITS, fun plugin:calls/1, {erlang, Name, Args}), Answer end,
     ?IS([true, false, true], [Asked(module_loaded, [M]) || M <- [Plugin, Other, ?MODULE]]),
     ?IS([Plugin, badarg, ?MODULE], [Asked(get_module_info, [M, module]) || M <- [Plugin, Other, ?MODULE]]),
+    InCode = fun(Name) -> [element(2, beamc_scope:run(?LIMITS, fun plugin:calls/1, {code, Name, [M]})) || M <- [Plugin, Other, ?MODULE]] end,
+    ?IS([{module, Plugin}, {error, nofile}, {module, ?MODULE}], InCode(ensure_loaded)),
+    %% Nor of where the files of the program are.
+    ?IS([{file, embedded}, false, {file, embedded}], InCode(is_loaded)),
     ?IS(false, erlang:module_loaded(Plugin)),
+    ?IS(false, code:is_loaded(Plugin)),
+    {file, _} = code:is_loaded(?MODULE),
     {'EXIT', {badarg, _}} = catch erlang:get_module_info(Plugin),
     ?IS({ok, #{is_exported => false}}, beamc_scope:run(?LIMITS, fun plugin:calls/1, {records, get_definition, [Plugin, own]})),
     ?IS({ok, badarg}, beamc_scope:run(?LIMITS, fun plugin:calls/1, {records, get_definition, [Other, secret]})),

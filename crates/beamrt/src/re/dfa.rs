@@ -42,8 +42,8 @@ const NEVER_EMPTY: u32 = 1 << 11;
 /// The search began here.
 const ORIGIN: u32 = 1 << 12;
 
-/// Bytes the states of a direction may take before they are forgotten; less where a scope has little room,
-/// and more if a few would not fit. (Tests have them forgotten all the time.)
+/// Bytes the states of a direction may take before they are forgotten; more if a few would not fit, and
+/// less where a scope has little room. (Tests have them forgotten all the time.)
 const ROOM: usize = if cfg!(test) { 1 } else { 1 << 20 };
 
 struct Half {
@@ -94,7 +94,7 @@ impl Half {
         let bytes = columns * size_of::<To>() + size_of_val(key) + 128;
         // While the rows move to a place twice as large they take three times their size.
         let room = crate::account::room().saturating_add(self.bytes) / 4;
-        let most = ROOM.min(room).max(8 * (columns + ops) * size_of::<To>()).min(ROW as usize);
+        let most = ROOM.max(8 * (columns + ops) * size_of::<To>()).min(ROW as usize).min(room);
         if self.bytes + bytes > most && !self.lenient {
             self.forget();
         }

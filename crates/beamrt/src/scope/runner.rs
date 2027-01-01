@@ -266,7 +266,7 @@ impl Runner {
     /// of what: the reason was not made for them.
     fn ended(&mut self, monitor: u64, id: u64, reason: Eterm) {
         if monitor == self.owner {
-            self.scope.island().stopping.store(true, Ordering::SeqCst);
+            self.scope.account().stop();
         } else if self.watched.get(&id).is_some_and(|watched| watched.ref_id == monitor) {
             let _in = enter(ScopeRef::new(&self.scope));
             let noproc = crate::atom!("noproc");
@@ -343,7 +343,7 @@ impl Runner {
 
     /// The outcome of a scope that is ended from outside: by its owner, or for its memory.
     fn cut_short(&self) -> Option<Outcome> {
-        if self.scope.island().is_stopping() {
+        if self.scope.account().is_stopped() {
             return Some(Outcome::Stopped);
         }
         self.scope.account().is_over().then(out_of_memory)
@@ -703,7 +703,7 @@ pub(crate) mod tests {
                 while told.try_recv().is_err() {
                     h.yield_now();
                 }
-                scope.island().stop();
+                scope.stop();
                 assert_eq!(outcome(h, &s, &scope), "{stopped,0}");
                 assert_eq!(scope.account().used(), 0);
             }

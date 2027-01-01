@@ -192,51 +192,6 @@ impl Int {
             .norm(),
         ))
     }
-    /// Two's complement limbs, sign-extended to `n` limbs.
-    fn to_twos(&self, n: usize) -> Vec<u64> {
-        let mut v = self.mag.clone();
-        v.resize(n, 0);
-        if self.neg {
-            let mut carry = 1u64;
-            for x in v.iter_mut() {
-                let (s, c) = (!*x).overflowing_add(carry);
-                *x = s;
-                carry = c as u64;
-            }
-        }
-        v
-    }
-    fn from_twos(mut v: Vec<u64>) -> Int {
-        let neg = v.last().is_some_and(|&x| x >> 63 == 1);
-        if neg {
-            let mut carry = 1u64;
-            for x in v.iter_mut() {
-                let (s, c) = (!*x).overflowing_add(carry);
-                *x = s;
-                carry = c as u64;
-            }
-        }
-        Int { neg, mag: v }.norm()
-    }
-    pub fn bitop(&self, o: &Int, op: u8) -> Int {
-        let n = self.mag.len().max(o.mag.len()) + 1;
-        let a = self.to_twos(n);
-        let b = o.to_twos(n);
-        let r = a
-            .iter()
-            .zip(b.iter())
-            .map(|(x, y)| match op {
-                b'&' => x & y,
-                b'|' => x | y,
-                _ => x ^ y,
-            })
-            .collect();
-        Int::from_twos(r)
-    }
-    pub fn bnot(&self) -> Int {
-        // bnot X = -X - 1
-        self.clone().negated().sub(&Int::from_i64(1))
-    }
     pub fn shl(&self, n: u64) -> Int {
         if self.is_zero() {
             return Int::zero();
@@ -1246,7 +1201,40 @@ pub fn bitop_terms<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm, op: u8)
         };
         return Ok(heap::make_int_i128(a, r));
     }
-    operand(x)?.bitop(&operand(y)?, op).to_term_checked(a)
+    let (xr, yr) = (int_ref(x)?, int_ref(y)?);
+    let (xa, ya) = (xr.mag(), yr.mag());
+    let n = xa.len().max(ya.len()) + 1;
+    if !crate::scope::pass_wide(n) {
+        return Err(Exc::system_limit());
+    }
+    let of = |x, y| match op {
+        b'&' => x & y,
+        b'|' => x | y,
+        _ => x ^ y,
+    };
+    let neg = of(u64::from(xr.neg), u64::from(yr.neg)) != 0;
+    with_scratch(|s| {
+        s.r.clear();
+        s.r.extend(twos(neg, twos(xr.neg, limbs(xa)).zip(twos(yr.neg, limbs(ya))).map(|(x, y)| of(x, y))).take(n));
+        trim(&mut s.r);
+        checked_bignum(a, neg, &s.r)
+    })
+}
+
+/// `mag`, and zeros without end.
+fn limbs(mag: &[u64]) -> impl Iterator<Item = u64> + '_ {
+    mag.iter().copied().chain(core::iter::repeat(0))
+}
+
+/// The two's complement of what has the magnitude `limbs`, the lowest first, if it is negative; and the
+/// magnitude of what has the two's complement `limbs`.
+fn twos(neg: bool, limbs: impl Iterator<Item = u64>) -> impl Iterator<Item = u64> {
+    let (flip, mut carry) = (if neg { u64::MAX } else { 0 }, neg);
+    limbs.map(move |limb| {
+        let (sum, over) = (limb ^ flip).overflowing_add(u64::from(carry));
+        carry = over;
+        sum
+    })
 }
 
 /// Bitwise `bnot` (`-x - 1`) of an integer term; `badarith` if not an integer,
@@ -1256,7 +1244,7 @@ pub fn bnot_term<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm) -> BifResult {
     if let Some(xi) = term_to_i128(x) {
         return Ok(heap::make_int_i128(a, !xi));
     }
-    operand(x)?.bnot().to_term_checked(a)
+    bitop_terms(a, x, Eterm::small(-1), b'^')
 }
 
 /// Zero-allocation fast path for shifting an `i128` integer by `n` bits (`n >= 0` left,
@@ -1437,7 +1425,7 @@ pub fn to_string_radix(t: Eterm, radix: u32) -> String {
 /// Little-endian two's-complement bytes of integer `t`, `n` bytes long.
 pub fn to_twos_complement_le(t: Eterm, n: usize) -> Vec<u8> {
     let i = Int::from_term(t).unwrap_or_else(Int::zero);
-    let limbs = i.to_twos(n.div_ceil(8) + 1);
+    let limbs = twos(i.neg, limbs(&i.mag)).take(n.div_ceil(8) + 1);
     let mut out = Vec::with_capacity(n);
     for l in limbs {
         out.extend_from_slice(&l.to_le_bytes());
@@ -1731,6 +1719,38 @@ mod tests {
         Int::parse(s.as_bytes(), 10).unwrap()
     }
 
+    /// What [`bitop_terms`] has to answer, from whole numbers in two's complement.
+    fn bitop(x: &Int, y: &Int, op: u8) -> Int {
+        let n = x.mag.len().max(y.mag.len()) + 1;
+        let twos = |v: &Int| {
+            let mut limbs = v.mag.clone();
+            limbs.resize(n, 0);
+            if v.neg {
+                negate(&mut limbs);
+            }
+            limbs
+        };
+        fn negate(limbs: &mut [u64]) {
+            let mut carry = true;
+            for limb in limbs {
+                (*limb, carry) = (!*limb).overflowing_add(u64::from(carry));
+            }
+        }
+        let (a, b) = (twos(x), twos(y));
+        let mut mag: Vec<u64> = (0..n)
+            .map(|i| match op {
+                b'&' => a[i] & b[i],
+                b'|' => a[i] | b[i],
+                _ => a[i] ^ b[i],
+            })
+            .collect();
+        let neg = mag[n - 1] >> 63 == 1;
+        if neg {
+            negate(&mut mag);
+        }
+        Int { neg, mag }.norm()
+    }
+
     #[test]
     fn arithmetic_right_shift_larger_than_the_address_space() {
         let shift = (1u64 << 32) * 64;
@@ -1758,8 +1778,7 @@ mod tests {
             int("1").shl(100).to_string_radix(16),
             "10000000000000000000000000"
         );
-        assert_eq!(int("-1").bitop(&int("255"), b'&').to_i64(), Some(255));
-        assert_eq!(int("12").bnot().to_i64(), Some(-13));
+        assert_eq!(bitop(&int("-1"), &int("255"), b'&').to_i64(), Some(255));
     }
 
     #[test]
@@ -2033,14 +2052,14 @@ mod tests {
         for (ia, &ta) in edge_ints.iter().zip(terms.iter()) {
             assert_eq!(
                 val(bnot_term(&mut f, ta).unwrap()),
-                ia.bnot(),
+                ia.clone().negated().sub(&Int::from_i64(1)),
                 "bnot mismatch for {ia:?}"
             );
             for (ib, &tb) in edge_ints.iter().zip(terms.iter()) {
                 for op in *b"&|^" {
                     assert_eq!(
                         val(bitop_terms(&mut f, ta, tb, op).unwrap()),
-                        ia.bitop(ib, op),
+                        bitop(ia, ib, op),
                         "bitop({}) mismatch for {ia:?} and {ib:?}",
                         op as char
                     );

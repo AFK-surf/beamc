@@ -714,6 +714,30 @@ fn a_match_that_would_begin_elsewhere_is_an_error() {
     });
 }
 
+/// A look behind may be as long as in OTP, which is less far for one that varies in length.
+#[test]
+fn a_look_behind_has_the_limits_of_otp() {
+    for src in ["a{65535}", "a{300}|b", "(a|bc)a{253}", "(?=a{300,400})b"] {
+        let src = format!("(?<={src})c");
+        assert!(compile_src(src.as_bytes(), Flags::default()).is_ok(), "{src}");
+    }
+    let varies = "branch too long in variable-length lookbehind assertion";
+    for (src, why) in [
+        ("(?<=a{65535}a)c", "lookbehind assertion is too long"),
+        ("(?<=(?:a{1000}){66})c", "lookbehind assertion is too long"),
+        ("(?<=a{0,256})c", varies),
+        ("(?<!a{0,256})c", varies),
+        ("(?<=a{300}|b?)c", varies),
+        ("(?<=b?|a{300})c", varies),
+        ("(?<=(a|bc)a{254})c", varies),
+        ("(?<=a{0,100}(?<=a{0,256}))c", varies),
+        (r"(a{0,300})(?<=\1)c", varies),
+        ("(?<=a*)c", "length of lookbehind assertion is not limited"),
+    ] {
+        assert_eq!(compile_src(src.as_bytes(), Flags::default()).err().expect(src).0, why, "{src}");
+    }
+}
+
 /// How long a look behind is takes no stack to find out, however deep its groups call each other.
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
@@ -721,8 +745,10 @@ fn the_length_of_a_look_behind_takes_no_stack() {
     let small = std::thread::Builder::new().stack_size(128 << 10);
     let found = small.spawn(|| {
         let calls: String = (2..=5000).map(|group| format!("(b|(?{group}))")).collect();
-        let c = compile_src(format!("(?(DEFINE){calls}(a))(?<=(?1))c").as_bytes(), Flags::default()).expect("a length");
-        next_match(&c, b"cac", 0).map(|found| found[0])
+        let src = format!("(?(DEFINE){calls}(a))(?<=(?1))c").into_bytes();
+        // Not kept with the others: what those are in would be made here, if this is the first.
+        let (engine, pattern) = made(&src, Flags::default(), 7).expect("a length");
+        next_match(&Compiled::new(&src, Flags::default(), engine, pattern), b"cac", 0).map(|found| found[0])
     });
     assert_eq!(found.unwrap().join().unwrap(), Some(Some((2, 3))));
     // One that is a part of itself has none.

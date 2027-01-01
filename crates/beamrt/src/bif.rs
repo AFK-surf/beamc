@@ -374,19 +374,27 @@ pub(crate) fn neg<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm) -> BifResult {
 // Helpers
 // ------------------------------------------------------------------------------------------
 
-fn charlist_to_string(t: Eterm) -> Option<String> {
-    let mut s = String::new();
+/// The text of a list of characters; what follows the first `most` is not looked at, and is one character
+/// here. None if it is no such list, or the scope has no room or no time for it.
+fn charlist_to_string(t: Eterm, most: usize) -> Option<String> {
+    let mut s = Vec::new();
+    let mut count = 0;
     let mut cur = t;
     while cur.is_cons() {
-        let c = cur.head().as_small()?;
-        s.push(char::from_u32(u32::try_from(c).ok()?)?);
+        if count == most {
+            s.push(0);
+            cur = Eterm::NIL;
+            break;
+        }
+        let c = char::from_u32(u32::try_from(cur.head().as_small()?).ok()?)?;
+        if !crate::scope::append(&mut s, c.encode_utf8(&mut [0; 4]).as_bytes()) {
+            return None;
+        }
         cur = cur.tail();
+        count += 1;
     }
-    if cur.is_nil() {
-        Some(s)
-    } else {
-        None
-    }
+    // SAFETY: it was made of characters.
+    (crate::scope::pass_wide(count) && cur.is_nil()).then(|| unsafe { String::from_utf8_unchecked(s) })
 }
 
 /// Text of a charlist, binary (UTF-8) or atom.
@@ -397,7 +405,7 @@ pub fn text_of(t: Eterm) -> Option<String> {
     if t.is_binary() {
         return String::from_utf8(crate::binary::to_bytes(t)).ok();
     }
-    charlist_to_string(t)
+    charlist_to_string(t, usize::MAX)
 }
 
 pub(crate) fn bool_arg(t: Eterm) -> Result<bool, Exc> {
@@ -1298,7 +1306,7 @@ fn to_atom_enc(t: Eterm, existing: bool, latin1: bool) -> BifResult {
         bytes = crate::binary::borrow_or_pack(t);
         std::str::from_utf8(&bytes).map_err(|_| Exc::badarg())?
     } else {
-        text = charlist_to_string(t).ok_or_else(Exc::badarg)?;
+        text = charlist_to_string(t, atom::MAX_ATOM_CHARS).ok_or_else(Exc::badarg)?;
         &text
     };
     if existing {
@@ -1494,7 +1502,7 @@ fn parse_unaligned_binary_int(p: &mut Process, bin: Eterm, r: u32) -> BifResult 
     crate::bignum::parse_binary(p, bin, r)
 }
 fn b_list_to_float(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let s = charlist_to_string(a[0]).ok_or_else(Exc::badarg)?;
+    let s = charlist_to_string(a[0], usize::MAX).ok_or_else(Exc::badarg)?;
     let f = parse_float_text(&s).ok_or_else(Exc::badarg)?;
     Ok(heap::make_float(p, f))
 }
@@ -2598,10 +2606,11 @@ fn b_records_get_field_names(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[0].is_record() {
         return Err(record_err(p, a[0], record::RecordError::BadRecord));
     }
-    let f: Vec<Eterm> = (0..record::field_count(a[0]))
-        .map(|i| record::field(a[0], i))
-        .collect();
-    Ok(heap::make_list(p, &f))
+    let count = record::field_count(a[0]);
+    if count > crate::scope::WIDE && !(crate::scope::has_room_for::<[Eterm; 2]>(count) && crate::scope::pass(count)) {
+        return Err(Exc::system_limit());
+    }
+    Ok((0..count).rev().fold(Eterm::NIL, |list, i| heap::make_cons(p, record::field(a[0], i), list)))
 }
 /// `records:update(Rec, Module, Name, #{Field => Value})`; `Name = '_'` skips the
 /// module/name check, a mismatch raises `{badrecord, Name}`.
@@ -2617,8 +2626,12 @@ fn b_records_update(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !ups.is_map() {
         return Err(badmap(p, ups));
     }
-    if map::size(ups) == 0 {
+    let count = map::size(ups);
+    if count == 0 {
         return Ok(rec);
+    }
+    if count > crate::scope::WIDE && !crate::scope::has_room_for::<(Eterm, Eterm)>(count) {
+        return Err(Exc::system_limit());
     }
     let ups = map::sorted_entries(ups);
     record::update(p, rec, &ups).map_err(|e| record_err(p, rec, e))
@@ -5536,6 +5549,20 @@ mod tests {
         }
     }
 
+    /// A list that is too long for an atom is, whatever follows (OTP 29).
+    #[test]
+    fn what_follows_a_name_that_is_too_long_is_not_looked_at() {
+        let mut p = Process::new(1, crate::process::Entry::Rust(None), 1 << 14, crate::asm_ctx::alloc_stack(64 * 1024));
+        for (characters, c, then, tail) in [(255, 0x10000, Some(Eterm::OK), Eterm::NIL), (256, 97, Some(Eterm::OK), Eterm::NIL), (256, 97, None, Eterm::OK), (256, 97, None, Eterm::NIL)] {
+            let elements: Vec<Eterm> = std::iter::repeat_n(Eterm::small(c), characters).chain(then).collect();
+            let list = elements.iter().rev().fold(tail, |tail, &head| heap::make_cons(&mut p, head, tail));
+            assert_eq!(b_list_to_atom(&mut p, &[list]), Err(Exc::system_limit()));
+            assert_eq!(b_list_to_existing_atom(&mut p, &[list]), Err(Exc::badarg()));
+        }
+        let improper = heap::make_cons(&mut p, Eterm::small(97), Eterm::OK);
+        assert_eq!(b_list_to_atom(&mut p, &[improper]), Err(Exc::badarg()));
+    }
+
     #[test]
     fn integer_text_fast_paths_preserve_boundaries() {
         let mut p = Process::new(
@@ -5553,7 +5580,7 @@ mod tests {
                 assert_eq!(crate::binary::as_bytes(bin), Some(expected.as_bytes()));
                 assert_eq!(b_binary_to_integer(&mut p, &[bin, args[1]]), Ok(input));
                 let list = b_integer_to_list(&mut p, &args).expect("valid integer");
-                assert_eq!(charlist_to_string(list).as_deref(), Some(expected.as_str()));
+                assert_eq!(charlist_to_string(list, usize::MAX).as_deref(), Some(expected.as_str()));
                 assert_eq!(b_list_to_integer(&mut p, &[list, args[1]]), Ok(input));
             }
         }

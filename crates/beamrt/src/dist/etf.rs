@@ -1286,10 +1286,14 @@ impl<'a, 'h> Decoder<'a, 'h> {
                     }
                     let neg = self.u8()? != 0;
                     let end = self.checked_end(n)?;
+                    // The limbs, and the integer.
+                    if n > scope::WIDE_BYTES && !scope::has_room(2 * n) {
+                        return Err(EtfError::SystemLimit);
+                    }
                     state.leaf = Some(DecodeLeaf::Big {
                         end,
                         negative: neg,
-                        limbs: Vec::new(),
+                        limbs: Vec::with_capacity(n.div_ceil(8)),
                     });
                     continue;
                 }
@@ -1345,10 +1349,13 @@ impl<'a, 'h> Decoder<'a, 'h> {
                     let bits = (n != 0 && last_bits != 8)
                         .then(|| (n as u64 - 1) * 8 + u64::from(last_bits));
                     let end = self.checked_end(n)?;
+                    if n > scope::WIDE_BYTES && !scope::has_room(n) {
+                        return Err(EtfError::SystemLimit);
+                    }
                     state.leaf = Some(DecodeLeaf::Bytes {
                         end,
                         bits,
-                        bytes: Vec::new(),
+                        bytes: Vec::with_capacity(n),
                     });
                     continue;
                 }
@@ -1479,8 +1486,8 @@ impl<'a, 'h> Decoder<'a, 'h> {
                     };
                     let module = self.atom()?;
                     let name = self.atom()?;
-                    // Of the fields, of those sorted, and of the values.
-                    if n > scope::WIDE && !(scope::has_room_for::<[Term; 3]>(n) && scope::pass(n)) {
+                    // Of the fields, of those sorted, of the values, and of the record.
+                    if n > scope::WIDE && !(scope::has_room_for::<[Term; 5]>(n) && scope::pass(n)) {
                         return Err(EtfError::SystemLimit);
                     }
                     let mut fields = Vec::with_capacity(n);

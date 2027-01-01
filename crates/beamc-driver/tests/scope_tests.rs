@@ -108,6 +108,7 @@ fn a_function_of_an_island_is_only_named_as_the_entry_of_a_scope() {
         (run(&format!("{limits}, fun b:f/1, fun a:f/1")), plain, "mainland:main/0 names a:f/1"),
         ("main() -> ok.".to_owned(), "f(X) -> b:f(X).", "a:f/1 calls b:f/1 of the Island `b`"),
         ("main() -> ok.".to_owned(), "f(X) -> [fun b:f/1 | X].", "a:f/1 names b:f/1"),
+        ("main() -> ok.".to_owned(), "f(X) -> beamc_scope:run(X, fun b:f/1, 1).", "a:f/1 names b:f/1"),
         ("main() -> ok.".to_owned(), "-on_load(l/0).\nl() -> ok.\nf(X) -> X.", "-on_load"),
     ];
     std::thread::scope(|threads| {

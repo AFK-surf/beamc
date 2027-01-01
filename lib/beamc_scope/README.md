@@ -82,7 +82,7 @@ _Unreceived = beamc_scope:stop(Scope).
 
 - **Memory.** Heaps, stacks, binaries, tables, atoms, messages, timers: all of it counts. A scope that
   passes its limit ends; the program goes on. A message a scope has sent counts for the scope until it
-  is received, and so does what the queue it waits in grows by, so that no scope can fill the memory of
+  is received, and so do two places in the queue it waits in, so that no scope can fill the memory of
   another by sending. A scope also pays for the pages that its stacks, heaps and binaries keep in
   use, not only for what is live in them; a small one needs a few hundred kilobytes for that. The limit is on what the runtime counts, which is not quite what the
   system sees: gaps that small allocations leave behind and the runtime's own caches are not in it, and
@@ -112,6 +112,8 @@ out must not hold an atom that the program does not have.
   hostile messages and decodes them, not that of a server of yours or of `user`.
 - **What you send is yours until it is received.** A scope that asks and never reads the answers makes
   them pile up in the Mainland's memory until it ends. Answer it only so often, or give it a time limit.
+  Atoms are the exception: one that is new to the scope counts for the scope at once. Do not make atoms of
+  text from others and send them on.
 - **Treat bytes from an Island as untrusted input.** Validate the decoded data, and never call a fun
   decoded from those bytes, even with `binary_to_term(Bin, [safe])`: the call can crash the instance.
 - **Keep secrets out of the code.** An Island may call every exported function of the Mainland, so it can

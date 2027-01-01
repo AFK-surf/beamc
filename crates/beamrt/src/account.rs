@@ -14,7 +14,7 @@
 use crate::pad::{stripe, CachePadded, STRIPES};
 use std::cell::Cell;
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 #[cfg(all(not(target_arch = "wasm32"), not(miri)))]
 use crate::heap::storage::Storage;
 pub(crate) mod allocations;
@@ -90,6 +90,10 @@ pub(crate) struct Line {
     ended: AtomicU64,
     /// The limit was passed: the scope ends.
     over: AtomicBool,
+    /// The scope was told to end.
+    stopped: AtomicBool,
+    /// Words that builtins went through and that have not been charged yet (`scope::meter`).
+    pub(crate) unpolled: AtomicUsize,
     /// By how many bytes the containers are larger than the blocks and binaries in them.
     #[cfg(test)]
     slack: AtomicI64,
@@ -109,6 +113,8 @@ impl Line {
             spawned: AtomicU64::new(0),
             ended: AtomicU64::new(0),
             over: AtomicBool::new(false),
+            stopped: AtomicBool::new(false),
+            unpolled: AtomicUsize::new(0),
             #[cfg(test)]
             slack: AtomicI64::new(0),
         }
@@ -157,6 +163,16 @@ impl Line {
             // SAFETY: the process this thread runs (`preempt_at_limit`), in one of its calls.
             unsafe { (*ctx).reds_left = 0 };
         }
+    }
+
+    /// Whoever holds the account is to end: what it does is of no use any more.
+    pub(crate) fn is_ending(&self) -> bool {
+        self.over.load(Ordering::Acquire) || self.stopped.load(Ordering::SeqCst)
+    }
+
+    /// The bytes the account may hold.
+    pub(crate) fn limit(&self) -> usize {
+        bytes_of(self.limit)
     }
 
     /// What lies in a container is held with the container (`heap::storage`).
@@ -272,7 +288,7 @@ impl Account {
 
     /// Bytes it may hold.
     pub(crate) fn limit(&self) -> usize {
-        bytes_of(self.line().limit)
+        self.line().limit()
     }
 
     /// Bytes it may still take.
@@ -283,6 +299,15 @@ impl Account {
     /// Whether the account passed its limit at any time.
     pub(crate) fn is_over(&self) -> bool {
         self.line().over.load(Ordering::Acquire)
+    }
+
+    /// Has the scope of the account end.
+    pub(crate) fn stop(&self) {
+        self.line().stopped.store(true, Ordering::SeqCst);
+    }
+
+    pub(crate) fn is_stopped(&self) -> bool {
+        self.line().stopped.load(Ordering::SeqCst)
     }
 }
 
@@ -315,8 +340,10 @@ thread_local! {
     static LINE: Cell<Option<NonNull<Line>>> = const { Cell::new(None) };
 }
 
+/// The line this thread counts in: that of the scope it is in, or of what is made for another one, which
+/// its sender pays.
 #[inline]
-fn line() -> &'static Line {
+pub(crate) fn line() -> &'static Line {
     match LINE.with(Cell::get) {
         // SAFETY: a line of `ROOT`, or of the account of the scope this thread is in, which
         // outlives its stay (`scope::enter`). Callers here use it at once.
@@ -331,12 +358,6 @@ fn own_line() -> &'static Line {
     let line: &'static Line = &ROOT.lines[stripe()];
     LINE.with(|l| l.set(Some(NonNull::from(line))));
     line
-}
-
-/// The limit of the account that this thread charges: none for what is made for another scope, which
-/// its sender pays.
-pub(crate) fn limit() -> usize {
-    bytes_of(line().limit)
 }
 
 /// Checks the account that the allocation will actually be posted to.
@@ -704,7 +725,8 @@ pub(crate) mod unasked {
     }
 
     pub(super) fn look(delta: i64, beyond: i64) {
-        if delta > MUCH && beyond > 0 {
+        // (The second: where what comes in small pieces has become much.)
+        if beyond > 0 && delta > MUCH || beyond > MUCH && beyond - delta <= MUCH {
             tell(delta);
         }
     }

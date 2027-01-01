@@ -29,6 +29,8 @@ pub(crate) struct Packed {
 
 /// Encoder steps between two looks at the size of the result.
 const STEPS: usize = 256;
+/// Bytes they make at most.
+const STEP_BYTES: usize = STEPS << 10;
 
 impl Packed {
     /// Encodes `term` of the current scope. As a report, which has a size limit, it has text in
@@ -43,6 +45,9 @@ impl Packed {
         let mut bytes = Vec::new();
         let mut encoder = EncodeState::crossing(term.0, report.is_some());
         loop {
+            if bytes.len() > STEP_BYTES && !super::grow(&mut bytes, STEP_BYTES) {
+                return Err(Refused::Memory);
+            }
             let (_, done) = encoder.run::<true>(STEPS, &mut bytes).map_err(|_| Refused::Term)?;
             if bytes.len() > report.unwrap_or(usize::MAX) {
                 return Err(Refused::Memory);

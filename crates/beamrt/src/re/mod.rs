@@ -482,7 +482,7 @@ fn decode_section(enc: &[u8]) -> Option<&[u8]> {
 pub fn error_cause(name: &str, argv: &[Eterm]) -> Option<&'static str> {
     let bad = match (name, argv) {
         ("compile", [_, opts]) => compile_flags(*opts).is_err(),
-        ("run", [_, _, opts]) => parse_run_opts(*opts, false).is_err(),
+        ("run", [_, _, opts]) => parse_run_opts(*opts, Of::Run).is_err(),
         _ => false,
     };
     bad.then_some("badopt")
@@ -738,9 +738,22 @@ struct RunOpts {
     bsr_anycrlf: Option<bool>,
     /// `report_errors`: a compile error is returned as `{error, {compile, Err}}`.
     report_errors: bool,
+    /// Of `re:replace` and `re:split`.
+    ret: Ret,
+    /// Of `re:split`: leaves out what is empty at the end, and how many parts it makes at most.
+    trim: bool,
+    parts: usize,
 }
 
-fn parse_run_opts(opts: Eterm, allow_replace: bool) -> Result<(RunOpts, Vec<Eterm>), Exc> {
+/// Whose options they are.
+#[derive(Clone, Copy, PartialEq)]
+enum Of {
+    Run,
+    Replace,
+    Split,
+}
+
+fn parse_run_opts(opts: Eterm, of: Of) -> Result<RunOpts, Exc> {
     let mut r = RunOpts {
         flags: Flags::default(),
         global: false,
@@ -752,8 +765,10 @@ fn parse_run_opts(opts: Eterm, allow_replace: bool) -> Result<(RunOpts, Vec<Eter
         newline: None,
         bsr_anycrlf: None,
         report_errors: false,
+        ret: Ret::Iodata,
+        trim: false,
+        parts: usize::MAX,
     };
-    let mut rest = Vec::new();
     let mut capture = None;
     if opts.proper_list_len().is_none() {
         return Err(Exc::badarg());
@@ -775,6 +790,7 @@ fn parse_run_opts(opts: Eterm, allow_replace: bool) -> Result<(RunOpts, Vec<Eter
                 "notbol" => r.flags.notbol = true,
                 "noteol" => r.flags.noteol = true,
                 "report_errors" => r.report_errors = true,
+                "trim" if of == Of::Split => r.trim = true,
                 _ => return Err(Exc::badarg()),
             }
             continue;
@@ -792,12 +808,25 @@ fn parse_run_opts(opts: Eterm, allow_replace: bool) -> Result<(RunOpts, Vec<Eter
                 capture = Some(e);
             }
             (2, k) if k == a("match_limit") || k == a("match_limit_recursion") => {}
-            (2, k) if allow_replace && (k == a("return") || k == a("parts")) => rest.push(o),
+            (2, k) if of != Of::Run && k == a("return") => {
+                r.ret = match atom_name(e[1]) {
+                    "iodata" => Ret::Iodata,
+                    "list" => Ret::List,
+                    "binary" => Ret::Binary,
+                    _ => return Err(Exc::badarg()),
+                }
+            }
+            (2, k) if of == Of::Split && k == a("parts") => {
+                r.parts = usize::MAX;
+                if e[1] != a("infinity") {
+                    match e[1].as_small().filter(|n| *n >= 0).ok_or_else(Exc::badarg)? {
+                        0 => r.trim = true,
+                        n => r.parts = usize::try_from(n).unwrap_or(usize::MAX),
+                    }
+                }
+            }
             _ => return Err(Exc::badarg()),
         }
-    }
-    if !allow_replace && !rest.is_empty() {
-        return Err(Exc::badarg());
     }
     if let Some(e) = capture {
         r.spec = cap_spec(e[1])?;
@@ -808,7 +837,7 @@ fn parse_run_opts(opts: Eterm, allow_replace: bool) -> Result<(RunOpts, Vec<Eter
             _ => return Err(Exc::badarg()),
         };
     }
-    Ok((r, rest))
+    Ok(r)
 }
 
 fn cap_spec(t: Eterm) -> Result<CapSpec, Exc> {
@@ -1113,10 +1142,15 @@ fn capture_binary(p: &mut Process, whole: Eterm, subj: &[u8], s: usize, e: usize
         let (orig, off) = crate::binary::unwrap_root(whole);
         return heap::make_sub_binary(p, orig, off + s as u64 * 8, part.len() as u64 * 8);
     }
-    if part.len() > scope::WIDE_BYTES && !scope::has_room(part.len()) {
+    copy_of(p, part)
+}
+
+/// A binary of `bytes`, if the scope has room for it.
+fn copy_of(p: &mut Process, bytes: &[u8]) -> Eterm {
+    if bytes.len() > scope::WIDE_BYTES && !scope::has_room(bytes.len()) {
         return Eterm::NIL;
     }
-    heap::make_binary(p, part)
+    heap::make_binary(p, bytes)
 }
 
 fn capture_term(p: &mut Process, whole: Eterm, subj: &[u8], found: &[(usize, usize)], groups: &Chosen, ty: CapType, unicode: bool) -> Eterm {
@@ -1243,7 +1277,7 @@ pub fn run(p: &mut Process, x: &[Eterm]) -> BifResult {
         return state.resume(p, x[0]);
     }
     let opts = x.get(2).copied().unwrap_or(Eterm::NIL);
-    let (ro, _) = parse_run_opts(opts, false)?;
+    let ro = parse_run_opts(opts, Of::Run)?;
     let c = match pattern(p, x[1], &ro)? {
         Ok(c) => c,
         Err(_) if !ro.report_errors => return Err(Exc::badarg()),
@@ -1286,22 +1320,6 @@ enum Ret {
     Iodata,
     List,
     Binary,
-}
-
-fn ret_of(rest: &[Eterm]) -> Result<Ret, Exc> {
-    let mut r = Ret::Iodata;
-    for o in rest {
-        let e = o.tuple_elems();
-        if e[0] == a("return") {
-            r = match atom_name(e[1]) {
-                "iodata" => Ret::Iodata,
-                "list" => Ret::List,
-                "binary" => Ret::Binary,
-                _ => return Err(Exc::badarg()),
-            };
-        }
-    }
-    Ok(r)
 }
 
 /// A part of a replacement template: `&` = whole match, `\N` / `\gN` / `\g{N}` = group N, `\\` and
@@ -1398,11 +1416,10 @@ pub fn replace(p: &mut Process, x: &[Eterm]) -> BifResult {
         return state.resume(p, x[0]);
     }
     let opts = x.get(3).copied().unwrap_or(Eterm::NIL);
-    let (ro, rest) = parse_run_opts(opts, true)?;
+    let ro = parse_run_opts(opts, Of::Replace)?;
     if !matches!(ro.spec, CapSpec::All) {
         return Err(Exc::badarg());
     }
-    let ret = ret_of(&rest)?;
     let c = pattern(p, x[1], &ro)?.map_err(|_| Exc::badarg())?;
     let text = text_bytes(x[2], c.flags.unicode)?;
     crate::bif::charge(p, 10);
@@ -1421,7 +1438,7 @@ pub fn replace(p: &mut Process, x: &[Eterm]) -> BifResult {
         return Err(Exc::system_limit());
     }
     let (template, out) = (text.into_owned(), Vec::with_capacity(len));
-    ReplaceState { finder, template, ret, out, replaced: 0, last: 0 }.resume(p, x[0])
+    ReplaceState { finder, template, ret: ro.ret, out, replaced: 0, last: 0 }.resume(p, x[0])
 }
 
 struct SplitState {
@@ -1454,7 +1471,7 @@ impl SplitState {
             let (from, to) = piece(i);
             match ret {
                 Ret::List => list_of(p, &subj[from..to], unicode),
-                Ret::Iodata | Ret::Binary => heap::make_binary(p, &subj[from..to]),
+                Ret::Iodata | Ret::Binary => copy_of(p, &subj[from..to]),
             }
         });
         if !split {
@@ -1469,45 +1486,13 @@ pub fn split(p: &mut Process, x: &[Eterm]) -> BifResult {
         return state.resume(p, x[0]);
     }
     let opts = x.get(2).copied().unwrap_or(Eterm::NIL);
-    // `trim` and `group` are split-only options.
-    let mut trim = false;
-    let mut parts: Option<usize> = None;
-    let mut keep: Vec<Eterm> = Vec::new();
-    if opts.proper_list_len().is_none() {
-        return Err(Exc::badarg());
-    }
-    for o in opts.list_iter() {
-        if o == a("trim") {
-            trim = true;
-        } else if o.is_tuple() && o.tuple_elems().len() == 2 && o.tuple_elems()[0] == a("parts") {
-            let v = o.tuple_elems()[1];
-            if v == a("infinity") {
-                parts = None;
-            } else {
-                let n = v.as_small().filter(|n| *n >= 0).ok_or_else(Exc::badarg)?;
-                if n == 0 {
-                    trim = true;
-                    parts = None;
-                } else {
-                    parts = Some(usize::try_from(n).unwrap_or(usize::MAX));
-                }
-            }
-        } else {
-            keep.push(o);
-        }
-    }
-    let mut kept = Eterm::NIL;
-    for o in keep.iter().rev() {
-        kept = heap::make_cons(p, *o, kept);
-    }
-    let (ro, rest) = parse_run_opts(kept, true)?;
-    let ret = ret_of(&rest)?;
+    let ro = parse_run_opts(opts, Of::Split)?;
     let c = pattern(p, x[1], &ro)?.map_err(|_| Exc::badarg())?;
-    let most = parts.map_or(usize::MAX, |parts| parts - 1);
+    let most = if ro.parts == usize::MAX { ro.parts } else { ro.parts - 1 };
     let asked = Asked { most, splits: true, ..Asked::new(&ro, Want::Whole) };
     let mut finder = Finder::new(c, x[0], asked)?;
     finder.done = most == 0;
-    SplitState { finder, ret, trim, items: None }.resume(p, x[0])
+    SplitState { finder, ret: ro.ret, trim: ro.trim, items: None }.resume(p, x[0])
 }
 
 /// `re:version/0`.

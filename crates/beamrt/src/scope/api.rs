@@ -43,7 +43,7 @@ fn scope_of(pid: Eterm) -> Result<Option<Visit>, Exc> {
 /// `beamc_rt:scope_stop(First)`: ends the scope. Its owner is told when that is done.
 pub(crate) fn scope_stop(_: &mut Process, args: &[Eterm]) -> BifResult {
     if let Some(scope) = scope_of(args[0])? {
-        scope.island().stop();
+        scope.stop();
     }
     Ok(Eterm::OK)
 }
