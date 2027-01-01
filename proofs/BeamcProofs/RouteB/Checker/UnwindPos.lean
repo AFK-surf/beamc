@@ -320,7 +320,7 @@ theorem unwPos_check {L k : Nat} {σs : State World} {r : U8} {imm : I32} {l : U
     (hop : opOf P (R.T.st k) = some (.CmpRI r imm)) (h0 : 0 < (R.T.st k).m.pc)
     (hj : P.prog.opAt (R.T.st k).func ((R.T.st k).m.pc + 1) = some (.Jcc .Eq l))
     (fold : ¬ StepAt P (R.T.st k).func ((R.T.st k).m.pc + 1)) (b1 : InLen R.T.len (k + 1) → B P R.T.st (k + 1))
-    (nh : ¬ ∃ q : Usize, (R.T.st k).m.pc + 1 = q.val + 2 ∧
+    (nh : ¬ ∃ q : Usize, ((R.T.st k).m.pc + 1 = q.val + 2 ∨ (R.T.st k).m.pc + 1 = q.val + 6) ∧
       BeamcCore.CertCheck.mach_verify.segprod.resolver_handler_call_at (P.W (R.T.st k).func).p0 (P.W (R.T.st k).func).mf q = ok true)
     (hL : L ∈ P.ulens) (hu : unwW P mabi L 0 σs (R.T.st k)) : R.UnwPos L 0 k := by
   have hj1 : 0 + 1 < L := by
@@ -416,6 +416,18 @@ theorem unwPos_resolver {L k : Nat} {σs : State World} (hin : InLen R.T.len (k 
     exact h1
   · rw [hfn, hpc, at_, hq]
     exact h2
+  · rintro ⟨q', hq' | hq', hrhc⟩
+    · have eqq : q' = q := UScalar.eq_of_val_eq (by rw [hpc, hq] at hq'; omega)
+      subst eqq
+      rw [hfn] at hrhc
+      exact nh ⟨⟨c, hcal, hcr⟩, q', hq, hrhc⟩
+    · rw [hfn] at hrhc
+      obtain ⟨-, -, l_chk, -, -, -, -, -, hlbl_chk, -, -, -, -, -⟩ :=
+        BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hrhc
+      have hq4 : q.val = q'.val + 4 := by rw [hpc, hq] at hq'; omega
+      have hlbl_op : P.prog.opAt (R.T.st k).func q.val = some (.Label l_chk) := by
+        rw [at_, hq4]; exact hlbl_chk
+      simp [MachEv.AbiTable.calleeAt, hlbl_op] at hcal
   · rw [hfn, hpc]
     exact fold
   · rintro ⟨q', hq', hres'⟩
@@ -432,7 +444,7 @@ theorem unwPos_prim {L k : Nat} {σs : State World} {sf : U32} (hin : InLen R.T.
     (hpc : (R.T.st (k + 1)).m.pc = (R.T.st k).m.pc + 1) (hfn : (R.T.st (k + 1)).func = (R.T.st k).func)
     {r : U8} {imm : I32} (hcmp : P.prog.opAt (R.T.st k).func ((R.T.st k).m.pc + 1) = some (.CmpRI r imm))
     (site : RetSite P (R.T.st k).func ((R.T.st k).m.pc + 1)) (ns : ¬ InStub P R.T.st k)
-    (nh : ¬ ∃ q : Usize, (R.T.st (k + 1)).m.pc + 1 = q.val + 2 ∧
+    (nh : ¬ ∃ q : Usize, ((R.T.st (k + 1)).m.pc + 1 = q.val + 2 ∨ (R.T.st (k + 1)).m.pc + 1 = q.val + 6) ∧
       BeamcCore.CertCheck.mach_verify.segprod.resolver_handler_call_at (P.W (R.T.st (k + 1)).func).p0 (P.W (R.T.st (k + 1)).func).mf q = ok true)
     (hL : L ∈ P.ulens)
     (hu : unwW P mabi L 0 σs (R.T.st (k + 1))) : R.UnwPos L 0 (k + 1) := by
@@ -459,7 +471,10 @@ theorem unwPos_prim {L k : Nat} {σs : State World} {sf : U32} (hin : InLen R.T.
 
 /-- **`unwStep_of_M`'s `enter`**: a code's `Ret` returns into the next frame's code. `ops`: T6. -/
 theorem enter_of
-    (ops : ∀ m, InLen R.T.len m → InStub P R.T.st m → ∃ op, opOf P (R.T.st m) = some op ∧ StubLike op) :
+    (ops : ∀ m, InLen R.T.len m → InStub P R.T.st m → ∃ op, opOf P (R.T.st m) = some op ∧ StubLike op)
+    (retCall : ∀ k (fr : MachEv.Frame), InLen R.T.len k → fr ∈ (R.T.st k).frames →
+      (∃ f n, P.prog.opAt fr.func (fr.retOp - 1) = some (.CallFunc f n)) ∨
+        ∃ r n, P.prog.opAt fr.func (fr.retOp - 1) = some (.CallInd r n)) :
     ∀ L σs σs' L' (k : Nat), (∀ n, R.T.len = some n → k < n) → P.unw L (L - 1) σs (R.T.st k) →
       R.UnwPos L (L - 1) k → L' ∈ P.ulens → P.unw L' 0 σs' (R.T.st (k + 1)) → R.UnwPos L' 0 (k + 1) := by
   intro L σs σs' L' k hk hu _ hL' hu'
@@ -481,17 +496,25 @@ theorem enter_of
     show P.prog.opAt _ _ = _
     rw [ef, ep]
     simp [MachEv.Prog.opAt, hf', hcmp]
-  have nh : ¬ ∃ q : Usize, (R.T.st (k + 1)).m.pc + 1 = q.val + 2 ∧
+  have nh : ¬ ∃ q : Usize, ((R.T.st (k + 1)).m.pc + 1 = q.val + 2 ∨ (R.T.st (k + 1)).m.pc + 1 = q.val + 6) ∧
       BeamcCore.CertCheck.mach_verify.segprod.resolver_handler_call_at (P.W (R.T.st (k + 1)).func).p0 (P.W (R.T.st (k + 1)).func).mf q = ok true := by
-    rintro ⟨q, hq, hrhc⟩
-    rw [ef] at hrhc
-    have hmf := hW.ops _ _ hf'
-    subst hmf
-    obtain ⟨hc1, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hrhc
-    rw [show q.val + 1 = fr.retOp by omega] at hc1
-    rw [hcmp] at hc1
-    cases hc1
-    simp [MachEv.theNonValue] at himm
+    rintro ⟨q, hq | hq, hrhc⟩
+    · rw [ef] at hrhc
+      have hmf := hW.ops _ _ hf'
+      subst hmf
+      obtain ⟨hc1, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hrhc
+      rw [show q.val + 1 = fr.retOp by omega] at hc1
+      rw [hcmp] at hc1
+      cases hc1
+      simp [MachEv.theNonValue] at himm
+    · rw [ef] at hrhc
+      obtain ⟨-, -, l_chk, -, -, -, -, -, hlbl_chk, -, -, -, -, -⟩ :=
+        BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hrhc
+      have hcf := retCall k fr (hin.le (by omega)) (by rw [hfrs]; exact List.mem_cons_self ..)
+      have hmf := hW.ops _ _ hf'
+      subst hmf
+      have hq4 : fr.retOp - 1 = q.val + 4 := by omega
+      rcases hcf with ⟨f, n, hcf⟩ | ⟨r, n, hcf⟩ <;> (rw [MachEv.Prog.opAt, hf', hq4] at hcf; simp [hlbl_chk] at hcf)
   rw [← ef, ← ep] at site
   obtain ⟨l, hj⟩ := site.2.2.1
   refine unwPos_check hP hA hRB hE hW cl lp below hop site.1 hj site.2.2.2 (fun _ => ?_) nh hL' hu'

@@ -513,10 +513,36 @@ theorem unwStep_at_exc {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
       K.cont.callHandler.isSome = true → MacroBounds.LocalCheckOrLabel P K.call.func K.call.m.pc) :
     UnwStep P mabi R (StackR P mabi R row) := by
   obtain ⟨_, _, _, htbl⟩ := S.tbl
+  have retCall : ∀ k (fr : MachEv.Frame), InLen R.T.len k → fr ∈ (R.T.st k).frames →
+      (∃ f n, P.prog.opAt fr.func (fr.retOp - 1) = some (.CallFunc f n)) ∨
+        ∃ r n, P.prog.opAt fr.func (fr.retOp - 1) = some (.CallInd r n) := by
+    intro k
+    induction k with
+    | zero => intro fr _ hfr; rw [r.frames] at hfr; cases hfr
+    | succ k ih =>
+      intro fr hin hfr
+      have hst := R.T.step k hin
+      cases hst with
+      | localOp _ _ _ _ => exact ih fr (hin.le (by omega)) hfr
+      | rtCall _ _ _ _ => exact ih fr (hin.le (by omega)) hfr
+      | callFunc _ hop _ _ _ _ _ _ =>
+        rcases List.mem_cons.mp hfr with rfl | hmem
+        · exact .inl ⟨_, _, by simpa using hop⟩
+        · exact ih fr (hin.le (by omega)) hmem
+      | callInd _ hop _ _ _ _ _ =>
+        rcases List.mem_cons.mp hfr with rfl | hmem
+        · exact .inr ⟨_, _, by simpa using hop⟩
+        · exact ih fr (hin.le (by omega)) hmem
+      | callXret _ _ _ _ _ _ _ => exact ih fr (hin.le (by omega)) hfr
+      | tailFunc _ _ _ _ _ => exact ih fr (hin.le (by omega)) hfr
+      | tailInd _ _ _ _ _ _ => exact ih fr (hin.le (by omega)) hfr
+      | ret _ _ _ _ _ _ => exact ih fr (hin.le (by omega)) (List.mem_cons_of_mem _ hfr)
+      | frameNop _ _ => exact ih fr (hin.le (by omega)) hfr
+      | _ => exact ih fr (hin.le (by omega)) hfr
   have enter := UnwindPos.enter_of S.unw S.arch r.B r.E S.prod
     (fun g hg => cutLabels_of (S.facts g hg) (S.fn g hg).entry)
     (fun g ops h => S.lp g (S.all g ops h))
-    (fun g ops h => S.below g (S.all g ops h)) r.stub
+    (fun g ops h => S.below g (S.all g ops h)) r.stub retCall
   intro L j σs k ev k' hL hj hu hp hst hs
   have hs' : R.T.hop R.B R.E k ev k' := hs
   have hE := hp.1 hj

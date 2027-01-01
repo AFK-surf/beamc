@@ -170,11 +170,18 @@ theorem raised_unwind (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : Nat
   · unfold Produced
     rw [f2, p2]
     exact fold
-  · rintro ⟨q', -, hq', -, -, hres'⟩
-    have eqq : q' = q := UScalar.eq_of_val_eq (by omega)
-    subst eqq
-    rw [f2] at hres'
-    exact nh ⟨⟨c, hcal, hcr⟩, q', hq, hres'⟩
+  · rintro ⟨q', -, hq' | hq', -, -, hres'⟩
+    · have eqq : q' = q := UScalar.eq_of_val_eq (by omega)
+      subst eqq
+      rw [f2] at hres'
+      exact nh ⟨⟨c, hcal, hcr⟩, q', hq, hres'⟩
+    · rw [f2] at hres'
+      obtain ⟨-, -, l_chk, -, -, -, -, -, hlbl_chk, -, -, -, -, -⟩ :=
+        BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hres'
+      have hq4 : q.val = q'.val + 4 := by omega
+      have hlbl_op : P.prog.opAt (τ.st j).func q.val = some (.Label l_chk) := by
+        rw [at_, hq4]; exact hlbl_chk
+      simp [MachEv.AbiTable.calleeAt, hlbl_op] at hcal
   · rw [e2]
     simp only [MState.condition, MState.setFlags, MState.adv, cmpCond]
     rw [hP.cret, z]
@@ -237,7 +244,7 @@ theorem not_inRes (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {k : Nat} (h
           simp [MachEv.AbiTable.calleeAt, hopt'] at hcal
         | some opj => exact ⟨opj, rfl, res_call hr hopt⟩
       rcases hB with ⟨⟨hlt, e, he, hpc⟩, -⟩ | ⟨i, sb, -, -, hbk, -⟩ | ⟨i, ri, hi⟩ | h |
-          ⟨i, rfl, ⟨hp', -, -, hnh⟩ | ⟨op', ho', he⟩ | ⟨l', hop', -, hcond⟩⟩
+          ⟨i, rfl, ⟨hp', -, -, hnh⟩ | ⟨op', ho', he⟩ | ⟨_, _, l', -, -, -, -, hop', hcond⟩⟩
       · obtain ⟨l, hl⟩ := (CL _ hlt e he).1 (by
           rcases Nat.lt_or_ge k (j + 2) with hk1 | hk2
           · have hk1' : k = j + 1 := by omega
@@ -333,7 +340,7 @@ theorem not_inRes (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {k : Nat} (h
       obtain rfl : k = j + 3 := by omega
       obtain ⟨n, h⟩ := tail_exit hP hin rs ht
       exact nx n (Option.some.inj (hop.symm.trans h))
-    rcases hB with ⟨⟨hlt, e, he, hpc⟩, -⟩ | ⟨i, sb, -, -, hbk, -⟩ | ⟨i, ri, hi⟩ | h | ⟨i, rfl, ⟨-, -, nw⟩ | ⟨op', ho', he⟩ | ⟨l', hop', -, hcond⟩⟩
+    rcases hB with ⟨⟨hlt, e, he, hpc⟩, -⟩ | ⟨i, sb, -, -, hbk, -⟩ | ⟨i, ri, hi⟩ | h | ⟨i, rfl, ⟨-, -, nw⟩ | ⟨op', ho', he⟩ | ⟨_, _, l', -, -, -, -, hop', hcond⟩⟩
     · -- a cut point is at a label
       obtain ⟨l, hl⟩ := (CL _ hlt e he).1 (by omega)
       obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st k).func]? = some ops := by
