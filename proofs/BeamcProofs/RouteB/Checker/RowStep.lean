@@ -176,7 +176,9 @@ theorem call_step {R : WRun P mabi} (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).fr
   · rintro ⟨q, cal', l', hpq, -, -, hrh, hop1, -⟩
     obtain ⟨-, -, -, -, -, -, -, -, -, -, ⟨imm_c, hcmp1, -⟩, -, -, -⟩ :=
       BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hrh
-    obtain ⟨-, hres'⟩ := BeamcProofs.Sim.F0.step_call' (by rw [hfi, hpi]; exact hcal) (R.T.step i (by omega))
+    obtain ⟨-, hres'⟩ := BeamcProofs.Sim.F0.step_call' (by rw [hfi, hpi]; exact hcal) (R.T.step i (by
+      have := (WTrace.hop_in hop).1
+      intro n hn; have := this n hn; omega))
     obtain ⟨hr', -⟩ := hres'
     cases hrm : (P.tbl.row cal).resumes <;> rw [hrm] at hr'
     · obtain ⟨hpc', hfn', -⟩ := hr'
@@ -184,7 +186,8 @@ theorem call_step {R : WRun P mabi} (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).fr
       have hci' : P.tbl.calleeAt P.prog (R.T.st (i + 1)).func (q.val + 5) = some cal := by
         rw [hfn', ← hq5, hfi, hpi]; exact hcal
       unfold MachEv.AbiTable.calleeAt at hci'
-      simp [MachEv.Prog.opAt, T.code, hcmp1, hfn', hfi] at hci'
+      rw [hfn', hfi] at hcmp1 hci'
+      simp [MachEv.Prog.opAt, T.code, hcmp1] at hci'
     · obtain ⟨hpc', -⟩ := hr'; rw [hpc'] at hpq; omega
     · obtain ⟨hpc', hfn', -⟩ := hr'
       rcases hpc' with hpc' | hpc'
@@ -192,7 +195,8 @@ theorem call_step {R : WRun P mabi} (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).fr
         have hci' : P.tbl.calleeAt P.prog (R.T.st (i + 1)).func (q.val + 5) = some cal := by
           rw [hfn', ← hq5, hfi, hpi]; exact hcal
         unfold MachEv.AbiTable.calleeAt at hci'
-        simp [MachEv.Prog.opAt, T.code, hcmp1, hfn', hfi] at hci'
+        rw [hfn', hfi] at hcmp1 hci'
+        simp [MachEv.Prog.opAt, T.code, hcmp1] at hci'
       · have hci' : P.tbl.calleeAt P.prog (R.T.st (i + 1)).func (R.T.st (i + 1)).m.pc = some cal := by
           rw [hfn', hpc', hfi, hpi]; exact hcal
         unfold MachEv.AbiTable.calleeAt at hci'

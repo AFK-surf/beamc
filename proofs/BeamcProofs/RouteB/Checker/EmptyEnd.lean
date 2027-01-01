@@ -497,7 +497,7 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g)
   have hfg : (R.T.st k).func = g := hpc.1.trans (fn g hg).func
   -- at a cut point the walk is at a path's first step, or at no `Label` and no edge
   have cutk : ∀ a, R.Cut (k, a) → Cut P R.T.st k := fun a h => by rw [hC] at h; exact h.1
-  have atc := fun h : Cut P R.T.st k => at_cut fn hRB hC hE abs hnd htr h ow hc
+  have atc := fun h : Cut P R.T.st k => at_cut fn hops hRB hC hE abs hnd htr h ow hc
   obtain ⟨-, _, c1, d, -, -, hc1, pos, -⟩ := hpc
   rw [hc] at hc1
   cases hc1

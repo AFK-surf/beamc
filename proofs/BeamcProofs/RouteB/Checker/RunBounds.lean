@@ -272,7 +272,7 @@ theorem not_inRes (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {k : Nat} (h
       · exact np h
       · rcases Nat.lt_or_ge i (j + 1) with hi1 | hi2
         · obtain rfl : i = j := by omega
-          exact hnh ⟨⟨⟨c, hcal, hcr⟩, q, hq, hres⟩, z⟩
+          exact hnh.1 ⟨⟨⟨c, hcal, hcr⟩, q, hq, hres⟩, z⟩
         · obtain rfl : i = j + 1 := by omega
           exfalso
           obtain ⟨opj, hopj, hres_j'⟩ := hcallj

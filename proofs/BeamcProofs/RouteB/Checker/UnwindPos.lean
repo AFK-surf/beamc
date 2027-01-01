@@ -450,10 +450,14 @@ theorem unwPos_prim {L k : Nat} {σs : State World} {sf : U32} (hin : InLen R.T.
     rw [hfn, hpc]
     exact hcmp
   obtain ⟨l, hj⟩ := site.2.2.1
-  refine unwPos_check hP hA hRB hE hW cl lp below hop1 site.1 hj site.2.2.2 (fun _ => ?_) nh hL hu
+  refine unwPos_check hP hA hRB hE hW cl lp below hop1 site.1 hj site.2.2.2 (fun hlen => ?_) nh hL hu
   refine b_check hop1 site.2.1 ns ?_ (fun h => ?_) (fun i h hres => ?_) (by
     rintro ⟨q', -, -, hpq', -, -, hrh', -, -⟩
-    exact nh ⟨q', .inr (by rw [← hpc]; omega), by rw [← hfn]; exact hrh'⟩)
+    obtain ⟨-, e2⟩ := BeamcProofs.RouteB.E2.step_cmpRI hop1 (R.T.step (k + 1) hlen)
+    have hf2 : (R.T.st (k + 1 + 1)).func = (R.T.st (k + 1)).func := by rw [e2]
+    have hp2 : (R.T.st (k + 1 + 1)).m.pc = (R.T.st (k + 1)).m.pc + 1 := by rw [e2]; rfl
+    rw [hf2] at hrh'; rw [hp2] at hpq'
+    exact nh ⟨q', .inr hpq', hrh'⟩)
   · rintro sb ⟨_, _, h, -⟩
     have h : P.prog.opAt (R.T.st k).func (R.T.st k).m.pc = _ := h
     cases hop.symm.trans h
@@ -515,10 +519,14 @@ theorem enter_of
       rcases hcf with ⟨f, n, hcf⟩ | ⟨r, n, hcf⟩ <;> (rw [MachEv.Prog.opAt, hf', hq4] at hcf; simp [hlbl_chk] at hcf)
   rw [← ef, ← ep] at site
   obtain ⟨l, hj⟩ := site.2.2.1
-  refine unwPos_check hP hA hRB hE hW cl lp below hop site.1 hj site.2.2.2 (fun _ => ?_) nh hL' hu'
+  refine unwPos_check hP hA hRB hE hW cl lp below hop site.1 hj site.2.2.2 (fun hlen => ?_) nh hL' hu'
   refine b_check hop site.2.1 (fun h => ?_) ?_ (fun h => ?_) (fun i h hres => ?_) (by
     rintro ⟨q', -, -, hpq', -, -, hrh', -, -⟩
-    exact nh ⟨q', .inr (by omega), hrh'⟩)
+    obtain ⟨-, e2⟩ := BeamcProofs.RouteB.E2.step_cmpRI hop (R.T.step (k + 1) hlen)
+    have hf2 : (R.T.st (k + 1 + 1)).func = (R.T.st (k + 1)).func := by rw [e2]
+    have hp2 : (R.T.st (k + 1 + 1)).m.pc = (R.T.st (k + 1)).m.pc + 1 := by rw [e2]; rfl
+    rw [hf2] at hrh'; rw [hp2] at hpq'
+    exact nh ⟨q', .inr hpq', hrh'⟩)
   · obtain ⟨op, ho, hs⟩ := ops k (hin.le (by omega)) h
     cases Option.some.inj (ho.symm.trans hr)
     exact hs.2.2.2.2.1 (by simp [EndOp])
