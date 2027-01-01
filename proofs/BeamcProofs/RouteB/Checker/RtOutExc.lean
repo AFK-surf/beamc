@@ -3398,7 +3398,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         (fun q hq => R.T.step q (hinj.le (by omega))) init (by rw [hsj]; exact stack.1.1) (by rw [hsj]; exact fk)
         (S.facts g hg).code (congrArg (fun s => s.m.pc) hsj) hj0.le str
         (fun l h => by rw [cl.atOp, hcop] at h; cases h)
-        (fun cal h => cs.run.noPoll _ _ _ h)
+        (cs.run.noPoll_at_of (op := cl.op) (by simp [MachEv.Prog.opAt, (S.facts g hg).code, cl.atOp]) (by rw [hcop]; simp))
       rw [hsj] at hm henv
       have d := main ms lr (by rw [← hm]; exact henv)
       rw [← hm] at d
@@ -3520,7 +3520,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           (fun q hq => R.T.step q (hinj.le (by omega))) init (by rw [hsj]; exact stack.1.1) (by rw [hsj]; exact fk)
           (S.facts g hg).code (congrArg (fun s => s.m.pc) hsj) hj0.le str
           (fun l h => by rw [cl.atOp, hcop] at h; cases h)
-          (fun cal h => cs.run.noPoll _ _ _ h)
+          (cs.run.noPoll_at_of (op := cl.op) (by simp [MachEv.Prog.opAt, (S.facts g hg).code, cl.atOp]) (by rw [hcop]; simp))
         rw [hsj] at hm
         have d := main ms lr
         rw [← hm] at d
@@ -3996,7 +3996,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           (fun q hq => R.T.step q (hinj.le (by omega))) init (by rw [hsj]; exact stack.1.1) (by rw [hsj]; exact fk)
           (S.facts g hg).code (congrArg (fun s => s.m.pc) hsj) hj0.le str
           (fun l h => by rw [cl.atOp, hcop] at h; cases h)
-          (fun cal h => cs.run.noPoll _ _ _ h)
+          (cs.run.noPoll_at_of (op := cl.op) (by simp [MachEv.Prog.opAt, (S.facts g hg).code, cl.atOp]) (by rw [hcop]; simp))
         rw [hsj] at hm
         have d := main ms lr
         rw [← hm] at d
@@ -4382,7 +4382,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           (fun q hq => R.T.step q (hinj.le (by omega))) init (by rw [hsj]; exact stack.1.1) (by rw [hsj]; exact fk)
           (S.facts g hg).code (congrArg (fun s => s.m.pc) hsj) hj0.le str
           (fun l h => by rw [cl.atOp, hcop] at h; cases h)
-          (fun cal h => cs.run.noPoll _ _ _ h)
+          (cs.run.noPoll_at_of (op := cl.op) (by simp [MachEv.Prog.opAt, (S.facts g hg).code, cl.atOp]) (by rw [hcop]; simp))
         rw [hsj] at hm
         have d := main ms lr
         rw [← hm] at d
@@ -4509,7 +4509,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             (fun q hq => R.T.step q (hinj.le (by omega))) init (by rw [hsj]; exact stack.1.1) (by rw [hsj]; exact fk)
             (S.facts g hg).code (congrArg (fun s => s.m.pc) hsj) hj0.le str
             (fun l h => by rw [cl.atOp, hcop] at h; cases h)
-            (fun cal h => cs.run.noPoll _ _ _ h)
+            (cs.run.noPoll_at_of (op := cl.op) (by simp [MachEv.Prog.opAt, (S.facts g hg).code, cl.atOp]) (by rw [hcop]; simp))
           rw [hsj] at hm
           have d := main ms lr
           rw [← hm] at d
@@ -5079,7 +5079,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             (fun q hq => R.T.step q (hinj.le (by omega))) init (by rw [hsj]; exact stack.1.1) (by rw [hsj]; exact fk)
             (S.facts g hg).code (congrArg (fun s => s.m.pc) hsj) hj0.le str
             (fun l h => by rw [cl.atOp, hcop] at h; cases h)
-            (fun cal h => cs.run.noPoll _ _ _ h)
+            (cs.run.noPoll_at_of (op := cl.op) (by simp [MachEv.Prog.opAt, (S.facts g hg).code, cl.atOp]) (by rw [hcop]; simp))
           rw [hsj] at hm
           have d := main ms lr
           rw [← hm] at d
@@ -6511,7 +6511,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         (fun q hq => R.T.step q (hinj.le (by omega))) init (by rw [hsj]; exact stack.1.1) (by rw [hsj]; exact fk)
         (S.facts g hg).code (congrArg (fun s => s.m.pc) hsj) hj0.le str
         (fun l h => by rw [cl.atOp, hcop] at h; cases h)
-        (fun cal h => cs.run.noPoll _ _ _ h)
+        (cs.run.noPoll_at_of (op := cl.op) (by simp [MachEv.Prog.opAt, (S.facts g hg).code, cl.atOp]) (by rw [hcop]; simp))
       rw [hsj] at hm henv
       have d := main ms lr (by rw [← hm]; exact henv)
       rw [← hm] at d
@@ -6523,7 +6523,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         (fun q hq => R.T.step q (hinj.le (by omega))) init (by rw [hsj]; exact stack.1.1) (by rw [hsj]; exact fk)
         (S.facts g hg).code (congrArg (fun s => s.m.pc) hsj) hj0.le str
         (fun l h => by rw [cl.atOp, hcop] at h; cases h)
-        (fun cal h => cs.run.noPoll _ _ _ h)
+        (cs.run.noPoll_at_of (op := cl.op) (by simp [MachEv.Prog.opAt, (S.facts g hg).code, cl.atOp]) (by rw [hcop]; simp))
       rw [hsj] at hm henv
       have d := main ms lr (by rw [← hm]; exact henv)
       rw [← hm] at d
@@ -6552,7 +6552,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         (fun q hq => R.T.step q (hinj.le (by omega))) init (by rw [hsj]; exact stack.1.1) (by rw [hsj]; exact fk)
         (S.facts g hg).code (congrArg (fun s => s.m.pc) hsj) hj0.le str
         (fun l h => by rw [cl.atOp, hcop] at h; cases h)
-        (fun cal h => cs.run.noPoll _ _ _ h)
+        (cs.run.noPoll_at_of (op := cl.op) (by simp [MachEv.Prog.opAt, (S.facts g hg).code, cl.atOp]) (by rw [hcop]; simp))
       rw [hsj] at hm
       have harg2_cnt : (P.arch.arg (movePc (R.T.st k.1) cl.pos.val).m 2).toNat = cnt.val := by
         rw [hm]
@@ -6943,7 +6943,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
       (fun l h => by
         rw [cl.atOp, hcop] at h
         cases h)
-      (fun cal h => cs.run.noPoll _ _ _ h)
+      (cs.run.noPoll_at_of (op := cl.op) (by simp [MachEv.Prog.opAt, (S.facts g hg).code, cl.atOp]) (by rw [hcop]; simp))
     rw [hsj] at hm henv
     have d := main ms lr (by rw [← hm]; exact henv)
     rw [← hm] at d

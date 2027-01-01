@@ -571,7 +571,7 @@ theorem out_makeFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
       (fun l h => by
         rw [cl.atOp, hcop] at h
         cases h)
-      (fun cal h => cs.run.noPoll _ _ _ h)
+      (cs.run.noPoll_at_of (op := cl.op) (by simp [MachEv.Prog.opAt, (S.facts g hg).code, cl.atOp]) (by rw [hcop]; simp))
     rw [hsj] at hm henv
     obtain ⟨h1, -, caps, h2, h3⟩ := main ms _ _ tr w₁ lr hm henv holds
     rw [argsRepr_functional h2 same] at h3

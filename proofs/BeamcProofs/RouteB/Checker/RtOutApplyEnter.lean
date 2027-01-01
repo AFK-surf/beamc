@@ -1279,7 +1279,10 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
     have h' := GuardPreRun.arg1_run (σ := R.T.st) (ev := R.T.ev) (n := j0) (g := g)
       (fun q hq => R.T.step q (hinj0.le (by omega)))
       init (by rw [hsj0]; exact stack.1.1) (by rw [hsj0]; exact fk) (S.facts g hg).code (c := cl)
-      (congrArg (fun s => s.m.pc) hsj0) hcop (F.args _ _ cl A.call) (fun cal h' => cs.run.noPoll _ _ _ h') h1 h2
+      (congrArg (fun s => s.m.pc) hsj0) hcop (F.args _ _ cl A.call)
+      (cs.run.noPoll_at_of (op := cl.op)
+        (by rw [hsj0, fk]; simp [MachEv.Prog.opAt, (S.facts g hg).code, movePc, MState.goto, cl.atOp])
+        (by rw [hcop]; simp)) h1 h2
     rwa [hsj0] at h'
   have key : unpack (P.arch.arg (movePc (R.T.st k.1) cl.pos.val).m 1) = some (m.val, fn.val, nr.val) := by
     rw [key1, Ks.unpack, BeamcProofs.RouteB.E2.AdmittedF0.mfaDecode_vals h3]

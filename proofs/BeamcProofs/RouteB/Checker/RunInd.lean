@@ -341,7 +341,27 @@ theorem IndInv.step {s s' : MachEv.State W} {tr : Trace} (st : RunStatic prog tb
           exact answered (.inl ⟨_, pr.packed⟩) hop (by simp) (by simp) (by simp)
         · exact .other pc (by rw [fn]; exact hop) (not_resolves_func ht) (by simp) (by simp) (by simp)
       · cases hc
-    | poll => exact absurd hr (st.noPoll _ _ _ (by assumption))
+    | poll =>
+      rw [hr] at res
+      obtain ⟨hpos, fn, -, -, -, -⟩ := res
+      obtain ⟨rfl, n, hop⟩ := st.pollOnlyRecvWait _ _ _ hc hr
+      rcases hpos with pc | pc
+      · exact .other pc (by rw [fn]; exact hop)
+          (not_resolves_rt (by intro e; cases e) (by intro e; cases e))
+          (by simp) (by simp) (by simp)
+      · intro j R
+        rw [fn] at R
+        refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, fun h hx => ?_⟩
+        · rw [pc] at h; rw [h, R.cmp] at hop; cases hop
+        · obtain ⟨l', hl'⟩ := R.jcc
+          rw [pc] at h; rw [h, hl'] at hop; cases hop
+        · rcases R.last with ⟨m, hm⟩ | ⟨⟨fr, hfr⟩, -⟩
+          · rw [pc] at h; rw [h, hm] at hop; cases hop
+          · rw [pc] at h; rw [h, hfr] at hop; cases hop
+        · obtain ⟨fr, hfr⟩ := hx
+          rcases R.last with ⟨m, hm⟩ | ⟨-, ht⟩
+          · rw [fn, hm] at hfr; cases hfr
+          · rw [pc] at h; rw [h, ht] at hop; cases hop
     | restart =>
       rw [hr] at res
       exact .zero res.1

@@ -78,10 +78,12 @@ structure FlagStatic (prog : Prog) (fl : Nat → Nat → mach.Cond → Bool) : P
     ∃ l, prog.opAt g k = some (.Jcc c l)) → fl g k c = true
   env : ∀ g, (prog.consts g).logicFlags = true ∧ (prog.consts g).shiftFlags = true
 
-/-- **The flags at a state.** -/
+/-- **The flags at a state** (except at a `CallRt RecvWait` poll site, where returning/re-polling
+clears the flags and no flag-reading op sits at the call site). -/
 structure FlagInv (prog : Prog) (fl : Nat → Nat → mach.Cond → Bool) (s : MachEv.State W) : Prop where
   env : s.m.env = prog.consts s.func
-  flags : ∀ c, fl s.func s.m.pc c = true → (s.m.condition c).isSome
+  flags : ∀ c, (∀ n, prog.opAt s.func s.m.pc ≠ some (.CallRt .RecvWait n)) →
+    fl s.func s.m.pc c = true → (s.m.condition c).isSome
 
 /-- After an op that neither sets nor keeps the flags, none is defined. -/
 theorem FlagStatic.after {prog : Prog} {fl : Nat → Nat → mach.Cond → Bool} (fs : FlagStatic prog fl)
@@ -221,7 +223,7 @@ variable {abi : MachEv.Abi} {prog : Prog} {tbl : AbiTable W} {dep : Nat → Nat 
 theorem FlagInv.zero (fs : FlagStatic prog fl) {s : MachEv.State W}
     (env : s.m.env = prog.consts s.func) (pc : s.m.pc = 0) : FlagInv prog fl s where
   env := env
-  flags := fun c h => by rw [pc, fs.entry] at h; cases h
+  flags := fun c _ h => by rw [pc, fs.entry] at h; cases h
 
 /-- A state right after an op that neither sets nor keeps the flags. -/
 theorem FlagInv.after (fs : FlagStatic prog fl) {s : MachEv.State W} {k : Nat} {op : mach.MachOp}
@@ -229,7 +231,7 @@ theorem FlagInv.after (fs : FlagStatic prog fl) {s : MachEv.State W} {k : Nat} {
     (hop : prog.opAt s.func k = some op) (hs : ∀ c, sets op c = false) (hk : keeps op = false)
     (hj : ∀ l, op ≠ .Jmp l := by simp) : FlagInv prog fl s where
   env := env
-  flags := fun c h => by rw [pc, fs.after hop (hs c) hk hj] at h; cases h
+  flags := fun c _ h => by rw [pc, fs.after hop (hs c) hk hj] at h; cases h
 
 /-- **Every edge keeps the flags' meaning**, into a running state. -/
 theorem FlagInv.step {s s' : MachEv.State W} {tr : Trace} (st : RunStatic prog tbl dep)
@@ -251,7 +253,12 @@ theorem FlagInv.step {s s' : MachEv.State W} {tr : Trace} (st : RunStatic prog t
   | localOp _ hops hstep _ =>
     obtain ⟨e1, e2⟩ := fs.env s.func
     exact ⟨hstep.env_eq.trans F.env,
-      flags_local fs hops hstep (by rw [F.env]; exact e1) (by rw [F.env]; exact e2) F.flags⟩
+      fun c _ hc =>
+        flags_local fs hops hstep (by rw [F.env]; exact e1) (by rw [F.env]; exact e2)
+          (fun c' hc' => F.flags c' (by
+            intro n hn
+            simp only [Prog.opAt, hops] at hn
+            cases hstep <;> simp_all) hc') c hc⟩
   | rtCall _ hc _ sat =>
     rename_i c _ _
     unfold RowSat at sat
@@ -270,7 +277,13 @@ theorem FlagInv.step {s s' : MachEv.State W} {tr : Trace} (st : RunStatic prog t
         · cases hc
       obtain ⟨op, hop, h1, h2, hj⟩ := hop
       exact .after fs env pc (by rw [fn]; exact hop) h1 h2 hj
-    | poll => exact absurd hr (st.noPoll _ _ _ (by assumption))
+    | poll =>
+      rw [hr] at res
+      obtain ⟨hpos, fn, -, -, -, -⟩ := res
+      obtain ⟨rfl, n, hop⟩ := st.pollOnlyRecvWait _ _ _ hc hr
+      rcases hpos with pc | pc
+      · exact .after fs env pc (by rw [fn]; exact hop) (fun _ => rfl) rfl (by simp)
+      · exact ⟨env, fun _ hnr _ => absurd (by rw [fn, pc]; exact hop) (hnr n)⟩
     | restart =>
       rw [hr] at res
       exact .zero fs env res.1
@@ -312,7 +325,9 @@ theorem FlagInv.init (fs : FlagStatic prog fl) {f : Nat} {s0 : MachEv.State W}
 theorem FlagInv.use {s : MachEv.State W} (fs : FlagStatic prog fl) (F : FlagInv prog fl s)
     {c : mach.Cond} (h : (∃ d, prog.opAt s.func s.m.pc = some (.SetCC c d)) ∨
       ∃ l, prog.opAt s.func s.m.pc = some (.Jcc c l)) : (s.m.condition c).isSome :=
-  F.flags c (fs.use _ _ c h)
+  F.flags c (by
+    intro n hn
+    rcases h with ⟨_, h⟩ | ⟨_, h⟩ <;> rw [h] at hn <;> cases hn) (fs.use _ _ c h)
 
 end
 

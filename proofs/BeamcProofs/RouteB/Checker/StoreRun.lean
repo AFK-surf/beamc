@@ -228,7 +228,25 @@ theorem up_step {P : WProg World} {dep : Nat → Nat → Bool} {abi : MachEv.Abi
             | exact False.elim h
             | cases hc
         all_goals cases hc
-    | poll => exact absurd hr (st.noPoll _ _ _ hc)
+    | poll =>
+      rw [hr] at res
+      obtain ⟨hpos, fn, -, en, -, -⟩ := res
+      intro e
+      rw [en] at e
+      rcases U e with hd | ha
+      · refine .inl ?_
+        rcases hpos with pc | pc
+        · rw [fn, pc, dep_callee st hc]; exact hd
+        · rw [fn, pc]; exact hd
+      · exfalso
+        obtain ⟨op, ho, h⟩ := afterExit_op ha
+        unfold MachEv.AbiTable.calleeAt at hc
+        rw [ho] at hc
+        rcases h with h | ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl⟩
+        · cases op <;> first
+            | exact False.elim h
+            | cases hc
+        all_goals cases hc
     | restart =>
       rw [hr] at res
       obtain ⟨-, -, en, -⟩ := res
