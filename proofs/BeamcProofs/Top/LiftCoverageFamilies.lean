@@ -45,7 +45,7 @@ theorem coverage_all : CoverageAll :=
   coverageAll_of_open open_sites open_stops LiftEntryAgree.entry_agree_all
 
 /-- **G4 for ALL 11 families**, generalized to `LiftCleanEntry.ReachableDrain` + `sourceStep s ≠ .stuck`. -/
-theorem sites_all_drain (fam : Family) : FamilySitesDrain fam :=
+theorem sites_all_drain (fam : Family) : LiftFamilySites.FamilySitesDrain fam :=
   match fam with
   | .jump => @LiftJumpFamily.jump_family_drain
   | .arith => @LiftFamilyWiring.arith_family_drain
@@ -60,7 +60,7 @@ theorem sites_all_drain (fam : Family) : FamilySitesDrain fam :=
   | .bif => @LiftBifFamily.bif_family_drain
 
 /-- **G5 for ALL 11 families**, generalized to `LiftCleanEntry.ReachableDrain` + `sourceStep s ≠ .stuck`. -/
-theorem stops_all_drain (fam : Family) : FamilyStopsDrain fam :=
+theorem stops_all_drain (fam : Family) : LiftOpcodeStops.FamilyStopsDrain fam :=
   match fam with
   | .jump => @LiftJumpFamily.jump_stops_drain
   | .arith => @LiftFamilyStops.arith_family_stops_drain
