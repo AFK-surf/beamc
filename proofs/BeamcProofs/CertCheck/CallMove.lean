@@ -293,7 +293,7 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                       have h := congrArg UScalar.val (Result.ok_injective hkv).symm
                       simp [lift] at h
                       omega
-                    refine ⟨(fun h => by cases h), (fun _ _ h => by cases h), fun _ v hv hb1_eq => ?_⟩
+                    refine ⟨(fun h => by cases h), (fun _ h => by rw [← hout2] at h; cases h), fun _ v hv hb1_eq => ?_⟩
                     rw [← hout2] at hv; cases hv
                     dsimp only at hb1_eq
                     have hb_eq : b.val = b0.val := by rw [← hb1v, hb1_eq]
@@ -305,11 +305,13 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                     have hw'_eq : w' = Std.U32.ofNatCore (ss'.val - step.val) hlt_w :=
                       UScalar.eq_of_val_eq (by simp [hw'v])
                     subst hw'_eq
-                    have hlt_u : Std.Usize.ofNatCore (ss'.val - step.val) (by scalar_tac) < n := by
+                    have hlt_u : Std.Usize.ofNatCore (ss'.val - step.val) (Nat.lt_trans hlt' (Nat.lt_of_le_of_lt (Nat.le_add_left _ _) (by
+                      have := n.hBounds; exact by omega))) < n := by
                       change ss'.val - step.val < n.val; omega
                     have hne_u : Std.U32.ofNatCore (ss'.val - step.val) hlt_w ≠ fr := fun he =>
                       hne' (by have := congrArg UScalar.val he; simp at this; omega)
-                    refine ⟨Std.Usize.ofNatCore (ss'.val - step.val) (by scalar_tac), hpre _ ?_, by change ss'.val - step.val = kv.val + (ss'.val - ss0.val); omega⟩
+                    refine ⟨Std.Usize.ofNatCore (ss'.val - step.val) (Nat.lt_trans hlt' (Nat.lt_of_le_of_lt (Nat.le_add_left _ _) (by
+                      have := n.hBounds; exact by omega))), hpre _ ?_, by change ss'.val - step.val = kv.val + (ss'.val - ss0.val); omega⟩
                     unfold certcheck_mach.path_check.src_row_at_loop
                     rw [loop.eq_1]
                     unfold certcheck_mach.path_check.src_row_at_loop.body
@@ -317,9 +319,7 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                     simp only [hbilt, ↓reduceIte, core.option.Option.is_none, Bool.false_eq_true,
                       hb, hb1, bind_ok, hb1lt_n, harm_n, hsb, harm, hfr, hn,
                       hge', hw', lift, hlt_u, hn32, hstep2, hstep3, hbi1, hne_u, decide_false]
-                    rw [loop.eq_1]
-                    unfold certcheck_mach.path_check.src_row_at_loop.body
-                    simp [core.option.Option.is_none]
+                    rfl
                   · rw [ite_eq_right hlt0] at hout2
                     have ho2 : out2 = none := (Result.ok_injective hout2).symm
                     subst ho2
@@ -328,13 +328,13 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                       have h1 : n.val ≤ i6.val := Nat.not_lt.mp hlt0
                       omega
                     have hst2 := Result.ok_injective hstep2
-                    have hn32v : n32.val = n.val := by
-                      have h := congrArg UScalar.val (Result.ok_injective hn32).symm
-                      simp [lift] at h
-                      omega
                     have hst2_le : step2.val ≤ step.val + n.val := by
-                      rw [← hst2, u32_sat_add_val', hn32v]
-                      exact Nat.min_le_left _ _
+                      have hn32_le : n32.val ≤ n.val := by
+                        have h := congrArg UScalar.val (Result.ok_injective hn32).symm
+                        simp [lift] at h
+                        rw [h]; exact Nat.mod_le _ _
+                      rw [← hst2, u32_sat_add_val']
+                      exact Nat.le_trans (Nat.min_le_left _ _) (Nat.add_le_add_left hn32_le _)
                     by_cases hle3 : step3.val ≤ ss0.val
                     · refine .inl ⟨hle3, fun q hq => ?_⟩
                       apply hpre
@@ -354,7 +354,7 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                       simp only [hbilt, ↓reduceIte, core.option.Option.is_none, Bool.false_eq_true,
                         hb, hb1, bind_ok, hb1lt_n, harm_n, hsb, harm, hfr, hn,
                         hge', hw', lift, hlt_f', hn32, hstep2, hstep3, hbi1]
-                      exact hq
+                      simpa [certcheck_mach.path_check.src_row_at_loop] using hq
                     · exact .inr (Nat.lt_of_not_ge hle3)
             · simp only [core.option.Option.is_none, ↓reduceIte, Bool.false_eq_true] at stp
               peel_bind stp as b; peel_bind stp as b1
