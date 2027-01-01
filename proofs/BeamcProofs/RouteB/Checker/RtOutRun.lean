@@ -630,14 +630,17 @@ theorem isSyncCallSite_of_bifRow {X : BeamcProofs.CertCheck.CutWalk.CutCtx World
   | @tail b sb us _ code hb hbif pc _ =>
     obtain ⟨blk', rws, hb', hbe, hcode⟩ := code
     rw [hb] at hb'; cases hb'
-    obtain ⟨hlen, -, hterm⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockExt_rows hbe
-    obtain ⟨rw', hrw, lowered⟩ := hterm
-    rw [hbif] at lowered
-    have hat := hcode sb.instrs.val.length rw' (hlen ▸ hrw)
-    rw [md, pc, hat]
-    unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.termExt at lowered
-    simp only [Option.some.injEq] at lowered
-    rw [← lowered]; trivial
+    obtain ⟨hlen, -, hback⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockExt_rows hbe
+    have hlt : sb.instrs.val.length < rws.length := by omega
+    have hrw : rws[sb.instrs.val.length]? = some (rws[sb.instrs.val.length]'hlt) := List.getElem?_eq_getElem hlt
+    rcases hback _ _ hrw with ⟨i, hi, _⟩ | ⟨_, lowered⟩
+    · exact absurd hi (by rw [List.getElem?_eq_none (Nat.le_refl _)]; simp)
+    · rw [hbif] at lowered
+      have hat := hcode sb.instrs.val.length _ hrw
+      rw [md, pc, hat]
+      unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.termExt at lowered
+      simp only [Option.some.injEq] at lowered
+      rw [← lowered]; trivial
 
 /-- **`runs_core` after an explicit `SyncStep`** (`Wall 1 A2`, `f0SyncOnly` path): produces `CallRunsSync`. -/
 theorem runs_core_sync (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
@@ -765,12 +768,12 @@ theorem runs_back_sync (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.n
     { σ1 with process := { σ1.process with
         world := s.proc.world
         mailbox := BeamcProofs.CertCheck.WorldAhead.enqueueAll σ1.process.mailbox pending } }
+  have atSync1 : isSyncCallSite (P.X g).code σ1 := isSyncCallSite_of_bifRow md bifRow
   cases bifRow with
   | row flag edge code hb hins pcs reads ty =>
     obtain ⟨tr', σ', hs1, land1, called, lane, er1, st1, hd1, ct1⟩ :=
       callBif_both_any_sync (σsync := σsync) code hb md pcs safe edge hins reads naX buX backX rfl modX sameX
     rw [e4] at called
-    have atSync1 : isSyncCallSite (P.X g).code σ1 := isSyncCallSite_of_bifRow md bifRow
     have hQ : AnsweredSync P mabi (P.X g) drainPrefix Stack ks σb ev σ1 σ' :=
       ⟨atSync1, pending, s.proc.world, hsync,
         Or.inl ⟨not_atTail hb hins pcs, ⟨tr', hs1, er1.trans (congrArg eraseInternalEvents hev.symm)⟩,
@@ -786,7 +789,6 @@ theorem runs_back_sync (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.n
         (obtain ⟨rfl, -⟩ := pos_uniq hb hb' (Nat.le_refl _) (Nat.le_refl _) (pcs.symm.trans pc')
          cases hbif.symm.trans ht)
     obtain ⟨_, hgone, -⟩ := id gone
-    have atSync1 : isSyncCallSite (P.X g).code σ1 := isSyncCallSite_of_bifRow md bifRow
     have hQ : AnsweredSync P mabi (P.X g) drainPrefix Stack ks σb ev σ1 σsync :=
       ⟨atSync1, pending, s.proc.world, hsync,
         Or.inr ⟨⟨_, _, hb, pcs, .inl ⟨_, _, _, hbif⟩⟩, rfl, pr, tr, ts, congrArg eraseInternalEvents hev,
@@ -858,6 +860,7 @@ theorem runs_raised_sync (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P
     { σ1 with process := { σ1.process with
         world := s.proc.world
         mailbox := BeamcProofs.CertCheck.WorldAhead.enqueueAll σ1.process.mailbox pending } }
+  have atSync1 : isSyncCallSite (P.X g).code σ1 := isSyncCallSite_of_bifRow md bifRow
   cases bifRow with
   | tail flag code hb hbif pcs reads => exact absurd flag (by simp)
   | row flag edge code hb hins pcs reads ty =>
@@ -871,7 +874,6 @@ theorem runs_raised_sync (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P
           threwX rfl modX sameX
       rw [e4] at called
       rw [e5] at ga
-      have atSync1 : isSyncCallSite (P.X g).code σ1 := isSyncCallSite_of_bifRow md bifRow
       have hQ : AnsweredSync P mabi (P.X g) drainPrefix Stack ks σb ev σ1 σ' :=
         ⟨atSync1, pending, s.proc.world, hsync,
           Or.inl ⟨not_atTail hb hins pcs, ⟨tr', hs1, er1.trans (congrArg eraseInternalEvents hev.symm)⟩,

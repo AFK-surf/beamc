@@ -778,14 +778,17 @@ theorem out_tailFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
       have atSyncP : isSyncCallSite P.code σ1 := by
         obtain ⟨blk', rws, hb', hbe, hcode⟩ := fRow.code
         rw [fRow.hb] at hb'; cases hb'
-        obtain ⟨hlen, -, hterm⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockExt_rows hbe
-        obtain ⟨rw', hrw, lowered⟩ := hterm
-        rw [fRow.term] at lowered
-        have hat := hcode _ rw' (hlen ▸ hrw)
-        unfold isSyncCallSite; rw [← e5, X.md, fRow.pc, hat]
-        unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.termExt at lowered
-        simp only [Option.some.injEq] at lowered
-        rw [← lowered]; trivial
+        obtain ⟨hlen, -, hback⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockExt_rows hbe
+        have hlt : _ < rws.length := by omega
+        have hrw : rws[blk'.instrs.val.length]? = some (rws[blk'.instrs.val.length]'hlt) := List.getElem?_eq_getElem hlt
+        rcases hback _ _ hrw with ⟨i, hi, _⟩ | ⟨_, lowered⟩
+        · exact absurd hi (by rw [List.getElem?_eq_none (Nat.le_refl _)]; simp)
+        · rw [fRow.term] at lowered
+          have hat := hcode _ _ hrw
+          unfold isSyncCallSite; rw [← e5, X.md, fRow.pc, hat]
+          unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.termExt at lowered
+          simp only [Option.some.injEq] at lowered
+          rw [← lowered]; trivial
       refine .resolver_sync atSyncP pending (movePc (R.T.st k.1) cl.pos.val).proc.world hsyncP
         (fun_raised_site_sync S hg BL K AL A.call hcop (s := movePc (R.T.st k.1) cl.pos.val) (hpid k.1 hin) ft rfl stack.1.2
           (callers k.1 cl.pos.val (.rt .ApplyFun) hin (by rw [fk]; exact hcal) (fun h => h)) atR X hu0 adm0 sameWorld rfl srcS hnS hcalS sat hz)
@@ -1105,14 +1108,17 @@ theorem out_tailFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
       have atSync1 : isSyncCallSite (P.X g).code σ1 := by
         obtain ⟨blk', rws, hb', hbe, hcode⟩ := fRow.code
         rw [fRow.hb] at hb'; cases hb'
-        obtain ⟨hlen, -, hterm⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockExt_rows hbe
-        obtain ⟨rw', hrw, lowered⟩ := hterm
-        rw [fRow.term] at lowered
-        have hat := hcode _ rw' (hlen ▸ hrw)
-        unfold isSyncCallSite; rw [X.md, fRow.pc, hat]
-        unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.termExt at lowered
-        simp only [Option.some.injEq] at lowered
-        rw [← lowered]; trivial
+        obtain ⟨hlen, -, hback⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockExt_rows hbe
+        have hlt : _ < rws.length := by omega
+        have hrw : rws[blk'.instrs.val.length]? = some (rws[blk'.instrs.val.length]'hlt) := List.getElem?_eq_getElem hlt
+        rcases hback _ _ hrw with ⟨i, hi, _⟩ | ⟨_, lowered⟩
+        · exact absurd hi (by rw [List.getElem?_eq_none (Nat.le_refl _)]; simp)
+        · rw [fRow.term] at lowered
+          have hat := hcode _ _ hrw
+          unfold isSyncCallSite; rw [X.md, fRow.pc, hat]
+          unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.termExt at lowered
+          simp only [Option.some.injEq] at lowered
+          rw [← lowered]; trivial
       have hQ : AnsweredSync P abiReal (P.X g) drainPrefix (StackR P abiReal R row) ks (R.T.st k'.1) ev σ1 σsync :=
         ⟨atSync1, pending, (movePc (R.T.st k.1) cl.pos.val).proc.world, hpid1 ▸ hsyncStep,
           Or.inr ⟨atT, rfl, pr, _, ts, congrArg eraseInternalEvents hev,
@@ -1357,14 +1363,17 @@ theorem out_callFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
       have atSyncP : isSyncCallSite P.code σ1 := by
         obtain ⟨blk', rws, hb', hbe, hcode⟩ := fRow.code
         rw [fRow.hb] at hb'; cases hb'
-        obtain ⟨hlen, -, hterm⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockExt_rows hbe
-        obtain ⟨rw', hrw, lowered⟩ := hterm
-        rw [fRow.term] at lowered
-        have hat := hcode _ rw' (hlen ▸ hrw)
-        unfold isSyncCallSite; rw [← e5, X.md, fRow.pc, hat]
-        unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.termExt at lowered
-        simp only [Option.some.injEq] at lowered
-        rw [← lowered]; trivial
+        obtain ⟨hlen, -, hback⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockExt_rows hbe
+        have hlt : _ < rws.length := by omega
+        have hrw : rws[blk'.instrs.val.length]? = some (rws[blk'.instrs.val.length]'hlt) := List.getElem?_eq_getElem hlt
+        rcases hback _ _ hrw with ⟨i, hi, _⟩ | ⟨_, lowered⟩
+        · exact absurd hi (by rw [List.getElem?_eq_none (Nat.le_refl _)]; simp)
+        · rw [fRow.term] at lowered
+          have hat := hcode _ _ hrw
+          unfold isSyncCallSite; rw [← e5, X.md, fRow.pc, hat]
+          unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.termExt at lowered
+          simp only [Option.some.injEq] at lowered
+          rw [← lowered]; trivial
       refine .resolver_sync atSyncP pending (movePc (R.T.st k.1) cl.pos.val).proc.world hsyncP
         (fun_raised_site_sync S hg BL K AL A.call hcop (s := movePc (R.T.st k.1) cl.pos.val) (hpid k.1 hin) ft rfl stack.1.2
           (callers k.1 cl.pos.val (.rt .ApplyFun) hin (by rw [fk]; exact hcal) (fun h => h)) atR X hu0 adm0 sameWorld rfl srcS hnS hcalS sat hz)
