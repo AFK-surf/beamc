@@ -1975,9 +1975,9 @@ theorem not_raised_of_no_exc {X : CutCtx World} {pi ci : Std.Usize}
   rcases raised_callBif (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais with
     ⟨d, m, fn, xs, t, hcb⟩ | ⟨ds, pa, t, hpr⟩
   · have := Option.some.inj (hins.symm.trans hcb); subst this
-    simp [certcheck_mach.path_check.barrier_no_exc, core.option.Option.is_none] at hno_exc
+    simp [certcheck_mach.path_check.barrier_no_exc, _root_.core.option.Option.is_none] at hno_exc
   · have := Option.some.inj (hins.symm.trans hpr); subst this
-    simp [certcheck_mach.path_check.barrier_no_exc, core.option.Option.is_none] at hno_exc
+    simp [certcheck_mach.path_check.barrier_no_exc, _root_.core.option.Option.is_none] at hno_exc
 
 /-- Given a barrier step `(step, ss) ∈ px.pairs` with `src_row_at ss = some (b, k0, false)`,
 any `RowAt` state `z` paired with `step` at `psT.bars.length` sits at `(b.val, k0.val)`. -/
@@ -2389,7 +2389,7 @@ theorem srcPart_barrier_post_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World
         rw [hb_eq, hke] at hRk
         have hsi_eq := Option.some.inj (hRk.symm.trans hinstr)
         subst hsi_eq
-        simp [certcheck_mach.path_check.barrier_no_exc, core.option.Option.is_none] at hno_exc
+        simp [certcheck_mach.path_check.barrier_no_exc, _root_.core.option.Option.is_none] at hno_exc
     exact core fun Es b' sb z σ2 tr2 run2 _ at2 hsb _ _ _ ins key hins hkey hna => by
       obtain ⟨rfl, -⟩ := sil_det run run2 stop (at2.atRow hsb hins hkey hna)
       rcases B.row b' _ sb ins key hsb hins hkey at2.pc with ⟨h3, h4⟩ | ⟨vs, L, vals⟩
@@ -2425,6 +2425,6 @@ theorem srcPart_barrier_post_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World
       rw [hb_eq, hke] at hMk
       have hsi_eq := Option.some.inj (hMk.symm.trans hinstr)
       subst hsi_eq
-      simp [certcheck_mach.path_check.barrier_no_exc, core.option.Option.is_none] at hno_exc
+      simp [certcheck_mach.path_check.barrier_no_exc, _root_.core.option.Option.is_none] at hno_exc
 
 end BeamcProofs.CertCheck.CutWalk
