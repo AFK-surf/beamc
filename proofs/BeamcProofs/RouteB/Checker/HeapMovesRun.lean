@@ -259,7 +259,10 @@ theorem body_step {i : Nat} (hki : k ≤ i) (hi : i + 1 ≤ n)
           exact ⟨hg, ci, hs, _, c1, I.lt hc, hc, hp, fun l h => hl ⟨l, h⟩⟩
         by_cases hnh : AtHandlerResolver P (τ.st i) ∧ (τ.st (i + 1)).m.regs P.arch.retReg = 0
         · exfalso
-          exact nH ⟨i, hki, hi, hnh.1, hnh.2⟩
+          rcases Nat.lt_or_ge n (i + 3) with hn3 | hn3
+          · exact nH ⟨i, by omega, hn3, hnh.1, hnh.2⟩
+          · have hj := (MacroWindow.handler_state hP (hin.le (by omega)) (by omega) (by omega) hnh.1 hnh.2).2.2 rfl
+            exact no (i + 3) (by omega) hn3 (b_of_handler hj)
         · exact noB (b_of_produced hprod (outS _ (by omega) hi) (outW _ (by omega) hi) hnh)
     · have hop : P.prog.opAt (τ.st i).func (τ.st i).m.pc = some ca.op := call_opAt ca hfn hp.symm
       rcases goto_op ca hr with ⟨l, hl⟩ | ⟨l, hl⟩ | ⟨cc, l, hl⟩ | ⟨reg, m, hl⟩ | ⟨reg, imm, hl⟩
@@ -285,16 +288,23 @@ theorem body_step {i : Nat} (hki : k ≤ i) (hi : i + 1 ≤ n)
             refine ⟨⟨_, rfl⟩, ?_⟩
             exact MidState.invBody_goto hb (next hsp)
           | true =>
-            exact (noB (b_of_unwind (.inl ⟨l, hop, not_produced_of_fold T hf hp.symm hr np' lp hl, hcond⟩))).elim
+            by_cases hj : IsHandlerJcc P (τ.st i)
+            · exact (noB (b_of_handler ⟨l, hop, hj, hcond⟩)).elim
+            · exact (noB (b_of_unwind (.inl ⟨l, hop, not_produced_of_fold T hf hp.symm hr np' lp hl, hj, hcond⟩))).elim
       · exact (outW i hki (by omega) (callInd_window hP h0 hz thunk T hin' hf hp.symm hr lp hl)).elim
       · exfalso
         obtain ⟨j, rfl, res⟩ := cmpRI_after h0 hz thunk T hin' hf hp.symm hr lp hl
         by_cases z : (τ.st (j + 1)).m.regs P.arch.retReg = 0
-        · have hip : InProp P τ.st (j + 1) := .inr ⟨j, by omega, by omega, res, z⟩
-          rcases Nat.lt_or_ge k (j + 1) with hlt | hge
-          · exact no (j + 1) hlt (by omega) (.inr (.inr (.inr (.inl hip))))
-          · obtain rfl : k = j + 1 := by omega
-            exact np hip
+        · by_cases hh : AtHandlerResolver P (τ.st j)
+          · rcases Nat.lt_or_ge n (j + 3) with hn3 | hn3
+            · exact nH ⟨j, by omega, hn3, hh, z⟩
+            · have hj := (MacroWindow.handler_state hP (hin.le (by omega)) (by omega) (by omega) hh z).2.2 rfl
+              exact no (j + 3) (by omega) hn3 (b_of_handler hj)
+          · have hip : InProp P τ.st (j + 1) := .inr ⟨j, by omega, by omega, res, hh, z⟩
+            rcases Nat.lt_or_ge k (j + 1) with hlt | hge
+            · exact no (j + 1) hlt (by omega) (.inr (.inr (.inr (.inl hip))))
+            · obtain rfl : k = j + 1 := by omega
+              exact np hip
         · exact outW (j + 1) hki (by omega) ⟨j, by omega, by omega, ⟨res, z⟩, fun _ => by omega⟩
     · exact (noB (tail_of hP h0 hz hin' thunk F.code hf (I.ok _ _ hc) tl)).elim
     · exact (ne c1 d hc ed).elim
@@ -550,7 +560,7 @@ is at an op of a propagation code. -/
 theorem here_held {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : ProgStat P mabi row sigs)
     {τ : Traj (edgeW P mabi) s0} {n j : Nat} (hin : InLen τ.len n) (hj : j ≤ n)
     (run : ∀ k, k ≤ n → (τ.st k).outcome = .running) (H : FollowedTo σ0 τ n) (nS : ¬ InStub P τ.st j)
-    (nW : ¬ InWindow P τ.st j) :
+    (nW : ¬ InWindow P τ.st j) (nH : ¬ InHandler P τ.st j) :
     (∃ g σs, AtBodyAt P g (τ.st j) σs ∧ Held P.arch mabi P.prog P.code σs (τ.st j)) ∨ OnProp P (τ.st j) := by
   obtain ⟨_, _, _, _, init, -⟩ := b.boot
   obtain ⟨F, hF, owes, -⟩ := H
@@ -565,7 +575,7 @@ theorem here_held {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : ProgS
       rw [hF.prop] at h
       exact not_inProp_of h
     obtain ⟨⟨q, e⟩, hbn, -⟩ := body_between S.prod init.2.2.1 init.2.1 S.thunk (S.fn g hg).table hg (S.facts g hg)
-      (hin.le hj) no nS nW np (owes.moved k hkn hb g pin ci y hw.on) hk hbk
+      (hin.le hj) no nS nW nH np (owes.moved k hkn hb g pin ci y hw.on) hk hbk
       (owes.notEdge k hkn hb g pin ci y hw.on)
     refine .inl ⟨g, σs, ⟨hg, eC, pin, _, _, _, _, pi, ci, ar0, w0, y, psT, lits, tr, i, hbn, hA, ht, hlt, hT, hr, fa⟩,
       hd.mach fun ex h => ?_⟩
@@ -580,9 +590,9 @@ theorem here_held {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : ProgS
 /-- `here_held` without the exception. -/
 theorem here_followed {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : ProgStat P mabi row sigs)
     {τ : Traj (edgeW P mabi) s0} {n j : Nat} (hin : InLen τ.len n) (hj : j ≤ n)
-    (run : ∀ k, k ≤ n → (τ.st k).outcome = .running) (H : FollowedTo σ0 τ n) (nS : ¬ InStub P τ.st j)
-    (nW : ¬ InWindow P τ.st j) : (∃ g, AtBody P g (τ.st j)) ∨ OnProp P (τ.st j) :=
-  (here_held b S hin hj run H nS nW).imp_left fun ⟨g, _, h, _⟩ => ⟨g, h.at⟩
+    (run : ∀ k, k ≤ n → (τ.st k).outcome = .running) (H : FollowedTo σ0 τ n) (nS : ¬ InStub P τ.st n)
+    (nW : ¬ InWindow P τ.st n) (nH : ¬ InHandler P τ.st n) : (∃ g, AtBody P g (τ.st n)) ∨ OnProp P (τ.st n) :=
+  (here_held b S hin hj run H nS nW nH).imp_left fun ⟨g, _, h, _⟩ => ⟨g, h.at⟩
 
 /-- **HEAP-BUMP-8 at a local step from a running state of a followed run.** `stub`: inside a cold stub (T6, G7). -/
 theorem moves_local {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : ProgStat P mabi row sigs)
@@ -597,7 +607,42 @@ theorem moves_local {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : Pro
   · exact stub nS
   by_cases nW : InWindow P τ.st n
   · exact .inl (window_keep S.prod hin nW hops step)
-  rcases here_followed b S hin (Nat.le_refl n) run H nS nW with
+  by_cases nH : InHandler P τ.st n
+  · obtain ⟨i, h1, h2, hres, z⟩ := nH
+    have ⟨⟨c', hcal, hcr⟩, q, hq, hshape⟩ := hres
+    obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hcal (τ.step i (hin.le (by omega)))
+    obtain ⟨hres', -, -⟩ := hrow
+    rw [S.prod.next c' hcr] at hres'
+    obtain ⟨hpc1, hfn1, -⟩ := hres'
+    obtain ⟨ops0, hops0⟩ : ∃ ops0, P.prog.funcs[(τ.st i).func]? = some ops0 := by
+      cases hf' : P.prog.funcs[(τ.st i).func]? with
+      | some ops0 => exact ⟨ops0, rfl⟩
+      | none => simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hf'] at hcal
+    have hmf := S.prod.ops _ _ hops0
+    subst hmf
+    obtain ⟨hcmp, l1, -, hjcc, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hshape
+    have at_ : ∀ m, P.prog.opAt (τ.st i).func m = (P.W (τ.st i).func).mf.ops.val[m]? := by
+      intro m; simp [MachEv.Prog.opAt, hops0]
+    have ho1 : P.prog.opAt (τ.st (i + 1)).func (τ.st (i + 1)).m.pc =
+        some (.CmpRI (P.W (τ.st i).func).p0.ri.cret 0#i32) := by
+      rw [hfn1, hpc1, at_, hq]; exact hcmp
+    rcases Nat.lt_or_ge n (i + 2) with hlt | hge
+    · obtain rfl : n = i + 1 := by omega
+      simp [MachEv.Prog.opAt, hops] at ho1
+      rw [ho1] at step
+      cases step
+      exact .inl ⟨rfl, rfl, rfl⟩
+    · obtain rfl : n = i + 2 := by omega
+      obtain ⟨-, e2⟩ := BeamcProofs.RouteB.E2.step_cmpRI ho1 (τ.step (i + 1) hin)
+      have ho2 : ops[(τ.st (i + 2)).m.pc]? = some (.Jcc .Eq l1) := by
+        have h : P.prog.opAt (τ.st (i + 2)).func (τ.st (i + 2)).m.pc = some (.Jcc .Eq l1) := by
+          rw [show (τ.st (i + 2)).func = (τ.st i).func by rw [e2]; exact hfn1,
+              show (τ.st (i + 2)).m.pc = (τ.st i).m.pc + 2 by rw [e2]; simp [MState.adv, MState.setFlags, hpc1],
+              at_, hq]; exact hjcc
+        simpa [MachEv.Prog.opAt, hops] using h
+      rw [ho2] at step
+      cases step <;> exact .inl ⟨rfl, rfl, rfl⟩
+  rcases here_followed b S hin (Nat.le_refl n) run H nS nW nH with
     ⟨g, hg, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hbn, hA, ht, hlt, hT, hr, fa⟩ | hp
   · have env : (τ.st n).m.env = P.prog.consts (τ.st n).func := by
       refine BeamcProofs.RouteB.E2.envOk_run (fun k hk => τ.step k (hin.le hk)) ?_ n le_rfl

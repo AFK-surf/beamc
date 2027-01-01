@@ -245,7 +245,10 @@ theorem rtPre_prim {P : WProg World} {s0 : MachEv.State World} {σ0 : State Worl
   have nW : ¬ InWindow P τ.st n := fun h => by
     rw [(window_state S.prod hin h).2] at hc
     cases hc
-  rcases here_held b S hin (Nat.le_refl n) runs H nS nW with ⟨g, σs, body, held⟩ | hp
+  have nH : ¬ InHandler P τ.st n := fun ⟨j, h1, h2, hres, z⟩ => by
+    rw [(MacroWindow.handler_state S.prod hin h1 h2 hres z).2.1] at hc
+    cases hc
+  rcases here_held b S hin (Nat.le_refl n) runs H nS nW nH with ⟨g, σs, body, held⟩ | hp
   swap
   · rw [noCall_of_prop hp] at hc
     cases hc

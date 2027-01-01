@@ -547,7 +547,34 @@ theorem store_run (b : Boot P abiReal cert s0 σ0) (S : ProgStat P abiReal row s
     have eop : op = .Store r bs off := Option.some.inj (ho.symm.trans hop)
     subst eop
     rcases h with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, h⟩ <;> cases h
-  rcases here_followed b S hin hj run H nS nW with ⟨g, h⟩ | h
+  by_cases nH : InHandler P τ.st j
+  · exfalso
+    obtain ⟨i, h1, h2, hres, z⟩ := nH
+    rcases Nat.lt_or_ge j (i + 2) with hlt | hge
+    · obtain rfl : j = i + 1 := by omega
+      obtain ⟨⟨c, hcal, hcr⟩, q, hq, hshape⟩ := hres
+      obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hcal (τ.step i (hin.le (by omega)))
+      obtain ⟨hres', -⟩ := hrow
+      rw [S.prod.next c hcr] at hres'
+      obtain ⟨hpc1, hfn1, -⟩ := hres'
+      obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st i).func]? = some ops := by
+        cases hf' : P.prog.funcs[(τ.st i).func]? with
+        | some ops => exact ⟨ops, rfl⟩
+        | none => simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hf'] at hcal
+      have hmf := S.prod.ops _ _ hops
+      subst hmf
+      obtain ⟨hcmp, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hshape
+      have ho1 : P.prog.opAt (τ.st (i + 1)).func (τ.st (i + 1)).m.pc =
+          some (.CmpRI (P.W (τ.st i).func).p0.ri.cret 0#i32) := by
+        rw [hfn1, hpc1, MachEv.Prog.opAt, hops, hq]; exact hcmp
+      have hbad := Option.some.inj (ho1.symm.trans hop)
+      cases hbad
+    · obtain rfl : j = i + 2 := by omega
+      obtain ⟨-, -, hhj⟩ := MacroWindow.handler_state S.prod (hin.le hj) h1 h2 hres z
+      obtain ⟨l1, ho2, -⟩ := hhj rfl
+      have hbad := Option.some.inj (ho2.symm.trans hop)
+      cases hbad
+  rcases here_followed b S hin hj run H nS nW nH with ⟨g, h⟩ | h
   · have hg := h.1
     exact store_at_body (S.facts g hg) (S.fn g hg) (G g hg) cs x86 (frame g hg) h R.frames R.probe R.up R.heap.sep
       R.off R.bins hop
@@ -565,7 +592,34 @@ theorem afterExit_run (b : Boot P abiReal cert s0 σ0) (S : ProgStat P abiReal r
     exact hs.2.2.2.1 f (Option.some.inj (ho.symm.trans hop))
   by_cases nW : InWindow P τ.st j
   · exact absurd hop (window_not_exit S.prod (hin.le hj) nW f)
-  rcases here_followed b S hin hj run H nS nW with ⟨g, h⟩ | h
+  by_cases nH : InHandler P τ.st j
+  · exfalso
+    obtain ⟨i, h1, h2, hres, z⟩ := nH
+    rcases Nat.lt_or_ge j (i + 2) with hlt | hge
+    · obtain rfl : j = i + 1 := by omega
+      obtain ⟨⟨c, hcal, hcr⟩, q, hq, hshape⟩ := hres
+      obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hcal (τ.step i (hin.le (by omega)))
+      obtain ⟨hres', -⟩ := hrow
+      rw [S.prod.next c hcr] at hres'
+      obtain ⟨hpc1, hfn1, -⟩ := hres'
+      obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st i).func]? = some ops := by
+        cases hf' : P.prog.funcs[(τ.st i).func]? with
+        | some ops => exact ⟨ops, rfl⟩
+        | none => simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hf'] at hcal
+      have hmf := S.prod.ops _ _ hops
+      subst hmf
+      obtain ⟨hcmp, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hshape
+      have ho1 : P.prog.opAt (τ.st (i + 1)).func (τ.st (i + 1)).m.pc =
+          some (.CmpRI (P.W (τ.st i).func).p0.ri.cret 0#i32) := by
+        rw [hfn1, hpc1, MachEv.Prog.opAt, hops, hq]; exact hcmp
+      have hbad := Option.some.inj (ho1.symm.trans hop)
+      cases hbad
+    · obtain rfl : j = i + 2 := by omega
+      obtain ⟨-, -, hhj⟩ := MacroWindow.handler_state S.prod (hin.le hj) h1 h2 hres z
+      obtain ⟨l1, ho2, -⟩ := hhj rfl
+      have hbad := Option.some.inj (ho2.symm.trans hop)
+      cases hbad
+  rcases here_followed b S hin hj run H nS nW nH with ⟨g, h⟩ | h
   · exact afterExit_body (S.facts g h.1) (S.fn g h.1).table h hop fn pc
   · exact afterExit_prop h hop fn pc
 

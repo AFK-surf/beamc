@@ -122,11 +122,18 @@ theorem stepAt_call (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i : Nat} 
     · exact absurd h (hl.2.1 f n)
     · rcases hl.2.2.2.2.2 _ _ h with h | h <;> cases h
     · rcases hl.2.2.2.2.2 _ _ h with h | h <;> cases h
-  · obtain ⟨-, op', ho, h⟩ := window_op hP hin h
-    obtain rfl := Option.some.inj (ho.symm.trans hop)
-    rcases h with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, h⟩ <;>
-      (have h' := h
-       rcases hc with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> cases h'.symm.trans h)
+  · rcases h with h | h
+    · obtain ⟨-, op', ho, h⟩ := window_op hP hin h
+      obtain rfl := Option.some.inj (ho.symm.trans hop)
+      rcases h with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, h⟩ <;>
+        (have h' := h
+         rcases hc with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> cases h'.symm.trans h)
+    · obtain ⟨j, h1, h2, hres, z⟩ := h
+      have hnone := (MacroWindow.handler_state hP hin h1 h2 hres z).2.1
+      have hsome : P.tbl.calleeAt P.prog (τ.st i).func (τ.st i).m.pc ≠ none := by
+        simp [MachEv.AbiTable.calleeAt, hop]
+        rcases hc with ⟨f, n, h⟩ | ⟨n, h⟩ | ⟨n, h⟩ <;> simp [h]
+      exact absurd hnone hsome
 
 /-- **Where the machine is in a function with a runtime call that may raise, every frame is at its propagation site**
 (`RaiseSite.callers`; `RtcallClause`'s, for a direct builtin and a resolver). The call is anywhere in the

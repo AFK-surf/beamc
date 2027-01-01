@@ -1113,7 +1113,10 @@ theorem guardPre_of {cert : MachRel.Cert} (b : Boot P abiReal cert s0 σ0) (S : 
   have nW : ¬ InWindow P τ.st n := fun h => by
     rw [(window_state S.prod hin h).2] at hc
     cases hc
-  rcases here_followed b S hin (Nat.le_refl n) runs H nS nW with ⟨g, body⟩ | hp
+  have nH : ¬ InHandler P τ.st n := fun ⟨j, h1, h2, hres, z⟩ => by
+    rw [(MacroWindow.handler_state S.prod hin h1 h2 hres z).2.1] at hc
+    cases hc
+  rcases here_followed b S hin (Nat.le_refl n) runs H nS nW nH with ⟨g, body⟩ | hp
   swap
   · rw [noCall_of_prop hp] at hc
     cases hc
