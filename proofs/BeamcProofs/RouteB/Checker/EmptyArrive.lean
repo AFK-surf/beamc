@@ -497,16 +497,14 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
                   obtain ⟨n0, hn0⟩ := hca
                   rw [hf] at hn0
                   obtain ⟨hlt_mo, rfl_mo⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hmo
-                  have hm : (P.W g).mf.ops.val[i1.val]? = some _ := by
+                  have hm : (P.W g).mf.ops.val[i1.val]? = some (.CallRt rs n) := by
                     rw [List.getElem?_eq_getElem hlt_mo, ← rfl_mo]
                   rw [hm] at hn0; cases hn0
               | _ =>
                 obtain ⟨n0, hn0⟩ := hca
                 rw [hf] at hn0
                 obtain ⟨hlt_mo, rfl_mo⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hmo
-                have hm : (P.W g).mf.ops.val[i1.val]? = some _ := by
-                  rw [List.getElem?_eq_getElem hlt_mo, ← rfl_mo]
-                rw [hm] at hn0; cases hn0
+                rw [List.getElem?_eq_getElem hlt_mo, ← rfl_mo] at hn0; cases hn0
             · intro hbt
               subst hbt
               refine ⟨⟨cond, l, hopS⟩, ?_⟩
@@ -543,7 +541,8 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
           rw [hiff]
           cases hb with
           | true =>
-            simp +zetaDelta only [↓reduceIte] at hjcc
+            split at hjcc
+            swap; exact absurd rfl ‹_›
             obtain ⟨i1, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
             obtain ⟨v0, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
             obtain ⟨⟨r1', p5⟩, hp5, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
@@ -624,7 +623,8 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
                   | Join => rw [hsk_k] at hsk; rw [← Result.ok_injective hsk] at hkm0; cases hkm0
                   | End => rw [hsk_k] at hsk; rw [← Result.ok_injective hsk] at hkm0; cases hkm0
           | false =>
-            simp +zetaDelta only [Bool.false_eq_true, ↓reduceIte] at hjcc
+            split at hjcc
+            · exact absurd ‹_› (by decide)
             obtain ⟨⟨r2, p5⟩, hp5, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
             have hlen5 : p5.steps.val.length = p4.steps.val.length + 1 :=
               (BeamcProofs.CertCheck.JccSteps.edge_push hp5 rfl).1
@@ -782,13 +782,14 @@ theorem edge_atCut {pin : EntryPin} {ci : Usize} (hs : ci.val < (P.X g).segs.val
         have hvt : v.val = t0.val := by
           have ht_ne : t ≠ opt_verify.seg.NONE := by
             have := I.lt hc'; have := I.cap; have := (hch cd t e hk).1; intro heq; rw [heq] at this; omega
-          rcases I.arm_keep _ _ _ _ cd0 t0 e0 cd t e ha hc hb_a hkm0 hk ht_ne with h | h
+          rcases I.arm_keep _ _ _ _ cd0 t0 e0 cd t e ha hc hb_a hkm0.symm hk ht_ne with h | h
           · rw [← h]; exact (hch cd t e hk).1
           · exfalso
             have hv := (hch cd t e hk).1
             have := h c (by rw [← hv]; exact hc')
             omega
         simp only [List.length_cons, List.length_nil] at hj
+        dsimp only [y'] at hj
         omega
       · rw [hst] at hs'; cases Result.ok_injective hs'
     refine ⟨hat, ?_, ?_⟩
