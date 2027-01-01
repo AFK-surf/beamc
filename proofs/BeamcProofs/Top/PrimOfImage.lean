@@ -503,9 +503,10 @@ theorem code_cert {po : BeamcCore.Opt.ssa.PrimOp} {v bs : alloc.vec.Vec Std.U8} 
   all_goals
     repeat' first
       | split at h
-      | (rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h)
+      | (rw [bind_eq_ok] at h; obtain ⟨_, h_step, h⟩ := h;
+         try (unfold BeamcCore.CertCheck.ssa.prim_opcode at h_step; cases Result.ok_injective h_step))
   all_goals
-    simp only [BeamcCore.CertCheck.ssa.prim_opcode, bind_ok, Result.ok.injEq, Prod.mk.injEq] at h
+    simp only [Result.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, _⟩ := h
     simp [codeOf, global_simps]
 
