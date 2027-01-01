@@ -322,10 +322,7 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
             cases hb'
             have hka : a.kind = .Float := kind_of_skel (by have h1 := same.1; rw [hkb] at h1; exact h1) fun _ _ _ e => by cases e
             rcases pos c hc (by omega) with hi0 | hlen | ⟨hE', -⟩ | hT
-            · obtain ⟨_, hz⟩ := trace_zero ht
-              rw [hi0, hstep] at hz
-              have : y.2.2.1.step.val = 0 := congrArg Prod.fst (Option.some.inj hz)
-              omega
+            · omega
             · omega
             · have := edge_end I ha hE' hc
               rw [this] at hka
