@@ -638,7 +638,7 @@ theorem moves_local {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : Pro
               show (τ.st (i + 2)).m.pc = (τ.st i).m.pc + 2 by rw [e2]; simp [MState.adv, MState.setFlags, hpc1],
               at_, hq]; exact hjcc
         simpa [MachEv.Prog.opAt, hops] using h
-      exact .inl (by cases step <;> simp_all [MState.adv, MState.setFlags])
+      exact .inl (by cases step <;> simp_all [MState.adv, MState.goto])
   rcases here_followed b S hin (Nat.le_refl n) run H nS nW nH with
     ⟨g, hg, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hbn, hA, ht, hlt, hT, hr, fa⟩ | hp
   · have env : (τ.st n).m.env = P.prog.consts (τ.st n).func := by
