@@ -325,6 +325,33 @@ private theorem one_op_applyMfa_imm_nil_resolver {p p' : mach_verify.segprod.Pro
       exact resolver_call_at_congr
         (p := { p with resolved := none, resolver_pos := pos }) (p' := p) ⟨rfl, rfl, rfl, rfl⟩ hb
 
+/-- A `CallRt ApplyMfa` barrier with non-empty immediate list (`imm ≠ []`) came from `apply_handler_call`
+(`resolver_handler_call_at`), not `apply_call` (which always emits `imm = []`). -/
+theorem one_op_applyMfa_imm_ne_nil_handler {p p' : mach_verify.segprod.Prod}
+    {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)} {atoms : Slice String}
+    {ar ar' : XA} {pos start : Usize} {sp sp' : I64}
+    {onPath onPath' : alloc.vec.Vec U32} {first first' prev prev' : U32}
+    {sub sub' : alloc.vec.Vec mach_verify.segprod.Task} {k op : U32}
+    {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32}
+    {roots : alloc.vec.Vec opt_verify.seg.Loc} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt .ApplyMfa k) pos sp start onPath first prev sub =
+      ok (.Ok (.Step (.Barrier op imm args roots) ws), p', ar', sp', onPath', first', prev', sub'))
+    (himm : imm.val ≠ []) :
+    mach_verify.segprod.resolver_handler_call_at p' mf pos = ok true := by
+  obtain ⟨⟨-, -, h1⟩ | ⟨-, hh, h1, -, -⟩ | ⟨-, h1, -, -⟩, -, -, -⟩ :=
+    BeamcProofs.CertCheck.SegprodTrace.one_op_applyMfa h
+  · exact absurd rfl (BeamcProofs.CertCheck.SegprodTrace.apply_mfa_tail_nst h1 _ _)
+  · rcases BeamcProofs.CertCheck.SegprodTrace.apply_handler_call_cases h1 with ⟨⟨_, e⟩, -⟩ | ⟨_, _, _, _, e, hp⟩
+    · cases e
+    · cases e
+      subst hp
+      exact resolver_handler_call_at_congr
+        (p := { p with resolved := none, resolver_pos := pos }) (p' := p) ⟨rfl, rfl, rfl, rfl⟩ hh
+  · rcases BeamcProofs.CertCheck.SegprodTrace.apply_mfa_call_cases h1 with ⟨⟨_, e⟩, -⟩ | ⟨_, _, _, e, -⟩
+    · cases e
+    · cases e
+      exact absurd rfl himm
+
 set_option maxHeartbeats 1000000 in
 /-- **What a dynamic apply's call did where it is no tail call** (`StepFacts.out` there): the resolver ran a builtin,
 the source past its row, or it raised, the source raising the same. `enter`: the case left, where the resolver's answer
@@ -357,7 +384,9 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
     (run : ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1)
     (stop : AtBarrier (P.X g).f (P.X g).base σ1) (pk : ProcKeep σs σ1) {n : U32}
     (hcop : cl.op = .CallRt .ApplyMfa n)
-    (nT : ¬ TailRes (P.W g) cl) (enter : ∀ j, k'.1 = j + 4 → Resolved P R.T.st j →
+    (nT : ¬ TailRes (P.W g) cl)
+    (nhH : ¬ mach_verify.segprod.resolver_handler_call_at (P.W g).p0 (P.W g).mf cl.pos = ok true)
+    (enter : ∀ j, k'.1 = j + 4 → Resolved P R.T.st j →
       R.T.st j = movePc (R.T.st k.1) cl.pos.val → (R.T.st (j + 1)).m.regs P.arch.retReg ≠ P.prog.xret →
       (∀ i, k.1 ≤ i → i < k'.1 → R.T.st i = movePc (R.T.st k.1) cl.pos.val → AtResolver P (R.T.st i) →
         (R.T.st (i + 1)).m.regs P.arch.retReg ≠ 0) →
@@ -417,7 +446,8 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
     have pos := pos_quiet S.shared hg F.edge.rows stack.2.2.2.2.2.pos run pk
     rcases X.src.resolve_left (fun h => nT h.1) with
       ⟨⟨op, imm, args, roots, ws, hr, himm⟩, b, j, sb, dst, m, fn, us, cRow⟩ |
-      ⟨⟨op, imm, args, roots, ws, hr, himm⟩, b, j, sb, dst, m, fn, bargs, hvm, hvf, bRow⟩
+      ⟨⟨op, imm, args, roots, ws, hr, himm⟩, b, j, sb, dst, m, fn, bargs, hvm, hvf, bRow⟩ |
+      ⟨⟨op, imm, args, roots, ws, hr, himm_ne⟩, -, -, -, -, -, -, -, -, _⟩
     · have free : σ1.frame.caught = none := by
         obtain ⟨rq, qq, h1, h2⟩ := BeamcProofs.CertCheck.CaughtPos.row_at cRow.code cRow.hb cRow.hk
         have at_ : (P.code.blocks σ1.currentModule)[σ1.frame.point.pc]? = some rq := by
@@ -526,6 +556,13 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
           rw [eU, hu]; rfl
         rw [e4, e5] at t2
         exact ⟨trs, _, t1, t2⟩
+    · exfalso
+      obtain ⟨hs, -⟩ := A.bar
+      have ok' := (F.table.inv ci hs).ok _ _ A.call
+      have eqc := cl.eq
+      rw [hr] at eqc
+      exact nhH (resolver_handler_call_at_congr (ok'.pb.2.trans (one_op_ext cl.eq).rest)
+        (one_op_applyMfa_imm_ne_nil_handler (by rw [← hcop]; exact eqc) himm_ne))
   have hereS := X.here
   have md := X.md
   have hm := r.mem k.1 hin
