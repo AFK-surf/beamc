@@ -1670,7 +1670,8 @@ theorem atSyncChain_fullSsa_to_call_drain
   | @call pc hcall =>
     intro s hm hpc
     refine ⟨0, [], s, .nil s, fun _ _ => .nil _, rfl, ?_, rfl, rfl⟩
-    rwa [hm, hpc]
+    simpa [RouteB.Checker.CutWhole.isSyncCallSite, FullMachine.State.currentModule,
+      show s.frame.point.modAtom = m from hm, hpc] using hcall
   | @check pc blk hblk her _ ih =>
     intro s hm hpc
     have hblkS : (code.blocks s.currentModule)[s.frame.point.pc]? = some blk := by
