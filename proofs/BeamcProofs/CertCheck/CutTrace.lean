@@ -212,6 +212,7 @@ theorem tgt_event_some {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.
         apply avoid_bind; intro _
         apply avoid_bind; intro _
         apply avoid_bind; intro _
+        apply avoid_bind; intro _
         apply avoid_ite
         · apply avoid_bind; intro _; apply avoid_bind; intro _; apply avoid_bind; intro _
           apply avoid_bind; intro _
@@ -540,6 +541,7 @@ theorem tgt_event_keep {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.
     rw [ite_eq_iff] at h
     rcases h with ⟨-, h⟩ | ⟨-, h⟩
     · peel_bind h as st1'
+      peel_bind h
       peel_bind h
       peel_bind h
       peel_bind h
