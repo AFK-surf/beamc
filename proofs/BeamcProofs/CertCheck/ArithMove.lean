@@ -339,7 +339,7 @@ theorem arith_move (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
         start_at R0 gcG S hreg al8 hnc hA ct hlt' ht hpc hs hb hi hte fa2 A coh zin mvi al src hs0
       obtain ⟨σ', next, pk', land⟩ := good v hv
       exact (land RR H (by rw [pwE]) ret (by rw [hH]; exact runs.repr) (by rw [hR]; exact held) σs'
-        (common σ' (inG run er2 pk2 q next pk'))).2 hpx ss b0 k0 k_cont sb0 si0 ok_k hpair hrow hkval
+        (common σ' (inG run er2 pk2 q next pk'))).2 hpc hpx ss b0 k0 k_cont sb0 si0 ok_k hpair hrow hkval
 
 /-- **`Inv` after an arithmetic call that returned**, before the listed path's last step, with the source's move to it:
 no path is past a tail call. -/

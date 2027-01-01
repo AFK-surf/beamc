@@ -90,7 +90,8 @@ def Starts {World : Type} (X : CutCtx World) (c : Nat) (pi ci : Usize) (ar0 : Be
           ∀ q, RegHolds st2 q r.val → (RR ar0 w0 (i + 1)).reg q = ret) →
         ∀ σ0, SilTo X σ0 σ' →
           LandAt X c pi arS0 psS0 wS0 ps' (excVn psT ps' npin vn) pw st2.epoch.val σ0 ∧
-          ∀ (hpx : pi.val < X.cert.paths.val.length) (ss : U32) (b0 k0 k_cont : Usize)
+          ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
+            (ss : U32) (b0 k0 k_cont : Usize)
             (sb0 : BeamcCore.Opt.ssa.SsaBlock) (si0 : BeamcCore.Opt.ssa.SsaInstr)
             (ok_k : U32 × alloc.vec.Vec U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId),
             (step, ss) ∈ X.cert.paths.val[pi.val].pairs.val →
@@ -328,7 +329,7 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
       exact pwVal_at hpc hsg ht hi hte fa2 uq ba pfB hp hnp hv' (held bar hbar' r' mem).1 fun q hq =>
         ⟨.Term, v, t1, at', by rw [(held bar hbar' r' mem).2 q hq]; exact hret⟩
   refine ⟨⟨b, k_res, arS, psS, Es', σp, h1', h2', h3', h4', h5', h6', h7', h8', h9', h10', h11', h12', h13', h14', h15'⟩, ?_⟩
-  intro hpx' ss b0 k0 k_cont sb0 si0 ok_k hpair hrow_s hkval
+  intro _ hpx' ss b0 k0 k_cont sb0 si0 ok_k hpair hrow_s hkval
   have hpwS : psS0.bars.val.Pairwise (fun a b => a.step.val < b.step.val) := by
     have ht_cp := ht; unfold TgtAt at ht_cp
     obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _bc, _sa, hsr', hal', hpr', htr', hsm', hbf', hbc', _hsa', _hwS⟩ := ht_cp
@@ -349,7 +350,7 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
       unfold CurRun; simpa [BeamcProofs.Ssa.deref_val] using crun
     rw [show psS0.bars = psET.bars from congrArg (·.bars) hpsS0_eq]
     exact BeamcProofs.CertCheck.CutWalk.bars_pairwise_lt sf wET rfl cr0 rfl
-  obtain ⟨barz, hbz_p, hpz, -⟩ := BeamcProofs.CertCheck.CallReturned.pair_barrier_pairs hpb
+  obtain ⟨barz, hbz_p, hpz, -⟩ := pair_barrier_pairs hpb
   have est : barz.step = step := by
     rw [hbz] at hbz_p
     have hbeq := Option.some.inj hbz_p
@@ -359,7 +360,7 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
   have runs : fr ≠ ssa_sym.sym.NONE → k.val ≤ fr.val := fun hneF =>
     Nat.le_of_not_lt fun hlt => r2 h2.left fr.val (Nat.zero_le _) hlt ⟨hneF, rfl⟩
   have hpos : b' = b0.val ∧ k.val = k0.val :=
-    BeamcProofs.CertCheck.CallReturned.rowAt_pos_of_step hA hs hpc hpx' hpair hrow_s h1 h2 hpz hpwS
+    rowAt_pos_of_step hA hs hpc hpx' hpair hrow_s h1 h2 hpz hpwS
       (List.getElem?_eq_some_iff.mp hins).1 runs
   have hb_eq : b = b0.val := eb.trans hpos.1
   have hk_eq : k_res = k_cont.val := by rw [ek, hpos.2, hkval]
