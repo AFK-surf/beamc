@@ -1007,7 +1007,7 @@ theorem out_tailApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
         · rw [aRow.term] at lowered
           have hat := hcode _ _ hrw
           unfold isSyncCallSite; rw [← e5, X.md, aRow.pc, hat]
-          unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.termExt at lowered
+          unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.termBlockExt at lowered
           simp only [Option.some.injEq] at lowered
           rw [← lowered]; trivial
       refine .resolver_sync atSyncP pending (movePc (R.T.st k.1) cl.pos.val).proc.world hsyncP
@@ -1176,7 +1176,7 @@ theorem out_tailApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
         · rw [aRow.term] at lowered
           have hat := hcode _ _ hrw
           unfold isSyncCallSite; rw [X.md, aRow.pc, hat]
-          unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.termExt at lowered
+          unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.termBlockExt at lowered
           simp only [Option.some.injEq] at lowered
           rw [← lowered]; trivial
       have hQ : AnsweredSync P abiReal (P.X g) drainPrefix (StackR P abiReal R row) ks (R.T.st k'.1) ev σ1 σsync :=
