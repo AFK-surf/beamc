@@ -1089,7 +1089,64 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
         (by rw [vlen]; exact flX.2) ahX modX sameX reprX stepX
       rw [e4] at called
       rw [e4, e5] at rf
-      refine .resolver ⟨atR, ?_, RetSiteOf.not_stepAt_resolver (by rw [ft]; exact F.table) S.uniq atR,
+      have nhR : ¬ AtHandlerResolver P (movePc (R.T.st k.1) cl.pos.val) := by
+        rintro ⟨-, q', hq', hrH⟩
+        have hqE : q' = cl.pos := by
+          apply UScalar.ext
+          simpa [movePc] using hq'.symm
+        subst hqE
+        obtain ⟨-, l1, -, hjcc, hpb, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hrH
+        have hok := (F.table.inv ci H.hs).ok _ _ A.call
+        have hne := F.table.noErr ci H.hs
+        have hnt : ¬ TailRes (P.W g) cl := fun hT => by
+          obtain ⟨_, _, _, _, o3⟩ := BeamcProofs.RouteB.Checker.MacroWindow.resolver_handler_ops hrH
+          obtain ⟨-, -, _, _, -, -, h3, -⟩ := hT
+          rw [o3] at h3; cases h3
+        rcases resOp_answer A.call hne (.inl ⟨f, n, hf, hcop⟩) with
+          ⟨op', imm', args', roots', ws', hr⟩ | hT
+        · have heq := cl.eq
+          rw [hr, hcop] at heq
+          obtain ⟨_, _, _, _, _, -, -, hrC, -⟩ :=
+            BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier_or_export hf heq
+          have hrc := resolver_call_at_congr (hok.pb.2.trans (one_op_ext cl.eq).rest) hrC
+          unfold mach_verify.segprod.resolver_call_at at hrc
+          obtain ⟨i, hi, hrc⟩ := (bind_eq_ok _ _ _).mp hrc
+          dsimp only at hrc
+          split at hrc
+          · have e := Result.ok_injective hrc; simp at e
+          obtain ⟨i2, hi2, hrc⟩ := (bind_eq_ok _ _ _).mp hrc
+          obtain ⟨mo, hmo, hrc⟩ := (bind_eq_ok _ _ _).mp hrc
+          obtain ⟨⟨p1, cmp_ok⟩, hcmp, hrc⟩ := (bind_eq_ok _ _ _).mp hrc
+          obtain ⟨i3, hi3, hrc⟩ := (bind_eq_ok _ _ _).mp hrc
+          obtain ⟨mo1, hmo1, hrc⟩ := (bind_eq_ok _ _ _).mp hrc
+          obtain ⟨jcc_ok, hjcc_ok, hrc⟩ := (bind_eq_ok _ _ _).mp hrc
+          have hco : cmp_ok = true ∧ p1 = (P.W g).p0 := by
+            cases cmp_ok with
+            | false =>
+              obtain ⟨_, _, hrc⟩ := (bind_eq_ok _ _ _).mp hrc
+              obtain ⟨_, _, hrc⟩ := (bind_eq_ok _ _ _).mp hrc
+              have e := Result.ok_injective hrc; simp at e
+            | true =>
+              cases mo <;> simp at hcmp
+              exact ⟨rfl, by obtain ⟨rfl, -⟩ := hcmp; rfl⟩
+          have hj1 : jcc_ok = true := by
+            cases jcc_ok with
+            | false =>
+              obtain ⟨_, _, hrc⟩ := (bind_eq_ok _ _ _).mp hrc
+              obtain ⟨_, _, hrc⟩ := (bind_eq_ok _ _ _).mp hrc
+              have e := Result.ok_injective hrc; simp [hco.1] at e
+            | true => rfl
+          have hi3v : i3.val = cl.pos.val + 2 := by
+            have := UScalar.add_eq_of_ok hi3; omega
+          have hmo1_eq : mo1 = .Jcc .Eq l1 := by
+            have hx := alloc.vec.Vec.index_usize_eq_getElem? hmo1
+            rw [hi3v, hjcc] at hx
+            exact Option.some.inj hx.symm
+          rw [hmo1_eq, hco.2, hj1] at hjcc_ok
+          have e := hpb.symm.trans hjcc_ok
+          cases e
+        · exact absurd hT hnt
+      refine .resolver ⟨atR, nhR, ?_, RetSiteOf.not_stepAt_resolver (by rw [ft]; exact F.table) S.uniq atR,
         fun cal h => ?_⟩ fun q hq hkq => ?_
       · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ := BL.res g cl.pos.val f n hopP hth
         refine ⟨ops, pcs, ⟨h1, ?_, ?_, h4, stack.1.2, ?_⟩, h5, h6⟩
