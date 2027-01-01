@@ -85,6 +85,7 @@ structure Over (P : WProg World) (st : Nat → MachEv.State World) (m : Nat) : P
   np : ¬ Produced P (st m)
   call : P.tbl.calleeAt P.prog (st m).func (st m).m.pc = none
   nu : ¬ UnwindJump P (st m)
+  nh : ¬ HandlerJump P (st m)
   ncmp : ∀ r imm, opOf P (st m) ≠ some (.CmpRI r imm)
 
 /-- **Over ops the producer goes over nothing is left of a path**: no stub's label and no resolver's call's end is
@@ -127,7 +128,7 @@ theorem run_to {n k0 : Nat} (hin : InLen τ.len n) {x y : Nat × I64}
   | refl x =>
     intro k _ hk hist _ _ _ _ hp
     exact .inl ⟨k, Nat.le_refl k, hk, by rw [← hp]; rfl, fun m h1 h2 =>
-      ⟨(hist m h1 h2).goto, (hist m h1 h2).np, (hist m h1 h2).call, (hist m h1 h2).nu, (hist m h1 h2).ncmp⟩⟩
+      ⟨(hist m h1 h2).goto, (hist m h1 h2).np, (hist m h1 h2).call, (hist m h1 h2).nu, (hist m h1 h2).nh, (hist m h1 h2).ncmp⟩⟩
   | @goto ca x y q hx hr np ok' nc rest ih =>
     intro k hk0 hk hist out hnu hnh hf hp
     subst hx
@@ -154,9 +155,9 @@ theorem run_to {n k0 : Nat} (hin : InLen τ.len n) {x y : Nat × I64}
       obtain ⟨l, hl, hc⟩ := hcl
       refine .inl ⟨k + 1, Nat.le_succ k, hlt, by rw [e1, nc l hl hc], fun m h1 h2 => ?_⟩
       rcases Nat.lt_or_ge m k with h | h
-      · exact ⟨(hist m h1 h).goto, (hist m h1 h).np, (hist m h1 h).call, (hist m h1 h).nu, (hist m h1 h).ncmp⟩
+      · exact ⟨(hist m h1 h).goto, (hist m h1 h).np, (hist m h1 h).call, (hist m h1 h).nu, (hist m h1 h).nh, (hist m h1 h).ncmp⟩
       · obtain rfl : m = k := by omega
-        exact ⟨hgo, npk, hnc, hnu hgo, ncmp_of T.code hf hp nr⟩
+        exact ⟨hgo, npk, hnc, hnu hgo, hnh, ncmp_of T.code hf hp nr⟩
     have cut : ¬ AtCut P (τ.st (k + 1)) :=
       not_atCut_of CL hf1 af fun l hl hc => hcl ⟨l, by rw [← hp1]; exact hl, hc⟩
     have hist' : ∀ m, k0 ≤ m → m < k + 1 → Passed P τ.st m := by
