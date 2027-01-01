@@ -550,8 +550,9 @@ theorem apply_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
                 obtain ⟨_, -, hk'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk'
                 obtain ⟨_, -, hk'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk'
                 obtain ⟨ei, hei, hk'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk'
-                have hei_eq : ei = eg := Result.ok_injective hei
-                subst hei_eq
+                unfold certcheck_mach.path_check.exit_block at hei
+                have hei_eq : ei = eg := (Result.ok_injective hei).symm
+                subst ei
                 obtain ⟨blk, hblk, -⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.exceptionTarget_in_func het
                 have hlt : eg.val < (P.X g).f.blocks.val.length := (List.getElem?_eq_some_iff.mp hblk).1
                 have hsm : (P.X g).f.blocks.val.length < 2 ^ 32 := F.call.small
