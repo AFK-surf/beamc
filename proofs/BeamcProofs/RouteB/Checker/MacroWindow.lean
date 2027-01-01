@@ -112,11 +112,12 @@ theorem resolver_handler_ops {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach
   obtain ⟨h2, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨o, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨not_stub, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i6, -, h⟩ := (bind_eq_ok _ _ _).mp h
   have hc : cmp0_ok = true ∧ call_ok = true ∧ h1 ≠ opt_verify.seg.NONE := by
     cases cmp0_ok <;> cases call_ok <;> cases cmp1_ok <;> simp at h
-    by_cases hne : h1.val = opt_verify.seg.NONE.val
-    · simp [hne] at h
-    · exact ⟨rfl, rfl, fun he => hne (congrArg UScalar.val he)⟩
+    by_cases hne : h1 = opt_verify.seg.NONE
+    · subst hne; simp at h
+    · exact ⟨rfl, rfl, hne⟩
   obtain ⟨rfl, rfl, hne⟩ := hc
   have e1 := op_at hi2 hmo
   have e2 := op_at hi3 hmo1

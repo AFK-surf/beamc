@@ -575,7 +575,8 @@ theorem jcc_new {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
             | (exact (ok_third h).symm)
             | (rw [bind_eq_ok] at h
                obtain ⟨_, -, h⟩ := h
-               try simp only [uncurry_eq] at h)
+               try simp only [uncurry_eq] at h
+               try simp only [uncurry_apply_pair] at h)
             | (split at h <;> try subst_vars)
             | (simp only at h)
             | (dsimp only at h))
@@ -584,7 +585,112 @@ theorem jcc_new {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
         refine New.mono (Q := NotBr) ?_ JccQ.of_notBr
         have h := h9
         clear h9
-        new_auto
+        obtain ⟨cf, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        split at h
+        · obtain ⟨p3, hp3, h⟩ := (bind_eq_ok _ _ _).mp h
+          have e3 : New NotBr p2 p3 := by
+            split at hp3
+            · obtain ⟨_, -, hp3⟩ := (bind_eq_ok _ _ _).mp hp3
+              have e := Result.ok_injective hp3; subst e
+              exact ⟨Ext.excBranches _ _, fun j b hj hb => by
+                have := (List.getElem?_eq_some_iff.mp hb).1; omega⟩
+            · have e := Result.ok_injective hp3; subst e; exact .refl _
+          refine e3.trans ?_
+          obtain ⟨⟨p4, _⟩, hp4, h⟩ := (bind_eq_ok _ _ _).mp h
+          simp only [uncurry_eq] at h
+          refine (link_new hp4).trans ?_
+          obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          split at h
+          · obtain ⟨⟨_, p5⟩, hp5, h⟩ := (bind_eq_ok _ _ _).mp h
+            simp only [uncurry_eq] at h
+            refine (push_edge_new hp5).trans ?_
+            obtain ⟨cf1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            cases cf1 with
+            | Continue val1 =>
+              obtain ⟨⟨p6, hj⟩, hp6, h⟩ := (bind_eq_ok _ _ _).mp h
+              have hp6eq : p6 = p5 := by
+                split at hp6
+                · obtain ⟨_, -, hp6⟩ := (bind_eq_ok _ _ _).mp hp6
+                  obtain ⟨mo, -, hp6⟩ := (bind_eq_ok _ _ _).mp hp6
+                  cases mo <;> first
+                    | (exact (Prod.mk.inj (Result.ok_injective hp6)).1.symm)
+                    | (obtain ⟨_, -, hp6⟩ := (bind_eq_ok _ _ _).mp hp6
+                       exact (Prod.mk.inj (Result.ok_injective hp6)).1.symm)
+                · exact (Prod.mk.inj (Result.ok_injective hp6)).1.symm
+              subst p6
+              simp only [uncurry_apply_pair] at h
+              split at h
+              · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨⟨_, p7⟩, hp7, h⟩ := (bind_eq_ok _ _ _).mp h
+                refine (push_step_new (Q := NotBr) hp7 (by simp [NotBr])).trans ?_
+                obtain ⟨cf2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                split at h
+                · obtain ⟨i2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                  obtain ⟨⟨ssc, backc⟩, hmc, h⟩ := (bind_eq_ok _ _ _).mp h
+                  obtain ⟨i3, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                  obtain ⟨⟨ss1, back1⟩, hm1, h⟩ := (bind_eq_ok _ _ _).mp h
+                  obtain ⟨sk, hsk, h⟩ := (bind_eq_ok _ _ _).mp h
+                  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                  have ep := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
+                  subst ep
+                  have ec : New NotBr p7 { p7 with steps := backc { ssc with next := val1 } } := by
+                    obtain ⟨hltc, hgetc, hsetc⟩ := index_mut_elem hmc
+                    refine ⟨⟨⟨fun i a ha => by
+                      by_cases hix : i = i2.val
+                      · subst hix
+                        have ha' : a = ssc := by
+                          rw [List.getElem?_eq_getElem hltc, ← hgetc] at ha
+                          exact Option.some.inj ha.symm
+                        subst a
+                        exact ⟨{ ssc with next := val1 }, by rw [hsetc]; simp [hltc], ⟨rfl, rfl, rfl, rfl⟩⟩
+                      · exact ⟨a, by rw [hsetc, List.getElem?_set_ne (Ne.symm hix)]; exact ha, Same.refl a⟩⟩,
+                      ⟨rfl, rfl, rfl, rfl⟩, .same rfl⟩, fun j b hj hb => by
+                      have := (List.getElem?_eq_some_iff.mp hb).1
+                      rw [hsetc, List.length_set] at this; omega⟩
+                  have e1s : New NotBr { p7 with steps := backc { ssc with next := val1 } }
+                      { p7 with steps := back1 { ss1 with kind := sk } } := by
+                    obtain ⟨hlt1, hget1, hset1⟩ := index_mut_elem hm1
+                    have hsk' : skel sk = skel ss1.kind := by
+                      cases hks : ss1.kind <;> rw [hks] at hsk <;>
+                        simp only [Result.ok.injEq] at hsk <;> subst hsk <;> rfl
+                    refine ⟨Ext.setKind hm1 hsk', fun j b hj hb => by
+                      have := (List.getElem?_eq_some_iff.mp hb).1
+                      rw [hset1, List.length_set] at this; omega⟩
+                  exact ec.trans e1s
+                · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                  have ep := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
+                  subst ep; exact .refl _
+              · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨⟨ss, back⟩, hm, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨sk, hsk, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                have ep := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
+                subst ep
+                obtain ⟨hlt, -, hset⟩ := index_mut_elem hm
+                have hsk' : skel sk = skel ss.kind := by
+                  cases hks : ss.kind <;> rw [hks] at hsk <;>
+                    simp only [Result.ok.injEq] at hsk <;> subst hsk <;> rfl
+                refine ⟨Ext.setKind hm hsk', fun j b hj hb => by
+                  have := (List.getElem?_eq_some_iff.mp hb).1
+                  rw [hset, List.length_set] at this; omega⟩
+            | Break _ =>
+              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              have ep := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
+              subst ep; exact .refl _
+          · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            have ep := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
+            subst ep; exact .refl _
+        · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          have ep := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
+          subst ep; exact .refl _
 
 /-! ## `one_op`, op by op -/
 

@@ -255,9 +255,9 @@ theorem tgtPc_move {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : Std.
   -- a tail resolver returns `Done`: it has no exit, so no macro step leaves it
   have ntail : ¬ TailAt W c σt d y := fun ⟨⟨hr, _⟩, _⟩ => by
     simp [SegprodTrace.Call.exit, hr] at hx
-  -- a `Jcc` that pushed a cut edge returns `Done` too
+  -- a `Jcc` that pushed a cut edge returns `Done` (or `Err ERR_SEGMENT_SIZE`) too
   have nedge : ¬ EdgeAt W c σt d y := fun ⟨⟨hr, _⟩, _⟩ => by
-    simp [SegprodTrace.Call.exit, hr] at hx
+    rcases hr with hr | hr <;> simp [SegprodTrace.Call.exit, hr] at hx
   have ha0 : SegprodTrace.Absorb W.mf W.sigs W.atoms W.p0 (σt.m.pc, d) c.entry :=
     (ha.resolve_right fun h => h.elim ntail nedge).1
   have hun0 : BeamcProofs.RouteB.E2.Unent (X.prog.saved X.arch X.func) σt d.val ∨ EndOp c.op :=
