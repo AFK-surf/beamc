@@ -2071,7 +2071,12 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
                 super::BsKind::Float => (*flags & 0x100) == 0,
                 super::BsKind::String | super::BsKind::Append | super::BsKind::PrivateAppend => false,
             };
-            !(kind_ok && args.len() == 2 && dsts.len() == 1 && one_term_val(val_types, dsts))
+            let is_utf = matches!(
+                kind,
+                super::BsKind::Utf8 | super::BsKind::Utf16 | super::BsKind::Utf32
+            );
+            let args_ok = args.len() == 2 || (is_utf && args.len() == 1);
+            !(kind_ok && args_ok && dsts.len() == 1 && one_term_val(val_types, dsts))
         }
         SsaInstr::Prim {
             dsts,
@@ -2086,7 +2091,12 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
                     | super::BsKind::Utf16
                     | super::BsKind::Utf32
             );
-            !(kind_ok && dsts.is_empty() && args.len() == 2)
+            let is_utf = matches!(
+                kind,
+                super::BsKind::Utf8 | super::BsKind::Utf16 | super::BsKind::Utf32
+            );
+            let args_ok = args.len() == 2 || (is_utf && args.len() == 1);
+            !(kind_ok && dsts.is_empty() && args_ok)
         }
         // Any other primitive row (`Prim`): only the `-nifs` stub's query row (`nif_query_row`),
         // which no admitted opcode produces until `nif_start` (179) is admitted (NIFSTART-ADMIT).
@@ -4805,6 +4815,16 @@ mod nif_query_row_tests {
         assert!(!refused_instr(&p, &vt, &prim(alloc::vec![], PrimOp::BsSkip { kind: super::super::BsKind::Integer, unit: 1, flags: 0 }, alloc::vec![ValId(0), ValId(0)], b1)));
         assert!(refused_instr(&p, &vt, &prim(alloc::vec![], PrimOp::BsSkip { kind: super::super::BsKind::Binary, unit: 1, flags: 0 }, alloc::vec![ValId(0), ValId(0)], b1)));
         assert!(refused_instr(&p, &vt, &prim(alloc::vec![], PrimOp::BsSkip { kind: super::super::BsKind::Float, unit: 1, flags: 0 }, alloc::vec![ValId(0), ValId(0)], b1)));
+        assert!(!refused_instr(&p, &vt, &prim(alloc::vec![ValId(0)], PrimOp::BsGet { kind: super::super::BsKind::Utf8, unit: 1, flags: 0 }, alloc::vec![ValId(0)], b1)));
+        assert!(!refused_instr(&p, &vt, &prim(alloc::vec![ValId(0)], PrimOp::BsGet { kind: super::super::BsKind::Utf16, unit: 1, flags: 0 }, alloc::vec![ValId(0)], b1)));
+        assert!(!refused_instr(&p, &vt, &prim(alloc::vec![ValId(0)], PrimOp::BsGet { kind: super::super::BsKind::Utf32, unit: 1, flags: 0 }, alloc::vec![ValId(0)], b1)));
+        assert!(refused_instr(&p, &vt, &prim(alloc::vec![ValId(0)], PrimOp::BsGet { kind: super::super::BsKind::Integer, unit: 1, flags: 0 }, alloc::vec![ValId(0)], b1)));
+        assert!(refused_instr(&p, &vt, &prim(alloc::vec![ValId(0)], PrimOp::BsGet { kind: super::super::BsKind::Binary, unit: 1, flags: 0 }, alloc::vec![ValId(0)], b1)));
+        assert!(refused_instr(&p, &vt, &prim(alloc::vec![ValId(0)], PrimOp::BsGet { kind: super::super::BsKind::Float, unit: 1, flags: 0 }, alloc::vec![ValId(0)], b1)));
+        assert!(!refused_instr(&p, &vt, &prim(alloc::vec![], PrimOp::BsSkip { kind: super::super::BsKind::Utf8, unit: 1, flags: 0 }, alloc::vec![ValId(0)], b1)));
+        assert!(!refused_instr(&p, &vt, &prim(alloc::vec![], PrimOp::BsSkip { kind: super::super::BsKind::Utf16, unit: 1, flags: 0 }, alloc::vec![ValId(0)], b1)));
+        assert!(!refused_instr(&p, &vt, &prim(alloc::vec![], PrimOp::BsSkip { kind: super::super::BsKind::Utf32, unit: 1, flags: 0 }, alloc::vec![ValId(0)], b1)));
+        assert!(refused_instr(&p, &vt, &prim(alloc::vec![], PrimOp::BsSkip { kind: super::super::BsKind::Integer, unit: 1, flags: 0 }, alloc::vec![ValId(0)], b1)));
         assert!(!refused_instr(&p, &vt, &prim(alloc::vec![ValId(1)], PrimOp::BsEnsureAtLeast { bits: 8, unit: 1 }, alloc::vec![ValId(0)], None)));
         assert!(refused_instr(&p, &vt, &prim(alloc::vec![ValId(0)], PrimOp::BsEnsureAtLeast { bits: 8, unit: 1 }, alloc::vec![ValId(0)], None)));
         assert!(!refused_instr(&p, &vt, &prim(alloc::vec![ValId(1)], PrimOp::BsEnsureExactly { bits: 8 }, alloc::vec![ValId(0)], None)));

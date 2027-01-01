@@ -40840,11 +40840,30 @@ def ssa.program.refused_instr
         | ssa.BsKind.String => ok false
         | ssa.BsKind.Append => ok false
         | ssa.BsKind.PrivateAppend => ok false
+      let is_utf ←
+        match kind with
+        | ssa.BsKind.Integer => ok false
+        | ssa.BsKind.Float => ok false
+        | ssa.BsKind.Binary => ok false
+        | ssa.BsKind.Utf8 => ok true
+        | ssa.BsKind.Utf16 => ok true
+        | ssa.BsKind.Utf32 => ok true
+        | ssa.BsKind.String => ok false
+        | ssa.BsKind.Append => ok false
+        | ssa.BsKind.PrivateAppend => ok false
+      let i := alloc.vec.Vec.len args
+      let args_ok ←
+        if i = 2#usize
+        then ok true
+        else
+          if is_utf
+          then let i1 := alloc.vec.Vec.len args
+               ok (i1 = 1#usize)
+          else ok false
       let b ←
         if kind_ok
         then
-          let i := alloc.vec.Vec.len args
-          if i = 2#usize
+          if args_ok
           then
             let i1 := alloc.vec.Vec.len dsts
             if i1 = 1#usize
@@ -40867,17 +40886,36 @@ def ssa.program.refused_instr
         | ssa.BsKind.String => ok false
         | ssa.BsKind.Append => ok false
         | ssa.BsKind.PrivateAppend => ok false
-      let b ←
+      let is_utf ←
+        match kind with
+        | ssa.BsKind.Integer => ok false
+        | ssa.BsKind.Float => ok false
+        | ssa.BsKind.Binary => ok false
+        | ssa.BsKind.Utf8 => ok true
+        | ssa.BsKind.Utf16 => ok true
+        | ssa.BsKind.Utf32 => ok true
+        | ssa.BsKind.String => ok false
+        | ssa.BsKind.Append => ok false
+        | ssa.BsKind.PrivateAppend => ok false
+      let i := alloc.vec.Vec.len args
+      let args_ok ←
+        if i = 2#usize
+        then ok true
+        else
+          if is_utf
+          then let i1 := alloc.vec.Vec.len args
+               ok (i1 = 1#usize)
+          else ok false
+      let args_ok1 ←
         if kind_ok
         then
           do
-          let b1 ← alloc.vec.Vec.is_empty dsts
-          if b1
-          then let i := alloc.vec.Vec.len args
-               ok (i = 2#usize)
+          let b ← alloc.vec.Vec.is_empty dsts
+          if b
+          then ok args_ok
           else ok false
         else ok false
-      ok (¬ b)
+      ok (¬ args_ok1)
     | ssa.PrimOp.BsInitWritable =>
       let s := alloc.vec.Vec.deref dsts
       let s1 := alloc.vec.Vec.deref args

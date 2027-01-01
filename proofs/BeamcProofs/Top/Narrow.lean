@@ -2899,11 +2899,13 @@ def BsMatchPrimOk (vt : Slice ssa.ValType) (op : ssa.PrimOp)
   (∃ kind unit flags, op = .BsGet kind unit flags ∧
     (kind = .Integer ∨ (kind = .Float ∧ (flags &&& 256#u32) = 0#u32) ∨
       kind = .Binary ∨ kind = .Utf8 ∨ kind = .Utf16 ∨ kind = .Utf32) ∧
-    args.val.length = 2 ∧ dsts.val.length = 1 ∧
+    (args.val.length = 2 ∨ ((kind = .Utf8 ∨ kind = .Utf16 ∨ kind = .Utf32) ∧ args.val.length = 1)) ∧
+    dsts.val.length = 1 ∧
     ∀ v ∈ dsts.val, vt.val[v.val]? = some .Term) ∨
   (∃ kind unit flags, op = .BsSkip kind unit flags ∧
     (kind = .Integer ∨ kind = .Utf8 ∨ kind = .Utf16 ∨ kind = .Utf32) ∧
-    dsts.val = [] ∧ args.val.length = 2) ∨
+    dsts.val = [] ∧
+    (args.val.length = 2 ∨ ((kind = .Utf8 ∨ kind = .Utf16 ∨ kind = .Utf32) ∧ args.val.length = 1))) ∨
   (((∃ bits unit, op = .BsEnsureAtLeast bits unit) ∨
     (∃ bits, op = .BsEnsureExactly bits) ∨
     (∃ bits value, op = .BsEqual bits value ∧ bits.val ≤ 64)) ∧
@@ -3455,6 +3457,8 @@ theorem kept_prim {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {d : alloc.ve
     refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ?_)))))))))
     simp only [Kept, ssa.program.refused_instr] at h
     obtain ⟨kok, hkok, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨iu, hiu, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨aok, haok, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨b1, hb1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     have b1t : b1 = true := by
       have hnb : (¬ b1) = false := by simpa using Result.ok_injective h
@@ -3464,11 +3468,12 @@ theorem kept_prim {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {d : alloc.ve
     | false => simp at hb1
     | true =>
       simp only [↓reduceIte] at hb1
-      split at hb1
-      · rename_i a2
+      cases aok with
+      | false => simp at hb1
+      | true =>
+        simp only [↓reduceIte] at hb1
         split at hb1
         · rename_i hd1
-          have aLen : args.val.length = 2 := by simpa using vec_len_eq a2
           have dLen : d.val.length = 1 := by simpa using vec_len_eq hd1
           have hk : kind = .Integer ∨ (kind = .Float ∧ (flags &&& 256#u32) = 0#u32) ∨
               kind = .Binary ∨ kind = .Utf8 ∨ kind = .Utf16 ∨ kind = .Utf32 := by
@@ -3477,15 +3482,28 @@ theorem kept_prim {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {d : alloc.ve
             have hi0 : i = 0#u32 := by simpa using Result.ok_injective hkok
             rw [hi0] at hi
             exact Result.ok_injective hi
-          exact .inr (.inr (.inr (.inl ⟨kind, unit, flags, rfl, hk, aLen, dLen, fun v hv =>
+          have hargs : args.val.length = 2 ∨
+              ((kind = .Utf8 ∨ kind = .Utf16 ∨ kind = .Utf32) ∧ args.val.length = 1) := by
+            split at haok
+            · rename_i a2
+              exact .inl (by simpa using vec_len_eq a2)
+            · cases iu with
+              | false => simp at haok
+              | true =>
+                simp only [↓reduceIte, Result.ok.injEq, decide_eq_true_eq] at haok
+                have hutf : kind = .Utf8 ∨ kind = .Utf16 ∨ kind = .Utf32 := by
+                  cases kind <;> simp at hiu ⊢
+                exact .inr ⟨hutf, by simpa using vec_len_eq haok⟩
+          exact .inr (.inr (.inr (.inl ⟨kind, unit, flags, rfl, hk, hargs, dLen, fun v hv =>
             one_term_val_true (d := alloc.vec.Vec.deref d) (by simpa [alloc.vec.Vec.deref] using dLen) hb1 v
               (by simpa [alloc.vec.Vec.deref] using hv)⟩)))
         · cases Result.ok_injective hb1
-      · cases Result.ok_injective hb1
   case BsSkip kind unit flags =>
     refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ?_)))))))))
     simp only [Kept, ssa.program.refused_instr] at h
     obtain ⟨kok, hkok, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨iu, hiu, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨aok, haok, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨b1, hb1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     have b1t : b1 = true := by
       have hnb : (¬ b1) = false := by simpa using Result.ok_injective h
@@ -3499,14 +3517,26 @@ theorem kept_prim {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {d : alloc.ve
       cases b2 with
       | false => simp at hb1
       | true =>
-        simp only [↓reduceIte, Result.ok.injEq, decide_eq_true_eq] at hb1
+        simp only [↓reduceIte, Result.ok.injEq] at hb1
         have dNil : d.val = [] := by
           simp only [alloc.vec.Vec.is_empty, Result.ok.injEq, decide_eq_true_eq] at hb2
           exact List.eq_nil_of_length_eq_zero hb2
-        have aLen : args.val.length = 2 := by simpa using vec_len_eq hb1
+        have hargs : args.val.length = 2 ∨
+            ((kind = .Utf8 ∨ kind = .Utf16 ∨ kind = .Utf32) ∧ args.val.length = 1) := by
+          subst hb1
+          split at haok
+          · rename_i a2
+            exact .inl (by simpa using vec_len_eq a2)
+          · cases iu with
+            | false => simp at haok
+            | true =>
+              simp only [↓reduceIte, Result.ok.injEq, decide_eq_true_eq] at haok
+              have hutf : kind = .Utf8 ∨ kind = .Utf16 ∨ kind = .Utf32 := by
+                cases kind <;> simp at hiu ⊢
+              exact .inr ⟨hutf, by simpa using vec_len_eq haok⟩
         have hk : kind = .Integer ∨ kind = .Utf8 ∨ kind = .Utf16 ∨ kind = .Utf32 := by
           cases kind <;> simp at hkok ⊢
-        exact .inr (.inr (.inr (.inr (.inl ⟨kind, unit, flags, rfl, hk, dNil, aLen⟩))))
+        exact .inr (.inr (.inr (.inr (.inl ⟨kind, unit, flags, rfl, hk, dNil, hargs⟩))))
   case BsEnsureAtLeast bits unit =>
     refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ?_)))))))))
     simp only [Kept, ssa.program.refused_instr] at h
