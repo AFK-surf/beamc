@@ -1,5 +1,6 @@
 import BeamcProofs.RouteB.Checker.Rule6Args
 import BeamcProofs.RouteB.Checker.DeriveFrame
+import BeamcProofs.RouteB.Checker.ExitFrame
 import BeamcProofs.CertCheck.InstrSymGrows
 import BeamcProofs.SsaSym.SrcRowBarrier
 
@@ -329,6 +330,17 @@ theorem gt_switch_cond {ar : Arena} {ta : Bool} {v : Std.U32} {key : BeamcCore.O
   unfold certcheck_mach.path_check.switch_cond
   kcrawl
 
+/-- A contiguous `Small` run check only grows the arena (`wexpand` + `is_small`). -/
+theorem gt_switch_small_range_taken {ar : Arena} {ps : certcheck_mach.path_check.P}
+    {px : BeamcCore.Opt.certfmt.PathExt} {d : BeamcCore.Opt.certfmt.Decision} {v : Std.U32}
+    {cases : Slice BeamcCore.Opt.ssa.SwitchCase} {a : Std.Usize} {work : Std.U64} :
+    GT ar (certcheck_mach.path_check.switch_small_range_taken ar ps px d v cases a work)
+      (fun x => x.2.1) := by
+  have j0 := @BeamcProofs.RouteB.Checker.ArenaFrame.gt_wexpand
+  have j1 := @gt_is_small
+  unfold certcheck_mach.path_check.switch_small_range_taken
+  kcrawl
+
 theorem gt_src_switch_loop {ar : Arena} {px : BeamcCore.Opt.certfmt.PathExt} {ps : certcheck_mach.path_check.P}
     {cases : Slice BeamcCore.Opt.ssa.SwitchCase} {work : Std.U64} {ta : Bool} {a : Std.Usize} {v2 : Std.U32}
     {last j : Std.Usize} {ok1 : Bool} :
@@ -336,6 +348,7 @@ theorem gt_src_switch_loop {ar : Arena} {px : BeamcCore.Opt.certfmt.PathExt} {ps
       work ta a v2 ok1 last j) (fun x => ⟨x.1, x.2.1, x.2.2.1, x.2.2.2.1⟩) := by
   have j0 := @gt_switch_cond
   have j1 := @gt_just
+  have j2 := @gt_switch_small_range_taken
   unfold certcheck_mach.path_check.src_switch_loop
   refine gt_loop (ga := fun (x : alloc.vec.Vec BeamcCore.Opt.ssa_sym.sym.Node × alloc.vec.Vec Std.U32 ×
       Std.U32 × Bool × certcheck_mach.path_check.P × Std.U64 × Bool × Std.Usize) =>

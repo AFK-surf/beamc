@@ -56482,6 +56482,533 @@ def certcheck_mach.path_check.immediate_imm
   | some c => let i ← lift (c &&& 3#u64)
               ok (i = 3#u64)
 
+/-- [beamc_core::certcheck_mach::path_check::small_range_lit]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.small_range_lit
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (w : Std.U32) (lit : Std.U32) (pol : Bool)
+  (want : Bool) :
+  Result (Option (Std.U64 × Std.U64))
+  := do
+  let o ← certcheck_mach.path_check.lit_vs_imm ar lit
+  match o with
+  | none => ok none
+  | some p =>
+    let (x, span) := p
+    let n ← ssa_sym.sym.Arena.get ar x
+    match n with
+    | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok none
+    | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok none
+    | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok none
+    | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok none
+    | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok none
+    | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok none
+    | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok none
+    | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok none
+    | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok none
+    | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok none
+    | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok none
+    | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok none
+    | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok none
+    | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok none
+    | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok none
+    | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok none
+    | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok none
+    | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok none
+    | BeamcCore.Opt.ssa_sym.sym.Node.Add a b =>
+      if a = w
+      then
+        let o1 ← ssa_sym.sym.Arena.imm_of ar b
+        match o1 with
+        | none => ok none
+        | some v =>
+          let lo ← lift (core.num.U64.wrapping_sub 0#u64 v)
+          let i ← lift (lo &&& 15#u64)
+          if i != 15#u64
+          then ok none
+          else
+            let i1 ← lift (span &&& 15#u64)
+            if i1 != 0#u64
+            then ok none
+            else
+              let i2 ← core.num.U64.MAX - lo
+              if span > i2
+              then ok none
+              else
+                let hi ← lo + span
+                let n1 ← ssa_sym.sym.Arena.get ar lit
+                match n1 with
+                | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.SetCC c _ _ =>
+                  let ule_cc ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Ule
+                  let ugt_cc ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Ugt
+                  let is_ule ←
+                    if c = ule_cc
+                    then ok pol
+                    else
+                      if c = ugt_cc
+                      then if pol
+                           then ok false
+                           else ok true
+                      else ok false
+                  let is_ugt ←
+                    if c = ugt_cc
+                    then ok pol
+                    else
+                      if c = ule_cc
+                      then if pol
+                           then ok false
+                           else ok true
+                      else ok false
+                  if want
+                  then
+                    if is_ule
+                    then ok (some (lo, hi))
+                    else
+                      if want
+                      then ok none
+                      else if is_ugt
+                           then ok (some (lo, hi))
+                           else ok none
+                  else
+                    if want
+                    then ok none
+                    else if is_ugt
+                         then ok (some (lo, hi))
+                         else ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ => ok none
+      else
+        if b = w
+        then
+          let o1 ← ssa_sym.sym.Arena.imm_of ar a
+          match o1 with
+          | none => ok none
+          | some v =>
+            let lo ← lift (core.num.U64.wrapping_sub 0#u64 v)
+            let i ← lift (lo &&& 15#u64)
+            if i != 15#u64
+            then ok none
+            else
+              let i1 ← lift (span &&& 15#u64)
+              if i1 != 0#u64
+              then ok none
+              else
+                let i2 ← core.num.U64.MAX - lo
+                if span > i2
+                then ok none
+                else
+                  let hi ← lo + span
+                  let n1 ← ssa_sym.sym.Arena.get ar lit
+                  match n1 with
+                  | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok none
+                  | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok none
+                  | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok none
+                  | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok none
+                  | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok none
+                  | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok none
+                  | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok none
+                  | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok none
+                  | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok none
+                  | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok none
+                  | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok none
+                  | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok none
+                  | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok none
+                  | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok none
+                  | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok none
+                  | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok none
+                  | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok none
+                  | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok none
+                  | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok none
+                  | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok none
+                  | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok none
+                  | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok none
+                  | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok none
+                  | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok none
+                  | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok none
+                  | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok none
+                  | BeamcCore.Opt.ssa_sym.sym.Node.SetCC c _ _ =>
+                    let ule_cc ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Ule
+                    let ugt_cc ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Ugt
+                    let is_ule ←
+                      if c = ule_cc
+                      then ok pol
+                      else
+                        if c = ugt_cc
+                        then if pol
+                             then ok false
+                             else ok true
+                        else ok false
+                    let is_ugt ←
+                      if c = ugt_cc
+                      then ok pol
+                      else
+                        if c = ule_cc
+                        then if pol
+                             then ok false
+                             else ok true
+                        else ok false
+                    if want
+                    then
+                      if is_ule
+                      then ok (some (lo, hi))
+                      else
+                        if want
+                        then ok none
+                        else if is_ugt
+                             then ok (some (lo, hi))
+                             else ok none
+                    else
+                      if want
+                      then ok none
+                      else if is_ugt
+                           then ok (some (lo, hi))
+                           else ok none
+                  | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok none
+                  | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok none
+                  | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok none
+                  | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok none
+                  | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ => ok none
+        else ok none
+    | BeamcCore.Opt.ssa_sym.sym.Node.Sub a b =>
+      if a = w
+      then
+        let o1 ← ssa_sym.sym.Arena.imm_of ar b
+        match o1 with
+        | none => ok none
+        | some v =>
+          let i ← lift (v &&& 15#u64)
+          if i != 15#u64
+          then ok none
+          else
+            let i1 ← lift (span &&& 15#u64)
+            if i1 != 0#u64
+            then ok none
+            else
+              let i2 ← core.num.U64.MAX - v
+              if span > i2
+              then ok none
+              else
+                let hi ← v + span
+                let n1 ← ssa_sym.sym.Arena.get ar lit
+                match n1 with
+                | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.SetCC c _ _ =>
+                  let ule_cc ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Ule
+                  let ugt_cc ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Ugt
+                  let is_ule ←
+                    if c = ule_cc
+                    then ok pol
+                    else
+                      if c = ugt_cc
+                      then if pol
+                           then ok false
+                           else ok true
+                      else ok false
+                  let is_ugt ←
+                    if c = ugt_cc
+                    then ok pol
+                    else
+                      if c = ule_cc
+                      then if pol
+                           then ok false
+                           else ok true
+                      else ok false
+                  if want
+                  then
+                    if is_ule
+                    then ok (some (v, hi))
+                    else
+                      if want
+                      then ok none
+                      else if is_ugt
+                           then ok (some (v, hi))
+                           else ok none
+                  else
+                    if want
+                    then ok none
+                    else if is_ugt
+                         then ok (some (v, hi))
+                         else ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok none
+                | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ => ok none
+      else ok none
+    | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok none
+    | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok none
+    | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok none
+    | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok none
+    | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok none
+    | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok none
+    | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ => ok none
+    | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok none
+    | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok none
+    | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok none
+    | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok none
+    | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ => ok none
+
+/-- [beamc_core::certcheck_mach::path_check::exact_eq_range_excl]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.exact_eq_range_excl
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (w : Std.U32) (c : Std.U64) (lit : Std.U32)
+  (pol : Bool) :
+  Result Bool
+  := do
+  let o ← certcheck_mach.path_check.small_range_lit ar w lit pol false
+  match o with
+  | none =>
+    let o1 ← certcheck_mach.path_check.small_range_lit ar w lit pol true
+    match o1 with
+    | none => ok false
+    | some p =>
+      let (lo, hi) := p
+      if c < lo
+      then ok true
+      else if c > hi
+           then ok true
+           else ok false
+  | some p =>
+    let (lo, hi) := p
+    if c >= lo
+    then
+      if c <= hi
+      then ok true
+      else
+        let o1 ← certcheck_mach.path_check.small_range_lit ar w lit pol true
+        match o1 with
+        | none => ok false
+        | some p1 =>
+          let (lo1, hi1) := p1
+          if c < lo1
+          then ok true
+          else if c > hi1
+               then ok true
+               else ok false
+    else
+      let o1 ← certcheck_mach.path_check.small_range_lit ar w lit pol true
+      match o1 with
+      | none => ok false
+      | some p1 =>
+        let (lo1, hi1) := p1
+        if c < lo1
+        then ok true
+        else if c > hi1
+             then ok true
+             else ok false
+
+/-- [beamc_core::certcheck_mach::path_check::exact_eq_tag_excl]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.exact_eq_tag_excl
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (w : Std.U32) (c : Std.U64) (lit : Std.U32)
+  (pol : Bool) :
+  Result Bool
+  := do
+  let o ← certcheck_mach.path_check.lit_vs_imm ar lit
+  match o with
+  | none => ok false
+  | some p =>
+    let (x, k) := p
+    let n ← ssa_sym.sym.Arena.get ar x
+    match n with
+    | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.And a b =>
+      if a = w
+      then
+        let o1 ← ssa_sym.sym.Arena.imm_of ar b
+        match o1 with
+        | none => ok false
+        | some m =>
+          let n1 ← ssa_sym.sym.Arena.get ar lit
+          match n1 with
+          | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.SetCC cc _ _ =>
+            let ne_cc ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Ne
+            let eq_cc ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Eq
+            let ne ←
+              if cc = ne_cc
+              then ok pol
+              else
+                if cc = eq_cc
+                then if pol
+                     then ok false
+                     else ok true
+                else ok false
+            if ne
+            then let i ← lift (c &&& m)
+                 ok (i = k)
+            else ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ => ok false
+      else
+        if b = w
+        then
+          let o1 ← ssa_sym.sym.Arena.imm_of ar a
+          match o1 with
+          | none => ok false
+          | some m =>
+            let n1 ← ssa_sym.sym.Arena.get ar lit
+            match n1 with
+            | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok false
+            | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok false
+            | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok false
+            | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok false
+            | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok false
+            | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok false
+            | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok false
+            | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok false
+            | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok false
+            | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok false
+            | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok false
+            | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok false
+            | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok false
+            | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok false
+            | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok false
+            | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok false
+            | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok false
+            | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok false
+            | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok false
+            | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok false
+            | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok false
+            | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok false
+            | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok false
+            | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok false
+            | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok false
+            | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok false
+            | BeamcCore.Opt.ssa_sym.sym.Node.SetCC cc _ _ =>
+              let ne_cc ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Ne
+              let eq_cc ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Eq
+              let ne ←
+                if cc = ne_cc
+                then ok pol
+                else
+                  if cc = eq_cc
+                  then if pol
+                       then ok false
+                       else ok true
+                  else ok false
+              if ne
+              then let i ← lift (c &&& m)
+                   ok (i = k)
+              else ok false
+            | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok false
+            | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok false
+            | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok false
+            | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok false
+            | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ => ok false
+        else ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ => ok false
+
 /-- [beamc_core::certcheck_mach::path_check::exact_eq_imm_rule]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 def certcheck_mach.path_check.exact_eq_imm_rule
@@ -56490,33 +57017,243 @@ def certcheck_mach.path_check.exact_eq_imm_rule
   Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena)
   := do
   let i ← ssa_sym.ssa.OP_CMP + 1#u16
-  let b ← certcheck_mach.path_check.immediate_imm ar wa
-  let imm ←
-    if b
-    then ok true
-    else
+  if op = ssa_sym.ssa.OP_CMP
+  then
+    let imm_a ← certcheck_mach.path_check.immediate_imm ar wa
+    let imm_b ←
       if wb != ssa_sym.sym.NONE
       then certcheck_mach.path_check.immediate_imm ar wb
       else ok false
-  if op = ssa_sym.ssa.OP_CMP
-  then
-    if imm
+    if imm_a
     then
+      let want_eq ←
+        if op = ssa_sym.ssa.OP_CMP
+        then ok holds
+        else if holds
+             then ok false
+             else ok true
       let i1 ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Eq
-      if op = ssa_sym.ssa.OP_CMP
-      then certcheck_mach.path_check.lit_says ar lit pol i1 wa wb holds
-      else certcheck_mach.path_check.lit_says ar lit pol i1 wa wb (¬ holds)
-    else ok (false, ar)
+      let (b, ar1) ←
+        certcheck_mach.path_check.lit_says ar lit pol i1 wa wb want_eq
+      if b
+      then ok (true, ar1)
+      else
+        if want_eq
+        then ok (false, ar1)
+        else
+          if wb != ssa_sym.sym.NONE
+          then
+            if imm_b
+            then
+              let o ← ssa_sym.sym.Arena.imm_of ar1 wb
+              match o with
+              | none => ok (false, ar1)
+              | some v =>
+                let b1 ←
+                  certcheck_mach.path_check.exact_eq_tag_excl ar1 wa v lit pol
+                if b1
+                then ok (true, ar1)
+                else
+                  let b2 ←
+                    certcheck_mach.path_check.exact_eq_range_excl ar1 wa v lit
+                      pol
+                  if b2
+                  then ok (true, ar1)
+                  else ok (false, ar1)
+            else
+              let o ← ssa_sym.sym.Arena.imm_of ar1 wa
+              match o with
+              | none => ok (false, ar1)
+              | some v =>
+                let b1 ←
+                  certcheck_mach.path_check.exact_eq_tag_excl ar1 wb v lit pol
+                if b1
+                then ok (true, ar1)
+                else
+                  let b2 ←
+                    certcheck_mach.path_check.exact_eq_range_excl ar1 wb v lit
+                      pol
+                  if b2
+                  then ok (true, ar1)
+                  else ok (false, ar1)
+          else ok (false, ar1)
+    else
+      if imm_b
+      then
+        let want_eq ←
+          if op = ssa_sym.ssa.OP_CMP
+          then ok holds
+          else if holds
+               then ok false
+               else ok true
+        let i1 ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Eq
+        let (b, ar1) ←
+          certcheck_mach.path_check.lit_says ar lit pol i1 wa wb want_eq
+        if b
+        then ok (true, ar1)
+        else
+          if want_eq
+          then ok (false, ar1)
+          else
+            if wb != ssa_sym.sym.NONE
+            then
+              if imm_b
+              then
+                let o ← ssa_sym.sym.Arena.imm_of ar1 wb
+                match o with
+                | none => ok (false, ar1)
+                | some v =>
+                  let b1 ←
+                    certcheck_mach.path_check.exact_eq_tag_excl ar1 wa v lit
+                      pol
+                  if b1
+                  then ok (true, ar1)
+                  else
+                    let b2 ←
+                      certcheck_mach.path_check.exact_eq_range_excl ar1 wa v
+                        lit pol
+                    if b2
+                    then ok (true, ar1)
+                    else ok (false, ar1)
+              else
+                let o ← ssa_sym.sym.Arena.imm_of ar1 wa
+                match o with
+                | none => ok (false, ar1)
+                | some v =>
+                  let b1 ←
+                    certcheck_mach.path_check.exact_eq_tag_excl ar1 wb v lit
+                      pol
+                  if b1
+                  then ok (true, ar1)
+                  else
+                    let b2 ←
+                      certcheck_mach.path_check.exact_eq_range_excl ar1 wb v
+                        lit pol
+                    if b2
+                    then ok (true, ar1)
+                    else ok (false, ar1)
+            else ok (false, ar1)
+      else ok (false, ar)
   else
     if op = i
     then
-      if imm
+      let imm_a ← certcheck_mach.path_check.immediate_imm ar wa
+      let imm_b ←
+        if wb != ssa_sym.sym.NONE
+        then certcheck_mach.path_check.immediate_imm ar wb
+        else ok false
+      if imm_a
       then
+        let want_eq ←
+          if op = ssa_sym.ssa.OP_CMP
+          then ok holds
+          else if holds
+               then ok false
+               else ok true
         let i1 ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Eq
-        if op = ssa_sym.ssa.OP_CMP
-        then certcheck_mach.path_check.lit_says ar lit pol i1 wa wb holds
-        else certcheck_mach.path_check.lit_says ar lit pol i1 wa wb (¬ holds)
-      else ok (false, ar)
+        let (b, ar1) ←
+          certcheck_mach.path_check.lit_says ar lit pol i1 wa wb want_eq
+        if b
+        then ok (true, ar1)
+        else
+          if want_eq
+          then ok (false, ar1)
+          else
+            if wb != ssa_sym.sym.NONE
+            then
+              if imm_b
+              then
+                let o ← ssa_sym.sym.Arena.imm_of ar1 wb
+                match o with
+                | none => ok (false, ar1)
+                | some v =>
+                  let b1 ←
+                    certcheck_mach.path_check.exact_eq_tag_excl ar1 wa v lit
+                      pol
+                  if b1
+                  then ok (true, ar1)
+                  else
+                    let b2 ←
+                      certcheck_mach.path_check.exact_eq_range_excl ar1 wa v
+                        lit pol
+                    if b2
+                    then ok (true, ar1)
+                    else ok (false, ar1)
+              else
+                let o ← ssa_sym.sym.Arena.imm_of ar1 wa
+                match o with
+                | none => ok (false, ar1)
+                | some v =>
+                  let b1 ←
+                    certcheck_mach.path_check.exact_eq_tag_excl ar1 wb v lit
+                      pol
+                  if b1
+                  then ok (true, ar1)
+                  else
+                    let b2 ←
+                      certcheck_mach.path_check.exact_eq_range_excl ar1 wb v
+                        lit pol
+                    if b2
+                    then ok (true, ar1)
+                    else ok (false, ar1)
+            else ok (false, ar1)
+      else
+        if imm_b
+        then
+          let want_eq ←
+            if op = ssa_sym.ssa.OP_CMP
+            then ok holds
+            else if holds
+                 then ok false
+                 else ok true
+          let i1 ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Eq
+          let (b, ar1) ←
+            certcheck_mach.path_check.lit_says ar lit pol i1 wa wb want_eq
+          if b
+          then ok (true, ar1)
+          else
+            if want_eq
+            then ok (false, ar1)
+            else
+              if wb != ssa_sym.sym.NONE
+              then
+                if imm_b
+                then
+                  let o ← ssa_sym.sym.Arena.imm_of ar1 wb
+                  match o with
+                  | none => ok (false, ar1)
+                  | some v =>
+                    let b1 ←
+                      certcheck_mach.path_check.exact_eq_tag_excl ar1 wa v lit
+                        pol
+                    if b1
+                    then ok (true, ar1)
+                    else
+                      let b2 ←
+                        certcheck_mach.path_check.exact_eq_range_excl ar1 wa v
+                          lit pol
+                      if b2
+                      then ok (true, ar1)
+                      else ok (false, ar1)
+                else
+                  let o ← ssa_sym.sym.Arena.imm_of ar1 wa
+                  match o with
+                  | none => ok (false, ar1)
+                  | some v =>
+                    let b1 ←
+                      certcheck_mach.path_check.exact_eq_tag_excl ar1 wb v lit
+                        pol
+                    if b1
+                    then ok (true, ar1)
+                    else
+                      let b2 ←
+                        certcheck_mach.path_check.exact_eq_range_excl ar1 wb v
+                          lit pol
+                      if b2
+                      then ok (true, ar1)
+                      else ok (false, ar1)
+              else ok (false, ar1)
+        else ok (false, ar)
     else ok (false, ar)
 
 /-- [beamc_core::certcheck_mach::path_check::lits_with]: loop body 0:
@@ -73515,6 +74252,258 @@ def certcheck_mach.path_check.switch_cond
       let (k, ar1) ← ssa_sym.sym.Arena.intern ar (BeamcCore.Opt.ssa_sym.sym.Node.AtomC x)
       ssa_sym.sym.Arena.intern ar1 (BeamcCore.Opt.ssa_sym.sym.Node.Op ssa_sym.ssa.OP_CMP v k)
 
+/-- [beamc_core::certcheck_mach::path_check::val_ids_eq]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.val_ids_eq_loop.body
+  (a : Slice BeamcCore.Opt.ssa.ValId) (b : Slice BeamcCore.Opt.ssa.ValId) (same : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := Slice.len a
+  if i < i1
+  then
+    if same
+    then
+      let vi ← Slice.index_usize a i
+      let vi1 ← Slice.index_usize b i
+      let same1 ← if vi != vi1
+                    then ok false
+                    else ok same
+      let i2 ← i + 1#usize
+      ok (cont (same1, i2))
+    else ok (done same)
+  else ok (done same)
+
+/-- [beamc_core::certcheck_mach::path_check::val_ids_eq]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.val_ids_eq_loop
+  (a : Slice BeamcCore.Opt.ssa.ValId) (b : Slice BeamcCore.Opt.ssa.ValId) (same : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (same1, i1) => certcheck_mach.path_check.val_ids_eq_loop.body a b
+      same1 i1)
+    (same, i)
+
+/-- [beamc_core::certcheck_mach::path_check::val_ids_eq]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.val_ids_eq
+  (a : Slice BeamcCore.Opt.ssa.ValId) (b : Slice BeamcCore.Opt.ssa.ValId) : Result Bool := do
+  let i := Slice.len a
+  let i1 := Slice.len b
+  if i != i1
+  then ok false
+  else certcheck_mach.path_check.val_ids_eq_loop a b true 0#usize
+
+/-- [beamc_core::certcheck_mach::path_check::small_key_eq]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.small_key_eq
+  (key : BeamcCore.Opt.ssa.SwitchKey) (sv : Std.I64) : Result Bool := do
+  match key with
+  | BeamcCore.Opt.ssa.SwitchKey.Small k => ok (k = sv)
+  | BeamcCore.Opt.ssa.SwitchKey.Atom _ => ok false
+
+/-- [beamc_core::certcheck_mach::path_check::switch_case_matches]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.switch_case_matches
+  (c : BeamcCore.Opt.ssa.SwitchCase) (sv : Std.I64) (tgt : BeamcCore.Opt.ssa.BlockId)
+  (args : Slice BeamcCore.Opt.ssa.ValId) :
+  Result Bool
+  := do
+  let b ← certcheck_mach.path_check.small_key_eq c.key sv
+  if b
+  then
+    let i := c.target
+    if i != tgt
+    then ok false
+    else
+      let s := alloc.vec.Vec.deref c.args
+      certcheck_mach.path_check.val_ids_eq s args
+  else ok false
+
+/-- [beamc_core::certcheck_mach::path_check::small_case_same_edge]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.small_case_same_edge_loop.body
+  (cases : Slice BeamcCore.Opt.ssa.SwitchCase) (sv : Std.I64) (tgt : BeamcCore.Opt.ssa.BlockId)
+  (args : Slice BeamcCore.Opt.ssa.ValId) (found : Bool) (same : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Bool × Std.Usize) Bool)
+  := do
+  let i1 := Slice.len cases
+  if i < i1
+  then
+    if found
+    then ok (done same)
+    else
+      let sc ← Slice.index_usize cases i
+      let same1 ←
+        certcheck_mach.path_check.switch_case_matches sc sv tgt args
+      let found1 ← certcheck_mach.path_check.small_key_eq sc.key sv
+      let i2 ← i + 1#usize
+      ok (cont (found1, same1, i2))
+  else ok (done same)
+
+/-- [beamc_core::certcheck_mach::path_check::small_case_same_edge]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.small_case_same_edge_loop
+  (cases : Slice BeamcCore.Opt.ssa.SwitchCase) (sv : Std.I64) (tgt : BeamcCore.Opt.ssa.BlockId)
+  (args : Slice BeamcCore.Opt.ssa.ValId) (found : Bool) (same : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (found1, same1, i1) =>
+      certcheck_mach.path_check.small_case_same_edge_loop.body cases sv tgt
+      args found1 same1 i1)
+    (found, same, i)
+
+/-- [beamc_core::certcheck_mach::path_check::small_case_same_edge]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[reducible]
+def certcheck_mach.path_check.small_case_same_edge
+  (cases : Slice BeamcCore.Opt.ssa.SwitchCase) (sv : Std.I64) (tgt : BeamcCore.Opt.ssa.BlockId)
+  (args : Slice BeamcCore.Opt.ssa.ValId) :
+  Result Bool
+  := do
+  certcheck_mach.path_check.small_case_same_edge_loop cases sv tgt args false
+    false 0#usize
+
+/-- [beamc_core::certcheck_mach::path_check::small_key_of]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.small_key_of
+  (key : BeamcCore.Opt.ssa.SwitchKey) : Result (Option Std.I64) := do
+  match key with
+  | BeamcCore.Opt.ssa.SwitchKey.Small k => ok (some k)
+  | BeamcCore.Opt.ssa.SwitchKey.Atom _ => ok none
+
+/-- [beamc_core::certcheck_mach::path_check::switch_small_range_taken]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.switch_small_range_taken_loop.body
+  (cases : Slice BeamcCore.Opt.ssa.SwitchCase) (hi : Std.U64) (tgt : BeamcCore.Opt.ssa.BlockId)
+  (args : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (cur : Std.U64) (ok1 : Bool) (done1 : Bool)
+  :
+  Result (ControlFlow (Std.U64 × Bool × Bool) Bool)
+  := do
+  if ok1
+  then
+    if done1
+    then ok (done ok1)
+    else
+      if cur <= hi
+      then
+        let i ← lift (UScalar.hcast .I64 cur)
+        let sv ← i >>> 4#i32
+        let o ← abi.encode_small sv
+        let b ←
+          core.cmp.PartialEq.ne.trait_default
+            (core.option.Option.Insts.CoreCmpPartialEqOption
+            core.cmp.PartialEqU64) o (some cur)
+        if b
+        then ok (cont (cur, false, done1))
+        else
+          let s := alloc.vec.Vec.deref args
+          let b1 ←
+            certcheck_mach.path_check.small_case_same_edge cases sv tgt s
+          if b1
+          then
+            let i1 ← hi - cur
+            if i1 < 16#u64
+            then ok (cont (cur, ok1, true))
+            else let cur1 ← cur + 16#u64
+                 ok (cont (cur1, ok1, done1))
+          else ok (cont (cur, false, done1))
+      else ok (done ok1)
+  else ok (done ok1)
+
+/-- [beamc_core::certcheck_mach::path_check::switch_small_range_taken]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.switch_small_range_taken_loop
+  (cases : Slice BeamcCore.Opt.ssa.SwitchCase) (hi : Std.U64) (tgt : BeamcCore.Opt.ssa.BlockId)
+  (args : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (cur : Std.U64) (ok1 : Bool) (done1 : Bool)
+  :
+  Result Bool
+  := do
+  loop
+    (fun (cur1, ok2, done2) =>
+      certcheck_mach.path_check.switch_small_range_taken_loop.body cases hi tgt
+      args cur1 ok2 done2)
+    (cur, ok1, done1)
+
+/-- [beamc_core::certcheck_mach::path_check::switch_small_range_taken]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.switch_small_range_taken
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (ps : certcheck_mach.path_check.P)
+  (px : BeamcCore.Opt.certfmt.PathExt) (d : BeamcCore.Opt.certfmt.Decision) (v : Std.U32)
+  (cases : Slice BeamcCore.Opt.ssa.SwitchCase) (a : Std.Usize) (work : Std.U64) :
+  Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64)
+  := do
+  let sc ← Slice.index_usize cases a
+  let o ← certcheck_mach.path_check.small_key_of sc.key
+  match o with
+  | none => ok (false, ar, work)
+  | some k =>
+    match d with
+    | BeamcCore.Opt.certfmt.Decision.Const => ok (false, ar, work)
+    | BeamcCore.Opt.certfmt.Decision.FromTgt _ _ _ _ => ok (false, ar, work)
+    | BeamcCore.Opt.certfmt.Decision.Owed _ _ => ok (false, ar, work)
+    | BeamcCore.Opt.certfmt.Decision.FromFact _ => ok (false, ar, work)
+    | BeamcCore.Opt.certfmt.Decision.FromContract _ => ok (false, ar, work)
+    | BeamcCore.Opt.certfmt.Decision.Resume => ok (false, ar, work)
+    | BeamcCore.Opt.certfmt.Decision.FromPath => ok (false, ar, work)
+    | BeamcCore.Opt.certfmt.Decision.FromTgtWord step rule first count =>
+      if rule != certcheck_word.W_EXACT_EQ_IMM
+      then ok (false, ar, work)
+      else
+        let o1 ← certcheck_mach.path_check.lit_ep_of ps step
+        match o1 with
+        | none => ok (false, ar, work)
+        | some x =>
+          let (lit, pol, ep) := x
+          let b ← certcheck_mach.path_check.before_next_bar ps ep
+          if b
+          then
+            let o2 ← certcheck_mach.path_check.premises ps px first count ep
+            match o2 with
+            | none => ok (false, ar, work)
+            | some p =>
+              let now ← certcheck_mach.path_check.lits_at ps ep
+              let alive ← certcheck_mach.path_check.alive_at ps ep
+              let s := alloc.vec.Vec.deref alive
+              let (w, ar1, work1) ← certcheck_word.wexpand ar now s v ep work
+              if w = ssa_sym.sym.NONE
+              then ok (false, ar1, work1)
+              else
+                let (b1, ar2) ← certcheck_word.is_small ar1 p w
+                if b1
+                then
+                  let o3 ←
+                    certcheck_mach.path_check.small_range_lit ar2 w lit pol
+                      true
+                  match o3 with
+                  | none => ok (false, ar2, work1)
+                  | some p1 =>
+                    let (lo, hi) := p1
+                    let o4 ← abi.encode_small k
+                    match o4 with
+                    | none => ok (false, ar2, work1)
+                    | some x1 =>
+                      if x1 < lo
+                      then ok (false, ar2, work1)
+                      else
+                        if x1 > hi
+                        then ok (false, ar2, work1)
+                        else
+                          let ok1 ←
+                            certcheck_mach.path_check.switch_small_range_taken_loop
+                              cases hi sc.target sc.args lo true false
+                          ok (ok1, ar2, work1)
+                else ok (false, ar2, work1)
+          else ok (false, ar, work)
+    | BeamcCore.Opt.certfmt.Decision.Derive _ _ _ => ok (false, ar, work)
+
 /-- [beamc_core::certcheck_mach::path_check::has_none]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
@@ -73628,14 +74617,27 @@ def certcheck_mach.path_check.src_switch_loop.body
           | some d =>
             let (b1, ar2, work2) ←
               certcheck_mach.path_check.justifies ar ps2 px d cond (j = a) work
-            let (p, b2) ←
-              if b1
-              then
-                do
-                let v3 ← alloc.vec.Vec.push ps2.decided (cond, j = a)
-                ok ({ ps2 with decided := v3 }, ok1)
-              else ok (ps2, false)
-            ok (ar2, p, work2, b2)
+            if b1
+            then
+              let v3 ← alloc.vec.Vec.push ps2.decided (cond, j = a)
+              ok (ar2, { ps2 with decided := v3 }, work2, ok1)
+            else
+              let (a1, i1, b2) ←
+                if ta
+                then ok (ar2, work2, false)
+                else
+                  if j = a
+                  then
+                    do
+                    let (b3, ar3, work3) ←
+                      certcheck_mach.path_check.switch_small_range_taken ar2
+                        ps2 px d v cases a work2
+                    let b4 ← if b3
+                               then ok ok1
+                               else ok false
+                    ok (ar3, work3, b4)
+                  else ok (ar2, work2, false)
+              ok (a1, ps2, i1, b2)
       let ok3 ← if ar1.overflow
                   then ok false
                   else ok ok2

@@ -103,6 +103,524 @@ theorem immediate_imm_word {ar T : BeamcCore.Opt.ssa_sym.sym.Arena} {E : WEnv} {
     have := congrArg UScalar.bv e
     simpa using this
 
+/-- `lit_vs_imm`: `lit` is `SetCC cc x kn` with `imm_of ar kn = ok (some k)`. -/
+private theorem lit_vs_imm_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {lit x : Std.U32} {k : Std.U64}
+    (h : certcheck_mach.path_check.lit_vs_imm ar lit = ok (some (x, k))) :
+    ∃ cc kn, ssa_sym.sym.Arena.get ar lit = ok (.SetCC cc x kn) ∧
+      ssa_sym.sym.Arena.imm_of ar kn = ok (some k) := by
+  unfold certcheck_mach.path_check.lit_vs_imm at h
+  obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases n <;> try simp at h
+  rename_i cc p q
+  obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases o with
+  | none =>
+    simp [core.option.Option.map] at h
+  | some c =>
+    unfold core.option.Option.map at h
+    dsimp only at h
+    obtain ⟨mapped, hm, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e : mapped = (x, k) := Option.some.inj (Result.ok_injective h)
+    unfold certcheck_mach.path_check.lit_vs_imm.closure.Insts.CoreOpsFunctionFnOnceTupleU64PairU32U64.call_once at hm
+    have hm_eq : mapped = (p, c) := Result.ok_injective hm.symm
+    obtain ⟨hp_eq, hc_eq⟩ := Prod.mk.inj (hm_eq.symm.trans e)
+    exact ⟨cc, q, hp_eq ▸ hn, hc_eq ▸ ho⟩
+
+/-- Helper for `exact_eq_tag_excl_ne` when `x` is `And w mnode` (either operand order). -/
+private theorem tag_excl_close {ar T : BeamcCore.Opt.ssa_sym.sym.Arena} {w x lit kn mnode : Std.U32}
+    {c k m : Std.U64} {cc : Std.U8} {pol : Bool} {E : WEnv} {ρ : Nat → BitVec 64}
+    (g : Wexpand.Grows ar T) (hp : PathVal (wArena T) E ρ) (hlit : LitTrue ρ lit.val pol)
+    (hx : (wArena T)[x.val]? = some (.And w mnode) ∨ (wArena T)[x.val]? = some (.And mnode w))
+    (hm : ssa_sym.sym.Arena.imm_of ar mnode = ok (some m))
+    (hkn : ssa_sym.sym.Arena.imm_of ar kn = ok (some k))
+    (hln : ssa_sym.sym.Arena.get ar lit = ok (.SetCC cc x kn))
+    (hne : (cc = 1#u8 ∧ pol = true) ∨ (cc = 0#u8 ∧ pol = false))
+    (hcm : c.bv &&& m.bv = k.bv) :
+    ρ w.val ≠ c.bv := by
+  have hxval : ρ x.val = ρ w.val &&& m.bv := by
+    have hmw : ρ mnode.val = m.bv := imm_word_of hp g hm
+    rcases hx with h | h
+    · have h1 := hp.band x.val w mnode h
+      change ρ x.val = ρ w.val &&& ρ mnode.val at h1
+      rw [h1, hmw]
+    · have h1 := hp.band x.val mnode w h
+      change ρ x.val = ρ mnode.val &&& ρ w.val at h1
+      rw [h1, hmw, BitVec.and_comm]
+  have hkval : ρ kn.val = k.bv := imm_word_of hp g hkn
+  have hlw : (wArena T)[lit.val]? = some (.SetCC cc x kn) :=
+    Wexpand.word_node (BeamcProofs.CertCheck.ArenaOk.get_ok hln) g rfl
+  intro heq
+  have hxk : ρ x.val = k.bv := by rw [hxval, heq, hcm]
+  rcases hne with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  · have hcc := hp.setCC lit.val 1#u8 x kn .Ne (decide (ρ x.val ≠ ρ kn.val)) hlw rfl
+      (by change cmpCond .Ne (ρ x.val) (ρ kn.val) = _; simp [cmpCond])
+    have := hlit.symm.trans hcc
+    simp only [boolWord, Bool.true_eq, decide_eq_true_eq] at this
+    have hne_val : ρ x.val ≠ ρ kn.val := by
+      intro e; simp [e] at this
+    exact hne_val (by rw [hxk, hkval])
+  · have hcc := hp.setCC lit.val 0#u8 x kn .Eq (decide (ρ x.val = ρ kn.val)) hlw rfl
+      (by change cmpCond .Eq (ρ x.val) (ρ kn.val) = _; simp [cmpCond])
+    have := hlit.symm.trans hcc
+    simp only [boolWord] at this
+    have hne_val : ρ x.val ≠ ρ kn.val := by
+      intro e; simp [e] at this
+    exact hne_val (by rw [hxk, hkval])
+
+/-- `exact_eq_tag_excl`: `(w & m) != k ∧ (c & m) = k ⇒ w ≠ c`. -/
+theorem exact_eq_tag_excl_ne {ar T : BeamcCore.Opt.ssa_sym.sym.Arena} {w lit : Std.U32}
+    {c : Std.U64} {pol : Bool} {E : WEnv} {ρ : Nat → BitVec 64}
+    (h : certcheck_mach.path_check.exact_eq_tag_excl ar w c lit pol = ok true)
+    (g : Wexpand.Grows ar T) (hp : PathVal (wArena T) E ρ) (hlit : LitTrue ρ lit.val pol) :
+    ρ w.val ≠ c.bv := by
+  unfold certcheck_mach.path_check.exact_eq_tag_excl at h
+  obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases o with
+  | none => simp at h
+  | some p =>
+    obtain ⟨x, k⟩ := p
+    dsimp only at h
+    obtain ⟨cc0, kn, hln0, hkn⟩ := lit_vs_imm_spec ho
+    obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases n <;> try simp at h
+    rename_i a b
+    have hne_of : ∀ {cc : Std.U8} {ne : Bool},
+        (if cc = 1#u8 then ok pol
+         else if cc = 0#u8 then if pol = true then ok false else ok true else ok false) = ok ne →
+        ne = true → (cc = 1#u8 ∧ pol = true) ∨ (cc = 0#u8 ∧ pol = false) := by
+      intro cc ne hne rfl
+      by_cases h1 : cc = 1#u8
+      · subst h1; simp only [↓reduceIte, Result.ok.injEq] at hne
+        exact .inl ⟨rfl, hne⟩
+      · rw [if_neg h1] at hne
+        by_cases h0 : cc = 0#u8
+        · subst h0; simp only [↓reduceIte] at hne
+          cases pol
+          · exact .inr ⟨rfl, rfl⟩
+          · simp at hne
+        · rw [if_neg h0] at hne; simp at hne
+    by_cases haw : a = w
+    · subst haw
+      rw [if_pos rfl] at h
+      obtain ⟨o1, ho1, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases o1 with
+      | none => simp at h
+      | some m =>
+        obtain ⟨n1, hn1, h⟩ := (bind_eq_ok _ _ _).mp h
+        cases n1 <;> try simp at h
+        rename_i cc s1 s2
+        rw [hln0] at hn1; cases Result.ok_injective hn1
+        obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+        have hi1 : i = 1#u8 := Wexpand.cc_val hi; subst hi1
+        obtain ⟨eq_cc, heq_cc, h⟩ := (bind_eq_ok _ _ _).mp h
+        have heq0 : eq_cc = 0#u8 := Wexpand.cc_val heq_cc; subst heq0
+        obtain ⟨ne, hne, h⟩ := (bind_eq_ok _ _ _).mp h
+        cases ne
+        · exact absurd (Result.ok_injective h) (by decide)
+        · obtain ⟨i1, hi1', h⟩ := (bind_eq_ok _ _ _).mp h
+          have hcm : c.bv &&& m.bv = k.bv := by
+            have := congrArg UScalar.bv (of_decide_eq_true (Result.ok_injective h))
+            have e : i1 = c &&& m := by simp only [lift] at hi1'; exact (Result.ok_injective hi1').symm
+            subst e; simpa using this
+          exact tag_excl_close g hp hlit (.inl (Wexpand.word_node (BeamcProofs.CertCheck.ArenaOk.get_ok hn) g rfl)) ho1 hkn hln0
+            (hne_of hne rfl) hcm
+    · rw [if_neg haw] at h
+      by_cases hbw : b = w
+      · subst hbw
+        rw [if_pos rfl] at h
+        obtain ⟨o1, ho1, h⟩ := (bind_eq_ok _ _ _).mp h
+        cases o1 with
+        | none => simp at h
+        | some m =>
+          obtain ⟨n1, hn1, h⟩ := (bind_eq_ok _ _ _).mp h
+          cases n1 <;> try simp at h
+          rename_i cc s1 s2
+          rw [hln0] at hn1; cases Result.ok_injective hn1
+          obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+          have hi1 : i = 1#u8 := Wexpand.cc_val hi; subst hi1
+          obtain ⟨eq_cc, heq_cc, h⟩ := (bind_eq_ok _ _ _).mp h
+          have heq0 : eq_cc = 0#u8 := Wexpand.cc_val heq_cc; subst heq0
+          obtain ⟨ne, hne, h⟩ := (bind_eq_ok _ _ _).mp h
+          cases ne
+          · exact absurd (Result.ok_injective h) (by decide)
+          · obtain ⟨i1, hi1', h⟩ := (bind_eq_ok _ _ _).mp h
+            have hcm : c.bv &&& m.bv = k.bv := by
+              have := congrArg UScalar.bv (of_decide_eq_true (Result.ok_injective h))
+              have e : i1 = c &&& m := by simp only [lift] at hi1'; exact (Result.ok_injective hi1').symm
+              subst e; simpa using this
+            exact tag_excl_close g hp hlit (.inr (Wexpand.word_node (BeamcProofs.CertCheck.ArenaOk.get_ok hn) g rfl)) ho1 hkn hln0
+              (hne_of hne rfl) hcm
+      · rw [if_neg hbw] at h; simp at h
+
+/-- Helper for `small_range_lit_spec`: decode the `SetCC` tail into `Ule`/`Ugt` bounds. -/
+private theorem small_range_tail {ar T : BeamcCore.Opt.ssa_sym.sym.Arena} {w lit x kn : Std.U32}
+    {cc : Std.U8} {pol want : Bool} {lo0 span hi0 lo hi : Std.U64} {E : WEnv} {ρ : Nat → BitVec 64}
+    (g : Wexpand.Grows ar T) (hp : PathVal (wArena T) E ρ) (hlit : LitTrue ρ lit.val pol)
+    (hln : ssa_sym.sym.Arena.get ar lit = ok (.SetCC cc x kn))
+    (hkn : ssa_sym.sym.Arena.imm_of ar kn = ok (some span))
+    (hsub : ρ x.val = ρ w.val - lo0.bv)
+    (hlo_tag : lo0.bv &&& 15#64 = 15#64)
+    (hsp_tag : span.bv &&& 15#64 = 0#64)
+    (hhi : hi0.val = lo0.val + span.val)
+    (hcond :
+      (do
+        let ule_cc ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Ule
+        let ugt_cc ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Ugt
+        let is_ule ←
+          if cc = ule_cc then ok pol
+          else if cc = ugt_cc then if pol then ok false else ok true
+          else ok false
+        let is_ugt ←
+          if cc = ugt_cc then ok pol
+          else if cc = ule_cc then if pol then ok false else ok true
+          else ok false
+        if want then
+          if is_ule then ok (some (lo0, hi0))
+          else if want then ok none else if is_ugt then ok (some (lo0, hi0)) else ok none
+        else
+          if want then ok none else if is_ugt then ok (some (lo0, hi0)) else ok none) = ok (some (lo, hi))) :
+    lo.bv &&& 15#64 = 15#64 ∧ lo.bv ≤ hi.bv ∧ (hi.bv - lo.bv) &&& 15#64 = 0#64 ∧
+      (want = true → lo.bv ≤ ρ w.val ∧ ρ w.val ≤ hi.bv) ∧
+      (want = false → ρ w.val < lo.bv ∨ hi.bv < ρ w.val) := by
+  obtain ⟨ule_cc, hule0, hcond⟩ := (bind_eq_ok _ _ _).mp hcond
+  have hule_eq : ule_cc = 7#u8 := Wexpand.cc_val hule0; subst hule_eq
+  obtain ⟨ugt_cc, hugt0, hcond⟩ := (bind_eq_ok _ _ _).mp hcond
+  have hugt_eq : ugt_cc = 8#u8 := Wexpand.cc_val hugt0; subst hugt_eq
+  have hlw : (wArena T)[lit.val]? = some (.SetCC cc x kn) :=
+    Wexpand.word_node (BeamcProofs.CertCheck.ArenaOk.get_ok hln) g rfl
+  have hspv : ρ kn.val = span.bv := imm_word_of hp g hkn
+  obtain ⟨iu, hiu, hcond⟩ := (bind_eq_ok _ _ _).mp hcond
+  obtain ⟨ig, hig, hcond⟩ := (bind_eq_ok _ _ _).mp hcond
+  have hpair : lo0 = lo ∧ hi0 = hi := by
+    cases want <;> cases iu <;> cases ig <;> simp at hcond
+    all_goals exact hcond
+  obtain ⟨rfl, rfl⟩ := hpair
+  have hle_lh : lo0.bv ≤ hi0.bv := by
+    change lo0.val ≤ hi0.val
+    omega
+  have hdiff : hi0.bv - lo0.bv = span.bv := by
+    have hhi_bv : hi0.bv = lo0.bv + span.bv := by
+      apply BitVec.eq_of_toNat_eq
+      change hi0.val = (lo0.val + span.val) % 2^64
+      have hlt : hi0.val < 2^64 := hi0.hBounds
+      rw [← hhi, Nat.mod_eq_of_lt hlt]
+    rw [hhi_bv]; bv_omega
+  have h_is_ule : (cc = 7#u8 ∧ pol = true) ∨ (cc = 8#u8 ∧ pol = false) →
+      lo0.bv ≤ ρ w.val ∧ ρ w.val ≤ hi0.bv := by
+    have hhi_bv : hi0.bv = lo0.bv + span.bv := by
+      apply BitVec.eq_of_toNat_eq
+      change hi0.val = (lo0.val + span.val) % 2^64
+      have hlt : hi0.val < 2^64 := hi0.hBounds
+      rw [← hhi, Nat.mod_eq_of_lt hlt]
+    rintro (⟨rfl, rfl⟩ | ⟨rfl, rfl⟩)
+    · have hcc := hp.setCC lit.val 7#u8 x kn .Ule (BitVec.ule (ρ x.val) (ρ kn.val)) hlw rfl rfl
+      have := hlit.symm.trans hcc
+      have hle : ρ w.val - lo0.bv ≤ span.bv := by
+        rw [← hsub, ← hspv]
+        have hu : BitVec.ule (ρ x.val) (ρ kn.val) = true := by
+          cases hb : BitVec.ule (ρ x.val) (ρ kn.val)
+          · rw [hb] at this; simp [boolWord] at this
+          · rfl
+        exact BitVec.ule_iff_le.mp hu
+      bv_omega
+    · have hcc := hp.setCC lit.val 8#u8 x kn .Ugt (BitVec.ult (ρ kn.val) (ρ x.val)) hlw rfl rfl
+      have := hlit.symm.trans hcc
+      have hle : ρ w.val - lo0.bv ≤ span.bv := by
+        rw [← hsub, ← hspv]
+        have hu : BitVec.ult (ρ kn.val) (ρ x.val) = false := by
+          cases hb : BitVec.ult (ρ kn.val) (ρ x.val)
+          · rfl
+          · rw [hb] at this; simp [boolWord] at this
+        have hnot : ¬ (ρ kn.val < ρ x.val) := fun h => by
+          have := BitVec.ult_iff_lt.mpr h; simp [this] at hu
+        bv_omega
+      bv_omega
+  have h_is_ugt : (cc = 8#u8 ∧ pol = true) ∨ (cc = 7#u8 ∧ pol = false) →
+      ρ w.val < lo0.bv ∨ hi0.bv < ρ w.val := by
+    have hhi_bv : hi0.bv = lo0.bv + span.bv := by
+      apply BitVec.eq_of_toNat_eq
+      change hi0.val = (lo0.val + span.val) % 2^64
+      have hlt : hi0.val < 2^64 := hi0.hBounds
+      rw [← hhi, Nat.mod_eq_of_lt hlt]
+    rintro (⟨rfl, rfl⟩ | ⟨rfl, rfl⟩)
+    · have hcc := hp.setCC lit.val 8#u8 x kn .Ugt (BitVec.ult (ρ kn.val) (ρ x.val)) hlw rfl rfl
+      have := hlit.symm.trans hcc
+      have hlt : span.bv < ρ w.val - lo0.bv := by
+        rw [← hsub, ← hspv]
+        have hu : BitVec.ult (ρ kn.val) (ρ x.val) = true := by
+          cases hb : BitVec.ult (ρ kn.val) (ρ x.val)
+          · rw [hb] at this; simp [boolWord] at this
+          · rfl
+        exact BitVec.ult_iff_lt.mp hu
+      bv_omega
+    · have hcc := hp.setCC lit.val 7#u8 x kn .Ule (BitVec.ule (ρ x.val) (ρ kn.val)) hlw rfl rfl
+      have := hlit.symm.trans hcc
+      have hlt : span.bv < ρ w.val - lo0.bv := by
+        rw [← hsub, ← hspv]
+        have hu : BitVec.ule (ρ x.val) (ρ kn.val) = false := by
+          cases hb : BitVec.ule (ρ x.val) (ρ kn.val)
+          · rfl
+          · rw [hb] at this; simp [boolWord] at this
+        have hnot : ¬ (ρ x.val ≤ ρ kn.val) := fun h => by
+          have := BitVec.ule_iff_le.mpr h; simp [this] at hu
+        bv_omega
+      bv_omega
+  refine ⟨hlo_tag, hle_lh, by rwa [hdiff], ?_, ?_⟩
+  · rintro rfl
+    cases iu <;> simp_all
+    by_cases h7 : cc = 7#u8
+    · subst h7; simp only [↓reduceIte, Result.ok.injEq] at hiu; exact h_is_ule (.inl ⟨rfl, hiu⟩)
+    · rw [if_neg h7] at hiu
+      by_cases h8 : cc = 8#u8
+      · subst h8; simp only [↓reduceIte] at hiu
+        cases pol
+        · exact h_is_ule (.inr ⟨rfl, rfl⟩)
+        · simp at hiu
+      · rw [if_neg h8] at hiu; simp at hiu
+  · rintro rfl
+    cases ig <;> simp_all
+    by_cases h8 : cc = 8#u8
+    · subst h8; simp only [↓reduceIte, Result.ok.injEq] at hig; exact h_is_ugt (.inl ⟨rfl, hig⟩)
+    · rw [if_neg h8] at hig
+      by_cases h7 : cc = 7#u8
+      · subst h7; simp only [↓reduceIte] at hig
+        cases pol
+        · exact h_is_ugt (.inr ⟨rfl, rfl⟩)
+        · simp at hig
+      · rw [if_neg h7] at hig; simp at hig
+
+/-- **`small_range_lit` soundness**: if `small_range_lit ar w lit pol want = ok (some (lo, hi))`,
+then `lo, hi` are 16-aligned with `lo ≤ hi` (no wrap), and `lit` implies `w ∈ [lo, hi]` (if `want = true`)
+or `w ∉ [lo, hi]` (if `want = false`). -/
+theorem small_range_lit_spec {ar T : BeamcCore.Opt.ssa_sym.sym.Arena} {w lit : Std.U32}
+    {pol want : Bool} {lo hi : Std.U64} {E : WEnv} {ρ : Nat → BitVec 64}
+    (h : certcheck_mach.path_check.small_range_lit ar w lit pol want = ok (some (lo, hi)))
+    (g : Wexpand.Grows ar T) (hp : PathVal (wArena T) E ρ) (hlit : LitTrue ρ lit.val pol) :
+    lo.bv &&& 15#64 = 15#64 ∧ lo.bv ≤ hi.bv ∧ (hi.bv - lo.bv) &&& 15#64 = 0#64 ∧
+      (want = true → lo.bv ≤ ρ w.val ∧ ρ w.val ≤ hi.bv) ∧
+      (want = false → ρ w.val < lo.bv ∨ hi.bv < ρ w.val) := by
+  unfold certcheck_mach.path_check.small_range_lit at h
+  obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases o with
+  | none => simp at h
+  | some p =>
+    obtain ⟨x, span⟩ := p
+    dsimp only at h
+    obtain ⟨cc0, kn, hln0, hkn⟩ := lit_vs_imm_spec ho
+    obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases n <;> try simp at h
+    · rename_i a b
+      by_cases haw : a = w
+      · subst haw; rw [if_pos rfl] at h
+        obtain ⟨o1, ho1, h⟩ := (bind_eq_ok _ _ _).mp h
+        cases o1 with
+        | none => simp at h
+        | some v =>
+          obtain ⟨lo0, hlo0, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨i, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+          split at h
+          · rename_i hlt
+            obtain ⟨i1, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+            split at h
+            · rename_i hsp
+              obtain ⟨i2, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
+              split at h
+              · exact (Option.some_ne_none _ (Result.ok_injective h).symm).elim
+              · obtain ⟨hi0, hhi0, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨n1, hn1, h⟩ := (bind_eq_ok _ _ _).mp h
+                cases n1 <;> try simp at h
+                rename_i cc s1 s2
+                rw [hln0] at hn1; cases Result.ok_injective hn1
+                have hlo_tag : lo0.bv &&& 15#64 = 15#64 := by
+                  have ei : i = lo0 &&& 15#u64 := by simp only [lift] at hi1; exact (Result.ok_injective hi1).symm
+                  have hv : i.val = 15 := hlt
+                  rw [ei] at hv; exact BitVec.eq_of_toNat_eq hv
+                have hsp_tag : span.bv &&& 15#64 = 0#64 := by
+                  have ei : i1 = span &&& 15#u64 := by simp only [lift] at hi2; exact (Result.ok_injective hi2).symm
+                  have hv : i1.val = 0 := hsp
+                  rw [ei] at hv; exact BitVec.eq_of_toNat_eq hv
+                have hhi_val : hi0.val = lo0.val + span.val := by
+                  have e := UScalar.add_equiv lo0 span; rw [hhi0] at e; exact e.2.1
+                have hsub : ρ x.val = ρ a.val - lo0.bv := by
+                  have hadd := hp.add x.val a b (Wexpand.word_node (BeamcProofs.CertCheck.ArenaOk.get_ok hn) g rfl)
+                  change ρ x.val = ρ a.val + ρ b.val at hadd
+                  have hbv : ρ b.val = v.bv := imm_word_of hp g ho1
+                  have hlo_bv : lo0.bv = 0#64 - v.bv := by
+                    simp only [lift, core.num.U64.wrapping_sub] at hlo0
+                    have := congrArg UScalar.bv (Result.ok_injective hlo0)
+                    simpa using this.symm
+                  rw [hadd, hbv, hlo_bv]; bv_omega
+                exact small_range_tail g hp hlit hln0 hkn hsub hlo_tag hsp_tag hhi_val h
+            · exact (Option.some_ne_none _ (Result.ok_injective h).symm).elim
+          · exact (Option.some_ne_none _ (Result.ok_injective h).symm).elim
+      · rw [if_neg haw] at h
+        by_cases hbw : b = w
+        · subst hbw; rw [if_pos rfl] at h
+          obtain ⟨o1, ho1, h⟩ := (bind_eq_ok _ _ _).mp h
+          cases o1 with
+          | none => simp at h
+          | some v =>
+            obtain ⟨lo0, hlo0, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨i, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+            split at h
+            · rename_i hlt
+              obtain ⟨i1, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+              split at h
+              · rename_i hsp
+                obtain ⟨i2, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
+                split at h
+                · exact (Option.some_ne_none _ (Result.ok_injective h).symm).elim
+                · obtain ⟨hi0, hhi0, h⟩ := (bind_eq_ok _ _ _).mp h
+                  obtain ⟨n1, hn1, h⟩ := (bind_eq_ok _ _ _).mp h
+                  cases n1 <;> try simp at h
+                  rename_i cc s1 s2
+                  rw [hln0] at hn1; cases Result.ok_injective hn1
+                  have hlo_tag : lo0.bv &&& 15#64 = 15#64 := by
+                    have ei : i = lo0 &&& 15#u64 := by simp only [lift] at hi1; exact (Result.ok_injective hi1).symm
+                    have hv : i.val = 15 := hlt
+                    rw [ei] at hv; exact BitVec.eq_of_toNat_eq hv
+                  have hsp_tag : span.bv &&& 15#64 = 0#64 := by
+                    have ei : i1 = span &&& 15#u64 := by simp only [lift] at hi2; exact (Result.ok_injective hi2).symm
+                    have hv : i1.val = 0 := hsp
+                    rw [ei] at hv; exact BitVec.eq_of_toNat_eq hv
+                  have hhi_val : hi0.val = lo0.val + span.val := by
+                    have e := UScalar.add_equiv lo0 span; rw [hhi0] at e; exact e.2.1
+                  have hsub : ρ x.val = ρ b.val - lo0.bv := by
+                    have hadd := hp.add x.val a b (Wexpand.word_node (BeamcProofs.CertCheck.ArenaOk.get_ok hn) g rfl)
+                    change ρ x.val = ρ a.val + ρ b.val at hadd
+                    have hav : ρ a.val = v.bv := imm_word_of hp g ho1
+                    have hlo_bv : lo0.bv = 0#64 - v.bv := by
+                      simp only [lift, core.num.U64.wrapping_sub] at hlo0
+                      have := congrArg UScalar.bv (Result.ok_injective hlo0)
+                      simpa using this.symm
+                    rw [hadd, hav, hlo_bv]; bv_omega
+                  exact small_range_tail g hp hlit hln0 hkn hsub hlo_tag hsp_tag hhi_val h
+              · exact (Option.some_ne_none _ (Result.ok_injective h).symm).elim
+            · exact (Option.some_ne_none _ (Result.ok_injective h).symm).elim
+        · rw [if_neg hbw] at h; simp at h
+    · rename_i a b
+      by_cases haw : a = w
+      · subst haw; rw [if_pos rfl] at h
+        obtain ⟨o1, ho1, h⟩ := (bind_eq_ok _ _ _).mp h
+        cases o1 with
+        | none => simp at h
+        | some lo0 =>
+          obtain ⟨i, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+          split at h
+          · rename_i hlt
+            obtain ⟨i1, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+            split at h
+            · rename_i hsp
+              obtain ⟨i2, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
+              split at h
+              · exact (Option.some_ne_none _ (Result.ok_injective h).symm).elim
+              · obtain ⟨hi0, hhi0, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨n1, hn1, h⟩ := (bind_eq_ok _ _ _).mp h
+                cases n1 <;> try simp at h
+                rename_i cc s1 s2
+                rw [hln0] at hn1; cases Result.ok_injective hn1
+                have hlo_tag : lo0.bv &&& 15#64 = 15#64 := by
+                  have ei : i = lo0 &&& 15#u64 := by simp only [lift] at hi1; exact (Result.ok_injective hi1).symm
+                  have hv : i.val = 15 := hlt
+                  rw [ei] at hv; exact BitVec.eq_of_toNat_eq hv
+                have hsp_tag : span.bv &&& 15#64 = 0#64 := by
+                  have ei : i1 = span &&& 15#u64 := by simp only [lift] at hi2; exact (Result.ok_injective hi2).symm
+                  have hv : i1.val = 0 := hsp
+                  rw [ei] at hv; exact BitVec.eq_of_toNat_eq hv
+                have hhi_val : hi0.val = lo0.val + span.val := by
+                  have e := UScalar.add_equiv lo0 span; rw [hhi0] at e; exact e.2.1
+                have hsub : ρ x.val = ρ a.val - lo0.bv := by
+                  have hs := hp.sub x.val a b (Wexpand.word_node (BeamcProofs.CertCheck.ArenaOk.get_ok hn) g rfl)
+                  change ρ x.val = ρ a.val - ρ b.val at hs
+                  have hbv : ρ b.val = lo0.bv := imm_word_of hp g ho1
+                  rw [hs, hbv]
+                exact small_range_tail g hp hlit hln0 hkn hsub hlo_tag hsp_tag hhi_val h
+            · exact (Option.some_ne_none _ (Result.ok_injective h).symm).elim
+          · exact (Option.some_ne_none _ (Result.ok_injective h).symm).elim
+      · rw [if_neg haw] at h; simp at h
+
+/-- `exact_eq_range_excl`: `lit` constrains `w` to a small-int range excluding `c` (or outside it including `c`). -/
+theorem exact_eq_range_excl_ne {ar T : BeamcCore.Opt.ssa_sym.sym.Arena} {w lit : Std.U32}
+    {c : Std.U64} {pol : Bool} {E : WEnv} {ρ : Nat → BitVec 64}
+    (h : certcheck_mach.path_check.exact_eq_range_excl ar w c lit pol = ok true)
+    (g : Wexpand.Grows ar T) (hp : PathVal (wArena T) E ρ) (hlit : LitTrue ρ lit.val pol) :
+    ρ w.val ≠ c.bv := by
+  unfold certcheck_mach.path_check.exact_eq_range_excl at h
+  have htrue : ∀ {lo hi : Std.U64},
+      certcheck_mach.path_check.small_range_lit ar w lit pol true = ok (some (lo, hi)) →
+      (if c < lo then ok true else if c > hi then ok true else ok false) = ok true →
+      ρ w.val ≠ c.bv := by
+    intro lo hi ho1 hbr
+    have ⟨_, _, _, hin, _⟩ := small_range_lit_spec ho1 g hp hlit
+    have ⟨hlo, hhi⟩ := hin rfl
+    by_cases h1 : c < lo
+    · intro heq; rw [heq] at hlo
+      have : c.val < lo.val := h1
+      have : lo.val ≤ c.val := hlo
+      omega
+    · rw [if_neg h1] at hbr
+      by_cases h2 : c > hi
+      · intro heq; rw [heq] at hhi
+        have : hi.val < c.val := h2
+        have : c.val ≤ hi.val := hhi
+        omega
+      · rw [if_neg h2] at hbr
+        exact (Bool.false_ne_true (Result.ok_injective hbr)).elim
+  have htrue_opt : ∀ {o1 : Option (Std.U64 × Std.U64)},
+      certcheck_mach.path_check.small_range_lit ar w lit pol true = ok o1 →
+      (match o1 with
+       | none => ok false
+       | some p => let (lo, hi) := p; if c < lo then ok true else if c > hi then ok true else ok false) = ok true →
+      ρ w.val ≠ c.bv := by
+    intro o1 ho1 hbr
+    cases o1 with
+    | none => exact (Bool.false_ne_true (Result.ok_injective hbr)).elim
+    | some p => obtain ⟨lo, hi⟩ := p; exact htrue ho1 hbr
+  obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases o with
+  | none =>
+    dsimp only at h
+    obtain ⟨o1, ho1, hbr⟩ := (bind_eq_ok _ _ _).mp h
+    exact htrue_opt ho1 hbr
+  | some p =>
+    obtain ⟨lo, hi⟩ := p
+    dsimp only at h
+    by_cases h1 : lo.val ≤ c.val
+    · by_cases h2 : c.val ≤ hi.val
+      · have ⟨_, _, _, _, hout⟩ := small_range_lit_spec ho g hp hlit
+        have hdisj := hout rfl
+        intro heq; rw [heq] at hdisj
+        rcases hdisj with hl | hr
+        · have : c.val < lo.val := hl; omega
+        · have : hi.val < c.val := hr; omega
+      · simp [h1, h2] at h
+        obtain ⟨o1, ho1, hbr⟩ := (bind_eq_ok _ _ _).mp h
+        cases o1 with
+        | none => exact (Bool.false_ne_true (Result.ok_injective hbr)).elim
+        | some p1 =>
+          obtain ⟨lo1, hi1⟩ := p1
+          have ⟨_, _, _, hin, _⟩ := small_range_lit_spec ho1 g hp hlit
+          have ⟨hl1, hh1⟩ := hin rfl
+          by_cases ha : c.val < lo1.val
+          · intro heq; rw [heq] at hl1; have : lo1.val ≤ c.val := hl1; omega
+          · by_cases hb : hi1.val < c.val
+            · intro heq; rw [heq] at hh1; have : c.val ≤ hi1.val := hh1; omega
+            · simp [ha, hb] at hbr
+    · simp [h1] at h
+      obtain ⟨o1, ho1, hbr⟩ := (bind_eq_ok _ _ _).mp h
+      cases o1 with
+      | none => exact (Bool.false_ne_true (Result.ok_injective hbr)).elim
+      | some p1 =>
+        obtain ⟨lo1, hi1⟩ := p1
+        have ⟨_, _, _, hin, _⟩ := small_range_lit_spec ho1 g hp hlit
+        have ⟨hl1, hh1⟩ := hin rfl
+        by_cases ha : c.val < lo1.val
+        · intro heq; rw [heq] at hl1; have : lo1.val ≤ c.val := hl1; omega
+        · by_cases hb : hi1.val < c.val
+          · intro heq; rw [heq] at hh1; have : c.val ≤ hi1.val := hh1; omega
+          · simp [ha, hb] at hbr
+
+set_option maxHeartbeats 800000 in
 theorem exact_eq_imm_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {op : Std.U16}
     {wa wb lit : Std.U32} {pol holds : Bool} {E : WEnv} {ρ : Nat → BitVec 64}
     (h : certcheck_mach.path_check.exact_eq_imm_rule ar op wa wb lit pol holds = ok (true, ar'))
@@ -114,57 +632,223 @@ theorem exact_eq_imm_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {op : 
     (grows_of_gtw (g := fun x => x.2) gtw_exact_eq_imm_rule h).trans g
   unfold certcheck_mach.path_check.exact_eq_imm_rule at h
   replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨i, hi, h⟩ := h
-  replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨b, hb, h⟩ := h
-  replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨im, him, h⟩ := h
   have hiv : i.val = 201 := by rw [add16_val hi, opCmp_val]; rfl
-  have himm : im = true → ρ wa.val &&& 3#64 = 3#64 ∨ ρ wb.val &&& 3#64 = 3#64 := by
-    rintro rfl
-    by_cases hbt : b = true
-    · subst hbt; exact .inl (immediate_imm_word hp g0 hb)
-    · rw [if_neg hbt] at him
-      split at him
-      · exact .inr (immediate_imm_word hp g0 him)
-      · simp at him
-  -- the literal's word equality, as the exact comparison
-  have fin : ∀ {c : Std.U8} {h' : Bool}, im = true →
-      ssa_sym.sym.cond_code beamc_core.mach.Cond.Eq = ok c →
-      certcheck_mach.path_check.lit_says ar lit pol c wa wb h' = ok (true, ar') →
-      ∀ va vb, FullRepr E.view (ρ wa.val) va → FullRepr E.view (ρ wb.val) vb →
-        va.exactEq vb = h' := by
-    intro c h' hi1 hc hl va vb ra rb
-    have e1 := lit_says_eq hc hl hov g hp hlit
-    have e2 := imm_exactEq_iff ra rb (himm hi1)
-    cases h' <;> cases hx : va.exactEq vb <;> simp_all
-  split at h
-  · rename_i hop
-    have hov2 : op.val = 200 := by rw [hop, opCmp_val]
-    split at h
-    · rename_i hi1
-      replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨c, hc, h⟩ := h
-      refine ⟨⟨by omega, by omega, lit_says_ne h⟩, fun va vb ra rb c r hcc hr => ?_⟩
-      have e := fin hi1 hc h va vb ra rb
-      rw [hov2] at hcc
-      simp only [BeamcProofs.SsaSym.cmpOfCode, Nat.sub_self, Option.some.injEq] at hcc
-      subst hcc
-      simp only [FullSsa.ExtCmp.result, Option.some.injEq] at hr
-      rw [← hr, e]
-    · ok_inj h; exact h.1.elim
-  · rename_i hop
-    split at h
-    · rename_i hop1
-      have hov2 : op.val = 201 := by rw [hop1, hiv]
-      split at h
-      · rename_i hi1
-        replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨c, hc, h⟩ := h
-        refine ⟨⟨by omega, by omega, lit_says_ne h⟩, fun va vb ra rb c r hcc hr => ?_⟩
-        have e := fin hi1 hc h va vb ra rb
-        rw [hov2] at hcc
-        have hcc' : FullSsa.ExtCmp.neExact = c := by simpa [BeamcProofs.SsaSym.cmpOfCode] using hcc
-        subst hcc'
-        simp only [FullSsa.ExtCmp.result, Comparison.test, Option.some.injEq] at hr
-        rw [← hr, e]; cases holds <;> simp
-      · ok_inj h; exact h.1.elim
-    · ok_inj h; exact h.1.elim
+  -- Shared epilogue for all four `(op = 200 | 201) × (imm_a | imm_b)` branches.
+  have finish : ∀ {want_eq imm_a imm_b : Bool} {ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {b : Bool},
+      (op.val = 200 ∧ want_eq = holds ∨ op.val = 201 ∧ want_eq = !holds) →
+      (imm_a = true → ρ wa.val &&& 3#64 = 3#64) →
+      ((wb != ssa_sym.sym.NONE) = true → imm_b = true → ρ wb.val &&& 3#64 = 3#64) →
+      (imm_a = true ∨ imm_b = true) →
+      certcheck_mach.path_check.lit_says ar lit pol 0#u8 wa wb want_eq = ok (b, ar1) →
+      (if b = true then ok (true, ar1)
+       else if want_eq = true then ok (false, ar1)
+       else if (wb != ssa_sym.sym.NONE) = true then
+         if imm_b = true then do
+           let o ← ssa_sym.sym.Arena.imm_of ar1 wb
+           match o with
+           | none => ok (false, ar1)
+           | some v =>
+             let b1 ← certcheck_mach.path_check.exact_eq_tag_excl ar1 wa v lit pol
+             if b1 = true then ok (true, ar1)
+             else
+               let b2 ← certcheck_mach.path_check.exact_eq_range_excl ar1 wa v lit pol
+               if b2 = true then ok (true, ar1) else ok (false, ar1)
+         else do
+           let o ← ssa_sym.sym.Arena.imm_of ar1 wa
+           match o with
+           | none => ok (false, ar1)
+           | some v =>
+             let b1 ← certcheck_mach.path_check.exact_eq_tag_excl ar1 wb v lit pol
+             if b1 = true then ok (true, ar1)
+             else
+               let b2 ← certcheck_mach.path_check.exact_eq_range_excl ar1 wb v lit pol
+               if b2 = true then ok (true, ar1) else ok (false, ar1)
+       else ok (false, ar1)) = ok (true, ar') →
+      CmpOp op wb ∧ ∀ va vb, FullRepr E.view (ρ wa.val) va → FullRepr E.view (ρ wb.val) vb →
+        Decides names op va vb holds := by
+    intro want_eq imm_a imm_b ar1 b hop ha hb himm hls htail
+    have h_ar1 : ar1 = ar' := by
+      cases b
+      · simp only [Bool.false_eq_true, ↓reduceIte] at htail
+        cases want_eq
+        · simp only [Bool.false_eq_true, ↓reduceIte] at htail
+          split at htail
+          · split at htail
+            · obtain ⟨o, -, htail⟩ := (bind_eq_ok _ _ _).mp htail
+              cases o with
+              | none => simp at htail
+              | some v =>
+                dsimp only at htail
+                obtain ⟨b1, -, htail⟩ := (bind_eq_ok _ _ _).mp htail
+                cases b1
+                · simp only [Bool.false_eq_true, ↓reduceIte] at htail
+                  obtain ⟨b2, -, htail⟩ := (bind_eq_ok _ _ _).mp htail
+                  cases b2
+                  · simp at htail
+                  · simp only [↓reduceIte, Result.ok.injEq, Prod.mk.injEq, true_and] at htail; exact htail
+                · simp only [↓reduceIte, Result.ok.injEq, Prod.mk.injEq, true_and] at htail; exact htail
+            · obtain ⟨o, -, htail⟩ := (bind_eq_ok _ _ _).mp htail
+              cases o with
+              | none => simp at htail
+              | some v =>
+                dsimp only at htail
+                obtain ⟨b1, -, htail⟩ := (bind_eq_ok _ _ _).mp htail
+                cases b1
+                · simp only [Bool.false_eq_true, ↓reduceIte] at htail
+                  obtain ⟨b2, -, htail⟩ := (bind_eq_ok _ _ _).mp htail
+                  cases b2
+                  · simp at htail
+                  · simp only [↓reduceIte, Result.ok.injEq, Prod.mk.injEq, true_and] at htail; exact htail
+                · simp only [↓reduceIte, Result.ok.injEq, Prod.mk.injEq, true_and] at htail; exact htail
+          · simp at htail
+        · simp at htail
+      · simp only [↓reduceIte, Result.ok.injEq, Prod.mk.injEq, true_and] at htail; exact htail
+    have g1 : Wexpand.Grows ar1 T := h_ar1 ▸ g
+    cases b
+    · simp only [Bool.false_eq_true, ↓reduceIte] at htail
+      cases want_eq
+      · simp only [Bool.false_eq_true, ↓reduceIte] at htail
+        by_cases hwn : (wb != ssa_sym.sym.NONE) = true
+        · rw [if_pos hwn] at htail
+          have hwb : wb ≠ ssa_sym.sym.NONE := by simpa using hwn
+          have hne_word : ∀ va vb, FullRepr E.view (ρ wa.val) va → FullRepr E.view (ρ wb.val) vb →
+              va.exactEq vb = false := by
+            intro va vb ra rb
+            by_cases hib : imm_b = true
+            · rw [if_pos hib] at htail
+              obtain ⟨o, ho, htail⟩ := (bind_eq_ok _ _ _).mp htail
+              cases o with
+              | none => simp at htail
+              | some v =>
+                dsimp only at htail
+                obtain ⟨b1, hb1, htail⟩ := (bind_eq_ok _ _ _).mp htail
+                have hneq : ρ wa.val ≠ v.bv := by
+                  cases b1
+                  · simp only [Bool.false_eq_true, ↓reduceIte] at htail
+                    obtain ⟨b2, hb2, htail⟩ := (bind_eq_ok _ _ _).mp htail
+                    cases b2
+                    · simp at htail
+                    · exact exact_eq_range_excl_ne hb2 g1 hp hlit
+                  · exact exact_eq_tag_excl_ne hb1 g1 hp hlit
+                have hvb : ρ wb.val = v.bv := imm_word_of hp g1 ho
+                have hneq' : ρ wa.val ≠ ρ wb.val := hvb.symm ▸ hneq
+                have e2 := imm_exactEq_iff ra rb (.inr (hb hwn hib))
+                cases hx : va.exactEq vb
+                · rfl
+                · exact absurd (e2.mp hx) hneq'
+            · rw [if_neg hib] at htail
+              have hia : imm_a = true := himm.resolve_right hib
+              obtain ⟨o, ho, htail⟩ := (bind_eq_ok _ _ _).mp htail
+              cases o with
+              | none => simp at htail
+              | some v =>
+                dsimp only at htail
+                obtain ⟨b1, hb1, htail⟩ := (bind_eq_ok _ _ _).mp htail
+                have hneq : ρ wb.val ≠ v.bv := by
+                  cases b1
+                  · simp only [Bool.false_eq_true, ↓reduceIte] at htail
+                    obtain ⟨b2, hb2, htail⟩ := (bind_eq_ok _ _ _).mp htail
+                    cases b2
+                    · simp at htail
+                    · exact exact_eq_range_excl_ne hb2 g1 hp hlit
+                  · exact exact_eq_tag_excl_ne hb1 g1 hp hlit
+                have hva : ρ wa.val = v.bv := imm_word_of hp g1 ho
+                have hneq' : ρ wa.val ≠ ρ wb.val := hva.symm ▸ hneq.symm
+                have e2 := imm_exactEq_iff ra rb (.inl (ha hia))
+                cases hx : va.exactEq vb
+                · rfl
+                · exact absurd (e2.mp hx) hneq'
+          have hopv : op.val = 200 ∨ op.val = 201 := hop.imp (·.1) (·.1)
+          refine ⟨⟨by omega, by omega, hwb⟩, fun va vb ra rb c r hcc hr => ?_⟩
+          rcases hop with ⟨h200, hw⟩ | ⟨h201, hw⟩
+          · rw [h200] at hcc
+            simp only [BeamcProofs.SsaSym.cmpOfCode, Nat.sub_self, Option.some.injEq] at hcc
+            subst hcc; simp only [FullSsa.ExtCmp.result, Option.some.injEq] at hr
+            rw [← hr, hne_word va vb ra rb]; exact hw
+          · rw [h201] at hcc
+            have hcc' : c = FullSsa.ExtCmp.neExact := by
+              change BeamcProofs.SsaSym.cmpOfCode 1 = some c at hcc
+              exact (Option.some.inj hcc).symm
+            subst hcc'; simp only [FullSsa.ExtCmp.result, Comparison.test, Option.some.injEq] at hr
+            rw [← hr, hne_word va vb ra rb]; cases holds <;> cases hw <;> rfl
+        · rw [if_neg hwn] at htail; simp at htail
+      · simp at htail
+    · simp only [↓reduceIte, Result.ok.injEq, Prod.mk.injEq, true_and] at htail
+      subst htail
+      have hwb : wb ≠ ssa_sym.sym.NONE := lit_says_ne hls
+      have himm' : ρ wa.val &&& 3#64 = 3#64 ∨ ρ wb.val &&& 3#64 = 3#64 :=
+        himm.elim (fun h1 => .inl (ha h1)) (fun h2 => .inr (hb (by simpa using hwb) h2))
+      have hopv : op.val = 200 ∨ op.val = 201 := hop.imp (·.1) (·.1)
+      refine ⟨⟨by omega, by omega, hwb⟩, fun va vb ra rb c r hcc hr => ?_⟩
+      have e1 := lit_says_eq rfl hls hov g1 hp hlit
+      have e2 := imm_exactEq_iff ra rb himm'
+      have e : va.exactEq vb = want_eq := by
+        cases want_eq
+        · cases hx : va.exactEq vb
+          · rfl
+          · exact absurd (e2.mp hx) (by simpa using e1)
+        · exact e2.mpr (by simpa using e1)
+      rcases hop with ⟨h200, hw⟩ | ⟨h201, hw⟩
+      · rw [h200] at hcc
+        simp only [BeamcProofs.SsaSym.cmpOfCode, Nat.sub_self, Option.some.injEq] at hcc
+        subst hcc; simp only [FullSsa.ExtCmp.result, Option.some.injEq] at hr
+        rw [← hr, e, hw]
+      · rw [h201] at hcc
+        have hcc' : c = FullSsa.ExtCmp.neExact := by
+          change BeamcProofs.SsaSym.cmpOfCode 1 = some c at hcc
+          exact (Option.some.inj hcc).symm
+        subst hcc'; simp only [FullSsa.ExtCmp.result, Comparison.test, Option.some.injEq] at hr
+        rw [← hr, e, hw]; cases holds <;> rfl
+  by_cases hop200 : op = ssa_sym.ssa.OP_CMP
+  · rw [if_pos hop200] at h
+    have hov2 : op.val = 200 := by rw [hop200, opCmp_val]
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨imm_a, hia, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨imm_b, hib, h⟩ := h
+    have ha : imm_a = true → ρ wa.val &&& 3#64 = 3#64 := fun e => immediate_imm_word hp g0 (e ▸ hia)
+    have hb : (wb != ssa_sym.sym.NONE) = true → imm_b = true → ρ wb.val &&& 3#64 = 3#64 := by
+      intro hw e; rw [if_pos hw] at hib; exact immediate_imm_word hp g0 (e ▸ hib)
+    by_cases hia' : imm_a = true
+    · rw [if_pos hia'] at h
+      replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨want_eq, hwq, h⟩ := h
+      replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨c0, hc0, h⟩ := h
+      have hc0' : c0 = 0#u8 := Wexpand.cc_val hc0; subst hc0'
+      replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨b, ar1⟩, hls, h⟩ := h
+      exact finish (.inl ⟨hov2, by rw [if_pos hop200] at hwq; exact Result.ok_injective hwq.symm⟩) ha hb (.inl hia') hls h
+    · rw [if_neg hia'] at h
+      by_cases hib' : imm_b = true
+      · rw [if_pos hib'] at h
+        replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨want_eq, hwq, h⟩ := h
+        replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨c0, hc0, h⟩ := h
+        have hc0' : c0 = 0#u8 := Wexpand.cc_val hc0; subst hc0'
+        replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨b, ar1⟩, hls, h⟩ := h
+        exact finish (.inl ⟨hov2, by rw [if_pos hop200] at hwq; exact Result.ok_injective hwq.symm⟩) ha hb (.inr hib') hls h
+      · rw [if_neg hib'] at h; exact absurd (Result.ok_injective h) (by simp)
+  · rw [if_neg hop200] at h
+    by_cases hop201 : op = i
+    · rw [if_pos hop201] at h
+      have hov2 : op.val = 201 := by rw [hop201, hiv]
+      replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨imm_a, hia, h⟩ := h
+      replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨imm_b, hib, h⟩ := h
+      have ha : imm_a = true → ρ wa.val &&& 3#64 = 3#64 := fun e => immediate_imm_word hp g0 (e ▸ hia)
+      have hb : (wb != ssa_sym.sym.NONE) = true → imm_b = true → ρ wb.val &&& 3#64 = 3#64 := by
+        intro hw e; rw [if_pos hw] at hib; exact immediate_imm_word hp g0 (e ▸ hib)
+      by_cases hia' : imm_a = true
+      · rw [if_pos hia'] at h
+        replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨want_eq, hwq, h⟩ := h
+        replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨c0, hc0, h⟩ := h
+        have hc0' : c0 = 0#u8 := Wexpand.cc_val hc0; subst hc0'
+        replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨b, ar1⟩, hls, h⟩ := h
+        exact finish (.inr ⟨hov2, by rw [if_neg hop200] at hwq; cases holds <;> exact Result.ok_injective hwq.symm⟩) ha hb (.inl hia') hls h
+      · rw [if_neg hia'] at h
+        by_cases hib' : imm_b = true
+        · rw [if_pos hib'] at h
+          replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨want_eq, hwq, h⟩ := h
+          replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨c0, hc0, h⟩ := h
+          have hc0' : c0 = 0#u8 := Wexpand.cc_val hc0; subst hc0'
+          replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨b, ar1⟩, hls, h⟩ := h
+          exact finish (.inr ⟨hov2, by rw [if_neg hop200] at hwq; cases holds <;> exact Result.ok_injective hwq.symm⟩) ha hb (.inr hib') hls h
+        · rw [if_neg hib'] at h; exact absurd (Result.ok_injective h) (by simp)
+    · rw [if_neg hop201] at h; exact absurd (Result.ok_injective h) (by simp)
 
 /-! ## `term_order_rule` -/
 
