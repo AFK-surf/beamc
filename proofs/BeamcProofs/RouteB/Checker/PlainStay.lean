@@ -241,7 +241,7 @@ theorem off_branch (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz : 
   rw [hc] at hc0
   cases hc0
   obtain ⟨cond, l, b, t0, e0, hj, lo, hb1, bk⟩ := branch_call o hk
-  obtain ⟨hst, -⟩ := branch_then cl hj lo hb1 bk (fun err h => T.noErr ci hs _ cl hc err h)
+  obtain ⟨hst, -⟩ := branch_then cl hj lo hb1 bk (fun err h => T.noErr ci hs _ cl err hc h)
   have hst0 : mach_verify.segprod.stub_at (P.W g).p0 (P.W g).mf l = ok none :=
     (stub_at_congr (I.ok _ _ hc).pb.2 l).symm.trans hst
   have ha : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((R.T.st k.1).m.pc, d) cl.entry := by
