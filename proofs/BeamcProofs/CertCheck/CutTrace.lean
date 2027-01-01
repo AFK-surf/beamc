@@ -541,7 +541,10 @@ theorem tgt_event_keep {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.
     rw [ite_eq_iff] at h
     rcases h with ⟨-, h⟩ | ⟨-, h⟩
     · peel_bind h as st1'
-      peel_bind h
+      peel_bind h as ⟨ar3, st2, ps2⟩ with hasp
+      unfold certcheck_mach.path_check.apply_src_projs at hasp
+      peel_bind hasp as ⟨a', s', w'⟩
+      ok_inj hasp; subst hasp
       peel_bind h
       peel_bind h
       peel_bind h
