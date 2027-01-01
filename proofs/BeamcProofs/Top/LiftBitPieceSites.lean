@@ -23,7 +23,8 @@ set_option maxHeartbeats 1000000
 `Reachable` and `Sync`-closed `ReachableSync`). -/
 theorem match_pieces_inv {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core]
     (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
-    (s t : State World) (setting : Setting runtime core real lifted folded) (shape : ProgramShape real.beam)
+    (s t : State World) (setting : Setting runtime core real lifted folded)
+    (shape : LiftFamilySites.ProgramShape real.beam)
     (inv : LiftCaughtAtHead.CaughtInv folded s) (agree : StatesAgree core lifted s t)
     (piece : MatchPiecePlacement core s.frame t.frame) :
     ∃ width, ContinuingSite runtime folded lifted core s t width := by
