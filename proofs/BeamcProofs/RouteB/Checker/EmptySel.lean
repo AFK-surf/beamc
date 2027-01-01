@@ -390,10 +390,11 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
             · rcases pos c hc he0 with h | h | ⟨-, h1⟩ | ⟨hCl', -⟩ | h
               · omega
               · have hlt : c.pB.steps.val.length < y.2.2.1.step.val := by
+                  have hdone := hEd.1
                   obtain ⟨-, ⟨cond, l, hop⟩, b, hb, hk⟩ := hEd
                   have lo : c.pB.steps.val.length ≤ y.2.2.1.step.val := by
                     obtain ⟨lo, -⟩ := BeamcProofs.RouteB.Checker.EmptyInner.pushed_step I
-                      (fun _ _ hr => by rw [hEd.1] at hr; cases hr)
+                      (fun _ _ hr => by rw [hdone] at hr; cases hr)
                       (List.getElem?_eq_getElem (I.lt hc)) hc
                     exact lo
                   obtain ⟨-, _, ks, _, _, hl, -, hj, -⟩ := BeamcProofs.CertCheck.JccSteps.jcc_end c hop lo hb hk
@@ -510,19 +511,14 @@ theorem emptyPos_empty
     · rw [hop] at h0; cases h0
     · rw [hop] at h0; cases h0
     · rw [hop] at h0; cases h0
-      rcases BeamcProofs.CertCheck.JccSteps.call_shape c1 hop with ⟨-, -, h3, -⟩ |
-        ⟨-, _, ks, ⟨_, _, ⟨k1, -⟩, -⟩, ⟨h, -⟩ | ⟨sb', h, -, hks⟩⟩
-      · obtain ⟨ks, k1, ⟨_, _, _, _, rfl⟩ | ⟨_, rfl | rfl⟩⟩ := h3 ⟨sb, hst⟩ <;>
-          (obtain ⟨m, hj1, hm⟩ := BeamcProofs.CertCheck.JccSteps.kind_at (by omega : c1.pB.steps.val.length ≤ n1) hb k1
-           have hm1 : m = 1 := by omega
-           subst hm1
-           simp [hkb] at hm)
-      · rw [hst] at h; cases Result.ok_injective h
-      · obtain ⟨m, hj1, hm⟩ := BeamcProofs.CertCheck.JccSteps.kind_at (by omega : c1.pB.steps.val.length ≤ n1) hb k1
-        have hm1 : m = 1 := by omega
-        subst hm1
-        obtain ⟨_, _, _, _, rfl⟩ := hks
-        simp [hkb] at hm
+      obtain ⟨-, _, ks, _, _, hl, hk1, -, -⟩ := BeamcProofs.CertCheck.JccSteps.jcc_end cl hop
+        (by omega : cl.pB.steps.val.length ≤ n1 + 1) hb' hkb'
+      rcases hl with ⟨hn0, -, -⟩ | ⟨sb', -, -, sp0, roots0, lv0, room0, rfl⟩
+      · rw [hst] at hn0; cases Result.ok_injective hn0
+      · obtain ⟨m, hm1, hkm⟩ := BeamcProofs.CertCheck.JccSteps.kind_at (by omega : cl.pB.steps.val.length ≤ n1) hb hk1
+        have hm_eq : m = 1 := by omega
+        subst hm_eq
+        simp [hkb] at hkm
 
 /-- **P4's selection at an empty step**: the walk's next step is of the same call, no tail resolver's and past no cut
 edge. `T` is not read there. -/
