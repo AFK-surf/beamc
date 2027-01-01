@@ -38,7 +38,7 @@ theorem callApplyCaughtRow_step {xt : FullSsa.ExceptionTarget}
     (clean : σ.frame.handlers = []) :
     FullSsa.step X.runtime X.code σ =
       finishCaughtCall σ xt.handler
-        (FullSsa.apply X.runtime X.code.exports X.code.funs
+        (FullMachine.apply X.runtime X.code.exports X.code.funs
           { σ with frame := { σ.frame with handlers := [xt.handler] }, stack := [] }
           vm vf vs (.keep (slot X.entry dst))) := by
   obtain ⟨blk, rws, hb', hbe, hcode⟩ := row.code
