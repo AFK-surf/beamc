@@ -518,7 +518,9 @@ theorem emptyPos_macro
           obtain ⟨cd, t, e, hk⟩ := edge_before hI' hop hst ha hc hc' lt (by omega)
           have hz0 : ch = 0 := (hb cd t e hk).2
           have ha0 : ∃ d, Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((τ.st k).m.pc, d) cl.entry := by
-            obtain ⟨-, -, _, d, -, -, -, pos, -⟩ := hpc
+            obtain ⟨-, -, cl1, d, -, -, hc1, pos, -⟩ := hpc
+            rw [hc] at hc1
+            cases hc1
             refine ⟨d, ?_⟩
             rcases pos with ⟨h, -⟩ | h | h
             · exact h
@@ -533,8 +535,9 @@ theorem emptyPos_macro
           have hf' : (τ.st (i' + 1)).func = g := by
             obtain ⟨q, -, e⟩ := step_jccTaken (by rw [hfi]; exact T.code) hopi hcd hstep'
             rw [e]; exact hfi
-          exact (edgeAt_atCut F hg hs hI' hf' hc'
-            (EdgeAtPc.edgeAt_taken_clob F hs hI' hc' hop hf' hstep' hopi hcd hst0)).1
+          let y' : BeamcProofs.RouteB.Checker.Walk.WState := (y.1, y.2.1, { y.2.2.1 with step := v }, y.2.2.2)
+          exact (edgeAt_atCut F hg hs hI' hf' (show (P.W g).C ci y'.2.2.1.step.val = some cl from hc')
+            (EdgeAtPc.edgeAt_taken_clob F hs hI' (y := y') hc' hop hf' hj hb0 hkb hb' hkb' hstep' hopi hcd hst0)).1
   exact ⟨arr P τ.st k', ⟨hat, stubB hat⟩, rfl⟩
 
 omit hB nB in
