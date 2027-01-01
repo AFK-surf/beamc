@@ -3440,6 +3440,6 @@ theorem x86FirstHop_owed_nil {W : Type} {code : List Std.U8} {relocs : List Relo
     {t : EventState X86St W} {m : MachEv.State W} {owed : Trace}
     (h : (x86Cover inv closed running quiet land landOk pcOf noSite trapNoSite).Related t m owed) :
     owed = [] :=
-  blockCover_owed_nil _ (fun hb => hb.1.1) h
+  blockCover_owed_nil _ (fun ⟨hblk, _⟩ => hblk.1) h
 
 end BeamcProofs.Top.CutEndToEndSync
