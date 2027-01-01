@@ -1274,17 +1274,38 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
           obtain ⟨⟨r, b⟩, hrb, htramp⟩ := (bind_eq_ok _ _ _).mp htramp
           have hbt : tramp_ok = b := (Prod.mk.inj (Result.ok_injective htramp)).2.symm
           rw [hi7, bind_ok]
-          have hrb' : _ = ok (r, b) := by
-            convert hrb using 1
-          rw [hrb', bind_ok, hbt]
+          refine (bind_eq_ok _ _ _).mpr ⟨(r, b), ?_, by rw [hbt]⟩
+          refine (show _ = _ by
+            split <;> try rfl
+            congr 1; funext i9; congr 1; funext at0; congr 1
+            split <;> try rfl
+            congr 1; funext i10; congr 1
+            split <;> try rfl
+            congr 1; funext i12; congr 1; funext mo6; congr 1
+            · cases mo6 <;> rfl
+            · funext ⟨r1, mov_ok⟩; congr 1; funext mo7; congr 1
+              cases mo7 <;> rfl).trans hrb
         · rw [if_neg hln] at htramp ⊢
           rw [(Prod.mk.inj (Result.ok_injective htramp)).2]
       · rw [if_neg h1n] at htramp ⊢
         rw [(Prod.mk.inj (Result.ok_injective htramp)).2]
     refine (bind_eq_ok _ _ _).mpr ⟨(p_lhs, tramp_ok), ?_, ?_⟩
-    · convert htramp' using 1
-      dsimp only [p_lhs]
-    dsimp only [p_lhs]
+    · refine (show _ = _ by
+        dsimp only [p_lhs]
+        split <;> try rfl
+        split <;> try rfl
+        congr 1
+        · funext i7; congr 1
+          split <;> try rfl
+          funext i9; congr 1; funext at0; congr 1
+          split <;> try rfl
+          funext i10; congr 1
+          split <;> try rfl
+          funext i12; congr 1; funext mo6; congr 1
+          · cases mo6 <;> rfl
+          · funext ⟨r1, mov_ok⟩; congr 1; funext mo7; congr 1
+            cases mo7 <;> rfl).trans htramp'
+    dsimp only [p_lhs] at h ⊢
     have hr : Rest ⟨ri', lp', co', fr', st, en, re, rp, lc, eb⟩
         ⟨ri', lp', co', fr', st', en', re', rp', lc', eb'⟩ := ⟨rfl, rfl, rfl, rfl⟩
     rw [stub_at_congr hr, propBlock_congr hr] at h
