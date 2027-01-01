@@ -240,10 +240,12 @@ theorem not_inRes (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {k : Nat} (h
           ⟨i, rfl, ⟨hp', -, -, hnh⟩ | ⟨op', ho', he⟩ | ⟨l', hop', -, hcond⟩⟩
       · obtain ⟨l, hl⟩ := (CL _ hlt e he).1 (by
           rcases Nat.lt_or_ge k (j + 2) with hk1 | hk2
-          · rw [show k = j + 1 by omega] at hpc; rw [hpc1] at hpc; omega
-          · rw [show k = j + 2 by omega] at hpc
+          · have hk1' : k = j + 1 := by omega
+            subst hk1'; rw [← hpc, hpc1]; omega
+          · have hk2' : k = j + 2 := by omega
+            subst hk2'
             obtain ⟨-, e2⟩ := BeamcProofs.RouteB.E2.step_cmpRI ho1 (τ.step (j + 1) (hin.le (by omega)))
-            rw [e2] at hpc; simp [MState.adv, MState.setFlags, hpc1] at hpc; omega)
+            rw [← hpc, e2]; simp [MState.adv, MState.setFlags, hpc1])
         refine nl l (Option.some.inj (hop.symm.trans ?_))
         show P.prog.opAt _ _ = _
         rw [hfk_eq, at_, hpc, hfk_eq]
@@ -266,7 +268,9 @@ theorem not_inRes (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {k : Nat} (h
           exfalso
           obtain ⟨opj, hopj, hres_j'⟩ := hcallj
           obtain ⟨hltp, ci, hs, jj, c', hjj, hc', hpc', _⟩ := hp'
-          rw [hfn1] at hltp hs hjj hc' hpc'
+          have hfn1' : (τ.st (j + 1)).func = (τ.st j).func := hfn1
+          generalize (τ.st (j + 1)).func = gf at hltp hs hjj hc' hpc' hfn1'
+          subst hfn1'
           have hT := T _ code
           have hoj : (P.W (τ.st j).func).mf.ops.val[q.val]? = some opj := by
             rw [← hq, ← at_]; exact hopj
@@ -295,6 +299,7 @@ theorem not_inRes (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {k : Nat} (h
         · obtain rfl : i = j := by omega
           obtain ⟨opj, h1, h2⟩ := hcallj
           cases Option.some.inj (h1.symm.trans hop')
+          rcases h2 with ⟨_, _, h2⟩ | ⟨_, h2⟩ | ⟨_, h2⟩ <;> cases h2
         · obtain rfl : i = j + 1 := by omega
           cases Option.some.inj (ho1.symm.trans hop')
     · rcases Nat.lt_or_ge k (j + 3) with h3 | h3
