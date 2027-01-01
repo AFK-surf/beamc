@@ -71,7 +71,7 @@ the row `σ1` the path pairs with it, and the row's step; `σs` holds no excepti
 run's prophecy; when it is the one read off the target's run (`RR`, `H`), a machine that came back with a word for
 the value has the path's source half past the row. -/
 def Starts {World : Type} (X : CutCtx World) (c : Nat) (pi ci : Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : U64)
-    (i : Nat) (psT ps' : certcheck_mach.path_check.P) (st2 : certcheck_mach.MState) (σs : State World) (o : I64Op)
+    (i : Nat) (step : U32) (psT ps' : certcheck_mach.path_check.P) (st2 : certcheck_mach.MState) (σs : State World) (o : I64Op)
     (va vb : FullVal) (npin : Nat → Option (BitVec 64)) (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal))
     (pw : BeamcProofs.CertCheck.PendPin.Rets) (arS0 : BeamcCore.Opt.ssa_sym.sym.Arena)
     (psS0 : certcheck_mach.path_check.P) (wS0 : U64) : Prop :=
@@ -89,7 +89,23 @@ def Starts {World : Type} (X : CutCtx World) (c : Nat) (pi ci : Usize) (ar0 : Be
         (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, (∃ q, RegHolds st2 q r.val) ∧
           ∀ q, RegHolds st2 q r.val → (RR ar0 w0 (i + 1)).reg q = ret) →
         ∀ σ0, SilTo X σ0 σ' →
-          LandAt X c pi arS0 psS0 wS0 ps' (excVn psT ps' npin vn) pw st2.epoch.val σ0)
+          LandAt X c pi arS0 psS0 wS0 ps' (excVn psT ps' npin vn) pw st2.epoch.val σ0 ∧
+          ∀ (hpx : pi.val < X.cert.paths.val.length) (ss : U32) (b0 k0 k_cont : Usize)
+            (sb0 : BeamcCore.Opt.ssa.SsaBlock) (si0 : BeamcCore.Opt.ssa.SsaInstr)
+            (ok_k : U32 × alloc.vec.Vec U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId),
+            (step, ss) ∈ X.cert.paths.val[pi.val].pairs.val →
+            certcheck_mach.path_check.src_row_at X.f X.cert.cut.paths.val[pi.val] ss =
+              ok (some (b0, k0, false)) →
+            k_cont.val = k0.val + 1 →
+            ∃ arS psS, ∃ (Es : Env) (σp : State World),
+              SrcRows X pi (cutBlock X c) arS0 psS0 wS0 b0.val k_cont.val arS psS ∧
+              psS.next_pair.val = ps'.bars.val.length ∧
+              σp.currentModule = X.m ∧ σp.frame.point.pc = blockPc X.f X.base b0.val + k_cont.val ∧
+              EnvDenote (absArena arS) Es X.f X.entry psS σp.frame.regs (b0.val, k_cont.val) ∧
+              EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ X.SrcNames Es ∧
+              (ValLinkV arS arS (excVn psT ps' npin vn) Es ∧ VnIn arS (excVn psT ps' npin vn)) ∧
+              DeadIsMapGet arS psS ps' (excVn psT ps' npin vn) Es ∧
+              BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σp)
 
 variable {World : Type} {X : CutCtx World} {c : Nat} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64}
   {i : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT ps' : certcheck_mach.path_check.P}
@@ -136,7 +152,7 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
     {va vb : FullVal} (rep : ArgsRepr (heapView X.arch X.prog σt) ((List.range 2).map argWord) [va, vb])
     {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
     (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) :
-    Starts X c pi ci ar0 w0 i psT ps' st2 σs (arithOp op) va vb npin vn pw arS0 psS0 wS0 := by
+    Starts X c pi ci ar0 w0 i step psT ps' st2 σs (arithOp op) va vb npin vn pw arS0 psS0 wS0 := by
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   obtain ⟨-, -, ⟨p1, p2⟩, hnb0, ⟨res, hbar⟩, hrec⟩ := barrier_epochs R gcG ht hy hs hpc hsg hi hte
   have hlt := (List.getElem?_eq_some_iff.mp hbar).1
@@ -300,7 +316,7 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
     arithRow_free S.rows (arithRow_at rows hsb at1.md at1.pc hins t1) st1 pk, bad, fun v hv => ?_⟩
   obtain ⟨σ', next, land, pk', at'⟩ := arith_lands (l := l) (r := r) (op := arithOp op) at1.safe (good v hv)
   refine ⟨σ', next, pk', fun RR H pwE ret hret held σ0 sil0 => ?_⟩
-  obtain ⟨b, k, arS, psS, Es', σp, h1', h2', h3', h4', h5', h6', h7', h8', h9', h10', h11', h12', h13', h14', h15', _⟩ :=
+  obtain ⟨b, k_res, arS, psS, Es', σp, h1', h2', h3', h4', h5', h6', h7', h8', h9', h10', h11', h12', h13', h14', h15', eb, ek, hrows⟩ :=
     after σ' σ0 sil0 fun ins' key' hins' _ _ => by
       obtain rfl := Option.some.inj (hins.symm.trans hins')
       refine .inl ⟨land, fun d' r' hd hbar' hp hnp hv' => ?_⟩
@@ -311,6 +327,43 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
       rw [pwE]
       exact pwVal_at hpc hsg ht hi hte fa2 uq ba pfB hp hnp hv' (held bar hbar' r' mem).1 fun q hq =>
         ⟨.Term, v, t1, at', by rw [(held bar hbar' r' mem).2 q hq]; exact hret⟩
-  exact ⟨b, k, arS, psS, Es', σp, h1', h2', h3', h4', h5', h6', h7', h8', h9', h10', h11', h12', h13', h14', h15'⟩
+  refine ⟨⟨b, k_res, arS, psS, Es', σp, h1', h2', h3', h4', h5', h6', h7', h8', h9', h10', h11', h12', h13', h14', h15'⟩, ?_⟩
+  intro hpx' ss b0 k0 k_cont sb0 si0 ok_k hpair hrow_s hkval
+  have hpwS : psS0.bars.val.Pairwise (fun a b => a.step.val < b.step.val) := by
+    have ht_cp := ht; unfold TgtAt at ht_cp
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _bc, _sa, hsr', hal', hpr', htr', hsm', hbf', hbc', _hsa', _hwS⟩ := ht_cp
+    have hs_cp := hs
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, psET, _, _, _, _, _, _, _, _, _, _, _, _, _bcS, _saS, hsrS, halS, hprS, htrS, hsmS, hbcS, _hsaS, hbfS, hloopS, -, -, -, -, -, -, hpsS0_eq⟩ := hs_cp
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := BeamcProofs.CertCheck.CutWalk.startRun_det hsrS hsr'
+    obtain rfl := AliveRun.det hal' halS
+    rw [hpr'] at hprS; simp only [Result.ok.injEq, Prod.mk.injEq, Option.some.injEq] at hprS
+    obtain ⟨rfl, rfl⟩ := hprS
+    rw [htr'] at htrS; simp only [Result.ok.injEq] at htrS; subst htrS
+    rw [hsm'] at hsmS; simp only [Result.ok.injEq] at hsmS; subst hsmS
+    rw [hbf'] at hbfS; simp only [Result.ok.injEq] at hbfS; subst hbfS
+    rw [hbc'] at hbcS; simp only [Result.ok.injEq] at hbcS; subst hbcS
+    obtain ⟨nET, _, _, -, wET⟩ := BeamcProofs.CertCheck.CutWalk.path_loop1_walk hloopS
+    obtain ⟨_, _, crun⟩ := ct
+    have cr0 : CurRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
+        { step := 0#u32, choice := 0#u32 } tr := by
+      unfold CurRun; simpa [BeamcProofs.Ssa.deref_val] using crun
+    rw [show psS0.bars = psET.bars from congrArg (·.bars) hpsS0_eq]
+    exact BeamcProofs.CertCheck.CutWalk.bars_pairwise_lt sf wET rfl cr0 rfl
+  obtain ⟨barz, hbz_p, hpz, -⟩ := BeamcProofs.CertCheck.CallReturned.pair_barrier_pairs hpb
+  have est : barz.step = step := by
+    rw [hbz] at hbz_p
+    have hbeq := Option.some.inj hbz_p
+    exact congrArg (·.step) hbeq.symm
+  rw [est, hn] at hpz
+  obtain ⟨_, r2, -, -⟩ := rows_count h2.rows rfl (by intro e; rw [h2.left]; simp)
+  have runs : fr ≠ ssa_sym.sym.NONE → k.val ≤ fr.val := fun hneF =>
+    Nat.le_of_not_lt fun hlt => r2 h2.left fr.val (Nat.zero_le _) hlt ⟨hneF, rfl⟩
+  have hpos : b' = b0.val ∧ k.val = k0.val :=
+    BeamcProofs.CertCheck.CallReturned.rowAt_pos_of_step hA hs hpc hpx' hpair hrow_s h1 h2 hpz hpwS
+      (List.getElem?_eq_some_iff.mp hins).1 runs
+  have hb_eq : b = b0.val := eb.trans hpos.1
+  have hk_eq : k_res = k_cont.val := by rw [ek, hpos.2, hkval]
+  rw [hb_eq, hk_eq] at hrows h5' h6'
+  exact ⟨arS, psS, Es', σp, hrows, h3', h4', h5', h6', h7', h8', h9', h10', h11', h15'⟩
 
 end BeamcProofs.CertCheck.ArithPair
