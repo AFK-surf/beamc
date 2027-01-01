@@ -1279,8 +1279,10 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
           split
           · rename_i hlt; rw [if_pos hlt] at hrb
             obtain ⟨i9, hi9, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
+            have hi9e : i9 = i7 := Result.ok_injective (hi9.symm.trans hi7)
+            subst hi9e
             obtain ⟨at0, hat0, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
-            rw [hi9, bind_ok, hat0, bind_ok]
+            rw [bind_ok, hat0, bind_ok]
             split
             · rename_i hnp; rw [if_pos hnp] at hrb
               obtain ⟨i10, hi10, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
@@ -1326,7 +1328,7 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
           · rw [if_pos hln, if_pos hln]
             apply congrArg (Std.bind (lift (UScalar.cast .Usize h1)))
             funext i7
-            apply congrArg (fun x => Std.bind x _)
+            apply congrArg (fun x => Std.bind x (fun p => ok (p_lhs, p.2)))
             by_cases hlt : i7 < lp'.len
             · rw [if_pos hlt, if_pos hlt]
               apply congrArg (Std.bind (lift (UScalar.cast .Usize h1)))
@@ -1356,7 +1358,6 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
             · rw [if_neg hlt, if_neg hlt]
           · rw [if_neg hln, if_neg hln]
         · rw [if_neg h1n, if_neg h1n]).trans htramp_ok
-    dsimp only at h ⊢
     have hr : Rest p_lhs
         ⟨ri', lp', co', fr', st', en', re', rp', lc', eb'⟩ := ⟨rfl, rfl, rfl, rfl⟩
     rw [stub_at_congr hr, propBlock_congr hr] at h
