@@ -531,4 +531,15 @@ theorem RealLift.atomMap_linked {core : BeamcCore.Opt.ssa.SsaProgram} (real : Re
     Frontend.atomId real.link m i = some g.val :=
   atomMap_linked_of real.lifts real.prepares linkNames atModule atCtx mapped
 
+/-- **The linked atom table has no duplicate names** (`AX_IMM_ARITH`'s `names.Nodup`; the
+program's global table is `AtomCollector.finish`'s `names`, `finish_ids`). Unlike the per-module
+`atomNamesUnique`, this is the table the link's `names` are (`linkNames`). -/
+theorem atomTable_nodup {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
+    (lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core)) :
+    core.atom_table.val.Nodup := by
+  obtain ⟨plan, prepared, _, _, atoms, _⟩ := BeamcProofs.Sim.BeamToSsa.LiftProgram.lift_program_tables lifts
+  obtain ⟨col, _, finished, small, _⟩ := LiftAtomMap.prepared_atom_maps prepared
+  rw [atoms]
+  exact (BeamcProofs.Lift.AtomSort.finish_ids small finished).1
+
 end BeamcProofs.Top.LiftHopGeneric
