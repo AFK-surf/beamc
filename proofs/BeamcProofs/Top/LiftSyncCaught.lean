@@ -213,12 +213,12 @@ theorem typed_reachable_sync
     {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
     {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
     {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
-    (fits : LiftTypedStep.Fits real) (marked : LiftTypedStep.MarkedReturns runtime real)
+    (fits : LiftTypedModule.Fits real) (marked : LiftTypedStep.MarkedReturns runtime real)
     {entry s : State World} (clean : CleanEntry entry) (tabled : TabledEntry real.folded entry)
     (hr : ReachableSync runtime commutes drainPrefix
       (resumeStep (LiftGuard.sourceStep runtime real.folded)) entry s) :
-    LiftHeldRegs.StateHeld (LiftTypedStep.Held real) s := by
-  have go : CaughtInv real.folded s ∧ LiftHeldRegs.StateHeld (LiftTypedStep.Held real) s := by
+    LiftHeldRegs.StateHeld (LiftTypedRun.Held real) s := by
+  have go : CaughtInv real.folded s ∧ LiftHeldRegs.StateHeld (LiftTypedRun.Held real) s := by
     induction hr with
     | refl => exact ⟨clean.caughtInv real.folded, LiftTypedStep.typed_entry fits clean tabled⟩
     | @step x y tr _ hstep ih =>
