@@ -202,14 +202,25 @@ theorem jcc_event (sf : SegFwd s) {cond : beamc_core.mach.Cond} {l : U32} (ho : 
   | none =>
     exfalso
     rcases sh with ⟨-, -, -, h4⟩ | ⟨-, l', ks, ⟨e, v, ⟨k1, -⟩, -⟩, hl⟩
-    · obtain ⟨ks, k1, rfl | ⟨x, t, e, rfl⟩⟩ := h4 ho'
+    · obtain ⟨ks, k1, rfl | ⟨x, t, e, rfl⟩ | ⟨_, x, t, e, -, -, rfl⟩⟩ := h4 ho'
       · exact no k1 (by simp)
       · exact no k1 (by simpa using pB x t e)
-    · rcases hl with ⟨-, -, x, t, e', rfl⟩ | ⟨sb, h, -⟩
+      · refine no k1 fun k hk => ?_
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
+        rcases hk with rfl | rfl
+        · exact pB _ _ _
+        · exact pF
+    · rcases hl with ⟨-, -, x, t, e', rfl | rfl⟩ | ⟨sb, h, -⟩
       · refine no k1 fun k hk => ?_
         simp only [List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil, or_false] at hk
         rcases hk with rfl | rfl
         · exact pB _ _ _
+        · exact pE
+      · refine no k1 fun k hk => ?_
+        simp only [List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil, or_false] at hk
+        rcases hk with rfl | rfl | rfl
+        · exact pB _ _ _
+        · exact pF
         · exact pE
       · rw [ho'] at h
         cases Result.ok_injective h
