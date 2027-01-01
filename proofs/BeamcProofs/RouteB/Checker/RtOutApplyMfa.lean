@@ -441,7 +441,7 @@ theorem apply_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
   obtain ⟨op0, a3, k, imm0, xs, ro, ar1, which, h3, hk3, hx, gr, hk, -, q0, r0, rets, arc, ard, hq0, hr0, hrets,
     hcc, hcr, gA⟩ := applyMfa_step I (F.table.noErr ci hs) H.call hop ha first
   have isA : IsApply op0 := which.imp And.left And.left
-  obtain ⟨hopE, -, hres, nn⟩ := iter_args H.iter ha hk
+  obtain ⟨hopE, himmE, hres, nn⟩ := iter_args H.iter ha hk
   have hlen : args.val.length = k.val + 2 := by
     have h := (BeamcProofs.CertCheck.SameArgs.resolveAll_good R0 hres).1
     rw [deref_val] at h
@@ -488,7 +488,7 @@ theorem apply_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
             r.callApply hopK (by nofun) F.edge.wf md (BeamcProofs.SsaSym.Ext.safeFrom_now safe)
           injection heq with hdst hm hfn hus' _
           subst hdst hm hfn hus'
-          exact ⟨vm, vf, vs, .inr (.inl ⟨⟨_, _, _, _, _, hr, hbimm.trans (himm rfl)⟩, b, n, sb, dst, m, fn, us, cRow⟩),
+          exact ⟨vm, vf, vs, .inr (.inl ⟨⟨_, _, _, _, _, hr, himmE.symm.trans (hbimm.trans (himm rfl))⟩, b, n, sb, dst, m, fn, us, cRow⟩),
             resTy (by intro _ _ _ h; cases h) (T := .Term) (fun d hd => by
               obtain rfl : d = dst := by simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using hd
               exact cRow.ty)
@@ -566,7 +566,7 @@ theorem apply_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
         unfold mach_verify.segprod.B_TAIL_APPLY certcheck_mach.path_check.B_CALL_APPLY
         decide
       · refine ⟨.atom m.val, .atom fn.val, vs,
-          .inr (.inr (.inl ⟨⟨_, _, _, _, _, hr, hbimm⟩, b, n, sb, dst, m, fn, bargs, rfl, rfl, cRow⟩)),
+          .inr (.inr (.inl ⟨⟨_, _, _, _, _, hr, himmE.symm.trans hbimm⟩, b, n, sb, dst, m, fn, bargs, rfl, rfl, cRow⟩)),
           resTy (F.fwd ci hs) _ H.path.2.2.1 H.facts2.2.2.1, ?_⟩
         rw [hlen_b]
         have hrange : (List.range (bargs.val.length + 2)).map (applyWord P.arch mabi σt) =
@@ -885,7 +885,7 @@ theorem out_tailApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
   -- both sides at the call
   obtain ⟨vm, vf, vs, X⟩ := apply_at R0 S r hg G cs init here hop trav hI hp hx hl hk stack A he ra run stop pk hcop
   obtain ⟨b, sb, m, fn, xs, aRow⟩ : ∃ b sb m fn us, ApplyRow (P.X g) σ1 b sb m fn us vm vf vs := by
-    rcases X.src with ⟨-, h⟩ | ⟨⟨_, _, _, _, _, h⟩, -⟩ | ⟨⟨_, _, _, _, _, h⟩, -⟩ | ⟨⟨_, _, _, _, _, h⟩, -⟩
+    rcases X.src with ⟨-, h⟩ | ⟨⟨_, _, _, _, _, h, -⟩, -⟩ | ⟨⟨_, _, _, _, _, h, -⟩, -⟩ | ⟨⟨_, _, _, _, _, h⟩, -⟩
     · exact h
     · rw [hT.1] at h
       cases h
