@@ -353,30 +353,75 @@ theorem land_op {ci : Usize} (hs : ci.val < (P.X g).segs.val.length) {j : Nat}
     rw [hfi, hpi]
     exact hopc
   have hj := (T.inv ci hs).lt hc
-  have hB1 : B P R.T.st (i + 1) := by
-    refine b_after hg hs hj hc run hki hfi hpi nl out' pass ?_ ?_
-    · rintro sb ⟨cd, l, h, hsb⟩
-      rw [hfi, nst cd l (Option.some.inj (hopi.symm.trans h))] at hsb
-      cases Result.ok_injective hsb
-    · rintro ⟨h, -⟩
-      exact dull_notRes hopi dl h
-  obtain rfl : k' = i + 1 := by
-    rcases Nat.lt_or_ge (i + 1) k' with h | h
-    · exact absurd hB1 (nB _ (by show k < i + 1; omega) h)
-    · have : i < k' := hik
-      omega
-  obtain ⟨h1, h2⟩ := land htbl hP (R := R) (Nat.le_of_lt hlt) hin nr fun m x y => by
-    rcases Nat.lt_or_ge m i with h | h
-    · exact passed_dull h0 hz thunk htbl T (hin.le (Nat.le_succ i)) hf (fun _ => out) pass m x h
-    · obtain rfl : m = i := by omega
-      refine ⟨c.op, hopi, dl, ?_⟩
-      rintro (⟨l, -, np, -⟩ | ⟨l, _, _, h, -⟩)
-      · refine np ?_
-        unfold Produced
-        rw [hfi]
-        exact ⟨hg, ci, hs, _, c, hj, hc, hpi.symm, nl⟩
-      · exact nj l (Option.some.inj (hopi.symm.trans h))
-  exact ⟨h1.trans hf, h2⟩
+  have hnres : ¬ AtResolver P (R.T.st i) := by
+    rintro ⟨h, -⟩
+    exact dull_notRes hopi dl h
+  have hnstub : ∀ sb, ¬ AtStub P (R.T.st i) sb := by
+    rintro sb ⟨cd, l, h, hsb⟩
+    rw [hfi, nst cd l (Option.some.inj (hopi.symm.trans h))] at hsb
+    cases Result.ok_injective hsb
+  by_cases hB1 : B P R.T.st (i + 1)
+  · obtain rfl : k' = i + 1 := by
+      rcases Nat.lt_or_ge (i + 1) k' with h | h
+      · exact absurd hB1 (nB _ (by show k < i + 1; omega) h)
+      · have : i < k' := hik
+        omega
+    obtain ⟨h1, h2⟩ := land htbl hP (R := R) (Nat.le_of_lt hlt) hin nr fun m x y => by
+      rcases Nat.lt_or_ge m i with h | h
+      · exact passed_dull h0 hz thunk htbl T (hin.le (Nat.le_succ i)) hf (fun _ => out) pass m x h
+      · obtain rfl : m = i := by omega
+        refine ⟨c.op, hopi, dl, ?_⟩
+        rintro (⟨l, -, np, -⟩ | ⟨l, _, _, h, -⟩)
+        · refine np ?_
+          unfold Produced
+          rw [hfi]
+          exact ⟨hg, ci, hs, _, c, hj, hc, hpi.symm, nl⟩
+        · exact nj l (Option.some.inj (hopi.symm.trans h))
+    exact ⟨h1.trans hf, h2⟩
+  · have hhj : HandlerJump P (R.T.st (i + 1)) := by
+      by_contra hnhj
+      exact hB1 (b_after hg hs hj hc run hki hfi hpi nl out' pass hnstub hnres hnhj)
+    have hlt' : i + 1 < k' := by
+      rcases Nat.lt_or_ge (i + 1) k' with h | h
+      · exact h
+      · have : i + 1 = k' := by omega
+        exact absurd (this ▸ hB) hB1
+    have hB2 : B P R.T.st (i + 2) := MacroBounds.b_of_handler hhj
+    obtain rfl : k' = i + 2 := by
+      rcases Nat.lt_or_ge (i + 2) k' with h | h
+      · exact absurd hB2 (nB _ (by show k < i + 2; omega) h)
+      · omega
+    obtain ⟨q, cal, l_h, hpq, -, -, hrh, hop1, -⟩ := hhj
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hj2, hpb, -⟩ :=
+      BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hrh
+    obtain ⟨h1, h2⟩ := land htbl hP (R := R) (Nat.le_of_lt hlt) hin nr fun m x y => by
+      rcases Nat.lt_or_ge m i with h | h
+      · exact passed_dull h0 hz thunk htbl T (hin.le (Nat.le_succ i)) hf (fun _ => out) pass m x h
+      · rcases Nat.lt_or_ge m (i + 1) with h' | h'
+        · obtain rfl : m = i := by omega
+          refine ⟨c.op, hopi, dl, ?_⟩
+          rintro (⟨l, -, np, -⟩ | ⟨l, _, _, h, -⟩)
+          · refine np ?_
+            unfold Produced
+            rw [hfi]
+            exact ⟨hg, ci, hs, _, c, hj, hc, hpi.symm, nl⟩
+          · exact nj l (Option.some.inj (hopi.symm.trans h))
+        · obtain rfl : m = i + 1 := by omega
+          refine ⟨.Jcc .Eq l_h, hop1, ⟨nofun, nofun, id, nofun⟩, ?_⟩
+          rintro (⟨l, h, -, hu⟩ | ⟨l, _, _, h, -⟩)
+          · cases Option.some.inj (hop1.symm.trans h)
+            have hfl : (R.T.st (i + 1)).func = g := by
+              have hs' := R.T.step i (hin.le (by omega))
+              exact (dull_step htbl hs' hopi dl).1.trans hfi
+            rw [hfl] at hu hpb hpq
+            have : P.prog.opAt g (q.val + 6) = some (.Jcc .Eq l_h) := by
+              unfold opOf at hop1; rwa [hfl, hpq] at hop1
+            unfold MachEv.Prog.opAt at this
+            rw [T.code, hj2] at this
+            cases Option.some.inj this
+            exact hpb hu
+          · cases Option.some.inj (hop1.symm.trans h)
+    exact ⟨h1.trans hf, h2⟩
 
 omit hRB h0 hz thunk T hg CL run in
 /-- **Over one op.** -/
@@ -440,8 +485,24 @@ theorem land_silent (F : WalkPos.FnFacts P g) (E0 : EntryLabel P g) {ci : Usize}
       have := hlen (k' - 1) (by show k' - 1 < k'; omega) n h
       omega
     rw [hRB] at hB nB
+    have nhj : ∀ m, k ≤ m → m < k' → R.T.st m = movePc (R.T.st k) c.pos.val → ¬ HandlerJump P (R.T.st (m + 1)) := by
+      rintro m - hm hsm ⟨q, cal', l', hpq, -, -, hrh, -, -⟩
+      have hfm : (R.T.st m).func = g := by rw [hsm]; exact hf
+      have hpm : (R.T.st m).m.pc = c.pos.val := by rw [hsm]; rfl
+      have hopm : P.prog.opAt (R.T.st m).func (R.T.st m).m.pc = some (.FrameExit f) := by
+        rw [hfm, hpm]; unfold opOf at hopk; rw [hf, hpc, hx] at hopk; exact hopk
+      have hstep := R.T.step m (hin.le hm)
+      obtain ⟨hfn1, hpc1⟩ := BeamcProofs.RouteB.E2.step_frameExit hopm hstep
+      obtain ⟨-, -, -, -, -, -, -, -, -, -, ⟨imm_c, hcmp1, -⟩, -, -, -⟩ :=
+        BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hrh
+      rw [hfn1, hfm] at hcmp1
+      have hq5 : c.pos.val = q.val + 5 := by omega
+      rw [hfm, hpm, hq5] at hopm
+      unfold MachEv.Prog.opAt at hopm
+      rw [T.code, hcmp1] at hopm
+      cases hopm
     obtain ⟨n, -, no, b1, -, pass⟩ := SilentRun.silent_run_at (τ := trajOf R) h0 hz thunk T hP F E0 hg hlt hin hB run
-      hf hs hc ha nl nc off
+      hf hs hc ha nl nc off nhj
     have hn : n = 0 := by
       rcases Nat.eq_zero_or_pos n with h | h
       · exact h

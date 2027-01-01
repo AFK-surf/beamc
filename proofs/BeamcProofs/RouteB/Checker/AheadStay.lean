@@ -494,7 +494,7 @@ theorem kept_branch (CL : CutLabels P g) (hf : (R.T.st k.1).func = g) {ci : Usiz
     exact c.atOp
   have off : P.tbl.calleeAt P.prog g c.pos.val = none := by simp [MachEv.AbiTable.calleeAt, hopc]
   obtain ⟨i, -, hk', hev, hin, hsi, -⟩ := op_step hRB h0 hz thunk T CL hop he run hf ha
-    (fun l' h => by rw [hj] at h; cases h) (fun f h => by rw [hj] at h; cases h) fun i hki _ hsi out _ pass => by
+    (fun l' h => by rw [hj] at h; cases h) (fun f h => by rw [hj] at h; cases h) fun i hki hik hsi out _ pass => by
       have hfi : (R.T.st i).func = g := by rw [hsi]; exact hf
       have hpi : (R.T.st i).m.pc = c.pos.val := by rw [hsi]; rfl
       refine b_after hg hs ((T.inv ci hs).lt hc) hc run hki hfi hpi (fun l' h => by rw [hj] at h; cases h) out pass
@@ -511,7 +511,7 @@ theorem kept_branch (CL : CutLabels P g) (hf : (R.T.st k.1).func = g) {ci : Usiz
       · rintro ⟨q, cal', l', hpq, -, -, hrh, hop1, -⟩
         obtain ⟨-, -, -, -, -, -, -, -, -, -, ⟨imm_c, hcmp1, -⟩, -, -, -⟩ :=
           BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hrh
-        have hstep := R.T.step i (hin.le (by omega))
+        have hstep := R.T.step i hik
         have hopi : P.prog.opAt (R.T.st i).func (R.T.st i).m.pc = some (.Jcc cond l) := by
           rw [hfi, hpi]; exact hopc
         obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(R.T.st i).func]? = some ops := by
@@ -539,7 +539,7 @@ omit Sh in
 /-- `kept_silent` where the boundary is at the op itself. -/
 theorem kept_here (hP : ProducerOf P) (F : FnFacts P g) (E0 : EntryLabel P g) (hf : (R.T.st k.1).func = g)
     {ci : Usize} (hs : ci.val < (P.X g).segs.val.length) {j : Nat} {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
-    (hc : (P.W g).C ci j = some c) (hpc : (R.T.st k.1).m.pc = c.pos.val)
+    (hc : (P.W g).C ci j = some c) (hpc : (R.T.st k.1).m.pc = c.pos.val) (hx : ∃ f, c.op = .FrameExit f)
     (nl : ∀ l, c.op ≠ .Label l) (nj : ∀ cond l, c.op ≠ .Jcc cond l)
     (off : P.tbl.calleeAt P.prog g c.pos.val = none) (nc : ∀ f n, c.op ≠ .CallFunc f n)
     (ni : ∀ r n, c.op ≠ .CallInd r n) (ne : ¬ EndOp c.op) (nt : c.op ≠ .Trap)
@@ -562,9 +562,26 @@ theorem kept_here (hP : ProducerOf P) (F : FnFacts P g) (E0 : EntryLabel P g) (h
     have := hlen (k' - 1) (by show k' - 1 < k'; omega) n h
     omega
   rw [hRB] at hB nB
+  have nhj : ∀ m, k ≤ m → m < k' → R.T.st m = movePc (R.T.st k) c.pos.val → ¬ HandlerJump P (R.T.st (m + 1)) := by
+    rintro m - hm hsm ⟨q, cal', l', hpq, -, -, hrh, -, -⟩
+    obtain ⟨f, hfx⟩ := hx
+    have hfm : (R.T.st m).func = g := by rw [hsm]; exact hf
+    have hpm : (R.T.st m).m.pc = c.pos.val := by rw [hsm]; rfl
+    have hopm : P.prog.opAt (R.T.st m).func (R.T.st m).m.pc = some (.FrameExit f) := by
+      rw [hfm, hpm, hopc, hfx]
+    have hstep := R.T.step m (hin.le hm)
+    obtain ⟨hfn1, hpc1⟩ := BeamcProofs.RouteB.E2.step_frameExit hopm hstep
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, ⟨imm_c, hcmp1, -⟩, -, -, -⟩ :=
+      BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hrh
+    rw [hfn1, hfm] at hcmp1
+    have hq5 : c.pos.val = q.val + 5 := by omega
+    rw [hfm, hpm, hq5] at hopm
+    unfold MachEv.Prog.opAt at hopm
+    rw [T.code, hcmp1] at hopm
+    cases hopm
   obtain ⟨n, -, no, b1, hsi, pass⟩ := SilentRun.silent_run_at (τ := trajOf R) h0 hz thunk T hP F E0 hg hlt hin hB
     run hf
-    hs hc ha nl nj off
+    hs hc ha nl nj off nhj
   obtain rfl : k' = k + n + 1 := by
     rcases Nat.lt_trichotomy k' (k + n + 1) with h | h | h
     · exact absurd hB (no k' hlt (by omega))
@@ -587,7 +604,8 @@ theorem kept_silent (hP : ProducerOf P) (F : FnFacts P g) (E0 : EntryLabel P g) 
     (nl : ∀ l, c.op ≠ .Label l) (nj : ∀ cond l, c.op ≠ .Jcc cond l)
     (off : P.tbl.calleeAt P.prog g c.pos.val = none) (nc : ∀ f n, c.op ≠ .CallFunc f n)
     (ni : ∀ r n, c.op ≠ .CallInd r n) (ne : ¬ EndOp c.op) (nt : c.op ≠ .Trap)
-    (view : (MachEv.heapView P.arch P.prog (R.T.st k.1)).Le (MachEv.heapView P.arch P.prog (R.T.st k'.1))) :
+    (view : (MachEv.heapView P.arch P.prog (R.T.st k.1)).Le (MachEv.heapView P.arch P.prog (R.T.st k'.1)))
+    (nhj : ∀ m, k.1 ≤ m → InLen R.T.len (m + 1) → R.T.st m = movePc (R.T.st k.1) c.pos.val → ¬ HandlerJump P (R.T.st (m + 1))) :
     Kept P mabi σs (R.T.st k.1) ev (R.T.st k'.1) ∧ OffAt R k k' := by
   have hopc : P.prog.opAt g c.pos.val = some c.op := by
     unfold MachEv.Prog.opAt
@@ -596,10 +614,10 @@ theorem kept_silent (hP : ProducerOf P) (F : FnFacts P g) (E0 : EntryLabel P g) 
   have far : ¬ InRes P R.T.st k.1 → Kept P mabi σs (R.T.st k.1) ev (R.T.st k'.1) ∧ OffAt R k k' :=
       fun out => by
     obtain ⟨i, -, hk', hev, hin, hsi, -⟩ := op_step_out hRB h0 hz thunk T (cutLabels_of F E0) hop he run hf ha nl out
-      fun i hki _ hsi out _ pass => by
+      fun i hki hik hsi out _ pass => by
         have hfi : (R.T.st i).func = g := by rw [hsi]; exact hf
         have hpi : (R.T.st i).m.pc = c.pos.val := by rw [hsi]; rfl
-        refine b_after hg hs ((T.inv ci hs).lt hc) hc run hki hfi hpi nl out pass ?_ ?_
+        refine b_after hg hs ((T.inv ci hs).lt hc) hc run hki hfi hpi nl out pass ?_ ?_ (nhj i hki hik hsi)
         · rintro sb ⟨cd, l, h, -⟩
           unfold opOf at h
           rw [hfi, hpi, hopc] at h
@@ -620,7 +638,7 @@ theorem kept_silent (hP : ProducerOf P) (F : FnFacts P g) (E0 : EntryLabel P g) 
     have hpc : (R.T.st k.1).m.pc = c.pos.val := by
       rw [← hy] at hz'
       exact congrArg Prod.fst hz'
-    exact kept_here htbl hRB h0 hz thunk T hg hop he run ahead np keep hP F E0 hf hs hc hpc nl nj off nc ni ne nt view
+    exact kept_here htbl hRB h0 hz thunk T hg hop he run ahead np keep hP F E0 hf hs hc hpc hx nl nj off nc ni ne nt view
   | goto c' hx' hr _ _ _ _ =>
     subst hx'
     refine far (run.res c'.op ?_ (goto_notExit c' hr))
