@@ -260,7 +260,8 @@ theorem resumed_not_stuck_sync
     {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
     {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
     {step : Opt.FullPassSound.StepFn (State World)} {entry s : State World}
-    (safe : SafeFromCut (addSyncEdge runtime commutes drainPrefix (resumeStep step)) step entry)
+    (safe : ∀ n tr s', RelSeg (addSyncEdge runtime commutes drainPrefix (resumeStep step))
+      entry n tr s' → step s' ≠ .stuck)
     (hr : ReachableSync runtime commutes drainPrefix (resumeStep step) entry s) :
     step s ≠ .stuck := by
   obtain ⟨n, tr, seg⟩ := relSeg_of_reachableSync hr
