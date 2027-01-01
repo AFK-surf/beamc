@@ -1753,7 +1753,7 @@ theorem src_projs_step_empty_of_exc
       y.2.1.pairs = px.pairs ∧
       (y.2.2.2.2.2.1 = true → y.2.2.2.2.1 ≠ step) ∧
       (∀ p ∈ y.2.2.1.val, p.at ≠ step))
-    (fun y => ∀ p ∈ y.2.2.1.val, p.at ≠ step)
+    (fun y => ∀ p ∈ y.val, p.at ≠ step)
     ?_ ?_ _ _
     ⟨hf1_eq, rfl, (fun _ => hstep.symm), (fun _ hm => by cases hm)⟩ h
   · rintro ⟨f0, px1, o, al, a, op, cur_bi, ss⟩ x' ⟨hf0, hpxeq, hcl, hno⟩ step'
