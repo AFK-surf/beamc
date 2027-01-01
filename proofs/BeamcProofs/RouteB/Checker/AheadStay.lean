@@ -579,8 +579,8 @@ theorem kept_here (hP : ProducerOf P) (F : FnFacts P g) (E0 : EntryLabel P g) (h
       cases hs with
       | localOp _ hf' hm' _ => simp [MachEv.Prog.opAt, hf'] at hop'; cases hm' <;> simp_all
       | rtCall _ hc' _ _ => simp [MachEv.AbiTable.calleeAt, hop'] at hc'
-      | frameNop _ _ _ _ => exact ⟨rfl, rfl⟩
-      | frameExit _ _ _ _ post => exact ⟨rfl, post.2.2.2.2.2.1⟩
+      | frameNop _ _ _ => exact ⟨rfl, rfl⟩
+      | frameExit _ _ _ post => exact ⟨rfl, post.2.2.2.2.2.1⟩
       | _ => all_goals (try rw [hop'] at *; simp_all)
     obtain ⟨hfn1, hpc1⟩ := hpc_of hstep hopm
     obtain ⟨-, -, -, -, -, -, -, -, -, -, ⟨imm_c, hcmp1, -⟩, -, -, -⟩ :=
