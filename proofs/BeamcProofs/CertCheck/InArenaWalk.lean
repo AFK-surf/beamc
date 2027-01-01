@@ -315,7 +315,7 @@ theorem tgt_event_kept (R : Reads) {ar ar2 : Arena} {seg : opt_verify.seg.Segmen
         simpa [RegHolds, hst2A] using hx
       rcases hall x hx' with heq | ⟨k0, hbo, hk0, hk1, hk2⟩
       · exact .inl (by rw [hst2A]; exact heq)
-      · exact .inr ⟨k0, BeamcProofs.CertCheck.YoungBelowHeap0.base_off_prefix hpreB2 hbo, hk0, by rw [hst2A]; exact hk1, hk2⟩
+      · exact .inr ⟨k0, by rw [hst2A]; exact BeamcProofs.CertCheck.YoungBelowHeap0.base_off_prefix hpreB2 hbo, hk0, by rw [hst2A]; exact hk1, hk2⟩
     · rw [hst2A]; exact h2.trans k.2.2
   | Branch step cond taken =>
     unfold certcheck_mach.path_check.tgt_event at h
