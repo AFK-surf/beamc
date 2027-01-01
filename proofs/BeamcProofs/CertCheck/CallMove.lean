@@ -1395,8 +1395,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
                 simp only [Std.bind_ok] at his'
                 obtain ⟨b1, -, his'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp his'
                 cases b1
-                · rw [if_neg Bool.false_ne_true] at his'
-                  unfold ssa_sym.ssa.instr_sym_ext ssa_sym.ssa.instr_sym at his'
+                · unfold ssa_sym.ssa.instr_sym_ext ssa_sym.ssa.instr_sym at his'
                   simp [core.option.Option.is_some, ssa_sym.ssa.other] at his'
                   rw [← his'.1] at hkf; cases hkf
                 · rw [if_pos rfl] at his'
@@ -1416,23 +1415,9 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
               · exfalso
                 unfold certcheck_mach.path_check.instr_sym at his'
                 simp only [Std.bind_ok] at his'
-                obtain ⟨b1, -, his'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp his'
-                cases b1
-                · rw [if_neg Bool.false_ne_true] at his'
-                  unfold ssa_sym.ssa.instr_sym_ext ssa_sym.ssa.instr_sym at his'
-                  simp [core.option.Option.is_some, ssa_sym.ssa.other] at his'
-                  rw [← his'.1] at hkf; cases hkf
-                · rw [if_pos rfl] at his'
-                  obtain ⟨b2, -, his'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp his'
-                  cases b2
-                  · rw [if_neg Bool.false_ne_true] at his'
-                    unfold ssa_sym.ssa.instr_sym_ext ssa_sym.ssa.instr_sym at his'
-                    simp [core.option.Option.is_some, ssa_sym.ssa.other] at his'
-                    rw [← his'.1] at hkf; cases hkf
-                  · rw [if_pos rfl] at his'
-                    obtain ⟨v, -, his'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp his'
-                    obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective his')
-                    cases hkf
+                unfold ssa_sym.ssa.instr_sym_ext ssa_sym.ssa.instr_sym at his'
+                simp [core.option.Option.is_some, ssa_sym.ssa.other] at his'
+                rw [← his'.1] at hkf; cases hkf
               · cases hadd
             · dsimp only at hpr'; rw [hpr'] at hi'; cases hi'
               rcases hk with hkf | ⟨-, hadd⟩
