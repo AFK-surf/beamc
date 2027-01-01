@@ -173,7 +173,8 @@ theorem arr_jmp {P : WProg World} {st : Nat → MachEv.State World} {i : Nat} {l
       cases Option.some.inj (ho.symm.trans hop)
   · rintro ⟨-, -, i', h, ⟨_, _, _, _, _, _, _, ho, -⟩, -⟩
     obtain rfl : i' = i := by omega
-    cases Option.some.inj (ho.symm.trans hop)
+    rw [hop] at ho
+    exact absurd ho (by simp)
 
 /-- **`FollowedAt`** of a run followed at these boundaries, cut points and propagation codes. -/
 theorem followedAt {P : WProg World} {mabi : MachEv.Abi} {s0 : MachEv.State World}
