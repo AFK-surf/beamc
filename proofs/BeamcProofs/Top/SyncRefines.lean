@@ -472,4 +472,75 @@ theorem RankedSimulationRel.terminalCut {St World : Type}
   simp only [eraseInternalEvents_append, List.append_assoc] at same projected ⊢
   rw [projected, ← List.append_assoc, ← same]
 
+/-- **Lag-flushing `RankedSimulationRel` → `NativeRefinesCut`** over any relational `srcEdge`:
+handles arbitrary `owed` lag on finite paths (`prefixesCut`, `terminalCut`) and any infinite run
+whose lag eventually returns to `[]` (`hflush`). -/
+theorem RankedSimulationRel.refinesCut_of_flush {St World : Type}
+    {edge : EventState St World → Trace → EventState St World → Prop}
+    {abi : EventABI St World}
+    {srcEdge : State World → Trace → State World → Prop}
+    {srcEnds : State World → Trace → Final → Prop}
+    {srcBlock : State World → Trace → State World → Prop}
+    (sim : RankedSimulationRel edge (EventFinal abi) srcEdge srcEnds)
+    {native : EventState St World} {start : State World}
+    (initial : sim.related native start [])
+    (progress : ∀ trace reached, EventPath edge native trace reached →
+      (∃ events next, edge reached events next) ∨ (∃ last final, EventFinal abi reached last final) ∨
+        abi.failStopAt reached.cpu ∨ ∃ e, abi.envEndAt reached.cpu reached.world e)
+    (hflush : ∀ (states : Nat → EventState St World) (events : Nat → Trace),
+      NativeInfiniteRun edge native states events →
+      ∃ (s : Nat → State World) (owed : Nat → Trace) (k : Nat → Nat) (tr : Nat → Trace),
+        s 0 = start ∧ owed 0 = [] ∧
+        (∀ i, RelSeg srcEdge (s i) (k i) (tr i) (s (i + 1))) ∧
+        (∀ i, sim.related (states i) (s i) (owed i)) ∧
+        (∀ i, eraseInternalEvents (owed i ++ events i) = eraseInternalEvents (tr i ++ owed (i + 1))) ∧
+        (∀ i, ∃ t, 0 < k (i + t)) ∧
+        (∀ i, ∃ t, owed (i + t) = [])) :
+    NativeRefinesCut edge abi native srcEdge srcEnds srcBlock start where
+  prefixes _ _ path := sim.prefixesCut initial path
+  terminal _ _ _ _ path ended := sim.terminalCut initial path ended
+  progress := progress
+  diverges states events run := by
+    obtain ⟨s, owed, k, tr, hs0, ho0, hseg, _, heq, hmove, hfl⟩ := hflush states events run
+    obtain ⟨originStates, originEvents, hrun, hvis⟩ := flatten_relSegs s k tr hseg hmove
+    have hacc : ∀ n, eraseInternalEvents (accumulated events n) =
+        eraseInternalEvents (accumulated tr n ++ owed n) := by
+      intro n
+      induction n with
+      | zero => simp [accumulated, ho0]
+      | succ n ih =>
+        have hstep := heq n
+        simp only [accumulated, eraseInternalEvents_append, List.append_assoc] at ih hstep ⊢
+        calc eraseInternalEvents (accumulated events n) ++ eraseInternalEvents (events n)
+            = (eraseInternalEvents (accumulated tr n) ++ eraseInternalEvents (owed n)) ++
+                eraseInternalEvents (events n) := by rw [ih]
+          _ = eraseInternalEvents (accumulated tr n) ++
+                (eraseInternalEvents (owed n) ++ eraseInternalEvents (events n)) := List.append_assoc ..
+          _ = eraseInternalEvents (accumulated tr n) ++
+                (eraseInternalEvents (tr n) ++ eraseInternalEvents (owed (n + 1))) := by rw [hstep]
+          _ = (eraseInternalEvents (accumulated tr n) ++ eraseInternalEvents (tr n)) ++
+                eraseInternalEvents (owed (n + 1)) := (List.append_assoc ..).symm
+    refine .inl ⟨originStates, originEvents, by rw [← hs0]; exact hrun, fun visible => ?_⟩
+    rw [hvis]
+    constructor
+    · rintro ⟨n, hpref⟩
+      obtain ⟨t, ht⟩ := hfl n
+      refine ⟨n + t, ?_⟩
+      have hsub : accumulated events n <+: accumulated events (n + t) := by
+        clear hpref ht
+        induction t with
+        | zero => exact List.prefix_refl _
+        | succ t ih => exact List.IsPrefix.trans ih ⟨events (n + t), rfl⟩
+      obtain ⟨suffix, hsuffix⟩ := hpref
+      obtain ⟨rest, hrest⟩ := hsub
+      have hacc_nt := hacc (n + t)
+      rw [ht, List.append_nil] at hacc_nt
+      refine ⟨suffix ++ eraseInternalEvents rest, ?_⟩
+      rw [← hacc_nt, ← hrest, eraseInternalEvents_append, hsuffix, List.append_assoc]
+    · rintro ⟨n, hpref⟩
+      refine ⟨n, ?_⟩
+      obtain ⟨suffix, hsuffix⟩ := hpref
+      refine ⟨suffix ++ eraseInternalEvents (owed n), ?_⟩
+      rw [hacc n, eraseInternalEvents_append, hsuffix, List.append_assoc]
+
 end BeamcProofs.Top
