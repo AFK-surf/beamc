@@ -2130,6 +2130,10 @@ theorem liftAsp_of_barrier {X : CutCtx World} {entryCsr' : Nat → BitVec 64}
     (hrows_at : BeamcProofs.SsaSym.Ext.RowsAt X.names X.code X.m X.f X.base X.entry X.link b0)
     (hb0 : X.f.blocks.val[b0]? = some sb0)
     (hrow_blk : ∀ ss' (hss' : ss' < 2 ^ 32), ss0.val < ss' →
+      (∀ r, ss0.val < r → r < ss' → ∀ (hr : r < 2 ^ 32), ∃ rb rk rsb rins,
+        certcheck_mach.path_check.src_row_at X.f pc (Std.U32.ofNatCore r hr) = ok (some (rb, rk, false)) ∧
+        X.f.blocks.val[rb.val]? = some rsb ∧ rsb.instrs.val[rk.val]? = some rins ∧
+        certcheck_mach.path_check.row_closes_proj rins = ok false) →
       ∀ b k sb ins,
         certcheck_mach.path_check.src_row_at X.f pc (Std.U32.ofNatCore ss' hss') = ok (some (b, k, false)) →
         X.f.blocks.val[b.val]? = some sb →
@@ -2154,7 +2158,8 @@ theorem liftAsp_of_barrier {X : CutCtx World} {entryCsr' : Nat → BitVec 64}
     have hlt : ss0.val + 1 + j < m := by omega
     have hss : ss0.val + 1 + j < 2 ^ 32 := Nat.lt_trans hlt (Nat.lt_of_le_of_lt hmle n.hBounds)
     obtain ⟨b, k, sb, ins, hrow, hsb, hins, hcp⟩ := hopen (ss0.val + 1 + j) (by omega) hlt hss
-    obtain ⟨hb_eq, hk_eq⟩ := hrow_blk _ hss (by omega) b k sb ins hrow hsb hins
+    obtain ⟨hb_eq, hk_eq⟩ := hrow_blk _ hss (by omega)
+      (fun r hr1 hr2 hr => hopen r hr1 (by omega) hr) b k sb ins hrow hsb hins
     rw [hb_eq, hb0] at hsb; cases hsb
     exact ⟨ins, by rwa [show k0 + j = k.val by omega], hcp⟩
   obtain ⟨σs', hσ0, -, hσsem⟩ := step_open_from hrows_at hb0 hopen_b0 hmod hpc hsafe
@@ -2181,7 +2186,8 @@ theorem liftAsp_of_barrier {X : CutCtx World} {entryCsr' : Nat → BitVec 64}
       obtain ⟨q, hss, b, k, sb, ins, hq, hrowq, hsbq, hinsq, hpm⟩ := hidx idx h1
       rw [hp] at hq; cases hq
       obtain ⟨hgt, hlt⟩ := hrl _ (List.getElem_mem h1)
-      obtain ⟨hb_eq, hk_eq⟩ := hrow_blk _ hss hgt b k sb ins hrowq hsbq hinsq
+      obtain ⟨hb_eq, hk_eq⟩ := hrow_blk _ hss hgt
+        (fun r hr1 hr2 hr => hopen r hr1 (by omega) hr) b k sb ins hrowq hsbq hinsq
       rw [hb_eq, hb0] at hsbq; cases hsbq
       let j := rows[idx] - (ss0.val + 1)
       have hjlt : j < mP := by omega
@@ -2233,7 +2239,8 @@ theorem liftAsp_of_barrier {X : CutCtx World} {entryCsr' : Nat → BitVec 64}
       obtain ⟨q, hss, b, k, sb, ins, hq, hrowq, hsbq, hinsq, hpm⟩ := hidx idx h1
       rw [hp] at hq; cases hq
       obtain ⟨hgt, hlt⟩ := hrl _ (List.getElem_mem h1)
-      obtain ⟨hb_eq, hk_eq⟩ := hrow_blk _ hss hgt b k sb ins hrowq hsbq hinsq
+      obtain ⟨hb_eq, hk_eq⟩ := hrow_blk _ hss hgt
+        (fun r hr1 hr2 hr => hopen r hr1 (by omega) hr) b k sb ins hrowq hsbq hinsq
       rw [hb_eq, hb0] at hsbq; cases hsbq
       let j := rows[idx] - (ss0.val + 1)
       have hjlt : j < mP := by omega
