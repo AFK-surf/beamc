@@ -399,7 +399,7 @@ theorem timed_answer (p : PlacedAt runtime core real lifted folded entry s t 26 
     cases h : src.read s.frame.regs with
     | some value => exact ⟨value, rfl⟩
     | none =>
-      refine absurd ?_ (LiftCleanEntry.resumed_not_stuck p.safe p.reached)
+      refine absurd ?_ p.notStuck
       have := sourceStep s.process
       rw [h] at this
       exact this

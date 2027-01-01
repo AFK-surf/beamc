@@ -107,7 +107,9 @@ theorem placed_receive {World : Type} {runtime : Runtime World} {core : ssa.SsaP
     obtain ⟨stop, stopAt, within⟩ :=
       placementInsideAll runtime core real lifted folded s t _ setting site fetched (by rw [family]; decide)
     obtain rfl := image_same image family
-    exact ⟨_, ⟨⟨setting, shape, bifs, clean, exported, safe, reached, agree, uncaught, site, stop, stopAt,
+    exact ⟨_, ⟨⟨setting, shape, bifs, clean, exported, safe,
+      LiftCleanEntry.reachableDrain_of_reachable reached,
+      LiftCleanEntry.resumed_not_stuck safe reached, agree, uncaught, site, stop, stopAt,
       within, ins, found, rfl, rest, lowered, fetched⟩⟩⟩
   · have jumpFamily := pendingBlockLabel_family pendingDecodes setting label fetched
     rw [family] at jumpFamily
@@ -622,7 +624,7 @@ source does.** -/
 theorem exec_stops {op : Nat} (runs : OpcodeRuns .receive op) (primitive : op ∉ [25, 26]) :
     OpcodeStops .receive op := by
   intro World runtime core _ real lifted folded entry s t instruction p family noNext
-  have notStuck := LiftCleanEntry.resumed_not_stuck p.safe p.reached
+  have notStuck := p.notStuck
   have opcode := p.opcode
   simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at primitive
   obtain ⟨width, site⟩ := runs runtime core real lifted folded entry s t instruction p family notStuck
@@ -638,6 +640,7 @@ theorem exec_stops {op : Nat} (runs : OpcodeRuns .receive op) (primitive : op �
   obtain ⟨tr, final, ends⟩ := exec_ends p.fetched notStuck noNext
   rw [ends]
   exact site.exec_stop p.agree p.fetched ends
-    (pending_stop p.setting p.shape p.clean p.reached p.agree p.fetched ends)
+    (pending_stop_inv p.setting p.shape (LiftCleanEntry.caughtInv_reachableDrain p.setting p.clean p.reached)
+      p.agree p.fetched ends)
 
 end BeamcProofs.Top.LiftReceiveSites

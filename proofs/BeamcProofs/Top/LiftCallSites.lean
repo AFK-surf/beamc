@@ -45,7 +45,8 @@ structure PlacedImage {World : Type} (runtime : Runtime World) (core : ssa.SsaPr
   clean : CleanEntry entry
   exported : TabledEntry folded entry
   safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry
-  reached : Reachable (resumeStep (LiftGuard.sourceStep runtime folded)) entry s
+  reached : LiftCleanEntry.ReachableDrain (resumeStep (LiftGuard.sourceStep runtime folded)) entry s
+  notStuck_field : LiftGuard.sourceStep runtime folded s ≠ .stuck
   agree : StatesAgree core lifted s t
   uncaught : s.frame.caught = none
   site : FramePlacement core s.frame t.frame
@@ -103,7 +104,7 @@ theorem linked (p : PlacedImage runtime core real lifted folded entry s t op ins
 
 theorem notStuck (p : PlacedImage runtime core real lifted folded entry s t op instruction) :
     LiftGuard.sourceStep runtime folded s ≠ .stuck :=
-  LiftCleanEntry.resumed_not_stuck p.safe p.reached
+  p.notStuck_field
 
 end PlacedImage
 

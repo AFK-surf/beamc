@@ -61,8 +61,9 @@ theorem float_source {World : Type} {runtime : Runtime World} {core : ssa.SsaPro
 /-- **The float instructions** (F3): `fmove`, `fconv`, `fadd`, `fsub`, `fmul`, `fdiv`, `fnegate`. -/
 theorem float_opcodes {op : Nat} (float : 96 ≤ op ∧ op ≤ 102) : OpcodeSites .arith op := by
   intro World runtime core _ real lifted folded entry s t s' events instruction p family moves
-  exact LiftFloatFamilySites.float_family_sites runtime core real lifted folded entry p.setting
-    p.shape.toPlainBytecode p.clean s t s' events instruction p.reached p.fetched (float_source float p family)
+  exact LiftFloatFamilySites.float_family_sites_inv runtime core real lifted folded p.setting
+    p.shape.toPlainBytecode s t s' events instruction
+    (LiftCleanEntry.caughtInv_reachableDrain p.setting p.clean p.reached) p.fetched (float_source float p family)
     p.agree moves
 
 /-- The source instruction of a placed `set_tuple_element` is a `tupleSet`. -/
@@ -93,8 +94,8 @@ theorem tuple_set_source {World : Type} {runtime : Runtime World} {core : ssa.Ss
 theorem tuple_set_opcode : OpcodeSites .arith 67 := by
   intro World runtime core _ real lifted folded entry s t s' events instruction p family moves
   obtain ⟨index, a, w, fl, rfl⟩ := tuple_set_source p family
-  exact LiftTupleSetFamily.tuple_set_sites runtime core real lifted folded entry p.setting p.shape.toPlainBytecode
-    p.clean s t s' events p.reached p.fetched p.agree moves
+  exact LiftTupleSetFamily.tuple_set_sites_inv runtime core real lifted folded p.setting p.shape.toPlainBytecode
+    s t s' events (LiftCleanEntry.caughtInv_reachableDrain p.setting p.clean p.reached) p.fetched p.agree moves
 
 /-- **`bs_init_writable`** (F5, 133): its source instruction is a `move`. -/
 theorem init_writable_opcode : OpcodeSites .arith 133 := by
@@ -123,9 +124,9 @@ theorem bit_source {World : Type} {runtime : Runtime World} {core : ssa.SsaProgr
 /-- **The UTF and float reads** (F5): 118 and 138–143. -/
 theorem bit_opcodes {op : Nat} (bit : op = 118 ∨ (138 ≤ op ∧ op ≤ 143)) : OpcodeSites .binary op := by
   intro World runtime core _ real lifted folded entry s t s' events instruction p family moves
-  exact LiftBitFamilySites.bit_family_sites runtime core real lifted folded entry p.setting
-    { toPlainBytecode := p.shape.toPlainBytecode, tries := p.shape.tries } p.clean s t s' events instruction
-    p.reached p.fetched (bit_source bit p family) p.agree moves
+  exact LiftBitFamilySites.bit_family_sites_inv runtime core real lifted folded p.setting
+    { toPlainBytecode := p.shape.toPlainBytecode, tries := p.shape.tries } s t s' events instruction
+    (LiftCleanEntry.caughtInv_reachableDrain p.setting p.clean p.reached) p.fetched (bit_source bit p family) p.agree moves
 
 /-! ## The families -/
 

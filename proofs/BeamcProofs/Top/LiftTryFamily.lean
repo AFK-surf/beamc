@@ -183,7 +183,9 @@ theorem uncaught_outcome {linkedEntry : State World} {instruction : LiftGuard.So
     obtain ⟨stop, stopAt, within⟩ :=
       placementInsideAll runtime core real lifted folded s t _ setting site fetched (by rw [family]; decide)
     obtain rfl := image_try image family
-    exact placed_try ⟨setting, shape, bifs, clean, exported, safe, reached, agree, uncaught, site, stop, stopAt, within,
+    exact placed_try ⟨setting, shape, bifs, clean, exported, safe,
+      LiftCleanEntry.reachableDrain_of_reachable reached,
+      LiftCleanEntry.resumed_not_stuck safe reached, agree, uncaught, site, stop, stopAt, within,
       ins, found, rfl, rest, lowered, fetched⟩ family (resumed_not_stuck safe reached)
   · have jumpFamily := pendingBlockLabel_family pendingDecodes setting label fetched
     rw [family] at jumpFamily

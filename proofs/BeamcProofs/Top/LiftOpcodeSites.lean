@@ -91,7 +91,8 @@ structure PlacedAt {World : Type} (runtime : Runtime World) (core : ssa.SsaProgr
   clean : CleanEntry entry
   exported : TabledEntry folded entry
   safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry
-  reached : Reachable (resumeStep (LiftGuard.sourceStep runtime folded)) entry s
+  reached : LiftCleanEntry.ReachableDrain (resumeStep (LiftGuard.sourceStep runtime folded)) entry s
+  notStuck : LiftGuard.sourceStep runtime folded s ≠ .stuck
   agree : StatesAgree core lifted s t
   uncaught : s.frame.caught = none
   site : FramePlacement core s.frame t.frame
@@ -360,7 +361,9 @@ theorem placed_or_piece {World : Type} {runtime : Runtime World} {core : ssa.Ssa
       placementInsideAll runtime core real lifted folded s t _ setting site fetched
         (by rcases family with h | h | h | h | h <;> rw [h] <;> decide)
     obtain rfl := image_same image family
-    exact .inl ⟨_, ⟨⟨setting, shape, bifs, clean, exported, safe, reached, agree, uncaught, site, stop, stopAt,
+    exact .inl ⟨_, ⟨⟨setting, shape, bifs, clean, exported, safe,
+      LiftCleanEntry.reachableDrain_of_reachable reached,
+      LiftCleanEntry.resumed_not_stuck safe reached, agree, uncaught, site, stop, stopAt,
       within, ins, found, rfl, rest, lowered, fetched⟩⟩⟩
   · have jumpFamily := pendingBlockLabel_family pendingDecodes setting label fetched
     rcases family with h | h | h | h | h <;> rw [h] at jumpFamily <;> cases jumpFamily

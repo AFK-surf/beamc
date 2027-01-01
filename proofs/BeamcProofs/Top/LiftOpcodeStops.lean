@@ -60,10 +60,10 @@ def OpcodeStops (fam : Family) (op : Nat) : Prop :=
 
 /-- **The later piece of a multi-piece lowering, where an `exec` ends the run**: a `bs_match` piece
 (`MatchPiecePlacement.stops`). The later piece of `loop_rec_end` is a `jump`. -/
-theorem pending_stop {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core]
+theorem pending_stop_inv {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core]
     {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
-    {entry s t : State World} (setting : Setting runtime core real lifted folded) (_shape : ProgramShape real.beam)
-    (clean : CleanEntry entry) (reached : Reachable (resumeStep (LiftGuard.sourceStep runtime folded)) entry s)
+    {s t : State World} (setting : Setting runtime core real lifted folded) (_shape : ProgramShape real.beam)
+    (inv : LiftCaughtAtHead.CaughtInv folded s)
     (agree : StatesAgree core lifted s t) {op : Prim} {a : List FullBeam.Src} {w : List Nat} {fl : Option Nat}
     (fetched : folded.fetch s.frame.point = some (.reference (.exec op a w fl)))
     {tr : Trace} {final : Final} (ends : LiftGuard.sourceStep runtime folded s = .done tr final)
@@ -88,7 +88,17 @@ theorem pending_stop {World : Type} {runtime : Runtime World} {core : ssa.SsaPro
     have wrong : LiftGuard.SourceInstruction.reference (.exec op a w fl) = .reference (.jump jumpTo) := image
     cases wrong
   · exact piece.stops placementPieces placementInsideAll uniqueIds placementFits registersBelow setting agree
-      (placed_immediates setting piece.site) (caughtInv_reachable setting clean reached) ends
+      (placed_immediates setting piece.site) inv ends
+
+theorem pending_stop {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core]
+    {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    {entry s t : State World} (setting : Setting runtime core real lifted folded) (shape : ProgramShape real.beam)
+    (clean : CleanEntry entry) (reached : Reachable (resumeStep (LiftGuard.sourceStep runtime folded)) entry s)
+    (agree : StatesAgree core lifted s t) {op : Prim} {a : List FullBeam.Src} {w : List Nat} {fl : Option Nat}
+    (fetched : folded.fetch s.frame.point = some (.reference (.exec op a w fl)))
+    {tr : Trace} {final : Final} (ends : LiftGuard.sourceStep runtime folded s = .done tr final)
+    (pending : PendingPieces core s.frame t.frame) : LiftReverse.StopSite runtime lifted t (.done tr final) :=
+  pending_stop_inv setting shape (caughtInv_reachable setting clean reached) agree fetched ends pending
 
 /-! ## The end of a run at one opcode -/
 
@@ -133,16 +143,14 @@ theorem data_runs_on {World : Type} (s : State World) (data : LiftGuard.SourceDa
   · exact .inl rfl
 
 /-- **Where an instruction of a `PrimFamily` has no continuing step, it is a primitive that ends the run.** -/
-theorem placed_ends {World : Type} {runtime : Runtime World} {folded : LiftGuard.SourceProgram}
-    {entry s : State World} {instruction : LiftGuard.SourceInstruction}
-    (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
-    (reached : Reachable (resumeStep (LiftGuard.sourceStep runtime folded)) entry s)
+theorem placed_ends_notStuck {World : Type} {runtime : Runtime World} {folded : LiftGuard.SourceProgram}
+    {s : State World} {instruction : LiftGuard.SourceInstruction}
+    (notStuck : LiftGuard.sourceStep runtime folded s ≠ .stuck)
     (fetched : folded.fetch s.frame.point = some instruction)
     (family : PrimFamily (instrFamily instruction))
     (noNext : ∀ events s', LiftGuard.sourceStep runtime folded s ≠ .next events s') :
     ∃ op a w fl tr final, instruction = .reference (.exec op a w fl) ∧
       LiftGuard.sourceStep runtime folded s = .done tr final := by
-  have notStuck := LiftCleanEntry.resumed_not_stuck safe reached
   rcases primitive_or_quiet family with ⟨op, a, w, fl, rfl⟩ | ⟨g, rfl⟩ | ⟨d, rfl⟩
   · obtain ⟨tr, final, ends⟩ := exec_ends fetched notStuck noNext
     exact ⟨op, a, w, fl, tr, final, rfl, ends⟩
@@ -157,17 +165,29 @@ theorem placed_ends {World : Type} {runtime : Runtime World} {folded : LiftGuard
     · exact notStuck (step.trans stuck)
     · exact noNext events s' (step.trans next)
 
+theorem placed_ends {World : Type} {runtime : Runtime World} {folded : LiftGuard.SourceProgram}
+    {entry s : State World} {instruction : LiftGuard.SourceInstruction}
+    (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
+    (reached : Reachable (resumeStep (LiftGuard.sourceStep runtime folded)) entry s)
+    (fetched : folded.fetch s.frame.point = some instruction)
+    (family : PrimFamily (instrFamily instruction))
+    (noNext : ∀ events s', LiftGuard.sourceStep runtime folded s ≠ .next events s') :
+    ∃ op a w fl tr final, instruction = .reference (.exec op a w fl) ∧
+      LiftGuard.sourceStep runtime folded s = .done tr final :=
+  placed_ends_notStuck (LiftCleanEntry.resumed_not_stuck safe reached) fetched family noNext
+
 /-- **An opcode whose site holds for every step that is not stuck stops as its source does.** -/
 theorem _root_.BeamcProofs.Top.LiftOpcodeSites.OpcodeRuns.stops {fam : Family} {op : Nat}
     (runs : OpcodeRuns fam op) (known : PrimFamily fam) : OpcodeStops fam op := by
   intro World runtime core _ real lifted folded entry s t instruction p family noNext
-  have notStuck := LiftCleanEntry.resumed_not_stuck p.safe p.reached
+  have notStuck := p.notStuck
   obtain ⟨width, site⟩ := runs runtime core real lifted folded entry s t instruction p family notStuck
   obtain ⟨prim, a, w, fl, tr, final, rfl, ends⟩ :=
-    placed_ends p.safe p.reached p.fetched (by rw [family]; exact known) noNext
+    placed_ends_notStuck notStuck p.fetched (by rw [family]; exact known) noNext
   rw [ends]
   exact site.exec_stop p.agree p.fetched ends
-    (pending_stop p.setting p.shape p.clean p.reached p.agree p.fetched ends)
+    (pending_stop_inv p.setting p.shape (LiftCleanEntry.caughtInv_reachableDrain p.setting p.clean p.reached)
+      p.agree p.fetched ends)
 
 /-! ## The instructions that never raise -/
 
@@ -203,7 +223,7 @@ theorem quiet_opcodes {op : Nat}
   exfalso
   have opcode := p.opcode
   obtain ⟨prim, a, w, fl, tr, final, rfl, ends⟩ :=
-    placed_ends p.safe p.reached p.fetched (.inl family) noNext
+    placed_ends_notStuck p.notStuck p.fetched (.inl family) noNext
   obtain ⟨-, -, values, exc, after, left, -, failed⟩ := exec_exits runtime folded s p.fetched ends
   have silent : prim = .move ∨ prim = .makeTuple ∨ (∃ index, prim = .tupleGet index) ∨ prim = .consHead ∨
       prim = .consTail := by

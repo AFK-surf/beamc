@@ -178,7 +178,9 @@ theorem call_placed {World : Type} {runtime : Runtime World} {core : ssa.SsaProg
     obtain ⟨stop, stopAt, within⟩ :=
       placementInsideAll runtime core real lifted folded s t _ setting site fetched (by rw [family]; decide)
     obtain ⟨f, rfl, low, listed⟩ := call_lowered lowered (image_call image family)
-    exact ⟨_, listed, ⟨⟨setting, shape, bifs, clean, exported, safe, reached, agree, uncaught, site, stop, stopAt,
+    exact ⟨_, listed, ⟨⟨setting, shape, bifs, clean, exported, safe,
+      LiftCleanEntry.reachableDrain_of_reachable reached,
+      LiftCleanEntry.resumed_not_stuck safe reached, agree, uncaught, site, stop, stopAt,
       within, ins, found, rfl, f, low, image, fetched⟩⟩⟩
   · have jumpFamily := pendingBlockLabel_family pendingDecodes setting label fetched
     rw [family] at jumpFamily

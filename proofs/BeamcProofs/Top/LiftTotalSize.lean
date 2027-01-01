@@ -202,7 +202,7 @@ theorem placed_marked (p : PlacedAt runtime core real lifted folded entry s t op
   have fold := p.setting.fold
   have fits : Fits real := ⟨p.shape.toPlainBytecode, p.shape.ranges⟩
   exact placed_marked_held p marked notLabel notEnd is read row total
-    (typed_reachable fits marked p.clean (fold ▸ p.exported) (fold ▸ p.reached)) exc process' trace
+    (typed_reachableDrain fits marked p.clean (fold ▸ p.exported) (fold ▸ p.reached)) exc process' trace
 
 /-- **`TotalSizeReturns`.** -/
 theorem total_size_returns (gc : Bool) : LiftBitSizeSite.TotalSizeReturns gc := by
@@ -212,7 +212,7 @@ theorem total_size_returns (gc : Bool) : LiftBitSizeSite.TotalSizeReturns gc := 
     marked_returns p.setting.atoms.names
   have fetched : folded.fetch s.frame.point = some (.reference (.exec (.callSizeBif m n) [src] dsts fail)) := by
     rw [p.fetched, is]
-  have runs := LiftBitSizeSite.runs_as_call fetched read (LiftCleanEntry.resumed_not_stuck p.safe p.reached)
+  have runs := LiftBitSizeSite.runs_as_call fetched read p.notStuck
   have never := placed_marked p marked (by cases gc <;> decide) (by cases gc <;> decide) is
     (values := [x]) (by simp [read]) row total exc
   rcases invoked : runtime.bifCall s.process s.currentModule m n [x] with ⟨outcome, world, trace⟩

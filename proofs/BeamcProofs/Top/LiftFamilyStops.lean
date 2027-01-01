@@ -26,23 +26,25 @@ set_option maxHeartbeats 2000000
 /-- The float instructions (F3) stop as their source does. -/
 theorem float_stops {op : Nat} (float : 96 ≤ op ∧ op ≤ 102) : OpcodeStops .arith op := by
   intro World runtime core _ real lifted folded entry s t instruction p family noNext
-  exact LiftFloatFamilySites.float_family_stops runtime core real lifted folded entry p.setting
-    p.shape.toPlainBytecode p.clean p.safe s t instruction p.reached p.fetched (float_source float p family)
-    p.agree noNext
+  exact LiftFloatFamilySites.float_family_stops_inv runtime core real lifted folded p.setting
+    p.shape.toPlainBytecode s t instruction
+    (LiftCleanEntry.caughtInv_reachableDrain p.setting p.clean p.reached) p.fetched (float_source float p family)
+    p.agree p.notStuck noNext
 
 /-- `set_tuple_element` (F4, 67) stops as its source does. -/
 theorem tuple_set_stops : OpcodeStops .arith 67 := by
   intro World runtime core _ real lifted folded entry s t instruction p family noNext
   obtain ⟨index, a, w, fl, rfl⟩ := tuple_set_source p family
-  exact LiftTupleSetFamily.tuple_set_stops runtime core real lifted folded entry p.setting p.shape.toPlainBytecode
-    p.clean s t p.reached p.fetched p.agree p.safe noNext
+  exact LiftTupleSetFamily.tuple_set_stops_inv runtime core real lifted folded p.setting p.shape.toPlainBytecode
+    s t (LiftCleanEntry.caughtInv_reachableDrain p.setting p.clean p.reached) p.fetched p.agree p.notStuck noNext
 
 /-- The UTF and float reads (F5) stop as their source does. -/
 theorem bit_stops {op : Nat} (bit : op = 118 ∨ (138 ≤ op ∧ op ≤ 143)) : OpcodeStops .binary op := by
   intro World runtime core _ real lifted folded entry s t instruction p family noNext
-  exact LiftBitFamilySites.bit_family_stops runtime core real lifted folded entry p.setting
-    { toPlainBytecode := p.shape.toPlainBytecode, tries := p.shape.tries } p.clean p.safe s t instruction
-    p.reached p.fetched (bit_source bit p family) p.agree noNext
+  exact LiftBitFamilySites.bit_family_stops_inv runtime core real lifted folded p.setting
+    { toPlainBytecode := p.shape.toPlainBytecode, tries := p.shape.tries } s t instruction
+    (LiftCleanEntry.caughtInv_reachableDrain p.setting p.clean p.reached) p.fetched (bit_source bit p family) p.agree
+    p.notStuck noNext
 
 /-- **`FamilyStops .arith`.** -/
 theorem arith_family_stops : FamilyStops .arith := by
