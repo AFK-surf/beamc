@@ -539,8 +539,9 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
           rw [hiff]
           cases hb with
           | true =>
-            split at hjcc
-            swap; exact absurd rfl ‹_›
+            have hlet : ∀ {α β γ : Type} (x : α) (y : β) (f : α → β → γ),
+                (let (a, b) := (x, y); f a b) = f x y := fun _ _ _ _ _ _ => rfl
+            rw [hlet, ite_eq_left rfl] at hjcc
             obtain ⟨i1, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
             obtain ⟨v0, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
             obtain ⟨⟨r1', p5⟩, hp5, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
@@ -621,8 +622,9 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
                   | Join => rw [hsk_k] at hsk; rw [← Result.ok_injective hsk] at hkm0; cases hkm0
                   | End => rw [hsk_k] at hsk; rw [← Result.ok_injective hsk] at hkm0; cases hkm0
           | false =>
-            split at hjcc
-            · exact absurd ‹_› (by decide)
+            have hlet : ∀ {α β γ : Type} (x : α) (y : β) (f : α → β → γ),
+                (let (a, b) := (x, y); f a b) = f x y := fun _ _ _ _ _ _ => rfl
+            rw [hlet, ite_eq_right (by decide)] at hjcc
             obtain ⟨⟨r2, p5⟩, hp5, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
             have hlen5 : p5.steps.val.length = p4.steps.val.length + 1 :=
               (BeamcProofs.CertCheck.JccSteps.edge_push hp5 rfl).1
