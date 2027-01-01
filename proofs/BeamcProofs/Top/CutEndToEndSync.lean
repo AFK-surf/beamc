@@ -576,7 +576,8 @@ theorem isSyncCallSite_compact_of_retained
   have hlook := Opt.FullPassSound.Compaction.apply_lookup retained (fun _ _ => id) program
     s.currentModule s.frame.point.pc hret
   unfold isSyncCallSite Sim.SsaToMach.LowerRtReductionTrace.compact Sim.SsaToMach.LowerRtReductionTrace.layout
-  simp only [FullSsa.PcLayout.state]
+  simp only [Opt.FullPassSound.PcLayout.state, Opt.FullPassSound.PcLayout.frame,
+    Opt.FullPassSound.PcLayout.point, FullMachine.State.currentModule]
   rw [hlook]
   cases hblk : (program.blocks s.currentModule)[s.frame.point.pc]? with
   | none => simp
