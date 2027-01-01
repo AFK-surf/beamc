@@ -2142,14 +2142,15 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
       intro t htm hf
       obtain ⟨p, hp⟩ := resHeld t (bp.2.2.1 t htm)
       have hpB := hp.mono (wArena_prefix gB.1)
+      have hst1eq : st1' = st1 := (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj (Result.ok_injective (hfin'.symm.trans hfin))).2).2).1
       have hp2 : Has (wArena arB) st2 p t.val := by
         cases p with
-        | reg r => obtain ⟨e, he, h1, h2⟩ := hpB; exact ⟨e, by rw [hcs_regs]; exact he, h1, h2⟩
-        | ctx off => obtain ⟨e, he, h1, h2⟩ := hpB; exact ⟨e, by rw [hcs_mem]; exact he, h1, h2⟩
+        | reg r => obtain ⟨e, he, h1, h2⟩ := hpB; exact ⟨e, by rw [hcs_regs, ← hst1eq]; exact he, h1, h2⟩
+        | ctx off => obtain ⟨e, he, h1, h2⟩ := hpB; exact ⟨e, by rw [hcs_mem, ← hst1eq]; exact he, h1, h2⟩
       cases p with
       | reg r =>
         obtain ⟨e, he, -, h2⟩ := hp
-        exact ⟨e, by rw [hcs0]; exact he, UScalar.eq_of_val_eq h2⟩
+        exact ⟨e, by rw [hcs0]; dsimp only; rw [← hst1eq]; exact he, UScalar.eq_of_val_eq h2⟩
       | ctx off => exact absurd hf (noFresh (memNamed off (retF _ t htm hf (by
           have hst1eq : st1 = st1' := (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj (Result.ok_injective (hfin.symm.trans hfin'))).2).2).1
           rw [← hst1eq] at hpB
@@ -2609,7 +2610,8 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
               ⟨fun e he h1 => hobj_t.1 e (by rw [hcs0]; exact he) h1,
                fun e he h1 => hobj_t.2 e (by rw [hcs0]; exact he) h1⟩⟩
             unfold barPin
-            rw [ite_eq_right hnp_t, dite_eq_right hno_regB0, ite_eq_right (by simp [hnp_none]), ite_eq_right hnp_t, hmv_slot]
+            have hno_reg2 : ¬ ∃ r', RegHolds st2 r' t.val := by simpa [RegHolds, hst2_fields.1] using hno_regB0
+            rw [ite_eq_right hnp_t, dite_eq_right hno_reg2, ite_eq_right (by simp [hnp_none]), ite_eq_right hnp_t, hmv_slot]
           have hrk := hregOK j hj1 hj2
           rcases hrk.2 with ⟨heq, -⟩ | hf
           · exfalso; exact hne (by rw [← he1, ← he2]; exact heq.symm)
@@ -2842,9 +2844,9 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
             intro x ho
             obtain ⟨htg, hsz⟩ := ho
             have hstB0_G : stB0.tags = G :=
-              (by rw [← stAsp, hcs]; dsimp only; exact (barrier_base run out0 ⟨op', imm', args', ro, es ▸ hk, hcol'⟩).2.2.2.2.2.2.1.trans (by rw [hstA]))
+              (by rw [hcs0]; dsimp only; exact (barrier_base run out0 ⟨op', imm', args', ro, es ▸ hk, hcol'⟩).2.2.2.2.2.2.1.trans (by rw [hstA]))
             have hstB0_Z : stB0.sizes = Z :=
-              (by rw [← stAsp, hcs]; dsimp only; exact (barrier_base run out0 ⟨op', imm', args', ro, es ▸ hk, hcol'⟩).2.2.2.2.2.2.2.1.trans (by rw [hstA]))
+              (by rw [hcs0]; dsimp only; exact (barrier_base run out0 ⟨op', imm', args', ro, es ▸ hk, hcol'⟩).2.2.2.2.2.2.2.1.trans (by rw [hstA]))
             refine ⟨?_, ?_⟩
             · intro et htt hteq
               rw [hstB0_G] at htt
@@ -2894,15 +2896,16 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
           unfold barPin
           rw [ite_eq_right hnp_t]
           by_cases hexR : ∃ r', RegHolds stB0 r' t.val
-          · rw [dif_pos hexR]
+          · have hexR2 : ∃ r', RegHolds st2 r' t.val := by simpa [RegHolds, hst2_fields.1] using hexR
+            rw [dif_pos hexR2]
             congr 1
-            have hr' := Classical.choose_spec hexR
+            have hr' := Classical.choose_spec hexR2
             obtain ⟨-, -, ⟨Tnk, -, hTnk, hne⟩, -, wi, ⟨v1, -, est'⟩, hwsLen, hws, -⟩ := run
             rw [hTnk op' imm' args' ro (es ▸ hk) hcol'] at hne
             obtain ⟨ie, ve, -, -, est2⟩ := FinishBarrier.new_epoch_eq hne
-            have hr3 : RegHolds st3 (Classical.choose hexR) t.val := by
+            have hr3 : RegHolds st3 (Classical.choose hexR2) t.val := by
               obtain ⟨e', he', he1', he2'⟩ := hr'
-              exact ⟨e', by rw [show st3.regs = stB0.regs from by rw [hcs0]; dsimp only; rw [est']]; exact he', he1', he2'⟩
+              exact ⟨e', by rw [show st3.regs = st2.regs from by rw [hst2_fields.1, hcs0]; dsimp only; rw [est']]; exact he', he1', he2'⟩
             rcases wi.2.2.2.2 _ _ hr3 with ⟨hrA, -⟩ | ⟨j', hj', hlj, hwr, hval⟩
             · obtain ⟨e', he', he1', he2'⟩ := hrA
               have heV : e' ∈ vv.val := by rw [est2, hstA] at he'; exact he'
@@ -2920,7 +2923,7 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
                 fr _ (List.getElem_mem hlj2) vv.val[j] (List.getElem_mem hj2) (by rw [he2_t]; exact hmv_ge)
                   (by rw [he2_t, he2])
               have hr1 : vv.val[j].1 = stB.regs.val[j].1 := (hregOK j hj1 hj2).1
-              have he1_r : (Classical.choose hexR) = vv.val[j2].1.val := by rw [← he1', hje2]
+              have he1_r : (Classical.choose hexR2) = vv.val[j2].1.val := by rw [← he1', hje2]
               exact by rw [he1_r, hre, hr1]
             · rcases hval with ⟨hne, heq⟩ | ⟨-, hge⟩
               · have hmem_r : ws.val[j'].val ∈ (alloc.vec.Vec.deref res).val := (hws j' hlj (by omega)).2.2 hne
@@ -2934,7 +2937,8 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
                 · have hltA : t.val < arA.nodes.val.length := (List.getElem?_eq_some_iff.mp hkfA).1
                   omega
                 · rw [faB0.2.2.1] at hovf; cases hovf
-          · rw [dif_neg hexR]
+          · have hnoR2 : ¬ ∃ r', RegHolds st2 r' t.val := by simpa [RegHolds, hst2_fields.1] using hexR
+            rw [dif_neg hnoR2]
             have hno_slot : ¬ ((∃ k, arB0.nodes.val[t.val]? = some (.Fresh k)) ∧
                 (∃ ep' w0 b, b.val = t.val ∧ ep'.val = st.epoch.val + 1 ∧ (ep', w0, b) ∈ stB0.moved.val) ∧
                 ∃ e ∈ stB0.mem.val, e.2.1 = 8#u8 ∧ e.2.2.val = t.val ∧
