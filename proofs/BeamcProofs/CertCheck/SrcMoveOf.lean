@@ -339,7 +339,7 @@ theorem srcMove_of (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : CallStat
         simp [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, er1, her]
       refine ⟨σ', List.append tr1 e, her, ?_, fun _ => ⟨hA', ?_, fun pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev'
         ps' ar2 st2 cur2 ht hb hi hte fa => (evt pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev' ps' ar2 st2 cur2
-          ht hb hi hte fa).2⟩, fun h => absurd hlt h⟩
+          ht hb hi hte fa).2.1⟩, fun h => absurd hlt h⟩
       · rw [if_pos rfl]
         exact srcPlus_of run hres
       · intro pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi hy'
