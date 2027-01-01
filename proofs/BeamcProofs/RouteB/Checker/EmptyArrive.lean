@@ -574,14 +574,14 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
                 have e := Result.ok_injective hjcc; simp only [Prod.mk.injEq] at e
                 cases r2 with
                 | Err e2 =>
-                  have hp6_eq : p6 = p5 := by
-                    rcases BeamcProofs.CertCheck.SegprodTrace.push_end_ok (BeamcProofs.RouteB.E2.push_edge_ok_end hp6) with ⟨_, h⟩ | ⟨_, h, -⟩
-                    · exact h
-                    · cases h
-                  have hlen := congrArg List.length hk
-                  simp only [kinds, List.length_map, List.length_append, List.length_cons, List.length_nil] at hlen
-                  rw [← e.2.1, hp6_eq, hlen5, hlen4, hlen3, hlen2] at hlen
-                  rcases hbk with ⟨_, _, _, rfl | rfl⟩ <;> (simp only [List.length_cons, List.length_nil] at hlen; omega)
+                  have hp6_eq : p6 = p5 :=
+                    BeamcProofs.CertCheck.JccSteps.edge_err (first := opt_verify.seg.NONE) (prev := opt_verify.seg.NONE) hp6
+                  have hlast := congrArg List.getLast? hk
+                  rw [← e.2.1, hp6_eq] at hlast
+                  simp only [kinds, hp5_s, List.map_append, List.map_cons, List.map_nil, fresh,
+                    List.append_assoc, List.getLast?_append_of_ne_nil _ (List.cons_ne_nil _ _),
+                    List.getLast?_singleton] at hlast
+                  cases hlast
                 | Ok v2 =>
                   simp [core.result.Result.Insts.CoreOpsTry.branch] at hcf3
               | Continue val3 =>
@@ -628,7 +628,7 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
                       have hb1 := val1.hBounds
                       have := Result.ok_injective hi3
                       rw [← this, UScalar.cast_val_eq .Usize val1]
-                      exact Nat.mod_eq_of_lt (by omega)
+                      exact Nat.mod_eq_of_lt (by cases System.Platform.numBits_eq with | inl h => simp_all [UScalarTy.numBits] | inr h => simp_all [UScalarTy.numBits]; omega)
                     omega
                   have hget : c.pA.steps.val[c.pB.steps.val.length]? = some { ss1 with kind := sk } := by
                     rw [hpa, h_imb1_eq, ← h_i3_eq, List.getElem?_set_self h_i3_lt]
