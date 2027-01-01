@@ -480,7 +480,7 @@ theorem at_cut (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB : 
     obtain ⟨c1, h1, lc⟩ := lead_first fn abs hnd hg (hf.trans F.func) hs I hp hl
     have ha := List.getElem?_eq_getElem (I.lt h1)
     generalize (P.X g).segs.val[ci.val].steps.val[0]'(I.lt h1) = a at ha
-    have hno_err_edge : ∀ {b j}, c.pA.steps.val[j]? = some b → b.kind = .End →
+    have hno_err_edge : ∀ {b : SymStep} {j : Nat}, c.pA.steps.val[j]? = some b → b.kind = .End →
         c.r = .Err mach_verify.segprod.ERR_SEGMENT_SIZE → False := by
       intro b j hb hk hd
       obtain ⟨cd, l, hop, sb, hst⟩ : ∃ cd l, c.op = .Jcc cd l ∧ ∃ sb,
