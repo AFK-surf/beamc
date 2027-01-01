@@ -205,23 +205,22 @@ theorem step_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
         obtain ⟨_, _, ks, _, _, hl, hk1, -, -⟩ := BeamcProofs.CertCheck.JccSteps.jcc_end cl0 hop
           (by omega : cl0.pB.steps.val.length ≤ y0.2.2.1.step.val + 1) hb' hkb'
         have hlen_tot : cl0.pA.steps.val.length = cl0.pB.steps.val.length + 3 := by
-          rcases hl with ⟨-, -, ⟨cd0, t0, e0, rfl | rfl⟩⟩ | ⟨sb', -, hsb'⟩
-          · obtain ⟨m, hm1, hkm⟩ := EventTgt.kind_at (by omega : cl0.pB.steps.val.length ≤ y0.2.2.1.step.val) hb hk1
+          have hlen := congrArg List.length hk1
+          simp only [BeamcProofs.CertCheck.JccSteps.kinds, List.length_map, List.length_append] at hlen
+          rcases hl with ⟨-, -, ⟨cd0, t0, e0, hks | hks⟩⟩ | ⟨sb', -, -, -, -, -, -, hks⟩
+          · rw [hks] at hk1
+            obtain ⟨m, hm1, hkm⟩ := EventTgt.kind_at (by omega : cl0.pB.steps.val.length ≤ y0.2.2.1.step.val) hb hk1
             have : m = 1 := by omega
             subst this; simp [hkb] at hkm
-          · have hlen := congrArg List.length hk1
-            simp only [BeamcProofs.CertCheck.JccSteps.kinds, List.length_map, List.length_append, List.length_cons, List.length_nil] at hlen; omega
-          · rcases hsb' with ⟨-, -, -, -, -, -, -, heq⟩
-            have hlen := congrArg List.length hk1
-            rw [heq] at hlen
-            simp only [BeamcProofs.CertCheck.JccSteps.kinds, List.length_map, List.length_append, List.length_cons, List.length_nil] at hlen; omega
+          · rw [hks] at hlen; simp only [List.length_cons, List.length_nil] at hlen; omega
+          · rw [hks] at hlen; simp only [List.length_cons, List.length_nil] at hlen; omega
         have hne_none : a0.next ≠ opt_verify.seg.NONE := by
           intro h0
           rcases h1 with ⟨_, _, hnx⟩ | ⟨_, _, _, hk_br, -⟩
           · obtain ⟨a_next, ha_next⟩ := EmptySel.armRun_step r0 h'
             have hlt_nx := (List.getElem?_eq_some_iff.mp ha_next).1
             have hcap := I0.cap
-            rw [← hnx, h0] at hlt_nx; omega
+            rw [hnx, h0] at hlt_nx; omega
           · rw [hkf] at hk_br; cases hk_br
         obtain ⟨h1', -⟩ := I0.stay _ a0 cl0 ha0 hc0 (.inl (by omega)) (.inr hdone) hne_none
         have hlt_n' : a0.next.val < (P.X g).segs.val[ci'.val].steps.val.length := I0.lt h1'
