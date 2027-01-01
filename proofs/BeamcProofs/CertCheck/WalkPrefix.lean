@@ -415,14 +415,16 @@ theorem tgt_event_grow (bar : BarGrows) {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Aren
           (Std.U8 × Option opt_verify.seg.SegEnd) × BeamcCore.Opt.ssa_sym.sym.Arena ×
             certcheck_mach.MState × certcheck_mach.path_check.P × certcheck_mach.Cursor) = rr at h
       peel_bind h as st1'
+      peel_bind h as ⟨ar4, st4, ps4⟩ with hasp
       peel_bind h
       peel_bind h
       peel_bind h
       peel_bind h as b1
-      have fin : ar2 = ar3 → Grow (ar, st) (ar2, st2) := by
+      have fin : ar2 = ar4 → Grow (ar, st) (ar2, st2) := by
         intro e; subst e
         subst hb
-        have g := grow_trans (tgt_event_loop1_grow (st := st) hl) (bar _ _ _ _ _ _ _ _ _ _ hf)
+        have g := grow_trans (tgt_event_loop1_grow (st := st) hl)
+          (grow_trans (bar _ _ _ _ _ _ _ _ _ _ hf) (apply_src_projs_grow hasp))
         exact ⟨g.1, g.2⟩
       change (ite _ _ _) = _ at h
       rw [ite_eq_iff] at h
