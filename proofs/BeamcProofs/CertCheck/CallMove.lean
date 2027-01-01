@@ -1252,7 +1252,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
                 have hden : BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena arS1) Es1 w.val = some x := by
                   rcases link1 w.val .Term x (vin1 w.val _ hvn) hvn with hd | hdead
                   · exact hd
-                  · exact absurd ⟨v, hwS1⟩ (fun ⟨u, hu⟩ => (hnd1 w.val .Term x hdead hvn) u hu)
+                  · exact absurd hwS1 ((hnd1 w.val .Term x hdead hvn).2 v)
                 have hEv : Es1.val v.val = some x := by
                   simpa [BeamcProofs.SsaSym.denote, BeamcProofs.SsaSym.Ext.absArena, hwS1] using hden
                 exact env1.regs_of_val v x hEv
@@ -1389,26 +1389,26 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
             · dsimp only at hcb; rw [hcb] at hi'; cases hi'
               rcases hk with hkf | ⟨-, hadd⟩
               · unfold certcheck_mach.path_check.instr_sym at his'
-                obtain ⟨_, -, his'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp his'
-                simp only [BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext,
-                  BeamcCore.CertCheck.ssa_sym.ssa.instr_sym] at his'
-                split at his' <;> cases his' <;> cases hkf
+                obtain ⟨b1, -, his'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp his'
+                cases b1 <;> simp [BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext,
+                  BeamcCore.CertCheck.ssa_sym.ssa.instr_sym, core.option.Option.is_some] at his' <;>
+                  (try rw [← his'.1] at hkf; cases hkf)
               · cases hadd
             · dsimp only at hcd; rw [hcd] at hi'; cases hi'
               rcases hk with hkf | ⟨-, hadd⟩
               · unfold certcheck_mach.path_check.instr_sym at his'
-                obtain ⟨_, -, his'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp his'
-                simp only [BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext,
-                  BeamcCore.CertCheck.ssa_sym.ssa.instr_sym] at his'
-                split at his' <;> cases his' <;> cases hkf
+                obtain ⟨b1, -, his'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp his'
+                cases b1 <;> simp [BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext,
+                  BeamcCore.CertCheck.ssa_sym.ssa.instr_sym, core.option.Option.is_some] at his' <;>
+                  (try rw [← his'.1] at hkf; cases hkf)
               · cases hadd
             · dsimp only at hpr'; rw [hpr'] at hi'; cases hi'
               rcases hk with hkf | ⟨-, hadd⟩
               · unfold certcheck_mach.path_check.instr_sym at his'
-                obtain ⟨_, -, his'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp his'
-                simp only [BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext,
-                  BeamcCore.CertCheck.ssa_sym.ssa.instr_sym] at his'
-                split at his' <;> cases his' <;> cases hkf
+                obtain ⟨b1, -, his'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp his'
+                cases b1 <;> simp [BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext,
+                  BeamcCore.CertCheck.ssa_sym.ssa.instr_sym, core.option.Option.is_some] at his' <;>
+                  (try rw [← his'.1] at hkf; cases hkf)
               · cases hadd
           · obtain ⟨_, _, _, _, _, _, _, hpb, -⟩ := ht1.2.2
             obtain ⟨bar_pb, hb_pb, hq_pb, -⟩ := pair_barrier_pairs hpb
