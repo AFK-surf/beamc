@@ -196,14 +196,13 @@ theorem bar_step_ne_none {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
             · peel_bind hi as _
               peel_bind hi as _
               peel_bind hi as ⟨p, ar1, st1⟩
-              dsimp only at hi
               split at hi
               · exact (bad (.inr (by simp)) hi).elim
               · peel_bind hi as _
                 split at hi
                 · exact (bad (.inl rfl) hi).elim
                 · exact (bad (.inr (by simp)) hi).elim
-        · peel_bind hi as ⟨b, ar1, st1⟩; dsimp only at hi
+        · peel_bind hi as ⟨b, ar1, st1⟩
           split at hi
           · exact (bad (.inl rfl) hi).elim
           · exact (bad (.inr (by simp)) hi).elim
@@ -215,28 +214,35 @@ theorem bar_step_ne_none {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
           split at hi
           · exact (bad (.inr (by simp)) hi).elim
           · peel_bind hi as _; peel_bind hi as _
+            peel_bind hi as _
+            peel_bind hi as ⟨c, ar1, st1⟩
             split at hi
             · exact (bad (.inr (by simp)) hi).elim
-            · exact (bad (.inr (by simp)) hi).elim
+            · peel_bind hi as _
+              split at hi
+              · exact (bad (.inr (by simp)) hi).elim
+              · exact (bad (.inr (by simp)) hi).elim
       | Gc _ _ _ _ =>
         rw [hk] at hi; dsimp only at hi
-        peel_bind hi as ⟨b, ar1, st1⟩; dsimp only at hi
+        peel_bind hi as ⟨b, ar1, st1⟩
         split at hi
         · exact (bad (.inr (by simp)) hi).elim
         · exact (bad (.inr (by simp)) hi).elim
       | Barrier _ _ _ _ =>
         rw [hk] at hi; dsimp only at hi
-        peel_bind hi as _; split at hi
+        peel_bind hi as ⟨a, ar1, st1⟩
+        peel_bind hi as b1
+        split at hi
         · exact (bad (.inr (by simp)) hi).elim
         · have e := Result.ok_injective hi
           simp only [ControlFlow.cont.injEq, Prod.mk.injEq, certcheck_mach.Ev.Barrier.injEq] at e
           rw [← e.2.2.2.1.1]; exact hne
       | End =>
-        rw [hk] at hi; exact (bad (.inr (by simp)) hi).elim
+        rw [hk] at hi; dsimp only at hi; exact (bad (.inr (by simp)) hi).elim
       | Stutter =>
-        rw [hk] at hi; exact (bad (.inr (by simp)) hi).elim
+        rw [hk] at hi; dsimp only at hi; exact (bad (.inr (by simp)) hi).elim
       | Join =>
-        rw [hk] at hi; exact (bad (.inr (by simp)) hi).elim
+        rw [hk] at hi; dsimp only at hi; exact (bad (.inr (by simp)) hi).elim
 
 /-- **Discharge `LiftAsp` trivially when `src_projs` emits no projections for `step`**
 (including every raising barrier row with `left = true` or `instr_edge.isSome = true` via
