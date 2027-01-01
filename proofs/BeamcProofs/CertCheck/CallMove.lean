@@ -315,31 +315,33 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                     refine ⟨Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize, hpre _ ?_, by
                       change ss'.val - step.val = kv.val + (ss'.val - ss0.val)
                       rw [hkvv]; omega⟩
-                    unfold certcheck_mach.path_check.src_row_at_loop
-                    rw [loop.eq_1]
-                    unfold certcheck_mach.path_check.src_row_at_loop.body
                     have hge' : ss' ≥ step := by change step.val ≤ ss'.val; omega
-                    simp only [hbilt, ↓reduceIte, core.option.Option.is_none, Option.isNone_none,
-                      Bool.false_eq_true, hb, hb1, bind_ok, hb1lt_n, harm_n, hsb, harm, hfr,
-                      hge', hw']
-                    rw [show UScalar.cast .Usize (Std.U32.ofNatCore (ss'.val - step.val) hlt_w) =
-                        Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize from
-                      UScalar.eq_of_val_eq (by
-                        rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; rfl)]
-                    have hn' : (if (fr != ssa_sym.sym.NONE) = true then UScalar.cast .Usize fr + 1#usize
-                        else ok sb.instrs.len) = ok n := by simpa [lift, bind_ok] using hn
-                    have hn32' : UScalar.cast .U32 n = n32 := Result.ok_injective (by simpa [lift] using hn32)
-                    have hstep2' : core.num.U32.saturating_add step n32 = step2 :=
-                      Result.ok_injective (by simpa [lift] using hstep2)
-                    have hstep3' : (if (fr != ssa_sym.sym.NONE) = true then ok step2
-                        else ok (core.num.U32.saturating_add step2 1#u32)) = ok step3 := by
-                      simpa [lift] using hstep3
-                    simp only [hn, bind_ok, hlt_u, ↓reduceIte]
-                    rw [show UScalar.cast .U32 (Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize) =
-                        Std.U32.ofNatCore (ss'.val - step.val) hlt_w from
-                      UScalar.eq_of_val_eq (by
-                        rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; rfl)]
-                    simp only [hne_u, decide_false, bind_ok, hn32', hstep2', hstep3', hbi1]
+                    have hbody' : certcheck_mach.path_check.src_row_at_loop.body f pc ss' step none false bi =
+                        ok (ControlFlow.cont (step3, some (b1, Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize, false), false, bi1)) := by
+                      unfold certcheck_mach.path_check.src_row_at_loop.body
+                      rw [if_pos hbilt, show core.option.Option.is_none (none : Option _) = true from rfl,
+                        if_pos rfl, if_neg (by decide), hb, bind_ok, hb1, bind_ok,
+                        if_neg hb1lt_n, if_neg harm_n, hsb, bind_ok, harm, bind_ok, hfr, bind_ok,
+                        hn, bind_ok, if_pos hge', hw', bind_ok]
+                      rw [show lift (UScalar.cast .Usize (Std.U32.ofNatCore (ss'.val - step.val) hlt_w)) =
+                          ok (Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize) from by
+                        rw [lift]; congr 1; exact UScalar.eq_of_val_eq (by
+                          rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; rfl)]
+                      rw [bind_ok, if_pos hlt_u]
+                      rw [show lift (UScalar.cast .Usize (Std.U32.ofNatCore (ss'.val - step.val) hlt_w)) =
+                          ok (Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize) from by
+                        rw [lift]; congr 1; exact UScalar.eq_of_val_eq (by
+                          rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; rfl)]
+                      rw [bind_ok]
+                      rw [show lift (UScalar.cast .U32 (Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize)) =
+                          ok (Std.U32.ofNatCore (ss'.val - step.val) hlt_w) from by
+                        rw [lift]; congr 1; exact UScalar.eq_of_val_eq (by
+                          rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; rfl)]
+                      rw [bind_ok, show decide (Std.U32.ofNatCore (ss'.val - step.val) hlt_w = fr) = false by
+                        simp [hne_u], bind_ok, hn32, bind_ok, hstep2, bind_ok, hstep3, bind_ok, hbi1, bind_ok]
+                    unfold certcheck_mach.path_check.src_row_at_loop
+                    rw [loop.eq_1, hbody', bind_ok]
+                    dsimp only
                     rw [loop.eq_1]
                     unfold certcheck_mach.path_check.src_row_at_loop.body
                     simp [core.option.Option.is_none]
@@ -374,23 +376,20 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                         intro h; have h1 : ss'.val - step.val < n.val := h
                         have h2 : n.val ≤ i6.val := Nat.not_lt.mp hlt0
                         omega
-                      simp only [hbilt, ↓reduceIte, core.option.Option.is_none, Option.isNone_none,
-                        Bool.false_eq_true, hb, hb1, bind_ok, hb1lt_n, harm_n, hsb, harm, hfr,
-                        hge', hw']
-                      rw [show UScalar.cast .Usize (Std.U32.ofNatCore (ss'.val - step.val) hlt_w) =
-                          Std.Usize.ofNatCore (ss'.val - step.val) (by scalar_tac) from
-                        UScalar.eq_of_val_eq (by
-                          rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; rfl)]
-                      have hn' : (if (fr != ssa_sym.sym.NONE) = true then UScalar.cast .Usize fr + 1#usize
-                          else ok sb.instrs.len) = ok n := by simpa [lift, bind_ok] using hn
-                      have hn32' : UScalar.cast .U32 n = n32 := Result.ok_injective (by simpa [lift] using hn32)
-                      have hstep2' : core.num.U32.saturating_add step n32 = step2 :=
-                        Result.ok_injective (by simpa [lift] using hstep2)
-                      have hstep3' : (if (fr != ssa_sym.sym.NONE) = true then ok step2
-                          else ok (core.num.U32.saturating_add step2 1#u32)) = ok step3 := by
-                        simpa [lift] using hstep3
-                      simp only [hn, lift, bind_ok, hlt_f', ↓reduceIte, hn32', hstep2', hstep3', hbi1]
-                      unfold certcheck_mach.path_check.src_row_at_loop at hq
+                      have hbody' : certcheck_mach.path_check.src_row_at_loop.body f pc ss' step none false bi =
+                          ok (ControlFlow.cont (step3, none, false, bi1)) := by
+                        unfold certcheck_mach.path_check.src_row_at_loop.body
+                        rw [if_pos hbilt, show core.option.Option.is_none (none : Option _) = true from rfl,
+                          if_pos rfl, if_neg (by decide), hb, bind_ok, hb1, bind_ok,
+                          if_neg hb1lt_n, if_neg harm_n, hsb, bind_ok, harm, bind_ok, hfr, bind_ok,
+                          hn, bind_ok, if_pos hge', hw', bind_ok]
+                        rw [show lift (UScalar.cast .Usize (Std.U32.ofNatCore (ss'.val - step.val) hlt_w)) =
+                            ok (Std.Usize.ofNatCore (ss'.val - step.val) (by scalar_tac)) from by
+                          rw [lift]; congr 1; exact UScalar.eq_of_val_eq (by
+                            rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; rfl)]
+                        rw [bind_ok, if_neg hlt_f', bind_ok, hn32, bind_ok, hstep2, bind_ok, hstep3, bind_ok, hbi1, bind_ok]
+                      unfold certcheck_mach.path_check.src_row_at_loop at hq ⊢
+                      rw [loop.eq_1, hbody', bind_ok]
                       exact hq
                     · exact .inr (Nat.lt_of_not_ge hle3)
             · simp only [core.option.Option.is_none, ↓reduceIte, Bool.false_eq_true] at stp
@@ -428,7 +427,8 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
       split at stp
       · split at stp
         · split at stp
-          · rename_i hbad; ok_inj stp; subst stp; intro hr; simp [hbad] at hr
+          · rename_i hbad; ok_inj stp; subst stp; intro hr
+            exact absurd (congrArg Prod.snd hr) (by rw [hbad]; decide)
           · peel_bind stp as _; peel_bind stp as _; peel_bind stp as _; peel_bind stp as _
             ok_inj stp
         · ok_inj stp; subst stp
