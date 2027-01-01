@@ -1483,6 +1483,11 @@ private theorem termWord_back_of_ne {s s4 : MState} {w1 b : U32} {k : I64} {wd :
     · exact contains_of_push_ne h hbw hc
   · rcases htags_eq with h | h
     · have hd : s4.tags.deref = s.tags.deref := by
+        have listN_len : ∀ {α : Type} {n : Nat} (a : Data.ListN.ListN α n),
+            a.toList.length = n := by
+          intro α n a; induction a with
+          | nil => rfl
+          | cons _ _ ih => simp [Data.ListN.ListN.toList, ih]
         have listN_inj : ∀ {α : Type} {n : Nat} {a b : Data.ListN.ListN α n},
             a.toList = b.toList → a = b := by
           intro α n a b
@@ -1502,7 +1507,9 @@ private theorem termWord_back_of_ne {s s4 : MState} {w1 b : U32} {k : I64} {wd :
         rw [h1, h2] at h
         cases sl1 with | mk l1 p1 b1 =>
         cases sl2 with | mk l2 p2 b2 =>
-        have hl : l1 = l2 := by simpa [Data.ListN.ListN.toList] using congrArg List.length h
+        have hl : l1 = l2 := by
+          rw [← listN_len p1, ← listN_len p2]
+          exact congrArg List.length h
         subst hl
         have hp : p1 = p2 := listN_inj h
         subst hp
@@ -1514,6 +1521,11 @@ private theorem termWord_back_of_ne {s s4 : MState} {w1 b : U32} {k : I64} {wd :
       unfold BeamcProofs.CertCheck.Region.boxedTest at hb ⊢
       rcases hsizes_eq with h | ⟨_, h⟩
       · have hd : s4.sizes.deref = s.sizes.deref := by
+          have listN_len : ∀ {α : Type} {n : Nat} (a : Data.ListN.ListN α n),
+              a.toList.length = n := by
+            intro α n a; induction a with
+            | nil => rfl
+            | cons _ _ ih => simp [Data.ListN.ListN.toList, ih]
           have listN_inj : ∀ {α : Type} {n : Nat} {a b : Data.ListN.ListN α n},
               a.toList = b.toList → a = b := by
             intro α n a b
@@ -1533,7 +1545,9 @@ private theorem termWord_back_of_ne {s s4 : MState} {w1 b : U32} {k : I64} {wd :
           rw [h1, h2] at h
           cases sl1 with | mk l1 p1 b1 =>
           cases sl2 with | mk l2 p2 b2 =>
-          have hl : l1 = l2 := by simpa [Data.ListN.ListN.toList] using congrArg List.length h
+          have hl : l1 = l2 := by
+            rw [← listN_len p1, ← listN_len p2]
+            exact congrArg List.length h
           subst hl
           have hp : p1 = p2 := listN_inj h
           subst hp

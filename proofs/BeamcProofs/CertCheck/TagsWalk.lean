@@ -845,6 +845,13 @@ theorem tgt_event_facts (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt
     {ev : certcheck_mach.Ev}
     (h : certcheck_mach.path_check.tgt_event ar seg st ps cur ev =
       ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2))
+    (no : ar2.overflow = false)
+    (hstep : ∀ arB stB psB,
+      (∃ psA, certcheck_mach.path_check.apply_src_projs arB stB psB
+        (match ev with | .Barrier step _ _ _ => step | _ => 0#u32) = ok (ar2, st2, psA)) →
+      (∀ m ∈ stB.moved.val, m.2.2.val < arB.nodes.val.length) ∧
+      (∀ t ∈ stB.terms.val, t.val < arB.nodes.val.length) ∧
+      (∀ p ∈ psB.src_proj_words.val, p.2.val < arB.nodes.val.length))
     (hmv : ∀ m ∈ st2.moved.val, m.2.2.val < ar2.nodes.val.length) :
     TagsFrom ar2 st st2 := by
   unfold certcheck_mach.path_check.tgt_event at h
@@ -896,11 +903,14 @@ theorem tgt_event_facts (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt
           simp only [Prod.mk.injEq] at e
           obtain ⟨-, rfl, rfl, -, -⟩ := e
           exact ⟨rfl, rfl⟩
-      rw [← est, hst2A]
+      have ⟨_, htr, hpw⟩ := hstep ar3 _ _ ⟨psAsp, by rwa [ear, est] at hasp⟩
+      have htf := apply_src_projs_tags hasp htr hpw (by rw [ear]; exact no)
       intro e he
-      rcases (finishBarrier_facts R hf).1 e (by simpa using he) with h1 | ⟨ep', w', hm⟩
-      · exact .inl h1
-      · exact .inr fun _ => hmv (ep', w', e.1) (by rw [← est, hst2A]; simpa using hm)
+      rcases htf e (by rw [est]; exact he) with h1 | h1
+      · rcases (finishBarrier_facts R hf).1 e (by simpa using h1) with h2 | ⟨ep', w', hm⟩
+        · exact .inl h2
+        · exact .inr fun _ => hmv (ep', w', e.1) (by rw [← est, hst2A]; simpa using hm)
+      · exact .inr fun wf => by rw [← ear]; exact h1 (by rw [ear]; exact wf)
     · ok_inj h
       exact absurd h.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])
   | Branch step cond taken =>
@@ -943,8 +953,8 @@ theorem tagsBelow_run (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {s : opt_
       certcheck_mach.path_check.tgt_event ar s st ps' cur ev =
         ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2) →
       ∀ arB stB psB,
-        certcheck_mach.path_check.apply_src_projs arB stB psB
-          (match ev with | .Barrier step _ _ _ => step | _ => 0#u32) = ok (ar2, st2, ps1) →
+        (∃ psA, certcheck_mach.path_check.apply_src_projs arB stB psB
+          (match ev with | .Barrier step _ _ _ => step | _ => 0#u32) = ok (ar2, st2, psA)) →
         (∀ m ∈ stB.moved.val, m.2.2.val < arB.nodes.val.length) ∧
         (∀ t ∈ stB.terms.val, t.val < arB.nodes.val.length) ∧
         (∀ p ∈ psB.src_proj_words.val, p.2.val < arB.nodes.val.length))
@@ -994,7 +1004,7 @@ theorem tagsBelow_run (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {s : opt_
       cases h : ar.overflow with
       | false => rfl
       | true => rw [g.2 h] at no; cases no
-    exact (ih (.inr hb) (back g.1 wf) no0).next (tgt_event_facts R ht (hmv _ _ _ (.event hw ht))) g.1 wf
+    exact (ih (.inr hb) (back g.1 wf) no0).next (tgt_event_facts R ht no (hstep _ _ _ _ _ _ _ _ _ ht) (hmv _ _ _ (.event hw ht))) g.1 wf
 
 /-! ## The walk's start -/
 
@@ -1226,8 +1236,8 @@ theorem tagsBelow_tgtAt (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : Cu
       ∀ s, certcheck_mach.path_check.tgt_event ar s st ps' cur ev =
         ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2) →
       ∀ arB stB psB,
-        certcheck_mach.path_check.apply_src_projs arB stB psB
-          (match ev with | .Barrier step _ _ _ => step | _ => 0#u32) = ok (ar2, st2, ps1) →
+        (∃ psA, certcheck_mach.path_check.apply_src_projs arB stB psB
+          (match ev with | .Barrier step _ _ _ => step | _ => 0#u32) = ok (ar2, st2, psA)) →
         (∀ m ∈ stB.moved.val, m.2.2.val < arB.nodes.val.length) ∧
         (∀ t ∈ stB.terms.val, t.val < arB.nodes.val.length) ∧
         (∀ p ∈ psB.src_proj_words.val, p.2.val < arB.nodes.val.length))
