@@ -409,4 +409,35 @@ theorem binary_of_opcodes (each : ∀ op ∈ binaryOpcodes, OpcodeSites .binary 
   · exact pieces runtime core real lifted folded entry s t s' events instruction setting shape bifs clean safe
       reached fetched family agree piece moves
 
+/-- **`FamilySitesDrain .arith` from its opcodes.** -/
+theorem arith_of_opcodes_drain (each : ∀ op ∈ arithOpcodes, OpcodeSites .arith op) : FamilySitesDrain .arith := by
+  intro World runtime core _ real lifted folded entry linkedEntry setting shape bifs clean exported safe _ s t s'
+    events instruction reached _ notStuck fetched family agree moves
+  rcases placed_or_piece_drain setting shape bifs clean exported safe reached notStuck agree fetched (.inl family) with
+    ⟨op, ⟨placed⟩⟩ | ⟨isBinary, -⟩
+  · have inside := arith_opcode placed.lowered family
+    rw [placed.opcode] at inside
+    exact each op inside runtime core real lifted folded entry s t s' events instruction placed family moves
+  · rw [family] at isBinary
+    cases isBinary
+
+/-- **`FamilySitesDrain .binary` from its opcodes and `inv`-based pieces of `bs_match`.** -/
+theorem binary_of_opcodes_drain (each : ∀ op ∈ binaryOpcodes, OpcodeSites .binary op)
+    (pieces : ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core]
+      (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
+      (s t : State World), Setting runtime core real lifted folded → ProgramShape real.beam →
+      LiftCaughtAtHead.CaughtInv folded s → StatesAgree core lifted s t →
+      MatchPiecePlacement core s.frame t.frame →
+      ∃ width, ContinuingSite runtime folded lifted core s t width) :
+    FamilySitesDrain .binary := by
+  intro World runtime core _ real lifted folded entry linkedEntry setting shape bifs clean exported safe _ s t s'
+    events instruction reached _ notStuck fetched family agree moves
+  rcases placed_or_piece_drain setting shape bifs clean exported safe reached notStuck agree fetched
+      (.inr (.inl family)) with ⟨op, ⟨placed⟩⟩ | ⟨-, ⟨piece⟩⟩
+  · obtain ⟨_, _, _, _, _, inside⟩ := binary_lowered placed.lowered family
+    rw [placed.opcode] at inside
+    exact each op inside runtime core real lifted folded entry s t s' events instruction placed family moves
+  · exact pieces runtime core real lifted folded s t setting shape
+      (LiftCleanEntry.caughtInv_reachableDrain setting clean reached) agree piece
+
 end BeamcProofs.Top.LiftOpcodeSites

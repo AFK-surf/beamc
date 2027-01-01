@@ -325,4 +325,41 @@ theorem stops_of_families (families : ∀ fam, FamilyStops fam) {World : Type}
       clean exported safe entryAgree s t instruction (resumed_extend sourceFrom reached)
       (resumed_extend targetFrom targetReached) fetched rfl agree noNext
 
+/-- **`FamilyStopsDrain .arith` from its opcodes.** -/
+theorem arith_stops_of_opcodes_drain (each : ∀ op ∈ arithOpcodes, OpcodeStops .arith op) :
+    FamilyStopsDrain .arith := by
+  intro World runtime core _ real lifted folded entry linkedEntry setting shape bifs clean exported safe _ s t
+    instruction reached _ notStuck fetched family agree noNext
+  rcases placed_or_piece_drain setting shape bifs clean exported safe reached notStuck agree fetched (.inl family) with
+    ⟨op, ⟨placed⟩⟩ | ⟨isBinary, -⟩
+  · have inside := arith_opcode placed.lowered family
+    rw [placed.opcode] at inside
+    exact each op inside runtime core real lifted folded entry s t instruction placed family noNext
+  · rw [family] at isBinary
+    cases isBinary
+
+/-- **`FamilyStopsDrain .binary` from its opcodes.** -/
+theorem binary_stops_of_opcodes_drain (each : ∀ op ∈ binaryOpcodes, OpcodeStops .binary op) :
+    FamilyStopsDrain .binary := by
+  intro World runtime core _ real lifted folded entry linkedEntry setting shape bifs clean exported safe _ s t
+    instruction reached _ notStuck fetched family agree noNext
+  rcases placed_or_piece_drain setting shape bifs clean exported safe reached notStuck agree fetched
+      (.inr (.inl family)) with ⟨op, ⟨placed⟩⟩ | ⟨-, ⟨piece⟩⟩
+  · obtain ⟨_, _, _, _, _, inside⟩ := binary_lowered placed.lowered family
+    rw [placed.opcode] at inside
+    exact each op inside runtime core real lifted folded entry s t instruction placed family noNext
+  · obtain ⟨prim, a, w, fl, tr, final, rfl, ends⟩ :=
+      placed_ends_notStuck notStuck fetched (.inr (.inl family)) noNext
+    rw [ends]
+    exact pending_stop_inv setting shape (LiftCleanEntry.caughtInv_reachableDrain setting clean reached)
+      agree fetched ends (.matchPiece piece)
+
+/-- **G5 for the `record` family**, generalized to `ReachableDrain` + `notStuck`. -/
+theorem record_stops_drain : FamilyStopsDrain .record := by
+  intro World runtime core _ real lifted folded entry linkedEntry setting shape _ clean _ _ _ s t instruction
+    reached _ notStuck fetched family agree noNext
+  exact LiftRecordProgram.record_family_stops_inv runtime core real lifted folded setting
+    { toPlainBytecode := shape.toPlainBytecode, tabled := shape.tabled, tries := shape.tries } s t instruction
+    (LiftCleanEntry.caughtInv_reachableDrain setting clean reached) fetched family agree notStuck noNext
+
 end BeamcProofs.Top.LiftOpcodeStops

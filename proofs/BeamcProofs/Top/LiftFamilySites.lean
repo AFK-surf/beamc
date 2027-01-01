@@ -169,6 +169,14 @@ theorem recordFamilySites : FamilySites .record := by
     { toPlainBytecode := shape.toPlainBytecode, tabled := shape.tabled, tries := shape.tries } clean s t s' events
     instruction reached fetched family agree moves
 
+/-- **G4 for the `record` family**, generalized to `ReachableDrain` + `notStuck`. -/
+theorem recordFamilySites_drain : FamilySitesDrain .record := by
+  intro World runtime core _ real lifted folded entry linkedEntry setting shape _ clean _ _ _ s t s' events
+    instruction reached _ _ fetched family agree moves
+  exact LiftRecordProgram.record_family_sites_inv runtime core real lifted folded setting
+    { toPlainBytecode := shape.toPlainBytecode, tabled := shape.tabled, tries := shape.tries } s t s' events
+    instruction (LiftCleanEntry.caughtInv_reachableDrain setting clean reached) fetched family agree moves
+
 /-! ### G2b–G6 over every real lifter output of a program meeting `ProgramShape` -/
 
 /-- G2b–G6 (Front C; G4 by family): for every real lifter output of a program meeting `ProgramShape`

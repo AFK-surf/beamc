@@ -334,4 +334,60 @@ theorem frame_stops : FamilyStops .frame := by
   · exact resumed_not_stuck safe reached stuck
   · exact noNext events s' next
 
+/-- **G4 for the `frame` family**, generalized to `ReachableDrain` + `notStuck`. -/
+theorem frame_family_drain : FamilySitesDrain .frame := by
+  intro World runtime core _ real lifted folded entry linkedEntry setting shape bifs clean exported safe _ s t s'
+    events instruction reached _ notStuck fetched family agree _
+  obtain ⟨uncaught, placed | label | ⟨_, op, _, _, _, rfl, isPiece⟩⟩ :=
+    LiftCleanEntry.placed_or_piece placementPieces setting
+      (LiftCleanEntry.caughtInv_reachableDrain setting clean reached) agree fetched
+      (by rintro _ rfl; cases family) (fun _ => ⟨(by rintro rfl; cases family), (by rintro rfl; cases family)⟩)
+  · obtain ⟨site⟩ := placed
+    obtain ⟨ins, first, rest, found, lowered, image⟩ :=
+      placementDecodes_of_pieces placementPieces runtime core real lifted folded s t _ setting site fetched
+    obtain ⟨stop, stopAt, within⟩ :=
+      placementInsideAll runtime core real lifted folded s t _ setting site fetched (by rw [family]; decide)
+    obtain rfl := image_frame image family
+    exact frame_site ⟨setting, shape, bifs, clean, exported, safe, reached, notStuck, agree, uncaught, site,
+      stop, stopAt, within, ins, found, rfl, rest, lowered, fetched⟩ family
+  · have jumpFamily := pendingBlockLabel_family pendingDecodes setting label fetched
+    rw [family] at jumpFamily
+    cases jumpFamily
+  · change primFamily op = .frame at family
+    rw [isPiece.binary] at family
+    cases family
+
+/-- **G5 for the `frame` family**, generalized to `ReachableDrain` + `notStuck`. -/
+theorem frame_stops_drain : FamilyStopsDrain .frame := by
+  intro World runtime core _ real lifted folded entry linkedEntry _ _ _ _ _ _ _ s t instruction _ _ notStuck
+    fetched family _ noNext
+  exfalso
+  have runsOn : LiftGuard.sourceStep runtime folded s = .stuck ∨
+      ∃ events s', LiftGuard.sourceStep runtime folded s = .next events s' := by
+    cases instruction with
+    | trim trim => exact .inr ⟨_, _, LiftGuard.source_fetch_trim runtime folded s fetched⟩
+    | reference f =>
+      cases f with
+      | redsCheck cost =>
+        exact .inr ⟨(s.charge runtime cost).1, (s.charge runtime cost).2.advance,
+          LiftGuard.source_fetch_reference runtime folded s fetched⟩
+      | exec op reads writes fail =>
+        cases op
+        case gcSafepoint words =>
+          refine exec_runs_on fetched fun values => ?_
+          cases values with
+          | nil => exact .inr ⟨_, _, _, rfl⟩
+          | cons _ _ => exact .inl rfl
+        case nilFill count =>
+          refine exec_runs_on fetched fun values => ?_
+          cases values with
+          | nil => exact .inr ⟨_, _, _, rfl⟩
+          | cons _ _ => exact .inl rfl
+        all_goals cases family
+      | _ => cases family
+    | _ => cases family
+  rcases runsOn with stuck | ⟨events, s', next⟩
+  · exact notStuck stuck
+  · exact noNext events s' next
+
 end BeamcProofs.Top.LiftFrameFamily

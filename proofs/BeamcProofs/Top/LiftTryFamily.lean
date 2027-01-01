@@ -246,4 +246,71 @@ theorem try_family_stops : FamilyStops .try := by
     exact (uncaught_outcome setting shape bifs clean exported safe entryAgree reached fetched family agree
       uncaught).stop agree noNext
 
+/-- **An agreeing pair at an instruction of the family, with nothing caught, is placed**
+(generalized to `ReachableDrain` + `notStuck`). -/
+theorem uncaught_outcome_drain {linkedEntry : State World} {instruction : LiftGuard.SourceInstruction}
+    (setting : Setting runtime core real lifted folded) (shape : ProgramShape real.beam)
+    (bifs : LiftVisibleExports.BifFirstExactN real.link real.link.names) (clean : CleanEntry entry)
+    (exported : TabledEntry folded entry) (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
+    (_entryAgree : StatesAgree core lifted entry linkedEntry)
+    (reached : LiftCleanEntry.ReachableDrain (resumeStep (LiftGuard.sourceStep runtime folded)) entry s)
+    (notStuck : LiftGuard.sourceStep runtime folded s ≠ .stuck)
+    (fetched : folded.fetch s.frame.point = some instruction) (family : instrFamily instruction = .try)
+    (agree : StatesAgree core lifted s t) (uncaught : s.frame.caught = none) :
+    ExecOutcome runtime folded lifted core s t := by
+  rcases uncaught_placed_or_piece placementPieces setting uncaught agree fetched
+    (by rintro _ rfl; cases family) with placed | label | ⟨_, op, _, _, _, rfl, isPiece⟩
+  · obtain ⟨site⟩ := placed
+    obtain ⟨ins, first, rest, found, lowered, image⟩ :=
+      placementDecodes_of_pieces placementPieces runtime core real lifted folded s t _ setting site fetched
+    obtain ⟨stop, stopAt, within⟩ :=
+      placementInsideAll runtime core real lifted folded s t _ setting site fetched (by rw [family]; decide)
+    obtain rfl := image_try image family
+    exact placed_try ⟨setting, shape, bifs, clean, exported, safe, reached, notStuck, agree, uncaught, site,
+      stop, stopAt, within, ins, found, rfl, rest, lowered, fetched⟩ family notStuck
+  · have jumpFamily := pendingBlockLabel_family pendingDecodes setting label fetched
+    rw [family] at jumpFamily
+    cases jumpFamily
+  · change primFamily op = .try at family
+    rw [isPiece.binary] at family
+    cases family
+
+/-- **G4 for the `try` family**, generalized to `ReachableDrain` + `notStuck`. -/
+theorem try_family_drain (caughtSites : CaughtSites) : FamilySitesDrain .try := by
+  intro World runtime core _ real lifted folded entry linkedEntry setting shape bifs clean exported safe entryAgree
+    s t s' events instruction reached _ notStuck fetched family agree _
+  have inv := LiftCleanEntry.caughtInv_reachableDrain setting clean reached
+  cases caught : s.frame.caught with
+  | none =>
+    exact (uncaught_outcome_drain setting shape bifs clean exported safe entryAgree reached notStuck fetched
+      family agree caught).continuing
+  | some pending =>
+    obtain ⟨handler, exc⟩ := pending
+    by_cases landing : ∃ slot, instruction = .reference (.tryCase slot) ∨ instruction = .reference (.catchEnd slot)
+    · obtain ⟨slot, rfl | rfl⟩ := landing
+      · exact caughtSites runtime core real lifted folded s t handler exc slot setting inv agree caught (.inl fetched)
+          notStuck
+      · exact caughtSites runtime core real lifted folded s t handler exc slot setting inv agree caught (.inr fetched)
+          notStuck
+    · have none := LiftCaughtAtHead.uncaught_of_fetch inv fetched (by rintro _ rfl; cases family)
+        (fun slot => ⟨fun same => landing ⟨slot, .inl same⟩, fun same => landing ⟨slot, .inr same⟩⟩)
+      rw [caught] at none
+      cases none
+
+/-- **G5 for the `try` family**, generalized to `ReachableDrain` + `notStuck`. -/
+theorem try_family_stops_drain : FamilyStopsDrain .try := by
+  intro World runtime core _ real lifted folded entry linkedEntry setting shape bifs clean exported safe entryAgree
+    s t instruction reached _ notStuck fetched family agree noNext
+  by_cases closes : Closes instruction
+  · exfalso
+    rcases closes_runs_on (runtime := runtime) fetched closes with stuck | ⟨events, s', next⟩
+    · exact notStuck stuck
+    · exact noNext events s' next
+  · have uncaught := LiftCaughtAtHead.uncaught_of_fetch
+      (LiftCleanEntry.caughtInv_reachableDrain setting clean reached) fetched
+      (by rintro _ rfl; cases family)
+      (fun slot => ⟨by rintro rfl; exact closes trivial, by rintro rfl; exact closes trivial⟩)
+    exact (uncaught_outcome_drain setting shape bifs clean exported safe entryAgree reached notStuck fetched
+      family agree uncaught).stop agree noNext
+
 end BeamcProofs.Top.LiftTryFamily

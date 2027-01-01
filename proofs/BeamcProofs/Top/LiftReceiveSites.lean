@@ -87,6 +87,36 @@ theorem image_same {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core} 
     | _ => exact image.symm
   | _ => exact image.symm
 
+/-- **A `ReachableDrain` `receive` instruction is placed.** -/
+theorem placed_receive_drain {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core]
+    {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    {entry s t : State World} {instruction : LiftGuard.SourceInstruction}
+    (setting : Setting runtime core real lifted folded) (shape : ProgramShape real.beam)
+    (bifs : LiftVisibleExports.BifFirstExactN real.link real.link.names) (clean : CleanEntry entry)
+    (exported : TabledEntry folded entry) (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
+    (reached : LiftCleanEntry.ReachableDrain (resumeStep (LiftGuard.sourceStep runtime folded)) entry s)
+    (notStuck : LiftGuard.sourceStep runtime folded s ≠ .stuck)
+    (agree : StatesAgree core lifted s t) (fetched : folded.fetch s.frame.point = some instruction)
+    (family : instrFamily instruction = .receive) :
+    ∃ op, Nonempty (PlacedAt runtime core real lifted folded entry s t op instruction) := by
+  obtain ⟨uncaught, placed | label | ⟨_, op, _, _, _, rfl, isPiece⟩⟩ :=
+    LiftCleanEntry.placed_or_piece placementPieces setting
+      (LiftCleanEntry.caughtInv_reachableDrain setting clean reached) agree fetched
+      (by rintro _ rfl; cases family) (fun _ => ⟨(by rintro _ rfl; cases family), (by rintro _ rfl; cases family)⟩)
+  · obtain ⟨site⟩ := placed
+    obtain ⟨ins, first, rest, found, lowered, image⟩ :=
+      placementDecodes_of_pieces placementPieces runtime core real lifted folded s t _ setting site fetched
+    obtain ⟨stop, stopAt, within⟩ :=
+      placementInsideAll runtime core real lifted folded s t _ setting site fetched (by rw [family]; decide)
+    obtain rfl := image_same image family
+    exact ⟨_, ⟨⟨setting, shape, bifs, clean, exported, safe, reached, notStuck, agree, uncaught, site,
+      stop, stopAt, within, ins, found, rfl, rest, lowered, fetched⟩⟩⟩
+  · have jumpFamily := pendingBlockLabel_family pendingDecodes setting label fetched
+    rw [family] at jumpFamily
+    cases jumpFamily
+  · have receives : primFamily op = .receive := family
+    cases receives.symm.trans isPiece.binary
+
 /-- **A reachable `receive` instruction is placed.** -/
 theorem placed_receive {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core]
     {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}

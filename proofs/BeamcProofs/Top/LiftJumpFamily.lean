@@ -224,4 +224,69 @@ theorem jump_stops : FamilyStops .jump := by
     | _ => cases family
   | _ => cases family
 
+/-- **G4 for the `jump` family**, generalized to `ReachableDrain` + `notStuck`. -/
+theorem jump_family_drain : FamilySitesDrain .jump := by
+  intro World runtime core _ real lifted folded entry linkedEntry setting shape _ clean _ _ _ s t s'
+    events instruction reached _ _ fetched family agree _
+  obtain ⟨target, rfl⟩ : ∃ target, instruction = .reference (.jump target) := by
+    cases instruction with
+    | reference f =>
+      cases f with
+      | jump target => exact ⟨target, rfl⟩
+      | exec op a w fl => cases op <;> cases family
+      | _ => cases family
+    | _ => cases family
+  have inv := LiftCleanEntry.caughtInv_reachableDrain setting clean reached
+  rcases agree.active with placed | landing | label | pieces
+  · obtain ⟨site⟩ := placed
+    exact placed_jump_site setting shape.codeFits site fetched
+  · obtain ⟨handler, _, exc, caught, _⟩ := landing.1
+    obtain ⟨place, head, slot, after⟩ := inv.caught handler exc caught
+    have point (pc : Nat) (same : s.frame.point.pc = pc) : s.frame.point = ⟨s.frame.point.modAtom, pc⟩ := by rw [← same]
+    rcases place with here | next
+    · rw [← point _ here, ← here] at head
+      exact ⟨some 0, .landingLabel landing.1 caught here head⟩
+    · exfalso
+      rw [← point _ next] at after
+      rcases after with after | after <;> rw [fetched] at after <;> cases after
+  · exact ⟨some 0, .blockLabel label (pendingDecodes runtime core real lifted folded s t setting label)⟩
+  · rcases pieces with @⟨sourceStart, targetStart, bytecode, label, jumpTo, site, found, opcode, args,
+      resolved, sourceEq, targetEq⟩ | piece
+    · obtain ⟨ins, lowered, insAt, lowerRun, _, each⟩ :=
+        placementPieces runtime core real lifted folded ⟨sourceStart, s.stack, s.process⟩
+          ⟨targetStart, t.stack, t.process⟩ setting site
+      rw [found] at insAt
+      obtain rfl := Option.some.inj insAt
+      have lowering : LiftGuard.lowerSource site.context sourceStart.point.pc bytecode =
+          some [.reference (.exec .recvNext [] []), .reference (.jump jumpTo)] := by
+        unfold LiftGuard.lowerSource
+        rw [Frontend.lower_loop_rec_end _ _ _ label (by rw [opcode]; rfl) args, resolved]
+        rfl
+      obtain rfl := Option.some.inj (lowerRun.symm.trans lowering)
+      obtain ⟨other, fetchedNext, image⟩ := each 1 (.reference (.jump jumpTo)) rfl
+      obtain rfl : other = .reference (.jump jumpTo) := image
+      exact LiftLabelJump.recv_end_site setting shape.codeFits agree site found opcode args resolved sourceEq targetEq
+        (by rw [sourceEq]; exact fetchedNext)
+    · exfalso
+      obtain ⟨fail, c, _, lowered, other, _, _, lowerRun, fetchedPiece, image⟩ :=
+        piece.source_command placementPieces setting
+      obtain rfl := Option.some.inj (fetched.symm.trans fetchedPiece)
+      obtain ⟨op, _, _, _, rfl, -⟩ := LiftCleanEntry.bsMatchPiece_binary lowerRun
+      cases image_jump image
+
+/-- **G5 for the `jump` family**, generalized to `ReachableDrain` + `notStuck`. -/
+theorem jump_stops_drain : FamilyStopsDrain .jump := by
+  intro World runtime core _ real lifted folded entry linkedEntry _ _ _ _ _ _ _ s t instruction _ _ _ fetched family _
+    noNext
+  exfalso
+  cases instruction with
+  | reference f =>
+    cases f with
+    | jump target =>
+      obtain ⟨events, s', next⟩ := jump_next runtime s target
+      exact noNext events s' ((LiftGuard.source_fetch_reference runtime folded s fetched).trans next)
+    | exec op a w fl => cases op <;> cases family
+    | _ => cases family
+  | _ => cases family
+
 end BeamcProofs.Top.LiftJumpFamily

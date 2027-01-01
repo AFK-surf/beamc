@@ -205,4 +205,51 @@ theorem call_family_stops : FamilyStops .call := by
   obtain ⟨op, listed, ⟨placed⟩⟩ := call_placed setting shape bifs clean exported safe reached agree fetched family
   exact call_opcode_stops op listed runtime core real lifted folded entry s t instruction placed noNext
 
+/-- **A `ReachableDrain` instruction of the family `call` is placed.** -/
+theorem call_placed_drain {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core]
+    {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    {entry s t : State World} {instruction : LiftGuard.SourceInstruction}
+    (setting : Setting runtime core real lifted folded) (shape : ProgramShape real.beam)
+    (bifs : LiftVisibleExports.BifFirstExactN real.link real.link.names) (clean : CleanEntry entry)
+    (exported : TabledEntry folded entry) (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
+    (reached : LiftCleanEntry.ReachableDrain (resumeStep (LiftGuard.sourceStep runtime folded)) entry s)
+    (notStuck : LiftGuard.sourceStep runtime folded s ≠ .stuck)
+    (agree : StatesAgree core lifted s t) (fetched : folded.fetch s.frame.point = some instruction)
+    (family : instrFamily instruction = .call) :
+    ∃ op ∈ callOpcodes, Nonempty (PlacedImage runtime core real lifted folded entry s t op instruction) := by
+  obtain ⟨uncaught, placed | label | ⟨_, op, _, _, _, rfl, isPiece⟩⟩ :=
+    LiftCleanEntry.placed_or_piece placementPieces setting
+      (LiftCleanEntry.caughtInv_reachableDrain setting clean reached) agree fetched
+      (by rintro _ rfl; cases family) (fun _ => ⟨(by rintro rfl; cases family), (by rintro rfl; cases family)⟩)
+  · obtain ⟨site⟩ := placed
+    obtain ⟨ins, first, rest, found, lowered, image⟩ :=
+      placementDecodes_of_pieces placementPieces runtime core real lifted folded s t _ setting site fetched
+    obtain ⟨stop, stopAt, within⟩ :=
+      placementInsideAll runtime core real lifted folded s t _ setting site fetched (by rw [family]; decide)
+    obtain ⟨f, rfl, low, listed⟩ := call_lowered lowered (image_call image family)
+    exact ⟨_, listed, ⟨⟨setting, shape, bifs, clean, exported, safe, reached, notStuck, agree, uncaught, site,
+      stop, stopAt, within, ins, found, rfl, f, low, image, fetched⟩⟩⟩
+  · have jumpFamily := pendingBlockLabel_family pendingDecodes setting label fetched
+    rw [family] at jumpFamily
+    cases jumpFamily
+  · change primFamily op = .call at family
+    rw [isPiece.binary] at family
+    cases family
+
+/-- **G4 for the `call` family**, generalized to `ReachableDrain` + `notStuck`. -/
+theorem call_family_drain : FamilySitesDrain .call := by
+  intro World runtime core _ real lifted folded entry linkedEntry setting shape bifs clean exported safe _ s t s'
+    events instruction reached _ notStuck fetched family agree moves
+  obtain ⟨op, listed, ⟨placed⟩⟩ :=
+    call_placed_drain setting shape bifs clean exported safe reached notStuck agree fetched family
+  exact call_opcode_sites op listed runtime core real lifted folded entry s t s' events instruction placed moves
+
+/-- **G5 for the `call` family**, generalized to `ReachableDrain` + `notStuck`. -/
+theorem call_family_stops_drain : FamilyStopsDrain .call := by
+  intro World runtime core _ real lifted folded entry linkedEntry setting shape bifs clean exported safe _ s t
+    instruction reached _ notStuck fetched family agree noNext
+  obtain ⟨op, listed, ⟨placed⟩⟩ :=
+    call_placed_drain setting shape bifs clean exported safe reached notStuck agree fetched family
+  exact call_opcode_stops op listed runtime core real lifted folded entry s t instruction placed noNext
+
 end BeamcProofs.Top.LiftCallFamily

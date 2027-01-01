@@ -816,6 +816,27 @@ theorem receive_stops : FamilyStops .receive := by
   rw [placed.opcode] at inside
   exact receive_opcode_stops op inside runtime core real lifted folded entry s t instruction placed family noNext
 
+/-- **`FamilySitesDrain .receive`** (G4, generalized to `ReachableDrain` + `notStuck`). -/
+theorem receive_family_drain : FamilySitesDrain .receive := by
+  intro World runtime core _ real lifted folded entry linkedEntry setting shape bifs clean exported safe _ s t s'
+    events instruction reached _ notStuck fetched family agree moves
+  obtain ⟨op, ⟨placed⟩⟩ :=
+    placed_receive_drain setting shape bifs clean exported safe reached notStuck agree fetched family
+  have inside := receive_opcode placed.lowered family
+  rw [placed.opcode] at inside
+  exact receive_runs op inside runtime core real lifted folded entry s t instruction placed family
+    (by rw [moves]; intro other; cases other)
+
+/-- **`FamilyStopsDrain .receive`** (G5, generalized to `ReachableDrain` + `notStuck`). -/
+theorem receive_stops_drain : FamilyStopsDrain .receive := by
+  intro World runtime core _ real lifted folded entry linkedEntry setting shape bifs clean exported safe _ s t
+    instruction reached _ notStuck fetched family agree noNext
+  obtain ⟨op, ⟨placed⟩⟩ :=
+    placed_receive_drain setting shape bifs clean exported safe reached notStuck agree fetched family
+  have inside := receive_opcode placed.lowered family
+  rw [placed.opcode] at inside
+  exact receive_opcode_stops op inside runtime core real lifted folded entry s t instruction placed family noNext
+
 /-! ## The pairs that wait -/
 
 /-- A suspension of the source leaves the target of its answer at the same suspension. -/
