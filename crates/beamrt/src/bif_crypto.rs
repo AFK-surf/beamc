@@ -793,14 +793,14 @@ pub fn exor(p: &mut Process, x: &[Eterm]) -> BifResult {
     };
     loop {
         let ExorJob { walk, bytes, second } = &mut job;
-        let done = walk.run(p, &mut |chunk| match second {
-            None => bytes.extend_from_slice(chunk),
-            Some(at) => {
+        let done = match second {
+            None => walk.collect(p, bytes),
+            Some(at) => walk.run(p, &mut |chunk| {
                 let rest = bytes.get_mut(*at..).unwrap_or_default();
                 rest.iter_mut().zip(chunk).for_each(|(a, b)| *a ^= b);
                 *at += chunk.len();
-            }
-        })?;
+            }),
+        }?;
         if !done {
             return Err(set_trap(p, BIF_CRYPTO_EXOR, job));
         }

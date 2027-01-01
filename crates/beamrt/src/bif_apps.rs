@@ -751,10 +751,8 @@ pub fn delete_element(p: &mut Process, x: &[Eterm]) -> BifResult {
     let i = i
         .filter(|i| (1..=e.len() as i64).contains(i))
         .ok_or_else(Exc::badarg)? as usize;
-    let mut v = Vec::with_capacity(e.len() - 1);
-    v.extend_from_slice(&e[..i - 1]);
-    v.extend_from_slice(&e[i..]);
-    Ok(heap::make_tuple(p, &v))
+    crate::bif::tuple_room(p, e.len() - 1)?;
+    Ok(heap::concat_tuple(p, [&e[..i - 1], &e[i..], &[]]))
 }
 
 /// `erlang:insert_element(Index, Tuple, Term)`.
@@ -770,11 +768,8 @@ pub fn insert_element(p: &mut Process, x: &[Eterm]) -> BifResult {
     let i = i
         .filter(|i| (1..=e.len() as i64 + 1).contains(i))
         .ok_or_else(Exc::badarg)? as usize;
-    let mut v = Vec::with_capacity(e.len() + 1);
-    v.extend_from_slice(&e[..i - 1]);
-    v.push(x[2]);
-    v.extend_from_slice(&e[i - 1..]);
-    Ok(heap::make_tuple(p, &v))
+    crate::bif::tuple_room(p, e.len() + 1)?;
+    Ok(heap::concat_tuple(p, [&e[..i - 1], &[x[2]], &e[i - 1..]]))
 }
 
 /// `maps:from_keys(Keys, Value)`.
@@ -981,6 +976,13 @@ impl IodataWalk {
             }
         }
     }
+
+    /// [`IodataWalk::run`] that appends the bytes to `out`: `system_limit` when the scope has no room.
+    pub(crate) fn collect(&mut self, p: &mut Process, out: &mut Vec<u8>) -> Result<bool, Exc> {
+        let mut roomy = true;
+        let done = self.run(p, &mut |bytes| roomy = roomy && crate::re::append(out, bytes))?;
+        if roomy { Ok(done) } else { Err(Exc::system_limit()) }
+    }
 }
 
 struct ChecksumState {
@@ -1116,10 +1118,9 @@ pub fn bump_reductions(p: &mut Process, x: &[Eterm]) -> BifResult {
 }
 
 pub fn now(p: &mut Process, _: &[Eterm]) -> BifResult {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static LAST: AtomicU64 = AtomicU64::new(0);
+    use std::sync::atomic::Ordering;
     let wall = (now_ns().max(0) / 1000) as u64;
-    let micros = LAST.update(Ordering::Relaxed, Ordering::Relaxed, |last| {
+    let micros = p.scope.last_now.update(Ordering::Relaxed, Ordering::Relaxed, |last| {
         wall.max(last.saturating_add(1))
     });
     let micros = wall.max(micros.saturating_add(1));

@@ -1107,7 +1107,6 @@ const STATICS: &[(&str, &str, Static)] = &[
     ("bif.rs", "$family BIFS DIRECT_BIFS GATED_BIF INDEX LINKED_FAMILIES LOGICAL_CPUS MODULE_BIF_FAMILIES WASM_BIFS", FIXED),
     ("bif_apps.rs", "BACKTRACE_DEPTH", WORD),
     ("bif_apps.rs", "BOOT_ARGS UNITS", FIXED),
-    ("bif_apps.rs", "LAST", OWN_USE),
     ("bif_ext.rs", "ETS_SCRATCH", CACHE),
     ("bif_ext.rs", "T TYPE", FIXED),
     ("bignum.rs", "SCRATCH", CACHE),

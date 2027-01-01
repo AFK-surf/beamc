@@ -81,6 +81,9 @@ pub struct Scope {
     pub(crate) terms: crate::ets::pterm::Terms,
     /// The regular expressions its processes compiled from text.
     pub(crate) patterns: crate::re::Patterns,
+    /// What `erlang:now/0` told last, in microseconds: each call is told more than the one before, so
+    /// whoever calls it often puts the clock forward.
+    pub(crate) last_now: AtomicU64,
     /// What the scope's processes hold, `None` in the root scope: that account is there before
     /// the first process, too ([`account::root`]).
     pub(crate) account: Option<Arc<Account>>,
@@ -351,6 +354,7 @@ impl Scope {
             tables: Default::default(),
             terms: Default::default(),
             patterns: Default::default(),
+            last_now: AtomicU64::new(0),
             account: None,
             confined: None,
             runs: 0,

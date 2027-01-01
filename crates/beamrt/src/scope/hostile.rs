@@ -920,7 +920,7 @@ fn what_is_made_in_one_go_is_refused_before() {
     fn wide(h: &mut Proc) -> Eterm {
         h.tuple(NILS)
     }
-    let ways: [Way; 16] = [
+    let ways: [Way; 19] = [
         ("a copy", |h| {
             // It fits, but not besides what there is.
             let row = h.tuple(&NILS[..300]);
@@ -976,6 +976,21 @@ fn what_is_made_in_one_go_is_refused_before() {
             let term = wide(h);
             named(h, "erlang:append_element/2", &[term, Eterm::NIL]);
         }),
+        ("insert_element", |h| {
+            let term = wide(h);
+            named(h, "erlang:insert_element/3", &[Eterm::small(2), term, Eterm::NIL]);
+        }),
+        ("delete_element", |h| {
+            let term = wide(h);
+            named(h, "erlang:delete_element/2", &[Eterm::small(2), term]);
+        }),
+        ("bytes of a list", |h| {
+            let bytes = heap::make_refc_binary(h.process(), crate::binary::RcBinary::from_static(BYTES), BYTES.len());
+            // With these, the buffer has no room to become 8 MB.
+            let _held = h.list(&NILS[..220_000]);
+            h.process().ctx.reds_left = 100_000;
+            let _ = crate::bif_apps::IodataWalk::new(bytes).collect(h.process(), &mut Vec::new());
+        }),
         ("list_to_tuple", |h| {
             let list = h.list(&NILS[..400_000]);
             named(h, "erlang:list_to_tuple/1", &[list]);
@@ -1020,6 +1035,13 @@ fn what_is_made_in_one_go_is_refused_before() {
     });
     println!("{end}, {most}");
     assert!(end == "{returned,normal}" && most < 7 * MB as i64, "{end}, {most}");
+    // Nor is what is too long for a name.
+    let (end, most) = ends_after(8 * MB, |h| {
+        let bytes = h.binary(&[0; 5 << 20]);
+        assert_eq!(named(h, "erlang:binary_to_atom/2", &[bytes, atom("latin1")]), None);
+    });
+    println!("{end}, {most}");
+    assert!(end == "{returned,normal}" && most < 6 * MB as i64, "{end}, {most}");
 }
 
 /// Bytes that are appended to a buffer need room only where the buffer has to grow.
@@ -1044,6 +1066,20 @@ fn a_buffer_that_is_large_enough_needs_no_room() {
         assert_eq!((out.capacity(), account.is_over()), (1 << 20, true));
     });
     assert!(end == "memory_exceeded" && most <= 8 * MB as i64, "{end}, {most}");
+}
+
+/// A scope that puts its clock forward does so for itself.
+#[test]
+fn the_clock_of_a_scope_is_its_own() {
+    fn megaseconds(h: &mut Proc) -> i64 {
+        named(h, "erlang:now/0", &[]).expect("the time").tuple_elems()[0].small_value()
+    }
+    let outcome = ends(MB, |h| {
+        h.process().scope.last_now.store(9_000_000_000_000_000, Ordering::Relaxed);
+        assert_eq!(megaseconds(h), 9000);
+    });
+    assert_eq!(outcome, "{returned,normal}");
+    owner(|h| assert!(megaseconds(h) < 9000));
 }
 
 /// The parts of a template are not more memory than the template is.
@@ -1372,6 +1408,15 @@ fn an_option_given_many_times_is_looked_at_once() {
         println!("{name}");
         assert_eq!(ends(512 * MB, way), "{returned,normal}", "{name}");
     }
+    // A name that has to be put together first is, each time, but not beyond what one call may go through.
+    let outcome = ends(64 * MB, |h| {
+        let (name, text, other) = (h.list(&vec![Eterm::small(97); 100_000]), h.binary(b"a"), h.binary(b"b"));
+        let names = h.list(&vec![name; 1_000_000]);
+        let capture = h.tuple(&[atom("capture"), names]);
+        let options = h.list(&[capture]);
+        named(h, "re:run/3", &[text, other, options]);
+    });
+    assert_eq!(outcome, "memory_exceeded");
 }
 
 /// Text is read a part at a time, each of which counts as work.
@@ -1485,7 +1530,7 @@ fn what_is_read_or_made_at_once_is_work() {
         for (name, args, words) in [
             ("erlang:binary_to_float/1", vec![digits], LONG / 64),
             ("erlang:binary_to_atom/2", vec![digits, atom("utf8")], LONG / 64),
-            ("erlang:binary_to_atom/2", vec![digits, atom("latin1")], LONG / 8),
+            ("erlang:binary_to_atom/2", vec![digits, atom("latin1")], LONG / 64),
             ("erlang:list_to_atom/1", vec![text], LONG / 8),
             ("records:get_field_names/1", vec![record], LONG / 8),
             ("erlang:phash2/1", vec![record], LONG / 8),

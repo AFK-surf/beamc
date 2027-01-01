@@ -1296,8 +1296,8 @@ fn to_atom_enc(t: Eterm, existing: bool, latin1: bool) -> BifResult {
     let bytes;
     let text;
     let name = if t.is_binary() && latin1 {
-        // latin1: each byte is the character of that code point.
-        text = crate::binary::borrow_or_pack(t).iter().map(|&b| char::from(b)).collect::<String>();
+        // latin1: each byte is the character of that code point. One too many is enough to tell.
+        text = crate::binary::borrow_or_pack(t).iter().take(atom::MAX_ATOM_CHARS + 1).map(|&b| char::from(b)).collect::<String>();
         &text
     } else if t.is_binary() {
         bytes = crate::binary::borrow_or_pack(t);

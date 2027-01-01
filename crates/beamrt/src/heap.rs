@@ -2722,6 +2722,22 @@ pub fn make_tuple<A: TermAlloc + ?Sized>(a: &mut A, elems: &[Eterm]) -> Eterm {
     Eterm::make_boxed(p)
 }
 
+/// A tuple of the elements of `parts`, one after the other.
+pub(crate) fn concat_tuple<A: TermAlloc + ?Sized>(a: &mut A, parts: [&[Eterm]; 3]) -> Eterm {
+    let n = parts.iter().map(|part| part.len()).sum();
+    let p = a.alloc_words(1 + n);
+    // SAFETY: the words are new, and as many as the header and all parts are.
+    unsafe {
+        *p = header(abi::HDR_TUPLE, n);
+        let mut to = p.add(1);
+        for part in parts {
+            core::ptr::copy_nonoverlapping(part.as_ptr().cast::<u64>(), to, part.len());
+            to = to.add(part.len());
+        }
+    }
+    Eterm::make_boxed(p)
+}
+
 /// An unpublished tuple whose slots are initialized in bounded batches.
 pub(crate) struct TupleBuilder {
     tuple: Eterm,

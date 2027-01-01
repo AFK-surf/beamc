@@ -112,7 +112,7 @@ fn message(p: &mut Process, x: &[Eterm]) -> Result<Vec<u8>, Exc> {
         }
     };
     let MessageJob { walk, message } = &mut job;
-    match walk.run(p, &mut |bytes| message.extend_from_slice(bytes)) {
+    match walk.collect(p, message) {
         Ok(true) => Ok(job.message),
         Ok(false) => Err(set_trap(p, BIF_CRYPTO_MLDSA, job)),
         Err(_) => {

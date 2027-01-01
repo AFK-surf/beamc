@@ -1350,7 +1350,7 @@ pub(crate) fn grow(out: &mut Vec<u8>, more: usize) -> bool {
 }
 
 /// Appends `bytes` to `out`; whether the scope has room for them.
-fn append(out: &mut Vec<u8>, bytes: &[u8]) -> bool {
+pub(crate) fn append(out: &mut Vec<u8>, bytes: &[u8]) -> bool {
     let roomy = grow(out, bytes.len());
     if roomy {
         out.extend_from_slice(bytes);
