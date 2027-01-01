@@ -2634,9 +2634,9 @@ theorem fullSsa_execTerm_pure_drain
           s'.process.world = s.process.world := by
         intro e he
         unfold FullSsa.execEdge at he ⊢
-        change (match e.arguments.mapM (fun x => (x.2.read s.frame.regs).map (x.1, ·)) with
-          | none => TracedStep.stuck | some args => _) = _ at he ⊢
-        cases hargs : e.arguments.mapM (fun x => (x.2.read s.frame.regs).map (x.1, ·)) with
+        simp only [show (drainState s pending w').frame.regs = s.frame.regs from rfl]
+        cases hargs : e.arguments.mapM (fun (dst, operand) =>
+            (operand.read s.frame.regs).map (dst, ·)) with
         | none => simp [hargs] at he
         | some args =>
           simp only [hargs, FullMachine.jump, FullMachine.State.charge,
@@ -2681,7 +2681,7 @@ theorem fullSsa_execTerm_pure_drain
       · simp only [hacc, ↓reduceIte, FullMachine.callLocal, FullMachine.State.charge,
           FullMachine.enterCall, drainState] at hnext ⊢
         cases mode <;> simp only [TracedStep.prepend, TracedStep.next.injEq] at hnext ⊢ <;>
-          obtain ⟨rfl, rfl⟩ := hnext <;> exact ⟨rfl, rfl, rfl⟩
+          obtain ⟨rfl, rfl⟩ := hnext <;> exact ⟨by simp, rfl, rfl⟩
       · simp [hacc] at hnext
   | checkReductions cost =>
     simp only [FullSsa.execTerm, FullMachine.State.charge, FullMachine.State.advance,
@@ -2753,40 +2753,51 @@ theorem liftGuard_pure_source_drain
     cases ins with
     | data d =>
       dsimp only at hnext ⊢
-      have : d.step (drainState s pending w') =
-          match d.step s with
-          | .next e t => .next e (drainState t pending w')
-          | .done e v => .done e v
-          | .blocked e t => .blocked e (drainState t pending w')
-          | .stuck => .stuck := by
-        cases d <;> simp [LiftGuard.SourceData.step, drainState] <;>
-          split <;> simp [drainState]
-      rw [this, hnext]
-      exact ⟨rfl, rfl, rfl⟩
+      unfold LiftGuard.SourceData.step at hnext ⊢
+      cases hd : (do
+          let operands ← d.args.mapM (FullBeam.Src.read s.frame.regs)
+          let results ← d.op.eval operands
+          s.frame.regs.writeMany d.writes results) with
+      | none => simp [hd] at hnext
+      | some regs =>
+        simp only [hd, show (drainState s pending w').frame.regs = s.frame.regs from rfl,
+          FullMachine.State.advance, FullMachine.State.withRegs, drainState,
+          TracedStep.next.injEq] at hnext ⊢
+        obtain ⟨rfl, rfl⟩ := hnext
+        exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
     | raise r =>
       dsimp only at hnext ⊢
-      have : r.step (drainState s pending w') =
-          match r.step s with
-          | .next e t => .next e (drainState t pending w')
-          | .done e v => .done e v
-          | .blocked e t => .blocked e (drainState t pending w')
-          | .stuck => .stuck := by
-        cases r <;> simp [LiftGuard.SourceRaise.step, drainState] <;>
-          split <;> simp [drainState]
-      rw [this, hnext]
-      exact ⟨rfl, rfl, rfl⟩
+      unfold LiftGuard.SourceRaise.step at hnext ⊢
+      have hunwind : ∀ (proc : Process World) (exc : Exception) (fr : FullMachine.Frame)
+          (stk : List FullMachine.Continuation),
+          FullMachine.unwind proc exc fr stk = .next ev s' →
+          FullMachine.unwind { proc with
+            world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending }
+            exc fr stk = .next ev (drainState s' pending w') ∧
+          s'.process.pid = proc.pid ∧
+          s'.process.world = proc.world := by
+        intro proc exc fr stk
+        induction stk generalizing fr with
+        | nil => simp [FullMachine.unwind]
+        | cons cont rest ih =>
+          cases fr.handlers with
+          | nil => intro hu; exact ih cont.frame hu
+          | cons h hs =>
+            simp only [FullMachine.unwind, TracedStep.next.injEq]
+            intro ⟨rfl, rfl⟩
+            exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+      cases hr : r.reason s.frame.regs with
+      | none => simp [hr] at hnext
+      | some reason =>
+        simp only [hr, show (drainState s pending w').frame.regs = s.frame.regs from rfl,
+          FullMachine.State.raise] at hnext ⊢
+        exact hunwind s.process ⟨.error, reason, .nil⟩ s.frame s.stack hnext
     | trim t =>
       dsimp only at hnext ⊢
-      have : t.step (drainState s pending w') =
-          match t.step s with
-          | .next e u => .next e (drainState u pending w')
-          | .done e v => .done e v
-          | .blocked e u => .blocked e (drainState u pending w')
-          | .stuck => .stuck := by
-        cases t <;> simp [LiftGuard.SourceTrim.step, drainState] <;>
-          split <;> simp [drainState]
-      rw [this, hnext]
-      exact ⟨rfl, rfl, rfl⟩
+      simp only [LiftGuard.SourceTrim.step, drainState, FullMachine.State.advance,
+        TracedStep.next.injEq] at hnext ⊢
+      obtain ⟨rfl, rfl⟩ := hnext
+      exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
     | _ => exact hpure.elim
 
 end BeamcProofs.Top.CutEndToEndSync
