@@ -3497,18 +3497,21 @@ theorem enterLocalFun_drain
     s'.process.world = s.process.world := by
   unfold FullMachine.enterLocalFun at hnext ⊢
   by_cases hlen : args.length ≠ arity
-  · simp only [hlen, ↓reduceIte, FullMachine.State.raise, drainState] at hnext ⊢
+  · rw [if_pos hlen] at hnext ⊢
+    simp only [FullMachine.State.raise, drainState] at hnext ⊢
     exact unwind_drain hnext
-  · simp only [hlen, ↓reduceIte] at hnext ⊢
+  · rw [if_neg hlen] at hnext ⊢
     cases hf : funs modAtom index with
     | none => simp only [hf, FullMachine.State.raise, drainState] at hnext ⊢; exact unwind_drain hnext
     | some entry =>
       simp only [hf] at hnext ⊢
       by_cases hsig : entry.signature = ⟨arity, captures.length⟩
-      · simp only [hsig, ↓reduceIte, FullMachine.enterCall, drainState] at hnext ⊢
+      · rw [if_pos hsig] at hnext ⊢
+        simp only [FullMachine.enterCall, drainState] at hnext ⊢
         cases mode <;> simp only [TracedStep.next.injEq] at hnext ⊢ <;>
           obtain ⟨rfl, rfl⟩ := hnext <;> exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
-      · simp only [hsig, ↓reduceIte, FullMachine.State.raise, drainState] at hnext ⊢
+      · rw [if_neg hsig] at hnext ⊢
+        simp only [FullMachine.State.raise, drainState] at hnext ⊢
         exact unwind_drain hnext
 
 /-- `FullMachine.invokeExport` (covering `callExt`, `apply`, and `callFun` export dispatch)
@@ -3539,7 +3542,6 @@ theorem invokeExport_drain_of_bif
   · rw [FullMachine.invokeExport_of_apply _ _ _ _ _ ha] at hnext ⊢
     cases hu : FullMachine.unwrapApply runtime modAtom funAtom args with
     | call m f xs evs cost =>
-      rw [hu] at hnext ⊢
       dsimp only at hnext ⊢
       let c := s.charge runtime cost
       have hcd : (drainState s pending w').charge runtime cost = (c.1, drainState c.2 pending w') := by
@@ -3560,7 +3562,6 @@ theorem invokeExport_drain_of_bif
       | blocked _ _ => rw [hi] at hnext; simp [TracedStep.prepend] at hnext
       | stuck => rw [hi] at hnext; simp [TracedStep.prepend] at hnext
     | localFun funVal m index arity captures xs evs cost =>
-      rw [hu] at hnext ⊢
       dsimp only at hnext ⊢
       let c := s.charge runtime cost
       have hcd : (drainState s pending w').charge runtime cost = (c.1, drainState c.2 pending w') := by
@@ -3580,7 +3581,6 @@ theorem invokeExport_drain_of_bif
       | blocked _ _ => rw [hl] at hnext; simp [TracedStep.prepend] at hnext
       | stuck => rw [hl] at hnext; simp [TracedStep.prepend] at hnext
     | raise exc evs cost =>
-      rw [hu] at hnext ⊢
       dsimp only at hnext ⊢
       let c := s.charge runtime cost
       have hcd : (drainState s pending w').charge runtime cost = (c.1, drainState c.2 pending w') := by
