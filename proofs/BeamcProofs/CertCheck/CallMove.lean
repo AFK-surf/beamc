@@ -1395,9 +1395,8 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
                 simp only [Std.bind_ok] at his'
                 obtain ⟨b1, -, his'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp his'
                 cases b1
-                · unfold ssa_sym.ssa.instr_sym_ext ssa_sym.ssa.instr_sym at his'
-                  simp [core.option.Option.is_some, ssa_sym.ssa.other] at his'
-                  rw [← his'.1] at hkf; cases hkf
+                · obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective his')
+                  cases hkf
                 · rw [if_pos rfl] at his'
                   obtain ⟨b2, -, his'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp his'
                   cases b2
@@ -1417,7 +1416,9 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
                 simp only [Std.bind_ok] at his'
                 unfold ssa_sym.ssa.instr_sym_ext ssa_sym.ssa.instr_sym at his'
                 simp [core.option.Option.is_some, ssa_sym.ssa.other] at his'
-                rw [← his'.1] at hkf; cases hkf
+                split at his' <;> (try obtain ⟨_, -, his'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp his')
+                · obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective his'); cases hkf
+                · obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective his'); cases hkf
               · cases hadd
             · dsimp only at hpr'; rw [hpr'] at hi'; cases hi'
               rcases hk with hkf | ⟨-, hadd⟩
