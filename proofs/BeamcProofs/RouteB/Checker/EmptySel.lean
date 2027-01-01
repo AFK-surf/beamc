@@ -575,11 +575,11 @@ theorem tgtSel_empty {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0
             BeamcProofs.CertCheck.JccSteps.jcc_end cl hop (by omega) hb' hkb'
           rcases hl with ⟨hnone, -, -⟩ | ⟨_, -, -, sp0, roots0, lv0, room0, rfl⟩
           · cases Result.ok_injective (hst.symm.trans hnone)
-          · have hk_get : (BeamcProofs.CertCheck.JccSteps.kinds cl.pA)[n']? = some b.kind := by
+          · have hk_get : (BeamcProofs.CertCheck.JccSteps.kinds cl.pA)[y'.2.2.1.step.val]? = some b.kind := by
               unfold BeamcProofs.CertCheck.JccSteps.kinds
               rw [List.getElem?_map, hb, Option.map_some]
             rw [hk1, List.getElem?_append_right (by rw [BeamcProofs.CertCheck.JccSteps.kinds_length]; omega)] at hk_get
-            rw [BeamcProofs.CertCheck.JccSteps.kinds_length, show n' - cl.pB.steps.val.length = 1 by omega] at hk_get
+            rw [BeamcProofs.CertCheck.JccSteps.kinds_length, show y'.2.2.1.step.val - cl.pB.steps.val.length = 1 by omega] at hk_get
             simp [hkb] at hk_get⟩
 
 end Run
