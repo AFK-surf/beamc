@@ -265,10 +265,8 @@ theorem chain_of_boundariesCut {S World : Type} {edge : S → Trace → S → Pr
       (∀ i, D.At (k i) (K i) (trAcc i) (σ i) (o i) (w i)) := by
   classical
   have hstart : ∃ K0 tr0 σ' o0 w0, D.At 0 K0 tr0 σ' o0 w0 ∧ σ' = σ0 ∧ tr0 = [] := by
-    obtain ⟨o0, w0, r0, ho0⟩ := D.start
-    refine ⟨0, [], σ0, o0, w0, ⟨.nil _, r0, ?_⟩, rfl, rfl⟩
-    rw [runEvents_zero, List.nil_append, ho0]
-    rfl
+    obtain ⟨w0, r0⟩ := D.start
+    exact ⟨0, [], σ0, [], w0, ⟨.nil _, r0, by rw [runEvents_zero]⟩, rfl, rfl⟩
   obtain ⟨K0, tr0, σ0', o0, w0, hat0, hσ0, htr0⟩ := hstart
   let St := Σ (k : Nat) (K : Nat) (tr : Trace) (s : FullMachine.State World) (o : Trace) (w : D.W),
     PLift (D.At k K tr s o w)
