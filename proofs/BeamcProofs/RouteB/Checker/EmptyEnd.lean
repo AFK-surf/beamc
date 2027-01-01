@@ -413,7 +413,7 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
   · -- an empty step: the machine is at the cut
     cases hk1
     obtain ⟨hcc, -, ht, -, -⟩ := hp
-    obtain ⟨c1, hc1, h⟩ := empty_call fn hRB hC hE abs hnd hg CL stubB sf trav he hcc ht hstep hpc
+    obtain ⟨c1, hc1, h⟩ := empty_call fn hRB hC hE abs hnd htr hg CL stubB sf trav he hcc ht hstep hpc
       (fun c1 h1 h0 => by
         rw [hc] at h1
         cases h1
@@ -496,7 +496,7 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
   have hfg : (R.T.st k).func = g := hpc.1.trans (fn g hg).func
   -- at a cut point the walk is at a path's first step, or at no `Label` and no edge
   have cutk : ∀ a, R.Cut (k, a) → Cut P R.T.st k := fun a h => by rw [hC] at h; exact h.1
-  have atc := fun h : Cut P R.T.st k => at_cut fn hRB hC hE abs hnd h ow hc
+  have atc := fun h : Cut P R.T.st k => at_cut fn hRB hC hE abs hnd htr h ow hc
   obtain ⟨-, _, c1, d, -, -, hc1, pos, -⟩ := hpc
   rw [hc] at hc1
   cases hc1
@@ -740,7 +740,7 @@ theorem plain_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.
     · obtain ⟨b, ws, rfl⟩ := entry_edge hk1 ha hkE hm hv (F.ends ci hsg).sorted
       exact absurd rfl (hne b ws)
   obtain ⟨hcut, hev, l', q, het, hst⟩ :=
-    cut_end fn hRB hC hU hE h0 hz thunk abs hnd hg T CL sf stubB trav hop hI ep run ip hsg hn ha hkE hc ops
+    cut_end fn hRB hC hU hE h0 hz thunk abs hnd htr hg T CL sf stubB trav hop hI ep run ip hsg hn ha hkE hc ops
   exact ⟨hcut, hev, pi, ci, ar0, w0, t, hsg, hxp, n, ch, a, cl, l', q, ip, hpe, hlen, hn, ha, hkE, hc, het, hst⟩
 
 end BeamcProofs.RouteB.Checker.EmptyEnd

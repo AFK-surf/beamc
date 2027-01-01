@@ -818,4 +818,45 @@ theorem boundaryOwes_empty (hP : MacroWindow.ProducerOf P) {τ : Traj (edgeW P m
   · intro k hk hb g pin ci y h c d hc
     exact notEdge_of (R := runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) fn' hB hC hE abs hnd htr (stubB k hk hb (np h)) h hc
 
+/-- **For any trajectory of a producer from an empty stack at pc 0**, a taken cold trampoline jump `q + 2`
+came from `AtHandlerResolver` at `i - 2` with `retReg = 0` at `i - 1`. -/
+theorem htr_of (hP : MacroWindow.ProducerOf P) {τ : Traj (edgeW P mabi) s0}
+    (h0 : s0.frames = []) (hz : s0.m.pc = 0) :
+    ∀ i, InLen τ.len (i + 1) → WalkReach.TrampolineJump P (τ.st i) →
+      ∃ i0, i0 + 2 = i ∧ AtHandlerResolver P (τ.st i0) ∧ (τ.st (i0 + 1)).m.regs P.arch.retReg = 0 := by
+  intro i hi ht
+  obtain ⟨q, c, l, hp, hcal, hcr, hshape, -, hcond⟩ := ht
+  obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st i).func]? = some ops := by
+    cases hf' : P.prog.funcs[(τ.st i).func]? with
+    | some ops => exact ⟨ops, rfl⟩
+    | none => simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hf'] at hcal
+  have hmf := hP.ops _ _ hops
+  subst hmf
+  obtain ⟨o1, l', -, -, -, o2, -, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hshape
+  have at_ : ∀ r, P.prog.opAt (τ.st i).func r = (P.W (τ.st i).func).mf.ops.val[r]? := by
+    intro r; simp [MachEv.Prog.opAt, hops]
+  have ho1 : P.prog.opAt (τ.st i).func (q.val + 1) =
+      some (.CmpRI (P.W (τ.st i).func).p0.ri.cret 0#i32) := by
+    rw [at_]; exact o1
+  have ho2 : P.prog.opAt (τ.st i).func (q.val + 2) = some (.Jcc .Eq l') := by
+    rw [at_]; exact o2
+  have hruni : (τ.st i).outcome = .running := MacroPred.edge_running (τ.step i hi)
+  obtain ⟨i1, rfl, f1, p1⟩ := MacroPred.pred_at (p := q.val + 1) h0 hz (hi.le (by omega)) hruni rfl hp
+    (by simp [MachEv.AbiTable.calleeAt, ho2]) (fun _ h => by rw [ho2] at h; cases h) (by
+    rintro ⟨-, ⟨_, _, h⟩ | ⟨_, _, h⟩⟩ <;> (rw [ho1] at h; cases h))
+  have in1 : InLen τ.len i1 := hi.le (by omega)
+  obtain ⟨i0, rfl, f0, p0⟩ := MacroPred.pred_at (p := q.val) h0 hz in1
+    (MacroPred.edge_running (τ.step i1 (hi.le (by omega)))) f1 p1
+    (by simp [MachEv.AbiTable.calleeAt, ho1]) (fun _ h => by rw [ho1] at h; cases h) (by
+    rintro ⟨h, -⟩; rw [hcal] at h; cases h)
+  have hr0 : AtHandlerResolver P (τ.st i0) :=
+    ⟨⟨c, by rw [f0, p0]; exact hcal, hcr⟩, q, p0, by rw [f0]; exact hshape⟩
+  obtain ⟨-, e2⟩ := BeamcProofs.RouteB.E2.step_cmpRI (by rw [f1, p1]; exact ho1) (τ.step (i0 + 1) (hi.le (by omega)))
+  have z0 : (τ.st (i0 + 1)).m.regs P.arch.retReg = 0 := by
+    rw [e2] at hcond
+    simp only [MState.condition, MState.setFlags, MState.adv, cmpCond] at hcond
+    rw [hP.cret] at hcond
+    simpa using hcond
+  exact ⟨i0, rfl, hr0, z0⟩
+
 end BeamcProofs.RouteB.Checker.EmptyMoved

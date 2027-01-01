@@ -74,7 +74,7 @@ theorem macro_at (fn : ∀ g, g < P.nfun → FnFacts P g) (hB : R.B = B P R.T.st
   obtain ⟨y, ch', hpc, hstep⟩ := at_inv hI hp
   have hp' := hp
   obtain ⟨hcc, -, ht, -, -⟩ := hp'
-  obtain ⟨cl', hc', h⟩ := empty_call fn hB hC hE abs hnd hg CL stubB sf trav he hcc ht hstep hpc
+  obtain ⟨cl', hc', h⟩ := empty_call fn hB hC hE abs hnd htr hg CL stubB sf trav he hcc ht hstep hpc
     (fun cl hc h0 => (ep pi ci ar0 w0 tr hp _ ch' cl hstep hc).1 (.inl h0))
     (fun cl hc he0 hnc => (ep pi ci ar0 w0 tr hp _ ch' cl hstep hc).2.2.1 he0 hnc)
   rw [hn] at hstep
