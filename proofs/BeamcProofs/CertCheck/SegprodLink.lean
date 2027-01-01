@@ -1331,7 +1331,7 @@ theorem jcc_lk {p p' : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
                   have hi4v : i4.val = pos.val + 1 := by
                     have := UScalar.add_equiv pos 1#usize
                     rw [hi4] at this; simp at this; omega
-                  refine ⟨hb1, ?_, rfl, ⟨cond, label, rfl, ?_⟩, hbN, rfl⟩
+                  refine ⟨hb1, ?_, rfl, ⟨cond, label, rfl, ?_⟩, hbN, rfl, ?_⟩
                   · show b.val < (back1 _).val.length
                     simp only [hset1, List.length_set]
                     omega
@@ -1391,7 +1391,7 @@ theorem jcc_lk {p p' : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
                 have hi2v : i2.val = pos.val + 1 := by
                   have := UScalar.add_equiv pos 1#usize
                   rw [hi2] at this; simp at this; omega
-                refine ⟨hb1, ?_, rfl, ⟨cond, label, rfl, ?_⟩, hbN, rfl⟩
+                refine ⟨hb1, ?_, rfl, ⟨cond, label, rfl, ?_⟩, hbN, rfl, ?_⟩
                 · show b.val < (back _).val.length
                   obtain ⟨-, -, hset⟩ := index_mut_elem hidx
                   simp only [hset, List.length_set]; omega
@@ -1416,29 +1416,29 @@ theorem jcc_lk {p p' : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
             have hb_none : ∀ st cd th el, p4.steps.val[b.val]? = some st →
                 st.kind = .Branch cd th el → th = opt_verify.seg.NONE := by
               intro st cd th el hst hkb
-              have hb2_kind : ∀ st2, p2.steps.val[b.val]? = some st2 → st2.kind = .Branch cond opt_verify.seg.NONE opt_verify.seg.NONE := by
+              have hb2_kind : ∀ st2, p2.steps.val[b.val]? = some st2 →
+                  ∃ cd0, st2.kind = .Branch cd0 opt_verify.seg.NONE opt_verify.seg.NONE := by
                 intro st2 hst2
-                rcases push_step_ok hp2 with ⟨_, e2⟩ | ⟨i', hi', hi'v, hs2, -, -⟩
-                · cases hr
-                · have hbv : b.val = p.steps.val.length := by rw [← Result.ok_injective hi' ▸ hr]; exact hi'v
-                  rw [hs2, hbv, List.getElem?_append_right (le_refl _)] at hst2
+                rcases push_step_ok hp2 with ⟨e1, _⟩ | ⟨i', hi', hi'v, hs2, -, -⟩
+                · cases e1
+                · rw [hs2, hb0, List.getElem?_append_right (le_refl _)] at hst2
                   simp only [Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hst2
-                  rw [← hst2]
+                  exact ⟨_, by rw [← hst2]⟩
               obtain ⟨-, -, -, hn4, hs4⟩ := link_ok hp4
               by_cases hpv : prev = opt_verify.seg.NONE
               · rw [hn4 hpv, hs3] at hst
-                have hk := hb2_kind st hst; rw [hk] at hkb; cases hkb; rfl
+                obtain ⟨cd0, hk⟩ := hb2_kind st hst; rw [hk] at hkb; cases hkb; rfl
               · obtain ⟨hlt4, hset4⟩ := hs4 hpv
                 rw [hset4] at hst
                 by_cases hbeq : b.val = prev.val
                 · rw [hbeq, List.getElem?_set_self hlt4] at hst
                   cases hst
-                  have hst3 : p3.steps.val[prev.val]? = some p3.steps.val[prev.val] := List.getElem?_eq_getElem hlt4
-                  rw [hs3, ← hbeq] at hst3
-                  have hk := hb2_kind _ hst3
+                  have hst3 : p2.steps.val[b.val]? = some p3.steps.val[prev.val] := by
+                    rw [← hs3, hbeq]; exact List.getElem?_eq_getElem hlt4
+                  obtain ⟨cd0, hk⟩ := hb2_kind _ hst3
                   dsimp only at hkb; rw [hk] at hkb; cases hkb; rfl
-                · rw [List.getElem?_set_ne hbeq, hs3] at hst
-                  have hk := hb2_kind st hst; rw [hk] at hkb; cases hkb; rfl
+                · rw [List.getElem?_set_ne (Ne.symm hbeq), hs3] at hst
+                  obtain ⟨cd0, hk⟩ := hb2_kind st hst; rw [hk] at hkb; cases hkb; rfl
             rcases ht with rfl | rfl
             · exact ⟨hb1, by dsimp only; omega, rfl, ⟨cond, label, rfl, by simp [htpv]⟩, hbN, rfl,
                 fun st cd th el _ hst hkb => hb_none st cd th el hst hkb⟩
