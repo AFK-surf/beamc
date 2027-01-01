@@ -209,6 +209,7 @@ theorem cutAt_xentered (hP : ProducerOf P) {s0 : MachEv.State World} {τ : Traj 
     omega
   · obtain rfl : i' = i := by omega
     obtain ⟨l', hh, -⟩ := hj
+    unfold opOf at hh
     rw [hop] at hh
     cases hh
 
