@@ -210,16 +210,20 @@ theorem inArena_barParts (R : Reads) {s : opt_verify.seg.Segment} {ar ar1 arB : 
     · exact hres t (trm t h)
   · exact hctx b hb
 
-/-- **`InArena` after an accepted `Barrier` event** (without `src_proj_words`). -/
-theorem inArena_event_only (R : Reads) {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : MState}
+/-- **`InArena` after an accepted `Barrier` event** (and in-bounds `src_proj_words`). -/
+theorem inArena_event_both (R : Reads) {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : MState}
     {ps ps1 : certcheck_mach.path_check.P} {cur cur2 : certcheck_mach.Cursor} {step op imm args}
     (h : certcheck_mach.path_check.tgt_event ar s st ps cur (.Barrier step op imm args) =
       ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2))
     (ia : InArena (ar, st)) {arH : Arena} (hom : HomesInv arH (ar, st)) (rv : ResVal ps ar)
     (noB : ar2.overflow = false) (hMv : ∀ m ∈ st.moved.val, m.1.val ≤ st.epoch.val) :
-    InArena (ar2, st2) := by
-  obtain ⟨vals, ar1, res, terms, st1, hv, l1, trm, hf, cs, rfl, hcm⟩ :=
+    InArena (ar2, st2) ∧ ∀ q ∈ ps1.src_proj_words.val, q.2.val < ar2.nodes.val.length := by
+  obtain ⟨vals, ar1, arB, res, terms, st1, cs, psMid, psAsp, hv, l1, trm, hf, hpw0, hasp, hcm⟩ :=
     BeamcProofs.CertCheck.TgtBarrier.tgtEvent_barrier_ctx_mem h
+  obtain ⟨hpreB2, hovB2, ⟨tsA, tgA, szA, hst2A⟩, hpwAsp⟩ :=
+    BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
+  have gB2 : Grows arB ar2 := ⟨hpreB2, hovB2⟩
+  have noFB : arB.overflow = false := ovf_of_grows gB2 noB
   have g01 : Grows ar ar1 := ⟨l1.1, l1.2.1⟩
   have hl := g01.1.length_le
   have ia1 : InArena (ar1, st) := by
@@ -240,8 +244,8 @@ theorem inArena_event_only (R : Reads) {s : opt_verify.seg.Segment} {ar ar2 : Ar
   obtain ⟨Tnk, hTnk, -, hne2⟩ := hst2
   obtain ⟨ie, ve, hie, -, rfl⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hne2
   obtain ⟨fg, est3, srt3, -, -⟩ := wi
-  have gA2 : Grows arA ar2 := ⟨fg.1, fg.2.1⟩
-  have noA := ovf_of_grows gA2 noB
+  have gA2 : Grows arA arB := ⟨fg.1, fg.2.1⟩
+  have noA := ovf_of_grows gA2 noFB
   have no1 := ovf_of_grows g1A noA
   have bA := bnd_barrier R hg ia1 hom1 noA hMv
   have hAl := gA2.1.length_le
@@ -258,21 +262,14 @@ theorem inArena_event_only (R : Reads) {s : opt_verify.seg.Segment} {ar ar2 : Ar
     · exact (hnew no1).2
   have regs := loop2_lt hl2 srtA
     (fun r y ⟨e, he, _, hy⟩ => by rw [← hy]; exact bA.reg e he)
-    (fun j hj hne => hres _ ((wall j hj (by omega)).2.2 hne)) noB
+    (fun j hj hne => hres _ ((wall j hj (by omega)).2.2 hne)) noFB
   have em : st3.mem.val = c.val ++ FinishBarrier.memWrites ws.val := mr.mem
   have ef : st3.flags = ssa_sym.sym.NONE := by rw [est3]
   have et : st3.terms = v := by rw [est3]
   have er : st3.room = 0#i64 := by rw [est3]
-  refine ⟨⟨srt3, regs, .inl ef⟩, fun e he => ?_, fun hr => ?_, fun t ht => ?_, fun b hb => ?_⟩
-  · have he' : e ∈ c.val ++ FinishBarrier.memWrites ws.val := by rw [← em]; exact he
-    rcases List.mem_append.mp he' with he' | he'
-    · exact ⟨lt_of_lt_of_le (bA.mem e he').1 hAl, lt_of_lt_of_le (bA.mem e he').2 hAl⟩
-    · obtain ⟨-, ha, hv⟩ := mr.vals e he'
-      exact ⟨lt_of_lt_of_le ((FinishBarrierRun.ctxXNode_of ha).mono g1A.1).lt hAl, lt_of_lt_of_le (hres _ hv) hAl⟩
-  · have hr' : st3.room > 0#i64 := hr
-    rw [er] at hr'
-    exact absurd hr' (by decide)
-  · have ht' : t ∈ v.val := by rw [← et]; exact ht
+  have htInB : ∀ t ∈ st3.terms.val, t.val < arB.nodes.val.length := by
+    intro t ht
+    have ht' : t ∈ v.val := by rw [← et]; exact ht
     rw [hvt] at ht'
     refine lt_of_lt_of_le ?_ hAl
     rcases List.mem_append.mp ht' with h | h
@@ -284,19 +281,55 @@ theorem inArena_event_only (R : Reads) {s : opt_verify.seg.Segment} {ar ar2 : Ar
           exact lt_of_lt_of_le (BeamcProofs.CertCheck.Walk.belowM_mono ch.1 ia1.2.1 c0 hc0).2 g12.1.length_le
         · exact (ia1.2.1 c0 hc0).2
     · exact hres t (trm t (by rwa [BeamcProofs.Ssa.deref_val] at h))
-  · rcases hcm b hb with hb1 | hbt
-    · dsimp only at hb1
-      rw [est3] at hb1
-      have hsub : b ∈ st.ctx_slots.val := by
-        rcases BeamcProofs.CertCheck.BarResPin.barrierGc_cases R hg with ⟨_, _, _, _, out⟩ | ⟨-, -, rfl⟩
-        · obtain ⟨_, _, _, _, _, _, C, hstA', -, ch, -, -, -, -, -, -, -, -, -, hC, -⟩ := out
-          have h1 : stA.ctx_slots = C := by rw [hstA']
-          rw [h1] at hb1
-          have h2 : _ = st.ctx_slots := ch.1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
-          rw [← h2]; exact (hC b hb1).1
-        · exact hb1
-      exact lt_of_lt_of_le (ia1.2.2.2.2 b hsub) (g1A.1.trans gA2.1).length_le
-    · exact lt_of_lt_of_le (hres b (trm b hbt)) hAl
+  have hlenB2 := gB2.1.length_le
+  have hts := BeamcProofs.CertCheck.ApplySrcProjs.apply_src_projs_tts hasp noB htInB
+    (by intro q hq; rw [hpw0] at hq; cases hq)
+  have htIn2 : ∀ t ∈ st2.terms.val, t.val < ar2.nodes.val.length := hts.1
+  have hpwIn2 : ∀ q ∈ ps1.src_proj_words.val, q.2.val < ar2.nodes.val.length := by
+    rw [hpwAsp]
+    exact hts.2.2.1
+  refine ⟨⟨⟨srt3, fun r x hx => by
+      have : st3.regs = st2.regs := by rw [hst2A]
+      exact lt_of_lt_of_le (regs r x (by rwa [this])) hlenB2, .inl (by rw [hst2A]; exact ef)⟩,
+    fun e he => by
+      have he' : e ∈ c.val ++ FinishBarrier.memWrites ws.val := by
+        rw [← em]; rw [hst2A] at he; exact he
+      rcases List.mem_append.mp he' with he' | he'
+      · exact ⟨lt_of_lt_of_le (bA.mem e he').1 (hAl.trans hlenB2),
+          lt_of_lt_of_le (bA.mem e he').2 (hAl.trans hlenB2)⟩
+      · obtain ⟨-, ha, hv⟩ := mr.vals e he'
+        exact ⟨lt_of_lt_of_le ((FinishBarrierRun.ctxXNode_of ha).mono g1A.1).lt (hAl.trans hlenB2),
+          lt_of_lt_of_le (hres _ hv) (hAl.trans hlenB2)⟩,
+    fun hr => by
+      have hr' : st3.room > 0#i64 := by rw [hst2A] at hr; exact hr
+      rw [er] at hr'
+      exact absurd hr' (by decide),
+    htIn2,
+    fun b hb => by
+      rw [hst2A] at hb
+      rcases hcm b hb with hb1 | hbt
+      · dsimp only at hb1
+        rw [est3] at hb1
+        have hsub : b ∈ st.ctx_slots.val := by
+          rcases BeamcProofs.CertCheck.BarResPin.barrierGc_cases R hg with ⟨_, _, _, _, out⟩ | ⟨-, -, rfl⟩
+          · obtain ⟨_, _, _, _, _, _, C, hstA', -, ch, -, -, -, -, -, -, -, -, -, hC, -⟩ := out
+            have h1 : stA.ctx_slots = C := by rw [hstA']
+            rw [h1] at hb1
+            have h2 : _ = st.ctx_slots := ch.1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+            rw [← h2]; exact (hC b hb1).1
+          · exact hb1
+        exact lt_of_lt_of_le (ia1.2.2.2.2 b hsub) ((g1A.1.trans gA2.1).length_le.trans hlenB2)
+      · exact lt_of_lt_of_le (hres b (trm b hbt)) (hAl.trans hlenB2)⟩, hpwIn2⟩
+
+/-- **`InArena` after an accepted `Barrier` event** (without `src_proj_words`). -/
+theorem inArena_event_only (R : Reads) {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : MState}
+    {ps ps1 : certcheck_mach.path_check.P} {cur cur2 : certcheck_mach.Cursor} {step op imm args}
+    (h : certcheck_mach.path_check.tgt_event ar s st ps cur (.Barrier step op imm args) =
+      ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2))
+    (ia : InArena (ar, st)) {arH : Arena} (hom : HomesInv arH (ar, st)) (rv : ResVal ps ar)
+    (noB : ar2.overflow = false) (hMv : ∀ m ∈ st.moved.val, m.1.val ≤ st.epoch.val) :
+    InArena (ar2, st2) :=
+  (inArena_event_both R h ia hom rv noB hMv).1
 
 /-- **`InArena` after an accepted `Barrier` event**, also preserving in-bounds `src_proj_words`. -/
 theorem inArena_event_pw (R : Reads) {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : MState}
@@ -305,25 +338,9 @@ theorem inArena_event_pw (R : Reads) {s : opt_verify.seg.Segment} {ar ar2 : Aren
       ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2))
     (ia : InArena (ar, st)) {arH : Arena} (hom : HomesInv arH (ar, st)) (rv : ResVal ps ar)
     (no : ar2.overflow = false) (hMv : ∀ m ∈ st.moved.val, m.1.val ≤ st.epoch.val)
-    (hpwIn : ∀ q ∈ ps.src_proj_words.val, q.2.val < ar.nodes.val.length) :
-    InArena (ar2, st2) ∧ ∀ q ∈ ps1.src_proj_words.val, q.2.val < ar2.nodes.val.length := by
-  obtain ⟨vals, ar1, res, terms, bp, hrm⟩ :=
-    BeamcProofs.CertCheck.EventBarrier.barParts_of_remap h
-  obtain ⟨hv, l1, trm, ⟨st1, hf, cs, rfl⟩, -⟩ := id bp
-  have iaB : InArena (ar2, { st1 with ctx_slots := cs }) := inArena_event_only R h ia hom rv no hMv
-  have g01 : Grows ar ar1 := ⟨l1.1, l1.2.1⟩
-  obtain ⟨stp, ws, c, arA, stA, st2', v, st3, run⟩ :=
-    BeamcProofs.CertCheck.FinishBarrierRun.finish_barrier_spec1 hf
-      fun _ _ _ _ _ _ h => BeamcProofs.CertCheck.BarrierSorted.barrierGc_sorted R h ia.1.1
-  have g1A := BeamcProofs.CertCheck.PendBarrier.barrierGc_grows R run.2.1
-  obtain ⟨-, hg, hst2, -, wi, ⟨v1, -, rfl⟩, -⟩ := run
-  obtain ⟨Tnk, -, -, hne2⟩ := hst2
-  obtain ⟨ie, ve, hie, -, rfl⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hne2
-  obtain ⟨fg, est3, -⟩ := wi
-  have gA2 : Grows arA ar2 := ⟨fg.1, fg.2.1⟩
-  refine ⟨iaB, fun q hq => by
-    rw [hrm] at hq
-    exact lt_of_lt_of_le (hpwIn q hq) (grows_trans g01 (grows_trans g1A gA2)).1.length_le⟩
+    (_hpwIn : ∀ q ∈ ps.src_proj_words.val, q.2.val < ar.nodes.val.length) :
+    InArena (ar2, st2) ∧ ∀ q ∈ ps1.src_proj_words.val, q.2.val < ar2.nodes.val.length :=
+  inArena_event_both R h ia hom rv no hMv
 
 /-- **`InArena` after an accepted `Barrier` event.** -/
 theorem inArena_event (R : Reads) {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : MState}
