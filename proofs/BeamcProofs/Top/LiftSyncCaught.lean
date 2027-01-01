@@ -125,6 +125,80 @@ theorem caughtInv_reachable_sync
     exact pushesHeaded_real real
   exact caughtInv_of_relSeg_sync pushes seg (clean.caughtInv folded)
 
+/-- Reachability under `step` extended with explicit silent `SyncStep` (`drainState`) transitions. -/
+inductive ReachableSync {World : Type} (runtime : Runtime World)
+    (commutes : Nat → Nat → Nat → Prop)
+    (drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop)
+    (step : Opt.FullPassSound.StepFn (State World)) (entry : State World) : State World → Prop where
+  | refl : ReachableSync runtime commutes drainPrefix step entry entry
+  | step {s s' : State World} {tr : Trace} :
+      ReachableSync runtime commutes drainPrefix step entry s →
+      step s = .next tr s' →
+      ReachableSync runtime commutes drainPrefix step entry s'
+  | drain {s : State World} {pending : List (Bool × FullVal)} {w' : World} :
+      ReachableSync runtime commutes drainPrefix step entry s →
+      SyncStep runtime s.process.pid commutes drainPrefix s.process.world pending w' →
+      ReachableSync runtime commutes drainPrefix step entry (drainState s pending w')
+
+/-- Deterministic `Reachable` embeds into `ReachableSync`. -/
+theorem reachableSync_of_steps {World : Type} {runtime : Runtime World}
+    {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {step : Opt.FullPassSound.StepFn (State World)} {entry s : State World} {tr : Trace}
+    (h : Opt.Extracted.ProgramSimulation.Steps step entry tr s) :
+    ReachableSync runtime commutes drainPrefix step entry s := by
+  have go : ∀ {a b : State World} {t : Trace},
+      ReachableSync runtime commutes drainPrefix step entry a →
+      Opt.Extracted.ProgramSimulation.Steps step a t b →
+      ReachableSync runtime commutes drainPrefix step entry b := by
+    intro a b t ha hs
+    induction hs with
+    | refl => exact ha
+    | next hd _ ih => exact ih (.step ha hd)
+  exact go .refl h
+
+/-- `ReachableSync` is preserved by `RelSeg (addSyncEdge ... step)`. -/
+theorem reachableSync_of_relSeg {World : Type} {runtime : Runtime World}
+    {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {step : Opt.FullPassSound.StepFn (State World)} {a b : State World} {n : Nat} {tr : Trace}
+    (seg : RelSeg (addSyncEdge runtime commutes drainPrefix step) a n tr b) :
+    ReachableSync runtime commutes drainPrefix step a b := by
+  have go : ∀ {x y : State World} {m : Nat} {t : Trace},
+      ReachableSync runtime commutes drainPrefix step a x →
+      RelSeg (addSyncEdge runtime commutes drainPrefix step) x m t y →
+      ReachableSync runtime commutes drainPrefix step a y := by
+    intro x y m t hx hs
+    induction hs with
+    | nil => exact hx
+    | cons hd _ ih =>
+      rcases hd with base | ⟨_, pending, w', hsync, rfl⟩
+      · exact ih (.step hx base)
+      · exact ih (.drain hx hsync)
+  exact go .refl seg
+
+/-- `CaughtInv` is preserved across all `ReachableSync` states of `resumeStep (sourceStep ...)`. -/
+theorem caughtInv_of_reachableSync
+    {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {folded : LiftGuard.SourceProgram} (pushes : PushesHeaded folded)
+    {entry s : State World}
+    (hr : ReachableSync runtime commutes drainPrefix
+      (resumeStep (LiftGuard.sourceStep runtime folded)) entry s)
+    (inv : CaughtInv folded entry) :
+    CaughtInv folded s := by
+  induction hr with
+  | refl => exact inv
+  | @step x y tr _ hstep ih =>
+    have result := LiftCaughtAtHead.step_inv runtime pushes x ih
+    rcases resumeStep_cases hstep with ⟨_, _, same, raw | raw⟩ | ⟨_, _, same, _⟩ | ⟨same, _⟩
+    · cases same; rw [raw] at result; exact result
+    · cases same; rw [raw] at result; exact result
+    · cases same
+    · cases same
+  | @drain x pending w' _ _ ih =>
+    exact (caughtInv_drainState_iff folded x pending w').mpr ih
+
 end BeamcProofs.Top.LiftSyncCaught
 
 /-!
