@@ -79,7 +79,7 @@ private theorem at_realized {S World : Type} {edge : S → Trace → S → Prop}
     {srcEnds : State World → Trace → Final → Prop}
     {s0 : S} {σ0 : State World} {τ : Traj edge s0}
     {D : BoundariesCut edge ends srcEdge srcEnds σ0 τ}
-    {k K n : Nat} {trace o : Trace} {σ : State World} {w : D.W}
+    {k K : Nat} {trace o : Trace} {σ : State World} {w : D.W}
     (h : D.At k K trace σ o w) {ev : Trace}
     (he : eraseInternalEvents ev = eraseInternalEvents (runEvents τ.ev k)) :
     Realized srcEdge (EndsUpTo srcEnds) σ0 ev := by
@@ -112,12 +112,10 @@ private theorem at_moves {S World : Type} {edge : S → Trace → S → Prop}
   intro w ih k K trace σ o h
   obtain ⟨k', hk, hB', hno⟩ := M.later inf k
   have hin' : InLen τ.len k' := fun m e => by rw [inf] at e; cases e
-  obtain ⟨d, tr', σ', o', w', h', hdec⟩ := h.next hk hB' hno hin'
-  by_cases hpos : 0 < d
-  · exact ⟨k', K + d, trace ++ tr', σ', o', w', h', by omega⟩
-  · have hd : d = 0 := by omega
-    subst hd
-    exact ih w' (hdec rfl) h'
+  obtain ⟨K', trace', σ', o', w', h', hstep⟩ := h.next hk hB' hno hin'
+  rcases hstep with hlt | ⟨rfl, hdec⟩
+  · exact ⟨k', K', trace', σ', o', w', h', hlt⟩
+  · exact ih w' hdec h'
 
 /-- **`RunFactsRel` from `BoundariesCut`**: relational analogue of `runFacts_of_boundaries`. -/
 theorem runFactsRel_of_boundariesCut {S World : Type} {edge : S → Trace → S → Prop}
@@ -135,23 +133,19 @@ theorem runFactsRel_of_boundariesCut {S World : Type} {edge : S → Trace → S 
     RunFactsRel edge ends srcEdge srcEnds srcStuck guard halt s0 σ0 where
   emits := by
     intro n tr t p
-    obtain ⟨τ, h1, h2, rfl⟩ := exists_traj p
+    obtain ⟨τ, h1, -, rfl⟩ := exists_traj p
     have hin : InLen τ.len n := fun m e => by rw [h1] at e; cases e; exact Nat.le_refl _
     obtain ⟨k, hk1, hkB, hkno⟩ := (fam τ).exists_last n
     have hlast : (fam τ).Last k n := ⟨hk1, hkB, fun j hj1 hj2 => hkno j hj1 (Nat.le_of_lt hj2)⟩
-    have htr : runEvents τ.ev n = tr := by
-      have : ∀ m, m ≤ n → runEvents τ.ev m = runEvents τ.ev m := fun _ _ => rfl
-      simpa using h2
     by_cases hq : Quiet τ k n
     · obtain ⟨K, trace, σ, o, w, h⟩ := (fam τ).settled k hkB (hin.le hk1)
       apply at_realized h
-      rw [← htr]
       have hsplit : runEvents τ.ev n = runEvents τ.ev k ++ runEvents (fun i => τ.ev (k + i)) (n - k) := by
         simpa [Nat.add_sub_cancel' hk1] using runEvents_add τ.ev k (n - k)
       rw [hsplit, eraseInternalEvents_append, hq, List.append_nil]
     · obtain ⟨τ', k', hin', hB', e⟩ := resettles τ hlast hin hq
       obtain ⟨K, trace, σ, o, w, h⟩ := (fam τ').settled k' hB' hin'
-      exact at_realized h (by rw [← htr]; exact e.symm)
+      exact at_realized h e
   silent := by
     intro st ev h0 he N hN n
     let τ : Traj edge s0 := ⟨st, ev, none, h0, fun k _ => he k⟩
@@ -170,7 +164,7 @@ theorem runFactsRel_of_boundariesCut {S World : Type} {edge : S → Trace → S 
     refine ⟨x, b, p1, ?_⟩
     have h1 : eraseInternalEvents x <+: eraseInternalEvents (runEvents ev k) := by
       rw [show runEvents ev k = runEvents τ.ev k from rfl, e, eraseInternalEvents_append,
-        eraseInternalEvents_append]
+        eraseInternalEvents_append, List.append_assoc]
       exact List.prefix_append _ _
     refine h1.trans ?_
     rcases Nat.le_total k N with hk | hk
@@ -181,21 +175,20 @@ theorem runFactsRel_of_boundariesCut {S World : Type} {edge : S → Trace → S 
     · have hsplit := runEvents_add ev N (k - N)
       rw [Nat.add_sub_cancel' hk] at hsplit
       have hq : eraseInternalEvents (runEvents (fun i => ev (N + i)) (k - N)) = [] := by
-        clear h1 p1 e h hK
+        clear h1 p1 e hK
         induction (k - N) with
         | zero => rfl
         | succ m ih =>
           rw [runEvents_succ, eraseInternalEvents_append, ih, List.nil_append]
           exact hN (N + m) (by omega)
       rw [hsplit, eraseInternalEvents_append, hq, List.append_nil]
-      exact List.prefix_refl _
   finishes := by
     intro n tr t output final p he
     obtain ⟨τ, h1, h2, rfl⟩ := exists_traj p
     have hin : InLen τ.len n := fun m e => by rw [h1] at e; cases e; exact Nat.le_refl _
     obtain ⟨k, hk1, hkB, hkno⟩ := (fam τ).exists_last n
     have hlast : (fam τ).Last k n := ⟨hk1, hkB, fun j hj1 hj2 => hkno j hj1 (Nat.le_of_lt hj2)⟩
-    have he' : ends (τ.st n) output final := by simpa using he
+    have he' : ends (τ.st n) output final := by rwa [← h2]
     by_cases hq : Quiet τ k n
     · obtain ⟨K, trace, σ, o, w, h⟩ := (fam τ).settled k hkB (hin.le hk1)
       obtain ⟨k', before, σ', last, q, hend, eq⟩ := (macros τ).endsIn hlast hin hq he' h
@@ -203,7 +196,7 @@ theorem runFactsRel_of_boundariesCut {S World : Type} {edge : S → Trace → S 
       refine ⟨K + k', trace ++ before, σ', last, pseg.append q, hend, ?_⟩
       have hsplit : runEvents τ.ev n = runEvents τ.ev k ++ runEvents (fun i => τ.ev (k + i)) (n - k) := by
         simpa [Nat.add_sub_cancel' hk1] using runEvents_add τ.ev k (n - k)
-      rw [← h2, hsplit, List.append_assoc, eraseInternalEvents_append, hq, List.nil_append]
+      rw [hsplit, List.append_assoc, eraseInternalEvents_append, hq, List.nil_append]
       rw [heq, eraseInternalEvents_append, List.append_assoc, eraseInternalEvents_append,
         eraseInternalEvents_append, eq, eraseInternalEvents_append]
     · exact ((macros τ).noEnds hlast hin hq he').elim
