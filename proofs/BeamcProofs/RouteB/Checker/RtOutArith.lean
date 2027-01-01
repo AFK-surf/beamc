@@ -1254,9 +1254,9 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
       obtain ⟨y1, psT1, lits1, ht1, hy1, fY1, -⟩ :=
         BeamcProofs.RouteB.Checker.WalkPos.tgtAt_facts hRun.2.1 hRun.2.2.1 (i + 1) hRun.2.2.2.1
       have faAr : Facts ar := by
-        obtain ⟨x0, ps0, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hsg ht' ht1
+        obtain ⟨x0, ps0, _, _, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hsg ht' ht1
         rcases WalkRun.succ_inv h0 w' with
-          ⟨z, hz, hit⟩ | ⟨z, arZ, stZ, curZ, evZ, qZ, hz, hit, ar2Z, st2Z, cur2Z, hteZ, hzy1⟩
+          ⟨z, hz, hit⟩ | ⟨z, arZ, stZ, curZ, evZ, qZ, hz, hit, ar2Z, st2Z, st3Z, cur2Z, hteZ, -, hzy1⟩
         · obtain ⟨rfl, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ w hz hy'
             (BeamcProofs.RouteB.Checker.Walk.iter_running hit)
           have e1 := BeamcProofs.CertCheck.RetWord.iter_det hit hi'
@@ -1490,9 +1490,9 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
     have homes0 : ∀ r ∈ P.arch.csrs, homeCsr P.arch P.prog (movePc (R.T.st k.1) cl.pos.val) r = eC r := by
       obtain ⟨y1, psT1, lits1, ht1, hy1, fY1, -⟩ :=
         BeamcProofs.RouteB.Checker.WalkPos.tgtAt_facts hA0 ct0 (i + 1) hl0
-      obtain ⟨x0, ps0, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc0' hsg0 ht0 ht1
+      obtain ⟨x0, ps0, _, _, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc0' hsg0 ht0 ht1
       rcases WalkRun.succ_inv h0 w' with
-        ⟨z, hz, hit⟩ | ⟨z, arZ, stZ, curZ, evZ, qZ, hz, hit, ar2Z, st2Z, cur2Z, hteZ, hzy1⟩
+        ⟨z, hz, hit⟩ | ⟨z, arZ, stZ, curZ, evZ, qZ, hz, hit, ar2Z, st2Z, st3Z, cur2Z, hteZ, -, hzy1⟩
       · obtain ⟨rfl, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ w hz hy0
           (BeamcProofs.RouteB.Checker.Walk.iter_running hit)
         have hlt_s0 := hI0.lt hc0
