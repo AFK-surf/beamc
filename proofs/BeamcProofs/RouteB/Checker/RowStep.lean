@@ -69,8 +69,8 @@ theorem absorb_of_callee {X : CutCtx World} {g : Nat} {pin : EntryPin} {ci : Usi
     obtain ⟨cal', h1, h2⟩ := ResolverOp.callee_of_resOp thunk ho hopc
     cases hcal.symm.trans h1
     exact absurd h2 nres
-  · obtain ⟨⟨-, ⟨_, _, hop⟩, -⟩, -⟩ := h
-    rcases callee_op hopc hcal with ⟨_, _, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩ <;> cases hop.symm.trans e
+  · rcases h.1 with ⟨-, ⟨_, _, hop⟩, -⟩ | ⟨-, ⟨_, _, hop⟩, -⟩ <;>
+      (rcases callee_op hopc hcal with ⟨_, _, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩ <;> cases hop.symm.trans e)
 
 /-- **The macro step at an op after which there is a boundary** (`bnd`): from the boundary `k` the machine comes to the
 op at `i` with the pc alone moved, and the hop is over after the op's step, with that step's events. `out`:

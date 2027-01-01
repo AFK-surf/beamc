@@ -297,17 +297,22 @@ theorem cutAt_entered {st : Nat → MachEv.State World} {i : Nat} {tr : Trace}
   show 0 = arr P st (i + 1)
   rcases hop with hc | ht
   · exact (arr_enter hnb (fun h => hw h.1) (hlt hc)).symm
-  · refine (if_neg ?_).symm
-    rintro ⟨-, -, h | h | ⟨i', h, -, -, hf, -⟩ | ⟨i', h, -, hl⟩ | ⟨i', h, hj, -⟩⟩
-    · exact hnb h
-    · exact hw h.1
-    · obtain rfl : i' = i := by omega
-      exact hf f ht
-    · obtain rfl : i' = i := by omega
-      omega
-    · obtain rfl : i' = i := by omega
-      obtain ⟨l', hh, -⟩ := hj
-      rw [ht] at hh
-      cases hh
+  · unfold arr
+    rw [if_neg, if_neg]
+    · rintro ⟨-, -, h | h | ⟨i', h, -, -, hf, -⟩ | ⟨i', h, -, hl⟩ | ⟨i', h, hj, -⟩⟩
+      · exact hnb h
+      · exact hw h.1
+      · obtain rfl : i' = i := by omega
+        exact hf f ht
+      · obtain rfl : i' = i := by omega
+        omega
+      · obtain rfl : i' = i := by omega
+        obtain ⟨l', hh, -⟩ := hj
+        rw [ht] at hh
+        cases hh
+    · rintro ⟨-, -, i', h, ⟨⟨_, _, ho⟩, -⟩, -⟩
+      obtain rfl : i' = i := by omega
+      rw [ht] at ho
+      cases ho
 
 end BeamcProofs.RouteB.Checker.EmptyCall
