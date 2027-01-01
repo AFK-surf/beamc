@@ -467,15 +467,16 @@ theorem emptyPos_macro
     · rcases (ep pi ci ar0 w0 tr hp _ ch cl hstep hc).1 h0' with h | h | ⟨-, hcut⟩ | ⟨-, hcut⟩ | h
       · have h0 := h
         subst h0
-        have := EmptyMoved.armRun_head ht.2.2
-        simp only [List.drop_zero] at this
-        obtain ⟨ch0, hch0⟩ := this
+        obtain ⟨ch0, hch0⟩ := EmptyMoved.armRun_head ht.2.2
         rw [hch0] at hstep; cases hstep
         obtain ⟨-, -, hj, -⟩ := hCl; omega
-      · have hle : arr P τ.st k ≤ E P τ.st τ.len k := by unfold E; exact Nat.le_add_right _ _
-        exact absurd (hcut.2.symm ▸ hle : E P τ.st τ.len k + 1 ≤ E P τ.st τ.len k) (Nat.not_succ_le_self _)
-      · have hle : arr P τ.st k ≤ E P τ.st τ.len k := by unfold E; exact Nat.le_add_right _ _
-        exact absurd (hcut.2.symm ▸ hle : E P τ.st τ.len k + 2 ≤ E P τ.st τ.len k) (by omega)
+      · obtain ⟨-, -, hj, -⟩ := hCl; omega
+      · have h1 := hcut.2
+        have hle : arr P τ.st k ≤ E P τ.st τ.len k := by unfold E; exact Nat.le_add_right _ _
+        omega
+      · have h1 := hcut.2
+        have hle : arr P τ.st k ≤ E P τ.st τ.len k := by unfold E; exact Nat.le_add_right _ _
+        omega
       · obtain ⟨-, ⟨cond, l, hop⟩, -⟩ := hCl
         exact (h.2.1.ne_jcc cond l hop).elim
     · push_neg at h0'
@@ -664,16 +665,16 @@ theorem notCut_macro
         · rcases (ep pi ci ar0 w0 tr hp' _ ch cl hstep hc).1 h0' with h | h | ⟨-, hcut'⟩ | ⟨-, hcut'⟩ | h
           · have h0 := h
             subst h0
-            have := EmptyMoved.armRun_head ht0.2.2
-            simp only [List.drop_zero] at this
-            obtain ⟨ch0, hch0⟩ := this
+            obtain ⟨ch0, hch0⟩ := EmptyMoved.armRun_head ht0.2.2
             rw [hch0] at hstep; cases hstep
             obtain ⟨-, -, hj, -⟩ := hCl; omega
           · obtain ⟨-, -, hj, -⟩ := hCl; omega
-          · have hle : arr P τ.st k ≤ E P τ.st τ.len k := by unfold E; exact Nat.le_add_right _ _
-            exact absurd (hcut'.2.symm ▸ hle : E P τ.st τ.len k + 1 ≤ E P τ.st τ.len k) (Nat.not_succ_le_self _)
-          · have hle : arr P τ.st k ≤ E P τ.st τ.len k := by unfold E; exact Nat.le_add_right _ _
-            exact absurd (hcut'.2.symm ▸ hle : E P τ.st τ.len k + 2 ≤ E P τ.st τ.len k) (by omega)
+          · have h1 := hcut'.2
+            have hle : arr P τ.st k ≤ E P τ.st τ.len k := by unfold E; exact Nat.le_add_right _ _
+            omega
+          · have h1 := hcut'.2
+            have hle : arr P τ.st k ≤ E P τ.st τ.len k := by unfold E; exact Nat.le_add_right _ _
+            omega
           · obtain ⟨-, ⟨cond, l, hop⟩, -⟩ := hCl
             exact (h.2.1.ne_jcc cond l hop).elim
         · push_neg at h0'
