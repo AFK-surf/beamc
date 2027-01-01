@@ -320,13 +320,13 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                     unfold certcheck_mach.path_check.src_row_at_loop.body
                     have hge' : ss' ≥ step := by change step.val ≤ ss'.val; omega
                     simp only [hbilt, ↓reduceIte, core.option.Option.is_none, Option.isNone_none,
-                      Bool.false_eq_true, hb, hb1, bind_ok, hb1lt_n, harm_n, hsb, harm, hfr, hn,
-                      hge', hw', hlt_u, hn32, hstep2, hstep3, hbi1, hne_u, decide_false]
+                      Bool.false_eq_true, hb, hb1, bind_ok, hb1lt_n, harm_n, hsb, harm, hfr,
+                      hge', hw']
                     rw [show UScalar.cast .Usize (Std.U32.ofNatCore (ss'.val - step.val) hlt_w) =
                         Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize from
                       UScalar.eq_of_val_eq (by
                         rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; rfl)]
-                    simp only [hlt_u, ↓reduceIte, bind_ok]
+                    simp only [hn, bind_ok, hlt_u, ↓reduceIte]
                     rw [show UScalar.cast .U32 (Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize) =
                         Std.U32.ofNatCore (ss'.val - step.val) hlt_w from
                       UScalar.eq_of_val_eq (by
@@ -367,12 +367,13 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                         have h2 : n.val ≤ i6.val := Nat.not_lt.mp hlt0
                         omega
                       simp only [hbilt, ↓reduceIte, core.option.Option.is_none, Option.isNone_none,
-                        Bool.false_eq_true, hb, hb1, bind_ok, hb1lt_n, harm_n, hsb, harm, hfr, hn,
-                        hge', hw', hlt_f', hn32, hstep2, hstep3, hbi1]
+                        Bool.false_eq_true, hb, hb1, bind_ok, hb1lt_n, harm_n, hsb, harm, hfr,
+                        hge', hw']
                       rw [show UScalar.cast .Usize (Std.U32.ofNatCore (ss'.val - step.val) hlt_w) =
                           Std.Usize.ofNatCore (ss'.val - step.val) (by scalar_tac) from
                         UScalar.eq_of_val_eq (by
                           rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; rfl)]
+                      simp only [hn, bind_ok, hlt_f', ↓reduceIte, hn32, hstep2, hstep3, hbi1]
                       unfold certcheck_mach.path_check.src_row_at_loop at hq
                       exact hq
                     · exact .inr (Nat.lt_of_not_ge hle3)
@@ -403,7 +404,7 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                     · rw [← Result.ok_injective hstep3, u32_sat_add_val']
                       have := step2.hBounds; change step2.val < 2 ^ 32 at this; omega
                   exact ⟨(fun h => by cases h), fun _ _ => .inr (Nat.lt_of_lt_of_le hstep_gt hge_s), (fun _ _ h => by cases h)⟩
-      · simp only [core.option.Option.is_none, ↓reduceIte] at stp
+      · simp only [core.option.Option.is_none] at stp
         peel_bind stp as _; peel_bind stp as _; peel_bind stp as _; peel_bind stp as _
         ok_inj stp; cases stp
     · rintro ⟨step, out, bd, bi⟩ r ⟨hbad_n, hnone, hsome⟩ stp
