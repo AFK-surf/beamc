@@ -734,7 +734,7 @@ theorem next_run {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row si
     rw [hc] at hc0
     cases hc0
     obtain ⟨cond, l, b, t0, e0, hj, lo, hb1, bk⟩ := branch_call o hk
-    obtain ⟨hst, -⟩ := branch_then cl hj lo hb1 bk (fun err h => T.noErr ci hs _ cl err hc h)
+    obtain ⟨hst, -⟩ := branch_then cl hj lo hb1 bk (fun err hne h => hne (T.noErr ci hs _ cl err hc h))
     have hst0 : mach_verify.segprod.stub_at (P.W g).p0 (P.W g).mf l = ok none :=
       (stub_at_congr (I.ok _ _ hc).pb.2 l).symm.trans hst
     have ha : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((R.T.st k.1).m.pc, d) cl.entry := by

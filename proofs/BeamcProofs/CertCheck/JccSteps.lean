@@ -198,6 +198,24 @@ theorem edge_err {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phy
   · exact e
   · cases he
 
+theorem edge_err_ne_zero {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {block : U32} {s : I64} {c : U16}
+    (h : mach_verify.segprod.push_edge p mf block s = ok (.Err c, p')) : c ≠ 0#u16 := by
+  unfold mach_verify.segprod.push_edge at h
+  obtain ⟨i, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · have e := (Prod.mk.inj (Result.ok_injective h)).1
+    cases e; simp [mach_verify.segprod.ERR_FRAME]
+  · unfold mach_verify.segprod.push_end at h
+    split at h
+    · have e := (Prod.mk.inj (Result.ok_injective h)).1
+      cases e; simp [mach_verify.segprod.ERR_SEGMENT_SIZE]
+    · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      have e := (Prod.mk.inj (Result.ok_injective h)).1
+      cases e
+
 set_option maxHeartbeats 1000000 in
 /-- **The tail of `jcc`'s stub arm**: `Float`, `Gc`, then the edge to a cut `stub.back` or a `Goto`. -/
 theorem stub_shape {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
@@ -343,7 +361,7 @@ def JccShape (p p' : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMac
     (mach_verify.segprod.stub_at p mf label = ok none →
       ∃ ks, kinds p' = kinds p ++ ks ∧
         (ks = [] ∨ (∃ c t e, ks = [.Branch c t e]) ∨
-          (∃ err c t e, r = .Err err ∧ ks = [.Branch c t e, .Float])))) ∨
+          (∃ err c t e, r = .Err err ∧ err ≠ 0#u16 ∧ ks = [.Branch c t e, .Float])))) ∨
   (r = .Ok .Done ∧ ∃ l' ks, EndEdge p p' mf s l' ks ∧
     ((mach_verify.segprod.stub_at p mf label = ok none ∧ l' = label ∧ BranchKinds ks) ∨
       ∃ sb, mach_verify.segprod.stub_at p mf label = ok (some sb) ∧ l' = sb.back ∧ StubKinds ks))
@@ -607,7 +625,7 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
           have e5 := edge_err (first := first) (prev := prev) hp6
           subst e5
           exact .inl ⟨(a4.trans a5).noEnd (by simp), noStep_err _, fun h => (ns h).elim,
-            fun _ => ⟨_, (a4.trans a5).eqk, .inr (.inr ⟨_, _, _, _, rfl, rfl⟩)⟩⟩
+            fun _ => ⟨_, (a4.trans a5).eqk, .inr (.inr ⟨_, _, _, _, rfl, edge_err_ne_zero hp6, rfl⟩)⟩⟩
         dsimp only at h15
         obtain ⟨e', v', ⟨k6, o6⟩, hc6, hne6, hv6, he6⟩ :=
           edge_after (a4.trans a5) (by rw [← cut_of_congr a5.rest.isCut] at hbc; exact hbc) (by simpa using hcut) hp6

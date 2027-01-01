@@ -206,7 +206,7 @@ theorem jcc_label_ne (hst : mach_verify.segprod.stub_at c.pB mf l = ok none)
 /-- **After its `Branch` a `Jcc` call pushes its cut edge only**, and its label is no cold stub's. -/
 theorem branch_then {j : Nat} {b : SymStep} (lo : c.pB.steps.val.length ≤ j)
     (hb : c.pA.steps.val[j]? = some b) {cd t e : U32} (hk : b.kind = .Branch cd t e)
-    (hr : ∀ err, c.r ≠ .Err err) :
+    (hr : ∀ err, err ≠ 0#u16 → c.r ≠ .Err err) :
     mach_verify.segprod.stub_at c.pB mf l = ok none ∧
       ∀ j' b', j < j' → c.pA.steps.val[j']? = some b' →
         b'.kind = .End ∨
@@ -233,12 +233,12 @@ theorem branch_then {j : Nat} {b : SymStep} (lo : c.pB.steps.val.length ≤ j)
     | none =>
       refine ⟨hst, fun j' b' hj hb' => ?_⟩
       exfalso
-      obtain ⟨ks, k1, rfl | ⟨_, _, _, rfl⟩ | ⟨err, _, _, _, herr, rfl⟩⟩ := hn hst
+      obtain ⟨ks, k1, rfl | ⟨_, _, _, rfl⟩ | ⟨err, _, _, _, herr, hne, rfl⟩⟩ := hn hst
       · exact no k1 (by simp)
       · have h := (List.getElem?_eq_some_iff.mp (at_ k1 (by omega) hb')).1
         simp only [List.length_singleton] at h
         omega
-      · exact absurd herr (hr err)
+      · exact absurd herr (hr err hne)
   · refine ⟨h0, fun j' b' hj hb' => ?_⟩
     have h := at_ k1 (by omega) hb'
     have hl := (List.getElem?_eq_some_iff.mp h).1
@@ -936,7 +936,7 @@ theorem branchHop_of {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s
   cases hc0
   obtain ⟨cond, l, b, t0, e0, hop, lo, hb, bk⟩ := branch_call o hk
   have ok' := I.ok _ _ hc
-  obtain ⟨hst, hend⟩ := branch_then c hop lo hb bk (fun err h => T.noErr ci hs _ c err hc h)
+  obtain ⟨hst, hend⟩ := branch_then c hop lo hb bk (fun err hne h => hne (T.noErr ci hs _ c err hc h))
   have hst0 : mach_verify.segprod.stub_at (P.W g).p0 (P.W g).mf l = ok none :=
     (stub_at_congr ok'.pb.2 l).symm.trans hst
   have nT : ¬ TailRes (P.W g) c := by
