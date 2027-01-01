@@ -460,7 +460,7 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
       have ⟨hval_eq, len2⟩ : val.val = cl.pB.steps.val.length ∧ p2.steps.val.length = cl.pB.steps.val.length + 1 := by
         rcases BeamcProofs.CertCheck.SegprodTrace.push_step_ok hp2 with ⟨hr, -⟩ | ⟨i0, hr0, hi0, hs, -⟩
         · cases hr
-        · cases Result.ok_injective (by rw [hr0] : ok (.Ok val) = ok (.Ok i0))
+        · cases hr0
           exact ⟨hi0, by rw [hs, List.length_append, List.length_singleton]⟩
       have len4 : p4.steps.val.length = cl.pB.steps.val.length + 1 := by
         have := (BeamcProofs.CertCheck.JccSteps.adds_link hp4).eqk
@@ -651,11 +651,7 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
         (fun c0 h0 => by rw [hc] at h0; cases h0; exact hcl_ne_edge)
         (fun c0 h0 => by
           rw [hc] at h0; cases h0
-          refine ⟨fun _ => hy'_step, fun h => absurd hCl_now h, fun h0 => ?_⟩
-          have := I.lp _ _ h0
-          obtain ⟨-, -, hj, -⟩ := hCl_now
-          have := I.at_zero h0
-          omega))
+          exact ⟨fun _ => hy'_step, fun h => absurd hCl_now h, fun h => absurd hCl_now h⟩)
         ⟨fun _ => ⟨stp, hstp, sia, swf, nnv, P.arch.spReg, P.arch.ctxReg, G.nw ci hs _ stp hstp,
             G.free pi ci ar0 w0 (i + 1) y' psT lits hA hT' hy', eff', fun _ => cmp, view⟩,
           fun _ => ⟨0, [], .nil _⟩⟩
