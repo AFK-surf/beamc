@@ -152,11 +152,12 @@ theorem later_of_atWalk {st : Nat → MachEv.State World} {k : Nat} (h : AtWalk 
     (step : ∀ g, g < P.nfun → ∀ i, ¬ B P st (i + 1) → AbsorbedAt P st g i)
     (back : ∀ i sb, AtStub P (st i) sb → ∃ j, i < j ∧ AtBack P (st j) sb)
     (hndInf : ∀ i, AtHandlerResolver P (st i) → (st (i + 1)).m.regs P.arch.retReg = 0 →
-      HandlerJump P (st (i + 2))) : ∃ k', k < k' ∧ B P st k' := by
+      HandlerJump P (st (i + 2)))
+    (htrInf : ∀ i, WalkReach.TrampolineJump P (st i) → ∃ k', i < k' ∧ B P st k') : ∃ k', k < k' ∧ B P st k' := by
   obtain ⟨⟨g, pin, ci, y, hlt, hg, -, -, ht, -, -, cutLabel, moved, notEdge, tail, -⟩⟩ := h
   by_contra no
   exact no (later_of_tgtPc hlt hg (fun i hi => step g hlt i fun hb => no ⟨i + 1, by omega, hb⟩) back ht cutLabel moved
-    notEdge (fun c d hc tl => tail c d hc tl (Nat.lt_succ_self k)) hndInf)
+    notEdge (fun c d hc tl => tail c d hc tl (Nat.lt_succ_self k)) hndInf htrInf)
 
 /-- **Where a run is at every position up to `n`**, given at every boundary a walk position, or an op of a propagation
 code whose step ends at a boundary (UNW-BOUNDARY). -/
