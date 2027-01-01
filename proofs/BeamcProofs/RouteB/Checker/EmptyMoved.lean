@@ -112,9 +112,7 @@ theorem LeadCall.float {c : Call mf sigs atoms} (h : LeadCall c) {o : mach_verif
       · rw [hr] at h2; cases h2
     · rw [hst] at h2; cases Result.ok_injective h2
     · obtain ⟨_, _, _, _, rfl⟩ := hks
-      have := congrArg List.length k1
-      simp [BeamcProofs.CertCheck.JccSteps.kinds_length] at this
-      omega
+      rcases k1 with k1 | k1 <;> (have := congrArg List.length k1; simp [BeamcProofs.CertCheck.JccSteps.kinds_length] at this; omega)
 
 /-- **Such a call pushes no `Branch`** when it is a `Jcc`: its label is a cold stub's. -/
 theorem LeadCall.no_branch {c : Call mf sigs atoms} (h : LeadCall c) {cond : beamc_core.mach.Cond} {l : U32}
@@ -140,8 +138,7 @@ theorem LeadCall.no_branch {c : Call mf sigs atoms} (h : LeadCall c) {cond : bea
   · obtain ⟨_, hs⟩ := hst
     rw [hs] at h2
     cases Result.ok_injective h2
-  · have := key _ k1
-    simp at this
+  · rcases k1 with k1 | k1 <;> (have := key _ k1; simp at this)
 
 /-- **A call the walk absorbs has no empty step.** -/
 theorem LeadCall.not_goto {c : Call mf sigs atoms} (h : LeadCall c) {q : Usize} (hr : c.r = .Ok (.Goto q))
@@ -487,12 +484,33 @@ theorem at_cut (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB : 
     · rw [hn] at hc ⊢
       obtain ⟨rfl, he⟩ := lc.next I h1 ha hc
       refine ⟨lc.not_label, ?_⟩
-      rintro ⟨hd, -, b, hb, hk⟩
-      exact he hd b hb hk
+      rintro ⟨hd, ⟨cd, l, hop⟩, b, hb, hk⟩
+      rcases hd with hd | hd
+      · exact he hd b hb hk
+      · rcases lc with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, sb, h, hst⟩ <;> rw [hop] at h <;> cases h
+        have sh := BeamcProofs.CertCheck.JccSteps.call_shape c hop
+        rcases sh with ⟨⟨ks, k1, n1⟩, -⟩ | ⟨hr, -, -, -, ⟨h2, -⟩ | -⟩
+        · have hkj : (BeamcProofs.CertCheck.JccSteps.kinds c.pA)[a.next.val]? = some .End := by
+            unfold BeamcProofs.CertCheck.JccSteps.kinds; rw [List.getElem?_map, hb, Option.map_some, hk]
+          rw [k1, List.getElem?_append_right (by rw [BeamcProofs.CertCheck.JccSteps.kinds_length]; exact Nat.zero_le _)] at hkj
+          exact absurd (List.mem_of_getElem? hkj) n1
+        · rw [hst] at h2; cases Result.ok_injective h2
+        · rcases hr with hr | hr <;> rw [hd] at hr <;> cases hr
     · obtain ⟨rfl, he⟩ := lc.arm I h1 ha hk hn hc
       refine ⟨lc.not_label, ?_⟩
-      rintro ⟨hd, -⟩
-      exact he hd
+      rintro ⟨hd, ⟨cd, l, hop⟩, b, hb, hk'⟩
+      rcases hd with hd | hd
+      · exact he hd
+      · rcases lc with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, sb, h, hst⟩ <;> rw [hop] at h <;> cases h
+        have sh := BeamcProofs.CertCheck.JccSteps.call_shape c hop
+        rcases sh with ⟨⟨ks, k1, n1⟩, -⟩ | ⟨hr, -, -, -, ⟨h2, -⟩ | -⟩
+        · have hlt := (List.getElem?_eq_some_iff.mp hb).1
+          have hkj : (BeamcProofs.CertCheck.JccSteps.kinds c.pA)[y.2.2.1.step.val]? = some .End := by
+            unfold BeamcProofs.CertCheck.JccSteps.kinds; rw [List.getElem?_map, hb, Option.map_some, hk']
+          rw [k1, List.getElem?_append_right (by rw [BeamcProofs.CertCheck.JccSteps.kinds_length]; exact Nat.zero_le _)] at hkj
+          exact absurd (List.mem_of_getElem? hkj) n1
+        · rw [hst] at h2; cases Result.ok_injective h2
+        · rcases hr with hr | hr <;> rw [hd] at hr <;> cases hr
   · -- no empty step: the path's first step
     subst hi
     left
@@ -547,7 +565,7 @@ theorem edgeAt_atCut {g : Nat} (F : FnFacts P g) (hg : g < P.nfun) {ci : Usize}
   cases h1
   have lo : c.pB.steps.val.length ≤ y.2.2.1.step.val := by
     cases o with
-    | stepped hr _ _ _ => rw [hd] at hr; cases hr
+    | stepped hr _ _ _ => rcases hd with hd | hd <;> rw [hd] at hr <;> cases hr
     | inCall lo _ _ _ => exact lo
   obtain ⟨-, l2, ks, e, v, hl2, -, hj, -, hcc, ⟨hne, -⟩, -⟩ :=
     BeamcProofs.CertCheck.JccSteps.jcc_end c hop lo hb' hk

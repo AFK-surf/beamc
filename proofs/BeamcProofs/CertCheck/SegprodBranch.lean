@@ -593,7 +593,9 @@ theorem jcc_new {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
             · obtain ⟨_, -, hp3⟩ := (bind_eq_ok _ _ _).mp hp3
               have e := Result.ok_injective hp3; subst e
               exact ⟨Ext.excBranches _ _, fun j b hj hb => by
-                have := (List.getElem?_eq_some_iff.mp hb).1; omega⟩
+                have hlt := (List.getElem?_eq_some_iff.mp hb).1
+                dsimp only at hlt
+                omega⟩
             · have e := Result.ok_injective hp3; subst e; exact .refl _
           refine e3.trans ?_
           obtain ⟨⟨p4, _⟩, hp4, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -623,7 +625,7 @@ theorem jcc_new {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
               · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
                 obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
                 obtain ⟨⟨_, p7⟩, hp7, h⟩ := (bind_eq_ok _ _ _).mp h
-                refine (push_step_new (Q := NotBr) hp7 (by simp [NotBr])).trans ?_
+                refine (push_step_new (Q := NotBr) hp7 (by intro _ _ _; nofun)).trans ?_
                 obtain ⟨cf2, -, h⟩ := (bind_eq_ok _ _ _).mp h
                 split at h
                 · obtain ⟨i2, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -656,9 +658,14 @@ theorem jcc_new {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
                     have hsk' : skel sk = skel ss1.kind := by
                       cases hks : ss1.kind <;> rw [hks] at hsk <;>
                         simp only [Result.ok.injEq] at hsk <;> subst hsk <;> rfl
-                    refine ⟨Ext.setKind hm1 hsk', fun j b hj hb => by
-                      have := (List.getElem?_eq_some_iff.mp hb).1
-                      rw [hset1, List.length_set] at this; omega⟩
+                    refine ⟨Ext.setKind hm1 hsk'.symm, fun j b hj hb => by
+                      have hlt := (List.getElem?_eq_some_iff.mp hb).1
+                      have hlc : (backc { ssc with next := val1 }).val.length = p7.steps.val.length := by
+                        rw [(index_mut_elem hmc).2.2 { ssc with next := val1 }, List.length_set]
+                      dsimp only at hj hlt
+                      rw [hset1, List.length_set, hlc] at hlt
+                      rw [hlc] at hj
+                      omega⟩
                   exact ec.trans e1s
                 · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
                   have ep := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
@@ -675,7 +682,7 @@ theorem jcc_new {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
                 have hsk' : skel sk = skel ss.kind := by
                   cases hks : ss.kind <;> rw [hks] at hsk <;>
                     simp only [Result.ok.injEq] at hsk <;> subst hsk <;> rfl
-                refine ⟨Ext.setKind hm hsk', fun j b hj hb => by
+                refine ⟨Ext.setKind hm hsk'.symm, fun j b hj hb => by
                   have := (List.getElem?_eq_some_iff.mp hb).1
                   rw [hset, List.length_set] at this; omega⟩
             | Break _ =>

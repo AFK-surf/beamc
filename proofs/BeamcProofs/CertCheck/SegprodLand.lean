@@ -998,7 +998,7 @@ theorem not_edgeStep {W : CutWalk.SegCalls} {ci : Usize} {s : opt_verify.seg.Seg
   rw [hc] at hc'
   cases hc'
   cases o with
-  | stepped hs _ _ _ => rw [hd] at hs; cases hs
+  | stepped hs _ _ _ => rcases hd with hd | hd <;> rw [hd] at hs <;> cases hs
   | inCall _ hb' same _ =>
     rw [hb] at hb'
     cases hb'
