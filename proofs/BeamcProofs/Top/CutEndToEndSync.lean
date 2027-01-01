@@ -1670,8 +1670,16 @@ theorem atSyncChain_fullSsa_to_call_drain
   | @call pc hcall =>
     intro s hm hpc
     refine ⟨0, [], s, .nil s, fun _ _ => .nil _, rfl, ?_, rfl, rfl⟩
-    simpa [RouteB.Checker.CutWhole.isSyncCallSite, FullMachine.State.currentModule,
-      show s.frame.point.modAtom = m from hm, hpc] using hcall
+    unfold RouteB.Checker.CutWhole.isSyncCallSite
+    rw [hm, hpc]
+    cases hblk : (code.blocks m)[pc]? with
+    | none => rw [hblk] at hcall; exact absurd hcall id
+    | some blk =>
+      rw [hblk] at hcall
+      cases blk with
+      | prim p => cases p with | mk op _ _ _ => cases op <;> exact hcall
+      | control c => cases c <;> exact hcall
+      | ext e => cases e <;> exact hcall
   | @check pc blk hblk her _ ih =>
     intro s hm hpc
     have hblkS : (code.blocks s.currentModule)[s.frame.point.pc]? = some blk := by
