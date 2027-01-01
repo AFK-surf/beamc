@@ -235,8 +235,10 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
       (WTrace.hop_in hop).1 hrun hf hpq
       (by simp [MachEv.AbiTable.calleeAt, oj]) (fun _ h => by cases oj.symm.trans h)
       (by rintro ⟨-, ⟨_, _, h⟩ | ⟨_, _, h⟩⟩ <;> cases oc.symm.trans h)
+    change (R.T.st i1).func = g at hf1
+    change (R.T.st i1).m.pc = q.val + 1 at hp1
     have hrun1 : (R.T.st i1).outcome = .running :=
-      MacroPred.edge_running (R.T.step i1 ((WTrace.hop_in hop).1.le (by omega)))
+      MacroPred.edge_running (R.T.step i1 (fun n hn => Nat.lt_of_lt_of_le (by omega) ((WTrace.hop_in hop).1 n hn)))
     -- from `TgtPc`, `ops[q]` is a resolver call (`ResCall`)
     obtain ⟨-, hs, c, d, -, I, hc, pos, -⟩ := hpc
     have hop1 : (P.W g).mf.ops.val[(R.T.st k.1).m.pc]? = some (.Jcc .Eq l) := by
@@ -249,19 +251,63 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
           have hp' : c.pos.val = (R.T.st k.1).m.pc := congrArg Prod.fst hy
           have hcop : c.op = .Jcc .Eq l := Option.some.inj (c.atOp.symm.trans (by rw [hp']; exact hop1))
           have hok := (S.fn g hg).table.inv ci hs |>.ok _ _ hc
-          have hbar : ∃ op imm xs roots ws, c.r = .Ok (.Step (.Barrier op imm xs roots) ws) := by
-            by_contra h
-            have := hok.pb
-            cases hr' : c.r with
-            | Err e => exact False.elim (by exact hok.err e hr')
-            | Ok r' =>
-              cases r' with
-              | Goto tgt => exact False.elim (by exact hok.goto tgt hr')
-              | Step st ws => cases st; exact h ⟨_, _, _, _, _, rfl⟩
-          obtain ⟨_, _, _, _, _, hcr⟩ := hbar
-          have := c.eq; rw [hcop, hcr] at this
-          rcases BeamcProofs.CertCheck.SegprodTrace.one_op_jcc_split this with
-            ⟨-, -, -, -, -, -, -, -, -, _, h⟩ | ⟨-, -, -, -, -, -, -, -, -, _, h⟩ | ⟨-, -, h⟩ <;> cases h
+          have hnp_r : c.pA.steps.val.length = c.pB.steps.val.length := by
+            have := c.eq; rw [hcop] at this
+            by_cases he : ∃ tgt, c.r = .Ok (.Goto tgt)
+            · obtain ⟨tgt, hr⟩ := he
+              rw [hr] at this
+              rcases BeamcProofs.CertCheck.SegprodTrace.one_op_jcc_split this with
+                ⟨-, -, -, -, -, -, -, -, -, hlen⟩ | ⟨-, -, -, -, -, -, -, -, -, hlen⟩ | ⟨_, _, _⟩
+              · exact hlen
+              · exact hlen
+              · exact rfl
+            · cases hr' : c.r with
+              | Err e =>
+                rw [hr'] at this
+                unfold mach_verify.segprod.one_op at this
+                simp [hcop] at this
+              | Ok r' =>
+                cases r' with
+                | Goto tgt => exact absurd ⟨tgt, hr'⟩ he
+                | Done =>
+                  rw [hr'] at this
+                  unfold mach_verify.segprod.one_op at this
+                  simp [hcop] at this
+                | Step st ws =>
+                  rw [hr'] at this
+                  unfold mach_verify.segprod.one_op at this
+                  simp [hcop] at this
+          cases hr' : c.r with
+          | Err e =>
+            have := c.eq; rw [hcop, hr'] at this
+            unfold mach_verify.segprod.one_op at this; simp [hcop] at this
+          | Ok r' =>
+            cases r' with
+            | Done =>
+              have := c.eq; rw [hcop, hr'] at this
+              unfold mach_verify.segprod.one_op at this; simp [hcop] at this
+            | Step st ws =>
+              have := c.eq; rw [hcop, hr'] at this
+              unfold mach_verify.segprod.one_op at this; simp [hcop] at this
+            | Goto tgt =>
+              rcases RaisingRun.checkAt_absorbed c hcop hr' hnp_r hok with
+                ⟨q', imm, hpos', K, o1⟩ | ⟨hac, hpb⟩ | ⟨q', rop, hpos', hrc, hop_r, hrhc, -⟩
+              · exfalso
+                have hqeq : q' = q := UScalar.eq_of_val_eq (by omega)
+                subst hqeq
+                have hj' : (P.W g).mf.ops.val[q'.val + 2]? = some (.Jcc .Eq l) := by
+                  rw [← hpq]; exact hop1
+                cases Option.some.inj (K.jcc.symm.trans hj')
+                obtain ⟨-, -, -, -, hnp, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hrh
+                exact Bool.noConfusion (Aeneas.Std.Result.ok_injective (K.prop.symm.trans hnp))
+              · exfalso
+                obtain ⟨-, l1, -, hjcc', hnp, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hrh
+                rw [hpq] at hop1
+                cases Option.some.inj (hjcc'.symm.trans hop1)
+                exact Bool.noConfusion (Aeneas.Std.Result.ok_injective (hpb.symm.trans hnp))
+              · have hqeq : q' = q := UScalar.eq_of_val_eq (by omega)
+                subst hqeq
+                exact ⟨rop, hrc, by rw [at_]; exact hop_r⟩
         | goto ca hx hr nps ok' _ _ =>
           have hp' : ca.pos.val = (R.T.st k.1).m.pc := congrArg Prod.fst hx
           have hop2 : ca.op = .Jcc .Eq l := Option.some.inj (ca.atOp.symm.trans (by rw [hp']; exact hop1))
@@ -271,15 +317,15 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
             have hqeq : q' = q := UScalar.eq_of_val_eq (by omega)
             subst hqeq
             have hj' : (P.W g).mf.ops.val[q'.val + 2]? = some (.Jcc .Eq l) := by
-              rw [← at_, ← hpq]; exact hopk
-            have := K.jcc.symm.trans hj'; cases this
+              rw [← hpq]; exact hop1
+            cases Option.some.inj (K.jcc.symm.trans hj')
             obtain ⟨-, -, -, -, hnp, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hrh
-            rw [K.prop] at hnp; cases hnp
+            exact Bool.noConfusion (Aeneas.Std.Result.ok_injective (K.prop.symm.trans hnp))
           · exfalso
             obtain ⟨-, l1, -, hjcc', hnp, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hrh
             rw [hpq] at hop1
-            have := hjcc'.symm.trans hop1; cases this
-            rw [hpb] at hnp; cases hnp
+            cases Option.some.inj (hjcc'.symm.trans hop1)
+            exact Bool.noConfusion (Aeneas.Std.Result.ok_injective (hpb.symm.trans hnp))
           · have hqeq : q' = q := UScalar.eq_of_val_eq (by omega)
             subst hqeq
             exact ⟨rop, hrc, by rw [at_]; exact hop_r⟩
@@ -300,11 +346,14 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
       · exact ⟨.rt .ApplyFun, by simp [MachEv.AbiTable.calleeAt, hop0], .inr (.inr rfl)⟩
     obtain ⟨i0, hi0, hf0, hp0⟩ : ∃ i0, i1 = i0 + 1 ∧ (R.T.st i0).func = g ∧ (R.T.st i0).m.pc = q.val := by
       cases i1 with
-      | zero => rw [r.pc] at hp1; omega
+      | zero =>
+        change (R.T.st 0).m.pc = q.val + 1 at hp1
+        rw [r.pc] at hp1; omega
       | succ i0 =>
-        have hin0 : InLen R.T.len (i0 + 1) := (WTrace.hop_in hop).1.le (by omega)
+        have hin0 : InLen R.T.len (i0 + 1) := fun n hn => Nat.lt_of_lt_of_le (by omega) ((WTrace.hop_in hop).1 n hn)
         have st0 := R.T.step i0 hin0
-        have hfo0 := MacroPred.framesOk_run (τ := EmptyWire.trajOf R) r.frames i0 (hin0.le (Nat.le_succ i0))
+        have hfo0 := MacroPred.framesOk_run (τ := EmptyWire.trajOf R) r.frames i0
+          (fun n hn => Nat.le_trans (Nat.le_succ i0) (hin0 n hn))
         rcases MacroPred.pred_step st0 hfo0 hrun1
             (by rw [hf1, hp1]; simp [MachEv.AbiTable.calleeAt, oc]) (by omega)
             (by rw [hf1, hp1]; intro _ h; cases oc.symm.trans h) with
