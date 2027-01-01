@@ -3132,6 +3132,7 @@ theorem noStub_of_prop {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
         · exact hs.elim
     exact False.elim (hne (hb.symm.trans inv.1))
 
+set_option maxHeartbeats 800000 in
 /-- **`one_op` on a cold stub's `Jcc` is `jcc`**: a folded arithmetic check's label is the propagation block. -/
 theorem one_op_jcc_stub {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
@@ -3200,7 +3201,7 @@ theorem one_op_jcc_stub {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.m
         exact Option.some.inj hg.symm
       have hl_eq : l_rerr' = l := by
         subst hmo1_eq; exact (Result.ok_injective hl_rerr).symm
-      subst hl_eq
+      rw [hl_eq] at htramp
       have hp1 : p1 = p := by
         cases mo <;> simp only at hcmp0 <;> first | (cases Result.ok_injective hcmp0; rfl) | (
           obtain ⟨_, _, hcmp0⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcmp0
@@ -3232,7 +3233,7 @@ theorem one_op_jcc_stub {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.m
           rw [← hi2v]; change p.label_pos.slice.val[idx2.val]? = some at0
           rw [List.getElem?_eq_getElem hlt, ← e]
         exact Option.some.inj (hg.symm.trans h0)
-      subst hat0_eq
+      rw [hat0_eq] at hrb
       split at hrb; swap; · cases Result.ok_injective hrb
       obtain ⟨i10, hi10, hrb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrb
       split at hrb; swap; · cases Result.ok_injective hrb
