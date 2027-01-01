@@ -540,29 +540,60 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
   have he : k.2 = R.E k.1 :=
     StepArm.macro_at fn hRB hC hE abs (EmptyMoved.hnd_of hW (τ := EmptyWire.trajOf R)) hg (CL g hg) stubB (fun ci h => CS.fwd ci.val h) trav hop hI ep
       ip hn A.call nl nj nc
-      (fun _ => by
+      (fun hnt => by
         obtain ⟨hs', a0, b0, imm0, args0, roots0, ha0, hk0, -, -⟩ := A.bar
         obtain ⟨c1, hc1, o, -⟩ := (T.inv ci hs').get _ _ ha0
         rw [A.call] at hc1; cases hc1
         have hlen : cl.pA.steps.val = cl.pB.steps.val := by
-          -- Every `Barrier` call (`CallFunc` / `CallRt` ≠ `Yield`/`GcAlloc`/`Raise`) leaves `p.steps` unchanged
-          -- except `apply_tail` (which is `TailRes`, excluded here).
           rcases A.op with ⟨f, n', hf⟩ | ⟨sym, n', hsym, hy, hg'⟩
           · have e := cl.eq; rw [hf] at e
             unfold mach_verify.segprod.one_op at e
             dsimp only at e
-            repeat' (first
-              | (split at e)
-              | (rw [BeamcProofs.Ssa.bind_eq_ok] at e; obtain ⟨_, _, e⟩ := e)
-              | (have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]))
+            obtain ⟨i, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+            by_cases h1 : f = i
+            · rw [if_pos h1] at e
+              obtain ⟨⟨r0, ar1⟩, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+              have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
+            · rw [if_neg h1] at e
+              obtain ⟨i1, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+              by_cases h2 : f = i1
+              · rw [if_pos h2] at e
+                -- packed apply_mfa thunk
+                repeat' (first
+                  | (rw [if_pos ‹_›] at e)
+                  | (rw [if_neg ‹_›] at e)
+                  | (split at e)
+                  | (rw [BeamcProofs.Ssa.bind_eq_ok] at e; obtain ⟨_, hx, e⟩ := e)
+                  | (rw [BeamcProofs.CertCheck.SegprodBranch.rt_row_call_p hx])
+                  | (have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]))
+              · rw [if_neg h2] at e
+                repeat' (first
+                  | (split at e)
+                  | (rw [BeamcProofs.Ssa.bind_eq_ok] at e; obtain ⟨_, _, e⟩ := e)
+                  | (have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]))
           · have e := cl.eq; rw [hsym] at e
             cases sym <;> try exact absurd rfl hy <;> try exact absurd rfl hg'
+            case ApplyMfa =>
+              rcases BeamcProofs.CertCheck.SegprodBranch.one_op_applyMfa e with
+                ⟨h_t, -, h1⟩ | ⟨-, -, h1, -, -⟩ | ⟨-, h1, -, -⟩
+              · exact absurd (by exact ⟨by rw [hsym]; exact .inl ⟨n', rfl⟩, h_t⟩) hnt
+              · rcases BeamcProofs.CertCheck.SegprodBranch.apply_handler_call_cases h1 with
+                  ⟨-, rfl⟩ | ⟨_, _, _, _, -, rfl⟩ <;> rfl
+              · rcases BeamcProofs.CertCheck.SegprodBranch.apply_mfa_call_cases h1 with
+                  ⟨-, rfl⟩ | ⟨_, _, _, -, rfl⟩ <;> rfl
+            case ApplyFun =>
+              rcases BeamcProofs.CertCheck.SegprodBranch.one_op_applyFun e with
+                ⟨h_t, h1⟩ | ⟨-, h1, -, -⟩
+              · exact absurd (by exact ⟨by rw [hsym]; exact .inr ⟨n', rfl⟩, h_t⟩) hnt
+              · rcases BeamcProofs.CertCheck.SegprodBranch.apply_mfa_call_cases h1 with
+                  ⟨-, rfl⟩ | ⟨_, _, _, -, rfl⟩ <;> rfl
             all_goals
               unfold mach_verify.segprod.one_op at e
               dsimp only at e
               repeat' (first
                 | (split at e)
-                | (rw [BeamcProofs.Ssa.bind_eq_ok] at e; obtain ⟨_, _, e⟩ := e)
+                | (rw [BeamcProofs.Ssa.bind_eq_ok] at e; obtain ⟨_, hx, e⟩ := e)
+                | (rw [BeamcProofs.CertCheck.SegprodBranch.rt_row_call_p hx])
                 | (have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]))
         cases o with
         | stepped _ _ _ _ => rw [hlen] at *; omega
