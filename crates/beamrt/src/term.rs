@@ -2655,7 +2655,7 @@ impl fmt::Write for Text {
         self.unasked += part.len();
         if self.unasked >= Self::ASK_BYTES {
             let bytes = self.text.len() + part.len();
-            if !scope::has_room(bytes.saturating_mul(Self::BYTES_EACH)) || !scope::pass(self.unasked) {
+            if !scope::has_room_for::<[u8; Self::BYTES_EACH]>(bytes) || !scope::pass(self.unasked) {
                 return Err(fmt::Error);
             }
             self.unasked = 0;

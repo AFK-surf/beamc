@@ -129,6 +129,13 @@ pub(crate) fn has_room(bytes: usize) -> bool {
     crate::account::has_room(bytes)
 }
 
+/// [`has_room`] for `n` of `T`.
+#[cold]
+#[inline(never)]
+pub(crate) fn has_room_for<T>(n: usize) -> bool {
+    has_room(n.saturating_mul(size_of::<T>()))
+}
+
 /// Makes `out` large enough for `more` at once; whether the scope has room for that.
 #[inline]
 pub(crate) fn grow<T>(out: &mut Vec<T>, more: usize) -> bool {
@@ -365,6 +372,41 @@ mod tests {
             let less = crate::bignum::Int { neg: true, mag: vec![1; super::WIDE + 1] };
             let sum = crate::bignum::Int { neg: false, mag: number.clone() }.add(&less);
             assert!(!sum.neg && sum.mag.len() == number.len());
+        });
+        assert!(ended.starts_with("{stopped,"), "{ended}");
+    }
+
+    /// A match specification goes on with what is small for thousands of steps before it asks.
+    #[test]
+    fn nothing_is_calculated_with_a_long_number_when_the_scope_is_stopped() {
+        let ended = outcome(|h| {
+            use crate::bif;
+            let x = heap::make_bignum(h.process(), true, &vec![u64::MAX; super::WIDE + 1]);
+            let (one, many) = (Eterm::small(1), Eterm::small(64 * (super::WIDE + 1) as i64));
+            let calls = |p: &mut Process| {
+                [
+                    ("+", bif::add(p, x, one)),
+                    ("-", bif::sub(p, x, x)),
+                    ("negative", bif::neg(p, x)),
+                    ("*", bif::mul(p, x, one)),
+                    ("div", bif::int_div(p, x, x)),
+                    ("rem", bif::rem(p, x, one)),
+                    ("band", bif::bitop(p, one, x, b'&')),
+                    ("bor", bif::bitop(p, x, one, b'|')),
+                    ("bxor", bif::bitop(p, x, x, b'^')),
+                    ("bsl", bif::bsl(p, x, one)),
+                    ("bsr", bif::bsr(p, x, many)),
+                    ("bnot", bif::bnot(p, x)),
+                    ("abs", bif::abs(p, x)),
+                ]
+            };
+            for (name, result) in calls(h.process()) {
+                assert!(result.is_ok(), "{name}");
+            }
+            h.process().scope.island().stop();
+            for (name, result) in calls(h.process()) {
+                assert!(result.is_err(), "{name}");
+            }
         });
         assert!(ended.starts_with("{stopped,"), "{ended}");
     }

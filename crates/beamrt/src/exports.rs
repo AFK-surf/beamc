@@ -2593,7 +2593,7 @@ pub(crate) fn spawn_option(opts: &mut SpawnOpts, term: Eterm) -> Result<bool, Ex
             // OTP rounds the requested size up to the next size of its heap ladder.
             let words = bif::as_usize(value)?;
             opts.min_heap = crate::process::min_heap_floor(words).ok_or_else(Exc::badarg)?;
-            if !crate::scope::has_room(8 * opts.min_heap) {
+            if !crate::scope::has_room_for::<Eterm>(opts.min_heap) {
                 return Err(Exc::system_limit());
             }
         }

@@ -34,7 +34,7 @@ impl PersistentSlab {
         let (mut key, mut key_words) = sized(key);
         let (mut value, mut value_words) = sized(value);
         let words = key_words + value_words;
-        if words > scope::WIDE && !scope::has_room(words.saturating_mul(8)) {
+        if words > scope::WIDE && !scope::has_room_for::<Eterm>(words) {
             ((key, key_words), (value, value_words)) = ((Eterm::NIL, 0), (Eterm::NIL, 0));
         }
         let mut storage = HeapFrag::with_capacity(key_words + value_words);

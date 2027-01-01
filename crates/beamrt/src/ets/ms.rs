@@ -364,7 +364,7 @@ impl MatchSpec {
         }
         let items = heap::list_to_vec(ms)
             .ok_or_else(|| BadMatchSpec("Match specification is not a proper list.".into()))?;
-        if !crate::scope::has_room(items.len() * (size_of::<Clause>() + size_of::<OwnedTerm>())) {
+        if !crate::scope::has_room_for::<(Clause, OwnedTerm)>(items.len()) {
             return Err(too_large());
         }
         let mut clauses = Vec::with_capacity(items.len());
@@ -403,7 +403,7 @@ impl MatchSpec {
                 validate_expr(b, &bound, true, mode)?;
             }
             let vars = head_vars.capacity();
-            if !crate::scope::has_room((guards.len() + body.len()) * size_of::<OwnedTerm>() + vars * size_of::<usize>()) {
+            if !crate::scope::has_room_for::<OwnedTerm>(guards.len() + body.len() + vars) {
                 return Err(too_large());
             }
             clauses.push(Clause {
@@ -732,9 +732,8 @@ impl Eval<'_> {
                         let v = match name {
                             "$_" => self.obj,
                             "$$" => {
-                                if !scope::pass_wide(self.vars.len()) {
-                                    return None;
-                                }
+                                // As in [`made`].
+                                self.steps += self.vars.len();
                                 let b: Vec<Term> =
                                     self.vars.iter().map(|v| v.unwrap_or(NIL)).collect();
                                 out.list(&b)
@@ -771,7 +770,7 @@ impl Eval<'_> {
                                     let r = self.run_trace_action(f, &[], out);
                                     vals.push(self.or_exit(r, in_body)?);
                                 } else {
-                                    let r = call(f, &[], out, self.self_pid);
+                                    let r = call(f, &[], out, self.self_pid, &mut self.steps);
                                     vals.push(self.or_exit(r, in_body)?);
                                 }
                                 continue;
@@ -871,7 +870,7 @@ impl Eval<'_> {
                 }
                 EvalFrame::Call { f, arity } => {
                     let start = vals.len().checked_sub(arity)?;
-                    let r = call(f, &vals[start..], out, self.self_pid);
+                    let r = call(f, &vals[start..], out, self.self_pid, &mut self.steps);
                     let r = self.or_exit(r, in_body)?;
                     vals.truncate(start);
                     vals.push(r);
@@ -974,10 +973,9 @@ fn int(t: Term) -> Option<i128> {
     heap::int_value(t)
 }
 
-/// What the builtin of the same name gives; `None` where it fails.
-fn arith(op: &str, a: Term, b: Term, out: &mut Heap) -> Option<Term> {
-    let (a, b) = (Eterm(a), Eterm(b));
-    let result = match op {
+/// What the builtin of the same name gives.
+fn arith(op: &str, a: Eterm, b: Eterm, out: &mut Heap) -> bif::BifResult {
+    match op {
         "+" => bif::add(out, a, b),
         "-" => bif::sub(out, a, b),
         "*" => bif::mul(out, a, b),
@@ -989,9 +987,18 @@ fn arith(op: &str, a: Term, b: Term, out: &mut Heap) -> Option<Term> {
         "bxor" => bif::bitop(out, a, b, b'^'),
         "bsl" => bif::bsl(out, a, b),
         "bsr" => bif::bsr(out, a, b),
-        _ => return None,
-    };
-    Some(result.ok()?.0)
+        _ => Err(bif::Exc::badarg()),
+    }
+}
+
+/// The number that a builtin made, which is as many steps as it has words: it stays until the run ends, and
+/// nothing else that a call makes is large.
+fn made(number: bif::BifResult, steps: &mut usize) -> Option<Term> {
+    let number = number.ok()?;
+    if number.is_bignum() {
+        *steps += number.arity();
+    }
+    Some(number.0)
 }
 
 /// The length of a proper list. It is gone through for every object, so the scope is asked on the way.
@@ -1007,7 +1014,7 @@ fn length(list: Term) -> Option<i64> {
     rest.is_nil().then_some(n as i64)
 }
 
-fn call(f: &str, a: &[Term], out: &mut Heap, self_pid: Term) -> Option<Term> {
+fn call(f: &str, a: &[Term], out: &mut Heap, self_pid: Term, steps: &mut usize) -> Option<Term> {
     let b = heap::bool_term;
     Some(match (f, a) {
         ("is_atom", [x]) => b(heap::is_atom(*x)),
@@ -1060,13 +1067,13 @@ fn call(f: &str, a: &[Term], out: &mut Heap, self_pid: Term) -> Option<Term> {
         ("or", [x, y]) => b(as_bool(*x)? || as_bool(*y)?),
         ("xor", [x, y]) => b(as_bool(*x)? ^ as_bool(*y)?),
         ("+", [x]) if heap::is_number(*x) => *x,
-        ("-", [x]) => bif::neg(out, Eterm(*x)).ok()?.0,
-        ("bnot", [x]) => bif::bnot(out, Eterm(*x)).ok()?.0,
-        ("abs", [x]) => bif::abs(out, Eterm(*x)).ok()?.0,
+        ("-", [x]) => made(bif::neg(out, Eterm(*x)), steps)?,
+        ("bnot", [x]) => made(bif::bnot(out, Eterm(*x)), steps)?,
+        ("abs", [x]) => made(bif::abs(out, Eterm(*x)), steps)?,
         (
             op @ ("+" | "-" | "*" | "/" | "div" | "rem" | "band" | "bor" | "bxor" | "bsl" | "bsr"),
             [x, y],
-        ) => arith(op, *x, *y, out)?,
+        ) => made(arith(op, Eterm(*x), Eterm(*y), out), steps)?,
         ("element", [n, t]) => {
             let e = heap::tuple_elems(*t)?;
             let i = int(*n)?;

@@ -886,7 +886,7 @@ fn groups_of(spec: &CapSpec, c: &Compiled) -> Result<Chosen, Exc> {
                 };
                 // The groups of one name may be asked for as often as there is room for the names.
                 total += same.len();
-                if total > scope::WIDE && !scope::has_room(total * size_of::<usize>()) {
+                if total > scope::WIDE && !scope::has_room_for::<usize>(total) {
                     return Err(Exc::system_limit());
                 }
                 same.iter().map(|&(_, i)| i).collect()
@@ -1165,7 +1165,7 @@ fn capture_term(p: &mut Process, whole: Eterm, subj: &[u8], found: &[(usize, usi
 fn list_of(p: &mut Process, b: &[u8], unicode: bool) -> Eterm {
     let text = if unicode { std::str::from_utf8(b).ok() } else { None };
     let len = text.map_or(b.len(), |text| text.chars().count());
-    if len > scope::WIDE && 2 * len > p.free_words() && !scope::has_room(16 * len) {
+    if len > scope::WIDE && 2 * len > p.free_words() && !scope::has_room_for::<[Eterm; 2]>(len) {
         return Eterm::NIL;
     }
     match text {

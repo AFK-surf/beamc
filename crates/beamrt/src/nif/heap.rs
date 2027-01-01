@@ -998,7 +998,7 @@ impl OwnedTerm {
     /// for them it is like [`rt_heap::stub`]'s.)
     pub fn tuple(arity: usize, elem: impl Fn(usize) -> Term) -> Self {
         let words = (0..arity).try_fold(1 + arity, |sum, i| Some(rt_heap::copy_words(Eterm(elem(i)), usize::MAX)?.saturating_add(sum)));
-        let words = words.filter(|&words| words <= scope::WIDE || scope::has_room(words.saturating_mul(8)));
+        let words = words.filter(|&words| words <= scope::WIDE || scope::has_room_for::<Term>(words));
         let (roomy, words) = (words.is_some(), words.unwrap_or(1 + arity));
         let mut frag = rt_heap::HeapFrag::with_capacity(words);
         let mut tuple = rt_heap::TupleBuilder::new(&mut frag, arity);

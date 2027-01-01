@@ -1724,6 +1724,46 @@ fn matched(h: &mut Proc, object: Eterm, guards: &[Eterm], body: Eterm) -> Option
     Some(heap::copy_term(Eterm(result), h.process()))
 }
 
+/// What match specifications make stays until all is done, also of numbers and lists too small to ask for each.
+#[test]
+fn what_match_specifications_make_ends_with_the_scope() {
+    type Way = (&'static str, usize, usize, &'static [&'static str]);
+    /// `limbs` in each number, `times` of what it is called with.
+    const WAYS: [Way; 4] = [
+        ("wide", 60_000, 200, &["bnot", "abs", "-", "+", "band", "bor", "bxor", "bsl", "bsr"]),
+        ("narrow", 250, 10_000, &["bnot", "abs", "-", "+", "*", "div", "band", "bor", "bxor", "bsl", "bsr"]),
+        ("from nothing", 0, 200, &["bsl"]),
+        ("variables", 0, 10_000, &["$$"]),
+    ];
+    for (size, limbs, times, names) in WAYS {
+        for name in names {
+            let (end, most) = ends_after(8 * MB, move |h| {
+                let number = heap::make_bignum(h.process(), true, &vec![u64::MAX; limbs]);
+                let (object, one, width) = (atom("$1"), Eterm::small(1), Eterm::small(64 * 60_000));
+                let call = match *name {
+                    "$$" => atom(name),
+                    "bnot" | "abs" => h.tuple(&[atom(name), object]),
+                    "band" => h.tuple(&[atom(name), object, object]),
+                    "bsl" if limbs == 0 => h.tuple(&[atom(name), one, width]),
+                    _ => h.tuple(&[atom(name), object, one]),
+                };
+                let (pattern, object) = match *name {
+                    "$$" => {
+                        let names: Vec<_> = (1..=250).map(|i| atom(&format!("${i}"))).collect();
+                        (h.tuple(&names), h.tuple(&[Eterm::NIL; 250]))
+                    }
+                    _ => (h.tuple(&[object]), h.tuple(&[number])),
+                };
+                let (guards, body) = (Eterm::NIL, h.list(&vec![call; times]));
+                let clause = h.tuple(&[pattern, guards, body]);
+                let spec = crate::ets::ms::MatchSpec::compile(h.list(&[clause]).0).expect("a match specification");
+                spec.run(object.0, &mut crate::nif::heap::Heap::new());
+            });
+            assert!(end == "memory_exceeded" && most < 9 * MB as i64, "{size} {name}: {end}, {most}");
+        }
+    }
+}
+
 /// Arithmetic of match specifications counts as that of the builtins does: what a product or a quotient
 /// takes, not how many expressions there are. What is not evaluated does not count.
 #[test]

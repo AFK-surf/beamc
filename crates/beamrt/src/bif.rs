@@ -9,7 +9,7 @@
 //! BIF again with the same arguments.
 
 use crate::atom;
-use crate::bignum::Int;
+use crate::bignum::{operand, Int};
 use crate::heap::{self, OwnedTerm, TermAlloc};
 use crate::map;
 #[cfg(not(target_arch = "wasm32"))]
@@ -211,10 +211,6 @@ fn float_result<A: TermAlloc + ?Sized>(a: &mut A, f: f64) -> BifResult {
     }
 }
 
-fn int_of(t: Eterm) -> Result<Int, Exc> {
-    Int::from_term(t).ok_or_else(Exc::badarith)
-}
-
 pub fn add<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
     if let (Some(i), Some(j)) = (x.as_small(), y.as_small()) {
         return Ok(heap::make_int(a, i + j));
@@ -318,10 +314,10 @@ pub fn bsl<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
             return Ok(res);
         }
     }
-    let v = int_of(x)?;
+    let v = operand(x)?;
     match y.as_small() {
         Some(n) => shift_by(a, v, n),
-        None => shift_by_bignum(&v, !int_of(y)?.neg),
+        None => shift_by_bignum(&v, !operand(y)?.neg),
     }
 }
 
@@ -331,12 +327,12 @@ pub fn bsr<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
             return Ok(res);
         }
     }
-    let v = int_of(x)?;
+    let v = operand(x)?;
     match y.as_small() {
         // `-n` as an `i64`, never re-encoded as a small: `-(-2^59)` is outside the small
         // range, and `1 bsr -2^59` must be `system_limit`, not a shift by `-2^59`.
         Some(n) => shift_by(a, v, -n),
-        None => shift_by_bignum(&v, int_of(y)?.neg),
+        None => shift_by_bignum(&v, operand(y)?.neg),
     }
 }
 
@@ -501,7 +497,7 @@ pub(crate) fn abs<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm) -> BifResult {
     if x.is_float() {
         return float_result(a, x.float_value().abs());
     }
-    let i = int_of(x).map_err(|_| Exc::badarg())?;
+    let i = operand(x).map_err(|_| Exc::badarg())?;
     Ok(if i.neg { i.negated().to_term(a) } else { x })
 }
 fn b_abs(p: &mut Process, a: &[Eterm]) -> BifResult {
@@ -688,7 +684,7 @@ fn b_element(_: &mut Process, a: &[Eterm]) -> BifResult {
 /// it is made in one go, before the scope is looked at again.
 pub(crate) fn tuple_room(a: &(impl TermAlloc + ?Sized), n: usize) -> Result<(), Exc> {
     let words = n + 1;
-    match words <= crate::scope::WIDE || words <= a.free_words() || crate::scope::has_room(8 * words) {
+    match words <= crate::scope::WIDE || words <= a.free_words() || crate::scope::has_room_for::<Eterm>(words) {
         true => Ok(()),
         false => Err(Exc::system_limit()),
     }
@@ -2647,7 +2643,7 @@ fn b_records_create(p: &mut Process, a: &[Eterm]) -> BifResult {
     };
     let len = fs.proper_list_len().ok_or_else(Exc::badarg)?;
     // The names and values, both here and in the record, and the numbers of the names.
-    if len > crate::scope::WIDE && !crate::scope::has_room(len.saturating_mul(5 * size_of::<u64>())) {
+    if len > crate::scope::WIDE && !crate::scope::has_room_for::<[Eterm; 5]>(len) {
         return Err(Exc::system_limit());
     }
     let (mut keys, mut vals) = (Vec::with_capacity(len), Vec::with_capacity(len));
@@ -2853,7 +2849,7 @@ fn b_process_flag(p, a), PROCESS_FLAGS: a[0];
     "min_heap_size" => any {
         let n = as_usize(a[1])?;
         let new_min = crate::process::min_heap_floor(n).ok_or_else(Exc::badarg)?;
-        if !crate::scope::has_room(8 * new_min) {
+        if !crate::scope::has_room_for::<Eterm>(new_min) {
             return Err(Exc::system_limit());
         }
         if p.max_heap.size() != 0 && new_min > p.max_heap.size() {

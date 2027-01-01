@@ -325,7 +325,7 @@ impl Int {
         if self.is_zero() {
             return "0".into();
         }
-        if !may_take(4 * self.mag.len() * self.mag.len()) {
+        if !may_take(4 * self.mag.len(), self.mag.len()) {
             return "0".into();
         }
         let mut text = RadixText::new(self, radix);
@@ -473,10 +473,11 @@ fn sub_mag(a: &[u64], b: &[u64]) -> Vec<u64> {
     r
 }
 
-/// Whether the process may do `steps` steps on limbs without giving up its turn: those of a scope
-/// with a limit are charged for them (`scope::pass`).
-fn may_take(steps: usize) -> bool {
-    steps <= 1 << 16 || crate::scope::pass(steps / 4)
+/// Whether the process may do `rounds` times `each` steps on limbs without giving up its turn: those of a
+/// scope with a limit are charged for them (`scope::pass`). (Their product can be more than a `usize` counts.)
+fn may_take(rounds: usize, each: usize) -> bool {
+    let steps = rounds as u64 * each as u64;
+    steps <= 1 << 16 || crate::scope::pass(usize::try_from(steps / 4).unwrap_or(usize::MAX))
 }
 
 /// The text of an integer in some radix, made a machine word of digits at a time from the last.
@@ -544,7 +545,7 @@ impl RadixText {
 
 fn mul_mag(a: &[u64], b: &[u64]) -> Vec<u64> {
     let mut r = Vec::new();
-    if !may_take(a.len() * b.len()) {
+    if !may_take(a.len(), b.len()) {
         return r;
     }
     mul_mag_into(&mut r, a, b);
@@ -555,7 +556,7 @@ fn mul_mag(a: &[u64], b: &[u64]) -> Vec<u64> {
 fn divrem_mag(a: &[u64], b: &[u64]) -> (Vec<u64>, Vec<u64>) {
     let (mut q, mut r) = (Vec::new(), Vec::new());
     let (mut u, mut v) = (Vec::new(), Vec::new());
-    if !may_take(a.len().saturating_sub(b.len()) * b.len()) {
+    if !may_take(a.len().saturating_sub(b.len()), b.len()) {
         return (q, r);
     }
     divrem_mag_into(&mut q, Some(&mut r), &mut u, &mut v, a, b);
@@ -1188,6 +1189,15 @@ fn int_ref(t: Eterm) -> Result<IntRef, Exc> {
     IntRef::of(t).ok_or_else(Exc::badarith)
 }
 
+/// An integer taken apart to calculate with, which goes through all of it: `badarith` if it is none,
+/// `system_limit` where the scope ends. (The result can be small, and then tells nobody of the work.)
+pub(crate) fn operand(t: Eterm) -> Result<Int, Exc> {
+    if t.is_bignum() && !crate::scope::pass_wide(t.arity()) {
+        return Err(Exc::system_limit());
+    }
+    Int::from_term(t).ok_or_else(Exc::badarith)
+}
+
 /// Extracts an integer term as `i128` without allocation when it fits in `[i128::MIN, i128::MAX]`
 /// (all small ints, all 1-limb bignums, and 2-limb bignums within `i128` range).
 #[inline]
@@ -1236,10 +1246,7 @@ pub fn bitop_terms<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm, op: u8)
         };
         return Ok(heap::make_int_i128(a, r));
     }
-    let (Some(x), Some(y)) = (Int::from_term(x), Int::from_term(y)) else {
-        return Err(Exc::badarith());
-    };
-    x.bitop(&y, op).to_term_checked(a)
+    operand(x)?.bitop(&operand(y)?, op).to_term_checked(a)
 }
 
 /// Bitwise `bnot` (`-x - 1`) of an integer term; `badarith` if not an integer,
@@ -1249,10 +1256,7 @@ pub fn bnot_term<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm) -> BifResult {
     if let Some(xi) = term_to_i128(x) {
         return Ok(heap::make_int_i128(a, !xi));
     }
-    Int::from_term(x)
-        .ok_or_else(Exc::badarith)?
-        .bnot()
-        .to_term_checked(a)
+    operand(x)?.bnot().to_term_checked(a)
 }
 
 /// Zero-allocation fast path for shifting an `i128` integer by `n` bits (`n >= 0` left,
@@ -1311,7 +1315,7 @@ pub fn mul_terms<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifRes
         }
         return Ok(heap::make_bignum(a, neg, &buf[..xa.len() + ya.len()]));
     }
-    if !(crate::scope::pass_wide(xa.len().max(ya.len())) && may_take(xa.len() * ya.len())) {
+    if !(crate::scope::pass_wide(xa.len().max(ya.len())) && may_take(xa.len(), ya.len())) {
         return Err(Exc::system_limit());
     }
     #[cfg(target_arch = "wasm32")]
@@ -1352,7 +1356,7 @@ pub fn divrem_terms<A: TermAlloc + ?Sized>(
     }
     // A shorter `x` is the remainder as it is.
     let longer = xa.len().saturating_sub(ya.len());
-    if (rem || xa.len() >= ya.len()) && !(crate::scope::pass_wide(xa.len()) && may_take(longer * ya.len())) {
+    if (rem || xa.len() >= ya.len()) && !(crate::scope::pass_wide(xa.len()) && may_take(longer, ya.len())) {
         return Some(None);
     }
     Some(Some(with_scratch(|s| {

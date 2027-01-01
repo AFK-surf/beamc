@@ -1013,7 +1013,7 @@ pub fn to_bytes(t: Eterm) -> Vec<u8> {
     }
     let (b, off, size) = parts(t);
     let bytes = size.div_ceil(8) as usize;
-    if bytes > scope::WIDE_BYTES && !(scope::has_room(bytes) && scope::pass_bytes(8 * bytes)) {
+    if bytes > scope::WIDE_BYTES && !(scope::has_room(bytes) && scope::pass(bytes / 8)) {
         return Vec::new();
     }
     let mut out = Vec::with_capacity(bytes);

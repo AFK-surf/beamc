@@ -3371,7 +3371,7 @@ fn plus(total: usize, words: usize) -> usize {
 /// copy already: only what does not fit there has to be allocated.
 #[inline]
 fn within(words: usize, free: impl FnOnce() -> usize) -> usize {
-    if words <= scope::WIDE || (words <= free() || scope::has_room(words.saturating_mul(8))) && scope::pass(words) {
+    if words <= scope::WIDE || (words <= free() || scope::has_room_for::<Eterm>(words)) && scope::pass(words) {
         words
     } else {
         REFUSED
