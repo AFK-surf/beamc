@@ -898,9 +898,9 @@ theorem tgt_event_facts (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt
           exact ⟨rfl, rfl⟩
       rw [← est, hst2A]
       intro e he
-      rcases (finishBarrier_facts R hf).1 e he with h1 | ⟨ep', w', hm⟩
+      rcases (finishBarrier_facts R hf).1 e (by simpa using he) with h1 | ⟨ep', w', hm⟩
       · exact .inl h1
-      · exact .inr fun _ => hmv (ep', w', e.1) (by rw [← est, hst2A]; exact hm)
+      · exact .inr fun _ => hmv (ep', w', e.1) (by rw [← est, hst2A]; simpa using hm)
     · ok_inj h
       exact absurd h.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])
   | Branch step cond taken =>

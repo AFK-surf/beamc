@@ -1483,32 +1483,29 @@ private theorem termWord_back_of_ne {s s4 : MState} {w1 b : U32} {k : I64} {wd :
     · exact contains_of_push_ne h hbw hc
   · rcases htags_eq with h | h
     · have hd : s4.tags.deref = s.tags.deref := by
-        have listN_eq : ∀ {α : Type} {n1 n2 : Nat} {a : Data.ListN.ListN α n1} {b : Data.ListN.ListN α n2},
-            a.toList = b.toList → ∃ h' : n1 = n2, h' ▸ a = b := by
-          intro α n1 n2 a b
-          induction a generalizing n2 b with
+        have listN_inj : ∀ {α : Type} {n : Nat} {a b : Data.ListN.ListN α n},
+            a.toList = b.toList → a = b := by
+          intro α n a b
+          induction a with
           | nil =>
             cases b with
-            | nil => intro _; exact ⟨rfl, rfl⟩
-            | cons _ _ => intro h'; simp [Data.ListN.ListN.toList] at h'
+            | nil => intro _; rfl
           | cons x xs ih =>
             cases b with
-            | nil => intro h'; simp [Data.ListN.ListN.toList] at h'
             | cons y ys =>
               intro h'
               simp only [Data.ListN.ListN.toList, List.cons.injEq] at h'
               obtain ⟨rfl, ht⟩ := h'
-              obtain ⟨hn, hxs⟩ := ih ht
-              subst hn; subst hxs; exact ⟨rfl, rfl⟩
+              exact congrArg (Data.ListN.ListN.cons x) (ih ht)
         cases h1 : s4.tags with | mk sl1 =>
         cases h2 : s.tags with | mk sl2 =>
         rw [h1, h2] at h
         cases sl1 with | mk l1 p1 b1 =>
         cases sl2 with | mk l2 p2 b2 =>
-        obtain ⟨hn, hp⟩ := listN_eq h
-        subst hn
-        have hp' : p1 = p2 := by simpa using hp
-        subst hp'
+        have hl : l1 = l2 := by simpa [Data.ListN.ListN.toList] using congrArg List.length h
+        subst hl
+        have hp : p1 = p2 := listN_inj h
+        subst hp
         rfl
       rw [← hd]; exact hft
     · exact fact_of_snoc_ne h hbw hft
@@ -1517,32 +1514,29 @@ private theorem termWord_back_of_ne {s s4 : MState} {w1 b : U32} {k : I64} {wd :
       unfold BeamcProofs.CertCheck.Region.boxedTest at hb ⊢
       rcases hsizes_eq with h | ⟨_, h⟩
       · have hd : s4.sizes.deref = s.sizes.deref := by
-          have listN_eq : ∀ {α : Type} {n1 n2 : Nat} {a : Data.ListN.ListN α n1} {b : Data.ListN.ListN α n2},
-              a.toList = b.toList → ∃ h' : n1 = n2, h' ▸ a = b := by
-            intro α n1 n2 a b
-            induction a generalizing n2 b with
+          have listN_inj : ∀ {α : Type} {n : Nat} {a b : Data.ListN.ListN α n},
+              a.toList = b.toList → a = b := by
+            intro α n a b
+            induction a with
             | nil =>
               cases b with
-              | nil => intro _; exact ⟨rfl, rfl⟩
-              | cons _ _ => intro h'; simp [Data.ListN.ListN.toList] at h'
+              | nil => intro _; rfl
             | cons x xs ih =>
               cases b with
-              | nil => intro h'; simp [Data.ListN.ListN.toList] at h'
               | cons y ys =>
                 intro h'
                 simp only [Data.ListN.ListN.toList, List.cons.injEq] at h'
                 obtain ⟨rfl, ht⟩ := h'
-                obtain ⟨hn, hxs⟩ := ih ht
-                subst hn; subst hxs; exact ⟨rfl, rfl⟩
+                exact congrArg (Data.ListN.ListN.cons x) (ih ht)
           cases h1 : s4.sizes with | mk sl1 =>
           cases h2 : s.sizes with | mk sl2 =>
           rw [h1, h2] at h
           cases sl1 with | mk l1 p1 b1 =>
           cases sl2 with | mk l2 p2 b2 =>
-          obtain ⟨hn, hp⟩ := listN_eq h
-          subst hn
-          have hp' : p1 = p2 := by simpa using hp
-          subst hp'
+          have hl : l1 = l2 := by simpa [Data.ListN.ListN.toList] using congrArg List.length h
+          subst hl
+          have hp : p1 = p2 := listN_inj h
+          subst hp
           rfl
         rw [← hd]; exact hb
       · split at hb
