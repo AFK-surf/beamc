@@ -450,7 +450,9 @@ theorem cut_run {vals : Nat → Option FullVal} {Es0 : Env} {X : CutCtx World} {
           have hlo_ok : (if X.abi.stack_lo < g then ok X.abi.stack_lo else ok g) = ok lo := by
             dsimp only [lo]; split <;> rfl
           simp only [hg_ok, lift, bind_ok] at hli
-          rw [hlo_ok, bind_ok, hneg] at hli
+          rw [hlo_ok, bind_ok] at hli
+          change (do let i1 ← IScalar.neg lo; _) = ok true at hli
+          rw [hneg] at hli
           simpa [lift, bind_ok] using hli
         split at hli'
         · rename_i hge
@@ -460,7 +462,8 @@ theorem cut_run {vals : Nat → Option FullVal} {Es0 : Env} {X : CutCtx World} {
             apply IScalar.eq_of_val_eq
             rw [UScalar.hcast_val_eq]; decide +kernel
           have hsw : BeamcProofs.CertCheck.Region.StackWord (IScalar.cast .I64 off) 8#u8 st := by
-            refine ⟨g, nl, hg_ok, by rw [hslo]; exact hneg, ?_, ?_⟩
+            refine ⟨g, nl, by simpa [lift, bind_ok] using hg_ok,
+              by rw [hslo]; exact hneg, ?_, ?_⟩
             · show nl.val ≤ (IScalar.cast .I64 off).val
               exact hge
             · simpa [hshi, h8c] using hle
@@ -469,7 +472,7 @@ theorem cut_run {vals : Nat → Option FullVal} {Es0 : Env} {X : CutCtx World} {
             apply BitVec.eq_of_toNat_eq; simp
           rw [hxb, hcw, hdisp, h8]
           exact ⟨hst.1, .inl hst.2⟩
-        · cases hli'
+        · simp at hli'
       | CtxWord off =>
         cases hlf
         have hcw : ρb (wArena ar) (cutBase X vals σt _ entryCsr pin ar) (fun _ => 0) (fun _ => (none, none)) w

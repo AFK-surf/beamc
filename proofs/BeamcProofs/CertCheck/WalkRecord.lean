@@ -317,7 +317,8 @@ theorem tgt_event_rec (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.s
       peel_bind h as st1' with hrec
       obtain ⟨_, rfl⟩ := BeamcProofs.CertCheck.TgtBarrier.record_ctx_slots_eq hrec
       peel_bind h as ⟨ar4, st4, ps4⟩ with hasp
-      have hep4 : st4.epoch = st1.epoch := apply_src_projs_epoch hasp
+      have hep4 : st4.epoch = st1.epoch := by
+        simpa using apply_src_projs_epoch hasp
       have hps4 : ps4.lits = ps.lits ∧ ps4.lits_ep = ps.lits_ep ∧ ps4.gc_epochs = v10g ∧
           ps4.alive = ps.alive ∧ ps4.bars = ps.bars := by
         unfold certcheck_mach.path_check.apply_src_projs at hasp
@@ -483,7 +484,8 @@ theorem tgt_event_gcs {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
     · peel_bind h as st1' with hrec
       obtain ⟨_, rfl⟩ := BeamcProofs.CertCheck.TgtBarrier.record_ctx_slots_eq hrec
       peel_bind h as ⟨ar4, st4, ps4⟩ with hasp
-      have hep4 : st4.epoch = st1.epoch := apply_src_projs_epoch hasp
+      have hep4 : st4.epoch = st1.epoch := by
+        simpa using apply_src_projs_epoch hasp
       have hgc4 : ps4.gc_epochs = ps.gc_epochs := by
         unfold certcheck_mach.path_check.apply_src_projs at hasp
         obtain ⟨⟨_, _, _⟩, -, hasp⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hasp
