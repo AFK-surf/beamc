@@ -301,11 +301,18 @@ theorem tgt_event_kept (R : Reads) {ar ar2 : Arena} {seg : opt_verify.seg.Segmen
   | Barrier step op imm args =>
     obtain ⟨_, _, _, _, arB, stB, psMid, psAsp, ⟨-, -, -, ⟨st1, hf, cs, rfl⟩, -⟩, -, hasp⟩ :=
       BeamcProofs.CertCheck.EventBarrier.barParts_of h
-    obtain ⟨-, -, ⟨_, _, _, hst2A⟩, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
+    obtain ⟨hpreB2, -, ⟨_, _, _, hst2A⟩, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
     obtain ⟨h1, h2⟩ := finishBarrier_heapRegFrom R hf
     obtain ⟨sia, hpw2⟩ := BeamcProofs.CertCheck.BarrierInArena.inArena_event_pw R h k.1 hom rv no hMv hpwIn
     refine ⟨⟨sia, ?_, ?_⟩, hpw2⟩
-    · rw [hst2A]; exact h1
+    · refine ⟨by rw [hst2A]; exact h1.1, by rw [hst2A]; exact h1.2.1, fun hne hpos hhr => ?_⟩
+      obtain ⟨⟨y, hy⟩, hall⟩ := h1.2.2 (by rw [← hst2A]; exact hne) (by rw [← hst2A]; exact hpos) (by rw [← hst2A]; exact hhr)
+      refine ⟨⟨y, by simpa [RegHolds, hst2A] using hy⟩, fun x hx => ?_⟩
+      have hx' : RegHolds st1 st1.heap_reg.val x.val := by
+        simpa [RegHolds, hst2A] using hx
+      rcases hall x hx' with heq | ⟨k0, hbo, hk0, hk1, hk2⟩
+      · exact .inl (by rw [hst2A]; exact heq)
+      · exact .inr ⟨k0, BeamcProofs.CertCheck.HeapRegFrom.base_off_prefix hpreB2 hbo, hk0, by rw [hst2A]; exact hk1, hk2⟩
     · rw [hst2A]; exact h2.trans k.2.2
   | Branch step cond taken =>
     unfold certcheck_mach.path_check.tgt_event at h
