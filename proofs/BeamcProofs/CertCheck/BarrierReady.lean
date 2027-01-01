@@ -422,7 +422,7 @@ theorem src_term_edge_readableSub {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
   · obtain ⟨_, _, _, _, _, -, -, -, -, -, _, -, -, -, hcase⟩ :=
       BeamcProofs.SsaSym.Ext.src_term_goto h hb hj
     rcases hcase with ⟨-, -, rfl, -⟩ | ⟨-, -, d, ps2, hnd, -, -, dv, -, hps⟩ |
-      ⟨-, -, d, ps2, ar2, w2, hnd, -, -, hbj, -⟩
+      ⟨-, -, d, ps2, ar2, w2, ar3, w3, hnd, -, -, -, -, hbj, -⟩
     · exact ReadableSub.refl _
     · obtain ⟨_, hnd_eq⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd
       rw [hps]

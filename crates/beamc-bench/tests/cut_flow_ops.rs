@@ -68,8 +68,10 @@ fn operands_in_y_registers_and_is_map_pass_the_cut_build() {
     cut_build(raw).unwrap_or_else(|e| panic!("CUT build ({}): {}", e.stage, e.message));
 }
 
-/// The map instructions pass the certified build on the CUT route (including `HasMapFields` via
-/// `W_PRIM_BOOL`). The strict route still refuses them at `linear_check`.
+/// The map instructions pass the certified build's front end (`check_narrow`), its selection, and
+/// the CUT route (including `HasMapFields` via `W_PRIM_BOOL` and `bool_val_justified` deciding its
+/// boolean branch condition under `W_I64_CMP`). The strict route still refuses them at
+/// `linear_check`.
 #[test]
 fn map_instructions_pass_the_cut_build() {
     let raw: &[u8] = include_bytes!("fixtures/flow_map.beam");

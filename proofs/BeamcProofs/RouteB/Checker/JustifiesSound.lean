@@ -1131,4 +1131,210 @@ theorem swRangeOk_ok {S : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction}
                               cases hh; rfl
     all_goals exact (Bool.false_ne_true (Prod.mk.inj (Result.ok_injective h)).1).elim
 
+/-- **`bool_val_justified` soundness**: under the run invariant `Ok`, an accepted `W_I64_CMP`
+decision on a `ValType::Bool` `Node::Val(v)` says what the src condition is. -/
+theorem bool_val_justified_ok {S : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction}
+    {V : BeamcProofs.SsaSym.Env} (src : SrcFreshNone V) :
+    ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps d (node : Std.U32) (holds : Bool) w ar' w',
+      certcheck_mach.path_check.bool_val_justified ar f ps d node holds w = ok (true, ar', w') →
+      ar'.overflow = false → (absArena ar').length < BeamcProofs.SsaSym.NONE →
+      absArena ar <+: absArena ar' ∧ ((absArena ar).WF → (absArena ar').WF) ∧ ar.overflow = false ∧
+      (Ok S f V ar' ps →
+        ((denoteFails (absArena ar') V node.val).isSome ∨ (denote (absArena ar') V node.val).isSome) →
+        denoteFails (absArena ar') V node.val = some holds ∨
+        denote (absArena ar') V node.val = some (.bool holds)) := by
+  intro ar ps d node holds w ar' w' h nov bound
+  have fr : BeamcProofs.RouteB.Checker.JustifiesFrame.FrW ar ar' :=
+    BeamcProofs.RouteB.Checker.JustifiesFrame.gtw_bool_val_justified _ h
+  have g : WordGrow ar ar' := ⟨fr.1.1, fr.2⟩
+  refine ⟨g.absPre, absWF_wordGrow g, ?_, ?_⟩
+  · by_contra ho
+    have hov : ar.overflow = true := by simpa using ho
+    exact absurd (fr.1.2 hov) (by rw [nov]; decide)
+  intro hok hdef
+  obtain ⟨-, awf, lin, -, eps⟩ := hok
+  unfold certcheck_mach.path_check.bool_val_justified at h
+  cases d with
+  | FromTgtWord step rule first count =>
+    dsimp only at h
+    by_cases hr : rule = certcheck_word.W_I64_CMP
+    swap
+    · rw [if_pos (by simp [hr])] at h; simp at h
+    rw [if_neg (by simp [hr])] at h
+    peel_bind h as n with hn
+    cases n with
+    | Val v =>
+      dsimp only at h
+      peel_bind h as v1 with hv1
+      by_cases hvlt : v1 >= alloc.vec.Vec.len f.val_types
+      · rw [if_pos hvlt] at h; simp at h
+      rw [if_neg hvlt] at h
+      peel_bind h as vt with hvt
+      peel_bind h as bne with hbne
+      cases bne with
+      | true => simp at h
+      | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      peel_bind h as o with ho
+      cases o with
+      | none => simp at h
+      | some x =>
+      obtain ⟨lit, pol, ep⟩ := x
+      dsimp only at h
+      peel_bind h as b1 with hb1
+      cases b1 with
+      | false => simp at h
+      | true =>
+      simp only [↓reduceIte] at h
+      peel_bind h as alive with halive
+      peel_bind h as now with hnow
+      peel_bind h as ⟨wa, ar1, work1⟩ with hwa
+      by_cases hwan : wa = ssa_sym.sym.NONE
+      · simp [hwan] at h
+      simp [hwan] at h
+      peel_bind h as b2 with hb2
+      cases b2 with
+      | false => simp at h
+      | true =>
+      simp only [↓reduceIte] at h
+      peel_bind h as ⟨zero, ar2⟩ with hz
+      peel_bind h as ⟨one, ar3⟩ with ho1
+      peel_bind h as i1 with hi1
+      peel_bind h as ⟨b3, ar4⟩ with hls3
+      have hi1_eq : i1 = 0#u8 := by simp only [ssa_sym.sym.cond_code] at hi1; ok_inj hi1; exact hi1.symm
+      obtain ⟨E0, ρ, pv0, hep, vs0, es, al0, nowOk, ent, cmp, ltOk⟩ := eps _ _ _ _ ho hb1
+      let E : WEnv := fillVal V ar' E0
+      have pv' : PathVal (wArena ar') E ρ := fillVal_pathVal pv0
+      have vs' : ValSem f V ar' E := fillVal_valSem vs0
+      have es' : EnvSpan S V ps.gc_epochs.val E := es.keep rfl rfl rfl rfl fun _ _ h => h
+      obtain ⟨ltNow, llNow, _, _⟩ := nowOk now hnow
+      have hlit := BeamcProofs.CertCheck.WalkRecord.lit_ep_mem ho
+      obtain ⟨lt1, ll1, _⟩ := ent _ _ _ hlit
+      have hnode := BeamcProofs.CertCheck.ArenaOk.get_ok hn
+      have hnode' : ar'.nodes.val[node.val]? = some (.Val v) := prefix_get fr.1.1 hnode
+      have hget' : (absArena ar')[node.val]? = some (.val v.val) := by
+        simp [absArena, List.getElem?_map, hnode', BeamcProofs.SsaSym.Ext.absNode]
+      have hbool_vt : vt = .Bool := by
+        cases vt <;> simp [core.cmp.PartialEq.ne.trait_default, core.cmp.PartialEq.ne.default,
+          ssa.ValType.Insts.CoreCmpPartialEqValType.eq, read_discriminant,
+          BeamcCore.Opt.ssa.ValType.read_discriminant] at hbne ⊢
+      have hv1_val : v1.val = v.val := by
+        have e := Result.ok_injective hv1
+        simpa using (congrArg (·.val) e).symm
+      have hden_val : ∃ bv, denote (absArena ar') V node.val = some (.bool bv) := by
+        rcases hdef with hf | hd
+        · cases hdf : denoteFails (absArena ar') V node.val with
+          | none => rw [hdf] at hf; simp at hf
+          | some fb =>
+            obtain ⟨o, x, y, hn'⟩ := fails_of_denoteFails hdf
+            rw [hnode'] at hn'; cases hn'
+        · cases hd' : denote (absArena ar') V node.val with
+          | none => rw [hd'] at hd; simp at hd
+          | some wv =>
+            have hv_lane : BeamcProofs.SsaSym.laneOf f (absArena ar') node.val = some .Bool := by
+              simp only [BeamcProofs.SsaSym.laneOf, hget']
+              obtain ⟨hlt, e⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hvt
+              rw [← hv1_val, List.getElem?_eq_getElem hlt, ← e, hbool_vt]
+            have hvt_eq := vs'.denoteTyped node.val .Bool wv hv_lane hd'
+            cases wv <;> simp [BeamcProofs.SsaSym.valLane] at hvt_eq
+            case bool bv => exact ⟨bv, rfl⟩
+      obtain ⟨bv, hbv⟩ := hden_val
+      have g3_fr : BeamcProofs.RouteB.Checker.JustifiesFrame.FrW ar3 ar' := by
+        cases b3 with
+        | true => simp at h; obtain ⟨rfl, -⟩ := h; exact BeamcProofs.RouteB.Checker.JustifiesFrame.gtw_lit_says _ hls3
+        | false =>
+          simp at h
+          peel_bind h as i2 with hi2
+          peel_bind h as ⟨b4, ar5⟩ with hls4
+          have f34 := BeamcProofs.RouteB.Checker.JustifiesFrame.gtw_lit_says _ hls3
+          have f45 := BeamcProofs.RouteB.Checker.JustifiesFrame.gtw_lit_says _ hls4
+          cases b4 with
+          | true => simp at h; obtain ⟨rfl, -⟩ := h; exact f34.trans f45
+          | false =>
+            simp at h
+            peel_bind h as ⟨b5, ar6⟩ with hls5
+            have f56 := BeamcProofs.RouteB.Checker.JustifiesFrame.gtw_lit_says _ hls5
+            cases b5 with
+            | true => simp at h; obtain ⟨rfl, -⟩ := h; exact (f34.trans f45).trans f56
+            | false =>
+              simp at h
+              peel_bind h as ⟨b6, ar7⟩ with hls6
+              have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; obtain ⟨rfl, rfl, -⟩ := e
+              exact ((f34.trans f45).trans f56).trans (BeamcProofs.RouteB.Checker.JustifiesFrame.gtw_lit_says _ hls6)
+      have f23_fr := BeamcProofs.RouteB.Checker.JustifiesFrame.gtw_imm _ ho1
+      have g2_fr := f23_fr.trans g3_fr
+      have f12_fr := BeamcProofs.RouteB.Checker.JustifiesFrame.gtw_imm _ hz
+      have g1_fr := f12_fr.trans g2_fr
+      have hnov1 : ar1.overflow = false := by
+        by_contra ho; exact absurd (g1_fr.1.2 (by simpa using ho)) (by rw [nov]; decide)
+      have hrep_wa : ρ wa.val = if bv then 1#64 else 0#64 := by
+        have hal : ∀ u ∈ (alloc.vec.Vec.deref alive).val, E.live u.val := by
+          intro u hu
+          exact (al0 alive halive u (by simpa using hu)).1
+        have hlive : LiveVals E ar' node :=
+          Wexpand.liveVals_of_alive awf.2 hwa hwan ⟨g1_fr.1.1, g1_fr.1.2⟩ hal
+        have hside : WexpandSideAt f V E ρ ar' now (alloc.vec.Vec.deref alive) ep :=
+          wexpandSideAt_of (f := f) (pathVal_epoch pv' ep.val) awf.2 nov
+            (es'.at_ (y := ep.val) ⟨by rw [show E.epoch = ep.val from hep], fun g _ => by rw [show E.epoch = ep.val from hep]; omega⟩) lin src
+            rfl (nowOk now hnow).2.2.2 (alloc.vec.Vec.deref alive)
+        have hwx := Wexpand.wexpandSoundThm f V E ρ ar' now (alloc.vec.Vec.deref alive) ep
+          nov pv' hep vs' ltNow awf hside ar node w wa ar1 work1 hwa hwan g1_fr.1.1 hnov1 hlive (.bool bv) hbv
+        cases bv <;> simpa [BeamcProofs.Sim.LaneRepr, BeamcProofs.SsaSym.valLane] using hwx
+      have hzero_val : ρ zero.val = 0#64 := by
+        unfold ssa_sym.sym.Arena.imm at hz
+        obtain ⟨-, gr, -⟩ := BeamcProofs.CertCheck.ArenaOk.intern_ok hz
+        have hnd : ar2.nodes.val[zero.val]? = some (.Imm 0#u64) :=
+          gr.resolve_left (by by_contra ho; exact absurd (g2_fr.1.2 (by simpa using ho)) (by rw [nov]; decide))
+        rw [pv'.imm _ _ (by rw [wArena_get, prefix_get g2_fr.1.1 hnd]; rfl)]; rfl
+      have hone_val : ρ one.val = 1#64 := by
+        unfold ssa_sym.sym.Arena.imm at ho1
+        obtain ⟨-, gr, -⟩ := BeamcProofs.CertCheck.ArenaOk.intern_ok ho1
+        have hnd : ar3.nodes.val[one.val]? = some (.Imm 1#u64) :=
+          gr.resolve_left (by by_contra ho; exact absurd (g3_fr.1.2 (by simpa using ho)) (by rw [nov]; decide))
+        rw [pv'.imm _ _ (by rw [wArena_get, prefix_get g3_fr.1.1 hnd]; rfl)]; rfl
+      have finish : bv = holds := by
+        cases b3 with
+        | true =>
+          simp at h
+          obtain ⟨rfl, -⟩ := h
+          rw [hi1_eq] at hls3
+          have hc := lit_says_true hls3 nov (List.prefix_refl _) pv' (by decide) rfl lt1
+          rw [hrep_wa, hzero_val] at hc
+          cases bv <;> cases holds <;> simp [BeamcProofs.Sim.cmpCond] at hc ⊢
+        | false =>
+          simp at h
+          peel_bind h as i2 with hi2
+          peel_bind h as ⟨b4, ar5⟩ with hls4
+          have hi2_eq : i2 = 1#u8 := by simp only [ssa_sym.sym.cond_code] at hi2; ok_inj hi2; exact hi2.symm
+          cases b4 with
+          | true =>
+            simp at h
+            obtain ⟨rfl, -⟩ := h
+            rw [hi2_eq] at hls4
+            have hc := lit_says_true hls4 nov (List.prefix_refl _) pv' (by decide) rfl lt1
+            rw [hrep_wa, hzero_val] at hc
+            cases bv <;> cases holds <;> simp [BeamcProofs.Sim.cmpCond] at hc ⊢
+          | false =>
+            simp at h
+            peel_bind h as ⟨b5, ar6⟩ with hls5
+            cases b5 with
+            | true =>
+              simp at h
+              obtain ⟨rfl, -⟩ := h
+              rw [hi1_eq] at hls5
+              have hc := lit_says_true hls5 nov (List.prefix_refl _) pv' (by decide) rfl lt1
+              rw [hrep_wa, hone_val] at hc
+              cases bv <;> cases holds <;> simp [BeamcProofs.Sim.cmpCond] at hc ⊢
+            | false =>
+              simp at h
+              peel_bind h as ⟨b6, ar7⟩ with hls6
+              have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; obtain ⟨rfl, rfl, -⟩ := e
+              rw [hi2_eq] at hls6
+              have hc := lit_says_true hls6 nov (List.prefix_refl _) pv' (by decide) rfl lt1
+              rw [hrep_wa, hone_val] at hc
+              cases bv <;> cases holds <;> simp [BeamcProofs.Sim.cmpCond] at hc ⊢
+      exact .inr (by rw [hbv, finish])
+    | _ => simp at h
+  | _ => simp at h
+
 end BeamcProofs.RouteB.Cut.Word

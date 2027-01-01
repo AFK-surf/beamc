@@ -585,12 +585,14 @@ by joining (`justifies` did not decide `cond`; `branch_join_step` justified the 
 `Ok` at the arena after the join, for the walk state the join leaves and for the one it started from. -/
 theorem ok_src_join {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
     {px : BeamcCore.Opt.certfmt.PathExt} {b : Std.Usize} {arm : Std.U32}
-    {ar1 ar2 ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps1 ps' : certcheck_mach.path_check.P}
-    {d : BeamcCore.Opt.certfmt.Decision} {cond : Std.U32} {holds : Bool} {w w1 w' : Std.U64}
+    {ar1 ar2 ar3 ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps1 ps' : certcheck_mach.path_check.P}
+    {d : BeamcCore.Opt.certfmt.Decision} {cond : Std.U32} {holds : Bool} {w w1 w2 w' : Std.U64}
     {edges : Slice (BeamcCore.Opt.ssa.BlockId × alloc.vec.Vec Std.U32)}
     (hjs : certcheck_mach.path_check.justifies ar1 ps1 px d cond holds w = ok (false, ar2, w1))
     (nov2 : ar2.overflow = false)
-    (hbj : certcheck_mach.path_check.branch_join_step ar2 f px ps1 d b edges arm false w1 = ok (true, ar', ps', w'))
+    (hbvj : certcheck_mach.path_check.bool_val_justified ar2 f ps1 d cond holds w1 = ok (false, ar3, w2))
+    (nov3 : ar3.overflow = false)
+    (hbj : certcheck_mach.path_check.branch_join_step ar3 f px ps1 d b edges arm false w2 = ok (true, ar', ps', w'))
     (nov : ar'.overflow = false) (bound : (absArena ar').length < NONE)
     (envT : EnvTyped f V) (dsafe : DstSafe f)
     (jframeAny : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds b : Bool) w ar' w',
@@ -599,6 +601,13 @@ theorem ok_src_join {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
       absArena ar <+: absArena ar' ∧ ((absArena ar).WF → (absArena ar').WF))
     (justOkAny : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds b : Bool) w ar' w',
       certcheck_mach.path_check.justifies ar ps px d node holds w = ok (b, ar', w') →
+      KidsIn ar' ∧ ArenaWF ar' ∧ LitsIn S ar' → Ok S f V ar ps → Ok S f V ar' ps)
+    (bvjFrameAny : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps d (node : Std.U32) (holds b : Bool) w ar' w',
+      certcheck_mach.path_check.bool_val_justified ar f ps d node holds w = ok (b, ar', w') →
+      ar'.overflow = false → (absArena ar').length < NONE →
+      absArena ar <+: absArena ar' ∧ ((absArena ar).WF → (absArena ar').WF))
+    (bvjOkAny : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps d (node : Std.U32) (holds b : Bool) w ar' w',
+      certcheck_mach.path_check.bool_val_justified ar f ps d node holds w = ok (b, ar', w') →
       KidsIn ar' ∧ ArenaWF ar' ∧ LitsIn S ar' → Ok S f V ar ps → Ok S f V ar' ps)
     (fin : FinUnder S ar') (lits1 : ps1.lits = ps.lits) (litat1 : (ps1.decided, ps1.gc_epochs, ps1.lit_at, ps1.lits_ep, ps1.bars, ps1.next_bar, ps1.alive, ps1.lit_tuples) = (ps.decided, ps.gc_epochs, ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive, ps.lit_tuples)) :
     absArena ar1 <+: absArena ar' ∧
@@ -614,17 +623,21 @@ theorem ok_src_join {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
     exact syms_loop_grow arL _ _ _ _ _ (SGrow.refl f arL) hs
   obtain ⟨pLJ, nsLJ, wLJ⟩ := g novJ boundJ
   have boundL : (absArena arL).length < NONE := Nat.lt_of_le_of_lt pLJ.length_le boundJ
-  have JL := join_loop0_ok (S := S) (q := ps1) envT dsafe hl0 (JInv.start nov2)
-  obtain ⟨p2L, condL⟩ := JL.2 boundL
-  have bound2 : (absArena ar2).length < NONE := Nat.lt_of_le_of_lt p2L.length_le boundL
+  have JL := join_loop0_ok (S := S) (q := ps1) envT dsafe hl0 (JInv.start nov3)
+  obtain ⟨p3L, condL⟩ := JL.2 boundL
+  have bound3 : (absArena ar3).length < NONE := Nat.lt_of_le_of_lt p3L.length_le boundL
+  obtain ⟨p23, wf23⟩ := bvjFrameAny _ _ _ _ _ _ _ _ _ hbvj nov3 bound3
+  have bound2 : (absArena ar2).length < NONE := Nat.lt_of_le_of_lt p23.length_le bound3
   obtain ⟨p12, wf12⟩ := jframeAny _ _ _ _ _ _ _ _ _ _ hjs nov2 bound2
-  refine ⟨p12.trans (p2L.trans (pLJ.trans preJ)), fun ok1 wf1 ln1 => ?_⟩
+  refine ⟨p12.trans (p23.trans (p3L.trans (pLJ.trans preJ))), fun ok1 wf1 ln1 => ?_⟩
   -- the walk invariant along the chain
-  have fin2 := fin ar2 (ext_prefix (p2L.trans (pLJ.trans preJ)))
+  have fin2 := fin ar2 (ext_prefix (p23.trans (p3L.trans (pLJ.trans preJ))))
+  have fin3 := fin ar3 (ext_prefix (p3L.trans (pLJ.trans preJ)))
   have ok2 : Ok S f V ar2 ps1 := justOkAny _ _ _ _ _ _ _ _ _ _ hjs fin2 (Ok.lits lits1 litat1 ok1)
-  have wf2 := wf12 wf1
-  have ln2 : EnvLanes f ar2 ps1 := EnvLanes.grow p12 ln1
-  obtain ⟨okL, wfL, -, lL1, lL2⟩ := condL ok2 wf2 ln2
+  have ok3 : Ok S f V ar3 ps1 := bvjOkAny _ _ _ _ _ _ _ _ _ hbvj fin3 ok2
+  have wf3 := wf23 (wf12 wf1)
+  have ln3 : EnvLanes f ar3 ps1 := EnvLanes.grow (p12.trans p23) ln1
+  obtain ⟨okL, wfL, -, lL1, lL2⟩ := condL ok3 wf3 ln3
   have okJ : Ok S f V arJ ps1 := Ok.grow (SrcGrowW.of_abs pLJ nsLJ) (wLJ wfL).1
     (by simp [absArena] at boundJ; omega) okL (wLJ wfL).2 envT
   obtain ⟨m1, m2⟩ := join_loop1_lits hl1
@@ -660,17 +673,28 @@ theorem ok_src_goto {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
     (justOkAny : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds b : Bool) w ar' w',
       certcheck_mach.path_check.justifies ar ps px d node holds w = ok (b, ar', w') →
       KidsIn ar' ∧ ArenaWF ar' ∧ LitsIn S ar' → Ok S f V ar ps → Ok S f V ar' ps)
+    (bvjFrameAny : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps d (node : Std.U32) (holds b : Bool) w ar' w',
+      certcheck_mach.path_check.bool_val_justified ar f ps d node holds w = ok (b, ar', w') →
+      ar'.overflow = false → (absArena ar').length < NONE →
+      absArena ar <+: absArena ar' ∧ ((absArena ar).WF → (absArena ar').WF))
+    (bvjOkAny : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps d (node : Std.U32) (holds b : Bool) w ar' w',
+      certcheck_mach.path_check.bool_val_justified ar f ps d node holds w = ok (b, ar', w') →
+      KidsIn ar' ∧ ArenaWF ar' ∧ LitsIn S ar' → Ok S f V ar ps → Ok S f V ar' ps)
     (fin : FinUnder S ar') (ok : Ok S f V ar ps) :
     Ok S f V ar' ps ∧ (NewDec (absArena ar') V ps ps' → Ok S f V ar' ps') ∧ (absArena ar').WF := by
   obtain ⟨uses, ops, ar1, cond, edges, hu, hs, nov1, hn, hts, e, he, het, hav, hcase⟩ :=
     src_term_goto hterm hb hj
   have bound1 : (absArena ar1).length < NONE := by
     rcases hcase with ⟨-, rfl, -, -⟩ | ⟨-, -, d, ps1, -, hjs, nov', -⟩ |
-        ⟨-, -, d, ps1, ar2, w1, hnd, hjs, nov2, hbj, nov'⟩
+        ⟨-, -, d, ps1, ar2, w1, ar3, w2, hnd, hjs, nov2, hbvj, nov3, hbj, nov'⟩
     · omega
-    · have := (jframe _ _ _ _ _ _ _ _ _ hjs nov' (by omega)).1.length_le; omega
+    · rcases hjs with hj0 | ⟨ar2, w1, hj0, nov2, hbv⟩
+      · have := (jframe _ _ _ _ _ _ _ _ _ hj0 nov' (by omega)).1.length_le; omega
+      · have p2 := (bvjFrameAny _ _ _ _ _ _ _ _ _ hbv nov' (by omega)).1
+        have := (jframeAny _ _ _ _ _ _ _ _ _ _ hj0 nov2 (by have := p2.length_le; omega)).1.length_le
+        have := p2.length_le; omega
     · obtain ⟨n, rfl⟩ := next_dec_shape hnd
-      have := (ok_src_join hjs nov2 hbj nov' (by omega) envT dsafe jframeAny justOkAny fin rfl rfl).1.length_le
+      have := (ok_src_join hjs nov2 hbvj nov3 hbj nov' (by omega) envT dsafe jframeAny justOkAny bvjFrameAny bvjOkAny fin rfl rfl).1.length_le
       omega
   have g01 : SGrow f ar ar1 := by
     unfold certcheck_mach.path_check.syms at hs
@@ -678,15 +702,23 @@ theorem ok_src_goto {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
   obtain ⟨p01, ns01, w01⟩ := g01 nov1 bound1
   have ok1 : Ok S f V ar1 ps := Ok.grow (SrcGrowW.of_abs p01 ns01) (w01 wf).1
     (by simp [absArena] at bound1; omega) ok (w01 wf).2 envT
-  rcases hcase with ⟨-, rfl, rfl, -⟩ | ⟨-, -, d, ps1, hnd, hjs, nov', _, -, rfl⟩ | ⟨-, -, d, ps1, ar2, w1, hnd, hjs, nov2, hbj, nov'⟩
+  rcases hcase with ⟨-, rfl, rfl, -⟩ | ⟨-, -, d, ps1, hnd, hjs, nov', _, -, rfl⟩ | ⟨-, -, d, ps1, ar2, w1, ar3, w2, hnd, hjs, nov2, hbvj, nov3, hbj, nov'⟩
   · exact ⟨ok1, fun _ => ok1, (w01 wf).1⟩
   · obtain ⟨n, rfl⟩ := next_dec_shape hnd
-    have okj := justOk _ _ _ _ _ _ _ _ _ hjs nov' (fin _ (List.prefix_refl _)) (Ok.lits rfl rfl ok1)
-    have okq : Ok S f V ar' ps := Ok.lits rfl rfl okj
-    exact ⟨okq, fun hd => Ok.dec (q := ps) rfl rfl hd okq, (jframe _ _ _ _ _ _ _ _ _ hjs nov' (by omega)).2 (w01 wf).1⟩
+    rcases hjs with hj0 | ⟨ar2, w1, hj0, nov2, hbv⟩
+    · have okj := justOk _ _ _ _ _ _ _ _ _ hj0 nov' (fin _ (List.prefix_refl _)) (Ok.lits rfl rfl ok1)
+      have okq : Ok S f V ar' ps := Ok.lits rfl rfl okj
+      exact ⟨okq, fun hd => Ok.dec (q := ps) rfl rfl hd okq, (jframe _ _ _ _ _ _ _ _ _ hj0 nov' (by omega)).2 (w01 wf).1⟩
+    · have p2 := bvjFrameAny _ _ _ _ _ _ _ _ _ hbv nov' (by omega)
+      have p1 := jframeAny _ _ _ _ _ _ _ _ _ _ hj0 nov2 (by have := p2.1.length_le; omega)
+      have fin2 := fin ar2 (ext_prefix p2.1)
+      have ok2 := justOkAny _ _ _ _ _ _ _ _ _ _ hj0 fin2 (Ok.lits rfl rfl ok1)
+      have okj := bvjOkAny _ _ _ _ _ _ _ _ _ hbv (fin _ (List.prefix_refl _)) ok2
+      have okq : Ok S f V ar' ps := Ok.lits rfl rfl okj
+      exact ⟨okq, fun hd => Ok.dec (q := ps) rfl rfl hd okq, p2.2 (p1.2 (w01 wf).1)⟩
   · -- BRANCH-JOIN (#1820)
     obtain ⟨n, rfl⟩ := next_dec_shape hnd
-    obtain ⟨okJ, okp, wfJ⟩ := (ok_src_join hjs nov2 hbj nov' (by omega) envT dsafe jframeAny justOkAny fin rfl rfl).2
+    obtain ⟨okJ, okp, wfJ⟩ := (ok_src_join hjs nov2 hbvj nov3 hbj nov' (by omega) envT dsafe jframeAny justOkAny bvjFrameAny bvjOkAny fin rfl rfl).2
       ok1 (w01 wf).1 (EnvLanes.grow p01 lanes)
     exact ⟨okp, fun _ => okJ, wfJ⟩
 

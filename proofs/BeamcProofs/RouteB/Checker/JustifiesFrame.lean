@@ -2433,4 +2433,15 @@ theorem wordGrow_justifies
   gtw_justifies (fun s f c => hD ar ps px s f c node holds w) _ h
 
 
+/-- **`bool_val_justified`'s word-only frame** (every result). -/
+theorem gtw_bool_val_justified {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
+    {ps : certcheck_mach.path_check.P} {d : BeamcCore.Opt.certfmt.Decision}
+    {cond : U32} {holds : Bool} {work : U64} :
+    GTW ar (certcheck_mach.path_check.bool_val_justified ar f ps d cond holds work) (fun x => x.2.1) := by
+  have j0 := @gtw_wexpand
+  have j1 := @gtw_lit_says
+  have j2 := @gtw_imm
+  unfold certcheck_mach.path_check.bool_val_justified
+  wcrawl
+
 end BeamcProofs.RouteB.Checker.JustifiesFrame

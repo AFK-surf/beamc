@@ -388,6 +388,16 @@ theorem gt_src_tail_apply {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px :
   unfold certcheck_mach.path_check.src_tail_apply
   kcrawl
 
+/-- `bool_val_justified` only grows the arena. -/
+theorem gt_bool_val_justified {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
+    {ps : certcheck_mach.path_check.P} {d : BeamcCore.Opt.certfmt.Decision}
+    {cond : Std.U32} {holds : Bool} {work : Std.U64} :
+    GT ar (certcheck_mach.path_check.bool_val_justified ar f ps d cond holds work) (fun x => x.2.1) := by
+  have j0 := @gt_wexpand
+  have j1 := @gt_lit_says
+  unfold certcheck_mach.path_check.bool_val_justified
+  kcrawl
+
 set_option maxHeartbeats 3000000 in
 /-- **A src terminator only grows the arena.** -/
 theorem gt_src_term {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
@@ -399,6 +409,7 @@ theorem gt_src_term {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : Beamc
   have j3 := @gt_src_switch
   have j4 := @gt_pair_barrier
   have j5 := @gt_src_tail_apply
+  have j6 := @gt_bool_val_justified
   unfold certcheck_mach.path_check.src_term
   kcrawl
 

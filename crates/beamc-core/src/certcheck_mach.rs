@@ -11103,6 +11103,54 @@ mod path_check {
         }
     }
 
+    /// Does a `W_I64_CMP` target-word decision justify a `Bool`-typed `Node::Val(v)` branch
+    /// condition (e.g. `HasMapFields` or any `PrimResult::Query` boolean)? Only `ValType::Bool`
+    /// values (never `Term` / `raw`) are accepted: their machine word `wa = wexpand(cond)` is
+    /// `0` or `1`, so `Eq wa 0` / `Ne wa 1` gives `false` and `Ne wa 0` / `Eq wa 1` gives `true`.
+    fn bool_val_justified(
+        ar: &mut Arena,
+        f: &SsaFunction,
+        ps: &P,
+        d: Decision,
+        cond: u32,
+        holds: bool,
+        work: &mut u64,
+    ) -> bool {
+        let (step, rule) = match d {
+            Decision::FromTgtWord { step, rule, .. } => (step, rule),
+            _ => return false,
+        };
+        if rule != W_I64_CMP {
+            return false;
+        }
+        let v = match ar.get(cond) {
+            Node::Val(v) => v as usize,
+            _ => return false,
+        };
+        if v >= f.val_types.len() || f.val_types[v] != crate::ssa::ValType::Bool {
+            return false;
+        }
+        let (lit, pol, ep) = match lit_ep_of(ps, step) {
+            Some(x) => x,
+            None => return false,
+        };
+        if !before_next_bar(ps, ep) {
+            return false;
+        }
+        let alive = alive_at(ps, ep);
+        let now = lits_at(ps, ep);
+        let wa = wexpand(ar, &now, &alive, cond, ep, work);
+        if wa == NONE || !value_leaves_kept(ar, cond, NONE, wa, NONE) {
+            return false;
+        }
+        let zero = ar.imm(0);
+        let one = ar.imm(1);
+        lit_says(ar, lit, pol, cond_code(Cond::Eq), wa, zero, !holds)
+            || lit_says(ar, lit, pol, cond_code(Cond::Ne), wa, zero, holds)
+            || lit_says(ar, lit, pol, cond_code(Cond::Eq), wa, one, holds)
+            || lit_says(ar, lit, pol, cond_code(Cond::Ne), wa, one, !holds)
+    }
+
     fn src_term(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, b: usize, arm: u32, work: &mut u64) -> SrcOut {
         let t = &f.blocks[b].term;
         let mut uses: Vec<ValId> = Vec::new();
@@ -11171,7 +11219,15 @@ mod path_check {
                         Some(d) => d,
                         None => return SrcOut::Bad(CC_DECIDE),
                     };
-                    let justified = justifies(ar, ps, px, d, *cond, arm == 0, work);
+                    let justified0 = justifies(ar, ps, px, d, *cond, arm == 0, work);
+                    if ar.overflow {
+                        return SrcOut::Bad(REJECT_SIZE);
+                    }
+                    let justified = if justified0 {
+                        true
+                    } else {
+                        bool_val_justified(ar, f, ps, d, *cond, arm == 0, work)
+                    };
                     if ar.overflow {
                         return SrcOut::Bad(REJECT_SIZE);
                     }
@@ -13844,6 +13900,48 @@ mod path_check {
             // If epoch 1 were a collecting boundary, epoch 0's object cannot bridge it.
             ps.gc_epochs = alloc::vec![1, 2];
             assert!(!moved_is(&mut ar, &ps, cons, 2, k, &mut w));
+        }
+
+        /// `bool_val_justified`: a `W_I64_CMP` decision on a `ValType::Bool` `Node::Val(v)` checks
+        /// `wa` against `0`/`1` with `Eq`/`Ne` respecting polarity and `holds`, and refuses
+        /// non-`Bool` (`Term`) values.
+        #[test]
+        fn bool_val_justified_checks_bool_lane_and_eq_ne() {
+            let mut ar = Arena::new();
+            let v0 = ar.val(0);
+            let zero = ar.imm(0);
+            let one = ar.imm(1);
+            let lit_eq0 = ar.intern(Node::SetCC(cond_code(Cond::Eq), v0, zero));
+            let lit_ne0 = ar.intern(Node::SetCC(cond_code(Cond::Ne), v0, zero));
+            let lit_eq1 = ar.intern(Node::SetCC(cond_code(Cond::Eq), v0, one));
+            let lit_ne1 = ar.intern(Node::SetCC(cond_code(Cond::Ne), v0, one));
+            let d = Decision::FromTgtWord { step: 0, rule: W_I64_CMP, first: 0, count: 0 };
+            let mut f = max_fn();
+            f.val_types = alloc::vec![crate::ssa::ValType::Bool];
+            let mut w = 0u64;
+            let mut run = |ar: &mut Arena, f: &SsaFunction, lit: u32, pol: bool, holds: bool| {
+                let mut ps = start_p(Vec::new(), Vec::new());
+                ps.alive.push((0, alloc::vec![v0]));
+                ps.lit_at.push((0, lit, pol, 0));
+                bool_val_justified(ar, f, &ps, d, v0, holds, &mut w)
+            };
+            // Positive: all 4 Eq/Ne 0/1 forms with matching holds/polarity.
+            assert!(run(&mut ar, &f, lit_eq0, true, false));
+            assert!(run(&mut ar, &f, lit_eq0, false, true));
+            assert!(run(&mut ar, &f, lit_ne0, true, true));
+            assert!(run(&mut ar, &f, lit_ne0, false, false));
+            assert!(run(&mut ar, &f, lit_eq1, true, true));
+            assert!(run(&mut ar, &f, lit_eq1, false, false));
+            assert!(run(&mut ar, &f, lit_ne1, true, false));
+            assert!(run(&mut ar, &f, lit_ne1, false, true));
+            // Negative: inverted holds refused.
+            assert!(!run(&mut ar, &f, lit_eq0, true, true));
+            assert!(!run(&mut ar, &f, lit_ne0, true, false));
+            // Negative: non-Bool (Term) value refused.
+            let mut f_term = max_fn();
+            f_term.val_types = alloc::vec![crate::ssa::ValType::Term];
+            assert!(!run(&mut ar, &f_term, lit_eq0, true, false));
+            assert!(!run(&mut ar, &f_term, lit_ne0, true, true));
         }
 
         /// A non-collecting barrier (`B_ADD`) records its epoch in `gc_epochs` (so word-carry stops

@@ -29,7 +29,7 @@ open BeamcProofs.Spec BeamcProofs.Spec.FullMachine BeamcProofs.Spec.FullSsa
 open BeamcProofs.Opt.Extracted.CoreToFullSsa
 open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 open BeamcProofs.Opt.Extracted.SinkLayout (UniqueDefs)
-open BeamcProofs.RouteB.Checker.JustifiesFrame (GTW FrW wordGrow_justifies gtw_derive_decision)
+open BeamcProofs.RouteB.Checker.JustifiesFrame (GTW FrW wordGrow_justifies gtw_derive_decision gtw_bool_val_justified)
 open BeamcProofs.CertCheck.CutWalk (ContStep loop_trace)
 
 variable {World : Type}
@@ -301,6 +301,25 @@ theorem justOk_any {Ls : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction} {V : 
       KidsIn ar' ∧ ArenaWF ar' ∧ LitsIn Ls ar' → Ok Ls f V ar ps → Ok Ls f V ar' ps :=
   fun _ _ _ _ _ _ _ _ _ _ h fin o => justOk_of h fin.1 fin.2.1 fin.2.2 o
 
+/-- `bool_val_justified`'s frame, whatever it answers. -/
+theorem bvjFrame_any {f : BeamcCore.Opt.ssa.SsaFunction} :
+    ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps d (node : Std.U32) (holds b : Bool) w ar' w',
+      certcheck_mach.path_check.bool_val_justified ar f ps d node holds w = ok (b, ar', w') →
+      ar'.overflow = false → (absArena ar').length < NONE →
+      absArena ar <+: absArena ar' ∧ ((absArena ar).WF → (absArena ar').WF) := by
+  intro ar ps d node holds b w ar' w' h _ _
+  have fr : FrW ar ar' := gtw_bool_val_justified _ h
+  have g : WordGrow ar ar' := ⟨fr.1.1, fr.2⟩
+  exact ⟨g.absPre, absWF_wordGrow g⟩
+
+theorem bvjOk_any {Ls : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env} :
+    ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps d (node : Std.U32) (holds b : Bool) w ar' w',
+      certcheck_mach.path_check.bool_val_justified ar f ps d node holds w = ok (b, ar', w') →
+      KidsIn ar' ∧ ArenaWF ar' ∧ LitsIn Ls ar' → Ok Ls f V ar ps → Ok Ls f V ar' ps := by
+  intro ar ps d node holds b w ar' w' h fin o
+  have fr : FrW ar ar' := gtw_bool_val_justified _ h
+  exact Ok.growWords ⟨fr.1.1, fr.2⟩ fin.1 fin.2.1 fin.2.2 o
+
 /-- **The src machine takes the walk's step from a block to the next**, with at least one step of its own, emitting
 nothing. -/
 theorem silEdge_quiet {runtime : Runtime World} {code : Program} {names : ExtCtx}
@@ -344,12 +363,13 @@ theorem silEdge_quiet {runtime : Runtime World} {code : Program} {names : ExtCtx
     obtain ⟨tblk, -, -, -, bl, bq, -⟩ := bind_params_spec bind'
     rcases ht with hj | ⟨val, kind, cs, dflt, dargs, hsw⟩
     · obtain ⟨okT, ok1, -⟩ := ok_src_goto hb hj h wf nov bd S.envT jframe_forall justOk_forall S.dsafe
-        (fun v i hv ne => ⟨(hs.env.1 v i hv ne).1, hs.env.2.2.2.1 v i hv ne⟩) jframe_any justOk_any fu
-        hs.ok
+        (fun v i hv ne => ⟨(hs.env.1 v i hv ne).1, hs.env.2.2.2.1 v i hv ne⟩) jframe_any justOk_any
+        bvjFrame_any bvjOk_any fu hs.ok
       obtain ⟨nd, s1, e1, s0, es1, q1, st1, run1, er1, md1, pc1, env1, wf1, rc1, pk1⟩ := src_edge_sound runtime code names
         (S.rows _ lt) hb hj h bind' ⟨hs.md, hs.pc⟩ hs.env wf nov bd S.uniq S.pterm hs.reach S.just
         (fun a q q' h1 h2 h3 => Ok.lits h1 h2 h3) okT hs.safe
-        S.struct S.dsafe S.literals S.hnames S.pscope S.rows jframe_any S.raw
+        S.struct S.dsafe S.literals S.hnames S.pscope S.rows jframe_any
+        (bool_val_justified_ok S.fresh) bvjFrame_any S.raw
       replace ok1 := ok1 (nd.congr rfl (Prod.mk.inj bq).1.symm)
       exact ⟨s1, e1 ++ es1, ⟨_, _, _, q1, st1, run1, rfl⟩, er1, ⟨md1, by simpa using pc1, env1, rc1,
         Ok.lits (q := ps1) bl bq ok1, safeFrom_resSteps (ResVia.step q1 st1 run1).steps hs.safe⟩, pk1⟩
