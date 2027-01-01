@@ -511,4 +511,95 @@ theorem SafeHopSyncAt.trans {World : Type} {runtime : Runtime World}
   obtain ⟨h2⟩ := second safeMid
   exact ⟨h1.trans h2⟩
 
+/-- `StageResumableSync` variant where each hop's underlying `ResumableHopSync` additionally
+transfers a state guard `canSync B u → canSync A v` across `low.hop.sim.related`. -/
+def StageResumableSyncAt {World : Type} (runtime : Runtime World)
+    (commutes : Nat → Nat → Nat → Prop)
+    (drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop)
+    (canSync : FullSsa.Program → State World → Prop)
+    (external : Exports)
+    (funIndex : Option CoreToFullSsa.FunIndexTable) (a b : ssa.SsaProgram) : Prop :=
+  ∃ A B, CoreToFullSsa.programExt a external funIndex = some A ∧
+    CoreToFullSsa.programExt b external funIndex = some B ∧
+    B.atomTable = A.atomTable ∧ funSignatures B.funs = funSignatures A.funs ∧
+    (∀ call : ExportedCall, (call.entry B).isSome = (call.entry A).isSome) ∧
+    ∀ (call : ExportedCall) (process : Process World) s t, A.RuntimeLinked runtime →
+      call.ValidFor A → call.entry A = some s → call.entry B = some t →
+      (∀ n tr x, RelSeg (addSyncEdge runtime commutes drainPrefix
+          (resumeStep (FullSsa.step runtime A)))
+          (State.initial s process call.args) n tr x → FullSsa.step runtime A x ≠ .stuck) →
+      ∃ low : ResumableHopSync runtime commutes drainPrefix
+          (FullSsa.step runtime B) (FullSsa.step runtime A)
+          (State.initial t process call.args) (State.initial s process call.args),
+        ∀ {u v}, low.hop.sim.related u v → canSync B u → canSync A v
+
+theorem StageResumableSyncAt.trans {World : Type} {runtime : Runtime World}
+    {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {canSync : FullSsa.Program → State World → Prop}
+    {external : Exports}
+    {funIndex : Option CoreToFullSsa.FunIndexTable} {a b c : ssa.SsaProgram}
+    (first : StageResumableSyncAt runtime commutes drainPrefix canSync external funIndex a b)
+    (second : StageResumableSyncAt runtime commutes drainPrefix canSync external funIndex b c) :
+    StageResumableSyncAt runtime commutes drainPrefix canSync external funIndex a c := by
+  obtain ⟨A, B, ha, hb, atomsAB, sigAB, entriesAB, hopAB⟩ := first
+  obtain ⟨B', C, hb', hc, atomsBC, sigBC, entriesBC, hopBC⟩ := second
+  obtain rfl := Option.some.inj (hb.symm.trans hb')
+  refine ⟨A, C, ha, hc, atomsBC.trans atomsAB, sigBC.trans sigAB,
+    fun call => (entriesBC call).trans (entriesAB call), ?_⟩
+  intro call process s u linked valid hs hu safe
+  have present : (call.entry B).isSome := by rw [entriesAB call, hs]; rfl
+  obtain ⟨t, ht⟩ := Option.isSome_iff_exists.mp present
+  have linkedB : B.RuntimeLinked runtime := FullSsa.Program.runtimeLinked_of_atoms atomsAB linked
+  have validB : call.ValidFor B := by
+    unfold ExportedCall.ValidFor at valid ⊢
+    rw [sigAB]
+    exact valid
+  obtain ⟨h1, p1⟩ := hopAB call process s t linked valid hs ht safe
+  have safeMid : ∀ n tr m,
+      RelSeg (addSyncEdge runtime commutes drainPrefix (resumeStep (FullSsa.step runtime B)))
+        (State.initial t process call.args) n tr m →
+      FullSsa.step runtime B m ≠ .stuck := by
+    intro n tr m seg stuck
+    obtain ⟨k1, srcTr, s', seg1, rel', _⟩ := h1.replay seg h1.hop.initial
+    obtain ⟨k2, rest, s'', seg2, srcStuck⟩ := h1.hop.stuckMatches rel' stuck
+    exact safe (k1 + k2) (srcTr ++ rest) s'' (seg1.append seg2.toAddSyncEdge) srcStuck
+  obtain ⟨h2, p2⟩ := hopBC call process t u linkedB validB ht hu safeMid
+  exact ⟨h1.trans h2, fun {x z} ⟨y, hxy, hyz⟩ hx => p1 hxy (p2 hyz hx)⟩
+
+theorem StageResumableSyncAt.refl {World : Type} {runtime : Runtime World}
+    {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {canSync : FullSsa.Program → State World → Prop}
+    {external : Exports}
+    {funIndex : Option CoreToFullSsa.FunIndexTable} {a : ssa.SsaProgram}
+    {A : FullSsa.Program} (lowered : CoreToFullSsa.programExt a external funIndex = some A) :
+    StageResumableSyncAt runtime commutes drainPrefix canSync external funIndex a a := by
+  refine ⟨A, A, lowered, lowered, rfl, rfl, fun _ => rfl, ?_⟩
+  intro call process s t _ _ hs ht _
+  rw [hs] at ht
+  cases ht
+  exact ⟨ResumableHopSync.refl runtime commutes drainPrefix _ _, by rintro _ _ rfl h; exact h⟩
+
+/-- Block-level predicate matching `RouteB.Checker.CutWhole.isSyncCallSite`. -/
+def isSyncCallBlock (blk : FullSsa.Block) : Prop :=
+  match blk with
+  | .prim ⟨.callBif _ _, _, _, _⟩
+  | .control (.callImport _ _ _ _)
+  | .control (.callApply _ _ _ _)
+  | .control (.callClosure _ _ _)
+  | .ext (.caughtCall _ _) => True
+  | _ => False
+
+/-- Generic "at a `isSyncCallBlock` after zero or more `isCheck` fallthrough blocks" predicate. -/
+inductive AtSyncChainOf (isCheck : FullSsa.Block → Prop) (code : FullSsa.Program) :
+    Nat → Nat → Prop where
+  | call {m pc : Nat} {blk : FullSsa.Block}
+      (hblk : (code.blocks m)[pc]? = some blk) (hc : isSyncCallBlock blk) :
+      AtSyncChainOf isCheck code m pc
+  | check {m pc : Nat} {blk : FullSsa.Block}
+      (hblk : (code.blocks m)[pc]? = some blk) (her : isCheck blk)
+      (hnext : AtSyncChainOf isCheck code m (pc + 1)) :
+      AtSyncChainOf isCheck code m pc
+
 end BeamcProofs.Top

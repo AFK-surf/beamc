@@ -561,4 +561,168 @@ theorem lowHop_certified_ext_sync {funIndex : Option BeamcProofs.Opt.Extracted.C
   have final := (chain p.functions.val.length le_rfl).1
   rwa [prefixed_all p low hlen] at final
 
+/-- Sync-preserving version of `tail_stage`, also preserving `AtSyncChainOf ErasableCheck`. -/
+theorem tail_stage_syncAt {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+    {World : Type} (runtime : Runtime World)
+    {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {q : ssa.SsaProgram} {i : Usize}
+    {g0 withReds out : ssa.SsaFunction} (at_ : q.functions.val[i.val]? = some g0)
+    (inserted : lower_rt.insert_cycle_reductions g0 = ok withReds)
+    (rebuilt : LowerRtPlacement.rebuildHeapChecks withReds = ok (.Ok out)) (waitsG : WaitsLast g0)
+    {external : Exports} (outG : LowerRtReductionLink.ExternalOutside external g0.mod_atom.val)
+    {A : FullSsa.Program} (hA : programExt q external funIndex = some A) :
+    (∃ N, programExt (BeamcProofs.Opt.Extracted.Pipeline.replaceFunction q i out) external funIndex = some N) ∧
+      BeamcProofs.Top.StageResumableSyncAt runtime commutes drainPrefix
+        (fun P x => BeamcProofs.Top.AtSyncChainOf LowerRtReductionTrace.ErasableCheck P x.currentModule x.frame.point.pc)
+        external funIndex q (BeamcProofs.Opt.Extracted.Pipeline.replaceFunction q i out) := by
+  have reds := LowerRtPlacement.insert_cycle_reductions_layout inserted
+  have heap := LowerRtPlacement.rebuild_heap_checks_layout rebuilt
+  obtain ⟨s1, r1⟩ := shape_of_layout .reductions reds
+  obtain ⟨s2, r2⟩ := shape_of_layout .heap heap
+  have waitsR := waitsLast_inserted inserted waitsG
+  obtain ⟨M, hM⟩ := replace_lowers_ext at_ reds.1 s1 r1
+    (sameBlockRows_of_layout .reductions reds.2) waitsR
+    (handlers_inserted inserted) hA
+  let mid := BeamcProofs.Opt.Extracted.Pipeline.replaceFunction q i withReds
+  have atMid : mid.functions.val[i.val]? = some withReds := by
+    simp only [mid, BeamcProofs.Opt.Extracted.Pipeline.replaceFunction, alloc.vec.Vec.set_val_eq]
+    exact List.getElem?_set_self (List.getElem?_eq_some_iff.mp at_).1
+  obtain ⟨N, hN⟩ := replace_lowers_ext atMid heap.1 s2 r2
+    (sameBlockRows_of_layout .heap heap.2) (waitsLast_rebuilt rebuilt waitsR)
+    (heapHandlers rebuilt) hM
+  have last : BeamcProofs.Opt.Extracted.Pipeline.replaceFunction mid i out =
+      BeamcProofs.Opt.Extracted.Pipeline.replaceFunction q i out :=
+    LowerRtReductionLink.replace_twice _ _ _ _
+  have outR : LowerRtReductionLink.ExternalOutside external withReds.mod_atom.val := by
+    have moduleEq := congrArg ssa.SsaFunction.mod_atom reds.1
+    change withReds.mod_atom = g0.mod_atom at moduleEq
+    rw [moduleEq]; exact outG
+  have first := LowerRtResumable.inserted_stage_ext_syncAt (commutes := commutes) (drainPrefix := drainPrefix) runtime at_ inserted outG hA hM
+    (stripWaitNextKept .reductions at_ reds hA hM)
+  have second := LowerRtResumable.rebuilt_stage_ext_syncAt (commutes := commutes) (drainPrefix := drainPrefix) runtime atMid rebuilt outR hM hN
+    (stripWaitNextKept .heap atMid heap hM hN)
+  rw [last] at second hN
+  exact ⟨⟨N, hN⟩, first.trans second⟩
+
+open BeamcProofs.Sim.SsaToMach.LowerRtSplitWide in
+/-- Sync-preserving version of `certified_step`, also preserving `AtSyncChainOf ErasableCheck`. -/
+theorem certified_step_syncAt {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+    {World : Type} (runtime : Runtime World)
+    {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {q : ssa.SsaProgram} {i : Usize}
+    {f g0 withReds out : ssa.SsaFunction} {all : U32} (at_ : q.functions.val[i.val]? = some f)
+    (cs : CertifiedSplit f all g0) (inserted : lower_rt.insert_cycle_reductions g0 = ok withReds)
+    (rebuilt : LowerRtPlacement.rebuildHeapChecks withReds = ok (.Ok out))
+    {external : Exports} (outF : LowerRtReductionLink.ExternalOutside external f.mod_atom.val)
+    {A : FullSsa.Program} (hA : programExt q external funIndex = some A)
+    (ids : BeamcProofs.Opt.FullPassSound.Gvn.FunctionIds q) (rows : ExportArity q) :
+    (∃ N, programExt (BeamcProofs.Opt.Extracted.Pipeline.replaceFunction q i out) external funIndex = some N) ∧
+      BeamcProofs.Top.StageResumableSyncAt runtime commutes drainPrefix
+        (fun P x => BeamcProofs.Top.AtSyncChainOf LowerRtReductionTrace.ErasableCheck P x.currentModule x.frame.point.pc)
+        external funIndex q (BeamcProofs.Opt.Extracted.Pipeline.replaceFunction q i out) := by
+  have inP : f ∈ q.functions.val := List.mem_of_getElem? at_
+  obtain ⟨base, placed⟩ := exists_module_function_at inP
+  obtain ⟨code, _, _⟩ := programExt_function_code hA inP placed
+  have waitsF : WaitsLast f := functionExtWaits _ code.lowered
+  rcases cs with ⟨-, rfl⟩ | ⟨-, hverify, hun, hplain, hsplit⟩
+  · exact tail_stage_syncAt runtime at_ inserted rebuilt waitsF outF hA
+  obtain ⟨u, ⟨s⟩⟩ := ProgramLevel.setup_exists at_ hsplit
+  have ff := LowerRtSplitWide.Facts.ffacts_of_checks hverify hun
+  have nh := Gate.noHandlerFail s hplain
+  have hd := (BeamcProofs.Ssa.verify_struct f hverify).1
+  have shape := Pad.padded_shape hsplit s.uShape s.ulen fun b h1 h2 h3 =>
+    ⟨(s.blocks b h1 h2 h3).2.1, (s.tri h1 h2 h3).padRows⟩
+  obtain ⟨sU, rU⟩ := shape_of_layout .heap shape
+  obtain ⟨U, hU⟩ := replace_lowers_ext at_ shape.1 sU rU (sameBlockRows_of_layout .heap shape.2)
+    (s.waitsU waitsF) (handlers_of_layout .heap shape.2) hA
+  obtain ⟨T, hT⟩ := Domain.replace_split_lowers_ext s ff nh hA runtime
+  have uid : u.id = f.id := by rw [s.uShape]
+  have fid : f.id.val = i.val := ids i.val f at_
+  have idsU : BeamcProofs.Opt.FullPassSound.Gvn.FunctionIds
+      (BeamcProofs.Opt.Extracted.Pipeline.replaceFunction q i u) := by
+    intro j h hj
+    simp only [BeamcProofs.Opt.Extracted.Pipeline.replaceFunction, alloc.vec.Vec.set_val_eq] at hj
+    by_cases e : j = i.val
+    · subst e
+      rw [List.getElem?_set_self (List.getElem?_eq_some_iff.mp at_).1] at hj
+      cases hj
+      rw [uid]; exact fid
+    · rw [List.getElem?_set_ne (Ne.symm e)] at hj
+      exact ids j h hj
+  have exportArity : ∀ m n a id, (programLink (funIndex := none) (BeamcProofs.Opt.Extracted.Pipeline.replaceFunction q i u)).exportId m n a = some id →
+      id.val = u.id.val → a = f.param_types.val.length := by
+    intro m n a id found same
+    rw [programLink_exportId] at found
+    have found' : (programLink (funIndex := none) q).exportId m n a = some id := by
+      rw [programLink_exportId]; exact found
+    have : id.val = i.val := by rw [same, uid]; exact fid
+    exact rows m n a id found' f (by rw [this]; exact at_)
+  have wide := StageExt.wide_stage_ext_syncAt (commutes := commutes) (drainPrefix := drainPrefix) s hA hT hU ff nh hverify hd idsU exportArity outF runtime
+  have at' : (BeamcProofs.Opt.Extracted.Pipeline.replaceFunction q i g0).functions.val[i.val]? = some g0 := by
+    simp only [BeamcProofs.Opt.Extracted.Pipeline.replaceFunction, alloc.vec.Vec.set_val_eq]
+    exact List.getElem?_set_self (List.getElem?_eq_some_iff.mp at_).1
+  have outG : LowerRtReductionLink.ExternalOutside external g0.mod_atom.val := by
+    rw [(Outer.split_checked_spec hsplit).2.1]; exact outF
+  obtain ⟨⟨N, hN⟩, tail⟩ := tail_stage_syncAt runtime at' inserted rebuilt (s.waitsG waitsF) outG hT
+  rw [LowerRtReductionLink.replace_twice] at hN tail
+  exact ⟨⟨N, hN⟩, wide.trans tail⟩
+
+/-- **`lowHop` in the certified build, preserving explicit `SyncStep` and `AtSyncChainOf ErasableCheck`.** -/
+theorem lowHop_certified_ext_syncAt {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+    {World : Type} (runtime : Runtime World)
+    {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {p : ssa.SsaProgram} {target : Target}
+    {mode : U64} {low : lower_rt.LowProgram} (cert : mode &&& build_mode.CERTIFIED ≠ 0#u64)
+    (run : lower_rt.lower_program_mode p target mode = ok (.Ok low))
+    {external : Exports} {source : FullSsa.Program}
+    (before : programExt p external funIndex = some source)
+    (outside : ∀ f ∈ p.functions.val, LowerRtReductionLink.ExternalOutside external f.mod_atom.val)
+    (ids : BeamcProofs.Opt.FullPassSound.Gvn.FunctionIds p) :
+    BeamcProofs.Top.StageResumableSyncAt runtime commutes drainPrefix
+      (fun P x => BeamcProofs.Top.AtSyncChainOf LowerRtReductionTrace.ErasableCheck P x.currentModule x.frame.point.pc)
+      external funIndex p (BeamcProofs.Top.loweredProgram p low) := by
+  obtain ⟨all, _, hlen, each⟩ := lower_program_functions run
+  have rows : ExportArity p := exportArity_of_rows
+    (LowerRtSplitWide.Gate.export_rows_arity_spec (lower_program_arity cert run))
+  let gs := low.functions.val.map (fun lf : lower_rt.LowFunction => lf.ssa)
+  have hlen' : gs.length = p.functions.val.length := by simp [gs, hlen]
+  have same : ∀ k (hk : k < p.functions.val.length),
+      (gs[k]'(by omega)).id = p.functions.val[k].id ∧
+        (gs[k]'(by omega)).param_types = p.functions.val[k].param_types := by
+    intro k hk
+    simpa [gs] using certified_ids cert (each k (by omega) hk)
+  have chain : ∀ k ≤ p.functions.val.length,
+      BeamcProofs.Top.StageResumableSyncAt runtime commutes drainPrefix
+        (fun P x => BeamcProofs.Top.AtSyncChainOf LowerRtReductionTrace.ErasableCheck P x.currentModule x.frame.point.pc)
+        external funIndex p (prefixed p gs k) ∧
+        ∃ A, programExt (prefixed p gs k) external funIndex = some A := by
+    intro k
+    induction k with
+    | zero =>
+      intro _
+      rw [prefixed_zero]
+      exact ⟨BeamcProofs.Top.StageResumableSyncAt.refl (runtime := runtime) (commutes := commutes) (drainPrefix := drainPrefix) before, source, before⟩
+    | succ k ih =>
+      intro hk
+      obtain ⟨stages, A, hA⟩ := ih (by omega)
+      obtain ⟨i, hi, step⟩ := prefixed_succ p gs hlen' (k := k) (by omega)
+      let f := p.functions.val[k]'(by omega)
+      have at_ : (prefixed p gs k).functions.val[i.val]? = some f := by
+        rw [prefixed_val p gs k hlen' (by omega), hi,
+          List.getElem?_append_right (by simp only [List.length_take]; omega)]
+        simp [f, List.getElem?_drop, show min k gs.length = k by omega]
+      obtain ⟨g0, cs, withReds, inserted, rebuilt, -⟩ := lower_function_certified cert (each k (by omega) (by omega))
+      have rebuilt' : LowerRtPlacement.rebuildHeapChecks withReds = ok (.Ok (gs[k]'(by omega))) := by
+        simpa [gs] using rebuilt
+      obtain ⟨idsK, rowsK⟩ := prefixed_tables hlen' same ids rows (k := k) (by omega)
+      obtain ⟨⟨N, hN⟩, st⟩ := certified_step_syncAt runtime at_ cs inserted rebuilt'
+        (outside f (List.getElem_mem _)) hA idsK rowsK
+      rw [← step] at hN st
+      exact ⟨stages.trans st, N, hN⟩
+  have final := (chain p.functions.val.length le_rfl).1
+  rwa [prefixed_all p low hlen] at final
+
 end BeamcProofs.Sim.SsaToMach.LowerRtProgram.DomainShape

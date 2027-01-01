@@ -223,4 +223,103 @@ theorem rebuilt_stage_ext_sync {funIndex : Option BeamcProofs.Opt.Extracted.Core
   erased_stage_ext_sync .heap runtime atSlot (LowerRtPlacement.rebuild_heap_checks_layout ran)
     outside before after premises
 
+/-- `erasedHopExtSync` paired with `AtSyncChainOf ErasableCheck` preservation. -/
+theorem erasedHopExtSyncAt {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+    (check : RuntimeCheck) (runtime : Runtime World)
+    {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {p : ssa.SsaProgram} {slot : Usize} {f output : ssa.SsaFunction}
+    (atSlot : p.functions.val[slot.val]? = some f)
+    (shape : functionHeader output = functionHeader f ∧
+      output.blocks.val.map (blockWithoutChecks check) = f.blocks.val.map (blockWithoutChecks check))
+    {external : Exports} (outside : ExternalOutside external f.mod_atom.val)
+    {source target : FullSsa.Program}
+    (before : programExt p external funIndex = some source)
+    (after : programExt (replaceFunction p slot output) external funIndex = some target)
+    (premises : ErasedExtPremises check atSlot output source target)
+    {s t : FullMachine.State World}
+    (initial : EntryAgreement check atSlot output s t) :
+    ∃ low : BeamcProofs.Top.ResumableHopSync runtime commutes drainPrefix
+        (FullSsa.step runtime target) (FullSsa.step runtime source) t s,
+      ∀ {u v}, low.hop.sim.related u v →
+        BeamcProofs.Top.AtSyncChainOf LowerRtReductionTrace.ErasableCheck target u.currentModule u.frame.point.pc →
+        BeamcProofs.Top.AtSyncChainOf LowerRtReductionTrace.ErasableCheck source v.currentModule v.frame.point.pc :=
+  compactHopSyncAt runtime premises.sourceWait premises.targetWait
+    (keep_safe_ext check atSlot before) (keep_safe_ext check (replacement_at atSlot output) after)
+    (compactExt_eq_of_layout (checkFilter check) atSlot shape
+      (LowerRtReductionLink.handlerAt_strip_check check f)
+      (LowerRtReductionLink.handlerAt_strip_check check output) outside before after) initial
+
+/-- `erased_stage_ext_sync` preserving `AtSyncChainOf ErasableCheck`. -/
+theorem erased_stage_ext_syncAt {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+    (check : RuntimeCheck) (runtime : Runtime World)
+    {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {p : ssa.SsaProgram} {slot : Usize} {f output : ssa.SsaFunction}
+    (atSlot : p.functions.val[slot.val]? = some f)
+    (shape : functionHeader output = functionHeader f ∧
+      output.blocks.val.map (blockWithoutChecks check) = f.blocks.val.map (blockWithoutChecks check))
+    {external : Exports} (outside : ExternalOutside external f.mod_atom.val)
+    {source target : FullSsa.Program}
+    (before : programExt p external funIndex = some source)
+    (after : programExt (replaceFunction p slot output) external funIndex = some target)
+    (premises : ErasedExtPremises check atSlot output source target) :
+    BeamcProofs.Top.StageResumableSyncAt runtime commutes drainPrefix
+      (fun P x => BeamcProofs.Top.AtSyncChainOf LowerRtReductionTrace.ErasableCheck P x.currentModule x.frame.point.pc)
+      external funIndex p (replaceFunction p slot output) := by
+  have code := compactExt_eq_of_layout (checkFilter check) atSlot shape
+    (LowerRtReductionLink.handlerAt_strip_check check f)
+    (LowerRtReductionLink.handlerAt_strip_check check output) outside before after
+  refine ⟨source, target, before, after, ?_, ?_, ?_, ?_⟩
+  · simpa only [compact, Compaction.apply] using congrArg FullSsa.Program.atomTable code
+  · have := congrArg (fun P : FullSsa.Program => funSignatures P.funs) code
+    simpa only [compact_signatures] using this
+  · intro call
+    have := congrArg (fun P : FullSsa.Program => (call.entry P).isSome) code
+    simpa only [compact_entry, Option.isSome_map] using this
+  · intro call process s t _ _ hs ht _
+    have same := congrArg call.entry code
+    rw [compact_entry, compact_entry, ht, hs] at same
+    simp only [Option.map_some, Option.some.injEq] at same
+    exact erasedHopExtSyncAt check runtime atSlot shape outside before after premises
+      (congrArg (fun pt => State.initial pt { process with reds := 0 } call.args) same)
+
+/-- **L2** with `SyncStep` commutation + `AtSyncChainOf ErasableCheck` preservation, on `programExt`. -/
+theorem inserted_stage_ext_syncAt {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+    (runtime : Runtime World)
+    {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {p : ssa.SsaProgram} {slot : Usize} {f withReds : ssa.SsaFunction}
+    (atSlot : p.functions.val[slot.val]? = some f)
+    (inserted : BeamcCore.LowerRt.lower_rt.insert_cycle_reductions f = .ok withReds)
+    {external : Exports} (outside : ExternalOutside external f.mod_atom.val)
+    {source target : FullSsa.Program}
+    (before : programExt p external funIndex = some source)
+    (after : programExt (replaceFunction p slot withReds) external funIndex = some target)
+    (premises : ErasedExtPremises .reductions atSlot withReds source target) :
+    BeamcProofs.Top.StageResumableSyncAt runtime commutes drainPrefix
+      (fun P x => BeamcProofs.Top.AtSyncChainOf LowerRtReductionTrace.ErasableCheck P x.currentModule x.frame.point.pc)
+      external funIndex p (replaceFunction p slot withReds) :=
+  erased_stage_ext_syncAt .reductions runtime atSlot (LowerRtPlacement.insert_cycle_reductions_layout inserted)
+    outside before after premises
+
+/-- **L3** with `SyncStep` commutation + `AtSyncChainOf ErasableCheck` preservation, on `programExt`. -/
+theorem rebuilt_stage_ext_syncAt {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+    (runtime : Runtime World)
+    {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {p : ssa.SsaProgram} {slot : Usize} {f rebuilt : ssa.SsaFunction}
+    (atSlot : p.functions.val[slot.val]? = some f)
+    (ran : LowerRtPlacement.rebuildHeapChecks f = .ok (.Ok rebuilt))
+    {external : Exports} (outside : ExternalOutside external f.mod_atom.val)
+    {source target : FullSsa.Program}
+    (before : programExt p external funIndex = some source)
+    (after : programExt (replaceFunction p slot rebuilt) external funIndex = some target)
+    (premises : ErasedExtPremises .heap atSlot rebuilt source target) :
+    BeamcProofs.Top.StageResumableSyncAt runtime commutes drainPrefix
+      (fun P x => BeamcProofs.Top.AtSyncChainOf LowerRtReductionTrace.ErasableCheck P x.currentModule x.frame.point.pc)
+      external funIndex p (replaceFunction p slot rebuilt) :=
+  erased_stage_ext_syncAt .heap runtime atSlot (LowerRtPlacement.rebuild_heap_checks_layout ran)
+    outside before after premises
+
 end BeamcProofs.Sim.SsaToMach.LowerRtResumable

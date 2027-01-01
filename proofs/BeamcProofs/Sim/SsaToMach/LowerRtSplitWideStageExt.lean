@@ -315,4 +315,181 @@ theorem wide_stage_ext_sync {funIndex : Option BeamcProofs.Opt.Extracted.CoreToF
         (atSlot := LowerRtReductionLink.replacement_at s.atSlot u) hU⟩).trans
     (split_stage_ext_sync s hT hU ff nh hverify hd ids exportArity extNone runtime)
 
+private theorem not_isSyncOrCheck_of_pureChainOp
+    {code : FullSsa.Program} {m pc : Nat} {pb : FullSsa.PrimBlock}
+    (hblk : (code.blocks m)[pc]? = some (.prim pb))
+    (hpure : StepExt.PureChainOp pb.op) :
+    ¬ (BeamcProofs.Top.isSyncCallBlock (.prim pb) ∨
+       LowerRtReductionTrace.ErasableCheck (.prim pb)) := by
+  rintro (hc | her)
+  · rcases pb with ⟨op, args, repl, fail⟩
+    cases op <;> simp [StepExt.PureChainOp] at hpure <;>
+      simp [BeamcProofs.Top.isSyncCallBlock] at hc
+  · rcases pb with ⟨op, args, repl, fail⟩
+    cases her
+    simp [StepExt.PureChainOp] at hpure
+
+private theorem atSyncChainOf_of_splitCodeExt
+    {World : Type} {runtime : Runtime World}
+    {T U : FullSsa.Program} {chains : Step.ChainSite → Prop}
+    {In : FullMachine.Point → Prop} {F : Nat → Prop}
+    (code : StepExt.SplitCodeExt runtime T U chains In F)
+    (pureRows : ∀ c, chains c →
+      (∀ i (h : i < c.rows.length), StepExt.PureChainOp (c.rows[i]'h).op) ∧
+      StepExt.PureChainOp c.wide.op)
+    {m pc : Nat}
+    (hs : BeamcProofs.Top.AtSyncChainOf LowerRtReductionTrace.ErasableCheck T m pc) :
+    BeamcProofs.Top.AtSyncChainOf LowerRtReductionTrace.ErasableCheck U m pc := by
+  induction hs with
+  | @call m pc blk hblk hc =>
+    have hnot : ¬ ∃ c, chains c ∧ c.m = m ∧ c.a ≤ pc ∧ pc < c.a + c.rows.length := by
+      rintro ⟨c, hc', rfl, hlo, hhi⟩
+      have hidx : pc - c.a < c.rows.length := by omega
+      have hrow := code.tRow c hc' (pc - c.a) hidx
+      rw [show c.a + (pc - c.a) = pc by omega] at hrow
+      rw [hrow] at hblk
+      cases hblk
+      exact not_isSyncOrCheck_of_pureChainOp hrow ((pureRows c hc').1 (pc - c.a) hidx) (.inl hc)
+    have hsame := code.same m pc hnot
+    rw [hblk] at hsame
+    exact .call hsame.symm hc
+  | @check m pc blk hblk her _ ih =>
+    have hnot : ¬ ∃ c, chains c ∧ c.m = m ∧ c.a ≤ pc ∧ pc < c.a + c.rows.length := by
+      rintro ⟨c, hc', rfl, hlo, hhi⟩
+      have hidx : pc - c.a < c.rows.length := by omega
+      have hrow := code.tRow c hc' (pc - c.a) hidx
+      rw [show c.a + (pc - c.a) = pc by omega] at hrow
+      rw [hrow] at hblk
+      cases hblk
+      cases her
+      exact not_isSyncOrCheck_of_pureChainOp hrow ((pureRows c hc').1 (pc - c.a) hidx) (.inr (.heap _))
+    have hsame := code.same m pc hnot
+    rw [hblk] at hsame
+    exact .check hsame.symm her ih
+
+private theorem atSyncChainOf_of_relatedSync
+    {World : Type} {runtime : Runtime World}
+    {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {T U : FullSsa.Program} {chains : Step.ChainSite → Prop}
+    {In : FullMachine.Point → Prop} {F : Nat → Prop}
+    (code : StepExt.SplitCodeExt runtime T U chains In F)
+    (pureRows : ∀ c, chains c →
+      (∀ i (h : i < c.rows.length), StepExt.PureChainOp (c.rows[i]'h).op) ∧
+      StepExt.PureChainOp c.wide.op)
+    {t u : FullMachine.State World}
+    (hrel : StepExt.RelatedSync runtime commutes drainPrefix U chains In F t u)
+    (hs : BeamcProofs.Top.AtSyncChainOf LowerRtReductionTrace.ErasableCheck T t.currentModule t.frame.point.pc) :
+    BeamcProofs.Top.AtSyncChainOf LowerRtReductionTrace.ErasableCheck U u.currentModule u.frame.point.pc := by
+  rcases hrel with ⟨-, -, ⟨heq, _⟩ | ⟨c, i, t0, u0, hc, -, -, ins⟩⟩
+  · have hpt : t.frame.point = u.frame.point := by
+      have := congrArg (fun s : FullMachine.State World => s.frame.point) heq
+      simpa [Scrub.state, Scrub.frame] using this
+    have hmod : t.currentModule = u.currentModule := by
+      change t.frame.point.modAtom = u.frame.point.modAtom
+      rw [hpt]
+    have hpc : t.frame.point.pc = u.frame.point.pc := congrArg FullMachine.Point.pc hpt
+    rw [← hmod, ← hpc]
+    exact atSyncChainOf_of_splitCodeExt code pureRows hs
+  · obtain ⟨regs, p, -, rfl⟩ := ins.tState
+    have hrow := code.tRow c hc i ins.lt
+    have hmod : (Step.place t0 (c.a + i) regs p).currentModule = c.m := by
+      change t0.frame.point.modAtom = c.m
+      rw [ins.t0At]
+    have hpc : (Step.place t0 (c.a + i) regs p).frame.point.pc = c.a + i := rfl
+    have hblkT : (T.blocks (Step.place t0 (c.a + i) regs p).currentModule)[
+        (Step.place t0 (c.a + i) regs p).frame.point.pc]? = some (.prim (c.rows[i]'ins.lt)) := by
+      rw [hmod, hpc]; exact hrow
+    cases hs with
+    | call hblk hc' =>
+      rw [hblkT] at hblk; cases hblk
+      exact absurd (.inl hc') (not_isSyncOrCheck_of_pureChainOp hblkT ((pureRows c hc).1 i ins.lt))
+    | check hblk her _ =>
+      rw [hblkT] at hblk; cases hblk
+      exact absurd (.inr her) (not_isSyncOrCheck_of_pureChainOp hblkT ((pureRows c hc).1 i ins.lt))
+
+section SyncAt
+variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+  (s : Setup p sl f g u) {external : FullMachine.Exports} {TT UU : FullSsa.Program}
+  (hT : programExt (replaceFunction p sl g) external funIndex = some TT)
+  (hU : programExt (replaceFunction p sl u) external funIndex = some UU) (ff : FFacts f)
+  (nh : ChainsExt.NoHandlerFail s) (hverify : ssa.verify.verify_code f = ok 0#u8)
+  (hd : BeamcProofs.Ssa.HeaderOK f)
+  (ids : BeamcProofs.Opt.FullPassSound.Gvn.FunctionIds (replaceFunction p sl u))
+  (exportArity : ∀ m n a id, (programLink (funIndex := none) (replaceFunction p sl u)).exportId m n a = some id →
+      id.val = u.id.val → a = f.param_types.val.length)
+  (extNone : ∀ n a pc, external u.mod_atom.val n a = .function pc → False)
+  {World : Type} (runtime : Runtime World)
+  {commutes : Nat → Nat → Nat → Prop}
+  {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+
+include s hT hU ff nh hverify hd ids exportArity extNone in
+/-- **`T ⊑ U`** on `programExt`, preserving explicit `SyncStep` and `AtSyncChainOf ErasableCheck`. -/
+theorem split_stage_ext_syncAt :
+    BeamcProofs.Top.StageResumableSyncAt runtime commutes drainPrefix
+      (fun P x => BeamcProofs.Top.AtSyncChainOf LowerRtReductionTrace.ErasableCheck P x.currentModule x.frame.point.pc)
+      external funIndex (replaceFunction p sl u) (replaceFunction p sl g) := by
+  have code := splitCodeExt s hT hU ff nh hverify hd ids exportArity extNone runtime
+  have pureRows : ∀ c, ChainsExt.chainsOf s hT ff runtime c →
+      (∀ i (h : i < c.rows.length), StepExt.PureChainOp c.rows[i].op) ∧
+        StepExt.PureChainOp c.wide.op := by
+    intro c hc
+    obtain ⟨base, placed, placedU, eb, heb, b, hb, site, hs, rfl⟩ := hc
+    have hg : b < g.blocks.val.length := by rw [s.glen]; exact hb
+    have hu : b < u.blocks.val.length := by rw [s.ulen]; exact hg
+    exact pureOps_of_chainOut ((s.tri hb hg hu).sites_ok site hs).ok
+      (Classical.choice (ChainsExt.site_chainOut s hT ff placed heb hb hs runtime))
+  refine ⟨UU, TT, hU, hT, ?_, ?_, ?_, ?_⟩
+  · have tU := hU
+    have tT := hT
+    rw [programExt_eq_with] at tU tT
+    rw [(programWith_tables tT).1, (programWith_tables tU).1]
+    rfl
+  · rw [CodeExt.funs_eq s.twinProgs hT hU]
+  · intro call
+    rw [entry_eq s hT hU]
+  · intro call process sU sT _ _ hs ht
+    rw [entry_eq s hT hU, hs] at ht
+    cases Option.some.inj ht
+    intro safe
+    exact ⟨StepExt.splitHopSync code
+      (ReachExt.inv_ok_cut (s := s) (hT := hT) (ff := ff) (runtime := runtime) hU nh hverify extNone)
+      (ReachExt.landOk_ok_cut (s := s) (hT := hT) (ff := ff) (runtime := runtime) hU nh hverify extNone)
+      (ReachExt.entry_ok_cut (s := s) (hT := hT) (ff := ff) (runtime := runtime) hU nh hverify extNone)
+      pureRows sU process call.args
+      (fun c hc => entry_safe s hT hU ff extNone runtime c hc call sU hs)
+      (fun n tr st seg => safe n tr st seg),
+      fun rel hsync => atSyncChainOf_of_relatedSync code pureRows rel hsync⟩
+end SyncAt
+
+/-- **`split_wide_ops` is a sync-preserving resumable stage on `programExt`, with `AtSyncChainOf ErasableCheck`.** -/
+theorem wide_stage_ext_syncAt {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+    (s : Setup p sl f g u) {external : FullMachine.Exports} {S TT UU : FullSsa.Program}
+    (hS : programExt p external funIndex = some S)
+    (hT : programExt (replaceFunction p sl g) external funIndex = some TT)
+    (hU : programExt (replaceFunction p sl u) external funIndex = some UU) (ff : FFacts f)
+    (nh : ChainsExt.NoHandlerFail s) (hverify : ssa.verify.verify_code f = ok 0#u8)
+    (hd : BeamcProofs.Ssa.HeaderOK f)
+    (ids : BeamcProofs.Opt.FullPassSound.Gvn.FunctionIds (replaceFunction p sl u))
+    (exportArity : ∀ m n a id, (programLink (funIndex := none) (replaceFunction p sl u)).exportId m n a = some id →
+      id.val = u.id.val → a = f.param_types.val.length)
+    (outside : LowerRtReductionLink.ExternalOutside external f.mod_atom.val)
+    {World : Type} (runtime : Runtime World)
+    {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop} :
+    BeamcProofs.Top.StageResumableSyncAt runtime commutes drainPrefix
+      (fun P x => BeamcProofs.Top.AtSyncChainOf LowerRtReductionTrace.ErasableCheck P x.currentModule x.frame.point.pc)
+      external funIndex p (replaceFunction p sl g) := by
+  have umod : u.mod_atom = f.mod_atom := by rw [s.uShape]
+  have extNone : ∀ n a pc, external u.mod_atom.val n a = .function pc → False :=
+    fun n a pc h => outside n a pc (by rw [← umod]; exact h)
+  obtain ⟨all, hsplit⟩ := s.split
+  have shape := padded_shape hsplit s.uShape s.ulen fun b h1 h2 h3 =>
+    ⟨(s.blocks b h1 h2 h3).2.1, (s.tri h1 h2 h3).padRows⟩
+  exact (LowerRtResumable.erased_stage_ext_syncAt .heap runtime s.atSlot shape outside hS hU
+    ⟨LowerRtReductionLink.waitNextKept_strip_check (check := .heap) (atSlot := s.atSlot) hS,
+      LowerRtReductionLink.waitNextKept_strip_check (check := .heap)
+        (atSlot := LowerRtReductionLink.replacement_at s.atSlot u) hU⟩).trans
+    (split_stage_ext_syncAt s hT hU ff nh hverify hd ids exportArity extNone runtime)
+
 end BeamcProofs.Sim.SsaToMach.LowerRtSplitWide.StageExt
