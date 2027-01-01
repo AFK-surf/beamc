@@ -216,8 +216,8 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
         (y.2.2.1 = true → y.2.1 = none) ∧
         (y.2.2.1 = false → y.2.1 = none →
           (y.1.val ≤ ss0.val ∧
-            ∀ q, certcheck_mach.path_check.src_row_at_loop f pc ss' y.1 none false y.2.2.2 = ok q →
-              certcheck_mach.path_check.src_row_at_loop f pc ss' 0#u32 none false 0#usize = ok q) ∨
+            ∀ q, certcheck_mach.path_check.src_row_at_loop f pc ss' 0#u32 none false 0#usize = ok q ↔
+              certcheck_mach.path_check.src_row_at_loop f pc ss' y.1 none false y.2.2.2 = ok q) ∨
           ss0.val < y.1.val) ∧
         (y.2.2.1 = false → ∀ v, y.2.1 = some v →
           v.1 = b0 →
@@ -465,6 +465,449 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
             exact hsome rfl _ rfl rfl
   obtain ⟨k', hl', hk'⟩ := hinv
   exact ⟨k', by simp [hl'], hk'⟩
+
+/-- Once `ss' < step`, `src_row_at_loop` can never find a row and returns `(none, false)`. -/
+private theorem src_row_at_loop_none_of_gt {f : BeamcCore.Opt.ssa.SsaFunction}
+    {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {ss' step : Std.U32} {bi : Std.Usize}
+    {q : Option (Std.Usize × Std.Usize × Bool) × Bool}
+    (hlt : ss'.val < step.val)
+    (hq : certcheck_mach.path_check.src_row_at_loop f pc ss' step none false bi = ok q) :
+    q.1 = none := by
+  unfold certcheck_mach.path_check.src_row_at_loop at hq
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun y => y.2.1 = none ∧ y.2.2.1 = false ∧ ss'.val < y.1.val)
+    (fun r => r.1 = none)
+    (fun x r ⟨ho, hb, hgt⟩ stp => by
+      subst ho hb
+      unfold certcheck_mach.path_check.src_row_at_loop.body at stp
+      dsimp only at stp
+      split at stp
+      · rw [show core.option.Option.is_none (none : Option _) = true from rfl,
+          ite_eq_left rfl, ite_eq_right (by decide)] at stp
+        peel_bind stp as _; peel_bind stp as _
+        peel_bind stp as ⟨step1, out1, bad1⟩ with hbr
+        peel_bind stp as _
+        ok_inj stp; subst stp; dsimp only
+        split at hbr
+        · ok_inj hbr; obtain ⟨-, rfl, rfl⟩ := hbr; exact ⟨rfl, rfl, hgt⟩
+        · split at hbr
+          · ok_inj hbr; obtain ⟨-, rfl, rfl⟩ := hbr; exact ⟨rfl, rfl, hgt⟩
+          · peel_bind hbr as _; peel_bind hbr as _; peel_bind hbr as fr; peel_bind hbr as n
+            peel_bind hbr as out2 with hout2
+            rw [ite_eq_right (show ¬ (ss' ≥ x.1) by intro h; have : x.1.val ≤ ss'.val := h; omega)] at hout2
+            have ho2 : out2 = none := (Result.ok_injective hout2).symm
+            subst ho2
+            peel_bind hbr as _; peel_bind hbr as step2 with hstep2; peel_bind hbr as step3 with hstep3
+            ok_inj hbr; obtain ⟨rfl, rfl, rfl⟩ := hbr
+            have hge_s : x.1.val ≤ step3.val := by
+              have h2 : x.1.val ≤ step2.val := by
+                rw [← Result.ok_injective hstep2, u32_sat_add_val']
+                have := x.1.hBounds; change x.1.val < 2 ^ 32 at this; omega
+              split at hstep3
+              · rw [← Result.ok_injective hstep3]; exact h2
+              · rw [← Result.ok_injective hstep3, u32_sat_add_val']
+                have := step2.hBounds; change step2.val < 2 ^ 32 at this; omega
+            exact ⟨rfl, rfl, Nat.lt_of_lt_of_le hgt hge_s⟩
+      · ok_inj stp)
+    (fun x r ⟨ho, hb, _⟩ stp => by
+      subst ho hb
+      unfold certcheck_mach.path_check.src_row_at_loop.body at stp
+      dsimp only at stp
+      split at stp
+      · rw [show core.option.Option.is_none (none : Option _) = true from rfl,
+          ite_eq_left rfl, ite_eq_right (by decide)] at stp
+        peel_bind stp as _; peel_bind stp as _; peel_bind stp as _; peel_bind stp as _
+        ok_inj stp
+      · ok_inj stp; subst stp; rfl)
+    _ _ ⟨rfl, rfl, hlt⟩ hq
+
+set_option maxHeartbeats 400000 in
+/-- If `src_row_at f pc ss0 = ok (some (b0, k0, false))` and `src_row_at f pc (ss0 + 1)` also
+returns `some (b', k', false)`, then it stays in block `b0` at offset `k0 + 1`. -/
+theorem src_row_at_succ_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
+    {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {ss0 ss' : Std.U32}
+    {b0 k0 b' k' : Std.Usize}
+    (h0 : certcheck_mach.path_check.src_row_at f pc ss0 = ok (some (b0, k0, false)))
+    (h1 : certcheck_mach.path_check.src_row_at f pc ss' = ok (some (b', k', false)))
+    (hsucc : ss'.val = ss0.val + 1) :
+    b' = b0 ∧ k'.val = k0.val + 1 := by
+  unfold certcheck_mach.path_check.src_row_at at h0 h1
+  obtain ⟨⟨r1, bad⟩, hl0, h0⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h0
+  have hbadf : bad = false := by cases bad <;> simp at h0 ⊢
+  subst hbadf; simp at h0; subst h0
+  obtain ⟨⟨r2, bad2⟩, hl1, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+  have hbad2f : bad2 = false := by cases bad2 <;> simp at h1 ⊢
+  subst hbad2f; simp at h1; subst h1
+  unfold certcheck_mach.path_check.src_row_at_loop at hl0
+  have hinv :
+      ∃ k'' : Std.Usize,
+        certcheck_mach.path_check.src_row_at_loop f pc ss' 0#u32 none false 0#usize =
+          ok (some (b0, k'', false), false) ∧
+        k''.val = k0.val + 1 := by
+    refine BeamcProofs.Opt.Escape.loop_success _
+      (fun y =>
+        (y.2.2.1 = true → y.2.1 = none) ∧
+        (y.2.2.1 = false → y.2.1 = none →
+          (y.1.val ≤ ss0.val ∧
+            ∀ q, certcheck_mach.path_check.src_row_at_loop f pc ss' 0#u32 none false 0#usize = ok q ↔
+              certcheck_mach.path_check.src_row_at_loop f pc ss' y.1 none false y.2.2.2 = ok q) ∨
+          ss0.val < y.1.val) ∧
+        (y.2.2.1 = false → ∀ v, y.2.1 = some v →
+          v.1 = b0 →
+          ∃ k'' : Std.Usize,
+            certcheck_mach.path_check.src_row_at_loop f pc ss' 0#u32 none false 0#usize =
+              ok (some (b0, k'', false), false) ∧
+            k''.val = v.2.1.val + 1))
+      (fun r => r.2 = false → r.1 = some (b0, k0, false) →
+        ∃ k'' : Std.Usize,
+          certcheck_mach.path_check.src_row_at_loop f pc ss' 0#u32 none false 0#usize =
+            ok (some (b0, k'', false), false) ∧
+          k''.val = k0.val + 1)
+      ?_ ?_ _ _ ⟨fun h => by cases h, fun _ _ => .inl ⟨Nat.zero_le _, fun _ => Iff.rfl⟩,
+        fun _ _ h => by cases h⟩ hl0 rfl rfl
+    · rintro ⟨step, out, bd, bi⟩ r ⟨hbad_n, hnone, hsome⟩ stp
+      dsimp only at hbad_n hnone hsome
+      unfold certcheck_mach.path_check.src_row_at_loop.body at stp
+      by_cases hbilt : bi < pc.f_blocks.len
+      · dsimp only at stp
+        rw [if_pos hbilt] at stp
+        cases out with
+        | some v =>
+          rw [show core.option.Option.is_none (some v) = false from rfl, if_neg (by decide)] at stp
+          ok_inj stp
+        | none =>
+          rw [show core.option.Option.is_none (none : Option _) = true from rfl, if_pos rfl] at stp
+          cases bd with
+          | true => rw [if_pos rfl] at stp; ok_inj stp
+          | false =>
+            rcases hnone rfl rfl with ⟨hstep_le, hpre⟩ | hstep_gt
+            · rw [if_neg (by decide)] at stp
+              peel_bind stp as b with hb
+              peel_bind stp as b1 with hb1
+              have hb1v : b1.val = b.val := by
+                have := congrArg UScalar.val (Result.ok_injective hb1).symm
+                rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)] at this
+                simpa using this
+              peel_bind stp as ⟨step1, out1, bad1⟩ with hbr
+              peel_bind stp as bi1 with hbi1
+              ok_inj stp; subst stp; dsimp only
+              split at hbr
+              · ok_inj hbr; obtain ⟨-, rfl, rfl⟩ := hbr
+                exact ⟨fun _ => rfl, (fun h => by cases h), (fun h => by cases h)⟩
+              · split at hbr
+                · ok_inj hbr; obtain ⟨-, rfl, rfl⟩ := hbr
+                  exact ⟨fun _ => rfl, (fun h => by cases h), (fun h => by cases h)⟩
+                · rename_i hb1lt_n harm_n
+                  peel_bind hbr as sb with hsb
+                  peel_bind hbr as arm with harm
+                  peel_bind hbr as fr with hfr
+                  peel_bind hbr as n with hn
+                  peel_bind hbr as out2 with hout2
+                  peel_bind hbr as n32 with hn32
+                  peel_bind hbr as step2 with hstep2
+                  peel_bind hbr as step3 with hstep3
+                  ok_inj hbr; obtain ⟨rfl, rfl, rfl⟩ := hbr
+                  rw [ite_eq_left (by change step.val ≤ ss0.val; exact hstep_le)] at hout2
+                  peel_bind hout2 as i5 with hi5
+                  have hi5v : i5.val = ss0.val - step.val := by
+                    have h := UScalar.sub_equiv ss0 step; rw [hi5] at h; simp at h; omega
+                  peel_bind hout2 as i6 with hi6
+                  have hi6v : i6.val = ss0.val - step.val := by
+                    have := congrArg UScalar.val (Result.ok_injective hi6).symm; simp at this; omega
+                  have hsub' : ∃ w : Std.U32, ss' - step = ok w ∧ w.val = ss'.val - step.val := by
+                    have hle' : step.val ≤ ss'.val := by omega
+                    obtain ⟨w, hw, hv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1
+                      (UScalar.sub_spec (x := ss') (y := step) hle')
+                    exact ⟨w, hw, by omega⟩
+                  have hlt_w : ss'.val - step.val < 2 ^ 32 := by scalar_tac
+                  have hlt_usize : ss'.val - step.val < 2 ^ UScalarTy.Usize.numBits := by
+                    have h := ss'.hBounds; change ss'.val < 2 ^ 32 at h
+                    have : 32 ≤ UScalarTy.Usize.numBits := by
+                      rcases System.Platform.numBits_eq with e | e <;>
+                        (change 32 ≤ System.Platform.numBits; omega)
+                    exact Nat.lt_of_lt_of_le (by omega) (Nat.pow_le_pow_right (by decide) this)
+                  by_cases hlt0 : i6 < n
+                  · rw [if_pos hlt0] at hout2
+                    peel_bind hout2 as kv with hkv
+                    peel_bind hout2 as kv32 with hkv32
+                    ok_inj hout2
+                    have hkvv : kv.val = ss0.val - step.val := by
+                      have h := congrArg UScalar.val (Result.ok_injective hkv).symm
+                      simp at h; omega
+                    refine ⟨(fun h => by cases h), (fun _ h => by rw [← hout2] at h; cases h), fun _ v hv hb1_eq => ?_⟩
+                    rw [← hout2] at hv; cases hv
+                    dsimp only at hb1_eq
+                    have hkv_ne_fr : kv.val ≠ fr.val := by
+                      have hne : decide (kv32 = fr) = false := by assumption
+                      have hkv32v : kv32.val = kv.val := by
+                        have := congrArg UScalar.val (Result.ok_injective hkv32).symm
+                        rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)] at this
+                        simpa using this
+                      intro heq
+                      have : kv32 = fr := UScalar.eq_of_val_eq (by omega)
+                      simp [this] at hne
+                    obtain ⟨w', hw', hw'v⟩ := hsub'
+                    have hw'_eq : w' = Std.U32.ofNatCore (ss'.val - step.val) hlt_w :=
+                      UScalar.eq_of_val_eq (by simp [hw'v])
+                    subst hw'_eq
+                    have hge' : ss' ≥ step := by change step.val ≤ ss'.val; omega
+                    have hst_cast : lift (UScalar.cast .Usize (Std.U32.ofNatCore (ss'.val - step.val) hlt_w)) =
+                        ok (Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize) := by
+                      rw [lift]; congr 1; exact UScalar.eq_of_val_eq (by
+                        rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; rfl)
+                    have hst_cast32 : lift (UScalar.cast .U32 (Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize)) =
+                        ok (Std.U32.ofNatCore (ss'.val - step.val) hlt_w) := by
+                      rw [lift]; congr 1; exact UScalar.eq_of_val_eq (by
+                        rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; rfl)
+                    by_cases hlt' : ss'.val - step.val < n.val
+                    · have hlt_u : Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize < n := by
+                        change ss'.val - step.val < n.val; exact hlt'
+                      have hbody' : certcheck_mach.path_check.src_row_at_loop.body f pc ss' step none false bi =
+                          ok (ControlFlow.cont (step3, some (b1, Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize,
+                            decide (Std.U32.ofNatCore (ss'.val - step.val) hlt_w = fr)), false, bi1)) := by
+                        unfold certcheck_mach.path_check.src_row_at_loop.body
+                        rw [if_pos hbilt, show core.option.Option.is_none (none : Option _) = true from rfl,
+                          if_pos rfl, if_neg (by decide), hb, bind_ok, hb1, bind_ok]
+                        dsimp only
+                        rw [if_neg hb1lt_n, if_neg harm_n, hsb, bind_ok, harm, bind_ok, hfr, bind_ok,
+                          hn, bind_ok, if_pos hge', hw', bind_ok, hst_cast, bind_ok,
+                          if_pos hlt_u, bind_ok, hst_cast32, bind_ok,
+                          hn32, bind_ok, hstep2, bind_ok, hstep3, bind_ok, hbi1, bind_ok]
+                        simp only [bind_ok]; rfl
+                      have hrun' : certcheck_mach.path_check.src_row_at_loop f pc ss' 0#u32 none false 0#usize =
+                          ok (some (b1, Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize,
+                            decide (Std.U32.ofNatCore (ss'.val - step.val) hlt_w = fr)), false) := by
+                        apply (hpre _).mpr
+                        unfold certcheck_mach.path_check.src_row_at_loop
+                        rw [loop.eq_1]; dsimp only; rw [hbody', bind_ok]
+                        dsimp only; rw [loop.eq_1]
+                        simp [certcheck_mach.path_check.src_row_at_loop.body, core.option.Option.is_none]
+                      by_cases hfr' : Std.U32.ofNatCore (ss'.val - step.val) hlt_w = fr
+                      · exfalso
+                        rw [hrun', if_pos rfl] at hl1
+                        cases hl1
+                      · refine ⟨Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize, ?_, ?_⟩
+                        · rw [show decide (Std.U32.ofNatCore (ss'.val - step.val) hlt_w = fr) = false by simp [hfr'],
+                            hb1_eq] at hrun'
+                          exact hrun'
+                        · change ss'.val - step.val = kv.val + 1; omega
+                    · -- `ss' - step = n`: either `fr ≠ NONE` (contradicts `kv ≠ fr`) or `fr = NONE` (`none`, contradicts `hl1`)
+                      exfalso
+                      have heq_n : ss'.val - step.val = n.val := by
+                        have hlt_nat : i6.val < n.val := hlt0; omega
+                      by_cases hfn : fr != ssa_sym.sym.NONE
+                      · rw [if_pos hfn] at hn
+                        peel_bind hn as fr_u with hfu
+                        have hfv : fr_u.val = fr.val := by
+                          have := congrArg UScalar.val (Result.ok_injective hfu).symm
+                          rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)] at this
+                          simpa using this
+                        have hnv : n.val = fr_u.val + 1 := by
+                          have h := UScalar.add_equiv fr_u 1#usize
+                          rw [hn] at h; simp at h; omega
+                        exact hkv_ne_fr (by omega)
+                      · have hlt_f' : ¬ (Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize) < n := by
+                          intro h; have : ss'.val - step.val < n.val := h; omega
+                        have hstep3_gt : ss'.val < step3.val := by
+                          have hfn' : fr = ssa_sym.sym.NONE := by simpa using hfn
+                          have hn32v : n32.val = n.val := by
+                            have h := congrArg UScalar.val (Result.ok_injective hn32).symm
+                            simp at h; rw [h]
+                            exact Nat.mod_eq_of_lt (by omega)
+                          have hst2v : step2.val = step.val + n.val := by
+                            rw [← Result.ok_injective hstep2, u32_sat_add_val']; omega
+                          have hst3 : step3 = core.num.U32.saturating_add step2 1#u32 := by
+                            rw [if_neg (by simpa [hfn'])] at hstep3
+                            exact (Result.ok_injective hstep3).symm
+                          rw [hst3, u32_sat_add_val']
+                          have hss_lt : ss'.val < 2 ^ 32 - 1 := by
+                            have h := ss'.hBounds; change ss'.val < 2 ^ 32 at h
+                            by_contra hc; push_neg at hc
+                            have := hfn'; omega
+                          omega
+                        have hbody' : certcheck_mach.path_check.src_row_at_loop.body f pc ss' step none false bi =
+                            ok (ControlFlow.cont (step3, none, false, bi1)) := by
+                          unfold certcheck_mach.path_check.src_row_at_loop.body
+                          rw [if_pos hbilt, show core.option.Option.is_none (none : Option _) = true from rfl,
+                            if_pos rfl, if_neg (by decide), hb, bind_ok, hb1, bind_ok]
+                          dsimp only
+                          rw [if_neg hb1lt_n, if_neg harm_n, hsb, bind_ok, harm, bind_ok, hfr, bind_ok,
+                            hn, bind_ok, if_pos hge', hw', bind_ok, hst_cast, bind_ok,
+                            if_neg hlt_f', bind_ok, hn32, bind_ok, hstep2, bind_ok, hstep3, bind_ok, hbi1, bind_ok]
+                          simp only [bind_ok]; rfl
+                        have hq : certcheck_mach.path_check.src_row_at_loop f pc ss' step3 none false bi1 =
+                            ok (some (b', k', false), false) := by
+                          have h1' := (hpre _).mp hl1
+                          unfold certcheck_mach.path_check.src_row_at_loop at h1'
+                          rw [loop.eq_1] at h1'; dsimp only at h1'; rw [hbody', bind_ok] at h1'
+                          exact h1'
+                        have hq_none := src_row_at_loop_none_of_gt hstep3_gt hq
+                        cases hq_none
+                  · rw [ite_eq_right hlt0] at hout2
+                    have ho2 : out2 = none := (Result.ok_injective hout2).symm
+                    subst ho2
+                    refine ⟨(fun h => by cases h), fun _ _ => ?_, (fun _ _ h => by cases h)⟩
+                    have hge : n.val ≤ ss0.val - step.val := by
+                      have h1 : n.val ≤ i6.val := Nat.not_lt.mp hlt0; omega
+                    by_cases hle3 : step3.val ≤ ss0.val
+                    · refine .inl ⟨hle3, fun q => (hpre q).trans ?_⟩
+                      constructor <;> intro hq
+                      · unfold certcheck_mach.path_check.src_row_at_loop at hq
+                        rw [loop.eq_1] at hq
+                        have hge' : ss' ≥ step := by change step.val ≤ ss'.val; omega
+                        obtain ⟨w', hw', hw'v⟩ := hsub'
+                        have hw'_eq : w' = Std.U32.ofNatCore (ss'.val - step.val) hlt_w :=
+                          UScalar.eq_of_val_eq (by simp [hw'v])
+                        subst hw'_eq
+                        have hlt_f' : ¬ (Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize) < n := by
+                          intro h; have : ss'.val - step.val < n.val := h; omega
+                        have hbody' : certcheck_mach.path_check.src_row_at_loop.body f pc ss' step none false bi =
+                            ok (ControlFlow.cont (step3, none, false, bi1)) := by
+                          unfold certcheck_mach.path_check.src_row_at_loop.body
+                          rw [if_pos hbilt, show core.option.Option.is_none (none : Option _) = true from rfl,
+                            if_pos rfl, if_neg (by decide), hb, bind_ok, hb1, bind_ok]
+                          dsimp only
+                          rw [if_neg hb1lt_n, if_neg harm_n, hsb, bind_ok, harm, bind_ok, hfr, bind_ok,
+                            hn, bind_ok, if_pos hge', hw', bind_ok]
+                          rw [show lift (UScalar.cast .Usize (Std.U32.ofNatCore (ss'.val - step.val) hlt_w)) =
+                              ok (Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize) from by
+                            rw [lift]; congr 1; exact UScalar.eq_of_val_eq (by
+                              rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; rfl)]
+                          rw [bind_ok, if_neg hlt_f', bind_ok, hn32, bind_ok, hstep2, bind_ok, hstep3, bind_ok, hbi1, bind_ok]
+                          simp only [bind_ok]; rfl
+                        dsimp only at hq; rw [hbody', bind_ok] at hq
+                        exact hq
+                      · unfold certcheck_mach.path_check.src_row_at_loop
+                        rw [loop.eq_1]
+                        have hge' : ss' ≥ step := by change step.val ≤ ss'.val; omega
+                        obtain ⟨w', hw', hw'v⟩ := hsub'
+                        have hw'_eq : w' = Std.U32.ofNatCore (ss'.val - step.val) hlt_w :=
+                          UScalar.eq_of_val_eq (by simp [hw'v])
+                        subst hw'_eq
+                        have hlt_f' : ¬ (Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize) < n := by
+                          intro h; have : ss'.val - step.val < n.val := h; omega
+                        have hbody' : certcheck_mach.path_check.src_row_at_loop.body f pc ss' step none false bi =
+                            ok (ControlFlow.cont (step3, none, false, bi1)) := by
+                          unfold certcheck_mach.path_check.src_row_at_loop.body
+                          rw [if_pos hbilt, show core.option.Option.is_none (none : Option _) = true from rfl,
+                            if_pos rfl, if_neg (by decide), hb, bind_ok, hb1, bind_ok]
+                          dsimp only
+                          rw [if_neg hb1lt_n, if_neg harm_n, hsb, bind_ok, harm, bind_ok, hfr, bind_ok,
+                            hn, bind_ok, if_pos hge', hw', bind_ok]
+                          rw [show lift (UScalar.cast .Usize (Std.U32.ofNatCore (ss'.val - step.val) hlt_w)) =
+                              ok (Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize) from by
+                            rw [lift]; congr 1; exact UScalar.eq_of_val_eq (by
+                              rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; rfl)]
+                          rw [bind_ok, if_neg hlt_f', bind_ok, hn32, bind_ok, hstep2, bind_ok, hstep3, bind_ok, hbi1, bind_ok]
+                          simp only [bind_ok]; rfl
+                        dsimp only; rw [hbody', bind_ok]; exact hq
+                    · exact .inr (Nat.lt_of_not_ge hle3)
+            · simp only [core.option.Option.is_none, ↓reduceIte, Bool.false_eq_true] at stp
+              peel_bind stp as b; peel_bind stp as b1
+              peel_bind stp as ⟨step1, out1, bad1⟩ with hbr
+              peel_bind stp as bi1
+              ok_inj stp; subst stp; dsimp only
+              split at hbr
+              · ok_inj hbr; obtain ⟨-, rfl, rfl⟩ := hbr
+                exact ⟨fun _ => rfl, (fun h => by cases h), (fun h => by cases h)⟩
+              · split at hbr
+                · ok_inj hbr; obtain ⟨-, rfl, rfl⟩ := hbr
+                  exact ⟨fun _ => rfl, (fun h => by cases h), (fun h => by cases h)⟩
+                · peel_bind hbr as sb; peel_bind hbr as arm; peel_bind hbr as fr; peel_bind hbr as n
+                  peel_bind hbr as out2 with hout2
+                  rw [ite_eq_right (show ¬ (ss0 ≥ step) by intro h; have : step.val ≤ ss0.val := h; omega)] at hout2
+                  have ho2 : out2 = none := (Result.ok_injective hout2).symm
+                  subst ho2
+                  peel_bind hbr as n32; peel_bind hbr as step2 with hstep2; peel_bind hbr as step3 with hstep3
+                  ok_inj hbr; obtain ⟨rfl, rfl, rfl⟩ := hbr
+                  have hge_s : step.val ≤ step3.val := by
+                    have h2 : step.val ≤ step2.val := by
+                      rw [← Result.ok_injective hstep2, u32_sat_add_val']
+                      have := step.hBounds; change step.val < 2 ^ 32 at this; omega
+                    split at hstep3
+                    · rw [← Result.ok_injective hstep3]; exact h2
+                    · rw [← Result.ok_injective hstep3, u32_sat_add_val']
+                      have := step2.hBounds; change step2.val < 2 ^ 32 at this; omega
+                  exact ⟨(fun h => by cases h), fun _ _ => .inr (Nat.lt_of_lt_of_le hstep_gt hge_s), (fun _ _ h => by cases h)⟩
+      · ok_inj stp
+    · rintro ⟨step, out, bd, bi⟩ r ⟨hbad_n, hnone, hsome⟩ stp
+      dsimp only at hbad_n hnone hsome
+      unfold certcheck_mach.path_check.src_row_at_loop.body at stp
+      by_cases hbi_lt : bi < pc.f_blocks.len
+      · dsimp only at stp
+        rw [if_pos hbi_lt] at stp
+        cases out with
+        | some v =>
+          rw [show core.option.Option.is_none (some v) = false from rfl, if_neg (by decide)] at stp
+          ok_inj stp; subst stp
+          cases bd with
+          | true => intro hr; cases hr
+          | false =>
+            intro hr
+            have hv : v = (b0, k0, false) := by simpa using hr
+            subst hv
+            exact hsome rfl _ rfl rfl
+        | none =>
+          rw [show core.option.Option.is_none (none : Option _) = true from rfl, if_pos rfl] at stp
+          cases bd with
+          | true => rw [if_pos rfl] at stp; ok_inj stp; subst stp; intro hr; cases hr
+          | false =>
+            rw [if_neg (by decide)] at stp
+            peel_bind stp as _; peel_bind stp as _; peel_bind stp as _; peel_bind stp as _
+            ok_inj stp
+      · dsimp only at stp
+        rw [if_neg hbi_lt] at stp
+        ok_inj stp; subst stp
+        cases bd with
+        | true => intro hr; cases hr
+        | false =>
+          cases out with
+          | none => intro h; cases h
+          | some v =>
+            intro hr
+            have hv : v = (b0, k0, false) := by simpa using hr
+            subst hv
+            exact hsome rfl _ rfl rfl
+  obtain ⟨k'', hl'', hk''⟩ := hinv
+  rw [hl''] at hl1; simp only [Result.ok.injEq, Prod.mk.injEq, Option.some.injEq] at hl1
+  obtain ⟨⟨rfl, rfl, -⟩, -⟩ := hl1
+  exact ⟨rfl, hk''⟩
+
+/-- Every row inside an open `src_projs` window `(ss0, m)` stays in the opening block `b0`
+at sequential instruction offset `(k0 + 1) + (ss' - (ss0 + 1))`. -/
+theorem hrow_blk_of_open {f : BeamcCore.Opt.ssa.SsaFunction}
+    {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {ss0 : Std.U32}
+    {b0 k0 : Std.Usize}
+    (h0 : certcheck_mach.path_check.src_row_at f pc ss0 = ok (some (b0, k0, false)))
+    {ss' : Nat} (hss' : ss' < 2 ^ 32) (hgt : ss0.val < ss')
+    (hopen : ∀ r, ss0.val < r → r < ss' → ∀ (hr : r < 2 ^ 32), ∃ rb rk rsb rins,
+      certcheck_mach.path_check.src_row_at f pc (Std.U32.ofNatCore r hr) = ok (some (rb, rk, false)) ∧
+      f.blocks.val[rb.val]? = some rsb ∧ rsb.instrs.val[rk.val]? = some rins ∧
+      certcheck_mach.path_check.row_closes_proj rins = ok false)
+    {b k : Std.Usize}
+    (hrow : certcheck_mach.path_check.src_row_at f pc (Std.U32.ofNatCore ss' hss') = ok (some (b, k, false))) :
+    b.val = b0.val ∧ k.val = (k0.val + 1) + (ss' - (ss0.val + 1)) := by
+  have hind : ∀ d (hd : ss0.val + 1 + d ≤ ss'),
+      ∀ (bd kd : Std.Usize),
+        certcheck_mach.path_check.src_row_at f pc (Std.U32.ofNatCore (ss0.val + 1 + d) (by omega)) =
+          ok (some (bd, kd, false)) →
+        bd = b0 ∧ kd.val = k0.val + 1 + d := by
+    intro d
+    induction d with
+    | zero =>
+      intro hd bd kd hbd
+      have := src_row_at_succ_in_block h0 hbd (by simp)
+      exact ⟨this.1, by simpa using this.2⟩
+    | succ d ih =>
+      intro hd bd kd hbd
+      obtain ⟨rb, rk, -, -, hrb, -, -, -⟩ := hopen (ss0.val + 1 + d) (by omega) (by omega) (by omega)
+      have ⟨hrb_eq, hrk_eq⟩ := ih (by omega) rb rk hrb
+      have ⟨hbd_eq, hkd_eq⟩ := src_row_at_succ_in_block hrb hbd (by simp; omega)
+      exact ⟨hbd_eq.trans hrb_eq, by omega⟩
+  have heq : ss0.val + 1 + (ss' - (ss0.val + 1)) = ss' := by omega
+  have hres := hind (ss' - (ss0.val + 1)) (by omega) b k (by
+    convert hrow using 2; exact UScalar.eq_of_val_eq (by simp [heq]))
+  exact ⟨congrArg UScalar.val hres.1, hres.2⟩
 
 /-- **One leaf per value in the arena an event leaves**, before the path's last step. -/
 theorem valUniq_next {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
