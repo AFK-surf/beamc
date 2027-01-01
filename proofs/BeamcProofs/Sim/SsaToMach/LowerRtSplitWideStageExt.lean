@@ -341,7 +341,7 @@ private theorem atSyncChainOf_of_splitCodeExt
     (hs : BeamcProofs.Top.AtSyncChainOf LowerRtReductionTrace.ErasableCheck T m pc) :
     BeamcProofs.Top.AtSyncChainOf LowerRtReductionTrace.ErasableCheck U m pc := by
   induction hs with
-  | @call m pc blk hblk hc =>
+  | @call pc blk hblk hc =>
     have hnot : ¬ ∃ c, chains c ∧ c.m = m ∧ c.a ≤ pc ∧ pc < c.a + c.rows.length := by
       rintro ⟨c, hc', rfl, hlo, hhi⟩
       have hidx : pc - c.a < c.rows.length := by omega
@@ -353,7 +353,7 @@ private theorem atSyncChainOf_of_splitCodeExt
     have hsame := code.same m pc hnot
     rw [hblk] at hsame
     exact .call hsame.symm hc
-  | @check m pc blk hblk her _ ih =>
+  | @check pc blk hblk her _ ih =>
     have hnot : ¬ ∃ c, chains c ∧ c.m = m ∧ c.a ≤ pc ∧ pc < c.a + c.rows.length := by
       rintro ⟨c, hc', rfl, hlo, hhi⟩
       have hidx : pc - c.a < c.rows.length := by omega

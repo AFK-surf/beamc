@@ -325,7 +325,7 @@ theorem atSyncChainOf_compact_fwd
     BeamcProofs.Top.AtSyncChainOf ErasableCheck (compact retained program) m
       (Opt.FullPassSound.Compaction.position (retained m) pc) := by
   induction h with
-  | @call m pc blk hblk hc =>
+  | @call pc blk hblk hc =>
     have hret : retained m pc = true := by
       cases hr : retained m pc with
       | true => rfl
@@ -341,7 +341,7 @@ theorem atSyncChainOf_compact_fwd
     | prim p => cases p with | mk op _ _ _ => cases op <;> exact hc
     | control c => cases c <;> exact hc
     | ext e => cases e <;> exact hc
-  | @check m pc blk hblk her _ ih =>
+  | @check pc blk hblk her _ ih =>
     cases hr : retained m pc with
     | false =>
       have hpos : Opt.FullPassSound.Compaction.position (retained m) (pc + 1) =
@@ -397,8 +397,7 @@ theorem atSyncChainOf_compact_bwd
         have hpos : Opt.FullPassSound.Compaction.position (retained m) (pc + 1) =
             Opt.FullPassSound.Compaction.position (retained m) pc := by
           simp [Opt.FullPassSound.Compaction.position_next, hr]
-        refine .check hblk her (ih (pc + 1) (by omega) ?_)
-        rwa [hpos]
+        exact .check hblk her (ih (pc + 1) (by omega) (hpos ▸ hc))
       | true =>
         have hpos : Opt.FullPassSound.Compaction.position (retained m) (pc + 1) =
             Opt.FullPassSound.Compaction.position (retained m) pc + 1 := by
