@@ -750,9 +750,9 @@ theorem jcc_ext {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
                       have ha' : a = ssc := by
                         rw [List.getElem?_eq_getElem hlt, ← hget] at ha
                         exact Option.some.inj ha.symm
-                      subst ha'
+                      subst a
                       exact ⟨{ ssc with next := val1 }, by simp [hlt], ⟨rfl, rfl, rfl, rfl⟩⟩
-                    · exact ⟨a, by rw [List.getElem?_set_ne hix]; exact ha, Same.refl a⟩
+                    · exact ⟨a, by rw [List.getElem?_set_ne (Ne.symm hix)]; exact ha, Same.refl a⟩
                   have e1s : Ext { p7 with steps := backc { ssc with next := val1 } }
                       { p7 with steps := back1 { ss1 with kind := sk } } :=
                     Ext.setKind hm1 (by
