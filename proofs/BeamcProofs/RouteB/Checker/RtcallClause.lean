@@ -737,9 +737,9 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
               | none =>
                 have e' := Result.ok_injective hcl_eq; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
               | some i1 =>
-                match i1 with
-                | 0#uscalar =>
-                  obtain ⟨i2, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                dsimp only at hcl_eq
+                split at hcl_eq
+                · obtain ⟨i2, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
                   obtain ⟨⟨a, ar1⟩, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
                   obtain ⟨i3, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
                   obtain ⟨⟨b, ar2⟩, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
@@ -758,8 +758,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
                   obtain ⟨i6, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
                   obtain ⟨v, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
                   have e' := Result.ok_injective hcl_eq; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
-                | 1#uscalar =>
-                  obtain ⟨i2, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                · obtain ⟨i2, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
                   obtain ⟨⟨a, ar1⟩, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
                   obtain ⟨i3, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
                   obtain ⟨⟨b, ar2⟩, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
@@ -778,8 +777,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
                   obtain ⟨i6, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
                   obtain ⟨v, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
                   have e' := Result.ok_injective hcl_eq; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
-                | _ =>
-                  have e' := Result.ok_injective hcl_eq; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
+                · have e' := Result.ok_injective hcl_eq; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
             | _ =>
               unfold mach_verify.segprod.one_op at e
               dsimp only at e
