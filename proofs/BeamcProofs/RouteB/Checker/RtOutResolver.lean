@@ -934,9 +934,7 @@ theorem back_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
   · rw [seenV]
     exact held_core R0 S hg H ha BS (R' := Reads.ofState (asBack (R.T.st k'.1) w (cl.pos.val + 1)).m) hr0 hbar notMap
 
-set_option maxHeartbeats 1000000 in
-/-- **What a packed resolver's call did** (`StepFacts.out` there): its builtin returned, the source past its row or
-owing its return, or it raised, the source raising the same. -/
+set_option maxHeartbeats 800000 in
 /-- **A handler-call's cold trampoline label is no propagation block** (`MovRI r0, TERM_THE_NON_VALUE; Jmp l_chk`
 where `Label l_chk` is followed by `CmpRI cret, TERM_THE_NON_VALUE`). -/
 theorem not_prop_of_resolver_handler_call {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
@@ -987,10 +985,12 @@ theorem not_prop_of_resolver_handler_call {p : mach_verify.segprod.Prod} {mf : B
     rename_i htrampt
     have hmo1_eq : mo1 = .Jcc .Eq l_rerr := by
       have hg := BeamcProofs.RouteB.Checker.MacroWindow.op_at hi3 hmo1
+      simp only [show (2#usize).val = 2 from rfl] at hg
       rw [hjcc] at hg; exact Option.some.inj hg.symm
     have hlr_eq : l_rerr' = l_rerr := by subst hmo1_eq; exact (Result.ok_injective hl_rerr).symm
     have hmo3_eq : mo3 = .Label l_chk := by
       have hg := BeamcProofs.RouteB.Checker.MacroWindow.op_at hi5 hmo3
+      simp only [show (4#usize).val = 4 from rfl] at hg
       rw [hlbl] at hg; exact Option.some.inj hg.symm
     have hlc_eq : l_chk' = l_chk := by subst hmo3_eq; exact (Result.ok_injective hl_chk').symm
     rw [hlr_eq, hlc_eq] at htramp
@@ -1040,18 +1040,20 @@ theorem not_prop_of_resolver_handler_call {p : mach_verify.segprod.Prod} {mf : B
     have hjmpt : jmp_ok = true := by cases jmp_ok <;> simp [hmovt] at hb1; rfl
     have hm6 := BeamcProofs.RouteB.Checker.MacroWindow.op_at hi12 hmo6
     have hm7 := BeamcProofs.RouteB.Checker.MacroWindow.op_at hi10 hmo7
+    simp only [show (1#usize).val = 1 from rfl] at hm6
+    simp only [show (2#usize).val = 2 from rfl] at hm7
     have hmo6_eq : ∃ d v, mo6 = .MovRI d v := by
       cases mo6 <;> simp only at hmov <;> first
         | (cases Result.ok_injective hmov; simp at hmovt)
         | (obtain ⟨_, _, hmov⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hmov
            obtain ⟨_, _, hmov⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hmov
            exact ⟨_, _, rfl⟩)
-    have hmo7_eq : ∃ lc, mo7 = .Jmp lc := by
+    have hmo7_eq : mo7 = .Jmp l_chk := by
       cases mo7 <;> simp only at hjmp <;> first
-        | exact ⟨_, rfl⟩
+        | (rename_i lc; have : lc = l_chk := by simpa [hjmpt] using Result.ok_injective hjmp; rw [this])
         | (cases Result.ok_injective hjmp; simp at hjmpt)
     obtain ⟨d, v, rfl⟩ := hmo6_eq
-    obtain ⟨lc, rfl⟩ := hmo7_eq
+    rw [hmo7_eq] at hm7
     exact ⟨d, v, hm6, hm7⟩
   obtain ⟨d, v, hm1, hm2⟩ := htramp
   obtain ⟨i0, i2, hlt0, hi0, hncl0, hi2, htail⟩ := hblk
@@ -1083,7 +1085,7 @@ theorem not_prop_of_resolver_handler_call {p : mach_verify.segprod.Prod} {mf : B
       subst hj_eq
       rw [hm2] at hjmp
       have hl'_eq : l' = l_chk := by cases Option.some.inj hjmp; rfl
-      subst hl'_eq
+      rw [hl'_eq] at hlpt
       obtain ⟨l'', hlb, hlt'⟩ := hlp.2 l_chk.val tgt hlpt hnt
       have hl_lt : l_chk.val < mf.num_labels.val := hbelow _ _ hlbl
       have hlen_lt : l_chk.val + 1 < p.label_pos.val.length := by have := hlp.1; omega
@@ -1106,6 +1108,9 @@ theorem not_prop_of_resolver_handler_call {p : mach_verify.segprod.Prod} {mf : B
   · exact seg_bad (.inl hi2) hseg
   · exact seg_bad (.inr ⟨f, hfe⟩) hseg
 
+set_option maxHeartbeats 1000000 in
+/-- **What a packed resolver's call did** (`StepFacts.out` there): its builtin returned, the source past its row or
+owing its return, or it raised, the source raising the same. -/
 theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) (x86 : P.arch = Arch.x86) {g : Nat}
     (hg : g < P.nfun) (G : MoveStat P g) (B : BifStat P g) (hmf : MfIn P.arch.csrs P.prog g (P.W g).mf)
     (frame : P.prog.frameSize g = (P.W g).mf.frame_size.val) {dep : Nat → Nat → Bool}
@@ -1311,7 +1316,8 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
             rw [hjcc] at hget
             exact Option.some.inj hget.symm
           rw [hmo1_eq] at hjcc_ok
-          have hlp0 := (F.table.inv ci0 H.hs).lp
+          have hlp0 : LP (P.W g).mf (P.W g).p0.label_pos := by
+            rw [hok.pb.2.labelPos]; exact hok.pb.1
           exact not_prop_of_resolver_handler_call hrH hjcc hlp0 F.table.below F.table.uniq hjcc_ok
         · exact absurd hT hnt
       refine .resolver ⟨atR, nhR, ?_, RetSiteOf.not_stepAt_resolver (by rw [ft]; exact F.table) S.uniq atR,
