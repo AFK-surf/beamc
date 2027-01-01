@@ -1341,7 +1341,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
       have hfrN : fr = ssa_sym.sym.NONE := by
         by_contra hneF
         have hlt := r2 h2.left fr.val (Nat.zero_le _) (by
-          rw [hidx]; exact BeamcProofs.CertCheck.CutWalk.failure_row_lt hfr' hneF) ⟨hneF, rfl⟩
+          rw [hidx]; exact (BeamcProofs.CertCheck.CutWalk.failure_row_lt hfr').resolve_left hneF) ⟨hneF, rfl⟩
         exact hlt
       obtain ⟨iw, hiw, hbw⟩ := Option.map_eq_some_iff.mp h2.blk
       have ho_none : o_sr = none :=
