@@ -726,7 +726,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
             BeamcCore.CertCheck.ssa.verify.instr_edge insM = ok (some eM) ∧
             σ1.frame.point.pc = blockPc X.f X.base bM + kM) ∨
           ∃ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 ∧
-            ∃ (hpx : pi.val < X.cert.paths.val.length), ∃ x' b' sb bu fr (z : BState),
+            ∃ (hpx : pi.val < X.cert.paths.val.length), ∃ x' b' sb bu fr z,
               Relation.ReflTransGen (ContStep (walkBody X.f X.cert.paths.val[pi.val]
                 X.cert.cut.paths.val[pi.val])) (arS0, psS0, wS0, .Bad certcheck.CC_END, 0#usize, true) x' ∧
               RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z ∧

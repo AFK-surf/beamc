@@ -763,7 +763,7 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
     SrcPart X c σ' pi ci ar0 w0 ps' (excVn psT ps' npin vn) pw st2.epoch.val rv' ∨
       (SrcOff X pi ci ar0 w0 ps' st2.epoch.val npin' ∧
         ∃ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 ∧
-          ∃ (hpx : pi.val < X.cert.paths.val.length), ∃ x' b' sb bu fr (z : BState),
+          ∃ (hpx : pi.val < X.cert.paths.val.length), ∃ x' b' sb bu fr z,
             Relation.ReflTransGen (ContStep (walkBody X.f X.cert.paths.val[pi.val]
               X.cert.cut.paths.val[pi.val])) (arS0, psS0, wS0, .Bad certcheck.CC_END, 0#usize, true) x' ∧
             RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z ∧
@@ -771,7 +771,7 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
             z.2.1.next_pair.val = psT.bars.val.length) := by
   by_cases hOffR : SrcOff X pi ci ar0 w0 ps' st2.epoch.val npin' ∧
       ∃ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 ∧
-        ∃ (hpx : pi.val < X.cert.paths.val.length), ∃ x' b' sb bu fr (z : BState),
+        ∃ (hpx : pi.val < X.cert.paths.val.length), ∃ x' b' sb bu fr z,
           Relation.ReflTransGen (ContStep (walkBody X.f X.cert.paths.val[pi.val]
             X.cert.cut.paths.val[pi.val])) (arS0, psS0, wS0, .Bad certcheck.CC_END, 0#usize, true) x' ∧
           RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z ∧
