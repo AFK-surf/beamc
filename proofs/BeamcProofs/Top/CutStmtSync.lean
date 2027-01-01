@@ -201,6 +201,99 @@ theorem compilation_sound_cut {World : Type} (isa : Spec.Mach.LTS) (reds : RedsB
   exact refinesCut_of_addSyncEdge isa reds model obj drainPrefix _ call process native start
     (combine _ sourceOf sim call process native start booted entry safe)
 
+/-- **Close `compilation_sound_cut` from a `NativeRefinesCut` on `lowered` and a
+`SafeHopSyncAt` from `lowered` to `source`.** Uses `NativeRefinesCut.composeHopSyncAt`,
+`NativeRefinesCut.mono_srcEdge`, and `refinesCut_of_addSyncEdge`. -/
+theorem refinesCut_of_lowered_and_hop {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
+    (model : NativeModel isa.St World) (obj : Image)
+    (drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop)
+    {canSyncLow canSyncSrc : State World → Prop}
+    {lowered : FullSsa.Program} {source : BeamToSsa.LiftGuard.SourceProgram}
+    {native : EventState isa.St World} {lowStart srcStart : State World}
+    (hLow : NativeRefinesCut
+      (stripEdge (NativeEdge isa reds model obj))
+      model.abi.strip
+      native
+      (addSyncEdgeAt model.runtime (commutesOf model.link.names) drainPrefix canSyncLow
+        (resumeStep (stripStep (FullSsa.step model.runtime lowered))))
+      (stepEnds (resumeStep (stripStep (FullSsa.step model.runtime lowered))))
+      (fun s tr s' => stripStep (FullSsa.step model.runtime lowered) s = .blocked tr s')
+      lowStart)
+    (hop : SafeHopSyncAt model.runtime (commutesOf model.link.names) drainPrefix
+      canSyncLow canSyncSrc
+      (FullSsa.step model.runtime lowered)
+      (BeamToSsa.LiftGuard.sourceStep model.runtime source)
+      lowStart srcStart)
+    (hsusp : ∀ (hs : ResumableHopSyncAt model.runtime (commutesOf model.link.names) drainPrefix
+        canSyncLow canSyncSrc
+        (stripStep (FullSsa.step model.runtime lowered))
+        (stripStep (BeamToSsa.LiftGuard.sourceStep model.runtime source))
+        lowStart srcStart)
+      {t s tr t'}, hs.hop.sim.related t s →
+      stripStep (FullSsa.step model.runtime lowered) t = .blocked tr t' →
+      ∃ m midTr s' srcTr s'',
+        Opt.FullPassSound.Segment (resumeStep (stripStep (BeamToSsa.LiftGuard.sourceStep model.runtime source)))
+          s m midTr s' ∧
+        stripStep (BeamToSsa.LiftGuard.sourceStep model.runtime source) s' = .blocked srcTr s'' ∧
+        Opt.FullPassSound.eraseInternalEvents (midTr ++ srcTr) =
+          Opt.FullPassSound.eraseInternalEvents tr)
+    (safe : SafeFromCut (sourceStepCutResumed model.runtime model.link.names drainPrefix source)
+      (BeamToSsa.LiftGuard.sourceStep model.runtime source) srcStart) :
+    NativeRefinesCut
+      (stripEdge (NativeEdge isa reds model obj))
+      model.abi.strip
+      native
+      (sourceStepCutResumed model.runtime model.link.names drainPrefix source)
+      (sourceDoneCut model.runtime source)
+      (fun s tr s' => stripStep (BeamToSsa.LiftGuard.sourceStep model.runtime source) s = .blocked tr s')
+      srcStart := by
+  have safeSrc : ∀ n tr s,
+      RelSeg (addSyncEdgeAt model.runtime (commutesOf model.link.names) drainPrefix canSyncSrc
+        (resumeStep (BeamToSsa.LiftGuard.sourceStep model.runtime source))) srcStart n tr s →
+      BeamToSsa.LiftGuard.sourceStep model.runtime source s ≠ .stuck := by
+    intro n tr s seg
+    have segStripped : RelSeg (addSyncEdge model.runtime (commutesOf model.link.names) drainPrefix
+        (resumeStep (stripStep (BeamToSsa.LiftGuard.sourceStep model.runtime source)))) srcStart n
+        (tr.map Event.strip) s := by
+      have go : ∀ {a b : State World} {m : Nat} {t : Trace},
+          RelSeg (addSyncEdgeAt model.runtime (commutesOf model.link.names) drainPrefix canSyncSrc
+            (resumeStep (BeamToSsa.LiftGuard.sourceStep model.runtime source))) a m t b →
+          RelSeg (addSyncEdge model.runtime (commutesOf model.link.names) drainPrefix
+            (resumeStep (stripStep (BeamToSsa.LiftGuard.sourceStep model.runtime source)))) a m
+            (t.map Event.strip) b := by
+        intro a b m t hs
+        induction hs with
+        | nil => exact .nil _
+        | @cons x y z len hd tl step rest ih =>
+          rw [List.map_append]
+          rcases step with base | ⟨_, rfl, pending, w', hsync, rfl⟩
+          · refine .cons (.inl ?_) ih
+            rw [resumeStep_stripStep]
+            exact stripStep_next.mpr base
+          · refine .cons (.inr ⟨rfl, pending, w', hsync, rfl⟩) ih
+      exact go seg
+    have segCut : RelSeg (sourceStepCutResumed model.runtime model.link.names drainPrefix source)
+        srcStart n (tr.map Event.strip) s := by
+      rw [sourceStepCutResumed_eq_addSyncEdge]
+      exact segStripped
+    exact safe n (tr.map Event.strip) s segCut
+  obtain ⟨hs⟩ := hop safeSrc
+  have hs' := hs.strip
+  have composed := NativeRefinesCut.composeHopSyncAt hLow hs' (hsusp hs')
+  have widened : NativeRefinesCut
+      (stripEdge (NativeEdge isa reds model obj))
+      model.abi.strip
+      native
+      (addSyncEdge model.runtime (commutesOf model.link.names) drainPrefix
+        (resumeStep (stripStep (BeamToSsa.LiftGuard.sourceStep model.runtime source))))
+      (sourceDoneCut model.runtime source)
+      (fun s tr s' => stripStep (BeamToSsa.LiftGuard.sourceStep model.runtime source) s = .blocked tr s')
+      srcStart :=
+    composed.mono_srcEdge addSyncEdgeAt_le_addSyncEdge
+  exact NativeRefinesCut.congr_srcEdge
+    (sourceStepCutResumed_eq_addSyncEdge model.runtime model.link.names drainPrefix source).symm
+    widened
+
 end BeamcProofs.Top.CutStmtSync
 
 /-!
