@@ -409,7 +409,7 @@ theorem gcTgt_bif (R0 : Reads) (epo : EpochOpens R) (ha : R.ATrav k0 (i + 1) k')
     (fun a n h => fay.1 a n (BeamcProofs.CertCheck.AddSound.prefix_getElem? (wArena_prefix pre) h)) (G.chk ci hs)
     (wArena_prefix pre) sT.at_
   have sin : SIn (InRoles (P.X g).abi) y.2.1 := by
-    obtain ⟨_, _, _, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, al, hsr, _, _, _, hsm, _, w⟩ := hT
+    obtain ⟨_, _, _, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, al, _, _, hsr, _, _, _, hsm, _, _, _, w⟩ := hT
     have hst : SIn (InRoles (P.X g).abi) stM0 := by
       have hfM := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
       unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hfM

@@ -133,7 +133,7 @@ theorem cmp_next (R0 : Reads) (hA : Accepted X pi ci ar0 w0) (ct : PathTrace X p
     obtain ⟨_, _, _, _, -, -, -, -, h5⟩ := BeamcProofs.CertCheck.EventZones.bifcmp_shape _ _ a hi ha hk nb
     exact ⟨out, A0, S0, S, h1, h2, h3, h4, _, h5⟩
   rcases WalkRun.succ_inv h0 w' with
-      ⟨z, hz, hit⟩ | ⟨z, ar, st, cur, ev, q, hz, hit, ar2, st2, cur2, hte, rfl⟩
+      ⟨z, hz, hit⟩ | ⟨z, ar, st, cur, ev, q, hz, hit, ar2, st2, st3, cur2, hte, -, rfl⟩
   · obtain ⟨rfl, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ w hz hr
       (BeamcProofs.RouteB.Checker.Walk.iter_running hit)
     obtain ⟨_, _, _, _, -, -, -, hf, -⟩ := inv hit (fun e => by rw [hr'] at e; cases e)
