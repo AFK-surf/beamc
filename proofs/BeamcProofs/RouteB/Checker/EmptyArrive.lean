@@ -444,6 +444,7 @@ theorem emptyPos_macro
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin cm ma pw (P.W g) c π i σs (τ.st k))
     (ep : EmptyPos (P.X g) (P.W g) (CutAt P τ.st) c π i (k, E P τ.st τ.len k)) (same : ∀ j < i, π' j = π j)
     (sf : ∀ (ci : Usize) (hs : ci.val < (P.X g).segs.val.length), SegFwd (P.X g).segs.val[ci.val])
+    (np : ¬ InProp P τ.st k')
     (stubB : AtCut P (τ.st k') → ¬ InStub P τ.st k')
     (arm : ∀ pi ci ar0 w0 tr, RunAt (P.X g) c π' i pi ci ar0 w0 tr → ∀ (hs : ci.val < (P.X g).segs.val.length)
       n ch a cl cd t e cond l b, tr[i]? = some (n, ch) → (P.X g).segs.val[ci.val].steps.val[n]? = some a →
@@ -467,14 +468,14 @@ theorem emptyPos_macro
       · -- at i = 0, a Jcc's Float clobber is not a path's start
         exact False.elim (by exact ‹_›)
       · obtain ⟨-, -, hj, -⟩ := hCl; omega
-      · have hle : arr P τ.st k ≤ E P τ.st τ.len k := by unfold E; omega
-        have := hcut.2; omega
-      · have hle : arr P τ.st k ≤ E P τ.st τ.len k := by unfold E; omega
-        have := hcut.2; omega
+      · have hle : arr P τ.st k ≤ E P τ.st τ.len k := by unfold E; exact Nat.le_add_right _ _
+        exact absurd (hcut.2 ▸ hle : E P τ.st τ.len k + 1 ≤ E P τ.st τ.len k) (Nat.not_succ_le_self _)
+      · have hle : arr P τ.st k ≤ E P τ.st τ.len k := by unfold E; exact Nat.le_add_right _ _
+        exact absurd (hcut.2 ▸ hle : E P τ.st τ.len k + 2 ≤ E P τ.st τ.len k) (by omega)
       · obtain ⟨-, ⟨cond, l, hop⟩, -⟩ := hCl
         exact (h.2.1.ne_jcc cond l hop).elim
     · push_neg at h0'
-      exact absurd hCl ((ep pi ci ar0 w0 tr hp _ ch cl hstep hc).2 h0'.1 h0'.2).2
+      exact absurd hCl ((ep pi ci ar0 w0 tr hp _ ch cl hstep hc).2 h0'.1 h0'.2).2.2
   have gone : ∀ pi ci ar0 w0 tr, RunAt (P.X g) c π' i pi ci ar0 w0 tr → ∀ y ch,
       TgtPc (P.X g) (P.W g) pin ci (τ.st k) y → tr[i]? = some (y.2.2.1.step.val, ch) → ∀ cl,
         (P.W g).C ci y.2.2.1.step.val = some cl → LeadCall cl →
@@ -490,7 +491,8 @@ theorem emptyPos_macro
       (P.X g).segs.val[ci.val].steps.val (P.W g).arF ((P.W g).C ci) := T.inv ci hs
   have nE : ∀ d, ¬ EdgeAt (P.W g) cl (τ.st k) d y := by
     intro d he
-    obtain ⟨-, -, ⟨_, _, r⟩, hl, -⟩ := hr
+    have hr0 := hr
+    obtain ⟨-, -, ⟨_, _, r⟩, hl, -⟩ := hr0
     obtain ⟨a1, h1, h2⟩ := armRun_succ r hstep (List.getElem?_eq_getElem hl)
     rcases he.1 with hE | hCl
     · have h3 := edge_end hI' h1 hE hc
@@ -556,7 +558,18 @@ theorem emptyPos_macro
           let y' : BeamcProofs.RouteB.Checker.Walk.WState := (y.1, y.2.1, { y.2.2.1 with step := v }, y.2.2.2)
           exact (edgeAt_atCut F hg hs hI' hf' (show (P.W g).C ci y'.2.2.1.step.val = some cl from hc')
             (EdgeAtPc.edgeAt_taken_clob F hs hI' (y := y') hc' hop hf' hj hb0 hkb hb' hkb' hstep' hopi hcd hst0)).1
-  exact ⟨arr P τ.st k', ⟨hat, stubB hat⟩, rfl⟩
+  refine ⟨fun hE => ?_, fun hCl => ?_⟩
+  · have : ¬ (Cut P τ.st k' ∧ ¬ InProp P τ.st k' ∧ HandlerClobArr P τ.st k') := by
+      intro ⟨_, _, hh⟩; exact False.elim (by exact ‹_›)
+    refine ⟨⟨hat, stubB hat⟩, ?_⟩
+    show 1 = arr P τ.st k'
+    unfold arr
+    rw [ite_eq_right this]
+    rw [ite_eq_left ⟨⟨hat, stubB hat⟩, np, by exact ‹_›⟩]
+  · refine ⟨⟨hat, stubB hat⟩, ?_⟩
+    show 2 = arr P τ.st k'
+    unfold arr
+    rw [ite_eq_left ⟨⟨hat, stubB hat⟩, np, by exact ‹_›⟩]
 
 omit hB nB in
 /-- **The run comes to the op of the walk's next call**, a `FrameExit` too (`reach_call`). -/
@@ -595,6 +608,7 @@ include hg F in
 theorem notCut_macro
     (hP : BeamcProofs.RouteB.Checker.MacroWindow.ProducerOf P)
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin cm ma pw (P.W g) c π i σs (τ.st k))
+    (ep : EmptyPos (P.X g) (P.W g) (CutAt P τ.st) c π i (k, E P τ.st τ.len k))
     (same : ∀ j < i, π' j = π j) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64}
     {tr : List (Nat × Nat)} (hr : RunAt (P.X g) c π' i pi ci ar0 w0 tr)
     (fr : (τ.st k').frames.length ≤ (τ.st k).frames.length) (np : ¬ InProp P τ.st k') (win : ¬ InWindow P τ.st k')
@@ -638,7 +652,21 @@ theorem notCut_macro
         · exact (nE e).elim
     · rcases h.1 with hE | hCl
       · exact (nE (edge_end I ha hE hc)).elim
-      · exact (ncl ci cl y hpc hc hCl).elim
+      · exfalso
+        have hp' : InvPath (P.X g) c π i pi ci ar0 w0 tr :=
+          ⟨hcc, hA, ht, by omega, fun j hj => (hch j (by omega)).trans (same j hj)⟩
+        by_cases h0' : E P τ.st τ.len k = 0 ∨ CutAt P τ.st (k, E P τ.st τ.len k)
+        · rcases (ep pi ci ar0 w0 tr hp' _ ch cl hstep hc).1 h0' with h | h | ⟨-, hcut'⟩ | ⟨-, hcut'⟩ | h
+          · exact False.elim (by exact ‹_›)
+          · obtain ⟨-, -, hj, -⟩ := hCl; omega
+          · have hle : arr P τ.st k ≤ E P τ.st τ.len k := by unfold E; exact Nat.le_add_right _ _
+            exact absurd (hcut'.2 ▸ hle : E P τ.st τ.len k + 1 ≤ E P τ.st τ.len k) (Nat.not_succ_le_self _)
+          · have hle : arr P τ.st k ≤ E P τ.st τ.len k := by unfold E; exact Nat.le_add_right _ _
+            exact absurd (hcut'.2 ▸ hle : E P τ.st τ.len k + 2 ≤ E P τ.st τ.len k) (by omega)
+          · obtain ⟨-, ⟨cond, l, hop⟩, -⟩ := hCl
+            exact (h.2.1.ne_jcc cond l hop).elim
+        · push_neg at h0'
+          exact absurd hCl ((ep pi ci ar0 w0 tr hp' _ ch cl hstep hc).2 h0'.1 h0'.2).2.2
   obtain ⟨j, hkj, hjk, hsj⟩ := reach_op h0 hz thunk T CL hlt hin R (fun h => notB_of_passed R hlt h hB) hf0 nl ha0
   have hfj : (τ.st j).func = g := by rw [hsj]; exact hf0
   have hpj : (τ.st j).m.pc = cl.pos.val := by rw [hsj]; rfl

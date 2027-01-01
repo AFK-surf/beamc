@@ -273,8 +273,8 @@ theorem step_macro {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.
     (hr : RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 tr) :
     ¬ CutAt P τ.st (k', 0) ∧
       EmptyPos (P.X g) (P.W g) (CutAt P τ.st) c (push π i (p.choice i)) (i + 1) (k', 0) := by
-  refine ⟨notCut_macro h0 hz thunk hg F T CL hlt hin hB nB R hP hI push_same hr fr np win tail,
-    emptyPos_macro h0 hz thunk hg F T CL hlt hin hB nB R hI ep push_same sf (fun _ => nst)
+  refine ⟨notCut_macro h0 hz thunk hg F T CL hlt hin hB nB R hP hI ep push_same hr fr np win tail,
+    emptyPos_macro h0 hz thunk hg F T CL hlt hin hB nB R hI ep push_same sf np (fun _ => nst)
       (arm_of_onArm T no hI oa pre) ?_⟩
   -- the run is back from the cold stub at the next boundary
   intro ci n cl cond l sb y hpc hn hc hne nE hop hst
