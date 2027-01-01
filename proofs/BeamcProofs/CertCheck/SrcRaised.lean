@@ -658,8 +658,8 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
         obtain ⟨_, -, hb1'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey'
         obtain ⟨_, -, hb2'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1'
         obtain ⟨_, -, hb3'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb2'
-        obtain ⟨_, -, hb4'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb3'
-        by_cases hne : _ = true
+        obtain ⟨ei, -, hb4'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb3'
+        by_cases hne : (ei != ssa_sym.sym.NONE) = true
         · rw [if_pos hne] at hb4'
           obtain ⟨_, -, hb5'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb4'
           have := Option.some.inj (Result.ok_injective hb5')
@@ -760,8 +760,8 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
           (b', z.2.2.2.1.val) :=
         BeamcProofs.SsaSym.Ext.envDenote_cleared env_ps2 hcl
       have hedge_step : BeamcProofs.Opt.Extracted.Sroa.PosEdge X.f (b', z.2.2.2.1.val) (t'.val, 0) :=
-        ⟨sb, h2.hsb, .inr (.inl ⟨_, t, hins, by simp [BeamcProofs.Opt.Extracted.MergeBlocksPreds.sideExit],
-          by simp [htt], by rwa [htt]⟩)⟩
+        ⟨sb, h2.hsb, .inr (.inl ⟨_, t0, hins, by simp [BeamcProofs.Opt.Extracted.MergeBlocksPreds.sideExit],
+          by simp [htt'], by rw [htt']; exact (List.getElem?_eq_some_iff.mp htb).1⟩)⟩
       have hedge : BeamcProofs.Opt.Extracted.Sroa.PReach X.f (t'.val, 0) :=
         Relation.ReflTransGen.tail at1.reach hedge_step
       have envc_edge : BeamcProofs.SsaSym.Ext.EnvDenote (absArena z.1) Es X.f X.entry psr σ1.frame.regs
