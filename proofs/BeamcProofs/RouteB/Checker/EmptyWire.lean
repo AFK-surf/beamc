@@ -205,20 +205,27 @@ theorem step_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
         obtain ⟨_, _, ks, _, _, hl, hk1, -, -⟩ := BeamcProofs.CertCheck.JccSteps.jcc_end cl0 hop
           (by omega : cl0.pB.steps.val.length ≤ y0.2.2.1.step.val + 1) hb' hkb'
         have hlen_tot : cl0.pA.steps.val.length = cl0.pB.steps.val.length + 3 := by
-          have hlen := congrArg List.length hk1
-          simp only [BeamcProofs.CertCheck.JccSteps.kinds, List.length_map, List.length_append, List.length_cons, List.length_nil] at hlen
           rcases hl with ⟨-, -, ⟨cd0, t0, e0, rfl | rfl⟩⟩ | ⟨sb', -, hsb'⟩
           · obtain ⟨m, hm1, hkm⟩ := EventTgt.kind_at (by omega : cl0.pB.steps.val.length ≤ y0.2.2.1.step.val) hb hk1
             have : m = 1 := by omega
             subst this; simp [hkb] at hkm
-          · simp only [List.length_cons, List.length_nil] at hlen; omega
-          · rcases hsb' with ⟨-, -, -, -, -, -, -, rfl⟩; simp only [List.length_cons, List.length_nil] at hlen; omega
-        have hin0 : BeamcProofs.CertCheck.SegprodLinkWalk.Inner cl0 y0.2.2.1.step.val :=
-          ⟨by omega, (List.getElem?_eq_some_iff.mp hb).1⟩
-        obtain ⟨h1', -⟩ := I0.stay _ a0 cl0 ha0 hc0 hin0 (.inr hdone) (by intro h; rw [hkf] at h; cases h)
-        have ha_next : (P.X g).segs.val[ci'.val].steps.val[a0.next.val]? = some (P.X g).segs.val[ci'.val].steps.val[a0.next.val] := by
-          have hlt_n' : a0.next.val < (P.X g).segs.val[ci'.val].steps.val.length := (I0.lt h1')
-          exact List.getElem?_eq_getElem hlt_n'
+          · have hlen := congrArg List.length hk1
+            simp only [BeamcProofs.CertCheck.JccSteps.kinds, List.length_map, List.length_append, List.length_cons, List.length_nil] at hlen; omega
+          · rcases hsb' with ⟨-, -, -, -, -, -, -, rfl⟩
+            have hlen := congrArg List.length hk1
+            simp only [BeamcProofs.CertCheck.JccSteps.kinds, List.length_map, List.length_append, List.length_cons, List.length_nil] at hlen; omega
+        have hne_none : a0.next ≠ opt_verify.seg.NONE := by
+          intro h0
+          rcases h1 with ⟨_, _, hnx⟩ | ⟨_, _, _, hk_br, -⟩
+          · obtain ⟨a_next, ha_next⟩ := EmptyInner.armRun_step r0 h'
+            have hlt_nx := (List.getElem?_eq_some_iff.mp ha_next).1
+            have hcap := I0.cap
+            rw [← hnx, h0] at hlt_nx; omega
+          · rw [hkf] at hk_br; cases hk_br
+        obtain ⟨h1', -⟩ := I0.stay _ a0 cl0 ha0 hc0 ⟨by omega, (List.getElem?_eq_some_iff.mp hb).1⟩ (.inr hdone) hne_none
+        have hlt_n' : a0.next.val < (P.X g).segs.val[ci'.val].steps.val.length := I0.lt h1'
+        have ha_next : (P.X g).segs.val[ci'.val].steps.val[a0.next.val]? = some ((P.X g).segs.val[ci'.val].steps.val[a0.next.val]'hlt_n') :=
+          List.getElem?_eq_getElem hlt_n'
         obtain ⟨-, b_next, hb_next, -⟩ := EmptyInner.pushed_step I0 (by intro _ _ hr; rw [hdone] at hr; cases hr) ha_next h1'
         have h_in : a0.next.val < cl0.pA.steps.val.length := (List.getElem?_eq_some_iff.mp hb_next).1
         omega
