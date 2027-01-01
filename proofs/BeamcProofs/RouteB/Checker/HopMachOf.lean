@@ -541,13 +541,13 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
             omega)]
           rw [hsetc, hi2_eq, List.getElem?_set_self (by rw [← hi2_eq]; exact hltc)]
         have hssc_w : ssc.writes = v := by
-          rw [hss_c]
-          have h6_get := (BeamcProofs.CertCheck.SegprodTrace.push_edge_ext hp6).mono.get _ _ (by
-            rw [h5s, List.getElem?_append_right (by omega), show y.2.2.1.step.val - p4.steps.val.length = 0 by omega]
-            simp)
+          have h5_get : p5.steps.val[y.2.2.1.step.val]? = some (BeamcProofs.CertCheck.SegprodTrace.fresh .Float v) := by
+            rw [h5s, List.getElem?_append_right (by rw [hj, len4]), show y.2.2.1.step.val - p4.steps.val.length = 0 by rw [hj, len4]; omega]
+            rfl
+          have h6_get := (BeamcProofs.CertCheck.SegprodTrace.push_edge_ext hp6).mono.get _ _ h5_get
           obtain ⟨a6, ha6, hsame6⟩ := h6_get
           have hi2_get : p6.steps.val[i2.val]? = some ssc := by
-            rw [List.getElem?_eq_getElem hltc]
+            rw [List.getElem?_eq_getElem hltc, ← hss_c]
           rw [hi2_eq] at hi2_get
           rw [ha6] at hi2_get; cases hi2_get
           exact hsame6.2.1.symm
@@ -559,7 +559,7 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
         | inCall _ hb1 same _ =>
           rw [← hp_eq] at hb1
           rw [hstep_b] at hb1; cases hb1
-          have hstay_n := (I.stay _ _ _ hstp hc ⟨by omega, by have := (List.getElem?_eq_some_iff.mp hb').1; omega⟩
+          have hstay_n := (I.stay _ _ _ hstp hc ⟨by omega, .inl (by have := (List.getElem?_eq_some_iff.mp hb').1; omega)⟩
             (.inr hdone) hne_stp).2 (fun _ _ hr' => by rw [hdone] at hr'; cases hr') _ (by rw [← hp_eq]; exact hstep_b)
           refine ⟨by rw [hstay_n, hval2_eq], ?_⟩
           rw [BeamcProofs.Ssa.deref_val, ← same.2.1, hssc_w, hv_val]
@@ -589,8 +589,10 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
         have hset_len : (back1 { ss1 with kind := sk0 }).val.length = p5.steps.val.length := by
           obtain ⟨-, -, hset1⟩ := BeamcProofs.CertCheck.SegprodTrace.index_mut_elem hm1
           rw [hset1, List.length_set]
-        have := (List.getElem?_eq_some_iff.mp hb').1; rw [← hp_eq] at this
-        have := hset_len; have := hlen5; have := len4
+        have hlt_b' := (List.getElem?_eq_some_iff.mp hb').1
+        rw [← hp_eq] at hlt_b'
+        change y.2.2.1.step.val + 1 < (back1 { ss1 with kind := sk0 }).val.length at hlt_b'
+        rw [hset_len, hlen5, len4] at hlt_b'
         omega
   -- split macro vs empty steps so `hcl_n` is only used where `k.2 = R.E k.1`
   by_cases he : k.2 = R.E k.1
