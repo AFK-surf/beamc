@@ -3777,7 +3777,7 @@ theorem callFun_drain_of_bif
   | fn target captures =>
     dsimp only at hnext ⊢
     cases target with
-    | local modAtom index arity =>
+    | «local» modAtom index arity =>
       dsimp only at hnext ⊢
       by_cases hlen : args.length ≠ arity
       · rw [if_pos hlen] at hnext ⊢
