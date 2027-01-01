@@ -3180,7 +3180,8 @@ private theorem bar_res_step_uniq (R0 : Reads) (gcG : GcGrows)
     unfold CurRun; simpa [BeamcProofs.Ssa.deref_val] using crun
   have hpwS : psS0.bars.val.Pairwise (fun a b => a.step.val < b.step.val) := by
     rw [hpsS0]
-    exact bars_pairwise_lt sf hw2 rfl cr0 (by simp [startP])
+    have h := BeamcProofs.CertCheck.SrcBarPart.bars_pairwise_lt sf hw2
+    exact h rfl cr0 (by simp [startP])
   obtain ⟨s0, np0, nb0⟩ := srcStart_zero hs_copy
   have hnd : (X.cert.paths.val[pi.val].pairs.val.map Prod.fst).Nodup := by
     rw [List.nodup_iff_injective_getElem]
