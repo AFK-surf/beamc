@@ -249,7 +249,7 @@ theorem silent_run_at (hP : ProducerOf P) (F : FnFacts P g) (E0 : EntryLabel P g
     subst hx'
     rw [← hz', ← hy]
     refine silent_run_out h0 hz thunk T F E0 hg hlt hin hB R hf hs hc a nl nj nc
-      (R.res c'.op ?_ (goto_notExit c' hr))
+      (R.res c'.op ?_ (goto_notExit c' hr)) nhj
     have e : (τ.st k).m.pc = c'.pos.val := congrArg Prod.fst hz'
     unfold opOf MachEv.Prog.opAt
     rw [hf, T.code, e]
@@ -266,7 +266,7 @@ theorem silent_run (hP : ProducerOf P) (F : FnFacts P g) (E0 : EntryLabel P g) (
     (nhj : ∀ m, k ≤ m → m < k' → τ.st m = movePc (τ.st k) c.pos.val → ¬ HandlerJump P (τ.st (m + 1))) :
     ∃ n, AbsorbS P.arch mabi P.prog P.tbl P.runtime (P.W g).mf (P.W g).sigs (P.W g).atoms ((τ.st k).m.pc, d)
         c.entry n ∧ (∀ i, k < i → i ≤ k + n → ¬ B P τ.st i) ∧ B P τ.st (k + n + 1) :=
-  have ⟨n, h1, h2, h3, _⟩ := silent_run_at (mabi := mabi) h0 hz thunk T hP F E0 hg hlt hin hB R hf hs hc a nl nj nc
+  have ⟨n, h1, h2, h3, _⟩ := silent_run_at (mabi := mabi) h0 hz thunk T hP F E0 hg hlt hin hB R hf hs hc a nl nj nc nhj
   ⟨n, h1, h2, h3⟩
 
 end Run

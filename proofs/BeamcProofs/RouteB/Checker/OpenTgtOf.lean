@@ -569,7 +569,8 @@ theorem next_row (Sh : P.Shared) (CL : CutLabels P g) (hg : g < P.nfun) {k k' : 
         have hci' : P.tbl.calleeAt P.prog (τ.st (i + 1)).func (q.val + 5) = some cal := by
           rw [hfn', ← hq5]; exact hci
         unfold MachEv.AbiTable.calleeAt at hci'
-        simp [MachEv.Prog.opAt, T.code, hcmp1, hfn', hfi] at hci'
+        rw [hfn', hfi] at hcmp1 hci'
+        simp [MachEv.Prog.opAt, T.code, hcmp1] at hci'
       · obtain ⟨hpc', -⟩ := hr'; rw [hpc'] at hpq; omega
       · obtain ⟨hpc', hfn', -⟩ := hr'
         rcases hpc' with hpc' | hpc'
@@ -577,7 +578,8 @@ theorem next_row (Sh : P.Shared) (CL : CutLabels P g) (hg : g < P.nfun) {k k' : 
           have hci' : P.tbl.calleeAt P.prog (τ.st (i + 1)).func (q.val + 5) = some cal := by
             rw [hfn', ← hq5]; exact hci
           unfold MachEv.AbiTable.calleeAt at hci'
-          simp [MachEv.Prog.opAt, T.code, hcmp1, hfn', hfi] at hci'
+          rw [hfn', hfi] at hcmp1 hci'
+          simp [MachEv.Prog.opAt, T.code, hcmp1] at hci'
         · have hci' : P.tbl.calleeAt P.prog (τ.st (i + 1)).func (τ.st (i + 1)).m.pc = some cal := by
             rw [hfn', hpc']; exact hci
           unfold MachEv.AbiTable.calleeAt at hci'
