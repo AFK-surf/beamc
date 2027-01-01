@@ -1192,8 +1192,7 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
       · split at htramp
         · obtain ⟨i7, -, htramp⟩ := (bind_eq_ok _ _ _).mp htramp
           obtain ⟨⟨r, b⟩, hrb, htramp⟩ := (bind_eq_ok _ _ _).mp htramp
-          have hp4e : p4 = ({ ri := r, label_pos := lp', cut_of := co', frame := fr', steps := st', ends := en',
-              resolved := re', resolver_pos := rp', last_callind := lc', exc_branches := eb' } : mach_verify.segprod.Prod) :=
+          have hp4e : p4 = mach_verify.segprod.Prod.mk r lp' co' fr' st' en' re' rp' lc' eb' :=
             (Prod.mk.inj (Result.ok_injective htramp)).1.symm
           have hri_eq : r = ri' := by
             split at hrb
@@ -1226,8 +1225,7 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
       · exact (Prod.mk.inj (Result.ok_injective htramp)).1.symm
     subst hp4
     let p_lhs : mach_verify.segprod.Prod :=
-      { ri := ri', label_pos := lp', cut_of := co', frame := fr', steps := st, ends := en,
-        resolved := re, resolver_pos := rp, last_callind := lc, exc_branches := eb }
+      mach_verify.segprod.Prod.mk ri' lp' co' fr' st en re rp lc eb
     have htramp' :
         (if h1 != opt_verify.seg.NONE then
           if l_chk != opt_verify.seg.NONE then
