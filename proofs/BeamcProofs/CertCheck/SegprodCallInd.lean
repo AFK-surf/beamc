@@ -1192,7 +1192,8 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
       · split at htramp
         · obtain ⟨i7, -, htramp⟩ := (bind_eq_ok _ _ _).mp htramp
           obtain ⟨⟨r, b⟩, hrb, htramp⟩ := (bind_eq_ok _ _ _).mp htramp
-          have hp4e : p4 = { ⟨ri', lp', co', fr', st', en', re', rp', lc', eb'⟩ with ri := r } :=
+          have hp4e : p4 = ({ ri := r, label_pos := lp', cut_of := co', frame := fr', steps := st', ends := en',
+              resolved := re', resolver_pos := rp', last_callind := lc', exc_branches := eb' } : mach_verify.segprod.Prod) :=
             (Prod.mk.inj (Result.ok_injective htramp)).1.symm
           have hri_eq : r = ri' := by
             split at hrb
@@ -1224,6 +1225,9 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
         · exact (Prod.mk.inj (Result.ok_injective htramp)).1.symm
       · exact (Prod.mk.inj (Result.ok_injective htramp)).1.symm
     subst hp4
+    let p_lhs : mach_verify.segprod.Prod :=
+      { ri := ri', label_pos := lp', cut_of := co', frame := fr', steps := st, ends := en,
+        resolved := re, resolver_pos := rp, last_callind := lc, exc_branches := eb }
     have htramp' :
         (if h1 != opt_verify.seg.NONE then
           if l_chk != opt_verify.seg.NONE then
@@ -1262,14 +1266,9 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
                   else ok (ri', false)
                 else ok (ri', false)
               else ok (ri', false)
-            ok (({ ri := ri', label_pos := lp', is_cut := co', frame := fr', steps := st, entry := en,
-                   resolved := re, resolver_pos := rp, last_callind := lc, entry_back := eb } : mach_verify.segprod.Prod), b)
-          else ok (({ ri := ri', label_pos := lp', is_cut := co', frame := fr', steps := st, entry := en,
-                     resolved := re, resolver_pos := rp, last_callind := lc, entry_back := eb } : mach_verify.segprod.Prod), false)
-        else ok (({ ri := ri', label_pos := lp', is_cut := co', frame := fr', steps := st, entry := en,
-                   resolved := re, resolver_pos := rp, last_callind := lc, entry_back := eb } : mach_verify.segprod.Prod), false)) =
-          ok (({ ri := ri', label_pos := lp', is_cut := co', frame := fr', steps := st, entry := en,
-                 resolved := re, resolver_pos := rp, last_callind := lc, entry_back := eb } : mach_verify.segprod.Prod), tramp_ok) := by
+            ok (p_lhs, b)
+          else ok (p_lhs, false)
+        else ok (p_lhs, false)) = ok (p_lhs, tramp_ok) := by
       by_cases h1n : (h1 != opt_verify.seg.NONE) = true
       · rw [if_pos h1n] at htramp ⊢
         by_cases hln : (l_chk != opt_verify.seg.NONE) = true
@@ -1285,8 +1284,8 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
           rw [(Prod.mk.inj (Result.ok_injective htramp)).2]
       · rw [if_neg h1n] at htramp ⊢
         rw [(Prod.mk.inj (Result.ok_injective htramp)).2]
-    refine (bind_eq_ok _ _ _).mpr ⟨(⟨ri', lp', co', fr', st, en, re, rp, lc, eb⟩, tramp_ok), htramp', ?_⟩
-    dsimp only
+    refine (bind_eq_ok _ _ _).mpr ⟨(p_lhs, tramp_ok), htramp', ?_⟩
+    dsimp only [p_lhs]
     have hr : Rest ⟨ri', lp', co', fr', st, en, re, rp, lc, eb⟩
         ⟨ri', lp', co', fr', st', en', re', rp', lc', eb'⟩ := ⟨rfl, rfl, rfl, rfl⟩
     rw [stub_at_congr hr, propBlock_congr hr] at h
