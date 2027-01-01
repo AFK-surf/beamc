@@ -383,7 +383,8 @@ def RaiseEnd (f : BeamcCore.Opt.ssa.SsaFunction) (pc : BeamcCore.Opt.opt_verify.
     pc.f_arms.val[pc.f_blocks.val.length - 1]? = some arm ∧ f.blocks.val[b.val]? = some sb ∧
     opt_verify.cut.failure_row sb arm = ok fr ∧ fr ≠ ssa_sym.sym.NONE ∧
     ((∃ d m fn xs, sb.instrs.val[fr.val]? = some (.CallBif d m fn xs (some t))) ∨
-      (∃ ds pa, sb.instrs.val[fr.val]? = some (.Prim ds .MapGetElements pa (some t))))
+      (∃ ds pa, sb.instrs.val[fr.val]? = some (.Prim ds .MapGetElements pa (some t))) ∨
+      (∃ d m fn xs, sb.instrs.val[fr.val]? = some (.CallApply d m fn xs (some t))))
 
 theorem RaiseEnd.ne {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
     (h : RaiseEnd f pc) : pc.f_blocks.val ≠ [] := by

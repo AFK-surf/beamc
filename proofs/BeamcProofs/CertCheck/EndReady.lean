@@ -654,7 +654,8 @@ theorem raise_row {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {u y : BState}
     (hs : ContStep (blkBody f px b fr n) u y) (hl : y.2.2.2.2 ≠ none) (nb : ∀ e, y.2.2.2.2 ≠ some (.Bad e))
     {sb : BeamcCore.Opt.ssa.SsaBlock} (hsb : f.blocks.val[b.val]? = some sb) {t : BeamcCore.Opt.ssa.BlockId}
     (hi : (∃ d m fn xs, sb.instrs.val[fr.val]? = some (.CallBif d m fn xs (some t))) ∨
-      (∃ ds pa, sb.instrs.val[fr.val]? = some (.Prim ds .MapGetElements pa (some t)))) :
+      (∃ ds pa, sb.instrs.val[fr.val]? = some (.Prim ds .MapGetElements pa (some t))) ∨
+      (∃ d m fn xs, sb.instrs.val[fr.val]? = some (.CallApply d m fn xs (some t)))) :
     y.2.1.next_pair.val = u.2.1.next_pair.val + 1 ∧ u.2.1.bars.val ≠ [] := by
   obtain ⟨ar, ps, w, k, left⟩ := u
   obtain ⟨-, -, takes, r, ar1, ps1, w1, left1, st1, k1, htk, hrow, hleft, -, -, rfl⟩ := blk_cont hs

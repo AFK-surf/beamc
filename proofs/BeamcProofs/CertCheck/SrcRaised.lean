@@ -512,7 +512,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
       have hins0 := hins
       rw [hse, hke, hi1] at hins0
       obtain rfl := Option.some.inj hins0
-      cases hins'
+      rcases ht_ins1 with ⟨_, _, _, _, rfl⟩ | ⟨_, _, _, _, rfl⟩ <;> cases hins'
       simp [certcheck_mach.path_check.exit_block] at he
       exact tne he
     rcases hbn with ⟨-, key, psp, arp, rr, w1p, psq, arc, hkey, hpb, novp, -, hexc, hbind⟩ |
@@ -542,14 +542,32 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
       unfold certcheck_mach.path_check.is_prim_branch_only at his
       split at his
       · rename_i hk1
-        unfold certcheck_mach.path_check.barrier_key at hkey
-        obtain ⟨_, -, hb1'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-        obtain ⟨_, -, hb2'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1'
-        obtain ⟨_, -, hb3'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb2'
-        have := Option.some.inj (Result.ok_injective hb3')
-        rw [← this] at hk1
-        simp only [certcheck_mach.path_check.B_PRIM, certcheck_mach.path_check.B_CALL_BIF] at hk1
-        exact absurd hk1 (by decide)
+        rcases ht_ins1 with ⟨d, m, fn, xs, rfl⟩ | ⟨d, m, fn, xs, rfl⟩
+        · unfold certcheck_mach.path_check.barrier_key at hkey
+          obtain ⟨_, -, hb1'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
+          obtain ⟨_, -, hb2'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1'
+          obtain ⟨_, -, hb3'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb2'
+          have := Option.some.inj (Result.ok_injective hb3')
+          rw [← this] at hk1
+          simp only [certcheck_mach.path_check.B_PRIM, certcheck_mach.path_check.B_CALL_BIF] at hk1
+          exact absurd hk1 (by decide)
+        · unfold certcheck_mach.path_check.barrier_key at hkey
+          obtain ⟨_, -, hb1'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
+          obtain ⟨_, -, hb2'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1'
+          obtain ⟨_, -, hb3'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb2'
+          obtain ⟨_, -, hb4'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb3'
+          by_cases hne : _ = true
+          · rw [if_pos hne] at hb4'
+            obtain ⟨_, -, hb5'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb4'
+            have := Option.some.inj (Result.ok_injective hb5')
+            rw [← this] at hk1
+            simp only [certcheck_mach.path_check.B_PRIM, certcheck_mach.path_check.B_CALL_APPLY] at hk1
+            exact absurd hk1 (by decide)
+          · rw [if_neg hne] at hb4'
+            have := Option.some.inj (Result.ok_injective hb4')
+            rw [← this] at hk1
+            simp only [certcheck_mach.path_check.B_PRIM, certcheck_mach.path_check.B_CALL_APPLY] at hk1
+            exact absurd hk1 (by decide)
       · exact absurd (Result.ok_injective his) (by decide)
     rw [h2.hbu, h2.hsb] at hb
     cases hb
@@ -677,11 +695,11 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
       refine .inr ⟨hpc, hpx, _, t', a, bi1, false, h1.tail hs1, ?_, ha,
         ⟨bb, arm, fr, sb, t, hbb, harm, by rw [hbv]; exact h2.hsb, hfr, frn, ?_⟩,
         rfl, rfl⟩
+      · unfold walkBody certcheck_mach.path_check.src_walk_loop1.body
+        simp
       · rcases ht_ins1 with ⟨d, m, fn, xs, rfl⟩ | ⟨d, m, fn, xs, rfl⟩
         · exact .inl ⟨d, m, fn, xs, by rw [frv]; exact hins⟩
-        · exact .inr ⟨d, m, fn, xs, by rw [frv]; exact hins⟩
-      unfold walkBody certcheck_mach.path_check.src_walk_loop1.body
-      simp
+        · exact .inr (.inr ⟨d, m, fn, xs, by rw [frv]; exact hins⟩)
   obtain ⟨⟨novL, bdL, fuL⟩, -, logL, -, -⟩ := src_sync_facts_of hA hs sync hnb0 (fun _ he => absurd he hne)
   obtain ⟨kids1, wf1, -⟩ := fuL _ (List.prefix_refl _)
   -- the arenas
@@ -727,17 +745,49 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
     · obtain ⟨hse', hke'⟩ := pos_uniq hb1' h2.hsb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hi1').1)
         (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (hpc1'.symm.trans at1.pc)
       have h' := hins; rw [hse', hke', hi1'] at h'
+      obtain rfl := Option.some.inj h'
       have ht0_eq : t0 = t' := by
-        have := callApply_sym_exit (h' ▸ hsym)
+        have := callApply_sym_exit hsym
         exact Option.some.inj (this.symm.trans hx)
       subst ht0_eq
-      refine ⟨md', pc', ?_, ?_, safe'⟩
-      · rw [regs']
-        have h1 := bind_params_nil htb hpar ha psr
-        have h2 := BeamcProofs.SsaSym.Ext.envDenote_of_params_nil (E := Es) (ar := absArena z'.1)
-          (by rw [h2.hbu]; exact at1.env) htb hpar h1
-        exact h2
-      · exact BeamcProofs.Opt.Extracted.Sroa.PReach.step_exc (by rw [h2.hbu]; exact at1.reach) hsb hins (by simp [ht0_eq])
+      have ⟨_, hsh⟩ := BeamcProofs.SsaSym.Ext.exc_decide_shape hex
+      have env_ps2 : BeamcProofs.SsaSym.Ext.EnvDenote (absArena z.1) Es X.f X.entry ps2 σ1.frame.regs
+          (b', z.2.2.2.1.val) :=
+        BeamcProofs.SsaSym.Ext.envDenote_keep at1.env
+          (by rw [hsh]; exact henvP)
+          (by rw [hsh]; exact hreadP)
+      have envc : BeamcProofs.SsaSym.Ext.EnvDenote (absArena z.1) Es X.f X.entry psr σ1.frame.regs
+          (b', z.2.2.2.1.val) :=
+        BeamcProofs.SsaSym.Ext.envDenote_cleared env_ps2 hcl
+      have hedge_step : BeamcProofs.Opt.Extracted.Sroa.PosEdge X.f (b', z.2.2.2.1.val) (t'.val, 0) :=
+        ⟨sb, h2.hsb, .inr (.inl ⟨_, t, hins, by simp [BeamcProofs.Opt.Extracted.MergeBlocksPreds.sideExit],
+          by simp [htt'], by rwa [htt']⟩)⟩
+      have hedge : BeamcProofs.Opt.Extracted.Sroa.PReach X.f (t'.val, 0) :=
+        Relation.ReflTransGen.tail at1.reach hedge_step
+      have envc_edge : BeamcProofs.SsaSym.Ext.EnvDenote (absArena z'.1) Es X.f X.entry psr σ1.frame.regs
+          (t'.val, 0) := by
+        have envc' := BeamcProofs.SsaSym.Ext.envDenote_mono envc n01
+        obtain ⟨ea, eb, ec, ed, ee⟩ := envc'
+        refine ⟨ea, eb, ?_, ed, ee⟩
+        intro blk ins v n hbm him hrec hdom
+        refine ec blk ins v n hbm him hrec ?_
+        obtain ⟨bd, pd, hdef, hdom'⟩ := hdom
+        refine ⟨bd, pd, hdef, ?_⟩
+        rcases hdom' with h0 | hno
+        · exact .inl h0
+        · refine .inr fun hpa => hno ?_
+          have hne_end : (bd, BeamcProofs.Opt.Extracted.Sroa.site pd) ≠ (t'.val, 0) := by
+            intro he
+            obtain ⟨hbd, hs0⟩ := Prod.mk.inj he
+            cases pd with
+            | some _ => simp [BeamcProofs.Opt.Extracted.Sroa.site] at hs0
+            | none =>
+              subst hbd
+              have := (hpar ▸ hdef)
+              cases this
+          exact fun p => hpa (by
+            exact Relation.ReflTransGen.tail p hedge_step)
+      exact ⟨md', pc', by rw [regs']; exact envc_edge, hedge, safe'⟩
   -- no pending value is a result of the call: the path's results are `Fresh`
   have evn : excVn psT ps' npin vn = vn := by
     refine excVn_eq fun x hpx' hrx _ => ?_
