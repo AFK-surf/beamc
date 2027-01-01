@@ -1459,13 +1459,14 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                       rw [List.length_append, List.length_singleton] at hi'
                       by_cases hlt' : idx' < rows.length
                       · obtain ⟨q, hqss, b', k', sb', ins', hqf, hqr, hqb, hqk, hqpm⟩ := hidx idx' hlt'
-                        refine ⟨q, by simp [List.getElem_append_left hlt', hqss], b', k', sb', ins', ?_, ?_, hqb, hqk, hqpm⟩
+                        refine ⟨q, by rw [List.getElem_append_left hlt']; exact hqss, b', k', sb', ins', ?_, ?_, hqb, hqk, hqpm⟩
                         · rw [List.filter_append, List.getElem?_append_left (by rw [hflen]; exact hlt')]; exact hqf
                         · simpa [List.getElem_append_left hlt'] using hqr
                       · have heq' : idx' = rows.length := by omega
                         subst heq'
                         refine ⟨certcheck_mach.path_check.SrcProj.mk at1 i1 abi.TAG_PRIMARY_BOXED i3 dst i6,
-                          by simp [ss.hBounds], b, k, sb, .TupleGet dst tuple idx, ?_, ?_,
+                          by simp only [List.getElem_append_right (le_refl _), Nat.sub_self, List.getElem_cons_zero]; exact ss.hBounds,
+                          b, k, sb, .TupleGet dst tuple idx, ?_, ?_,
                           by rw [List.getElem?_eq_getElem hblt, hsbget],
                           by rw [List.getElem?_eq_getElem hklt, hinsget],
                           ⟨hi1eq, rfl, hi3v, rfl, hi6v⟩⟩
@@ -1509,12 +1510,13 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                       rw [List.length_append, List.length_singleton] at hi'
                       by_cases hlt' : idx' < rows.length
                       · obtain ⟨q, hqss, b', k', sb', ins', hqf, hqr, hqb, hqk, hqpm⟩ := hidx idx' hlt'
-                        refine ⟨q, by simp [List.getElem_append_left hlt', hqss], b', k', sb', ins', ?_, ?_, hqb, hqk, hqpm⟩
+                        refine ⟨q, by rw [List.getElem_append_left hlt']; exact hqss, b', k', sb', ins', ?_, ?_, hqb, hqk, hqpm⟩
                         · rw [hfilt_push, List.getElem?_append_left (by rw [hflen]; exact hlt')]; exact hqf
                         · simpa [List.getElem_append_left hlt'] using hqr
                       · have heq' : idx' = rows.length := by omega
                         subst heq'
-                        refine ⟨_, by simp [ss.hBounds], b, k, sb, .ConsHead dst list, ?_, ?_,
+                        refine ⟨_, by simp only [List.getElem_append_right (le_refl _), Nat.sub_self, List.getElem_cons_zero]; exact ss.hBounds,
+                          b, k, sb, .ConsHead dst list, ?_, ?_,
                           by rw [List.getElem?_eq_getElem hblt, hsbget],
                           by rw [List.getElem?_eq_getElem hklt, hinsget], ⟨hi1eq, rfl, rfl, rfl, rfl⟩⟩
                         · rw [hfilt_push, List.getElem?_append_right (by rw [hflen])]; simp [hflen]
@@ -1556,12 +1558,13 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                       rw [List.length_append, List.length_singleton] at hi'
                       by_cases hlt' : idx' < rows.length
                       · obtain ⟨q, hqss, b', k', sb', ins', hqf, hqr, hqb, hqk, hqpm⟩ := hidx idx' hlt'
-                        refine ⟨q, by simp [List.getElem_append_left hlt', hqss], b', k', sb', ins', ?_, ?_, hqb, hqk, hqpm⟩
+                        refine ⟨q, by rw [List.getElem_append_left hlt']; exact hqss, b', k', sb', ins', ?_, ?_, hqb, hqk, hqpm⟩
                         · rw [hfilt_push, List.getElem?_append_left (by rw [hflen]; exact hlt')]; exact hqf
                         · simpa [List.getElem_append_left hlt'] using hqr
                       · have heq' : idx' = rows.length := by omega
                         subst heq'
-                        refine ⟨_, by simp [ss.hBounds], b, k, sb, .ConsTail dst list, ?_, ?_,
+                        refine ⟨_, by simp only [List.getElem_append_right (le_refl _), Nat.sub_self, List.getElem_cons_zero]; exact ss.hBounds,
+                          b, k, sb, .ConsTail dst list, ?_, ?_,
                           by rw [List.getElem?_eq_getElem hblt, hsbget],
                           by rw [List.getElem?_eq_getElem hklt, hinsget], ⟨hi1eq, rfl, rfl, rfl, rfl⟩⟩
                         · rw [hfilt_push, List.getElem?_append_right (by rw [hflen])]; simp [hflen]
