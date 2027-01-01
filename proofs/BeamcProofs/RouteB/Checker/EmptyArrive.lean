@@ -85,8 +85,11 @@ theorem jcc_notBarrier {cond : beamc_core.mach.Cond} {l : U32} (hop : c.op = .Jc
   · cases o with
     | some sb =>
       obtain ⟨ks, k1, ⟨_, _, _, _, rfl⟩ | ⟨-, rfl | rfl⟩⟩ := h3 ⟨sb, hst⟩ <;> exact no k1 (by simp)
-    | none => obtain ⟨ks, k1, rfl | ⟨_, _, _, rfl | rfl⟩⟩ := h4 hst <;>
-        exact no k1 (by intro k hk _ _ _ _ h; simp at hk; rcases hk with rfl | rfl <;> cases h)
+    | none =>
+      obtain ⟨ks, k1, rfl | ⟨_, _, _, rfl | rfl⟩⟩ := h4 hst
+      · exact no k1 (by simp)
+      · exact no k1 (by simp)
+      · exact no k1 (by simp)
   · rcases hks with rfl | rfl <;> exact no k1 (by simp)
   · exact no k1 (by simp)
 
@@ -122,7 +125,8 @@ theorem lead_notBarrier (ne : NoErr (W.C ci)) (h : LeadCall c) {n : Nat} {a : Sy
 /-- **The step before a `Jcc`'s last, with no cold stub, is its `Branch`.** -/
 theorem edge_before {cond : beamc_core.mach.Cond} {l : U32} (hop : c.op = .Jcc cond l)
     (hst : mach_verify.segprod.stub_at c.pB W.mf l = ok none) {n n' : Nat} {a : SymStep} (ha : steps[n]? = some a)
-    (hc : W.C ci n = some c) (hc' : W.C ci n' = some c) (lt : n < n') : ∃ cd t e, a.kind = .Branch cd t e := by
+    (hc : W.C ci n = some c) (hc' : W.C ci n' = some c) (lt : n < n')
+    (h0 : n = c.pB.steps.val.length) : ∃ cd t e, a.kind = .Branch cd t e := by
   obtain ⟨lo, b, hb, same⟩ := pushed_step I (jcc_noStep hop) ha hc
   obtain ⟨lo', b', hb', -⟩ := pushed_step I (jcc_noStep hop) (List.getElem?_eq_getElem (I.lt hc')) hc'
   rcases call_shape c hop with ⟨-, -, -, h4⟩ |
@@ -131,28 +135,20 @@ theorem edge_before {cond : beamc_core.mach.Cond} {l : U32} (hop : c.op = .Jcc c
     obtain ⟨m, hj, hm⟩ := kind_at lo hb k1
     obtain ⟨m', hj', hm'⟩ := kind_at lo' hb' k1
     have hlen' := (List.getElem?_eq_some_iff.mp hm').1
+    have hm0 : m = 0 := by omega
+    subst hm0
     rcases h with rfl | ⟨x, t, e, rfl | rfl⟩
-    · simp only [List.length_append, List.length_cons, List.length_nil] at hlen'
-      omega
-    · simp only [List.length_append, List.length_cons, List.length_nil] at hlen'
-      omega
-    · have hm0 : m = 0 := by
-        simp only [List.length_append, List.length_cons, List.length_nil] at hlen'
-        omega
-      subst hm0
-      have hbk : b.kind = .Branch x t e := by simpa using hm.symm
+    · simp at hm
+    · have hbk : b.kind = .Branch x t e := by simpa using hm.symm
+      obtain ⟨t', e', hk⟩ := skel_branch (k := a.kind) (cd := x) (t := opt_verify.seg.NONE)
+        (e := opt_verify.seg.NONE) (by rw [← same.1, hbk]; rfl)
+      exact ⟨_, _, _, hk⟩
+    · have hbk : b.kind = .Branch x t e := by simpa using hm.symm
       obtain ⟨t', e', hk⟩ := skel_branch (k := a.kind) (cd := x) (t := opt_verify.seg.NONE)
         (e := opt_verify.seg.NONE) (by rw [← same.1, hbk]; rfl)
       exact ⟨_, _, _, hk⟩
   · obtain ⟨m, hj, hm⟩ := kind_at lo hb k1
-    obtain ⟨m', hj', hm'⟩ := kind_at lo' hb' k1
-    have hlen' := (List.getElem?_eq_some_iff.mp hm').1
-    have hm0 : m = 0 := by
-      rcases hks with rfl | rfl
-      · simp only [List.length_append, List.length_cons, List.length_nil] at hlen'
-        omega
-      · simp only [List.length_append, List.length_cons, List.length_nil] at hlen'
-        omega
+    have hm0 : m = 0 := by omega
     subst hm0
     have hbk : b.kind = .Branch x t e := by rcases hks with rfl | rfl <;> simpa using hm.symm
     obtain ⟨t', e', hk⟩ := skel_branch (k := a.kind) (cd := x) (t := opt_verify.seg.NONE)
@@ -341,7 +337,8 @@ theorem edge_atCut {pin : EntryPin} {ci : Usize} (hs : ci.val < (P.X g).segs.val
     (arm : ∀ cd t e cond l b, a.kind = .Branch cd t e → c.op = .Jcc cond l →
       (τ.st k).m.condition cond = some b → b = decide (ch = 0))
     (back : ∀ cond l sb, c.op = .Jcc cond l → mach_verify.segprod.stub_at (P.W g).p0 (P.W g).mf l = ok (some sb) →
-      AtBack P (τ.st k') sb ∧ (τ.st k').func = g) : AtCut P (τ.st k') := by
+      AtBack P (τ.st k') sb ∧ (τ.st k').func = g)
+    (ncl : ¬ HandlerClobStep (P.W g) c y.2.2.1.step.val) : AtCut P (τ.st k') := by
   have ht' := ht
   obtain ⟨hf, _, c1, d, -, I, hc1, pos, -⟩ := ht'
   rw [hc] at hc1
@@ -365,7 +362,37 @@ theorem edge_atCut {pin : EntryPin} {ci : Usize} (hs : ci.val < (P.X g).segs.val
     exact (edgeAt_atCut F hg hs I hf' hcy (EdgeAtPc.edgeAt_back F hs I ha' hk' hcy hop hf' hst0 hb)).1
   | none =>
     -- the step before is the `Branch`
-    obtain ⟨cd, t, e, hk⟩ := edge_before I hop hst ha hc hc' lt
+    have h0_eq : y.2.2.1.step.val = c.pB.steps.val.length := by
+      obtain ⟨lo_a, b_a, hb_a, -⟩ := pushed_step I (jcc_noStep hop) ha hc
+      obtain ⟨lo_b, b_b, hb_b, -⟩ := pushed_step I (jcc_noStep hop) ha' hc'
+      rcases call_shape c hop with ⟨-, -, -, h4⟩ |
+        ⟨-, l', ks, ⟨_, _, ⟨k1, -⟩, -⟩, ⟨-, -, x, t, e, hks⟩ | ⟨_, h, -⟩⟩
+      · obtain ⟨ks, k1, h⟩ := h4 hst
+        obtain ⟨m', hj', hm'⟩ := kind_at lo_b hb_b k1
+        have hlen' := (List.getElem?_eq_some_iff.mp hm').1
+        rcases h with rfl | ⟨_, _, _, rfl | rfl⟩ <;>
+          (simp only [List.length_append, List.length_cons, List.length_nil] at hlen'
+           omega)
+      · obtain ⟨m, hj, hm⟩ := kind_at lo_a hb_a k1
+        obtain ⟨m', hj', hm'⟩ := kind_at lo_b hb_b k1
+        have hlen' := (List.getElem?_eq_some_iff.mp hm').1
+        rcases hks with rfl | rfl
+        · simp only [List.length_append, List.length_cons, List.length_nil] at hlen'
+          omega
+        · by_cases hm0 : m = 0
+          · omega
+          · exfalso
+            have hm1 : m = 1 := by
+              simp only [List.length_append, List.length_cons, List.length_nil] at hlen'
+              omega
+            have hm2 : m' = 2 := by
+              simp only [List.length_append, List.length_cons, List.length_nil] at hlen'
+              omega
+            subst hm1 hm2
+            exact ncl ⟨es.1, ⟨cond, l, hop⟩, hj, b_a, b_b, hb_a, by simpa using hm.symm, hb_b, by simpa using hm'.symm⟩
+      · rw [hst] at h
+        cases Result.ok_injective h
+    obtain ⟨cd, t, e, hk⟩ := edge_before I hop hst ha hc hc' lt h0_eq
     have hz0 : ch = 0 := hch cd t e hk
     have ha0 : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((τ.st k).m.pc, d) c.entry := by
       rcases pos with ⟨h, -⟩ | h | h
@@ -448,6 +475,7 @@ theorem emptyPos_macro
           (.inr (.inr (.inr ⟨cond, l, sb, hop, by
             obtain ⟨-, _, _, _, -, I, -⟩ := hpc
             exact (stub_at_congr (I.ok _ _ hc).pb.2 l).trans hst⟩)))) nE hop hst)
+        (ncl ci cl y hpc hc)
     | .inr hCl => by
         obtain ⟨hd, ⟨cond, l, hop⟩, hj, b, b', hb0, hkb, hb', hkb'⟩ := hCl
         have hltC : cl.pB.steps.val.length < cl.pA.steps.val.length := by
@@ -466,13 +494,18 @@ theorem emptyPos_macro
                simp [hkb] at hm)
           · obtain ⟨m', hj', hm'⟩ := kind_at (by omega : cl.pB.steps.val.length ≤ v.val + 1) hb' k1
             have hlen' := (List.getElem?_eq_some_iff.mp hm').1
-            rcases hks with rfl | rfl <;>
-              (simp only [List.length_append, List.length_cons, List.length_nil] at hlen'
-               omega)
+            rcases hks with rfl | rfl
+            · simp only [List.length_append, List.length_cons, List.length_nil] at hlen'
+              omega
+            · simp only [List.length_append, List.length_cons, List.length_nil] at hlen'
+              have hlast : m' = 2 := by omega
+              subst hlast
+              simp at hm'
           · rw [hst] at h
             cases Result.ok_injective h
         | none =>
-          obtain ⟨cd, t, e, hk⟩ := edge_before hI' hop hst ha hc hc' lt
+          obtain ⟨lo_a, -, -, -⟩ := pushed_step hI' (jcc_noStep hop) ha hc
+          obtain ⟨cd, t, e, hk⟩ := edge_before hI' hop hst ha hc hc' lt (by omega)
           have hz0 : ch = 0 := (hb cd t e hk).2
           have ha0 : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((τ.st k).m.pc, _) cl.entry := by
             obtain ⟨-, -, _, d, -, -, -, pos, -⟩ := hpc
