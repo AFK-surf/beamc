@@ -1392,34 +1392,31 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
               rcases hk with hkf | ⟨-, hadd⟩
               · exfalso
                 unfold certcheck_mach.path_check.instr_sym at his'
-                obtain ⟨b1, -, his'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp his'
-                unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext at his'
-                dsimp only at his'
-                cases b1 <;> simp [core.option.Option.is_some,
-                  BeamcCore.CertCheck.ssa_sym.ssa.instr_sym] at his'
-                all_goals exact absurd hkf (by rw [← his'.1]; decide)
+                simp only [Std.bind_ok] at his'
+                unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext
+                  BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at his'
+                obtain ⟨-, his'⟩ := Prod.mk.inj (Result.ok_injective his')
+                cases hkf
               · cases hadd
             · dsimp only at hcd; rw [hcd] at hi'; cases hi'
               rcases hk with hkf | ⟨-, hadd⟩
               · exfalso
                 unfold certcheck_mach.path_check.instr_sym at his'
-                obtain ⟨b1, -, his'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp his'
-                unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext at his'
-                dsimp only at his'
-                cases b1 <;> simp [core.option.Option.is_some,
-                  BeamcCore.CertCheck.ssa_sym.ssa.instr_sym] at his'
-                all_goals exact absurd hkf (by rw [← his'.1]; decide)
+                simp only [Std.bind_ok] at his'
+                unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext
+                  BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at his'
+                obtain ⟨-, his'⟩ := Prod.mk.inj (Result.ok_injective his')
+                cases hkf
               · cases hadd
             · dsimp only at hpr'; rw [hpr'] at hi'; cases hi'
               rcases hk with hkf | ⟨-, hadd⟩
               · exfalso
                 unfold certcheck_mach.path_check.instr_sym at his'
-                obtain ⟨b1, -, his'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp his'
-                unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext at his'
-                dsimp only at his'
-                cases b1 <;> simp [core.option.Option.is_some,
-                  BeamcCore.CertCheck.ssa_sym.ssa.instr_sym] at his'
-                all_goals exact absurd hkf (by rw [← his'.1]; decide)
+                simp only [Std.bind_ok] at his'
+                unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext
+                  BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at his'
+                obtain ⟨-, his'⟩ := Prod.mk.inj (Result.ok_injective his')
+                cases hkf
               · cases hadd
           · obtain ⟨_, _, _, _, _, _, _, hpb, -⟩ := ht1.2.2
             obtain ⟨bar_pb, hb_pb, hq_pb, -⟩ := pair_barrier_pairs hpb
