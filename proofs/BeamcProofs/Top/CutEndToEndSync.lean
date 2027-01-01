@@ -3686,6 +3686,7 @@ theorem apply_drain_of_bif
   rw [hcd1, hcd2]
   cases modVal <;> cases funVal
   case atom.atom modAtom funAtom =>
+    dsimp only at hnext ⊢
     cases hi : FullMachine.invokeExport runtime exports funs (s.charge runtime 1).2
         modAtom funAtom args mode with
     | next iev is =>
