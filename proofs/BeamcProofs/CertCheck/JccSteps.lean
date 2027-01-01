@@ -589,9 +589,10 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
       k5.resolve_right (by
         intro hbad
         have hlen := congrArg List.length hbad
-        have h5len := (edge_push hp5 rfl).2.1
-        rw [a4.length] at h5len
-        simp only [kinds_length, List.length_append, List.length_cons, List.length_nil] at hlen h5len
+        have h5len := congrArg List.length (edge_push hp5 rfl).2.1
+        have h4len : (kinds p4).length = (kinds p).length + 1 := by
+          rw [kinds_length, a4.length, kinds_length]; simp
+        simp only [List.length_append, List.length_cons, List.length_nil] at hlen h5len
         omega)
     by_cases hhj : hj = true
     · rw [if_pos hhj] at h16
@@ -600,7 +601,16 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
       obtain ⟨⟨r2, p7⟩, hp7, h16⟩ := (bind_eq_ok _ _ _).mp h16
       simp only [uncurry_apply_pair] at h16
       rcases adds_push hp7 with ⟨hr2, rfl⟩ | ⟨val2, hr2, hv2, a7⟩
-      · subst hr2
+      · have hr2e : r2 = .Err mach_verify.segprod.ERR_SEGMENT_SIZE := by
+          unfold mach_verify.segprod.push_step at hp7
+          obtain ⟨_, -, hp7⟩ := (bind_eq_ok _ _ _).mp hp7
+          split at hp7
+          · have e := Prod.mk.inj (Result.ok_injective hp7); exact e.1.symm
+          · obtain ⟨_, -, hp7⟩ := (bind_eq_ok _ _ _).mp hp7
+            obtain ⟨_, -, hp7⟩ := (bind_eq_ok _ _ _).mp hp7
+            have e := (Prod.mk.inj (Result.ok_injective hp7)).1.symm
+            exact absurd e (hr2 _)
+        subst hr2e
         rw [hp7] at h16
         simp only [Std.bind_ok, uncurry_apply_pair] at h16
         rw [show core.result.Result.Insts.CoreOpsTry.branch
