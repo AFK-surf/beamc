@@ -129,7 +129,7 @@ theorem tail_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
   have en := F.ends ci H.hs
   obtain ⟨f, hf⟩ := op_tail (T.inv ci H.hs) en H.step H.isEnd H.call H.kind
   have nop : ∀ {o : beamc_core.mach.MachOp}, cl.op = o → o ≠ .TailJmpFunc f → False := fun h hn => hn (h.symm.trans hf)
-  have he : k.2 = R.E k.1 := StepArm.macro_at fn hRB hC hE abs hnd hg CL stubB sf trav hop hI ep H.path H.here H.call
+  have he : k.2 = R.E k.1 := StepArm.macro_at fn hRB hC hE abs hnd htr hg CL stubB sf trav hop hI ep H.path H.here H.call
     (fun _ h => nop h nofun) (fun _ _ h => nop h nofun)
     (fun h => by rcases h with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> exact nop h nofun)
     (fun _ => by
