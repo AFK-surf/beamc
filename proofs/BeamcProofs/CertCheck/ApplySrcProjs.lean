@@ -1391,7 +1391,7 @@ private theorem fact_of_snoc_ne {xs ys : alloc.vec.Vec (U32 × U64)} {w1 b : U32
         Std.bind (i + 1#usize) fun i4 => ok (ControlFlow.cont (i4, out1))) _) = ok tag
       rw [ho1, bind_ok, hi4, bind_ok, bind_ok]
       dsimp only at hl_y ⊢
-      exact ih i4 o1 (by have := usize_add_one hi4; omega) (by have := usize_add_one hi4; omega) hl_y
+      exact ih i4 o1 (by have := usize_add_one hi4; omega) hl_y (by have := usize_add_one hi4; omega)
     · simp only [ho, ↓reduceIte] at hr_y ⊢
       have hr_eq := Result.ok_injective hr_y; subst hr_eq
       simp only [bind_ok] at hl_y ⊢
@@ -1438,7 +1438,7 @@ private theorem size_of_obj_snoc_ne {xs ys : alloc.vec.Vec (U32 × I64)} {w1 b :
       have := usize_add_one hi4; simp [Slice.len, alloc.vec.Vec.deref, heq]; omega
     simp only [hge_y, ↓reduceIte] at hr_y2
     have hr_eq2 := Result.ok_injective hr_y2; subst hr_eq2
-    dsimp only at hl_y2 ⊢
+    simp only [bind_ok] at hl_y2 ⊢
     exact hl_y2
   | succ k ih =>
     have hlt_x : i < Slice.len xs.deref := by simp [Slice.len, alloc.vec.Vec.deref]; omega
@@ -1466,7 +1466,7 @@ private theorem size_of_obj_snoc_ne {xs ys : alloc.vec.Vec (U32 × I64)} {w1 b :
       Std.bind (i + 1#usize) fun i4 => ok (ControlFlow.cont (i4, out1))) _) = ok sz
     rw [ho1, bind_ok, hi4, bind_ok, bind_ok]
     dsimp only at hl_y ⊢
-    exact ih i4 o1 (by have := usize_add_one hi4; omega) (by have := usize_add_one hi4; omega) hl_y
+    exact ih i4 o1 (by have := usize_add_one hi4; omega) hl_y (by have := usize_add_one hi4; omega)
 
 private theorem termWord_back_of_ne {s s4 : MState} {w1 b : U32} {k : I64} {wd : U8}
     {tag_v : U64} {sz_v : I64}
@@ -1488,10 +1488,14 @@ private theorem termWord_back_of_ne {s s4 : MState} {w1 b : U32} {k : I64} {wd :
         rw [h1, h2] at h
         cases sl1 with | mk l1 p1 b1 =>
         cases sl2 with | mk l2 p2 b2 =>
-        have hp : p1 = p2 := h
-        subst hp
-        have hl : l1 = l2 := b1.symm.trans b2
+        have hv : p1.val = p2.val := h
+        have hl : l1 = l2 := by
+          have := congrArg List.length hv
+          rw [p1.property, p2.property] at this
+          exact this
         subst hl
+        have hp : p1 = p2 := Subtype.ext hv
+        subst hp
         rfl
       rw [← hd]; exact hft
     · exact fact_of_snoc_ne h hbw hft
@@ -1505,10 +1509,14 @@ private theorem termWord_back_of_ne {s s4 : MState} {w1 b : U32} {k : I64} {wd :
           rw [h1, h2] at h
           cases sl1 with | mk l1 p1 b1 =>
           cases sl2 with | mk l2 p2 b2 =>
-          have hp : p1 = p2 := h
-          subst hp
-          have hl : l1 = l2 := b1.symm.trans b2
+          have hv : p1.val = p2.val := h
+          have hl : l1 = l2 := by
+            have := congrArg List.length hv
+            rw [p1.property, p2.property] at this
+            exact this
           subst hl
+          have hp : p1 = p2 := Subtype.ext hv
+          subst hp
           rfl
         rw [← hd]; exact hb
       · split at hb
