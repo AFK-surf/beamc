@@ -234,12 +234,13 @@ def EmptyPos (X : CutCtx World) (W : SegCalls) (Cut : Nat × Nat → Prop) (c : 
       (k.2 = 0 → ¬ Cut k → Cut (k.1, 2) → HandlerClobStep W cl n) ∧
       (k.2 ≠ 0 → ¬ Cut k → n ≠ cl.pB.steps.val.length ∧
         (EdgeStep W cl n → Cut (k.1, k.2 + 1)) ∧
-        ¬ HandlerClobStep W cl n)
+        ¬ HandlerClobStep W cl n) ∧
+      (k.2 = 1 → ¬ Cut k → Cut (k.1, 2) → EdgeStep W cl n)
 
 /-- At a path's start, a cut point. -/
 theorem emptyPos_start {X : CutCtx World} {W : SegCalls} {Cut : Nat × Nat → Prop} {c : Nat} {π : Nat → Nat}
     {k : Nat × Nat} (h : Cut k) : EmptyPos X W Cut c π 0 k :=
-  fun _ _ _ _ _ _ _ _ _ _ _ => ⟨fun _ => .inl rfl, fun _ hn => absurd h hn, fun _ hn => absurd h hn⟩
+  fun _ _ _ _ _ _ _ _ _ _ _ => ⟨fun _ => .inl rfl, fun _ hn => absurd h hn, fun _ hn => absurd h hn, fun _ hn => absurd h hn⟩
 
 /-- It reads the choices before `i` only. -/
 theorem emptyPos_congr {X : CutCtx World} {W : SegCalls} {Cut : Nat × Nat → Prop} {c : Nat} {π π' : Nat → Nat} {i : Nat}

@@ -416,7 +416,7 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
         rw [hc] at h1
         cases h1
         exact epk.1 (.inl h0))
-      (fun c1 h1 he0 hnc => (epk.2 he0 hnc).1)
+      (fun c1 h1 he0 hnc => (epk.2.2.1 he0 hnc))
     rw [hc] at hc1
     cases hc1
     rcases h with ⟨lc, hf1, -⟩ | ⟨-, h, at'⟩ | hh | ⟨hCl, -⟩
@@ -432,8 +432,34 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
       · exact ⟨l', _, .inr (.inr ⟨cond, l, h1, h2, h3⟩), rfl⟩
     · rcases hh.2 with ⟨l, hlab⟩ | ⟨-, ne, ncl, nt⟩
       · exfalso
-        -- Label at End with HandlerClobArr: step = len, so e = 0 cannot have arr = 2
-        exact absurd hh.1 (by assumption)
+        by_cases hc2 : R.Cut (k, 2)
+        · by_cases he0 : e = 0
+          · have hnc0 : ¬ R.Cut (k, e) := fun hc0 => by
+              rw [hC] at hc0 hc2
+              have : e = arr P R.T.st k := hc0.2
+              have : 2 = arr P R.T.st k := hc2.2
+              omega
+            obtain ⟨-, ⟨cond, l', hop⟩, -⟩ := epk.2.1 he0 hnc0 hc2
+            rw [hlab] at hop; cases hop
+          · have he1 : e = 1 := by
+              rw [hC] at hc2
+              have h2 : 2 = arr P R.T.st k := hc2.2
+              unfold E at he
+              have : e < 2 := by
+                have := he; rw [hE] at this; unfold E at this; omega
+              omega
+            have hnc1 : ¬ R.Cut (k, e) := fun hc1 => by
+              rw [hC] at hc1 hc2; omega
+            obtain ⟨⟨cond, l', hop⟩, -⟩ := epk.2.2.2 he1 hnc1 hc2
+            rw [hlab] at hop; cases hop
+        · rw [hC] at hc2
+          exact hc2 ⟨by
+            by_contra hnc_k
+            have := he; rw [hE] at this; unfold E at this
+            unfold arr at this
+            rw [ite_eq_right fun h => hnc_k h.1, ite_eq_right fun h => hnc_k h.1] at this
+            exact absurd (by omega) hnc_k, by
+            unfold arr; rw [ite_eq_left ⟨by assumption, by assumption, hh.1⟩]⟩
       · exfalso
         rcases ops with ⟨l, h⟩ | ⟨l, h⟩ | ⟨cond, l, h⟩
         · exact nt (by omega)

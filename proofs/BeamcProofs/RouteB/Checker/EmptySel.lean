@@ -458,7 +458,7 @@ theorem empty_next {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 :
   obtain ⟨y, ch, hpc, hstep⟩ := at_inv hI hp
   obtain ⟨cl, hc, h⟩ := empty_call fn hB hC hE abs hnd hg CL stubB sf trav he hcc ht hstep hpc
     (fun cl hc h0 => (ep pi ci ar0 w0 tr hp _ ch cl hstep hc).1 (.inl h0))
-    (fun cl hc he0 hnc => (ep pi ci ar0 w0 tr hp _ ch cl hstep hc).2.2 he0 hnc)
+    (fun cl hc he0 hnc => (ep pi ci ar0 w0 tr hp _ ch cl hstep hc).2.2.1 he0 hnc)
   obtain ⟨-, hs, _, _, -, I, -⟩ := hpc
   obtain ⟨_, _, r⟩ := ht
   obtain ⟨⟨n', ch'⟩, h'⟩ : ∃ q, tr[i + 1]? = some q := ⟨_, List.getElem?_eq_getElem hlt⟩
@@ -501,7 +501,7 @@ theorem emptyPos_empty
   cases h'
   rw [hc1] at hc'
   cases hc'
-  refine ⟨fun h => ?_, fun h => absurd h (Nat.succ_ne_zero e), fun _ _ => ⟨fun h => by omega, fun hE => absurd hE ne, fun hCl => ?_⟩⟩
+  refine ⟨fun h => ?_, fun h => absurd h (Nat.succ_ne_zero e), fun _ _ => ⟨fun h => by omega, fun hE => absurd hE ne, fun hCl => ?_⟩, fun _ _ hc2 => ?_⟩
   · rcases h with h | h
     · exact absurd h (Nat.succ_ne_zero e)
     · exact absurd h nc
@@ -519,6 +519,13 @@ theorem emptyPos_empty
         have hm_eq : m = 1 := by omega
         subst hm_eq
         simp [hkb] at hkm
+  · exfalso
+    rw [hC] at hc2
+    have h_arr2 : arr P R.T.st k = 2 := hc2.2.symm
+    unfold arr at h_arr2
+    by_cases hcond : Cut P R.T.st k ∧ ¬ InProp P R.T.st k ∧ HandlerClobArr P R.T.st k
+    · exact nha hcond.2.2
+    · rw [ite_eq_right hcond] at h_arr2; split at h_arr2 <;> omega
 
 /-- **P4's selection at an empty step**: the walk's next step is of the same call, no tail resolver's and past no cut
 edge. `T` is not read there. -/

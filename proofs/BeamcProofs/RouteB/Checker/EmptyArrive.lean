@@ -238,7 +238,7 @@ theorem emptyPos_arrive
     obtain ⟨_, -, ⟨-, -, h⟩ | ⟨_, t, e, -, h⟩⟩ := armRun_succ r hstep h'
     · exact ⟨_, h⟩
     · split at h <;> exact ⟨_, h⟩
-  refine ⟨fun _ => ?_, fun _ _ hc2 => ?_, fun h => absurd rfl h⟩
+  refine ⟨fun _ => ?_, fun _ _ hc2 => ?_, fun h => absurd rfl h, fun h => by cases h⟩
   · rcases h with ⟨-, h⟩ | ⟨rfl, hb, h | h | h | ⟨lc, h⟩⟩
     · exact .inr (.inl h)
     · exact .inr (.inr (.inr (.inr h)))
@@ -264,7 +264,7 @@ theorem emptyPos_barrier
     (ncl2 : ¬ Cut (k', 2)) :
     EmptyPos X W Cut c π' (i + 1) (k', 0) := by
   intro pi ci ar0 w0 tr hr n' ch' cl' h' hc'
-  refine ⟨fun _ => ?_, fun _ _ h2 => absurd h2 ncl2, fun h => absurd rfl h⟩
+  refine ⟨fun _ => ?_, fun _ _ h2 => absurd h2 ncl2, fun h => absurd rfl h, fun h => by cases h⟩
   have hr' := hr
   obtain ⟨-, -, ⟨_, hs, r⟩, hlt, -⟩ := hr'
   have I := tbl ci hs
@@ -1965,7 +1965,7 @@ theorem notCut_macro
           · obtain ⟨-, ⟨cond, l, hop⟩, -⟩ := hCl
             exact (h.2.1.ne_jcc cond l hop).elim
         · push Not at h0'
-          exact absurd hCl ((ep pi ci ar0 w0 tr hp' _ ch cl hstep hc).2.2 h0'.1 h0'.2).2.2
+          exact absurd hCl ((ep pi ci ar0 w0 tr hp' _ ch cl hstep hc).2.2.1 h0'.1 h0'.2).2.2
   obtain ⟨j, hkj, hjk, hsj⟩ := reach_op h0 hz thunk T CL hlt hin R (fun h => notB_of_passed R hlt h hB) hf0 nl ha0
   have hfj : (τ.st j).func = g := by rw [hsj]; exact hf0
   have hpj : (τ.st j).m.pc = cl.pos.val := by rw [hsj]; rfl
