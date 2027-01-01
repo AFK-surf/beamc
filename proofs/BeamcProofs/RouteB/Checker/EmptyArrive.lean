@@ -244,7 +244,7 @@ theorem emptyPos_arrive
     · exact .inr (.inr (.inr (.inl ⟨h, (edge pi ci ar0 w0 tr hr hs y ch v a _ hpc hstep ha hc hc' lt (.inr h) hb).2 h⟩)))
     · exact (gone pi ci ar0 w0 tr hr y ch hpc hstep _ hc lc h).elim
   · rcases h with ⟨-, h⟩ | ⟨rfl, hb, h | h | h | ⟨lc, h⟩⟩
-    · exact (ncl2_new pi ci ar0 w0 tr hr hs y ch v _ _ hpc hstep ha hc hc' h hc2).elim
+    · exact (ncl2_new pi ci ar0 w0 tr hr hs y ch v a _ _ hpc hstep ha hc hc' h hc2).elim
     · exact (ncl2_other pi ci ar0 w0 tr hr hs y ch v _ hpc hstep hc hc' lt (.inl h) hc2).elim
     · exact (ncl2_edge pi ci ar0 w0 tr hr hs y ch v a _ hpc hstep ha hc hc' lt hb h hc2).elim
     · exact h
@@ -889,6 +889,35 @@ variable {eC : Nat → BitVec 64} {pin : EntryPin} {cm : Usize → BeamcProofs.C
   {ma : Usize → BeamcProofs.CertCheck.PendPin.PathMa} {pw : Usize → BeamcProofs.CertCheck.PendPin.PathRets} {c : Nat}
   {π π' : Nat → Nat} {i : Nat} {σs : FullMachine.State World}
 
+omit hB nB in
+/-- **The run comes to the op of the walk's next call**, a `FrameExit` too (`reach_call`). -/
+theorem reach_op (stop : ¬ ∀ m, k ≤ m → m < k' → Passed P τ.st m) (hf : (τ.st k).func = g)
+    {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (nl : ∀ l, c.op ≠ .Label l) {d : I64}
+    (ha : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((τ.st k).m.pc, d) c.entry) :
+    ∃ i, k ≤ i ∧ i < k' ∧ τ.st i = movePc (τ.st k) c.pos.val := by
+  have go : ¬ InRes P τ.st k → ∃ i, k ≤ i ∧ i < k' ∧ τ.st i = movePc (τ.st k) c.pos.val := fun out => by
+    obtain ⟨i, h1, h2, -, h3, -⟩ := reach_call h0 hz thunk T CL (Nat.le_of_lt hlt) hin stop R hf ha nl out
+    exact ⟨i, h1, h2, h3⟩
+  by_cases hx : ∃ f, c.op = .FrameExit f
+  swap
+  · exact go (R.out hf T.code ha fun f h => hx ⟨f, h⟩)
+  have a' := ha
+  generalize hy : c.entry = y at a'
+  generalize hz' : ((τ.st k).m.pc, d) = z at a'
+  cases a' with
+  | refl =>
+    have hpi : (τ.st k).m.pc = c.pos.val := by
+      rw [← hy] at hz'
+      exact congrArg Prod.fst hz'
+    exact ⟨k, Nat.le_refl k, hlt, by rw [← hpi]; rfl⟩
+  | goto c' hx' hr _ _ _ _ =>
+    subst hx'
+    refine go (R.res c'.op ?_ (goto_notExit c' hr))
+    have e : (τ.st k).m.pc = c'.pos.val := congrArg Prod.fst hz'
+    unfold opOf MachEv.Prog.opAt
+    rw [hf, T.code, e]
+    exact c'.atOp
+
 include hg F in
 /-- **`EmptyPos` after a macro step** (`StepHop`, `StepW`). -/
 theorem emptyPos_macro
@@ -969,12 +998,13 @@ theorem emptyPos_macro
     have ha0 : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((τ.st k).m.pc, d) cl.entry := by
       rcases pos with ⟨h, -⟩ | h | h
       · exact h
-      · obtain ⟨-, -, r⟩ := hr.2.2
+      · obtain ⟨-, -, r⟩ := hr.2.2.1
         obtain ⟨a1, h1, h2⟩ := armRun_succ r hstep (List.getElem?_eq_getElem hr.2.2.2.1)
         have nE' : a1.kind ≠ .End := by
           rcases h2 with ⟨h2, -⟩ | ⟨_, _, _, h2, -⟩
           · exact h2
           · rw [h2]; simp
+        rw [ha] at h1; cases h1
         refine (tail ci cl d y h (I.ok _ _ hc) hc ?_ hcut_k'.1).elim
         obtain ⟨-, -, -, a', ha', hk⟩ := tail_steps I hc (tailCall_of_tailRes h.1)
         rw [ha] at ha'; obtain rfl := Option.some.inj ha'
@@ -994,7 +1024,7 @@ theorem emptyPos_macro
           · rw [h3] at h2; cases h2
         · exact (ncl pi ci ar0 w0 tr hr y ch cl hpc hstep hc hCl).elim
     obtain ⟨j, hkj, hjk, hsj⟩ := reach_op h0 hz thunk T CL hlt hin R (fun h => notB_of_passed R hlt h hB)
-      (hpc.1.trans F.func) nl ha0
+      (by have := hpc.1; exact this.trans F.func) nl ha0
     have hfj : (τ.st j).func = g := by rw [hsj]; exact hpc.1.trans F.func
     have hpj : (τ.st j).m.pc = cl.pos.val := by rw [hsj]; rfl
     have hopj : opOf P (τ.st j) = some cl.op := call_opAt cl (by rw [hfj]; exact T.code) hpj
@@ -1236,49 +1266,60 @@ theorem emptyPos_macro
         have hlen := congrArg List.length k1
         simp only [kinds, List.length_map, List.length_append] at hlen
         obtain ⟨lo, b, hb, same⟩ := pushed_step hI' (jcc_noStep hop) ha hc
+        obtain ⟨m, hm, hkm⟩ := kind_at lo hb k1
         rcases h with rfl | ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, _, _, rfl⟩
-        · obtain ⟨m, hm, hkm⟩ := kind_at lo hb k1
+        · simp only [List.length_cons, List.length_nil] at hlen hm
           have hm0 : m = 0 := by omega
           subst hm0; simp at hkm
-          have hk0 : a1.kind = .End := kind_of_skel (by have h := same.1; rw [hkm] at h; exact h) fun _ _ _ e => by cases e
+          rw [ha] at h1; cases h1
+          have hk0 : a1.kind = .End := kind_of_skel (by have h := same.1; rw [← hkm] at h; exact h) fun _ _ _ e => by cases e
           exact (hne_end hk0).elim
-        · exfalso
-          exact (hI'.stay _ _ _ ha hc (Or.inl (by omega)) (Or.inl (by
-            obtain ⟨m, hm, hkm⟩ := kind_at lo hb k1
-            have : m = 0 := by omega; subst this; simp at hkm
-            exact kind_of_skel (by have h := same.1; rw [hkm] at h; exact h) fun _ _ _ e => by cases e))
-            (by intro h; simp [h] at h2)).1
-        · exact absurd h_first (by omega)
+        · simp only [List.length_cons, List.length_nil] at hlen hm
+          have hm0 : m = 0 := by omega
+          subst hm0; simp at hkm
+          have h_eq_idx : y.2.2.1.step.val = cl.pB.steps.val.length := by omega
+          exact (gone pi ci ar0 w0 tr hr y ch hpc hstep cl hc (.inl ⟨rfl, rfl⟩) h_eq_idx).elim
+        · simp only [List.length_cons, List.length_nil] at hlen hm
+          have hcl_len : y.2.2.1.step.val = cl.pB.steps.val.length := by omega
+          have h_stay : (P.W g).C ci v.val = some cl := by
+            have := (one_op_ext cl.eq).mono.get _ _ (List.getElem?_eq_getElem (by omega : cl.pB.steps.val.length + 1 < cl.pA.steps.val.length))
+            obtain ⟨b1, hb1, -⟩ := this
+            obtain ⟨c_v, hc_v, -⟩ := hI'.get _ _ hb1
+            exact by rw [hc'] at hc_v; cases hc_v; exact hc'
+          exact absurd h_first (by omega)
       · obtain ⟨lo, b, hb, same⟩ := pushed_step hI' (jcc_noStep hop) ha hc
         obtain ⟨m, hm, hkm⟩ := kind_at lo hb k1
+        have hpc_j : (movePc (τ.st k) cl.pos.val).m.pc = cl.pos.val := rfl
+        have hfn_j : (movePc (τ.st k) cl.pos.val).func = g := hpc.1.trans F.func
+        have hop_j : opOf P (movePc (τ.st k) cl.pos.val) = some (.Jcc cond l) := by
+          rw [← hop]; exact call_opAt cl (by rw [hfn_j]; exact T.code) hpc_j
         rcases hks with rfl | rfl
-        · have hm0 : m = 0 := by omega
+        · simp only [List.length_cons, List.length_nil, List.length_append] at hm
+          have hm0 : m = 0 := by omega
           subst hm0; simp at hkm
-          have hst_ok := (hI'.ok _ _ hc)
           have hk1' : kinds cl.pA = kinds cl.pB ++ ([.Branch _ _ _] ++ [.End]) := by simpa using k1
-          -- non-handler `jcc` cannot satisfy `HandlerClobAt`
-          have := (jcc_handler_clob_iff (by rfl) T.code cl hop hst0 hst_ok hk1' ⟨_, _, _, .inl rfl⟩ (by exact hclA.1.choose_spec.choose_spec.1) rfl).1.mp hclA
+          have := (jcc_handler_clob_iff hfn_j T.code cl hop hst0 (hI'.ok _ _ hc) hk1' ⟨_, _, _, .inl rfl⟩ hop_j hpc_j).1.mp hclA
           rcases this with ⟨_, _, _, h⟩; cases h
         · have hlen_tot : cl.pA.steps.val.length = cl.pB.steps.val.length + 3 := by
             have := congrArg List.length k1; simp at this; omega
+          simp only [List.length_cons, List.length_nil, List.length_append] at hm
           have hm0 : m = 0 := by
             by_contra hmne
             have hm1 : m = 1 := by omega
             subst hm1; simp at hkm
-            have hfl : a.kind = .Float := kind_of_skel (by have h := same.1; rw [hkm] at h; exact h) fun _ _ _ e => by cases e
             have hcl_s : HandlerClobStep (P.W g) cl y.2.2.1.step.val := by
               obtain ⟨b1, hb1⟩ : ∃ b1, cl.pA.steps.val[cl.pB.steps.val.length + 2]? = some b1 :=
                 ⟨_, List.getElem?_eq_getElem (by omega)⟩
               obtain ⟨m1, hm1, hkm1⟩ := kind_at (by omega : cl.pB.steps.val.length ≤ cl.pB.steps.val.length + 2) hb1 k1
               have : m1 = 2 := by omega; subst this; simp at hkm1
-              exact ⟨by exact (call_shape cl hop).elim (fun h => h.1) (fun h => h.1), ⟨cond, l, hop⟩, by omega, b, b1, hb, by simp [hkm], hb1, hkm1⟩
+              exact ⟨by exact (h.2.2.1), ⟨cond, l, hop⟩, by omega, b, b1, hb, hkm.symm, hb1, hkm1.symm⟩
             exact (ncl pi ci ar0 w0 tr hr y ch cl hpc hstep hc hcl_s).elim
           subst hm0; simp at hkm
           have hvt : v.val = cl.pB.steps.val.length + 1 := by
-            have ht0 := (jcc_handler_clob_iff (by rfl) T.code cl hop hst0 (hI'.ok _ _ hc) k1 ⟨_, _, _, .inr rfl⟩
-              (by exact hclA.1.choose_spec.choose_spec.1) rfl).2 _ _ _ rfl
+            have ht0 := (jcc_handler_clob_iff hfn_j T.code cl hop hst0 (hI'.ok _ _ hc) k1 ⟨_, _, _, .inr rfl⟩ hop_j hpc_j).2 _ _ _ rfl
             rcases h2 with ⟨-, -, h2⟩ | ⟨cd, t, e, hk_br, hbr⟩
-            · exact (h2 _ _ _ (by exact (by simp [hkm]))).elim
+            · rw [ha] at h1; cases h1
+              exact (h2 _ _ _ (kind_of_skel (by have h := same.1; rw [← hkm] at h; exact h) fun _ _ _ e => by cases e)).elim
             · have ht_ne : t ≠ opt_verify.seg.NONE := by
                 have := hI'.lt hc'; have := hI'.cap; split at hbr <;> omega
               rcases hI'.arm_keep _ _ _ _ _ _ _ cd t e ha hc hb hkm.symm hk_br ht_ne with h | h
@@ -1340,35 +1381,6 @@ theorem emptyPos_macro
             subst hm_eq; simp at hkm_v
             exact ne ⟨hdone, ⟨cond, l, hop⟩, b_v, hb_v, hkm_v⟩
       · rw [hst_cl] at h; cases Result.ok_injective h
-
-omit hB nB in
-/-- **The run comes to the op of the walk's next call**, a `FrameExit` too (`reach_call`). -/
-theorem reach_op (stop : ¬ ∀ m, k ≤ m → m < k' → Passed P τ.st m) (hf : (τ.st k).func = g)
-    {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (nl : ∀ l, c.op ≠ .Label l) {d : I64}
-    (ha : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((τ.st k).m.pc, d) c.entry) :
-    ∃ i, k ≤ i ∧ i < k' ∧ τ.st i = movePc (τ.st k) c.pos.val := by
-  have go : ¬ InRes P τ.st k → ∃ i, k ≤ i ∧ i < k' ∧ τ.st i = movePc (τ.st k) c.pos.val := fun out => by
-    obtain ⟨i, h1, h2, -, h3, -⟩ := reach_call h0 hz thunk T CL (Nat.le_of_lt hlt) hin stop R hf ha nl out
-    exact ⟨i, h1, h2, h3⟩
-  by_cases hx : ∃ f, c.op = .FrameExit f
-  swap
-  · exact go (R.out hf T.code ha fun f h => hx ⟨f, h⟩)
-  have a' := ha
-  generalize hy : c.entry = y at a'
-  generalize hz' : ((τ.st k).m.pc, d) = z at a'
-  cases a' with
-  | refl =>
-    have hpi : (τ.st k).m.pc = c.pos.val := by
-      rw [← hy] at hz'
-      exact congrArg Prod.fst hz'
-    exact ⟨k, Nat.le_refl k, hlt, by rw [← hpi]; rfl⟩
-  | goto c' hx' hr _ _ _ _ =>
-    subst hx'
-    refine go (R.res c'.op ?_ (goto_notExit c' hr))
-    have e : (τ.st k).m.pc = c'.pos.val := congrArg Prod.fst hz'
-    unfold opOf MachEv.Prog.opAt
-    rw [hf, T.code, e]
-    exact c'.atOp
 
 include hg F in
 /-- **A path that goes on over a macro step is at no cut point**: the step it made to one, no `End`, leaves its
