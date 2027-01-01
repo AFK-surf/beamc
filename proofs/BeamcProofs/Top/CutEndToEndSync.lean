@@ -3245,11 +3245,11 @@ theorem invokeResolved_drain_of_bif
           simp only [FullMachine.returnCall, FullMachine.returnValue,
             FullMachine.returnValues] at hnext ⊢
           cases hs : s.stack with
-          | nil => simp [hs] at hnext
+          | nil => simp [hs, TracedStep.prepend] at hnext
           | cons cont rest =>
             simp only [hs, drainState] at hnext ⊢
             cases hw : cont.frame.regs.writeMany (cont.workerDsts.getD [cont.dst]) [val] with
-            | none => simp [hw] at hnext
+            | none => simp [hw, TracedStep.prepend] at hnext
             | some regs =>
               simp only [hw, TracedStep.prepend, TracedStep.next.injEq] at hnext ⊢
               obtain ⟨rfl, rfl⟩ := hnext
