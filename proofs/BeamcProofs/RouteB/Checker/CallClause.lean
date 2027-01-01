@@ -293,7 +293,8 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     (fun _ h => nop h nofun) (fun _ _ h => nop h nofun)
     (fun h => by rcases h with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> exact nop h nofun)
     (fun _ => by
-      obtain ⟨c1, hc1, o, -⟩ := (T.inv ci H.hs).get _ _ H.step
+      have I := T.inv ci H.hs
+      obtain ⟨c1, hc1, o, -⟩ := I.get _ _ (List.getElem?_eq_getElem (I.lt H.call))
       rw [H.call] at hc1; cases hc1
       have hlen : cl.pA.steps.val = cl.pB.steps.val := by
         have e := cl.eq; rw [hf] at e
@@ -302,19 +303,23 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
         obtain ⟨i, hi, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
         have h1 : f ≠ i := by
           intro heq; subst heq
-          have : 4294967040 ≤ f.val := by
+          have hd := H.direct
+          have hiv : i = 4294967291#u32 := by
             unfold mach_verify.segprod.THUNK_CALL_BIF_DIRECT at hi
-            simp only [ok.injEq] at hi; rw [hi]; decide
-          omega
-        rw [if_neg h1] at e
+            exact (Result.ok_injective (hi.symm.trans (by decide : core.num.U32.MAX - 4#u32 = ok 4294967291#u32)))
+          subst hiv
+          simp at hd
+        rw [ite_eq_right h1] at e
         obtain ⟨i1, hi1, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
         have h2 : f ≠ i1 := by
           intro heq; subst heq
-          have : 4294967040 ≤ f.val := by
+          have hd := H.direct
+          have hiv : i1 = 4294967292#u32 := by
             unfold mach_verify.segprod.THUNK_APPLY_MFA_PACKED at hi1
-            simp only [ok.injEq] at hi1; rw [hi1]; decide
-          omega
-        rw [if_neg h2] at e
+            exact (Result.ok_injective (hi1.symm.trans (by decide : core.num.U32.MAX - 3#u32 = ok 4294967292#u32)))
+          subst hiv
+          simp at hd
+        rw [ite_eq_right h2] at e
         repeat' (first
           | (split at e)
           | (rw [BeamcProofs.Ssa.bind_eq_ok] at e; obtain ⟨_, _, e⟩ := e)
