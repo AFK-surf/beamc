@@ -262,7 +262,7 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
           R.Cut (k, e + 1) ∧
           ((∃ l, cl.op = .Label l ∧ cl.pos.val = (R.T.st k).m.pc) ∨
             ∃ d, EdgeAt (P.W g) cl (R.T.st k) d y)) ∨
-        ((HandlerClobArr P R.T.st k ∧ ((∃ l, cl.op = .Label l) ∨
+        ((HandlerClobArr P R.T.st k ∧ e < arr P R.T.st k ∧ ((∃ l, cl.op = .Label l) ∨
             (cl.pB.steps.val.length < y.2.2.1.step.val ∧
               ¬ EdgeStep (P.W g) cl y.2.2.1.step.val ∧
               ¬ HandlerClobStep (P.W g) cl y.2.2.1.step.val ∧
@@ -345,7 +345,10 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
         rw [hpc, hl'] at hat
         have hlab : c.op = .Label l' := (Option.some.inj hat).symm
         by_cases hh : HandlerClobArr P R.T.st k
-        · exact .inr (.inl ⟨hh, .inl ⟨l', hlab⟩⟩)
+        · have hlt_a : e < arr P R.T.st k := by
+            by_contra h
+            exact hno (arr P R.T.st k) (show _ ≤ e by omega) (by rw [hC]; exact ⟨hcut, rfl⟩)
+          exact .inr (.inl ⟨hh, hlt_a, .inl ⟨l', hlab⟩⟩)
         · have h01 : arr P R.T.st k ≤ 1 := by
             unfold arr
             rw [ite_eq_right fun h' => hh h'.2.2]
@@ -366,7 +369,10 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
           · have := tl h
             omega
         · by_cases hh : HandlerClobArr P R.T.st k
-          · exact .inr (.inl ⟨hh, .inr ⟨by omega, ne, hcl0, fun h => by have := tl h; omega⟩⟩)
+          · have hlt_a : e < arr P R.T.st k := by
+              by_contra h
+              exact hno (arr P R.T.st k) (show _ ≤ e by omega) (by rw [hC]; exact ⟨hcut, rfl⟩)
+            exact .inr (.inl ⟨hh, hlt_a, .inr ⟨by omega, ne, hcl0, fun h => by have := tl h; omega⟩⟩)
           · exfalso
             have h01 : arr P R.T.st k ≤ 1 := by
               unfold arr
@@ -444,7 +450,7 @@ include hI ep same
 point: at one the path would end. -/
 theorem empty_next {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64} {tr : List (Nat × Nat)}
     (hr : RunAt (P.X g) c π' i pi ci ar0 w0 tr)
-    (nha : ¬ HandlerClobArr P R.T.st k)
+    (nha : ¬ (e < arr P R.T.st k ∧ HandlerClobArr P R.T.st k))
     (ncl : ∀ n ch cl, tr[i]? = some (n, ch) → (P.W g).C ci n = some cl → ¬ HandlerClobStep (P.W g) cl n) :
     ¬ R.Cut (k, e + 1) ∧ ∃ (hs : ci.val < (P.X g).segs.val.length) (n ch n' ch' : Nat)
       (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (a : SymStep),
@@ -485,12 +491,12 @@ theorem empty_next {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 :
     obtain ⟨rfl, ne⟩ := hnx c' hc'
     exact ⟨nc, hs, _, ch, _, ch', c', a, hstep, h', hc, lc, hn, ha, rfl, lt, hc', I.cap, ne⟩
   · exact absurd (h hs a ha) nE
-  · exact absurd hh.1 nha
+  · exact absurd ⟨hh.2.1, hh.1⟩ nha
   · exact absurd hCl (ncl _ ch cl hstep hc)
 
 /-- **`EmptyPos` after an empty step** before the path's end (`StepHop`, `StepW`). -/
 theorem emptyPos_empty
-    (nha : ¬ HandlerClobArr P R.T.st k)
+    (nha : ¬ (e < arr P R.T.st k ∧ HandlerClobArr P R.T.st k))
     (ncl : ∀ pi ci ar0 w0 tr, RunAt (P.X g) c π' i pi ci ar0 w0 tr → ∀ n ch cl,
       tr[i]? = some (n, ch) → (P.W g).C ci n = some cl → ¬ HandlerClobStep (P.W g) cl n) :
     EmptyPos (P.X g) (P.W g) R.Cut c π' (i + 1) (k, e + 1) := by
@@ -524,7 +530,7 @@ theorem emptyPos_empty
     have h_arr2 : arr P R.T.st k = 2 := hc2.2.symm
     unfold arr at h_arr2
     by_cases hcond : Cut P R.T.st k ∧ ¬ InProp P R.T.st k ∧ HandlerClobArr P R.T.st k
-    · exact nha hcond.2.2
+    · exact nha ⟨by omega, hcond.2.2⟩
     · rw [ite_eq_right hcond] at h_arr2; split at h_arr2 <;> omega
 
 /-- **P4's selection at an empty step**: the walk's next step is of the same call, no tail resolver's and past no cut
@@ -535,7 +541,7 @@ theorem tgtSel_empty {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0
     (hT : TgtAt (P.X g) pi ci ar0 w0 i y psT lits) {choices : Slice U32}
     (hi : BeamcProofs.RouteB.Checker.Walk.Iter (P.X g).segs.val[ci.val] choices y y') {mabi' : MachEv.Abi}
     (T : MTrace (P.X g) mabi') (pin' : EntryPin) (k' : Nat × Nat)
-    (nha : ¬ HandlerClobArr P R.T.st k)
+    (nha : ¬ (e < arr P R.T.st k ∧ HandlerClobArr P R.T.st k))
     (ncl : ∀ n ch cl, tr[i]? = some (n, ch) → (P.W g).C ci n = some cl → ¬ HandlerClobStep (P.W g) cl n) :
     TgtSel (P.X g) (P.W g) T R.E pin' ci (k, e) k' y y' := by
   intro hry
