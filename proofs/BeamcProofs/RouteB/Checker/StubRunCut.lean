@@ -14,6 +14,7 @@ namespace BeamcProofs.RouteB.Checker.StubRunCut
 
 open BeamcProofs.CertCheck.SegprodGcStub (GoesOnAt)
 open BeamcProofs.RouteB.Checker.CutWhole
+open BeamcProofs.RouteB.Checker.CutWholeSync (SafeFromWCut)
 open BeamcProofs.RouteB.Checker.CutWholeBoot (BootX)
 open BeamcProofs.RouteB.Checker.CutWholeBootRun (withProph)
 open BeamcProofs.RouteB.Checker.CutWholeRuns
