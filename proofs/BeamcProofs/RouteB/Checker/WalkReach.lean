@@ -212,7 +212,8 @@ theorem later_of_tgtPc {st : Nat → MachEv.State World} {g : Nat} (hlt : g < P.
     -- past the `TailJmpInd`, the activation's end (`b_of_end`). MACRO-FACTS, LV; also P4's `tailLand_of`
     (tail : ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → TailAt (P.W g) c (st k) d y → B P st (k + 1))
     (hnd : ∀ i, AtHandlerResolver P (st i) → (st (i + 1)).m.regs P.arch.retReg = 0 →
-      HandlerJump P (st (i + 2))) :
+      HandlerJump P (st (i + 2)))
+    (htr : ∀ i, TrampolineJump P (st i) → ∃ k', i < k' ∧ B P st k') :
     ∃ k', k < k' ∧ B P st k' := by
   have hs : ci.val < (P.X g).segs.val.length := h.2.1
   have hI : BeamcProofs.CertCheck.SegprodTrace.Inv (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0
@@ -237,9 +238,11 @@ theorem later_of_tgtPc {st : Nat → MachEv.State World} {g : Nat} (hlt : g < P.
       unfold Produced
       rw [hfi]
       exact ⟨hlt, ci, hs, _, c, hI.lt hc, hc, hp.symm, fun l hl' => hl ⟨l, hl'⟩⟩
-  · rcases hu with hu | hh
+  · rcases hu with hu | hh | ht
     · exact next_boundary back hnd ⟨i, hi, .inr (.inr (.inl hu))⟩
     · exact ⟨i + 1, by omega, b_of_handler hh⟩
+    · obtain ⟨k', hk', hB⟩ := htr i ht
+      exact ⟨k', by omega, hB⟩
   · exact ⟨k + 1, by omega, tail c d hc tl⟩
 
 end BeamcProofs.RouteB.Checker.WalkReach
