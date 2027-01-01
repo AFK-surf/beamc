@@ -1109,39 +1109,43 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
             BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier_or_export hf heq
           have hrc := resolver_call_at_congr (hok.pb.2.trans (one_op_ext cl.eq).rest) hrC
           unfold mach_verify.segprod.resolver_call_at at hrc
-          obtain ⟨i, hi, hrc⟩ := (bind_eq_ok _ _ _).mp hrc
+          obtain ⟨i, hi, hrc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrc
           dsimp only at hrc
           split at hrc
           · have e := Result.ok_injective hrc; simp at e
-          obtain ⟨i2, hi2, hrc⟩ := (bind_eq_ok _ _ _).mp hrc
-          obtain ⟨mo, hmo, hrc⟩ := (bind_eq_ok _ _ _).mp hrc
-          obtain ⟨⟨p1, cmp_ok⟩, hcmp, hrc⟩ := (bind_eq_ok _ _ _).mp hrc
-          obtain ⟨i3, hi3, hrc⟩ := (bind_eq_ok _ _ _).mp hrc
-          obtain ⟨mo1, hmo1, hrc⟩ := (bind_eq_ok _ _ _).mp hrc
-          obtain ⟨jcc_ok, hjcc_ok, hrc⟩ := (bind_eq_ok _ _ _).mp hrc
-          have hco : cmp_ok = true ∧ p1 = (P.W g).p0 := by
-            cases cmp_ok with
-            | false =>
-              obtain ⟨_, _, hrc⟩ := (bind_eq_ok _ _ _).mp hrc
-              obtain ⟨_, _, hrc⟩ := (bind_eq_ok _ _ _).mp hrc
-              have e := Result.ok_injective hrc; simp at e
-            | true =>
-              cases mo <;> simp at hcmp
-              exact ⟨rfl, by obtain ⟨rfl, -⟩ := hcmp; rfl⟩
-          have hj1 : jcc_ok = true := by
-            cases jcc_ok with
-            | false =>
-              obtain ⟨_, _, hrc⟩ := (bind_eq_ok _ _ _).mp hrc
-              obtain ⟨_, _, hrc⟩ := (bind_eq_ok _ _ _).mp hrc
-              have e := Result.ok_injective hrc; simp [hco.1] at e
-            | true => rfl
-          have hi3v : i3.val = cl.pos.val + 2 := by
-            have := UScalar.add_eq_of_ok hi3; omega
+          obtain ⟨i2, hi2, hrc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrc
+          obtain ⟨mo, hmo, hrc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrc
+          obtain ⟨⟨p1, cmp_ok⟩, hcmp, hrc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrc
+          obtain ⟨i3, hi3, hrc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrc
+          obtain ⟨mo1, hmo1, hrc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrc
+          obtain ⟨jcc_ok, hjcc_ok, hrc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrc
+          obtain ⟨mo2, hmo2, hrc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrc
+          obtain ⟨call_ok, hcall_ok, hrc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrc
+          have hc : cmp_ok = true ∧ jcc_ok = true ∧ call_ok = true := by
+            clear hcmp hjcc_ok hcall_ok hmo hmo1 hmo2 hi hi2 hi3
+            revert hrc
+            cases cmp_ok <;> cases jcc_ok <;> cases call_ok <;> simp
+          obtain ⟨rfl, rfl, rfl⟩ := hc
+          have hp1 : (P.W g).p0 = p1 := by
+            cases mo <;> first
+              | (simp at hcmp; done)
+              | (rename_i a imm
+                 by_cases ha : a = (P.W g).p0.ri.cret
+                 · subst ha
+                   simp only [↓reduceIte, bind_ok, ok.injEq, Prod.mk.injEq, decide_eq_true_eq] at hcmp
+                   exact hcmp.1
+                 · simp [ha] at hcmp)
+          subst hp1
           have hmo1_eq : mo1 = .Jcc .Eq l1 := by
-            have hx := alloc.vec.Vec.index_usize_eq_getElem? hmo1
-            rw [hi3v, hjcc] at hx
-            exact Option.some.inj hx.symm
-          rw [hmo1_eq, hco.2, hj1] at hjcc_ok
+            have hv : i3.val = cl.pos.val + 2 := by
+              have hadd := Usize.add_bv_eq hi3
+              omega
+            obtain ⟨hlt3, hx⟩ := BeamcProofs.Ssa.vidx_ok hmo1
+            have hget : (P.W g).mf.ops.val[i3.val]? = some mo1 := by
+              rw [List.getElem?_eq_getElem hlt3, hx]
+            rw [hv, hjcc] at hget
+            exact Option.some.inj hget.symm
+          rw [hmo1_eq] at hjcc_ok
           have e := hpb.symm.trans hjcc_ok
           cases e
         · exact absurd hT hnt
