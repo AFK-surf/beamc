@@ -181,7 +181,7 @@ theorem tail_mfa_top (runtime : Runtime W) (one : runtime.ArrivalsOk prog.f0Adm)
     {m f : Nat} {args : List ssa.ValId}
     (ok : TailMfaRowOk arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) s.func fc
       t.frame.point.pc m f args unpack)
-    (f0 : F0Builtin (prog.atomName m) (prog.atomName f) args.length)
+    (f0 : F0Commutes (prog.atomName m) (prog.atomName f) args.length)
     (applyFree : F0ApplyFree runtime prog) (exportsFree : ExportsApplyFree runtime code)
     (row : (code.blocks t.frame.point.modAtom)[t.frame.point.pc]? =
       some (.control (.callImport m f (args.map (operand fc.entry)) .tail)))
@@ -216,7 +216,7 @@ theorem tail_mfa_top (runtime : Runtime W) (one : runtime.ArrivalsOk prog.f0Adm)
     | cons c cs => rw [hst] at frames; simp [FramesRel] at frames
   have notApply : runtime.isApply m f vals.length = false := by
     rw [mapM_length _ _ reads, List.length_map]
-    exact applyFree m f _ f0
+    exact applyFree m f _ f0.1
   refine ⟨step_tail_bif runtime code t row reads notApply builtin rel.plain.1 stack, ?_⟩
   obtain ⟨ops, k, moves, thunk, sym, cret, cmp, cold, kCold, kTail, a1, packed, cm, kRet, hops,
     hk, laid, movesOk, hcall, hthunk, hcmp, hcmp0, hcretGpr, hcret, hjcc, hcold, exitOps, htail,
@@ -307,7 +307,7 @@ theorem tail_mfa_top (runtime : Runtime W) (one : runtime.ArrivalsOk prog.f0Adm)
     simp only [Option.some.injEq, Prod.mk.injEq] at hun; exact ⟨hun.1, hun.2.1, hun.2.2⟩
   rw [if_pos (Nat.lt_of_le_of_lt arityLe ok.xlt)] at branch
   obtain ⟨-, -, branch⟩ := branch
-  rw [if_pos (Or.inl f0)] at branch
+  rw [if_pos (Or.inl f0.1)] at branch
   obtain ⟨mvals, mout, argsRepr, -, hinv, hres⟩ := branch
   -- The source's argument values are the resolver's.
   have sameVals : mvals = vals := by
@@ -355,7 +355,7 @@ theorem tail_mfa_top (runtime : Runtime W) (one : runtime.ArrivalsOk prog.f0Adm)
   -- answers the same (`FETCH-LOCAL`).
   obtain ⟨pending, hfp, -⟩ := rel.ahead
   have eo := one.fetchLocal s.proc.pid _ _ pending t.frame.point.modAtom m f mvals
-    (by show F0Builtin _ _ _; rw [lenVals]; exact f0) hfp
+    (by show F0Commutes _ _ _; rw [lenVals]; exact f0) hfp
   have etr := runtime.bifStep_trace_of_outcome eo
   have reads' := Runtime.bifCall_of_no_ctx (runtime := runtime) (process := t.process)
     (argsRepr_no_ctx argsRepr) t.frame.point.modAtom m f

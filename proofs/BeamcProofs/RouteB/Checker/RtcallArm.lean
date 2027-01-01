@@ -17,9 +17,13 @@ namespace BeamcProofs.RouteB.Checker.RtcallArm
 
 open Aeneas Aeneas.Std Result ControlFlow
 open BeamcCore.CertCheck
-open BeamcProofs.CertCheck.CallMove (CallRuns CallStat inv_call)
-open BeamcProofs.CertCheck.CutChecked (EmptyPos)
+open BeamcProofs.CertCheck.CallMove (CallRuns CallStat CallTgt NoArithAt inv_call restart)
+open BeamcProofs.CertCheck.CutChecked (EmptyPos RunAt)
 open BeamcProofs.CertCheck.CutWalk
+open BeamcProofs.CertCheck.RetWord (pwOf)
+open BeamcProofs.CertCheck.Walk (Facts)
+open BeamcProofs.RouteB.Checker.Walk (Iter)
+open BeamcProofs.SsaSym.Ext (AtBarrier ProcKeep Quiet ResVia)
 open BeamcProofs.RouteB.Checker.AbsorbedOf
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.EmptyCall
@@ -88,6 +92,75 @@ def Answered (P : WProg World) (mabi : MachEv.Abi) (X : CutCtx World)
       eraseInternalEvents e = eraseInternalEvents ev) ∧ Stack ks σ' σt') ∨
     (AtTail X σ1 ∧ σ' = σ1 ∧ ∃ pr trc, TailStep X σ1 pr trc ∧ eraseInternalEvents ev = eraseInternalEvents trc ∧
       Stack ks { σ1 with process := pr } σt' ∧ TailW P mabi σ1 σt')
+
+/-- **`Answered` with an explicit silent `SyncStep`** (`Wall 1 A2`, `f0SyncOnly` path): `σ1` first
+takes `SyncStep` (`Trace = []`) to `σsync` (preserving `pid`, `heap`, `reds`, `stack`, `frame`,
+`pc`), then steps identically via `Answered` from `σsync`. `drainPrefix` is an explicit parameter. -/
+def AnsweredSync (P : WProg World) (mabi : MachEv.Abi) (X : CutCtx World)
+    (drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop)
+    (Stack : List (Kont World) → State World → MachEv.State World → Prop)
+    (ks : List (Kont World)) (σt' : MachEv.State World) (ev : Trace) (σ1 σ' : State World) : Prop :=
+  ∃ pending w',
+    SyncStep X.runtime σ1.process.pid X.prog.f0Adm drainPrefix σ1.process.world pending w' ∧
+    Answered P mabi X Stack ks σt' ev
+      { σ1 with process := { σ1.process with
+          world := w'
+          mailbox := BeamcProofs.CertCheck.WorldAhead.enqueueAll σ1.process.mailbox pending } }
+      σ'
+
+/-- **`CallRuns` with an explicit silent `SyncStep`** (`Wall 1 A2`, `f0SyncOnly` path): `σ1` first
+takes `SyncStep` (`Trace = []`) to `σsync` (preserving `pid`, `heap`, `reds`, `stack`, `frame`,
+`pc`), then `CallEnd` runs from `σsync` to `σ'`. `drainPrefix` is an explicit parameter. -/
+structure CallRunsSync (X : CutCtx World) (entryCsr entryCsr' : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
+    (drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop)
+    (cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm)
+    (ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa)
+    (pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) (W : SegCalls) (π' : Nat → Nat) (i : Nat)
+    (σs : State World) (σt σt' : BeamcProofs.Sim.MachEv.State World) (Q : State World → State World → Prop) : Prop where
+  na : NoArithAt X c π' i
+  tgt : ∀ pi ci ar0 w0 tr, RunAt X c π' i pi ci ar0 w0 tr →
+    ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length) y psT lits ar st cur
+      step op imm args ps' ar2 st2 cur2, TgtAt X pi ci ar0 w0 i y psT lits →
+    InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT →
+    Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y
+      (ar, st, cur, .Barrier step op imm args, false) →
+    certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur (.Barrier step op imm args) =
+      ok ((opt_verify.VALID, none), ar2, st2, ps', cur2) → Facts ar2 →
+    CallTgt X entryCsr entryCsr' pin c cm ma pw W σs σt σt' pi ci ar0 w0 X.segs.val[ci.val] y psT ps' ar st cur step
+      ar2 st2 cur2 ∧
+    ∃ RR H, pw pi = pwOf X RR H ci pi ∧ H (i + 1) = BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt' ∧
+      RR ar0 w0 (i + 1) = Reads.ofState (seen X W ci σt' (restart ar2 st2 cur2)).m
+  ret : ∀ (σ1 : State World) (tr1 : Trace),
+    ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ1 → AtBarrier X.f X.base σ1 → ProcKeep σs σ1 →
+    ∃ pending w' σ',
+      SyncStep X.runtime σ1.process.pid X.prog.f0Adm drainPrefix σ1.process.world pending w' ∧
+      Q σ1 σ' ∧
+      ∀ pi ci ar0 w0 tr, RunAt X c π' i pi ci ar0 w0 tr →
+        ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length) y psT lits ar st cur
+          step op imm args ps' ar2 st2 cur2, TgtAt X pi ci ar0 w0 i y psT lits →
+        Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y
+          (ar, st, cur, .Barrier step op imm args, false) →
+        certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur (.Barrier step op imm args) =
+          ok ((opt_verify.VALID, none), ar2, st2, ps', cur2) →
+        ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
+          CallEnd X (BeamcProofs.RouteB.Checker.MachInv.wArena ar2) (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt')
+            (Reads.ofState (seen X W ci σt' (restart ar2 st2 cur2)).m) st2 bar.results.val σ1 σ'
+
+/-- Forget the `SyncStep` witness to feed `CallRunsSync` into `inv_call` (`CallEnd` is already at `σ1`,
+while `Q := AnsweredSync` retains the explicit `SyncStep` witness). -/
+def CallRunsSync.toCallRuns {X : CutCtx World} {entryCsr entryCsr' : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
+    {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
+    {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls} {π' : Nat → Nat} {i : Nat}
+    {σs : State World} {σt σt' : BeamcProofs.Sim.MachEv.State World} {Q : State World → State World → Prop}
+    (r : CallRunsSync X entryCsr entryCsr' pin c drainPrefix cm ma pw W π' i σs σt σt' Q) :
+    CallRuns X entryCsr entryCsr' pin c cm ma pw W π' i σs σt σt' Q where
+  na := r.na
+  tgt := r.tgt
+  ret σ1 tr1 h1 h2 h3 := by
+    obtain ⟨_, _, σ', -, hQ, back⟩ := r.ret σ1 tr1 h1 h2 h3
+    exact ⟨σ', hQ, back⟩
 
 /-- A run and one step more. -/
 theorem srcPlus_snoc {S : Sem} {s s1 s2 : S.Src} {tr e : List S.Ev} (h : S.SrcSteps s tr s1) (h1 : S.srcStep s1 e s2) :

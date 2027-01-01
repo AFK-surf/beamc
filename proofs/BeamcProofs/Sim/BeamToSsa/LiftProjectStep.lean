@@ -1,4 +1,5 @@
 import BeamcProofs.Refine.Resumable
+import BeamcProofs.Refine.SyncCommutes
 import BeamcProofs.Sim.BeamToSsa.LiftProjectExt
 import BeamcProofs.Spec.FullSsaFrame
 
@@ -1160,5 +1161,69 @@ theorem projectHop {core : BeamcCore.Opt.ssa.SsaProgram} {external : Exports}
   | extended tables blocks =>
     exact projectHop_extended runtime (LiftProjectExt.runs_of_link linked full)
       (State.initial point process args) (fun c member => by cases member)
+
+/-- `projectHop` preserving explicit `SyncStep` (`Wall 1 A2`, Lead Option 1). -/
+theorem projectHopSync {core : BeamcCore.Opt.ssa.SsaProgram} {external : Exports}
+    {funIndex : Option Opt.Extracted.CoreToFullSsa.FunIndexTable} {lifted : LiftSsaExt.Program}
+    {input : FullSsa.Program} (runtime : Runtime World)
+    {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    (linked : LiftSsaExt.program core external funIndex = some lifted)
+    (full : Opt.Extracted.CoreToFullSsa.programExt core external funIndex = some input)
+    (point : Point) (process : Process World) (args : List FullVal) :
+    Nonempty (BeamcProofs.Top.ResumableHopSync runtime commutes drainPrefix
+      (FullSsa.step runtime input) (LiftSsaExt.step runtime lifted)
+      (State.initial point process args) (State.initial point process args)) := by
+  rw [← LiftProjectExt.liftProject_ext linked full]
+  cases lifted with
+  | reference code => exact ⟨.refl runtime commutes drainPrefix _ _⟩
+  | extended tables blocks =>
+    let p := LiftSsaExt.Program.extended tables blocks
+    have runs : Runs p := LiftProjectExt.runs_of_link linked full
+    have steps (s : State World) (plain : Plain s.stack) :
+        FullSsa.step runtime (LiftVertical.project p) (projectState p s) =
+            mapStep (projectState p) (LiftSsaExt.step runtime p s) ∧
+          PlainResult (LiftSsaExt.step runtime p s) :=
+      step_projectState runtime runs s plain
+    let sim : StutteringSimulation (FullSsa.step runtime (LiftVertical.project p))
+        (LiftSsaExt.step runtime p) := {
+      related := fun t s => t = projectState p s ∧ Plain s.stack
+      rank := fun _ _ => 0
+      continuing := by
+        rintro _ s ⟨rfl, plain⟩ output t' executed
+        obtain ⟨same, kept⟩ := steps s plain
+        rw [same] at executed
+        cases lifted : LiftSsaExt.step runtime p s <;> rw [lifted] at executed kept <;>
+          simp only [mapStep, reduceCtorEq, TracedStep.next.injEq] at executed
+        obtain ⟨rfl, rfl⟩ := executed
+        exact ⟨1, _, _, .cons lifted (.nil _), ⟨rfl, kept⟩, by rw [List.append_nil], fun zero => by omega⟩
+      finished := by
+        rintro _ s ⟨rfl, plain⟩ output final executed
+        rw [(steps s plain).1] at executed
+        cases lifted : LiftSsaExt.step runtime p s <;> rw [lifted] at executed <;>
+          simp only [mapStep, reduceCtorEq, TracedStep.done.injEq] at executed
+        obtain ⟨rfl, rfl⟩ := executed
+        exact ⟨0, [], _, s, .nil s, lifted, rfl⟩
+      suspended := by
+        rintro _ s ⟨rfl, plain⟩ output t' executed
+        obtain ⟨same, kept⟩ := steps s plain
+        rw [same] at executed
+        cases lifted : LiftSsaExt.step runtime p s <;> rw [lifted] at executed kept <;>
+          simp only [mapStep, reduceCtorEq, TracedStep.blocked.injEq] at executed
+        obtain ⟨rfl, rfl⟩ := executed
+        exact ⟨0, [], _, s, _, .nil s, lifted, ⟨rfl, kept⟩, rfl⟩ }
+    refine ⟨{
+      hop := ResumableHop.ofStuttering sim ⟨rfl, fun c m => by cases m⟩ (by
+        rintro _ s ⟨rfl, plain⟩ stuck
+        rw [(steps s plain).1] at stuck
+        cases lifted : LiftSsaExt.step runtime p s <;> rw [lifted] at stuck <;>
+          simp only [mapStep, reduceCtorEq] at stuck
+        exact ⟨0, [], s, .nil s, lifted⟩)
+      sync := {
+        pid_eq := by rintro _ s ⟨rfl, -⟩; rfl
+        world_eq := by rintro _ s ⟨rfl, -⟩; rfl
+        drain := by
+          rintro _ s pending w' ⟨rfl, plain⟩ _
+          exact ⟨rfl, plain⟩ } }⟩
 
 end BeamcProofs.Sim.BeamToSsa.LiftProjectStep

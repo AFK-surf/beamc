@@ -3195,7 +3195,7 @@ pub fn classify_term(
         } => {
             let names_ok = (*mod_atom as usize) < atoms.len() && (*fun_atom as usize) < atoms.len();
             if !names_ok
-                || !super::table::f0_builtin(
+                || !super::table::f0_builtin_fetch_local(
                     &atoms[*mod_atom as usize],
                     &atoms[*fun_atom as usize],
                     args.len(),

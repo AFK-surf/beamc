@@ -723,15 +723,12 @@ fn f0_builtin_matches_the_list() {
         ("ets", "match_delete", 2),
         ("ets", "new", 1),
         ("erlang", "make_ref", 1),
-        ("erlang", "put", 2),
-        ("erlang", "erase", 0),
-        ("erlang", "erase", 1),
         ("persistent_term", "erase", 1),
     ];
     for (m, f, a) in near {
         assert!(!f0_builtin(m, f, a), "{m}:{f}/{a}");
     }
-    assert_eq!(ADMITTED.len(), 237);
+    assert_eq!(ADMITTED.len(), 240);
 }
 
 /// `ARG_ADMITTED`: `arg_row_from` walks exactly the rows of a name in table order; no row's name
@@ -918,6 +915,46 @@ fn f0_builtins_match_the_lean_spec() {
     assert_eq!(lean.len(), rust.len(), "{lean:?} vs {rust:?}");
     for (i, (m, f, a)) in lean.iter().enumerate() {
         assert_eq!((m.as_str(), f.as_str(), *a), (rust[i].module, rust[i].function, rust[i].arity), "entry {i}");
+    }
+}
+
+/// Every `fetch_local: false` row of `ADMITTED` matches Lean's `f0SyncOnly` list in
+/// `Spec/F0Builtins.lean`, item by item (Wall 1 A2 SSOT lock).
+#[test]
+fn f0_sync_only_matches_the_lean_spec() {
+    let text = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../proofs/BeamcProofs/Spec/F0Builtins.lean"
+    ));
+    let start = text.find("def f0SyncOnly").expect("f0SyncOnly definition");
+    let body = &text[start..];
+    let open = body.find('[').expect("list start");
+    let close = body.find(']').expect("list end");
+    let list = &body[open + 1..close];
+    let mut lean: Vec<(String, String, usize)> = Vec::new();
+    for tuple in list.split(')') {
+        let t = tuple.trim().trim_start_matches(',').trim().trim_start_matches('(');
+        if t.is_empty() {
+            continue;
+        }
+        let parts: Vec<&str> = t.split(',').map(|p| p.trim()).collect();
+        assert_eq!(parts.len(), 3, "tuple {t:?}");
+        lean.push((
+            parts[0].trim_matches('"').into(),
+            parts[1].trim_matches('"').into(),
+            parts[2].parse().expect("arity"),
+        ));
+    }
+    assert_eq!(list.matches("(\"").count(), lean.len(), "unparsed tuples in f0SyncOnly");
+    let rust: Vec<(String, String, usize)> = super::table::ADMITTED
+        .iter()
+        .filter(|b| !b.fetch_local)
+        .map(|b| (b.module.into(), b.function.into(), b.arity))
+        .collect();
+    assert_eq!(lean, rust, "f0SyncOnly mismatch vs ADMITTED !fetch_local");
+    for (m, f, a) in &rust {
+        assert!(super::table::f0_builtin(m, f, *a), "{m}:{f}/{a} must be in f0_builtin");
+        assert!(!super::table::f0_builtin_fetch_local(m, f, *a), "{m}:{f}/{a} must not be in f0_builtin_fetch_local");
     }
 }
 
@@ -2128,9 +2165,21 @@ fn rt_entries_invariants() {
     // call's collect / suspend is the thunk's or the builtin's. The thunks suspend nothing themselves.
     let packed = RT_ENTRIES.iter().find(|e| e.key == T::ApplyMfaPacked).copied().unwrap();
     let direct = RT_ENTRIES.iter().find(|e| e.key == T::CallBifDirect).copied().unwrap();
+    let sync_only: &[(&str, &str, usize)] = &[
+        ("erlang", "put", 2),
+        ("erlang", "erase", 0),
+        ("erlang", "erase", 1),
+    ];
     for b in ADMITTED.iter() {
         assert!(!b.suspends || b.footprint == 0, "{}:{}/{} suspends and has a footprint", b.module, b.function, b.arity);
-        assert!(b.fetch_local, "{}:{}/{} not fetch-local", b.module, b.function, b.arity);
+        let key = (b.module, b.function, b.arity);
+        assert_eq!(
+            b.fetch_local,
+            !sync_only.contains(&key),
+            "{}:{}/{} fetch_local mismatch vs sync_only",
+            b.module, b.function, b.arity
+        );
+        assert!(!(!b.fetch_local && b.suspends), "{}:{}/{} sync-only row must not suspend", b.module, b.function, b.arity);
         assert_eq!(b.footprint & CERTIFIED_FOOTPRINT, b.footprint);
         assert_eq!(call_collects(packed, *b), packed.collects || b.collects);
         assert_eq!(call_suspends(packed, *b), b.suspends);

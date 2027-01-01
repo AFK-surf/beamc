@@ -23,6 +23,7 @@ GC and encoding correctness of the certified build is carried by the hops `compo
 (`nativeMachEv_all`, `machSim_run`), lead's ruling 12-14 00:32.
 -/
 import BeamcProofs.Spec.FetchApart
+import BeamcProofs.CertCheck.WorldAhead
 import BeamcProofs.Top.LowHop
 import BeamcProofs.Top.Narrow
 import BeamcProofs.Top.NarrowLiteralsTotal
@@ -1386,6 +1387,142 @@ def FetchApartAtBoot {World : Type} {obj : Image} (model : NativeModel (X86StOf 
   ∀ call process native, model.boot obj call process native →
     model.runtime.F0FetchApart process.pid model.link.names
 
+/-- **Explicit `Runtime.Sync` clause for `f0SyncOnly` calls on the CUT route** (`Wall 1 A2`):
+parameterized by an explicit `drainPrefix` relation (never wrapped in `∃ drainPrefix`), at the pid
+of every process the model boots. The strict statement (`Stmt.endToEndStrict`) does not take it. -/
+def SyncAtBoot {World : Type} {obj : Image} (model : NativeModel (X86StOf obj.text obj.relocs) World)
+    (drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop) : Prop :=
+  ∀ call process native, model.boot obj call process native →
+    model.runtime.Sync process.pid
+      (fun m f a => F0Commutes (model.link.names.getD m "") (model.link.names.getD f "") a)
+      drainPrefix
+
+/-- **CUT source-step relation** (`Wall 1 A2`, Fable/Lead Option A): extends
+`BeamToSsa.LiftGuard.sourceStep` with an explicit silent/stuttering `SyncStep` (`Trace = []`) that
+drains the machine's leading `Apart` prefix `pending` into `world := w'` and
+`mailbox := enqueueAll s.process.mailbox pending`, preserving `pid`, `heap`, `reds`, `stack`,
+`frame`, and `pc`. `LiftGuard.sourceStep` and `Stmt.endToEndStrict` are untouched. -/
+inductive sourceStepCut {World : Type} (runtime : Runtime World) (names : List String)
+    (drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop)
+    (source : BeamToSsa.LiftGuard.SourceProgram) :
+    State World → Trace → State World → Prop where
+  | base {s s' : State World} {tr : Trace} :
+      BeamToSsa.LiftGuard.sourceStep runtime source s = .next tr s' →
+      sourceStepCut runtime names drainPrefix source s tr s'
+  | sync {s : State World} {pending : List (Bool × FullVal)} {w' : World} :
+      SyncStep runtime s.process.pid
+        (fun m f a => F0Commutes (names.getD m "") (names.getD f "") a)
+        drainPrefix s.process.world pending w' →
+      sourceStepCut runtime names drainPrefix source s []
+        { s with process := { s.process with
+            world := w'
+            mailbox := BeamcProofs.CertCheck.WorldAhead.enqueueAll s.process.mailbox pending } }
+
+/-- **Relational infinite source run**: an infinite sequence of states `states` with
+`srcEdge (states n) (events n) (states (n + 1))`. -/
+def RelInfiniteRun {S : Type} (srcEdge : S → Trace → S → Prop) (start : S)
+    (states : Nat → S) (events : Nat → Trace) : Prop :=
+  states 0 = start ∧ ∀ n, srcEdge (states n) (events n) (states (n + 1))
+
+/-- **Relational `BlocksAfter`**: after a finite `RelSeg` reaching `s`, the source blocks emitting `tr`. -/
+def RelBlocksAfter {S : Type} (srcEdge : S → Trace → S → Prop)
+    (srcBlock : S → Trace → S → Prop) (start : S) (events : Trace) : Prop :=
+  ∃ k pre s tr t, RelSeg srcEdge start k pre s ∧ srcBlock s tr t ∧ events = pre ++ tr
+
+/-- **Relational `DivergeMatch`**: every infinite native execution matches either an infinite
+relational source run with the same visible prefixes, or a run that blocks after emitting the
+exact visible events. -/
+def RelDivergeMatch {S : Type} (srcEdge : S → Trace → S → Prop)
+    (srcBlock : S → Trace → S → Prop) (start : S) (events : Nat → Trace) : Prop :=
+  (∃ originStates originEvents, RelInfiniteRun srcEdge start originStates originEvents ∧
+    ∀ visible, BeamcProofs.Opt.FullPassSound.VisiblePrefix originEvents visible ↔
+      BeamcProofs.Opt.FullPassSound.VisiblePrefix events visible) ∨
+  ∃ blocked, RelBlocksAfter srcEdge srcBlock start blocked ∧
+    ∀ visible, BeamcProofs.Opt.FullPassSound.VisiblePrefix events visible ↔
+      visible <+: BeamcProofs.Opt.FullPassSound.eraseInternalEvents blocked
+
+/-- **Relational `NativeRefines`** for the CUT route (`Wall 1 A2`): exact analogue of
+`Top.NativeRefines` (`Top/Pipeline.lean:815`) parameterized by a relational source step
+(`sourceStepCutResumed`) instead of a deterministic `StepFn`. `Top.NativeRefines`,
+`Top.NativeRefinesObs`, and `Stmt.endToEndStrict` are untouched. -/
+structure NativeRefinesCut {S World : Type}
+    (edge : EventState S World → Trace → EventState S World → Prop)
+    (abi : EventABI S World) (native : EventState S World)
+    (srcEdge : State World → Trace → State World → Prop)
+    (srcEnds : State World → Trace → Final → Prop)
+    (srcBlock : State World → Trace → State World → Prop)
+    (start : State World) : Prop where
+  prefixes : ∀ trace reached, EventPath edge native trace reached →
+    ∃ k events s', RelSeg srcEdge start k events s' ∧
+      (BeamcProofs.Opt.FullPassSound.eraseInternalEvents trace <+:
+        BeamcProofs.Opt.FullPassSound.eraseInternalEvents events ∨
+       ∃ last final, srcEnds s' last final ∧
+        BeamcProofs.Opt.FullPassSound.eraseInternalEvents trace <+:
+          BeamcProofs.Opt.FullPassSound.eraseInternalEvents (events ++ last))
+  terminal : ∀ trace reached last final, EventPath edge native trace reached →
+    EventFinal abi reached last final →
+    ∃ k before s' last', RelSeg srcEdge start k before s' ∧ srcEnds s' last' final ∧
+      BeamcProofs.Opt.FullPassSound.eraseInternalEvents (before ++ last') =
+        BeamcProofs.Opt.FullPassSound.eraseInternalEvents (trace ++ last)
+  progress : ∀ trace reached, EventPath edge native trace reached →
+    (∃ events next, edge reached events next) ∨ (∃ last final, EventFinal abi reached last final) ∨
+      abi.failStopAt reached.cpu ∨ ∃ e, abi.envEndAt reached.cpu reached.world e
+  diverges : ∀ states events, NativeInfiniteRun edge native states events →
+    RelDivergeMatch srcEdge srcBlock start events
+
+/-- **Resumed, stripped CUT source-step relation**: extends `resumeStep (stripStep (sourceStep ...))`
+with the explicit silent/stuttering `SyncStep` (`Trace = []`). `drainPrefix` is always an explicit
+parameter. -/
+inductive sourceStepCutResumed {World : Type} (runtime : Runtime World) (names : List String)
+    (drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop)
+    (source : BeamToSsa.LiftGuard.SourceProgram) :
+    State World → Trace → State World → Prop where
+  | base {s s' : State World} {tr : Trace} :
+      resumeStep (stripStep (BeamToSsa.LiftGuard.sourceStep runtime source)) s = .next tr s' →
+      sourceStepCutResumed runtime names drainPrefix source s tr s'
+  | sync {s : State World} {pending : List (Bool × FullVal)} {w' : World} :
+      SyncStep runtime s.process.pid
+        (fun m f a => F0Commutes (names.getD m "") (names.getD f "") a)
+        drainPrefix s.process.world pending w' →
+      sourceStepCutResumed runtime names drainPrefix source s []
+        { s with process := { s.process with
+            world := w'
+            mailbox := BeamcProofs.CertCheck.WorldAhead.enqueueAll s.process.mailbox pending } }
+
+/-- **Stripped terminal relation for the CUT route**. -/
+def sourceDoneCut {World : Type} (runtime : Runtime World)
+    (source : BeamToSsa.LiftGuard.SourceProgram) (s : State World) (tr : Trace) (final : Final) : Prop :=
+  resumeStep (stripStep (BeamToSsa.LiftGuard.sourceStep runtime source)) s = .done tr final
+
+/-- **Relational safety for the CUT route**: every state reachable via `srcEdge`
+(including after any explicit `SyncStep`) is non-stuck under `step`. -/
+def SafeFromCut {World : Type}
+    (srcEdge : State World → Trace → State World → Prop)
+    (step : BeamcProofs.Opt.FullPassSound.StepFn (State World))
+    (start : State World) : Prop :=
+  ∀ n trace s, RelSeg srcEdge start n trace s → step s ≠ .stuck
+
+/-- **CUT end-to-end refinement** using `NativeRefinesCut`, `sourceStepCutResumed`, and
+relational `SafeFromCut` (explicit `SyncStep` with `Trace = []`, explicit `drainPrefix` parameter).
+`EndToEndRefines` and `Stmt.endToEndStrict` are untouched. -/
+def EndToEndRefinesCut {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
+    (model : NativeModel isa.St World) (obj : Image)
+    (drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop)
+    (source : BeamToSsa.LiftGuard.SourceProgram) : Prop :=
+  ∀ call process native, model.boot obj call process native →
+    (∃ start, SourceBoot source call process start) ∧
+    ∀ start, SourceBoot source call process start →
+      SafeFromCut (sourceStepCutResumed model.runtime model.link.names drainPrefix source)
+        (BeamToSsa.LiftGuard.sourceStep model.runtime source) start →
+      NativeRefinesCut
+        (stripEdge (NativeEdge isa reds model obj))
+        model.abi.strip
+        native
+        (sourceStepCutResumed model.runtime model.link.names drainPrefix source)
+        (sourceDoneCut model.runtime source)
+        (fun s tr s' => stripStep (BeamToSsa.LiftGuard.sourceStep model.runtime source) s = .blocked tr s')
+        start
+
 /-- **The headline of the strict certified build** (`certifiedMode`): x86-64 and AArch64, premises
 program-independent only. -/
 def Stmt.endToEndStrict : Prop :=
@@ -1419,23 +1556,29 @@ def Stmt.endToEndStrict : Prop :=
       EndToEndRefines (a64LTSR obj.text obj.relocs) (a64RedsBackend obj.text) model obj source)
 
 /-- **The headline for the CUT build**: `Stmt.endToEndStrict`'s x86-64 conjunct with
-`FixedModelCut` for `FixedModel` and R-RT-FETCH-APART at the booted processes (`FetchApartAtBoot`). AArch64 is refused by the certified orchestration in both modes
-(`CERT-X86-ONLY`). -/
+`FixedModelCut` for `FixedModel`, R-RT-FETCH-APART at the booted processes (`FetchApartAtBoot`),
+and explicit `Runtime.Sync` at the booted processes (`SyncAtBoot model drainPrefix`, with
+`drainPrefix` an explicit parameter, never wrapped in `∃`). Concludes `EndToEndRefinesCut`
+(explicit silent `SyncStep` with `Trace = []`). AArch64 is refused by the certified orchestration
+in both modes (`CERT-X86-ONLY`). -/
 def Stmt.endToEndCut : Prop :=
   ∀ (World : Type) (obj : Image) (model : NativeModel (X86StOf obj.text obj.relocs) World)
       (prod : Production) (raw : List (Slice Std.U8)) (witness : BeamcCore.Opt.witness.ProgramWitness)
-      (bootRet : BitVec 64) (literals : ConstArea),
+      (bootRet : BitVec 64) (literals : ConstArea)
+      (drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop),
     FixedModelCut prod .LinuxX86_64 →
     model.LoadsImage obj (x86RedsBackend obj.text).pc x86BootRet obj.funs bootRet
       (fun _ args process s => BootEntered.BootEnteredX86 F0.AbiWitness.abiReal literals args process s)
       x86View (RelocAtX86 obj.relocs) .x86 literals (ThunkReturnAllX86 model bootRet literals) →
     FetchApartAtBoot model →
+    SyncAtBoot model drainPrefix →
     prod.driver raw .LinuxX86_64 witness = some obj →
     (∀ call process entry, BootArgs obj.funs call.args process →
       obj.entries call.modAtom call.funAtom call.args.length = some entry →
       ∃ native, model.boot obj call process native) ∧
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
-      EndToEndRefines (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj source
+      EndToEndRefinesCut (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj
+        drainPrefix source
 
 /-- The entry states of the x86-64 headlines (`LoadsImageX86`'s `booting`). -/
 abbrev BootX86 (World : Type) (obj : Image) (bootRet : BitVec 64) (literals : ConstArea) :=

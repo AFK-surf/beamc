@@ -30,7 +30,7 @@ open BeamcCore.CertCheck
 open BeamcProofs.CertCheck.CutWalk (SegCalls)
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.OwnCheck (not_localCheck_of_checkAt)
-open BeamcProofs.RouteB.Checker.RtOutRun (BifLink)
+open BeamcProofs.RouteB.Checker.RtOutRun (BifLink BifSync)
 open BeamcProofs.RouteB.Checker.RtOutSend (SendCode)
 open BeamcProofs.Sim
 open BeamcProofs.Sim.BeamToSsa.LiftVisibleExports (OtpBifTableN)
@@ -128,5 +128,36 @@ theorem bifLink_inst {mode : U64} {raw : List (Slice Std.U8)} {wit : BeamcCore.O
   · exact hexp_of_compileSpec cs cert (eqs.1.trans eqs.2.1) built (by rw [lowNames]; exact bifTable) inst
   · exact f0ApplyFree_of_names inst ((RuntimeAtomsAgree.names interned).trans names)
   · exact (XRetFactsX86.xret_facts (certified_layout_same _ _ _ _ enc.layout) st.mach.functions.val.length).2
+
+/-- **`BifSync` of an accepted program** on x86-64, over any environment: directly from
+`Runtime.Sync` at the boot process's pid with explicit `drainPrefix`. -/
+theorem bifSync_of {E : CutEnv World}
+    {p : BeamcCore.Opt.ssa.SsaProgram} {t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+    {n : Nat} {D : Nat → CutFnData} {W : Nat → SegCalls} {rd : RunData}
+    {names : List String} {pid : EntityId}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    (atoms : ∀ i, E.prog.atomName i = names.getD i "")
+    (sync : E.runtime.Sync pid (fun m f a => F0Commutes (names.getD m "") (names.getD f "") a) drainPrefix) :
+    BifSync (wprog E p t n D W rd) names pid drainPrefix :=
+  ⟨sync⟩
+
+/-- **`BifSync` at a finished encoding of a certified run**, under the loader's names. -/
+theorem bifSync_inst {st : Stages} {obj : Image} {bootRet : BitVec 64} {literals : ConstArea}
+    {addrOf : String → Option (BitVec 64)} {final out : BeamcCore.Verify.encode.CompiledProgram}
+    {w : BeamcCore.Verify.encode.EncodeWitness} {sites steps rets}
+    (enc : EncodedRunX86 World obj st bootRet literals addrOf final out w sites steps rets)
+    {link : BeamcProofs.Frontend.Linkage} {lowered : FullSsa.Program}
+    {runtime : Runtime World} (loads : link.names = obj.atoms)
+    {pid : EntityId} {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    (sync : runtime.Sync pid (fun m f a => F0Commutes (link.names.getD m "") (link.names.getD f "") a) drainPrefix)
+    {p : BeamcCore.Opt.ssa.SsaProgram} {t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+    {D : Nat → CutFnData} {W : Nat → SegCalls} {rd : RunData} :
+    BifSync (wprog (instEnv (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf)
+      runtime lowered st addrOf) p t st.mach.functions.val.length D W rd) link.names pid drainPrefix := by
+  have inst := instX86_vals (st := st) (img := Image.ofProgram final) (out := out) (w := w) (addrs := steps)
+    (bootRet := bootRet) (literals := literals) (bifOfKey := directBifKey obj) (dataAddr := addrOf)
+    (by funext k; unfold directBifKey; rw [atomsOf_layout enc.layout enc.agrees enc.atoms rfl])
+  have names := atomsOf_layout enc.layout enc.agrees enc.atoms loads
+  exact bifSync_of (fun n => by rw [names]; exact inst.atomName n) sync
 
 end BeamcProofs.Top.BifLinkOf

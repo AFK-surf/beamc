@@ -61,9 +61,8 @@ theorem branch_known (S : ProgStat P mabi row sigs) {τ : Traj (edgeW P mabi) s0
     (h : InStubAt P τ.st i j sb) : ¬ InStub P τ.st i ∧ FallsAt P τ.st i := by
   have hi : i ≤ n := (Nat.le_of_lt h.1).trans hj
   have out := branch_out (hin.le hi) so.stub h.2.1
-  obtain ⟨_, _, _, pos⟩ := H
   exact ⟨out, fun _ hat _ => falls_of_pos S.prod (fun g hg => (S.fn g hg).table)
-    (fun g ops h => S.lp g (S.all g ops h)) (fun g ops h => S.below g (S.all g ops h)) (hin.le hi) (pos i hi) out hat⟩
+    (fun g ops h => S.lp g (S.all g ops h)) (fun g ops h => S.below g (S.all g ops h)) (hin.le hi) (H.pos i hi) out hat⟩
 
 /-- **A cold stub's `Store` goes through SP.** -/
 theorem stubStore_of {dep : Nat → Nat → Bool} (S : ProgStat P abiReal row sigs) (x86 : P.arch = MachEv.Arch.x86) :

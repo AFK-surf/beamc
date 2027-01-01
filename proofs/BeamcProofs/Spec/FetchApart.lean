@@ -112,19 +112,20 @@ structure Runtime.FetchApart (runtime : Runtime World) (pid : EntityId) (commute
     runtime.look w pid = (runtime.look w' pid).map fun (ms, next) => (msgs ++ ms, next)
 
 /-- **The premise the CUT statement takes**: `FetchApart` for the builtins admitted by name
-(`F0Builtin`, `certified.rs` `ADMITTED`), under the linked atom names. **Not** for the calls the
-certified gate admits by their arguments (#1772's rows, #2102's `F0BifCall`): `process_flag(trap_exit,
-true)` is one and breaks the rule, so the clause would be false of them. They need no clause here: the
-CUT route takes a BIF call that goes on in compiled code only for an `F0Builtin`
-(`f0_builtin` in `segprod.rs`, at a direct call and at the packed resolver). To admit such a row on that route, `commutes` has to read the arguments too. -/
+(`F0Builtin`, `certified.rs` `ADMITTED`) that are `fetch_local: true` (`F0Commutes`), under the
+linked atom names. `f0SyncOnly` rows (`fetch_local: false`) take `Runtime.Sync` / `effectAhead_sync`
+instead. **Not** for the calls the certified gate admits by their arguments (#1772's rows, #2102's
+`F0BifCall`): `process_flag(trap_exit, true)` is one and breaks the rule, so the clause would be
+false of them. -/
 def Runtime.F0FetchApart (runtime : Runtime World) (pid : EntityId) (names : List String) : Prop :=
-  runtime.FetchApart pid fun m f a => F0Builtin (names.getD m "") (names.getD f "") a
+  runtime.FetchApart pid fun m f a => F0Commutes (names.getD m "") (names.getD f "") a
 
 /-- BIFs known to break the admission rule `fetch_commutes`, or not yet cleared of it (SF's audit,
 12-22; `exit/2,3` and `exit_signal/2,3` to itself, `monitor/2,3` of a dead process or name,
-`group_leader/2` against a queued request of the same kind: Fable, E), and those that ask another process for
-something a fetch answers, with the `erts_internal` calls they make. **Not complete**: a BIF not listed here may still break the rule, and every
-admission has to read it. -/
+`group_leader/2` against a queued request of the same kind: Fable, E; `put/2` and `erase/0,1`
+against `process_info(_, dictionary)`: V3b 2027-01-01), and those that ask another process for
+something a fetch answers, with the `erts_internal` calls they make. **Not complete**: a BIF not
+listed here may still break the rule, and every admission has to read it. -/
 def fetchCommuteBreakers : List (String × String × Nat) :=
   [("erlang", "process_flag", 2), ("erlang", "process_flag", 3), ("erlang", "link", 1), ("erlang", "link", 2),
     ("erlang", "unlink", 1), ("erlang", "demonitor", 1), ("erlang", "demonitor", 2),
@@ -136,10 +137,16 @@ def fetchCommuteBreakers : List (String × String × Nat) :=
     ("erlang", "suspend_process", 2), ("erlang", "garbage_collect", 2), ("erlang", "check_process_code", 2),
     ("erts_internal", "is_process_alive", 2), ("erts_internal", "suspend_process", 2),
     ("erts_internal", "group_leader", 2), ("erts_internal", "group_leader", 3), ("erts_internal", "process_flag", 3),
-    ("erts_internal", "request_system_task", 3), ("erts_internal", "request_system_task", 4)]
+    ("erts_internal", "request_system_task", 3), ("erts_internal", "request_system_task", 4),
+    ("erlang", "put", 2), ("erlang", "erase", 0), ("erlang", "erase", 1)]
 
-/-- None of them is admitted by name: admitting one breaks this proof, not the clause silently. -/
-theorem f0Builtins_no_breaker : ∀ b ∈ fetchCommuteBreakers, b ∉ f0Builtins := by decide
+/-- None of them is claimed to commute (`F0Commutes`): admitting one with `fetch_local: true`
+breaks this proof, not the clause silently. -/
+theorem f0Builtins_no_breaker : ∀ b ∈ fetchCommuteBreakers, ¬ F0Commutes b.1 b.2.1 b.2.2 := by
+  intro b hb ⟨h1, h2⟩
+  have h : ∀ x ∈ fetchCommuteBreakers, x ∈ f0Builtins → x ∈ f0SyncOnly := by
+    decide
+  exact h2 (h b hb h1)
 
 theorem Runtime.Fetches.apart {runtime : Runtime World} {pid : EntityId} {commutes : Nat → Nat → Nat → Prop}
     {w₀ w w' : World} {msgs₀ msgs : List (Bool × FullVal)} (a : runtime.Apart pid commutes w₀ msgs₀ w)

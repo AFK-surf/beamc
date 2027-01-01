@@ -52,7 +52,7 @@ structure CallBack (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog) 
     (row.collects = true ∧
       Loc.slot (BitVec.ofNat 64 a) ∈ machRoots arch abi prog s (s.m.pc + 1) (row.liveX s.m) row.ctxWrites)
   heap : if row.collects then
-      Relocated arch abi prog (s.m.pc + 1) (row.liveX s.m) s s' row.ctxWrites ∧
+      Relocated arch abi prog (s.m.pc + 1) (row.liveX s.m) s s' row.ctxWrites false ∧
       (∀ r ∈ arch.csrs, Loc.reg r ∉ machRoots arch abi prog s (s.m.pc + 1) (row.liveX s.m) row.ctxWrites →
         s'.m.regs r = s.m.regs r)
     else
@@ -77,8 +77,9 @@ theorem rowSat_callBack {runtime : Runtime W} {sig} {row : AbiRow} {s s' : State
   cases hc : row.collects
   · simp only [hc] at hheap ⊢
     exact ⟨hheap.1, hheap.2.1, hheap.2.2.1 fun _ => xs⟩
-  · simp only [hc, if_true] at hheap ⊢
-    exact ⟨hheap.1 fun _ => xs, hheap.2.2⟩
+  · simp only [hc, ite_true] at hheap ⊢
+    obtain ⟨r0, r1, _, _, r4, r5⟩ := hheap.1 fun _ => xs
+    exact ⟨⟨r0, r1, by simp, by simp, r4, r5⟩, hheap.2.2⟩
 
 
 /-- The roots of the caller's own frame at the op after the call: its StackMap row, on SP. -/

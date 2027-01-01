@@ -64,7 +64,7 @@ pub struct Admitted {
 }
 
 /// Number of admitted builtins.
-pub const ADMITTED_COUNT: usize = 237;
+pub const ADMITTED_COUNT: usize = 240;
 
 /// **The admitted builtins**, the one list (lead ruling: a whitelist; BIF model r3, A0): the
 /// builtins certified code may call, the runtime gate's list (`R-RT-BIF-GATE`, beamrt reads it)
@@ -625,6 +625,13 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
         collects: true, suspends: true, may_exit: true, fetch_local: true },
     Admitted { module: "erlang", function: "term_to_iovec", arity: 2, footprint: 0,
         collects: true, suspends: true, may_exit: true, fetch_local: true },
+    // Process dictionary writers (twenty-seventh batch, Wall 1 A2: `FP_PROC_LOCAL`, `fetch_local: false`):
+    Admitted { module: "erlang", function: "put", arity: 2, footprint: FP_PROC_LOCAL,
+        collects: true, suspends: false, may_exit: true, fetch_local: false },
+    Admitted { module: "erlang", function: "erase", arity: 0, footprint: FP_PROC_LOCAL,
+        collects: true, suspends: false, may_exit: true, fetch_local: false },
+    Admitted { module: "erlang", function: "erase", arity: 1, footprint: FP_PROC_LOCAL,
+        collects: true, suspends: false, may_exit: true, fetch_local: false },
 ];
 
 /// Does row `e` name `module:function/arity`?
@@ -647,6 +654,27 @@ pub fn f0_builtin(module: &str, function: &str, arity: usize) -> bool {
             break false;
         }
         if admitted_at(i, module, function, arity) {
+            break true;
+        }
+        i += 1;
+    }
+}
+
+/// Does row `index` of `ADMITTED` name `module:function/arity` with `fetch_local: true`?
+fn admitted_fetch_local_at(index: usize, module: &str, function: &str, arity: usize) -> bool {
+    let e = ADMITTED[index];
+    e.fetch_local && admitted_row(e, module, function, arity)
+}
+
+/// `module:function/arity` is an admitted builtin that is also `fetch_local: true` (the strict
+/// F0 route accepts only these; `fetch_local: false` rows require Wall 1 A2 `Runtime.Sync`).
+pub fn f0_builtin_fetch_local(module: &str, function: &str, arity: usize) -> bool {
+    let mut i = 0;
+    loop {
+        if i >= ADMITTED_COUNT {
+            break false;
+        }
+        if admitted_fetch_local_at(i, module, function, arity) {
             break true;
         }
         i += 1;
@@ -799,8 +827,8 @@ pub const FP_WORLD: u8 = 1;
 pub const FP_PROC_LOCAL: u8 = 2;
 pub const FP_MAILBOX: u8 = 4;
 /// The footprint the certified build admits today (v2.1 P1-1: Oracle rows do not constrain the
-/// world the oracle returns).
-pub const CERTIFIED_FOOTPRINT: u8 = FP_WORLD;
+/// world the oracle returns; Batch 27a adds `FP_PROC_LOCAL` for the process dictionary writers).
+pub const CERTIFIED_FOOTPRINT: u8 = FP_WORLD | FP_PROC_LOCAL;
 
 /// `ProcessCtx` fields an entry may write besides OSBODY's common ones (`MachEv.CtxField`).
 pub const CTX_SAVED_SP: u16 = 1 << 1;

@@ -539,20 +539,14 @@ theorem here_held {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : ProgS
     (nW : ¬ InWindow P τ.st j) :
     (∃ g σs, AtBodyAt P g (τ.st j) σs ∧ Held P.arch mabi P.prog P.code σs (τ.st j)) ∨ OnProp P (τ.st j) := by
   obtain ⟨_, _, _, _, init, -⟩ := b.boot
-  obtain ⟨F, hF, owes, -⟩ := H
-  obtain ⟨k, hk, hb, no⟩ := last_boundary (b_zero hF) j
+  obtain ⟨k, hk, hb, no⟩ := last_boundary H.b0 j
   have hkn : k ≤ n := hk.trans hj
-  rcases walkB_followed F hF S.facts (len_of S.trace) (lastNoCall_of S.trace)
-      (fun _ _ _ _ h => by rw [S.unw] at h; exact h) (hin.le hkn) (run k hkn) hb with
-    ⟨σs, ⟨g, pin, ci, y, hw⟩, hd⟩ | ⟨hp, hn⟩
+  rcases H.boundary k hkn (hin.le hkn) (run k hkn) hb with
+    ⟨cm, ma, pw, BF, Cut, E, U, σs, g, pin, ci, y, hU, hw, hd, moved, notEdge⟩ | ⟨hp, hn⟩
   · obtain ⟨hg, k0, eC, pi, ar0, w0, tr, i, psT, lits, trav, hA, ht, hlt, hT, hr, fa, hbk⟩ := id hw
-    have np : ¬ InProp P τ.st k := by
-      have h : ¬ F.U k := trav.2.2
-      rw [hF.prop] at h
-      exact not_inProp_of h
+    have np : ¬ InProp P τ.st k := hU k trav.2.2
     obtain ⟨⟨q, e⟩, hbn, -⟩ := body_between S.prod init.2.2.1 init.2.1 S.thunk (S.fn g hg).table hg (S.facts g hg)
-      (hin.le hj) no nS nW np (owes.moved k hkn hb g pin ci y hw.on) hk hbk
-      (owes.notEdge k hkn hb g pin ci y hw.on)
+      (hin.le hj) no nS nW np (moved) hk hbk (notEdge)
     refine .inl ⟨g, σs, ⟨hg, eC, pin, _, _, _, _, pi, ci, ar0, w0, y, psT, lits, tr, i, hbn, hA, ht, hlt, hT, hr, fa⟩,
       hd.mach fun ex h => ?_⟩
     -- the pc is not read by `ExcOf`

@@ -211,7 +211,7 @@ bif_direct_rows() ->
     MB = try mono_tail(id(not_a_unit)) catch error:R1 -> R1 end,
     MN = is_integer(erlang:monotonic_time(id(millisecond))),
     XT = try exit_tail(id({sf_exit_tail, 1})) catch exit:R2 -> R2 end,
-    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10(), bif_direct_rows11(), bif_direct_rows12(), bif_direct_rows13(), bif_direct_rows14(), bif_direct_rows15(), bif_direct_rows16(), bif_direct_rows17(), bif_direct_rows18(), bif_direct_rows19(), bif_direct_rows20(), bif_direct_rows21(), bif_direct_rows22(), bif_direct_rows23(), bif_direct_rows24(), bif_direct_rows25(), bif_direct_rows26()}.
+    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10(), bif_direct_rows11(), bif_direct_rows12(), bif_direct_rows13(), bif_direct_rows14(), bif_direct_rows15(), bif_direct_rows16(), bif_direct_rows17(), bif_direct_rows18(), bif_direct_rows19(), bif_direct_rows20(), bif_direct_rows21(), bif_direct_rows22(), bif_direct_rows23(), bif_direct_rows24(), bif_direct_rows25(), bif_direct_rows26(), bif_direct_rows27a()}.
 mono_tail(U) -> erlang:monotonic_time(U).
 exit_tail(R) -> erlang:exit(R).
 %% the CALLBIFDIRECT second batch (ets:whereis/1 (no table, a table), ets:safe_fixtable/2 on a named table,
@@ -655,6 +655,14 @@ bif_direct_rows26() ->
     T2I1 = few_reductions(fun() -> iolist_size(t2i_tail(L)) end),
     T2I2 = few_reductions(fun() -> iolist_size(t2i_tail(L, id([]))) end),
     {bif_direct_rows26, CP, MSR, T2B1, T2B2, T2I1, T2I2}.
+
+bif_direct_rows27a() ->
+    P1 = erlang:put(id(b27a_probe), id(1)),
+    P2 = erlang:put(id(b27a_probe), id(2)),
+    E1 = erlang:erase(id(b27a_probe)),
+    _ = erlang:put(id(b27a_probe2), id(3)),
+    E0 = erlang:erase(),
+    {bif_direct_rows27a, P1, P2, E1, E0}.
 
 msr_tail(L, MS, A) -> ets:match_spec_run_r(L, MS, A).
 t2b_tail(T) -> erlang:term_to_binary(T).

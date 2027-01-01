@@ -193,10 +193,9 @@ theorem stubStays_run (S : ∀ cm ma pw, ProgStat (withProph P cm ma pw) abiReal
     rw [x86]
     exact r
   · exact high_here S0 x86 cs H frame (here i (hi.le (Nat.le_succ i)) (running_of_step (τ := τ) hi)) hat saves
-  · obtain ⟨_, -, -, pos⟩ := so.before i hi
-    exact falls_of_pos S0.prod (fun g hg => (S0.fn g hg).table) (fun g ops h => S0.lp g (S0.all g ops h))
+  · exact falls_of_pos S0.prod (fun g hg => (S0.fn g hg).table) (fun g ops h => S0.lp g (S0.all g ops h))
       (fun g ops h => S0.below g (S0.all g ops h)) (τ := upto τ i (hi.le (Nat.le_succ i))) (inLen_upto i)
-      (pos i (Nat.le_refl i)) (out i sb hi hat) hat
+      ((so.before i hi).pos i (Nat.le_refl i)) (out i sb hi hat) hat
 
 end Run
 

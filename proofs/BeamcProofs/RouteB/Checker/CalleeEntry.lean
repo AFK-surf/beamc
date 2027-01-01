@@ -39,7 +39,7 @@ theorem kept_of_edge {s t : State W} (hfr : t.frames = frameOf arch s :: s.frame
   roots := fun i x v b hi hx hl h => by rw [hv, slots i x b hi hx hl]; exact h
   procs := by
     rw [hv, hproc]
-    exact ⟨wordsKeep_refl _ _, wordsKeep_refl _ _, wordsKeep_refl _ _, wordsKeep_refl _ _⟩
+    exact ⟨wordsKeep_refl _ _, wordsKeep_refl _ _⟩
   slim := slim
   lims := lims
 

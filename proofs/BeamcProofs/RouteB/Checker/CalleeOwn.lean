@@ -42,7 +42,6 @@ theorem kept_silent {s t t' : State W} (k : Kept arch abi prog s t)
     rw [above b hin.1 hin.2]
     exact (k.roots i x v b hi hx hl h).mono view
   · rw [proc]
-    exact ⟨wordsKeep_le k.procs.1 view, wordsKeep_le k.procs.2.1 view, wordsKeep_le k.procs.2.2.1 view,
-      wordsKeep_le k.procs.2.2.2 view⟩
+    exact ⟨wordsKeep_le k.procs.1 view, wordsKeep_le k.procs.2 view⟩
 
 end BeamcProofs.RouteB.Checker.CalleeOwn

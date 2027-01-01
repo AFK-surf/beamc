@@ -466,6 +466,41 @@ inductive RtOut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
       (semW P mabi R).SrcPlus σs evs σs' ∧
       (wholeChecked P mabi R Stack).Contract (wc (.cut h (P.entry h))) σs' k')
 
+/-- **`RtOut` extended with explicit `SyncStep` arms for `f0SyncOnly` calls** (`Wall 1 A2`).
+`RtOut` itself is untouched; `drainPrefix` is always an explicit parameter (never wrapped in `∃`). -/
+inductive RtOutCut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
+    (drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop)
+    (Stack : List (Kont World) → State World → MachEv.State World → Prop) (g c k0 : Nat) (π' : Nat → Nat) (i : Nat)
+    (eC : Nat → BitVec 64) (pin : EntryPin) (ks : List (Kont World)) (σs σ1 : State World) (k : Nat × Nat)
+    (ev : Trace) (k' : Nat × Nat) (s : MachEv.State World) : Prop
+  | base (o : RtOut P mabi R Stack g c k0 π' i eC pin ks σs σ1 k ev k' s)
+  | returned_sync (land : Landed R g k k') (eC' : Nat → BitVec 64)
+      (runs : CallRunsSync (P.X g) eC eC' pin c drainPrefix (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) π' i σs (R.T.st k.1)
+        (R.T.st k'.1) (AnsweredSync P mabi (P.X g) drainPrefix Stack ks (R.T.st k'.1) ev))
+      (ent : EntryCsr P mabi eC ks (R.T.st k.1) → EntryCsr P mabi eC' ks (R.T.st k'.1))
+  | bif_sync (pending : List (Bool × FullVal)) (w' : World)
+      (sync : SyncStep P.runtime σ1.process.pid P.prog.f0Adm drainPrefix σ1.process.world pending w')
+      (site : BifSite P s ev
+        { σ1 with process := { σ1.process with
+            world := w'
+            mailbox := BeamcProofs.CertCheck.WorldAhead.enqueueAll σ1.process.mailbox pending } })
+      (land : UnwStacked P mabi R Stack
+        { σ1 with process := { σ1.process with
+            world := w'
+            mailbox := BeamcProofs.CertCheck.WorldAhead.enqueueAll σ1.process.mailbox pending } }
+        k'.1)
+  | resolver_sync (pending : List (Bool × FullVal)) (w' : World)
+      (sync : SyncStep P.runtime σ1.process.pid P.prog.f0Adm drainPrefix σ1.process.world pending w')
+      (site : ResolverSite P mabi s
+        { σ1 with process := { σ1.process with
+            world := w'
+            mailbox := BeamcProofs.CertCheck.WorldAhead.enqueueAll σ1.process.mailbox pending } })
+      (land : ∀ i, R.T.st i = s → k'.1 = i + 1 → UnwStacked P mabi R Stack
+        { σ1 with process := { σ1.process with
+            world := w'
+            mailbox := BeamcProofs.CertCheck.WorldAhead.enqueueAll σ1.process.mailbox pending } }
+        (i + 1))
+
 /-! ## The clause -/
 
 /-- **`StepW`'s `.rtcall` clause.** -/

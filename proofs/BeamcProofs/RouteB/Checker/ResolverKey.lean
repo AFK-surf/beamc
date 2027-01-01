@@ -195,8 +195,7 @@ theorem key_followed {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     (hpk : AtPacked P (τ.st n)) :
     ∃ m f a, unpack (P.arch.arg (τ.st n).m 1) = some (m, f, a) ∧
       F0Builtin (P.prog.atomName m) (P.prog.atomName f) a := by
-  obtain ⟨-, -, -, pos⟩ := F
-  exact key_pos K hP init T args hin run H (pos n (Nat.le_refl n)) hpk
+  exact key_pos K hP init T args hin run H (F.pos n (Nat.le_refl n)) hpk
 
 /-- **`RunsOwe.xret`**: at the next step of a run followed up to it. -/
 theorem xret_owed {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : Nat → Nat → Nat → Option (BitVec 64)}

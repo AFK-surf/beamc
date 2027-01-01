@@ -41,4 +41,21 @@ theorem lowHop_local {World : Type}
     StageLocalResumable runtime external funIndex p (loweredProgram p low) :=
   (Sim.SsaToMach.LowerRtProgram.DomainShape.lowHop_entered_ext runtime cert run before outside ids).2
 
+/-- **`lowHop` preserving explicit `SyncStep`** (`Wall 1 A2`, Lead Option 1). -/
+theorem lowHop_generic_sync {World : Type}
+    (runtime : Runtime World)
+    {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {p : ssa.SsaProgram} {target : Target}
+    {mode : U64} {low : lower_rt.LowProgram} (cert : mode &&& build_mode.CERTIFIED ≠ 0#u64)
+    (run : lower_rt.lower_program_mode p target mode = ok (.Ok low))
+    {external : Exports} {funIndex : Option Opt.Extracted.CoreToFullSsa.FunIndexTable}
+    {source : FullSsa.Program}
+    (before : programExt p external funIndex = some source)
+    (outside : ∀ f ∈ p.functions.val,
+      Sim.SsaToMach.LowerRtReductionLink.ExternalOutside external f.mod_atom.val)
+    (ids : BeamcProofs.Opt.FullPassSound.Gvn.FunctionIds p) :
+    StageResumableSync runtime commutes drainPrefix external funIndex p (loweredProgram p low) :=
+  Sim.SsaToMach.LowerRtProgram.DomainShape.lowHop_certified_ext_sync runtime cert run before outside ids
+
 end BeamcProofs.Top

@@ -272,7 +272,7 @@ theorem kept_row {s s' : MachEv.State W} {tr : Trace} (st : RunStatic prog tbl d
     rw [hcol, if_neg Bool.false_ne_true] at hh
     obtain ⟨-, -, -, dict, peers, mail, -⟩ := hh
     have mail := mail own
-    refine ⟨⟨?_, fun i w u hi hr => ⟨w, ?_, hr.mono v⟩⟩, ?_, ?_, ?_⟩
+    refine ⟨⟨?_, fun i w u hi hr => ⟨w, ?_, hr.mono v⟩⟩, ?_⟩
     · have l := congrArg List.length mail
       rw [List.length_take] at l
       omega
@@ -280,8 +280,6 @@ theorem kept_row {s s' : MachEv.State W} {tr : Trace} (st : RunStatic prog tbl d
       split at hi
       · exact hi
       · cases hi
-    · rw [dict]; exact wordsKeep_view v _
-    · rw [dict]; exact wordsKeep_view v _
     · rw [peers]; exact wordsKeep_view v _
   · have hg : c ≠ .grow := by rintro rfl; rw [tf.grow] at hcol; cases hcol
     obtain ⟨body, up⟩ := body_of_callee st hc hg

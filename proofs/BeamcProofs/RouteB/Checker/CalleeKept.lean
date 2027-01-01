@@ -103,11 +103,10 @@ theorem kept_call (hc : row.collects = true) (noW : ∀ m, row.writtenSlots m = 
       s.m.regs arch.spReg := BitVec.sub_add_cancel _ _
   have hh := cb.heap
   simp only [hc, ite_true] at hh
-  obtain ⟨⟨rel, mb, d1, d2, pe, -⟩, -⟩ := hh
+  obtain ⟨⟨rel, mb, _, _, pe, -⟩, -⟩ := hh
   refine ⟨cb.frames.trans h.frames, cb.ctx.trans h.ctx, cb.ctxAddr.trans h.ctxAddr,
     stack_callBack (fun f hf _ => ctxApart_of_sep sep lo f hf) noW h.frames sup hsp g.inT g.own g.save h.stack cb,
-    fun i x v b hi hx hl hv => ?_, ⟨wordsKeep_trans h.procs.1 mb, wordsKeep_trans h.procs.2.1 d1,
-      wordsKeep_trans h.procs.2.2.1 d2, wordsKeep_trans h.procs.2.2.2 pe⟩, stackLim_trans h.slim sl,
+    fun i x v b hi hx hl hv => ?_, ⟨wordsKeep_trans h.procs.1 mb, wordsKeep_trans h.procs.2 pe⟩, stackLim_trans h.slim sl,
     lims.1.trans h.lims.1, lims.2.trans h.lims.2⟩
   have loc := lvlLoc_slot (t := t) h.frames sup hsp hi hl
   have h1 := rel _ (lvlLoc_mem_machRoots (abi := abi) (k := t.m.pc + 1) (liveX := row.liveX t.m)
@@ -292,16 +291,13 @@ theorem kept_call_nc (hc : row.collects = false) (noW : ∀ m, row.writtenSlots 
     (cb : CallBack arch abi prog row t t') (sl : StackLim abi t t')
     (lims : t'.stackTop = t.stackTop ∧ t'.stackLo = t.stackLo)
     (procs : WordsKeep (heapView arch prog t) (heapView arch prog t') t.proc.mailbox t'.proc.mailbox ∧
-      WordsKeep (heapView arch prog t) (heapView arch prog t') (t.proc.dict.map Prod.fst) (t'.proc.dict.map Prod.fst) ∧
-      WordsKeep (heapView arch prog t) (heapView arch prog t') (t.proc.dict.map Prod.snd) (t'.proc.dict.map Prod.snd) ∧
       WordsKeep (heapView arch prog t) (heapView arch prog t') t.proc.peers t'.proc.peers) :
     Kept arch abi prog s t' := by
   have hh := cb.heap
   simp only [hc, Bool.false_eq_true, ↓reduceIte] at hh
   obtain ⟨-, -, repr, -⟩ := hh
   refine ⟨cb.frames.trans h.frames, cb.ctx.trans h.ctx, cb.ctxAddr.trans h.ctxAddr, fun a ha h8 => ?_,
-    fun i x v b hi hx hl hv => ?_, ⟨wordsKeep_trans h.procs.1 procs.1, wordsKeep_trans h.procs.2.1 procs.2.1,
-      wordsKeep_trans h.procs.2.2.1 procs.2.2.1, wordsKeep_trans h.procs.2.2.2 procs.2.2.2⟩,
+    fun i x v b hi hx hl hv => ?_, ⟨wordsKeep_trans h.procs.1 procs.1, wordsKeep_trans h.procs.2 procs.2⟩,
     stackLim_trans h.slim sl, lims.1.trans h.lims.1, lims.2.trans h.lims.2⟩
   · rw [word_nc hc noW h.lims.1 below cb a ha h8]; exact h.stack a ha h8
   · rw [sameRoots_nc hc noW lay c chain h.lims.1 below cb i x b hi hx hl]

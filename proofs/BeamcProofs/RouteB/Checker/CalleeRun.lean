@@ -61,10 +61,6 @@ structure Kept (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
     FullRepr (MachEv.heapView arch prog s) (s.m.mem.read64 b) v →
     FullRepr (MachEv.heapView arch prog t) (t.m.mem.read64 b) v
   procs : MachEv.WordsKeep (MachEv.heapView arch prog s) (MachEv.heapView arch prog t) s.proc.mailbox t.proc.mailbox ∧
-    MachEv.WordsKeep (MachEv.heapView arch prog s) (MachEv.heapView arch prog t) (s.proc.dict.map Prod.fst)
-      (t.proc.dict.map Prod.fst) ∧
-    MachEv.WordsKeep (MachEv.heapView arch prog s) (MachEv.heapView arch prog t) (s.proc.dict.map Prod.snd)
-      (t.proc.dict.map Prod.snd) ∧
     MachEv.WordsKeep (MachEv.heapView arch prog s) (MachEv.heapView arch prog t) s.proc.peers t.proc.peers
   slim : StackLim abi s t
   lims : t.stackTop = s.stackTop ∧ t.stackLo = s.stackLo

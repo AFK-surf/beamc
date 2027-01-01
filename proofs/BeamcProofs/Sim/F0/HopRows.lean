@@ -105,7 +105,7 @@ def RowCert (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W)
   (∃ m f args, fc.TermAt pc (.TailCallBif m f args) ∧
     (TailMfaRowOk arch abi prog tbl g fc pc m.val f.val args.val unpack ∨
       TailBifDirectRowOk arch abi prog tbl g fc pc m.val f.val args.val) ∧
-    F0Builtin (prog.atomName m.val) (prog.atomName f.val) args.val.length ∧
+    F0Commutes (prog.atomName m.val) (prog.atomName f.val) args.val.length ∧
     code.exports m.val f.val args.val.length = .builtin)
 
 /-- **Every certified boundary is an F0 row** (`RowCert`), with a rank per function. -/
@@ -788,7 +788,7 @@ theorem flight_tail (ok : HopCore W arch abi prog cert p funIndex code thunkOf u
         t.frame.point.pc m f args unpack ∨
       TailBifDirectRowOk arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) s.func fc
         t.frame.point.pc m f args)
-    (f0 : F0Builtin (prog.atomName m) (prog.atomName f) args.length)
+    (f0 : F0Commutes (prog.atomName m) (prog.atomName f) args.length)
     (applyFree : F0ApplyFree runtime prog) (exportsFree : ExportsApplyFree runtime code)
     (builtin : code.exports m f args.length = .builtin) :
     ∃ b, HopFlight arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop (4, b) s t

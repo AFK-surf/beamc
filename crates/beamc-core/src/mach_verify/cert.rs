@@ -1707,7 +1707,7 @@ fn tail_bif_direct_row(fx: &Fx, prog: &LowProgram, i: usize, m: u32, fu: u32, ar
     let atoms = &prog.atom_table;
     if (m as usize) >= atoms.len()
         || (fu as usize) >= atoms.len()
-        || !crate::mach_verify::linear::table::f0_builtin(&atoms[m as usize], &atoms[fu as usize], args.len())
+        || !crate::mach_verify::linear::table::f0_builtin_fetch_local(&atoms[m as usize], &atoms[fu as usize], args.len())
         || !first_of_name(atoms, fu as usize)
     {
         return Err(84);
@@ -1765,7 +1765,7 @@ fn tail_mfa_row(fx: &Fx, prog: &LowProgram, i: usize, m: u32, fu: u32, args: &[V
     let atoms = &prog.atom_table;
     if (m as usize) >= atoms.len()
         || (fu as usize) >= atoms.len()
-        || !crate::mach_verify::linear::table::f0_builtin(&atoms[m as usize], &atoms[fu as usize], args.len())
+        || !crate::mach_verify::linear::table::f0_builtin_fetch_local(&atoms[m as usize], &atoms[fu as usize], args.len())
     {
         return Err(29);
     }

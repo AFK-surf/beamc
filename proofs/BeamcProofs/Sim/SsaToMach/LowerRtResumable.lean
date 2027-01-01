@@ -18,6 +18,7 @@ Scope notes (review of #940):
 -/
 import BeamcProofs.Sim.SsaToMach.LowerRtReductionLink
 import BeamcProofs.Refine.Stage
+import BeamcProofs.Refine.SyncCommutes
 
 namespace BeamcProofs.Sim.SsaToMach.LowerRtResumable
 
@@ -243,6 +244,78 @@ noncomputable def compactHop (runtime : Runtime World) {source target : FullSsa.
       ⟨entry, trivial⟩
       (fun rel stuck => backward_stuck runtime sourceWait sourceSafe rel.1 stuck)
   exact ResumableHop.trans bwd fwd
+
+private theorem withBudget_process {s : FullMachine.State World} :
+    (withBudget s 0).process = { s.process with reds := 0 } := rfl
+
+private theorem layout_state_process {keep : Nat → Nat → Bool} {s : FullMachine.State World} :
+    ((layout keep).state s).process = s.process := rfl
+
+private theorem layout_state_drain {keep : Nat → Nat → Bool} {s : FullMachine.State World}
+    {pending : List (Bool × FullVal)} {w' : World} :
+    (layout keep).state (BeamcProofs.Top.drainState s pending w') =
+      BeamcProofs.Top.drainState ((layout keep).state s) pending w' := rfl
+
+/-- `SyncStep`-commuting version of `compactHop`: both forward and backward relations preserve
+`{ process with reds := 0 }` (up to `layout`), so draining `pending` into `world` and `mailbox`
+preserves the relation directly. -/
+noncomputable def compactHopSync (runtime : Runtime World)
+    {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {source target : FullSsa.Program}
+    {sourceKeep targetKeep : Nat → Nat → Bool}
+    (sourceWait : Compaction.WaitNextKept sourceKeep source)
+    (targetWait : Compaction.WaitNextKept targetKeep target)
+    (sourceSafe : RemovesOnlyChecks sourceKeep source) (targetSafe : RemovesOnlyChecks targetKeep target)
+    (code : compact targetKeep target = compact sourceKeep source) {s t : FullMachine.State World}
+    (entry : (layout targetKeep).state (withBudget t 0) = (layout sourceKeep).state (withBudget s 0)) :
+    BeamcProofs.Top.ResumableHopSync runtime commutes drainPrefix
+      (FullSsa.step runtime target) (FullSsa.step runtime source) t s := by
+  let middle := (layout targetKeep).state (withBudget t 0)
+  have fwd : BeamcProofs.Top.ResumableHopSync runtime commutes drainPrefix
+      (FullSsa.step runtime target) (FullSsa.step runtime (compact targetKeep target)) t middle := {
+    hop := ResumableHop.ofStuttering
+      (lift runtime (forward runtime target targetKeep targetWait targetSafe))
+      rfl
+      (fun rel stuck => ⟨0, [], _, .nil _, forward_stuck runtime targetWait targetSafe rel stuck⟩)
+    sync := {
+      pid_eq := fun rel => by
+        have h := congrArg (fun x : FullMachine.State World => x.process.pid) rel
+        simpa [withBudget_process, layout_state_process] using h.symm
+      world_eq := fun rel => by
+        have h := congrArg (fun x : FullMachine.State World => x.process.world) rel
+        simpa [withBudget_process, layout_state_process] using h.symm
+      drain := fun {t s pending w'} rel _ => by
+        have h : withBudget s 0 = (layout targetKeep).state (withBudget t 0) := rel
+        show withBudget (BeamcProofs.Top.drainState s pending w') 0 =
+          (layout targetKeep).state (withBudget (BeamcProofs.Top.drainState t pending w') 0)
+        change BeamcProofs.Top.drainState (withBudget s 0) pending w' =
+          (layout targetKeep).state (BeamcProofs.Top.drainState (withBudget t 0) pending w')
+        rw [layout_state_drain]
+        exact congrArg (fun x => BeamcProofs.Top.drainState x pending w') h } }
+  rw [code] at fwd
+  have bwd : BeamcProofs.Top.ResumableHopSync runtime commutes drainPrefix
+      (FullSsa.step runtime (compact sourceKeep source)) (FullSsa.step runtime source) middle s := {
+    hop := ResumableHop.ofStuttering
+      (lift runtime (backward runtime source sourceKeep sourceWait sourceSafe))
+      ⟨entry, trivial⟩
+      (fun rel stuck => backward_stuck runtime sourceWait sourceSafe rel.1 stuck)
+    sync := {
+      pid_eq := fun rel => by
+        have h := congrArg (fun x : FullMachine.State World => x.process.pid) rel.1
+        simpa [withBudget_process, layout_state_process] using h
+      world_eq := fun rel => by
+        have h := congrArg (fun x : FullMachine.State World => x.process.world) rel.1
+        simpa [withBudget_process, layout_state_process] using h
+      drain := fun rel _ => by
+        refine ⟨?_, trivial⟩
+        change BeamcProofs.Top.drainState (withBudget _ 0) _ _ =
+          (layout sourceKeep).state (withBudget (BeamcProofs.Top.drainState (withBudget _ 0) _ _) 0)
+        change BeamcProofs.Top.drainState (withBudget _ 0) _ _ =
+          (layout sourceKeep).state (BeamcProofs.Top.drainState (withBudget _ 0) _ _)
+        rw [layout_state_drain]
+        exact congrArg (fun x => BeamcProofs.Top.drainState x _ _) rel.1 } }
+  exact BeamcProofs.Top.ResumableHopSync.trans bwd fwd
 
 /-! ### `insert_cycle_reductions` (L2) and `rebuild_heap_checks` (L3) -/
 

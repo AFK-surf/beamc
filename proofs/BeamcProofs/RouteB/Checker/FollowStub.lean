@@ -92,9 +92,29 @@ theorem MemOwe.run (M : MemOwe P mabi s0) (τ : Traj (edgeW P mabi) s0) {n : Nat
     exact M.writes _ _ _ p (running_of_step hin) os bs xs
   moves := fun j hj => M.moves (upto τ (j + 1) (hn.le hj)) j rfl
 
-/-- **The run `τ` is followed up to position `n`**, by the whole-program instance on it, and it is known where it is. -/
-def FollowedTo (σ0 : State World) (τ : Traj (edgeW P mabi) s0) (n : Nat) : Prop :=
-  ∃ F : Followed P mabi σ0 τ, MacroFacts.FollowedAt F ∧ BoundaryOwes F n ∧ ∀ j, j ≤ n → RunPos.Pos P τ.st j
+/-- **The run `τ` is followed up to position `n`** by either a strict (`FollowStub.Followed`) or CUT
+(`FollowCut.FollowedCut`) whole-program instance, exposing only what `StoreRun`, `HeapMovesRun`,
+`ResolverKey`, `StubRun` and `GuardPreRun` read: `b0` (`B` at 0), `pos` (`RunPos.Pos` up to `n`),
+and `boundary` (at every running boundary `k ≤ n`, either a walk position with `Held` plus `moved`
+and `notEdge`, or a propagation op). -/
+structure FollowedTo (σ0 : State World) (τ : Traj (edgeW P mabi) s0) (n : Nat) : Prop where
+  b0 : B P τ.st 0
+  pos : ∀ j, j ≤ n → RunPos.Pos P τ.st j
+  boundary : ∀ k, k ≤ n → InLen τ.len k → (τ.st k).outcome = .running → B P τ.st k →
+    (∃ (cm : Nat → Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm)
+       (ma : Nat → Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa)
+       (pw : Nat → Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets)
+       (BF : Nat → Prop) (Cut : Nat × Nat → Prop) (E : Nat → Nat) (U : Nat → Prop)
+       (σs : State World) (g : Nat) (pin : BeamcProofs.CertCheck.CutWalk.EntryPin)
+       (ci : Aeneas.Std.Usize) (y : BeamcProofs.RouteB.Checker.Walk.WState),
+      (∀ j, ¬ U j → ¬ InProp P τ.st j) ∧
+      BeamcProofs.RouteB.Checker.WalkPos.OnWalkAt (runOn P mabi τ cm ma pw BF Cut E U)
+        g pin ci y (k, E k) σs ∧
+      BeamcProofs.CertCheck.CaughtPos.Held P.arch mabi P.prog P.code σs (τ.st k) ∧
+      (∀ c, (P.W g).C ci y.2.2.1.step.val = some c → (τ.st k).m.pc = c.pos.val → ∀ l, c.op ≠ .Label l) ∧
+      (∀ c d, (P.W g).C ci y.2.2.1.step.val = some c →
+        ¬ BeamcProofs.CertCheck.CutWalk.EdgeAt (P.W g) c (τ.st k) d y)) ∨
+    (RunPos.OnProp P (τ.st k) ∧ (InLen τ.len (k + 1) → B P τ.st (k + 1)))
 
 /-- **What is known of the run `τ` at its positions**: what its steps write, how they move the heap register, what its
 resolvers gave, the ops of the cold stubs it is in, and that the run up to each position it steps from is followed. With
@@ -270,9 +290,68 @@ theorem fallsSo (τ : Traj (edgeW P mabi) s0) (H : SoFar σ0 τ) {i : Nat} (hin 
 include R0 S ulens hne hX hcert b O in
 /-- A run of which it is known what its steps did is followed up to each running position. -/
 theorem followedTo_of (τ : Traj (edgeW P mabi) s0) (H : SoFar σ0 τ) {n : Nat} (hin : InLen τ.len n)
-    (run : (τ.st n).outcome = .running) : FollowedTo σ0 τ n :=
-  ⟨followSo R0 S ulens hne hX hcert b O τ H, followedAt_of R0 S ulens hne hX hcert b τ (runOwes_of S b O τ H),
-    owesSo R0 S ulens hne hX hcert b O τ H hin, posSo R0 S ulens hne hX hcert b O τ H hin run⟩
+    (run : (τ.st n).outcome = .running) : FollowedTo σ0 τ n := by
+  have S0 : ProgStat P mabi row sigs := S P.cm P.ma P.pw
+  let F := followSo R0 S ulens hne hX hcert b O τ H
+  have hF : MacroFacts.FollowedAt F :=
+    followedAt_of R0 S ulens hne hX hcert b τ (runOwes_of S b O τ H)
+  have owes : BoundaryOwes F n := owesSo R0 S ulens hne hX hcert b O τ H hin
+  have pos := posSo R0 S ulens hne hX hcert b O τ H hin run
+  refine ⟨WalkPos.b_zero hF, pos, fun k hkn hk runk hb => ?_⟩
+  obtain ⟨_, _, σ, _, _, -, ⟨x, hx, -, -⟩, -⟩ :=
+    F.boundaries.settled k (show F.B k by rw [hF.bounds]; exact hb) hk
+  obtain ⟨x', σ', hx'⟩ :=
+    WalkPos.rel_full F.obl.obl runk hk (F.E k) 0 (Nat.zero_add _) hx
+  have key : ∀ {c : Nat} {π : Nat → Nat} {i : Nat},
+      (wholeChecked (withProph P F.cm F.ma F.pw) mabi
+        (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) F.Stack).Inv c π i σ' (k, F.E k) →
+      (∃ p ∈ (wholeChecked (withProph P F.cm F.ma F.pw) mabi
+        (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) F.Stack).paths, Extends p c π i) →
+      (∃ (cm : Nat → Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm)
+         (ma : Nat → Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa)
+         (pw : Nat → Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets)
+         (BF : Nat → Prop) (Cut : Nat × Nat → Prop) (E : Nat → Nat) (U : Nat → Prop)
+         (σs : State World) (g : Nat) (pin : BeamcProofs.CertCheck.CutWalk.EntryPin)
+         (ci : Aeneas.Std.Usize) (y : BeamcProofs.RouteB.Checker.Walk.WState),
+        (∀ j, ¬ U j → ¬ InProp P τ.st j) ∧
+        BeamcProofs.RouteB.Checker.WalkPos.OnWalkAt (runOn P mabi τ cm ma pw BF Cut E U)
+          g pin ci y (k, E k) σs ∧
+        BeamcProofs.CertCheck.CaughtPos.Held P.arch mabi P.prog P.code σs (τ.st k) ∧
+        (∀ c, (P.W g).C ci y.2.2.1.step.val = some c → (τ.st k).m.pc = c.pos.val → ∀ l, c.op ≠ .Label l) ∧
+        (∀ c d, (P.W g).C ci y.2.2.1.step.val = some c →
+          ¬ BeamcProofs.CertCheck.CutWalk.EdgeAt (P.W g) c (τ.st k) d y)) ∨
+      (RunPos.OnProp P (τ.st k) ∧ (InLen τ.len (k + 1) → B P τ.st (k + 1))) := by
+    intro c π i hI hex
+    rcases WalkPos.onWalk_or_prop_stack
+        (P := withProph P F.cm F.ma F.pw)
+        (R := runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) (Stack := F.Stack)
+        (fun g hg => (S0.facts g hg).withProph _ _ _)
+        (len_of S0.trace) (lastNoCall_of S0.trace) hI hex with
+      ⟨⟨g, pin, ci, y, hw⟩, ks, st | ⟨pr, st, -⟩⟩ | ⟨L, j, σ1, hj, hu, hp⟩
+    · exact .inl ⟨F.cm, F.ma, F.pw, F.B, F.Cut, F.E, F.U, σ', g, pin, ci, y,
+        fun j hu => not_inProp_of (by rwa [hF.prop] at hu), hw, hF.held ks σ' _ st,
+        owes.moved k hkn hb g pin ci y hw.on, owes.notEdge k hkn hb g pin ci y hw.on⟩
+    · have hd := hF.held ks _ _ st
+      exact .inl ⟨F.cm, F.ma, F.pw, F.B, F.Cut, F.E, F.U, σ', g, pin, ci, y,
+        fun j hu => not_inProp_of (by rwa [hF.prop] at hu), hw, ⟨⟨hd.link.1, hd.link.2⟩, hd.pos⟩,
+        owes.moved k hkn hb g pin ci y hw.on, owes.notEdge k hkn hb g pin ci y hw.on⟩
+    · refine .inr ⟨?_, fun hlt => by
+        have h1 : F.B (k + 1) := (hp.2 0 (by omega) fun m e => hlt m e).1
+        rw [hF.bounds] at h1
+        exact h1⟩
+      have hu' : CutUnwind.unwW P mabi L j σ1 (τ.st k) := by
+        change P.unw L j σ1 (τ.st k) at hu; rw [S0.unw] at hu; exact hu
+      obtain ⟨_, ops, pcs, hj, -, -, hf, hcode, hp, -⟩ := hu'
+      exact ⟨ops, pcs, _, hj, hf, hcode, hp⟩
+  cases x' with
+  | exit =>
+    have h : WExit (withProph P F.cm F.ma F.pw) mabi (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U)
+        σ' (k, F.E k) := hx'
+    exact absurd runk h.1
+  | atCut c =>
+    obtain ⟨hI, hex⟩ := F.obl.obl.start c σ' _ hx'
+    exact key (hI _) hex
+  | inPath c π i => exact key hx'.1 hx'.2
 
 include R0 S ulens hne hX hcert b O in
 /-- **What is known of a run up to each position**, one step at a time: the run up to `n` is followed, and each premise

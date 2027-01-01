@@ -108,9 +108,9 @@ theorem callBack_trans {row : AbiRow} (cr : CalleeRow row) {t b c : MachEv.State
     · rw [vc]
       exact wordsKeep_trans mb1 mb2
     · rw [vc]
-      exact wordsKeep_trans dk1 dk2
+      exact fun h => wordsKeep_trans (dk1 h) (dk2 h)
     · rw [vc]
-      exact wordsKeep_trans dv1 dv2
+      exact fun h => wordsKeep_trans (dv1 h) (dv2 h)
     · rw [vc]
       exact wordsKeep_trans pe1 pe2
     · rw [cr.noX] at hk

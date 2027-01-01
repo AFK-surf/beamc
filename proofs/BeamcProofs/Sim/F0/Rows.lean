@@ -100,7 +100,8 @@ theorem osBody_quiet {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime 
 
 /-- The facts of a collecting OSBODY row step from `s` to `s'`. -/
 structure CollectRow (arch : Arch) (abi : Abi) (prog : Prog) (writes : List CtxField)
-    (liveX : MState → Nat) (s s' : MachEv.State W) (xw : Nat → Bool := fun _ => true) : Prop where
+    (liveX : MState → Nat) (s s' : MachEv.State W) (xw : Nat → Bool := fun _ => true)
+    (keepDict : Bool := true) : Prop where
   pc : s'.m.pc = s.m.pc + 1
   func : s'.func = s.func
   frames : s'.frames = s.frames
@@ -119,7 +120,7 @@ structure CollectRow (arch : Arch) (abi : Abi) (prog : Prog) (writes : List CtxF
     s'.m.mem.read64 (BitVec.ofNat 64 a) = s.m.mem.read64 (BitVec.ofNat 64 a) ∨
     Loc.slot (BitVec.ofNat 64 a) ∈ machRoots arch abi prog s (s.m.pc + 1) (liveX s.m)
       (osBodyWrites writes xw)
-  relocated : Relocated arch abi prog (s.m.pc + 1) (liveX s.m) s s' (osBodyWrites writes xw)
+  relocated : Relocated arch abi prog (s.m.pc + 1) (liveX s.m) s s' (osBodyWrites writes xw) keepDict
   csrs : ∀ r ∈ arch.csrs,
     Loc.reg r ∉ machRoots arch abi prog s (s.m.pc + 1) (liveX s.m) (osBodyWrites writes xw) →
     s'.m.regs r = s.m.regs r
@@ -141,7 +142,7 @@ theorem osBody_collect {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtim
     (hlive : liveX s.m ≤ abi.xRegs)
     (sat : RowSat arch abi prog runtime signals (osBodyRow true true writes liveX sem xw) s tr s')
     (pend0 : s.proc.pendingExit = none) :
-    CollectRow arch abi prog writes liveX s s' xw ∧
+    CollectRow arch abi prog writes liveX s s' xw (!sem.mayWriteDict) ∧
       ∃ w₁, RowSem.holds arch abi prog runtime sem s tr w₁ s' ∧
         Arrived arch prog runtime signals s s' w₁ := by
   obtain ⟨⟨pc, func, frames, entered, sp⟩, running, stackTop, stackLo, env, -, -, -, ctxAddr,
@@ -187,7 +188,7 @@ theorem osBody_collect_buf {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Ru
     (sat : RowSat arch abi prog runtime signals
       { osBodyRow true true writes liveX sem xw with bufWrites := bw } s tr s')
     (pend0 : s.proc.pendingExit = none) :
-    CollectRow arch abi prog writes liveX s s' xw ∧
+    CollectRow arch abi prog writes liveX s s' xw (!sem.mayWriteDict) ∧
       ∃ w₁, RowSem.holds arch abi prog runtime sem s tr w₁ s' ∧
         Arrived arch prog runtime signals s s' w₁ := by
   obtain ⟨⟨pc, func, frames, entered, sp⟩, running, stackTop, stackLo, env, -, -, -, ctxAddr,

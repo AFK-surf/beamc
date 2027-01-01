@@ -351,6 +351,13 @@ def RaisedStep (X : CutCtx World) (σ1 σ' : State World) : Prop :=
     BeamcProofs.Opt.Extracted.CoreToFullSsa.exceptionTarget X.f X.base t = some xt ∧
     σ'.currentModule = X.m ∧ σ'.frame.point.pc = blockPc X.f X.base t.val ∧
     σ'.frame.regs = σ1.frame.regs ∧
+    BeamcProofs.Top.SafeFrom (BeamcProofs.Spec.FullSsa.step X.runtime X.code) σ') ∨
+  (∃ (b k : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) (d : BeamcCore.Opt.ssa.ValId) (m fn : Std.U32)
+    (xs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (t : BeamcCore.Opt.ssa.BlockId),
+    X.f.blocks.val[b]? = some sb ∧ sb.instrs.val[k]? = some (.CallBif d m fn xs (some t)) ∧
+    σ1.frame.point.pc = blockPc X.f X.base b + k ∧
+    σ'.currentModule = X.m ∧ σ'.frame.point.pc = blockPc X.f X.base t.val ∧
+    σ'.frame.regs = σ1.frame.regs ∧
     BeamcProofs.Top.SafeFrom (BeamcProofs.Spec.FullSsa.step X.runtime X.code) σ')
 
 set_option maxHeartbeats 3000000 in
@@ -449,10 +456,13 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
         (t : Std.U32) ≠ ssa_sym.sym.NONE ∧
         ∃ tb, X.f.blocks.val[t.val]? = some tb ∧ tb.params.val = [] := by
     rcases row with ⟨b1, k1, sb1, d, m, fn, xs, t, _, _, _, _, _, hb1, hi1, hpc1, -⟩ |
-      ⟨b1, k1, sb1, ds, fn, xs, t, _, hb1, hi1, hpc1, -⟩
+      ⟨b1, k1, sb1, ds, fn, xs, t, _, hb1, hi1, hpc1, -⟩ |
+      ⟨b1, k1, sb1, d, m, fn, xs, t, hb1, hi1, hpc1, -⟩
     · obtain ⟨tne, tb, htb, hpar⟩ := handler_ok S.struct small hb1 hi1
       exact ⟨b1, k1, sb1, _, hb1, hi1, hpc1, t, rfl, tne, tb, htb, hpar⟩
     · obtain ⟨tne, tb, htb, hpar⟩ := handler_ok_direct S.struct small hb1 hi1
+      exact ⟨b1, k1, sb1, _, hb1, hi1, hpc1, t, rfl, tne, tb, htb, hpar⟩
+    · obtain ⟨tne, tb, htb, hpar⟩ := handler_ok S.struct small hb1 hi1
       exact ⟨b1, k1, sb1, _, hb1, hi1, hpc1, t, rfl, tne, tb, htb, hpar⟩
   have lt1 := (List.getElem?_eq_some_iff.mp hi1).1
   rcases h5 with ⟨z', hstep, hl, hq⟩ | ⟨hidx, arm, ts, ar', ps1, w', hterm, -, -⟩ | hrais
@@ -552,6 +562,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
       split at his
       · rename_i hk1
         rcases row with ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hb1', hi1', hpc1', -⟩ |
+          ⟨_, _, _, _, _, _, _, _, hb1', hi1', hpc1', -⟩ |
           ⟨_, _, _, _, _, _, _, _, hb1', hi1', hpc1', -⟩
         · obtain ⟨hse', hke'⟩ := pos_uniq hb1' hb1 (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hi1').1)
             (Nat.le_of_lt lt1) (hpc1'.symm.trans hpc1)
@@ -577,6 +588,18 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
           rw [← this] at hk1
           simp only [certcheck_mach.path_check.B_PRIM, certcheck_mach.path_check.B_CALL_DIRECT] at hk1
           exact absurd hk1 (by decide)
+        · obtain ⟨hse', hke'⟩ := pos_uniq hb1' hb1 (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hi1').1)
+            (Nat.le_of_lt lt1) (hpc1'.symm.trans hpc1)
+          have h' := hi1; rw [hse', hke', hi1'] at h'
+          obtain rfl := Option.some.inj h'
+          unfold certcheck_mach.path_check.barrier_key at hkey
+          obtain ⟨_, -, hb1'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
+          obtain ⟨_, -, hb2'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1'
+          obtain ⟨_, -, hb3'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb2'
+          have := Option.some.inj (Result.ok_injective hb3')
+          rw [← this] at hk1
+          simp only [certcheck_mach.path_check.B_PRIM, certcheck_mach.path_check.B_CALL_BIF] at hk1
+          exact absurd hk1 (by decide)
       · exact absurd (Result.ok_injective his) (by decide)
     rw [h2.hbu, h2.hsb] at hb
     cases hb
@@ -593,7 +616,8 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
     obtain ⟨handler, hexit, hex⟩ := hexc
     have hex_eq : s3.exit = some t0 := by
       rcases row with ⟨b1', k1', sb1', d, m, fn, xs, t, _, _, _, _, _, hb1', hi1', hpc1', -⟩ |
-        ⟨b1', k1', sb1', ds, fn, xs, t, _, hb1', hi1', hpc1', -⟩
+        ⟨b1', k1', sb1', ds, fn, xs, t, _, hb1', hi1', hpc1', -⟩ |
+        ⟨b1', k1', sb1', d, m, fn, xs, t, hb1', hi1', hpc1', -⟩
       · obtain ⟨hse', hke'⟩ := pos_uniq hb1' h2.hsb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hi1').1)
           (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (hpc1'.symm.trans at1.pc)
         have h' := hins; rw [hse', hke', hi1'] at h'
@@ -632,6 +656,19 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
           exact Option.some.inj (by simpa [BeamcProofs.Opt.Extracted.MergeBlocksPreds.sideExit] using ht_ins1)
         rw [← ht0']
         exact callDirect_sym_exit hsym hd
+      · obtain ⟨hse', hke'⟩ := pos_uniq hb1' h2.hsb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hi1').1)
+          (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (hpc1'.symm.trans at1.pc)
+        have h' := hins; rw [hse', hke', hi1'] at h'
+        obtain rfl := Option.some.inj h'
+        have ht0' : t = t0 := by
+          obtain ⟨hse0, hke0⟩ := pos_uniq hb1 hb1' (Nat.le_of_lt lt1)
+            (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hi1').1) (hpc1.symm.trans hpc1')
+          rw [hse0, hke0] at hi1'
+          have := Option.some.inj (hi1.symm.trans hi1')
+          rw [this] at ht_ins1
+          exact Option.some.inj (by simpa [BeamcProofs.Opt.Extracted.MergeBlocksPreds.sideExit] using ht_ins1)
+        rw [← ht0']
+        exact callBif_sym_exit hsym
     rw [hex_eq] at hexit
     have hh : handler = t0 := by
       unfold certcheck_mach.path_check.exit_block at hexit
@@ -692,6 +729,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
     split at his'
     · rename_i hk1
       rcases row with ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hb1', hi1', hpc1', -⟩ |
+        ⟨_, _, _, _, _, _, _, _, hb1', hi1', hpc1', -⟩ |
         ⟨_, _, _, _, _, _, _, _, hb1', hi1', hpc1', -⟩
       · obtain ⟨hse', hke'⟩ := pos_uniq hb1' hb1 (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hi1').1)
           (Nat.le_of_lt lt1) (hpc1'.symm.trans hpc1)
@@ -717,11 +755,24 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
         rw [← this] at hk1
         simp only [certcheck_mach.path_check.B_PRIM, certcheck_mach.path_check.B_CALL_DIRECT] at hk1
         exact absurd hk1 (by decide)
+      · obtain ⟨hse', hke'⟩ := pos_uniq hb1' hb1 (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hi1').1)
+          (Nat.le_of_lt lt1) (hpc1'.symm.trans hpc1)
+        have h' := hi1; rw [hse', hke', hi1'] at h'
+        obtain rfl := Option.some.inj h'
+        unfold certcheck_mach.path_check.barrier_key at hkey'
+        obtain ⟨_, -, hb1'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey'
+        obtain ⟨_, -, hb2'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1'
+        obtain ⟨_, -, hb3'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb2'
+        have := Option.some.inj (Result.ok_injective hb3')
+        rw [← this] at hk1
+        simp only [certcheck_mach.path_check.B_PRIM, certcheck_mach.path_check.B_CALL_BIF] at hk1
+        exact absurd hk1 (by decide)
     · exact absurd (Result.ok_injective his') (by decide)
   obtain ⟨-, hx, key, rr, ar3, ps1, w1, ps2, hkey, hp, nov3, -, hnm, hex, hcl⟩ := id tkE
   have htb_t : X.f.blocks.val[t'.val]? = some tb := by
     rcases row with ⟨b1', k1', sb1', d, m, fn, xs, t, _, _, _, _, _, hb1', hi1', hpc1', -⟩ |
-      ⟨b1', k1', sb1', ds, fn, xs, t, _, hb1', hi1', hpc1', -⟩
+      ⟨b1', k1', sb1', ds, fn, xs, t, _, hb1', hi1', hpc1', -⟩ |
+      ⟨b1', k1', sb1', d, m, fn, xs, t, hb1', hi1', hpc1', -⟩
     · obtain ⟨hse', hke'⟩ := pos_uniq hb1' h2.hsb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hi1').1)
         (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (hpc1'.symm.trans at1.pc)
       have h' := hins; rw [hse', hke', hi1'] at h'
@@ -758,6 +809,21 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
         rw [this] at ht_ins1
         exact Option.some.inj (by simpa [BeamcProofs.Opt.Extracted.MergeBlocksPreds.sideExit] using ht_ins1)
       rw [← htt', ht0']; exact htb
+    · obtain ⟨hse', hke'⟩ := pos_uniq hb1' h2.hsb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hi1').1)
+        (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (hpc1'.symm.trans at1.pc)
+      have h' := hins; rw [hse', hke', hi1'] at h'
+      have e1 := Option.some.inj h'
+      have htt' : t = t' := by
+        rw [← e1] at hsym
+        exact Option.some.inj ((callBif_sym_exit hsym).symm.trans hx)
+      have ht0' : t = t0 := by
+        obtain ⟨hse0, hke0⟩ := pos_uniq hb1 hb1' (Nat.le_of_lt lt1)
+          (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hi1').1) (hpc1.symm.trans hpc1')
+        rw [hse0, hke0] at hi1'
+        have := Option.some.inj (hi1.symm.trans hi1')
+        rw [this] at ht_ins1
+        exact Option.some.inj (by simpa [BeamcProofs.Opt.Extracted.MergeBlocksPreds.sideExit] using ht_ins1)
+      rw [← htt', ht0']; exact htb
   -- where the walk is: at the edge's block, or past the last one
   have sync : SrcSync X pi (cutBlock X c) arS0 psS0 wS0 t'.val 0 z'.1 z'.2.1 := by
     obtain ⟨xe, ye, chE, last, nb⟩ := walk_last_of hA hs hpc hpx hne
@@ -774,7 +840,8 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
       refine .inr ⟨hpc, hpx, _, t', a, bi1, false, h1.tail hs1, ?_, ha, ?_, rfl, rfl⟩
       · unfold walkBody certcheck_mach.path_check.src_walk_loop1.body; simp
       · rcases row with ⟨_, _, _, d, m, fn, xs, t, _, _, _, _, _, hb1', hi1', hpc1', -⟩ |
-          ⟨_, _, _, ds, fn, xs, t, _, hb1', hi1', hpc1', -⟩
+          ⟨_, _, _, ds, fn, xs, t, _, hb1', hi1', hpc1', -⟩ |
+          ⟨_, _, _, d, m, fn, xs, t, hb1', hi1', hpc1', -⟩
         · obtain ⟨hse', hke'⟩ := pos_uniq hb1' h2.hsb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hi1').1)
             (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (hpc1'.symm.trans at1.pc)
           have h' := hins; rw [hse', hke', hi1'] at h'
@@ -785,6 +852,11 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
           have h' := hins; rw [hse', hke', hi1'] at h'
           exact ⟨bb, arm, fr, sb, t, hbb, harm, by rw [hbv]; exact h2.hsb, hfr, frn,
             .inr (.inl ⟨ds, fn, xs, by rw [frv]; exact h' ▸ hins⟩)⟩
+        · obtain ⟨hse', hke'⟩ := pos_uniq hb1' h2.hsb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hi1').1)
+            (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (hpc1'.symm.trans at1.pc)
+          have h' := hins; rw [hse', hke', hi1'] at h'
+          exact ⟨bb, arm, fr, sb, t, hbb, harm, by rw [hbv]; exact h2.hsb, hfr, frn,
+            .inl ⟨d, m, fn, xs, by rw [frv]; exact h' ▸ hins⟩⟩
   obtain ⟨⟨novL, bdL, fuL⟩, -, logL, -, -⟩ := src_sync_facts_of hA hs sync hnb0 (fun _ he => absurd he hne)
   obtain ⟨kids1, wf1, -⟩ := fuL _ (List.prefix_refl _)
   -- the arenas
@@ -808,7 +880,8 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
       BeamcProofs.Opt.Extracted.Sroa.PReach X.f (t'.val, 0) ∧
       BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ' := by
     rcases row with ⟨b1', k1', sb1', d, m, fn, xs, t, vs, exc, pr, trc, e, hb1', hi1', hpc1', hrd, hcb, hna, hbi, hres⟩ |
-      ⟨b1', k1', sb1', ds, fn, xs, t, xt, hb1', hi1', hpc1', het, md', pc', regs', safe'⟩
+      ⟨b1', k1', sb1', ds, fn, xs, t, xt, hb1', hi1', hpc1', het, md', pc', regs', safe'⟩ |
+      ⟨b1', k1', sb1', d, m, fn, xs, t, hb1', hi1', hpc1', md', pc', regs', safe'⟩
     · obtain ⟨hse', hke'⟩ := pos_uniq hb1' h2.hsb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hi1').1)
         (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (hpc1'.symm.trans at1.pc)
       have h' := hins; rw [hse', hke', hi1'] at h'
@@ -863,7 +936,55 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
       have htb_lt : t'.val < X.f.blocks.val.length := (List.getElem?_eq_some_iff.mp htb_t).1
       have hedge_step : BeamcProofs.Opt.Extracted.Sroa.PosEdge X.f (b', z.2.2.2.1.val) (t'.val, 0) :=
         ⟨sb, h2.hsb, .inr (.inl ⟨_, t, hins, by simp [BeamcProofs.Opt.Extracted.MergeBlocksPreds.sideExit],
-          by simp [htt'], by rwa [htt']⟩)⟩
+          by simp [htt'], by rw [htt']; exact (List.getElem?_eq_some_iff.mp htb_t).1⟩)⟩
+      have hedge : BeamcProofs.Opt.Extracted.Sroa.PReach X.f (t'.val, 0) :=
+        Relation.ReflTransGen.tail at1.reach hedge_step
+      have envc_edge : BeamcProofs.SsaSym.Ext.EnvDenote (absArena z.1) Es X.f X.entry psr σ1.frame.regs
+          (t'.val, 0) := by
+        obtain ⟨ea, eb, ec, ed, ee⟩ := envc
+        refine ⟨ea, eb, ?_, ed, ee⟩
+        intro blk ins v n hbm him hrec hdom
+        refine ec blk ins v n hbm him hrec ?_
+        obtain ⟨bd, pd, hdef, hdom'⟩ := hdom
+        refine ⟨bd, pd, hdef, ?_⟩
+        rcases hdom' with h0 | hno
+        · exact .inl h0
+        · refine .inr fun hpa => hno ?_
+          have hne_end : (bd, BeamcProofs.Opt.Extracted.Sroa.site pd) ≠ (t'.val, 0) := by
+            intro he
+            obtain ⟨hbd, hs0⟩ := Prod.mk.inj he
+            cases pd with
+            | some _ => simp [BeamcProofs.Opt.Extracted.Sroa.site] at hs0
+            | none =>
+              subst hbd
+              have htb' : X.f.blocks.val[t'.val]? = some tb := htb_t
+              obtain ⟨blk', hb', hmem⟩ := hdef
+              rw [htb'] at hb'
+              cases hb'
+              simp [hpar] at hmem
+          exact Relation.ReflTransGen.tail hpa ⟨hedge_step, hne_end.symm⟩
+      refine ⟨md', pc', ?_, hedge, safe'⟩
+      rw [regs']
+      exact BeamcProofs.SsaSym.Ext.envDenote_prefix envc_edge (pz3.trans p3)
+    · obtain ⟨hse', hke'⟩ := pos_uniq hb1' h2.hsb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hi1').1)
+        (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (hpc1'.symm.trans at1.pc)
+      have h' := hins; rw [hse', hke', hi1'] at h'
+      have e1 := Option.some.inj h'
+      subst e1
+      have htt' : t = t' := Option.some.inj ((callBif_sym_exit hsym).symm.trans hx)
+      rw [htt'] at pc'
+      have ⟨_, hsh⟩ := BeamcProofs.SsaSym.Ext.exc_decide_shape hex
+      have env_ps2 : BeamcProofs.SsaSym.Ext.EnvDenote (absArena z.1) Es X.f X.entry ps2 σ1.frame.regs
+          (b', z.2.2.2.1.val) :=
+        BeamcProofs.SsaSym.Ext.envDenote_keep at1.env
+          (by rw [hsh]; exact henvP)
+          (by rw [hsh]; exact hreadP)
+      have envc : BeamcProofs.SsaSym.Ext.EnvDenote (absArena z.1) Es X.f X.entry psr σ1.frame.regs
+          (b', z.2.2.2.1.val) :=
+        BeamcProofs.SsaSym.Ext.envDenote_cleared env_ps2 hcl
+      have hedge_step : BeamcProofs.Opt.Extracted.Sroa.PosEdge X.f (b', z.2.2.2.1.val) (t'.val, 0) :=
+        ⟨sb, h2.hsb, .inr (.inl ⟨_, t, hins, by simp [BeamcProofs.Opt.Extracted.MergeBlocksPreds.sideExit],
+          by simp [htt'], by rw [htt']; exact (List.getElem?_eq_some_iff.mp htb_t).1⟩)⟩
       have hedge : BeamcProofs.Opt.Extracted.Sroa.PReach X.f (t'.val, 0) :=
         Relation.ReflTransGen.tail at1.reach hedge_step
       have envc_edge : BeamcProofs.SsaSym.Ext.EnvDenote (absArena z.1) Es X.f X.entry psr σ1.frame.regs

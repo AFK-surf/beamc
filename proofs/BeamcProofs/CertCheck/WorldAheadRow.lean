@@ -335,4 +335,60 @@ theorem effectAhead_sync {runtime : Runtime World} {pid : EntityId} {commutes : 
   let h := hsync.sync ha
   ⟨.sync h, .same _, hsync.look_prefix h, hsync.exit_kept h⟩
 
+/-- **`Ahead.row` after an explicit `SyncStep`** (`Wall 1 A2`, `f0SyncOnly` path): given a synced
+source state `σsync` standing at the exact same world `σt.proc.world` (`pending = []`, matching
+`σt.proc.mbox`), any call whose own effect runs identically on both sides (producing `w₁` from
+`σt.proc.world`, without needing `commutes`) preserves `Ahead` after the row's arrivals. -/
+theorem Ahead.row_sync {runtime : Runtime World} {arch : Arch} {abi : Abi} {prog : Prog}
+    {signals : Runtime World → World → EntityId → List (Bool × FullVal) → Option FullVal → World → Prop}
+    (sig : ∀ {w pid msgs exit w'}, signals runtime w pid msgs exit w' → runtime.Fetches pid w msgs exit w')
+    {σsync σs' : State World} {row : AbiRow} {σt σt' : MachEv.State World} {tr : Trace}
+    (samePid : σsync.process.pid = σt.proc.pid)
+    (sameWorld : σsync.process.world = σt.proc.world)
+    (mbox : MboxRepr (heapView arch prog σt) σt.proc.mbox σsync.process.mailbox)
+    (sat : RowSat arch abi prog runtime signals row σt tr σt')
+    (plain : row.sem.ownsMailbox = false) (guard : row.TouchesBuf abi σt.m → XExtraSep abi prog σt)
+    (alive : σt.proc.pendingExit = none)
+    (own : ∀ w₁, RowSem.holds arch abi prog runtime row.sem σt tr w₁ σt' →
+      σs'.process.pid = σsync.process.pid ∧
+        σs'.process.mailbox = σsync.process.mailbox ∧
+        σs'.process.world = w₁) :
+    Ahead runtime arch prog σs' σt' := by
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, heap, w₁, holds, arr, ⟨pidT, -, exits⟩, -⟩ := sat
+  have alive' := exits alive
+  obtain ⟨spid, smb, sw⟩ := own w₁ holds
+  have keep : WordsKeep (heapView arch prog σt) (heapView arch prog σt') σt.proc.mailbox σt'.proc.mailbox := by
+    split at heap
+    · exact (heap.1 guard).2.1
+    · obtain ⟨-, -, repr, -, -, take, -⟩ := heap
+      have take := take plain
+      refine ⟨?_, fun i w v hi hv => ⟨w, ?_, (repr guard).1 w v hv⟩⟩
+      · have := congrArg List.length take
+        rw [List.length_take] at this; omega
+      · rw [← take, List.getElem?_take] at hi
+        split at hi
+        · exact hi
+        · cases hi
+  have arrived : ∃ msgs, runtime.Fetches σt.proc.pid w₁ msgs none σt'.proc.world ∧
+      ArgsRepr (heapView arch prog σt') (σt'.proc.mailbox.drop σt.proc.mailbox.length) (msgs.map (·.2)) ∧
+      σt'.proc.mbox.ctl = (σt.proc.mbox.arrive (σt'.proc.mailbox.drop σt.proc.mailbox.length)
+        (msgs.map (·.1))).ctl := by
+    split at arr
+    · obtain ⟨msgs, exit, hf, new, -, ctl, pend⟩ := arr
+      rw [alive', alive] at pend
+      have hexit : exit = none := by simpa using pend.symm
+      subst hexit
+      exact ⟨msgs, sig hf, new, ctl⟩
+    · obtain ⟨hw, rest⟩ := arr
+      obtain ⟨hm, hc, -⟩ := rest plain
+      refine ⟨[], by rw [hw]; exact .done _, ?_, ?_⟩
+      · rw [hm, List.drop_length]; exact .nil
+      · rw [hm, List.drop_length, hc]; rfl
+  obtain ⟨msgs, fm, new, ctl⟩ := arrived
+  refine ⟨by rw [spid, pidT, samePid], msgs, ?_, ?_⟩
+  · rw [sw, pidT]; simpa using fm.apart (.same w₁)
+  · rw [smb]
+    have hmb := mbox.arrive keep new ctl
+    exact hmb
+
 end BeamcProofs.CertCheck.WorldAhead

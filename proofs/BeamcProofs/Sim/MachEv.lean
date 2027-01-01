@@ -902,14 +902,14 @@ def RelocFn (arch : Arch) (abi : Abi) (prog : Prog) (k liveX : Nat) (s s' : Stat
 represents the same value after, at the same machine location or the same process-part position.
 Immediates represent the same value in every view, so an unchanged word is a special case. -/
 def Relocated (arch : Arch) (abi : Abi) (prog : Prog) (k liveX : Nat) (s s' : State W)
-    (written : CtxField → Bool := fun _ => false) : Prop :=
+    (written : CtxField → Bool := fun _ => false) (keepDict : Bool := true) : Prop :=
   let h := heapView arch prog s
   let h' := heapView arch prog s'
   (∀ l ∈ machRoots arch abi prog s k liveX written, ∀ v,
     FullRepr h (s.read l) v → FullRepr h' (s'.read l) v) ∧
   WordsKeep h h' s.proc.mailbox s'.proc.mailbox ∧
-  WordsKeep h h' (s.proc.dict.map Prod.fst) (s'.proc.dict.map Prod.fst) ∧
-  WordsKeep h h' (s.proc.dict.map Prod.snd) (s'.proc.dict.map Prod.snd) ∧
+  (keepDict = true → WordsKeep h h' (s.proc.dict.map Prod.fst) (s'.proc.dict.map Prod.fst)) ∧
+  (keepDict = true → WordsKeep h h' (s.proc.dict.map Prod.snd) (s'.proc.dict.map Prod.snd)) ∧
   WordsKeep h h' s.proc.peers s'.proc.peers ∧
   (∀ k, k < liveX - abi.xRegs → ∀ v,
     FullRepr h (xExtraWord abi s k) v → FullRepr h' (xExtraWord abi s' k) v)
@@ -1038,6 +1038,12 @@ inductive RowSem where
 effect); `RowSat`'s mailbox clauses are for the others. -/
 def RowSem.ownsMailbox : RowSem → Bool
   | .recvPeek | .recvNext | .recvRemove | .recvWait => true
+  | _ => false
+
+/-- Whether a row may write the process dictionary (`FP_PROC_LOCAL`: `erlang:put/2`, `erase/0,1`). -/
+def RowSem.mayWriteDict : RowSem → Bool
+  | .bifDirect => true
+  | .applyMfa _ _ => true
   | _ => false
 
 /-- One row of the table: one `R-RT-*` row of `proofs/README.md`. -/
@@ -2102,7 +2108,7 @@ def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
   -- CSRs and the heap.
   (if row.collects then
     ((row.TouchesBuf abi s.m → XExtraSep abi prog s) →
-      Relocated arch abi prog k (row.liveX s.m) s s' row.ctxWrites) ∧
+      Relocated arch abi prog k (row.liveX s.m) s s' row.ctxWrites (!row.sem.mayWriteDict)) ∧
     ((row.TouchesBuf abi s.m → XExtraSep abi prog s) →
       RelocFn arch abi prog k (row.liveX s.m) s s' row.ctxWrites) ∧
     (∀ r ∈ arch.csrs, Loc.reg r ∉ machRoots arch abi prog s k (row.liveX s.m) row.ctxWrites →
@@ -2589,15 +2595,16 @@ theorem abiTable_noBuffer_except (arch : Arch) (thunkOf : Nat → Option ThunkKi
   rcases c with sym | k | _ <;> (try cases sym) <;> (try cases k) <;>
     first | exact ⟨rfl, rfl⟩ | exact absurd rfl hf | exact absurd rfl hm | exact absurd rfl ha
 
-/-- The BIF requests a program's rows admit (`F0Builtin` by the linked atom names): the
-admission set `FETCH-LOCAL` is stated over (R2b-a's column
-`beamc_core::mach_verify::linear::table::Admitted::fetch_local`, pending K2's #1713). -/
+/-- The BIF requests a program's rows admit for `FETCH-LOCAL` / `FETCH-APART` commutation
+(`F0Commutes`: `ADMITTED` rows with `fetch_local: true`, excluding `f0SyncOnly` which require
+Wall 1 A2 `Runtime.Sync`). -/
 def Prog.f0Adm (prog : Prog) : Nat → Nat → Nat → Prop :=
-  fun m f a => F0Builtin (prog.atomName m) (prog.atomName f) a
+  fun m f a => F0Commutes (prog.atomName m) (prog.atomName f) a
 
-/-- The admission set by a linked atom table (the headline's: the loader's names). -/
+/-- The `fetch_local: true` admission set by a linked atom table (`F0Commutes`, excludes
+`f0SyncOnly`). -/
 def linkF0Adm (names : List String) : Nat → Nat → Nat → Prop :=
-  fun m f a => F0Builtin (names.getD m "") (names.getD f "") a
+  fun m f a => F0Commutes (names.getD m "") (names.getD f "") a
 
 theorem Prog.f0Adm_eq_link {prog : Prog} {names : List String}
     (h : ∀ n, prog.atomName n = names.getD n "") : prog.f0Adm = linkF0Adm names := by

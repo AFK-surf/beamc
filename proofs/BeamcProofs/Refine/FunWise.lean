@@ -177,4 +177,25 @@ theorem StageResumable.of_funwise {runtime : Runtime World} {external : Exports}
   intro linked call process s t valid hs ht
   exact ⟨entryIn linked (enters call process s t valid hs ht) (procRefl process), .nil⟩
 
+/-- **A `SyncStep`-commuting stage from a frame simulation** (`FrameSim.hopSync`). -/
+theorem StageResumableSync.ofFrameSim {runtime : Runtime World}
+    {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {external : Exports} {funIndex : Option CoreToFullSsa.FunIndexTable}
+    {a b : BeamcCore.Opt.ssa.SsaProgram} {A B : FullSsa.Program}
+    (ha : CoreToFullSsa.programExt a external funIndex = some A)
+    (hb : CoreToFullSsa.programExt b external funIndex = some B)
+    (atoms : B.atomTable = A.atomTable) (sigs : funSignatures B.funs = funSignatures A.funs)
+    (entries : ∀ call : ExportedCall, (call.entry B).isSome = (call.entry A).isSome)
+    (sim : A.RuntimeLinked runtime → FrameSim runtime B A)
+    (syncOk : ∀ linked : A.RuntimeLinked runtime,
+      SyncStepPreserves runtime commutes drainPrefix (sim linked).related)
+    (initial : ∀ (linked : A.RuntimeLinked runtime) (call : ExportedCall) (process : Process World)
+      (s t : Point), call.ValidFor A → call.entry A = some s → call.entry B = some t →
+      (sim linked).related (State.initial t process call.args) (State.initial s process call.args)) :
+    StageResumableSync runtime commutes drainPrefix external funIndex a b := by
+  refine ⟨A, B, ha, hb, atoms, sigs, entries, ?_⟩
+  intro call process s t linked valid hs ht _
+  exact ⟨(sim linked).hopSync (syncOk linked) (initial linked call process s t valid hs ht)⟩
+
 end BeamcProofs.Top

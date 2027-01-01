@@ -548,7 +548,14 @@ def f0Builtins : List (String × String × Nat) :=
     ("binary", "matches", 2), ("binary", "matches", 3),
     ("binary", "compile_pattern", 1), ("ets", "match_spec_run_r", 3),
     ("erlang", "term_to_binary", 1), ("erlang", "term_to_binary", 2),
-    ("erlang", "term_to_iovec", 1), ("erlang", "term_to_iovec", 2)]
+    ("erlang", "term_to_iovec", 1), ("erlang", "term_to_iovec", 2),
+    ("erlang", "put", 2), ("erlang", "erase", 0), ("erlang", "erase", 1)]
+
+/-- BIFs admitted in `f0Builtins` with `fetch_local: false` in `table.rs` (Wall 1 A2): they are
+caught up by an explicit source-side silent `sync` step (`Runtime.Sync` / `effectAhead_sync`)
+instead of claiming `FETCH-LOCAL` / `FETCH-APART` commutation. -/
+def f0SyncOnly : List (String × String × Nat) :=
+  [("erlang", "put", 2), ("erlang", "erase", 0), ("erlang", "erase", 1)]
 
 /-- A pattern of an argument row (`ARG_ADMITTED`'s `ArgPat`). -/
 inductive F0ArgPat where
@@ -710,6 +717,14 @@ def F0Builtin (m f : String) (n : Nat) : Prop := (m, f, n) ∈ f0Builtins
 
 instance (m f : String) (n : Nat) : Decidable (F0Builtin m f n) :=
   inferInstanceAs (Decidable ((m, f, n) ∈ f0Builtins))
+
+/-- Whether `modAtom:funAtom/arity` is admitted AND `fetch_local: true` (commutes with pending
+inbound signal fetches). -/
+def F0Commutes (modAtom funAtom : String) (arity : Nat) : Prop :=
+  F0Builtin modAtom funAtom arity ∧ (modAtom, funAtom, arity) ∉ f0SyncOnly
+
+instance (m f : String) (n : Nat) : Decidable (F0Commutes m f n) :=
+  inferInstanceAs (Decidable (F0Builtin m f n ∧ (m, f, n) ∉ f0SyncOnly))
 
 /-- The calls beamrt's resolver sends to the program's own export before the BIF index during the
 OTP boot (`beamc_core::abi_names::BOOT_EXPORT_FIRST`, `exports.rs` `boot_export_first`; the Rust

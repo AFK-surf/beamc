@@ -164,6 +164,29 @@ theorem funRow_both {a f : Nat} {σt σt' : MachEv.State World}
   rw [e] at out
   exact ⟨pr, ⟨v, gone, safe, back.word⟩, called, out⟩
 
+/-- **`funRow_both` after an explicit `SyncStep`** (`Wall 1 A2`, `f0SyncOnly` path). -/
+theorem funRow_both_sync {a f : Nat} {σt σt' : MachEv.State World}
+    (row : FunRow X σ b sb fn us vf vs) (md : σ.currentModule = X.m)
+    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ)
+    (notLegacy : ∀ e caps, vf ≠ .fn (.legacy e) caps)
+    (unwraps : funUnwrap X.runtime.isApply vf vs = .call a f xs evs₀ c₀) (builtin : X.code.exports a f xs.length = .builtin)
+    {tr : Trace} {w₁ : World} {argWord : Nat → BitVec 64} {ret : BitVec 64} {arity : Nat} {args : List FullVal}
+    {v : FullVal} (back : BifBack X.arch X.prog X.runtime σt σt' tr w₁ argWord ret a f arity args v)
+    (sameWorld : σ.process.world = σt.proc.world) (hmod : X.prog.modAtom σt.func = X.m)
+    (same : ArgsRepr (heapView X.arch X.prog σt) ((List.range arity).map argWord) xs) :
+    ∃ pr, (∃ v, SrcGone X σ v ∧ BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ ∧
+        LaneRepr (heapView X.arch X.prog σt') .Term ret v) ∧
+      Called X.runtime σ { σ with process := pr } a f xs ∧ TailStep X σ pr tr := by
+  have heq : xs = args := BeamcProofs.CertCheck.WorldAhead.argsRepr_functional same back.repr
+  have st := back.step
+  rw [← sameWorld, hmod.trans md.symm, ← heq] at st
+  have ans : (X.runtime.bifStep σ.process.world σ.currentModule a f xs).1 = .returned v := by rw [st]
+  obtain ⟨gone, pr, called, out⟩ := funRow_leaves row md safe notLegacy unwraps builtin
+    (BeamcProofs.Sim.F0.argsRepr_no_ctx same) ans
+  have e : (X.runtime.bifStep σ.process.world σ.currentModule a f xs).2.2 = tr := by rw [st]
+  rw [e] at out
+  exact ⟨pr, ⟨v, gone, safe, back.word⟩, called, out⟩
+
 /-- **A closure call that enters a function** (`ys`: the arguments; a local fun's captures come after them). -/
 theorem funRow_entered {a pc : Nat} {ys : List FullVal} (row : FunRow X σ b sb fn us vf vs)
     (md : σ.currentModule = X.m) (notLegacy : ∀ e caps, vf ≠ .fn (.legacy e) caps)
@@ -239,6 +262,30 @@ theorem callFunRow_both {a f : Nat} {σt σt' : MachEv.State World}
   rw [hmod.trans md.symm, ← heq] at st
   have e : (X.runtime.bifStep σ.process.world σ.currentModule a f xs).2.2 = tr := by
     rw [← X.runtime.bifStep_trace_of_outcome (w := σ.process.world) (w' := σt.proc.world) (by rw [st, ans]), st]
+  exact ⟨tr', σ', h1, h2, h3, ⟨v, h4, back.word⟩, by rw [h5, e], h6⟩
+
+/-- **`callFunRow_both` after an explicit `SyncStep`** (`Wall 1 A2`, `f0SyncOnly` path). -/
+theorem callFunRow_both_sync {a f : Nat} {σt σt' : MachEv.State World}
+    (row : CallFunRow X σ b k sb dst fn us vf vs) (md : σ.currentModule = X.m)
+    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ)
+    (notLegacy : ∀ e caps, vf ≠ .fn (.legacy e) caps)
+    (unwraps : funUnwrap X.runtime.isApply vf vs = .call a f xs evs₀ c₀) (builtin : X.code.exports a f xs.length = .builtin)
+    {tr : Trace} {w₁ : World} {argWord : Nat → BitVec 64} {ret : BitVec 64} {arity : Nat} {args : List FullVal}
+    {v : FullVal} (back : BifBack X.arch X.prog X.runtime σt σt' tr w₁ argWord ret a f arity args v)
+    (sameWorld : σ.process.world = σt.proc.world) (hmod : X.prog.modAtom σt.func = X.m)
+    (same : ArgsRepr (heapView X.arch X.prog σt) ((List.range arity).map argWord) xs) :
+    ∃ tr' σ', FullSsa.step X.runtime X.code σ = .next tr' σ' ∧
+      SrcRet X.runtime X.code X.entry (.CallFun dst fn us none) σ σ' ∧ Called X.runtime σ σ' a f xs ∧
+      (∃ v, σ'.frame.regs (slot X.entry dst) = some v ∧ LaneRepr (heapView X.arch X.prog σt') .Term ret v) ∧
+      eraseInternalEvents tr' = eraseInternalEvents tr ∧ σ'.stack = σ.stack ∧
+      σ'.frame.handlers = σ.frame.handlers ∧ σ'.frame.caught = σ.frame.caught := by
+  have heq : xs = args := BeamcProofs.CertCheck.WorldAhead.argsRepr_functional same back.repr
+  have st := back.step
+  rw [← sameWorld, hmod.trans md.symm, ← heq] at st
+  have ans : (X.runtime.bifStep σ.process.world σ.currentModule a f xs).1 = .returned v := by rw [st]
+  obtain ⟨tr', σ', h1, h2, h3, h4, h5, h6⟩ := callFunRow_lands row md safe notLegacy unwraps builtin
+    (BeamcProofs.Sim.F0.argsRepr_no_ctx same) ans
+  have e : (X.runtime.bifStep σ.process.world σ.currentModule a f xs).2.2 = tr := by rw [st]
   exact ⟨tr', σ', h1, h2, h3, ⟨v, h4, back.word⟩, by rw [h5, e], h6⟩
 
 /-- **A call from a `CallFun` that enters a function** (`funRow_entered`): the caller's frame is kept. -/

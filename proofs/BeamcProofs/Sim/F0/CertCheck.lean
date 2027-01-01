@@ -1751,6 +1751,13 @@ def isF0Builtin (atoms : List String) (m f n : Nat) : Bool :=
   | some sm, some sf => decide ((sm, sf, n) ∈ f0Builtins)
   | _, _ => false
 
+/-- `f0_builtin_fetch_local(&atoms[m], &atoms[f], n)` with the atom-table bounds checks
+(strict F0 route: `fetch_local: true` rows only). -/
+def isF0Commutes (atoms : List String) (m f n : Nat) : Bool :=
+  match atoms[m]?, atoms[f]? with
+  | some sm, some sf => decide ((sm, sf, n) ∈ f0Builtins ∧ (sm, sf, n) ∉ f0SyncOnly)
+  | _, _ => false
+
 /-- `packed_mfa(m, f, n)`: `encode_atom` of a `u32` atom always carries `TAG_ATOM`, so the tag
 checks pass and `mid = m`, `fid = f`. -/
 def packedMfa (m f n : Nat) : Option Nat :=
@@ -1804,6 +1811,18 @@ theorem progFits_linear {atoms : List String}
     ProgFits atoms prog thunkOfLinear unpackLinear :=
   ⟨hatoms, by simp [thunkOfLinear], fun _ _ _ _ h => unpackLinear_packed h,
     by simp [thunkOfLinear, applyMfaPackedId, bifDirectId], hkeys⟩
+
+theorem isF0Commutes_of {atoms : List String} {thunkOf : Nat → Option ThunkKind}
+    {unpack : BitVec 64 → Option (Nat × Nat × Nat)} (pf : ProgFits atoms prog thunkOf unpack)
+    {m f n : Nat} (h : isF0Commutes atoms m f n = true) :
+    F0Commutes (prog.atomName m) (prog.atomName f) n := by
+  unfold isF0Commutes at h
+  split at h
+  · rename_i sm sf hm hf
+    simp only [decide_eq_true_eq] at h
+    rw [pf.atoms _ _ hm, pf.atoms _ _ hf]
+    exact h
+  · cases h
 
 theorem isF0Builtin_of {atoms : List String} {thunkOf : Nat → Option ThunkKind}
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)} (pf : ProgFits atoms prog thunkOf unpack)
@@ -1884,7 +1903,7 @@ def isTailJmpRet (fx : Fx) (k : Nat) : Bool :=
 
 /-- `tail_mfa_row`. -/
 def tailMfaRow (fx : Fx) (atoms : List String) (i m f : Nat) (args : List ssa.ValId) : Bool :=
-  isF0Builtin atoms m f args.length &&
+  isF0Commutes atoms m f args.length &&
     match packedMfa m f args.length, fx.ops[movesEnd fx.ops (fx.opAtR i)]?,
       fx.ops[movesEnd fx.ops (fx.opAtR i) + 1]?, fx.ops[movesEnd fx.ops (fx.opAtR i) + 2]?,
       fx.exitOps (movesEnd fx.ops (fx.opAtR i) + 3), fx.arch.cArgs[1]? with
@@ -1934,10 +1953,10 @@ theorem tailMfaRowOk_of {W : Type} {thunkOf : Nat → Option ThunkKind}
     (h : tailMfaRow fx atoms i m f args = true) :
     TailMfaRowOk fx.arch abiReal prog (abiTable (W := W) fx.arch thunkOf unpack exportOf) g
         (toFuncCert fx.f modAtom base entry fx.rows) (base + i) m f args unpack ∧
-      F0Builtin (prog.atomName m) (prog.atomName f) args.length := by
+      F0Commutes (prog.atomName m) (prog.atomName f) args.length := by
   simp only [tailMfaRow, Bool.and_eq_true] at h
   obtain ⟨hb, h⟩ := h
-  refine ⟨?_, isF0Builtin_of pf hb⟩
+  refine ⟨?_, isF0Commutes_of pf hb⟩
   have start := opAt_cert (fx := fx) (modAtom := modAtom) (base := base) (entry := entry) hk
   generalize hkdef : fx.opAtR i = k at h hk start
   generalize hmend : movesEnd fx.ops k = mend at h
@@ -2015,7 +2034,7 @@ def tailBifArg (fx : Fx) (i k mend : Nat) (args : List ssa.ValId) (j : Nat) : Bo
 
 /-- `tail_bif_direct_row`. -/
 def tailBifDirectRow (fx : Fx) (atoms : List String) (i m f : Nat) (args : List ssa.ValId) : Bool :=
-  isF0Builtin atoms m f args.length && firstOfName atoms f &&
+  isF0Commutes atoms m f args.length && firstOfName atoms f &&
     decide (2 + args.length ≤ fx.arch.cArgs.length) &&
     match fx.ops[movesEnd fx.ops (fx.opAtR i)]?, fx.exitOps (movesEnd fx.ops (fx.opAtR i) + 1),
       fx.arch.cArgs[1]? with
@@ -2087,10 +2106,10 @@ theorem tailBifDirectRowOk_of {W : Type} {thunkOf : Nat → Option ThunkKind}
     (h : tailBifDirectRow fx atoms i m f args = true) :
     TailBifDirectRowOk fx.arch abiReal prog (abiTable (W := W) fx.arch thunkOf unpack exportOf) g
         (toFuncCert fx.f modAtom base entry fx.rows) (base + i) m f args ∧
-      F0Builtin (prog.atomName m) (prog.atomName f) args.length := by
+      F0Commutes (prog.atomName m) (prog.atomName f) args.length := by
   simp only [tailBifDirectRow, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨⟨hb, hfirst⟩, hcargs⟩, h⟩ := h
-  refine ⟨?_, isF0Builtin_of pf hb⟩
+  refine ⟨?_, isF0Commutes_of pf hb⟩
   have start := opAt_cert (fx := fx) (modAtom := modAtom) (base := base) (entry := entry) hk
   generalize hkdef : fx.opAtR i = k at h hk start
   generalize hmend : movesEnd fx.ops k = mend at h
@@ -3099,11 +3118,11 @@ theorem checkRow_sound {W : Type} {thunkOf : Nat → Option ThunkKind}
         · obtain ⟨tok, fb⟩ := tailBifDirectRowOk_of (W := W) (exportOf := exportOf)
             (modAtom := modAtom) (base := base) (entry := entry) fits pf hk0 h
           exact .inl (.inr (.inr (.inr (.inr (.inr (.inr ⟨m, f, args, termAt _ ht, .inr tok, fb,
-            hexp _ _ _ fb⟩))))))
+            hexp _ _ _ fb.1⟩))))))
         · obtain ⟨tok, fb⟩ := tailMfaRowOk_of (W := W) (exportOf := exportOf) (modAtom := modAtom)
             (base := base) (entry := entry) fits pf hk0 h
           exact .inl (.inr (.inr (.inr (.inr (.inr (.inr ⟨m, f, args, termAt _ ht, .inl tok, fb,
-            hexp _ _ _ fb⟩))))))
+            hexp _ _ _ fb.1⟩))))))
       · rename_i callee args ht
         exact .inr (.inl ⟨callee, args, termAt _ ht, fun fc' hfn hent =>
           tailDirectRowOk_of (modAtom := modAtom) (base := base) (entry := entry) fits ff hk0 hfn hent h⟩)

@@ -8292,6 +8292,8 @@ mod tests {
                 ("term_to_binary", 2) => vec![Eterm::OK, Eterm::NIL],
                 ("term_to_iovec", 1) => vec![Eterm::OK],
                 ("term_to_iovec", 2) => vec![Eterm::OK, Eterm::NIL],
+                ("erase", 0) => vec![],
+                ("erase", 1) => vec![Eterm::OK],
                 ("hd", 1) => vec![Eterm::NIL],
                 ("self", 0) => vec![],
                 _ => panic!("{}:{}/{} has no case here", row.module, row.function, row.arity),

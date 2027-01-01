@@ -152,8 +152,6 @@ structure SoFar (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog) (s 
     FullRepr (heapView arch prog s) (s.read (lvlLoc arch prog s 0 i x)) v →
     FullRepr (heapView arch prog t) (t.read (lvlLoc arch prog t 1 i x)) v
   procs : WordsKeep (heapView arch prog s) (heapView arch prog t) s.proc.mailbox t.proc.mailbox ∧
-    WordsKeep (heapView arch prog s) (heapView arch prog t) (s.proc.dict.map Prod.fst) (t.proc.dict.map Prod.fst) ∧
-    WordsKeep (heapView arch prog s) (heapView arch prog t) (s.proc.dict.map Prod.snd) (t.proc.dict.map Prod.snd) ∧
     WordsKeep (heapView arch prog s) (heapView arch prog t) s.proc.peers t.proc.peers
   csr : ∀ r ∈ arch.csrs, Loc.reg r ∉ machRoots arch abi prog s (s.m.pc + 1) 0 (fun _ => true) →
     homeCsr arch prog t r = s.m.regs r
@@ -689,9 +687,9 @@ theorem exit_callBack {row : AbiRow} {s t t' : State W}
       · simp at hw
       · simp at hi
     · rw [hv, hproc, ← hvu, ← hup]; exact sf.procs.1
-    · rw [hv, hproc, ← hvu, ← hup]; exact sf.procs.2.1
-    · rw [hv, hproc, ← hvu, ← hup]; exact sf.procs.2.2.1
-    · rw [hv, hproc, ← hvu, ← hup]; exact sf.procs.2.2.2
+    · intro h; nomatch h
+    · intro h; nomatch h
+    · rw [hv, hproc, ← hvu, ← hup]; exact sf.procs.2
     · intro k hk; simp at hk
     · intro r hr hnr
       rw [rk r (.inl hr), ← sf.csr r hr hnr]

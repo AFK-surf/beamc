@@ -13701,6 +13701,12 @@ def mach_verify.linear.table.admitted_row
     else ok false
   else ok false
 
+/-- [beamc_core::mach_verify::linear::table::FP_PROC_LOCAL]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.FP_PROC_LOCAL : Std.U8 := 2#u8
+
 /-- [beamc_core::mach_verify::linear::table::FP_WORLD]
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
     Visibility: public -/
@@ -13712,8 +13718,8 @@ def mach_verify.linear.table.FP_WORLD : Std.U8 := 1#u8
     Visibility: public -/
 @[global_simps, irreducible]
 def mach_verify.linear.table.ADMITTED
-  : Array mach_verify.linear.table.Admitted 237#usize :=
-  Array.make 237#usize [
+  : Array mach_verify.linear.table.Admitted 240#usize :=
+  Array.make 240#usize [
     ({
        module := (toStr "erlang"),
        function := (toStr "get_module_info"),
@@ -16028,7 +16034,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "binary"),
        function := (toStr "compile_pattern"),
        arity := 1#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -16083,50 +16089,85 @@ def mach_verify.linear.table.ADMITTED
        suspends := true,
        may_exit := true,
        fetch_local := true
+     } : mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "put"),
+       arity := 2#usize,
+       footprint := mach_verify.linear.table.FP_PROC_LOCAL,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := false
+     } : mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "erase"),
+       arity := 0#usize,
+       footprint := mach_verify.linear.table.FP_PROC_LOCAL,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := false
+     } : mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "erase"),
+       arity := 1#usize,
+       footprint := mach_verify.linear.table.FP_PROC_LOCAL,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := false
      } : mach_verify.linear.table.Admitted)
     ]
 
-/-- [beamc_core::mach_verify::linear::table::admitted_at]:
+/-- [beamc_core::mach_verify::linear::table::admitted_fetch_local_at]:
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
-def mach_verify.linear.table.admitted_at
+def mach_verify.linear.table.admitted_fetch_local_at
   (index : Std.Usize) (module : Str) (function : Str) (arity : Std.Usize) :
   Result Bool
   := do
   let a ← Array.index_usize mach_verify.linear.table.ADMITTED index
-  mach_verify.linear.table.admitted_row a module function arity
+  if a.fetch_local
+  then mach_verify.linear.table.admitted_row a module function arity
+  else ok false
 
 /-- [beamc_core::mach_verify::linear::table::ADMITTED_COUNT]
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
     Visibility: public -/
 @[global_simps, irreducible]
-def mach_verify.linear.table.ADMITTED_COUNT : Std.Usize := 237#usize
+def mach_verify.linear.table.ADMITTED_COUNT : Std.Usize := 240#usize
 
-/-- [beamc_core::mach_verify::linear::table::f0_builtin]: loop 0:
+/-- [beamc_core::mach_verify::linear::table::f0_builtin_fetch_local]: loop 0:
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
     Visibility: public -/
 @[rust_loop]
-def mach_verify.linear.table.f0_builtin_loop
+def mach_verify.linear.table.f0_builtin_fetch_local_loop
   (module : Str) (function : Str) (arity : Std.Usize) (i : Std.Usize) :
   Result Bool
   := do
   if i >= mach_verify.linear.table.ADMITTED_COUNT
   then ok false
   else
-    let b ← mach_verify.linear.table.admitted_at i module function arity
+    let b ←
+      mach_verify.linear.table.admitted_fetch_local_at i module function arity
     if b
     then ok true
     else
       let i1 ← i + 1#usize
-      mach_verify.linear.table.f0_builtin_loop module function arity i1
+      mach_verify.linear.table.f0_builtin_fetch_local_loop module function
+        arity i1
 partial_fixpoint
 
-/-- [beamc_core::mach_verify::linear::table::f0_builtin]:
+/-- [beamc_core::mach_verify::linear::table::f0_builtin_fetch_local]:
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
     Visibility: public -/
 @[reducible]
-def mach_verify.linear.table.f0_builtin
+def mach_verify.linear.table.f0_builtin_fetch_local
   (module : Str) (function : Str) (arity : Std.Usize) : Result Bool := do
-  mach_verify.linear.table.f0_builtin_loop module function arity 0#usize
+  mach_verify.linear.table.f0_builtin_fetch_local_loop module function arity
+    0#usize
 
 /-- [beamc_core::mach_verify::linear::matcher::packed_mfa]:
     Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs'
@@ -16356,7 +16397,7 @@ def mach_verify.cert.tail_mfa_row
           prog.atom_table i6
       let s3 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s2
       let i7 := Slice.len args
-      let b ← mach_verify.linear.table.f0_builtin s1 s3 i7
+      let b ← mach_verify.linear.table.f0_builtin_fetch_local s1 s3 i7
       if b
       then
         let i8 := Slice.len args
@@ -17000,7 +17041,7 @@ def mach_verify.cert.tail_bif_direct_row
           prog.atom_table i6
       let s3 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s2
       let i7 := Slice.len args
-      let b ← mach_verify.linear.table.f0_builtin s1 s3 i7
+      let b ← mach_verify.linear.table.f0_builtin_fetch_local s1 s3 i7
       if b
       then
         let s4 := alloc.vec.Vec.deref prog.atom_table
@@ -42019,7 +42060,7 @@ def mach_verify.linear.matcher.classify_term
       let s2 ← Slice.index_usize atoms i3
       let s3 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s2
       let i4 := alloc.vec.Vec.len args
-      let b ← mach_verify.linear.table.f0_builtin s1 s3 i4
+      let b ← mach_verify.linear.table.f0_builtin_fetch_local s1 s3 i4
       if b
       then
         let s4 := alloc.vec.Vec.deref args

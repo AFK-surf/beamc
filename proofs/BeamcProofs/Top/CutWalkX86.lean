@@ -31,7 +31,9 @@ variable {World : Type}
 
 /-- **`WalkX86` of a CUT build**, from the followed program at every finished encoding. -/
 theorem walkX86_of_followed {obj : Image} {model : NativeModel (X86StOf obj.text obj.relocs) World}
-    {st : Stages} {bootRet : BitVec 64} {literals : ConstArea} {Pr : Process World → Prop}
+    {st : Stages} {bootRet : BitVec 64} {literals : ConstArea}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {Pr : Process World → Prop}
     (followed : ∀ (final out : BeamcCore.Verify.encode.CompiledProgram)
       (w : BeamcCore.Verify.encode.EncodeWitness) sites steps rets,
       EncodedRunX86 World obj st bootRet literals model.link.dataAddr final out w sites steps rets →
@@ -39,9 +41,13 @@ theorem walkX86_of_followed {obj : Image} {model : NativeModel (X86StOf obj.text
         programExt (lowOf st) (linkExternal model.link) (some st.funIndex) = some lowered →
         0 < st.mach.functions.val.length →
         ∃ P row sigs, FollowedProg (instX86 st (Image.ofProgram final) out w steps bootRet literals
-          (directBifKey obj) model.link.dataAddr) model.runtime lowered (certCut st.low (lowOf st)) Pr P
-          row sigs ∧
+          (directBifKey obj) model.link.dataAddr) model.runtime lowered (certCut st.low (lowOf st))
+          drainPrefix Pr P row sigs ∧
           ∀ s0 σ0, Boot P abiReal (certCut st.low (lowOf st)) s0 σ0 → Pr σ0.process →
+            (∀ τ : BeamcProofs.Top.Traj (BeamcProofs.RouteB.Checker.CutWholeRuns.edgeW P abiReal) s0,
+              BeamcProofs.RouteB.Checker.CutWholeSync.SafeFromWCut
+                (BeamcProofs.RouteB.Checker.FollowRun.selfProg τ) abiReal
+                (BeamcProofs.RouteB.Checker.FollowRun.selfRun τ) drainPrefix σ0) →
             WalkAt (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)
               model.link.dataAddr) model.runtime s0)
     (ids : Opt.FullPassSound.Gvn.FunctionIds (lowOf st))
@@ -56,7 +62,17 @@ theorem walkX86_of_followed {obj : Image} {model : NativeModel (X86StOf obj.text
     (ne : ∀ (g : Nat) (lf : lower_rt.LowFunction), st.low.functions.val[g]? = some lf →
       lf.ssa.blocks.val ≠ [])
     (terms : ∀ (g : Nat) (fc : FuncCert), (certCut st.low (lowOf st)).funcs g = some fc →
-      Narrow.EntryParamsTerm fc) :
+      Narrow.EntryParamsTerm fc)
+    (safeCutAt : ∀ (final out : BeamcCore.Verify.encode.CompiledProgram)
+      (w : BeamcCore.Verify.encode.EncodeWitness) sites steps rets,
+      EncodedRunX86 World obj st bootRet literals model.link.dataAddr final out w sites steps rets →
+      ∀ (call : Opt.FullPassSound.ExportedCall) process (lowered : FullSsa.Program) point, Pr process →
+        programExt (lowOf st) (linkExternal model.link) (some st.funIndex) = some lowered →
+        call.entry lowered = some point →
+        SafeFromCut (BeamcProofs.RouteB.Checker.FollowCut.lowCut model.runtime
+          (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)
+            model.link.dataAddr).prog.f0Adm drainPrefix lowered)
+          (FullSsa.step model.runtime lowered) (State.initial point process call.args)) :
     WalkX86 obj model st bootRet literals Pr := by
   intro final out w sites steps rets enc call process s0 lowered point pr built entered safe mb
   obtain ⟨g, hg, start⟩ := mb.startsAt
@@ -64,7 +80,27 @@ theorem walkX86_of_followed {obj : Image} {model : NativeModel (X86StOf obj.text
     (Nat.zero_lt_of_lt (machFuncOfExport_lt hg))
   have wired := CutMachBoot.machBoot_wiring_cut (runtime := model.runtime) built ids sameLen selId lowExports
     machExports exportArity ne terms call process s0 mb point entered
+  have sc := safeCutAt final out w sites steps rets enc call process lowered point pr built entered
   exact W s0 _ (CutFollowBoot.boot_of_machBoot F.arch F.prog start (by rw [F.runtime]; exact wired)
     (by rw [F.runtime, F.code]; exact safe)) pr
+    (fun τ => by
+      intro n tr s seg
+      have hrel : (BeamcProofs.RouteB.Checker.CutWhole.semWCut
+          (BeamcProofs.RouteB.Checker.FollowRun.selfProg τ)
+          abiReal
+          (BeamcProofs.RouteB.Checker.FollowRun.selfRun τ) drainPrefix).srcStep =
+        BeamcProofs.RouteB.Checker.FollowCut.lowCut model.runtime
+          (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)
+            model.link.dataAddr).prog.f0Adm drainPrefix lowered := by
+        funext σ ev σ'
+        simp [BeamcProofs.RouteB.Checker.FollowRun.selfProg, BeamcProofs.RouteB.Checker.CutWholeBootRun.withProph,
+          BeamcProofs.RouteB.Checker.CutWhole.semWCut, BeamcProofs.RouteB.Checker.CutWhole.semW,
+          BeamcProofs.RouteB.Checker.CutWhole.semM, BeamcProofs.RouteB.Checker.machSem,
+          BeamcProofs.RouteB.Checker.FollowCut.lowCut, F.runtime, F.prog, F.code]
+      rw [hrel] at seg
+      have hok := sc n tr s seg
+      change FullSsa.step P.runtime P.code s ≠ .stuck
+      rw [F.runtime, F.code]
+      exact hok)
 
 end BeamcProofs.Top.CutWalkX86

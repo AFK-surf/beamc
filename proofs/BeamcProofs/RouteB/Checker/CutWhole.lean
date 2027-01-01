@@ -458,6 +458,67 @@ theorem srcPlus_W {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi) {σs �
   obtain ⟨s1, e, es, h1, h2, rfl⟩ := h
   exact ⟨s1, e, es, h1, srcSteps_W R h2, rfl⟩
 
+/-- **The CUT whole-program semantics** (`Wall 1 A2`): extends `semW`'s `srcStep` with an explicit
+silent/stuttering `SyncStep` (`Trace = []`) draining `pending` from `world` into `mailbox` while
+preserving `pid`, `heap`, `reds`, `stack`, `frame`, and `pc`. `semW` is untouched; `drainPrefix`
+is always an explicit parameter (never wrapped in `∃`). -/
+def semWCut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
+    (drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop) : Sem where
+  Src := (semM P mabi).Src
+  Tgt := Nat × Nat
+  Ev := (semM P mabi).Ev
+  srcStep σ ev σ' :=
+    (semW P mabi R).srcStep σ ev σ' ∨
+    (ev = [] ∧ ∃ pending w',
+      SyncStep P.runtime σ.process.pid P.prog.f0Adm drainPrefix σ.process.world pending w' ∧
+      σ' = { σ with process := { σ.process with
+        world := w'
+        mailbox := BeamcProofs.CertCheck.WorldAhead.enqueueAll σ.process.mailbox pending } })
+  tgtStep := R.T.hop R.B R.E
+  erase := (semM P mabi).erase
+  erase_nil := (semM P mabi).erase_nil
+  erase_append := (semM P mabi).erase_append
+
+/-- Every `semW` source execution lifts directly to `semWCut`. -/
+theorem srcSteps_WCut {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi)
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop} :
+    ∀ {σs σs' : State World} {evs : Trace}, (semW P mabi R).SrcSteps σs evs σs' →
+      (semWCut P mabi R drainPrefix).SrcSteps σs evs σs'
+  | _, _, _, .refl s => Sem.SrcSteps.refl (S := semWCut P mabi R drainPrefix) s
+  | _, _, _, .step h1 h2 => Sem.SrcSteps.step (S := semWCut P mabi R drainPrefix) (.inl h1) (srcSteps_WCut R h2)
+
+/-- Every `semW` non-empty source execution lifts directly to `semWCut`. -/
+theorem srcPlus_WCut {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi)
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {σs σs' : State World} {evs : Trace} (h : (semW P mabi R).SrcPlus σs evs σs') :
+    (semWCut P mabi R drainPrefix).SrcPlus σs evs σs' := by
+  obtain ⟨s1, e, es, h1, h2, rfl⟩ := h
+  exact ⟨s1, e, es, .inl h1, srcSteps_WCut R h2, rfl⟩
+
+/-- A `semW` prefix, followed by an explicit silent `SyncStep`, followed by a `semW` step,
+gives a `semWCut.SrcPlus` with the exact same trace. -/
+theorem srcPlus_WCut_sync_snoc {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi)
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {σs σ1 σ' : State World} {tr e : List (semM P mabi).Ev} {pending : List (Bool × FullVal)} {w' : World} :
+    (semW P mabi R).SrcSteps σs tr σ1 →
+    SyncStep P.runtime σ1.process.pid P.prog.f0Adm drainPrefix σ1.process.world pending w' →
+    (semW P mabi R).srcStep
+      { σ1 with process := { σ1.process with
+          world := w'
+          mailbox := BeamcProofs.CertCheck.WorldAhead.enqueueAll σ1.process.mailbox pending } }
+      e σ' →
+    (semWCut P mabi R drainPrefix).SrcPlus σs (tr ++ e) σ'
+  | .refl _, hs, hst =>
+    ⟨_, [], e, .inr ⟨rfl, pending, w', hs, rfl⟩,
+      have h : (semWCut P mabi R drainPrefix).SrcSteps _ (e ++ []) _ :=
+        Sem.SrcSteps.step (S := semWCut P mabi R drainPrefix) (.inl hst) (Sem.SrcSteps.refl _)
+      List.append_nil e ▸ h,
+      (List.nil_append e).symm⟩
+  | .step h1 h2, hs, hst =>
+    let ⟨_, x, y, hx, hy, heq⟩ := srcPlus_WCut_sync_snoc R h2 hs hst
+    ⟨_, _, _, .inl h1, Sem.SrcSteps.step (S := semWCut P mabi R drainPrefix) hx hy,
+      (List.append_assoc _ _ _).trans (congrArg (_ ++ ·) heq)⟩
+
 /-! ## The pieces -/
 
 /-- `n` steps of `p` from step `s`, started at `start`, ended at `stop`, the last choice `last`;

@@ -998,9 +998,11 @@ theorem live_yield (lo : LiveObj obj xr) (prog : Prog) (tbl : AbiTable World)
       rw [hv, readEq l hl]; exact r
     · change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
       rw [hv]; exact wordsKeep_refl _ _
-    · change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
+    · intro _
+      change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
       rw [hv]; exact wordsKeep_refl _ _
-    · change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
+    · intro _
+      change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
       rw [hv]; exact wordsKeep_refl _ _
     · change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
       rw [hv]; exact wordsKeep_refl _ _
@@ -1452,9 +1454,11 @@ theorem live_thunk (lo : LiveObj obj xr) (rt : LiveRt obj R) (prog : Prog) (tbl 
       rw [readEq _ liveX1.le l hl]; exact r.mono hle
     · change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
       exact wordsKeep_le hle _
-    · change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
+    · intro _
+      change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
       exact wordsKeep_le hle _
-    · change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
+    · intro _
+      change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
       exact wordsKeep_le hle _
     · change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
       exact wordsKeep_le hle _

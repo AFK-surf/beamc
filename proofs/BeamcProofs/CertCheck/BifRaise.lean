@@ -252,6 +252,118 @@ theorem callBif_both_threw {σ : State World} {σt : MachEv.State World}
     builtin, BeamcProofs.Top.resumeStep_next hs⟩, ⟨hw, hmb, hpid⟩, hst,
     callBif_edge_handlers rows hb md pc hk ht nop reads hs, gains⟩
 
+/-- **`callBif_both_edge` after an explicit `SyncStep`** (`Wall 1 A2`, `f0SyncOnly` path). -/
+theorem callBif_both_edge_sync {σsync : State World} {σt σt' : MachEv.State World}
+    (rows : RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
+    (hb : X.f.blocks.val[b]? = some sb) (md : σsync.currentModule = X.m)
+    (pc : σsync.frame.point.pc = blockPc X.f X.base b + k)
+    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σsync) {dst : BeamcCore.Opt.ssa.ValId}
+    {m fn : Std.U32} {args : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {t : BeamcCore.Opt.ssa.BlockId}
+    (hk : sb.instrs.val[k]? = some (.CallBif dst m fn args (some t)))
+    (ht : X.f.blocks.val[t.val]? = some tb) (nop : tb.params.val = []) {vs : List FullVal}
+    (reads : (args.val.map (operand X.entry)).mapM (Operand.read σsync.frame.regs) = some vs)
+    (notApply : X.runtime.isApply m.val fn.val vs.length = false)
+    (builtin : X.code.exports m.val fn.val vs.length = .builtin) {tr : Trace} {w₁ : World}
+    {argWord : Nat → BitVec 64} {ret : BitVec 64} {arity : Nat} {us : List FullVal} {v : FullVal}
+    (back : BifBack X.arch X.prog X.runtime σt σt' tr w₁ argWord ret m.val fn.val arity us v)
+    (sameWorld : σsync.process.world = σt.proc.world) (hmod : X.prog.modAtom σt.func = X.m)
+    (same : ArgsRepr (heapView X.arch X.prog σt) ((List.range arity).map argWord) vs) :
+    ∃ tr' σ', FullSsa.step X.runtime X.code σsync = .next tr' σ' ∧
+      SrcRet X.runtime X.code X.entry (.CallBif dst m fn args (some t)) σsync σ' ∧
+      Called X.runtime σsync σ' m.val fn.val vs ∧
+      (∃ v, σ'.frame.regs (slot X.entry dst) = some v ∧ LaneRepr (heapView X.arch X.prog σt') .Term ret v) ∧
+      eraseInternalEvents tr' = eraseInternalEvents tr ∧ σ'.stack = σsync.stack ∧
+      (σsync.frame.handlers = [] → σ'.frame.handlers = []) ∧ σ'.frame.caught = σsync.frame.caught := by
+  have hus : us = vs := argsRepr_functional back.repr same
+  have st : X.runtime.bifStep σsync.process.world σsync.currentModule m.val fn.val vs = (.returned v, w₁, tr) := by
+    rw [sameWorld, md, ← hmod, ← hus]; exact back.step
+  have ans : (X.runtime.bifStep σsync.process.world σsync.currentModule m.val fn.val vs).1 = .returned v := by
+    rw [st]
+  obtain ⟨tr', σ', hs, er, hpc, hregs, hmd, hw, hmb, hpid, hst, hct⟩ :=
+    callBif_edge_returns X.runtime rows hb hk ht nop ⟨md, pc⟩ safe reads notApply builtin
+      (callBif_of_outcome (BeamcProofs.Sim.F0.argsRepr_no_ctx same) ans)
+  refine ⟨tr', σ', hs, ⟨hmd, hpc, fun h => ?_, fun d hd => ?_, ?_, (by intros; simp), (by intros; simp)⟩,
+    ⟨hw, hmb, hpid⟩, ⟨v, ?_, back.word⟩, by rw [er, st], hst,
+    callBif_edge_handlers rows hb md pc hk ht nop reads hs, hct⟩
+  · simp [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] at h
+  · obtain rfl : dst = d := by simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using hd
+    exact ⟨v, hregs⟩
+  · exact safeFrom_next safe (BeamcProofs.Top.resumeStep_next hs)
+  · rw [hregs]; simp [RegFile.write]
+
+/-- **`callBif_both_any` after an explicit `SyncStep`** (`Wall 1 A2`, `f0SyncOnly` path). -/
+theorem callBif_both_any_sync {σsync : State World} {σt σt' : MachEv.State World}
+    (rows : RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
+    (hb : X.f.blocks.val[b]? = some sb) (md : σsync.currentModule = X.m)
+    (pc : σsync.frame.point.pc = blockPc X.f X.base b + k)
+    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σsync) {dst : BeamcCore.Opt.ssa.ValId}
+    {m fn : Std.U32} {args : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {fail : Option BeamcCore.Opt.ssa.BlockId}
+    (edge : ∀ t : BeamcCore.Opt.ssa.BlockId, fail = some t →
+      ∃ tb, X.f.blocks.val[t.val]? = some tb ∧ tb.params.val = [])
+    (hk : sb.instrs.val[k]? = some (.CallBif dst m fn args fail)) {vs : List FullVal}
+    (reads : (args.val.map (operand X.entry)).mapM (Operand.read σsync.frame.regs) = some vs)
+    (notApply : X.runtime.isApply m.val fn.val vs.length = false)
+    (builtin : X.code.exports m.val fn.val vs.length = .builtin) {tr : Trace} {w₁ : World}
+    {argWord : Nat → BitVec 64} {ret : BitVec 64} {arity : Nat} {us : List FullVal} {v : FullVal}
+    (back : BifBack X.arch X.prog X.runtime σt σt' tr w₁ argWord ret m.val fn.val arity us v)
+    (sameWorld : σsync.process.world = σt.proc.world) (hmod : X.prog.modAtom σt.func = X.m)
+    (same : ArgsRepr (heapView X.arch X.prog σt) ((List.range arity).map argWord) vs) :
+    ∃ tr' σ', FullSsa.step X.runtime X.code σsync = .next tr' σ' ∧
+      SrcRet X.runtime X.code X.entry (.CallBif dst m fn args fail) σsync σ' ∧
+      Called X.runtime σsync σ' m.val fn.val vs ∧
+      (∃ v, σ'.frame.regs (slot X.entry dst) = some v ∧ LaneRepr (heapView X.arch X.prog σt') .Term ret v) ∧
+      eraseInternalEvents tr' = eraseInternalEvents tr ∧ σ'.stack = σsync.stack ∧
+      (σsync.frame.handlers = [] → σ'.frame.handlers = []) ∧ σ'.frame.caught = σsync.frame.caught := by
+  cases fail with
+  | none =>
+    obtain ⟨tr', σ', h1, h2, h3, h4, h5, h6, h7, h8⟩ :=
+      callBif_both_sync rows hb md pc safe hk reads notApply builtin back sameWorld hmod same
+    exact ⟨tr', σ', h1, h2, h3, h4, h5, h6, fun h => h7.trans h, h8⟩
+  | some t =>
+    obtain ⟨tb, ht, nop⟩ := edge t rfl
+    exact callBif_both_edge_sync rows hb md pc safe hk ht nop reads notApply builtin back sameWorld hmod same
+
+/-- **`callBif_both_threw` after an explicit `SyncStep`** (`Wall 1 A2`, `f0SyncOnly` path). -/
+theorem callBif_both_threw_sync {σsync : State World} {σt : MachEv.State World}
+    (all : ∀ b, b < X.f.blocks.val.length → RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
+    (rows : RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
+    (hb : X.f.blocks.val[b]? = some sb) (md : σsync.currentModule = X.m)
+    (pc : σsync.frame.point.pc = blockPc X.f X.base b + k)
+    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σsync) {dst : BeamcCore.Opt.ssa.ValId}
+    {m fn : Std.U32} {args : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {t : BeamcCore.Opt.ssa.BlockId}
+    (hk : sb.instrs.val[k]? = some (.CallBif dst m fn args (some t)))
+    (ht : X.f.blocks.val[t.val]? = some tb) (nop : tb.params.val = []) {vs : List FullVal}
+    (reads : (args.val.map (operand X.entry)).mapM (Operand.read σsync.frame.regs) = some vs)
+    (notApply : X.runtime.isApply m.val fn.val vs.length = false)
+    (builtin : X.code.exports m.val fn.val vs.length = .builtin) {tr : Trace} {w₁ : World}
+    {argWord : Nat → BitVec 64} {arity : Nat} {us : List FullVal} {e : Exception}
+    (threw : BifThrew X.arch X.prog X.runtime σt tr w₁ argWord m.val fn.val arity us e)
+    (sameWorld : σsync.process.world = σt.proc.world) (hmod : X.prog.modAtom σt.func = X.m)
+    (same : ArgsRepr (heapView X.arch X.prog σt) ((List.range arity).map argWord) vs) :
+    ∃ tr' σ', FullSsa.step X.runtime X.code σsync = .next tr' σ' ∧ eraseInternalEvents tr' = eraseInternalEvents tr ∧
+      RaisedStep X σsync σ' ∧ Called X.runtime σsync σ' m.val fn.val vs ∧ σ'.stack = σsync.stack ∧
+      (σsync.frame.handlers = [] → σ'.frame.handlers = []) ∧ Gains X.code (some e) σsync σ' := by
+  have hus : us = vs := argsRepr_functional threw.repr same
+  have st : X.runtime.bifStep σsync.process.world σsync.currentModule m.val fn.val vs = (.raised e, w₁, tr) := by
+    rw [sameWorld, md, ← hmod, ← hus]; exact threw.step
+  have ans : (X.runtime.bifStep σsync.process.world σsync.currentModule m.val fn.val vs).1 = .raised e := by
+    rw [st]
+  have hcb := callBif_of_outcome (BeamcProofs.Sim.F0.argsRepr_no_ctx same) ans
+  obtain ⟨tr', σ', hs, er, hpc, -, hmd, hw, hmb, hpid, hst, hct⟩ :=
+    callBif_edge_raises X.runtime rows hb hk ht nop ⟨md, pc⟩ safe reads notApply builtin hcb
+  have gains : Gains X.code (some e) σsync σ' := by
+    intro h x hx
+    rcases hct _ hx with h1 | ⟨edge, hT, he, h1⟩
+    · exact .inl h1
+    · cases h1
+      refine .inr ⟨rfl, ?_⟩
+      have lp := landPos_of_target all hT
+      rw [he, ← hpc, ← md, ← hmd] at lp
+      exact lp
+  exact ⟨tr', σ', hs, by rw [er, st], .inl ⟨b, k, sb, dst, m, fn, args, t, vs, e, _, _, _, hb, hk, pc, reads, hcb,
+    notApply, builtin, BeamcProofs.Top.resumeStep_next hs⟩, ⟨hw, hmb, hpid⟩, hst,
+    callBif_edge_handlers rows hb md pc hk ht nop reads hs, gains⟩
+
 end
 
 /-- **`CallEnd`'s raised half**: from `callBif_both_threw`. `held` as in `callBack_callBif`: a register that holds the

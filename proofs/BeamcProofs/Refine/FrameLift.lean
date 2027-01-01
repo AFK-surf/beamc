@@ -1,5 +1,6 @@
 import BeamcProofs.Spec.FullSsaFrame
 import BeamcProofs.Refine.Resumable
+import BeamcProofs.Refine.SyncCommutes
 
 /-!
 # From frame simulations to program simulations
@@ -332,6 +333,19 @@ theorem stuckMatches (sim : FrameSim runtime target source) {t s : State World}
 def hop (sim : FrameSim runtime target source) {t s : State World} (initial : sim.related t s) :
     ResumableHop (FullSsa.step runtime target) (FullSsa.step runtime source) t s :=
   ResumableHop.ofStuttering sim.stuttering initial sim.stuckMatches
+
+/-- **The `SyncStep`-commuting hop of a frame simulation**: `ResumableHop.ofStuttering` preserves
+`sim.related` definitionally, so any `SyncStepPreserves` proof on `sim.related` wraps `sim.hop`
+directly into `ResumableHopSync`. -/
+def hopSync (sim : FrameSim runtime target source)
+    {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    (hsync : BeamcProofs.Top.SyncStepPreserves runtime commutes drainPrefix sim.related)
+    {t s : State World} (initial : sim.related t s) :
+    BeamcProofs.Top.ResumableHopSync runtime commutes drainPrefix
+      (FullSsa.step runtime target) (FullSsa.step runtime source) t s where
+  hop := sim.hop initial
+  sync := hsync
 
 end FrameSim
 

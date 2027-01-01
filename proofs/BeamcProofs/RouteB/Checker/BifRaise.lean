@@ -126,6 +126,29 @@ theorem raised_from {X : CutCtx World} {σ : State World} {σt : MachEv.State Wo
     (BeamcProofs.Sim.F0.argsRepr_no_ctx same) o.symm clear
   exact ⟨trs, pr, h1.trans (congrArg eraseInternalEvents t.symm), h2, h3⟩
 
+/-- **`raised_from` after an explicit `SyncStep`** (`Wall 1 A2`, `f0SyncOnly` path): when
+`σsync.process.world = σt.proc.world`, the builtin raise matches directly without `FetchApart` or `f0Adm`. -/
+theorem raised_from_sync {X : CutCtx World} {σsync : State World} {σt : MachEv.State World} {m fn : U32}
+    {vs us : List FullVal} (row : BifRow X σsync m fn vs false) (md : σsync.currentModule = X.m)
+    (notApply : X.runtime.isApply m.val fn.val vs.length = false)
+    (builtin : X.code.exports m.val fn.val vs.length = .builtin) (clear : σsync.frame.handlers = [])
+    (sameWorld : σsync.process.world = σt.proc.world) (hmod : X.prog.modAtom σt.func = X.m)
+    {ws : List (BitVec 64)} (same : ArgsRepr (heapView X.arch X.prog σt) ws vs)
+    (repr : ArgsRepr (heapView X.arch X.prog σt) ws us) {e : Exception} {w₁ : World} {ev : Trace}
+    (step : X.runtime.bifStep σt.proc.world (X.prog.modAtom σt.func) m.val fn.val us = (.raised e, w₁, ev)) :
+    ∃ trs pr, eraseInternalEvents trs = eraseInternalEvents ev ∧
+      Called X.runtime σsync { σsync with process := pr } m.val fn.val vs ∧
+      RaisesFrom X.runtime X.code σsync trs e { σsync with process := pr } := by
+  have hus : us = vs := argsRepr_functional repr same
+  have st : X.runtime.bifStep σsync.process.world σsync.currentModule m.val fn.val vs = (.raised e, w₁, ev) := by
+    rw [sameWorld, md, ← hmod, ← hus]; exact step
+  have o : (X.runtime.bifStep σsync.process.world σsync.currentModule m.val fn.val vs).1 = .raised e := by
+    rw [st]
+  obtain ⟨trs, pr, h1, h2, h3⟩ := bifRow_raises row md notApply builtin
+    (BeamcProofs.Sim.F0.argsRepr_no_ctx same) o clear
+  rw [st] at h1
+  exact ⟨trs, pr, h1, h2, h3⟩
+
 /-- **With no handler anywhere what is left of a raise ends the run** (`RaisesFrom.ends` past every frame). -/
 theorem ends_noHandlers {runtime : Runtime World} {code : Program} {σ g : State World} {trs : Trace} {e : Exception}
     (h : RaisesFrom runtime code σ trs e g) (hn : NoHandlers g) :

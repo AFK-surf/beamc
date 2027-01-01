@@ -994,6 +994,59 @@ theorem entry_ok : ∀ st st' tr, StartReachable runtime UU st →
   · obtain ⟨im, lo, hi⟩ := hint
     refine ⟨by rw [← hm]; exact im, ?_, ?_⟩ <;> rcases hpc with e | e <;> rw [e] at lo hi <;> omega
 
+include nh hverify extNone hU in
+/-- **Every `StartReachableCut` state of `U` is `Good`** (`drainState` only touches `world`/`mailbox`). -/
+theorem reach_good_cut {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {st : State World} (hr : StepExt.StartReachableCut runtime commutes drainPrefix UU st) :
+    Good s hT ff runtime st := by
+  induction hr with
+  | start =>
+    exact ⟨⟨fun _ h => (by simp [State.initial] at h), fun _ _ h => (by simp [State.initial] at h)⟩,
+      fun _ h => (by simp [State.initial] at h)⟩
+  | next _ hs ih => exact (step_good hU nh hverify extNone ih (.inl hs)).1
+  | blocked _ hs ih => exact (step_good hU nh hverify extNone ih (.inr hs)).1
+  | drain _ _ ih => exact ih
+
+include hT ff nh hverify extNone hU in
+/-- **`inv_ok` for `StartReachableCut`.** -/
+theorem inv_ok_cut {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop} :
+    ∀ st, StepExt.StartReachableCut runtime commutes drainPrefix UU st →
+      Scrub.Inv (In := In p sl u) (F := F f g) st := by
+  intro st hr
+  have gd := reach_good_cut (hT := hT) (ff := ff) hU nh hverify extNone hr
+  refine ⟨fun hd mem => same_of_sameFn hU (gd.1.1 hd mem).1, fun c hc => ?_⟩
+  have gc := gd.2 c hc
+  exact ⟨fun hd mem => same_of_sameFn hU (gc.1.1 hd mem).1,
+    fun hd h' => same_of_sameFn hU (gc.2.2.1 hd h').1, gc.2.2.2⟩
+
+include nh hverify extNone hU in
+/-- **`landOk_ok` for `StartReachableCut`.** -/
+theorem landOk_ok_cut {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop} :
+    ∀ st, StepExt.StartReachableCut runtime commutes drainPrefix UU st →
+      ∀ (pr : Process World) e tr st',
+      ({ st with process := pr } : State World).raise e = .next tr st' →
+      ∀ c, ChainsExt.chainsOf s hT ff runtime c → ¬ c.Interior st'.frame.point := by
+  intro st hr pr e tr st' h c hc hint
+  have gd := reach_good_cut (hT := hT) (ff := ff) hU nh hverify extNone hr
+  exact (unwind_good pr e st.stack st.frame gd.1 gd.2 (.inl h)).2 ⟨c, hc, hint⟩
+
+include nh hverify extNone hU in
+/-- **`entry_ok` for `StartReachableCut`.** -/
+theorem entry_ok_cut {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop} :
+    ∀ st st' tr, StepExt.StartReachableCut runtime commutes drainPrefix UU st →
+      (FullSsa.step runtime UU st = .next tr st' ∨ FullSsa.step runtime UU st = .blocked tr st') →
+      ∀ c, ChainsExt.chainsOf s hT ff runtime c → c.Interior st'.frame.point → c.InRange st.frame.point := by
+  intro st st' tr hr hs c hc hint
+  have gd := reach_good_cut (hT := hT) (ff := ff) hU nh hverify extNone hr
+  rcases (step_good hU nh hverify extNone gd hs).2 with nb | ⟨hm, hpc⟩
+  · exact absurd ⟨c, hc, hint⟩ nb
+  · obtain ⟨im, lo, hi⟩ := hint
+    refine ⟨by rw [← hm]; exact im, ?_, ?_⟩ <;> rcases hpc with e | e <;> rw [e] at lo hi <;> omega
+
 end
 
 end Reach

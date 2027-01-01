@@ -1532,7 +1532,7 @@ fn builtins_answer_through_the_thunks() {
         let pat = heap::make_binary(p, b",");
         let tup = heap::make_tuple(p, &[Eterm::small(1)]);
         let (float, digits, decimal) = (heap::make_float(p, 1.5), heap::make_charlist(p, "ok"), heap::make_binary(p, b"-12"));
-        let cases: [Case; 405] = [
+        let cases: [Case; 408] = [
             ("erlang", "get_module_info", vec![Eterm::small(1)], Err((error, "badarg"))),
             ("erlang", "get_module_info", vec![Eterm::small(1), Eterm::OK], Err((error, "badarg"))),
             ("erlang", "halt", vec![Eterm::OK, Eterm::NIL], Err((error, "badarg"))),
@@ -1940,6 +1940,9 @@ fn builtins_answer_through_the_thunks() {
             ("erlang", "term_to_iovec", vec![Eterm::small(1)], Ok("[<<131,97,1>>]")),
             ("erlang", "term_to_iovec", vec![Eterm::OK, Eterm::NIL], Ok("[<<131,119,2,111,107>>]")),
             ("erlang", "term_to_iovec", vec![Eterm::OK, Eterm::OK], Err((error, "badarg"))),
+            ("erlang", "put", vec![crate::atom::atom("b27a_k"), Eterm::small(1)], Ok("undefined")),
+            ("erlang", "erase", vec![crate::atom::atom("b27a_k")], Ok("1")),
+            ("erlang", "erase", vec![], Ok("[{ok,4}]")),
         ];
         for row in beamc_core::mach_verify::linear::table::ADMITTED {
             let key = (row.module, row.function, row.arity);
@@ -1954,6 +1957,8 @@ fn builtins_answer_through_the_thunks() {
         }
         // A dynamic call runs a builtin only by the program's own atoms (`bif::gate_by_name`).
         crate::atom::link_known();
+        // Restore `{ok, 4}` cleared by the `erlang:erase/0` warmup call above.
+        p.dict.put(Eterm::OK, Eterm::small(4));
         for (module, name, args, answers) in cases {
             let arity = args.len();
             // Compiled code reaches the others by name alone.
@@ -1971,6 +1976,7 @@ fn builtins_answer_through_the_thunks() {
                 ("match_spec_compile", Ok(_)) => &["scheduler.rs:NEXT_REF"],
                 ("unique_integer", Ok(_)) => &["scheduler.rs:NEXT_REF"],
                 ("compile_pattern", Ok(_)) => &["scheduler.rs:NEXT_REF"],
+                ("put", Ok(_)) | ("erase", Ok(_)) if module == "erlang" => &["dictionary"],
                 _ => &[],
             };
             let direct = key.map(|key| {
@@ -1978,6 +1984,13 @@ fn builtins_answer_through_the_thunks() {
                 let answer = quiet(p, "bifDirect", beamrt_call_bif_direct as *const (), args, &event, changed);
                 (Eterm(answer), raised(p))
             });
+            // Reset the dictionary entries mutated by `direct` so `applied` observes the same state.
+            match (module, name, arity) {
+                ("erlang", "put", 2) => { p.dict.erase(crate::atom::atom("b27a_k")); }
+                ("erlang", "erase", 1) => { p.dict.put(crate::atom::atom("b27a_k"), Eterm::small(1)); }
+                ("erlang", "erase", 0) => { p.dict.put(Eterm::OK, Eterm::small(4)); }
+                _ => {}
+            }
             for (i, arg) in args.iter().enumerate() {
                 p.set_x(i, *arg);
             }
@@ -3561,6 +3574,11 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
     ("erlang", "term_to_iovec", |_| vec![Eterm::OK]),
     ("erlang", "term_to_iovec", |_| vec![Eterm::OK, Eterm::NIL]),
     ("erlang", "term_to_iovec", |_| vec![Eterm::OK, Eterm::OK]),
+    // Wall 1 A2 (`fetch_local: false`): dictionary writers fail COMMUTE on `dictionary = `,
+    // while keeping mailbox/timer/exit/own-queue invariant.
+    ("erlang", "put", |_| vec![crate::atom::atom("b27a_c"), Eterm::small(1)]),
+    ("erlang", "erase", |_| vec![]),
+    ("erlang", "erase", |_| vec![crate::atom::atom("b27a_c")]),
     // Controls: an answer that a queued request changes; a queued message, and a queued exit signal, that the
     // builtin has dealt with otherwise; a builtin that puts a message into its caller's own queue.
     ("control: answer", "group_leader", |_| vec![]),
@@ -3592,7 +3610,8 @@ const NEVER_RAISE: &[(&str, &str, &str)] =
       ("erlang", "time_offset", "0"), ("os", "timestamp", "0"), ("os", "perf_counter", "0"),
       ("erlang", "unique_integer", "0"), ("erlang", "get", "0"), ("ets", "is_compiled_ms", "1"),
       ("erlang", "phash2", "1"), ("erlang", "external_size", "1"),
-      ("erlang", "term_to_binary", "1"), ("erlang", "term_to_iovec", "1")];
+      ("erlang", "term_to_binary", "1"), ("erlang", "term_to_iovec", "1"),
+      ("erlang", "put", "2"), ("erlang", "erase", "0"), ("erlang", "erase", "1")];
 
 /// `{sent, [Binary, 1]}`, the binary off the heap.
 fn a_message(p: &mut Process) -> Eterm {
@@ -4080,7 +4099,51 @@ fn an_admitted_builtin_and_the_signals_that_wait_commute() {
             _ if module.starts_with("control: messages") => assert!(differ.iter().any(|(a, _)| a.starts_with("mailbox = ")), "{differ:#?}"),
             "control: own queue" => assert_eq!(item("put into its own queue"), "1"),
             _ => {
-                assert!(differ.is_empty(), "{module}:{name}: {differ:#?}");
+                let arity_s = item("arity");
+                let fetch_local = admitted
+                    .iter()
+                    .find(|r| r.module == *module && r.function == *name && r.arity.to_string() == arity_s)
+                    .map(|r| r.fetch_local);
+                if fetch_local == Some(false) {
+                    // `fetch_local: false` rows are caught up by an explicit source `sync` step
+                    // (Wall 1 A2), not claimed to commute with `process_info(_, dictionary)`.
+                    // Every field except `dictionary` (and `{dictionary,[...]}` inside another
+                    // process's `process_info` reply) must remain byte-for-byte identical.
+                    let strip_dict = |s: &str| -> String {
+                        let mut out = s.to_owned();
+                        for (start_pat, end_pat) in [("{dictionary,[", "]}")] {
+                            while let Some(i) = out.find(start_pat) {
+                                if let Some(j) = out[i + start_pat.len()..].find(end_pat) {
+                                    out.replace_range(i..i + start_pat.len() + j + end_pat.len(), "{dictionary,<SYNC>}");
+                                } else {
+                                    break;
+                                }
+                            }
+                        }
+                        if out.starts_with("dictionary = ") {
+                            out = "dictionary = <SYNC>".to_owned();
+                        }
+                        let mut pos = 0;
+                        let key_pat = "(\\\"dictionary\\\", \\\"";
+                        while let Some(rel) = out[pos..].find(key_pat) {
+                            let rest = pos + rel + key_pat.len();
+                            if let Some(j) = out[rest..].find("\\\")") {
+                                out.replace_range(rest..rest + j, "<SYNC>");
+                                pos = rest + "<SYNC>".len();
+                            } else {
+                                break;
+                            }
+                        }
+                        out
+                    };
+                    let non_dict: Vec<_> = differ
+                        .iter()
+                        .filter(|(a, b)| strip_dict(a) != strip_dict(b))
+                        .collect();
+                    assert!(non_dict.is_empty(), "{module}:{name} (sync-only): {non_dict:#?}");
+                } else {
+                    assert!(differ.is_empty(), "{module}:{name}: {differ:#?}");
+                }
                 let own = if *module == "a send to itself" { "1" } else { "0" };
                 assert_eq!(item("put into its own queue"), own, "{module}:{name}");
                 if module.starts_with("a send") {
@@ -4088,10 +4151,10 @@ fn an_admitted_builtin_and_the_signals_that_wait_commute() {
                 }
                 // What the caller gets of a stored term is the term itself, not a copy.
                 assert!((*module, *name) != ("persistent_term", "get") || !item("answer").starts_with("{ok,") || item("borrows from persistent_term").starts_with("true"));
-                seen.insert((*module, *name, item("arity").to_owned()));
+                seen.insert((*module, *name, arity_s.to_owned()));
                 if let Some(exception) = item("answer").strip_prefix("raised ") {
                     assert!(!exception.contains("undef"), "{module}:{name} was not called: {exception}");
-                    raise.insert((*module, *name, item("arity").to_owned()));
+                    raise.insert((*module, *name, arity_s.to_owned()));
                 }
             }
         }

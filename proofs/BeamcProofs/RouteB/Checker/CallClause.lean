@@ -522,7 +522,7 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
             unfold Iter at hi'
             exact (BeamcProofs.CertCheck.CutEndLabel.body_barrier hi' rfl).1
           rw [hseen]
-          refine .inl ⟨.inr ⟨.inr ⟨b, j, sb, ds, f, us, edge, xt, hsb, hins, hpcs, het, md, ?_, rfl, by rw [e4, e5]; exact safe'⟩, ?_⟩,
+          refine .inl ⟨.inr ⟨.inr (.inl ⟨b, j, sb, ds, f, us, edge, xt, hsb, hins, hpcs, het, md, ?_, rfl, by rw [e4, e5]; exact safe'⟩), ?_⟩,
             fun r hr => BeamcProofs.CertCheck.RetWord.result_held hs' hpc'' ht' hi' hte' fa2' ba'
               (fun stp h => (onlyR stp (by rwa [hst'] at h)).noMem) hbar' (by rw [hr]; simp)⟩
           · obtain ⟨_, _, hxt_pc⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.exceptionTarget_in_func het

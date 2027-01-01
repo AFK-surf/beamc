@@ -1868,6 +1868,69 @@ theorem callBack_exc {A : WArena} {hv' : HeapView} {R' : Reads} {st2 : certcheck
     obtain ⟨rfl, h⟩ := pos_uniq hb hb' (Nat.le_of_lt hlt) (Nat.le_refl _) (pc.symm.trans pc')
     omega
 
+/-- **`CallBack` transported across a `SyncStep`** (`σsync` preserves `currentModule` and `frame`). -/
+theorem CallBack.of_sync {X : CutCtx World} {A : WArena} {hv' : HeapView} {R' : Reads}
+    {st2 : certcheck_mach.MState} {res : List Std.U32} {σ1 σsync σ' : State World}
+    (hcm : σsync.currentModule = σ1.currentModule) (hfr : σsync.frame = σ1.frame)
+    (h : CallBack X A hv' R' st2 res σsync σ') : CallBack X A hv' R' st2 res σ1 σ' where
+  row b k sb ins key hb hk hkey hpc := by
+    have hpc' : σsync.frame.point.pc = blockPc X.f X.base b + k := by rw [hfr]; exact hpc
+    rcases h.row b k sb ins key hb hk hkey hpc' with ⟨sr, vals⟩ | ⟨vs, excL, vals⟩
+    · exact .inl ⟨{ md := sr.md.trans hcm
+                    pc := sr.pc.trans (by rw [hfr])
+                    none' := fun hn => (sr.none' hn).trans (by rw [hfr])
+                    val := fun d hd => by obtain ⟨v, hv⟩ := sr.val d hd; exact ⟨v, hv.trans (by rw [hfr])⟩
+                    safe := sr.safe
+                    one := sr.one
+                    noMap := sr.noMap }, vals⟩
+    · exact .inr ⟨vs, { exc := excL.exc
+                        md := excL.md.trans hcm
+                        pc := excL.pc.trans (by rw [hfr])
+                        safe := excL.safe
+                        len := excL.len
+                        regs := excL.regs.trans (by rw [hfr]) }, vals⟩
+  term b k sb ins hb hk hpc hcb := h.term b k sb ins hb hk (by rw [hfr]; exact hpc) hcb
+  not_mapGet b k sb ds pa t hb hk hpc := h.not_mapGet b k sb ds pa t hb hk (by rw [hfr]; exact hpc)
+  tail b sb hb ht hpc := h.tail b sb hb ht (by rw [hfr]; exact hpc)
+
+/-- **`CallExc` transported across a `SyncStep`** (`σsync` preserves `currentModule` and `frame`). -/
+theorem CallExc.of_sync {X : CutCtx World} {A : WArena} {hv' : HeapView} {R' : Reads}
+    {st2 : certcheck_mach.MState} {res : List Std.U32} {σ1 σsync σ' : State World}
+    (hcm : σsync.currentModule = σ1.currentModule) (hfr : σsync.frame = σ1.frame)
+    (h : CallExc X A hv' R' st2 res σsync σ') : CallExc X A hv' R' st2 res σ1 σ' := by
+  obtain ⟨b, k, sb, ins, key, hb, hk, hkey, hpc, ⟨vs, excL, vals⟩, hn⟩ := h
+  exact ⟨b, k, sb, ins, key, hb, hk, hkey, by rw [← hfr]; exact hpc,
+    ⟨vs, { exc := excL.exc
+           md := excL.md.trans hcm
+           pc := excL.pc.trans (by rw [hfr])
+           safe := excL.safe
+           len := excL.len
+           regs := excL.regs.trans (by rw [hfr]) }, vals⟩, hn⟩
+
+/-- **`CallMapGet` transported across a `SyncStep`** (`σsync` preserves `currentModule` and `frame`). -/
+theorem CallMapGet.of_sync {X : CutCtx World} {A : WArena} {hv' : HeapView} {R' : Reads}
+    {st2 : certcheck_mach.MState} {res : List Std.U32} {σ1 σsync σ' : State World}
+    (hcm : σsync.currentModule = σ1.currentModule) (hfr : σsync.frame = σ1.frame)
+    (h : CallMapGet X A hv' R' st2 res σsync σ') : CallMapGet X A hv' R' st2 res σ1 σ' := by
+  obtain ⟨b, k, sb, ds, pa, t, key, flag, hb, hk, hkey, hpc, hf0, hfF, hdsTy, hc⟩ := h
+  refine ⟨b, k, sb, ds, pa, t, key, flag, hb, hk, hkey, by rw [← hfr]; exact hpc, hf0, hfF, hdsTy, ?_⟩
+  rcases hc with ⟨vs, h1, h2, h3, h4, h5, h6, h7, h8⟩ | ⟨h1, h2, h3, h4, h5, h6, h7⟩
+  · exact .inl ⟨vs, h1.trans hcm, h2.trans (by rw [hfr]), h3, h4, h5.trans (by rw [hfr]), h6, h7, h8⟩
+  · exact .inr ⟨h1.trans hcm, h2, h3.trans (by rw [hfr]), h4, h5, h6, h7⟩
+
+/-- **`CallEnd` transported across a `SyncStep`** (`σsync` preserves `currentModule` and `frame`). -/
+theorem CallEnd.of_sync {X : CutCtx World} {A : WArena} {hv' : HeapView} {R' : Reads}
+    {st2 : certcheck_mach.MState} {res : List Std.U32} {σ1 σsync σ' : State World}
+    (hcm : σsync.currentModule = σ1.currentModule) (hfr : σsync.frame = σ1.frame)
+    (h : CallEnd X A hv' R' st2 res σsync σ')
+    (hraised : CallRaised X R' st2 res σsync σ' → CallRaised X R' st2 res σ1 σ') :
+    CallEnd X A hv' R' st2 res σ1 σ' := by
+  rcases h with ⟨B | B, one⟩ | B | B
+  · exact .inl ⟨.inl (B.of_sync hcm hfr), one⟩
+  · exact .inl ⟨.inr (hraised B), one⟩
+  · exact .inr (.inl (B.of_sync hcm hfr))
+  · exact .inr (.inr (B.of_sync hcm hfr))
+
 /-- **`CallBack` at a `CallBif` row** that came back with a value: from `BifReturn.callBif_both`'s conclusion.
 `term`: the destination is a `Term` (`SameArgs.callBif_types`, from `wf`'s acceptance); `held`: a register that holds a result holds the returned word. -/
 theorem callBack_callBif {A : WArena} {hv' : HeapView} {R' : Reads} {st2 : certcheck_mach.MState} {res : List Std.U32}

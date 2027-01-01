@@ -2491,14 +2491,15 @@ theorem str_cmp_iff {s : String} {s1 t : Str} {lit : String} {r : I32}
   rw [keys_cmp_zero h, hs, hl]
   exact ⟨BeamcProofs.Lift.AtomTable.utf8Bytes_inj, fun e => e ▸ rfl⟩
 
-/-- A row of the extracted `ADMITTED` table names the entry `t` of `f0Builtins`. -/
+/-- A row of the extracted `ADMITTED` table names the entry `t` of `f0Builtins` and matches
+`f0SyncOnly` on `fetch_local`. -/
 def AdmittedRow (e : mach_verify.linear.table.Admitted) (t : String × String × Nat) : Prop :=
   e.module.val = beamc_core.utf8Bytes t.1 ∧ e.function.val = beamc_core.utf8Bytes t.2.1 ∧
-    e.arity.val = t.2.2
+    e.arity.val = t.2.2 ∧ e.fetch_local = decide (t ∉ f0SyncOnly)
 
 /-- **The extracted `ADMITTED` is `f0Builtins`, row for row** (A0: one list; adding a builtin is
 adding a row on both sides, `f0_builtins_match_the_lean_spec` keeps them equal). -/
-private theorem f0Builtins_length : f0Builtins.length = 237 := by decide +kernel
+private theorem f0Builtins_length : f0Builtins.length = 240 := by decide +kernel
 
 private theorem admitted_count_val :
     mach_verify.linear.table.ADMITTED_COUNT.val = f0Builtins.length := by
@@ -2512,6 +2513,7 @@ private def checkAdmitted :
     decide (e.module.val = beamc_core.utf8Bytes t.1) &&
     decide (e.function.val = beamc_core.utf8Bytes t.2.1) &&
     decide (e.arity.val = t.2.2) &&
+    decide (e.fetch_local = decide (t ∉ f0SyncOnly)) &&
     checkAdmitted es ts
   | _, _ => false
 
@@ -2520,7 +2522,7 @@ private theorem checkAdmitted_forall2 :
   | [], [], _ => .nil
   | e :: es, t :: ts, h => by
     simp only [checkAdmitted, Bool.and_eq_true, decide_eq_true_eq] at h
-    exact .cons ⟨h.1.1.1, h.1.1.2, h.1.2⟩ (checkAdmitted_forall2 h.2)
+    exact .cons ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2⟩ (checkAdmitted_forall2 h.2)
   | [], _ :: _, h => by simp [checkAdmitted] at h
   | _ :: _, [], h => by simp [checkAdmitted] at h
 
@@ -2551,7 +2553,7 @@ theorem admitted_row_ok {e : mach_verify.linear.table.Admitted} {t : String × S
     (v1 : s1.val = beamc_core.utf8Bytes sm) (v3 : s3.val = beamc_core.utf8Bytes sf)
     (h : mach_verify.linear.table.admitted_row e s1 s3 n = .ok b) :
     b = decide (t = (sm, sf, n.val)) := by
-  obtain ⟨rm, rf, ra⟩ := row
+  obtain ⟨rm, rf, ra, _⟩ := row
   unfold mach_verify.linear.table.admitted_row at h
   simp only [BeamcCore.MachVerify.core.str.Str.as_bytes, _root_.core.str.Str.as_bytes] at h
   by_cases ha : e.arity = n
@@ -2603,17 +2605,17 @@ theorem admitted_row_ok {e : mach_verify.linear.table.Admitted} {t : String × S
     simp only at hn
     simp [hn]
 
-/-- The scan from row `i` on: `true` iff some row at or after `i` is `sm:sf/n`. -/
+/-- The scan from row `i` on: `true` iff some `fetch_local: true` row at or after `i` is `sm:sf/n`. -/
 theorem f0_builtin_loop_ok {sm sf : String} {s1 s3 : Str} {n : Usize}
     (v1 : s1.val = beamc_core.utf8Bytes sm) (v3 : s3.val = beamc_core.utf8Bytes sf) :
     ∀ k (i : Usize) (b : Bool), f0Builtins.length - i.val = k →
-      mach_verify.linear.table.f0_builtin_loop s1 s3 n i = .ok b →
-      b = decide (∃ j t, i.val ≤ j ∧ f0Builtins[j]? = some t ∧ t = (sm, sf, n.val)) := by
+      mach_verify.linear.table.f0_builtin_fetch_local_loop s1 s3 n i = .ok b →
+      b = decide (∃ j t, i.val ≤ j ∧ f0Builtins[j]? = some t ∧ t = (sm, sf, n.val) ∧ t ∉ f0SyncOnly) := by
   intro k
   induction k with
   | zero =>
     intro i b hk h
-    unfold mach_verify.linear.table.f0_builtin_loop at h
+    unfold mach_verify.linear.table.f0_builtin_fetch_local_loop at h
     have hc : mach_verify.linear.table.ADMITTED_COUNT.val = f0Builtins.length :=
       admitted_count_val
     rw [if_pos (by
@@ -2630,44 +2632,60 @@ theorem f0_builtin_loop_ok {sm sf : String} {s1 s3 : Str} {n : Usize}
   | succ k ih =>
     intro i b hk h
     have hi : i.val < f0Builtins.length := by omega
-    unfold mach_verify.linear.table.f0_builtin_loop at h
+    unfold mach_verify.linear.table.f0_builtin_fetch_local_loop at h
     have hc : mach_verify.linear.table.ADMITTED_COUNT.val = f0Builtins.length :=
       admitted_count_val
     rw [if_neg (by
       show ¬ mach_verify.linear.table.ADMITTED_COUNT ≤ i
       rw [UScalar.le_equiv, hc]; omega)] at h
     obtain ⟨b0, hb0, h⟩ := bind_ok_iff.mp h
-    unfold mach_verify.linear.table.admitted_at at hb0
+    unfold mach_verify.linear.table.admitted_fetch_local_at at hb0
     obtain ⟨e, he, hb0⟩ := bind_ok_iff.mp hb0
     obtain ⟨e', he', t, ht, row⟩ := admitted_index hi
     rw [he'] at he
-    obtain rfl := Result.ok_injective he
-    have hrow := admitted_row_ok row v1 v3 hb0
+    have heq : e' = e := Result.ok_injective he
+    subst e'
+    have hfl : e.fetch_local = decide (t ∉ f0SyncOnly) := row.2.2.2
+    have hrow0 : b0 = decide (t = (sm, sf, n.val) ∧ t ∉ f0SyncOnly) := by
+      by_cases hf : e.fetch_local = true
+      · rw [if_pos hf] at hb0
+        have hr := admitted_row_ok row v1 v3 hb0
+        have hns : t ∉ f0SyncOnly := of_decide_eq_true (hfl.symm.trans hf)
+        rw [hr]; simp [hns]
+      · rw [if_neg hf] at hb0
+        have : b0 = false := by simpa using hb0.symm
+        have hflf : e.fetch_local = false := Bool.eq_false_iff.mpr hf
+        have hns : t ∈ f0SyncOnly := by
+          have : decide (t ∉ f0SyncOnly) = false := hfl.symm.trans hflf
+          exact of_not_not (decide_eq_false_iff_not.mp this)
+        simp [this, hns]
     by_cases hit : b0 = true
     · rw [if_pos hit] at h
       have : b = true := by simpa using h.symm
       subst this
-      rw [hit] at hrow
+      rw [hit] at hrow0
+      obtain ⟨heq, hns⟩ := of_decide_eq_true hrow0.symm
       symm
       simp only [decide_eq_true_eq]
-      exact ⟨i.val, t, le_refl _, ht, of_decide_eq_true hrow.symm⟩
+      exact ⟨i.val, t, le_refl _, ht, heq, hns⟩
     · rw [if_neg hit] at h
       obtain ⟨i1, hi1, h⟩ := bind_ok_iff.mp h
       have hv : i1.val = i.val + 1 := add_one_ok hi1
       have rest := ih i1 b (by omega) h
       rw [rest]
-      have hnot : t ≠ (sm, sf, n.val) := by
-        intro c; apply hit; rw [hrow]; simp [c]
+      have hnot : ¬ (t = (sm, sf, n.val) ∧ t ∉ f0SyncOnly) := fun c =>
+        hit (hrow0.trans (decide_eq_true c))
       apply decide_eq_decide.mpr
       constructor
-      · rintro ⟨j, t', hj, hjt, rfl⟩
-        exact ⟨j, _, by omega, hjt, rfl⟩
-      · rintro ⟨j, t', hj, hjt, rfl⟩
-        refine ⟨j, _, ?_, hjt, rfl⟩
+      · rintro ⟨j, t', hj, hjt, rfl, hns⟩
+        exact ⟨j, _, by omega, hjt, rfl, hns⟩
+      · rintro ⟨j, t', hj, hjt, rfl, hns⟩
+        refine ⟨j, _, ?_, hjt, rfl, hns⟩
         rcases Nat.eq_or_lt_of_le hj with e | e
         · subst e
           rw [ht] at hjt
-          exact absurd (Option.some.inj hjt) hnot
+          have hteq : t = (sm, sf, n.val) := Option.some.inj hjt
+          exact absurd ⟨hteq, hteq ▸ hns⟩ hnot
         · omega
 
 theorem f0_builtin_ok {atoms : List String} {mi fi : Nat} {sm sf : String} {s1 s3 : Str}
@@ -2675,28 +2693,28 @@ theorem f0_builtin_ok {atoms : List String} {mi fi : Nat} {sm sf : String} {s1 s
     (hm : atoms[mi]? = some sm) (hf : atoms[fi]? = some sf)
     (hs1 : BeamcCore.MachVerify.alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sm = .ok s1)
     (hs3 : BeamcCore.MachVerify.alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sf = .ok s3)
-    (h : mach_verify.linear.table.f0_builtin s1 s3 n = .ok b) :
-    b = isF0Builtin atoms mi fi n.val := by
+    (h : mach_verify.linear.table.f0_builtin_fetch_local s1 s3 n = .ok b) :
+    b = isF0Commutes atoms mi fi n.val := by
   have r := f0_builtin_loop_ok (deref_val hs1) (deref_val hs3) _ 0#usize b rfl h
-  unfold isF0Builtin
+  unfold isF0Commutes
   rw [hm, hf, r]
   apply decide_eq_decide.mpr
   constructor
-  · rintro ⟨j, t, -, hj, rfl⟩
-    exact List.mem_of_getElem? hj
-  · intro mem
+  · rintro ⟨j, t, -, hj, rfl, hns⟩
+    exact ⟨List.mem_of_getElem? hj, hns⟩
+  · rintro ⟨mem, hns⟩
     obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp mem
-    exact ⟨j, _, Nat.zero_le _, hj, rfl⟩
+    exact ⟨j, _, Nat.zero_le _, hj, rfl, hns⟩
 
 /-- The extracted checker admits `erlang:display/1` (the certified hello world's only call): read
-through an atom table naming `erlang` and `display`, `f0_builtin` answers `true`. -/
+through an atom table naming `erlang` and `display`, `f0_builtin_fetch_local` answers `true`. -/
 theorem f0_builtin_display {atoms : List String} {mi fi : Nat} {s1 s3 : Str} {n : Usize} {b : Bool}
     (hm : atoms[mi]? = some "erlang") (hf : atoms[fi]? = some "display")
     (hs1 : BeamcCore.MachVerify.alloc.string.String.Insts.CoreOpsDerefDerefStr.deref "erlang" = .ok s1)
     (hs3 : BeamcCore.MachVerify.alloc.string.String.Insts.CoreOpsDerefDerefStr.deref "display" = .ok s3)
-    (hn : n.val = 1) (h : mach_verify.linear.table.f0_builtin s1 s3 n = .ok b) : b = true := by
+    (hn : n.val = 1) (h : mach_verify.linear.table.f0_builtin_fetch_local s1 s3 n = .ok b) : b = true := by
   rw [f0_builtin_ok hm hf hs1 hs3 h]
-  unfold isF0Builtin
+  unfold isF0Commutes
   rw [hm, hf, hn]
   decide
 

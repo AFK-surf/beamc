@@ -143,7 +143,7 @@ theorem rowSat_frame {arch : Arch} {abi : Abi} {P : Prog} {runtime : BeamcProofs
         Loc.slot (BitVec.ofNat 64 a) ∈ machRoots arch abi P s (s.m.pc + 1) (row.liveX s.m)
           row.ctxWrites)) ∧
     (if row.collects then
-      Relocated arch abi P (s.m.pc + 1) (row.liveX s.m) s s' row.ctxWrites ∧
+      Relocated arch abi P (s.m.pc + 1) (row.liveX s.m) s s' row.ctxWrites (!row.sem.mayWriteDict) ∧
       RelocFn arch abi P (s.m.pc + 1) (row.liveX s.m) s s' row.ctxWrites ∧
       (∀ r ∈ arch.csrs, Loc.reg r ∉ machRoots arch abi P s (s.m.pc + 1) (row.liveX s.m)
         row.ctxWrites → s'.m.regs r = s.m.regs r)
@@ -156,7 +156,7 @@ theorem rowSat_frame {arch : Arch} {abi : Abi} {P : Prog} {runtime : BeamcProofs
   simp only [hres] at sat
   obtain ⟨⟨-, -, -, -, hsp⟩, -, -, -, -, -, -, -, -, hctx, hkept, hcw, hst, hcol, -⟩ := sat
   have hcol' : (if row.collects then
-      Relocated arch abi P (s.m.pc + 1) (row.liveX s.m) s s' row.ctxWrites ∧
+      Relocated arch abi P (s.m.pc + 1) (row.liveX s.m) s s' row.ctxWrites (!row.sem.mayWriteDict) ∧
       RelocFn arch abi P (s.m.pc + 1) (row.liveX s.m) s s' row.ctxWrites ∧
       (∀ r ∈ arch.csrs, Loc.reg r ∉ machRoots arch abi P s (s.m.pc + 1) (row.liveX s.m)
         row.ctxWrites → s'.m.regs r = s.m.regs r)

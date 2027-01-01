@@ -297,6 +297,9 @@ s({erlang, term_to_binary}, [T]) -> R = erlang:term_to_binary(T), id(R);
 s({erlang, term_to_binary}, [T, O]) -> R = erlang:term_to_binary(T, O), id(R);
 s({erlang, term_to_iovec}, [T]) -> R = erlang:term_to_iovec(T), id(R);
 s({erlang, term_to_iovec}, [T, O]) -> R = erlang:term_to_iovec(T, O), id(R);
+s({erlang, put}, [K, V]) -> R = erlang:put(K, V), id(R);
+s({erlang, erase}, []) -> R = erlang:erase(), id(R);
+s({erlang, erase}, [K]) -> R = erlang:erase(K), id(R);
 s({ets, take}, [T, K]) -> R = ets:take(T, K), id(R).
 
 t(get_module_info, [M]) -> erlang:get_module_info(M);
@@ -536,6 +539,9 @@ t({erlang, term_to_binary}, [T]) -> erlang:term_to_binary(T);
 t({erlang, term_to_binary}, [T, O]) -> erlang:term_to_binary(T, O);
 t({erlang, term_to_iovec}, [T]) -> erlang:term_to_iovec(T);
 t({erlang, term_to_iovec}, [T, O]) -> erlang:term_to_iovec(T, O);
+t({erlang, put}, [K, V]) -> erlang:put(K, V);
+t({erlang, erase}, []) -> erlang:erase();
+t({erlang, erase}, [K]) -> erlang:erase(K);
 t({ets, take}, [T, K]) -> ets:take(T, K).
 
 %% `{r, Result}` or `{Class, Reason}`
@@ -1518,7 +1524,10 @@ batch14_cases() ->
     bifs("erlang:term_to_binary/1", {erlang, term_to_binary}, [{ok, [ok]}]),
     bifs("erlang:term_to_binary/2", {erlang, term_to_binary}, [{ok, [ok, [deterministic]]}, {bad, [ok, [bad]]}]),
     bifs("erlang:term_to_iovec/1", {erlang, term_to_iovec}, [{ok, [ok]}]),
-    bifs("erlang:term_to_iovec/2", {erlang, term_to_iovec}, [{ok, [ok, [deterministic]]}, {bad, [ok, [bad]]}]).
+    bifs("erlang:term_to_iovec/2", {erlang, term_to_iovec}, [{ok, [ok, [deterministic]]}, {bad, [ok, [bad]]}]),
+    bifs("erlang:put/2", {erlang, put}, [{ok, [ow_k, 1]}]),
+    bifs("erlang:erase/1", {erlang, erase}, [{ok, [ow_k]}]),
+    bifs("erlang:erase/0", {erlang, erase}, [{ok, []}]).
 
 %% ---- send
 

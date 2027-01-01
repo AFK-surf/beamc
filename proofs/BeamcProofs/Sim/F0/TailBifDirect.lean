@@ -82,7 +82,7 @@ theorem tail_bif_direct_top (runtime : Runtime W) (one : runtime.ArrivalsOk prog
     {m f : Nat} {args : List ssa.ValId}
     (ok : TailBifDirectRowOk arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) s.func
       fc t.frame.point.pc m f args)
-    (f0 : F0Builtin (prog.atomName m) (prog.atomName f) args.length)
+    (f0 : F0Commutes (prog.atomName m) (prog.atomName f) args.length)
     (applyFree : F0ApplyFree runtime prog)
     (row : (code.blocks t.frame.point.modAtom)[t.frame.point.pc]? =
       some (.control (.callImport m f (args.map (operand fc.entry)) .tail)))
@@ -119,7 +119,7 @@ theorem tail_bif_direct_top (runtime : Runtime W) (one : runtime.ArrivalsOk prog
     simpa using this.symm
   have notApply : runtime.isApply m f vals.length = false := by
     rw [lenVals]
-    exact applyFree m f _ f0
+    exact applyFree m f _ f0.1
   refine ⟨step_tail_bif runtime code t row reads notApply builtin rel.plain.1 stack, ?_⟩
   obtain ⟨ops, k, moves, thunk, sym, kRet, a1, key, hops, hk, laid, movesOk, hcall, hthunk,
     exitOps, hret, hcargs, ha1, hkeySrc, hkey, argLocs, hcc⟩ := ok.ops
@@ -226,7 +226,7 @@ theorem tail_bif_direct_top (runtime : Runtime W) (one : runtime.ArrivalsOk prog
   -- requires first lifting `F0` from `Runtime.Fetches` to `Runtime.Apart` / `SyncStep`.
   obtain ⟨pending, hfp, -⟩ := rel.ahead
   have eo := one.fetchLocal s.proc.pid _ _ pending t.frame.point.modAtom m f mvals
-    (by show F0Builtin _ _ _; rw [lenVals]; exact f0) hfp
+    (by show F0Commutes _ _ _; rw [lenVals]; exact f0) hfp
   have etr := runtime.bifStep_trace_of_outcome eo
   have reads' := Runtime.bifCall_of_no_ctx (runtime := runtime) (process := t.process)
     (argsRepr_no_ctx argsRepr) t.frame.point.modAtom m f
@@ -342,7 +342,7 @@ theorem tail_bif_any_top (runtime : Runtime W) (one : runtime.ArrivalsOk prog.f0
         t.frame.point.pc m f args unpack ∨
       TailBifDirectRowOk arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) s.func fc
         t.frame.point.pc m f args)
-    (f0 : F0Builtin (prog.atomName m) (prog.atomName f) args.length)
+    (f0 : F0Commutes (prog.atomName m) (prog.atomName f) args.length)
     (applyFree : F0ApplyFree runtime prog) (exportsFree : ExportsApplyFree runtime code)
     (row : (code.blocks t.frame.point.modAtom)[t.frame.point.pc]? =
       some (.control (.callImport m f (args.map (operand fc.entry)) .tail)))
