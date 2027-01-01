@@ -432,7 +432,7 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
       rcases at' with ⟨l, h1, h2⟩ | ⟨d, -, -, cond, l, l', h1, h2, h3⟩
       · exact ⟨l, _, .inl ⟨h1, h2.symm⟩, rfl⟩
       · exact ⟨l', _, .inr (.inr ⟨cond, l, h1, h2, h3⟩), rfl⟩
-    · rcases hh with ⟨hh_arr, hlt_a, ⟨l, hlab⟩ | ⟨-, ne, ncl, nt⟩⟩ | ⟨hCl0, -⟩
+    · rcases hh with ⟨hh_arr, hlt_a, ⟨l, hlab⟩ | ⟨-, ne, ncl, nt⟩⟩
       · exfalso
         by_cases hc2 : R.Cut (k, 2)
         · by_cases he0 : e = 0
@@ -446,12 +446,13 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
           · have he1 : e = 1 := by
               rw [hC] at hc2
               have h2 : 2 = arr P R.T.st k := hc2.2
-              have : e < 2 := by
-                have := hlt_a; omega
               omega
             have hnc1 : ¬ R.Cut (k, e) := fun hc1 => by
-              rw [hC] at hc1 hc2; omega
-            obtain ⟨⟨cond, l', hop⟩, -⟩ := epk.2.2.2 he1 hnc1 hc2
+              rw [hC] at hc1 hc2
+              have : e = arr P R.T.st k := hc1.2
+              have : 2 = arr P R.T.st k := hc2.2
+              omega
+            obtain ⟨-, ⟨cond, l', hop⟩, -⟩ := epk.2.2.2 he1 hnc1 hc2
             rw [hlab] at hop; cases hop
         · rw [hC] at hc2
           have h_arr : arr P R.T.st k = 2 := by
@@ -470,13 +471,6 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
         · exact nt (by omega)
         · exact (ne (by omega)).elim
         · exact ne (hedge cond l h)
-      · obtain ⟨hd, -, -, b, -, hb, hkb, -⟩ := hCl0
-        obtain ⟨-, b', hb', same⟩ := BeamcProofs.RouteB.Checker.EmptyInner.pushed_step I (fun _ _ hr => by rw [hd] at hr; cases hr) ha hc
-        rw [hb] at hb'
-        cases hb'
-        have hkf : a.kind = .Float := kind_of_skel (by have h1 := same.1; rw [hkb] at h1; exact h1) fun _ _ _ e => by cases e
-        rw [hk] at hkf
-        cases hkf
     · obtain ⟨hd, -, -, b, -, hb, hkb, -⟩ := hCl
       obtain ⟨-, b', hb', same⟩ := BeamcProofs.RouteB.Checker.EmptyInner.pushed_step I (fun _ _ hr => by rw [hd] at hr; cases hr) ha hc
       rw [hb] at hb'

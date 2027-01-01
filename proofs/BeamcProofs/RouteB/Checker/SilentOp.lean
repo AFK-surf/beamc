@@ -452,7 +452,7 @@ theorem silent_op {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi} (hRB :
       exact ep
     rw [hRB] at hB nB
     exact lead_gone (τ := trajOf R) h0 hz thunk T (cutLabels_of F E0) hlt hin hB nB run F.func tpc hc lc
-      (fun a b => ((ep' pi ci ar0 w0 tr hp _ ch cl hstep hc).2 a b).1) hfst
+      (fun a b => ((ep' pi ci ar0 w0 tr hp _ ch cl hstep hc).2.2.1 a b).1) hfst
   · exfalso
     obtain ⟨fa, vu⟩ := facts_at hA ht (by omega) hT hy
     have tpc : TgtPc (P.X g) (P.W g) pin ci (R.T.st k.1) y := by
@@ -488,6 +488,6 @@ theorem silent_op {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi} (hRB :
       · obtain ⟨-, ⟨cond, l, hop⟩, -⟩ := hCl
         exact (h.2.1.ne_jcc cond l hop).elim
     · push_neg at h0
-      exact absurd hCl ((ep' pi ci ar0 w0 tr hp _ ch cl hstep hc).2 h0.1 h0.2).2.2
+      exact absurd hCl ((ep' pi ci ar0 w0 tr hp _ ch cl hstep hc).2.2.1 h0.1 h0.2).2.2
 
 end BeamcProofs.RouteB.Checker.SilentOp
