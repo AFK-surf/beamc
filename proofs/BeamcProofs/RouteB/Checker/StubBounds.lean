@@ -267,23 +267,42 @@ theorem falls_of_pos (hP : ProducerOf P) (tbl : ∀ g, g < P.nfun → TableOf P 
       rw [hst'] at hst
       cases Result.ok_injective hst
     · cases noStub_of_prop (tail_prop h hj) hst
-  · -- a `try/catch` `ApplyMfa` handler jump: its target is not a cold stub
+  · -- a `try/catch` `ApplyMfa` handler check window: `CmpRI` or `Jcc Eq` to a non-stub label
     exfalso
-    obtain ⟨l', ho', ⟨q, hq, hsh⟩, -⟩ := h
-    cases Option.some.inj (ho'.symm.trans hop)
-    obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st i).func]? = some ops := by
-      cases hf' : P.prog.funcs[(τ.st i).func]? with
-      | some ops => exact ⟨ops, rfl⟩
-      | none => simp [MachEv.Prog.opAt, hf'] at ho'
-    have hmf := hP.ops _ _ hops
-    subst hmf
-    obtain ⟨_, l'', -, o2', -, hst'⟩ := resolver_handler_call_spec hsh
-    have hj : (P.W (τ.st i).func).mf.ops.val[q.val + 2]? = some (.Jcc .Eq l) := by
-      rw [hq] at ho'
-      simpa [MachEv.Prog.opAt, hops] using ho'
-    rw [hj] at o2'
-    cases o2'
-    cases Result.ok_injective (hst'.symm.trans hst)
+    obtain ⟨i0, hi0, hi3, hres, hz⟩ := h
+    rcases Nat.lt_or_ge i (i0 + 2) with hlt | hge
+    · obtain rfl : i = i0 + 1 := by omega
+      obtain ⟨⟨c', hcal, hcr⟩, q, hq, hsh⟩ := hres
+      obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hcal (τ.step i0 (hin.le (by omega)))
+      obtain ⟨hres', -, -⟩ := hrow
+      rw [hP.next c' hcr] at hres'
+      obtain ⟨hpc1, hfn1, -⟩ := hres'
+      obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st i0).func]? = some ops := by
+        cases hf' : P.prog.funcs[(τ.st i0).func]? with
+        | some ops => exact ⟨ops, rfl⟩
+        | none => simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hf'] at hcal
+      have hmf := hP.ops _ _ hops
+      subst hmf
+      obtain ⟨hcmp, -⟩ := resolver_handler_call_spec hsh
+      have ho1 : opOf P (τ.st (i0 + 1)) = some (.CmpRI (P.W (τ.st i0).func).p0.ri.cret 0#i32) := by
+        unfold opOf; rw [hfn1, hpc1]; simp [MachEv.Prog.opAt, hops, hq]; exact hcmp
+      rw [ho1] at hop; cases hop
+    · obtain rfl : i = i0 + 2 := by omega
+      obtain ⟨l', ho', ⟨q, hq, hsh⟩, -⟩ := (MacroWindow.handler_state hP hin hi0 hi3 hres hz).2.2 rfl
+      cases Option.some.inj (ho'.symm.trans hop)
+      obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st (i0 + 2)).func]? = some ops := by
+        cases hf' : P.prog.funcs[(τ.st (i0 + 2)).func]? with
+        | some ops => exact ⟨ops, rfl⟩
+        | none => simp [opOf, MachEv.Prog.opAt, hf'] at ho'
+      have hmf := hP.ops _ _ hops
+      subst hmf
+      obtain ⟨_, l'', -, o2', -, hst'⟩ := resolver_handler_call_spec hsh
+      have hj : (P.W (τ.st (i0 + 2)).func).mf.ops.val[q.val + 2]? = some (.Jcc .Eq l) := by
+        rw [hq] at ho'
+        simpa [opOf, MachEv.Prog.opAt, hops] using ho'
+      rw [hj] at o2'
+      cases o2'
+      cases Result.ok_injective (hst'.symm.trans hst)
 
 /-- **Inside a cold stub the run is at no branch, no call of a function, no frame exit and no end**, and its runtime call
 is a yield, an allocation or a stack growth. -/

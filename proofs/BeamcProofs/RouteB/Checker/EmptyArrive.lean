@@ -559,7 +559,7 @@ theorem notCut_macro
       rw [hfg] at he' hpce
       obtain ⟨l', hl'⟩ := (CL e' he').1 (by rw [← hpce, hpc1, hpj]; omega)
       have hlab : P.prog.opAt (τ.st (j + 1)).func (τ.st (j + 1)).m.pc = some (.Label l') := by
-        rw [hfg, T.code, hpce]; exact hl'
+        rw [hfg]; simp [MachEv.Prog.opAt, T.code, hpce]; exact hl'
       rw [ho1] at hlab; cases hlab
     obtain ⟨-, e2⟩ := BeamcProofs.RouteB.E2.step_cmpRI ho1 (τ.step (j + 1) (hin.le (by omega)))
     have f2 : (τ.st (j + 2)).func = (τ.st j).func := by rw [e2]; exact hfn1
@@ -579,7 +579,7 @@ theorem notCut_macro
       rw [hfg] at he' hpce
       obtain ⟨l', hl'⟩ := (CL e' he').1 (by rw [← hpce, p2, hpj]; omega)
       have hlab : P.prog.opAt (τ.st (j + 2)).func (τ.st (j + 2)).m.pc = some (.Label l') := by
-        rw [hfg, T.code, hpce]; exact hl'
+        rw [hfg]; simp [MachEv.Prog.opAt, T.code, hpce]; exact hl'
       rw [hjcc_op] at hlab; cases hlab
     have hk'3 : k' = j + 3 := by
       rcases Nat.lt_or_ge (j + 3) k' with h | h
@@ -587,9 +587,10 @@ theorem notCut_macro
       · omega
     have hfl : (τ.st (j + 3)).frames.length ≤ (τ.st (j + 2)).frames.length := by
       have hst2 := τ.step (j + 2) (hin.le (by omega))
-      obtain ⟨-, hmv⟩ := BeamcProofs.RouteB.E2.step_jcc_taken hhj.1 hhj.2.2 hst2
-      rw [hmv]; simp [MState.adv]
-    exact na (.inr (.inr (.inr (.inr ⟨j + 2, by omega, hhj, by rw [show k' = j + 3 by omega]; exact hfl⟩))))
+      obtain ⟨q', -, hmv⟩ := BeamcProofs.RouteB.Checker.BranchHopOf.step_jccTaken
+        (by rw [f2]; exact hops) hhj.1 hhj.2.2 hst2
+      rw [hmv]; simp [movePc]
+    exact na (.inr (.inr (.inr (.inr ⟨j + 2, by omega, hhj, by rw [hk'3]; exact hfl⟩))))
   have hk' : k' = j + 1 := by
     rcases Nat.lt_or_ge (j + 1) k' with h | h
     · exact (nB _ (by omega) h (b_of_produced hpr hst hw hnh)).elim
