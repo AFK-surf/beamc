@@ -193,6 +193,7 @@ theorem lead_call (fn : ∀ g, g < P.nfun → FnFacts P g) {st : Nat → MachEv.
               · exact no (i + 2) (by omega) (by omega) (b_of_handler h4)
               · obtain rfl : j = i + 1 := by omega
                 obtain ⟨-, -, -, -, -, -, -, hop', -⟩ := h4
+                unfold opOf at hop'
                 rcases hop with ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> rw [hop'] at h <;> cases h
             · exact no (i + 1) (by omega) hlt (b_of_produced hprod h1 h2 h3 h4)
     · obtain rfl : i = j := by omega

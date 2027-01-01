@@ -515,25 +515,26 @@ theorem kept_branch (CL : CutLabels P g) (hf : (R.T.st k.1).func = g) {ci : Usiz
         have hopi : P.prog.opAt (R.T.st i).func (R.T.st i).m.pc = some (.Jcc cond l) := by
           rw [hfi, hpi]; exact hopc
         cases hcond' : (R.T.st i).m.condition cond with
-        | some true =>
-          obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(R.T.st i).func]? = some ops := by
-            rw [hfi]; exact ⟨_, T.code⟩
-          obtain ⟨q_l, hlab, e⟩ := step_jccTaken hops hopi hcond' hstep
-          have : opOf P (R.T.st (i + 1)) = some (.Label l) := by
-            rw [e]; simp only [opOf, MachEv.Prog.opAt, hops, Option.bind_eq_bind, Option.bind_some]; exact hlab
-          rw [hop1] at this; cases this
-        | some false =>
-          have e := step_jccNotTaken hopi hcond' hstep
-          have hfn1 : (R.T.st (i + 1)).func = g := by rw [e]; exact hfi
-          have hpc1 : (R.T.st (i + 1)).m.pc = (R.T.st i).m.pc + 1 := by rw [e]; rfl
-          have hq5 : (R.T.st i).m.pc = q.val + 5 := by omega
-          rw [hfn1] at hcmp1
-          have : P.prog.opAt (R.T.st i).func (q.val + 5) = some (.CmpRI (P.W g).p0.ri.cret imm_c) := by
-            rw [hfi]; simp [MachEv.Prog.opAt, T.code]; exact hcmp1
-          rw [← hq5, hopi] at this; cases this
         | none =>
-          have e := step_jccNone hopi hcond' hstep
-          omega
+          cases hstep <;> simp_all [MachEv.Prog.opAt, opOf]
+        | some b =>
+          cases b with
+          | true =>
+            obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(R.T.st i).func]? = some ops := by
+              rw [hfi]; exact ⟨_, T.code⟩
+            obtain ⟨q_l, hlab, e⟩ := step_jccTaken hops hopi hcond' hstep
+            have : opOf P (R.T.st (i + 1)) = some (.Label l) := by
+              rw [e]; simp only [opOf, MachEv.Prog.opAt, hops, Option.bind_eq_bind, Option.bind_some]; exact hlab
+            rw [hop1] at this; cases this
+          | false =>
+            have e := step_jccNotTaken hopi hcond' hstep
+            have hfn1 : (R.T.st (i + 1)).func = g := by rw [e]; exact hfi
+            have hpc1 : (R.T.st (i + 1)).m.pc = (R.T.st i).m.pc + 1 := by rw [e]; rfl
+            have hq5 : (R.T.st i).m.pc = q.val + 5 := by omega
+            rw [hfn1] at hcmp1
+            have : P.prog.opAt (R.T.st i).func (q.val + 5) = some (.CmpRI (P.W g).p0.ri.cret imm_c) := by
+              rw [hfi]; simp [MachEv.Prog.opAt, T.code]; exact hcmp1
+            rw [← hq5, hopi] at this; cases this
   exact kept_off htbl (op := .Jcc cond l) hk' hev hin hsi (by rw [hf]; exact hopc) (by rw [hf]; exact off) nofun nofun
     id nofun view ahead np keep
 
