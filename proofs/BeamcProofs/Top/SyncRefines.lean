@@ -756,7 +756,7 @@ theorem relInfiniteRun_of_pos_chain {S : Type} {rel : S → Trace → S → Prop
     ∃ (ss : Nat → S) (se : Nat → Trace),
       RelInfiniteRun rel start ss se ∧
       ∀ visible, Opt.FullPassSound.VisiblePrefix se visible ↔
-        ∃ n, visible <+: eraseInternalEvents (accumulated y n) := by
+        Opt.FullPassSound.VisiblePrefix y visible := by
   obtain ⟨ss, se, ⟨hs0, hstep⟩, hvis⟩ := flatten_relSegs s m y hseg (fun i => ⟨0, by simpa using hpos i⟩)
   exact ⟨ss, se, ⟨by rw [← h0]; exact hs0, hstep⟩, hvis⟩
 
