@@ -344,7 +344,7 @@ theorem unwPos_check {L k : Nat} {σs : State World} {r : U8} {imm : I32} {l : U
     refine .inl ⟨l, hop1, fun h => fold ?_, ?_, code_taken hu1 hop1⟩
     · unfold Produced at h
       rwa [ef, ep] at h
-    · rintro ⟨q, hq, hres⟩
+    · rintro ⟨q, -, hq, -, -, hres⟩
       rw [ep] at hq
       rw [ef] at hres
       exact nh ⟨q, hq, hres⟩
