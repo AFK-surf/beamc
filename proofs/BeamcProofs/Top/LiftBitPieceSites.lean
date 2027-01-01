@@ -19,15 +19,25 @@ open BeamcProofs.Top.LiftOpcodeSites
 
 set_option maxHeartbeats 1000000
 
-/-- **The pieces of `bs_match`** (182). -/
-theorem match_pieces : PieceSites := by
-  intro World runtime core _ real lifted folded entry s t s' events instruction setting shape _ clean _ reached
-    _ _ agree piece _
+/-- **The pieces of `bs_match`** (182), given only `CaughtInv` (works under both deterministic
+`Reachable` and `Sync`-closed `ReachableSync`). -/
+theorem match_pieces_inv {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core]
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
+    (s t : State World) (setting : Setting runtime core real lifted folded) (shape : ProgramShape real.beam)
+    (inv : LiftCaughtAtHead.CaughtInv folded s) (agree : StatesAgree core lifted s t)
+    (piece : MatchPiecePlacement core s.frame t.frame) :
+    ∃ width, ContinuingSite runtime folded lifted core s t width := by
   have layout := LiftCleanEntry.placed_layout setting shape.toPlainBytecode piece.site
   exact ⟨none, piece.continuing placementPieces inBlockWidth placementInsideAll uniqueIds placementFits
     registersBelow placementEntered setting shape.codeFits agree layout.2.1
     (LiftCleanEntry.placed_immediates setting piece.site)
-    (shape.untyped _ layout.1 _ (List.mem_of_getElem? piece.fetched) piece.opcode)
-    (LiftCleanEntry.caughtInv_reachable setting clean reached)⟩
+    (shape.untyped _ layout.1 _ (List.mem_of_getElem? piece.fetched) piece.opcode) inv⟩
+
+/-- **The pieces of `bs_match`** (182). -/
+theorem match_pieces : PieceSites := by
+  intro World runtime core _ real lifted folded entry s t s' events instruction setting shape _ clean _ reached
+    _ _ agree piece _
+  exact match_pieces_inv runtime core real lifted folded s t setting shape
+    (LiftCleanEntry.caughtInv_reachable setting clean reached) agree piece
 
 end BeamcProofs.Top.LiftBitPieceSites

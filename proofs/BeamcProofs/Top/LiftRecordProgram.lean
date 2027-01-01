@@ -168,10 +168,18 @@ theorem record_lowered {core : ssa.SsaProgram} [ProgOf core] {real : RealLift co
       subst image
       simp [LiftIndirect.foldInstruction, instrFamily] at family
 
-/-- The record instructions continue or raise, on both sides alike. -/
-theorem record_family_outcomes : RecordOutcomes := by
-  intro World runtime core _ real lifted folded entry setting fits clean s t instruction reached
-    fetched family agree moves
+/-- The record instructions continue or raise, given only `CaughtInv` (works under both
+deterministic `Reachable` and `Sync`-closed `ReachableSync`). -/
+theorem record_family_outcomes_inv {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core]
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
+    (setting : Setting runtime core real lifted folded) (fits : RecordProgram real)
+    (s t : State World) (instruction : LiftGuard.SourceInstruction)
+    (inv : LiftCaughtAtHead.CaughtInv folded s)
+    (fetched : folded.fetch s.frame.point = some instruction)
+    (family : instrFamily instruction = .record)
+    (agree : StatesAgree core lifted s t)
+    (moves : LiftGuard.sourceStep runtime folded s ≠ .stuck) :
+    ExecOutcome runtime folded lifted core s t := by
   obtain ⟨op, a, w, fl, rfl, notBinary⟩ : ∃ op a w fl, instruction = .reference (.exec op a w fl) ∧
       primFamily op ≠ .binary := by
     cases instruction with
@@ -183,8 +191,7 @@ theorem record_family_outcomes : RecordOutcomes := by
         decide
       | _ => cases family
     | _ => cases family
-  obtain ⟨uncaught, active⟩ := LiftCleanEntry.placed_at_exec placementPieces setting
-    (LiftCleanEntry.caughtInv_reachable setting clean reached) agree fetched notBinary
+  obtain ⟨uncaught, active⟩ := LiftCleanEntry.placed_at_exec placementPieces setting inv agree fetched notBinary
   rcases active with placed | label
   · obtain ⟨site⟩ := placed
     obtain ⟨ins, first, rest, found, lowered, image⟩ :=
@@ -251,6 +258,40 @@ theorem record_family_outcomes : RecordOutcomes := by
   · have jumpFamily := pendingBlockLabel_family pendingDecodes setting label fetched
     rw [family] at jumpFamily
     cases jumpFamily
+
+/-- The record instructions continue or raise, on both sides alike. -/
+theorem record_family_outcomes : RecordOutcomes :=
+  fun runtime core _ real lifted folded entry setting fits clean s t instruction reached fetched family agree moves =>
+    record_family_outcomes_inv runtime core real lifted folded setting fits s t instruction
+      (LiftCleanEntry.caughtInv_reachable setting clean reached) fetched family agree moves
+
+/-- **The record instructions are continuing sites**, given only `CaughtInv`. -/
+theorem record_family_sites_inv {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core]
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
+    (setting : Setting runtime core real lifted folded) (fits : RecordProgram real)
+    (s t s' : State World) (events : Trace) (instruction : LiftGuard.SourceInstruction)
+    (inv : LiftCaughtAtHead.CaughtInv folded s)
+    (fetched : folded.fetch s.frame.point = some instruction) (source : instrFamily instruction = .record)
+    (agree : StatesAgree core lifted s t)
+    (moves : LiftGuard.sourceStep runtime folded s = .next events s') :
+    ∃ width, ContinuingSite runtime folded lifted core s t width :=
+  (record_family_outcomes_inv runtime core real lifted folded setting fits s t instruction inv fetched source agree
+    (ne_stuck_of_next moves)).continuing
+
+/-- **The record instructions that end the run are stop sites**, given only `CaughtInv` and
+`sourceStep s ≠ .stuck`. -/
+theorem record_family_stops_inv {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core]
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
+    (setting : Setting runtime core real lifted folded) (fits : RecordProgram real)
+    (s t : State World) (instruction : LiftGuard.SourceInstruction)
+    (inv : LiftCaughtAtHead.CaughtInv folded s)
+    (fetched : folded.fetch s.frame.point = some instruction) (source : instrFamily instruction = .record)
+    (agree : StatesAgree core lifted s t)
+    (notStuck : LiftGuard.sourceStep runtime folded s ≠ .stuck)
+    (noNext : ∀ events s', LiftGuard.sourceStep runtime folded s ≠ .next events s') :
+    LiftReverse.StopSite runtime lifted t (LiftGuard.sourceStep runtime folded s) :=
+  (record_family_outcomes_inv runtime core real lifted folded setting fits s t instruction inv fetched source agree
+    notStuck).stop agree noNext
 
 /-- **G4 `record` family from a clean entry**: on a `RecordProgram`, every reachable agreeing pair
 whose source instruction is in the `record` family and takes a continuing step is a continuing site.
