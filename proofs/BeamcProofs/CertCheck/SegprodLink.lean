@@ -1101,6 +1101,39 @@ theorem good_setKind {p0 p : Prod'} {f0 v0 f : U32} (g : Good p0 f0 v0 p f) {i :
   · show _ ∧ (_ → _ ∨ (_ ∧ _ < (back _).val.length))
     rw [hl]; exact g.first
 
+theorem good_setNext {p0 p : Prod'} {f0 v0 f : U32} (g : Good p0 f0 v0 p f) {i : Usize}
+    {ss : SymStep} {back : SymStep → alloc.vec.Vec SymStep}
+    (hidx : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice SymStep) p.steps i =
+      ok (ss, back))
+    (hi : p0.steps.val.length ≤ i.val) {nx : U32}
+    (ht : Tgt p0.steps.val.length p.steps.val.length nx) :
+    Good p0 f0 v0 { p with steps := back { ss with next := nx } } f := by
+  obtain ⟨hlt, hss, hset⟩ := index_mut_elem hidx
+  have e : (back { ss with next := nx }).val = p.steps.val.set i.val { ss with next := nx } :=
+    hset _
+  have hl : (back { ss with next := nx }).val.length = p.steps.val.length := by rw [e]; simp
+  refine ⟨?_, fun j b0 hj h0 => ?_, fun j b hj h0 => ?_, ?_, fun h => ?_⟩
+  rotate_right
+  · show (back _).val.length ≤ _; rw [hl]; exact g.cap h
+  · show _ ≤ (back _).val.length; rw [hl]; exact g.len
+  · obtain ⟨b, hb, hk, hn⟩ := g.old j b0 hj h0
+    show ∃ b, (back _).val[j]? = some b ∧ _
+    rw [e, List.getElem?_set_ne (by omega), List.length_set]
+    exact ⟨b, hb, hk, hn⟩
+  · show Tgt _ (back _).val.length _ ∧ ArmsIn _ (back _).val.length _
+    change (back _).val[j]? = some b at h0
+    rw [hl]
+    by_cases hj' : j = i.val
+    · subst hj'
+      rw [e, List.getElem?_set_self hlt] at h0
+      cases h0
+      obtain ⟨-, ha⟩ := g.new i.val ss hj (by rw [hss]; exact List.getElem?_eq_getElem hlt)
+      exact ⟨ht, ha⟩
+    · rw [e, List.getElem?_set_ne (Ne.symm hj')] at h0
+      exact g.new j b hj h0
+  · show _ ∧ (_ → _ ∨ (_ ∧ _ < (back _).val.length))
+    rw [hl]; exact g.first
+
 set_option maxHeartbeats 3000000 in
 /-- **`jcc`**: a T6 stub (one clobber, one `Gc`, then an edge or a `Goto`), a folded check
 (`Goto (pos + 1)`, nothing pushed), or one branch linked after the pending step whose arms are
@@ -1228,40 +1261,114 @@ theorem jcc_lk {p p' : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
               simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
               cases Result.ok_injective hcf
               simp only at h15
-              obtain ⟨i1, hi1, h16⟩ := (bind_eq_ok _ _ _).mp h15
-              have hi1v : i1.val = b.val := by
-                simp only [lift] at hi1
-                rw [← Result.ok_injective hi1]
-                exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
-              obtain ⟨⟨ss, back⟩, hidx, h17⟩ := (bind_eq_ok _ _ _).mp h16
-              simp only [uncurry_eq] at h17
-              obtain ⟨sk, hsk, h18⟩ := (bind_eq_ok _ _ _).mp h17
-              obtain ⟨i2, hi2, h19⟩ := (bind_eq_ok _ _ _).mp h18
-              obtain ⟨v, -, h20⟩ := (bind_eq_ok _ _ _).mp h19
-              obtain ⟨sub1, hsub1, h21⟩ := (bind_eq_ok _ _ _).mp h20
-              have e := Result.ok_injective h21
-              simp only [Prod.mk.injEq] at e
-              obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := e
-              obtain ⟨hlt, hss, -⟩ := index_mut_elem hidx
-              have ha0 : ArmsIn p.steps.val.length p5.steps.val.length ss.kind :=
-                (g5.new i1.val ss (by omega) (by rw [hss]; exact List.getElem?_eq_getElem hlt)).2
-              have ha : ArmsIn p.steps.val.length p5.steps.val.length sk := by
-                generalize ss.kind = k at hsk ha0
-                cases k <;> simp only at hsk <;> (have e := Result.ok_injective hsk; subst e) <;>
-                  simp only [ArmsIn] at ha0 ⊢ <;> first | trivial | exact ⟨.inr ⟨he1, he2⟩, ha0.2⟩
-              refine ⟨good_setKind g5 hidx (by omega) ha, .inl rfl, ⟨_, vec_push_ok hsub1, ?_⟩,
-                fun q hq hd => (by cases hq; exact absurd rfl hd), fun k ws hk => (by cases hk)⟩
-              intro t ht
-              simp only [List.mem_singleton] at ht
-              subst ht
-              have hi2v : i2.val = pos.val + 1 := by
-                have := UScalar.add_equiv pos 1#usize
-                rw [hi2] at this; simp at this; omega
-              refine ⟨hb1, ?_, rfl, ⟨cond, label, rfl, ?_⟩, hbN, rfl⟩
-              · show b.val < (back _).val.length
-                obtain ⟨-, -, hset⟩ := index_mut_elem hidx
-                simp only [hset, List.length_set]; omega
-              · simp [hi2v]
+              obtain ⟨⟨p6, hj⟩, hp6, h16⟩ := (bind_eq_ok _ _ _).mp h15
+              have hp6eq : p6 = p5 := by
+                split at hp6
+                · obtain ⟨_, -, hp6⟩ := (bind_eq_ok _ _ _).mp hp6
+                  obtain ⟨mo, -, hp6⟩ := (bind_eq_ok _ _ _).mp hp6
+                  cases mo <;> first
+                    | (exact (Prod.mk.inj (Result.ok_injective hp6)).1.symm)
+                    | (obtain ⟨_, -, hp6⟩ := (bind_eq_ok _ _ _).mp hp6
+                       exact (Prod.mk.inj (Result.ok_injective hp6)).1.symm)
+                · exact (Prod.mk.inj (Result.ok_injective hp6)).1.symm
+              subst p6
+              simp only [uncurry_apply_pair] at h16
+              by_cases hhj : hj = true
+              · rw [if_pos hhj] at h16
+                obtain ⟨_, -, h16⟩ := (bind_eq_ok _ _ _).mp h16
+                obtain ⟨_, -, h16⟩ := (bind_eq_ok _ _ _).mp h16
+                obtain ⟨⟨r2, p7⟩, hp7, h16⟩ := (bind_eq_ok _ _ _).mp h16
+                obtain ⟨g7, hr2⟩ := good_push_step g5 hp7 (by simp [Bare])
+                rcases hr2 with ⟨rfl, rfl⟩ | ⟨val2, rfl, hcl1, hcl2, hcl3, hcl4, hclN⟩
+                · obtain ⟨cf2, hcf2, h16⟩ := (bind_eq_ok _ _ _).mp h16
+                  simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf2
+                  cases Result.ok_injective hcf2
+                  obtain ⟨r3, hr3, h16⟩ := (bind_eq_ok _ _ _).mp h16
+                  have e := Result.ok_injective h16
+                  simp only [Prod.mk.injEq] at e
+                  obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := e
+                  exact ⟨g7, .inl rfl, ⟨[], by simp, by simp⟩,
+                    fun q hq _ => absurd hq (from_residual_ne hr3 _),
+                    fun k ws hk => absurd hk (from_residual_ne hr3 _)⟩
+                · obtain ⟨cf2, hcf2, h16⟩ := (bind_eq_ok _ _ _).mp h16
+                  simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf2
+                  cases Result.ok_injective hcf2
+                  obtain ⟨i2, hi2, h16⟩ := (bind_eq_ok _ _ _).mp h16
+                  have hi2v : i2.val = val2.val := by
+                    simp only [lift] at hi2
+                    rw [← Result.ok_injective hi2]
+                    exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+                  obtain ⟨⟨ssc, backc⟩, hmc, h16⟩ := (bind_eq_ok _ _ _).mp h16
+                  obtain ⟨i3, hi3, h16⟩ := (bind_eq_ok _ _ _).mp h16
+                  have hi3v : i3.val = b.val := by
+                    simp only [lift] at hi3
+                    rw [← Result.ok_injective hi3]
+                    exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+                  obtain ⟨⟨ss1, back1⟩, hm1, h16⟩ := (bind_eq_ok _ _ _).mp h16
+                  obtain ⟨sk, hsk, h16⟩ := (bind_eq_ok _ _ _).mp h16
+                  obtain ⟨i4, hi4, h16⟩ := (bind_eq_ok _ _ _).mp h16
+                  obtain ⟨v, -, h16⟩ := (bind_eq_ok _ _ _).mp h16
+                  obtain ⟨sub1, hsub1, h16⟩ := (bind_eq_ok _ _ _).mp h16
+                  have e := Result.ok_injective h16
+                  simp only [Prod.mk.injEq] at e
+                  obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := e
+                  have g7c := good_setNext g7 hmc (by omega) (.inr ⟨by omega, by omega⟩)
+                  obtain ⟨hlt1, hss1, hset1⟩ := index_mut_elem hm1
+                  have ha0 : ArmsIn p.steps.val.length p7.steps.val.length ss1.kind :=
+                    (g7c.new i3.val ss1 (by omega) (by rw [hss1]; exact List.getElem?_eq_getElem hlt1)).2
+                  have ha : ArmsIn p.steps.val.length p7.steps.val.length sk := by
+                    generalize ss1.kind = k at hsk ha0
+                    cases k <;> simp only at hsk <;> (have e := Result.ok_injective hsk; subst e) <;>
+                      simp only [ArmsIn] at ha0 ⊢ <;> first | trivial | exact ⟨.inr ⟨by omega, by omega⟩, ha0.2⟩
+                  refine ⟨good_setKind g7c hm1 (by omega) ha, .inl rfl, ⟨_, vec_push_ok hsub1, ?_⟩,
+                    fun q hq hd => (by cases hq; exact absurd rfl hd), fun k ws hk => (by cases hk)⟩
+                  intro t ht
+                  simp only [List.mem_singleton] at ht
+                  subst ht
+                  have hi4v : i4.val = pos.val + 1 := by
+                    have := UScalar.add_equiv pos 1#usize
+                    rw [hi4] at this; simp at this; omega
+                  refine ⟨hb1, ?_, rfl, ⟨cond, label, rfl, ?_⟩, hbN, rfl⟩
+                  · show b.val < (back1 _).val.length
+                    simp only [hset1, List.length_set]
+                    have := (index_mut_elem hmc).2.2
+                    omega
+                  · simp [hi4v]
+              · rw [if_neg hhj] at h16
+                obtain ⟨i1, hi1, h16⟩ := (bind_eq_ok _ _ _).mp h16
+                have hi1v : i1.val = b.val := by
+                  simp only [lift] at hi1
+                  rw [← Result.ok_injective hi1]
+                  exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+                obtain ⟨⟨ss, back⟩, hidx, h17⟩ := (bind_eq_ok _ _ _).mp h16
+                simp only [uncurry_eq] at h17
+                obtain ⟨sk, hsk, h18⟩ := (bind_eq_ok _ _ _).mp h17
+                obtain ⟨i2, hi2, h19⟩ := (bind_eq_ok _ _ _).mp h18
+                obtain ⟨v, -, h20⟩ := (bind_eq_ok _ _ _).mp h19
+                obtain ⟨sub1, hsub1, h21⟩ := (bind_eq_ok _ _ _).mp h20
+                have e := Result.ok_injective h21
+                simp only [Prod.mk.injEq] at e
+                obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := e
+                obtain ⟨hlt, hss, -⟩ := index_mut_elem hidx
+                have ha0 : ArmsIn p.steps.val.length p5.steps.val.length ss.kind :=
+                  (g5.new i1.val ss (by omega) (by rw [hss]; exact List.getElem?_eq_getElem hlt)).2
+                have ha : ArmsIn p.steps.val.length p5.steps.val.length sk := by
+                  generalize ss.kind = k at hsk ha0
+                  cases k <;> simp only at hsk <;> (have e := Result.ok_injective hsk; subst e) <;>
+                    simp only [ArmsIn] at ha0 ⊢ <;> first | trivial | exact ⟨.inr ⟨he1, he2⟩, ha0.2⟩
+                refine ⟨good_setKind g5 hidx (by omega) ha, .inl rfl, ⟨_, vec_push_ok hsub1, ?_⟩,
+                  fun q hq hd => (by cases hq; exact absurd rfl hd), fun k ws hk => (by cases hk)⟩
+                intro t ht
+                simp only [List.mem_singleton] at ht
+                subst ht
+                have hi2v : i2.val = pos.val + 1 := by
+                  have := UScalar.add_equiv pos 1#usize
+                  rw [hi2] at this; simp at this; omega
+                refine ⟨hb1, ?_, rfl, ⟨cond, label, rfl, ?_⟩, hbN, rfl⟩
+                · show b.val < (back _).val.length
+                  obtain ⟨-, -, hset⟩ := index_mut_elem hidx
+                  simp only [hset, List.length_set]; omega
+                · simp [hi2v]
           · rw [if_neg hcut] at h13
             obtain ⟨v, -, h14⟩ := (bind_eq_ok _ _ _).mp h13
             obtain ⟨sub1, hsub1, h15⟩ := (bind_eq_ok _ _ _).mp h14
