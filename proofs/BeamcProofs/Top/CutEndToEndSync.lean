@@ -3119,8 +3119,8 @@ theorem fullSsa_execPrim_drain_of_eval
           simp only [TracedStep.prepend, TracedStep.next.injEq] at hnext
           obtain ⟨rfl, rfl⟩ := hnext
           obtain ⟨huD, upid, uworld⟩ := unwind_drain (pending := pending) (w' := w') hu
-          rw [huD]
-          exact ⟨rfl, upid.trans hpid, uworld.trans hworld⟩
+          refine ⟨?_, upid.trans hpid, uworld.trans hworld⟩
+          simpa only [drainState, TracedStep.prepend] using congrArg (TracedStep.prepend tr) huD
         | done _ _ => rw [hu] at hnext; cases hnext
         | blocked _ _ => rw [hu] at hnext; cases hnext
         | stuck => rw [hu] at hnext; cases hnext
