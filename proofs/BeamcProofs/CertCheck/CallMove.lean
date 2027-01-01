@@ -165,7 +165,7 @@ theorem liftAsp_of_empty_step {X : CutCtx World} {entryCsr' : Nat → BitVec 64}
     {cur2 : certcheck_mach.Cursor}
     (hnone : ∀ p ∈ psT.src_projs.val, p.at ≠ step) :
     LiftAsp X entryCsr' pin cm ma W σt' pi ci ar0 w0 psT ps' step ar2 st2 cur2 := by
-  intro Zn' vn npin fz mv arB stB psMid psAsp R' npinB npinK hpw0 hpsMid hasp hco0 nfB
+  intro Zn' vn npin fz mv arB stB psMid psAsp R' npinB npinK hpw0 hpsMid hasp hco0 nfB _ _ _ _ _ _
   have hnone' : ∀ p ∈ psMid.src_projs.val, p.at ≠ step := by rw [hpsMid]; exact hnone
   obtain ⟨rfl, rfl, -⟩ := BeamcProofs.CertCheck.ApplySrcProjs.apply_src_projs_noop hasp hnone'
   exact ⟨npinK, fun _ _ h => h, hco0, nfB⟩

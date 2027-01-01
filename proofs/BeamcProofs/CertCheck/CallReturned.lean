@@ -2138,33 +2138,11 @@ theorem liftAsp_of_barrier {X : CutCtx World} {entryCsr' : Nat → BitVec 64}
     (hsafe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ0)
     (fa2 : Facts ar2)
     (hpsT : psT.src_projs = sp)
-    (hTags0 : ∀ {arB stB psMid psAsp},
-      certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) →
-      ∀ e ∈ stB.tags.val, ∀ a', arB.nodes.val[e.1.val]? ≠ some (.Load a' stB.epoch))
-    (hSizes0 : ∀ {arB stB psMid psAsp},
-      certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) →
-      ∀ e ∈ stB.sizes.val, ∀ a', arB.nodes.val[e.1.val]? ≠ some (.Load a' stB.epoch))
-    (hZone : ∀ {Zn' : BeamcProofs.CertCheck.Region.Zones} {arB stB psMid psAsp},
-      let hv' := BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt'
-      certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) →
-      ∀ a x, hv'.stable a = some x → a + 8 ≤ 2 ^ 64 ∧ Zn'.heap a 8)
-    (hMem : ∀ {arB stB psMid psAsp},
-      let hv' := BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt'
-      certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) →
-      ∀ M a x, ma pi ar0 w0 stB.epoch.val = some M → hv'.stable a = some x → M.read64 a = BitVec.ofNat 64 x.toNat)
-    (hHasMem : ∀ {arB stB psMid psAsp},
-      certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) →
-      ∃ M, ma pi ar0 w0 stB.epoch.val = some M)
     (hVal : ∀ {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
       {npin fz mv : Nat → Option (BitVec 64)} {arB stB psMid psAsp},
       certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) →
       ∀ w v x, w ∈ stB.terms.val → arB.nodes.val[w.val]? = some (.Val v) →
-        excVn psT ps' npin vn w.val = some (.Term, x) → σ0.frame.regs (slot X.entry v) = some x)
-    (hTermTy : ∀ {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
-      {npin : Nat → Option (BitVec 64)} {arB stB psMid psAsp},
-      certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) →
-      ∀ t ∈ stB.terms.val, ((wArena arB)[t.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true →
-        ∀ ty x, excVn psT ps' npin vn t.val = some (ty, x) → ty = .Term) :
+        excVn psT ps' npin vn w.val = some (.Term, x) → σ0.frame.regs (slot X.entry v) = some x) :
     LiftAsp X entryCsr' pin cm ma W σt' pi ci ar0 w0 psT ps' step ar2 st2 cur2 := by
   obtain ⟨n, m, rows, hmle, hopen, hpw, hrl, hflen, hidx, hline⟩ :=
     BeamcProofs.CertCheck.SrcProjSound.src_projs_step_seq hsp_src hstep huniq
@@ -2184,17 +2162,17 @@ theorem liftAsp_of_barrier {X : CutCtx World} {entryCsr' : Nat → BitVec 64}
       (σs' (min (k - (ss0.val + 1)) mP)).frame.regs (slot X.entry (Std.U32.ofNatCore v h))
     else none
   intro Zn' vn npin fz mv arB stB psMid psAsp R' npinB npinK hpw0 hpsMid hasp hco0 nfB
+    hTags0 hSizes0 hZone hMem hHasMem hTermTy
   have hsp_mid := hpsMid.trans hpsT
   have hres := BeamcProofs.CertCheck.ApplySrcProjs.cohAtP_apply_src_projs_barrier
     (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _)
-    hasp hco0 fa2 nfB (hTags0 hasp) (hSizes0 hasp) hpw0
-    (hZone hasp) (hMem hasp) (hHasMem hasp)
+    hasp hco0 fa2 nfB hTags0 hSizes0 hpw0 hZone hMem hHasMem
     (fun w v x hwm hw4 hvn => by
       dsimp only [valOfStep]
       rw [dif_pos v.hBounds, show Std.U32.ofNatCore v.val v.hBounds = v from UScalar.eq_of_val_eq rfl,
         Nat.zero_sub, Nat.zero_min, hσ0]
       exact hVal (vn := vn) (npin := npin) (fz := fz) (mv := mv) hasp w v x hwm hw4 hvn)
-    (hTermTy hasp)
+    hTermTy
     (valOfStep := valOfStep) (rows := rows)
     (by rw [hsp_mid]; exact hflen) hpw
     (fun idx h1 p hp x hx => by

@@ -1335,6 +1335,30 @@ open Classical in
 collection as `CPrem` asks (`P'` the environment of the epoch it opens), or at a call that moves nothing (`B_ADD`,
 `B_SUB`) the valuation after it at the old pins and the results'; the new zones the machine's. The value map is
 `excVn`'s: at a call that raised, a paired result means the raw word. -/
+/-- Target-side facts supplied by `BarTgt` to `LiftAsp` across `apply_src_projs` at a collecting barrier. -/
+abbrev AspFacts {World : Type} (X : CutCtx World) (ma : BeamcProofs.SsaSym.W.Openings)
+    (Zn' : BeamcProofs.CertCheck.Region.Zones) (σt' : BeamcProofs.Sim.MachEv.State World)
+    (vn' : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal))
+    (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (seg : opt_verify.seg.Segment)
+    (st : certcheck_mach.MState) (ps : certcheck_mach.path_check.P)
+    (cur : certcheck_mach.Cursor) (step : Std.U32)
+    (ar2 : BeamcCore.Opt.ssa_sym.sym.Arena) (st2 : certcheck_mach.MState)
+    (cur2 : certcheck_mach.Cursor) : Prop :=
+  ∀ vals ar1 res terms arB stB psMid psAsp,
+    BeamcProofs.CertCheck.EventBarrier.BarParts ar seg st ps cur step vals ar1 res terms arB stB cur2 →
+    psMid.src_proj_words.val = [] →
+    certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) →
+    (∀ e ∈ stB.tags.val, ∀ a', arB.nodes.val[e.1.val]? ≠ some (.Load a' stB.epoch)) ∧
+    (∀ e ∈ stB.sizes.val, ∀ a', arB.nodes.val[e.1.val]? ≠ some (.Load a' stB.epoch)) ∧
+    (∀ a x, (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt').stable a = some x →
+      a + 8 ≤ 2 ^ 64 ∧ Zn'.heap a 8) ∧
+    (∀ M a x, ma stB.epoch.val = some M →
+      (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt').stable a = some x →
+      M.read64 a = BitVec.ofNat 64 x.toNat) ∧
+    (∃ M, ma stB.epoch.val = some M) ∧
+    (∀ t ∈ stB.terms.val, ((wArena arB)[t.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true →
+      ∀ ty x, vn' t.val = some (ty, x) → ty = .Term)
+
 def BarTgt (Vo : (Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)) → (Nat → Option (BitVec 64)) → Prop)
     (X : CutCtx World) (entryCsr entryCsr' : Nat → BitVec 64) (pin : EntryPin) (W : SegCalls) (ci : Std.Usize)
     (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (ma : BeamcProofs.SsaSym.W.Openings)
@@ -1352,6 +1376,7 @@ def BarTgt (Vo : (Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)) → (Na
           (excVn psT ps' npin vn) npin fz ps'.lits ar
           seg st psT cur step y'.1 y'.2.1 y'.2.2.1 (CutEnvV X entryCsr pin ma Zn npin y psT)
           (CutEnvV X entryCsr' pin ma Zn' (barPin ps' npin fz y'.2.1 (Reads.ofState (seen X W ci σt' y').m) mv) y' ps') mv ∧
+        AspFacts X ma Zn' σt' (excVn psT ps' npin vn) ar seg st psT cur step y'.1 y'.2.1 y'.2.2.1 ∧
         ¬ BeamcProofs.CertCheck.MovedWords.isNcBar ps' y'.2.1.epoch.val) ∨
       (CohAtP (CutEnvV X entryCsr' pin ma Zn' (barPin ps' npin fz y'.2.1 (Reads.ofState (seen X W ci σt' y').m) mv) y' ps')
           Zn' (Reads.ofState (seen X W ci σt' y').m) (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') cm ma
@@ -1419,6 +1444,16 @@ abbrev LiftAsp {World : Type} (X : CutCtx World) (entryCsr' : Nat → BitVec 64)
         (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (cm pi ar0 w0) (ma pi ar0 w0)
         (excVn psT ps' npin vn) npinK ps'.lits (arB, stB) →
     BeamcProofs.CertCheck.FactDefs.NodeFacts arB stB (excVn psT ps' npin vn) →
+    (∀ e ∈ stB.tags.val, ∀ a', arB.nodes.val[e.1.val]? ≠ some (.Load a' stB.epoch)) →
+    (∀ e ∈ stB.sizes.val, ∀ a', arB.nodes.val[e.1.val]? ≠ some (.Load a' stB.epoch)) →
+    (∀ a x, (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt').stable a = some x →
+      a + 8 ≤ 2 ^ 64 ∧ Zn'.heap a 8) →
+    (∀ M a x, ma pi ar0 w0 stB.epoch.val = some M →
+      (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt').stable a = some x →
+      M.read64 a = BitVec.ofNat 64 x.toNat) →
+    (∃ M, ma pi ar0 w0 stB.epoch.val = some M) →
+    (∀ t ∈ stB.terms.val, ((wArena arB)[t.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true →
+      ∀ ty x, excVn psT ps' npin vn t.val = some (ty, x) → ty = .Term) →
     ∃ npinA : Nat → Option (BitVec 64),
       (∀ x w, npinK x = some w → npinA x = some w) ∧
       CohAtP (CutEnvV X entryCsr' pin (ma pi ar0 w0) Zn' npinB
@@ -1550,7 +1585,7 @@ theorem invBody_event_barrier (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryC
         (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (cm pi ar0 w0) (ma pi ar0 w0)
         (excVn psT ps' npin vn) npinA ps'.lits (ar2, st2) ∧
       BeamcProofs.CertCheck.FactDefs.NodeFacts ar2 st2 (excVn psT ps' npin vn) := by
-    rcases prem with ⟨hc_prem, _⟩ | ⟨hn_prem, hold, hmv, hfk, _⟩
+    rcases prem with ⟨hc_prem, hAsp, _⟩ | ⟨hn_prem, hold, hmv, hfk, _⟩
     · obtain ⟨vals, ar1, res, terms, arB, stB, psMid, psAsp, bp, hpw0, hspMid, hasp, hco0⟩ :=
         BeamcProofs.CertCheck.EventBarrier.cohAtP_event_barrier_c (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _)
           (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) bgc
@@ -1563,7 +1598,11 @@ theorem invBody_event_barrier (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryC
       obtain ⟨hpreB2, hovB2, -, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
       have hnoB : arB.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows ⟨hpreB2, hovB2⟩ fa.2.2.1
       have nfB := nodeFacts_of_barParts (Reads.ofState σt.m) bp hMv coh'.2.1 nfSt hnoB
-      obtain ⟨npinA0, moreA0, hcoA0, nf2⟩ := liftAsp Zn' vn npin fz mv arB stB psMid psAsp hpw0 hspMid hasp hco0 nfB
+      obtain ⟨hTags0, hSizes0, hZone, hMem, hHasMem, hTermTy⟩ :=
+        hAsp vals ar1 res terms arB stB psMid psAsp bp hpw0 hasp
+      obtain ⟨npinA0, moreA0, hcoA0, nf2⟩ :=
+        liftAsp Zn' vn npin fz mv arB stB psMid psAsp hpw0 hspMid hasp hco0 nfB
+          hTags0 hSizes0 hZone hMem hHasMem hTermTy
       let npinA : Nat → Option (BitVec 64) := fun x => (npinB x).or (npinA0 x)
       have hcoA : BeamcProofs.CertCheck.Walk.CohAtP (CutEnvV X entryCsr' pin (ma pi ar0 w0) Zn' npinB
           (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps') Zn' R'
