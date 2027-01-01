@@ -2450,12 +2450,17 @@ theorem pair_resumableSyncOf_drain
     rw [← statesAgree_pid_eq agree, ← statesAgree_world_eq agree]
     exact hsync
   have srcSyncR : ReachableSync runtime commutes drainPrefix
-      (resumeStep (LiftGuard.sourceStep runtime folded)) start s :=
-    reachableSync_extend_resumed entry.1 srcR
+      (resumeStep (LiftGuard.sourceStep runtime folded)) start s := by
+    obtain ⟨n, tr, hseg⟩ := srcR
+    exact reachableSync_extend entry.1 (by
+      induction hseg with
+      | nil _ => exact .refl _
+      | @cons x hd y z _ _ hs _ ih =>
+        exact .step (by simp [resumeStep, hs]) ih)
   let entry' : (resumableSyncOf prefixSteps quiet covered).Entry
       (drainState s pending w') (drainState t pending w') :=
     ⟨.drain srcSyncR hsync, pairsSync_drain_agree agree tgtSyncR hsyncT⟩
-  exact ⟨drainState s pending w', drainState t pending w', entry', .refl _, .refl _,
+  exact ⟨drainState s pending w', drainState t pending w', entry', ⟨0, [], .nil _⟩, ⟨0, [], .nil _⟩,
     (resumableSyncOf prefixSteps quiet covered).cover entry' |>.initial⟩
 
 /-- Clean 4-case `RelR` dispatcher proving `canSyncOfSyncWeak` for `resumableSyncOf` at any state
@@ -2473,7 +2478,7 @@ theorem canSyncOfSyncWeak_of_relR
     (quiet : eraseInternalEvents prefixEvents = [])
     (covered : JoinedCoveredSync runtime commutes drainPrefix core folded lifted start landed
       (fun a b => LiftMixed.StatesAgree core lifted a b ∨ waiting a b))
-    (hpre : ∀ {r s0 t0 s' t' : FullMachine.State World} {events raw pre : Trace} {n j k : Nat},
+    (hpre : ∀ {s0 t0 s' t' : FullMachine.State World} {events raw pre : Trace} {r n j k : Nat},
       LiftResumable.Pair (resumableSyncOf prefixSteps quiet covered) s0 t0 →
       LiftResumable.Pair (resumableSyncOf prefixSteps quiet covered) s' t' →
       LiftResumable.Span (runtime := runtime) (source := folded) (target := lifted)
@@ -2487,7 +2492,7 @@ theorem canSyncOfSyncWeak_of_relR
         SyncStep runtime s0.process.pid commutes drainPrefix s0.process.world pending w' →
         ∃ r', LiftResumable.RelR (resumableSyncOf prefixSteps quiet covered) r'
           (drainState t pending w') (drainState s0 pending w'))
-    (hpost : ∀ {r s0 t0 s' t' : FullMachine.State World} {events raw pre : Trace} {n j k r0 : Nat},
+    (hpost : ∀ {s0 t0 s' t' : FullMachine.State World} {events raw pre : Trace} {r n j k r0 : Nat},
       LiftResumable.Span (runtime := runtime) (source := folded) (target := lifted)
         s0 t0 s' t' events raw n j →
       j < k → k < n →
@@ -2517,7 +2522,7 @@ theorem canSyncOfSyncWeak_of_relR
       LiftGuard.sourceStep runtime folded s = .next events s' →
       eraseInternalEvents events = [] →
       LiftResumable.Pair (resumableSyncOf prefixSteps quiet covered) s' t →
-      LiftResumable.sourceRank folded s' < LiftResumable.sourceRank folded s →
+      LiftReverse.sourceRank folded s' < LiftReverse.sourceRank folded s →
       t.process.pid = s.process.pid ∧
       t.process.world = s.process.world ∧
       ∀ pending w',
