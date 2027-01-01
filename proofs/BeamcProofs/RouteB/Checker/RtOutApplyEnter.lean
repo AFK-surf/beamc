@@ -355,7 +355,7 @@ private theorem resume_function_caught (R0 : Reads) (S : ProgStat P abiReal row 
     have htrav' : R.Trav g c k0 (i + 1) (kr, 0) := by rwa [← chOf_length p (i + 1)]
     have hr := runsExc xh hxh kr hret htrav' rest e pr safe tb hpcK hretReg hexc htn
     obtain ⟨_, _, _, -, -, -, rfl, -, -, hinv⟩ :=
-      BeamcProofs.CertCheck.CallAt.inv_call R0 CutStepGlue.gcGrows CutStepGlue.gcGrows.2 F.call FF.link FF.lits FF.paths FF.acc hp hx hl hsrc hI hr
+      BeamcProofs.CertCheck.CallMove.inv_call R0 CutStepGlue.gcGrows CutStepGlue.gcGrows.2 F.call FF.link FF.lits FF.paths FF.acc hp hx hl hsrc hI hr
         (r.opens (g := g) htrav'.1 _ _)
     exact inv_congr hinv same
   intro kr hret trav rest ts vals σs' back safe tb rt repr
@@ -911,7 +911,6 @@ theorem enter_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSt
       · exact hd3.clear q hq
   · exact EntryCsrOf.entryCsr_enter reg34 S.ret.fc slots34 le34 csr3
 
-/-- At a `resolver_handler_call_at` position `pos`, the `CallInd` at `pos + 3` satisfies
 /-- A `resolver_handler_call_at` call site's `CallInd` (at `pos + 3`) satisfies `MacroBounds.LocalCheckOrLabel`
 (its return address `pos + 4` is `Label l_chk`, followed by `CmpRI cret, THE_NON_VALUE; Jcc Eq, h1` jumping to the
 non-propagating handler `h1`). -/
