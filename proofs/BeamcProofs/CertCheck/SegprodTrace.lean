@@ -716,8 +716,9 @@ theorem jcc_ext {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
                 have e6 : Ext p5 p6 := push_edge_ext hp6
                 refine e6.trans ?_
                 obtain ⟨cf2, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                split at h
-                · obtain ⟨i2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                cases cf2 with
+                | Continue val2 =>
+                  obtain ⟨i2, -, h⟩ := (bind_eq_ok _ _ _).mp h
                   obtain ⟨⟨ssc, backc⟩, hmc, h⟩ := (bind_eq_ok _ _ _).mp h
                   obtain ⟨i3, -, h⟩ := (bind_eq_ok _ _ _).mp h
                   obtain ⟨⟨ss1, back1⟩, hm1, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -748,7 +749,8 @@ theorem jcc_ext {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
                       cases hks : ss1.kind <;> rw [hks] at hsk <;>
                         simp only [Result.ok.injEq] at hsk <;> subst hsk <;> rfl)
                   exact ec.trans e1s
-                · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                | Break _ =>
+                  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
                   have ep := Result.ok_injective h
                   have epp : p' = p6 := (Prod.mk.inj (Prod.mk.inj ep).2).1.symm
                   subst epp; exact Ext.refl _

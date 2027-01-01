@@ -616,8 +616,9 @@ theorem jcc_new {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
                 obtain ⟨⟨_, p6⟩, hp6, h⟩ := (bind_eq_ok _ _ _).mp h
                 refine (push_edge_new hp6).trans ?_
                 obtain ⟨cf2, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                split at h
-                · obtain ⟨i2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                cases cf2 with
+                | Continue val2 =>
+                  obtain ⟨i2, -, h⟩ := (bind_eq_ok _ _ _).mp h
                   obtain ⟨⟨ssc, backc⟩, hmc, h⟩ := (bind_eq_ok _ _ _).mp h
                   obtain ⟨i3, -, h⟩ := (bind_eq_ok _ _ _).mp h
                   obtain ⟨⟨ss1, back1⟩, hm1, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -656,7 +657,8 @@ theorem jcc_new {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
                       rw [hlc] at hj
                       omega⟩
                   exact ec.trans e1s
-                · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                | Break _ =>
+                  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
                   have ep := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
                   subst ep; exact .refl _
               | Break _ =>
