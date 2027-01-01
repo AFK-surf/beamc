@@ -48,6 +48,7 @@ theorem chainSyncAt_of_stage {World : Type} {runtime : Runtime World}
     {source : StepFn (State World)} {srcStart : State World}
     (call : ExportedCall) (process : Process World) (s t : Point)
     (valid : call.ValidFor A)
+    (runtimeLinked : A.RuntimeLinked runtime)
     (hs : call.entry A = some s) (ht : call.entry B = some t)
     (lift : SafeHopSyncAt runtime commutes drainPrefix canSyncCore canSyncSrc
       (FullSsa.step runtime A) source (State.initial s process call.args) srcStart)
@@ -62,7 +63,7 @@ theorem chainSyncAt_of_stage {World : Type} {runtime : Runtime World}
   obtain ⟨A', B', hA', hB', _, _, _, hop⟩ := stage
   rw [linkedA] at hA'; cases hA'
   rw [linkedB] at hB'; cases hB'
-  obtain ⟨low⟩ := hop call process s t linkedA valid hs ht safeLow
+  obtain ⟨low⟩ := hop call process s t runtimeLinked valid hs ht safeLow
   exact chainSyncAt lift low (hcs low)
 
 end BeamcProofs.Top.CutChainSync
