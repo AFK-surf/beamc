@@ -3332,7 +3332,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         obtain ⟨hs, a', _, _, _, _, ha', -⟩ := A.bar
         exact ⟨hg, ci, hs, _, cl, (List.getElem?_eq_some_iff.mp ha').1, A.call, rfl, fun l h => by
           rw [hcop] at h; cases h⟩
-      refine ⟨⟨n0, hopS⟩, next, fun m hm e h => ?_, ?_, ?_, hr⟩
+      refine ⟨⟨n0, hopS⟩, next, fun m hm e h => ?_, ?_, ?_, ?_, hr⟩
       · obtain ⟨op', ho, hs'⟩ := r.stub m hm h
         have ho' : P.prog.opAt (R.T.st m).func (R.T.st m).m.pc = some op' := ho
         rw [e, hopS] at ho'; cases ho'
@@ -3357,7 +3357,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         have := K.jcc.symm.trans hjcc
         cases this
         rw [K.prop] at hnp
-        cases hnp
+        exact absurd (Result.ok_injective hnp) (by decide)
     -- extract RowSem.holds .prim
     have hholds := sat
     unfold MachEv.RowSat at hholds
