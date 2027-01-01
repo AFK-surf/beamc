@@ -1506,8 +1506,7 @@ private theorem termWord_back_of_ne {s s4 : MState} {w1 b : U32} {k : I64} {wd :
         cases sl1 with | mk l1 p1 b1 =>
         cases sl2 with | mk l2 p2 b2 =>
         obtain ⟨hn, hp⟩ := listN_eq h
-        have hl : l1 = l2 := UScalar.eq_of_val_eq hn
-        subst hl
+        subst hn
         have hp' : p1 = p2 := by simpa using hp
         subst hp'
         rfl
@@ -1541,8 +1540,7 @@ private theorem termWord_back_of_ne {s s4 : MState} {w1 b : U32} {k : I64} {wd :
           cases sl1 with | mk l1 p1 b1 =>
           cases sl2 with | mk l2 p2 b2 =>
           obtain ⟨hn, hp⟩ := listN_eq h
-          have hl : l1 = l2 := UScalar.eq_of_val_eq hn
-          subst hl
+          subst hn
           have hp' : p1 = p2 := by simpa using hp
           subst hp'
           rfl

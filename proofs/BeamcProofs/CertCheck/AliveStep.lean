@@ -328,6 +328,8 @@ theorem barrier_alive (bgc : BarrierGcGrowsP) {s : opt_verify.seg.Segment}
   · subst hb
     have g := finishBarrier_grow bgc hf
     peel_bind h as st1' with hrec
+    peel_bind h as ⟨ar4, st2', psAsp⟩ with hasp
+    obtain ⟨gAsp, hepAsp, halAsp, hbarAsp⟩ := asp_spec hasp
     peel_bind h as L
     peel_bind h as v13
     peel_bind h
@@ -342,10 +344,10 @@ theorem barrier_alive (bgc : BarrierGcGrowsP) {s : opt_verify.seg.Segment}
       have e := Result.ok_injective h
       simp only [Prod.mk.injEq, true_and] at e
       obtain ⟨rfl, rfl, rfl, -⟩ := e
-      refine ⟨vals, ar1, res, now, prev, hv, l1, g, hpv, ?_, fun u hu => ?_, ?_⟩
-      · exact push_val h12
+      refine ⟨vals, ar1, res, now, prev, hv, l1, g.trans gAsp, hpv, ?_, fun u hu => ?_, ?_⟩
+      · simpa [halAsp] using push_val h12
       · simpa [BeamcProofs.Ssa.deref_val] using boundary_alive_sub hnow u hu
-      · exact push_val h16
+      · simpa [hbarAsp] using push_val h16
     · peel_bind h as now with hc
       peel_bind h as now1 with hnow
       peel_bind h as v11 with h12
@@ -355,9 +357,9 @@ theorem barrier_alive (bgc : BarrierGcGrowsP) {s : opt_verify.seg.Segment}
       obtain ⟨rfl, rfl, rfl, -⟩ := e
       rw [BeamcProofs.SsaSym.Ext.clone_u32] at hc
       obtain rfl := Result.ok_injective hc
-      refine ⟨vals, ar1, res, now1, prev, hv, l1, g, hpv, ?_, tgt_event_loop2_sub hnow, ?_⟩
-      · exact push_val h12
-      · exact push_val h16
+      refine ⟨vals, ar1, res, now1, prev, hv, l1, g.trans gAsp, hpv, ?_, tgt_event_loop2_sub hnow, ?_⟩
+      · simpa [halAsp] using push_val h12
+      · simpa [hbarAsp] using push_val h16
   · have e := Result.ok_injective h
     simp only [Prod.mk.injEq] at e
     exact absurd e.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])

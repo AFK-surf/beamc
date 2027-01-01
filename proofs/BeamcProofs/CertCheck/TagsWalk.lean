@@ -869,11 +869,14 @@ theorem tgt_event_facts (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt
     · subst hb
       peel_bind h as st1' with hrec
       obtain ⟨cs, rfl⟩ := BeamcProofs.CertCheck.TgtBarrier.record_ctx_slots_eq hrec
+      peel_bind h as ⟨ar4, st2', psAsp⟩ with hasp
+      obtain ⟨hpreAsp, hovAsp, ⟨tsA, tgA, szA, hst2A⟩, -⟩ :=
+        BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
       peel_bind h as L
       peel_bind h as v13
       peel_bind h
       peel_bind h as b1
-      obtain ⟨ear, est⟩ : ar3 = ar2 ∧ { st1 with ctx_slots := cs } = st2 := by
+      obtain ⟨ear, est⟩ : ar4 = ar2 ∧ st2' = st2 := by
         change (ite _ _ _) = _ at h
         rw [ite_eq_iff] at h
         rcases h with ⟨-, h⟩ | ⟨-, h⟩
@@ -893,11 +896,11 @@ theorem tgt_event_facts (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt
           simp only [Prod.mk.injEq] at e
           obtain ⟨-, rfl, rfl, -, -⟩ := e
           exact ⟨rfl, rfl⟩
-      rw [← est]
+      rw [← est, hst2A]
       intro e he
       rcases (finishBarrier_facts R hf).1 e he with h1 | ⟨ep', w', hm⟩
       · exact .inl h1
-      · exact .inr fun _ => hmv (ep', w', e.1) (by rw [← est]; exact hm)
+      · exact .inr fun _ => hmv (ep', w', e.1) (by rw [← est, hst2A]; exact hm)
     · ok_inj h
       exact absurd h.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])
   | Branch step cond taken =>
