@@ -161,6 +161,24 @@ theorem handler_ok {f : BeamcCore.Opt.ssa.SsaFunction} (st : BeamcProofs.Ssa.Str
   simp only [hn] at hv
   omega
 
+/-- **The block of a `CallApply` exception edge** takes no parameter, and its id is not `NONE`. -/
+theorem handler_ok_apply {f : BeamcCore.Opt.ssa.SsaFunction} (st : BeamcProofs.Ssa.StructOK f)
+    (small : f.blocks.val.length < 2 ^ 32) {b k : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock}
+    {d m fn : BeamcCore.Opt.ssa.ValId} {xs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    {t : BeamcCore.Opt.ssa.BlockId} (hb : f.blocks.val[b]? = some sb)
+    (hi : sb.instrs.val[k]? = some (.CallApply d m fn xs (some t))) :
+    (t : Std.U32) ≠ ssa_sym.sym.NONE ∧ ∃ tb, f.blocks.val[t.val]? = some tb ∧ tb.params.val = [] := by
+  obtain ⟨lt, rfl⟩ := List.getElem?_eq_some_iff.mp hb
+  obtain ⟨li, e⟩ := List.getElem?_eq_some_iff.mp hi
+  have h := (st.2 b lt).2 k li
+  rw [e] at h
+  obtain ⟨ht, hp⟩ := h t rfl
+  refine ⟨fun he => ?_, _, List.getElem?_eq_getElem ht, hp⟩
+  have hv := congrArg (·.val) he
+  have hn : (ssa_sym.sym.NONE : Std.U32).val = 4294967295 := by unfold ssa_sym.sym.NONE; rfl
+  simp only [hn] at hv
+  omega
+
 /-- **The block of a `MapGetElements` failure edge** takes no parameter, and its id is not `NONE`. -/
 theorem prim_handler_ok {f : BeamcCore.Opt.ssa.SsaFunction} (st : BeamcProofs.Ssa.StructOK f)
     (small : f.blocks.val.length < 2 ^ 32) {b k : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock}
@@ -184,6 +202,18 @@ theorem callBif_sym_exit {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCo
     {d : BeamcCore.Opt.ssa.ValId} {m fn : Std.U32} {xs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
     {t : BeamcCore.Opt.ssa.BlockId} {args : Slice Std.U32} {s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym}
     (h : certcheck_mach.path_check.instr_sym ar f (.CallBif d m fn xs (some t)) args = ok (s3, ar2)) :
+    s3.exit = some t := by
+  unfold certcheck_mach.path_check.instr_sym at h
+  simp only [Std.bind_ok] at h
+  obtain ⟨defs, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective h)
+  rfl
+
+/-- **`instr_sym` of a `CallApply` with an exception edge records that edge as `exit`.** -/
+theorem callApply_sym_exit {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
+    {d m fn : BeamcCore.Opt.ssa.ValId} {xs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    {t : BeamcCore.Opt.ssa.BlockId} {args : Slice Std.U32} {s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym}
+    (h : certcheck_mach.path_check.instr_sym ar f (.CallApply d m fn xs (some t)) args = ok (s3, ar2)) :
     s3.exit = some t := by
   unfold certcheck_mach.path_check.instr_sym at h
   simp only [Std.bind_ok] at h
@@ -300,14 +330,23 @@ theorem pos_uniq {X : CutCtx World} {b b' k k' : Nat} {sb sb' : BeamcCore.Opt.ss
 raises on the operands there, and the source's step ends in `σ'`. (`isApply`, `exports`: with a handler landing on the
 edge the row is a protected import call, which is the builtin's only if the export table says so.) -/
 def RaisedStep (X : CutCtx World) (σ1 σ' : State World) : Prop :=
-  ∃ (b k : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) (d : BeamcCore.Opt.ssa.ValId) (m fn : Std.U32)
+  (∃ (b k : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) (d : BeamcCore.Opt.ssa.ValId) (m fn : Std.U32)
     (xs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (t : BeamcCore.Opt.ssa.BlockId), ∃ vs exc process trace e,
     X.f.blocks.val[b]? = some sb ∧ sb.instrs.val[k]? = some (.CallBif d m fn xs (some t)) ∧
     σ1.frame.point.pc = blockPc X.f X.base b + k ∧
     (xs.val.map (operand X.entry)).mapM (FullSsa.Operand.read σ1.frame.regs) = some vs ∧
     X.runtime.callBif σ1.process σ1.currentModule m.val fn.val vs = (.raised exc, process, trace) ∧
     X.runtime.isApply m.val fn.val vs.length = false ∧ X.code.exports m.val fn.val vs.length = .builtin ∧
-    BeamcProofs.Top.resumeStep (FullSsa.step X.runtime X.code) σ1 = .next e σ'
+    BeamcProofs.Top.resumeStep (FullSsa.step X.runtime X.code) σ1 = .next e σ') ∨
+  (∃ (b k : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) (d m fn : BeamcCore.Opt.ssa.ValId)
+    (xs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (t : BeamcCore.Opt.ssa.BlockId)
+    (xt : BeamcProofs.Spec.FullSsa.ExceptionTarget),
+    X.f.blocks.val[b]? = some sb ∧ sb.instrs.val[k]? = some (.CallApply d m fn xs (some t)) ∧
+    σ1.frame.point.pc = blockPc X.f X.base b + k ∧
+    BeamcProofs.Opt.Extracted.CoreToFullSsa.exceptionTarget X.f X.base t = some xt ∧
+    σ'.currentModule = X.m ∧ σ'.frame.point.pc = blockPc X.f X.base t.val ∧
+    σ'.frame.regs = σ1.frame.regs ∧
+    BeamcProofs.Top.SafeFrom (BeamcProofs.Spec.FullSsa.step X.runtime X.code) σ')
 
 set_option maxHeartbeats 3000000 in
 /-- **`SrcPart` across a paired barrier whose call raised.** `run`, `stop`: the source's silent run to the row, one for
@@ -395,9 +434,22 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
   have gz : arS.nodes.val <+: z.1.nodes.val := ext_prefix (g.2 nov (by omega))
   obtain ⟨link', vin'⟩ := ValLinkV.grow gz vin link
   have pendZ : PendVal pw z.1 psT vn Es := pend.of_push gz rfl fun _ hb => hb
-  obtain ⟨b1, k1, sb1, d, m, fn, xs, t, vs, exc, pr, trc, e, hb1, hi1, hpc1, hrd, hcb, hna, hbi, hres⟩ := row
+  obtain ⟨b1, k1, sb1, ins1, hb1, hi1, hpc1, t, ht_ins1, tne, tb, htb, hpar⟩ :
+      ∃ (b1 k1 : Nat) (sb1 : BeamcCore.Opt.ssa.SsaBlock) (ins1 : BeamcCore.Opt.ssa.SsaInstr),
+        X.f.blocks.val[b1]? = some sb1 ∧ sb1.instrs.val[k1]? = some ins1 ∧
+        σ1.frame.point.pc = blockPc X.f X.base b1 + k1 ∧
+        ∃ t : BeamcCore.Opt.ssa.BlockId,
+          (∃ d m fn xs, ins1 = .CallBif d m fn xs (some t)) ∨
+          (∃ d m fn xs, ins1 = .CallApply d m fn xs (some t)) ∧
+          (t : Std.U32) ≠ ssa_sym.sym.NONE ∧
+          ∃ tb, X.f.blocks.val[t.val]? = some tb ∧ tb.params.val = [] := by
+    rcases row with ⟨b1, k1, sb1, d, m, fn, xs, t, _, _, _, _, _, hb1, hi1, hpc1, -⟩ |
+      ⟨b1, k1, sb1, d, m, fn, xs, t, _, hb1, hi1, hpc1, -⟩
+    · obtain ⟨tne, tb, htb, hpar⟩ := handler_ok S.struct small hb1 hi1
+      exact ⟨b1, k1, sb1, _, hb1, hi1, hpc1, t, .inl ⟨d, m, fn, xs, rfl⟩, tne, tb, htb, hpar⟩
+    · obtain ⟨tne, tb, htb, hpar⟩ := handler_ok_apply S.struct small hb1 hi1
+      exact ⟨b1, k1, sb1, _, hb1, hi1, hpc1, t, .inr ⟨d, m, fn, xs, rfl⟩, tne, tb, htb, hpar⟩
   have lt1 := (List.getElem?_eq_some_iff.mp hi1).1
-  obtain ⟨tne, tb, htb, hpar⟩ := handler_ok S.struct small hb1 hi1
   rcases h5 with ⟨z', hstep, hl, hq⟩ | ⟨hidx, arm, ts, ar', ps1, w', hterm, -, -⟩ | hrais
   · -- the path claims that the call came back
     refine (hoff ?_).elim
@@ -512,7 +564,11 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
     rw [hse, hke, hi1] at hins'
     obtain rfl := Option.some.inj hins'
     obtain ⟨handler, hexit, hex⟩ := hexc
-    rw [callBif_sym_exit hsym] at hexit
+    have h_sym_ex : s3.exit = some t := by
+      rcases ht_ins1 with ⟨d, m, fn, xs, rfl⟩ | ⟨d, m, fn, xs, rfl⟩
+      · exact callBif_sym_exit hsym
+      · exact callApply_sym_exit hsym
+    rw [h_sym_ex] at hexit
     have hh : handler = t := by
       unfold certcheck_mach.path_check.exit_block at hexit
       exact (Result.ok_injective hexit).symm
@@ -571,17 +627,37 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
     unfold certcheck_mach.path_check.is_prim_branch_only at his'
     split at his'
     · rename_i hk1
-      unfold certcheck_mach.path_check.barrier_key at hkey'
-      obtain ⟨_, -, hb1'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey'
-      obtain ⟨_, -, hb2'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1'
-      obtain ⟨_, -, hb3'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb2'
-      have := Option.some.inj (Result.ok_injective hb3')
-      rw [← this] at hk1
-      simp only [certcheck_mach.path_check.B_PRIM, certcheck_mach.path_check.B_CALL_BIF] at hk1
-      exact absurd hk1 (by decide)
+      rcases ht_ins1 with ⟨d, m, fn, xs, rfl⟩ | ⟨d, m, fn, xs, rfl⟩
+      · unfold certcheck_mach.path_check.barrier_key at hkey'
+        obtain ⟨_, -, hb1'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey'
+        obtain ⟨_, -, hb2'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1'
+        obtain ⟨_, -, hb3'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb2'
+        have := Option.some.inj (Result.ok_injective hb3')
+        rw [← this] at hk1
+        simp only [certcheck_mach.path_check.B_PRIM, certcheck_mach.path_check.B_CALL_BIF] at hk1
+        exact absurd hk1 (by decide)
+      · unfold certcheck_mach.path_check.barrier_key at hkey'
+        obtain ⟨_, -, hb1'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey'
+        obtain ⟨_, -, hb2'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1'
+        obtain ⟨_, -, hb3'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb2'
+        obtain ⟨_, -, hb4'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb3'
+        split at hb4'
+        · obtain ⟨_, -, hb5'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb4'
+          have := Option.some.inj (Result.ok_injective hb5')
+          rw [← this] at hk1
+          simp only [certcheck_mach.path_check.B_PRIM, certcheck_mach.path_check.B_CALL_APPLY] at hk1
+          exact absurd hk1 (by decide)
+        · have := Option.some.inj (Result.ok_injective hb4')
+          rw [← this] at hk1
+          simp only [certcheck_mach.path_check.B_PRIM, certcheck_mach.path_check.B_CALL_APPLY] at hk1
+          exact absurd hk1 (by decide)
     · exact absurd (Result.ok_injective his') (by decide)
   obtain ⟨-, hx, key, rr, ar3, ps1, w1, ps2, hkey, hp, nov3, -, hnm, hex, hcl⟩ := id tk
-  have htt : t = t' := Option.some.inj ((callBif_sym_exit hsym).symm.trans hx)
+  have h_sym_ex : s3.exit = some t := by
+    rcases ht_ins1 with ⟨d, m, fn, xs, rfl⟩ | ⟨d, m, fn, xs, rfl⟩
+    · exact callBif_sym_exit hsym
+    · exact callApply_sym_exit hsym
+  have htt : t = t' := Option.some.inj (h_sym_ex.symm.trans hx)
   rw [htt] at htb
   -- where the walk is: at the edge's block, or past the last one
   have sync : SrcSync X pi (cutBlock X c) arS0 psS0 wS0 t'.val 0 z'.1 z'.2.1 := by
@@ -597,8 +673,11 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
       obtain ⟨bb, hbb, hbv⟩ := Option.map_eq_some_iff.mp h2.blk
       rw [hbl] at harm hbb
       refine .inr ⟨hpc, hpx, _, t', a, bi1, false, h1.tail hs1, ?_, ha,
-        ⟨bb, arm, fr, sb, t, hbb, harm, by rw [hbv]; exact h2.hsb, hfr, frn, .inl ⟨d, m, fn, xs, by rw [frv]; exact hins⟩⟩,
+        ⟨bb, arm, fr, sb, t, hbb, harm, by rw [hbv]; exact h2.hsb, hfr, frn, ?_⟩,
         rfl, rfl⟩
+      · rcases ht_ins1 with ⟨d, m, fn, xs, rfl⟩ | ⟨d, m, fn, xs, rfl⟩
+        · exact .inl ⟨d, m, fn, xs, by rw [frv]; exact hins⟩
+        · exact .inr ⟨d, m, fn, xs, by rw [frv]; exact hins⟩
       unfold walkBody certcheck_mach.path_check.src_walk_loop1.body
       simp
   obtain ⟨⟨novL, bdL, fuL⟩, -, logL, -, -⟩ := src_sync_facts_of hA hs sync hnb0 (fun _ he => absurd he hne)
@@ -618,21 +697,45 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
     rw [show z.2.1.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn, hbS] at h
     exact (Option.some.inj h).symm
   -- the source's step
-  obtain ⟨s', tr', hres', -, md', pc', env', -, reach'⟩ :=
-    BeamcProofs.SsaSym.Ext.src_taken_exc_sound X.runtime X.code X.names (base := X.base) (m := X.m)
-      (entry := X.entry) (link := X.link) (E := Es)
-      (S.rows _ (List.getElem?_eq_some_iff.mp hsb).1) hsb hins huses hsy nov1 hnn hsym nov2 tk ha
-      (bind_params_nil htb hpar ha psr) ⟨at1.md, by rw [h2.hbu]; exact at1.pc⟩ (by rw [h2.hbu]; exact at1.env)
-      at1.ok.2.1.1 bdL S.uniq S.pscope (by rw [h2.hbu]; exact at1.reach)
-      (fun _ _ _ _ _ _ q1 q2 _ => ((BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ q1).trans
-        (BeamcProofs.RouteB.Checker.SrcFrame.gt_exc_decide _ q2)).2 novL (by simp only; omega))
-      wf1.1 at1.safe (by
-        intro dst ma fa ys _ _ _ _ _ _ he _ _
-        cases he
-        exact ⟨vs, exc, pr, trc, hrd, hcb, hna, hbi⟩) S.raw
-  obtain rfl : σ' = s' := by
-    rw [hres] at hres'
-    injection hres'
+  have ⟨md', pc', env', reach', safe'⟩ :
+      σ'.currentModule = X.m ∧ σ'.frame.point.pc = blockPc X.f X.base t'.val ∧
+      BeamcProofs.SsaSym.Ext.EnvDenote (absArena z'.1) Es X.f X.entry psr σ'.frame.regs (t'.val, 0) ∧
+      BeamcProofs.Opt.Extracted.Sroa.PReach X.f (t'.val, 0) ∧
+      BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ' := by
+    rcases row with ⟨b1', k1', sb1', d, m, fn, xs, t0, vs, exc, pr, trc, e, hb1', hi1', hpc1', hrd, hcb, hna, hbi, hres⟩ |
+      ⟨b1', k1', sb1', d, m, fn, xs, t0, xt, hb1', hi1', hpc1', het, md', pc', regs', safe'⟩
+    · obtain ⟨hse', hke'⟩ := pos_uniq hb1' h2.hsb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hi1').1)
+        (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (hpc1'.symm.trans at1.pc)
+      have h' := hins; rw [hse', hke', hi1'] at h'
+      obtain rfl := Option.some.inj h'
+      obtain ⟨s', tr', hres', -, md', pc', env', -, reach'⟩ :=
+        BeamcProofs.SsaSym.Ext.src_taken_exc_sound X.runtime X.code X.names (base := X.base) (m := X.m)
+          (entry := X.entry) (link := X.link) (E := Es)
+          (S.rows _ (List.getElem?_eq_some_iff.mp hsb).1) hsb hins huses hsy nov1 hnn hsym nov2 tk ha
+          (bind_params_nil htb hpar ha psr) ⟨at1.md, by rw [h2.hbu]; exact at1.pc⟩ (by rw [h2.hbu]; exact at1.env)
+          at1.ok.2.1.1 bdL S.uniq S.pscope (by rw [h2.hbu]; exact at1.reach)
+          (fun _ _ _ _ _ _ q1 q2 _ => ((BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ q1).trans
+            (BeamcProofs.RouteB.Checker.SrcFrame.gt_exc_decide _ q2)).2 novL (by simp only; omega))
+          wf1.1 at1.safe (by
+            intro dst ma fa ys _ _ _ _ _ _ he _ _
+            cases he
+            exact ⟨vs, exc, pr, trc, hrd, hcb, hna, hbi⟩) S.raw
+      obtain rfl : σ' = s' := by rw [hres] at hres'; injection hres'
+      exact ⟨md', pc', env', reach', BeamcProofs.SsaSym.Ext.safeFrom_next at1.safe hres⟩
+    · obtain ⟨hse', hke'⟩ := pos_uniq hb1' h2.hsb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hi1').1)
+        (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (hpc1'.symm.trans at1.pc)
+      have h' := hins; rw [hse', hke', hi1'] at h'
+      have ht0_eq : t0 = t' := by
+        have := callApply_sym_exit (h' ▸ hsym)
+        exact Option.some.inj (this.symm.trans hx)
+      subst ht0_eq
+      refine ⟨md', pc', ?_, ?_, safe'⟩
+      · rw [regs']
+        have h1 := bind_params_nil htb hpar ha psr
+        have h2 := BeamcProofs.SsaSym.Ext.envDenote_of_params_nil (E := Es) (ar := absArena z'.1)
+          (by rw [h2.hbu]; exact at1.env) htb hpar h1
+        exact h2
+      · exact BeamcProofs.Opt.Extracted.Sroa.PReach.step_exc (by rw [h2.hbu]; exact at1.reach) hsb hins (by simp [ht0_eq])
   -- no pending value is a result of the call: the path's results are `Fresh`
   have evn : excVn psT ps' npin vn = vn := by
     refine excVn_eq fun x hpx' hrx _ => ?_
