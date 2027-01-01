@@ -27,12 +27,23 @@ open BeamcProofs.Sim
 
 variable {World : Type} {P : WProg World}
 
+/-- A taken `Jcc Eq` at `q + 2` of a `try/catch` `ApplyMfa` handler call (`Jcc Eq, l_rerr`):
+jumps into the cold trampoline that sets `retReg = TERM_THE_NON_VALUE` and jumps to `l_chk`. -/
+def TrampolineJump (P : WProg World) (s : MachEv.State World) : Prop :=
+  ∃ (q : Usize) (c : MachEv.Callee) (l : U32),
+    s.m.pc = q.val + 2 ∧
+    P.tbl.calleeAt P.prog s.func q.val = some c ∧ ResolverCallee c ∧
+    BeamcCore.CertCheck.mach_verify.segprod.resolver_handler_call_at (P.W s.func).p0 (P.W s.func).mf q = ok true ∧
+    opOf P s = some (.Jcc .Eq l) ∧
+    s.m.condition .Eq = some true
+
 /-- **The absorbed op's step at position `i`** of the run `st`, in function `g`. -/
 def AbsorbedAt (P : WProg World) (st : Nat → MachEv.State World) (g i : Nat) : Prop :=
   ∀ (ca : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (q : Usize), (st i).func = g →
     (st i).m.pc = ca.pos.val → ca.r = .Ok (.Goto q) →
     ca.pA.steps.val.length = ca.pB.steps.val.length → CallOk (P.W g).p0 ca →
-    ((st (i + 1)).func = g ∧ (st (i + 1)).m.pc = q.val) ∨ UnwindJump P (st i) ∨ HandlerJump P (st i)
+    ((st (i + 1)).func = g ∧ (st (i + 1)).m.pc = q.val) ∨ UnwindJump P (st i) ∨
+      HandlerJump P (st i) ∨ TrampolineJump P (st i)
 
 /-- **One absorbed op's step** along the run `st` from position `k` in function `g`. -/
 def AbsorbedStep (P : WProg World) (st : Nat → MachEv.State World) (g k : Nat) : Prop :=
@@ -43,7 +54,7 @@ theorem reach_call {st : Nat → MachEv.State World} {g k0 : Nat} (step : Absorb
     {x y : Nat × I64} (a : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 x y) :
     ∀ k, k0 ≤ k → (st k).func = g → (st k).m.pc = x.1 →
       (∃ i, k ≤ i ∧ (st i).func = g ∧ (st i).m.pc = y.1) ∨
-        ∃ i, k ≤ i ∧ (UnwindJump P (st i) ∨ HandlerJump P (st i)) := by
+        ∃ i, k ≤ i ∧ (UnwindJump P (st i) ∨ HandlerJump P (st i) ∨ TrampolineJump P (st i)) := by
   induction a with
   | refl x => exact fun k _ hf hp => .inl ⟨k, Nat.le_refl k, hf, hp⟩
   | goto ca hx hr np lp nc rest ih =>
@@ -133,8 +144,8 @@ theorem absorbedAt_of {mabi : MachEv.Abi} {s0 : MachEv.State World}
         by_cases hj : IsHandlerJcc P (τ.st i)
         · rcases hj with ⟨q', c', hpc_q, hcal_q, hcr_q, hrh_q⟩
           rcases hpc_q with h2 | h6
-          · exact .inr (.inr ⟨q', c', l, h2, hcal_q, hcr_q, hrh_q, hop, hcond⟩)
-          · exact .inr (.inr ⟨q', c', l, h6, hcal_q, hcr_q, hrh_q, hop, hcond⟩)
+          · exact .inr (.inr (.inr ⟨q', c', l, h2, hcal_q, hcr_q, hrh_q, hop, hcond⟩))
+          · exact .inr (.inr (.inl ⟨q', c', l, h6, hcal_q, hcr_q, hrh_q, hop, hcond⟩))
         · exact .inr (.inl (.inl ⟨l, hop, folded ca q _ l hf hp hr np lp hl, hj, hcond⟩))
   · obtain ⟨h1, h2⟩ := indirect ca q reg n hf hp hr lp hl
     exact .inl ⟨h1, by rw [h2, hp, callInd_goto ca hr hl]⟩
