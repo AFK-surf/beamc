@@ -366,7 +366,7 @@ theorem stepW_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
         (LeftEnd.src_plain F S.trace G.segs hp hl hk) (fun _ => arm) runs
         (fun _ h => r.opens h _ _) (A.stub hk hl)
         (fun he => ⟨br he, A.next hk hl he⟩) hs.1 (ent hs.2.1) hs.2.2 r.keep
-        (fun m hm hst => r.stub m ((WTrace.hop_in hop).2.le (by omega)) hst)
+        (fun m hm hst => r.stub m (fun n hn => Nat.le_of_lt (Nat.lt_of_lt_of_le hm ((WTrace.hop_in hop).2 n hn))) hst)
     · have hl : ¬ i + 1 < p.shape.len := Nat.not_lt.mpr hl
       exact EdgeArm.plain_edge R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs
         (EmptyMoved.hnd_of S.prod (τ := EmptyWire.trajOf R)) S.shared hg
@@ -408,7 +408,7 @@ theorem stepW_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
       (by rw [(S.shared g hg).1]; exact M.al8)
       (by rw [(S.shared g hg).1]; exact fun a h1 h2 => M.sep.2.2.2.2.2 a h1 (h2.trans M.sep.1))
       (A.arith hk) (A.out hk) (fun _ h => r.opens h _ _)
-      (fun m hm hst => r.stub m ((WTrace.hop_in hop).2.le (by omega)) hst)
+      (fun m hm hst => r.stub m (fun n hn => Nat.le_of_lt (Nat.lt_of_lt_of_le hm ((WTrace.hop_in hop).2 n hn))) hst)
 
 /-- **`StepL` at `StackR`.** -/
 theorem stepL_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row sigs) (r : RunStat R)
@@ -448,7 +448,7 @@ theorem stepL_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
       r.abs
       S.prod S.shared hg G.table G.entry G.room F.link F.lits G.fwd hop stubB trav ep hI (G.grow i) hp hx hk
       (fun _ => arm) runs (fun _ h => r.opens h _ _) (A.stub hk hl) (fun he => ⟨br he, A.next hk hl he⟩) G.segs la hs.1
-      (ent hs.2.1) hs.2.2 r.keep (fun m hm hst => r.stub m ((WTrace.hop_in hop).2.le (by omega)) hst)).2
+      (ent hs.2.1) hs.2.2 r.keep (fun m hm hst => r.stub m (fun n hn => Nat.le_of_lt (Nat.lt_of_lt_of_le hm ((WTrace.hop_in hop).2 n hn))) hst)).2
   · exact LeftClause.left_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs S.shared
       S.trace S.ret S.prod S.arch S.tail S.xabi
       (fun g hg => ⟨(S.fn g hg).table, (S.fn g hg).segs, (S.fn g hg).fwd⟩) hg
