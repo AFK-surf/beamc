@@ -1836,4 +1836,82 @@ theorem visiblePrefix_of_finite_owed_bound {a b owed : Nat → Trace}
     ∀ visible, VisiblePrefix b visible ↔ VisiblePrefix a visible :=
   visiblePrefix_iff_of_owed h0 hstep hrealize
 
+/-- **`lowered → source` `SafeHopSyncAt` with `hcsLow` fully discharged** via
+`Top.LowHop.lowHop_generic_syncAt` and `atSyncChain_of_lowHop_sync`. -/
+theorem lowered_to_source_syncAt_closed_low {isa : Spec.Mach.LTS}
+    (model : NativeModel isa.St World)
+    (prod : Production) (raw : List (Slice Std.U8)) (target : Target)
+    (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img : Image)
+    (drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop)
+    (run : CutStmtSync.CertifiedRunCutSync prod raw target witness st img)
+    (selected : Point → Bool) (source : LiftGuard.SourceProgram)
+    {lifted : LiftSsaExt.Program} {input lowered : FullSsa.Program}
+    (linked : LiftSsaExt.program st.core (linkExternal model.link) (some st.funIndex) = some lifted)
+    (inLinks : Opt.Extracted.CoreToFullSsa.programExt st.core (linkExternal model.link)
+      (some st.funIndex) = some input)
+    (hopt : st.optimized = st.core)
+    (lowLinks : Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
+      (linkExternal model.link) (some st.funIndex) = some lowered)
+    (call : Opt.FullPassSound.ExportedCall) (process : Process World) (s t : Point)
+    (valid : call.ValidFor input)
+    (runtimeLinked : input.RuntimeLinked model.runtime)
+    (hs : call.entry input = some s) (ht : call.entry lowered = some t)
+    (srcStart : FullMachine.State World)
+    (safeLow : SafeFromCut
+      (addSyncEdge model.runtime (CutStmtSync.commutesOf model.link.names) drainPrefix
+        (resumeStep (FullSsa.step model.runtime input)))
+      (FullSsa.step model.runtime input) (FullMachine.State.initial s process call.args))
+    {canSyncLifted canSyncFolded canSyncSrc : FullMachine.State World → Prop}
+    (hcsFold : ∀ {u v},
+      (Classical.choice (LiftTailSource.folded_resumableHop_sync
+        (commutes := CutStmtSync.commutesOf model.link.names) (drainPrefix := drainPrefix)
+        model.runtime selected source srcStart)).hop.sim.related u v →
+      canSyncFolded u → canSyncSrc v)
+    (hcsProj : ∀ {u v},
+      (Classical.choice (LiftProjectStep.projectHopSync
+        (commutes := CutStmtSync.commutesOf model.link.names) (drainPrefix := drainPrefix)
+        model.runtime linked inLinks s process call.args)).hop.sim.related u v →
+      AtSyncChain input u.currentModule u.frame.point.pc → canSyncLifted v)
+    (mid : ResumableHopSyncAt model.runtime (CutStmtSync.commutesOf model.link.names) drainPrefix
+      canSyncLifted canSyncFolded
+      (LiftSsaExt.step model.runtime lifted)
+      (LiftGuard.sourceStep model.runtime (LiftIndirect.foldClosureTails selected source))
+      (FullMachine.State.initial s process call.args) srcStart) :
+    SafeHopSyncAt model.runtime (CutStmtSync.commutesOf model.link.names) drainPrefix
+      (isSyncCallSite lowered) canSyncSrc
+      (FullSsa.step model.runtime lowered) (LiftGuard.sourceStep model.runtime source)
+      (FullMachine.State.initial t process call.args) srcStart := by
+  have lift : SafeHopSyncAt model.runtime (CutStmtSync.commutesOf model.link.names) drainPrefix
+      (fun u => AtSyncChain input u.currentModule u.frame.point.pc) canSyncSrc
+      (FullSsa.step model.runtime input) (LiftGuard.sourceStep model.runtime source)
+      (FullMachine.State.initial s process call.args) srcStart := fun _ =>
+    liftHopSyncAt_of_mid model.runtime selected source linked inLinks s process call.args srcStart
+      hcsFold hcsProj mid
+  obtain ⟨_, _, _, spec, _, _⟩ := run
+  have hcert : certified cutMode = true := by
+    unfold certified cutMode BeamcCore.Orch.build_mode.CERTIFIED_BUILD BeamcCore.Orch.build_mode.CERTIFIED
+      BeamcCore.Orch.build_mode.OPT_VERIFY BeamcCore.Orch.build_mode.CUT_SWITCH
+    decide
+  have hlifts :
+      cutMode &&& BeamcCore.Lift.build_mode.CERTIFIED_BUILD =
+        BeamcCore.Lift.build_mode.CERTIFIED_BUILD := by
+    unfold cutMode BeamcCore.Orch.build_mode.CERTIFIED_BUILD BeamcCore.Orch.build_mode.CERTIFIED
+      BeamcCore.Orch.build_mode.OPT_VERIFY BeamcCore.Orch.build_mode.CUT_SWITCH
+      BeamcCore.Lift.build_mode.CERTIFIED_BUILD BeamcCore.Lift.build_mode.CERTIFIED
+      BeamcCore.Lift.build_mode.OPT_VERIFY
+    decide
+  letI : CertMode cutMode := ⟨hcert, CutLowHopSync.cutMode_lowerRt', hlifts⟩
+  have stage := lowHop_generic_syncAt model.runtime
+    (commutes := CutStmtSync.commutesOf model.link.names) (drainPrefix := drainPrefix)
+    CutLowHopSync.cutMode_lowerRt' spec.lowered (hopt ▸ inLinks)
+    (fun f _ n arity pc found => by unfold linkExternal at found; split at found <;> cases found)
+    spec.optimizedIds
+  obtain ⟨A', B', hA', hB', _, _, _, hop⟩ := stage
+  have inOpt : Opt.Extracted.CoreToFullSsa.programExt st.optimized (linkExternal model.link)
+      (some st.funIndex) = some input := hopt ▸ inLinks
+  rw [inOpt] at hA'; cases hA'
+  rw [lowLinks] at hB'; cases hB'
+  obtain ⟨low, pres⟩ := hop call process s t runtimeLinked valid hs ht safeLow
+  exact CutChainSync.chainSyncAt lift low (fun rel hcall => atSyncChain_of_lowHop_sync pres rel hcall)
+
 end BeamcProofs.Top.CutEndToEndSync
