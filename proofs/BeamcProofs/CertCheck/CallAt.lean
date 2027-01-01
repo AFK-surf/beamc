@@ -124,6 +124,7 @@ private theorem walkRun_le_of_stop {s : opt_verify.seg.Segment} {choices : Slice
 
 /-- Right after a target `event` step at index `i`, its arena `ar2` is an abstract-arena prefix
 of the path's `SrcStart` arena `arS0`. -/
+set_option maxHeartbeats 800000 in
 private theorem ar2_absPrefix_arS0 (R0 : Reads) (gcG : GcGrows) {X : CutCtx World}
     {pi ci : Std.Usize} {ar0 arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 wS0 : Std.U64}
     {psS0 : certcheck_mach.path_check.P} {i : Nat}
@@ -145,6 +146,7 @@ private theorem ar2_absPrefix_arS0 (R0 : Reads) (gcG : GcGrows) {X : CutCtx Worl
       X.cert.paths.val[pi.val] = ok bar_cont)
     (hsmf : certcheck_mach.path_check.smf_allow_vals X.f X.cert.cut.paths.val[pi.val]
       (alloc.vec.Vec.deref rd) = ok smf_allow)
+    (hsr_rd : ∃ w1 ar3 st0 env, StartRun X.f X.cert X.abi X.bifs ci.val ar0 w0 w1 ar3 st0 env rd lits)
     (hpost : BeamcProofs.CertCheck.SrcMustFacts.postEv X.f (alloc.vec.Vec.deref bar_cont)
       (alloc.vec.Vec.deref smf_allow) ar2 st st2 ev st3)
     (hovS0 : arS0.overflow = false)
@@ -239,6 +241,7 @@ theorem invBody_event_post (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryCsr 
       X.cert.paths.val[pi.val] = ok bar_cont)
     (hsmf : certcheck_mach.path_check.smf_allow_vals X.f X.cert.cut.paths.val[pi.val]
       (alloc.vec.Vec.deref rd) = ok smf_allow)
+    (hsr_rd : ∃ w1 ar3 st0 env, StartRun X.f X.cert X.abi X.bifs ci.val ar0 w0 w1 ar3 st0 env rd lits)
     (hpost : BeamcProofs.CertCheck.SrcMustFacts.postEv X.f (alloc.vec.Vec.deref bar_cont)
       (alloc.vec.Vec.deref smf_allow) ar2 st st2 ev st3)
     (fa : Facts ar2)
@@ -325,27 +328,20 @@ theorem invBody_event_post (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryCsr 
       obtain ⟨arS, psS, Es, σp, hrows, _, hmod, hpcσ, hden, envT, hlit, hnames, ⟨hvl, _⟩, hnd, hsafe⟩ :=
         hpost_cpb' arS0 psS0 wS0 hs0
       have ht' := ht
-      obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd0, ar4, br, bf, trs, al, bc0, sa0, hsr, halS', hpr, htrs, hsmS', hbf, hbc0, hsmf0, hw⟩ := ht
       obtain ⟨_, _, _, w1S, ar3S, stS, stMS, envS, rdS, litsS, ar4S, brS, bfS, trsS, ar5S, st3S, psS0', curS, tendS, memS,
         ar6S, st4S, heapS, st5S, heap0S, st0S, st6S, roomS, alS, bcS, saS, hsrS, halS, hprS, htrsS, hsmS, hbcS, hsmfS, hbfS, hloopS,
         _, _, _, _, _, harS0, hpsS0⟩ := hs0
-      obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := BeamcProofs.CertCheck.CutWalk.startRun_det hsrS hsr
-      obtain rfl := AliveRun.det halS halS'
-      rw [hprS] at hpr; simp only [Result.ok.injEq, Prod.mk.injEq, Option.some.injEq] at hpr
-      obtain ⟨rfl, rfl⟩ := hpr
-      rw [htrsS] at htrs; obtain rfl := Result.ok_injective htrs
-      rw [hsmS] at hsmS'; obtain rfl := Result.ok_injective hsmS'
-      rw [hbfS] at hbf; obtain rfl := Result.ok_injective hbf
-      rw [hbcS] at hbc0; obtain rfl := Result.ok_injective hbc0
-      rw [hsmfS] at hsmf0; obtain rfl := Result.ok_injective hsmf0
+      obtain ⟨_, _, _, _, hsr_rd_eq⟩ := hsr_rd
+      obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := BeamcProofs.CertCheck.CutWalk.startRun_det hsrS hsr_rd_eq
+      rw [hsmfS] at hsmf; simp only [Result.ok.injEq] at hsmf; subst saS
       obtain ⟨_, _, _, _, _, _, _, _, _, _, _, v14, _, _, _, _, _, _, _, _, _, _, _,
-        henv_res, hv14_res, hmr_res, _⟩ := hsr
+        henv_res, hv14_res, hmr_res, _⟩ := hsrS
       have hkeep := path_loop1_keep hloopS
-      have hke : psS0.env = env := by rw [hpsS0]; exact hkeep.1
-      have hkr : psS0.readable = rd0 := by rw [hpsS0]; exact hkeep.2
+      have hke : psS0.env = envS := by rw [hpsS0]; exact hkeep.1
+      have hkr : psS0.readable = rdS := by rw [hpsS0]; exact hkeep.2
       have hlen_v14 : v14.val.length = X.f.val_types.val.length := by
         rw [BeamcProofs.CertCheck.SegprodGcStub.resize_new_false hv14_res, List.length_replicate]; rfl
-      have hlen_rd : rd0.val.length = X.f.val_types.val.length :=
+      have hlen_rd : rdS.val.length = X.f.val_types.val.length :=
         (mark_readable_len hmr_res).trans hlen_v14
       have hnb0 : psS0.next_bar.val = psS0.next_pair.val := by
         obtain ⟨hb, hp, _⟩ := srcStart_zero hs0'; omega
@@ -360,16 +356,14 @@ theorem invBody_event_post (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryCsr 
         src_sync_facts_of hA hs0' (.inl hrows) hnb0
           (fun _ he => absurd he hne_fb)
       have hovS : arS.overflow = false := harOK.1
-      have hboundS : (BeamcProofs.SsaSym.Ext.absArena arS).length < BeamcProofs.SsaSym.NONE := by
-        have hlt4 := harOK.2.1
-        rw [BeamcProofs.SsaSym.Ext.absArena, List.length_map]
-        exact Nat.lt_trans (Nat.lt_add_of_pos_right (by decide : 0 < 4)) hlt4
+      have hboundS : (BeamcProofs.SsaSym.Ext.absArena arS).length < BeamcProofs.SsaSym.NONE :=
+        Nat.lt_trans (Nat.lt_add_of_pos_right (by decide : 0 < 4)) harOK.2.1
       have hpre0 : BeamcProofs.SsaSym.Ext.absArena arS0 <+: BeamcProofs.SsaSym.Ext.absArena arS :=
         srcRows_absPrefix hrows hovS hboundS
       have hboundS0 : (BeamcProofs.SsaSym.Ext.absArena arS0).length < BeamcProofs.SsaSym.NONE :=
         Nat.lt_of_le_of_lt (by simpa [BeamcProofs.SsaSym.Ext.absArena] using hpreS.length_le) hboundS
       have hpre2 : BeamcProofs.SsaSym.Ext.absArena ar2 <+: BeamcProofs.SsaSym.Ext.absArena arS0 :=
-        ar2_absPrefix_arS0 R0 gcG ht' hs0' hpc hpx hsg hi hte hbc hsmf hpost hovS0 hboundS0
+        ar2_absPrefix_arS0 R0 gcG ht' hs0' hpc hpx hsg hi hte hbc hsmfS hpost hovS0 hboundS0
       have hpre : BeamcProofs.SsaSym.Ext.absArena ar2 <+: BeamcProofs.SsaSym.Ext.absArena arS :=
         hpre2.trans hpre0
       rw [hvn_eq] at vnl ⊢
@@ -427,9 +421,9 @@ theorem inv_call (R0 : Reads) (gcG : GcGrows) (bgc : BarrierGcGrowsP) {X : CutCt
     (fun pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi hy' =>
       absurd hy' (no pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi)) opens ?_
   · intro pi ci ar0 w0 tr hr hpc hpx hs y psT lits ar st cur ev ps' ar2 st2 st3 cur2 bar_cont rd smf_allow
-      ht hb hi hte hbc hsmf hpost fa sm
+      ht hb hi hte hbc hsmf hsr_rd hpost fa sm
     obtain ⟨_, e, cpb⟩ := evt pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hb hi hte fa
-    exact invBody_event_post bgc gcG hr.2.1 ht hpc hpx hs hb hi hte hbc hsmf hpost fa e.nobad e.nofail
+    exact invBody_event_post bgc gcG hr.2.1 ht hpc hpx hs hb hi hte hbc hsmf hsr_rd hpost fa e.nobad e.nofail
       S lk lf BeamcProofs.CertCheck.BootShape.termLane sm e.br e.op e.mv e.gc e.bar cpb
 
 end BeamcProofs.CertCheck.CallMove

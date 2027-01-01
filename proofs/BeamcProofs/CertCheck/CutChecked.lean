@@ -443,7 +443,7 @@ theorem stepOb_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi} {paths
       (fun pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi fa _ => hhop pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi fa)
       (fun pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi hy' =>
         ⟨sil pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi hy', rfl⟩) opens
-      (fun pi ci ar0 w0 tr hr hpc hpx hs y psT lits ar st cur ev ps' ar2 st2 st3 cur2 bar_cont rd smf_allow ht hb hi hte hbc hsmf hp fa sm =>
+      (fun pi ci ar0 w0 tr hr hpc hpx hs y psT lits ar st cur ev ps' ar2 st2 st3 cur2 bar_cont rd smf_allow ht hb hi hte hbc hsmf _ hp fa sm =>
         postBar k0 eC pin c (push π i (p.choice i)) i σs' (T.st k'.1)
           pi ci ar0 w0 tr hr hpc hpx hs y psT lits ar st cur ev ps' ar2 st2 st3 cur2 bar_cont rd smf_allow
           ht hi hte hbc hsmf hp fa (evt pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hb hi hte fa sm)), hA'⟩

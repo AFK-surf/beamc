@@ -616,6 +616,7 @@ theorem inv_step {X : CutCtx World} {entryCsr entryCsr' : Nat → BitVec 64} {pi
         X.cert.paths.val[pi.val] = ok bar_cont →
       certcheck_mach.path_check.smf_allow_vals X.f X.cert.cut.paths.val[pi.val]
         (alloc.vec.Vec.deref rd) = ok smf_allow →
+      (∃ w1 ar3 st0 env, StartRun X.f X.cert X.abi X.bifs ci.val ar0 w0 w1 ar3 st0 env rd lits) →
       BeamcProofs.CertCheck.SrcMustFacts.postEv X.f (alloc.vec.Vec.deref bar_cont)
         (alloc.vec.Vec.deref smf_allow) ar2 st st2 ev st3 →
       Facts ar2 → (slotOf st2 ≠ slotOf y.2.1 → SlotMem (cm pi ar0 w0) st2 σt') →
@@ -704,7 +705,7 @@ theorem inv_step {X : CutCtx World} {entryCsr entryCsr' : Nat → BitVec 64} {pi
       have e2 : st3.mem = st2.mem := by rw [hof]
       rw [e1, e2]
     exact event pi ci ar0 w0 tr path hpc hpx hsg y ps lits ar st1 cur ev psT' ar2 st2 st3 cur2 bar_cont rd smf_allow
-      ht hb hi' hte hbc hsmf hp fa'
+      ht hb hi' hte hbc hsmf ⟨w1, ar3, st, env, hsr⟩ hp fa'
       fun e => (opens pi ci ar0 w0 tr path y ps lits _ psT' lits ht hT' hy hrun' (by rwa [hsm_eq])).same hsm_eq.symm rfl
 
 end BeamcProofs.CertCheck.CutWalk

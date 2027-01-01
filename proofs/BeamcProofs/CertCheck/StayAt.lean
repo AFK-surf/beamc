@@ -71,7 +71,7 @@ theorem inv_stay (R0 : Reads) (gcG : GcGrows) (bgc : BarrierGcGrowsP) {X : CutCt
     (BeamcProofs.CertCheck.PendFreeIter.pendFree_iter X) runs.hop
     (fun pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi hy' =>
       ⟨rfl, runs.csr pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi hy'⟩) opens ?_
-  intro pi ci ar0 w0 tr hr hpc _ hs y psT lits ar st cur ev ps' ar2 st2 st3 cur2 bar_cont rd smf_allow ht hb hi hte _ _ hpost fa sm
+  intro pi ci ar0 w0 tr hr hpc _ hs y psT lits ar st cur ev ps' ar2 st2 st3 cur2 bar_cont rd smf_allow ht hb hi hte _ _ _ hpost fa sm
   have hnb := noBarrier_of_stay hP hp hext hsrc hr hpc hs ht hi hte
   have hnone : certcheck_mach.path_check.ev_barrier_step ev = ok ssa_sym.sym.NONE := by
     cases ev with
