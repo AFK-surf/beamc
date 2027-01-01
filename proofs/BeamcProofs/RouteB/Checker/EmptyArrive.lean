@@ -456,7 +456,7 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
       obtain ⟨i0, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
       obtain ⟨⟨c0, ar2⟩, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
       obtain ⟨⟨r1, p2⟩, hp2, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
-      dsimp only at hjcc
+      simp only [uncurry_apply_pair] at hjcc
       rcases BeamcProofs.CertCheck.SegprodTrace.push_step_ok hp2 with ⟨hr1, rfl⟩ | ⟨val1, hr1, -, hp2_s, -⟩
       · rw [hr1] at hjcc
         obtain ⟨cf1, hcf1, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
@@ -1056,7 +1056,7 @@ private theorem jcc_cut_ne_noEnd {p p' : mach_verify.segprod.Prod} {mf : BeamcCo
       obtain ⟨i0, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
       obtain ⟨⟨c0, ar2⟩, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
       obtain ⟨⟨r1, p2⟩, hp2, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
-      dsimp only at hjcc
+      simp only [uncurry_apply_pair] at hjcc
       rcases BeamcProofs.CertCheck.SegprodTrace.push_step_ok hp2 with ⟨hr1, rfl⟩ | ⟨val1, hr1, -, hp2_s, -⟩
       · rw [hr1] at hjcc
         obtain ⟨cf1, hcf1, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
@@ -1314,7 +1314,7 @@ theorem emptyPos_macro
       · rcases h.1 with hE | hCl
         · exfalso
           have hr0 := hr
-      obtain ⟨-, -, ⟨_, _, r⟩, hl, -⟩ := hr0
+          obtain ⟨-, -, ⟨_, _, r⟩, hl, -⟩ := hr0
           obtain ⟨a1, h1, h2⟩ := armRun_succ r hstep (List.getElem?_eq_getElem hl)
           have h3 := edge_end (T.inv ci hs) h1 hE hc
           rcases h2 with ⟨h2, -⟩ | ⟨_, _, _, h2, -⟩
