@@ -2231,4 +2231,47 @@ theorem lowCut_step_flush_or_silent
   · exact .inl ⟨hbase, oweW_eq_of_next P c σ σ1 k hd hbase⟩
   · exact .inr hsync
 
+/-- `hdiv_of_boundariesCut` with `hflushInner` discharged by `visiblePrefix_of_oweW_chain`
+(no `MachEvStep` determinism assumption). -/
+theorem hdiv_of_boundariesCut_oweW
+    {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
+    {model : NativeModel isa.St World} {obj : Image}
+    {i : MachEvInst} {guard : MachEv.State World → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {f0Adm : Nat → Nat → Nat → Prop}
+    {lowered : FullSsa.Program}
+    {native : EventState isa.St World} {s0 : MachEv.State World} {σ0 : FullMachine.State World}
+    (outer : FirstHopI isa reds model obj i guard)
+    (rel0 : outer.related native s0 [])
+    (hguard : ∀ {n tr s}, RelSeg (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime) s0 n tr s → guard s)
+    (mkBound : ∀ (τ : Traj (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime) s0),
+      τ.len = none →
+      Σ (D : RouteB.Checker.FollowCut.BoundariesCut
+          (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime)
+          (Ends i.arch i.abi i.prog (i.tbl World))
+          (lowCut model.runtime f0Adm drainPrefix lowered)
+          (fun s last final => CutCompose.low model.runtime lowered s = .done last final) σ0 τ),
+        PLift (RouteB.Checker.FollowCutRuns.MacroStepsCut D))
+    (hflushOuter : ∀ {raw trSeq owed : Nat → Trace},
+      owed 0 = [] →
+      (∀ j, eraseInternalEvents (owed j ++ raw j) = eraseInternalEvents (trSeq j ++ owed (j + 1))) →
+      ∀ n, ∃ d, eraseInternalEvents (owed n) <+:
+        eraseInternalEvents (Opt.FullPassSound.accumulated (fun j => trSeq (n + j)) d))
+    (hflushOwe : ∀ (τ : Traj (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime) s0)
+      (k : Nat → Nat) (y o : Nat → Trace),
+      (∀ j, k j < k (j + 1)) →
+      (∀ j, eraseInternalEvents (runEvents τ.ev (k j)) =
+        eraseInternalEvents (Opt.FullPassSound.accumulated y j ++ o j)) →
+      ∀ j, ∃ d, eraseInternalEvents (o j) <+:
+        eraseInternalEvents (Opt.FullPassSound.accumulated (fun r => y (j + r)) d)) :
+    ∀ states events,
+      NativeInfiniteRun (stripEdge (NativeEdge isa reds model obj)) native states events →
+      ∃ (s : Nat → FullMachine.State World) (m : Nat → Nat) (y : Nat → Trace),
+        s 0 = σ0 ∧ (∀ j, 0 < m j) ∧
+        (∀ j, RelSeg (lowCut model.runtime f0Adm drainPrefix lowered) (s j) (m j) (y j) (s (j + 1))) ∧
+        ∀ visible, VisiblePrefix (fun j => (y j).map Event.strip) visible ↔
+          VisiblePrefix events visible :=
+  hdiv_of_boundariesCut outer rel0 hguard mkBound hflushOuter
+    (fun τ k y o hk hat => visiblePrefix_of_oweW_chain τ.ev k y o hk hat (hflushOwe τ k y o hk hat))
+
 end BeamcProofs.Top.CutEndToEndSync
