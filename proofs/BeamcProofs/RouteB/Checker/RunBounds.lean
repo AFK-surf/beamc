@@ -276,7 +276,20 @@ theorem not_inRes (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {k : Nat} (h
             rw [← hq, ← at_]; exact hopj
           have hres_j : BeamcProofs.RouteB.E2.ResOp opj := by
             rcases hres_j' with ⟨f, n, rfl⟩ | ⟨n, rfl⟩ | ⟨n, rfl⟩
-            · exact .inl ⟨f, n, rfl⟩
+            · have hc' : P.tbl.thunkOf f.val = some .applyMfaPacked := by
+                have hcal' := hcal
+                simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, show P.prog.opAt (τ.st j).func (τ.st j).m.pc = some (.CallFunc f n) from hopj] at hcal'
+                cases hth : P.tbl.thunkOf f.val with
+                | none =>
+                  simp [hth] at hcal'
+                  cases hcal'
+                  cases hcr
+                | some tk =>
+                  simp [hth] at hcal'
+                  cases hcal'
+                  cases hcr
+                  rfl
+              exact .inl ⟨f, n, uniq f hc', rfl⟩
             · exact .inr (.inl ⟨n, rfl⟩)
             · exact .inr (.inr ⟨n, rfl⟩)
           have hns := BeamcProofs.RouteB.Checker.ResolverTgt.noStep_cmp hres_j hoj (.inr hres)
@@ -285,8 +298,10 @@ theorem not_inRes (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {k : Nat} (h
           obtain ⟨c'', hc'', o, -⟩ := (hT.inv ci hs).get _ _ ha
           rw [hc'] at hc''; cases hc''
           cases o with
-          | stepped _ hj' _ _ => exact absurd hjj (by have := hns.1; omega)
-          | inCall _ hb' _ _ => exact absurd hjj (by have := hns.1; omega)
+          | stepped hr' _ _ _ => exact hns.r _ _ hr'
+          | inCall lo _ _ _ =>
+            have hlt_b := (List.getElem?_eq_some_iff.mp (by assumption)).1
+            omega
       · rcases Nat.lt_or_ge i (j + 1) with hi1 | hi2
         · obtain rfl : i = j := by omega
           obtain ⟨opj, h1, h2⟩ := hcallj
