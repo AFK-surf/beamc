@@ -256,7 +256,7 @@ theorem left_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
           cases cf1 with
           | Continue val1 =>
             obtain ⟨⟨p2, f1⟩, hl, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-            have h2 := (BeamcProofs.CertCheck.SegprodTrace.link_new hl).steps
+            have h2 := (BeamcProofs.CertCheck.SegprodTrace.link_mono hl).2.1
             have e' := Result.ok_injective e
             simp only [Prod.mk.injEq] at e'
             refine ⟨by rw [← e'.2.1, h2]; exact h1, fun _ _ hk => by rw [← e'.1] at hk; cases hk⟩
@@ -267,7 +267,7 @@ theorem left_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
             refine ⟨by rw [← e'.2.1]; exact h1, fun _ _ hk => ?_⟩
             rw [← e'.1] at hk
             simp only [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
-              core.convert.FromSame, Result.ok.injEq] at hr2
+              core.convert.FromSame, ok.injEq] at hr2
             rw [← hr2] at hk; cases hk
         | Break res =>
           obtain ⟨r1, hr1, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
@@ -276,7 +276,7 @@ theorem left_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
           refine ⟨by rw [← e'.2.1]; exact Nat.le_succ _, fun _ _ hk => ?_⟩
           rw [← e'.1] at hk
           simp only [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
-            core.convert.FromSame, Result.ok.injEq] at hr1
+            core.convert.FromSame, ok.injEq] at hr1
           rw [← hr1] at hk; cases hk
       cases o with
       | stepped h _ _ _ => exact absurd h (hlen.2 _ _)
