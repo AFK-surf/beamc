@@ -686,11 +686,11 @@ theorem next_run {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row si
     · rcases h.1 with hE | hCl
       · exact absurd hE (not_edgeStep I hi hy' hc)
       · obtain ⟨ch, hstep⟩ : ∃ ch, tr[i]? = some (y.2.2.1.step.val, ch) := by
-          rcases step_of_trace hT hr.2.2.1 hy with h' | h'
+          rcases EmptySel.step_of_trace hT hr.2.2.1 hy with h' | h'
           · exact h'
           · have := I.lt hc; have := I.cap; omega
         have hp' : InvPath (P.X g) c π i pi ci ar0 w0 tr :=
-          ⟨hr.1, hr.2.1, hr.2.2.1, by have := hr.2.2.2.1; omega, fun j hj => (hr.2.2.2.2 j (by omega)).trans (same j hj)⟩
+          ⟨hr.1, hr.2.1, hr.2.2.1, by have := hr.2.2.2.1; omega, fun j hj => (hr.2.2.2.2 j (by omega)).trans (push_same j hj)⟩
         obtain ⟨k0', e0'⟩ := k
         by_cases he0 : e0' = 0 ∨ R.Cut (k0', e0')
         · rcases (ep pi ci ar0 w0 tr hp' _ ch cl hstep hc).1 he0 with h' | h' | ⟨-, hcut⟩ | ⟨-, hcut⟩ | h'
