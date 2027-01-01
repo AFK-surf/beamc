@@ -216,8 +216,8 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
         (y.2.2.1 = true → y.2.1 = none) ∧
         (y.2.2.1 = false → y.2.1 = none →
           (y.1.val ≤ ss0.val ∧
-            ∀ q, certcheck_mach.path_check.src_row_at_loop f pc ss' 0#u32 none false 0#usize = ok q ↔
-              certcheck_mach.path_check.src_row_at_loop f pc ss' y.1 none false y.2.2.2 = ok q) ∨
+            ∀ q, certcheck_mach.path_check.src_row_at_loop f pc ss' y.1 none false y.2.2.2 = ok q →
+              certcheck_mach.path_check.src_row_at_loop f pc ss' 0#u32 none false 0#usize = ok q) ∨
           ss0.val < y.1.val) ∧
         (y.2.2.1 = false → ∀ v, y.2.1 = some v →
           v.1 = b0 →
@@ -478,7 +478,7 @@ private theorem src_row_at_loop_none_of_gt {f : BeamcCore.Opt.ssa.SsaFunction}
     (fun y => y.2.1 = none ∧ y.2.2.1 = false ∧ ss'.val < y.1.val)
     (fun r => r.1 = none)
     (fun x r ⟨ho, hb, hgt⟩ stp => by
-      subst ho hb
+      obtain ⟨step0, out0, bd0, bi0⟩ := x; dsimp only at ho hb hgt stp; subst ho hb
       unfold certcheck_mach.path_check.src_row_at_loop.body at stp
       dsimp only at stp
       split at stp
@@ -494,15 +494,15 @@ private theorem src_row_at_loop_none_of_gt {f : BeamcCore.Opt.ssa.SsaFunction}
           · ok_inj hbr; obtain ⟨-, rfl, rfl⟩ := hbr; exact ⟨rfl, rfl, hgt⟩
           · peel_bind hbr as _; peel_bind hbr as _; peel_bind hbr as fr; peel_bind hbr as n
             peel_bind hbr as out2 with hout2
-            rw [ite_eq_right (show ¬ (ss' ≥ x.1) by intro h; have : x.1.val ≤ ss'.val := h; omega)] at hout2
+            rw [ite_eq_right (show ¬ (ss' ≥ step0) by intro h; have : step0.val ≤ ss'.val := h; omega)] at hout2
             have ho2 : out2 = none := (Result.ok_injective hout2).symm
             subst ho2
             peel_bind hbr as _; peel_bind hbr as step2 with hstep2; peel_bind hbr as step3 with hstep3
             ok_inj hbr; obtain ⟨rfl, rfl, rfl⟩ := hbr
-            have hge_s : x.1.val ≤ step3.val := by
-              have h2 : x.1.val ≤ step2.val := by
+            have hge_s : step0.val ≤ step3.val := by
+              have h2 : step0.val ≤ step2.val := by
                 rw [← Result.ok_injective hstep2, u32_sat_add_val']
-                have := x.1.hBounds; change x.1.val < 2 ^ 32 at this; omega
+                have := step0.hBounds; change step0.val < 2 ^ 32 at this; omega
               split at hstep3
               · rw [← Result.ok_injective hstep3]; exact h2
               · rw [← Result.ok_injective hstep3, u32_sat_add_val']
@@ -510,7 +510,7 @@ private theorem src_row_at_loop_none_of_gt {f : BeamcCore.Opt.ssa.SsaFunction}
             exact ⟨rfl, rfl, Nat.lt_of_lt_of_le hgt hge_s⟩
       · ok_inj stp)
     (fun x r ⟨ho, hb, _⟩ stp => by
-      subst ho hb
+      obtain ⟨step0, out0, bd0, bi0⟩ := x; dsimp only at ho hb stp; subst ho hb
       unfold certcheck_mach.path_check.src_row_at_loop.body at stp
       dsimp only at stp
       split at stp
@@ -553,7 +553,7 @@ theorem src_row_at_succ_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
               certcheck_mach.path_check.src_row_at_loop f pc ss' y.1 none false y.2.2.2 = ok q) ∨
           ss0.val < y.1.val) ∧
         (y.2.2.1 = false → ∀ v, y.2.1 = some v →
-          v.1 = b0 →
+          v.1 = b0 → v.2.2 = false →
           ∃ k'' : Std.Usize,
             certcheck_mach.path_check.src_row_at_loop f pc ss' 0#u32 none false 0#usize =
               ok (some (b0, k'', false), false) ∧
@@ -563,8 +563,8 @@ theorem src_row_at_succ_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
           certcheck_mach.path_check.src_row_at_loop f pc ss' 0#u32 none false 0#usize =
             ok (some (b0, k'', false), false) ∧
           k''.val = k0.val + 1)
-      ?_ ?_ _ _ ⟨fun h => by cases h, fun _ _ => .inl ⟨Nat.zero_le _, fun _ => Iff.rfl⟩,
-        fun _ _ h => by cases h⟩ hl0 rfl rfl
+      ?_ ?_ _ _ ⟨(fun h => by cases h), (fun _ _ => .inl ⟨Nat.zero_le _, fun _ => Iff.rfl⟩),
+        (fun _ _ h => by cases h)⟩ hl0 rfl rfl
     · rintro ⟨step, out, bd, bi⟩ r ⟨hbad_n, hnone, hsome⟩ stp
       dsimp only at hbad_n hnone hsome
       unfold certcheck_mach.path_check.src_row_at_loop.body at stp
@@ -634,18 +634,17 @@ theorem src_row_at_succ_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                     have hkvv : kv.val = ss0.val - step.val := by
                       have h := congrArg UScalar.val (Result.ok_injective hkv).symm
                       simp at h; omega
-                    refine ⟨(fun h => by cases h), (fun _ h => by rw [← hout2] at h; cases h), fun _ v hv hb1_eq => ?_⟩
+                    refine ⟨(fun h => by cases h), (fun _ h => by rw [← hout2] at h; cases h), fun _ v hv hb1_eq hvf => ?_⟩
                     rw [← hout2] at hv; cases hv
-                    dsimp only at hb1_eq
+                    dsimp only at hb1_eq hvf
                     have hkv_ne_fr : kv.val ≠ fr.val := by
-                      have hne : decide (kv32 = fr) = false := by assumption
                       have hkv32v : kv32.val = kv.val := by
                         have := congrArg UScalar.val (Result.ok_injective hkv32).symm
                         rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)] at this
                         simpa using this
                       intro heq
                       have : kv32 = fr := UScalar.eq_of_val_eq (by omega)
-                      simp [this] at hne
+                      simp [this] at hvf
                     obtain ⟨w', hw', hw'v⟩ := hsub'
                     have hw'_eq : w' = Std.U32.ofNatCore (ss'.val - step.val) hlt_w :=
                       UScalar.eq_of_val_eq (by simp [hw'v])
@@ -672,7 +671,8 @@ theorem src_row_at_succ_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                         rw [if_neg hb1lt_n, if_neg harm_n, hsb, bind_ok, harm, bind_ok, hfr, bind_ok,
                           hn, bind_ok, if_pos hge', hw', bind_ok, hst_cast, bind_ok,
                           if_pos hlt_u, bind_ok, hst_cast32, bind_ok,
-                          hn32, bind_ok, hstep2, bind_ok, hstep3, bind_ok, hbi1, bind_ok]
+                          hn32, bind_ok]; dsimp only
+                        rw [hstep2, bind_ok, hstep3, bind_ok, hbi1, bind_ok]
                         simp only [bind_ok]; rfl
                       have hrun' : certcheck_mach.path_check.src_row_at_loop f pc ss' 0#u32 none false 0#usize =
                           ok (some (b1, Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize,
@@ -846,7 +846,7 @@ theorem src_row_at_succ_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
             intro hr
             have hv : v = (b0, k0, false) := by simpa using hr
             subst hv
-            exact hsome rfl _ rfl rfl
+            exact hsome rfl _ rfl rfl rfl
         | none =>
           rw [show core.option.Option.is_none (none : Option _) = true from rfl, if_pos rfl] at stp
           cases bd with
@@ -867,7 +867,7 @@ theorem src_row_at_succ_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
             intro hr
             have hv : v = (b0, k0, false) := by simpa using hr
             subst hv
-            exact hsome rfl _ rfl rfl
+            exact hsome rfl _ rfl rfl rfl
   obtain ⟨k'', hl'', hk''⟩ := hinv
   rw [hl''] at hl1; simp only [Result.ok.injEq, Prod.mk.injEq, Option.some.injEq] at hl1
   obtain ⟨⟨rfl, rfl, -⟩, -⟩ := hl1
