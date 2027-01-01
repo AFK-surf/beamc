@@ -347,11 +347,10 @@ private theorem resume_function_caught (R0 : Reads) (S : ProgStat P abiReal row 
     obtain ⟨rfl, -⟩ := sil_det run2 run stop2 stop
     exact h nt
   refine CallCaught.resume_ok_with_exc R0 CutStepGlue.gcGrows FF F.call hp hx hl hsrc rfl rfl rfl
-    (chOf_length p (i + 1)) same
+    (chOf_length p (i + 1)) (by dsimp only; exact same)
     (by have := mem_resumes hg hp (by omega : i < p.shape.len) (.inr hk); rwa [hx.1] at this)
-    (leftNone_congr ln same) ?_ ?_ hI
+    (by dsimp only; exact leftNone_congr ln same) (fun _ _ => rfl) ?_ hI
     (fun kr _ trav1 => r.opens (g := g) trav1.1 _ _) runsExc
-  · intro r' hr'; rfl
   intro kr hret trav rest ts vals σs' back safe tb rt repr
   have tT : ts = [.Term] := by
     obtain ⟨ds', -, hds, tys⟩ := rt
@@ -1019,7 +1018,7 @@ private theorem enter_function_caught (R0 : Reads) (S : ProgStat P abiReal row s
       rw [← e5, X.md, cRow.pc]; exact hcode jj rw' hrw
     rw [er] at e
     exact pos.none_at_row e (by intro h; cases h) (by intro _ _ h; cases h) (by intro _ h; cases h)
-  have insRow := BeamcCore.Opt.ssa.SsaInstr.CallApply dst m fn us (some eg)
+  let insRow := BeamcCore.Opt.ssa.SsaInstr.CallApply dst m fn us (some eg)
   have hkRow : sb.instrs.val[jj]? = some insRow := cRow.hk
   have honeRow : BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations insRow = [dst] := rfl
   have hneRow : ∀ d a x, insRow ≠ .Prim d .GetException a x := by nofun
@@ -1453,11 +1452,13 @@ private theorem localCheck_of_resolver_handler_call_at {g : Nat} {pos : Usize}
   split at h; swap; · cases Result.ok_injective h
   split at h; swap; · cases Result.ok_injective h
   split at h; swap; · cases Result.ok_injective h
-  rename_i h2_eq
+  rename_i hcmp1_t
   split at h; swap; · cases Result.ok_injective h
   rename_i h1_ne
   split at h; swap; · cases Result.ok_injective h
+  rename_i hnot_stub
   split at h; swap; · cases Result.ok_injective h
+  rename_i h2_eq
   obtain ⟨pb, hpb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   split at h
   · cases Result.ok_injective h
@@ -1561,7 +1562,7 @@ private theorem localCheck_of_resolver_handler_call_at {g : Nat} {pos : Usize}
 `CallApplyCaughtRow` arm (`CallApplyRow` and `CallBifApplyRow` both carry `imm = []`, which forces
 `resolver_call_at` and contradicts `resolver_handler_call_at`). -/
 private theorem extract_caught_row {g : Nat} (hg : g < P.nfun)
-    (F : BeamcProofs.RouteB.Checker.WalkPos.FnFacts P g) {ci : Usize} {y : WState}
+    (F : FnStat P abiReal sigs g) {ci : Usize} {y : WState}
     {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} {σ1 : State World} {vm vf : FullVal} {vs : List FullVal}
     {s : MachEv.State World} {n : U32}
     (ft : s.func = g) (hpc : s.m.pc = cl.pos.val)
@@ -1706,7 +1707,7 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
       rw [← e5, X.md, cRow.pc]; exact hcode jj rw' hrw
     rw [er] at e
     exact pos.none_at_row e (by intro h; cases h) (by intro _ _ h; cases h) (by intro _ h; cases h)
-  have clean : σ1.frame.handlers = [] := stack.2.2.2.2.1.keep pk.handlers pk.stack
+  have clean : σ1.frame.handlers = [] := (stack.2.2.2.2.1.keep pk.handlers pk.stack).frame
   have hereS := X.here
   have hm := r.mem k.1 hin
   have al8 := hm.al8
@@ -1772,14 +1773,15 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
                 (.raised e, w₁, R.T.ev j) := by
               rw [e4, ← hmod]; exact hstep
             have o := flX.1.builtin σ1.currentModule a f _ flX.2 apart
-            rw [hstX] at o
-            have hretX : ((P.X g).runtime.bifStep σ1.process.world σ1.currentModule a f xs).1 = .raised e := by
-              rw [← o]
+            have o1 : (BifOutcome.raised e, w₁, R.T.ev j).1 = ((P.X g).runtime.bifStep σ1.process.world σ1.currentModule a f xs).1 := by
+              rw [← hstX]; exact o
+            have hretX : ((P.X g).runtime.bifStep σ1.process.world σ1.currentModule a f xs).1 = .raised e := o1.symm
             obtain ⟨tr', σ', hs', pc', ca', hd', st', er'⟩ :=
               RtOutCallApplyCaught.callApplyCaughtRow_raised cRow X.md het clean
                 ((eU _ _).trans hu) buX (BeamcProofs.Sim.F0.argsRepr_no_ctx sameX) hretX
             have hev_eq := (P.X g).runtime.bifStep_trace_of_outcome o
-            exact ⟨tr', σ', hs', pc', ⟨e, ca'⟩, hd', st', er'.trans (congrArg eraseInternalEvents (by rw [← hev_eq]; exact rfl))⟩
+            rw [hstX] at hev_eq
+            exact ⟨tr', σ', hs', pc', ⟨e, ca'⟩, hd', st', er'.trans (congrArg eraseInternalEvents hev_eq.symm)⟩
           · obtain ⟨none, notFirst⟩ := (zero m₀ f₀ rfl rfl).2.1 _ _ _ _ _ hu adm
             obtain ⟨tr', σ', hs', pc', ca', hd', st', er'⟩ :=
               RtOutCallApplyCaught.callApplyCaughtRow_ends_from cRow X.md het clean (e := ⟨.error, .atom atomUndef, .nil⟩) fun s => by
@@ -1836,7 +1838,7 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
         exact ⟨tr', σ', hs', pc', ⟨_, ca'⟩, hd', st', er'.trans hev_nil.symm⟩
     have safe' := BeamcProofs.SsaSym.Ext.safeFrom_next X.safe (BeamcProofs.Top.resumeStep_next hs1)
     have rs : BeamcProofs.CertCheck.CutWalk.RaisedStep (P.X g) σ1 σ' :=
-      .inr ⟨b, jj, sb, m, fn, us, eg, xt, cRow.hb, cRow.hk, cRow.pc, het, X.md, hpc', rfl, safe'⟩
+      .inr ⟨b, jj, sb, dst, m, fn, us, eg, xt, cRow.hb, cRow.hk, cRow.pc, het, X.md, hpc', rfl, safe'⟩
     have hst_i : R.T.st j = movePc (R.T.st k.1) cl.pos.val := hsi
     have hkj3 : k'.1 = j + 3 := by
       have hge : j + 3 ≤ k'.1 := by
@@ -2049,7 +2051,7 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
     rw [hb] at hretX; simp only at hretX; subst hretX
     simp only [BeamcProofs.RouteB.Checker.ApplyUnwrapRow.run, invokeResolved, buX, Runtime.callBif,
       Runtime.bifCall_of_no_ctx (BeamcProofs.Sim.F0.argsRepr_no_ctx sameX),
-      State.charge, Spec.charge, State.currentModule, finishCaughtCall, TracedStep.prepend] at hstep_eq'
+      State.charge, Spec.charge, State.currentModule, FullSsa.finishCaughtCall, TracedStep.prepend] at hstep_eq'
     rw [hb] at hstep_eq'
     have hσ' : σ' = { ({ σ1 with process := { (σ1.charge (P.X g).runtime 1).2.process with world := w } } : State World).advance.withRegs
         (σ1.frame.regs.write (slot (P.X g).entry dst) v) with
@@ -2076,7 +2078,7 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
     rw [hb] at hretX; simp only at hretX; subst hretX
     simp only [BeamcProofs.RouteB.Checker.ApplyUnwrapRow.run, invokeResolved, buX, Runtime.callBif,
       Runtime.bifCall_of_no_ctx (BeamcProofs.Sim.F0.argsRepr_no_ctx sameX),
-      State.charge, Spec.charge, State.currentModule, finishCaughtCall, TracedStep.prepend] at hstep_eq'
+      State.charge, Spec.charge, State.currentModule, FullSsa.finishCaughtCall, TracedStep.prepend] at hstep_eq'
     rw [hb] at hstep_eq'
     have hσ' : σ' = { ({ σ1 with process := { (σ1.charge (P.X g).runtime 1).2.process with world := w } } : State World).advance.withRegs
         (σ1.frame.regs.write (slot (P.X g).entry dst) v) with
@@ -2984,7 +2986,7 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
           unfold mach_verify.segprod.B_CALL_APPLY certcheck_mach.path_check.B_CALL_APPLY
           rfl
         obtain ⟨dst, mV, fV, us, vm, vf, vs, cRow, heq_ins, -, hkus_sub, hty_k, hrd_k⟩ :=
-          pr'.callApply hkey_eq (by nofun) F.edge.wf md (BeamcProofs.SsaSym.Ext.safeFrom_now safe)
+          pr'.callApply hkey_eq (by rintro _ _ _ _ _ h; cases h) F.edge.wf md (BeamcProofs.SsaSym.Ext.safeFrom_now safe)
         have resTyC : ∀ bar, ps0.bars.val[psT0.bars.val.length]? = some bar → ∀ q ∈ bar.results.val, ∀ u,
             arA.nodes.val[q.val]? = some (.Val u) → (P.X g).f.val_types.val[u.val]? = some .Term :=
           resTy0 (by rw [heq_ins]; intro _ _ _ h; cases h) (fun d hd => by
@@ -3267,8 +3269,7 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
         rw [o2] at hjcc
         cases hjcc
         have hpb := BeamcProofs.RouteB.Checker.ResolverTgt.resolver_prop hres' o2
-        rw [hpb] at hnp
-        cases hnp), ?_, RetSiteOf.not_stepAt_resolver (by rw [ft]; exact F.table) S.uniq atR, fun cal h' => ?_⟩
+        exact absurd (hnp.symm.trans hpb) (by intro e; cases Result.ok_injective e)), ?_, RetSiteOf.not_stepAt_resolver (by rw [ft]; exact F.table) S.uniq atR, fun cal h' => ?_⟩
       · obtain ⟨ops, pcs, h1', h2', h3', h4', h5', h6'⟩ := AL.codePacked g hg _ _ cl A.call f n hcop hf op imm xs roots ws hr hexp
         exact ⟨ops, pcs, ⟨h1', by rw [ft]; exact h2', by rw [ft]; exact h3',
           by rw [show (movePc (R.T.st k.1) cl.pos.val).m.pc = cl.pos.val from rfl]; exact h4',
@@ -3746,7 +3747,7 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
         · have hk_eq : key2.1 = certcheck_mach.path_check.B_CALL_APPLY := by
             have : mach_verify.segprod.B_CALL_APPLY = key2.1 := hopE2 ▸ hop02
             rw [← this]; unfold mach_verify.segprod.B_CALL_APPLY certcheck_mach.path_check.B_CALL_APPLY; rfl
-          obtain ⟨d2, _, _, _, _, _, _, cRow2, heq2, -⟩ := pr2.callApply hk_eq (by nofun) F.edge.wf md2 (BeamcProofs.SsaSym.Ext.safeFrom_now safe2)
+          obtain ⟨d2, _, _, _, _, _, _, cRow2, heq2, -⟩ := pr2.callApply hk_eq (by rintro _ _ _ _ _ h; cases h) F.edge.wf md2 (BeamcProofs.SsaSym.Ext.safeFrom_now safe2)
           exact rt2 (by rw [heq2]; intro _ _ _ h; cases h) (fun d hd => by
             rw [heq2] at hd
             obtain rfl : d = d2 := by simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using hd
