@@ -1301,16 +1301,18 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
           ok_inj hbr
           obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hbr
           have hle_n : ss1.val ≤ n.val := by omega
+          have hmle' : m ≤ ss1.val := by omega
           refine ⟨rfl, hv4_eq, hle_n,
-            (fun hle1 => hp_bef (by omega) (hbef (by omega))),
+            (fun hle1 => by dsimp only at hle1; exact hp_bef (by omega) (hbef (by omega))),
             (fun h _ => by cases h),
-            m, rows, (by omega), (fun h _ => by cases h),
+            m, rows, hmle', (fun h _ => by cases h),
             hopenM, hpw, hrl, hflen, hidx, hline⟩
         | some t =>
           rcases t with ⟨b, k, left⟩
           peel_bind hbr as ⟨sf, v9, v10, b1⟩ with hbr_in
-          ok_inj hbr
-          obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hbr
+          have hbr_e := Result.ok_injective hbr
+          simp only [Prod.mk.injEq] at hbr_e
+          obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hbr_e
           have hbr := hbr_in
           split at hbr
           · rename_i hoh_t
