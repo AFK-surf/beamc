@@ -1192,7 +1192,8 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
     rcases h5 with ⟨z', hstep, hl, hq⟩ | ⟨hidx, arm, ts, ar', ps1, w', hterm, hst, hnp1⟩ | hrais
     · obtain ⟨arz, ps, w, k', left⟩ := z
       have hleft0 := h2.left; simp only at hleft0; subst hleft0
-      obtain ⟨hklt, -, takes, r, ar1, ps1, w1, left1, st1', k1, -, hrow, -, -, -, rfl⟩ := blk_cont hstep
+      obtain ⟨hklt, -, takes, r, ar1, ps1, w1, left1, st1', k1, -, hrow, hleft, -, -, rfl⟩ := blk_cont hstep
+      have hr := row_left_none (by simpa using hl ▸ hleft); subst hr
       obtain ⟨ar3', rd', out', ar4', hpr'⟩ := hpr
       have syZ : SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b' k'.val arz ps :=
         srcSync_row (hpc := hpc) (hpx := hpx) h1 h2
@@ -1201,13 +1202,13 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
         (by obtain ⟨_, _, ⟨_, pre2⟩, -, -, -⟩ := barrier_epochs R0 gcG ht hy hs0 hpc hsg hi hte; exact pre2)
       have hbq_eq : ∀ bar_pb, ps.bars.val[ps.next_pair.val]? = some bar_pb →
           bar_pb.step = step := fun bar_pb hb_pb => by
-        rw [show ps.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn, hbarS] at hb_pb
+        rw [show ps.bars = psS0.bars from congrArg (·.1) logZ, hn, hbarS] at hb_pb
         exact congrArg (·.step) (Option.some.inj hb_pb.symm)
       have hmem : (step, ps.step) ∈ X.cert.paths.val[pi.val].pairs.val := by
         cases takes with
         | true => exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_taken_ne_next
         | false =>
-          have ⟨_, _, _, _, _, _, _, _, _, _, -, hbr⟩ :=
+          obtain ⟨_, _, _, _, _, _, _, _, _, _, -, hbr⟩ :=
             BeamcProofs.SsaSym.Ext.src_row_barrier_or_bifApply hrow (by
               have hq' := hq; dsimp only at hq'; exact fun e => by rw [e] at hq'; omega)
           rcases hbr with ⟨-, s3, arb, -, -, hbn⟩ | ⟨-, -, -, -, -, -, -, -, -, -, hpb, -⟩
@@ -1313,10 +1314,28 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
         exact BeamcProofs.CertCheck.CutWalk.step_pairs_uniq (step := step) hA hs0 hpc hpx hne_fb hpwS
           j1 j2 p2 z.2.1.step h1' h2'
       obtain ⟨o_sr, ho_sr⟩ := BeamcProofs.CertCheck.CutWalk.paired_results_src_row_ok hpr' hmem
+      obtain ⟨xe, ye, chE, last, nb⟩ := walk_last_of hA hs0 hpc hpx hne_fb
+      have rest := rtg_to_last h1 chE last
+      obtain ⟨s0, -, -⟩ := srcStart_zero hs0
+      have c0 : Cnt X.f X.cert.cut.paths.val[pi.val] (0#usize : Std.Usize).val psS0.step.val := by
+        rw [s0]; first | exact Cnt.zero | simpa using (Cnt.zero (f := X.f) (pc := X.cert.cut.paths.val[pi.val]))
+      obtain ⟨cnt, -⟩ := walk_count h1 nb c0 ⟨by dsimp only; omega, fun jj hjj => by dsimp only at hjj; omega⟩ rest h2.going
+      obtain ⟨arm', harm', hfr'⟩ := h2.harm
+      obtain ⟨r1, r2, -, -⟩ := rows_count h2.rows rfl (by intro e; rw [h2.left]; simp)
+      have hfrN : fr = ssa_sym.sym.NONE := by
+        by_contra hneF
+        have hlt := r2 h2.left fr.val (Nat.zero_le _) (by
+          have := hidx; omega) ⟨hneF, rfl⟩
+        exact lt_irrefl _ hlt
+      obtain ⟨iw, hiw, hbw⟩ := Option.map_eq_some_iff.mp h2.blk
+      have ho_none : o_sr = none :=
+        BeamcProofs.CertCheck.CutWalk.src_row_at_term cnt hiw (by rw [hbw]; exact h2.hsb) harm'
+          (hfrN ▸ hfr') (by simpa [hidx] using r1) (by
+            have hnb := z.2.1.step.hBounds; omega) ho_sr
       exact liftAsp_of_empty_step (by
         rw [hpsT]
         exact BeamcProofs.CertCheck.SrcProjSound.src_projs_step_empty_of_exc
-          hsp_src hstep_ne huniq (.inl (by simpa using ho_sr)))
+          hsp_src hstep_ne huniq (.inl (by rw [ho_sr, ho_none])))
     · -- `Raised` (`RaisedAt`)
       obtain ⟨z', t', a', hstep, hedg, hnp'⟩ := hrais
       obtain ⟨arz, ps, w, k', left⟩ := z
@@ -1330,21 +1349,21 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
         (by obtain ⟨_, _, ⟨_, pre2⟩, -, -, -⟩ := barrier_epochs R0 gcG ht hy hs0 hpc hsg hi hte; exact pre2)
       have hbq_eq : ∀ bar_pb, ps.bars.val[ps.next_pair.val]? = some bar_pb →
           bar_pb.step = step := fun bar_pb hb_pb => by
-        rw [show ps.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn, hbarS] at hb_pb
+        rw [show ps.bars = psS0.bars from congrArg (·.1) logZ, hn, hbarS] at hb_pb
         exact congrArg (·.step) (Option.some.inj hb_pb.symm)
       have hmem : (step, ps.step) ∈ X.cert.paths.val[pi.val].pairs.val := by
+        have hne_np : ps1.next_pair.val ≠ ps.next_pair.val := by
+          have := congrArg (·.2.1.next_pair.val) (show z' = _ from rfl)
+          simpa using hnp'
         cases takes with
-        | true => exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_taken_ne_next
+        | true =>
+          obtain ⟨bar_pb, hb_pb, hq_pb, -⟩ :=
+            pair_barrier_pairs (BeamcProofs.SsaSym.Ext.src_row_tail_left hrow hne_np)
+          rw [← hbq_eq bar_pb hb_pb]; exact List.mem_of_getElem? hq_pb
         | false =>
-          have ⟨_, _, _, _, _, _, _, _, _, _, -, hbr⟩ :=
-            BeamcProofs.SsaSym.Ext.src_row_barrier_or_bifApply hrow (by
-              have hq' := hq; dsimp only at hq'; exact fun e => by rw [e] at hq'; omega)
-          rcases hbr with ⟨-, s3, arb, -, -, hbn⟩ | ⟨-, -, -, -, -, -, -, -, -, -, hpb, -⟩
-          · rcases hbn with ⟨-, _, _, _, _, _, _, _, _, hpb, -⟩ | ⟨-, _, _, _, _, _, _, _, hpb, -⟩ <;>
-            · obtain ⟨bar_pb, hb_pb, hq_pb, -⟩ := pair_barrier_pairs hpb
-              rw [← hbq_eq bar_pb hb_pb]; exact List.mem_of_getElem? hq_pb
-          · obtain ⟨bar_pb, hb_pb, hq_pb, -⟩ := pair_barrier_pairs hpb
-            rw [← hbq_eq bar_pb hb_pb]; exact List.mem_of_getElem? hq_pb
+          obtain ⟨bar_pb, hb_pb, hq_pb, -⟩ :=
+            pair_barrier_pairs (BeamcProofs.SsaSym.Ext.src_row_not_left hrow hne_np)
+          rw [← hbq_eq bar_pb hb_pb]; exact List.mem_of_getElem? hq_pb
       obtain ⟨o_sr, ho_sr⟩ := BeamcProofs.CertCheck.CutWalk.paired_results_src_row_ok hpr' hmem
       obtain ⟨xe, ye, chE, last, nb⟩ := walk_last_of hA hs0 hpc hpx hne_fb
       have rest := rtg_to_last h1 chE last
