@@ -53,7 +53,7 @@ theorem edge_past {W : SegCalls} {c : Call W.mf W.sigs W.atoms} {n : Nat} (h : E
     (lo : c.pB.steps.val.length ≤ n) : c.pB.steps.val.length < n := by
   obtain ⟨-, ⟨cond, l, hop⟩, b, hb, hk⟩ := h
   obtain ⟨-, _, ks, _, _, hl, -, hj, -⟩ := jcc_end c hop lo hb hk
-  rcases hl with ⟨-, -, _, _, _, rfl⟩ | ⟨_, -, -, _, _, _, _, rfl⟩ <;>
+  rcases hl with ⟨-, -, _, _, _, rfl | rfl⟩ | ⟨_, -, -, _, _, _, _, rfl⟩ <;>
     simp only [List.length_cons, List.length_nil] at hj <;> omega
 
 /-- **A `Jmp` that pushed a step is to a cut.** -/

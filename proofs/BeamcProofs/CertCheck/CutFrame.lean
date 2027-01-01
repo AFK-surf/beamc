@@ -133,7 +133,7 @@ theorem tgtPc_start {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {c : Nat}
     rw [hy] at he
     obtain ⟨-, _, ks, _, _, hl, -, hj, -⟩ :=
       BeamcProofs.CertCheck.JccSteps.jcc_end c0 hop (Nat.le_of_eq z) he hk
-    rcases hl with ⟨-, -, _, _, _, rfl⟩ | ⟨_, -, -, _, _, _, _, rfl⟩ <;>
+    rcases hl with ⟨-, -, _, _, _, rfl | rfl⟩ | ⟨_, -, -, _, _, _, _, rfl⟩ <;>
       simp only [List.length_cons, List.length_nil] at hj <;> omega
   · rw [rest.ri, hri.2]; exact hctx
   · rw [rest.ri, hri.1]; exact hsp
