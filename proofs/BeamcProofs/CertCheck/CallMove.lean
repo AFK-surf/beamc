@@ -326,13 +326,20 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                         Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize from
                       UScalar.eq_of_val_eq (by
                         rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; rfl)]
-                    simp only [lift] at hn hn32 hstep2 hstep3
-                    simp only [hn, lift, bind_ok, hlt_u, ↓reduceIte]
+                    have hn' : (if (fr != ssa_sym.sym.NONE) = true then UScalar.cast .Usize fr + 1#usize
+                        else ok sb.instrs.len) = ok n := by simpa [lift, bind_ok] using hn
+                    have hn32' : UScalar.cast .U32 n = n32 := Result.ok_injective (by simpa [lift] using hn32)
+                    have hstep2' : core.num.U32.saturating_add step n32 = step2 :=
+                      Result.ok_injective (by simpa [lift] using hstep2)
+                    have hstep3' : (if (fr != ssa_sym.sym.NONE) = true then ok step2
+                        else ok (core.num.U32.saturating_add step2 1#u32)) = ok step3 := by
+                      simpa [lift] using hstep3
+                    simp only [hn', bind_ok, hlt_u, ↓reduceIte]
                     rw [show UScalar.cast .U32 (Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize) =
                         Std.U32.ofNatCore (ss'.val - step.val) hlt_w from
                       UScalar.eq_of_val_eq (by
                         rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; rfl)]
-                    simp only [hne_u, decide_false, bind_ok, hn32, hstep2, hstep3, hbi1]
+                    simp only [hne_u, decide_false, bind_ok, hn32', hstep2', hstep3', hbi1]
                     rw [loop.eq_1]
                     unfold certcheck_mach.path_check.src_row_at_loop.body
                     simp [core.option.Option.is_none]
@@ -374,8 +381,15 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                           Std.Usize.ofNatCore (ss'.val - step.val) (by scalar_tac) from
                         UScalar.eq_of_val_eq (by
                           rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; rfl)]
-                      simp only [lift] at hn hn32 hstep2 hstep3
-                      simp only [hn, lift, bind_ok, hlt_f', ↓reduceIte, hn32, hstep2, hstep3, hbi1]
+                      have hn' : (if (fr != ssa_sym.sym.NONE) = true then UScalar.cast .Usize fr + 1#usize
+                          else ok sb.instrs.len) = ok n := by simpa [lift, bind_ok] using hn
+                      have hn32' : UScalar.cast .U32 n = n32 := Result.ok_injective (by simpa [lift] using hn32)
+                      have hstep2' : core.num.U32.saturating_add step n32 = step2 :=
+                        Result.ok_injective (by simpa [lift] using hstep2)
+                      have hstep3' : (if (fr != ssa_sym.sym.NONE) = true then ok step2
+                          else ok (core.num.U32.saturating_add step2 1#u32)) = ok step3 := by
+                        simpa [lift] using hstep3
+                      simp only [hn', bind_ok, hlt_f', ↓reduceIte, hn32', hstep2', hstep3', hbi1]
                       unfold certcheck_mach.path_check.src_row_at_loop at hq
                       exact hq
                     · exact .inr (Nat.lt_of_not_ge hle3)
@@ -416,7 +430,7 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
         · split at stp
           · rename_i hbad; ok_inj stp; subst stp; intro hr; simp [hbad] at hr
           · peel_bind stp as _; peel_bind stp as _; peel_bind stp as _; peel_bind stp as _
-            ok_inj stp; cases stp
+            ok_inj stp
         · ok_inj stp; subst stp
           cases bd with
           | true => intro hr; cases hr
