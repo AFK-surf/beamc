@@ -47,12 +47,12 @@ variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {s0 : MachEv.State
 
 /-- **The relational source step for the CUT route**:
 identical to `CutCompose.low runtime code s = .next e s'` plus explicit silent `SyncStep`
-with `Trace = []` and explicit `drainPrefix`. -/
+at `isSyncCallSite` with `Trace = []` and explicit `drainPrefix`. -/
 def lowCut (runtime : Runtime World) (f0Adm : Nat → Nat → Nat → Prop)
     (drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop)
     (code : FullSsa.Program) (s : State World) (e : Trace) (s' : State World) : Prop :=
   CutCompose.low runtime code s = .next e s' ∨
-    (e = [] ∧ ∃ pending w',
+    (isSyncCallSite code s ∧ e = [] ∧ ∃ pending w',
       SyncStep runtime s.process.pid f0Adm drainPrefix s.process.world pending w' ∧
       s' = { s with process := { s.process with
           world := w'

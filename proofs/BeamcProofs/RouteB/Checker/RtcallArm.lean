@@ -100,6 +100,7 @@ def AnsweredSync (P : WProg World) (mabi : MachEv.Abi) (X : CutCtx World)
     (drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop)
     (Stack : List (Kont World) → State World → MachEv.State World → Prop)
     (ks : List (Kont World)) (σt' : MachEv.State World) (ev : Trace) (σ1 σ' : State World) : Prop :=
+  isSyncCallSite X.code σ1 ∧
   ∃ pending w',
     SyncStep X.runtime σ1.process.pid X.prog.f0Adm drainPrefix σ1.process.world pending w' ∧
     Answered P mabi X Stack ks σt' ev

@@ -57,6 +57,7 @@ private theorem srcPlus_WCut_of_resVia_sync
     {Q : State World → Prop} {σs σ1 : State World} {tr1 : Trace}
     {pending : List (Bool × FullVal)} {w' : World}
     (run : ResVia Q P.runtime P.code σs tr1 σ1)
+    (atSync : isSyncCallSite P.code σ1)
     (hs : SyncStep P.runtime σ1.process.pid P.prog.f0Adm drainPrefix σ1.process.world pending w') :
     (semWCut P mabi R drainPrefix).SrcPlus σs tr1
       { σ1 with process := { σ1.process with
@@ -64,9 +65,9 @@ private theorem srcPlus_WCut_of_resVia_sync
           mailbox := BeamcProofs.CertCheck.WorldAhead.enqueueAll σ1.process.mailbox pending } } := by
   induction run with
   | refl s =>
-    exact ⟨_, [], [], .inr ⟨rfl, pending, w', hs, rfl⟩, Sem.SrcSteps.refl _, rfl⟩
+    exact ⟨_, [], [], .inr ⟨atSync, rfl, pending, w', hs, rfl⟩, Sem.SrcSteps.refl _, rfl⟩
   | step _ h1 rest ih =>
-    obtain ⟨_, a, b, ha, hb, heq⟩ := ih hs
+    obtain ⟨_, a, b, ha, hb, heq⟩ := ih atSync hs
     exact ⟨_, _, _, .inl h1, Sem.SrcSteps.step (S := semWCut P mabi R drainPrefix) ha hb,
       by rw [heq]; rfl⟩
 
@@ -119,7 +120,8 @@ theorem rtcall_arm_cut (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared)
   obtain ⟨eA, eP, -, e1, e2, -⟩ := id (Sh g hg)
   have run' := run
   rw [e1, e2] at run'
-  obtain ⟨pending, w', hsync, hAns⟩ := hQ
+  obtain ⟨atSync, pending, w', hsync, hAns⟩ := hQ
+  have atSync' : isSyncCallSite P.code σ1 := by rwa [e2] at atSync
   have hsync' : SyncStep P.runtime σ1.process.pid P.prog.f0Adm drainPrefix σ1.process.world pending w' := by
     rw [e1, eP] at hsync
     exact hsync
@@ -127,10 +129,10 @@ theorem rtcall_arm_cut (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared)
     { σ1 with process := { σ1.process with
         world := w'
         mailbox := BeamcProofs.CertCheck.WorldAhead.enqueueAll σ1.process.mailbox pending } }
-  have hsafeSync : SafeFromWCut P mabi R drainPrefix σsync := (safe.of_resVia run').of_sync hsync'
+  have hsafeSync : SafeFromWCut P mabi R drainPrefix σsync := (safe.of_resVia run').of_sync atSync' hsync'
   rcases hAns with ⟨nt, ⟨e, hs, he⟩, st⟩ | ⟨at_, rfl, pr, trc, step, he, st, tw⟩
   · have hplus : (semWCut P mabi R drainPrefix).SrcPlus σs (tr1 ++ e) σ' :=
-      srcPlus_WCut_sync_snoc R (srcSteps_of run') hsync' (low_next Sh hg hs)
+      srcPlus_WCut_sync_snoc R (srcSteps_of run') atSync' hsync' (low_next Sh hg hs)
     have hsafe' : SafeFromWCut P mabi R drainPrefix σ' := hsafeSync.of_srcPlus
       ⟨σ', e, [], .inl (low_next Sh hg hs), Sem.SrcSteps.refl _, (List.append_nil e).symm⟩
     have hCbase : (wholeChecked P mabi R Stack).Contract (wc (.resume g c (chOf p (i + 1)))) σ' k' :=
@@ -140,7 +142,7 @@ theorem rtcall_arm_cut (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared)
     refine .inl ⟨σ', tr1 ++ e, ?_, hplus, WContractCut.of_base hCbase hsafe'⟩
     exact (eraseInternalEvents_append tr1 e).trans (by rw [er, List.nil_append]; exact he)
   · have hplus : (semWCut P mabi R drainPrefix).SrcPlus σs tr1 σsync :=
-      srcPlus_WCut_of_resVia_sync run' hsync'
+      srcPlus_WCut_of_resVia_sync run' atSync' hsync'
     have hCbase : (wholeChecked P mabi R Stack).Contract (wc (.left g c (chOf p (i + 1)) true)) σsync k' := by
       obtain ⟨-, h2, h3⟩ := rtcall_next hg hp hx hk trav hop nx
       have hx' : Extends p c (push π i (p.choice i)) (i + 1) := by
@@ -308,7 +310,7 @@ theorem rtcall_clause_cut (R0 : Reads) (gcG : GcGrows)
     call_stops R0 gcG CS F.paths F.acc hp hx hl hsrc hI (noArithAt_of T ra hn A.call na)
   have O := out ci y cl σ1 tr1 A na he ⟨pi, ar0, w0, t, ch, ra, hn⟩ run er stop pk
   rw [e4, e5] at run
-  rcases O with oBase | ⟨land, eC', runs, ent'⟩ | ⟨pending, w', hsync, site, above⟩ | ⟨pending, w', hsync, site, above⟩
+  rcases O with oBase | ⟨land, eC', runs, ent'⟩ | ⟨atSync, pending, w', hsync, site, above⟩ | ⟨atSync, pending, w', hsync, site, above⟩
   · -- base `RtOut` arm (no `SyncStep`): lift `semW` → `semWCut` and `WContract` → `WContractCut`
     rcases oBase with ⟨land, eC', runs, ent'⟩ | ⟨site, above⟩ | ⟨site, above⟩ | ⟨site, above⟩ | ⟨site, above⟩ |
       ⟨h, σs', evs, hh, her, hplus, hC⟩
@@ -375,8 +377,8 @@ theorem rtcall_clause_cut (R0 : Reads) (gcG : GcGrows)
         { σ1 with process := { σ1.process with
             world := w'
             mailbox := BeamcProofs.CertCheck.WorldAhead.enqueueAll σ1.process.mailbox pending } } :=
-      srcPlus_WCut_of_resVia_sync run hsync
-    have hsafeSync : SafeFromWCut P mabi R drainPrefix _ := (safe.of_resVia run).of_sync hsync
+      srcPlus_WCut_of_resVia_sync run atSync hsync
+    have hsafeSync : SafeFromWCut P mabi R drainPrefix _ := (safe.of_resVia run).of_sync atSync hsync
     obtain ⟨cal, hcal, nres, next, hsem⟩ := site.row
     obtain ⟨ops, pcs, pa, hj0, hc0⟩ := site.prop
     have hcal' : P.tbl.calleeAt P.prog g cl.pos.val = some cal := by
@@ -402,8 +404,8 @@ theorem rtcall_clause_cut (R0 : Reads) (gcG : GcGrows)
         { σ1 with process := { σ1.process with
             world := w'
             mailbox := BeamcProofs.CertCheck.WorldAhead.enqueueAll σ1.process.mailbox pending } } :=
-      srcPlus_WCut_of_resVia_sync run hsync
-    have hsafeSync : SafeFromWCut P mabi R drainPrefix _ := (safe.of_resVia run).of_sync hsync
+      srcPlus_WCut_of_resVia_sync run atSync hsync
+    have hsafeSync : SafeFromWCut P mabi R drainPrefix _ := (safe.of_resVia run).of_sync atSync hsync
     obtain ⟨ops, pcs, pa, hload, r, imm, hcmp, himm⟩ := site.prop
     obtain ⟨d, a⟩ := A.absorb T
     obtain ⟨b, σs', evs, hmv, heq, L, hC⟩ :=

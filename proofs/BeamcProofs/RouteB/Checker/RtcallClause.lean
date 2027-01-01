@@ -478,7 +478,7 @@ inductive RtOutCut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
       (runs : CallRunsSync (P.X g) eC eC' pin c drainPrefix (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) π' i σs (R.T.st k.1)
         (R.T.st k'.1) (AnsweredSync P mabi (P.X g) drainPrefix Stack ks (R.T.st k'.1) ev))
       (ent : EntryCsr P mabi eC ks (R.T.st k.1) → EntryCsr P mabi eC' ks (R.T.st k'.1))
-  | bif_sync (pending : List (Bool × FullVal)) (w' : World)
+  | bif_sync (atSync : isSyncCallSite P.code σ1) (pending : List (Bool × FullVal)) (w' : World)
       (sync : SyncStep P.runtime σ1.process.pid P.prog.f0Adm drainPrefix σ1.process.world pending w')
       (site : BifSite P s ev
         { σ1 with process := { σ1.process with
@@ -489,7 +489,7 @@ inductive RtOutCut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
             world := w'
             mailbox := BeamcProofs.CertCheck.WorldAhead.enqueueAll σ1.process.mailbox pending } }
         k'.1)
-  | resolver_sync (pending : List (Bool × FullVal)) (w' : World)
+  | resolver_sync (atSync : isSyncCallSite P.code σ1) (pending : List (Bool × FullVal)) (w' : World)
       (sync : SyncStep P.runtime σ1.process.pid P.prog.f0Adm drainPrefix σ1.process.world pending w')
       (site : ResolverSite P mabi s
         { σ1 with process := { σ1.process with

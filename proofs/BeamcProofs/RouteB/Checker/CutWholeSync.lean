@@ -85,12 +85,13 @@ theorem SafeFromWCut.of_sync {P : WProg World} {mabi : MachEv.Abi} {R : WRun P m
     {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
     {σ1 : State World} {pending : List (Bool × FullVal)} {w' : World}
     (safe : SafeFromWCut P mabi R drainPrefix σ1)
+    (hat : isSyncCallSite P.code σ1)
     (hs : SyncStep P.runtime σ1.process.pid P.prog.f0Adm drainPrefix σ1.process.world pending w') :
     SafeFromWCut P mabi R drainPrefix
       { σ1 with process := { σ1.process with
           world := w'
           mailbox := BeamcProofs.CertCheck.WorldAhead.enqueueAll σ1.process.mailbox pending } } :=
-  fun n tail s seg => safe (n + 1) _ s (.cons (.inr ⟨rfl, pending, w', hs, rfl⟩) seg)
+  fun n tail s seg => safe (n + 1) _ s (.cons (.inr ⟨hat, rfl, pending, w', hs, rfl⟩) seg)
 
 /-! ## `wholeCheckedCut` -/
 
