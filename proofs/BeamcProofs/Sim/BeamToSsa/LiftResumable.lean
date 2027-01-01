@@ -1,5 +1,6 @@
 import BeamcProofs.Sim.BeamToSsa.LiftReverse
 import BeamcProofs.Refine.Resumable
+import BeamcProofs.Refine.SyncCommutes
 
 /-!
 # The lift hop from checked lifter sites
@@ -24,7 +25,7 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftResumable
 open Spec FullMachine LiftMixed LiftReverse
 open BeamcProofs.Opt.Extracted.ProgramSimulation (Steps Reachable)
 open BeamcProofs.Opt.FullPassSound
-open BeamcProofs.Top (ResumableHop resumeStep)
+open BeamcProofs.Top (ResumableHop ResumableHopSyncAt drainState resumeStep)
 open Aeneas Aeneas.Std Result BeamcCore.Opt
 
 /-- A family of coupled coverages, closed under resumption. `Entry e l` names the pairs of
@@ -500,6 +501,23 @@ noncomputable def ResumableCoverage.hop {e l : State World} (entry : rc.Entry e 
     (fun related stuck => by
       obtain ⟨_, rel⟩ := related
       exact rel_stuck rc _ rfl rel stuck)
+
+/-- Guarded `SyncStep`-commuting wrapper around `ResumableCoverage.hop` (leaves `rc.hop`
+untouched). -/
+noncomputable def ResumableCoverage.hopSyncAt {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {canSyncTgt canSyncSrc : State World → Prop}
+    {e l : State World} (entry : rc.Entry e l)
+    (hpid : ∀ {t s}, (rc.hop entry).sim.related t s → t.process.pid = s.process.pid)
+    (hworld : ∀ {t s}, (rc.hop entry).sim.related t s → t.process.world = s.process.world)
+    (hcs : ∀ {t s}, (rc.hop entry).sim.related t s → canSyncTgt t → canSyncSrc s)
+    (hdrain : ∀ {t s pending w'}, (rc.hop entry).sim.related t s → canSyncTgt t →
+      SyncStep runtime s.process.pid commutes drainPrefix s.process.world pending w' →
+      (rc.hop entry).sim.related (drainState t pending w') (drainState s pending w')) :
+    ResumableHopSyncAt runtime commutes drainPrefix canSyncTgt canSyncSrc
+      (LiftSsaExt.step runtime target) (LiftGuard.sourceStep runtime source) l e where
+  hop := rc.hop entry
+  sync := ⟨hpid, hworld, hcs, hdrain⟩
 
 /-- A single coupled coverage with no suspension is a resumable coverage of its one entry pair. -/
 def ResumableCoverage.ofNoSuspension {e l : State World}
