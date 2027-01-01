@@ -160,7 +160,7 @@ theorem call_step {R : WRun P mabi} (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).fr
   have hs : ci.val < (P.X g).segs.val.length := ht.2.1
   obtain ⟨d, a⟩ := absorb_of_callee thunk ht hc hopc hcal nres
   refine op_step hRB h0 hz thunk T CL hop he run hf a (callee_plain hopc hcal).1 (callee_plain hopc hcal).2
-    fun i hki _ hsi out _ pass => ?_
+    fun i hki hik hsi out _ pass => ?_
   have hfi : (R.T.st i).func = g := by rw [hsi]; exact hf
   have hpi : (R.T.st i).m.pc = c.pos.val := by rw [hsi]; rfl
   refine b_after hg hs ((T.inv ci hs).lt hc) hc run hki hfi hpi
