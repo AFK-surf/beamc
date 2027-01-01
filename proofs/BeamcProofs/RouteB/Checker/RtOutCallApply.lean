@@ -202,9 +202,11 @@ private theorem ext_raised_same {m₀ f₀ a f c : Nat} {xs : List FullVal} {evs
     refine ⟨trs ++ tb', by simp [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, her, hb] at t ⊢; exact congrArg eraseInternalEvents t.symm, ?_⟩
     rw [h0, unwraps]
     simp only [BeamcProofs.RouteB.Checker.ApplyUnwrapRow.run, invokeResolved, builtin,
-      show (σ.charge X.runtime 1).2.currentModule = σ.currentModule from rfl, hcb, raise_charged hn]
+      show (σ.charge X.runtime 1).2.currentModule = σ.currentModule from rfl, hcb]
     simp only [State.raise, State.charge, BeamcProofs.RouteB.Checker.CutUnwindEntry.unwind_noHandler _ _ hn.1 hn.2,
       TracedStep.prepend, List.append_assoc]
+
+end ExtHelpers
 
 /-- `resolver_call_at` (`prop_block = true`) and `resolver_handler_call_at` (`prop_block = false`)
 are strictly mutually exclusive at any resolver position `cl.pos`. -/
@@ -298,8 +300,7 @@ private theorem one_op_applyMfa_imm_nil_resolver {p p' : mach_verify.segprod.Pro
             have e := (Prod.mk.inj (Result.ok_injective h1)).1
             cases r0 <;> simp [core.result.Result.Insts.CoreOpsTry.branch] at hcf
             subst hcf
-            simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
-              core.convert.FromSame] at hr1
+            simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at hr1
             subst hr1
             cases e
           | Continue _ =>
@@ -320,11 +321,9 @@ private theorem one_op_applyMfa_imm_nil_resolver {p p' : mach_verify.segprod.Pro
   · rcases BeamcProofs.CertCheck.SegprodTrace.apply_mfa_call_cases h1 with ⟨⟨_, e⟩, -⟩ | ⟨_, _, _, e, hp⟩
     · cases e
     · cases e
-      exact BeamcProofs.CertCheck.SegprodTrace.resolver_call_at_congr
-        (p := { p with resolved := none, resolver_pos := pos }) (p' := p) ⟨rfl, rfl, rfl, rfl⟩ hb
-        |>.trans (by rw [hp]; rfl)
-
-end ExtHelpers
+      exact (resolver_call_at_congr
+        (p := { p with resolved := none, resolver_pos := pos }) (p' := p) ⟨rfl, rfl, rfl, rfl⟩ hb).trans
+        (by rw [hp]; rfl)
 
 set_option maxHeartbeats 1000000 in
 /-- **What a dynamic apply's call did where it is no tail call** (`StepFacts.out` there): the resolver ran a builtin,
