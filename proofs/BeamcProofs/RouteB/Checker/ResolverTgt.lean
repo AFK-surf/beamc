@@ -189,10 +189,6 @@ private theorem resolver_handler_ops {p : mach_verify.segprod.Prod} {mf : BeamcC
   obtain ⟨o1, l, -, -, -, o2, -, -, -⟩ := resolver_handler_call_spec h
   have hnostub : ∀ sb, mach_verify.segprod.stub_at p mf l ≠ ok (some sb) := fun sb hs => by
     have hlt := (List.getElem?_eq_some_iff.mp o2).1
-    have hp2 : pos.val + 2 < UScalar.size .Usize := by
-      have hp := mf.ops.property
-      have hmax : Usize.max < UScalar.size .Usize := UScalar.max_lt_size .Usize
-      omega
     let p' := { p with resolver_pos := pos }
     have hres' : mach_verify.segprod.resolver_handler_call_at p' mf p'.resolver_pos = ok true :=
       BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_at_congr (p := p') (p' := p) ⟨rfl, rfl, rfl, rfl⟩ h
@@ -200,16 +196,16 @@ private theorem resolver_handler_ops {p : mach_verify.segprod.Prod} {mf : BeamcC
       rw [BeamcProofs.CertCheck.SegprodTrace.stub_at_congr (p := p') (p' := p) ⟨rfl, rfl, rfl, rfl⟩]
       exact hs
     exact BeamcProofs.CertCheck.SegprodTrace.noStub_of_resolver_handler_call hres'
-      (pos := UScalar.ofNatCore (pos.val + 2) hp2) (by simp) (by simp [p']) o2 hs'
+      (pos := UScalar.ofNatCore (pos.val + 2) (by have := mf.ops.property; scalar_tac)) (by simp) (by simp [p']) o2 hs'
   unfold mach_verify.segprod.resolver_handler_call_at at h
   obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
   by_cases hlen : i ≥ alloc.vec.Vec.len mf.ops
   · rw [if_pos hlen] at h; cases Result.ok_injective h
   rw [if_neg hlen] at h
-  have hiv : i.val = pos.val + 5 := by
-    have a := UScalar.add_equiv pos 5#usize
+  have hiv : i.val = pos.val + 6 := by
+    have a := UScalar.add_equiv pos 6#usize
     rw [hi] at a; simp at a; omega
-  have hlt5 : pos.val + 5 < mf.ops.val.length := by
+  have hlt5 : pos.val + 6 < mf.ops.val.length := by
     have := Nat.lt_of_not_ge hlen
     simpa [alloc.vec.Vec.len] using hiv ▸ this
   obtain ⟨i2, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -236,6 +232,10 @@ private theorem resolver_handler_ops {p : mach_verify.segprod.Prod} {mf : BeamcC
   have hcall_true : call_ok = true := by
     cases call_ok
     · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h

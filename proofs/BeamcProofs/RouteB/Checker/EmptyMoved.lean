@@ -660,17 +660,14 @@ theorem hnd_of (hP : MacroWindow.ProducerOf P) {τ : Traj (edgeW P mabi) s0} :
     have heq := Option.some.inj (ho2.symm.trans (hjcc : _ = some (.Jcc .Eq l1')))
     cases heq
     have hlt := (List.getElem?_eq_some_iff.mp hjcc).1
-    have hq2 : q.val + 2 < UScalar.size .Usize := by
-      have hp := (P.W (τ.st (i + 2)).func).mf.ops.property
-      have hmax : Usize.max < UScalar.size .Usize := UScalar.max_lt_size .Usize
-      omega
     let p' := { (P.W (τ.st (i + 2)).func).p0 with resolver_pos := q }
     have hres' : mach_verify.segprod.resolver_handler_call_at p' (P.W (τ.st (i + 2)).func).mf p'.resolver_pos = ok true :=
       BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_at_congr (p := p') (p' := (P.W (τ.st (i + 2)).func).p0) ⟨rfl, rfl, rfl, rfl⟩ hshape
-    have hst' : mach_verify.segprod.stub_at p' (P.W (τ.st (i + 2)).func).mf l = ok (some sb) := by
+    have hst' : mach_verify.segprod.stub_at p' (P.W (τ.st (i + 2)).func).mf _ = ok (some sb) := by
       rw [BeamcProofs.CertCheck.SegprodTrace.stub_at_congr (p := p') (p' := (P.W (τ.st (i + 2)).func).p0) ⟨rfl, rfl, rfl, rfl⟩]
       exact hst
-    exact False.elim (noStub_of_resolver_handler_call hres' (pos := UScalar.ofNatCore (q.val + 2) hq2)
+    exact False.elim (noStub_of_resolver_handler_call hres'
+      (pos := UScalar.ofNatCore (q.val + 2) (by have := (P.W (τ.st (i + 2)).func).mf.ops.property; scalar_tac))
       (by simp) (by simp [p']) hjcc hst')
 
 /-- **`BoundaryOwes` of a followed run** whose empty steps are EMPTY-STEPS' (`EmptySteps.E`): left is T6's

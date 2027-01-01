@@ -265,10 +265,6 @@ theorem falls_of_pos (hP : ProducerOf P) (tbl : ∀ g, g < P.nfun → TableOf P 
       rw [hj] at o2'
       cases o2'
       have hlt := (List.getElem?_eq_some_iff.mp hj).1
-      have hq2 : q.val + 2 < UScalar.size .Usize := by
-        have hp := (P.W (τ.st i0).func).mf.ops.property
-        have hmax : Usize.max < UScalar.size .Usize := UScalar.max_lt_size .Usize
-        omega
       let p' := { (P.W (τ.st i0).func).p0 with resolver_pos := q }
       have hres' : mach_verify.segprod.resolver_handler_call_at p' (P.W (τ.st i0).func).mf p'.resolver_pos = ok true :=
         BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_at_congr (p := p') (p' := (P.W (τ.st i0).func).p0) ⟨rfl, rfl, rfl, rfl⟩ h
@@ -276,7 +272,7 @@ theorem falls_of_pos (hP : ProducerOf P) (tbl : ∀ g, g < P.nfun → TableOf P 
         rw [BeamcProofs.CertCheck.SegprodTrace.stub_at_congr (p := p') (p' := (P.W (τ.st i0).func).p0) ⟨rfl, rfl, rfl, rfl⟩]
         exact hst
       exact False.elim (noStub_of_resolver_handler_call hres'
-        (pos := UScalar.ofNatCore (q.val + 2) hq2) (by simp) (by simp [p']) hj hst')
+        (pos := UScalar.ofNatCore (q.val + 2) (by have := (P.W (τ.st i0).func).mf.ops.property; scalar_tac)) (by simp) (by simp [p']) hj hst')
     · cases noStub_of_prop (tail_prop h hj) hst
   · -- a `try/catch` `ApplyMfa` handler check window: `CmpRI` or `Jcc Eq` to a non-stub label
     exfalso
@@ -313,10 +309,6 @@ theorem falls_of_pos (hP : ProducerOf P) (tbl : ∀ g, g < P.nfun → TableOf P 
       rw [hj] at o2'
       cases o2'
       have hlt := (List.getElem?_eq_some_iff.mp hj).1
-      have hq2 : q.val + 2 < UScalar.size .Usize := by
-        have hp := (P.W (τ.st (i0 + 2)).func).mf.ops.property
-        have hmax : Usize.max < UScalar.size .Usize := UScalar.max_lt_size .Usize
-        omega
       let p' := { (P.W (τ.st (i0 + 2)).func).p0 with resolver_pos := q }
       have hres' : mach_verify.segprod.resolver_handler_call_at p' (P.W (τ.st (i0 + 2)).func).mf p'.resolver_pos = ok true :=
         BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_at_congr (p := p') (p' := (P.W (τ.st (i0 + 2)).func).p0) ⟨rfl, rfl, rfl, rfl⟩ hsh
@@ -324,7 +316,7 @@ theorem falls_of_pos (hP : ProducerOf P) (tbl : ∀ g, g < P.nfun → TableOf P 
         rw [BeamcProofs.CertCheck.SegprodTrace.stub_at_congr (p := p') (p' := (P.W (τ.st (i0 + 2)).func).p0) ⟨rfl, rfl, rfl, rfl⟩]
         exact hst
       exact False.elim (noStub_of_resolver_handler_call hres'
-        (pos := UScalar.ofNatCore (q.val + 2) hq2) (by simp) (by simp [p']) hj hst')
+        (pos := UScalar.ofNatCore (q.val + 2) (by have := (P.W (τ.st (i0 + 2)).func).mf.ops.property; scalar_tac)) (by simp) (by simp [p']) hj hst')
 
 /-- **Inside a cold stub the run is at no branch, no call of a function, no frame exit and no end**, and its runtime call
 is a yield, an allocation or a stack growth. -/
@@ -398,10 +390,6 @@ theorem noStub_boundary (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : N
         exact h2
       cases Option.some.inj (hop.symm.trans h2')
       have hlt := (List.getElem?_eq_some_iff.mp h2).1
-      have hq2 : q.val + 2 < UScalar.size .Usize := by
-        have hp := (P.W (τ.st i0).func).mf.ops.property
-        have hmax : Usize.max < UScalar.size .Usize := UScalar.max_lt_size .Usize
-        omega
       let p' := { (P.W (τ.st i0).func).p0 with resolver_pos := q }
       have hres' : mach_verify.segprod.resolver_handler_call_at p' (P.W (τ.st i0).func).mf p'.resolver_pos = ok true :=
         BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_at_congr (p := p') (p' := (P.W (τ.st i0).func).p0) ⟨rfl, rfl, rfl, rfl⟩ hres
@@ -409,6 +397,6 @@ theorem noStub_boundary (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : N
         rw [BeamcProofs.CertCheck.SegprodTrace.stub_at_congr (p := p') (p' := (P.W (τ.st i0).func).p0) ⟨rfl, rfl, rfl, rfl⟩]
         exact hst
       exact False.elim (noStub_of_resolver_handler_call hres'
-        (pos := UScalar.ofNatCore (q.val + 2) hq2) (by simp) (by simp [p']) h2 hst')
+        (pos := UScalar.ofNatCore (q.val + 2) (by have := (P.W (τ.st i0).func).mf.ops.property; scalar_tac)) (by simp) (by simp [p']) h2 hst')
 
 end BeamcProofs.RouteB.Checker.StubBounds
