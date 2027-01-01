@@ -244,16 +244,13 @@ theorem noStep_fold {q : Usize} {l : U32} (K : CheckAt p0 mf q l) (c : Call mf s
       UScalar.eq_of_val_eq (k.ci.2 .Eq l q.val r n p0.ri.cret imm hatc hp hi o1)
   have e := c.eq
   rw [hop] at e
-  rcases one_op_jcc_split e with ⟨hpA, -, -, -, -, -, -, -, hr⟩ | ⟨-, -, -, -, -, -, -, h2, hrp, hrh, -⟩ | ⟨hj, -, -⟩
+  rcases one_op_jcc_split e with ⟨hpA, -, -, -, -, -, -, -, hr⟩ | ⟨hpA, -, -, -, -, -, -, -, -, -, i1, hi1, hr⟩ | ⟨hj, -, -⟩
   · refine ⟨past_check_noStep hr, by rw [hpA], fun g h => ?_⟩
     rcases past_check_cases hr with ⟨-, g', h', hg⟩ | ⟨-, h'⟩ <;> rw [h] at h' <;> cases h'
     omega
-  · exfalso
-    obtain ⟨-, h1, -, hjcc, hpb, -⟩ := resolver_handler_call_spec hrh
-    rw [show c.pB.resolver_pos.val + 2 = c.pos.val by omega, c.atOp, hop] at hjcc
-    cases Option.some.inj hjcc
-    rw [hpb] at hb
-    cases Result.ok_injective hb
+  · refine ⟨by rw [hr]; exact nofun, by rw [hpA], fun g h => ?_⟩
+    rw [hr] at h; cases h
+    have a := UScalar.add_equiv c.pos 1#usize; rw [hi1] at a; simp at a; omega
   obtain ⟨o, ho⟩ : ∃ o, mach_verify.segprod.stub_at c.pB mf l = ok o := by
     have h := hj
     unfold mach_verify.segprod.jcc at h

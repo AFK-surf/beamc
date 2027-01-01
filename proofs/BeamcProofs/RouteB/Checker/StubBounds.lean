@@ -269,7 +269,7 @@ theorem falls_of_pos (hP : ProducerOf P) (tbl : ∀ g, g < P.nfun → TableOf P 
       have hres' : mach_verify.segprod.resolver_handler_call_at p' (P.W (τ.st i0).func).mf p'.resolver_pos = ok true :=
         BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_at_congr (p := p') (p' := (P.W (τ.st i0).func).p0) ⟨rfl, rfl, rfl, rfl⟩ h
       have hst' : mach_verify.segprod.stub_at p' (P.W (τ.st i0).func).mf l = ok (some sb) := by
-        rw [BeamcProofs.CertCheck.SegprodTrace.stub_at_congr (p := p') (p' := (P.W (τ.st i0).func).p0) ⟨rfl, rfl, rfl, rfl⟩]
+        rw [BeamcProofs.CertCheck.SegprodTrace.stub_at_congr (p := (P.W (τ.st i0).func).p0) (p' := p') ⟨rfl, rfl, rfl, rfl⟩]
         exact hst
       exact False.elim (noStub_of_resolver_handler_call hres'
         (pos := UScalar.ofNatCore (q.val + 2) (by have := (P.W (τ.st i0).func).mf.ops.property; scalar_tac)) (by simp) (by simp [p']) hj hst')
@@ -313,7 +313,7 @@ theorem falls_of_pos (hP : ProducerOf P) (tbl : ∀ g, g < P.nfun → TableOf P 
       have hres' : mach_verify.segprod.resolver_handler_call_at p' (P.W (τ.st (i0 + 2)).func).mf p'.resolver_pos = ok true :=
         BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_at_congr (p := p') (p' := (P.W (τ.st (i0 + 2)).func).p0) ⟨rfl, rfl, rfl, rfl⟩ hsh
       have hst' : mach_verify.segprod.stub_at p' (P.W (τ.st (i0 + 2)).func).mf l = ok (some sb) := by
-        rw [BeamcProofs.CertCheck.SegprodTrace.stub_at_congr (p := p') (p' := (P.W (τ.st (i0 + 2)).func).p0) ⟨rfl, rfl, rfl, rfl⟩]
+        rw [BeamcProofs.CertCheck.SegprodTrace.stub_at_congr (p := (P.W (τ.st (i0 + 2)).func).p0) (p' := p') ⟨rfl, rfl, rfl, rfl⟩]
         exact hst
       exact False.elim (noStub_of_resolver_handler_call hres'
         (pos := UScalar.ofNatCore (q.val + 2) (by have := (P.W (τ.st (i0 + 2)).func).mf.ops.property; scalar_tac)) (by simp) (by simp [p']) hj hst')
@@ -394,7 +394,7 @@ theorem noStub_boundary (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : N
       have hres' : mach_verify.segprod.resolver_handler_call_at p' (P.W (τ.st i0).func).mf p'.resolver_pos = ok true :=
         BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_at_congr (p := p') (p' := (P.W (τ.st i0).func).p0) ⟨rfl, rfl, rfl, rfl⟩ hres
       have hst' : mach_verify.segprod.stub_at p' (P.W (τ.st i0).func).mf l = ok (some sb) := by
-        rw [BeamcProofs.CertCheck.SegprodTrace.stub_at_congr (p := p') (p' := (P.W (τ.st i0).func).p0) ⟨rfl, rfl, rfl, rfl⟩]
+        rw [BeamcProofs.CertCheck.SegprodTrace.stub_at_congr (p := (P.W (τ.st i0).func).p0) (p' := p') ⟨rfl, rfl, rfl, rfl⟩]
         exact hst
       exact False.elim (noStub_of_resolver_handler_call hres'
         (pos := UScalar.ofNatCore (q.val + 2) (by have := (P.W (τ.st i0).func).mf.ops.property; scalar_tac)) (by simp) (by simp [p']) h2 hst')
