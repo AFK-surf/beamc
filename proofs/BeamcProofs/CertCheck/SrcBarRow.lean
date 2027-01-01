@@ -454,7 +454,9 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
       PendVal pw arS ps' (excVn psT ps' npin vn) Es ∧
       EpsOk X.linked X.f Es arS psS st2.epoch.val ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach X.f (b, k) ∧
-      BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σp := by
+      BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σp ∧
+      b = b' ∧ k = z.2.2.2.1.val + 1 ∧
+      SrcRows X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS := by
   have h2' : RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z' :=
     { h2 with rows := h2.rows.tail hstep, left := hl }
   have syZ : SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b' z.2.2.2.1.val z.1 z.2.1 :=
@@ -866,7 +868,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
         exact ⟨bar, hps.2 bar hb, hop, himm, hr⟩
       · exact h0.2),
     pend.of_push n01 hps.1 hps.2, ?_, by
-      rw [hk1v]; exact BeamcProofs.SsaSym.Ext.preach_row hsb hkn at1.reach, safe1⟩
+      rw [hk1v]; exact BeamcProofs.SsaSym.Ext.preach_row hsb hkn at1.reach, safe1, rfl, hk1v, rows'⟩
   -- no decision is recorded at a paired row
   have hdec1 : ps1.decided = ps.decided := by
     refine Eq.trans ?_ hdec

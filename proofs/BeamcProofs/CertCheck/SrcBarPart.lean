@@ -868,10 +868,12 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
       hn at1 link' vin' hndZ (pend.of_push gz rfl fun _ hb => hb)
       (gone arS0 psS0 wS0 hs hpx x' b' sb bu fr z arm ts ar' ps1 w' h1 h2 hidx hterm hst hnp1 hn Es σ1 tr1
         envT hlit hnames link' vin' (pend.of_push gz rfl fun _ hb => hb) st1 er1 at1))
-  exact .inl (srcPart_barrier_row R gcG hA ht hpc hsg sf ct hi hte no2 hs
-    S hnames (.refl _) h1 h2 hstep hl hq hn at1 link' vin' hndZ
-    (pend.of_push gz rfl fun _ hb => hb)
-    fun ins key hins hkey h => land Es b' sb z σ1 tr1 st1 er1 at1 h2.hsb hn ins key hins hkey
-      ((h.resolve_left na).resolve_left nm))
+  refine .inl (let ⟨b, k, arS, psS, Es, σp, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, _⟩ :=
+      srcPart_barrier_row R gcG hA ht hpc hsg sf ct hi hte no2 hs
+        S hnames (.refl _) h1 h2 hstep hl hq hn at1 link' vin' hndZ
+        (pend.of_push gz rfl fun _ hb => hb)
+        fun ins key hins hkey h => land Es b' sb z σ1 tr1 st1 er1 at1 h2.hsb hn ins key hins hkey
+          ((h.resolve_left na).resolve_left nm)
+    ⟨b, k, arS, psS, Es, σp, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15⟩)
 
 end BeamcProofs.CertCheck.CutWalk

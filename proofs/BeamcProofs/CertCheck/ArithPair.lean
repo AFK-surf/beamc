@@ -299,15 +299,18 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
   refine ⟨σ1, tr1, st1, er1, pk, quiet, nl,
     arithRow_free S.rows (arithRow_at rows hsb at1.md at1.pc hins t1) st1 pk, bad, fun v hv => ?_⟩
   obtain ⟨σ', next, land, pk', at'⟩ := arith_lands (l := l) (r := r) (op := arithOp op) at1.safe (good v hv)
-  refine ⟨σ', next, pk', fun RR H pwE ret hret held σ0 sil0 => after σ' σ0 sil0 fun ins' key' hins' _ _ => ?_⟩
-  obtain rfl := Option.some.inj (hins.symm.trans hins')
-  refine .inl ⟨land, fun d' r' hd hbar' hp hnp hv' => ?_⟩
-  rw [arithIns_dests] at hd
-  obtain rfl : d = d' := by simpa using hd
-  obtain ⟨bar, hbar', hr⟩ := hbar'
-  have mem : r' ∈ bar.results.val := by rw [hr]; exact List.mem_singleton_self _
-  rw [pwE]
-  exact pwVal_at hpc hsg ht hi hte fa2 uq ba pfB hp hnp hv' (held bar hbar' r' mem).1 fun q hq =>
-    ⟨.Term, v, t1, at', by rw [(held bar hbar' r' mem).2 q hq]; exact hret⟩
+  refine ⟨σ', next, pk', fun RR H pwE ret hret held σ0 sil0 => ?_⟩
+  obtain ⟨b, k, arS, psS, Es', σp, h1', h2', h3', h4', h5', h6', h7', h8', h9', h10', h11', h12', h13', h14', h15', _⟩ :=
+    after σ' σ0 sil0 fun ins' key' hins' _ _ => by
+      obtain rfl := Option.some.inj (hins.symm.trans hins')
+      refine .inl ⟨land, fun d' r' hd hbar' hp hnp hv' => ?_⟩
+      rw [arithIns_dests] at hd
+      obtain rfl : d = d' := by simpa using hd
+      obtain ⟨bar, hbar', hr⟩ := hbar'
+      have mem : r' ∈ bar.results.val := by rw [hr]; exact List.mem_singleton_self _
+      rw [pwE]
+      exact pwVal_at hpc hsg ht hi hte fa2 uq ba pfB hp hnp hv' (held bar hbar' r' mem).1 fun q hq =>
+        ⟨.Term, v, t1, at', by rw [(held bar hbar' r' mem).2 q hq]; exact hret⟩
+  exact ⟨b, k, arS, psS, Es', σp, h1', h2', h3', h4', h5', h6', h7', h8', h9', h10', h11', h12', h13', h14', h15'⟩
 
 end BeamcProofs.CertCheck.ArithPair
