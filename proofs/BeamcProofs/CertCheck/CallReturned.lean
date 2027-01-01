@@ -2385,8 +2385,8 @@ theorem srcPart_barrier_post_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World
         have hltR := (List.getElem?_eq_some_iff.mp hRk).1
         have hlt' := (List.getElem?_eq_some_iff.mp hins).1
         obtain ⟨rfl, rfl⟩ := pos_uniq hRb hsb (Nat.le_of_lt hltR) (Nat.le_of_lt hlt') (hRpc.symm.trans at2.pc)
-        have hb_eq : sbR = sb0 := Option.some.inj (hRb.symm.trans (by rwa [hbe] at hblk))
-        subst hb_eq; subst hke
+        have hb_eq : sb = sb0 := Option.some.inj ((by rwa [hbe] at hsb : X.f.blocks.val[b0.val]? = some sb).symm.trans hblk)
+        rw [hb_eq, hke] at hRk
         have hsi_eq := Option.some.inj (hRk.symm.trans hinstr)
         subst hsi_eq
         simp [certcheck_mach.path_check.barrier_no_exc, core.option.Option.is_none] at hno_exc
@@ -2421,8 +2421,8 @@ theorem srcPart_barrier_post_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World
       have hltM := (List.getElem?_eq_some_iff.mp hMk).1
       have hlt' := (List.getElem?_eq_some_iff.mp hins).1
       obtain ⟨rfl, rfl⟩ := pos_uniq hMb hsb (Nat.le_of_lt hltM) (Nat.le_of_lt hlt') (hMpc.symm.trans at2.pc)
-      have hb_eq : sbM = sb0 := Option.some.inj (hMb.symm.trans (by rwa [hbe] at hblk))
-      subst hb_eq; subst hke
+      have hb_eq : sb = sb0 := Option.some.inj ((by rwa [hbe] at hsb : X.f.blocks.val[b0.val]? = some sb).symm.trans hblk)
+      rw [hb_eq, hke] at hMk
       have hsi_eq := Option.some.inj (hMk.symm.trans hinstr)
       subst hsi_eq
       simp [certcheck_mach.path_check.barrier_no_exc, core.option.Option.is_none] at hno_exc
