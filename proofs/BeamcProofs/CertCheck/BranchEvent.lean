@@ -304,7 +304,7 @@ theorem cohAtP_branch_true {P : WEnv → Prop} (hP : BeamcProofs.CertCheck.Walk.
       evalC (wArena ar) E ρ R cond.val = BeamcProofs.Sim.boolWord taken) :
     ∃ E ρ, PathVal (wArena ar2) E ρ ∧ LitTrue ρ c.val taken ∧
       BeamcProofs.CertCheck.Walk.Pinned pin ar2.nodes.val.length ρ := by
-  obtain ⟨rfl, t, z, tm, rfl, -⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hb
+  obtain ⟨rfl, t, z, tm, crb, rfl, -⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hb
   obtain ⟨-, -, -, -, E, ρ, φ, hc, -, -, -, -, -, -, -, -, -, pn, -, hp⟩ :=
     BeamcProofs.CertCheck.Walk.cohAtP_substR hP R hs c0 fa nnv
   exact ⟨E, ρ, hc.pv, litTrue_of_arm R hs hne mt nf hc (arm E ρ φ (Coh.back (substS R hs).1.1 hc) hp), pn⟩
@@ -333,7 +333,7 @@ theorem cohAtP_branch_lit {P : WEnv → Prop} (hP : BeamcProofs.CertCheck.Walk.F
       BeamcProofs.CertCheck.Region.RegionFacts Zn E ρ st2) :
     BeamcProofs.CertCheck.Walk.CohAtP P Zn R hv cm ma vn pin lits' (ar2, st2) := by
   have hlt := branchFacts_lt hb
-  obtain ⟨rfl, t, z, tm, rfl, grown⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hb
+  obtain ⟨rfl, t, z, tm, crb, rfl, grown⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hb
   have ss := (substS R hs).1
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, rc, hp⟩ :=
     BeamcProofs.CertCheck.Walk.cohAtP_substR hP R hs c0 fa nnv
@@ -487,7 +487,7 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     rw [← Result.ok_injective hl]
     exact BeamcProofs.Ssa.push_ok _ _ _ h1
   have ss := (substS (Reads.ofState σt.m) hs).1
-  obtain ⟨ea, t, z, tm, est, grown⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hbf
+  obtain ⟨ea, t, z, tm, crb, est, grown⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hbf
   have pre : ay.nodes.val <+: ar.nodes.val := by rw [ea]; exact ss.1.1.1
   have hep : st.epoch = sy.epoch := by rw [est]; exact ss.1.2.2.2.2.1
   have hterms : st1.terms = sy.terms := ss.1.2.2.2.2.2.2.2.1

@@ -414,7 +414,7 @@ theorem cohAtP_newEpochCarry {P : WEnv → Prop} (hP : FrameStable P) (R R' : Re
     rw [ema]; exact memOpen.2.symm
   have hc' : Coh Zn R' ar { { st with flags := ssa_sym.sym.NONE } with
       mem := carry, epoch := ie, epoch_regs := ve, heap0 := ssa_sym.sym.NONE, room := 0#i64,
-      mem_facts := alloc.vec.Vec.len carry } E ρ φ := by
+      mem_facts := alloc.vec.Vec.len carry, ctx_rem_bounds := alloc.vec.Vec.new _ } E ρ φ := by
     refine ⟨hc.pv, hc.fv, ⟨fun r x hx => by rw [regEq]; exact hc.hm.regs r x hx,
       fun hne => absurd none_val hne, ⟨R'.mem, memAt, ?_⟩, ⟨by simp [alloc.vec.Vec.len], fun M hM j hj _ => ?_⟩, viewAt⟩,
       hc.noOvf, hc.small, mem8, ?_⟩
@@ -429,7 +429,7 @@ theorem cohAtP_newEpochCarry {P : WEnv → Prop} (hP : FrameStable P) (R R' : Re
       exact absurd hr (by show ¬ (0#i64 > 0#i64); decide)
   have cov : BeamcProofs.CertCheck.LiveWalk.Cov E.live ar { { st with flags := ssa_sym.sym.NONE } with
       mem := carry, epoch := ie, epoch_regs := ve, heap0 := ssa_sym.sym.NONE, room := 0#i64,
-      mem_facts := alloc.vec.Vec.len carry } := by
+      mem_facts := alloc.vec.Vec.len carry, ctx_rem_bounds := alloc.vec.Vec.new _ } := by
     intro x hx
     rcases hx with hx | ⟨hne, -⟩
     · rcases hx with ⟨e, he, rfl⟩ | ⟨e, he, h1⟩ | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | ⟨t, ht, rfl⟩

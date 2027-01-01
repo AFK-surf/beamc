@@ -2241,7 +2241,7 @@ theorem gcBoundary_loop1_noKid (R : Reads) {x : Nat} {kf : U32} {st : certcheck_
     (hcsr : ∀ p ∈ st.csr_homes.val, p.2.val ≠ x)
     (hcarry : ∀ e ∈ carry.val, e.1.val ≠ x ∧ e.2.2.val ≠ x)
     (h : certcheck_mach.gc_boundary_loop1 ar st en carry 0#usize =
-      ok (ar2, v, i, v1, i1, v2, i2, i3, v3, v4, rv, v5, v6, i4, i5, i6, v7, i7, mvd, pst, cs, carry1)) :
+      ok (ar2, v, i, v1, i1, v2, i2, i3, v3, v4, rv, v5, v6, i4, i5, i6, v7, i7, mvd, pst, cs, crb, carry1)) :
     Grows ar ar2 ∧ (ar2.overflow = false →
       NoKid x ar2 ∧ ∀ e ∈ carry1.val, e.1.val ≠ x ∧ e.2.2.val ≠ x) := by
   unfold certcheck_mach.gc_boundary_loop1 at h
@@ -2249,7 +2249,7 @@ theorem gcBoundary_loop1_noKid (R : Reads) {x : Nat} {kf : U32} {st : certcheck_
     (fun z => Grows ar z.1 ∧ (z.1.overflow = false →
       NoKid x z.1 ∧ ∀ e ∈ z.2.1.val, e.1.val ≠ x ∧ e.2.2.val ≠ x))
     (fun y => Grows ar y.1 ∧ (y.1.overflow = false →
-      NoKid x y.1 ∧ ∀ e ∈ y.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val, e.1.val ≠ x ∧ e.2.2.val ≠ x))
+      NoKid x y.1 ∧ ∀ e ∈ y.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val, e.1.val ≠ x ∧ e.2.2.val ≠ x))
     ?_ ?_ _ _ ⟨BeamcProofs.CertCheck.AddSound.grows_refl _, fun _ => ⟨nk, hcarry⟩⟩ h
   · rintro ⟨arC, car, idx⟩ z' ⟨hg, hok⟩ step
     dsimp only at hg hok ⊢
@@ -2493,8 +2493,8 @@ theorem gcBoundary_noKid (R : Reads) {x : Nat} {kf : U32}
   obtain ⟨rs, hrs, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨ar1, st1, ok1, carry, uncarried⟩, h0, h⟩ :=
     (bind_eq_ok (α := BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState × Bool × alloc.vec.Vec (U32 × U8 × U32) × alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
-  obtain ⟨⟨ar2', v, i, v1, i1, v2, i2, i3, v3, v4, rv, v5, v6, i4, i5, i6, v7, i7, mvd, pst, cs, carry1⟩, h1, h⟩ :=
-    (bind_eq_ok (α := BeamcCore.Opt.ssa_sym.sym.Arena × alloc.vec.Vec (U32 × U32) × U32 × alloc.vec.Vec (U32 × U8 × U32) × U32 × alloc.vec.Vec (U32 × U32) × I64 × I64 × alloc.vec.Vec U32 × alloc.vec.Vec Bool × alloc.vec.Vec Bool × alloc.vec.Vec (U32 × U64) × alloc.vec.Vec (U32 × I64) × U32 × U32 × I64 × alloc.vec.Vec (U32 × U32) × Usize × alloc.vec.Vec (U32 × U32 × U32) × alloc.vec.Vec certcheck_mach.Past × alloc.vec.Vec U32 × alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
+  obtain ⟨⟨ar2', v, i, v1, i1, v2, i2, i3, v3, v4, rv, v5, v6, i4, i5, i6, v7, i7, mvd, pst, cs, crb, carry1⟩, h1, h⟩ :=
+    (bind_eq_ok (α := BeamcCore.Opt.ssa_sym.sym.Arena × alloc.vec.Vec (U32 × U32) × U32 × alloc.vec.Vec (U32 × U8 × U32) × U32 × alloc.vec.Vec (U32 × U32) × I64 × I64 × alloc.vec.Vec U32 × alloc.vec.Vec Bool × alloc.vec.Vec Bool × alloc.vec.Vec (U32 × U64) × alloc.vec.Vec (U32 × I64) × U32 × U32 × I64 × alloc.vec.Vec (U32 × U32) × Usize × alloc.vec.Vec (U32 × U32 × U32) × alloc.vec.Vec certcheck_mach.Past × alloc.vec.Vec U32 × alloc.vec.Vec (U32 × U32 × U64) × alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
   dsimp only at h
   obtain ⟨carry2, hcx, h⟩ := (bind_eq_ok (α := alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
   obtain ⟨cl, hcl, h⟩ := (bind_eq_ok (α := certcheck_mach.Past) _ _ _).mp h
@@ -2512,7 +2512,7 @@ theorem gcBoundary_noKid (R : Reads) {x : Nat} {kf : U32}
     have eh : st1.csr_homes = st.csr_homes := BeamcProofs.CertCheck.ApplyGcMem.Step.homes ch0.1
     rw [eh]; exact hcsr
   have g1_all := BeamcProofs.CertCheck.ApplyGcMem.loop1_spec R h1
-  obtain ⟨g1, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, -⟩ := g1_all
+  obtain ⟨g1, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, -⟩ := g1_all
   rw [← hep1] at h2
   obtain ⟨fg, hlen, hreg⟩ := BeamcProofs.CertCheck.ApplyGc.loop2_spec h2
   have g2 : Grows ar2' ar3 := ⟨fg.1, fg.2.1⟩
@@ -2531,10 +2531,10 @@ theorem gcBoundary_noKid (R : Reads) {x : Nat} {kf : U32}
     (BeamcProofs.CertCheck.ApplyGcSpec.closed_epoch_spec hcl)
     (BeamcProofs.CertCheck.ApplyGcSpec.clone_val hold) rfl rfl rfl
   have ho : (o = none ∧ ar2 = ar3 ∧
-      st2 = { st1 with regs := v8, terms := T, tags := G, sizes := Z, ctx_slots := CS, moved := Mv, past := Pa }) ∨
+      st2 = { st1 with regs := v8, terms := T, tags := G, sizes := Z, ctx_slots := CS, moved := Mv, past := Pa, ctx_rem_bounds := alloc.vec.Vec.new _ }) ∨
       (∃ ar4 st4 c3, ok1 = true ∧
         certcheck_mach.carry_moved_root_slots ar3
-          { st1 with regs := v8, terms := T, tags := G, sizes := Z, ctx_slots := CS, moved := Mv, past := Pa }
+          { st1 with regs := v8, terms := T, tags := G, sizes := Z, ctx_slots := CS, moved := Mv, past := Pa, ctx_rem_bounds := alloc.vec.Vec.new _ }
           st.epoch (alloc.vec.Vec.deref uncarried) carry2 = ok (ar4, st4, c3) ∧
         o = some c3 ∧ ar2 = ar4 ∧ st2 = st4) := by
     split at h
@@ -2645,7 +2645,7 @@ theorem gcBoundary_noKid (R : Reads) {x : Nat} {kf : U32}
           rw [BeamcProofs.CertCheck.SegStep.wArena_plain (by rw [List.getElem?_eq_getElem hlt3, hk']) (by simp [decodeLeaf])]
           rfl
         rw [hw'] at hnd; injection hnd with heq; subst heq; simp [kidsW] at hch
-    have nst3 : ¬ StateNodeF { st1 with regs := v8, terms := T, tags := G, sizes := Z, ctx_slots := CS, moved := Mv, past := Pa } x := by
+    have nst3 : ¬ StateNodeF { st1 with regs := v8, terms := T, tags := G, sizes := Z, ctx_slots := CS, moved := Mv, past := Pa, ctx_rem_bounds := alloc.vec.Vec.new _ } x := by
       intro hs
       rcases hs with ((⟨e, he, rfl⟩ | ⟨e, he, hx⟩ | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | ⟨t, ht, rfl⟩) | ⟨hne, rfl⟩)
       · obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem he

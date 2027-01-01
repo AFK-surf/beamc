@@ -120,6 +120,7 @@ def stOf (room : I64) : Coh.MState where
   moved := vec []
   past := vec []
   ctx_slots := vec []
+  ctx_rem_bounds := vec []
 
 def st : Coh.MState := stOf 64#i64
 

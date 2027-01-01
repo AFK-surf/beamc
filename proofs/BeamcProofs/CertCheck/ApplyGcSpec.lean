@@ -202,7 +202,7 @@ def gcState (st1 : MState) (v : alloc.vec.Vec (U32 × U32))
     stack_lo := st1.stack_lo, stack_hi := st1.stack_hi, terms := T, unboxed := st1.unboxed,
     raw := st1.raw, tags := G, sizes := Z, heap_reg := st1.heap_reg, heap0 := ssa_sym.sym.NONE, room := 0#i64,
     csr_homes := st1.csr_homes, mem_facts := alloc.vec.Vec.len carry,
-    moved := Mv, past := Pa, ctx_slots := C }
+    moved := Mv, past := Pa, ctx_slots := C, ctx_rem_bounds := alloc.vec.Vec.new _ }
 
 variable {lits : certcheck_word.Lits}
 
@@ -278,7 +278,7 @@ def Loop2Out (ar1 : Arena) (st1 : MState) (roots saved : Slice Loc) (en : Bool)
     (carry : alloc.vec.Vec (U32 × U8 × U32) := alloc.vec.Vec.new _) (okb : Bool := true) : Prop :=
   ∃ ar3, certcheck_mach.gc_boundary_loop2 ar1 st1.regs st1.flags st1.mem st1.epoch st1.epoch_regs
     st1.stack_lo st1.stack_hi st1.terms st1.unboxed st1.raw st1.tags st1.sizes st1.heap_reg st1.heap0
-    st1.room st1.csr_homes st1.mem_facts st1.moved st1.past st1.ctx_slots roots saved en st1.epoch 0#usize = ok (ar3, v) ∧
+    st1.room st1.csr_homes st1.mem_facts st1.moved st1.past st1.ctx_slots st1.ctx_rem_bounds roots saved en st1.epoch 0#usize = ok (ar3, v) ∧
     FreshGrow ar3 ar2 ∧
     (okb = true → ar2.overflow = false →
       (∀ e ∈ carry.val, ar1.nodes.val.length ≤ e.2.2.val → ar3.nodes.val.length ≤ e.2.2.val) ∧
@@ -360,8 +360,8 @@ theorem apply_gc_spec_all (R : Reads) {ar arF : Arena} {st stF : MState}
     (bind_eq_ok (α := Arena × MState × Bool × alloc.vec.Vec (U32 × U8 × U32) ×
       alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp hg
   try simp only [bind_ok] at hg
-  obtain ⟨⟨ar2, v, i, v1, i1, v2, i2, i3, v3, v4, rv, v5, v6, i4, i5, i6, v7, i7, mvd, pst, cs, carry1⟩, h1, hg⟩ :=
-    (bind_eq_ok (α := Arena × alloc.vec.Vec (U32 × U32) × U32 × alloc.vec.Vec (U32 × U8 × U32) × U32 × alloc.vec.Vec (U32 × U32) × I64 × I64 × alloc.vec.Vec U32 × alloc.vec.Vec Bool × alloc.vec.Vec Bool × alloc.vec.Vec (U32 × U64) × alloc.vec.Vec (U32 × I64) × U32 × U32 × I64 × alloc.vec.Vec (U32 × U32) × Usize × alloc.vec.Vec (U32 × U32 × U32) × alloc.vec.Vec certcheck_mach.Past × alloc.vec.Vec U32 × alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp hg
+  obtain ⟨⟨ar2, v, i, v1, i1, v2, i2, i3, v3, v4, rv, v5, v6, i4, i5, i6, v7, i7, mvd, pst, cs, crb, carry1⟩, h1, hg⟩ :=
+    (bind_eq_ok (α := Arena × alloc.vec.Vec (U32 × U32) × U32 × alloc.vec.Vec (U32 × U8 × U32) × U32 × alloc.vec.Vec (U32 × U32) × I64 × I64 × alloc.vec.Vec U32 × alloc.vec.Vec Bool × alloc.vec.Vec Bool × alloc.vec.Vec (U32 × U64) × alloc.vec.Vec (U32 × I64) × U32 × U32 × I64 × alloc.vec.Vec (U32 × U32) × Usize × alloc.vec.Vec (U32 × U32 × U32) × alloc.vec.Vec certcheck_mach.Past × alloc.vec.Vec U32 × alloc.vec.Vec (U32 × U32 × U64) × alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp hg
   obtain ⟨carry2, hcx, hg⟩ := (bind_eq_ok (α := alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp hg
   obtain ⟨cl, hcl, hg⟩ := (bind_eq_ok (α := certcheck_mach.Past) _ _ _).mp hg
   obtain ⟨old, hold, hg⟩ := (bind_eq_ok (α := alloc.vec.Vec (U32 × U32)) _ _ _).mp hg
@@ -383,7 +383,7 @@ theorem apply_gc_spec_all (R : Reads) {ar arF : Arena} {st stF : MState}
   subst e1 e2 e3
   have l0 := fun lits : certcheck_word.Lits => loop0_spec (lits := lits) R (memLocs_spec hrs) h0
   obtain ⟨ch0, hcar0, hunc0⟩ := l0 ⟨alloc.vec.Vec.new _⟩
-  obtain ⟨g1, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hcar1⟩ :=
+  obtain ⟨g1, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hcar1⟩ :=
     loop1_spec R h1
   have hep1 : st1.epoch = st.epoch := ch0.1.2.2.2.2.1
   have hub1 : st1.unboxed = st.unboxed := Step.unboxed ch0.1
@@ -575,7 +575,7 @@ def BoundaryOut (R : Reads) (lits : certcheck_word.Lits) (ar : Arena) (st : MSta
     (roots saved : Slice Loc) (en : Bool) (carry : alloc.vec.Vec (U32 × U8 × U32)) (okb : Bool)
     (ar1 : Arena) (st1 : MState) (ar2 : Arena) (st2 : MState) : Prop :=
   ∃ v T G Z Mv Pa C,
-    st2 = { st1 with regs := v, terms := T, tags := G, sizes := Z, ctx_slots := C, moved := Mv, past := Pa } ∧
+    st2 = { st1 with regs := v, terms := T, tags := G, sizes := Z, ctx_slots := C, moved := Mv, past := Pa, ctx_rem_bounds := alloc.vec.Vec.new _ } ∧
     (Loop2Out ar1 st1 roots saved en ar2 v carry okb ∧
       Recorded st1 v.val roots Mv Pa (fun m => okb = true ∧ SlotNameOf R ar1 st1 roots carry.val m)) ∧
     Chain R lits (ar, st) (ar1, st1) ∧ st1.epoch = st.epoch ∧ st1.unboxed = st.unboxed ∧
@@ -615,8 +615,8 @@ theorem gc_boundary_spec (R : Reads) {ar ar2 : Arena} {st st2 : MState}
   obtain ⟨⟨ar1, st1, ok1, carry, uncarried⟩, h0, h⟩ :=
     (bind_eq_ok (α := Arena × MState × Bool × alloc.vec.Vec (U32 × U8 × U32) ×
       alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
-  obtain ⟨⟨ar2', v, i, v1, i1, v2, i2, i3, v3, v4, rv, v5, v6, i4, i5, i6, v7, i7, mvd, pst, cs, carry1⟩, h1, h⟩ :=
-    (bind_eq_ok (α := Arena × alloc.vec.Vec (U32 × U32) × U32 × alloc.vec.Vec (U32 × U8 × U32) × U32 × alloc.vec.Vec (U32 × U32) × I64 × I64 × alloc.vec.Vec U32 × alloc.vec.Vec Bool × alloc.vec.Vec Bool × alloc.vec.Vec (U32 × U64) × alloc.vec.Vec (U32 × I64) × U32 × U32 × I64 × alloc.vec.Vec (U32 × U32) × Usize × alloc.vec.Vec (U32 × U32 × U32) × alloc.vec.Vec certcheck_mach.Past × alloc.vec.Vec U32 × alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
+  obtain ⟨⟨ar2', v, i, v1, i1, v2, i2, i3, v3, v4, rv, v5, v6, i4, i5, i6, v7, i7, mvd, pst, cs, crb, carry1⟩, h1, h⟩ :=
+    (bind_eq_ok (α := Arena × alloc.vec.Vec (U32 × U32) × U32 × alloc.vec.Vec (U32 × U8 × U32) × U32 × alloc.vec.Vec (U32 × U32) × I64 × I64 × alloc.vec.Vec U32 × alloc.vec.Vec Bool × alloc.vec.Vec Bool × alloc.vec.Vec (U32 × U64) × alloc.vec.Vec (U32 × I64) × U32 × U32 × I64 × alloc.vec.Vec (U32 × U32) × Usize × alloc.vec.Vec (U32 × U32 × U32) × alloc.vec.Vec certcheck_mach.Past × alloc.vec.Vec U32 × alloc.vec.Vec (U32 × U32 × U64) × alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
   obtain ⟨carry2, hcx, h⟩ := (bind_eq_ok (α := alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
   obtain ⟨cl, hcl, h⟩ := (bind_eq_ok (α := certcheck_mach.Past) _ _ _).mp h
   obtain ⟨old, hold, h⟩ := (bind_eq_ok (α := alloc.vec.Vec (U32 × U32)) _ _ _).mp h
@@ -624,7 +624,7 @@ theorem gc_boundary_spec (R : Reads) {ar ar2 : Arena} {st st2 : MState}
   obtain ⟨stM, hf, h⟩ := (bind_eq_ok (α := MState) _ _ _).mp h
   obtain ⟨stF, hrm, h⟩ := (bind_eq_ok (α := MState) _ _ _).mp h
   obtain ⟨ch0, hcar0, hunc0⟩ := loop0_spec (lits := lits) R (memLocs_spec hrs) h0
-  obtain ⟨g1, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hcar1⟩ :=
+  obtain ⟨g1, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hcar1⟩ :=
     loop1_spec R h1
   have hep1 : st1.epoch = st.epoch := ch0.1.2.2.2.2.1
   have hub1 : st1.unboxed = st.unboxed := Step.unboxed ch0.1

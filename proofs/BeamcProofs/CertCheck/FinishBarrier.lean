@@ -518,7 +518,8 @@ theorem new_epoch_eq {st st2 : MState} (h : certcheck_mach.new_epoch st = ok st2
     ∃ (i : U32) (v : alloc.vec.Vec (U32 × U32)), st.epoch + 1#u32 = ok i ∧ v.val = st.regs.val ∧
       st2 = { st with
         mem := alloc.vec.Vec.new _, epoch := i, epoch_regs := v,
-        heap0 := ssa_sym.sym.NONE, room := 0#i64, mem_facts := 0#usize } := by
+        heap0 := ssa_sym.sym.NONE, room := 0#i64, mem_facts := 0#usize,
+        ctx_rem_bounds := alloc.vec.Vec.new _ } := by
   unfold certcheck_mach.new_epoch at h
   obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
