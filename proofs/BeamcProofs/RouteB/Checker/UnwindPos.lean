@@ -427,8 +427,8 @@ theorem unwPos_resolver {L k : Nat} {σs : State World} (hin : InLen R.T.len (k 
       obtain ⟨-, -, l_chk, -, -, -, -, -, -, hlbl_chk, -, -, -, -⟩ :=
         BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hrhc
       have hq4 : q.val = q'.val + 4 := by rw [hpc, hq] at hq'; omega
-      have hlbl_op : P.prog.opAt (R.T.st k).func q.val = some (.Label l_chk) := by
-        rw [at_, hq4]; exact hlbl_chk
+      have hlbl_op : P.prog.opAt (R.T.st k).func (R.T.st k).m.pc = some (.Label l_chk) := by
+        rw [hq, at_, hq4]; exact hlbl_chk
       unfold MachEv.AbiTable.calleeAt at hcal
       rw [hlbl_op] at hcal
       simp at hcal
