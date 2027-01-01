@@ -490,7 +490,7 @@ behind its `CmpRI cret 0`. -/
 theorem not_handler_of {g : Nat} (code : P.prog.funcs[g]? = some (P.W g).mf.ops.val) {s : MachEv.State World}
     (hf : s.func = g) (af : AfterGoto (P.W g).mf.ops.val s.m.pc) : ¬ HandlerJump P s := by
   subst hf
-  rintro ⟨l, hop, ⟨q, hpq, hres⟩, -⟩
+  rintro ⟨l, hop, ⟨q, -, hpq, -, -, hres⟩, -⟩
   obtain ⟨hcmp, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hres
   rcases af with ⟨l', h⟩ | ⟨p, hp, h⟩
   · simp only [opOf, MachEv.Prog.opAt, code, Option.bind_eq_bind, Option.bind_some] at hop

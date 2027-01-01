@@ -618,7 +618,7 @@ theorem hnd_of (hP : MacroWindow.ProducerOf P) {τ : Traj (edgeW P mabi) s0} :
       unfold opOf; rw [hfn1, hpc1]; simp [MachEv.Prog.opAt, hops, hq]; exact hcmp
     rcases hl with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> rw [ho1] at h <;> cases h
   · obtain rfl : m = i + 2 := by omega
-    obtain ⟨l1, ho2, ⟨q, hq, hshape⟩, -⟩ := hj hm
+    obtain ⟨l1, ho2, ⟨q, -, hq, -, -, hshape⟩, -⟩ := hj hm
     rcases hl with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨sb, _, l, h, hst⟩ <;> rw [ho2] at h <;> cases h
     obtain ⟨-, l1', -, hjcc, -, hns⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hshape
     have hpc2 : opOf P (τ.st (i + 2)) = (P.W (τ.st (i + 2)).func).mf.ops.val[(τ.st (i + 2)).m.pc]? := by
