@@ -1079,7 +1079,7 @@ theorem atSyncChain_of_atSyncChainOf {code : FullSsa.Program} {m pc : Nat}
   induction h with
   | @call pc blk hblk hc =>
     refine .call ?_
-    rw [isSyncCallSite]
+    unfold isSyncCallSite
     dsimp only [FullMachine.State.currentModule]
     rw [hblk]
     cases blk with
@@ -1095,7 +1095,7 @@ theorem atSyncChainOf_of_atSyncChain {code : FullSsa.Program} {m pc : Nat}
     AtSyncChainOf Sim.SsaToMach.LowerRtReductionTrace.ErasableCheck code m pc := by
   induction h with
   | @call pc hcall =>
-    rw [isSyncCallSite] at hcall
+    unfold isSyncCallSite at hcall
     cases hblk : (code.blocks m)[pc]? with
     | none => rw [hblk] at hcall; exact absurd hcall id
     | some blk =>
@@ -1166,7 +1166,7 @@ theorem lift_nativeInfiniteRun_to_machEv
     {m0 : M} {s0 : S} (rel0 : sim.related m0 s0 [])
     (hg : ∀ {n tr s}, RelSeg e2 s0 n tr s → guard s)
     {states : Nat → M} {events : Nat → Trace}
-    (run : NativeInfiniteRun e1 m0 states events) :
+    (h0 : states 0 = m0) (hsteps : ∀ i, e1 (states i) (events i) (states (i + 1))) :
     ∃ (mSeq : Nat → M) (sSeq : Nat → S) (kSeq : Nat → Nat) (trSeq : Nat → Trace)
       (owedSeq : Nat → Trace),
       sSeq 0 = s0 ∧ owedSeq 0 = [] ∧
@@ -1176,7 +1176,6 @@ theorem lift_nativeInfiniteRun_to_machEv
         eraseInternalEvents (trSeq i ++ owedSeq (i + 1))) ∧
       (∀ i, ∃ t, 0 < kSeq (i + t)) := by
   classical
-  have h0 : states 0 = m0 := run.1
   let St := Σ (i : Nat) (s : S) (owed : Trace),
     PLift (sim.related (states i) s owed ∧ ∃ n acc, RelSeg e2 s0 n acc s)
   let step : ∀ (st : St), Σ (k : Nat) (tr : Trace) (st' : St),
@@ -1185,7 +1184,7 @@ theorem lift_nativeInfiniteRun_to_machEv
         (k = 0 → sim.lt (sim.rank (states st'.1) st'.2.1 st'.2.2.1)
           (sim.rank (states st.1) st.2.1 st.2.2.1))) := by
     intro ⟨i, s, owed, ⟨hrel, n, acc, hreach⟩⟩
-    have hstep := run.2 i
+    have hstep := hsteps i
     have hex := sim.continuing hrel (hg hreach) hstep
     let k := Classical.choose hex
     have h1 := Classical.choose_spec hex
