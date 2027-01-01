@@ -497,9 +497,7 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
                   obtain ⟨n0, hn0⟩ := hca
                   rw [hf] at hn0
                   obtain ⟨hlt_mo, rfl_mo⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hmo
-                  have hm : (P.W g).mf.ops.val[i1.val]? = some (.CallRt rs n) := by
-                    rw [List.getElem?_eq_getElem hlt_mo, ← rfl_mo]
-                  rw [hm] at hn0; cases hn0
+                  rw [List.getElem?_eq_getElem hlt_mo, ← rfl_mo] at hn0; cases hn0
               | _ =>
                 obtain ⟨n0, hn0⟩ := hca
                 rw [hf] at hn0
