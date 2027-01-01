@@ -4,6 +4,7 @@ import BeamcProofs.RouteB.Checker.CutDead
 import BeamcProofs.RouteB.Checker.NoTrapRun
 import BeamcProofs.RouteB.Checker.WalkPos
 import BeamcProofs.RouteB.Checker.HeapRun
+import BeamcProofs.Sim.F0.Hop
 
 /-!
 # `RunFactsRel` of the followed CUT whole program (`Wall 1 A2`)
@@ -38,7 +39,7 @@ open BeamcProofs.RouteB.Checker.WholeStep (ProgStat)
 open BeamcProofs.SsaSym (Sigs)
 open BeamcProofs.SsaSym.W (Reads)
 open BeamcProofs.Spec FullMachine
-open BeamcProofs.Sim BeamcProofs.Sim.MachEv BeamcProofs.Sim.MachRel
+open BeamcProofs.Sim BeamcProofs.Sim.MachEv BeamcProofs.Sim.MachRel BeamcProofs.Sim.F0
 open BeamcProofs.Top
 
 variable {World : Type} {P : WProg World} {mabi : MachEv.Abi}
@@ -116,6 +117,7 @@ theorem runFactsRel_followed_cut (R0 : Reads)
         rw [← htbl] at p ⊢
         exact live (guarded p))
       (fun k tr' t' p run => by
+        rw [← htbl] at p
         obtain ⟨τ, hl, rfl, -⟩ := exists_traj p
         have hin : InLen τ.len k := fun m e => by rw [hl] at e; cases e; exact Nat.le_refl _
         have hF := follow_all_cut R0 S ulens hne hX hcert b O safeCut τ
@@ -124,13 +126,12 @@ theorem runFactsRel_followed_cut (R0 : Reads)
             (lastNoCall_of S0.trace) (fun _ _ _ _ h => by rw [S0.unw] at h; exact h)
             hin run (owes_all_cut R0 S ulens hne hX hcert b O safeCut τ hin) m hm hb).imp_right
             fun ⟨⟨_, _, _, hj, hf, hc, hp⟩, hn⟩ =>
-              ⟨BeamcProofs.RouteB.Checker.WalkPos.noTrap_of_prop hf hc hj hp, hn⟩)
+              ⟨BeamcProofs.RouteB.Checker.NoTrapRun.noTrap_of_prop hf hc hj hp, hn⟩)
           (fun j hj hst => noTrap_stub' S0 τ
             (fun i sb hi hat => falls_all_cut R0 S ulens hne hX hcert b O safeCut τ hi hat)
             (hin.le hj) hst)
-          (fun j hj hw => BeamcProofs.RouteB.Checker.WalkPos.noTrap_window S0.prod (hin.le hj) hw)
+          (fun j hj hw => BeamcProofs.RouteB.Checker.NoTrapRun.noTrap_window S0.prod (hin.le hj) hw)
           k (Nat.le_refl _)
-        rw [← htbl]
         exact hnt)
       (by rw [← htbl]; exact path)
     rw [← htbl] at nd
