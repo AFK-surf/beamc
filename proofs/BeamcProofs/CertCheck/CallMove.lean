@@ -1279,10 +1279,6 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
                   (typed_of_accepted hA _ _ _ hs0 _ _ _ _ sy)
                   (fun _ h => litTuplesOk_of_facts S.lf hlit hnames.1 h)
               obtain ⟨tr1', st1', -, -⟩ := sil.1.andThen st1' er1' pk1'
-              obtain ⟨rfl, -⟩ := BeamcProofs.RouteB.Cut.Word.sil_det run st1' stop at1'
-              obtain ⟨rfl, rfl⟩ := pos_uniq hMb h2'.hsb
-                (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hMk).1)
-                (Nat.le_of_lt hklt) (hMpc.symm.trans at1'.pc)
               exact hnoEdge sbM insM eM hMb hMk hMe
             · obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hsR hs0
               have hrcR := BeamcProofs.CertCheck.CutWalk.raised_call_exc (hpc := hpc) (hpx := hpx) hA hs0 h1R h2R hraisR
@@ -1367,7 +1363,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
         | Next => simp at hleft
         | Left t'' a'' =>
           have h := Result.ok_injective hleft
-          cases h; exact ⟨rfl, rfl, rfl⟩
+          cases h; exact rfl
         | Bad e => simp at hleft
       obtain ⟨ar3', rd', out', ar4', hpr'⟩ := hpr
       have syZ : SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b' k'.val arz ps :=
@@ -1383,7 +1379,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
         cases takes with
         | false => exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_not_left
         | true =>
-          obtain ⟨_, _, _, _, _, _, _, _, _, _, -, _, -, -, -, htkn, -⟩ :=
+          obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, _, _, -, -, htkn, -⟩ :=
             BeamcProofs.SsaSym.Ext.src_row_taken hrow
           rcases htkn with ht1 | ht1 | ht1
           · obtain ⟨_, _, _, _, _, _, _, _, _, _, -⟩ := ht1
