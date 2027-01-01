@@ -157,21 +157,40 @@ theorem narrowFunction_of_rows {link : CoreToFullSsa.Link} {f : ssa.SsaFunction}
           CoreToFullSsa.MapOp op exc ∨
           (exc = none ∧ op = .GetException ∧ args.val = [] ∧ d.val.length = 3) ∨
           (op = .ReRaise ∧ d.val = [] ∧ args.val.length = 2) ∨
-          (exc = none ∧ ∃ u segs, op = .BsCreateBin u segs ∧ Narrow.BsCreateBinRowOk segs.val args.val.length))
+          (exc = none ∧ ∃ u segs, op = .BsCreateBin u segs ∧ Narrow.BsCreateBinRowOk segs.val args.val.length) ∨
+          Narrow.RecvPrimOk (alloc.vec.Vec.deref f.val_types) op d args exc)
     (cmps : ∀ b ∈ f.blocks.val, ∀ dsts k args,
       ssa.SsaInstr.Prim dsts (.Cmp k) args none ∈ b.instrs.val →
       ∃ d, dsts.val = [d] ∧ f.val_types.val[d.val]? = some .Bool)
     (switches : ∀ b ∈ f.blocks.val, ∀ v k cases d args, b.term = .Switch v k cases d args →
-      2 ≤ cases.val.length) :
+      2 ≤ cases.val.length)
+    (recvOk : ∀ b ∈ f.blocks.val,
+      WaitOnlyAtEnd b.instrs.val ∧
+      (∀ msg flag, ssa.SsaInstr.RecvPeek msg flag ∈ b.instrs.val →
+        f.val_types.val[msg.val]? = some .Term ∧ f.val_types.val[flag.val]? = some .Bool) ∧
+      (∀ tm tb, ssa.SsaInstr.RecvWait tm tb ∈ b.instrs.val →
+        ((tm = none ∧ tb = none) ∨ ∃ d t, tm = some d ∧ tb = some t) ∧
+        ∃ dst args, b.term = .Jump dst args)) :
     NarrowFunction link f := by
   obtain ⟨⟨nonempty, _⟩, blocksOk⟩ := BeamcProofs.Ssa.verify_struct f verified
-  refine ⟨List.ne_nil_of_length_pos nonempty, fun b member => ⟨?_, ?_⟩⟩
+  have waitOkOf : ∀ b ∈ f.blocks.val, RecvWaitOk f b := by
+    intro b member
+    refine ⟨(recvOk b member).1, fun ins inside tm tb heq => ?_⟩
+    subst heq
+    obtain ⟨_, dst, args, hterm⟩ := (recvOk b member).2.2 tm tb inside
+    obtain ⟨k, atK⟩ := List.getElem?_of_mem member
+    have kIn := (List.getElem?_eq_some_iff.mp atK).1
+    have termOk := (blocksOk k kIn).1
+    rw [(List.getElem?_eq_some_iff.mp atK).2, hterm] at termOk
+    obtain ⟨ht, arity, _⟩ := termOk
+    exact ⟨dst, args, _, hterm, List.getElem?_eq_getElem ht, arity⟩
+  refine ⟨List.ne_nil_of_length_pos nonempty, fun b member => ⟨?_, waitOkOf b member, ?_⟩⟩
   · intro ins inside
     have emit := (rows b member).1 ins inside
     cases ins
     case Prim d op args exc =>
       rcases prims b member d op args exc inside with
-        query | ⟨⟨k, rfl⟩, rfl⟩ | test | map | ⟨rfl, rfl, hargs, _⟩ | ⟨rfl, _, _⟩ | ⟨rfl, u, segs, rfl, hok⟩
+        query | ⟨⟨k, rfl⟩, rfl⟩ | test | map | ⟨rfl, rfl, hargs, _⟩ | ⟨rfl, _, _⟩ | ⟨rfl, u, segs, rfl, hok⟩ | hrecv
       · exact .inr (.inl query)
       · obtain ⟨dd, hd, ty⟩ := cmps b member d k args inside
         exact .inr (.inr (.inl (by simp [CoreToFullSsa.CmpRow, CoreToFullSsa.boxedFor, hd, ty])))
@@ -194,9 +213,31 @@ theorem narrowFunction_of_rows {link : CoreToFullSsa.Link} {f : ssa.SsaFunction}
         | some e =>
           obtain ⟨hH, row, hrow, hparams⟩ := handlers b member _ inside e trivial rfl
           exact .inr ⟨e, row, rfl, hrow, hparams, hH⟩
-      · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨d, u, segs, args, rfl, fun ops hops =>
-          createBinWithUtf_of_row_ok segs.val ops hok.1 (hops.trans hok.2)⟩)))))))))
+      · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨d, u, segs, args, rfl, fun ops hops =>
+          createBinWithUtf_of_row_ok segs.val ops hok.1 (hops.trans hok.2)⟩))))))))))
+      · rcases hrecv with ⟨rfl, h⟩
+        rcases h with ⟨h | h, _⟩ | ⟨h | h | h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ <;> subst h <;>
+        exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl (by simp [RecvPrimRow]))))))))))))
     case MakeCons d head tail => exact .inr (.inr (.inr (.inl trivial)))
+    case RecvRemove =>
+      exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl (by simp [RecvPrimRow]))))))))))))
+    case RecvPeek msg flag =>
+      exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl
+        ((recvOk b member).2.1 msg flag inside)))))))))))))
+    case RecvWait tm tb =>
+      refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ?_))))))))))))
+      rcases (recvOk b member).2.2 tm tb inside with ⟨⟨rfl, rfl⟩ | ⟨dur, timedOut, rfl, rfl⟩, _⟩
+      · trivial
+      · obtain ⟨k, atK⟩ := List.getElem?_of_mem member
+        have kIn := (List.getElem?_eq_some_iff.mp atK).1
+        obtain ⟨j, jIn, atJ⟩ := List.getElem_of_mem inside
+        have hb := (List.getElem?_eq_some_iff.mp atK).2
+        have ok : BeamcProofs.Ssa.ExcOK f (.RecvWait (some dur) (some timedOut)) := by
+          have h := (blocksOk k kIn).2 j (by rw [hb]; exact jIn)
+          simp only [hb, atJ] at h
+          exact h
+        obtain ⟨ht, empty⟩ := ok timedOut rfl
+        exact ⟨_, List.getElem?_eq_getElem ht, empty⟩
     case ConstSmall d n => exact .inl ⟨typed b member d n inside, fun _ h => by simp [ssa.verify.instr_edge] at h⟩
     case ConstLiteral d id => exact .inl ⟨literals b member d id inside, fun _ h => by simp [ssa.verify.instr_edge] at h⟩
     case MakeFun d id free => exact .inl ⟨makeFuns b member d id free inside, fun _ h => by simp [ssa.verify.instr_edge] at h⟩

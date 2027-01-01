@@ -102,6 +102,11 @@ def F0Functions {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core) : P
   ∀ (fid : Nat) info m, real.plan.ctx.funcs.val[fid]? = some info →
     real.beam.modules.val[info.module.val]? = some m → LiftF0Rows.F0Function m info
 
+/-- Every function has no receive instruction (`RecvRemove` / `RecvPeek` / `RecvWait`). -/
+def NoRecv (f : BeamcCore.Opt.ssa.SsaFunction) : Prop :=
+  ∀ b ∈ f.blocks.val, ∀ ins ∈ b.instrs.val,
+    ins ≠ .RecvRemove ∧ (∀ d f', ins ≠ .RecvPeek d f') ∧ (∀ t r, ins ≠ .RecvWait t r)
+
 /-- **`REFERENCE-F0`** (`REFERENCE-F0-RAISE`, E1): the real lifter output of an F0 program is in
 the domain of the full-form translation `programExt`. Where no `func_info` raise survives
 compaction it is `CoreToFullSsa.program`'s (`programExt_eq_program_of_noRaise`). -/
@@ -109,6 +114,7 @@ def ReferenceF0 : Prop :=
   ∀ (core : BeamcCore.Opt.ssa.SsaProgram) (real : RealLift core), F0Functions real →
     DirectTailsLinked core → DirectCallsLinked core → MakeFunsLinked core real.funTable → ConstTyped core →
     LiteralsLinked core → PrimRows core → CmpTyped core → SwitchTwo core →
+    (∀ f ∈ core.functions.val, NoRecv f) →
     ∀ f ∈ core.functions.val, CoreToFullSsa.RefFunctionNif (CoreToFullSsa.programLink core real.funTable) f
 
 theorem verify_code_of_function {f : BeamcCore.Opt.ssa.SsaFunction}
@@ -149,7 +155,8 @@ theorem refFunctionNif_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ss
       BeamcCore.Opt.ssa.SsaInstr.Prim dsts (.Cmp k) args none ∈ b.instrs.val →
       ∃ d, dsts.val = [d] ∧ f.val_types.val[d.val]? = some .Bool)
     (switches : ∀ b ∈ f.blocks.val, ∀ v k cases d args, b.term = .Switch v k cases d args →
-      2 ≤ cases.val.length) :
+      2 ≤ cases.val.length)
+    (noRecv : NoRecv f) :
     CoreToFullSsa.RefFunctionNif link f := by
   obtain ⟨⟨nonempty, _⟩, blocksOk⟩ := BeamcProofs.Ssa.verify_struct f verified
   refine ⟨List.ne_nil_of_length_pos nonempty, fun b member => ⟨?_, ?_⟩⟩
@@ -174,6 +181,9 @@ theorem refFunctionNif_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ss
         obtain ⟨ht, empty⟩ := ok e he
         exact ⟨_, List.getElem?_eq_getElem ht, empty⟩
     case MakeCons d head tail => exact .inr (.inr (.inr (.inl trivial)))
+    case RecvRemove => exact ((noRecv b member _ inside).1 rfl).elim
+    case RecvPeek d f' => exact ((noRecv b member _ inside).2.1 d f' rfl).elim
+    case RecvWait t r => exact ((noRecv b member _ inside).2.2 t r rfl).elim
     case CallBif d m n args exc =>
       cases exc with
       | none => exact .inl trivial
@@ -247,7 +257,7 @@ theorem refFunctionNif_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ss
 
 /-- **`REFERENCE-F0`, proved.** -/
 theorem referenceF0 : ReferenceF0 := by
-  intro core real shapes direct calls makeFuns typed literals prims cmps switches f member
+  intro core real shapes direct calls makeFuns typed literals prims cmps switches noRecv f member
   obtain ⟨i, atI⟩ := List.getElem?_of_mem member
   obtain ⟨plan, prepared, planProg, lifted, _⟩ := LiftProgram.lift_program_tables real.lifts
   obtain rfl : plan = real.plan := by
@@ -267,7 +277,7 @@ theorem referenceF0 : ReferenceF0 := by
   have rows := LiftF0Rows.lift_function_f0 shape (fun _ _ _ _ _ _ => LiftF0Rows.callsDirect_true _) run
   exact refFunctionNif_of_rows (verify_code_of_function verified) rows (direct f member)
     (calls f member) (makeFuns f member) (typed f member) (literals f member) (prims f member)
-    (cmps f member) (switches f member)
+    (cmps f member) (switches f member) (noRecv f member)
 
 end LiftHopGeneric
 

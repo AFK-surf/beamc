@@ -70,38 +70,65 @@ theorem scanl_widths_one {m : beamc_core.beam.BeamModule} :
         (by simp at hi; omega)]
       congr 1; omega
 
-/-- An instruction the certified build accepts is one PC wide. -/
-theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftAdmit.Certified.width {ins : beamc_core.beam.BeamInstr}
-    (h : LiftAdmit.Certified ins) (m : beamc_core.beam.BeamModule) : Frontend.instructionWidth m ins = 1 := by
-  rcases h with h | ⟨mem, _⟩
-  · exact h.width m
-  · have op := LiftAdmit.wide_val mem
-    simp only [LiftAdmit.wideOpcodes, List.mem_cons, List.not_mem_nil, or_false] at op
-    unfold Frontend.instructionWidth
-    split <;> omega
+private theorem width_pos (m : beamc_core.beam.BeamModule) (ins : beamc_core.beam.BeamInstr) :
+    1 ≤ Frontend.instructionWidth m ins := by
+  unfold Frontend.instructionWidth
+  split <;> omega
 
-theorem offsets_admitted {m : beamc_core.beam.BeamModule}
-    (f0 : ∀ ins ∈ m.code.val, LiftAdmit.Certified ins) :
-    ∀ i ≤ m.code.val.length, (Frontend.instructionOffsets m)[i]? = some i := by
-  intro i hi
-  unfold Frontend.instructionOffsets
-  rw [List.getElem?_toArray]
-  simpa using scanl_widths_one m.code.val 0 (fun ins mem => (f0 ins mem).width m) i hi
+private theorem scanl_pos_le {m : beamc_core.beam.BeamModule} :
+    ∀ (l : List beamc_core.beam.BeamInstr) (a i x : Nat),
+      (l.scanl (fun pc ins => pc + Frontend.instructionWidth m ins) a)[i]? = some x → a + i ≤ x
+  | [], a, i, x, h => by
+    cases i with
+    | zero => simp at h; omega
+    | succ k => simp at h
+  | hd :: tl, a, i, x, h => by
+    cases i with
+    | zero => simp at h; omega
+    | succ k =>
+      rw [List.scanl_cons, List.getElem?_cons_succ] at h
+      have := scanl_pos_le tl (a + Frontend.instructionWidth m hd) k x h
+      have := width_pos m hd
+      omega
 
-/-- A PC of an accepted module names one bytecode index. -/
-theorem offsets_admitted_inj {m : beamc_core.beam.BeamModule}
-    (f0 : ∀ ins ∈ m.code.val, LiftAdmit.Certified ins) {i j pc : Nat}
-    (hi : (Frontend.instructionOffsets m)[i]? = some pc) (hj : (Frontend.instructionOffsets m)[j]? = some pc) :
+private theorem scanl_pos_strict {m : beamc_core.beam.BeamModule} :
+    ∀ (l : List beamc_core.beam.BeamInstr) (a i j x y : Nat),
+      i < j →
+      (l.scanl (fun pc ins => pc + Frontend.instructionWidth m ins) a)[i]? = some x →
+      (l.scanl (fun pc ins => pc + Frontend.instructionWidth m ins) a)[j]? = some y →
+      x < y
+  | [], _, i, j, _, _, lt, hi, hj => by
+    cases i <;> simp at hi
+    all_goals cases j <;> simp at lt hj
+  | hd :: tl, a, i, j, x, y, lt, hi, hj => by
+    cases i with
+    | zero =>
+      simp at hi; subst hi
+      cases j with
+      | zero => omega
+      | succ k =>
+        rw [List.scanl_cons, List.getElem?_cons_succ] at hj
+        have := scanl_pos_le tl (a + Frontend.instructionWidth m hd) k y hj
+        have := width_pos m hd
+        omega
+    | succ i' =>
+      cases j with
+      | zero => omega
+      | succ j' =>
+        rw [List.scanl_cons, List.getElem?_cons_succ] at hi hj
+        exact scanl_pos_strict tl (a + Frontend.instructionWidth m hd) i' j' x y (by omega) hi hj
+
+/-- A PC of any decoded module names one bytecode index (`instructionWidth ≥ 1` everywhere). -/
+theorem offsets_inj {m : beamc_core.beam.BeamModule} {i j pc : Nat}
+    (hi : (Frontend.instructionOffsets m)[i]? = some pc)
+    (hj : (Frontend.instructionOffsets m)[j]? = some pc) :
     i = j := by
-  have len : (Frontend.instructionOffsets m).size = m.code.val.length + 1 := by
-    simp [Frontend.instructionOffsets]
-  have iIn : i ≤ m.code.val.length := by
-    have := (Array.getElem?_eq_some_iff.mp hi).1; omega
-  have jIn : j ≤ m.code.val.length := by
-    have := (Array.getElem?_eq_some_iff.mp hj).1; omega
-  rw [offsets_admitted f0 i iIn] at hi
-  rw [offsets_admitted f0 j jIn] at hj
-  exact (Option.some.inj hi).trans (Option.some.inj hj).symm
+  unfold Frontend.instructionOffsets at hi hj
+  rw [List.getElem?_toArray] at hi hj
+  rcases Nat.lt_trichotomy i j with lt | eq | gt
+  · exact absurd (scanl_pos_strict m.code.val 0 i j pc pc lt hi hj) (Nat.lt_irrefl _)
+  · exact eq
+  · exact absurd (scanl_pos_strict m.code.val 0 j i pc pc gt hj hi) (Nat.lt_irrefl _)
 
 /-- The split tables of a placement, read against `ready.fi`. -/
 theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftMixed.FramePlacement.ends_fi {core : BeamcCore.Opt.ssa.SsaProgram} [ProgOf core] {s t : Frame}
@@ -378,7 +405,7 @@ theorem tailSites_exact {core : BeamcCore.Opt.ssa.SsaProgram} [inst : ProgOf cor
       rw [offs] at pcAt
       have here := site.sourcePc
       rw [offs] at here
-      exact offsets_admitted_inj codeF0 pcAt here
+      exact offsets_inj pcAt here
     subst sameIdx
     exact returns
   · intro returns

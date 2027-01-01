@@ -76,6 +76,24 @@ def bsCreateBinShape (ins : beam.BeamInstr) : Prop :=
     ins.args.val = [.Label 0#u32, heap, .Unsigned live, .Unsigned unit, dst, .List l] ∧
       unit.val ≤ U32.max ∧ l.val.length % 6 = 0
 
+/-- A zero-operand receive instruction (`remove_message` 21, `timeout` 22). -/
+def recvEmptyShape (ins : beam.BeamInstr) : Prop := ins.args.val = []
+
+/-- A one-operand receive instruction with a non-zero fail label (`loop_rec_end` 24, `wait` 25). -/
+def recvLabel1Shape (ins : beam.BeamInstr) : Prop :=
+  ∃ l : U32, ins.args.val = [.Label l] ∧ l ≠ 0#u32
+
+/-- A two-operand receive instruction with a non-zero fail label (`loop_rec` 23, `wait_timeout` 26). -/
+def recvLabel2Shape (ins : beam.BeamInstr) : Prop :=
+  ∃ (l : U32) (a : beam.BeamArg), ins.args.val = [.Label l, a] ∧ l ≠ 0#u32
+
+/-- A two-operand receive marker instruction (`recv_marker_bind` 173). -/
+def recvArg2Shape (ins : beam.BeamInstr) : Prop := ins.args.val.length = 2
+
+/-- A one-operand receive marker instruction (`recv_marker_clear` 174, `recv_marker_reserve` 175,
+`recv_marker_use` 176). -/
+def recvArg1Shape (ins : beam.BeamInstr) : Prop := ins.args.val.length = 1
+
 /-- `update_record Hint Size Src Dst [Pos, Val...]` (`ssa::program::update_record_narrow`): an atom
 hint, a size fitting `u32`, a source operand and at least one pair of a 1-based `Unsigned` position
 within `size` and a source value. -/
@@ -113,18 +131,23 @@ def wideOps : List U16 :=
     9#u16, 10#u16, 11#u16, 185#u16, 124#u16, 125#u16, 152#u16, 7#u16, 8#u16, 169#u16,
     64#u16, 171#u16, 59#u16, 60#u16, 156#u16, 112#u16, 113#u16,
     154#u16, 155#u16, 157#u16, 158#u16, 177#u16, 181#u16, 20#u16,
+    21#u16, 22#u16, 23#u16, 24#u16, 25#u16, 26#u16, 173#u16, 174#u16, 175#u16, 176#u16,
     104#u16, 105#u16, 106#u16, 107#u16, 108#u16, 115#u16]
 
 /-- `wideOps` as numbers. -/
 def wideOpcodes : List Nat :=
   [45, 46, 47, 48, 49, 50, 51, 52, 53, 55, 56, 57, 77, 114, 129, 58, 159, 65, 66, 69, 162, 163, 164,
     39, 40, 41, 42, 43, 44, 136, 72, 73, 74, 180, 9, 10, 11, 185, 124, 125, 152, 7, 8, 169,
-    64, 171, 59, 60, 156, 112, 113, 154, 155, 157, 158, 177, 181, 20, 104, 105, 106, 107, 108, 115]
+    64, 171, 59, 60, 156, 112, 113, 154, 155, 157, 158, 177, 181, 20,
+    21, 22, 23, 24, 25, 26, 173, 174, 175, 176, 104, 105, 106, 107, 108, 115]
 
 /-- What `ssa::program::data_narrow` checks of an opcode's operands. The comparisons are the opcodes
 up to 44 that are neither a remote call, a `send` nor a BIF instruction. -/
 def wideShape (op : Nat) : beam.BeamInstr → Prop :=
   if op = 9 ∨ op = 7 ∨ op = 8 ∨ op = 20 then anyShape
+  else if op = 21 ∨ op = 22 then recvEmptyShape
+  else if op = 23 ∨ op = 26 then recvLabel2Shape
+  else if op = 24 ∨ op = 25 then recvLabel1Shape
   else if op ∈ bifOpcodes then labelFailShape
   else if op ≤ 44 ∨ op = 48 ∨ op = 52 ∨ op = 56 ∨ op = 57 ∨ op = 156 then failShape
   else if op = 58 then testArityShape
@@ -134,90 +157,22 @@ def wideShape (op : Nat) : beam.BeamInstr → Prop :=
   else if op = 154 ∨ op = 155 then putMapShape
   else if op = 157 then mapKeysShape
   else if op = 158 then getMapShape
+  else if op = 173 then recvArg2Shape
+  else if op = 174 ∨ op = 175 ∨ op = 176 then recvArg1Shape
   else if op = 177 then bsCreateBinShape
   else if op = 181 then updateRecordShape
   else anyShape
 
+private theorem wideOpcodes_eq_map : wideOpcodes = wideOps.map UScalar.val := by rfl
+
 theorem wide_val {op : U16} (mem : op ∈ wideOps) : op.val ∈ wideOpcodes := by
-  simp only [wideOps, List.mem_cons, List.not_mem_nil, or_false] at mem
-  rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [wideOpcodes]
+  rw [wideOpcodes_eq_map]
+  exact List.mem_map_of_mem mem
 
 theorem wide_of_val {op : U16} (mem : op.val ∈ wideOpcodes) : op ∈ wideOps := by
-  have lit : ∀ {x : U16}, x ∈ wideOps → op.val = x.val → op ∈ wideOps := fun inside same => by
-    rwa [UScalar.eq_of_val_eq same]
-  simp only [wideOpcodes, List.mem_cons, List.not_mem_nil, or_false] at mem
-  rcases mem with h | h | h | h | h | h | h | h | h | h | h | h |
-    h | h | h | h | h | h | h | h | h | h | h | h |
-    h | h | h | h | h | h | h | h | h | h |
-    h | h | h | h | h | h | h | h | h | h |
-    h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h
-  · exact lit (x := 45#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 46#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 47#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 48#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 49#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 50#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 51#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 52#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 53#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 55#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 56#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 57#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 77#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 114#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 129#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 58#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 159#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 65#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 66#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 69#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 162#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 163#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 164#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 39#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 40#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 41#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 42#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 43#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 44#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 136#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 72#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 73#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 74#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 180#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 9#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 10#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 11#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 185#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 124#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 125#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 152#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 7#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 8#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 169#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 64#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 171#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 59#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 60#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 156#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 112#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 113#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 154#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 155#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 157#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 158#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 177#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 181#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 20#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 104#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 105#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 106#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 107#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 108#u16) (by simp [wideOps]) (by simp [h])
-  · exact lit (x := 115#u16) (by simp [wideOps]) (by simp [h])
+  rw [wideOpcodes_eq_map, List.mem_map] at mem
+  obtain ⟨x, hx, hval⟩ := mem
+  rwa [← UScalar.eq_of_val_eq hval]
 
 /-- **An instruction the certified build accepts**: an admitted one, or one of `wideOps`
 with its shape. -/

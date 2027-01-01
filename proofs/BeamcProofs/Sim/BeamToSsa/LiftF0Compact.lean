@@ -28,6 +28,8 @@ def F0Prim : ssa.PrimOp → Prop
   | .Cmp _ => True
   | .TypeTest _ | .IsFunctionArity | .TestArity _ | .IsTaggedTuple _ _ | .HasMapFields => True
   | .MapPutAssoc | .MapPutExact | .UpdateRecord _ _ _ | .BsCreateBin _ _ => True
+  | .RecvNext | .RecvTimeout | .CheckTimeout | .RecvMarkerReserve | .RecvMarkerBind
+  | .RecvMarkerUse | .RecvMarkerClear => True
   | .GetException | .ReRaise => True
   | _ => False
 
@@ -59,6 +61,7 @@ def F0Emit (direct made : ssa.FuncId → Nat → Prop) : ssa.SsaInstr → Prop
   | .MakeFun _ id free => made id free.val.length
   | .CallFun _ _ _ none | .CallApply _ _ _ _ none => True
   | .Send _ _ _ _ => True
+  | .RecvRemove | .RecvPeek _ _ | .RecvWait _ _ => True
   | .CallBif _ _ _ _ _ | .Add _ _ _ none | .Sub _ _ _ none | .Mul _ _ _ none => True
   | _ => False
 
@@ -117,6 +120,15 @@ theorem set_instr_edge_f0 {ins moved : ssa.SsaInstr} (shape : F0Emit direct made
     cases exc <;> first | exact keep rfl shape run | (simp [F0Emit] at shape)
   | Mul _ _ _ exc =>
     cases exc <;> first | exact keep rfl shape run | (simp [F0Emit] at shape)
+  | RecvWait d t =>
+    cases t with
+    | none => exact keep rfl shape run
+    | some e =>
+      simp only [ssa.verify.set_instr_edge] at run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain rfl := Result.ok_injective run
+      exact shape
   | _ => first | exact keep rfl shape run | (simp [F0Emit] at shape)
 
 private theorem remap_instrs_f0 {map : alloc.vec.Vec U32} {instrs result : alloc.vec.Vec ssa.SsaInstr}

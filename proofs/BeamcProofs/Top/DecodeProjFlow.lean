@@ -973,6 +973,211 @@ theorem proj_raise : ProjOk ⟨108, anyShape⟩ := by
   exact Loader.lowerSource_of_lowerInstruction
     (by simp [lowerInstruction, op, args, lowerSingle, hx, hy])
 
+set_option maxRecDepth 4096 in
+theorem opInfo_21 : beam.opcodes.op_info 21#u32 = ok (some
+    { «name» := toStr "remove_message", arity := 0#u8, spec := toStr "", obsolete := false }) := by
+  apply lookupOp _ 21#usize
+  · scalar_tac
+  · rw [beam.opcodes.MAX_GENERIC_OPCODE]; scalar_tac
+  · apply UScalar.eq_of_val_eq; simp
+  · unfold beam.opcodes.OPCODES; rfl
+
+set_option maxRecDepth 4096 in
+theorem opInfo_23 : beam.opcodes.op_info 23#u32 = ok (some
+    { «name» := toStr "loop_rec", arity := 2#u8, spec := toStr "LD", obsolete := false }) := by
+  apply lookupOp _ 23#usize
+  · scalar_tac
+  · rw [beam.opcodes.MAX_GENERIC_OPCODE]; scalar_tac
+  · apply UScalar.eq_of_val_eq; simp
+  · unfold beam.opcodes.OPCODES; rfl
+
+set_option maxRecDepth 4096 in
+theorem opInfo_24 : beam.opcodes.op_info 24#u32 = ok (some
+    { «name» := toStr "loop_rec_end", arity := 1#u8, spec := toStr "L", obsolete := false }) := by
+  apply lookupOp _ 24#usize
+  · scalar_tac
+  · rw [beam.opcodes.MAX_GENERIC_OPCODE]; scalar_tac
+  · apply UScalar.eq_of_val_eq; simp
+  · unfold beam.opcodes.OPCODES; rfl
+
+set_option maxRecDepth 4096 in
+theorem opInfo_25 : beam.opcodes.op_info 25#u32 = ok (some
+    { «name» := toStr "wait", arity := 1#u8, spec := toStr "L", obsolete := false }) := by
+  apply lookupOp _ 25#usize
+  · scalar_tac
+  · rw [beam.opcodes.MAX_GENERIC_OPCODE]; scalar_tac
+  · apply UScalar.eq_of_val_eq; simp
+  · unfold beam.opcodes.OPCODES; rfl
+
+set_option maxRecDepth 4096 in
+theorem opInfo_26 : beam.opcodes.op_info 26#u32 = ok (some
+    { «name» := toStr "wait_timeout", arity := 2#u8, spec := toStr "LS", obsolete := false }) := by
+  apply lookupOp _ 26#usize
+  · scalar_tac
+  · rw [beam.opcodes.MAX_GENERIC_OPCODE]; scalar_tac
+  · apply UScalar.eq_of_val_eq; simp
+  · unfold beam.opcodes.OPCODES; rfl
+
+set_option maxRecDepth 4096 in
+theorem opInfo_173 : beam.opcodes.op_info 173#u32 = ok (some
+    { «name» := toStr "recv_marker_bind", arity := 2#u8, spec := toStr "SS", obsolete := false }) := by
+  apply lookupOp _ 173#usize
+  · scalar_tac
+  · rw [beam.opcodes.MAX_GENERIC_OPCODE]; scalar_tac
+  · apply UScalar.eq_of_val_eq; simp
+  · unfold beam.opcodes.OPCODES; rfl
+
+set_option maxRecDepth 4096 in
+theorem opInfo_174 : beam.opcodes.op_info 174#u32 = ok (some
+    { «name» := toStr "recv_marker_clear", arity := 1#u8, spec := toStr "S", obsolete := false }) := by
+  apply lookupOp _ 174#usize
+  · scalar_tac
+  · rw [beam.opcodes.MAX_GENERIC_OPCODE]; scalar_tac
+  · apply UScalar.eq_of_val_eq; simp
+  · unfold beam.opcodes.OPCODES; rfl
+
+set_option maxRecDepth 4096 in
+theorem opInfo_175 : beam.opcodes.op_info 175#u32 = ok (some
+    { «name» := toStr "recv_marker_reserve", arity := 1#u8, spec := toStr "D", obsolete := false }) := by
+  apply lookupOp _ 175#usize
+  · scalar_tac
+  · rw [beam.opcodes.MAX_GENERIC_OPCODE]; scalar_tac
+  · apply UScalar.eq_of_val_eq; simp
+  · unfold beam.opcodes.OPCODES; rfl
+
+set_option maxRecDepth 4096 in
+theorem opInfo_176 : beam.opcodes.op_info 176#u32 = ok (some
+    { «name» := toStr "recv_marker_use", arity := 1#u8, spec := toStr "S", obsolete := false }) := by
+  apply lookupOp _ 176#usize
+  · scalar_tac
+  · rw [beam.opcodes.MAX_GENERIC_OPCODE]; scalar_tac
+  · apply UScalar.eq_of_val_eq; simp
+  · unfold beam.opcodes.OPCODES; rfl
+
+private theorem spec_LD : (toStr "LD").val = [76#u8, 68#u8] := by
+  decide +kernel
+
+private theorem spec_D : (toStr "D").val = [68#u8] := by
+  decide +kernel
+
+/-- `remove_message` 21. -/
+theorem proj_removeMessage : ProjOk ⟨21, BeamcProofs.Sim.BeamToSsa.LiftAdmit.recvEmptyShape⟩ := by
+  intro link m d bytes hd hm atomsIn _ lits litsTotal ctx hctx i ins insAt op shape pc _
+  have args : ins.args.val = [] := shape
+  exact Loader.lowerSource_of_lowerInstruction
+    (by simp [lowerInstruction, op, args, lowerSingle])
+
+/-- `timeout` 22. -/
+theorem proj_timeout : ProjOk ⟨22, BeamcProofs.Sim.BeamToSsa.LiftAdmit.recvEmptyShape⟩ := by
+  intro link m d bytes hd hm atomsIn _ lits litsTotal ctx hctx i ins insAt op shape pc _
+  have args : ins.args.val = [] := shape
+  exact Loader.lowerSource_of_lowerInstruction
+    (by
+      have h : lowerSingle ctx pc 22 [] = some (.exec .recvTimeout [] []) := by
+        simp [lowerSingle, lowerComparison, lowerBits, lowerStructured,
+          lowerFloat, lowerBitsExtra, lowerRecords, lowerFrameAndTypes]
+      simp [lowerInstruction, op, args, h])
+
+/-- `loop_rec` 23 `L D`. -/
+theorem proj_loopRec : ProjOk ⟨23, BeamcProofs.Sim.BeamToSsa.LiftAdmit.recvLabel2Shape⟩ := by
+  intro link m d bytes hd hm atomsIn _ lits litsTotal ctx hctx i ins insAt op shape pc _
+  have o := operands_of_decoded hd hm atomsIn litsTotal hctx (List.mem_of_getElem? insAt)
+  replace op : ins.opcode.val = 23 := op
+  obtain ⟨len, kinds⟩ := o.entry (X := 23#u32) (by rw [op]; rfl) opInfo_23
+  obtain ⟨l, dst, args, lne⟩ := shape
+  have lnz : l.val ≠ 0 := fun z => lne (UScalar.eq_of_val_eq (by simpa using z))
+  have kd := Loader.kind_dest (Loader.kindAt spec_LD kinds 1 (by simp) _ rfl dst (by simp [args]))
+  obtain ⟨t, ht⟩ := Option.isSome_iff_exists.mp (o.label l (by simp [args]) lnz)
+  obtain ⟨reg, hreg⟩ := Option.isSome_iff_exists.mp (o.dest dst (by simp [args]) kd)
+  exact Loader.lowerSource_of_lowerInstruction
+    (by simp [lowerInstruction, op, args, lowerSingle, ht, hreg])
+
+/-- `loop_rec_end` 24 `L`. -/
+theorem proj_loopRecEnd : ProjOk ⟨24, BeamcProofs.Sim.BeamToSsa.LiftAdmit.recvLabel1Shape⟩ := by
+  intro link m d bytes hd hm atomsIn _ lits litsTotal ctx hctx i ins insAt op shape pc _
+  have o := operands_of_decoded hd hm atomsIn litsTotal hctx (List.mem_of_getElem? insAt)
+  replace op : ins.opcode.val = 24 := op
+  obtain ⟨l, args, lne⟩ := shape
+  have lnz : l.val ≠ 0 := fun z => lne (UScalar.eq_of_val_eq (by simpa using z))
+  obtain ⟨t, ht⟩ := Option.isSome_iff_exists.mp (o.label l (by simp [args]) lnz)
+  exact Loader.lowerSource_of_lowerInstruction
+    (by simp [lowerInstruction, op, args, ht])
+
+/-- `wait` 25 `L`. -/
+theorem proj_wait : ProjOk ⟨25, BeamcProofs.Sim.BeamToSsa.LiftAdmit.recvLabel1Shape⟩ := by
+  intro link m d bytes hd hm atomsIn _ lits litsTotal ctx hctx i ins insAt op shape pc _
+  have o := operands_of_decoded hd hm atomsIn litsTotal hctx (List.mem_of_getElem? insAt)
+  replace op : ins.opcode.val = 25 := op
+  obtain ⟨l, args, lne⟩ := shape
+  have lnz : l.val ≠ 0 := fun z => lne (UScalar.eq_of_val_eq (by simpa using z))
+  obtain ⟨t, ht⟩ := Option.isSome_iff_exists.mp (o.label l (by simp [args]) lnz)
+  exact Loader.lowerSource_of_lowerInstruction
+    (by simp [lowerInstruction, op, args, lowerSingle, ht])
+
+/-- `wait_timeout` 26 `L S`. -/
+theorem proj_waitTimeout : ProjOk ⟨26, BeamcProofs.Sim.BeamToSsa.LiftAdmit.recvLabel2Shape⟩ := by
+  intro link m d bytes hd hm atomsIn _ lits litsTotal ctx hctx i ins insAt op shape pc _
+  have o := operands_of_decoded hd hm atomsIn litsTotal hctx (List.mem_of_getElem? insAt)
+  replace op : ins.opcode.val = 26 := op
+  obtain ⟨len, kinds⟩ := o.entry (X := 26#u32) (by rw [op]; rfl) opInfo_26
+  obtain ⟨l, dur, args, lne⟩ := shape
+  have lnz : l.val ≠ 0 := fun z => lne (UScalar.eq_of_val_eq (by simpa using z))
+  have sd := kind_source (Loader.kindAt spec_LS kinds 1 (by simp) _ rfl dur (by simp [args]))
+  obtain ⟨t, ht⟩ := Option.isSome_iff_exists.mp (o.label l (by simp [args]) lnz)
+  obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp (o.source dur (by simp [args]) sd)
+  exact Loader.lowerSource_of_lowerInstruction
+    (by simp [lowerInstruction, op, args, lowerSingle, ht, hx])
+
+/-- `recv_marker_bind` 173 `S S`. -/
+theorem proj_recvMarkerBind : ProjOk ⟨173, BeamcProofs.Sim.BeamToSsa.LiftAdmit.recvArg2Shape⟩ := by
+  intro link m d bytes hd hm atomsIn _ lits litsTotal ctx hctx i ins insAt op shape pc _
+  have o := operands_of_decoded hd hm atomsIn litsTotal hctx (List.mem_of_getElem? insAt)
+  replace op : ins.opcode.val = 173 := op
+  obtain ⟨len, kinds⟩ := o.entry (X := 173#u32) (by rw [op]; rfl) opInfo_173
+  obtain ⟨a, b, args⟩ := Loader.len2 (by simpa using len)
+  have sa := kind_source (Loader.kindAt spec_SS kinds 0 (by simp) _ rfl a (by simp [args]))
+  have sb := kind_source (Loader.kindAt spec_SS kinds 1 (by simp) _ rfl b (by simp [args]))
+  obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp (o.source a (by simp [args]) sa)
+  obtain ⟨y, hy⟩ := Option.isSome_iff_exists.mp (o.source b (by simp [args]) sb)
+  exact Loader.lowerSource_of_lowerInstruction
+    (by simp [lowerInstruction, op, args, lowerSingle, hx, hy])
+
+/-- `recv_marker_clear` 174 `S`. -/
+theorem proj_recvMarkerClear : ProjOk ⟨174, BeamcProofs.Sim.BeamToSsa.LiftAdmit.recvArg1Shape⟩ := by
+  intro link m d bytes hd hm atomsIn _ lits litsTotal ctx hctx i ins insAt op shape pc _
+  have o := operands_of_decoded hd hm atomsIn litsTotal hctx (List.mem_of_getElem? insAt)
+  replace op : ins.opcode.val = 174 := op
+  obtain ⟨len, kinds⟩ := o.entry (X := 174#u32) (by rw [op]; rfl) opInfo_174
+  obtain ⟨a, args⟩ := Loader.len1 (by simpa using len)
+  have sa := kind_source (Loader.kindAt spec_S kinds 0 (by simp) _ rfl a (by simp [args]))
+  obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp (o.source a (by simp [args]) sa)
+  exact Loader.lowerSource_of_lowerInstruction
+    (by simp [lowerInstruction, op, args, lowerSingle, hx])
+
+/-- `recv_marker_reserve` 175 `D`. -/
+theorem proj_recvMarkerReserve : ProjOk ⟨175, BeamcProofs.Sim.BeamToSsa.LiftAdmit.recvArg1Shape⟩ := by
+  intro link m d bytes hd hm atomsIn _ lits litsTotal ctx hctx i ins insAt op shape pc _
+  have o := operands_of_decoded hd hm atomsIn litsTotal hctx (List.mem_of_getElem? insAt)
+  replace op : ins.opcode.val = 175 := op
+  obtain ⟨len, kinds⟩ := o.entry (X := 175#u32) (by rw [op]; rfl) opInfo_175
+  obtain ⟨dst, args⟩ := Loader.len1 (by simpa using len)
+  have kd := Loader.kind_dest (Loader.kindAt spec_D kinds 0 (by simp) _ rfl dst (by simp [args]))
+  obtain ⟨reg, hreg⟩ := Option.isSome_iff_exists.mp (o.dest dst (by simp [args]) kd)
+  exact Loader.lowerSource_of_lowerInstruction
+    (by simp [lowerInstruction, op, args, lowerSingle, hreg])
+
+/-- `recv_marker_use` 176 `S`. -/
+theorem proj_recvMarkerUse : ProjOk ⟨176, BeamcProofs.Sim.BeamToSsa.LiftAdmit.recvArg1Shape⟩ := by
+  intro link m d bytes hd hm atomsIn _ lits litsTotal ctx hctx i ins insAt op shape pc _
+  have o := operands_of_decoded hd hm atomsIn litsTotal hctx (List.mem_of_getElem? insAt)
+  replace op : ins.opcode.val = 176 := op
+  obtain ⟨len, kinds⟩ := o.entry (X := 176#u32) (by rw [op]; rfl) opInfo_176
+  obtain ⟨a, args⟩ := Loader.len1 (by simpa using len)
+  have sa := kind_source (Loader.kindAt spec_S kinds 0 (by simp) _ rfl a (by simp [args]))
+  obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp (o.source a (by simp [args]) sa)
+  exact Loader.lowerSource_of_lowerInstruction
+    (by simp [lowerInstruction, op, args, lowerSingle, hx])
+
 /-! ### The certified build -/
 
 /-- **The projection of every opcode of `wideOps` except `bs_create_bin` (177)**, which
@@ -983,7 +1188,9 @@ theorem projects_wide : ∀ n ∈ wideOpcodes, n ≠ 177 → ProjOk ⟨n, wideSh
   rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+    rfl | rfl | rfl | rfl | rfl | rfl
   · exact proj_typeTest (by simp [typeTestOpcodes])
   · exact proj_typeTest (by simp [typeTestOpcodes])
   · exact proj_typeTest (by simp [typeTestOpcodes])
@@ -1037,6 +1244,16 @@ theorem projects_wide : ∀ n ∈ wideOpcodes, n ≠ 177 → ProjOk ⟨n, wideSh
   · exact absurd rfl ne177
   · exact proj_updateRecord
   · exact proj_send
+  · exact proj_removeMessage
+  · exact proj_timeout
+  · exact proj_loopRec
+  · exact proj_loopRecEnd
+  · exact proj_wait
+  · exact proj_waitTimeout
+  · exact proj_recvMarkerBind
+  · exact proj_recvMarkerClear
+  · exact proj_recvMarkerReserve
+  · exact proj_recvMarkerUse
   · exact proj_try
   · exact proj_tryEnd
   · exact proj_tryCase
