@@ -602,7 +602,7 @@ private theorem step_replay_syncAt {World : Type} {runtime : Runtime World}
     have hcs := hs.sync.canSync_src rel hct
     have rel' := hs.sync.drain rel hct hsyncS
     exact ⟨1, [], drainState s pending w',
-      by simpa using RelSeg.cons (rel := addSyncEdgeAt runtime commutes drainPrefix canSyncSrc
+      by simpa using RelSeg.cons (edge := addSyncEdgeAt runtime commutes drainPrefix canSyncSrc
           (resumeStep source)) (Or.inr ⟨hcs, rfl, pending, w', hsyncS, rfl⟩) (.nil _),
       rel', rfl, fun h => absurd h (Nat.one_ne_zero)⟩
 
