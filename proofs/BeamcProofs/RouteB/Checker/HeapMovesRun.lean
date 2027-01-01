@@ -590,8 +590,8 @@ theorem here_held {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : ProgS
 /-- `here_held` without the exception. -/
 theorem here_followed {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : ProgStat P mabi row sigs)
     {τ : Traj (edgeW P mabi) s0} {n j : Nat} (hin : InLen τ.len n) (hj : j ≤ n)
-    (run : ∀ k, k ≤ n → (τ.st k).outcome = .running) (H : FollowedTo σ0 τ n) (nS : ¬ InStub P τ.st n)
-    (nW : ¬ InWindow P τ.st n) (nH : ¬ InHandler P τ.st n) : (∃ g, AtBody P g (τ.st n)) ∨ OnProp P (τ.st n) :=
+    (run : ∀ k, k ≤ n → (τ.st k).outcome = .running) (H : FollowedTo σ0 τ n) (nS : ¬ InStub P τ.st j)
+    (nW : ¬ InWindow P τ.st j) (nH : ¬ InHandler P τ.st j) : (∃ g, AtBody P g (τ.st j)) ∨ OnProp P (τ.st j) :=
   (here_held b S hin hj run H nS nW nH).imp_left fun ⟨g, _, h, _⟩ => ⟨g, h.at⟩
 
 /-- **HEAP-BUMP-8 at a local step from a running state of a followed run.** `stub`: inside a cold stub (T6, G7). -/
@@ -629,9 +629,7 @@ theorem moves_local {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : Pro
     rcases Nat.lt_or_ge n (i + 2) with hlt | hge
     · obtain rfl : n = i + 1 := by omega
       simp [MachEv.Prog.opAt, hops] at ho1
-      rw [ho1] at step
-      cases step
-      exact .inl ⟨rfl, rfl, rfl⟩
+      exact .inl (by cases step <;> simp_all [MState.adv, MState.setFlags])
     · obtain rfl : n = i + 2 := by omega
       obtain ⟨-, e2⟩ := BeamcProofs.RouteB.E2.step_cmpRI ho1 (τ.step (i + 1) hin)
       have ho2 : ops[(τ.st (i + 2)).m.pc]? = some (.Jcc .Eq l1) := by
@@ -640,8 +638,7 @@ theorem moves_local {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : Pro
               show (τ.st (i + 2)).m.pc = (τ.st i).m.pc + 2 by rw [e2]; simp [MState.adv, MState.setFlags, hpc1],
               at_, hq]; exact hjcc
         simpa [MachEv.Prog.opAt, hops] using h
-      rw [ho2] at step
-      cases step <;> exact .inl ⟨rfl, rfl, rfl⟩
+      exact .inl (by cases step <;> simp_all [MState.adv, MState.setFlags])
   rcases here_followed b S hin (Nat.le_refl n) run H nS nW nH with
     ⟨g, hg, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hbn, hA, ht, hlt, hT, hr, fa⟩ | hp
   · have env : (τ.st n).m.env = P.prog.consts (τ.st n).func := by

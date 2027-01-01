@@ -129,11 +129,35 @@ theorem stepAt_call (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i : Nat} 
         (have h' := h
          rcases hc with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> cases h'.symm.trans h)
     · obtain ⟨j, h1, h2, hres, z⟩ := h
-      have hnone := (MacroWindow.handler_state hP hin h1 h2 hres z).2.1
-      have hsome : P.tbl.calleeAt P.prog (τ.st i).func (τ.st i).m.pc ≠ none := by
-        simp [MachEv.AbiTable.calleeAt, hop]
-        rcases hc with ⟨f, n, h⟩ | ⟨n, h⟩ | ⟨n, h⟩ <;> simp [h]
-      exact absurd hnone hsome
+      obtain ⟨⟨c', hcal, hcr⟩, q, hq, hshape⟩ := hres
+      obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hcal (τ.step j (hin.le (by omega)))
+      obtain ⟨hres', -, -⟩ := hrow
+      rw [hP.next c' hcr] at hres'
+      obtain ⟨hpc1, hfn1, -⟩ := hres'
+      obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st j).func]? = some ops := by
+        cases hf' : P.prog.funcs[(τ.st j).func]? with
+        | some ops => exact ⟨ops, rfl⟩
+        | none => simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hf'] at hcal
+      have hmf := hP.ops _ _ hops
+      subst hmf
+      obtain ⟨hcmp, l1, -, hjcc, -, -⟩ := resolver_handler_call_spec hshape
+      have at_ : ∀ m, P.prog.opAt (τ.st j).func m = (P.W (τ.st j).func).mf.ops.val[m]? := by
+        intro m; simp [MachEv.Prog.opAt, hops]
+      have ho1 : P.prog.opAt (τ.st (j + 1)).func (τ.st (j + 1)).m.pc =
+          some (.CmpRI (P.W (τ.st j).func).p0.ri.cret 0#i32) := by
+        rw [hfn1, hpc1, at_, hq]; exact hcmp
+      rcases Nat.lt_or_ge i (j + 2) with hlt | hge
+      · obtain rfl : i = j + 1 := by omega
+        have h' := Option.some.inj (ho1.symm.trans hop)
+        rcases hc with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> cases h'.trans h
+      · obtain rfl : i = j + 2 := by omega
+        obtain ⟨-, e2⟩ := BeamcProofs.RouteB.E2.step_cmpRI ho1 (τ.step (j + 1) hin)
+        have ho2 : P.prog.opAt (τ.st (j + 2)).func (τ.st (j + 2)).m.pc = some (.Jcc .Eq l1) := by
+          rw [show (τ.st (j + 2)).func = (τ.st j).func by rw [e2]; exact hfn1,
+              show (τ.st (j + 2)).m.pc = (τ.st j).m.pc + 2 by rw [e2]; simp [MState.adv, MState.setFlags, hpc1],
+              at_, hq]; exact hjcc
+        have h' := Option.some.inj (ho2.symm.trans hop)
+        rcases hc with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> cases h'.trans h
 
 /-- **Where the machine is in a function with a runtime call that may raise, every frame is at its propagation site**
 (`RaiseSite.callers`; `RtcallClause`'s, for a direct builtin and a resolver). The call is anywhere in the
