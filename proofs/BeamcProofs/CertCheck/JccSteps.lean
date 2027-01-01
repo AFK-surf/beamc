@@ -608,6 +608,7 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
           · exact (Prod.mk.inj (Result.ok_injective hp7)).1.symm
           · obtain ⟨_, -, hp7⟩ := (bind_eq_ok _ _ _).mp hp7
             obtain ⟨_, -, hp7⟩ := (bind_eq_ok _ _ _).mp hp7
+            obtain ⟨_, -, hp7⟩ := (bind_eq_ok _ _ _).mp hp7
             exact absurd (Prod.mk.inj (Result.ok_injective hp7)).1.symm (hr2 _)
         subst hr2e
         rw [show core.result.Result.Insts.CoreOpsTry.branch
@@ -622,7 +623,10 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
         obtain ⟨rfl, rfl, -⟩ := e
         have hr3e : r3 = .Err mach_verify.segprod.ERR_SEGMENT_SIZE := by
           unfold core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual at hr3
-          cases Result.ok_injective hr3; rfl
+          dsimp only at hr3
+          obtain ⟨_, hr3', hr3⟩ := (bind_eq_ok _ _ _).mp hr3
+          cases Result.ok_injective hr3'
+          exact (Result.ok_injective hr3).symm
         exact .inr ⟨.inr hr3e, label, [.Branch cn opt_verify.seg.NONE opt_verify.seg.NONE],
           ⟨e', v', ⟨.inl k5e, o5⟩, hc5, hne5, by simpa using hv5, he5⟩,
           .inl ⟨hst, rfl, cn, opt_verify.seg.NONE, opt_verify.seg.NONE, rfl⟩⟩
