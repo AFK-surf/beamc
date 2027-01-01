@@ -569,116 +569,8 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
                         (.CallFunc f n') cl.pos cl.sp cl.start cl.onPath cl.first cl.prev cl.sub =
                         ok (.Ok (.Step kind ws), cl.pA, cl.arA, cl.sp', cl.onPath', cl.first', cl.prev', cl.sub') := by
                       rw [← hf, ← hr]; exact cl.eq
-                    rw [hr] at e
-                    obtain ⟨i2, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                    obtain ⟨o_cb, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                    cases o_cb with
-                    | none =>
-                      have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; cases e'.1
-                    | some k0 =>
-                      obtain ⟨i3, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                      obtain ⟨m0, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                      obtain ⟨i4, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                      obtain ⟨i5, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                      obtain ⟨f0, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                      obtain ⟨i6, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                      obtain ⟨i7, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                      obtain ⟨n0, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                      obtain ⟨bt, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                      by_cases hbt : bt
-                      · rw [ite_eq_left hbt] at e
-                        obtain ⟨ba, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                        by_cases hba : ba
-                        · rw [ite_eq_left hba] at e
-                          obtain ⟨i8, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                          obtain ⟨bo, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                          by_cases hbo : bo
-                          · rw [ite_eq_left hbo] at e
-                            obtain ⟨⟨rx, ar1⟩, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                            obtain ⟨cfx, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                            cases cfx with
-                            | Continue vx =>
-                              obtain ⟨r0, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                              obtain ⟨s0, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                              obtain ⟨⟨ws0, ar2⟩, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                              obtain ⟨⟨roots0, ar3⟩, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                              obtain ⟨i9, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                              obtain ⟨i10, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                              obtain ⟨sm0, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                              obtain ⟨sf0, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                              obtain ⟨dm0, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                              obtain ⟨df0, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                              obtain ⟨i11, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                              obtain ⟨i12, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                              obtain ⟨v0, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                              have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'
-                              rw [← e'.2.1]
-                            | Break res =>
-                              obtain ⟨r1, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                              have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
-                          · rw [ite_eq_right hbo] at e
-                            have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; cases e'.1
-                        · rw [ite_eq_right hba] at e
-                          have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; cases e'.1
-                      · rw [ite_eq_right hbt] at e
-                        obtain ⟨brs, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                        by_cases hbrs : brs
-                        · rw [ite_eq_left hbrs] at e
-                          obtain ⟨ba, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                          by_cases hba : ba
-                          · rw [ite_eq_left hba] at e
-                            obtain ⟨⟨r1, ar1⟩, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                            obtain ⟨cf1, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                            cases cf1 with
-                            | Continue v1 =>
-                              obtain ⟨r0, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                              obtain ⟨s0, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                              obtain ⟨⟨ws0, ar2⟩, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                              obtain ⟨⟨roots0, ar3⟩, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                              obtain ⟨i9, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                              obtain ⟨i10, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                              obtain ⟨sm0, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                              obtain ⟨sf0, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                              obtain ⟨dm0, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                              obtain ⟨df0, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                              obtain ⟨i11, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                              obtain ⟨i12, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                              obtain ⟨v0, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                              have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'
-                              rw [← e'.2.1]
-                            | Break res =>
-                              obtain ⟨r2, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                              have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'
-                              rw [← e'.2.1]
-                          · rw [ite_eq_right hba] at e
-                            obtain ⟨⟨r1, p1, ar1⟩, hpk, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-                            have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'
-                            rw [← e'.2.1]
-                            have hlen' : p1.steps.val = cl.pB.steps.val := by
-                              unfold mach_verify.segprod.packed_export_call at hpk
-                              obtain ⟨im, -, hpk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpk
-                              by_cases hm : im ≥ (P.W g).atoms.len
-                              · rw [ite_eq_left hm] at hpk; have ep := Result.ok_injective hpk; simp at ep
-                              · rw [ite_eq_right hm] at hpk
-                                obtain ⟨ifn, -, hpk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpk
-                                by_cases hfn : ifn ≥ (P.W g).atoms.len
-                                · rw [ite_eq_left hfn] at hpk; have ep := Result.ok_injective hpk; simp at ep
-                                · rw [ite_eq_right hfn] at hpk
-                                  obtain ⟨sm, -, hpk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpk
-                                  obtain ⟨sf, -, hpk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpk
-                                  obtain ⟨dm, -, hpk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpk
-                                  obtain ⟨df, -, hpk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpk
-                                  obtain ⟨o1, -, hpk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpk
-                                  cases o1 with
-                                  | none =>
-                                    have ep := Result.ok_injective hpk; simp only [Prod.mk.injEq] at ep; rw [← ep.2.1]
-                                  | some val =>
-                                    obtain ⟨⟨ws, ar2⟩, -, hpk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpk
-                                    obtain ⟨⟨roots, ar3⟩, -, hpk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpk
-                                    have ep := Result.ok_injective hpk; simp only [Prod.mk.injEq] at ep; rw [← ep.2.1]
-                            exact hlen'
-                        · rw [ite_eq_right hbrs] at e
-                          have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; cases e'.1
+                    exact congrArg (·.val) (congrArg mach_verify.segprod.Prod.steps
+                      (BeamcProofs.CertCheck.SegprodTrace.one_op_len_CallFunc hcl_eq (.Step kind ws) rfl (by simp)))
                   | Done =>
                     exact absurd (BeamcProofs.RouteB.Checker.EventTgt.tailRes_of hr
                       (by rw [hf]; exact .inl ⟨f, n', hi1, rfl⟩)) hnt
@@ -793,7 +685,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
                     cl.pA.steps.val[y.2.2.1.step.val]? = some b →
                     BeamcProofs.CertCheck.SegprodTrace.Same b a0 → False := by
                   intro lo b hb same
-                  have hne := BeamcProofs.CertCheck.SegprodTrace.one_op_ie_CallRt hy hg' (by rw [hsym]; exact cl.eq)
+                  have hne := BeamcProofs.CertCheck.SegprodTrace.one_op_ie_CallRt hy hg' (by decide) (by decide) (by rw [hsym]; exact cl.eq)
                   have s := same.1; rw [hk0] at s
                   have q := (hne.new _ _ lo hb).2
                   rw [s] at q; cases q
@@ -817,12 +709,27 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
                       obtain ⟨_, -, hr1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr1
                       rw [← Result.ok_injective hr1] at h; cases h
                   | inCall lo hb same _ => exact (hn_bar lo _ hb same).elim
+            case Send =>
+              unfold mach_verify.segprod.one_op at e
+              dsimp only at e
+              obtain ⟨i, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+              obtain ⟨⟨pid, ar1⟩, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+              obtain ⟨i1, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+              obtain ⟨⟨msg, ar2⟩, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+              obtain ⟨cret, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+              obtain ⟨s, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+              obtain ⟨⟨ws, ar3⟩, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+              obtain ⟨⟨roots, ar4⟩, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+              obtain ⟨v, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+              have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'
+              rw [← e'.2.1]
             all_goals
               unfold mach_verify.segprod.one_op at e
               dsimp only at e
               obtain ⟨⟨r0, p1, ar1⟩, hx, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
               have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'
-              rw [← e'.2.1, BeamcProofs.CertCheck.SegprodTrace.rt_row_call_p hx]
+              have hp1 : p1 = cl.pB := BeamcProofs.CertCheck.SegprodTrace.rt_row_call_p hx
+              rw [← e'.2.1, hp1]
         cases o with
         | stepped _ _ _ _ => rw [hlen] at *; omega
         | inCall lo hb _ _ =>
