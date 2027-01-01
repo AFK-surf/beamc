@@ -2859,7 +2859,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       have noB : arB.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows ⟨pB2, oB2⟩ no2
       have no1 : arf.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gF noB
       have pre1 : arf.nodes.val <+: a.nodes.val :=
-        gF.1.trans ((p2.trans p3).trans (ext_prefix ((Fz.trans Fc).2 nova bd)))
+        (gF.1.trans pB2).trans ((p2.trans p3).trans (ext_prefix ((Fz.trans Fc).2 nova bd)))
       by_cases lt : r.val < ar.nodes.val.length
       · have h0 := List.getElem?_eq_getElem lt
         have h1 := BeamcProofs.CertCheck.AddSound.prefix_getElem? preA h0

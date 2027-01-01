@@ -205,9 +205,6 @@ theorem bar_lits_kept {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : ce
   rcases h with ⟨-, h⟩ | ⟨-, h⟩
   · peel_bind h as L
     peel_bind h as v13
-    peel_bind h as ⟨ar4, st4, ps4⟩
-    peel_bind h
-    peel_bind h
     peel_bind h
     peel_bind h as b1 with hb1
     obtain rfl := Result.ok_injective (hb1.symm.trans hcol)
@@ -1569,7 +1566,7 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
   have nfE : NodeFacts ar st (excVn psT ps' npin vn) :=
     ⟨nf.tagsIn, nf.sizesIn, nf.sizesPos, fun t v h1 h2 => nf.val t v h1 (excVn_term h2)⟩
   have l1 := bp.2.1
-  have faB : Facts arB := facts_back' (a := (arB, stB)) (b := (ar2, st2)) ⟨hpreB2, hovB2⟩ fa2
+  have faB : Facts arB := BeamcProofs.CertCheck.Walk.facts_back' (a := (arB, stB)) (b := (ar2, st2)) ⟨hpreB2, hovB2⟩ fa2
   obtain ⟨g1, fa1, nn1, termsRes, hfz, resNodes⟩ := EventBarrier.barParts_grow gcG.2 bp faB valsVal
     fz0 (fzNew_of _ _ _ _ _ _)
   have noFresh : ResNamed ar psT ps' step → ∀ t ∈ (alloc.vec.Vec.deref terms).val,
