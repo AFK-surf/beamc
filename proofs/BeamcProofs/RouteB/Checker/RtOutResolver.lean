@@ -1137,7 +1137,8 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
                  · simp [ha] at hcmp)
           subst hp1
           have hmo1_eq : mo1 = .Jcc .Eq l1 := by
-            have hget := BeamcProofs.RouteB.Checker.MacroWindow.op_at hi3 hmo1
+            have hget : (P.W g).mf.ops.val[cl.pos.val + 2]? = some mo1 :=
+              BeamcProofs.RouteB.Checker.MacroWindow.op_at hi3 hmo1
             rw [hjcc] at hget
             exact Option.some.inj hget.symm
           rw [hmo1_eq] at hjcc_ok
