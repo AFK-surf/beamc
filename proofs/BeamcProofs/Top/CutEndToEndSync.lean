@@ -6,6 +6,7 @@ import BeamcProofs.Top.LiftCoverageFamilies
 import BeamcProofs.Top.LiftEntryAgree
 import BeamcProofs.Top.LiftHopGeneral
 import BeamcProofs.Top.ComposeX86Narrow
+import BeamcProofs.Sim.SsaToMach.LowerRtReductionTrace
 
 /-!
 # CUT-route end-to-end Sync assembly helpers (`Wall 1 A2`)
@@ -523,5 +524,80 @@ theorem not_waitPair_of_isSyncCallSite_project
       unfold LiftVertical.projectRow LiftVertical.rowOf LiftVertical.lowerBlock LiftVertical.extRow at hsync
       cases hres : LiftVertical.resumeOf (blocks r.frame.point.modAtom)[r.frame.point.pc + 1]? <;>
         simp [hres] at hsync
+
+/-- `Compaction.rewriteBlock` preserves `isSyncCallSite` constructors identically. -/
+theorem isSyncCallSite_rewriteBlock_iff (loc : Nat → Nat) (use : FullSsa.Operand → FullSsa.Operand)
+    (blk : FullSsa.Block) :
+    (match FullSsa.Compaction.rewriteBlock loc use blk with
+      | .prim ⟨.callBif _ _, _, _, _⟩
+      | .control (.callImport _ _ _ _)
+      | .control (.callApply _ _ _ _)
+      | .control (.callClosure _ _ _)
+      | .ext (.caughtCall _ _) => True
+      | _ => False) ↔
+    (match blk with
+      | .prim ⟨.callBif _ _, _, _, _⟩
+      | .control (.callImport _ _ _ _)
+      | .control (.callApply _ _ _ _)
+      | .control (.callClosure _ _ _)
+      | .ext (.caughtCall _ _) => True
+      | _ => False) := by
+  cases blk with
+  | prim p =>
+    cases p with
+    | mk op a b c => cases op <;> simp [FullSsa.Compaction.rewriteBlock, FullSsa.Compaction.rewritePrim]
+  | control c =>
+    cases c <;> simp [FullSsa.Compaction.rewriteBlock, FullSsa.Compaction.rewriteControl]
+  | ext e =>
+    cases e <;> simp [FullSsa.Compaction.rewriteBlock]
+
+/-- An `isSyncCallSite` is never an `ErasableCheck`, so `RemovesOnlyChecks` retains it. -/
+theorem retained_of_isSyncCallSite
+    {retained : Nat → Nat → Bool} {program : FullSsa.Program}
+    (safe : LowerRtReductionTrace.RemovesOnlyChecks retained program)
+    {s : FullMachine.State World} (hs : isSyncCallSite program s) :
+    retained s.currentModule s.frame.point.pc = true := by
+  cases h : retained s.currentModule s.frame.point.pc with
+  | true => rfl
+  | false =>
+    obtain ⟨blk, hblk, her⟩ := safe _ _ h
+    unfold isSyncCallSite at hs
+    rw [hblk] at hs
+    cases her <;> simp at hs
+
+/-- On any retained position, `LowerRtReductionTrace.compact` strictly preserves `isSyncCallSite`
+under `(LowerRtReductionTrace.layout retained).state`. -/
+theorem isSyncCallSite_compact_of_retained
+    {retained : Nat → Nat → Bool} {program : FullSsa.Program}
+    {s : FullMachine.State World}
+    (hret : retained s.currentModule s.frame.point.pc = true) :
+    isSyncCallSite (LowerRtReductionTrace.compact retained program)
+      ((LowerRtReductionTrace.layout retained).state s) ↔ isSyncCallSite program s := by
+  have hlook := FullSsa.Compaction.apply_lookup retained (fun _ _ => id) program
+    s.currentModule s.frame.point.pc hret
+  unfold isSyncCallSite LowerRtReductionTrace.compact LowerRtReductionTrace.layout
+  change match ((FullSsa.Compaction.apply retained (fun _ _ => id) program).blocks s.currentModule)[
+      FullSsa.Compaction.position (retained s.currentModule) s.frame.point.pc]? with
+    | some (.prim ⟨.callBif _ _, _, _, _⟩)
+    | some (.control (.callImport _ _ _ _))
+    | some (.control (.callApply _ _ _ _))
+    | some (.control (.callClosure _ _ _))
+    | some (.ext (.caughtCall _ _)) => True
+    | _ => False ↔ _
+  rw [hlook]
+  cases hblk : (program.blocks s.currentModule)[s.frame.point.pc]? with
+  | none => simp
+  | some blk =>
+    simp only [Option.map_some]
+    exact isSyncCallSite_rewriteBlock_iff _ _ blk
+
+/-- `RemovesOnlyChecks` implies `isSyncCallSite` is preserved forward into `compact`. -/
+theorem isSyncCallSite_compact_of_sync
+    {retained : Nat → Nat → Bool} {program : FullSsa.Program}
+    (safe : LowerRtReductionTrace.RemovesOnlyChecks retained program)
+    {s : FullMachine.State World} (hs : isSyncCallSite program s) :
+    isSyncCallSite (LowerRtReductionTrace.compact retained program)
+      ((LowerRtReductionTrace.layout retained).state s) :=
+  (isSyncCallSite_compact_of_retained (retained_of_isSyncCallSite safe hs)).mpr hs
 
 end BeamcProofs.Top.CutEndToEndSync
