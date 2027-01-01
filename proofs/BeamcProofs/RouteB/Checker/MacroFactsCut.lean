@@ -109,8 +109,8 @@ theorem macroStepsCut_of {τ : Traj (edgeW P mabi) s0}
     exact h.endsIn hl hin hq he hat
   noEnds := by
     classical
-    intro _ _ _ _ hl hin hq he
-    by_cases hBj : F.B _
+    intro _ j _ _ hl hin hq he
+    by_cases hBj : F.B j
     · exact noEndsB hl hin hq hBj he
     · exact (quiet_or_window_cut h hl hBj hin).elim hq fun hw => h.windowEnds hin hw he
 
