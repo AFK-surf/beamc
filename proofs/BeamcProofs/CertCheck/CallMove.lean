@@ -1393,33 +1393,69 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
               · exfalso
                 unfold certcheck_mach.path_check.instr_sym at his'
                 simp only [Std.bind_ok] at his'
-                unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext at his'
-                have hkind : s3.kind = .Raising := by
-                  simp [BeamcCore.CertCheck.ssa_sym.ssa.instr_sym, core.option.Option.is_some] at his'
-                  exact absurd hkf (by rw [← (Prod.mk.inj his').1]; decide)
-                rw [hkind] at hkf; cases hkf
+                obtain ⟨b1, -, his'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp his'
+                cases b1
+                · rw [if_neg Bool.false_ne_true] at his'
+                  unfold ssa_sym.ssa.instr_sym_ext ssa_sym.ssa.instr_sym at his'
+                  simp [core.option.Option.is_some, ssa_sym.ssa.other] at his'
+                  rw [← his'.1] at hkf; cases hkf
+                · rw [if_pos rfl] at his'
+                  obtain ⟨b2, -, his'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp his'
+                  cases b2
+                  · rw [if_neg Bool.false_ne_true] at his'
+                    unfold ssa_sym.ssa.instr_sym_ext ssa_sym.ssa.instr_sym at his'
+                    simp [core.option.Option.is_some, ssa_sym.ssa.other] at his'
+                    rw [← his'.1] at hkf; cases hkf
+                  · rw [if_pos rfl] at his'
+                    obtain ⟨v, -, his'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp his'
+                    obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective his')
+                    cases hkf
               · cases hadd
             · dsimp only at hcd; rw [hcd] at hi'; cases hi'
               rcases hk with hkf | ⟨-, hadd⟩
               · exfalso
                 unfold certcheck_mach.path_check.instr_sym at his'
                 simp only [Std.bind_ok] at his'
-                unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext at his'
-                have hkind : s3.kind = .Raising := by
-                  simp [BeamcCore.CertCheck.ssa_sym.ssa.instr_sym, core.option.Option.is_some] at his'
-                  exact absurd hkf (by rw [← (Prod.mk.inj his').1]; decide)
-                rw [hkind] at hkf; cases hkf
+                obtain ⟨b1, -, his'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp his'
+                cases b1
+                · rw [if_neg Bool.false_ne_true] at his'
+                  unfold ssa_sym.ssa.instr_sym_ext ssa_sym.ssa.instr_sym at his'
+                  simp [core.option.Option.is_some, ssa_sym.ssa.other] at his'
+                  rw [← his'.1] at hkf; cases hkf
+                · rw [if_pos rfl] at his'
+                  obtain ⟨b2, -, his'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp his'
+                  cases b2
+                  · rw [if_neg Bool.false_ne_true] at his'
+                    unfold ssa_sym.ssa.instr_sym_ext ssa_sym.ssa.instr_sym at his'
+                    simp [core.option.Option.is_some, ssa_sym.ssa.other] at his'
+                    rw [← his'.1] at hkf; cases hkf
+                  · rw [if_pos rfl] at his'
+                    obtain ⟨v, -, his'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp his'
+                    obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective his')
+                    cases hkf
               · cases hadd
             · dsimp only at hpr'; rw [hpr'] at hi'; cases hi'
               rcases hk with hkf | ⟨-, hadd⟩
               · exfalso
                 unfold certcheck_mach.path_check.instr_sym at his'
                 simp only [Std.bind_ok] at his'
-                unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext at his'
-                have hkind : s3.kind = .Raising := by
-                  simp [BeamcCore.CertCheck.ssa_sym.ssa.instr_sym, core.option.Option.is_some] at his'
-                  exact absurd hkf (by rw [← (Prod.mk.inj his').1]; decide)
-                rw [hkind] at hkf; cases hkf
+                obtain ⟨b1, -, his'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp his'
+                cases b1
+                · rw [if_neg Bool.false_ne_true] at his'
+                  unfold ssa_sym.ssa.instr_sym_ext ssa_sym.ssa.instr_sym at his'
+                  simp [core.option.Option.is_some, ssa_sym.ssa.other] at his'
+                  rw [← his'.1] at hkf; cases hkf
+                · rw [if_pos rfl] at his'
+                  obtain ⟨b2, -, his'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp his'
+                  cases b2
+                  · rw [if_neg Bool.false_ne_true] at his'
+                    unfold ssa_sym.ssa.instr_sym_ext ssa_sym.ssa.instr_sym at his'
+                    simp [core.option.Option.is_some, ssa_sym.ssa.other] at his'
+                    rw [← his'.1] at hkf; cases hkf
+                  · rw [if_pos rfl] at his'
+                    obtain ⟨v, -, his'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp his'
+                    obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective his')
+                    cases hkf
               · cases hadd
           · obtain ⟨_, _, _, _, _, _, _, hpb, -⟩ := ht1.2.2
             obtain ⟨bar_pb, hb_pb, hq_pb, -⟩ := pair_barrier_pairs hpb
