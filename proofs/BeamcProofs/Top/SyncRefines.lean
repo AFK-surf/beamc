@@ -748,4 +748,16 @@ theorem NativeRefinesCut.composeHopSyncAt {St World : Type} {runtime : Runtime W
       simp only [hbeq, eraseInternalEvents_append, List.append_assoc] at eq1 eq2 ⊢
       rw [eq1, eq2]
 
+/-- Convenience wrapper around `flatten_relSegs` when every segment in the chain is strictly
+positive (`0 < m i`), as produced by `CutSelHopSync.chain_of_boundariesCut`. -/
+theorem relInfiniteRun_of_pos_chain {S : Type} {rel : S → Trace → S → Prop}
+    {start : S} (s : Nat → S) (m : Nat → Nat) (y : Nat → Trace)
+    (h0 : s 0 = start) (hpos : ∀ i, 0 < m i) (hseg : ∀ i, RelSeg rel (s i) (m i) (y i) (s (i + 1))) :
+    ∃ (ss : Nat → S) (se : Nat → Trace),
+      RelInfiniteRun rel start ss se ∧
+      ∀ visible, Opt.FullPassSound.VisiblePrefix se visible ↔
+        ∃ n, visible <+: eraseInternalEvents (accumulated y n) := by
+  obtain ⟨ss, se, ⟨hs0, hstep⟩, hvis⟩ := flatten_relSegs s m y hseg (fun i => ⟨0, by simpa using hpos i⟩)
+  exact ⟨ss, se, ⟨by rw [← h0]; exact hs0, hstep⟩, hvis⟩
+
 end BeamcProofs.Top
