@@ -284,7 +284,7 @@ theorem narrowFunction_of_rows {link : CoreToFullSsa.Link} {f : ssa.SsaFunction}
         · rcases hbool with ⟨bits, unit, rfl⟩ | ⟨bits, rfl⟩ | ⟨bits, value, rfl, _⟩ <;>
             exact ⟨dst, hdst, by simpa [alloc.vec.Vec.deref] using hty⟩
       · refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ?_)))))))))))))))
-        rcases htl with ⟨rfl, rfl, _⟩ | ⟨rfl | rfl, e, rfl⟩
+        rcases htl with ⟨rfl, rfl, _⟩ | ⟨rfl | rfl | ⟨size, idxs, inplace, rfl⟩, e, rfl⟩ | ⟨rfl, _⟩
         · trivial
         · obtain ⟨k, atK⟩ := List.getElem?_of_mem member
           have kIn := (List.getElem?_eq_some_iff.mp atK).1
@@ -306,6 +306,29 @@ theorem narrowFunction_of_rows {link : CoreToFullSsa.Link} {f : ssa.SsaFunction}
             exact h
           obtain ⟨ht, empty⟩ := ok e rfl
           exact ⟨_, List.getElem?_eq_getElem ht, empty⟩
+        · obtain ⟨k, atK⟩ := List.getElem?_of_mem member
+          have kIn := (List.getElem?_eq_some_iff.mp atK).1
+          obtain ⟨j, jIn, atJ⟩ := List.getElem_of_mem inside
+          have hb := (List.getElem?_eq_some_iff.mp atK).2
+          have ok : BeamcProofs.Ssa.ExcOK f (.Prim d (.UpdateRecord size idxs inplace) args (some e)) := by
+            have h := (blocksOk k kIn).2 j (by rw [hb]; exact jIn)
+            simp only [hb, atJ] at h
+            exact h
+          obtain ⟨ht, empty⟩ := ok e rfl
+          exact ⟨_, List.getElem?_eq_getElem ht, empty⟩
+        · cases exc with
+          | none => trivial
+          | some e =>
+            obtain ⟨k, atK⟩ := List.getElem?_of_mem member
+            have kIn := (List.getElem?_eq_some_iff.mp atK).1
+            obtain ⟨j, jIn, atJ⟩ := List.getElem_of_mem inside
+            have hb := (List.getElem?_eq_some_iff.mp atK).2
+            have ok : BeamcProofs.Ssa.ExcOK f (.Prim d .RawRaise args (some e)) := by
+              have h := (blocksOk k kIn).2 j (by rw [hb]; exact jIn)
+              simp only [hb, atJ] at h
+              exact h
+            obtain ⟨ht, empty⟩ := ok e rfl
+            exact ⟨_, List.getElem?_eq_getElem ht, empty⟩
     case ConstFloatBits d bits =>
       exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr
         (.inl (.inl ((recvOk b member).2.2.2 d bits inside))))))))))))))))

@@ -709,7 +709,7 @@ private theorem ite_true {p : Prop} [Decidable p] {a b : Result Bool} (h : (if p
 
 private theorem data_opcode_high_total (op : U16) : ∃ b, ssa.program.data_opcode_high op = ok b := by
   unfold ssa.program.data_opcode_high
-  iterate 36 refine ite_total ⟨_, rfl⟩ ?_
+  iterate 37 refine ite_total ⟨_, rfl⟩ ?_
   exact ⟨_, rfl⟩
 
 private theorem data_opcode_total (op : U16) : ∃ b, ssa.program.data_opcode op = ok b := by
@@ -749,7 +749,7 @@ theorem data_opcode_true {op : U16} (h : ssa.program.data_opcode op = ok true) :
     · have : 96 ≤ op.val ∧ op.val ≤ 102 := by scalar_tac
       simp only [wideOpcodes, List.mem_cons, List.not_mem_nil, or_false]
       omega
-    iterate 35
+    iterate 36
       rcases ite_true h with ⟨c, _⟩ | ⟨_, h⟩
       · subst c
         decide
@@ -1542,6 +1542,7 @@ private theorem data_narrow_true {ins : beam.BeamInstr}
     have o155 : ins.opcode.val ≠ 155 := by scalar_tac
     have o157 : ins.opcode.val ≠ 157 := by scalar_tac
     have o158 : ins.opcode.val ≠ 158 := by scalar_tac
+    have o161 : ins.opcode.val ≠ 161 := by scalar_tac
     have o165 : ins.opcode.val ≠ 165 := by scalar_tac
     have o166 : ins.opcode.val ≠ 166 := by scalar_tac
     have o167 : ins.opcode.val ≠ 167 := by scalar_tac
@@ -1569,7 +1570,7 @@ private theorem data_narrow_true {ins : beam.BeamInstr}
     have n171 : ins.opcode.val ≠ 171 := by simpa using other o171
     simp only [wideShape, n9, n7, n8, n20, n21, n22, n23, n24, n25, n26, isBif, n44, n48, n52,
       n56, n57, n58, n59, n60, o96, o97, o98, o99, o100, o101, o102, o133,
-      o154, o155, n156, o157, o158, n164, o165, o166, o167, o168, o170, n171,
+      o154, o155, n156, o157, o158, o161, n164, o165, o166, o167, o168, o170, n171,
       o173, o174, o175, o176, o177, o181, o182,
       or_self, ↓reduceIte]
     trivial
@@ -1665,6 +1666,15 @@ private theorem data_narrow_true {ins : beam.BeamInstr}
       exact List.eq_nil_of_length_eq_zero hempty
     simpa [wideShape, bifOpcodes, o133] using shape
   rw [ite_eq_right o133] at h
+  by_cases o161 : ins.opcode = 161#u16
+  · simp only [o161, ↓reduceIte] at h
+    have shape : recvEmptyShape ins := by
+      unfold recvEmptyShape
+      have hempty : ins.args.val.length = 0 := by
+        simpa [core.slice.Slice.is_empty, args] using Result.ok_injective h
+      exact List.eq_nil_of_length_eq_zero hempty
+    simpa [wideShape, bifOpcodes, o161] using shape
+  rw [ite_eq_right o161] at h
   by_cases o165 : ins.opcode = 165#u16
   · simp only [o165, ↓reduceIte, Result.ok.injEq, decide_eq_true_eq] at h
     have shape : bsMatchArg3Shape ins := by
@@ -1819,8 +1829,9 @@ private theorem data_narrow_true {ins : beam.BeamInstr}
   have n101 : ins.opcode.val ≠ 101 := by scalar_tac
   have n102 : ins.opcode.val ≠ 102 := by scalar_tac
   have n133 : ins.opcode.val ≠ 133 := by simpa using other o133
+  have n161 : ins.opcode.val ≠ 161 := by simpa using other o161
   simp only [wideShape, n9, n7, n8, n20, n21, n22, n23, n24, n25, n26, isBif, n44, n48, n52, n56, n57, n58, n59, n60,
-    n96, n97, n98, n99, n100, n101, n102, n133, n156, n164, n171,
+    n96, n97, n98, n99, n100, n101, n102, n133, n156, n161, n164, n171,
     n154, n155, n157, n158, n165, n166, n167, n168, n170, n173, n174, n175, n176, n177, n181, n182, or_self, ↓reduceIte]
   trivial
 
@@ -2921,7 +2932,10 @@ def TailPrimOk (vt : Slice ssa.ValType) (op : ssa.PrimOp)
     (dsts args : alloc.vec.Vec ssa.ValId) (exc : Option ssa.BlockId) : Prop :=
   (exc = none ∧ op = .BsInitWritable ∧ args.val.length = 1 ∧ dsts.val.length = 1 ∧
     ∀ v ∈ dsts.val, vt.val[v.val]? = some .Term) ∨
-  ((op = .MapPutAssoc ∨ op = .MapPutExact) ∧ ∃ e, exc = some e)
+  ((op = .MapPutAssoc ∨ op = .MapPutExact ∨ ∃ s idx ip, op = .UpdateRecord s idx ip) ∧
+    ∃ e, exc = some e) ∨
+  (op = .RawRaise ∧ args.val.length = 3 ∧ dsts.val.length = 1 ∧
+    ∀ v ∈ dsts.val, vt.val[v.val]? = some .Term)
 
 /-- A kept primitive row is a comparison with no exception edge, a test into one `Bool` with no
 exception edge (`refused_instr`'s `Cmp` and test arm, `cmp_row_ok`), the `-nifs` stub's query
@@ -2961,19 +2975,36 @@ theorem kept_prim {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {d : alloc.ve
     cases exc with
     | none => exact .inr (.inr (.inr (.inl ⟨.inl rfl, rfl⟩)))
     | some e =>
-      exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨.inl rfl, e, rfl⟩)))))))))))
+      exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨.inl rfl, e, rfl⟩))))))))))))
   case MapPutExact =>
     cases exc with
     | none => exact .inr (.inr (.inr (.inl ⟨.inr (.inl rfl), rfl⟩)))
     | some e =>
-      exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨.inr rfl, e, rfl⟩)))))))))))
+      exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨.inr (.inl rfl), e, rfl⟩))))))))))))
   case UpdateRecord s idx ip =>
-    refine .inr (.inr (.inr (.inl ⟨.inr (.inr ⟨s, idx, ip, rfl⟩), ?_⟩)))
     cases exc with
-    | none => rfl
+    | none => exact .inr (.inr (.inr (.inl ⟨.inr (.inr ⟨s, idx, ip, rfl⟩), rfl⟩)))
     | some e =>
-      unfold Kept ssa.program.refused_instr at h
-      simp [Std.core.option.Option.is_some] at h
+      exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨.inr (.inr ⟨s, idx, ip, rfl⟩), e, rfl⟩))))))))))))
+  case RawRaise =>
+    refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ?_)))))))))))
+    simp only [Kept, ssa.program.refused_instr] at h
+    obtain ⟨b1, hb1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    have b1t : b1 = true := by
+      have hnb : (¬ b1) = false := by simpa using Result.ok_injective h
+      cases b1 <;> simp at hnb ⊢
+    subst b1t
+    split at hb1
+    · rename_i a3
+      split at hb1
+      · rename_i hd1
+        have aLen : args.val.length = 3 := by simpa using vec_len_eq a3
+        have dLen : d.val.length = 1 := by simpa using vec_len_eq hd1
+        exact .inr ⟨rfl, aLen, dLen, fun v hv =>
+          one_term_val_true (d := alloc.vec.Vec.deref d) (by simpa [alloc.vec.Vec.deref] using dLen) hb1 v
+            (by simpa [alloc.vec.Vec.deref] using hv)⟩
+      · cases Result.ok_injective hb1
+    · cases Result.ok_injective hb1
   case MapGetElements =>
     refine .inr (.inr (.inr (.inr (.inl ⟨rfl, ?_⟩))))
     cases exc with

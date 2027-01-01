@@ -153,7 +153,7 @@ def bifOpcodes : List Nat := [9, 10, 11, 185, 124, 125, 152]
 `try_case_end` 107 and `raise` 108. -/
 def wideOps : List U16 :=
   [45#u16, 46#u16, 47#u16, 48#u16, 49#u16, 50#u16, 51#u16, 52#u16, 53#u16, 55#u16, 56#u16, 57#u16,
-    77#u16, 114#u16, 129#u16, 133#u16, 58#u16, 159#u16, 65#u16, 66#u16, 69#u16, 162#u16, 163#u16, 164#u16,
+    77#u16, 114#u16, 129#u16, 133#u16, 161#u16, 58#u16, 159#u16, 65#u16, 66#u16, 69#u16, 162#u16, 163#u16, 164#u16,
     39#u16, 40#u16, 41#u16, 42#u16, 43#u16, 44#u16, 136#u16, 72#u16, 73#u16, 74#u16, 180#u16,
     9#u16, 10#u16, 11#u16, 185#u16, 124#u16, 125#u16, 152#u16, 7#u16, 8#u16, 169#u16,
     64#u16, 171#u16, 59#u16, 60#u16, 156#u16, 112#u16, 113#u16,
@@ -165,7 +165,7 @@ def wideOps : List U16 :=
 
 /-- `wideOps` as numbers. -/
 def wideOpcodes : List Nat :=
-  [45, 46, 47, 48, 49, 50, 51, 52, 53, 55, 56, 57, 77, 114, 129, 133, 58, 159, 65, 66, 69, 162, 163, 164,
+  [45, 46, 47, 48, 49, 50, 51, 52, 53, 55, 56, 57, 77, 114, 129, 133, 161, 58, 159, 65, 66, 69, 162, 163, 164,
     39, 40, 41, 42, 43, 44, 136, 72, 73, 74, 180, 9, 10, 11, 185, 124, 125, 152, 7, 8, 169,
     64, 171, 59, 60, 156, 112, 113, 154, 155, 157, 158, 165, 166, 167, 168, 170, 177, 181, 182, 20,
     21, 22, 23, 24, 25, 26, 173, 174, 175, 176,
@@ -187,7 +187,7 @@ def wideShape (op : Nat) : beam.BeamInstr → Prop :=
   else if op = 154 ∨ op = 155 then putMapShape
   else if op = 157 then mapKeysShape
   else if op = 158 then getMapShape
-  else if op = 133 then recvEmptyShape
+  else if op = 133 ∨ op = 161 then recvEmptyShape
   else if op = 165 ∨ op = 167 then bsMatchArg3Shape
   else if op = 168 then bsMatchArg2Shape
   else if op = 166 ∨ op = 170 then bsMatchArg4Shape

@@ -34,14 +34,14 @@ def F0Prim : ssa.PrimOp → Prop
   | .BsStartMatch | .BsGetTail | .BsGetPosition | .BsSetPosition => True
   | .BsGet _ _ _ | .BsSkip _ _ _ | .BsInitWritable => True
   | .BsEnsureAtLeast _ _ | .BsEnsureExactly _ | .BsEqual _ _ => True
-  | .GetException | .ReRaise => True
+  | .GetException | .ReRaise | .RawRaise => True
   | _ => False
 
 /-- The primitives an F0 row may call with a failure edge (`Prim d op args (some e)`): only
 `get_map_elements`, whose edge goes to a block of no parameters that jumps to the fail label
 (`FnLift.trampoline`). -/
 def F0EdgePrim : ssa.PrimOp → Prop
-  | .MapGetElements | .MapPutAssoc | .MapPutExact => True
+  | .MapGetElements | .MapPutAssoc | .MapPutExact | .UpdateRecord _ _ _ | .RawRaise => True
   | .BsStartMatch | .BsGetTail | .BsGet _ _ _ | .BsSkip _ _ _ => True
   | _ => False
 

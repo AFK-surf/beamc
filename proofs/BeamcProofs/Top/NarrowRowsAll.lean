@@ -2676,7 +2676,7 @@ theorem lift_function_narrow_rows {prog : beam.BeamProgram} {core : ssa.SsaProgr
     · rcases hbsm with ⟨h | h, _⟩ | ⟨_, h, _⟩ | ⟨_, h, _⟩ | ⟨_, _, _, h, _⟩ | ⟨_, _, _, h, _⟩ |
         ⟨⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, _, h, _⟩, _⟩ <;> subst h <;>
         simp [LiftNarrowCompact.NarrowPrim, LiftF0Compact.F0Prim]
-    · rcases htail with ⟨_, h, _⟩ | ⟨h | h, _⟩ <;> subst h <;>
+    · rcases htail with ⟨_, h, _⟩ | ⟨h | h | ⟨_, _, _, h⟩, _⟩ | ⟨h, _⟩ <;> subst h <;>
         simp [LiftNarrowCompact.NarrowPrim, LiftF0Compact.F0Prim]
   · exact NarrowRowsLift.noArithExc_tuple (fun blk hb ins hi => noArithExc_of_loose ((out blk hb).1 ins hi))
 

@@ -102,7 +102,11 @@ def BsMatchRow (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
 def TailPrimRow (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
   | .Prim _ .BsInitWritable _ none => True
   | .Prim _ .MapPutAssoc _ (some e)
-  | .Prim _ .MapPutExact _ (some e) =>
+  | .Prim _ .MapPutExact _ (some e)
+  | .Prim _ (.UpdateRecord _ _ _) _ (some e) =>
+    ∃ row, f.blocks.val[e.val]? = some row ∧ row.params.val = []
+  | .Prim _ .RawRaise _ none => True
+  | .Prim _ .RawRaise _ (some e) =>
     ∃ row, f.blocks.val[e.val]? = some row ∧ row.params.val = []
   | _ => False
 
@@ -610,6 +614,29 @@ theorem narrow_instr_some {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {
       case MapPutExact =>
         cases fail with
         | none => exact tl.elim
+        | some e =>
+          obtain ⟨row, hrow, hparams⟩ := tl
+          have next := LiftSsaExt.continuation_some (base := base) hrow hparams
+          simp only [CoreToFullSsa.instrExt, LiftSsaExt.instr, CoreToFullSsa.callEdge, LiftSsaExt.callEdge,
+            CoreToFullSsa.instr, CoreToFullSsa.prim, next, CoreToFullSsa.rawFailure, LiftSsaExt.rawFailure,
+            CoreToFullSsa.primitiveBlock, primitiveBlock]
+          cases hH : CoreToFullSsa.exceptionTarget f base e <;> simp [hH]
+      case UpdateRecord size idxs inplace =>
+        cases fail with
+        | none => exact tl.elim
+        | some e =>
+          obtain ⟨row, hrow, hparams⟩ := tl
+          have next := LiftSsaExt.continuation_some (base := base) hrow hparams
+          simp only [CoreToFullSsa.instrExt, LiftSsaExt.instr, CoreToFullSsa.callEdge, LiftSsaExt.callEdge,
+            CoreToFullSsa.instr, CoreToFullSsa.prim, next, CoreToFullSsa.rawFailure, LiftSsaExt.rawFailure,
+            CoreToFullSsa.primitiveBlock, primitiveBlock]
+          cases hH : CoreToFullSsa.exceptionTarget f base e <;> simp [hH]
+      case RawRaise =>
+        cases fail with
+        | none =>
+          simp [CoreToFullSsa.instrExt, LiftSsaExt.instr, CoreToFullSsa.callEdge, LiftSsaExt.callEdge,
+            CoreToFullSsa.instr, CoreToFullSsa.prim, CoreToFullSsa.rawFailure, LiftSsaExt.rawFailure,
+            CoreToFullSsa.primitiveBlock, primitiveBlock, continuation]
         | some e =>
           obtain ⟨row, hrow, hparams⟩ := tl
           have next := LiftSsaExt.continuation_some (base := base) hrow hparams
