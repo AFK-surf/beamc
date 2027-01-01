@@ -151,7 +151,7 @@ theorem gcCall_of (ne : NoErr (W.C ci)) (l : LeadCall c) : GcCall c := by
 
 include I ha hk hc in
 /-- **A silent step is one of the four.** -/
-theorem silent_kind (ne : NoErr (W.C ci)) : SilentAt c j := by
+theorem silent_kind (ne : NoErr (W.C ci)) (ncl : ¬ HandlerClobStep W c j) : SilentAt c j := by
   by_cases nt : TailRes W c
   · obtain ⟨-, -, -, x, hx, h⟩ := tail_steps I hc (tailCall_of_tailRes nt)
     rw [ha] at hx
@@ -160,35 +160,35 @@ theorem silent_kind (ne : NoErr (W.C ci)) : SilentAt c j := by
     · rw [h] at hk; exact hk.elim
     · exact .tail nt h
     · rw [h] at hk; exact hk.elim
-  rcases silent_call I ha hk hc ne nt with adv | ⟨l, hj⟩
-  swap
-  · exact .clob (gcCall_of hc ne l) l hj
-  have np : AdvOp c.op = true → ¬ BeamcProofs.CertCheck.SegprodTrace.PairOp c.op := by
-    rintro h (⟨_, _, e⟩ | ⟨_, e⟩ | ⟨_, e⟩ | ⟨_, e⟩ | ⟨_, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩) <;> rw [e] at h <;> simp [AdvOp] at h
-  by_cases hE : ∃ f, c.op = .FrameEnter f
-  · obtain ⟨f, hf⟩ := hE
-    obtain ⟨kind, ws, hr, hj⟩ := stepped_of I ha hk hc (np (by rw [hf]; rfl))
+  rcases silent_call I ha hk hc ne nt with adv | ⟨l, hj⟩ | hCl
+  · have np : AdvOp c.op = true → ¬ BeamcProofs.CertCheck.SegprodTrace.PairOp c.op := by
+      rintro h (⟨_, _, e⟩ | ⟨_, e⟩ | ⟨_, e⟩ | ⟨_, e⟩ | ⟨_, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩) <;> rw [e] at h <;> simp [AdvOp] at h
+    by_cases hE : ∃ f, c.op = .FrameEnter f
+    · obtain ⟨f, hf⟩ := hE
+      obtain ⟨kind, ws, hr, hj⟩ := stepped_of I ha hk hc (np (by rw [hf]; rfl))
+      have eq := c.eq
+      rw [hr, hf] at eq
+      refine .frame hr hj f (.inl ⟨hf, fun h0 => ?_⟩)
+      exact (BeamcProofs.RouteB.E2.one_op_frameEnter_paired eq).2.1 (UScalar.eq_of_val_eq (by simpa using h0))
+    by_cases hX : ∃ f, c.op = .FrameExit f
+    · obtain ⟨f, hf⟩ := hX
+      obtain ⟨kind, ws, hr, hj⟩ := stepped_of I ha hk hc (np (by rw [hf]; rfl))
+      exact .frame hr hj f (.inr hf)
+    have hadv := adv (fun f h => hE ⟨f, h⟩) fun f h => hX ⟨f, h⟩
+    obtain ⟨kind, ws, hr, hj⟩ := stepped_of I ha hk hc (np hadv)
+    refine .data hr hj ⟨?_, fun f h => hE ⟨f, h⟩, fun f h => hX ⟨f, h⟩⟩
+    -- a `Label` hands back no step; every other op that falls through is covered
     have eq := c.eq
-    rw [hr, hf] at eq
-    refine .frame hr hj f (.inl ⟨hf, fun h0 => ?_⟩)
-    exact (BeamcProofs.RouteB.E2.one_op_frameEnter_paired eq).2.1 (UScalar.eq_of_val_eq (by simpa using h0))
-  by_cases hX : ∃ f, c.op = .FrameExit f
-  · obtain ⟨f, hf⟩ := hX
-    obtain ⟨kind, ws, hr, hj⟩ := stepped_of I ha hk hc (np (by rw [hf]; rfl))
-    exact .frame hr hj f (.inr hf)
-  have hadv := adv (fun f h => hE ⟨f, h⟩) fun f h => hX ⟨f, h⟩
-  obtain ⟨kind, ws, hr, hj⟩ := stepped_of I ha hk hc (np hadv)
-  refine .data hr hj ⟨?_, fun f h => hE ⟨f, h⟩, fun f h => hX ⟨f, h⟩⟩
-  -- a `Label` hands back no step; every other op that falls through is covered
-  have eq := c.eq
-  rw [hr] at eq
-  cases hop : c.op with
-  | Label l =>
-    rw [hop] at eq
-    rcases (BeamcProofs.RouteB.E2.one_op_label eq).2.2 with ⟨h, -⟩ | ⟨_, h, -⟩ <;> cases h
-  | Jmp _ | Jcc _ _ | CallFunc _ _ | CallRt _ _ | TailJmpFunc _ | GrowStack _ | Ret | Trap | CallInd _ _
-  | TailJmpInd _ => rw [hop] at hadv; simp [AdvOp] at hadv
-  | _ => exact trivial
+    rw [hr] at eq
+    cases hop : c.op with
+    | Label l =>
+      rw [hop] at eq
+      rcases (BeamcProofs.RouteB.E2.one_op_label eq).2.2 with ⟨h, -⟩ | ⟨_, h, -⟩ <;> cases h
+    | Jmp _ | Jcc _ _ | CallFunc _ _ | CallRt _ _ | TailJmpFunc _ | GrowStack _ | Ret | Trap | CallInd _ _
+    | TailJmpInd _ => rw [hop] at hadv; simp [AdvOp] at hadv
+    | _ => exact trivial
+  · exact .clob (gcCall_of hc ne l) l hj
+  · exact absurd hCl ncl
 
 end Producer
 

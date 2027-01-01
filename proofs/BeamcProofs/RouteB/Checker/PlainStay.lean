@@ -165,6 +165,7 @@ theorem off_silent (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz : 
     {pin : EntryPin} {choices : Slice U32} {y y' : WState} (tpc : TgtPc (P.X g) (P.W g) pin ci (R.T.st k.1) y)
     (hi : Iter (P.X g).segs.val[ci.val] choices y y') (hy' : y'.2.2.2.2 = true)
     (sil : ∀ cl, (P.W g).C ci y.2.2.1.step.val = some cl → ¬ TailRes (P.W g) cl → SilOp cl.op)
+    (ncl : ∀ cl, (P.W g).C ci y.2.2.1.step.val = some cl → ¬ HandlerClobStep (P.W g) cl y.2.2.1.step.val)
     (view : (MachEv.heapView P.arch P.prog (R.T.st k.1)).Le (MachEv.heapView P.arch P.prog (R.T.st k'.1))) :
     Kept P mabi σa (R.T.st k.1) ev (R.T.st k'.1) ∧ OffAt R k k' := by
   have I := T.inv ci hs
@@ -209,7 +210,9 @@ theorem off_silent (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz : 
       view
   · exact kept_tail htbl hRB hop he ahead np keep F hf h (fl h.1)
       (fun _ => tail_of (τ := trajOf R) hP h0 hz (hop_succ hop he) thunk T.code hf (I.ok _ _ hc) h) view
-  · exact absurd h.1 (not_edgeStep I hi hy' hc)
+  · rcases h.1 with hE | hCl
+    · exact absurd hE (not_edgeStep I hi hy' hc)
+    · exact absurd hCl (ncl cl hc)
 
 /-- **A branch at a macro step** is absorbed ops and one step at no runtime call that stays. -/
 theorem off_branch (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz : (R.T.st 0).m.pc = 0)
@@ -285,7 +288,13 @@ include hRB h0 hz thunk htbl hP Sh hg F T E0 sf hop hI hp hx hl hsrc runs stub s
 theorem kept_next {σa : State World} (run : k.2 = R.E k.1 → BranchRun P R.T.st k.1)
     (ahead : Ahead P.runtime P.arch P.prog σa (R.T.st k.1)) (np : (R.T.st k.1).proc.pendingExit = none)
     (keep : ∀ m, InLen R.T.len (m + 1) → StaysAt P (R.T.st m) (R.T.st (m + 1)) →
-      KeepsCallers P mabi (R.T.st m) (R.T.st (m + 1))) :
+      KeepsCallers P mabi (R.T.st m) (R.T.st (m + 1)))
+    (ncl : ∀ ci (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) y,
+      TgtPc (P.X g) (P.W g) pin ci (R.T.st k.1) y → (P.W g).C ci y.2.2.1.step.val = some cl →
+        ¬ HandlerClobStep (P.W g) cl y.2.2.1.step.val)
+    (nha : k.2 < R.E k.1 → ¬ HandlerClobArr P R.T.st k.1)
+    (nclE : k.2 < R.E k.1 → ∀ pi ci ar0 w0 tr, RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 tr → ∀ n ch cl,
+      tr[i]? = some (n, ch) → (P.W g).C ci n = some cl → ¬ HandlerClobStep (P.W g) cl n) :
     Kept P mabi σa (R.T.st k.1) ev (R.T.st k'.1) := by
   by_cases he : k.2 = R.E k.1
   swap
@@ -364,7 +373,13 @@ theorem stay_next {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun 
       ¬ Raising P R.T.st k'.1 ∧ ¬ InWindow P R.T.st k'.1)
     {σa : State World} {row : MachEv.AbiRow} {ks : List (Kont World)} (stack : StackR P mabi R row ks σa (R.T.st k.1))
     (keep : ∀ m, InLen R.T.len (m + 1) → StaysAt P (R.T.st m) (R.T.st (m + 1)) →
-      KeepsCallers P mabi (R.T.st m) (R.T.st (m + 1))) :
+      KeepsCallers P mabi (R.T.st m) (R.T.st (m + 1)))
+    (ncl : ∀ ci (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) y,
+      TgtPc (P.X g) (P.W g) pin ci (R.T.st k.1) y → (P.W g).C ci y.2.2.1.step.val = some cl →
+        ¬ HandlerClobStep (P.W g) cl y.2.2.1.step.val)
+    (nha : k.2 < R.E k.1 → ¬ HandlerClobArr P R.T.st k.1)
+    (nclE : k.2 < R.E k.1 → ∀ pi ci ar0 w0 tr, RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 tr → ∀ n ch cl,
+      tr[i]? = some (n, ch) → (P.W g).C ci n = some cl → ¬ HandlerClobStep (P.W g) cl n) :
     (semW P mabi R).erase ev = [] ∧ wdepthT R k' ≤ wdepthT R k ∧
       (¬ R.Cut k' ∧ (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length ∧ ¬ R.U k'.1) ∧
       EmptyPos (P.X g) (P.W g) R.Cut c (push π i (p.choice i)) (i + 1) k' ∧
@@ -387,7 +402,7 @@ theorem stay_next {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun 
     · rw [hk]
     · exact (mac he).2.2.1.trans hfg.symm
   obtain ⟨n1, n2⟩ := (plain_next fn hRB hC hU hE h0 hz hP thunk abs (EmptyMoved.hnd_of hP (τ := trajOf R)) hg T (cutLabels_of (fn g hg) E0) no sf stubB trav ep hI
-    pre hop hp hx arm fun he => by
+    pre hop hp hx arm ncl nha nclE fun he => by
       obtain ⟨m1, m2, m3, m4, m5⟩ := mac he
       refine ⟨m1, m2, m3, by rw [K.frames], m4, m5, fun ci cl d y h ok _ fl => ?_⟩
       obtain ⟨k, e⟩ := k
@@ -442,7 +457,13 @@ theorem plain_stay {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun
     {row : MachEv.AbiRow} {ks : List (Kont World)} (stack : StackR P mabi R row ks σs (R.T.st k.1))
     (ent : EntryCsr P mabi eC' ks (R.T.st k'.1)) (pend : Pend P R ks k.1)
     (keep : ∀ m, InLen R.T.len (m + 1) → StaysAt P (R.T.st m) (R.T.st (m + 1)) →
-      KeepsCallers P mabi (R.T.st m) (R.T.st (m + 1))) :
+      KeepsCallers P mabi (R.T.st m) (R.T.st (m + 1)))
+    (ncl : ∀ ci (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) y,
+      TgtPc (P.X g) (P.W g) pin ci (R.T.st k.1) y → (P.W g).C ci y.2.2.1.step.val = some cl →
+        ¬ HandlerClobStep (P.W g) cl y.2.2.1.step.val)
+    (nha : k.2 < R.E k.1 → ¬ HandlerClobArr P R.T.st k.1)
+    (nclE : k.2 < R.E k.1 → ∀ pi ci ar0 w0 tr, RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 tr → ∀ n ch cl,
+      tr[i]? = some (n, ch) → (P.W g).C ci n = some cl → ¬ HandlerClobStep (P.W g) cl n) :
     ∃ σs' evs, (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧
       (if p.shape.src i then (semW P mabi R).SrcPlus σs evs σs'
        else σs' = σs ∧ evs = [] ∧ wdepthT R k' ≤ wdepthT R k) ∧
