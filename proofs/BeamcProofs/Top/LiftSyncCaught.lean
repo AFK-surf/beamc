@@ -1,5 +1,6 @@
 import BeamcProofs.Top.LiftCleanEntry
 import BeamcProofs.Top.LiftTypedStep
+import BeamcProofs.Top.LiftCoverageFamilies
 import BeamcProofs.Refine.SyncCommutes
 import BeamcProofs.Sim.BeamToSsa.LiftProjectStep
 import BeamcProofs.Sim.BeamToSsa.LiftTailHop
@@ -278,6 +279,72 @@ theorem reachableDrain_of_reachableSync
   | refl => exact .refl
   | step _ hstep ih => exact .step ih hstep
   | drain _ _ ih => exact .drain ih
+
+/-- **G4 for every `ReachableSync` state**: directly instantiates `LiftCoverageFamilies.sites_all_drain`
+using `reachableDrain_of_reachableSync` and `resumed_not_stuck_sync`. -/
+theorem continuing_of_reachableSync
+    {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
+    {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    {entry linkedEntry s t s' : State World} {events : Trace}
+    (setting : Setting runtime core real lifted folded)
+    (shape : LiftFamilySites.ProgramShape real.beam)
+    (bifs : LiftVisibleExports.BifFirstExactN real.link real.link.names)
+    (clean : CleanEntry entry) (exported : TabledEntry folded entry)
+    (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
+    (safeCut : ∀ n tr s'',
+      RelSeg (addSyncEdge runtime commutes drainPrefix
+        (resumeStep (LiftGuard.sourceStep runtime folded))) entry n tr s'' →
+      LiftGuard.sourceStep runtime folded s'' ≠ .stuck)
+    (entryAgree : StatesAgree core lifted entry linkedEntry)
+    (srcReached : ReachableSync runtime commutes drainPrefix
+      (resumeStep (LiftGuard.sourceStep runtime folded)) entry s)
+    (tgtReached : ReachableSync runtime commutes drainPrefix
+      (resumeStep (LiftSsaExt.step runtime lifted)) linkedEntry t)
+    (agree : StatesAgree core lifted s t)
+    (moves : LiftGuard.sourceStep runtime folded s = .next events s') :
+    ∃ width, ContinuingSite runtime folded lifted core s t width := by
+  obtain ⟨instruction, fetched⟩ := LiftFamilySites.fetch_of_next moves
+  have notStuck := resumed_not_stuck_sync safeCut srcReached
+  exact LiftCoverageFamilies.sites_all_drain (LiftFamilySites.instrFamily instruction)
+    runtime core real lifted folded entry linkedEntry setting shape bifs clean exported safe entryAgree
+    s t s' events instruction (reachableDrain_of_reachableSync srcReached)
+    (reachableDrain_of_reachableSync tgtReached) notStuck fetched rfl agree moves
+
+/-- **G5 for every `ReachableSync` state**: directly instantiates `LiftCoverageFamilies.stops_all_drain`
+using `reachableDrain_of_reachableSync` and `resumed_not_stuck_sync`. -/
+theorem stops_of_reachableSync
+    {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
+    {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    {entry linkedEntry s t : State World}
+    (setting : Setting runtime core real lifted folded)
+    (shape : LiftFamilySites.ProgramShape real.beam)
+    (bifs : LiftVisibleExports.BifFirstExactN real.link real.link.names)
+    (clean : CleanEntry entry) (exported : TabledEntry folded entry)
+    (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
+    (safeCut : ∀ n tr s'',
+      RelSeg (addSyncEdge runtime commutes drainPrefix
+        (resumeStep (LiftGuard.sourceStep runtime folded))) entry n tr s'' →
+      LiftGuard.sourceStep runtime folded s'' ≠ .stuck)
+    (entryAgree : StatesAgree core lifted entry linkedEntry)
+    (srcReached : ReachableSync runtime commutes drainPrefix
+      (resumeStep (LiftGuard.sourceStep runtime folded)) entry s)
+    (tgtReached : ReachableSync runtime commutes drainPrefix
+      (resumeStep (LiftSsaExt.step runtime lifted)) linkedEntry t)
+    (agree : StatesAgree core lifted s t)
+    (noNext : ∀ events s', LiftGuard.sourceStep runtime folded s ≠ .next events s') :
+    LiftReverse.StopSite runtime lifted t (LiftGuard.sourceStep runtime folded s) := by
+  have notStuck := resumed_not_stuck_sync safeCut srcReached
+  cases fetched : folded.fetch s.frame.point with
+  | none => exact absurd (LiftF0Sites.stuck_of_fetch_none fetched) notStuck
+  | some instruction =>
+    exact LiftCoverageFamilies.stops_all_drain (LiftFamilySites.instrFamily instruction)
+      runtime core real lifted folded entry linkedEntry setting shape bifs clean exported safe entryAgree
+      s t instruction (reachableDrain_of_reachableSync srcReached)
+      (reachableDrain_of_reachableSync tgtReached) notStuck fetched rfl agree noNext
 
 end BeamcProofs.Top.LiftSyncCaught
 
