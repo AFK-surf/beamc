@@ -1673,7 +1673,7 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
             simp [certcheck_mach.sp_args, mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB]
         have hstp : (P.X g).segs.val[ci'.val].steps.val[step.val]? = some a := by rw [estp]; exact ha'
         have hT1_ex : ∃ st3, TgtAt (P.X g) pi ci' ar0 w0 (i + 1) (restart ar2 st3 cur2) ps' lits ∧
-            st3.epoch = st2.epoch := by
+            st3.epoch = st2.epoch ∧ BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged st2 st3 := by
           have hpx' : pi.val < (P.X g).cert.paths.val.length := ht'.choose_spec.choose
           obtain ⟨arS0, psS0, wS0, hs0⟩ := BeamcProofs.CertCheck.CutWalk.srcStart_of_accepted_gen hA
           obtain ⟨bv, sa, st3, hbc, hsa_ex, hp, -⟩ :=
