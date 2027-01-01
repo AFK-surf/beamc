@@ -420,7 +420,8 @@ theorem emit_of {thunkOf : Nat → Option MachEv.ThunkKind}
             simp [MachEv.Prog.opAt, hops, hcode, hcmp1] at hci'
           · have hci' : P.tbl.calleeAt P.prog (τ.st (i + 1)).func (τ.st (i + 1)).m.pc = some c := by
               rw [hfn', hpc']; exact hc
-            unfold MachEv.AbiTable.calleeAt opOf at hci' hop1
+            unfold MachEv.AbiTable.calleeAt at hci'
+            unfold opOf at hop1
             simp [hop1] at hci'))
 
 theorem runEvents_congr {ev ev' : Nat → Trace} : ∀ n, (∀ k, k < n → ev k = ev' k) →

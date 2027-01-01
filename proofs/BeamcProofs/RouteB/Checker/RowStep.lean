@@ -195,7 +195,8 @@ theorem call_step {R : WRun P mabi} (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).fr
         simp [MachEv.Prog.opAt, T.code, hcmp1, hfn', hfi] at hci'
       · have hci' : P.tbl.calleeAt P.prog (R.T.st (i + 1)).func (R.T.st (i + 1)).m.pc = some cal := by
           rw [hfn', hpc', hfi, hpi]; exact hcal
-        unfold MachEv.AbiTable.calleeAt opOf at hci' hop1
+        unfold MachEv.AbiTable.calleeAt at hci'
+        unfold opOf at hop1
         simp [hop1] at hci'
 
 /-- **A runtime call that resumes at the next op keeps the depth** over its macro step. -/

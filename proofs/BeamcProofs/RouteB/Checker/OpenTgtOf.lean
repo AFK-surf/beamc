@@ -580,7 +580,8 @@ theorem next_row (Sh : P.Shared) (CL : CutLabels P g) (hg : g < P.nfun) {k k' : 
           simp [MachEv.Prog.opAt, T.code, hcmp1, hfn', hfi] at hci'
         · have hci' : P.tbl.calleeAt P.prog (τ.st (i + 1)).func (τ.st (i + 1)).m.pc = some cal := by
             rw [hfn', hpc']; exact hci
-          unfold MachEv.AbiTable.calleeAt opOf at hci' hop1
+          unfold MachEv.AbiTable.calleeAt at hci'
+          unfold opOf at hop1
           simp [hop1] at hci'
   obtain rfl : k' = i + 1 := by
     rcases Nat.lt_or_ge (i + 1) k' with h | h
