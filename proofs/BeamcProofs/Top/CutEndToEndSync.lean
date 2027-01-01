@@ -924,19 +924,23 @@ theorem atSyncChain_compact_bwd
             | prim p =>
               cases p with
               | mk op args repl fail =>
-                cases her'
-                cases op <;> simp [Opt.FullPassSound.rewriteBlock] at heq
-                obtain ⟨_, hargs, hrepl, hfail⟩ := heq
-                have hargs' : args = [] := by simpa [List.map_eq_nil_iff] using hargs.symm
-                have hrepl' : repl = [] := hrepl.symm
-                have hfail' : fail = none := by simpa [Option.map_eq_none_iff] using hfail.symm
-                cases hargs'; cases hrepl'; cases hfail'
-                exact .check hblk (.heap _) (ih (pc + 1) (by omega) hnext)
+                cases her' with
+                | reductions _ => simp [Opt.FullPassSound.rewriteBlock] at heq
+                | heap words =>
+                  cases op <;> simp [Opt.FullPassSound.rewriteBlock] at heq
+                  obtain ⟨rfl, hargs, hrepl, hfail⟩ := heq
+                  have hargs' : args = [] := by simpa [List.map_eq_nil_iff] using hargs.symm
+                  have hrepl' : repl = [] := hrepl.symm
+                  have hfail' : fail = none := by simpa [Option.map_eq_none_iff] using hfail.symm
+                  cases hargs'; cases hrepl'; cases hfail'
+                  exact .check hblk (.heap words) (ih (pc + 1) (by omega) hnext)
             | control c =>
-              cases her'
-              cases c <;> first
-                | exact .check hblk (.reductions _) (ih (pc + 1) (by omega) hnext)
-                | (change FullSsa.Block.control _ = FullSsa.Block.control _ at heq; cases heq)
+              cases her' with
+              | heap _ => simp [Opt.FullPassSound.rewriteBlock] at heq
+              | reductions cost =>
+                cases c <;> first
+                  | exact .check hblk (.reductions cost) (ih (pc + 1) (by omega) hnext)
+                  | (change FullSsa.Block.control _ = FullSsa.Block.control _ at heq; cases heq)
             | ext e =>
               cases her' <;> cases e <;> simp [Opt.FullPassSound.rewriteBlock] at heq
   exact go ((program.blocks m).size - pc) pc (Nat.le_refl _) h
