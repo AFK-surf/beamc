@@ -583,7 +583,7 @@ theorem isSyncCallSite_compact_of_retained
   cases hblk : (program.blocks s.frame.point.modAtom)[s.frame.point.pc]? with
   | none => exact Iff.rfl
   | some blk =>
-    dsimp only [Option.map_some]
+    rw [hblk]
     exact isSyncCallSite_rewriteBlock_iff _ _ blk
 
 /-- `RemovesOnlyChecks` implies `isSyncCallSite` is preserved forward into `compact`. -/
