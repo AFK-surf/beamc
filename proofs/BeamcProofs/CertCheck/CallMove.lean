@@ -475,51 +475,77 @@ private theorem src_row_at_loop_none_of_gt {f : BeamcCore.Opt.ssa.SsaFunction}
     q.1 = none := by
   unfold certcheck_mach.path_check.src_row_at_loop at hq
   refine BeamcProofs.Opt.Escape.loop_success _
-    (fun y => y.2.1 = none ∧ y.2.2.1 = false ∧ ss'.val < y.1.val)
+    (fun y => (y.2.2.1 = false → y.2.1 = none ∧ ss'.val < y.1.val) ∧ (y.2.2.1 = true → y.2.1 = none))
     (fun r => r.1 = none)
-    (fun x r ⟨ho, hb, hgt⟩ stp => by
-      obtain ⟨step0, out0, bd0, bi0⟩ := x; dsimp only at ho hb hgt stp; subst ho hb
-      unfold certcheck_mach.path_check.src_row_at_loop.body at stp
-      dsimp only at stp
-      split at stp
-      · rw [show core.option.Option.is_none (none : Option _) = true from rfl,
-          ite_eq_left rfl, ite_eq_right (by decide)] at stp
-        peel_bind stp as _; peel_bind stp as _
-        peel_bind stp as ⟨step1, out1, bad1⟩ with hbr
-        peel_bind stp as _
-        ok_inj stp; subst stp; dsimp only
-        split at hbr
-        · ok_inj hbr; obtain ⟨-, rfl, rfl⟩ := hbr; exact ⟨rfl, rfl, hgt⟩
-        · split at hbr
-          · ok_inj hbr; obtain ⟨-, rfl, rfl⟩ := hbr; exact ⟨rfl, rfl, hgt⟩
-          · peel_bind hbr as _; peel_bind hbr as _; peel_bind hbr as fr; peel_bind hbr as n
-            peel_bind hbr as out2 with hout2
-            rw [ite_eq_right (show ¬ (ss' ≥ step0) by intro h; have : step0.val ≤ ss'.val := h; omega)] at hout2
-            have ho2 : out2 = none := (Result.ok_injective hout2).symm
-            subst ho2
-            peel_bind hbr as _; peel_bind hbr as step2 with hstep2; peel_bind hbr as step3 with hstep3
-            ok_inj hbr; obtain ⟨rfl, rfl, rfl⟩ := hbr
-            have hge_s : step0.val ≤ step3.val := by
-              have h2 : step0.val ≤ step2.val := by
-                rw [← Result.ok_injective hstep2, u32_sat_add_val']
-                have := step0.hBounds; change step0.val < 2 ^ 32 at this; omega
-              split at hstep3
-              · rw [← Result.ok_injective hstep3]; exact h2
-              · rw [← Result.ok_injective hstep3, u32_sat_add_val']
-                have := step2.hBounds; change step2.val < 2 ^ 32 at this; omega
-            exact ⟨rfl, rfl, Nat.lt_of_lt_of_le hgt hge_s⟩
-      · ok_inj stp)
-    (fun x r ⟨ho, hb, _⟩ stp => by
-      obtain ⟨step0, out0, bd0, bi0⟩ := x; dsimp only at ho hb stp; subst ho hb
-      unfold certcheck_mach.path_check.src_row_at_loop.body at stp
-      dsimp only at stp
-      split at stp
-      · rw [show core.option.Option.is_none (none : Option _) = true from rfl,
-          ite_eq_left rfl, ite_eq_right (by decide)] at stp
-        peel_bind stp as _; peel_bind stp as _; peel_bind stp as _; peel_bind stp as _
-        ok_inj stp
-      · ok_inj stp; subst stp; rfl)
-    _ _ ⟨rfl, rfl, hlt⟩ hq
+    (fun x r ⟨hf, ht⟩ stp => by
+      obtain ⟨step0, out0, bd0, bi0⟩ := x; dsimp only at hf ht stp
+      cases bd0 with
+      | true =>
+        have ho := ht rfl; subst ho
+        unfold certcheck_mach.path_check.src_row_at_loop.body at stp
+        dsimp only at stp
+        split at stp
+        · rw [show core.option.Option.is_none (none : Option _) = true from rfl,
+            ite_eq_left rfl, ite_eq_left rfl] at stp
+          ok_inj stp
+        · ok_inj stp
+      | false =>
+        obtain ⟨ho, hgt⟩ := hf rfl; subst ho
+        unfold certcheck_mach.path_check.src_row_at_loop.body at stp
+        dsimp only at stp
+        split at stp
+        · rw [show core.option.Option.is_none (none : Option _) = true from rfl,
+            ite_eq_left rfl, ite_eq_right (by decide)] at stp
+          peel_bind stp as _; peel_bind stp as _
+          peel_bind stp as ⟨step1, out1, bad1⟩ with hbr
+          peel_bind stp as _
+          ok_inj stp; subst stp; dsimp only
+          split at hbr
+          · ok_inj hbr; obtain ⟨-, rfl, rfl⟩ := hbr
+            exact ⟨fun h => by cases h, fun _ => rfl⟩
+          · split at hbr
+            · ok_inj hbr; obtain ⟨-, rfl, rfl⟩ := hbr
+              exact ⟨fun h => by cases h, fun _ => rfl⟩
+            · peel_bind hbr as _; peel_bind hbr as _; peel_bind hbr as fr; peel_bind hbr as n
+              peel_bind hbr as out2 with hout2
+              rw [ite_eq_right (show ¬ (ss' ≥ step0) by intro h; have : step0.val ≤ ss'.val := h; omega)] at hout2
+              have ho2 : out2 = none := (Result.ok_injective hout2).symm
+              subst ho2
+              peel_bind hbr as _; peel_bind hbr as step2 with hstep2; peel_bind hbr as step3 with hstep3
+              ok_inj hbr; obtain ⟨rfl, rfl, rfl⟩ := hbr
+              have hge_s : step0.val ≤ step3.val := by
+                have h2 : step0.val ≤ step2.val := by
+                  rw [← Result.ok_injective hstep2, u32_sat_add_val']
+                  have := step0.hBounds; change step0.val < 2 ^ 32 at this; omega
+                split at hstep3
+                · rw [← Result.ok_injective hstep3]; exact h2
+                · rw [← Result.ok_injective hstep3, u32_sat_add_val']
+                  have := step2.hBounds; change step2.val < 2 ^ 32 at this; omega
+              exact ⟨fun _ => ⟨rfl, Nat.lt_of_lt_of_le hgt hge_s⟩, fun h => by cases h⟩
+        · ok_inj stp)
+    (fun x r ⟨hf, ht⟩ stp => by
+      obtain ⟨step0, out0, bd0, bi0⟩ := x; dsimp only at hf ht stp
+      cases bd0 with
+      | true =>
+        have ho := ht rfl; subst ho
+        unfold certcheck_mach.path_check.src_row_at_loop.body at stp
+        dsimp only at stp
+        split at stp
+        · rw [show core.option.Option.is_none (none : Option _) = true from rfl,
+            ite_eq_left rfl, ite_eq_left rfl] at stp
+          ok_inj stp; subst stp; rfl
+        · ok_inj stp; subst stp; rfl
+      | false =>
+        obtain ⟨ho, _⟩ := hf rfl; subst ho
+        unfold certcheck_mach.path_check.src_row_at_loop.body at stp
+        dsimp only at stp
+        split at stp
+        · rw [show core.option.Option.is_none (none : Option _) = true from rfl,
+            ite_eq_left rfl, ite_eq_right (by decide)] at stp
+          peel_bind stp as _; peel_bind stp as _; peel_bind stp as _; peel_bind stp as _
+          ok_inj stp
+        · ok_inj stp; subst stp; rfl)
+    _ _ ⟨fun _ => ⟨rfl, hlt⟩, fun h => by cases h⟩ hq
 
 set_option maxHeartbeats 400000 in
 /-- If `src_row_at f pc ss0 = ok (some (b0, k0, false))` and `src_row_at f pc (ss0 + 1)` also
@@ -529,7 +555,8 @@ theorem src_row_at_succ_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
     {b0 k0 b' k' : Std.Usize}
     (h0 : certcheck_mach.path_check.src_row_at f pc ss0 = ok (some (b0, k0, false)))
     (h1 : certcheck_mach.path_check.src_row_at f pc ss' = ok (some (b', k', false)))
-    (hsucc : ss'.val = ss0.val + 1) :
+    (hsucc : ss'.val = ss0.val + 1)
+    (hss_lt : ss'.val + 1 < 2 ^ 32) :
     b' = b0 ∧ k'.val = k0.val + 1 := by
   unfold certcheck_mach.path_check.src_row_at at h0 h1
   obtain ⟨⟨r1, bad⟩, hl0, h0⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h0
@@ -558,13 +585,13 @@ theorem src_row_at_succ_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
             certcheck_mach.path_check.src_row_at_loop f pc ss' 0#u32 none false 0#usize =
               ok (some (b0, k'', false), false) ∧
             k''.val = v.2.1.val + 1))
-      (fun r => r.2 = false → r.1 = some (b0, k0, false) →
+      (fun r => r = (some (b0, k0, false), false) →
         ∃ k'' : Std.Usize,
           certcheck_mach.path_check.src_row_at_loop f pc ss' 0#u32 none false 0#usize =
             ok (some (b0, k'', false), false) ∧
           k''.val = k0.val + 1)
       ?_ ?_ _ _ ⟨(fun h => by cases h), (fun _ _ => .inl ⟨Nat.zero_le _, fun _ => Iff.rfl⟩),
-        (fun _ _ h => by cases h)⟩ hl0 rfl rfl
+        (fun _ _ h => by cases h)⟩ hl0 rfl
     · rintro ⟨step, out, bd, bi⟩ r ⟨hbad_n, hnone, hsome⟩ stp
       dsimp only at hbad_n hnone hsome
       unfold certcheck_mach.path_check.src_row_at_loop.body at stp
@@ -671,7 +698,7 @@ theorem src_row_at_succ_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                         rw [if_neg hb1lt_n, if_neg harm_n, hsb, bind_ok, harm, bind_ok, hfr, bind_ok,
                           hn, bind_ok, if_pos hge', hw', bind_ok, hst_cast, bind_ok,
                           if_pos hlt_u, bind_ok, hst_cast32, bind_ok,
-                          hn32, bind_ok]; dsimp only
+                          hn32, bind_ok]
                         rw [hstep2, bind_ok, hstep3, bind_ok, hbi1, bind_ok]
                         simp only [bind_ok]; rfl
                       have hrun' : certcheck_mach.path_check.src_row_at_loop f pc ss' 0#u32 none false 0#usize =
@@ -684,8 +711,7 @@ theorem src_row_at_succ_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                         simp [certcheck_mach.path_check.src_row_at_loop.body, core.option.Option.is_none]
                       by_cases hfr' : Std.U32.ofNatCore (ss'.val - step.val) hlt_w = fr
                       · exfalso
-                        rw [hrun', if_pos rfl] at hl1
-                        cases hl1
+                        rw [hrun', hfr'] at hl1; simp at hl1
                       · refine ⟨Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize, ?_, ?_⟩
                         · rw [show decide (Std.U32.ofNatCore (ss'.val - step.val) hlt_w = fr) = false by simp [hfr'],
                             hb1_eq] at hrun'
@@ -709,7 +735,7 @@ theorem src_row_at_succ_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                       · have hlt_f' : ¬ (Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize) < n := by
                           intro h; have : ss'.val - step.val < n.val := h; omega
                         have hstep3_gt : ss'.val < step3.val := by
-                          have hfn' : fr = ssa_sym.sym.NONE := by simpa using hfn
+                          have hfn' : fr = ssa_sym.sym.NONE := UScalar.eq_of_val_eq (by simpa using hfn)
                           have hn32v : n32.val = n.val := by
                             have h := congrArg UScalar.val (Result.ok_injective hn32).symm
                             simp at h; rw [h]
@@ -720,10 +746,6 @@ theorem src_row_at_succ_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                             rw [if_neg (by simpa [hfn'])] at hstep3
                             exact (Result.ok_injective hstep3).symm
                           rw [hst3, u32_sat_add_val']
-                          have hss_lt : ss'.val < 2 ^ 32 - 1 := by
-                            have h := ss'.hBounds; change ss'.val < 2 ^ 32 at h
-                            by_contra hc; push_neg at hc
-                            have := hfn'; omega
                           omega
                         have hbody' : certcheck_mach.path_check.src_row_at_loop.body f pc ss' step none false bi =
                             ok (ControlFlow.cont (step3, none, false, bi1)) := by
@@ -879,13 +901,13 @@ theorem hrow_blk_of_open {f : BeamcCore.Opt.ssa.SsaFunction}
     {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {ss0 : Std.U32}
     {b0 k0 : Std.Usize}
     (h0 : certcheck_mach.path_check.src_row_at f pc ss0 = ok (some (b0, k0, false)))
-    {ss' : Nat} (hss' : ss' < 2 ^ 32) (hgt : ss0.val < ss')
+    {ss' : Nat} (hss' : ss' + 1 < 2 ^ 32) (hgt : ss0.val < ss')
     (hopen : ∀ r, ss0.val < r → r < ss' → ∀ (hr : r < 2 ^ 32), ∃ rb rk rsb rins,
       certcheck_mach.path_check.src_row_at f pc (Std.U32.ofNatCore r hr) = ok (some (rb, rk, false)) ∧
       f.blocks.val[rb.val]? = some rsb ∧ rsb.instrs.val[rk.val]? = some rins ∧
       certcheck_mach.path_check.row_closes_proj rins = ok false)
     {b k : Std.Usize}
-    (hrow : certcheck_mach.path_check.src_row_at f pc (Std.U32.ofNatCore ss' hss') = ok (some (b, k, false))) :
+    (hrow : certcheck_mach.path_check.src_row_at f pc (Std.U32.ofNatCore ss' (by omega)) = ok (some (b, k, false))) :
     b.val = b0.val ∧ k.val = (k0.val + 1) + (ss' - (ss0.val + 1)) := by
   have hind : ∀ d (hd : ss0.val + 1 + d ≤ ss'),
       ∀ (bd kd : Std.Usize),
@@ -896,13 +918,13 @@ theorem hrow_blk_of_open {f : BeamcCore.Opt.ssa.SsaFunction}
     induction d with
     | zero =>
       intro hd bd kd hbd
-      have := src_row_at_succ_in_block h0 hbd (by simp)
+      have := src_row_at_succ_in_block h0 hbd (by simp) (by simp; omega)
       exact ⟨this.1, by simpa using this.2⟩
     | succ d ih =>
       intro hd bd kd hbd
       obtain ⟨rb, rk, -, -, hrb, -, -, -⟩ := hopen (ss0.val + 1 + d) (by omega) (by omega) (by omega)
       have ⟨hrb_eq, hrk_eq⟩ := ih (by omega) rb rk hrb
-      have ⟨hbd_eq, hkd_eq⟩ := src_row_at_succ_in_block hrb hbd (by simp; omega)
+      have ⟨hbd_eq, hkd_eq⟩ := src_row_at_succ_in_block hrb hbd (by simp; omega) (by simp; omega)
       exact ⟨hbd_eq.trans hrb_eq, by omega⟩
   have heq : ss0.val + 1 + (ss' - (ss0.val + 1)) = ss' := by omega
   have hres := hind (ss' - (ss0.val + 1)) (by omega) b k (by
