@@ -7,6 +7,7 @@ import BeamcProofs.Top.LiftEntryAgree
 import BeamcProofs.Top.LiftHopGeneral
 import BeamcProofs.Top.ComposeX86Narrow
 import BeamcProofs.Sim.SsaToMach.LowerRtReductionTrace
+import BeamcProofs.Sim.SsaToMach.LowerRtSplitWideStepExt
 
 /-!
 # CUT-route end-to-end Sync assembly helpers (`Wall 1 A2`)
@@ -689,5 +690,85 @@ theorem not_waitPair_of_isSyncOrCheck_project
         unfold LiftVertical.projectRow LiftVertical.rowOf LiftVertical.lowerBlock LiftVertical.extRow at her
         cases hres : LiftVertical.resumeOf (blocks r.frame.point.modAtom)[r.frame.point.pc + 1]? <;>
           simp [hres] at her <;> cases her
+
+/-- A `PureChainOp` primitive block is never an `isSyncCallSite` or an `ErasableCheck`. -/
+theorem not_isSyncOrCheck_of_pureChainOp
+    {code : FullSsa.Program} {s : FullMachine.State World} {pb : FullSsa.PrimBlock}
+    (hblk : (code.blocks s.currentModule)[s.frame.point.pc]? = some (.prim pb))
+    (hpure : Sim.SsaToMach.LowerRtSplitWide.StepExt.PureChainOp pb.op) :
+    ¬ isSyncOrCheck code s := by
+  intro hs
+  rcases hs with hcall | ⟨blk', hblk', her⟩
+  · unfold isSyncCallSite at hcall
+    rw [hblk] at hcall
+    cases hop : pb.op <;> simp [hop, Sim.SsaToMach.LowerRtSplitWide.StepExt.PureChainOp] at hpure hcall
+  · rw [hblk] at hblk'
+    cases Option.some.inj hblk'
+    cases her with
+    | heap words =>
+      simp [Sim.SsaToMach.LowerRtSplitWide.StepExt.PureChainOp] at hpure
+
+/-- `isSyncOrCheck` propagates through `LowerRtSplitWide.StepExt.RelatedSync` (`T → U`). -/
+theorem isSyncOrCheck_of_relatedSync
+    {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {T U : FullSsa.Program} {chains : Sim.SsaToMach.LowerRtSplitWide.ChainSite → Prop}
+    {In : FullMachine.Point → Prop} {F : Nat → Prop}
+    (code : Sim.SsaToMach.LowerRtSplitWide.StepExt.SplitCodeExt runtime T U chains In F)
+    (pureRows : ∀ c, chains c →
+      (∀ i (h : i < c.rows.length),
+        Sim.SsaToMach.LowerRtSplitWide.StepExt.PureChainOp c.rows[i].op) ∧
+      Sim.SsaToMach.LowerRtSplitWide.StepExt.PureChainOp c.wide.op)
+    {t u : FullMachine.State World}
+    (hrel : Sim.SsaToMach.LowerRtSplitWide.StepExt.RelatedSync runtime commutes drainPrefix U chains In F t u)
+    (hs : isSyncOrCheck T t) :
+    isSyncOrCheck U u := by
+  rcases hrel with ⟨-, -, ⟨heq, notInt⟩ | ⟨c, i, t0, u0, hc, -, -, ins⟩⟩
+  · have hpt : t.frame.point = u.frame.point := by
+      have := congrArg (fun s : FullMachine.State World => s.frame.point) heq
+      simpa [Sim.SsaToMach.LowerRtSplitWide.Scrub.state, Sim.SsaToMach.LowerRtSplitWide.Scrub.frame] using this
+    by_cases hrange : ∃ c, chains c ∧ c.InRange t.frame.point
+    · obtain ⟨c, hc, hm, hlo, hhi⟩ := hrange
+      have heqA : t.frame.point.pc = c.a := by
+        by_contra hne
+        exact notInt c hc ⟨hm, by omega, hhi⟩
+      have h0lt : 0 < c.rows.length := by omega
+      have hrow := code.tRow c hc 0 h0lt
+      rw [Nat.add_zero] at hrow
+      have hblkT : (T.blocks t.currentModule)[t.frame.point.pc]? = some (.prim c.rows[0]) := by
+        change (T.blocks t.frame.point.modAtom)[t.frame.point.pc]? = _
+        rw [hm, heqA]; exact hrow
+      exact absurd hs (not_isSyncOrCheck_of_pureChainOp hblkT ((pureRows c hc).1 0 h0lt))
+    · have hsh : (T.blocks t.frame.point.modAtom)[t.frame.point.pc]? =
+          (U.blocks u.frame.point.modAtom)[u.frame.point.pc]? := by
+        rw [← hpt]
+        exact code.shared _ _ (fun c hc hr => hrange ⟨c, hc, hr⟩)
+      rcases hs with hcall | ⟨blk, hblk, her⟩
+      · left
+        unfold isSyncCallSite at hcall ⊢
+        change match (T.blocks t.frame.point.modAtom)[t.frame.point.pc]? with
+          | some (.prim ⟨.callBif _ _, _, _, _⟩)
+          | some (.control (.callImport _ _ _ _))
+          | some (.control (.callApply _ _ _ _))
+          | some (.control (.callClosure _ _ _))
+          | some (.ext (.caughtCall _ _)) => True
+          | _ => False at hcall
+        rw [hsh] at hcall
+        exact hcall
+      · right
+        refine ⟨blk, ?_, her⟩
+        change (U.blocks u.frame.point.modAtom)[u.frame.point.pc]? = some blk
+        rw [← hsh]
+        exact hblk
+  · obtain ⟨regs, p, -, rfl⟩ := ins.tState
+    have hrow := code.tRow c hc i ins.lt
+    have hmod : (Sim.SsaToMach.LowerRtSplitWide.Step.place t0 (c.a + i) regs p).currentModule = c.m := by
+      change t0.frame.point.modAtom = c.m
+      rw [ins.t0At]
+    have hpc : (Sim.SsaToMach.LowerRtSplitWide.Step.place t0 (c.a + i) regs p).frame.point.pc = c.a + i := rfl
+    have hblkT : (T.blocks (Sim.SsaToMach.LowerRtSplitWide.Step.place t0 (c.a + i) regs p).currentModule)[
+        (Sim.SsaToMach.LowerRtSplitWide.Step.place t0 (c.a + i) regs p).frame.point.pc]? = some (.prim c.rows[i]) := by
+      rw [hmod, hpc]; exact hrow
+    exact absurd hs (not_isSyncOrCheck_of_pureChainOp hblkT ((pureRows c hc).1 i ins.lt))
 
 end BeamcProofs.Top.CutEndToEndSync
