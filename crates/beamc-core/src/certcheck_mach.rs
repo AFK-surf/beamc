@@ -6300,9 +6300,25 @@ mod path_check {
         )
     }
 
+    fn nif_start_types_ok(f: &SsaFunction, ins: &SsaInstr) -> bool {
+        match ins {
+            SsaInstr::Prim { dsts, op: crate::ssa::PrimOp::NifStart, args, fail: None } => {
+                dsts.len() == 1
+                    && args.len() == 3
+                    && val_ty_is(f, dsts[0], crate::ssa::ValType::Bool)
+                    && val_ty_is(f, args[0], crate::ssa::ValType::Term)
+                    && val_ty_is(f, args[1], crate::ssa::ValType::Term)
+                    && val_ty_is(f, args[2], crate::ssa::ValType::Term)
+            }
+            _ => false,
+        }
+    }
+
     fn barrier_prim_types_ok(f: &SsaFunction, ins: &SsaInstr) -> bool {
         if matches!(ins, SsaInstr::Prim { op: crate::ssa::PrimOp::IsFunctionArity, fail: None, .. }) {
             fun_arity_types_ok(f, ins)
+        } else if matches!(ins, SsaInstr::Prim { op: crate::ssa::PrimOp::NifStart, fail: None, .. }) {
+            nif_start_types_ok(f, ins)
         } else {
             true
         }

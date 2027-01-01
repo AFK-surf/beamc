@@ -616,7 +616,8 @@ theorem stats_f0 {certs : Slice certfmt.Cert} {k : Usize}
         ∀ cert s0 σ0, FollowRun.Boot P abiReal cert s0 σ0 → FollowStub.RunsOwe P abiReal calleeRow σ0 s0 := by
   have names : ThunkReturnLive.runtimeLive.atomNames = stF0.mach.atom_table.val := ComposeWitness.atoms_eq
   have apart : ∀ pid, ThunkReturnLive.runtimeLive.F0FetchApart pid stF0.mach.atom_table.val := fun _ =>
-    Runtime.fetchApart_of_same ThunkReturnLive.runtimeLive_bifStep_outcome (fun _ _ _ _ _ => rfl) fun _ _ => rfl
+    Runtime.fetchApart_of_same ThunkReturnLive.runtimeLive_bifStep_outcome (fun _ _ _ _ _ => rfl) (fun _ _ => rfl)
+      (fun _ _ _ _ _ => rfl)
   obtain ⟨sigs, D, W, -, A⟩ := exists_data h (linked_f0 ThunkReturnLive.runtimeLive) (lowOf stF0) none
     (by rw [funcs_len3]; decide)
     (fun g pc s sp hop => by rcases rt_of_all rt_f0 g pc s sp hop with h | h | h | h | h | h | h | h | h | h | h <;> simp [h])

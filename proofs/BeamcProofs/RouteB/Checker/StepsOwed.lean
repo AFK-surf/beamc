@@ -14,6 +14,8 @@ import BeamcProofs.RouteB.Checker.RtOutApplyEnter
 import BeamcProofs.RouteB.Checker.RtOutApplyMfa
 import BeamcProofs.RouteB.Checker.RtOutApplyFun
 import BeamcProofs.RouteB.Checker.RtOutExc
+import BeamcProofs.RouteB.Checker.RtOutFunArity
+import BeamcProofs.RouteB.Checker.RtOutNifStart
 import BeamcProofs.RouteB.Checker.RtOutArith
 import BeamcProofs.RouteB.Checker.RtOutMakeFun
 import BeamcProofs.RouteB.Checker.RtOutResolver
@@ -508,6 +510,20 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
             have h1 := hx.2.1
             by_contra h
             exact (lastNoCall_of S1.trace g p hp).2 (by rw [show p.shape.len - 1 = i by omega]; exact hk)
+          by_cases hnns : BeamcProofs.RouteB.Checker.CallResume.NotNifStart cl
+          swap
+          · exact RtOutNifStart.out_nifStart R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
+              (epochOpens_self R0 τ) (retsOpen_self τ) PO1
+              (fun m hin => by
+                change P.runtime.FetchApart (τ.st m).proc.pid P.prog.f0Adm
+                rw [pids m hin, MachEv.Prog.f0Adm_eq_link BL.atoms]
+                exact BL.apart)
+              init0 here1 hop trav ep hI hp hx hl hk arm stack
+              A hnns he ra run stop pk
+          have hl : i + 1 < p.shape.len := by
+            have h1 := hx.2.1
+            by_contra h
+            exact (lastNoCall_of S1.trace g p hp).2 (by rw [show p.shape.len - 1 = i by omega]; exact hk)
           rcases A.op with ⟨f, n, e⟩ | ⟨sym, n, e, h1, h2⟩
           swap
           · rcases RtOps.rt_owed (S1.fn g hg).table A hna (fun f pc s sp h => by
@@ -535,7 +551,7 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
                   rw [← hq]; exact BeamcProofs.RouteB.Checker.OwnCheck.not_localCheck_of_checkAt hck
             · exact RtOutExc.out_prim R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) (CS.next g hg) cs
                 (epochOpens_self R0 τ) (retsOpen_self τ) PO1 init0 callers here1 hop trav ep hI hp hx hl hk arm stack
-                hs.2.1 hs.2.2 A he ra run stop pk e hnfa
+                hs.2.1 hs.2.2 A he ra run stop pk e hnfa hnns
             · have hopP : P.prog.opAt g cl.pos.val = some (.CallRt .ApplyFun n) := by
                 simp only [MachEv.Prog.opAt, (S0.fn g hg).table.code, Option.bind_eq_bind, Option.bind_some]
                 exact e ▸ cl.atOp

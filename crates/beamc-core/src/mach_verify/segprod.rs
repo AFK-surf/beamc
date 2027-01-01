@@ -2767,7 +2767,7 @@ fn prim_query_call(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, 
     use crate::mach_verify::linear::table::PrimResult;
     match row.result {
         PrimResult::Query => {
-            if row.barrier == 0 || branch_only || (row.code == 2 && n != 2) {
+            if row.barrier == 0 || branch_only || (row.code == 2 && n != 2) || (row.code == 49 && n != 3) {
                 return Err(ERR_CALLRT);
             }
             let args = xreg_words(ar, n)?;
@@ -5577,9 +5577,25 @@ mod tests {
         // A row with no barrier is refused.
         let zero = AdmittedPrim { barrier: 0, ..row };
         assert!(matches!(prim_query_call(&p, &m, &mut ar, 2, 0, zero, alloc::vec![2u64], 2, false), Err(ERR_CALLRT)));
-        // A query row takes exactly two operands.
+        // A query row for `IsFunctionArity` takes exactly two operands.
         assert!(matches!(prim_query_call(&p, &m, &mut ar, 2, 0, row, alloc::vec![2u64], 1, false), Err(ERR_CALLRT)));
         assert!(matches!(prim_query_call(&p, &m, &mut ar, 2, 0, row, alloc::vec![2u64], 3, false), Err(ERR_CALLRT)));
+        // A query row for `NifStart` takes exactly three operands.
+        let nif = AdmittedPrim { code: 49, result: PrimResult::Query, collects: false, barrier: BAR_PRIM, branch_only: false };
+        match prim_query_call(&p, &m, &mut ar, 2, 0, nif, alloc::vec![49u64], 3, false) {
+            Ok(Op::Step(StepKind::Barrier { op, imm, args, .. }, ws)) => {
+                assert_eq!(op, BAR_PRIM);
+                assert_eq!(imm, one(49u64));
+                assert_eq!(args.len(), 3);
+                assert!(ws.iter().any(|w| w.loc == Loc::Reg(p.ri.cret as u32) && w.val != NONE));
+            }
+            Ok(_) => panic!("not a barrier step"),
+            Err(e) => panic!("refused: {e}"),
+        }
+        assert!(matches!(prim_query_call(&p, &m, &mut ar, 2, 0, nif, alloc::vec![49u64], 3, true), Err(ERR_CALLRT)));
+        assert!(matches!(prim_query_call(&p, &m, &mut ar, 2, 0, nif, alloc::vec![49u64], 0, false), Err(ERR_CALLRT)));
+        assert!(matches!(prim_query_call(&p, &m, &mut ar, 2, 0, nif, alloc::vec![49u64], 2, false), Err(ERR_CALLRT)));
+        assert!(matches!(prim_query_call(&p, &m, &mut ar, 2, 0, nif, alloc::vec![49u64], 4, false), Err(ERR_CALLRT)));
         // More operands than the x registers.
         assert!(prim_query_call(&p, &m, &mut ar, 2, 0, row, alloc::vec![2u64], 17, false).is_err());
         let _ = &mut p;

@@ -344,6 +344,8 @@ def recipe (f : ssa.SsaFunction) (ins : ssa.SsaInstr) (args : List Nat) : Recipe
     if fl.isNone && decide (dsts.val.length = 1) then .effect dsts.val else .unsupported
   | .Prim dsts .MapPutExact _ fl =>
     if fl.isNone && decide (dsts.val.length = 1) then .effect dsts.val else .unsupported
+  | .Prim dsts .NifStart _ fl =>
+    if fl.isNone && decide (dsts.val.length = 1) then .effect dsts.val else .unsupported
   | .Prim dsts .GetException _ fl =>
     if fl.isNone && decide (dsts.val.length = 3) then .effect dsts.val else .unsupported
   | .Prim dsts .ReRaise _ fl =>
@@ -2055,7 +2057,8 @@ theorem prim_row_ok {code : Std.U32} {o : Option BeamcCore.CertCheck.mach_verify
         (code = 12#u32 ∧ r.result = .XRegs 1#u32 ∧ r.branch_only = false) ∨
         (code = 13#u32 ∧ r.result = .XRegs 1#u32 ∧ r.branch_only = false) ∨
         (code = 18#u32 ∧ r.result = .XRegs 3#u32 ∧ r.branch_only = false) ∨
-        (code = 22#u32 ∧ r.result = .XRegs 0#u32 ∧ r.branch_only = false)) := by
+        (code = 22#u32 ∧ r.result = .XRegs 0#u32 ∧ r.branch_only = false) ∨
+        (code = 49#u32 ∧ r.result = .Query ∧ r.branch_only = false)) := by
   unfold BeamcCore.CertCheck.mach_verify.linear.table.prim_row
     BeamcCore.CertCheck.mach_verify.linear.table.prim_row_loop at h
   refine BeamcProofs.Opt.Escape.loop_success _ (fun _ => True) (fun o => ∀ r, o = some r → r.code = code ∧
@@ -2067,7 +2070,8 @@ theorem prim_row_ok {code : Std.U32} {o : Option BeamcCore.CertCheck.mach_verify
         (code = 12#u32 ∧ r.result = .XRegs 1#u32 ∧ r.branch_only = false) ∨
         (code = 13#u32 ∧ r.result = .XRegs 1#u32 ∧ r.branch_only = false) ∨
         (code = 18#u32 ∧ r.result = .XRegs 3#u32 ∧ r.branch_only = false) ∨
-        (code = 22#u32 ∧ r.result = .XRegs 0#u32 ∧ r.branch_only = false)))
+        (code = 22#u32 ∧ r.result = .XRegs 0#u32 ∧ r.branch_only = false) ∨
+        (code = 49#u32 ∧ r.result = .Query ∧ r.branch_only = false)))
     (fun _ _ _ _ => trivial) ?_ _ _ trivial h
   intro i y _ step
   unfold BeamcCore.CertCheck.mach_verify.linear.table.prim_row_loop.body at step
@@ -2100,11 +2104,11 @@ theorem prim_row_ok {code : Std.U32} {o : Option BeamcCore.CertCheck.mach_verify
       unfold BeamcCore.CertCheck.mach_verify.linear.table.ADMITTED_PRIMS
         BeamcCore.CertCheck.mach_verify.linear.table.BAR_PRIM at mem
       first
-        | change e ∈ [_, _, _, _, _, _, _, _] at mem
-        | (simp only [Std.Array.make] at mem; change e ∈ [_, _, _, _, _, _, _, _] at mem)
+        | change e ∈ [_, _, _, _, _, _, _, _, _] at mem
+        | (simp only [Std.Array.make] at mem; change e ∈ [_, _, _, _, _, _, _, _, _] at mem)
         | (simp only [Std.Array.make] at mem; erw [listN_id] at mem)
       simp only [List.mem_cons, List.not_mem_nil, or_false] at mem
-      rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+      rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
       · exact ⟨hcode, rfl, .inl ⟨hcode.symm, rfl, rfl⟩⟩
       · exact ⟨hcode, rfl, .inr (.inl ⟨hcode.symm, rfl, rfl⟩)⟩
       · exact ⟨hcode, rfl, .inr (.inr (.inl ⟨hcode.symm, rfl, rfl⟩))⟩
@@ -2112,7 +2116,8 @@ theorem prim_row_ok {code : Std.U32} {o : Option BeamcCore.CertCheck.mach_verify
       · exact ⟨hcode, rfl, .inr (.inr (.inr (.inr (.inl ⟨hcode.symm, rfl, rfl⟩))))⟩
       · exact ⟨hcode, rfl, .inr (.inr (.inr (.inr (.inr (.inl ⟨hcode.symm, rfl, rfl⟩)))))⟩
       · exact ⟨hcode, rfl, .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨hcode.symm, rfl, rfl⟩))))))⟩
-      · exact ⟨hcode, rfl, .inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨hcode.symm, rfl, rfl⟩))))))⟩
+      · exact ⟨hcode, rfl, .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨hcode.symm, rfl, rfl⟩)))))))⟩
+      · exact ⟨hcode, rfl, .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨hcode.symm, rfl, rfl⟩)))))))⟩
     · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       have e' := Result.ok_injective step
       cases e'
@@ -2121,7 +2126,7 @@ theorem prim_row_ok {code : Std.U32} {o : Option BeamcCore.CertCheck.mach_verify
 theorem prim_row_result {code : Std.U32} {r : BeamcCore.CertCheck.mach_verify.linear.table.AdmittedPrim}
     (h : BeamcCore.CertCheck.mach_verify.linear.table.prim_row code = ok (some r)) :
     r.result = .Query ∨ r.result = .XRegsTail ∨ ∃ nr, r.result = .XRegs nr := by
-  obtain ⟨-, -, ⟨-, e, -⟩ | ⟨-, e, -⟩ | ⟨-, e, -⟩ | ⟨-, e, -⟩ | ⟨-, e, -⟩ | ⟨-, e, -⟩ | ⟨-, e, -⟩ | ⟨-, e, -⟩⟩ :=
+  obtain ⟨-, -, ⟨-, e, -⟩ | ⟨-, e, -⟩ | ⟨-, e, -⟩ | ⟨-, e, -⟩ | ⟨-, e, -⟩ | ⟨-, e, -⟩ | ⟨-, e, -⟩ | ⟨-, e, -⟩ | ⟨-, e, -⟩⟩ :=
     prim_row_ok h r rfl
   · exact .inl e
   · exact .inl e
@@ -2131,6 +2136,7 @@ theorem prim_row_result {code : Std.U32} {r : BeamcCore.CertCheck.mach_verify.li
   · exact .inr (.inr ⟨_, e⟩)
   · exact .inr (.inr ⟨_, e⟩)
   · exact .inr (.inr ⟨_, e⟩)
+  · exact .inl e
 
 /-- An admitted primitive's barrier is `BAR_PRIM`. -/
 theorem prim_row_bar {code : Std.U32} {r : BeamcCore.CertCheck.mach_verify.linear.table.AdmittedPrim}
@@ -2140,15 +2146,15 @@ theorem prim_row_bar {code : Std.U32} {r : BeamcCore.CertCheck.mach_verify.linea
 /-- A serialised primitive whose code is none of the 8 admitted ones (2, 8, 10, 11, 12, 13, 18, 22). -/
 def NotAdmittedPrim (m : Result (Std.U32 × alloc.vec.Vec Std.U8)) : Prop :=
   ∀ c o, m = ok (c, o) →
-    c.val ≠ 2 ∧ c.val ≠ 8 ∧ c.val ≠ 10 ∧ c.val ≠ 11 ∧ c.val ≠ 12 ∧ c.val ≠ 13 ∧ c.val ≠ 18 ∧ c.val ≠ 22
+    c.val ≠ 2 ∧ c.val ≠ 8 ∧ c.val ≠ 10 ∧ c.val ≠ 11 ∧ c.val ≠ 12 ∧ c.val ≠ 13 ∧ c.val ≠ 18 ∧ c.val ≠ 22 ∧ c.val ≠ 49
 
 theorem notAdm_ok {c : Std.U32} {o : alloc.vec.Vec Std.U8}
     (h2 : c.val ≠ 2) (h8 : c.val ≠ 8) (h10 : c.val ≠ 10) (h11 : c.val ≠ 11) (h12 : c.val ≠ 12) (h13 : c.val ≠ 13)
-    (h18 : c.val ≠ 18) (h22 : c.val ≠ 22) :
+    (h18 : c.val ≠ 18) (h22 : c.val ≠ 22) (h49 : c.val ≠ 49) :
     NotAdmittedPrim (ok (c, o)) := by
   intro c' o' h
   rw [← (Prod.mk.inj (Result.ok_injective h)).1]
-  exact ⟨h2, h8, h10, h11, h12, h13, h18, h22⟩
+  exact ⟨h2, h8, h10, h11, h12, h13, h18, h22, h49⟩
 
 theorem notAdm_bind {α : Type} {g : Result α} {f : α → Result (Std.U32 × alloc.vec.Vec Std.U8)}
     (h : ∀ a, NotAdmittedPrim (f a)) : NotAdmittedPrim (do let a ← g; f a) := by
@@ -2160,7 +2166,7 @@ theorem notAdm_bind {α : Type} {g : Result α} {f : α → Result (Std.U32 × a
 theorem serialize_prim_notAdm {op : ssa.PrimOp} (out : alloc.vec.Vec Std.U8)
     (h2 : op ≠ .IsFunctionArity) (h8 : op ≠ .HasMapFields) (h10 : ∀ sz idxs ip, op ≠ .UpdateRecord sz idxs ip)
     (h11 : op ≠ .MapGetElements) (h12 : op ≠ .MapPutAssoc) (h13 : op ≠ .MapPutExact)
-    (h18 : op ≠ .GetException) (h22 : op ≠ .ReRaise) :
+    (h18 : op ≠ .GetException) (h22 : op ≠ .ReRaise) (h49 : op ≠ .NifStart) :
     NotAdmittedPrim (BeamcCore.CertCheck.encode.serialize_prim op out) := by
   unfold BeamcCore.CertCheck.encode.serialize_prim
   cases op
@@ -2172,21 +2178,22 @@ theorem serialize_prim_notAdm {op : ssa.PrimOp} (out : alloc.vec.Vec Std.U8)
   case MapPutExact => exact absurd rfl h13
   case GetException => exact absurd rfl h18
   case ReRaise => exact absurd rfl h22
+  case NifStart => exact absurd rfl h49
   case FloatArith fo =>
     cases fo <;> (
-      clear h2 h8 h10 h11 h12 h13 h18 h22
+      clear h2 h8 h10 h11 h12 h13 h18 h22 h49
       simp only [BeamcCore.CertCheck.ssa.prim_opcode, bind_ok]
       repeat' first
-        | with_reducible refine notAdm_ok ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+        | with_reducible refine notAdm_ok ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
         | with_reducible refine notAdm_bind fun _ => ?_
         | dsimp only
         | split
       all_goals simp [global_simps])
   all_goals
-    clear h2 h8 h10 h11 h12 h13 h18 h22
+    clear h2 h8 h10 h11 h12 h13 h18 h22 h49
     simp only [BeamcCore.CertCheck.ssa.prim_opcode, bind_ok]
     repeat' first
-      | with_reducible refine notAdm_ok ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+      | with_reducible refine notAdm_ok ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
       | with_reducible refine notAdm_bind fun _ => ?_
       | dsimp only
       | split
@@ -2202,12 +2209,14 @@ theorem serialize_prim_admitted {op : ssa.PrimOp} {out out' : alloc.vec.Vec Std.
     (code = 12#u32 → op = .MapPutAssoc) ∧
     (code = 13#u32 → op = .MapPutExact) ∧
     (code = 18#u32 → op = .GetException) ∧
-    (code = 22#u32 → op = .ReRaise) := by
+    (code = 22#u32 → op = .ReRaise) ∧
+    (code = 49#u32 → op = .NifStart) := by
   by_cases h2 : op = .IsFunctionArity
   · subst h2; unfold BeamcCore.CertCheck.encode.serialize_prim BeamcCore.CertCheck.ssa.prim_opcode at h
     simp only [bind_ok, BeamcCore.CertCheck.ssa.PRIM_IS_FUNCTION_ARITY] at h
     have e := (Prod.mk.inj (Result.ok_injective h)).1; subst e
     exact ⟨fun _ => rfl,
+      fun k => absurd (congrArg UScalar.val k) (by decide),
       fun k => absurd (congrArg UScalar.val k) (by decide),
       fun k => absurd (congrArg UScalar.val k) (by decide),
       fun k => absurd (congrArg UScalar.val k) (by decide),
@@ -2226,7 +2235,8 @@ theorem serialize_prim_admitted {op : ssa.PrimOp} {out out' : alloc.vec.Vec Std.
         fun k => absurd (congrArg UScalar.val k) (by decide),
         fun k => absurd (congrArg UScalar.val k) (by decide),
         fun k => absurd (congrArg UScalar.val k) (by decide),
-        fun k => absurd (congrArg UScalar.val k) (by decide)⟩
+        fun k => absurd (congrArg UScalar.val k) (by decide),
+      fun k => absurd (congrArg UScalar.val k) (by decide)⟩
     · by_cases h10 : ∃ sz idxs ip, op = .UpdateRecord sz idxs ip
       · obtain ⟨sz, idxs, ip, rfl⟩ := h10
         unfold BeamcCore.CertCheck.encode.serialize_prim at h
@@ -2244,7 +2254,8 @@ theorem serialize_prim_admitted {op : ssa.PrimOp} {out out' : alloc.vec.Vec Std.
             fun k => absurd (congrArg UScalar.val k) (by decide),
             fun k => absurd (congrArg UScalar.val k) (by decide),
             fun k => absurd (congrArg UScalar.val k) (by decide),
-            fun k => absurd (congrArg UScalar.val k) (by decide)⟩)
+            fun k => absurd (congrArg UScalar.val k) (by decide),
+      fun k => absurd (congrArg UScalar.val k) (by decide)⟩)
       · push Not at h10
         by_cases h11 : op = .MapGetElements
         · subst h11; unfold BeamcCore.CertCheck.encode.serialize_prim BeamcCore.CertCheck.ssa.prim_opcode at h
@@ -2257,7 +2268,8 @@ theorem serialize_prim_admitted {op : ssa.PrimOp} {out out' : alloc.vec.Vec Std.
             fun k => absurd (congrArg UScalar.val k) (by decide),
             fun k => absurd (congrArg UScalar.val k) (by decide),
             fun k => absurd (congrArg UScalar.val k) (by decide),
-            fun k => absurd (congrArg UScalar.val k) (by decide)⟩
+            fun k => absurd (congrArg UScalar.val k) (by decide),
+      fun k => absurd (congrArg UScalar.val k) (by decide)⟩
         · by_cases h12 : op = .MapPutAssoc
           · subst h12; unfold BeamcCore.CertCheck.encode.serialize_prim BeamcCore.CertCheck.ssa.prim_opcode at h
             simp only [bind_ok, BeamcCore.CertCheck.ssa.PRIM_MAP_PUT_ASSOC] at h
@@ -2269,7 +2281,8 @@ theorem serialize_prim_admitted {op : ssa.PrimOp} {out out' : alloc.vec.Vec Std.
               fun _ => rfl,
               fun k => absurd (congrArg UScalar.val k) (by decide),
               fun k => absurd (congrArg UScalar.val k) (by decide),
-              fun k => absurd (congrArg UScalar.val k) (by decide)⟩
+              fun k => absurd (congrArg UScalar.val k) (by decide),
+      fun k => absurd (congrArg UScalar.val k) (by decide)⟩
           · by_cases h13 : op = .MapPutExact
             · subst h13; unfold BeamcCore.CertCheck.encode.serialize_prim BeamcCore.CertCheck.ssa.prim_opcode at h
               simp only [bind_ok, BeamcCore.CertCheck.ssa.PRIM_MAP_PUT_EXACT] at h
@@ -2281,7 +2294,8 @@ theorem serialize_prim_admitted {op : ssa.PrimOp} {out out' : alloc.vec.Vec Std.
                 fun k => absurd (congrArg UScalar.val k) (by decide),
                 fun _ => rfl,
                 fun k => absurd (congrArg UScalar.val k) (by decide),
-                fun k => absurd (congrArg UScalar.val k) (by decide)⟩
+                fun k => absurd (congrArg UScalar.val k) (by decide),
+      fun k => absurd (congrArg UScalar.val k) (by decide)⟩
             · by_cases h18 : op = .GetException
               · subst h18; unfold BeamcCore.CertCheck.encode.serialize_prim BeamcCore.CertCheck.ssa.prim_opcode at h
                 simp only [bind_ok, BeamcCore.CertCheck.ssa.PRIM_GET_EXCEPTION] at h
@@ -2293,7 +2307,8 @@ theorem serialize_prim_admitted {op : ssa.PrimOp} {out out' : alloc.vec.Vec Std.
                   fun k => absurd (congrArg UScalar.val k) (by decide),
                   fun k => absurd (congrArg UScalar.val k) (by decide),
                   fun _ => rfl,
-                  fun k => absurd (congrArg UScalar.val k) (by decide)⟩
+                  fun k => absurd (congrArg UScalar.val k) (by decide),
+      fun k => absurd (congrArg UScalar.val k) (by decide)⟩
               · by_cases h22 : op = .ReRaise
                 · subst h22; unfold BeamcCore.CertCheck.encode.serialize_prim at h
                   simp only [BeamcCore.CertCheck.ssa.prim_opcode, Std.bind_ok, BeamcCore.CertCheck.ssa.PRIM_RE_RAISE] at h
@@ -2305,17 +2320,32 @@ theorem serialize_prim_admitted {op : ssa.PrimOp} {out out' : alloc.vec.Vec Std.
                     fun k => absurd (congrArg UScalar.val k) (by decide),
                     fun k => absurd (congrArg UScalar.val k) (by decide),
                     fun k => absurd (congrArg UScalar.val k) (by decide),
-                    fun _ => rfl⟩
-                · obtain ⟨n2, n8, n10, n11, n12, n13, n18, n22⟩ :=
-                    serialize_prim_notAdm out h2 h8 h10 h11 h12 h13 h18 h22 code out' h
-                  exact ⟨fun k => absurd (by rw [k]; rfl) n2,
-                    fun k => absurd (by rw [k]; rfl) n8,
-                    fun k => absurd (by rw [k]; rfl) n10,
-                    fun k => absurd (by rw [k]; rfl) n11,
-                    fun k => absurd (by rw [k]; rfl) n12,
-                    fun k => absurd (by rw [k]; rfl) n13,
-                    fun k => absurd (by rw [k]; rfl) n18,
-                    fun k => absurd (by rw [k]; rfl) n22⟩
+                    fun _ => rfl,
+                    fun k => absurd (congrArg UScalar.val k) (by decide)⟩
+                · by_cases h49 : op = .NifStart
+                  · subst h49; unfold BeamcCore.CertCheck.encode.serialize_prim at h
+                    simp only [BeamcCore.CertCheck.ssa.prim_opcode, Std.bind_ok, BeamcCore.CertCheck.ssa.PRIM_NIF_START] at h
+                    have e := (Prod.mk.inj (Result.ok_injective h)).1; subst e
+                    exact ⟨fun k => absurd (congrArg UScalar.val k) (by decide),
+                      fun k => absurd (congrArg UScalar.val k) (by decide),
+                      fun k => absurd (congrArg UScalar.val k) (by decide),
+                      fun k => absurd (congrArg UScalar.val k) (by decide),
+                      fun k => absurd (congrArg UScalar.val k) (by decide),
+                      fun k => absurd (congrArg UScalar.val k) (by decide),
+                      fun k => absurd (congrArg UScalar.val k) (by decide),
+                      fun k => absurd (congrArg UScalar.val k) (by decide),
+                      fun _ => rfl⟩
+                  · obtain ⟨n2, n8, n10, n11, n12, n13, n18, n22, n49⟩ :=
+                      serialize_prim_notAdm out h2 h8 h10 h11 h12 h13 h18 h22 h49 code out' h
+                    exact ⟨fun k => absurd (by rw [k]; rfl) n2,
+                      fun k => absurd (by rw [k]; rfl) n8,
+                      fun k => absurd (by rw [k]; rfl) n10,
+                      fun k => absurd (by rw [k]; rfl) n11,
+                      fun k => absurd (by rw [k]; rfl) n12,
+                      fun k => absurd (by rw [k]; rfl) n13,
+                      fun k => absurd (by rw [k]; rfl) n18,
+                      fun k => absurd (by rw [k]; rfl) n22,
+                      fun k => absurd (by rw [k]; rfl) n49⟩
 
 /-- `prim_key`'s code of a primitive with an admitted row names one of the seven. -/
 theorem prim_key_admitted {op : ssa.PrimOp} {code : Std.U32} {key : alloc.vec.Vec Std.U64}
@@ -2327,7 +2357,8 @@ theorem prim_key_admitted {op : ssa.PrimOp} {code : Std.U32} {key : alloc.vec.Ve
     (code = 12#u32 → op = .MapPutAssoc) ∧
     (code = 13#u32 → op = .MapPutExact) ∧
     (code = 18#u32 → op = .GetException) ∧
-    (code = 22#u32 → op = .ReRaise) := by
+    (code = 22#u32 → op = .ReRaise) ∧
+    (code = 49#u32 → op = .NifStart) := by
   unfold BeamcCore.CertCheck.encode.prim_key at h
   obtain ⟨⟨c, payload⟩, hs, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   try dsimp only at h
@@ -2344,7 +2375,7 @@ theorem prim_key_exc {op : ssa.PrimOp} {code : Std.U32} {key : alloc.vec.Vec Std
     (code = 10#u32 → ∃ sz idxs ip, op = .UpdateRecord sz idxs ip) ∧
     (code = 18#u32 → op = .GetException) ∧ (code = 22#u32 → op = .ReRaise) := by
   have a := prim_key_admitted h
-  exact ⟨a.2.2.1, a.2.2.2.2.2.2.1, a.2.2.2.2.2.2.2⟩
+  exact ⟨a.2.2.1, a.2.2.2.2.2.2.1, a.2.2.2.2.2.2.2.1⟩
 
 set_option maxHeartbeats 800000 in
 private theorem prim_defs_ok_unwrap {dsts : Slice ssa.ValId} {op : ssa.PrimOp} {args : Slice ssa.ValId}
@@ -2454,11 +2485,12 @@ theorem prim_defs_ok_spec {dsts : Slice ssa.ValId} {op : ssa.PrimOp} {args : Sli
        (op = .MapPutAssoc ∧ dsts.val.length = 1) ∨
        (op = .MapPutExact ∧ dsts.val.length = 1) ∨
        (op = .GetException ∧ dsts.val.length = 3) ∨
-       (op = .ReRaise ∧ dsts.val.length = 0)) := by
+       (op = .ReRaise ∧ dsts.val.length = 0) ∨
+       (op = .NifStart ∧ dsts.val.length = 1)) := by
   obtain ⟨code, key, r, hkey, ho, hbo, hm⟩ := prim_defs_ok_unwrap h
   obtain ⟨-, -, c⟩ := prim_row_ok ho r rfl
   have ak := prim_key_admitted hkey
-  rcases c with ⟨c, hr, hbof⟩ | ⟨c, hr, hbof⟩ | ⟨c, hr, hbof⟩ | ⟨c, hr, _⟩ | ⟨c, hr, hbof⟩ | ⟨c, hr, hbof⟩ | ⟨c, hr, hbof⟩ | ⟨c, hr, hbof⟩
+  rcases c with ⟨c, hr, hbof⟩ | ⟨c, hr, hbof⟩ | ⟨c, hr, hbof⟩ | ⟨c, hr, _⟩ | ⟨c, hr, hbof⟩ | ⟨c, hr, hbof⟩ | ⟨c, hr, hbof⟩ | ⟨c, hr, hbof⟩ | ⟨c, hr, hbof⟩
   · rw [hr] at hm
     have ev : dsts.val.length = 1 := by
       calc dsts.val.length = (Slice.len dsts).val := by simp [Slice.length]
@@ -2513,7 +2545,12 @@ theorem prim_defs_ok_spec {dsts : Slice ssa.ValId} {op : ssa.PrimOp} {args : Sli
       calc dsts.val.length = (Slice.len dsts).val := by simp [Slice.len_val, Slice.length]
         _ = i1.val := by rw [he]
         _ = 0 := by rw [← Result.ok_injective hi1]; scalar_tac
-    exact ⟨(fun hf => by have := hbo hf; rw [hbof] at this; cases this), .inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨ak.2.2.2.2.2.2.2 c, ev⟩))))))⟩
+    exact ⟨(fun hf => by have := hbo hf; rw [hbof] at this; cases this), .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨ak.2.2.2.2.2.2.2.1 c, ev⟩)))))))⟩
+  · rw [hr] at hm
+    have ev : dsts.val.length = 1 := by
+      calc dsts.val.length = (Slice.len dsts).val := by simp [Slice.length]
+        _ = 1 := by rw [hm.1]; rfl
+    exact ⟨(fun hf => by have := hbo hf; rw [hbof] at this; cases this), .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨ak.2.2.2.2.2.2.2.2 c, ev⟩)))))))⟩
 
 /-- **Map-primitive arity enforced by `prim_defs_ok`**: `HasMapFields` takes at least one operand, and
 `MapPutAssoc`/`MapPutExact` take an odd number of operands. -/
@@ -2524,7 +2561,7 @@ theorem prim_defs_ok_map_arity {dsts : Slice ssa.ValId} {op : ssa.PrimOp} {args 
   obtain ⟨code, key, r, hkey, ho, -, hm⟩ := prim_defs_ok_unwrap h
   obtain ⟨-, -, c⟩ := prim_row_ok ho r rfl
   have ak := prim_key_admitted hkey
-  rcases c with ⟨c, hr, _⟩ | ⟨c, hr, _⟩ | ⟨c, hr, _⟩ | ⟨c, hr, _⟩ | ⟨c, hr, _⟩ | ⟨c, hr, _⟩ | ⟨c, hr, _⟩ | ⟨c, hr, _⟩
+  rcases c with ⟨c, hr, _⟩ | ⟨c, hr, _⟩ | ⟨c, hr, _⟩ | ⟨c, hr, _⟩ | ⟨c, hr, _⟩ | ⟨c, hr, _⟩ | ⟨c, hr, _⟩ | ⟨c, hr, _⟩ | ⟨c, hr, _⟩
   · have hop : op = .IsFunctionArity := ak.1 c; subst hop
     exact ⟨(fun h' => by cases h'), (fun h' => by rcases h' with h' | h' <;> cases h')⟩
   · have hop : op = .HasMapFields := ak.2.1 c; subst hop; rw [hr] at hm
@@ -2564,7 +2601,9 @@ theorem prim_defs_ok_map_arity {dsts : Slice ssa.ValId} {op : ssa.PrimOp} {args 
       _ = 1 := by rw [heq]; rfl
   · have hop : op = .GetException := ak.2.2.2.2.2.2.1 c; subst hop
     exact ⟨(fun h' => by cases h'), (fun h' => by rcases h' with h' | h' <;> cases h')⟩
-  · have hop : op = .ReRaise := ak.2.2.2.2.2.2.2 c; subst hop
+  · have hop : op = .ReRaise := ak.2.2.2.2.2.2.2.1 c; subst hop
+    exact ⟨(fun h' => by cases h'), (fun h' => by rcases h' with h' | h' <;> cases h')⟩
+  · have hop : op = .NifStart := ak.2.2.2.2.2.2.2.2 c; subst hop
     exact ⟨(fun h' => by cases h'), (fun h' => by rcases h' with h' | h' <;> cases h')⟩
 
 /-- **Loop invariant of `map_prim_args_ok_loop`**: returning `(f1, true)` implies `f1 = f` and every operand is `.Term`. -/
@@ -2896,9 +2935,10 @@ theorem wrap_ext_map_get_some {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
 theorem extRecipe_exc {f : ssa.SsaFunction} {d a : alloc.vec.Vec ssa.ValId} {op : ssa.PrimOp}
     {x : Option ssa.BlockId} {args : List Nat}
     (h : op = .IsFunctionArity ∨ op = .HasMapFields ∨ (∃ sz idxs ip, op = .UpdateRecord sz idxs ip) ∨
-      op = .MapGetElements ∨ op = .MapPutAssoc ∨ op = .MapPutExact ∨ op = .GetException ∨ op = .ReRaise) :
+      op = .MapGetElements ∨ op = .MapPutAssoc ∨ op = .MapPutExact ∨ op = .GetException ∨ op = .ReRaise ∨
+      op = .NifStart) :
     extRecipe f (.Prim d op a x) args = .unsupported := by
-  rcases h with rfl | rfl | ⟨sz, idxs, ip, rfl⟩ | rfl | rfl | rfl | rfl | rfl <;>
+  rcases h with rfl | rfl | ⟨sz, idxs, ip, rfl⟩ | rfl | rfl | rfl | rfl | rfl | rfl <;>
     simp only [extRecipe, baseRecipe] <;> (repeat' split) <;>
     first | rfl | simp_all
 
@@ -2911,7 +2951,8 @@ theorem prim_ext_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ar
       RecipeR (absArena ar) (recipe f (.Prim d o a x) (args.val.map (·.val))) (absArena ar') (absInstrSym r)) := by
   have e := ext_realizes h nov bound
   by_cases hop : o = .IsFunctionArity ∨ o = .HasMapFields ∨ (∃ sz idxs ip, o = .UpdateRecord sz idxs ip) ∨
-      o = .MapGetElements ∨ o = .MapPutAssoc ∨ o = .MapPutExact ∨ o = .GetException ∨ o = .ReRaise
+      o = .MapGetElements ∨ o = .MapPutAssoc ∨ o = .MapPutExact ∨ o = .GetException ∨ o = .ReRaise ∨
+      o = .NifStart
   · refine ⟨e.1, .inl ?_⟩
     rcases e.2 with k | rr
     · exact k
@@ -2928,7 +2969,8 @@ theorem prim_ext_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ar
         | exact absurd (.inr (.inr (.inr (.inr (.inl rfl))))) hop
         | exact absurd (.inr (.inr (.inr (.inr (.inr (.inl rfl)))))) hop
         | exact absurd (.inr (.inr (.inr (.inr (.inr (.inr (.inl rfl))))))) hop
-        | exact absurd (.inr (.inr (.inr (.inr (.inr (.inr (.inr rfl))))))) hop
+        | exact absurd (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl rfl)))))))) hop
+        | exact absurd (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr rfl)))))))) hop
     rw [er]
     exact e
 
@@ -3022,7 +3064,7 @@ theorem instr_sym_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {i
           refine ⟨rfl, ?_⟩
           simp [absInstrSym, absKind, ev, none_val]
         rcases (prim_defs_ok_spec hd).2 with ⟨rfl, hl⟩ | ⟨rfl, hl⟩ | ⟨⟨sz, idxs, ip, rfl⟩, hl⟩ | ⟨rfl, hge, hl⟩ |
-            ⟨rfl, hl⟩ | ⟨rfl, hl⟩ | ⟨rfl, hl⟩ | ⟨rfl, hl⟩
+            ⟨rfl, hl⟩ | ⟨rfl, hl⟩ | ⟨rfl, hl⟩ | ⟨rfl, hl⟩ | ⟨rfl, hl⟩
         · rw [BeamcProofs.Ssa.deref_val] at hl
           simpa [recipe, hl] using done_
         · rw [BeamcProofs.Ssa.deref_val] at hl
@@ -3031,6 +3073,8 @@ theorem instr_sym_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {i
           simpa [recipe, hl] using done_
         · rw [BeamcProofs.Ssa.deref_val] at hl hge
           simpa [recipe, hl, hge] using done_
+        · rw [BeamcProofs.Ssa.deref_val] at hl
+          simpa [recipe, hl] using done_
         · rw [BeamcProofs.Ssa.deref_val] at hl
           simpa [recipe, hl] using done_
         · rw [BeamcProofs.Ssa.deref_val] at hl
@@ -3051,12 +3095,13 @@ theorem instr_sym_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {i
             (absInstrSym (ssa_sym.ssa.InstrSym.mk .Effect v BeamcCore.CertCheck.ssa_sym.sym.NONE (some e))) := by
           refine ⟨rfl, ?_⟩
           simp [absInstrSym, absKind, ev, none_val]
-        rcases (prim_defs_ok_spec hd).2 with h' | h' | h' | ⟨-, hge, hl⟩ | h' | h' | h' | h'
+        rcases (prim_defs_ok_spec hd).2 with h' | h' | h' | ⟨-, hge, hl⟩ | h' | h' | h' | h' | h'
         · cases h'.1
         · cases h'.1
         · obtain ⟨_, _, _, hc⟩ := h'.1; cases hc
         · simp only [BeamcProofs.Ssa.deref_val] at hl hge
           simpa [recipe, hl, hge] using done_
+        · cases h'.1
         · cases h'.1
         · cases h'.1
         · cases h'.1
@@ -5215,6 +5260,41 @@ theorem sound_new_rows (runtime : Runtime World) (p : Program) (s : State World)
           subst lowered
           exact ⟨pargs.val.map (operand entry), by simp [effectArgs, hdl],
             mapM_read_of_argsDenote operands⟩
+        · simp [hlen] at rr; exact sound_unsupported runtime p s rr.2
+    case NifStart =>
+      simp only [recipe] at rr
+      cases fl with
+      | some _ => simp at rr; exact sound_unsupported runtime p s rr.2
+      | none =>
+        by_cases hlen : dsts.val.length = 1
+        · simp only [Option.isNone_none, hlen, decide_true, Bool.and_self, ↓reduceIte] at rr
+          obtain ⟨rfl, rfl⟩ := rr
+          obtain ⟨dst, hd⟩ := List.length_eq_one_iff.mp hlen
+          rcases hpl : pargs.val with _ | ⟨modId, _ | ⟨funId, _ | ⟨arityId, _ | ⟨_, _⟩⟩⟩⟩
+          · simp [instrExt, callEdge, instr, prim, primExt, primitiveWithOperands,
+              Internal.continuation, hpl, hd] at lowered
+          · simp [instrExt, callEdge, instr, prim, primExt, primitiveWithOperands,
+              Internal.continuation, hpl, hd] at lowered
+          · simp [instrExt, callEdge, instr, prim, primExt, primitiveWithOperands,
+              Internal.continuation, hpl, hd] at lowered
+          · cases hbx : boolRep f [dst] with
+            | none =>
+              simp [instrExt, callEdge, instr, prim, primExt, hbx,
+                Internal.continuation, hpl, hd] at lowered
+            | some boxed =>
+              have hl : instrExt names f base entry (.Prim dsts .NifStart pargs none)
+                  link resume = some (.ext (.nifStart (operand entry modId) (operand entry funId)
+                    (operand entry arityId) (((nifArgs f [dst]).getD entry).map (operand entry))
+                    [slot entry dst] boxed)) := by
+                simp [instrExt, callEdge, instr, prim, primExt, hbx,
+                  Internal.continuation, hpl, hd]
+              rw [hl, Option.some.injEq] at lowered
+              subst lowered
+              exact ⟨[operand entry modId, operand entry funId, operand entry arityId],
+                by simp [effectArgs, hd],
+                by simpa [symOperands, instrOperands, hpl] using mapM_read_of_argsDenote operands⟩
+          · simp [instrExt, callEdge, instr, prim, primExt, primitiveWithOperands,
+              Internal.continuation, hpl, hd] at lowered
         · simp [hlen] at rr; exact sound_unsupported runtime p s rr.2
     all_goals first
       | (

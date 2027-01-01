@@ -791,6 +791,7 @@ def primMapPutAssoc : Nat := 12
 def primMapPutExact : Nat := 13
 def primGetException : Nat := 18
 def primReRaise : Nat := 22
+def primNifStart : Nat := 49
 
 /-- `beamc_core::abi_names::PRIM_BRANCH_ONLY`: bit 32 of `CallRt Prim`'s count argument marks a
 branch-only `MapGetElements` (returns 0 without raising on a missing map or key). -/
@@ -1727,7 +1728,16 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
                   FullRepr (heapView arch prog s') (ctxWord abi s' (.xReg 0)) (.tuple updated)
                 | none => s'.m.regs arch.retReg = 0 ∧ ExcOf arch abi prog s' ⟨.error, .atom atomBadarg, .nil⟩
               else s'.m.regs arch.retReg = 0 ∧ ExcOf arch abi prog s' ⟨.error, .atom atomBadarg, .nil⟩
-            | _ => s'.m.regs arch.retReg = 0 ∧ ExcOf arch abi prog s' ⟨.error, .atom atomBadarg, .nil⟩))
+            | _ => s'.m.regs arch.retReg = 0 ∧ ExcOf arch abi prog s' ⟨.error, .atom atomBadarg, .nil⟩) ∨
+      (prog.primOf (arch.arg s.m 1).toNat = some primNifStart ∧ arch.arg s.m 2 = 3 ∧
+        ∃ mv fv av, FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 0)) mv ∧
+          FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 1)) fv ∧
+          FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 2)) av ∧
+          (match mv, fv, av with
+           | .atom m, .atom f, .int n =>
+             0 ≤ n → n ≤ 255 → runtime.nifLoaded s.proc.world m f n.toNat = false
+           | _, _, _ => True) ∧
+          s'.m.regs arch.retReg = 0))
   | .bsStartMatch, s, tr, w₁, s' =>
     tr = [] ∧ w₁ = s.proc.world ∧
     (arch.arg s.m 1).toNat % 8 = 0 ∧ (s.m.regs arch.spReg).toNat ≤ (arch.arg s.m 1).toNat ∧
@@ -1864,7 +1874,11 @@ def RowSem.pre (arch : Arch) (abi : Abi) (prog : Prog) : RowSem → State W → 
             vals.length = idxs.length ∧
             FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 0)) t ∧
             ∀ k (hk : k < vals.length),
-              FullRepr (heapView arch prog s) (ctxWord abi s (.xReg (1 + k))) vals[k])
+              FullRepr (heapView arch prog s) (ctxWord abi s (.xReg (1 + k))) vals[k]) ∨
+      (prog.primOf (arch.arg s.m 1).toNat = some primNifStart ∧ arch.arg s.m 2 = 3 ∧
+        ∃ mv fv av, FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 0)) mv ∧
+          FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 1)) fv ∧
+          FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 2)) av)
   | .bsStartMatch, s =>
     (arch.arg s.m 1).toNat % 8 = 0 ∧ (s.m.regs arch.spReg).toNat ≤ (arch.arg s.m 1).toNat ∧
     (arch.arg s.m 1).toNat + 32 +
@@ -2012,7 +2026,7 @@ theorem RowSem.pre_of_holds {arch : Arch} {abi : Abi} {prog : Prog} {runtime : R
     obtain ⟨dest, msg, -, h1, h2, -⟩ := h
     exact ⟨dest, msg, h1, h2⟩
   | prim =>
-    obtain ⟨-, -, h1 | h2 | hifa | h3 | h4 | h5 | h6 | h7⟩ := h
+    obtain ⟨-, -, h1 | h2 | hifa | h3 | h4 | h5 | h6 | h7 | hns⟩ := h
     · obtain ⟨hp, hn, e, he, ht, -⟩ := h1
       exact .inl ⟨hp, hn, e, he, ht⟩
     · obtain ⟨hp, hn, cls, reason, hr, hf, -⟩ := h2
@@ -2028,7 +2042,9 @@ theorem RowSem.pre_of_holds {arch : Arch} {abi : Abi} {prog : Prog} {runtime : R
     · obtain ⟨hp, hge, hle, hodd, args, hargs, -⟩ := h6
       exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨hp, hge, hle, hodd, args, hargs⟩))))))
     · obtain ⟨hp, sz, idxs, hpay, hbd, hn, t, vals, hlen, ht, hvals, -⟩ := h7
-      exact .inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨hp, sz, idxs, hpay, hbd, hn, t, vals, hlen, ht, hvals⟩))))))
+      exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨hp, sz, idxs, hpay, hbd, hn, t, vals, hlen, ht, hvals⟩)))))))
+    · obtain ⟨hp, hn, mv, fv, av, h1, h2, h3, -⟩ := hns
+      exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨hp, hn, mv, fv, av, h1, h2, h3⟩)))))))
   | bsStartMatch =>
     obtain ⟨-, -, ha, hs, hub, hv⟩ := h; exact ⟨ha, hs, hub, hv⟩
   | bsMatch =>

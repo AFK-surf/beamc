@@ -349,6 +349,26 @@ theorem notFunArity_of_ne_prim {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs
   cases h'
   exact hs rfl
 
+/-- **The producer's call is not a `NifStart` primitive (`CallRt Prim` with descriptor code `49`).** -/
+def NotNifStart {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)} {atoms : Slice String}
+    (cl : Call mf sigs atoms) : Prop :=
+  ∀ n0 r1 key, cl.op = .CallRt .Prim n0 → cl.pB.ri.args.val[1]? = some r1 →
+    mach_verify.segprod.prim_desc_before mf cl.pos r1 = ok (some (49#u32, key)) → False
+
+theorem notNifStart_func {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)} {atoms : Slice String}
+    {cl : Call mf sigs atoms} {f n : U32} (h : cl.op = .CallFunc f n) : NotNifStart cl := by
+  intro n0 _ _ h' _ _
+  rw [h] at h'
+  cases h'
+
+theorem notNifStart_of_ne_prim {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)} {atoms : Slice String}
+    {cl : Call mf sigs atoms} {s : beamc_core.mach.RtSym} {n : U32}
+    (h : cl.op = .CallRt s n) (hs : s ≠ .Prim) : NotNifStart cl := by
+  intro n0 _ _ h' _ _
+  rw [h] at h'
+  cases h'
+  exact hs rfl
+
 set_option maxHeartbeats 2000000 in
 /-- **Only `Prim` has barrier `B_PRIM` (`7`) in `RT_ENTRIES`.** -/
 private theorem row_prim {nt : BeamcCore.Mach.abi_names.native_thunk.NativeThunk}
@@ -499,7 +519,7 @@ private theorem notFunArity_from {W : SegCalls} {ci : Usize} {steps : List SymSt
           rw [List.getElem?_eq_getElem h0] at hkey_head
           have e0 := Option.some.inj hkey_head
           rw [e0] at h2
-          rcases hcode_cases with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩
+          rcases hcode_cases with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩
           · exact nfa c hc n r1 imm h hr1 hdesc
           all_goals exact absurd h2 (by decide)
         · exfalso

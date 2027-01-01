@@ -163,10 +163,12 @@ Tail-called BIFs, third batch (lead 12-22; +6 in hello88: `persistent_term:put/2
 `ets:insert/2`, `ets:member/2` 1 each). They read a map's structure (the map argument, or a map inside
 a key, hashed and compared), which waited for `FullRepr` to say how beamrt lays a map out (`HEAPWF`,
 #2148). None puts a signal on its caller's own inbound queue nor changes how a queued one is handled
-(`fetch_commutes`, SF's audit 12-24, on #2294). That is for certified programs: they cannot call a NIF
-(`NifStart` is not admitted), so no stored term holds a resource with a destructor. Dropping the last
-reference to one, as `ets:insert/2` and `persistent_term:put/2` may, runs the destructor in the caller,
-and it may send to it: whoever admits `NifStart` looks at the two again (RC on #2294).
+(`fetch_commutes`, SF's audit 12-24, on #2294). That is for certified programs: `NifStart` only
+queries whether a NIF is loaded, and actual NIF calls remain gated by `certified::admitted` /
+`gated_nif` (fail-stop exit 78), so no stored term holds a resource with a destructor. Dropping the
+last reference to one, as `ets:insert/2` and `persistent_term:put/2` may, runs the destructor in
+the caller, and it may send to it: whoever admits a concrete NIF that can create a resource looks at
+the two again (RC on #2294).
 Probe evidence: `sfrows.erl` `bif_direct_rows3/0`, with flat and
 hashed maps, as argument and in keys; answers against OTP 29.1.2: `oracle_world`, no difference.
 * `maps:remove/2` (`b_maps_remove`, `map::remove`): the map without the key, the same map if it is not
@@ -746,6 +748,7 @@ def primAdmitted : List Nat := [
   13, -- PrimOp::MapPutExact (P3)
   18, -- PrimOp::GetException (P2)
   22, -- PrimOp::ReRaise (P2)
+  49, -- PrimOp::NifStart (V1b)
 ]
 
 end BeamcProofs.Spec

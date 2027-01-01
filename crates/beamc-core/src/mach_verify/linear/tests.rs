@@ -831,6 +831,7 @@ fn admitted_prims_match_the_lean_spec() {
         (PrimOp::MapPutExact, PrimResult::XRegs(1)),
         (PrimOp::GetException, PrimResult::XRegs(3)),
         (PrimOp::ReRaise, PrimResult::XRegs(0)),
+        (PrimOp::NifStart, PrimResult::Query),
     ];
     assert_eq!(ADMITTED_PRIMS.len(), ops.len());
     for (r, (op, res)) in ADMITTED_PRIMS.iter().zip(ops) {
@@ -854,6 +855,7 @@ fn prim_codes_match_the_lean_row() {
         ("primMapPutExact", PrimOp::MapPutExact),
         ("primGetException", PrimOp::GetException),
         ("primReRaise", PrimOp::ReRaise),
+        ("primNifStart", PrimOp::NifStart),
     ] {
         let line = alloc::format!("def {name} : Nat := {}\n", crate::encode::prim_key(&op).0);
         assert!(text.contains(&line), "MachEv.lean has no {line:?}");

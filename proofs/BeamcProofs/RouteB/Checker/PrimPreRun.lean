@@ -1,5 +1,6 @@
 import BeamcProofs.RouteB.Checker.CmpOperandsRun
 import BeamcProofs.RouteB.Checker.RtOutFunArity
+import BeamcProofs.RouteB.Checker.RtOutNifStart
 import BeamcProofs.RouteB.Checker.RtOutPrim
 
 /-!
@@ -190,7 +191,17 @@ theorem prim_here {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow} {s
       mach_verify.segprod.prim_desc_before (P.W g).mf cl.pos r1 = ok (some (2#u32, key)) ∧
       PrimQueryStep (P.W g) cl a n key xs ro ∧
       FullRepr (heapView P.arch P.prog s) (MachEv.xWord mabi s 0) fv ∧
-      FullRepr (heapView P.arch P.prog s) (MachEv.xWord mabi s 1) av) := by
+      FullRepr (heapView P.arch P.prog s) (MachEv.xWord mabi s 1) av) ∨
+    (∃ (ci : Usize) (m : Nat) (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (a : SymStep) (n : U32)
+      (key : alloc.vec.Vec U64) (xs : alloc.vec.Vec U32) (ro : alloc.vec.Vec opt_verify.seg.Loc)
+      (r1 : U8) (mv fv av : FullVal),
+      s.func = g ∧ (P.W g).C ci m = some cl ∧ cl.op = .CallRt .Prim k0 ∧ s.m.pc = cl.pos.val ∧
+      cl.pB.ri.args.val[1]? = some r1 ∧
+      mach_verify.segprod.prim_desc_before (P.W g).mf cl.pos r1 = ok (some (49#u32, key)) ∧
+      PrimNifQueryStep (P.W g) cl a n key xs ro ∧
+      FullRepr (heapView P.arch P.prog s) (MachEv.xWord mabi s 0) mv ∧
+      FullRepr (heapView P.arch P.prog s) (MachEv.xWord mabi s 1) fv ∧
+      FullRepr (heapView P.arch P.prog s) (MachEv.xWord mabi s 2) av) := by
   obtain ⟨hg, eC, pin, c0, cm, ma, pw, pi, ci, ar0, w0, y, psT, lits, tr, i, hb, hA, ct, -, ht, hr, -⟩ := h
   have F := S.facts g hg
   have SF := S.fn g hg
@@ -212,27 +223,41 @@ theorem prim_here {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow} {s
         -, hfv, hav, -⟩ :=
       BeamcProofs.RouteB.Checker.RtOutFunArity.prim_query_core (Reads.ofState s.m) S hg hA ht hpc hs hi hte hb hseen
         fa nnv hc hcop hr1 hdesc al8 hnc
-    exact .inr (.inr ⟨ci, _, _, a', n', key, xs', ro', r1, fv, av, tp.1.trans F.func, hc, hcop, hp, hr1, hdesc, B',
-      hfv, hav⟩)
+    exact .inr (.inr (.inl ⟨ci, _, _, a', n', key, xs', ro', r1, fv, av, tp.1.trans F.func, hc, hcop, hp, hr1, hdesc, B',
+      hfv, hav⟩))
   · have nfa : BeamcProofs.RouteB.Checker.CallResume.NotFunArity c :=
       fun _ r1 key _ hr1 hdesc => hfa ⟨r1, key, hr1, hdesc⟩
     have nfa_step := fun r1 key hr1 hdesc => hfa ⟨r1, key, hr1, hdesc⟩
-    rcases prim_step I (SF.table.noErr ci hs) hc hcop ha nfa_step with
-      ⟨code, nr, n, key, xs, ro, B⟩ | ⟨code, n, key, xs, ro, B⟩
-    · have hB0ne : (7#u32 : U32) ≠ mach_verify.segprod.B_BIFCMP := by unfold mach_verify.segprod.B_BIFCMP; decide
+    by_cases hns : ∃ r1 key, c.pB.ri.args.val[1]? = some r1 ∧
+        mach_verify.segprod.prim_desc_before (P.W g).mf c.pos r1 = ok (some (49#u32, key))
+    · obtain ⟨r1, key, hr1, hdesc⟩ := hns
+      obtain ⟨n, xs, ro, B⟩ := prim_nif_query_step I (SF.table.noErr ci hs) hc hcop ha hr1 hdesc
+      have hB0ne : (7#u32 : U32) ≠ mach_verify.segprod.B_BIFCMP := by unfold mach_verify.segprod.B_BIFCMP; decide
       obtain ⟨hpc, ar, ar2, st, st2, cur, cur2, step, op, imm, args, ps', hi, hte, fa, nnv, -⟩ :=
         barrier_next (Reads.ofState s.m) hA ct ht hr hs (by omega) ha B.kind hB0ne
-      obtain ⟨σ1, tr1, b, k, sb, ds, pop, us, -, pk, -, safe, Q, len, hcase, -⟩ :=
-        prim_core (Reads.ofState s.m) S hg hA ht hpc hs hi hte hb hseen fa nnv hc hcop nfa al8 hnc ha B
-      exact .inl ⟨ci, _, c, a, code, nr, n, key, xs, ro, σ1, b, k, sb, ds, pop, us, tp.1.trans F.func, hc, hcop, hp,
-        B, pk, safe, Q, len, hcase⟩
-    · have hB0ne : (7#u32 : U32) ≠ mach_verify.segprod.B_BIFCMP := by unfold mach_verify.segprod.B_BIFCMP; decide
-      obtain ⟨hpc, ar, ar2, st, st2, cur, cur2, step, op, imm, args, ps', hi, hte, fa, nnv, -⟩ :=
-        barrier_next (Reads.ofState s.m) hA ct ht hr hs (by omega) ha B.kind hB0ne
-      obtain ⟨σ1, tr1, b, k, sb, ds, pop, us, fl, -, pk, -, safe, Q, len, hmap, -, hmo, -⟩ :=
-        map_prim_core (Reads.ofState s.m) S hg hA ht hpc hs hi hte hb hseen fa nnv hc hcop al8 hnc ha B
-      exact .inr (.inl ⟨ci, _, c, a, code, n, key, xs, ro, σ1, b, k, sb, ds, pop, us, fl, tp.1.trans F.func, hc,
-        hcop, hp, B, pk, safe, Q, len, hmap, hmo.1, hmo.2.1⟩)
+      obtain ⟨a', n', xs', ro', _, _, _, _, _, _, _, _, _, _, _, mv, fv, av, ha', B', -, -, -, -, -, -, -, -, -, -, -, -,
+          -, -, -, hmv, hfv, hav, -⟩ :=
+        BeamcProofs.RouteB.Checker.RtOutNifStart.prim_nif_core (Reads.ofState s.m) S hg hA ht hpc hs hi hte hb hseen
+          fa nnv hc hcop hr1 hdesc al8 hnc
+      exact .inr (.inr (.inr ⟨ci, _, _, a', n', key, xs', ro', r1, mv, fv, av, tp.1.trans F.func, hc, hcop, hp, hr1,
+        hdesc, B', hmv, hfv, hav⟩))
+    · have nns_step := fun r1 key hr1 hdesc => hns ⟨r1, key, hr1, hdesc⟩
+      rcases prim_step I (SF.table.noErr ci hs) hc hcop ha nfa_step nns_step with
+        ⟨code, nr, n, key, xs, ro, B⟩ | ⟨code, n, key, xs, ro, B⟩
+      · have hB0ne : (7#u32 : U32) ≠ mach_verify.segprod.B_BIFCMP := by unfold mach_verify.segprod.B_BIFCMP; decide
+        obtain ⟨hpc, ar, ar2, st, st2, cur, cur2, step, op, imm, args, ps', hi, hte, fa, nnv, -⟩ :=
+          barrier_next (Reads.ofState s.m) hA ct ht hr hs (by omega) ha B.kind hB0ne
+        obtain ⟨σ1, tr1, b, k, sb, ds, pop, us, -, pk, -, safe, Q, len, hcase, -⟩ :=
+          prim_core (Reads.ofState s.m) S hg hA ht hpc hs hi hte hb hseen fa nnv hc hcop nfa al8 hnc ha B
+        exact .inl ⟨ci, _, c, a, code, nr, n, key, xs, ro, σ1, b, k, sb, ds, pop, us, tp.1.trans F.func, hc, hcop, hp,
+          B, pk, safe, Q, len, hcase⟩
+      · have hB0ne : (7#u32 : U32) ≠ mach_verify.segprod.B_BIFCMP := by unfold mach_verify.segprod.B_BIFCMP; decide
+        obtain ⟨hpc, ar, ar2, st, st2, cur, cur2, step, op, imm, args, ps', hi, hte, fa, nnv, -⟩ :=
+          barrier_next (Reads.ofState s.m) hA ct ht hr hs (by omega) ha B.kind hB0ne
+        obtain ⟨σ1, tr1, b, k, sb, ds, pop, us, fl, -, pk, -, safe, Q, len, hmap, -, hmo, -⟩ :=
+          map_prim_core (Reads.ofState s.m) S hg hA ht hpc hs hi hte hb hseen fa nnv hc hcop al8 hnc ha B
+        exact .inr (.inl ⟨ci, _, c, a, code, n, key, xs, ro, σ1, b, k, sb, ds, pop, us, fl, tp.1.trans F.func, hc,
+          hcop, hp, B, pk, safe, Q, len, hmap, hmo.1, hmo.2.1⟩)
 
 /-- **GUARD-PRE at `CallRt Prim`** (`GuardPreRun.RtPre` for that symbol): at every primitive call of a followed run the
 row's domain holds: a pending exception at `GetException`, a raw stack trace and a reason at `ReRaise`, and
@@ -292,7 +317,8 @@ theorem rtPre_prim {P : WProg World} {s0 : MachEv.State World} {σ0 : State Worl
       hcase⟩ |
     ⟨ci, m, cl, a, code, n1, key, xs, ro, σ1, bb, kb, sb, ds, pop, us, fl, hf, hC, hcop, hp, B, pk, safe, Q, len,
       hmap, hmo⟩ |
-    ⟨ci, m, cl, a, n1, key, xs, ro, r1, fv, av, hf, hC, hcop, hp, hr1, hdesc, B, hfv, hav⟩
+    ⟨ci, m, cl, a, n1, key, xs, ro, r1, fv, av, hf, hC, hcop, hp, hr1, hdesc, B, hfv, hav⟩ |
+    ⟨ci, m, cl, a, n1, key, xs, ro, r1, mv, fv, av, hf, hC, hcop, hp, hr1, hdesc, B, hmv, hfv, hav⟩
   · -- exception / UpdateRecord primitives (10 / 18 / 22)
     obtain ⟨r1, hr1, hdesc⟩ := B.desc
     obtain ⟨r2, cnt, hr2, hcnt, small, en⟩ := B.count
@@ -348,8 +374,8 @@ theorem rtPre_prim {P : WProg World} {s0 : MachEv.State World} {σ0 : State Worl
         have hx := S.call.xr
         omega
       obtain ⟨t, vals, valsLen, -, ht, hvals⟩ := updateRecord_args S hg Q safe ty hlen' hxr
-      refine Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr
-        ⟨named, sz.val, idxs.val.map (·.val), hpay, ?_, ?_, t, vals, ?_, ht, ?_⟩))))))
+      refine Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl
+        ⟨named, sz.val, idxs.val.map (·.val), hpay, ?_, ?_, t, vals, ?_, ht, ?_⟩)))))))
       · intro i hi
         obtain ⟨idx, hidx, rfl⟩ := List.mem_map.mp hi
         exact hbd idx hidx
@@ -498,5 +524,44 @@ theorem rtPre_prim {P : WProg World} {s0 : MachEv.State World} {σ0 : State Worl
     rw [MachEv.xWord_lt (i := 1) (show 1 < abiReal.xRegs by unfold abiReal; decide)] at hav
     rw [← x86, sem]
     exact Or.inr (Or.inr (Or.inl ⟨named, count, fv, av, hfv, hav⟩))
+  · -- query primitive (`NifStart`, 49)
+    obtain ⟨r1', hr1', hdesc'⟩ := B.desc
+    obtain ⟨r2, cnt, hr2, hcnt, small, en⟩ := B.count
+    have C := PO g hg ci m cl hC k hcop (49#u32) key r1' hr1' hdesc'
+    have line : ∀ j, j < cl.pos.val → Straight (P.W g).mf.ops.val j cl.pos.val →
+        ∃ ms : Nat → MState, LineRun (P.W g).mf.ops.val ms j cl.pos.val ∧ (τ.st n).m = ms cl.pos.val ∧
+          (τ.st n).m.env = P.prog.consts g := fun j hj str =>
+      BeamcProofs.RouteB.E2.lineRun_of_init (σ := τ.st) (ev := τ.ev) (K := n)
+        (fun q hq => τ.step q (hin.le hq)) (by rw [τ.start]; exact init) run hf F.code hp hj.le str
+        (fun l h => by
+          rw [cl.atOp, hcop] at h
+          cases h)
+        (fun cal h => by
+          rw [hf, hp] at hc
+          obtain rfl := Option.some.inj (hc.symm.trans h)
+          rw [next]
+          exact fun e => by cases e)
+    have named : P.prog.primOf (P.arch.arg (τ.st n).m 1).toNat = some MachEv.primNifStart := by
+      obtain ⟨j, hj, str, main⟩ := C.desc
+      obtain ⟨ms, lr, hm, henv⟩ := line j hj str
+      rw [hm] at henv ⊢
+      exact main ms lr henv
+    have count : P.arch.arg (τ.st n).m 2 = 3 := by
+      obtain ⟨j, hj, str, main⟩ := C.count r2 cnt hr2 hcnt
+      obtain ⟨ms, lr, hm, -⟩ := line j hj str
+      rw [hm, main ms lr]
+      apply BitVec.eq_of_toNat_eq
+      change cnt.val = 3
+      have h1 : n1.val = cnt.val := by
+        rw [en]
+        exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+      have h2 : n1.val = 3 := by rw [B.three]; rfl
+      omega
+    rw [MachEv.xWord_lt (i := 0) (show 0 < abiReal.xRegs by unfold abiReal; decide)] at hmv
+    rw [MachEv.xWord_lt (i := 1) (show 1 < abiReal.xRegs by unfold abiReal; decide)] at hfv
+    rw [MachEv.xWord_lt (i := 2) (show 2 < abiReal.xRegs by unfold abiReal; decide)] at hav
+    rw [← x86, sem]
+    exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr
+      ⟨named, count, mv, fv, av, hmv, hfv, hav⟩)))))))
 
 end BeamcProofs.RouteB.Checker.PrimPreRun

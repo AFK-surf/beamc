@@ -101,7 +101,7 @@ theorem runtimeR_same (w w' : Bool) (callerMod modAtom funAtom : Nat) (args : Li
 
 /-- R-RT-FETCH-APART of it: it answers every call the same in both worlds, and it never looks. -/
 theorem runtimeR_apart (pid : EntityId) : runtimeR.F0FetchApart pid atoms.val :=
-  Runtime.fetchApart_of_same runtimeR_same (fun _ _ _ _ _ => rfl) fun _ _ => rfl
+  Runtime.fetchApart_of_same runtimeR_same (fun _ _ _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ _ _ _ => rfl)
 
 /-- The sample's environment. -/
 noncomputable def envR : CutEnv Bool where

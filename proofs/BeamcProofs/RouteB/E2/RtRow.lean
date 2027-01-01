@@ -564,13 +564,13 @@ theorem prim_query_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.m
     refine ⟨hbar, by simp, fun _ => hb, args, ar1, hx, ws0', ar2', ws, ar3, roots, by simpa using hws, hxr, hroots, rfl⟩
 
 /-- **`prim_query_call`** on a `Query` row: one `Barrier row.barrier key args roots` step, writing
-`call_clobbers [cret]`, `bo = false`, and `n = 2` for `IsFunctionArity` (code `2`). -/
+`call_clobbers [cret]`, `bo = false`, `n = 2` for `IsFunctionArity` (code `2`), and `n = 3` for `NifStart` (code `49`). -/
 theorem prim_query_call_query_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Std.Usize} {s : Std.I64}
     {row : mach_verify.linear.table.AdmittedPrim} {key : alloc.vec.Vec Std.U64} {n : Std.U32} {bo : Bool}
     {o : mach_verify.segprod.Op} {ar' : BeamcCore.Opt.ssa_sym.sym.Arena} (hr : row.result = .Query)
     (h : mach_verify.segprod.prim_query_call p mf ar pos s row key n bo = ok (.Ok o, ar')) :
-    row.barrier ≠ 0#u32 ∧ bo = false ∧ (row.code = 2#u32 → n = 2#u32) ∧
+    row.barrier ≠ 0#u32 ∧ bo = false ∧ (row.code = 2#u32 → n = 2#u32) ∧ (row.code = 49#u32 → n = 3#u32) ∧
       ∃ args ar1, mach_verify.segprod.xreg_words ar n = ok (.Ok args, ar1) ∧
       ∃ ws ar2 roots, mach_verify.segprod.call_clobbers p ar1
           (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 p.ri.cret])) = ok (ws, ar2) ∧
@@ -595,6 +595,14 @@ theorem prim_query_call_query_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.
       · exact hn2
       · simp only [bne_iff_ne, ne_eq, hn2, not_false_eq_true, ite_true] at h
         have e := Result.ok_injective h; simp at e
+    have hn3_imp : row.code = 49#u32 → n = 3#u32 := by
+      intro hcode
+      rw [hcode] at h
+      simp only [show (49#u32 = 2#u32) ↔ False by decide, ite_false, ite_true] at h
+      by_cases hn3 : n = 3#u32
+      · exact hn3
+      · simp only [bne_iff_ne, ne_eq, hn3, not_false_eq_true, ite_true] at h
+        have e := Result.ok_injective h; simp at e
     replace h : (do
         let (r, ar1) ← mach_verify.segprod.xreg_words ar n
         let cf ← core.result.Result.Insts.CoreOpsTry.branch r
@@ -611,11 +619,8 @@ theorem prim_query_call_query_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.
             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
               mach_verify.segprod.Op (core.convert.FromSame Std.U16) residual
           ok (r1, ar1)) = ok (.Ok o, ar') := by
-      split at h
-      · split at h
-        · have e := Result.ok_injective h; simp at e
-        · exact h
-      · exact h
+      repeat' split at h
+      all_goals first | exact h | (have e := Result.ok_injective h; simp at e)
     obtain ⟨⟨rx, ar1⟩, hx, h⟩ := (bind_eq_ok _ _ _).mp h
     try dsimp only at h
     obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -641,7 +646,7 @@ theorem prim_query_call_query_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.
     have es : Array.to_slice (Array.make 1#usize [c]) = sl := by
       first | exact Result.ok_injective hsl | (simp only [lift] at hsl; exact Result.ok_injective hsl)
     subst ec es
-    exact ⟨hbar, rfl, hn2_imp, args, ar1, hx, ws, ar2, roots, hws, hroots, rfl⟩
+    exact ⟨hbar, rfl, hn2_imp, hn3_imp, args, ar1, hx, ws, ar2, roots, hws, hroots, rfl⟩
 
 /-- **`prim_query_call`** on an `XRegsTail` row (both `bo = true` branch-only and `bo = false` `exc_folds`). -/
 theorem prim_query_call_tail_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
@@ -762,7 +767,7 @@ theorem prim_row_call_bar {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.ma
     (h : mach_verify.segprod.prim_query_call p mf ar pos s row key n bo = ok (.Ok o, ar')) :
     ∃ args roots ws, o = .Step (.Barrier 7#u32 key args roots) ws := by
   rcases BeamcProofs.SsaSym.Ext.prim_row_result hr with hq | ht | ⟨nr, hx⟩
-  · obtain ⟨-, -, -, args, _, -, ws, _, roots, -, -, ho⟩ := prim_query_call_query_ok hq h
+  · obtain ⟨-, -, -, -, args, _, -, ws, _, roots, -, -, ho⟩ := prim_query_call_query_ok hq h
     rw [BeamcProofs.SsaSym.Ext.prim_row_bar hr] at ho
     exact ⟨args, roots, ws, ho⟩
   · obtain ⟨-, -, -, -, _, _, args, _, -, _, _, ws, _, roots, -, -, -, ho⟩ := prim_query_call_tail_ok ht h

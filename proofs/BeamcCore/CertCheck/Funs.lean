@@ -46666,8 +46666,8 @@ def certcheck_mach.finish_barrier
     Visibility: public -/
 @[global_simps, irreducible]
 def mach_verify.linear.table.ADMITTED_PRIMS
-  : Array mach_verify.linear.table.AdmittedPrim 8#usize :=
-  Array.make 8#usize [
+  : Array mach_verify.linear.table.AdmittedPrim 9#usize :=
+  Array.make 9#usize [
     {
       code := 2#u32,
       result := mach_verify.linear.table.PrimResult.Query,
@@ -46720,6 +46720,13 @@ def mach_verify.linear.table.ADMITTED_PRIMS
     {
       code := 22#u32,
       result := (mach_verify.linear.table.PrimResult.XRegs 0#u32),
+      collects := false,
+      barrier := mach_verify.linear.table.BAR_PRIM,
+      branch_only := false
+    },
+    {
+      code := 49#u32,
+      result := mach_verify.linear.table.PrimResult.Query,
       collects := false,
       barrier := mach_verify.linear.table.BAR_PRIM,
       branch_only := false
@@ -51766,6 +51773,136 @@ def certcheck_mach.path_check.is_fun_arity_prim
     | BeamcCore.Opt.ssa.PrimOp.BsCreateBin _ _ => ok false
     | BeamcCore.Opt.ssa.PrimOp.NifStart => ok false
 
+/-- [beamc_core::certcheck_mach::path_check::nif_start_types_ok]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.nif_start_types_ok
+  (f : BeamcCore.Opt.ssa.SsaFunction) (ins : BeamcCore.Opt.ssa.SsaInstr) : Result Bool := do
+  match ins with
+  | BeamcCore.Opt.ssa.SsaInstr.ConstSmall _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaInstr.ConstAtom _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaInstr.ConstNil _ => ok false
+  | BeamcCore.Opt.ssa.SsaInstr.ConstFloatBits _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaInstr.BoxI64 _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaInstr.Add _ _ _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaInstr.Sub _ _ _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaInstr.Mul _ _ _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaInstr.IntRem _ _ _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaInstr.CmpEq _ _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaInstr.CmpLt _ _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaInstr.MakeTuple _ _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaInstr.TupleGet _ _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaInstr.MakeCons _ _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaInstr.ConsHead _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaInstr.ConsTail _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaInstr.Send _ _ _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaInstr.RecvPeek _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaInstr.RecvWait _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaInstr.RecvRemove => ok false
+  | BeamcCore.Opt.ssa.SsaInstr.RedsCheck _ => ok false
+  | BeamcCore.Opt.ssa.SsaInstr.HeapCheck _ => ok false
+  | BeamcCore.Opt.ssa.SsaInstr.Line _ => ok false
+  | BeamcCore.Opt.ssa.SsaInstr.ConstLiteral _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaInstr.MakeFun _ _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaInstr.CallFun _ _ _ _ => ok false
+  | BeamcCore.Opt.ssa.SsaInstr.Prim dsts po args o =>
+    match po with
+    | BeamcCore.Opt.ssa.PrimOp.TypeTest _ => ok false
+    | BeamcCore.Opt.ssa.PrimOp.IsFunctionArity => ok false
+    | BeamcCore.Opt.ssa.PrimOp.TestArity _ => ok false
+    | BeamcCore.Opt.ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | BeamcCore.Opt.ssa.PrimOp.IsNativeRecord _ => ok false
+    | BeamcCore.Opt.ssa.PrimOp.IsRecordAccessible _ => ok false
+    | BeamcCore.Opt.ssa.PrimOp.Cmp _ => ok false
+    | BeamcCore.Opt.ssa.PrimOp.HasMapFields => ok false
+    | BeamcCore.Opt.ssa.PrimOp.TupleSetElement _ => ok false
+    | BeamcCore.Opt.ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | BeamcCore.Opt.ssa.PrimOp.MapGetElements => ok false
+    | BeamcCore.Opt.ssa.PrimOp.MapPutAssoc => ok false
+    | BeamcCore.Opt.ssa.PrimOp.MapPutExact => ok false
+    | BeamcCore.Opt.ssa.PrimOp.PutRecord _ _ _ => ok false
+    | BeamcCore.Opt.ssa.PrimOp.GetRecordElements _ => ok false
+    | BeamcCore.Opt.ssa.PrimOp.GetRecordField _ _ => ok false
+    | BeamcCore.Opt.ssa.PrimOp.GetException => ok false
+    | BeamcCore.Opt.ssa.PrimOp.CatchValue => ok false
+    | BeamcCore.Opt.ssa.PrimOp.BuildStacktrace => ok false
+    | BeamcCore.Opt.ssa.PrimOp.RawRaise => ok false
+    | BeamcCore.Opt.ssa.PrimOp.ReRaise => ok false
+    | BeamcCore.Opt.ssa.PrimOp.Raise _ => ok false
+    | BeamcCore.Opt.ssa.PrimOp.FloatFromTerm => ok false
+    | BeamcCore.Opt.ssa.PrimOp.FloatUnbox => ok false
+    | BeamcCore.Opt.ssa.PrimOp.FloatBox => ok false
+    | BeamcCore.Opt.ssa.PrimOp.FloatArith _ => ok false
+    | BeamcCore.Opt.ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | BeamcCore.Opt.ssa.PrimOp.FloatCmp _ => ok false
+    | BeamcCore.Opt.ssa.PrimOp.FloatTrunc _ _ => ok false
+    | BeamcCore.Opt.ssa.PrimOp.IntBitOp _ => ok false
+    | BeamcCore.Opt.ssa.PrimOp.Bif _ _ _ => ok false
+    | BeamcCore.Opt.ssa.PrimOp.CheckTimeout => ok false
+    | BeamcCore.Opt.ssa.PrimOp.RecvNext => ok false
+    | BeamcCore.Opt.ssa.PrimOp.RecvTimeout => ok false
+    | BeamcCore.Opt.ssa.PrimOp.RecvMarkerReserve => ok false
+    | BeamcCore.Opt.ssa.PrimOp.RecvMarkerBind => ok false
+    | BeamcCore.Opt.ssa.PrimOp.RecvMarkerUse => ok false
+    | BeamcCore.Opt.ssa.PrimOp.RecvMarkerClear => ok false
+    | BeamcCore.Opt.ssa.PrimOp.BsStartMatch => ok false
+    | BeamcCore.Opt.ssa.PrimOp.BsGetPosition => ok false
+    | BeamcCore.Opt.ssa.PrimOp.BsSetPosition => ok false
+    | BeamcCore.Opt.ssa.PrimOp.BsGetTail => ok false
+    | BeamcCore.Opt.ssa.PrimOp.BsTestTail _ => ok false
+    | BeamcCore.Opt.ssa.PrimOp.BsTestUnit _ => ok false
+    | BeamcCore.Opt.ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | BeamcCore.Opt.ssa.PrimOp.BsEnsureExactly _ => ok false
+    | BeamcCore.Opt.ssa.PrimOp.BsMatchString _ _ => ok false
+    | BeamcCore.Opt.ssa.PrimOp.BsEqual _ _ => ok false
+    | BeamcCore.Opt.ssa.PrimOp.BsGet _ _ _ => ok false
+    | BeamcCore.Opt.ssa.PrimOp.BsSkip _ _ _ => ok false
+    | BeamcCore.Opt.ssa.PrimOp.BsInitWritable => ok false
+    | BeamcCore.Opt.ssa.PrimOp.BsCreateBin _ _ => ok false
+    | BeamcCore.Opt.ssa.PrimOp.NifStart =>
+      match o with
+      | none =>
+        let i := alloc.vec.Vec.len dsts
+        if i = 1#usize
+        then
+          let i1 := alloc.vec.Vec.len args
+          if i1 = 3#usize
+          then
+            let vi ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                BeamcCore.Opt.ssa.ValId) dsts 0#usize
+            let b ← certcheck_mach.path_check.val_ty_is f vi BeamcCore.Opt.ssa.ValType.Bool
+            if b
+            then
+              let vi1 ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  BeamcCore.Opt.ssa.ValId) args 0#usize
+              let b1 ←
+                certcheck_mach.path_check.val_ty_is f vi1 BeamcCore.Opt.ssa.ValType.Term
+              if b1
+              then
+                let vi2 ←
+                  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                    BeamcCore.Opt.ssa.ValId) args 1#usize
+                let b2 ←
+                  certcheck_mach.path_check.val_ty_is f vi2 BeamcCore.Opt.ssa.ValType.Term
+                if b2
+                then
+                  let vi3 ←
+                    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                      BeamcCore.Opt.ssa.ValId) args 2#usize
+                  certcheck_mach.path_check.val_ty_is f vi3 BeamcCore.Opt.ssa.ValType.Term
+                else ok false
+              else ok false
+            else ok false
+          else ok false
+        else ok false
+      | some _ => ok false
+
 /-- [beamc_core::certcheck_mach::path_check::barrier_prim_types_ok]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 def certcheck_mach.path_check.barrier_prim_types_ok
@@ -51868,7 +52005,106 @@ def certcheck_mach.path_check.barrier_prim_types_ok
       ok (BeamcCore.Opt.ssa.SsaInstr.Prim v po v1 o1, b1)
   if b
   then certcheck_mach.path_check.fun_arity_types_ok f ins1
-  else ok true
+  else
+    let (ins2, b1) ←
+      match ins1 with
+      | BeamcCore.Opt.ssa.SsaInstr.ConstSmall _ _ => ok (ins1, false)
+      | BeamcCore.Opt.ssa.SsaInstr.ConstAtom _ _ => ok (ins1, false)
+      | BeamcCore.Opt.ssa.SsaInstr.ConstNil _ => ok (ins1, false)
+      | BeamcCore.Opt.ssa.SsaInstr.ConstFloatBits _ _ => ok (ins1, false)
+      | BeamcCore.Opt.ssa.SsaInstr.BoxI64 _ _ => ok (ins1, false)
+      | BeamcCore.Opt.ssa.SsaInstr.UnboxI64 _ _ _ => ok (ins1, false)
+      | BeamcCore.Opt.ssa.SsaInstr.Add _ _ _ _ => ok (ins1, false)
+      | BeamcCore.Opt.ssa.SsaInstr.Sub _ _ _ _ => ok (ins1, false)
+      | BeamcCore.Opt.ssa.SsaInstr.Mul _ _ _ _ => ok (ins1, false)
+      | BeamcCore.Opt.ssa.SsaInstr.IntDiv _ _ _ _ => ok (ins1, false)
+      | BeamcCore.Opt.ssa.SsaInstr.IntRem _ _ _ _ => ok (ins1, false)
+      | BeamcCore.Opt.ssa.SsaInstr.CmpEq _ _ _ => ok (ins1, false)
+      | BeamcCore.Opt.ssa.SsaInstr.CmpLt _ _ _ => ok (ins1, false)
+      | BeamcCore.Opt.ssa.SsaInstr.MakeTuple _ _ _ => ok (ins1, false)
+      | BeamcCore.Opt.ssa.SsaInstr.TupleGet _ _ _ => ok (ins1, false)
+      | BeamcCore.Opt.ssa.SsaInstr.MakeCons _ _ _ => ok (ins1, false)
+      | BeamcCore.Opt.ssa.SsaInstr.ConsHead _ _ => ok (ins1, false)
+      | BeamcCore.Opt.ssa.SsaInstr.ConsTail _ _ => ok (ins1, false)
+      | BeamcCore.Opt.ssa.SsaInstr.CallDirect _ _ _ _ => ok (ins1, false)
+      | BeamcCore.Opt.ssa.SsaInstr.CallBif _ _ _ _ _ => ok (ins1, false)
+      | BeamcCore.Opt.ssa.SsaInstr.CallApply _ _ _ _ _ => ok (ins1, false)
+      | BeamcCore.Opt.ssa.SsaInstr.Send _ _ _ _ => ok (ins1, false)
+      | BeamcCore.Opt.ssa.SsaInstr.RecvPeek _ _ => ok (ins1, false)
+      | BeamcCore.Opt.ssa.SsaInstr.RecvWait _ _ => ok (ins1, false)
+      | BeamcCore.Opt.ssa.SsaInstr.RecvRemove => ok (BeamcCore.Opt.ssa.SsaInstr.RecvRemove, false)
+      | BeamcCore.Opt.ssa.SsaInstr.RedsCheck _ => ok (ins1, false)
+      | BeamcCore.Opt.ssa.SsaInstr.HeapCheck _ => ok (ins1, false)
+      | BeamcCore.Opt.ssa.SsaInstr.Line _ => ok (ins1, false)
+      | BeamcCore.Opt.ssa.SsaInstr.ConstLiteral _ _ => ok (ins1, false)
+      | BeamcCore.Opt.ssa.SsaInstr.MakeFun _ _ _ => ok (ins1, false)
+      | BeamcCore.Opt.ssa.SsaInstr.CallFun _ _ _ _ => ok (ins1, false)
+      | BeamcCore.Opt.ssa.SsaInstr.Prim v po v1 o =>
+        do
+        let (o1, b2) ←
+          match po with
+          | BeamcCore.Opt.ssa.PrimOp.TypeTest _ => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.IsFunctionArity => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.TestArity _ => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.IsTaggedTuple _ _ => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.IsNativeRecord _ => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.IsRecordAccessible _ => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.Cmp _ => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.HasMapFields => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.TupleSetElement _ => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.UpdateRecord _ _ _ => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.MapGetElements => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.MapPutAssoc => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.MapPutExact => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.PutRecord _ _ _ => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.GetRecordElements _ => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.GetRecordField _ _ => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.GetException => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.CatchValue => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.BuildStacktrace => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.RawRaise => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.ReRaise => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.Raise _ => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.FloatFromTerm => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.FloatUnbox => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.FloatBox => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.FloatArith _ => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.FloatArithUnchecked _ => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.FloatCmp _ => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.FloatTrunc _ _ => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.IntBitOp _ => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.Bif _ _ _ => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.CheckTimeout => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.RecvNext => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.RecvTimeout => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.RecvMarkerReserve => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.RecvMarkerBind => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.RecvMarkerUse => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.RecvMarkerClear => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.BsStartMatch => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.BsGetPosition => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.BsSetPosition => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.BsGetTail => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.BsTestTail _ => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.BsTestUnit _ => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.BsEnsureAtLeast _ _ => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.BsEnsureExactly _ => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.BsMatchString _ _ => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.BsEqual _ _ => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.BsGet _ _ _ => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.BsSkip _ _ _ => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.BsInitWritable => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.BsCreateBin _ _ => ok (o, false)
+          | BeamcCore.Opt.ssa.PrimOp.NifStart =>
+            do
+            let b3 ← match o with
+                       | none => ok true
+                       | some _ => ok false
+            ok (o, b3)
+        ok (BeamcCore.Opt.ssa.SsaInstr.Prim v po v1 o1, b2)
+    if b1
+    then certcheck_mach.path_check.nif_start_types_ok f ins2
+    else ok true
 
 /-- Trait implementation: [beamc_core::ssa_sym::ssa::{impl core::cmp::PartialEq<beamc_core::ssa_sym::ssa::Kind> for beamc_core::ssa_sym::ssa::Kind}]
     Source: 'crates/beamc-core/src/ssa_sym/ssa.rs' -/
@@ -106656,6 +106892,75 @@ def mach_verify.segprod.prim_query_call
           if n != 2#u32
           then ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, ar)
           else
+            if row.code = 49#u32
+            then
+              if n != 3#u32
+              then
+                ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, ar)
+              else
+                let (r, ar1) ← mach_verify.segprod.xreg_words ar n
+                let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+                match cf with
+                | core.ops.control_flow.ControlFlow.Continue val =>
+                  let cret ← lift (UScalar.cast .U32 p.ri.cret)
+                  let s1 ←
+                    lift (Array.to_slice (Array.make 1#usize [ cret ]))
+                  let (ws, ar2) ← mach_verify.segprod.call_clobbers p ar1 s1
+                  let (roots, ar3) ←
+                    mach_verify.segprod.call_roots p mf ar2 pos s
+                  ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
+                    (opt_verify.seg.StepKind.Barrier row.barrier key val roots)
+                    ws), ar3)
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  let r1 ←
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      mach_verify.segprod.Op (core.convert.FromSame Std.U16)
+                      residual
+                  ok (r1, ar1)
+            else
+              let (r, ar1) ← mach_verify.segprod.xreg_words ar n
+              let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+              match cf with
+              | core.ops.control_flow.ControlFlow.Continue val =>
+                let cret ← lift (UScalar.cast .U32 p.ri.cret)
+                let s1 ← lift (Array.to_slice (Array.make 1#usize [ cret ]))
+                let (ws, ar2) ← mach_verify.segprod.call_clobbers p ar1 s1
+                let (roots, ar3) ←
+                  mach_verify.segprod.call_roots p mf ar2 pos s
+                ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
+                  (opt_verify.seg.StepKind.Barrier row.barrier key val roots)
+                  ws), ar3)
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                let r1 ←
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    mach_verify.segprod.Op (core.convert.FromSame Std.U16)
+                    residual
+                ok (r1, ar1)
+        else
+          if row.code = 49#u32
+          then
+            if n != 3#u32
+            then ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, ar)
+            else
+              let (r, ar1) ← mach_verify.segprod.xreg_words ar n
+              let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+              match cf with
+              | core.ops.control_flow.ControlFlow.Continue val =>
+                let cret ← lift (UScalar.cast .U32 p.ri.cret)
+                let s1 ← lift (Array.to_slice (Array.make 1#usize [ cret ]))
+                let (ws, ar2) ← mach_verify.segprod.call_clobbers p ar1 s1
+                let (roots, ar3) ←
+                  mach_verify.segprod.call_roots p mf ar2 pos s
+                ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
+                  (opt_verify.seg.StepKind.Barrier row.barrier key val roots)
+                  ws), ar3)
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                let r1 ←
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    mach_verify.segprod.Op (core.convert.FromSame Std.U16)
+                    residual
+                ok (r1, ar1)
+          else
             let (r, ar1) ← mach_verify.segprod.xreg_words ar n
             let cf ← core.result.Result.Insts.CoreOpsTry.branch r
             match cf with
@@ -106674,23 +106979,6 @@ def mach_verify.segprod.prim_query_call
                   mach_verify.segprod.Op (core.convert.FromSame Std.U16)
                   residual
               ok (r1, ar1)
-        else
-          let (r, ar1) ← mach_verify.segprod.xreg_words ar n
-          let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-          match cf with
-          | core.ops.control_flow.ControlFlow.Continue val =>
-            let cret ← lift (UScalar.cast .U32 p.ri.cret)
-            let s1 ← lift (Array.to_slice (Array.make 1#usize [ cret ]))
-            let (ws, ar2) ← mach_verify.segprod.call_clobbers p ar1 s1
-            let (roots, ar3) ← mach_verify.segprod.call_roots p mf ar2 pos s
-            ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
-              (opt_verify.seg.StepKind.Barrier row.barrier key val roots) ws),
-              ar3)
-          | core.ops.control_flow.ControlFlow.Break residual =>
-            let r1 ←
-              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                mach_verify.segprod.Op (core.convert.FromSame Std.U16) residual
-            ok (r1, ar1)
   | mach_verify.linear.table.PrimResult.XRegs nr =>
     if row.barrier = 0#u32
     then ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, ar)

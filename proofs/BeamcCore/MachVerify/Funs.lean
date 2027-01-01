@@ -16028,7 +16028,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "binary"),
        function := (toStr "compile_pattern"),
        arity := 1#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,

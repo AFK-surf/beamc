@@ -128,7 +128,7 @@ theorem epochOk_close {X : CutCtx World} {ar arS : BeamcCore.Opt.ssa_sym.sym.Are
       b ∈ psS.bars.val → b.op = certcheck_mach.path_check.B_PRIM → b.epoch.val ≤ st.epoch.val →
       b.results.val = [cond] →
       (∃ h0 : 0 < b.imm.val.length,
-        UScalar.cast .U32 b.imm.val[0] = 2#u32 ∨ UScalar.cast .U32 b.imm.val[0] = 8#u32) →
+        UScalar.cast .U32 b.imm.val[0] = 2#u32 ∨ UScalar.cast .U32 b.imm.val[0] = 8#u32 ∨ UScalar.cast .U32 b.imm.val[0] = 49#u32) →
       ar.nodes.val[cond.val]? = some (.Val v) →
       X.f.val_types.val[v.val]? = some .Bool) :
     EpochOk X.linked X.f Es arS psS st.epoch := by

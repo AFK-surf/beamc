@@ -3973,7 +3973,7 @@ theorem recipe_ok {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : List Nat} {
              fun _ _ _ _ hf => by cases exc <;> (simp only [recipe, extRecipe, baseRecipe] at hf; split at hf <;> cases hf)⟩
     | Prim dsts op pargs fl =>
       cases op with
-      | IsFunctionArity | HasMapFields | UpdateRecord | MapGetElements | MapPutAssoc | MapPutExact | GetException | ReRaise =>
+      | IsFunctionArity | HasMapFields | UpdateRecord | MapGetElements | MapPutAssoc | MapPutExact | GetException | ReRaise | NifStart =>
         exact ⟨fun _ _ hp => by simp only [recipe] at hp; (split at hp <;> (try cases fl) <;> cases hp),
                fun _ _ _ _ hf => by simp only [recipe] at hf; (split at hf <;> (try cases fl) <;> cases hf)⟩
       | _ => exact h
@@ -5142,11 +5142,12 @@ theorem sym_nokey {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.
       | true =>
         exfalso
         rcases (prim_defs_ok_spec hb).2 with ⟨rfl, hl⟩ | ⟨rfl, hl⟩ | ⟨⟨_, _, _, rfl⟩, hl⟩ | ⟨rfl, hge, hl⟩ |
-            ⟨rfl, hl⟩ | ⟨rfl, hl⟩ | ⟨rfl, hl⟩ | ⟨rfl, hl⟩
+            ⟨rfl, hl⟩ | ⟨rfl, hl⟩ | ⟨rfl, hl⟩ | ⟨rfl, hl⟩ | ⟨rfl, hl⟩
         · rw [BeamcProofs.Ssa.deref_val] at hl; exact ne dsts.val (by simp [recipe, hl])
         · rw [BeamcProofs.Ssa.deref_val] at hl; exact ne dsts.val (by simp [recipe, hl])
         · rw [BeamcProofs.Ssa.deref_val] at hl; exact ne dsts.val (by simp [recipe, hl])
         · rw [BeamcProofs.Ssa.deref_val] at hge hl; exact ne dsts.val (by simp [recipe, hge, hl])
+        · rw [BeamcProofs.Ssa.deref_val] at hl; exact ne dsts.val (by simp [recipe, hl])
         · rw [BeamcProofs.Ssa.deref_val] at hl; exact ne dsts.val (by simp [recipe, hl])
         · rw [BeamcProofs.Ssa.deref_val] at hl; exact ne dsts.val (by simp [recipe, hl])
         · rw [BeamcProofs.Ssa.deref_val] at hl; exact ne dsts.val (by simp [recipe, hl])

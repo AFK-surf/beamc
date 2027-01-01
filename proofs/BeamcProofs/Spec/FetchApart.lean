@@ -46,6 +46,10 @@ inductive Runtime.Apart (runtime : Runtime World) (pid : EntityId) (commutes : N
 * `send`: a send has the same outcome on both. beamrt's `send_impl` fails by its destination alone, and a fetch changes
   no registered name.
 * `look`: the source's next look finds `msgs`, then what the machine's next look finds, and both end in one world.
+* `nifLoaded`: both worlds agree on whether a NIF is loaded for any MFA (`Drains` and `send` never modify the NIF table,
+  and `Runtime.Apart.builtin` runs the same `(callerMod, modAtom, funAtom, args)` on both sides; even though
+  `erlang:load_nif/2` is in `f0Builtins`, `b_load_nif`'s update to `nifLoaded` depends only on the caller module and
+  current loaded state, never on fetched signals `msgs`, so equality is preserved inductively).
 
 **The admission rule**, read from beamrt per BIF: the call neither puts a signal on its caller's own
 inbound queue, nor changes how a signal already there will be handled. Without the second half `look` is false,
@@ -110,6 +114,8 @@ structure Runtime.FetchApart (runtime : Runtime World) (pid : EntityId) (commute
     (runtime.send w' pid destination message).1 = (runtime.send w pid destination message).1
   look : ∀ {w w' msgs}, runtime.Apart pid commutes w msgs w' →
     runtime.look w pid = (runtime.look w' pid).map fun (ms, next) => (msgs ++ ms, next)
+  nifLoaded : ∀ {w w' msgs} modAtom funAtom arity, runtime.Apart pid commutes w msgs w' →
+    runtime.nifLoaded w' modAtom funAtom arity = runtime.nifLoaded w modAtom funAtom arity
 
 /-- **The premise the CUT statement takes**: `FetchApart` for the builtins admitted by name
 (`F0Builtin`, `certified.rs` `ADMITTED`), under the linked atom names. **Not** for the calls the
@@ -171,21 +177,26 @@ theorem Runtime.OneProcess.fetchApart {runtime : Runtime World} (one : runtime.O
       exact ⟨by rw [ih.1]; rfl, ih.2⟩
     | builtin _ _ _ _ _ _ ih => exact ⟨ih.1, by rw [ih.2]⟩
     | send _ _ _ ih => exact ⟨ih.1, by rw [ih.2]⟩
-  refine ⟨fun _ _ _ _ _ h => ?_, fun _ _ h => ?_, fun h => ?_⟩
+  refine ⟨fun _ _ _ _ _ h => ?_, fun _ _ h => ?_, fun h => ?_, fun _ _ _ h => ?_⟩
   · rw [(eq h).2]
   · rw [(eq h).2]
   · obtain ⟨rfl, rfl⟩ := eq h
     cases runtime.look _ pid <;> simp
+  · rw [(eq h).2]
 
-/-- So has one whose calls answer the same in every world and which never looks. -/
+/-- So has one whose calls answer the same in every world, never changes `nifLoaded`, and never looks. -/
 theorem Runtime.fetchApart_of_same {runtime : Runtime World}
     (builtin : ∀ w w' callerMod modAtom funAtom args, (runtime.bifStep w' callerMod modAtom funAtom args).1 =
       (runtime.bifStep w callerMod modAtom funAtom args).1)
     (send : ∀ w w' pid destination message,
       (runtime.send w' pid destination message).1 = (runtime.send w pid destination message).1)
-    (look : ∀ w pid, runtime.look w pid = none) {pid : EntityId} {commutes : Nat → Nat → Nat → Prop} :
+    (look : ∀ w pid, runtime.look w pid = none)
+    (nifLoaded : ∀ w w' modAtom funAtom arity,
+      runtime.nifLoaded w' modAtom funAtom arity = runtime.nifLoaded w modAtom funAtom arity)
+    {pid : EntityId} {commutes : Nat → Nat → Nat → Prop} :
     runtime.FetchApart pid commutes :=
-  ⟨fun _ _ _ _ _ _ => builtin .., fun _ _ _ => send .., fun _ => by rw [look, look]; rfl⟩
+  ⟨fun _ _ _ _ _ _ => builtin .., fun _ _ _ => send .., fun _ => by rw [look, look]; rfl,
+    fun _ _ _ _ => nifLoaded ..⟩
 
 /-- `arrivalWitness`, where a message does arrive, is one. -/
 theorem Runtime.arrivalWitness_fetchApart {pid : EntityId} {commutes : Nat → Nat → Nat → Prop} :
@@ -194,7 +205,7 @@ theorem Runtime.arrivalWitness_fetchApart {pid : EntityId} {commutes : Nat → N
     (fun _ _ _ modAtom funAtom args => by
       unfold Runtime.bifStep
       cases pureOutcome Runtime.arrivalWitness.atomNames modAtom funAtom args <;> rfl)
-    (fun _ _ _ _ _ => rfl) fun _ _ => rfl
+    (fun _ _ _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ _ _ _ => rfl)
 
 /-- A process alone with its inbound queue, and the number of BIF calls it has seen, which every call the oracle answers
 counts (as `alias/1` adds an alias). A send puts the message at the end of the queue, whomever it names (itself); a fetch and
@@ -245,6 +256,7 @@ theorem Runtime.queueWitness_fetchApart {pid : EntityId} {commutes : Nat → Nat
   look h := by
     obtain ⟨e₁, e₂⟩ := Runtime.queueWitness_queue h
     simp [Runtime.queueWitness, e₁, e₂]
+  nifLoaded _ _ _ _ := rfl
 
 /-- **The send to itself**: the machine fetched `m₁`, then both sent `m`. The worlds are `[m₁]` apart. -/
 theorem Runtime.queueWitness_selfSend (pid : EntityId) (commutes : Nat → Nat → Nat → Prop) (m₁ m dest : FullVal) :

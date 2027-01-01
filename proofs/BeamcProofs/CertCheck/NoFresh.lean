@@ -437,7 +437,7 @@ private theorem prim_fail_eq_mapGet {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       cases hbo : ap.branch_only
       · rw [hbo] at hb1; simp at hb1
       · have hc11 : code = 11#u32 := by
-          rcases hcode with ⟨-, -, h⟩ | ⟨-, -, h⟩ | ⟨-, -, h⟩ | ⟨h, -, -⟩ | ⟨-, -, h⟩ | ⟨-, -, h⟩ | ⟨-, -, h⟩ | ⟨-, -, h⟩ <;>
+          rcases hcode with ⟨-, -, h⟩ | ⟨-, -, h⟩ | ⟨-, -, h⟩ | ⟨h, -, -⟩ | ⟨-, -, h⟩ | ⟨-, -, h⟩ | ⟨-, -, h⟩ | ⟨-, -, h⟩ | ⟨-, -, h⟩ <;>
             first | exact h | (rw [hbo] at h; cases h)
         exact (BeamcProofs.SsaSym.Ext.prim_key_admitted hk1).2.2.2.1 hc11
 

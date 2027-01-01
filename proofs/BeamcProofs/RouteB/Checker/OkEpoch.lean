@@ -398,10 +398,10 @@ theorem epochOk_of_coh_val {q : certcheck_mach.path_check.P} {ep : Std.U32} {E :
 
 /-! ## `PrimBoolRun` from barrier result typing -/
 
-/-- The only admitted `PrimResult::Query` opcodes are `2` (`IsFunctionArity`) and `8` (`HasMapFields`). -/
-theorem is_query_prim_code_eq_two {code : Std.U32}
+/-- The admitted `PrimResult::Query` opcodes are `2` (`IsFunctionArity`), `8` (`HasMapFields`), and `49` (`NifStart`). -/
+theorem is_query_prim_code_spec {code : Std.U32}
     (h : certcheck_mach.path_check.is_query_prim_code code = ok true) :
-    code = 2#u32 ∨ code = 8#u32 := by
+    code = 2#u32 ∨ code = 8#u32 ∨ code = 49#u32 := by
   unfold certcheck_mach.path_check.is_query_prim_code at h
   obtain ⟨o, ho, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   cases o with
@@ -410,10 +410,16 @@ theorem is_query_prim_code_eq_two {code : Std.U32}
     have hok := BeamcProofs.SsaSym.Ext.prim_row_ok ho r rfl
     cases hr : r.result with
     | Query =>
-      rcases hok.2.2 with ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨-, hx, -⟩ | ⟨-, hx, -⟩ | ⟨-, hx, -⟩ | ⟨-, hx, -⟩ | ⟨-, hx, -⟩ | ⟨-, hx, -⟩
+      rcases hok.2.2 with ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨-, hx, -⟩ | ⟨-, hx, -⟩ | ⟨-, hx, -⟩ | ⟨-, hx, -⟩ | ⟨-, hx, -⟩ | ⟨-, hx, -⟩ | ⟨hc, -⟩
       · exact .inl hc
-      · exact .inr hc
-      all_goals (simp [hr] at hx)
+      · exact .inr (.inl hc)
+      · simp [hr] at hx
+      · simp [hr] at hx
+      · simp [hr] at hx
+      · simp [hr] at hx
+      · simp [hr] at hx
+      · simp [hr] at hx
+      · exact .inr (.inr hc)
     | XRegs _ =>
       dsimp only at h
       rw [hr] at h
@@ -429,7 +435,7 @@ theorem bar_is_prim_query_spec {b : certcheck_mach.path_check.Bar} {cond ep : St
     b.op = certcheck_mach.path_check.B_PRIM ∧ b.epoch.val ≤ ep.val ∧
       b.results.val = [cond] ∧
       ∃ h0 : 0 < b.imm.val.length,
-        UScalar.cast .U32 b.imm.val[0] = 2#u32 ∨ UScalar.cast .U32 b.imm.val[0] = 8#u32 := by
+        UScalar.cast .U32 b.imm.val[0] = 2#u32 ∨ UScalar.cast .U32 b.imm.val[0] = 8#u32 ∨ UScalar.cast .U32 b.imm.val[0] = 49#u32 := by
   unfold certcheck_mach.path_check.bar_is_prim_query at h
   by_cases hop : b.op = certcheck_mach.path_check.B_PRIM
   swap; · simp [hop] at h
@@ -456,7 +462,7 @@ theorem bar_is_prim_query_spec {b : certcheck_mach.path_check.Bar} {cond ep : St
     simp only [Bool.false_eq_true, ↓reduceIte] at h
     obtain ⟨im0, him0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨c, hc0, hq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    have hc_eq := is_query_prim_code_eq_two hq
+    have hc_eq := is_query_prim_code_spec hq
     have hc_val : UScalar.cast .U32 im0 = c := Result.ok_injective hc0
     obtain ⟨_, hr0_eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hr0
     obtain ⟨h0, him0_eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ him0
@@ -477,14 +483,14 @@ theorem is_prim_query_bar_spec {ps : certcheck_mach.path_check.P} {cond ep : Std
     ∃ b ∈ ps.bars.val, b.op = certcheck_mach.path_check.B_PRIM ∧ b.epoch.val ≤ ep.val ∧
       b.results.val = [cond] ∧
       ∃ h0 : 0 < b.imm.val.length,
-        UScalar.cast .U32 b.imm.val[0] = 2#u32 ∨ UScalar.cast .U32 b.imm.val[0] = 8#u32 := by
+        UScalar.cast .U32 b.imm.val[0] = 2#u32 ∨ UScalar.cast .U32 b.imm.val[0] = 8#u32 ∨ UScalar.cast .U32 b.imm.val[0] = 49#u32 := by
   unfold certcheck_mach.path_check.is_prim_query_bar
     certcheck_mach.path_check.is_prim_query_bar_loop at h
   refine BeamcProofs.Opt.Escape.loop_success _ (fun _ => True)
     (fun r => r = true → ∃ b ∈ ps.bars.val, b.op = certcheck_mach.path_check.B_PRIM ∧
       b.epoch.val ≤ ep.val ∧ b.results.val = [cond] ∧
       ∃ h0 : 0 < b.imm.val.length,
-        UScalar.cast .U32 b.imm.val[0] = 2#u32 ∨ UScalar.cast .U32 b.imm.val[0] = 8#u32)
+        UScalar.cast .U32 b.imm.val[0] = 2#u32 ∨ UScalar.cast .U32 b.imm.val[0] = 8#u32 ∨ UScalar.cast .U32 b.imm.val[0] = 49#u32)
     (fun _ _ _ _ => trivial) ?_ _ _ trivial h rfl
   intro i y _ step
   unfold certcheck_mach.path_check.is_prim_query_bar_loop.body at step
@@ -529,7 +535,7 @@ theorem primBoolRun_of_valTypes {q : certcheck_mach.path_check.P} {ep : Std.U32}
       b ∈ q.bars.val → b.op = certcheck_mach.path_check.B_PRIM → b.epoch.val ≤ ep.val →
       b.results.val = [cond] →
       (∃ h0 : 0 < b.imm.val.length,
-        UScalar.cast .U32 b.imm.val[0] = 2#u32 ∨ UScalar.cast .U32 b.imm.val[0] = 8#u32) →
+        UScalar.cast .U32 b.imm.val[0] = 2#u32 ∨ UScalar.cast .U32 b.imm.val[0] = 8#u32 ∨ UScalar.cast .U32 b.imm.val[0] = 49#u32) →
       a.nodes.val[cond.val]? = some (.Val v) →
       f.val_types.val[v.val]? = some .Bool) :
     PrimBoolRun q ep a E := by
