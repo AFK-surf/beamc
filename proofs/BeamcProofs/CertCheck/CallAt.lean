@@ -118,7 +118,8 @@ private theorem walkRun_le_of_stop {s : opt_verify.seg.Segment} {choices : Slice
         have hev : certcheck_mach.Ev.End stp e = ev1 := congrArg (fun x => x.2.2.2.1) heq
         rw [← hev] at hte1
         unfold certcheck_mach.path_check.tgt_event at hte1
-        exact Option.noConfusion (congrArg (fun x => x.1.2) (Result.ok_injective hte1))
+        have h := congrArg (fun x => x.1.2) (Result.ok_injective hte1)
+        simp at h
       · omega
 
 /-- Right after a target `event` step at index `i`, its arena `ar2` is an abstract-arena prefix
@@ -157,12 +158,12 @@ private theorem ar2_absPrefix_arS0 (R0 : Reads) (gcG : GcGrows) {X : CutCtx Worl
   obtain rfl := AliveRun.det halS hal
   rw [hprS] at hpr; simp only [Result.ok.injEq, Prod.mk.injEq, Option.some.injEq] at hpr
   obtain ⟨rfl, rfl⟩ := hpr
-  rw [htrsS] at htrs; obtain rfl := Result.ok_injective htrs
-  rw [hsmS] at hsm; obtain rfl := Result.ok_injective hsm
-  rw [hbfS] at hbf; obtain rfl := Result.ok_injective hbf
-  rw [hbcS] at hbc0; obtain rfl := Result.ok_injective hbc0
-  rw [hsmfS] at hsmf0; obtain rfl := Result.ok_injective hsmf0
-  rw [hbcS] at hbc; obtain rfl := Result.ok_injective hbc
+  rw [htrsS] at htrs; simp only [Result.ok.injEq] at htrs; subst htrs
+  rw [hsmS] at hsm; simp only [Result.ok.injEq] at hsm; subst hsm
+  rw [hbfS] at hbf; simp only [Result.ok.injEq] at hbf; subst hbf
+  rw [hbcS] at hbc0; simp only [Result.ok.injEq] at hbc0; subst hbc0
+  rw [hsmfS] at hsmf0; simp only [Result.ok.injEq] at hsmf0; subst hsmf0
+  rw [hbcS] at hbc; simp only [Result.ok.injEq] at hbc; subst hbc
   have hpre56 : BeamcProofs.SsaSym.Ext.absArena ar5S <+: BeamcProofs.SsaSym.Ext.absArena arS0 := by
     rw [harS0]
     by_cases hh : X.abi.heap_reg = ssa_sym.sym.NONE
@@ -197,7 +198,8 @@ private theorem ar2_absPrefix_arS0 (R0 : Reads) (gcG : GcGrows) {X : CutCtx Worl
         have hev : certcheck_mach.Ev.End stp e = ev := congrArg (fun x => x.2.2.2.1) heq
         rw [← hev] at hte
         unfold certcheck_mach.path_check.tgt_event at hte
-        exact Option.noConfusion (congrArg (fun x => x.1.2) (Result.ok_injective hte))
+        have h := congrArg (fun x => x.1.2) (Result.ok_injective hte)
+        simp at h
       · omega
     have hpre2z : ar2.nodes.val <+: z.1.nodes.val :=
       walkRun_grow_le R0 gcG (barGrows gcG) rfl hwi hz (by omega) rfl hzr
@@ -361,7 +363,7 @@ theorem invBody_event_post (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryCsr 
       have hboundS : (BeamcProofs.SsaSym.Ext.absArena arS).length < BeamcProofs.SsaSym.NONE := by
         have hlt4 := harOK.2.1
         rw [BeamcProofs.SsaSym.Ext.absArena, List.length_map]
-        omega
+        exact Nat.lt_trans (Nat.lt_add_of_pos_right (by decide : 0 < 4)) hlt4
       have hpre0 : BeamcProofs.SsaSym.Ext.absArena arS0 <+: BeamcProofs.SsaSym.Ext.absArena arS :=
         srcRows_absPrefix hrows hovS hboundS
       have hboundS0 : (BeamcProofs.SsaSym.Ext.absArena arS0).length < BeamcProofs.SsaSym.NONE :=
@@ -370,12 +372,12 @@ theorem invBody_event_post (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryCsr 
         ar2_absPrefix_arS0 R0 gcG ht' hs0' hpc hpx hsg hi hte hbc hsmf hpost hovS0 hboundS0
       have hpre : BeamcProofs.SsaSym.Ext.absArena ar2 <+: BeamcProofs.SsaSym.Ext.absArena arS :=
         hpre2.trans hpre0
-      rw [hvn_eq]
+      rw [hvn_eq] at vnl ⊢
       refine ⟨σp, Es, arS, hkle, hmod, hpcσ, hsafe, ?_, hpre, envT, hlit, hnames, hvl, ?_⟩
       · intro w ov _ _ _ _ ha hnr
         have hstart := hstart_of_smf_allow (ci := ci) (ar0 := ar0) (w0 := w0) (arS0 := arS0) (wS0 := wS0)
-          hpc henv_res hsmf0 hke hkr hlen_rd ha
-        exact hregs_of_srcRows_allow hrows hpc hsmf0 hovS hboundS hpre0 hden ha hnr (.inl hstart)
+          hpc henv_res hsmfS hke hkr hlen_rd ha
+        exact hregs_of_srcRows_allow hrows hpc hsmfS hovS hboundS hpre0 hden ha hnr (.inl hstart)
       · exact hlinkT_of_valLink hpre hvl hnd vnl envT
   · exact invBody_postEv_of_nonbarrier (by simp) hpost
       (invBody_event gcG bgc hA ht hpc hsg hb hi hte fa nobad nofail lk lf termL opens br op mv gc bar)
