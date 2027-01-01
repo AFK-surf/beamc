@@ -465,13 +465,17 @@ theorem emptyPos_macro
       ⟨hcc, hA, ht, by omega, fun j hj => (hch j (by omega)).trans (same j hj)⟩
     by_cases h0' : E P τ.st τ.len k = 0 ∨ CutAt P τ.st (k, E P τ.st τ.len k)
     · rcases (ep pi ci ar0 w0 tr hp _ ch cl hstep hc).1 h0' with h | h | ⟨-, hcut⟩ | ⟨-, hcut⟩ | h
-      · -- at i = 0, a Jcc's Float clobber is not a path's start
-        exact False.elim (by exact ‹_›)
-      · obtain ⟨-, -, hj, -⟩ := hCl; omega
+      · have h0 := h
+        subst h0
+        have := EmptyMoved.armRun_head ht.2.2
+        simp only [List.drop_zero] at this
+        obtain ⟨ch0, hch0⟩ := this
+        rw [hch0] at hstep; cases hstep
+        obtain ⟨-, -, hj, -⟩ := hCl; omega
       · have hle : arr P τ.st k ≤ E P τ.st τ.len k := by unfold E; exact Nat.le_add_right _ _
-        exact absurd (hcut.2 ▸ hle : E P τ.st τ.len k + 1 ≤ E P τ.st τ.len k) (Nat.not_succ_le_self _)
+        exact absurd (hcut.2.symm ▸ hle : E P τ.st τ.len k + 1 ≤ E P τ.st τ.len k) (Nat.not_succ_le_self _)
       · have hle : arr P τ.st k ≤ E P τ.st τ.len k := by unfold E; exact Nat.le_add_right _ _
-        exact absurd (hcut.2 ▸ hle : E P τ.st τ.len k + 2 ≤ E P τ.st τ.len k) (by omega)
+        exact absurd (hcut.2.symm ▸ hle : E P τ.st τ.len k + 2 ≤ E P τ.st τ.len k) (by omega)
       · obtain ⟨-, ⟨cond, l, hop⟩, -⟩ := hCl
         exact (h.2.1.ne_jcc cond l hop).elim
     · push_neg at h0'
@@ -621,6 +625,7 @@ theorem notCut_macro
     rw [← h1] at h2
     omega
   obtain ⟨hcc, hA, ht, hl, hch⟩ := hr
+  have ht0 := ht
   obtain ⟨y, ch, hpc, hstep⟩ := at_inv hI (⟨hcc, hA, ht, by omega,
     fun j hj => (hch j (by omega)).trans (same j hj)⟩ : InvPath (P.X g) c π i pi ci ar0 w0 tr)
   have hpc' := hpc
@@ -654,15 +659,21 @@ theorem notCut_macro
       · exact (nE (edge_end I ha hE hc)).elim
       · exfalso
         have hp' : InvPath (P.X g) c π i pi ci ar0 w0 tr :=
-          ⟨hcc, hA, ht, by omega, fun j hj => (hch j (by omega)).trans (same j hj)⟩
+          ⟨hcc, hA, ht0, by omega, fun j hj => (hch j (by omega)).trans (same j hj)⟩
         by_cases h0' : E P τ.st τ.len k = 0 ∨ CutAt P τ.st (k, E P τ.st τ.len k)
         · rcases (ep pi ci ar0 w0 tr hp' _ ch cl hstep hc).1 h0' with h | h | ⟨-, hcut'⟩ | ⟨-, hcut'⟩ | h
-          · exact False.elim (by exact ‹_›)
+          · have h0 := h
+            subst h0
+            have := EmptyMoved.armRun_head ht0.2.2
+            simp only [List.drop_zero] at this
+            obtain ⟨ch0, hch0⟩ := this
+            rw [hch0] at hstep; cases hstep
+            obtain ⟨-, -, hj, -⟩ := hCl; omega
           · obtain ⟨-, -, hj, -⟩ := hCl; omega
           · have hle : arr P τ.st k ≤ E P τ.st τ.len k := by unfold E; exact Nat.le_add_right _ _
-            exact absurd (hcut'.2 ▸ hle : E P τ.st τ.len k + 1 ≤ E P τ.st τ.len k) (Nat.not_succ_le_self _)
+            exact absurd (hcut'.2.symm ▸ hle : E P τ.st τ.len k + 1 ≤ E P τ.st τ.len k) (Nat.not_succ_le_self _)
           · have hle : arr P τ.st k ≤ E P τ.st τ.len k := by unfold E; exact Nat.le_add_right _ _
-            exact absurd (hcut'.2 ▸ hle : E P τ.st τ.len k + 2 ≤ E P τ.st τ.len k) (by omega)
+            exact absurd (hcut'.2.symm ▸ hle : E P τ.st τ.len k + 2 ≤ E P τ.st τ.len k) (by omega)
           · obtain ⟨-, ⟨cond, l, hop⟩, -⟩ := hCl
             exact (h.2.1.ne_jcc cond l hop).elim
         · push_neg at h0'

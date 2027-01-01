@@ -188,7 +188,13 @@ theorem step_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
         exact (ep pi ci ar0 w0 tr hp n ch cl hstep hc).2 h (trav.2.1 e (Nat.le_refl e)) |>.2.2 hCl
       have hcut2 : R.Cut (k, e + 2) := by
         rcases (ep pi ci ar0 w0 tr hp n ch cl hstep hc).1 (.inl he0) with h | h | ⟨hE, -⟩ | ⟨-, h2⟩ | h
-        · exact False.elim (by exact ‹_›)
+        · have h0 := h
+          subst h0
+          have := EmptyMoved.armRun_head ht.2.2
+          simp only [List.drop_zero] at this
+          obtain ⟨ch0, hch0⟩ := this
+          rw [hch0] at hstep; cases hstep
+          obtain ⟨-, -, hj, -⟩ := hCl; omega
         · obtain ⟨-, -, hj, -⟩ := hCl; omega
         · obtain ⟨-, -, b, hb, hkb⟩ := hE
           obtain ⟨-, -, -, b', _, hb', hkb', -⟩ := hCl
