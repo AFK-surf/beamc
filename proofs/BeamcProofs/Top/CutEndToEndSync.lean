@@ -1722,7 +1722,7 @@ theorem segment_drain_of_commute
     b.process.world = a.process.world := by
   induction seg with
   | nil s => exact ⟨.nil _, rfl, rfl⟩
-  | @cons x y z n hd tl hs _ ih =>
+  | @cons x hd y z n tl hs _ ih =>
     obtain ⟨hsD, hpid, hworld⟩ := hstep x y hd hs
     obtain ⟨segD, hpid', hworld'⟩ := ih
     exact ⟨.cons hsD segD, hpid'.trans hpid, hworld'.trans hworld⟩
