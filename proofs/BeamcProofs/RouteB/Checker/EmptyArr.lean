@@ -78,7 +78,10 @@ theorem arr_of_call {mabi : MachEv.Abi} {i : Nat} {tr : Trace} (hc : Cut P st (i
     (nh : ¬ HandlerClobAt P (st i)) :
     arr P st (i + 1) = 1 :=
   arr_one hc hp (.inr (.inr (.inl ⟨i, rfl, hpr, nj, nf, nt, frames_le_step hs nc⟩)))
-    (by rintro ⟨i', h', hcl, -⟩; obtain rfl : i' = i := by omega; exact nh hcl)
+    (by
+      rintro ⟨i', h', hcl, -⟩
+      obtain rfl : i' = i := by omega
+      exact nh hcl)
 
 /-- The `Jcc` to a cut (not a `handler_jcc`, which has `arr = 2`). -/
 theorem arr_jcc {mabi : MachEv.Abi} {i : Nat} {tr : Trace} {cond : beamc_core.mach.Cond} {l : Aeneas.Std.U32}
@@ -117,11 +120,15 @@ theorem arr_absorbed {i : Nat} (hs : ¬ StubBack P st (i + 1)) (hw : ¬ AfterWin
   · rintro ⟨-, -, h | h | ⟨i', h, h', -⟩ | ⟨i', h, h', -⟩ | ⟨i', h, h', -⟩⟩
     · exact hs h
     · exact hw h.1
-    · obtain rfl : i' = i := by omega; exact hpr h'
-    · obtain rfl : i' = i := by omega; exact he h'
-    · obtain rfl : i' = i := by omega; exact nh h'
+    · obtain rfl : i' = i := by omega
+      exact hpr h'
+    · obtain rfl : i' = i := by omega
+      exact he h'
+    · obtain rfl : i' = i := by omega
+      exact nh h'
   · rintro ⟨-, -, i', h, -, h', -⟩
-    obtain rfl : i' = i := by omega; exact hpr h'
+    obtain rfl : i' = i := by omega
+    exact hpr h'
 
 /-- **A `LeadOp` is the next call**: its first step is empty. -/
 theorem lead_one {len : Option Nat} {k i : Nat} (hp : ¬ InProp P st k) (hki : k ≤ i)

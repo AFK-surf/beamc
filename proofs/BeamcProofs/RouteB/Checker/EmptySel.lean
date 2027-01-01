@@ -306,7 +306,7 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
     · -- the path arrives at a cut point: only its `End` is left
       right
       by_cases hh : HandlerClobArr P R.T.st k
-      · exact .inr (.inr (.inl hh))
+      · exact .inr (.inl hh)
       have h01 : arr P R.T.st k ≤ 1 := by
         unfold arr
         rw [if_neg fun h' => hh h'.2.2]
@@ -322,7 +322,7 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
         · exact .inl ⟨fun _ a ha => label_end I ha h hc, hcut_or, .inl ⟨l, h, hpc'⟩⟩
         · rcases ed.1 with hE | hCl
           · exact .inl ⟨fun _ a ha => edge_end I ha hE hc, hcut_or, .inr ⟨d, ed⟩⟩
-          · exact .inr (.inr (.inr hCl))
+          · exact .inr (.inr hCl)
       have hat := hcut.1
       unfold AtCut at hat
       rw [hfg] at hat
@@ -344,7 +344,8 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
         · omega
         · omega
         · exact absurd hE ne
-        · obtain ⟨-, -, hj, -⟩ := hCl; omega
+        · obtain ⟨-, -, hj, -⟩ := hCl
+          omega
         · have := tl h
           omega
       · exfalso
@@ -388,7 +389,9 @@ include hI ep same
 /-- **A path that goes on over an empty step** stays in the call, past its first step, and `(k, e + 1)` is no cut
 point: at one the path would end. -/
 theorem empty_next {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64} {tr : List (Nat × Nat)}
-    (hr : RunAt (P.X g) c π' i pi ci ar0 w0 tr) :
+    (hr : RunAt (P.X g) c π' i pi ci ar0 w0 tr)
+    (nha : ¬ HandlerClobArr P R.T.st k)
+    (ncl : ∀ n ch cl, tr[i]? = some (n, ch) → (P.W g).C ci n = some cl → ¬ HandlerClobStep (P.W g) cl n) :
     ¬ R.Cut (k, e + 1) ∧ ∃ (hs : ci.val < (P.X g).segs.val.length) (n ch n' ch' : Nat)
       (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (a : SymStep),
       tr[i]? = some (n, ch) ∧ tr[i + 1]? = some (n', ch') ∧ (P.W g).C ci n = some cl ∧ LeadCall cl ∧
@@ -409,10 +412,8 @@ theorem empty_next {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 :
     rcases h1 with ⟨h1, -⟩ | ⟨cd, t, e, hk, -⟩
     · exact h1
     · rw [hk]; simp
-  rcases h with ⟨lc, hn, nc⟩ | ⟨h, -⟩
-  swap
-  · exact absurd (h hs a ha) nE
-  obtain ⟨nb, hnx⟩ := lead_stays I lc ha hc hn
+  rcases h with ⟨lc, hn, nc⟩ | ⟨h, -⟩ | hh | hCl
+  · obtain ⟨nb, hnx⟩ := lead_stays I lc ha hc hn
   rcases h1 with ⟨-, -, rfl⟩ | ⟨cd, t, e, hk, -⟩
   swap
   · exact absurd hk (nb _ _ _)
@@ -428,12 +429,19 @@ theorem empty_next {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 :
   obtain ⟨c', hc', -⟩ := I.get _ _ ha'
   obtain ⟨rfl, ne⟩ := hnx c' hc'
   exact ⟨nc, hs, _, ch, _, ch', c', a, hstep, h', hc, lc, hn, ha, rfl, lt, hc', I.cap, ne⟩
+  · exact absurd (h hs a ha) nE
+  · exact absurd hh nha
+  · exact absurd hCl (ncl _ ch cl hstep hc)
 
 /-- **`EmptyPos` after an empty step** before the path's end (`StepHop`, `StepW`). -/
-theorem emptyPos_empty : EmptyPos (P.X g) (P.W g) R.Cut c π' (i + 1) (k, e + 1) := by
+theorem emptyPos_empty
+    (nha : ¬ HandlerClobArr P R.T.st k)
+    (ncl : ∀ pi ci ar0 w0 tr, RunAt (P.X g) c π' i pi ci ar0 w0 tr → ∀ n ch cl,
+      tr[i]? = some (n, ch) → (P.W g).C ci n = some cl → ¬ HandlerClobStep (P.W g) cl n) :
+    EmptyPos (P.X g) (P.W g) R.Cut c π' (i + 1) (k, e + 1) := by
   intro pi ci ar0 w0 tr hr n' ch' cl h' hc'
   obtain ⟨nc, hs, n, ch, n1, ch1, c1, a, -, h1, -, -, hn, -, -, lt, hc1, -, ne⟩ :=
-    empty_next fn hB hC hE abs hnd hg CL stubB sf trav he hI ep same hr
+    empty_next fn hB hC hE abs hnd hg CL stubB sf trav he hI ep same hr nha (ncl pi ci ar0 w0 tr hr)
   rw [h1] at h'
   cases h'
   rw [hc1] at hc'
@@ -450,12 +458,14 @@ theorem tgtSel_empty {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0
     {y y' : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
     (hT : TgtAt (P.X g) pi ci ar0 w0 i y psT lits) {choices : Slice U32}
     (hi : BeamcProofs.RouteB.Checker.Walk.Iter (P.X g).segs.val[ci.val] choices y y') {mabi' : MachEv.Abi}
-    (T : MTrace (P.X g) mabi') (pin' : EntryPin) (k' : Nat × Nat) :
+    (T : MTrace (P.X g) mabi') (pin' : EntryPin) (k' : Nat × Nat)
+    (nha : ¬ HandlerClobArr P R.T.st k)
+    (ncl : ∀ n ch cl, tr[i]? = some (n, ch) → (P.W g).C ci n = some cl → ¬ HandlerClobStep (P.W g) cl n) :
     TgtSel (P.X g) (P.W g) T R.E pin' ci (k, e) k' y y' := by
   intro hry
   refine ⟨fun _ => ?_, fun h => absurd h (Nat.ne_of_lt he)⟩
   obtain ⟨-, _, n, ch, n', ch', cl, a, h1, -, hc, lc, hn, ha, rfl, -, hc', cap, ne⟩ :=
-    empty_next fn hB hC hE abs hnd hg CL stubB sf trav he hI ep same hr
+    empty_next fn hB hC hE abs hnd hg CL stubB sf trav he hI ep same hr nha ncl
   obtain ⟨stp, hs1, hn1⟩ := iter_silent_next hi hry
   obtain rfl : y.2.2.1.step.val = n := by
     rcases step_of_trace hT hr.2.2.1 (BeamcProofs.RouteB.Checker.Walk.iter_running hi) with ⟨ch1, h⟩ | h
