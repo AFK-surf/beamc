@@ -3654,4 +3654,72 @@ theorem callExt_drain_of_bif
   | blocked _ _ => rw [hi] at hnext; simp [TracedStep.prepend] at hnext
   | stuck => rw [hi] at hnext; simp [TracedStep.prepend] at hnext
 
+/-- `FullMachine.apply` commutes identically with `drainState` whenever resolved `.builtin` calls
+commute with draining `pending` into the process mailbox. -/
+theorem apply_drain_of_bif
+    {runtime : Runtime World} {exports : FullMachine.Exports} {funs : FullMachine.FunEntries}
+    {s s' : FullMachine.State World} {modVal funVal : FullVal}
+    {args : List FullVal} {mode : FullMachine.CallMode} {ev : Trace}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hbif : ∀ (s1 : FullMachine.State World) (m f : Nat) (xs : List FullVal)
+      (out : Spec.BifOutcome) (proc : Process World) (tr : Trace),
+      s1.currentModule = s.currentModule →
+      s1.process.pid = s.process.pid →
+      s1.process.world = s.process.world →
+      s1.process.mailbox = s.process.mailbox →
+      exports m f xs.length = .builtin →
+      runtime.callBif s1.process s1.currentModule m f xs = (out, proc, tr) →
+      runtime.callBif (drainState s1 pending w').process s1.currentModule m f xs =
+        (out, { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending }, tr) ∧
+      proc.pid = s1.process.pid ∧ proc.world = s1.process.world)
+    (hnext : FullMachine.apply runtime exports funs s modVal funVal args mode = .next ev s') :
+    FullMachine.apply runtime exports funs (drainState s pending w')
+      modVal funVal args mode = .next ev (drainState s' pending w') ∧
+    s'.process.pid = s.process.pid ∧
+    s'.process.world = s.process.world := by
+  have hcd1 : ((drainState s pending w').charge runtime 1).1 = (s.charge runtime 1).1 := rfl
+  have hcd2 : ((drainState s pending w').charge runtime 1).2 =
+      drainState (s.charge runtime 1).2 pending w' := by
+    simp [FullMachine.State.charge, drainState, drainProc]
+  unfold FullMachine.apply at hnext ⊢
+  dsimp only at hnext ⊢
+  rw [hcd1, hcd2]
+  cases modVal <;> cases funVal
+  case atom.atom modAtom funAtom =>
+    cases hi : FullMachine.invokeExport runtime exports funs (s.charge runtime 1).2
+        modAtom funAtom args mode with
+    | next iev is =>
+      rw [hi] at hnext
+      simp only [TracedStep.prepend, TracedStep.next.injEq] at hnext
+      obtain ⟨rfl, rfl⟩ := hnext
+      have ⟨hiD, hpid, hworld⟩ := invokeExport_drain_of_bif
+        (s := (s.charge runtime 1).2) (pending := pending) (w' := w')
+        (fun s1 m f xs out proc tr hm hp hw hmb hexp hcb =>
+          hbif s1 m f xs out proc tr
+            (hm.trans (by simp [FullMachine.State.charge]))
+            (hp.trans (by simp [FullMachine.State.charge]))
+            (hw.trans (by simp [FullMachine.State.charge]))
+            (hmb.trans (by simp [FullMachine.State.charge]))
+            hexp hcb) hi
+      refine ⟨?_, hpid, hworld⟩
+      simpa only [drainState, TracedStep.prepend] using
+        congrArg (fun x => TracedStep.prepend (s.charge runtime 1).1
+          (TracedStep.prepend [.evApply modAtom funAtom args] x)) hiD
+    | done _ _ => rw [hi] at hnext; simp [TracedStep.prepend] at hnext
+    | blocked _ _ => rw [hi] at hnext; simp [TracedStep.prepend] at hnext
+    | stuck => rw [hi] at hnext; simp [TracedStep.prepend] at hnext
+  all_goals
+    cases hr : (s.charge runtime 1).2.raise FullMachine.badarg with
+    | next rev rs =>
+      rw [hr] at hnext
+      simp only [TracedStep.prepend, TracedStep.next.injEq] at hnext
+      obtain ⟨rfl, rfl⟩ := hnext
+      have ⟨hrD, hpid, hworld⟩ := unwind_drain (pending := pending) (w' := w') hr
+      refine ⟨?_, hpid, hworld⟩
+      simpa only [FullMachine.State.raise, drainState, drainProc, TracedStep.prepend] using
+        congrArg (TracedStep.prepend (s.charge runtime 1).1) hrD
+    | done _ _ => rw [hr] at hnext; simp [TracedStep.prepend] at hnext
+    | blocked _ _ => rw [hr] at hnext; simp [TracedStep.prepend] at hnext
+    | stuck => rw [hr] at hnext; simp [TracedStep.prepend] at hnext
+
 end BeamcProofs.Top.CutEndToEndSync
