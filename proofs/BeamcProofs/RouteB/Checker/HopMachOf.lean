@@ -648,7 +648,7 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
       · rw [eA, S.mabi]; exact M.sep
       · rw [eP, S.mabi]; exact M.osep
     refine hop_of_hopMach hi fa' (fun pin' _ tp => by
-      have sel := EmptySel.tgtSel_empty fn hRB hC hE abs (EmptyMoved.hnd_of hP (τ := EmptyWire.trajOf R)) hg CL stubB S.fwd trav hlt' hI ep same hr hs hT hi
+      have sel := EmptySel.tgtSel_empty fn hP.ops hRB hC hE abs (EmptyMoved.hnd_of hP (τ := EmptyWire.trajOf R)) (EmptyMoved.htr_of hP h0 hz (τ := EmptyWire.trajOf R)) hg CL stubB S.fwd trav hlt' hI ep same hr hs hT hi
         (toM R.T Sh hg) pin' (k, e + 1) hnha_e
         (fun n' ch' cl'' hst' hc'' hCl' => by
           rcases step_of_trace hT ht hy with ⟨ch1, h'⟩ | h'

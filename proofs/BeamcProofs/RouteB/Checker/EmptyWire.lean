@@ -345,7 +345,7 @@ theorem step_empty (fn : ∀ g, g < P.nfun → FnFacts P g)
           · unfold arr at hlt_a
             split at hlt_a <;> (try split at hlt_a) <;> omega
         exact ⟨(EmptySel.empty_next fn hB hC hE abs hnd htr hg CL stubB sf trav he hI ep push_same hr hnha_e (hncl_all pi ci ar0 w0 tr hr)).1,
-          EmptySel.emptyPos_empty fn hB hC hE abs hnd htr hg CL stubB sf trav he hI ep push_same hnha_e hncl_all⟩
+          EmptySel.emptyPos_empty fn hops hB hC hE abs hnd htr hg CL stubB sf trav he hI ep push_same hnha_e hncl_all⟩
 
 /-- **Back from a cold stub**: at a `Jcc` whose label is a cold stub's the macro step goes on to the label the stub jumps
 back to, when its end is inside no cold stub (`nst`, T6). Also the `AtBack` half of `EventTgt.tgtPc_event`'s `stub`. -/

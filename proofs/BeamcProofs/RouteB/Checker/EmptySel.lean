@@ -505,7 +505,7 @@ theorem emptyPos_empty
     EmptyPos (P.X g) (P.W g) R.Cut c π' (i + 1) (k, e + 1) := by
   intro pi ci ar0 w0 tr hr n' ch' cl h' hc'
   obtain ⟨nc, hs, n, ch, n1, ch1, c1, a, -, h1, -, lc, hn, -, -, lt, hc1, -, ne⟩ :=
-    empty_next fn hB hC hE abs hnd htr hg CL stubB sf trav he hI ep same hr nha (ncl pi ci ar0 w0 tr hr)
+    empty_next fn hops hB hC hE abs hnd htr hg CL stubB sf trav he hI ep same hr nha (ncl pi ci ar0 w0 tr hr)
   rw [h1] at h'
   cases h'
   rw [hc1] at hc'
@@ -551,7 +551,7 @@ theorem tgtSel_empty {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0
   intro hry
   refine ⟨fun _ => ?_, fun h => absurd h (Nat.ne_of_lt he)⟩
   obtain ⟨-, _, n, ch, n', ch', cl, a, h1, -, hc, lc, hn, ha, rfl, -, hc', cap, ne⟩ :=
-    empty_next fn hB hC hE abs hnd htr hg CL stubB sf trav he hI ep same hr nha ncl
+    empty_next fn hops hB hC hE abs hnd htr hg CL stubB sf trav he hI ep same hr nha ncl
   obtain ⟨stp, hs1, hn1⟩ := iter_silent_next hi hry
   obtain rfl : y.2.2.1.step.val = n := by
     rcases step_of_trace hT hr.2.2.1 (BeamcProofs.RouteB.Checker.Walk.iter_running hi) with ⟨ch1, h⟩ | h
