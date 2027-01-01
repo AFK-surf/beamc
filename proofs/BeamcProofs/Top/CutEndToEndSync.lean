@@ -3041,6 +3041,17 @@ theorem owed_flush_of_no_silent_when_owed
     simpa only [Opt.FullPassSound.accumulated, List.nil_append, Nat.add_zero] using
       aux (hseg j) (hpos j) (hnoSilent j) ho
 
+/-- At any `CutWhole.Idx` whose `CutDepth.cutOf` is a `cut`, `resume`, or `lands` index,
+`oweW` is identically `[]` (no owed lag can exist on a cut/resume/land boundary). -/
+theorem oweW_eq_nil_of_cut_or_land
+    (P : RouteB.Checker.CutWhole.WProg World) (σs : FullMachine.State World)
+    (σt : Nat × Nat) :
+    (∀ g c, RouteB.Checker.CutWhole.oweW P (some (RouteB.Checker.CutWhole.wc (.cut g c))) σs σt = []) ∧
+    (∀ w ∈ RouteB.Checker.CutWhole.lands P,
+      RouteB.Checker.CutWhole.oweW P (some (RouteB.Checker.CutWhole.wc w)) σs σt = []) :=
+  ⟨fun g c => RouteB.Checker.CutWhole.oweW_cut P g c σs σt,
+   fun _ hw => RouteB.Checker.CutWhole.oweW_mem_lands P hw σs σt⟩
+
 /-- Variant of `hdiv_of_followedCut_run` that passes `outer`'s **actual** `sSeq`/`trSeq`/`owedSeq`
 trajectory (with `outer.related` and `RelSeg`) directly to `hflushOuter`, avoiding any
 `MachEvStep` determinism assumption. -/
