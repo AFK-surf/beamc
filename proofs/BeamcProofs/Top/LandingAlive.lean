@@ -221,6 +221,12 @@ theorem holds_unkilled (arr : runtime.ArrivalsOk prog.f0Adm)
   | prim =>
     obtain ⟨-, rfl, -⟩ := h
     exact hw
+  | bsStartMatch =>
+    obtain ⟨-, rfl, -⟩ := h
+    exact hw
+  | bsMatch =>
+    obtain ⟨-, rfl, -⟩ := h
+    exact hw
   | unmodeled => exact h.elim
 
 /-- **A runtime call returns with no exit fetched**, for every row. -/

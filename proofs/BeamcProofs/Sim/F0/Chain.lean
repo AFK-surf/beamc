@@ -179,10 +179,15 @@ def ChainRootsInFrame (prog : Prog) : Prop :=
 the frame is empty). -/
 theorem not_written {arch : Arch} {prog : Prog} {tbl : AbiTable W} (wf : AbiTable.WellFormed arch prog tbl)
     {f pc : Nat} {c : Callee} (call : tbl.calleeAt prog f pc = some c) {m : MState} (atPc : m.pc = pc)
-    {E : Nat} (linked : (m.regs arch.spReg).toNat + prog.frameSize f = E) :
+    {E : Nat} (linked : (m.regs arch.spReg).toNat + prog.frameSize f = E)
+    (hpre : c = .rt .BsStartMatch ∨ c = .rt .BsMatch →
+      (arch.arg m 1).toNat % 8 = 0 ∧
+      (m.regs arch.spReg).toNat ≤ (arch.arg m 1).toNat ∧
+      (arch.arg m 1).toNat + 32 + 8 * ((prog.saved arch f).length + (if arch.lr.isSome then 1 else 0)) ≤
+        (m.regs arch.spReg).toNat + prog.frameSize f) :
     ¬ Written (tbl.row c) m E := by
   intro written
-  have := wf.2 f pc c call m E atPc written
+  have := wf.2 f pc c call m E atPc written hpre
   omega
 
 /-- The slot `E` above a set-up frame (or at SP with an empty frame) is no root of a call returning to
@@ -263,6 +268,12 @@ theorem chainAt_rowNext {abi : Abi} {prog : Prog} {runtime : Runtime W}
     (wf : AbiTable.WellFormed Arch.x86 prog tbl) (roots : ChainRootsInFrame prog)
     {s s' : MachEv.State W} {tr : Trace} {c : Callee} {E : Nat}
     (call : tbl.calleeAt prog s.func s.m.pc = some c)
+    (hpre : c = .rt .BsStartMatch ∨ c = .rt .BsMatch →
+      (Arch.x86.arg s.m 1).toNat % 8 = 0 ∧
+      (s.m.regs Arch.x86.spReg).toNat ≤ (Arch.x86.arg s.m 1).toNat ∧
+      (Arch.x86.arg s.m 1).toNat + 32 +
+        8 * ((prog.saved Arch.x86 s.func).length + (if Arch.x86.lr.isSome then 1 else 0)) ≤
+        (s.m.regs Arch.x86.spReg).toNat + prog.frameSize s.func)
     (sat : RowSat Arch.x86 abi prog runtime signals (tbl.row c) s tr s') (next : (tbl.row c).resumes = .next)
     (frames : s.frames = []) (slot : s.m.mem.read64 (BitVec.ofNat 64 E) = prog.entryRet)
     (linked : (s.m.regs Arch.x86.spReg).toNat + prog.frameSize s.func = E)
@@ -275,7 +286,7 @@ theorem chainAt_rowNext {abi : Abi} {prog : Prog} {runtime : Runtime W}
     ChainAt Arch.x86 prog tbl s' := by
   obtain ⟨framesEq, slotEq, func, sp⟩ :=
     chainAt_rowNext_core sat next frames slot ⟨by omega, top⟩ aligned
-      (not_written wf call rfl linked) (fun _ h => chain_not_root roots frames sep linked lo top (machRoots_sub h))
+      (not_written wf call rfl linked hpre) (fun _ h => chain_not_root roots frames sep linked lo top (machRoots_sub h))
   refine ⟨E, framesEq, slotEq, .inl ?_, nextLink⟩
   rw [sp, func]
   exact linked
@@ -471,6 +482,12 @@ theorem chainF_rowNext {abi : Abi} {prog : Prog} {runtime : Runtime W}
     (wf : AbiTable.WellFormed Arch.x86 prog tbl) (roots : ChainRootsInFrame prog)
     {s s' : MachEv.State W} {tr : Trace} {c : Callee}
     (call : tbl.calleeAt prog s.func s.m.pc = some c)
+    (hpre : c = .rt .BsStartMatch ∨ c = .rt .BsMatch →
+      (Arch.x86.arg s.m 1).toNat % 8 = 0 ∧
+      (s.m.regs Arch.x86.spReg).toNat ≤ (Arch.x86.arg s.m 1).toNat ∧
+      (Arch.x86.arg s.m 1).toNat + 32 +
+        8 * ((prog.saved Arch.x86 s.func).length + (if Arch.x86.lr.isSome then 1 else 0)) ≤
+        (s.m.regs Arch.x86.spReg).toNat + prog.frameSize s.func)
     (sat : RowSat Arch.x86 abi prog runtime signals (tbl.row c) s tr s') (next : (tbl.row c).resumes = .next)
     (set : s.entered = true ∨ prog.frameSize s.func = 0)
     (notExited : exitedOp (prog.opAt s.func s.m.pc) = false)
@@ -496,7 +513,7 @@ theorem chainF_rowNext {abi : Abi} {prog : Prog} {runtime : Runtime W}
   obtain ⟨⟨top8, aligned⟩⟩ := (⟨top E spAt⟩ : Nonempty _)
   obtain ⟨framesEq, slotEq, func, sp⟩ :=
     chainAt_rowNext_core sat next frames slot ⟨by omega, top8⟩ aligned
-      (not_written wf call rfl linked) (fun _ h => chain_not_root roots frames sep linked lo top8 (machRoots_sub h))
+      (not_written wf call rfl linked hpre) (fun _ h => chain_not_root roots frames sep linked lo top8 (machRoots_sub h))
   have resumed := sat.1
   rw [next] at resumed
   obtain ⟨-, -, -, enteredEq, -⟩ := resumed

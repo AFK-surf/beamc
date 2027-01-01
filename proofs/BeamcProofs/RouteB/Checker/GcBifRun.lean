@@ -362,9 +362,15 @@ theorem entry_bif (he : k.2 = R.E k.1) (run : BranchRun P R.T.st k.1) (st' : Sta
     rfl
   have fc := S.ret.fc
   have top' := AheadStay.kept_move (q := cl.pos.val) top
+  have tf := StoreRun.tblFacts_of S x86
   rw [x86] at fc site top' sat ⊢
   exact fun i x b hi hx hl =>
-    KeptStep.slots_row (StoreRun.tblFacts_of S) fc here.frames here.extra next hc sat site top' i x b hi hx hl
+    have es := (RunSites.entrySlot_of_run here.frames top'.frames).2
+    have ge : ((movePc (R.T.st k.1) cl.pos.val).m.regs MachEv.Arch.x86.spReg).toNat ≤
+        RunFrames.entrySlot P.prog dep (movePc (R.T.st k.1) cl.pos.val) := by
+      unfold RunFrames.entrySlot; exact Nat.le_add_right _ _
+    CalleeRun.sameRoots_nc hc (fun _ _ ⟨_, _, hw, _⟩ => by rw [tf.noSlots (.rt .BifCmp) _ (by nofun) (by nofun)] at hw; cases hw)
+      Callee.saveLayout_x86 fc site.chain top'.lims.1 (by omega) (CallContract.rowSat_callBack sat next here.extra) i x b hi hx hl
 
 include S r x86 hg G B frame hop hr hpc hs hT hb hi hte fa2 sT hk cs here in
 set_option maxHeartbeats 3000000 in

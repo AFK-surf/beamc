@@ -1003,7 +1003,7 @@ theorem out_tailApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
       have fc := S.ret.fc
       have sat' := satq
       rw [x86] at fc sa ka sat' ⊢
-      exact KeptStep.kept_row cs.run cs.probe (tblFacts_of S) (limFacts_of S) fc hereS.frames hereS.probe
+      exact KeptStep.kept_row cs.run cs.probe (tblFacts_of S x86) (limFacts_of S) fc hereS.frames hereS.probe
         hereq.probe hereS.heap.sep hereS.extra hcalS next (by rw [K.terms]; rfl) sat' sa ka
     have stackq : StackR P abiReal R row ks { σ1 with process := pr } (R.T.st (q + 1)) :=
       stack_past S x86 BL (hpid k.1 hin) rfl hereS next (by rw [K.terms]; nofun) (by rw [K.terms]; rfl) satq
@@ -1081,7 +1081,7 @@ theorem out_tailApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
   have CL := cutLabels_of (S.facts g hg) F.entry
   -- the machine's half
   obtain ⟨land, own1, ent, tgt⟩ := back_resolver R0 S r x86 hg G B hmf frame cs epo pwo here hop trav ep hI hp hx hl hk
-    arm stack A he ra hereS hcal next coll (.inr ⟨_, hcop⟩) named up V (noFail_op ho (by nofun)) hv
+    arm stack A he ra hereS hcal next coll ⟨by nofun, by nofun⟩ (.inr ⟨_, hcop⟩) named up V (noFail_op ho (by nofun)) hv
     (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ H => by
       obtain ⟨a, op0, immB, xs, ro, _, _, _, _, _, _, _, ha, BS, -, -, -, -, -, resTy, -⟩ :=
         apply_pair R0 S hg G H hcop al8 hnc
@@ -1983,7 +1983,7 @@ theorem out_staticTail (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSt
           have fc := S.ret.fc
           have sat' := satq
           rw [x86] at fc sa ka sat' ⊢
-          exact KeptStep.kept_row cs.run cs.probe (tblFacts_of S) (limFacts_of S) fc hereS.frames hereS.probe
+          exact KeptStep.kept_row cs.run cs.probe (tblFacts_of S x86) (limFacts_of S) fc hereS.frames hereS.probe
             hereq.probe hereS.heap.sep hereS.extra hcalS next (by rw [K.sem]; rfl) sat' sa ka
         have stackq : StackR P abiReal R row ks { σ1 with process := pr } (R.T.st (q + 1)) :=
           stack_past S x86 BL (hpid k.1 hin) rfl hereS next (by rw [K.sem]; nofun) (by rw [K.sem]; rfl) satq
@@ -2071,7 +2071,7 @@ theorem out_staticTail (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSt
       have up : dep g cl.pos.val = true := cs.run.depth.callFunc _ _ _ _ hopP
       have CL := cutLabels_of (S.facts g hg) F.entry
       obtain ⟨land, own1, ent, tgt⟩ := RtOutResolver.back_resolver R0 S r x86 hg G B hmf frame cs epo pwo here hop
-        trav ep hI hp hx hl hk arm stack A he ra hereS hcal next coll (.inl ⟨f, hcop⟩) named up V
+        trav ep hI hp hx hl hk arm stack A he ra hereS hcal next coll ⟨by nofun, by nofun⟩ (.inl ⟨f, hcop⟩) named up V
         (noFail_op ho (by nofun)) hv
         (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ H' => by
           obtain ⟨a, immB, xs, ro, _, _, _, _, _, _, ha, BS, -, -, -, -, -, -, resTy, -⟩ :=

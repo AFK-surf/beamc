@@ -367,7 +367,7 @@ row does not write (`noCtx`; a compiled callee's summary row writes them all). -
 theorem stack_callBack {row : AbiRow} {s t t' : State W} {sp : BitVec 64}
     (noCtx : ∀ f, CtxReal abi f → row.ctxWrites f = false →
       ¬ InStack arch t (t.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat)
-    (noW : ∀ m, row.writtenSlots m = [])
+    (noW : ∀ a, InStack arch s a → ¬ Written row t.m a)
     (hfr : t.frames = ⟨s.func, s.m.pc + 1, sp⟩ :: s.frames) (sen : FrameUp arch prog s)
     (hsp : sp + BitVec.ofNat 64 arch.raPush = s.m.regs arch.spReg)
     (inT : ∀ a, InStack arch s a → InStack arch t a)
@@ -385,8 +385,8 @@ theorem stack_callBack {row : AbiRow} {s t t' : State W} {sp : BitVec 64}
   intro a ha h8
   rcases sf a ha h8 with keep | root
   swap; · exact .inr root
-  rcases cb.stack a (inT a ha) h8 with ⟨base, len, hw, -⟩ | same | ⟨-, hr⟩
-  · simp [noW] at hw
+  rcases cb.stack a (inT a ha) h8 with hw | same | ⟨-, hr⟩
+  · exact (noW a ha hw).elim
   · exact .inl (same.trans keep)
   · have ctxCase : ∀ f, CtxReal abi f → row.ctxWrites f = false →
         Loc.slot (t.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)) = .slot (BitVec.ofNat 64 a) →
@@ -450,7 +450,7 @@ theorem homeCsr_eq {u : State W} (en : FrameUp arch prog u) (r : Nat) :
 keeps a CSR root only once it saved it, its save slots lie in its live stack, and the save slot of
 a CSR that is no root of the caller is no root at the inner call. -/
 theorem csr_callBack {row : AbiRow} {s t t' : State W} {sp : BitVec 64} (hc : row.collects = true)
-    (noW : ∀ m, row.writtenSlots m = [])
+    (noW : ∀ r b, saveSlot arch prog t.func (t.m.regs arch.spReg) r = some b → ¬ Written row t.m b.toNat)
     (hfr : t.frames = ⟨s.func, s.m.pc + 1, sp⟩ :: s.frames) (sen : FrameUp arch prog s)
     (hsp : sp + BitVec.ofNat 64 arch.raPush = s.m.regs arch.spReg) (ten : FrameUp arch prog t)
     (ownCsr : ∀ r, FLoc.reg r ∈ (prog.stackRoots t.func (t.m.pc + 1)).getD [] →
@@ -469,8 +469,8 @@ theorem csr_callBack {row : AbiRow} {s t t' : State W} {sp : BitVec 64} (hc : ro
   | some b =>
     simp only
     obtain ⟨hin, h8⟩ := saveIn r b hs
-    rcases cb.stack b.toNat hin h8 with ⟨base, len, hw, -⟩ | same | ⟨-, hroot⟩
-    · simp [noW] at hw
+    rcases cb.stack b.toNat hin h8 with hw | same | ⟨-, hroot⟩
+    · exact (noW r b hs hw).elim
     · simpa using same
     · exact (saveNotRoot r b hs hnr (by simpa using hroot)).elim
   | none =>

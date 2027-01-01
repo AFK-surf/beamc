@@ -91,9 +91,10 @@ theorem kept_exit (hr : CalleeRow row) (c : FrameCert arch prog) (k : RetKeeps a
 /-- **`call`**: a collecting row's `CallBack` at `t` (a compiled callee's summary, or a runtime row's:
 `rowSat_callBack`) keeps what `t` had kept of its own caller `s`. The `ctx` words the row leaves are
 apart from the stack (`Separated`). -/
-theorem kept_call (hc : row.collects = true) (noW : ∀ m, row.writtenSlots m = [])
+theorem kept_call {s t t' : MachEv.State World} (hc : row.collects = true)
+    (noW : ∀ a, InStack arch s a → ¬ Written row t.m a)
     (lay : SaveLayout arch) (c : FrameCert arch prog)
-    {s t t' : MachEv.State World} (chain : ChainUp arch prog s) (sup : FrameUp arch prog s)
+    (chain : ChainUp arch prog s) (sup : FrameUp arch prog s)
     (h : Kept arch abi prog s t) (at_ : AtCall arch prog s t) (sep : Separated arch abi t)
     (lo : t.stackLo.toNat ≤ (t.m.regs arch.spReg).toNat)
     (cb : CallBack arch abi prog row t t') (sl : StackLim abi t t')
@@ -118,9 +119,10 @@ theorem kept_call (hc : row.collects = true) (noW : ∀ m, row.writtenSlots m = 
 /-- **The entry words across a collection** in the activation called at `s`: the words at the CSRs' homes. At `t` those
 are the entry words (`homes`; the checker's `csr_homes_ok` at every collection). A CSR that is no root of the caller's
 levels is kept there (`csr_callBack`); one that is is a root at `t` too, and moves with its value. -/
-theorem entry_back (hc : row.collects = true) (noW : ∀ m, row.writtenSlots m = [])
+theorem entry_back {s t t' : MachEv.State World} (hc : row.collects = true)
+    (noW : ∀ r b, saveSlot arch prog t.func (t.m.regs arch.spReg) r = some b → ¬ Written row t.m b.toNat)
     (lay : SaveLayout arch) (c : FrameCert arch prog)
-    {s t t' : MachEv.State World} (chain : ChainUp arch prog s) (sup : FrameUp arch prog s)
+    (chain : ChainUp arch prog s) (sup : FrameUp arch prog s)
     (h : Kept arch abi prog s t) (at_ : AtCall arch prog s t) (sep : Separated arch abi t)
     (lo : t.stackLo.toNat ≤ (t.m.regs arch.spReg).toNat) (cb : CallBack arch abi prog row t t')
     {eC : Nat → BitVec 64} (ent : EntryHalf arch abi prog eC s t)
@@ -239,21 +241,23 @@ theorem read64_of_aligned {m m' : Memory} {lo hi : Nat} (h64 : hi ≤ 2 ^ 64) (l
     word (b + i - (b + i) % 8) (by omega) (by omega) (by omega)]
 
 /-- An aligned word of the caller's live stack across a row that does not collect. -/
-theorem word_nc (hc : row.collects = false) (noW : ∀ m, row.writtenSlots m = []) {s t t' : MachEv.State World}
+theorem word_nc {s t t' : MachEv.State World} (hc : row.collects = false)
+    (noW : ∀ a, InStack arch s a → ¬ Written row t.m a)
     (top : t.stackTop = s.stackTop) (below : (t.m.regs arch.spReg).toNat ≤ (s.m.regs arch.spReg).toNat)
     (cb : CallBack arch abi prog row t t') : ∀ a, InStack arch s a → a % 8 = 0 →
       t'.m.mem.read64 (BitVec.ofNat 64 a) = t.m.mem.read64 (BitVec.ofNat 64 a) := by
   intro a ha h8
-  rcases cb.stack a ⟨by have := ha.1; omega, by rw [top]; exact ha.2⟩ h8 with ⟨base, len, hw, -⟩ | e | ⟨hc', -⟩
-  · simp [noW] at hw
+  rcases cb.stack a ⟨by have := ha.1; omega, by rw [top]; exact ha.2⟩ h8 with hw | e | ⟨hc', -⟩
+  · exact (noW a ha hw).elim
   · exact e
   · rw [hc] at hc'; cases hc'
 
 /-- **The caller's slot roots across a row that does not collect** read the same. `CallBack` speaks of the stack's
 aligned words only; a StackMap slot, which no check aligns, lies in a frame whose ends are aligned (`slotRoot_in`,
 `read64_of_aligned`). -/
-theorem sameRoots_nc (hc : row.collects = false) (noW : ∀ m, row.writtenSlots m = [])
-    (lay : SaveLayout arch) (c : FrameCert arch prog) {s t t' : MachEv.State World} (chain : ChainUp arch prog s)
+theorem sameRoots_nc {s t t' : MachEv.State World} (hc : row.collects = false)
+    (noW : ∀ a, InStack arch s a → ¬ Written row t.m a)
+    (lay : SaveLayout arch) (c : FrameCert arch prog) (chain : ChainUp arch prog s)
     (top : t.stackTop = s.stackTop) (below : (t.m.regs arch.spReg).toNat ≤ (s.m.regs arch.spReg).toNat)
     (cb : CallBack arch abi prog row t t') : SameRoots arch prog s t t' := by
   intro i x b hi hx hl
@@ -265,8 +269,9 @@ theorem sameRoots_nc (hc : row.collects = false) (noW : ∀ m, row.writtenSlots 
   exact w
 
 /-- **A row that does not collect leaves the roots of the caller's own frame as they are** (`RootsMove`). -/
-theorem rootsMove_nc (hc : row.collects = false) (noW : ∀ m, row.writtenSlots m = [])
-    (lay : SaveLayout arch) (c : FrameCert arch prog) {t t' : MachEv.State World} (chain : ChainUp arch prog t)
+theorem rootsMove_nc {t t' : MachEv.State World} (hc : row.collects = false)
+    (noW : ∀ a, InStack arch t a → ¬ Written row t.m a)
+    (lay : SaveLayout arch) (c : FrameCert arch prog) (chain : ChainUp arch prog t)
     (cb : CallBack arch abi prog row t t') : RootsMove arch abi prog row t t' := by
   have hh := cb.heap
   simp only [hc, Bool.false_eq_true, ↓reduceIte] at hh
@@ -285,9 +290,10 @@ theorem rootsMove_nc (hc : row.collects = false) (noW : ∀ m, row.writtenSlots 
 /-- **`call` for a row that does not collect** (a runtime call, the frame up or, at the growth, down): the
 stack and every representation are kept, so the caller's roots in the stack read the same (`sameRoots_nc`). Its
 `CallBack` does not speak of the process parts (`procs`: from `RowSat`). -/
-theorem kept_call_nc (hc : row.collects = false) (noW : ∀ m, row.writtenSlots m = [])
+theorem kept_call_nc {s t t' : MachEv.State World} (hc : row.collects = false)
+    (noW : ∀ a, InStack arch s a → ¬ Written row t.m a)
     (lay : SaveLayout arch) (c : FrameCert arch prog)
-    {s t t' : MachEv.State World} (chain : ChainUp arch prog s)
+    (chain : ChainUp arch prog s)
     (h : Kept arch abi prog s t) (below : (t.m.regs arch.spReg).toNat ≤ (s.m.regs arch.spReg).toNat)
     (cb : CallBack arch abi prog row t t') (sl : StackLim abi t t')
     (lims : t'.stackTop = t.stackTop ∧ t'.stackLo = t.stackLo)
@@ -364,8 +370,10 @@ theorem kept_call_site (hc : row.collects = true) (noW : ∀ m, row.writtenSlots
     (cb : CallBack arch abi prog row t t') (sl : StackLim abi t t')
     (lims : t'.stackTop = t.stackTop ∧ t'.stackLo = t.stackLo) :
     Kept arch abi prog s t' ∧ EntryBack arch abi prog s t t' :=
-  ⟨kept_call hc noW lay c hs.chain hs.up h at_ ht.sep ht.lo cb sl lims, fun _ ent homes =>
-    entry_back hc noW lay c hs.chain hs.up h at_ ht.sep ht.lo cb ent homes⟩
+  ⟨kept_call hc (fun _ _ ⟨_, _, hw, _⟩ => by simp [noW] at hw) lay c hs.chain hs.up h at_ ht.sep ht.lo cb sl lims,
+    fun _ ent homes =>
+      entry_back hc (fun _ _ _ ⟨_, _, hw, _⟩ => by simp [noW] at hw) lay c hs.chain hs.up h at_ ht.sep ht.lo cb ent
+        homes⟩
 
 /-- **Inward**: a callee's own call site, from its caller's and the position between them. -/
 theorem site_callee (lay : SaveLayout arch) (c : FrameCert arch prog) {s t t₁ : MachEv.State World}

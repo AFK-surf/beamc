@@ -581,9 +581,9 @@ theorem afterExit_run (b : Boot P abiReal cert s0 σ0) (S : ProgStat P abiReal r
   · exact afterExit_body (S.facts g h.1) (S.fn g h.1).table h hop fn pc
   · exact afterExit_prop h hop fn pc
 
-theorem tblFacts_of (S : ProgStat P abiReal row sigs) : TblFacts P.tbl := by
+theorem tblFacts_of (S : ProgStat P abiReal row sigs) (x86 : P.arch = MachEv.Arch.x86) : TblFacts P.tbl := by
   obtain ⟨_, _, _, e⟩ := S.tbl
-  rw [e]
+  rw [e, x86]
   exact RunGuard.tblFacts_abiTable
 
 theorem limFacts_of (S : ProgStat P abiReal row sigs) : LimFacts P.tbl := by
@@ -629,7 +629,7 @@ theorem here_next (b : Boot P abiReal cert s0 σ0) (S : ProgStat P abiReal row s
   have h : MachEvStep P.arch abiReal P.prog P.tbl P.runtime (τ.st j) (τ.ev j) (τ.st (j + 1)) := τ.step j hin
   rw [x86] at h
   have w := RunGuard.store_of cs R.frames R.probe store R.off R.bins
-  exact ⟨R.frames.step cs.run (tblFacts_of S) R.extra (fun r b off ho => (w r b off ho).low) cs.noDiv h run,
+  exact ⟨R.frames.step cs.run (tblFacts_of S x86) R.extra (fun r b off ho => (w r b off ho).low) cs.noDiv h run,
     R.probe.step cs.run cs.probe (limFacts_of S) R.frames R.extra (fun r b off ho => (w r b off ho).limit) cs.noDiv h
       run,
     up_step cs.run R.frames R.up exit h, h1, h2, h3, h4⟩

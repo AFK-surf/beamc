@@ -96,7 +96,7 @@ theorem guardRuns_run {rows : Nat → Option (Nat × List MachEv.FLoc)} (ro : Fr
   have entry : f < P.prog.funcs.length := (List.getElem?_eq_some_iff.mp (S0.facts f hf).code).1
   have tf : RunFrames.TblFacts P.tbl := by
     obtain ⟨_, _, _, e⟩ := S0.tbl
-    rw [e]
+    rw [e, x86]
     exact RunGuard.tblFacts_abiTable
   have lf : RunProbe.LimFacts P.tbl := by
     obtain ⟨_, _, _, e⟩ := S0.tbl

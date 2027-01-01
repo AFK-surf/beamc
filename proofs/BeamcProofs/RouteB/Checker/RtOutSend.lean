@@ -465,7 +465,7 @@ theorem stack_send {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs} {R : WR
       exact AheadStay.kept_move ka
     have fc := S.ret.fc
     rw [x86] at fc site ka' sat ⊢
-    exact KeptStep.kept_row cs.run cs.probe (tblFacts_of S) (limFacts_of S) fc here.frames here.probe here'.probe
+    exact KeptStep.kept_row cs.run cs.probe (tblFacts_of S x86) (limFacts_of S) fc here.frames here.probe here'.probe
       here.heap.sep here.extra hcal next (by rw [sem]; rfl) sat site ka'
   · obtain ⟨thunkOf, unpack, exportOf, htbl⟩ := S.tbl
     refine Ahead.row (signals := P.tbl.signals) (fun h => by rw [htbl] at h; exact h) ahead1 sat (by rw [sem]; rfl)
@@ -625,7 +625,7 @@ theorem out_send (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
       exact homes_bar x86 S.shared hg F S.ret.fc frame R0 CutStepGlue.gcGrows H ha BS.kind BS.col fr
     have ent' : EntryCsr P abiReal (homeCsr P.arch P.prog (R.T.st k'.1)) ks (R.T.st k'.1) :=
       entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcal' next sat homes
-        (fun _ r hr => GcRun.homeCsr_row cs.run (tblFacts_of S) (by have h := S.ret.fc; rwa [x86] at h)
+        (fun _ r hr => GcRun.homeCsr_row cs.run (tblFacts_of S x86) (by have h := S.ret.fc; rwa [x86] at h)
           hereS.frames hereS.extra hcal' (by nofun) next coll (by rw [← x86]; exact sat) hr)
         stack.2.1 ent
     refine .send ⟨⟨.Send, n0, ?_, .inr (.inr (.inr rfl))⟩, ⟨_, hcal', (by rintro (h | h | h) <;> cases h), next, ?_⟩,
@@ -678,7 +678,7 @@ theorem out_send (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     · cases Option.some.inj (h.symm.trans hopP)
       exact fun e => hn (by rw [e]; exact BeamcProofs.CertCheck.SegprodSound.seg_none_val)
   -- the row does not collect: the roots and the homes stay
-  have tf := tblFacts_of S
+  have tf := tblFacts_of S x86
   have fc : Callee.FrameCert Arch.x86 P.prog := by
     have h := S.ret.fc
     rwa [x86] at h
@@ -686,7 +686,9 @@ theorem out_send (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
       (R.T.st k'.1) := by
     have cb' := cb
     rw [x86] at cb' ⊢
-    exact CalleeRun.rootsMove_nc coll (tf.noSlots _) saveLayout_x86 fc
+    exact CalleeRun.rootsMove_nc coll
+      (fun _ _ ⟨_, _, hw, _⟩ => by rw [tf.noSlots (.rt .Send) _ (by nofun) (by nofun)] at hw; cases hw)
+      saveLayout_x86 fc
       (RunSites.chainUp_flat cs.run hereS.frames (RunFrames.body_of_callee cs.run hcal' (by nofun)).2) cb'
   -- the target's half, at every accepted run
   have tgt : ∀ pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args

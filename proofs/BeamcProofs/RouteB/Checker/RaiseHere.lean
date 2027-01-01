@@ -113,9 +113,9 @@ theorem unwStacked_raise (S : ProgStat P abiReal row sigs) (r : RunStat R) (x86 
   have homes : ∀ q ∈ P.arch.csrs, homeCsr P.arch P.prog (R.T.st k'.1) q = eC q := by
     rw [x86]
     intro q hq
-    exact (homeCsr_row cs.run (tblFacts_of S) fc hereS.frames hereS.extra hcal nofun next coll satX hq).trans
+    exact (homeCsr_row cs.run (tblFacts_of S x86) fc hereS.frames hereS.extra hcal nofun next coll satX hq).trans
       (A.homes saved q hq)
-  have entE := entry_nc S x86 (t0 := R.T.st k.1) rfl hereS next coll sat homes stack.2.1 ent
+  have entE := entry_nc S x86 cs (t0 := R.T.st k.1) rfl hereS hcal next coll sat homes stack.2.1 ent
   -- the callers, the worlds and the source's frames
   obtain ⟨⟨-, npend⟩, sk, ahead, rc, nh, hd⟩ := stack
   rw [e5] at at_
@@ -129,7 +129,7 @@ theorem unwStacked_raise (S : ProgStat P abiReal row sigs) (r : RunStat R) (x86 
     · refine CalleeRun.stackK_keep sk pk.stack cb.frames fun a site ka => ?_
       have ka' := AheadStay.kept_move (q := cl.pos.val) ka
       rw [x86] at site ka' ⊢
-      exact KeptStep.kept_row cs.run cs.probe (tblFacts_of S) (limFacts_of S) fc hereS.frames hereS.probe hereE.probe
+      exact KeptStep.kept_row cs.run cs.probe (tblFacts_of S x86) (limFacts_of S) fc hereS.frames hereS.probe hereE.probe
         hereS.heap.sep hereS.extra hcal next (by rw [sem]; rfl) satX site ka'
     · obtain ⟨thunkOf, unpack, exportOf, htbl⟩ := S.tbl
       have ah1 : Ahead P.runtime P.arch P.prog σ1 (movePc (R.T.st k.1) cl.pos.val) :=

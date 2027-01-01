@@ -75,16 +75,94 @@ theorem RunStatic.noPoll_at_of {prog : Prog} {tbl : AbiTable W} {dep : Nat → N
     ∀ c, tbl.calleeAt prog g k = some c → (tbl.row c).resumes ≠ .poll :=
   st.noPoll_at fun n h => hne n (Option.some.inj (hop.symm.trans h))
 
-/-- **The runtime table's facts**: no row writes a stack slot of its own, and neither the stack growth
-nor `BifCmp` collects. -/
+/-- **The runtime table's facts**: no row other than `.rtBs` (`BsStartMatch` / `BsMatch`, which write
+their caller's 32-byte frame slot) writes a stack slot of its own, and neither the stack growth nor
+`BifCmp` collects. -/
 structure TblFacts (tbl : AbiTable W) : Prop where
-  noSlots : ∀ c m, (tbl.row c).writtenSlots m = []
+  noSlots : ∀ c m, c ≠ .rt .BsStartMatch → c ≠ .rt .BsMatch → (tbl.row c).writtenSlots m = []
+  bsWritten : ∀ c m, c = .rt .BsStartMatch ∨ c = .rt .BsMatch →
+    (tbl.row c).writtenSlots m = [(Arch.x86.arg m 1, 32)]
+  bsSem : ∀ c, c = .rt .BsStartMatch ∨ c = .rt .BsMatch →
+    (tbl.row c).sem = .bsStartMatch ∨ (tbl.row c).sem = .bsMatch
   grow : (tbl.row .grow).collects = false
   bifCmp : (tbl.row (.rt .BifCmp)).collects = false
 
 /-- **The entry slot of the current activation**: SP, plus the frame when it is up. -/
 def entrySlot (prog : Prog) (dep : Nat → Nat → Bool) (s : MachEv.State W) : Nat :=
   (s.m.regs Arch.x86.spReg).toNat + if dep s.func s.m.pc then prog.frameSize s.func else 0
+
+/-- A runtime row at `s` never writes at or above `entrySlot prog dep s` (a `.rtBs` row writes only its
+32-byte frame slot strictly below the save area and `entrySlot`). -/
+theorem not_written_above {abi : MachEv.Abi} {s s' : MachEv.State W} {tr : Trace} (st : RunStatic prog tbl dep)
+    (tf : TblFacts tbl) {c : Callee} (hc : tbl.calleeAt prog s.func s.m.pc = some c)
+    (sat : RowSat Arch.x86 abi prog runtime tbl.signals (tbl.row c) s tr s')
+    {a : Nat} (ha : entrySlot prog dep s ≤ a) : ¬ Written (tbl.row c) s.m a := by
+  intro hw
+  by_cases hbs : c = .rt .BsStartMatch ∨ c = .rt .BsMatch
+  · unfold RowSat at sat
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, hold, -⟩ := sat
+    have hub : (Arch.x86.arg s.m 1).toNat + 32 +
+        8 * ((prog.saved Arch.x86 s.func).length + (if Arch.x86.lr.isSome then 1 else 0)) ≤
+        (s.m.regs Arch.x86.spReg).toNat + prog.frameSize s.func ∧
+        (s.m.regs Arch.x86.spReg).toNat ≤ (Arch.x86.arg s.m 1).toNat := by
+      rcases tf.bsSem c hbs with hs | hs
+      · rw [hs] at hold
+        exact ⟨hold.2.2.2.2.1, hold.2.2.2.1⟩
+      · rw [hs] at hold
+        exact ⟨hold.2.2.2.2, hold.2.2.2.1⟩
+    have hfs : prog.frameSize s.func ≠ 0 := by omega
+    have hd : dep s.func s.m.pc = true := by
+      unfold AbiTable.calleeAt at hc
+      split at hc
+      · rename_i sym n hop
+        exact st.callRt _ _ _ _ hop hfs
+      · cases hc
+        rcases hbs with h | h <;> cases h
+      · rename_i g n hop
+        cases ht : tbl.thunkOf g.val with
+        | none => rw [ht] at hc; cases hc
+        | some t => rw [ht] at hc; cases hc; rcases hbs with h | h <;> cases h
+      · cases hc
+    have he : entrySlot prog dep s = (s.m.regs Arch.x86.spReg).toNat + prog.frameSize s.func := by
+      unfold entrySlot; rw [hd]; simp
+    obtain ⟨base, len, hmem, hlo, hhi⟩ := hw
+    rw [tf.bsWritten c s.m hbs] at hmem
+    simp only [List.mem_singleton, Prod.mk.injEq] at hmem
+    obtain ⟨rfl, rfl⟩ := hmem
+    omega
+  · push_neg at hbs
+    obtain ⟨base, len, hmem, -⟩ := hw
+    rw [tf.noSlots c s.m hbs.1 hbs.2] at hmem
+    cases hmem
+
+/-- A runtime row at `s` never writes a callee CSR save slot of `s.func` (at offset `o` inside the
+frame's save area, i.e. `frameSize - saveBytes ≤ o`). -/
+theorem not_written_save {abi : MachEv.Abi} {s s' : MachEv.State W} {tr : Trace}
+    (tf : TblFacts tbl) {c : Callee}
+    (sat : RowSat Arch.x86 abi prog runtime tbl.signals (tbl.row c) s tr s')
+    {a o : Nat} (hb : a = (s.m.regs Arch.x86.spReg).toNat + o)
+    (ho : prog.frameSize s.func -
+      8 * ((prog.saved Arch.x86 s.func).length + (if Arch.x86.lr.isSome then 1 else 0)) ≤ o) :
+    ¬ Written (tbl.row c) s.m a := by
+  intro hw
+  by_cases hbs : c = .rt .BsStartMatch ∨ c = .rt .BsMatch
+  · unfold RowSat at sat
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, hold, -⟩ := sat
+    have hub : (Arch.x86.arg s.m 1).toNat + 32 +
+        8 * ((prog.saved Arch.x86 s.func).length + (if Arch.x86.lr.isSome then 1 else 0)) ≤
+        (s.m.regs Arch.x86.spReg).toNat + prog.frameSize s.func := by
+      rcases tf.bsSem c hbs with h | h
+      · rw [h] at hold; exact hold.2.2.2.2.1
+      · rw [h] at hold; exact hold.2.2.2.2
+    obtain ⟨base, len, hmem, hblo, hbhi⟩ := hw
+    rw [tf.bsWritten c s.m hbs] at hmem
+    simp only [List.mem_singleton, Prod.mk.injEq] at hmem
+    obtain ⟨rfl, rfl⟩ := hmem
+    omega
+  · push_neg at hbs
+    obtain ⟨base, len, hmem, -⟩ := hw
+    rw [tf.noSlots c s.m hbs.1 hbs.2] at hmem
+    cases hmem
 
 /-- **The frames at a running state** (x86-64). -/
 structure FrInv (abi : MachEv.Abi) (prog : Prog) (tbl : AbiTable W) (dep : Nat → Nat → Bool)
@@ -522,6 +600,7 @@ theorem FrInv.step {s s' : MachEv.State W} {tr : Trace} (st : RunStatic prog tbl
       rw [hdep]; exact I.entered
   | rtCall _ hc _ sat =>
     rename_i c _ _
+    have sat0 := sat
     unfold RowSat at sat
     obtain ⟨res, -, top, lo, -, -, -, -, ca, cr, -, -, stk, -⟩ := sat
     cases hr : (tbl.row c).resumes with
@@ -535,8 +614,7 @@ theorem FrInv.step {s s' : MachEv.State W} {tr : Trace} (st : RunStatic prog tbl
         have ge' := slots_ge hb
         have al := I.align b hb
         rcases stk hr b ⟨by omega, hi⟩ (by omega) with w | e | ⟨col, m⟩
-        · obtain ⟨_, _, w, -⟩ := w
-          rw [tf.noSlots] at w; simp at w
+        · exact absurd w (not_written_above st tf hc sat0 ge')
         · exact e
         · have hg : c ≠ .grow := by rintro rfl; rw [tf.grow] at col; cases col
           exact absurd m (root_not_slot st.cs.frames (body_of_callee st hc hg).1 I.chain hlow
@@ -557,7 +635,8 @@ theorem FrInv.step {s s' : MachEv.State W} {tr : Trace} (st : RunStatic prog tbl
         have al := I.align b hb
         rcases stk b ⟨by omega, hi⟩ (by omega) with w | e | ⟨col, m⟩
         · obtain ⟨_, _, w, -⟩ := w
-          rw [tf.noSlots] at w; simp at w
+          have hrc := (st.pollOnlyRecvWait _ _ _ hc hr).1
+          rw [tf.noSlots c _ (by rw [hrc]; intro h; cases h) (by rw [hrc]; intro h; cases h)] at w; simp at w
         · exact e
         · have hg : c ≠ .grow := by rintro rfl; rw [tf.grow] at col; cases col
           exact absurd m (root_not_slot st.cs.frames (body_of_callee st hc hg).1 I.chain hlow

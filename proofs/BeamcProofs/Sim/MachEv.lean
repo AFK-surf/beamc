@@ -1040,6 +1040,15 @@ inductive RowSem where
     pending exception again, of the class the trace carries; returns `0`. It neither collects nor reads a pending
     exit; the row allows both. -/
   | prim
+  /-- `CallRt BsStartMatch` (`beamrt_bs_start_match_thunk`, `exports.rs:2267`): initializes the
+  32-byte `BsMatchState` stack slot at `arg 1` from the bitstring in `arg 2` (unwrapping any
+  `HDR_SUB_BIN` to its root binary, so `offset` and `end` are absolute bit offsets into `base`).
+  Returns `true` on success or `false` on a non-bitstring; never collects, exits, or allocates. -/
+  | bsStartMatch
+  /-- `CallRt BsMatch` (`beamrt_bs_match_thunk`, `exports.rs:2281`): runs a `BSM_*` step on the
+  32-byte `BsMatchState` stack slot at `arg 1`; may collect and allocate on the heap. After a
+  collection, `ms.base` is re-derived from the relocated root binary `ms.bin`. -/
+  | bsMatch
   | unmodeled
 
 /-- The rows that move the mailbox themselves (`RowSem.holds` states their whole mailbox
@@ -1719,6 +1728,19 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
                 | none => s'.m.regs arch.retReg = 0 ∧ ExcOf arch abi prog s' ⟨.error, .atom atomBadarg, .nil⟩
               else s'.m.regs arch.retReg = 0 ∧ ExcOf arch abi prog s' ⟨.error, .atom atomBadarg, .nil⟩
             | _ => s'.m.regs arch.retReg = 0 ∧ ExcOf arch abi prog s' ⟨.error, .atom atomBadarg, .nil⟩))
+  | .bsStartMatch, s, tr, w₁, s' =>
+    tr = [] ∧ w₁ = s.proc.world ∧
+    (arch.arg s.m 1).toNat % 8 = 0 ∧ (s.m.regs arch.spReg).toNat ≤ (arch.arg s.m 1).toNat ∧
+    (arch.arg s.m 1).toNat + 32 +
+      8 * ((prog.saved arch s.func).length + (if arch.lr.isSome then 1 else 0)) ≤
+      (s.m.regs arch.spReg).toNat + prog.frameSize s.func ∧
+    ∃ v, FullRepr (heapView arch prog s) (arch.arg s.m 2) v
+  | .bsMatch, s, tr, w₁, _s' =>
+    tr = [] ∧ w₁ = s.proc.world ∧
+    (arch.arg s.m 1).toNat % 8 = 0 ∧ (s.m.regs arch.spReg).toNat ≤ (arch.arg s.m 1).toNat ∧
+    (arch.arg s.m 1).toNat + 32 +
+      8 * ((prog.saved arch s.func).length + (if arch.lr.isSome then 1 else 0)) ≤
+      (s.m.regs arch.spReg).toNat + prog.frameSize s.func
   | .unmodeled, _, _, _, _ => False
 
 /-- **The domain of a row** (`THUNK-RETURN-ROWPRE`): the conditions on the calling state under
@@ -1843,6 +1865,17 @@ def RowSem.pre (arch : Arch) (abi : Abi) (prog : Prog) : RowSem → State W → 
             FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 0)) t ∧
             ∀ k (hk : k < vals.length),
               FullRepr (heapView arch prog s) (ctxWord abi s (.xReg (1 + k))) vals[k])
+  | .bsStartMatch, s =>
+    (arch.arg s.m 1).toNat % 8 = 0 ∧ (s.m.regs arch.spReg).toNat ≤ (arch.arg s.m 1).toNat ∧
+    (arch.arg s.m 1).toNat + 32 +
+      8 * ((prog.saved arch s.func).length + (if arch.lr.isSome then 1 else 0)) ≤
+      (s.m.regs arch.spReg).toNat + prog.frameSize s.func ∧
+    ∃ v, FullRepr (heapView arch prog s) (arch.arg s.m 2) v
+  | .bsMatch, s =>
+    (arch.arg s.m 1).toNat % 8 = 0 ∧ (s.m.regs arch.spReg).toNat ≤ (arch.arg s.m 1).toNat ∧
+    (arch.arg s.m 1).toNat + 32 +
+      8 * ((prog.saved arch s.func).length + (if arch.lr.isSome then 1 else 0)) ≤
+      (s.m.regs arch.spReg).toNat + prog.frameSize s.func
   | .unmodeled, _ => False
 
 /-- **Where beamrt does not return, inside `pre`** (the (a′) states): a row has no successor there
@@ -1996,6 +2029,10 @@ theorem RowSem.pre_of_holds {arch : Arch} {abi : Abi} {prog : Prog} {runtime : R
       exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨hp, hge, hle, hodd, args, hargs⟩))))))
     · obtain ⟨hp, sz, idxs, hpay, hbd, hn, t, vals, hlen, ht, hvals, -⟩ := h7
       exact .inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨hp, sz, idxs, hpay, hbd, hn, t, vals, hlen, ht, hvals⟩))))))
+  | bsStartMatch =>
+    obtain ⟨-, -, ha, hs, hub, hv⟩ := h; exact ⟨ha, hs, hub, hv⟩
+  | bsMatch =>
+    obtain ⟨-, -, ha, hs, hub⟩ := h; exact ⟨ha, hs, hub⟩
   | unmodeled => exact h.elim
 
 /-- **`pre ∧ gate` is necessary for a successor**: the calling-state part of `holds`. Its converse,
@@ -2274,6 +2311,11 @@ not in `regsKept`. -/
 def AbiTable.WellFormed (arch : Arch) (prog : Prog) (tbl : AbiTable W) : Prop :=
   (∀ c, arch.spReg ∉ (tbl.row c).regsKept) ∧
   ∀ f pc c, tbl.calleeAt prog f pc = some c → ∀ (m : MState) a, m.pc = pc → Written (tbl.row c) m a →
+      (c = .rt .BsStartMatch ∨ c = .rt .BsMatch →
+        (arch.arg m 1).toNat % 8 = 0 ∧
+        (m.regs arch.spReg).toNat ≤ (arch.arg m 1).toNat ∧
+        (arch.arg m 1).toNat + 32 + 8 * ((prog.saved arch f).length + (if arch.lr.isSome then 1 else 0)) ≤
+          (m.regs arch.spReg).toNat + prog.frameSize f) →
       (m.regs arch.spReg).toNat ≤ a ∧
       a + 8 + 8 * ((prog.saved arch f).length + (if arch.lr.isSome then 1 else 0)) ≤
         (m.regs arch.spReg).toNat + prog.frameSize f
@@ -2546,7 +2588,15 @@ def rowOf (arch : Arch) (unpack : BitVec 64 → Option (Nat × Nat × Nat))
       | .rt .BifMul => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) (.arith .mul)
       | _ => unmodeledRow
     | .specBool => unmodeledRow
-    | .rtBs => unmodeledRow
+    | .rtBs =>
+      match e.key with
+      | .rt .BsStartMatch =>
+        { osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .bsStartMatch with
+          writtenSlots := fun m => [(arch.arg m 1, 32)] }
+      | .rt .BsMatch =>
+        { osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .bsMatch with
+          writtenSlots := fun m => [(arch.arg m 1, 32)] }
+      | _ => unmodeledRow
 
 /-- **The concrete table**: every row is `rowOf` of its entry (`entryOf`). Signals are the
 runtime's fetches (`Runtime.Fetches`, R-RT-FETCH). -/

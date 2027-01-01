@@ -65,20 +65,22 @@ structure WalkFacts (prog : Prog) (tbl : AbiTable World) (dep : Nat → Nat → 
   pre : ∀ c, tbl.calleeAt prog s.func s.m.pc = some c →
     (tbl.row c).sem.pre Arch.x86 abiReal prog s
 
-/-- A row writes no stack slot of its own. -/
+/-- A non-`.rtBs` row writes no stack slot of its own. -/
 theorem rowOf_noSlots {arch : Arch} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
-    {exportOf : Nat → Nat → Nat → Option (BitVec 64)} (o : Option RtEntry) (m : MState) :
-    (rowOf arch unpack exportOf o).writtenSlots m = [] := by
-  unfold rowOf
-  repeat' split
-  all_goals rfl
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)} (c : Callee) (m : MState)
+    (h1 : c ≠ .rt .BsStartMatch) (h2 : c ≠ .rt .BsMatch) :
+    (rowOf arch unpack exportOf (entryOf c)).writtenSlots m = [] := by
+  rcases c with sym | k | _ <;> (try cases sym) <;> (try cases k) <;>
+    first | rfl | exact absurd rfl h1 | exact absurd rfl h2
 
 /-- **The concrete table has `TblFacts`.** -/
-theorem tblFacts_abiTable {arch : Arch} {thunkOf : Nat → Option ThunkKind}
+theorem tblFacts_abiTable {thunkOf : Nat → Option ThunkKind}
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} :
-    TblFacts (abiTable (W := World) arch thunkOf unpack exportOf) where
-  noSlots c m := rowOf_noSlots (entryOf c) m
+    TblFacts (abiTable (W := World) Arch.x86 thunkOf unpack exportOf) where
+  noSlots c m h1 h2 := rowOf_noSlots c m h1 h2
+  bsWritten c m h := by rcases h with rfl | rfl <;> rfl
+  bsSem c h := by rcases h with rfl | rfl; exact .inl rfl; exact .inr rfl
   grow := rfl
   bifCmp := abiTable_bifCmp_noCollect
 

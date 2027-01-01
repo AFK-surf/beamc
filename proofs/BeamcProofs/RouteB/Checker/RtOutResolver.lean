@@ -820,7 +820,8 @@ theorem back_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
       t[i]? = some (y.2.2.1.step.val, ch))
     (hereS : RunHere P dep (movePc (R.T.st k.1) cl.pos.val)) {cal : MachEv.Callee}
     (hcal : P.tbl.calleeAt P.prog g cl.pos.val = some cal) (next : (P.tbl.row cal).resumes = .next)
-    (coll : (P.tbl.row cal).collects = true) {n : U32} (sc : BarTgtRun.SafeCall cl.op n)
+    (coll : (P.tbl.row cal).collects = true)
+    (noBs : cal ≠ .rt .BsStartMatch ∧ cal ≠ .rt .BsMatch) {n : U32} (sc : BarTgtRun.SafeCall cl.op n)
     (named : n ≠ opt_verify.seg.NONE) (up : dep g cl.pos.val = true) {j1 : Nat} (V : Went R g k.1 k'.1 cl j1)
     (nf : ¬ AtFail P (R.T.st k'.1)) {w : BitVec 64}
     (hv : ∃ v, FullRepr (heapView P.arch P.prog (R.T.st k'.1)) w v)
@@ -903,7 +904,7 @@ theorem back_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
       (asBack (R.T.st k'.1) w (cl.pos.val + 1)) := by
     have fc := S.ret.fc
     rw [x86] at fc site cb0 ⊢
-    exact back_past S.ret.row fc site coll ((tblFacts_of S).noSlots _ _) cb0 lims1.1 PP _
+    exact back_past S.ret.row fc site coll ((tblFacts_of S x86).noSlots _ _ noBs.1 noBs.2) cb0 lims1.1 PP _
   have own : ∀ a, SiteOk P.arch abiReal P.prog a → Kept P.arch abiReal P.prog a (movePc (R.T.st k.1) cl.pos.val) →
       Kept P.arch abiReal P.prog a (asBack (R.T.st k'.1) w (cl.pos.val + 1)) ∧
       EntryBack P.arch abiReal P.prog a (movePc (R.T.st k.1) cl.pos.val)
@@ -1206,7 +1207,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
           have fc := S.ret.fc
           have sat' := satq
           rw [x86] at fc sa ka sat' ⊢
-          exact KeptStep.kept_row cs.run cs.probe (tblFacts_of S) (limFacts_of S) fc hereS.frames hereS.probe
+          exact KeptStep.kept_row cs.run cs.probe (tblFacts_of S x86) (limFacts_of S) fc hereS.frames hereS.probe
             hereq.probe hereS.heap.sep hereS.extra hcalS next (by rw [K.sem]; rfl) sat' sa ka
         have stackq : StackR P abiReal R row ks { σ1 with process := pr } (R.T.st (q + 1)) :=
           stack_past S x86 BL (hpid k.1 hin) rfl hereS next (by rw [K.sem]; nofun) (by rw [K.sem]; rfl) satq
@@ -1282,7 +1283,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
   have CL := cutLabels_of (S.facts g hg) F.entry
   -- the machine's half
   obtain ⟨land, own1, ent, tgt⟩ := back_resolver R0 S r x86 hg G B hmf frame cs epo pwo here hop trav ep hI hp hx hl hk
-    arm stack A he ra hereS hcal next coll (.inl ⟨f, hcop⟩) named (cs.run.depth.callFunc _ _ _ _ hopP) V nf ⟨v, hv⟩
+    arm stack A he ra hereS hcal next coll ⟨by nofun, by nofun⟩ (.inl ⟨f, hcop⟩) named (cs.run.depth.callFunc _ _ _ _ hopP) V nf ⟨v, hv⟩
     (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ H' => by
       obtain ⟨a, immB, xs, ro, _, _, _, _, _, _, ha, BS, -, -, -, -, -, resTy, -⟩ :=
         resolver_pair R0 S hg G K H' hcop hf al8 hnc (hcb_of H') key1 hbif

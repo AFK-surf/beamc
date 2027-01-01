@@ -769,7 +769,7 @@ theorem out_tailFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
       have fc := S.ret.fc
       have sat' := satq
       rw [x86] at fc sa ka sat' ⊢
-      exact KeptStep.kept_row cs.run cs.probe (tblFacts_of S) (limFacts_of S) fc hereS.frames hereS.probe
+      exact KeptStep.kept_row cs.run cs.probe (tblFacts_of S x86) (limFacts_of S) fc hereS.frames hereS.probe
         hereq.probe hereS.heap.sep hereS.extra hcalS next (by rw [hfun]; rfl) sat' sa ka
     have stackq : StackR P abiReal R row ks { σ1 with process := pr } (R.T.st (q + 1)) :=
       stack_past S x86 BL (hpid k.1 hin) rfl hereS next (by rw [hfun]; nofun) (by rw [hfun]; rfl) satq
@@ -848,7 +848,7 @@ theorem out_tailFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
     exact cs.run.callRt g _ _ _ hopP (cs.run.up _ _ (cs.run.depth.exit _ _ _ ((opP _).trans o3)).1)
   have CL := cutLabels_of (S.facts g hg) F.entry
   obtain ⟨land, own1, ent, tgt⟩ := back_resolver R0 S r x86 hg G B hmf frame cs epo pwo here hop trav ep hI hp hx hl hk
-    arm stack A he ra hereS hcal next coll (.inr ⟨_, hcop⟩) named up V (noFail_op ho (by nofun)) hv
+    arm stack A he ra hereS hcal next coll ⟨by nofun, by nofun⟩ (.inr ⟨_, hcop⟩) named up V (noFail_op ho (by nofun)) hv
     (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ H => by
       obtain ⟨a, op0, immB, xs, ro, _, _, _, _, _, _, ha, BS, -, -, -, -, -, resTy, -⟩ :=
         fun_pair R0 S hg G H hcop al8 hnc
@@ -1178,7 +1178,7 @@ theorem out_callFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
       have fc := S.ret.fc
       have sat' := satq
       rw [x86] at fc sa ka sat' ⊢
-      exact KeptStep.kept_row cs.run cs.probe (tblFacts_of S) (limFacts_of S) fc hereS.frames hereS.probe
+      exact KeptStep.kept_row cs.run cs.probe (tblFacts_of S x86) (limFacts_of S) fc hereS.frames hereS.probe
         hereq.probe hereS.heap.sep hereS.extra hcalS next (by rw [hfun]; rfl) sat' sa ka
     have stackq : StackR P abiReal R row ks { σ1 with process := pr } (R.T.st (q + 1)) :=
       stack_past S x86 BL (hpid k.1 hin) rfl hereS next (by rw [hfun]; nofun) (by rw [hfun]; rfl) satq
@@ -1248,7 +1248,7 @@ theorem out_callFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
     cs.run.callRt g _ _ _ hopP (cs.run.up _ _ (cs.run.depth.callInd _ _ _ _ ((opP _).trans hind)))
   have CL := cutLabels_of (S.facts g hg) F.entry
   obtain ⟨land, own1, ent, tgt⟩ := back_resolver R0 S r x86 hg G B hmf frame cs epo pwo here hop trav ep hI hp hx hl hk
-    arm stack A he ra hereS hcal next coll (.inr ⟨_, hcop⟩) named up V nf ⟨v, hv⟩
+    arm stack A he ra hereS hcal next coll ⟨by nofun, by nofun⟩ (.inr ⟨_, hcop⟩) named up V nf ⟨v, hv⟩
     (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ H => by
       obtain ⟨a, op0, immB, xs, ro, _, _, _, _, _, _, ha, BS, -, -, -, -, -, resTy, -⟩ :=
         fun_pair R0 S hg G H hcop al8 hnc
@@ -1655,7 +1655,7 @@ theorem enter_fun_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : R
     have siteS := siteS
     have cb0 := cb0
     rw [x86] at siteS cb0 ⊢
-    have h := back_past S.ret.row fc86 siteS coll ((tblFacts_of S).noSlots _ _) cb0 lims1.1 PP
+    have h := back_past S.ret.row fc86 siteS coll ((tblFacts_of S x86).noSlots _ _ (by nofun) (by nofun)) cb0 lims1.1 PP
       ((R.T.st (j + 3)).m.regs 0)
     rwa [CallTrans.asBack_self] at h
   have own : ∀ a, SiteOk P.arch abiReal P.prog a → Kept P.arch abiReal P.prog a (movePc (R.T.st k.1) cl.pos.val) →

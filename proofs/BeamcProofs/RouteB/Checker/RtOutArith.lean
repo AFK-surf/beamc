@@ -473,7 +473,7 @@ theorem entry_arith {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs} {R : W
       | mk arch prog runtime tbl nfun W X paths kind cm ma pw ulens unw =>
         dsimp only at x86 sat fc site top'' here S ⊢
         subst x86
-        exact KeptStep.slots_row (tblFacts_of S) fc here.frames here.extra next hc sat site top''
+        exact KeptStep.slots_row cs.run (tblFacts_of S rfl) fc here.frames here.extra hcal next hc sat site top''
     exact sr0.trans sr1
 
 /-! ## The stack relation after the call -/
@@ -507,7 +507,7 @@ theorem stack_arith {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs} {R : W
       exact AheadStay.kept_move ka
     have fc := S.ret.fc
     rw [x86] at fc site ka' sat ⊢
-    exact KeptStep.kept_row cs.run cs.probe (tblFacts_of S) (limFacts_of S) fc here.frames here.probe here'.probe
+    exact KeptStep.kept_row cs.run cs.probe (tblFacts_of S x86) (limFacts_of S) fc here.frames here.probe here'.probe
       here.heap.sep here.extra hcal next (by rw [sem]; rfl) sat site ka'
   · obtain ⟨thunkOf, unpack, exportOf, htbl⟩ := S.tbl
     refine Ahead.row (signals := P.tbl.signals) (fun h => by rw [htbl] at h; exact h)

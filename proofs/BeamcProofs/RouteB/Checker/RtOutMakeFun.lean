@@ -474,7 +474,7 @@ theorem stack_makeFun {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs} {R :
       exact AheadStay.kept_move ka
     have fc := S.ret.fc
     rw [x86] at fc site ka' sat ⊢
-    exact KeptStep.kept_row cs.run cs.probe (tblFacts_of S) (limFacts_of S) fc here.frames here.probe here'.probe
+    exact KeptStep.kept_row cs.run cs.probe (tblFacts_of S x86) (limFacts_of S) fc here.frames here.probe here'.probe
       here.heap.sep here.extra hcal next (by rcases sem with h | h <;> rw [h] <;> rfl) sat site
         ka'
   · obtain ⟨thunkOf, unpack, exportOf, htbl⟩ := S.tbl

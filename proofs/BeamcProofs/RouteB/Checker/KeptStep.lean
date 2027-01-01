@@ -212,8 +212,10 @@ theorem slots_off {s s' : MachEv.State W} {tr : Trace} (st : RunStatic prog tbl 
   rwa [BitVec.ofNat_toNat, BitVec.setWidth_eq] at r
 
 /-- **So does a runtime row that resumes at the next op and does not collect.** -/
-theorem slots_row {s s' : MachEv.State W} {tr : Trace} (tf : TblFacts tbl) (fc : FrameCert Arch.x86 prog)
+theorem slots_row {s s' : MachEv.State W} {tr : Trace} (st : RunStatic prog tbl dep)
+    (tf : TblFacts tbl) (fc : FrameCert Arch.x86 prog)
     (I : FrInv abiReal prog tbl dep s) (x : XExtraSep abiReal prog s) {c : Callee}
+    (hc : tbl.calleeAt prog s.func s.m.pc = some c)
     (next : (tbl.row c).resumes = .next) (hcol : (tbl.row c).collects = false)
     (sat : RowSat Arch.x86 abiReal prog runtime tbl.signals (tbl.row c) s tr s') {q : MachEv.State W}
     (site : SiteOk Arch.x86 abiReal prog q) (k : Kept Arch.x86 abiReal prog q s) :
@@ -221,7 +223,8 @@ theorem slots_row {s s' : MachEv.State W} {tr : Trace} (tf : TblFacts tbl) (fc :
   have es := (entrySlot_of_run I k.frames).2
   have ge : (s.m.regs Arch.x86.spReg).toNat ≤ entrySlot prog dep s := by
     unfold entrySlot; exact Nat.le_add_right _ _
-  exact sameRoots_nc hcol (tf.noSlots c) saveLayout_x86 fc site.chain k.lims.1 (by omega) (rowSat_callBack sat next x)
+  exact sameRoots_nc hcol (fun a ha => not_written_above st tf hc sat (by have := ha.1; omega))
+    saveLayout_x86 fc site.chain k.lims.1 (by omega) (rowSat_callBack sat next x)
 
 /-- A runtime row that resumes at the next op raises no stack limit. -/
 theorem lim_row {s s' : MachEv.State W} {tr : Trace} (lf : LimFacts tbl) {c : Callee}
@@ -266,7 +269,8 @@ theorem kept_row {s s' : MachEv.State W} {tr : Trace} (st : RunStatic prog tbl d
   · have v := sat.viewLe_of_nc hcol fun _ => x
     have ge : (s.m.regs Arch.x86.spReg).toNat ≤ entrySlot prog dep s := by
       unfold entrySlot; exact Nat.le_add_right _ _
-    refine kept_call_nc hcol (tf.noSlots c) saveLayout_x86 fc site.chain k (by omega) cb sl lims ?_
+    refine kept_call_nc hcol (fun a ha => not_written_above st tf hc sat (by have := ha.1; omega))
+      saveLayout_x86 fc site.chain k (by omega) cb sl lims ?_
     unfold RowSat at sat
     obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, hh, -⟩ := sat
     rw [hcol, if_neg Bool.false_ne_true] at hh
@@ -287,7 +291,8 @@ theorem kept_row {s s' : MachEv.State W} {tr : Trace} (st : RunStatic prog tbl d
     obtain ⟨body, up⟩ := body_of_callee st hc hg
     have w := P.window ps
     have e8 : Arch.x86.raPush = 8 := rfl
-    exact kept_call hcol (tf.noSlots c) saveLayout_x86 fc site.chain site.up k
+    exact kept_call hcol (fun a ha => not_written_above st tf hc sat (by have := ha.1; omega))
+      saveLayout_x86 fc site.chain site.up k
       ⟨up.elim (fun h => .inl (I.entered h)) (fun h => .inr (fc.noSave0 _ h)), by omega, k.lims.1⟩ sep (by omega) cb sl
       lims
 
@@ -385,7 +390,7 @@ theorem keeps_stay (S : ProgStat P abiReal row sigs) (cs : CodeStatic P.prog P.t
   · have sat := (BeamcProofs.Sim.F0.step_call' hc h).2
     rw [x86] at sat
     obtain ⟨thunkOf, unpack, exportOf, e⟩ := S.tbl
-    refine kept_row cs.run cs.probe (tblFacts_of S) (limFacts_of S) fc R.frames R.probe R'.probe R.heap.sep R.extra hc
+    refine kept_row cs.run cs.probe (tblFacts_of S x86) (limFacts_of S) fc R.frames R.probe R'.probe R.heap.sep R.extra hc
       ?_ ?_ sat site k
     · rw [e]; rcases q with rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
     · rw [e]; rcases q with rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
@@ -407,7 +412,7 @@ theorem slots_stay (S : ProgStat P abiReal row sigs) (cs : CodeStatic P.prog P.t
   · have sat := (BeamcProofs.Sim.F0.step_call' hc h).2
     rw [x86] at sat
     obtain ⟨thunkOf, unpack, exportOf, e⟩ := S.tbl
-    refine slots_row (tblFacts_of S) fc R.frames R.extra ?_ (nm cal hc) sat site k
+    refine slots_row cs.run (tblFacts_of S x86) fc R.frames R.extra hc ?_ (nm cal hc) sat site k
     rw [e]; rcases q with rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
 
 end BeamcProofs.RouteB.Checker.KeptStep

@@ -160,7 +160,7 @@ theorem homeCsr_row {tbl : MachEv.AbiTable World} {prog : MachEv.Prog} {dep : Na
     exact hb
   rw [BeamcProofs.CertCheck.CsrSiteMach.homeCsr_slot en hb,
     BeamcProofs.CertCheck.CsrSiteMach.homeCsr_slot (cb.entered en) hb']
-  obtain ⟨o, e, -, ho, h8⟩ := Callee.saveSlot_in saveLayout_x86 fc hb
+  obtain ⟨o, e, hlo, ho, h8⟩ := Callee.saveSlot_in saveLayout_x86 fc hb
   have up' : dep t.func t.m.pc = true := up.resolve_right (by omega)
   have ea := entrySlot_up (prog := prog) up'
   have top := I.chain.top
@@ -169,9 +169,10 @@ theorem homeCsr_row {tbl : MachEv.AbiTable World} {prog : MachEv.Prog} {dep : Na
   have eb : b.toNat = (t.m.regs Arch.x86.spReg).toNat + o := by
     rw [e]
     exact Callee.toNat_add_ofNat (by omega)
-  have w := CalleeRun.word_nc hcol (tf.noSlots c) (s := t) rfl (Nat.le_refl _) cb b.toNat ⟨by omega, by omega⟩
-    (by omega)
-  rwa [BitVec.ofNat_toNat, BitVec.setWidth_eq] at w
+  rcases cb.stack b.toNat ⟨by omega, by omega⟩ (by omega) with hw | w | ⟨hc', -⟩
+  · exact (not_written_save tf sat eb hlo hw).elim
+  · rwa [BitVec.ofNat_toNat, BitVec.setWidth_eq] at w
+  · rw [hcol] at hc'; cases hc'
 
 /-! ## The entry words of a pending caller across a collecting row -/
 
@@ -194,7 +195,18 @@ theorem entry_row {tbl : MachEv.AbiTable World} {prog : MachEv.Prog} {dep : Nat 
   obtain ⟨body, up⟩ := body_of_callee st hc hg
   have w := Pr.window ps
   have e8 : Arch.x86.raPush = 8 := rfl
-  exact entry_back hcol (tf.noSlots c) saveLayout_x86 fc site.chain site.up k
+  exact entry_back hcol (fun r b hs => by
+    obtain ⟨o, e, hlo, hhi, -⟩ := Callee.saveSlot_in saveLayout_x86 fc hs
+    have ht := t.stackTop.isLt
+    have htop := I.chain.top
+    have hlt : (t.m.regs Arch.x86.spReg).toNat + o < 2 ^ 64 := by
+      rcases up with hd | h0
+      · unfold RunFrames.entrySlot at htop; rw [hd] at htop; simp at htop; omega
+      · rw [h0] at hhi; omega
+    have eb : b.toNat = (t.m.regs Arch.x86.spReg).toNat + o := by
+      rw [e]
+      exact Callee.toNat_add_ofNat hlt
+    exact not_written_save tf sat eb hlo) saveLayout_x86 fc site.chain site.up k
     ⟨up.elim (fun h => .inl (I.entered h)) (fun h => .inr (fc.noSave0 _ h)), by omega, k.lims.1⟩ sep (by omega) cb ent
     homes
 
@@ -757,7 +769,7 @@ theorem entry_row_at (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86)
       exact sat.viewLe_of_nc hc fun _ => here.extra
     · obtain ⟨site, top'⟩ := top kt hkt
       rw [x86] at fc site top' ⊢
-      exact KeptStep.slots_row (tblFacts_of S) fc here.frames here.extra next hc sat site top'
+      exact KeptStep.slots_row cs.run (tblFacts_of S x86) fc here.frames here.extra hcal next hc sat site top'
   · cases ks with
     | nil => trivial
     | cons kt ks =>
@@ -765,7 +777,7 @@ theorem entry_row_at (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86)
       obtain ⟨site, top'⟩ := top kt rfl
       refine And.intro ?_ h2
       rw [x86] at sat homes fc h1 site top' ⊢
-      exact entry_row cs.run cs.probe (tblFacts_of S) fc here.frames here.probe here.heap.sep here.extra hcal next hc
+      exact entry_row cs.run cs.probe (tblFacts_of S x86) fc here.frames here.probe here.heap.sep here.extra hcal next hc
         sat site top' h1 homes
 
 /-- The pending caller nearest the top is kept. -/
@@ -808,8 +820,10 @@ theorem entry_inline (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86)
 /-- **`EntryCsr` across a row that does not collect** and resumes at the next op, reached from `t0` by a move of the pc:
 `homes`, the entry words after it at the homes (`homeCsr_row`). -/
 theorem entry_nc (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86) {dep : Nat → Nat → Bool}
+    {fl : Nat → Nat → beamc_core.mach.Cond → Bool} (cs : CodeStatic P.prog P.tbl dep fl)
     {t0 t t' : MachEv.State World} {q : Nat} (ht : t = movePc t0 q) (here : RunHere P dep t) {tr : Trace}
-    {cal : MachEv.Callee} (next : (P.tbl.row cal).resumes = .next) (hc : (P.tbl.row cal).collects = false)
+    {cal : MachEv.Callee} (hcal : P.tbl.calleeAt P.prog t.func t.m.pc = some cal)
+    (next : (P.tbl.row cal).resumes = .next) (hc : (P.tbl.row cal).collects = false)
     (sat : MachEv.RowSat P.arch abiReal P.prog P.runtime P.tbl.signals (P.tbl.row cal) t tr t')
     {eC : Nat → BitVec 64} (homes : ∀ r ∈ P.arch.csrs, homeCsr P.arch P.prog t' r = eC r)
     {ks : List (Kont World)} {σs : State World} (stack : CalleeRun.StackK P abiReal R row
@@ -831,7 +845,7 @@ theorem entry_nc (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86) {de
       rw [ht]
       exact AheadStay.kept_move top
     rw [x86] at fc site top' ⊢
-    exact KeptStep.slots_row (tblFacts_of S) fc here.frames here.extra next hc sat site top'
+    exact KeptStep.slots_row cs.run (tblFacts_of S x86) fc here.frames here.extra hcal next hc sat site top'
 
 end Entry
 

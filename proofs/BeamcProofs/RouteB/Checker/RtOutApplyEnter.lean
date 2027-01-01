@@ -533,7 +533,7 @@ theorem enter_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSt
     have siteS := siteS
     have cb0 := cb0
     rw [x86] at siteS cb0 ⊢
-    have h := back_past S.ret.row fc86 siteS coll ((tblFacts_of S).noSlots _ _) cb0 lims1.1 PP
+    have h := back_past S.ret.row fc86 siteS coll ((tblFacts_of S x86).noSlots _ _ (by nofun) (by nofun)) cb0 lims1.1 PP
       ((R.T.st (j + 3)).m.regs 0)
     rwa [CallTrans.asBack_self] at h
   have own : ∀ a, SiteOk P.arch abiReal P.prog a → Kept P.arch abiReal P.prog a (movePc (R.T.st k.1) cl.pos.val) →
@@ -1920,7 +1920,7 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
       have fc := S.ret.fc
       have sat' := satq'
       rw [x86] at fc sa ka sat' ⊢
-      exact KeptStep.kept_row cs.run cs.probe (tblFacts_of S) (limFacts_of S) fc hereS.frames hereS.probe
+      exact KeptStep.kept_row cs.run cs.probe (tblFacts_of S x86) (limFacts_of S) fc hereS.frames hereS.probe
         hereq.probe hereS.heap.sep hereS.extra hcalS next (by rw [Ks.sem]; rfl) sat' sa ka
     obtain ⟨c1, c2, c3, -⟩ := charge_keeps σ1 P.runtime 1
     obtain ⟨ev0, hev0, hstepS⟩ := stepSrc
@@ -2057,7 +2057,7 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
       (movePc (R.T.st (j + 3)) (cl.pos.val + 1)) := by
     have siteS := siteS; have cb0 := cb0
     rw [x86] at siteS cb0 ⊢
-    have h' := back_past S.ret.row fc86 siteS coll ((tblFacts_of S).noSlots _ _) cb0 lims1.1 PP
+    have h' := back_past S.ret.row fc86 siteS coll ((tblFacts_of S x86).noSlots _ _ (by nofun) (by nofun)) cb0 lims1.1 PP
       ((R.T.st (j + 3)).m.regs 0)
     rwa [CallTrans.asBack_self] at h'
   have own : ∀ a', SiteOk P.arch abiReal P.prog a' → Kept P.arch abiReal P.prog a' (movePc (R.T.st k.1) cl.pos.val) →
