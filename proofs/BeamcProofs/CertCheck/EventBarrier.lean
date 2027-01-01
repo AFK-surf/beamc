@@ -387,7 +387,8 @@ theorem cohAtP_event_barrier_c {P P' : WEnv → Prop} (hP : FrameStable P)
     {mv : Nat → Option (BitVec 64)}
     (prem : CPrem (Zn := Zn) (hv := hv) K R R' Zn' hv' ma vn pin fz lits ar seg st ps cur step ar2 st2 cur2 P P' mv)
     (hMv : ∀ m ∈ st.moved.val, m.1.val ≤ st.epoch.val) :
-    ∃ arB stB psMid psAsp,
+    ∃ vals ar1 res terms arB stB psMid psAsp,
+      BarParts ar seg st ps cur step vals ar1 res terms arB stB cur2 ∧
       psMid.src_proj_words.val = [] ∧
       certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) ∧
       CohAtP P' Zn' R' hv' cm ma vn (fun x => if K x then (fz x).or (pin x) else mv x) lits (arB, stB) := by
@@ -485,7 +486,7 @@ theorem cohAtP_event_barrier_c {P P' : WEnv → Prop} (hP : FrameStable P)
       hc.noOvf, hc.small, hc.mem8,
       ⟨hc.region.stack, hc.region.ctx, hc.region.alloc, hc.region.term, hcur cs rfl E ρ φ hc⟩,
       hc.memSpCtx⟩
-  exact ⟨arB, { st1 with ctx_slots := cs }, psMid, psAsp, hpw0, hasp,
+  exact ⟨vals, ar1, res, terms, arB, { st1 with ctx_slots := cs }, psMid, psAsp, bp, hpw0, hasp,
     ⟨ba, bm, siaB.2.2, lb, E, ρ, φ, hc', opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩⟩
 
 /-- `cohAtP_event_barrier_c` for the cut walk's `CohAtW` (the frame and the run's constants kept: `GcMachPin`'s `EnvAgree`). -/
@@ -510,8 +511,10 @@ theorem cohAtW_event_barrier_c (entryCsr entryCsr' : Nat → BitVec 64) (sp ctx 
       certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) ∧
       CohAtW Zn' R' hv' cm ma vn (fun x => if K x then (fz x).or (pin x) else none) lits entryCsr' sp ctx Y
         (arB, stB) :=
-  cohAtP_event_barrier_c (frameStable_walkEnv entryCsr sp ctx Y)
-    (frameStable_walkEnv entryCsr' sp ctx Y) bgc R R' h c fa sia nnvR fz K pst prem hMv
+  let ⟨_, _, _, _, arB, stB, psMid, psAsp, _, hpw0, hasp, hc⟩ :=
+    cohAtP_event_barrier_c (frameStable_walkEnv entryCsr sp ctx Y)
+      (frameStable_walkEnv entryCsr' sp ctx Y) bgc R R' h c fa sia nnvR fz K pst prem hMv
+  ⟨arB, stB, psMid, psAsp, hpw0, hasp, hc⟩
 
 /-! ### BAR-RES-REPR at the barrier: the paired results' pins
 

@@ -533,7 +533,7 @@ private theorem prim_bo_row_left_facts {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena
     exact ⟨hlen, rfl, rfl, by simpa using hov3, hfresh, nd, BeamcProofs.SsaSym.Ext.clear_defs_ok hcl⟩
 
 set_option maxHeartbeats 1000000 in
-private theorem step_pairs_uniq {World : Type} {X : CutCtx World} {pi ci : Std.Usize}
+theorem step_pairs_uniq {World : Type} {X : CutCtx World} {pi ci : Std.Usize}
     {ar0 arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 wS0 : Std.U64}
     {psS0 : certcheck_mach.path_check.P} {step : Std.U32}
     (hA : Accepted X pi ci ar0 w0) (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0)

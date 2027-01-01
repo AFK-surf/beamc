@@ -576,21 +576,20 @@ private theorem nodeFacts_of_barrierGcStep_some (R : Reads) {ar ar1 : BeamcCore.
     try dsimp only at hbg
     have e := Result.ok_injective hbg; simp only [Prod.mk.injEq] at e; cases e.1
 
-private theorem nodeFacts_of_tgtEvent_barrier (R : Reads) {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
-    {seg : opt_verify.seg.Segment} {st st2 : certcheck_mach.MState}
-    {ps ps1 : certcheck_mach.path_check.P} {cur cur2 : certcheck_mach.Cursor}
-    {step op : Std.U32} {imm : alloc.vec.Vec Std.U64} {args : alloc.vec.Vec Std.U32}
+private theorem nodeFacts_of_barParts (R : Reads) {ar arB : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {seg : opt_verify.seg.Segment} {st stB : certcheck_mach.MState}
+    {ps : certcheck_mach.path_check.P} {cur cur2 : certcheck_mach.Cursor}
+    {step : Std.U32}
+    {vals : alloc.vec.Vec (Std.U32 × Std.U32)} {ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {res terms : alloc.vec.Vec Std.U32}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
-    (h : certcheck_mach.path_check.tgt_event ar seg st ps cur (.Barrier step op imm args) =
-      ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2))
+    (bp : BeamcProofs.CertCheck.EventBarrier.BarParts ar seg st ps cur step vals ar1 res terms arB stB cur2)
     (hMv : ∀ m ∈ st.moved.val, m.1.val ≤ st.epoch.val)
     (bm : BeamcProofs.CertCheck.SegStep.BelowM (ar, st))
     (nf : BeamcProofs.CertCheck.FactDefs.NodeFacts ar st vn)
-    (hno2 : ar2.overflow = false) :
-    BeamcProofs.CertCheck.FactDefs.NodeFacts ar2 st2 vn := by
-  obtain ⟨vals, ar1, res, terms, arB, stB, psMid, psAsp, ⟨-, l1, -, hf, -⟩, -, hasp⟩ :=
-    BeamcProofs.CertCheck.EventBarrier.barParts_of h
-  obtain ⟨hpreB2, hovB2, ⟨tsA, tgA, szA, hst2A⟩, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
+    (hnoB : arB.overflow = false) :
+    BeamcProofs.CertCheck.FactDefs.NodeFacts arB stB vn := by
+  obtain ⟨-, l1, -, hf, -⟩ := bp
   obtain ⟨st1, hf, cs, rfl⟩ := hf
   have pre1 : ar.nodes.val <+: ar1.nodes.val := l1.1
   have bm1 : BeamcProofs.CertCheck.SegStep.BelowM (ar1, st) := fun e he =>
@@ -616,11 +615,11 @@ private theorem nodeFacts_of_tgtEvent_barrier (R : Reads) {ar ar2 : BeamcCore.Op
             · obtain ⟨T', -, rfl⟩ := BeamcProofs.CertCheck.FinishBarrier.name_known_shape hnk
               exact .refl _
             · cases Result.ok_injective hnk; exact .refl _
-          peel_bind hf as stB with hne; peel_bind hf as cm; peel_bind hf as vv
-          peel_bind hf as ⟨arB, stC⟩ with hl2; peel_bind hf as v1'
+          peel_bind hf as stB' with hne; peel_bind hf as cm; peel_bind hf as vv
+          peel_bind hf as ⟨arB', stC⟩ with hl2; peel_bind hf as v1'
           ok_inj hf; obtain ⟨-, rfl, rfl, -⟩ := hf
           have hgr := finishBarrierLoop2_grow hl2
-          have hnoA : arA.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows hgr hno2
+          have hnoA : arA.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows hgr hnoB
           have nfA := nodeFacts_of_barrierGcStep_some R hg hMv bm1 nf1 hnoA
           have e1 := BeamcProofs.CertCheck.TagsWalk.newEpoch_facts hne
           have e2 := BeamcProofs.CertCheck.TagsWalk.finishBarrierLoop2_facts hl2
@@ -1395,6 +1394,37 @@ private theorem iter_barrier_not_gc {s : opt_verify.seg.Segment} {choices : Slic
     certcheck_mach.Ev.Barrier step op imm args, false)) at hi
   split at hi <;> simp at hi
 
+/-- What lifts `CohAtP` and `NodeFacts` across the `apply_src_projs` tail of a collecting barrier. -/
+abbrev LiftAsp {World : Type} (X : CutCtx World) (entryCsr' : Nat → BitVec 64)
+    (pin : EntryPin) (cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm)
+    (ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa)
+    (W : SegCalls) (σt' : BeamcProofs.Sim.MachEv.State World) (pi ci : Std.Usize)
+    (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64)
+    (psT ps' : certcheck_mach.path_check.P) (step : Std.U32)
+    (ar2 : BeamcCore.Opt.ssa_sym.sym.Arena) (st2 : certcheck_mach.MState)
+    (cur2 : certcheck_mach.Cursor) : Prop :=
+  ∀ (Zn' : BeamcProofs.CertCheck.Region.Zones)
+    (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal))
+    (npin fz mv : Nat → Option (BitVec 64))
+    (arB : BeamcCore.Opt.ssa_sym.sym.Arena) (stB : certcheck_mach.MState)
+    (psMid psAsp : certcheck_mach.path_check.P),
+    let R' := Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m
+    let npinB := barPin ps' npin fz st2 R' mv
+    psMid.src_proj_words.val = [] →
+    certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) →
+    CohAtP (CutEnvV X entryCsr' pin (ma pi ar0 w0) Zn' npinB
+        (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps') Zn' R'
+        (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (cm pi ar0 w0) (ma pi ar0 w0)
+        (excVn psT ps' npin vn) npinB ps'.lits (arB, stB) →
+    BeamcProofs.CertCheck.FactDefs.NodeFacts arB stB (excVn psT ps' npin vn) →
+    ∃ npinA : Nat → Option (BitVec 64),
+      (∀ x w, npinB x = some w → npinA x = some w) ∧
+      CohAtP (CutEnvV X entryCsr' pin (ma pi ar0 w0) Zn' npinB
+          (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps') Zn' R'
+          (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (cm pi ar0 w0) (ma pi ar0 w0)
+          (excVn psT ps' npin vn) npinA ps'.lits (ar2, st2) ∧
+      BeamcProofs.CertCheck.FactDefs.NodeFacts ar2 st2 (excVn psT ps' npin vn)
+
 set_option maxHeartbeats 800000 in
 /-- **`StepSrc.event` at a barrier**, from its two halves: the source's (`src`, `srcPart_barrier`'s
 conclusion for every valuation) and the target's (`tgt`). -/
@@ -1421,6 +1451,7 @@ theorem invBody_event_barrier (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryC
     (tgt : BarTgt (ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 (pw pi ar0 w0) y psT)
       X entryCsr entryCsr' pin W ci (cm pi ar0 w0) (ma pi ar0 w0) σt σt' X.segs.val[ci.val] y
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ar st cur step psT ps')
+    (liftAsp : LiftAsp X entryCsr' pin cm ma W σt' pi ci ar0 w0 psT ps' step ar2 st2 cur2)
     (src : ∀ Zn vn npin fz mv, CohAtP (CutEnvV X entryCsr pin (ma pi ar0 w0) Zn npin y psT) Zn
         (Reads.ofState (seen X W ci σt y).m)
         (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (cm pi ar0 w0) (ma pi ar0 w0) vn npin psT.lits (y.1, y.2.1) →
@@ -1484,7 +1515,6 @@ theorem invBody_event_barrier (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryC
     ⟨nf.tagsIn, nf.sizesIn, nf.sizesPos, fun t v h1 h2 => nf.val t v h1 (excVn_term h2)⟩
   let R' := Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m
   let npinB := barPin ps' npin fz st2 R' mv
-  let npinM := pinSlots ar2 st2 R' pin.sp npinB
   have hps := BeamcProofs.CertCheck.EventBarrier.tgtEvent_barrier_ps hte
   have keepB : ∀ x, Pend ps' x → (∀ j, y.1.nodes.val[x]? ≠ some (.Fresh j)) → npinB x = (fz x).or (npin x) :=
     fun x hx hnf => by
@@ -1493,103 +1523,11 @@ theorem invBody_event_barrier (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryC
       cases hfzx : fz x with
       | none => simp only [npinB, barPin, if_pos hx, hfzx, hw]; rfl
       | some wf => simp only [npinB, barPin, if_pos hx, hfzx]; rfl
-  have keepM : ∀ x, Pend ps' x → (∀ j, y.1.nodes.val[x]? ≠ some (.Fresh j)) → npinM x = (fz x).or (npin x) :=
-    fun x hx hnf => by
-      obtain ⟨_, w, -, -, hw⟩ := (hpp x (BeamcProofs.CertCheck.PendPin.Pend.of_push hps.1 hps.2 hx)).resolve_left
-        fun ⟨j, hj⟩ => hnf j hj
-      cases hfzx : fz x with
-      | none =>
-        have hB : npinB x = some w := by simp only [npinB, barPin, if_pos hx, hfzx, hw]; rfl
-        simp only [npinM, pinSlots_of hB, hfzx, hw, Option.none_or]
-      | some wf =>
-        have hB : npinB x = some wf := by simp only [npinB, barPin, if_pos hx, hfzx]; rfl
-        simp only [npinM, pinSlots_of hB, hfzx, Option.some_or]
   have hMv : ∀ m ∈ st.moved.val, m.1.val ≤ st.epoch.val :=
     ((BeamcProofs.CertCheck.MovedRec.run_later (Reads.ofState σt.m)
       (Relation.ReflTransGen.single (.iter (ps := psT) hi)) (.inr fun _ h => by cases h)).2
       (BeamcProofs.CertCheck.MovedRec.tgtAt_upTo (Reads.ofState σt.m) ht
         (BeamcProofs.RouteB.Checker.Walk.iter_running hi))).1
-  classical
-  have hcoB : BeamcProofs.CertCheck.Walk.CohAtP (CutEnvV X entryCsr' pin (ma pi ar0 w0) Zn' npinB
-      (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps') Zn' R'
-      (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (cm pi ar0 w0) (ma pi ar0 w0)
-      (excVn psT ps' npin vn) npinB ps'.lits (ar2, st2) := by
-    rcases prem with ⟨hc_prem, _⟩ | ⟨hn_prem, hold, hmv, hfk, _⟩
-    · exact CohAtP.repin
-        (BeamcProofs.CertCheck.EventBarrier.cohAtP_event_barrier_c (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _)
-          (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) bgc
-          (Reads.ofState (seen X W ci σt y).m) _ hte
-          (BeamcProofs.CertCheck.Walk.CohAtP.lits_sub
-            (cohAtP_excVn coh' (BeamcProofs.CertCheck.CallMove.pendFree_stop
-              (Reads.ofState (seen X W ci σt y).m) hi hco.1 hpf))
-            (BeamcProofs.CertCheck.WalkRecord.barrier_lits_sub (Reads.ofState (seen X W ci σt y).m) hte))
-          fa sia nnv2 fz _ (BeamcProofs.CertCheck.Walk.pendStable_walkEnvS fun _ h => h.2.2) hc_prem hMv)
-        (fun x w hx => by
-          rcases barPin_cases sia hx with ⟨hp, hx⟩ | hf | ⟨hn, hnr, hx⟩ | ⟨hp, hnr, hn, hm⟩
-          · exact .inl (by simp only [hp, ↓reduceIte]; exact hx)
-          · exact .inr hf
-          · have hnp_or_hr : npin x = none ∨ ∃ r, RegHolds st2 r x := by
-              obtain ⟨vals, ar1, res, terms, bp⟩ := BeamcProofs.CertCheck.EventBarrier.barParts_of hte
-              rcases (hc_prem vals ar1 res terms bp).2.1 x w hx with h1 | ⟨-, -, -, hnp, -⟩
-              · obtain ⟨-, -, -, -, _, _, _, -, -, -, -, -, -, -, -, -, -, pn, -⟩ := id coh'
-                cases hp : npin x with
-                | none => exact .inl rfl
-                | some w0 => have h2 := (pn x w0 hp).1; simp only at h2; omega
-              · exact hnp
-            rcases hnp_or_hr with hnp | hr
-            · rw [hnp] at hn; cases hn
-            · exact absurd hr hnr
-          · exact .inl (by rw [if_neg hp]; exact hm))
-    · exact hn_prem.repin (barPin_kept sia hold hmv)
-  have hcoS := CohAtP.imp
-    (Q := CutEnvV X entryCsr' pin (ma pi ar0 w0) Zn' npinM
-      (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps')
-    (fun _ h => ⟨h.1, { h.2 with known := ⟨h.2.known.1.pins (fun _ _ hw => pinSlots_of hw), h.2.known.2⟩ }⟩)
-    (cohAtP_pinSlots fa.1 hcoB (fun _ h => h.1.1.2.1))
-  obtain ⟨npinC, moreC, hcpC, hcoM⟩ := cohAtP_pinCur hcoS al
-    (P' := fun np => CutEnvV X entryCsr' pin (ma pi ar0 w0) Zn' np
-      (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps')
-    (fun _ hm _ h => ⟨h.1, { h.2 with known := ⟨h.2.known.1.pins hm, h.2.known.2⟩ }⟩)
-  have mviM := (mc Zn vn npin (excVn psT ps' npin vn) Zn' npinC (valOf_of hsrc hpp vnl nf) hco hzi mvi hcoM
-    (fun r x h => by
-      by_cases hp : Pend ps' x
-      · rcases hpp x (BeamcProofs.CertCheck.PendPin.Pend.of_push hps.1 hps.2 hp) with ⟨_, _⟩ | ⟨_, w, -, -, hw⟩
-        · cases hfo : (fz x).or (npin x) with
-          | some wf => exact ⟨wf, moreC _ _ (pinSlots_of (by simp only [npinB, barPin, if_pos hp, hfo]))⟩
-          | none => exact ⟨R'.reg (Classical.choose (show ∃ r, RegHolds st2 r x from ⟨r, h⟩)),
-              moreC _ _ (pinSlots_of (by simp only [npinB, barPin, if_pos hp, hfo, dite_eq_left (show ∃ r, RegHolds st2 r x from ⟨r, h⟩)]))⟩
-        · cases hfzx : fz x with
-          | none => exact ⟨w, moreC _ _ (pinSlots_of (by simp only [npinB, barPin, if_pos hp, hfzx, hw]; rfl))⟩
-          | some wf => exact ⟨wf, moreC _ _ (pinSlots_of (by simp only [npinB, barPin, if_pos hp, hfzx]; rfl))⟩
-      · exact ⟨R'.reg (Classical.choose (show ∃ r, RegHolds st2 r x from ⟨r, h⟩)),
-          moreC _ _ (pinSlots_of (by simp only [npinB, barPin, if_neg hp, dite_eq_left (show ∃ r, RegHolds st2 r x from ⟨r, h⟩)]))⟩)
-    (fun e he hfac h8 hsp => let ⟨b, hb⟩ := pinSlots_mem_held (npin := npinB) (R := R') (sp := pin.sp) he hfac h8 hsp
-      ⟨b, moreC _ _ hb⟩) hcp
-    (fun hng => by
-      have hgc : st2.epoch ∈ ps'.gc_epochs.val := by
-        rw [(BeamcProofs.CertCheck.WalkRecord.tgt_event_gcs hte).2.2.1 step op imm args rfl]; simp
-      rcases hng with hnot | hnc
-      · exact (hnot hgc).elim
-      · rcases prem with ⟨_, hnotnc⟩ | ⟨hn_prem, hold, -, -, hvle⟩
-        · exact (hnotnc hnc).elim
-        · exact fun m m' hm hm' => ⟨fun x w hx => moreC _ _ (pinSlots_of (by
-            by_cases hp : Pend ps' x
-            · simp only [npinB, barPin, if_pos hp, hx, hold x w hx, Option.some_or]
-            · simp only [npinB, barPin, if_neg hp]
-              by_cases hr : ∃ r, RegHolds st2 r x
-              · rw [dif_pos hr]
-                obtain ⟨_, _, _, _, E1, ρ1, _, hc1, -, -, -, -, -, -, -, -, -, pn1, -⟩ := hn_prem
-                have hreg := hc1.hm.regs _ _ (Classical.choose_spec hr)
-                have hfz := (pn1 x w (hold x w hx)).2
-                exact congrArg some (hreg.trans hfz)
-              · rw [dif_neg hr, if_pos (by simp [hx])]
-                exact hold x w hx)), hvle m m' hm hm'⟩)).of_le (vn' := excVn psT ps' npin vn) fun _ _ h => excVn_some h
-  have srcM : SrcPart X c σs' pi ci ar0 w0 ps' (excVn psT ps' npin vn) (pw pi ar0 w0) st2.epoch.val
-      (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') npinC) ∨
-      SrcOff X pi ci ar0 w0 ps' st2.epoch.val npinC := by
-    rcases src Zn vn npin fz mv hco hzi mvi hal hpp hsrc with hs | ho
-    · exact .inl (hs.mono_rv fun _ _ ⟨w, hw, hl⟩ => ⟨w, moreC _ _ (pinSlots_of hw), hl⟩)
-    · exact .inr (ho.mono_pin fun _ _ hw => moreC _ _ (pinSlots_of hw))
   have nfSt : BeamcProofs.CertCheck.FactDefs.NodeFacts ar st (excVn psT ps' npin vn) :=
     nfE.keep (BeamcProofs.CertCheck.TagsWalk.iter_factsKept_of_not_gc (Reads.ofState σt.m) hi
       (fun _ _ h => by cases h) (fun _ _ _ _ h => by cases h)
@@ -1601,10 +1539,109 @@ theorem invBody_event_barrier (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryC
           unfold BeamcProofs.RouteB.Checker.Walk.Iter at hi
           rwa [hrun] at hi
         exact (iter_barrier_not_gc stp hi' hstp hk).elim)) pre
-  have nf2 : BeamcProofs.CertCheck.FactDefs.NodeFacts ar2 st2 (excVn psT ps' npin vn) := by
-    rcases prem with _ | ⟨_, _, _, hfk, _⟩
-    · exact nodeFacts_of_tgtEvent_barrier (Reads.ofState σt.m) hte hMv coh'.2.1 nfSt fa.2.2.1
-    · exact nfSt.keep hfk gEv.1
+  classical
+  have hcoB_nf : ∃ npinA : Nat → Option (BitVec 64),
+      (∀ x w, npinB x = some w → npinA x = some w) ∧
+      BeamcProofs.CertCheck.Walk.CohAtP (CutEnvV X entryCsr' pin (ma pi ar0 w0) Zn' npinB
+        (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps') Zn' R'
+        (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (cm pi ar0 w0) (ma pi ar0 w0)
+        (excVn psT ps' npin vn) npinA ps'.lits (ar2, st2) ∧
+      BeamcProofs.CertCheck.FactDefs.NodeFacts ar2 st2 (excVn psT ps' npin vn) := by
+    rcases prem with ⟨hc_prem, _⟩ | ⟨hn_prem, hold, hmv, hfk, _⟩
+    · obtain ⟨vals, ar1, res, terms, arB, stB, psMid, psAsp, bp, hpw0, hasp, hco0⟩ :=
+        BeamcProofs.CertCheck.EventBarrier.cohAtP_event_barrier_c (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _)
+          (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) bgc
+          (Reads.ofState (seen X W ci σt y).m) _ hte
+          (BeamcProofs.CertCheck.Walk.CohAtP.lits_sub
+            (cohAtP_excVn coh' (BeamcProofs.CertCheck.CallMove.pendFree_stop
+              (Reads.ofState (seen X W ci σt y).m) hi hco.1 hpf))
+            (BeamcProofs.CertCheck.WalkRecord.barrier_lits_sub (Reads.ofState (seen X W ci σt y).m) hte))
+          fa sia nnv2 fz _ (BeamcProofs.CertCheck.Walk.pendStable_walkEnvS fun _ h => h.2.2) hc_prem hMv
+      have hco0' := CohAtP.repin hco0
+        (fun x w hx => by
+          rcases barPin_cases sia hx with ⟨hp, hx⟩ | hf | ⟨hn, hnr, hx⟩ | ⟨hp, hnr, hn, hm⟩
+          · exact .inl (by simp only [hp, ↓reduceIte]; exact hx)
+          · exact .inr hf
+          · have hnp_or_hr : npin x = none ∨ ∃ r, RegHolds st2 r x := by
+              obtain ⟨vals', ar1', res', terms', arB', stB', psMid', psAsp', bp', hpw0', hasp'⟩ :=
+                BeamcProofs.CertCheck.EventBarrier.barParts_of hte
+              rcases (hc_prem vals' ar1' res' terms' arB' stB' psMid' psAsp' bp' hpw0' hasp').2.1 x w hx with h1 | ⟨-, -, -, hnp, -⟩
+              · obtain ⟨-, -, -, -, _, _, _, -, -, -, -, -, -, -, -, -, -, pn, -⟩ := id coh'
+                cases hp : npin x with
+                | none => exact .inl rfl
+                | some w0 => have h2 := (pn x w0 hp).1; simp only at h2; omega
+              · exact hnp
+            rcases hnp_or_hr with hnp | hr
+            · rw [hnp] at hn; cases hn
+            · exact absurd hr hnr
+          · exact .inl (by rw [if_neg hp]; exact hm))
+      obtain ⟨hpreB2, hovB2, -, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
+      have hnoB : arB.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows ⟨hpreB2, hovB2⟩ fa.2.2.1
+      have nfB := nodeFacts_of_barParts (Reads.ofState σt.m) bp hMv coh'.2.1 nfSt hnoB
+      exact liftAsp Zn' vn npin fz mv arB stB psMid psAsp hpw0 hasp hco0' nfB
+    · exact ⟨npinB, fun _ _ h => h, hn_prem.repin (barPin_kept sia hold hmv), nfSt.keep hfk gEv.1⟩
+  obtain ⟨npinA, moreA, hcoB, nf2⟩ := hcoB_nf
+  let npinM := pinSlots ar2 st2 R' pin.sp npinA
+  have keepM : ∀ x, Pend ps' x → (∀ j, y.1.nodes.val[x]? ≠ some (.Fresh j)) → npinM x = (fz x).or (npin x) :=
+    fun x hx hnf => by
+      obtain ⟨_, w, -, -, hw⟩ := (hpp x (BeamcProofs.CertCheck.PendPin.Pend.of_push hps.1 hps.2 hx)).resolve_left
+        fun ⟨j, hj⟩ => hnf j hj
+      cases hfzx : fz x with
+      | none =>
+        have hB : npinB x = some w := by simp only [npinB, barPin, if_pos hx, hfzx, hw]; rfl
+        simp only [npinM, pinSlots_of (moreA _ _ hB), hfzx, hw, Option.none_or]
+      | some wf =>
+        have hB : npinB x = some wf := by simp only [npinB, barPin, if_pos hx, hfzx]; rfl
+        simp only [npinM, pinSlots_of (moreA _ _ hB), hfzx, Option.some_or]
+  have hcoS := CohAtP.imp
+    (Q := CutEnvV X entryCsr' pin (ma pi ar0 w0) Zn' npinM
+      (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps')
+    (fun _ h => ⟨h.1, { h.2 with known := ⟨h.2.known.1.pins (fun _ _ hw => pinSlots_of (moreA _ _ hw)), h.2.known.2⟩ }⟩)
+    (cohAtP_pinSlots fa.1 hcoB (fun _ h => h.1.1.2.1))
+  obtain ⟨npinC, moreC, hcpC, hcoM⟩ := cohAtP_pinCur hcoS al
+    (P' := fun np => CutEnvV X entryCsr' pin (ma pi ar0 w0) Zn' np
+      (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps')
+    (fun _ hm _ h => ⟨h.1, { h.2 with known := ⟨h.2.known.1.pins hm, h.2.known.2⟩ }⟩)
+  have mviM := (mc Zn vn npin (excVn psT ps' npin vn) Zn' npinC (valOf_of hsrc hpp vnl nf) hco hzi mvi hcoM
+    (fun r x h => by
+      by_cases hp : Pend ps' x
+      · rcases hpp x (BeamcProofs.CertCheck.PendPin.Pend.of_push hps.1 hps.2 hp) with ⟨_, _⟩ | ⟨_, w, -, -, hw⟩
+        · cases hfo : (fz x).or (npin x) with
+          | some wf => exact ⟨wf, moreC _ _ (pinSlots_of (moreA _ _ (by simp only [npinB, barPin, if_pos hp, hfo])))⟩
+          | none => exact ⟨R'.reg (Classical.choose (show ∃ r, RegHolds st2 r x from ⟨r, h⟩)),
+              moreC _ _ (pinSlots_of (moreA _ _ (by simp only [npinB, barPin, if_pos hp, hfo, dite_eq_left (show ∃ r, RegHolds st2 r x from ⟨r, h⟩)])))⟩
+        · cases hfzx : fz x with
+          | none => exact ⟨w, moreC _ _ (pinSlots_of (moreA _ _ (by simp only [npinB, barPin, if_pos hp, hfzx, hw]; rfl)))⟩
+          | some wf => exact ⟨wf, moreC _ _ (pinSlots_of (moreA _ _ (by simp only [npinB, barPin, if_pos hp, hfzx]; rfl)))⟩
+      · exact ⟨R'.reg (Classical.choose (show ∃ r, RegHolds st2 r x from ⟨r, h⟩)),
+          moreC _ _ (pinSlots_of (moreA _ _ (by simp only [npinB, barPin, if_neg hp, dite_eq_left (show ∃ r, RegHolds st2 r x from ⟨r, h⟩)])))⟩)
+    (fun e he hfac h8 hsp => let ⟨b, hb⟩ := pinSlots_mem_held (npin := npinA) (R := R') (sp := pin.sp) he hfac h8 hsp
+      ⟨b, moreC _ _ hb⟩) hcp
+    (fun hng => by
+      have hgc : st2.epoch ∈ ps'.gc_epochs.val := by
+        rw [(BeamcProofs.CertCheck.WalkRecord.tgt_event_gcs hte).2.2.1 step op imm args rfl]; simp
+      rcases hng with hnot | hnc
+      · exact (hnot hgc).elim
+      · rcases prem with ⟨_, hnotnc⟩ | ⟨hn_prem, hold, -, -, hvle⟩
+        · exact (hnotnc hnc).elim
+        · exact fun m m' hm hm' => ⟨fun x w hx => moreC _ _ (pinSlots_of (moreA _ _ (by
+            by_cases hp : Pend ps' x
+            · simp only [npinB, barPin, if_pos hp, hx, hold x w hx, Option.some_or]
+            · simp only [npinB, barPin, if_neg hp]
+              by_cases hr : ∃ r, RegHolds st2 r x
+              · rw [dif_pos hr]
+                obtain ⟨_, _, _, _, E1, ρ1, _, hc1, -, -, -, -, -, -, -, -, -, pn1, -⟩ := hn_prem
+                have hreg := hc1.hm.regs _ _ (Classical.choose_spec hr)
+                have hfz := (pn1 x w (hold x w hx)).2
+                exact congrArg some (hreg.trans hfz)
+              · rw [dif_neg hr, if_pos (by simp [hx])]
+                exact hold x w hx))), hvle m m' hm hm'⟩)).of_le (vn' := excVn psT ps' npin vn) fun _ _ h => excVn_some h
+  have srcM : SrcPart X c σs' pi ci ar0 w0 ps' (excVn psT ps' npin vn) (pw pi ar0 w0) st2.epoch.val
+      (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') npinC) ∨
+      SrcOff X pi ci ar0 w0 ps' st2.epoch.val npinC := by
+    rcases src Zn vn npin fz mv hco hzi mvi hal hpp hsrc with hs | ho
+    · exact .inl (hs.mono_rv fun _ _ ⟨w, hw, hl⟩ => ⟨w, moreC _ _ (pinSlots_of (moreA _ _ hw)), hl⟩)
+    · exact .inr (ho.mono_pin fun _ _ hw => moreC _ _ (pinSlots_of (moreA _ _ hw)))
   exact ⟨Zn', excVn psT ps' npin vn, npinC, hcoM, hzi',
     ⟨hpx.trans hctx.symm, vnLane_excVn vnl, sm, nf2, mviM, hcpC⟩,
     (hpp.keep pre fun _ _ _ => rfl).of_push gEv.1 hps.1 hps.2 (fun z hz hnf => by
@@ -1743,6 +1780,7 @@ theorem invBody_event (gcG : GcGrows) (bgc : BarrierGcGrowsP) {X : CutCtx World}
       BeamcProofs.CertCheck.Walk.InArena (ar2, st2) ∧
       BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena ar) ∧
       BeamcProofs.CertCheck.Extend.NoNewVal (wArena ar) (wArena ar2) ∧
+      LiftAsp X entryCsr' pin cm ma W σt' pi ci ar0 w0 psT ps' step ar2 st2 cur2 ∧
       BarTgt (ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 (pw pi ar0 w0) y psT)
         X entryCsr entryCsr' pin W ci (cm pi ar0 w0) (ma pi ar0 w0) σt σt' X.segs.val[ci.val] y
         (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ar st cur step psT ps' ∧
@@ -1768,9 +1806,9 @@ theorem invBody_event (gcG : GcGrows) (bgc : BarrierGcGrowsP) {X : CutCtx World}
   have R0 : Reads := Reads.ofState σt.m
   rcases event_cases hte nobad nofail with ⟨a, o, im, xs, rfl⟩ | ⟨k, rfl⟩ | ⟨a, cc, t, rfl⟩
   · have sm := opens (event_opens R0 hi hte (.inl ⟨_, _, _, _, rfl⟩))
-    obtain ⟨sia, nnv, nnv2, tgt, src⟩ := bar a o im xs rfl
+    obtain ⟨sia, nnv, nnv2, liftAsp, tgt, src⟩ := bar a o im xs rfl
     obtain ⟨pf, al, hctx, tpc⟩ := op (by simp)
-    exact invBody_event_barrier bgc gcG ht hpc hsg hb hi hte fa sia nnv nnv2 tgt src (mv (by simp)) pf al hctx sm tpc
+    exact invBody_event_barrier bgc gcG ht hpc hsg hb hi hte fa sia nnv nnv2 tgt liftAsp src (mv (by simp)) pf al hctx sm tpc
   · have sm := opens (event_opens R0 hi hte (.inr ⟨_, rfl⟩))
     obtain ⟨rfl, tgt⟩ := gc k rfl
     obtain ⟨pf, al, hctx, tpc⟩ := op (by simp)

@@ -115,7 +115,7 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
   have hcoB := cohAtP_event_barrier_c hP (frameStable_walkEnvS _ _ _ _ _ _ _ _ _) bgc R _ h
       (CohAtP.lits_sub coh (BeamcProofs.CertCheck.WalkRecord.barrier_lits_sub R h)) fa sia nnvR fz _
       (pendStable_walkEnvS fun _ h => h.2.2) prem hMv
-  let ⟨arB, stB, psMid, psAsp, hpw0, hasp, hco0⟩ := hcoB
+  let ⟨_, _, _, _, arB, stB, psMid, psAsp, _, hpw0, hasp, hco0⟩ := hcoB
   have hco' := CohAtP.repin (liftAsp arB stB psMid psAsp hpw0 hasp hco0) (fun x w hx => by
         by_cases hp : BeamcProofs.CertCheck.PendPin.Pend ps' x
         · rcases (keepP x hp).2 w hx with h' | h'
