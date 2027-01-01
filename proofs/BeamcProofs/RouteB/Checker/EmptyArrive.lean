@@ -545,7 +545,8 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
             obtain ⟨⟨r1', p5⟩, hp5, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
             simp only [uncurry_apply_pair] at hjcc
             rcases BeamcProofs.CertCheck.SegprodTrace.push_step_ok hp5 with ⟨hr1', rfl⟩ | ⟨val2', hr1', hval2', hp5_s, -⟩
-            · rw [hr1'] at hjcc
+            · rw [hp5, bind_ok] at hjcc
+              simp only [uncurry_apply_pair, hr1'] at hjcc
               obtain ⟨cf2, hcf2, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
               have hcf2' : cf2 = .Break (core.result.Result.Err mach_verify.segprod.ERR_SEGMENT_SIZE) := by
                 simp [core.result.Result.Insts.CoreOpsTry.branch] at hcf2; exact hcf2.symm
@@ -554,7 +555,8 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
               have e := Result.ok_injective hjcc; simp only [Prod.mk.injEq] at e
               have hlen := congrArg List.length hk
               simp only [kinds, List.length_map, List.length_append, List.length_cons, List.length_nil] at hlen
-              rw [← e.2.1] at hlen; omega
+              rw [← e.2.1, hlen4, hlen3, hlen2] at hlen
+              rcases hbk with ⟨_, _, _, rfl | rfl⟩ <;> (simp only [List.length_cons, List.length_nil] at hlen; omega)
             · have hlen5 : p5.steps.val.length = p4.steps.val.length + 1 := by
                 rw [hp5_s]; simp only [List.length_append, List.length_cons, List.length_nil]
               rw [hr1'] at hjcc
@@ -567,6 +569,8 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
               obtain ⟨cf3, hcf3, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
               cases cf3 with
               | Break res =>
+                dsimp only at hjcc
+                obtain ⟨r3, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
                 have e := Result.ok_injective hjcc; simp only [Prod.mk.injEq] at e
                 cases r2 with
                 | Err e2 =>
@@ -587,6 +591,21 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
                   have hl := congrArg List.length hkp
                   simp only [kinds, List.length_map, List.length_append, List.length_cons, List.length_nil] at hl
                   exact hl
+                dsimp only at hjcc
+                obtain ⟨i2, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
+                obtain ⟨⟨ss, imb⟩, himb, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
+                obtain ⟨i3, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
+                obtain ⟨⟨ss1, imb1⟩, himb1, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
+                obtain ⟨sk, hsk, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
+                obtain ⟨i4, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
+                obtain ⟨v2, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
+                obtain ⟨sub1, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
+                have e' := Result.ok_injective hjcc; simp only [Prod.mk.injEq] at e'
+                have hpa : c.pA.steps = imb1 { ss1 with kind := sk } := e'.2.1.symm
+                obtain ⟨-, -, h_imb_eq⟩ := BeamcProofs.CertCheck.SegprodTrace.index_mut_ok himb
+                obtain ⟨-, -, h_imb1_eq⟩ := BeamcProofs.CertCheck.SegprodTrace.index_mut_ok himb1
+                have hpa_len : c.pA.steps.val.length = p6.steps.val.length := by
+                  rw [hpa, h_imb1_eq, List.length_set, h_imb_eq, List.length_set]
                 have hlen_tot : c.pA.steps.val.length = c.pB.steps.val.length + 3 := by omega
                 rcases hbk with ⟨cd, t, e, rfl | rfl⟩
                 · have hlen := congrArg List.length hk
@@ -595,25 +614,13 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
                 · refine ⟨⟨fun _ => ⟨cd, t, e, rfl⟩, fun _ => rfl⟩, ?_⟩
                   intro cd' t' e' hks_eq
                   simp only [List.cons.injEq, and_true] at hks_eq
-                  obtain ⟨hbr_eq, -⟩ := hks_eq
-                  cases hbr_eq
-                  obtain ⟨i2, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
-                  obtain ⟨⟨ss, imb⟩, himb, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
-                  obtain ⟨i3, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
-                  obtain ⟨⟨ss1, imb1⟩, himb1, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
-                  obtain ⟨sk, hsk, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
-                  obtain ⟨i4, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
-                  obtain ⟨v2, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
-                  obtain ⟨sub1, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
-                  have e' := Result.ok_injective hjcc; simp only [Prod.mk.injEq] at e'
-                  have hpa : c.pA.steps = imb1 { ss1 with kind := sk } := e'.2.1.symm
+                  cases hks_eq.1
                   have hval2_eq : val2'.val = c.pB.steps.val.length + 1 := by omega
                   have h_i3_eq : i3.val = c.pB.steps.val.length := by
                     have h_val : val1.val = c.pB.steps.val.length := by
                       exact (BeamcProofs.CertCheck.SegprodTrace.push_step_ok hp2).resolve_left (by simp [hr1]) |>.choose_spec.2.1
                     have hcast : i3.val = val1.val := by simp [UScalar.cast] at *; exact rfl
                     omega
-                  obtain ⟨-, -, h_imb1_eq⟩ := BeamcProofs.CertCheck.SegprodTrace.index_mut_ok himb1
                   have hget : c.pA.steps.val[c.pB.steps.val.length]? = some { ss1 with kind := sk } := by
                     rw [hpa, h_imb1_eq, ← h_i3_eq]
                     simp
@@ -642,6 +649,8 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
             obtain ⟨cf2, hcf2, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
             cases cf2 with
             | Break res =>
+              dsimp only at hjcc
+              obtain ⟨r3, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
               have e := Result.ok_injective hjcc; simp only [Prod.mk.injEq] at e
               cases r2 with
               | Err e2 =>
@@ -662,9 +671,20 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
                 have hl := congrArg List.length hkp
                 simp only [kinds, List.length_map, List.length_append, List.length_cons, List.length_nil] at hl
                 exact hl
+              dsimp only at hjcc
+              obtain ⟨i1, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
+              obtain ⟨⟨ss, imb⟩, himb, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
+              obtain ⟨sk, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
+              obtain ⟨i2, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
+              obtain ⟨v1, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
+              obtain ⟨sub1, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
+              have e' := Result.ok_injective hjcc; simp only [Prod.mk.injEq] at e'
+              obtain ⟨-, -, h_imb_eq⟩ := BeamcProofs.CertCheck.SegprodTrace.index_mut_ok himb
+              have hpa_len : c.pA.steps.val.length = p5.steps.val.length := by
+                rw [← e'.2.1, h_imb_eq, List.length_set]
               have hlen_tot : c.pA.steps.val.length = c.pB.steps.val.length + 2 := by omega
               rcases hbk with ⟨cd, t, e, rfl | rfl⟩
-              · refine ⟨⟨fun h => by cases h, fun ⟨_, _, _, h⟩ => by cases h⟩, fun _ _ _ h => by cases h⟩
+              · refine ⟨⟨fun h => by cases h, fun h => by rcases h with ⟨_, _, _, h⟩; cases h⟩, fun _ _ _ h => by cases h⟩
               · have hlen := congrArg List.length hk
                 simp only [kinds, List.length_map, List.length_append, List.length_cons, List.length_nil] at hlen
                 omega
