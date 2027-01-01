@@ -118,7 +118,7 @@ theorem start_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
     exact hs
   obtain ⟨b, c0, hb, h0, ha, -⟩ := F.start ci hs
   have hy0 : y.2.2.1.step.val = 0 := by
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, hw⟩ := hy
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, hw⟩ := hy
     obtain ⟨rfl, -⟩ := WalkRun.zero hw rfl
     rfl
   exact BeamcProofs.CertCheck.CutFrame.tgtPc_start h.2.1 h.1.2.2.2.1 h.1.2.2.2.2.1 (by rw [Sh.1]; exact G.ri)
