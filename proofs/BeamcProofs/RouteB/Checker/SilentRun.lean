@@ -127,7 +127,7 @@ theorem silent_run_out (F : FnFacts P g) (E0 : EntryLabel P g) (hg : g < P.nfun)
   have hopi : P.prog.opAt (τ.st (k + n)).func (τ.st (k + n)).m.pc = some c.op :=
     call_opAt c (by rw [hfi]; exact T.code) hpi
   refine ⟨n, h1, fun i a b => notB_of_passed R a fun m a' b' => pass m a' (by omega), b_of_produced ?_ ?_ ?_ (fun h => by
-    obtain ⟨⟨c', hc', -⟩, -⟩ := h
+    obtain ⟨c', hc', -⟩ := h.1
     rw [hfi, hpi, nc] at hc'; cases hc'), hsi,
     pass⟩
   · unfold Produced
@@ -230,7 +230,7 @@ theorem silent_run_at (hP : ProducerOf P) (F : FnFacts P g) (E0 : EntryLabel P g
       exact call_opAt c (by rw [hf]; exact T.code) hpi
     refine ⟨0, .refl _, fun i a b => by omega, b_of_produced ?_ ?_
       (not_window_of_exit hP (hin.le (Nat.le_of_lt hlt)) hop) (fun h => by
-        obtain ⟨⟨c', hc', -⟩, -⟩ := h
+        obtain ⟨c', hc', -⟩ := h.1
         unfold opOf at hop
         simp [MachEv.AbiTable.calleeAt, hop] at hc'), by rw [← hpi]; rfl, fun m a b => by omega⟩
     · unfold Produced

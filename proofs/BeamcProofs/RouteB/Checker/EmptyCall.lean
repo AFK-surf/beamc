@@ -298,7 +298,7 @@ theorem cutAt_entered {st : Nat → MachEv.State World} {i : Nat} {tr : Trace}
   rcases hop with hc | ht
   · exact (arr_enter hnb (fun h => hw h.1) (hlt hc)).symm
   · refine (if_neg ?_).symm
-    rintro ⟨-, -, h | h | ⟨i', h, -, -, hf, -⟩ | ⟨i', h, -, hl⟩ | ⟨i', h, l', hh, -⟩⟩
+    rintro ⟨-, -, h | h | ⟨i', h, -, -, hf, -⟩ | ⟨i', h, -, hl⟩ | ⟨i', h, hj, -⟩⟩
     · exact hnb h
     · exact hw h.1
     · obtain rfl : i' = i := by omega
@@ -306,6 +306,7 @@ theorem cutAt_entered {st : Nat → MachEv.State World} {i : Nat} {tr : Trace}
     · obtain rfl : i' = i := by omega
       omega
     · obtain rfl : i' = i := by omega
+      obtain ⟨l', hh, -⟩ := hj
       rw [ht] at hh
       cases hh
 
