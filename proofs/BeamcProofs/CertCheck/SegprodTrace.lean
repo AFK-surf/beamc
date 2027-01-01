@@ -666,7 +666,126 @@ theorem jcc_ext {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
       simp only [uncurry_eq] at h3
       have h := h3
       clear h3
-      ext_auto
+      split at h
+      · -- folded arithmetic check: no steps added
+        obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        have e := ok_snd h
+        subst e
+        exact Ext.refl _
+      · -- non-folded Jcc
+        obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        simp only [uncurry_eq] at h
+        obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        simp only [uncurry_eq] at h
+        obtain ⟨⟨r0, p2⟩, hp2, h⟩ := (bind_eq_ok _ _ _).mp h
+        simp only [uncurry_eq] at h
+        have e2 : Ext x.1 p2 := push_step_ext hp2
+        refine e2.trans ?_
+        obtain ⟨cf, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        split at h
+        · obtain ⟨p3, hp3, h⟩ := (bind_eq_ok _ _ _).mp h
+          have e3 : Ext p2 p3 := by
+            split at hp3
+            · obtain ⟨_, -, hp3⟩ := (bind_eq_ok _ _ _).mp hp3
+              have e := Result.ok_injective hp3; subst e; exact Ext.excBranches _ _
+            · have e := Result.ok_injective hp3; subst e; exact Ext.refl _
+          refine e3.trans ?_
+          obtain ⟨⟨p4, _⟩, hp4, h⟩ := (bind_eq_ok _ _ _).mp h
+          simp only [uncurry_eq] at h
+          have e4 : Ext p3 p4 := link_ext hp4
+          refine e4.trans ?_
+          obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          split at h
+          · -- cut label: `then` is an edge (optionally preceded by cret clobber on handler_jcc)
+            obtain ⟨⟨r1, p5⟩, hp5, h⟩ := (bind_eq_ok _ _ _).mp h
+            simp only [uncurry_eq] at h
+            have e5 : Ext p4 p5 := push_edge_ext hp5
+            refine e5.trans ?_
+            obtain ⟨cf1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            split at h
+            · obtain ⟨⟨p6, hj⟩, hp6, h⟩ := (bind_eq_ok _ _ _).mp h
+              have hp6eq : p6 = p5 := by
+                split at hp6
+                · obtain ⟨_, -, hp6⟩ := (bind_eq_ok _ _ _).mp hp6
+                  obtain ⟨mo, -, hp6⟩ := (bind_eq_ok _ _ _).mp hp6
+                  cases mo <;> first
+                    | (exact (Prod.mk.inj (Result.ok_injective hp6)).1.symm)
+                    | (obtain ⟨_, -, hp6⟩ := (bind_eq_ok _ _ _).mp hp6
+                       exact (Prod.mk.inj (Result.ok_injective hp6)).1.symm)
+                · exact (Prod.mk.inj (Result.ok_injective hp6)).1.symm
+              subst p6
+              simp only [uncurry_apply_pair] at h
+              split at h
+              · -- handler_jcc = true: push Float clobber, patch next, patch Branch.then_step
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨⟨r2, p7⟩, hp7, h⟩ := (bind_eq_ok _ _ _).mp h
+                have e7 : Ext p5 p7 := push_step_ext hp7
+                refine e7.trans ?_
+                obtain ⟨cf2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                split at h
+                · obtain ⟨i2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                  obtain ⟨⟨ssc, backc⟩, hmc, h⟩ := (bind_eq_ok _ _ _).mp h
+                  obtain ⟨i3, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                  obtain ⟨⟨ss1, back1⟩, hm1, h⟩ := (bind_eq_ok _ _ _).mp h
+                  obtain ⟨sk, hsk, h⟩ := (bind_eq_ok _ _ _).mp h
+                  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                  have ep := Result.ok_injective h
+                  have epp : p' = { p7 with steps := back1 { ss1 with kind := sk } } :=
+                    (Prod.mk.inj (Prod.mk.inj ep).2).1.symm
+                  subst epp
+                  have ec : Ext p7 { p7 with steps := backc { ssc with next := _ } } := by
+                    refine ⟨?_, ⟨rfl, rfl, rfl, rfl⟩, .same rfl⟩
+                    obtain ⟨hlt, hget, hset⟩ := index_mut_elem hmc
+                    rw [hset]
+                    exact (Mono.refl _).trans (by
+                      refine ⟨by simp, fun i hi => ?_⟩
+                      by_cases hix : i = i2.val
+                      · subst hix; simp [hlt, hget, Same]
+                      · simp [List.getElem?_set_ne hix, Same.refl])
+                  have e1s : Ext { p7 with steps := backc { ssc with next := _ } }
+                      { p7 with steps := back1 { ss1 with kind := sk } } :=
+                    Ext.setKind hm1 (by
+                      cases ss1.kind <;> cases Result.ok_injective hsk <;> rfl)
+                  exact ec.trans e1s
+                · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                  have ep := Result.ok_injective h
+                  have epp : p' = p7 := (Prod.mk.inj (Prod.mk.inj ep).2).1.symm
+                  subst epp; exact Ext.refl _
+              · -- handler_jcc = false: patch Branch.then_step
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨⟨ss, back⟩, hm, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨sk, hsk, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                have ep := Result.ok_injective h
+                have epp : p' = { p5 with steps := back { ss with kind := sk } } :=
+                  (Prod.mk.inj (Prod.mk.inj ep).2).1.symm
+                subst epp
+                exact Ext.setKind hm (by
+                  cases ss.kind <;> cases Result.ok_injective hsk <;> rfl)
+            · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              have ep := Result.ok_injective h
+              have epp : p' = p5 := (Prod.mk.inj (Prod.mk.inj ep).2).1.symm
+              subst epp; exact Ext.refl _
+          · -- non-cut label: pushes tasks only
+            obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            have ep := Result.ok_injective h
+            have epp : p' = p4 := (Prod.mk.inj (Prod.mk.inj ep).2).1.symm
+            subst epp; exact Ext.refl _
+        · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          have ep := Result.ok_injective h
+          have epp : p' = p2 := (Prod.mk.inj (Prod.mk.inj ep).2).1.symm
+          subst epp; exact Ext.refl _
   | some stub =>
     simp only at h1
     have h := h1

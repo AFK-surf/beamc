@@ -540,6 +540,7 @@ call's exception check, T6 / T11): the producer emits one `Branch c` step `b`, `
 from `L`'s position, or the segment end `Edge L []` when `L` is a cut label (then `b`'s `then`
 arm is that end row). When the branch is a call's exception check (`exc_check`), `b` is also
 appended to `exc_branches` (not stated here). -/
+set_option maxHeartbeats 1000000 in
 theorem jcc_branch {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Std.Usize} {s : Std.I64} {cond : beamc_core.mach.Cond}
     {label : Std.U32} {on_path : alloc.vec.Vec Std.U32} {first prev : Std.U32}
@@ -708,13 +709,13 @@ theorem jcc_branch {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
       obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ss1, back1⟩, hm1, h⟩ := (bind_eq_ok _ _ _).mp h
       have ci2 : i2.val = val2.val := by
-        have e1 : UScalar.cast .Usize val2 = i2 := by
-          first | exact Result.ok_injective hi2 | (simp only [lift] at hi2; exact Result.ok_injective hi2)
-        rw [← e1]; exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+        simp only [lift] at hi2
+        rw [← Result.ok_injective hi2]
+        exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
       have ci3 : i3.val = val.val := by
-        have e1 : UScalar.cast .Usize val = i3 := by
-          first | exact Result.ok_injective hi3 | (simp only [lift] at hi3; exact Result.ok_injective hi3)
-        rw [← e1]; exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+        simp only [lift] at hi3
+        rw [← Result.ok_injective hi3]
+        exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
       obtain ⟨hic, hsetc⟩ := vec_index_mut_ok hmc
       obtain ⟨hic', hssc⟩ := vec_index_mut_val hmc
       obtain ⟨hi1', hset1⟩ := vec_index_mut_ok hm1
