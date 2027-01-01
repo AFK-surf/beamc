@@ -60,19 +60,21 @@ theorem reach_upto {st : Nat → MachEv.State World} {g k0 j : Nat}
     {x y : Nat × I64} (a : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 x y) :
     ∀ k, k0 ≤ k → k ≤ j → (st k).func = g → (st k).m.pc = x.1 →
       OnGoto P (st j) ∨ ∃ i, k ≤ i ∧ i ≤ j ∧
-        (((st i).func = g ∧ (st i).m.pc = y.1) ∨ (i < j ∧ (UnwindJump P (st i) ∨ HandlerJump P (st i)))) := by
+        (((st i).func = g ∧ (st i).m.pc = y.1) ∨
+          (i < j ∧ (UnwindJump P (st i) ∨ HandlerJump P (st i) ∨ WalkReach.TrampolineJump P (st i)))) := by
   induction a with
   | refl x => exact fun k _ hk hf hp => .inr ⟨k, Nat.le_refl k, hk, .inl ⟨hf, hp⟩⟩
   | goto ca hx hr np lp nc rest ih =>
     intro k h0 hk hf hp
     subst hx
     rcases Nat.lt_or_ge k j with hlt | hge
-    · rcases step k h0 hlt ca _ hf hp hr np lp with ⟨hf', hp'⟩ | hu | hh
+    · rcases step k h0 hlt ca _ hf hp hr np lp with ⟨hf', hp'⟩ | hu | hh | ht
       · rcases ih (k + 1) (by omega) hlt hf' hp' with h | ⟨i, h1, h2, h⟩
         · exact .inl h
         · exact .inr ⟨i, by omega, h2, h⟩
       · exact .inr ⟨k, Nat.le_refl k, hk, .inr ⟨hlt, .inl hu⟩⟩
-      · exact .inr ⟨k, Nat.le_refl k, hk, .inr ⟨hlt, .inr hh⟩⟩
+      · exact .inr ⟨k, Nat.le_refl k, hk, .inr ⟨hlt, .inr (.inl hh)⟩⟩
+      · exact .inr ⟨k, Nat.le_refl k, hk, .inr ⟨hlt, .inr (.inr ht)⟩⟩
     · obtain rfl : k = j := by omega
       left
       unfold OnGoto
