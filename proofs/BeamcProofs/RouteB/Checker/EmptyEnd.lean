@@ -433,7 +433,7 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
       · exact absurd hh (nha he)
     · exact absurd hh (nha he)
     · obtain ⟨hd, -, -, b, -, hb, hkb, -⟩ := hCl
-      obtain ⟨-, b', hb', same⟩ := BeamcProofs.RouteB.Checker.EmptyMoved.pushed_step I (fun _ _ hr => by rw [hd] at hr; cases hr) ha hc
+      obtain ⟨-, b', hb', same⟩ := BeamcProofs.RouteB.Checker.EmptyInner.pushed_step I (fun _ _ hr => by rw [hd] at hr; cases hr) ha hc
       rw [hb] at hb'
       cases hb'
       have hkf : a.kind = .Float := kind_of_skel (by have h1 := same.1; rw [hkb] at h1; exact h1) fun _ _ _ e => by cases e
