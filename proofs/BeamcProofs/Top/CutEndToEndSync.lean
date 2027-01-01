@@ -1599,4 +1599,54 @@ theorem erasableCheck_fullSsa_drain
       simp [FullSsa.step, hblkD, FullSsa.exec, FullSsa.execPrim, Spec.Prim.eval]; rfl
     · simp [eraseInternalEvents]
 
+/-- Lifting `erasableCheck_fullSsa_drain` to `LiftSsaExt.step` on `.extended` programs whose
+current block is `.reference blk` with `ErasableCheck blk`. -/
+theorem erasableCheck_liftSsaExt_drain
+    {runtime : Runtime World} {p : LiftSsaExt.Program}
+    {s : FullMachine.State World} {blk : FullSsa.Block}
+    (her : Sim.SsaToMach.LowerRtReductionTrace.ErasableCheck blk)
+    (hstep : match p with
+      | .reference code => (code.blocks s.currentModule)[s.frame.point.pc]? = some blk
+      | .extended _ blocks => (blocks s.currentModule)[s.frame.point.pc]? = some (.reference blk))
+    (pending : List (Bool × FullVal)) (w' : World) :
+    ∃ tr s',
+      LiftSsaExt.step runtime p s = .next tr s' ∧
+      LiftSsaExt.step runtime p (drainState s pending w') = .next tr (drainState s' pending w') ∧
+      eraseInternalEvents tr = [] ∧
+      s'.process.pid = s.process.pid ∧
+      s'.process.world = s.process.world ∧
+      s'.currentModule = s.currentModule ∧
+      s'.frame.point.pc = s.frame.point.pc + 1 := by
+  cases p with
+  | reference code =>
+    exact erasableCheck_fullSsa_drain hstep her pending w'
+  | extended tables blocks =>
+    cases her with
+    | reductions cost =>
+      have h1 : LiftSsaExt.step runtime (.extended tables blocks) s =
+          let (tr, next) := s.charge runtime cost; .next tr next.advance := by
+        simp [LiftSsaExt.step, hstep, LiftSsaExt.exec, FullSsa.exec, FullSsa.execTerm]
+      have h2 : LiftSsaExt.step runtime (.extended tables blocks) (drainState s pending w') =
+          let (tr, next) := (drainState s pending w').charge runtime cost; .next tr next.advance := by
+        have hstepD : (blocks (drainState s pending w').currentModule)[
+            (drainState s pending w').frame.point.pc]? =
+            some (.reference (.control (.checkReductions cost))) := hstep
+        simp [LiftSsaExt.step, hstepD, LiftSsaExt.exec, FullSsa.exec, FullSsa.execTerm]
+      refine ⟨(s.charge runtime cost).1, (s.charge runtime cost).2.advance, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+      · rw [h1]
+      · rw [h2]; rfl
+      · exact Opt.FullPassSound.eraseInternalEvents_charge _ _ _
+      · unfold FullMachine.State.charge; split <;> rfl
+      · unfold FullMachine.State.charge; split <;> rfl
+      · unfold FullMachine.State.charge; split <;> rfl
+      · unfold FullMachine.State.charge; split <;> rfl
+    | heap words =>
+      refine ⟨[.evGcSafepoint words], s.advance, ?_, ?_, ?_, rfl, rfl, rfl, rfl⟩
+      · simp [LiftSsaExt.step, hstep, LiftSsaExt.exec, FullSsa.exec, FullSsa.execPrim, Spec.Prim.eval]; rfl
+      · have hstepD : (blocks (drainState s pending w').currentModule)[
+            (drainState s pending w').frame.point.pc]? =
+            some (.reference (.prim { op := .gcSafepoint words, args := [], replacements := [], failBlock := none })) := hstep
+        simp [LiftSsaExt.step, hstepD, LiftSsaExt.exec, FullSsa.exec, FullSsa.execPrim, Spec.Prim.eval]; rfl
+      · simp [eraseInternalEvents]
+
 end BeamcProofs.Top.CutEndToEndSync
