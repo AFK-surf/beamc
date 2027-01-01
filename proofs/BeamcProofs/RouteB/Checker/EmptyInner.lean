@@ -114,7 +114,7 @@ theorem inner_jcc (ne : NoErr (W.C ci)) {cond : beamc_core.mach.Cond} {l : U32} 
           rw [k1, List.getElem?_append_right (by rw [kinds_length]; omega), kinds_length, h2] at hk'
           simpa using hk'.symm
         have he2 : (kinds c.pA)[j' + 1]? = some .End := by
-          rw [k1, List.getElem?_append_right (by rw [kinds_length]; omega), kinds_length, h2]
+          rw [k1, h2, List.getElem?_append_right (by rw [kinds_length]; omega), kinds_length]
           simp
         unfold BeamcProofs.CertCheck.JccSteps.kinds at he2
         rw [List.getElem?_map] at he2
