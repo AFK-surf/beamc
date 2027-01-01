@@ -287,7 +287,7 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                       (UScalar.sub_spec (x := ss') (y := step) hle')
                     exact ⟨w, hw, by omega⟩
                   by_cases hlt0 : i6 < n
-                  · rw [ite_eq_left hlt0] at hout2
+                  · rw [if_pos hlt0] at hout2
                     peel_bind hout2 as kv with hkv
                     peel_bind hout2 as kv32 with hkv32
                     ok_inj hout2
@@ -329,12 +329,7 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                           ok (Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize) from by
                         rw [lift]; congr 1; exact UScalar.eq_of_val_eq (by
                           rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; rfl)]
-                      rw [bind_ok, if_pos hlt_u]
-                      rw [show lift (UScalar.cast .Usize (Std.U32.ofNatCore (ss'.val - step.val) hlt_w)) =
-                          ok (Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize) from by
-                        rw [lift]; congr 1; exact UScalar.eq_of_val_eq (by
-                          rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; rfl)]
-                      rw [bind_ok]
+                      rw [bind_ok, if_pos hlt_u, bind_ok]
                       rw [show lift (UScalar.cast .U32 (Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize)) =
                           ok (Std.U32.ofNatCore (ss'.val - step.val) hlt_w) from by
                         rw [lift]; congr 1; exact UScalar.eq_of_val_eq (by
@@ -396,7 +391,7 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                           rw [lift]; congr 1; exact UScalar.eq_of_val_eq (by
                             rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; rfl)]
                         rw [bind_ok, if_neg hlt_f', bind_ok, hn32, bind_ok, hstep2, bind_ok, hstep3, bind_ok, hbi1, bind_ok]
-                      rw [loop.eq_1]; dsimp only; rw [hbody', bind_ok]
+                      dsimp only; rw [hbody', bind_ok]
                       exact hq
                     · exact .inr (Nat.lt_of_not_ge hle3)
             · simp only [core.option.Option.is_none, ↓reduceIte, Bool.false_eq_true] at stp
