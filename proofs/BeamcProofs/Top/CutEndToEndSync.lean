@@ -3573,7 +3573,7 @@ theorem invokeExport_drain_of_bif
         rw [hl] at hnext
         simp only [TracedStep.prepend, TracedStep.next.injEq] at hnext
         obtain ⟨rfl, rfl⟩ := hnext
-        have ⟨hlD, hpid, hworld⟩ := enterLocalFun_drain hl
+        have ⟨hlD, hpid, hworld⟩ := enterLocalFun_drain (pending := pending) (w' := w') hl
         refine ⟨?_, hpid, hworld⟩
         simpa only [drainState, TracedStep.prepend] using
           congrArg (fun x => TracedStep.prepend (s.charge runtime cost).1 (TracedStep.prepend evs x)) hlD
@@ -3589,7 +3589,7 @@ theorem invokeExport_drain_of_bif
         rw [hr] at hnext
         simp only [TracedStep.prepend, TracedStep.next.injEq] at hnext
         obtain ⟨rfl, rfl⟩ := hnext
-        have ⟨hrD, hpid, hworld⟩ := unwind_drain hr
+        have ⟨hrD, hpid, hworld⟩ := unwind_drain (pending := pending) (w' := w') hr
         refine ⟨?_, hpid, hworld⟩
         simpa only [drainState, TracedStep.prepend] using
           congrArg (fun x => TracedStep.prepend (s.charge runtime cost).1 (TracedStep.prepend evs x)) hrD
