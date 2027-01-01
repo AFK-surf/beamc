@@ -2127,33 +2127,35 @@ theorem oweW_realized_le_one
     (R : RouteB.Checker.CutWhole.WRun P mabi)
     (Stack : List (RouteB.Checker.CutWhole.Kont World) →
       FullMachine.State World → MachEv.State World → Prop)
-    (x : RouteB.Checker.CutWhole.CIdx) (σs : FullMachine.State World) (k : Nat × Nat)
-    (hrel : RouteB.Checker.CutWhole.RelI
+    (x : RouteB.Checker.Idx) (σs : FullMachine.State World) (k : Nat × Nat)
+    (hrel : RouteB.Checker.RelI
       (RouteB.Checker.CutWhole.wholeChecked P mabi R Stack) x σs k) :
     RouteB.Checker.CutWhole.oweW P (RouteB.Checker.CutDepth.cutOf x) σs k = [] ∨
-    Realized (stepEdge (RouteB.Checker.CutWhole.low P.runtime P.code))
-      (EndsUpTo (stepEnds (RouteB.Checker.CutWhole.low P.runtime P.code))) σs
+    Realized (stepEdge (CutCompose.low P.runtime P.code))
+      (EndsUpTo (stepEnds (CutCompose.low P.runtime P.code))) σs
       (RouteB.Checker.CutWhole.oweW P (RouteB.Checker.CutDepth.cutOf x) σs k) := by
   by_cases hne : RouteB.Checker.CutWhole.oweW P (RouteB.Checker.CutDepth.cutOf x) σs k = []
   · exact .inl hne
   · exact .inr (RouteB.Checker.CutWhole.realizeOb_whole P mabi R Stack x σs k hrel hne)
 
-/-- On an infinite run where `low P.runtime P.code σs` takes a `.next tr σ'` step, every
-nonempty `oweW` is **literally** `tr` (flushed in exactly 1 source step, zero determinism
+/-- On an infinite run where `CutCompose.low P.runtime P.code σs` takes a `.next tr σ'` step,
+every nonempty `oweW` is **literally** `tr` (flushed in exactly 1 source step, zero determinism
 assumption). -/
 theorem oweW_eq_of_next
     (P : RouteB.Checker.CutWhole.WProg World) (c : Option Nat)
     (σs σ' : FullMachine.State World) (k : Nat × Nat) (tr : Trace)
-    (hnext : RouteB.Checker.CutWhole.low P.runtime P.code σs = .next tr σ') :
+    (hnext : CutCompose.low P.runtime P.code σs = .next tr σ') :
     RouteB.Checker.CutWhole.oweW P c σs k = [] ∨
     RouteB.Checker.CutWhole.oweW P c σs k = tr := by
   rcases RouteB.Checker.CutWhole.oweW_cases P c σs k with h | h | h
   · exact .inl h
   · right
     rw [h]
-    simp [RouteB.Checker.CutWhole.preOf, hnext]
+    unfold RouteB.Checker.CutWhole.preOf
+    rw [hnext]
   · right
     rw [h]
-    simp [RouteB.Checker.CutWhole.oweL, hnext]
+    unfold RouteB.Checker.CutWhole.oweL
+    rw [hnext]
 
 end BeamcProofs.Top.CutEndToEndSync
