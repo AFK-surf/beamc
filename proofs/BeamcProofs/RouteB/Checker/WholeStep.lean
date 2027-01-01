@@ -326,7 +326,8 @@ theorem stepW_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
         (fun _ h => r.opens h _ _) (A.stub hk hl)
         (fun he => ⟨br he, A.next hk hl he⟩) hs.1 (ent hs.2.1) hs.2.2 r.keep
     · have hl : ¬ i + 1 < p.shape.len := Nat.not_lt.mpr hl
-      exact EdgeArm.plain_edge R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs S.shared hg
+      exact EdgeArm.plain_edge R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs
+        (EmptyMoved.hnd_of S.prod) S.shared hg
         G.table CL F.link F.lits G.ri G.edge G.fwd S.trace G.segs hop stubB trav ep hI hno br hp hx hl hk
         (by rw [(S.shared g hg).1]; exact M.al8)
         (by rw [(S.shared g hg).1, G.mabi]; exact M'.sep) (by rw [(S.shared g hg).2.1, G.mabi]; exact M'.osep)

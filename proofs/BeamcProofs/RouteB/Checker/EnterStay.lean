@@ -200,13 +200,17 @@ theorem cutAt_xentered (hP : ProducerOf P) {s0 : MachEv.State World} {τ : Traj 
   refine ⟨⟨hat, hns⟩, ?_⟩
   show 0 = arr P τ.st (i + 1)
   refine (if_neg ?_).symm
-  rintro ⟨-, -, h | h | ⟨i', h, -, -, -, hf, -⟩ | ⟨i', h, -, hl⟩⟩
+  rintro ⟨-, -, h | h | ⟨i', h, -, -, -, hf, -⟩ | ⟨i', h, -, hl⟩ | ⟨i', h, hj, -⟩⟩
   · exact hnb h
   · exact hw h.1
   · obtain rfl : i' = i := by omega
     exact hf r hop
   · obtain rfl : i' = i := by omega
     omega
+  · obtain rfl : i' = i := by omega
+    obtain ⟨l', hh, -⟩ := hj
+    rw [hop] at hh
+    cases hh
 
 /-! ## The exit keeps what the source's step needs -/
 
