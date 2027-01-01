@@ -171,7 +171,7 @@ theorem arr_jmp {P : WProg World} {st : Nat → MachEv.State World} {i : Nat} {l
       simp [EndOp] at he
     · obtain rfl : i' = i := by omega
       cases Option.some.inj (ho.symm.trans hop)
-  · rintro ⟨-, -, i', h, ⟨⟨_, _, ho, -⟩, -⟩, -⟩
+  · rintro ⟨-, -, i', h, ⟨⟨_, _, _, _, _, _, _, ho, -⟩, -⟩, -⟩
     obtain rfl : i' = i := by omega
     cases Option.some.inj (ho.symm.trans hop)
 
