@@ -306,10 +306,10 @@ private theorem flatten_relSegs {S : Type} {rel : S → Trace → S → Prop}
         exact List.IsPrefix.trans ih ⟨originEvents m, rfl⟩
     have hsub : accumulated originEvents n <+: accumulated originEvents (total (blk n + 1)) :=
       hsub_of_le hle
-    exact List.IsPrefix.trans hpref (by
-      obtain ⟨rest, hrest⟩ := hsub
-      refine ⟨eraseInternalEvents rest, ?_⟩
-      rw [← hrest, eraseInternalEvents_append])
+    obtain ⟨suffix, hsuffix⟩ := hpref
+    obtain ⟨rest, hrest⟩ := hsub
+    refine ⟨suffix ++ eraseInternalEvents rest, ?_⟩
+    rw [← hrest, eraseInternalEvents_append, hsuffix, List.append_assoc]
   · rintro ⟨i, hpref⟩
     exact ⟨total i, by rwa [acc_eq i]⟩
 
@@ -355,7 +355,6 @@ theorem RankedSimulationRel.refinesCut_lagFree {St World : Type}
     refine ⟨k, sourceTrace, s, seg, .inl ?_⟩
     simp only [List.append_nil] at same
     rw [same]
-    exact List.prefix_refl _
   terminal trace reached last final path ended := by
     obtain ⟨k, sourceTrace, s, owed, seg, same, here⟩ := path_segment_rel sim initial path
     obtain rfl := lagFree here
@@ -363,7 +362,7 @@ theorem RankedSimulationRel.refinesCut_lagFree {St World : Type}
     refine ⟨k + k', sourceTrace ++ before, s', lastSource, seg.append rest, done, ?_⟩
     rw [List.nil_append] at same
     simp only [eraseInternalEvents_append, List.append_assoc, List.nil_append] at same projected ⊢
-    rw [projected, ← List.append_assoc, ← same]
+    rw [projected, ← same]
   progress trace reached path := progress trace reached path
   diverges states events run := by
     have init0 : sim.related (states 0) start [] := by rw [run.1]; exact initial
