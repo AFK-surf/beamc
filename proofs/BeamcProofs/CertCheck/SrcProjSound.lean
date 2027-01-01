@@ -1101,6 +1101,7 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
       certcheck_mach.path_check.src_projs_loop1_loop0 px0 al0 at0 op0 ss oh0 pi0 =
         ok (v4, v5, v6, i0, v7, v8, al1, at1, op1, oh1) →
       px0.pairs = px.pairs →
+      v4 = px.pairs ∧
       (ss.val < ss0.val → at0 ≠ step → at1 ≠ step) ∧
       (ss.val = ss0.val → oh0 = false → at0 ≠ step → at1 = step → oh1 = true) ∧
       (ss0.val < ss.val → oh0 = false → (at1 = step ∧ op1 = true → at0 = step ∧ op0 = true ∧ oh1 = false)) ∧
@@ -1116,6 +1117,7 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
         (y.2.2.2.1 = true → oh0 = true ∨ ∃ pr ∈ px.pairs.val, pr.1 = y.2.1 ∧ pr.2 = ss) ∧
         (y.1.val = [] ∨ y.1 = al0))
       (fun r =>
+        r.1 = px.pairs ∧
         (ss.val < ss0.val → at0 ≠ step → r.2.2.2.2.2.2.2.1 ≠ step) ∧
         (ss.val = ss0.val → oh0 = false → at0 ≠ step → r.2.2.2.2.2.2.2.1 = step → r.2.2.2.2.2.2.2.2.2 = true) ∧
         (ss0.val < ss.val → oh0 = false → (r.2.2.2.2.2.2.2.1 = step ∧ r.2.2.2.2.2.2.2.2.1 = true →
@@ -1152,7 +1154,7 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
         unfold certcheck_mach.path_check.src_projs_loop1_loop0.body at st; dsimp only at st
         split at st
         · peel_bind st as ⟨_, _⟩; peel_bind st as ⟨_, _, _, _⟩; peel_bind st as _; simp at st
-        · ok_inj st; subst st; exact hinv)
+        · ok_inj st; subst st; exact ⟨hpxeq, hinv⟩)
       _ _ ⟨fun _ h => h, fun _ _ hne heq => absurd heq hne, fun _ hoh ⟨h1, h2⟩ => ⟨h1, h2, hoh⟩,
         fun h => .inl h, .inr rfl⟩ hpl
   have hgoal : ∃ (m : Nat) (rows : List Nat),
@@ -1255,7 +1257,7 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
         have hsslt : ss.val < n.val := by simpa using hlt
         obtain ⟨⟨v4, v5, v6, i, v7, v8, al1, at1, op1, oh1⟩, hpl, step'⟩ :=
           (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step'
-        obtain ⟨hp_bef, hp_eq, hp_aft, hp_oh, hp_al⟩ := pairs_step hpl hpxeq
+        obtain ⟨hv4_eq, hp_bef, hp_eq, hp_aft, hp_oh, hp_al⟩ := pairs_step hpl hpxeq
         peel_bind step' as row with hrow
         peel_bind step' as ⟨f2, o2, al2, op2, cb1⟩ with hbr
         peel_bind step' as ss1 with hss1
@@ -1298,25 +1300,21 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
           peel_bind hbr as cb2
           ok_inj hbr
           obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hbr
-          exact ⟨rfl, hpxeq, by omega, fun hle1 => by
-            rcases Nat.lt_or_eq_of_le (by omega : ss.val ≤ ss0.val) with hlt0 | heq0
-            · exact hp_bef hlt0 (hbef (Nat.le_of_lt hlt0))
-            · exfalso; omega,
+          refine ⟨rfl, hv4_eq, by omega,
+            fun hle1 => hp_bef (by omega) (hbef (by omega)),
             fun h _ => by cases h,
             m, rows, by omega, fun h _ => by cases h,
             hopenM, hpw, hrl, hflen, hidx, hline⟩
         | some t =>
           rcases t with ⟨b, k, left⟩
-          dsimp only at hbr
           peel_bind hbr as ⟨sf, v9, v10, b1⟩ with hbr_in
           ok_inj hbr
           obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hbr
-          rename_i h_unused
           have hbr := hbr_in
           split at hbr
           · rename_i hoh_t
             ok_inj hbr; obtain ⟨rfl, rfl, rfl, rfl⟩ := hbr
-            refine ⟨rfl, hpxeq, by omega, ?_, ?_, ?_⟩
+            refine ⟨rfl, hv4_eq, by omega, ?_, ?_, ?_⟩
             · intro hle1
               rcases hp_oh hoh_t with h | ⟨pr, hmem, hp1, hp2⟩
               · cases h
@@ -1342,7 +1340,7 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
             split at hbr
             · -- `left = true`: closes projection window
               ok_inj hbr; obtain ⟨rfl, rfl, rfl, rfl⟩ := hbr
-              exact ⟨rfl, hpxeq, by omega,
+              exact ⟨rfl, hv4_eq, by omega,
                 fun hle1 => hp_bef (by omega) (hbef (by omega)),
                 fun h _ => by cases h,
                 m, rows, by omega, fun h _ => by cases h,
@@ -1376,7 +1374,7 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                 · exact absurd ha1 (hp_bef hlt0 (hbef (Nat.le_of_lt hlt0)))
                 · exact absurd (hp_eq heq0 rfl (hbef (by omega)) ha1) (by rw [hoh1f]; decide)
                 · exact hgt0
-              refine ⟨rfl, hpxeq, by omega,
+              refine ⟨rfl, hv4_eq, by omega,
                 fun hle1 => hp_bef (by omega) (hbef (by omega)),
                 fun hob ha1 => by
                   obtain ⟨-, ho1, rfl⟩ := hkeep_inv hob
