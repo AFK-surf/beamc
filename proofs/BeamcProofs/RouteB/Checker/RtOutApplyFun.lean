@@ -397,7 +397,7 @@ theorem fun_raised_site (S : ProgStat P abiReal row sigs) {g : Nat} (hg : g < P.
     (hpid : s.proc.pid = pid)
     (fs : s.func = g) (ps : s.m.pc = cl.pos.val) (quiet : s.proc.pendingExit = none)
     (callers : ∀ fr ∈ s.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp)
-    (atR : AtResolver P s) {σ1 : State World} {vf : FullVal} {vs : List FullVal}
+    (atR : AtResolver P s) (nh : ¬ AtHandlerResolver P s) {σ1 : State World} {vf : FullVal} {vs : List FullVal}
     (X : FunAt P dep g cl s σ1 vf vs) {mode : CallMode} (src : FunStep (P.X g) σ1 vf vs mode)
     (hn : RaiseLand.StackLand P.code σ1) (hcal : P.tbl.calleeAt P.prog s.func s.m.pc = some (.rt .ApplyFun)) {tr : Trace}
     (sat : MachEv.RowSat P.arch abiReal P.prog P.runtime P.tbl.signals (P.tbl.row (.rt .ApplyFun)) s tr s')
@@ -405,7 +405,7 @@ theorem fun_raised_site (S : ProgStat P abiReal row sigs) {g : Nat} (hg : g < P.
   obtain ⟨eA, eP, -, e4, e5, eF⟩ := S.shared g hg
   have hfun := fun_sem_of S K
   obtain ⟨w₁, hh⟩ := fun_holds hfun sat
-  refine ⟨atR, ?_, RetSiteOf.not_stepAt_resolver (by rw [fs]; exact (S.fn g hg).table) S.uniq atR, fun cal h => ?_⟩
+  refine ⟨atR, nh, ?_, RetSiteOf.not_stepAt_resolver (by rw [fs]; exact (S.fn g hg).table) S.uniq atR, fun cal h => ?_⟩
   · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ := AL.codeFun g hg _ _ cl hC n hcop
     exact ⟨ops, pcs, ⟨h1, by rw [fs]; exact h2, by rw [fs]; exact h3, by rw [ps]; exact h4, quiet, callers⟩, h5,
       by rw [ps]; exact h6⟩
@@ -640,7 +640,16 @@ theorem out_tailFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
     have shown := funUnwrap_shown P.prog.isApply ⟨_, X.func⟩ (shown_of_args X.args)
     have zero := fun_zero hh X.func X.arity X.args BL.xret0 AL.nonzero AL.code0 hz
     refine .resolver (fun_raised_site S hg BL K AL A.call hcop (s := movePc (R.T.st k.1) cl.pos.val) (hpid k.1 hin) ft rfl stack.1.2
-      (callers k.1 cl.pos.val (.rt .ApplyFun) hin (by rw [fk]; exact hcal) (fun h => h)) atR X src hn hcalS sat hz)
+      (callers k.1 cl.pos.val (.rt .ApplyFun) hin (by rw [fk]; exact hcal) (fun h => h)) atR (by
+        rintro ⟨-, q', hq', hrh⟩
+        have hfn : (movePc (R.T.st k.1) cl.pos.val).func = g := ft
+        rw [hfn] at hrh
+        obtain ⟨-, -, -, -, -, -, o3, -⟩ := id hT
+        obtain ⟨_, _, _, _, hop3⟩ := BeamcProofs.RouteB.Checker.MacroWindow.resolver_handler_ops hrh
+        have hqp : q'.val = cl.pos.val := hq'.symm
+        rw [hqp] at hop3
+        rw [o3] at hop3
+        cases hop3) X src hn hcalS sat hz)
       fun q hq hkq => ?_
     obtain ⟨trs, pr, e, tn, rz, eff⟩ : ∃ (trs : Trace) (pr : Process World) (e : Exception), e.stacktrace = .nil ∧
         RaisesFrom P.runtime P.code σ1 trs e { σ1 with process := pr } ∧
@@ -1049,7 +1058,18 @@ theorem out_callFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
       have u2 := (cs.run.depth.next _ _ _ ((opP _).trans o2) (by unfold BeamcProofs.Top.DepthKeeping; simp)).symm.trans u3
       exact (cs.run.depth.next _ _ _ ((opP _).trans o1) (by unfold BeamcProofs.Top.DepthKeeping; simp)).symm.trans u2
     refine .resolver (fun_raised_site S hg BL K AL A.call hcop (s := movePc (R.T.st k.1) cl.pos.val) (hpid k.1 hin) ft rfl stack.1.2
-      (callers k.1 cl.pos.val (.rt .ApplyFun) hin (by rw [fk]; exact hcal) (fun h => h)) atR X src hn hcalS sat hz)
+      (callers k.1 cl.pos.val (.rt .ApplyFun) hin (by rw [fk]; exact hcal) (fun h => h)) atR (by
+        rintro ⟨-, q', hq', hrh⟩
+        have hfn : (movePc (R.T.st k.1) cl.pos.val).func = g := ft
+        rw [hfn] at hrh
+        have hqp : q' = cl.pos := UScalar.eq_of_val_eq hq'.symm
+        rw [hqp] at hrh
+        obtain ⟨-, l1, -, hjcc, hnp, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hrh
+        rw [o2] at hjcc
+        cases hjcc
+        have hpb := BeamcProofs.RouteB.Checker.ResolverTgt.resolver_prop hres o2
+        rw [hpb] at hnp
+        cases hnp) X src hn hcalS sat hz)
       fun q hq hkq => ?_
     obtain ⟨trs, pr, e, tn, rz, eff⟩ : ∃ (trs : Trace) (pr : Process World) (e : Exception), e.stacktrace = .nil ∧
         RaisesFrom P.runtime P.code σ1 trs e { σ1 with process := pr } ∧

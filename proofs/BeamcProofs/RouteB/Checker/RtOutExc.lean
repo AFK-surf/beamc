@@ -3346,6 +3346,18 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         rw [fk]
         exact BeamcProofs.RouteB.Checker.RetSiteOf.retSite_of F.table hg nx K cl.atOp
           (.inl ⟨.Prim, n0, hcop, .inr trivial⟩) st
+      · rintro ⟨q, hq, hres⟩
+        have hqp : q.val = cl.pos.val := by
+          have hpc : (movePc (R.T.st k.1) cl.pos.val).m.pc = cl.pos.val := rfl
+          omega
+        have hfn : (movePc (R.T.st k.1) cl.pos.val).func = g := fk
+        rw [hfn] at hres
+        obtain ⟨-, l1, -, hjcc, hnp, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hres
+        rw [hqp] at hjcc
+        have := K.jcc.symm.trans hjcc
+        cases this
+        rw [K.prop] at hnp
+        cases hnp
     -- extract RowSem.holds .prim
     have hholds := sat
     unfold MachEv.RowSat at hholds

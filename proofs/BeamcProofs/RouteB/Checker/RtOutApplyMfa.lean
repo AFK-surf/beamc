@@ -680,14 +680,14 @@ theorem apply_raised_site (S : ProgStat P abiReal row sigs) {g : Nat} (hg : g < 
     (hpid : s.proc.pid = pid)
     (fs : s.func = g) (ps : s.m.pc = cl.pos.val) (quiet : s.proc.pendingExit = none)
     (callers : ∀ fr ∈ s.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp)
-    (atR : AtResolver P s) {σ1 : State World} {vm vf : FullVal} {vs : List FullVal}
+    (atR : AtResolver P s) (nh : ¬ AtHandlerResolver P s) {σ1 : State World} {vm vf : FullVal} {vs : List FullVal}
     (X : ApplyAt P dep g cl s σ1 vm vf vs) {mode : CallMode} (src : ApplyStep (P.X g) σ1 vm vf vs mode)
     (hn : StackLand P.code σ1) (hcal : P.tbl.calleeAt P.prog s.func s.m.pc = some (.rt .ApplyMfa)) {tr : Trace}
     (sat : MachEv.RowSat P.arch abiReal P.prog P.runtime P.tbl.signals (P.tbl.row (.rt .ApplyMfa)) s tr s')
     (hz : s'.m.regs P.arch.retReg = 0) : ResolverSite P abiReal s σ1 := by
   obtain ⟨eA, eP, -, e4, e5, eF⟩ := S.shared g hg
   obtain ⟨w₁, hh⟩ := terms_holds K sat
-  refine ⟨atR, ?_, RetSiteOf.not_stepAt_resolver (by rw [fs]; exact (S.fn g hg).table) S.uniq atR, fun cal h => ?_⟩
+  refine ⟨atR, nh, ?_, RetSiteOf.not_stepAt_resolver (by rw [fs]; exact (S.fn g hg).table) S.uniq atR, fun cal h => ?_⟩
   · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ := AL.code g hg _ _ cl hC n hcop
     exact ⟨ops, pcs, ⟨h1, by rw [fs]; exact h2, by rw [fs]; exact h3, by rw [ps]; exact h4, quiet, callers⟩, h5,
       by rw [ps]; exact h6⟩
@@ -936,7 +936,16 @@ theorem out_tailApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
     have zero := fun (m₀ f₀ : Nat) (ea : vm = .atom m₀) (ef : vf = .atom f₀) =>
       terms_zero hh (ea ▸ X.mod) (ef ▸ X.func) X.arity X.small X.args BL.xret0 AL.nonzero AL.code0 hz
     refine .resolver (apply_raised_site S hg BL K AL A.call hcop (s := movePc (R.T.st k.1) cl.pos.val) (hpid k.1 hin) ft rfl stack.1.2
-      (callers k.1 cl.pos.val (.rt .ApplyMfa) hin (by rw [fk]; exact hcal) (fun h => h)) atR X src hn hcalS sat hz)
+      (callers k.1 cl.pos.val (.rt .ApplyMfa) hin (by rw [fk]; exact hcal) (fun h => h)) atR (by
+        rintro ⟨-, q', hq', hrh⟩
+        have hfn : (movePc (R.T.st k.1) cl.pos.val).func = g := ft
+        rw [hfn] at hrh
+        obtain ⟨-, -, -, -, -, -, o3, -⟩ := id hT
+        obtain ⟨_, _, _, _, hop3⟩ := BeamcProofs.RouteB.Checker.MacroWindow.resolver_handler_ops hrh
+        have hqp : q'.val = cl.pos.val := hq'.symm
+        rw [hqp] at hop3
+        rw [o3] at hop3
+        cases hop3) X src hn hcalS sat hz)
       fun q hq hkq => ?_
     obtain ⟨trs, pr, e, tn, rz, eff⟩ : ∃ (trs : Trace) (pr : Process World) (e : Exception), e.stacktrace = .nil ∧
         RaisesFrom P.runtime P.code σ1 trs e { σ1 with process := pr } ∧

@@ -1860,7 +1860,18 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
       rw [hmodB, hfnB, hlen_eq]
       exact AL.missing _ _ _ notBif hnone notFirst
     have hsite : ResolverSite P abiReal (movePc (R.T.st k.1) cl.pos.val) σ1 := by
-      refine ⟨atR, ?_, RetSiteOf.not_stepAt_resolver (by rw [ft]; exact F.table) S.uniq atR, fun cal h' => ?_⟩
+      refine ⟨atR, by
+        rintro ⟨-, q', hq', hrh⟩
+        have hfn : (movePc (R.T.st k.1) cl.pos.val).func = g := ft
+        rw [hfn] at hrh
+        have hqp : q' = cl.pos := UScalar.eq_of_val_eq hq'.symm
+        rw [hqp] at hrh
+        obtain ⟨-, l1, -, hjcc, hnp, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hrh
+        rw [o2] at hjcc
+        cases hjcc
+        have hpb := BeamcProofs.RouteB.Checker.ResolverTgt.resolver_prop hres' o2
+        rw [hpb] at hnp
+        cases hnp, ?_, RetSiteOf.not_stepAt_resolver (by rw [ft]; exact F.table) S.uniq atR, fun cal h' => ?_⟩
       · obtain ⟨ops, pcs, h1', h2', h3', h4', h5', h6'⟩ := AL.codePacked g hg _ _ cl A.call f n hcop hf op imm xs roots ws hr hexp
         exact ⟨ops, pcs, ⟨h1', by rw [ft]; exact h2', by rw [ft]; exact h3',
           by rw [show (movePc (R.T.st k.1) cl.pos.val).m.pc = cl.pos.val from rfl]; exact h4',
