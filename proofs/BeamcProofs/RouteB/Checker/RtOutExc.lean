@@ -3174,16 +3174,13 @@ private theorem bar_res_step_uniq (R0 : Reads) (gcG : GcGrows)
   rw [hbc0] at hbc'; obtain rfl := Result.ok_injective hbc'
   rw [hsa0] at hsa'; obtain rfl := Result.ok_injective hsa'
   obtain ⟨_, stpET, eET, -, hw2⟩ := BeamcProofs.CertCheck.CutWalk.path_loop1_walk hloop
-  have r1 := BeamcProofs.CertCheck.WalkRecord.rtg_of_walkRun hw
-  have runT := BeamcProofs.CertCheck.WalkRecord.rtg_rest r1 (BeamcProofs.CertCheck.WalkRecord.rtg_of_walkRun hw2) BeamcProofs.CertCheck.WalkRecord.end_stuck
-  obtain ⟨nET, wET⟩ := BeamcProofs.CertCheck.CutWalk.walkRun_append_mstep runT hw
   obtain ⟨_, _, crun⟩ := ct
   have cr0 : CurRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
       { step := 0#u32, choice := 0#u32 } tr := by
     unfold CurRun; simpa [BeamcProofs.Ssa.deref_val] using crun
   have hpwS : psS0.bars.val.Pairwise (fun a b => a.step.val < b.step.val) := by
     rw [hpsS0]
-    exact bars_pairwise_lt sf wET rfl cr0 (by simp [startP])
+    exact bars_pairwise_lt sf hw2 rfl cr0 (by simp [startP])
   obtain ⟨s0, np0, nb0⟩ := srcStart_zero hs_copy
   have hnd : (X.cert.paths.val[pi.val].pairs.val.map Prod.fst).Nodup := by
     rw [List.nodup_iff_injective_getElem]
@@ -6013,12 +6010,9 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 exact ⟨hc.1, hc.2.1, hc.2.2.1⟩
               have htagsInE : ∀ e ∈ st.tags.val, e.1.val < ar.nodes.val.length := by
                 obtain ⟨_, _, _, -, -, ⟨-, -, -, hnfY, -⟩, -⟩ := id H.body
-                have nfY : BeamcProofs.CertCheck.FactDefs.NodeFacts y.1 y.2.1 _ := by
-                  rcases hnfY with nf | ⟨hss, hso⟩
-                  · exact nf
-                  · exact absurd hso (BeamcProofs.CertCheck.CutWalk.not_srcOff_of_stop
-                      (Reads.ofState (seen (P.X g) (P.W g) ci (R.T.st k.1) y).m) H.tgt H.hpc H.hs H.iter
-                      (.inr (.inr ⟨_, _, _, _, rfl⟩)) hss)
+                have nfY := hnfY.elim id fun ⟨hss, hso⟩ => absurd hso (BeamcProofs.CertCheck.CutWalk.not_srcOff_of_stop
+                  (Reads.ofState (seen (P.X g) (P.W g) ci (R.T.st k.1) y).m) H.tgt H.hpc H.hs H.iter
+                  (.inr (.inr ⟨_, _, _, _, rfl⟩)) hss)
                 have fk := BeamcProofs.CertCheck.TagsWalk.iter_factsKept
                   (Reads.ofState (seen (P.X g) (P.W g) ci (R.T.st k.1) y).m) H.iter
                   (fun _ _ h => by cases h) (fun _ _ _ _ h => by cases h)
