@@ -2089,8 +2089,10 @@ theorem step_open_from {X : CutCtx World} {b k0 : Nat} {sb : BeamcCore.Opt.ssa.S
     let σs' : Nat → State World := fun j => if j = m' + 1 then σnext else σs j
     refine ⟨σs', by simp [σs', h0], fun j hj => ?_, fun j hj ins' hins' => ?_⟩
     · by_cases heq : j = m' + 1
-      · subst heq; simp [σs', hmN, hpN, hsN]
-      · simp [σs', heq]; exact hst j (by omega)
+      · subst heq
+        simp only [σs', ↓reduceIte]
+        exact ⟨hmN, by rw [hpN]; omega, hsN⟩
+      · simp only [σs', if_neg heq]; exact hst j (by omega)
     · by_cases heq : j = m'
       · rw [heq] at hins' ⊢
         rw [hins] at hins'; cases hins'
@@ -2144,7 +2146,7 @@ theorem liftAsp_of_barrier {X : CutCtx World} {entryCsr' : Nat → BitVec 64}
     (hSizes0 : ∀ {arB stB psMid psAsp},
       certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) →
       ∀ e ∈ stB.sizes.val, ∀ a', arB.nodes.val[e.1.val]? ≠ some (.Load a' stB.epoch))
-    (hZone : ∀ {Zn' : BeamcProofs.CertCheck.Region.Zones} {npinB arB stB psMid psAsp},
+    (hZone : ∀ {Zn' : BeamcProofs.CertCheck.Region.Zones} {arB stB psMid psAsp},
       let hv' := BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt'
       certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) →
       ∀ a x, hv'.stable a = some x → a + 8 ≤ 2 ^ 64 ∧ Zn'.heap a 8)
@@ -2155,11 +2157,13 @@ theorem liftAsp_of_barrier {X : CutCtx World} {entryCsr' : Nat → BitVec 64}
     (hHasMem : ∀ {arB stB psMid psAsp},
       certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) →
       ∃ M, ma pi ar0 w0 stB.epoch.val = some M)
-    (hVal : ∀ {vn npin fz mv arB stB psMid psAsp},
+    (hVal : ∀ {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
+      {npin fz mv : Nat → Option (BitVec 64)} {arB stB psMid psAsp},
       certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) →
       ∀ w v x, w ∈ stB.terms.val → arB.nodes.val[w.val]? = some (.Val v) →
         excVn psT ps' npin vn w.val = some (.Term, x) → σ0.frame.regs (slot X.entry v) = some x)
-    (hTermTy : ∀ {vn npin arB stB psMid psAsp},
+    (hTermTy : ∀ {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
+      {npin : Nat → Option (BitVec 64)} {arB stB psMid psAsp},
       certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) →
       ∀ t ∈ stB.terms.val, ((wArena arB)[t.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true →
         ∀ ty x, excVn psT ps' npin vn t.val = some (ty, x) → ty = .Term) :
@@ -2171,7 +2175,7 @@ theorem liftAsp_of_barrier {X : CutCtx World} {entryCsr' : Nat → BitVec 64}
       certcheck_mach.path_check.row_closes_proj ins = ok false := by
     intro j hj
     have hlt : ss0.val + 1 + j < m := by omega
-    have hss : ss0.val + 1 + j < 2 ^ 32 := by have := n.hBounds; omega
+    have hss : ss0.val + 1 + j < 2 ^ 32 := Nat.lt_trans hlt (Nat.lt_of_le_of_lt hmle n.hBounds)
     obtain ⟨b, k, sb, ins, hrow, hsb, hins, hcp⟩ := hopen (ss0.val + 1 + j) (by omega) hlt hss
     obtain ⟨hb_eq, hk_eq⟩ := hrow_blk _ hss (by omega) b k sb ins hrow hsb hins
     rw [hb_eq, hb0] at hsb; cases hsb
@@ -2183,7 +2187,6 @@ theorem liftAsp_of_barrier {X : CutCtx World} {entryCsr' : Nat → BitVec 64}
     else none
   intro Zn' vn npin fz mv arB stB psMid psAsp hpw0 hasp hco0 nfB
   have hsp_mid := hsp_eq hasp
-  refine ?_
   have hres := BeamcProofs.CertCheck.ApplySrcProjs.cohAtP_apply_src_projs_barrier
     (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _)
     hasp hco0 fa2 nfB (hTags0 hasp) (hSizes0 hasp) hpw0
