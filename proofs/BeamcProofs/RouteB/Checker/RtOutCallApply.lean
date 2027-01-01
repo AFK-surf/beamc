@@ -281,7 +281,7 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
     simp [MachEv.AbiTable.calleeAt, hopP]
   -- both sides at the call
   obtain ⟨vm, vf, vs, X⟩ := apply_at R0 S r hg G cs init here hop trav hI hp hx hl hk stack A he ra run stop pk hcop
-  obtain ⟨op, imm, args, roots, ws, hr, b, j, sb, dst, h_hb, h_pc, h_ty, h_free, h_nt, h_src, h_src_at, h_ins, h_hk⟩ :
+  obtain ⟨op, imm, args, roots, ws, hr, b, j, sb, dst, h_hb, h_pc, h_ty, h_free, atSync0, h_nt, h_src, h_src_at, h_ins, h_hk⟩ :
       ∃ op imm args roots ws,
         cl.r = .Ok (.Step (.Barrier op imm args roots) ws) ∧
         ∃ b j sb dst,
@@ -289,6 +289,7 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
           σ1.frame.point.pc = blockPc (P.X g).f (P.X g).base b + j ∧
           (P.X g).f.val_types.val[dst.val]? = some .Term ∧
           σ1.frame.caught = none ∧
+          isSyncCallSite (P.X g).code σ1 ∧
           ¬ AtTail (P.X g) σ1 ∧
           ExtStep (P.X g) σ1 vm vf vs (.keep (slot (P.X g).entry dst)) ∧
           (∀ (σ' : State World), σ'.frame = σ1.frame → σ'.currentModule = σ1.currentModule →
@@ -326,7 +327,17 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
         rw [erq] at at_
         refine pos.none_at_row at_ ?_ ?_ ?_ <;> intro h <;>
           first | (cases h; done) | (intro _ h; cases h; done) | (intro h; cases h; done)
-      exact ⟨op, imm, args, roots, ws, hr, b, j, sb, dst, cRow.hb, cRow.pc, cRow.ty, free,
+      have atSync0 : isSyncCallSite (P.X g).code σ1 := by
+        obtain ⟨rq, qq, h1, h2⟩ := BeamcProofs.CertCheck.CaughtPos.row_at cRow.code cRow.hb cRow.hk
+        unfold isSyncCallSite; rw [X.md, cRow.pc, h1]
+        have erq : rq = .control (.callApply (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry m)
+            (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry fn)
+            (us.val.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry))
+            (.keep (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot (P.X g).entry dst))) := by
+          simpa [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt, BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
+            BeamcProofs.Opt.Extracted.CoreToFullSsa.instr] using h2.symm
+        rw [erq]; trivial
+      exact ⟨op, imm, args, roots, ws, hr, b, j, sb, dst, cRow.hb, cRow.pc, cRow.ty, free, atSync0,
         not_atTail cRow.hb cRow.hk cRow.pc, .inl (callApplyRow_step cRow X.md),
         fun σ' hfr hcm => .inl (callApplyRow_step (σ := σ')
           ⟨cRow.code, cRow.hb, cRow.hk, cRow.nc, hfr ▸ cRow.pc, hfr ▸ cRow.mod, hfr ▸ cRow.func, hfr ▸ cRow.args, cRow.ty⟩
@@ -350,7 +361,16 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
           first | (cases h; done) | (intro _ h; cases h; done) | (intro h; cases h; done)
       have srcE : ExtStep (P.X g) σ1 vm vf vs (.keep (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot (P.X g).entry dst)) :=
         .inr ⟨m.val, fn.val, hvm, hvf, callBifApplyRow_step bRow X.md⟩
-      refine ⟨op, imm, args, roots, ws, hr, b, j, sb, dst, bRow.hb, bRow.pc, bRow.ty, free,
+      have atSync0 : isSyncCallSite (P.X g).code σ1 := by
+        obtain ⟨rq, qq, h1, h2⟩ := BeamcProofs.CertCheck.CaughtPos.row_at bRow.code bRow.hb bRow.hk
+        unfold isSyncCallSite; rw [X.md, bRow.pc, h1]
+        have erq : rq = .control (.callImport m.val fn.val
+            (bargs.val.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry))
+            (.keep (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot (P.X g).entry dst))) := by
+          simpa [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt, BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
+            BeamcProofs.Opt.Extracted.CoreToFullSsa.instr] using h2.symm
+        rw [erq]; trivial
+      refine ⟨op, imm, args, roots, ws, hr, b, j, sb, dst, bRow.hb, bRow.pc, bRow.ty, free, atSync0,
         not_atTail bRow.hb bRow.hk bRow.pc, srcE,
         fun σ' hfr hcm => .inr ⟨m.val, fn.val, hvm, hvf, callBifApplyRow_step (σ := σ')
           ⟨bRow.code, bRow.hb, bRow.hk, bRow.nc, hfr ▸ bRow.pc, hfr ▸ bRow.args, bRow.ty⟩
@@ -547,7 +567,7 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
           cases hm0.symm.trans ea; cases hf0.symm.trans ef; rw [hu0] at hu; cases hu
         · rintro m₀' f₀' ea ef _ _ _ hu
           cases hm0.symm.trans ea; cases hf0.symm.trans ef; rw [hu0] at hu; cases hu
-      refine .resolver_sync pending (movePc (R.T.st k.1) cl.pos.val).proc.world hsyncP siteS fun q hq hkq => ?_
+      refine .resolver_sync (by rw [← e5]; exact atSync0) pending (movePc (R.T.st k.1) cl.pos.val).proc.world hsyncP siteS fun q hq hkq => ?_
       have hin1 : InLen R.T.len (q + 1) := hkq ▸ hin'
       have satq := (BeamcProofs.Sim.F0.step_call' (by rw [hq]; exact hcalS) (R.T.step q hin1)).2
       rw [hq] at satq
@@ -721,7 +741,7 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
     obtain ⟨ins1, hins1, hone1, land_ret⟩ := land1
     rw [e4] at called
     have hQ : AnsweredSync P abiReal (P.X g) drainPrefix (StackR P abiReal R row) ks (R.T.st k'.1) ev σ1 σ' := by
-      refine ⟨pending, (movePc (R.T.st k.1) cl.pos.val).proc.world, hpid1 ▸ hsyncStep,
+      refine ⟨atSync0, pending, (movePc (R.T.st k.1) cl.pos.val).proc.world, hpid1 ▸ hsyncStep,
         Or.inl ⟨h_nt, ⟨tr', hs1, er1.trans (congrArg eraseInternalEvents hev.symm)⟩, ?_⟩⟩
       have eqC : σ'.frame.caught = σsync.frame.caught := by
         obtain ⟨trs, -, h0⟩ := ext_unwrapped srcS0

@@ -1177,7 +1177,9 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
           rfl modX sameX reprX stepX
         rw [e4] at called
         rw [e4, e5] at rf
-        refine .resolver_sync pending (movePc (R.T.st k.1) cl.pos.val).proc.world hsyncP
+        have atSyncP : isSyncCallSite P.code σ1 := by
+          rw [← e5]; exact BeamcProofs.RouteB.Checker.RtOutRun.isSyncCallSite_of_bifRow md bifRow
+        refine .resolver_sync atSyncP pending (movePc (R.T.st k.1) cl.pos.val).proc.world hsyncP
           ⟨atR, ?_, RetSiteOf.not_stepAt_resolver (by rw [ft]; exact F.table) S.uniq atR,
             fun cal h => ?_⟩ fun q hq hkq => ?_
         · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ := BL.res g cl.pos.val f n hopP hth

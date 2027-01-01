@@ -462,6 +462,7 @@ theorem srcPlus_W {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi) {σs �
 (never inside a `receive` setup block). -/
 def isSyncCallSite (code : FullSsa.Program) (σ : State World) : Prop :=
   match (code.blocks σ.currentModule)[σ.frame.point.pc]? with
+  | some (.prim ⟨.callBif _ _, _, _, _⟩)
   | some (.control (.callImport _ _ _ _))
   | some (.control (.callApply _ _ _ _))
   | some (.control (.callClosure _ _ _))

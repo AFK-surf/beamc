@@ -996,7 +996,18 @@ theorem out_tailApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
         exact ⟨rfl, cm, cp⟩
       rw [e4] at called
       rw [e4, e5] at rz
-      refine .resolver_sync pending (movePc (R.T.st k.1) cl.pos.val).proc.world hsyncP
+      have atSyncP : isSyncCallSite P.code σ1 := by
+        obtain ⟨blk', rws, hb', hbe, hcode⟩ := aRow.code
+        rw [aRow.hb] at hb'; cases hb'
+        obtain ⟨hlen, -, hterm⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockExt_rows hbe
+        obtain ⟨rw', hrw, lowered⟩ := hterm
+        rw [aRow.term] at lowered
+        have hat := hcode _ rw' (hlen ▸ hrw)
+        unfold isSyncCallSite; rw [← e5, X.md, aRow.pc, hat]
+        unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.termExt at lowered
+        simp only [Option.some.injEq] at lowered
+        rw [← lowered]; trivial
+      refine .resolver_sync atSyncP pending (movePc (R.T.st k.1) cl.pos.val).proc.world hsyncP
         (apply_raised_site_sync S hg BL K AL A.call hcop (s := movePc (R.T.st k.1) cl.pos.val) (hpid k.1 hin) ft rfl stack.1.2
           (callers k.1 cl.pos.val (.rt .ApplyMfa) hin (by rw [fk]; exact hcal) (fun h => h)) atR X hm0 hf0 hu0 adm0 sameWorld rfl srcS hn hcalS sat hz)
         fun q hq hkq => ?_
@@ -1151,8 +1162,19 @@ theorem out_tailApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
       obtain ⟨pr, gone, called, ts⟩ := applyRow_both_sync aRowS' md safeS (eU.trans hu0) buX backX sameWorld modX sameX
       rw [e4] at called
       obtain ⟨_, hgone, -⟩ := id gone
+      have atSync1 : isSyncCallSite (P.X g).code σ1 := by
+        obtain ⟨blk', rws, hb', hbe, hcode⟩ := aRow.code
+        rw [aRow.hb] at hb'; cases hb'
+        obtain ⟨hlen, -, hterm⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockExt_rows hbe
+        obtain ⟨rw', hrw, lowered⟩ := hterm
+        rw [aRow.term] at lowered
+        have hat := hcode _ rw' (hlen ▸ hrw)
+        unfold isSyncCallSite; rw [X.md, aRow.pc, hat]
+        unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.termExt at lowered
+        simp only [Option.some.injEq] at lowered
+        rw [← lowered]; trivial
       have hQ : AnsweredSync P abiReal (P.X g) drainPrefix (StackR P abiReal R row) ks (R.T.st k'.1) ev σ1 σsync :=
-        ⟨pending, (movePc (R.T.st k.1) cl.pos.val).proc.world, hpid1 ▸ hsyncStep, Or.inr ⟨atT, rfl, pr, _, ts, congrArg eraseInternalEvents hev,
+        ⟨atSync1, pending, (movePc (R.T.st k.1) cl.pos.val).proc.world, hpid1 ▸ hsyncStep, Or.inr ⟨atT, rfl, pr, _, ts, congrArg eraseInternalEvents hev,
           stack_past_sync (σsync := σsync) (σ' := { σsync with process := pr }) S x86 rfl hereS next (by rw [K.terms]; nofun) (by rw [K.terms]; rfl) sat PP own1 stack
             pk.stack pk.handlers rfl id samePid sameWorld (by rw [← eP]; exact mboxSync) free (.of_eq rfl) fun w₂ h => by
               rw [K.terms] at h

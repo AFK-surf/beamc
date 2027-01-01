@@ -598,6 +598,47 @@ theorem runs_raised (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun
       exact runs_core (Q := Answered P mabi (P.X g) Stack ks σb ev) R0 S hg hI H nar run stop hQ
         (fun R' st2 res held one => .inl ⟨.inr (callRaised_callBif rs nv held), one⟩) tgt
 
+/-- A `BifRow` is always at an `isSyncCallSite` (never a `receive` setup block). -/
+theorem isSyncCallSite_of_bifRow {X : BeamcProofs.CertCheck.CutWalk.CutCtx World}
+    {σ : State World} {m fn : U32} {vs : List FullVal} {own : Bool}
+    (md : σ.currentModule = X.m) (br : BifRow X σ m fn vs own) :
+    isSyncCallSite X.code σ := by
+  unfold isSyncCallSite
+  cases br with
+  | @row b k sb dst us fail _ _ code hb hk pc _ _ =>
+    obtain ⟨blk', rws, hb', hbe, hcode⟩ := code
+    rw [hb] at hb'; cases hb'
+    obtain ⟨-, fwd, -⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockExt_rows hbe
+    obtain ⟨rw', hrw, lowered⟩ := fwd k _ hk
+    have hat := hcode k rw' hrw
+    rw [md, pc, hat]
+    unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt at lowered
+    cases fail with
+    | none =>
+      simp only [Option.bind_eq_bind, Option.some.injEq] at lowered
+      rw [← lowered]; trivial
+    | some t =>
+      cases hT : BeamcProofs.Opt.Extracted.CoreToFullSsa.exceptionTarget X.f X.base t with
+      | none =>
+        simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge, hT,
+          BeamcProofs.Opt.Extracted.CoreToFullSsa.bifFailure, Option.bind_eq_bind,
+          Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at lowered
+        obtain ⟨_, _, rfl⟩ := lowered; trivial
+      | some edge =>
+        simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge, hT, Option.some.injEq] at lowered
+        rw [← lowered]; trivial
+  | @tail b sb us _ code hb hbif pc _ =>
+    obtain ⟨blk', rws, hb', hbe, hcode⟩ := code
+    rw [hb] at hb'; cases hb'
+    obtain ⟨hlen, -, hterm⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockExt_rows hbe
+    obtain ⟨rw', hrw, lowered⟩ := hterm
+    rw [hbif] at lowered
+    have hat := hcode sb.instrs.val.length rw' (hlen ▸ hrw)
+    rw [md, pc, hat]
+    unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.termExt at lowered
+    simp only [Option.some.injEq] at lowered
+    rw [← lowered]; trivial
+
 /-- **`runs_core` after an explicit `SyncStep`** (`Wall 1 A2`, `f0SyncOnly` path): produces `CallRunsSync`. -/
 theorem runs_core_sync (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
@@ -729,8 +770,9 @@ theorem runs_back_sync (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.n
     obtain ⟨tr', σ', hs1, land1, called, lane, er1, st1, hd1, ct1⟩ :=
       callBif_both_any_sync (σsync := σsync) code hb md pcs safe edge hins reads naX buX backX rfl modX sameX
     rw [e4] at called
+    have atSync1 : isSyncCallSite (P.X g).code σ1 := isSyncCallSite_of_bifRow md bifRow
     have hQ : AnsweredSync P mabi (P.X g) drainPrefix Stack ks σb ev σ1 σ' :=
-      ⟨pending, s.proc.world, hsync,
+      ⟨atSync1, pending, s.proc.world, hsync,
         Or.inl ⟨not_atTail hb hins pcs, ⟨tr', hs1, er1.trans (congrArg eraseInternalEvents hev.symm)⟩,
           after σ' st1 hd1 called (.of_eq ct1)⟩⟩
     exact runs_core_sync (Q := AnsweredSync P mabi (P.X g) drainPrefix Stack ks σb ev) R0 S hg hI H nar run stop hsync hQ
@@ -744,8 +786,9 @@ theorem runs_back_sync (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.n
         (obtain ⟨rfl, -⟩ := pos_uniq hb hb' (Nat.le_refl _) (Nat.le_refl _) (pcs.symm.trans pc')
          cases hbif.symm.trans ht)
     obtain ⟨_, hgone, -⟩ := id gone
+    have atSync1 : isSyncCallSite (P.X g).code σ1 := isSyncCallSite_of_bifRow md bifRow
     have hQ : AnsweredSync P mabi (P.X g) drainPrefix Stack ks σb ev σ1 σsync :=
-      ⟨pending, s.proc.world, hsync,
+      ⟨atSync1, pending, s.proc.world, hsync,
         Or.inr ⟨⟨_, _, hb, pcs, .inl ⟨_, _, _, hbif⟩⟩, rfl, pr, tr, ts, congrArg eraseInternalEvents hev,
           after _ rfl id called (.of_eq rfl), LeftArm.tailW_gone S.shared hg hgone hfb na⟩⟩
     exact runs_core_sync (Q := AnsweredSync P mabi (P.X g) drainPrefix Stack ks σb ev) R0 S hg hI H nar run stop hsync hQ
@@ -828,8 +871,9 @@ theorem runs_raised_sync (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P
           threwX rfl modX sameX
       rw [e4] at called
       rw [e5] at ga
+      have atSync1 : isSyncCallSite (P.X g).code σ1 := isSyncCallSite_of_bifRow md bifRow
       have hQ : AnsweredSync P mabi (P.X g) drainPrefix Stack ks σb ev σ1 σ' :=
-        ⟨pending, s.proc.world, hsync,
+        ⟨atSync1, pending, s.proc.world, hsync,
           Or.inl ⟨not_atTail hb hins pcs, ⟨tr', hs1, er1.trans (congrArg eraseInternalEvents hev.symm)⟩,
             after σ' st1 hd1 called ga⟩⟩
       have rs1 : RaisedStep (P.X g) σ1 σ' := by
@@ -1311,7 +1355,9 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
           unwStacked_here S x86 cs hereE (.inl up) rf ans.2.2.2 (by rw [← e4, ← e5]; exact safeS)
             (afterS none nofun { σsync with process := pr } rfl id called (.of_eq rfl)) (ent entC)
             (Pending.pend_hop S.ret.nr r.B hop (Nat.le_of_eq (congrArg List.length cb.frames).symm) pend)
-        refine .bif_sync pending (movePc (R.T.st k.1) cl.pos.val).proc.world hsyncP
+        have atSyncP : isSyncCallSite P.code σ1 := by
+          rw [← e5]; exact isSyncCallSite_of_bifRow md bifRow
+        refine .bif_sync atSyncP pending (movePc (R.T.st k.1) cl.pos.val).proc.world hsyncP
           ⟨⟨_, hcal', (by rintro (h | h | h) <;> cases h), next, sem⟩, ?_, ?_, ?_⟩ land
         · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ := BL.code g cl.pos.val f n hopP hth nl
           refine ⟨ops, pcs, ⟨h1, ?_, ?_, h4, stack.1.2, ?_⟩, h5, h6⟩
