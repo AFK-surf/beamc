@@ -534,13 +534,13 @@ def ArmTask (sub : alloc.vec.Vec mach_verify.segprod.Task) (pos : Nat) (sp : Std
     (th : Bool) : Prop :=
   ∃ t ∈ sub.val, t.pos.val = pos ∧ t.sp = sp ∧ t.fix_step = b ∧ t.fix_then = th
 
+set_option maxHeartbeats 1000000 in
 /-- **T4 `Jcc cond L`, the branch case** (`L` is no cold stub, and the walk is not folded into a
 call's exception check, T6 / T11): the producer emits one `Branch c` step `b`, `c` the node
 `SetCC(cond, InFlags, InFlags)`, its `else` arm the walk from `pos + 1` and its `then` arm the walk
 from `L`'s position, or the segment end `Edge L []` when `L` is a cut label (then `b`'s `then`
 arm is that end row). When the branch is a call's exception check (`exc_check`), `b` is also
 appended to `exc_branches` (not stated here). -/
-set_option maxHeartbeats 1000000 in
 theorem jcc_branch {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Std.Usize} {s : Std.I64} {cond : beamc_core.mach.Cond}
     {label : Std.U32} {on_path : alloc.vec.Vec Std.U32} {first prev : Std.U32}
@@ -723,11 +723,11 @@ theorem jcc_branch {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
       have hsetc' := hsetc { ssc with next := val1 }
       simp only at hsetc'
       have hssc_eq : ssc = ⟨.Float, vc, opt_verify.seg.NONE, opt_verify.seg.NONE, opt_verify.seg.NONE⟩ := by
-        have e := (List.getElem?_eq_getElem hic').trans (congrArg some hssc)
+        have e := (List.getElem?_eq_getElem hic').trans (congrArg some hssc.symm)
         rw [ci2, at7_c] at e
         exact Option.some.inj e
       have hss1_eq : ss1 = st4 := by
-        have e := (List.getElem?_eq_getElem hi1'').trans (congrArg some hss1)
+        have e := (List.getElem?_eq_getElem hi1'').trans (congrArg some hss1.symm)
         rw [hsetc', ci3, List.getElem?_set_ne (by rw [ci2, ci3]; exact hne_bc), at5] at e
         exact Option.some.inj e
       obtain ⟨sk, hsk, h⟩ := (bind_eq_ok _ _ _).mp h
