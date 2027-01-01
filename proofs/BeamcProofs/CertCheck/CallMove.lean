@@ -141,7 +141,9 @@ def CallPostBack (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryP
       BeamcProofs.CertCheck.PendPin.PendPinned (pw pi ar0 w0).word y.1 psT npin →
       SrcPart X c σs pi ci ar0 w0 psT vn (pw pi ar0 w0) y.2.1.epoch.val
         (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) npin) →
-      ∀ ss b0 k0 k_cont sb0 si0 ok_k,
+      ∀ (ss : Std.U32) (b0 k0 k_cont : Std.Usize) (sb0 : BeamcCore.Opt.ssa.SsaBlock)
+        (si0 : BeamcCore.Opt.ssa.SsaInstr)
+        (ok_k : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId),
         (step, ss) ∈ X.cert.paths.val[pi.val].pairs.val →
         certcheck_mach.path_check.src_row_at X.f X.cert.cut.paths.val[pi.val] ss =
           ok (some (b0, k0, false)) →
@@ -157,7 +159,8 @@ def CallPostBack (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryP
           ∃ arS psS, ∃ (Es : Env) (σp : State World),
             SrcRows X pi (cutBlock X c) arS0 psS0 wS0 b0.val k_cont.val arS psS ∧
             psS.next_pair.val = ps'.bars.val.length ∧
-            σp.currentModule = X.m ∧ σp.frame.point.pc = blockPc X.f X.base b0.val + k_cont.val ∧
+            σp.currentModule = X.m ∧
+            σp.frame.point.pc = BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base b0.val + k_cont.val ∧
             BeamcProofs.SsaSym.Ext.EnvDenote (BeamcProofs.SsaSym.Ext.absArena arS) Es X.f X.entry psS σp.frame.regs (b0.val, k_cont.val) ∧
             EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ X.SrcNames Es ∧
             (ValLinkV arS arS (excVn psT ps' npin vn) Es ∧ VnIn arS (excVn psT ps' npin vn)) ∧
@@ -173,7 +176,7 @@ theorem callPostBack_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : C
     {σt σt' : BeamcProofs.Sim.MachEv.State World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {w0 : Std.U64} {tr : List (Nat × Nat)} (hA : Accepted X pi ci ar0 w0) (ct : PathTrace X pi ci tr) {i : Nat}
     (hlt : i + 1 < tr.length) {y : WState} {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
-    (ht : TgtAt X pi ci ar0 w0 i y psT lits)
+    (ht : TgtAt X pi ci ar0 w0 i y psT lits) (hpc : pi.val < X.cert.cut.paths.val.length)
     (hsg : ci.val < X.segs.val.length) (hb : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT)
     {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st st2 : certcheck_mach.MState}
     {cur cur2 : certcheck_mach.Cursor} {ps' : certcheck_mach.path_check.P} {step op imm args}
@@ -195,7 +198,7 @@ theorem callPostBack_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : C
         (Reads.ofState (seen X W ci σt' (restart ar2 st2 cur2)).m) st2 bar.results.val σ1 σ') :
     CallPostBack X entryCsr pin c cm ma pw W σs σ' σt σt' pi ci ar0 w0 y psT ps' st2 cur2 ar2
       (.Barrier step op imm args) := by
-  intro hpc hpx step' o' imm' args' e
+  intro _ hpx step' o' imm' args' e
   simp only [certcheck_mach.Ev.Barrier.injEq] at e
   obtain ⟨rfl, rfl, rfl, rfl⟩ := e
   intro Zn vn npin fz coh _ _ al pp src ss b0 k0 k_cont sb0 si0 ok_k hpair hrow hblk hinstr hno_exc hbk hkval
@@ -419,7 +422,7 @@ theorem call_move (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : CallStat 
     (na pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur step op imm args ht hi).1
     (na pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur step op imm args ht hi).2 fa2 P pwE hH hR run stop
     (back pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur step op imm args ps' ar2 st2 cur2 ht hi hte),
-    callPostBack_call R0 gcG S hr.2.1 hr.2.2.1 hr.2.2.2.1 ht hs hb hi hte
+    callPostBack_call R0 gcG S hr.2.1 hr.2.2.1 hr.2.2.2.1 ht hpc hs hb hi hte
       (na pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur step op imm args ht hi).1
       (na pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur step op imm args ht hi).2 fa2 P pwE hH hR run stop
       (back pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur step op imm args ps' ar2 st2 cur2 ht hi hte)⟩
