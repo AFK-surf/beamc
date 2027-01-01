@@ -1330,11 +1330,6 @@ theorem barPin_kept {ps' : certcheck_mach.path_check.P} {npin fz : Nat → Optio
   · exact .inl h
   · exact .inl (hmv x w hm hn)
 
-open Classical in
-/-- **The target's half of a barrier event**: from every valuation of the walk at the barrier, the call's
-collection as `CPrem` asks (`P'` the environment of the epoch it opens), or at a call that moves nothing (`B_ADD`,
-`B_SUB`) the valuation after it at the old pins and the results'; the new zones the machine's. The value map is
-`excVn`'s: at a call that raised, a paired result means the raw word. -/
 /-- Target-side facts supplied by `BarTgt` to `LiftAsp` across `apply_src_projs` at a collecting barrier. -/
 abbrev AspFacts {World : Type} (X : CutCtx World) (ma : BeamcProofs.SsaSym.W.Openings)
     (Zn' : BeamcProofs.CertCheck.Region.Zones) (σt' : BeamcProofs.Sim.MachEv.State World)
@@ -1359,6 +1354,11 @@ abbrev AspFacts {World : Type} (X : CutCtx World) (ma : BeamcProofs.SsaSym.W.Ope
     (∀ t ∈ stB.terms.val, ((wArena arB)[t.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true →
       ∀ ty x, vn' t.val = some (ty, x) → ty = .Term)
 
+open Classical in
+/-- **The target's half of a barrier event**: from every valuation of the walk at the barrier, the call's
+collection as `CPrem` asks (`P'` the environment of the epoch it opens), or at a call that moves nothing (`B_ADD`,
+`B_SUB`) the valuation after it at the old pins and the results'; the new zones the machine's. The value map is
+`excVn`'s: at a call that raised, a paired result means the raw word. -/
 def BarTgt (Vo : (Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)) → (Nat → Option (BitVec 64)) → Prop)
     (X : CutCtx World) (entryCsr entryCsr' : Nat → BitVec 64) (pin : EntryPin) (W : SegCalls) (ci : Std.Usize)
     (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (ma : BeamcProofs.SsaSym.W.Openings)
@@ -1674,7 +1674,7 @@ theorem invBody_event_barrier (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryC
         rw [(BeamcProofs.CertCheck.WalkRecord.tgt_event_gcs hte).2.2.1 step op imm args rfl]; simp
       rcases hng with hnot | hnc
       · exact (hnot hgc).elim
-      · rcases prem with ⟨_, hnotnc⟩ | ⟨hn_prem, hold, -, -, hvle⟩
+      · rcases prem with ⟨_, _, hnotnc⟩ | ⟨hn_prem, hold, -, -, hvle⟩
         · exact (hnotnc hnc).elim
         · exact fun m m' hm hm' => ⟨fun x w hx => moreC _ _ (pinSlots_of (moreA _ _ (by
             by_cases hp : Pend ps' x
