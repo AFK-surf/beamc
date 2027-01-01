@@ -1209,19 +1209,13 @@ theorem emptyPos_macro
         · exact (nB (j + 2) (by omega) hlt2 (b_of_handler hhj)).elim
         · have hi'1 : i' = j + 1 := by omega
           subst hi'1
-          obtain ⟨q', -, l', hpq', -, -, hrh', hop8, -⟩ := hhj
-          obtain ⟨⟨cond0, l0, hop0, hst0⟩, -⟩ := hclA
-          obtain ⟨-, -, -, h1l, -, -, -, -, -, -, -, hj2', -, hnoStub⟩ :=
+          obtain ⟨q', -, -, hpq', -, -, hrh', -, -⟩ := hhj
+          obtain ⟨-, -, q_i, hqi_val, ⟨_, hcall_i⟩, -⟩ := hclA
+          have hqi_eq : q_i.val = q'.val + 5 := by omega
+          obtain ⟨-, -, -, -, -, -, -, -, -, -, ⟨_, hcmp1, -⟩, -, -, -⟩ :=
             BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hrh'
-          have hops_i : P.prog.funcs[(τ.st (j + 1)).func]? = some (P.W (τ.st (j + 1)).func).mf.ops.val := by
-            cases hf' : P.prog.funcs[(τ.st (j + 1)).func]? with
-            | some ops => exact congrArg some (hP.ops _ _ hf')
-            | none => simp [opOf, MachEv.Prog.opAt, hf'] at hop8
-          have hcode : P.prog.opAt (τ.st (j + 1)).func (τ.st (j + 1)).m.pc = some (.Jcc .Eq h1l) := by
-            rw [hpq']; simp [MachEv.Prog.opAt, hops_i, hj2']
-          cases Option.some.inj (hop0.symm.trans hcode)
-          rw [hnoStub] at hst0
-          cases Result.ok_injective hst0
+          rw [hqi_eq, hcmp1] at hcall_i
+          cases hcall_i
       exact (nB _ (by omega) hlt' (b_of_produced hpr_j hst hw hnh hhj)).elim
     have hclA_orig := hclA
     obtain ⟨⟨cond, l, hop', hst0⟩, -⟩ := hclA_orig
