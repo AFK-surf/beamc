@@ -212,7 +212,18 @@ theorem CheckInv.step {s s' : MachEv.State W} {tr : Trace} (st : RunStatic prog 
       · rename_i hop
         exact check_other pc (by rw [fn]; exact hop) (by simp [CheckOp])
       · cases hc
-    | poll => exact absurd hr (st.noPoll _ _ _ (by assumption))
+    | poll =>
+      rw [hr] at res
+      obtain ⟨hpos, fn, -, -, -, -⟩ := res
+      obtain ⟨rfl, n, hop⟩ := st.pollOnlyRecvWait _ _ _ hc hr
+      rcases hpos with pc | pc
+      · exact check_other pc (by rw [fn]; exact hop) (by simp [CheckOp])
+      · intro p t l off offL lab C
+        rw [fn] at C
+        refine ⟨fun h => ?_, fun h => ?_, fun h => ?_⟩
+        · rw [pc] at h; rw [h, C.load] at hop; cases hop
+        · rw [pc] at h; rw [h, C.cmp] at hop; cases hop
+        · rw [pc] at h; rw [h, C.jcc] at hop; cases hop
     | restart =>
       rw [hr] at res
       exact check_zero res.1

@@ -82,26 +82,26 @@ theorem tblFacts_abiTable {arch : Arch} {thunkOf : Nat → Option ThunkKind}
   grow := rfl
   bifCmp := abiTable_bifCmp_noCollect
 
-/-- **`RunStatic.noPoll` for the concrete table**: only `CallRt RecvWait` polls. -/
-theorem noPoll_abiTable {arch : Arch} {thunkOf : Nat → Option ThunkKind}
+/-- **Only `CallRt RecvWait` polls** (`resumes = .poll`) in the concrete table. -/
+theorem pollOnlyRecvWait_abiTable {arch : Arch} {thunkOf : Nat → Option ThunkKind}
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
-    {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {prog : Prog}
-    (h : ∀ g k n, prog.opAt g k ≠ some (.CallRt .RecvWait n)) (g k : Nat)
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {prog : Prog} (g k : Nat)
     (c : BeamcProofs.Sim.MachEv.Callee)
-    (hc : (abiTable (W := World) arch thunkOf unpack exportOf).calleeAt prog g k = some c) :
-    ((abiTable (W := World) arch thunkOf unpack exportOf).row c).resumes ≠ .poll := by
+    (hc : (abiTable (W := World) arch thunkOf unpack exportOf).calleeAt prog g k = some c)
+    (hp : ((abiTable (W := World) arch thunkOf unpack exportOf).row c).resumes = .poll) :
+    c = .rt .RecvWait ∧ ∃ n, prog.opAt g k = some (.CallRt .RecvWait n) := by
   unfold AbiTable.calleeAt at hc
   split at hc
   · rename_i sym n hop
     cases hc
     cases sym
-    case RecvWait => exact absurd hop (h _ _ _)
-    all_goals (intro e; cases e)
-  · cases hc; intro e; cases e
+    case RecvWait => exact ⟨rfl, n, hop⟩
+    all_goals cases hp
+  · cases hc; cases hp
   · rename_i f n _
     cases ht : (abiTable (W := World) arch thunkOf unpack exportOf).thunkOf f.val with
     | none => rw [ht] at hc; cases hc
-    | some t => rw [ht] at hc; cases hc; cases t <;> (intro e; cases e)
+    | some t => rw [ht] at hc; cases hc; cases t <;> cases hp
   · cases hc
 
 /-- **The static facts of a CUT build's program** (x86-64): proved (V1b, `Top/CodeStaticCut.lean`)

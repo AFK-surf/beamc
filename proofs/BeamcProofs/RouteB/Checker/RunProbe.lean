@@ -582,7 +582,40 @@ theorem ProbeInv.step {s s' : MachEv.State W} {tr : Trace} (st : RunStatic prog 
           · rename_i hop
             exact path_other pc (by rw [fn]; exact hop) (by simp [CheckOp]) S
           · cases hc
-    | poll => exact absurd hr (st.noPoll _ _ _ (by assumption))
+    | poll =>
+      rw [hr] at res
+      obtain ⟨hpos, fn, fr, en, sp, -⟩ := res
+      obtain ⟨rfl, n, hop⟩ := st.pollOnlyRecvWait _ _ _ hc hr
+      have sp' : s'.m.regs 4 = s.m.regs 4 := sp
+      have hd : dep s'.func s'.m.pc = dep s.func s.m.pc := by
+        rcases hpos with pc | pc
+        · rw [fn, pc, dep_callee st hc]
+        · rw [fn, pc]
+      have ea : entrySlot prog dep s' = entrySlot prog dep s := by
+        show (s'.m.regs 4).toNat + (if dep s'.func s'.m.pc then prog.frameSize s'.func else 0) = _
+        rw [hd, fn, sp']; rfl
+      have hg : (.rt .RecvWait : Callee) ≠ .grow := by intro e; cases e
+      have L : lim s' = lim s := by
+        rcases wr .stackLimit trivial (lf.other _ hg) with h | ⟨-, h | h | ⟨i, h⟩⟩
+        · exact h
+        · cases h
+        · cases h
+        · cases h
+      refine ⟨by rw [lo]; exact P.big, by rw [lo, L]; exact P.floor,
+        by rw [ea, L]; exact P.entry, fun hc' hd' => ?_, fun {p c' s0 s1 off offL lg lb fr0 fr'} S => ?_⟩
+      · rw [L, sp']
+        exact P.up (by rw [← fn]; exact hc') (by rw [← hd]; exact hd')
+      · rcases hpos with pc | pc
+        · exact path_other pc (by rw [fn]; exact hop) (by simp [CheckOp]) S
+        · rw [fn] at S
+          refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, fun h => ?_⟩
+          · rw [pc] at h; rw [h, S.load] at hop; cases hop
+          · rw [pc] at h; rw [h, S.cmp] at hop; cases hop
+          · rw [pc] at h; rw [h, S.jcc] at hop; cases hop
+          · rcases h with h | h | h
+            · rw [pc] at h; rw [h, S.label] at hop; cases hop
+            · rw [pc] at h; rw [h, S.enter] at hop; cases hop
+            · rw [pc] at h; rw [h, S.back] at hop; cases hop
     | restart =>
       rw [hr] at res
       obtain ⟨pc, -, -, -, -, -, -, -, l1, l2⟩ := res

@@ -244,7 +244,7 @@ theorem codeStatic_of_progStruct (h : ProgStruct low mach) (hin : ProgIn mach P)
         callRt := callRt
         pushRoots := fun g k hk => ?_
         rowRoots := fun g k c hc hcol => ?_
-        noPoll := noPoll_abiTable (h.noWait hin)
+        pollOnlyRecvWait := pollOnlyRecvWait_abiTable
         tail := fun g k r hop => ?_ }
     · have := h.frameless hin g ops k op hf h0 hk
       cases op <;> first | exact this | trivial

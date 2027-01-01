@@ -539,7 +539,10 @@ theorem fun_at (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) {g
     stack.2.2.1.keep pk.world pk.mailbox pk.pid rfl rfl rfl (BeamcProofs.CertCheck.CutWalk.viewLe_refl _), src⟩
   have h := funArity_at (τ := trajOf R) (n := j) init hinj (by show (R.T.st j).outcome = _; rw [hsj]; exact stack.1.1)
     (by show (R.T.st j).func = _; rw [hsj]; exact fk) (S.facts g hg).code (c := cl)
-    (congrArg (fun s => s.m.pc) hsj) hcop (F.args _ _ cl A.call) (fun cal h => cs.run.noPoll _ _ _ h) h2 hk2
+    (congrArg (fun s => s.m.pc) hsj) hcop (F.args _ _ cl A.call)
+    (cs.run.noPoll_at_of (op := cl.op)
+      (by show P.prog.opAt (R.T.st j).func (R.T.st j).m.pc = _; rw [hsj, fk]; simp [MachEv.Prog.opAt, (S.facts g hg).code, movePc, MState.goto, cl.atOp])
+      (by rw [hcop]; simp)) h2 hk2
   have h : P.arch.arg (R.T.st j).m 2 = nr.bv := h
   rw [hsj] at h
   rw [h, ← len]
