@@ -238,7 +238,8 @@ theorem callPrem_of (R : Reads) (gcG : GcGrows) {X : CutCtx World} {entryCsr ent
       ok ((opt_verify.VALID, none), ar2, st2, ps', cur2)) (fa2 : Facts ar2)
     (P : CallTgt X entryCsr entryCsr' pin c cm ma pw W σs σt σt' pi ci ar0 w0 X.segs.val[ci.val] y psT ps' ar st cur
       step
-      ar2 st2 cur2) :
+      ar2 st2 cur2)
+    (liftAsp : LiftAsp X entryCsr' pin cm ma W σt' pi ci ar0 w0 psT ps' step ar2 st2 cur2) :
     CallPrem X entryCsr entryCsr' pin c cm ma pw W σs σt σt' pi ci ar0 w0 X.segs.val[ci.val] y psT ps' ar st cur step
       ar2 st2 cur2 := by
   obtain ⟨_, _, _, coh, -, -, -, ⟨pf, al⟩, -⟩ := hb
@@ -256,6 +257,7 @@ theorem callPrem_of (R : Reads) (gcG : GcGrows) {X : CutCtx World} {entryCsr ent
       sia := sia
       nnv := n1
       nnv2 := n2
+      liftAsp := liftAsp
       tgt := P.tgt }
 
 end BeamcProofs.CertCheck.CallMove

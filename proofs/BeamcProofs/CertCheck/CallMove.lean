@@ -92,6 +92,7 @@ structure CallPrem (X : CutCtx World) (entryCsr entryCsr' : Nat → BitVec 64) (
   sia : BeamcProofs.CertCheck.Walk.InArena (ar2, st2)
   nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena ar)
   nnv2 : BeamcProofs.CertCheck.Extend.NoNewVal (wArena ar) (wArena ar2)
+  liftAsp : LiftAsp X entryCsr' pin cm ma W σt' pi ci ar0 w0 psT ps' step ar2 st2 cur2
   tgt : BarTgt (ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 (pw pi ar0 w0) y psT)
     X entryCsr entryCsr' pin W ci (cm pi ar0 w0) (ma pi ar0 w0) σt σt' s y (restart ar2 st2 cur2) ar st cur step psT ps'
 
@@ -151,7 +152,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
     intro step' o' imm' args' e
     simp only [certcheck_mach.Ev.Barrier.injEq] at e
     obtain ⟨rfl, rfl, rfl, rfl⟩ := e
-    refine ⟨P.sia, P.nnv, P.nnv2, P.tgt, ?_⟩
+    refine ⟨P.sia, P.nnv, P.nnv2, P.liftAsp, P.tgt, ?_⟩
     intro Zn vn npin fz mv coh _ _ al pp src
     have gEv : Grow (ar, st) (ar2, st2) := tgt_event_grow (barGrows gcG) hte
     have fa : Facts ar := BeamcProofs.CertCheck.Walk.facts_back' (a := (ar, st)) (b := (ar2, st2)) gEv fa2
