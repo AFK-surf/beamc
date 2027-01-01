@@ -491,8 +491,10 @@ theorem land_silent (F : WalkPos.FnFacts P g) (E0 : EntryLabel P g) {ci : Usize}
       have hpm : (R.T.st m).m.pc = c.pos.val := by rw [hsm]; rfl
       have hopm : P.prog.opAt (R.T.st m).func (R.T.st m).m.pc = some (.FrameExit f) := by
         rw [hfm, hpm]; unfold opOf at hopk; rw [hf, hpc, hx] at hopk; exact hopk
-      have hstep := R.T.step m (hin.le hm)
+      have hstep : MachEvStep P.arch mabi P.prog P.tbl P.runtime (R.T.st m) (R.T.ev m) (R.T.st (m + 1)) :=
+        R.T.step m (hin.le hm)
       obtain ⟨hfn1, hpc1⟩ : (R.T.st (m + 1)).func = (R.T.st m).func ∧ (R.T.st (m + 1)).m.pc = (R.T.st m).m.pc + 1 := by
+        generalize R.T.ev m = evm at hstep
         cases hstep with
         | localOp _ hf' hm' _ => simp [MachEv.Prog.opAt, hf'] at hopm; cases hm' <;> simp_all
         | rtCall _ hc' _ _ => simp [MachEv.AbiTable.calleeAt, hopm] at hc'
@@ -504,8 +506,7 @@ theorem land_silent (F : WalkPos.FnFacts P g) (E0 : EntryLabel P g) {ci : Usize}
       rw [hfn1, hfm] at hcmp1
       have hq5 : c.pos.val = q.val + 5 := by omega
       rw [hfm, hpm, hq5] at hopm
-      unfold MachEv.Prog.opAt at hopm
-      rw [T.code, hcmp1] at hopm
+      simp only [MachEv.Prog.opAt, T.code, Option.bind_eq_bind, Option.bind_some, hcmp1] at hopm
       cases hopm
     obtain ⟨n, -, no, b1, -, pass⟩ := SilentRun.silent_run_at (τ := trajOf R) h0 hz thunk T hP F E0 hg hlt hin hB run
       hf hs hc ha nl nc off nhj
