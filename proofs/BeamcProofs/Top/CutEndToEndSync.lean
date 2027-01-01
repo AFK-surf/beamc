@@ -1585,14 +1585,14 @@ theorem erasableCheck_fullSsa_drain
     refine ⟨(s.charge runtime cost).1, (s.charge runtime cost).2.advance, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
     · rw [hstep]
     · rw [hstepD]; rfl
-    · unfold FullMachine.State.charge; split <;> simp [eraseInternalEvents, Opt.FullPassSound.eraseInternalEvents]
+    · exact Opt.FullPassSound.eraseInternalEvents_charge runtime.slice s.process.reds cost
     · unfold FullMachine.State.charge; split <;> rfl
     · unfold FullMachine.State.charge; split <;> rfl
     · unfold FullMachine.State.charge; split <;> rfl
     · unfold FullMachine.State.charge; split <;> rfl
   | heap words =>
     refine ⟨[.evGcSafepoint words], s.advance, ?_, ?_, ?_, rfl, rfl, rfl, rfl⟩
-    · simp [FullSsa.step, hblk, FullSsa.exec, FullSsa.execPrim, Spec.Prim.eval]
+    · simp [FullSsa.step, hblk, FullSsa.exec, FullSsa.execPrim, Spec.Prim.eval]; rfl
     · have hblkD : (code.blocks (drainState s pending w').currentModule)[
           (drainState s pending w').frame.point.pc]? =
           some (.prim { op := .gcSafepoint words, args := [], replacements := [], failBlock := none }) := hblk
