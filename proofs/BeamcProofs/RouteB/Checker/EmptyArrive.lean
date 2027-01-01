@@ -455,7 +455,6 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
       obtain ⟨⟨f0, ar1⟩, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
       obtain ⟨i0, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
       obtain ⟨⟨c0, ar2⟩, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
-      dsimp only at hjcc
       obtain ⟨⟨r1, p2⟩, hp2, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
       rcases BeamcProofs.CertCheck.SegprodTrace.push_step_ok hp2 with ⟨hr1, rfl⟩ | ⟨val1, hr1, -, hp2_s, -⟩
       · rw [hr1] at hjcc
@@ -1057,7 +1056,6 @@ private theorem jcc_cut_ne_noEnd {p p' : mach_verify.segprod.Prod} {mf : BeamcCo
       obtain ⟨⟨f0, ar1⟩, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
       obtain ⟨i0, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
       obtain ⟨⟨c0, ar2⟩, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
-      dsimp only at hjcc
       obtain ⟨⟨r1, p2⟩, hp2, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
       rcases BeamcProofs.CertCheck.SegprodTrace.push_step_ok hp2 with ⟨hr1, rfl⟩ | ⟨val1, hr1, -, hp2_s, -⟩
       · rw [hr1] at hjcc
@@ -1395,14 +1393,17 @@ theorem emptyPos_macro
       · obtain ⟨i0, h3, h4, rs, h5⟩ := NoTrapRun.window_stays hw (Nat.le_succ j) (by omega) noB
         rcases Nat.lt_trichotomy (i0 + 4) k' with hlt4 | heq4 | hgt4
         · exact (nB (i0 + 4) (by omega) hlt4 (.inr (.inr (.inl ⟨i0, rs, .inl rfl⟩)))).elim
-        · have hwin_op := MacroWindow.window_op (hP := hP) (i := i0) (j := i') rs (by omega) (by omega)
-            (fun ht => by have := h5 ht; omega)
+        · obtain ⟨-, -, -, op, hop_w, hw_cases⟩ := MacroWindow.resolver_at hP (hin.le (by omega)) rs (by omega) (by omega)
           exfalso
           obtain ⟨cond', l', hop', -⟩ := hclA.1
           have hi'_eq3 : i' = i0 + 3 := by omega
           rw [hi'_eq3] at hop'
-          rcases hwin_op with ⟨_, _, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;>
-            (rw [hop'] at h; cases h)
+          have : op = .Jcc cond' l' := Option.some.inj (hop_w.symm.trans hop')
+          rcases hw_cases with ⟨h, -⟩ | ⟨h, -⟩ | ⟨-, ⟨_, _, h⟩ | ⟨_, h⟩⟩
+          · omega
+          · omega
+          · rw [this] at h; cases h
+          · rw [this] at h; cases h
         · by_cases htail : AtTailResolver P (τ.st i0)
           · have := h5 htail; omega
           · exact absurd (⟨i0, by omega, hgt4, rs, fun ht => (htail ht).elim⟩ : InWindow P τ.st k') win
@@ -1463,8 +1464,7 @@ theorem emptyPos_macro
         have hqi_add : q_i.val + 3 = q.val := by rw [hqi_val, p2, hq]; rw [p2, hq] at h5_i; omega
         obtain ⟨reg, n, hind⟩ := resolver_handler_call_ind3 hres_i
         rw [hqi_add, f2, ← at_, ← hq] at hind
-        unfold MachEv.AbiTable.calleeAt at hcal
-        rw [hcal] at hind; cases hind
+        simp [MachEv.AbiTable.calleeAt, hind] at hcal
       exact (nB _ (by omega) hlt' (b_of_produced hpr_j hst hw hnh)).elim
     have hclA_orig := hclA
     obtain ⟨⟨cond, l, hop', hst0⟩, -⟩ := hclA_orig
@@ -1651,25 +1651,14 @@ theorem emptyPos_macro
             have hfg' : (τ.st k').func = g := by rw [hi', e]; exact hfj
             rw [hfg'] at he' hpce
             have hpc_k' : (τ.st k').m.pc = q := by rw [hi', e]; rfl
-            have hl_eq : P.prog.opAt g q = some (.Label l) := by
-              simp [MachEv.Prog.opAt, T.code]; exact hql
-            obtain ⟨l'', hl''⟩ := (CL e' he').1 (by
-              have hq_eq : cutPc (P.X g) e' = q := hpce.symm.trans hpc_k'
-              rw [hq_eq]; exact by
-                have := (List.getElem?_eq_some_iff.mp hql).1
-                exact this)
-            rw [hpce.symm.trans hpc_k'] at hl''
-            have hlab' : P.prog.opAt g q = some (.Label l'') := by
-              simp [MachEv.Prog.opAt, T.code]; exact hl''
-            cases Option.some.inj (hl_eq.symm.trans hlab')
             exact (CL e' he').2 l (by rw [hpce.symm.trans hpc_k']; exact hql)
           obtain ⟨cc, hcc, hne_cc⟩ := h_no_cut
           have h_jcc_ok := cl.eq
           rw [hop] at h_jcc_ok
-          exact jcc_cut_ne_noEnd h_jcc_ok hst_cl
+          exact False.elim (jcc_cut_ne_noEnd h_jcc_ok hst_cl
             (by rw [BeamcProofs.CertCheck.JccSteps.cut_of_congr (hI'.ok _ _ hc).pb.2.isCut l]; exact hcc)
             hne_cc (Nat.lt_of_le_of_lt lo (List.getElem?_eq_some_iff.mp hb).1)
-            (fun err hr_err => T.noErr ci hs y.2.2.1.step.val cl err hc hr_err) h_noEnd
+            (fun err hr_err => T.noErr ci hs y.2.2.1.step.val cl err hc hr_err) h_noEnd)
         · exact absurd (T.noErr ci hs y.2.2.1.step.val cl err hc hr_err) hne_err
       · obtain ⟨lo, b, hb, same⟩ := pushed_step hI' (jcc_noStep hop) ha hc
         obtain ⟨m, hm, hkm⟩ := kind_at lo hb k1
@@ -1735,9 +1724,7 @@ theorem emptyPos_macro
       · rw [h3] at h2; cases h2
     obtain ⟨cond, l, i', hop, hst0, hclA, hcd_cl, hi', hsi'⟩ := hcl_of_cut2 hr hs hpc hstep ha hc nl hc2
     rcases h_other with hT | ⟨-, ne, nCl⟩
-    · exact absurd hT.1 (fun h_tr => by
-        obtain ⟨_, _, _, h⟩ := h_tr.2
-        rw [hop] at h; cases h)
+    · exact absurd hop (fun h => hT.2.1.ne_jcc cond l h)
     · have hst_cl := (stub_at_congr (hI'.ok _ _ hc).pb.2 l).trans hst0
       have hltC : cl.pB.steps.val.length < cl.pA.steps.val.length := by
         obtain ⟨lo, b, hb, -⟩ := pushed_step hI' (jcc_noStep hop) ha hc
@@ -1758,16 +1745,24 @@ theorem emptyPos_macro
         obtain ⟨lo_v, b_v, hb_v, -⟩ := pushed_step hI' (jcc_noStep hop) (List.getElem?_eq_getElem (hI'.lt hc')) hc'
         obtain ⟨m_v, hm_v, hkm_v⟩ := kind_at lo_v hb_v k1
         rcases hks with rfl | rfl
-        · have hm_eq : m_v = 1 := by omega
+        · have hlen_tot : cl.pA.steps.val.length = cl.pB.steps.val.length + 2 := by
+            have := congrArg List.length k1; simp only [kinds, List.length_map, List.length_append, List.length_cons, List.length_nil] at this; omega
+          have hm_eq : m_v = 1 := by omega
           subst hm_eq; simp at hkm_v
           exact ne ⟨hdone, ⟨cond, l, hop⟩, b_v, hb_v, hkm_v.symm⟩
-        · by_cases hm1 : m_v = 1
+        · have hlen_tot : cl.pA.steps.val.length = cl.pB.steps.val.length + 3 := by
+            have := congrArg List.length k1; simp only [kinds, List.length_map, List.length_append, List.length_cons, List.length_nil] at this; omega
+          by_cases hm1 : m_v = 1
           · subst hm1; simp at hkm_v
             obtain ⟨b_e, hb_e⟩ : ∃ b_e, cl.pA.steps.val[v.val + 1]? = some b_e :=
-              ⟨_, List.getElem?_eq_getElem (by have := congrArg List.length k1; simp at this; omega)⟩
+              ⟨_, List.getElem?_eq_getElem (by omega)⟩
             obtain ⟨m_e, hm_e, hkm_e⟩ := kind_at (by omega) hb_e k1
-            have : m_e = 2 := by omega; subst this; simp at hkm_e
-            exact nCl ⟨hdone, ⟨cond, l, hop⟩, by omega, b_v, b_e, hb_v, hkm_v.symm, hb_e, hkm_e.symm⟩
+            have hm_e2 : m_e = 2 := by omega
+            subst hm_e2
+            have hke : b_e.kind = .End := by
+              simp only [List.getElem?_append_left, List.getElem?_cons_succ, List.getElem?_cons_zero] at hkm_e
+              exact Option.some.inj hkm_e.symm
+            exact nCl ⟨hdone, ⟨cond, l, hop⟩, by omega, b_v, b_e, hb_v, hkm_v.symm, hb_e, hke⟩
           · have hm_eq : m_v = 2 := by omega
             subst hm_eq; simp at hkm_v
             exact ne ⟨hdone, ⟨cond, l, hop⟩, b_v, hb_v, hkm_v.symm⟩
