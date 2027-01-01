@@ -544,6 +544,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
         obtain ⟨hs', a0, b0, imm0, args0, roots0, ha0, hk0, -, -⟩ := A.bar
         obtain ⟨c1, hc1, o, -⟩ := (T.inv ci hs').get _ _ ha0
         rw [A.call] at hc1; cases hc1
+        have hne := T.noErr ci hs' _ _ A.call
         have hlen : cl.pA.steps.val = cl.pB.steps.val := by
           rcases A.op with ⟨f, n', hf⟩ | ⟨sym, n', hsym, hy, hg'⟩
           · have e := cl.eq; rw [hf] at e
@@ -555,22 +556,66 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
               obtain ⟨⟨r0, ar1⟩, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
               have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
             · rw [ite_eq_right h1] at e
-              obtain ⟨i1, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+              obtain ⟨i1, hi1, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
               by_cases h2 : f = i1
-              · rw [ite_eq_left h2] at e
-                -- packed apply_mfa thunk: `apply_call` or `apply_tail` (excluded by `hnt`) or error
-                repeat' (first
-                  | (dsimp only at e)
-                  | (rw [BeamcProofs.Ssa.bind_eq_ok] at e; obtain ⟨_, hx, e⟩ := e;
-                     try (have hp := BeamcProofs.CertCheck.SegprodTrace.rt_row_call_p hx; rw [hp] at e))
-                  | (split at e)
-                  | (have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]))
+              · subst h2
+                rw [ite_eq_left rfl] at e
+                -- packed apply_mfa thunk
+                rcases hr : cl.r with op' | err
+                · cases op' with
+                  | Step kind ws =>
+                    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hbr⟩ :=
+                      BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier_or_export hi1 (hf ▸ hr ▸ cl.eq)
+                    -- direct barrier from `applyMfaPacked` leaves `p.steps` unchanged
+                    repeat' (first
+                      | (dsimp only at e)
+                      | (rw [BeamcProofs.Ssa.bind_eq_ok] at e; obtain ⟨_, hx, e⟩ := e;
+                         try (have hp := BeamcProofs.CertCheck.SegprodTrace.rt_row_call_p hx; rw [hp] at e))
+                      | (split at e)
+                      | (have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]))
+                  | Done =>
+                    exact absurd (BeamcProofs.RouteB.Checker.EventTgt.tailRes_of hr
+                      (by rw [hf]; exact .inl ⟨f, n', hi1, rfl⟩)) hnt
+                  | Goto q =>
+                    exact absurd (hf ▸ hr ▸ cl.eq) (by intro _; exact (by
+                      repeat' (first
+                        | (dsimp only at e)
+                        | (rw [BeamcProofs.Ssa.bind_eq_ok] at e; obtain ⟨_, hx, e⟩ := e)
+                        | (split at e)
+                        | (have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]))))
+                · exact (hne err hr).elim
               · rw [ite_eq_right h2] at e
-                repeat' (first
-                  | (dsimp only at e)
-                  | (split at e)
-                  | (rw [BeamcProofs.Ssa.bind_eq_ok] at e; obtain ⟨_, _, e⟩ := e)
-                  | (have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]))
+                obtain ⟨b_t, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                by_cases hbt : b_t
+                · rw [ite_eq_left hbt] at e
+                  have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
+                · rw [ite_eq_right hbt] at e
+                  obtain ⟨i2, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                  by_cases hge : i2 >= Slice.len (P.W g).sigs
+                  · rw [ite_eq_left hge] at e
+                    have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
+                  · rw [ite_eq_right hge] at e
+                    obtain ⟨i4, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                    obtain ⟨⟨np, nr⟩, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                    obtain ⟨⟨r0, ar1⟩, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                    obtain ⟨cf, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                    cases cf with
+                    | Continue val =>
+                      obtain ⟨r1, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                      obtain ⟨cf1, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                      cases cf1 with
+                      | Continue val1 =>
+                        obtain ⟨⟨ws, ar2⟩, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                        obtain ⟨⟨roots, ar3⟩, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                        obtain ⟨i5, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                        obtain ⟨v, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                        have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
+                      | Break res =>
+                        obtain ⟨r2, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                        have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
+                    | Break res =>
+                      obtain ⟨r1, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                      have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
           · have e := cl.eq; rw [hsym] at e
             cases sym <;> try exact absurd rfl hy <;> try exact absurd rfl hg'
             case ApplyMfa =>
@@ -586,34 +631,20 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
                   rw [hr] at e
                   rcases BeamcProofs.CertCheck.SegprodTrace.one_op_applyMfa e with
                     ⟨⟨_, _, h1⟩ | ⟨_, _, h1, -, -⟩ | ⟨_, h1, -, -⟩, -, -, -⟩
-                  · have := (BeamcProofs.CertCheck.SegprodTrace.apply_mfa_tail_ext h1).1
-                    exact absurd h1 (by intro hh; exact (by
+                  · exact absurd h1 (by
+                      intro hh
                       unfold mach_verify.segprod.apply_tail at hh
                       repeat' (first
+                        | (have e' := Result.ok_injective hh; simp only [Prod.mk.injEq] at e';
+                           cases e'.1)
                         | (rw [BeamcProofs.Ssa.bind_eq_ok] at hh; obtain ⟨_, _, hh⟩ := hh)
-                        | (split at hh)
-                        | (have e' := Result.ok_injective hh; simp only [Prod.mk.injEq] at e'; cases e'.1))))
+                        | (split at hh <;> try subst_vars)
+                        | (dsimp only at hh)))
                   · rcases BeamcProofs.CertCheck.SegprodTrace.apply_handler_call_cases h1 with
                       ⟨⟨_, e'⟩, -⟩ | ⟨_, _, _, _, e', -⟩ <;> cases e'
                   · rcases BeamcProofs.CertCheck.SegprodTrace.apply_mfa_call_cases h1 with
                       ⟨⟨_, e'⟩, -⟩ | ⟨_, _, _, e', -⟩ <;> cases e'
-              · rw [hr] at e
-                rcases BeamcProofs.CertCheck.SegprodTrace.one_op_applyMfa e with
-                  ⟨⟨_, _, h1⟩ | ⟨_, _, h1, -, -⟩ | ⟨_, h1, -, -⟩, -, -, -⟩
-                · unfold mach_verify.segprod.apply_tail at h1
-                  repeat' (first
-                    | (rw [BeamcProofs.Ssa.bind_eq_ok] at h1; obtain ⟨_, _, h1⟩ := h1)
-                    | (split at h1)
-                    | (have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e';
-                       try rw [← e'.2.1]))
-                · rcases BeamcProofs.CertCheck.SegprodTrace.apply_handler_call_cases h1 with
-                    ⟨-, hp⟩ | ⟨_, _, _, _, e', -⟩
-                  · rw [hp]
-                  · cases e'
-                · rcases BeamcProofs.CertCheck.SegprodTrace.apply_mfa_call_cases h1 with
-                    ⟨-, hp⟩ | ⟨_, _, _, e', -⟩
-                  · rw [hp]
-                  · cases e'
+              · exact (hne err hr).elim
             case ApplyFun =>
               rcases hr : cl.r with op' | err
               · cases op' with
@@ -627,27 +658,18 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
                   rw [hr] at e
                   rcases BeamcProofs.CertCheck.SegprodTrace.one_op_applyFun e with
                     ⟨⟨_, h1⟩ | ⟨_, h1, -, -⟩, -, -, -⟩
-                  · exact absurd h1 (by intro hh; exact (by
+                  · exact absurd h1 (by
+                      intro hh
                       unfold mach_verify.segprod.apply_tail at hh
                       repeat' (first
+                        | (have e' := Result.ok_injective hh; simp only [Prod.mk.injEq] at e';
+                           cases e'.1)
                         | (rw [BeamcProofs.Ssa.bind_eq_ok] at hh; obtain ⟨_, _, hh⟩ := hh)
-                        | (split at hh)
-                        | (have e' := Result.ok_injective hh; simp only [Prod.mk.injEq] at e'; cases e'.1))))
+                        | (split at hh <;> try subst_vars)
+                        | (dsimp only at hh)))
                   · rcases BeamcProofs.CertCheck.SegprodTrace.apply_mfa_call_cases h1 with
                       ⟨⟨_, e'⟩, -⟩ | ⟨_, _, _, e', -⟩ <;> cases e'
-              · rw [hr] at e
-                rcases BeamcProofs.CertCheck.SegprodTrace.one_op_applyFun e with
-                  ⟨⟨_, h1⟩ | ⟨_, h1, -, -⟩, -, -, -⟩
-                · unfold mach_verify.segprod.apply_tail at h1
-                  repeat' (first
-                    | (rw [BeamcProofs.Ssa.bind_eq_ok] at h1; obtain ⟨_, _, h1⟩ := h1)
-                    | (split at h1)
-                    | (have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e';
-                       try rw [← e'.2.1]))
-                · rcases BeamcProofs.CertCheck.SegprodTrace.apply_mfa_call_cases h1 with
-                    ⟨-, hp⟩ | ⟨_, _, _, e', -⟩
-                  · rw [hp]
-                  · cases e'
+              · exact (hne err hr).elim
             all_goals
               unfold mach_verify.segprod.one_op at e
               dsimp only at e
