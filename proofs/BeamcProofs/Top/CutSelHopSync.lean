@@ -120,7 +120,7 @@ theorem runFactsRel_followed_cut (R0 : Reads)
         rw [← htbl] at p
         obtain ⟨τ, hl, rfl, -⟩ := exists_traj p
         have hin : InLen τ.len k := fun m e => by rw [hl] at e; cases e; exact Nat.le_refl _
-        have hF := follow_all_cut R0 S ulens hne hX hcert b O safeCut τ
+        let hF := follow_all_cut R0 S ulens hne hX hcert b O safeCut τ
         have hnt := BeamcProofs.RouteB.Checker.NoTrapRun.no_trap_run (b_zero_cut (at' τ))
           (fun m hm hb => (atB_followed_cut hF (at' τ) S0.facts (len_of S0.trace)
             (lastNoCall_of S0.trace) (fun _ _ _ _ h => by rw [S0.unw] at h; exact h)
