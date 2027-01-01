@@ -107,14 +107,18 @@ theorem resolver_handler_ops {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach
   obtain ⟨⟨p2, call_ok⟩, hcall, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨i5, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨mo3, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨⟨p3, cmp1_ok⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨l_chk, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i6, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨mo4, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨p3, cmp1_ok⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨mo5, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨h2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨p4, tramp_ok⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨o, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨not_stub, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨i6, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i7, -, h⟩ := (bind_eq_ok _ _ _).mp h
   have hc : cmp0_ok = true ∧ call_ok = true ∧ h1 ≠ opt_verify.seg.NONE := by
-    cases cmp0_ok <;> cases call_ok <;> cases cmp1_ok <;> simp at h
+    cases cmp0_ok <;> cases call_ok <;> cases cmp1_ok <;> cases tramp_ok <;> simp at h
     by_cases hne : h1 = opt_verify.seg.NONE
     · subst hne; simp at h
     · exact ⟨rfl, rfl, hne⟩
@@ -432,7 +436,7 @@ theorem handler_state (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : N
     | none => simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hf'] at hcal
   have hmf := hP.ops _ _ hops
   subst hmf
-  obtain ⟨hcmp, l1, -, hjcc, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hshape
+  obtain ⟨hcmp, l1, -, -, -, hjcc, -, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hshape
   have at_ : ∀ m, P.prog.opAt (τ.st i).func m = (P.W (τ.st i).func).mf.ops.val[m]? := by
     intro m; simp [MachEv.Prog.opAt, hops]
   have ho1 : P.prog.opAt (τ.st (i + 1)).func (τ.st (i + 1)).m.pc =
@@ -506,7 +510,7 @@ theorem settles_of {σ0 : State World} (hP : ProducerOf P)
       | none => simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hf'] at hcal
     have hmf := hP.ops _ _ hops
     subst hmf
-    obtain ⟨hcmp, l1, -, hjcc, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hshape
+    obtain ⟨hcmp, l1, -, -, -, hjcc, -, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hshape
     have at_ : ∀ m, P.prog.opAt (τ.st i).func m = (P.W (τ.st i).func).mf.ops.val[m]? := by
       intro m; simp [MachEv.Prog.opAt, hops]
     have ho1 : P.prog.opAt (τ.st (i + 1)).func (τ.st (i + 1)).m.pc =
