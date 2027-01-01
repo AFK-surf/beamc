@@ -1397,7 +1397,7 @@ theorem inv_call (c : Call mf sigs atoms) {C : Nat → Option (Call mf sigs atom
           have hlt := I.lt hc2
           rw [extC_old hlt hc2] at hc'
           cases hc'
-          exact h c2 hc2
+          exact h c' hc2
       · have hlt : j < c.pA.steps.val.length := (List.getElem?_eq_some_iff.mp ha).1
         rw [extC_new (by omega) hlt] at hC
         cases hC
@@ -1481,7 +1481,7 @@ theorem inv_push (c : Call mf sigs atoms) {C : Nat → Option (Call mf sigs atom
             have hlt := I.lt hc2
             rw [extC_old hlt hc2] at hc'
             cases hc'
-            exact h c2 hc2)
+            exact h c' hc2)
       · have hj2 : j = c.pA.steps.val.length := by
           have := (List.getElem?_eq_some_iff.mp ha).1
           rw [hs] at this; simp at this; omega
