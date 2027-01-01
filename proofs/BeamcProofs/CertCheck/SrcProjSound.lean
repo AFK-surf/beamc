@@ -1383,6 +1383,21 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                 fun hob ha1 => by
                   obtain ⟨-, ho1, rfl⟩ := hkeep_inv hob
                   exact hal1_step ho1 ha1, ?_⟩
+              have hins1_eq : ins1 = ins := by
+                split at hmatch
+                · cases ins with
+                  | TupleGet dst tuple idx =>
+                    dsimp only at hmatch
+                    peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
+                    peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _; ok_inj hmatch
+                    exact hmatch.2.symm
+                  | ConsHead dst list =>
+                    dsimp only at hmatch; peel_bind hmatch as _; peel_bind hmatch as _; ok_inj hmatch; exact hmatch.2.symm
+                  | ConsTail dst list =>
+                    dsimp only at hmatch; peel_bind hmatch as _; peel_bind hmatch as _; ok_inj hmatch; exact hmatch.2.symm
+                  | _ => dsimp only at hmatch; ok_inj hmatch; exact hmatch.2.symm
+                · ok_inj hmatch; exact hmatch.2.symm
+              subst hins1_eq
               by_cases hact : op1 = true ∧ at1 = step
               · obtain ⟨ho1, ha1⟩ := hact
                 have hgt0 := hgt0_of ho1 ha1
@@ -1393,173 +1408,139 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                 · cases ins with
                   | TupleGet dst tuple idx =>
                     dsimp only at hmatch
-                    split at hmatch
-                    · ok_inj hmatch; rw [← hmatch.1]
-                      exact ⟨m, rows, by omega, fun hob _ => by
-                        obtain ⟨hb2f, -, -⟩ := hkeep_inv hob
-                        have hpure := row_closes_proj_false_pure hb2
-                        simp at hpure,
-                        hopenM, hpw, hrl, hflen, hidx, hline⟩
-                    · rename_i hne_t
-                      peel_bind hmatch as b_t
-                      peel_bind hmatch as b_ok
-                      split at hmatch
-                      · ok_inj hmatch; rw [← hmatch.1]
-                        exact ⟨m, rows, by omega, fun hob _ => by
-                          obtain ⟨hb2f, -, -⟩ := hkeep_inv hob
-                          have hpure := row_closes_proj_false_pure hb2
-                          simp at hpure,
-                          hopenM, hpw, hrl, hflen, hidx, hline⟩
-                      · peel_bind hmatch as tval
-                        peel_bind hmatch as sz
-                        peel_bind hmatch as off
-                        peel_bind hmatch as p_new with hp_new
-                        peel_bind hmatch as o4 with ho4
-                        ok_inj hmatch; rw [← hmatch.1, BeamcProofs.Ssa.push_ok _ _ _ ho4]
-                        have hpm : ProjMatches _ (ssa.SsaInstr.TupleGet dst tuple idx) := by
-                          dsimp only; exact ⟨rfl, rfl, rfl⟩
-                        have hat_p : ({ «at» := at1, dst := dst, obj := tuple, tag := tval, size := sz, off := off } :
-                            certcheck_mach.path_check.SrcProj).at = step := ha1
-                        have hfilt_push : (o.val ++ [{ «at» := at1, dst := dst, obj := tuple, tag := tval, size := sz, off := off }]).filter
-                            (fun q => q.at == step) = o.val.filter (fun q => q.at == step) ++
-                              [{ «at» := at1, dst := dst, obj := tuple, tag := tval, size := sz, off := off }] := by
-                          rw [List.filter_append]; simp [hat_p]
-                        refine ⟨ss1.val, rows ++ [ss.val], Nat.le_refl _, fun _ _ => ⟨rfl, by omega⟩,
-                          ?_, ?_, ?_, ?_, ?_, ?_⟩
-                        · intro ss' h1 h2 hss'
-                          by_cases heq : ss' = ss.val
-                          · subst heq
-                            exact ⟨b, k, sb, .TupleGet dst tuple idx,
-                              by rw [show U32.ofNatCore ss.val hss' = ss from UScalar.eq_of_val_eq rfl]; exact hrow,
-                              by rw [List.getElem?_eq_getElem hblt, hsbget],
-                              by rw [List.getElem?_eq_getElem hklt, hinsget],
-                              by simp [certcheck_mach.path_check.row_closes_proj, BeamcCore.CertCheck.ssa.verify.instr_edge, BeamcCore.Opt.ssa.verify.instr_edge, core.option.Option.is_some]⟩
-                          · exact hopenM ss' h1 (by omega) hss'
-                        · exact List.pairwise_append.mpr ⟨hpw, List.pairwise_singleton _ _, fun r hr _ h => by
-                            simp only [List.mem_singleton] at h; subst h; have := (hrl r hr).2; omega⟩
-                        · intro r hr; rcases List.mem_append.mp hr with hr | hr
-                          · have := hrl r hr; exact ⟨this.1, by omega⟩
-                          · simp only [List.mem_singleton] at hr; subst hr; exact ⟨hgt0, by omega⟩
-                        · rw [hfilt_push, List.length_append, List.length_append]; simp [hflen]
-                        · intro idx' hi'
-                          rw [List.length_append, List.length_singleton] at hi'
-                          by_cases hlt' : idx' < rows.length
-                          · obtain ⟨q, hqss, b', k', sb', ins', hqf, hqr, hqb, hqk, hqpm⟩ := hidx idx' hlt'
-                            refine ⟨q, by simp [List.getElem_append_left hlt', hqss], b', k', sb', ins', ?_, ?_, hqb, hqk, hqpm⟩
-                            · rw [hfilt_push, List.getElem?_append_left (by rw [hflen]; exact hlt')]; exact hqf
-                            · simpa [List.getElem_append_left hlt'] using hqr
-                          · have heq' : idx' = rows.length := by omega
-                            subst heq'
-                            refine ⟨{ «at» := at1, dst := dst, obj := tuple, tag := tval, size := sz, off := off },
-                              by simp [ss.hBounds], b, k, sb, .TupleGet dst tuple idx, ?_, ?_,
-                              by rw [List.getElem?_eq_getElem hblt, hsbget],
-                              by rw [List.getElem?_eq_getElem hklt, hinsget], hpm⟩
-                            · rw [hfilt_push, List.getElem?_append_right (by rw [hflen])]; simp [hflen]
-                            · simp only [List.getElem_append_right (le_refl _), Nat.sub_self, List.getElem_cons_zero]
-                              rw [show U32.ofNatCore ss.val ss.hBounds = ss from UScalar.eq_of_val_eq rfl]; exact hrow
-                        · intro ss' h1 h2 hnot
-                          have hne' : ss' ≠ ss.val := fun heq => hnot (by simp [heq])
-                          exact hline ss' h1 (by omega) (fun hm' => hnot (List.mem_append_left _ hm'))
+                    peel_bind hmatch as i1 with hi1
+                    peel_bind hmatch as i2 with hi2
+                    peel_bind hmatch as i3 with hi3
+                    peel_bind hmatch as i4 with hi4
+                    peel_bind hmatch as i5 with hi5
+                    peel_bind hmatch as i6 with hi6
+                    peel_bind hmatch as o4 with ho4
+                    ok_inj hmatch; rw [← hmatch.1, BeamcProofs.Ssa.push_ok _ _ _ ho4]
+                    have hfilt_push : (o.val ++ [_]).filter (fun q => q.at == step) =
+                        o.val.filter (fun q => q.at == step) ++ [_] := by
+                      rw [List.filter_append]; simp [ha1]
+                    refine ⟨ss1.val, rows ++ [ss.val], Nat.le_refl _, fun _ _ => ⟨rfl, by omega⟩,
+                      ?_, ?_, ?_, ?_, ?_, ?_⟩
+                    · intro ss' h1 h2 hss'
+                      by_cases heq : ss' = ss.val
+                      · subst heq
+                        exact ⟨b, k, sb, .TupleGet dst tuple idx,
+                          by rw [show U32.ofNatCore ss.val hss' = ss from UScalar.eq_of_val_eq rfl]; exact hrow,
+                          by rw [List.getElem?_eq_getElem hblt, hsbget],
+                          by rw [List.getElem?_eq_getElem hklt, hinsget],
+                          by simp [certcheck_mach.path_check.row_closes_proj, BeamcCore.CertCheck.ssa.verify.instr_edge, BeamcCore.Opt.ssa.verify.instr_edge, core.option.Option.is_some]⟩
+                      · exact hopenM ss' h1 (by omega) hss'
+                    · exact List.pairwise_append.mpr ⟨hpw, List.pairwise_singleton _ _, fun r hr _ h => by
+                        simp only [List.mem_singleton] at h; subst h; have := (hrl r hr).2; omega⟩
+                    · intro r hr; rcases List.mem_append.mp hr with hr | hr
+                      · have := hrl r hr; exact ⟨this.1, by omega⟩
+                      · simp only [List.mem_singleton] at hr; subst hr; exact ⟨hgt0, by omega⟩
+                    · rw [hfilt_push, List.length_append, List.length_append]; simp [hflen]
+                    · intro idx' hi'
+                      rw [List.length_append, List.length_singleton] at hi'
+                      by_cases hlt' : idx' < rows.length
+                      · obtain ⟨q, hqss, b', k', sb', ins', hqf, hqr, hqb, hqk, hqpm⟩ := hidx idx' hlt'
+                        refine ⟨q, by simp [List.getElem_append_left hlt', hqss], b', k', sb', ins', ?_, ?_, hqb, hqk, hqpm⟩
+                        · rw [hfilt_push, List.getElem?_append_left (by rw [hflen]; exact hlt')]; exact hqf
+                        · simpa [List.getElem_append_left hlt'] using hqr
+                      · have heq' : idx' = rows.length := by omega
+                        subst heq'
+                        refine ⟨_, by simp [ss.hBounds], b, k, sb, .TupleGet dst tuple idx, ?_, ?_,
+                          by rw [List.getElem?_eq_getElem hblt, hsbget],
+                          by rw [List.getElem?_eq_getElem hklt, hinsget],
+                          by refine ⟨⟨hi1, hi2, hi3, hi4, hi5, hi6⟩, rfl, rfl⟩⟩
+                        · rw [hfilt_push, List.getElem?_append_right (by rw [hflen])]; simp [hflen]
+                        · simp only [List.getElem_append_right (le_refl _), Nat.sub_self, List.getElem_cons_zero]
+                          rw [show U32.ofNatCore ss.val ss.hBounds = ss from UScalar.eq_of_val_eq rfl]; exact hrow
+                    · intro ss' h1 h2 hnot
+                      have hne' : ss' ≠ ss.val := fun heq => hnot (by simp [heq])
+                      exact hline ss' h1 (by omega) (fun hm' => hnot (List.mem_append_left _ hm'))
                   | ConsHead dst list =>
                     dsimp only at hmatch
-                    split at hmatch
-                    · ok_inj hmatch; rw [← hmatch.1]
-                      exact ⟨m, rows, by omega, fun hob _ => by
-                        obtain ⟨hb2f, -, -⟩ := hkeep_inv hob
-                        have hpure := row_closes_proj_false_pure hb2
-                        simp at hpure,
-                        hopenM, hpw, hrl, hflen, hidx, hline⟩
-                    · peel_bind hmatch as _
-                      peel_bind hmatch as o4 with ho4
-                      ok_inj hmatch; rw [← hmatch.1, BeamcProofs.Ssa.push_ok _ _ _ ho4]
-                      have hfilt_push : (o.val ++ [_]).filter (fun q => q.at == step) =
-                          o.val.filter (fun q => q.at == step) ++ [_] := by
-                        rw [List.filter_append]; simp [ha1]
-                      refine ⟨ss1.val, rows ++ [ss.val], Nat.le_refl _, fun _ _ => ⟨rfl, by omega⟩,
-                        ?_, ?_, ?_, ?_, ?_, ?_⟩
-                      · intro ss' h1 h2 hss'
-                        by_cases heq : ss' = ss.val
-                        · subst heq
-                          exact ⟨b, k, sb, .ConsHead dst list,
-                            by rw [show U32.ofNatCore ss.val hss' = ss from UScalar.eq_of_val_eq rfl]; exact hrow,
-                            by rw [List.getElem?_eq_getElem hblt, hsbget],
-                            by rw [List.getElem?_eq_getElem hklt, hinsget],
-                            by simp [certcheck_mach.path_check.row_closes_proj, BeamcCore.CertCheck.ssa.verify.instr_edge, BeamcCore.Opt.ssa.verify.instr_edge, core.option.Option.is_some]⟩
-                        · exact hopenM ss' h1 (by omega) hss'
-                      · exact List.pairwise_append.mpr ⟨hpw, List.pairwise_singleton _ _, fun r hr _ h => by
-                          simp only [List.mem_singleton] at h; subst h; have := (hrl r hr).2; omega⟩
-                      · intro r hr; rcases List.mem_append.mp hr with hr | hr
-                        · have := hrl r hr; exact ⟨this.1, by omega⟩
-                        · simp only [List.mem_singleton] at hr; subst hr; exact ⟨hgt0, by omega⟩
-                      · rw [hfilt_push, List.length_append, List.length_append]; simp [hflen]
-                      · intro idx' hi'
-                        rw [List.length_append, List.length_singleton] at hi'
-                        by_cases hlt' : idx' < rows.length
-                        · obtain ⟨q, hqss, b', k', sb', ins', hqf, hqr, hqb, hqk, hqpm⟩ := hidx idx' hlt'
-                          refine ⟨q, by simp [List.getElem_append_left hlt', hqss], b', k', sb', ins', ?_, ?_, hqb, hqk, hqpm⟩
-                          · rw [hfilt_push, List.getElem?_append_left (by rw [hflen]; exact hlt')]; exact hqf
-                          · simpa [List.getElem_append_left hlt'] using hqr
-                        · have heq' : idx' = rows.length := by omega
-                          subst heq'
-                          refine ⟨_, by simp [ss.hBounds], b, k, sb, .ConsHead dst list, ?_, ?_,
-                            by rw [List.getElem?_eq_getElem hblt, hsbget],
-                            by rw [List.getElem?_eq_getElem hklt, hinsget], ⟨rfl, rfl, rfl⟩⟩
-                          · rw [hfilt_push, List.getElem?_append_right (by rw [hflen])]; simp [hflen]
-                          · simp only [List.getElem_append_right (le_refl _), Nat.sub_self, List.getElem_cons_zero]
-                            rw [show U32.ofNatCore ss.val ss.hBounds = ss from UScalar.eq_of_val_eq rfl]; exact hrow
-                      · intro ss' h1 h2 hnot
-                        have hne' : ss' ≠ ss.val := fun heq => hnot (by simp [heq])
-                        exact hline ss' h1 (by omega) (fun hm' => hnot (List.mem_append_left _ hm'))
+                    peel_bind hmatch as _ with hcast
+                    peel_bind hmatch as o4 with ho4
+                    ok_inj hmatch; rw [← hmatch.1, BeamcProofs.Ssa.push_ok _ _ _ ho4]
+                    have hfilt_push : (o.val ++ [_]).filter (fun q => q.at == step) =
+                        o.val.filter (fun q => q.at == step) ++ [_] := by
+                      rw [List.filter_append]; simp [ha1]
+                    refine ⟨ss1.val, rows ++ [ss.val], Nat.le_refl _, fun _ _ => ⟨rfl, by omega⟩,
+                      ?_, ?_, ?_, ?_, ?_, ?_⟩
+                    · intro ss' h1 h2 hss'
+                      by_cases heq : ss' = ss.val
+                      · subst heq
+                        exact ⟨b, k, sb, .ConsHead dst list,
+                          by rw [show U32.ofNatCore ss.val hss' = ss from UScalar.eq_of_val_eq rfl]; exact hrow,
+                          by rw [List.getElem?_eq_getElem hblt, hsbget],
+                          by rw [List.getElem?_eq_getElem hklt, hinsget],
+                          by simp [certcheck_mach.path_check.row_closes_proj, BeamcCore.CertCheck.ssa.verify.instr_edge, BeamcCore.Opt.ssa.verify.instr_edge, core.option.Option.is_some]⟩
+                      · exact hopenM ss' h1 (by omega) hss'
+                    · exact List.pairwise_append.mpr ⟨hpw, List.pairwise_singleton _ _, fun r hr _ h => by
+                        simp only [List.mem_singleton] at h; subst h; have := (hrl r hr).2; omega⟩
+                    · intro r hr; rcases List.mem_append.mp hr with hr | hr
+                      · have := hrl r hr; exact ⟨this.1, by omega⟩
+                      · simp only [List.mem_singleton] at hr; subst hr; exact ⟨hgt0, by omega⟩
+                    · rw [hfilt_push, List.length_append, List.length_append]; simp [hflen]
+                    · intro idx' hi'
+                      rw [List.length_append, List.length_singleton] at hi'
+                      by_cases hlt' : idx' < rows.length
+                      · obtain ⟨q, hqss, b', k', sb', ins', hqf, hqr, hqb, hqk, hqpm⟩ := hidx idx' hlt'
+                        refine ⟨q, by simp [List.getElem_append_left hlt', hqss], b', k', sb', ins', ?_, ?_, hqb, hqk, hqpm⟩
+                        · rw [hfilt_push, List.getElem?_append_left (by rw [hflen]; exact hlt')]; exact hqf
+                        · simpa [List.getElem_append_left hlt'] using hqr
+                      · have heq' : idx' = rows.length := by omega
+                        subst heq'
+                        refine ⟨_, by simp [ss.hBounds], b, k, sb, .ConsHead dst list, ?_, ?_,
+                          by rw [List.getElem?_eq_getElem hblt, hsbget],
+                          by rw [List.getElem?_eq_getElem hklt, hinsget], by exact ⟨rfl, rfl, rfl, hcast⟩⟩
+                        · rw [hfilt_push, List.getElem?_append_right (by rw [hflen])]; simp [hflen]
+                        · simp only [List.getElem_append_right (le_refl _), Nat.sub_self, List.getElem_cons_zero]
+                          rw [show U32.ofNatCore ss.val ss.hBounds = ss from UScalar.eq_of_val_eq rfl]; exact hrow
+                    · intro ss' h1 h2 hnot
+                      have hne' : ss' ≠ ss.val := fun heq => hnot (by simp [heq])
+                      exact hline ss' h1 (by omega) (fun hm' => hnot (List.mem_append_left _ hm'))
                   | ConsTail dst list =>
                     dsimp only at hmatch
-                    split at hmatch
-                    · ok_inj hmatch; rw [← hmatch.1]
-                      exact ⟨m, rows, by omega, fun hob _ => by
-                        obtain ⟨hb2f, -, -⟩ := hkeep_inv hob
-                        have hpure := row_closes_proj_false_pure hb2
-                        simp at hpure,
-                        hopenM, hpw, hrl, hflen, hidx, hline⟩
-                    · peel_bind hmatch as _
-                      peel_bind hmatch as o4 with ho4
-                      ok_inj hmatch; rw [← hmatch.1, BeamcProofs.Ssa.push_ok _ _ _ ho4]
-                      have hfilt_push : (o.val ++ [_]).filter (fun q => q.at == step) =
-                          o.val.filter (fun q => q.at == step) ++ [_] := by
-                        rw [List.filter_append]; simp [ha1]
-                      refine ⟨ss1.val, rows ++ [ss.val], Nat.le_refl _, fun _ _ => ⟨rfl, by omega⟩,
-                        ?_, ?_, ?_, ?_, ?_, ?_⟩
-                      · intro ss' h1 h2 hss'
-                        by_cases heq : ss' = ss.val
-                        · subst heq
-                          exact ⟨b, k, sb, .ConsTail dst list,
-                            by rw [show U32.ofNatCore ss.val hss' = ss from UScalar.eq_of_val_eq rfl]; exact hrow,
-                            by rw [List.getElem?_eq_getElem hblt, hsbget],
-                            by rw [List.getElem?_eq_getElem hklt, hinsget],
-                            by simp [certcheck_mach.path_check.row_closes_proj, BeamcCore.CertCheck.ssa.verify.instr_edge, BeamcCore.Opt.ssa.verify.instr_edge, core.option.Option.is_some]⟩
-                        · exact hopenM ss' h1 (by omega) hss'
-                      · exact List.pairwise_append.mpr ⟨hpw, List.pairwise_singleton _ _, fun r hr _ h => by
-                          simp only [List.mem_singleton] at h; subst h; have := (hrl r hr).2; omega⟩
-                      · intro r hr; rcases List.mem_append.mp hr with hr | hr
-                        · have := hrl r hr; exact ⟨this.1, by omega⟩
-                        · simp only [List.mem_singleton] at hr; subst hr; exact ⟨hgt0, by omega⟩
-                      · rw [hfilt_push, List.length_append, List.length_append]; simp [hflen]
-                      · intro idx' hi'
-                        rw [List.length_append, List.length_singleton] at hi'
-                        by_cases hlt' : idx' < rows.length
-                        · obtain ⟨q, hqss, b', k', sb', ins', hqf, hqr, hqb, hqk, hqpm⟩ := hidx idx' hlt'
-                          refine ⟨q, by simp [List.getElem_append_left hlt', hqss], b', k', sb', ins', ?_, ?_, hqb, hqk, hqpm⟩
-                          · rw [hfilt_push, List.getElem?_append_left (by rw [hflen]; exact hlt')]; exact hqf
-                          · simpa [List.getElem_append_left hlt'] using hqr
-                        · have heq' : idx' = rows.length := by omega
-                          subst heq'
-                          refine ⟨_, by simp [ss.hBounds], b, k, sb, .ConsTail dst list, ?_, ?_,
-                            by rw [List.getElem?_eq_getElem hblt, hsbget],
-                            by rw [List.getElem?_eq_getElem hklt, hinsget], ⟨rfl, rfl, rfl⟩⟩
-                          · rw [hfilt_push, List.getElem?_append_right (by rw [hflen])]; simp [hflen]
-                          · simp only [List.getElem_append_right (le_refl _), Nat.sub_self, List.getElem_cons_zero]
-                            rw [show U32.ofNatCore ss.val ss.hBounds = ss from UScalar.eq_of_val_eq rfl]; exact hrow
-                      · intro ss' h1 h2 hnot
-                        have hne' : ss' ≠ ss.val := fun heq => hnot (by simp [heq])
-                        exact hline ss' h1 (by omega) (fun hm' => hnot (List.mem_append_left _ hm'))
+                    peel_bind hmatch as _ with hcast
+                    peel_bind hmatch as o4 with ho4
+                    ok_inj hmatch; rw [← hmatch.1, BeamcProofs.Ssa.push_ok _ _ _ ho4]
+                    have hfilt_push : (o.val ++ [_]).filter (fun q => q.at == step) =
+                        o.val.filter (fun q => q.at == step) ++ [_] := by
+                      rw [List.filter_append]; simp [ha1]
+                    refine ⟨ss1.val, rows ++ [ss.val], Nat.le_refl _, fun _ _ => ⟨rfl, by omega⟩,
+                      ?_, ?_, ?_, ?_, ?_, ?_⟩
+                    · intro ss' h1 h2 hss'
+                      by_cases heq : ss' = ss.val
+                      · subst heq
+                        exact ⟨b, k, sb, .ConsTail dst list,
+                          by rw [show U32.ofNatCore ss.val hss' = ss from UScalar.eq_of_val_eq rfl]; exact hrow,
+                          by rw [List.getElem?_eq_getElem hblt, hsbget],
+                          by rw [List.getElem?_eq_getElem hklt, hinsget],
+                          by simp [certcheck_mach.path_check.row_closes_proj, BeamcCore.CertCheck.ssa.verify.instr_edge, BeamcCore.Opt.ssa.verify.instr_edge, core.option.Option.is_some]⟩
+                      · exact hopenM ss' h1 (by omega) hss'
+                    · exact List.pairwise_append.mpr ⟨hpw, List.pairwise_singleton _ _, fun r hr _ h => by
+                        simp only [List.mem_singleton] at h; subst h; have := (hrl r hr).2; omega⟩
+                    · intro r hr; rcases List.mem_append.mp hr with hr | hr
+                      · have := hrl r hr; exact ⟨this.1, by omega⟩
+                      · simp only [List.mem_singleton] at hr; subst hr; exact ⟨hgt0, by omega⟩
+                    · rw [hfilt_push, List.length_append, List.length_append]; simp [hflen]
+                    · intro idx' hi'
+                      rw [List.length_append, List.length_singleton] at hi'
+                      by_cases hlt' : idx' < rows.length
+                      · obtain ⟨q, hqss, b', k', sb', ins', hqf, hqr, hqb, hqk, hqpm⟩ := hidx idx' hlt'
+                        refine ⟨q, by simp [List.getElem_append_left hlt', hqss], b', k', sb', ins', ?_, ?_, hqb, hqk, hqpm⟩
+                        · rw [hfilt_push, List.getElem?_append_left (by rw [hflen]; exact hlt')]; exact hqf
+                        · simpa [List.getElem_append_left hlt'] using hqr
+                      · have heq' : idx' = rows.length := by omega
+                        subst heq'
+                        refine ⟨_, by simp [ss.hBounds], b, k, sb, .ConsTail dst list, ?_, ?_,
+                          by rw [List.getElem?_eq_getElem hblt, hsbget],
+                          by rw [List.getElem?_eq_getElem hklt, hinsget], by exact ⟨rfl, rfl, rfl, hcast⟩⟩
+                        · rw [hfilt_push, List.getElem?_append_right (by rw [hflen])]; simp [hflen]
+                        · simp only [List.getElem_append_right (le_refl _), Nat.sub_self, List.getElem_cons_zero]
+                          rw [show U32.ofNatCore ss.val ss.hBounds = ss from UScalar.eq_of_val_eq rfl]; exact hrow
+                    · intro ss' h1 h2 hnot
+                      have hne' : ss' ≠ ss.val := fun heq => hnot (by simp [heq])
+                      exact hline ss' h1 (by omega) (fun hm' => hnot (List.mem_append_left _ hm'))
                   | Line ln =>
                     dsimp only at hmatch; ok_inj hmatch; rw [← hmatch.1]
                     refine ⟨ss1.val, rows, Nat.le_refl _, fun _ _ => ⟨rfl, by omega⟩,
@@ -1584,10 +1565,11 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                       · exact hline ss' h1 (by omega) hnot
                   | _ =>
                     dsimp only at hmatch; ok_inj hmatch; rw [← hmatch.1]
-                    exact ⟨m, rows, by omega, fun hob _ => by
+                    refine ⟨m, rows, by omega, (fun hob _ => by
                       obtain ⟨hb2f, -, -⟩ := hkeep_inv hob
+                      rw [hb2f] at hb2
                       have hpure := row_closes_proj_false_pure hb2
-                      simp at hpure,
+                      simp at hpure),
                       hopenM, hpw, hrl, hflen, hidx, hline⟩
                 · ok_inj hmatch; rw [← hmatch.1]
                   exact ⟨m, rows, by omega, fun hob _ => absurd (hkeep_inv hob).2.1 (by assumption),
