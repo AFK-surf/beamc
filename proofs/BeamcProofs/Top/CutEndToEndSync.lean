@@ -946,4 +946,94 @@ theorem atSyncChain_compact_bwd
               cases her' <;> cases e <;> simp [Opt.FullPassSound.rewriteBlock] at heq
   exact go ((program.blocks m).size - pc) pc (Nat.le_refl _) h
 
+/-- `AtSyncChain` in `LiftVertical.project program` is strictly disjoint from `WaitPair`. -/
+theorem not_waitPair_of_atSyncChain_project
+    {runtime : Runtime World} {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program}
+    {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {s r : FullMachine.State World}
+    (h : AtSyncChain (LiftVertical.project program) r.currentModule r.frame.point.pc)
+    (wp : LiftReceiveWait.WaitPair runtime source program core s r) : False :=
+  not_waitPair_of_isSyncOrCheck_project (isSyncOrCheck_of_atSyncChain h) wp
+
+/-- `AtSyncChain` transfers unconditionally from `T` to `U` across `SplitCodeExt` (every row in
+any chain range is a `PureChainOp`, which is disjoint from `isSyncOrCheck`). -/
+theorem atSyncChain_of_splitCodeExt
+    {runtime : Runtime World}
+    {T U : FullSsa.Program} {chains : Sim.SsaToMach.LowerRtSplitWide.Step.ChainSite → Prop}
+    {In : FullMachine.Point → Prop} {F : Nat → Prop}
+    (code : Sim.SsaToMach.LowerRtSplitWide.StepExt.SplitCodeExt runtime T U chains In F)
+    (pureRows : ∀ c, chains c →
+      (∀ i (h : i < c.rows.length),
+        Sim.SsaToMach.LowerRtSplitWide.StepExt.PureChainOp (c.rows[i]'h).op) ∧
+      Sim.SsaToMach.LowerRtSplitWide.StepExt.PureChainOp c.wide.op)
+    {m pc : Nat} (h : AtSyncChain T m pc) : AtSyncChain U m pc := by
+  have not_in_range : ∀ {q}, AtSyncChain T m q → ∀ c, chains c → ¬ c.InRange ⟨m, q⟩ := by
+    intro q hq c hc ⟨hm, hlo, hhi⟩
+    dsimp only at hm hlo hhi
+    have hidx : q - c.a < c.rows.length := by omega
+    have hrow := code.tRow c hc (q - c.a) hidx
+    rw [show c.a + (q - c.a) = q by omega] at hrow
+    have hpure := (pureRows c hc).1 (q - c.a) hidx
+    have hblkT : (T.blocks m)[q]? = some (.prim (c.rows[q - c.a]'hidx)) := by
+      rw [hm]; exact hrow
+    cases hq with
+    | call hcall =>
+      rw [hblkT] at hcall
+      cases hp : (c.rows[q - c.a]'hidx) with
+      | mk op _ _ _ =>
+        rw [hp] at hpure hcall
+        cases op <;> simp [Sim.SsaToMach.LowerRtSplitWide.StepExt.PureChainOp] at hpure hcall
+    | check hblk' her _ =>
+      rw [hblkT] at hblk'
+      cases Option.some.inj hblk'
+      cases her with
+      | heap _ => simp [Sim.SsaToMach.LowerRtSplitWide.StepExt.PureChainOp] at hpure
+  induction h with
+  | call hc =>
+    rename_i pc
+    have hsh := code.shared m pc (not_in_range (.call hc))
+    refine .call ?_
+    rw [← hsh]
+    exact hc
+  | @check pc blk hblk her hnext ih =>
+    have hsh := code.shared m pc (not_in_range (.check hblk her hnext))
+    rw [hsh] at hblk
+    exact .check hblk her ih
+
+/-- `AtSyncChain` propagates through `LowerRtSplitWide.StepExt.RelatedSync` (`T → U`). -/
+theorem atSyncChain_of_relatedSync
+    {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {T U : FullSsa.Program} {chains : Sim.SsaToMach.LowerRtSplitWide.Step.ChainSite → Prop}
+    {In : FullMachine.Point → Prop} {F : Nat → Prop}
+    (code : Sim.SsaToMach.LowerRtSplitWide.StepExt.SplitCodeExt runtime T U chains In F)
+    (pureRows : ∀ c, chains c →
+      (∀ i (h : i < c.rows.length),
+        Sim.SsaToMach.LowerRtSplitWide.StepExt.PureChainOp (c.rows[i]'h).op) ∧
+      Sim.SsaToMach.LowerRtSplitWide.StepExt.PureChainOp c.wide.op)
+    {t u : FullMachine.State World}
+    (hrel : Sim.SsaToMach.LowerRtSplitWide.StepExt.RelatedSync runtime commutes drainPrefix U chains In F t u)
+    (hs : AtSyncChain T t.currentModule t.frame.point.pc) :
+    AtSyncChain U u.currentModule u.frame.point.pc := by
+  rcases hrel with ⟨-, -, ⟨heq, _⟩ | ⟨c, i, t0, u0, hc, -, -, ins⟩⟩
+  · have hpt : t.frame.point = u.frame.point := by
+      have := congrArg (fun s : FullMachine.State World => s.frame.point) heq
+      simpa [Sim.SsaToMach.LowerRtSplitWide.Scrub.state, Sim.SsaToMach.LowerRtSplitWide.Scrub.frame] using this
+    have hmod : t.currentModule = u.currentModule := by
+      change t.frame.point.modAtom = u.frame.point.modAtom
+      rw [hpt]
+    have hpc : t.frame.point.pc = u.frame.point.pc := congrArg FullMachine.Point.pc hpt
+    rw [← hmod, ← hpc]
+    exact atSyncChain_of_splitCodeExt code pureRows hs
+  · obtain ⟨regs, p, -, rfl⟩ := ins.tState
+    have hrow := code.tRow c hc i ins.lt
+    have hmod : (Sim.SsaToMach.LowerRtSplitWide.Step.place t0 (c.a + i) regs p).currentModule = c.m := by
+      change t0.frame.point.modAtom = c.m
+      rw [ins.t0At]
+    have hpc : (Sim.SsaToMach.LowerRtSplitWide.Step.place t0 (c.a + i) regs p).frame.point.pc = c.a + i := rfl
+    have hblkT : (T.blocks (Sim.SsaToMach.LowerRtSplitWide.Step.place t0 (c.a + i) regs p).currentModule)[
+        (Sim.SsaToMach.LowerRtSplitWide.Step.place t0 (c.a + i) regs p).frame.point.pc]? = some (.prim (c.rows[i]'ins.lt)) := by
+      rw [hmod, hpc]; exact hrow
+    exact absurd (isSyncOrCheck_of_atSyncChain hs) (not_isSyncOrCheck_of_pureChainOp hblkT ((pureRows c hc).1 i ins.lt))
+
 end BeamcProofs.Top.CutEndToEndSync
