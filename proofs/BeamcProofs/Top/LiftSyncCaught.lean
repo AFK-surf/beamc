@@ -434,7 +434,7 @@ theorem reachableSync_blocked
     (hs : ReachableSync runtime commutes drainPrefix (resumeStep step) entry s)
     (hb : step s = .blocked events s') :
     ReachableSync runtime commutes drainPrefix (resumeStep step) entry s' :=
-  .step hs (by simp [resumeStep, hb])
+  .step hs (tr := events) (by simp [resumeStep, hb])
 
 /-- `PairsSync`: `Sync`-closed analogue of `LiftCoverageRest.Pairs`. -/
 def PairsSync (runtime : Runtime World)
