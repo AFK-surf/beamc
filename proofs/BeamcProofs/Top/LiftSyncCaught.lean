@@ -346,6 +346,74 @@ theorem stops_of_reachableSync
       s t instruction (reachableDrain_of_reachableSync srcReached)
       (reachableDrain_of_reachableSync tgtReached) notStuck fetched rfl agree noNext
 
+/-- `Sync`-closed analogue of `LiftCoverageRest.JoinedCovered` over `ReachableSync`. -/
+structure JoinedCoveredSync (runtime : Runtime World)
+    (commutes : Nat → Nat → Nat → Prop)
+    (drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop)
+    (core : ssa.SsaProgram) [ProgOf core]
+    (folded : LiftGuard.SourceProgram) (lifted : LiftSsaExt.Program)
+    (start landed : State World) (joined : State World → State World → Prop) : Prop where
+  initial : joined start landed
+  continuing : ∀ (s t s' : State World) (events : Trace),
+    ReachableSync runtime commutes drainPrefix (resumeStep (LiftGuard.sourceStep runtime folded)) start s →
+    ReachableSync runtime commutes drainPrefix (resumeStep (LiftSsaExt.step runtime lifted)) landed t →
+    joined s t → LiftGuard.sourceStep runtime folded s = .next events s' →
+    ∃ raw t', ObservedSteps core runtime folded lifted s t events raw s' t' ∧
+      LocalSpan folded (LiftSsaExt.step runtime lifted) s s' t raw t' ∧ joined s' t'
+  stops : ∀ (s t : State World),
+    ReachableSync runtime commutes drainPrefix (resumeStep (LiftGuard.sourceStep runtime folded)) start s →
+    ReachableSync runtime commutes drainPrefix (resumeStep (LiftSsaExt.step runtime lifted)) landed t →
+    joined s t → (∀ events s', LiftGuard.sourceStep runtime folded s ≠ .next events s') →
+    LiftReverse.StopSite runtime lifted t (LiftGuard.sourceStep runtime folded s)
+  suspends : ∀ (s t sourceWait atEnd resumed : State World) (events setup raw : Trace),
+    ReachableSync runtime commutes drainPrefix (resumeStep (LiftGuard.sourceStep runtime folded)) start s →
+    ReachableSync runtime commutes drainPrefix (resumeStep (LiftSsaExt.step runtime lifted)) landed t →
+    joined s t → LiftGuard.sourceStep runtime folded s = .blocked events sourceWait →
+    Opt.Extracted.ProgramSimulation.Steps (LiftSsaExt.step runtime lifted) t setup atEnd →
+    LiftSsaExt.step runtime lifted atEnd = .blocked raw resumed → joined sourceWait resumed
+
+/-- **Assemble `JoinedCoveredSync`** from `continuing_of_reachableSync` (G4), `stops_of_reachableSync` (G5),
+and `LiftReceiveWaitSites.waits_{suspends,continuing,stops}_drain` (G6). -/
+theorem joinedCoveredSync_of_entry
+    {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
+    {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    {start landed : State World}
+    (setting : Setting runtime core real lifted folded)
+    (shape : LiftFamilySites.ProgramShape real.beam)
+    (bifs : LiftVisibleExports.BifFirstExactN real.link real.link.names)
+    (clean : CleanEntry start) (exported : TabledEntry folded start)
+    (safe : SafeFrom (LiftGuard.sourceStep runtime folded) start)
+    (safeCut : ∀ n tr s'',
+      RelSeg (addSyncEdge runtime commutes drainPrefix
+        (resumeStep (LiftGuard.sourceStep runtime folded))) start n tr s'' →
+      LiftGuard.sourceStep runtime folded s'' ≠ .stuck)
+    (agreement : StatesAgree core lifted start landed) :
+    JoinedCoveredSync runtime commutes drainPrefix core folded lifted start landed
+      (fun s t => StatesAgree core lifted s t ∨ LiftReceiveWaitSites.WaitPair runtime folded lifted core s t) where
+  initial := .inl agreement
+  continuing := by
+    intro s t s' events srcR tgtR joins moves
+    rcases joins with agree | waitsHere
+    · obtain ⟨width, site⟩ := continuing_of_reachableSync setting shape bifs clean exported safe safeCut
+        agreement srcR tgtR agree moves
+      obtain ⟨raw, t', observed, span, agree', _⟩ := site.simulate_span agree moves
+      exact ⟨raw, t', observed, span, .inl agree'⟩
+    · obtain ⟨raw, t', observed, span, agree'⟩ :=
+        LiftReceiveWaitSites.waits_continuing_drain waitsHere moves
+      exact ⟨raw, t', observed, span, .inl agree'⟩
+  stops := by
+    intro s t srcR tgtR joins noNext
+    rcases joins with agree | waitsHere
+    · exact stops_of_reachableSync setting shape bifs clean exported safe safeCut agreement srcR tgtR agree noNext
+    · exact LiftReceiveWaitSites.waits_stops_drain waitsHere noNext
+  suspends := by
+    intro s t sourceWait atEnd resumed events setup raw srcR _ joins blocked run last
+    exact .inr (LiftReceiveWaitSites.waits_suspends_drain setting shape bifs clean exported safe
+      (reachableDrain_of_reachableSync srcR) (resumed_not_stuck_sync safeCut srcR)
+      joins blocked run last)
+
 end BeamcProofs.Top.LiftSyncCaught
 
 /-!
