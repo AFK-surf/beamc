@@ -119,7 +119,7 @@ theorem callApplyCaughtRow_lands {m₀ f₀ a f : Nat} {xt : FullSsa.ExceptionTa
   have hev : eraseInternalEvents (unwrapApply X.runtime m₀ f₀ vs).events = [] :=
     BeamcProofs.RouteB.Checker.ApplyUnwrapRow.erase_unwrap (unwrapApply_events X.runtime m₀ f₀ vs)
   refine ⟨(σh.charge X.runtime 1).1 ++ ([Event.evApply m₀ f₀ vs] ++ ((unwrapApply X.runtime m₀ f₀ vs).events ++ (tb ++ []))),
-    _, ?_, ?_, ?_, rfl, rfl, rfl⟩
+    _, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · rw [callApplyCaughtRow_step row md het clean, apply_atoms,
       BeamcProofs.RouteB.Checker.ApplyUnwrapRow.invokeExport_unwrapped, unwraps]
     simp only [run, invokeResolved, builtin,
@@ -134,6 +134,9 @@ theorem callApplyCaughtRow_lands {m₀ f₀ a f : Nat} {xt : FullSsa.ExceptionTa
     simp only [BeamcProofs.Opt.FullPassSound.eraseInternalEvents, List.filter_cons, List.filter_nil,
       List.nil_append, List.append_nil]
     rfl
+  · rfl
+  · rfl
+  · rfl
 
 /-- **A builtin that raises `e` inside a caught `CallApply`** catches at `xt.handler`, restoring `σ.stack` and
 leaving `frame.handlers = []`. -/
@@ -168,7 +171,7 @@ theorem callApplyCaughtRow_raised {m₀ f₀ a f : Nat} {xt : FullSsa.ExceptionT
   have hev : eraseInternalEvents (unwrapApply X.runtime m₀ f₀ vs).events = [] :=
     BeamcProofs.RouteB.Checker.ApplyUnwrapRow.erase_unwrap (unwrapApply_events X.runtime m₀ f₀ vs)
   refine ⟨(σh.charge X.runtime 1).1 ++ ([Event.evApply m₀ f₀ vs] ++ ((unwrapApply X.runtime m₀ f₀ vs).events ++ (tb ++ []))),
-    _, ?_, ?_, ?_, rfl, rfl, ?_⟩
+    _, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · rw [callApplyCaughtRow_step row md het clean, apply_atoms,
       BeamcProofs.RouteB.Checker.ApplyUnwrapRow.invokeExport_unwrapped, unwraps]
     simp only [run, invokeResolved, builtin,
@@ -176,6 +179,8 @@ theorem callApplyCaughtRow_raised {m₀ f₀ a f : Nat} {xt : FullSsa.ExceptionT
       State.raise, State.charge, unwind, finishCaughtCall, TracedStep.prepend,
       List.append_assoc, List.map_nil, List.nil_append]
     rfl
+  · rfl
+  · rfl
   · rfl
   · rfl
   · rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append,
