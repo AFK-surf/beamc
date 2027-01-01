@@ -283,6 +283,14 @@ theorem tgtEvent_barrier_ps {ar ar2 : Arena} {seg : opt_verify.seg.Segment} {st 
   · obtain ⟨hb3, hr6⟩ := loop0_ps h0
     dsimp only at hb3 hr6
     peel_bind h as st1'
+    peel_bind h as ⟨ar4, st4, ps4⟩ with hasp
+    have hasp_ps : ps4.bar_res = ps.bar_res ∧ ps4.bars = ps.bars := by
+      unfold certcheck_mach.path_check.apply_src_projs at hasp
+      obtain ⟨⟨a2, s2, v5⟩, -, hasp⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hasp
+      have e2 := Result.ok_injective hasp
+      simp only [Prod.mk.injEq] at e2; obtain ⟨-, -, rfl⟩ := e2
+      exact ⟨hr6, hb3⟩
+    rcases hasp_ps with ⟨hr6', hb3'⟩
     peel_bind h
     peel_bind h
     peel_bind h
@@ -297,9 +305,9 @@ theorem tgtEvent_barrier_ps {ar ar2 : Arena} {seg : opt_verify.seg.Segment} {st 
       have e := Result.ok_injective h
       simp only [Prod.mk.injEq] at e
       obtain ⟨-, -, -, rfl, -⟩ := e
-      refine ⟨hr6, fun b hb => ?_⟩
+      refine ⟨hr6', fun b hb => ?_⟩
       show b ∈ v11.val
-      rw [BeamcProofs.Ssa.push_ok _ _ _ hpush, hb3]
+      rw [BeamcProofs.Ssa.push_ok _ _ _ hpush, hb3']
       exact List.mem_append_left _ hb
     · peel_bind h
       peel_bind h
@@ -308,9 +316,9 @@ theorem tgtEvent_barrier_ps {ar ar2 : Arena} {seg : opt_verify.seg.Segment} {st 
       have e := Result.ok_injective h
       simp only [Prod.mk.injEq] at e
       obtain ⟨-, -, -, rfl, -⟩ := e
-      refine ⟨hr6, fun b hb => ?_⟩
+      refine ⟨hr6', fun b hb => ?_⟩
       show b ∈ v11.val
-      rw [BeamcProofs.Ssa.push_ok _ _ _ hpush, hb3]
+      rw [BeamcProofs.Ssa.push_ok _ _ _ hpush, hb3']
       exact List.mem_append_left _ hb
   · ok_inj h
     exact absurd h.1.1 (by unfold certcheck.CC_SYNC opt_verify.VALID; decide)

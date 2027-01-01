@@ -611,7 +611,8 @@ theorem cohAtP_bifcmp {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s
   have heq4 : ({ st4 with mem := carry, mem_facts := alloc.vec.Vec.len carry } : MState) =
       { { st2 with flags := ssa_sym.sym.NONE } with
         terms := Tnk, mem := carry, epoch := ie, epoch_regs := ve,
-        heap0 := ssa_sym.sym.NONE, room := 0#i64, mem_facts := alloc.vec.Vec.len carry } := by
+        heap0 := ssa_sym.sym.NONE, room := 0#i64, mem_facts := alloc.vec.Vec.len carry,
+        ctx_rem_bounds := alloc.vec.Vec.new _ } := by
     rw [hst4_eq, hst3_eq]
   rw [heq4] at sia ⊢
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩ := c3

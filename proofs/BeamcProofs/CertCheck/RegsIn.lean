@@ -1358,14 +1358,11 @@ theorem ks_tgtEvent (P : Nat → Prop) (R : Reads) {ar ar2 : BeamcCore.Opt.ssa_s
             certcheck_mach.MState × certcheck_mach.path_check.P × certcheck_mach.Cursor) = rr at h
       peel_bind h as st1' with hrec
       obtain ⟨cs, rfl⟩ := BeamcProofs.CertCheck.TgtBarrier.record_ctx_slots_eq hrec
+      peel_bind h as ⟨ar4, st4, ps4⟩ with hasp
       peel_bind h
       peel_bind h
       peel_bind h
       peel_bind h as b1
-      have fin : ar2 = ar3 → st2 = { st1 with ctx_slots := cs } → KS P (ar, st) (ar2, st2) := by
-        rintro rfl rfl
-        exact ks_trans (ks_same (BeamcProofs.CertCheck.CutWalk.tgt_event_loop1_grow (st := st) hl) rfl rfl)
-          (ks_trans (ks_finishBarrier P R hW hf) ⟨⟨List.prefix_refl _, id⟩, fun _ h => h, rfl⟩)
       have ks_asp : ∀ {a0 s0 p0 at_ a1 s1 p1},
           certcheck_mach.path_check.apply_src_projs a0 s0 p0 at_ = ok (a1, s1, p1) →
           KS P (a0, s0) (a1, s1) := by
@@ -1425,6 +1422,11 @@ theorem ks_tgtEvent (P : Nat → Prop) (R : Reads) {ar ar2 : BeamcCore.Opt.ssa_s
           split at step
           · peel_bind step as p; peel_bind step as ⟨a1', s1', ws1, kl1⟩; peel_bind step as i1; simp at step
           · ok_inj step; subst step; exact hks
+      have fin : ar2 = ar4 → st2 = st4 → KS P (ar, st) (ar2, st2) := by
+        rintro rfl rfl
+        exact ks_trans (ks_same (BeamcProofs.CertCheck.CutWalk.tgt_event_loop1_grow (st := st) hl) rfl rfl)
+          (ks_trans (ks_finishBarrier P R hW hf)
+            (ks_trans ⟨⟨List.prefix_refl _, id⟩, fun _ h => h, rfl⟩ (ks_asp hasp)))
       change (ite _ _ _) = _ at h
       rw [ite_eq_iff] at h
       rcases h with ⟨-, h⟩ | ⟨-, h⟩
