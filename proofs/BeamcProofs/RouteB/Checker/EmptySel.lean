@@ -384,30 +384,30 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
         · obtain ⟨l', hl'⟩ := g1 (by omega)
           rw [hp', h4] at hl'
           cases hl'
-      · rcases ed.1 with hE | hCl
+      · rcases ed.1 with hEd | hCl
         · have hcut1 : R.Cut (k, e + 1) := by
             by_cases he0 : e = 0
             · rcases pos c hc he0 with h | h | ⟨-, h1⟩ | ⟨hCl', -⟩ | h
               · omega
-              · have hlt : cl.pB.steps.val.length < y.2.2.1.step.val := by
-                  obtain ⟨-, ⟨cond, l, hop⟩, b, hb, hk⟩ := hE
-                  have lo : cl.pB.steps.val.length ≤ y.2.2.1.step.val := by
+              · have hlt : c.pB.steps.val.length < y.2.2.1.step.val := by
+                  obtain ⟨-, ⟨cond, l, hop⟩, b, hb, hk⟩ := hEd
+                  have lo : c.pB.steps.val.length ≤ y.2.2.1.step.val := by
                     obtain ⟨lo, -⟩ := BeamcProofs.RouteB.Checker.EmptyInner.pushed_step I
-                      (fun _ _ hr => by rw [hE.1] at hr; cases hr)
+                      (fun _ _ hr => by rw [hEd.1] at hr; cases hr)
                       (List.getElem?_eq_getElem (I.lt hc)) hc
                     exact lo
-                  obtain ⟨-, _, ks, _, _, hl, -, hj, -⟩ := BeamcProofs.CertCheck.CutInv.jcc_end cl hop lo hb hk
+                  obtain ⟨-, _, ks, _, _, hl, -, hj, -⟩ := BeamcProofs.CertCheck.JccSteps.jcc_end c hop lo hb hk
                   rcases hl with ⟨-, -, _, _, _, rfl | rfl⟩ | ⟨_, -, _, _, _, _, _, rfl⟩ <;>
                     simp only [List.length_cons, List.length_nil] at hj <;> omega
                 omega
               · exact h1
-              · obtain ⟨-, -, b, hb, hkb⟩ := hE
+              · obtain ⟨-, -, b, hb, hkb⟩ := hEd
                 obtain ⟨-, -, -, b', _, hb', hkb', -⟩ := hCl'
                 rw [hb] at hb'; cases hb'; rw [hkb] at hkb'; cases hkb'
-              · obtain ⟨-, ⟨cond, l, hop⟩, -⟩ := hE
+              · obtain ⟨-, ⟨cond, l, hop⟩, -⟩ := hEd
                 exact (h.2.1.ne_jcc cond l hop).elim
-            · exact (pos2 c hc he0 (hno e (Nat.le_refl e))).2.1 hE
-          exact .inl ⟨fun _ a ha => edge_end I ha hE hc, hcut1, .inr ⟨d, ed⟩⟩
+            · exact (pos2 c hc he0 (hno e (Nat.le_refl e))).2.1 hEd
+          exact .inl ⟨fun _ a ha => edge_end I ha hEd hc, hcut1, .inr ⟨d, ed⟩⟩
         · exact absurd hCl hcl0
     · -- off the cut points only the next call's empty first step is left
       left
@@ -494,7 +494,7 @@ theorem emptyPos_empty
       tr[i]? = some (n, ch) → (P.W g).C ci n = some cl → ¬ HandlerClobStep (P.W g) cl n) :
     EmptyPos (P.X g) (P.W g) R.Cut c π' (i + 1) (k, e + 1) := by
   intro pi ci ar0 w0 tr hr n' ch' cl h' hc'
-  obtain ⟨nc, hs, n, ch, n1, ch1, c1, a, -, h1, -, -, hn, -, -, lt, hc1, -, ne⟩ :=
+  obtain ⟨nc, hs, n, ch, n1, ch1, c1, a, -, h1, -, lc, hn, -, -, lt, hc1, -, ne⟩ :=
     empty_next fn hB hC hE abs hnd hg CL stubB sf trav he hI ep same hr nha (ncl pi ci ar0 w0 tr hr)
   rw [h1] at h'
   cases h'
@@ -510,15 +510,15 @@ theorem emptyPos_empty
     · rw [hop] at h0; cases h0
     · rw [hop] at h0; cases h0
     · rw [hop] at h0; cases h0
-      rcases BeamcProofs.CertCheck.CutInv.call_shape c1 hop with ⟨-, -, h3, -⟩ |
+      rcases BeamcProofs.CertCheck.JccSteps.call_shape c1 hop with ⟨-, -, h3, -⟩ |
         ⟨-, _, ks, ⟨_, _, ⟨k1, -⟩, -⟩, ⟨h, -⟩ | ⟨sb', h, -, hks⟩⟩
       · obtain ⟨ks, k1, ⟨_, _, _, _, rfl⟩ | ⟨_, rfl | rfl⟩⟩ := h3 ⟨sb, hst⟩ <;>
-          (obtain ⟨m, hj1, hm⟩ := BeamcProofs.CertCheck.CutInv.kind_at (by omega : c1.pB.steps.val.length ≤ n1) hb k1
+          (obtain ⟨m, hj1, hm⟩ := BeamcProofs.CertCheck.JccSteps.kind_at (by omega : c1.pB.steps.val.length ≤ n1) hb k1
            have hm1 : m = 1 := by omega
            subst hm1
            simp [hkb] at hm)
       · rw [hst] at h; cases Result.ok_injective h
-      · obtain ⟨m, hj1, hm⟩ := BeamcProofs.CertCheck.CutInv.kind_at (by omega : c1.pB.steps.val.length ≤ n1) hb k1
+      · obtain ⟨m, hj1, hm⟩ := BeamcProofs.CertCheck.JccSteps.kind_at (by omega : c1.pB.steps.val.length ≤ n1) hb k1
         have hm1 : m = 1 := by omega
         subst hm1
         obtain ⟨_, _, _, _, rfl⟩ := hks
