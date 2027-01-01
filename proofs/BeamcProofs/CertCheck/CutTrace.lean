@@ -544,7 +544,9 @@ theorem tgt_event_keep {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.
       peel_bind h as ⟨ar3, st2, ps2⟩ with hasp
       unfold certcheck_mach.path_check.apply_src_projs at hasp
       peel_bind hasp as ⟨a', s', w'⟩
-      ok_inj hasp; subst hasp
+      have easp := Result.ok_injective hasp
+      simp only [Prod.mk.injEq] at easp
+      obtain ⟨rfl, rfl, rfl⟩ := easp
       peel_bind h
       peel_bind h
       peel_bind h
