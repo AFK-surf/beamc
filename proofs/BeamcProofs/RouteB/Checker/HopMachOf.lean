@@ -413,7 +413,8 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
       · have ep := Result.ok_injective h_eq; simp only [Prod.mk.injEq] at ep
         obtain ⟨-, hp_eq, -⟩ := ep
         have := (List.getElem?_eq_some_iff.mp hb').1; rw [← hp_eq] at this; omega
-      obtain ⟨⟨p1, mf1, fold⟩, hp1, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
+      obtain ⟨pmf, hp1, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
+      rcases pmf with ⟨p1, mf1, fold⟩
       have hp1_eq : p1 = cl.pB := by
         split at hp1
         · obtain ⟨_, -, hp1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hp1
@@ -427,13 +428,15 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
             exact hp2_eq ▸ (Prod.mk.inj (Result.ok_injective hp1)).1.symm
           · exact (Prod.mk.inj (Result.ok_injective hp1)).1.symm
         · exact (Prod.mk.inj (Result.ok_injective hp1)).1.symm
-      subst hp1_eq
-      dsimp only [Prod.casesOn] at h_eq
-      split at h_eq
-      · obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
+      dsimp only at h_eq
+      by_cases hfold : fold = true
+      · rw [if_pos hfold] at h_eq
+        obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
         have ep := Result.ok_injective h_eq; simp only [Prod.mk.injEq] at ep
         obtain ⟨-, hp_eq, -⟩ := ep
-        have := (List.getElem?_eq_some_iff.mp hb').1; rw [← hp_eq] at this; omega
+        have := (List.getElem?_eq_some_iff.mp hb').1; rw [← hp_eq, hp1_eq] at this; omega
+      rw [if_neg hfold] at h_eq
+      subst hp1_eq
       obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
       obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
       obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
@@ -605,7 +608,7 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
         rw [hn, hnext_eq]
       have hne_y' : y'.2.2.1.step ≠ opt_verify.seg.NONE := hnx
       have hc' : (P.W g).C ci y'.2.2.1.step.val = some cl := by
-        obtain ⟨-, -, hj, -, b', -, hb', -⟩ := hCl_now
+        obtain ⟨-, -, hj, -, b', -, -, hb', -⟩ := hCl_now
         have hlt_a : cl.pB.steps.val.length + 2 < cl.pA.steps.val.length := (List.getElem?_eq_some_iff.mp hb').1
         exact I.span _ cl hc (by omega) (by omega) _ (by omega) (by omega)
       have hseen_y : seen (P.X g) (P.W g) ci (R.T.st k) y = R.T.st k :=
@@ -634,7 +637,7 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
         · rw [← pc]; exact we.1.1.2.2
         · rw [eA, S.mabi]; exact M.sep
         · rw [eP, S.mabi]; exact M.osep
-      refine hop_of_hopMach hi fa' (fun pin' tp => tgtPc_stay tp
+      refine hop_of_hopMach hi fa' (fun pin' _ tp => tgtPc_stay tp
         (fun c0 h0 => by rw [hc] at h0; cases h0; exact hc')
         (fun c0 h0 => by rw [hc] at h0; cases h0; exact hnt_cl)
         (fun c0 h0 => by rw [hc] at h0; cases h0; exact hcl_ne_edge)
@@ -720,7 +723,7 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
       · rw [← pc]; exact we.1.1.2.2
       · rw [eA, S.mabi]; exact M.sep
       · rw [eP, S.mabi]; exact M.osep
-    refine hop_of_hopMach hi fa' (fun pin' tp => by
+    refine hop_of_hopMach hi fa' (fun pin' _ tp => by
       have sel := EmptySel.tgtSel_empty fn hRB hC hE abs (EmptyMoved.hnd_of hP (τ := EmptyWire.trajOf R)) hg CL stubB S.fwd trav hlt' hI ep same hr hs hT hi
         (toM R.T Sh hg) pin' (k, e + 1) hnha_e
         (fun n' ch' cl'' hst' hc'' hCl' => by
