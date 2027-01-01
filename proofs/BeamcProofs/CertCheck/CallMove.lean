@@ -1340,7 +1340,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
         by_contra hneF
         have hlt := r2 h2.left fr.val (Nat.zero_le _) (by
           have := hidx; omega) ⟨hneF, rfl⟩
-        exact lt_irrefl _ hlt
+        exact hlt
       obtain ⟨iw, hiw, hbw⟩ := Option.map_eq_some_iff.mp h2.blk
       have ho_none : o_sr = none :=
         BeamcProofs.CertCheck.CutWalk.src_row_at_term cnt hiw (by rw [hbw]; exact h2.hsb) harm'
@@ -1386,11 +1386,11 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
             rcases ht1 with ⟨hk, -⟩
             rw [h2.hbu, h2.hsb] at hb'; cases hb'
             rcases hrc with ⟨d, m, fn, xs, t, hcb⟩ | ⟨ds, fn, xs, t, hcd, -⟩ | ⟨ds, pa, t, hpr'⟩
-            · dsimp only at hcb; rw [hcb] at hi' his'; cases hi'
+            · dsimp only at hcb; rw [hcb] at hi'; cases hi'
               simp [BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext, BeamcCore.CertCheck.ssa_sym.ssa.instr_sym] at his'
-            · dsimp only at hcd; rw [hcd] at hi' his'; cases hi'
+            · dsimp only at hcd; rw [hcd] at hi'; cases hi'
               simp [BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext, BeamcCore.CertCheck.ssa_sym.ssa.instr_sym] at his'
-            · dsimp only at hpr'; rw [hpr'] at hi' his'; cases hi'
+            · dsimp only at hpr'; rw [hpr'] at hi'; cases hi'
               simp [BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext, BeamcCore.CertCheck.ssa_sym.ssa.instr_sym] at his'
           · obtain ⟨_, _, _, _, _, _, _, hpb, -⟩ := ht1.2.2
             obtain ⟨bar_pb, hb_pb, hq_pb, -⟩ := pair_barrier_pairs hpb
