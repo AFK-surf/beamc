@@ -85,7 +85,7 @@ theorem callApplyCaughtRow_entered {m₀ f₀ a pc : Nat} {ys : List FullVal} {x
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, hch, hev]
     rfl
   · simp only [finishCaughtCall, entered, σh, applyCont, State.charge, State.advance, State.atPc,
-      enterCall, TracedStep.prepend, List.append_assoc]
+      enterCall, TracedStep.prepend]
     simp [clean]
 
 /-- **A builtin that returns `v` to a caught `CallApply`** (`ApplyMfaReturn.callApplyRow_lands`):
@@ -113,7 +113,8 @@ theorem callApplyCaughtRow_lands {m₀ f₀ a f : Nat} {xt : FullSsa.ExceptionTa
   have hcb : X.runtime.callBif (σh.charge X.runtime 1).2.process σh.currentModule a f xs =
       (.returned v, { (σh.charge X.runtime 1).2.process with world := w }, tb) := by
     unfold Runtime.callBif
-    rw [Runtime.bifCall_of_no_ctx plain, c1, hb]
+    rw [Runtime.bifCall_of_no_ctx plain, c1]
+    exact congrArg (fun x => (x.1, { (σh.charge X.runtime 1).2.process with world := x.2.1 }, x.2.2)) hb
   have hch := BeamcProofs.CertCheck.TailVals.charge_erase (runtime := X.runtime) σh 1
   have hev : eraseInternalEvents (unwrapApply X.runtime m₀ f₀ vs).events = [] :=
     BeamcProofs.RouteB.Checker.ApplyUnwrapRow.erase_unwrap (unwrapApply_events X.runtime m₀ f₀ vs)
@@ -148,7 +149,7 @@ theorem callApplyCaughtRow_raised {m₀ f₀ a f : Nat} {xt : FullSsa.ExceptionT
     (raised : (X.runtime.bifStep σ.process.world σ.currentModule a f xs).1 = .raised e) :
     ∃ tr σ', FullSsa.step X.runtime X.code σ = .next tr σ' ∧
       σ'.frame.point.pc = xt.handler.target ∧
-      σ'.frame.caught = some e ∧
+      σ'.frame.caught = some (xt.handler, e) ∧
       σ'.frame.handlers = [] ∧
       σ'.stack = σ.stack ∧
       eraseInternalEvents tr = eraseInternalEvents (X.runtime.bifStep σ.process.world σ.currentModule a f xs).2.2 := by
@@ -161,11 +162,12 @@ theorem callApplyCaughtRow_raised {m₀ f₀ a f : Nat} {xt : FullSsa.ExceptionT
   have hcb : X.runtime.callBif (σh.charge X.runtime 1).2.process σh.currentModule a f xs =
       (.raised e, { (σh.charge X.runtime 1).2.process with world := w }, tb) := by
     unfold Runtime.callBif
-    rw [Runtime.bifCall_of_no_ctx plain, c1, hb]
+    rw [Runtime.bifCall_of_no_ctx plain, c1]
+    exact congrArg (fun x => (x.1, { (σh.charge X.runtime 1).2.process with world := x.2.1 }, x.2.2)) hb
   have hch := BeamcProofs.CertCheck.TailVals.charge_erase (runtime := X.runtime) σh 1
   have hev : eraseInternalEvents (unwrapApply X.runtime m₀ f₀ vs).events = [] :=
     BeamcProofs.RouteB.Checker.ApplyUnwrapRow.erase_unwrap (unwrapApply_events X.runtime m₀ f₀ vs)
-  refine ⟨(σh.charge X.runtime 1).1 ++ ([Event.evApply m₀ f₀ vs] ++ ((unwrapApply X.runtime m₀ f₀ vs).events ++ (tb ++ [Event.evCatch xt.handler.kind e]))),
+  refine ⟨(σh.charge X.runtime 1).1 ++ ([Event.evApply m₀ f₀ vs] ++ ((unwrapApply X.runtime m₀ f₀ vs).events ++ (tb ++ []))),
     _, ?_, ?_, ?_, rfl, rfl, ?_⟩
   · rw [callApplyCaughtRow_step row md het clean, apply_atoms,
       BeamcProofs.RouteB.Checker.ApplyUnwrapRow.invokeExport_unwrapped, unwraps]
