@@ -3125,6 +3125,77 @@ theorem fullSsa_execPrim_drain_of_eval
         | blocked _ _ => rw [hu] at hnext; cases hnext
         | stuck => rw [hu] at hnext; cases hnext
 
+/-- Unified `drainState` commutation for every `FullSsa.Term` that neither waits on `receive`
+nor dispatches an external call (combines `fullSsa_execTerm_pure_drain` and
+`fullSsa_execTerm_handler_drain`). -/
+theorem fullSsa_execTerm_nonext_drain
+    {runtime : Runtime World} {p : FullSsa.Program}
+    {s s' : FullMachine.State World} {term : FullSsa.Term} {ev : Trace}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hne : match term with
+      | .recvWait _ _ | .recvWaitForever _
+      | .callImport _ _ _ _ | .callClosure _ _ _ | .callApply _ _ _ _ => False
+      | _ => True)
+    (hnext : FullSsa.execTerm runtime p s term = .next ev s') :
+    FullSsa.execTerm runtime p (drainState s pending w') term =
+      .next ev (drainState s' pending w') ∧
+    s'.process.pid = s.process.pid ∧
+    s'.process.world = s.process.world := by
+  cases term with
+  | branch _ | condBr _ _ _ | callDirect _ _ _ | reenterLocal _ _
+  | callWorker _ _ _ _ | checkReductions _ | ret _ | retMany _ =>
+    exact fullSsa_execTerm_pure_drain trivial hnext
+  | installHandler _ _ _ | removeTry _ | landingPad _
+  | raiseTryClause _ | finishCatch _ | throwException _ _ _ =>
+    exact fullSsa_execTerm_handler_drain trivial hnext
+  | _ => exact hne.elim
+
+/-- `canSyncOfSyncWeak_of_relR` helper closing the `RelR.pre` branch immediately at `k = 0`
+(`t = t0`) via `statesAgree_of_pairsSync_not_wait` and `sync_of_statesAgree_reachable`,
+without needing `Span` commutation. -/
+theorem relR_pre_zero_drain
+    {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {folded : LiftGuard.SourceProgram} {lifted : LiftSsaExt.Program}
+    {start booted landed s0 t0 t : FullMachine.State World}
+    {prefixEvents : Trace}
+    (prefixSteps : Opt.Extracted.ProgramSimulation.Steps (LiftSsaExt.step runtime lifted)
+      booted prefixEvents landed)
+    (quiet : eraseInternalEvents prefixEvents = [])
+    (covered : JoinedCoveredSync runtime commutes drainPrefix core folded lifted start landed
+      (fun a b => LiftMixed.StatesAgree core lifted a b ∨
+        LiftReceiveWait.WaitPair runtime folded lifted core a b))
+    (pair0 : LiftResumable.Pair (resumableSyncOf prefixSteps quiet covered) s0 t0)
+    (pref : Opt.FullPassSound.Segment (LiftSsaExt.step runtime lifted) t0 0 [] t)
+    (hnotWait : ¬ LiftReceiveWait.WaitPair runtime folded lifted core s0 t0)
+    (hnotBoot : ¬ (s0 = start ∧ t0 = booted)) :
+    t.process.pid = s0.process.pid ∧
+    t.process.world = s0.process.world ∧
+    ∀ pending w',
+      SyncStep runtime s0.process.pid commutes drainPrefix s0.process.world pending w' →
+      (resumableSyncOf prefixSteps quiet covered).simulation.related
+        (drainState t pending w') (drainState s0 pending w') := by
+  have ht : t = t0 := by cases pref; rfl
+  subst ht
+  obtain ⟨e, l, entry, srcR, _, hrel⟩ := pair0
+  have hpairs : PairsSync runtime commutes drainPrefix lifted start booted landed
+      (fun a b => LiftMixed.StatesAgree core lifted a b ∨
+        LiftReceiveWait.WaitPair runtime folded lifted core a b) s0 t0 := hrel
+  obtain ⟨agree, tgtSyncR⟩ := statesAgree_of_pairsSync_not_wait hpairs hnotWait hnotBoot
+  obtain ⟨tr, hsteps⟩ := srcR
+  have go : ∀ {a b : FullMachine.State World} {tr : Trace},
+      ReachableSync runtime commutes drainPrefix
+        (resumeStep (LiftGuard.sourceStep runtime folded)) start a →
+      Opt.Extracted.ProgramSimulation.Steps (LiftGuard.sourceStep runtime folded) a tr b →
+      ReachableSync runtime commutes drainPrefix
+        (resumeStep (LiftGuard.sourceStep runtime folded)) start b := by
+    intro a b tr ha hs
+    induction hs with
+    | refl => exact ha
+    | @next x y z head _ hd _ ih => exact ih (.step ha (tr := head) (by simp [resumeStep, hd]))
+  exact sync_of_statesAgree_reachable prefixSteps quiet covered agree (go entry.1 hsteps) tgtSyncR
+
 /-- Variant of `hdiv_of_followedCut_run` that passes `outer`'s **actual** `sSeq`/`trSeq`/`owedSeq`
 trajectory (with `outer.related` and `RelSeg`) directly to `hflushOuter`, avoiding any
 `MachEvStep` determinism assumption. -/
