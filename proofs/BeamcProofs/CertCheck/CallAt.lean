@@ -75,7 +75,7 @@ private theorem walkRun_grow_le (R : Reads) (gcG : GcGrows) (bar : BarGrows)
               | Bad k' =>
                 simp only [certcheck_mach.Ev.Bad.injEq] at hk; subst hk
                 simp [certcheck_mach.path_check.tgt_event] at te
-                exact te.1.symm
+                exact te.1
               | _ => cases hk)).1
           have g2 := (tgt_event_grow bar te).1
           exact g1.trans g2
@@ -106,7 +106,7 @@ private theorem walkRun_le_of_stop {s : opt_verify.seg.Segment} {choices : Slice
           (BeamcProofs.RouteB.Checker.Walk.iter_running hiu)
           (BeamcProofs.RouteB.Checker.Walk.iter_running hiz)
         have heq := BeamcProofs.CertCheck.RetWord.iter_det hiu hiz
-        rw [heq] at hym; cases hym
+        rw [← heq] at hym; cases hym
       · omega
     · have hle : m ≤ n := ih hu (BeamcProofs.RouteB.Checker.Walk.iter_running hiu)
       by_cases hme : m = n
@@ -115,7 +115,8 @@ private theorem walkRun_le_of_stop {s : opt_verify.seg.Segment} {choices : Slice
           (BeamcProofs.RouteB.Checker.Walk.iter_running hiu)
           (BeamcProofs.RouteB.Checker.Walk.iter_running hiz)
         have heq := BeamcProofs.CertCheck.RetWord.iter_det hiu hiz
-        subst heq
+        have hev : certcheck_mach.Ev.End stp e = ev1 := congrArg (fun x => x.2.2.2.1) heq
+        rw [← hev] at hte1
         exact False.elim (by cases hte1)
       · omega
 
@@ -169,9 +170,7 @@ private theorem ar2_absPrefix_arS0 (R0 : Reads) (gcG : GcGrows) {X : CutCtx Worl
     · simp only [hh, ↓reduceIte] at hh1
       obtain ⟨⟨i8, ar8, st8⟩, hrg, heq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hh1
       have hfr := BeamcProofs.CertCheck.PathGrows.gt_reg_get (i8, ar8, st8) hrg
-      have heq_ar : ar8 = ar6S := by
-        cases heq
-        rfl
+      have heq_ar : ar8 = ar6S := congrArg Prod.fst (Result.ok_injective heq)
       have hov6 : ar6S.overflow = false := by rwa [← harS0]
       have hb6 : (BeamcProofs.SsaSym.Ext.absArena ar6S).length < BeamcProofs.SsaSym.NONE := by rwa [← harS0]
       have hres := hfr.2 (by rwa [heq_ar]) (by rwa [heq_ar])
@@ -288,7 +287,8 @@ theorem invBody_event_post (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryCsr 
   · have sm := opens (event_opens R0 hi hte (.inl ⟨_, _, _, _, rfl⟩))
     obtain ⟨sia, nnv, nnv2, tgt, src⟩ := bar a o im xs rfl
     obtain ⟨pf, al, hctx, tpc⟩ := op (by simp)
-    obtain ⟨Zn', vn', npin', hco, hzi, hctx', vnl, hsm, nf2, hmvi, hcp, hpp, hpf, hal, hsrc, htpc⟩ :=
+    obtain ⟨Zn', vn', npin', hco, hzi, hctx', vnl, hsm, nf2, hmvi, hcp, hpp, hpf, hal, hsrc, htpc,
+      Zn0, vn0, npin0, fz0, hco0, hzi0, hmvi0, hal0, hpp0, hsrc0', hvn_eq, hmore⟩ :=
       invBody_event_barrier_w bgc gcG ht hpc hsg hb hi hte fa sia nnv nnv2 tgt src (mv (by simp)) pf al hctx sm tpc
     rcases BeamcProofs.CertCheck.SrcMustFacts.postEv_cases hpost with rfl | ⟨ts, b, k, hev, hne, hlt_ep, hmem, hs⟩
     · exact ⟨Zn', vn', npin', hco, hzi, ⟨hctx', vnl, hsm, .inl nf2, hmvi, hcp⟩, hpp, ⟨hpf, hal⟩, hsrc, htpc⟩
@@ -299,26 +299,23 @@ theorem invBody_event_post (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryCsr 
         simp only [BeamcProofs.CertCheck.SrcMustFacts.ev_barrier_step_val, Option.some.injEq] at hev
         exact hev.symm
       subst ts
-      obtain ⟨Zn0, vn0, npin0, hco0, hzi0, ⟨_, _, _, hnf0, hmvi0, _⟩, hpp0, ⟨_, hal0⟩, hsrc0, _⟩ := hb
-      have hsrc0' := srcPart_of_stop (Reads.ofState (seen X W ci σt y).m) ht hpc hsg hi
-        (.inr (.inr ⟨_, _, _, _, rfl⟩)) hsrc0
-      obtain ⟨hsp_cpb, hpost_cpb⟩ :=
-        cpb hpc hpx a o im xs rfl Zn0 vn0 npin0 (fun _ => none) hco0 hzi0 hmvi0 hal0 hpp0 hsrc0'
+      obtain ⟨hsp_cpb, _⟩ :=
+        cpb hpc hpx a o im xs rfl Zn0 vn0 npin0 fz0 hco0 hzi0 hmvi0 hal0 hpp0 hsrc0'
           ss b k0 k sb si ok_k hpair hrow hblk hinstr hno_exc hbk hkval
       have hsp_vn : SrcPart X c σs' pi ci ar0 w0 ps' vn' (pw pi ar0 w0) st2.epoch.val
           (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') npin') := by
-        rcases hsrc with hsp | hso
-        · exact hsp
-        · exact hsp_cpb
+        rw [hvn_eq]
+        exact hsp_cpb.mono_rv fun _ _ ⟨w, hw, hl⟩ => ⟨w, hmore _ _ hw, hl⟩
       refine postBar_of_inv_allow_src hpc hpx hpost hbc hco hzi hctx' vnl hsm nf2 hmvi hcp hpp hpf hal hsp_vn htpc fa S.stat ?_
       intro ts' b' k' ss' k0' sb' si' ok_k' hev' hne' hlt_ep' hpair' hrow' hblk' hinstr' hno_exc' hbk' hkval' hs'
       obtain ⟨arS0, psS0, wS0, hs0⟩ := srcStart_of_accepted_gen hA
+      have hs0' := hs0
       have hts_eq' : ts' = a := by
         simp only [BeamcProofs.CertCheck.SrcMustFacts.ev_barrier_step_val, Option.some.injEq] at hev'
         exact hev'.symm
       subst ts'
       obtain ⟨_, hpost_cpb'⟩ :=
-        cpb hpc hpx a o im xs rfl Zn0 vn0 npin0 (fun _ => none) hco0 hzi0 hmvi0 hal0 hpp0 hsrc0'
+        cpb hpc hpx a o im xs rfl Zn0 vn0 npin0 fz0 hco0 hzi0 hmvi0 hal0 hpp0 hsrc0'
           ss' b' k0' k' sb' si' ok_k' hpair' hrow' hblk' hinstr' hno_exc' hbk' hkval'
       obtain ⟨arS, psS, Es, σp, hrows, _, hmod, hpcσ, hden, envT, hlit, hnames, ⟨hvl, _⟩, hnd, hsafe⟩ :=
         hpost_cpb' arS0 psS0 wS0 hs0
@@ -345,15 +342,16 @@ theorem invBody_event_post (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryCsr 
       have hlen_rd : rd0.val.length = X.f.val_types.val.length :=
         (mark_readable_len hmr_res).trans hlen_v14
       have hnb0 : psS0.next_bar.val = psS0.next_pair.val := by
-        obtain ⟨_, _, h⟩ := srcStart_zero hs0; exact h
+        obtain ⟨hb, hp, _⟩ := srcStart_zero hs0'; omega
       have hkle : k'.val ≤ sb'.instrs.val.length := by
         have := (List.getElem?_eq_some_iff.mp hinstr').1; omega
       have hne_fb : (X.cert.cut.paths.val[pi.val]).f_blocks.val ≠ [] := by
         intro he
         unfold certcheck_mach.path_check.src_row_at at hrow'
-        simp [alloc.vec.Vec.deref, he] at hrow'
+        change (match (X.cert.cut.paths.val[pi.val]).f_blocks.val with | _ => _) = _ at hrow'
+        simp [he] at hrow'
       obtain ⟨harOK, hpreS, _, _, hovS0, _⟩ :=
-        BeamcProofs.CertCheck.SyncRecord.src_sync_facts_of hA hs0 (.inl hrows) hnb0
+        src_sync_facts_of hA hs0' (.inl hrows) hnb0
           (fun _ he => absurd he hne_fb)
       have hovS : arS.overflow = false := harOK.1
       have hboundS : (BeamcProofs.SsaSym.Ext.absArena arS).length < BeamcProofs.SsaSym.NONE := by
@@ -363,9 +361,10 @@ theorem invBody_event_post (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryCsr 
       have hboundS0 : (BeamcProofs.SsaSym.Ext.absArena arS0).length < BeamcProofs.SsaSym.NONE :=
         Nat.lt_of_le_of_lt (by simpa [BeamcProofs.SsaSym.Ext.absArena] using hpreS.length_le) hboundS
       have hpre2 : BeamcProofs.SsaSym.Ext.absArena ar2 <+: BeamcProofs.SsaSym.Ext.absArena arS0 :=
-        ar2_absPrefix_arS0 R0 gcG ht hs0 hpc hpx hsg hi hte hbc hsmf hpost hovS0 hboundS0
+        ar2_absPrefix_arS0 R0 gcG ht hs0' hpc hpx hsg hi hte hbc hsmf hpost hovS0 hboundS0
       have hpre : BeamcProofs.SsaSym.Ext.absArena ar2 <+: BeamcProofs.SsaSym.Ext.absArena arS :=
         hpre2.trans hpre0
+      rw [hvn_eq]
       refine ⟨σp, Es, arS, hkle, hmod, hpcσ, hsafe, ?_, hpre, envT, hlit, hnames, hvl, ?_⟩
       · intro w ov _ _ _ _ ha hnr
         have hstart := hstart_of_smf_allow (ci := ci) (ar0 := ar0) (w0 := w0) (arS0 := arS0) (wS0 := wS0)

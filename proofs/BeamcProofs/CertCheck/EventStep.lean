@@ -1028,7 +1028,22 @@ theorem invBody_event_barrier_w (bgc : BarrierGcGrowsP) {X : CutCtx World} {entr
       (SrcPart X c σs' pi ci ar0 w0 ps' vn' (pw pi ar0 w0) st2.epoch.val
           (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') npin') ∨
         SrcOff X pi ci ar0 w0 ps' st2.epoch.val npin') ∧
-      TgtPc X W pin ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) := by
+      TgtPc X W pin ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ∧
+      ∃ (Zn0 : BeamcProofs.CertCheck.Region.Zones)
+        (vn0 : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal))
+        (npin0 : Nat → Option (BitVec 64)) (fz : Nat → Option (BitVec 64)),
+        CohAtP (CutEnvV X entryCsr pin (ma pi ar0 w0) Zn0 npin0 y psT) Zn0
+          (Reads.ofState (seen X W ci σt y).m)
+          (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (cm pi ar0 w0) (ma pi ar0 w0) vn0 npin0 psT.lits (y.1, y.2.1) ∧
+        BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt Zn0 ∧
+        MovedInv X pi ci ar0 w0 vn0 y.1 y.2.1.moved.val y.2.1.epoch npin0
+          (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (ma pi ar0 w0) ∧
+        AliveIn y.1 psT y.2.1.epoch ∧ BeamcProofs.CertCheck.PendPin.PendPinned (pw pi ar0 w0).word y.1 psT npin0 ∧
+        SrcPart X c σs pi ci ar0 w0 psT vn0 (pw pi ar0 w0) y.2.1.epoch.val
+          (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) npin0) ∧
+        vn' = excVn psT ps' npin0 vn0 ∧
+        (∀ x w, barPin ps' npin0 fz st2 (Reads.ofState (seen X W ci σt'
+          (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) x = some w → npin' x = some w) := by
   obtain ⟨Zn, vn, npin, hco, hzi, ⟨hpx, vnl, -, hnf, mvi, hcp⟩, hpp, ⟨hpf, hal⟩, hsrc, -⟩ := hb
   -- a path whose source is elsewhere has a branch to take first
   replace hsrc := srcPart_of_stop (Reads.ofState (seen X W ci σt y).m) ht hpc hsg hi
@@ -1205,7 +1220,7 @@ theorem invBody_event_barrier_w (bgc : BarrierGcGrowsP) {X : CutCtx World} {entr
         · have e := Option.some.inj ((hold.1 z w hw).symm.trans hfzy)
           subst e
           rw [hw]; exact moreC z w (by change npinM z = some w; simp only [keepM z hz hnfY, hfzy, hw, Option.some_or])),
-    pf, al, srcM, tpc⟩
+    pf, al, srcM, tpc, ⟨Zn, vn, npin, fz, hco, hzi, mvi, hal, hpp, hsrc, rfl, fun _ _ hw => moreC _ _ (pinSlots_of hw)⟩⟩
 
 /-- **`StepSrc.event` at a barrier**, from its two halves: the source's (`src`, `srcPart_barrier`'s
 conclusion for every valuation) and the target's (`tgt`). -/
@@ -1255,7 +1270,7 @@ theorem invBody_event_barrier (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryC
     (tpc : TgtPc X W pin ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)) :
     InvBody X entryCsr' pin c cm ma pw W σs' σt' pi ci ar0 w0
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps' := by
-  obtain ⟨Zn', vn', npin', hco', hzi', hpx', vnl', sm', nf', mvi', hcp', hpp', pf', al', src', tpc'⟩ :=
+  obtain ⟨Zn', vn', npin', hco', hzi', hpx', vnl', sm', nf', mvi', hcp', hpp', pf', al', src', tpc', -⟩ :=
     invBody_event_barrier_w bgc gcG ht hpc hsg hb hi hte fa sia nnv nnv2 tgt src mc pf al hctx sm tpc
   exact ⟨Zn', vn', npin', hco', hzi', ⟨hpx', vnl', sm', .inl nf', mvi', hcp'⟩, hpp', ⟨pf', al'⟩, src', tpc'⟩
 
