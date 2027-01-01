@@ -314,7 +314,7 @@ theorem arith_move (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
   intro step' o' imm' args' e
   simp only [certcheck_mach.Ev.Barrier.injEq] at e
   obtain ⟨rfl, rfl, rfl, rfl⟩ := e
-  refine ⟨P.sia, P.nnv, P.nnv2, P.liftAsp, P.tgt, ?_⟩
+  refine ⟨P.sia, P.nnv, P.nnv2, P.tgt, ?_⟩
   intro Zn vn npin fz _ coh zin mvi al pp src
   refine .inl fun arS0 psS0 wS0 hs0 => .inl ?_
   obtain ⟨σ1, tr2, run, er2, pk2, q, -, -, -, good⟩ :=

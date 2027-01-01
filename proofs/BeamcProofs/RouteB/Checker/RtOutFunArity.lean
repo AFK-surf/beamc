@@ -2181,7 +2181,7 @@ theorem out_funArity (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     intro s' o' i' a0' e
     simp only [certcheck_mach.Ev.Barrier.injEq] at e
     obtain ⟨rfl, rfl, rfl, rfl⟩ := e
-    refine ⟨P'.sia, P'.nnv, P'.nnv2, P'.liftAsp, P'.tgt, ?_⟩
+    refine ⟨P'.sia, P'.nnv, P'.nnv2, P'.tgt, ?_⟩
     intro Zn vn npin fz coh zin mvi al pp src
     have ba := (BeamcProofs.CertCheck.CutWalk.stop_coh
       (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) hi faA nnv coh).1

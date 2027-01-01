@@ -1452,7 +1452,6 @@ theorem invBody_event_barrier (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryC
     (tgt : BarTgt (ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 (pw pi ar0 w0) y psT)
       X entryCsr entryCsr' pin W ci (cm pi ar0 w0) (ma pi ar0 w0) σt σt' X.segs.val[ci.val] y
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ar st cur step psT ps')
-    (liftAsp : LiftAsp X entryCsr' pin cm ma W σt' pi ci ar0 w0 psT ps' step ar2 st2 cur2)
     (src : ∀ Zn vn npin fz mv, CohAtP (CutEnvV X entryCsr pin (ma pi ar0 w0) Zn npin y psT) Zn
         (Reads.ofState (seen X W ci σt y).m)
         (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (cm pi ar0 w0) (ma pi ar0 w0) vn npin psT.lits (y.1, y.2.1) →
@@ -1462,13 +1461,14 @@ theorem invBody_event_barrier (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryC
       AliveIn y.1 psT y.2.1.epoch → BeamcProofs.CertCheck.PendPin.PendPinned (pw pi ar0 w0).word y.1 psT npin →
       SrcPart X c σs pi ci ar0 w0 psT vn (pw pi ar0 w0) y.2.1.epoch.val
         (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) npin) →
-      SrcPart X c σs' pi ci ar0 w0 ps' (excVn psT ps' npin vn) (pw pi ar0 w0) st2.epoch.val
+      LiftAsp X entryCsr' pin cm ma W σt' pi ci ar0 w0 psT ps' step ar2 st2 cur2 ∧
+      (SrcPart X c σs' pi ci ar0 w0 ps' (excVn psT ps' npin vn) (pw pi ar0 w0) st2.epoch.val
           (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt')
             (barPin ps' npin fz st2 (Reads.ofState (seen X W ci σt'
               (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) mv)) ∨
         SrcOff X pi ci ar0 w0 ps' st2.epoch.val
           (barPin ps' npin fz st2 (Reads.ofState (seen X W ci σt'
-            (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) mv))
+            (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) mv)))
     (mc : MovedCross X entryCsr entryCsr' pin c cm ma pw W σs σt σt' pi ci ar0 w0 y
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) psT ps')
     (pf : PendFree ps' ps'.lits (ar2, st2)) (al : AliveIn ar2 ps' st2.epoch)
@@ -1541,6 +1541,7 @@ theorem invBody_event_barrier (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryC
           rwa [hrun] at hi
         exact (iter_barrier_not_gc stp hi' hstp hk).elim)) pre
   classical
+  have ⟨liftAsp, srcRes⟩ := src Zn vn npin fz mv hco hzi mvi hal hpp hsrc
   have hcoB_nf : ∃ npinA : Nat → Option (BitVec 64),
       (∀ x w, npinB x = some w → npinA x = some w) ∧
       BeamcProofs.CertCheck.Walk.CohAtP (CutEnvV X entryCsr' pin (ma pi ar0 w0) Zn' npinB
@@ -1650,7 +1651,7 @@ theorem invBody_event_barrier (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryC
   have srcM : SrcPart X c σs' pi ci ar0 w0 ps' (excVn psT ps' npin vn) (pw pi ar0 w0) st2.epoch.val
       (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') npinC) ∨
       SrcOff X pi ci ar0 w0 ps' st2.epoch.val npinC := by
-    rcases src Zn vn npin fz mv hco hzi mvi hal hpp hsrc with hs | ho
+    rcases srcRes with hs | ho
     · exact .inl (hs.mono_rv fun _ _ ⟨w, hw, hl⟩ => ⟨w, moreC _ _ (pinSlots_of (moreA _ _ hw)), hl⟩)
     · exact .inr (ho.mono_pin fun _ _ hw => moreC _ _ (pinSlots_of (moreA _ _ hw)))
   exact ⟨Zn', excVn psT ps' npin vn, npinC, hcoM, hzi',
@@ -1791,7 +1792,6 @@ theorem invBody_event (gcG : GcGrows) (bgc : BarrierGcGrowsP) {X : CutCtx World}
       BeamcProofs.CertCheck.Walk.InArena (ar2, st2) ∧
       BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena ar) ∧
       BeamcProofs.CertCheck.Extend.NoNewVal (wArena ar) (wArena ar2) ∧
-      LiftAsp X entryCsr' pin cm ma W σt' pi ci ar0 w0 psT ps' step ar2 st2 cur2 ∧
       BarTgt (ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 (pw pi ar0 w0) y psT)
         X entryCsr entryCsr' pin W ci (cm pi ar0 w0) (ma pi ar0 w0) σt σt' X.segs.val[ci.val] y
         (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ar st cur step psT ps' ∧
@@ -1805,21 +1805,22 @@ theorem invBody_event (gcG : GcGrows) (bgc : BarrierGcGrowsP) {X : CutCtx World}
         AliveIn y.1 psT y.2.1.epoch → BeamcProofs.CertCheck.PendPin.PendPinned (pw pi ar0 w0).word y.1 psT npin →
         SrcPart X c σs pi ci ar0 w0 psT vn (pw pi ar0 w0) y.2.1.epoch.val
           (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) npin) →
-        SrcPart X c σs' pi ci ar0 w0 ps' (excVn psT ps' npin vn) (pw pi ar0 w0) st2.epoch.val
+        LiftAsp X entryCsr' pin cm ma W σt' pi ci ar0 w0 psT ps' step ar2 st2 cur2 ∧
+        (SrcPart X c σs' pi ci ar0 w0 ps' (excVn psT ps' npin vn) (pw pi ar0 w0) st2.epoch.val
             (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt')
               (barPin ps' npin fz st2 (Reads.ofState (seen X W ci σt'
                 (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) mv)) ∨
           SrcOff X pi ci ar0 w0 ps' st2.epoch.val
             (barPin ps' npin fz st2 (Reads.ofState (seen X W ci σt'
-              (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) mv)) :
+              (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) mv))) :
     InvBody X entryCsr' pin c cm ma pw W σs' σt' pi ci ar0 w0
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps' := by
   have R0 : Reads := Reads.ofState σt.m
   rcases event_cases hte nobad nofail with ⟨a, o, im, xs, rfl⟩ | ⟨k, rfl⟩ | ⟨a, cc, t, rfl⟩
   · have sm := opens (event_opens R0 hi hte (.inl ⟨_, _, _, _, rfl⟩))
-    obtain ⟨sia, nnv, nnv2, liftAsp, tgt, src⟩ := bar a o im xs rfl
+    obtain ⟨sia, nnv, nnv2, tgt, src⟩ := bar a o im xs rfl
     obtain ⟨pf, al, hctx, tpc⟩ := op (by simp)
-    exact invBody_event_barrier bgc gcG ht hpc hsg hb hi hte fa sia nnv nnv2 tgt liftAsp src (mv (by simp)) pf al hctx sm tpc
+    exact invBody_event_barrier bgc gcG ht hpc hsg hb hi hte fa sia nnv nnv2 tgt src (mv (by simp)) pf al hctx sm tpc
   · have sm := opens (event_opens R0 hi hte (.inr ⟨_, rfl⟩))
     obtain ⟨rfl, tgt⟩ := gc k rfl
     obtain ⟨pf, al, hctx, tpc⟩ := op (by simp)
