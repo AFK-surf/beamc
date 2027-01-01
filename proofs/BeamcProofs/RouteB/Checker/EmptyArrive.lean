@@ -666,7 +666,7 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
               have e := Result.ok_injective hjcc; simp only [Prod.mk.injEq] at e
               cases r2 with
               | Err e2 =>
-                have hp5_eq := BeamcProofs.CertCheck.JccSteps.edge_err hp5
+                have hp5_eq := BeamcProofs.CertCheck.JccSteps.edge_err (first := opt_verify.seg.NONE) (prev := opt_verify.seg.NONE) hp5
                 have hlen := congrArg List.length hk
                 simp only [kinds, List.length_map, List.length_append, List.length_cons, List.length_nil] at hlen
                 rw [← e.2.1, hp5_eq, hlen4, hlen3, hlen2] at hlen
