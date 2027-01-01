@@ -226,7 +226,7 @@ theorem macro_of_event {π' : Nat → Nat} (same : ∀ j < i, π' j = π j) {pi 
     (hy : y.2.2.2.2 = true) {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
     (hc : (P.W g).C ci y.2.2.1.step.val = some cl) {a : SymStep}
     (ha : (P.X g).segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some a)
-    (no : (∃ o, cl.r = .Ok o) ∧ a.kind ≠ .Float ∨ ∃ cd t e, a.kind = .Branch cd t e) : k.2 = R.E k.1 := by
+    (no : (∃ o, cl.r = .Ok o) ∧ a.kind ≠ .Float ∧ a.kind ≠ .End ∨ ∃ cd t e, a.kind = .Branch cd t e) : k.2 = R.E k.1 := by
   have F := S.fn g hg
   have I := F.table.inv ci hs
   have stubB : AtCut P (R.T.st k.1) → ¬ InStub P R.T.st k.1 := fun _ => r.noStub S trav hop
@@ -236,9 +236,58 @@ theorem macro_of_event {π' : Nat → Nat} (same : ∀ j < i, π' j = π j) {pi 
     rcases hop with ⟨h, -⟩ | ⟨h, -⟩
     · exact h
     · exact absurd h he
+  have hcl_n : ∀ n ch cl', tr[i]? = some (n, ch) → (P.W g).C ci n = some cl' → ¬ HandlerClobStep (P.W g) cl' n := by
+    intro n0 ch0 cl0 hst0 hc0 hCl
+    have en0 : n0 = y.2.2.1.step.val := by
+      rcases step_of_trace hT hr.2.2.1 hy with ⟨ch1, h⟩ | h
+      · rw [hst0] at h; exact congrArg Prod.fst (Option.some.inj h)
+      · have := I.lt hc; have := I.cap; omega
+    subst en0
+    obtain rfl := Option.some.inj (hc.symm.trans hc0)
+    obtain ⟨hd, -, b, hb, hkb⟩ := hCl
+    obtain ⟨-, b', hb', same0⟩ := EmptyInner.pushed_step I (fun _ _ hr' => by rw [hd] at hr'; cases hr') ha hc
+    rw [hb] at hb'; cases hb'
+    have hke : a.kind = .Float := by
+      have := same0.1; rw [hkb] at this; cases ha' : a.kind <;> simp [ha'] at this ⊢
+    rcases no with ⟨_, nf, -⟩ | ⟨_, _, _, hb_k⟩
+    · exact nf hke
+    · rw [hb_k] at hke; cases hke
+  have nha : ¬ (e < arr P R.T.st k ∧ HandlerClobArr P R.T.st k) := by
+    rintro ⟨hlt_a, hh⟩
+    have h_arr : arr P R.T.st k = 2 := by
+      have h_cut_np : Cut P R.T.st k ∧ ¬ InProp P R.T.st k := by
+        by_contra h; unfold arr at hlt_a
+        rw [ite_eq_right fun h' => h ⟨h'.1, h'.2.1⟩, ite_eq_right fun h' => h ⟨h'.1, h'.2.1⟩] at hlt_a; omega
+      unfold arr; rw [ite_eq_left ⟨h_cut_np.1, h_cut_np.2, hh⟩]
+    have hcut_k : Cut P R.T.st k := by
+      unfold arr at h_arr; split at h_arr
+      · rename_i h; exact h.1
+      · split at h_arr <;> omega
+    have hc2 : R.Cut (k, 2) := by rw [r.Cut]; exact ⟨hcut_k, h_arr.symm⟩
+    have hp' : InvPath (P.X g) c π i pi ci ar0 w0 tr :=
+      ⟨hr.1, hr.2.1, hr.2.2.1, by have := hr.2.2.2.1; omega, fun j hj => (hr.2.2.2.2 j (by omega)).trans (same j hj)⟩
+    obtain ⟨ch0, hstep0⟩ : ∃ ch0, tr[i]? = some (y.2.2.1.step.val, ch0) := by
+      rcases step_of_trace hT hr.2.2.1 hy with h | h
+      · exact h
+      · have := I.lt hc; have := I.cap; omega
+    by_cases he0 : e = 0
+    · have hnc0 : ¬ R.Cut (k, e) := fun hc0 => by
+        rw [r.Cut] at hc0; have : e = arr P R.T.st k := hc0.2; omega
+      exact hcl_n _ ch0 cl hstep0 hc ((ep pi ci ar0 w0 tr hp' _ ch0 cl hstep0 hc).2.1 he0 hnc0 hc2)
+    · have he1 : e = 1 := by omega
+      have hnc1 : ¬ R.Cut (k, e) := fun hc1 => by
+        rw [r.Cut] at hc1; have : e = arr P R.T.st k := hc1.2; omega
+      obtain ⟨hd, -, b, hb, hkb⟩ := (ep pi ci ar0 w0 tr hp' _ ch0 cl hstep0 hc).2.2.2 he1 hnc1 hc2
+      obtain ⟨-, b', hb', same0⟩ := EmptyInner.pushed_step I (fun _ _ hr' => by rw [hd] at hr'; cases hr') ha hc
+      rw [hb] at hb'; cases hb'
+      have hke : a.kind = .End := by
+        have := same0.1; rw [hkb] at this; cases ha' : a.kind <;> simp [ha'] at this ⊢
+      rcases no with ⟨_, -, ne⟩ | ⟨_, _, _, hb_k⟩
+      · exact ne hke
+      · rw [hb_k] at hke; cases hke
   obtain ⟨-, _, n, ch, _, _, cl', a', h1, -, hc1, lc, hn, ha', -⟩ :=
     EmptySel.empty_next S.facts r.B r.Cut r.E r.abs (EmptyMoved.hnd_of S.prod (τ := EmptyWire.trajOf R)) hg (cutLabels_of (S.facts g hg) F.entry) stubB F.fwd trav hlt hI ep
-      same hr
+      same hr nha hcl_n
   have en : n = y.2.2.1.step.val := by
     rcases step_of_trace hT hr.2.2.1 hy with ⟨ch1, h⟩ | h
     · rw [h1] at h
@@ -496,7 +545,7 @@ theorem event_run {eC' : Nat → BitVec 64}
       (by rw [hn]; exact gc_lt hr hs hT hy ha hk0 I.cap) hc
     obtain rfl := Option.some.inj (ha.symm.trans sT.at_)
     have he : k.2 = R.E k.1 := by
-      refine macro_of_event S r hg hop trav ep hI (fun j hj => push_same j hj) hr hs hT hy hc ha (.inl ⟨?_, ?_⟩)
+      refine macro_of_event S r hg hop trav ep hI (fun j hj => push_same j hj) hr hs hT hy hc ha (.inl ⟨?_, ?_, ?_⟩)
       · rcases AheadStay.quiet_op sT I (T.noErr ci hs) hk0 with st' | ⟨cond, l, ho⟩
         · rcases hk0 with ⟨sp, ro, ke, rm, h⟩ | ⟨imm, args, ro, h⟩
           · have ops : (∃ sym k, cl.op = .CallRt sym k ∧ sym ≠ .Raise) ∨ ∃ n, cl.op = .GrowStack n := by
@@ -513,6 +562,8 @@ theorem event_run {eC' : Nat → BitVec 64}
           · obtain ⟨sb, Bs⟩ := GcStubSite.stub_handed sT I (F.fwd ci hs) h ho
             exact Bs.step_ok
           · exact (jcc_notBif sT I (F.fwd ci hs) h ho).elim
+      · intro h
+        rcases hk0 with ⟨_, _, _, _, h'⟩ | ⟨_, _, _, h'⟩ <;> cases h.symm.trans h'
       · intro h
         rcases hk0 with ⟨_, _, _, _, h'⟩ | ⟨_, _, _, h'⟩ <;> cases h.symm.trans h'
     have next := PlainLand.next_run S r hg trav hop ep hI hp hx hk hl he
@@ -645,6 +696,31 @@ theorem runs_of (SS : SegStat P g) (hopRun : HopRun R g k k') :
           F.entry hop he run stack.2.2.1 stack.1.2 r.keep hs tpc hi hy'
           (fun cl => SilentOp.silent_op r.B r.Cut r.E r.frames r.pc S.thunk (S.facts g hg) T F.entry hop ep hI
             (fun j hj => push_same j hj) (fun _ => run) he pi ci ar0 w0 tr hr hpc hs y psT lits y' cl hT hi hy')
+          (fun cl hc_cl hCl => by
+            obtain ⟨ch0, hstep0⟩ : ∃ ch0, tr[i]? = some (y.2.2.1.step.val, ch0) := by
+              rcases step_of_trace hT hr.2.2.1 hy with h' | h'
+              · exact h'
+              · have := (F.table.inv ci hs).lt hc_cl; have := (F.table.inv ci hs).cap; omega
+            have hp' : InvPath (P.X g) c π i pi ci ar0 w0 tr :=
+              ⟨hr.1, hr.2.1, hr.2.2.1, by have := hr.2.2.2.1; omega, fun j hj => (hr.2.2.2.2 j (by omega)).trans (push_same j hj)⟩
+            obtain ⟨k0', e0'⟩ := k
+            have hE' : e0' = E P R.T.st R.T.len k0' := by rw [← r.E]; exact he
+            by_cases he0 : e0' = 0 ∨ R.Cut (k0', e0')
+            · rcases (ep pi ci ar0 w0 tr hp' _ ch0 cl hstep0 hc_cl).1 he0 with h' | h' | ⟨-, hcut⟩ | ⟨-, hcut⟩ | h'
+              · subst h'
+                obtain ⟨ch0', hch0'⟩ := EmptyMoved.armRun_head hr.2.2.1.2.2
+                have := congrArg Prod.fst (Option.some.inj (hch0'.symm.trans hstep0))
+                obtain ⟨-, -, hj, -⟩ := hCl; omega
+              · obtain ⟨-, -, hj, -⟩ := hCl; omega
+              · rw [r.Cut] at hcut; have h1 : e0' + 1 = arr P R.T.st k0' := hcut.2
+                have hle : arr P R.T.st k0' ≤ E P R.T.st R.T.len k0' := by unfold E; exact Nat.le_add_right _ _
+                omega
+              · rw [r.Cut] at hcut; have h1 : e0' + 2 = arr P R.T.st k0' := hcut.2
+                have hle : arr P R.T.st k0' ≤ E P R.T.st R.T.len k0' := by unfold E; exact Nat.le_add_right _ _
+                omega
+              · obtain ⟨-, ⟨cond, l, hop'⟩, -⟩ := hCl; exact (h'.2.1.ne_jcc cond l hop').elim
+            · push Not at he0
+              exact ((ep pi ci ar0 w0 tr hp' _ ch0 cl hstep0 hc_cl).2.2.1 he0.1 he0.2).2.2 hCl)
           view).2) ent
     · have hb := hI pi ci ar0 w0 tr hr.1 hr.2.1 hr.2.2.1 (by have := hr.2.2.2.1; omega)
         (fun j hj => (hr.2.2.2.2 j (by omega)).trans (push_same j hj)) y psT lits hT fa vu hy
