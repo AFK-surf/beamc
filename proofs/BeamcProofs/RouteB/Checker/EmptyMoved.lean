@@ -750,7 +750,7 @@ theorem hnd_of (hP : MacroWindow.ProducerOf P) {τ : Traj (edgeW P mabi) s0} :
   cases heq_h1
   rw [f8] at hst
   rw [hnoStub] at hst
-  cases hst
+  cases Result.ok_injective hst
 
 /-- **`BoundaryOwes` of a followed run** whose empty steps are EMPTY-STEPS' (`EmptySteps.E`): left is T6's
 `stubB`, outside the propagation codes. -/
