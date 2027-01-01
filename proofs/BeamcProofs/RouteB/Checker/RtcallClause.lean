@@ -620,7 +620,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
             cases sym with
             | Yield => exact absurd rfl hy
             | GcAlloc => exact absurd rfl hg'
-            case ApplyMfa =>
+            | ApplyMfa =>
               rcases hr : cl.r with op' | err
               · cases op' with
                 | Step kind ws =>
@@ -644,7 +644,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
                     ⟨-, hp⟩ | ⟨_, _, _, e', -⟩
                   · rw [hp]
                   · cases e'
-            case ApplyFun =>
+            | ApplyFun =>
               rcases hr : cl.r with op' | err
               · cases op' with
                 | Step kind ws =>
@@ -664,7 +664,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
                     ⟨-, hp⟩ | ⟨_, _, _, e', -⟩
                   · rw [hp]
                   · cases e'
-            case Raise =>
+            | Raise =>
               unfold mach_verify.segprod.one_op at e
               dsimp only at e
               obtain ⟨b_r, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
@@ -711,7 +711,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
                       obtain ⟨_, -, hr1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr1
                       rw [← Result.ok_injective hr1] at h; cases h
                   | inCall lo hb same _ => exact (hn_bar lo _ hb same).elim
-            case Send =>
+            | Send =>
               unfold mach_verify.segprod.one_op at e
               dsimp only at e
               obtain ⟨i, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
@@ -725,7 +725,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
               obtain ⟨v, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
               have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'
               rw [← e'.2.1]
-            case BifCmp =>
+            | BifCmp =>
               have hcl_eq : mach_verify.segprod.one_op cl.pB (P.W g).mf (P.W g).sigs (P.W g).atoms cl.arB
                   (.CallRt .BifCmp n') cl.pos cl.sp cl.start cl.onPath cl.first cl.prev cl.sub =
                   ok (cl.r, cl.pA, cl.arA, cl.sp', cl.onPath', cl.first', cl.prev', cl.sub') := hsym ▸ cl.eq
@@ -765,7 +765,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
                         cl.first', cl.prev', cl.sub') := by
                       simpa [h0, h1] using hcl_eq
                     have e'' := Result.ok_injective e'; simp only [Prod.mk.injEq] at e''; rw [← e''.2.1]
-            all_goals
+            | _ =>
               unfold mach_verify.segprod.one_op at e
               dsimp only at e
               obtain ⟨⟨r0, p1, ar1⟩, hx, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
