@@ -204,4 +204,45 @@ theorem runFactsRel_followed_cut (R0 : Reads)
     (resettlesCut_of M (settles_of_cut S0.prod at' can))
     guarded dead
 
+/-- On an infinite run, from any boundary `D.At k K ...` there is a strictly later boundary `k'`
+connected by a nonempty `RelSeg srcEdge σ m y σ'` (`0 < m`) with preserved trace accounting. -/
+theorem at_moves_seg {S World : Type} {edge : S → Trace → S → Prop}
+    {ends : S → Trace → Final → Prop}
+    {srcEdge : State World → Trace → State World → Prop}
+    {srcEnds : State World → Trace → Final → Prop}
+    {s0 : S} {σ0 : State World} {τ : Traj edge s0}
+    {D : BoundariesCut edge ends srcEdge srcEnds σ0 τ}
+    (M : MacroStepsCut D) (inf : τ.len = none) :
+    ∀ (w : D.W) {k K trace σ o}, D.At k K trace σ o w →
+      ∃ k' m y σ' o' w', k < k' ∧ 0 < m ∧ RelSeg srcEdge σ m y σ' ∧
+        D.At k' (K + m) (trace ++ y) σ' o' w' := by
+  intro w
+  refine D.wf.induction (C := fun w => ∀ {k K trace σ o}, D.At k K trace σ o w →
+      ∃ k' m y σ' o' w', k < k' ∧ 0 < m ∧ RelSeg srcEdge σ m y σ' ∧
+        D.At k' (K + m) (trace ++ y) σ' o' w') w ?_
+  intro w ih k K trace σ o ⟨p, r, e⟩
+  obtain ⟨k', hk, hB', hno⟩ := M.later inf k
+  have hin' : InLen τ.len k' := fun m e => by rw [inf] at e; cases e
+  obtain ⟨n, y, σ', o', w', q, r', e', hw⟩ := D.next r hk hB' hno hin'
+  have hat' : D.At k' (K + n) (trace ++ y) σ' o' w' := by
+    refine ⟨p.append q, r', ?_⟩
+    have hsplit : runEvents τ.ev k' =
+        runEvents τ.ev k ++ runEvents (fun i => τ.ev (k + i)) (k' - k) := by
+      have hk' : k' = k + (k' - k) := by omega
+      conv_lhs => rw [hk']
+      exact runEvents_add τ.ev k (k' - k)
+    rw [hsplit, BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, e,
+      ← BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, List.append_assoc,
+      List.append_assoc, BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append trace,
+      BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append trace, e']
+  by_cases hn : n = 0
+  · subst hn
+    have hdec := hw rfl
+    obtain ⟨k'', m, y', σ'', o'', w'', hk'', hm, q', hat''⟩ := ih w' hdec hat'
+    have hq_nil : σ = σ' ∧ y = [] := by cases q with | nil _ => exact ⟨rfl, rfl⟩
+    obtain ⟨rfl, rfl⟩ := hq_nil
+    refine ⟨k'', m, y', σ'', o'', w'', Nat.lt_trans hk hk'', hm, q', ?_⟩
+    simpa only [Nat.add_zero, List.append_nil] using hat''
+  · exact ⟨k', n, y, σ', o', w', hk, Nat.pos_of_ne_zero hn, q, hat'⟩
+
 end BeamcProofs.Top.CutSelHopSync
