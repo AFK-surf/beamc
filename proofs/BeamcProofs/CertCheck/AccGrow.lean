@@ -22,13 +22,13 @@ variable {World : Type} {X : CutCtx World} {pi ci : Usize} {ar0 : BeamcCore.Opt.
 theorem tgtAt_fine (hA : Accepted X pi ci ar0 w0) (ht : TgtAt X pi ci ar0 w0 i y psT lits) :
     BeamcProofs.CertCheck.WalkNext.Fine y := by
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hsm, hbf, hw⟩ := ht
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont, smf_allow, hsr, hal, hpr, htr, hsm, hbf, hbc, hsmf, hw⟩ := ht
   cases hw with
   | refl => exact .inl rfl
-  | event _ _ => exact .inl rfl
+  | event _ _ _ => exact .inl rfl
   | iter h0 hi =>
     obtain ⟨_, _, z, hz, fz⟩ := BeamcProofs.CertCheck.WalkNext.tgtAt_next hA
-      ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hsm, hbf, h0⟩ (iter_running hi)
+      ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont, smf_allow, hsr, hal, hpr, htr, hsm, hbf, hbc, hsmf, h0⟩ (iter_running hi)
     have e := Result.ok_injective (Eq.trans (Eq.symm hi) hz)
     simp only [ControlFlow.cont.injEq] at e
     exact e ▸ fz
@@ -39,7 +39,7 @@ theorem grow_of_accepted (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht : Tg
   have fy := tgtAt_fine hA ht
   obtain ⟨_, _, _, _, hP, -⟩ := hA
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, hsr, -, hpr, htr, hsm, hbf, hw⟩ := ht
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont, smf_allow, hsr, -, hpr, htr, hsm, hbf, hbc, hsmf, hw⟩ := ht
   obtain ⟨homes, ar1, hch, -⟩ := BeamcProofs.CertCheck.HomesStart.startRun_homes hsr
   have g1 := BeamcProofs.CertCheck.BootRun.csr_home_nodes_grows hch
   have g13 := BeamcProofs.CertCheck.StartGrows.startGrows X ci.val ar0 w0 w1 ar3 st env rd lits hsr homes ar1 hch

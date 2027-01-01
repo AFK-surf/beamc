@@ -56,10 +56,10 @@ theorem SrcStart.det {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt
     (h : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) (h' : SrcStart X pi ci ar0 w0 arS0' psS0' wS0') :
     arS0' = arS0 ∧ psS0' = psS0 ∧ wS0' = wS0 := by
   obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, lits, ar4, br, bf, tr, ar5, st3, ps, cur,
-    tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, al, hsr, hal, hpr, htr, hsm, hbf, hloop, hmem, hh1,
+    tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, al, bar_cont, smf_allow, hsr, hal, hpr, htr, hsm, hbc, hsmf, hbf, hloop, hmem, hh1,
     hst0, hh2, hrm, rfl, rfl⟩ := h
   obtain ⟨hpc', hpx', hsg', w1', ar3', st', stM', env', rd', lits', ar4', br', bf', tr', ar5', st3', ps', cur',
-    tend', mem', ar6', st4', heap', st5', heap0', st0', st6', room', al', hsr', hal', hpr', htr', hsm', hbf',
+    tend', mem', ar6', st4', heap', st5', heap0', st0', st6', room', al', bar_cont', smf_allow', hsr', hal', hpr', htr', hsm', hbc', hsmf', hbf',
     hloop', hmem', hh1', hst0', hh2', hrm', rfl, rfl⟩ := h'
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := startRun_det hsr hsr'
   obtain rfl := AliveRun.det hal hal'
@@ -68,6 +68,8 @@ theorem SrcStart.det {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt
   obtain ⟨rfl, rfl⟩ := e1
   obtain rfl := Result.ok_injective (htr.symm.trans htr')
   obtain rfl := Result.ok_injective (hsm.symm.trans hsm')
+  obtain rfl := Result.ok_injective (hbc.symm.trans hbc')
+  obtain rfl := Result.ok_injective (hsmf.symm.trans hsmf')
   obtain rfl := Result.ok_injective (hbf.symm.trans hbf')
   have e2 := Result.ok_injective (hloop.symm.trans hloop')
   simp only [Prod.mk.injEq, true_and] at e2
@@ -110,7 +112,7 @@ theorem src_walk_of_path {X : CutCtx World} {pi ci : Std.Usize}
       BeamcProofs.RouteB.Checker.ArenaFrame.Fr arE a := by
   have h0 := h
   obtain ⟨hpcl, hpxl, hsegl, hkl, ar4, w1, st, stM, env, rd, lits, bf, ar3, br, ar5, w2, st3, ps, cur,
-    tend, mem, -, -, -, -, -, -, -, -, trs, al, hsr, hal, hsm, hloop, -, -, -, hbf, hpr, htr, hmem, -⟩ :=
+    tend, mem, -, -, -, -, -, -, -, -, trs, al, bar_cont, smf_allow, hsr, hal, hsm, hbc, hsmf, hloop, -, -, -, hbf, hpr, htr, hmem, -⟩ :=
     path_valid_start h0
   unfold certcheck_mach.path_check.path at h
   pb h as pc with hpc
@@ -151,6 +153,8 @@ theorem src_walk_of_path {X : CutCtx World} {pi ci : Std.Usize}
   · change ok _ = _ at h; ok_inj h; exact absurd h.1 valid_ne_sync'.symm
   pb h as tr' with htr'
   pb h as stM' with hsm'
+  pb h as bar_cont with hbc'
+  pb h as smf_allow with hsmf'
   pb h as ⟨ar5', work2, pc1, st3', code1, ps', cur', tend'⟩ with hloop'
   have hpc1 := BeamcProofs.CertCheck.PathRank.path_loop1_pc hloop'
   simp only at hpc1
@@ -177,8 +181,8 @@ theorem src_walk_of_path {X : CutCtx World} {pi ci : Std.Usize}
       ⟨alive0, ar1a, hal0, vraw, hvraw, h1⟩, hheap, hv11, rfl, hl, hv12, hv13, hv14, hv15, hsf⟩
   refine ⟨hpcl, hpxl, ar7, _, work2, fo, ar8, ps1, work3,
     ⟨hpcl, hpxl, hsegl, work1, ar40, _, stM', v13, v15, l1, ar4', br', v12, tr', ar5', st3', ps', cur', tend',
-      v16, ar7, stH, hpv, stH2, hp0, st0, stH3, rm, al', hstart,
-      ⟨hkl, homes, ar1, alive0, ar1a, hhomes, hal0, hal'⟩, hpr', htr', hsm', hv12, hloop', hv16, hh1, hst0, hh2, hh3,
+      v16, ar7, stH, hpv, stH2, hp0, st0, stH3, rm, al', bar_cont, smf_allow, hstart,
+      ⟨hkl, homes, ar1, alive0, ar1a, hhomes, hal0, hal'⟩, hpr', htr', hsm', hbc', hsmf', hv12, hloop', hv16, hh1, hst0, hh2, hh3,
       rfl, rfl⟩, hsrc, ?_, ?_, ?_⟩
   · intro e he
     subst he

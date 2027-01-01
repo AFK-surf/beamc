@@ -287,7 +287,8 @@ theorem call_at (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : CallStat X)
           ok ((opt_verify.VALID, none), ar2, st2, ps', cur2) → Facts ar2 →
         (AtTail X σ1 ↔ LeftAt X c pi ci ar0 w0 ps'.bars.val.length) ∧
         EventPrem X entryCsr entryCsr' pin c cm ma pw W σs σ' σt σt' pi ci ar0 w0 X.segs.val[ci.val]
-          (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y psT ps' ar st cur ev' ar2 st2 cur2 := by
+          (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y psT ps' ar st cur ev' ar2 st2 cur2 ∧
+        CallPostBack X entryCsr pin c cm ma pw W σs σ' σt σt' pi ci ar0 w0 y psT ps' st2 cur2 ar2 ev' := by
   obtain ⟨pi, ci, ar0, w0, tr, hr⟩ := run_of_listed hP acc hp hext hlt
   obtain ⟨hpc, hsg, -⟩ := id hr.2.2.1
   obtain ⟨moves, hm⟩ := src_of_run hP hp hext hr hsg
@@ -338,7 +339,7 @@ theorem srcMove_of (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : CallStat
         simp [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, er1, her]
       refine ⟨σ', List.append tr1 e, her, ?_, fun _ => ⟨hA', ?_, fun pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev'
         ps' ar2 st2 cur2 ht hb hi hte fa => (evt pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev' ps' ar2 st2 cur2
-          ht hb hi hte fa).2⟩, fun h => absurd hlt h⟩
+          ht hb hi hte fa).2.1⟩, fun h => absurd hlt h⟩
       · rw [if_pos rfl]
         exact srcPlus_of run hres
       · intro pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi hy'

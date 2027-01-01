@@ -405,7 +405,29 @@ theorem stepOb_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi} {paths
     {pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets}
     {Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop}
     (gcG : GcGrows) (pfI : PendFreeIter X) (hCB : ∀ x, Cut x → B x.1 ∧ x.2 ≤ E x.1) (hop : StepHop X mabi T B Cut E W cm ma pw paths)
-    (src : StepSrc X mabi T B Cut E W cm ma pw paths Exit) :
+    (src : StepSrc X mabi T B Cut E W cm ma pw paths Exit)
+    (postBar : ∀ k0 entryCsr pin c π i σs σt',
+      ∀ pi ci ar0 w0 tr, InvPath X c π (i + 1) pi ci ar0 w0 tr →
+      ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
+        (hs : ci.val < X.segs.val.length)
+        y psT lits ar st cur ev ps' ar2 st2 st3 cur2 bar_cont rd smf_allow,
+      TgtAt X pi ci ar0 w0 i y psT lits →
+      BeamcProofs.RouteB.Checker.Walk.Iter X.segs.val[ci.val]
+        (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y
+        (ar, st, cur, ev, false) →
+      certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur ev =
+        ok ((opt_verify.VALID, none), ar2, st2, ps', cur2) →
+      certcheck_mach.path_check.barrier_conts X.f X.cert.cut.paths.val[pi.val]
+        X.cert.paths.val[pi.val] = ok bar_cont →
+      certcheck_mach.path_check.smf_allow_vals X.f X.cert.cut.paths.val[pi.val]
+        (alloc.vec.Vec.deref rd) = ok smf_allow →
+      BeamcProofs.CertCheck.SrcMustFacts.postEv X.f (alloc.vec.Vec.deref bar_cont)
+        (alloc.vec.Vec.deref smf_allow) ar2 st st2 ev st3 →
+      BeamcProofs.CertCheck.Walk.Facts ar2 →
+      InvBody X entryCsr pin c (cm k0) (ma k0) (pw k0) W σs σt' pi ci ar0 w0
+        (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps' →
+      InvBody X entryCsr pin c (cm k0) (ma k0) (pw k0) W σs σt' pi ci ar0 w0
+        (ar2, st3, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps') :
     StepOb (cutChecked X mabi paths M cutRank T B Cut E W cm ma pw Exit) := by
   rintro c π i σs k ev k' ⟨k0, eC, pin, htv, hat, hI, hA⟩ hex hstep
   obtain ⟨p, hp, hext, hnc, harm, opens, hhop⟩ := hop k0 eC pin c π i σs k ev k' htv hat hI hex hstep
@@ -420,7 +442,11 @@ theorem stepOb_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi} {paths
     refine ⟨k0, eC, pin, ?_, (hnc hlt).2, inv_step hI' gcG pfI
       (fun pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi fa _ => hhop pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi fa)
       (fun pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi hy' =>
-        ⟨sil pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi hy', rfl⟩) opens evt, hA'⟩
+        ⟨sil pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi hy', rfl⟩) opens
+      (fun pi ci ar0 w0 tr hr hpc hpx hs y psT lits ar st cur ev ps' ar2 st2 st3 cur2 bar_cont rd smf_allow ht hb hi hte hbc hsmf _ hp fa sm =>
+        postBar k0 eC pin c (push π i (p.choice i)) i σs' (T.st k'.1)
+          pi ci ar0 w0 tr hr hpc hpx hs y psT lits ar st cur ev ps' ar2 st2 st3 cur2 bar_cont rd smf_allow
+          ht hi hte hbc hsmf hp fa (evt pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hb hi hte fa sm)), hA'⟩
     rcases hm with hm | ⟨kr, hr, rfl, -⟩
     · exact .hop htv hm (hnc hlt).1
     · exact .call htv hr (hnc hlt).1

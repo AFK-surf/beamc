@@ -407,7 +407,7 @@ theorem barrier_next (R0 : Reads) (hA : Accepted X pi ci ar0 w0) (ct : PathTrace
     simp [srcAt, hn, hb]
   obtain ⟨y', psT', lits', ar, st, cur, step, op, imm, args, ar2, st2, cur2, ps', ht', hr', -, -, hi, hte, fa2⟩ :=
     barrier_of_src hA ct hlt hpc hsg hsrc
-  obtain ⟨x0, ps0, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hsg ht ht'
+  obtain ⟨x0, ps0, _, _, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hsg ht ht'
   obtain ⟨e1, e2⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ w w' hr hr'
   rw [e1] at hi
   rw [e2] at hte

@@ -399,8 +399,8 @@ theorem tgtAt_after {X : CutCtx World} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_
     (hi : Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y z)
     (rz : z.2.2.2.2 = true) : TgtAt X pi ci ar0 w0 (i + 1) z psT lits ∧ i + 1 < tr.length := by
   have hT' : TgtAt X pi ci ar0 w0 (i + 1) z psT lits := by
-    obtain ⟨a, b, c, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5, h6, w⟩ := hT
-    exact ⟨a, b, c, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5, h6, .iter w hi⟩
+    obtain ⟨a, b, c, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, al, bc, sa, h1, h2, h3, h4, h5, h6, h7, h8, w⟩ := hT
+    exact ⟨a, b, c, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, al, bc, sa, h1, h2, h3, h4, h5, h6, h7, h8, .iter w hi⟩
   refine ⟨hT', ?_⟩
   rcases EmptyMoved.step_of_trace hT' ht rz with ⟨_, h⟩ | hn
   · exact (List.getElem?_eq_some_iff.mp h).1

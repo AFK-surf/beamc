@@ -43,25 +43,33 @@ theorem push_val {α : Type} {v w : alloc.vec.Vec α} {x : α} (h : alloc.vec.Ve
 abbrev RState := WState × certcheck_mach.path_check.P
 
 /-- One step of the target walk: an iteration, or an accepted event that does not end it. -/
-inductive MStep (s : opt_verify.seg.Segment) (choices : Slice Std.U32) : RState → RState → Prop
-  | iter {y z ps} : Iter s choices y z → MStep s choices (y, ps) (z, ps)
-  | event {ar st cur ev ps ar2 st2 ps1 cur2} :
+inductive MStep (s : opt_verify.seg.Segment) (choices : Slice Std.U32)
+    (f : BeamcCore.Opt.ssa.SsaFunction)
+    (bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize))
+    (smf_allow : Slice Bool) : RState → RState → Prop
+  | iter {y z ps} : Iter s choices y z → MStep s choices f bar_cont smf_allow (y, ps) (z, ps)
+  | event {ar st cur ev ps ar2 st2 st3 ps1 cur2} :
       certcheck_mach.path_check.tgt_event ar s st ps cur ev =
         ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2) →
-      MStep s choices ((ar, st, cur, ev, false), ps)
-        ((ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps1)
+      BeamcProofs.CertCheck.SrcMustFacts.postEv f bar_cont smf_allow ar2 st st2 ev st3 →
+      MStep s choices f bar_cont smf_allow ((ar, st, cur, ev, false), ps)
+        ((ar2, st3, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps1)
 
 variable {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
+  {f : BeamcCore.Opt.ssa.SsaFunction}
+  {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+  {smf_allow : Slice Bool}
 
 theorem rtg_of_walkRun {x0 : WState} {ps0 : certcheck_mach.path_check.P} {n : Nat} {y : WState}
-    {ps : certcheck_mach.path_check.P} (h : WalkRun s choices x0 ps0 n y ps) :
-    Relation.ReflTransGen (MStep s choices) (x0, ps0) (y, ps) := by
+    {ps : certcheck_mach.path_check.P} (h : WalkRun s choices f bar_cont smf_allow x0 ps0 n y ps) :
+    Relation.ReflTransGen (MStep s choices f bar_cont smf_allow) (x0, ps0) (y, ps) := by
   induction h with
   | refl => exact .refl
   | iter _ hi ih => exact ih.tail (.iter hi)
-  | event _ ht ih => exact ih.tail (.event ht)
+  | event _ ht hp ih => exact ih.tail (.event ht hp)
 
-theorem MStep.det {a b c : RState} (h1 : MStep s choices a b) (h2 : MStep s choices a c) : b = c := by
+theorem MStep.det {a b c : RState}
+    (h1 : MStep s choices f bar_cont smf_allow a b) (h2 : MStep s choices f bar_cont smf_allow a c) : b = c := by
   cases h1 with
   | iter h =>
     cases h2 with
@@ -69,31 +77,34 @@ theorem MStep.det {a b c : RState} (h1 : MStep s choices a b) (h2 : MStep s choi
       have e := Result.ok_injective (h.symm.trans h')
       simp only [ControlFlow.cont.injEq] at e
       rw [e]
-    | event _ => have := iter_running h; cases this
-  | event h =>
+    | event _ _ => have := iter_running h; cases this
+  | event h hp =>
     cases h2 with
     | iter h' => have := iter_running h'; cases this
-    | event h' =>
+    | event h' hp' =>
       have e := Result.ok_injective (h.symm.trans h')
       simp only [Prod.mk.injEq, true_and] at e
       obtain ⟨rfl, rfl, rfl, rfl⟩ := e
+      have hst := BeamcProofs.CertCheck.SrcMustFacts.postEv_det hp hp'
+      subst hst
       rfl
 
 /-- The `End` event ends the walk. -/
 theorem end_stuck {ar st cur stp e ps} (d : RState) :
-    ¬ MStep s choices ((ar, st, cur, .End stp e, false), ps) d := by
+    ¬ MStep s choices f bar_cont smf_allow ((ar, st, cur, .End stp e, false), ps) d := by
   intro h
   cases h with
   | iter h => have := iter_running h; cases this
-  | event h =>
+  | event h _ =>
     unfold certcheck_mach.path_check.tgt_event at h
     have e := Result.ok_injective h
     simp at e
 
 /-- **The rest of the walk** from a state it reached. -/
-theorem rtg_rest {a b c : RState} (h1 : Relation.ReflTransGen (MStep s choices) a b)
-    (h2 : Relation.ReflTransGen (MStep s choices) a c) (stuck : ∀ d, ¬ MStep s choices c d) :
-    Relation.ReflTransGen (MStep s choices) b c := by
+theorem rtg_rest {a b c : RState} (h1 : Relation.ReflTransGen (MStep s choices f bar_cont smf_allow) a b)
+    (h2 : Relation.ReflTransGen (MStep s choices f bar_cont smf_allow) a c)
+    (stuck : ∀ d, ¬ MStep s choices f bar_cont smf_allow c d) :
+    Relation.ReflTransGen (MStep s choices f bar_cont smf_allow) b c := by
   induction h1 using Relation.ReflTransGen.head_induction_on with
   | refl => exact h2
   | head hs _ ih =>
@@ -101,6 +112,35 @@ theorem rtg_rest {a b c : RState} (h1 : Relation.ReflTransGen (MStep s choices) 
     rcases Relation.ReflTransGen.cases_head h2 with e | ⟨d', h', r'⟩
     · subst e; exact absurd hs (stuck _)
     · rw [MStep.det hs h']; exact r'
+
+/-- **Peel an iteration + event step off a walk** that already knows its `tgt_event` result, recovering
+the `postEv` witness and the remainder of the walk. -/
+theorem rtg_rest_event {y : WState} {psT : certcheck_mach.path_check.P} {c : RState}
+    (run : Relation.ReflTransGen (MStep s choices f bar_cont smf_allow) (y, psT) c)
+    {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState}
+    {cur : certcheck_mach.Cursor} {ev : certcheck_mach.Ev}
+    (hi : Iter s choices y (ar, st, cur, ev, false))
+    {ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st2 : certcheck_mach.MState}
+    {ps' : certcheck_mach.path_check.P} {cur2 : certcheck_mach.Cursor}
+    (hte : certcheck_mach.path_check.tgt_event ar s st psT cur ev =
+      ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
+    (ne1 : c ≠ (y, psT)) (ne2 : c ≠ ((ar, st, cur, ev, false), psT)) :
+    ∃ st3, BeamcProofs.CertCheck.SrcMustFacts.postEv f bar_cont smf_allow ar2 st st2 ev st3 ∧
+      Relation.ReflTransGen (MStep s choices f bar_cont smf_allow)
+        ((ar2, st3, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps') c := by
+  rcases Relation.ReflTransGen.cases_head run with e | ⟨d1, hs1, r1⟩
+  · exact absurd e.symm ne1
+  · have hd1 : d1 = ((ar, st, cur, ev, false), psT) := MStep.det hs1 (.iter hi)
+    subst hd1
+    rcases Relation.ReflTransGen.cases_head r1 with e2 | ⟨d2, hs2, r2⟩
+    · exact absurd e2.symm ne2
+    · cases hs2 with
+      | iter hi2 => have := iter_running hi2; cases this
+      | event hte2 hp2 =>
+        have e := Result.ok_injective (hte2.symm.trans hte)
+        simp only [Prod.mk.injEq, true_and] at e
+        obtain ⟨rfl, rfl, rfl, rfl⟩ := e
+        exact ⟨_, hp2, r2⟩
 
 /-! ## What an event does to the record -/
 
@@ -503,14 +543,14 @@ theorem tgt_event_gcs {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
       fun _ he => by (cases he)⟩
 
 /-- The record's collections along the walk: none is dropped. -/
-theorem run_gcs {a b : RState} (h : Relation.ReflTransGen (MStep s choices) a b) :
+theorem run_gcs {a b : RState} (h : Relation.ReflTransGen (MStep s choices f bar_cont smf_allow) a b) :
     ∀ g ∈ a.2.gc_epochs.val, g ∈ b.2.gc_epochs.val := by
   induction h with
   | refl => exact fun _ hg => hg
   | tail _ hs ih =>
     cases hs with
     | iter _ => exact ih
-    | event ht => exact fun g hg => (tgt_event_gcs ht).1 g (ih g hg)
+    | event ht _ => exact fun g hg => (tgt_event_gcs ht).1 g (ih g hg)
 
 /-- A barrier adds no literal. -/
 theorem barrier_lits_sub (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
@@ -706,7 +746,7 @@ theorem event_rec {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
 
 /-- **The record along the walk**, from a state whose record is in epoch `e0`. -/
 theorem run_rec (R : BeamcProofs.SsaSym.W.Reads) {a b : RState}
-    (h : Relation.ReflTransGen (MStep s choices) a b) (g : Good b.1) {e0 : Nat} (h0 : EvEp a.1 e0)
+    (h : Relation.ReflTransGen (MStep s choices f bar_cont smf_allow) a b) (g : Good b.1) {e0 : Nat} (h0 : EvEp a.1 e0)
     (r0 : RecOk e0 a.2) :
     ∃ e, e0 ≤ e ∧ EvEp b.1 e ∧ RecOk e b.2 ∧ RecLater e0 a.2 b.2 := by
   induction h with
@@ -716,7 +756,10 @@ theorem run_rec (R : BeamcProofs.SsaSym.W.Reads) {a b : RState}
     | iter hi =>
       obtain ⟨e, le, he, hr, hl⟩ := ih (.inl (iter_running hi))
       exact ⟨e, le, iter_evEp R hi g he, hr, hl⟩
-    | @event ar st cur ev ps ar2 st2 ps1 cur2 ht =>
+    | @event ar st cur ev ps ar2 st2 st3 ps1 cur2 ht hp =>
+      have hof := (BeamcProofs.CertCheck.SrcMustFacts.postEv_pbf hp).frame
+      unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hof
+      rw [hof]
       have hb : ∀ k, ev = .Bad k → k = opt_verify.VALID := by
         intro k hk
         subst hk

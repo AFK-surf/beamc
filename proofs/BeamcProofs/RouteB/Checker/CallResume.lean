@@ -221,12 +221,24 @@ theorem facts_next {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 :
     (by have := hr.2.2.2.1; omega)
   obtain ⟨y', ps1, lits1, ht', hr', fa', -⟩ := BeamcProofs.RouteB.Checker.WalkPos.tgtAt_facts hr.2.1 hr.2.2.1 (i + 1)
     hr.2.2.2.1
-  obtain ⟨x0, ps0, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hsg ht ht'
-  obtain ⟨rfl, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 (i + 1) _ _ _ _ ((w.iter hi).event hte) w' rfl hr'
-  obtain ⟨x1, ps1, h1, z, z'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hsg ht ht0
-  obtain ⟨rfl, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h1 i _ _ _ _ z z'
-    (BeamcProofs.RouteB.Checker.Walk.iter_running hi) hr0
-  exact ⟨fa0, vu0, fa'⟩
+  obtain ⟨x0, ps0, bar_cont, smf_allow, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hsg ht ht'
+  rcases BeamcProofs.CertCheck.CutWalk.WalkRun.succ_inv h0 w' with
+    ⟨z, hz, hiz⟩ | ⟨z, a1, s1, c1, e1, q1, hz, hiz, a2, s2, s3, c2, hte1, -, rfl⟩
+  · obtain ⟨rfl, rfl⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ w hz
+      (BeamcProofs.RouteB.Checker.Walk.iter_running hi) (BeamcProofs.RouteB.Checker.Walk.iter_running hiz)
+    rw [BeamcProofs.CertCheck.RetWord.iter_det hi hiz] at hr'; cases hr'
+  · obtain ⟨rfl, rfl⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ w hz
+      (BeamcProofs.RouteB.Checker.Walk.iter_running hi) (BeamcProofs.RouteB.Checker.Walk.iter_running hiz)
+    have e := BeamcProofs.CertCheck.RetWord.iter_det hi hiz
+    simp only [Prod.mk.injEq, and_true] at e
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := e
+    rw [hte] at hte1
+    simp only [Result.ok.injEq, Prod.mk.injEq, true_and] at hte1
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := hte1
+    obtain ⟨x1, ps1, _, _, h1, z0, z0'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hsg ht ht0
+    obtain ⟨rfl, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h1 i _ _ _ _ z0 z0'
+      (BeamcProofs.RouteB.Checker.Walk.iter_running hi) hr0
+    exact ⟨fa0, vu0, fa'⟩
 
 /-- **The target's half of `CallRuns`**, at every accepted run of the call's step, the machine back at `σt'`. -/
 def TgtRuns (X : CutCtx World) (entryCsr entryCsr' : Nat → BitVec 64) (pin : EntryPin) (c : Nat)

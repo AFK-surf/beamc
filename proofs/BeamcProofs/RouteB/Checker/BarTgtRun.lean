@@ -488,12 +488,28 @@ theorem barTgt_at (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) (r
   have gy : Grow (y.1, y.2.1) (ar, st) := iter_grow H.iter (good_of_event H.event)
   have gEv : Grow (ar, st) (ar2, st2) := tgt_event_grow (barGrows gcG) H.event
   -- the walk after the event
-  have hT1 : TgtAt (P.X g) pi ci ar0 w0 (i + 1) (restart ar2 st2 cur2) ps' lits := by
-    obtain ⟨a1, b1, c1, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5, h6, w⟩ := H.tgt
-    exact ⟨a1, b1, c1, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5, h6,
-      .event (.iter w H.iter) H.event⟩
+  have hT1_ex : ∃ st3, TgtAt (P.X g) pi ci ar0 w0 (i + 1) (restart ar2 st3 cur2) ps' lits ∧
+      st3.epoch = st2.epoch ∧ BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged st2 st3 := by
+    have hpx' : pi.val < (P.X g).cert.paths.val.length := H.tgt.choose_spec.choose
+    obtain ⟨arS0, psS0, wS0, hs0⟩ := BeamcProofs.CertCheck.CutWalk.srcStart_of_accepted_gen hA
+    obtain ⟨bv, sa, st3, hbc, hsa_ex, hp, -⟩ :=
+      BeamcProofs.CertCheck.MovedRec.postEv_of_tgt_event H.tgt hs0 H.hpc hpx' hs H.iter H.event
+    obtain ⟨_, _, _, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, al, bc0, sa0, hsr, hal, hpr, htr, hsm, hbf, hbc0, hsa0, w⟩ := H.tgt
+    rw [hbc] at hbc0; simp only [Result.ok.injEq] at hbc0; subst hbc0
+    obtain ⟨w1s, ar3s, st0s, envs, rds, litss, hsrs, hsas⟩ := hsa_ex
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := BeamcProofs.CertCheck.CutWalk.startRun_det hsrs hsr
+    rw [hsa0] at hsas; simp only [Result.ok.injEq] at hsas; subst sa
+    have hof := (BeamcProofs.CertCheck.SrcMustFacts.postEv_pbf hp).frame
+    exact ⟨st3, ⟨H.hpc, hpx', hs, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, al, bv, sa0,
+      hsr, hal, hpr, htr, hsm, hbf, hbc, hsa0, .event (.iter w H.iter) H.event hp⟩,
+      by rw [hof], hof⟩
+  obtain ⟨st3, hT1, h3e, h3of⟩ := hT1_ex
   have uq2 := (facts_at hA ct hlt hT1 rfl).2
-  have sia2 := (BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R0 gcG hT1 (.inl rfl) H.facts2).1
+  have sia2 : BeamcProofs.CertCheck.Walk.InArena (ar2, st2) := by
+    have h := (BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R0 gcG hT1 (.inl rfl) H.facts2).1
+    dsimp only [restart] at h
+    rw [h3of] at h
+    exact h
   have hL := BeamcProofs.CertCheck.RegsIn.LeavesIn.of_prefix gEv.1 (leaves_at hA ct hlt hT1 rfl)
   -- the call's step
   obtain ⟨est, -⟩ := barrier_at H.iter
@@ -515,9 +531,10 @@ theorem barTgt_at (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) (r
     obtain ⟨h1, h2, -⟩ := epo trav hA H.tgt hT1 hy rfl (by
       have h1 := BeamcProofs.CertCheck.SlotRun.event_barrier_epoch R0 H.event
       have h2 : st.epoch = y.2.1.epoch := (stop_sstep R0 H.iter).1.2.2.2.2.1
-      show y.2.1.epoch.val < st2.epoch.val
-      rw [← h2]
+      show y.2.1.epoch.val < st3.epoch.val
+      rw [h3e, ← h2]
       exact h1)
+    rw [h3e] at h1 h2
     exact ⟨h1, h2 (by
       show ps'.gc_epochs.val ≠ _
       rw [(BeamcProofs.CertCheck.WalkRecord.tgt_event_gcs H.event).2.2.1 _ _ _ _ rfl]
@@ -529,7 +546,7 @@ theorem barTgt_at (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) (r
   have up := bar_up x86 F frame H (by rw [← x86]; exact fr)
   obtain ⟨target, hri, hroles⟩ := B.roles
   have sin : SIn (InRoles (P.X g).abi) st := by
-    obtain ⟨_, _, _, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, al, hsr, _, _, _, hsm, _, w⟩ := id H.tgt
+    obtain ⟨_, _, _, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, al, _, _, hsr, _, _, _, hsm, _, _, _, w⟩ := id H.tgt
     have hst : SIn (InRoles (P.X g).abi) stM0 := by
       have hfM := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
       unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hfM
@@ -587,8 +604,13 @@ theorem barTgt_at (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) (r
       rw [eA, eP]
       intro x w h
       exact BeamcProofs.CertCheck.CutFrame.heapView_literal M.sep M.osep h) memOpen
-    (congrFun (congrFun pw1 ar0) w0) pw3 pw2 onlyR (by rw [pw3, seenV]; exact cxE)
-    (by rw [pw3, seenV, eA, eP]; exact retW) memNamed resTy noF mach
+    (congrFun (congrFun pw1 ar0) w0) pw3 pw2 onlyR
+    (by
+      have hpw3' : RR ar0 w0 (i + 1) = Reads.ofState (seen (P.X g) (P.W g) ci (R.T.st kr) (restart ar2 st2 cur2)).m := pw3
+      rw [hpw3', seenV]; exact cxE)
+    (by
+      have hpw3' : RR ar0 w0 (i + 1) = Reads.ofState (seen (P.X g) (P.W g) ci (R.T.st kr) (restart ar2 st2 cur2)).m := pw3
+      rw [hpw3', seenV, eA, eP]; exact retW) memNamed resTy noF mach
 
 /-- `barTgt_at` for a branch-only `MapGetElements { fail: Some(_) }` whose paired `vals[0]` is an old `.Fresh` flag
 node. -/
@@ -670,12 +692,27 @@ theorem barTgt_at_mapGet (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row s
   have pre := F.grow i pi ci ar0 w0 y psT lits hA H.tgt
   have gy : Grow (y.1, y.2.1) (ar, st) := iter_grow H.iter (good_of_event H.event)
   have gEv : Grow (ar, st) (ar2, st2) := tgt_event_grow (barGrows gcG) H.event
-  have hT1 : TgtAt (P.X g) pi ci ar0 w0 (i + 1) (restart ar2 st2 cur2) ps' lits := by
-    obtain ⟨a1, b1, c1, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5, h6, w⟩ := H.tgt
-    exact ⟨a1, b1, c1, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5, h6,
-      .event (.iter w H.iter) H.event⟩
+  have hT1_ex : ∃ st3, TgtAt (P.X g) pi ci ar0 w0 (i + 1) (restart ar2 st3 cur2) ps' lits ∧
+      st3.epoch = st2.epoch ∧ BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged st2 st3 := by
+    have hpx' : pi.val < (P.X g).cert.paths.val.length := H.tgt.choose_spec.choose
+    obtain ⟨arS0, psS0, wS0, hs0⟩ := BeamcProofs.CertCheck.CutWalk.srcStart_of_accepted_gen hA
+    obtain ⟨bv, sa, st3, hbc, hsa_ex, hp, -⟩ :=
+      BeamcProofs.CertCheck.MovedRec.postEv_of_tgt_event H.tgt hs0 H.hpc hpx' hs H.iter H.event
+    obtain ⟨_, _, _, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, al, bc0, sa0, hsr, hal, hpr, htr, hsm, hbf, hbc0, hsa0, w⟩ := H.tgt
+    rw [hbc] at hbc0; simp only [Result.ok.injEq] at hbc0; subst hbc0
+    obtain ⟨w1s, ar3s, st0s, envs, rds, litss, hsrs, hsas⟩ := hsa_ex
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := BeamcProofs.CertCheck.CutWalk.startRun_det hsrs hsr
+    rw [hsa0] at hsas; simp only [Result.ok.injEq] at hsas; subst sa
+    have hof := (BeamcProofs.CertCheck.SrcMustFacts.postEv_pbf hp).frame
+    exact ⟨st3, ⟨H.hpc, hpx', hs, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, al, bv, sa0,
+      hsr, hal, hpr, htr, hsm, hbf, hbc, hsa0, .event (.iter w H.iter) H.event hp⟩, by rw [hof], hof⟩
+  obtain ⟨st3, hT1, h3e, h3of⟩ := hT1_ex
   have uq2 := (facts_at hA ct hlt hT1 rfl).2
-  have sia2 := (BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R0 gcG hT1 (.inl rfl) H.facts2).1
+  have sia2 : BeamcProofs.CertCheck.Walk.InArena (ar2, st2) := by
+    have h := (BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R0 gcG hT1 (.inl rfl) H.facts2).1
+    dsimp only [restart] at h
+    rw [h3of] at h
+    exact h
   have hL := BeamcProofs.CertCheck.RegsIn.LeavesIn.of_prefix gEv.1 (leaves_at hA ct hlt hT1 rfl)
   obtain ⟨est, -⟩ := barrier_at H.iter
   obtain ⟨hka, col, ⟨pq, rets, ws0, arc, arc2, qri, hcc, sub⟩, ⟨pr, arc3, arR, hcr, gA⟩, noNone⟩ := BS
@@ -694,9 +731,10 @@ theorem barTgt_at_mapGet (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row s
     obtain ⟨h1, h2, -⟩ := epo trav hA H.tgt hT1 hy rfl (by
       have h1 := BeamcProofs.CertCheck.SlotRun.event_barrier_epoch R0 H.event
       have h2 : st.epoch = y.2.1.epoch := (stop_sstep R0 H.iter).1.2.2.2.2.1
-      show y.2.1.epoch.val < st2.epoch.val
-      rw [← h2]
+      show y.2.1.epoch.val < st3.epoch.val
+      rw [h3e, ← h2]
       exact h1)
+    rw [h3e] at h1 h2
     exact ⟨h1, h2 (by
       show ps'.gc_epochs.val ≠ _
       rw [(BeamcProofs.CertCheck.WalkRecord.tgt_event_gcs H.event).2.2.1 _ _ _ _ rfl]
@@ -707,7 +745,7 @@ theorem barTgt_at_mapGet (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row s
   have up := bar_up x86 F frame H (by rw [← x86]; exact fr)
   obtain ⟨target, hri, hroles⟩ := B.roles
   have sin : SIn (InRoles (P.X g).abi) st := by
-    obtain ⟨_, _, _, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, al, hsr, _, _, _, hsm, _, w⟩ := id H.tgt
+    obtain ⟨_, _, _, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, al, _, _, hsr, _, _, _, hsm, _, _, _, w⟩ := id H.tgt
     have hst : SIn (InRoles (P.X g).abi) stM0 := by
       have hfM := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
       unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hfM
@@ -765,9 +803,13 @@ theorem barTgt_at_mapGet (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row s
       rw [eA, eP]
       intro x w h
       exact BeamcProofs.CertCheck.CutFrame.heapView_literal M.sep M.osep h) memOpen
-    (congrFun (congrFun pw1 ar0) w0) pw3 pw2 onlyR (by rw [pw3, seenV]; exact cxE)
+    (congrFun (congrFun pw1 ar0) w0) pw3 pw2 onlyR
     (by
-      rw [pw3, seenV, eA, eP]
+      have hpw3' : RR ar0 w0 (i + 1) = Reads.ofState (seen (P.X g) (P.W g) ci (R.T.st kr) (restart ar2 st2 cur2)).m := pw3
+      rw [hpw3', seenV]; exact cxE)
+    (by
+      have hpw3' : RR ar0 w0 (i + 1) = Reads.ofState (seen (P.X g) (P.W g) ci (R.T.st kr) (restart ar2 st2 cur2)).m := pw3
+      rw [hpw3', seenV, eA, eP]
       intro p hp
       rcases retW p hp with h | h | h | ⟨fl, flR, hw, h4⟩
       · exact .inl h
@@ -847,12 +889,27 @@ theorem barTgt_at_mapGet_empty (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi
   have pre := F.grow i pi ci ar0 w0 y psT lits hA H.tgt
   have gy : Grow (y.1, y.2.1) (ar, st) := iter_grow H.iter (good_of_event H.event)
   have gEv : Grow (ar, st) (ar2, st2) := tgt_event_grow (barGrows gcG) H.event
-  have hT1 : TgtAt (P.X g) pi ci ar0 w0 (i + 1) (restart ar2 st2 cur2) ps' lits := by
-    obtain ⟨a1, b1, c1, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5, h6, w⟩ := H.tgt
-    exact ⟨a1, b1, c1, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5, h6,
-      .event (.iter w H.iter) H.event⟩
+  have hT1_ex : ∃ st3, TgtAt (P.X g) pi ci ar0 w0 (i + 1) (restart ar2 st3 cur2) ps' lits ∧
+      st3.epoch = st2.epoch ∧ BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged st2 st3 := by
+    have hpx' : pi.val < (P.X g).cert.paths.val.length := H.tgt.choose_spec.choose
+    obtain ⟨arS0, psS0, wS0, hs0⟩ := BeamcProofs.CertCheck.CutWalk.srcStart_of_accepted_gen hA
+    obtain ⟨bv, sa, st3, hbc, hsa_ex, hp, -⟩ :=
+      BeamcProofs.CertCheck.MovedRec.postEv_of_tgt_event H.tgt hs0 H.hpc hpx' hs H.iter H.event
+    obtain ⟨_, _, _, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, al, bc0, sa0, hsr, hal, hpr, htr, hsm, hbf, hbc0, hsa0, w⟩ := H.tgt
+    rw [hbc] at hbc0; simp only [Result.ok.injEq] at hbc0; subst hbc0
+    obtain ⟨w1s, ar3s, st0s, envs, rds, litss, hsrs, hsas⟩ := hsa_ex
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := BeamcProofs.CertCheck.CutWalk.startRun_det hsrs hsr
+    rw [hsa0] at hsas; simp only [Result.ok.injEq] at hsas; subst sa
+    have hof := (BeamcProofs.CertCheck.SrcMustFacts.postEv_pbf hp).frame
+    exact ⟨st3, ⟨H.hpc, hpx', hs, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, al, bv, sa0,
+      hsr, hal, hpr, htr, hsm, hbf, hbc, hsa0, .event (.iter w H.iter) H.event hp⟩, by rw [hof], hof⟩
+  obtain ⟨st3, hT1, h3e, h3of⟩ := hT1_ex
   have uq2 := (facts_at hA ct hlt hT1 rfl).2
-  have sia2 := (BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R0 gcG hT1 (.inl rfl) H.facts2).1
+  have sia2 : BeamcProofs.CertCheck.Walk.InArena (ar2, st2) := by
+    have h := (BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R0 gcG hT1 (.inl rfl) H.facts2).1
+    dsimp only [restart] at h
+    rw [h3of] at h
+    exact h
   have hL := BeamcProofs.CertCheck.RegsIn.LeavesIn.of_prefix gEv.1 (leaves_at hA ct hlt hT1 rfl)
   obtain ⟨est, -⟩ := barrier_at H.iter
   obtain ⟨hka, col, ⟨pq, rets, ws0, arc, arc2, qri, hcc, sub⟩, ⟨pr, arc3, arR, hcr, gA⟩, noNone⟩ := BS
@@ -871,9 +928,10 @@ theorem barTgt_at_mapGet_empty (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi
     obtain ⟨h1, h2, -⟩ := epo trav hA H.tgt hT1 hy rfl (by
       have h1 := BeamcProofs.CertCheck.SlotRun.event_barrier_epoch R0 H.event
       have h2 : st.epoch = y.2.1.epoch := (stop_sstep R0 H.iter).1.2.2.2.2.1
-      show y.2.1.epoch.val < st2.epoch.val
-      rw [← h2]
+      show y.2.1.epoch.val < st3.epoch.val
+      rw [h3e, ← h2]
       exact h1)
+    rw [h3e] at h1 h2
     exact ⟨h1, h2 (by
       show ps'.gc_epochs.val ≠ _
       rw [(BeamcProofs.CertCheck.WalkRecord.tgt_event_gcs H.event).2.2.1 _ _ _ _ rfl]
@@ -884,7 +942,7 @@ theorem barTgt_at_mapGet_empty (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi
   have up := bar_up x86 F frame H (by rw [← x86]; exact fr)
   obtain ⟨target, hri, hroles⟩ := B.roles
   have sin : SIn (InRoles (P.X g).abi) st := by
-    obtain ⟨_, _, _, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, al, hsr, _, _, _, hsm, _, w⟩ := id H.tgt
+    obtain ⟨_, _, _, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, al, _, _, hsr, _, _, _, hsm, _, _, _, w⟩ := id H.tgt
     have hst : SIn (InRoles (P.X g).abi) stM0 := by
       have hfM := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
       unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hfM
@@ -942,8 +1000,13 @@ theorem barTgt_at_mapGet_empty (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi
       rw [eA, eP]
       intro x w h
       exact BeamcProofs.CertCheck.CutFrame.heapView_literal M.sep M.osep h) memOpen
-    (congrFun (congrFun pw1 ar0) w0) pw3 pw2 onlyR (by rw [pw3, seenV]; exact cxE)
-    (by rw [pw3, seenV, eA, eP]; exact retW) memNamed resTy noF mach
+    (congrFun (congrFun pw1 ar0) w0) pw3 pw2 onlyR
+    (by
+      have hpw3' : RR ar0 w0 (i + 1) = Reads.ofState (seen (P.X g) (P.W g) ci (R.T.st kr) (restart ar2 st2 cur2)).m := pw3
+      rw [hpw3', seenV]; exact cxE)
+    (by
+      have hpw3' : RR ar0 w0 (i + 1) = Reads.ofState (seen (P.X g) (P.W g) ci (R.T.st kr) (restart ar2 st2 cur2)).m := pw3
+      rw [hpw3', seenV, eA, eP]; exact retW) memNamed resTy noF mach
 
 /-- `barTgt_at` at a call that returns in the return register. `hv`: the returned word is a term's, or `THE_NON_VALUE`
 where the path names the results. -/

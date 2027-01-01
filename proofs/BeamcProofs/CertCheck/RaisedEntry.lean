@@ -760,7 +760,7 @@ theorem bif_entry (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : CutCtx W
       (List.getElem?_eq_some_iff.mp hins).1 runs ho
   -- so its entry
   unfold TgtAt at ht
-  obtain ⟨_, _, _, w1, ar3, st0', stM', env, rd, ar4, br, bf, trs, al, -, -, hpr, -, hsm, -, hw⟩ := ht
+  obtain ⟨_, _, _, w1, ar3, st0', stM', env, rd, ar4, br, bf, trs, al, bar_cont, smf_allow, -, -, hpr, -, hsm, -, -, -, hw⟩ := ht
   have hbr := BeamcProofs.CertCheck.ResVal.walkRun_barRes hw
   obtain ⟨e, he, hes⟩ := paired_results_entry hpr hpz fun a sn r hr =>
     pair_results_bif hr row (by rw [hbw]; exact h2.hsb) hins hkey

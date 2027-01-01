@@ -140,7 +140,7 @@ theorem start_at (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
     (src : SrcPart X c σs pi ci ar0 w0 psT vn (pw pi ar0 w0) y.2.1.epoch.val rv)
     {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
     (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) :
-    Starts X c pi ci ar0 w0 i psT ps' st2 σs o va vb npin vn (pw pi ar0 w0) arS0 psS0 wS0 := by
+    Starts X c pi ci ar0 w0 i step psT ps' st2 σs o va vb npin vn (pw pi ar0 w0) arS0 psS0 wS0 := by
   have gEv : Grow (ar, st) (ar2, st2) := tgt_event_grow (barGrows gcG) hte
   have fa : Facts ar := BeamcProofs.CertCheck.Walk.facts_back' (a := (ar, st)) (b := (ar2, st2)) gEv fa2
   have nnv := (BeamcProofs.CertCheck.NoNewValue.event_noNew R0 hA ct hlt ht hpc hsg hi hte).1
@@ -183,8 +183,8 @@ theorem arith_first (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
     (hp : p ∈ paths) (hext : Extends p c π i) (hlt : i + 1 < p.shape.len) (hsrc : p.shape.src i = true)
     (hI : Inv X entryCsr pin cm ma pw W c π i σs σt)
     (reads : ArithReads X pin c W (push π i (p.choice i)) i σt o va vb) :
-    ∃ pi ci ar0 w0 psT ps' st2 npin vn pw arS0 psS0 wS0,
-      Starts X c pi ci ar0 w0 i psT ps' st2 σs o va vb npin vn pw arS0 psS0 wS0 := by
+    ∃ pi ci ar0 w0 step psT ps' st2 npin vn pw arS0 psS0 wS0,
+      Starts X c pi ci ar0 w0 i step psT ps' st2 σs o va vb npin vn pw arS0 psS0 wS0 := by
   obtain ⟨pi, ci, ar0, w0, tr, hr⟩ := run_of_listed hP acc hp hext hlt
   obtain ⟨hci, hA, ct, hlt', hpre⟩ := id hr
   obtain ⟨hpc, hsg, -⟩ := id ct
@@ -197,7 +197,7 @@ theorem arith_first (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
   obtain ⟨Zn, vn, npin, coh, zin, ⟨-, -, -, -, mvi, -⟩, -, ⟨-, al⟩, src, -⟩ := id hb
   replace src := srcPart_of_stop R0 ht hpc hsg hi (.inr (.inr ⟨_, _, _, _, rfl⟩)) src
   obtain ⟨_, _, arS0, psS0, wS0, _, _, _, _, hs, -⟩ := src_walk_of_accepted hA
-  exact ⟨pi, ci, ar0, w0, psT, ps', st2, npin, vn, _, arS0, psS0, wS0,
+  exact ⟨pi, ci, ar0, w0, step, psT, ps', st2, npin, vn, _, arS0, psS0, wS0,
     start_at R0 gcG S hreg al8 hnc hA ct hlt' ht hpc hsg hb hi hte fa2
       (reads pi ci ar0 w0 tr hr hpc hsg y psT lits ar st cur step op imm args ht hi) coh zin mvi al src hs⟩
 
@@ -214,7 +214,7 @@ theorem arith_free (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
     (hI : Inv X entryCsr pin cm ma pw W c π i σs σt)
     (reads : ArithReads X pin c W (push π i (p.choice i)) i σt o va vb)
     (pos : BeamcProofs.CertCheck.CaughtPos.CaughtPos X.code σs) : σs.frame.caught = none := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, free, -⟩ :=
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, free, -⟩ :=
     arith_first R0 gcG S hreg al8 hnc hP acc hp hext hlt hsrc hI reads
   exact free pos
 
@@ -234,7 +234,7 @@ theorem arith_raises (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
     (he : arithRes o va vb = .error e) :
     ∃ σ1 tr1, ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ1 ∧ eraseInternalEvents tr1 = [] ∧
       ProcKeep σs σ1 ∧ BeamcProofs.RouteB.Checker.RaiseFrom.RaisesFrom X.runtime X.code σ1 [] e σ1 := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, σ1, tr1, run, er, pk, -, -, -, bad, -⟩ :=
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, σ1, tr1, run, er, pk, -, -, -, bad, -⟩ :=
     arith_first R0 gcG S hreg al8 hnc hP acc hp hext hlt hsrc hI reads
   exact ⟨σ1, tr1, run, er, pk, bad e he (pk.handlers nh)⟩
 
@@ -266,7 +266,8 @@ theorem arith_move (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
           ok ((opt_verify.VALID, none), ar2, st2, ps', cur2) → Facts ar2 →
         ¬ LeftAt X c pi ci ar0 w0 ps'.bars.val.length ∧
         EventPrem X entryCsr entryCsr' pin c cm ma pw W σs σs' σt σt' pi ci ar0 w0 X.segs.val[ci.val]
-          (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y psT ps' ar st cur ev' ar2 st2 cur2 := by
+          (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y psT ps' ar st cur ev' ar2 st2 cur2 ∧
+        CallPostBack X entryCsr pin c cm ma pw W σs σs' σt σt' pi ci ar0 w0 y psT ps' st2 cur2 ar2 ev' := by
   -- the states a silent run and the row's step reach
   let G : State World → Prop := fun σ => ∃ tr1, ResPlus (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ ∧
     eraseInternalEvents tr1 = [] ∧ ProcKeep σs σ
@@ -280,7 +281,7 @@ theorem arith_move (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
     exact er
   obtain ⟨σs', ⟨tr1, plus, er, pk⟩, common⟩ := next_common (P := Quiet X.f X.base X.m) (runtime := X.runtime)
     (code := X.code) nh nc (G := G) (fun σ ⟨tr1, r, e, k⟩ => ⟨tr1, r.via, e, k⟩) (by
-      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, σ1, tr1, run, er, pk, q, -, -, -, good⟩ :=
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, σ1, tr1, run, er, pk, q, -, -, -, good⟩ :=
         arith_first R0 gcG S hreg al8 hnc hP acc hp hext hlt hsrc hI reads
       obtain ⟨σ', next, pk', -⟩ := good v hv
       exact ⟨σ', inG run er pk q next pk'⟩)
@@ -294,7 +295,7 @@ theorem arith_move (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
     ps' ar2 st2 cur2 ht hb hi hte fa2
   have P := callPrem_of R0 gcG hA ct hlt' ht hpc hs hb hi hte fa2 tgt
   obtain ⟨_, _, _, _, -, -, -, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
-  refine ⟨?_, ?_⟩
+  refine ⟨?_, ?_, ?_⟩
   · -- the row is no tail call's
     obtain ⟨Zn, vn, npin, coh, zin, ⟨-, -, -, -, mvi, -⟩, -, ⟨-, al⟩, src, -⟩ := id hb
     replace src := srcPart_of_stop R0 ht hpc hs hi (.inr (.inr ⟨_, _, _, _, rfl⟩)) src
@@ -303,25 +304,42 @@ theorem arith_move (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
       start_at R0 gcG S hreg al8 hnc hA ct hlt' ht hpc hs hb hi hte fa2 A coh zin mvi al src hs0
     rw [hbars, List.length_append, List.length_singleton]
     exact nl
-  refine
-    { nobad := fun _ h => by cases h
-      nofail := fun _ _ _ h => by cases h
-      br := fun _ _ _ h => by cases h
-      op := fun _ => P.op
-      mv := fun _ => P.mv
-      gc := fun _ h => by cases h
-      bar := ?_ }
-  intro step' o' imm' args' e
-  simp only [certcheck_mach.Ev.Barrier.injEq] at e
-  obtain ⟨rfl, rfl, rfl, rfl⟩ := e
-  refine ⟨P.sia, P.nnv, P.nnv2, P.tgt, ?_⟩
-  intro Zn vn npin fz coh zin mvi al pp src
-  refine .inl fun arS0 psS0 wS0 hs0 => .inl ?_
-  obtain ⟨σ1, tr2, run, er2, pk2, q, -, -, -, good⟩ :=
-    start_at R0 gcG S hreg al8 hnc hA ct hlt' ht hpc hs hb hi hte fa2 A coh zin mvi al src hs0
-  obtain ⟨σ', next, pk', land⟩ := good v hv
-  exact land RR H (by rw [pwE]) ret (by rw [hH]; exact runs.repr) (by rw [hR]; exact held) σs'
-    (common σ' (inG run er2 pk2 q next pk'))
+  · refine
+      { nobad := fun _ h => by cases h
+        nofail := fun _ _ _ h => by cases h
+        br := fun _ _ _ h => by cases h
+        op := fun _ => P.op
+        mv := fun _ => P.mv
+        gc := fun _ h => by cases h
+        bar := ?_ }
+    intro step' o' imm' args' e
+    simp only [certcheck_mach.Ev.Barrier.injEq] at e
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := e
+    refine ⟨P.sia, P.nnv, P.nnv2, P.tgt, ?_⟩
+    intro Zn vn npin fz coh zin mvi al pp src
+    refine .inl fun arS0 psS0 wS0 hs0 => .inl ?_
+    obtain ⟨σ1, tr2, run, er2, pk2, q, -, -, -, good⟩ :=
+      start_at R0 gcG S hreg al8 hnc hA ct hlt' ht hpc hs hb hi hte fa2 A coh zin mvi al src hs0
+    obtain ⟨σ', next, pk', land⟩ := good v hv
+    exact (land RR H (by rw [pwE]) ret (by rw [hH]; exact runs.repr) (by rw [hR]; exact held) σs'
+      (common σ' (inG run er2 pk2 q next pk'))).1
+  · intro _ hpx step' o' imm' args' e
+    simp only [certcheck_mach.Ev.Barrier.injEq] at e
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := e
+    intro Zn vn npin fz coh zin mvi al pp src ss b0 k0 k_cont sb0 si0 ok_k hpair hrow _ _ _ _ hkval
+    refine ⟨?_, ?_⟩
+    · refine fun arS0 psS0 wS0 hs0 => .inl ?_
+      obtain ⟨σ1, tr2, run, er2, pk2, q, -, -, -, good⟩ :=
+        start_at R0 gcG S hreg al8 hnc hA ct hlt' ht hpc hs hb hi hte fa2 A coh zin mvi al src hs0
+      obtain ⟨σ', next, pk', land⟩ := good v hv
+      exact (land RR H (by rw [pwE]) ret (by rw [hH]; exact runs.repr) (by rw [hR]; exact held) σs'
+        (common σ' (inG run er2 pk2 q next pk'))).1
+    · intro arS0 psS0 wS0 hs0
+      obtain ⟨σ1, tr2, run, er2, pk2, q, -, -, -, good⟩ :=
+        start_at R0 gcG S hreg al8 hnc hA ct hlt' ht hpc hs hb hi hte fa2 A coh zin mvi al src hs0
+      obtain ⟨σ', next, pk', land⟩ := good v hv
+      exact (land RR H (by rw [pwE]) ret (by rw [hH]; exact runs.repr) (by rw [hR]; exact held) σs'
+        (common σ' (inG run er2 pk2 q next pk'))).2 hpc hpx ss b0 k0 k_cont sb0 si0 ok_k hpair hrow hkval
 
 /-- **`Inv` after an arithmetic call that returned**, before the listed path's last step, with the source's move to it:
 no path is past a tail call. -/
@@ -362,19 +380,20 @@ theorem inv_arith (R0 : Reads) (gcG : GcGrows) (bgc : BarrierGcGrowsP) (S : Call
     fun pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hy fa vu hi hte fa2 =>
       iff_of_false nt (evt pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht
         (hI pi ci ar0 w0 tr hr.1 hr.2.1 hr.2.2.1 (by have := hr.2.2.2.1; omega)
-          (fun j hj => (hr.2.2.2.2 j (by omega)).trans (by unfold push; rw [if_neg (by omega)])) y psT lits ht fa vu hy)
+          (fun j hj => (hr.2.2.2.2 j (by omega)).trans (by unfold push; rw [ite_eq_right (by omega)])) y psT lits ht fa vu hy)
         hi hte fa2).1
   refine ⟨σs', tr1, plus, er, pk, ln nt, ?_⟩
-  refine inv_step (inv_congr hI fun j hj => by unfold push; rw [if_neg (by omega)]) gcG
+  refine inv_step (inv_congr hI fun j hj => by unfold push; rw [ite_eq_right (by omega)]) gcG
     (BeamcProofs.CertCheck.PendFreeIter.pendFree_iter X)
     (fun pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi _ hy' =>
       absurd hy' (no pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi))
     (fun pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi hy' =>
       absurd hy' (no pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi)) opens ?_
-  intro pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hb hi hte fa sm
-  have e := (evt pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hb hi hte fa).2
-  exact invBody_event gcG bgc hr.2.1 ht hpc hs hb hi hte fa e.nobad e.nofail S.lk S.lf
-    BeamcProofs.CertCheck.BootShape.termLane sm e.br e.op e.mv e.gc e.bar
+  intro pi ci ar0 w0 tr hr hpc hpx hs y psT lits ar st cur ev ps' ar2 st2 st3 cur2 bar_cont rd smf_allow
+    ht hb hi hte hbc hsmf hsr_rd hpost fa sm
+  obtain ⟨_, e, cpb⟩ := evt pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hb hi hte fa
+  exact invBody_event_post bgc gcG hr.2.1 ht hpc hpx hs hb hi hte hbc hsmf hsr_rd hpost fa e.nobad e.nofail
+    S S.lk S.lf BeamcProofs.CertCheck.BootShape.termLane sm e.br e.op e.mv e.gc e.bar cpb
 
 end Step
 

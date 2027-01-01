@@ -145,31 +145,35 @@ theorem paired_results_from_left {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   · ok_inj h; simp at h
 
 theorem walkRun_append_mstep {s : opt_verify.seg.Segment} {ch : Slice Std.U32}
+    {f : BeamcCore.Opt.ssa.SsaFunction}
+    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool}
     {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P}
     {a b : BeamcProofs.CertCheck.WalkRecord.RState}
-    (h : Relation.ReflTransGen (BeamcProofs.CertCheck.WalkRecord.MStep s ch) a b)
-    {n : Nat} (w : WalkRun s ch x0 ps0 n a.1 a.2) :
-    ∃ n', WalkRun s ch x0 ps0 n' b.1 b.2 := by
+    (h : Relation.ReflTransGen (BeamcProofs.CertCheck.WalkRecord.MStep s ch f bar_cont smf_allow) a b)
+    {n : Nat} (w : WalkRun s ch f bar_cont smf_allow x0 ps0 n a.1 a.2) :
+    ∃ n', WalkRun s ch f bar_cont smf_allow x0 ps0 n' b.1 b.2 := by
   induction h with
   | refl => exact ⟨n, w⟩
   | @tail u v _ hs ih =>
     obtain ⟨nu, wu⟩ := ih
     cases hs with
     | iter hi => exact ⟨nu + 1, wu.iter hi⟩
-    | event hte => exact ⟨nu, wu.event hte⟩
+    | event hte hp => exact ⟨nu, wu.event hte hp⟩
 
 theorem bars_pairwise_lt {s : opt_verify.seg.Segment}
     (sf : BeamcProofs.CertCheck.BarStepOnce.SegFwd s) {ch : Slice Std.U32}
+    {f : BeamcCore.Opt.ssa.SsaFunction}
+    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool}
     {tr : List (Nat × Nat)} {x0 : BeamcProofs.RouteB.Checker.Walk.WState}
     {ps0 : certcheck_mach.path_check.P} {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState}
     {ps : certcheck_mach.path_check.P}
-    (w : WalkRun s ch x0 ps0 n y ps) (h0 : x0.2.2.2.2 = true) (c0 : CurRun s ch x0.2.2.1 tr)
+    (w : WalkRun s ch f bar_cont smf_allow x0 ps0 n y ps) (h0 : x0.2.2.2.2 = true) (c0 : CurRun s ch x0.2.2.1 tr)
     (hb0 : ps0.bars.val = []) :
     ps.bars.val.Pairwise (fun a b => a.step.val < b.step.val) := by
   induction w with
   | refl => rw [hb0]; exact .nil
   | iter _ _ ih => exact ih
-  | @event n' ar st cur ev ps' ar2 st2 ps1 cur2 w' hte ih =>
+  | @event n' ar st cur ev ps' ar2 st2 st3 ps1 cur2 w' hte hp ih =>
     have B := BeamcProofs.CertCheck.BarStepOnce.barsBelow_walk sf w' h0 c0 hb0
     cases ev with
     | Barrier step op imm args =>
@@ -455,7 +459,7 @@ theorem src_row_at_left {f : BeamcCore.Opt.ssa.SsaFunction}
   · rw [← Result.ok_injective h]; exact post.2
 
 set_option maxHeartbeats 2000000 in
-private theorem src_row_at_pos {f : BeamcCore.Opt.ssa.SsaFunction}
+theorem src_row_at_pos {f : BeamcCore.Opt.ssa.SsaFunction}
     {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {ss : Std.U32} {BI S k : Nat}
     (cS : Cnt f pc BI S) {i arm fr0 : Std.U32} {sb : BeamcCore.Opt.ssa.SsaBlock}
     (h1 : pc.f_blocks.val[BI]? = some i) (h2 : f.blocks.val[i.val]? = some sb)
@@ -677,6 +681,53 @@ private theorem src_row_at_pos {f : BeamcCore.Opt.ssa.SsaFunction}
   · exact absurd (hbad ▸ post.1) (by decide)
   · rw [← Result.ok_injective h]; exact post.2
 
+/-- **At a row boundary, `src_row_at f pc z.2.1.step` names `(b, z.2.2.2.1.val)`.**
+Mirror of `SrcSteps.rowAt_term_none` using `src_row_at_pos`. -/
+theorem rowAt_pos_eq {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
+    {x0 x' xe : WSt} (h1 : Relation.ReflTransGen (ContStep (walkBody f px pc)) x0 x')
+    (rest : Relation.ReflTransGen (ContStep (walkBody f px pc)) x' xe)
+    (nb : ∀ e, xe.2.2.2.1 ≠ .Bad e)
+    (c0 : Cnt f pc x0.2.2.2.2.1.val x0.2.1.step.val) (p0 : Paired px x0.2.1)
+    {b : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock} {bu : Std.Usize} {fr : Std.U32} {z : BState}
+    (h2 : RowAt f px pc x' b sb bu fr z) (hk : z.2.2.2.1.val < sb.instrs.val.length)
+    (runs : fr ≠ ssa_sym.sym.NONE → z.2.2.2.1.val ≤ fr.val)
+    {o : Option (Std.Usize × Std.Usize × Bool)}
+    (hrow : certcheck_mach.path_check.src_row_at f pc z.2.1.step = ok o) :
+    ∃ b' k' l, o = some (b', k', l) ∧ b'.val = b ∧ k'.val = z.2.2.2.1.val := by
+  obtain ⟨c, _⟩ := walk_count h1 nb c0 p0 rest h2.going
+  obtain ⟨arm, harm, hfr⟩ := h2.harm
+  obtain ⟨r1, -, -, -⟩ := rows_count h2.rows rfl (by intro e; rw [h2.left]; simp)
+  simp only at r1
+  have z0 : (0#usize : Std.Usize).val = 0 := by first | rfl | simp
+  obtain ⟨i, hi, hb⟩ := Option.map_eq_some_iff.mp h2.blk
+  obtain ⟨b', k', l, ho, hbv, hkv⟩ := src_row_at_pos c hi (by rw [hb]; exact h2.hsb) harm hfr (by omega) hk runs hrow
+  exact ⟨b', k', l, ho, hbv.trans hb, hkv⟩
+
+/-- `rowAt_pos_eq` starting from `SrcStart` (discharging `Cnt.zero` and `Paired` via `srcStart_zero`). -/
+theorem rowAt_pos_of_start {X : CutCtx World} {pi ci : Std.Usize}
+    {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
+    {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
+    (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0)
+    {hpx : pi.val < X.cert.paths.val.length} {hpc : pi.val < X.cert.cut.paths.val.length}
+    {x' xe : WSt}
+    (h1 : Relation.ReflTransGen (ContStep (walkBody X.f X.cert.paths.val[pi.val]
+      X.cert.cut.paths.val[pi.val])) (arS0, psS0, wS0, .Bad certcheck.CC_END, 0#usize, true) x')
+    (rest : Relation.ReflTransGen (ContStep (walkBody X.f X.cert.paths.val[pi.val]
+      X.cert.cut.paths.val[pi.val])) x' xe)
+    (nb : ∀ e, xe.2.2.2.1 ≠ .Bad e)
+    {b : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock} {bu : Std.Usize} {fr : Std.U32} {z : BState}
+    (h2 : RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b sb bu fr z)
+    (hk : z.2.2.2.1.val < sb.instrs.val.length)
+    (runs : fr ≠ ssa_sym.sym.NONE → z.2.2.2.1.val ≤ fr.val)
+    {o : Option (Std.Usize × Std.Usize × Bool)}
+    (hrow : certcheck_mach.path_check.src_row_at X.f X.cert.cut.paths.val[pi.val] z.2.1.step = ok o) :
+    ∃ b' k' l, o = some (b', k', l) ∧ b'.val = b ∧ k'.val = z.2.2.2.1.val := by
+  obtain ⟨hst0, hnp0, hnb0⟩ := srcStart_zero hs
+  refine rowAt_pos_eq h1 rest nb ?_ ?_ h2 hk runs hrow
+  · simp only [hst0]; exact Cnt.zero
+  · exact ⟨by dsimp only; omega, fun i hi => by dsimp only at hi; omega⟩
+
 variable {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
   {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
 
@@ -771,7 +822,8 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
     · cases hk
     · exact UScalar.eq_of_val_eq h
   have pre : y.1.nodes.val <+: ar.nodes.val :=
-    rtg_grow R gcG (b := ((ar, st, cur, certcheck_mach.Ev.Barrier step op imm args, false), psT))
+    rtg_grow R gcG (f := X.f) (bar_cont := alloc.vec.Vec.deref (alloc.vec.Vec.new _)) (smf_allow := alloc.vec.Vec.deref (alloc.vec.Vec.new _))
+      (b := ((ar, st, cur, certcheck_mach.Ev.Barrier step op imm args, false), psT))
       (Relation.ReflTransGen.single (.iter (ps := psT) hi)) (.inr fun _ h => by cases h)
   intro arS0 psS0 wS0 hs
   obtain ⟨-, -, ⟨-, pre2⟩, hnb0, ⟨res, hbar⟩, -⟩ := barrier_epochs R gcG ht hy hs hpc hsg hi hte
@@ -816,10 +868,12 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
       hn at1 link' vin' hndZ (pend.of_push gz rfl fun _ hb => hb)
       (gone arS0 psS0 wS0 hs hpx x' b' sb bu fr z arm ts ar' ps1 w' h1 h2 hidx hterm hst hnp1 hn Es σ1 tr1
         envT hlit hnames link' vin' (pend.of_push gz rfl fun _ hb => hb) st1 er1 at1))
-  exact .inl (srcPart_barrier_row R gcG hA ht hpc hsg sf ct hi hte no2 hs
-    S hnames (.refl _) h1 h2 hstep hl hq hn at1 link' vin' hndZ
-    (pend.of_push gz rfl fun _ hb => hb)
-    fun ins key hins hkey h => land Es b' sb z σ1 tr1 st1 er1 at1 h2.hsb hn ins key hins hkey
-      ((h.resolve_left na).resolve_left nm))
+  obtain ⟨b, k, arS, psS, Es', σp', h1', h2', h3', h4', h5', h6', h7', h8', h9', h10', h11', h12', h13', h14', h15', _⟩ :=
+    srcPart_barrier_row R gcG hA ht hpc hsg sf ct hi hte no2 hs
+      S hnames (.refl _) h1 h2 hstep hl hq hn at1 link' vin' hndZ
+      (pend.of_push gz rfl fun _ hb => hb)
+      fun ins key hins hkey h => land Es b' sb z σ1 tr1 st1 er1 at1 h2.hsb hn ins key hins hkey
+        ((h.resolve_left na).resolve_left nm)
+  exact .inl ⟨b, k, arS, psS, Es', σp', h1', h2', h3', h4', h5', h6', h7', h8', h9', h10', h11', h12', h13', h14', h15'⟩
 
 end BeamcProofs.CertCheck.CutWalk

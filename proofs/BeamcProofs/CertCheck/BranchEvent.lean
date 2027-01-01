@@ -463,7 +463,7 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     (sm : SlotMem (cm pi ar0 w0) st2 σt') :
     InvBody X entryCsr pin c cm ma pw W σs σt' pi ci ar0 w0
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps' := by
-  obtain ⟨Zn, vn, npin, hco, hzi, ⟨hpx, vnl, -, nf, mvi, hcp⟩, hpp, ⟨hfr, hal⟩, hsrc, -⟩ := hb
+  obtain ⟨Zn, vn, npin, hco, hzi, ⟨hpx, vnl, -, hnf, mvi, hcp⟩, hpp, ⟨hfr, hal⟩, hsrc, -⟩ := hb
   have here := hop.here
   rw [here] at hco
   unfold BranchFactsAt at facts
@@ -492,11 +492,18 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
   have hep : st.epoch = sy.epoch := by rw [est]; exact ss.1.2.2.2.2.1
   have hterms : st1.terms = sy.terms := ss.1.2.2.2.2.2.2.2.1
   -- the machine goes the path's way here, so the path still has its source
+  have htr : ∃ E ρ, PathVal (wArena ar1) E ρ ∧ LitTrue ρ cc.val (decide (ch.val = 0)) ∧
+      BeamcProofs.CertCheck.Walk.Pinned npin ar1.nodes.val.length ρ :=
+    cohAtP_branch_true (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) _
+      hs hne (ea ▸ hbf) hco (ea ▸ fa) (ea ▸ nnv) mt nfl
+      (fun E ρ φ hc hp => (arm stp ch hstp hch Zn E ρ φ hc hp.1).1 cond th el hk)
   have hsrc := srcPart_of_branch (Reads.ofState σt.m) gcG ht hpc hsg hi fa
-    (by rw [ea]; exact branchFacts_lt hbf)
-    (cohAtP_branch_true (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) _
-      hs hne hbf hco fa nnv mt nfl
-      (fun E ρ φ hc hp => (arm stp ch hstp hch Zn E ρ φ hc hp.1).1 cond th el hk)) hsrc
+    (by rw [ea]; exact branchFacts_lt hbf) (ea.symm ▸ htr) hsrc
+  have nf : NodeFacts ay sy vn := by
+    rcases hnf with nf | ⟨hss, hso⟩
+    · exact nf
+    · exact absurd hso (not_srcOff_of_branch (Reads.ofState σt.m) gcG ht hpc hsg hi fa
+        (by rw [ea]; exact branchFacts_lt hbf) (ea.symm ▸ htr) hss)
   have factsV := facts cond ar1 st1 hs ar hbf fa Zn vn npin hzi (valOf_of hsrc hpp vnl nf)
   -- the target's valuation
   have co := cohAtP_branch_lit (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) _
@@ -546,7 +553,7 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
   have more := termPins_le (st := sy) (st' := st) pn
   have pins : BeamcProofs.CertCheck.Walk.Pinned (termPins npin sy st ρ) ar.nodes.val.length ρ :=
     termPins_pinned pn rb.2
-  refine ⟨Zn, vn, termPins npin sy st ρ, ?_, hop.zones Zn hzi, ⟨hpx.trans hop.ctxAddr.symm, vnl, sm, nf2,
+  refine ⟨Zn, vn, termPins npin sy st ρ, ?_, hop.zones Zn hzi, ⟨hpx.trans hop.ctxAddr.symm, vnl, sm, .inl nf2,
     (mvi.pins more).keep pre
       (by rw [est]; exact congrArg (·.val) (BeamcProofs.CertCheck.TagsWalk.step_facts ss.1).2.1) hep (fun _ => rfl)
       hop.view,

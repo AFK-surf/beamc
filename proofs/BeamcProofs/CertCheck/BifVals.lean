@@ -1169,7 +1169,8 @@ theorem pair_at (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht :
     · cases hk
     · exact UScalar.eq_of_val_eq h
   have preY : y.1.nodes.val <+: ar.nodes.val :=
-    rtg_grow R gcG (b := ((ar, st, cur, certcheck_mach.Ev.Barrier step op imm args, false), psT))
+    rtg_grow R gcG (f := X.f) (bar_cont := alloc.vec.Vec.deref (alloc.vec.Vec.new _)) (smf_allow := alloc.vec.Vec.deref (alloc.vec.Vec.new _))
+      (b := ((ar, st, cur, certcheck_mach.Ev.Barrier step op imm args, false), psT))
       (Relation.ReflTransGen.single (.iter (ps := psT) hi)) (.inr fun _ h => by cases h)
   obtain ⟨-, -, ⟨p1, p2⟩, hnb0, ⟨res, hbar⟩, hrec⟩ := barrier_epochs R gcG ht hy hs hpc hsg hi hte
   have hlt := (List.getElem?_eq_some_iff.mp hbar).1
@@ -1517,16 +1518,18 @@ private theorem src_row_mapGet_taken_len_bv {ar ar' ara arb : BeamcCore.Opt.ssa_
 
 private theorem bars_pairwise_lt_bv {s : opt_verify.seg.Segment}
     (sf : BeamcProofs.CertCheck.BarStepOnce.SegFwd s) {ch : Slice Std.U32}
+    {f : BeamcCore.Opt.ssa.SsaFunction}
+    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool}
     {tr : List (Nat × Nat)} {x0 : BeamcProofs.RouteB.Checker.Walk.WState}
     {ps0 : certcheck_mach.path_check.P} {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState}
     {ps : certcheck_mach.path_check.P}
-    (w : WalkRun s ch x0 ps0 n y ps) (h0 : x0.2.2.2.2 = true) (c0 : CurRun s ch x0.2.2.1 tr)
+    (w : WalkRun s ch f bar_cont smf_allow x0 ps0 n y ps) (h0 : x0.2.2.2.2 = true) (c0 : CurRun s ch x0.2.2.1 tr)
     (hb0 : ps0.bars.val = []) :
     ps.bars.val.Pairwise (fun a b => a.step.val < b.step.val) := by
   induction w with
   | refl => rw [hb0]; exact .nil
   | iter _ _ ih => exact ih
-  | @event n' ar st cur ev ps' ar2 st2 ps1 cur2 w' hte ih =>
+  | @event n' ar st cur ev ps' ar2 st2 st3 ps1 cur2 w' hte hp ih =>
     have B := BeamcProofs.CertCheck.BarStepOnce.barsBelow_walk sf w' h0 c0 hb0
     cases ev with
     | Barrier step op imm args =>
@@ -1653,23 +1656,32 @@ private theorem mapGet_bar_res_of_pair (R : Reads) (gcG : GcGrows)
   have hsr_ex : ∃ o, certcheck_mach.path_check.src_row_at X.f X.cert.cut.paths.val[pi.val] z.2.1.step = ok o := by
     have ht0 := ht
     unfold TgtAt at ht0
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, hpr0, -, -, _, _⟩ := ht0
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _bc, _sa, -, -, hpr0, -, -, -, _hbc, _hsa, _⟩ := ht0
     exact paired_results_src_row_ok hpr0 hpz_mem
   obtain ⟨o_sr, ho_sr⟩ := hsr_ex
   obtain ⟨b'', k'', l'', e_sr, eb, ek⟩ := src_row_at_row c hiw (by rw [hbw]; exact h2.hsb) harm hfr
     (by simpa using r1) (List.getElem?_eq_some_iff.mp hins).1 runs ho_sr
   have hpwS : psS0.bars.val.Pairwise (fun a b => a.step.val < b.step.val) := by
-    obtain ⟨_, _, arET, stET, curET, stpET, eET, psET, runT, hlogT, -, -, -⟩ :=
-      tgt_rest R ht hy hs
-    unfold TgtAt at ht
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, hwS⟩ := ht
-    obtain ⟨nET, wET⟩ := walkRun_append_mstep runT hwS
+    have ht_cp := ht
+    unfold TgtAt at ht_cp
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _bc, _sa, hsr', hal', hpr', htr', hsm', hbf', hbc', _hsa', _hwS⟩ := ht_cp
+    have hs_cp := hs
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, psET, _, _, _, _, _, _, _, _, _, _, _, _, _bcS, _saS, hsrS, halS, hprS, htrS, hsmS, hbcS, _hsaS, hbfS, hloopS, -, -, -, -, -, -, hpsS0_eq⟩ := hs_cp
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := BeamcProofs.CertCheck.CutWalk.startRun_det hsrS hsr'
+    obtain rfl := AliveRun.det hal' halS
+    rw [hpr'] at hprS; simp only [Result.ok.injEq, Prod.mk.injEq, Option.some.injEq] at hprS
+    obtain ⟨rfl, rfl⟩ := hprS
+    rw [htr'] at htrS; obtain rfl := Result.ok_injective htrS
+    rw [hsm'] at hsmS; obtain rfl := Result.ok_injective hsmS
+    rw [hbf'] at hbfS; obtain rfl := Result.ok_injective hbfS
+    rw [hbc'] at hbcS; obtain rfl := Result.ok_injective hbcS
+    obtain ⟨nET, _, _, -, wET⟩ := BeamcProofs.CertCheck.CutWalk.path_loop1_walk hloopS
     obtain ⟨_, _, crun⟩ := ct
     have cr0 : CurRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
         { step := 0#u32, choice := 0#u32 } tr := by
       unfold CurRun; simpa [BeamcProofs.Ssa.deref_val] using crun
-    have hpwET := bars_pairwise_lt_bv sf wET rfl cr0 rfl
-    rw [show psS0.bars = psET.bars from congrArg (·.1) hlogT]; exact hpwET
+    rw [show psS0.bars = psET.bars from congrArg (·.bars) hpsS0_eq]
+    exact bars_pairwise_lt_bv sf wET rfl cr0 rfl
   have huniq : ∀ (j1 j2 : Nat) (x1 x2 : Std.U32),
       X.cert.paths.val[pi.val].pairs.val[j1]? = some (step, x1) →
       X.cert.paths.val[pi.val].pairs.val[j2]? = some (step, x2) → x1 = x2 := by
@@ -1800,7 +1812,7 @@ private theorem mapGet_bar_res_of_pair (R : Reads) (gcG : GcGrows)
     subst e_eq
     exact congrArg Prod.snd (Option.some.inj (h1'.symm.trans h2'))
   unfold TgtAt at ht
-  obtain ⟨_, _, _, w1, ar3, st0', stM', env, rd, ar4, br, bf, trs, al, -, -, hpr, -, -, _, hw⟩ := ht
+  obtain ⟨_, _, _, w1, ar3, st0', stM', env, rd, ar4, br, bf, trs, al, _bc, _sa, -, -, hpr, -, -, -, _hbc, _hsa, hw⟩ := ht
   have hbr := BeamcProofs.CertCheck.ResVal.walkRun_barRes hw
   obtain ⟨⟨e0, he0, hst0⟩, he_len⟩ := paired_results_mapGet_entry hpr hpz_mem huniq
     (b := b'') (k := k'') (l := l'')
@@ -2320,9 +2332,22 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
         · have resV : BeamcProofs.CertCheck.ResVal.ResVal psT ar := by
             have ht' := ht
             unfold TgtAt at ht'
-            obtain ⟨_, _, _, w1, ar3', st0', stM', env', rd', ar4, br, bf, trs, al', -, -, hpr, -, hsm', -, hw⟩ := ht'
-            have no4 : ar4.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows
-              (walkRun_grow R gcG (barGrows gcG) ((hw.iter hi).event hte) (.inl rfl)) no2
+            obtain ⟨_, _, _, w1, ar3', st0', stM', env', rd', ar4, br, bf, trs, al', bar_cont', _sa', -, -, hpr, -, hsm', -, -, -, hw⟩ := ht'
+            have no4 : ar4.overflow = false := by
+              have g0 := walkRun_grow R gcG (barGrows gcG) hw (.inl (BeamcProofs.RouteB.Checker.Walk.iter_running hi))
+              have gy : BeamcProofs.CertCheck.Walk.Grow (y.1, y.2.1) (ar, st) := by
+                have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
+                rcases y with ⟨ay, sy, cy, ey, ry⟩
+                simp only at hy; subst hy
+                rcases hs0 : X.segs.val[ci.val].steps.val[cy.step.val]? with _ | stp0
+                · obtain ⟨rfl, rfl⟩ := BeamcProofs.CertCheck.CutWalk.iter_nostep hi hs0
+                  exact ⟨List.prefix_refl _, id⟩
+                · exact BeamcProofs.CertCheck.Walk.iter_grows_v R _ _ stp0 hi hs0
+                    (fun _ k hk => by cases hk)
+                    (fun roots kept room en arF stF hg => gcG.1 _ _ _ _ roots kept room en hg)
+              exact BeamcProofs.CertCheck.LiveWalk.ovf_of_grows
+                (BeamcProofs.CertCheck.Walk.grow_trans g0
+                  (BeamcProofs.CertCheck.Walk.grow_trans gy (tgt_event_grow (barGrows gcG) hte))) no2
             exact BeamcProofs.CertCheck.ResVal.resVal_run R gcG (WalkRun.iter hw hi) (.inr fun _ h => by cases h)
               (BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := startP env' rd' lits bf br trs al') rfl hpr no4)
           rcases BeamcProofs.CertCheck.ResVal.valsVal_of hvals resV r hv with hV | ⟨j, hj⟩

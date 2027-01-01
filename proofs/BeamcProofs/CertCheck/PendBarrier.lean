@@ -277,7 +277,7 @@ theorem res_at (gcG : GcGrows) (R : Reads) {X : CutCtx World} {pi ci : Std.Usize
     (ht : TgtAt X pi ci ar0 w0 i y psT lits) (hr : y.2.2.2.2 = true) (no : y.1.overflow = false) :
     ResVal psT y.1 ∧ ResDisj psT := by
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hsm, hbf, hw⟩ := ht
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont, smf_allow, hsr, hal, hpr, htr, hsm, hbf, hbc, hsmf, hw⟩ := ht
   have g := walkRun_grow R gcG (barGrows gcG) hw (.inl hr)
   have nov : ar4.overflow = false := ovf_of_grows g no
   refine ⟨BeamcProofs.CertCheck.ResVal.resVal_run R gcG hw (.inl hr)
@@ -287,6 +287,27 @@ theorem res_at (gcG : GcGrows) (R : Reads) {X : CutCtx World} {pi ci : Std.Usize
   exact BeamcProofs.CertCheck.PairedVal.paired_results_disj hpr nov
 
 /-- **`OpenPrem`'s `al` after any event**: the alive nodes are in the arena and none is pending. -/
+private theorem postEv_empty (f : BeamcCore.Opt.ssa.SsaFunction)
+    (ar2 : Arena) (st st2 : MState) (ev : certcheck_mach.Ev) :
+    BeamcProofs.CertCheck.SrcMustFacts.postEv f (alloc.vec.Vec.deref (alloc.vec.Vec.new _))
+      (alloc.vec.Vec.deref (alloc.vec.Vec.new _)) ar2 st st2 ev st2 := by
+  have ⟨ts, hts⟩ : ∃ ts, certcheck_mach.path_check.ev_barrier_step ev = ok ts := by
+    cases ev <;> exact ⟨_, rfl⟩
+  refine ⟨ts, hts, ?_⟩
+  unfold certcheck_mach.path_check.post_barrier_must_facts
+  by_cases hc : (opt_verify.VALID != opt_verify.VALID) = true
+  · rw [ite_eq_left hc]
+  · rw [ite_eq_right hc]
+    by_cases hnone : ts = ssa_sym.sym.NONE
+    · rw [ite_eq_left hnone]
+    · rw [ite_eq_right hnone]
+      by_cases hle : st2.epoch <= st.epoch
+      · rw [ite_eq_left hle]
+      · rw [ite_eq_right hle]
+        unfold certcheck_mach.path_check.post_barrier_must_facts_loop
+        rw [Aeneas.Std.loop.eq_1]
+        simp [certcheck_mach.path_check.post_barrier_must_facts_loop.body]
+
 theorem alive_event (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena}
     {w0 : Std.U64} {i : Nat} {y : WState} {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
     (ht : TgtAt X pi ci ar0 w0 i y psT lits) {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
@@ -296,7 +317,9 @@ theorem alive_event (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.
       ok ((opt_verify.VALID, none), ar2, st2, ps', cur2)) (no : ar2.overflow = false)
     (al : AliveIn y.1 psT y.2.1.epoch) : AliveIn ar2 ps' st2.epoch := by
   have hr := BeamcProofs.RouteB.Checker.Walk.iter_running hi
-  have w := ((WalkRun.refl (ps0 := psT)).iter hi).event hte
+  have hp := postEv_empty X.f ar2 st st2 ev
+  have w := ((WalkRun.refl (f := X.f) (bar_cont := alloc.vec.Vec.deref (alloc.vec.Vec.new _))
+    (ps0 := psT)).iter hi).event hte hp
   have g := walkRun_grow R gcG (barGrows gcG) w (.inl rfl)
   obtain ⟨rv, dj⟩ := res_at gcG R ht hr (ovf_of_grows g no)
   exact BeamcProofs.CertCheck.AliveStep.aliveIn_run R gcG w rfl no rv dj hr al
@@ -312,7 +335,10 @@ theorem open_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std
     (sia : InArena (ar2, st2)) (ba : Below (y.1, y.2.1)) (pf : PendFree psT psT.lits (y.1, y.2.1))
     (al : AliveIn y.1 psT y.2.1.epoch) : PendFree ps' ps'.lits (ar2, st2) ∧ AliveIn ar2 ps' st2.epoch := by
   have hr := BeamcProofs.RouteB.Checker.Walk.iter_running hi
-  have g := walkRun_grow R gcG (barGrows gcG) (((WalkRun.refl (ps0 := psT)).iter hi).event hte) (.inl rfl)
+  have hp := postEv_empty X.f ar2 st st2 (.Barrier step op imm args)
+  have g := walkRun_grow R gcG (barGrows gcG)
+    (((WalkRun.refl (f := X.f) (bar_cont := alloc.vec.Vec.deref (alloc.vec.Vec.new _))
+      (ps0 := psT)).iter hi).event hte hp) (.inl rfl)
   obtain ⟨rv, dj⟩ := res_at gcG R ht hr (ovf_of_grows g no)
   have ss := BeamcProofs.CertCheck.CallMove.stop_sstep R hi
   have g0 : Grows y.1 ar := ss.1.1

@@ -29,8 +29,10 @@ open BeamcProofs.CertCheck.TgtCover (PathOfCut)
 variable {World : Type}
 
 /-- **A path without a barrier step passes none.** -/
-theorem walk_no_bars {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {tr : List (Nat × Nat)} {x0 y : Walk.WState}
-    {ps0 ps : certcheck_mach.path_check.P} {n : Nat} (w : WalkRun s ch x0 ps0 n y ps) (h0 : x0.2.2.2.2 = true)
+theorem walk_no_bars {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {tr : List (Nat × Nat)}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool}
+    {x0 y : Walk.WState}
+    {ps0 ps : certcheck_mach.path_check.P} {n : Nat} (w : WalkRun s ch f bar_cont smf_allow x0 ps0 n y ps) (h0 : x0.2.2.2.2 = true)
     (c0 : CurRun s ch x0.2.2.1 tr)
     (nb : ∀ j (hj : j < tr.length), BeamcProofs.CertCheck.CutShape.barrierAt s (tr[j]).1 = false)
     (b0 : ps0.bars.val = []) :
@@ -61,7 +63,7 @@ theorem walk_no_bars {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {tr : Lis
       subst hr
       have e := body_none hn hit
       simp at e
-  | @event n ar st cur ev ps ar2 st2 ps1 cur2 w ht ih =>
+  | @event n ar st cur ev ps ar2 st2 st3 ps1 cur2 w ht _ ih =>
     refine ⟨?_, fun h => by cases h⟩
     rw [List.eq_nil_iff_forall_not_mem]
     intro b hb
@@ -82,7 +84,7 @@ theorem raise_end_barrier {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCor
     unfold CurRun
     simpa using r
   obtain ⟨_, hpx, arS0, psS0, wS0, fo, arE, psE, wE, e, hs0, hwalk,
-    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, we⟩,
+    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, we⟩,
     pairs, -, -⟩ := src_walk_end hA
   obtain ⟨gb, ws, rfl⟩ := he.edge (walk_end we rfl c0)
   -- the source walk ends along an edge too
@@ -116,11 +118,11 @@ theorem raise_end_barrier {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCor
   have h1 := (raise_pair_lt chE lastE hr rfl _ _ rfl hb0 (.inl rfl)).2
   apply h1
   have h2 : psE.bars = psS0.bars := congrArg (·.1) (walk_cursors chE nbE).log
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
-    -, -, -, -, -, -, hloop, -, -, -, -, -, -, rfl⟩ := hs0
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ps0', _, _, _, _, _, _, _, _, _, _, _, _,
+    _, _, -, -, -, -, -, -, -, -, hloop, -, -, -, -, -, -, hpsS0⟩ := hs0
   obtain ⟨n, stp, e1, -, w⟩ := path_loop1_walk hloop
   show psE.bars.val = []
-  rw [h2]
+  rw [h2, show psS0.bars = ps0'.bars from congrArg (·.bars) hpsS0]
   exact (walk_no_bars w rfl c0 nb rfl).1
 
 /-- **Rule 2 for the cut hop** (`RankOb`): every listed path is shorter than `M`, and a path whose
@@ -154,7 +156,7 @@ theorem rank_of_pathsOf {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     · exact (raise_end_barrier hA hx hs r h1 h2 (BeamcProofs.CertCheck.CutShape.no_barrier_of_src hsrc)).elim
   obtain ⟨ar', w', hacc, -⟩ := hA
   obtain ⟨hpc, hpx, hseg, hk, ar4, w1, st, env, rd, lits, bf, ar3, br, ar5, w2,
-    st3, ps, cur, tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, tr, al, mv, pst, hloop, -, -, -, -, -, -, -, hsw,
+    st3, ps, cur, tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, tr, al, mv, pst, bc, sa, hbc, hsa, hloop, -, -, -, -, -, -, -, hsw,
     hend⟩ := BeamcProofs.CertCheck.PathRank.path_valid hacc
   rcases src_walk_empty hsw he with ⟨tb, a, rfl, hblk⟩ | ⟨c, rfl, hc⟩
   · rcases hend with ⟨_, he'⟩ | ⟨_, _, he'⟩ | he' |

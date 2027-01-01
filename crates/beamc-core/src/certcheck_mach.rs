@@ -7070,8 +7070,11 @@ mod path_check {
 
     /// Find the term node in `st.terms` for entry `Node::Val(orig_v)` and record a primary tag
     /// (and optional minimum boxed tuple word size `min_sz`) proved by `SafeFrom`.
-    fn record_must_tag(ar: &Arena, st: &mut MState, orig_v: u32, tag: u64, min_sz: i64) {
+    fn record_must_tag(ar: &Arena, st: &mut MState, orig_v: u32, tag: u64, min_sz: i64, check_allow: bool, allow: &[bool]) {
         if orig_v == NONE {
+            return;
+        }
+        if check_allow && ((orig_v as usize) >= allow.len() || !allow[orig_v as usize]) {
             return;
         }
         if (orig_v as usize) < st.raw.len() && st.raw[orig_v as usize] {
@@ -7101,10 +7104,20 @@ mod path_check {
     }
 
     /// Derive primary-tag and lower-bound tuple-size facts from source instructions that must
-    /// execute from `start_blk` before any branch, call, throw, or halt (`SafeFrom`).
+    /// execute from `start_blk` (instruction 0) before any branch, call, throw, or halt (`SafeFrom`).
     pub(super) fn src_must_facts(ar: &Arena, f: &SsaFunction, st: &mut MState, start_blk: usize) {
+        src_must_facts_at(ar, f, st, start_blk, 0);
+    }
+
+    /// Derive primary-tag and lower-bound tuple-size facts from source instructions that must
+    /// execute from `(start_blk, start_idx)` before any branch, call, throw, or halt (`SafeFrom`).
+    pub(super) fn src_must_facts_at(ar: &Arena, f: &SsaFunction, st: &mut MState, start_blk: usize, start_idx: usize) {
+        src_must_facts_at_in(ar, f, st, start_blk, start_idx, false, &[]);
+    }
+
+    fn src_must_facts_at_in(ar: &Arena, f: &SsaFunction, st: &mut MState, start_blk: usize, start_idx: usize, check_allow: bool, allow: &[bool]) {
         let mut blk = start_blk;
-        let mut idx = 0usize;
+        let mut idx = start_idx;
         let mut aliases: Vec<(u32, u32)> = Vec::new();
         let mut steps = 0usize;
         let mut jumps = 0usize;
@@ -7117,17 +7130,17 @@ mod path_check {
                     SsaInstr::TupleGet { dst, tuple, idx: tidx } => {
                         let ov = resolve_alias(&aliases, tuple.0);
                         let min_sz: i64 = (*tidx as i64) + 2;
-                        record_must_tag(ar, st, ov, crate::abi::TAG_PRIMARY_BOXED, min_sz);
+                        record_must_tag(ar, st, ov, crate::abi::TAG_PRIMARY_BOXED, min_sz, check_allow, allow);
                         aliases.push((dst.0, NONE));
                     }
                     SsaInstr::ConsHead { dst, list } => {
                         let ov = resolve_alias(&aliases, list.0);
-                        record_must_tag(ar, st, ov, crate::abi::TAG_PRIMARY_LIST, 0);
+                        record_must_tag(ar, st, ov, crate::abi::TAG_PRIMARY_LIST, 0, check_allow, allow);
                         aliases.push((dst.0, NONE));
                     }
                     SsaInstr::ConsTail { dst, list } => {
                         let ov = resolve_alias(&aliases, list.0);
-                        record_must_tag(ar, st, ov, crate::abi::TAG_PRIMARY_LIST, 0);
+                        record_must_tag(ar, st, ov, crate::abi::TAG_PRIMARY_LIST, 0, check_allow, allow);
                         aliases.push((dst.0, NONE));
                     }
                     SsaInstr::RedsCheck { .. }
@@ -7258,17 +7271,25 @@ mod path_check {
         if ci < c.cuts.len() {
             src_must_facts(ar, f, &mut st, c.cuts[ci].1 as usize);
         }
+        // Post-barrier source continuations `(tgt_step, src_blk, src_idx + 1)` for paired barriers
+        // that return normally (`left == false`) without an exception/failure edge (`exc/fail == None`).
+        let bar_cont = barrier_conts(f, pc, px);
+        // Entry-readable values never overwritten along `pc.f_blocks` (`env[ov] == NONE && readable[ov]`).
+        let smf_allow = smf_allow_vals(f, pc, &ps.readable);
         // 1. The whole tgt walk: barriers get shared results, literals are recorded.
         let mut cur = Cursor { step: 0, choice: 0 };
         let mut end: Option<SegEnd> = None;
         let mut running = true;
         while running && code == VALID {
             let n0 = ar.nodes.len();
+            let ep_before = st.epoch;
             let ev = next_event(ar, seg, &mut st, &pc.g_arms, &mut cur);
+            let bar_step = ev_barrier_step(&ev);
             *work += 1;
             let (c2, e2) = tgt_event(ar, seg, &mut st, &mut ps, &mut cur, ev);
             // A target step makes no source-value node (LV): fail-closed.
             code = step_code(ar, n0, c2);
+            post_barrier_must_facts(ar, f, &mut st, &bar_cont, &smf_allow, bar_step, ep_before, code);
             match e2 {
                 Some(e) => {
                     end = Some(e);
@@ -7473,6 +7494,133 @@ mod path_check {
     /// `dst` the start contract already binds is last round's value of a loop around the cut;
     /// `Val(dst)` would be the same node for both and an unstored new result would pass as the
     /// old one. Such a pairing is refused (fail closed).
+    /// Collect post-barrier source continuations `(tgt_step, src_blk, src_idx + 1)` from the
+    /// path's normal-return barrier pairs (`left == false`) that have no exception/failure edge
+    /// (`exc == None` / `fail == None`, excluding every raised row of `RaisedRow.raised_callBif`).
+    #[allow(clippy::collapsible_match)] // Separate arm: Aeneas shape (no call in match guard).
+    fn barrier_conts(f: &SsaFunction, pc: &crate::certfmt::PathCert, px: &crate::certfmt::PathExt) -> Vec<(u32, usize, usize)> {
+        let mut out: Vec<(u32, usize, usize)> = Vec::new();
+        let mut i = 0;
+        while i < px.pairs.len() {
+            let (ts, ss) = px.pairs[i];
+            match src_row_at(f, pc, ss) {
+                Some((b, k, false)) => {
+                    let ins = &f.blocks[b].instrs[k];
+                    if barrier_no_exc(ins) && barrier_key(ins).is_some() {
+                        out.push((ts, b, k + 1));
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        out
+    }
+
+    /// True iff `ins` has no source exception/failure edge (`exc == None` / `fail == None`).
+    /// By `RaisedRow.raised_callBif`, a raised row (`SrcOff`) is only `CallBif` with `exc: Some`
+    /// or `Prim(MapGetElements)` with `fail: Some`.
+    fn barrier_no_exc(ins: &crate::ssa::SsaInstr) -> bool {
+        match ins {
+            crate::ssa::SsaInstr::CallDirect { exc, .. }
+            | crate::ssa::SsaInstr::CallBif { exc, .. }
+            | crate::ssa::SsaInstr::CallApply { exc, .. }
+            | crate::ssa::SsaInstr::CallFun { exc, .. } => exc.is_none(),
+            crate::ssa::SsaInstr::Prim { fail, .. } => fail.is_none(),
+            _ => true,
+        }
+    }
+
+    /// Target step index if `ev` is a barrier event, else `NONE`.
+    fn ev_barrier_step(ev: &Ev) -> u32 {
+        match ev {
+            Ev::Barrier { step, .. } => *step,
+            Ev::Branch { .. } => NONE,
+            Ev::Fails { .. } => NONE,
+            Ev::Gc { .. } => NONE,
+            Ev::End { .. } => NONE,
+            Ev::Bad(_) => NONE,
+        }
+    }
+
+    fn clear_vals(vs: &[ValId], allow: &mut [bool]) {
+        let mut i = 0;
+        while i < vs.len() {
+            let v = vs[i].0 as usize;
+            if v < allow.len() {
+                allow[v] = false;
+            }
+            i += 1;
+        }
+    }
+
+    fn clear_block_defs(blk: &crate::ssa::SsaBlock, clear_params: bool, allow: &mut [bool]) {
+        if clear_params {
+            clear_vals(&blk.params, allow);
+        }
+        let mut k = 0;
+        while k < blk.instrs.len() {
+            let mut defs: Vec<ValId> = Vec::new();
+            crate::ssa::verify::instr_defs(&blk.instrs[k], &mut defs);
+            clear_vals(&defs, allow);
+            k += 1;
+        }
+    }
+
+    #[allow(clippy::single_match)] // Separate helper: Aeneas shape (no nested match in loop).
+    fn clear_branch_join_defs(f: &SsaFunction, blk: &crate::ssa::SsaBlock, allow: &mut [bool]) {
+        match &blk.term {
+            crate::ssa::SsaTerm::Branch { then_bb, .. } => {
+                let t = then_bb.0 as usize;
+                if t < f.blocks.len() {
+                    clear_block_defs(&f.blocks[t], false, allow);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Entry-readable values never overwritten by any instruction definition in `pc.f_blocks`,
+    /// any block parameter of `pc.f_blocks[1..]`, or any `BRANCH-JOIN` `then_bb` successor of a
+    /// block in `pc.f_blocks`. For every such `ov`, `src_walk` keeps
+    /// `ps.env[ov] == NONE && ps.readable[ov] == true` at every point along `pc.f_blocks`.
+    fn smf_allow_vals(f: &SsaFunction, pc: &crate::certfmt::PathCert, readable: &[bool]) -> Vec<bool> {
+        let mut allow = readable.to_vec();
+        let mut bi = 0;
+        while bi < pc.f_blocks.len() {
+            let b = pc.f_blocks[bi] as usize;
+            if b >= f.blocks.len() {
+                return Vec::new();
+            }
+            clear_block_defs(&f.blocks[b], bi > 0, &mut allow);
+            clear_branch_join_defs(f, &f.blocks[b], &mut allow);
+            bi += 1;
+        }
+        allow
+    }
+
+    /// Record must-run source facts starting after the paired normal-return barrier `ts`, when
+    /// the target event succeeded (`code == VALID`) and advanced the epoch past `ep_before`.
+    fn post_barrier_must_facts(ar: &Arena, f: &SsaFunction, st: &mut MState, bar_cont: &[(u32, usize, usize)], allow: &[bool], ts: u32, ep_before: u32, code: u8) {
+        if code != VALID {
+            return;
+        }
+        if ts == NONE {
+            return;
+        }
+        if st.epoch <= ep_before {
+            return;
+        }
+        let mut i = 0;
+        while i < bar_cont.len() {
+            if bar_cont[i].0 == ts {
+                src_must_facts_at_in(ar, f, st, bar_cont[i].1, bar_cont[i].2, true, allow);
+                return;
+            }
+            i += 1;
+        }
+    }
+
     fn paired_results(ar: &mut Arena, f: &SsaFunction, pc: &crate::certfmt::PathCert, px: &crate::certfmt::PathExt, readable: &[bool]) -> Option<Vec<(u32, Vec<u32>)>> {
         let mut out: Vec<(u32, Vec<u32>)> = Vec::new();
         let mut seen: Vec<u32> = start_named(readable);
@@ -14241,5 +14389,53 @@ mod cut_tests {
         st.regs.push((1, other_val));
         gc_filter_facts(&ar, &mut st, &[Loc::Reg(0)], &[]);
         assert_eq!(st.ctx_slots, alloc::vec![ctx_val]);
+    }
+
+    #[test]
+    fn src_must_facts_at_derives_post_barrier_tuple_facts() {
+        use alloc::vec;
+        use crate::ssa::{BlockId, FuncId, SsaBlock, SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
+        let mut ar = Arena::new();
+        let v0 = ar.val(17);
+        let mut st = MState::new();
+        st.terms.push(v0);
+
+        let f = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 1,
+            conv: crate::ssa::CallConv::Boxed,
+            param_types: vec![ValType::Term],
+            ret_types: vec![ValType::Term],
+            val_types: vec![ValType::Term; 24],
+            blocks: vec![SsaBlock {
+                id: BlockId(0),
+                params: vec![],
+                instrs: vec![
+                    SsaInstr::CallDirect {
+                        dsts: vec![ValId(17)],
+                        callee: FuncId(1),
+                        args: vec![],
+                        exc: None,
+                    },
+                    SsaInstr::TupleGet { dst: ValId(18), tuple: ValId(17), idx: 0 },
+                    SsaInstr::HeapCheck { words: 6 },
+                    SsaInstr::MakeTuple { dst: ValId(19), elems: vec![ValId(18)], stack_alloc: false },
+                    SsaInstr::TupleGet { dst: ValId(20), tuple: ValId(17), idx: 2 },
+                ],
+                term: SsaTerm::Unreachable,
+            }],
+        };
+
+        // At block entry (idx 0), CallDirect stops src_must_facts immediately.
+        path_check::src_must_facts(&ar, &f, &mut st, 0);
+        assert_eq!(fact_of(&st.tags, v0), u64::MAX);
+        assert_eq!(size_of_obj(&st.sizes, v0), 1);
+
+        // Starting right after the paired CallDirect (idx 1) picks up both TupleGet bounds.
+        path_check::src_must_facts_at(&ar, &f, &mut st, 0, 1);
+        assert_eq!(fact_of(&st.tags, v0), crate::abi::TAG_PRIMARY_BOXED);
+        assert_eq!(size_of_obj(&st.sizes, v0), 4);
     }
 }

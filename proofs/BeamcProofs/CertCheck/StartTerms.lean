@@ -216,7 +216,7 @@ theorem terms_tgtAt {World : Type} {X : CutCtx World} {pi ci : Usize} {ar0 : Bea
     ∀ t ∈ y.2.1.terms.val, ∃ u, y.1.nodes.val[t.val]? = some (.Val u) ∧
       X.f.val_types.val[u.val]? = some BeamcCore.Opt.ssa.ValType.Term := by
   unfold TgtAt at ht
-  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, hsr, -, hpr, -, hsm, -, hw⟩ := ht
+  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont, smf_allow, hsr, -, hpr, -, hsm, -, hbc, hsmf, hw⟩ := ht
   obtain ⟨rfl, -⟩ := BeamcProofs.CertCheck.CutWalk.WalkRun.zero hw rfl
   have hm := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
   rw [show stM.terms = st.terms by unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hm; rw [hm]]

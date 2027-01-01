@@ -36,11 +36,12 @@ open BeamcProofs.Ssa (bind_eq_ok vidx_ok)
 open BeamcProofs.Opt.Escape (loop_success)
 
 /-- The tgt walk loop returns the path certificate it was given. -/
-theorem path_loop1_pc {ar work pc seg st code ps cur e running}
+theorem path_loop1_pc {ar fi i i1 i2 cc v v1 v2 v3 work pc seg st code ps bar_cont smf_allow cur e running}
     {r : BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × BeamcCore.Opt.opt_verify.cut.PathCert ×
       certcheck_mach.MState × Std.U8 × certcheck_mach.path_check.P × certcheck_mach.Cursor ×
       Option opt_verify.seg.SegEnd}
-    (h : certcheck_mach.path_check.path_loop1 ar work pc seg st code ps cur e running = ok r) :
+    (h : certcheck_mach.path_check.path_loop1 ar fi i i1 i2 cc v v1 v2 v3 work pc seg st code ps
+        bar_cont smf_allow cur e running = ok r) :
     r.2.2.1 = pc := by
   unfold certcheck_mach.path_check.path_loop1 at h
   refine loop_success _ (fun _ => True) (fun r => r.2.2.1 = pc) (fun _ _ _ _ => trivial) ?_ _ _
@@ -52,7 +53,9 @@ theorem path_loop1_pc {ar work pc seg st code ps cur e running}
   · split at step
     · peel_bind step as ⟨ev, ar2, st2, cur2⟩
       peel_bind step
+      peel_bind step
       peel_bind step as ⟨⟨c2, e2⟩, ar3, st3, ps2, cur3⟩
+      peel_bind step
       peel_bind step
       rcases e2 with _ | _ <;> simp at step
     · ok_inj step; subst step; rfl
@@ -143,9 +146,16 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
         (fo : certcheck_mach.path_check.SrcOut) (ar8 : BeamcCore.Opt.ssa_sym.sym.Arena)
         (ps1 : certcheck_mach.path_check.P) (w3 : Std.U64) (tr : alloc.vec.Vec Std.U32)
         (al : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32))
-        (mv : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32)) (pst : alloc.vec.Vec certcheck_mach.Past),
-      certcheck_mach.path_check.path_loop1 ar4 w1 cert.cut.paths.val[pi.val] segs.val[ci.val] st
-          opt_verify.VALID
+        (mv : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32)) (pst : alloc.vec.Vec certcheck_mach.Past)
+        (bar_cont : alloc.vec.Vec (Std.U32 × Std.Usize × Std.Usize))
+        (smf_allow : alloc.vec.Vec Bool),
+      certcheck_mach.path_check.barrier_conts f cert.cut.paths.val[pi.val] cert.paths.val[pi.val] =
+        ok bar_cont ∧
+      certcheck_mach.path_check.smf_allow_vals f cert.cut.paths.val[pi.val]
+        (alloc.vec.Vec.deref rd) = ok smf_allow ∧
+      certcheck_mach.path_check.path_loop1 ar4 f.id f.mod_atom f.fun_atom f.arity f.conv
+          f.param_types f.ret_types f.blocks f.val_types w1 cert.cut.paths.val[pi.val]
+          segs.val[ci.val] st opt_verify.VALID
           { env := env, readable := rd, lits := lits,
             lit_at := alloc.vec.Vec.new (Std.U32 × Std.U32 × Bool × Std.U32),
             lits_ep := alloc.vec.Vec.new (Std.U32 × alloc.vec.Vec (Std.U32 × Bool)),
@@ -158,7 +168,7 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
             stack_lo := abi.stack_lo, stack_hi := abi.stack_hi, alive := al,
             moved := alloc.vec.Vec.new (Std.U32 × Std.U32 × Std.U32),
             past := alloc.vec.Vec.new certcheck_mach.Past, seed := alloc.vec.Vec.new (Std.U32 × Std.U32) }
-          { step := 0#u32, choice := 0#u32 } none true =
+          bar_cont smf_allow { step := 0#u32, choice := 0#u32 } none true =
         ok (ar5, w2, cert.cut.paths.val[pi.val], st3, opt_verify.VALID, ps, cur, tend) ∧
       UScalar.cast .Usize cur.choice = alloc.vec.Vec.len cert.cut.paths.val[pi.val].g_arms ∧
       alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32)
@@ -225,6 +235,8 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
   · change ok _ = _ at h; ok_inj h; exact absurd h.1 valid_ne_sync.symm
   pb h as tr with htr
   pb h as stM with hsm
+  pb h as bar_cont with hbc
+  pb h as smf_allow with hsmf
   pb h as ⟨ar5, work2, pc1, st3, code1, ps, cur, tend⟩ with hloop
   have hpc1 := path_loop1_pc hloop
   simp only at hpc1
@@ -249,7 +261,7 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
   pb h as pst
   pb h as ⟨fo, ar8, ps1, work3⟩ with hsrc
   refine ⟨_, _, _, v13, v15, l1, v12, ar40, br, ar5, work2, st3, ps, cur, tend, v16, i7, i8, i9, ar6,
-    fo, ar8, ps1, work3, tr, al, mv, pst, hloop, hch', hv13, ⟨v14, hv14, hv15⟩, hv12, hpr, htr, hv16, hsrc, ?_⟩
+    fo, ar8, ps1, work3, tr, al, mv, pst, bar_cont, smf_allow, hbc, hsmf, hloop, hch', hv13, ⟨v14, hv14, hv15⟩, hv12, hpr, htr, hv16, hsrc, ?_⟩
   rcases fo with ⟨t, a⟩ | ⟨t⟩ | ⟨c, r⟩ | ⟨x⟩
   · -- `Edge t a`
     change (ite _ _ _) = _ at h

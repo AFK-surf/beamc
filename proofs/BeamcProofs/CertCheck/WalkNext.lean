@@ -22,8 +22,9 @@ open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.RouteB.Checker.Walk (WState Iter)
 
-variable {s : opt_verify.seg.Segment} {choices : Slice Std.U32} {x0 : WState}
-  {ps0 : certcheck_mach.path_check.P}
+variable {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
+  {f : BeamcCore.Opt.ssa.SsaFunction} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool}
+  {x0 : WState} {ps0 : certcheck_mach.path_check.P}
 
 /-- An iteration's result is a function of the state. -/
 theorem iter_det {y z z' : WState} (h : Iter s choices y z) (h' : Iter s choices y z') : z = z' := by
@@ -32,8 +33,8 @@ theorem iter_det {y z z' : WState} (h : Iter s choices y z) (h' : Iter s choices
 
 /-- **One running state per index.** -/
 theorem walkRun_det (h0 : x0.2.2.2.2 = true) : ∀ {n : Nat} {y y' : WState}
-    {ps ps' : certcheck_mach.path_check.P}, WalkRun s choices x0 ps0 n y ps →
-    WalkRun s choices x0 ps0 n y' ps' → y.2.2.2.2 = true → y'.2.2.2.2 = true → y = y' ∧ ps = ps' := by
+    {ps ps' : certcheck_mach.path_check.P}, WalkRun s choices f bar_cont smf_allow x0 ps0 n y ps →
+    WalkRun s choices f bar_cont smf_allow x0 ps0 n y' ps' → y.2.2.2.2 = true → y'.2.2.2.2 = true → y = y' ∧ ps = ps' := by
   intro n
   induction n with
   | zero =>
@@ -43,9 +44,9 @@ theorem walkRun_det (h0 : x0.2.2.2.2 = true) : ∀ {n : Nat} {y y' : WState}
     exact ⟨rfl, rfl⟩
   | succ n ih =>
     intro y y' ps ps' h h' hr hr'
-    rcases WalkRun.succ_inv h0 h with ⟨u, hu, iu⟩ | ⟨u, ar, st, cur, ev, qs, hu, iu, a2, s2, c2, te, rfl⟩ <;>
+    rcases WalkRun.succ_inv h0 h with ⟨u, hu, iu⟩ | ⟨u, ar, st, cur, ev, qs, hu, iu, a2, s2, s3, c2, te, hp, rfl⟩ <;>
       rcases WalkRun.succ_inv h0 h' with
-        ⟨v, hv, iv⟩ | ⟨v, ar', st', cur', ev', qs', hv, iv, a2', s2', c2', te', rfl⟩ <;>
+        ⟨v, hv, iv⟩ | ⟨v, ar', st', cur', ev', qs', hv, iv, a2', s2', s3', c2', te', hp', rfl⟩ <;>
       obtain ⟨rfl, rfl⟩ := ih hu hv (iter_running iu) (iter_running iv)
     · exact ⟨iter_det iu iv, rfl⟩
     · have e := iter_det iu iv
@@ -58,6 +59,8 @@ theorem walkRun_det (h0 : x0.2.2.2.2 = true) : ∀ {n : Nat} {y y' : WState}
       have e2 := Result.ok_injective (te.symm.trans te')
       simp only [Prod.mk.injEq] at e2
       obtain ⟨-, rfl, rfl, rfl, rfl⟩ := e2
+      have hst := BeamcProofs.CertCheck.SrcMustFacts.postEv_det hp hp'
+      subst hst
       exact ⟨rfl, rfl⟩
 
 /-- **What an accepted walk's iteration may end in**: a running state, or an event that is not
@@ -83,15 +86,15 @@ theorem fine_of_event {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mac
 
 /-- Below a running state's index the run has running states that go on finely. -/
 theorem walkRun_pick (h0 : x0.2.2.2.2 = true) : ∀ {n : Nat} {y : WState}
-    {ps : certcheck_mach.path_check.P}, WalkRun s choices x0 ps0 n y ps → y.2.2.2.2 = true →
-    ∀ i < n, ∃ u qs z, WalkRun s choices x0 ps0 i u qs ∧ u.2.2.2.2 = true ∧ Iter s choices u z ∧
+    {ps : certcheck_mach.path_check.P}, WalkRun s choices f bar_cont smf_allow x0 ps0 n y ps → y.2.2.2.2 = true →
+    ∀ i < n, ∃ u qs z, WalkRun s choices f bar_cont smf_allow x0 ps0 i u qs ∧ u.2.2.2.2 = true ∧ Iter s choices u z ∧
       Fine z := by
   intro n
   induction n with
   | zero => intro y ps _ _ i hi; omega
   | succ n ih =>
     intro y ps h hr i hi
-    rcases WalkRun.succ_inv h0 h with ⟨u, hu, iu⟩ | ⟨u, ar, st, cur, ev, qs, hu, iu, a2, s2, c2, te, -⟩
+    rcases WalkRun.succ_inv h0 h with ⟨u, hu, iu⟩ | ⟨u, ar, st, cur, ev, qs, hu, iu, a2, s2, s3, c2, te, hp, -⟩
     · by_cases e : i = n
       · subst e; exact ⟨u, _, _, hu, iter_running iu, iu, .inl hr⟩
       · exact ih hu (iter_running iu) i (by omega)
@@ -103,8 +106,8 @@ theorem walkRun_pick (h0 : x0.2.2.2.2 = true) : ∀ {n : Nat} {y : WState}
 theorem walkRun_next (h0 : x0.2.2.2.2 = true) {m i : Nat}
     {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState} {cur : certcheck_mach.Cursor}
     {stp : Std.U32} {e : opt_verify.seg.SegEnd} {ps ps' : certcheck_mach.path_check.P} {y : WState}
-    (hend : WalkRun s choices x0 ps0 m (ar, st, cur, certcheck_mach.Ev.End stp e, false) ps')
-    (hy : WalkRun s choices x0 ps0 i y ps) (hr : y.2.2.2.2 = true) :
+    (hend : WalkRun s choices f bar_cont smf_allow x0 ps0 m (ar, st, cur, certcheck_mach.Ev.End stp e, false) ps')
+    (hy : WalkRun s choices f bar_cont smf_allow x0 ps0 i y ps) (hr : y.2.2.2.2 = true) :
     ∃ z, Iter s choices y z ∧ Fine z := by
   obtain ⟨n, u, rfl, hu, iu⟩ := WalkRun.stopped_inv h0 hend rfl
   have ru := iter_running iu
@@ -119,10 +122,10 @@ theorem walkRun_next (h0 : x0.2.2.2.2 = true) {m i : Nat}
   · exfalso
     -- the run to `y` passes index `n + 1` in a running state, but the walk ended there
     have key : ∀ {w : WState} {qs : certcheck_mach.path_check.P},
-        WalkRun s choices x0 ps0 (n + 1) w qs → w.2.2.2.2 = true → False := by
+        WalkRun s choices f bar_cont smf_allow x0 ps0 (n + 1) w qs → w.2.2.2.2 = true → False := by
       intro w qs hw rw'
       rcases WalkRun.succ_inv h0 hw with
-        ⟨v, hv, iv⟩ | ⟨v, ar', st', cur', ev', qs', hv, iv, a2, s2, c2, te, -⟩ <;>
+        ⟨v, hv, iv⟩ | ⟨v, ar', st', cur', ev', qs', hv, iv, a2, s2, s3, c2, te, hp, -⟩ <;>
         obtain ⟨rfl, -⟩ := walkRun_det h0 hv hu (iter_running iv) ru
       · have e := iter_det iv iu
         rw [e] at rw'; cases rw'
@@ -148,10 +151,10 @@ theorem tgtAt_next {X : CutCtx World} {pi ci : Std.Usize}
         Fine z := by
   obtain ⟨ar', w', hp, -⟩ := acc
   obtain ⟨hpc, hpx, hs, hk, ar4, w1, st, stM, env, rd, lits1, bf, ar3, br, ar5, w2, st3, ps, cur, tend,
-    mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, tr, al, hst, hal, hsm, hloop, -, -, -, hbf, hbr, htr, -⟩ :=
+    mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, tr, al, bar_cont, smf_allow, hst, hal, hsm, hbc, hsmf, hloop, -, -, -, hbf, hbr, htr, -⟩ :=
     path_valid_start hp
   obtain ⟨n, stp, e, -, hend⟩ := path_loop1_walk hloop
-  obtain ⟨_, _, _, w1', ar3', st', stM', env', rd', ar4', br', bf', tr', al', hst', hal', hbr', htr', hsm', hbf', hw⟩ := h
+  obtain ⟨_, _, _, w1', ar3', st', stM', env', rd', ar4', br', bf', tr', al', bar_cont', smf_allow', hst', hal', hbr', htr', hsm', hbf', hbc', hsmf', hw⟩ := h
   obtain ⟨-, rfl, rfl, rfl, rfl, rfl⟩ := startRun_det hst hst'
   obtain rfl := AliveRun.det hal hal'
   have e1 := Result.ok_injective (hbr.symm.trans hbr')
@@ -160,6 +163,8 @@ theorem tgtAt_next {X : CutCtx World} {pi ci : Std.Usize}
   obtain rfl := Result.ok_injective (htr.symm.trans htr')
   obtain rfl := Result.ok_injective (hsm.symm.trans hsm')
   obtain rfl := Result.ok_injective (hbf.symm.trans hbf')
+  obtain rfl := Result.ok_injective (hbc.symm.trans hbc')
+  rw [hsmf] at hsmf'; obtain rfl := Result.ok_injective hsmf'
   obtain ⟨z, iz, fz⟩ := walkRun_next rfl hend hw hr
   exact ⟨hpc, hs, z, iz, fz⟩
 

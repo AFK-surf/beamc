@@ -57,12 +57,18 @@ theorem barrier_lits (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
       (∀ x ∈ ps'.lit_at.val, x.2.2.2.val ≤ st.epoch.val) ∧
       ∃ bar, psS0.bars.val[psT.bars.val.length]? = some bar ∧ ps'.bars.val[psT.bars.val.length]? = some bar ∧
         bar.epoch = st.epoch := by
-  obtain ⟨_, _, arE, stE, curE, stp, e, psE, run, hlog, -, rk, -⟩ := tgt_rest R ht hy hs
+  obtain ⟨_, _, arE, stE, curE, stp, e, psE, ⟨bar_cont, smf_allow, run⟩, hlog, -, rk, -⟩ := tgt_rest R ht hy hs
+  have ne1 : ((arE, stE, curE, certcheck_mach.Ev.End stp e, false), psE) ≠ (y, psT) := by
+    intro h; have := congrArg (·.1.2.2.2.2) h; dsimp at this; rw [hy] at this; cases this
+  have ne2 : ((arE, stE, curE, certcheck_mach.Ev.End stp e, false), psE) ≠
+      ((ar, st, cur, certcheck_mach.Ev.Barrier step op imm args, false), psT) := by
+    intro h; have := congrArg (·.1.2.2.2.1) h; cases this
+  obtain ⟨st3, hp3, rest⟩ := rtg_rest_event run hi hte ne1 ne2
   have hz : Relation.ReflTransGen (MStep X.segs.val[ci.val]
-      (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)) (y, psT)
-      ((ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps') :=
-    (Relation.ReflTransGen.single (.iter hi)).tail (.event hte)
-  have rest := rtg_rest hz run end_stuck
+      (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
+      X.f (alloc.vec.Vec.deref bar_cont) (alloc.vec.Vec.deref smf_allow)) (y, psT)
+      ((ar2, st3, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps') :=
+    (Relation.ReflTransGen.single (.iter hi)).tail (.event hte hp3)
   have evz := iter_evEp R hi (.inr (fun k hk => by cases hk)) (.inr ⟨.inl hy, rfl⟩)
   have hep : st.epoch.val = y.2.1.epoch.val := by
     rcases evz with ⟨⟨-, k, hk⟩, -⟩ | ⟨-, h⟩

@@ -73,11 +73,11 @@ theorem tgtAt_prev {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.s
             ok ((opt_verify.VALID, none), ar2, st2, psT', cur2) ∧ Facts ar2) := by
   obtain ⟨y, psT, lits, ht, hr, fa, vu⟩ := BeamcProofs.RouteB.Checker.WalkPos.tgtAt_facts hA ct i (by omega)
   obtain ⟨y1, ps1, lits1, ht1, hr1, fa1, -⟩ := BeamcProofs.RouteB.Checker.WalkPos.tgtAt_facts hA ct (i + 1) hlt
-  obtain ⟨x1, p1, h1, w1, w1'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hsg ht1 ht'
+  obtain ⟨x1, p1, bar_cont1, smf_allow1, h1, w1, w1'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hsg ht1 ht'
   obtain ⟨rfl, rfl⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h1 _ _ _ _ _ w1 w1' hr1 hr'
-  obtain ⟨x0, ps0, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hsg ht ht'
+  obtain ⟨x0, ps0, bar_cont, smf_allow, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hsg ht ht'
   refine ⟨y, psT, lits, ht, hr, fa, vu, ?_⟩
-  rcases WalkRun.succ_inv h0 w' with ⟨z, hz, hit⟩ | ⟨z, ar, st, cur, ev, q, hz, hit, ar2, st2, cur2, hte, rfl⟩ <;>
+  rcases WalkRun.succ_inv h0 w' with ⟨z, hz, hit⟩ | ⟨z, ar, st, cur, ev, q, hz, hit, ar2, st2, st3, cur2, hte, hp, rfl⟩ <;>
     obtain ⟨rfl, rfl⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ w hz hr
       (BeamcProofs.RouteB.Checker.Walk.iter_running hit)
   · exact .inl ⟨hit, rfl⟩
