@@ -1136,41 +1136,31 @@ private theorem jcc_cut_ne_noEnd {p p' : mach_verify.segprod.Prod} {mf : BeamcCo
               have herr := hne_err _ (e.1.symm.trans hr0_eq)
               have h_ne0 : er0 ≠ 0#u16 := by
                 have h_er0 : er0 = e3 := by
-                  have : core.result.Result.Err er0 = core.result.Result.Err e3 := by
+                  have h_r : core.result.Result.Err (T := mach_verify.segprod.Op) er0 = core.result.Result.Err e3 := by
                     rw [← hr0_eq]
-                    simpa [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] using hr0
-                  exact Result.Err.inj this
+                    simpa [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] using hr0.symm
+                  cases h_r; rfl
                 rw [h_er0]
                 unfold mach_verify.segprod.push_edge at hp6
                 obtain ⟨r_off, -, hpe⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hp6
                 split at hpe
                 · have e_f := Result.ok_injective hpe; simp only [Prod.mk.injEq] at e_f
-                  have he_eq : e3 = mach_verify.segprod.ERR_FRAME := Result.Err.inj e_f.1.symm
-                  rw [he_eq]; simp [mach_verify.segprod.ERR_FRAME]
+                  have h_r2 : core.result.Result.Err (T := U32) e3 = core.result.Result.Err mach_verify.segprod.ERR_FRAME := e_f.1.symm
+                  cases h_r2; simp [mach_verify.segprod.ERR_FRAME]
                 · unfold mach_verify.segprod.push_end at hpe
                   obtain ⟨⟨ra, pa⟩, hps, hpe⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpe
                   rcases BeamcProofs.CertCheck.SegprodTrace.push_step_ok hps with ⟨hra, rfl⟩ | ⟨va, hra, -, -, -⟩
-                  · obtain ⟨⟨ra', pa'⟩, hps', hpe⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpe
-                    have ea_ps := Result.ok_injective (hps'.symm.trans hps)
-                    simp only [Prod.mk.injEq] at ea_ps
-                    rcases ea_ps with ⟨rfl, rfl⟩
-                    rw [hra] at hpe
+                  · rw [hra] at hpe
                     obtain ⟨cfa, hcfa, hpe⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpe
                     have hcfa' : cfa = .Break (core.result.Result.Err mach_verify.segprod.ERR_SEGMENT_SIZE) := by
                       simp [core.result.Result.Insts.CoreOpsTry.branch] at hcfa; exact hcfa.symm
                     subst hcfa'
                     obtain ⟨rb, hrb, hpe⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpe
                     have ea := Result.ok_injective hpe; simp only [Prod.mk.injEq] at ea
-                    have he_eq : e3 = mach_verify.segprod.ERR_SEGMENT_SIZE := by
-                      have h_r2 : core.result.Result.Err e3 = core.result.Result.Err mach_verify.segprod.ERR_SEGMENT_SIZE := by
-                        rw [ea.1]; simpa [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] using hrb.symm
-                      exact Result.Err.inj h_r2
-                    rw [he_eq]; simp [mach_verify.segprod.ERR_SEGMENT_SIZE]
-                  · obtain ⟨⟨ra', pa'⟩, hps', hpe⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpe
-                    have ea_ps := Result.ok_injective (hps'.symm.trans hps)
-                    simp only [Prod.mk.injEq] at ea_ps
-                    rcases ea_ps with ⟨rfl, rfl⟩
-                    rw [hra] at hpe
+                    have h_r2 : core.result.Result.Err (T := U32) e3 = core.result.Result.Err mach_verify.segprod.ERR_SEGMENT_SIZE := by
+                      rw [ea.1]; simpa [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] using hrb.symm
+                    cases h_r2; simp [mach_verify.segprod.ERR_SEGMENT_SIZE]
+                  · rw [hra] at hpe
                     obtain ⟨cfa, hcfa, hpe⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpe
                     have hcfa' : cfa = .Continue va := by
                       simp [core.result.Result.Insts.CoreOpsTry.branch] at hcfa; exact hcfa.symm
@@ -1205,6 +1195,9 @@ private theorem jcc_cut_ne_noEnd {p p' : mach_verify.segprod.Prod} {mf : BeamcCo
               obtain ⟨⟨st8, imb8⟩, hss8, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
               obtain ⟨-, himb8⟩ := BeamcProofs.Lift.AtomTable.vec_index_mut_ok hss8
               obtain ⟨sk, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
+              obtain ⟨_, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
+              obtain ⟨_, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
+              obtain ⟨_, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
               have e := Result.ok_injective hjcc; simp only [Prod.mk.injEq] at e
               have hi7_val : ic7.val = val2.val := by
                 have hic7' := Result.ok_injective hic7; rw [← hic7']
@@ -1253,32 +1246,22 @@ private theorem jcc_cut_ne_noEnd {p p' : mach_verify.segprod.Prod} {mf : BeamcCo
               obtain ⟨r_off, -, hpe'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hp6
               split at hpe'
               · have e_f := Result.ok_injective hpe'; simp only [Prod.mk.injEq] at e_f
-                have he_eq : e3 = mach_verify.segprod.ERR_FRAME := Result.Err.inj e_f.1.symm
-                rw [he_eq]; simp [mach_verify.segprod.ERR_FRAME]
+                have h_r2 : core.result.Result.Err (T := U32) e3 = core.result.Result.Err mach_verify.segprod.ERR_FRAME := e_f.1.symm
+                cases h_r2; simp [mach_verify.segprod.ERR_FRAME]
               · unfold mach_verify.segprod.push_end at hpe'
                 obtain ⟨⟨ra, pa⟩, hps, hpe''⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpe'
                 rcases BeamcProofs.CertCheck.SegprodTrace.push_step_ok hps with ⟨hra, rfl⟩ | ⟨va, hra, -, -, -⟩
-                · obtain ⟨⟨ra', pa'⟩, hps', hpe''⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpe''
-                  have ea_ps := Result.ok_injective (hps'.symm.trans hps)
-                  simp only [Prod.mk.injEq] at ea_ps
-                  rcases ea_ps with ⟨rfl, rfl⟩
-                  rw [hra] at hpe''
+                · rw [hra] at hpe''
                   obtain ⟨cfa, hcfa, hpe''⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpe''
                   have hcfa' : cfa = .Break (core.result.Result.Err mach_verify.segprod.ERR_SEGMENT_SIZE) := by
                     simp [core.result.Result.Insts.CoreOpsTry.branch] at hcfa; exact hcfa.symm
                   subst hcfa'
                   obtain ⟨rb, hrb, hpe''⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpe''
                   have ea := Result.ok_injective hpe''; simp only [Prod.mk.injEq] at ea
-                  have he_eq : e3 = mach_verify.segprod.ERR_SEGMENT_SIZE := by
-                    have h_r2 : core.result.Result.Err e3 = core.result.Result.Err mach_verify.segprod.ERR_SEGMENT_SIZE := by
-                      rw [ea.1]; simpa [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] using hrb.symm
-                    exact Result.Err.inj h_r2
-                  rw [he_eq]; simp [mach_verify.segprod.ERR_SEGMENT_SIZE]
-                · obtain ⟨⟨ra', pa'⟩, hps', hpe''⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpe''
-                  have ea_ps := Result.ok_injective (hps'.symm.trans hps)
-                  simp only [Prod.mk.injEq] at ea_ps
-                  rcases ea_ps with ⟨rfl, rfl⟩
-                  rw [hra] at hpe''
+                  have h_r2 : core.result.Result.Err (T := U32) e3 = core.result.Result.Err mach_verify.segprod.ERR_SEGMENT_SIZE := by
+                    rw [ea.1]; simpa [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] using hrb.symm
+                  cases h_r2; simp [mach_verify.segprod.ERR_SEGMENT_SIZE]
+                · rw [hra] at hpe''
                   obtain ⟨cfa, hcfa, hpe''⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpe''
                   have hcfa' : cfa = .Continue va := by
                     simp [core.result.Result.Insts.CoreOpsTry.branch] at hcfa; exact hcfa.symm
@@ -1470,7 +1453,7 @@ theorem emptyPos_macro
           obtain ⟨cond', l', hop', -⟩ := hclA.1
           have hi'_eq3 : i' = i0 + 3 := by omega
           have : op = .Jcc cond' l' := by
-            rw [hi'_eq3] at hop_w
+            rw [hi'_eq3] at hop'
             exact Option.some.inj (hop_w.symm.trans hop')
           rcases hw_cases with ⟨h, -⟩ | ⟨h, -⟩ | ⟨-, ⟨_, _, h⟩ | ⟨_, h⟩⟩
           · omega
@@ -1482,8 +1465,8 @@ theorem emptyPos_macro
             · exact absurd (⟨i0, by omega, hgt4, rs, fun _ => hk3⟩ : InWindow P τ.st k') win
             · have hi'_eq2 : i' = i0 + 2 := by have := h5 htail; omega
               obtain ⟨-, hfn_i, hpc_i, -⟩ := MacroWindow.resolver_at hP (j := i') (hin.le (by omega)) rs (by omega) (by omega)
-              obtain ⟨c', hcal, -⟩ := htail.1
-              obtain ⟨q0, hq0, -⟩ := htail.2
+              obtain ⟨⟨c', hcal, -⟩, -⟩ := rs.1
+              obtain ⟨q0, hq0, -⟩ := htail
               obtain ⟨-, h5_i, q_i, hqi_val, -, hres_i⟩ := hclA
               have hqi_add : q_i.val + 3 = q0.val := by
                 rw [hqi_val, hpc_i, hi'_eq2, hq0]
@@ -1802,8 +1785,9 @@ theorem emptyPos_macro
                 | zero => rfl
                 | succ n => simp at hdec
               have hbr_t : v.val = t.val := by
-                have := hbr
-                rw [hch0] at this; exact this
+                have hv_tr : (tr.get ⟨i + 1, hlt_tr⟩).1 = v.val := rfl
+                rw [hv_tr] at hbr
+                rw [hch0] at hbr; simpa using hbr
               have ht_ne : t ≠ opt_verify.seg.NONE := by
                 have hlt_v := hI'.lt hc'
                 have hcap := hI'.cap
@@ -1811,14 +1795,17 @@ theorem emptyPos_macro
               rcases hI'.arm_keep _ _ _ _ _ _ _ cd t e ha hc hb hkm.symm hk_br ht_ne with h | h
               · rw [hbr_t, h, ht0]
               · exact absurd (h cl' (by rw [← hbr_t]; exact hc')) (by omega)
-          obtain ⟨b1, hb1⟩ : ∃ b1, cl.pA.steps.val[v.val]? = some b1 :=
-            ⟨_, List.getElem?_eq_getElem (by omega)⟩
-          obtain ⟨c_v, hc_v, -⟩ := hI'.get v.val b1 hb1
+          have hlt_a' : v.val < cl.pA.steps.val.length := by omega
+          obtain ⟨b1, hb1⟩ : ∃ b1, (P.X g).segs.val[ci.val].steps.val[v.val]? = some b1 :=
+            ⟨_, List.getElem?_eq_getElem (hI'.lt hc')⟩
+          have h_keep_cl : cl.pA.steps.val[v.val]? = some b1 → False := by
+            intro _; exact absurd h_first (by omega)
+          obtain ⟨b_pa, hb_pa⟩ : ∃ b_pa, cl.pA.steps.val[v.val]? = some b_pa :=
+            ⟨_, List.getElem?_eq_getElem hlt_a'⟩
+          have hcl_v := hI'.mono.get v.val b_pa hb_pa
           exact absurd h_first (by omega)
       · rw [hst_cl] at h; cases Result.ok_injective h
-    have : cl' = cl := Option.some.inj (hc'.symm.trans hstep_cl)
-    subst this
-    exact absurd h_first (by omega)
+    exact absurd h_first (by rw [hstep_cl] at hc'; cases hc'; omega)
   · -- ncl2_other
     intro pi ci ar0 w0 tr hr hs y ch v cl hpc hstep hc hc' lt h_other hc2
     have hI' := T.inv ci hs
