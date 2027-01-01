@@ -211,18 +211,19 @@ theorem step_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
             subst this; simp [hkb] at hkm
           · have hlen := congrArg List.length hk1
             simp only [BeamcProofs.CertCheck.JccSteps.kinds, List.length_map, List.length_append, List.length_cons, List.length_nil] at hlen; omega
-          · rcases hsb' with ⟨-, -, -, -, -, -, -, rfl⟩
+          · rcases hsb' with ⟨-, -, -, -, -, -, -, heq⟩
             have hlen := congrArg List.length hk1
+            rw [heq] at hlen
             simp only [BeamcProofs.CertCheck.JccSteps.kinds, List.length_map, List.length_append, List.length_cons, List.length_nil] at hlen; omega
         have hne_none : a0.next ≠ opt_verify.seg.NONE := by
           intro h0
           rcases h1 with ⟨_, _, hnx⟩ | ⟨_, _, _, hk_br, -⟩
-          · obtain ⟨a_next, ha_next⟩ := EmptyInner.armRun_step r0 h'
+          · obtain ⟨a_next, ha_next⟩ := EmptySel.armRun_step r0 h'
             have hlt_nx := (List.getElem?_eq_some_iff.mp ha_next).1
             have hcap := I0.cap
             rw [← hnx, h0] at hlt_nx; omega
           · rw [hkf] at hk_br; cases hk_br
-        obtain ⟨h1', -⟩ := I0.stay _ a0 cl0 ha0 hc0 ⟨by omega, (List.getElem?_eq_some_iff.mp hb).1⟩ (.inr hdone) hne_none
+        obtain ⟨h1', -⟩ := I0.stay _ a0 cl0 ha0 hc0 (.inl (by omega)) (.inr hdone) hne_none
         have hlt_n' : a0.next.val < (P.X g).segs.val[ci'.val].steps.val.length := I0.lt h1'
         have ha_next : (P.X g).segs.val[ci'.val].steps.val[a0.next.val]? = some ((P.X g).segs.val[ci'.val].steps.val[a0.next.val]'hlt_n') :=
           List.getElem?_eq_getElem hlt_n'
@@ -241,12 +242,11 @@ theorem step_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
           (by have := (List.getElem?_eq_some_iff.mp hb').1; omega) n' (by omega)
           (by have := (List.getElem?_eq_some_iff.mp hb').1; omega)
         rw [hsp] at hc'; cases hc'; rfl
-      subst hcl_eq
       exact ⟨fun h => by rcases h with h | h; exact absurd h (by omega); exact absurd h hnc1,
         fun h => absurd h (by omega),
-        fun _ _ => ⟨by omega, fun _ => hcut2, fun hCl' => by
-          obtain ⟨-, -, hj', -⟩ := hCl'; omega⟩,
-        fun _ _ _ => ⟨hdone, ⟨cond, l, hop⟩, b', by rw [hn']; exact hb', hkb'⟩⟩
+        fun _ _ => ⟨by rw [hcl_eq]; omega, fun _ => hcut2, fun hCl' => by
+          rw [hcl_eq] at hCl'; obtain ⟨-, -, hj', -⟩ := hCl'; omega⟩,
+        fun _ _ _ => ⟨by rw [hcl_eq]; exact hdone, by rw [hcl_eq]; exact ⟨cond, l, hop⟩, b', by rw [hcl_eq, hn']; exact hb', hkb'⟩⟩
     · by_cases hcl1 : e = 1 ∧ ¬ R.Cut (k, 1) ∧ R.Cut (k, 2)
       · obtain ⟨he1, hnc1, hcut2⟩ := hcl1
         subst he1
