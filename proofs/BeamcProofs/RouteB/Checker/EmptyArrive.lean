@@ -517,13 +517,15 @@ theorem emptyPos_macro
           obtain ⟨lo_a, -, -, -⟩ := pushed_step hI' (jcc_noStep hop) ha hc
           obtain ⟨cd, t, e, hk⟩ := edge_before hI' hop hst ha hc hc' lt (by omega)
           have hz0 : ch = 0 := (hb cd t e hk).2
-          have ha0 : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((τ.st k).m.pc, _) cl.entry := by
+          have ha0 : ∃ d, Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((τ.st k).m.pc, d) cl.entry := by
             obtain ⟨-, -, _, d, -, -, -, pos, -⟩ := hpc
+            refine ⟨d, ?_⟩
             rcases pos with ⟨h, -⟩ | h | h
             · exact h
             · obtain ⟨⟨-, h, -⟩, -⟩ := h
               exact (h.ne_jcc _ _ hop).elim
             · exact (nE d h).elim
+          obtain ⟨d0, ha0⟩ := ha0
           obtain ⟨-, i', rfl, hsi, hopi, hcd⟩ := branch_at h0 hz thunk hg T CL hlt hin hB nB R (hpc.1.trans F.func) hs hc hop hst0 ha0
             (taken := true) (fun b hb1 => by rw [arm pi ci ar0 w0 tr hr hs _ ch a cl cd t e cond l b hstep ha hc hk hop hb1, hz0]; rfl)
           have hstep' := τ.step i' hin
