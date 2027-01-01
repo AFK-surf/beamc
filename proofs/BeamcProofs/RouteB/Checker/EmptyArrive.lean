@@ -415,15 +415,19 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
       · rw [ite_eq_right hgt] at hfold
         have e := Result.ok_injective hfold; simp only [Prod.mk.injEq] at e; exact ⟨e.1.symm, e.2.1.symm⟩
     rcases hp1_eq with ⟨rfl, rfl⟩
-    dsimp (config := { zeta := true }) only at hjcc
-    by_cases hf0 : fold = true
-    · rw [if_pos hf0] at hjcc
+    simp only [Prod.mk.injEq] at hjcc
+    cases hfold_b : fold with
+    | true =>
+      rw [hfold_b] at hjcc
+      dsimp only at hjcc
       obtain ⟨i, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
       have e := Result.ok_injective hjcc; simp only [Prod.mk.injEq] at e
       have hlen := congrArg List.length hk
       simp only [kinds, List.length_map, List.length_append, List.length_cons, List.length_nil] at hlen
       rw [← e.2.1] at hlen; omega
-    · rw [if_neg hf0] at hjcc
+    | false =>
+      rw [hfold_b] at hjcc
+      dsimp only at hjcc
       obtain ⟨exc, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
       obtain ⟨n0, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
       obtain ⟨⟨f0, ar1⟩, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
@@ -709,13 +713,13 @@ theorem edge_atCut {pin : EntryPin} {ci : Usize} (hs : ci.val < (P.X g).segs.val
       · rw [hst] at hs'; cases Result.ok_injective hs'
     refine ⟨hat, ?_, ?_⟩
     · refine Or.inr (Or.inr (Or.inl ⟨i, rfl, hpr, ?_, ?_, ?_, ?_⟩))
-      · intro _ h; rw [hopi] at h; cases h
-      · intro _ h; rw [hopi] at h; cases h
-      · intro _ h; rw [hopi] at h; cases h
+      · intro _ h; unfold opOf at h; rw [hopi] at h; cases h
+      · intro _ h; unfold opOf at h; rw [hopi] at h; cases h
+      · intro _ h; unfold opOf at h; rw [hopi] at h; cases h
       · refine EmptySteps.frames_le_step hstep ?_
         rintro ⟨-, ⟨_, _, h⟩ | ⟨_, _, h⟩⟩
-        · rw [hopi] at h; cases h
-        · rw [hopi] at h; cases h
+        · unfold opOf at h; rw [hopi] at h; cases h
+        · unfold opOf at h; rw [hopi] at h; cases h
     · rintro ⟨i', h', hcl, -⟩
       obtain rfl : i' = i := by omega
       exact hnh hcl
