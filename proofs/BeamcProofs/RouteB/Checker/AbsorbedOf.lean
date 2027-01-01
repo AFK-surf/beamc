@@ -229,7 +229,7 @@ theorem not_produced_of_fold {g : Nat} (T : TableOf P g) {s : MachEv.State World
     · push_neg at hnh
       obtain ⟨h2, hrp, hres⟩ := hnh
       have hres' : mach_verify.segprod.resolver_handler_call_at ca.pB (P.W s.func).mf ca.pB.resolver_pos = ok true := hres
-      obtain ⟨ho1, h1, -, ho2, hprop, hstub⟩ :=
+      obtain ⟨ho1, h1, -, -, -, ho2, -, -, -⟩ :=
         BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hres'
       have hpos' : c.pos = ca.pos := UScalar.eq_of_val_eq (hpos.trans hp)
       have hat : (P.W s.func).mf.ops.val[ca.pos.val]? = some (.Jcc .Eq h1) := by
@@ -250,10 +250,14 @@ theorem not_produced_of_fold {g : Nat} (T : TableOf P g) {s : MachEv.State World
           c.pB.ri.cret ca.pos = ok true
       · have hca : mach_verify.segprod.arith_check (alloc.vec.Vec.deref (P.W s.func).mf.ops)
             ca.pB.ri.cret ca.pos = ok true := by rwa [rr.ri] at hc'
-        obtain ⟨-, -, hp1⟩ := one_op_jcc_arith e hca
-        rcases past_check_cases hp1 with ⟨hb, -⟩ | ⟨-, hfalse⟩
-        · rw [hprop] at hb; cases Result.ok_injective hb
-        · cases hfalse
+        obtain ⟨-, -, -, -, -, -, -, -, imm, -, -, hcmp_a, ⟨i1, hi1a, hnv⟩, -⟩ :=
+          BeamcProofs.CertCheck.SegprodTrace.arith_check_window hca (List.getElem?_eq_some_iff.mp hat).1
+        rw [show ca.pos.val - 1 = ca.pB.resolver_pos.val + 1 by omega, ho1] at hcmp_a
+        have himm : imm = 0#i32 := (by cases Option.some.inj hcmp_a; rfl)
+        subst himm
+        simp only [lift] at hi1a hnv
+        have := (Result.ok_injective hi1a).symm ▸ (Result.ok_injective hnv)
+        simp [abi.TERM_THE_NON_VALUE] at this
       · have hres_c : mach_verify.segprod.resolver_handler_call_at c.pB (P.W s.func).mf
             ca.pB.resolver_pos = ok true :=
           resolver_handler_call_at_congr ⟨rr.ri.symm, rr.labelPos.symm, rr.isCut.symm, rr.frame.symm⟩ hres'
@@ -306,7 +310,7 @@ theorem indirect_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (h0 : s0.f
       (P.W g).mf.ops.val[ca.pB.resolver_pos.val + 2]? = some (.Jcc .Eq l) := by
     rcases hres with hres | hres
     · obtain ⟨l, -, o1, o2, -⟩ := resolver_ops hres; exact ⟨l, o1, o2⟩
-    · obtain ⟨o1, l, -, o2, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hres
+    · obtain ⟨o1, l, -, -, -, o2, -, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hres
       exact ⟨l, o1, o2⟩
   obtain ⟨l, o1, o2⟩ := o12
   have o3 : (P.W g).mf.ops.val[ca.pB.resolver_pos.val + 3]? = some (.CallInd ca.pB.ri.cret k) := by
