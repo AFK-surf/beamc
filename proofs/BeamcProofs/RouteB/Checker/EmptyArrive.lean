@@ -574,7 +574,10 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
                 have e := Result.ok_injective hjcc; simp only [Prod.mk.injEq] at e
                 cases r2 with
                 | Err e2 =>
-                  have hp6_eq := BeamcProofs.CertCheck.JccSteps.edge_err hp6
+                  have hp6_eq : p6 = p5 := by
+                    rcases BeamcProofs.CertCheck.SegprodTrace.push_end_ok (BeamcProofs.CertCheck.JccSteps.push_edge_ok_end hp6) with ⟨_, h⟩ | ⟨_, h, -⟩
+                    · exact h
+                    · cases h
                   have hlen := congrArg List.length hk
                   simp only [kinds, List.length_map, List.length_append, List.length_cons, List.length_nil] at hlen
                   rw [← e.2.1, hp6_eq] at hlen
@@ -594,7 +597,7 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
                 dsimp only at hjcc
                 obtain ⟨i2, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
                 obtain ⟨⟨ss, imb⟩, himb, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
-                obtain ⟨i3, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
+                obtain ⟨i3, hi3, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
                 obtain ⟨⟨ss1, imb1⟩, himb1, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
                 obtain ⟨sk, hsk, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
                 obtain ⟨i4, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
@@ -618,8 +621,12 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
                   have hval2_eq : val2'.val = c.pB.steps.val.length + 1 := by omega
                   have h_i3_eq : i3.val = c.pB.steps.val.length := by
                     have h_val : val1.val = c.pB.steps.val.length := by
-                      exact (BeamcProofs.CertCheck.SegprodTrace.push_step_ok hp2).resolve_left (by simp [hr1]) |>.choose_spec.2.1
-                    have hcast : i3.val = val1.val := by simp [UScalar.cast] at *; exact rfl
+                      rcases BeamcProofs.CertCheck.SegprodTrace.push_step_ok hp2 with ⟨h, -⟩ | ⟨v', h, hv, -⟩
+                      · rw [hr1] at h; cases h
+                      · rw [hr1] at h; cases h; exact hv
+                    have hcast : i3.val = val1.val := by
+                      have := Result.ok_injective hi3
+                      rw [← this]; exact UScalar.cast_val_eq .Usize val1
                     omega
                   have hget : c.pA.steps.val[c.pB.steps.val.length]? = some { ss1 with kind := sk } := by
                     rw [hpa, h_imb1_eq, ← h_i3_eq, List.getElem?_set_self h_i3_lt]
@@ -629,17 +636,17 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
                   simp only [List.cons_append, List.nil_append, List.getElem?_cons_zero, Option.some.injEq] at hkm0
                   cases hsk_k : ss1.kind with
                   | Branch i4' _ i5' =>
-                    rw [hsk_k] at hsk
-                    have hsk' : sk = .Branch i4' val2' i5' := Result.ok_injective hsk
+                    rw [hsk_k] at hsk; dsimp only at hsk
+                    have hsk' : sk = .Branch i4' val2' i5' := (Result.ok_injective hsk).symm
                     rw [hsk'] at hkm0
                     cases hkm0
                     exact hval2_eq
-                  | Float => rw [hsk_k] at hsk; rw [← Result.ok_injective hsk] at hkm0; cases hkm0
-                  | Stutter => rw [hsk_k] at hsk; rw [← Result.ok_injective hsk] at hkm0; cases hkm0
-                  | Barrier _ _ _ _ => rw [hsk_k] at hsk; rw [← Result.ok_injective hsk] at hkm0; cases hkm0
-                  | Gc _ _ _ _ => rw [hsk_k] at hsk; rw [← Result.ok_injective hsk] at hkm0; cases hkm0
-                  | Join => rw [hsk_k] at hsk; rw [← Result.ok_injective hsk] at hkm0; cases hkm0
-                  | End => rw [hsk_k] at hsk; rw [← Result.ok_injective hsk] at hkm0; cases hkm0
+                  | Float => rw [hsk_k] at hsk; dsimp only at hsk; rw [Result.ok_injective hsk] at hkm0; cases hkm0
+                  | Stutter => rw [hsk_k] at hsk; dsimp only at hsk; rw [Result.ok_injective hsk] at hkm0; cases hkm0
+                  | Barrier _ _ _ _ => rw [hsk_k] at hsk; dsimp only at hsk; rw [Result.ok_injective hsk] at hkm0; cases hkm0
+                  | Gc _ _ _ _ => rw [hsk_k] at hsk; dsimp only at hsk; rw [Result.ok_injective hsk] at hkm0; cases hkm0
+                  | Join => rw [hsk_k] at hsk; dsimp only at hsk; rw [Result.ok_injective hsk] at hkm0; cases hkm0
+                  | End => rw [hsk_k] at hsk; dsimp only at hsk; rw [Result.ok_injective hsk] at hkm0; cases hkm0
           | false =>
             simp only [uncurry_apply_pair] at hjcc
             rw [ite_eq_right (by decide)] at hjcc
