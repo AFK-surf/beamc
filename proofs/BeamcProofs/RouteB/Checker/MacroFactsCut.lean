@@ -68,8 +68,10 @@ theorem b_of_tailWindow_cut {τ : Traj (edgeW P mabi) s0}
 /-- **Between boundaries a CUT run has emitted nothing, or is inside a resolver's call.** -/
 theorem quiet_or_window_cut {τ : Traj (edgeW P mabi) s0}
     {F : FollowedCut P mabi drainPrefix σ0 τ} (h : MacroFactsCut F)
-    {k j : Nat} (hl : F.boundaries.Last k j) (hin : InLen τ.len j) :
+    {k j : Nat} (hl : F.boundaries.Last k j) (hnoB : ¬ F.B j) (hin : InLen τ.len j) :
     Quiet τ k j ∨ MacroBounds.InWindow P τ.st j := by
+  have hlt_or_eq : ∀ i, k < i → i ≤ j → ¬ F.B i := fun i h1 h2 =>
+    (Nat.lt_or_eq_of_le h2).elim (hl.2.2 i h1) fun heq => heq ▸ hnoB
   by_cases hw : MacroBounds.InWindow P τ.st j
   · exact .inr hw
   left
@@ -82,12 +84,12 @@ theorem quiet_or_window_cut {τ : Traj (edgeW P mabi) s0}
       have hs : eraseInternalEvents (τ.ev (k + d)) = [] := by
         by_contra hne
         rcases h.emit (k + d) (hin.le (by omega)) hne with hB | hr
-        · exact hl.2.2 (k + d + 1) (by omega) (by omega) hB
+        · exact hlt_or_eq (k + d + 1) (by omega) (by omega) hB
         · by_cases hlt : j < k + d + 4
           · refine hw ⟨k + d, by omega, hlt, hr, fun ht => ?_⟩
             by_contra hge
-            exact hl.2.2 (k + d + 3) (by omega) (by omega) (b_of_tailWindow_cut h.followed hr ht)
-          · exact hl.2.2 (k + d + 4) (by omega) (by omega) (b_of_afterWindow_cut h.followed hr)
+            exact hlt_or_eq (k + d + 3) (by omega) (by omega) (b_of_tailWindow_cut h.followed hr ht)
+          · exact hlt_or_eq (k + d + 4) (by omega) (by omega) (b_of_afterWindow_cut h.followed hr)
       have h1 := ih (by omega)
       unfold Quiet at h1 ⊢
       rw [← Nat.add_assoc, runEvents_succ, eraseInternalEvents_append, hs, List.append_nil]
@@ -95,18 +97,25 @@ theorem quiet_or_window_cut {τ : Traj (edgeW P mabi) s0}
   have := go (j - k) (by have := hl.1; omega)
   rwa [show k + (j - k) = j by have := hl.1; omega] at this
 
-/-- **`MacroStepsCut` from `MacroFactsCut`.** -/
+/-- **`MacroStepsCut` from `MacroFactsCut`** (when `j` is not itself a boundary for `noEnds`). -/
 theorem macroStepsCut_of {τ : Traj (edgeW P mabi) s0}
-    {F : FollowedCut P mabi drainPrefix σ0 τ} (h : MacroFactsCut F) :
+    {F : FollowedCut P mabi drainPrefix σ0 τ} (h : MacroFactsCut F)
+    (noEndsB : ∀ {k j output final}, F.boundaries.Last k j → InLen τ.len j → ¬ Quiet τ k j →
+      F.B j → ¬ MachEv.Ends P.arch mabi P.prog P.tbl (τ.st j) output final) :
     MacroStepsCut F.boundaries where
   later := h.later
   endsIn := fun hl hin hq he hat => h.endsIn hl hin hq he hat
-  noEnds := fun hl hin hq he => (quiet_or_window_cut h hl hin).elim hq fun hw => h.windowEnds hin hw he
+  noEnds := fun hl hin hq he =>
+    if hBj : F.B _ then noEndsB hl hin hq hBj he
+    else (quiet_or_window_cut h hl hBj hin).elim hq fun hw => h.windowEnds hin hw he
 
 /-- **`ResettlesCut` from `MacroFactsCut` and `SettlesCut`.** -/
 theorem resettlesCut_of {F : ∀ τ : Traj (edgeW P mabi) s0, FollowedCut P mabi drainPrefix σ0 τ}
     (h : ∀ τ, MacroFactsCut (F τ)) (hs : SettlesCut F) :
-    ResettlesCut fun τ => (F τ).boundaries :=
-  fun τ _ _ hl hin hq => (quiet_or_window_cut (h τ) hl hin).elim (fun q => absurd q hq) (hs τ hin)
+    ResettlesCut fun τ => (F τ).boundaries := by
+  intro τ k n hl hin hq
+  by_cases hBn : (F τ).B n
+  · exact ⟨τ, n, hin, hBn, rfl⟩
+  · exact (quiet_or_window_cut (h τ) hl hBn hin).elim (fun q => absurd q hq) (hs τ hin)
 
 end BeamcProofs.RouteB.Checker.MacroFactsCut
