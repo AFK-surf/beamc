@@ -480,8 +480,9 @@ theorem not_waitPair_of_isSyncCallSite_project
     {s r : FullMachine.State World}
     (hsync : isSyncCallSite (LiftVertical.project program) r)
     (wp : LiftReceiveWait.WaitPair runtime source program core s r) : False := by
-  refine not_waitPair_of_fetch_call ⟨?_, ?_⟩ wp <;> intro hfetch
-  · cases program with
+  refine not_waitPair_of_fetch_call ⟨?_, ?_⟩ wp
+  · intro hfetch
+    cases program with
     | reference code =>
       simp [LiftSsaExt.Program.fetch] at hfetch
     | extended tables blocks =>
@@ -501,14 +502,15 @@ theorem not_waitPair_of_isSyncCallSite_project
       unfold LiftVertical.projectRow LiftVertical.rowOf LiftVertical.lowerBlock LiftVertical.extRow at hsync
       cases hres : LiftVertical.resumeOf (blocks r.frame.point.modAtom)[r.frame.point.pc + 1]? <;>
         simp [hres] at hsync
-  · cases program with
+  · intro v to_ hfetch
+    cases program with
     | reference code =>
       simp [LiftSsaExt.Program.fetch] at hfetch
     | extended tables blocks =>
       simp only [LiftSsaExt.Program.fetch] at hfetch
       unfold isSyncCallSite LiftVertical.project at hsync
       have hidx : ((blocks r.frame.point.modAtom).mapIdx (LiftVertical.projectRow (blocks r.frame.point.modAtom)))[r.frame.point.pc]? =
-          some (LiftVertical.projectRow (blocks r.frame.point.modAtom) r.frame.point.pc (.recvWait _ _)) := by
+          some (LiftVertical.projectRow (blocks r.frame.point.modAtom) r.frame.point.pc (.recvWait v to_)) := by
         rw [Array.getElem?_mapIdx, hfetch]; rfl
       change match ((blocks r.frame.point.modAtom).mapIdx (LiftVertical.projectRow (blocks r.frame.point.modAtom)))[r.frame.point.pc]? with
         | some (.prim ⟨.callBif _ _, _, _, _⟩)
