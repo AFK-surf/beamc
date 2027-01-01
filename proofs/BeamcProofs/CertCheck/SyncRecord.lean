@@ -302,6 +302,7 @@ theorem tgt_event_cursor {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verif
       peel_bind h
       peel_bind h
       peel_bind h
+      peel_bind h
       peel_bind h as b1
       change (ite _ _ _) = _ at h
       rw [ite_eq_iff] at h
@@ -440,6 +441,7 @@ theorem tgt_event_stack {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify
       peel_bind h
       peel_bind h
       peel_bind h
+      peel_bind h
       peel_bind h as b1
       change (ite _ _ _) = _ at h
       rw [ite_eq_iff] at h
@@ -550,6 +552,7 @@ theorem tgt_event_lit_tuples {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_v
     rw [ite_eq_iff] at h
     rcases h with ⟨-, h⟩ | ⟨-, h⟩
     · peel_bind h
+      peel_bind h
       peel_bind h
       peel_bind h
       peel_bind h
@@ -1764,12 +1767,14 @@ theorem prim_query_bar_bool_of_accepted {X : CutCtx World} {pi ci : Std.Usize}
   obtain ⟨hbar_end, -⟩ := hall nb
   have hEnd := end_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ hwalk
   have hnb0 : psS0.next_bar.val = 0 := by
-    obtain ⟨hpc', hpx', hsg', w1, ar3, st, stM, env, rd, lits, ar4, br, bf, tr, ar5, st3, ps, cur, tend,
+    obtain ⟨hpc', hpx', hsg', w1, ar3, st, stM, env, rd, lits, ar4, br, bf, tr, sp, ar4s, st2s, ps0, ar5, st3, ps, cur, tend,
       mem, ar6, st4, heap, st5, heap0, st0, st6, room, al,
-      -, -, -, -, -, -, hloop, -, -, -, -, -, -, rfl⟩ := hs
+      -, -, -, -, -, -, -, hasp, hloop, -, -, -, -, -, -, rfl⟩ := hs
     obtain ⟨_, _, _, -, hw⟩ := path_loop1_walk hloop
     show ps.next_bar.val = 0
-    rw [WalkRun.nextBar hw]; simp [startP]
+    rw [WalkRun.nextBar hw]
+    obtain ⟨-, -, -, ws, hps0⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
+    rw [hps0]; simp [startP]
   by_cases hne : X.cert.cut.paths.val[pi.val].f_blocks.val = []
   · refine ⟨arE, PathGrows.prefix_down (src_walk_empty_fr hwalk hne) hEnd, fun b cond v hb hop hres himm hvE => ?_⟩
     exfalso
