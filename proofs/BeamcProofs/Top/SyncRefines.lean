@@ -592,7 +592,7 @@ private theorem step_replay_syncAt {World : Type} {runtime : Runtime World}
       RelSeg (addSyncEdgeAt runtime commutes drainPrefix canSyncSrc (resumeStep source)) s k srcTr s' ∧
       hs.hop.sim.related t' s' ∧
       eraseInternalEvents srcTr = eraseInternalEvents tr ∧
-      (k = 0 → hs.hop.sim.rank t' s' < hs.hop.sim.rank t s) := by
+      (k = 0 → hs.hop.sim.lt (hs.hop.sim.rank t' s') (hs.hop.sim.rank t s)) := by
   rcases step with base | ⟨hct, rfl, pending, w', hsync, rfl⟩
   · obtain ⟨k, srcTr, s', seg, rel', eq, hdec⟩ := hs.hop.sim.continuing rel base
     exact ⟨k, srcTr, s', seg.toAddSyncEdgeAt, rel', eq, hdec⟩
@@ -602,7 +602,7 @@ private theorem step_replay_syncAt {World : Type} {runtime : Runtime World}
     have hcs := hs.sync.canSync_src rel hct
     have rel' := hs.sync.drain rel hct hsyncS
     exact ⟨1, [], drainState s pending w',
-      .cons (.inr ⟨hcs, rfl, pending, w', hsyncS, rfl⟩) (.nil _), rel', rfl,
+      .cons (Or.inr ⟨hcs, rfl, pending, w', hsyncS, rfl⟩) (.nil _), rel', rfl,
       fun h => absurd h (Nat.one_ne_zero)⟩
 
 /-- Replay an infinite `addSyncEdgeAt` run through a `ResumableHopSyncAt`: the source always moves
@@ -629,15 +629,15 @@ private theorem replay_infinite_syncAt {World : Type} {runtime : Runtime World}
   have hP0 : P 0 sourceStart := by
     show hs.hop.sim.related (os 0) sourceStart
     rw [h0]; exact hs.hop.initial
-  let nextS : ∀ n, { s // P n s } →
-      Σ (k : Nat) (tr : Trace) (s' : { s // P (n + 1) s }),
+  let nextS : ∀ n, { st // P n st } →
+      Σ (k : Nat) (tr : Trace) (s' : { st // P (n + 1) st }),
         PLift (RelSeg (addSyncEdgeAt runtime commutes drainPrefix canSyncSrc (resumeStep source))
-          s.1 k tr s'.1 ∧
+          st.1 k tr s'.1 ∧
           eraseInternalEvents tr = eraseInternalEvents (oe n) ∧
-          (k = 0 → hs.hop.sim.rank (os (n + 1)) s'.1 < hs.hop.sim.rank (os n) s.1)) := by
-    intro n s
+          (k = 0 → hs.hop.sim.lt (hs.hop.sim.rank (os (n + 1)) s'.1) (hs.hop.sim.rank (os n) st.1))) := by
+    intro n st
     classical
-    have hex := step_replay_syncAt hs (hstep n) s.2
+    have hex := step_replay_syncAt hs (hstep n) st.2
     let k := Classical.choose hex
     have hex1 := Classical.choose_spec hex
     let tr := Classical.choose hex1
@@ -645,7 +645,7 @@ private theorem replay_infinite_syncAt {World : Type} {runtime : Runtime World}
     let s' := Classical.choose hex2
     have hspec := Classical.choose_spec hex2
     exact ⟨k, tr, ⟨s', hspec.2.1⟩, ⟨hspec.1, hspec.2.2.1, hspec.2.2.2⟩⟩
-  let seq : ∀ n, { s // P n s } := fun n =>
+  let seq : ∀ n, { st // P n st } := fun n =>
     Nat.rec ⟨sourceStart, hP0⟩ (fun m cur => (nextS m cur).2.2.1) n
   let k : Nat → Nat := fun n => (nextS n (seq n)).1
   let tr : Nat → Trace := fun n => (nextS n (seq n)).2.1
@@ -655,25 +655,25 @@ private theorem replay_infinite_syncAt {World : Type} {runtime : Runtime World}
   have heq : ∀ n, eraseInternalEvents (tr n) = eraseInternalEvents (oe n) :=
     fun n => (nextS n (seq n)).2.2.2.down.2.1
   have hdec : ∀ n, k n = 0 →
-      hs.hop.sim.rank (os (n + 1)) (s (n + 1)) < hs.hop.sim.rank (os n) (s n) :=
+      hs.hop.sim.lt (hs.hop.sim.rank (os (n + 1)) (s (n + 1))) (hs.hop.sim.rank (os n) (s n)) :=
     fun n hk => (nextS n (seq n)).2.2.2.down.2.2 hk
   have hmove : ∀ i, ∃ t, 0 < k (i + t) := by
+    have go : ∀ r, ∀ i, hs.hop.sim.rank (os i) (s i) = r → ∃ t, 0 < k (i + t) := by
+      intro r
+      refine hs.hop.sim.wf.induction (C := fun r => ∀ i, hs.hop.sim.rank (os i) (s i) = r →
+          ∃ t, 0 < k (i + t)) r ?_
+      intro r ih i hr
+      by_cases hpos : 0 < k i
+      · exact ⟨0, by simpa using hpos⟩
+      · have hk0 : k i = 0 := Nat.eq_zero_of_not_pos hpos
+        have hlt : hs.hop.sim.lt (hs.hop.sim.rank (os (i + 1)) (s (i + 1))) r := by
+          rw [← hr]; exact hdec i hk0
+        obtain ⟨t, ht⟩ := ih _ hlt (i + 1) rfl
+        refine ⟨t + 1, ?_⟩
+        rw [show i + (t + 1) = (i + 1) + t by omega]
+        exact ht
     intro i
-    by_contra hall
-    push Not at hall
-    have hzero : ∀ t, k (i + t) = 0 := fun t => Nat.eq_zero_of_le_zero (hall t)
-    have hlt : ∀ t, hs.hop.sim.rank (os (i + t + 1)) (s (i + t + 1)) <
-        hs.hop.sim.rank (os (i + t)) (s (i + t)) := fun t => hdec (i + t) (hzero t)
-    have hbound : ∀ t, hs.hop.sim.rank (os (i + t)) (s (i + t)) + t ≤
-        hs.hop.sim.rank (os i) (s i) := by
-      intro t
-      induction t with
-      | zero => simp
-      | succ t ih =>
-        have := hlt t
-        omega
-    have := hbound (hs.hop.sim.rank (os i) (s i) + 1)
-    omega
+    exact go _ i rfl
   obtain ⟨ss, se, hrun, hvis⟩ := flatten_relSegs s k tr hseg hmove
   have hacc : ∀ n, eraseInternalEvents (accumulated tr n) =
       eraseInternalEvents (accumulated oe n) := by
@@ -704,7 +704,12 @@ theorem NativeRefinesCut.composeHopSyncAt {St World : Type} {runtime : Runtime W
       (fun s tr s' => target s = .blocked tr s')
       targetStart)
     (hs : ResumableHopSyncAt runtime commutes drainPrefix canSyncTgt canSyncSrc
-      target source targetStart sourceStart) :
+      target source targetStart sourceStart)
+    (hsusp : ∀ {t s tr t'}, hs.hop.sim.related t s → target t = .blocked tr t' →
+      ∃ m midTr s' srcTr s'',
+        Opt.FullPassSound.Segment (resumeStep source) s m midTr s' ∧
+        source s' = .blocked srcTr s'' ∧
+        eraseInternalEvents (midTr ++ srcTr) = eraseInternalEvents tr) :
     NativeRefinesCut edge abi native
       (addSyncEdgeAt runtime commutes drainPrefix canSyncSrc (resumeStep source))
       (stepEnds (resumeStep source))
@@ -716,7 +721,7 @@ theorem NativeRefinesCut.composeHopSyncAt {St World : Type} {runtime : Runtime W
       refine ⟨k', srcTr, s', seg', .inl ?_⟩
       rwa [eq]
     · obtain ⟨k', srcTr, s', seg', rel', eq⟩ := hs.replay seg hs.hop.initial
-      obtain ⟨m, before, s'', last', seg2, done', eq2⟩ := hs.hop.sim.finished rel' done
+      obtain ⟨m, before, last', s'', seg2, done', eq2⟩ := hs.hop.sim.finished rel' done
       refine ⟨k' + m, srcTr ++ before, s'', seg'.append seg2.toAddSyncEdgeAt,
         .inr ⟨last', final, done', ?_⟩⟩
       simp only [eraseInternalEvents_append, List.append_assoc] at eq eq2 hpref ⊢
@@ -724,7 +729,7 @@ theorem NativeRefinesCut.composeHopSyncAt {St World : Type} {runtime : Runtime W
   terminal trace reached last final path ended := by
     obtain ⟨k, before, t', last', seg, done, eq⟩ := h.terminal trace reached last final path ended
     obtain ⟨k', srcTr, s', seg', rel', eq1⟩ := hs.replay seg hs.hop.initial
-    obtain ⟨m, srcMid, s'', srcLast, seg2, done', eq2⟩ := hs.hop.sim.finished rel' done
+    obtain ⟨m, srcMid, srcLast, s'', seg2, done', eq2⟩ := hs.hop.sim.finished rel' done
     refine ⟨k' + m, srcTr ++ srcMid, s'', srcLast, seg'.append seg2.toAddSyncEdgeAt, done', ?_⟩
     simp only [eraseInternalEvents_append, List.append_assoc] at eq eq1 eq2 ⊢
     rw [eq1, eq2, eq]
@@ -735,7 +740,7 @@ theorem NativeRefinesCut.composeHopSyncAt {St World : Type} {runtime : Runtime W
     · obtain ⟨ss, se, hs0, hss, hvis'⟩ := replay_infinite_syncAt hs os oe h0 hstep
       exact .inl ⟨ss, se, ⟨hs0, hss⟩, fun visible => (hvis' visible).trans (hvis visible)⟩
     · obtain ⟨k', srcPre, s, seg', rel', eq1⟩ := hs.replay seg hs.hop.initial
-      obtain ⟨m, midTr, s', srcTr, s'', seg2, hblk', eq2⟩ := hs.hop.sim.suspended rel' hblk
+      obtain ⟨m, midTr, s', srcTr, s'', seg2, hblk', eq2⟩ := hsusp rel' hblk
       refine .inr ⟨(srcPre ++ midTr) ++ srcTr,
         ⟨k' + m, srcPre ++ midTr, s', srcTr, s'', seg'.append seg2.toAddSyncEdgeAt, hblk', rfl⟩,
         fun visible => (hvis visible).trans ?_⟩
