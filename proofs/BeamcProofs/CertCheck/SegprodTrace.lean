@@ -699,80 +699,20 @@ theorem jcc_ext {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
           refine e4.trans ?_
           obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
           split at h
-          · -- cut label: `then` is an edge (optionally preceded by cret clobber on handler_jcc)
-            obtain ⟨⟨mf2, hj⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-            simp only [uncurry_apply_pair] at h
-            split at h
-            · -- handler_jcc = true: push Float clobber, push edge, patch next, patch Branch.then_step
+          · -- cut label: `then` is an edge
+            obtain ⟨⟨r1, p5⟩, hp5, h⟩ := (bind_eq_ok _ _ _).mp h
+            simp only [uncurry_eq] at h
+            have e5 : Ext p4 p5 := push_edge_ext hp5
+            refine e5.trans ?_
+            obtain ⟨cf1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            cases cf1 with
+            | Continue val1 =>
+              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨⟨ss, back⟩, hm, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨sk, hsk, h⟩ := (bind_eq_ok _ _ _).mp h
               obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
               obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-              obtain ⟨⟨r1, p5⟩, hp5, h⟩ := (bind_eq_ok _ _ _).mp h
-              have e5 : Ext p4 p5 := push_step_ext hp5
-              refine e5.trans ?_
-              obtain ⟨cf1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-              cases cf1 with
-              | Continue val1 =>
-                obtain ⟨⟨r2, p6⟩, hp6, h⟩ := (bind_eq_ok _ _ _).mp h
-                have e6 : Ext p5 p6 := push_edge_ext hp6
-                refine e6.trans ?_
-                obtain ⟨cf2, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                cases cf2 with
-                | Continue val2 =>
-                  obtain ⟨i2, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                  obtain ⟨⟨ssc, backc⟩, hmc, h⟩ := (bind_eq_ok _ _ _).mp h
-                  obtain ⟨i3, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                  obtain ⟨⟨ss1, back1⟩, hm1, h⟩ := (bind_eq_ok _ _ _).mp h
-                  obtain ⟨sk, hsk, h⟩ := (bind_eq_ok _ _ _).mp h
-                  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                  have ep := Result.ok_injective h
-                  have epp : p' = { p6 with steps := back1 { ss1 with kind := sk } } :=
-                    (Prod.mk.inj (Prod.mk.inj ep).2).1.symm
-                  subst epp
-                  have ec : Ext p6 { p6 with steps := backc { ssc with next := val2 } } := by
-                    refine ⟨?_, ⟨rfl, rfl, rfl, rfl⟩, .same rfl⟩
-                    obtain ⟨hlt, hget, hset⟩ := index_mut_elem hmc
-                    rw [hset]
-                    refine ⟨fun i a ha => ?_⟩
-                    by_cases hix : i = i2.val
-                    · subst hix
-                      have ha' : a = ssc := by
-                        rw [List.getElem?_eq_getElem hlt, ← hget] at ha
-                        exact Option.some.inj ha.symm
-                      subst a
-                      exact ⟨{ ssc with next := val2 }, by simp [hlt], ⟨rfl, rfl, rfl, rfl⟩⟩
-                    · exact ⟨a, by rw [List.getElem?_set_ne (Ne.symm hix)]; exact ha, Same.refl a⟩
-                  have e1s : Ext { p6 with steps := backc { ssc with next := val2 } }
-                      { p6 with steps := back1 { ss1 with kind := sk } } :=
-                    Ext.setKind hm1 (by
-                      cases hks : ss1.kind <;> rw [hks] at hsk <;>
-                        simp only [Result.ok.injEq] at hsk <;> subst hsk <;> rfl)
-                  exact ec.trans e1s
-                | Break _ =>
-                  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                  have ep := Result.ok_injective h
-                  have epp : p' = p6 := (Prod.mk.inj (Prod.mk.inj ep).2).1.symm
-                  subst epp; exact Ext.refl _
-              | Break _ =>
-                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                have ep := Result.ok_injective h
-                have epp : p' = p5 := (Prod.mk.inj (Prod.mk.inj ep).2).1.symm
-                subst epp; exact Ext.refl _
-            · -- handler_jcc = false: push edge, patch Branch.then_step
-              obtain ⟨⟨r1, p5⟩, hp5, h⟩ := (bind_eq_ok _ _ _).mp h
-              simp only [uncurry_eq] at h
-              have e5 : Ext p4 p5 := push_edge_ext hp5
-              refine e5.trans ?_
-              obtain ⟨cf1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-              cases cf1 with
-              | Continue val1 =>
-                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                obtain ⟨⟨ss, back⟩, hm, h⟩ := (bind_eq_ok _ _ _).mp h
-                obtain ⟨sk, hsk, h⟩ := (bind_eq_ok _ _ _).mp h
-                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
                 have ep := Result.ok_injective h
                 have epp : p' = { p5 with steps := back { ss with kind := sk } } :=
                   (Prod.mk.inj (Prod.mk.inj ep).2).1.symm
@@ -1436,7 +1376,7 @@ theorem resolver_handler_call_spec_tramp {p : mach_verify.segprod.Prod} {mf : Be
         (∃ sp, mf.ops.val[rpos.val + 3]? = some (.CallInd p.ri.cret sp)) ∧
         mf.ops.val[rpos.val + 4]? = some (.Label l_chk) ∧
         (∃ imm, mf.ops.val[rpos.val + 5]? = some (.CmpRI p.ri.cret imm) ∧
-          (IScalar.hcast .U64 (IScalar.cast .I64 imm) : Result U64) = ok abi.TERM_THE_NON_VALUE) ∧
+          IScalar.hcast .U64 (IScalar.cast .I64 imm) = abi.TERM_THE_NON_VALUE) ∧
         mf.ops.val[rpos.val + 6]? = some (.Jcc .Eq h1) ∧
         mach_verify.segprod.prop_block p mf h1 = ok false ∧
         mach_verify.segprod.stub_at p mf h1 = ok none := by
@@ -1543,21 +1483,13 @@ theorem resolver_handler_call_spec_tramp {p : mach_verify.segprod.Prod} {mf : Be
           cases Result.ok_injective hcmp1; rfl)
       have hp3p : p3 = p := hp3.trans (hp2.trans hp1)
       have htramp_eq : tramp_ok = true := by simpa using htrampt
-      have htramp_ne : l_rerr ≠ opt_verify.seg.NONE ∧ l_chk ≠ opt_verify.seg.NONE ∧
-          p4.ri = p3.ri ∧ p4.label_pos = p3.label_pos ∧ p4.frame = p3.frame := by
+      have htramp_ne : l_rerr ≠ opt_verify.seg.NONE ∧ l_chk ≠ opt_verify.seg.NONE := by
         rw [htramp_eq] at htramp
         split at htramp
         · rename_i hlr
           split at htramp
           · rename_i hlc
-            obtain ⟨_, -, htramp⟩ := (bind_eq_ok _ _ _).mp htramp
-            obtain ⟨⟨r, br⟩, -, htramp⟩ := (bind_eq_ok _ _ _).mp htramp
-            have e := Result.ok_injective htramp
-            simp only [Prod.mk.injEq] at e
-            refine ⟨by simpa [bne_iff_ne] using hlr, by simpa [bne_iff_ne] using hlc, ?_, by rw [← e.1], by rw [← e.1]⟩
-            exact (by rw [← e.1] : p4.ri = r) ▸ (by
-              -- `p4 = { p3 with ri := r }` only changes `ri`, and `mov_ok` keeps `p3.ri`
-              cases r; rfl)
+            exact ⟨by simpa [bne_iff_ne] using hlr, by simpa [bne_iff_ne] using hlc⟩
           · have e := Result.ok_injective htramp; simp at e
         · have e := Result.ok_injective htramp; simp at e
       have hcmp0_eq : mo = .CmpRI p.ri.cret 0#i32 := by
@@ -1580,14 +1512,16 @@ theorem resolver_handler_call_spec_tramp {p : mach_verify.segprod.Prod} {mf : Be
         rename_i reg sp
         have e := Result.ok_injective hcall
         simp only [Prod.mk.injEq] at e
-        have hr : reg = p1.ri.cret := by simpa [hcallt] using e.2
+        have hr : reg = p1.ri.cret := by
+          have : (decide (reg = p1.ri.cret)) = true := e.2.trans (by simpa using hcallt)
+          exact of_decide_eq_true this
         exact ⟨sp, by rw [hr, hp1]⟩
       have hlbl_eq : mo3 = .Label l_chk := by
         cases mo3 <;> simp only at hl_chk
-        all_goals try (have e := Result.ok_injective hl_chk; exact absurd e.symm htramp_ne.2.1)
+        all_goals try (have e := Result.ok_injective hl_chk; exact absurd e.symm htramp_ne.2)
         exact congrArg _ (Result.ok_injective hl_chk)
       have hcmp1_eq : ∃ imm, mo4 = .CmpRI p.ri.cret imm ∧
-          (IScalar.hcast .U64 (IScalar.cast .I64 imm) : Result U64) = ok abi.TERM_THE_NON_VALUE := by
+          IScalar.hcast .U64 (IScalar.cast .I64 imm) = abi.TERM_THE_NON_VALUE := by
         cases mo4 <;> simp only at hcmp1
         all_goals try (have := Result.ok_injective hcmp1; simp only [Prod.mk.injEq] at this; exact absurd this.2 (by simp [hcmp1t]))
         rename_i a imm
@@ -1603,8 +1537,9 @@ theorem resolver_handler_call_spec_tramp {p : mach_verify.segprod.Prod} {mf : Be
           have hce : c2 = abi.TERM_THE_NON_VALUE := by simpa using Result.ok_injective hb1
           refine ⟨imm, by rw [ha, hp2, hp1], ?_⟩
           simp only [lift] at hc1 hc2
-          rw [← hce, ← hc2]
-          exact hc1
+          have h1 : IScalar.cast .I64 imm = c1 := Result.ok_injective hc1
+          have h2 : IScalar.hcast .U64 c1 = c2 := Result.ok_injective hc2
+          rw [h1, h2, hce]
         · cases Result.ok_injective hb1
       have hne : h1 ≠ opt_verify.seg.NONE := by
         intro heq; subst heq; simp at hne_none
@@ -1635,7 +1570,7 @@ theorem resolver_handler_call_spec_tramp {p : mach_verify.segprod.Prod} {mf : Be
       rw [hjcc_h1] at hmo5_get
       rw [hbf] at hb
       rw [ho_none] at ho
-      exact ⟨hmo_get, l_rerr, l_chk, h1, htramp_ne.1, htramp_ne.2.1, hne, hmo1_get,
+      exact ⟨hmo_get, l_rerr, l_chk, h1, htramp_ne.1, htramp_ne.2, hne, hmo1_get,
         by obtain ⟨sp, hsp⟩ := hcall_eq; rw [hsp] at hmo2_get; exact ⟨sp, hmo2_get⟩,
         hmo3_get,
         by obtain ⟨imm, himm, hnv⟩ := hcmp1_eq; rw [himm] at hmo4_get; exact ⟨imm, hmo4_get, hnv⟩,

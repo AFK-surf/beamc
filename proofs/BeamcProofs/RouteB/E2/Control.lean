@@ -666,50 +666,50 @@ theorem jcc_branch {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
     have hpe' := push_edge_ok_end hpe
     have at5 := push_end_prefix hpe' val.val st4 at4
     have ends5 : p5.ends.val = p.ends.val ++ [(val1, .Edge c1 (alloc.vec.Vec.new Std.U32))] := by
-        rcases push_end_ok hpe' with ⟨i, hi, e5⟩ | ⟨c', hc'⟩
-        · cases hi
-          rw [e5, ends4]
-        · cases hc'
-      obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨⟨ss, back⟩, hm, h⟩ := (bind_eq_ok _ _ _).mp h
-      try dsimp only at h
-      have ci1 : i1.val = val.val := by
-        have e1 : UScalar.cast .Usize val = i1 := by
-          first | exact Result.ok_injective hi1 | (simp only [lift] at hi1; exact Result.ok_injective hi1)
-        rw [← e1]; exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
-      obtain ⟨hi, hset⟩ := vec_index_mut_ok hm
-      obtain ⟨hi', hss⟩ := vec_index_mut_val hm
-      have hss' : ss = p5.steps.val[i1.val]'hi' := hss
-      have sseq : ss = st4 := by
-        have e5 : p5.steps.val[i1.val]? = some ss := by
-          rw [List.getElem?_eq_getElem hi', hss']
-        rw [ci1, at5] at e5
-        exact (Option.some.inj e5).symm
-      obtain ⟨sk, hsk, h⟩ := (bind_eq_ok _ _ _).mp h
-      have skc : ∃ el, sk = .Branch c val1 el := by
-        rw [sseq, k4] at hsk
-        simp only at hsk
-        exact ⟨_, (Result.ok_injective hsk).symm⟩
-      obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨sub1, hsub1, h⟩ := (bind_eq_ok _ _ _).mp h
-      have e := Result.ok_injective h
-      simp only [Prod.mk.injEq] at e
-      obtain ⟨-, rfl, rfl, -, -, rfl⟩ := e
-      have hset' := hset { ss with kind := sk }
-      simp only at hset'
-      obtain ⟨el, rfl⟩ := skc
-      have kb : KindAt { p5 with steps := back { ss with kind := .Branch c val1 el } } val.val
-          (fun k => ∃ el', k = .Branch c val1 el') := by
-        refine ⟨{ ss with kind := .Branch c val1 el }, ?_, el, rfl⟩
-        show (back { ss with kind := .Branch c val1 el }).val[val.val]? = _
-        rw [hset', ← ci1]
-        simp [hi]
-      refine ⟨hc, val, ?_, ?_, .inr ⟨c1, hbc, hc1, val1, ends5, .inl kb⟩⟩
-      · obtain ⟨st, hst, el', hk⟩ := kb
-        exact ⟨st, hst, val1, el', hk⟩
-      · refine ⟨(mach_verify.segprod.Task.mk i2 s mach_verify.segprod.NOPOS v val false), ?_, add1_val hi2, rfl, rfl, rfl⟩
-        rw [vec_push_val hsub1]; exact List.mem_append_right _ (List.mem_singleton_self _)
+      rcases push_end_ok hpe' with ⟨i, hi, e5⟩ | ⟨c', hc'⟩
+      · cases hi
+        rw [e5, ends4]
+      · cases hc'
+    obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨ss, back⟩, hm, h⟩ := (bind_eq_ok _ _ _).mp h
+    try dsimp only at h
+    have ci1 : i1.val = val.val := by
+      have e1 : UScalar.cast .Usize val = i1 := by
+        first | exact Result.ok_injective hi1 | (simp only [lift] at hi1; exact Result.ok_injective hi1)
+      rw [← e1]; exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+    obtain ⟨hi, hset⟩ := vec_index_mut_ok hm
+    obtain ⟨hi', hss⟩ := vec_index_mut_val hm
+    have hss' : ss = p5.steps.val[i1.val]'hi' := hss
+    have sseq : ss = st4 := by
+      have e5 : p5.steps.val[i1.val]? = some ss := by
+        rw [List.getElem?_eq_getElem hi', hss']
+      rw [ci1, at5] at e5
+      exact (Option.some.inj e5).symm
+    obtain ⟨sk, hsk, h⟩ := (bind_eq_ok _ _ _).mp h
+    have skc : ∃ el, sk = .Branch c val1 el := by
+      rw [sseq, k4] at hsk
+      simp only at hsk
+      exact ⟨_, (Result.ok_injective hsk).symm⟩
+    obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨sub1, hsub1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨-, rfl, rfl, -, -, rfl⟩ := e
+    have hset' := hset { ss with kind := sk }
+    simp only at hset'
+    obtain ⟨el, rfl⟩ := skc
+    have kb : KindAt { p5 with steps := back { ss with kind := .Branch c val1 el } } val.val
+        (fun k => ∃ el', k = .Branch c val1 el') := by
+      refine ⟨{ ss with kind := .Branch c val1 el }, ?_, el, rfl⟩
+      show (back { ss with kind := .Branch c val1 el }).val[val.val]? = _
+      rw [hset', ← ci1]
+      simp [hi]
+    refine ⟨hc, val, ?_, ?_, .inr ⟨c1, hbc, hc1, val1, ends5, .inl kb⟩⟩
+    · obtain ⟨st, hst, el', hk⟩ := kb
+      exact ⟨st, hst, val1, el', hk⟩
+    · refine ⟨(mach_verify.segprod.Task.mk i2 s mach_verify.segprod.NOPOS v val false), ?_, add1_val hi2, rfl, rfl, rfl⟩
+      rw [vec_push_val hsub1]; exact List.mem_append_right _ (List.mem_singleton_self _)
   · -- a label that is not a cut: both arms are walks
     rename_i hbt
     have hbf : c1 = opt_verify.seg.NONE := UScalar.eq_of_val_eq (by simpa using hbt)
