@@ -357,6 +357,7 @@ private theorem resume_function_caught (R0 : Reads) (S : ProgStat P abiReal row 
     obtain ⟨_, _, _, -, -, -, rfl, -, -, hinv⟩ :=
       BeamcProofs.CertCheck.CallMove.inv_call R0 CutStepGlue.gcGrows CutStepGlue.gcGrows.2 F.call FF.link FF.lits FF.paths FF.acc hp hx hl hsrc hI hr
         (r.opens (g := g) htrav'.1 _ _)
+    dsimp only
     exact inv_congr hinv fun m hm => same m (by simpa [chOf_length] using hm)
   intro kr hret trav rest ts vals σs' back safe tb rt repr
   have tT : ts = [.Term] := by

@@ -95,17 +95,24 @@ def StubBack (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Pro
   ∃ i sb, i < j ∧ AtStub P (st i) sb ∧ AtBack P (st j) sb ∧
     ∀ m, i < m → m < j → ¬ AtBack P (st m) sb
 
-/-- A `Jcc Eq` that is the failure branch of a `try/catch` `ApplyMfa` handler call (`resolver_handler_call_at`):
-it jumps to a local handler (`!prop_block`), not to a propagation block. -/
+/-- A `Jcc Eq` that is part of a `try/catch` `ApplyMfa` handler call (`resolver_handler_call_at`):
+either the resolver-error branch `q + 2` (`Jcc Eq, l_rerr`) or the post-call handler branch `q + 6` (`Jcc Eq, h1`).
+Neither is an `UnwindJump`. -/
 def IsHandlerJcc (P : WProg World) (s : MachEv.State World) : Prop :=
-  ∃ (q : Usize) (c : MachEv.Callee), s.m.pc = q.val + 2 ∧
+  ∃ (q : Usize) (c : MachEv.Callee),
+    (s.m.pc = q.val + 2 ∨ s.m.pc = q.val + 6) ∧
     P.tbl.calleeAt P.prog s.func q.val = some c ∧ ResolverCallee c ∧
     BeamcCore.CertCheck.mach_verify.segprod.resolver_handler_call_at (P.W s.func).p0 (P.W s.func).mf q = ok true
 
-/-- A taken `Jcc Eq` of a `try/catch` `ApplyMfa` handler call: jumps to a local handler block (`!prop_block`),
-strictly separate from `UnwindJump`. -/
+/-- A taken `Jcc Eq` at `q + 6` of a `try/catch` `ApplyMfa` handler call: jumps directly to the local handler block
+`h1` (`!prop_block h1`) with `retReg = TERM_THE_NON_VALUE`, strictly separate from `UnwindJump`. -/
 def HandlerJump (P : WProg World) (s : MachEv.State World) : Prop :=
-  ∃ l, opOf P s = some (.Jcc .Eq l) ∧ IsHandlerJcc P s ∧ s.m.condition .Eq = some true
+  ∃ (q : Usize) (c : MachEv.Callee) (l : U32),
+    s.m.pc = q.val + 6 ∧
+    P.tbl.calleeAt P.prog s.func q.val = some c ∧ ResolverCallee c ∧
+    BeamcCore.CertCheck.mach_verify.segprod.resolver_handler_call_at (P.W s.func).p0 (P.W s.func).mf q = ok true ∧
+    opOf P s = some (.Jcc .Eq l) ∧
+    s.m.condition .Eq = some true
 
 /-- The state is at a `try/catch` handler `ApplyMfa` resolver (`resolver_handler_call_at`):
 its `Jcc Eq h1` branches to a local handler (`!prop_block h1`), not to propagation code. -/
