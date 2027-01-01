@@ -230,6 +230,7 @@ private theorem resolver_handler_ops {p : mach_verify.segprod.Prod} {mf : BeamcC
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       simp at h
     · rfl
   subst hcall_true
@@ -1047,8 +1048,7 @@ theorem tgtPc_tailResolver (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_P
     · exfalso
       rcases h.2 with ⟨h1, -⟩ | ⟨h1, -⟩ <;> omega
     · exfalso
-      obtain ⟨⟨-, ⟨_, _, h1⟩, -⟩, -⟩ := h
-      exact ho.ne_jcc _ _ h1
+      rcases h.1 with ⟨-, ⟨_, _, h1⟩, -⟩ | ⟨-, ⟨_, _, h1⟩, -⟩ <;> exact ho.ne_jcc _ _ h1
   exact tgtPc_tailBarrier ht S.call hT spR ctxR atB hc' atF
     (next_tailResolver h0 hz hP T Sh hg thunk CL hlt hin hB nB R hf ab ho htl0 ret)
 

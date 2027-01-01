@@ -85,9 +85,17 @@ theorem branch_first {c : Call mf sigs atoms} {cond : beamc_core.mach.Cond} {l :
       · rw [k1, List.getElem?_append_right lo', BeamcProofs.CertCheck.JccSteps.kinds_length] at hkj
         have := (List.getElem?_eq_some_iff.mp hkj).1; simp at this
       · rw [k1, List.getElem?_append_right lo', BeamcProofs.CertCheck.JccSteps.kinds_length] at hkj
-        have := (List.getElem?_eq_some_iff.mp hkj).1; simp at this; omega
+        generalize hn : j - c.pB.steps.val.length = n at hkj
+        match n with
+        | 0 => omega
+        | 1 => simp at hkj
+        | n + 2 => simp at hkj
       · rw [k1, List.getElem?_append_right lo', BeamcProofs.CertCheck.JccSteps.kinds_length] at hkj
-        have := (List.getElem?_eq_some_iff.mp hkj).1; simp at this; omega
+        generalize hn : j - c.pB.steps.val.length = n at hkj
+        match n with
+        | 0 => omega
+        | 1 => simp at hkj
+        | n + 2 => simp at hkj
     · rw [k1, List.getElem?_append_right lo', BeamcProofs.CertCheck.JccSteps.kinds_length] at hkj
       generalize hn : j - c.pB.steps.val.length = n at hkj
       match n with
