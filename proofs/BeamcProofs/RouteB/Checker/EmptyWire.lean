@@ -177,7 +177,7 @@ theorem step_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
     have hb := hI pi ci ar0 w0 tr hcc hA ht (by omega)
       (fun j hj => (hch j (by omega)).trans (push_same j hj)) y psT lits hT fa vu hy
     subst hcc
-    exact EmptyArm.armTaken_empty fn hB hC hE abs hnd he CL no (fun h => sf ci h)
+    exact EmptyArm.armTaken_empty fn hB hC hE abs hnd htr he CL no (fun h => sf ci h)
       ⟨hg, k0, eC, pi, ar0, w0, tr, i, psT, lits, σs, trav, hA, ht, by omega, hT, hy, fa, hb⟩ hs
       (pre pi ci ar0 w0 y psT lits hA hT) eC _
   · by_cases hcl2 : e = 0 ∧ ¬ R.Cut (k, 0) ∧ R.Cut (k, 2)
@@ -343,8 +343,8 @@ theorem step_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
             · rw [ite_eq_right fun h => hc ⟨h.1, h.2.1⟩, ite_eq_right fun h => hc ⟨h.1, h.2.1⟩] at hlt_a; omega
           · unfold arr at hlt_a
             split at hlt_a <;> (try split at hlt_a) <;> omega
-        exact ⟨(EmptySel.empty_next fn hB hC hE abs hnd hg CL stubB sf trav he hI ep push_same hr hnha_e (hncl_all pi ci ar0 w0 tr hr)).1,
-          EmptySel.emptyPos_empty fn hB hC hE abs hnd hg CL stubB sf trav he hI ep push_same hnha_e hncl_all⟩
+        exact ⟨(EmptySel.empty_next fn hB hC hE abs hnd htr hg CL stubB sf trav he hI ep push_same hr hnha_e (hncl_all pi ci ar0 w0 tr hr)).1,
+          EmptySel.emptyPos_empty fn hB hC hE abs hnd htr hg CL stubB sf trav he hI ep push_same hnha_e hncl_all⟩
 
 /-- **Back from a cold stub**: at a `Jcc` whose label is a cold stub's the macro step goes on to the label the stub jumps
 back to, when its end is inside no cold stub (`nst`, T6). Also the `AtBack` half of `EventTgt.tgtPc_event`'s `stub`. -/
