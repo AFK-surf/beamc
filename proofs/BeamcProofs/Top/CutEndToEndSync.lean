@@ -3230,13 +3230,14 @@ theorem invokeResolved_drain_of_bif
     simp only [hexp, FullMachine.State.raise] at hnext ⊢
     exact unwind_drain hnext
   | builtin =>
-    simp only [hexp] at hnext ⊢
+    simp only [hexp, show (drainState s pending w').currentModule = s.currentModule from rfl] at hnext ⊢
     cases hc : runtime.callBif s.process s.currentModule modAtom funAtom args with
     | mk out rest =>
       rcases rest with ⟨proc, tr⟩
       have ⟨hcD, hpid, hworld⟩ := hbif out proc tr hexp hc
-      simp only [show (drainState s pending w').currentModule = s.currentModule from rfl,
-        hcD] at hnext ⊢
+      rw [hc] at hnext
+      rw [hcD]
+      dsimp only at hnext ⊢
       cases out with
       | returned val =>
         cases mode with
