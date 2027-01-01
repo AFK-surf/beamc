@@ -176,7 +176,7 @@ theorem raised_unwind (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : Nat
       rw [f2] at hres'
       exact nh ⟨⟨c, hcal, hcr⟩, q', hq, hres'⟩
     · rw [f2] at hres'
-      obtain ⟨-, -, l_chk, -, -, -, -, -, hlbl_chk, -, -, -, -, -⟩ :=
+      obtain ⟨-, -, l_chk, -, -, -, -, -, -, hlbl_chk, -, -, -, -⟩ :=
         BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hres'
       have hq4 : q.val = q'.val + 4 := by omega
       have hlbl_op : P.prog.opAt (τ.st j).func q.val = some (.Label l_chk) := by

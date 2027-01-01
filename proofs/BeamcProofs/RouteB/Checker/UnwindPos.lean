@@ -416,26 +416,20 @@ theorem unwPos_resolver {L k : Nat} {σs : State World} (hin : InLen R.T.len (k 
     exact h1
   · rw [hfn, hpc, at_, hq]
     exact h2
+  · rw [hfn, hpc]
+    exact fold
   · rintro ⟨q', hq' | hq', hrhc⟩
     · have eqq : q' = q := UScalar.eq_of_val_eq (by rw [hpc, hq] at hq'; omega)
       subst eqq
       rw [hfn] at hrhc
       exact nh ⟨⟨c, hcal, hcr⟩, q', hq, hrhc⟩
     · rw [hfn] at hrhc
-      obtain ⟨-, -, l_chk, -, -, -, -, -, hlbl_chk, -, -, -, -, -⟩ :=
+      obtain ⟨-, -, l_chk, -, -, -, -, -, -, hlbl_chk, -, -, -, -⟩ :=
         BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hrhc
       have hq4 : q.val = q'.val + 4 := by rw [hpc, hq] at hq'; omega
       have hlbl_op : P.prog.opAt (R.T.st k).func q.val = some (.Label l_chk) := by
         rw [at_, hq4]; exact hlbl_chk
       simp [MachEv.AbiTable.calleeAt, hlbl_op] at hcal
-  · rw [hfn, hpc]
-    exact fold
-  · rintro ⟨q', hq', hres'⟩
-    have hq'' : q.val + 1 + 1 = q'.val + 2 := by rw [← hq, ← hpc, ← hq']
-    have eqq : q' = q := UScalar.eq_of_val_eq (by omega)
-    subst eqq
-    rw [hfn] at hres'
-    exact nh ⟨⟨c, hcal, hcr⟩, q', hq, hres'⟩
 
 /-- **After a primitive that raised** (`CutUnwindEntry.unwW_entry_applyMfa`'s landing at a `CallRt Prim`): it returned
 `0`, and the check right after it (`site`) is folded. `ns`: the call is in no cold stub. -/
@@ -472,7 +466,7 @@ theorem unwPos_prim {L k : Nat} {σs : State World} {sf : U32} (hin : InLen R.T.
 /-- **`unwStep_of_M`'s `enter`**: a code's `Ret` returns into the next frame's code. `ops`: T6. -/
 theorem enter_of
     (ops : ∀ m, InLen R.T.len m → InStub P R.T.st m → ∃ op, opOf P (R.T.st m) = some op ∧ StubLike op)
-    (retCall : ∀ k (fr : MachEv.Frame), InLen R.T.len k → fr ∈ (R.T.st k).frames →
+    (retCall : ∀ k (fr : MachEv.MachFrame), InLen R.T.len k → fr ∈ (R.T.st k).frames →
       (∃ f n, P.prog.opAt fr.func (fr.retOp - 1) = some (.CallFunc f n)) ∨
         ∃ r n, P.prog.opAt fr.func (fr.retOp - 1) = some (.CallInd r n)) :
     ∀ L σs σs' L' (k : Nat), (∀ n, R.T.len = some n → k < n) → P.unw L (L - 1) σs (R.T.st k) →
@@ -508,7 +502,7 @@ theorem enter_of
       cases hc1
       simp [MachEv.theNonValue] at himm
     · rw [ef] at hrhc
-      obtain ⟨-, -, l_chk, -, -, -, -, -, hlbl_chk, -, -, -, -, -⟩ :=
+      obtain ⟨-, -, l_chk, -, -, -, -, -, -, hlbl_chk, -, -, -, -⟩ :=
         BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hrhc
       have hcf := retCall k fr (hin.le (by omega)) (by rw [hfrs]; exact List.mem_cons_self ..)
       have hmf := hW.ops _ _ hf'
