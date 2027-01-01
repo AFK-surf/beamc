@@ -409,6 +409,8 @@ theorem emit_of {thunkOf : Nat → Option MachEv.ThunkKind}
             rw [hfn', ← hq5]; exact hc
           unfold MachEv.AbiTable.calleeAt at hci'
           simp [MachEv.Prog.opAt, hops, hcode, hcmp1] at hci'
+        · obtain ⟨hpc', -⟩ := hr
+          rw [hpc'] at hpq; omega
         · obtain ⟨hpc', hfn', -⟩ := hr
           rcases hpc' with hpc' | hpc'
           · have hq5 : (τ.st i).m.pc = q.val + 5 := by omega
@@ -419,9 +421,7 @@ theorem emit_of {thunkOf : Nat → Option MachEv.ThunkKind}
           · have hci' : P.tbl.calleeAt P.prog (τ.st (i + 1)).func (τ.st (i + 1)).m.pc = some c := by
               rw [hfn', hpc']; exact hc
             unfold MachEv.AbiTable.calleeAt opOf at hci' hop1
-            simp [hop1] at hci'
-        · obtain ⟨hpc', -⟩ := hr
-          rw [hpc'] at hpq; omega))
+            simp [hop1] at hci'))
 
 theorem runEvents_congr {ev ev' : Nat → Trace} : ∀ n, (∀ k, k < n → ev k = ev' k) →
     runEvents ev n = runEvents ev' n

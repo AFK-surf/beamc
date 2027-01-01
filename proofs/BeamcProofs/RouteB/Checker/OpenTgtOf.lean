@@ -570,6 +570,7 @@ theorem next_row (Sh : P.Shared) (CL : CutLabels P g) (hg : g < P.nfun) {k k' : 
           rw [hfn', ← hq5]; exact hci
         unfold MachEv.AbiTable.calleeAt at hci'
         simp [MachEv.Prog.opAt, T.code, hcmp1, hfn', hfi] at hci'
+      · obtain ⟨hpc', -⟩ := hr'; rw [hpc'] at hpq; omega
       · obtain ⟨hpc', hfn', -⟩ := hr'
         rcases hpc' with hpc' | hpc'
         · have hq5 : (τ.st i).m.pc = q.val + 5 := by omega
@@ -581,7 +582,6 @@ theorem next_row (Sh : P.Shared) (CL : CutLabels P g) (hg : g < P.nfun) {k k' : 
             rw [hfn', hpc']; exact hci
           unfold MachEv.AbiTable.calleeAt opOf at hci' hop1
           simp [hop1] at hci'
-      · obtain ⟨hpc', -⟩ := hr'; omega
   obtain rfl : k' = i + 1 := by
     rcases Nat.lt_or_ge (i + 1) k' with h | h
     · exact absurd hB1 (nB _ (by omega) h)

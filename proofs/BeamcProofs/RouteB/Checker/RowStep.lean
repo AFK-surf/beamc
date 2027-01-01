@@ -185,6 +185,7 @@ theorem call_step {R : WRun P mabi} (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).fr
         rw [hfn', ← hq5, hfi, hpi]; exact hcal
       unfold MachEv.AbiTable.calleeAt at hci'
       simp [MachEv.Prog.opAt, T.code, hcmp1, hfn', hfi] at hci'
+    · obtain ⟨hpc', -⟩ := hr'; rw [hpc'] at hpq; omega
     · obtain ⟨hpc', hfn', -⟩ := hr'
       rcases hpc' with hpc' | hpc'
       · have hq5 : (R.T.st i).m.pc = q.val + 5 := by omega
@@ -196,7 +197,6 @@ theorem call_step {R : WRun P mabi} (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).fr
           rw [hfn', hpc', hfi, hpi]; exact hcal
         unfold MachEv.AbiTable.calleeAt opOf at hci' hop1
         simp [hop1] at hci'
-    · obtain ⟨hpc', -⟩ := hr'; omega
 
 /-- **A runtime call that resumes at the next op keeps the depth** over its macro step. -/
 theorem depth_row {R : WRun P mabi} {k i q : Nat} {e : Nat × Nat} {c : MachEv.Callee} {tr : Trace}
