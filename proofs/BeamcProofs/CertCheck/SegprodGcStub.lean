@@ -3228,7 +3228,7 @@ theorem one_op_jcc_stub {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.m
         rw [alloc.vec.Vec.index_slice_index] at hat0
         obtain ⟨hlt, e⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hat0
         have hi2v : idx2.val = l.val := by
-          have := Result.ok_injective hidx2; simp at this; subst this; simp
+          have := Result.ok_injective hidx2; subst this; simp
         have hg : p.label_pos.val[l.val]? = some at0 := by
           rw [← hi2v]; change p.label_pos.slice.val[idx2.val]? = some at0
           rw [List.getElem?_eq_getElem hlt, ← e]
@@ -3271,8 +3271,8 @@ theorem one_op_jcc_stub {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.m
              exact ⟨_, _, rfl⟩)
       have hmo7_eq : ∃ lc, mo7 = .Jmp lc := by
         cases mo7 <;> simp only at hjmp <;> first
-          | (cases Result.ok_injective hjmp; simp at hjmpt)
           | exact ⟨_, rfl⟩
+          | (cases Result.ok_injective hjmp; simp at hjmpt)
       obtain ⟨d, v, rfl⟩ := hmo6_eq
       obtain ⟨lc, rfl⟩ := hmo7_eq
       exact ⟨d, v, lc, hm6, hm7⟩
