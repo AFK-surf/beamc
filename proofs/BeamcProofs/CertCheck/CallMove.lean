@@ -334,7 +334,7 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                     have hstep3' : (if (fr != ssa_sym.sym.NONE) = true then ok step2
                         else ok (core.num.U32.saturating_add step2 1#u32)) = ok step3 := by
                       simpa [lift] using hstep3
-                    simp only [hn', bind_ok, hlt_u, ↓reduceIte]
+                    simp only [hn, bind_ok, hlt_u, ↓reduceIte]
                     rw [show UScalar.cast .U32 (Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize) =
                         Std.U32.ofNatCore (ss'.val - step.val) hlt_w from
                       UScalar.eq_of_val_eq (by
@@ -389,7 +389,7 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                       have hstep3' : (if (fr != ssa_sym.sym.NONE) = true then ok step2
                           else ok (core.num.U32.saturating_add step2 1#u32)) = ok step3 := by
                         simpa [lift] using hstep3
-                      simp only [hn', bind_ok, hlt_f', ↓reduceIte, hn32', hstep2', hstep3', hbi1]
+                      simp only [hn, lift, bind_ok, hlt_f', ↓reduceIte, hn32', hstep2', hstep3', hbi1]
                       unfold certcheck_mach.path_check.src_row_at_loop at hq
                       exact hq
                     · exact .inr (Nat.lt_of_not_ge hle3)
