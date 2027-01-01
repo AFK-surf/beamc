@@ -52688,8 +52688,11 @@ def certcheck_mach.path_check.step_carries_moved
   let b ← certcheck_mach.path_check.has_moved ps ep
   if b
   then ok true
-  else let b1 ← certcheck_mach.path_check.is_gc_ep ps ep
-       ok (¬ b1)
+  else
+    let b1 ← certcheck_mach.path_check.is_gc_ep ps ep
+    if b1
+    then certcheck_mach.path_check.is_nc_bar_ep ps ep
+    else ok true
 
 /-- [beamc_core::certcheck_mach::path_check::moved_start]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
