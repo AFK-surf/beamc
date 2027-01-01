@@ -1498,7 +1498,8 @@ theorem resolver_handler_call_spec_tramp {p : mach_verify.segprod.Prod} {mf : Be
                 · obtain ⟨_, _, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
                   obtain ⟨_, _, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
                   split at hrb
-                  · split at hrb
+                  · obtain ⟨_, _, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
+                    split at hrb
                     · obtain ⟨_, _, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
                       obtain ⟨mo6, _, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
                       obtain ⟨⟨r1, _⟩, hr1, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
@@ -1517,8 +1518,8 @@ theorem resolver_handler_call_spec_tramp {p : mach_verify.segprod.Prod} {mf : Be
                   · exact (Prod.mk.inj (Result.ok_injective hrb)).1.symm
                 · exact (Prod.mk.inj (Result.ok_injective hrb)).1.symm
               rw [hp4e, hr]
-            · cases Result.ok_injective htramp; rfl
-          · cases Result.ok_injective htramp; rfl
+            · cases Result.ok_injective htramp
+          · cases Result.ok_injective htramp
         exact hp4_p3.trans hp3p
       have htramp_ne : l_rerr ≠ opt_verify.seg.NONE ∧ l_chk ≠ opt_verify.seg.NONE := by
         rw [htramp_eq] at htramp
