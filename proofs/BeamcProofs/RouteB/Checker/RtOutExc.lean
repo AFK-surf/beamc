@@ -3357,8 +3357,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         have := K.jcc.symm.trans hjcc
         cases this
         have ok' := (F.table.inv ci A.bar.1).ok _ _ A.call
-        have hlp0 : BeamcProofs.CertCheck.CutChecked.LP (P.W g).mf (P.W g).p0.label_pos := by
-          rw [← ok'.pb.2.labelPos]; exact ok'.pb.1
+        have hlp0 := ok'.pb.1
+        rw [ok'.pb.2.labelPos] at hlp0
         exact BeamcProofs.RouteB.Checker.RtOutResolver.not_prop_of_resolver_handler_call hres
           (by rw [hqp]; exact K.jcc) hlp0 F.table.below F.table.uniq K.prop
     -- extract RowSem.holds .prim
