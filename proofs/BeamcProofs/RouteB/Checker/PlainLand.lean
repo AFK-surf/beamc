@@ -492,7 +492,13 @@ theorem land_silent (F : WalkPos.FnFacts P g) (E0 : EntryLabel P g) {ci : Usize}
       have hopm : P.prog.opAt (R.T.st m).func (R.T.st m).m.pc = some (.FrameExit f) := by
         rw [hfm, hpm]; unfold opOf at hopk; rw [hf, hpc, hx] at hopk; exact hopk
       have hstep := R.T.step m (hin.le hm)
-      obtain ⟨hfn1, hpc1⟩ := BeamcProofs.RouteB.E2.step_frameExit hopm hstep
+      obtain ⟨hfn1, hpc1⟩ : (R.T.st (m + 1)).func = (R.T.st m).func ∧ (R.T.st (m + 1)).m.pc = (R.T.st m).m.pc + 1 := by
+        cases hstep with
+        | localOp _ hf' hm' _ => simp [MachEv.Prog.opAt, hf'] at hopm; cases hm' <;> simp_all
+        | rtCall _ hc' _ _ => simp [MachEv.AbiTable.calleeAt, hopm] at hc'
+        | frameNop _ _ _ _ => exact ⟨rfl, rfl⟩
+        | frameExit _ _ _ _ post => exact ⟨rfl, post.2.2.2.2.2.1⟩
+        | _ => all_goals (try rw [hopm] at *; simp_all)
       obtain ⟨-, -, -, -, -, -, -, -, -, -, ⟨imm_c, hcmp1, -⟩, -, -, -⟩ :=
         BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hrh
       rw [hfn1, hfm] at hcmp1
