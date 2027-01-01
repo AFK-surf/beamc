@@ -559,7 +559,7 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
         | inCall _ hb1 same _ =>
           rw [← hp_eq] at hb1
           rw [hstep_b] at hb1; cases hb1
-          have hstay_n := (I.stay _ _ _ hstp hc ⟨by omega, .inl (by have := (List.getElem?_eq_some_iff.mp hb').1; omega)⟩
+          have hstay_n := (I.stay _ _ _ hstp hc (.inl (by have := (List.getElem?_eq_some_iff.mp hb').1; omega))
             (.inr hdone) hne_stp).2 (fun _ _ hr' => by rw [hdone] at hr'; cases hr') _ (by rw [← hp_eq]; exact hstep_b)
           refine ⟨by rw [hstay_n, hval2_eq], ?_⟩
           rw [BeamcProofs.Ssa.deref_val, ← same.2.1, hssc_w, hv_val]
