@@ -117,7 +117,7 @@ theorem raise_step (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
   obtain ⟨n, hr⟩ := op_raise (T.inv ci H.hs) en H.step H.isEnd H.call H.kind
   have nop : ∀ {o : beamc_core.mach.MachOp}, cl.op = o → o ≠ .CallRt .Raise n → False := fun h hn =>
     hn (h.symm.trans hr)
-  have he : k.2 = R.E k.1 := StepArm.macro_at fn hRB hC hE abs (EmptyMoved.hnd_of hW) hg (CL g hg) stubB sf trav hop hI ep H.path H.here H.call
+  have he : k.2 = R.E k.1 := StepArm.macro_at fn hRB hC hE abs (EmptyMoved.hnd_of hW (τ := EmptyWire.trajOf R)) hg (CL g hg) stubB sf trav hop hI ep H.path H.here H.call
     (fun _ h => nop h nofun) (fun _ _ h => nop h nofun) fun h => by
       rcases h with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> exact nop h nofun
   obtain ⟨e1, e2, -, -, -, -⟩ := Sh g hg

@@ -415,7 +415,7 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
     subst hk1
     have CL := cutLabels_of F S.entry
     obtain ⟨-, _, n, ch, _, _, cl', _, h1, -, hc1, lc, -⟩ :=
-      EmptySel.empty_next fn hRB hC hE abs (EmptyMoved.hnd_of hP) hg CL stubB S.fwd trav hlt' hI ep same hr
+      EmptySel.empty_next fn hRB hC hE abs (EmptyMoved.hnd_of hP (τ := EmptyWire.trajOf R)) hg CL stubB S.fwd trav hlt' hI ep same hr
     obtain rfl : cl' = cl := by
       rcases step_of_trace hT ht hy with ⟨ch1, h⟩ | h
       · rw [h1] at h
@@ -428,7 +428,7 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
     have nt := EmptySel.lead_notTail lc
     refine ⟨⟨fun t => absurd t nt, fun _ => rfl, fun a _ => absurd a (leadN lc), fun t => absurd t nt⟩,
       ⟨0, [], .nil _⟩, fun pin' tp => ?_⟩
-    have sel := EmptySel.tgtSel_empty fn hRB hC hE abs (EmptyMoved.hnd_of hP) hg CL stubB S.fwd trav hlt' hI ep same hr hs hT hi
+    have sel := EmptySel.tgtSel_empty fn hRB hC hE abs (EmptyMoved.hnd_of hP (τ := EmptyWire.trajOf R)) hg CL stubB S.fwd trav hlt' hI ep same hr hs hT hi
       (toM R.T Sh hg) pin' (k, e + 1) hy'
     obtain ⟨ss, nt'⟩ := sel.1 hlt'
     exact tgtPc_stay tp ss (fun c h => (nt' c h).1) (fun c h => (nt' c h).2.1) fun c h => (nt' c h).2.2
