@@ -221,7 +221,9 @@ theorem tail_bif_direct_top (runtime : Runtime W) (one : runtime.ArrivalsOk prog
     rw [modAgree, hmod]
   rw [sameCaller] at hinv
   -- The machine calls the BIF on its world, a few fetches ahead of the source's: an admitted BIF
-  -- answers the same (`FETCH-LOCAL`).
+  -- answers the same (`FETCH-LOCAL`). Note: `rel.ahead` here is `Runtime.Fetches`, not
+  -- `Runtime.Apart`; supporting `!commutes` (`fetch_local: false`) rows under Wall 1 Route A2
+  -- requires first lifting `F0` from `Runtime.Fetches` to `Runtime.Apart` / `SyncStep`.
   obtain ⟨pending, hfp, -⟩ := rel.ahead
   have eo := one.fetchLocal s.proc.pid _ _ pending t.frame.point.modAtom m f mvals
     (by show F0Builtin _ _ _; rw [lenVals]; exact f0) hfp
