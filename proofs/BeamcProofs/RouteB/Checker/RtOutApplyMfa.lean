@@ -113,6 +113,7 @@ structure ApplyLink (P : WProg World) (exportOf : Nat → Nat → Nat → Option
         (P.X h).f.param_types.val.length = arity + n ∧ ∀ t ∈ (P.X h).f.param_types.val, t = .Term
   code : ∀ g, g < P.nfun → ∀ ci j (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms), (P.W g).C ci j = some cl →
     ∀ n, cl.op = .CallRt .ApplyMfa n →
+    ¬ mach_verify.segprod.resolver_handler_call_at (P.W g).p0 (P.W g).mf cl.pos = ok true →
     ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), pcs.length ∈ P.ulens ∧ P.prog.funcs[g]? = some ops ∧
       PropCode P.arch P.prog g ops pcs ∧ pcs[0]? = some (cl.pos.val + 1) ∧ Loads ops pcs 0 ∧
       ∃ r imm, ops[cl.pos.val + 1]? = some (.CmpRI r imm) ∧ imm.bv.signExtend 64 = 0
@@ -688,7 +689,8 @@ theorem apply_raised_site (S : ProgStat P abiReal row sigs) {g : Nat} (hg : g < 
   obtain ⟨eA, eP, -, e4, e5, eF⟩ := S.shared g hg
   obtain ⟨w₁, hh⟩ := terms_holds K sat
   refine ⟨atR, nh, ?_, RetSiteOf.not_stepAt_resolver (by rw [fs]; exact (S.fn g hg).table) S.uniq atR, fun cal h => ?_⟩
-  · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ := AL.code g hg _ _ cl hC n hcop
+  · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ := AL.code g hg _ _ cl hC n hcop (fun hrH =>
+      nh ⟨⟨_, hcal, by simp [ResolverCallee]⟩, cl.pos, ps, by rw [fs]; exact hrH⟩)
     exact ⟨ops, pcs, ⟨h1, by rw [fs]; exact h2, by rw [fs]; exact h3, by rw [ps]; exact h4, quiet, callers⟩, h5,
       by rw [ps]; exact h6⟩
   obtain rfl : cal = .rt .ApplyMfa := Option.some.inj (h.symm.trans hcal)

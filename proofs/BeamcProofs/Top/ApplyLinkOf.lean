@@ -79,7 +79,7 @@ theorem apply_code {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore
     {g : Nat} (hg : g < mach'.functions.val.length) {ci : Usize} {j : Nat}
     {c : BeamcProofs.CertCheck.SegprodTrace.Call (W g).mf (W g).sigs (W g).atoms} (hC : (W g).C ci j = some c)
     {n : U32} (hop : c.op = .CallRt .ApplyMfa n)
-    (nh : ¬ mach_verify.segprod.resolver_handler_call_at c.pB (W g).mf c.pos = ok true) :
+    (nh : ¬ mach_verify.segprod.resolver_handler_call_at (W g).p0 (W g).mf c.pos = ok true) :
     ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), pcs.length ≤ 3 * ops.length + 3 ∧
       (wprog E p t mach'.functions.val.length D W rd).prog.funcs[g]? = some ops ∧
       PropCode (wprog E p t mach'.functions.val.length D W rd).arch
@@ -95,8 +95,11 @@ theorem apply_code {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore
     rcases applyMfa_cases hC (X.noErr ci hci) hop with hT | ⟨-, h⟩
     · obtain ⟨l, _, o1, o2, -, -⟩ := tail_ops (tailRes_mfa hT)
       exact ⟨l, o1, o2, tail_prop (tailRes_mfa hT) o2⟩
-    · obtain ⟨l, _, o1, o2, -⟩ := resolver_ops (h.resolve_right nh)
-      exact ⟨l, o1, o2, resolver_prop (h.resolve_right nh) o2⟩
+    · have nh' : ¬ mach_verify.segprod.resolver_handler_call_at c.pB (W g).mf c.pos = ok true := fun hr =>
+        nh (BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_at_congr
+          (((X.inv ci hci).ok _ _ hC).pb.2) hr)
+      obtain ⟨l, _, o1, o2, -⟩ := resolver_ops (h.resolve_right nh')
+      exact ⟨l, o1, o2, resolver_prop (h.resolve_right nh') o2⟩
   have R := ((X.inv ci hci).lp j c hC).2
   rw [prop_block_congr R] at hb
   rw [R.ri] at o1
@@ -150,8 +153,11 @@ theorem applyFun_code {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcC
     rcases applyFun_cases hC (X.noErr ci hci) hop with hT | ⟨-, h⟩
     · obtain ⟨l, _, o1, o2, -, -⟩ := tail_ops (tailRes_mfa hT)
       exact ⟨l, o1, o2, tail_prop (tailRes_mfa hT) o2⟩
-    · obtain ⟨l, _, o1, o2, -⟩ := resolver_ops (h.resolve_right nh)
-      exact ⟨l, o1, o2, resolver_prop (h.resolve_right nh) o2⟩
+    · have nh' : ¬ mach_verify.segprod.resolver_handler_call_at c.pB (W g).mf c.pos = ok true := fun hr =>
+        nh (BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_at_congr
+          (((X.inv ci hci).ok _ _ hC).pb.2) hr)
+      obtain ⟨l, _, o1, o2, -⟩ := resolver_ops (h.resolve_right nh')
+      exact ⟨l, o1, o2, resolver_prop (h.resolve_right nh') o2⟩
   have R := ((X.inv ci hci).lp j c hC).2
   rw [prop_block_congr R] at hb
   rw [R.ri] at o1
