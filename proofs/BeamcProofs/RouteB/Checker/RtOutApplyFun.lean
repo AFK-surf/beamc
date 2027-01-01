@@ -779,13 +779,13 @@ theorem out_tailFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
         obtain ⟨blk', rws, hb', hbe, hcode⟩ := fRow.code
         rw [fRow.hb] at hb'; cases hb'
         obtain ⟨hlen, -, hback⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockExt_rows hbe
-        have hlt : blk'.instrs.val.length < rws.length := by omega
-        have hrw : rws[blk'.instrs.val.length]? = some (rws[blk'.instrs.val.length]'hlt) := List.getElem?_eq_getElem hlt
-        rcases hback _ _ hrw with ⟨i, hi, _⟩ | ⟨_, lowered⟩
-        · exact absurd hi (by rw [List.getElem?_eq_none (Nat.le_refl _)]; simp)
+        have hlt : rws.length - 1 < rws.length := by omega
+        have hrw : rws[rws.length - 1]? = some (rws[rws.length - 1]'hlt) := List.getElem?_eq_getElem hlt
+        rcases hback _ _ hrw with ⟨i, hi, _⟩ | ⟨heq, lowered⟩
+        · exact absurd hi (by rw [List.getElem?_eq_none (by omega)]; simp)
         · rw [fRow.term] at lowered
           have hat := hcode _ _ hrw
-          unfold isSyncCallSite; rw [← e5, X.md, fRow.pc, hat]
+          unfold isSyncCallSite; rw [← e5, X.md, fRow.pc, ← heq, hat]
           unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.termBlockExt at lowered
           simp only [Option.some.injEq] at lowered
           rw [← lowered]; trivial
@@ -1109,13 +1109,13 @@ theorem out_tailFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
         obtain ⟨blk', rws, hb', hbe, hcode⟩ := fRow.code
         rw [fRow.hb] at hb'; cases hb'
         obtain ⟨hlen, -, hback⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockExt_rows hbe
-        have hlt : blk'.instrs.val.length < rws.length := by omega
-        have hrw : rws[blk'.instrs.val.length]? = some (rws[blk'.instrs.val.length]'hlt) := List.getElem?_eq_getElem hlt
-        rcases hback _ _ hrw with ⟨i, hi, _⟩ | ⟨_, lowered⟩
-        · exact absurd hi (by rw [List.getElem?_eq_none (Nat.le_refl _)]; simp)
+        have hlt : rws.length - 1 < rws.length := by omega
+        have hrw : rws[rws.length - 1]? = some (rws[rws.length - 1]'hlt) := List.getElem?_eq_getElem hlt
+        rcases hback _ _ hrw with ⟨i, hi, _⟩ | ⟨heq, lowered⟩
+        · exact absurd hi (by rw [List.getElem?_eq_none (by omega)]; simp)
         · rw [fRow.term] at lowered
           have hat := hcode _ _ hrw
-          unfold isSyncCallSite; rw [X.md, fRow.pc, hat]
+          unfold isSyncCallSite; rw [X.md, fRow.pc, ← heq, hat]
           unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.termBlockExt at lowered
           simp only [Option.some.injEq] at lowered
           rw [← lowered]; trivial
@@ -1364,13 +1364,13 @@ theorem out_callFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
         obtain ⟨blk', rws, hb', hbe, hcode⟩ := fRow.code
         rw [fRow.hb] at hb'; cases hb'
         obtain ⟨hlen, -, hback⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockExt_rows hbe
-        have hlt : blk'.instrs.val.length < rws.length := by omega
-        have hrw : rws[blk'.instrs.val.length]? = some (rws[blk'.instrs.val.length]'hlt) := List.getElem?_eq_getElem hlt
-        rcases hback _ _ hrw with ⟨i, hi, _⟩ | ⟨_, lowered⟩
-        · exact absurd hi (by rw [List.getElem?_eq_none (Nat.le_refl _)]; simp)
+        have hlt : rws.length - 1 < rws.length := by omega
+        have hrw : rws[rws.length - 1]? = some (rws[rws.length - 1]'hlt) := List.getElem?_eq_getElem hlt
+        rcases hback _ _ hrw with ⟨i, hi, _⟩ | ⟨heq, lowered⟩
+        · exact absurd hi (by rw [List.getElem?_eq_none (by omega)]; simp)
         · rw [fRow.term] at lowered
           have hat := hcode _ _ hrw
-          unfold isSyncCallSite; rw [← e5, X.md, fRow.pc, hat]
+          unfold isSyncCallSite; rw [← e5, X.md, fRow.pc, ← heq, hat]
           unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.termBlockExt at lowered
           simp only [Option.some.injEq] at lowered
           rw [← lowered]; trivial
