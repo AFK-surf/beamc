@@ -185,15 +185,25 @@ theorem nativeRefinesCut_of_runFactsRel
         refine ⟨last.map Event.strip, final.strip, endsUpTo_strip hend, ?_⟩
         rw [← List.map_append, eraseInternalEvents_map_strip, eraseInternalEvents_map_strip]
         exact (hpre.trans hp).map Event.strip
-    · obtain ⟨k, before, σ', last, segS, endS, eqS⟩ := rf.finishes (segM.append segM2) hendM
+    · obtain ⟨lastM', finalM', hendExact, hlastM, _⟩ := hendM
+      obtain ⟨k, before, σ', last, segS, endS, eqS⟩ := rf.finishes (segM.append segM2) hendExact
+      have hlastStrip : (eraseInternalEvents lastM).map Event.strip = (eraseInternalEvents lastM').map Event.strip := by
+        rw [← eraseInternalEvents_map_strip, ← eraseInternalEvents_map_strip, hlastM]
       have hpre : eraseInternalEvents raw <+: eraseInternalEvents (mtr ++ (more ++ lastM)) := by
         rw [hraw_eq, eraseInternalEvents_append]
         exact (List.prefix_append_right_inj _).mpr hcov
-      refine ⟨k, before.map Event.strip, σ', relSeg_lowCut_strip segS, .inr ⟨last.map Event.strip, finalM.strip,
+      refine ⟨k, before.map Event.strip, σ', relSeg_lowCut_strip segS, .inr ⟨last.map Event.strip, finalM'.strip,
         endsUpTo_strip endS, ?_⟩⟩
       rw [← List.map_append, eraseInternalEvents_map_strip, eraseInternalEvents_map_strip, eqS]
-      rw [← List.append_assoc] at hpre
-      exact hpre.map Event.strip
+      have hpreStrip : (eraseInternalEvents raw).map Event.strip <+:
+          (eraseInternalEvents ((mtr ++ more) ++ lastM)).map Event.strip := by
+        rw [List.append_assoc]
+        exact hpre.map Event.strip
+      have heqStrip : (eraseInternalEvents ((mtr ++ more) ++ lastM)).map Event.strip =
+          (eraseInternalEvents ((mtr ++ more) ++ lastM')).map Event.strip := by
+        simp only [eraseInternalEvents_append, List.map_append, hlastStrip]
+      rw [heqStrip] at hpreStrip
+      exact hpreStrip
   · intro trace reached last final path ended
     obtain ⟨_, raw, segN, rfl⟩ := relSeg_unstrip_of_eventPath path
     rw [eventFinal_strip] at ended
