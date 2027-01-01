@@ -118,15 +118,21 @@ theorem callApplyCaughtRow_lands {m₀ f₀ a f : Nat} {xt : FullSsa.ExceptionTa
   have hch := BeamcProofs.CertCheck.TailVals.charge_erase (runtime := X.runtime) σh 1
   have hev : eraseInternalEvents (unwrapApply X.runtime m₀ f₀ vs).events = [] :=
     BeamcProofs.RouteB.Checker.ApplyUnwrapRow.erase_unwrap (unwrapApply_events X.runtime m₀ f₀ vs)
-  refine ⟨(σh.charge X.runtime 1).1 ++ ([Event.evApply m₀ f₀ vs] ++ ((unwrapApply X.runtime m₀ f₀ vs).events ++ (tb ++ []))),
-    _, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · rw [callApplyCaughtRow_step row md het clean, apply_atoms,
+  have hstep_eq : FullSsa.step X.runtime X.code σ =
+      .next ((σh.charge X.runtime 1).1 ++ ([Event.evApply m₀ f₀ vs] ++ ((unwrapApply X.runtime m₀ f₀ vs).events ++ (tb ++ []))))
+        { ({ σh with process := { (σh.charge X.runtime 1).2.process with world := w } } : State World).advance.withRegs
+            (σh.frame.regs.write (slot X.entry dst) v) with
+          frame := { (({ σh with process := { (σh.charge X.runtime 1).2.process with world := w } } : State World).advance.withRegs
+            (σh.frame.regs.write (slot X.entry dst) v)).frame with handlers := [] },
+          stack := σ.stack } := by
+    rw [callApplyCaughtRow_step row md het clean, apply_atoms,
       BeamcProofs.RouteB.Checker.ApplyUnwrapRow.invokeExport_unwrapped, unwraps]
     simp only [run, invokeResolved, builtin,
       show (σh.charge X.runtime 1).2.currentModule = σh.currentModule from rfl, hcb,
       finishCaughtCall, TracedStep.prepend, List.append_assoc, List.map_nil, List.nil_append]
     rfl
-  · simp [State.withRegs, RegFile.write]
+  refine ⟨_, _, hstep_eq, ?_, ?_, rfl, rfl, rfl⟩
+  · simp [State.withRegs, RegFile.write, σh]
   · rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append,
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append,
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append,
@@ -134,9 +140,6 @@ theorem callApplyCaughtRow_lands {m₀ f₀ a f : Nat} {xt : FullSsa.ExceptionTa
     simp only [BeamcProofs.Opt.FullPassSound.eraseInternalEvents, List.filter_cons, List.filter_nil,
       List.nil_append, List.append_nil]
     rfl
-  · rfl
-  · rfl
-  · rfl
 
 /-- **A builtin that raises `e` inside a caught `CallApply`** catches at `xt.handler`, restoring `σ.stack` and
 leaving `frame.handlers = []`. -/
@@ -170,19 +173,20 @@ theorem callApplyCaughtRow_raised {m₀ f₀ a f : Nat} {xt : FullSsa.ExceptionT
   have hch := BeamcProofs.CertCheck.TailVals.charge_erase (runtime := X.runtime) σh 1
   have hev : eraseInternalEvents (unwrapApply X.runtime m₀ f₀ vs).events = [] :=
     BeamcProofs.RouteB.Checker.ApplyUnwrapRow.erase_unwrap (unwrapApply_events X.runtime m₀ f₀ vs)
-  refine ⟨(σh.charge X.runtime 1).1 ++ ([Event.evApply m₀ f₀ vs] ++ ((unwrapApply X.runtime m₀ f₀ vs).events ++ (tb ++ []))),
-    _, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · rw [callApplyCaughtRow_step row md het clean, apply_atoms,
+  have hstep_eq : FullSsa.step X.runtime X.code σ =
+      .next ((σh.charge X.runtime 1).1 ++ ([Event.evApply m₀ f₀ vs] ++ ((unwrapApply X.runtime m₀ f₀ vs).events ++ (tb ++ []))))
+        { frame := { σ.frame with point := { σ.frame.point with pc := xt.handler.target },
+                                  handlers := [], caught := some (xt.handler, e) },
+          stack := σ.stack,
+          process := { (σh.charge X.runtime 1).2.process with world := w } } := by
+    rw [callApplyCaughtRow_step row md het clean, apply_atoms,
       BeamcProofs.RouteB.Checker.ApplyUnwrapRow.invokeExport_unwrapped, unwraps]
     simp only [run, invokeResolved, builtin,
       show (σh.charge X.runtime 1).2.currentModule = σh.currentModule from rfl, hcb,
       State.raise, State.charge, unwind, finishCaughtCall, TracedStep.prepend,
       List.append_assoc, List.map_nil, List.nil_append]
     rfl
-  · rfl
-  · rfl
-  · rfl
-  · rfl
+  refine ⟨_, _, hstep_eq, rfl, rfl, rfl, rfl, ?_⟩
   · rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append,
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append,
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append,
