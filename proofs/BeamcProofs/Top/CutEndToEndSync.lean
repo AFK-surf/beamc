@@ -2353,7 +2353,7 @@ theorem hdiv_of_followedCut_run
   have he : ∀ (a : Arch) (pr : MachEv.Prog) (tb : MachEv.AbiTable World) (rt : Runtime World),
       P.arch = a → P.prog = pr → P.tbl = tb → P.runtime = rt →
       ∀ (outer' : RankedSimulationRel (NativeEdge isa reds model obj) (EventFinal model.abi)
-          (MachEvStep a i.abi pr tb rt) (Ends a i.abi pr tb) guard)
+          (MachEvStep a i.abi pr tb rt) (EndsUpTo (Ends a i.abi pr tb)) guard)
         (rel0' : outer'.related native s0 [])
         (hg' : ∀ {n tr s}, RelSeg (MachEvStep a i.abi pr tb rt) s0 n tr s → guard s),
       ∀ states events,
