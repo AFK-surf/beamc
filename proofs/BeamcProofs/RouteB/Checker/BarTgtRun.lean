@@ -507,10 +507,9 @@ theorem barTgt_at (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) (r
   have uq2 := (facts_at hA ct hlt hT1 rfl).2
   have sia2 : BeamcProofs.CertCheck.Walk.InArena (ar2, st2) := by
     have h := (BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R0 gcG hT1 (.inl rfl) H.facts2).1
-    unfold BeamcProofs.CertCheck.Walk.InArena at h ⊢
-    change _ ∧ _ ∧ _ at h
-    simpa [BeamcProofs.CertCheck.Walk.Below, BeamcProofs.CertCheck.Walk.BelowM,
-      BeamcProofs.CertCheck.Region.RegionBelow, h3of] using h
+    dsimp only [restart] at h
+    rw [h3of] at h
+    exact h
   have hL := BeamcProofs.CertCheck.RegsIn.LeavesIn.of_prefix gEv.1 (leaves_at hA ct hlt hT1 rfl)
   -- the call's step
   obtain ⟨est, -⟩ := barrier_at H.iter
@@ -711,10 +710,9 @@ theorem barTgt_at_mapGet (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row s
   have uq2 := (facts_at hA ct hlt hT1 rfl).2
   have sia2 : BeamcProofs.CertCheck.Walk.InArena (ar2, st2) := by
     have h := (BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R0 gcG hT1 (.inl rfl) H.facts2).1
-    unfold BeamcProofs.CertCheck.Walk.InArena at h ⊢
-    change _ ∧ _ ∧ _ at h
-    simpa [BeamcProofs.CertCheck.Walk.Below, BeamcProofs.CertCheck.Walk.BelowM,
-      BeamcProofs.CertCheck.Region.RegionBelow, h3of] using h
+    dsimp only [restart] at h
+    rw [h3of] at h
+    exact h
   have hL := BeamcProofs.CertCheck.RegsIn.LeavesIn.of_prefix gEv.1 (leaves_at hA ct hlt hT1 rfl)
   obtain ⟨est, -⟩ := barrier_at H.iter
   obtain ⟨hka, col, ⟨pq, rets, ws0, arc, arc2, qri, hcc, sub⟩, ⟨pr, arc3, arR, hcr, gA⟩, noNone⟩ := BS
@@ -805,9 +803,13 @@ theorem barTgt_at_mapGet (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row s
       rw [eA, eP]
       intro x w h
       exact BeamcProofs.CertCheck.CutFrame.heapView_literal M.sep M.osep h) memOpen
-    (congrFun (congrFun pw1 ar0) w0) pw3 pw2 onlyR (by rw [pw3, seenV]; exact cxE)
+    (congrFun (congrFun pw1 ar0) w0) pw3 pw2 onlyR
     (by
-      rw [pw3, seenV, eA, eP]
+      have hpw3' : RR ar0 w0 (i + 1) = Reads.ofState (seen (P.X g) (P.W g) ci (R.T.st kr) (restart ar2 st2 cur2)).m := pw3
+      rw [hpw3', seenV]; exact cxE)
+    (by
+      have hpw3' : RR ar0 w0 (i + 1) = Reads.ofState (seen (P.X g) (P.W g) ci (R.T.st kr) (restart ar2 st2 cur2)).m := pw3
+      rw [hpw3', seenV, eA, eP]
       intro p hp
       rcases retW p hp with h | h | h | ⟨fl, flR, hw, h4⟩
       · exact .inl h
@@ -905,10 +907,9 @@ theorem barTgt_at_mapGet_empty (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi
   have uq2 := (facts_at hA ct hlt hT1 rfl).2
   have sia2 : BeamcProofs.CertCheck.Walk.InArena (ar2, st2) := by
     have h := (BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R0 gcG hT1 (.inl rfl) H.facts2).1
-    unfold BeamcProofs.CertCheck.Walk.InArena at h ⊢
-    change _ ∧ _ ∧ _ at h
-    simpa [BeamcProofs.CertCheck.Walk.Below, BeamcProofs.CertCheck.Walk.BelowM,
-      BeamcProofs.CertCheck.Region.RegionBelow, h3of] using h
+    dsimp only [restart] at h
+    rw [h3of] at h
+    exact h
   have hL := BeamcProofs.CertCheck.RegsIn.LeavesIn.of_prefix gEv.1 (leaves_at hA ct hlt hT1 rfl)
   obtain ⟨est, -⟩ := barrier_at H.iter
   obtain ⟨hka, col, ⟨pq, rets, ws0, arc, arc2, qri, hcc, sub⟩, ⟨pr, arc3, arR, hcr, gA⟩, noNone⟩ := BS
