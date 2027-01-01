@@ -1500,4 +1500,60 @@ noncomputable def midHopSyncAt_of_syncWeak
   · intro t s rel hct; exact hcs rel hct
   · intro t s pending w' rel hct hsync; exact (hct s rel).2.2 pending w' hsync
 
+/-- From a `PairsSync` pair outside the boot state and strictly outside `WaitPair`
+(as guaranteed by `not_waitPair_of_lowHop_and_project`), extract `StatesAgree` and `ReachableSync`. -/
+theorem statesAgree_of_pairsSync_not_wait
+    {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {folded : LiftGuard.SourceProgram} {lifted : LiftSsaExt.Program}
+    {start booted landed s t : FullMachine.State World}
+    (hp : PairsSync runtime commutes drainPrefix lifted start booted landed
+      (fun a b => LiftMixed.StatesAgree core lifted a b ∨
+        LiftReceiveWait.WaitPair runtime folded lifted core a b) s t)
+    (hnotWait : ¬ LiftReceiveWait.WaitPair runtime folded lifted core s t)
+    (hnotBoot : ¬ (s = start ∧ t = booted)) :
+    LiftMixed.StatesAgree core lifted s t ∧
+      ReachableSync runtime commutes drainPrefix
+        (resumeStep (LiftSsaExt.step runtime lifted)) landed t := by
+  rcases hp with ⟨hagree | hwait, tgtR⟩ | hboot
+  · exact ⟨hagree, tgtR⟩
+  · exact absurd hwait hnotWait
+  · exact absurd hboot hnotBoot
+
+/-- Direct `SyncStep` transfer for any `StatesAgree` pair reached via `ReachableSync`. -/
+theorem sync_of_statesAgree_reachable
+    {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {folded : LiftGuard.SourceProgram} {lifted : LiftSsaExt.Program}
+    {start booted landed s t : FullMachine.State World}
+    {waiting : FullMachine.State World → FullMachine.State World → Prop}
+    {prefixEvents : Trace}
+    (prefixSteps : Opt.Extracted.ProgramSimulation.Steps (LiftSsaExt.step runtime lifted)
+      booted prefixEvents landed)
+    (quiet : eraseInternalEvents prefixEvents = [])
+    (covered : JoinedCoveredSync runtime commutes drainPrefix core folded lifted start landed
+      (fun a b => LiftMixed.StatesAgree core lifted a b ∨ waiting a b))
+    (agree : LiftMixed.StatesAgree core lifted s t)
+    (srcR : ReachableSync runtime commutes drainPrefix
+      (resumeStep (LiftGuard.sourceStep runtime folded)) start s)
+    (tgtR : ReachableSync runtime commutes drainPrefix
+      (resumeStep (LiftSsaExt.step runtime lifted)) landed t) :
+    t.process.pid = s.process.pid ∧
+    t.process.world = s.process.world ∧
+    ∀ pending w',
+      SyncStep runtime s.process.pid commutes drainPrefix s.process.world pending w' →
+      (resumableSyncOf prefixSteps quiet covered).simulation.related
+        (drainState t pending w') (drainState s pending w') := by
+  refine ⟨(statesAgree_pid_eq agree).symm, (statesAgree_world_eq agree).symm, ?_⟩
+  intro pending w' hsync
+  have hsyncT : SyncStep runtime t.process.pid commutes drainPrefix t.process.world pending w' := by
+    rw [← statesAgree_pid_eq agree, ← statesAgree_world_eq agree]
+    exact hsync
+  let rc := resumableSyncOf prefixSteps quiet covered
+  let entry' : rc.Entry (drainState s pending w') (drainState t pending w') :=
+    ⟨.drain srcR hsync, pairsSync_drain_agree agree tgtR hsyncT⟩
+  exact (rc.hop entry').initial
+
 end BeamcProofs.Top.CutEndToEndSync
