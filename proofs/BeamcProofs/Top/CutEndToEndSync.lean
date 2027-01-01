@@ -3088,11 +3088,7 @@ theorem fullSsa_execPrim_drain_of_eval
     | values defs proc tr =>
       rw [he] at hsp hnext
       obtain ⟨hdev, hpid, hworld⟩ := hsp
-      simp only [show (drainState s pending w').currentModule = s.currentModule from rfl,
-        show (drainState s pending w').process =
-          { s.process with world := w',
-            mailbox := CertCheck.WorldAhead.enqueueAll s.process.mailbox pending } from rfl,
-        hdev]
+      simp only [show (drainState s pending w').currentModule = s.currentModule from rfl, hdev]
       cases hb : FullSsa.bindResults s.frame.regs block.replacements defs with
       | none => simp [hb] at hnext
       | some params =>
@@ -3103,11 +3099,7 @@ theorem fullSsa_execPrim_drain_of_eval
     | failed exc proc tr =>
       rw [he] at hsp hnext
       obtain ⟨hdev, hpid, hworld⟩ := hsp
-      simp only [show (drainState s pending w').currentModule = s.currentModule from rfl,
-        show (drainState s pending w').process =
-          { s.process with world := w',
-            mailbox := CertCheck.WorldAhead.enqueueAll s.process.mailbox pending } from rfl,
-        hdev]
+      simp only [show (drainState s pending w').currentModule = s.currentModule from rfl, hdev]
       cases hf : block.failBlock with
       | some target =>
         simp only [hf, FullMachine.jump, FullMachine.State.charge,
