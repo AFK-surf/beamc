@@ -1247,14 +1247,14 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
                 have hpre_S0_S1 : arS0.nodes.val <+: arS1.nodes.val :=
                   (src_sync_facts_of hA hs0 sy1 hnb0 (fun _ he => absurd he hne_fb)).2.1
                 have hwS1 : arS1.nodes.val[w.val]? = some (.Val v) :=
-                  prefix_getElem? (hpreB.trans (pre2.trans hpre_S0_S1)) hw4
-                have hden : BeamcProofs.SsaSym.Ext.denote (absArena arS1) Es1 w.val = some x := by
+                  BeamcProofs.CertCheck.AddSound.prefix_getElem? (hpreB.trans (pre2.trans hpre_S0_S1)) hw4
+                have hden : BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena arS1) Es1 w.val = some x := by
                   rcases link1 w.val .Term x (vin1 w.val _ hvn) hvn with hd | hdead
                   · exact hd
                   · exact absurd ⟨v, hwS1⟩ (fun ⟨u, hu⟩ => (hnd1 w.val .Term x hdead hvn) u hu)
-                have hEv : Es1.val v = some x := by
-                  simpa [BeamcProofs.SsaSym.Ext.denote, absArena, hwS1] using hden
-                exact env1.regs v x hEv
+                have hEv : Es1.val v.val = some x := by
+                  simpa [BeamcProofs.SsaSym.denote, BeamcProofs.SsaSym.Ext.absArena, hwS1] using hden
+                exact env1.regs_of_val v x hEv
             · exfalso
               have hltB := (List.getElem?_eq_some_iff.mp hbarB).1
               have hbars' : psS1.bars = psS0.bars := congrArg (·.1) g10
@@ -1277,7 +1277,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
                   link (fun i t v hd hv u => (hnd i t v hd hv).2 u) eps reach safe
                   (typed_of_accepted hA _ _ _ hs0 _ _ _ _ sy)
                   (fun _ h => litTuplesOk_of_facts S.lf hlit hnames.1 h)
-              obtain ⟨rfl, -⟩ := BeamcProofs.RouteB.Checker.SrcSilent.sil_det run st1' stop at1'
+              obtain ⟨rfl, -⟩ := BeamcProofs.RouteB.Cut.Word.sil_det run st1' stop at1'
               obtain ⟨rfl, rfl⟩ := pos_uniq hMb h2'.hsb
                 (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hMk).1)
                 (Nat.le_of_lt hklt) (hMpc.symm.trans at1'.pc)
@@ -1298,8 +1298,8 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
                   link (fun i t v hd hv u => (hnd i t v hd hv).2 u) eps reach safe
                   (typed_of_accepted hA _ _ _ hs0 _ _ _ _ sy)
                   (fun _ h => litTuplesOk_of_facts S.lf hlit hnames.1 h)
-              have ⟨zR', -, -, hstepR, hedgR, -⟩ := hraisR
-              obtain ⟨rfl, -⟩ := BeamcProofs.RouteB.Checker.SrcSilent.sil_det run st1R stop at1R
+              obtain ⟨zR', -, -, hstepR, hedgR, -⟩ := hraisR
+              obtain ⟨rfl, -⟩ := BeamcProofs.RouteB.Cut.Word.sil_det run st1R stop at1R
               rcases hrcR with ⟨d, m, fn, xs, t, hcb⟩ | ⟨ds, fn, xs, t, hcd, -⟩ | ⟨ds, pa, t, hprR⟩
               · exact hnoEdge sbR (.CallBif d m fn xs t) t h2R.hsb hcb rfl
               · exact hnoEdge sbR (.CallDirect ds fn xs (some t)) t h2R.hsb hcd rfl
