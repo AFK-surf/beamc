@@ -1201,9 +1201,9 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
       obtain ⟨-, -, logZ, curZ, -⟩ := src_sync_facts_of hA hs0 syZ hnb0 (fun _ he => absurd he hne_fb)
       obtain ⟨_, resB2, hbarS, -, -⟩ := tgt_bar_pend R0 gcG ht hs0 hpc hsg (S.fwd _ hsg) ct hi hte fa2.2.2.1
         (by obtain ⟨_, _, ⟨_, pre2⟩, -, -, -⟩ := barrier_epochs R0 gcG ht hy hs0 hpc hsg hi hte; exact pre2)
-      have hbq_eq : ∀ bar_pb, ps.bars.val[ps.next_pair.val]? = some bar_pb →
+      have hbq_eq : ∀ bar_pb, ps.bars.val[ps.next_bar.val]? = some bar_pb →
           bar_pb.step = step := fun bar_pb hb_pb => by
-        rw [show ps.bars = psS0.bars from congrArg (·.1) logZ, hn, hbarS] at hb_pb
+        rw [show ps.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn, hbarS] at hb_pb
         exact congrArg (·.step) (Option.some.inj hb_pb.symm)
       have hmem : (step, ps.step) ∈ X.cert.paths.val[pi.val].pairs.val := by
         cases takes with
@@ -1212,7 +1212,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
           obtain ⟨_, _, _, _, _, _, _, _, _, _, -, hbr⟩ :=
             BeamcProofs.SsaSym.Ext.src_row_barrier_or_bifApply hrow (by
               have hq' := hq; dsimp only at hq'; exact fun e => by rw [e] at hq'; omega)
-          rcases hbr with ⟨-, s3, arb, -, -, hbn⟩ | ⟨-, -, -, -, -, -, -, -, -, -, hcb⟩
+          rcases hbr with ⟨-, s3, arb, -, -, hbn⟩ | ⟨dst, m, fn, bargs, exc, b2, hins', hb2, hb2op, hexc, hcb⟩
           · rcases hbn with ⟨-, _, _, _, _, _, _, _, _, hpb, -⟩ | ⟨-, _, _, _, _, _, _, _, hpb, -⟩
             · obtain ⟨bar_pb, hb_pb, hq_pb, -⟩ := pair_barrier_pairs hpb
               rw [← hbq_eq bar_pb hb_pb]; exact List.mem_of_getElem? hq_pb
@@ -1374,9 +1374,9 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
       obtain ⟨-, -, logZ, curZ, -⟩ := src_sync_facts_of hA hs0 syZ hnb0 (fun _ he => absurd he hne_fb)
       obtain ⟨_, resB2, hbarS, -, -⟩ := tgt_bar_pend R0 gcG ht hs0 hpc hsg (S.fwd _ hsg) ct hi hte fa2.2.2.1
         (by obtain ⟨_, _, ⟨_, pre2⟩, -, -, -⟩ := barrier_epochs R0 gcG ht hy hs0 hpc hsg hi hte; exact pre2)
-      have hbq_eq : ∀ bar_pb, ps.bars.val[ps.next_pair.val]? = some bar_pb →
+      have hbq_eq : ∀ bar_pb, ps.bars.val[ps.next_bar.val]? = some bar_pb →
           bar_pb.step = step := fun bar_pb hb_pb => by
-        rw [show ps.bars = psS0.bars from congrArg (·.1) logZ, hn, hbarS] at hb_pb
+        rw [show ps.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn, hbarS] at hb_pb
         exact congrArg (·.step) (Option.some.inj hb_pb.symm)
       have hmem : (step, ps.step) ∈ X.cert.paths.val[pi.val].pairs.val := by
         cases takes with
