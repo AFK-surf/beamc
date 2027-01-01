@@ -225,7 +225,8 @@ theorem atBack_of {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m
     {cond : beamc_core.mach.Cond} {l : U32} {sb : mach_verify.segprod.Stub}
     (hpc : TgtPc (P.X g) (P.W g) pin ci (τ.st k) y) (hc : (P.W g).C ci y.2.2.1.step.val = some cl)
     (nE : ∀ d, ¬ EdgeAt (P.W g) cl (τ.st k) d y) (hop : cl.op = .Jcc cond l)
-    (hst : mach_verify.segprod.stub_at (P.W g).p0 (P.W g).mf l = ok (some sb)) : AtBack P (τ.st k') sb := by
+    (hst : mach_verify.segprod.stub_at (P.W g).p0 (P.W g).mf l = ok (some sb)) :
+    AtBack P (τ.st k') sb ∧ StubBack P τ.st k' ∧ ¬ HandlerClobArr P τ.st k' := by
   obtain ⟨hf, hs, c1, d, -, I, hc1, pos, -⟩ := hpc
   rw [hc] at hc1
   cases hc1
@@ -243,14 +244,32 @@ theorem atBack_of {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m
     call_opAt cl (by rw [hfj]; exact T.code) (by rw [hsj]; rfl)
   have hat : AtStub P (τ.st j) sb := ⟨cond, l, by rw [hopj, hop], by rw [hfj]; exact hst⟩
   classical
-  by_contra hb
-  refine nst ⟨j, sb, hjk, hat, fun m h1 h2 hm => ?_⟩
-  have ex : ∃ m, j < m ∧ AtBack P (τ.st m) sb := ⟨m, h1, hm⟩
-  have hsp := Nat.find_spec ex
-  have hle : Nat.find ex ≤ m := Nat.find_min' ex ⟨h1, hm⟩
-  rcases Nat.lt_or_ge (Nat.find ex) k' with h | h
-  · exact nB _ (by omega) h (.inr (.inl ⟨j, sb, hsp.1, hat, hsp.2, fun m' a b h' => Nat.find_min ex b ⟨a, h'⟩⟩))
-  · exact hb (by rw [show k' = Nat.find ex by omega]; exact hsp.2)
+  have hno : ∀ m, j < m → m < k' → ¬ AtBack P (τ.st m) sb := fun m h1 h2 hm => by
+    have ex : ∃ m, j < m ∧ AtBack P (τ.st m) sb := ⟨m, h1, hm⟩
+    have hsp := Nat.find_spec ex
+    have hle : Nat.find ex ≤ m := Nat.find_min' ex ⟨h1, hm⟩
+    exact nB _ (by omega) (by omega) (.inr (.inl ⟨j, sb, hsp.1, hat, hsp.2, fun m' a b h' => Nat.find_min ex b ⟨a, h'⟩⟩))
+  have hback : AtBack P (τ.st k') sb := by
+    by_contra hb
+    exact nst ⟨j, sb, hjk, hat, hno⟩
+  have hnh : ¬ HandlerClobArr P τ.st k' := by
+    rintro ⟨i', h', ⟨⟨cond', l', hop'⟩, h5, q, hq, hres⟩, hpr', -⟩
+    obtain rfl : i' = k' - 1 := by omega
+    -- At k' - 1, either k' - 1 = j (a stub Jcc, never a handler_jcc) or inside the stub
+    by_cases hj : k' - 1 = j
+    · subst hj
+      rw [hopj, hop] at hop'; cases hop'
+      obtain ⟨_, -, -⟩ := hat
+      have hst' := (BeamcProofs.CertCheck.SegprodTrace.stub_at_congr (I.ok _ _ hc).pb.2 l).symm.trans hst
+      -- A handler_jcc has stub_at = ok none
+      obtain ⟨o1, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec (by rw [← hfj]; exact hres)
+      exact absurd hst' (by rw [hst']; simp)
+    · have hstIn : InStub P τ.st (k' - 1) := ⟨j, sb, by omega, hat, fun m h1 h2 => hno m h1 (by omega)⟩
+      exact absurd hpr' (fun hpr'' => by
+        obtain ⟨_, ci', hs', _, c', _, hc', hpc', -⟩ := hpr''
+        have hno' := hno (k' - 1) (by omega) (by omega)
+        exact absurd (by rw [← hno']; exact rfl) (by simp))
+  exact ⟨hback, ⟨j, sb, hjk, hat, hback, hno⟩, hnh⟩
 
 /-- **At a macro step** on the machine's arm that stays in the function's frame, a path that goes on is at no cut
 point, and `EmptyPos` holds there. -/
@@ -283,7 +302,8 @@ theorem step_macro {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.
   -- the run is back from the cold stub at the next boundary
   intro ci n cl cond l sb y hpc hn hc hne nE hop hst
   subst hn
-  exact ⟨atBack_of h0 hz thunk F T CL hlt hin hB nB R nst hpc hc nE hop hst, fn'⟩
+  obtain ⟨h1, h2, h3⟩ := atBack_of h0 hz thunk F T CL hlt hin hB nB R nst hpc hc nE hop hst
+  exact ⟨h1, h2, h3, fn'⟩
 
 /-! ## One step of the run -/
 
