@@ -2633,8 +2633,10 @@ theorem fullSsa_execTerm_pure_drain
           s'.process.pid = s.process.pid ∧
           s'.process.world = s.process.world := by
         intro e he
-        simp only [FullSsa.execEdge] at he ⊢
-        cases hargs : e.arguments.mapM (fun (_, op) => op.read s.frame.regs) with
+        unfold FullSsa.execEdge at he ⊢
+        change (match e.arguments.mapM (fun x => (x.2.read s.frame.regs).map (x.1, ·)) with
+          | none => .stuck | some args => _) = _ at he ⊢
+        cases hargs : e.arguments.mapM (fun x => (x.2.read s.frame.regs).map (x.1, ·)) with
         | none => simp [hargs] at he
         | some args =>
           simp only [hargs, FullMachine.jump, FullMachine.State.charge,
@@ -2646,6 +2648,7 @@ theorem fullSsa_execTerm_pure_drain
           · simp only [hle, ↓reduceIte, TracedStep.next.injEq] at he ⊢
             obtain ⟨rfl, rfl⟩ := he
             exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+      simp only [show (drainState s pending w').frame.regs = s.frame.regs from rfl, hc]
       cases b
       · exact hedge no hnext
       · exact hedge yes hnext
@@ -2678,9 +2681,7 @@ theorem fullSsa_execTerm_pure_drain
       · simp only [hacc, ↓reduceIte, FullMachine.callLocal, FullMachine.State.charge,
           FullMachine.enterCall, drainState] at hnext ⊢
         cases mode <;> simp only [TracedStep.prepend, TracedStep.next.injEq] at hnext ⊢ <;>
-          (try obtain ⟨rfl, rfl⟩ := hnext; exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩) <;>
-          (split at hnext <;> simp only [TracedStep.next.injEq] at hnext ⊢ <;>
-            obtain ⟨rfl, rfl⟩ := hnext <;> exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩)
+          obtain ⟨rfl, rfl⟩ := hnext <;> exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
       · simp [hacc] at hnext
   | checkReductions cost =>
     simp only [FullSsa.execTerm, FullMachine.State.charge, FullMachine.State.advance,
@@ -2702,7 +2703,7 @@ theorem fullSsa_execTerm_pure_drain
         | some regs =>
           simp only [hw, TracedStep.next.injEq] at hnext ⊢
           obtain ⟨rfl, rfl⟩ := hnext
-          exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+          exact ⟨rfl, rfl, rfl⟩
   | retMany ops =>
     simp only [FullSsa.execTerm] at hnext ⊢
     cases hops : ops.mapM (FullSsa.Operand.read s.frame.regs) with
@@ -2710,7 +2711,9 @@ theorem fullSsa_execTerm_pure_drain
     | some vals =>
       simp only [hops, FullMachine.returnValues] at hnext ⊢
       cases hs : s.stack with
-      | nil => cases vals <;> simp [hs] at hnext
+      | nil => cases vals with
+        | nil => simp [hs] at hnext
+        | cons v vs => cases vs <;> simp [hs] at hnext
       | cons cont rest =>
         simp only [hs, drainState] at hnext ⊢
         cases hw : cont.frame.regs.writeMany (cont.workerDsts.getD [cont.dst]) vals with
@@ -2718,7 +2721,7 @@ theorem fullSsa_execTerm_pure_drain
         | some regs =>
           simp only [hw, TracedStep.next.injEq] at hnext ⊢
           obtain ⟨rfl, rfl⟩ := hnext
-          exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+          exact ⟨rfl, rfl, rfl⟩
   | _ => cases hpure
 
 /-- `LiftGuard.sourceStep` on any `.data`, `.raise`, or `.trim` instruction never inspects
@@ -2741,10 +2744,8 @@ theorem liftGuard_pure_source_drain
   | none => rw [hf] at hpure; exact hpure.elim
   | some ins =>
     rw [hf] at hpure hnext
-    change match (code s.currentModule)[s.frame.point.pc]? with
-      | some ins => _
-      | none => _
-    rw [hf]
+    simp only [show (drainState s pending w').currentModule = s.currentModule from rfl,
+      show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl, hf]
     cases ins with
     | data d =>
       have : d.step (drainState s pending w') =
