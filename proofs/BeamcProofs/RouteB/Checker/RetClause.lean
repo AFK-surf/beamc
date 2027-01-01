@@ -298,14 +298,50 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
     (fun _ h => nop h nofun) (fun _ _ h => nop h nofun)
     (fun h => by rcases h with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> exact nop h nofun)
     (fun _ => by
-      have h := cl.eq
-      rw [hret] at h
-      unfold mach_verify.segprod.one_op at h
-      dsimp only at h
-      repeat' (first
-        | (split at h)
-        | (rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h)
-        | (have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; omega)))
+      obtain ⟨c1, hc1, o, -⟩ := (T.inv ci H.hs).get _ _ H.step
+      rw [H.call] at hc1; cases hc1
+      cases o with
+      | stepped h _ _ _ =>
+        have e := cl.eq; rw [hret] at e
+        exfalso
+        exact (by
+          unfold mach_verify.segprod.one_op at e
+          dsimp only at e
+          rw [h] at e
+          repeat' (first
+            | (rw [BeamcProofs.Ssa.bind_eq_ok] at e; obtain ⟨_, _, e⟩ := e)
+            | (split at e)
+            | (have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; cases e'.1)))
+      | inCall _ hb _ _ =>
+        have hlt := (List.getElem?_eq_some_iff.mp hb).1
+        have e := cl.eq; rw [hret] at e
+        have hlen : cl.pA.steps.val.length ≤ cl.pB.steps.val.length + 1 := by
+          unfold mach_verify.segprod.one_op at e
+          dsimp only at e
+          obtain ⟨⟨r0, p1⟩, hpe, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+          have h1 : p1.steps.val.length ≤ cl.pB.steps.val.length + 1 := by
+            rcases BeamcProofs.CertCheck.SegprodTrace.push_end_ok hpe with ⟨-, rfl⟩ | ⟨_, -, -, hs, -, -⟩
+            · exact Nat.le_succ _
+            · simp [hs]
+          dsimp only at e
+          obtain ⟨cf, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+          cases cf with
+          | Continue val =>
+            dsimp only at e
+            obtain ⟨⟨p2, f1⟩, hl, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+            have h2 := (BeamcProofs.CertCheck.SegprodTrace.link_new hl).steps
+            have e' := Result.ok_injective e
+            simp only [Prod.mk.injEq] at e'
+            rw [← e'.2.1, h2]
+            exact h1
+          | Break res =>
+            dsimp only at e
+            obtain ⟨_, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+            have e' := Result.ok_injective e
+            simp only [Prod.mk.injEq] at e'
+            rw [← e'.2.1]
+            exact h1
+        omega)
   obtain ⟨d, ab⟩ := absorb_here H.pos H.call
     (fun h => by rcases h with ⟨_, _, -, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> exact nop h nofun) fun _ _ h => nop h nofun
   obtain ⟨e1, e2, -, -, -, e6⟩ := Sh g hg
