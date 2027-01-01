@@ -290,7 +290,9 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                     peel_bind hout2 as kv32 with hkv32
                     ok_inj hout2
                     have hkvv : kv.val = ss0.val - step.val := by
-                      have := congrArg UScalar.val (Result.ok_injective hkv).symm; simp [lift] at this; exact this.symm.trans hi5v
+                      have h := congrArg UScalar.val (Result.ok_injective hkv).symm
+                      simp [lift] at h
+                      omega
                     refine ⟨(fun h => by cases h), (fun _ h => by cases h), fun _ v hv hb1_eq => ?_⟩
                     rw [← hout2] at hv; cases hv
                     dsimp only at hb1_eq
@@ -299,7 +301,8 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                       hb_eq hstep_le
                       (by have hlt_nat : i6.val < n.val := hlt0; omega)
                     obtain ⟨w', hw', hw'v⟩ := hsub'
-                    have hw'_eq : w' = Std.U32.ofNatCore (ss'.val - step.val) (by omega) :=
+                    have hlt_w : ss'.val - step.val < 2 ^ 32 := by scalar_tac
+                    have hw'_eq : w' = Std.U32.ofNatCore (ss'.val - step.val) hlt_w :=
                       UScalar.eq_of_val_eq (by simp [hw'v])
                     subst hw'_eq
                     have hlt_u : Std.Usize.ofNatCore (ss'.val - step.val) (by scalar_tac) < n := by
@@ -329,11 +332,13 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                       omega
                     have hst2 := Result.ok_injective hstep2
                     have hn32v : n32.val = n.val := by
-                      have := congrArg UScalar.val (Result.ok_injective hn32).symm; simp [lift] at this; exact this.symm
+                      have h := congrArg UScalar.val (Result.ok_injective hn32).symm
+                      simp [lift] at h
+                      omega
                     have hst2_le : step2.val ≤ step.val + n.val := by
                       rw [← hst2, u32_sat_add_val', hn32v]
                       exact Nat.min_le_left _ _
-                    have hstep3_le : step3.val ≤ ss0.val ∨ ss0.val < step3.val := Nat.le_or_lt _ _
+                    have hstep3_le : step3.val ≤ ss0.val ∨ ss0.val < step3.val := Nat.le_or_gt _ _
                     rcases hstep3_le with hle3 | hgt3
                     · refine .inl ⟨hle3, fun q hq => ?_⟩
                       apply hpre
@@ -342,7 +347,8 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                       unfold certcheck_mach.path_check.src_row_at_loop.body
                       have hge' : ss' ≥ step := by change step.val ≤ ss'.val; omega
                       obtain ⟨w', hw', hw'v⟩ := hsub'
-                      have hw'_eq : w' = Std.U32.ofNatCore (ss'.val - step.val) (by omega) :=
+                      have hlt_w : ss'.val - step.val < 2 ^ 32 := by scalar_tac
+                      have hw'_eq : w' = Std.U32.ofNatCore (ss'.val - step.val) hlt_w :=
                         UScalar.eq_of_val_eq (by simp [hw'v])
                       subst hw'_eq
                       have hlt_f' : ¬ (Std.Usize.ofNatCore (ss'.val - step.val) (by scalar_tac)) < n := by
@@ -354,7 +360,7 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                         hge', hw', lift, hlt_f', hn32, hstep2, hstep3, hbi1]
                       exact hq
                     · exact .inr hgt3
-              · simp only [core.option.Option.is_none, ↓reduceIte, Bool.false_eq_true] at stp
+            · simp only [core.option.Option.is_none, ↓reduceIte, Bool.false_eq_true] at stp
               peel_bind stp as b; peel_bind stp as b1
               peel_bind stp as ⟨step1, out1, bad1⟩ with hbr
               peel_bind stp as bi1
@@ -386,7 +392,7 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
       split at stp
       · split at stp
         · split at stp
-          · ok_inj stp; subst stp; intro hr; have h1 := congrArg Prod.snd hr; simp at h1
+          · ok_inj stp; subst stp; intro hr; exact absurd (congrArg Prod.snd hr) (by decide)
           · peel_bind stp as _; peel_bind stp as _; peel_bind stp as _; peel_bind stp as _; simp at stp
         · ok_inj stp; subst stp
           cases bd with
