@@ -2000,13 +2000,21 @@ theorem nativeRefinesCut_source_of_closed_low
   have hop := lowered_to_source_syncAt_closed_low model prod raw target witness st img drainPrefix
     run selected source linked inLinks hopt lowLinks call process s t valid runtimeLinked hs ht
     srcStart safeLow hcsFold hcsProj mid
-  exact refinesCut_of_chain_and_hop model obj drainPrefix hLow.prefixes hLow.terminal
-    hLow.progress hdiv_strip hop safe
-where
-  hdiv_strip states events run' := by
+  have hdiv_strip : ∀ states events,
+      NativeInfiniteRun (stripEdge (NativeEdge isa reds model obj)) native states events →
+      ∃ (ss : Nat → FullMachine.State World) (m : Nat → Nat) (y : Nat → Trace),
+        ss 0 = FullMachine.State.initial t process call.args ∧ (∀ j, 0 < m j) ∧
+        (∀ j, RelSeg (addSyncEdgeAt model.runtime (CutStmtSync.commutesOf model.link.names)
+          drainPrefix (isSyncCallSite lowered)
+          (resumeStep (stripStep (FullSsa.step model.runtime lowered))))
+          (ss j) (m j) (y j) (ss (j + 1))) ∧
+        ∀ visible, VisiblePrefix y visible ↔ VisiblePrefix events visible := by
+    intro states events run'
     obtain ⟨ss, m, y, h0, hpos, hseg, hvis⟩ := hdiv states events run'
     refine ⟨ss, m, fun j => (y j).map Event.strip, h0, hpos, fun j => ?_, hvis⟩
     have := relSeg_lowCut_strip (hseg j)
     simpa only [lowCut_eq_addSyncEdgeAt] using this
+  exact refinesCut_of_chain_and_hop model obj drainPrefix hLow.prefixes hLow.terminal
+    hLow.progress hdiv_strip hop safe
 
 end BeamcProofs.Top.CutEndToEndSync
