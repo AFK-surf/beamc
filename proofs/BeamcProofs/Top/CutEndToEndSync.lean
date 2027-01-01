@@ -2212,4 +2212,23 @@ theorem visiblePrefix_of_oweW_chain
     obtain ⟨suf2, hsuf2⟩ := hpre2
     exact ⟨n + d, suf2, hsuf2.symm⟩
 
+/-- Every single step of `lowCut` either executes `CutCompose.low` (flushing any nonempty `oweW`
+immediately via `oweW_eq_of_next`), or is a silent `SyncStep` (`tr = []`) that leaves `frame`,
+`stack`, and `regs` unchanged. -/
+theorem lowCut_step_flush_or_silent
+    (P : RouteB.Checker.CutWhole.WProg World)
+    (drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop)
+    (c : Option Nat) (k : Nat × Nat)
+    {σ σ1 : FullMachine.State World} {hd : Trace}
+    (hstep : lowCut P.runtime P.prog.f0Adm drainPrefix P.code σ hd σ1) :
+    (CutCompose.low P.runtime P.code σ = .next hd σ1 ∧
+      (RouteB.Checker.CutWhole.oweW P c σ k = [] ∨
+       RouteB.Checker.CutWhole.oweW P c σ k = hd)) ∨
+    (isSyncCallSite P.code σ ∧ hd = [] ∧ ∃ pending w',
+      SyncStep P.runtime σ.process.pid P.prog.f0Adm drainPrefix σ.process.world pending w' ∧
+      σ1 = drainState σ pending w') := by
+  rcases hstep with hbase | hsync
+  · exact .inl ⟨hbase, oweW_eq_of_next P c σ σ1 k hd hbase⟩
+  · exact .inr hsync
+
 end BeamcProofs.Top.CutEndToEndSync
