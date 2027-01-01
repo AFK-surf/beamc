@@ -670,7 +670,6 @@ theorem jcc_branch {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
         rw [e5, ends4]
       · cases hc'
     obtain ⟨⟨p6, handler_jcc⟩, hp6, h⟩ := (bind_eq_ok _ _ _).mp h
-    dsimp only at h
     have hp6eq : p6 = p5 := by
       split at hp6
       · obtain ⟨_, -, hp6⟩ := (bind_eq_ok _ _ _).mp hp6

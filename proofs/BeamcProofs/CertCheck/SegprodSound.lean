@@ -4209,7 +4209,6 @@ theorem jcc_goto {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phy
         obtain ⟨cf1, hcf1, h⟩ := (bind_eq_ok _ _ _).mp h
         split at h
         · obtain ⟨⟨p6, handler_jcc⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-          dsimp only at h
           split at h
           · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
             obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
