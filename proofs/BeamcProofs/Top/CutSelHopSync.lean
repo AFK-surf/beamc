@@ -245,4 +245,61 @@ theorem at_moves_seg {S World : Type} {edge : S → Trace → S → Prop}
     simpa only [Nat.add_zero, List.append_nil] using hat''
   · exact ⟨k', n, y, σ', o', w', hk, Nat.pos_of_ne_zero hn, q, hat'⟩
 
+/-- Construct an infinite chain of nonempty `RelSeg` steps from an infinite `BoundariesCut`
+trajectory (`τ.len = none`), starting at `σ0` (`k 0 = 0`, `trace 0 = []`). -/
+theorem chain_of_boundariesCut {S World : Type} {edge : S → Trace → S → Prop}
+    {ends : S → Trace → Final → Prop}
+    {srcEdge : FullMachine.State World → Trace → FullMachine.State World → Prop}
+    {srcEnds : FullMachine.State World → Trace → Final → Prop}
+    {s0 : S} {σ0 : FullMachine.State World} {τ : Traj edge s0}
+    {D : BoundariesCut edge ends srcEdge srcEnds σ0 τ}
+    (M : MacroStepsCut D) (inf : τ.len = none) :
+    ∃ (k : Nat → Nat) (K : Nat → Nat) (trAcc : Nat → Trace)
+      (σ : Nat → FullMachine.State World) (o : Nat → Trace) (w : Nat → D.W)
+      (m : Nat → Nat) (y : Nat → Trace),
+      σ 0 = σ0 ∧ trAcc 0 = [] ∧
+      (∀ i, k i < k (i + 1)) ∧
+      (∀ i, 0 < m i) ∧
+      (∀ i, RelSeg srcEdge (σ i) (m i) (y i) (σ (i + 1))) ∧
+      (∀ i, trAcc (i + 1) = trAcc i ++ y i) ∧
+      (∀ i, D.At (k i) (K i) (trAcc i) (σ i) (o i) (w i)) := by
+  classical
+  have hstart : ∃ K0 tr0 σ' o0 w0, D.At 0 K0 tr0 σ' o0 w0 ∧ σ' = σ0 ∧ tr0 = [] := by
+    obtain ⟨o0, w0, r0, ho0⟩ := D.start
+    refine ⟨0, [], σ0, o0, w0, ⟨.nil _, r0, ?_⟩, rfl, rfl⟩
+    rw [runEvents_zero, List.nil_append, ho0]
+    rfl
+  obtain ⟨K0, tr0, σ0', o0, w0, hat0, hσ0, htr0⟩ := hstart
+  let St := Σ (k : Nat) (K : Nat) (tr : Trace) (s : FullMachine.State World) (o : Trace) (w : D.W),
+    PLift (D.At k K tr s o w)
+  let step : ∀ (st : St), Σ (m : Nat) (y : Trace) (st' : St),
+      PLift (st.1 < st'.1 ∧ 0 < m ∧ RelSeg srcEdge st.2.2.2.1 m y st'.2.2.2.1 ∧
+        st'.2.2.1 = st.2.2.1 ++ y) := by
+    intro ⟨k, K, tr, s, o, w, ⟨hat⟩⟩
+    have hex := at_moves_seg M inf w hat
+    let k' := Classical.choose hex
+    have h1 := Classical.choose_spec hex
+    let m := Classical.choose h1
+    have h2 := Classical.choose_spec h1
+    let y := Classical.choose h2
+    have h3 := Classical.choose_spec h2
+    let σ' := Classical.choose h3
+    have h4 := Classical.choose_spec h3
+    let o' := Classical.choose h4
+    have h5 := Classical.choose_spec h4
+    let w' := Classical.choose h5
+    have hspec := Classical.choose_spec h5
+    exact ⟨m, y, ⟨k', K + m, tr ++ y, σ', o', w', ⟨hspec.2.2.2⟩⟩,
+      ⟨hspec.1, hspec.2.1, hspec.2.2.1, rfl⟩⟩
+  let seq : Nat → St := Nat.rec ⟨0, K0, tr0, σ0', o0, w0, ⟨hat0⟩⟩ (fun _ cur => (step cur).2.2.1)
+  refine ⟨fun i => (seq i).1, fun i => (seq i).2.1, fun i => (seq i).2.2.1,
+    fun i => (seq i).2.2.2.1, fun i => (seq i).2.2.2.2.1, fun i => (seq i).2.2.2.2.2.1,
+    fun i => (step (seq i)).1, fun i => (step (seq i)).2.1,
+    hσ0, htr0,
+    fun i => (step (seq i)).2.2.2.down.1,
+    fun i => (step (seq i)).2.2.2.down.2.1,
+    fun i => (step (seq i)).2.2.2.down.2.2.1,
+    fun i => (step (seq i)).2.2.2.down.2.2.2,
+    fun i => (seq i).2.2.2.2.2.2.down⟩
+
 end BeamcProofs.Top.CutSelHopSync
