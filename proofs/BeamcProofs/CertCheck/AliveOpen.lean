@@ -127,10 +127,10 @@ theorem cutEnvV_barrier {X : CutCtx World} {entryCsr csrW : Nat → BitVec 64} {
     {npin npin' : Nat → Option (BitVec 64)} {y : BeamcProofs.RouteB.Checker.Walk.WState}
     {ps ps1 : certcheck_mach.path_check.P} {E : WEnv} (hE : CutEnvV X entryCsr pin ma Zn npin y ps E)
     {R : Reads} {ρ : Nat → BitVec 64} {φ : Nat → FlagState} {roots saved : Slice opt_verify.seg.Loc}
-    {lits : certcheck_word.Lits} {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st1 st2 : MState}
+    {lits : certcheck_word.Lits} {s : opt_verify.seg.Segment} {ar ar2 arOut : Arena} {st st1 st2 stOut : MState}
     {cur cur2 cur3 : certcheck_mach.Cursor} {ev : certcheck_mach.Ev} {b : Bool} {step op imm args}
     (h : certcheck_mach.path_check.tgt_event ar s st ps cur (.Barrier step op imm args) =
-      ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2))
+      ok ((opt_verify.VALID, none), arOut, stOut, ps1, cur2))
     (hcol : certcheck_mach.barrier_collects op = ok true) {vals : alloc.vec.Vec U32} {arR : Arena}
     {res terms : alloc.vec.Vec U32} (bp : BarParts ar s st ps cur step vals arR res terms ar2 st2 cur3)
     {stp : opt_verify.seg.SymStep} {ws : alloc.vec.Vec SegWrite} {c : alloc.vec.Vec (U32 × U8 × U32)}
@@ -148,17 +148,18 @@ theorem cutEnvV_barrier {X : CutCtx World} {entryCsr csrW : Nat → BitVec 64} {
     (resHeld : ∀ y ∈ res.val, ∃ p, BarPlace.Has (wArena arB) st2 p y.val)
     (hep : y.2.1.epoch = st.epoch) (preY : y.1.nodes.val <+: ar.nodes.val)
     (pre : ar.nodes.val <+: ar2.nodes.val) (ai : AliveIn y.1 ps y.2.1.epoch)
+    (hval_back : ∀ u, AliveVal arOut ps1 stOut.epoch u → AliveVal ar2 ps1 st2.epoch u)
     {σt' : BeamcProofs.Sim.MachEv.State World} {view' : BeamcProofs.Sim.HeapView}
     (vle : view'.Le (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt'))
-    (off : BeamcProofs.Sim.MachEv.OffInMem X.prog σt') (memOpen : ma.Opens st2.epoch.val σt'.m.mem view')
+    (off : BeamcProofs.Sim.MachEv.OffInMem X.prog σt') (memOpen : ma.Opens stOut.epoch.val σt'.m.mem view')
     (sees : view'.Sees X.prog.literals)
-    (known : ViewFacts X.f Zn' npin' ar2 st2 view') :
-    CutEnvV X csrW pin ma Zn' npin' (ar2, st2, cur2, ev, b) ps1
-      { E with view := view', epoch := st2.epoch.val, csr := fun k => some (csrW k),
+    (known : ViewFacts X.f Zn' npin' arOut stOut view') :
+    CutEnvV X csrW pin ma Zn' npin' (arOut, stOut, cur2, ev, b) ps1
+      { E with view := view', epoch := stOut.epoch.val, csr := fun k => some (csrW k),
                live := BarLive R roots (alloc.vec.Vec.deref res) arB st2 E ρ } :=
-  cutEnvV_opens (y' := (ar2, st2, cur2, ev, b)) hE vle off memOpen sees
-    (aliveVal_barrier h hcol bp run hcs out no s8 slotTree hc nt valsVal resHeld pre (hep ▸ ai.mono preY)
-      fun u hu => hE.2.live u (by rw [← hep] at hu; exact hu.back ai preY)) known
+  cutEnvV_opens (y' := (arOut, stOut, cur2, ev, b)) hE vle off memOpen sees
+    (fun u hu => aliveVal_barrier h hcol bp run hcs out no s8 slotTree hc nt valsVal resHeld pre (hep ▸ ai.mono preY)
+      (fun u hu => hE.2.live u (by rw [← hep] at hu; exact hu.back ai preY)) u (hval_back u hu)) known
     (by rw [(BeamcProofs.CertCheck.WalkRecord.tgt_event_gcs h).2.2.1 _ _ _ _ rfl]; simp)
 
 end BeamcProofs.CertCheck.AliveOpen
