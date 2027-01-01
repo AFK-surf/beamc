@@ -84,7 +84,7 @@ theorem reach_upto {st : Nat → MachEv.State World} {g k0 j : Nat}
 /-- **From a walk boundary, before the next one** (`NoTrapRun.between`). -/
 theorem pos_between {st : Nat → MachEv.State World} {n k j : Nat} (h : AtWalk P st n k) (hj : j ≤ n)
     (hk : k ≤ j) (no : NoB P st k j) : Pos P st j := by
-  obtain ⟨⟨g, pin, ci, y, hlt, hg, hpr, hfn, ht, step, -, cutLabel, moved, notEdge, tail, hnd⟩⟩ := h
+  obtain ⟨⟨g, pin, ci, y, hlt, hg, hpr, hfn, ht, step, -, cutLabel, moved, notEdge, tail, hnd, htr⟩⟩ := h
   have hs : ci.val < (P.X g).segs.val.length := ht.2.1
   have hI : Inv (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0
       (P.X g).segs.val[ci.val].steps.val (P.W g).arF ((P.W g).C ci) := by
@@ -120,9 +120,9 @@ theorem pos_between {st : Nat → MachEv.State World} {n k j : Nat} (h : AtWalk 
           · by_cases h2 : InWindow P st (i + 1)
             · exact .inr (.inr (.inr (.inr (.inr (.inl (window_stays h2 (by omega) hij' no))))))
             · by_cases h3 : AtHandlerResolver P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg = 0
-              · obtain ⟨-, rest⟩ := hnd i (by omega) h3.1 h3.2
-                rcases Nat.lt_or_ge (i + 2) j with hgt | hle
-                · exact (no (i + 3) (by omega) (by omega) (b_of_handler (rest (by omega)).2)).elim
+              · obtain ⟨-, hj8⟩ := hnd i (by omega) h3.1 h3.2
+                rcases Nat.lt_or_ge (i + 8) j with hgt | hle
+                · exact (no (i + 9) (by omega) (by omega) (b_of_handler (hj8 (by omega)))).elim
                 · exact .inr (.inr (.inr (.inr (.inr (.inr ⟨i, by omega, by omega, h3.1, h3.2⟩)))))
               · exact (no (i + 1) (by omega) hij' (b_of_produced hprod h1 h2 h3)).elim
       · obtain rfl : i = j := by omega
@@ -130,9 +130,14 @@ theorem pos_between {st : Nat → MachEv.State World} {n k j : Nat} (h : AtWalk 
         unfold OnCall
         rw [hfi]
         exact ⟨hlt, hfn, ci, hs, _, c, hI.lt hc, hc, hp.symm⟩
-    · rcases hu with hu | hh
+    · rcases hu with hu | hh | ht
       · exact (no (i + 1) (by omega) hlt' (b_of_unwind hu)).elim
       · exact (no (i + 1) (by omega) hlt' (b_of_handler hh)).elim
+      · obtain ⟨i0, rfl, hres, z⟩ := htr i (by omega) ht
+        obtain ⟨-, hj8⟩ := hnd i0 (by omega) hres z
+        rcases Nat.lt_or_ge (i0 + 8) j with hgt | hle
+        · exact (no (i0 + 9) (by omega) (by omega) (b_of_handler (hj8 (by omega)))).elim
+        · exact .inr (.inr (.inr (.inr (.inr (.inr ⟨i0, by omega, by omega, hres, z⟩)))))
   · rcases Nat.lt_or_ge k j with h | h
     · exact (no (k + 1) (by omega) h (tail c d hc tl (by omega))).elim
     · obtain rfl : k = j := by omega

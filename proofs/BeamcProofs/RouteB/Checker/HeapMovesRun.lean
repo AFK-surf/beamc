@@ -259,10 +259,10 @@ theorem body_step {i : Nat} (hki : k ≤ i) (hi : i + 1 ≤ n)
           exact ⟨hg, ci, hs, _, c1, I.lt hc, hc, hp, fun l h => hl ⟨l, h⟩⟩
         by_cases hnh : AtHandlerResolver P (τ.st i) ∧ (τ.st (i + 1)).m.regs P.arch.retReg = 0
         · exfalso
-          rcases Nat.lt_or_ge n (i + 3) with hn3 | hn3
-          · exact nH ⟨i, by omega, hn3, hnh.1, hnh.2⟩
-          · have hj := (MacroWindow.handler_state hP (hin.le (by omega)) (by omega) (by omega) hnh.1 hnh.2).2.2 rfl
-            exact no (i + 3) (by omega) hn3 (b_of_handler hj)
+          rcases Nat.lt_or_ge n (i + 9) with hn9 | hn9
+          · exact nH ⟨i, by omega, hn9, hnh.1, hnh.2⟩
+          · have hj := ((MacroWindow.handler_state hP (hin.le (by omega)) (by omega) (by omega) hnh.1 hnh.2).2.2 rfl).1
+            exact no (i + 9) (by omega) hn9 (b_of_handler hj)
         · exact noB (b_of_produced hprod (outS _ (by omega) hi) (outW _ (by omega) hi) hnh)
     · have hop : P.prog.opAt (τ.st i).func (τ.st i).m.pc = some ca.op := call_opAt ca hfn hp.symm
       rcases goto_op ca hr with ⟨l, hl⟩ | ⟨l, hl⟩ | ⟨cc, l, hl⟩ | ⟨reg, m, hl⟩ | ⟨reg, imm, hl⟩
@@ -296,10 +296,10 @@ theorem body_step {i : Nat} (hki : k ≤ i) (hi : i + 1 ≤ n)
         obtain ⟨j, rfl, res⟩ := cmpRI_after h0 hz thunk T hin' hf hp.symm hr lp hl
         by_cases z : (τ.st (j + 1)).m.regs P.arch.retReg = 0
         · by_cases hh : AtHandlerResolver P (τ.st j)
-          · rcases Nat.lt_or_ge n (j + 3) with hn3 | hn3
-            · exact nH ⟨j, by omega, hn3, hh, z⟩
-            · have hj := (MacroWindow.handler_state hP (hin.le (by omega)) (by omega) (by omega) hh z).2.2 rfl
-              exact no (j + 3) (by omega) hn3 (b_of_handler hj)
+          · rcases Nat.lt_or_ge n (j + 9) with hn9 | hn9
+            · exact nH ⟨j, by omega, hn9, hh, z⟩
+            · have hj := ((MacroWindow.handler_state hP (hin.le (by omega)) (by omega) (by omega) hh z).2.2 rfl).1
+              exact no (j + 9) (by omega) hn9 (b_of_handler hj)
           · have hip : InProp P τ.st (j + 1) := .inr ⟨j, by omega, by omega, res, hh, z⟩
             rcases Nat.lt_or_ge k (j + 1) with hlt | hge
             · exact no (j + 1) hlt (by omega) (.inr (.inr (.inr (.inl hip))))
