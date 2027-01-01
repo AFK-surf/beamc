@@ -437,13 +437,15 @@ theorem tgtEvent_barrier {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_v
     {cur cur2 : certcheck_mach.Cursor} {step : Std.U32} {op : _} {imm : _} {args : _}
     (h : certcheck_mach.path_check.tgt_event ar seg st ps cur (.Barrier step op imm args) =
       ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2)) :
-    ∃ (vals : alloc.vec.Vec Std.U32) (ar1 : BeamcCore.Opt.ssa_sym.sym.Arena)
-      (res terms : alloc.vec.Vec Std.U32) (st1 : certcheck_mach.MState),
+    ∃ (vals : alloc.vec.Vec Std.U32) (ar1 ar_fb : BeamcCore.Opt.ssa_sym.sym.Arena)
+      (res terms : alloc.vec.Vec Std.U32) (st1 : certcheck_mach.MState)
+      (cs : alloc.vec.Vec Std.U32) (ps_mid ps_asp : certcheck_mach.path_check.P),
       (vals.val = [] ∨ ∃ e ∈ ps.bar_res.val, e.1 = step ∧ e.2 = vals) ∧
       L1Inv ar vals.val ar1 res.val ∧ (∀ t ∈ terms.val, t ∈ (alloc.vec.Vec.deref res).val) ∧
       certcheck_mach.finish_barrier ar1 seg st step (alloc.vec.Vec.deref res)
-        (alloc.vec.Vec.deref terms) cur = ok (true, ar2, st1, cur2) ∧
-      ∃ cs, st2 = { st1 with ctx_slots := cs } := by
+        (alloc.vec.Vec.deref terms) cur = ok (true, ar_fb, st1, cur2) ∧
+      certcheck_mach.path_check.apply_src_projs ar_fb { st1 with ctx_slots := cs } ps_mid step =
+        ok (ar2, st2, ps_asp) := by
   unfold certcheck_mach.path_check.tgt_event at h
   simp only at h
   peel_bind h
@@ -463,6 +465,7 @@ theorem tgtEvent_barrier {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_v
   · rename_i hb
     subst hb
     peel_bind h as st1' with hrec
+    peel_bind h as ⟨ar4, st4, ps4⟩ with hasp
     peel_bind h
     peel_bind h
     peel_bind h
@@ -473,13 +476,17 @@ theorem tgtEvent_barrier {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_v
     · peel_bind h; peel_bind h; peel_bind h; peel_bind h
       ok_inj h
       obtain ⟨-, rfl, rfl, -, rfl⟩ := h
-      exact ⟨vals, ar1, res, terms, st1, by simpa using loop0_vals h0 (.inl rfl), loop1_spec h1 rfl,
-        barrierTerms_sub ht, hf, record_ctx_slots_eq hrec⟩
+      obtain ⟨cs, hcs⟩ := record_ctx_slots_eq hrec
+      rw [hcs] at hasp
+      exact ⟨vals, ar1, ar3, res, terms, st1, cs, _, ps4, by simpa using loop0_vals h0 (.inl rfl),
+        loop1_spec h1 rfl, barrierTerms_sub ht, hf, hasp⟩
     · peel_bind h; peel_bind h; peel_bind h; peel_bind h
       ok_inj h
       obtain ⟨-, rfl, rfl, -, rfl⟩ := h
-      exact ⟨vals, ar1, res, terms, st1, by simpa using loop0_vals h0 (.inl rfl), loop1_spec h1 rfl,
-        barrierTerms_sub ht, hf, record_ctx_slots_eq hrec⟩
+      obtain ⟨cs, hcs⟩ := record_ctx_slots_eq hrec
+      rw [hcs] at hasp
+      exact ⟨vals, ar1, ar3, res, terms, st1, cs, _, ps4, by simpa using loop0_vals h0 (.inl rfl),
+        loop1_spec h1 rfl, barrierTerms_sub ht, hf, hasp⟩
   · ok_inj h
     exact absurd h.1.1 (by unfold certcheck.CC_SYNC opt_verify.VALID; decide)
 
@@ -546,14 +553,16 @@ theorem tgtEvent_barrier_ctx_mem {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg
     {cur cur2 : certcheck_mach.Cursor} {step : Std.U32} {op : _} {imm : _} {args : _}
     (h : certcheck_mach.path_check.tgt_event ar seg st ps cur (.Barrier step op imm args) =
       ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2)) :
-    ∃ (vals : alloc.vec.Vec Std.U32) (ar1 : BeamcCore.Opt.ssa_sym.sym.Arena)
-      (res terms : alloc.vec.Vec Std.U32) (st1 : certcheck_mach.MState),
+    ∃ (vals : alloc.vec.Vec Std.U32) (ar1 ar_fb : BeamcCore.Opt.ssa_sym.sym.Arena)
+      (res terms : alloc.vec.Vec Std.U32) (st1 : certcheck_mach.MState)
+      (cs : alloc.vec.Vec Std.U32) (ps_mid ps_asp : certcheck_mach.path_check.P),
       (vals.val = [] ∨ ∃ e ∈ ps.bar_res.val, e.1 = step ∧ e.2 = vals) ∧
       L1Inv ar vals.val ar1 res.val ∧ (∀ t ∈ terms.val, t ∈ (alloc.vec.Vec.deref res).val) ∧
       certcheck_mach.finish_barrier ar1 seg st step (alloc.vec.Vec.deref res)
-        (alloc.vec.Vec.deref terms) cur = ok (true, ar2, st1, cur2) ∧
-      ∃ cs, st2 = { st1 with ctx_slots := cs } ∧
-        ∀ x ∈ cs.val, x ∈ st1.ctx_slots.val ∨ x ∈ terms.val := by
+        (alloc.vec.Vec.deref terms) cur = ok (true, ar_fb, st1, cur2) ∧
+      certcheck_mach.path_check.apply_src_projs ar_fb { st1 with ctx_slots := cs } ps_mid step =
+        ok (ar2, st2, ps_asp) ∧
+      ∀ x ∈ cs.val, x ∈ st1.ctx_slots.val ∨ x ∈ terms.val := by
   unfold certcheck_mach.path_check.tgt_event at h
   simp only at h
   peel_bind h as i
@@ -573,6 +582,7 @@ theorem tgtEvent_barrier_ctx_mem {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg
   · rename_i hb
     subst hb
     peel_bind h as st1' with hrec
+    peel_bind h as ⟨ar4, st4, ps4⟩ with hasp
     peel_bind h
     peel_bind h
     peel_bind h
@@ -585,16 +595,18 @@ theorem tgtEvent_barrier_ctx_mem {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg
       obtain ⟨-, rfl, rfl, -, rfl⟩ := h
       obtain ⟨cs, hcs⟩ := record_ctx_slots_eq hrec
       have hm := record_ctx_slots_mem hrec
-      exact ⟨vals, ar1, res, terms, st1, by simpa using loop0_vals h0 (.inl rfl), loop1_spec h1 rfl,
-        barrierTerms_sub ht, hf, cs, hcs, fun x hx => by
+      rw [hcs] at hasp
+      exact ⟨vals, ar1, ar3, res, terms, st1, cs, _, ps4, by simpa using loop0_vals h0 (.inl rfl),
+        loop1_spec h1 rfl, barrierTerms_sub ht, hf, hasp, fun x hx => by
           simpa [BeamcProofs.Ssa.deref_val] using hm x (by rw [hcs]; exact hx)⟩
     · peel_bind h; peel_bind h; peel_bind h; peel_bind h
       ok_inj h
       obtain ⟨-, rfl, rfl, -, rfl⟩ := h
       obtain ⟨cs, hcs⟩ := record_ctx_slots_eq hrec
       have hm := record_ctx_slots_mem hrec
-      exact ⟨vals, ar1, res, terms, st1, by simpa using loop0_vals h0 (.inl rfl), loop1_spec h1 rfl,
-        barrierTerms_sub ht, hf, cs, hcs, fun x hx => by
+      rw [hcs] at hasp
+      exact ⟨vals, ar1, ar3, res, terms, st1, cs, _, ps4, by simpa using loop0_vals h0 (.inl rfl),
+        loop1_spec h1 rfl, barrierTerms_sub ht, hf, hasp, fun x hx => by
           simpa [BeamcProofs.Ssa.deref_val] using hm x (by rw [hcs]; exact hx)⟩
   · ok_inj h
     exact absurd h.1.1 (by unfold certcheck.CC_SYNC opt_verify.VALID; decide)
