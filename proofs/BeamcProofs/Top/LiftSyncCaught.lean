@@ -305,9 +305,9 @@ theorem continuing_of_reachableSync
     (agree : StatesAgree core lifted s t)
     (moves : LiftGuard.sourceStep runtime folded s = .next events s') :
     ∃ width, ContinuingSite runtime folded lifted core s t width := by
-  obtain ⟨instruction, fetched⟩ := LiftFamilySites.fetch_of_next moves
+  obtain ⟨instruction, fetched⟩ := fetch_of_next moves
   have notStuck := resumed_not_stuck_sync safeCut srcReached
-  exact LiftCoverageFamilies.sites_all_drain (LiftFamilySites.instrFamily instruction)
+  exact LiftCoverageFamilies.sites_all_drain (instrFamily instruction)
     runtime core real lifted folded entry linkedEntry setting shape bifs clean exported safe entryAgree
     s t s' events instruction (reachableDrain_of_reachableSync srcReached)
     (reachableDrain_of_reachableSync tgtReached) notStuck fetched rfl agree moves
@@ -341,7 +341,7 @@ theorem stops_of_reachableSync
   cases fetched : folded.fetch s.frame.point with
   | none => exact absurd (LiftF0Sites.stuck_of_fetch_none fetched) notStuck
   | some instruction =>
-    exact LiftCoverageFamilies.stops_all_drain (LiftFamilySites.instrFamily instruction)
+    exact LiftCoverageFamilies.stops_all_drain (instrFamily instruction)
       runtime core real lifted folded entry linkedEntry setting shape bifs clean exported safe entryAgree
       s t instruction (reachableDrain_of_reachableSync srcReached)
       (reachableDrain_of_reachableSync tgtReached) notStuck fetched rfl agree noNext
