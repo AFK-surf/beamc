@@ -507,7 +507,7 @@ theorem emptyPos_empty
   cases h'
   rw [hc1] at hc'
   cases hc'
-  refine ⟨fun h => ?_, fun h => absurd h (Nat.succ_ne_zero e), fun _ _ => ⟨fun h => by omega, fun hE => absurd hE ne, fun hCl => ?_⟩, fun _ _ hc2 => ?_⟩
+  refine ⟨fun h => ?_, fun h => absurd h (Nat.succ_ne_zero e), fun _ _ => ⟨fun h => by omega, fun hE => absurd hE ne, fun hCl => ?_⟩, fun he1 _ hc2 => ?_⟩
   · rcases h with h | h
     · exact absurd h (Nat.succ_ne_zero e)
     · exact absurd h nc
@@ -530,7 +530,7 @@ theorem emptyPos_empty
     have h_arr2 : arr P R.T.st k = 2 := hc2.2.symm
     unfold arr at h_arr2
     by_cases hcond : Cut P R.T.st k ∧ ¬ InProp P R.T.st k ∧ HandlerClobArr P R.T.st k
-    · exact nha ⟨by omega, hcond.2.2⟩
+    · rw [ite_eq_left hcond] at h_arr2; exact nha ⟨by omega, hcond.2.2⟩
     · rw [ite_eq_right hcond] at h_arr2; split at h_arr2 <;> omega
 
 /-- **P4's selection at an empty step**: the walk's next step is of the same call, no tail resolver's and past no cut
