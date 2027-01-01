@@ -175,7 +175,8 @@ theorem bar_step_ne_none {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
       have bad : ∀ {a : BeamcCore.Opt.ssa_sym.sym.Arena} {s1 : certcheck_mach.MState}
           {c1 : certcheck_mach.Cursor} {ev : certcheck_mach.Ev} {b : Bool},
           (b = true ∨ ∀ s o i args, ev ≠ .Barrier s o i args) →
-          ok (ControlFlow.cont (a, s1, c1, ev, b)) ≠
+          (ok (ControlFlow.cont (β := certcheck_mach.Ev × BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState × certcheck_mach.Cursor)
+              (a, s1, c1, ev, b)) : Result _) ≠
             ok (ControlFlow.cont (ar, st, cur, .Barrier step op imm args, false)) := by
         intro a s1 c1 ev b h e
         have e' := Result.ok_injective e
