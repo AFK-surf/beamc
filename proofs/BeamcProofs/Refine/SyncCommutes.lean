@@ -190,7 +190,7 @@ theorem ResumableHopSync.replay {World : Type} {runtime : Runtime World}
       refine ⟨k1 + k2, e1 ++ e2, s2, seg1.toAddSyncEdge.append seg2, rel2, ?_⟩
       simp only [eraseInternalEvents_append, eq1, eq2]
     · have hsyncS : SyncStep runtime s.process.pid commutes drainPrefix s.process.world pending w' := by
-        rw [← hs.sync.pid_eq rel, ← hs.sync.world_eq rel]
+        rw [← hs.sync.pid_eq rel hca, ← hs.sync.world_eq rel hca]
         exact hsync
       have rel1 := hs.sync.drain rel hsyncS
       obtain ⟨k2, e2, s2, seg2, rel2, eq2⟩ := ih rel1
@@ -361,14 +361,15 @@ theorem _root_.BeamcProofs.Opt.FullPassSound.Segment.toAddSyncEdgeAt {World : Ty
   | nil => exact .nil _
   | cons h _ ih => exact .cons (.inl h) ih
 
-/-- Guarded `SyncStep` preservation: only requires `drain` at states where `canSyncTgt t` holds. -/
+/-- Guarded `SyncStep` preservation: only requires `pid_eq`, `world_eq`, and `drain` at states
+where `canSyncTgt t` holds. -/
 structure SyncStepPreservesAt {World : Type} (runtime : Runtime World)
     (commutes : Nat → Nat → Nat → Prop)
     (drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop)
     (canSyncTgt canSyncSrc : State World → Prop)
     (rel : State World → State World → Prop) : Prop where
-  pid_eq : ∀ {t s}, rel t s → t.process.pid = s.process.pid
-  world_eq : ∀ {t s}, rel t s → t.process.world = s.process.world
+  pid_eq : ∀ {t s}, rel t s → canSyncTgt t → t.process.pid = s.process.pid
+  world_eq : ∀ {t s}, rel t s → canSyncTgt t → t.process.world = s.process.world
   canSync_src : ∀ {t s}, rel t s → canSyncTgt t → canSyncSrc s
   drain : ∀ {t s pending w'}, rel t s → canSyncTgt t →
     SyncStep runtime s.process.pid commutes drainPrefix s.process.world pending w' →
@@ -383,8 +384,8 @@ theorem SyncStepPreserves.toAt {World : Type} {runtime : Runtime World}
     (canSyncTgt canSyncSrc : State World → Prop)
     (hcs : ∀ {t s}, rel t s → canSyncTgt t → canSyncSrc s) :
     SyncStepPreservesAt runtime commutes drainPrefix canSyncTgt canSyncSrc rel where
-  pid_eq := h.pid_eq
-  world_eq := h.world_eq
+  pid_eq rel _ := h.pid_eq rel
+  world_eq rel _ := h.world_eq rel
   canSync_src := hcs
   drain rel _ hsync := h.drain rel hsync
 
@@ -412,12 +413,12 @@ noncomputable def ResumableHopSyncAt.trans {World : Type} {runtime : Runtime Wor
       target source targetStart sourceStart where
   hop := first.hop.trans second.hop
   sync := {
-    pid_eq := fun h => by
+    pid_eq := fun h hct => by
       obtain ⟨m, hm, hs⟩ := (RankedSimulation.thenHop_related _ _ _).mp h
-      exact (second.sync.pid_eq hm).trans (first.sync.pid_eq hs)
-    world_eq := fun h => by
+      exact (second.sync.pid_eq hm hct).trans (first.sync.pid_eq hs (second.sync.canSync_src hm hct))
+    world_eq := fun h hct => by
       obtain ⟨m, hm, hs⟩ := (RankedSimulation.thenHop_related _ _ _).mp h
-      exact (second.sync.world_eq hm).trans (first.sync.world_eq hs)
+      exact (second.sync.world_eq hm hct).trans (first.sync.world_eq hs (second.sync.canSync_src hm hct))
     canSync_src := fun h hct => by
       obtain ⟨m, hm, hs⟩ := (RankedSimulation.thenHop_related _ _ _).mp h
       exact first.sync.canSync_src hs (second.sync.canSync_src hm hct)
@@ -426,7 +427,7 @@ noncomputable def ResumableHopSyncAt.trans {World : Type} {runtime : Runtime Wor
       have hcm := second.sync.canSync_src hm hct
       refine (RankedSimulation.thenHop_related _ _ _).mpr ⟨drainState m _ _, ?_, first.sync.drain hs hcm hsync⟩
       refine second.sync.drain hm hct ?_
-      rw [first.sync.pid_eq hs, first.sync.world_eq hs]
+      rw [first.sync.pid_eq hs hcm, first.sync.world_eq hs hcm]
       exact hsync }
 
 /-- Convert an unrestricted `ResumableHopSync` to `ResumableHopSyncAt`. -/
@@ -466,7 +467,7 @@ theorem ResumableHopSyncAt.replay {World : Type} {runtime : Runtime World}
       refine ⟨k1 + k2, e1 ++ e2, s2, seg1.toAddSyncEdgeAt.append seg2, rel2, ?_⟩
       simp only [eraseInternalEvents_append, eq1, eq2]
     · have hsyncS : SyncStep runtime s.process.pid commutes drainPrefix s.process.world pending w' := by
-        rw [← hs.sync.pid_eq rel, ← hs.sync.world_eq rel]
+        rw [← hs.sync.pid_eq rel hca, ← hs.sync.world_eq rel hca]
         exact hsync
       have hcs := hs.sync.canSync_src rel hca
       have rel1 := hs.sync.drain rel hca hsyncS

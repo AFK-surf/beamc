@@ -597,7 +597,7 @@ private theorem step_replay_syncAt {World : Type} {runtime : Runtime World}
   · obtain ⟨k, srcTr, s', seg, rel', eq, hdec⟩ := hs.hop.sim.continuing rel base
     exact ⟨k, srcTr, s', seg.toAddSyncEdgeAt, rel', eq, hdec⟩
   · have hsyncS : SyncStep runtime s.process.pid commutes drainPrefix s.process.world pending w' := by
-      rw [← hs.sync.pid_eq rel, ← hs.sync.world_eq rel]
+      rw [← hs.sync.pid_eq rel hct, ← hs.sync.world_eq rel hct]
       exact hsync
     have hcs := hs.sync.canSync_src rel hct
     have rel' := hs.sync.drain rel hct hsyncS
