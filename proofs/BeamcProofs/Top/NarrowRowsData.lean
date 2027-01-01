@@ -221,7 +221,7 @@ theorem lift_exception (self : FnLift) (input : LiftInput) (a : Slice beam.BeamA
            obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
            obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
            obtain rfl := Result.ok_injective h
-           intro _ _ heq; cases heq) ok5 _ (by assumption)
+           intro _ _ heq; cases heq) (MadeN.get_exception_instr_notFloat (by assumption)) ok5 _ (by assumption)
          have h7 : ∃ s7 : FnLift, FnLift.clobber_x _ = ok s7 := ⟨_, by assumption⟩
          rcases h7 with ⟨s7, h7⟩
          have hcl := WorkerN.clobber_x _ ok6 s7 h7
@@ -491,7 +491,7 @@ theorem lift_nif_start (self : FnLift) (input : LiftInput) (idx : Usize) :
     have h4 := WorkerN.const_atom_g _ _ h5 _ (by assumption)
     have h3 := WorkerN.const_small _ _ h4 _ (by assumption)
     have h2 := WorkerN.new_val _ _ h3 _ (by assumption)
-    exact WorkerN.emit _ (ssa.SsaInstr.Prim _ .NifStart _ none) (by trivial) (by intro _ _ h; cases h) (by intro _ _ h; cases h) h2 _ (by assumption)
+    exact WorkerN.emit _ (ssa.SsaInstr.Prim _ .NifStart _ none) (by trivial) (by intro _ _ h; cases h) (by intro _ _ h; cases h) (by intro _ _ h; cases h) h2 _ (by assumption)
   · trivial
   · trivial
 
@@ -795,7 +795,7 @@ theorem lift_bif (self : FnLift) (input : LiftInput) (fail1 : beam.BeamArg) («b
     dsimp only at hfst; subst hfst
     refine holdsN_mono (WorkerN.write _ _ _ _ _) (fun h => ?_)
     have hnr := MadeN.bif_instr_notRecv (by assumption)
-    exact WorkerN.emit _ _ (MadeN.bif_instr (by assumption)) hnr.1 hnr.2 h _ (by assumption))
+    exact WorkerN.emit _ _ (MadeN.bif_instr (by assumption)) hnr.1 hnr.2 (MadeN.bif_instr_notFloat (by assumption)) h _ (by assumption))
 
 theorem lift_runtime (self : FnLift) (input : LiftInput) (a : Slice beam.BeamArg) (op : U16) (idx : Usize) :
     HoldsN (FnLift.lift_runtime self input a op idx) (fun out => NGoodLoose out.2) (NGoodLoose self) := by
@@ -852,7 +852,7 @@ theorem lift_apply_or_make_fun (self : FnLift) (input : LiftInput) (a : Slice be
           simp only [ssa.lift.make_fun_instr] at siRun
           obtain rfl := Result.ok_injective siRun
           obtain ⟨s3, emitRun, run⟩ := (bind_eq_ok _ _ _).mp run
-          have ok3 := WorkerN.emit s2 _ (by trivial) (by intro _ _ h; cases h) (by intro _ _ h; cases h) ok2 _ emitRun
+          have ok3 := WorkerN.emit s2 _ (by trivial) (by intro _ _ h; cases h) (by intro _ _ h; cases h) (by intro _ _ h; cases h) ok2 _ emitRun
           obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
           obtain ⟨⟨r2, s4⟩, writeRun, run⟩ := (bind_eq_ok _ _ _).mp run
           have ok4 := WorkerN.write s3 input _ _ idx ok3 _ writeRun

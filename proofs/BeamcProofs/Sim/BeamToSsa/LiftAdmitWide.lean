@@ -94,6 +94,17 @@ def recvArg2Shape (ins : beam.BeamInstr) : Prop := ins.args.val.length = 2
 `recv_marker_use` 176). -/
 def recvArg1Shape (ins : beam.BeamInstr) : Prop := ins.args.val.length = 1
 
+/-- A two-operand float instruction (`fmove` 96, `fconv` 97). -/
+def floatArg2Shape (ins : beam.BeamInstr) : Prop := ins.args.val.length = 2
+
+/-- A four-operand float arithmetic instruction with fail label `0` (`fadd` 98..`fdiv` 101). -/
+def floatZeroLabel4Shape (ins : beam.BeamInstr) : Prop :=
+  ins.args.val.length = 4 ∧ ins.args.val[0]? = some (.Label 0#u32)
+
+/-- A three-operand float negation instruction with fail label `0` (`fnegate` 102). -/
+def floatZeroLabel3Shape (ins : beam.BeamInstr) : Prop :=
+  ins.args.val.length = 3 ∧ ins.args.val[0]? = some (.Label 0#u32)
+
 /-- `update_record Hint Size Src Dst [Pos, Val...]` (`ssa::program::update_record_narrow`): an atom
 hint, a size fitting `u32`, a source operand and at least one pair of a 1-based `Unsigned` position
 within `size` and a source value. -/
@@ -132,6 +143,7 @@ def wideOps : List U16 :=
     64#u16, 171#u16, 59#u16, 60#u16, 156#u16, 112#u16, 113#u16,
     154#u16, 155#u16, 157#u16, 158#u16, 177#u16, 181#u16, 20#u16,
     21#u16, 22#u16, 23#u16, 24#u16, 25#u16, 26#u16, 173#u16, 174#u16, 175#u16, 176#u16,
+    96#u16, 97#u16, 98#u16, 99#u16, 100#u16, 101#u16, 102#u16,
     104#u16, 105#u16, 106#u16, 107#u16, 108#u16, 115#u16]
 
 /-- `wideOps` as numbers. -/
@@ -139,7 +151,8 @@ def wideOpcodes : List Nat :=
   [45, 46, 47, 48, 49, 50, 51, 52, 53, 55, 56, 57, 77, 114, 129, 58, 159, 65, 66, 69, 162, 163, 164,
     39, 40, 41, 42, 43, 44, 136, 72, 73, 74, 180, 9, 10, 11, 185, 124, 125, 152, 7, 8, 169,
     64, 171, 59, 60, 156, 112, 113, 154, 155, 157, 158, 177, 181, 20,
-    21, 22, 23, 24, 25, 26, 173, 174, 175, 176, 104, 105, 106, 107, 108, 115]
+    21, 22, 23, 24, 25, 26, 173, 174, 175, 176,
+    96, 97, 98, 99, 100, 101, 102, 104, 105, 106, 107, 108, 115]
 
 /-- What `ssa::program::data_narrow` checks of an opcode's operands. The comparisons are the opcodes
 up to 44 that are neither a remote call, a `send` nor a BIF instruction. -/
@@ -157,6 +170,9 @@ def wideShape (op : Nat) : beam.BeamInstr → Prop :=
   else if op = 154 ∨ op = 155 then putMapShape
   else if op = 157 then mapKeysShape
   else if op = 158 then getMapShape
+  else if op = 96 ∨ op = 97 then floatArg2Shape
+  else if op = 98 ∨ op = 99 ∨ op = 100 ∨ op = 101 then floatZeroLabel4Shape
+  else if op = 102 then floatZeroLabel3Shape
   else if op = 173 then recvArg2Shape
   else if op = 174 ∨ op = 175 ∨ op = 176 then recvArg1Shape
   else if op = 177 then bsCreateBinShape

@@ -140,7 +140,7 @@ theorem _root_.BeamcProofs.Top.NarrowRowsBase.WorkerN.lift_named_call (self : Fn
           have ok2 := WorkerN.new_val s1 _ ok1 _ valRun
           obtain ⟨_, siRun, h⟩ := (bind_eq_ok _ _ _).mp h
           obtain ⟨s3, emitRun, h⟩ := (bind_eq_ok _ _ _).mp h
-          have ok3 := WorkerN.emit s2 _ (call_instr_loose siRun) (MadeN.call_instr_notRecv siRun).1 (MadeN.call_instr_notRecv siRun).2 ok2 _ emitRun
+          have ok3 := WorkerN.emit s2 _ (call_instr_loose siRun) (MadeN.call_instr_notRecv siRun).1 (MadeN.call_instr_notRecv siRun).2 (MadeN.call_instr_notFloat siRun) ok2 _ emitRun
           obtain ⟨s4, clobRun, h⟩ := (bind_eq_ok _ _ _).mp h
           have ok4 := WorkerN.clobber_x s3 ok3 s4 clobRun
           obtain ⟨⟨_, _⟩, _, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -184,7 +184,7 @@ theorem _root_.BeamcProofs.Top.NarrowRowsBase.WorkerN.lift_named_call (self : Fn
         have ok3 := WorkerN.call_target s2 _ ok2 _ tRun
         obtain ⟨_, siRun, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨s4, emitRun, h⟩ := (bind_eq_ok _ _ _).mp h
-        have ok4 := WorkerN.emit s3 _ (call_instr_loose siRun) (MadeN.call_instr_notRecv siRun).1 (MadeN.call_instr_notRecv siRun).2 ok3 _ emitRun
+        have ok4 := WorkerN.emit s3 _ (call_instr_loose siRun) (MadeN.call_instr_notRecv siRun).1 (MadeN.call_instr_notRecv siRun).2 (MadeN.call_instr_notFloat siRun) ok3 _ emitRun
         obtain ⟨s5, clobRun, h⟩ := (bind_eq_ok _ _ _).mp h
         have ok5 := WorkerN.clobber_x s4 ok4 s5 clobRun
         obtain ⟨⟨_, _⟩, _, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -278,12 +278,12 @@ private theorem lift_receive_send_ngood (self : FnLift) (input : LiftInput)
             have hnr : (∀ msg flag, si ≠ .RecvPeek msg flag) ∧ (∀ tm tb, si ≠ .RecvWait tm tb) := by
               unfold ssa.lift.send_instr at hsi; obtain rfl := Result.ok_injective hsi
               exact And.intro (fun _ _ h => by cases h) (fun _ _ h => by cases h)
-            exact WorkerN.emit s2 si (send_instr_loose hsi) hnr.1 hnr.2 hg2 s3 he
+            exact WorkerN.emit s2 si (send_instr_loose hsi) hnr.1 hnr.2 (by unfold ssa.lift.send_instr at hsi; obtain rfl := Result.ok_injective hsi; intro _ _ h; cases h) hg2 s3 he
           | some _ =>
             obtain ⟨_, _, hemit⟩ := (bind_eq_ok _ _ _).mp hemit
             obtain ⟨_, _, hemit⟩ := (bind_eq_ok _ _ _).mp hemit
             simp only [lift, bind_ok] at hemit
-            exact WorkerN.emit s2 _ (by trivial) (by intro _ _ h; cases h) (by intro _ _ h; cases h) hg2 s3 hemit
+            exact WorkerN.emit s2 _ (by trivial) (by intro _ _ h; cases h) (by intro _ _ h; cases h) (by intro _ _ h; cases h) hg2 s3 hemit
         obtain ⟨s4, hclob, run⟩ := (bind_eq_ok _ _ _).mp run
         have hg4 : NGoodLoose s4 := WorkerN.clobber_x s3 hg3 s4 hclob
         obtain ⟨⟨_, _⟩, _, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -360,7 +360,7 @@ private theorem emit_recv_peek_good {self after : FnLift} {msg flag : ssa.ValId}
           obtain rfl := Option.some.inj atK
           have hrb := hrecv'.1 c.val sb hsbAt
           have hnoW := (hrecv'.2 c hc).2 sb hsbAt
-          refine ⟨?_, ?_, ?_⟩
+          refine ⟨?_, ?_, ?_, ?_⟩
           · change WaitOnlyAtEnd v.val; rw [hv]
             exact waitOnlyAtEnd_append_notWait hrb.1 hnoW
           · intro m fl mem; change ssa.SsaInstr.RecvPeek m fl ∈ v.val at mem; rw [hv] at mem
@@ -369,7 +369,11 @@ private theorem emit_recv_peek_good {self after : FnLift} {msg flag : ssa.ValId}
             · cases List.mem_singleton.mp new; exact ⟨hmsg, hflag⟩
           · intro tm tb mem; change ssa.SsaInstr.RecvWait tm tb ∈ v.val at mem; rw [hv] at mem
             rcases List.mem_append.mp mem with old | new
-            · exact hrb.2.2 tm tb old
+            · exact hrb.2.2.1 tm tb old
+            · cases List.mem_singleton.mp new
+          · intro d bits mem; change ssa.SsaInstr.ConstFloatBits d bits ∈ v.val at mem; rw [hv] at mem
+            rcases List.mem_append.mp mem with old | new
+            · exact hrb.2.2.2 d bits old
             · cases List.mem_singleton.mp new
         · rw [List.getElem?_set_ne (Ne.symm hkc)] at atK
           exact hrecv'.1 k blk atK
@@ -455,7 +459,7 @@ private theorem emit_recv_wait_terminate_jump_good {self mid after : FnLift}
         congrArg (fun b => b.instrs.val) hmid_c
       have hrb := hrecv'.1 c.val sb hsbAt
       have hnoW := (hrecv'.2 c hc).2 sb hsbAt
-      refine ⟨?_, ?_, ?_⟩
+      refine ⟨?_, ?_, ?_, ?_⟩
       · change WaitOnlyAtEnd ((self.blocks.set (UScalar.cast .Usize c) { sb with instrs := v }).slice.val[c.val]).instrs.val
         rw [hmid_c_val, hv]
         exact waitOnlyAtEnd_append_notWait hrb.1 hnoW
@@ -469,8 +473,14 @@ private theorem emit_recv_wait_terminate_jump_good {self mid after : FnLift}
         change ssa.SsaInstr.RecvWait tm' tb' ∈ ((self.blocks.set (UScalar.cast .Usize c) { sb with instrs := v }).slice.val[c.val]).instrs.val at mem
         rw [hmid_c_val, hv] at mem
         rcases List.mem_append.mp mem with old | new
-        · exact ⟨(hrb.2.2 tm' tb' old).1, t, args, rfl⟩
+        · exact ⟨(hrb.2.2.1 tm' tb' old).1, t, args, rfl⟩
         · cases List.mem_singleton.mp new; exact ⟨hshape, t, args, rfl⟩
+      · intro d bits mem
+        change ssa.SsaInstr.ConstFloatBits d bits ∈ ((self.blocks.set (UScalar.cast .Usize c) { sb with instrs := v }).slice.val[c.val]).instrs.val at mem
+        rw [hmid_c_val, hv] at mem
+        rcases List.mem_append.mp mem with old | new
+        · exact hrb.2.2.2 d bits old
+        · cases List.mem_singleton.mp new
     · rw [List.getElem?_set_ne (Ne.symm hkc)] at atK
       change (self.blocks.set _ _).val[k]? = some blk at atK
       rw [hblocks, List.getElem?_set_ne (Ne.symm hkc)] at atK
@@ -542,7 +552,7 @@ private theorem lift_receive_recv_ngood (self : FnLift) (input : LiftInput)
     obtain ⟨s1, hemit, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨_, hout⟩ := Prod.mk.inj (Result.ok_injective run)
     intro _ _; rw [← hout]
-    exact WorkerN.emit self _ (by trivial) (by intro _ _ h; cases h) (by intro _ _ h; cases h) hg s1 hemit
+    exact WorkerN.emit self _ (by trivial) (by intro _ _ h; cases h) (by intro _ _ h; cases h) (by intro _ _ h; cases h) hg s1 hemit
   · -- 22: timeout
     unfold FnLift.lift_receive at run
     dsimp only at run
@@ -795,22 +805,770 @@ private theorem lift_receive_ngood_at {self : FnLift} {input : LiftInput}
   · exact lift_receive_send_ngood self input a idx hg res run
   · exact lift_receive_recv_ngood self input a op idx h hg res run hok hvt
 
-/-- Certified opcodes never invoke `lift_float` (`96..102`).
-Opcodes `20..26` are certified and handled by `lift_receive_ngood_at`. -/
-theorem certified_not_float {ins : beam.BeamInstr} (h : LiftAdmit.Certified ins) :
-    ins.opcode ≠ 96#u16 ∧ ins.opcode ≠ 97#u16 ∧ ins.opcode ≠ 98#u16 ∧ ins.opcode ≠ 99#u16 ∧
-     ins.opcode ≠ 100#u16 ∧ ins.opcode ≠ 101#u16 ∧ ins.opcode ≠ 102#u16 := by
-  have notIn : ∀ target : U16,
-      target.val ∉ LiftAdmit.admittedSpecs.map LiftAdmit.OpSpec.opcode →
-      target ∉ LiftAdmit.wideOps →
-      ins.opcode ≠ target := by
-    intro target notAdm notWide eq
-    have adm : LiftAdmit.Admitted ins := h.admitted (by rw [eq]; exact notWide)
-    have mem := adm.opcode_mem
-    rw [eq] at mem
-    exact notAdm mem
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  all_goals exact notIn _ (by rw [LiftAdmit.opcodes_eq]; decide) (by decide)
+/-- Emitting `ConstFloatBits dst bits` preserves `NGoodLoose` when `dst` is typed `F64`. -/
+private theorem emit_const_float_bits_good {self after : FnLift} {dst : ssa.ValId} {bits : U64}
+    (hg : NGoodLoose self)
+    (hdst : self.val_types.val[dst.val]? = some .F64)
+    (run : FnLift.emit self (.ConstFloatBits dst bits) = ok after) :
+    NGoodLoose after := by
+  unfold FnLift.emit at run
+  cases hc : self.cur with
+  | none =>
+    simp only [hc] at run; obtain rfl := Result.ok_injective run; exact hg
+  | some c =>
+    simp only [hc, lift, bind_ok] at run
+    obtain ⟨⟨sb, back⟩, idxRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨inside, hsbEq, rfl⟩ := vidx_mut_ok _ _ _ _ idxRun
+    obtain ⟨v, pushed, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain rfl := Result.ok_injective run
+    have hcast : (UScalar.cast .Usize c : Usize).val = c.val := BeamcProofs.Ssa.cast_usize c
+    have hsbAt : self.blocks.val[c.val]? = some sb := by
+      have := List.getElem?_eq_getElem inside; rw [← hsbEq, hcast] at this; exact this
+    have hv : v.val = sb.instrs.val ++ [.ConstFloatBits dst bits] := BeamcProofs.Ssa.push_ok _ _ _ pushed
+    have hblocks : (self.blocks.set (UScalar.cast .Usize c) { sb with instrs := v }).val =
+        self.blocks.val.set c.val { sb with instrs := v } := by
+      rw [alloc.vec.Vec.set_val_eq, hcast]
+    refine ⟨?_, fun hfit => ?_⟩
+    · change NRowsLoose (self.blocks.set _ _).val; rw [hblocks]
+      refine nRowsLoose_set_instrs hg.1 hsbAt ?_ rfl
+      intro x mem; change x ∈ v.val at mem; rw [hv] at mem
+      rcases List.mem_append.mp mem with old | new
+      · exact (hg.1 _ _ hsbAt).1 x old
+      · obtain rfl := List.mem_singleton.mp new; trivial
+    · have hfit0 : self.blocks.val.length < 2 ^ 32 := by
+        change (self.blocks.set _ _).val.length < 2 ^ 32 at hfit
+        rwa [hblocks, List.length_set] at hfit
+      have hrecv' := hg.2 hfit0
+      refine ⟨?_, ?_⟩
+      · intro k blk atK
+        change (self.blocks.set _ _).val[k]? = some blk at atK; rw [hblocks] at atK
+        by_cases hkc : k = c.val
+        · subst hkc
+          have hlt : c.val < self.blocks.val.length := (List.getElem?_eq_some_iff.mp hsbAt).1
+          rw [List.getElem?_set_self hlt] at atK
+          obtain rfl := Option.some.inj atK
+          have hrb := hrecv'.1 c.val sb hsbAt
+          have hnoW := (hrecv'.2 c hc).2 sb hsbAt
+          refine ⟨?_, ?_, ?_, ?_⟩
+          · change WaitOnlyAtEnd v.val; rw [hv]
+            exact waitOnlyAtEnd_append_notWait hrb.1 hnoW
+          · intro m fl mem; change ssa.SsaInstr.RecvPeek m fl ∈ v.val at mem; rw [hv] at mem
+            rcases List.mem_append.mp mem with old | new
+            · exact hrb.2.1 m fl old
+            · cases List.mem_singleton.mp new
+          · intro tm tb mem; change ssa.SsaInstr.RecvWait tm tb ∈ v.val at mem; rw [hv] at mem
+            rcases List.mem_append.mp mem with old | new
+            · exact hrb.2.2.1 tm tb old
+            · cases List.mem_singleton.mp new
+          · intro d bits' mem; change ssa.SsaInstr.ConstFloatBits d bits' ∈ v.val at mem; rw [hv] at mem
+            rcases List.mem_append.mp mem with old | new
+            · exact hrb.2.2.2 d bits' old
+            · cases List.mem_singleton.mp new; exact hdst
+        · rw [List.getElem?_set_ne (Ne.symm hkc)] at atK
+          exact hrecv'.1 k blk atK
+      · intro c' hc'
+        have hcc' : c' = c := Option.some.inj hc'.symm; rw [hcc']
+        have hlt : c.val < self.blocks.val.length := (List.getElem?_eq_some_iff.mp hsbAt).1
+        refine ⟨by change c.val < (self.blocks.set _ _).val.length; rw [hblocks, List.length_set]; exact hlt, ?_⟩
+        intro blk' atK'
+        change (self.blocks.set _ _).val[c.val]? = some blk' at atK'
+        rw [hblocks, List.getElem?_set_self hlt] at atK'
+        obtain rfl := Option.some.inj atK'
+        intro i hi tm tb; change i ∈ v.val at hi; rw [hv] at hi
+        rcases List.mem_append.mp hi with old | new
+        · exact (hrecv'.2 c hc).2 sb hsbAt i old tm tb
+        · obtain rfl := List.mem_singleton.mp new; intro h; cases h
+
+private theorem vt_len_new_val {s s1 : FnLift} {t : ssa.ValType} {d : ssa.ValId}
+    (h : FnLift.new_val s t = ok (d, s1)) :
+    s.val_types.val.length + 1 = s1.val_types.val.length := by
+  unfold FnLift.new_val at h
+  obtain ⟨vts, pushed, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  simp only [lift, bind_ok] at h
+  obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  change _ = vts.val.length; rw [BeamcProofs.Ssa.push_ok _ _ _ pushed, List.length_append, List.length_singleton]
+
+private theorem vt_len_emit {s s1 : FnLift} {ins : ssa.SsaInstr}
+    (h : FnLift.emit s ins = ok s1) : s1.val_types = s.val_types := by
+  unfold FnLift.emit at h
+  cases hc : s.cur with
+  | none => simp only [hc] at h; obtain rfl := Result.ok_injective h; rfl
+  | some c =>
+    simp only [hc, lift, bind_ok] at h
+    obtain ⟨⟨_, _⟩, idxRun, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, _, rfl⟩ := vidx_mut_ok _ _ _ _ idxRun
+    obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain rfl := Result.ok_injective h; rfl
+
+private theorem vt_len_prim1 {s s1 : FnLift} {op : ssa.PrimOp} {args : alloc.vec.Vec ssa.ValId}
+    {t : ssa.ValType} {fail : Option ssa.BlockId} {d : ssa.ValId}
+    (h : FnLift.prim1 s op args t fail = ok (d, s1)) :
+    s.val_types.val.length + 1 = s1.val_types.val.length := by
+  unfold FnLift.prim1 at h
+  obtain ⟨⟨_, sm⟩, nv, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨se, em, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  rw [vt_len_emit em]; exact vt_len_new_val nv
+
+private theorem vt_len_write {s s1 : FnLift} {input : LiftInput} {a : beam.BeamArg}
+    {v : ssa.ValId} {idx : Usize} {r : core.result.Result Unit beamc_core.CompileError}
+    (h : FnLift.write s input a v idx = ok (r, s1)) : s1.val_types = s.val_types := by
+  unfold FnLift.write at h
+  obtain ⟨rid, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases rid with
+  | none =>
+    obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); rfl
+  | some _ =>
+    simp only [lift, bind_ok] at h
+    obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); rfl
+
+private theorem vt_len_new_block {s s1 : FnLift} {t : ssa.BlockId}
+    (h : FnLift.new_block s = ok (t, s1)) : s1.val_types = s.val_types := by
+  unfold FnLift.new_block at h
+  simp only [lift, bind_ok] at h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); rfl
+
+private theorem vt_len_emit_in {s s1 : FnLift} {b : U32} {ins : ssa.SsaInstr}
+    (h : FnLift.emit_in s b ins = ok s1) : s1.val_types = s.val_types := by
+  unfold FnLift.emit_in at h
+  simp only [lift, bind_ok] at h
+  obtain ⟨⟨_, _⟩, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain rfl := Result.ok_injective h; rfl
+
+private theorem vt_len_trampoline {s s1 : FnLift} {input : LiftInput} {lab : U32} {idx : Usize}
+    {r : core.result.Result ssa.BlockId beamc_core.CompileError}
+    (h : FnLift.trampoline s input lab idx = ok (r, s1)) : s1.val_types = s.val_types := by
+  unfold FnLift.trampoline at h
+  obtain ⟨rt, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases rt with
+  | Err _ =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+    obtain rfl := Result.ok_injective hcf
+    obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); rfl
+  | Ok _ =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+    obtain rfl := Result.ok_injective hcf
+    obtain ⟨⟨_, s2⟩, nb, h⟩ := (bind_eq_ok _ _ _).mp h
+    simp only [lift, bind_ok] at h
+    obtain ⟨⟨_, _⟩, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    dsimp only; exact vt_len_new_block nb
+
+private theorem vt_len_exc_edge {s s1 : FnLift} {input : LiftInput} {idx : Usize}
+    {r : core.result.Result (Option ssa.BlockId) beamc_core.CompileError}
+    (h : FnLift.exc_edge s input idx = ok (r, s1)) : s.val_types.val.length ≤ s1.val_types.val.length := by
+  cases he : s.hstack.val with
+  | nil =>
+    have he' := BeamcProofs.Sim.BeamToSsa.LiftF0Rows.exc_edge_empty s input idx he
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective (he'.symm.trans h)); exact Nat.le_refl _
+  | cons _ _ =>
+    unfold FnLift.exc_edge at h
+    simp only [alloc.vec.Vec.is_empty, bind_ok] at h
+    have hne : decide (s.hstack.length = 0) = false := by simp [alloc.vec.Vec.length, he]
+    rw [hne] at h; simp only [Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨_, lab, is_catch⟩, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    simp only [uncurry_apply_pair] at h
+    cases is_catch
+    · simp only [Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨⟨m', s2⟩, tr, h⟩ := (bind_eq_ok _ _ _).mp h
+      have htr := vt_len_trampoline tr
+      obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases m' with
+      | Ok _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+        obtain rfl := Result.ok_injective hcf
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); rw [htr]
+      | Err _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+        obtain rfl := Result.ok_injective hcf
+        obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); rw [htr]
+    · simp only [↓reduceIte] at h
+      obtain ⟨res, _, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases res with
+      | Err _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+        obtain rfl := Result.ok_injective hcf
+        obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact Nat.le_refl _
+      | Ok _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+        obtain rfl := Result.ok_injective hcf
+        obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+        split at h
+        · obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact Nat.le_refl _
+        · obtain ⟨⟨_, s2⟩, nb, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨⟨_, s3⟩, nv, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨s4, ei, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨r1, _, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨cf1, hcf1, h⟩ := (bind_eq_ok _ _ _).mp h
+          have hle4 : s.val_types.val.length ≤ s4.val_types.val.length := by
+            rw [vt_len_emit_in ei]
+            have := vt_len_new_val nv
+            rw [vt_len_new_block nb] at this; omega
+          cases r1 with
+          | Ok _ =>
+            simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+            obtain rfl := Result.ok_injective hcf1
+            obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+            simp only [lift, bind_ok] at h
+            obtain ⟨⟨_, _⟩, _, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact hle4
+          | Err _ =>
+            simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+            obtain rfl := Result.ok_injective hcf1
+            obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact hle4
+
+private theorem vt_len_push_lit {s s1 : FnLift} {n : ssa.LitNode} {lit : U32}
+    (h : FnLift.push_lit s n = ok (lit, s1)) : s1.val_types = s.val_types := by
+  unfold FnLift.push_lit at h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); rfl
+
+private theorem vt_len_emit_const {s s1 : FnLift} {c : ssa.lift.TermConstant} {v : ssa.ValId}
+    (h : FnLift.emit_constant s c = ok (v, s1)) : s.val_types.val.length ≤ s1.val_types.val.length := by
+  unfold FnLift.emit_constant at h
+  obtain ⟨⟨_, sm⟩, nv, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨se, em, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  rw [vt_len_emit em]; have := vt_len_new_val nv; omega
+
+private theorem vt_len_const_small {s s1 : FnLift} {v : I64} {vi : ssa.ValId}
+    (h : FnLift.const_small s v = ok (vi, s1)) : s.val_types.val.length ≤ s1.val_types.val.length := by
+  unfold FnLift.const_small at h
+  obtain ⟨b, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · exact vt_len_emit_const h
+  · obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨_, sl⟩, pl, h⟩ := (bind_eq_ok _ _ _).mp h
+    have := vt_len_emit_const h; rw [vt_len_push_lit pl] at this; exact this
+
+private theorem vt_len_const_atom_g {s s1 : FnLift} {g : U32} {vi : ssa.ValId}
+    (h : FnLift.const_atom_g s g = ok (vi, s1)) : s.val_types.val.length ≤ s1.val_types.val.length := by
+  unfold FnLift.const_atom_g at h; exact vt_len_emit_const h
+
+private theorem vt_len_read {s s1 : FnLift} {input : LiftInput} {a : beam.BeamArg} {idx : Usize}
+    {r : core.result.Result ssa.ValId beamc_core.CompileError}
+    (h : FnLift.read s input a idx = ok (r, s1)) : s.val_types.val.length ≤ s1.val_types.val.length := by
+  unfold FnLift.read at h
+  obtain ⟨o, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases o with
+  | some _ =>
+    obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact Nat.le_refl _
+  | none =>
+    cases a with
+    | LiteralInt _ =>
+      obtain ⟨⟨_, _⟩, cs, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact vt_len_const_small cs
+    | BigInt _ =>
+      obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨⟨_, sl⟩, pl, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨⟨_, _⟩, ec, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      have := vt_len_emit_const ec; rw [vt_len_push_lit pl] at this; exact this
+    | Atom _ =>
+      obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨⟨_, _⟩, ca, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact vt_len_const_atom_g ca
+    | LiteralRef _ =>
+      obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨⟨_, _⟩, ec, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact vt_len_emit_const ec
+    | FloatBits _ =>
+      obtain ⟨⟨_, sl⟩, pl, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨⟨_, _⟩, ec, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      have := vt_len_emit_const ec; rw [vt_len_push_lit pl] at this; exact this
+    | Unsigned _ =>
+      obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      · obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact Nat.le_refl _
+      · obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨⟨_, _⟩, cs, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact vt_len_const_small cs
+    | Nil =>
+      obtain ⟨⟨_, _⟩, ec, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact vt_len_emit_const ec
+    | Char _ =>
+      obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨⟨_, _⟩, cs, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact vt_len_const_small cs
+    | _ =>
+      obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact Nat.le_refl _
+
+private theorem vt_len_read_f {s s1 : FnLift} {input : LiftInput} {a : beam.BeamArg} {idx : Usize}
+    {r : core.result.Result ssa.ValId beamc_core.CompileError}
+    (h : FnLift.read_f s input a idx = ok (r, s1)) : s.val_types.val.length ≤ s1.val_types.val.length := by
+  unfold FnLift.read_f at h
+  cases a with
+  | FReg _ =>
+    simp only at h
+    obtain ⟨rid, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases rid with
+    | none =>
+      obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact Nat.le_refl _
+    | some _ =>
+      obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact Nat.le_refl _
+  | FloatBits _ =>
+    simp only [bind_ok] at h
+    obtain ⟨⟨_, sm⟩, nv, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨se, em, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    rw [vt_len_emit em]; have := vt_len_new_val nv; omega
+  | LiteralRef _ =>
+    obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨node, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases node with
+    | FloatBits _ =>
+      simp only [bind_ok] at h
+      obtain ⟨⟨_, sm⟩, nv, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨se, em, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      rw [vt_len_emit em]; have := vt_len_new_val nv; omega
+    | _ =>
+      simp only [bind_ok] at h
+      obtain ⟨⟨rr, sr⟩, rd, h⟩ := (bind_eq_ok _ _ _).mp h
+      have hsr := vt_len_read rd
+      obtain ⟨cf, cfRun, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases rr with
+      | Err _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+        obtain rfl := Result.ok_injective cfRun
+        obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact hsr
+      | Ok _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+        obtain rfl := Result.ok_injective cfRun
+        simp only [lift, bind_ok] at h
+        obtain ⟨⟨_, sp⟩, pr, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        have := vt_len_prim1 pr; omega
+  | _ =>
+    simp only [bind_ok] at h
+    obtain ⟨⟨rr, sr⟩, rd, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hsr := vt_len_read rd
+    obtain ⟨cf, cfRun, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases rr with
+    | Err _ =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+      obtain rfl := Result.ok_injective cfRun
+      obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact hsr
+    | Ok _ =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+      obtain rfl := Result.ok_injective cfRun
+      simp only [lift, bind_ok] at h
+      obtain ⟨⟨_, sp⟩, pr, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      have := vt_len_prim1 pr; omega
+
+/-- `FnLift.read_f` preserves `NGoodLoose` (handling both `ConstFloatBits` with `F64` typing
+and the `FloatUnbox` fallback). -/
+private theorem read_f_ngood {self after : FnLift} {input : LiftInput} {a : beam.BeamArg}
+    {idx : Usize} {res : core.result.Result ssa.ValId beamc_core.CompileError}
+    (hg : NGoodLoose self) (hvt : after.val_types.val.length < 2 ^ 32)
+    (run : FnLift.read_f self input a idx = ok (res, after)) : NGoodLoose after := by
+  unfold FnLift.read_f at run
+  cases a with
+  | FReg _ =>
+    simp only at run
+    obtain ⟨rid, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases rid with
+    | none =>
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run); exact hg
+    | some _ =>
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run); exact hg
+  | FloatBits b =>
+    simp only [bind_ok] at run
+    obtain ⟨⟨d, s1⟩, valRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨s2, emitRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    have hvt0 : self.val_types.val.length < 2 ^ 32 := by
+      have := vt_len_new_val valRun; rw [vt_len_emit emitRun] at hvt; omega
+    exact emit_const_float_bits_good (WorkerN.new_val self .F64 hg _ valRun) (new_val_at hvt0 valRun).1 emitRun
+  | LiteralRef i =>
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨node, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases node with
+    | FloatBits b =>
+      simp only [bind_ok] at run
+      obtain ⟨⟨d, s1⟩, valRun, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨s2, emitRun, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+      have hvt0 : self.val_types.val.length < 2 ^ 32 := by
+        have := vt_len_new_val valRun; rw [vt_len_emit emitRun] at hvt; omega
+      exact emit_const_float_bits_good (WorkerN.new_val self .F64 hg _ valRun) (new_val_at hvt0 valRun).1 emitRun
+    | _ =>
+      simp only [bind_ok] at run
+      obtain ⟨⟨r, s1⟩, readRun, run⟩ := (bind_eq_ok _ _ _).mp run
+      have hg1 := WorkerN.read self input (.LiteralRef i) idx hg _ readRun
+      obtain ⟨cf, cfRun, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases r with
+      | Err _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+        obtain rfl := Result.ok_injective cfRun
+        obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run); exact hg1
+      | Ok _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+        obtain rfl := Result.ok_injective cfRun
+        simp only [lift, bind_ok] at run
+        obtain ⟨⟨_, s2⟩, primRun, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+        exact WorkerN.prim1 s1 .FloatUnbox _ .F64 none hg1 _ primRun
+  | _ =>
+    simp only [bind_ok] at run
+    obtain ⟨⟨r, s1⟩, readRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have hg1 := WorkerN.read self input _ idx hg _ readRun
+    obtain ⟨cf, cfRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases r with
+    | Err _ =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+      obtain rfl := Result.ok_injective cfRun
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run); exact hg1
+    | Ok _ =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+      obtain rfl := Result.ok_injective cfRun
+      simp only [lift, bind_ok] at run
+      obtain ⟨⟨_, s2⟩, primRun, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+      exact WorkerN.prim1 s1 .FloatUnbox _ .F64 none hg1 _ primRun
+
+/-- `FnLift.lift_float` (`96..102`) preserves `NGoodLoose` when the final `val_types` fits in `u32`. -/
+private theorem lift_float_ngood (self : FnLift) (input : LiftInput) (a : Slice beam.BeamArg)
+    (op : U16) (idx : Usize) :
+    HoldsN (FnLift.lift_float self input a op idx)
+      (fun out => out.2.val_types.val.length < 2 ^ 32 → NGoodLoose out.2)
+      (NGoodLoose self) := by
+  intro hg out run hvt
+  have hrf_ok : ∀ {s s1 : FnLift} {arg : beam.BeamArg}
+      {r : core.result.Result ssa.ValId beamc_core.CompileError},
+      FnLift.read_f s input arg idx = ok (r, s1) →
+      NGoodLoose s → s1.val_types.val.length < 2 ^ 32 → NGoodLoose s1 :=
+    fun r hgs hv => read_f_ngood hgs hv r
+  have hwrap : ∀ {s : FnLift} {r : core.result.Result Unit beamc_core.CompileError}
+      {out' : core.result.Result Unit beamc_core.CompileError × FnLift},
+      (do
+        let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+        match cf with
+        | core.ops.control_flow.ControlFlow.Continue _ => ok (core.result.Result.Ok (), s)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r2 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame beamc_core.CompileError) residual
+          ok (r2, s)) = ok out' → out'.2 = s := by
+    intro s r out' h
+    obtain ⟨cf, cfRun, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases r with
+    | Ok _ =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+      obtain rfl := Result.ok_injective cfRun
+      exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+    | Err _ =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+      obtain rfl := Result.ok_injective cfRun
+      obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+      exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+  have hstep_write : ∀ {s s1 : FnLift} {arg : beam.BeamArg} {v : ssa.ValId}
+      {out' : core.result.Result Unit beamc_core.CompileError × FnLift},
+      FnLift.write s input arg v idx = ok (out'.1, s1) → out'.2 = s1 → True := fun _ _ => trivial
+  unfold FnLift.lift_float at run
+  have hdone : out.2.val_types.val.length < 2 ^ 32 → NGoodLoose out.2 := by
+    intro hvt'
+    by_cases h96 : op = 96#u16
+    · subst h96; dsimp only at run
+      obtain ⟨ba, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨src_f, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨ba1, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨dst_f, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases src_f <;> cases dst_f <;> simp only [↓reduceIte, Bool.false_eq_true] at run
+      · obtain ⟨⟨r0, s1⟩, rd, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨cf, hcf, run⟩ := (bind_eq_ok _ _ _).mp run
+        cases r0 with
+        | Err _ =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+          obtain rfl := Result.ok_injective hcf
+          obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+          exact WorkerN.read self input ba idx hg _ rd
+        | Ok v =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+          obtain rfl := Result.ok_injective hcf
+          obtain ⟨⟨rw0, s2⟩, wr, run⟩ := (bind_eq_ok _ _ _).mp run
+          have hs2 := hwrap run; rw [hs2]
+          exact WorkerN.write s1 input ba1 v idx (WorkerN.read self input ba idx hg _ rd) (rw0, s2) wr
+      · obtain ⟨⟨r0, s1⟩, rd, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨cf, hcf, run⟩ := (bind_eq_ok _ _ _).mp run
+        cases r0 with
+        | Err _ =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+          obtain rfl := Result.ok_injective hcf
+          obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+          exact read_f_ngood hg hvt' rd
+        | Ok v =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+          obtain rfl := Result.ok_injective hcf
+          obtain ⟨⟨rw0, s2⟩, wr, run⟩ := (bind_eq_ok _ _ _).mp run
+          have hs2 := hwrap run; rw [hs2] at hvt' ⊢
+          have hvt1 : s1.val_types.val.length < 2 ^ 32 := by rw [← vt_len_write wr]; exact hvt'
+          exact WorkerN.write s1 input ba1 v idx (read_f_ngood hg hvt1 rd) (rw0, s2) wr
+      · obtain ⟨⟨r0, s1⟩, rd, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨cf, hcf, run⟩ := (bind_eq_ok _ _ _).mp run
+        cases r0 with
+        | Err _ =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+          obtain rfl := Result.ok_injective hcf
+          obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+          exact read_f_ngood hg hvt' rd
+        | Ok v =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+          obtain rfl := Result.ok_injective hcf
+          obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨⟨d, s2⟩, pr, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨⟨rw0, s3⟩, wr, run⟩ := (bind_eq_ok _ _ _).mp run
+          have hs3 := hwrap run; rw [hs3] at hvt' ⊢
+          have hvt2 : s2.val_types.val.length < 2 ^ 32 := by rw [← vt_len_write wr]; exact hvt'
+          have hvt1 : s1.val_types.val.length < 2 ^ 32 := by have := vt_len_prim1 pr; omega
+          exact WorkerN.write s2 input ba1 d idx
+            (WorkerN.prim1 s1 .FloatBox _ .Term none (read_f_ngood hg hvt1 rd) _ pr) (rw0, s3) wr
+      · obtain ⟨⟨r0, s1⟩, rd, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨cf, hcf, run⟩ := (bind_eq_ok _ _ _).mp run
+        cases r0 with
+        | Err _ =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+          obtain rfl := Result.ok_injective hcf
+          obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+          exact read_f_ngood hg hvt' rd
+        | Ok v =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+          obtain rfl := Result.ok_injective hcf
+          obtain ⟨⟨rw0, s2⟩, wr, run⟩ := (bind_eq_ok _ _ _).mp run
+          have hs2 := hwrap run; rw [hs2] at hvt' ⊢
+          have hvt1 : s1.val_types.val.length < 2 ^ 32 := by rw [← vt_len_write wr]; exact hvt'
+          exact WorkerN.write s1 input ba1 v idx (read_f_ngood hg hvt1 rd) (rw0, s2) wr
+    by_cases h97 : op = 97#u16
+    · subst h97; dsimp only at run
+      obtain ⟨ba, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨⟨r0, s1⟩, rd, run⟩ := (bind_eq_ok _ _ _).mp run
+      have hg1 := WorkerN.read self input ba idx hg _ rd
+      obtain ⟨cf, hcf, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases r0 with
+      | Err _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+        obtain rfl := Result.ok_injective hcf
+        obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run); exact hg1
+      | Ok _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+        obtain rfl := Result.ok_injective hcf
+        obtain ⟨⟨r1, s2⟩, ex, run⟩ := (bind_eq_ok _ _ _).mp run
+        have hg2 := WorkerN.exc_edge s1 input idx hg1 _ ex
+        obtain ⟨cf1, hcf1, run⟩ := (bind_eq_ok _ _ _).mp run
+        cases r1 with
+        | Err _ =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+          obtain rfl := Result.ok_injective hcf1
+          obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run); exact hg2
+        | Ok _ =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+          obtain rfl := Result.ok_injective hcf1
+          obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨⟨d, s3⟩, pr, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨ba1, _, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨⟨rw0, s4⟩, wr, run⟩ := (bind_eq_ok _ _ _).mp run
+          have hs4 := hwrap run; rw [hs4]
+          exact WorkerN.write s3 input ba1 d idx (WorkerN.prim1 s2 .FloatFromTerm _ .F64 _ hg2 _ pr) (rw0, s4) wr
+    by_cases h102 : op = 102#u16
+    · subst h102; dsimp only at run
+      obtain ⟨ba, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨⟨r0, s1⟩, rd, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨cf, hcf, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases r0 with
+      | Err _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+        obtain rfl := Result.ok_injective hcf
+        obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+        exact read_f_ngood hg hvt' rd
+      | Ok _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+        obtain rfl := Result.ok_injective hcf
+        obtain ⟨⟨r1, s2⟩, ex, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨cf1, hcf1, run⟩ := (bind_eq_ok _ _ _).mp run
+        cases r1 with
+        | Err _ =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+          obtain rfl := Result.ok_injective hcf1
+          obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+          have hvt1 : s1.val_types.val.length < 2 ^ 32 := by have := vt_len_exc_edge ex; omega
+          exact WorkerN.exc_edge s1 input idx (read_f_ngood hg hvt1 rd) _ ex
+        | Ok _ =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+          obtain rfl := Result.ok_injective hcf1
+          obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨⟨d, s3⟩, pr, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨ba1, _, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨⟨rw0, s4⟩, wr, run⟩ := (bind_eq_ok _ _ _).mp run
+          have hs4 := hwrap run; rw [hs4] at hvt' ⊢
+          have hvt3 : s3.val_types.val.length < 2 ^ 32 := by rw [← vt_len_write wr]; exact hvt'
+          have hvt2 : s2.val_types.val.length < 2 ^ 32 := by have := vt_len_prim1 pr; omega
+          have hvt1 : s1.val_types.val.length < 2 ^ 32 := by have := vt_len_exc_edge ex; omega
+          exact WorkerN.write s3 input ba1 d idx
+            (WorkerN.prim1 s2 (.FloatArith .Neg) _ .F64 _
+              (WorkerN.exc_edge s1 input idx (read_f_ngood hg hvt1 rd) _ ex) _ pr) (rw0, s4) wr
+    have hbin : ∀ {fop : ssa.FloatOp},
+        (do
+          let ba ← Slice.index_usize a 1#usize
+          let (r, s1) ← FnLift.read_f self input ba idx
+          let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+          match cf with
+          | .Continue val => do
+            let ba1 ← Slice.index_usize a 2#usize
+            let (r1, s2) ← FnLift.read_f s1 input ba1 idx
+            let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+            match cf1 with
+            | .Continue val1 => do
+              let (r2, s3) ← FnLift.exc_edge s2 input idx
+              let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+              match cf2 with
+              | .Continue val2 => do
+                let y ← lift (Std.Array.to_slice (Array.make 2#usize [val, val1] : Array ssa.ValId 2#usize))
+                let ret := alloc.slice.Slice.into_vec y
+                let (d, s4) ← FnLift.prim1 s3 (ssa.PrimOp.FloatArith fop) ret ssa.ValType.F64 val2
+                let ba2 ← Slice.index_usize a 3#usize
+                let (r3, s5) ← FnLift.write s4 input ba2 d idx
+                let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                match cf3 with
+                | .Continue _ => ok (.Ok (), s5)
+                | .Break res => do
+                  let r4 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame beamc_core.CompileError) res
+                  ok (r4, s5)
+              | .Break res => do
+                let r3 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame beamc_core.CompileError) res
+                ok (r3, s3)
+            | .Break res => do
+              let r2 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame beamc_core.CompileError) res
+              ok (r2, s2)
+          | .Break res => do
+            let r1 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame beamc_core.CompileError) res
+            ok (r1, s1)) = ok out → NGoodLoose out.2 := by
+      intro fop br
+      obtain ⟨ba, _, br⟩ := (bind_eq_ok _ _ _).mp br
+      obtain ⟨⟨r0, s1⟩, rd, br⟩ := (bind_eq_ok _ _ _).mp br
+      obtain ⟨cf, hcf, br⟩ := (bind_eq_ok _ _ _).mp br
+      cases r0 with
+      | Err _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+        obtain rfl := Result.ok_injective hcf
+        obtain ⟨_, _, br⟩ := (bind_eq_ok _ _ _).mp br
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective br)
+        exact read_f_ngood hg hvt' rd
+      | Ok _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+        obtain rfl := Result.ok_injective hcf
+        obtain ⟨ba1, _, br⟩ := (bind_eq_ok _ _ _).mp br
+        obtain ⟨⟨r1, s2⟩, rd1, br⟩ := (bind_eq_ok _ _ _).mp br
+        obtain ⟨cf1, hcf1, br⟩ := (bind_eq_ok _ _ _).mp br
+        cases r1 with
+        | Err _ =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+          obtain rfl := Result.ok_injective hcf1
+          obtain ⟨_, _, br⟩ := (bind_eq_ok _ _ _).mp br
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective br)
+          have hvt1 : s1.val_types.val.length < 2 ^ 32 := by have := vt_len_read_f rd1; omega
+          exact read_f_ngood (read_f_ngood hg hvt1 rd) hvt' rd1
+        | Ok _ =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+          obtain rfl := Result.ok_injective hcf1
+          obtain ⟨⟨r2, s3⟩, ex, br⟩ := (bind_eq_ok _ _ _).mp br
+          obtain ⟨cf2, hcf2, br⟩ := (bind_eq_ok _ _ _).mp br
+          cases r2 with
+          | Err _ =>
+            simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf2
+            obtain rfl := Result.ok_injective hcf2
+            obtain ⟨_, _, br⟩ := (bind_eq_ok _ _ _).mp br
+            obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective br)
+            have hvt2 : s2.val_types.val.length < 2 ^ 32 := by have := vt_len_exc_edge ex; omega
+            have hvt1 : s1.val_types.val.length < 2 ^ 32 := by have := vt_len_read_f rd1; omega
+            exact WorkerN.exc_edge s2 input idx (read_f_ngood (read_f_ngood hg hvt1 rd) hvt2 rd1) _ ex
+          | Ok _ =>
+            simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf2
+            obtain rfl := Result.ok_injective hcf2
+            obtain ⟨_, _, br⟩ := (bind_eq_ok _ _ _).mp br
+            obtain ⟨⟨d, s4⟩, pr, br⟩ := (bind_eq_ok _ _ _).mp br
+            obtain ⟨ba2, _, br⟩ := (bind_eq_ok _ _ _).mp br
+            obtain ⟨⟨rw0, s5⟩, wr, br⟩ := (bind_eq_ok _ _ _).mp br
+            have hs5 := hwrap br; rw [hs5] at hvt' ⊢
+            have hvt4 : s4.val_types.val.length < 2 ^ 32 := by rw [← vt_len_write wr]; exact hvt'
+            have hvt3 : s3.val_types.val.length < 2 ^ 32 := by have := vt_len_prim1 pr; omega
+            have hvt2 : s2.val_types.val.length < 2 ^ 32 := by have := vt_len_exc_edge ex; omega
+            have hvt1 : s1.val_types.val.length < 2 ^ 32 := by have := vt_len_read_f rd1; omega
+            exact WorkerN.write s4 input ba2 d idx
+              (WorkerN.prim1 s3 (.FloatArith fop) _ .F64 _
+                (WorkerN.exc_edge s2 input idx (read_f_ngood (read_f_ngood hg hvt1 rd) hvt2 rd1) _ ex) _ pr) (rw0, s5) wr
+    by_cases h98 : op = 98#u16
+    · subst h98; dsimp only at run
+      obtain ⟨fop, _, run⟩ := (bind_eq_ok _ _ _).mp run; exact hbin run
+    by_cases h99 : op = 99#u16
+    · subst h99; dsimp only at run
+      obtain ⟨fop, _, run⟩ := (bind_eq_ok _ _ _).mp run; exact hbin run
+    by_cases h100 : op = 100#u16
+    · subst h100; dsimp only at run
+      obtain ⟨fop, _, run⟩ := (bind_eq_ok _ _ _).mp run; exact hbin run
+    by_cases h101 : op = 101#u16
+    · subst h101; dsimp only at run
+      obtain ⟨fop, _, run⟩ := (bind_eq_ok _ _ _).mp run; exact hbin run
+    have b96 : op.bv ≠ 96#16 := fun e => h96 (by cases op; exact congrArg UScalar.mk e)
+    have b97 : op.bv ≠ 97#16 := fun e => h97 (by cases op; exact congrArg UScalar.mk e)
+    have b98 : op.bv ≠ 98#16 := fun e => h98 (by cases op; exact congrArg UScalar.mk e)
+    have b99 : op.bv ≠ 99#16 := fun e => h99 (by cases op; exact congrArg UScalar.mk e)
+    have b100 : op.bv ≠ 100#16 := fun e => h100 (by cases op; exact congrArg UScalar.mk e)
+    have b101 : op.bv ≠ 101#16 := fun e => h101 (by cases op; exact congrArg UScalar.mk e)
+    have b102 : op.bv ≠ 102#16 := fun e => h102 (by cases op; exact congrArg UScalar.mk e)
+    split at run <;> first | (exfalso; simp_all) | (cases run)
+  exact hdone hvt
+
+private theorem lift_float_ngood_at {self : FnLift} {input : LiftInput}
+    {a : Slice beam.BeamArg} {op : U16} {idx : Usize}
+    {res : core.result.Result Unit beamc_core.CompileError × FnLift}
+    (hg : NGoodLoose self)
+    (run : FnLift.lift_float self input a op idx = ok res)
+    (hvt : res.2.val_types.val.length < 2 ^ 32) : NGoodLoose res.2 :=
+  lift_float_ngood self input a op idx hg res run hvt
 
 private theorem ok_of_branch_continue {r : core.result.Result Unit beamc_core.CompileError} {u : Unit}
     (h : core.result.Result.Insts.CoreOpsTry.branch r = ok (core.ops.control_flow.ControlFlow.Continue u)) :
@@ -852,8 +1610,6 @@ theorem lift_instr_ngood {self after : FnLift} {input : LiftInput} {idx b : Usiz
   have insMem : ins ∈ input.m.code.val := by
     obtain ⟨inside, rfl⟩ := vidx_ok _ _ _ insAt
     exact List.getElem_mem inside
-  obtain ⟨nf96, nf97, nf98, nf99, nf100, nf101, nf102⟩ :=
-    certified_not_float (code ins insMem)
   repeat' first
     | (apply holdsN_ok; intro hp _ _; exact hp)
     | (apply holdsN_ok; intro _ ⟨_, h⟩ _; cases h)
@@ -861,13 +1617,6 @@ theorem lift_instr_ngood {self after : FnLift} {input : LiftInput} {idx b : Usiz
     | narrow_step
   all_goals first
     | assumption
-    | (exact absurd (LiftHandlerOrigin.op_of_bv (by assumption)) nf96)
-    | (exact absurd (LiftHandlerOrigin.op_of_bv (by assumption)) nf97)
-    | (exact absurd (LiftHandlerOrigin.op_of_bv (by assumption)) nf98)
-    | (exact absurd (LiftHandlerOrigin.op_of_bv (by assumption)) nf99)
-    | (exact absurd (LiftHandlerOrigin.op_of_bv (by assumption)) nf100)
-    | (exact absurd (LiftHandlerOrigin.op_of_bv (by assumption)) nf101)
-    | (exact absurd (LiftHandlerOrigin.op_of_bv (by assumption)) nf102)
     | (apply holdsN_ok; intro hp _ _; exact hp)
     | (apply holdsN_ok; intro _ ⟨_, h⟩ _; cases h)
     | (first
@@ -877,6 +1626,8 @@ theorem lift_instr_ngood {self after : FnLift} {input : LiftInput} {idx b : Usiz
        | (exact ⟨And.right (by assumption), FinishN.finish_switch_recv _ _ _ _ _ _ (And.right (And.left (by assumption))) (by assumption)⟩)
        | (exact ⟨And.right (by assumption), FinishN.finish_tail_call_recv _ _ _ (And.right (And.left (by assumption))) (by assumption)⟩))
     | (exact False.elim (not_ok_of_from_residual (by assumption)))
+    | (exact lift_float_ngood_at good (by assumption) (by assumption))
+    | (exact fun hg out hr _ hvt => lift_float_ngood_at hg hr hvt)
     | (refine lift_receive_ngood_at good ?_ (by assumption) ?_ ?_
        · assumption
        · have ho : ins.opcode = _ := LiftHandlerOrigin.op_of_bv (by assumption)
@@ -1515,7 +2266,7 @@ theorem lift_all_ngood {ready emitted : FnLift} {input : LiftInput}
               simpa only [deref_val] using pickInside
             rw [List.getElem?_set_self hlt] at atK
             obtain rfl := Option.some.inj atK
-            refine ⟨?_, ?_, ?_⟩
+            refine ⟨?_, ?_, ?_, ?_⟩
             · change WaitOnlyAtEnd einstrs.val
               rw [BeamcProofs.Ssa.push_ok _ _ _ epushed, hpickedEmpty]; trivial
             · intro m fl hm
@@ -1524,9 +2275,13 @@ theorem lift_all_ngood {ready emitted : FnLift} {input : LiftInput}
             · intro tm tb hm
               rw [BeamcProofs.Ssa.push_ok _ _ _ epushed, hpickedEmpty] at hm
               cases List.mem_singleton.mp hm
+            · intro d bits hm
+              rw [BeamcProofs.Ssa.push_ok _ _ _ epushed, hpickedEmpty] at hm
+              cases List.mem_singleton.mp hm
           · rw [List.getElem?_set_ne (Ne.symm hke)] at atK
             have hemp := schedEmpty k blk atK
             exact ⟨by rw [hemp]; trivial, (fun _ _ h => by rw [hemp] at h; cases h),
+              (fun _ _ h => by rw [hemp] at h; cases h),
               (fun _ _ h => by rw [hemp] at h; cases h)⟩
         · have hce : c = entry := Option.some.inj hc.symm
           rw [hce]
@@ -1901,7 +2656,7 @@ theorem lift_function_narrow_rows {prog : beam.BeamProgram} {core : ssa.SsaProgr
     intro d op args exc heq
     subst heq
     rcases NarrowFacts.primRowsNarrow_of_narrow narrow f fMem blk hb d op args exc hi with
-      q | ⟨⟨k, rfl⟩, _⟩ | t | mp | ⟨_, rfl, _, _⟩ | ⟨rfl, _, _⟩ | ⟨_, _, _, rfl, _⟩ | hrecv
+      q | ⟨⟨k, rfl⟩, _⟩ | t | mp | ⟨_, rfl, _, _⟩ | ⟨rfl, _, _⟩ | ⟨_, _, _, rfl, _⟩ | hrecv | hflt
     · cases op <;> simp_all [BeamcProofs.Opt.Extracted.CoreToFullSsa.NifStartQuery,
         LiftNarrowCompact.NarrowPrim, LiftF0Compact.F0Prim]
     · simp [LiftNarrowCompact.NarrowPrim, LiftF0Compact.F0Prim]
@@ -1915,6 +2670,8 @@ theorem lift_function_narrow_rows {prog : beam.BeamProgram} {core : ssa.SsaProgr
     · simp [LiftNarrowCompact.NarrowPrim, LiftF0Compact.F0Prim]
     · rcases hrecv with ⟨_, h⟩
       rcases h with ⟨h | h, _⟩ | ⟨h | h | h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ <;> subst h <;>
+        simp [LiftNarrowCompact.NarrowPrim, LiftF0Compact.F0Prim]
+    · rcases hflt with ⟨_, h, _⟩ | ⟨_, h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h | h | h | h, _⟩ <;> subst h <;>
         simp [LiftNarrowCompact.NarrowPrim, LiftF0Compact.F0Prim]
   · exact NarrowRowsLift.noArithExc_tuple (fun blk hb ins hi => noArithExc_of_loose ((out blk hb).1 ins hi))
 

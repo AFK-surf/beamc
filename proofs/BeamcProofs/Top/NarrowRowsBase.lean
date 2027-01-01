@@ -29,7 +29,8 @@ open BeamcProofs.Top.NarrowRowsLift (NoArithExc)
 /-- Instruction invariant preserved unconditionally by `FnLift`. Every surviving `Prim` is
 upgraded to `NarrowPrim` by `NarrowFacts.primRowsNarrow_of_narrow` after compaction. -/
 def NInstrLoose : ssa.SsaInstr → Prop
-  | .ConstSmall _ _ | .ConstAtom _ _ | .ConstNil _ | .ConstLiteral _ _ | .Line _ | .RedsCheck _
+  | .ConstSmall _ _ | .ConstAtom _ _ | .ConstNil _ | .ConstLiteral _ _ | .ConstFloatBits _ _
+  | .Line _ | .RedsCheck _
   | .HeapCheck _ | .ConsHead _ _ | .ConsTail _ _ | .MakeCons _ _ _ | .MakeTuple _ _ _
   | .TupleGet _ _ _ => True
   | .Prim _ _ _ _ => True
@@ -90,7 +91,9 @@ def RecvBlockOk (vt : List ssa.ValType) (blk : ssa.SsaBlock) : Prop :=
     vt[msg.val]? = some .Term ∧ vt[flag.val]? = some .Bool) ∧
   (∀ tm tb, ssa.SsaInstr.RecvWait tm tb ∈ blk.instrs.val →
     ((tm = none ∧ tb = none) ∨ ∃ d t, tm = some d ∧ tb = some t) ∧
-    ∃ dst args, blk.term = .Jump dst args)
+    ∃ dst args, blk.term = .Jump dst args) ∧
+  (∀ d bits, ssa.SsaInstr.ConstFloatBits d bits ∈ blk.instrs.val →
+    vt[d.val]? = some .F64)
 
 /-- State-level receive invariant on `FnLift`.
     Guarded by `s.blocks.val.length < 2 ^ 32` so `new_block` never wraps its `U32` block id;
@@ -283,17 +286,19 @@ private theorem set_instr_edge_recv_preserve {vt : List ssa.ValType} {ins ins' :
     {map : Slice U32}
     (hpeek : ∀ msg flag, ins = .RecvPeek msg flag → vt[msg.val]? = some .Term ∧ vt[flag.val]? = some .Bool)
     (hwait : ∀ tm tb, ins = .RecvWait tm tb → (tm = none ∧ tb = none) ∨ ∃ d t, tm = some d ∧ tb = some t)
+    (hfc : ∀ d bits, ins = .ConstFloatBits d bits → vt[d.val]? = some .F64)
     (run : ssa.verify.set_instr_edge ins map = ok ins') :
     (∀ msg flag, ins' = .RecvPeek msg flag → vt[msg.val]? = some .Term ∧ vt[flag.val]? = some .Bool) ∧
-    (∀ tm tb, ins' = .RecvWait tm tb → (tm = none ∧ tb = none) ∨ ∃ d t, tm = some d ∧ tb = some t) := by
+    (∀ tm tb, ins' = .RecvWait tm tb → (tm = none ∧ tb = none) ∨ ∃ d t, tm = some d ∧ tb = some t) ∧
+    (∀ d bits, ins' = .ConstFloatBits d bits → vt[d.val]? = some .F64) := by
   cases ins <;>
-    try (simp only [ssa.verify.set_instr_edge] at run; obtain rfl := Result.ok_injective run; exact ⟨hpeek, hwait⟩)
+    try (simp only [ssa.verify.set_instr_edge] at run; obtain rfl := Result.ok_injective run; exact ⟨hpeek, hwait, hfc⟩)
   case RecvWait d t =>
     simp only [ssa.verify.set_instr_edge] at run
     cases t with
     | none =>
       obtain rfl := Result.ok_injective run
-      exact ⟨hpeek, hwait⟩
+      exact ⟨hpeek, hwait, hfc⟩
     | some b =>
       obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
       obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -301,26 +306,28 @@ private theorem set_instr_edge_recv_preserve {vt : List ssa.ValType} {ins ins' :
       have hd := hwait d (some b) rfl
       rcases hd with ⟨_, h⟩ | ⟨d', _, rfl, _⟩
       · cases h
-      · exact And.intro (fun _ _ heq => by nomatch heq) (fun tm tb heq => by cases heq; exact .inr ⟨d', _, rfl, rfl⟩)
+      · exact ⟨fun _ _ heq => (by cases heq),
+          fun tm tb heq => (by cases heq; exact .inr ⟨d', _, rfl, rfl⟩),
+          fun _ _ heq => (by cases heq)⟩
   case UnboxI64 | IntDiv | IntRem =>
     simp only [ssa.verify.set_instr_edge] at run
     obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain rfl := Result.ok_injective run
-    exact And.intro (fun _ _ heq => by nomatch heq) (fun _ _ heq => by nomatch heq)
+    exact ⟨fun _ _ heq => (by cases heq), fun _ _ heq => (by cases heq), fun _ _ heq => (by cases heq)⟩
   case Add | Sub | Mul | CallDirect | CallBif | CallApply | CallFun | Prim =>
     rename_i exc
     cases exc with
     | none =>
       simp only [ssa.verify.set_instr_edge] at run
       obtain rfl := Result.ok_injective run
-      exact And.intro (fun _ _ heq => by nomatch heq) (fun _ _ heq => by nomatch heq)
+      exact ⟨fun _ _ heq => (by cases heq), fun _ _ heq => (by cases heq), fun _ _ heq => (by cases heq)⟩
     | some _ =>
       simp only [ssa.verify.set_instr_edge] at run
       obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
       obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
       obtain rfl := Result.ok_injective run
-      exact And.intro (fun _ _ heq => by nomatch heq) (fun _ _ heq => by nomatch heq)
+      exact ⟨fun _ _ heq => (by cases heq), fun _ _ heq => (by cases heq), fun _ _ heq => (by cases heq)⟩
 
 private theorem remap_instrs_recv {vt : List ssa.ValType} {map : alloc.vec.Vec U32}
     {instrs result : alloc.vec.Vec ssa.SsaInstr}
@@ -329,12 +336,14 @@ private theorem remap_instrs_recv {vt : List ssa.ValType} {map : alloc.vec.Vec U
       vt[msg.val]? = some .Term ∧ vt[flag.val]? = some .Bool)
     (hwait : ∀ tm tb, ssa.SsaInstr.RecvWait tm tb ∈ instrs.val →
       (tm = none ∧ tb = none) ∨ ∃ d t, tm = some d ∧ tb = some t)
+    (hfc : ∀ d bits, ssa.SsaInstr.ConstFloatBits d bits ∈ instrs.val → vt[d.val]? = some .F64)
     (run : ssa.verify.compact_and_mark_loops_core_loop1_loop0 map instrs 0#usize = ok result) :
     WaitOnlyAtEnd result.val ∧
     (∀ msg flag, ssa.SsaInstr.RecvPeek msg flag ∈ result.val →
       vt[msg.val]? = some .Term ∧ vt[flag.val]? = some .Bool) ∧
     (∀ tm tb, ssa.SsaInstr.RecvWait tm tb ∈ result.val →
-      (tm = none ∧ tb = none) ∨ ∃ d t, tm = some d ∧ tb = some t) := by
+      (tm = none ∧ tb = none) ∨ ∃ d t, tm = some d ∧ tb = some t) ∧
+    (∀ d bits, ssa.SsaInstr.ConstFloatBits d bits ∈ result.val → vt[d.val]? = some .F64) := by
   have setWe : ∀ (l : List ssa.SsaInstr) (k : Nat) (x : ssa.SsaInstr),
       WaitOnlyAtEnd l →
       (∀ (hk : k < l.length), (∀ tm tb, l[k] ≠ .RecvWait tm tb) → ∀ tm tb, x ≠ .RecvWait tm tb) →
@@ -364,15 +373,17 @@ private theorem remap_instrs_recv {vt : List ssa.ValType} {map : alloc.vec.Vec U
       (∀ msg flag, ssa.SsaInstr.RecvPeek msg flag ∈ state.1.val →
         vt[msg.val]? = some .Term ∧ vt[flag.val]? = some .Bool) ∧
       (∀ tm tb, ssa.SsaInstr.RecvWait tm tb ∈ state.1.val →
-        (tm = none ∧ tb = none) ∨ ∃ d t, tm = some d ∧ tb = some t))
+        (tm = none ∧ tb = none) ∨ ∃ d t, tm = some d ∧ tb = some t) ∧
+      (∀ d bits, ssa.SsaInstr.ConstFloatBits d bits ∈ state.1.val → vt[d.val]? = some .F64))
     (fun r =>
       WaitOnlyAtEnd r.val ∧
       (∀ msg flag, ssa.SsaInstr.RecvPeek msg flag ∈ r.val →
         vt[msg.val]? = some .Term ∧ vt[flag.val]? = some .Bool) ∧
       (∀ tm tb, ssa.SsaInstr.RecvWait tm tb ∈ r.val →
-        (tm = none ∧ tb = none) ∨ ∃ d t, tm = some d ∧ tb = some t))
-    ?_ ?_ _ _ ⟨hwe, hpeek, hwait⟩ run
-  · rintro ⟨cur, j⟩ next ⟨cwe, cpk, cwt⟩ step
+        (tm = none ∧ tb = none) ∨ ∃ d t, tm = some d ∧ tb = some t) ∧
+      (∀ d bits, ssa.SsaInstr.ConstFloatBits d bits ∈ r.val → vt[d.val]? = some .F64))
+    ?_ ?_ _ _ ⟨hwe, hpeek, hwait, hfc⟩ run
+  · rintro ⟨cur, j⟩ next ⟨cwe, cpk, cwt, cfc⟩ step
     simp only [ssa.verify.compact_and_mark_loops_core_loop1_loop0.body] at step
     split at step
     · obtain ⟨⟨si, back⟩, siAt, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -381,10 +392,11 @@ private theorem remap_instrs_recv {vt : List ssa.ValType} {map : alloc.vec.Vec U
       have hpr := set_instr_edge_recv_preserve
         (fun m f eq => cpk m f (eq ▸ List.getElem_mem inside))
         (fun tm tb eq => cwt tm tb (eq ▸ List.getElem_mem inside))
+        (fun d bits eq => cfc d bits (eq ▸ List.getElem_mem inside))
         edgeRun
       obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
-      refine ⟨?_, ?_, ?_⟩
+      refine ⟨?_, ?_, ?_, ?_⟩
       · change WaitOnlyAtEnd (cur.set j si').val
         rw [alloc.vec.Vec.set_val_eq]
         exact setWe cur.val j.val si' cwe (fun _ hn => set_instr_edge_notWait hn edgeRun)
@@ -399,7 +411,13 @@ private theorem remap_instrs_recv {vt : List ssa.ValType} {map : alloc.vec.Vec U
         rw [alloc.vec.Vec.set_val_eq] at mem
         rcases List.mem_or_eq_of_mem_set mem with old | eq
         · exact cwt tm tb old
-        · exact hpr.2 tm tb eq.symm
+        · exact hpr.2.1 tm tb eq.symm
+      · intro d bits mem
+        change ssa.SsaInstr.ConstFloatBits d bits ∈ (cur.set j si').val at mem
+        rw [alloc.vec.Vec.set_val_eq] at mem
+        rcases List.mem_or_eq_of_mem_set mem with old | eq
+        · exact cfc d bits old
+        · exact hpr.2.2 d bits eq.symm
     · cases Result.ok_injective step
   · rintro ⟨cur, j⟩ final kept step
     simp only [ssa.verify.compact_and_mark_loops_core_loop1_loop0.body] at step
@@ -416,17 +434,20 @@ theorem header_recv {vt : List ssa.ValType} {flag : Bool} {instrs : List ssa.Ssa
     (hpk : ∀ msg fl, ssa.SsaInstr.RecvPeek msg fl ∈ instrs →
       vt[msg.val]? = some .Term ∧ vt[fl.val]? = some .Bool)
     (hwt : ∀ tm tb, ssa.SsaInstr.RecvWait tm tb ∈ instrs →
-      (tm = none ∧ tb = none) ∨ ∃ d t, tm = some d ∧ tb = some t) :
+      (tm = none ∧ tb = none) ∨ ∃ d t, tm = some d ∧ tb = some t)
+    (hfc : ∀ d bits, ssa.SsaInstr.ConstFloatBits d bits ∈ instrs → vt[d.val]? = some .F64) :
     WaitOnlyAtEnd (BeamcProofs.Opt.Extracted.LiftCompaction.headerInstructions flag instrs) ∧
     (∀ msg fl, ssa.SsaInstr.RecvPeek msg fl ∈ BeamcProofs.Opt.Extracted.LiftCompaction.headerInstructions flag instrs →
       vt[msg.val]? = some .Term ∧ vt[fl.val]? = some .Bool) ∧
     (∀ tm tb, ssa.SsaInstr.RecvWait tm tb ∈ BeamcProofs.Opt.Extracted.LiftCompaction.headerInstructions flag instrs →
-      (tm = none ∧ tb = none) ∨ ∃ d t, tm = some d ∧ tb = some t) := by
+      (tm = none ∧ tb = none) ∨ ∃ d t, tm = some d ∧ tb = some t) ∧
+    (∀ d bits, ssa.SsaInstr.ConstFloatBits d bits ∈ BeamcProofs.Opt.Extracted.LiftCompaction.headerInstructions flag instrs →
+      vt[d.val]? = some .F64) := by
   unfold BeamcProofs.Opt.Extracted.LiftCompaction.headerInstructions
   split
   · split
-    · exact ⟨hwe, hpk, hwt⟩
-    · refine ⟨waitOnlyAtEnd_cons_notWait (by intro _ _ h; cases h) hwe, ?_, ?_⟩
+    · exact ⟨hwe, hpk, hwt, hfc⟩
+    · refine ⟨waitOnlyAtEnd_cons_notWait (by intro _ _ h; cases h) hwe, ?_, ?_, ?_⟩
       · intro msg fl mem
         rcases List.mem_cons.mp mem with h | rest
         · cases h
@@ -435,7 +456,11 @@ theorem header_recv {vt : List ssa.ValType} {flag : Bool} {instrs : List ssa.Ssa
         rcases List.mem_cons.mp mem with h | rest
         · cases h
         · exact hwt tm tb rest
-  · exact ⟨hwe, hpk, hwt⟩
+      · intro d bits mem
+        rcases List.mem_cons.mp mem with h | rest
+        · cases h
+        · exact hfc d bits rest
+  · exact ⟨hwe, hpk, hwt, hfc⟩
 
 private theorem header_mem_recvWait {flag : Bool} {instrs : List ssa.SsaInstr} {tm tb}
     (hm : ssa.SsaInstr.RecvWait tm tb ∈ BeamcProofs.Opt.Extracted.LiftCompaction.headerInstructions flag instrs) :
@@ -479,12 +504,13 @@ theorem compacted_recv {vt : List ssa.ValType} {source output : alloc.vec.Vec ss
     obtain rfl : result = final := Option.some.inj (atResult.symm.trans atR)
     have hsrc := rows k source.val[k] (List.getElem?_eq_getElem kSource)
     obtain ⟨_, _, instrsRun, termRun⟩ := remapped
-    obtain ⟨hwe, hpk, hwt⟩ := remap_instrs_recv hsrc.1
+    obtain ⟨hwe, hpk, hwt, hfc⟩ := remap_instrs_recv hsrc.1
       (fun m f hm => hsrc.2.1 m f hm)
-      (fun tm tb hm => (hsrc.2.2 tm tb hm).1)
+      (fun tm tb hm => (hsrc.2.2.1 tm tb hm).1)
+      (fun d bits hm => hsrc.2.2.2 d bits hm)
       instrsRun
-    obtain ⟨hwe', hpk', hwt'⟩ := header_recv hwe hpk hwt
-    refine ⟨?_, ?_, ?_⟩
+    obtain ⟨hwe', hpk', hwt', hfc'⟩ := header_recv hwe hpk hwt hfc
+    refine ⟨?_, ?_, ?_, ?_⟩
     · rw [instructions]; exact hwe'
     · intro msg fl hm; rw [instructions] at hm; exact hpk' msg fl hm
     · intro tm tb hm
@@ -533,13 +559,14 @@ theorem compacted_recv {vt : List ssa.ValType} {source output : alloc.vec.Vec ss
           _ _ hno' instrsRun
         exact hall tm tb (header_mem_recvWait hm)
       obtain ⟨tm0, tb0, hm0⟩ := hmOrig
-      obtain ⟨dst, args, hjump⟩ := (hsrc.2.2 tm0 tb0 hm0).2
+      obtain ⟨dst, args, hjump⟩ := (hsrc.2.2.1 tm0 tb0 hm0).2
       rw [hjump] at termRun
       unfold ssa.verify.remap_term at termRun
       obtain ⟨_, _, termRun⟩ := (bind_eq_ok _ _ _).mp termRun
       obtain ⟨dst', _, termRun⟩ := (bind_eq_ok _ _ _).mp termRun
       obtain hterm := Result.ok_injective termRun
       exact ⟨dst', args, by rw [shape, ← hterm]⟩
+    · intro d bits hm; rw [instructions] at hm; exact hfc' d bits hm
 
 theorem header_loose {flag : Bool} {instrs : List ssa.SsaInstr}
     (rows : ∀ ins ∈ instrs, NInstrLoose ins) :
@@ -719,6 +746,11 @@ theorem make_tuple_instr_notRecv {dst : ssa.ValId} {elems : alloc.vec.Vec ssa.Va
   obtain rfl := Result.ok_injective h
   exact And.intro (fun _ _ heq => by cases heq) (fun _ _ heq => by cases heq)
 
+theorem make_tuple_instr_notFloat {dst : ssa.ValId} {elems : alloc.vec.Vec ssa.ValId} {ins : ssa.SsaInstr}
+    (h : ssa.lift.make_tuple_instr dst elems = ok ins) :
+    ∀ d bits, ins ≠ .ConstFloatBits d bits := by
+  obtain rfl := Result.ok_injective h; intro _ _ heq; cases heq
+
 theorem tuple_element_instr {dst tuple : ssa.ValId} {idx : U32} {ins : ssa.SsaInstr}
     (h : ssa.lift.tuple_element_instr dst tuple idx = ok ins) : NInstrLoose ins := by
   obtain rfl := Result.ok_injective h; trivial
@@ -728,6 +760,11 @@ theorem tuple_element_instr_notRecv {dst tuple : ssa.ValId} {idx : U32} {ins : s
     (∀ msg flag, ins ≠ .RecvPeek msg flag) ∧ (∀ tm tb, ins ≠ .RecvWait tm tb) := by
   obtain rfl := Result.ok_injective h
   exact And.intro (fun _ _ heq => by cases heq) (fun _ _ heq => by cases heq)
+
+theorem tuple_element_instr_notFloat {dst tuple : ssa.ValId} {idx : U32} {ins : ssa.SsaInstr}
+    (h : ssa.lift.tuple_element_instr dst tuple idx = ok ins) :
+    ∀ d bits, ins ≠ .ConstFloatBits d bits := by
+  obtain rfl := Result.ok_injective h; intro _ _ heq; cases heq
 
 theorem cons_element_instr {dst list : ssa.ValId} {head : Bool} {ins : ssa.SsaInstr}
     (h : ssa.lift.cons_element_instr dst list head = ok ins) : NInstrLoose ins := by
@@ -740,6 +777,12 @@ theorem cons_element_instr_notRecv {dst list : ssa.ValId} {head : Bool} {ins : s
   unfold ssa.lift.cons_element_instr at h
   split at h <;> (obtain rfl := Result.ok_injective h; exact And.intro (fun _ _ heq => by cases heq) (fun _ _ heq => by cases heq))
 
+theorem cons_element_instr_notFloat {dst list : ssa.ValId} {head : Bool} {ins : ssa.SsaInstr}
+    (h : ssa.lift.cons_element_instr dst list head = ok ins) :
+    ∀ d bits, ins ≠ .ConstFloatBits d bits := by
+  unfold ssa.lift.cons_element_instr at h
+  split at h <;> (obtain rfl := Result.ok_injective h; intro _ _ heq; cases heq)
+
 theorem bitstring_create_instr_notRecv {dst : ssa.ValId} {args : alloc.vec.Vec ssa.ValId}
     {unit : U32} {fail1 : Option ssa.BlockId} {segs : alloc.vec.Vec ssa.BsSegment} {ins : ssa.SsaInstr}
     (h : ssa.lift.bitstring_create_instr dst args fail1 unit segs = ok ins) :
@@ -748,6 +791,14 @@ theorem bitstring_create_instr_notRecv {dst : ssa.ValId} {args : alloc.vec.Vec s
   obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain rfl := Result.ok_injective h
   exact And.intro (fun _ _ heq => by cases heq) (fun _ _ heq => by cases heq)
+
+theorem bitstring_create_instr_notFloat {dst : ssa.ValId} {args : alloc.vec.Vec ssa.ValId}
+    {unit : U32} {fail1 : Option ssa.BlockId} {segs : alloc.vec.Vec ssa.BsSegment} {ins : ssa.SsaInstr}
+    (h : ssa.lift.bitstring_create_instr dst args fail1 unit segs = ok ins) :
+    ∀ d bits, ins ≠ .ConstFloatBits d bits := by
+  unfold ssa.lift.bitstring_create_instr ssa.lift.result_primitive at h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain rfl := Result.ok_injective h; intro _ _ heq; cases heq
 
 theorem map_put_instr_notRecv {dst : ssa.ValId} {args : alloc.vec.Vec ssa.ValId}
     {fail1 : Option ssa.BlockId} {exact : Bool} {ins : ssa.SsaInstr}
@@ -758,6 +809,15 @@ theorem map_put_instr_notRecv {dst : ssa.ValId} {args : alloc.vec.Vec ssa.ValId}
   obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain rfl := Result.ok_injective h
   exact And.intro (fun _ _ heq => by cases heq) (fun _ _ heq => by cases heq)
+
+theorem map_put_instr_notFloat {dst : ssa.ValId} {args : alloc.vec.Vec ssa.ValId}
+    {fail1 : Option ssa.BlockId} {exact : Bool} {ins : ssa.SsaInstr}
+    (h : ssa.lift.map_put_instr dst args fail1 exact = ok ins) :
+    ∀ d bits, ins ≠ .ConstFloatBits d bits := by
+  unfold ssa.lift.map_put_instr ssa.lift.result_primitive at h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain rfl := Result.ok_injective h; intro _ _ heq; cases heq
 
 theorem comparison_instr_notRecv {dst : ssa.ValId} {op : ssa.CmpOp} {lhs rhs : ssa.ValId}
     {ins : ssa.SsaInstr}
@@ -770,12 +830,28 @@ theorem comparison_instr_notRecv {dst : ssa.ValId} {op : ssa.CmpOp} {lhs rhs : s
   obtain rfl := Result.ok_injective h
   exact And.intro (fun _ _ heq => by cases heq) (fun _ _ heq => by cases heq)
 
+theorem comparison_instr_notFloat {dst : ssa.ValId} {op : ssa.CmpOp} {lhs rhs : ssa.ValId}
+    {ins : ssa.SsaInstr}
+    (h : ssa.lift.comparison_instr dst op lhs rhs = ok ins) :
+    ∀ d bits, ins ≠ .ConstFloatBits d bits := by
+  unfold ssa.lift.comparison_instr at h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain rfl := Result.ok_injective h; intro _ _ heq; cases heq
+
 theorem effect_primitive_notRecv {op : ssa.PrimOp} {args : alloc.vec.Vec ssa.ValId}
     {fail1 : Option ssa.BlockId} {ins : ssa.SsaInstr}
     (h : ssa.lift.effect_primitive op args fail1 = ok ins) :
     (∀ msg flag, ins ≠ .RecvPeek msg flag) ∧ (∀ tm tb, ins ≠ .RecvWait tm tb) := by
   obtain rfl := Result.ok_injective h
   exact And.intro (fun _ _ heq => by cases heq) (fun _ _ heq => by cases heq)
+
+theorem effect_primitive_notFloat {op : ssa.PrimOp} {args : alloc.vec.Vec ssa.ValId}
+    {fail1 : Option ssa.BlockId} {ins : ssa.SsaInstr}
+    (h : ssa.lift.effect_primitive op args fail1 = ok ins) :
+    ∀ d bits, ins ≠ .ConstFloatBits d bits := by
+  obtain rfl := Result.ok_injective h; intro _ _ heq; cases heq
 
 theorem get_exception_instr_notRecv {«class» reason stack : ssa.ValId} {ins : ssa.SsaInstr}
     (h : ssa.lift.get_exception_instr «class» reason stack = ok ins) :
@@ -787,11 +863,25 @@ theorem get_exception_instr_notRecv {«class» reason stack : ssa.ValId} {ins : 
   obtain rfl := Result.ok_injective h
   exact And.intro (fun _ _ heq => by cases heq) (fun _ _ heq => by cases heq)
 
+theorem get_exception_instr_notFloat {«class» reason stack : ssa.ValId} {ins : ssa.SsaInstr}
+    (h : ssa.lift.get_exception_instr «class» reason stack = ok ins) :
+    ∀ d bits, ins ≠ .ConstFloatBits d bits := by
+  unfold ssa.lift.get_exception_instr at h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain rfl := Result.ok_injective h; intro _ _ heq; cases heq
+
 theorem constant_instr_notRecv {dst : ssa.ValId} {c : ssa.lift.TermConstant} {ins : ssa.SsaInstr}
     (h : ssa.lift.constant_instr dst c = ok ins) :
     (∀ msg flag, ins ≠ .RecvPeek msg flag) ∧ (∀ tm tb, ins ≠ .RecvWait tm tb) := by
   cases c <;> simp [ssa.lift.constant_instr] at h <;> subst h <;>
     exact And.intro (fun _ _ heq => by cases heq) (fun _ _ heq => by cases heq)
+
+theorem constant_instr_notFloat {dst : ssa.ValId} {c : ssa.lift.TermConstant} {ins : ssa.SsaInstr}
+    (h : ssa.lift.constant_instr dst c = ok ins) :
+    ∀ d bits, ins ≠ .ConstFloatBits d bits := by
+  cases c <;> simp [ssa.lift.constant_instr] at h <;> subst h <;> intro _ _ heq <;> cases heq
 
 theorem call_instr_notRecv {dst : ssa.ValId} {callee : ssa.lift.CallTarget}
     {args : alloc.vec.Vec ssa.ValId} {exc : Option ssa.BlockId} {ins : ssa.SsaInstr}
@@ -857,6 +947,19 @@ theorem bif_instr {dst m f : ssa.ValId} {args : alloc.vec.Vec ssa.ValId}
       obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain rfl := Result.ok_injective h; trivial)
 
+theorem call_instr_notFloat {dst : ssa.ValId} {callee : ssa.lift.CallTarget}
+    {args : alloc.vec.Vec ssa.ValId} {exc : Option ssa.BlockId} {ins : ssa.SsaInstr}
+    (h : ssa.lift.call_instr dst callee args exc = ok ins) :
+    ∀ d bits, ins ≠ .ConstFloatBits d bits := by
+  cases callee with
+  | Direct _ =>
+    unfold ssa.lift.call_instr at h; dsimp only at h
+    obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain rfl := Result.ok_injective h; intro _ _ heq; cases heq
+  | Closure _ | Import _ _ | Apply _ _ =>
+    unfold ssa.lift.call_instr at h; dsimp only at h
+    obtain rfl := Result.ok_injective h; intro _ _ heq; cases heq
+
 theorem bif_instr_notRecv {dst m f : ssa.ValId} {args : alloc.vec.Vec ssa.ValId}
     {fail1 : Option ssa.BlockId} {arith : Option ssa.lift.ArithmeticOp} {ins : ssa.SsaInstr}
     (h : ssa.lift.bif_instr dst m f args fail1 arith = ok ins) :
@@ -873,6 +976,20 @@ theorem bif_instr_notRecv {dst m f : ssa.ValId} {args : alloc.vec.Vec ssa.ValId}
       obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain rfl := Result.ok_injective h
       exact And.intro (fun _ _ heq => by cases heq) (fun _ _ heq => by cases heq))
+
+theorem bif_instr_notFloat {dst m f : ssa.ValId} {args : alloc.vec.Vec ssa.ValId}
+    {fail1 : Option ssa.BlockId} {arith : Option ssa.lift.ArithmeticOp} {ins : ssa.SsaInstr}
+    (h : ssa.lift.bif_instr dst m f args fail1 arith = ok ins) :
+    ∀ d bits, ins ≠ .ConstFloatBits d bits := by
+  unfold ssa.lift.bif_instr at h
+  cases arith with
+  | none => dsimp only at h; obtain rfl := Result.ok_injective h; intro _ _ heq; cases heq
+  | some op =>
+    cases op <;> (
+      dsimp only at h
+      obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain rfl := Result.ok_injective h; intro _ _ heq; cases heq)
 
 theorem get_exception_instr {«class» reason stack : ssa.ValId} {ins : ssa.SsaInstr}
     (h : ssa.lift.get_exception_instr «class» reason stack = ok ins) : NInstrLoose ins := by
@@ -1007,7 +1124,7 @@ theorem terminate_block_recv (self : FnLift) (t : ssa.SsaTerm)
         obtain rfl := Option.some.inj atK'
         have hrb := hrecv'.1 c.val self.blocks.val[c.val] (List.getElem?_eq_getElem inside)
         have hnoW := (hrecv'.2 c hcur).2 self.blocks.val[c.val] (List.getElem?_eq_getElem inside)
-        exact ⟨hrb.1, hrb.2.1, fun tm tb hm => absurd rfl (hnoW _ hm tm tb)⟩
+        exact ⟨hrb.1, hrb.2.1, fun tm tb hm => absurd rfl (hnoW _ hm tm tb), hrb.2.2.2⟩
       · rw [List.getElem?_set_ne (Ne.symm hkc)] at atK
         exact hrecv'.1 k blk atK
     · exfalso
@@ -1067,7 +1184,8 @@ namespace WorkerN
 
 theorem emit (self : FnLift) (ins : ssa.SsaInstr) (plain : NInstrLoose ins)
     (notPeek : ∀ msg flag, ins ≠ .RecvPeek msg flag := by intro _ _ h; cases h)
-    (notWait : ∀ tm tb, ins ≠ .RecvWait tm tb := by intro _ _ h; cases h) :
+    (notWait : ∀ tm tb, ins ≠ .RecvWait tm tb := by intro _ _ h; cases h)
+    (notFloat : ∀ d bits, ins ≠ .ConstFloatBits d bits := by intro _ _ h; cases h) :
     HoldsN (FnLift.emit self ins) NGoodLoose (NGoodLoose self) := by
   intro ⟨hok, hrecv⟩ out run
   unfold FnLift.emit at run
@@ -1113,7 +1231,7 @@ theorem emit (self : FnLift) (ins : ssa.SsaInstr) (plain : NInstrLoose ins)
           obtain rfl := Option.some.inj atK
           have hrb := hrecv'.1 c.val sb hsbAt
           have hnoW := (hrecv'.2 c (by rwa [← hc])).2 sb hsbAt
-          refine ⟨?_, ?_, ?_⟩
+          refine ⟨?_, ?_, ?_, ?_⟩
           · change WaitOnlyAtEnd v.val; rw [hv]
             exact waitOnlyAtEnd_append_notWait hrb.1 hnoW
           · intro msg flag mem
@@ -1124,8 +1242,13 @@ theorem emit (self : FnLift) (ins : ssa.SsaInstr) (plain : NInstrLoose ins)
           · intro tm tb mem
             change ssa.SsaInstr.RecvWait tm tb ∈ v.val at mem; rw [hv] at mem
             rcases List.mem_append.mp mem with old | new
-            · exact hrb.2.2 tm tb old
+            · exact hrb.2.2.1 tm tb old
             · exact absurd (List.mem_singleton.mp new).symm (notWait tm tb)
+          · intro d bits mem
+            change ssa.SsaInstr.ConstFloatBits d bits ∈ v.val at mem; rw [hv] at mem
+            rcases List.mem_append.mp mem with old | new
+            · exact hrb.2.2.2 d bits old
+            · exact absurd (List.mem_singleton.mp new).symm (notFloat d bits)
         · rw [List.getElem?_set_ne (Ne.symm hkc)] at atK
           exact hrecv'.1 k blk atK
       · intro c' hc'
@@ -1146,7 +1269,8 @@ theorem emit (self : FnLift) (ins : ssa.SsaInstr) (plain : NInstrLoose ins)
 theorem emit_in (self : FnLift) (b : U32) (ins : ssa.SsaInstr) (plain : NInstrLoose ins)
     (noWaitBefore : ∀ r, self.blocks.val[b.val]? = some r → ∀ i ∈ r.instrs.val, ∀ tm tb, i ≠ .RecvWait tm tb)
     (notPeek : ∀ msg flag, ins ≠ .RecvPeek msg flag := by intro _ _ h; cases h)
-    (notWait : ∀ tm tb, ins ≠ .RecvWait tm tb := by intro _ _ h; cases h) :
+    (notWait : ∀ tm tb, ins ≠ .RecvWait tm tb := by intro _ _ h; cases h)
+    (notFloat : ∀ d bits, ins ≠ .ConstFloatBits d bits := by intro _ _ h; cases h) :
     HoldsN (FnLift.emit_in self b ins) NGoodLoose (NGoodLoose self) := by
   intro ⟨okS, hrecv⟩ out run
   unfold FnLift.emit_in at run
@@ -1187,7 +1311,7 @@ theorem emit_in (self : FnLift) (b : U32) (ins : ssa.SsaInstr) (plain : NInstrLo
         obtain rfl := Option.some.inj atK
         have hrb := hrecv'.1 b.val row found
         have hnoW := noWaitBefore row found
-        refine ⟨?_, ?_, ?_⟩
+        refine ⟨?_, ?_, ?_, ?_⟩
         · change WaitOnlyAtEnd body.val; rw [hbody]
           exact waitOnlyAtEnd_append_notWait hrb.1 hnoW
         · intro msg flag mem
@@ -1198,8 +1322,13 @@ theorem emit_in (self : FnLift) (b : U32) (ins : ssa.SsaInstr) (plain : NInstrLo
         · intro tm tb mem
           change ssa.SsaInstr.RecvWait tm tb ∈ body.val at mem; rw [hbody] at mem
           rcases List.mem_append.mp mem with old | new
-          · exact hrb.2.2 tm tb old
+          · exact hrb.2.2.1 tm tb old
           · exact absurd (List.mem_singleton.mp new).symm (notWait tm tb)
+        · intro d bits mem
+          change ssa.SsaInstr.ConstFloatBits d bits ∈ body.val at mem; rw [hbody] at mem
+          rcases List.mem_append.mp mem with old | new
+          · exact hrb.2.2.2 d bits old
+          · exact absurd (List.mem_singleton.mp new).symm (notFloat d bits)
       · rw [List.getElem?_set_ne (Ne.symm hkb)] at atK
         exact hrecv'.1 k blk atK
     · intro c hc
@@ -1235,13 +1364,17 @@ theorem new_val (self : FnLift) (t : ssa.ValType) :
   refine ⟨?_, hrecv'.2⟩
   intro k blk atK
   have hrb := hrecv'.1 k blk atK
-  refine ⟨hrb.1, ?_, hrb.2.2⟩
-  intro msg flag mem
-  obtain ⟨hm, hf⟩ := hrb.2.1 msg flag mem
-  have hmlt : msg.val < self.val_types.val.length := (List.getElem?_eq_some_iff.mp hm).1
-  have hflt : flag.val < self.val_types.val.length := (List.getElem?_eq_some_iff.mp hf).1
-  exact ⟨by change vts.val[msg.val]? = some .Term; rw [hvts, List.getElem?_append_left hmlt]; exact hm,
-         by change vts.val[flag.val]? = some .Bool; rw [hvts, List.getElem?_append_left hflt]; exact hf⟩
+  refine ⟨hrb.1, ?_, hrb.2.2.1, ?_⟩
+  · intro msg flag mem
+    obtain ⟨hm, hf⟩ := hrb.2.1 msg flag mem
+    have hmlt : msg.val < self.val_types.val.length := (List.getElem?_eq_some_iff.mp hm).1
+    have hflt : flag.val < self.val_types.val.length := (List.getElem?_eq_some_iff.mp hf).1
+    exact ⟨by change vts.val[msg.val]? = some .Term; rw [hvts, List.getElem?_append_left hmlt]; exact hm,
+           by change vts.val[flag.val]? = some .Bool; rw [hvts, List.getElem?_append_left hflt]; exact hf⟩
+  · intro d bits mem
+    have hd := hrb.2.2.2 d bits mem
+    have hdlt : d.val < self.val_types.val.length := (List.getElem?_eq_some_iff.mp hd).1
+    change vts.val[d.val]? = some .F64; rw [hvts, List.getElem?_append_left hdlt]; exact hd
 
 theorem emit_constant (self : FnLift) (c : ssa.lift.TermConstant) :
     HoldsN (FnLift.emit_constant self c) (fun out => NGoodLoose out.2) (NGoodLoose self) := by
@@ -1256,7 +1389,9 @@ theorem emit_constant (self : FnLift) (c : ssa.lift.TermConstant) :
     cases c <;> simp [ssa.lift.constant_instr] at siRun <;> subst siRun <;> intro _ _ h <;> cases h
   have hnotWait : ∀ tm tb, si ≠ .RecvWait tm tb := by
     cases c <;> simp [ssa.lift.constant_instr] at siRun <;> subst siRun <;> intro _ _ h <;> cases h
-  exact emit s1 si (MadeN.constant_instr siRun) hnotPeek hnotWait ok1 _ emitRun
+  have hnotFloat : ∀ d bits, si ≠ .ConstFloatBits d bits := by
+    cases c <;> simp [ssa.lift.constant_instr] at siRun <;> subst siRun <;> intro _ _ h <;> cases h
+  exact emit s1 si (MadeN.constant_instr siRun) hnotPeek hnotWait hnotFloat ok1 _ emitRun
 
 theorem const_atom_g (self : FnLift) (g : U32) :
     HoldsN (FnLift.const_atom_g self g) (fun out => NGoodLoose out.2) (NGoodLoose self) := by
@@ -1292,7 +1427,8 @@ theorem new_block (self : FnLift) :
         | zero =>
           rw [hkn, List.getElem?_cons_zero] at atK
           obtain rfl := Option.some.inj atK
-          exact ⟨trivial, by intro _ _ h; simp [alloc.vec.Vec.new] at h, by intro _ _ h; simp [alloc.vec.Vec.new] at h⟩
+          exact ⟨trivial, by intro _ _ h; simp [alloc.vec.Vec.new] at h,
+            by intro _ _ h; simp [alloc.vec.Vec.new] at h, by intro _ _ h; simp [alloc.vec.Vec.new] at h⟩
         | succ _ => simp [hkn] at atK
     · intro c hc
       have hlt := (hrecv'.2 c hc).1
@@ -1337,7 +1473,7 @@ theorem terminate (self : FnLift) (t : ssa.SsaTerm) (plain : NTermLoose t) :
           obtain rfl := Option.some.inj atK'
           have hrb := hrecv'.1 c.val self.blocks.val[c.val] (List.getElem?_eq_getElem inside)
           have hnoW := (hrecv'.2 c hcur).2 self.blocks.val[c.val] (List.getElem?_eq_getElem inside)
-          exact ⟨hrb.1, hrb.2.1, fun tm tb hm => absurd rfl (hnoW _ hm tm tb)⟩
+          exact ⟨hrb.1, hrb.2.1, fun tm tb hm => absurd rfl (hnoW _ hm tm tb), hrb.2.2.2⟩
         · rw [List.getElem?_set_ne (Ne.symm hkc)] at atK
           exact hrecv'.1 k blk atK
       · exfalso
@@ -1590,6 +1726,31 @@ def narrowWorkerProof (action : Expr) : TacticM (Option Expr) := do
                 if ← isDefEq (← inferType cand) premise then
                   goal.mvarId!.assign cand
                   hit := true
+      if !hit then
+        let notFloatLemmas : Array Name := #[
+          ``MadeN.bif_instr_notFloat,
+          ``MadeN.make_tuple_instr_notFloat,
+          ``MadeN.tuple_element_instr_notFloat,
+          ``MadeN.cons_element_instr_notFloat,
+          ``MadeN.bitstring_create_instr_notFloat,
+          ``MadeN.map_put_instr_notFloat,
+          ``MadeN.comparison_instr_notFloat,
+          ``MadeN.effect_primitive_notFloat,
+          ``MadeN.get_exception_instr_notFloat,
+          ``MadeN.constant_instr_notFloat,
+          ``MadeN.call_instr_notFloat
+        ]
+        for ldecl in (← getLCtx) do
+          if hit || ldecl.isImplementationDetail then continue
+          let lty ← instantiateMVars ldecl.type
+          unless lty.isAppOfArity ``Eq 3 do continue
+          for lem in notFloatLemmas do
+            if hit then continue
+            let cand? ← try some <$> mkAppM lem #[ldecl.toExpr] catch _ => pure none
+            if let some cand := cand? then
+              if ← isDefEq (← inferType cand) premise then
+                goal.mvarId!.assign cand
+                hit := true
       setGoals saved2
       pure hit
     setGoals saved
@@ -1784,6 +1945,17 @@ macro_rules
     | (exact And.right (MadeN.map_put_instr_notRecv (by assumption)))
     | (exact And.left (MadeN.comparison_instr_notRecv (by assumption)))
     | (exact And.right (MadeN.comparison_instr_notRecv (by assumption)))
+    | (exact MadeN.bif_instr_notFloat (by assumption))
+    | (exact MadeN.make_tuple_instr_notFloat (by assumption))
+    | (exact MadeN.tuple_element_instr_notFloat (by assumption))
+    | (exact MadeN.cons_element_instr_notFloat (by assumption))
+    | (exact MadeN.bitstring_create_instr_notFloat (by assumption))
+    | (exact MadeN.map_put_instr_notFloat (by assumption))
+    | (exact MadeN.comparison_instr_notFloat (by assumption))
+    | (exact MadeN.get_exception_instr_notFloat (by assumption))
+    | (exact MadeN.constant_instr_notFloat (by assumption))
+    | (exact MadeN.call_instr_notFloat (by assumption))
+    | (exact MadeN.effect_primitive_notFloat (by assumption))
     | (intro _ _ h; cases h))
 
 private theorem new_block_spec {self after : FnLift} {t : ssa.BlockId}
@@ -1869,7 +2041,7 @@ theorem trampoline (self : FnLift) (input : LiftInput) (lab : U32) («at» : Usi
           rw [List.getElem?_set_self hlt] at atK
           obtain rfl := Option.some.inj atK
           have hrb := hrecv1'.1 t.val sb found
-          exact ⟨hrb.1, hrb.2.1, fun tm tb hm => absurd rfl (hnoW _ hm tm tb)⟩
+          exact ⟨hrb.1, hrb.2.1, fun tm tb hm => absurd rfl (hnoW _ hm tm tb), hrb.2.2.2⟩
         · rw [List.getElem?_set_ne (Ne.symm hkt)] at atK
           exact hrecv1'.1 k blk atK
       · intro c hc
@@ -1984,7 +2156,8 @@ theorem exc_edge (self : FnLift) (input : LiftInput) («at» : Usize) :
                 rw [hs2b] at hr
                 obtain rfl := Option.some.inj (hr.symm.trans hblk0)
                 rw [hempty0] at hi; cases hi
-              exact fun _ => (emit_in s2 t _ (by trivial) hnoWait2 (by intro _ _ h; cases h) (by intro _ _ h; cases h) ok2 _ emitRun).2 hfit3
+              exact fun _ => (emit_in s2 t _ (by trivial) hnoWait2 (by intro _ _ h; cases h) (by intro _ _ h; cases h)
+                (by intro _ _ h; cases h) ok2 _ emitRun).2 hfit3
           obtain ⟨r1, _, run⟩ := (bind_eq_ok _ _ _).mp run
           obtain ⟨cf1, cf1Run, run⟩ := (bind_eq_ok _ _ _).mp run
           cases r1 with
@@ -2020,8 +2193,8 @@ theorem exc_edge (self : FnLift) (input : LiftInput) («at» : Usize) :
                   rw [List.getElem?_set_self hlt] at atK
                   obtain rfl := Option.some.inj atK
                   have hrb := hrecv3.1 t.val sb found
-                  refine ⟨hrb.1, hrb.2.1, fun tm tb hm => ?_⟩
-                  exact ⟨(hrb.2.2 tm tb hm).1, _, _, rfl⟩
+                  refine ⟨hrb.1, hrb.2.1, fun tm tb hm => ?_, hrb.2.2.2⟩
+                  exact ⟨(hrb.2.2.1 tm tb hm).1, _, _, rfl⟩
                 · rw [List.getElem?_set_ne (Ne.symm hkt)] at atK
                   exact hrecv3.1 k blk atK
               · intro c hc
@@ -2196,7 +2369,7 @@ theorem branch_on (self : FnLift) (input : LiftInput) (cond : ssa.ValId) (fail_l
             obtain rfl := Option.some.inj atK'
             have hrb := hrecv1'.1 c.val s1.blocks.val[c.val] (List.getElem?_eq_getElem inside)
             have hnoW := (hrecv1'.2 c hcur).2 s1.blocks.val[c.val] (List.getElem?_eq_getElem inside)
-            exact ⟨hrb.1, hrb.2.1, fun tm tb hm => absurd rfl (hnoW _ hm tm tb)⟩
+            exact ⟨hrb.1, hrb.2.1, fun tm tb hm => absurd rfl (hnoW _ hm tm tb), hrb.2.2.2⟩
           · rw [List.getElem?_set_ne (Ne.symm hkc)] at atK
             exact hrecv1'.1 k blk atK
         · exfalso

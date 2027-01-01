@@ -1180,17 +1180,18 @@ theorem proj_recvMarkerUse : ProjOk ⟨176, BeamcProofs.Sim.BeamToSsa.LiftAdmit.
 
 /-! ### The certified build -/
 
-/-- **The projection of every opcode of `wideOps` except `bs_create_bin` (177)**, which
-`check_fragment` decides (`Fragment.InFragment.createBin`). -/
-theorem projects_wide : ∀ n ∈ wideOpcodes, n ≠ 177 → ProjOk ⟨n, wideShape n⟩ := by
-  intro n mem ne177
+/-- **The projection of every opcode of `wideOps` except `bs_create_bin` (177)** (which
+`check_fragment` decides via `Fragment.InFragment.createBin`) and the float opcodes `96..102`
+(`Fragment.InFragment.floats`, `FragmentShapes.float_lowers`). -/
+theorem projects_wide : ∀ n ∈ wideOpcodes, n ≠ 177 → n ∉ Fragment.floatOps → ProjOk ⟨n, wideShape n⟩ := by
+  intro n mem ne177 notFloat
   simp only [wideOpcodes, List.mem_cons, List.not_mem_nil, or_false] at mem
   rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact proj_typeTest (by simp [typeTestOpcodes])
   · exact proj_typeTest (by simp [typeTestOpcodes])
   · exact proj_typeTest (by simp [typeTestOpcodes])
@@ -1254,6 +1255,7 @@ theorem projects_wide : ∀ n ∈ wideOpcodes, n ≠ 177 → ProjOk ⟨n, wideSh
   · exact proj_recvMarkerClear
   · exact proj_recvMarkerReserve
   · exact proj_recvMarkerUse
+  iterate 7 exact absurd (by simp [Fragment.floatOps]) notFloat
   · exact proj_try
   · exact proj_tryEnd
   · exact proj_tryCase
@@ -1262,10 +1264,11 @@ theorem projects_wide : ∀ n ∈ wideOpcodes, n ≠ 177 → ProjOk ⟨n, wideSh
   · exact proj_isFunction2
 
 /-- Every instruction the certified build accepts other than `bs_create_bin` (177) has a proved projection. -/
-theorem projects_certified {ins : BeamInstr} (ne177 : ins.opcode.val ≠ 177) (h : Certified ins) : Projects ins := by
+theorem projects_certified {ins : BeamInstr} (ne177 : ins.opcode.val ≠ 177)
+    (notFloat : ins.opcode.val ∉ Fragment.floatOps) (h : Certified ins) : Projects ins := by
   rcases h with ⟨spec, mem, op, shape, _⟩ | ⟨mem, shape⟩
   · exact ⟨spec, projects_all spec mem, op, shape⟩
-  · exact ⟨⟨ins.opcode.val, wideShape ins.opcode.val⟩, projects_wide _ (wide_val mem) ne177, rfl, shape⟩
+  · exact ⟨⟨ins.opcode.val, wideShape ins.opcode.val⟩, projects_wide _ (wide_val mem) ne177 notFloat, rfl, shape⟩
 
 /-- **Every instruction of a certified module lowers** under the source front end, so every
 opcode group of `Fragment.InFragment` does. -/
@@ -1276,10 +1279,11 @@ theorem CompileSpec.groupLowers {raw : List (Slice Std.U8)} {target : BeamcCore.
     (litsTotal : ∀ k m, st.beam.modules.val[k]? = some m → ∀ i, i < m.literals.val.length →
       ∃ v, (moduleLiterals link st.beam.modules.val k)[i]? = some (some v))
     {i : Nat} {m : BeamModule} (hm : st.beam.modules.val[i]? = some m) (ops : List Nat)
-    (no177 : 177 ∉ ops) :
+    (no177 : 177 ∉ ops) (noFloat : ∀ op ∈ ops, op ∉ Fragment.floatOps) :
     Fragment.GroupLowers link m (moduleLiterals link st.beam.modules.val i) ops := by
   intro ctx hctx index ins insAt opMem pc hpc
   have ne177 : ins.opcode.val ≠ 177 := fun h => no177 (h ▸ opMem)
+  have notFloat : ins.opcode.val ∉ Fragment.floatOps := noFloat _ opMem
   have h := compiled.narrow
   rw [(CertMode.certified (mode := bm))] at h
   obtain ⟨_, _, t, ht, tge, -⟩ := Narrow.check_narrow_ok' h
@@ -1291,7 +1295,7 @@ theorem CompileSpec.groupLowers {raw : List (Slice Std.U8)} {target : BeamcCore.
     rw [← eq]
     exact (first_untabled_module_ok ht tge i hi).1
   exact lower_f0 hd hmd atomsIn tables (litsTotal i m hm) hctx insAt
-    (projects_certified ne177 (Narrow.CompileSpec.f0Instr compiled m mem ins (List.mem_of_getElem? insAt))) hpc
+    (projects_certified ne177 notFloat (Narrow.CompileSpec.f0Instr compiled m mem ins (List.mem_of_getElem? insAt))) hpc
 
 /-- **`DECODE-PROJ` in the certified build**: `check_narrow` (`first_wide_module`,
 `first_untabled_module`) gives the narrow check's table facts, so the reference front end projects
@@ -1314,7 +1318,8 @@ theorem CompileSpec.sourceProjects {raw : List (Slice Std.U8)} {target : BeamcCo
   have untabled := first_untabled_module_ok ht tge
   refine sourceProjects_narrow compiled linked prepared inFragment
     (fun m mem => ?_)
-    (fun m mem ins inside ne177 => projects_certified ne177 (Narrow.CompileSpec.f0Instr compiled m mem ins inside)) litsTotal (fun i j m m' hm hm' same => ?_)
+    (fun m mem ins inside ne177 notFloat =>
+      projects_certified ne177 notFloat (Narrow.CompileSpec.f0Instr compiled m mem ins inside)) litsTotal (fun i j m m' hm hm' same => ?_)
   · obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem mem
     exact (untabled i hi).1
   · obtain ⟨hi, rfl⟩ := List.getElem?_eq_some_iff.mp hm

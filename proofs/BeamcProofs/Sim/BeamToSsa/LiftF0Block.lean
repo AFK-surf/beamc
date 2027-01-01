@@ -121,7 +121,8 @@ theorem admitted_not_handler {ins : beam.BeamInstr} (h : LiftAdmit.Certified ins
     rcases mem with e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e |
       e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e |
       e | e | e | e | e | e | e | e | e | e | e | e |
-      e | e | e | e | e | e | e | e | e | e
+      e | e | e | e | e | e | e | e | e | e |
+      e | e | e | e | e | e | e
     all_goals
       try (rw [e]; decide)
       try exact absurd e nt.1

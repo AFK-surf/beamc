@@ -286,12 +286,13 @@ theorem primRowsNarrow_of_narrow {prog : beam.BeamProgram}
           (exc = none ∧ op = .GetException ∧ args.val = [] ∧ d.val.length = 3) ∨
           (op = .ReRaise ∧ d.val = [] ∧ args.val.length = 2) ∨
           (exc = none ∧ ∃ u segs, op = .BsCreateBin u segs ∧ BsCreateBinRowOk segs.val args.val.length) ∨
-          RecvPrimOk (alloc.vec.Vec.deref f.val_types) op d args exc := by
+          RecvPrimOk (alloc.vec.Vec.deref f.val_types) op d args exc ∨
+          FloatPrimOk (alloc.vec.Vec.deref f.val_types) op d args exc := by
   intro f fMem b bMem d op args exc mem
   rcases kept_prim (((check_narrow_ok narrow).2.1 f fMem b bMem).1 _ mem) with
     cmp | ⟨test, rfl, dst, dstsEq, typed⟩ | ⟨rfl, rfl, three, dst, dstsEq, typed⟩ |
     ⟨rfl | rfl | ⟨_, _, _, rfl⟩, rfl⟩ | ⟨rfl, _, rfl⟩ |
-    ⟨rfl, rfl, hargs, hd, _⟩ | hr | ⟨rfl, u, segs, rfl, hok⟩ | hrecv
+    ⟨rfl, rfl, hargs, hd, _⟩ | hr | ⟨rfl, u, segs, rfl, hok⟩ | hrecv | hflt
   · exact .inr (.inl cmp)
   · rw [Narrow.deref_val'] at typed
     exact .inr (.inr (.inl ⟨by rcases test with ⟨_, rfl⟩ | rfl | ⟨_, rfl⟩ | ⟨_, _, rfl⟩ | rfl <;> trivial,
@@ -309,16 +310,18 @@ theorem primRowsNarrow_of_narrow {prog : beam.BeamProgram}
   · exact .inr (.inr (.inr (.inr (.inl ⟨rfl, rfl, List.eq_nil_of_length_eq_zero hargs, hd⟩))))
   · exact .inr (.inr (.inr (.inr (.inr (.inl hr)))))
   · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨rfl, u, segs, rfl, hok⟩))))))
-  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr hrecv))))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl hrecv)))))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr hflt)))))))
 
 /-- **`PrimRows core`** (NIFSTART-EMIT and comparison rows) from the narrow check when no
-`GetException` / `ReRaise` / `BsCreateBin` row is present. -/
+`GetException` / `ReRaise` / `BsCreateBin` / receive / float row is present. -/
 theorem primRows_of_narrow {prog : beam.BeamProgram}
     (narrow : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ()))
     (noExc : ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ d op args exc,
       BeamcCore.Opt.ssa.SsaInstr.Prim d op args exc ∈ b.instrs.val →
         op ≠ .GetException ∧ op ≠ .ReRaise ∧ (∀ u segs, op ≠ .BsCreateBin u segs) ∧
-          ¬ RecvPrimOk (alloc.vec.Vec.deref f.val_types) op d args exc) :
+          ¬ RecvPrimOk (alloc.vec.Vec.deref f.val_types) op d args exc ∧
+          ¬ FloatPrimOk (alloc.vec.Vec.deref f.val_types) op d args exc) :
     ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ d op args exc,
       BeamcCore.Opt.ssa.SsaInstr.Prim d op args exc ∈ b.instrs.val →
         BeamcProofs.Opt.Extracted.CoreToFullSsa.NifStartQuery f (.Prim d op args exc) ∨
@@ -327,7 +330,7 @@ theorem primRows_of_narrow {prog : beam.BeamProgram}
           BeamcProofs.Opt.Extracted.CoreToFullSsa.MapOp op exc := by
   intro f fMem b bMem d op args exc mem
   rcases primRowsNarrow_of_narrow narrow f fMem b bMem d op args exc mem with
-    q | cmp | test | mp | ⟨_, hge, _, _⟩ | ⟨hrr, _, _⟩ | ⟨_, u, segs, hbs, _⟩ | hrecv
+    q | cmp | test | mp | ⟨_, hge, _, _⟩ | ⟨hrr, _, _⟩ | ⟨_, u, segs, hbs, _⟩ | hrecv | hflt
   · exact .inl q
   · exact .inr (.inl cmp)
   · exact .inr (.inr (.inl test))
@@ -335,7 +338,8 @@ theorem primRows_of_narrow {prog : beam.BeamProgram}
   · exact absurd hge (noExc f fMem b bMem d op args exc mem).1
   · exact absurd hrr (noExc f fMem b bMem d op args exc mem).2.1
   · exact absurd hbs ((noExc f fMem b bMem d op args exc mem).2.2.1 u segs)
-  · exact absurd hrecv (noExc f fMem b bMem d op args exc mem).2.2.2
+  · exact absurd hrecv (noExc f fMem b bMem d op args exc mem).2.2.2.1
+  · exact absurd hflt (noExc f fMem b bMem d op args exc mem).2.2.2.2
 
 /-- **`CmpTyped core`** from the narrow check (`cmp_row_ok`): every comparison row with no
 exception edge writes one `Bool` value. -/

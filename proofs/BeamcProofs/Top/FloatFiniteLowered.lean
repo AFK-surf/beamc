@@ -319,27 +319,4 @@ theorem programExt_lowOf_floatFinite {mode : Std.U64} [CertMode mode] {raw : Lis
   rw [hl] at hv
   exact hv
 
-/-- **A certified run's program boxes no float register**: no row of it is a `FloatBox`, the one `make_float` of
-beamrt with no check of its own (`prim.rs` `float_box`). -/
-theorem lowOf_noFloatBox {mode : Std.U64} [CertMode mode] {raw : List (Slice Std.U8)}
-    {target : Target} {witness : witness.ProgramWitness} {extra : Slice ssa.FuncId} {st : Stages}
-    (compiled : CompileSpec mode raw target witness extra st) :
-    ∀ f ∈ (lowOf st).functions.val, FunctionRows NoFloatBox f := by
-  have cert : certified mode = true := CertMode.certified
-  have hq : st.optimized = st.core := General.optimized_eq_core compiled.optimized cert
-  have narrow : BeamcCore.Lift.ssa.program.check_narrow st.beam st.core true = Result.ok (.Ok ()) := by
-    have h := compiled.narrow
-    rw [cert] at h
-    exact h
-  intro f hf
-  rw [General.lowOf_functions, General.fnsOf] at hf
-  obtain ⟨lf, hlf, rfl⟩ := List.mem_map.mp hf
-  refine lowered_all (p := st.optimized) written_noFloatBox (CertMode.lowerRt (mode := mode)) compiled.lowered ?_ lf hlf
-  rw [hq]
-  rintro g hg b hb i hi dsts args fail rfl
-  rcases Narrow.kept_prim (((Narrow.check_narrow_ok narrow).2.1 g hg b hb).1 _ hi) with
-    ⟨⟨_, e⟩, _⟩ | ⟨⟨_, e⟩ | e | ⟨_, e⟩ | ⟨_, _, e⟩ | e, _⟩ | ⟨_, e, _⟩ | ⟨e | e | ⟨_, _, _, e⟩, _⟩ | ⟨e, _⟩ | ⟨e, _, _⟩ | ⟨_, e, _⟩ | ⟨_, _, _, e, _⟩ |
-    ⟨_, ⟨⟨e | e⟩, _⟩ | ⟨⟨e | e | e⟩, _⟩ | ⟨e, _⟩ | ⟨e, _⟩⟩ <;>
-    simp_all
-
 end BeamcProofs.Top.FloatFiniteLowered
