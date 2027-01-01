@@ -2544,4 +2544,50 @@ theorem canSyncOfSyncWeak_of_relR
   | stop noNext prelude hq hmatch => exact hstop noNext prelude hq hmatch
   | erased pair hsrc hq pair' hrank => exact herased pair hsrc hq pair' hrank
 
+/-- Transfer `RelR.erased` across `drainState` when the source step commutes with `drainState`
+and both boundary `Pair`s preserve `drainState`. -/
+theorem relR_erased_drain
+    {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {folded : LiftGuard.SourceProgram} {lifted : LiftSsaExt.Program}
+    {rc : LiftResumable.ResumableCoverage core runtime folded lifted}
+    {s s' t : FullMachine.State World} {events : Trace}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (pairD : LiftResumable.Pair rc (drainState s pending w') (drainState t pending w'))
+    (hsrcD : LiftGuard.sourceStep runtime folded (drainState s pending w') =
+      .next events (drainState s' pending w'))
+    (hq : eraseInternalEvents events = [])
+    (pairD' : LiftResumable.Pair rc (drainState s' pending w') (drainState t pending w'))
+    (hrankD : LiftReverse.sourceRank folded (drainState s' pending w') <
+      LiftReverse.sourceRank folded (drainState s pending w')) :
+    LiftResumable.RelR rc 0 (drainState t pending w') (drainState s pending w') :=
+  .erased pairD hsrcD hq pairD' hrankD
+
+/-- **`hcsMid` at any `ResumableCoverage` built from `resumableSyncOf`**:
+directly wires `canSyncOfSyncWeak_of_relR` into `midHopSyncAt_of_syncWeak` once `RelR`
+admits `drainState` commutation at every `t` satisfying `AtSyncChain` (or a weaker `guard`). -/
+noncomputable def midHopSyncAt_of_relR_drain
+    {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {folded : LiftGuard.SourceProgram} {lifted : LiftSsaExt.Program}
+    {start booted landed : FullMachine.State World}
+    {waiting : FullMachine.State World → FullMachine.State World → Prop}
+    {prefixEvents : Trace}
+    (prefixSteps : Opt.Extracted.ProgramSimulation.Steps (LiftSsaExt.step runtime lifted)
+      booted prefixEvents landed)
+    (quiet : eraseInternalEvents prefixEvents = [])
+    (covered : JoinedCoveredSync runtime commutes drainPrefix core folded lifted start landed
+      (fun a b => LiftMixed.StatesAgree core lifted a b ∨ waiting a b))
+    {canSyncFolded : FullMachine.State World → Prop}
+    (hcs : ∀ {t s}, (resumableSyncOf prefixSteps quiet covered).simulation.related t s →
+      canSyncOfSyncWeak prefixSteps quiet covered t → canSyncFolded s) :
+    ResumableHopSyncAt runtime commutes drainPrefix
+      (canSyncOfSyncWeak prefixSteps quiet covered) canSyncFolded
+      (LiftSsaExt.step runtime lifted)
+      (LiftGuard.sourceStep runtime folded)
+      booted start :=
+  midHopSyncAt_of_syncWeak prefixSteps quiet covered hcs
+
 end BeamcProofs.Top.CutEndToEndSync
