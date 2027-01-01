@@ -159,4 +159,31 @@ theorem select_stops : FamilyStops .select := by
     | _ => cases family
   | _ => cases family
 
+/-- **G4 for the `select` family**, generalized to `ReachableDrain` + `notStuck`. -/
+theorem select_family_drain : FamilySitesDrain .select := by
+  intro World runtime core _ real lifted folded entry linkedEntry setting shape bifs clean exported safe _ s t s'
+    events instruction reached _ notStuck fetched family agree moves
+  rcases placed_or_piece_drain setting shape bifs clean exported safe reached notStuck agree fetched
+      (.inr (.inr (.inr (.inl family)))) with ⟨op, ⟨placed⟩⟩ | ⟨isBinary, -⟩
+  · exact select_opcodes.sites runtime core real lifted folded entry s t s' events instruction placed family moves
+  · rw [family] at isBinary
+    cases isBinary
+
+/-- **G5 for the `select` family**, generalized to `ReachableDrain` + `notStuck`. -/
+theorem select_stops_drain : FamilyStopsDrain .select := by
+  intro World runtime core _ real lifted folded entry linkedEntry _ _ _ _ _ _ _ s t instruction _ _ notStuck
+    fetched family _ noNext
+  exfalso
+  cases instruction with
+  | select x =>
+    have step := LiftGuard.source_fetch_select runtime folded s fetched
+    rcases select_runs_on runtime s x with stuck | ⟨events, s', next⟩
+    · exact notStuck (step.trans stuck)
+    · exact noNext events s' (step.trans next)
+  | reference f =>
+    cases f with
+    | exec op a w fl => cases op <;> cases family
+    | _ => cases family
+  | _ => cases family
+
 end BeamcProofs.Top.LiftSelectFamily

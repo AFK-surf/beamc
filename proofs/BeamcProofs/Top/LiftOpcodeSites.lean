@@ -338,19 +338,22 @@ theorem binary_lowered {ctx : Frontend.Context} {pc : Nat} {ins : beam.BeamInstr
 
 /-- **A reachable instruction of a `PlacedFamily` is placed, or is a later piece of a `bs_match`** (then it is in
 `binary`). -/
-theorem placed_or_piece {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core]
+/-- `placed_or_piece` generalized to `LiftCleanEntry.ReachableDrain` + `sourceStep s ≠ .stuck`. -/
+theorem placed_or_piece_drain {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core]
     {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     {entry s t : State World} {instruction : LiftGuard.SourceInstruction}
     (setting : Setting runtime core real lifted folded) (shape : ProgramShape real.beam)
     (bifs : LiftVisibleExports.BifFirstExactN real.link real.link.names) (clean : CleanEntry entry)
     (exported : TabledEntry folded entry) (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
-    (reached : Reachable (resumeStep (LiftGuard.sourceStep runtime folded)) entry s)
+    (reached : LiftCleanEntry.ReachableDrain (resumeStep (LiftGuard.sourceStep runtime folded)) entry s)
+    (notStuck : LiftGuard.sourceStep runtime folded s ≠ .stuck)
     (agree : StatesAgree core lifted s t) (fetched : folded.fetch s.frame.point = some instruction)
     (family : PlacedFamily (instrFamily instruction)) :
     (∃ op, Nonempty (PlacedAt runtime core real lifted folded entry s t op instruction)) ∨
       (instrFamily instruction = .binary ∧ Nonempty (MatchPiecePlacement core s.frame t.frame)) := by
   obtain ⟨uncaught, placed | label | ⟨piece, op, _, _, _, rfl, isPiece⟩⟩ :=
-    LiftCleanEntry.placed_or_piece placementPieces setting (caughtInv_reachable setting clean reached) agree fetched
+    LiftCleanEntry.placed_or_piece placementPieces setting
+      (LiftCleanEntry.caughtInv_reachableDrain setting clean reached) agree fetched
       (by rintro _ rfl; rcases family with h | h | h | h | h <;> cases h)
       (fun _ => ⟨(by rintro rfl; rcases family with h | h | h | h | h <;> cases h),
         (by rintro rfl; rcases family with h | h | h | h | h <;> cases h)⟩)
@@ -361,13 +364,26 @@ theorem placed_or_piece {World : Type} {runtime : Runtime World} {core : ssa.Ssa
       placementInsideAll runtime core real lifted folded s t _ setting site fetched
         (by rcases family with h | h | h | h | h <;> rw [h] <;> decide)
     obtain rfl := image_same image family
-    exact .inl ⟨_, ⟨⟨setting, shape, bifs, clean, exported, safe,
-      LiftCleanEntry.reachableDrain_of_reachable reached,
-      LiftCleanEntry.resumed_not_stuck safe reached, agree, uncaught, site, stop, stopAt,
-      within, ins, found, rfl, rest, lowered, fetched⟩⟩⟩
+    exact .inl ⟨_, ⟨⟨setting, shape, bifs, clean, exported, safe, reached, notStuck, agree, uncaught, site,
+      stop, stopAt, within, ins, found, rfl, rest, lowered, fetched⟩⟩⟩
   · have jumpFamily := pendingBlockLabel_family pendingDecodes setting label fetched
     rcases family with h | h | h | h | h <;> rw [h] at jumpFamily <;> cases jumpFamily
   · exact .inr ⟨isPiece.binary, piece⟩
+
+theorem placed_or_piece {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core]
+    {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    {entry s t : State World} {instruction : LiftGuard.SourceInstruction}
+    (setting : Setting runtime core real lifted folded) (shape : ProgramShape real.beam)
+    (bifs : LiftVisibleExports.BifFirstExactN real.link real.link.names) (clean : CleanEntry entry)
+    (exported : TabledEntry folded entry) (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
+    (reached : Reachable (resumeStep (LiftGuard.sourceStep runtime folded)) entry s)
+    (agree : StatesAgree core lifted s t) (fetched : folded.fetch s.frame.point = some instruction)
+    (family : PlacedFamily (instrFamily instruction)) :
+    (∃ op, Nonempty (PlacedAt runtime core real lifted folded entry s t op instruction)) ∨
+      (instrFamily instruction = .binary ∧ Nonempty (MatchPiecePlacement core s.frame t.frame)) :=
+  placed_or_piece_drain setting shape bifs clean exported safe
+    (LiftCleanEntry.reachableDrain_of_reachable reached)
+    (LiftCleanEntry.resumed_not_stuck safe reached) agree fetched family
 
 /-- **`FamilySites .arith` from its opcodes.** -/
 theorem arith_of_opcodes (each : ∀ op ∈ arithOpcodes, OpcodeSites .arith op) : FamilySites .arith := by

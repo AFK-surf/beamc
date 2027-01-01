@@ -186,4 +186,25 @@ theorem map_stops : FamilyStops .map := by
   · rw [family] at isBinary
     cases isBinary
 
+/-- **G4 for the `map` family**, generalized to `ReachableDrain` + `notStuck`. -/
+theorem map_family_drain : FamilySitesDrain .map := by
+  intro World runtime core _ real lifted folded entry linkedEntry setting shape bifs clean exported safe _ s t s'
+    events instruction reached _ notStuck fetched family agree moves
+  rcases placed_or_piece_drain setting shape bifs clean exported safe reached notStuck agree fetched
+      (.inr (.inr (.inl family))) with ⟨op, ⟨placed⟩⟩ | ⟨isBinary, -⟩
+  · exact map_opcodes.sites runtime core real lifted folded entry s t s' events instruction placed family moves
+  · rw [family] at isBinary
+    cases isBinary
+
+/-- **G5 for the `map` family**, generalized to `ReachableDrain` + `notStuck`. -/
+theorem map_stops_drain : FamilyStopsDrain .map := by
+  intro World runtime core _ real lifted folded entry linkedEntry setting shape bifs clean exported safe _ s t
+    instruction reached _ notStuck fetched family agree noNext
+  rcases placed_or_piece_drain setting shape bifs clean exported safe reached notStuck agree fetched
+      (.inr (.inr (.inl family))) with ⟨op, ⟨placed⟩⟩ | ⟨isBinary, -⟩
+  · exact map_opcodes.stops (.inr (.inr (.inl rfl))) runtime core real lifted folded entry s t instruction placed
+      family noNext
+  · rw [family] at isBinary
+    cases isBinary
+
 end BeamcProofs.Top.LiftMapFamily

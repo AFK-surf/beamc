@@ -118,6 +118,26 @@ def FamilySites (fam : Family) : Prop :=
       LiftGuard.sourceStep runtime folded s = .next events s' →
       ∃ width, LiftMixed.ContinuingSite runtime folded lifted core s t width
 
+/-- `FamilySites` generalized to `LiftCleanEntry.ReachableDrain` + `sourceStep s ≠ .stuck`
+(works under both deterministic `Reachable` and `Sync`-closed `ReachableSync`). -/
+def FamilySitesDrain (fam : Family) : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
+    (entry linkedEntry : State World),
+    Setting runtime core real lifted folded → ProgramShape real.beam →
+    LiftVisibleExports.BifFirstExactN real.link real.link.names → CleanEntry entry → TabledEntry folded entry →
+    SafeFrom (LiftGuard.sourceStep runtime folded) entry →
+    LiftMixed.StatesAgree core lifted entry linkedEntry →
+    ∀ (s t s' : State World) (events : Trace) (instruction : LiftGuard.SourceInstruction),
+      LiftCleanEntry.ReachableDrain (resumeStep (LiftGuard.sourceStep runtime folded)) entry s →
+      LiftCleanEntry.ReachableDrain (resumeStep (LiftSsaExt.step runtime lifted)) linkedEntry t →
+      LiftGuard.sourceStep runtime folded s ≠ .stuck →
+      folded.fetch s.frame.point = some instruction →
+      instrFamily instruction = fam →
+      LiftMixed.StatesAgree core lifted s t →
+      LiftGuard.sourceStep runtime folded s = .next events s' →
+      ∃ width, LiftMixed.ContinuingSite runtime folded lifted core s t width
+
 /-- **G4 from its families**: the `continuing` field of `LiftReverse.CoupledCoverage … e l`, for any pair `e`, `l`
 that the two programs reach from the booted entries, across suspensions too. -/
 theorem continuing_of_families (families : ∀ fam, FamilySites fam) {World : Type}

@@ -46,6 +46,25 @@ def FamilyStops (fam : Family) : Prop :=
       (∀ events s', LiftGuard.sourceStep runtime folded s ≠ .next events s') →
       LiftReverse.StopSite runtime lifted t (LiftGuard.sourceStep runtime folded s)
 
+/-- `FamilyStops` generalized to `LiftCleanEntry.ReachableDrain` + `sourceStep s ≠ .stuck`
+(works under both deterministic `Reachable` and `Sync`-closed `ReachableSync`). -/
+def FamilyStopsDrain (fam : Family) : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core] (real : RealLift core)
+    (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (entry linkedEntry : State World),
+    Setting runtime core real lifted folded → ProgramShape real.beam →
+    LiftVisibleExports.BifFirstExactN real.link real.link.names → CleanEntry entry → TabledEntry folded entry →
+    SafeFrom (LiftGuard.sourceStep runtime folded) entry →
+    StatesAgree core lifted entry linkedEntry →
+    ∀ (s t : State World) (instruction : LiftGuard.SourceInstruction),
+      LiftCleanEntry.ReachableDrain (resumeStep (LiftGuard.sourceStep runtime folded)) entry s →
+      LiftCleanEntry.ReachableDrain (resumeStep (LiftSsaExt.step runtime lifted)) linkedEntry t →
+      LiftGuard.sourceStep runtime folded s ≠ .stuck →
+      folded.fetch s.frame.point = some instruction →
+      instrFamily instruction = fam →
+      StatesAgree core lifted s t →
+      (∀ events s', LiftGuard.sourceStep runtime folded s ≠ .next events s') →
+      LiftReverse.StopSite runtime lifted t (LiftGuard.sourceStep runtime folded s)
+
 /-- **The G5 obligation of opcode `op` in family `fam`** (as `LiftOpcodeSites.OpcodeSites`). -/
 def OpcodeStops (fam : Family) (op : Nat) : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core] (real : RealLift core)

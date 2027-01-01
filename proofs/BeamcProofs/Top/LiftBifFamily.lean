@@ -50,4 +50,26 @@ theorem bif_stops : FamilyStops .bif := by
   · rw [family] at isBinary
     cases isBinary
 
+/-- **G4 for the `bif` family**, generalized to `ReachableDrain` + `notStuck`. -/
+theorem bif_family_drain : FamilySitesDrain .bif := by
+  intro World runtime core _ real lifted folded entry linkedEntry setting shape bifs clean exported safe _ s t s'
+    events instruction reached _ notStuck fetched family agree moves
+  rcases placed_or_piece_drain setting shape bifs clean exported safe reached notStuck agree fetched
+      (.inr (.inr (.inr (.inr family)))) with ⟨op, ⟨placed⟩⟩ | ⟨isBinary, -⟩
+  · exact OpcodeRuns.sites (op := op) (bif_opcodes op) runtime core real lifted folded entry s t s'
+      events instruction placed family moves
+  · rw [family] at isBinary
+    cases isBinary
+
+/-- **G5 for the `bif` family**, generalized to `ReachableDrain` + `notStuck`. -/
+theorem bif_stops_drain : FamilyStopsDrain .bif := by
+  intro World runtime core _ real lifted folded entry linkedEntry setting shape bifs clean exported safe _ s t
+    instruction reached _ notStuck fetched family agree noNext
+  rcases placed_or_piece_drain setting shape bifs clean exported safe reached notStuck agree fetched
+      (.inr (.inr (.inr (.inr family)))) with ⟨op, ⟨placed⟩⟩ | ⟨isBinary, -⟩
+  · exact OpcodeRuns.stops (op := op) (bif_opcodes op) (.inr (.inr (.inr rfl))) runtime core real
+      lifted folded entry s t instruction placed family noNext
+  · rw [family] at isBinary
+    cases isBinary
+
 end BeamcProofs.Top.LiftBifFamily
