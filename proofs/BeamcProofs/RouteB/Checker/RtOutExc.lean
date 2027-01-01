@@ -3161,6 +3161,7 @@ private theorem bar_res_step_uniq (R0 : Reads) (gcG : GcGrows)
   obtain ⟨_, _, _, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, al, bc0, sa0, hsr, hal, hpr, htr, hsm, hbf, hbc0, hsa0, hw⟩ := ht
   have hbr : psT.bar_res = br := by
     simpa [startP] using BeamcProofs.CertCheck.ResVal.walkRun_barRes hw
+  have hs_copy := hs
   obtain ⟨_, _, _, w1', ar3', st0', stM0', env', rd', lits', ar4', br', bf', trs', ar5, st3', psET, curET,
     tend, mem, ar6, st4, heap, st5, heap0, st0_s, st6, room, al', bc', sa', hsr', hal', hpr', htr', hsm', hbc', hsa', hbf', hloop, -, -, -, -, -, -, hpsS0⟩ := hs
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := BeamcProofs.CertCheck.CutWalk.startRun_det hsr' hsr
@@ -3182,8 +3183,8 @@ private theorem bar_res_step_uniq (R0 : Reads) (gcG : GcGrows)
     unfold CurRun; simpa [BeamcProofs.Ssa.deref_val] using crun
   have hpwS : psS0.bars.val.Pairwise (fun a b => a.step.val < b.step.val) := by
     rw [hpsS0]
-    exact bars_pairwise_lt sf wET rfl cr0 rfl
-  obtain ⟨s0, np0, nb0⟩ := srcStart_zero hs
+    exact bars_pairwise_lt sf wET rfl cr0 (by simp [startP])
+  obtain ⟨s0, np0, nb0⟩ := srcStart_zero hs_copy
   have hnd : (X.cert.paths.val[pi.val].pairs.val.map Prod.fst).Nodup := by
     rw [List.nodup_iff_injective_getElem]
     intro ⟨i1, hi1⟩ ⟨i2, hi2⟩ hij
@@ -5657,8 +5658,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 have hkept_ar : BeamcProofs.CertCheck.InArenaWalk.Kept (P.X g).abi.heap_reg ar st := by
                   have ht_ar : BeamcProofs.CertCheck.CutWalk.TgtAt (P.X g) pi ci ar0 w0 (i + 1)
                       (ar, st, cur, .Barrier step op imm args, false) psT lits :=
-                    ⟨hpc0, hpx0, hsg0, w10, ar30, st00, stM00, env0, rd0, ar40, br0, bf0, tr0, al0,
-                      hsr0, hal0, hpr0, htr0, hsm0, hbf0, .iter hw0 H.iter⟩
+                    ⟨hpc0, hpx0, hsg0, w10, ar30, st00, stM00, env0, rd0, ar40, br0, bf0, tr0, al0, bc0, sa0,
+                      hsr0, hal0, hpr0, htr0, hsm0, hbf0, hbc0, hsa0, .iter hw0 H.iter⟩
                   exact BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R0 CutStepGlue.gcGrows ht_ar
                     (.inr fun _ h => by cases h) H.facts
                 exact ⟨nk_ar, nst_ar, hcsr_ar,

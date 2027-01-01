@@ -1987,7 +1987,8 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
               F.call.lk F.call.lf F.call.stat F.edge.heap (by rw [eA]; exact al8) (by rw [eA]; exact hnoctx) hresR
               (fun j hj => by simpa [BeamcCore.Opt.ssa_sym.sym.NONE, BeamcCore.CertCheck.ssa_sym.sym.NONE] using nnR j hj)
               wordsR
-          obtain ⟨fz, hcoh', hfz⟩ := coh_barrier_nc CutStepGlue.gcGrows hA ct hlT ht' hpc hsg hi' hte' fa2' uq2 sia2 hstp hkA hnc hspA
+          obtain ⟨fz, hcoh', hfz⟩ := coh_barrier_nc CutStepGlue.gcGrows hA ct hlT ht' hpc hsg hi' hte' fa2' uq2
+            (by dsimp only [restart] at sia2; rw [h3of] at sia2; exact sia2) hstp hkA hnc hspA
             (G.chk ci' hsg) (by rw [eP]; exact M'.omem)
             (by rw [eA, eP]; intro x w h; exact BeamcProofs.CertCheck.CutFrame.heapView_literal M'.sep M'.osep h)
             memOpen (by
