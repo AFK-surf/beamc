@@ -2398,17 +2398,19 @@ fn apply_call(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s
     Ok(Op::Step(StepKind::Barrier { op, imm: Vec::new(), args, roots }, ws))
 }
 
-/// `CallRt ApplyMfa` at `pos` inside a `try/catch` handler: the resolver's failure jump and the
-/// `CallInd`'s `THE_NON_VALUE` check both branch to the same non-propagation handler label.
+/// `CallRt ApplyMfa` at `pos` inside a `try/catch` handler: the resolver's failure jump branches
+/// to a cold trampoline `l_rerr: MovRI cret, TERM_THE_NON_VALUE; Jmp l_chk` that converges at
+/// `Label(l_chk)` right before the `CallInd`'s `CmpRI cret, THE_NON_VALUE; Jcc Eq, h1` check
+/// into the non-propagation handler label `h1`.
 fn resolver_handler_call_at(p: &Prod, mf: &PhysMachFunction, pos: usize) -> bool {
-    if pos + 5 >= mf.ops.len() {
+    if pos + 6 >= mf.ops.len() {
         return false;
     }
     let cmp0_ok = match mf.ops[pos + 1] {
         MachOp::CmpRI { a, imm } => a == p.ri.cret && imm == 0,
         _ => false,
     };
-    let h1 = match mf.ops[pos + 2] {
+    let l_rerr = match mf.ops[pos + 2] {
         MachOp::Jcc { cond: Cond::Eq, label } => label,
         _ => NONE,
     };
@@ -2416,20 +2418,42 @@ fn resolver_handler_call_at(p: &Prod, mf: &PhysMachFunction, pos: usize) -> bool
         MachOp::CallInd { reg, .. } => reg == p.ri.cret,
         _ => false,
     };
-    let cmp1_ok = match mf.ops[pos + 4] {
+    let l_chk = match mf.ops[pos + 4] {
+        MachOp::Label(label) => label,
+        _ => NONE,
+    };
+    let cmp1_ok = match mf.ops[pos + 5] {
         MachOp::CmpRI { a, imm } => a == p.ri.cret && (imm as i64 as u64) == TERM_THE_NON_VALUE,
         _ => false,
     };
-    let h2 = match mf.ops[pos + 5] {
+    let h1 = match mf.ops[pos + 6] {
         MachOp::Jcc { cond: Cond::Eq, label } => label,
         _ => NONE,
+    };
+    let tramp_ok = if l_rerr != NONE && l_chk != NONE && (l_rerr as usize) < p.label_pos.len() {
+        let at = p.label_pos[l_rerr as usize];
+        if at != NOPOS && at + 2 < mf.ops.len() {
+            let mov_ok = match mf.ops[at + 1] {
+                MachOp::MovRI { dst, imm } => dst == p.ri.rets[0] && imm == TERM_THE_NON_VALUE,
+                _ => false,
+            };
+            let jmp_ok = match mf.ops[at + 2] {
+                MachOp::Jmp { label } => label == l_chk,
+                _ => false,
+            };
+            mov_ok && jmp_ok
+        } else {
+            false
+        }
+    } else {
+        false
     };
     let not_stub = match stub_at(p, mf, h1) {
         None => true,
         Some(_) => false,
     };
     let h1_is_cut = cut_of(p, h1) != NONE;
-    cmp0_ok && call_ok && cmp1_ok && h1 != NONE && h1 == h2 && h1_is_cut && !prop_block(p, mf, h1) && not_stub
+    cmp0_ok && call_ok && cmp1_ok && tramp_ok && h1 != NONE && h1_is_cut && !prop_block(p, mf, h1) && not_stub
 }
 
 /// Emits one `B_CALL_APPLY` barrier with `imm = [1]` (handler-edge mode) for a `try/catch`
@@ -3162,19 +3186,7 @@ fn jcc(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, 
     link(p, first, *prev, b);
     let c = cut_of(p, label);
     if c != NONE {
-        let handler_jcc = pos >= 5
-            && match mf.ops[pos - 5] {
-                MachOp::CallRt { sym: RtSym::ApplyMfa, .. } => resolver_handler_call_at(p, mf, pos - 5),
-                _ => false,
-            };
-        let then_id = if handler_jcc {
-            let clob = push_step(p, StepKind::Float, one(Write { loc: Loc::Reg(p.ri.cret as u32), val: NONE }))?;
-            let e = push_edge(p, mf, c, s)?;
-            p.steps[clob as usize].next = e;
-            clob
-        } else {
-            push_edge(p, mf, c, s)?
-        };
+        let then_id = push_edge(p, mf, c, s)?;
         if let StepKind::Branch { then_step, .. } = &mut p.steps[b as usize].kind {
             *then_step = then_id;
         }
@@ -5344,8 +5356,9 @@ mod tests {
             MachOp::MovRI { dst: ri.args[3], imm: 1 },
             MachOp::CallRt { sym: RtSym::ApplyMfa, safepoint: 0 },
             MachOp::CmpRI { a: ri.cret, imm: 0 },
-            MachOp::Jcc { cond: Cond::Eq, label: 1 },
+            MachOp::Jcc { cond: Cond::Eq, label: 2 },
             MachOp::CallInd { reg: ri.cret, safepoint: 1 },
+            MachOp::Label(3),
             MachOp::CmpRI { a: ri.cret, imm: nv as i32 },
             MachOp::Jcc { cond: Cond::Eq, label: 1 },
             MachOp::FrameExit { frame: 32 },
@@ -5354,6 +5367,9 @@ mod tests {
             MachOp::MovRI { dst: ri.cret, imm: 0 },
             MachOp::FrameExit { frame: 32 },
             MachOp::Ret,
+            MachOp::Label(2),
+            MachOp::MovRI { dst: ri.rets[0], imm: nv },
+            MachOp::Jmp { label: 3 },
         ];
         let slot = || MachSafepoint { line: 0, roots: Vec::new() };
         let m = mf(ops, 32, 1, alloc::vec![slot(), slot()]);
@@ -5378,11 +5394,7 @@ mod tests {
                 _ => None,
             })
             .expect("handler branch");
-        let clob = &seg.steps[br_then as usize];
-        assert!(matches!(clob.kind, StepKind::Float));
-        assert_eq!(clob.writes, alloc::vec![Write { loc: Loc::Reg(ri.cret as u32), val: NONE }]);
-        assert_ne!(clob.next, NONE);
-        assert!(matches!(seg.steps[clob.next as usize].kind, StepKind::End));
+        assert!(matches!(seg.steps[br_then as usize].kind, StepKind::End));
     }
 
     #[test]
