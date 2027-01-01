@@ -590,7 +590,7 @@ theorem notCut_macro
       obtain ⟨_, -, -, hcond⟩ := hhj
       obtain ⟨q', -, hmv⟩ := BeamcProofs.RouteB.Checker.BranchHopOf.step_jccTaken
         (by rw [f2]; exact hops) hjcc_op hcond hst2
-      rw [hmv]; rfl
+      rw [hmv]
     rw [hk'3] at na
     exact na (.inr (.inr (.inr (.inr ⟨j + 2, by omega, hhj, hfl⟩))))
   have hk' : k' = j + 1 := by
