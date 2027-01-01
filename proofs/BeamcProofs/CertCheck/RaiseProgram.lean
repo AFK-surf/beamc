@@ -195,9 +195,7 @@ def fCert : BeamcCore.Opt.certfmt.Cert where
   cut := {
     cuts := vec [(0#u32, 0#u32)]
     paths := vec [
-      { g_blocks := vec [0#u32], g_arms := vec [0#u32], f_blocks := vec [0#u32, 1#u32], f_arms := vec [0#u32, 0#u32],
-        «end» := .Exit },
-      { g_blocks := vec [0#u32], g_arms := vec [1#u32], f_blocks := vec [0#u32, 1#u32], f_arms := vec [0#u32, 0#u32],
+      { g_blocks := vec [0#u32], g_arms := vec [], f_blocks := vec [0#u32, 1#u32], f_arms := vec [0#u32, 0#u32],
         «end» := .Exit }]
     inv := vec [{ eqs := vec [], facts := vec [] }]
     pure := vec [] }
@@ -205,10 +203,8 @@ def fCert : BeamcCore.Opt.certfmt.Cert where
     { BeamcProofs.CertCheck.Witness.contract with
     mach_locs := vec [(.Reg 3#u32, .EntryWord 3#u32), (.Reg 5#u32, .EntryWord 5#u32), (.Reg 7#u32, .Val 0#u8 (.Val 0#u32)), (.Reg 12#u32, .EntryWord 12#u32)] }]
   paths := vec [
-    { pairs := vec [(12#u32, 2#u32)], decisions := vec [], tgt_decisions := vec [],
-      infeasible_fact := none32, word_premises := vec [.TgtLit 3#u32 true], derive_steps := vec [] },
-    { pairs := vec [(23#u32, 2#u32)], decisions := vec [], tgt_decisions := vec [],
-      infeasible_fact := none32, word_premises := vec [.TgtLit 3#u32 false], derive_steps := vec [] }]
+    { pairs := vec [(11#u32, 2#u32)], decisions := vec [], tgt_decisions := vec [],
+      infeasible_fact := none32, word_premises := vec [], derive_steps := vec [] }]
   cut_rank := vec [1#u32]
 
 def certs : Slice BeamcCore.Opt.certfmt.Cert := Slice.from [gCert, fCert] (by scalar_tac)

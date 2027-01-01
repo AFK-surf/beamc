@@ -18,20 +18,20 @@ set_option maxHeartbeats 3000000
 set_option cbv.maxSteps 20000000
 
 theorem path0_ok_32 (h : System.Platform.numBits = 32) :
-    certcheck_mach.path_check.path fAr0 fSsa fSegs fCert 0#usize 0#usize bifs abi 33#u64 =
-      ok (0#u8, fAr1, 41#u64) := by
+    certcheck_mach.path_check.path fAr0 fSsa fSegs fCert 0#usize 0#usize bifs abi 21#u64 =
+      ok (0#u8, fAr1, 28#u64) := by
   conv_lhs => cbv
   first | done | rfl
 
 theorem path0_ok_64 (h : System.Platform.numBits = 64) :
-    certcheck_mach.path_check.path fAr0 fSsa fSegs fCert 0#usize 0#usize bifs abi 33#u64 =
-      ok (0#u8, fAr1, 41#u64) := by
+    certcheck_mach.path_check.path fAr0 fSsa fSegs fCert 0#usize 0#usize bifs abi 21#u64 =
+      ok (0#u8, fAr1, 28#u64) := by
   conv_lhs => cbv
   first | done | rfl
 
 theorem path0_ok :
-    certcheck_mach.path_check.path fAr0 fSsa fSegs fCert 0#usize 0#usize bifs abi 33#u64 =
-      ok (0#u8, fAr1, 41#u64) :=
+    certcheck_mach.path_check.path fAr0 fSsa fSegs fCert 0#usize 0#usize bifs abi 21#u64 =
+      ok (0#u8, fAr1, 28#u64) :=
   System.Platform.numBits_eq.elim path0_ok_32 path0_ok_64
 
 end BeamcProofs.CertCheck.RaiseProgram.F

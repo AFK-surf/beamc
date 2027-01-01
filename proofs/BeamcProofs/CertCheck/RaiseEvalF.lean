@@ -1,5 +1,4 @@
 import BeamcProofs.CertCheck.RaisePathF0
-import BeamcProofs.CertCheck.RaisePathF1
 
 /-!
 # `check_function_cut` accepts `f` of `RaiseProgram` (`CUT-WITNESS`; P1)
@@ -78,35 +77,27 @@ attribute [local cbv_opaque] certcheck_mach.path_check.path
 
 theorem listed_ok_32 (h : System.Platform.numBits = 32) :
     certcheck_mach.path_check.check_mach_listed fAr0 fSsa vals fSegs fCert abi =
-      ok (0#u8, fAr2) := by
+      ok (0#u8, fAr1) := by
   have h0 := path0_ok
-  have h1 := path1_ok
   conv at h0 => lhs; cbv
-  conv at h1 => lhs; cbv
   conv_lhs => cbv
   step_by h0
-  conv_lhs => cbv
-  step_by h1
   conv_lhs => cbv
   first | done | rfl
 
 theorem listed_ok_64 (h : System.Platform.numBits = 64) :
     certcheck_mach.path_check.check_mach_listed fAr0 fSsa vals fSegs fCert abi =
-      ok (0#u8, fAr2) := by
+      ok (0#u8, fAr1) := by
   have h0 := path0_ok
-  have h1 := path1_ok
   conv at h0 => lhs; cbv
-  conv at h1 => lhs; cbv
   conv_lhs => cbv
   step_by h0
-  conv_lhs => cbv
-  step_by h1
   conv_lhs => cbv
   first | done | rfl
 
 theorem listed_ok :
     certcheck_mach.path_check.check_mach_listed fAr0 fSsa vals fSegs fCert abi =
-      ok (0#u8, fAr2) :=
+      ok (0#u8, fAr1) :=
   System.Platform.numBits_eq.elim listed_ok_32 listed_ok_64
 
 end Listed
@@ -115,7 +106,7 @@ section Facts
 attribute [local cbv_opaque] alloc.vec.Vec.resize
 
 theorem keys_ok_32 (h : System.Platform.numBits = 32) :
-    certcheck_mach.val_keys_distinct fAr2 =
+    certcheck_mach.val_keys_distinct fAr1 =
       ok true := by
   obtain ⟨rest, p, hb⟩ := bitmap_new5 16385#usize (by scalar_tac)
   conv at hb => lhs; cbv
@@ -124,7 +115,7 @@ theorem keys_ok_32 (h : System.Platform.numBits = 32) :
   conv_lhs => cbv
 
 theorem keys_ok_64 (h : System.Platform.numBits = 64) :
-    certcheck_mach.val_keys_distinct fAr2 =
+    certcheck_mach.val_keys_distinct fAr1 =
       ok true := by
   obtain ⟨rest, p, hb⟩ := bitmap_new5 16385#usize (by scalar_tac)
   conv at hb => lhs; cbv
@@ -133,14 +124,14 @@ theorem keys_ok_64 (h : System.Platform.numBits = 64) :
   conv_lhs => cbv
 
 theorem keys_ok :
-    certcheck_mach.val_keys_distinct fAr2 =
+    certcheck_mach.val_keys_distinct fAr1 =
       ok true :=
   System.Platform.numBits_eq.elim keys_ok_32 keys_ok_64
 
 attribute [local cbv_opaque] certcheck_mach.val_keys_distinct
 
 theorem facts_ok_32 (h : System.Platform.numBits = 32) :
-    certcheck_mach.arena_facts_ok fAr2 =
+    certcheck_mach.arena_facts_ok fAr1 =
       ok true := by
   obtain ⟨rest, p, hb⟩ := bitmap_new5 16385#usize (by scalar_tac)
   have hv := keys_ok
@@ -153,7 +144,7 @@ theorem facts_ok_32 (h : System.Platform.numBits = 32) :
   first | done | rfl
 
 theorem facts_ok_64 (h : System.Platform.numBits = 64) :
-    certcheck_mach.arena_facts_ok fAr2 =
+    certcheck_mach.arena_facts_ok fAr1 =
       ok true := by
   obtain ⟨rest, p, hb⟩ := bitmap_new5 16385#usize (by scalar_tac)
   have hv := keys_ok
@@ -166,7 +157,7 @@ theorem facts_ok_64 (h : System.Platform.numBits = 64) :
   first | done | rfl
 
 theorem facts_ok :
-    certcheck_mach.arena_facts_ok fAr2 =
+    certcheck_mach.arena_facts_ok fAr1 =
       ok true :=
   System.Platform.numBits_eq.elim facts_ok_32 facts_ok_64
 
@@ -177,7 +168,7 @@ attribute [local cbv_opaque] certcheck_mach.path_check.check_mach_listed certche
 
 theorem check_ok_32 (h : System.Platform.numBits = 32) :
     certcheck_mach.path_check.check_mach fAr0 fSsa vals fSegs fCert abi =
-      ok (0#u8, fAr2) := by
+      ok (0#u8, fAr1) := by
   have h0 := listed_ok
   have h1 := facts_ok
   conv at h0 => lhs; cbv
@@ -191,7 +182,7 @@ theorem check_ok_32 (h : System.Platform.numBits = 32) :
 
 theorem check_ok_64 (h : System.Platform.numBits = 64) :
     certcheck_mach.path_check.check_mach fAr0 fSsa vals fSegs fCert abi =
-      ok (0#u8, fAr2) := by
+      ok (0#u8, fAr1) := by
   have h0 := listed_ok
   have h1 := facts_ok
   conv at h0 => lhs; cbv
@@ -205,7 +196,7 @@ theorem check_ok_64 (h : System.Platform.numBits = 64) :
 
 theorem check_ok :
     certcheck_mach.path_check.check_mach fAr0 fSsa vals fSegs fCert abi =
-      ok (0#u8, fAr2) :=
+      ok (0#u8, fAr1) :=
   System.Platform.numBits_eq.elim check_ok_32 check_ok_64
 
 end Check
