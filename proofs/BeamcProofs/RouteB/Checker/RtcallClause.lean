@@ -737,8 +737,8 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
               | none =>
                 have e' := Result.ok_injective hcl_eq; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
               | some i1 =>
-                by_cases h0 : i1 = 0#uscalar
-                · subst h0
+                match i1 with
+                | 0#uscalar =>
                   obtain ⟨i2, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
                   obtain ⟨⟨a, ar1⟩, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
                   obtain ⟨i3, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
@@ -755,16 +755,31 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
                   obtain ⟨args2, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
                   obtain ⟨⟨i5, ar6⟩, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
                   obtain ⟨args3, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                  obtain ⟨i6, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
                   obtain ⟨v, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
                   have e' := Result.ok_injective hcl_eq; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
-                · by_cases h1 : i1 = 1#uscalar
-                  · subst h1
-                    have e' := Result.ok_injective (by simpa using hcl_eq); simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
-                  · have e' : ok (core.result.Result.Err mach_verify.segprod.ERR_BIFCMP_EXACT, cl.pB, cl.arB, cl.sp,
-                        cl.onPath, cl.first, cl.prev, cl.sub) = ok (cl.r, cl.pA, cl.arA, cl.sp', cl.onPath',
-                        cl.first', cl.prev', cl.sub') := by
-                      simpa [h0, h1] using hcl_eq
-                    have e'' := Result.ok_injective e'; simp only [Prod.mk.injEq] at e''; rw [← e''.2.1]
+                | 1#uscalar =>
+                  obtain ⟨i2, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                  obtain ⟨⟨a, ar1⟩, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                  obtain ⟨i3, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                  obtain ⟨⟨b, ar2⟩, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                  obtain ⟨⟨e0, ar3⟩, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                  obtain ⟨cret, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                  obtain ⟨s, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                  obtain ⟨⟨ws, ar4⟩, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                  obtain ⟨n0, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                  obtain ⟨⟨i4, ar5⟩, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                  obtain ⟨⟨w0, back⟩, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                  obtain ⟨args, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                  obtain ⟨args1, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                  obtain ⟨args2, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                  obtain ⟨⟨i5, ar6⟩, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                  obtain ⟨args3, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                  obtain ⟨i6, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                  obtain ⟨v, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                  have e' := Result.ok_injective hcl_eq; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
+                | _ =>
+                  have e' := Result.ok_injective hcl_eq; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
             | _ =>
               unfold mach_verify.segprod.one_op at e
               dsimp only at e
