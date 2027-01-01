@@ -2676,7 +2676,7 @@ theorem fullSsa_execTerm_pure_drain
     cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
     | none => simp [hargs] at hnext
     | some vals =>
-      simp only [hargs] at hnext ⊢
+      simp only [show (drainState s pending w').frame.regs = s.frame.regs from rfl, hargs] at hnext ⊢
       by_cases hacc : CallRep.acceptsAll params vals = true
       · simp only [hacc, ↓reduceIte, FullMachine.callLocal, FullMachine.State.charge,
           FullMachine.enterCall, drainState] at hnext ⊢
@@ -2698,8 +2698,7 @@ theorem fullSsa_execTerm_pure_drain
       cases hs : s.stack with
       | nil => simp [hs] at hnext
       | cons cont rest =>
-        simp only [show (drainState s pending w').stack = s.stack from rfl,
-          hs, drainState] at hnext ⊢
+        simp only [hs, drainState] at hnext ⊢
         cases hw : cont.frame.regs.writeMany (cont.workerDsts.getD [cont.dst]) [val] with
         | none => simp [hw] at hnext
         | some regs =>
@@ -2718,8 +2717,7 @@ theorem fullSsa_execTerm_pure_drain
         | nil => simp [hs] at hnext
         | cons v vs => cases vs <;> simp [hs] at hnext
       | cons cont rest =>
-        simp only [show (drainState s pending w').stack = s.stack from rfl,
-          hs, drainState] at hnext ⊢
+        simp only [hs, drainState] at hnext ⊢
         cases hw : cont.frame.regs.writeMany (cont.workerDsts.getD [cont.dst]) vals with
         | none => simp [hw] at hnext
         | some regs =>
