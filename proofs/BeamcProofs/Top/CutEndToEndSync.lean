@@ -2354,18 +2354,32 @@ theorem hdiv_of_followedCut_run
       MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime := by
     unfold RouteB.Checker.CutWholeRuns.edgeW
     rw [harch, hprog, htbl, hruntime]
-  have hlow : lowCut P.runtime P.prog.f0Adm drainPrefix P.code =
-      lowCut model.runtime P.prog.f0Adm drainPrefix P.code := by
-    rw [hruntime]
-  have hlow' : lowCut model.runtime P.prog.f0Adm drainPrefix P.code =
-      lowCut model.runtime i.prog.f0Adm drainPrefix P.code := by
-    rw [hprog]
-  exact hdiv_of_boundariesCut_oweW outer rel0 hguard
-    (fun τ _ => by
-      have h := mkBound_of_macroFactsCut F mf (hedge ▸ τ)
-      rw [hedge] at h
-      exact h)
-    hflushOuter
-    (fun τ k y o hk hat => hflushOwe (hedge ▸ τ) k y o hk (by simpa [hedge] using hat))
+  have hmk : ∀ (τ : Traj (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime) s0),
+      τ.len = none →
+      Σ (D : RouteB.Checker.FollowCut.BoundariesCut
+          (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime)
+          (Ends i.arch i.abi i.prog (i.tbl World))
+          (lowCut model.runtime P.prog.f0Adm drainPrefix P.code)
+          (fun s last final => CutCompose.low model.runtime P.code s = .done last final) σ0 τ),
+        PLift (RouteB.Checker.FollowCutRuns.MacroStepsCut D) := by
+    intro τ _
+    have h := mkBound_of_macroFactsCut F mf (hedge.symm ▸ τ)
+    rw [hedge, harch, hprog, htbl, hruntime] at h
+    exact h
+  have hfo : ∀ (τ : Traj (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime) s0)
+      (k : Nat → Nat) (y o : Nat → Trace),
+      (∀ j, k j < k (j + 1)) →
+      (∀ j, eraseInternalEvents (runEvents τ.ev (k j)) =
+        eraseInternalEvents (Opt.FullPassSound.accumulated y j ++ o j)) →
+      ∀ j, ∃ d, eraseInternalEvents (o j) <+:
+        eraseInternalEvents (Opt.FullPassSound.accumulated (fun r => y (j + r)) d) := by
+    intro τ k y o hk hat
+    exact hflushOwe (hedge.symm ▸ τ) k y o hk (by
+      intro j
+      have hev : (hedge.symm ▸ τ : Traj (RouteB.Checker.CutWholeRuns.edgeW P i.abi) s0).ev = τ.ev := by
+        cases hedge; rfl
+      rw [hev]
+      exact hat j)
+  exact hdiv_of_boundariesCut_oweW outer rel0 hguard hmk hflushOuter hfo
 
 end BeamcProofs.Top.CutEndToEndSync
