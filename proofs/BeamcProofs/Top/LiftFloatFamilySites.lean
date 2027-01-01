@@ -504,10 +504,18 @@ def FloatOutcomes : Prop :=
       LiftGuard.sourceStep runtime folded s ≠ .stuck →
       ExecOutcome runtime folded lifted core s t
 
-/-- The F3 float instructions continue or raise, on both sides alike. -/
-theorem float_family_outcomes : FloatOutcomes := by
-  intro World runtime core _ real lifted folded entry setting fits clean s t instruction reached
-    fetched float agree moves
+/-- The F3 float instructions continue or raise, given only `CaughtInv` (works under both
+deterministic `Reachable` and `Sync`-closed `ReachableSync`). -/
+theorem float_family_outcomes_inv {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core]
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
+    (setting : Setting runtime core real lifted folded) (fits : PlainBytecode real.beam)
+    (s t : State World) (instruction : LiftGuard.SourceInstruction)
+    (inv : LiftCaughtAtHead.CaughtInv folded s)
+    (fetched : folded.fetch s.frame.point = some instruction)
+    (float : FloatSource instruction)
+    (agree : StatesAgree core lifted s t)
+    (moves : LiftGuard.sourceStep runtime folded s ≠ .stuck) :
+    ExecOutcome runtime folded lifted core s t := by
   have family := floatSource_family float
   obtain ⟨op, a, w, fl, rfl, notBinary⟩ : ∃ op a w fl, instruction = .reference (.exec op a w fl) ∧
       primFamily op ≠ .binary := by
@@ -521,7 +529,7 @@ theorem float_family_outcomes : FloatOutcomes := by
       | _ => exact False.elim float
     | _ => exact False.elim float
   obtain ⟨uncaught, active⟩ :=
-    placed_at_exec placementPieces setting (caughtInv_reachable setting clean reached) agree fetched notBinary
+    placed_at_exec placementPieces setting inv agree fetched notBinary
   rcases active with placed | label
   · obtain ⟨site⟩ := placed
     obtain ⟨ins, first, rest, found, lowered, image⟩ :=
@@ -543,6 +551,12 @@ theorem float_family_outcomes : FloatOutcomes := by
     rw [family] at jumpFamily
     cases jumpFamily
 
+/-- The F3 float instructions continue or raise, on both sides alike. -/
+theorem float_family_outcomes : FloatOutcomes :=
+  fun runtime core _ real lifted folded entry setting fits clean s t instruction reached fetched float agree moves =>
+    float_family_outcomes_inv runtime core real lifted folded setting fits s t instruction
+      (caughtInv_reachable setting clean reached) fetched float agree moves
+
 /-- **G4 restricted to the F3 float instructions**: on a program whose bytecode is
 `PlainBytecode`, from a clean entry, every
 reachable agreeing pair whose source instruction runs a float primitive and takes a continuing step
@@ -560,6 +574,34 @@ def FloatSites : Prop :=
       StatesAgree core lifted s t →
       LiftGuard.sourceStep runtime folded s = .next events s' →
       ∃ width, ContinuingSite runtime folded lifted core s t width
+
+/-- **The F3 float instructions are continuing sites**, given only `CaughtInv`. -/
+theorem float_family_sites_inv {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core]
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
+    (setting : Setting runtime core real lifted folded) (fits : PlainBytecode real.beam)
+    (s t s' : State World) (events : Trace) (instruction : LiftGuard.SourceInstruction)
+    (inv : LiftCaughtAtHead.CaughtInv folded s)
+    (fetched : folded.fetch s.frame.point = some instruction) (source : FloatSource instruction)
+    (agree : StatesAgree core lifted s t)
+    (moves : LiftGuard.sourceStep runtime folded s = .next events s') :
+    ∃ width, ContinuingSite runtime folded lifted core s t width :=
+  (float_family_outcomes_inv runtime core real lifted folded setting fits s t instruction inv fetched source agree
+    (ne_stuck_of_next moves)).continuing
+
+/-- **The F3 float instructions that end the run are stop sites**, given only `CaughtInv` and
+`sourceStep s ≠ .stuck`. -/
+theorem float_family_stops_inv {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core]
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
+    (setting : Setting runtime core real lifted folded) (fits : PlainBytecode real.beam)
+    (s t : State World) (instruction : LiftGuard.SourceInstruction)
+    (inv : LiftCaughtAtHead.CaughtInv folded s)
+    (fetched : folded.fetch s.frame.point = some instruction) (source : FloatSource instruction)
+    (agree : StatesAgree core lifted s t)
+    (notStuck : LiftGuard.sourceStep runtime folded s ≠ .stuck)
+    (noNext : ∀ events s', LiftGuard.sourceStep runtime folded s ≠ .next events s') :
+    LiftReverse.StopSite runtime lifted t (LiftGuard.sourceStep runtime folded s) :=
+  (float_family_outcomes_inv runtime core real lifted folded setting fits s t instruction inv fetched source agree
+    notStuck).stop agree noNext
 
 /-- **The F3 float instructions are continuing sites** (C3). -/
 theorem float_family_sites : FloatSites := by
