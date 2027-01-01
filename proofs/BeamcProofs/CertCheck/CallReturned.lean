@@ -2330,7 +2330,7 @@ theorem src_bar_at_step (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat
       Relation.ReflTransGen (ContStep (walkBody X.f X.cert.paths.val[pi.val]
         X.cert.cut.paths.val[pi.val])) (arS0, psS0, wS0, .Bad certcheck.CC_END, 0#usize, true) x' ∧
       RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z ∧
-      Sil X.linked X.f X.cert.cut.paths.val[pi.val] b k (arS, psS, wS) b' z.2.2.2.1.val (z.1, z.2.1, z.2.2.1) ∧
+      Sil X.linked X.f X.cert.paths.val[pi.val] b k (arS, psS, wS) b' z.2.2.2.1.val (z.1, z.2.1, z.2.2.1) ∧
       z.2.1.next_pair.val = psT.bars.val.length ∧
       PairsAt X.f X.cert.paths.val[pi.val] sb bu fr z ∧
       ∃ resB, psS0.bars.val[psT.bars.val.length]? = some { step, op, imm, args, results := resB, epoch := st.epoch } := by
