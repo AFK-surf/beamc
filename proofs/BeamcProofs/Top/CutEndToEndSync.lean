@@ -1349,7 +1349,7 @@ theorem hdiv_of_boundariesCut
           (Ends i.arch i.abi i.prog (i.tbl World))
           (lowCut model.runtime f0Adm drainPrefix lowered)
           (fun s last final => CutCompose.low model.runtime lowered s = .done last final) σ0 τ),
-        RouteB.Checker.MacroFactsCut.MacroStepsCut D)
+        RouteB.Checker.FollowCut.MacroStepsCut D)
     (hflushOuter : ∀ {raw trSeq owed : Nat → Trace},
       owed 0 = [] →
       (∀ j, eraseInternalEvents (owed j ++ raw j) = eraseInternalEvents (trSeq j ++ owed (j + 1))) →
@@ -1374,9 +1374,9 @@ theorem hdiv_of_boundariesCut
     lift_nativeInfiniteRun_to_machEv outer rel0 hguard rawRun.1 rawRun.2
   have hvis1 : ∀ visible, VisiblePrefix trSeq visible ↔ VisiblePrefix raw visible :=
     visiblePrefix_iff_of_owed howed0 heq (hflushOuter howed0 heq)
-  rw [← hs0] at hseg
   obtain ⟨originStates, originEvents, machRun, hvis2⟩ :=
     SyncRefines.flatten_relSegs sSeq kSeq trSeq hseg hprog
+  rw [hs0] at machRun
   let τ := relInfiniteRun_to_traj machRun
   obtain ⟨D, M⟩ := mkBound τ rfl
   obtain ⟨k, K, trAcc, σ, o, w, m, y, hσ0, htr0, hk, hm, hsegY, htrSucc, hat⟩ :=
