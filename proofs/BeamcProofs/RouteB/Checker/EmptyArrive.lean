@@ -1374,7 +1374,7 @@ theorem emptyPos_macro
       · obtain ⟨-, ⟨cond, l, hop⟩, -⟩ := hCl
         exact (h.2.1.ne_jcc cond l hop).elim
     · push Not at h0'
-      exact absurd hCl ((ep pi ci ar0 w0 tr hp _ ch cl hstep hc).2.2 h0'.1 h0'.2).2.2
+      exact absurd hCl ((ep pi ci ar0 w0 tr hp _ ch cl hstep hc).2.2.1 h0'.1 h0'.2).2.2
   have gone : ∀ pi ci ar0 w0 tr, RunAt (P.X g) c π' i pi ci ar0 w0 tr → ∀ y ch,
       TgtPc (P.X g) (P.W g) pin ci (τ.st k) y → tr[i]? = some (y.2.2.1.step.val, ch) → ∀ cl,
         (P.W g).C ci y.2.2.1.step.val = some cl → LeadCall cl →
@@ -1383,7 +1383,7 @@ theorem emptyPos_macro
     obtain ⟨hcc, hA, ht, hl, hch⟩ := hr
     exact lead_gone h0 hz thunk T CL hlt hin hB nB R F.func hpc hc lc fun a b =>
       ((ep pi ci ar0 w0 tr ⟨hcc, hA, ht, by omega, fun j hj => (hch j (by omega)).trans (same j hj)⟩ _ ch cl
-        hstep hc).2.2 a b).1
+        hstep hc).2.2.1 a b).1
   have hcl_of_cut2 : ∀ {pi ci ar0 w0 tr}, RunAt (P.X g) c π' i pi ci ar0 w0 tr →
       ∀ (hs : ci.val < (P.X g).segs.val.length) {y ch a cl},
       TgtPc (P.X g) (P.W g) pin ci (τ.st k) y → tr[i]? = some (y.2.2.1.step.val, ch) →
