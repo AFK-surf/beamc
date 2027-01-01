@@ -1238,7 +1238,7 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
           have hre : r = ri' := congrArg mach_verify.segprod.Prod.ri (Prod.mk.inj (Result.ok_injective htramp)).1
           have hbt : tramp_ok = b := (Prod.mk.inj (Result.ok_injective htramp)).2.symm
           rw [hi7, bind_ok]
-          refine (bind_eq_ok _ _ _).mpr ⟨(r, b), ?_, by subst hre; rw [hbt]⟩
+          refine (bind_eq_ok _ _ _).mpr ⟨(r, b), ?_, by subst hre; rw [hbt]; rfl⟩
           by_cases hlt : i7 < lp'.len
           · rw [if_pos hlt] at hrb ⊢
             obtain ⟨i9, hi9, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
@@ -1269,8 +1269,7 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
         rw [(Prod.mk.inj (Result.ok_injective htramp)).2]
     · have hr : Rest p_lhs
           ⟨ri', lp', co', fr', st', en', re', rp', lc', eb'⟩ := ⟨rfl, rfl, rfl, rfl⟩
-      rw [stub_at_congr hr, propBlock_congr hr] at h
-      simp only [mach_verify.segprod.cut_of] at h ⊢
+      simp only [stub_at_congr hr, propBlock_congr hr, mach_verify.segprod.cut_of] at h ⊢
       exact h
 
 end Readers
