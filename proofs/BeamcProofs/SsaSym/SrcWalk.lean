@@ -5740,14 +5740,20 @@ def GotoOut (ar1 : ssa_sym.sym.Arena) (f : ssa.SsaFunction) (px : BeamcCore.Opt.
     ((cond = BeamcCore.CertCheck.ssa_sym.sym.NONE ∧ ar' = ar1 ∧ ps' = ps ∧ w' = w) ∨
      (cond ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE ∧ edges.val.length = 2 ∧ ∃ d ps1,
         BeamcCore.CertCheck.certcheck_mach.path_check.next_dec ps px = ok (some d, ps1) ∧
-        BeamcCore.CertCheck.certcheck_mach.path_check.justifies ar1 ps1 px d cond (decide (arm = 0#u32)) w = ok (true, ar', w') ∧
+        (BeamcCore.CertCheck.certcheck_mach.path_check.justifies ar1 ps1 px d cond (decide (arm = 0#u32)) w = ok (true, ar', w') ∨
+         ∃ ar2 w1,
+           BeamcCore.CertCheck.certcheck_mach.path_check.justifies ar1 ps1 px d cond (decide (arm = 0#u32)) w = ok (false, ar2, w1) ∧
+           ar2.overflow = false ∧
+           BeamcCore.CertCheck.certcheck_mach.path_check.bool_val_justified ar2 f ps1 d cond (decide (arm = 0#u32)) w1 = ok (true, ar', w')) ∧
         ar'.overflow = false ∧ ∃ dv, alloc.vec.Vec.push ps1.decided (cond, decide (arm = 0#u32)) = ok dv ∧
           ps' = { ps1 with decided := dv }) ∨
-     (cond ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE ∧ edges.val.length = 2 ∧ ∃ d ps1 ar2 w1,
+     (cond ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE ∧ edges.val.length = 2 ∧ ∃ d ps1 ar2 w1 ar3 w2,
         BeamcCore.CertCheck.certcheck_mach.path_check.next_dec ps px = ok (some d, ps1) ∧
         BeamcCore.CertCheck.certcheck_mach.path_check.justifies ar1 ps1 px d cond (decide (arm = 0#u32)) w = ok (false, ar2, w1) ∧
         ar2.overflow = false ∧
-        BeamcCore.CertCheck.certcheck_mach.path_check.branch_join_step ar2 f px ps1 d b edges.deref arm false w1 = ok (true, ar', ps', w') ∧
+        BeamcCore.CertCheck.certcheck_mach.path_check.bool_val_justified ar2 f ps1 d cond (decide (arm = 0#u32)) w1 = ok (false, ar3, w2) ∧
+        ar3.overflow = false ∧
+        BeamcCore.CertCheck.certcheck_mach.path_check.branch_join_step ar3 f px ps1 d b edges.deref arm false w2 = ok (true, ar', ps', w') ∧
         ar'.overflow = false))
 
 /-- `branch_join_step` after a justified decision (`done`): nothing. -/
@@ -5800,49 +5806,78 @@ theorem srcGoto_edge {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {px : B
     bindv h as ⟨o, ps1⟩ with hnd
     rcases o with _ | d
     · exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
-    bindv h as ⟨just, ar2, w1⟩ with hj
-    bad_if ar2.overflow as hov in h
-    bindv h as ⟨joined, ar3, ps2, w2⟩ with hbj
+    bindv h as ⟨just0, ar2, w1⟩ with hj0
+    bad_if ar2.overflow as hov2 in h
+    bindv h as ⟨ar3, w2, just⟩ with hbv
     bad_if ar3.overflow as hov3 in h
+    dsimp only at h
+    obtain ⟨⟨joined, ar4, ps2, w3⟩, hbj, h2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    clear h
+    bad_if ar4.overflow as hov4 in h2
     cases hjt : just
     · -- not justified: BRANCH-JOIN
-      rw [hjt] at hj hbj
-      replace h := iteB_f hjt h
-      cases hjo : joined
-      · exact absurd (iteB_f hjo h) (fun e => by have e' := Result.ok_injective e; simp at e')
-      rw [hjo] at hbj
-      replace h := iteB_t hjo h
-      bindv h as ps3 with hps3
-      simp only [hjt, Bool.false_eq_true, ↓reduceIte] at hps3
-      cases Result.ok_injective hps3
-      bindv h as i3 with hi3
-      bindv h as ⟨tb', a⟩ with hx
-      bindv h as v' with hv
-      rw [clone_u32] at hv
-      cases Result.ok_injective hv
-      have e := Result.ok_injective h
-      simp only [Prod.mk.injEq, BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Edge.injEq] at e
-      obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := e
-      exact ⟨(tb', a), pick hi3 hx, rfl, rfl, .inr (.inr ⟨cne, l2, d, ps1, ar2, w1, hnd, hj, hov, hbj, hov3⟩)⟩
+      rw [hjt] at hbj
+      cases hj0t : just0
+      · rw [hj0t] at hj0 hbv
+        replace hbv := iteB_f rfl hbv
+        bindv hbv as ⟨just1, arB, wB⟩ with hbvj
+        have ebv := Result.ok_injective hbv
+        simp only [Prod.mk.injEq] at ebv
+        obtain ⟨rfl, rfl, rfl⟩ := ebv
+        rw [hjt] at hbvj h2
+        replace h2 := iteB_f rfl h2
+        cases hjo : joined
+        · exact absurd (iteB_f hjo h2) (fun e => by have e' := Result.ok_injective e; simp at e')
+        rw [hjo] at hbj
+        replace h2 := iteB_t hjo h2
+        bindv h2 as ps3 with hps3
+        simp only [hjt, Bool.false_eq_true, ↓reduceIte] at hps3
+        cases Result.ok_injective hps3
+        bindv h2 as i3 with hi3
+        bindv h2 as ⟨tb', a⟩ with hx
+        bindv h2 as v' with hv
+        rw [clone_u32] at hv
+        cases Result.ok_injective hv
+        have e := Result.ok_injective h2
+        simp only [Prod.mk.injEq, BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Edge.injEq] at e
+        obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := e
+        exact ⟨(tb', a), pick hi3 hx, rfl, rfl, .inr (.inr ⟨cne, l2, d, ps1, ar2, w1, arB, wB, hnd, hj0, hov2, hbvj, hov3, hbj, hov4⟩)⟩
+      · rw [hj0t] at hbv
+        have ebv := Result.ok_injective (iteB_t rfl hbv)
+        simp only [Prod.mk.injEq] at ebv
+        simp [hjt] at ebv
     · -- justified: `branch_join_step` does nothing
-      rw [hjt] at hj hbj
+      rw [hjt] at hbj
       have e0 := branch_join_step_done hbj
-      replace h := iteB_t hjt h
-      bindv h as ps3 with hps3
+      replace h2 := iteB_t hjt h2
+      bindv h2 as ps3 with hps3
       simp only [hjt, ↓reduceIte] at hps3
       bindv hps3 as dv with hdv
       cases Result.ok_injective hps3
-      bindv h as i3 with hi3
-      bindv h as ⟨tb', a⟩ with hx
-      bindv h as v' with hv
+      bindv h2 as i3 with hi3
+      bindv h2 as ⟨tb', a⟩ with hx
+      bindv h2 as v' with hv
       rw [clone_u32] at hv
       cases Result.ok_injective hv
-      have e := Result.ok_injective h
+      have e := Result.ok_injective h2
       simp only [Prod.mk.injEq, BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Edge.injEq] at e
       obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := e
       simp only [Prod.mk.injEq] at e0
       obtain ⟨-, rfl, rfl, rfl⟩ := e0
-      exact ⟨(tb', a), pick hi3 hx, rfl, rfl, .inr (.inl ⟨cne, l2, d, _, hnd, hj, hov, _, hdv, rfl⟩)⟩
+      cases hj0t : just0
+      · rw [hj0t] at hj0 hbv
+        replace hbv := iteB_f rfl hbv
+        bindv hbv as ⟨just1, arB, wB⟩ with hbvj
+        have ebv := Result.ok_injective hbv
+        simp only [Prod.mk.injEq] at ebv
+        obtain ⟨rfl, rfl, rfl⟩ := ebv
+        rw [hjt] at hbvj
+        exact ⟨(tb', a), pick hi3 hx, rfl, rfl, .inr (.inl ⟨cne, l2, d, _, hnd, .inr ⟨ar2, w1, hj0, hov2, hbvj⟩, hov3, _, hdv, rfl⟩)⟩
+      · rw [hj0t] at hj0 hbv
+        have ebv := Result.ok_injective (iteB_t rfl hbv)
+        simp only [Prod.mk.injEq] at ebv
+        obtain ⟨rfl, rfl, -⟩ := ebv
+        exact ⟨(tb', a), pick hi3 hx, rfl, rfl, .inr (.inl ⟨cne, l2, d, _, hnd, .inl hj0, hov2, _, hdv, rfl⟩)⟩
 
 /-- `verify::term_uses` on a `Jump` / `Branch`: `termOperands`. -/
 theorem term_uses_jb {t : ssa.SsaTerm} {uses : alloc.vec.Vec ssa.ValId}
@@ -6386,6 +6421,16 @@ theorem src_edge_sound (runtime : Runtime World) (code : Program) (names : ExtCt
     (jframeAny : ∀ (ar : ssa_sym.sym.Arena) ps px d (node : U32) (holds b : Bool) w ar' w',
       BeamcCore.CertCheck.certcheck_mach.path_check.justifies ar ps px d node holds w = ok (b, ar', w') →
       ar'.overflow = false → (absArena ar').length < NONE →
+      absArena ar <+: absArena ar' ∧ ((absArena ar).WF → (absArena ar').WF))
+    (bvj : ∀ (ar : ssa_sym.sym.Arena) ps d (node : U32) (holds : Bool) w ar' w',
+      BeamcCore.CertCheck.certcheck_mach.path_check.bool_val_justified ar f ps d node holds w = ok (true, ar', w') →
+      ar'.overflow = false → (absArena ar').length < NONE →
+      absArena ar <+: absArena ar' ∧ ((absArena ar).WF → (absArena ar').WF) ∧ ar.overflow = false ∧
+      (Ok ar' ps → ((denoteFails (absArena ar') E node.val).isSome ∨ (denote (absArena ar') E node.val).isSome) →
+        denoteFails (absArena ar') E node.val = some holds ∨ denote (absArena ar') E node.val = some (.bool holds)))
+    (bvjFrameAny : ∀ (ar : ssa_sym.sym.Arena) ps d (node : U32) (holds b : Bool) w ar' w',
+      BeamcCore.CertCheck.certcheck_mach.path_check.bool_val_justified ar f ps d node holds w = ok (b, ar', w') →
+      ar'.overflow = false → (absArena ar').length < NONE →
       absArena ar <+: absArena ar' ∧ ((absArena ar).WF → (absArena ar').WF)) (rf : RawFlow f) :
     NewDec (absArena ar') E ps ps'' ∧ ∃ s' e s1 es, Quiet f base m s ∧ BeamcProofs.Top.resumeStep (FullSsa.step runtime code) s = .next e s1 ∧
       ResVia (Quiet f base m) runtime code s1 es s' ∧ eraseInternalEvents (e ++ es) = [] ∧
@@ -6399,12 +6444,22 @@ theorem src_edge_sound (runtime : Runtime World) (code : Program) (names : ExtCt
     obtain ⟨_, -, -, -, -, h, -⟩ := bind_params_spec bind
     exact (Prod.mk.inj h).1
   rcases hcase with ⟨hc, rfl, rfl, -⟩ | ⟨hc, -, d, ps1, hnd, hjs, nov', dv, hdv, rfl⟩ |
-      ⟨hc, -, d, ps1, ar2, w1, hnd, hjs, nov2, hbj, nov'⟩
+      ⟨hc, -, d, ps1, ar2, w1, ar3, w2, hnd, hjs, nov2, hbvj, nov3, hbj, nov'⟩
   · obtain ⟨-, s', tr, h1, er, rest⟩ := edge_core runtime code names rows hb hj hu hs nov1 hn hts he het hav
       (bind_params_spec bind) at_ env env wf bound
       (List.prefix_refl _) id (fun h => absurd hc h) uniq pterm reach safe struct dsafe rf
     exact ⟨.of_eq hdb, s', tr, _, [], qs, h1, .refl _, by rw [List.append_nil]; exact er, rest⟩
-  · obtain ⟨p, wk, -, dn⟩ := just _ _ _ _ _ _ _ _ _ hjs nov' (by omega)
+  · obtain ⟨p, wk, -, dn⟩ :
+        absArena ar1 <+: absArena ar' ∧ ((absArena ar1).WF → (absArena ar').WF) ∧ ar1.overflow = false ∧
+        (Ok ar' ps1 → ((denoteFails (absArena ar') E cond.val).isSome ∨ (denote (absArena ar') E cond.val).isSome) →
+          denoteFails (absArena ar') E cond.val = some (decide (arm = 0#u32)) ∨
+          denote (absArena ar') E cond.val = some (.bool (decide (arm = 0#u32)))) := by
+      rcases hjs with hj0 | ⟨ar2, w1, hj0, nov2, hbv⟩
+      · exact just _ _ _ _ _ _ _ _ _ hj0 nov' (by omega)
+      · obtain ⟨p2, wf2, -, dn⟩ := bvj _ _ _ _ _ _ _ _ hbv nov' (by omega)
+        have bound2 : (absArena ar2).length < NONE := by have := p2.length_le; omega
+        obtain ⟨p12, wf12⟩ := jframeAny _ _ _ _ _ _ _ _ _ _ hj0 nov2 bound2
+        exact ⟨p12.trans p2, fun hw => wf2 (wf12 hw), nov1, dn⟩
     obtain ⟨n, rfl⟩ := next_dec_shape hnd
     obtain ⟨hcv, s', tr, h1, er, rest⟩ := edge_core runtime code names rows hb hj hu hs nov1 hn hts he het hav
       (bind_params_spec bind) at_ env
@@ -6434,7 +6489,7 @@ theorem src_edge_sound (runtime : Runtime World) (code : Program) (names : ExtCt
       have he' : edges.val[1]? = some e := he
       rw [he'] at he1; exact (Option.some.inj he1).symm
     subst ee1
-    -- the arena chain ar ⊑ ar1 ⊑ ar2 ⊑ arL ⊑ arJ ⊑ ar', and well-formedness along it
+    -- the arena chain ar ⊑ ar1 ⊑ ar2 ⊑ ar3 ⊑ arL ⊑ arJ ⊑ ar', and well-formedness along it
     obtain ⟨preJ, wfJ, -, dn⟩ := just _ _ _ _ _ _ _ _ _ hj2 nov' (by omega)
     have boundJ : (absArena arJ).length < NONE := by have := preJ.length_le; omega
     have gLJ : SGrow f arL arJ := by
@@ -6443,9 +6498,13 @@ theorem src_edge_sound (runtime : Runtime World) (code : Program) (names : ExtCt
     obtain ⟨pLJ, -, wLJ⟩ := gLJ novJ boundJ
     have boundL : (absArena arL).length < NONE := Nat.lt_of_le_of_lt pLJ.length_le boundJ
     have p2L := join_loop0_prefix hl0 boundL
-    have bound2 : (absArena ar2).length < NONE := Nat.lt_of_le_of_lt p2L.length_le boundL
-    obtain ⟨p12, wf12⟩ := jframeAny _ _ _ _ _ _ _ _ _ _ hjs nov2 bound2
-    have bound1 : (absArena ar1).length < NONE := Nat.lt_of_le_of_lt p12.length_le bound2
+    have bound3 : (absArena ar3).length < NONE := Nat.lt_of_le_of_lt p2L.length_le boundL
+    obtain ⟨p23, wf23⟩ := bvjFrameAny _ _ _ _ _ _ _ _ _ hbvj nov3 bound3
+    have bound2 : (absArena ar2).length < NONE := Nat.lt_of_le_of_lt p23.length_le bound3
+    obtain ⟨p12', wf12'⟩ := jframeAny _ _ _ _ _ _ _ _ _ _ hjs nov2 bound2
+    have p12 := p12'.trans p23
+    have wf12 := fun hw => wf23 (wf12' hw)
+    have bound1 : (absArena ar1).length < NONE := Nat.lt_of_le_of_lt p12'.length_le bound2
     have g01 : SGrow f ar ar1 := by
       unfold BeamcCore.CertCheck.certcheck_mach.path_check.syms at hs
       exact syms_loop_grow ar _ _ _ _ _ (SGrow.refl f ar) hs
@@ -7157,10 +7216,13 @@ theorem srcGoto_not_exit {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {b 
     cases o with
     | none => have e' := Result.ok_injective h; simp at e'
     | some d =>
-      bindv h as ⟨jj, ar2, w1⟩ with hjs
+      bindv h as ⟨jj0, ar2, w1⟩ with hjs
       bad_if ar2.overflow as c3 in h
-      bindv h as ⟨joined, ar3, ps2, w2⟩ with hbj
-      bad_if ar3.overflow as c5 in h
+      bindv h as ⟨ar3, w2, jj⟩ with hbv
+      bad_if ar3.overflow as c3b in h
+      dsimp only at h
+      obtain ⟨⟨joined, ar4, ps2, w3⟩, hbj, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      bad_if ar4.overflow as c5 in h
       cases c4 : jj
       · replace h := iteB_f c4 h
         cases c6 : joined
@@ -7344,10 +7406,13 @@ theorem srcGoto_not_raise {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {b
     cases o with
     | none => have e' := Result.ok_injective h; simp at e'
     | some d =>
-      bindv h as ⟨jj, ar2, w1⟩ with hjs
+      bindv h as ⟨jj0, ar2, w1⟩ with hjs
       bad_if ar2.overflow as c3 in h
-      bindv h as ⟨joined, ar3, ps2, w2⟩ with hbj
-      bad_if ar3.overflow as c5 in h
+      bindv h as ⟨ar3, w2, jj⟩ with hbv
+      bad_if ar3.overflow as c3b in h
+      dsimp only at h
+      obtain ⟨⟨joined, ar4, ps2, w3⟩, hbj, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      bad_if ar4.overflow as c5 in h
       cases c4 : jj
       · replace h := iteB_f c4 h
         cases c6 : joined

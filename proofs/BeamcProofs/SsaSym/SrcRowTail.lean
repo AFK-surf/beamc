@@ -371,7 +371,7 @@ def certcheck_mach.path_check.srcGoto
             ok (certcheck_mach.path_check.SrcOut.Bad certcheck.CC_DECIDE,
               ar1, ps1, work)
           | some d =>
-            let (justified, ar2, work1) ←
+            let (justified0, ar2, work1) ←
               certcheck_mach.path_check.justifies ar1 ps1 px d cond (arm
                 = 0#u32) work
             if ar2.overflow
@@ -379,37 +379,30 @@ def certcheck_mach.path_check.srcGoto
               ok (certcheck_mach.path_check.SrcOut.Bad
                 opt_verify.REJECT_SIZE, ar2, ps1, work1)
             else
-              let s3 := alloc.vec.Vec.deref edges
-              let (joined, ar3, ps2, work2) ←
-                certcheck_mach.path_check.branch_join_step ar2 f px ps1 d
-                  b s3 arm justified work1
+              let (ar3, work2, justified) ←
+                if justified0
+                then ok (ar2, work1, true)
+                else
+                  do
+                  let (justified1, ar4, work3) ←
+                    certcheck_mach.path_check.bool_val_justified ar2 f
+                      ps1 d cond (arm = 0#u32) work1
+                  ok (ar4, work3, justified1)
               if ar3.overflow
               then
                 ok (certcheck_mach.path_check.SrcOut.Bad
-                  opt_verify.REJECT_SIZE, ar3, ps2, work2)
+                  opt_verify.REJECT_SIZE, ar3, ps1, work2)
               else
-                if justified
+                let s3 := alloc.vec.Vec.deref edges
+                let (joined, ar4, ps2, work3) ←
+                  certcheck_mach.path_check.branch_join_step ar3 f px ps1
+                    d b s3 arm justified work2
+                if ar4.overflow
                 then
-                  let ps3 ←
-                    if justified
-                    then
-                      do
-                      let v ←
-                        alloc.vec.Vec.push ps2.decided (cond, arm =
-                          0#u32)
-                      ok { ps2 with decided := v }
-                    else ok ps2
-                  let i3 ← lift (UScalar.cast .Usize arm)
-                  let (tb, a) ←
-                    alloc.vec.Vec.index
-                      (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.BlockId
-                      × (alloc.vec.Vec Std.U32))) edges i3
-                  let v ←
-                    alloc.vec.CloneVec.clone core.clone.CloneU32 a
-                  ok (certcheck_mach.path_check.SrcOut.Edge tb v, ar3,
-                    ps3, work2)
+                  ok (certcheck_mach.path_check.SrcOut.Bad
+                    opt_verify.REJECT_SIZE, ar4, ps2, work3)
                 else
-                  if joined
+                  if justified
                   then
                     let ps3 ←
                       if justified
@@ -423,16 +416,37 @@ def certcheck_mach.path_check.srcGoto
                     let i3 ← lift (UScalar.cast .Usize arm)
                     let (tb, a) ←
                       alloc.vec.Vec.index
-                        (core.slice.index.SliceIndexUsizeSlice
-                        (BeamcCore.Opt.ssa.BlockId × (alloc.vec.Vec Std.U32))) edges
-                        i3
+                        (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.BlockId
+                        × (alloc.vec.Vec Std.U32))) edges i3
                     let v ←
                       alloc.vec.CloneVec.clone core.clone.CloneU32 a
-                    ok (certcheck_mach.path_check.SrcOut.Edge tb v, ar3,
-                      ps3, work2)
+                    ok (certcheck_mach.path_check.SrcOut.Edge tb v, ar4,
+                      ps3, work3)
                   else
-                    ok (certcheck_mach.path_check.SrcOut.Bad
-                      certcheck.CC_DECIDE, ar3, ps2, work2)
+                    if joined
+                    then
+                      let ps3 ←
+                        if justified
+                        then
+                          do
+                          let v ←
+                            alloc.vec.Vec.push ps2.decided (cond, arm =
+                              0#u32)
+                          ok { ps2 with decided := v }
+                        else ok ps2
+                      let i3 ← lift (UScalar.cast .Usize arm)
+                      let (tb, a) ←
+                        alloc.vec.Vec.index
+                          (core.slice.index.SliceIndexUsizeSlice
+                          (BeamcCore.Opt.ssa.BlockId × (alloc.vec.Vec Std.U32))) edges
+                          i3
+                      let v ←
+                        alloc.vec.CloneVec.clone core.clone.CloneU32 a
+                      ok (certcheck_mach.path_check.SrcOut.Edge tb v, ar4,
+                        ps3, work3)
+                    else
+                      ok (certcheck_mach.path_check.SrcOut.Bad
+                        certcheck.CC_DECIDE, ar4, ps2, work3)
       else
         let i2 ← lift (UScalar.cast .Usize arm)
         let (tb, a) ←

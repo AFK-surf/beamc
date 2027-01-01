@@ -804,7 +804,7 @@ theorem src_term_edge {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     obtain ⟨uses, ops, ar1, cond, edges, hu, hs, nov1, hn, hts, e, he, het, hav, hcase⟩ :=
       src_term_goto h hb hj
     rcases hcase with ⟨-, -, rfl, -⟩ | ⟨-, -, d, ps1, hnd, -, -, _, -, rfl⟩ |
-        ⟨-, -, d, ps1, ar2, w1, hnd, -, -, hbj, -⟩
+        ⟨-, -, d, ps1, ar2, w1, ar3, w2, hnd, -, -, -, -, hbj, -⟩
     · rfl
     · obtain ⟨n, rfl⟩ := next_dec_shape hnd
       rfl
