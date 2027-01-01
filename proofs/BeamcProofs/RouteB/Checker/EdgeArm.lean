@@ -137,7 +137,7 @@ theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
        else (R.Cut k' ∧ ¬ R.U k'.1) ∧ ∃ eC' pin', CutStart P g eC' pin' p.shape.endCut σs' (R.T.st k'.1) ∧
           Stacked P mabi R (StackR P mabi R row) eC' ks σs' k') := by
   obtain ⟨hcut, hev, pi, ci, ar0, w0, t, hs, hpx, n, ch, a, cl, l', q, ip, hpe, hlen, hn, ha, hkE, hc, het, hst⟩ :=
-    plain_end fn hRB hC hU hE h0 hz thunk abs hnd hg T CL sf tr segs stubB trav hop hI ep run hp hx hl hk
+    plain_end fn hRB hC hU hE h0 hz thunk abs hnd htr hg T CL sf tr segs stubB trav hop hI ep run hp hx hl hk
   obtain ⟨hci, hA, ht, hit, hch⟩ := id ip
   obtain ⟨hpc, hsg, y, psT, lits, ar, st, cur, stp, e, hT, hy, fa, vu, hi, rfl, hcy, hlast, e0, he0, _, _, _, _,
     hres⟩ :=

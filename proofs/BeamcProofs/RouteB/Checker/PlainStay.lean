@@ -373,7 +373,7 @@ theorem stay_next {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun 
       SlotOpens (P.X g) c (P.cm g k0) (push π i (p.choice i)) i (R.T.st k'.1))
     (stub : StubStays R k.1)
     (mac : k.2 = R.E k.1 → BranchRun P R.T.st k.1 ∧ ¬ InStub P R.T.st k'.1 ∧ (R.T.st k'.1).func = g ∧
-      ¬ Raising P R.T.st k'.1 ∧ ¬ InWindow P R.T.st k'.1)
+      ¬ Raising P R.T.st k'.1 ∧ ¬ InWindow P R.T.st k'.1 ∧ ¬ InHandler P R.T.st k'.1)
     {σa : State World} {row : MachEv.AbiRow} {ks : List (Kont World)} (stack : StackR P mabi R row ks σa (R.T.st k.1))
     (keep : ∀ m, InLen R.T.len (m + 1) → StaysAt P (R.T.st m) (R.T.st (m + 1)) →
       KeepsCallers P mabi (R.T.st m) (R.T.st (m + 1)))
@@ -418,10 +418,11 @@ theorem stay_next {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun 
     rcases id hop with ⟨-, hk, -⟩ | ⟨he, -⟩
     · rw [hk]
     · exact (mac he).2.2.1.trans hfg.symm
-  obtain ⟨n1, n2⟩ := (plain_next fn hRB hC hU hE h0 hz hP thunk abs (EmptyMoved.hnd_of hP (τ := trajOf R)) hg T (cutLabels_of (fn g hg) E0) no sf stubB trav ep hI
+  obtain ⟨n1, n2⟩ := (plain_next fn hRB hC hU hE h0 hz hP thunk abs (EmptyMoved.hnd_of hP (τ := trajOf R))
+    (EmptyMoved.htr_of hP h0 hz (τ := trajOf R)) hg T (cutLabels_of (fn g hg) E0) no sf stubB trav ep hI
     pre hop hp hx arm fun he => by
-      obtain ⟨m1, m2, m3, m4, m5⟩ := mac he
-      refine ⟨m1, m2, m3, by rw [K.frames], m4, m5, stubOp, fun ci cl d y h ok _ fl => ?_⟩
+      obtain ⟨m1, m2, m3, m4, m5, m6⟩ := mac he
+      refine ⟨m1, m2, m3, by rw [K.frames], m4, m5, m6, stubOp, fun ci cl d y h ok _ fl => ?_⟩
       obtain ⟨k, e⟩ := k
       obtain ⟨k', e'⟩ := k'
       rcases hop with ⟨h, -⟩ | ⟨-, -, hlt, -, nB, hlen, -⟩
@@ -470,7 +471,7 @@ theorem plain_stay {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun
       SlotOpens (P.X g) c (P.cm g k0) (push π i (p.choice i)) i (R.T.st k'.1))
     (stub : StubStays R k.1)
     (mac : k.2 = R.E k.1 → BranchRun P R.T.st k.1 ∧ ¬ InStub P R.T.st k'.1 ∧ (R.T.st k'.1).func = g ∧
-      ¬ Raising P R.T.st k'.1 ∧ ¬ InWindow P R.T.st k'.1)
+      ¬ Raising P R.T.st k'.1 ∧ ¬ InWindow P R.T.st k'.1 ∧ ¬ InHandler P R.T.st k'.1)
     {row : MachEv.AbiRow} {ks : List (Kont World)} (stack : StackR P mabi R row ks σs (R.T.st k.1))
     (ent : EntryCsr P mabi eC' ks (R.T.st k'.1)) (pend : Pend P R ks k.1)
     (keep : ∀ m, InLen R.T.len (m + 1) → StaysAt P (R.T.st m) (R.T.st (m + 1)) →
