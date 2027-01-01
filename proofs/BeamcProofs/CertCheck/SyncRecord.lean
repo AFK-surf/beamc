@@ -299,7 +299,8 @@ theorem tgt_event_cursor {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verif
     rw [ite_eq_iff] at h
     rcases h with ⟨-, h⟩ | ⟨-, h⟩
     · peel_bind h
-      peel_bind h
+      peel_bind h as ⟨ar4, st2', psAsp⟩ with hasp
+      obtain ⟨-, -, -, ws, hpsAsp⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
       peel_bind h
       peel_bind h
       peel_bind h
@@ -311,12 +312,12 @@ theorem tgt_event_cursor {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verif
         peel_bind h as now
         peel_bind h as v12
         peel_bind h as v13
-        rw [← Result.ok_injective h]
+        rw [← Result.ok_injective h, hpsAsp]
       · peel_bind h as now
         peel_bind h as now1
         peel_bind h as v11
         peel_bind h as v12
-        rw [← Result.ok_injective h]
+        rw [← Result.ok_injective h, hpsAsp]
     · rw [← Result.ok_injective h]
   | Branch step cond taken =>
     simp only at h
@@ -438,7 +439,8 @@ theorem tgt_event_stack {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify
     rw [ite_eq_iff] at h
     rcases h with ⟨-, h⟩ | ⟨-, h⟩
     · peel_bind h
-      peel_bind h
+      peel_bind h as ⟨ar4, st2', psAsp⟩ with hasp
+      obtain ⟨-, -, -, ws, hpsAsp⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
       peel_bind h
       peel_bind h
       peel_bind h
@@ -450,12 +452,12 @@ theorem tgt_event_stack {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify
         peel_bind h as now
         peel_bind h as v12
         peel_bind h as v13
-        rw [← Result.ok_injective h]
+        rw [← Result.ok_injective h, hpsAsp]
       · peel_bind h as now
         peel_bind h as now1
         peel_bind h as v11
         peel_bind h as v12
-        rw [← Result.ok_injective h]
+        rw [← Result.ok_injective h, hpsAsp]
     · rw [← Result.ok_injective h]
   | Branch step cond taken =>
     simp only at h
@@ -552,7 +554,8 @@ theorem tgt_event_lit_tuples {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_v
     rw [ite_eq_iff] at h
     rcases h with ⟨-, h⟩ | ⟨-, h⟩
     · peel_bind h
-      peel_bind h
+      peel_bind h as ⟨ar4, st2', psAsp⟩ with hasp
+      obtain ⟨-, -, -, ws, hpsAsp⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
       peel_bind h
       peel_bind h
       peel_bind h
@@ -564,12 +567,12 @@ theorem tgt_event_lit_tuples {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_v
         peel_bind h as now
         peel_bind h as v12
         peel_bind h as v13
-        rw [← Result.ok_injective h]
+        rw [← Result.ok_injective h, hpsAsp]
       · peel_bind h as now
         peel_bind h as now1
         peel_bind h as v11
         peel_bind h as v12
-        rw [← Result.ok_injective h]
+        rw [← Result.ok_injective h, hpsAsp]
     · rw [← Result.ok_injective h]
   | Branch step cond taken =>
     simp only at h
