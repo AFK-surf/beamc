@@ -36,11 +36,24 @@ theorem lowHop_sync_all {World : Type} (isa : Spec.Mach.LTS) (model : NativeMode
     StageResumableSync model.runtime (commutesOf model.link.names) drainPrefix
       (linkExternal model.link) (some st.funIndex) st.optimized (loweredProgram st.optimized st.low) := by
   obtain ⟨_, _, _, spec, _, _⟩ := run
-  have hcert : cutMode &&& BeamcCore.Orch.build_mode.CERTIFIED ≠ 0#u64 := by
-    unfold cutMode BeamcCore.Orch.build_mode.CERTIFIED_BUILD BeamcCore.Orch.build_mode.CERTIFIED
+  have hcert : certified cutMode = true := by
+    unfold certified cutMode BeamcCore.Orch.build_mode.CERTIFIED_BUILD BeamcCore.Orch.build_mode.CERTIFIED
       BeamcCore.Orch.build_mode.OPT_VERIFY BeamcCore.Orch.build_mode.CUT_SWITCH
     decide
-  have hopt : st.optimized = st.core := optimized_eq_core spec.optimized hcert
+  have hlifts :
+      cutMode &&& BeamcCore.Lift.build_mode.CERTIFIED_BUILD =
+        BeamcCore.Lift.build_mode.CERTIFIED_BUILD := by
+    unfold cutMode BeamcCore.Orch.build_mode.CERTIFIED_BUILD BeamcCore.Orch.build_mode.CERTIFIED
+      BeamcCore.Orch.build_mode.OPT_VERIFY BeamcCore.Orch.build_mode.CUT_SWITCH
+      BeamcCore.Lift.build_mode.CERTIFIED_BUILD BeamcCore.Lift.build_mode.CERTIFIED
+      BeamcCore.Lift.build_mode.OPT_VERIFY
+    decide
+  letI : CertMode cutMode := ⟨hcert, cutMode_lowerRt', hlifts⟩
+  have hopt : st.optimized = st.core := by
+    have h := spec.optimized
+    unfold OptimizeStep at h
+    rw [if_pos hcert] at h
+    exact h.2
   refine lowHop_generic_sync model.runtime cutMode_lowerRt' spec.lowered (hopt ▸ inLinks) ?_
     spec.optimizedIds
   intro f _ n arity pc found
