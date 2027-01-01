@@ -57,12 +57,13 @@ variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi} 
 `xh` and the callee unwinds into it with exception `e` (trace erased, `THE_NON_VALUE` in the return
 register, `MachEv.ExcOf` pending at the caller's resume state), then the caller's `CutWalk.Inv`
 holds at `⟨landed k.cont xh e, rest, pr⟩` and `R.T.st kr`. -/
-def ResumeExcOk (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi) (_row : MachEv.AbiRow)
+def ResumeExcOk (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi) (row : MachEv.AbiRow)
     (k : Kont World) : Prop :=
   ∀ xh, k.cont.callHandler = some xh →
   ∀ kr, R.Returns k.kc kr → R.Trav k.g k.c k.k0 k.ch.length (kr, 0) →
   ∀ rest e pr,
     SafeFrom (FullSsa.step P.runtime P.code) ⟨landed k.cont xh e, rest, pr⟩ →
+    TgtBack P mabi row k (R.T.st kr) →
     (R.T.st kr).m.pc = k.call.m.pc + 1 →
     (R.T.st kr).m.regs P.arch.retReg = MachEv.theNonValue →
     MachEv.ExcOf P.arch mabi P.prog (R.T.st kr) e →
@@ -116,11 +117,11 @@ theorem unw_ret_step_inv (ab : RetAbi P row) (hRB : R.B = MacroBounds.B P R.T.st
           ⟨landed K.cont xh e, rest, g.process⟩ (R.T.st (n + 1))) := by
   have ⟨hnone, hsome⟩ := unw_ret_step ab hRB hr hop run' rf nil safe st ent pend fr
   refine ⟨hnone, fun xh hch exc => ?_⟩
-  obtain ⟨rest, hgs, hlow, hev, hpc, hreg, hexc, hstk, hat⟩ := hsome xh hch exc
+  obtain ⟨rest, hgs, hlow, hev, hpc, hreg, hexc, hstk, htb, hat⟩ := hsome xh hch exc
   have hnv' : (R.T.st (n + 1)).m.regs P.arch.retReg = MachEv.theNonValue := hreg.trans nv
   have hsomeB : K.cont.callHandler.isSome = true := by rw [hch]; rfl
   have hinv := rexc xh hch (n + 1) (hret hsomeB) (htrav hsomeB) rest e g.process
-    (hsafe xh rest hch hgs) hpc hnv' hexc nil
+    (hsafe xh rest hch hgs) htb hpc hnv' hexc nil
   exact ⟨rest, hgs, hlow, hev, hpc, hnv', hexc, hstk, hat, hinv⟩
 
 /-! ## Discharging `ResumeExcOk` via `CallMove.inv_call` -/
@@ -146,6 +147,7 @@ theorem resumeExcOk_of_inv_call (R0 : Reads) (gcG : BeamcProofs.CertCheck.CutWal
       ∀ kr, R.Returns k.kc kr → R.Trav g c k0 (i + 1) (kr, 0) →
       ∀ rest e pr,
         SafeFrom (FullSsa.step P.runtime P.code) ⟨landed k.cont xh e, rest, pr⟩ →
+        TgtBack P mabi row k (R.T.st kr) →
         (R.T.st kr).m.pc = k.call.m.pc + 1 →
         (R.T.st kr).m.regs P.arch.retReg = MachEv.theNonValue →
         MachEv.ExcOf P.arch mabi P.prog (R.T.st kr) e →
@@ -157,9 +159,9 @@ theorem resumeExcOk_of_inv_call (R0 : Reads) (gcG : BeamcProofs.CertCheck.CutWal
   subst hkg
   subst hkc
   subst hkk0
-  intro xh hxh kr hret htrav rest e pr hsafe hpc hnv hexc hnil
+  intro xh hxh kr hret htrav rest e pr hsafe htb hpc hnv hexc hnil
   have htrav' : R.Trav k.g k.c k.k0 (i + 1) (kr, 0) := by rwa [← hch_len]
-  have hr := runs xh hxh kr hret htrav' rest e pr hsafe hpc hnv hexc hnil
+  have hr := runs xh hxh kr hret htrav' rest e pr hsafe htb hpc hnv hexc hnil
   obtain ⟨_, _, _, -, -, -, rfl, -, -, hinv⟩ :=
     inv_call R0 gcG gcG.2 S F.link F.lits F.paths F.acc hp hx hl hsrc hI hr
       (opens kr hret htrav')

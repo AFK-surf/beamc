@@ -2745,12 +2745,13 @@ def RetChain (P : WProg World) : List (Kont World) → Nat → Prop
 carries a handler `xh` and the callee unwinds into it with exception `e` (trace erased,
 `THE_NON_VALUE` in the return register, `MachEv.ExcOf` pending at the caller's resume state), then
 the caller's `CutWalk.Inv` holds at `⟨RaiseFrom.landed k.cont xh e, rest, pr⟩` and `R.T.st kr`. -/
-def ResumeExcArm (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi) (_row : MachEv.AbiRow)
+def ResumeExcArm (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi) (row : MachEv.AbiRow)
     (k : Kont World) : Prop :=
   ∀ xh, k.cont.callHandler = some xh →
   ∀ kr, R.Returns k.kc kr → R.Trav k.g k.c k.k0 k.ch.length (kr, 0) →
   ∀ rest e pr,
     SafeFrom (FullSsa.step P.runtime P.code) ⟨RaiseFrom.landed k.cont xh e, rest, pr⟩ →
+    TgtBack P mabi row k (R.T.st kr) →
     (R.T.st kr).m.pc = k.call.m.pc + 1 →
     (R.T.st kr).m.regs P.arch.retReg = MachEv.theNonValue →
     MachEv.ExcOf P.arch mabi P.prog (R.T.st kr) e →
