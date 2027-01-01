@@ -448,7 +448,7 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
     intro cond l h
     have h3 := past cond l h
     by_cases hcut : Cut P R.T.st k
-    · rcases atc hcut with ⟨h4, -⟩ | ⟨-, h4⟩
+    · rcases atc hcut with ⟨h4, -⟩ | ⟨-, h4, -⟩
       · omega
       · exact h4 (hedge cond l h)
     by_cases h5 : R.E k = 0

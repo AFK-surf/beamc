@@ -455,7 +455,8 @@ theorem at_cut (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB : 
     {y : BeamcProofs.RouteB.Checker.Walk.WState} (h : OnWalk R g pin ci y (k, R.E k))
     {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (hc : (P.W g).C ci y.2.2.1.step.val = some c) :
     (y.2.2.1.step.val = 0 ∧ ∀ l, c.op = .Label l → c.pos.val ≠ (R.T.st k).m.pc) ∨
-      ((∀ l, c.op ≠ .Label l) ∧ ¬ EdgeStep (P.W g) c y.2.2.1.step.val) := by
+      ((∀ l, c.op ≠ .Label l) ∧ ¬ EdgeStep (P.W g) c y.2.2.1.step.val ∧
+        ¬ HandlerClobStep (P.W g) c y.2.2.1.step.val) := by
   obtain ⟨hg, k0, eC, pi, ar0, w0, tr, i, psT, lits, σs, ⟨trav, hp, -⟩, -, ht, -, hT, hr, -, hb⟩ := h
   have F := fn g hg
   have hpcT : TgtPc (P.X g) (P.W g) pin ci (R.T.st k) y := by
@@ -483,9 +484,26 @@ theorem at_cut (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB : 
     rcases trace_one hs ht ha hstep with hn | ⟨cd, t, e, hk, hn⟩
     · rw [hn] at hc ⊢
       obtain ⟨rfl, he⟩ := lc.next I h1 ha hc
-      exact ⟨lc.not_label, fun ⟨hd, _, b, hb, hk⟩ => he hd b hb hk⟩
+      refine ⟨lc.not_label, fun ⟨hd, _, b, hb, hk⟩ => he hd b hb hk, ?_⟩
+      rintro ⟨hd, ⟨cd, l, hop⟩, hjl, b, b', hb, hbk, hb', hb'k⟩
+      obtain ⟨sb, hst⟩ : ∃ sb, mach_verify.segprod.stub_at c1.pB (P.W g).mf l = ok (some sb) := by
+        rcases lc with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, sb, h, hst⟩ <;> rw [hop] at h <;> cases h
+        exact ⟨sb, hst⟩
+      obtain ⟨-, l2, ks, -, -, hl2, k1, hj2, -⟩ :=
+        BeamcProofs.CertCheck.JccSteps.jcc_end c1 hop (by omega) hb' hb'k
+      rcases hl2 with ⟨h0, -⟩ | ⟨sb', -, -, _, _, _, _, rfl⟩
+      · rw [hst] at h0; cases Result.ok_injective h0
+      · have hkb : (BeamcProofs.CertCheck.JccSteps.kinds c1.pA)[c1.pB.steps.val.length + 1]? = some b.kind := by
+          unfold BeamcProofs.CertCheck.JccSteps.kinds
+          rw [List.getElem?_map, ← hjl, hb, Option.map_some]
+        rw [k1, List.getElem?_append_right (by rw [BeamcProofs.CertCheck.JccSteps.kinds_length]; omega),
+          BeamcProofs.CertCheck.JccSteps.kinds_length] at hkb
+        simp only [Nat.add_sub_cancel_left, List.cons_append, List.nil_append, List.getElem?_cons_succ,
+          List.getElem?_cons_zero, Option.some.injEq] at hkb
+        rw [hbk] at hkb
+        cases hkb
     · obtain ⟨rfl, he⟩ := lc.arm I h1 ha hk hn hc
-      exact ⟨lc.not_label, fun ⟨hd, _⟩ => he hd⟩
+      refine ⟨lc.not_label, fun ⟨hd, _⟩ => he hd, fun ⟨hd, _⟩ => he hd⟩
   · -- no empty step: the path's first step
     subst hi
     left
@@ -591,9 +609,9 @@ theorem notEdge_of (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
     exact h
   obtain ⟨hf, hs, _, _, -, I, -⟩ := hpcT
   obtain ⟨hat, hpos⟩ := edgeAt_atCut F hg hs I (hf.trans F.func) hc ed
-  rcases at_cut fn hB hC hE abs hnd ⟨hat, stubB hat⟩ h hc with ⟨hz, -⟩ | ⟨-, h1⟩
+  rcases at_cut fn hB hC hE abs hnd ⟨hat, stubB hat⟩ h hc with ⟨hz, -⟩ | ⟨-, h1, h2⟩
   · omega
-  · exact h1 ed.1
+  · exact ed.1.elim h1 h2
 
 variable {s0 : MachEv.State World} {σ0 : State World}
 
