@@ -744,9 +744,10 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
   have hbar0_eq : bar0 = { step, op, imm, args, results := res, epoch := st.epoch } := by
     rw [hbars] at hbar0
     exact Option.some.inj (hbar0.symm.trans List.getElem?_concat_length)
-  obtain ⟨st1, hfin, -, -⟩ := hfin
+  obtain ⟨arB, st1, hfin, hpreB2, hovB2, -, -⟩ := hfin
   have gF := finishBarrier_grow gcG.2 hfin
-  have no1 : ar1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gF no2
+  have noB : arB.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows ⟨hpreB2, hovB2⟩ no2
+  have no1 : ar1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gF noB
   have ht_copy := ht
   unfold TgtAt at ht
   obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr_t, sp_t, ar4s, st2s, ps0, al_t, -, -, hpr, -, hsm, -, -, hasp, hw⟩ := ht
@@ -2084,7 +2085,7 @@ theorem step_open_from {X : CutCtx World} {b k0 : Nat} {sb : BeamcCore.Opt.ssa.S
     obtain ⟨ins, hins, hpure⟩ := hopen m' (Nat.lt_succ_self m')
     obtain ⟨hm', hp', hs'⟩ := hst m' (Nat.le_refl m')
     obtain ⟨tr, σnext, _, hmN, hpN, hsN, hpost⟩ :=
-      BeamcProofs.CertCheck.StartInv.pure_instr_step rows hb hins hpure hm' hp' hs'
+      pure_instr_step rows hb hins hpure hm' hp' hs'
     let σs' : Nat → State World := fun j => if j = m' + 1 then σnext else σs j
     refine ⟨σs', by simp [σs', h0], fun j hj => ?_, fun j hj ins' hins' => ?_⟩
     · by_cases heq : j = m' + 1
@@ -2116,11 +2117,11 @@ theorem liftAsp_of_barrier {X : CutCtx World} {entryCsr' : Nat → BitVec 64}
     {psT ps' : certcheck_mach.path_check.P} {step ss0 : Std.U32}
     {ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st2 : certcheck_mach.MState}
     {cur2 : certcheck_mach.Cursor}
-    {pc : opt_verify.cut.PathCert} {px : BeamcCore.Opt.certfmt.PathExt}
+    {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {px : BeamcCore.Opt.certfmt.PathExt}
     {sp : alloc.vec.Vec certcheck_mach.path_check.SrcProj}
     {b0 k0 : Nat} {sb0 : BeamcCore.Opt.ssa.SsaBlock} {σ0 : State World}
     (hsp_src : certcheck_mach.path_check.src_projs X.f pc px = ok sp)
-    (hstep : step ≠ certcheck_mach.path_check.NONE32)
+    (hstep : step ≠ ssa_sym.sym.NONE)
     (huniq : ∀ pr ∈ px.pairs.val, pr.1 = step ↔ pr.2 = ss0)
     (hrows_at : BeamcProofs.SsaSym.Ext.RowsAt X.names X.code X.m X.f X.base X.entry X.link b0)
     (hb0 : X.f.blocks.val[b0]? = some sb0)
@@ -2143,8 +2144,7 @@ theorem liftAsp_of_barrier {X : CutCtx World} {entryCsr' : Nat → BitVec 64}
     (hSizes0 : ∀ {arB stB psMid psAsp},
       certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) →
       ∀ e ∈ stB.sizes.val, ∀ a', arB.nodes.val[e.1.val]? ≠ some (.Load a' stB.epoch))
-    (hZone : ∀ {Zn' npinB arB stB psMid psAsp},
-      let R' := Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m
+    (hZone : ∀ {Zn' : BeamcProofs.CertCheck.Region.Zones} {npinB arB stB psMid psAsp},
       let hv' := BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt'
       certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) →
       ∀ a x, hv'.stable a = some x → a + 8 ≤ 2 ^ 64 ∧ Zn'.heap a 8)
