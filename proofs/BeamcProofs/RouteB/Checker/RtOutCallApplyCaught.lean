@@ -127,9 +127,14 @@ theorem callApplyCaughtRow_lands {m₀ f₀ a f : Nat} {xt : FullSsa.ExceptionTa
           stack := σ.stack } := by
     rw [callApplyCaughtRow_step row md het clean, apply_atoms,
       BeamcProofs.RouteB.Checker.ApplyUnwrapRow.invokeExport_unwrapped, unwraps]
-    simp only [run, invokeResolved, builtin,
-      show (σh.charge X.runtime 1).2.currentModule = σh.currentModule from rfl, hcb,
-      finishCaughtCall, TracedStep.prepend, List.append_assoc, List.map_nil, List.nil_append]
+    change finishCaughtCall σ xt.handler
+      (TracedStep.prepend (σh.charge X.runtime 1).1
+        (TracedStep.prepend [Event.evApply m₀ f₀ vs]
+          (TracedStep.prepend (unwrapApply X.runtime m₀ f₀ vs).events
+            (invokeResolved X.runtime X.code.exports (σh.charge X.runtime 1).2 a f xs (.keep (slot X.entry dst)))))) = _
+    unfold invokeResolved
+    rw [builtin, show (σh.charge X.runtime 1).2.currentModule = σh.currentModule from rfl, hcb]
+    simp only [finishCaughtCall, TracedStep.prepend, List.append_assoc, List.map_nil, List.nil_append]
     rfl
   refine ⟨_, _, hstep_eq, ?_, ?_, rfl, rfl, rfl⟩
   · simp [State.withRegs, RegFile.write, σh]
@@ -181,9 +186,14 @@ theorem callApplyCaughtRow_raised {m₀ f₀ a f : Nat} {xt : FullSsa.ExceptionT
           process := { (σh.charge X.runtime 1).2.process with world := w } } := by
     rw [callApplyCaughtRow_step row md het clean, apply_atoms,
       BeamcProofs.RouteB.Checker.ApplyUnwrapRow.invokeExport_unwrapped, unwraps]
-    simp only [run, invokeResolved, builtin,
-      show (σh.charge X.runtime 1).2.currentModule = σh.currentModule from rfl, hcb,
-      State.raise, State.charge, unwind, finishCaughtCall, TracedStep.prepend,
+    change finishCaughtCall σ xt.handler
+      (TracedStep.prepend (σh.charge X.runtime 1).1
+        (TracedStep.prepend [Event.evApply m₀ f₀ vs]
+          (TracedStep.prepend (unwrapApply X.runtime m₀ f₀ vs).events
+            (invokeResolved X.runtime X.code.exports (σh.charge X.runtime 1).2 a f xs (.keep (slot X.entry dst)))))) = _
+    unfold invokeResolved
+    rw [builtin, show (σh.charge X.runtime 1).2.currentModule = σh.currentModule from rfl, hcb]
+    simp only [State.raise, State.charge, unwind, finishCaughtCall, TracedStep.prepend,
       List.append_assoc, List.map_nil, List.nil_append]
     rfl
   refine ⟨_, _, hstep_eq, rfl, rfl, rfl, rfl, ?_⟩
