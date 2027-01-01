@@ -267,9 +267,12 @@ theorem left_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
             refine ⟨by rw [← e'.2.1]; exact h1, fun _ _ hk => ?_⟩
             rw [← e'.1] at hk
             unfold core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual at hr2
-            obtain ⟨_, -, hr2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr2
-            have hr2' := Result.ok_injective hr2
-            rw [← hr2'] at hk; cases hk
+            cases res with
+            | Ok x => cases x
+            | Err e0 =>
+              obtain ⟨_, -, hr2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr2
+              have hr2' := Result.ok_injective hr2
+              rw [← hr2'] at hk; cases hk
         | Break res =>
           obtain ⟨r1, hr1, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
           have e' := Result.ok_injective e
@@ -277,9 +280,12 @@ theorem left_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
           refine ⟨by rw [← e'.2.1]; exact Nat.le_succ _, fun _ _ hk => ?_⟩
           rw [← e'.1] at hk
           unfold core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual at hr1
-          obtain ⟨_, -, hr1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr1
-          have hr1' := Result.ok_injective hr1
-          rw [← hr1'] at hk; cases hk
+          cases res with
+          | Ok x => cases x
+          | Err e0 =>
+            obtain ⟨_, -, hr1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr1
+            have hr1' := Result.ok_injective hr1
+            rw [← hr1'] at hk; cases hk
       cases o with
       | stepped h _ _ _ => exact absurd h (hlen.2 _ _)
       | inCall _ hb _ _ =>
