@@ -557,7 +557,10 @@ theorem progStat_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX
       cret := fun g => by rw [ha]; exact A.cret g
       next := fun c hc => by
         rw [ht]
-        rcases hc with rfl | rfl | rfl <;> rfl }
+        rcases hc with rfl | rfl | rfl <;> rfl
+      tramp := fun g ops hops =>
+        let hg := all g ops hops
+        ⟨lp_of (A.acc g hg) (A.calls g hg), (lab g hg).1, (lab g hg).2⟩ }
     keep := by rw [ht]; exact MacroEnds.rowKeepsNoExit_abiTable
     exc := exc_abiReal
     exc0 := rfl

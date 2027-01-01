@@ -689,7 +689,7 @@ theorem boundaryOwes_empty (hP : MacroWindow.ProducerOf P) {τ : Traj (edgeW P m
     AbsorbedOf.absorbed_inside hP h0 hz R (T g hg) hi nb
   have fn' : ∀ g, g < P.nfun → FnFacts (CutWholeBootRun.withProph P F.cm F.ma F.pw) g :=
     fun g hg => (fn g hg).withProph _ _ _
-  have hnd := hnd_of (P := CutWholeBootRun.withProph P F.cm F.ma F.pw) ⟨hP.ops, hP.cret, hP.next⟩ (τ := τ)
+  have hnd := hnd_of (P := CutWholeBootRun.withProph P F.cm F.ma F.pw) ⟨hP.ops, hP.cret, hP.next, hP.tramp⟩ (τ := τ)
   refine AbsorbedOf.boundaryOwes_of hP F h0 hz hin R (fun g hg => (fn g hg).func) T ?_ ?_
   · intro k hk hb g pin ci y h c hc hp
     exact moved_of (R := runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) fn' hB hC hE abs hnd (stubB k hk hb (np h)) h hc hp
