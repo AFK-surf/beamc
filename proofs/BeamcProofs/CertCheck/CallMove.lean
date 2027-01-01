@@ -329,11 +329,7 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                         rw [lift]; congr 1; exact UScalar.eq_of_val_eq (by
                           rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; rfl)]
                       rw [bind_ok, if_pos hlt_u]
-                      rw [show lift (UScalar.cast .Usize (Std.U32.ofNatCore (ss'.val - step.val) hlt_w)) =
-                          ok (Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize) from by
-                        rw [lift]; congr 1; exact UScalar.eq_of_val_eq (by
-                          rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; rfl)]
-                      rw [bind_ok]
+                      dsimp only
                       rw [show lift (UScalar.cast .U32 (Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize)) =
                           ok (Std.U32.ofNatCore (ss'.val - step.val) hlt_w) from by
                         rw [lift]; congr 1; exact UScalar.eq_of_val_eq (by
@@ -389,6 +385,7 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                           rw [lift]; congr 1; exact UScalar.eq_of_val_eq (by
                             rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; rfl)]
                         rw [bind_ok, if_neg hlt_f', bind_ok, hn32, bind_ok, hstep2, bind_ok, hstep3, bind_ok, hbi1, bind_ok]
+                      unfold certcheck_mach.path_check.src_row_at_loop at hq ⊢
                       rw [loop.eq_1, hbody', bind_ok]
                       exact hq
                     · exact .inr (Nat.lt_of_not_ge hle3)
@@ -423,7 +420,6 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
     · rintro ⟨step, out, bd, bi⟩ r ⟨hbad_n, hnone, hsome⟩ stp
       dsimp only at hbad_n hnone hsome
       unfold certcheck_mach.path_check.src_row_at_loop.body at stp
-      dsimp only at stp
       split at stp
       · split at stp
         · split at stp
