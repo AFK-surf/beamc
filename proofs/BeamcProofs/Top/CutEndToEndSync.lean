@@ -811,7 +811,8 @@ theorem atSyncChain_compact_fwd
     AtSyncChain (Sim.SsaToMach.LowerRtReductionTrace.compact retained program) m
       (Opt.FullPassSound.Compaction.position (retained m) pc) := by
   induction h with
-  | @call m pc hc =>
+  | call hc =>
+    rename_i pc
     have hret : retained m pc = true := by
       cases hr : retained m pc with
       | true => rfl
@@ -824,13 +825,15 @@ theorem atSyncChain_compact_fwd
     unfold Sim.SsaToMach.LowerRtReductionTrace.compact
     rw [hlook]
     cases hblk : (program.blocks m)[pc]? with
-    | none => rw [hblk] at hc; cases hc
+    | none => rw [hblk] at hc; exact hc
     | some blk =>
+      rw [hblk] at hc
       cases blk with
       | prim p => cases p with | mk op _ _ _ => cases op <;> exact hc
       | control c => cases c <;> exact hc
       | ext e => cases e <;> exact hc
-  | @check m pc blk hblk her _ ih =>
+  | check hblk her _ ih =>
+    rename_i pc blk
     cases hr : retained m pc with
     | false =>
       have hpos : Opt.FullPassSound.Compaction.position (retained m) (pc + 1) =
@@ -866,33 +869,19 @@ theorem atSyncChain_compact_bwd
     induction d with
     | zero =>
       intro pc hbd hc
+      have hnone : (program.blocks m)[pc]? = none := Array.getElem?_eq_none (by omega)
       have hret : retained m pc = true := safe.keep_outside m pc (by omega)
       have hlook := Opt.FullPassSound.Compaction.apply_lookup retained (fun _ _ => id) program m pc hret
+      rw [hnone] at hlook
       cases hc with
       | call hcall =>
         unfold Sim.SsaToMach.LowerRtReductionTrace.compact at hcall
         rw [hlook] at hcall
-        refine .call ?_
-        cases hblk : (program.blocks m)[pc]? with
-        | none => rw [hblk] at hcall; exact hcall
-        | some blk =>
-          rw [hblk] at hcall
-          cases blk with
-          | prim p => cases p with | mk op _ _ _ => cases op <;> exact hcall
-          | control c => cases c <;> exact hcall
-          | ext e => cases e <;> exact hcall
-      | check hblk' her' _ =>
+        exact absurd hcall id
+      | check hblk' _ _ =>
         unfold Sim.SsaToMach.LowerRtReductionTrace.compact at hblk'
         rw [hlook] at hblk'
-        cases hblk : (program.blocks m)[pc]? with
-        | none => rw [hblk] at hblk'; cases hblk'
-        | some blk =>
-          rw [hblk] at hblk'
-          cases Option.some.inj hblk'
-          cases blk with
-          | prim p => cases p with | mk op _ _ _ => cases op <;> cases her'
-          | control c => cases c <;> cases her'
-          | ext e => cases e <;> cases her'
+        cases hblk'
     | succ d ih =>
       intro pc hbd hc
       cases hr : retained m pc with
@@ -936,24 +925,15 @@ theorem atSyncChain_compact_bwd
             | prim p =>
               cases p with
               | mk op args repl fail =>
-                cases op <;> simp [Opt.FullPassSound.rewriteBlock] at heq
-                subst heq
-                cases her'
-                have hargs : args = [] := by
-                  cases args with
-                  | nil => rfl
-                  | cons hd tl => simp at hblk'
-                have hrepl : repl = [] := by
-                  cases repl with
-                  | nil => rfl
-                  | cons hd tl => simp at hblk'
-                cases hargs; cases hrepl
+                cases op <;> cases her' <;> simp [Opt.FullPassSound.rewriteBlock] at heq
+                obtain ⟨_, hargs, hrepl, hfail⟩ := heq
+                cases hargs; cases hrepl; cases hfail
                 exact .check hblk (.heap _) (ih (pc + 1) (by omega) hnext)
             | control c =>
-              cases c <;> simp [Opt.FullPassSound.rewriteBlock] at heq <;> cases her' <;>
-                exact .check hblk (.reductions _) (ih (pc + 1) (by omega) hnext)
+              cases c <;> cases her' <;> simp [Opt.FullPassSound.rewriteBlock] at heq
+              exact .check hblk (.reductions _) (ih (pc + 1) (by omega) hnext)
             | ext e =>
-              cases e <;> simp [Opt.FullPassSound.rewriteBlock] at heq <;> cases her'
+              cases e <;> cases her' <;> simp [Opt.FullPassSound.rewriteBlock] at heq
   exact go ((program.blocks m).size - pc) pc (Nat.le_refl _) h
 
 end BeamcProofs.Top.CutEndToEndSync
