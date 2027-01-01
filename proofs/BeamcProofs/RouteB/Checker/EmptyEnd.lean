@@ -472,7 +472,7 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
       · exact hcut (cutk a h4)
       · obtain ⟨-, h6, -⟩ := h4
         exact (h6.ne_jcc _ _ h).elim
-    · exact (epk.2 h5 fun h4 => hcut (cutk _ h4)).2 (hedge cond l h)
+    · exact (epk.2 h5 fun h4 => hcut (cutk _ h4)).2 (fun a h4 => hcut (cutk a h4)) (hedge cond l h)
   have ab : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((R.T.st k).m.pc, d) cl.entry := by
     rcases pos with ⟨h, -⟩ | ⟨h, -⟩ | h
     · exact h
