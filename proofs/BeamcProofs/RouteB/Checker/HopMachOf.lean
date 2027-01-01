@@ -358,10 +358,10 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
   have nnv := BeamcProofs.CertCheck.NoNewValue.tgtAt_noNew R0 hA ht (by omega) hlt hT hT' hy hy' growY
   have cmp := cmpAt_of (W := P.W g) (X := P.X g) (ci := ci) sm.1
   -- a `handler_jcc` `Float` clobber is an empty step (never a macro step) whose writes are all `NONE`
-  have hcl_writes : HandlerClobStep (P.W g) cl y.2.2.1.step.val →
+  have hcl_writes : HandlerClobStep (P.W g) cl y.2.2.1.step.val → stp.next ≠ opt_verify.seg.NONE →
       stp.next.val = y.2.2.1.step.val + 1 ∧ ∀ w ∈ (alloc.vec.Vec.deref stp.writes).val,
         BeamcProofs.CertCheck.ClobEff.Clob w := by
-    intro ⟨hdone, ⟨cond, l, hop⟩, hj, b, b', hb, hkb, hb', hkb'⟩
+    intro ⟨hdone, ⟨cond, l, hop⟩, hj, b, b', hb, hkb, hb', hkb'⟩ hne_stp
     have h_eq := cl.eq
     rw [hop, hdone] at h_eq
     unfold mach_verify.segprod.one_op at h_eq
@@ -541,7 +541,7 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
             omega)]
           rw [hsetc, hi2_eq, List.getElem?_set_self (by rw [← hi2_eq]; exact hltc)]
         have hssc_w : ssc.writes = v := by
-          rw [← hss_c]
+          rw [hss_c]
           have h6_get := (BeamcProofs.CertCheck.SegprodTrace.push_edge_ext hp6).mono.get _ _ (by
             rw [h5s, List.getElem?_append_right (by omega), show y.2.2.1.step.val - p4.steps.val.length = 0 by omega]
             simp)
@@ -559,7 +559,9 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
         | inCall _ hb1 same _ =>
           rw [← hp_eq] at hb1
           rw [hstep_b] at hb1; cases hb1
-          refine ⟨by rw [← same.2.2.2.2, hval2_eq], ?_⟩
+          have hstay_n := (I.stay _ _ _ hstp hc ⟨by omega, by have := (List.getElem?_eq_some_iff.mp hb').1; omega⟩
+            (.inr hdone) hne_stp).2 (fun _ _ hr' => by rw [hdone] at hr'; cases hr') _ (by rw [← hp_eq]; exact hstep_b)
+          refine ⟨by rw [hstay_n, hval2_eq], ?_⟩
           rw [BeamcProofs.Ssa.deref_val, ← same.2.1, hssc_w, hv_val]
           intro w hw; simp at hw; subst hw; exact ⟨rfl, .inl ⟨i1, rfl⟩⟩
       · rw [ite_eq_right hhj] at h_eq
@@ -588,6 +590,7 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
           obtain ⟨-, -, hset1⟩ := BeamcProofs.CertCheck.SegprodTrace.index_mut_elem hm1
           rw [hset1, List.length_set]
         have := (List.getElem?_eq_some_iff.mp hb').1; rw [← hp_eq] at this
+        have := hset_len; have := hlen5; have := len4
         omega
   -- split macro vs empty steps so `hcl_n` is only used where `k.2 = R.E k.1`
   by_cases he : k.2 = R.E k.1
@@ -605,7 +608,7 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
     subst hk1
     by_cases hCl_now : HandlerClobStep (P.W g) cl y.2.2.1.step.val
     · -- a `handler_jcc` `Float [Reg cret := NONE]` clobber: empty step, writes are all `NONE`
-      obtain ⟨hnext_eq, hclob_w⟩ := hcl_writes hCl_now
+      obtain ⟨hnext_eq, hclob_w⟩ := hcl_writes hCl_now (hn ▸ hnx)
       have hnt_cl : ¬ TailRes (P.W g) cl := fun t => by
         obtain ⟨-, ⟨cond, l, hop⟩, -⟩ := hCl_now
         rcases t.2.1 with ⟨_, _, -, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> rw [hop] at h <;> cases h
@@ -651,7 +654,7 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
         (fun c0 h0 => by rw [hc] at h0; cases h0; exact hcl_ne_edge)
         (fun c0 h0 => by
           rw [hc] at h0; cases h0
-          exact ⟨fun _ => hy'_step, fun h => absurd hCl_now h, fun h => absurd hCl_now h⟩)
+          exact ⟨fun _ => hy'_step, fun h => absurd hCl_now h, fun h => absurd hCl_now h⟩))
         ⟨fun _ => ⟨stp, hstp, sia, swf, nnv, P.arch.spReg, P.arch.ctxReg, G.nw ci hs _ stp hstp,
             G.free pi ci ar0 w0 (i + 1) y' psT lits hA hT' hy', eff', fun _ => cmp, view⟩,
           fun _ => ⟨0, [], .nil _⟩⟩
