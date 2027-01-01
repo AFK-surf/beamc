@@ -547,8 +547,7 @@ theorem isSyncCallSite_rewriteBlock_iff (loc : Nat → Nat) (use : FullSsa.Opera
     cases p with
     | mk op a b c => cases op <;> simp [Opt.FullPassSound.rewriteBlock]
   | control c =>
-    cases c <;> simp only [Opt.FullPassSound.rewriteBlock] <;>
-      unfold Opt.FullPassSound.rewriteBlock at * <;> trivial
+    cases c <;> exact Iff.rfl
   | ext e =>
     cases e <;> simp [Opt.FullPassSound.rewriteBlock, FullSsa.ExtBlock.relocate]
 
