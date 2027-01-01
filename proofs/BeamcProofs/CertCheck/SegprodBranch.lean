@@ -690,7 +690,6 @@ theorem jcc_new {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
                 obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
                 have ep := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
                 subst ep; exact .refl _
-              subst ep; exact .refl _
           · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
             obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
             obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h

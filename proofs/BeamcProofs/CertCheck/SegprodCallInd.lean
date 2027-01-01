@@ -360,14 +360,6 @@ theorem jcc_kr {T : Prop} {pos0 : Usize} {p p' : mach_verify.segprod.Prod} {mf :
                 obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
                 have ep := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
                 subst ep; exact Kr.refl _
-                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                have ep := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
-                subst ep; exact ⟨rfl, .inl rfl⟩
-            | Break _ =>
-              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-              have ep := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
-              subst ep; exact Kr.refl _
           · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
             obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
             obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
