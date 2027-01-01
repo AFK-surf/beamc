@@ -30,6 +30,7 @@ open Aeneas Aeneas.Std
 open BeamcCore.Opt BeamcCore.Mach BeamcCore.LowerRt
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv BeamcProofs.Sim.BeamToSsa
+open BeamcProofs.Sim.F0 (MidStop)
 open BeamcProofs.RouteB.Checker
 open BeamcProofs.RouteB.Checker.CutWhole (isSyncCallSite)
 open BeamcProofs.RouteB.Checker.FollowCut (lowCut)
@@ -81,17 +82,16 @@ theorem relSeg_lowCut_strip {runtime : Runtime World} {f0Adm : Nat → Nat → N
       exact stripStep_next.mpr ⟨hd, base, rfl⟩
     · exact .cons (.inr ⟨hat, rfl, pending, w', hs, rfl⟩) ih
 
-/-- Map an `EndsUpTo (stepEnds (resumeStep (FullSsa.step ...)))` to its stripped counterpart. -/
+/-- Map an `EndsUpTo` over unstripped `CutCompose.low` to `stepEnds` over the stripped resumed step. -/
 theorem endsUpTo_strip {runtime : Runtime World} {code : FullSsa.Program}
     {s : FullMachine.State World} {last : Trace} {final : Final}
     (h : EndsUpTo (fun s last final => CutCompose.low runtime code s = .done last final) s last final) :
-    EndsUpTo (stepEnds (resumeStep (stripStep (FullSsa.step runtime code))))
-      s (last.map Event.strip) final := by
-  obtain ⟨final', hd, eq⟩ := h
-  refine ⟨final', ?_, eq⟩
-  change resumeStep (stripStep (FullSsa.step runtime code)) s = .done (last.map Event.strip) final'
-  rw [resumeStep_stripStep]
-  exact stripStep_done.mpr ⟨last, hd, rfl⟩
+    stepEnds (resumeStep (stripStep (FullSsa.step runtime code)))
+      s (last.map Event.strip) final.strip := by
+  obtain ⟨last', final', hd, hlast, hfinal⟩ := h
+  change resumeStep (stripStep (FullSsa.step runtime code)) s = .done (last.map Event.strip) final.strip
+  rw [resumeStep_stripStep, hlast, hfinal]
+  exact stripStep_done.mpr ⟨last', final', hd, rfl, rfl⟩
 
 /-- `eraseInternalEvents` commutes with `Event.strip`. -/
 theorem eraseInternalEvents_map_strip (tr : Trace) :
@@ -99,7 +99,7 @@ theorem eraseInternalEvents_map_strip (tr : Trace) :
   induction tr with
   | nil => rfl
   | cons e es ih =>
-    cases e <;> simp only [List.map_cons, eraseInternalEvents, Event.strip, List.filter_cons, ih]
+    cases e <;> simp [eraseInternalEvents, Event.strip, ih]
 
 /-- Unstrip an `EventPath (stripEdge edge)` into a `RelSeg edge` with matching stripped trace. -/
 private theorem relSeg_unstrip_of_eventPath {S : Type} {edge : S → Trace → S → Prop}
@@ -116,18 +116,20 @@ private theorem relSeg_unstrip_of_eventPath {S : Type} {edge : S → Trace → S
 private theorem replay_relSeg {M S : Type} {e1 : M → Trace → M → Prop} {f1 : M → Trace → Final → Prop}
     {e2 : S → Trace → S → Prop} {f2 : S → Trace → Final → Prop}
     {guard : S → Prop} (sim : RankedSimulationRel e1 f1 e2 f2 guard)
-    {m m' : M} {s : S} {k : Nat} {tr : Trace} {owed : Trace}
+    {s0 : S} (hg : ∀ {n tr t}, RelSeg e2 s0 n tr t → guard t)
+    {m m' : M} {s : S} {k n0 : Nat} {tr tr0 : Trace} {owed : Trace}
+    (reach : RelSeg e2 s0 n0 tr0 s)
     (seg : RelSeg e1 m k tr m') (rel : sim.related m s owed) :
     ∃ n raw s' owed', RelSeg e2 s n raw s' ∧ sim.related m' s' owed' ∧
-      eraseInternalEvents (raw ++ owed') = eraseInternalEvents (owed ++ tr) := by
-  induction seg generalizing s owed with
+      eraseInternalEvents (owed ++ tr) = eraseInternalEvents (raw ++ owed') := by
+  induction seg generalizing s n0 tr0 owed with
   | nil _ => exact ⟨0, [], s, owed, .nil s, rel, by simp⟩
   | @cons x y z len hd tl step rest ih =>
-    obtain ⟨n1, raw1, s1, owed1, seg1, rel1, eq1⟩ := sim.continuing rel step
-    obtain ⟨n2, raw2, s2, owed2, seg2, rel2, eq2⟩ := ih rel1
+    obtain ⟨n1, raw1, s1, owed1, seg1, rel1, eq1, _⟩ := sim.continuing rel (hg reach) step
+    obtain ⟨n2, raw2, s2, owed2, seg2, rel2, eq2⟩ := ih (reach.append seg1) rel1
     refine ⟨n1 + n2, raw1 ++ raw2, s2, owed2, seg1.append seg2, rel2, ?_⟩
     simp only [eraseInternalEvents_append, List.append_assoc] at eq1 eq2 ⊢
-    rw [eq2, eq1]
+    rw [eq1, eq2]
 
 /-- Build `NativeRefinesCut` on the lowered program directly from `FirstHopI`, `RunFactsRel`,
 and a per-infinite-run positive `RelSeg` chain over `lowCut`. -/
@@ -148,6 +150,9 @@ theorem nativeRefinesCut_of_runFactsRel
       (fun s last final => CutCompose.low model.runtime lowered s = .done last final)
       (fun s => CutCompose.low model.runtime lowered s = .stuck)
       guard (MidStop i.arch i.abi i.prog (i.tbl World)) s0 σ0)
+    (hflush : ∀ {t m owed}, outer.related t m owed → guard m →
+      Realized (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime)
+        (Ends i.arch i.abi i.prog (i.tbl World)) m owed)
     (hprog : ∀ trace reached, EventPath (stripEdge (NativeEdge isa reds model obj)) native trace reached →
       (∃ events next, stripEdge (NativeEdge isa reds model obj) reached events next) ∨
         (∃ last final, EventFinal model.abi.strip reached last final) ∨
@@ -172,34 +177,47 @@ theorem nativeRefinesCut_of_runFactsRel
   refine nativeRefinesCut_of_chain ?_ ?_ hprog ?_
   · intro trace reached path
     obtain ⟨_, raw, segN, rfl⟩ := relSeg_unstrip_of_eventPath path
-    obtain ⟨n, mtr, t, owed, segM, _, eqM⟩ := replay_relSeg outer segN rel0
-    obtain ⟨k, evs, σ', segS, rest⟩ := rf.emits segM
-    refine ⟨k, evs.map Event.strip, σ', relSeg_lowCut_strip segS, ?_⟩
-    simp only [List.nil_append, eraseInternalEvents_append] at eqM
-    have hpreRaw : eraseInternalEvents raw <+: eraseInternalEvents mtr := by
-      have h : eraseInternalEvents mtr ++ eraseInternalEvents owed = eraseInternalEvents raw := eqM
-      exact ⟨eraseInternalEvents owed, h⟩
-    rcases rest with hp | ⟨last, final, hend, hp⟩
-    · left
-      rw [eraseInternalEvents_map_strip, eraseInternalEvents_map_strip]
-      exact (hpreRaw.trans hp).map Event.strip
-    · right
-      refine ⟨last.map Event.strip, final, endsUpTo_strip hend, ?_⟩
-      rw [← List.map_append, eraseInternalEvents_map_strip, eraseInternalEvents_map_strip]
-      exact (hpreRaw.trans hp).map Event.strip
+    obtain ⟨n, mtr, t, owed, segM, relM, eqM⟩ := replay_relSeg outer rf.guarded (.nil s0) segN rel0
+    obtain ⟨n', more, t', restM⟩ := hflush relM (rf.guarded segM)
+    have hraw_eq : eraseInternalEvents raw = eraseInternalEvents mtr ++ eraseInternalEvents owed := by
+      simpa only [List.nil_append, eraseInternalEvents_append] using eqM
+    rcases restM with ⟨segM2, hcov⟩ | ⟨lastM, finalM, hendM, hcov⟩
+    · obtain ⟨k, evs, σ', segS, rest⟩ := rf.emits (segM.append segM2)
+      have hpre : eraseInternalEvents raw <+: eraseInternalEvents (mtr ++ more) := by
+        rw [hraw_eq, eraseInternalEvents_append]
+        exact (List.prefix_append_right_inj _).mpr hcov
+      refine ⟨k, evs.map Event.strip, σ', relSeg_lowCut_strip segS, ?_⟩
+      rcases rest with hp | ⟨last, final, hend, hp⟩
+      · left
+        rw [eraseInternalEvents_map_strip, eraseInternalEvents_map_strip]
+        exact (hpre.trans hp).map Event.strip
+      · right
+        refine ⟨last.map Event.strip, final.strip, endsUpTo_strip hend, ?_⟩
+        rw [← List.map_append, eraseInternalEvents_map_strip, eraseInternalEvents_map_strip]
+        exact (hpre.trans hp).map Event.strip
+    · obtain ⟨k, before, σ', last, segS, endS, eqS⟩ := rf.finishes segM hendM
+      have hpre : eraseInternalEvents raw <+: eraseInternalEvents (mtr ++ lastM) := by
+        rw [hraw_eq, eraseInternalEvents_append]
+        exact (List.prefix_append_right_inj _).mpr hcov
+      refine ⟨k, before.map Event.strip, σ', .inr ⟨last.map Event.strip, finalM.strip,
+        endsUpTo_strip endS, ?_⟩⟩
+      rw [← List.map_append, eraseInternalEvents_map_strip, eraseInternalEvents_map_strip, eqS]
+      exact hpre.map Event.strip
   · intro trace reached last final path ended
     obtain ⟨_, raw, segN, rfl⟩ := relSeg_unstrip_of_eventPath path
     rw [eventFinal_strip] at ended
     obtain ⟨lastRaw, finalRaw, hendN, rfl, rfl⟩ := ended
-    obtain ⟨n, mtr, t, owed, segM, relM, eqM⟩ := replay_relSeg outer segN rel0
-    obtain ⟨m, before, last', t', seg2, endM, eq2⟩ := outer.finished relM hendN
+    obtain ⟨n, mtr, t, owed, segM, relM, eqM⟩ := replay_relSeg outer rf.guarded (.nil s0) segN rel0
+    obtain ⟨m, before, last', t', seg2, endM, eq2⟩ := outer.finished relM (rf.guarded segM) hendN
     obtain ⟨k, sBefore, σ', sLast, segS, endS, eqS⟩ := rf.finishes (segM.append seg2) endM
     refine ⟨k, sBefore.map Event.strip, σ', sLast.map Event.strip,
-      relSeg_lowCut_strip segS, endsUpTo_strip endS, ?_⟩
-    rw [← List.map_append, ← List.map_append,
-      eraseInternalEvents_map_strip, eraseInternalEvents_map_strip, eqS]
-    simp only [List.nil_append, eraseInternalEvents_append, List.append_assoc] at eqM eq2 ⊢
-    rw [eq2, eqM]
+      relSeg_lowCut_strip segS, ?_, ?_⟩
+    · have hstrip := endsUpTo_strip endS
+      exact hstrip
+    · rw [← List.map_append, ← List.map_append,
+        eraseInternalEvents_map_strip, eraseInternalEvents_map_strip, eqS]
+      simp only [List.nil_append, eraseInternalEvents_append, List.append_assoc] at eqM eq2 ⊢
+      rw [eq2, eqM]
   · intro states events run
     obtain ⟨s, m, y, h0, hpos, hseg, hvis⟩ := hdiv states events run
     exact ⟨s, m, fun j => (y j).map Event.strip, h0, hpos,
@@ -261,8 +279,8 @@ theorem liftHopSyncAt_of_shape (runtime : Runtime World)
     obtain ⟨_, _, rfl⟩ := boot
     exact LiftCleanEntry.cleanEntry_initial _ _ _
   have exported : LiftCleanEntry.TabledEntry real.folded start := by
-    obtain ⟨_, ⟨_, found⟩, rfl⟩ := boot
-    exact LiftEntryAgree.tabledEntry_of_export real.folded found
+    obtain ⟨_, exported, rfl⟩ := boot
+    exact LiftCleanEntry.tabledEntry_boot real exported
   have covered := joinedCoveredSync_of_entry setting shape bifs clean exported safeFold safeCut agreement
   let mid := midHopSyncAt_of_sync prefixSteps quiet covered (fun _ _ => trivial)
   exact liftHopSyncAt_of_mid runtime real.tailSites real.canonical linked full s process call.args start
