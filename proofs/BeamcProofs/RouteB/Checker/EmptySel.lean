@@ -233,13 +233,15 @@ variable (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB : R.B = 
   (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
   (hnd : ∀ i, InLen R.T.len (i + 1) → AtHandlerResolver P (R.T.st i) →
     (R.T.st (i + 1)).m.regs P.arch.retReg = 0 →
-    (InLen R.T.len (i + 2) → HandlerJump P (R.T.st (i + 2))) ∧
-    ∀ m, InLen R.T.len m → i < m → m ≤ i + 2 → ¬ LeadOp P (R.T.st m))
+    (InLen R.T.len (i + 8) → HandlerJump P (R.T.st (i + 8))) ∧
+    ∀ m, InLen R.T.len m → i < m → m ≤ i + 8 → ¬ LeadOp P (R.T.st m))
+  (htr : ∀ i, InLen R.T.len (i + 1) → WalkReach.TrampolineJump P (R.T.st i) →
+    ∃ i0, i0 + 2 = i ∧ AtHandlerResolver P (R.T.st i0) ∧ (R.T.st (i0 + 1)).m.regs P.arch.retReg = 0)
   {g k e k0 i : Nat} (hg : g < P.nfun) (CL : CutLabels P g)
   (stubB : AtCut P (R.T.st k) → ¬ InStub P R.T.st k)
   (sf : ∀ (ci : Usize) (hs : ci.val < (P.X g).segs.val.length), SegFwd (P.X g).segs.val[ci.val])
   {c : Nat} (trav : R.Trav g c k0 i (k, e)) (he : e < R.E k)
-include fn hB hC hE abs hnd hg CL stubB sf trav he
+include fn hB hC hE abs hnd htr hg CL stubB sf trav he
 
 /-- **The walk's step at an empty step**: a call's empty first step, or the `End` of the path that arrives at the
 cut point after it, a cut `Label`'s or a `Jcc`'s. `pos`: `EmptyPos` of the path. -/
@@ -294,7 +296,7 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
     obtain rfl : k = k0 := h1
     have hi : arr P R.T.st k + i = e := trav_start hCB hC' trav rfl
     obtain ⟨hl, rfl⟩ := leads (n := i) (by omega)
-    obtain ⟨c0, h0, lc⟩ := lead_first fn abs hnd hg hfg hs I hp hl
+    obtain ⟨c0, h0, lc⟩ := lead_first fn abs hnd htr hg hfg hs I hp hl
     obtain ⟨_, h2⟩ := trace_zero ht
     rw [hstep] at h2
     have hz : y.2.2.1.step.val = 0 := congrArg Prod.fst (Option.some.inj h2)
@@ -425,7 +427,7 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
         exact hcut h.1
       have lc : LeadCall c := by
         rcases arm with ⟨hab, -, -⟩ | tl | ed
-        · exact lead_call fn abs hnd hg hfg hs I hc (.inr hcut) hab hl
+        · exact lead_call fn abs hnd htr hg hfg hs I hc (.inr hcut) hab hl
         · exact (tail_noLeads (mabi := mabi) F.code
             (fun j hj => ⟨R.T.ev j, R.T.step j fun n hn => hj n hn⟩) hfg tl hl).elim
         · have hat := (edgeAt_atCut F hg hs I hfg hc ed).1

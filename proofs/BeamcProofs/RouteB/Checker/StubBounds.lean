@@ -448,7 +448,7 @@ theorem noStub_boundary (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : N
     · obtain ⟨op', ho', hs⟩ := ops i (by omega) (inStub_sub h h1 (by omega))
       exact hs.1 .Eq l' (Option.some.inj (ho'.symm.trans hop'))
     · cases Option.some.inj (hop.symm.trans hop')
-      obtain ⟨-, -, _, _, _, _, -, -, -, -, -, hj2, -, hnoStub⟩ :=
+      obtain ⟨-, -, _, _, h1, _, -, -, -, -, -, hj2, -, hnoStub⟩ :=
         BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hres
       obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st i0).func]? = some ops := by
         cases hf' : P.prog.funcs[(τ.st i0).func]? with
@@ -456,7 +456,7 @@ theorem noStub_boundary (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : N
         | none => simp [opOf, MachEv.Prog.opAt, hf'] at hop
       have hmf := hP.ops _ _ hops
       subst hmf
-      have h2' : P.prog.opAt (τ.st i0).func (τ.st i0).m.pc = some (.Jcc .Eq _) := by
+      have h2' : P.prog.opAt (τ.st i0).func (τ.st i0).m.pc = some (.Jcc .Eq h1) := by
         simp only [MachEv.Prog.opAt, hops, hpq, Option.bind_eq_bind, Option.bind_some]
         exact hj2
       cases Option.some.inj (hop.symm.trans h2')
