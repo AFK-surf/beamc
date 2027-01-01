@@ -125,17 +125,22 @@ theorem tgtEvent_src_projs {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
   | Gc _ =>
     unfold certcheck_mach.path_check.tgt_event at h
     try simp only at h
-    peel_bind h as _
-    peel_bind h as _
+    peel_bind h
+    peel_bind h
+    peel_bind h
+    peel_bind h
+    peel_bind h
+    peel_bind h
+    peel_bind h
+    peel_bind h
+    peel_bind h
     ok_inj h; obtain ⟨-, -, -, rfl, -⟩ := h; rfl
-  | End =>
+  | End _ _ =>
     unfold certcheck_mach.path_check.tgt_event at h
-    ok_inj h
-    exact absurd h.1.1 (by unfold opt_verify.VALID; decide)
+    simp only at h; ok_inj h; obtain ⟨-, -, -, rfl, -⟩ := h; rfl
   | Bad _ =>
     unfold certcheck_mach.path_check.tgt_event at h
-    ok_inj h
-    exact absurd h.1.1 (by unfold opt_verify.VALID; decide)
+    simp only at h; ok_inj h; obtain ⟨-, -, -, rfl, -⟩ := h; rfl
 
 /-- `WalkRun` preserves `ps.src_projs`. -/
 theorem walkRun_src_projs {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
@@ -196,12 +201,12 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
         k'.val = k0.val + (ss'.val - ss0.val) := by
     refine BeamcProofs.Opt.Escape.loop_success _
       (fun y =>
-        y.2.2.1 = false ∧
-        (y.2.1 = none →
+        (y.2.2.1 = true → y.2.1 = none) ∧
+        (y.2.2.1 = false → y.2.1 = none →
           y.1.val ≤ ss0.val ∧
           ∀ q, certcheck_mach.path_check.src_row_at_loop f pc ss' y.1 none false y.2.2.2 = ok q →
             certcheck_mach.path_check.src_row_at_loop f pc ss' 0#u32 none false 0#usize = ok q) ∧
-        (∀ v, y.2.1 = some v →
+        (y.2.2.1 = false → ∀ v, y.2.1 = some v →
           ∃ k' : Std.Usize,
             certcheck_mach.path_check.src_row_at_loop f pc ss' 0#u32 none false 0#usize =
               ok (some (v.1, k', false), false) ∧
@@ -212,142 +217,142 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
           certcheck_mach.path_check.src_row_at_loop f pc ss' 0#u32 none false 0#usize =
             ok (some (b0, k', false), false) ∧
           k'.val = k0.val + (ss'.val - ss0.val))
-      ?_ ?_ _ _ ⟨rfl, fun _ => ⟨Nat.zero_le _, fun _ h => h⟩, fun _ h => by cases h⟩ hl0 rfl
-    · rintro ⟨step, out, bd, bi⟩ x' ⟨hbd, hnone, hsome⟩ stp
-      dsimp only at hbd hnone hsome
-      subst hbd
+      ?_ ?_ _ _ ⟨fun h => by cases h, fun _ _ => ⟨Nat.zero_le _, fun _ h => h⟩, fun _ _ h => by cases h⟩ hl0 rfl
+    · rintro ⟨step, out, bd, bi⟩ x' ⟨hbad_n, hnone, hsome⟩ stp
+      dsimp only at hbad_n hnone hsome
       unfold certcheck_mach.path_check.src_row_at_loop.body at stp; dsimp only at stp
       split at stp
       · rename_i hbilt
         cases out with
         | some v => simp [core.option.Option.is_none] at stp
         | none =>
-          obtain ⟨hstep_le, hpre⟩ := hnone rfl
-          change (if true = true then _ else _) = _ at stp
-          rw [ite_eq_left rfl, ite_eq_right (by decide)] at stp
-          peel_bind stp as b with hb
-          obtain ⟨hblt, hbg⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hb
-          have hb_get : pc.f_blocks.val[bi.val]? = some b := by rw [hbg]; exact List.getElem?_eq_getElem hblt
-          peel_bind stp as b1 with hb1
-          have hb1v : b1.val = b.val := by
-            have := congrArg UScalar.val (Result.ok_injective hb1).symm; simp [lift] at this; omega
-          peel_bind stp as ⟨step1, out1, bad1⟩ with hbr
-          peel_bind stp as bi1 with hbi1
-          ok_inj stp; subst stp; dsimp only
-          split at hbr
-          · ok_inj hbr; obtain ⟨-, -, hbf⟩ := hbr; cases hbf
-          · split at hbr
-            · ok_inj hbr; obtain ⟨-, -, hbf⟩ := hbr; cases hbf
-            · rename_i hb1lt_n harm_n
-              peel_bind hbr as sb with hsb
-              obtain ⟨hb1lt, hsbg⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
-              have hsb_get : f.blocks.val[b.val]? = some sb := by
-                rw [← hb1v, hsbg]; exact List.getElem?_eq_getElem hb1lt
-              peel_bind hbr as arm with harm
-              obtain ⟨harmlt, harmg⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ harm
-              have harm_get : pc.f_arms.val[bi.val]? = some arm := by rw [harmg]; exact List.getElem?_eq_getElem harmlt
-              peel_bind hbr as fr with hfr
-              peel_bind hbr as n with hn
-              peel_bind hbr as out2 with hout2
-              peel_bind hbr as n32 with hn32
-              peel_bind hbr as step2 with hstep2
-              peel_bind hbr as step3 with hstep3
-              ok_inj hbr; obtain ⟨rfl, rfl, rfl⟩ := hbr
-              rw [ite_eq_left (by change step.val ≤ ss0.val; exact hstep_le)] at hout2
-              peel_bind hout2 as i5 with hi5
-              have hi5v : i5.val = ss0.val - step.val := by
-                have := UScalar.sub_equiv ss0 step; rw [hi5] at this; simp at this; omega
-              peel_bind hout2 as i6 with hi6
-              have hi6v : i6.val = ss0.val - step.val := by
-                have := congrArg UScalar.val (Result.ok_injective hi6).symm; simp [lift] at this; omega
-              have hsub' : ∃ w, ss' - step = ok w ∧ w.val = ss'.val - step.val := by
-                have hspec := UScalar.sub_spec (x := ss') (y := step) (by change step.val ≤ ss'.val; omega)
-                obtain ⟨w, hw, hwv⟩ := hspec
-                exact ⟨w, hw, by omega⟩
-              by_cases hlt0 : i6 < n
-              · rw [ite_eq_left hlt0] at hout2
-                peel_bind hout2 as kv with hkv
-                peel_bind hout2 as kv32 with hkv32
-                ok_inj hout2
-                have hkvv : kv.val = ss0.val - step.val := by
-                  have := congrArg UScalar.val (Result.ok_injective hkv).symm; simp [lift] at this; omega
-                refine ⟨rfl, (fun h => by cases h), fun v hv => ?_⟩
-                rw [← hout2] at hv; cases hv
-                have ⟨hlt', hne'⟩ := hbound bi step b sb arm fr n hb_get hsb_get harm_get hfr hn
-                  (by rw [← hb1v]) (by change step.val ≤ ss0.val; exact hstep_le)
-                  (by have : i6.val < n.val := hlt0; omega)
-                obtain ⟨w', hw', hw'v⟩ := hsub'
-                have hlt_u : Std.Usize.ofNatCore (ss'.val - step.val) (by scalar_tac) < n := by
-                  show ss'.val - step.val < n.val; omega
-                have hne_u : Std.U32.ofNatCore (ss'.val - step.val) (by omega) ≠ fr := fun he =>
-                  hne' (by have := congrArg UScalar.val he; simp at this; omega)
-                refine ⟨Std.Usize.ofNatCore (ss'.val - step.val) (by scalar_tac), hpre _ ?_, by simp; omega⟩
-                unfold certcheck_mach.path_check.src_row_at_loop
-                rw [loop.eq_1]
-                unfold certcheck_mach.path_check.src_row_at_loop.body
-                have hge' : ss' ≥ step := by change step.val ≤ ss'.val; omega
-                have hw'_eq : w' = Std.U32.ofNatCore (ss'.val - step.val) (by omega) :=
-                  UScalar.eq_of_val_eq (by simp [hw'v])
-                subst hw'_eq
-                simp only [hbilt, ↓reduceIte, core.option.Option.is_none, Bool.false_eq_true,
-                  hb, hb1, bind_ok, hb1lt_n, harm_n, hsb, harm, hfr, hn,
-                  hge', hw', lift, hlt_u, hn32, hstep2, hstep3, hbi1]
-                rw [show decide (Std.U32.ofNatCore (ss'.val - step.val) (by omega) = fr) = false by
-                  simp [hne_u]]
-                simp only [bind_ok]
-                rw [loop.eq_1]
-                unfold certcheck_mach.path_check.src_row_at_loop.body
-                simp [core.option.Option.is_none]
-              · rw [ite_eq_right hlt0] at hout2
-                have ho2 : out2 = none := (Result.ok_injective hout2).symm
-                subst ho2
-                refine ⟨rfl, fun _ => ⟨?_, ?_⟩, fun _ h => by cases h⟩
-                · have hge : n.val ≤ ss0.val - step.val := by
-                    have := Nat.not_lt.mp hlt0; change n.val ≤ i6.val at this; omega
-                  have hst2 := Result.ok_injective hstep2
-                  have hn32v : n32.val = n.val := by
-                    have := congrArg UScalar.val (Result.ok_injective hn32).symm; simp [lift] at this; omega
-                  have hst2_le : step2.val ≤ step.val + n.val := by
-                    rw [← hst2]; simp [core.num.U32.saturating_add, hn32v]; omega
-                  split at hstep3
-                  · have := Result.ok_injective hstep3; subst this; omega
-                  · rename_i hfrnone
-                    have := Result.ok_injective hstep3
-                    rw [← this]; simp [core.num.U32.saturating_add]; omega
-                · intro q hq
-                  apply hpre
+          cases bd with
+          | true => simp [core.option.Option.is_none] at stp
+          | false =>
+            obtain ⟨hstep_le, hpre⟩ := hnone rfl rfl
+            change (if true = true then _ else _) = _ at stp
+            rw [ite_eq_left rfl, ite_eq_right (by decide)] at stp
+            peel_bind stp as b with hb
+            obtain ⟨hblt, hbg⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hb
+            have hb_get : pc.f_blocks.val[bi.val]? = some b := by rw [hbg]; exact List.getElem?_eq_getElem hblt
+            peel_bind stp as b1 with hb1
+            have hb1v : b1.val = b.val := by
+              have := congrArg UScalar.val (Result.ok_injective hb1).symm; simp [lift] at this; omega
+            peel_bind stp as ⟨step1, out1, bad1⟩ with hbr
+            peel_bind stp as bi1 with hbi1
+            ok_inj stp; subst stp; dsimp only
+            split at hbr
+            · ok_inj hbr; obtain ⟨-, rfl, rfl⟩ := hbr
+              exact ⟨fun _ => rfl, fun h => by cases h, fun h => by cases h⟩
+            · split at hbr
+              · ok_inj hbr; obtain ⟨-, rfl, rfl⟩ := hbr
+                exact ⟨fun _ => rfl, fun h => by cases h, fun h => by cases h⟩
+              · rename_i hb1lt_n harm_n
+                peel_bind hbr as sb with hsb
+                obtain ⟨hb1lt, hsbg⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
+                have hsb_get : f.blocks.val[b.val]? = some sb := by
+                  rw [← hb1v, hsbg]; exact List.getElem?_eq_getElem hb1lt
+                peel_bind hbr as arm with harm
+                obtain ⟨harmlt, harmg⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ harm
+                have harm_get : pc.f_arms.val[bi.val]? = some arm := by rw [harmg]; exact List.getElem?_eq_getElem harmlt
+                peel_bind hbr as fr with hfr
+                peel_bind hbr as n with hn
+                peel_bind hbr as out2 with hout2
+                peel_bind hbr as n32 with hn32
+                peel_bind hbr as step2 with hstep2
+                peel_bind hbr as step3 with hstep3
+                ok_inj hbr; obtain ⟨rfl, rfl, rfl⟩ := hbr
+                rw [ite_eq_left (by change step.val ≤ ss0.val; exact hstep_le)] at hout2
+                peel_bind hout2 as i5 with hi5
+                have hi5v : i5.val = ss0.val - step.val := by
+                  have h := UScalar.sub_equiv ss0 step; rw [hi5] at h; simpa using h.2.1
+                peel_bind hout2 as i6 with hi6
+                have hi6v : i6.val = ss0.val - step.val := by
+                  have := congrArg UScalar.val (Result.ok_injective hi6).symm; simp [lift] at this; omega
+                have hsub' : ss' - step = ok (Std.U32.ofNatCore (ss'.val - step.val) (by omega)) := by
+                  have h := UScalar.sub_equiv ss' step
+                  exact (h.mp (by exact ⟨by omega, by omega⟩))
+                by_cases hlt0 : i6 < n
+                · rw [ite_eq_left hlt0] at hout2
+                  peel_bind hout2 as kv with hkv
+                  peel_bind hout2 as kv32 with hkv32
+                  ok_inj hout2
+                  have hkvv : kv.val = ss0.val - step.val := by
+                    have := congrArg UScalar.val (Result.ok_injective hkv).symm; simp [lift] at this; omega
+                  refine ⟨fun h => by cases h, fun _ h => by cases h, fun _ v hv => ?_⟩
+                  rw [← hout2] at hv; cases hv
+                  have ⟨hlt', hne'⟩ := hbound bi step b sb arm fr n hb_get hsb_get harm_get hfr hn
+                    (by rw [← hb1v]) hstep_le
+                    (by have hlt_nat : i6.val < n.val := hlt0; omega)
+                  have hlt_u : Std.Usize.ofNatCore (ss'.val - step.val) (by scalar_tac) < n := by
+                    change ss'.val - step.val < n.val; omega
+                  have hne_u : Std.U32.ofNatCore (ss'.val - step.val) (by omega) ≠ fr := fun he =>
+                    hne' (by have := congrArg UScalar.val he; simp at this; omega)
+                  refine ⟨Std.Usize.ofNatCore (ss'.val - step.val) (by scalar_tac), hpre _ ?_, by change ss'.val - step.val = kv.val + (ss'.val - ss0.val); omega⟩
                   unfold certcheck_mach.path_check.src_row_at_loop
                   rw [loop.eq_1]
                   unfold certcheck_mach.path_check.src_row_at_loop.body
                   have hge' : ss' ≥ step := by change step.val ≤ ss'.val; omega
-                  obtain ⟨w', hw', hw'v⟩ := hsub'
-                  have hw'_eq : w' = Std.U32.ofNatCore (ss'.val - step.val) (by omega) :=
-                    UScalar.eq_of_val_eq (by simp [hw'v])
-                  subst hw'_eq
-                  have hlt_f' : ¬ (Std.Usize.ofNatCore (ss'.val - step.val) (by scalar_tac)) < n := by
-                    intro h; have h1 : ss'.val - step.val < n.val := h
-                    have h2 : n.val ≤ i6.val := Nat.not_lt.mp hlt0
-                    omega
                   simp only [hbilt, ↓reduceIte, core.option.Option.is_none, Bool.false_eq_true,
                     hb, hb1, bind_ok, hb1lt_n, harm_n, hsb, harm, hfr, hn,
-                    hge', hw', lift, hlt_f', hn32, hstep2, hstep3, hbi1]
-                  exact hq
+                    hge', hsub', lift, hlt_u, hn32, hstep2, hstep3, hbi1]
+                  rw [show decide (Std.U32.ofNatCore (ss'.val - step.val) (by omega) = fr) = false by
+                    simp [hne_u]]
+                  simp only [bind_ok]
+                  rw [loop.eq_1]
+                  unfold certcheck_mach.path_check.src_row_at_loop.body
+                  simp [core.option.Option.is_none]
+                · rw [ite_eq_right hlt0] at hout2
+                  have ho2 : out2 = none := (Result.ok_injective hout2).symm
+                  subst ho2
+                  refine ⟨fun h => by cases h, fun _ _ => ⟨?_, ?_⟩, fun _ _ h => by cases h⟩
+                  · have hge : n.val ≤ ss0.val - step.val := by
+                      have h1 : n.val ≤ i6.val := Nat.not_lt.mp hlt0
+                      omega
+                    have hst2 := Result.ok_injective hstep2
+                    have hn32v : n32.val = n.val := by
+                      have := congrArg UScalar.val (Result.ok_injective hn32).symm; simp [lift] at this; omega
+                    have hst2_le : step2.val ≤ step.val + n.val := by
+                      rw [← hst2]; simp [core.num.U32.saturating_add, hn32v]; omega
+                    split at hstep3
+                    · have := Result.ok_injective hstep3; subst this; omega
+                    · have := Result.ok_injective hstep3
+                      rw [← this]; simp [core.num.U32.saturating_add]; omega
+                  · intro q hq
+                    apply hpre
+                    unfold certcheck_mach.path_check.src_row_at_loop
+                    rw [loop.eq_1]
+                    unfold certcheck_mach.path_check.src_row_at_loop.body
+                    have hge' : ss' ≥ step := by change step.val ≤ ss'.val; omega
+                    have hlt_f' : ¬ (Std.Usize.ofNatCore (ss'.val - step.val) (by scalar_tac)) < n := by
+                      intro h; have h1 : ss'.val - step.val < n.val := h
+                      have h2 : n.val ≤ i6.val := Nat.not_lt.mp hlt0
+                      omega
+                    simp only [hbilt, ↓reduceIte, core.option.Option.is_none, Bool.false_eq_true,
+                      hb, hb1, bind_ok, hb1lt_n, harm_n, hsb, harm, hfr, hn,
+                      hge', hsub', lift, hlt_f', hn32, hstep2, hstep3, hbi1]
+                    exact hq
       · simp at stp
-    · rintro ⟨step, out, bd, bi⟩ r ⟨hbd, hnone, hsome⟩ stp
-      dsimp only at hbd hnone hsome
-      subst hbd
+    · rintro ⟨step, out, bd, bi⟩ r ⟨hbad_n, hnone, hsome⟩ stp
+      dsimp only at hbad_n hnone hsome
       unfold certcheck_mach.path_check.src_row_at_loop.body at stp; dsimp only at stp
       split at stp
       · split at stp
         · simp at stp
         · ok_inj stp; subst stp
+          cases bd with
+          | true => intro hr; cases hr
+          | false =>
+            cases out with
+            | none => intro h; cases h
+            | some v => intro hr; cases hr; exact hsome rfl _ rfl
+      · ok_inj stp; subst stp
+        cases bd with
+        | true => intro hr; cases hr
+        | false =>
           cases out with
           | none => intro h; cases h
-          | some v => intro hr; cases hr; exact hsome _ rfl
-      · ok_inj stp; subst stp
-        cases out with
-        | none => intro h; cases h
-        | some v => intro hr; cases hr; exact hsome _ rfl
+          | some v => intro hr; cases hr; exact hsome rfl _ rfl
   obtain ⟨k', hl', hk'⟩ := hinv
   exact ⟨k', by simp [hl'], hk'⟩
 
