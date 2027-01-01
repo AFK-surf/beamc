@@ -1414,7 +1414,7 @@ theorem inv_call (c : Call mf sigs atoms) {C : Nat → Option (Call mf sigs atom
         obtain ⟨c1, hc1, -, -⟩ := I.get j _ ha0
         rw [extC_old hj hc1] at hC
         cases hC
-        have hc' := I.span j c1 hc1 hjl hjh j' hlo hhi
+        have hc' := I.span j c0 hc1 hjl hjh j' hlo hhi
         exact extC_old (I.lt hc') hc'
       · have hlt : j < c.pA.steps.val.length := by
           by_contra hge
@@ -1515,7 +1515,7 @@ theorem inv_push (c : Call mf sigs atoms) {C : Nat → Option (Call mf sigs atom
         obtain ⟨c1, hc1, -, -⟩ := I.get j _ ha0
         rw [extC_old hj hc1] at hC
         cases hC
-        have hc' := I.span j c1 hc1 hjl hjh j' hlo hhi
+        have hc' := I.span j c0 hc1 hjl hjh j' hlo hhi
         exact extC_old (I.lt hc') hc'
       · have hlt : j = c.pA.steps.val.length := by
           by_contra hne'
