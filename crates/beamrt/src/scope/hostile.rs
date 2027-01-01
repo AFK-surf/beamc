@@ -991,7 +991,7 @@ fn what_is_made_in_one_go_is_refused_before() {
     fn wide(h: &mut Proc) -> Eterm {
         h.tuple(NILS)
     }
-    let ways: [Way; 23] = [
+    let ways: [Way; 24] = [
         ("a copy", |h| {
             // It fits, but not besides what there is.
             let row = h.tuple(&NILS[..300]);
@@ -1042,6 +1042,12 @@ fn what_is_made_in_one_go_is_refused_before() {
             let updates = crate::map::from_pairs(h.process(), &[(field, Eterm::OK)]);
             let record = crate::record::make(h.process(), field, field, true, &vec![field; 280_000], &NILS[..280_000]);
             named(h, "records:update/4", &[record, field, field, updates]);
+        }),
+        ("a native record from a list", |h| {
+            let (name, flag) = (atom("lists"), atom("is_exported"));
+            let (field, options) = (h.tuple(&[name, Eterm::OK]), crate::map::from_pairs(h.process(), &[(flag, Eterm::TRUE)]));
+            let fields = h.list(&vec![field; 200_000]);
+            named(h, "records:create/4", &[name, name, fields, options]);
         }),
         ("append_element", |h| {
             let term = wide(h);

@@ -136,13 +136,15 @@ fn every_way_to_search_finds_the_same() {
         "(?:a*)*b", "(a|b)*?c", "(abc|)+", "(a)?b", "((a)|b)+", r"a\Kb", r"\Ga", "(?(1)a|b)", "(a)?(?(1)b|c)", r"\((?:[^()]++|(?R))*\)", "(a(?1)?b)",
         "(?|(a)|(b))c", r"x\Rz", "(?m)^b$", "(?s)a.b", "a.b", "(?x) a b # c", r"\Z", r"foo\Z", r"(a|b)(?1)", r"(?:a?){3}a{3}", "(?:a|b|c|d)+?d", "(a+|b+)+c",
         r"(?i)(ab)\1", "[[:alpha:]]+", r"[\w-]+@\w+", r"(?=(\w+))\1:", r"(?<n>a)\k<n>", "(?:(a)|b)(?(1)c|d)", "(a?)*?b", "(?:){3}a", "(a|b|){2,4}c", "a|", "|a",
+        // The way back goes on for long after where the match begins.
+        "(ca*)?b", "(?:c[ab]*)?(b)", "((c)[^c]*|b)$", "(?:c[^d]*)?(b*)(?=)",
         "(?:a{0,2}){2}b", "(?=a*b)a", r"(?<=\ba)b", "[a-z]{2,}?b", r"\x{e9}", "(?!)", "(*FAIL)|a", "x*(?!y)",
         // What backtracks and takes more than a step: to compare, to forget choices, and to undo.
         r"(?i)(a+)b\1", r"(?i)(\w+) \w+ \1", r"(\w+) \w+ \1$", "(?>(a|b)*)c", "(?>(?:(a)|(b))*)(?<=b)c|b", r"(?>(a(?1)?b?))c", r"(?=(?:(a)|(b)|c)+)\1",
     ];
     let subjects: &[&str] = &[
         "", "a", "ab", "abc", "aaab", "aaaa", "abcabcabc", "foo bar foo", "ab=ab a=b", "abcd bcd", "((a)(b(c)))x", "aabb", "x\r\nz x\nz", "a\nb\n", "b\na",
-        "ABab abAB", "foo\n", "a@b.c me-x@host", "word: word", "caab dcd", "  12 345", "bcbcbc",
+        "aaaaaaaaab", "aaacaaaaabb", "ababababab", "ABab abAB", "foo\n", "a@b.c me-x@host", "word: word", "caab dcd", "  12 345", "bcbcbc",
     ];
     let (mut compiled, mut regular) = (0, 0);
     for src in patterns {
@@ -517,6 +519,22 @@ fn pcre_front_end_matches_otp() {
         compile_src(b"ab(c", Flags::default()).err().map(|e| e.0),
         Some("missing closing parenthesis".to_string())
     );
+}
+
+/// A reference to a group so many before or behind counts the groups of its own branch only.
+#[test]
+fn a_relative_reference_is_to_a_group_there_is() {
+    let max = usize::MAX;
+    for src in [
+        "(?|(a)|(?-1))".to_owned(), "(?|(a)(b)|(c)(?-2))".into(), r"(?|(a)|\g{-1})".into(), r"(?|(a)|\g<-1>)".into(), "(?|(a)|(?(-1)b))".into(), "(?|(a)|(b))(?-2)".into(),
+        format!("(a)(?+{max})"), format!("(a)(b)(?+{max})"), format!(r"(a)\g<+{max}>"), format!("(a)(?(+{max})b)"), format!("(a)(?-{max})"),
+    ] {
+        let told = compile_src(src.as_bytes(), Flags::default()).err().map(|e| e.0);
+        assert_eq!(told.as_deref(), Some("reference to non-existent subpattern"), "{src}");
+    }
+    // Of groups with the same number the first is called.
+    assert_eq!(spans("(?|(a)|(b)(?-1))", Flags::default(), "bba"), [(1, 3)]);
+    assert_eq!(spans("(?|(a)|(b))(?-1)", Flags::default(), "bba"), [(1, 3)]);
 }
 
 /// Whatever the pattern and the subject are, what a turn takes is what the process has: it is all in

@@ -42,8 +42,9 @@ const NEVER_EMPTY: u32 = 1 << 11;
 /// The search began here.
 const ORIGIN: u32 = 1 << 12;
 
-/// Bytes the states of a direction may take before they are forgotten; more if a few would not fit.
-const ROOM: usize = 1 << 20;
+/// Bytes the states of a direction may take before they are forgotten; less where a scope has little room,
+/// and more if a few would not fit. (Tests have them forgotten all the time.)
+const ROOM: usize = if cfg!(test) { 1 } else { 1 << 20 };
 
 struct Half {
     trans: Vec<To>,
@@ -91,7 +92,9 @@ impl Half {
         }
         let columns = 1 << self.shift;
         let bytes = columns * size_of::<To>() + size_of_val(key) + 128;
-        let most = ROOM.max(8 * (columns + ops) * size_of::<To>()).min(ROW as usize);
+        // While the rows move to a place twice as large they take three times their size.
+        let room = crate::account::room().saturating_add(self.bytes) / 4;
+        let most = ROOM.min(room).max(8 * (columns + ops) * size_of::<To>()).min(ROW as usize);
         if self.bytes + bytes > most && !self.lenient {
             self.forget();
         }
@@ -490,8 +493,8 @@ fn leads(state: &[u32], pc: u32) -> bool {
     if ways.len() <= 8 { ways.contains(&pc) } else { ways.binary_search(&pc).is_ok() }
 }
 
-/// Bytes of which the way back is kept at once.
-const PART: usize = 1 << 14;
+/// Bytes of which the way back is kept at once. (Tests have many parts.)
+const PART: usize = if cfg!(test) { 4 } else { 1 << 14 };
 
 enum Phase {
     /// Looks for where a match may begin.
@@ -852,6 +855,11 @@ impl Search {
                 self.found(text, self.at);
             }
             if origin || to & DEAD != 0 {
+                let Cache { walk, back, .. } = &mut *self.cache;
+                if keep && back.forgotten != forgotten {
+                    // So were the states of this part. It ends before the match begins, and is looked up again.
+                    walk.begin(self.at, to & ROW, back.key(to & ROW));
+                }
                 return Some(());
             }
             (self.row, self.at) = (to & ROW, self.at - length);
@@ -880,10 +888,13 @@ impl Search {
         let Cache { back, seen, walk, .. } = &mut *self.cache;
         let last = program.ops.len() as u32 - 1;
         loop {
-            // The part from `top` on is another one, but for the end.
-            if self.at == walk.top && walk.parts.len() > 1 {
-                walk.parts.pop();
-                let (top, key) = walk.parts.last().expect("more than one").clone();
+            // The part from `top` on is another one, but for the end. (At the beginning it can be a later one:
+            // the way back goes on for as long as the match could begin even earlier.)
+            if self.at >= walk.top && walk.parts.len() > 1 {
+                while walk.parts.len() > 1 && walk.parts.last().is_some_and(|part| part.0 <= self.at) {
+                    walk.parts.pop();
+                }
+                let (top, key) = walk.parts.last().expect("the one from the end").clone();
                 // It is as large as what did fit once, and the state it ended before.
                 back.forget();
                 back.lenient = true;

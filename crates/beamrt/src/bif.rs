@@ -2645,11 +2645,12 @@ fn b_records_create(p: &mut Process, a: &[Eterm]) -> BifResult {
         Some(v) if v == Eterm::FALSE => false,
         _ => return Err(Exc::badarg()),
     };
-    if fs.proper_list_len().is_none() {
-        return Err(Exc::badarg());
+    let len = fs.proper_list_len().ok_or_else(Exc::badarg)?;
+    // The names and values, both here and in the record, and the numbers of the names.
+    if len > crate::scope::WIDE && !crate::scope::has_room(len.saturating_mul(5 * size_of::<u64>())) {
+        return Err(Exc::system_limit());
     }
-    let mut keys = Vec::new();
-    let mut vals = Vec::new();
+    let (mut keys, mut vals) = (Vec::with_capacity(len), Vec::with_capacity(len));
     for pair in fs.list_iter() {
         let &[k, v] = (if pair.is_tuple() { pair.tuple_elems() } else { &[] }) else {
             return Err(Exc::badarg());

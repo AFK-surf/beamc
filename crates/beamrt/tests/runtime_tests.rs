@@ -3730,6 +3730,9 @@ fn bifs_otp_semantics_review_fixes() {
         for pattern in [p.list(&[first]), p.list(&[first, Eterm::small(97)])] {
             assert_eq!(bif(p, "re", "run", &[subject, pattern, options]), Err("error:badarg".into()));
         }
+        // What may come before a match is looked for in all of a long text.
+        let (long, pattern) = (bin(p, &[&[b'a'; 40_000][..], b"b"].concat()), bin(p, b"(ca*)?(b)"));
+        assert_eq!(ok(p, "re", "run", &[long, pattern]), "{match,[{40000,1},{-1,0},{40000,1}]}");
     });
     assert_eq!(r, "normal");
 }

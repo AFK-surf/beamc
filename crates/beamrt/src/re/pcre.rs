@@ -245,8 +245,6 @@ pub struct Parser {
     max_group: usize,
     /// The groups of each name, in the order of `parsed.names`.
     named: HashMap<String, Arc<Vec<usize>>>,
-    /// Groups opened so far, for relative references.
-    opened: usize,
     levels: Vec<Level>,
     /// Within `\Q...\E`.
     quoted: bool,
@@ -372,7 +370,6 @@ impl Parser {
             next_group: 1,
             max_group: 0,
             named: HashMap::new(),
-            opened: 0,
             levels: vec![Level { kind: Opened::Plain, start: pos, saved: scope, alternatives: Vec::new(), items: Vec::new() }],
             quoted: false,
             pending_forward: Vec::new(),
@@ -967,7 +964,6 @@ impl Parser {
         }
         self.next_group += 1;
         self.max_group = self.max_group.max(num);
-        self.opened += 1;
         if let Some(name) = name {
             if name.len() > 32 {
                 return err(
@@ -1155,12 +1151,12 @@ impl Parser {
                 if v == 0 {
                     return err("a numbered reference must not be zero", self.off(at));
                 }
-                let n = self.next_group + v - 1;
+                let n = self.next_group.saturating_add(v - 1);
                 self.pending_forward.push((n, self.off(at)));
                 Ok(n)
             }
             _ => {
-                if v == 0 || v > self.opened {
+                if v == 0 || v >= self.next_group {
                     return err("reference to non-existent subpattern", self.off(at));
                 }
                 Ok(self.next_group - v)
