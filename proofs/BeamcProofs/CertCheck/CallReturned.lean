@@ -2039,4 +2039,280 @@ theorem held_of_onlyRet (R : Reads) {s : opt_verify.seg.Segment} {ar1 ar2 arA : 
   rw [List.mem_singleton.mp hq']
   exact hret
 
+/-- Step `FullSsa` through `m` consecutive open instructions starting at `(b, k0)` (all
+`TupleGet`, `ConsHead`, `ConsTail`, or `Line`), generalizing `StartInv.step_open_prefix` to an
+arbitrary post-barrier instruction offset `k0`. -/
+theorem step_open_from {X : CutCtx World} {b k0 : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock}
+    (rows : BeamcProofs.SsaSym.Ext.RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
+    (hb : X.f.blocks.val[b]? = some sb)
+    {m : Nat} {σ0 : State World}
+    (hopen : ∀ j < m, ∃ ins, sb.instrs.val[k0 + j]? = some ins ∧
+      certcheck_mach.path_check.row_closes_proj ins = ok false)
+    (hmod : σ0.currentModule = X.m)
+    (hpc : σ0.frame.point.pc = blockPc X.f X.base b + k0)
+    (hsafe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ0) :
+    ∃ (σs : Nat → State World),
+      σs 0 = σ0 ∧
+      (∀ j ≤ m, (σs j).currentModule = X.m ∧
+        (σs j).frame.point.pc = blockPc X.f X.base b + (k0 + j) ∧
+        BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) (σs j)) ∧
+      (∀ j < m, ∀ ins, sb.instrs.val[k0 + j]? = some ins →
+        match ins with
+        | .TupleGet dst tuple idx =>
+          ∃ (es : List BeamcProofs.Spec.FullVal) (hlt : idx.val < es.length),
+            (σs j).frame.regs (slot X.entry tuple) = some (.tuple es) ∧
+            (σs (j + 1)).frame.regs (slot X.entry dst) = some es[idx.val] ∧
+            ∀ r, r ≠ slot X.entry dst → (σs (j + 1)).frame.regs r = (σs j).frame.regs r
+        | .ConsHead dst list =>
+          ∃ hd tl, (σs j).frame.regs (slot X.entry list) = some (.cons hd tl) ∧
+            (σs (j + 1)).frame.regs (slot X.entry dst) = some hd ∧
+            ∀ r, r ≠ slot X.entry dst → (σs (j + 1)).frame.regs r = (σs j).frame.regs r
+        | .ConsTail dst list =>
+          ∃ hd tl, (σs j).frame.regs (slot X.entry list) = some (.cons hd tl) ∧
+            (σs (j + 1)).frame.regs (slot X.entry dst) = some tl ∧
+            ∀ r, r ≠ slot X.entry dst → (σs (j + 1)).frame.regs r = (σs j).frame.regs r
+        | .Line _ => ∀ r, (σs (j + 1)).frame.regs r = (σs j).frame.regs r
+        | _ => False) := by
+  induction m with
+  | zero =>
+    exact ⟨fun _ => σ0, rfl, fun j hj => by
+      have : j = 0 := Nat.eq_zero_of_le_zero hj
+      subst this; exact ⟨hmod, by simpa using hpc, hsafe⟩,
+      fun _ hj => absurd hj (Nat.not_lt_zero _)⟩
+  | succ m' ih =>
+    obtain ⟨σs, h0, hst, hsem⟩ := ih (fun j hj => hopen j (Nat.lt_succ_of_lt hj))
+    obtain ⟨ins, hins, hpure⟩ := hopen m' (Nat.lt_succ_self m')
+    obtain ⟨hm', hp', hs'⟩ := hst m' (Nat.le_refl m')
+    obtain ⟨tr, σnext, _, hmN, hpN, hsN, hpost⟩ :=
+      BeamcProofs.CertCheck.StartInv.pure_instr_step rows hb hins hpure hm' hp' hs'
+    let σs' : Nat → State World := fun j => if j = m' + 1 then σnext else σs j
+    refine ⟨σs', by simp [σs', h0], fun j hj => ?_, fun j hj ins' hins' => ?_⟩
+    · by_cases heq : j = m' + 1
+      · subst heq; simp [σs', hmN, hpN, hsN]
+      · simp [σs', heq]; exact hst j (by omega)
+    · by_cases heq : j = m'
+      · rw [heq] at hins' ⊢
+        rw [hins] at hins'; cases hins'
+        have h1 : σs' m' = σs m' := by simp [σs']
+        have h2 : σs' (m' + 1) = σnext := by simp [σs']
+        rw [h1, h2]
+        have hpure_c := BeamcProofs.CertCheck.SrcProjSound.row_closes_proj_false_pure hpure
+        cases ins <;> first | exact False.elim hpure_c | exact hpost
+      · have hjlt : j < m' := by omega
+        have h1 : σs' j = σs j := by dsimp only [σs']; exact if_neg (by omega)
+        have h2 : σs' (j + 1) = σs (j + 1) := by dsimp only [σs']; exact if_neg (by omega)
+        rw [h1, h2]
+        exact hsem j hjlt ins' hins'
+
+set_option maxHeartbeats 800000 in
+/-- **Discharge `LiftAsp` at a collecting barrier** (`step ≠ NONE32`) by combining
+`SrcProjSound.src_projs_step_seq`, `step_open_from`, and
+`ApplySrcProjs.cohAtP_apply_src_projs_barrier`. -/
+theorem liftAsp_of_barrier {X : CutCtx World} {entryCsr' : Nat → BitVec 64}
+    {pin : EntryPin} {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
+    {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
+    {W : SegCalls} {σt' : BeamcProofs.Sim.MachEv.State World} {pi ci : Std.Usize}
+    {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
+    {psT ps' : certcheck_mach.path_check.P} {step ss0 : Std.U32}
+    {ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st2 : certcheck_mach.MState}
+    {cur2 : certcheck_mach.Cursor}
+    {pc : opt_verify.cut.PathCert} {px : BeamcCore.Opt.certfmt.PathExt}
+    {sp : alloc.vec.Vec certcheck_mach.path_check.SrcProj}
+    {b0 k0 : Nat} {sb0 : BeamcCore.Opt.ssa.SsaBlock} {σ0 : State World}
+    (hsp_src : certcheck_mach.path_check.src_projs X.f pc px = ok sp)
+    (hstep : step ≠ certcheck_mach.path_check.NONE32)
+    (huniq : ∀ pr ∈ px.pairs.val, pr.1 = step ↔ pr.2 = ss0)
+    (hrows_at : BeamcProofs.SsaSym.Ext.RowsAt X.names X.code X.m X.f X.base X.entry X.link b0)
+    (hb0 : X.f.blocks.val[b0]? = some sb0)
+    (hrow_blk : ∀ ss' (hss' : ss' < 2 ^ 32), ss0.val < ss' →
+      ∀ b k sb ins,
+        certcheck_mach.path_check.src_row_at X.f pc (Std.U32.ofNatCore ss' hss') = ok (some (b, k, false)) →
+        X.f.blocks.val[b.val]? = some sb →
+        sb.instrs.val[k.val]? = some ins →
+        b.val = b0 ∧ k.val = k0 + (ss' - (ss0.val + 1)))
+    (hmod : σ0.currentModule = X.m)
+    (hpc : σ0.frame.point.pc = blockPc X.f X.base b0 + k0)
+    (hsafe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ0)
+    (fa2 : Facts ar2)
+    (hsp_eq : ∀ {arB stB psMid psAsp},
+      certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) →
+      psMid.src_projs = sp)
+    (hTags0 : ∀ {arB stB psMid psAsp},
+      certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) →
+      ∀ e ∈ stB.tags.val, ∀ a', arB.nodes.val[e.1.val]? ≠ some (.Load a' stB.epoch))
+    (hSizes0 : ∀ {arB stB psMid psAsp},
+      certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) →
+      ∀ e ∈ stB.sizes.val, ∀ a', arB.nodes.val[e.1.val]? ≠ some (.Load a' stB.epoch))
+    (hZone : ∀ {Zn' npinB arB stB psMid psAsp},
+      let R' := Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m
+      let hv' := BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt'
+      certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) →
+      ∀ a x, hv'.stable a = some x → a + 8 ≤ 2 ^ 64 ∧ Zn'.heap a 8)
+    (hMem : ∀ {arB stB psMid psAsp},
+      let hv' := BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt'
+      certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) →
+      ∀ M a x, ma pi ar0 w0 stB.epoch.val = some M → hv'.stable a = some x → M.read64 a = BitVec.ofNat 64 x.toNat)
+    (hHasMem : ∀ {arB stB psMid psAsp},
+      certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) →
+      ∃ M, ma pi ar0 w0 stB.epoch.val = some M)
+    (hVal : ∀ {vn npin fz mv arB stB psMid psAsp},
+      certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) →
+      ∀ w v x, w ∈ stB.terms.val → arB.nodes.val[w.val]? = some (.Val v) →
+        excVn psT ps' npin vn w.val = some (.Term, x) → σ0.frame.regs (slot X.entry v) = some x)
+    (hTermTy : ∀ {vn npin arB stB psMid psAsp},
+      certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) →
+      ∀ t ∈ stB.terms.val, ((wArena arB)[t.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true →
+        ∀ ty x, excVn psT ps' npin vn t.val = some (ty, x) → ty = .Term) :
+    LiftAsp X entryCsr' pin cm ma W σt' pi ci ar0 w0 psT ps' step ar2 st2 cur2 := by
+  obtain ⟨n, m, rows, hmle, hopen, hpw, hrl, hflen, hidx, hline⟩ :=
+    BeamcProofs.CertCheck.SrcProjSound.src_projs_step_seq hsp_src hstep huniq
+  let mP := m - (ss0.val + 1)
+  have hopen_b0 : ∀ j < mP, ∃ ins, sb0.instrs.val[k0 + j]? = some ins ∧
+      certcheck_mach.path_check.row_closes_proj ins = ok false := by
+    intro j hj
+    have hlt : ss0.val + 1 + j < m := by omega
+    have hss : ss0.val + 1 + j < 2 ^ 32 := by have := n.hBounds; omega
+    obtain ⟨b, k, sb, ins, hrow, hsb, hins, hcp⟩ := hopen (ss0.val + 1 + j) (by omega) hlt hss
+    obtain ⟨hb_eq, hk_eq⟩ := hrow_blk _ hss (by omega) b k sb ins hrow hsb hins
+    rw [hb_eq, hb0] at hsb; cases hsb
+    exact ⟨ins, by rwa [show k0 + j = k.val by omega], hcp⟩
+  obtain ⟨σs', hσ0, -, hσsem⟩ := step_open_from hrows_at hb0 hopen_b0 hmod hpc hsafe
+  let valOfStep : Nat → Nat → Option BeamcProofs.Spec.FullVal := fun k v =>
+    if h : v < 2 ^ UScalarTy.U32.numBits then
+      (σs' (min (k - (ss0.val + 1)) mP)).frame.regs (slot X.entry (Std.U32.ofNatCore v h))
+    else none
+  intro Zn' vn npin fz mv arB stB psMid psAsp hpw0 hasp hco0 nfB
+  have hsp_mid := hsp_eq hasp
+  refine ?_
+  have hres := BeamcProofs.CertCheck.ApplySrcProjs.cohAtP_apply_src_projs_barrier
+    (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _)
+    hasp hco0 fa2 nfB (hTags0 hasp) (hSizes0 hasp) hpw0
+    (hZone hasp) (hMem hasp) (hHasMem hasp)
+    (fun w v x hwm hw4 hvn => by
+      dsimp only [valOfStep]
+      rw [dif_pos v.hBounds, show Std.U32.ofNatCore v.val v.hBounds = v from UScalar.eq_of_val_eq rfl,
+        Nat.zero_sub, Nat.zero_min, hσ0]
+      exact hVal (vn := vn) (npin := npin) (fz := fz) (mv := mv) hasp w v x hwm hw4 hvn)
+    (hTermTy hasp)
+    (valOfStep := valOfStep) (rows := rows)
+    (by rw [hsp_mid]; exact hflen) hpw
+    (fun idx h1 p hp x hx => by
+      rw [hsp_mid] at hp
+      obtain ⟨q, hss, b, k, sb, ins, hq, hrowq, hsbq, hinsq, hpm⟩ := hidx idx h1
+      rw [hp] at hq; cases hq
+      obtain ⟨hgt, hlt⟩ := hrl _ (List.getElem_mem h1)
+      obtain ⟨hb_eq, hk_eq⟩ := hrow_blk _ hss hgt b k sb ins hrowq hsbq hinsq
+      rw [hb_eq, hb0] at hsbq; cases hsbq
+      let j := rows[idx] - (ss0.val + 1)
+      have hjlt : j < mP := by omega
+      have hmin0 : min j mP = j := Nat.min_eq_left (Nat.le_of_lt hjlt)
+      have hmin1 : min (rows[idx] + 1 - (ss0.val + 1)) mP = j + 1 := by
+        rw [show rows[idx] + 1 - (ss0.val + 1) = j + 1 by omega]; exact Nat.min_eq_left hjlt
+      have hins' : sb0.instrs.val[k0 + j]? = some ins := by rwa [show k0 + j = k.val by omega]
+      have hsem := hσsem j hjlt ins hins'
+      cases ins with
+      | TupleGet dst tuple idx' =>
+        obtain ⟨hpobj, hptag, hpsz, hpdst, hpoff⟩ := hpm
+        obtain ⟨es, hltE, hreg_obj, hreg_dst, _⟩ := hsem
+        have hx_eq : x = .tuple es := by
+          dsimp only [valOfStep] at hx
+          rw [hpobj, dif_pos tuple.hBounds, show Std.U32.ofNatCore tuple.val tuple.hBounds = tuple from UScalar.eq_of_val_eq rfl,
+            hmin0, hreg_obj] at hx
+          exact (Option.some.inj hx).symm
+        refine ⟨es[idx'.val], .inl ⟨hptag, es, idx'.val, hltE, hx_eq, hpsz, hpoff, rfl⟩, ?_⟩
+        dsimp only [valOfStep]
+        rw [hpdst, dif_pos dst.hBounds, show Std.U32.ofNatCore dst.val dst.hBounds = dst from UScalar.eq_of_val_eq rfl,
+          hmin1, hreg_dst]
+      | ConsHead dst list =>
+        obtain ⟨hpobj, hptag, hpsz, hpdst, hpoff⟩ := hpm
+        obtain ⟨hd, tl, hreg_obj, hreg_dst, _⟩ := hsem
+        have hx_eq : x = .cons hd tl := by
+          dsimp only [valOfStep] at hx
+          rw [hpobj, dif_pos list.hBounds, show Std.U32.ofNatCore list.val list.hBounds = list from UScalar.eq_of_val_eq rfl,
+            hmin0, hreg_obj] at hx
+          exact (Option.some.inj hx).symm
+        refine ⟨hd, .inr ⟨hptag, hd, tl, hx_eq, hpsz, .inl ⟨hpoff, rfl⟩⟩, ?_⟩
+        dsimp only [valOfStep]
+        rw [hpdst, dif_pos dst.hBounds, show Std.U32.ofNatCore dst.val dst.hBounds = dst from UScalar.eq_of_val_eq rfl,
+          hmin1, hreg_dst]
+      | ConsTail dst list =>
+        obtain ⟨hpobj, hptag, hpsz, hpdst, hpoff⟩ := hpm
+        obtain ⟨hd, tl, hreg_obj, hreg_dst, _⟩ := hsem
+        have hx_eq : x = .cons hd tl := by
+          dsimp only [valOfStep] at hx
+          rw [hpobj, dif_pos list.hBounds, show Std.U32.ofNatCore list.val list.hBounds = list from UScalar.eq_of_val_eq rfl,
+            hmin0, hreg_obj] at hx
+          exact (Option.some.inj hx).symm
+        refine ⟨tl, .inr ⟨hptag, hd, tl, hx_eq, hpsz, .inr ⟨hpoff, rfl⟩⟩, ?_⟩
+        dsimp only [valOfStep]
+        rw [hpdst, dif_pos dst.hBounds, show Std.U32.ofNatCore dst.val dst.hBounds = dst from UScalar.eq_of_val_eq rfl,
+          hmin1, hreg_dst]
+      | _ => exact False.elim hpm)
+    (fun idx h1 p hp v hv => by
+      rw [hsp_mid] at hp
+      obtain ⟨q, hss, b, k, sb, ins, hq, hrowq, hsbq, hinsq, hpm⟩ := hidx idx h1
+      rw [hp] at hq; cases hq
+      obtain ⟨hgt, hlt⟩ := hrl _ (List.getElem_mem h1)
+      obtain ⟨hb_eq, hk_eq⟩ := hrow_blk _ hss hgt b k sb ins hrowq hsbq hinsq
+      rw [hb_eq, hb0] at hsbq; cases hsbq
+      let j := rows[idx] - (ss0.val + 1)
+      have hjlt : j < mP := by omega
+      have hmin0 : min j mP = j := Nat.min_eq_left (Nat.le_of_lt hjlt)
+      have hmin1 : min (rows[idx] + 1 - (ss0.val + 1)) mP = j + 1 := by
+        rw [show rows[idx] + 1 - (ss0.val + 1) = j + 1 by omega]; exact Nat.min_eq_left hjlt
+      have hins' : sb0.instrs.val[k0 + j]? = some ins := by rwa [show k0 + j = k.val by omega]
+      have hsem := hσsem j hjlt ins hins'
+      dsimp only [valOfStep]
+      by_cases hvb : v < 2 ^ UScalarTy.U32.numBits
+      · rw [dif_pos hvb, dif_pos hvb, hmin0, hmin1]
+        cases ins with
+        | TupleGet dst tuple idx' =>
+          obtain ⟨_, _, _, hpdst, _⟩ := hpm
+          obtain ⟨_, _, _, _, hfr⟩ := hsem
+          exact hfr _ (fun e => hv (by
+            rw [hpdst]
+            exact congrArg UScalar.val (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot_injective X.entry e)))
+        | ConsHead dst list =>
+          obtain ⟨_, _, _, hpdst, _⟩ := hpm
+          obtain ⟨_, _, _, _, hfr⟩ := hsem
+          exact hfr _ (fun e => hv (by
+            rw [hpdst]
+            exact congrArg UScalar.val (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot_injective X.entry e)))
+        | ConsTail dst list =>
+          obtain ⟨_, _, _, hpdst, _⟩ := hpm
+          obtain ⟨_, _, _, _, hfr⟩ := hsem
+          exact hfr _ (fun e => hv (by
+            rw [hpdst]
+            exact congrArg UScalar.val (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot_injective X.entry e)))
+        | _ => exact False.elim hpm
+      · rw [dif_neg hvb, dif_neg hvb])
+    (fun k1 k2 hle hno v => by
+      let a := min (k1 - (ss0.val + 1)) mP
+      let b := min (k2 - (ss0.val + 1)) mP
+      have hab : a ≤ b := by omega
+      have hbm : b ≤ mP := Nat.min_le_right _ _
+      have hstep_eq : ∀ d, a + d ≤ b →
+          ∀ r, (σs' (a + d)).frame.regs r = (σs' a).frame.regs r := by
+        intro d
+        induction d with
+        | zero => intro _ _; rfl
+        | succ d ih =>
+          intro hd r
+          have hnot : ss0.val + 1 + (a + d) ∉ rows := fun hm =>
+            hno (ss0.val + 1 + (a + d)) hm ⟨by omega, by omega⟩
+          have hltm : ss0.val + 1 + (a + d) < m := by omega
+          obtain ⟨hss, b', k, sb, ln, hrowl, hsbl, hinsl⟩ := hline (ss0.val + 1 + (a + d)) (by omega) hltm hnot
+          obtain ⟨hb_eq, hk_eq⟩ := hrow_blk _ hss (by omega) b' k sb (.Line ln) hrowl hsbl hinsl
+          rw [hb_eq, hb0] at hsbl; cases hsbl
+          have hfr := hσsem (a + d) (by omega) (.Line ln) (by rwa [show k0 + (a + d) = k.val by omega])
+          rw [show a + (d + 1) = a + d + 1 by omega, hfr r, ih (by omega) r]
+      have h := hstep_eq (b - a) (by omega)
+      rw [show a + (b - a) = b by omega] at h
+      dsimp only [valOfStep]
+      by_cases hvb : v < 2 ^ UScalarTy.U32.numBits
+      · rw [dif_pos hvb, dif_pos hvb]; exact h _
+      · rw [dif_neg hvb, dif_neg hvb])
+  obtain ⟨npinA, moreA, hcoA, nfA, -⟩ := hres
+  exact ⟨npinA, moreA, hcoA, nfA⟩
+
 end BeamcProofs.CertCheck.CutWalk
