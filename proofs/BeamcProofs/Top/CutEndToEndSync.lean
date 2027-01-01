@@ -2296,4 +2296,22 @@ theorem relSeg_lowCut_first_low_or_all_silent
       · exact .inl ⟨σ1, σ2, hd', tl', hlow, by simp, k0 + 1, by omega, fun h => by omega⟩
       · exact .inr rfl
 
+/-- Build the `mkBound` argument of `hdiv_of_boundariesCut_oweW` directly from
+`FollowCut.FollowedCut` + `MacroFactsCut.macroStepsCut_of`. -/
+def mkBound_of_macroFactsCut
+    {P : RouteB.Checker.CutWhole.WProg World} {mabi : MachEv.Abi}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {s0 : MachEv.State World} {σ0 : FullMachine.State World}
+    (F : ∀ τ : Traj (RouteB.Checker.CutWhole.edgeW P mabi) s0,
+      RouteB.Checker.FollowCut.FollowedCut P mabi drainPrefix σ0 τ)
+    (mf : ∀ τ, RouteB.Checker.MacroFactsCut.MacroFactsCut (F τ))
+    (τ : Traj (RouteB.Checker.CutWhole.edgeW P mabi) s0) :
+    Σ (D : RouteB.Checker.FollowCut.BoundariesCut
+        (RouteB.Checker.CutWhole.edgeW P mabi)
+        (MachEv.Ends P.arch mabi P.prog P.tbl)
+        (lowCut P.runtime P.prog.f0Adm drainPrefix P.code)
+        (fun s last final => CutCompose.low P.runtime P.code s = .done last final) σ0 τ),
+      PLift (RouteB.Checker.FollowCutRuns.MacroStepsCut D) :=
+  ⟨(F τ).boundaries, ⟨RouteB.Checker.MacroFactsCut.macroStepsCut_of (mf τ)⟩⟩
+
 end BeamcProofs.Top.CutEndToEndSync
