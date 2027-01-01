@@ -110,11 +110,6 @@ theorem callApplyCaughtRow_lands {m₀ f₀ a f : Nat} {xt : FullSsa.ExceptionTa
   rw [hb] at ret
   simp only at ret
   subst ret
-  have hcb : X.runtime.callBif (σh.charge X.runtime 1).2.process σh.currentModule a f xs =
-      (.returned v, { (σh.charge X.runtime 1).2.process with world := w }, tb) := by
-    unfold Runtime.callBif
-    rw [Runtime.bifCall_of_no_ctx plain, c1]
-    exact congrArg (fun x => (x.1, { (σh.charge X.runtime 1).2.process with world := x.2.1 }, x.2.2)) hb
   have hch := BeamcProofs.CertCheck.TailVals.charge_erase (runtime := X.runtime) σh 1
   have hev : eraseInternalEvents (unwrapApply X.runtime m₀ f₀ vs).events = [] :=
     BeamcProofs.RouteB.Checker.ApplyUnwrapRow.erase_unwrap (unwrapApply_events X.runtime m₀ f₀ vs)
@@ -127,10 +122,10 @@ theorem callApplyCaughtRow_lands {m₀ f₀ a f : Nat} {xt : FullSsa.ExceptionTa
           stack := σ.stack } := by
     rw [callApplyCaughtRow_step row md het clean, apply_atoms,
       BeamcProofs.RouteB.Checker.ApplyUnwrapRow.invokeExport_unwrapped, unwraps]
-    simp only [run, invokeResolved, builtin,
-      show (σh.charge X.runtime 1).2.currentModule = σh.currentModule from rfl]
-    rw [show X.runtime.callBif _ _ a f xs = _ from hcb]
-    simp only [finishCaughtCall, TracedStep.prepend, List.append_assoc, List.map_nil, List.nil_append]
+    simp only [run, invokeResolved, builtin, Runtime.callBif,
+      Runtime.bifCall_of_no_ctx plain, State.charge, Spec.charge, State.currentModule,
+      σh, finishCaughtCall, TracedStep.prepend, List.append_assoc, List.map_nil, List.nil_append]
+    rw [hb]
     rfl
   refine ⟨_, _, hstep_eq, ?_, ?_, rfl, rfl, rfl⟩
   · simp [State.withRegs, RegFile.write, σh]
@@ -166,11 +161,6 @@ theorem callApplyCaughtRow_raised {m₀ f₀ a f : Nat} {xt : FullSsa.ExceptionT
   rw [hb] at raised
   simp only at raised
   subst raised
-  have hcb : X.runtime.callBif (σh.charge X.runtime 1).2.process σh.currentModule a f xs =
-      (.raised e, { (σh.charge X.runtime 1).2.process with world := w }, tb) := by
-    unfold Runtime.callBif
-    rw [Runtime.bifCall_of_no_ctx plain, c1]
-    exact congrArg (fun x => (x.1, { (σh.charge X.runtime 1).2.process with world := x.2.1 }, x.2.2)) hb
   have hch := BeamcProofs.CertCheck.TailVals.charge_erase (runtime := X.runtime) σh 1
   have hev : eraseInternalEvents (unwrapApply X.runtime m₀ f₀ vs).events = [] :=
     BeamcProofs.RouteB.Checker.ApplyUnwrapRow.erase_unwrap (unwrapApply_events X.runtime m₀ f₀ vs)
@@ -182,11 +172,11 @@ theorem callApplyCaughtRow_raised {m₀ f₀ a f : Nat} {xt : FullSsa.ExceptionT
           process := { (σh.charge X.runtime 1).2.process with world := w } } := by
     rw [callApplyCaughtRow_step row md het clean, apply_atoms,
       BeamcProofs.RouteB.Checker.ApplyUnwrapRow.invokeExport_unwrapped, unwraps]
-    simp only [run, invokeResolved, builtin,
-      show (σh.charge X.runtime 1).2.currentModule = σh.currentModule from rfl]
-    rw [show X.runtime.callBif _ _ a f xs = _ from hcb]
-    simp only [State.raise, State.charge, unwind, finishCaughtCall, TracedStep.prepend,
+    simp only [run, invokeResolved, builtin, Runtime.callBif,
+      Runtime.bifCall_of_no_ctx plain, State.charge, Spec.charge, State.currentModule,
+      σh, State.raise, unwind, finishCaughtCall, TracedStep.prepend,
       List.append_assoc, List.map_nil, List.nil_append]
+    rw [hb]
     rfl
   refine ⟨_, _, hstep_eq, rfl, rfl, rfl, rfl, ?_⟩
   · rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append,
