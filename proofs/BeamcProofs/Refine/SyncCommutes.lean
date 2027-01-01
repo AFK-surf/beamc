@@ -190,7 +190,7 @@ theorem ResumableHopSync.replay {World : Type} {runtime : Runtime World}
       refine ⟨k1 + k2, e1 ++ e2, s2, seg1.toAddSyncEdge.append seg2, rel2, ?_⟩
       simp only [eraseInternalEvents_append, eq1, eq2]
     · have hsyncS : SyncStep runtime s.process.pid commutes drainPrefix s.process.world pending w' := by
-        rw [← hs.sync.pid_eq rel hca, ← hs.sync.world_eq rel hca]
+        rw [← hs.sync.pid_eq rel, ← hs.sync.world_eq rel]
         exact hsync
       have rel1 := hs.sync.drain rel hsyncS
       obtain ⟨k2, e2, s2, seg2, rel2, eq2⟩ := ih rel1
