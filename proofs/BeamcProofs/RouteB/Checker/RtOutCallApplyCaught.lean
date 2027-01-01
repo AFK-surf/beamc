@@ -81,8 +81,9 @@ theorem callApplyCaughtRow_entered {m₀ f₀ a pc : Nat} {ys : List FullVal} {x
   have hev : eraseInternalEvents (unwrapApply X.runtime m₀ f₀ vs).events = [] :=
     BeamcProofs.RouteB.Checker.ApplyUnwrapRow.erase_unwrap (unwrapApply_events X.runtime m₀ f₀ vs)
   refine ⟨(σh.charge X.runtime 1).1 ++ ([Event.evApply m₀ f₀ vs] ++ (unwrapApply X.runtime m₀ f₀ vs).events), ?_, ?_⟩
-  · simp [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, hch, hev,
-      BeamcProofs.Opt.FullPassSound.eraseInternalEvents]
+  · rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append,
+      BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, hch, hev]
+    rfl
   · simp only [finishCaughtCall, entered, σh, applyCont, State.charge, State.advance, State.atPc,
       enterCall, TracedStep.prepend, List.append_assoc]
     simp [clean]
