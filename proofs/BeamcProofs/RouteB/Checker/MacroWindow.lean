@@ -558,8 +558,8 @@ theorem resolver_tramp_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
              | true => rfl
              | false => exfalso; exact Bool.false_ne_true (hpr.2.trans hmovt)
            have hd_at : p.ri.rets.val[0]? = some d' := by
-             have := op_at (pos := 0#usize) (k := 0#usize) rfl hd'
-             simpa using this
+             obtain ⟨hlt, e⟩ := vidx_ok _ _ _ hd'
+             rw [List.getElem?_eq_getElem hlt, ← e]; rfl
            have hboth : d = d' ∧ imm_nv = BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE := by
              rw [hbt] at hb2
              exact of_decide_eq_true (by simpa [beq_iff_eq] using hb2)

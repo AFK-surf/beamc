@@ -455,7 +455,7 @@ theorem boundaryOwes_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (F : F
         rw [hfn1, hpc1, at_, hq]; exact hcmp
       intro ht; unfold opOf at ht; rw [ho1] at ht; cases ht
     refine ⟨h1, fun hi2 => ?_⟩
-    have hj := (MacroWindow.handler_state hP (hin.le (by omega)) (by omega) (by omega) hr z).2.2 rfl
+    have hj := ((MacroWindow.handler_state hP (hin.le (by omega)) (by omega) (by omega) hr z).2.2 rfl).1
     refine ⟨?_, hj⟩
     intro ht
     obtain ⟨_, ho, -⟩ := hj

@@ -48,7 +48,7 @@ theorem macroFacts_followed {thunkOf : Nat → Option MachEv.ThunkKind}
       (Nat.le_succ k) hb with hw | ⟨-, hn⟩
     · exact RunPos.later_of_atWalk hw
         (fun g hg i nb => (owes (i + 1) (all _) (run _)).absorbed g hg i (Nat.lt_succ_self i) nb) (back hinf)
-        (fun i hr z => (MacroWindow.handler_state hP (all (i + 2)) (by omega) (by omega) hr z).2.2 rfl)
+        (fun i hr z => ((MacroWindow.handler_state hP (all (i + 8)) (by omega) (by omega) hr z).2.2 rfl).1)
     · exact ⟨k + 1, Nat.lt_succ_self k, hn (Nat.lt_succ_self k)⟩
 
 end BeamcProofs.RouteB.Checker.MacroRun

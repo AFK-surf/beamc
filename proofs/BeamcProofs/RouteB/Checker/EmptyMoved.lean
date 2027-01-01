@@ -622,8 +622,8 @@ theorem hnd_of (hP : MacroWindow.ProducerOf P) {τ : Traj (edgeW P mabi) s0} :
       (InLen τ.len (i + 2) → HandlerJump P (τ.st (i + 2))) ∧
       ∀ m, InLen τ.len m → i < m → m ≤ i + 2 → ¬ LeadOp P (τ.st m) := by
   intro i hi1 hr z
-  have hj : InLen τ.len (i + 2) → HandlerJump P (τ.st (i + 2)) := fun hi2 =>
-    (MacroWindow.handler_state hP hi2 (by omega) (by omega) hr z).2.2 rfl
+  have hj : InLen τ.len (i + 8) → HandlerJump P (τ.st (i + 8)) := fun hi8 =>
+    ((MacroWindow.handler_state hP hi8 (by omega) (by omega) hr z).2.2 rfl).1
   refine ⟨hj, fun m hm h1 h2 hl => ?_⟩
   rcases Nat.lt_or_ge m (i + 2) with hlt | hge
   · obtain rfl : m = i + 1 := by omega
