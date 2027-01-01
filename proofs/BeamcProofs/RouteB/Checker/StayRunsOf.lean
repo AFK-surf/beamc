@@ -263,7 +263,9 @@ theorem atrav_next {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i) (h
   have run := r.branch S hg trav hop hI ⟨p, hp, hx⟩
   obtain ⟨n1, -⟩ := (EmptyWire.plain_next S.facts r.B r.Cut r.U r.E r.frames r.pc S.prod S.thunk r.abs (EmptyMoved.hnd_of S.prod (τ := EmptyWire.trajOf R)) hg F.table
     (cutLabels_of (S.facts g hg) F.entry) F.room F.fwd (fun _ => r.noStub S trav hop) trav ep hI (F.grow i) hop hp hx
-    (fun _ => arm) fun _ => ⟨run, next.1, next.2.1, by rw [fr], next.2.2.1, next.2.2.2, fun ci cl d y h ok _ fl =>
+    (fun _ => arm) fun _ => ⟨run, next.1, next.2.1, by rw [fr], next.2.2.1, next.2.2.2,
+      fun m hm hst => r.stub m (hin.le (by omega)) hst,
+      fun ci cl d y h ok _ fl =>
       TailCut.tail_notCut (τ := trajOf R) (S.facts g hg) hlt hin nB hf h fl fun _ =>
         AbsorbedOf.tail_of (τ := trajOf R) S.prod r.frames r.pc (hin.le hlt) S.thunk F.table.code hf ok h⟩).2 hl
   exact .hop trav.1 hop n1.1 n1.2.1
