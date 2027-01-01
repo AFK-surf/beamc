@@ -1067,8 +1067,8 @@ theorem liftAsp_of_barrier_row (R0 : Reads) {X : CutCtx World} (S : CallStat X)
   have huniq : ∀ pr ∈ X.cert.paths.val[pi.val].pairs.val, pr.1 = step → pr.2 = ss0 := by
     rintro ⟨p1, p2⟩ hprm hpr1
     dsimp only at hpr1 ⊢; subst hpr1
-    obtain ⟨j1, hj1, h1⟩ := List.getElem?_of_mem hprm
-    obtain ⟨j2, hj2, h2⟩ := List.getElem?_of_mem hmem
+    obtain ⟨j1, h1⟩ := List.mem_iff_getElem?.mp hprm
+    obtain ⟨j2, h2⟩ := List.mem_iff_getElem?.mp hmem
     exact BeamcProofs.CertCheck.CutWalk.step_pairs_uniq (step := step) hA hs0 hpc hpx hne_fb hpwS
       j1 j2 p2 ss0 h1 h2
   by_cases hexc : left0 = true ∨ ∃ sb ins e, X.f.blocks.val[b0.val]? = some sb ∧
