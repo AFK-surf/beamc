@@ -491,7 +491,7 @@ theorem at_cut (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB : 
       have eq := c1.eq
       rw [hop] at eq
       obtain ⟨hj, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.one_op_jcc_stub hst (hop ▸ c1.atOp)
-        (by rw [hd]; intro e; cases e) eq
+        (by rw [hd]; simp [mach_verify.segprod.ERR_SEGMENT_SIZE, mach_verify.segprod.ERR_ARITH_CHECK]) eq
       unfold mach_verify.segprod.jcc at hj
       obtain ⟨o, ho, hj⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hj
       rw [hst] at ho; cases Result.ok_injective ho
@@ -506,31 +506,37 @@ theorem at_cut (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB : 
         rw [k1, List.getElem?_append_right (by rw [BeamcProofs.CertCheck.JccSteps.kinds_length]; exact lo)] at hkj
         exact absurd (List.mem_of_getElem? hkj) n1
       by_cases hc0 : sb.collects = true
-      · rw [if_pos hc0] at hj
+      · rw [ite_eq_left hc0] at hj
         split at hj
-        · cases (Prod.mk.inj (Result.ok_injective hj)).1
+        · exact absurd ((Prod.mk.inj (Result.ok_injective hj)).1.symm.trans hd)
+            (by simp [mach_verify.segprod.ERR_SEGMENT_SIZE, mach_verify.segprod.ERR_GC_ROOTS])
         · obtain ⟨_, -, hj⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hj
           split at hj
-          · cases (Prod.mk.inj (Result.ok_injective hj)).1
+          · exact absurd ((Prod.mk.inj (Result.ok_injective hj)).1.symm.trans hd)
+              (by simp [mach_verify.segprod.ERR_SEGMENT_SIZE, mach_verify.segprod.ERR_GC_ROOTS])
           · obtain ⟨b0, -, hj⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hj
             cases b0 <;> simp only [Bool.false_eq_true, ↓reduceIte] at hj
-            · cases (Prod.mk.inj (Result.ok_injective hj)).1
+            · exact absurd ((Prod.mk.inj (Result.ok_injective hj)).1.symm.trans hd)
+                (by simp [mach_verify.segprod.ERR_SEGMENT_SIZE, mach_verify.segprod.ERR_GC_ROOTS])
             · obtain ⟨b1, -, hj⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hj
               cases b1 <;> simp only [Bool.false_eq_true, ↓reduceIte] at hj
-              · cases (Prod.mk.inj (Result.ok_injective hj)).1
+              · exact absurd ((Prod.mk.inj (Result.ok_injective hj)).1.symm.trans hd)
+                  (by simp [mach_verify.segprod.ERR_SEGMENT_SIZE, mach_verify.segprod.ERR_MISSING_LABEL])
               · obtain ⟨⟨rr, kept⟩, -, hj⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hj
                 obtain ⟨⟨roots, ar1⟩, -, hj⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hj
                 obtain ⟨keep, -, hj⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hj
                 rcases BeamcProofs.CertCheck.JccSteps.stub_shape hj with ⟨⟨ks, k1, n1⟩, -⟩ | ⟨hr, -⟩
                 · exact hne_end k1 n1
                 · rw [hd] at hr; cases hr
-      · rw [if_neg hc0] at hj
+      · rw [ite_eq_right hc0] at hj
         obtain ⟨b0, -, hj⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hj
         cases b0 <;> simp only [Bool.false_eq_true, ↓reduceIte] at hj
-        · cases (Prod.mk.inj (Result.ok_injective hj)).1
+        · exact absurd ((Prod.mk.inj (Result.ok_injective hj)).1.symm.trans hd)
+            (by simp [mach_verify.segprod.ERR_SEGMENT_SIZE, mach_verify.segprod.ERR_GC_ROOTS])
         · obtain ⟨b1, -, hj⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hj
           cases b1 <;> simp only [Bool.false_eq_true, ↓reduceIte] at hj
-          · cases (Prod.mk.inj (Result.ok_injective hj)).1
+          · exact absurd ((Prod.mk.inj (Result.ok_injective hj)).1.symm.trans hd)
+              (by simp [mach_verify.segprod.ERR_SEGMENT_SIZE, mach_verify.segprod.ERR_MISSING_LABEL])
           · obtain ⟨⟨rr, kept⟩, -, hj⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hj
             obtain ⟨⟨roots, ar1⟩, -, hj⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hj
             obtain ⟨keep, -, hj⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hj
