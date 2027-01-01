@@ -475,14 +475,14 @@ theorem tgtEvent_barrier {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_v
     rcases h with ⟨-, h⟩ | ⟨-, h⟩
     · peel_bind h; peel_bind h; peel_bind h; peel_bind h
       ok_inj h
-      obtain ⟨-, rfl, rfl, -, rfl⟩ := h
+      obtain ⟨-, rfl, rfl, rfl, rfl⟩ := h
       obtain ⟨cs, hcs⟩ := record_ctx_slots_eq hrec
       rw [hcs] at hasp
       exact ⟨vals, ar1, ar3, res, terms, st1, cs, _, ps4, by simpa using loop0_vals h0 (.inl rfl),
         loop1_spec h1 rfl, barrierTerms_sub ht, hf, hasp⟩
     · peel_bind h; peel_bind h; peel_bind h; peel_bind h
       ok_inj h
-      obtain ⟨-, rfl, rfl, -, rfl⟩ := h
+      obtain ⟨-, rfl, rfl, rfl, rfl⟩ := h
       obtain ⟨cs, hcs⟩ := record_ctx_slots_eq hrec
       rw [hcs] at hasp
       exact ⟨vals, ar1, ar3, res, terms, st1, cs, _, ps4, by simpa using loop0_vals h0 (.inl rfl),
@@ -594,7 +594,7 @@ theorem tgtEvent_barrier_ctx_mem {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg
     rcases h with ⟨-, h⟩ | ⟨-, h⟩
     · peel_bind h; peel_bind h; peel_bind h; peel_bind h
       ok_inj h
-      obtain ⟨-, rfl, rfl, -, rfl⟩ := h
+      obtain ⟨-, rfl, rfl, rfl, rfl⟩ := h
       obtain ⟨cs, hcs⟩ := record_ctx_slots_eq hrec
       have hm := record_ctx_slots_mem hrec
       rw [hcs] at hasp
@@ -603,7 +603,7 @@ theorem tgtEvent_barrier_ctx_mem {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg
           simpa [BeamcProofs.Ssa.deref_val] using hm x (by rw [hcs]; exact hx)⟩
     · peel_bind h; peel_bind h; peel_bind h; peel_bind h
       ok_inj h
-      obtain ⟨-, rfl, rfl, -, rfl⟩ := h
+      obtain ⟨-, rfl, rfl, rfl, rfl⟩ := h
       obtain ⟨cs, hcs⟩ := record_ctx_slots_eq hrec
       have hm := record_ctx_slots_mem hrec
       rw [hcs] at hasp
