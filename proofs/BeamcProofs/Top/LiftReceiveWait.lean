@@ -156,7 +156,9 @@ inductive WaitPair (runtime : Runtime World) (source : LiftGuard.SourceProgram) 
       (expires : duration ≠ none → ∃ pc after n, timedOut = some pc ∧
         LandingPrefixAt program (r.atPc pc).frame after n ∧ FrameSite core s.advance.frame after)
       (saved : List.Forall₂ (SavedFramesAgree core program) s.stack r.stack)
-      (process : { s.process with reds := 0 } = { r.process with reds := 0 }) :
+      (process : { s.process with reds := 0 } = { r.process with reds := 0 })
+      (atWait : program.fetch r.frame.point = some .recvWaitForever ∨
+        ∃ v to_, program.fetch r.frame.point = some (.recvWait v to_)) :
       WaitPair runtime source program core s r
 
 /-- **What the target's next step answers to the source's.** -/
@@ -205,7 +207,7 @@ time is up, and waits again otherwise. -/
 theorem WaitPair.answer (pair : WaitPair runtime source program core s r) :
     Answer runtime source program core s r := by
   obtain @⟨value, duration, timedOut, resume, count, edge, writes, landing, sourceRuns, targetRuns, valid, jumpAt,
-    arguments, path, arrives, expires, saved, process⟩ := pair
+    arguments, path, arrives, expires, saved, process, atWait⟩ := pair
   have sourceStep : LiftGuard.sourceStep runtime source s = waitTimeout runtime s resume value :=
     sourceRuns s.process
   have targetStep : LiftSsaExt.step runtime program r = LiftSsaExt.execWait runtime program r value timedOut :=
@@ -245,7 +247,7 @@ theorem WaitPair.answer (pair : WaitPair runtime source program core s r) :
       · rw [ran] at other; cases other
       · obtain ⟨rfl, rfl⟩ := TracedStep.blocked.inj (ran.symm.trans other)
         exact ⟨_, targetStep.trans (exec_blocked valid zero (waitedR _ waited)),
-          .intro sourceRuns targetRuns valid jumpAt arguments path arrives expires saved rfl⟩
+          .intro sourceRuns targetRuns valid jumpAt arguments path arrives expires saved rfl atWait⟩
       · rw [ran]; intro other; cases other
     | timedOut p =>
       cases duration with

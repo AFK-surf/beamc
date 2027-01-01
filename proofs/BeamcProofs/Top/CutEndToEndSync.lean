@@ -458,4 +458,18 @@ theorem isSyncCallSite_block_cases {code : FullSsa.Program} {s : FullMachine.Sta
       cases e <;> simp at h
       exact .inr (.inr (.inr (.inr ⟨_, _, rfl⟩)))
 
+/-- A `WaitPair` target state always fetches `.recvWaitForever` or `.recvWait`, never a call
+constructor (`callBif`, `callImport`, `callApply`, `callClosure`, `caughtCall`). -/
+theorem not_waitPair_of_fetch_call
+    {runtime : Runtime World} {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program}
+    {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {s r : FullMachine.State World}
+    (hcall : program.fetch r.frame.point ≠ some .recvWaitForever ∧
+      ∀ v to_, program.fetch r.frame.point ≠ some (.recvWait v to_))
+    (wp : LiftReceiveWait.WaitPair runtime source program core s r) : False := by
+  obtain @⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, atWait⟩ := wp
+  rcases atWait with h | ⟨v, to_, h⟩
+  · exact hcall.1 h
+  · exact hcall.2 v to_ h
+
 end BeamcProofs.Top.CutEndToEndSync

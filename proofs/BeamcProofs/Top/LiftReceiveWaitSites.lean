@@ -370,7 +370,7 @@ theorem forever_answer (p : PlacedAt runtime core real lifted folded entry s t 2
       (by rw [whole]; simp [holds]) (u := t.frame) rfl rfl rfl (fun _ _ => rfl)
   refine ⟨t, [], .refl _, rfl, WaitPair.answer (.intro (value := .atom runtime.infinityAtom) (duration := none)
     (timedOut := none) (resume := pc) (fun q => ?_) (fun q => ?_) ?_ jumpAt readEdge path arrives
-    (fun finite => absurd rfl finite) p.agree.saved p.agree.process)⟩
+    (fun finite => absurd rfl finite) p.agree.saved p.agree.process (.inl code))⟩
   · rw [LiftGuard.source_fetch_reference runtime folded { s with process := q } fetched]
     rfl
   · rw [LiftSsaExt.step_of_fetch runtime lifted { t with process := q } code]
@@ -713,7 +713,7 @@ theorem timed_answer (p : PlacedAt runtime core real lifted folded entry s t 26 
       simpa using setup.silent, WaitPair.answer (.intro (value := value) (duration := duration)
         (timedOut := some (CoreToFullSsa.blockPc p.site.fn p.site.base new.val)) (resume := pc) sourceRuns
         (fun q => ?_) valid jumpAt readEdge path arrives
-        (fun _ => ⟨_, _, after', rfl, by rw [expiresAt]; exact freshPath, placed⟩) saved worlds)⟩
+        (fun _ => ⟨_, _, after', rfl, by rw [expiresAt]; exact freshPath, placed⟩) saved worlds (.inr ⟨_, _, waitCode⟩))⟩
     rw [LiftSsaExt.step_of_fetch runtime lifted { ready.advance with process := q } waitCode]
     show (match (CoreToFullSsa.operand p.site.entry.params.val v).read ready.frame.regs with
       | some value => LiftSsaExt.execWait runtime lifted { ready.advance with process := q }
