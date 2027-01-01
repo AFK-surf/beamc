@@ -317,58 +317,16 @@ theorem tgt_event_rec (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.s
       peel_bind h as st1' with hrec
       obtain ⟨_, rfl⟩ := BeamcProofs.CertCheck.TgtBarrier.record_ctx_slots_eq hrec
       peel_bind h as ⟨ar4, st4, ps4⟩ with hasp
-      have hasp_k : st4.epoch = st1.epoch ∧ ps4.lits = ps.lits ∧ ps4.lits_ep = ps.lits_ep ∧
-          ps4.gc_epochs = ps.gc_epochs ∧ ps4.alive = ps.alive ∧ ps4.bars = ps.bars := by
+      have hep4 : st4.epoch = st1.epoch := apply_src_projs_epoch hasp
+      have hps4 : ps4.lits = ps.lits ∧ ps4.lits_ep = ps.lits_ep ∧ ps4.gc_epochs = v10g ∧
+          ps4.alive = ps.alive ∧ ps4.bars = ps.bars := by
         unfold certcheck_mach.path_check.apply_src_projs at hasp
-        obtain ⟨⟨a2, s2, v5⟩, hl', hasp⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hasp
+        obtain ⟨⟨_, _, _⟩, -, hasp⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hasp
         have e2 := Result.ok_injective hasp
-        simp only [Prod.mk.injEq] at e2; obtain ⟨-, rfl, rfl⟩ := e2
-        unfold certcheck_mach.path_check.apply_src_projs_loop at hl'
-        have hep : s2.epoch = st1.epoch :=
-          BeamcProofs.Opt.Escape.loop_success _
-            (fun y => y.2.1.epoch = st1.epoch)
-            (fun y => y.2.1.epoch = st1.epoch)
-            (by
-              rintro ⟨a, s, ws, kl, i⟩ x' h0 step
-              unfold certcheck_mach.path_check.apply_src_projs_loop.body at step
-              dsimp only at step
-              split at step
-              · peel_bind step as p; peel_bind step as ⟨a1', s1', ws1, kl1⟩ with hbr; peel_bind step as i1
-                ok_inj step; subst step
-                split at hbr
-                · peel_bind hbr as bk; peel_bind hbr as ⟨s2', w1⟩ with hw1
-                  have es2 : s2' = s := by
-                    split at hw1
-                    · exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
-                    · peel_bind hw1 as w_p
-                      split at hw1
-                      · peel_bind hw1 as w2; exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
-                      · exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
-                  change (if (w1 != ssa_sym.sym.NONE) = true then _ else _) = ok (a1', s1', ws1, kl1) at hbr
-                  split at hbr
-                  · peel_bind hbr; peel_bind hbr; peel_bind hbr; peel_bind hbr; peel_bind hbr; peel_bind hbr
-                    peel_bind hbr; peel_bind hbr; peel_bind hbr; peel_bind hbr
-                    have e3 := Result.ok_injective hbr
-                    simp only [Prod.mk.injEq] at e3; obtain ⟨-, rfl, -, -⟩ := e3
-                    simpa [es2] using h0
-                  · peel_bind hbr
-                    have e3 := Result.ok_injective hbr
-                    simp only [Prod.mk.injEq] at e3; obtain ⟨-, rfl, -, -⟩ := e3
-                    rw [es2]; exact h0
-                · have e3 := Result.ok_injective hbr
-                  simp only [Prod.mk.injEq] at e3; obtain ⟨-, rfl, -, -⟩ := e3
-                  exact h0
-              · simp at step)
-            (by
-              rintro ⟨a, s, ws, kl, i⟩ y h0 step
-              unfold certcheck_mach.path_check.apply_src_projs_loop.body at step
-              dsimp only at step
-              split at step
-              · peel_bind step as p; peel_bind step as ⟨a1', s1', ws1, kl1⟩; peel_bind step as i1; simp at step
-              · ok_inj step; subst step; exact h0)
-            _ _ rfl hl'
-        exact ⟨hep, rfl, rfl, rfl, rfl, rfl⟩
-      rcases hasp_k with ⟨hep4, hlits4, hlitsep4, hgc4, halive4, hbars4⟩
+        simp only [Prod.mk.injEq] at e2; obtain ⟨-, -, rfl⟩ := e2
+        exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+      rcases hps4 with ⟨hlits4, hlitsep4, hgc4, halive4, hbars4⟩
+      dsimp only at h
       rw [hlits4, hlitsep4, hgc4, halive4, hbars4, hep4] at h
       peel_bind h as L with hL
       peel_bind h as v13 with h13
@@ -525,57 +483,14 @@ theorem tgt_event_gcs {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
     · peel_bind h as st1' with hrec
       obtain ⟨_, rfl⟩ := BeamcProofs.CertCheck.TgtBarrier.record_ctx_slots_eq hrec
       peel_bind h as ⟨ar4, st4, ps4⟩ with hasp
-      have hasp_k : st4.epoch = st1.epoch ∧ ps4.gc_epochs = ps.gc_epochs := by
+      have hep4 : st4.epoch = st1.epoch := apply_src_projs_epoch hasp
+      have hgc4 : ps4.gc_epochs = ps.gc_epochs := by
         unfold certcheck_mach.path_check.apply_src_projs at hasp
-        obtain ⟨⟨a2, s2, v5⟩, hl', hasp⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hasp
+        obtain ⟨⟨_, _, _⟩, -, hasp⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hasp
         have e2 := Result.ok_injective hasp
-        simp only [Prod.mk.injEq] at e2; obtain ⟨-, rfl, rfl⟩ := e2
-        unfold certcheck_mach.path_check.apply_src_projs_loop at hl'
-        have hep : s2.epoch = st1.epoch :=
-          BeamcProofs.Opt.Escape.loop_success _
-            (fun y => y.2.1.epoch = st1.epoch)
-            (fun y => y.2.1.epoch = st1.epoch)
-            (by
-              rintro ⟨a, s, ws, kl, i⟩ x' h0 step
-              unfold certcheck_mach.path_check.apply_src_projs_loop.body at step
-              dsimp only at step
-              split at step
-              · peel_bind step as p; peel_bind step as ⟨a1', s1', ws1, kl1⟩ with hbr; peel_bind step as i1
-                ok_inj step; subst step
-                split at hbr
-                · peel_bind hbr as bk; peel_bind hbr as ⟨s2', w1⟩ with hw1
-                  have es2 : s2' = s := by
-                    split at hw1
-                    · exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
-                    · peel_bind hw1 as w_p
-                      split at hw1
-                      · peel_bind hw1 as w2; exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
-                      · exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
-                  change (if (w1 != ssa_sym.sym.NONE) = true then _ else _) = ok (a1', s1', ws1, kl1) at hbr
-                  split at hbr
-                  · peel_bind hbr; peel_bind hbr; peel_bind hbr; peel_bind hbr; peel_bind hbr; peel_bind hbr
-                    peel_bind hbr; peel_bind hbr; peel_bind hbr; peel_bind hbr
-                    have e3 := Result.ok_injective hbr
-                    simp only [Prod.mk.injEq] at e3; obtain ⟨-, rfl, -, -⟩ := e3
-                    simpa [es2] using h0
-                  · peel_bind hbr
-                    have e3 := Result.ok_injective hbr
-                    simp only [Prod.mk.injEq] at e3; obtain ⟨-, rfl, -, -⟩ := e3
-                    rw [es2]; exact h0
-                · have e3 := Result.ok_injective hbr
-                  simp only [Prod.mk.injEq] at e3; obtain ⟨-, rfl, -, -⟩ := e3
-                  exact h0
-              · simp at step)
-            (by
-              rintro ⟨a, s, ws, kl, i⟩ y h0 step
-              unfold certcheck_mach.path_check.apply_src_projs_loop.body at step
-              dsimp only at step
-              split at step
-              · peel_bind step as p; peel_bind step as ⟨a1', s1', ws1, kl1⟩; peel_bind step as i1; simp at step
-              · ok_inj step; subst step; exact h0)
-            _ _ rfl hl'
-        exact ⟨hep, rfl⟩
-      rcases hasp_k with ⟨hep4, hgc4⟩
+        simp only [Prod.mk.injEq] at e2; obtain ⟨-, -, rfl⟩ := e2
+        rfl
+      dsimp only at h
       peel_bind h as L
       peel_bind h as v13
       peel_bind h as v11 with hg
@@ -595,7 +510,7 @@ theorem tgt_event_gcs {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
         have e := Result.ok_injective h
         simp only [Prod.mk.injEq, true_and] at e
         obtain ⟨-, rfl, rfl, -⟩ := e
-        exact ⟨fin.1, fun _ he => by (cases he), fun _ _ _ _ _ => hv, fun _ he => by (cases he)⟩
+        exact ⟨fin.1, fun _ he => by (cases he), fun _ _ _ _ _ => by dsimp only; rw [hep4]; exact hv, fun _ he => by (cases he)⟩
       · peel_bind h as now
         peel_bind h as now1
         peel_bind h as v12
@@ -603,7 +518,7 @@ theorem tgt_event_gcs {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
         have e := Result.ok_injective h
         simp only [Prod.mk.injEq, true_and] at e
         obtain ⟨-, rfl, rfl, -⟩ := e
-        exact ⟨fin.1, fun _ he => by (cases he), fun _ _ _ _ _ => hv, fun _ he => by (cases he)⟩
+        exact ⟨fin.1, fun _ he => by (cases he), fun _ _ _ _ _ => by dsimp only; rw [hep4]; exact hv, fun _ he => by (cases he)⟩
     · have e := Result.ok_injective h
       simp only [Prod.mk.injEq] at e
       exact absurd e.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])

@@ -588,7 +588,7 @@ theorem tgt_event_fixed (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt
           rw [Prod.mk.injEq] at e; obtain ⟨-, e⟩ := e
           rw [Prod.mk.injEq] at e; obtain ⟨rfl, -⟩ := e
           rfl
-      have hfb : fixedPart { st1 with ctx_slots := cs } = fixedPart st := finishBarrier_fixed R hf
+      have hfb : fixedPart st1 = fixedPart st := finishBarrier_fixed R hf
       exact hfix.trans (hfix_asp.trans hfb)
     · ok_inj h
       exact absurd h.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])

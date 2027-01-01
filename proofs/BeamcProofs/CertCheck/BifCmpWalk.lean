@@ -639,7 +639,7 @@ theorem cohAtP_bifcmp {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s
     hc.hm.view.trans (by rw [ema]; exact memOpen'.2.symm)
   have hc' : Coh Zn R' ar2 { { st2 with flags := ssa_sym.sym.NONE } with
       terms := Tnk, mem := carry, epoch := ie, epoch_regs := ve, heap0 := ssa_sym.sym.NONE, room := 0#i64,
-      mem_facts := alloc.vec.Vec.len carry } E ρ φ := by
+      mem_facts := alloc.vec.Vec.len carry, ctx_rem_bounds := alloc.vec.Vec.new _ } E ρ φ := by
     refine ⟨hc.pv, hc.fv, ⟨fun r x hx => hc.hm.regs r x hx,
       fun hne => absurd none_val hne, ⟨R'.mem, memAt, ?_⟩, ⟨by simp [alloc.vec.Vec.len], fun M hM j hj _ => ?_⟩, viewAt⟩,
       hc.noOvf, hc.small, mem8, ?_, fun x b off0 hx hbo hbc => by

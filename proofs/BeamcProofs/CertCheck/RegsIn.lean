@@ -1429,7 +1429,7 @@ theorem ks_tgtEvent (P : Nat → Prop) (R : Reads) {ar ar2 : BeamcCore.Opt.ssa_s
         have h2 : KS P (ar1, st) (ar3, st1) := ks_finishBarrier P R hW hf
         have h3 : KS P (ar3, st1) (ar3, { st1 with ctx_slots := cs }) :=
           ⟨⟨List.prefix_refl _, id⟩, fun _ h => h, rfl⟩
-        have h4 : KS P (ar3, { st1 with ctx_slots := cs }) (ar4, st4) := ks_asp hasp
+        have h4 : KS P (ar3, { st1 with ctx_slots := cs }) (ar2, st2) := ks_asp hasp
         exact ks_trans h1 (ks_trans h2 (ks_trans h3 h4))
       change (ite _ _ _) = _ at h
       rw [ite_eq_iff] at h
