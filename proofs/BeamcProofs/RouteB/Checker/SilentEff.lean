@@ -247,7 +247,8 @@ theorem eff_silent {World : Type} {X : CutCtx World} {W : SegCalls} {mabi : Mach
     (entryCsr : Nat → BitVec 64) (pin : EntryPin) (tp : TgtPc X W pin ci (T.st k) y)
     {Zn : BeamcProofs.CertCheck.Region.Zones} (E : WEnv) (ρ : Nat → BitVec 64) (φ : _)
     (co : BeamcProofs.CertCheck.Coh.Coh Zn (Reads.ofState (seen X W ci (T.st k) y).m) y.1 y.2.1 E ρ φ)
-    (we : BeamcProofs.CertCheck.Walk.WalkEnv entryCsr pin.sp pin.ctx X.syms E) :
+    (we : BeamcProofs.CertCheck.Walk.WalkEnv entryCsr pin.sp pin.ctx X.syms E)
+    (ncl : ¬ HandlerClobStep W c y.2.2.1.step.val) :
     StepEffectPin (wArena y.1) E (Reads.ofState (seen X W ci (T.st k) y).m)
       (Reads.ofState (seen X W ci (T.st k') y').m) (alloc.vec.Vec.deref stp.writes).val
       c.pB.ri.sp.val c.pB.ri.ctx.val := by
@@ -261,7 +262,7 @@ theorem eff_silent {World : Type} {X : CutCtx World} {W : SegCalls} {mabi : Mach
   obtain ⟨stp', hstp', hn⟩ := iter_silent_next hi hr
   rw [hstp] at hstp'
   cases hstp'
-  rcases silent_kind I hstp hk hc ne with ⟨h, hj, dat⟩ | ⟨h, hj, f, hop⟩ | ⟨g, l, hj⟩ | ⟨t, hj⟩
+  rcases silent_kind I hstp hk hc ne ncl with ⟨h, hj, dat⟩ | ⟨h, hj, f, hop⟩ | ⟨g, l, hj⟩ | ⟨t, hj⟩
   · refine eff_pin (eff_data I hstp hc h dat
       (moveSel_stepped I sf hi hr hnx hstp hk hc hj) fa swf (one ?_ ?_) grow env logic entryCsr pin tp
       E ρ φ co we) _ _

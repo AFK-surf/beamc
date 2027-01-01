@@ -134,10 +134,11 @@ theorem absorb_here {X : CutCtx World} {W : SegCalls} {y : WState} (hT : TgtPc X
   obtain ⟨-, _, c0, d, -, -, hc0, ha, -⟩ := hT
   rw [hc] at hc0
   cases hc0
-  rcases ha with ⟨h, -⟩ | ⟨⟨-, ho, -⟩, -⟩ | ⟨⟨-, ⟨_, _, hop⟩, -⟩, -⟩
+  rcases ha with ⟨h, -⟩ | ⟨⟨-, ho, -⟩, -⟩ | ⟨hE | hCl, -⟩
   · exact ⟨d, h⟩
   · exact (nf ho).elim
-  · exact (nj _ _ hop).elim
+  · exact (nj _ _ hE.2.1.choose_spec.choose_spec).elim
+  · exact (nj _ _ hCl.2.1.choose_spec.choose_spec).elim
 
 end Here
 

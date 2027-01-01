@@ -317,7 +317,7 @@ theorem kept_next {σa : State World} (run : k.2 = R.E k.1 → BranchRun P R.T.s
     obtain ⟨_, -, -, -, view⟩ := (runs.hop pi ci ar0 w0 tr hr hpc hs y psT lits y' hT hi fa' hy' Zn).prem hy'
     rw [eA, eP] at view
     exact (off_silent hRB h0 hz thunk htbl hP Sh hg F T E0 hop he run ahead np keep hs tpc hi hy'
-      (fun cl => sil he pi ci ar0 w0 tr hr hpc hs y psT lits y' cl hT hi hy') view).1
+      (fun cl => sil he pi ci ar0 w0 tr hr hpc hs y psT lits y' cl hT hi hy') (fun cl hc => ncl ci cl y tpc hc) view).1
   -- an event
   have nbar := noBarrier_of_stay F.paths hp hx hsrc hr hpc hs hT hi hte
   have S := runs.event pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev' ps' ar2 st2 cur2 hT hb hi hte fa2 nbar
@@ -390,7 +390,7 @@ theorem stay_next {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun 
   have K := kept_next hRB h0 hz thunk htbl hP Sh hg (fn g hg) T E0 sf hop hI hp hx hl hsrc runs stub
     (SilentOp.silent_op hRB hC hE h0 hz thunk (fn g hg) T E0 hop ep hI (fun j hj => push_same j hj)
       fun he => (mac he).1)
-    (fun he => (mac he).1) ahead np keep
+    (fun he => (mac he).1) ahead np keep ncl nha nclE
   have hfg : (R.T.st k.1).func = g := by
     obtain ⟨pi, ci, ar0, w0, tr, hr⟩ := runAt_of (fn g hg) hp hx hl
     obtain ⟨y, ch, htp, -⟩ := EmptySel.at_inv hI (pi := pi) (ci := ci) (ar0 := ar0) (w0 := w0) (tr := tr)
@@ -478,7 +478,7 @@ theorem plain_stay {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun
           Stacked P mabi R (StackR P mabi R row) eC' ks σs' k') := by
   obtain ⟨q, hd, n1, n2, hI', st', -⟩ := stay_next fn hRB hC hU hE h0 hz thunk htbl abs hP Sh hg T E0 no lk lf sf hop
     stubB
-    trav ep hI pre hp hx hl hsrc arm runs opens stub mac stack keep
+    trav ep hI pre hp hx hl hsrc arm runs opens stub mac stack keep ncl nha nclE
   refine ⟨σs, [], q.symm, ?_, ?_⟩
   · rw [if_neg (by rw [hsrc]; exact Bool.false_ne_true)]
     exact ⟨rfl, rfl, hd⟩
