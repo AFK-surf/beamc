@@ -652,117 +652,20 @@ theorem jcc_branch {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
   · -- a cut label: `then` is the segment end `Edge L`
     rename_i hbt
     have hc1 : c1 ≠ opt_verify.seg.NONE := by simpa using hbt
-    obtain ⟨⟨mf2, handler_jcc⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    simp only [uncurry_apply_pair] at h
-    by_cases hhj : handler_jcc = true
-    · rw [if_pos hhj] at h
-      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨vc, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨⟨r1, p5⟩, hps1, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨cf1, hcf1, h⟩ := (bind_eq_ok _ _ _).mp h
-      rcases branch_cases hcf1 with ⟨val1, rfl, rfl⟩ | ⟨e1, rfl, rfl⟩
-      swap
-      · obtain ⟨r2, hr2, h⟩ := (bind_eq_ok _ _ _).mp h
-        obtain ⟨c', rfl⟩ := residual_err hr2
-        have e := Result.ok_injective h
-        simp at e
-      obtain ⟨p5steps, p5idx, p5ends, -⟩ := push_step_ok hps1
-      have at5 := push_step_prefix hps1 val.val st4 at4
-      have at5_c : p5.steps.val[val1.val]? = some ⟨.Float, vc, opt_verify.seg.NONE, opt_verify.seg.NONE,
-          opt_verify.seg.NONE⟩ := by
-        rw [p5steps, p5idx]; simp
-      have hne_bc : val1.val ≠ val.val := by
-        have hlt_b : val.val < p4.steps.val.length := (List.getElem?_eq_some_iff.mp at4).1
-        rw [p5idx]; omega
-      obtain ⟨⟨r2, p6⟩, hpe, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨cf2, hcf2, h⟩ := (bind_eq_ok _ _ _).mp h
-      rcases branch_cases hcf2 with ⟨val2, rfl, rfl⟩ | ⟨e2, rfl, rfl⟩
-      swap
-      · obtain ⟨r3, hr3, h⟩ := (bind_eq_ok _ _ _).mp h
-        obtain ⟨c', rfl⟩ := residual_err hr3
-        have e := Result.ok_injective h
-        simp at e
-      have hpe' := push_edge_ok_end hpe
-      have at6_b := push_end_prefix hpe' val.val st4 at5
-      have at6_c := push_end_prefix hpe' val1.val
-        ⟨.Float, vc, opt_verify.seg.NONE, opt_verify.seg.NONE, opt_verify.seg.NONE⟩ at5_c
-      have ends6 : p6.ends.val = p.ends.val ++ [(val2, .Edge c1 (alloc.vec.Vec.new Std.U32))] := by
-        rcases push_end_ok hpe' with ⟨i, hi, e6⟩ | ⟨c', hc'⟩
-        · cases hi
-          rw [e6, p5ends, ends4]
-        · cases hc'
-      obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨⟨ssc, backc⟩, hmc, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨⟨ss1, back1⟩, hm1, h⟩ := (bind_eq_ok _ _ _).mp h
-      have ci2 : i2.val = val1.val := by
-        simp only [lift] at hi2
-        rw [← Result.ok_injective hi2]
-        exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
-      have ci3 : i3.val = val.val := by
-        simp only [lift] at hi3
-        rw [← Result.ok_injective hi3]
-        exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
-      obtain ⟨hic, hsetc⟩ := vec_index_mut_ok hmc
-      obtain ⟨hic', hssc⟩ := vec_index_mut_val hmc
-      obtain ⟨hi1', hset1⟩ := vec_index_mut_ok hm1
-      obtain ⟨hi1'', hss1⟩ := vec_index_mut_val hm1
-      have hsetc' := hsetc { ssc with next := val2 }
-      simp only at hsetc'
-      have hssc_eq : ssc = ⟨.Float, vc, opt_verify.seg.NONE, opt_verify.seg.NONE, opt_verify.seg.NONE⟩ := by
-        have e := (List.getElem?_eq_getElem hic').trans (congrArg some hssc.symm)
-        rw [ci2, at6_c] at e
-        exact (Option.some.inj e).symm
-      have hss1_eq : ss1 = st4 := by
-        have e := (List.getElem?_eq_getElem hi1'').trans (congrArg some hss1.symm)
-        rw [hsetc', ci3, List.getElem?_set_ne (by rw [ci2]; exact hne_bc), at6_b] at e
-        exact (Option.some.inj e).symm
-      obtain ⟨sk, hsk, h⟩ := (bind_eq_ok _ _ _).mp h
-      have skc : ∃ el, sk = .Branch c val1 el := by
-        rw [hss1_eq, k4] at hsk
-        simp only at hsk
-        exact ⟨_, (Result.ok_injective hsk).symm⟩
-      obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨sub1, hsub1, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨r1, p5⟩, hpe, h⟩ := (bind_eq_ok _ _ _).mp h
+    try dsimp only at h
+    obtain ⟨cf1, hcf1, h⟩ := (bind_eq_ok _ _ _).mp h
+    rcases branch_cases hcf1 with ⟨val1, rfl, rfl⟩ | ⟨e, rfl, rfl⟩
+    swap
+    · try dsimp only at h
+      obtain ⟨r2, hr, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨c', rfl⟩ := residual_err hr
       have e := Result.ok_injective h
-      simp only [Prod.mk.injEq] at e
-      obtain ⟨-, rfl, rfl, -, -, rfl⟩ := e
-      have hset1' := hset1 { ss1 with kind := sk }
-      simp only at hset1'
-      obtain ⟨el, rfl⟩ := skc
-      have kb : KindAt { p6 with steps := back1 { ss1 with kind := .Branch c val1 el } } val.val
-          (fun k => ∃ el', k = .Branch c val1 el') := by
-        refine ⟨{ ss1 with kind := .Branch c val1 el }, ?_, el, rfl⟩
-        show (back1 { ss1 with kind := .Branch c val1 el }).val[val.val]? = _
-        rw [hset1', ← ci3]
-        simp [hi1']
-      have kc : KindAt { p6 with steps := back1 { ss1 with kind := .Branch c val1 el } } val1.val
-          (fun k => k = .Float) := by
-        refine ⟨{ ssc with next := val2 }, ?_, by rw [hssc_eq]⟩
-        show (back1 { ss1 with kind := .Branch c val1 el }).val[val1.val]? = _
-        rw [hset1', List.getElem?_set_ne (by rw [ci3]; exact hne_bc.symm), hsetc', ← ci2]
-        simp [hic]
-      refine ⟨hc, val, ?_, ?_, .inr ⟨c1, hbc, hc1, val2, ends6, .inr ⟨val1, kb, kc⟩⟩⟩
-      · obtain ⟨st, hst, el', hk⟩ := kb
-        exact ⟨st, hst, val1, el', hk⟩
-      · refine ⟨(mach_verify.segprod.Task.mk i4 s mach_verify.segprod.NOPOS v val false), ?_, add1_val hi4, rfl, rfl, rfl⟩
-        rw [vec_push_val hsub1]; exact List.mem_append_right _ (List.mem_singleton_self _)
-    · rw [if_neg hhj] at h
-      obtain ⟨⟨r1, p5⟩, hpe, h⟩ := (bind_eq_ok _ _ _).mp h
-      try dsimp only at h
-      obtain ⟨cf1, hcf1, h⟩ := (bind_eq_ok _ _ _).mp h
-      rcases branch_cases hcf1 with ⟨val1, rfl, rfl⟩ | ⟨e, rfl, rfl⟩
-      swap
-      · try dsimp only at h
-        obtain ⟨r2, hr, h⟩ := (bind_eq_ok _ _ _).mp h
-        obtain ⟨c', rfl⟩ := residual_err hr
-        have e := Result.ok_injective h
-        simp at e
-      try dsimp only at h
-      have hpe' := push_edge_ok_end hpe
-      have at5 := push_end_prefix hpe' val.val st4 at4
-      have ends5 : p5.ends.val = p.ends.val ++ [(val1, .Edge c1 (alloc.vec.Vec.new Std.U32))] := by
+      simp at e
+    try dsimp only at h
+    have hpe' := push_edge_ok_end hpe
+    have at5 := push_end_prefix hpe' val.val st4 at4
+    have ends5 : p5.ends.val = p.ends.val ++ [(val1, .Edge c1 (alloc.vec.Vec.new Std.U32))] := by
         rcases push_end_ok hpe' with ⟨i, hi, e5⟩ | ⟨c', hc'⟩
         · cases hi
           rw [e5, ends4]
