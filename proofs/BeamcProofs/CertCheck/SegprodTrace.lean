@@ -744,7 +744,7 @@ theorem jcc_ext {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
                     refine ⟨?_, ⟨rfl, rfl, rfl, rfl⟩, .same rfl⟩
                     obtain ⟨hlt, hget, hset⟩ := index_mut_elem hmc
                     rw [hset]
-                    refine ⟨by simp, fun i a ha => ?_⟩
+                    refine ⟨fun i a ha => ?_⟩
                     by_cases hix : i = i2.val
                     · subst hix
                       have ha' : a = ssc := by
