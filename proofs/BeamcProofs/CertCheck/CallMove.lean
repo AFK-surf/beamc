@@ -329,7 +329,6 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                         rw [lift]; congr 1; exact UScalar.eq_of_val_eq (by
                           rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; rfl)]
                       rw [bind_ok, if_pos hlt_u]
-                      dsimp only
                       rw [show lift (UScalar.cast .U32 (Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize)) =
                           ok (Std.U32.ofNatCore (ss'.val - step.val) hlt_w) from by
                         rw [lift]; congr 1; exact UScalar.eq_of_val_eq (by
@@ -337,7 +336,7 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                       rw [bind_ok, show decide (Std.U32.ofNatCore (ss'.val - step.val) hlt_w = fr) = false by
                         simp [hne_u], bind_ok, hn32, bind_ok, hstep2, bind_ok, hstep3, bind_ok, hbi1, bind_ok]
                     unfold certcheck_mach.path_check.src_row_at_loop
-                    rw [loop.eq_1, hbody', bind_ok]
+                    rw [loop.eq_1]; dsimp only; rw [hbody', bind_ok]
                     dsimp only
                     rw [loop.eq_1]
                     simp [certcheck_mach.path_check.src_row_at_loop.body, core.option.Option.is_none]
@@ -380,13 +379,13 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                         dsimp only
                         rw [if_neg hb1lt_n, if_neg harm_n, hsb, bind_ok, harm, bind_ok, hfr, bind_ok,
                           hn, bind_ok, if_pos hge', hw', bind_ok]
+                        have hlt_u' : ss'.val - step.val < 2 ^ UScalarTy.Usize.numBits := by scalar_tac
                         rw [show lift (UScalar.cast .Usize (Std.U32.ofNatCore (ss'.val - step.val) hlt_w)) =
-                            ok (Std.Usize.ofNatCore (ss'.val - step.val) (by scalar_tac)) from by
+                            ok (Std.Usize.ofNatCore (ss'.val - step.val) hlt_u') from by
                           rw [lift]; congr 1; exact UScalar.eq_of_val_eq (by
                             rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; rfl)]
                         rw [bind_ok, if_neg hlt_f', bind_ok, hn32, bind_ok, hstep2, bind_ok, hstep3, bind_ok, hbi1, bind_ok]
-                      unfold certcheck_mach.path_check.src_row_at_loop at hq ⊢
-                      rw [loop.eq_1, hbody', bind_ok]
+                      rw [loop.eq_1]; dsimp only; rw [hbody', bind_ok]
                       exact hq
                     · exact .inr (Nat.lt_of_not_ge hle3)
             · simp only [core.option.Option.is_none, ↓reduceIte, Bool.false_eq_true] at stp
@@ -420,26 +419,29 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
     · rintro ⟨step, out, bd, bi⟩ r ⟨hbad_n, hnone, hsome⟩ stp
       dsimp only at hbad_n hnone hsome
       unfold certcheck_mach.path_check.src_row_at_loop.body at stp
-      split at stp
-      · split at stp
-        · split at stp
-          · rename_i hbad; ok_inj stp; subst stp; intro hr
-            have h1 := congrArg Prod.snd hr
-            rw [hbad] at h1; cases h1
-          · peel_bind stp as _; peel_bind stp as _; peel_bind stp as _; peel_bind stp as _
-            ok_inj stp
-        · ok_inj stp; subst stp
+      by_cases hbi_lt : bi < pc.f_blocks.len
+      · rw [if_pos hbi_lt] at stp
+        cases out with
+        | some v =>
+          rw [show core.option.Option.is_none (some v) = false from rfl, if_neg (by decide)] at stp
+          ok_inj stp; subst stp
           cases bd with
           | true => intro hr; cases hr
           | false =>
-            cases out with
-            | none => intro h; cases h
-            | some v =>
-              intro hr
-              have hv : v = (b0, k0, false) := by simpa using hr
-              subst hv
-              exact hsome rfl _ rfl rfl
-      · ok_inj stp; subst stp
+            intro hr
+            have hv : v = (b0, k0, false) := by simpa using hr
+            subst hv
+            exact hsome rfl _ rfl rfl
+        | none =>
+          rw [show core.option.Option.is_none (none : Option _) = true from rfl, if_pos rfl] at stp
+          cases bd with
+          | true => rw [if_pos rfl] at stp; ok_inj stp; subst stp; intro hr; cases hr
+          | false =>
+            rw [if_neg (by decide)] at stp
+            peel_bind stp as _; peel_bind stp as _; peel_bind stp as _; peel_bind stp as _
+            ok_inj stp
+      · rw [if_neg hbi_lt] at stp
+        ok_inj stp; subst stp
         cases bd with
         | true => intro hr; cases hr
         | false =>
