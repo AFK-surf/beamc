@@ -5,7 +5,7 @@
 --ssa 155 tests/fixtures/stage/nr2.beam
 --ssa 82,133,656,1085,650,2893 tests/fixtures/stage/nr2.beam
 --ssa 13945,14426,565,654,162,164,166 tests/fixtures/stage/nr2.beam
---ssa 3,1757,1761,400,408,2933,509 tests/fixtures/stage/nr2.beam
+--ssa 3,1757,1761,400,408,2933,509,21 tests/fixtures/stage/nr2.beam
 --ssa 6 tests/fixtures/stage/cv_lit_b.beam
 --ssa 2 tests/fixtures/stage/cv_narrow_sel.beam
 # Fixtures and OTP modules.
