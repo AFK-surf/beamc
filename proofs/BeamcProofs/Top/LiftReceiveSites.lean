@@ -102,7 +102,7 @@ theorem placed_receive_drain {World : Type} {runtime : Runtime World} {core : ss
   obtain ⟨uncaught, placed | label | ⟨_, op, _, _, _, rfl, isPiece⟩⟩ :=
     LiftCleanEntry.placed_or_piece placementPieces setting
       (LiftCleanEntry.caughtInv_reachableDrain setting clean reached) agree fetched
-      (by rintro _ rfl; cases family) (fun _ => ⟨(by rintro _ rfl; cases family), (by rintro _ rfl; cases family)⟩)
+      (by rintro _ rfl; cases family) (fun _ => ⟨(by rintro rfl; cases family), (by rintro rfl; cases family)⟩)
   · obtain ⟨site⟩ := placed
     obtain ⟨ins, first, rest, found, lowered, image⟩ :=
       placementDecodes_of_pieces placementPieces runtime core real lifted folded s t _ setting site fetched
