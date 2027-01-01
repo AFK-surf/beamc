@@ -8240,6 +8240,21 @@ mod path_check {
             }
             bi += 1;
         }
+        // A path that visits a block more than once (`f_blocks` has duplicates) can redefine an
+        // SSA value already held in `st.terms`, making `term_val_lookup` see a stale pre-loop
+        // node. Only emit barrier-keyed projections (`at != NONE`) when `f_blocks` has no duplicates.
+        let mut f_blocks_nodup = true;
+        let mut di = 0;
+        while di < pc.f_blocks.len() {
+            let mut dj = di + 1;
+            while dj < pc.f_blocks.len() {
+                if pc.f_blocks[di] == pc.f_blocks[dj] {
+                    f_blocks_nodup = false;
+                }
+                dj += 1;
+            }
+            di += 1;
+        }
         // Follow block-parameter aliases strictly forward within the current open straight-line
         // segment: an alias from edge (b -> t) only applies to rows after that edge, and never
         // retroactively to earlier rows (e.g. a loop back-edge to a block dominating f_blocks[0]).
@@ -8278,7 +8293,7 @@ mod path_check {
                         al = Vec::new();
                     } else {
                         let ins = &f.blocks[b].instrs[k];
-                        if open {
+                        if open && (at == NONE || f_blocks_nodup) {
                             match ins {
                                 SsaInstr::TupleGet { dst, tuple, idx } => {
                                     out.push(SrcProj {
@@ -13963,6 +13978,39 @@ mod path_check {
             assert_eq!(ps[0].at, NONE);
             assert_eq!(ps[0].dst, 1);
             assert_eq!(ps[0].size, 2);
+
+            // Duplicate blocks in f_blocks must not emit barrier-keyed (at != NONE) src_projs.
+            let f_bar = func(
+                alloc::vec![SsaBlock {
+                    id: BlockId(0),
+                    params: alloc::vec![ValId(0)],
+                    instrs: alloc::vec![
+                        SsaInstr::Line { line: 0 },
+                        SsaInstr::TupleGet { dst: ValId(1), tuple: ValId(0), idx: 0 },
+                    ],
+                    term: SsaTerm::Return(alloc::vec![ValId(0)]),
+                }],
+                alloc::vec![ValType::Term; 4],
+            );
+            let mut px_bar = px(Vec::new());
+            px_bar.pairs = alloc::vec![(7, 0)];
+            let pc_ok = crate::certfmt::PathCert {
+                g_blocks: alloc::vec![0],
+                g_arms: Vec::new(),
+                f_blocks: alloc::vec![0],
+                f_arms: alloc::vec![0],
+                end: crate::certfmt::PathEnd::Exit,
+            };
+            assert!(src_projs(&f_bar, &pc_ok, &px_bar).iter().any(|p| p.at == 7));
+            let pc_dup = crate::certfmt::PathCert {
+                g_blocks: alloc::vec![0],
+                g_arms: Vec::new(),
+                f_blocks: alloc::vec![0, 0],
+                f_arms: alloc::vec![0, 0],
+                end: crate::certfmt::PathEnd::Exit,
+            };
+            let ps_dup = src_projs(&f_bar, &pc_dup, &px_bar);
+            assert!(ps_dup.iter().all(|p| p.at == NONE));
 
             // Bug #5: skipped projection kills its dst so a later projection does not read stale st.terms.
             let mut ar_k = Arena::new();
