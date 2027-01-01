@@ -75,7 +75,7 @@ theorem reach_of_tgtPc {st : Nat → MachEv.State World} {g : Nat} (hg : (P.X g)
     (h : TgtPc (P.X g) (P.W g) pin ci (st k) y)
     (notEdge : ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → ¬ EdgeAt (P.W g) c (st k) d y) :
     (∃ i c, k ≤ i ∧ (st i).func = g ∧ (P.W g).C ci y.2.2.1.step.val = some c ∧
-        (st i).m.pc = c.pos.val) ∨ (∃ i, k ≤ i ∧ (UnwindJump P (st i) ∨ HandlerJump P (st i))) ∨
+        (st i).m.pc = c.pos.val) ∨ (∃ i, k ≤ i ∧ (UnwindJump P (st i) ∨ HandlerJump P (st i) ∨ TrampolineJump P (st i))) ∨
       ∃ c d, (P.W g).C ci y.2.2.1.step.val = some c ∧ TailAt (P.W g) c (st k) d y := by
   obtain ⟨hf, -, c, d, -, -, hc, ⟨ha, -⟩ | tl | ed, -⟩ := h
   · rcases reach_call step ha k (Nat.le_refl k) (hf.trans hg) rfl with ⟨i, hi, hfi, hp⟩ | h
