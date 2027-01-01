@@ -300,47 +300,49 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
     (fun _ => by
       obtain ⟨c1, hc1, o, -⟩ := (T.inv ci H.hs).get _ _ H.step
       rw [H.call] at hc1; cases hc1
-      cases o with
-      | stepped h _ _ _ =>
+      have hlen : cl.pA.steps.val.length ≤ cl.pB.steps.val.length + 1 ∧
+          ∀ k ws, cl.r ≠ .Ok (.Step k ws) := by
         have e := cl.eq; rw [hret] at e
-        exfalso
-        exact (by
-          unfold mach_verify.segprod.one_op at e
-          dsimp only at e
-          rw [h] at e
-          repeat' (first
-            | (rw [BeamcProofs.Ssa.bind_eq_ok] at e; obtain ⟨_, _, e⟩ := e)
-            | (split at e)
-            | (have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; cases e'.1)))
-      | inCall _ hb _ _ =>
-        have hlt := (List.getElem?_eq_some_iff.mp hb).1
-        have e := cl.eq; rw [hret] at e
-        have hlen : cl.pA.steps.val.length ≤ cl.pB.steps.val.length + 1 := by
-          unfold mach_verify.segprod.one_op at e
-          dsimp only at e
-          obtain ⟨⟨r0, p1⟩, hpe, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+        unfold mach_verify.segprod.one_op at e
+        obtain ⟨⟨r0, ar1⟩, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+        obtain ⟨cf, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+        cases cf with
+        | Continue val =>
+          obtain ⟨⟨r1, p1⟩, hpe, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
           have h1 : p1.steps.val.length ≤ cl.pB.steps.val.length + 1 := by
             rcases BeamcProofs.CertCheck.SegprodTrace.push_end_ok hpe with ⟨-, rfl⟩ | ⟨_, -, -, hs, -, -⟩
             · exact Nat.le_succ _
             · simp [hs]
-          dsimp only at e
-          obtain ⟨cf, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-          cases cf with
-          | Continue val =>
-            dsimp only at e
+          obtain ⟨cf1, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+          cases cf1 with
+          | Continue val1 =>
             obtain ⟨⟨p2, f1⟩, hl, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
             have h2 := (BeamcProofs.CertCheck.SegprodTrace.link_new hl).steps
             have e' := Result.ok_injective e
             simp only [Prod.mk.injEq] at e'
-            rw [← e'.2.1, h2]
-            exact h1
+            refine ⟨by rw [← e'.2.1, h2]; exact h1, fun _ _ hk => by rw [← e'.1] at hk; cases hk⟩
           | Break res =>
-            dsimp only at e
-            obtain ⟨_, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+            obtain ⟨r2, hr2, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
             have e' := Result.ok_injective e
             simp only [Prod.mk.injEq] at e'
-            rw [← e'.2.1]
-            exact h1
+            refine ⟨by rw [← e'.2.1]; exact h1, fun _ _ hk => ?_⟩
+            rw [← e'.1] at hk
+            simp only [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+              core.convert.FromSame, Result.ok.injEq] at hr2
+            rw [← hr2] at hk; cases hk
+        | Break res =>
+          obtain ⟨r1, hr1, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+          have e' := Result.ok_injective e
+          simp only [Prod.mk.injEq] at e'
+          refine ⟨by rw [← e'.2.1]; exact Nat.le_succ _, fun _ _ hk => ?_⟩
+          rw [← e'.1] at hk
+          simp only [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+            core.convert.FromSame, Result.ok.injEq] at hr1
+          rw [← hr1] at hk; cases hk
+      cases o with
+      | stepped h _ _ _ => exact absurd h (hlen.2 _ _)
+      | inCall _ hb _ _ =>
+        have hlt := (List.getElem?_eq_some_iff.mp hb).1
         omega)
   obtain ⟨d, ab⟩ := absorb_here H.pos H.call
     (fun h => by rcases h with ⟨_, _, -, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> exact nop h nofun) fun _ _ h => nop h nofun
