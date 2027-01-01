@@ -447,7 +447,7 @@ theorem emptyPos_empty
   cases h'
   rw [hc1] at hc'
   cases hc'
-  refine ⟨fun h => ?_, fun _ _ => ⟨fun h => by omega, ne⟩⟩
+  refine ⟨fun h => ?_, fun _ _ => ⟨fun h => by omega, fun _ => ne⟩⟩
   rcases h with h | h
   · exact absurd h (Nat.succ_ne_zero e)
   · exact absurd h nc
