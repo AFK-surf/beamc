@@ -124,7 +124,7 @@ theorem tgtEvent_src_projs {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
     rcases h with ⟨-, h⟩ | ⟨-, h⟩ <;> (ok_inj h; obtain ⟨-, -, -, rfl, -⟩ := h; rfl)
   | Gc _ =>
     unfold certcheck_mach.path_check.tgt_event at h
-    try simp only at h
+    simp only at h
     peel_bind h
     peel_bind h
     peel_bind h
@@ -194,7 +194,7 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
       (if fr != ssa_sym.sym.NONE then do let i5 ← lift (UScalar.cast .Usize fr); i5 + 1#usize
        else ok (alloc.vec.Vec.len sb.instrs)) = ok n →
       b.val = b0.val → step.val ≤ ss0.val → ss0.val < step.val + n.val →
-      ss'.val < step.val + n.val ∧ ss'.val ≠ fr.val) :
+      ss'.val < step.val + n.val ∧ ss'.val - step.val ≠ fr.val) :
     ∃ k' : Std.Usize,
       certcheck_mach.path_check.src_row_at f pc ss' = ok (some (b0, k', false)) ∧
       k'.val = k0.val + (ss'.val - ss0.val) := by
@@ -310,7 +310,7 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                     have hlt_u : Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize < n := by
                       change ss'.val - step.val < n.val; omega
                     have hne_u : Std.U32.ofNatCore (ss'.val - step.val) hlt_w ≠ fr := fun he =>
-                      hne' (by have := congrArg UScalar.val he; simp at this; omega)
+                      hne' (by have := congrArg UScalar.val he; simpa using this)
                     refine ⟨Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize, hpre _ ?_, by
                       change ss'.val - step.val = kv.val + (ss'.val - ss0.val)
                       rw [hkvv]; omega⟩
@@ -321,6 +321,7 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                     simp only [hbilt, ↓reduceIte, core.option.Option.is_none, Option.isNone_none,
                       Bool.false_eq_true, hb, hb1, bind_ok, hb1lt_n, harm_n, hsb, harm, hfr, hn,
                       hge', hw', lift, hlt_u, hn32, hstep2, hstep3, hbi1, hne_u, decide_false]
+                    dsimp only
                     rw [loop.eq_1]
                     unfold certcheck_mach.path_check.src_row_at_loop.body
                     simp [core.option.Option.is_none]
@@ -359,7 +360,7 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                         Bool.false_eq_true, hb, hb1, bind_ok, hb1lt_n, harm_n, hsb, harm, hfr, hn,
                         hge', hw', lift, hlt_f', hn32, hstep2, hstep3, hbi1]
                       unfold certcheck_mach.path_check.src_row_at_loop at hq
-                      exact hq
+                      convert hq using 1
                     · exact .inr (Nat.lt_of_not_ge hle3)
             · simp only [core.option.Option.is_none, ↓reduceIte, Bool.false_eq_true] at stp
               peel_bind stp as b; peel_bind stp as b1
