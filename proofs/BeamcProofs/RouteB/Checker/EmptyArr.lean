@@ -128,7 +128,7 @@ theorem arr_absorbed {i : Nat} (hs : ¬ StubBack P st (i + 1)) (hw : ¬ AfterWin
       exact he h'
     · obtain rfl : i' = i := by omega
       exact nh h'
-  · rintro ⟨-, -, i', h, -, h', -⟩
+  · rintro ⟨-, -, i', h, -, -, h', -⟩
     obtain rfl : i' = i := by omega
     exact hpr h'
 
