@@ -356,8 +356,8 @@ theorem enter_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSt
                     a pc ys)) := by
     have pos := BeamcProofs.RouteB.Checker.StackRun.pos_quiet S.shared hg F.edge.rows stack.2.2.2.2.2.pos run pk
     rcases X.src.resolve_left (fun h => nT h.1) with
-      ⟨⟨op, imm, args, roots, ws, hr⟩, b, jj, sb, dst, m, fn, us, cRow⟩ |
-      ⟨⟨op, imm, args, roots, ws, hr⟩, b, jj, sb, dst, m, fn, bargs, hvm, hvf, bRow⟩
+      ⟨⟨op, imm, args, roots, ws, hr, _himm⟩, b, jj, sb, dst, m, fn, us, cRow⟩ |
+      ⟨⟨op, imm, args, roots, ws, hr, _himm⟩, b, jj, sb, dst, m, fn, bargs, hvm, hvf, bRow⟩
     · refine ⟨op, imm, args, roots, ws, hr, b, jj, sb, dst, cRow.hb, cRow.pc, cRow.ty,
         not_atTail cRow.hb cRow.hk cRow.pc, ?_, _, cRow.hk, rfl, by nofun, by nofun, ?_⟩
       · obtain ⟨blk, rws, hb', hbe, hcode⟩ := cRow.code

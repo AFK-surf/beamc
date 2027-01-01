@@ -401,9 +401,9 @@ resolver's, a `CallApply` (with or without handler) or `CallBif` where the call 
 def ApplySrc (P : WProg World) (g : Nat) (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (σ1 : State World)
     (vm vf : FullVal) (vs : List FullVal) : Prop :=
   (TailRes (P.W g) cl ∧ ∃ b sb m fn us, ApplyRow (P.X g) σ1 b sb m fn us vm vf vs) ∨
-    ((∃ op imm args roots ws, cl.r = .Ok (.Step (.Barrier op imm args roots) ws)) ∧
+    ((∃ op imm args roots ws, cl.r = .Ok (.Step (.Barrier op imm args roots) ws) ∧ imm.val = []) ∧
       ∃ b j sb dst m fn us, CallApplyRow (P.X g) σ1 b j sb dst m fn us vm vf vs) ∨
-    ((∃ op imm args roots ws, cl.r = .Ok (.Step (.Barrier op imm args roots) ws)) ∧
+    ((∃ op imm args roots ws, cl.r = .Ok (.Step (.Barrier op imm args roots) ws) ∧ imm.val = []) ∧
       ∃ b j sb dst m fn bargs, vm = .atom m.val ∧ vf = .atom fn.val ∧
         BeamcProofs.CertCheck.BifVals.CallBifApplyRow (P.X g) σ1 b j sb dst m fn bargs vs) ∨
     ((∃ op imm args roots ws, cl.r = .Ok (.Step (.Barrier op imm args roots) ws)) ∧
@@ -474,21 +474,21 @@ theorem apply_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
         ar.nodes.val[q.val]? = some (.Val u) → (P.X g).f.val_types.val[u.val]? = some .Term) ∧
       ArgsRepr (heapView (P.X g).arch (P.X g).prog σt) ((List.range args.val.length).map (applyWord P.arch mabi σt))
         (vm :: vf :: vs) := by
-    rcases arms with ⟨b, n, sb, ins, key, r, hbop, -, -, -, resTy, reads⟩ | ⟨e, -⟩ |
+    rcases arms with ⟨b, n, sb, ins, key, r, hbop, hbimm, -, -, resTy, reads⟩ | ⟨e, -⟩ |
       ⟨e, -, own, b, sb, m, fn, us, vm, vf, vs, aRow, repr⟩ | ⟨e, -⟩ |
-      ⟨e, -, b, n, sb, dst, m, fn, bargs, vs, hlen_b, cRow, resTy, repr, rm0, rf0⟩
+      ⟨e, hbimm, b, n, sb, dst, m, fn, bargs, vs, hlen_b, cRow, resTy, repr, rm0, rf0⟩
     · rcases which with ⟨e, -⟩ | ⟨e, ws, hr⟩
       · exact absurd (hbop.symm.trans (hopE.trans (e.trans tailApply_code))) (barrier_key_ne_tail r.hkey)
       · have hopK : key.1 = certcheck_mach.path_check.B_CALL_APPLY :=
           hbop.symm.trans (hopE.trans (e.trans callApply_code))
-        obtain ⟨dst, m, fn, us, fail, rfl, -, hus⟩ := BeamcProofs.CertCheck.BifVals.key_callApply r.hkey hopK
+        obtain ⟨dst, m, fn, us, fail, rfl, himm, hus⟩ := BeamcProofs.CertCheck.BifVals.key_callApply r.hkey hopK
         cases fail with
         | none =>
           obtain ⟨dst', m', fn', us', vm, vf, vs, cRow, heq, -, mem, ty, rd⟩ :=
             r.callApply hopK (by nofun) F.edge.wf md (BeamcProofs.SsaSym.Ext.safeFrom_now safe)
           injection heq with hdst hm hfn hus' _
           subst hdst hm hfn hus'
-          exact ⟨vm, vf, vs, .inr (.inl ⟨⟨_, _, _, _, _, hr⟩, b, n, sb, dst, m, fn, us, cRow⟩),
+          exact ⟨vm, vf, vs, .inr (.inl ⟨⟨_, _, _, _, _, hr, hbimm.trans (himm rfl)⟩, b, n, sb, dst, m, fn, us, cRow⟩),
             resTy (by intro _ _ _ h; cases h) (T := .Term) (fun d hd => by
               obtain rfl : d = dst := by simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using hd
               exact cRow.ty)
@@ -566,7 +566,7 @@ theorem apply_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
         unfold mach_verify.segprod.B_TAIL_APPLY certcheck_mach.path_check.B_CALL_APPLY
         decide
       · refine ⟨.atom m.val, .atom fn.val, vs,
-          .inr (.inr (.inl ⟨⟨_, _, _, _, _, hr⟩, b, n, sb, dst, m, fn, bargs, rfl, rfl, cRow⟩)),
+          .inr (.inr (.inl ⟨⟨_, _, _, _, _, hr, hbimm⟩, b, n, sb, dst, m, fn, bargs, rfl, rfl, cRow⟩)),
           resTy (F.fwd ci hs) _ H.path.2.2.1 H.facts2.2.2.1, ?_⟩
         rw [hlen_b]
         have hrange : (List.range (bargs.val.length + 2)).map (applyWord P.arch mabi σt) =
