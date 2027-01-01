@@ -471,34 +471,96 @@ theorem compactHopSyncAt (runtime : Runtime World)
       ∀ {u v}, low.hop.sim.related u v →
         BeamcProofs.Top.AtSyncChainOf LowerRtReductionTrace.ErasableCheck target u.currentModule u.frame.point.pc →
         BeamcProofs.Top.AtSyncChainOf LowerRtReductionTrace.ErasableCheck source v.currentModule v.frame.point.pc := by
-  refine ⟨compactHopSync runtime sourceWait targetWait sourceSafe targetSafe code entry, ?_⟩
-  intro u v ⟨⟨m, _, _⟩, hum, hmv, _⟩ hu
-  have h1 := atSyncChainOf_compact_fwd targetSafe hu
-  have hmod1 : u.currentModule = m.currentModule := by
-    have := congrArg (fun x : FullMachine.State World => x.frame.point.modAtom) hum.2
-    simpa [withBudget, layout, Opt.FullPassSound.PcLayout.state,
-      Opt.FullPassSound.PcLayout.frame, Opt.FullPassSound.PcLayout.point,
-      FullMachine.State.currentModule] using this.symm
-  have hpc1 : Opt.FullPassSound.Compaction.position (targetKeep u.currentModule) u.frame.point.pc =
-      m.frame.point.pc := by
-    have := congrArg (fun x : FullMachine.State World => x.frame.point.pc) hum.2
-    simpa [withBudget, layout, Opt.FullPassSound.PcLayout.state,
-      Opt.FullPassSound.PcLayout.frame, Opt.FullPassSound.PcLayout.point,
-      FullMachine.State.currentModule] using this.symm
-  rw [code, hmod1, hpc1] at h1
-  have hmod2 : m.currentModule = v.currentModule := by
-    have := congrArg (fun x : FullMachine.State World => x.frame.point.modAtom) hmv.2.1
-    simpa [withBudget, layout, Opt.FullPassSound.PcLayout.state,
-      Opt.FullPassSound.PcLayout.frame, Opt.FullPassSound.PcLayout.point,
-      FullMachine.State.currentModule] using this
-  have hpc2 : m.frame.point.pc =
-      Opt.FullPassSound.Compaction.position (sourceKeep v.currentModule) v.frame.point.pc := by
-    have := congrArg (fun x : FullMachine.State World => x.frame.point.pc) hmv.2.1
-    simpa [withBudget, layout, Opt.FullPassSound.PcLayout.state,
-      Opt.FullPassSound.PcLayout.frame, Opt.FullPassSound.PcLayout.point,
-      FullMachine.State.currentModule] using this
-  rw [hmod2, hpc2] at h1
-  exact atSyncChainOf_compact_bwd sourceSafe h1
+  have mkHop : ∀ {C : FullSsa.Program}
+      (hT : compact targetKeep target = C) (hS : compact sourceKeep source = C),
+      ∃ low : BeamcProofs.Top.ResumableHopSync runtime commutes drainPrefix
+          (FullSsa.step runtime target) (FullSsa.step runtime source) t s,
+        ∀ {u v}, low.hop.sim.related u v →
+          BeamcProofs.Top.AtSyncChainOf LowerRtReductionTrace.ErasableCheck target u.currentModule u.frame.point.pc →
+          BeamcProofs.Top.AtSyncChainOf LowerRtReductionTrace.ErasableCheck source v.currentModule v.frame.point.pc := by
+    intro C hT hS
+    let middle := (layout targetKeep).state (withBudget t 0)
+    have fwd : BeamcProofs.Top.ResumableHopSync runtime commutes drainPrefix
+        (FullSsa.step runtime target) (FullSsa.step runtime C) t middle := by
+      subst hT
+      exact {
+        hop := ResumableHop.ofStuttering
+          (lift runtime (forward runtime target targetKeep targetWait targetSafe))
+          rfl
+          (fun rel stuck => ⟨0, [], _, .nil _, forward_stuck runtime targetWait targetSafe rel stuck⟩)
+        sync := {
+          pid_eq := fun rel => by
+            have h := congrArg (fun x : FullMachine.State World => x.process.pid) rel
+            simpa [withBudget_process, layout_state_process] using h.symm
+          world_eq := fun rel => by
+            have h := congrArg (fun x : FullMachine.State World => x.process.world) rel
+            simpa [withBudget_process, layout_state_process] using h.symm
+          drain := fun {t s pending w'} rel _ => by
+            have h : withBudget s 0 = (layout targetKeep).state (withBudget t 0) := rel
+            change BeamcProofs.Top.drainState (withBudget s 0) pending w' =
+              (layout targetKeep).state (BeamcProofs.Top.drainState (withBudget t 0) pending w')
+            rw [layout_state_drain]
+            exact congrArg (fun x => BeamcProofs.Top.drainState x pending w') h } }
+    have bwd : BeamcProofs.Top.ResumableHopSync runtime commutes drainPrefix
+        (FullSsa.step runtime C) (FullSsa.step runtime source) middle s := by
+      subst hS
+      exact {
+        hop := ResumableHop.ofStuttering
+          (lift runtime (backward runtime source sourceKeep sourceWait sourceSafe))
+          ⟨entry, trivial⟩
+          (fun rel stuck => backward_stuck runtime sourceWait sourceSafe rel.1 stuck)
+        sync := {
+          pid_eq := fun rel => by
+            have h := congrArg (fun x : FullMachine.State World => x.process.pid) rel.1
+            simpa [withBudget_process, layout_state_process] using h
+          world_eq := fun rel => by
+            have h := congrArg (fun x : FullMachine.State World => x.process.world) rel.1
+            simpa [withBudget_process, layout_state_process] using h
+          drain := fun rel _ => by
+            refine ⟨?_, trivial⟩
+            change BeamcProofs.Top.drainState (withBudget _ 0) _ _ =
+              (layout sourceKeep).state (BeamcProofs.Top.drainState (withBudget _ 0) _ _)
+            rw [layout_state_drain]
+            exact congrArg (fun x => BeamcProofs.Top.drainState x _ _) rel.1 } }
+    have hfwdRel : ∀ {u m}, fwd.hop.sim.related u m →
+        BeamcProofs.Top.AtSyncChainOf LowerRtReductionTrace.ErasableCheck target u.currentModule u.frame.point.pc →
+        BeamcProofs.Top.AtSyncChainOf LowerRtReductionTrace.ErasableCheck C m.currentModule m.frame.point.pc := by
+      subst hT
+      intro u m rel hu
+      have h1 := atSyncChainOf_compact_fwd targetSafe hu
+      have hmod1 : u.currentModule = m.currentModule := by
+        have := congrArg (fun x : FullMachine.State World => x.frame.point.modAtom) rel
+        simpa [withBudget, layout, Opt.FullPassSound.PcLayout.state,
+          Opt.FullPassSound.PcLayout.frame, Opt.FullPassSound.PcLayout.point,
+          FullMachine.State.currentModule] using this.symm
+      have hpc1 : Opt.FullPassSound.Compaction.position (targetKeep u.currentModule) u.frame.point.pc =
+          m.frame.point.pc := by
+        have := congrArg (fun x : FullMachine.State World => x.frame.point.pc) rel
+        simpa [withBudget, layout, Opt.FullPassSound.PcLayout.state,
+          Opt.FullPassSound.PcLayout.frame, Opt.FullPassSound.PcLayout.point,
+          FullMachine.State.currentModule] using this.symm
+      rwa [hpc1, hmod1] at h1
+    have hbwdRel : ∀ {m v}, bwd.hop.sim.related m v →
+        BeamcProofs.Top.AtSyncChainOf LowerRtReductionTrace.ErasableCheck C m.currentModule m.frame.point.pc →
+        BeamcProofs.Top.AtSyncChainOf LowerRtReductionTrace.ErasableCheck source v.currentModule v.frame.point.pc := by
+      subst hS
+      intro m v rel hm
+      have hmod2 : m.currentModule = v.currentModule := by
+        have := congrArg (fun x : FullMachine.State World => x.frame.point.modAtom) rel.1
+        simpa [withBudget, layout, Opt.FullPassSound.PcLayout.state,
+          Opt.FullPassSound.PcLayout.frame, Opt.FullPassSound.PcLayout.point,
+          FullMachine.State.currentModule] using this
+      have hpc2 : m.frame.point.pc =
+          Opt.FullPassSound.Compaction.position (sourceKeep v.currentModule) v.frame.point.pc := by
+        have := congrArg (fun x : FullMachine.State World => x.frame.point.pc) rel.1
+        simpa [withBudget, layout, Opt.FullPassSound.PcLayout.state,
+          Opt.FullPassSound.PcLayout.frame, Opt.FullPassSound.PcLayout.point,
+          FullMachine.State.currentModule] using this
+      rw [hmod2, hpc2] at hm
+      exact atSyncChainOf_compact_bwd sourceSafe hm
+    exact ⟨BeamcProofs.Top.ResumableHopSync.trans bwd fwd,
+      fun {u v} ⟨⟨m, _, _⟩, hum, hmv, _⟩ hu => hbwdRel hmv.2 (hfwdRel hum.2 hu)⟩
+  exact mkHop code rfl
 
 /-! ### `insert_cycle_reductions` (L2) and `rebuild_heap_checks` (L3) -/
 
