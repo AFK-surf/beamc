@@ -1260,7 +1260,7 @@ theorem erase_accumulated_eq_of_owed {a b owed : Nat → Trace}
       eraseInternalEvents (Opt.FullPassSound.accumulated b n) ++
         eraseInternalEvents (owed n) := by
   induction n with
-  | zero => simp [Opt.FullPassSound.accumulated, h0]
+  | zero => simp [Opt.FullPassSound.accumulated, h0, eraseInternalEvents]
   | succ n ih =>
     calc eraseInternalEvents (Opt.FullPassSound.accumulated a (n + 1))
         = eraseInternalEvents (Opt.FullPassSound.accumulated a n) ++
@@ -1302,7 +1302,7 @@ theorem visiblePrefix_iff_of_owed {a b owed : Nat → Trace}
     have hpre2 : visible <+:
         eraseInternalEvents (Opt.FullPassSound.accumulated b (n + d)) := by
       rw [accumulated_add b n d, eraseInternalEvents_append]
-      exact hpre.trans ((List.prefix_append_right_inj _).mpr ⟨ext, hext.symm⟩)
+      exact hpre.trans ((List.prefix_append_right_inj _).mpr ⟨ext, hext⟩)
     obtain ⟨suf2, hsuf2⟩ := hpre2
     exact ⟨n + d, suf2, hsuf2.symm⟩
 
@@ -1326,7 +1326,7 @@ theorem unstrip_relInfiniteRun {S : Type} {edge : S → Trace → S → Prop} {s
   classical
   let raw : Nat → Trace := fun i => (run.2 i).choose
   have hspec : ∀ i, edge (st i) (raw i) (st (i + 1)) ∧ (raw i).map Event.strip = ev i :=
-    fun i => (run.2 i).choose_spec
+    fun i => let h := (run.2 i).choose_spec; ⟨h.1, h.2.symm⟩
   exact ⟨raw, ⟨run.1, fun i => (hspec i).1⟩, fun i => (hspec i).2⟩
 
 end BeamcProofs.Top.CutEndToEndSync
