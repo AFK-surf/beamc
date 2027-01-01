@@ -1040,4 +1040,33 @@ theorem atSyncChain_of_relatedSync
       rw [hmod, hpc]; exact hrow
     exact absurd (isSyncOrCheck_of_atSyncChain hs) (not_isSyncOrCheck_of_pureChainOp hblkT ((pureRows c hc).1 i ins.lt))
 
+/-- **Unconditional `AtSyncChain` transfer through any `compactHopSync` step** (`target → compact → source`),
+combining `atSyncChain_compact_fwd` and `atSyncChain_compact_bwd` with zero `hretS` assumption. -/
+theorem atSyncChain_compact_fwd_bwd
+    {source target : FullSsa.Program}
+    {sourceKeep targetKeep : Nat → Nat → Bool}
+    (targetSafe : Sim.SsaToMach.LowerRtReductionTrace.RemovesOnlyChecks targetKeep target)
+    (sourceSafe : Sim.SsaToMach.LowerRtReductionTrace.RemovesOnlyChecks sourceKeep source)
+    (code : Sim.SsaToMach.LowerRtReductionTrace.compact targetKeep target =
+      Sim.SsaToMach.LowerRtReductionTrace.compact sourceKeep source)
+    {t s : FullMachine.State World}
+    (hrel : (Sim.SsaToMach.LowerRtReductionTrace.layout targetKeep).state
+        (Opt.FullPassSound.Licm.withBudget t 0) =
+      (Sim.SsaToMach.LowerRtReductionTrace.layout sourceKeep).state
+        (Opt.FullPassSound.Licm.withBudget s 0))
+    (hs : AtSyncChain target t.currentModule t.frame.point.pc) :
+    AtSyncChain source s.currentModule s.frame.point.pc := by
+  have h1 := atSyncChain_compact_fwd targetSafe hs
+  have hmod : t.currentModule = s.currentModule := by
+    have := congrArg (fun x : FullMachine.State World => x.frame.point.modAtom) hrel
+    simpa [Opt.FullPassSound.PcLayout.state, Opt.FullPassSound.PcLayout.frame,
+      Opt.FullPassSound.PcLayout.point, Sim.SsaToMach.LowerRtReductionTrace.layout] using this
+  have hpc : Opt.FullPassSound.Compaction.position (targetKeep t.currentModule) t.frame.point.pc =
+      Opt.FullPassSound.Compaction.position (sourceKeep s.currentModule) s.frame.point.pc := by
+    have := congrArg (fun x : FullMachine.State World => x.frame.point.pc) hrel
+    simpa [Opt.FullPassSound.PcLayout.state, Opt.FullPassSound.PcLayout.frame,
+      Opt.FullPassSound.PcLayout.point, Sim.SsaToMach.LowerRtReductionTrace.layout] using this
+  rw [code, hpc, hmod] at h1
+  exact atSyncChain_compact_bwd sourceSafe h1
+
 end BeamcProofs.Top.CutEndToEndSync
