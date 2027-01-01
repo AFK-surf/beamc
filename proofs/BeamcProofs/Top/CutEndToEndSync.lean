@@ -3181,7 +3181,7 @@ theorem relR_pre_zero_drain
   obtain ⟨e, l, entry, srcR, _, hrel⟩ := pair0
   have hpairs : PairsSync runtime commutes drainPrefix lifted start booted landed
       (fun a b => LiftMixed.StatesAgree core lifted a b ∨
-        LiftReceiveWait.WaitPair runtime folded lifted core a b) s0 t0 := hrel
+        LiftReceiveWait.WaitPair runtime folded lifted core a b) s0 t := hrel
   obtain ⟨agree, tgtSyncR⟩ := statesAgree_of_pairsSync_not_wait hpairs hnotWait hnotBoot
   obtain ⟨tr, hsteps⟩ := srcR
   have go : ∀ {a b : FullMachine.State World} {tr : Trace},
