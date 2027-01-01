@@ -666,7 +666,7 @@ theorem call_shape {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U3
     obtain ⟨-, l_rerr, -, -, -, hjcc, -, -, -⟩ := resolver_handler_call_spec hrh
     rw [show c.pB.resolver_pos.val + 2 = c.pos.val by omega, c.atOp, ho] at hjcc
     cases Option.some.inj hjcc
-    exact noStub_of_resolver_handler_call hrh h2 hrp (by rw [c.atOp, ho]) hs
+    exact False.elim (noStub_of_resolver_handler_call hrh h2 hrp (by rw [c.atOp, ho]) hs)
   · exact jcc_shape h
 
 /-- **An `End` a `Jcc` call pushed is its cut edge**: the call returned `Done`, the edge is its last
