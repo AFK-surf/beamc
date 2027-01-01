@@ -496,8 +496,9 @@ theorem code_cert {po : BeamcCore.Opt.ssa.PrimOp} {v bs : alloc.vec.Vec Std.U8} 
   all_goals dsimp only at h
   all_goals
     repeat' first
-      | (obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; dsimp only at h)
-      | split at h
+      | (simp only [bind_ok] at h)
+      | (split at h)
+      | (obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h)
   all_goals
     have e := Result.ok_injective h
     simp only [Prod.mk.injEq] at e

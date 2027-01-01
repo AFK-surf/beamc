@@ -330,26 +330,26 @@ theorem apply_rows {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore
       mach_verify.segprod.call_safepoint (W g).mf q = ok sp2 ∧
       mach_verify.segprod.same_safepoint (W g).mf sp1 sp2 = ok true := by
     rcases (BeamcProofs.CertCheck.SegprodTrace.one_op_applyMfa e).1 with ⟨-, -, h1⟩ | ⟨-, -, hcall, -, -⟩ | ⟨-, hcall, -, -⟩
-    · exact absurd (BeamcProofs.CertCheck.SegprodTrace.apply_mfa_tail_nst h1 _ _) (by cases hr)
+    · exact absurd (BeamcProofs.CertCheck.SegprodTrace.apply_mfa_tail_nst h1 _ _) (by rw [hr]; intro h; cases h)
     · unfold mach_verify.segprod.apply_handler_call at hcall
       obtain ⟨_, -, hcall⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcall
       obtain ⟨_, -, hcall⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcall
       obtain ⟨o, -, hcall⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcall
       cases o with
       | none =>
-        have ep := Result.ok_injective hcall; simp only [Prod.mk.injEq] at ep; rw [← ep.1] at hr; cases hr
+        have ep := Result.ok_injective hcall; simp only [Prod.mk.injEq] at ep; rw [hr] at ep; cases ep.1
       | some k =>
         obtain ⟨_, -, hcall⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcall
         split at hcall
-        · have ep := Result.ok_injective hcall; simp only [Prod.mk.injEq] at ep; rw [← ep.1] at hr; cases hr
+        · have ep := Result.ok_injective hcall; simp only [Prod.mk.injEq] at ep; rw [hr] at ep; cases ep.1
         · obtain ⟨sp1, s1, hcall⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcall
           obtain ⟨q, hq, hcall⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcall
           obtain ⟨sp2, s2, hcall⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcall
           obtain ⟨same, hsame, hcall⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcall
           by_cases hs : same = true
-          · subst hs; exact ⟨sp1, q, sp2, s1, by rw [← Result.ok_injective hq]; scalar_tac, s2, hsame⟩
+          · subst hs; exact ⟨sp1, q, sp2, s1, by scalar_tac, s2, hsame⟩
           · rw [ite_eq_right hs] at hcall
-            have ep := Result.ok_injective hcall; simp only [Prod.mk.injEq] at ep; rw [← ep.1] at hr; cases hr
+            have ep := Result.ok_injective hcall; simp only [Prod.mk.injEq] at ep; rw [hr] at ep; cases ep.1
     · obtain ⟨-, -, -, -, -, -, -, -, -, -, h, -⟩ :=
         BeamcProofs.RouteB.E2.apply_mfa_call_ok hcall
       exact h
