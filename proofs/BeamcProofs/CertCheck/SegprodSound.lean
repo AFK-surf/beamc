@@ -4208,13 +4208,34 @@ theorem jcc_goto {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phy
         obtain ⟨⟨r1, _⟩, _, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨cf1, hcf1, h⟩ := (bind_eq_ok _ _ _).mp h
         split at h
-        · obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
-          obtain ⟨⟨_, _⟩, _, h⟩ := (bind_eq_ok _ _ _).mp h
-          obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
-          obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
-          obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
-          obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
-          have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; cases e.1
+        · obtain ⟨⟨p6, handler_jcc⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          dsimp only at h
+          split at h
+          · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨⟨r2, p7⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨cf2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            split at h
+            · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; cases e.1
+            · obtain ⟨r3, hr3, h⟩ := (bind_eq_ok _ _ _).mp h
+              have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+              obtain ⟨rfl, -⟩ := e
+              exact from_residual_ok hr3
+          · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨⟨_, _⟩, _, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+            have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; cases e.1
         · obtain ⟨r2, hr2, h⟩ := (bind_eq_ok _ _ _).mp h
           have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
           obtain ⟨rfl, -⟩ := e
