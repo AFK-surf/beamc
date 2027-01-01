@@ -3397,4 +3397,39 @@ theorem hdiv_of_followedCut_run_direct
     simpa only [hmap] using hstripY
   exact he i.arch i.prog (i.tbl World) model.runtime harch hprog htbl hruntime outer rel0 hguard hflushOuter
 
+/-- **Zero-lag closure of `hflushOuter` for `x86FirstHopNative`**: because `X86Block` forces
+`owed = []` (`X86FirstHop.lean:377`), every state related by `outer` (`x86FirstHopNative`)
+has `owed = []` identically — so `hflushOuter` holds trivially at `d = 0` with **zero**
+`MachEvStep` determinism assumption. -/
+theorem hflushOuter_of_owed_nil
+    {M S : Type} {e1 : M → Trace → M → Prop} {f1 : M → Trace → Final → Prop}
+    {e2 : S → Trace → S → Prop} {f2 : S → Trace → Final → Prop} {guard : S → Prop}
+    (outer : RankedSimulationRel e1 f1 e2 f2 guard)
+    (howedNil : ∀ {t m owed}, outer.related t m owed → owed = [])
+    {mSeq : Nat → M} {sSeq : Nat → S} {owed : Nat → Trace}
+    (hrel : ∀ j, outer.related (mSeq j) (sSeq j) (owed j))
+    (trSeq : Nat → Trace) :
+    ∀ n, ∃ d, eraseInternalEvents (owed n) <+:
+      eraseInternalEvents (Opt.FullPassSound.accumulated (fun j => trSeq (n + j)) d) :=
+  fun n => ⟨0, by rw [howedNil (hrel n)]; exact ⟨_, rfl⟩⟩
+
+/-- Every pair related by `x86Cover` (`x86FirstHop` / `x86FirstHopNative`) carries `owed = []`. -/
+theorem x86FirstHop_owed_nil {W : Type} {code : List Std.U8} {relocs : List X86.Reloc}
+    {dataAddr : String → Option (BitVec 64)} {abi : EventABI X86.X86St W}
+    {runtime : Runtime W} {reds : RedsBackend X86.X86St} {costs : Nat → Option Nat}
+    {mabi : MachEv.Abi} {prog : MachEv.Prog} {tbl : MachEv.AbiTable W} {ret : Nat}
+    {dep : Nat → Nat → Bool} {start : Nat → Nat → Bool}
+    {inv : MachEv.State W → Prop}
+    {closed : ∀ {a tr b}, inv a → MachEvStep Arch.x86 mabi prog tbl runtime a tr b → inv b}
+    {C : MachEv.State W → Prop}
+    {running : RunningPlan code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start inv C}
+    {quiet : CodeQuietX86 code abi} {land : ReturnLandingX86 code abi mabi prog ret}
+    {landOk : ∀ {ms : MachEv.State W}, C ms → OffInMemX86 prog ms ∧ MachEv.BinsInMem ms}
+    {pcOf : ∀ s, reds.pc s = s.pc} {noSite : costs ret = none}
+    {trapNoSite : ∀ p, X86.X86BytesAt code p [15#u8, 11#u8] → costs p = none}
+    {t : EventState X86.X86St W} {m : MachEv.State W} {owed : Trace}
+    (h : (x86Cover inv closed running quiet land landOk pcOf noSite trapNoSite).Related t m owed) :
+    owed = [] :=
+  h.1.choose_spec.1.1.1
+
 end BeamcProofs.Top.CutEndToEndSync
