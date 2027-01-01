@@ -1159,7 +1159,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
     have ht_copy := ht
     obtain ⟨_, _, arS0, psS0, wS0, -, -, -, -, hs0, -⟩ := src_walk_of_accepted hA
     have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
-    obtain ⟨-, -, -, hnb0, ⟨resB, hbarB⟩, -⟩ := barrier_epochs R0 gcG ht hy hs0 hpc hsg hi hte
+    obtain ⟨-, -, ⟨-, pre2⟩, hnb0, ⟨resB, hbarB⟩, -⟩ := barrier_epochs R0 gcG ht hy hs0 hpc hsg hi hte
     rcases src arS0 psS0 wS0 hs0 with ⟨b, k, arS, psS, Es, σp, sil, sy, hnp, hmod, hpcσ, env, envT, hlit, hnames,
       ⟨link, vin⟩, hnd, pend, eps, reach, safe⟩ |
       ⟨-, -, -, -, -, -, psS, -, -, -, -, -, -, -, -, -, -, g5, g6, -, -, -, g10, -⟩
@@ -1213,7 +1213,9 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
             BeamcProofs.SsaSym.Ext.src_row_barrier_or_bifApply hrow (by
               have hq' := hq; dsimp only at hq'; exact fun e => by rw [e] at hq'; omega)
           rcases hbr with ⟨-, s3, arb, -, -, hbn⟩ | ⟨-, -, -, -, -, -, -, -, -, -, hpb, -⟩
-          · rcases hbn with ⟨-, _, _, _, _, _, _, _, _, hpb, -⟩ | ⟨-, _, _, _, _, _, _, _, hpb, -⟩ <;>
+          · rcases hbn with ⟨-, _, _, _, _, _, _, _, _, hpb, -⟩ | ⟨-, _, _, _, _, _, _, _, hpb, -⟩
+            · obtain ⟨bar_pb, hb_pb, hq_pb, -⟩ := pair_barrier_pairs hpb
+              rw [← hbq_eq bar_pb hb_pb]; exact List.mem_of_getElem? hq_pb
             · obtain ⟨bar_pb, hb_pb, hq_pb, -⟩ := pair_barrier_pairs hpb
               rw [← hbq_eq bar_pb hb_pb]; exact List.mem_of_getElem? hq_pb
           · obtain ⟨bar_pb, hb_pb, hq_pb, -⟩ := pair_barrier_pairs hpb
@@ -1221,10 +1223,10 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
       obtain ⟨o_sr, ho_sr⟩ := BeamcProofs.CertCheck.CutWalk.paired_results_src_row_ok hpr' hmem
       obtain ⟨xe, ye, chE, last, nb⟩ := walk_last_of hA hs0 hpc hpx hne_fb
       have rest := rtg_to_last h1 chE last
-      obtain ⟨s0, -, -⟩ := srcStart_zero hs0
+      obtain ⟨s0, p0, q0⟩ := srcStart_zero hs0
       have c0 : Cnt X.f X.cert.cut.paths.val[pi.val] (0#usize : Std.Usize).val psS0.step.val := by
         rw [s0]; first | exact Cnt.zero | simpa using (Cnt.zero (f := X.f) (pc := X.cert.cut.paths.val[pi.val]))
-      obtain ⟨cnt, -⟩ := walk_count h1 nb c0 ⟨by dsimp only; omega, fun jj hjj => by dsimp only at hjj; omega⟩ rest h2.going
+      obtain ⟨cnt, -⟩ := walk_count h1 nb c0 ⟨by dsimp only; omega, fun jj hjj => by dsimp only at hjj; rw [p0] at hjj; simp at hjj⟩ rest h2.going
       obtain ⟨arm, harm, hfr⟩ := h2.harm
       obtain ⟨r1, r2, -, -⟩ := rows_count h2.rows rfl (by intro e; rw [h2.left]; simp)
       have runs : fr ≠ ssa_sym.sym.NONE → k'.val ≤ fr.val := fun hneF =>
@@ -1242,14 +1244,10 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
               · rw [hpc1, eb0, hbw, ek0]; congr 1
               · intro arB stB psMid psAsp hasp w v x hwm hw4 hvn
                 obtain ⟨hpreB, -, -, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
-                obtain ⟨_, _, arET, stET, curET, stpET, eET, psET, runT, -, -, -, -⟩ :=
-                  BeamcProofs.CertCheck.CutWalk.tgt_rest R0 ht_copy hy hs0
-                have hpre_ar2_S0 : ar2.nodes.val <+: arS0.nodes.val :=
-                  (rtg_grow R0 gcG runT (.inl rfl)).1
                 have hpre_S0_S1 : arS0.nodes.val <+: arS1.nodes.val :=
                   (src_sync_facts_of hA hs0 sy1 hnb0 (fun _ he => absurd he hne_fb)).2.1
                 have hwS1 : arS1.nodes.val[w.val]? = some (.Val v) :=
-                  prefix_getElem? (hpreB.trans (hpre_ar2_S0.trans hpre_S0_S1)) hw4
+                  prefix_getElem? (hpreB.trans (pre2.trans hpre_S0_S1)) hw4
                 have hden : BeamcProofs.SsaSym.Ext.denote (absArena arS1) Es1 w.val = some x := by
                   rcases link1 w.val .Term x (vin1 w.val _ hvn) hvn with hd | hdead
                   · exact hd
@@ -1265,8 +1263,8 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
           · exfalso
             rcases hexOrR with ⟨bM, kM, sbM, insM, eM, hMb, hMk, hMe, hMpc⟩ |
               ⟨arSR, psSR, wSR, hsR, hpxR, xR, bR, sbR, buR, frR, zR, h1R, h2R, hraisR, hnR⟩
-            · obtain ⟨side, aliveLt⟩ := cutEnv_side S.lk S.lf (entryCsr := entryCsr) (pin := pin) (ma := ma)
-                (Vw := Vw) (by
+            · obtain ⟨side, aliveLt⟩ := cutEnv_side S.lk S.lf (entryCsr := entryCsr) (pin := pin) (ma := ma pi ar0 w0)
+                (by
                   have ev := BeamcProofs.CertCheck.WalkRecord.iter_evEp R0 hi (.inr fun k hk => by cases hk)
                     (.inr ⟨.inl hy, rfl⟩)
                   rcases ev with ⟨⟨-, k, hk⟩, -⟩ | ⟨-, h⟩
@@ -1279,17 +1277,33 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
                   link (fun i t v hd hv u => (hnd i t v hd hv).2 u) eps reach safe
                   (typed_of_accepted hA _ _ _ hs0 _ _ _ _ sy)
                   (fun _ h => litTuplesOk_of_facts S.lf hlit hnames.1 h)
-              obtain ⟨rfl, -⟩ := sil_det run st1' stop at1'
+              obtain ⟨rfl, -⟩ := BeamcProofs.RouteB.Checker.SrcSilent.sil_det run st1' stop at1'
               obtain ⟨rfl, rfl⟩ := pos_uniq hMb h2'.hsb
                 (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hMk).1)
                 (Nat.le_of_lt hklt) (hMpc.symm.trans at1'.pc)
               exact hnoEdge sbM insM eM hMb hMk hMe
             · obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hsR hs0
-              have ⟨rfl, rfl⟩ := BeamcProofs.CertCheck.CutWalk.rowAt_det h1R h1 h2R h2 (by rw [hnR, hn])
-              obtain ⟨zR', -, -, hstepR, hedgR, -⟩ := hraisR
-              have hdet := ControlFlow.cont.inj (Result.ok_injective (hstepR.symm.trans hstep))
-              subst hdet
-              rw [hl] at hedgR; cases hedgR)
+              have hrcR := BeamcProofs.CertCheck.CutWalk.raised_call_exc (hpc := hpc) (hpx := hpx) hA hs0 h1R h2R hraisR
+              have ⟨sideR, aliveLtR⟩ := cutEnv_side S.lk S.lf (entryCsr := entryCsr) (pin := pin) (ma := ma pi ar0 w0)
+                (by
+                  have ev := BeamcProofs.CertCheck.WalkRecord.iter_evEp R0 hi (.inr fun k hk => by cases hk)
+                    (.inr ⟨.inl hy, rfl⟩)
+                  rcases ev with ⟨⟨-, k, hk⟩, -⟩ | ⟨-, h⟩
+                  · cases hk
+                  · exact UScalar.eq_of_val_eq h) al pre hlit hnames
+              obtain ⟨_, _, _, _, _, _, _, σ1R, tr1R, _, h2R', -, -, st1R, _, at1R, -, -, -, -⟩ :=
+                barrier_ready R0 gcG hA ht hy hpc hsg hi hte
+                  (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) coh fa sideR aliveLtR P.nnv
+                  BeamcProofs.CertCheck.BootShape.termLane hs0 sy hnp hmod hpcσ env (S.stat Es envT hlit hnames)
+                  link (fun i t v hd hv u => (hnd i t v hd hv).2 u) eps reach safe
+                  (typed_of_accepted hA _ _ _ hs0 _ _ _ _ sy)
+                  (fun _ h => litTuplesOk_of_facts S.lf hlit hnames.1 h)
+              have ⟨zR', -, -, hstepR, hedgR, -⟩ := hraisR
+              obtain ⟨rfl, -⟩ := BeamcProofs.RouteB.Checker.SrcSilent.sil_det run st1R stop at1R
+              rcases hrcR with ⟨d, m, fn, xs, t, hcb⟩ | ⟨ds, fn, xs, t, hcd, -⟩ | ⟨ds, pa, t, hprR⟩
+              · exact hnoEdge sbR (.CallBif d m fn xs t) t h2R.hsb hcb rfl
+              · exact hnoEdge sbR (.CallDirect ds fn xs (some t)) t h2R.hsb hcd rfl
+              · exact hnoEdge sbR (.Prim ds .MapGetElements pa (some t)) t h2R.hsb hprR rfl)
     · -- `LeftTerm`: `src_row_at = ok none`
       obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, sp0, _, _, _, _, -, -, -, -, -, -, hsp_src, hasp0, hw0⟩ := id ht_copy
       obtain ⟨-, -, -, ⟨_, hps0⟩⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp0
@@ -1301,7 +1315,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
       obtain ⟨-, -, logZ, curZ, -⟩ := src_sync_facts_of hA hs0 syZ hnb0 (fun _ he => absurd he hne_fb)
       obtain ⟨_, resB2, hbarS, -, -⟩ := tgt_bar_pend R0 gcG ht hs0 hpc hsg (S.fwd _ hsg) ct hi hte fa2.2.2.1
         (by obtain ⟨_, _, ⟨_, pre2⟩, -, -, -⟩ := barrier_epochs R0 gcG ht hy hs0 hpc hsg hi hte; exact pre2)
-      obtain ⟨_, _, _, _, _, _, hpb, -⟩ := BeamcProofs.SsaSym.Ext.src_term_left hst h2.hsb hterm
+      obtain ⟨_, _, _, _, _, _, hpb, -⟩ := BeamcProofs.SsaSym.Ext.src_term_left hst (by rw [h2.hbu]; exact h2.hsb) hterm
       obtain ⟨bar_pb, hb_pb, hq_pb, -⟩ := pair_barrier_pairs hpb
       have hmem : (step, z.2.1.step) ∈ X.cert.paths.val[pi.val].pairs.val := by
         rw [← (by
@@ -1317,10 +1331,10 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
       obtain ⟨o_sr, ho_sr⟩ := BeamcProofs.CertCheck.CutWalk.paired_results_src_row_ok hpr' hmem
       obtain ⟨xe, ye, chE, last, nb⟩ := walk_last_of hA hs0 hpc hpx hne_fb
       have rest := rtg_to_last h1 chE last
-      obtain ⟨s0, -, -⟩ := srcStart_zero hs0
+      obtain ⟨s0, p0, q0⟩ := srcStart_zero hs0
       have c0 : Cnt X.f X.cert.cut.paths.val[pi.val] (0#usize : Std.Usize).val psS0.step.val := by
         rw [s0]; first | exact Cnt.zero | simpa using (Cnt.zero (f := X.f) (pc := X.cert.cut.paths.val[pi.val]))
-      obtain ⟨cnt, -⟩ := walk_count h1 nb c0 ⟨by dsimp only; omega, fun jj hjj => by dsimp only at hjj; omega⟩ rest h2.going
+      obtain ⟨cnt, -⟩ := walk_count h1 nb c0 ⟨by dsimp only; omega, fun jj hjj => by dsimp only at hjj; rw [p0] at hjj; simp at hjj⟩ rest h2.going
       obtain ⟨arm', harm', hfr'⟩ := h2.harm
       obtain ⟨r1, r2, -, -⟩ := rows_count h2.rows rfl (by intro e; rw [h2.left]; simp)
       have hfrN : fr = ssa_sym.sym.NONE := by
@@ -1380,10 +1394,10 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
       obtain ⟨o_sr, ho_sr⟩ := BeamcProofs.CertCheck.CutWalk.paired_results_src_row_ok hpr' hmem
       obtain ⟨xe, ye, chE, last, nb⟩ := walk_last_of hA hs0 hpc hpx hne_fb
       have rest := rtg_to_last h1 chE last
-      obtain ⟨s0, -, -⟩ := srcStart_zero hs0
+      obtain ⟨s0, p0, q0⟩ := srcStart_zero hs0
       have c0 : Cnt X.f X.cert.cut.paths.val[pi.val] (0#usize : Std.Usize).val psS0.step.val := by
         rw [s0]; first | exact Cnt.zero | simpa using (Cnt.zero (f := X.f) (pc := X.cert.cut.paths.val[pi.val]))
-      obtain ⟨cnt, -⟩ := walk_count h1 nb c0 ⟨by dsimp only; omega, fun jj hjj => by dsimp only at hjj; omega⟩ rest h2.going
+      obtain ⟨cnt, -⟩ := walk_count h1 nb c0 ⟨by dsimp only; omega, fun jj hjj => by dsimp only at hjj; rw [p0] at hjj; simp at hjj⟩ rest h2.going
       obtain ⟨arm, harm, hfr⟩ := h2.harm
       obtain ⟨r1, r2, -, -⟩ := rows_count h2.rows rfl (by intro e; rw [h2.left]; simp)
       have runs : fr ≠ ssa_sym.sym.NONE → k'.val ≤ fr.val := fun hneF =>
