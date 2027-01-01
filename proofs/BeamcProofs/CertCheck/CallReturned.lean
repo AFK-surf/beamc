@@ -1958,4 +1958,59 @@ theorem held_of_onlyRet (R : Reads) {s : opt_verify.seg.Segment} {ar1 ar2 arA : 
   rw [List.mem_singleton.mp hq']
   exact hret
 
+/-- A row whose instruction has `barrier_no_exc ins = ok true` cannot be a `RaisedAt` row. -/
+theorem not_raised_of_no_exc {X : CutCtx World} {pi ci : Std.Usize}
+    {ar0 arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 wS0 : Std.U64}
+    {psS0 : certcheck_mach.path_check.P}
+    (hA : Accepted X pi ci ar0 w0) (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0)
+    {hpc : pi.val < X.cert.cut.paths.val.length} {hpx : pi.val < X.cert.paths.val.length}
+    {x' : WSt} {b' : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock} {bu : Std.Usize} {fr : Std.U32}
+    {z : BState} {si : BeamcCore.Opt.ssa.SsaInstr}
+    (h1 : Relation.ReflTransGen (ContStep (walkBody X.f X.cert.paths.val[pi.val]
+      X.cert.cut.paths.val[pi.val])) (arS0, psS0, wS0, .Bad certcheck.CC_END, 0#usize, true) x')
+    (h2 : RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z)
+    (hrais : RaisedAt X.f X.cert.paths.val[pi.val] sb bu fr z)
+    (hins : sb.instrs.val[z.2.2.2.1.val]? = some si)
+    (hno_exc : certcheck_mach.path_check.barrier_no_exc si = ok true) : False := by
+  rcases raised_callBif (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais with
+    ⟨d, m, fn, xs, t, hcb⟩ | ⟨ds, pa, t, hpr⟩
+  · have := Option.some.inj (hins.symm.trans hcb); subst this
+    simp [certcheck_mach.path_check.barrier_no_exc, core.option.Option.is_none] at hno_exc
+  · have := Option.some.inj (hins.symm.trans hpr); subst this
+    simp [certcheck_mach.path_check.barrier_no_exc, core.option.Option.is_none] at hno_exc
+
+/-- Given a barrier step `(step, ss) ∈ px.pairs` with `src_row_at ss = some (b, k0, false)`,
+any `RowAt` state `z` paired with `step` at `psT.bars.length` sits at `(b.val, k0.val)`. -/
+theorem rowAt_pos_of_step {X : CutCtx World} {pi ci : Std.Usize}
+    {ar0 arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 wS0 : Std.U64}
+    {psS0 psT : certcheck_mach.path_check.P} {step ss : Std.U32}
+    {b k0 : Std.Usize} {x' : WSt} {b' : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock}
+    {bu : Std.Usize} {fr : Std.U32} {z : BState}
+    (hA : Accepted X pi ci ar0 w0) (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0)
+    (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
+    (hpair : (step, ss) ∈ X.cert.paths.val[pi.val].pairs.val)
+    (hrow : certcheck_mach.path_check.src_row_at X.f X.cert.cut.paths.val[pi.val] ss =
+      ok (some (b, k0, false)))
+    (h1 : Relation.ReflTransGen (ContStep (walkBody X.f X.cert.paths.val[pi.val]
+      X.cert.cut.paths.val[pi.val])) (arS0, psS0, wS0, .Bad certcheck.CC_END, 0#usize, true) x')
+    (h2 : RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z)
+    (hpz : X.cert.paths.val[pi.val].pairs.val[psT.bars.val.length]? = some (step, z.2.1.step))
+    (hpwS : psS0.bars.val.Pairwise (fun a b => a.step.val < b.step.val))
+    (hk : z.2.2.2.1.val < sb.instrs.val.length)
+    (runs : fr ≠ ssa_sym.sym.NONE → z.2.2.2.1.val ≤ fr.val) :
+    b' = b.val ∧ z.2.2.2.1.val = k0.val := by
+  have hne : (X.cert.cut.paths.val[pi.val]).f_blocks.val ≠ [] := by
+    intro he; have := h2.blk; rw [he] at this; simp at this
+  obtain ⟨xe, ye, chE, last, nb⟩ := walk_last_of hA hs hpc hpx hne
+  have rest := rtg_to_last h1 chE last
+  have huniq := step_pairs_uniq (step := step) hA hs hpc hpx hne hpwS
+  obtain ⟨j, hj, hjp⟩ := List.mem_iff_getElem.mp hpair
+  have hss_eq : z.2.1.step = ss :=
+    huniq psT.bars.val.length j z.2.1.step ss hpz (by rw [List.getElem?_eq_getElem hj, hjp])
+  rw [← hss_eq] at hrow
+  obtain ⟨b'', k'', l'', heq, eb, ek⟩ := rowAt_pos_of_start hs h1 rest nb h2 hk runs hrow
+  simp only [Option.some.injEq, Prod.mk.injEq] at heq
+  obtain ⟨rfl, rfl, _⟩ := heq
+  exact ⟨eb.symm, ek.symm⟩
+
 end BeamcProofs.CertCheck.CutWalk
