@@ -691,7 +691,7 @@ theorem next_run {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row si
         have := same.1
         rw [hkb] at this
         have hkf := kind_of_skel this fun _ _ _ e => by cases e
-        cases hkf <;> simp_all
+        rw [hkf] at hk; exact hk
   -- an event
   have nbar := noBarrier_of_stay F.paths hp hx hsrc hr hpc hs hT hi hte
   rcases event_cases hte (BeamcProofs.CertCheck.SlotRun.event_nobad hi hte) (event_nofail reads0 hs tpc hi hte) with

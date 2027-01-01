@@ -321,12 +321,12 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
       · rw [hC] at hcut; have h1 : e0' + 1 = arr P R.T.st k0' := hcut.2
         have hle : arr P R.T.st k0' ≤ E P R.T.st R.T.len k0' := by unfold E; exact Nat.le_add_right _ _
         have : e0' ≤ E P R.T.st R.T.len k0' := by
-          rw [← hE]; rcases hop with ⟨hlt0, -⟩ | ⟨heq0, -⟩ <;> omega
+          rw [← hE]; exact he
         omega
       · rw [hC] at hcut; have h1 : e0' + 2 = arr P R.T.st k0' := hcut.2
         have hle : arr P R.T.st k0' ≤ E P R.T.st R.T.len k0' := by unfold E; exact Nat.le_add_right _ _
         have : e0' ≤ E P R.T.st R.T.len k0' := by
-          rw [← hE]; rcases hop with ⟨hlt0, -⟩ | ⟨heq0, -⟩ <;> omega
+          rw [← hE]; exact he
         omega
       · obtain ⟨-, ⟨cond, l, hop'⟩, -⟩ := hCl; exact (h.2.1.ne_jcc cond l hop').elim
     · push Not at he0
@@ -474,7 +474,7 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
         rw [hb] at hb'; cases hb'
         have := same0.1; rw [hkb] at this
         have hke := kind_of_skel this fun _ _ _ e => by cases e
-        cases hke <;> simp_all
+        rw [hke] at hk; exact hk
     obtain ⟨-, _, n, ch, _, _, cl', _, h1, -, hc1, lc, -⟩ :=
       EmptySel.empty_next fn hRB hC hE abs (EmptyMoved.hnd_of hP (τ := EmptyWire.trajOf R)) hg CL stubB S.fwd trav hlt' hI ep same hr hnha_e
         (fun n' ch' cl'' hst' hc'' hCl' => by
