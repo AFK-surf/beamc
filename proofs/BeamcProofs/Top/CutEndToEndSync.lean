@@ -3827,8 +3827,10 @@ theorem callFun_drain_of_bif
       exact hra _ _ hnext
   | _ =>
     dsimp only at hnext ⊢
-    exact by
-      have h := hra _ [] (by simpa [TracedStep.prepend] using hnext)
-      simpa [TracedStep.prepend] using h
+    have hpre : ∀ x : TracedStep (FullMachine.State World),
+        TracedStep.prepend [] x = x := by intro x; cases x <;> rfl
+    have h := hra ⟨.error, .tuple [.atom Spec.atomBadfun, _], .nil⟩ []
+      (by rwa [hpre])
+    rwa [hpre] at h
 
 end BeamcProofs.Top.CutEndToEndSync
