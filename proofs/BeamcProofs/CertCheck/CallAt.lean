@@ -122,9 +122,9 @@ private theorem walkRun_le_of_stop {s : opt_verify.seg.Segment} {choices : Slice
         simp at h
       · omega
 
+set_option maxHeartbeats 800000 in
 /-- Right after a target `event` step at index `i`, its arena `ar2` is an abstract-arena prefix
 of the path's `SrcStart` arena `arS0`. -/
-set_option maxHeartbeats 800000 in
 private theorem ar2_absPrefix_arS0 (R0 : Reads) (gcG : GcGrows) {X : CutCtx World}
     {pi ci : Std.Usize} {ar0 arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 wS0 : Std.U64}
     {psS0 : certcheck_mach.path_check.P} {i : Nat}
@@ -166,6 +166,10 @@ private theorem ar2_absPrefix_arS0 (R0 : Reads) (gcG : GcGrows) {X : CutCtx Worl
   rw [hbcS] at hbc0; simp only [Result.ok.injEq] at hbc0; subst hbc0
   rw [hsmfS] at hsmf0; simp only [Result.ok.injEq] at hsmf0; subst hsmf0
   rw [hbcS] at hbc; simp only [Result.ok.injEq] at hbc; subst hbc
+  obtain ⟨_, _, _, _, hsr_rd_eq⟩ := hsr_rd
+  have hrd_eq : rd0 = rd := (BeamcProofs.CertCheck.CutWalk.startRun_det hsrS hsr_rd_eq).2.2.2.2.1
+  rw [← hrd_eq] at hsmf
+  rw [hsmfS] at hsmf; simp only [Result.ok.injEq] at hsmf; subst saS
   have hpre56 : BeamcProofs.SsaSym.Ext.absArena ar5S <+: BeamcProofs.SsaSym.Ext.absArena arS0 := by
     rw [harS0]
     by_cases hh : X.abi.heap_reg = ssa_sym.sym.NONE
@@ -187,31 +191,36 @@ private theorem ar2_absPrefix_arS0 (R0 : Reads) (gcG : GcGrows) {X : CutCtx Worl
       (ar2, st3, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps' :=
     WalkRun.event (hw.iter hi) hte hpost
   obtain ⟨nET, _, _, -, wET⟩ := BeamcProofs.CertCheck.CutWalk.path_loop1_walk hloopS
-  rcases WalkRun.succ_inv rfl wET with ⟨z, hz, hiz⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, hbad⟩
-  · have hzr : z.2.2.2.2 = true := BeamcProofs.RouteB.Checker.Walk.iter_running hiz
-    have hle : i + 1 ≤ nET - 1 := by
-      have hi_le : i ≤ nET - 1 := walkRun_le_of_stop rfl hz hiz hw
-        (BeamcProofs.RouteB.Checker.Walk.iter_running hi)
-      by_cases he : i = nET - 1
-      · subst he
-        obtain ⟨rfl, _⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det rfl _ _ _ _ _ hw hz
-          (BeamcProofs.RouteB.Checker.Walk.iter_running hi) hzr
-        have heq := BeamcProofs.CertCheck.RetWord.iter_det hi hiz
-        have hev : certcheck_mach.Ev.End stp e = ev := congrArg (fun x => x.2.2.2.1) heq
-        rw [← hev] at hte
-        unfold certcheck_mach.path_check.tgt_event at hte
-        have h := congrArg (fun x => x.1.2) (Result.ok_injective hte)
-        simp at h
-      · omega
-    have hpre2z : ar2.nodes.val <+: z.1.nodes.val :=
-      walkRun_grow_le R0 gcG (barGrows gcG) rfl hwi hz (by omega) rfl hzr
-    have hprez5 : z.1.nodes.val <+: ar5S.nodes.val :=
-      (walkRun_grow R0 gcG (barGrows gcG)
-        ((WalkRun.refl (f := X.f) (bar_cont := alloc.vec.Vec.deref bcS)
-          (smf_allow := alloc.vec.Vec.deref saS) (ps0 := psS)).iter hiz)
-        (.inr fun _ h => by cases h)).1
-    exact ((hpre2z.trans hprez5).map BeamcProofs.SsaSym.Ext.absNode).trans hpre56
-  · cases hbad
+  cases nET with
+  | zero =>
+    have := (WalkRun.zero wET rfl).1
+    cases this
+  | succ nET' =>
+    rcases WalkRun.succ_inv rfl wET with ⟨z, hz, hiz⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, hbad⟩
+    · have hzr : z.2.2.2.2 = true := BeamcProofs.RouteB.Checker.Walk.iter_running hiz
+      have hle : i + 1 ≤ nET' := by
+        have hi_le : i ≤ nET' := walkRun_le_of_stop rfl hz hiz hw
+          (BeamcProofs.RouteB.Checker.Walk.iter_running hi)
+        by_cases he : i = nET'
+        · subst he
+          obtain ⟨rfl, _⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det rfl _ _ _ _ _ hw hz
+            (BeamcProofs.RouteB.Checker.Walk.iter_running hi) hzr
+          have heq := BeamcProofs.CertCheck.RetWord.iter_det hi hiz
+          have hev : certcheck_mach.Ev.End stp e = ev := congrArg (fun x => x.2.2.2.1) heq
+          rw [← hev] at hte
+          unfold certcheck_mach.path_check.tgt_event at hte
+          have h := congrArg (fun x => x.1.2) (Result.ok_injective hte)
+          simp at h
+        · omega
+      have hpre2z : ar2.nodes.val <+: z.1.nodes.val :=
+        walkRun_grow_le R0 gcG (barGrows gcG) rfl hwi hz (by omega) rfl hzr
+      have hprez5 : z.1.nodes.val <+: ar5S.nodes.val :=
+        (walkRun_grow R0 gcG (barGrows gcG)
+          ((WalkRun.refl (f := X.f) (bar_cont := alloc.vec.Vec.deref bcS)
+            (smf_allow := alloc.vec.Vec.deref smf_allow) (ps0 := psS)).iter hiz)
+          (.inr fun _ h => by cases h)).1
+      exact ((hpre2z.trans hprez5).map BeamcProofs.SsaSym.Ext.absNode).trans hpre56
+    · cases hbad
 
 /-- **`InvBody` after a fused barrier/event step with `postEv`.** For non-barrier events `postEv` is
 the identity (`invBody_postEv_of_nonbarrier`); for barriers `invBody_event_barrier_w` produces the
@@ -337,11 +346,11 @@ theorem invBody_event_post (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryCsr 
       obtain ⟨_, _, _, _, _, _, _, _, _, _, _, v14, _, _, _, _, _, _, _, _, _, _, _,
         henv_res, hv14_res, hmr_res, _⟩ := hsrS
       have hkeep := path_loop1_keep hloopS
-      have hke : psS0.env = envS := by rw [hpsS0]; exact hkeep.1
-      have hkr : psS0.readable = rdS := by rw [hpsS0]; exact hkeep.2
+      have hke : psS0.env = env := by rw [hpsS0]; exact hkeep.1
+      have hkr : psS0.readable = rd := by rw [hpsS0]; exact hkeep.2
       have hlen_v14 : v14.val.length = X.f.val_types.val.length := by
         rw [BeamcProofs.CertCheck.SegprodGcStub.resize_new_false hv14_res, List.length_replicate]; rfl
-      have hlen_rd : rdS.val.length = X.f.val_types.val.length :=
+      have hlen_rd : rd.val.length = X.f.val_types.val.length :=
         (mark_readable_len hmr_res).trans hlen_v14
       have hnb0 : psS0.next_bar.val = psS0.next_pair.val := by
         obtain ⟨hb, hp, _⟩ := srcStart_zero hs0'; omega
@@ -363,7 +372,7 @@ theorem invBody_event_post (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryCsr 
       have hboundS0 : (BeamcProofs.SsaSym.Ext.absArena arS0).length < BeamcProofs.SsaSym.NONE :=
         Nat.lt_of_le_of_lt (by simpa [BeamcProofs.SsaSym.Ext.absArena] using hpreS.length_le) hboundS
       have hpre2 : BeamcProofs.SsaSym.Ext.absArena ar2 <+: BeamcProofs.SsaSym.Ext.absArena arS0 :=
-        ar2_absPrefix_arS0 R0 gcG ht' hs0' hpc hpx hsg hi hte hbc hsmfS hpost hovS0 hboundS0
+        ar2_absPrefix_arS0 R0 gcG ht' hs0' hpc hpx hsg hi hte hbc hsmfS hsr_rd hpost hovS0 hboundS0
       have hpre : BeamcProofs.SsaSym.Ext.absArena ar2 <+: BeamcProofs.SsaSym.Ext.absArena arS :=
         hpre2.trans hpre0
       rw [hvn_eq] at vnl ⊢
