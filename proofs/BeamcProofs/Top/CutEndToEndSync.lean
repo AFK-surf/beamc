@@ -1060,12 +1060,14 @@ theorem atSyncChain_compact_fwd_bwd
   have hmod : t.currentModule = s.currentModule := by
     have := congrArg (fun x : FullMachine.State World => x.frame.point.modAtom) hrel
     simpa [Opt.FullPassSound.PcLayout.state, Opt.FullPassSound.PcLayout.frame,
-      Opt.FullPassSound.PcLayout.point, Sim.SsaToMach.LowerRtReductionTrace.layout] using this
+      Opt.FullPassSound.PcLayout.point, Sim.SsaToMach.LowerRtReductionTrace.layout,
+      Opt.FullPassSound.Licm.withBudget, FullMachine.State.currentModule] using this
   have hpc : Opt.FullPassSound.Compaction.position (targetKeep t.currentModule) t.frame.point.pc =
       Opt.FullPassSound.Compaction.position (sourceKeep s.currentModule) s.frame.point.pc := by
     have := congrArg (fun x : FullMachine.State World => x.frame.point.pc) hrel
     simpa [Opt.FullPassSound.PcLayout.state, Opt.FullPassSound.PcLayout.frame,
-      Opt.FullPassSound.PcLayout.point, Sim.SsaToMach.LowerRtReductionTrace.layout] using this
+      Opt.FullPassSound.PcLayout.point, Sim.SsaToMach.LowerRtReductionTrace.layout,
+      Opt.FullPassSound.Licm.withBudget, FullMachine.State.currentModule] using this
   rw [code, hpc, hmod] at h1
   exact atSyncChain_compact_bwd sourceSafe h1
 
