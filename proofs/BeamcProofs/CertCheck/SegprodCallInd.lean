@@ -1133,6 +1133,7 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
     have hr : Rest ⟨ri', lp', co', fr', st, en, re, rp, lc, eb⟩
         ⟨ri', lp', co', fr', st', en', re', rp', lc', eb'⟩ := ⟨rfl, rfl, rfl, rfl⟩
     rw [stub_at_congr hr, propBlock_congr hr] at h
+    simp only [mach_verify.segprod.cut_of] at h ⊢
     exact h
 
 end Readers

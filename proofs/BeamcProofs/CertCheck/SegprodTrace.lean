@@ -1336,12 +1336,14 @@ theorem resolver_handler_call_spec {p : mach_verify.segprod.Prod} {mf : BeamcCor
     obtain ⟨h2, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨not_stub, hns, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨i6, -, h⟩ := (bind_eq_ok _ _ _).mp h
     split at h; swap; · cases Result.ok_injective h
     rename_i hcmp0t
     split at h; swap; · cases Result.ok_injective h
     split at h; swap; · cases Result.ok_injective h
     split at h; swap; · cases Result.ok_injective h
     rename_i hne_none
+    split at h; swap; · cases Result.ok_injective h
     split at h; swap; · cases Result.ok_injective h
     obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
     split at h
