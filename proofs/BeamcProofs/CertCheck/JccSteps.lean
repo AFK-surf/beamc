@@ -156,7 +156,9 @@ theorem noStep_err (c : U16) : NoStep (.Err c) := fun _ _ h => by cases h
 offset the cut's segment starts at (`ERR_FRAME`). -/
 def EndEdge (p p' : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMachFunction) (s : I64) (l' : U32)
     (ks : List StepKind) : Prop :=
-  ∃ e v : U32, (kinds p' = kinds p ++ (ks ++ [.End]) ∧ mach_verify.segprod.edge_offset p mf e = ok s) ∧
+  ∃ e v : U32,
+    ((kinds p' = kinds p ++ (ks ++ [.End]) ∨ kinds p' = kinds p ++ (ks ++ [.End, .Float])) ∧
+      mach_verify.segprod.edge_offset p mf e = ok s) ∧
     mach_verify.segprod.cut_of p l' = ok e ∧ e ≠ opt_verify.seg.NONE ∧
     v.val = p.steps.val.length + ks.length ∧
     p'.ends.val = p.ends.val ++ [(v, .Edge e (alloc.vec.Vec.new U32))]
@@ -178,14 +180,14 @@ theorem edge_after {p p1 p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mac
     EndEdge p p' mf s l' ks := by
   obtain ⟨hv, hk, -, he⟩ := edge_push h rfl
   obtain ⟨o, ho, rfl⟩ := BeamcProofs.RouteB.E2.push_edge_offset h
-  exact ⟨c, v, ⟨by rw [hk, a.eqk, List.append_assoc], by rw [← edge_offset_congr a.rest.frame]; exact ho⟩,
+  exact ⟨c, v, ⟨.inl (by rw [hk, a.eqk, List.append_assoc]), by rw [← edge_offset_congr a.rest.frame]; exact ho⟩,
     by rw [← cut_of_congr a.rest.isCut]; exact hc, hne, by rw [hv, a.length], by rw [he, a.ends]⟩
 
 theorem EndEdge.link {p p1 p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction} {s : I64}
     {l' : U32} {ks : List StepKind}
     (h : EndEdge p p1 mf s l' ks) (a : Adds p1 p' []) : EndEdge p p' mf s l' ks := by
   obtain ⟨e, v, ⟨h1, h1'⟩, h2, h3, h4, h5⟩ := h
-  exact ⟨e, v, ⟨by rw [a.eqk, List.append_nil, h1], h1'⟩, h2, h3, h4, by rw [a.ends, h5]⟩
+  exact ⟨e, v, ⟨by rw [a.eqk, List.append_nil]; exact h1, h1'⟩, h2, h3, h4, by rw [a.ends, h5]⟩
 
 /-- `push_edge` that fails leaves the producer as it was. -/
 theorem edge_err {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
@@ -569,42 +571,128 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
       exact .inl ⟨a4.noEnd (by simp), noStep_err _, fun h => (ns h).elim,
         fun _ => ⟨_, a4.eqk, .inr ⟨_, _, _, rfl⟩⟩⟩
     dsimp only at h15
-    obtain ⟨i1, hi1, h16⟩ := (bind_eq_ok _ _ _).mp h15
-    have hi1v : i1.val = b.val := by
-      simp only [lift] at hi1
-      rw [← Result.ok_injective hi1]
-      exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
-    obtain ⟨⟨ss, back⟩, hidx, h17⟩ := (bind_eq_ok _ _ _).mp h16
-    simp only [uncurry_eq] at h17
-    obtain ⟨sk, hsk, h18⟩ := (bind_eq_ok _ _ _).mp h17
-    obtain ⟨i2, -, h19⟩ := (bind_eq_ok _ _ _).mp h18
-    obtain ⟨v, -, h20⟩ := (bind_eq_ok _ _ _).mp h19
-    obtain ⟨sub1, -, h21⟩ := (bind_eq_ok _ _ _).mp h20
-    have ee := Result.ok_injective h21
-    simp only [Prod.mk.injEq] at ee
-    obtain ⟨rfl, rfl, -⟩ := ee
-    obtain ⟨hlt, hss, hset⟩ := index_mut_elem hidx
+    obtain ⟨⟨p6, hj⟩, hp6, h16⟩ := (bind_eq_ok _ _ _).mp h15
+    have hp6eq : p6 = p5 := by
+      split at hp6
+      · obtain ⟨_, -, hp6⟩ := (bind_eq_ok _ _ _).mp hp6
+        obtain ⟨mo, -, hp6⟩ := (bind_eq_ok _ _ _).mp hp6
+        cases mo <;> first
+          | (exact (Prod.mk.inj (Result.ok_injective hp6)).1.symm)
+          | (obtain ⟨_, -, hp6⟩ := (bind_eq_ok _ _ _).mp hp6
+             exact (Prod.mk.inj (Result.ok_injective hp6)).1.symm)
+      · exact (Prod.mk.inj (Result.ok_injective hp6)).1.symm
+    subst p6
+    simp only [uncurry_apply_pair] at h16
     obtain ⟨e', v', ⟨k5, o5⟩, hc5, hne5, hv5, he5⟩ :=
       edge_after a4 hbc (by simpa using hcut) hp5
-    have hib : i1.val = (kinds p).length := by rw [kinds_length, hi1v, hb]
-    -- the step whose `then` arm is set is the call's `Branch`
-    have hkb : ss.kind = .Branch cn opt_verify.seg.NONE opt_verify.seg.NONE := by
-      have h1 : (kinds p5)[i1.val]? = some ss.kind := by
-        unfold JccSteps.kinds
-        rw [List.getElem?_map, List.getElem?_eq_getElem hlt, hss]
-        rfl
-      rw [k5, hib] at h1
-      simpa using h1.symm
-    rw [hkb] at hsk
-    have hsk' := Result.ok_injective hsk
-    have hsk2 : [sk] = [opt_verify.seg.StepKind.Branch cn e opt_verify.seg.NONE] := by rw [← hsk']
-    refine .inr ⟨rfl, label, [sk], ⟨e', v', ⟨?_, o5⟩, hc5, hne5, by simpa using hv5, he5⟩,
-      .inl ⟨hst, rfl, cn, e, opt_verify.seg.NONE, hsk2⟩⟩
-    show ((back { ss with kind := sk }).val.map (fun s => s.kind)) = _
-    rw [hset, map_set_eq]
-    show (kinds p5).set i1.val sk = _
-    rw [k5, hib]
-    exact set_mid _ _ _ _
+    have k5e : kinds p5 = kinds p ++ ([.Branch cn opt_verify.seg.NONE opt_verify.seg.NONE] ++ [.End]) :=
+      k5.resolve_right (by
+        intro hbad
+        have := congrArg List.length hbad
+        have := (edge_push hp5 rfl).2.1
+        rw [kinds_length, a4.length] at this
+        simp [kinds_length] at this hbad
+        omega)
+    by_cases hhj : hj = true
+    · rw [if_pos hhj] at h16
+      obtain ⟨_, -, h16⟩ := (bind_eq_ok _ _ _).mp h16
+      obtain ⟨_, -, h16⟩ := (bind_eq_ok _ _ _).mp h16
+      obtain ⟨⟨r2, p7⟩, hp7, h16⟩ := (bind_eq_ok _ _ _).mp h16
+      simp only [uncurry_apply_pair] at h16
+      rcases adds_push hp7 with ⟨_, rfl⟩ | ⟨val2, hr2, hv2, a7⟩
+      · obtain ⟨r3, hr3, h16⟩ := (bind_eq_ok _ _ _).mp (by
+          rw [hp7] at h16; simp only [Std.bind_ok, uncurry_apply_pair] at h16; exact h16)
+        have e := Result.ok_injective h16
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl, -⟩ := e
+        exact .inl ⟨⟨fun j s0 hj0 h0 => by
+            have := (List.getElem?_eq_some_iff.mp h0).1
+            exact absurd rfl (by cases h : r; simp at h)⟩,
+          noStep_err _, fun h => (ns h).elim,
+          fun _ => ⟨_, k5e, .inl (by simp)⟩⟩
+      · subst hr2
+        rw [show core.result.Result.Insts.CoreOpsTry.branch
+          (core.result.Result.Ok val2 : core.result.Result U32 U16) =
+          ok (core.ops.control_flow.ControlFlow.Continue val2) from rfl] at h16
+        simp only [Std.bind_ok] at h16
+        obtain ⟨i2, hi2, h16⟩ := (bind_eq_ok _ _ _).mp h16
+        obtain ⟨⟨ssc, backc⟩, hmc, h16⟩ := (bind_eq_ok _ _ _).mp h16
+        obtain ⟨i3, hi3, h16⟩ := (bind_eq_ok _ _ _).mp h16
+        obtain ⟨⟨ss1, back1⟩, hm1, h16⟩ := (bind_eq_ok _ _ _).mp h16
+        obtain ⟨sk, hsk, h16⟩ := (bind_eq_ok _ _ _).mp h16
+        obtain ⟨_, -, h16⟩ := (bind_eq_ok _ _ _).mp h16
+        obtain ⟨_, -, h16⟩ := (bind_eq_ok _ _ _).mp h16
+        obtain ⟨_, -, h16⟩ := (bind_eq_ok _ _ _).mp h16
+        have ee := Result.ok_injective h16
+        simp only [Prod.mk.injEq] at ee
+        obtain ⟨rfl, rfl, -⟩ := ee
+        have hi3v : i3.val = b.val := by
+          simp only [lift] at hi3
+          rw [← Result.ok_injective hi3]
+          exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+        have hib : i3.val = (kinds p).length := by rw [kinds_length, hi3v, hb]
+        obtain ⟨hltc, hssc, hsetc⟩ := index_mut_elem hmc
+        obtain ⟨hlt1, hss1, hset1⟩ := index_mut_elem hm1
+        have k7 : kinds p7 = kinds p ++ ([.Branch cn opt_verify.seg.NONE opt_verify.seg.NONE] ++ [.End, .Float]) := by
+          rw [a7.eqk, k5e]; simp [List.append_assoc]
+        have hkc : kinds (backc { ssc with next := e } |> fun s => { p7 with steps := s }) = kinds p7 := by
+          show ((backc { ssc with next := e }).val.map (fun s => s.kind)) = _
+          rw [hsetc, map_set_eq]
+          show (kinds p7).set i2.val ssc.kind = kinds p7
+          have : (kinds p7)[i2.val]? = some ssc.kind := by
+            unfold JccSteps.kinds; rw [List.getElem?_map, List.getElem?_eq_getElem hltc, hssc]; rfl
+          rw [List.set_eq_of_getElem?_eq_some this]
+        have hkb : ss1.kind = .Branch cn opt_verify.seg.NONE opt_verify.seg.NONE := by
+          have h1 : (kinds { p7 with steps := backc { ssc with next := e } })[i3.val]? = some ss1.kind := by
+            unfold JccSteps.kinds; rw [List.getElem?_map, List.getElem?_eq_getElem hlt1, hss1]; rfl
+          rw [hkc, k7, hib] at h1
+          simpa using h1.symm
+        rw [hkb] at hsk
+        have hsk' := Result.ok_injective hsk
+        have hsk2 : [sk] = [opt_verify.seg.StepKind.Branch cn val2 opt_verify.seg.NONE] := by rw [← hsk']
+        refine .inr ⟨rfl, label, [sk], ⟨e', v', ⟨.inr ?_, o5⟩, hc5, hne5, by simpa using hv5, ?_⟩,
+          .inl ⟨hst, rfl, cn, val2, opt_verify.seg.NONE, hsk2⟩⟩
+        · show ((back1 { ss1 with kind := sk }).val.map (fun s => s.kind)) = _
+          rw [hset1, map_set_eq]
+          show (kinds { p7 with steps := backc { ssc with next := e } }).set i3.val sk = _
+          rw [hkc, k7, hib]
+          exact set_mid _ _ _ _
+        · show p7.ends.val = _
+          rw [a7.ends, he5]
+    · rw [if_neg hhj] at h16
+      obtain ⟨i1, hi1, h16⟩ := (bind_eq_ok _ _ _).mp h16
+      have hi1v : i1.val = b.val := by
+        simp only [lift] at hi1
+        rw [← Result.ok_injective hi1]
+        exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+      obtain ⟨⟨ss, back⟩, hidx, h17⟩ := (bind_eq_ok _ _ _).mp h16
+      simp only [uncurry_eq] at h17
+      obtain ⟨sk, hsk, h18⟩ := (bind_eq_ok _ _ _).mp h17
+      obtain ⟨i2, -, h19⟩ := (bind_eq_ok _ _ _).mp h18
+      obtain ⟨v, -, h20⟩ := (bind_eq_ok _ _ _).mp h19
+      obtain ⟨sub1, -, h21⟩ := (bind_eq_ok _ _ _).mp h20
+      have ee := Result.ok_injective h21
+      simp only [Prod.mk.injEq] at ee
+      obtain ⟨rfl, rfl, -⟩ := ee
+      obtain ⟨hlt, hss, hset⟩ := index_mut_elem hidx
+      have hib : i1.val = (kinds p).length := by rw [kinds_length, hi1v, hb]
+      have hkb : ss.kind = .Branch cn opt_verify.seg.NONE opt_verify.seg.NONE := by
+        have h1 : (kinds p5)[i1.val]? = some ss.kind := by
+          unfold JccSteps.kinds
+          rw [List.getElem?_map, List.getElem?_eq_getElem hlt, hss]
+          rfl
+        rw [k5e, hib] at h1
+        simpa using h1.symm
+      rw [hkb] at hsk
+      have hsk' := Result.ok_injective hsk
+      have hsk2 : [sk] = [opt_verify.seg.StepKind.Branch cn e opt_verify.seg.NONE] := by rw [← hsk']
+      refine .inr ⟨rfl, label, [sk], ⟨e', v', ⟨.inl ?_, o5⟩, hc5, hne5, by simpa using hv5, he5⟩,
+        .inl ⟨hst, rfl, cn, e, opt_verify.seg.NONE, hsk2⟩⟩
+      show ((back { ss with kind := sk }).val.map (fun s => s.kind)) = _
+      rw [hset, map_set_eq]
+      show (kinds p5).set i1.val sk = _
+      rw [k5e, hib]
+      exact set_mid _ _ _ _
 
 /-- `jcc_shape` of a `Jcc` call. -/
 theorem call_shape {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
@@ -641,8 +729,8 @@ theorem jcc_end {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 �
     c.r = .Ok .Done ∧ ∃ l' ks e v,
       ((mach_verify.segprod.stub_at c.pB mf l = ok none ∧ l' = l ∧ BranchKinds ks) ∨
         ∃ sb, mach_verify.segprod.stub_at c.pB mf l = ok (some sb) ∧ l' = sb.back ∧ StubKinds ks) ∧
-      kinds c.pA = kinds c.pB ++ (ks ++ [.End]) ∧
-      j = c.pB.steps.val.length + ks.length ∧ j + 1 = c.pA.steps.val.length ∧
+      (kinds c.pA = kinds c.pB ++ (ks ++ [.End]) ∨ kinds c.pA = kinds c.pB ++ (ks ++ [.End, .Float])) ∧
+      j = c.pB.steps.val.length + ks.length ∧ j + 1 ≤ c.pA.steps.val.length ∧
       mach_verify.segprod.cut_of c.pB l' = ok e ∧
       (e ≠ opt_verify.seg.NONE ∧ mach_verify.segprod.edge_offset c.pB mf e = ok c.sp) ∧ v.val = j ∧
       c.pA.ends.val = c.pB.ends.val ++ [(v, .Edge e (alloc.vec.Vec.new U32))] := by
@@ -657,16 +745,28 @@ theorem jcc_end {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 �
   · have nk : opt_verify.seg.StepKind.End ∉ ks := by
       rcases hl with ⟨-, -, _, _, _, rfl⟩ | ⟨_, -, -, _, _, _, _, rfl⟩ <;> simp
     have hj : j = c.pB.steps.val.length + ks.length := by
-      rw [k1, List.getElem?_append_right lo', kinds_length] at hkj
-      by_cases hlt : j - c.pB.steps.val.length < ks.length
-      · rw [List.getElem?_append_left hlt] at hkj
-        exact absurd (List.mem_of_getElem? hkj) nk
-      · have := (List.getElem?_eq_some_iff.mp hkj).1
-        simp only [List.length_append, List.length_singleton] at this
-        omega
-    have hlen : c.pA.steps.val.length = c.pB.steps.val.length + ks.length + 1 := by
-      rw [← kinds_length, k1]
-      simp [kinds_length, Nat.add_assoc]
+      rcases k1 with k1 | k1
+      · rw [k1, List.getElem?_append_right lo', kinds_length] at hkj
+        by_cases hlt : j - c.pB.steps.val.length < ks.length
+        · rw [List.getElem?_append_left hlt] at hkj
+          exact absurd (List.mem_of_getElem? hkj) nk
+        · have := (List.getElem?_eq_some_iff.mp hkj).1
+          simp only [List.length_append, List.length_singleton] at this
+          omega
+      · rw [k1, List.getElem?_append_right lo', kinds_length] at hkj
+        by_cases hlt : j - c.pB.steps.val.length < ks.length
+        · rw [List.getElem?_append_left hlt] at hkj
+          exact absurd (List.mem_of_getElem? hkj) nk
+        · have hge : ks.length ≤ j - c.pB.steps.val.length := Nat.le_of_not_gt hlt
+          rw [List.getElem?_append_right hge] at hkj
+          have := (List.getElem?_eq_some_iff.mp hkj).1
+          simp only [List.length_cons, List.length_nil] at this
+          have hcase : j - c.pB.steps.val.length - ks.length = 0 ∨ j - c.pB.steps.val.length - ks.length = 1 := by omega
+          rcases hcase with h0 | h1
+          · omega
+          · rw [h1] at hkj; simp at hkj
+    have hlen : c.pB.steps.val.length + ks.length + 1 ≤ c.pA.steps.val.length := by
+      rcases k1 with k1 | k1 <;> rw [← kinds_length, k1] <;> simp [kinds_length, Nat.add_assoc]
     exact ⟨hr, l', ks, e, v, hl, k1, hj, by omega, hc, ⟨hne, ho⟩, by omega, hend⟩
 
 /-- The producer's own `End` step of a call in the segment's table. -/
