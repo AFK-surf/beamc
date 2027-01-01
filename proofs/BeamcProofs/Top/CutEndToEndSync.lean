@@ -2350,7 +2350,7 @@ theorem hdiv_of_followedCut_run
         (∀ j, RelSeg (lowCut model.runtime P.prog.f0Adm drainPrefix P.code) (s j) (m j) (y j) (s (j + 1))) ∧
         ∀ visible, VisiblePrefix (fun j => (y j).map Event.strip) visible ↔
           VisiblePrefix events visible := by
-  have he : ∀ (a : Arch) (pr : MachEv.Prog) (tb : MachEv.Table World) (rt : Runtime World),
+  have he : ∀ (a : Arch) (pr : MachEv.Prog) (tb : MachEv.AbiTable World) (rt : Runtime World),
       P.arch = a → P.prog = pr → P.tbl = tb → P.runtime = rt →
       ∀ (outer' : RankedSimulationRel (NativeEdge isa reds model obj) (EventFinal model.abi)
           (MachEvStep a i.abi pr tb rt) (Ends a i.abi pr tb) guard)
