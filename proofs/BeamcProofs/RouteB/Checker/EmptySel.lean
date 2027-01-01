@@ -428,7 +428,7 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
         exact hcut h.1
       have lc : LeadCall c := by
         rcases arm with ⟨hab, -, -⟩ | tl | ed
-        · exact lead_call fn abs hnd htr hg hfg hs I hc (.inr hcut) hab hl
+        · exact lead_call fn hops abs hnd htr hg hfg hs I hc (.inr hcut) hab hl
         · exact (tail_noLeads (mabi := mabi) F.code
             (fun j hj => ⟨R.T.ev j, R.T.step j fun n hn => hj n hn⟩) hfg tl hl).elim
         · have hat := (edgeAt_atCut F hg hs I hfg hc ed).1

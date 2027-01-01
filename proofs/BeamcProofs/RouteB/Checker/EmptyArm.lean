@@ -137,7 +137,8 @@ theorem trace_pos {X : CutCtx World} {pi ci : Usize} {tr : List (Nat × Nat)} (h
 
 /-- **The next call has an empty step first where the run comes to one** (`Leads`): the walk's current call, reached
 over absorbed ops, is that call; it is no `Label`, or `k` is no cut point. -/
-theorem lead_call (fn : ∀ g, g < P.nfun → FnFacts P g) {st : Nat → MachEv.State World} {len : Option Nat}
+theorem lead_call (fn : ∀ g, g < P.nfun → FnFacts P g)
+    (hops : ∀ g ops, P.prog.funcs[g]? = some ops → ops = (P.W g).mf.ops.val) {st : Nat → MachEv.State World} {len : Option Nat}
     (abs : ∀ g, g < P.nfun → ∀ i, InLen len (i + 1) → ¬ B P st (i + 1) → AbsorbedAt P st g i)
     (hnd : ∀ i, InLen len (i + 1) → AtHandlerResolver P (st i) → (st (i + 1)).m.regs P.arch.retReg = 0 →
       (InLen len (i + 8) → HandlerJump P (st (i + 8))) ∧
@@ -192,9 +193,27 @@ theorem lead_call (fn : ∀ g, g < P.nfun → FnFacts P g) {st : Nat → MachEv.
               rcases Nat.lt_or_ge (i + 1) j with hlt1 | hge1
               · exact no (i + 2) (by omega) (by omega) (b_of_handler h4)
               · obtain rfl : j = i + 1 := by omega
-                obtain ⟨_, _, _, _, _, _, _, hop', _⟩ := h4
-                unfold opOf at hop'
-                rcases hop with ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> rw [hop'] at h <;> cases h
+                obtain ⟨q, -, l'', hpq, -, -, hsh, hop', -⟩ := h4
+                rcases hop with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨sb, cd, l', h, hst'⟩
+                · rw [hop'] at h; cases h
+                · rw [hop'] at h; cases h
+                · rw [hop'] at h; cases h
+                · obtain ⟨-, -, -, h1l, -, -, -, -, -, -, -, hj2', -, hnoStub⟩ :=
+                    BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hsh
+                  have heq : cd = .Eq ∧ l' = h1l := by
+                    have := Option.some.inj (h.symm.trans (by
+                      have hcode : P.prog.opAt (st (i + 1)).func (q.val + 6) = some (.Jcc .Eq h1l) := by
+                        have : P.prog.funcs[(st (i + 1)).func]? = some (P.W (st (i + 1)).func).mf.ops.val := by
+                          cases hf' : P.prog.funcs[(st (i + 1)).func]? with
+                          | some ops =>
+                            exact congrArg some (hops _ _ hf')
+                          | none => simp [opOf, MachEv.Prog.opAt, hf'] at hop'
+                        simp [MachEv.Prog.opAt, this, hj2']
+                      change P.prog.opAt (st (i + 1)).func (st (i + 1)).m.pc = _
+                      rw [hpq]; exact hcode))
+                    cases this; exact ⟨rfl, rfl⟩
+                  rw [heq.2, hnoStub] at hst'
+                  cases Result.ok_injective hst'
             · exact no (i + 1) (by omega) hlt (b_of_produced hprod h1 h2 h3 h4)
     · obtain rfl : i = j := by omega
       exact leadCall_of F.code hop hfi hpi (I.ok _ _ hc)
@@ -309,7 +328,7 @@ theorem noBranch_empty (fn : ∀ g, g < P.nfun → FnFacts P g)
           | stepped _ hj' _ _ => omega
           | inCall lo' _ _ _ => omega
       · rw [arr_off hcut, Nat.zero_add] at he'
-        exact nlead (lead_call fn abs hnd htr hg hfg hs I hc (.inl nl) hab (leads he').1)
+        exact nlead (lead_call fn hops abs hnd htr hg hfg hs I hc (.inl nl) hab (leads he').1)
     · obtain ⟨⟨-, h2, -⟩, -⟩ := tl
       rw [hop] at h2
       rcases h2 with ⟨_, _, -, h2⟩ | ⟨_, h2⟩ | ⟨_, h2⟩ <;> cases h2
