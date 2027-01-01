@@ -528,9 +528,10 @@ theorem emptyPos_empty
   · exfalso
     rw [hC] at hc2
     have h_arr2 : arr P R.T.st k = 2 := hc2.2.symm
+    have h_arr2' := h_arr2
     unfold arr at h_arr2
     by_cases hcond : Cut P R.T.st k ∧ ¬ InProp P R.T.st k ∧ HandlerClobArr P R.T.st k
-    · rw [ite_eq_left hcond] at h_arr2; exact nha ⟨by omega, hcond.2.2⟩
+    · exact nha ⟨by rw [h_arr2']; omega, hcond.2.2⟩
     · rw [ite_eq_right hcond] at h_arr2; split at h_arr2 <;> omega
 
 /-- **P4's selection at an empty step**: the walk's next step is of the same call, no tail resolver's and past no cut
