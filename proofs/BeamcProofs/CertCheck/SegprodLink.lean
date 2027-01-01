@@ -1423,7 +1423,7 @@ theorem jcc_lk {p p' : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
                 · cases e1
                 · rw [hs2, hb0, List.getElem?_append_right (le_refl _)] at hst2
                   simp only [Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hst2
-                  exact ⟨_, by rw [← hst2]⟩
+                  exact ⟨_, by rw [← hst2]; rfl⟩
               obtain ⟨-, -, -, hn4, hs4⟩ := link_ok hp4
               by_cases hpv : prev = opt_verify.seg.NONE
               · rw [hn4 hpv, hs3] at hst
