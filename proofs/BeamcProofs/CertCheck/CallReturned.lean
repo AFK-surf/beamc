@@ -2151,6 +2151,7 @@ theorem liftAsp_of_barrier {X : CutCtx World} {entryCsr' : Nat → BitVec 64}
     LiftAsp X entryCsr' pin cm ma W σt' pi ci ar0 w0 psT ps' step ar2 st2 cur2 vn npin fz mv := by
   obtain ⟨n, m, rows, hmle, hopen, hpw, hrl, hflen, hidx, hline⟩ :=
     BeamcProofs.CertCheck.SrcProjSound.src_projs_step_seq hsp_src hstep huniq
+  have hnb : n.val < 2 ^ 32 := n.hBounds
   let mP := m - (ss0.val + 1)
   have hopen_b0 : ∀ j < mP, ∃ ins, sb0.instrs.val[k0 + j]? = some ins ∧
       certcheck_mach.path_check.row_closes_proj ins = ok false := by
