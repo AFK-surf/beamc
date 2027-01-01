@@ -221,44 +221,47 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
     obtain ⟨ops, hops⟩ := Option.ne_none_iff_exists'.mp hg
     exact (S.fn g (S.all g ops hops)).table
   have hnd : ¬ MacroBounds.HandlerJump P (R.T.st k.1) := by
-    rintro ⟨l, hopk, ⟨q, cal, hpq, hcal0, hcr0, hrh⟩, -⟩
+    rintro ⟨q, cal, l, hpq, hcal0, hcr0, hrh, hopk, -⟩
     have hf : (R.T.st k.1).func = g := hpc.1.trans (S.shared g hg).2.2.2.2.2
     rw [hf] at hcal0 hrh
-    obtain ⟨hcmp, -, -, -, -, hjcc, -, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hrh
+    obtain ⟨hcmp, l_rerr, l_chk, h1l, -, -, -, -, -, hlbl_chk, ⟨imm_c, hcmp1, -⟩, hj2, hpb, hnoStub⟩ :=
+      BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hrh
     have at_ : ∀ m, P.prog.opAt g m = (P.W g).mf.ops.val[m]? := by
       intro m; simp [MachEv.Prog.opAt, (S.fn g hg).table.code]
-    have oc : P.prog.opAt g (q.val + 1) = some (.CmpRI (P.W g).p0.ri.cret 0#i32) := by rw [at_]; exact hcmp
-    have oj : P.prog.opAt g (q.val + 2) = some (.Jcc .Eq l) := by
-      rw [← hf, ← hpq]; exact hopk
+    have oc : P.prog.opAt g (q.val + 5) = some (.CmpRI (P.W g).p0.ri.cret imm_c) := by rw [at_]; exact hcmp1
+    have oj : P.prog.opAt g (q.val + 6) = some (.Jcc .Eq h1l) := by rw [at_]; exact hj2
     have hrun : (R.T.st k.1).outcome = .running := RunBounds.hop_running hop
-    obtain ⟨i1, hk1, hf1, hp1⟩ := MacroPred.pred_at (τ := EmptyWire.trajOf R) r.frames r.pc
-      (WTrace.hop_in hop).1 hrun hf hpq
-      (by simp [MachEv.AbiTable.calleeAt, oj]) (fun _ h => by cases oj.symm.trans h)
-      (by rintro ⟨-, ⟨_, _, h⟩ | ⟨_, _, h⟩⟩ <;> cases oc.symm.trans h)
-    change (R.T.st i1).func = g at hf1
-    change (R.T.st i1).m.pc = q.val + 1 at hp1
-    have hrun1 : (R.T.st i1).outcome = .running :=
-      MacroPred.edge_running (R.T.step i1 (fun n hn => Nat.lt_of_lt_of_le (by omega) ((WTrace.hop_in hop).1 n hn)))
-    obtain ⟨i0, hi0, hf0, hp0⟩ : ∃ i0, i1 = i0 + 1 ∧ (R.T.st i0).func = g ∧ (R.T.st i0).m.pc = q.val := by
-      cases i1 with
-      | zero =>
-        change (R.T.st 0).m.pc = q.val + 1 at hp1
-        rw [r.pc] at hp1; omega
-      | succ i0 =>
-        have hin0 : InLen R.T.len (i0 + 1) := fun n hn => Nat.lt_of_lt_of_le (by omega) ((WTrace.hop_in hop).1 n hn)
-        have st0 := R.T.step i0 hin0
-        have hfo0 := MacroPred.framesOk_run (τ := EmptyWire.trajOf R) r.frames i0
-          (fun n hn => Nat.le_trans (Nat.le_succ i0) (hin0 n hn))
-        rcases MacroPred.pred_step st0 hfo0 hrun1
-            (by rw [hf1, hp1]; simp [MachEv.AbiTable.calleeAt, oc]) (by omega)
-            (by rw [hf1, hp1]; intro _ h; cases oc.symm.trans h) with
-          ⟨a, b⟩ | ⟨pc, a, b⟩
-        · exact ⟨i0, rfl, a.trans hf1, by omega⟩
-        · obtain rfl : pc = q.val := by omega
-          exfalso
-          have := b.1; rw [hf1] at this; rw [this] at hcal0; cases hcal0
-    exact hres (.Jcc .Eq l) hopk (by nofun)
-      ⟨i0, by omega, by omega, ⟨⟨cal, by rw [hf0, hp0]; exact hcal0, hcr0⟩, q, by rw [hp0], .inl (.inr (by rw [hf0]; exact hrh))⟩, by omega⟩
+    rcases hb with ⟨⟨hlt, e, he, hpc'⟩, -⟩ | ⟨i, sb, -, -, hbk, -⟩ | ⟨i, ri, hi⟩ | h |
+        ⟨i, rfl, ⟨-, -, nw⟩ | ⟨op', ho', he⟩ | ⟨q', c', l', hpq', hcal', hcr', hrh', hop', hcond'⟩⟩
+    · obtain ⟨l', hl'⟩ := (cutLabels_of (S.facts g hg) (S.fn g hg).entry e he).1 (by omega)
+      have hl'' : P.prog.opAt g (q.val + 6) = some (.Label l') := by
+        rw [at_, ← hpq, ← hpc']; exact hl'
+      rw [oj] at hl''; cases hl''
+    · rw [hf] at hbk; rw [hpq] at hbk; rw [oj] at hbk; cases hbk
+    · obtain ⟨-, hf_r, hp_r, op_r, ho_r, h4_r⟩ :=
+        MacroWindow.resolver_at S.prod (WTrace.hop_in hop).1 ri (by
+          rcases hi with rfl | ⟨rfl, _⟩ <;> omega) (by rcases hi with rfl | ⟨rfl, _⟩ <;> omega)
+      rw [hf] at hf_r; rw [hpq] at hp_r
+      cases Option.some.inj (ho_r.symm.trans (by rw [hf_r, hp_r]; exact oj))
+      rcases hi with rfl | ⟨rfl, ht⟩
+      · rcases h4_r with ⟨h, -⟩ | ⟨h, -⟩ | ⟨-, ⟨_, _, h⟩ | ⟨_, h⟩⟩ <;> (try omega) <;> cases h
+      · rcases h4_r with ⟨h, -⟩ | ⟨h, -⟩ | ⟨-, ⟨_, _, h⟩ | ⟨_, h⟩⟩ <;> (try omega) <;> cases h
+    · exact np h
+    · exact nw.1 (by
+        have hlt_i : i < k.1 := by omega
+        obtain ⟨ci', hci', j', ca', hj', hC', hpos', -⟩ := nw.2.1
+        rw [hf] at hci' hC' hpos'
+        exact absurd (by rw [at_, ← hpos']; exact ca'.atOp) (by omega))
+    · have : op' = .Jcc .Eq h1l := by rw [← hf, ← hpq] at oj; exact Option.some.inj (ho'.symm.trans oj)
+      subst this; exact he
+    · obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(R.T.st i).func]? = some ops := by
+        cases hf' : P.prog.funcs[(R.T.st i).func]? with
+        | some ops => exact ⟨ops, rfl⟩
+        | none => simp [opOf, MachEv.Prog.opAt, hf'] at hop'
+      obtain ⟨q_l, hlab, e⟩ := BranchHopOf.step_jccTaken hops hop' hcond' (R.T.step i (WTrace.hop_in hop).1)
+      have hop_lab : opOf P (R.T.st (i + 1)) = some (.Label l') := by
+        rw [e]; simp only [opOf, MachEv.Prog.opAt, MidState.movePc, hops, Option.bind_eq_bind, Option.bind_some]; exact hlab
+      rw [hopk] at hop_lab; cases hop_lab
   refine ⟨hres, r.noStub S trav hop, np,
     RaisingRun.unw_of (τ := EmptyWire.trajOf R) S.prod S.thunk r.frames r.pc (WTrace.hop_in hop).1 (RunBounds.hop_running hop)
       hg (S.fn g hg).table (hpc.1.trans (S.shared g hg).2.2.2.2.2) hpc nr, hnd⟩
@@ -282,7 +285,8 @@ structure ExitFacts (R : WRun P mabi) (g c k0 : Nat) (π : Nat → Nat) (i : Nat
       (R.T.st k'.1) ∧ (EntryCsr P mabi eC ks (R.T.st k.1) → EntryCsr P mabi eC' ks (R.T.st k'.1))
   stub : P.kind g p i = .plain → i + 1 < p.shape.len → StubStays R k.1
   next : P.kind g p i = .plain → i + 1 < p.shape.len → k.2 = R.E k.1 →
-    ¬ InStub P R.T.st k'.1 ∧ (R.T.st k'.1).func = g ∧ ¬ Raising P R.T.st k'.1 ∧ ¬ InWindow P R.T.st k'.1
+    ¬ InStub P R.T.st k'.1 ∧ (R.T.st k'.1).func = g ∧ ¬ Raising P R.T.st k'.1 ∧ ¬ InWindow P R.T.st k'.1 ∧
+      ¬ InHandler P R.T.st k'.1
   /-- Where the machine is at a function's first op: that function's entry regions. -/
   regions : ∀ f, f < P.nfun → (R.T.st k'.1).func = f →
     (R.T.st k'.1).m.pc = 0 → (R.T.st k'.1).outcome = .running →
@@ -351,7 +355,7 @@ theorem stepW_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
   have G := S.fn g hg
   have CL := cutLabels_of F G.entry
   have br := fun _ : k.2 = R.E k.1 => r.branch S hg trav hop hI hpx
-  obtain ⟨p, hp, hx, arm⟩ := ArmPath.arm_path S.facts r.B r.Cut r.E r.frames r.pc S.thunk r.abs (EmptyMoved.hnd_of S.prod (τ := EmptyWire.trajOf R)) hg G.table CL G.room
+  obtain ⟨p, hp, hx, arm⟩ := ArmPath.arm_path S.facts r.B r.Cut r.E r.frames r.pc S.thunk r.abs (EmptyMoved.hnd_of S.prod (τ := EmptyWire.trajOf R)) (EmptyMoved.htr_of S.prod r.frames r.pc (τ := EmptyWire.trajOf R)) hg G.table CL G.room
     G.good G.fwd hop br trav hI (G.grow i) hpx
   have A := at_ g eC pin c π i σs k ev k' ks k0 hg trav ep hI hno hs hsafe hop p hp hx arm
   have ctx : pin.ctx = (R.T.st k.1).proc.ctxAddr := RaisingRun.pinCtx_here F hI hpx
@@ -369,24 +373,25 @@ theorem stepW_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
         (fun m hm hst => r.stub m (fun n hn => Nat.le_of_lt (Nat.lt_of_lt_of_le hm ((WTrace.hop_in hop).2 n hn))) hst)
     · have hl : ¬ i + 1 < p.shape.len := Nat.not_lt.mpr hl
       exact EdgeArm.plain_edge R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs
-        (EmptyMoved.hnd_of S.prod (τ := EmptyWire.trajOf R)) S.shared hg
+        (EmptyMoved.hnd_of S.prod (τ := EmptyWire.trajOf R))
+        (EmptyMoved.htr_of S.prod r.frames r.pc (τ := EmptyWire.trajOf R)) S.shared hg
         G.table CL F.link F.lits G.ri G.edge G.fwd S.trace G.segs hop stubB trav ep hI hno br hp hx hl hk
         (by rw [(S.shared g hg).1]; exact M.al8)
         (by rw [(S.shared g hg).1, G.mabi]; exact M'.sep) (by rw [(S.shared g hg).2.1, G.mabi]; exact M'.osep)
         (by rw [(S.shared g hg).2.1]; exact M'.omem) hs.1 hs.2.1 S.ret.nr S.ret.fc hs.2.2
   · rcases hk with hk | hk
-    · exact CallClause.call_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs (EmptyMoved.hnd_of S.prod (τ := EmptyWire.trajOf R)) S.shared
+    · exact CallClause.call_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs (EmptyMoved.hnd_of S.prod (τ := EmptyWire.trajOf R)) (EmptyMoved.htr_of S.prod r.frames r.pc (τ := EmptyWire.trajOf R)) S.shared
         S.trace S.ret.nr S.call hg G.table G.segs CL G.call G.edge G.ri G.callees G.room G.args
         (fun ci n cl h => (G.rets ci n cl h).imp fun _ h => ⟨h.1, h.2.1⟩) G.tie hop stubB trav ep hI (G.grow i)
         br hp hx hk M.al8 hs ctx (A.site hk) (fun _ _ _ _ => M.sep) (A.resume hk) S.rets (A.homes hk)
         (fun _ h => r.opens h _ _) A.regions
         ⟨M'.sep, M'.osep, M'.omem⟩
-    · exact TailClause.tail_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs (EmptyMoved.hnd_of S.prod (τ := EmptyWire.trajOf R)) S.shared
+    · exact TailClause.tail_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs (EmptyMoved.hnd_of S.prod (τ := EmptyWire.trajOf R)) (EmptyMoved.htr_of S.prod r.frames r.pc (τ := EmptyWire.trajOf R)) S.shared
         S.trace S.ret.nr S.tail hg G.table G.segs G.fwd CL F.link F.lits G.edge G.ri G.callees G.room G.args hop stubB
         trav ep hI hno (G.grow i) br hp hx hk M.al8
         (fun a h1 h2 => M.sep.2.2.2.2.2 a h1 (h2.trans M.sep.1)) hs ctx A.regions
         ⟨M'.sep, M'.osep, M'.omem⟩
-  · exact RetClause.ret_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs (EmptyMoved.hnd_of S.prod (τ := EmptyWire.trajOf R)) S.shared
+  · exact RetClause.ret_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs (EmptyMoved.hnd_of S.prod (τ := EmptyWire.trajOf R)) (EmptyMoved.htr_of S.prod r.frames r.pc (τ := EmptyWire.trajOf R)) S.shared
       S.trace S.ret (fun g hg => ⟨(S.fn g hg).table, (S.fn g hg).segs, (S.fn g hg).fwd⟩) hg CL F.link F.lits G.edge
       G.room G.rets (S.prod.cret g) G.mabi S.xret hop stubB trav ep hI hno (G.grow i) br hp hx hk M.al8
       (fun a h1 h2 => M.sep.2.2.2.2.2 a h1 (h2.trans M.sep.1)) hs
@@ -426,7 +431,7 @@ theorem stepL_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
   have F := S.facts g hg
   have G := S.fn g hg
   have br := fun _ : k.2 = R.E k.1 => r.branch S hg trav hop hI hpx
-  obtain ⟨p, hp, hx, arm⟩ := ArmPath.arm_path S.facts r.B r.Cut r.E r.frames r.pc S.thunk r.abs (EmptyMoved.hnd_of S.prod (τ := EmptyWire.trajOf R)) hg G.table
+  obtain ⟨p, hp, hx, arm⟩ := ArmPath.arm_path S.facts r.B r.Cut r.E r.frames r.pc S.thunk r.abs (EmptyMoved.hnd_of S.prod (τ := EmptyWire.trajOf R)) (EmptyMoved.htr_of S.prod r.frames r.pc (τ := EmptyWire.trajOf R)) hg G.table
     (cutLabels_of F G.entry) G.room G.good G.fwd hop br trav hI (G.grow i) hpx
   have A := at_ g eC pin c π i σs k ev k' ks k0 hg trav ep hI la hs hop p hp hx arm
   have M := r.mem k.1 (WTrace.hop_in hop).1
@@ -522,6 +527,7 @@ theorem unwStep_at_exc {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
     | succ k ih =>
       intro fr hin hfr
       have hst := R.T.step k hin
+      generalize R.T.ev k = ev at hst
       cases hst with
       | localOp _ _ _ _ => exact ih fr (hin.le (by omega)) hfr
       | rtCall _ _ _ _ => exact ih fr (hin.le (by omega)) hfr
