@@ -199,7 +199,7 @@ theorem callApplyCaughtRow_badarg {xt : FullSsa.ExceptionTarget}
     (bad : ∀ a f, ¬ (vm = .atom a ∧ vf = .atom f)) :
     ∃ tr σ', FullSsa.step X.runtime X.code σ = .next tr σ' ∧
       σ'.frame.point.pc = xt.handler.target ∧
-      σ'.frame.caught = some (xt.handler, BeamcProofs.RouteB.Checker.ApplyMfaRaise.badarg) ∧
+      σ'.frame.caught = some (xt.handler, ⟨.error, .atom atomBadarg, .nil⟩) ∧
       σ'.frame.handlers = [] ∧
       σ'.stack = σ.stack ∧
       eraseInternalEvents tr = [] := by
@@ -208,7 +208,7 @@ theorem callApplyCaughtRow_badarg {xt : FullSsa.ExceptionTarget}
   have hstep_eq : FullSsa.step X.runtime X.code σ =
       .next (σh.charge X.runtime 1).1
         { frame := { σ.frame with point := { σ.frame.point with pc := xt.handler.target },
-                                  handlers := [], caught := some (xt.handler, BeamcProofs.RouteB.Checker.ApplyMfaRaise.badarg) },
+                                  handlers := [], caught := some (xt.handler, ⟨.error, .atom atomBadarg, .nil⟩) },
           stack := σ.stack,
           process := (σh.charge X.runtime 1).2.process } := by
     rw [callApplyCaughtRow_step row md het clean]
@@ -249,7 +249,6 @@ theorem callApplyCaughtRow_ends_from {m₀ f₀ : Nat} {xt : FullSsa.ExceptionTa
       BeamcProofs.RouteB.Checker.ApplyUnwrapRow.invokeExport_unwrapped, raises]
     simp only [State.raise, State.charge, Spec.charge, unwind, finishCaughtCall, TracedStep.prepend,
       σh, List.map_nil, List.nil_append, List.append_nil]
-    rfl
   refine ⟨_, _, hstep_eq, rfl, rfl, rfl, rfl, ?_⟩
   rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append,
     BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, hch, hev]
