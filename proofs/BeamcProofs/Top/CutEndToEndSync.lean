@@ -3497,18 +3497,18 @@ theorem enterLocalFun_drain
     s'.process.world = s.process.world := by
   unfold FullMachine.enterLocalFun at hnext ⊢
   by_cases hlen : args.length ≠ arity
-  · simp only [hlen, ↓reduceIte, FullMachine.State.raise] at hnext ⊢
+  · simp only [hlen, ↓reduceIte, FullMachine.State.raise, drainState] at hnext ⊢
     exact unwind_drain hnext
   · simp only [hlen, ↓reduceIte] at hnext ⊢
     cases hf : funs modAtom index with
-    | none => simp only [hf, FullMachine.State.raise] at hnext ⊢; exact unwind_drain hnext
+    | none => simp only [hf, FullMachine.State.raise, drainState] at hnext ⊢; exact unwind_drain hnext
     | some entry =>
       simp only [hf] at hnext ⊢
       by_cases hsig : entry.signature = ⟨arity, captures.length⟩
       · simp only [hsig, ↓reduceIte, FullMachine.enterCall, drainState] at hnext ⊢
         cases mode <;> simp only [TracedStep.next.injEq] at hnext ⊢ <;>
           obtain ⟨rfl, rfl⟩ := hnext <;> exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
-      · simp only [hsig, ↓reduceIte, FullMachine.State.raise] at hnext ⊢
+      · simp only [hsig, ↓reduceIte, FullMachine.State.raise, drainState] at hnext ⊢
         exact unwind_drain hnext
 
 /-- `FullMachine.invokeExport` (covering `callExt`, `apply`, and `callFun` export dispatch)
@@ -3544,7 +3544,8 @@ theorem invokeExport_drain_of_bif
       let c := s.charge runtime cost
       have hcd : (drainState s pending w').charge runtime cost = (c.1, drainState c.2 pending w') := by
         simp [c, FullMachine.State.charge, drainState]
-      rw [hcd]
+      rw [show ((drainState s pending w').charge runtime cost).1 = c.1 from congrArg Prod.fst hcd,
+          show ((drainState s pending w').charge runtime cost).2 = drainState c.2 pending w' from congrArg Prod.snd hcd]
       cases hi : FullMachine.invokeResolved runtime exports c.2 m f xs mode with
       | next iev is =>
         rw [hi] at hnext
@@ -3564,7 +3565,8 @@ theorem invokeExport_drain_of_bif
       let c := s.charge runtime cost
       have hcd : (drainState s pending w').charge runtime cost = (c.1, drainState c.2 pending w') := by
         simp [c, FullMachine.State.charge, drainState]
-      rw [hcd]
+      rw [show ((drainState s pending w').charge runtime cost).1 = c.1 from congrArg Prod.fst hcd,
+          show ((drainState s pending w').charge runtime cost).2 = drainState c.2 pending w' from congrArg Prod.snd hcd]
       cases hl : FullMachine.enterLocalFun runtime funs c.2 funVal m index arity captures xs mode with
       | next lev ls =>
         rw [hl] at hnext
@@ -3583,7 +3585,8 @@ theorem invokeExport_drain_of_bif
       let c := s.charge runtime cost
       have hcd : (drainState s pending w').charge runtime cost = (c.1, drainState c.2 pending w') := by
         simp [c, FullMachine.State.charge, drainState]
-      rw [hcd]
+      rw [show ((drainState s pending w').charge runtime cost).1 = c.1 from congrArg Prod.fst hcd,
+          show ((drainState s pending w').charge runtime cost).2 = drainState c.2 pending w' from congrArg Prod.snd hcd]
       cases hr : c.2.raise exc with
       | next rev rs =>
         rw [hr] at hnext
