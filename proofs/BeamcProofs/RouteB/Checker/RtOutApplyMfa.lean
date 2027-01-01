@@ -1000,7 +1000,7 @@ theorem out_tailApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
         obtain ⟨blk', rws, hb', hbe, hcode⟩ := aRow.code
         rw [aRow.hb] at hb'; cases hb'
         obtain ⟨hlen, -, hback⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockExt_rows hbe
-        have hlt : _ < rws.length := by omega
+        have hlt : blk'.instrs.val.length < rws.length := by omega
         have hrw : rws[blk'.instrs.val.length]? = some (rws[blk'.instrs.val.length]'hlt) := List.getElem?_eq_getElem hlt
         rcases hback _ _ hrw with ⟨i, hi, _⟩ | ⟨_, lowered⟩
         · exact absurd hi (by rw [List.getElem?_eq_none (Nat.le_refl _)]; simp)
@@ -1169,7 +1169,7 @@ theorem out_tailApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
         obtain ⟨blk', rws, hb', hbe, hcode⟩ := aRow.code
         rw [aRow.hb] at hb'; cases hb'
         obtain ⟨hlen, -, hback⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockExt_rows hbe
-        have hlt : _ < rws.length := by omega
+        have hlt : blk'.instrs.val.length < rws.length := by omega
         have hrw : rws[blk'.instrs.val.length]? = some (rws[blk'.instrs.val.length]'hlt) := List.getElem?_eq_getElem hlt
         rcases hback _ _ hrw with ⟨i, hi, _⟩ | ⟨_, lowered⟩
         · exact absurd hi (by rw [List.getElem?_eq_none (Nat.le_refl _)]; simp)
