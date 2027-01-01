@@ -367,13 +367,13 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
     unfold mach_verify.segprod.one_op at h_eq
     obtain ⟨ss, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
     have h_jcc : ∃ r, mach_verify.segprod.jcc cl.pB (P.W g).mf cl.arB cl.pos cl.sp cond l
-        cl.onPath cl.first cl.prev cl.sub = ok (r, cl.pA, cl.arA, cl.firstA, cl.prevA, cl.subA) := by
+        cl.onPath cl.first cl.prev cl.sub = ok (r, cl.pA, cl.arA, cl.first', cl.prev', cl.sub') := by
       have hlen_gt : cl.pB.steps.val.length < cl.pA.steps.val.length := by
         have := (List.getElem?_eq_some_iff.mp hb').1; omega
       split at h_eq
       · obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
         have ep := Result.ok_injective h_eq; simp only [Prod.mk.injEq] at ep
-        obtain ⟨-, rfl, -⟩ := ep; omega
+        obtain ⟨-, hp_eq, -⟩ := ep; rw [← hp_eq] at hlen_gt; omega
       · split at h_eq
         · obtain ⟨i0, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
           split at h_eq
@@ -381,16 +381,16 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
             split at h_eq
             · obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
               have ep := Result.ok_injective h_eq; simp only [Prod.mk.injEq] at ep
-              obtain ⟨-, rfl, -⟩ := ep; omega
+              obtain ⟨-, hp_eq, -⟩ := ep; rw [← hp_eq] at hlen_gt; omega
             · obtain ⟨⟨r, p1, ar1, f1, pv1, sb1⟩, hjcc, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
               have ep := Result.ok_injective h_eq; simp only [Prod.mk.injEq] at ep
-              obtain ⟨-, rfl, rfl, -, rfl, rfl, rfl⟩ := ep; exact ⟨r, hjcc⟩
+              obtain ⟨-, rfl, rfl, -, -, rfl, rfl, rfl⟩ := ep; exact ⟨r, hjcc⟩
           · obtain ⟨⟨r, p1, ar1, f1, pv1, sb1⟩, hjcc, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
             have ep := Result.ok_injective h_eq; simp only [Prod.mk.injEq] at ep
-            obtain ⟨-, rfl, rfl, -, rfl, rfl, rfl⟩ := ep; exact ⟨r, hjcc⟩
+            obtain ⟨-, rfl, rfl, -, -, rfl, rfl, rfl⟩ := ep; exact ⟨r, hjcc⟩
         · obtain ⟨⟨r, p1, ar1, f1, pv1, sb1⟩, hjcc, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
           have ep := Result.ok_injective h_eq; simp only [Prod.mk.injEq] at ep
-          obtain ⟨-, rfl, rfl, -, rfl, rfl, rfl⟩ := ep; exact ⟨r, hjcc⟩
+          obtain ⟨-, rfl, rfl, -, -, rfl, rfl, rfl⟩ := ep; exact ⟨r, hjcc⟩
     obtain ⟨rj, h_eq⟩ := h_jcc
     unfold mach_verify.segprod.jcc at h_eq
     obtain ⟨o_stub, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
@@ -398,8 +398,8 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
     | some sb =>
       -- stub arm: kinds are `[Float, Gc, ...]` or `[Float, Gc, End]`, never `[Branch, Float, End]`
       exfalso
-      obtain ⟨_, -, _, _, _, hl, hk1, -, -⟩ := BeamcProofs.CertCheck.JccSteps.jcc_end cl hop (by omega) hb' hkb'
-      rcases hl with ⟨-, -, _, _, _, rfl | rfl⟩ | ⟨_, -, _, _, _, _, _, rfl⟩
+      obtain ⟨_, l', ks, e, v, hl, hk1, -, -⟩ := BeamcProofs.CertCheck.JccSteps.jcc_end cl hop (by omega) hb' hkb'
+      rcases hl with ⟨-, -, rfl | rfl⟩ | ⟨_, -, -, rfl⟩
       · obtain ⟨m, hm1, hkm⟩ := BeamcProofs.RouteB.Checker.EventTgt.kind_at (by omega : cl.pB.steps.val.length ≤ y.2.2.1.step.val) hb hk1
         have : m = 1 := by omega
         subst this; simp [hkb] at hkm
@@ -413,8 +413,8 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
       obtain ⟨tp, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
       split at h_eq
       · have ep := Result.ok_injective h_eq; simp only [Prod.mk.injEq] at ep
-        obtain ⟨-, rfl, -⟩ := ep
-        have := (List.getElem?_eq_some_iff.mp hb').1; omega
+        obtain ⟨-, hp_eq, -⟩ := ep
+        have := (List.getElem?_eq_some_iff.mp hb').1; rw [← hp_eq] at this; omega
       obtain ⟨⟨p1, mf1, fold⟩, hp1, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
       have hp1_eq : p1 = cl.pB := by
         split at hp1
@@ -433,13 +433,13 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
       split at h_eq
       · obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
         have ep := Result.ok_injective h_eq; simp only [Prod.mk.injEq] at ep
-        obtain ⟨-, rfl, -⟩ := ep
-        have := (List.getElem?_eq_some_iff.mp hb').1; omega
+        obtain ⟨-, hp_eq, -⟩ := ep
+        have := (List.getElem?_eq_some_iff.mp hb').1; rw [← hp_eq] at this; omega
       obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
       obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
-      obtain ⟨⟨_, _⟩, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
       obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
-      obtain ⟨⟨_, _⟩, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
+      obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
+      obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
       obtain ⟨⟨r0, p2⟩, hp2, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
       obtain ⟨cf0, hcf0, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
       rcases BeamcProofs.RouteB.E2.branch_cases hcf0 with ⟨val, rfl, rfl⟩ | ⟨_, rfl, rfl⟩
@@ -535,8 +535,7 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
               omega
             omega)]
           rw [hsetc, hi2_eq, List.getElem?_set_self (by rw [← hi2_eq]; exact hltc)]
-        have hssc_eq : ssc = { kind := .Float, writes := v, next := opt_verify.seg.NONE, alt := opt_verify.seg.NONE,
-            branch_id := opt_verify.seg.NONE } := by
+        have hssc_eq : ssc = { kind := .Float, writes := v, next := opt_verify.seg.NONE, alt := opt_verify.seg.NONE, branch_id := opt_verify.seg.NONE } := by
           rw [← hss_c]
           have h6_get := (BeamcProofs.CertCheck.JccSteps.push_edge_ext hp6).mono.get _ _ (by
             rw [h5s, List.getElem?_append_right (by omega), show y.2.2.1.step.val - p4.steps.val.length = 0 by omega]
