@@ -612,7 +612,7 @@ noncomputable def midHopSyncAt_of_sync
   · intro t s pending w' rel hct hsync
     obtain ⟨agree, srcR, tgtR⟩ := hct s rel
     have hsyncT : SyncStep runtime t.process.pid commutes drainPrefix t.process.world pending w' := by
-      rw [statesAgree_pid_eq agree, statesAgree_world_eq agree]
+      rw [← statesAgree_pid_eq agree, ← statesAgree_world_eq agree]
       exact hsync
     let entry' : rc.Entry (drainState s pending w') (drainState t pending w') :=
       ⟨.drain srcR hsync, pairsSync_drain_agree agree tgtR hsyncT⟩
