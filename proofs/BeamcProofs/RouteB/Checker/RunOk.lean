@@ -219,4 +219,25 @@ theorem Ok.lits {S f V a} {q q' : certcheck_mach.path_check.P} (hl : q'.lits = q
     Ok S f V a q' :=
   Ok.dec hl (Prod.mk.inj ha).2 (NewDec.of_eq (Prod.mk.inj ha).1) h
 
+/-- **`switch_small_range_taken` frame + soundness** (mirrors `jframe_forall'` + `justOk_forall'`):
+an accepted range-taken step grows the arena by word nodes only, keeps `Ok`, and proves the first
+matching `Small(sv)` case in `cases` carries the same `(target, args)` as `cases[a]`. -/
+def SwRangeOk (S : Nat → Prop) (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env) : Prop :=
+  ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (vsym : Std.U32)
+    (cases : Slice BeamcCore.Opt.ssa.SwitchCase) (a : Std.Usize) work ar' work',
+    certcheck_mach.path_check.switch_small_range_taken ar ps px d vsym cases a work = ok (true, ar', work') →
+    ar'.overflow = false → (absArena ar').length < BeamcProofs.SsaSym.NONE →
+    absArena ar <+: absArena ar' ∧ ((absArena ar).WF → (absArena ar').WF) ∧ ar.overflow = false ∧
+    (KidsIn ar' ∧ ArenaWF ar' ∧ LitsIn S ar' → ∀ q, Ok S f V ar q → Ok S f V ar' q) ∧
+    (Ok S f V ar' ps →
+      (BeamcProofs.SsaSym.laneOf f (absArena ar') vsym.val).map BeamcProofs.SsaSym.valTypeCode =
+        some (BeamcProofs.SsaSym.valTypeCode .Term) →
+      ∀ vval, BeamcProofs.SsaSym.denote (absArena ar') V vsym.val = some vval →
+        ∃ sv : Std.I64, vval = .int sv.val ∧
+          ∃ j' : Nat, ∃ hj' : j' < cases.val.length, ∃ ha : a.val < cases.val.length,
+            (cases.val[j']'hj').key = .Small sv ∧
+            (∀ i (hi : i < j'), (cases.val[i]'(Nat.lt_trans hi hj')).key ≠ .Small sv) ∧
+            (cases.val[j']'hj').target = (cases.val[a.val]'ha).target ∧
+            (cases.val[j']'hj').args = (cases.val[a.val]'ha).args)
+
 end BeamcProofs.RouteB.Cut.Word

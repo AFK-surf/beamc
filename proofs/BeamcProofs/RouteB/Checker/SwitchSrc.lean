@@ -146,7 +146,7 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
     (justOkF : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
       certcheck_mach.path_check.justifies ar ps px d node holds w = ok (false, ar', w') →
       ar'.overflow = false → KidsIn ar' ∧ ArenaWF ar' ∧ LitsIn S ar' → ∀ q, Ok S f E ar q → Ok S f E ar' q)
-    (just : JustifiesFails E (Ok S f E)) (fin : FinUnder S ar') (okA : Ok S f E ar ps)
+    (just : JustifiesFails E (Ok S f E)) (swr : SwRangeOk S f E) (fin : FinUnder S ar') (okA : Ok S f E ar ps)
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s) (rf : RawFlow f) :
     ∃ s' tr, BeamcProofs.Top.resumeStep (FullSsa.step runtime code) s = .next tr s' ∧
       eraseInternalEvents tr = [] ∧
@@ -176,7 +176,7 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
       have ilt := (env.1 v i hv hn).1
       exact ⟨Nat.lt_of_lt_of_le ilt p01.length_le, by rw [laneOf_prefix p01 ilt]; exact env.2.2.2.1 v i hv hn⟩
   obtain ⟨okE, wfE, pre1E, ⟨n, dvd, en⟩, a0, vsym, arv, av, alen, hsv, novv, vne, preVE, facts, targs, arL,
-    hsel, wfL, pVL, novL, hea⟩ := ok_src_switch hsw1 nov bound lanes1 envT dsafe jframe jframeF justOk justOkF just fin ok1
+    hsel, wfL, pVL, novL, hea⟩ := ok_src_switch hsw1 nov bound lanes1 envT dsafe jframe jframeF justOk justOkF just swr fin ok1
   subst en
   simp only [BeamcProofs.Ssa.deref_val] at facts hsel alen
   have bound1 : (absArena ar1).length < NONE := by have := pre1E.length_le; omega
@@ -222,14 +222,9 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
   rw [exec_lowerSelect runtime code s _ _ _ _ vval read] at hstep
   have dv : denote (absArena arv) E vsym.val = some vval := by rw [vden, hvval]
   obtain ⟨ndec, facts⟩ := facts vval dv
-  -- the select picks case `a0` (or the fallback)
+  -- the select picks case `a0` (or the fallback), or in the contiguous-`Small` range case
+  -- picks the first matching case `j'` whose `(target, args)` equals `cases[a0]`
   obtain ⟨llen, lget⟩ := mapM_get hlow
-  have sel := select_matches (selectKind kind) vval fallback lowered a0.val (fun j hj hja => by
-    have hc : j < cases.val.length := by omega
-    obtain ⟨e', -, heq⟩ := Option.map_eq_some_iff.mp (lget j hc hj)
-    rw [← heq]
-    exact facts j hja hc)
-  rw [sel] at hstep
   have tok : BeamcProofs.Ssa.TermOK f blk.term := by
     have hbl : b.val < f.blocks.val.length := (List.getElem?_eq_some_iff.mp hb).1
     have eb : f.blocks.val[b.val] = blk := by
@@ -238,30 +233,61 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
     rwa [eb] at this
   rw [hsw] at tok
   obtain ⟨tcases, tdflt⟩ := tok
-  obtain ⟨e, he, hse, domT, eok, hargs, harm⟩ : ∃ e, edge f base entry t targs.val = some e ∧
-      (if h : a0.val < lowered.length then (lowered[a0.val]'h).2 else fallback) = e ∧
+  have pick_edge : ∃ e, edge f base entry t targs.val = some e ∧
+      selectDestination (selectKind kind) vval lowered fallback = e ∧
       (∀ u ∈ targs.val, DefDominates f u (b.val, blk.instrs.val.length)) ∧
       BeamcProofs.Ssa.EdgeOK f t targs.val ∧ EdgeArgs blk.term t targs.val ∧
       t.val ∈ BeamcProofs.Opt.Extracted.MergeBlocksPreds.armTargets blk.term := by
     rw [hsw, BeamcProofs.Opt.Extracted.MergeBlocksPreds.armTargets]
-    rcases hsel with ⟨hlt, rfl, rfl⟩ | ⟨hge, rfl, rfl⟩
-    · have hl2 : a0.val < lowered.length := by omega
-      obtain ⟨e', he', heq⟩ := Option.map_eq_some_iff.mp (lget a0.val hlt hl2)
-      refine ⟨e', by simpa [BeamcProofs.Ssa.deref_val] using he', by rw [dif_pos hl2, ← heq], ?_, ?_, ?_, ?_⟩
-      · intro u hu'
-        refine dom u (List.mem_cons_of_mem _ (List.mem_append_left _ (List.mem_flatMap.mpr
-          ⟨_, List.getElem_mem hlt, by simpa [BeamcProofs.Ssa.deref_val] using hu'⟩)))
-      · simpa [BeamcProofs.Ssa.deref_val] using tcases _ (List.getElem_mem hlt)
-      · exact .inr ⟨_, List.getElem_mem hlt, rfl, by simp [BeamcProofs.Ssa.deref_val]⟩
-      · simp only [BeamcProofs.Ssa.termTargets, List.map_append, List.map_map, List.mem_append]
-        exact .inl (List.mem_map.mpr ⟨_, List.getElem_mem hlt, rfl⟩)
-    · refine ⟨fallback, by simpa [BeamcProofs.Ssa.deref_val] using hfb, by rw [dif_neg (by omega)], ?_, ?_, ?_, ?_⟩
-      · intro u hu'
-        exact dom u (List.mem_cons_of_mem _ (List.mem_append_right _
-          (by simpa [BeamcProofs.Ssa.deref_val] using hu')))
-      · simpa [BeamcProofs.Ssa.deref_val] using tdflt
-      · exact .inl ⟨rfl, by simp [BeamcProofs.Ssa.deref_val]⟩
-      · simp [BeamcProofs.Ssa.termTargets]
+    rcases facts with facts | ⟨ha0, j', hj', hm, hnone, htgt, hargs_eq⟩
+    · have sel := select_matches (selectKind kind) vval fallback lowered a0.val (fun j hj hja => by
+        have hc : j < cases.val.length := by omega
+        obtain ⟨e', -, heq⟩ := Option.map_eq_some_iff.mp (lget j hc hj)
+        rw [← heq]
+        exact facts j hja hc)
+      rw [sel]
+      rcases hsel with ⟨hlt, rfl, rfl⟩ | ⟨hge, rfl, rfl⟩
+      · have hl2 : a0.val < lowered.length := by omega
+        obtain ⟨e', he', heq⟩ := Option.map_eq_some_iff.mp (lget a0.val hlt hl2)
+        refine ⟨e', by simpa [BeamcProofs.Ssa.deref_val] using he', by rw [dif_pos hl2, ← heq], ?_, ?_, ?_, ?_⟩
+        · intro u hu'
+          refine dom u (List.mem_cons_of_mem _ (List.mem_append_left _ (List.mem_flatMap.mpr
+            ⟨_, List.getElem_mem hlt, by simpa [BeamcProofs.Ssa.deref_val] using hu'⟩)))
+        · simpa [BeamcProofs.Ssa.deref_val] using tcases _ (List.getElem_mem hlt)
+        · exact .inr ⟨_, List.getElem_mem hlt, rfl, by simp [BeamcProofs.Ssa.deref_val]⟩
+        · simp only [BeamcProofs.Ssa.termTargets, List.map_append, List.map_map, List.mem_append]
+          exact .inl (List.mem_map.mpr ⟨_, List.getElem_mem hlt, rfl⟩)
+      · refine ⟨fallback, by simpa [BeamcProofs.Ssa.deref_val] using hfb, by rw [dif_neg (by omega)], ?_, ?_, ?_, ?_⟩
+        · intro u hu'
+          exact dom u (List.mem_cons_of_mem _ (List.mem_append_right _
+            (by simpa [BeamcProofs.Ssa.deref_val] using hu')))
+        · simpa [BeamcProofs.Ssa.deref_val] using tdflt
+        · exact .inl ⟨rfl, by simp [BeamcProofs.Ssa.deref_val]⟩
+        · simp [BeamcProofs.Ssa.termTargets]
+    · have sel := select_matches (selectKind kind) vval fallback lowered j' (fun j hj hja => by
+        have hc : j < cases.val.length := by omega
+        obtain ⟨e', -, heq⟩ := Option.map_eq_some_iff.mp (lget j hc hj)
+        rw [← heq]
+        by_cases heq_j : j = j'
+        · subst heq_j; simp [hm]
+        · have hlt_j : j < j' := by omega
+          simp [hnone j hlt_j, heq_j])
+      rw [sel]
+      have hl_j : j' < lowered.length := by omega
+      obtain ⟨e', he', heq⟩ := Option.map_eq_some_iff.mp (lget j' hj' hl_j)
+      rcases hsel with ⟨hlt, rfl, rfl⟩ | ⟨hge, rfl, rfl⟩
+      · have he_t : edge f base entry (cases.val[a0.val]'hlt).target (alloc.vec.Vec.deref (cases.val[a0.val]'hlt).args).val = some e' := by
+          rw [← htgt, ← hargs_eq]; simpa [BeamcProofs.Ssa.deref_val] using he'
+        refine ⟨e', by simpa [BeamcProofs.Ssa.deref_val] using he_t, by rw [dif_pos hl_j, ← heq], ?_, ?_, ?_, ?_⟩
+        · intro u hu'
+          refine dom u (List.mem_cons_of_mem _ (List.mem_append_left _ (List.mem_flatMap.mpr
+            ⟨_, List.getElem_mem hlt, by simpa [BeamcProofs.Ssa.deref_val] using hu'⟩)))
+        · simpa [BeamcProofs.Ssa.deref_val] using tcases _ (List.getElem_mem hlt)
+        · exact .inr ⟨_, List.getElem_mem hlt, rfl, by simp [BeamcProofs.Ssa.deref_val]⟩
+        · simp only [BeamcProofs.Ssa.termTargets, List.map_append, List.map_map, List.mem_append]
+          exact .inl (List.mem_map.mpr ⟨_, List.getElem_mem hlt, rfl⟩)
+      · omega
+  obtain ⟨e, he, hse, domT, eok, hargs, harm⟩ := pick_edge
   rw [hse] at hstep
   -- the edge's arguments
   have envL : EnvDenote (absArena arL) E f entry {ps with next_dec := n, decided := dvd} s.frame.regs

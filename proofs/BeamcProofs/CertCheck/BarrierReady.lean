@@ -380,17 +380,17 @@ private theorem src_switch_readable {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       rw [← e.2.1]; exact I1
     | some d =>
       obtain ⟨⟨jj, a4, w4⟩, -, hmid⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hmid
-      obtain ⟨⟨p4, b4⟩, hp4, hmid⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hmid
-      have e := Result.ok_injective hmid
-      simp only [Prod.mk.injEq] at e
-      rw [← e.2.1]
       cases jj
-      · have e4 := Result.ok_injective (BeamcProofs.SsaSym.Ext.iteB_f (c := false) rfl hp4)
-        rw [← (Prod.mk.inj e4).1]; exact I1
-      · replace hp4 := BeamcProofs.SsaSym.Ext.iteB_t (c := true) rfl hp4
-        obtain ⟨dv, -, hp4⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hp4
-        have e4 := Result.ok_injective hp4
-        rw [← (Prod.mk.inj e4).1]; exact I1
+      · simp only [Bool.false_eq_true, ↓reduceIte] at hmid
+        obtain ⟨⟨a5, w5, b5⟩, -, hmid⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hmid
+        have e := Result.ok_injective hmid
+        simp only [Prod.mk.injEq] at e
+        rw [← e.2.1]; exact I1
+      · simp only [↓reduceIte] at hmid
+        obtain ⟨dv, -, hmid⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hmid
+        have e := Result.ok_injective hmid
+        simp only [Prod.mk.injEq] at e
+        rw [← e.2.1]; exact I1
   · rintro ⟨n1, t1, f1, o1, p1, w1, k1, j1⟩ r I1 step
     dsimp only at step
     unfold certcheck_mach.path_check.src_switch_loop.body at step

@@ -8652,14 +8652,301 @@ mod path_check {
         }
     }
 
+    /// Extract `(lo, hi)` if `lit` (with polarity `pol`) says
+    /// `(w - lo <=_u span) == want` with `lo & 0xF == 0xF`, `span & 0xF == 0`,
+    /// and no unsigned wrap (`span <= u64::MAX - lo`).
+    #[allow(clippy::question_mark)]
+    fn small_range_lit(ar: &Arena, w: u32, lit: u32, pol: bool, want: bool) -> Option<(u64, u64)> {
+        let (x, span) = match lit_vs_imm(ar, lit) {
+            Some(p) => p,
+            None => return None,
+        };
+        let lo = match ar.get(x) {
+            Node::Sub(a, b) if a == w => match ar.imm_of(b) {
+                Some(v) => v,
+                None => return None,
+            },
+            Node::Add(a, b) if a == w => match ar.imm_of(b) {
+                Some(v) => 0u64.wrapping_sub(v),
+                None => return None,
+            },
+            Node::Add(a, b) if b == w => match ar.imm_of(a) {
+                Some(v) => 0u64.wrapping_sub(v),
+                None => return None,
+            },
+            _ => return None,
+        };
+        if (lo & 0xF) != 0xF || (span & 0xF) != 0 {
+            return None;
+        }
+        if span > u64::MAX - lo {
+            return None;
+        }
+        let hi = lo + span;
+        let c = match ar.get(lit) {
+            Node::SetCC(c, _, _) => c,
+            _ => return None,
+        };
+        let ule_cc = cond_code(Cond::Ule);
+        let ugt_cc = cond_code(Cond::Ugt);
+        let is_ule = if c == ule_cc {
+            pol
+        } else if c == ugt_cc {
+            if pol { false } else { true }
+        } else {
+            false
+        };
+        let is_ugt = if c == ugt_cc {
+            pol
+        } else if c == ule_cc {
+            if pol { false } else { true }
+        } else {
+            false
+        };
+        if (want && is_ule) || (!want && is_ugt) {
+            Some((lo, hi))
+        } else {
+            None
+        }
+    }
+
+    /// Tag-guard exclusion: if `lit` (with polarity `pol`) says `(w & m) != k`
+    /// and `(c & m) == k`, then `w != c`.
+    fn exact_eq_tag_excl(ar: &Arena, w: u32, c: u64, lit: u32, pol: bool) -> bool {
+        let (x, k) = match lit_vs_imm(ar, lit) {
+            Some(p) => p,
+            None => return false,
+        };
+        let m = match ar.get(x) {
+            Node::And(a, b) if a == w => match ar.imm_of(b) {
+                Some(m) => m,
+                None => return false,
+            },
+            Node::And(a, b) if b == w => match ar.imm_of(a) {
+                Some(m) => m,
+                None => return false,
+            },
+            _ => return false,
+        };
+        let cc = match ar.get(lit) {
+            Node::SetCC(cc, _, _) => cc,
+            _ => return false,
+        };
+        let ne_cc = cond_code(Cond::Ne);
+        let eq_cc = cond_code(Cond::Eq);
+        let ne = if cc == ne_cc {
+            pol
+        } else if cc == eq_cc {
+            if pol { false } else { true }
+        } else {
+            false
+        };
+        ne && (c & m) == k
+    }
+
+    /// Range exclusion: if `lit` says `w` is outside `[lo..hi]` (`want = false`) and
+    /// `c` is in `[lo..hi]`, or `lit` says `w` is inside `[lo..hi]` (`want = true`) and
+    /// `c` is outside `[lo..hi]`, then `w != c`.
+    fn exact_eq_range_excl(ar: &Arena, w: u32, c: u64, lit: u32, pol: bool) -> bool {
+        if let Some((lo, hi)) = small_range_lit(ar, w, lit, pol, false) {
+            if c >= lo && c <= hi {
+                return true;
+            }
+        }
+        if let Some((lo, hi)) = small_range_lit(ar, w, lit, pol, true) {
+            if c < lo || c > hi {
+                return true;
+            }
+        }
+        false
+    }
+
     /// `W_EXACT_EQ_IMM`: `=:=` / `=/=` against an immediate constant word is word equality. The
     /// constant must carry an immediate primary tag (`c & 3 == 3`): "different words ⇒ not `=:=`"
     /// fails for a pointer-tagged constant (two boxed terms can be equal at different addresses).
+    /// Also accepts tag-guard exclusion (`(w & m) != k ∧ (c & m) == k ⇒ w != c`) and contiguous
+    /// `Small` range exclusion (`(w - lo) >_u span ⇒ w != c` for `c ∈ [lo..hi]`, and dual).
     fn exact_eq_imm_rule(ar: &mut Arena, op: u16, wa: u32, wb: u32, lit: u32, pol: bool, holds: bool) -> bool {
         let eq = op == OP_CMP;
         let ne = op == OP_CMP + 1;
-        let imm = immediate_imm(ar, wa) || (wb != NONE && immediate_imm(ar, wb));
-        (eq || ne) && imm && lit_says(ar, lit, pol, cond_code(Cond::Eq), wa, wb, if eq { holds } else { !holds })
+        if !(eq || ne) {
+            return false;
+        }
+        let imm_a = immediate_imm(ar, wa);
+        let imm_b = wb != NONE && immediate_imm(ar, wb);
+        if !(imm_a || imm_b) {
+            return false;
+        }
+        let want_eq = if eq {
+            holds
+        } else if holds {
+            false
+        } else {
+            true
+        };
+        if lit_says(ar, lit, pol, cond_code(Cond::Eq), wa, wb, want_eq) {
+            return true;
+        }
+        if !want_eq && wb != NONE {
+            let (w, c) = if imm_b {
+                match ar.imm_of(wb) {
+                    Some(v) => (wa, v),
+                    None => return false,
+                }
+            } else {
+                match ar.imm_of(wa) {
+                    Some(v) => (wb, v),
+                    None => return false,
+                }
+            };
+            if exact_eq_tag_excl(ar, w, c, lit, pol) || exact_eq_range_excl(ar, w, c, lit, pol) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Value of a `SwitchKey::Small` taken by value (Aeneas refuses matching an enum place
+    /// `cases[i].key` directly inside loops or helper bodies).
+    fn small_key_of(key: crate::ssa::SwitchKey) -> Option<i64> {
+        match key {
+            crate::ssa::SwitchKey::Small(k) => Some(k),
+            crate::ssa::SwitchKey::Atom(_) => None,
+        }
+    }
+
+    /// True iff `key` is `SwitchKey::Small(sv)` (taken by value, no `Option`/`PartialEq`).
+    fn small_key_eq(key: crate::ssa::SwitchKey, sv: i64) -> bool {
+        match key {
+            crate::ssa::SwitchKey::Small(k) => k == sv,
+            crate::ssa::SwitchKey::Atom(_) => false,
+        }
+    }
+
+    /// Compare two `ValId` slices without relying on `PartialEq` trait borrows in Aeneas loops.
+    fn val_ids_eq(a: &[ValId], b: &[ValId]) -> bool {
+        if a.len() != b.len() {
+            return false;
+        }
+        let mut same = true;
+        let mut i = 0;
+        while i < a.len() && same {
+            if a[i].0 != b[i].0 {
+                same = false;
+            }
+            i += 1;
+        }
+        same
+    }
+
+    /// True iff `c` has key `Small(sv)` and the exact same `(target, args)`.
+    fn switch_case_matches(
+        c: &crate::ssa::SwitchCase,
+        sv: i64,
+        tgt: crate::ssa::BlockId,
+        args: &[ValId],
+    ) -> bool {
+        if !small_key_eq(c.key, sv) {
+            return false;
+        }
+        if c.target.0 != tgt.0 {
+            return false;
+        }
+        val_ids_eq(&c.args, args)
+    }
+
+    /// True iff the first case in `cases` with key `Small(sv)` has the exact same `(target, args)`.
+    fn small_case_same_edge(
+        cases: &[crate::ssa::SwitchCase],
+        sv: i64,
+        tgt: crate::ssa::BlockId,
+        args: &[ValId],
+    ) -> bool {
+        let mut found = false;
+        let mut same = false;
+        let mut i = 0;
+        while i < cases.len() && !found {
+            same = switch_case_matches(&cases[i], sv, tgt, args);
+            found = small_key_eq(cases[i].key, sv);
+            i += 1;
+        }
+        same
+    }
+
+    /// When a contiguous `Small` run in `Switch Exact` lowers to `(w - lo) <=_u span`,
+    /// soundness requires:
+    /// 1. `pre` establishes `is_small(w)` (`(w & 0xF) == 0xF`),
+    /// 2. `lit` says `lo <= w <= hi` with `lo & 0xF == 0xF`, `hi & 0xF == 0xF`, no wrap,
+    /// 3. `cases[a]` is `Small(k)` with `encode_small(k) ∈ [lo..hi]`,
+    /// 4. every `Small` value `lo + 16*t <= hi` matches a case with the same `(target, args)`.
+    #[allow(clippy::too_many_arguments, clippy::if_same_then_else)]
+    fn switch_small_range_taken(
+        ar: &mut Arena,
+        ps: &P,
+        px: &crate::certfmt::PathExt,
+        d: Decision,
+        v: u32,
+        cases: &[crate::ssa::SwitchCase],
+        a: usize,
+        work: &mut u64,
+    ) -> bool {
+        let k = match small_key_of(cases[a].key) {
+            Some(k) => k,
+            None => return false,
+        };
+        let (step, rule, first, count) = match d {
+            Decision::FromTgtWord { step, rule, first, count } => (step, rule, first, count),
+            _ => return false,
+        };
+        if rule != W_EXACT_EQ_IMM {
+            return false;
+        }
+        let (lit, pol, ep) = match lit_ep_of(ps, step) {
+            Some(x) => x,
+            None => return false,
+        };
+        if !before_next_bar(ps, ep) {
+            return false;
+        }
+        let pre = match premises(ps, px, first, count, ep) {
+            Some(p) => p,
+            None => return false,
+        };
+        let now = lits_at(ps, ep);
+        let alive = alive_at(ps, ep);
+        let w = wexpand(ar, &now, &alive, v, ep, work);
+        if w == NONE || !is_small(ar, &pre, w) {
+            return false;
+        }
+        let (lo, hi) = match small_range_lit(ar, w, lit, pol, true) {
+            Some(p) => p,
+            None => return false,
+        };
+        let enc_k = match crate::abi::encode_small(k) {
+            Some(x) => x,
+            None => return false,
+        };
+        if enc_k < lo || enc_k > hi {
+            return false;
+        }
+        let tgt = cases[a].target;
+        let args = &cases[a].args;
+        let mut cur = lo;
+        let mut ok = true;
+        let mut done = false;
+        while ok && !done && cur <= hi {
+            let sv = (cur as i64) >> 4;
+            if crate::abi::encode_small(sv) != Some(cur) {
+                ok = false;
+            } else if !small_case_same_edge(cases, sv, tgt, args) {
+                ok = false;
+            } else if hi - cur < 16 {
+                done = true;
+            } else {
+                cur += 16;
+            }
+        }
+        ok
     }
 
     /// Is `w` a constant word with an immediate primary tag (`Imm(c)`, `c & 3 == 3`)?
@@ -10417,6 +10704,8 @@ mod path_check {
                     Some(d) => {
                         if justifies(ar, ps, px, d, cond, j == a, work) {
                             ps.decided.push((cond, j == a));
+                        } else if !ta && j == a && switch_small_range_taken(ar, ps, px, d, v, cases, a, work) {
+                            // Contiguous Small run sharing (target, args) under is_small(w).
                         } else {
                             ok = false;
                         }

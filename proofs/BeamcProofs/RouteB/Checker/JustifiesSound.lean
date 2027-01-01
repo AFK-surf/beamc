@@ -1,5 +1,6 @@
 import BeamcProofs.RouteB.Checker.JustifiesOk
 import BeamcProofs.RouteB.Checker.SideOf
+import BeamcProofs.RouteB.Checker.SrcFrame
 import BeamcProofs.RouteB.Checker.WordRulesAll
 import BeamcProofs.RouteB.Derive.DeriveSound
 
@@ -353,5 +354,771 @@ theorem justifiesFails_ok {S : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction}
       count node holds w ar' w' lit pol ep f V E ρ h nov ho r.path r.epoch r.sem r.entries awf hsome
       dec r.facts).denote_eq r.sem
   | _ => simp at h
+
+/-! ## Contiguous `Small` range in `Switch Exact` (`switch_small_range_taken`) -/
+
+private theorem small_key_eq_iff {key : BeamcCore.Opt.ssa.SwitchKey} {sv : Std.I64} :
+    certcheck_mach.path_check.small_key_eq key sv = ok true ↔ key = .Small sv := by
+  unfold certcheck_mach.path_check.small_key_eq
+  cases key with
+  | Small k =>
+    constructor
+    · intro h; congr; exact of_decide_eq_true (Result.ok_injective h)
+    · intro h; cases h; simp
+  | Atom _ =>
+    constructor
+    · intro h; exact (Bool.false_ne_true (Result.ok_injective h)).elim
+    · intro h; cases h
+
+private theorem val_ids_eq_loop_spec {a b : Slice BeamcCore.Opt.ssa.ValId}
+    (hlen : a.val.length = b.val.length) :
+    ∀ (same : Bool) (i : Std.Usize),
+      (same = true → i.val ≤ a.val.length ∧
+        ∀ k (hk : k < i.val) (ha : k < a.val.length) (hb : k < b.val.length), a.val[k]'ha = b.val[k]'hb) →
+      certcheck_mach.path_check.val_ids_eq_loop a b same i = ok true →
+      a.val = b.val := by
+  intro same i inv h
+  unfold certcheck_mach.path_check.val_ids_eq_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun q : Bool × Std.Usize =>
+      q.1 = true → q.2.val ≤ a.val.length ∧
+      ∀ k (hk : k < q.2.val) (ha : k < a.val.length) (hb : k < b.val.length), a.val[k]'ha = b.val[k]'hb)
+    (fun r : Bool => r = true → a.val = b.val)
+    ?_ ?_ _ _ inv h rfl
+  · rintro ⟨sm, idx⟩ ⟨sm', idx'⟩ inv1 hb hsm'
+    unfold certcheck_mach.path_check.val_ids_eq_loop.body at hb
+    dsimp only at hb inv1 hsm' ⊢
+    cases sm
+    · split at hb
+      · simp only [Bool.false_eq_true, ↓reduceIte] at hb
+        have := Result.ok_injective hb; simp at this
+      · have := Result.ok_injective hb; simp at this
+    · obtain ⟨hle, hpre⟩ := inv1 rfl
+      split at hb
+      · rename_i hlt
+        simp only [↓reduceIte] at hb
+        obtain ⟨vi, hvi, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+        obtain ⟨vi1, hvi1, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+        obtain ⟨sm1, hsm1, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+        obtain ⟨idx1, hidx1, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+        have e := Result.ok_injective hb
+        simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl⟩ := e
+        have hidx_val : idx1.val = idx.val + 1 := by
+          have := UScalar.add_equiv idx 1#usize; rw [hidx1] at this; exact this.2.1
+        refine ⟨by have : idx.val < a.val.length := hlt; omega, fun k hk ha hb => ?_⟩
+        by_cases hkl : k < idx.val
+        · exact hpre k hkl ha hb
+        · have hk_eq : k = idx.val := by omega
+          subst hk_eq
+          have hv_eq : vi = vi1 := by
+            split at hsm1
+            · rw [hsm'] at hsm1; exact (Bool.false_ne_true (Result.ok_injective hsm1)).elim
+            · rename_i hne; exact UScalar.eq_of_val_eq (by simpa using hne)
+          have ha_el : a.val[idx.val]'ha = vi := by
+            unfold Slice.index_usize at hvi; simp [List.getElem?_eq_getElem hlt] at hvi; exact hvi
+          have hb_el : b.val[idx.val]'hb = vi1 := by
+            unfold Slice.index_usize at hvi1; simp [List.getElem?_eq_getElem (by omega)] at hvi1; exact hvi1
+          rw [ha_el, hb_el, hv_eq]
+      · have := Result.ok_injective hb; simp at this
+  · rintro ⟨sm, idx⟩ r inv1 hb rfl
+    unfold certcheck_mach.path_check.val_ids_eq_loop.body at hb
+    dsimp only at hb inv1
+    cases sm
+    · split at hb
+      · simp only [Bool.false_eq_true, ↓reduceIte] at hb
+        have := Result.ok_injective hb; cases this
+      · have := Result.ok_injective hb; cases this
+    · obtain ⟨hle, hpre⟩ := inv1 rfl
+      split at hb
+      · simp only [↓reduceIte] at hb
+        obtain ⟨vi, hvi, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+        obtain ⟨vi1, hvi1, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+        obtain ⟨sm1, hsm1, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+        obtain ⟨idx1, hidx1, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+        have := Result.ok_injective hb; simp at this
+      · rename_i hge
+        have : idx.val = a.val.length := by have : ¬ idx.val < a.val.length := hge; omega
+        exact List.ext_getElem hlen (fun k hk1 hk2 => hpre k (by omega) hk1 hk2)
+
+private theorem val_ids_eq_iff {a b : Slice BeamcCore.Opt.ssa.ValId} :
+    certcheck_mach.path_check.val_ids_eq a b = ok true → a.val = b.val := by
+  intro h
+  unfold certcheck_mach.path_check.val_ids_eq at h
+  dsimp only at h
+  split at h
+  · exact (Bool.false_ne_true (Result.ok_injective h)).elim
+  · rename_i hlen
+    have hle : a.val.length = b.val.length := by simpa [Slice.len] using hlen
+    exact val_ids_eq_loop_spec hle true 0#usize (fun _ => ⟨Nat.zero_le _, fun k hk => by simp at hk⟩) h
+
+private theorem switch_case_matches_imp {c : BeamcCore.Opt.ssa.SwitchCase} {sv : Std.I64}
+    {tgt : BeamcCore.Opt.ssa.BlockId} {args : Slice BeamcCore.Opt.ssa.ValId}
+    (h : certcheck_mach.path_check.switch_case_matches c sv tgt args = ok true) :
+    c.key = .Small sv ∧ c.target = tgt ∧ c.args.val = args.val := by
+  unfold certcheck_mach.path_check.switch_case_matches at h
+  obtain ⟨bk, hbk, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases bk
+  · exact (Bool.false_ne_true (Result.ok_injective h)).elim
+  · have hkey : c.key = .Small sv := small_key_eq_iff.mp hbk
+    simp only [↓reduceIte] at h
+    split at h
+    · exact (Bool.false_ne_true (Result.ok_injective h)).elim
+    · rename_i ht
+      have htgt : c.target = tgt := UScalar.eq_of_val_eq (by simpa using ht)
+      have hargs := val_ids_eq_iff h
+      refine ⟨hkey, htgt, ?_⟩
+      simpa [alloc.vec.Vec.deref, Slice.from_val] using hargs
+
+private theorem small_case_same_edge_spec {cases : Slice BeamcCore.Opt.ssa.SwitchCase} {sv : Std.I64}
+    {tgt : BeamcCore.Opt.ssa.BlockId} {args : Slice BeamcCore.Opt.ssa.ValId}
+    (h : certcheck_mach.path_check.small_case_same_edge cases sv tgt args = ok true) :
+    ∃ j', ∃ hj' : j' < cases.val.length,
+      (cases.val[j']'hj').key = .Small sv ∧
+      (∀ i (hi : i < j'), (cases.val[i]'(Nat.lt_trans hi hj')).key ≠ .Small sv) ∧
+      (cases.val[j']'hj').target = tgt ∧
+      (cases.val[j']'hj').args.val = args.val := by
+  unfold certcheck_mach.path_check.small_case_same_edge certcheck_mach.path_check.small_case_same_edge_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun q : Bool × Bool × Std.Usize =>
+      q.2.2.val ≤ cases.val.length ∧
+      (q.1 = false → ∀ i (hi : i < q.2.2.val) (hc : i < cases.val.length), (cases.val[i]'hc).key ≠ .Small sv) ∧
+      (q.1 = true → q.2.1 = true →
+        ∃ j', ∃ hj' : j' < cases.val.length,
+          (cases.val[j']'hj').key = .Small sv ∧
+          (∀ i (hi : i < j'), (cases.val[i]'(Nat.lt_trans hi hj')).key ≠ .Small sv) ∧
+          (cases.val[j']'hj').target = tgt ∧
+          (cases.val[j']'hj').args.val = args.val) ∧
+      (q.1 = false → q.2.1 = false))
+    (fun r : Bool => r = true →
+      ∃ j', ∃ hj' : j' < cases.val.length,
+        (cases.val[j']'hj').key = .Small sv ∧
+        (∀ i (hi : i < j'), (cases.val[i]'(Nat.lt_trans hi hj')).key ≠ .Small sv) ∧
+        (cases.val[j']'hj').target = tgt ∧
+        (cases.val[j']'hj').args.val = args.val)
+    ?_ ?_ _ _ ?_ h rfl
+  · rintro ⟨fd, sm, idx⟩ ⟨fd', sm', idx'⟩ ⟨hle, hnone, hsome, hfs⟩ hb
+    unfold certcheck_mach.path_check.small_case_same_edge_loop.body at hb
+    dsimp only at hb hle hnone hsome hfs ⊢
+    split at hb
+    · rename_i hlt
+      cases fd
+      · simp only [Bool.false_eq_true, ↓reduceIte] at hb
+        obtain ⟨sc, hsc, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+        obtain ⟨sm1, hsm1, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+        obtain ⟨fd1, hfd1, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+        obtain ⟨idx1, hidx1, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+        have e := Result.ok_injective hb
+        simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl, rfl⟩ := e
+        have hsc_el : cases.val[idx.val]'(by exact hlt) = sc := by
+          unfold Slice.index_usize at hsc; simp [List.getElem?_eq_getElem hlt] at hsc; exact hsc
+        have hidx_val : idx1.val = idx.val + 1 := by
+          have := UScalar.add_equiv idx 1#usize; rw [hidx1] at this; exact this.2.1
+        have hidx_lt : idx.val < cases.val.length := hlt
+        refine ⟨by omega, ?_, ?_, ?_⟩
+        · intro hfd_f i hi hc
+          by_cases hil : i < idx.val
+          · exact hnone rfl i hil hc
+          · have hi_eq : i = idx.val := by omega
+            subst hi_eq
+            have hsc_e : (cases.val[idx.val]'hc) = sc := hsc_el
+            rw [hsc_e]
+            intro hk
+            have : fd1 = true := by
+              rw [small_key_eq_iff.mpr hk] at hfd1; exact (Result.ok_injective hfd1).symm
+            rw [this] at hfd_f; cases hfd_f
+        · intro hfd_t hsm_t
+          obtain ⟨hk, ht, ha⟩ := switch_case_matches_imp (hsm_t ▸ hsm1)
+          exact ⟨idx.val, hidx_lt, hsc_el.symm ▸ hk, fun i hi => hnone rfl i hi (Nat.lt_trans hi hidx_lt),
+            hsc_el.symm ▸ ht, hsc_el.symm ▸ ha⟩
+        · intro hfd_f
+          cases hsm1_v : sm1
+          · rfl
+          · obtain ⟨hk, -, -⟩ := switch_case_matches_imp (hsm1_v ▸ hsm1)
+            have : fd1 = true := by
+              rw [small_key_eq_iff.mpr hk] at hfd1; exact (Result.ok_injective hfd1).symm
+            rw [this] at hfd_f; cases hfd_f
+      · simp only [↓reduceIte] at hb
+        have := Result.ok_injective hb; simp at this
+    · have := Result.ok_injective hb; simp at this
+  · rintro ⟨fd, sm, idx⟩ r ⟨hle, hnone, hsome, hfs⟩ hb rfl
+    unfold certcheck_mach.path_check.small_case_same_edge_loop.body at hb
+    dsimp only at hb hle hnone hsome hfs
+    split at hb
+    · cases fd
+      · simp only [Bool.false_eq_true, ↓reduceIte] at hb
+        obtain ⟨sc, hsc, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+        obtain ⟨sm1, hsm1, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+        obtain ⟨fd1, hfd1, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+        obtain ⟨idx1, hidx1, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+        have := Result.ok_injective hb; simp at this
+      · exact hsome rfl (ControlFlow.done.inj (Result.ok_injective (by simpa only [↓reduceIte] using hb)))
+    · have hr : sm = true := ControlFlow.done.inj (Result.ok_injective hb)
+      cases fd
+      · rw [hfs rfl] at hr; cases hr
+      · exact hsome rfl hr
+  · exact ⟨Nat.zero_le _, fun _ i hi => by simp at hi, fun h => absurd h Bool.false_ne_true, fun _ => rfl⟩
+
+private theorem switch_small_range_taken_loop_spec {cases : Slice BeamcCore.Opt.ssa.SwitchCase}
+    {lo hi : Std.U64} {tgt : BeamcCore.Opt.ssa.BlockId} {args : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    (hlo_tag : lo.bv &&& 15#64 = 15#64) (hsp_tag : (hi.bv - lo.bv) &&& 15#64 = 0#64)
+    (hle_lh : lo.bv ≤ hi.bv)
+    (h : certcheck_mach.path_check.switch_small_range_taken_loop cases hi tgt args lo true false = ok true) :
+    ∀ (u : Std.U64), lo.bv ≤ u.bv → u.bv ≤ hi.bv → u.bv &&& 15#64 = 15#64 →
+      ∃ sv : Std.I64, abi.encode_small sv = ok (some u) ∧
+        ∃ j', ∃ hj' : j' < cases.val.length,
+          (cases.val[j']'hj').key = .Small sv ∧
+          (∀ i (hi : i < j'), (cases.val[i]'(Nat.lt_trans hi hj')).key ≠ .Small sv) ∧
+          (cases.val[j']'hj').target = tgt ∧
+          (cases.val[j']'hj').args.val = args.val := by
+  let Cov (bound : Nat) : Prop :=
+    ∀ (u : Std.U64), lo.val ≤ u.val → u.val < bound → u.bv &&& 15#64 = 15#64 →
+      ∃ sv : Std.I64, abi.encode_small sv = ok (some u) ∧
+        ∃ j', ∃ hj' : j' < cases.val.length,
+          (cases.val[j']'hj').key = .Small sv ∧
+          (∀ i (hi : i < j'), (cases.val[i]'(Nat.lt_trans hi hj')).key ≠ .Small sv) ∧
+          (cases.val[j']'hj').target = tgt ∧
+          (cases.val[j']'hj').args.val = args.val
+  have hrun : Cov (hi.val + 1) := by
+    unfold certcheck_mach.path_check.switch_small_range_taken_loop at h
+    refine BeamcProofs.Opt.Escape.loop_success _
+      (fun q : Std.U64 × Bool × Bool =>
+        q.2.1 = true →
+        q.1.bv &&& 15#64 = 15#64 ∧ lo.val ≤ q.1.val ∧ q.1.val ≤ hi.val ∧
+        (q.2.2 = false → Cov q.1.val) ∧
+        (q.2.2 = true → Cov (hi.val + 1)))
+      (fun r : Bool => r = true → Cov (hi.val + 1))
+      ?_ ?_ _ _ ?_ h rfl
+    · rintro ⟨cur, ok1, done1⟩ ⟨cur', ok1', done1'⟩ inv hb ok1'_t
+      unfold certcheck_mach.path_check.switch_small_range_taken_loop.body at hb
+      dsimp only at hb inv ok1'_t ⊢
+      cases ok1
+      · simp only [Bool.false_eq_true, ↓reduceIte] at hb
+        have := Result.ok_injective hb; simp at this
+      · obtain ⟨hcur_tag, hlo_c, hc_hi, hcov_f, hcov_t⟩ := inv rfl
+        cases done1
+        · simp only [↓reduceIte, Bool.false_eq_true] at hb
+          split at hb
+          · rename_i hcur_le
+            obtain ⟨i_c, hi_c, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+            obtain ⟨sv, hsv, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+            obtain ⟨o_enc, ho_enc, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+            obtain ⟨b_ne, hb_ne, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+            cases b_ne
+            · simp only [Bool.false_eq_true, ↓reduceIte] at hb
+              obtain ⟨b1, hb1, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+              cases b1
+              · simp only [Bool.false_eq_true, ↓reduceIte] at hb
+                have e := Result.ok_injective hb
+                simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+                obtain ⟨_, rfl, _⟩ := e; cases ok1'_t
+              · simp only [↓reduceIte] at hb
+                have henc : abi.encode_small sv = ok (some cur) := by
+                  unfold core.cmp.PartialEq.ne.trait_default core.cmp.PartialEq.ne.default at hb_ne
+                  obtain ⟨eq_b, heq_b, hb_ne⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb_ne
+                  have heq_t : eq_b = true := by
+                    cases eq_b
+                    · exact (Bool.false_ne_true (by simpa using Result.ok_injective hb_ne)).elim
+                    · rfl
+                  subst heq_t
+                  cases o_enc with
+                  | none =>
+                    simp only [core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+                      BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+                      read_discriminant] at heq_b
+                    have := Result.ok_injective heq_b
+                    simp at this
+                  | some w0 =>
+                    have : w0 = cur := of_decide_eq_true (Result.ok_injective (by
+                      simp only [core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+                        BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+                        core.cmp.impls.PartialEqU64.eq, liftFun2] at heq_b
+                      exact heq_b))
+                    rwa [this] at ho_enc
+                obtain ⟨j', hj', hkey, hfirst, htgt, hargs_v⟩ := small_case_same_edge_spec hb1
+                have hargs : (cases.val[j']'hj').args.val = args.val := by
+                  simpa [alloc.vec.Vec.deref, Slice.from_val] using hargs_v
+                have hmod_of : ∀ (x : Std.U64), x.bv &&& 15#64 = 15#64 → x.val % 16 = 15 := by
+                  intro x hx
+                  have := congrArg BitVec.toNat hx
+                  change x.val &&& 15 = 15 at this
+                  rw [show (15 : Nat) = 2^4 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod] at this
+                  exact this
+                have hstep : Cov (cur.val + 16) := fun u hlu huh hut => by
+                  by_cases hlt : u.val < cur.val
+                  · exact hcov_f rfl u hlu hlt hut
+                  · have hu_eq : u = cur := UScalar.eq_of_val_eq (by
+                      have := hmod_of u hut; have := hmod_of cur hcur_tag; omega)
+                    subst hu_eq
+                    exact ⟨sv, henc, j', hj', hkey, hfirst, htgt, hargs⟩
+                obtain ⟨diff, hdiff, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+                have hdiff_val : diff.val = hi.val - cur.val := by
+                  have := UScalar.sub_equiv hi cur; rw [hdiff] at this; have := this.2.1; omega
+                split at hb
+                · rename_i hlast
+                  have e := Result.ok_injective hb
+                  simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+                  obtain ⟨rfl, rfl, rfl⟩ := e
+                  have hhi_mod : hi.val % 16 = 15 := by
+                    have h1 := congrArg BitVec.toNat hsp_tag
+                    have h2 := hmod_of lo hlo_tag
+                    have hle : lo.val ≤ hi.val := hle_lh
+                    have hlt_lo : lo.val < 2^64 := lo.hBounds
+                    have hlt_hi : hi.val < 2^64 := hi.hBounds
+                    simp only [BitVec.toNat_and, BitVec.toNat_sub, BitVec.toNat_ofNat] at h1
+                    have hsub_t : (2^64 - lo.bv.toNat + hi.bv.toNat) % 2^64 = hi.val - lo.val := by
+                      change (2^64 - lo.val + hi.val) % 2^64 = hi.val - lo.val; omega
+                    rw [hsub_t] at h1
+                    change (hi.val - lo.val) &&& 15 = 0 at h1
+                    rw [show (15 : Nat) = 2^4 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod] at h1
+                    omega
+                  have hhi_eq : hi.val = cur.val := by
+                    have hdl : diff.val < 16 := hlast
+                    have := hmod_of cur hcur_tag; omega
+                  exact ⟨hcur_tag, hlo_c, hc_hi, fun h => absurd h.symm Bool.false_ne_true, fun _ u hlu huh hut =>
+                    hstep u hlu (by omega) hut⟩
+                · obtain ⟨cur1, hcur1, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+                  have e := Result.ok_injective hb
+                  simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+                  obtain ⟨rfl, rfl, rfl⟩ := e
+                  have hcur1_val : cur1.val = cur.val + 16 := by
+                    have := UScalar.add_equiv cur 16#u64; rw [hcur1] at this; exact this.2.1
+                  have hcur1_tag : BitVec.and cur1.bv 15#64 = 15#64 := by
+                    apply BitVec.eq_of_toNat_eq
+                    change cur1.val &&& 15 = 15
+                    rw [show (15 : Nat) = 2^4 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod]
+                    have := hmod_of cur hcur_tag; omega
+                  have hnotlast : ¬ diff.val < 16 := by assumption
+                  exact ⟨hcur1_tag, by omega, by omega, fun _ => hcur1_val ▸ hstep,
+                    fun h => absurd h Bool.false_ne_true⟩
+            · simp only [↓reduceIte] at hb
+              have e := Result.ok_injective hb
+              simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+              obtain ⟨_, rfl, _⟩ := e; cases ok1'_t
+          · have := Result.ok_injective hb; simp at this
+        · simp only [↓reduceIte] at hb
+          have := Result.ok_injective hb; simp at this
+    · rintro ⟨cur, ok1, done1⟩ r inv hb rfl
+      unfold certcheck_mach.path_check.switch_small_range_taken_loop.body at hb
+      dsimp only at hb inv
+      cases ok1
+      · have := Result.ok_injective hb; simp at this
+      · obtain ⟨hcur_tag, hlo_c, hc_hi, hcov_f, hcov_t⟩ := inv rfl
+        cases done1
+        · simp only [↓reduceIte, Bool.false_eq_true] at hb
+          split at hb
+          · obtain ⟨i_c, hi_c, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+            obtain ⟨sv, hsv, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+            obtain ⟨o_enc, ho_enc, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+            obtain ⟨b_ne, hb_ne, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+            cases b_ne
+            · simp only [Bool.false_eq_true, ↓reduceIte] at hb
+              obtain ⟨b1, hb1, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+              cases b1
+              · simp only [Bool.false_eq_true, ↓reduceIte] at hb
+                have := Result.ok_injective hb; simp at this
+              · simp only [↓reduceIte] at hb
+                obtain ⟨diff, hdiff, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+                split at hb
+                · have := Result.ok_injective hb; simp at this
+                · obtain ⟨cur1, hcur1, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+                  have := Result.ok_injective hb; simp at this
+            · simp only [↓reduceIte] at hb
+              have := Result.ok_injective hb; simp at this
+          · rename_i hgt
+            exact fun u hlu huh hut => absurd (Nat.lt_of_le_of_lt hc_hi (Nat.lt_of_not_le hgt)) (Nat.lt_irrefl _)
+        · exact hcov_t rfl
+    · intro _
+      exact ⟨hlo_tag, Nat.le_refl _, hle_lh, fun _ u hl hh _ => absurd (Nat.lt_of_le_of_lt hl hh) (Nat.lt_irrefl _),
+        fun h => absurd h Bool.false_ne_true⟩
+  intro u hl hh ht
+  exact hrun u hl (Nat.lt_succ_of_le hh) ht
+
+/-- `switch_small_range_taken` only adds word nodes (`wexpand` + `is_small`). -/
+theorem gtw_switch_small_range_taken {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {ps : certcheck_mach.path_check.P} {px : BeamcCore.Opt.certfmt.PathExt}
+    {d : BeamcCore.Opt.certfmt.Decision} {vsym : Std.U32}
+    {cases : Slice BeamcCore.Opt.ssa.SwitchCase} {a : Std.Usize} {work : Std.U64}
+    {b : Bool} {ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {work' : Std.U64}
+    (h : certcheck_mach.path_check.switch_small_range_taken ar ps px d vsym cases a work =
+      ok (b, ar', work')) :
+    BeamcProofs.RouteB.Checker.JustifiesFrame.FrW ar ar' := by
+  open BeamcProofs.RouteB.Checker.JustifiesFrame in
+  unfold certcheck_mach.path_check.switch_small_range_taken at h
+  obtain ⟨sc, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨ok0, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases ok0
+  · obtain ⟨-, rfl, -⟩ := Prod.mk.inj (Result.ok_injective h); exact FrW.refl ar
+  · dsimp only at h
+    cases d
+    case FromTgtWord step rule first count =>
+      dsimp only at h
+      split at h
+      · obtain ⟨-, rfl, -⟩ := Prod.mk.inj (Result.ok_injective h); exact FrW.refl ar
+      · obtain ⟨o1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        cases o1 with
+        | none => obtain ⟨-, rfl, -⟩ := Prod.mk.inj (Result.ok_injective h); exact FrW.refl ar
+        | some x1 =>
+          obtain ⟨lit, pol, ep⟩ := x1
+          dsimp only at h
+          obtain ⟨b_ep, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          cases b_ep with
+          | false =>
+            simp only [Bool.false_eq_true, ↓reduceIte] at h
+            obtain ⟨-, rfl, -⟩ := Prod.mk.inj (Result.ok_injective h); exact FrW.refl ar
+          | true =>
+            simp only [↓reduceIte] at h
+            obtain ⟨o2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+            cases o2 with
+            | none => obtain ⟨-, rfl, -⟩ := Prod.mk.inj (Result.ok_injective h); exact FrW.refl ar
+            | some preL =>
+              dsimp only at h
+              obtain ⟨now, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+              obtain ⟨alive, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+              obtain ⟨⟨w, ar1, work1⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+              have f01 : FrW ar ar1 := gtw_wexpand (w, ar1, work1) hw
+              simp only [uncurry_apply_pair] at h
+              by_cases wne : w = ssa_sym.sym.NONE
+              · simp only [wne, ↓reduceIte] at h
+                obtain ⟨-, rfl, -⟩ := Prod.mk.inj (Result.ok_injective h); exact f01
+              · simp only [wne, ↓reduceIte] at h
+                obtain ⟨⟨bsm, ar2⟩, hsm, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+                simp only [uncurry_apply_pair] at h
+                have f12 : FrW ar1 ar2 := gtw_is_small (bsm, ar2) hsm
+                have f02 : FrW ar ar2 := f01.trans f12
+                cases bsm with
+                | false =>
+                  simp only [Bool.false_eq_true, ↓reduceIte] at h
+                  obtain ⟨-, rfl, -⟩ := Prod.mk.inj (Result.ok_injective h); exact f02
+                | true =>
+                  simp only [↓reduceIte] at h
+                  obtain ⟨o3, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+                  cases o3 with
+                  | none => obtain ⟨-, rfl, -⟩ := Prod.mk.inj (Result.ok_injective h); exact f02
+                  | some p3 =>
+                    obtain ⟨lo, hi⟩ := p3; dsimp only at h
+                    obtain ⟨o4, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+                    cases o4 with
+                    | none => obtain ⟨-, rfl, -⟩ := Prod.mk.inj (Result.ok_injective h); exact f02
+                    | some enc_k =>
+                      dsimp only at h
+                      split at h
+                      · obtain ⟨-, rfl, -⟩ := Prod.mk.inj (Result.ok_injective h); exact f02
+                      · split at h
+                        · obtain ⟨-, rfl, -⟩ := Prod.mk.inj (Result.ok_injective h); exact f02
+                        · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+                          obtain ⟨-, rfl, -⟩ := Prod.mk.inj (Result.ok_injective h); exact f02
+    all_goals obtain ⟨-, rfl, -⟩ := Prod.mk.inj (Result.ok_injective h); exact FrW.refl ar
+
+private theorem certcheck_encode_small_bv {sv : Std.I64} {u : Std.U64}
+    (h : abi.encode_small sv = ok (some u)) :
+    BeamcProofs.Spec.IsFixnum sv.val ∧ u.bv = BeamcProofs.Sim.ReprRules.smallWord sv.val := by
+  have e1 : (1#i64 <<< 59#i32 : Result Std.I64) = ok 576460752303423488#i64 := rfl
+  have e2 : (-. (576460752303423488#i64) : Result Std.I64) = ok (-576460752303423488)#i64 := rfl
+  have e3 : (576460752303423488#i64 - 1#i64 : Result Std.I64) = ok 576460752303423487#i64 := rfl
+  unfold abi.encode_small at h
+  simp (disch := decide) only [e1, e2, e3, bind_ok, abi.SMALL_SHIFT, abi.TAG_SMALL,
+    BeamcProofs.ushl_u_ok, lift] at h
+  split at h
+  · simp at h
+  · split at h
+    · simp at h
+    · rename_i hge hle
+      have hu_eq : (⟨(sv.bv.signExtend 64 <<< 4) ||| 15#64⟩ : Std.U64) = u :=
+        Option.some.inj (Result.ok_injective h)
+      subst hu_eq
+      have hmin : (-576460752303423488 : Int) ≤ sv.val := by
+        have : ¬ (sv.val < -576460752303423488) := hge; omega
+      have hmax : sv.val ≤ 576460752303423487 := by
+        have : ¬ (576460752303423487 < sv.val) := hle; omega
+      refine ⟨⟨hmin, hmax⟩, ?_⟩
+      apply BitVec.eq_of_toNat_eq
+      have hsm := BeamcProofs.Sim.ReprRules.toNat_smallWord sv.val
+      have h_or15 : ∀ x : Nat, x % 16 = 0 → x ||| 15 = x + 15 := fun x hx => by
+        apply Nat.eq_of_testBit_eq; intro i
+        rw [Nat.testBit_or]
+        by_cases hi : i < 4
+        · interval_cases i <;> simp [Nat.testBit_eq_decide_div_mod_eq] <;> omega
+        · have h15 : (15 : Nat).testBit i = false := Nat.testBit_lt_two_pow (by
+            have h4i : 4 ≤ i := by omega
+            have hle : 2 ^ 4 ≤ 2 ^ i := Nat.pow_le_pow_right (by decide : 0 < 2) h4i
+            omega)
+          rw [h15, Bool.or_false, Nat.testBit_eq_decide_div_mod_eq, Nat.testBit_eq_decide_div_mod_eq]
+          have hdiv : 2 ^ i = 16 * 2 ^ (i - 4) := by
+            rw [show 16 = 2 ^ 4 from rfl, ← Nat.pow_add]; congr 1; omega
+          have h16 : (x + 15) / 2 ^ i = x / 2 ^ i := by
+            rw [hdiv, ← Nat.div_div_eq_div_mul, ← Nat.div_div_eq_div_mul]
+            congr 1; omega
+          rw [h16]
+      have hsn : (sv.bv.toNat : Int) = sv.val % 2 ^ 64 := by
+        have hti : sv.val = if 2 * sv.bv.toNat < 2 ^ 64 then (sv.bv.toNat : Int) else (sv.bv.toNat : Int) - 2 ^ 64 := by
+          exact BitVec.toInt_eq_toNat_cond sv.bv
+        have := sv.bv.isLt
+        split at hti <;> omega
+      have hcalc : ((((sv.bv.toNat * 16) % 2 ^ 64) + 15 : Nat) : Int) = (sv.val * 16 + 15) % 2 ^ 64 := by
+        push_cast
+        have := sv.bv.isLt
+        by_cases hneg : sv.val < 0
+        · have : (sv.bv.toNat : Int) = sv.val + 2 ^ 64 := by omega
+          rw [this]; omega
+        · have : (sv.bv.toNat : Int) = sv.val := by omega
+          rw [this]; omega
+      have hto : ((sv.bv.signExtend 64 <<< 4) ||| 15#64).toNat = ((sv.bv.toNat * 16) % 2 ^ 64) + 15 := by
+        have h1 : ((sv.bv.signExtend 64 <<< 4) ||| 15#64).toNat = ((sv.bv.toNat * 16) % 2 ^ 64) ||| 15 := by
+          rw [show sv.bv.signExtend 64 = sv.bv from by simp]
+          simp [BitVec.toNat_or, BitVec.toNat_shiftLeft, Nat.shiftLeft_eq]
+        rw [h1, h_or15 _ (by omega)]
+      change (((sv.bv.signExtend 64 <<< 4) ||| 15#64).toNat : Nat) = (BeamcProofs.Sim.ReprRules.smallWord sv.val).toNat
+      omega
+
+private theorem fullRepr_small_eq {h : BeamcProofs.Sim.HeapView} {sv : Std.I64}
+    (hfix : BeamcProofs.Spec.IsFixnum sv.val) {vval : BeamcProofs.Spec.FullVal}
+    (hr : BeamcProofs.Sim.FullRepr h (BeamcProofs.Sim.ReprRules.smallWord sv.val) vval) :
+    vval = .int sv.val := by
+  have hmod16 : (BeamcProofs.Sim.ReprRules.smallWord sv.val).toNat % 16 = 15 := by
+    have hsm := BeamcProofs.Sim.ReprRules.toNat_smallWord sv.val
+    omega
+  generalize hword : BeamcProofs.Sim.ReprRules.smallWord sv.val = w at hr hmod16
+  cases hr with
+  | legacy hl _ =>
+    obtain ⟨old, hro, hof⟩ := hl
+    generalize hw : BeamcProofs.Sim.wordU w = u at hro
+    have hum : u.toNat % 16 = 15 := by
+      have := congrArg UInt64.toNat hw; simp [BeamcProofs.Sim.wordU] at this; omega
+    cases hro with
+    | @small n' hn' =>
+      have h1 : ((BeamcProofs.Spec.encodeSmall n').toNat : Int) = (n' * 16 + 15) % 2 ^ 64 := by
+        have := BeamcProofs.Sim.ReprRules.toNat_smallWord n'
+        unfold BeamcProofs.Sim.ReprRules.smallWord at this
+        have hlt := (BeamcProofs.Spec.encodeSmall n').toBitVec.isLt
+        rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by simpa using hlt)] at this; exact this
+      have h2 := BeamcProofs.Sim.ReprRules.toNat_smallWord sv.val
+      have h3 : (BeamcProofs.Spec.encodeSmall n').toNat = (BeamcProofs.Sim.ReprRules.smallWord sv.val).toNat := by
+        have := congrArg UInt64.toNat hw; simp [BeamcProofs.Sim.wordU, ← hword] at this; omega
+      have heq_m : (n' * 16 + 15) % 2 ^ 64 = (sv.val * 16 + 15) % 2 ^ 64 := by
+        rw [← h1, ← h2, h3]
+      have heq_n : n' = sv.val := by
+        unfold BeamcProofs.Spec.IsFixnum at hfix hn'
+        have hsub : ((n' - sv.val) * 16) % (2 ^ 64 : Int) = 0 := by
+          have : (n' - sv.val) * 16 = (n' * 16 + 15) - (sv.val * 16 + 15) := by omega
+          rw [this]
+          exact Int.emod_eq_emod_iff_emod_sub_eq_zero.mp heq_m
+        obtain ⟨k, hk⟩ := Int.dvd_of_emod_eq_zero hsub
+        have hk0 : k = 0 := by
+          by_cases hk1 : k ≤ -1
+          · have hle : (n' - sv.val) * 16 ≤ -(2 ^ 64 : Int) := by
+              calc (n' - sv.val) * 16 = (2 ^ 64 : Int) * k := hk
+                _ ≤ (2 ^ 64 : Int) * (-1) := Int.mul_le_mul_of_nonneg_left hk1 (by decide)
+                _ = -(2 ^ 64 : Int) := by decide
+            have hgt : -(2 ^ 64 : Int) < (n' - sv.val) * 16 := by
+              have h1 : (-576460752303423488 : Int) ≤ n' := hn'.1
+              have h2 : sv.val ≤ 576460752303423487 := hfix.2
+              omega
+            omega
+          · by_cases hk2 : 1 ≤ k
+            · have hge : (2 ^ 64 : Int) ≤ (n' - sv.val) * 16 := by
+                calc (2 ^ 64 : Int) = (2 ^ 64 : Int) * 1 := by decide
+                  _ ≤ (2 ^ 64 : Int) * k := Int.mul_le_mul_of_nonneg_left hk2 (by decide)
+                  _ = (n' - sv.val) * 16 := hk.symm
+              have hlt : (n' - sv.val) * 16 < (2 ^ 64 : Int) := by
+                have h1 : n' ≤ 576460752303423487 := hn'.2
+                have h2 : (-576460752303423488 : Int) ≤ sv.val := hfix.1
+                omega
+              omega
+            · omega
+        subst hk0; omega
+      rw [← hof, heq_n]; rfl
+    | @atom id _ =>
+      have := congrArg UInt64.toNat hw
+      simp only [BeamcProofs.Sim.wordU, BeamcProofs.Spec.encodeAtom, UInt64.toNat_ofNat',
+        ← hword] at this
+      have hlt := (BeamcProofs.Sim.ReprRules.smallWord sv.val).isLt
+      rw [Nat.mod_eq_of_lt (by simpa using hlt)] at this
+      rw [← hword] at hmod16
+      omega
+    | nil =>
+      have := congrArg UInt64.toNat hw
+      simp only [BeamcProofs.Sim.wordU] at this
+      have hlt := (BeamcProofs.Sim.ReprRules.smallWord sv.val).isLt
+      simp only [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by simpa using hlt)] at this
+      have hnil : BeamcProofs.Spec.termNil.toNat = 27 := rfl
+      rw [← hword] at hmod16
+      omega
+    | @pid n _ =>
+      have := congrArg UInt64.toNat hw
+      simp only [BeamcProofs.Sim.wordU, BeamcProofs.Spec.encodePid, UInt64.toNat_ofNat',
+        ← hword] at this
+      have hlt := (BeamcProofs.Sim.ReprRules.smallWord sv.val).isLt
+      rw [Nat.mod_eq_of_lt (by simpa using hlt)] at this
+      rw [← hword] at hmod16
+      omega
+    | cons hp _ _ _ _ _ =>
+      have := congrArg UInt64.toNat hw
+      simp [BeamcProofs.Sim.wordU, UInt64.toNat_ofNat'] at this; omega
+    | tuple hp _ _ _ _ =>
+      have := congrArg UInt64.toNat hw
+      simp [BeamcProofs.Sim.wordU, UInt64.toNat_ofNat'] at this; omega
+    | float hp _ _ _ =>
+      have := congrArg UInt64.toNat hw
+      simp [BeamcProofs.Sim.wordU, UInt64.toNat_ofNat'] at this; omega
+    | bignum hp _ _ _ _ _ _ =>
+      have := congrArg UInt64.toNat hw
+      simp [BeamcProofs.Sim.wordU, UInt64.toNat_ofNat'] at this; omega
+  | _ =>
+    all_goals
+      exfalso
+      simp only [BitVec.toNat_ofNat] at hmod16
+      omega
+
+private theorem listN_eq_of_toList {α : Type} {n m : Nat} {a : Aeneas.Data.ListN.ListN α n}
+    {b : Aeneas.Data.ListN.ListN α m} (h : a.toList = b.toList) : n = m ∧ HEq a b := by
+  induction a generalizing m b with
+  | nil =>
+    cases b with
+    | nil => exact ⟨rfl, .rfl⟩
+    | cons _ _ => simp [Aeneas.Data.ListN.ListN.toList] at h
+  | cons x xs ih =>
+    cases b with
+    | nil => simp [Aeneas.Data.ListN.ListN.toList] at h
+    | cons y ys =>
+      simp only [Aeneas.Data.ListN.ListN.toList, List.cons.injEq] at h
+      obtain ⟨rfl, ht⟩ := h
+      obtain ⟨rfl, hh⟩ := ih ht
+      cases hh; exact ⟨rfl, .rfl⟩
+
+/-- **`switch_small_range_taken` frame + soundness** (same pattern as `justifiesFails_ok`):
+uses `Wexpand.wexpandSoundThm` + `WexpandAlive.liveVals_of_alive` directly (zero `AllocWord.Ctx` /
+`heap0 % 8` premise). -/
+theorem swRangeOk_ok {S : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction}
+    {V : BeamcProofs.SsaSym.Env} (src : SrcFreshNone V) : SwRangeOk S f V := by
+  intro ar ps px d vsym cases a work ar' work' h nov bound
+  have fr : BeamcProofs.RouteB.Checker.JustifiesFrame.FrW ar ar' :=
+    gtw_switch_small_range_taken h
+  have g : WordGrow ar ar' := ⟨fr.1.1, fr.2⟩
+  have nov0 : ar.overflow = false := by
+    cases ha : ar.overflow
+    · rfl
+    · rw [fr.1.2 ha] at nov; cases nov
+  refine ⟨g.absPre, absWF_wordGrow g, nov0, fun fin q hq => Ok.growWords g fin.1 fin.2.1 fin.2.2 hq,
+    fun hok' hlane vval hv => ?_⟩
+  unfold certcheck_mach.path_check.switch_small_range_taken at h
+  obtain ⟨sc, hsc, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨ok0, hok0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases ok0 with
+  | none => exact (Bool.false_ne_true (Prod.mk.inj (Result.ok_injective h)).1).elim
+  | some k =>
+    dsimp only at h
+    cases d
+    case FromTgtWord step rule first count =>
+      dsimp only at h
+      split at h
+      · exact (Bool.false_ne_true (Prod.mk.inj (Result.ok_injective h)).1).elim
+      · obtain ⟨o1, ho1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        cases o1 with
+        | none => exact (Bool.false_ne_true (Prod.mk.inj (Result.ok_injective h)).1).elim
+        | some x1 =>
+          obtain ⟨lit, pol, ep⟩ := x1
+          dsimp only at h
+          obtain ⟨b_ep, hb_ep, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          cases b_ep
+          · exact (Bool.false_ne_true (Prod.mk.inj (Result.ok_injective h)).1).elim
+          · simp only [↓reduceIte] at h
+            obtain ⟨o2, ho2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+            cases o2 with
+            | none => exact (Bool.false_ne_true (Prod.mk.inj (Result.ok_injective h)).1).elim
+            | some preL =>
+              dsimp only at h
+              obtain ⟨now, hnow, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+              obtain ⟨alive, halv, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+              obtain ⟨⟨w, ar1, work1⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+              simp only [uncurry_apply_pair] at h
+              by_cases wne : w = ssa_sym.sym.NONE
+              · simp only [wne, ↓reduceIte] at h
+                exact (Bool.false_ne_true (Prod.mk.inj (Result.ok_injective h)).1).elim
+              · simp only [wne, ↓reduceIte] at h
+                obtain ⟨⟨bsm, ar2⟩, hsm, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+                simp only [uncurry_apply_pair] at h
+                cases bsm
+                · simp only [Bool.false_eq_true, ↓reduceIte] at h
+                  exact (Bool.false_ne_true (Prod.mk.inj (Result.ok_injective h)).1).elim
+                · simp only [↓reduceIte] at h
+                  obtain ⟨o3, ho3, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+                  cases o3 with
+                  | none => exact (Bool.false_ne_true (Prod.mk.inj (Result.ok_injective h)).1).elim
+                  | some p3 =>
+                    obtain ⟨lo, hi⟩ := p3
+                    dsimp only at h
+                    obtain ⟨o4, ho4, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+                    cases o4 with
+                    | none => exact (Bool.false_ne_true (Prod.mk.inj (Result.ok_injective h)).1).elim
+                    | some enc_k =>
+                      dsimp only at h
+                      split at h
+                      · exact (Bool.false_ne_true (Prod.mk.inj (Result.ok_injective h)).1).elim
+                      · split at h
+                        · exact (Bool.false_ne_true (Prod.mk.inj (Result.ok_injective h)).1).elim
+                        · obtain ⟨ok_lp, hlp, hret⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+                          obtain ⟨rfl, rfl, -⟩ := Prod.mk.inj (Result.ok_injective hret)
+                          obtain ⟨-, awf', lin', -, eps⟩ := hok'
+                          have hlit := BeamcProofs.CertCheck.WalkRecord.lit_ep_mem ho1
+                          have f12 := BeamcProofs.RouteB.Checker.JustifiesFrame.gtw_is_small (true, ar') hsm
+                          have nov1 : ar1.overflow = false := by
+                            cases e : ar1.overflow
+                            · rfl
+                            · rw [f12.1.2 e] at nov; cases nov
+                          obtain ⟨E, ρ, r, _⟩ := (eps _ _ _ _ ho1 hb_ep).run awf'.2 nov lin' src (.inr (by rw [hv]; rfl))
+                          obtain ⟨lt, ll, side⟩ := r.entries preL (premises_mem ho2)
+                          obtain ⟨lt1, ll1⟩ := r.lit _ _ _ hlit
+                          obtain ⟨ltNow, _, sideNow⟩ := r.now now hnow
+                          have g12 : BeamcProofs.RouteB.Cut.Wexpand.Grows ar1 ar' :=
+                            BeamcProofs.RouteB.Cut.Wexpand.is_small_grows hsm
+                          have ⟨hlo_tag, hle_lh, hsp_tag, hin, _⟩ :=
+                            small_range_lit_spec ho3 (BeamcProofs.RouteB.Cut.Wexpand.Grows.refl ar') r.path lt1
+                          have ⟨hlo_w, hhi_w⟩ := hin rfl
+                          have hsm_tag := (BeamcProofs.RouteB.Cut.Wexpand.is_small_sound r.path nov hsm).2 rfl
+                            (BeamcProofs.RouteB.Cut.Wexpand.Grows.refl ar') wne lt |>.1
+                          let u : Std.U64 := UScalar.ofNatCore (ρ w.val).toNat (ρ w.val).isLt
+                          have hubv : u.bv = ρ w.val := BitVec.eq_of_toNat_eq rfl
+                          obtain ⟨sv, henc, j', hj', hkey, hfirst, htgt, hargs⟩ :=
+                            switch_small_range_taken_loop_spec hlo_tag hsp_tag hle_lh hlp u
+                              (hubv.symm ▸ hlo_w) (hubv.symm ▸ hhi_w) (hubv.symm ▸ hsm_tag)
+                          have ⟨ha, hsc_eq'⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hsc
+                          have hsc_eq : cases.val[a.val]'ha = sc := hsc_eq'.symm
+                          have hlive_v : BeamcProofs.RouteB.Cut.Word.LiveVals E ar' vsym :=
+                            BeamcProofs.RouteB.Cut.Wexpand.liveVals_of_alive awf'.2 hw wne g12
+                              (fun u hu => r.facts.alive alive halv u (by
+                                rw [← BeamcProofs.Ssa.deref_val alive]; exact hu))
+                          have hvl_term : valLane vval = .Term := by
+                            obtain ⟨t, ht_lane, ht_eq⟩ := Option.map_eq_some_iff.mp hlane
+                            have htT : t = .Term := by
+                              cases t <;> simp only [BeamcProofs.SsaSym.valTypeCode] at ht_eq <;>
+                                cases ht_eq; rfl
+                            subst htT
+                            exact r.sem.denoteTyped vsym.val .Term vval ht_lane hv
+                          have hrep : BeamcProofs.Sim.FullRepr E.view (ρ w.val) vval := by
+                            have hl_repr := BeamcProofs.RouteB.Cut.Wexpand.wexpandSoundThm
+                              f V E ρ ar' now (alloc.vec.Vec.deref alive) ep nov r.path r.epoch r.sem ltNow
+                              awf' (sideNow (alloc.vec.Vec.deref alive)) ar vsym work w ar1 work' hw wne g12.1 nov1 hlive_v vval hv
+                            rw [hvl_term] at hl_repr; exact hl_repr
+                          have hv_eq : vval = .int sv.val := by
+                            obtain ⟨hfix, hsw⟩ := certcheck_encode_small_bv henc
+                            have hw_small : ρ w.val = BeamcProofs.Sim.ReprRules.smallWord sv.val := by
+                              rw [← hubv]; exact hsw
+                            rw [hw_small] at hrep
+                            exact fullRepr_small_eq hfix hrep
+                          refine ⟨sv, hv_eq, j', hj', ha, hkey, hfirst, hsc_eq.symm ▸ htgt, ?_⟩
+                          cases hsc_eq
+                          have hv_eq_a : (cases.val[j']'hj').args.val = (cases.val[a.val]'ha).args.val := hargs
+                          cases e1 : (cases.val[j']'hj').args with
+                          | mk s1 =>
+                            cases e2 : (cases.val[a.val]'ha).args with
+                            | mk s2 =>
+                              simp only [e1, e2] at hv_eq_a
+                              cases s1 with | mk len1 lst1 bnd1 =>
+                              cases s2 with | mk len2 lst2 bnd2 =>
+                              obtain ⟨rfl, hh⟩ := listN_eq_of_toList hv_eq_a
+                              cases hh; rfl
+    all_goals exact (Bool.false_ne_true (Prod.mk.inj (Result.ok_injective h)).1).elim
 
 end BeamcProofs.RouteB.Cut.Word

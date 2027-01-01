@@ -732,17 +732,17 @@ theorem src_switch_pair {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       rw [← e.2.1]; exact I1
     | some d =>
       bindv hmid as ⟨jj, a4, w4⟩ with hjs
-      bindv hmid as ⟨p4, b4⟩ with hp4
-      have e := Result.ok_injective hmid
-      simp only [Prod.mk.injEq] at e
-      rw [← e.2.1]
       cases jj
-      · have e4 := Result.ok_injective (iteB_f (c := false) rfl hp4)
-        rw [← (Prod.mk.inj e4).1]; exact I1
-      · replace hp4 := iteB_t (c := true) rfl hp4
-        bindv hp4 as dv with hdv
-        have e4 := Result.ok_injective hp4
-        rw [← (Prod.mk.inj e4).1]; exact I1
+      · simp only [Bool.false_eq_true, ↓reduceIte] at hmid
+        bindv hmid as ⟨a5, w5, b5⟩ with h5
+        have e := Result.ok_injective hmid
+        simp only [Prod.mk.injEq] at e
+        rw [← e.2.1]; exact I1
+      · simp only [↓reduceIte] at hmid
+        bindv hmid as dv with hdv
+        have e := Result.ok_injective hmid
+        simp only [Prod.mk.injEq] at e
+        rw [← e.2.1]; exact I1
   · rintro ⟨n1, t1, f1, o1, p1, w1, k1, j1⟩ r I1 step
     dsimp only at step
     unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_switch_loop.body at step
