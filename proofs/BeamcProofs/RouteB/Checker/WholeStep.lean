@@ -245,14 +245,23 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
       rw [hf, hpq, oj] at hbk; cases hbk
     · obtain ⟨-, hf_r, hp_r, op_r, ho_r, h4_r⟩ :=
         MacroWindow.resolver_at S.prod (τ := EmptyWire.trajOf R) (WTrace.hop_in hop).1 ri (by
-          rcases hi with hi_eq | ⟨hi_eq, _⟩ <;> omega) (by rcases hi with hi_eq | ⟨hi_eq, _⟩ <;> (have : k.1 = i + 4 := hi_eq; omega) <;> omega)
+          rcases hi with hi_eq | ⟨hi_eq, _⟩ <;> omega) (by rcases hi with hi_eq | ⟨hi_eq, _⟩ <;> omega)
       change (R.T.st k.1).func = (R.T.st i).func at hf_r
       change (R.T.st k.1).m.pc = (R.T.st i).m.pc + _ at hp_r
-      rw [hf] at hf_r; rw [hpq] at hp_r
-      cases Option.some.inj (ho_r.symm.trans (by rw [hf_r, hp_r]; exact oj))
+      change P.prog.opAt (R.T.st k.1).func (R.T.st k.1).m.pc = some op_r at ho_r
+      rw [hf, hpq] at ho_r
+      cases Option.some.inj (ho_r.symm.trans oj)
       rcases hi with hi_eq | ⟨hi_eq, ht⟩
-      · rcases h4_r with ⟨h, -⟩ | ⟨h, -⟩ | ⟨-, ⟨_, _, h⟩ | ⟨_, h⟩⟩ <;> (try omega) <;> cases h
-      · rcases h4_r with ⟨h, -⟩ | ⟨h, -⟩ | ⟨-, ⟨_, _, h⟩ | ⟨_, h⟩⟩ <;> (try omega) <;> cases h
+      · rcases h4_r with ⟨h, -⟩ | ⟨h, -⟩ | ⟨-, ⟨_, _, h⟩ | ⟨_, h⟩⟩
+        · exact absurd h (by omega)
+        · exact absurd h (by omega)
+        · cases h
+        · cases h
+      · rcases h4_r with ⟨h, -⟩ | ⟨h, -⟩ | ⟨-, ⟨_, _, h⟩ | ⟨_, h⟩⟩
+        · exact absurd h (by omega)
+        · exact absurd h (by omega)
+        · cases h
+        · cases h
     · exact np h
     · have hrun_k : (R.T.st k.1).outcome = .running := hrun
       obtain ⟨i1, hi1, hf1, hp1⟩ := MacroPred.pred_at (τ := EmptyWire.trajOf R) r.frames r.pc
@@ -264,20 +273,23 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
       change (R.T.st i).func = g at hf1
       change (R.T.st i).m.pc = q.val + 5 at hp1
       obtain ⟨-, ci', hs', j', ca', hj', hC', hpos', -⟩ := hpr_i
-      rw [hf1] at hs' hC' hpos'
       have hca_op : ca'.op = .CmpRI (P.W g).p0.ri.cret imm_c := by
-        have := ca'.atOp; rw [← hpos', hp1, hcmp1] at this; exact Option.some.inj this
-      have htbl_i := (S.fn g hg).table.inv ci' hs'
+        have h1 := ca'.atOp
+        rw [← hpos', hp1] at h1
+        rw [hf1] at h1
+        rw [hcmp1] at h1
+        exact Option.some.inj h1
+      have htbl_i := (S.fn (R.T.st i).func (by rw [hf1]; exact hg)).table.inv ci' hs'
       obtain ⟨c1, hc1, o1, -⟩ := htbl_i.get j' _ (List.getElem?_eq_getElem hj')
       rw [hC'] at hc1; cases hc1
-      have hcall_ok := htbl_i.ok _ _ hC'
       cases o1 with
       | stepped hr' _ _ _ =>
         have hstep_cmp := ca'.eq
         rw [hca_op, hr'] at hstep_cmp
         simp [BeamcCore.CertCheck.mach_verify.segprod.one_op] at hstep_cmp
       | inCall lo hb' _ _ =>
-        exact absurd lo (by have := (List.getElem?_eq_some_iff.mp hb').1; omega)
+        have hlt := (List.getElem?_eq_some_iff.mp hb').1
+        exact absurd hlt (by omega)
     · have : op' = .Jcc .Eq h1l := by
         unfold opOf at ho'; have hki_eq : k.1 = i := by omega
         rw [hki_eq] at hf hpq; rw [hf, hpq] at ho'; exact Option.some.inj (ho'.symm.trans oj)
@@ -570,8 +582,12 @@ theorem unwStep_at_exc {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
           rcases List.mem_cons.mp hfr with rfl | hmem
           · exact .inr (.inr ⟨_, _, by simpa using hop⟩)
           · exact .inl hmem
-        | ret _ _ _ _ _ _ => exact .inl (List.mem_cons_of_mem _ (by simpa using hfr))
-        | rtCall _ _ _ _ _ _ _ _ _ => exact .inl (by simpa using hfr)
+        | ret _ hfrs _ _ _ _ => exact .inl (by rw [hfrs]; exact List.mem_cons_of_mem _ hfr)
+        | xret _ _ _ hfrs _ _ _ => exact .inl (by rw [hfrs]; exact List.mem_cons_of_mem _ hfr)
+        | rtCall _ _ _ hrow =>
+          exact .inl (by
+            rcases hrow with ⟨⟨-, -, -, hfr_eq, -⟩, -⟩
+            exact hfr_eq ▸ hfr)
         | _ => all_goals (try exact .inl hfr); (try exact .inl (by simpa using hfr))
       rcases hst_fn hst fr hfr with hmem | hcall
       · exact ih fr (hin.le (by omega)) hmem
