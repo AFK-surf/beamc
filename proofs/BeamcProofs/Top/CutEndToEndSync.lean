@@ -2289,7 +2289,7 @@ theorem relSeg_lowCut_first_low_or_all_silent
     tr = [] := by
   induction seg with
   | nil s => exact .inr rfl
-  | @cons x hd y z n tl hstep rest ih =>
+  | @cons x y z n hd tl hstep rest ih =>
     rcases hstep with hbase | ⟨_, rfl, _, _, _, rfl⟩
     · exact .inl ⟨x, y, hd, tl, hbase, rfl, 0, Nat.zero_le _, fun _ => rfl⟩
     · rcases ih with ⟨σ1, σ2, hd', tl', hlow, rfl, k0, hk0, _⟩ | rfl
