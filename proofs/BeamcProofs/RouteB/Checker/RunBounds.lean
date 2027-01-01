@@ -216,14 +216,14 @@ theorem not_inRes (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {k : Nat} (h
         rcases Nat.lt_or_ge k (j + 2) with hk1 | hk2
         · rw [show k = j + 1 by omega]; exact hfn1
         · rw [show k = j + 2 by omega]
-          obtain ⟨-, e2⟩ := BeamcProofs.RouteB.E2.step_cmpRI ho1 (τ.step (j + 1) hin)
+          obtain ⟨-, e2⟩ := BeamcProofs.RouteB.E2.step_cmpRI ho1 (τ.step (j + 1) (hin.le (by omega)))
           rw [e2]; exact hfn1
       have hopk : opOf P (τ.st k) = some (.CmpRI (P.W (τ.st j).func).p0.ri.cret 0#i32) ∨
           opOf P (τ.st k) = some (.Jcc .Eq l1) := by
         rcases Nat.lt_or_ge k (j + 2) with hk1 | hk2
         · rw [show k = j + 1 by omega]; exact .inl ho1
         · rw [show k = j + 2 by omega]
-          obtain ⟨-, e2⟩ := BeamcProofs.RouteB.E2.step_cmpRI ho1 (τ.step (j + 1) hin)
+          obtain ⟨-, e2⟩ := BeamcProofs.RouteB.E2.step_cmpRI ho1 (τ.step (j + 1) (hin.le (by omega)))
           right; show P.prog.opAt _ _ = _
           rw [e2]; simp [MState.adv, MState.setFlags, hfn1, hpc1, at_, hq, hjcc]
       have nl : ∀ l, op ≠ .Label l := by
@@ -240,13 +240,14 @@ theorem not_inRes (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {k : Nat} (h
           ⟨i, rfl, ⟨hp', -, -, hnh⟩ | ⟨op', ho', he⟩ | ⟨l', hop', -, hcond⟩⟩
       · obtain ⟨l, hl⟩ := (CL _ hlt e he).1 (by
           rcases Nat.lt_or_ge k (j + 2) with hk1 | hk2
-          · rw [show k = j + 1 by omega] at hpc; omega
+          · rw [show k = j + 1 by omega] at hpc; rw [hpc1] at hpc; omega
           · rw [show k = j + 2 by omega] at hpc
-            obtain ⟨-, e2⟩ := BeamcProofs.RouteB.E2.step_cmpRI ho1 (τ.step (j + 1) hin)
+            obtain ⟨-, e2⟩ := BeamcProofs.RouteB.E2.step_cmpRI ho1 (τ.step (j + 1) (hin.le (by omega)))
             rw [e2] at hpc; simp [MState.adv, MState.setFlags, hpc1] at hpc; omega)
         refine nl l (Option.some.inj (hop.symm.trans ?_))
         show P.prog.opAt _ _ = _
         rw [hfk_eq, at_, hpc, hfk_eq]
+        rw [hfk_eq] at hl
         exact hl
       · exact nl _ (Option.some.inj (hop.symm.trans hbk))
       · rcases Nat.lt_trichotomy i j with h | rfl | h
@@ -262,9 +263,26 @@ theorem not_inRes (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {k : Nat} (h
         · obtain rfl : i = j := by omega
           exact hnh ⟨⟨⟨c, hcal, hcr⟩, q, hq, hres⟩, z⟩
         · obtain rfl : i = j + 1 := by omega
-          exact False.elim (by
-            obtain ⟨_, _, _, _, c', _, hc', hpc', _⟩ := hp'
-            have := ho1; rw [hpc'] at this; simp [MachEv.Prog.opAt, opOf] at this)
+          exfalso
+          obtain ⟨opj, hopj, hres_j'⟩ := hcallj
+          obtain ⟨hltp, ci, hs, jj, c', hjj, hc', hpc', _⟩ := hp'
+          rw [hfn1] at hltp hs hjj hc' hpc'
+          have hT := T _ code
+          have hoj : (P.W (τ.st j).func).mf.ops.val[q.val]? = some opj := by
+            rw [← hq, ← at_]; exact hopj
+          have hres_j : BeamcProofs.RouteB.E2.ResOp opj := by
+            rcases hres_j' with ⟨f, n, rfl⟩ | ⟨n, rfl⟩ | ⟨n, rfl⟩
+            · exact .inl ⟨f, n, rfl⟩
+            · exact .inr (.inl ⟨n, rfl⟩)
+            · exact .inr (.inr ⟨n, rfl⟩)
+          have hns := BeamcProofs.RouteB.Checker.ResolverTgt.noStep_cmp hres_j hoj (.inr hres)
+            c' ((hT.inv ci hs).ok _ _ hc') (by omega)
+          have ha := List.getElem?_eq_getElem hjj
+          obtain ⟨c'', hc'', o, -⟩ := (hT.inv ci hs).get _ _ ha
+          rw [hc'] at hc''; cases hc''
+          cases o with
+          | stepped _ hj' _ _ => exact absurd hjj (by have := hns.1; omega)
+          | inCall _ hb' _ _ => exact absurd hjj (by have := hns.1; omega)
       · rcases Nat.lt_or_ge i (j + 1) with hi1 | hi2
         · obtain rfl : i = j := by omega
           obtain ⟨opj, h1, h2⟩ := hcallj
@@ -277,7 +295,6 @@ theorem not_inRes (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {k : Nat} (h
         · obtain rfl : i = j := by omega
           obtain ⟨opj, h1, h2⟩ := hcallj
           cases Option.some.inj (h1.symm.trans hop')
-          rcases h2 with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> simp at *
         · obtain rfl : i = j + 1 := by omega
           cases Option.some.inj (ho1.symm.trans hop')
     · rcases Nat.lt_or_ge k (j + 3) with h3 | h3
@@ -319,7 +336,7 @@ theorem not_inRes (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {k : Nat} (h
           omega
       · exact no_nested hP (hin.le (by omega)) rs h (by omega) ri.1
     · exact np h
-    · exact nw ⟨j, h1, h2, rs, tl⟩
+    · exact nw.1 ⟨j, h1, h2, rs, tl⟩
     · rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ h1) with h | rfl
       · obtain ⟨-, -, -, op1, ho1, h5⟩ := resolver_at hP (hin.le (Nat.le_succ i)) rs h (by omega)
         cases Option.some.inj (ho1.symm.trans ho')
