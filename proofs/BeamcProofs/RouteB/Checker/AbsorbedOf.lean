@@ -250,10 +250,13 @@ theorem not_produced_of_fold {g : Nat} (T : TableOf P g) {s : MachEv.State World
           c.pB.ri.cret ca.pos = ok true
       · have hca : mach_verify.segprod.arith_check (alloc.vec.Vec.deref (P.W s.func).mf.ops)
             ca.pB.ri.cret ca.pos = ok true := by rwa [rr.ri] at hc'
-        obtain ⟨-, -, -, -, -, -, -, -, imm, -, -, -, hcmp_a, ⟨i1, hi1a, hnv⟩, -⟩ :=
+        obtain ⟨-, -, -, -, -, -, hwin⟩ :=
           BeamcProofs.CertCheck.SegprodTrace.arith_check_window hca (List.getElem?_eq_some_iff.mp hat).1
-        rw [show ca.pos.val - 1 = ca.pB.resolver_pos.val + 1 by omega, ho1] at hcmp_a
-        have himm : imm = 0#i32 := (by cases Option.some.inj hcmp_a; rfl)
+        obtain ⟨-, -, imm, -, -, -, hcmp_a, ⟨i1, hi1a, hnv⟩, -⟩ := hwin
+        rw [show ca.pos.val - 1 = ca.pB.resolver_pos.val + 1 by omega] at hcmp_a
+        rw [ho1] at hcmp_a
+        have himm : imm = 0#i32 := by
+          have := Option.some.inj hcmp_a; injection this
         subst himm
         simp only [lift] at hi1a hnv
         have := (Result.ok_injective hi1a).symm ▸ (Result.ok_injective hnv)
