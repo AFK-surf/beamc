@@ -1239,4 +1239,94 @@ theorem lift_nativeInfiniteRun_to_machEv
       exact aux (seq i) (idx_eq i),
     progress⟩
 
+/-- Split `accumulated ev (n + d)` into the first `n` steps plus the next `d` steps. -/
+theorem accumulated_add (ev : Nat → Trace) (n d : Nat) :
+    Opt.FullPassSound.accumulated ev (n + d) =
+      Opt.FullPassSound.accumulated ev n ++
+        Opt.FullPassSound.accumulated (fun j => ev (n + j)) d := by
+  induction d with
+  | zero => simp [Opt.FullPassSound.accumulated]
+  | succ d ih =>
+    rw [show n + (d + 1) = (n + d) + 1 by omega]
+    simp only [Opt.FullPassSound.accumulated, ih, List.append_assoc]
+
+/-- Running invariant from step-wise owed-lag equations:
+`eraseInternalEvents (accumulated a n) = eraseInternalEvents (accumulated b n) ++ eraseInternalEvents (owed n)`. -/
+theorem erase_accumulated_eq_of_owed {a b owed : Nat → Trace}
+    (h0 : owed 0 = [])
+    (hstep : ∀ i, eraseInternalEvents (owed i ++ a i) =
+      eraseInternalEvents (b i ++ owed (i + 1))) (n : Nat) :
+    eraseInternalEvents (Opt.FullPassSound.accumulated a n) =
+      eraseInternalEvents (Opt.FullPassSound.accumulated b n) ++
+        eraseInternalEvents (owed n) := by
+  induction n with
+  | zero => simp [Opt.FullPassSound.accumulated, h0]
+  | succ n ih =>
+    calc eraseInternalEvents (Opt.FullPassSound.accumulated a (n + 1))
+        = eraseInternalEvents (Opt.FullPassSound.accumulated a n) ++
+            eraseInternalEvents (a n) := by
+            simp only [Opt.FullPassSound.accumulated, eraseInternalEvents_append]
+      _ = eraseInternalEvents (Opt.FullPassSound.accumulated b n) ++
+            (eraseInternalEvents (owed n) ++ eraseInternalEvents (a n)) := by
+            rw [ih, List.append_assoc]
+      _ = eraseInternalEvents (Opt.FullPassSound.accumulated b n) ++
+            eraseInternalEvents (owed n ++ a n) := by
+            rw [eraseInternalEvents_append]
+      _ = eraseInternalEvents (Opt.FullPassSound.accumulated b n) ++
+            eraseInternalEvents (b n ++ owed (n + 1)) := by
+            rw [hstep n]
+      _ = eraseInternalEvents (Opt.FullPassSound.accumulated b (n + 1)) ++
+            eraseInternalEvents (owed (n + 1)) := by
+            simp only [Opt.FullPassSound.accumulated, eraseInternalEvents_append, List.append_assoc]
+
+/-- `VisiblePrefix` equivalence from step-wise owed-lag equations plus eventual flush of `owed`. -/
+theorem visiblePrefix_iff_of_owed {a b owed : Nat → Trace}
+    (h0 : owed 0 = [])
+    (hstep : ∀ i, eraseInternalEvents (owed i ++ a i) =
+      eraseInternalEvents (b i ++ owed (i + 1)))
+    (hflush : ∀ n, ∃ d, eraseInternalEvents (owed n) <+:
+      eraseInternalEvents (Opt.FullPassSound.accumulated (fun j => b (n + j)) d)) :
+    ∀ visible, VisiblePrefix b visible ↔ VisiblePrefix a visible := by
+  intro visible
+  constructor
+  · rintro ⟨n, suf, h⟩
+    refine ⟨n, suf ++ eraseInternalEvents (owed n), ?_⟩
+    rw [erase_accumulated_eq_of_owed h0 hstep n, h, List.append_assoc]
+  · rintro ⟨n, suf, h⟩
+    obtain ⟨d, ext, hext⟩ := hflush n
+    have hpre : visible <+:
+        eraseInternalEvents (Opt.FullPassSound.accumulated b n) ++
+          eraseInternalEvents (owed n) := by
+      rw [← erase_accumulated_eq_of_owed h0 hstep n, h]
+      exact ⟨suf, rfl⟩
+    have hpre2 : visible <+:
+        eraseInternalEvents (Opt.FullPassSound.accumulated b (n + d)) := by
+      rw [accumulated_add b n d, eraseInternalEvents_append]
+      exact hpre.trans ((List.prefix_append_right_inj _).mpr ⟨ext, hext.symm⟩)
+    obtain ⟨suf2, hsuf2⟩ := hpre2
+    exact ⟨n + d, suf2, hsuf2.symm⟩
+
+/-- Wrap a `RelInfiniteRun` as an infinite `Traj` (`len = none`). -/
+def relInfiniteRun_to_traj {S : Type} {edge : S → Trace → S → Prop} {s0 : S}
+    {st : Nat → S} {ev : Nat → Trace} (run : RelInfiniteRun edge s0 st ev) :
+    Traj edge s0 where
+  st := st
+  ev := ev
+  len := none
+  start := run.1
+  step k _ := run.2 k
+
+/-- Unstrip a `RelInfiniteRun (stripEdge edge)` into a `RelInfiniteRun edge` with raw traces
+whose `.map Event.strip` equals the stripped traces. -/
+theorem unstrip_relInfiniteRun {S : Type} {edge : S → Trace → S → Prop} {s0 : S}
+    {st : Nat → S} {ev : Nat → Trace} (run : RelInfiniteRun (stripEdge edge) s0 st ev) :
+    ∃ raw : Nat → Trace,
+      RelInfiniteRun edge s0 st raw ∧
+      (∀ i, (raw i).map Event.strip = ev i) := by
+  classical
+  let raw : Nat → Trace := fun i => (run.2 i).choose
+  have hspec : ∀ i, edge (st i) (raw i) (st (i + 1)) ∧ (raw i).map Event.strip = ev i :=
+    fun i => (run.2 i).choose_spec
+  exact ⟨raw, ⟨run.1, fun i => (hspec i).1⟩, fun i => (hspec i).2⟩
+
 end BeamcProofs.Top.CutEndToEndSync
