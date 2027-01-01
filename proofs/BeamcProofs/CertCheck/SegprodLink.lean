@@ -1282,6 +1282,8 @@ theorem jcc_lk {p p' : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
                 obtain ⟨g7, hr2⟩ := good_push_step g5 hp7 (by simp [Bare])
                 rcases hr2 with ⟨hr2e, hp7e⟩ | ⟨val2, hr2e, hcl1, hcl2, hcl3, hcl4, hclN⟩
                 · subst hr2e hp7e
+                  rw [hp7] at h16
+                  simp only [Std.bind_ok, uncurry_apply_pair] at h16
                   rw [show core.result.Result.Insts.CoreOpsTry.branch
                     (core.result.Result.Err mach_verify.segprod.ERR_SEGMENT_SIZE :
                       core.result.Result U32 U16) =
