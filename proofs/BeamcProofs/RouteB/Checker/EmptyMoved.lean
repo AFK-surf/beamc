@@ -388,7 +388,8 @@ theorem leadCall_of {g : Nat} (code : P.prog.funcs[g]? = some (P.W g).mf.ops.val
   · exact .inr (.inr (.inr ⟨cond, l, sb, Option.some.inj h, by rw [stub_at_congr ok'.pb.2]; exact hs⟩))
 
 /-- **Where the next call has an empty step first, it is the call of the path's first step.** -/
-theorem lead_first (fn : ∀ g, g < P.nfun → FnFacts P g) {st : Nat → MachEv.State World} {len : Option Nat}
+theorem lead_first (fn : ∀ g, g < P.nfun → FnFacts P g)
+    (hops : ∀ g ops, P.prog.funcs[g]? = some ops → ops = (P.W g).mf.ops.val) {st : Nat → MachEv.State World} {len : Option Nat}
     (abs : ∀ g, g < P.nfun → ∀ i, InLen len (i + 1) →
       ¬ B P st (i + 1) → AbsorbedAt P st g i)
     (hnd : ∀ i, InLen len (i + 1) → AtHandlerResolver P (st i) → (st (i + 1)).m.regs P.arch.retReg = 0 →
@@ -453,10 +454,11 @@ theorem lead_first (fn : ∀ g, g < P.nfun → FnFacts P g) {st : Nat → MachEv
                         have hcode : P.prog.opAt (st (i + 1)).func (q.val + 6) = some (.Jcc .Eq h1l) := by
                           have : P.prog.funcs[(st (i + 1)).func]? = some (P.W (st (i + 1)).func).mf.ops.val := by
                             cases hf' : P.prog.funcs[(st (i + 1)).func]? with
-                            | some ops => exact hP.ops _ _ hf'
+                            | some ops => exact congrArg some (hops _ _ hf') ▸ hf'
                             | none => simp [opOf, MachEv.Prog.opAt, hf'] at hop'
                           simp [MachEv.Prog.opAt, this, hj2']
-                        rw [← hpq]; exact hcode))
+                        change P.prog.opAt (st (i + 1)).func (st (i + 1)).m.pc = _
+                        rw [hpq]; exact hcode))
                       cases this; exact ⟨rfl, rfl⟩
                     rw [heq.2, hnoStub] at hst'
                     cases Result.ok_injective hst'
@@ -475,7 +477,8 @@ theorem lead_first (fn : ∀ g, g < P.nfun → FnFacts P g) {st : Nat → MachEv
 
 /-- **At a cut point, past the empty steps**, the walk's step is a path's first one, whose call is not the cut's
 `Label`, or it is in a call with an empty step first, at no `End` of it. -/
-theorem at_cut (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB : R.B = B P R.T.st)
+theorem at_cut (fn : ∀ g, g < P.nfun → FnFacts P g)
+    (hops : ∀ g ops, P.prog.funcs[g]? = some ops → ops = (P.W g).mf.ops.val) {R : WRun P mabi} (hB : R.B = B P R.T.st)
     (hC : R.Cut = CutAt P R.T.st) (hE : R.E = E P R.T.st R.T.len)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) →
       ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
@@ -512,7 +515,7 @@ theorem at_cut (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB : 
     rename_i hl
     subst hi
     right
-    obtain ⟨c1, h1, lc⟩ := lead_first fn abs hnd htr hg (hf.trans F.func) hs I hp hl
+    obtain ⟨c1, h1, lc⟩ := lead_first fn hops abs hnd htr hg (hf.trans F.func) hs I hp hl
     have ha := List.getElem?_eq_getElem (I.lt h1)
     generalize (P.X g).segs.val[ci.val].steps.val[0]'(I.lt h1) = a at ha
     rcases trace_one hs ht ha hstep with hn | ⟨cd, t, e, hk, hn⟩

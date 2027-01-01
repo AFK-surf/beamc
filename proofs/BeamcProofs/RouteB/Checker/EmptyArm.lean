@@ -208,7 +208,8 @@ theorem lead_call (fn : ∀ g, g < P.nfun → FnFacts P g) {st : Nat → MachEv.
       · exact (hnl j hin (by omega) hle hop).elim
 
 /-- **At an empty step the walk is at no `Branch`.** -/
-theorem noBranch_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB : R.B = B P R.T.st)
+theorem noBranch_empty (fn : ∀ g, g < P.nfun → FnFacts P g)
+    (hops : ∀ g ops, P.prog.funcs[g]? = some ops → ops = (P.W g).mf.ops.val) {R : WRun P mabi} (hB : R.B = B P R.T.st)
     (hC : R.Cut = CutAt P R.T.st) (hE : R.E = E P R.T.st R.T.len)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) →
       ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
@@ -267,7 +268,7 @@ theorem noBranch_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi
     obtain rfl : k = k0 := h1
     have hi : arr P R.T.st k + i = e := trav_start hCB hC' trav rfl
     obtain ⟨hl, rfl⟩ := leads (n := i) (by omega)
-    obtain ⟨c0, h0, lc⟩ := lead_first fn abs hnd htr hg hfg hs I hp hl
+    obtain ⟨c0, h0, lc⟩ := lead_first fn hops abs hnd htr hg hfg hs I hp hl
     obtain ⟨_, h2⟩ := trace_zero ht
     rw [hstep] at h2
     have hz : y.2.2.1.step.val = 0 := congrArg Prod.fst (Option.some.inj h2)
@@ -316,7 +317,8 @@ theorem noBranch_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi
         (rw [hb'] at h2; cases h2; rw [hkb] at hk2; cases hk2)
 
 /-- **`ArmTaken` at an empty step** (`StepHop`'s `OnArm` there). `pre`: the walk's arena extends the producer's. -/
-theorem armTaken_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB : R.B = B P R.T.st)
+theorem armTaken_empty (fn : ∀ g, g < P.nfun → FnFacts P g)
+    (hops : ∀ g ops, P.prog.funcs[g]? = some ops → ops = (P.W g).mf.ops.val) {R : WRun P mabi} (hB : R.B = B P R.T.st)
     (hC : R.Cut = CutAt P R.T.st) (hE : R.E = E P R.T.st R.T.len)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) →
       ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
@@ -341,6 +343,6 @@ theorem armTaken_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi
     obtain ⟨-, _, _, _, -, I, -⟩ := hpcT
     exact I
   exact BeamcProofs.CertCheck.CutChecked.armTaken_of I no pre fun stp cd th el _ _ _ _ hstp hk _ _ _ =>
-    absurd hk (noBranch_empty fn hB hC hE abs hnd htr he CL no sf h hs hstp cd th el)
+    absurd hk (noBranch_empty fn hops hB hC hE abs hnd htr he CL no sf h hs hstp cd th el)
 
 end BeamcProofs.RouteB.Checker.EmptyArm

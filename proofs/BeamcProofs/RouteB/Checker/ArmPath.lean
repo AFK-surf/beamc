@@ -105,7 +105,8 @@ theorem cond_defined (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz 
 
 /-- **The listed path the step follows** (`StepW`'s and `StepL`'s choice): it extends the position and is on the
 machine's arm. -/
-theorem arm_path (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
+theorem arm_path (fn : ∀ g, g < P.nfun → FnFacts P g)
+    (hops : ∀ g ops, P.prog.funcs[g]? = some ops → ops = (P.W g).mf.ops.val) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
     (hE : R.E = E P R.T.st R.T.len) (h0 : (R.T.st 0).frames = []) (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
@@ -147,7 +148,7 @@ theorem arm_path (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.s
     obtain ⟨fa, vu⟩ := facts_at hA hT hi ht hr
     have hb := hI pi ci ar0 w0 tr hci hA hT hi hcs' y psT lits ht fa vu hr
     subst hci
-    exact EmptyArm.armTaken_empty fn hRB hC hE abs hnd htr hlt CL no (sf ci)
+    exact EmptyArm.armTaken_empty fn hops hRB hC hE abs hnd htr hlt CL no (sf ci)
       ⟨hg, k0, eC, pi, ar0, w0, tr, i, psT, lits, σs, trav, hA, hT, hi, ht, hr, fa, hb⟩ hs
       (pre pi ci ar0 w0 y psT lits hA ht) eC _
 

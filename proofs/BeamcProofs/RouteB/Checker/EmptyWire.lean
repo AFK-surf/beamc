@@ -150,7 +150,8 @@ theorem arm_of_onArm {cm : Usize → BeamcProofs.CertCheck.PendPin.PathCm}
 
 /-- **At an empty step**: every path is on the machine's arm, and one that goes on is at no cut point, where `EmptyPos`
 holds. -/
-theorem step_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB : R.B = B P R.T.st)
+theorem step_empty (fn : ∀ g, g < P.nfun → FnFacts P g)
+    (hops : ∀ g ops, P.prog.funcs[g]? = some ops → ops = (P.W g).mf.ops.val) {R : WRun P mabi} (hB : R.B = B P R.T.st)
     (hC : R.Cut = CutAt P R.T.st) (hE : R.E = E P R.T.st R.T.len)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
     (hnd : ∀ i, InLen R.T.len (i + 1) → AtHandlerResolver P (R.T.st i) →
@@ -177,7 +178,7 @@ theorem step_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
     have hb := hI pi ci ar0 w0 tr hcc hA ht (by omega)
       (fun j hj => (hch j (by omega)).trans (push_same j hj)) y psT lits hT fa vu hy
     subst hcc
-    exact EmptyArm.armTaken_empty fn hB hC hE abs hnd htr he CL no (fun h => sf ci h)
+    exact EmptyArm.armTaken_empty fn hops hB hC hE abs hnd htr he CL no (fun h => sf ci h)
       ⟨hg, k0, eC, pi, ar0, w0, tr, i, psT, lits, σs, trav, hA, ht, by omega, hT, hy, fa, hb⟩ hs
       (pre pi ci ar0 w0 y psT lits hA hT) eC _
   · by_cases hcl2 : e = 0 ∧ ¬ R.Cut (k, 0) ∧ R.Cut (k, 2)
@@ -512,7 +513,7 @@ theorem plain_next (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
   obtain ⟨k', e'⟩ := k'
   rcases hop with ⟨he, hk, -, -⟩ | ⟨he, h2, hlt, hB, nB, hlen, -⟩
   · obtain ⟨rfl, rfl⟩ := Prod.mk.inj hk
-    obtain ⟨oa, nx⟩ := step_empty (p := p) fn hRB hC hE abs hnd htr hg CL no stubB sf trav he hI ep pre
+    obtain ⟨oa, nx⟩ := step_empty (p := p) fn hP.ops hRB hC hE abs hnd htr hg CL no stubB sf trav he hI ep pre
     refine ⟨oa, fun hl => ?_⟩
     obtain ⟨pi, ci, ar0, w0, tr, hr⟩ := runAt_of (fn g hg) hp hx hl
     obtain ⟨a, b⟩ := nx pi ci ar0 w0 tr hr

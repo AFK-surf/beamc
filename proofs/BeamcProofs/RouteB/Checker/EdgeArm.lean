@@ -97,6 +97,7 @@ theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
     (hU : R.U = Raising P R.T.st) (hE : R.E = E P R.T.st R.T.len)
     (h0 : (R.T.st 0).frames = []) (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
+    (hops : ∀ g ops, P.prog.funcs[g]? = some ops → ops = (P.W g).mf.ops.val)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
     (hnd : ∀ i, InLen R.T.len (i + 1) → AtHandlerResolver P (R.T.st i) →
       (R.T.st (i + 1)).m.regs P.arch.retReg = 0 →
@@ -137,7 +138,7 @@ theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
        else (R.Cut k' ∧ ¬ R.U k'.1) ∧ ∃ eC' pin', CutStart P g eC' pin' p.shape.endCut σs' (R.T.st k'.1) ∧
           Stacked P mabi R (StackR P mabi R row) eC' ks σs' k') := by
   obtain ⟨hcut, hev, pi, ci, ar0, w0, t, hs, hpx, n, ch, a, cl, l', q, ip, hpe, hlen, hn, ha, hkE, hc, het, hst⟩ :=
-    plain_end fn hRB hC hU hE h0 hz thunk abs hnd htr hg T CL sf tr segs stubB trav hop hI ep run hp hx hl hk
+    plain_end fn hops hRB hC hU hE h0 hz thunk abs hnd htr hg T CL sf tr segs stubB trav hop hI ep run hp hx hl hk
   obtain ⟨hci, hA, ht, hit, hch⟩ := id ip
   obtain ⟨hpc, hsg, y, psT, lits, ar, st, cur, stp, e, hT, hy, fa, vu, hi, rfl, hcy, hlast, e0, he0, _, _, _, _,
     hres⟩ :=

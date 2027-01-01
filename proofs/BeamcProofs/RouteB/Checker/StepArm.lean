@@ -43,7 +43,8 @@ variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi}
   {Stack : List (Kont World) → State World → MachEv.State World → Prop}
 
 /-- **At a call without an empty step first, no `Label` and no `Jcc`, the step is a macro step.** -/
-theorem macro_at (fn : ∀ g, g < P.nfun → FnFacts P g) (hB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
+theorem macro_at (fn : ∀ g, g < P.nfun → FnFacts P g)
+    (hops : ∀ g ops, P.prog.funcs[g]? = some ops → ops = (P.W g).mf.ops.val) (hB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
     (hE : R.E = E P R.T.st R.T.len)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
     (hnd : ∀ i, InLen R.T.len (i + 1) → AtHandlerResolver P (R.T.st i) →
@@ -74,7 +75,7 @@ theorem macro_at (fn : ∀ g, g < P.nfun → FnFacts P g) (hB : R.B = B P R.T.st
   obtain ⟨y, ch', hpc, hstep⟩ := at_inv hI hp
   have hp' := hp
   obtain ⟨hcc, -, ht, -, -⟩ := hp'
-  obtain ⟨cl', hc', h⟩ := empty_call fn hB hC hE abs hnd htr hg CL stubB sf trav he hcc ht hstep hpc
+  obtain ⟨cl', hc', h⟩ := empty_call fn hops hB hC hE abs hnd htr hg CL stubB sf trav he hcc ht hstep hpc
     (fun cl hc h0 => (ep pi ci ar0 w0 tr hp _ ch' cl hstep hc).1 (.inl h0))
     (fun cl hc he0 hnc => (ep pi ci ar0 w0 tr hp _ ch' cl hstep hc).2.2.1 he0 hnc)
   rw [hn] at hstep

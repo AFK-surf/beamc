@@ -372,7 +372,8 @@ theorem evs_silent (T : WTrace P mabi) : ∀ n k, InLen T.len (k + n) →
 /-- **A path's last step comes to a cut point**, when its call is a `Label`, a `Jmp` or a `Jcc` (`ops`), it shows no
 event, and nothing of the machine changes but the pc, which is then the position of the label the edge leads to
 (`EdgeTo`). `run`: at a macro step only. -/
-theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
+theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g)
+    (hops : ∀ g ops, P.prog.funcs[g]? = some ops → ops = (P.W g).mf.ops.val) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
     (hU : R.U = Raising P R.T.st)
     (hE : R.E = E P R.T.st R.T.len) (h0 : (R.T.st 0).frames = []) (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
@@ -413,7 +414,7 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
   · -- an empty step: the machine is at the cut
     cases hk1
     obtain ⟨hcc, -, ht, -, -⟩ := hp
-    obtain ⟨c1, hc1, h⟩ := empty_call fn hRB hC hE abs hnd htr hg CL stubB sf trav he hcc ht hstep hpc
+    obtain ⟨c1, hc1, h⟩ := empty_call fn hops hRB hC hE abs hnd htr hg CL stubB sf trav he hcc ht hstep hpc
       (fun c1 h1 h0 => by
         rw [hc] at h1
         cases h1
@@ -699,7 +700,8 @@ theorem path_last (F : FnFacts P g) (T : TableOf P g) (tr : P.TraceOk) (segs : S
 /-- **At a listed path's last step, when it is of the kind `plain`, the run comes to a cut point**: what `StepW` asks of
 the position there; no event; and the accepted run, its last step and the label its edge leads to, where the machine is, moved in
 the pc only. `run`: at a macro step only. -/
-theorem plain_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
+theorem plain_end (fn : ∀ g, g < P.nfun → FnFacts P g)
+    (hops : ∀ g ops, P.prog.funcs[g]? = some ops → ops = (P.W g).mf.ops.val) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
     (hU : R.U = Raising P R.T.st)
     (hE : R.E = E P R.T.st R.T.len) (h0 : (R.T.st 0).frames = []) (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
@@ -740,7 +742,7 @@ theorem plain_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.
     · obtain ⟨b, ws, rfl⟩ := entry_edge hk1 ha hkE hm hv (F.ends ci hsg).sorted
       exact absurd rfl (hne b ws)
   obtain ⟨hcut, hev, l', q, het, hst⟩ :=
-    cut_end fn hRB hC hU hE h0 hz thunk abs hnd htr hg T CL sf stubB trav hop hI ep run ip hsg hn ha hkE hc ops
+    cut_end fn hops hRB hC hU hE h0 hz thunk abs hnd htr hg T CL sf stubB trav hop hI ep run ip hsg hn ha hkE hc ops
   exact ⟨hcut, hev, pi, ci, ar0, w0, t, hsg, hxp, n, ch, a, cl, l', q, ip, hpe, hlen, hn, ha, hkE, hc, het, hst⟩
 
 end BeamcProofs.RouteB.Checker.EmptyEnd

@@ -156,7 +156,7 @@ theorem left_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
       · exact h1 f n (h.symm.trans hf)
       · exact h2 n (h.symm.trans hf)
       · exact h3 n (h.symm.trans hf)
-    have he : k.2 = R.E k.1 := StepArm.macro_at fn hRB hC hE abs (EmptyMoved.hnd_of hP (τ := EmptyWire.trajOf R)) (EmptyMoved.htr_of hP h0 hz (τ := EmptyWire.trajOf R)) hg CL stubB sf trav hop hI ep H.path H.here H.call
+    have he : k.2 = R.E k.1 := StepArm.macro_at fn hP.ops hRB hC hE abs (EmptyMoved.hnd_of hP (τ := EmptyWire.trajOf R)) (EmptyMoved.htr_of hP h0 hz (τ := EmptyWire.trajOf R)) hg CL stubB sf trav hop hI ep H.path H.here H.call
       (fun _ h => nop h nofun nofun nofun) (fun _ _ h => nop h nofun nofun nofun) (fun h => EmptySel.lead_notTail h tl)
       (fun h => (h tl).elim)
     obtain ⟨safe, leaves, hcsr⟩ := BeamcProofs.CertCheck.LeftVals.left_xret_vals R0 gcG H.path.2.1 H.tgt H.hpc
@@ -233,7 +233,7 @@ theorem left_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
   · exact (BeamcProofs.CertCheck.CutWalk.no_trap_call R0 gcG H.path.2.1 H.tgt H.run H.body H.facts (F.ends ci) lk lf
       S.stat cl H.call ht).elim
   have nop : ∀ {o : beamc_core.mach.MachOp}, cl.op = o → o ≠ .Ret → False := fun h hn => hn (h.symm.trans hret)
-  have he : k.2 = R.E k.1 := StepArm.macro_at fn hRB hC hE abs (EmptyMoved.hnd_of hP (τ := EmptyWire.trajOf R)) (EmptyMoved.htr_of hP h0 hz (τ := EmptyWire.trajOf R)) hg CL stubB sf trav hop hI ep H.path H.here H.call
+  have he : k.2 = R.E k.1 := StepArm.macro_at fn hP.ops hRB hC hE abs (EmptyMoved.hnd_of hP (τ := EmptyWire.trajOf R)) (EmptyMoved.htr_of hP h0 hz (τ := EmptyWire.trajOf R)) hg CL stubB sf trav hop hI ep H.path H.here H.call
     (fun _ h => nop h nofun) (fun _ _ h => nop h nofun)
     (fun h => by rcases h with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> exact nop h nofun)
     (fun _ => by

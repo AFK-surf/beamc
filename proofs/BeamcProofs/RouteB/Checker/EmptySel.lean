@@ -228,7 +228,8 @@ theorem tail_noLeads {st : Nat → MachEv.State World} {len : Option Nat} {g k :
     exact no (k + 1) (by omega) (by omega) (b_of_end ⟨_, ok0, trivial⟩)
 
 section Run
-variable (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB : R.B = B P R.T.st)
+variable (fn : ∀ g, g < P.nfun → FnFacts P g)
+  (hops : ∀ g ops, P.prog.funcs[g]? = some ops → ops = (P.W g).mf.ops.val) {R : WRun P mabi} (hB : R.B = B P R.T.st)
   (hC : R.Cut = CutAt P R.T.st) (hE : R.E = E P R.T.st R.T.len)
   (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
   (hnd : ∀ i, InLen R.T.len (i + 1) → AtHandlerResolver P (R.T.st i) →
@@ -241,7 +242,7 @@ variable (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB : R.B = 
   (stubB : AtCut P (R.T.st k) → ¬ InStub P R.T.st k)
   (sf : ∀ (ci : Usize) (hs : ci.val < (P.X g).segs.val.length), SegFwd (P.X g).segs.val[ci.val])
   {c : Nat} (trav : R.Trav g c k0 i (k, e)) (he : e < R.E k)
-include fn hB hC hE abs hnd htr hg CL stubB sf trav he
+include fn hops hB hC hE abs hnd htr hg CL stubB sf trav he
 
 /-- **The walk's step at an empty step**: a call's empty first step, or the `End` of the path that arrives at the
 cut point after it, a cut `Label`'s or a `Jcc`'s. `pos`: `EmptyPos` of the path. -/
@@ -296,7 +297,7 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
     obtain rfl : k = k0 := h1
     have hi : arr P R.T.st k + i = e := trav_start hCB hC' trav rfl
     obtain ⟨hl, rfl⟩ := leads (n := i) (by omega)
-    obtain ⟨c0, h0, lc⟩ := lead_first fn abs hnd htr hg hfg hs I hp hl
+    obtain ⟨c0, h0, lc⟩ := lead_first fn hops abs hnd htr hg hfg hs I hp hl
     obtain ⟨_, h2⟩ := trace_zero ht
     rw [hstep] at h2
     have hz : y.2.2.1.step.val = 0 := congrArg Prod.fst (Option.some.inj h2)
@@ -464,7 +465,7 @@ theorem empty_next {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 :
   have hp : InvPath (P.X g) c π i pi ci ar0 w0 tr :=
     ⟨hcc, hA, ht, by omega, fun j hj => (hch j (by omega)).trans (same j hj)⟩
   obtain ⟨y, ch, hpc, hstep⟩ := at_inv hI hp
-  obtain ⟨cl, hc, h⟩ := empty_call fn hB hC hE abs hnd htr hg CL stubB sf trav he hcc ht hstep hpc
+  obtain ⟨cl, hc, h⟩ := empty_call fn hops hB hC hE abs hnd htr hg CL stubB sf trav he hcc ht hstep hpc
     (fun cl hc h0 => (ep pi ci ar0 w0 tr hp _ ch cl hstep hc).1 (.inl h0))
     (fun cl hc he0 hnc => (ep pi ci ar0 w0 tr hp _ ch cl hstep hc).2.2.1 he0 hnc)
   obtain ⟨-, hs, _, _, -, I, -⟩ := hpc
