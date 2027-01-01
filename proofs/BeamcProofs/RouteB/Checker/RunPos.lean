@@ -51,7 +51,7 @@ def OnProp (P : WProg World) (s : MachEv.State World) : Prop :=
 /-- **Where the run is at position `j`.** -/
 def Pos (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
   OnGoto P (st j) ∨ OnCall P (st j) ∨ OnTail P (st j) ∨ OnProp P (st j) ∨ InStub P st j ∨ InWindow P st j ∨
-    InHandler P st j
+    InHandler P st j ∨ HandlerJump P (st j)
 
 /-- **Over the absorbed ops up to position `j`**: `j` is still on them, or the run came to where they lead, or to an
 unwinding jump (`NoTrapRun.reach_upto`). -/
@@ -123,12 +123,12 @@ theorem pos_between {st : Nat → MachEv.State World} {n k j : Nat} (h : AtWalk 
               · obtain ⟨-, hj8⟩ := hnd i (by omega) h3.1 h3.2
                 rcases Nat.lt_or_ge (i + 8) j with hgt | hle
                 · exact (no (i + 9) (by omega) (by omega) (b_of_handler (hj8 (by omega)))).elim
-                · exact .inr (.inr (.inr (.inr (.inr (.inr ⟨i, by omega, by omega, h3.1, h3.2⟩)))))
+                · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨i, by omega, by omega, h3.1, h3.2⟩))))))
               · by_cases h4 : HandlerJump P (st (i + 1))
                 · rcases Nat.lt_or_ge (i + 1) j with hlt1 | hge1
                   · exact (no (i + 2) (by omega) (by omega) (b_of_handler h4)).elim
                   · obtain rfl : j = i + 1 := by omega
-                    exact .inr (.inr (.inr (.inr (.inr (.inr h4)))))
+                    exact .inr (.inr (.inr (.inr (.inr (.inr (.inr h4))))))
                 · exact (no (i + 1) (by omega) hij' (b_of_produced hprod h1 h2 h3 h4)).elim
       · obtain rfl : i = j := by omega
         right; left
@@ -142,7 +142,7 @@ theorem pos_between {st : Nat → MachEv.State World} {n k j : Nat} (h : AtWalk 
         obtain ⟨-, hj8⟩ := hnd i0 (by omega) hres z
         rcases Nat.lt_or_ge (i0 + 8) j with hgt | hle
         · exact (no (i0 + 9) (by omega) (by omega) (b_of_handler (hj8 (by omega)))).elim
-        · exact .inr (.inr (.inr (.inr (.inr (.inr ⟨i0, by omega, by omega, hres, z⟩)))))
+        · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨i0, by omega, by omega, hres, z⟩))))))
   · rcases Nat.lt_or_ge k j with h | h
     · exact (no (k + 1) (by omega) h (tail c d hc tl (by omega))).elim
     · obtain rfl : k = j := by omega
@@ -215,7 +215,7 @@ theorem called_of_pos {mabi : MachEv.Abi} {s0 : MachEv.State World} (hP : Produc
     {τ : BeamcProofs.Top.Traj (BeamcProofs.RouteB.Checker.CutWholeRuns.edgeW P mabi) s0} {i : Nat}
     (hin : BeamcProofs.Top.InLen τ.len i) (h : Pos P τ.st i) (out : ¬ InStub P τ.st i) {c : MachEv.Callee}
     (hc : P.tbl.calleeAt P.prog (τ.st i).func (τ.st i).m.pc = some c) : Produced P (τ.st i) := by
-  rcases h with ⟨hfn, ca, q, hp, hr, -⟩ | ⟨hlt, hfn, ci, hs, j, ca, hj, hC, hp⟩ | h | h | h | h | ⟨i0, h1, h2, hr, z⟩
+  rcases h with ⟨hfn, ca, q, hp, hr, -⟩ | ⟨hlt, hfn, ci, hs, j, ca, hj, hC, hp⟩ | h | h | h | h | (⟨i0, h1, h2, hr, z⟩ | hhj)
   · exfalso
     have hop : P.prog.opAt (τ.st i).func (τ.st i).m.pc = some ca.op := call_opAt ca hfn hp
     unfold MachEv.AbiTable.calleeAt at hc
@@ -233,5 +233,9 @@ theorem called_of_pos {mabi : MachEv.Abi} {s0 : MachEv.State World} (hP : Produc
   · exact absurd h out
   · rw [(window_state hP hin h).2] at hc; cases hc
   · rw [(handler_state hP hin h1 h2 hr z).2.1] at hc; cases hc
+  · obtain ⟨_, _, _, _, _, _, _, hop, _⟩ := hhj
+    unfold MachEv.AbiTable.calleeAt at hc
+    unfold opOf at hop
+    rw [hop] at hc; simp at hc
 
 end BeamcProofs.RouteB.Checker.RunPos
