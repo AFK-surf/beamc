@@ -525,10 +525,10 @@ theorem not_waitPair_of_isSyncCallSite_project
       cases hres : LiftVertical.resumeOf (blocks r.frame.point.modAtom)[r.frame.point.pc + 1]? <;>
         simp [hres] at hsync
 
-/-- `Compaction.rewriteBlock` preserves `isSyncCallSite` constructors identically. -/
+/-- `Opt.FullPassSound.rewriteBlock` preserves `isSyncCallSite` constructors identically. -/
 theorem isSyncCallSite_rewriteBlock_iff (loc : Nat → Nat) (use : FullSsa.Operand → FullSsa.Operand)
     (blk : FullSsa.Block) :
-    (match FullSsa.Compaction.rewriteBlock loc use blk with
+    (match Opt.FullPassSound.rewriteBlock loc use blk with
       | .prim ⟨.callBif _ _, _, _, _⟩
       | .control (.callImport _ _ _ _)
       | .control (.callApply _ _ _ _)
@@ -545,16 +545,16 @@ theorem isSyncCallSite_rewriteBlock_iff (loc : Nat → Nat) (use : FullSsa.Opera
   cases blk with
   | prim p =>
     cases p with
-    | mk op a b c => cases op <;> simp [FullSsa.Compaction.rewriteBlock, FullSsa.Compaction.rewritePrim]
+    | mk op a b c => cases op <;> simp [Opt.FullPassSound.rewriteBlock]
   | control c =>
-    cases c <;> simp [FullSsa.Compaction.rewriteBlock, FullSsa.Compaction.rewriteControl]
+    cases c <;> simp [Opt.FullPassSound.rewriteBlock, Opt.FullPassSound.rewriteControl]
   | ext e =>
-    cases e <;> simp [FullSsa.Compaction.rewriteBlock]
+    cases e <;> simp [Opt.FullPassSound.rewriteBlock, FullSsa.ExtBlock.relocate]
 
 /-- An `isSyncCallSite` is never an `ErasableCheck`, so `RemovesOnlyChecks` retains it. -/
 theorem retained_of_isSyncCallSite
     {retained : Nat → Nat → Bool} {program : FullSsa.Program}
-    (safe : LowerRtReductionTrace.RemovesOnlyChecks retained program)
+    (safe : Sim.SsaToMach.LowerRtReductionTrace.RemovesOnlyChecks retained program)
     {s : FullMachine.State World} (hs : isSyncCallSite program s) :
     retained s.currentModule s.frame.point.pc = true := by
   cases h : retained s.currentModule s.frame.point.pc with
@@ -571,13 +571,13 @@ theorem isSyncCallSite_compact_of_retained
     {retained : Nat → Nat → Bool} {program : FullSsa.Program}
     {s : FullMachine.State World}
     (hret : retained s.currentModule s.frame.point.pc = true) :
-    isSyncCallSite (LowerRtReductionTrace.compact retained program)
-      ((LowerRtReductionTrace.layout retained).state s) ↔ isSyncCallSite program s := by
-  have hlook := FullSsa.Compaction.apply_lookup retained (fun _ _ => id) program
+    isSyncCallSite (Sim.SsaToMach.LowerRtReductionTrace.compact retained program)
+      ((Sim.SsaToMach.LowerRtReductionTrace.layout retained).state s) ↔ isSyncCallSite program s := by
+  have hlook := Opt.FullPassSound.Compaction.apply_lookup retained (fun _ _ => id) program
     s.currentModule s.frame.point.pc hret
-  unfold isSyncCallSite LowerRtReductionTrace.compact LowerRtReductionTrace.layout
-  change match ((FullSsa.Compaction.apply retained (fun _ _ => id) program).blocks s.currentModule)[
-      FullSsa.Compaction.position (retained s.currentModule) s.frame.point.pc]? with
+  unfold isSyncCallSite Sim.SsaToMach.LowerRtReductionTrace.compact Sim.SsaToMach.LowerRtReductionTrace.layout
+  change match ((Opt.FullPassSound.Compaction.apply retained (fun _ _ => id) program).blocks s.currentModule)[
+      Opt.FullPassSound.Compaction.position (retained s.currentModule) s.frame.point.pc]? with
     | some (.prim ⟨.callBif _ _, _, _, _⟩)
     | some (.control (.callImport _ _ _ _))
     | some (.control (.callApply _ _ _ _))
@@ -594,10 +594,10 @@ theorem isSyncCallSite_compact_of_retained
 /-- `RemovesOnlyChecks` implies `isSyncCallSite` is preserved forward into `compact`. -/
 theorem isSyncCallSite_compact_of_sync
     {retained : Nat → Nat → Bool} {program : FullSsa.Program}
-    (safe : LowerRtReductionTrace.RemovesOnlyChecks retained program)
+    (safe : Sim.SsaToMach.LowerRtReductionTrace.RemovesOnlyChecks retained program)
     {s : FullMachine.State World} (hs : isSyncCallSite program s) :
-    isSyncCallSite (LowerRtReductionTrace.compact retained program)
-      ((LowerRtReductionTrace.layout retained).state s) :=
+    isSyncCallSite (Sim.SsaToMach.LowerRtReductionTrace.compact retained program)
+      ((Sim.SsaToMach.LowerRtReductionTrace.layout retained).state s) :=
   (isSyncCallSite_compact_of_retained (retained_of_isSyncCallSite safe hs)).mpr hs
 
 end BeamcProofs.Top.CutEndToEndSync
