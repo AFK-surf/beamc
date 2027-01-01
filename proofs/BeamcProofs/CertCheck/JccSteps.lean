@@ -207,6 +207,7 @@ theorem edge_err_ne_zero {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
   · have e := (Prod.mk.inj (Result.ok_injective h)).1
     cases e; simp [mach_verify.segprod.ERR_FRAME]
   · unfold mach_verify.segprod.push_end at h
+    dsimp only at h
     split at h
     · have e := (Prod.mk.inj (Result.ok_injective h)).1
       cases e; simp [mach_verify.segprod.ERR_SEGMENT_SIZE]
@@ -618,7 +619,13 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
         swap
         · dsimp only at h15
           obtain ⟨r3, hr3, h16⟩ := (bind_eq_ok _ _ _).mp h15
-          obtain ⟨c', rfl⟩ := residual_err hr3
+          have hr3e : r3 = .Err c2 := by
+            unfold core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual at hr3
+            dsimp only at hr3
+            obtain ⟨_, hr3', hr3⟩ := (bind_eq_ok _ _ _).mp hr3
+            cases Result.ok_injective hr3'
+            exact (Result.ok_injective hr3).symm
+          subst hr3e
           have e := Result.ok_injective h16
           simp only [Prod.mk.injEq] at e
           obtain ⟨rfl, rfl, -⟩ := e
