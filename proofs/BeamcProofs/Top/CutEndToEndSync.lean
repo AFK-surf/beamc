@@ -1649,4 +1649,52 @@ theorem erasableCheck_liftSsaExt_drain
         simp [LiftSsaExt.step, hstepD, LiftSsaExt.exec, FullSsa.exec, FullSsa.execPrim, Spec.Prim.eval]; rfl
       · simp [eraseInternalEvents]
 
+/-- Along any `AtSyncChain` of `FullSsa` check blocks (`checkReductions` / `gcSafepoint`),
+`FullSsa.step` takes a finite quiet `Segment` directly to the underlying `isSyncCallSite`,
+commuting identically with `drainState` and preserving `process.pid` and `process.world`. -/
+theorem atSyncChain_fullSsa_to_call_drain
+    {runtime : Runtime World} {code : FullSsa.Program}
+    {m pc : Nat} (hc : AtSyncChain code m pc) :
+    ∀ (s : FullMachine.State World),
+      s.currentModule = m → s.frame.point.pc = pc →
+      ∃ n tr s',
+        Opt.FullPassSound.Segment (FullSsa.step runtime code) s n tr s' ∧
+        (∀ pending w',
+          Opt.FullPassSound.Segment (FullSsa.step runtime code)
+            (drainState s pending w') n tr (drainState s' pending w')) ∧
+        eraseInternalEvents tr = [] ∧
+        isSyncCallSite code s' ∧
+        s'.process.pid = s.process.pid ∧
+        s'.process.world = s.process.world := by
+  induction hc with
+  | @call pc hcall =>
+    intro s hm hpc
+    refine ⟨0, [], s, .nil s, fun _ _ => .nil _, rfl, ?_, rfl, rfl⟩
+    rwa [hm, hpc]
+  | @check pc blk hblk her _ ih =>
+    intro s hm hpc
+    have hblkS : (code.blocks s.currentModule)[s.frame.point.pc]? = some blk := by
+      rwa [hm, hpc]
+    have step0 : ∀ pending w', ∃ tr s1,
+        FullSsa.step runtime code s = .next tr s1 ∧
+        FullSsa.step runtime code (drainState s pending w') = .next tr (drainState s1 pending w') ∧
+        eraseInternalEvents tr = [] ∧
+        s1.process.pid = s.process.pid ∧
+        s1.process.world = s.process.world ∧
+        s1.currentModule = m ∧
+        s1.frame.point.pc = pc + 1 := by
+      intro pending w'
+      obtain ⟨tr, s1, hs1, hs1D, hq, hpid, hworld, hmod, hpc1⟩ :=
+        erasableCheck_fullSsa_drain hblkS her pending w'
+      exact ⟨tr, s1, hs1, hs1D, hq, hpid, hworld, hmod.trans hm, hpc1.trans (congrArg (· + 1) hpc)⟩
+    obtain ⟨tr0, s1, hs1, _, hq0, hpid0, hworld0, hmod1, hpc1⟩ := step0 [] s.process.world
+    obtain ⟨n, tr, s', seg, segD, hq, hcall', hpid', hworld'⟩ := ih s1 hmod1 hpc1
+    refine ⟨n + 1, tr0 ++ tr, s', .cons hs1 seg, fun pending w' => ?_, ?_, hcall',
+      hpid'.trans hpid0, hworld'.trans hworld0⟩
+    · obtain ⟨tr0', s1', hs1', hs1D', _, _, _, _, _⟩ := step0 pending w'
+      rw [hs1] at hs1'
+      cases hs1'
+      exact .cons hs1D' (segD pending w')
+    · rw [eraseInternalEvents_append, hq0, hq]; rfl
+
 end BeamcProofs.Top.CutEndToEndSync
