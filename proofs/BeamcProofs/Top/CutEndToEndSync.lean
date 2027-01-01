@@ -3052,6 +3052,91 @@ theorem oweW_eq_nil_of_cut_or_land
   ⟨fun g c => RouteB.Checker.CutWhole.oweW_cut P g c σs σt,
    fun _ hw => RouteB.Checker.CutWhole.oweW_mem_lands P hw σs σt⟩
 
+/-- `FullSsa.execPrim` commutes identically with `drainState` (on both `.values` and `.failed`
+branches, reusing `unwind_drain`) whenever `block.op.eval` commutes with draining `pending`
+into the process mailbox. -/
+theorem fullSsa_execPrim_drain_of_eval
+    {runtime : Runtime World} {s s' : FullMachine.State World}
+    {block : FullSsa.PrimBlock} {ev : Trace}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (heval : ∀ args,
+      match block.op.eval runtime s.currentModule s.process args with
+      | .values defs proc tr =>
+        block.op.eval runtime s.currentModule
+          { s.process with world := w',
+            mailbox := CertCheck.WorldAhead.enqueueAll s.process.mailbox pending } args =
+        .values defs { proc with world := w',
+            mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending } tr ∧
+        proc.pid = s.process.pid ∧ proc.world = s.process.world
+      | .failed exc proc tr =>
+        block.op.eval runtime s.currentModule
+          { s.process with world := w',
+            mailbox := CertCheck.WorldAhead.enqueueAll s.process.mailbox pending } args =
+        .failed exc { proc with world := w',
+            mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending } tr ∧
+        proc.pid = s.process.pid ∧ proc.world = s.process.world
+      | .malformed => True)
+    (hnext : FullSsa.execPrim runtime s block = .next ev s') :
+    FullSsa.execPrim runtime (drainState s pending w') block =
+      .next ev (drainState s' pending w') ∧
+    s'.process.pid = s.process.pid ∧
+    s'.process.world = s.process.world := by
+  unfold FullSsa.execPrim at hnext ⊢
+  cases hargs : block.args.mapM (FullSsa.Operand.read s.frame.regs) with
+  | none => simp [hargs] at hnext
+  | some args =>
+    have hsp := heval args
+    simp only [show (drainState s pending w').frame.regs = s.frame.regs from rfl, hargs] at hnext ⊢
+    cases he : block.op.eval runtime s.currentModule s.process args with
+    | malformed => simp [he] at hnext
+    | values defs proc tr =>
+      rw [he] at hsp hnext
+      obtain ⟨hdev, hpid, hworld⟩ := hsp
+      simp only [show (drainState s pending w').currentModule = s.currentModule from rfl,
+        show (drainState s pending w').process =
+          { s.process with world := w',
+            mailbox := CertCheck.WorldAhead.enqueueAll s.process.mailbox pending } from rfl,
+        hdev]
+      cases hb : FullSsa.bindResults s.frame.regs block.replacements defs with
+      | none => simp [hb] at hnext
+      | some params =>
+        simp only [hb, FullMachine.State.advance, FullMachine.State.withRegs,
+          drainState, TracedStep.next.injEq] at hnext ⊢
+        obtain ⟨rfl, rfl⟩ := hnext
+        exact ⟨⟨rfl, rfl⟩, hpid, hworld⟩
+    | failed exc proc tr =>
+      rw [he] at hsp hnext
+      obtain ⟨hdev, hpid, hworld⟩ := hsp
+      simp only [show (drainState s pending w').currentModule = s.currentModule from rfl,
+        show (drainState s pending w').process =
+          { s.process with world := w',
+            mailbox := CertCheck.WorldAhead.enqueueAll s.process.mailbox pending } from rfl,
+        hdev]
+      cases hf : block.failBlock with
+      | some target =>
+        simp only [hf, FullMachine.jump, FullMachine.State.charge,
+          FullMachine.State.atPc, drainState] at hnext ⊢
+        by_cases hle : target ≤ s.frame.point.pc
+        · simp only [hle, ↓reduceIte, TracedStep.prepend, TracedStep.next.injEq] at hnext ⊢
+          obtain ⟨rfl, rfl⟩ := hnext
+          exact ⟨⟨rfl, rfl⟩, hpid, hworld⟩
+        · simp only [hle, ↓reduceIte, TracedStep.prepend, TracedStep.next.injEq] at hnext ⊢
+          obtain ⟨rfl, rfl⟩ := hnext
+          exact ⟨⟨rfl, rfl⟩, hpid, hworld⟩
+      | none =>
+        simp only [hf, FullMachine.State.raise] at hnext ⊢
+        cases hu : FullMachine.unwind proc exc s.frame s.stack with
+        | next uev us =>
+          rw [hu] at hnext
+          simp only [TracedStep.prepend, TracedStep.next.injEq] at hnext
+          obtain ⟨rfl, rfl⟩ := hnext
+          obtain ⟨huD, upid, uworld⟩ := unwind_drain (pending := pending) (w' := w') hu
+          rw [huD]
+          exact ⟨rfl, upid.trans hpid, uworld.trans hworld⟩
+        | done _ _ => rw [hu] at hnext; cases hnext
+        | blocked _ _ => rw [hu] at hnext; cases hnext
+        | stuck => rw [hu] at hnext; cases hnext
+
 /-- Variant of `hdiv_of_followedCut_run` that passes `outer`'s **actual** `sSeq`/`trSeq`/`owedSeq`
 trajectory (with `outer.related` and `RelSeg`) directly to `hflushOuter`, avoiding any
 `MachEvStep` determinism assumption. -/
