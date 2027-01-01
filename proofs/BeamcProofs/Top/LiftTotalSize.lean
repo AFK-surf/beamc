@@ -126,19 +126,20 @@ variable {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core] {real :
   {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {entry s t : State World} {op : Nat}
   {instruction : LiftGuard.SourceInstruction}
 
-/-- **A placed instruction that the lifter marks does not fail.** -/
-theorem placed_marked (p : PlacedAt runtime core real lifted folded entry s t op instruction)
+/-- **A placed instruction that the lifter marks does not fail**, given `StateHeld` directly
+(works under both deterministic `Reachable` and `Sync`-closed `ReachableSync`). -/
+theorem placed_marked_held (p : PlacedAt runtime core real lifted folded entry s t op instruction)
     (marked : MarkedReturns runtime real) (notLabel : op ≠ 1) (notEnd : op ≠ 3) {prim : Prim}
     {srcs : List FullBeam.Src} {dsts : List Nat} {fail : Option Nat}
     (is : instruction = .reference (.exec prim srcs dsts fail)) {values : List FullVal}
     (read : srcs.mapM (FullBeam.Src.read s.frame.regs) = some values) {effect : GuardEffect}
     (row : FnLift.eff p.site.state p.site.bytecode = ok effect) (total : effect.bif_total = true)
+    (held : LiftHeldRegs.StateHeld (Held real) s)
     (exc : Exception) (process' : Process World) (trace : Trace) :
     prim.eval runtime s.currentModule s.process values ≠ .failed exc process' trace := by
   have fold := p.setting.fold
   subst fold
   have fits : Fits real := ⟨p.shape.toPlainBytecode, p.shape.ranges⟩
-  have held := typed_reachable fits marked p.clean p.exported p.reached
   have fetched : real.folded.fetch s.frame.point = some (.reference (.exec prim srcs dsts fail)) := by
     rw [p.fetched, is]
   obtain ⟨P, spot, good⟩ := held.regs (by rw [fetched]; exact Option.some_ne_none _)
@@ -188,6 +189,20 @@ theorem placed_marked (p : PlacedAt runtime core real lifted folded entry s t op
     run total typeIs fetched s.process s.frame.regs values read
     (fun k slot v on slotIs readV => whole first r.val k ⟨x, typeAt, has k on⟩ (fun none' => none') slot slotIs v
       readV) exc process' trace
+
+/-- **A placed instruction that the lifter marks does not fail.** -/
+theorem placed_marked (p : PlacedAt runtime core real lifted folded entry s t op instruction)
+    (marked : MarkedReturns runtime real) (notLabel : op ≠ 1) (notEnd : op ≠ 3) {prim : Prim}
+    {srcs : List FullBeam.Src} {dsts : List Nat} {fail : Option Nat}
+    (is : instruction = .reference (.exec prim srcs dsts fail)) {values : List FullVal}
+    (read : srcs.mapM (FullBeam.Src.read s.frame.regs) = some values) {effect : GuardEffect}
+    (row : FnLift.eff p.site.state p.site.bytecode = ok effect) (total : effect.bif_total = true)
+    (exc : Exception) (process' : Process World) (trace : Trace) :
+    prim.eval runtime s.currentModule s.process values ≠ .failed exc process' trace := by
+  have fold := p.setting.fold
+  have fits : Fits real := ⟨p.shape.toPlainBytecode, p.shape.ranges⟩
+  exact placed_marked_held p marked notLabel notEnd is read row total
+    (typed_reachable fits marked p.clean (fold ▸ p.exported) (fold ▸ p.reached)) exc process' trace
 
 /-- **`TotalSizeReturns`.** -/
 theorem total_size_returns (gc : Bool) : LiftBitSizeSite.TotalSizeReturns gc := by
