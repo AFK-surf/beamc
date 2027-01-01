@@ -1699,13 +1699,13 @@ edge (`instr_edge`), then `src_projs` emits zero projections for `step`.** -/
 theorem src_projs_step_empty_of_exc
     {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} {px : certfmt.PathExt}
     {out : alloc.vec.Vec certcheck_mach.path_check.SrcProj} {step ss0 : U32}
-    {b0 k0 : Usize} {left0 : Bool}
     (h : certcheck_mach.path_check.src_projs f pc px = ok out)
     (hstep : step ≠ NONE32)
     (huniq : ∀ pr ∈ px.pairs.val, pr.1 = step → pr.2 = ss0)
-    (hrow0 : certcheck_mach.path_check.src_row_at f pc ss0 = ok (some (b0, k0, left0)))
-    (hexc : left0 = true ∨ ∃ sb ins e, f.blocks.val[b0.val]? = some sb ∧
-      sb.instrs.val[k0.val]? = some ins ∧ BeamcCore.CertCheck.ssa.verify.instr_edge ins = ok (some e)) :
+    (hnone_or_exc : certcheck_mach.path_check.src_row_at f pc ss0 = ok none ∨
+      ∃ b0 k0 left0, certcheck_mach.path_check.src_row_at f pc ss0 = ok (some (b0, k0, left0)) ∧
+        (left0 = true ∨ ∃ sb ins e, f.blocks.val[b0.val]? = some sb ∧
+          sb.instrs.val[k0.val]? = some ins ∧ BeamcCore.CertCheck.ssa.verify.instr_edge ins = ok (some e))) :
     ∀ p ∈ out.val, p.at ≠ step := by
   unfold certcheck_mach.path_check.src_projs at h
   obtain ⟨⟨f1, v, v1, v2, v3, pe, n⟩, hl0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -1744,7 +1744,10 @@ theorem src_projs_step_empty_of_exc
         · ok_inj st; subst st; rfl)
       _ _ trivial hl0
   let pc' : opt_verify.cut.PathCert := { g_blocks := v, g_arms := v1, f_blocks := v2, f_arms := v3, «end» := pe }
-  have hrow0' : certcheck_mach.path_check.src_row_at f pc' ss0 = ok (some (b0, k0, left0)) := by
+  have hne0 : certcheck_mach.path_check.src_row_at f pc' ss0 = ok none ∨
+      ∃ b0 k0 left0, certcheck_mach.path_check.src_row_at f pc' ss0 = ok (some (b0, k0, left0)) ∧
+        (left0 = true ∨ ∃ sb ins e, f.blocks.val[b0.val]? = some sb ∧
+          sb.instrs.val[k0.val]? = some ins ∧ BeamcCore.CertCheck.ssa.verify.instr_edge ins = ok (some e)) := by
     rwa [show pc' = pc from hpc_eq]
   unfold certcheck_mach.path_check.src_projs_loop1 at h
   refine BeamcProofs.Opt.Escape.loop_success _
@@ -1843,6 +1846,8 @@ theorem src_projs_step_empty_of_exc
           intro hb2 hat1
           have hss_eq : ss = ss0 := UScalar.eq_of_val_eq (hoh1 hoh_t hat1)
           subst hss_eq
+          rcases hne0 with hnone | ⟨b0, k0, left0, hrow0', hexc⟩
+          · cases Result.ok_injective (hrow.symm.trans hnone)
           have hrow_eq := Result.ok_injective (hrow.symm.trans hrow0')
           simp only [Option.some.injEq, Prod.mk.injEq] at hrow_eq
           obtain ⟨rfl, rfl, rfl⟩ := hrow_eq
