@@ -3204,7 +3204,7 @@ theorem invokeResolved_drain_of_bif
     {s s' : FullMachine.State World} {modAtom funAtom : Nat}
     {args : List FullVal} {mode : FullMachine.CallMode} {ev : Trace}
     {pending : List (Bool × FullVal)} {w' : World}
-    (hbif : ∀ (out : FullMachine.BifOutcome) (proc : Process World) (tr : Trace),
+    (hbif : ∀ (out : Spec.BifOutcome) (proc : Process World) (tr : Trace),
       exports modAtom funAtom args.length = .builtin →
       runtime.callBif s.process s.currentModule modAtom funAtom args = (out, proc, tr) →
       runtime.callBif (drainState s pending w').process s.currentModule modAtom funAtom args =
@@ -3250,8 +3250,7 @@ theorem invokeResolved_drain_of_bif
             cases hw : cont.frame.regs.writeMany (cont.workerDsts.getD [cont.dst]) [val] with
             | none => simp [hw] at hnext
             | some regs =>
-              cases hp : TracedStep.prepend tr (TracedStep.next [] ⟨{ cont.frame with regs }, rest, proc⟩) <;>
-                simp only [hw, TracedStep.prepend, TracedStep.next.injEq] at hnext ⊢
+              simp only [hw, TracedStep.prepend, TracedStep.next.injEq] at hnext ⊢
               obtain ⟨rfl, rfl⟩ := hnext
               exact ⟨⟨rfl, rfl⟩, hpid, hworld⟩
         | keep dst =>
