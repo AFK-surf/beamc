@@ -378,7 +378,7 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
       · exact .inl ⟨h.1, h.2.1, fun _ => h.2.2, fun h0 => by
           rw [hst] at h0
           cases Result.ok_injective h0⟩
-      · exact .inr ⟨.inl hr, stub.back, ks, he, .inr ⟨stub, hst, rfl, hk⟩⟩
+      · exact .inr ⟨hr, stub.back, ks, he, .inr ⟨stub, hst, rfl, hk⟩⟩
     dsimp only at h
     by_cases hn : stub.sp = opt_verify.seg.NONE
     · by_cases hc : stub.collects = true
@@ -553,9 +553,17 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
       simp only [Prod.mk.injEq] at e
       obtain ⟨rfl, rfl, -⟩ := e
       exact .inl ⟨a4.noEnd (by simp), fun _ _ h => (by cases h), fun h => (ns h).elim,
-        fun _ => ⟨_, a4.eqk, .inr ⟨_, _, _, rfl⟩⟩⟩
+        fun _ => ⟨_, a4.eqk, .inr ⟨_, _, _, .inl rfl⟩⟩⟩
     rw [if_pos hcut] at h13
-    obtain ⟨⟨mf2, hj⟩, -, h14⟩ := (bind_eq_ok _ _ _).mp h13
+    obtain ⟨⟨mf2, hj⟩, hmf2, h14⟩ := (bind_eq_ok _ _ _).mp h13
+    have hmf2eq : mf2 = mf := by
+      split at hmf2
+      · obtain ⟨_, -, hmf2⟩ := (bind_eq_ok _ _ _).mp hmf2
+        obtain ⟨mo, -, hmf2⟩ := (bind_eq_ok _ _ _).mp hmf2
+        obtain ⟨_, -, hmf2⟩ := (bind_eq_ok _ _ _).mp hmf2
+        exact (Prod.mk.inj (Result.ok_injective hmf2)).1.symm
+      · exact (Prod.mk.inj (Result.ok_injective hmf2)).1.symm
+    subst mf2
     simp only [uncurry_apply_pair] at h14
     by_cases hhj : hj = true
     · rw [if_pos hhj] at h14
@@ -564,17 +572,20 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
       obtain ⟨⟨r1, p5⟩, hp5, h14⟩ := (bind_eq_ok _ _ _).mp h14
       simp only [uncurry_apply_pair] at h14
       rcases adds_push hp5 with ⟨hr1, rfl⟩ | ⟨val1, hr1, hv1, a5⟩
-      · obtain ⟨cf1, hcf1, h15⟩ := (bind_eq_ok _ _ _).mp h14
-        rcases branch_cases hcf1 with ⟨e, rfl, rfl⟩ | ⟨c2, rfl, rfl⟩
-        · exact absurd rfl (hr1 e)
-        · dsimp only at h15
+      · cases r1 with
+        | Ok i => exact absurd rfl (hr1 i)
+        | Err er =>
+          obtain ⟨cf1, hcf1, h15⟩ := (bind_eq_ok _ _ _).mp h14
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+          cases Result.ok_injective hcf1
+          dsimp only at h15
           obtain ⟨r2, hr2, h16⟩ := (bind_eq_ok _ _ _).mp h15
           obtain ⟨c', rfl⟩ := residual_err hr2
           have e := Result.ok_injective h16
           simp only [Prod.mk.injEq] at e
           obtain ⟨rfl, rfl, -⟩ := e
           exact .inl ⟨a4.noEnd (by simp), noStep_err _, fun h => (ns h).elim,
-            fun _ => ⟨_, a4.eqk, .inr ⟨_, _, _, rfl⟩⟩⟩
+            fun _ => ⟨_, a4.eqk, .inr ⟨_, _, _, .inl rfl⟩⟩⟩
       · subst hr1
         rw [show core.result.Result.Insts.CoreOpsTry.branch
           (core.result.Result.Ok val1 : core.result.Result U32 U16) =
@@ -594,10 +605,10 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
           have e5 := edge_err (first := first) (prev := prev) hp6
           subst e5
           exact .inl ⟨(a4.trans a5).noEnd (by simp), noStep_err _, fun h => (ns h).elim,
-            fun _ => ⟨_, (a4.trans a5).eqk, .inr ⟨_, _, _, rfl⟩⟩⟩
+            fun _ => ⟨_, (a4.trans a5).eqk, .inr ⟨_, _, _, .inr rfl⟩⟩⟩
         dsimp only at h15
         obtain ⟨e', v', ⟨k6, o6⟩, hc6, hne6, hv6, he6⟩ :=
-          edge_after (a4.trans a5) (by rw [← cut_of_congr a5.rest.isCut]; exact hbc) (by simpa using hcut) hp6
+          edge_after (a4.trans a5) (by rw [cut_of_congr a5.rest.isCut] at hbc; exact hbc) (by simpa using hcut) hp6
         obtain ⟨i2, hi2, h16⟩ := (bind_eq_ok _ _ _).mp h15
         obtain ⟨⟨ssc, backc⟩, hmc, h16⟩ := (bind_eq_ok _ _ _).mp h16
         obtain ⟨i3, hi3, h16⟩ := (bind_eq_ok _ _ _).mp h16
@@ -658,7 +669,7 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
         have e4 := edge_err (first := first) (prev := prev) hp5
         subst e4
         exact .inl ⟨a4.noEnd (by simp), noStep_err _, fun h => (ns h).elim,
-          fun _ => ⟨_, a4.eqk, .inr ⟨_, _, _, rfl⟩⟩⟩
+          fun _ => ⟨_, a4.eqk, .inr ⟨_, _, _, .inl rfl⟩⟩⟩
       dsimp only at h15
       obtain ⟨e', v', ⟨k5, o5⟩, hc5, hne5, hv5, he5⟩ :=
         edge_after a4 hbc (by simpa using hcut) hp5
