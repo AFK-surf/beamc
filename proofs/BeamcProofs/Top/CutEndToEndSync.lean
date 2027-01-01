@@ -1706,4 +1706,69 @@ theorem atSyncChain_fullSsa_to_call_drain
       exact .cons hs1D' (segD pending w')
     · rw [eraseInternalEvents_append, hq0, hq]; rfl
 
+/-- Any `Segment step a k tr b` whose steps commute with `drainState` and preserve
+`process.pid`/`process.world` lifts identically to `drainState`. -/
+theorem segment_drain_of_commute
+    {step : Opt.FullPassSound.StepFn (FullMachine.State World)}
+    {a b : FullMachine.State World} {k : Nat} {tr : Trace}
+    (seg : Opt.FullPassSound.Segment step a k tr b)
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hstep : ∀ x y ev, step x = .next ev y →
+      step (drainState x pending w') = .next ev (drainState y pending w') ∧
+      y.process.pid = x.process.pid ∧
+      y.process.world = x.process.world) :
+    Opt.FullPassSound.Segment step (drainState a pending w') k tr (drainState b pending w') ∧
+    b.process.pid = a.process.pid ∧
+    b.process.world = a.process.world := by
+  induction seg with
+  | nil s => exact ⟨.nil _, rfl, rfl⟩
+  | @cons x y z n hd tl hs _ ih =>
+    obtain ⟨hsD, hpid, hworld⟩ := hstep x y hd hs
+    obtain ⟨segD, hpid', hworld'⟩ := ih
+    exact ⟨.cons hsD segD, hpid'.trans hpid, hworld'.trans hworld⟩
+
+/-- A `RelR.stop` at rank `r = 0` directly contradicts any `step t = .next ev t'`. -/
+theorem not_stopMatch_of_next
+    {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {folded : LiftGuard.SourceProgram} {lifted : LiftSsaExt.Program}
+    {rc : LiftResumable.ResumableCoverage core runtime folded lifted}
+    {t s t' : FullMachine.State World} {ev : Trace}
+    (hnext : LiftSsaExt.step runtime lifted t = .next ev t')
+    (hstop : LiftResumable.StopMatch rc (LiftGuard.sourceStep runtime folded s)
+      (LiftSsaExt.step runtime lifted t)) : False := by
+  rw [hnext] at hstop
+  cases h : LiftGuard.sourceStep runtime folded s <;> rw [h] at hstop <;>
+    simp [LiftResumable.StopMatch] at hstop
+
+/-- `Span` transfers identically across `drainState` when the source step and every step of the
+target segment commute with `drainState`. -/
+theorem span_drain_of_commute
+    {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {folded : LiftGuard.SourceProgram} {lifted : LiftSsaExt.Program}
+    {s0 t0 s' t' : FullMachine.State World} {events raw : Trace} {n j : Nat}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (span : LiftResumable.Span (runtime := runtime) (source := folded) (target := lifted)
+      s0 t0 s' t' events raw n j)
+    (hsrc : LiftGuard.sourceStep runtime folded (drainState s0 pending w') =
+      .next events (drainState s' pending w'))
+    (htgt : Opt.FullPassSound.Segment (LiftSsaExt.step runtime lifted)
+      (drainState t0 pending w') n raw (drainState t' pending w'))
+    (hdet : ∀ {k pre tk}, k ≤ n →
+      Opt.FullPassSound.Segment (LiftSsaExt.step runtime lifted)
+        (drainState t0 pending w') k pre tk →
+      ∃ tk0, Opt.FullPassSound.Segment (LiftSsaExt.step runtime lifted) t0 k pre tk0) :
+    LiftResumable.Span (runtime := runtime) (source := folded) (target := lifted)
+      (drainState s0 pending w') (drainState t0 pending w')
+      (drainState s' pending w') (drainState t' pending w') events raw n j where
+  sourceStep := hsrc
+  segment := htgt
+  same := span.same
+  index := span.index
+  before {k pre tk} hk hseg := by
+    obtain ⟨tk0, hseg0⟩ := hdet (by have := span.index; omega) hseg
+    exact span.before hk hseg0
+  after {k pre tk} hjk hk hseg := by
+    obtain ⟨tk0, hseg0⟩ := hdet hk hseg
+    exact span.after hjk hk hseg0
+
 end BeamcProofs.Top.CutEndToEndSync
