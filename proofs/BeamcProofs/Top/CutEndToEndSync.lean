@@ -547,7 +547,8 @@ theorem isSyncCallSite_rewriteBlock_iff (loc : Nat → Nat) (use : FullSsa.Opera
     cases p with
     | mk op a b c => cases op <;> simp [Opt.FullPassSound.rewriteBlock]
   | control c =>
-    cases c <;> simp [Opt.FullPassSound.rewriteBlock, Opt.FullPassSound.rewriteControl]
+    cases c <;> simp only [Opt.FullPassSound.rewriteBlock] <;>
+      unfold Opt.FullPassSound.rewriteBlock at * <;> trivial
   | ext e =>
     cases e <;> simp [Opt.FullPassSound.rewriteBlock, FullSsa.ExtBlock.relocate]
 
@@ -576,14 +577,7 @@ theorem isSyncCallSite_compact_of_retained
   have hlook := Opt.FullPassSound.Compaction.apply_lookup retained (fun _ _ => id) program
     s.currentModule s.frame.point.pc hret
   unfold isSyncCallSite Sim.SsaToMach.LowerRtReductionTrace.compact Sim.SsaToMach.LowerRtReductionTrace.layout
-  change match ((Opt.FullPassSound.Compaction.apply retained (fun _ _ => id) program).blocks s.currentModule)[
-      Opt.FullPassSound.Compaction.position (retained s.currentModule) s.frame.point.pc]? with
-    | some (.prim ⟨.callBif _ _, _, _, _⟩)
-    | some (.control (.callImport _ _ _ _))
-    | some (.control (.callApply _ _ _ _))
-    | some (.control (.callClosure _ _ _))
-    | some (.ext (.caughtCall _ _)) => True
-    | _ => False ↔ _
+  simp only [FullSsa.PcLayout.state]
   rw [hlook]
   cases hblk : (program.blocks s.currentModule)[s.frame.point.pc]? with
   | none => simp
