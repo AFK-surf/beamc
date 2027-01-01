@@ -454,7 +454,6 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
       obtain ⟨n0, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
       obtain ⟨⟨f0, ar1⟩, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
       obtain ⟨i0, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
-      simp only [uncurry_apply_pair] at hjcc
       obtain ⟨⟨c0, ar2⟩, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
       dsimp only at hjcc
       obtain ⟨⟨r1, p2⟩, hp2, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
@@ -921,7 +920,7 @@ theorem reach_op (stop : ¬ ∀ m, k ≤ m → m < k' → Passed P τ.st m) (hf 
     rw [hf, T.code, e]
     exact c'.atOp
 
-omit h0 hz thunk T CL in
+omit h0 hz thunk T CL hlt hin hB nB R in
 private theorem resolver_handler_call_ind3 {p : mach_verify.segprod.Prod}
     {mf : BeamcCore.Mach.mach.PhysMachFunction} {rpos : Usize}
     (h : mach_verify.segprod.resolver_handler_call_at p mf rpos = ok true) :
@@ -963,6 +962,7 @@ private theorem resolver_handler_call_ind3 {p : mach_verify.segprod.Prod}
     case CallInd reg n => exact ⟨reg, n, hmo2_get⟩
     all_goals exact absurd (hcall.2 ▸ hct) (by decide)
 
+omit h0 hz thunk hg F T CL hlt hin hB nB R in
 private theorem jcc_cut_ne_noEnd {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
     {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
@@ -1056,7 +1056,6 @@ private theorem jcc_cut_ne_noEnd {p p' : mach_verify.segprod.Prod} {mf : BeamcCo
       obtain ⟨n0, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
       obtain ⟨⟨f0, ar1⟩, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
       obtain ⟨i0, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
-      simp only [uncurry_apply_pair] at hjcc
       obtain ⟨⟨c0, ar2⟩, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
       dsimp only at hjcc
       obtain ⟨⟨r1, p2⟩, hp2, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
@@ -1394,12 +1393,19 @@ theorem emptyPos_macro
         exact hlike.1 _ _ rfl
       by_cases hw : InWindow P τ.st (j + 1)
       · obtain ⟨i0, h3, h4, rs, h5⟩ := NoTrapRun.window_stays hw (Nat.le_succ j) (by omega) noB
-        have h4' : i0 + 4 = k' := by
-          by_contra hne'
-          exact nB (i0 + 4) (by omega) (by omega) (.inr (.inr (.inl ⟨i0, rs, .inl rfl⟩)))
-        by_cases htail : AtTailResolver P (τ.st i0)
-        · have := h5 htail; omega
-        · exact absurd (⟨i0, by omega, by omega, rs, fun ht => (htail ht).elim⟩ : InWindow P τ.st k') win
+        rcases Nat.lt_trichotomy (i0 + 4) k' with hlt4 | heq4 | hgt4
+        · exact (nB (i0 + 4) (by omega) hlt4 (.inr (.inr (.inl ⟨i0, rs, .inl rfl⟩)))).elim
+        · have hwin_op := MacroWindow.window_op (hP := hP) (i := i0) (j := i') rs (by omega) (by omega)
+            (fun ht => by have := h5 ht; omega)
+          exfalso
+          obtain ⟨cond', l', hop', -⟩ := hclA.1
+          have hi'_eq3 : i' = i0 + 3 := by omega
+          rw [hi'_eq3] at hop'
+          rcases hwin_op with ⟨_, _, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;>
+            (rw [hop'] at h; cases h)
+        · by_cases htail : AtTailResolver P (τ.st i0)
+          · have := h5 htail; omega
+          · exact absurd (⟨i0, by omega, hgt4, rs, fun ht => (htail ht).elim⟩ : InWindow P τ.st k') win
       by_cases hnh : AtHandlerResolver P (τ.st j) ∧ (τ.st (j + 1)).m.regs P.arch.retReg = 0
       · obtain ⟨⟨c', hcal, hcr⟩, q, hq, hres⟩ := hnh.1
         have hstepj := τ.step j (hin.le (by omega))
@@ -1469,7 +1475,7 @@ theorem emptyPos_macro
       rw [hopj, hop_eq] at hop''
       cases Option.some.inj hop''
       rw [← hsj]; exact hcd'
-    exact ⟨cond, l, i', hop_eq, hst0, by rw [← hsj]; exact hclA, hcd_eq, hi', hsj⟩
+    exact ⟨cond, l, j, hop_eq, hst0, by rw [← hsj]; exact hclA, hcd_eq, hi', hsj⟩
   refine emptyPos_arrive hI same T.noErr sf gone ?_ ?_ ?_ ?_
   · -- ncl2_edge
     intro pi ci ar0 w0 tr hr hs y ch v a cl hpc hstep ha hc hc' lt hb es hc2
@@ -1647,20 +1653,24 @@ theorem emptyPos_macro
             have hpc_k' : (τ.st k').m.pc = q := by rw [hi', e]; rfl
             have hl_eq : P.prog.opAt g q = some (.Label l) := by
               simp [MachEv.Prog.opAt, T.code]; exact hql
-            obtain ⟨l'', hl''⟩ := (CL e' he').1 (by rw [← hpce, hpc_k']; exact by omega)
+            obtain ⟨l'', hl''⟩ := (CL e' he').1 (by
+              have hq_eq : cutPc (P.X g) e' = q := hpce.symm.trans hpc_k'
+              rw [hq_eq]; exact by
+                have := (List.getElem?_eq_some_iff.mp hql).1
+                exact this)
+            rw [hpce.symm.trans hpc_k'] at hl''
             have hlab' : P.prog.opAt g q = some (.Label l'') := by
-              simp [MachEv.Prog.opAt, T.code, ← hpce, hpc_k']; exact hl''
+              simp [MachEv.Prog.opAt, T.code]; exact hl''
             cases Option.some.inj (hl_eq.symm.trans hlab')
-            exact ⟨e'.bid, (CL e' he').2.1, (CL e' he').2.2⟩
+            exact (CL e' he').2 l (by rw [hpce.symm.trans hpc_k']; exact hql)
           obtain ⟨cc, hcc, hne_cc⟩ := h_no_cut
           have h_jcc_ok := cl.eq
           rw [hop] at h_jcc_ok
-          have h_ok_err : ∀ err, cl.r = .Err err → err = 0#u16 := T.noErr ci hs y.2.2.1.step.val cl hc
           exact jcc_cut_ne_noEnd h_jcc_ok hst_cl
-            (by rw [BeamcProofs.CertCheck.JccSteps.cut_of_congr (hI'.ok _ _ hc).pb.1 l]; exact hcc)
+            (by rw [BeamcProofs.CertCheck.JccSteps.cut_of_congr (hI'.ok _ _ hc).pb.2.isCut l]; exact hcc)
             hne_cc (Nat.lt_of_le_of_lt lo (List.getElem?_eq_some_iff.mp hb).1)
-            (T.noErr ci hs y.2.2.1.step.val cl hc) h_noEnd
-        · exact absurd (T.noErr ci hs y.2.2.1.step.val cl hc err hr_err) hne_err
+            (fun err hr_err => T.noErr ci hs y.2.2.1.step.val cl err hc hr_err) h_noEnd
+        · exact absurd (T.noErr ci hs y.2.2.1.step.val cl err hc hr_err) hne_err
       · obtain ⟨lo, b, hb, same⟩ := pushed_step hI' (jcc_noStep hop) ha hc
         obtain ⟨m, hm, hkm⟩ := kind_at lo hb k1
         have hpc_j : (movePc (τ.st k) cl.pos.val).m.pc = cl.pos.val := rfl
@@ -1725,10 +1735,9 @@ theorem emptyPos_macro
       · rw [h3] at h2; cases h2
     obtain ⟨cond, l, i', hop, hst0, hclA, hcd_cl, hi', hsi'⟩ := hcl_of_cut2 hr hs hpc hstep ha hc nl hc2
     rcases h_other with hT | ⟨-, ne, nCl⟩
-    · obtain ⟨-, -, hop_t⟩ := hT
-      rcases hop_t with ⟨_, h⟩ | ⟨_, h⟩
-      · rw [hop] at h; cases h
-      · rw [hop] at h; cases h
+    · exact absurd hT.1 (fun h_tr => by
+        obtain ⟨_, _, _, h⟩ := h_tr.2
+        rw [hop] at h; cases h)
     · have hst_cl := (stub_at_congr (hI'.ok _ _ hc).pb.2 l).trans hst0
       have hltC : cl.pB.steps.val.length < cl.pA.steps.val.length := by
         obtain ⟨lo, b, hb, -⟩ := pushed_step hI' (jcc_noStep hop) ha hc
@@ -1744,7 +1753,7 @@ theorem emptyPos_macro
         rcases h with rfl | ⟨_, _, _, rfl⟩ | ⟨err, _, _, _, hr_err, hne_err, rfl⟩
         · simp only [List.length_nil] at hlen; omega
         · simp only [List.length_cons, List.length_nil] at hlen; omega
-        · exact absurd (T.noErr ci hs y.2.2.1.step.val cl hc err hr_err) hne_err
+        · exact absurd (T.noErr ci hs y.2.2.1.step.val cl err hc hr_err) hne_err
       · obtain ⟨lo_a, b_a, hb_a, -⟩ := pushed_step hI' (jcc_noStep hop) ha hc
         obtain ⟨lo_v, b_v, hb_v, -⟩ := pushed_step hI' (jcc_noStep hop) (List.getElem?_eq_getElem (hI'.lt hc')) hc'
         obtain ⟨m_v, hm_v, hkm_v⟩ := kind_at lo_v hb_v k1
