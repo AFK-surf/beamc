@@ -250,17 +250,16 @@ theorem not_produced_of_fold {g : Nat} (T : TableOf P g) {s : MachEv.State World
           c.pB.ri.cret ca.pos = ok true
       · have hca : mach_verify.segprod.arith_check (alloc.vec.Vec.deref (P.W s.func).mf.ops)
             ca.pB.ri.cret ca.pos = ok true := by rwa [rr.ri] at hc'
-        obtain ⟨-, -, -, -, -, -, hwin⟩ :=
+        obtain ⟨_, _, _, _, -, -, _, _, imm, -, -, -, hcmp_a, ⟨i1, hi1a, hnv⟩, -⟩ :=
           BeamcProofs.CertCheck.SegprodTrace.arith_check_window hca (List.getElem?_eq_some_iff.mp hat).1
-        obtain ⟨-, -, imm, -, -, -, hcmp_a, ⟨i1, hi1a, hnv⟩, -⟩ := hwin
-        rw [show ca.pos.val - 1 = ca.pB.resolver_pos.val + 1 by omega] at hcmp_a
-        rw [ho1] at hcmp_a
-        have himm : imm = 0#i32 := by
-          have := Option.some.inj hcmp_a; injection this
+        rw [show ca.pos.val - 1 = ca.pB.resolver_pos.val + 1 by omega, ho1] at hcmp_a
+        have himm : imm = 0#i32 := by cases hcmp_a; rfl
         subst himm
-        simp only [lift] at hi1a hnv
-        have := (Result.ok_injective hi1a).symm ▸ (Result.ok_injective hnv)
-        simp [abi.TERM_THE_NON_VALUE] at this
+        simp [abi.TERM_THE_NON_VALUE] at hi1a hnv
+        have h1' := Result.ok_injective hi1a
+        subst h1'
+        have h2' := Result.ok_injective hnv
+        exact absurd (congrArg UScalar.val h2') (by decide)
       · have hres_c : mach_verify.segprod.resolver_handler_call_at c.pB (P.W s.func).mf
             ca.pB.resolver_pos = ok true :=
           resolver_handler_call_at_congr ⟨rr.ri.symm, rr.labelPos.symm, rr.isCut.symm, rr.frame.symm⟩ hres'
