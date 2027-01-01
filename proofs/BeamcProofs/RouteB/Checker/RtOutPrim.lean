@@ -814,7 +814,7 @@ theorem prim_site (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
     exact ⟨hg, ci, hs, _, cl, (List.getElem?_eq_some_iff.mp ha').1, A.call, rfl, fun l h => by
       rw [hcop] at h
       cases h⟩
-  refine ⟨⟨n0, hopS⟩, ?_, fun m hm e h => ?_, ?_, ?_, ?_⟩
+  refine ⟨⟨n0, hopS⟩, ?_, fun m hm e h => ?_, ?_, ?_, ?_, ?_⟩
   · obtain ⟨thunkOf, unpack, exportOf, htbl⟩ := S.tbl
     rw [htbl]
     rfl
@@ -846,7 +846,7 @@ theorem prim_site (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
     have := K.jcc.symm.trans hjcc
     cases this
     rw [K.prop] at hnp
-    cases hnp
+    exact absurd (Result.ok_injective hnp) (by decide)
   · exact reRaise_raises S hg Q safe nh1 named
 
 end Run

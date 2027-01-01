@@ -940,9 +940,9 @@ theorem out_tailApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
         rintro ⟨-, q', hq', hrh⟩
         have hfn : (movePc (R.T.st k.1) cl.pos.val).func = g := ft
         rw [hfn] at hrh
-        obtain ⟨-, -, -, -, -, -, o3, -⟩ := id hT
+        obtain ⟨_, _, _, _, o3, -⟩ := hT.2.2
         obtain ⟨_, _, _, _, hop3⟩ := BeamcProofs.RouteB.Checker.MacroWindow.resolver_handler_ops hrh
-        have hqp : q'.val = cl.pos.val := hq'.symm
+        have hqp : q'.val = cl.pos.val := by simpa [movePc, MState.goto] using hq'.symm
         rw [hqp] at hop3
         rw [o3] at hop3
         cases hop3) X src hn hcalS sat hz)
