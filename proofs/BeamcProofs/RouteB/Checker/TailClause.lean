@@ -130,6 +130,15 @@ theorem tail_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
   have he : k.2 = R.E k.1 := StepArm.macro_at fn hRB hC hE abs hnd hg CL stubB sf trav hop hI ep H.path H.here H.call
     (fun _ h => nop h nofun) (fun _ _ h => nop h nofun)
     (fun h => by rcases h with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> exact nop h nofun)
+    (fun _ => by
+      have h := cl.eq
+      rw [hf] at h
+      unfold mach_verify.segprod.one_op at h
+      dsimp only at h
+      repeat' (first
+        | (split at h)
+        | (rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h)
+        | (have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; omega)))
   obtain ⟨d, ab⟩ := absorb_here H.pos H.call
     (fun h => by rcases h with ⟨_, _, -, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> exact nop h nofun) fun _ _ h => nop h nofun
   obtain ⟨e1, e2, -, e4, e5, e6⟩ := Sh g hg

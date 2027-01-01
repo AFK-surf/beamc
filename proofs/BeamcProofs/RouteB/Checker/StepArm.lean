@@ -62,7 +62,8 @@ theorem macro_at (fn : ∀ g, g < P.nfun → FnFacts P g) (hB : R.B = B P R.T.st
     (ep : EmptyPos (P.X g) (P.W g) R.Cut c π i k) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64}
     {tr : List (Nat × Nat)} (hp : InvPath (P.X g) c π i pi ci ar0 w0 tr) {n ch : Nat} (hn : tr[i]? = some (n, ch))
     {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (hc : (P.W g).C ci n = some cl) (nl : ∀ l, cl.op ≠ .Label l)
-    (nj : ∀ cond l, cl.op ≠ .Jcc cond l) (nc : ¬ LeadCall cl) : k.2 = R.E k.1 := by
+    (nj : ∀ cond l, cl.op ≠ .Jcc cond l) (nc : ¬ LeadCall cl)
+    (h1 : ¬ TailRes (P.W g) cl → cl.pA.steps.val.length ≤ cl.pB.steps.val.length + 1) : k.2 = R.E k.1 := by
   obtain ⟨k, e⟩ := k
   rcases hop with ⟨he, -⟩ | ⟨he, -⟩
   swap
@@ -78,13 +79,26 @@ theorem macro_at (fn : ∀ g, g < P.nfun → FnFacts P g) (hB : R.B = B P R.T.st
   obtain ⟨rfl, -⟩ := Prod.mk.inj (Option.some.inj hstep)
   rw [hc] at hc'
   cases hc'
-  rcases h with ⟨h, -⟩ | ⟨-, -, ⟨l, h, -⟩ | ⟨_, ⟨-, ⟨cond, l, h⟩, -⟩ | ⟨-, ⟨cond, l, h⟩, -⟩, -⟩⟩ | ⟨-, l, h⟩ | ⟨-, ⟨cond, l, h⟩, -⟩
+  rcases h with ⟨h, -⟩ | ⟨-, -, ⟨l, h, -⟩ | ⟨_, ⟨-, ⟨cond, l, h⟩, -⟩ | ⟨-, ⟨cond, l, h⟩, -⟩, -⟩⟩ |
+      ⟨-, .inl ⟨l, h⟩ | .inr ⟨h2, -, -, ntl⟩⟩ | ⟨-, ⟨cond, l, h⟩, -⟩
   · exact nc h
   · exact nl l h
   · exact nj cond l h
   · exact nj cond l h
   · exact nl l h
+  · have := h1 ntl; omega
   · exact nj cond l h
+
+/-- A `one_op` call that pushes at most one step (`push_end` once). -/
+theorem len_le_succ_of_push_end {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
+    {atoms : Slice String} {c : Call mf sigs atoms}
+    (h : ∃ e r1 p1, mach_verify.segprod.push_end c.pB e = ok (r1, p1) ∧ p1.steps.val = c.pA.steps.val) :
+    c.pA.steps.val.length ≤ c.pB.steps.val.length + 1 := by
+  obtain ⟨e, r1, p1, hp, he⟩ := h
+  rw [← he]
+  rcases push_end_ok hp with ⟨-, rfl⟩ | ⟨i, -, -, hs, -, -⟩
+  · omega
+  · simp [hs]
 
 /-- **`StepW`'s `.call` / `.tail` clause, the machine's half**: at a call or tail call of the function `f` the hop is
 silent and ends at `f`'s entry, a cut point, one step after the call; there the callee's contract is its `CutStart`

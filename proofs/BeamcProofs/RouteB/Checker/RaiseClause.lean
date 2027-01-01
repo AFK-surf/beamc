@@ -120,6 +120,15 @@ theorem raise_step (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
   have he : k.2 = R.E k.1 := StepArm.macro_at fn hRB hC hE abs (EmptyMoved.hnd_of hW (τ := EmptyWire.trajOf R)) hg (CL g hg) stubB sf trav hop hI ep H.path H.here H.call
     (fun _ h => nop h nofun) (fun _ _ h => nop h nofun)
     (fun h => by rcases h with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> exact nop h nofun)
+    (fun _ => by
+      have h := cl.eq
+      rw [hr] at h
+      unfold mach_verify.segprod.one_op at h
+      dsimp only at h
+      repeat' (first
+        | (split at h)
+        | (rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h)
+        | (have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; omega)))
   obtain ⟨e1, e2, -, -, -, -⟩ := Sh g hg
   obtain ⟨σ1, tr1, a1, a2, xc, cls, o, x, run, er, pk, row, read, h1, h2, hcls, hw, hx', hom⟩ :=
     BeamcProofs.CertCheck.RaiseVals.raise_vals R0 gcG H.path.2.1 H.tgt H.hpc H.hs H.iter H.body (H.none hno) H.facts

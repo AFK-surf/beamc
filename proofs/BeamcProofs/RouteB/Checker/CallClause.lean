@@ -292,6 +292,15 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     (fun ci h => CS.fwd ci.val h) trav hop hI ep H.path hn H.call
     (fun _ h => nop h nofun) (fun _ _ h => nop h nofun)
     (fun h => by rcases h with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> exact nop h nofun)
+    (fun _ => by
+      have h := cl.eq
+      rw [hf] at h
+      unfold mach_verify.segprod.one_op at h
+      dsimp only at h
+      repeat' (first
+        | (split at h)
+        | (rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h)
+        | (have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; omega)))
   obtain ⟨d, ab⟩ := absorb_direct hpos H.call hf H.direct
   have at_ : AtDirect P g (R.T.st k.1) cl.pos.val f n := ⟨ci, _, cl, d, H.call, rfl, hf, H.direct, ab⟩
   obtain ⟨e1, e2, -, e4, e5, e6⟩ := Sh g hg

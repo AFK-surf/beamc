@@ -259,7 +259,12 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
           (R.Cut (k, e + 1) ∨ HandlerClobArr P R.T.st k) ∧
           ((∃ l, cl.op = .Label l ∧ cl.pos.val = (R.T.st k).m.pc) ∨
             ∃ d, EdgeAt (P.W g) cl (R.T.st k) d y)) ∨
-        ((HandlerClobArr P R.T.st k ∧ ∃ l, cl.op = .Label l) ∨ HandlerClobStep (P.W g) cl y.2.2.1.step.val)) := by
+        ((HandlerClobArr P R.T.st k ∧ ((∃ l, cl.op = .Label l) ∨
+            (cl.pB.steps.val.length + 1 < cl.pA.steps.val.length ∧
+              ¬ EdgeStep (P.W g) cl y.2.2.1.step.val ∧
+              ¬ HandlerClobStep (P.W g) cl y.2.2.1.step.val ∧
+              ¬ TailRes (P.W g) cl))) ∨
+          HandlerClobStep (P.W g) cl y.2.2.1.step.val)) := by
   subst hci
   obtain ⟨trav, hp, -⟩ := trav
   have F := fn g hg
@@ -325,33 +330,38 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
         rw [hpc, hl'] at hat
         have hlab : c.op = .Label l' := (Option.some.inj hat).symm
         by_cases hh : HandlerClobArr P R.T.st k
-        · exact .inr (.inl ⟨hh, l', hlab⟩)
+        · exact .inr (.inl ⟨hh, .inl ⟨l', hlab⟩⟩)
         · have h01 : arr P R.T.st k ≤ 1 := by
             unfold arr
-            rw [if_neg fun h' => hh h'.2.2]
+            rw [ite_eq_right fun h' => hh h'.2.2]
             split <;> omega
           have hlt1 : e < arr P R.T.st k := by
             by_contra h
             exact hno (arr P R.T.st k) (show _ ≤ e by omega) (by rw [hC]; exact ⟨hcut, rfl⟩)
           exact .inl ⟨fun _ a ha => label_end I ha hlab hc,
             .inl (by rw [hC]; exact ⟨hcut, show e + 1 = arr P R.T.st k by omega⟩), .inl ⟨l', hlab, hpc⟩⟩
-      · exfalso
-        have hz0 := I.at_zero h0
+      · have hz0 := I.at_zero h0
         by_cases he0 : e = 0
-        · rcases pos c hc he0 with h | h | ⟨hE | hCl, -⟩ | h
+        · exfalso
+          rcases pos c hc he0 with h | h | ⟨hE | hCl, -⟩ | h
           · omega
           · omega
           · exact absurd hE ne
           · exact absurd hCl hcl0
           · have := tl h
             omega
-        · have hnc : ¬ R.Cut (k, e) := fun hc' => by
-            exact hno e (Nat.le_refl e) hc'
-          have hne0 := pos2 c hc he0 hnc
-          have hstep0 : y.2.2.1.step.val = 0 := by
-            have := I.at_zero h0
+        · by_cases hh : HandlerClobArr P R.T.st k
+          · have hltA := I.lt hc
+            exact .inr (.inl ⟨hh, .inr ⟨by omega, ne, hcl0, fun h => by have := tl h; omega⟩⟩)
+          · exfalso
+            have h01 : arr P R.T.st k ≤ 1 := by
+              unfold arr
+              rw [ite_eq_right fun h' => hh h'.2.2]
+              split <;> omega
+            have hlt1 : e < arr P R.T.st k := by
+              by_contra h
+              exact hno (arr P R.T.st k) (show _ ≤ e by omega) (by rw [hC]; exact ⟨hcut, rfl⟩)
             omega
-          exact hne0 (by omega)
       · exfalso
         obtain ⟨⟨-, -, _, _, -, -, h3, h4⟩, ⟨-, hp', -⟩ | ⟨-, hp', -⟩⟩ := tl
         · obtain ⟨l', hl'⟩ := g1 (by omega)
@@ -365,7 +375,7 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
           · exact .inl ⟨fun _ a ha => edge_end I ha hE hc, .inr hh, .inr ⟨d, ed⟩⟩
           · have h01 : arr P R.T.st k ≤ 1 := by
               unfold arr
-              rw [if_neg fun h' => hh h'.2.2]
+              rw [ite_eq_right fun h' => hh h'.2.2]
               split <;> omega
             have hlt1 : e < arr P R.T.st k := by
               by_contra h

@@ -540,6 +540,14 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
   have he : k.2 = R.E k.1 :=
     StepArm.macro_at fn hRB hC hE abs (EmptyMoved.hnd_of hW (τ := EmptyWire.trajOf R)) hg (CL g hg) stubB (fun ci h => CS.fwd ci.val h) trav hop hI ep
       ip hn A.call nl nj nc
+      (fun _ => by
+        have h := cl.eq
+        unfold mach_verify.segprod.one_op at h
+        dsimp only at h
+        repeat' (first
+          | (split at h)
+          | (rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h)
+          | (have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; omega)))
   obtain ⟨-, -, -, e4, e5, e6⟩ := Sh g hg
   have hfg : (R.T.st k.1).func = g := A.pos.1.trans e6
   -- where a call that landed in the frame leaves the walk
