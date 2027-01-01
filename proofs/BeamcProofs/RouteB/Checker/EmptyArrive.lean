@@ -85,7 +85,7 @@ theorem jcc_notBarrier {cond : beamc_core.mach.Cond} {l : U32} (hop : c.op = .Jc
   · cases o with
     | some sb =>
       obtain ⟨ks, k1, ⟨_, _, _, _, rfl⟩ | ⟨-, rfl | rfl⟩⟩ := h3 ⟨sb, hst⟩ <;> exact no k1 (by simp)
-    | none => obtain ⟨ks, k1, rfl | ⟨_, _, _, rfl⟩⟩ := h4 hst <;> exact no k1 (by simp)
+    | none => obtain ⟨ks, k1, rfl | ⟨_, _, _, rfl | rfl⟩⟩ := h4 hst <;> exact no k1 (by simp)
   · rcases hks with rfl | rfl <;> exact no k1 (by simp)
   · exact no k1 (by simp)
 
@@ -130,13 +130,21 @@ theorem edge_before {cond : beamc_core.mach.Cond} {l : U32} (hop : c.op = .Jcc c
     obtain ⟨ks, k1, h⟩ := h4 hst
     obtain ⟨m', hj', hm'⟩ := kind_at lo' hb' k1
     have := (List.getElem?_eq_some_iff.mp hm').1
-    have hl : ks.length ≤ 1 := by rcases h with rfl | ⟨_, _, _, rfl⟩ <;> simp
+    have hl : ks.length ≤ 2 := by rcases h with rfl | ⟨_, _, _, rfl | rfl⟩ <;> simp
+    have : m' < ks.length := by
+      simp only [List.length_append] at *; omega
     omega
   · obtain ⟨m, hj, hm⟩ := kind_at lo hb k1
     obtain ⟨m', hj', hm'⟩ := kind_at lo' hb' k1
     have hlen' := (List.getElem?_eq_some_iff.mp hm').1
     have hm0 : m = 0 := by
-      rcases hks with rfl | rfl <;> (simp only [List.length_append, List.length_cons, List.length_nil] at hlen'; omega)
+      rcases hks with rfl | rfl
+      · simp only [List.length_append, List.length_cons, List.length_nil] at hlen'
+        omega
+      · have hlt' : m < m' := by
+          have := hj; have := hj'; omega
+        simp only [List.length_append, List.length_cons, List.length_nil] at hlen'
+        omega
     subst hm0
     have hbk : b.kind = .Branch x t e := by rcases hks with rfl | rfl <;> simpa using hm.symm
     obtain ⟨t', e', hk⟩ := skel_branch (k := a.kind) (cd := x) (t := opt_verify.seg.NONE)
@@ -433,14 +441,17 @@ theorem emptyPos_macro
             obtain ⟨-, _, _, _, -, I, -⟩ := hpc
             exact (stub_at_congr (I.ok _ _ hc).pb.2 l).trans hst⟩)))) nE hop hst)
     | .inr hCl => by
-        obtain ⟨hd, ⟨cond, l, hop⟩, hj, b, b', hb, hkb, hb', hkb'⟩ := hCl
+        obtain ⟨hd, ⟨cond, l, hop⟩, hj, b, b', hb0, hkb, hb', hkb'⟩ := hCl
         have hltC : cl.pB.steps.val.length < cl.pA.steps.val.length := by
-          have := (List.getElem?_eq_some_iff.mp hb).1; omega
+          have := (List.getElem?_eq_some_iff.mp hb0).1; omega
         obtain ⟨o, hst⟩ := jcc_stub cl hop hltC
         have hst0 := (stub_at_congr (hI'.ok _ _ hc).pb.2 l).symm.trans hst
         cases o with
         | some sb =>
-          obtain ⟨hbk, hf'⟩ := back ci _ cl cond l sb y hpc rfl hc (by omega) nE hop hst0
+          obtain ⟨hbk, hf'⟩ := back ci _ cl cond l sb y hpc rfl hc (gone pi ci ar0 w0 tr hr y ch hpc hstep cl hc
+            (.inr (.inr (.inr ⟨cond, l, sb, hop, by
+              obtain ⟨-, _, _, _, -, I, -⟩ := hpc
+              exact (stub_at_congr (I.ok _ _ hc).pb.2 l).trans hst0⟩)))) nE hop hst0
           exact (edgeAt_atCut F hg hs hI' hf' hc'
             (EdgeAtPc.edgeAt_back F hs hI'
               (List.getElem?_eq_getElem (hI'.lt hc')) (edge_end hI' (List.getElem?_eq_getElem (hI'.lt hc')) ⟨hd, ⟨cond, l, hop⟩, b', hb', hkb'⟩ hc')
@@ -456,7 +467,7 @@ theorem emptyPos_macro
               exact (h.ne_jcc _ _ hop).elim
             · exact (nE d h).elim
           obtain ⟨-, i', rfl, hsi, hopi, hcd⟩ := branch_at h0 hz thunk hg T CL hlt hin hB nB R (hpc.1.trans F.func) hs hc hop hst0 ha0
-            (taken := true) (fun b hb => by rw [arm pi ci ar0 w0 tr hr hs _ ch a cl cd t e cond l b hstep ha hc hk hop hb, hz0]; rfl)
+            (taken := true) (fun b hb1 => by rw [arm pi ci ar0 w0 tr hr hs _ ch a cl cd t e cond l b hstep ha hc hk hop hb1, hz0]; rfl)
           have hstep' := τ.step i' hin
           have hfi : (τ.st i').func = g := by rw [hsi]; exact hpc.1.trans F.func
           have hf' : (τ.st (i' + 1)).func = g := by
@@ -520,7 +531,8 @@ theorem notCut_macro
   obtain ⟨hcc, hA, ht, hl, hch⟩ := hr
   obtain ⟨y, ch, hpc, hstep⟩ := at_inv hI (⟨hcc, hA, ht, by omega,
     fun j hj => (hch j (by omega)).trans (same j hj)⟩ : InvPath (P.X g) c π i pi ci ar0 w0 tr)
-  obtain ⟨hf, hs, cl, d, -, I, hc, pos, -⟩ := hpc
+  have hpc' := hpc
+  obtain ⟨hf, hs, cl, d, -, I, hc, pos, -⟩ := hpc'
   have hf0 := hf.trans F.func
   obtain ⟨_, _, r⟩ := ht
   obtain ⟨⟨n', ch'⟩, h'⟩ : ∃ q, tr[i + 1]? = some q := ⟨_, List.getElem?_eq_getElem hl⟩
