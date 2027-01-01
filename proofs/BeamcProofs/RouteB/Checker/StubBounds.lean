@@ -218,7 +218,7 @@ theorem falls_of_pos (hP : ProducerOf P) (tbl : ∀ g, g < P.nfun → TableOf P 
     {sb : mach_verify.segprod.Stub} (hat : AtStub P (τ.st i) sb) :
     GoesOnAt (P.W (τ.st i).func).mf.ops.val (τ.st i).m.pc sb.back := by
   obtain ⟨cc, l, hop, hst⟩ := hat
-  rcases h with ⟨hfn, ca, q, hp, hr, -, ok'⟩ | ⟨hlt, hfn, ci, hs, j, ca, hj, hC, hp⟩ | h | h | h | h | h
+  rcases h with ⟨hfn, ca, q, hp, hr, -, ok'⟩ | ⟨hlt, hfn, ci, hs, j, ca, hj, hC, hp⟩ | h | h | h | h | h | h
   · have ho : ca.op = .Jcc cc l := Option.some.inj ((call_opAt ca hfn hp).symm.trans hop)
     rw [hp]
     exact call_falls ca ho ((stub_at_congr ok'.pb.2 l).trans hst) fun e he => by rw [hr] at he; cases he

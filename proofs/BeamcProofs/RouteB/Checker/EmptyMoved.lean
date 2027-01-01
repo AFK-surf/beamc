@@ -441,9 +441,25 @@ theorem lead_first (fn : ∀ g, g < P.nfun → FnFacts P g) {st : Nat → MachEv
                 rcases Nat.lt_or_ge (i + 1) j with hlt1 | hge1
                 · exact no (i + 2) (by omega) (by omega) (b_of_handler h4)
                 · obtain rfl : j = i + 1 := by omega
-                  obtain ⟨_, _, _, _, _, _, _, hop', _⟩ := h4
-                  unfold opOf at hop'
-                  rcases hop with ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> (simp only [opOf, MachEv.Prog.opAt] at hop' h; rw [hop'] at h; cases h)
+                  obtain ⟨q, -, l'', hpq, -, -, hsh, hop', -⟩ := h4
+                  rcases hop with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨sb, cd, l', h, hst'⟩
+                  · rw [hop'] at h; cases h
+                  · rw [hop'] at h; cases h
+                  · rw [hop'] at h; cases h
+                  · obtain ⟨-, -, -, h1l, -, -, -, -, -, -, -, hj2', -, hnoStub⟩ :=
+                      BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hsh
+                    have heq : cd = .Eq ∧ l' = h1l := by
+                      have := Option.some.inj (h.symm.trans (by
+                        have hcode : P.prog.opAt (st (i + 1)).func (q.val + 6) = some (.Jcc .Eq h1l) := by
+                          have : P.prog.funcs[(st (i + 1)).func]? = some (P.W (st (i + 1)).func).mf.ops.val := by
+                            cases hf' : P.prog.funcs[(st (i + 1)).func]? with
+                            | some ops => exact hP.ops _ _ hf'
+                            | none => simp [opOf, MachEv.Prog.opAt, hf'] at hop'
+                          simp [MachEv.Prog.opAt, this, hj2']
+                        rw [← hpq]; exact hcode))
+                      cases this; exact ⟨rfl, rfl⟩
+                    rw [heq.2, hnoStub] at hst'
+                    cases Result.ok_injective hst'
               · exact no (i + 1) (by omega) hlt (b_of_produced hprod h1 h2 h3 h4)
     · obtain rfl : i = j := by omega
       exact leadCall_of F.code hop hfi hpi (I.ok _ _ h0)
