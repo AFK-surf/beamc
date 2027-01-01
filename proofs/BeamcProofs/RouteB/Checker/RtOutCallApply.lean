@@ -210,7 +210,7 @@ end ExtHelpers
 
 /-- `resolver_call_at` (`prop_block = true`) and `resolver_handler_call_at` (`prop_block = false`)
 are strictly mutually exclusive at any resolver position `cl.pos`. -/
-private theorem not_atHandlerResolver_of_resolver_call_at {g : Nat} {s : MachEv.State World}
+theorem not_atHandlerResolver_of_resolver_call_at {g : Nat} {s : MachEv.State World}
     {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
     (ft : s.func = g) (hpc : s.m.pc = cl.pos.val)
     (hrC : mach_verify.segprod.resolver_call_at (P.W g).p0 (P.W g).mf cl.pos = ok true) :
@@ -258,7 +258,7 @@ private theorem not_atHandlerResolver_of_resolver_call_at {g : Nat} {s : MachEv.
 
 /-- A `CallRt ApplyMfa` barrier with empty immediate list (`imm = []`) came from `apply_call`
 (`resolver_call_at`), not `apply_handler_call` (which always emits `imm = [1#u64]`). -/
-private theorem one_op_applyMfa_imm_nil_resolver {p p' : mach_verify.segprod.Prod}
+theorem one_op_applyMfa_imm_nil_resolver {p p' : mach_verify.segprod.Prod}
     {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)} {atoms : Slice String}
     {ar ar' : XA} {pos start : Usize} {sp sp' : I64}
     {onPath onPath' : alloc.vec.Vec U32} {first first' prev prev' : U32}
