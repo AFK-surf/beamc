@@ -307,6 +307,8 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
       right
       by_cases hh : HandlerClobArr P R.T.st k
       · exact .inr (.inl hh)
+      by_cases hcl0 : HandlerClobStep (P.W g) c y.2.2.1.step.val
+      · exact .inr (.inr hcl0)
       have h01 : arr P R.T.st k ≤ 1 := by
         unfold arr
         rw [if_neg fun h' => hh h'.2.2]
@@ -344,8 +346,7 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
         · omega
         · omega
         · exact absurd hE ne
-        · obtain ⟨-, -, hj, -⟩ := hCl
-          omega
+        · exact absurd hCl hcl0
         · have := tl h
           omega
       · exfalso
@@ -414,21 +415,21 @@ theorem empty_next {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 :
     · rw [hk]; simp
   rcases h with ⟨lc, hn, nc⟩ | ⟨h, -⟩ | hh | hCl
   · obtain ⟨nb, hnx⟩ := lead_stays I lc ha hc hn
-  rcases h1 with ⟨-, -, rfl⟩ | ⟨cd, t, e, hk, -⟩
-  swap
-  · exact absurd hk (nb _ _ _)
-  have lt : y.2.2.1.step.val < a.next.val := by
-    refine (sf ci hs _ _ ha).1 ?_
-    generalize a.kind = k at nE nb
-    cases k with
-    | End => exact absurd rfl nE
-    | Branch x y z => exact absurd rfl (nb _ _ _)
-    | Float => exact .inr rfl
-    | _ => exact .inl trivial
-  obtain ⟨a', ha'⟩ := armRun_step r h'
-  obtain ⟨c', hc', -⟩ := I.get _ _ ha'
-  obtain ⟨rfl, ne⟩ := hnx c' hc'
-  exact ⟨nc, hs, _, ch, _, ch', c', a, hstep, h', hc, lc, hn, ha, rfl, lt, hc', I.cap, ne⟩
+    rcases h1 with ⟨-, -, rfl⟩ | ⟨cd, t, e, hk, -⟩
+    swap
+    · exact absurd hk (nb _ _ _)
+    have lt : y.2.2.1.step.val < a.next.val := by
+      refine (sf ci hs _ _ ha).1 ?_
+      generalize a.kind = k at nE nb
+      cases k with
+      | End => exact absurd rfl nE
+      | Branch x y z => exact absurd rfl (nb _ _ _)
+      | Float => exact .inr rfl
+      | _ => exact .inl trivial
+    obtain ⟨a', ha'⟩ := armRun_step r h'
+    obtain ⟨c', hc', -⟩ := I.get _ _ ha'
+    obtain ⟨rfl, ne⟩ := hnx c' hc'
+    exact ⟨nc, hs, _, ch, _, ch', c', a, hstep, h', hc, lc, hn, ha, rfl, lt, hc', I.cap, ne⟩
   · exact absurd (h hs a ha) nE
   · exact absurd hh nha
   · exact absurd hCl (ncl _ ch cl hstep hc)
