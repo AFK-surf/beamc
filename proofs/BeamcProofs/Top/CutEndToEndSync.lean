@@ -648,4 +648,46 @@ theorem isSyncOrCheck_of_compact_fwd_bwd
       cases h : sourceKeep s.currentModule s.frame.point.pc <;> simp_all
     exact .inr (sourceSafe _ _ hfalse)
 
+/-- Neither an `isSyncCallSite` nor an `ErasableCheck` (`checkReductions` / `gcSafepoint`) can be
+a `WaitPair` target state in `LiftVertical.project program`. -/
+theorem not_waitPair_of_isSyncOrCheck_project
+    {runtime : Runtime World} {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program}
+    {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {s r : FullMachine.State World}
+    (hsync : isSyncOrCheck (LiftVertical.project program) r)
+    (wp : LiftReceiveWait.WaitPair runtime source program core s r) : False := by
+  rcases hsync with hcall | ⟨blk, hblk, her⟩
+  · exact not_waitPair_of_isSyncCallSite_project hcall wp
+  · refine not_waitPair_of_fetch_call ⟨?_, ?_⟩ wp
+    · intro hfetch
+      cases program with
+      | reference code => simp [LiftSsaExt.Program.fetch] at hfetch
+      | extended tables blocks =>
+        simp only [LiftSsaExt.Program.fetch] at hfetch
+        unfold LiftVertical.project at hblk
+        have hidx : ((blocks r.frame.point.modAtom).mapIdx (LiftVertical.projectRow (blocks r.frame.point.modAtom)))[r.frame.point.pc]? =
+            some (LiftVertical.projectRow (blocks r.frame.point.modAtom) r.frame.point.pc .recvWaitForever) := by
+          rw [Array.getElem?_mapIdx, hfetch]; rfl
+        dsimp only [FullMachine.State.currentModule] at hblk
+        rw [hidx] at hblk
+        cases Option.some.inj hblk
+        unfold LiftVertical.projectRow LiftVertical.rowOf LiftVertical.lowerBlock LiftVertical.extRow at her
+        cases hres : LiftVertical.resumeOf (blocks r.frame.point.modAtom)[r.frame.point.pc + 1]? <;>
+          simp [hres] at her <;> cases her
+    · intro v to_ hfetch
+      cases program with
+      | reference code => simp [LiftSsaExt.Program.fetch] at hfetch
+      | extended tables blocks =>
+        simp only [LiftSsaExt.Program.fetch] at hfetch
+        unfold LiftVertical.project at hblk
+        have hidx : ((blocks r.frame.point.modAtom).mapIdx (LiftVertical.projectRow (blocks r.frame.point.modAtom)))[r.frame.point.pc]? =
+            some (LiftVertical.projectRow (blocks r.frame.point.modAtom) r.frame.point.pc (.recvWait v to_)) := by
+          rw [Array.getElem?_mapIdx, hfetch]; rfl
+        dsimp only [FullMachine.State.currentModule] at hblk
+        rw [hidx] at hblk
+        cases Option.some.inj hblk
+        unfold LiftVertical.projectRow LiftVertical.rowOf LiftVertical.lowerBlock LiftVertical.extRow at her
+        cases hres : LiftVertical.resumeOf (blocks r.frame.point.modAtom)[r.frame.point.pc + 1]? <;>
+          simp [hres] at her <;> cases her
+
 end BeamcProofs.Top.CutEndToEndSync
