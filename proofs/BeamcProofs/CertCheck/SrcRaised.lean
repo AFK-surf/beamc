@@ -439,8 +439,8 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
         X.f.blocks.val[b1]? = some sb1 ∧ sb1.instrs.val[k1]? = some ins1 ∧
         σ1.frame.point.pc = blockPc X.f X.base b1 + k1 ∧
         ∃ t : BeamcCore.Opt.ssa.BlockId,
-          (∃ d m fn xs, ins1 = .CallBif d m fn xs (some t)) ∨
-          (∃ d m fn xs, ins1 = .CallApply d m fn xs (some t)) ∧
+          ((∃ d m fn xs, ins1 = .CallBif d m fn xs (some t)) ∨
+           (∃ d m fn xs, ins1 = .CallApply d m fn xs (some t))) ∧
           (t : Std.U32) ≠ ssa_sym.sym.NONE ∧
           ∃ tb, X.f.blocks.val[t.val]? = some tb ∧ tb.params.val = [] := by
     rcases row with ⟨b1, k1, sb1, d, m, fn, xs, t, _, _, _, _, _, hb1, hi1, hpc1, -⟩ |
@@ -641,13 +641,15 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
         obtain ⟨_, -, hb2'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1'
         obtain ⟨_, -, hb3'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb2'
         obtain ⟨_, -, hb4'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb3'
-        split at hb4'
-        · obtain ⟨_, -, hb5'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb4'
+        by_cases hne : _ = true
+        · rw [if_pos hne] at hb4'
+          obtain ⟨_, -, hb5'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb4'
           have := Option.some.inj (Result.ok_injective hb5')
           rw [← this] at hk1
           simp only [certcheck_mach.path_check.B_PRIM, certcheck_mach.path_check.B_CALL_APPLY] at hk1
           exact absurd hk1 (by decide)
-        · have := Option.some.inj (Result.ok_injective hb4')
+        · rw [if_neg hne] at hb4'
+          have := Option.some.inj (Result.ok_injective hb4')
           rw [← this] at hk1
           simp only [certcheck_mach.path_check.B_PRIM, certcheck_mach.path_check.B_CALL_APPLY] at hk1
           exact absurd hk1 (by decide)
