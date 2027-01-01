@@ -112,7 +112,7 @@ theorem LeadCall.float {c : Call mf sigs atoms} (h : LeadCall c) {o : mach_verif
       · rw [hr] at h2; cases h2
     · rw [hst] at h2; cases Result.ok_injective h2
     · obtain ⟨_, _, _, _, rfl⟩ := hks
-      rcases k1 with k1 | k1 <;> (have := congrArg List.length k1; simp [BeamcProofs.CertCheck.JccSteps.kinds_length] at this; omega)
+      have := congrArg List.length k1; simp [BeamcProofs.CertCheck.JccSteps.kinds_length] at this; omega
 
 /-- **Such a call pushes no `Branch`** when it is a `Jcc`: its label is a cold stub's. -/
 theorem LeadCall.no_branch {c : Call mf sigs atoms} (h : LeadCall c) {cond : beamc_core.mach.Cond} {l : U32}
@@ -138,7 +138,7 @@ theorem LeadCall.no_branch {c : Call mf sigs atoms} (h : LeadCall c) {cond : bea
   · obtain ⟨_, hs⟩ := hst
     rw [hs] at h2
     cases Result.ok_injective h2
-  · rcases k1 with k1 | k1 <;> (have := key _ k1; simp at this)
+  · have := key _ k1; simp at this
 
 /-- **A call the walk absorbs has no empty step.** -/
 theorem LeadCall.not_goto {c : Call mf sigs atoms} (h : LeadCall c) {q : Usize} (hr : c.r = .Ok (.Goto q))
