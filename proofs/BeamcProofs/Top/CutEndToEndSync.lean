@@ -1556,4 +1556,47 @@ theorem sync_of_statesAgree_reachable
     ⟨.drain srcR hsync, pairsSync_drain_agree agree tgtR hsyncT⟩
   exact (rc.hop entry').initial
 
+/-- Executing any `ErasableCheck` block (`checkReductions` / `gcSafepoint`) in `FullSsa.step`
+commutes identically with `drainState` and leaves `process.pid` and `process.world` unchanged. -/
+theorem erasableCheck_fullSsa_drain
+    {runtime : Runtime World} {code : FullSsa.Program}
+    {s : FullMachine.State World} {blk : FullSsa.Block}
+    (hblk : (code.blocks s.currentModule)[s.frame.point.pc]? = some blk)
+    (her : Sim.SsaToMach.LowerRtReductionTrace.ErasableCheck blk)
+    (pending : List (Bool × FullVal)) (w' : World) :
+    ∃ tr s',
+      FullSsa.step runtime code s = .next tr s' ∧
+      FullSsa.step runtime code (drainState s pending w') = .next tr (drainState s' pending w') ∧
+      eraseInternalEvents tr = [] ∧
+      s'.process.pid = s.process.pid ∧
+      s'.process.world = s.process.world ∧
+      s'.currentModule = s.currentModule ∧
+      s'.frame.point.pc = s.frame.point.pc + 1 := by
+  cases her with
+  | reductions cost =>
+    have hstep : FullSsa.step runtime code s =
+        let (tr, next) := s.charge runtime cost; .next tr next.advance := by
+      simp [FullSsa.step, hblk, FullSsa.exec, FullSsa.execTerm]
+    have hstepD : FullSsa.step runtime code (drainState s pending w') =
+        let (tr, next) := (drainState s pending w').charge runtime cost; .next tr next.advance := by
+      have hblkD : (code.blocks (drainState s pending w').currentModule)[
+          (drainState s pending w').frame.point.pc]? = some (.control (.checkReductions cost)) := hblk
+      simp [FullSsa.step, hblkD, FullSsa.exec, FullSsa.execTerm]
+    refine ⟨(s.charge runtime cost).1, (s.charge runtime cost).2.advance, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    · rw [hstep]
+    · rw [hstepD]; rfl
+    · unfold FullMachine.State.charge; split <;> simp [eraseInternalEvents]
+    · unfold FullMachine.State.charge; split <;> rfl
+    · unfold FullMachine.State.charge; split <;> rfl
+    · unfold FullMachine.State.charge; split <;> rfl
+    · unfold FullMachine.State.charge; split <;> rfl
+  | heap words =>
+    refine ⟨[.evGcSafepoint words], s.advance, ?_, ?_, ?_, rfl, rfl, rfl, rfl⟩
+    · simp [FullSsa.step, hblk, FullSsa.exec, FullSsa.execPrim, FullPrim.eval]
+    · have hblkD : (code.blocks (drainState s pending w').currentModule)[
+          (drainState s pending w').frame.point.pc]? =
+          some (.prim { op := .gcSafepoint words, args := [], replacements := [], failBlock := none }) := hblk
+      simp [FullSsa.step, hblkD, FullSsa.exec, FullSsa.execPrim, FullPrim.eval]; rfl
+    · simp [eraseInternalEvents]
+
 end BeamcProofs.Top.CutEndToEndSync
