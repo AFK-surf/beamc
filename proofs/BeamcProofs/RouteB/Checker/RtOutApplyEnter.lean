@@ -1407,75 +1407,131 @@ private theorem localCheck_of_resolver_handler_call_at {g : Nat} {pos : Usize}
     simp only [ge_iff_le, decide_eq_true_eq, not_le] at hlt
     exact hlt
   have hi_val : i.val = pos.val + 5 := by
-    simpa [UScalar.add_equiv] using congrArg UScalar.val hi
+    have a := UScalar.add_equiv pos 5#usize
+    rw [hi] at a; simp at a; omega
   obtain ⟨i2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨mo, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨⟨p1, cmp0_ok⟩, hcmp0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨i3, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨mo1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨h1, hh1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨h1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨i4, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨mo2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨⟨p2, call_ok⟩, hcall_ok, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨p2, call_ok⟩, hcall, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨i5, hi5, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨mo3, hmo3, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨⟨p3, cmp1_ok⟩, hcmp1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨mo4, hmo4, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨h2, hh2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨o, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨not_stub, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨i6, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  split at h; swap; · cases Result.ok_injective h
+  split at h; swap; · cases Result.ok_injective h
+  split at h; swap; · cases Result.ok_injective h
+  split at h; swap; · cases Result.ok_injective h
+  rename_i h1_ne
+  split at h; swap; · cases Result.ok_injective h
+  split at h; swap; · cases Result.ok_injective h
+  rename_i h2_eq
   obtain ⟨pb, hpb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨st, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  have hp1 : (P.W g).p0 = p1 := by
-    cases mo <;> simp at hcmp0 ⊢ <;> cases hcmp0 <;> rfl
-  subst hp1
-  have hp2 : (P.W g).p0 = p2 := by
-    cases mo2 <;> simp at hcall_ok ⊢ <;> cases hcall_ok <;> rfl
-  subst hp2
-  have hp3 : (P.W g).p0 = p3 := by
-    cases mo3 <;> first
-      | (simp at hcmp1; exact (Prod.mk.inj hcmp1).1)
-      | (obtain ⟨_, -, hcmp1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcmp1; exact (Prod.mk.inj (Result.ok_injective hcmp1)).1)
-  subst hp3
-  have hh : h1 ≠ opt_verify.seg.NONE ∧ h2 = h1 ∧ pb = false := by
-    clear hcmp0 hcall_ok hcmp1 hh1 hh2 hmo3 hmo4 hpb
-    revert h
-    split
-    · intro h; cases Result.ok_injective h
-    · rename_i hne
-      split
-      · intro h; cases Result.ok_injective h
-      · rename_i hne2
-        split
-        · intro h; cases Result.ok_injective h
-        · rename_i heq
-          intro h
-          have hpbf : pb = false := by
-            cases pb with
-            | true => cases Result.ok_injective h
-            | false => rfl
-          refine ⟨?_, ?_, hpbf⟩
-          · intro e; exact hne (by simp [e])
-          · simpa using heq
-  obtain ⟨h1_ne, rfl, rfl⟩ := hh
-  have hmo4_eq : (P.W g).mf.ops.val[pos.val + 5]? = some (.Jcc .Eq h1) := by
-    have hget : (P.W g).mf.ops.val[pos.val + 5]? = some mo4 :=
-      MacroWindow.op_at hi hmo4
-    cases mo4 <;> simp at hh2 <;> first
-      | (rw [Result.ok_injective hh2] at h1_ne; exact absurd rfl h1_ne)
-      | (cases ‹beamc_core.mach.Cond› <;> simp at hh2 <;>
-          first | (rw [Result.ok_injective hh2] at h1_ne; exact absurd rfl h1_ne)
-                | (subst_vars; exact hget))
-  refine ⟨⟨pos.val + 3, by omega⟩, h1, rfl, ?_, hmo4_eq, by rw [hpb]; decide⟩
+  split at h
+  · cases Result.ok_injective h
+  rename_i hpb_f
+  have hpbf : pb = false := by
+    cases pb with
+    | true => exact absurd rfl hpb_f
+    | false => rfl
+  have hp1 : p1 = (P.W g).p0 := by
+    cases mo <;> simp only at hcmp0 <;> first
+      | (cases Result.ok_injective hcmp0; rfl)
+      | (obtain ⟨_, _, hcmp0⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcmp0
+         cases Result.ok_injective hcmp0; rfl)
+  have hp2 : p2 = p1 := by
+    cases mo2 <;> cases Result.ok_injective hcall <;> rfl
+  have hp3 : p3 = p2 := by
+    cases mo3 <;> simp only at hcmp1 <;> first
+      | (cases Result.ok_injective hcmp1; rfl)
+      | (obtain ⟨_, _, hcmp1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcmp1
+         cases Result.ok_injective hcmp1; rfl)
+  have hp3p : p3 = (P.W g).p0 := hp3.trans (hp2.trans hp1)
+  have hh2_eq : h2 = h1 := by
+    simpa [beq_iff_eq] using h2_eq
+  have h1ne : h1 ≠ opt_verify.seg.NONE := by
+    simpa [bne_iff_ne] using h1_ne
+  have hmo4_get : (P.W g).mf.ops.val[pos.val + 5]? = some mo4 := by
+    rw [alloc.vec.Vec.index_slice_index] at hmo4
+    obtain ⟨hlt4, eop4⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hmo4
+    rw [show pos.val + 5 = i.val by omega]
+    change (P.W g).mf.ops.slice.val[i.val]? = some mo4
+    rw [List.getElem?_eq_getElem hlt4, ← eop4]
+  have hmo3_get : (P.W g).mf.ops.val[pos.val + 4]? = some mo3 := by
+    rw [alloc.vec.Vec.index_slice_index] at hmo3
+    obtain ⟨hlt3, eop3⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hmo3
+    have a := UScalar.add_equiv pos 4#usize
+    rw [hi5] at a; simp at a
+    rw [show pos.val + 4 = i5.val by omega]
+    change (P.W g).mf.ops.slice.val[i5.val]? = some mo3
+    rw [List.getElem?_eq_getElem hlt3, ← eop3]
+  have hcmp1_eq : mo3 = .CmpRI (P.W g).p0.ri.cret _ := by
+    cases mo3 <;> simp only at hcmp1
+    all_goals try (have e := Result.ok_injective hcmp1; simp only [Prod.mk.injEq] at e; exact absurd e.2 (by simp_all))
+    exact rfl
+  have hmo4_eq : mo4 = .Jcc .Eq h1 := by
+    cases mo4 <;> simp only at hh2
+    all_goals try (have e := Result.ok_injective hh2; exact absurd (e.symm.trans hh2_eq.symm) h1ne)
+    rename_i c lbl
+    cases c <;> simp only at hh2
+    all_goals try (have e := Result.ok_injective hh2; exact absurd (e.symm.trans hh2_eq.symm) h1ne)
+    have e := Result.ok_injective hh2
+    rw [e, hh2_eq]
+  have hq : ∃ q : Usize, q.val = pos.val + 3 := ⟨⟨pos.val + 3, by omega⟩, rfl⟩
+  obtain ⟨q, hqv⟩ := hq
+  refine ⟨q, h1, hqv, ?_, by rw [hmo4_get, hmo4_eq], by rw [hpb, hpbf]; decide⟩
   unfold mach_verify.segprod.own_check_at
-  have hq5 : (⟨pos.val + 3, by omega⟩ : Usize) + 2#usize = ok i := by
-    apply Result.ok_inj; exact UScalar.eq_of_val_eq (by omega)
-  have hq4 : (⟨pos.val + 3, by omega⟩ : Usize) + 1#usize = ok i5 := by
-    apply Result.ok_inj; exact UScalar.eq_of_val_eq (by omega)
-  simp only [hq5, hq4, hlt, ↓reduceIte, bind_ok]
-  have hget3 : (alloc.vec.Vec.deref (P.W g).mf.ops)[i5.val]? = some mo3 :=
-    MacroWindow.op_at (rfl : i5 = i5) hmo3
-  have hget4 : (alloc.vec.Vec.deref (P.W g).mf.ops)[i.val]? = some mo4 :=
-    MacroWindow.op_at (rfl : i = i) hmo4
-  simp [hget3, hget4, hcmp1, hh2]
+  have hq1 : q + 1#usize = ok i5 := by
+    apply Result.ok_inj
+    have a := UScalar.add_equiv q 1#usize
+    exact UScalar.eq_of_val_eq (by
+      have a5 := UScalar.add_equiv pos 4#usize
+      rw [hi5] at a5; simp at a5
+      omega)
+  have hq2 : q + 2#usize = ok i := by
+    apply Result.ok_inj
+    exact UScalar.eq_of_val_eq (by omega)
+  simp only [hq1, hq2, hlt, ↓reduceIte, bind_ok]
+  rw [alloc.vec.Vec.index_slice_index] at hmo3 hmo4
+  obtain ⟨hlt3, eop3⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hmo3
+  obtain ⟨hlt4, eop4⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hmo4
+  have hg3 : Slice.index_usize (alloc.vec.Vec.deref (P.W g).mf.ops) i5 = ok mo3 := by
+    simp [Slice.index_usize, hlt3, ← eop3]
+  have hg4 : Slice.index_usize (alloc.vec.Vec.deref (P.W g).mf.ops) i = ok mo4 := by
+    simp [Slice.index_usize, hlt4, ← eop4]
+  rw [hg3, hg4, bind_ok, bind_ok]
+  cases mo3 <;> simp only at hcmp1_eq
+  rename_i r imm
+  have hcmp1_val : r = (P.W g).p0.ri.cret ∧
+      (IScalar.hcast UScalarTy.U64 (IScalar.cast IScalarTy.I64 imm) = abi.TERM_THE_NON_VALUE) := by
+    obtain ⟨b1, hb1, h1'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcmp1
+    have e := Result.ok_injective h1'
+    simp only [Prod.mk.injEq] at e
+    have hb1t : b1 = true := by
+      have : cmp1_ok = true := by simp_all
+      exact e.2.trans this
+    rw [hb1t] at hb1
+    split at hb1
+    · rename_i hr
+      obtain ⟨c1, hc1, hb1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1
+      obtain ⟨c2, hc2, hb1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1
+      refine ⟨by simpa [hp3p] using hr, ?_⟩
+      have hd : decide (c2 = abi.TERM_THE_NON_VALUE) = true := Result.ok_injective hb1
+      have hce : c2 = abi.TERM_THE_NON_VALUE := of_decide_eq_true hd
+      simp [lift] at hc1 hc2
+      rw [← hc1] at hc2
+      exact hc2.trans hce
+    · cases Result.ok_injective hb1
+  rw [hcmp1_val.1, hmo4_eq]
+  simp [hcmp1_val.2, h1ne]
 
 /-- When `resolver_handler_call_at` holds at a non-tail `CallRt ApplyMfa`, `ApplySrc` must be the
 `CallApplyCaughtRow` arm (`CallApplyRow` and `CallBifApplyRow` both carry `imm = []`, which forces
