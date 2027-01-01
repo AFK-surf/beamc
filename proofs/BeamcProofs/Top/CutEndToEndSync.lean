@@ -2590,4 +2590,162 @@ noncomputable def midHopSyncAt_of_relR_drain
       booted start :=
   midHopSyncAt_of_syncWeak prefixSteps quiet covered hcs
 
+/-- `FullSsa.Term` control terminators that never read or write `process.mailbox` or
+`process.world` (everything except `recvWait`, `recvWaitForever`, and external calls). -/
+def isPureControlTerm : FullSsa.Term → Prop
+  | .branch _ | .condBr _ _ _ | .callDirect _ _ _ | .reenterLocal _ _
+  | .callWorker _ _ _ _ | .checkReductions _ | .ret _ | .retMany _ => True
+  | _ => False
+
+/-- Any `isPureControlTerm` in `FullSsa.execTerm` commutes identically with `drainState` and
+leaves `process.pid` and `process.world` unchanged. -/
+theorem fullSsa_execTerm_pure_drain
+    {runtime : Runtime World} {p : FullSsa.Program}
+    {s s' : FullMachine.State World} {term : FullSsa.Term} {ev : Trace}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hpure : isPureControlTerm term)
+    (hnext : FullSsa.execTerm runtime p s term = .next ev s') :
+    FullSsa.execTerm runtime p (drainState s pending w') term = .next ev (drainState s' pending w') ∧
+    s'.process.pid = s.process.pid ∧
+    s'.process.world = s.process.world := by
+  cases term with
+  | branch target =>
+    simp only [FullSsa.execTerm, FullSsa.jump, FullMachine.State.charge, FullMachine.State.withRegs,
+      drainState, TracedStep.next.injEq] at hnext ⊢
+    obtain ⟨rfl, rfl⟩ := hnext
+    exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+  | condBr c yes no =>
+    simp only [FullSsa.execTerm] at hnext ⊢
+    cases hc : c.read s.frame.regs with
+    | none => simp [hc] at hnext
+    | some v =>
+      cases v <;> simp only [hc, reduceCtorEq] at hnext ⊢
+      rename_i b
+      cases b <;>
+        simp only [FullSsa.execEdge, FullSsa.jump, FullMachine.State.charge,
+          FullMachine.State.withRegs, drainState] at hnext ⊢ <;>
+        cases hargs : (if _ then yes else no).arguments.mapM _ with
+        | none => simp [hargs] at hnext
+        | some args =>
+          simp only [hargs, TracedStep.next.injEq] at hnext ⊢
+          obtain ⟨rfl, rfl⟩ := hnext
+          exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+  | callDirect target args mode =>
+    simp only [FullSsa.execTerm] at hnext ⊢
+    cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
+    | none => simp [hargs] at hnext
+    | some vals =>
+      simp only [hargs] at hnext ⊢
+      cases mode <;>
+        simp only [FullSsa.callLocal, FullMachine.State.charge, FullMachine.State.withRegs,
+          drainState, TracedStep.next.injEq] at hnext ⊢ <;>
+        obtain ⟨rfl, rfl⟩ := hnext <;> exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+  | reenterLocal target args =>
+    simp only [FullSsa.execTerm] at hnext ⊢
+    cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
+    | none => simp [hargs] at hnext
+    | some vals =>
+      simp only [hargs, FullMachine.State.charge, drainState, TracedStep.next.injEq] at hnext ⊢
+      obtain ⟨rfl, rfl⟩ := hnext
+      exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+  | callWorker target params args mode =>
+    simp only [FullSsa.execTerm] at hnext ⊢
+    cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
+    | none => simp [hargs] at hnext
+    | some vals =>
+      simp only [hargs] at hnext ⊢
+      split at hnext ⊢
+      · cases mode <;>
+          simp only [FullSsa.callLocal, FullMachine.State.charge, FullMachine.State.withRegs,
+            drainState, TracedStep.next.injEq] at hnext ⊢ <;>
+          obtain ⟨rfl, rfl⟩ := hnext <;> exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+      · simp at hnext
+  | checkReductions cost =>
+    simp only [FullSsa.execTerm, FullMachine.State.charge, FullMachine.State.advance,
+      drainState, TracedStep.next.injEq] at hnext ⊢
+    obtain ⟨rfl, rfl⟩ := hnext
+    exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+  | ret op =>
+    simp only [FullSsa.execTerm] at hnext ⊢
+    cases hop : op.read s.frame.regs with
+    | none => simp [hop] at hnext
+    | some val =>
+      simp only [hop, FullSsa.returnValue] at hnext ⊢
+      cases hs : s.stack with
+      | nil => simp [hs] at hnext
+      | cons cont rest =>
+        simp only [hs, drainState, TracedStep.next.injEq] at hnext ⊢
+        obtain ⟨rfl, rfl⟩ := hnext
+        exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+  | retMany ops =>
+    simp only [FullSsa.execTerm] at hnext ⊢
+    cases hops : ops.mapM (FullSsa.Operand.read s.frame.regs) with
+    | none => simp [hops] at hnext
+    | some vals =>
+      simp only [hops, FullSsa.returnValues] at hnext ⊢
+      cases hs : s.stack with
+      | nil => simp [hs] at hnext
+      | cons cont rest =>
+        simp only [hs, drainState, TracedStep.next.injEq] at hnext ⊢
+        obtain ⟨rfl, rfl⟩ := hnext
+        exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+  | _ => cases hpure
+
+/-- `LiftGuard.sourceStep` on any `.data`, `.raise`, or `.trim` instruction never inspects
+`process.mailbox` or `process.world`, so it commutes identically with `drainState`. -/
+theorem liftGuard_pure_source_drain
+    {runtime : Runtime World} {tables : LiftGuard.SourceTables}
+    {code : Nat → Array LiftGuard.SourceInstruction}
+    {s s' : FullMachine.State World} {ev : Trace}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hpure : match (code s.currentModule)[s.frame.point.pc]? with
+      | some (.data _) | some (.raise _) | some (.trim _) => True
+      | _ => False)
+    (hnext : LiftGuard.sourceStep runtime (.extended tables code) s = .next ev s') :
+    LiftGuard.sourceStep runtime (.extended tables code) (drainState s pending w') =
+      .next ev (drainState s' pending w') ∧
+    s'.process.pid = s.process.pid ∧
+    s'.process.world = s.process.world := by
+  simp only [LiftGuard.sourceStep] at hnext ⊢
+  cases hf : (code s.currentModule)[s.frame.point.pc]? with
+  | none => rw [hf] at hpure; exact hpure.elim
+  | some ins =>
+    rw [hf] at hpure hnext
+    change match (code s.currentModule)[s.frame.point.pc]? with
+      | some ins => _
+      | none => _
+    rw [hf]
+    cases ins with
+    | data d =>
+      have : d.step (drainState s pending w') =
+          match d.step s with
+          | .next e t => .next e (drainState t pending w')
+          | .done e v => .done e v
+          | .blocked e t => .blocked e (drainState t pending w')
+          | .stuck => .stuck := by
+        cases d <;> simp [LiftGuard.SourceData.step, drainState]
+      rw [this, hnext]
+      exact ⟨rfl, rfl, rfl⟩
+    | raise r =>
+      have : r.step (drainState s pending w') =
+          match r.step s with
+          | .next e t => .next e (drainState t pending w')
+          | .done e v => .done e v
+          | .blocked e t => .blocked e (drainState t pending w')
+          | .stuck => .stuck := by
+        cases r <;> simp [LiftGuard.SourceRaise.step, drainState]
+      rw [this, hnext]
+      exact ⟨rfl, rfl, rfl⟩
+    | trim t =>
+      have : t.step (drainState s pending w') =
+          match t.step s with
+          | .next e u => .next e (drainState u pending w')
+          | .done e v => .done e v
+          | .blocked e u => .blocked e (drainState u pending w')
+          | .stuck => .stuck := by
+        cases t <;> simp [LiftGuard.SourceTrim.step, drainState]
+      rw [this, hnext]
+      exact ⟨rfl, rfl, rfl⟩
+    | _ => exact hpure.elim
+
 end BeamcProofs.Top.CutEndToEndSync
