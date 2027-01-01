@@ -198,24 +198,20 @@ theorem step_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
       have hCl0 : HandlerClobStep (P.W g) cl0 y0.2.2.1.step.val :=
         (ep pi' ci' ar0' w0' tr' hp' _ ch0 cl0 hstep0 hc0).2.1 rfl hnc0 hcut2
       obtain ⟨hdone, ⟨cond, l, hop⟩, hj, b, b', hb, hkb, hb', hkb'⟩ := hCl0
-      have h_next : a0.kind = .Float → a0.next.val = y0.2.2.1.step.val + 1 := fun _ => by
+      have h_next : a0.kind = .Float → a0.next.val = y0.2.2.1.step.val + 1 := fun hkf => by
         obtain ⟨lo, b0, hb0, same0⟩ := EmptyInner.pushed_step I0 (by intro _ _ hr; rw [hdone] at hr; cases hr) ha0 hc0
         rw [hb] at hb0; cases hb0
-        have hsn := same0.2.1
-        obtain ⟨-, -, -, -, -, _, hk1, -, -⟩ := BeamcProofs.CertCheck.JccSteps.jcc_end cl0 hop
+        have hlt_n := (sf ci' hs0 _ _ ha0).1 (.inr hkf)
+        obtain ⟨_, _, ks, _, _, hl, hk1, -, -⟩ := BeamcProofs.CertCheck.JccSteps.jcc_end cl0 hop
           (by omega : cl0.pB.steps.val.length ≤ y0.2.2.1.step.val + 1) hb' hkb'
-        obtain ⟨m, hm, hkm⟩ := EventTgt.kind_at lo hb hk1
         have hlen_tot : cl0.pA.steps.val.length = cl0.pB.steps.val.length + 3 := by
           have := congrArg List.length hk1
-          simp only [BeamcProofs.CertCheck.JccSteps.kinds, List.length_map, List.length_append, List.length_cons, List.length_nil] at this; omega
-        have hlen_eq : lo.length = 3 := by
-          have := same0.1
-          have := congrArg List.length this
-          simp only [List.length_map, List.length_append] at this
-          omega
-        rcases same0.2.2 with ⟨_, h0⟩ | ⟨_, h0⟩
-        · exact absurd h0 (by simp [hkb])
-        · have := h0; omega
+          simp only [BeamcProofs.CertCheck.JccSteps.kinds, List.length_map, List.length_append, List.length_cons, List.length_nil] at this
+          rcases hl with ⟨-, -, ⟨_, _, _, rfl | rfl⟩⟩ | ⟨sb', -, hsb'⟩ <;> simp_all <;> omega
+        have hin0 : y0.2.2.1.step.val < cl0.pA.steps.val.length := (List.getElem?_eq_some_iff.mp hb).1
+        obtain ⟨h1', -⟩ := I0.stay _ a0 cl0 ha0 hc0 hin0 (.inr hdone) (by intro _ _ _ h; rw [hkf] at h; cases h)
+        have h_in : a0.next.val < cl0.pA.steps.val.length := h1'
+        omega
       have hn' : n' = y0.2.2.1.step.val + 1 := by
         obtain ⟨lo, b0, hb0, same0⟩ := EmptyInner.pushed_step I0 (by intro _ _ hr; rw [hdone] at hr; cases hr) ha0 hc0
         rw [hb] at hb0; cases hb0
@@ -233,9 +229,10 @@ theorem step_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
         fun h => absurd h (by omega),
         fun _ _ => ⟨by omega, fun _ => hcut2, fun hCl' => by
           obtain ⟨-, -, hj', -⟩ := hCl'; omega⟩,
-        fun _ _ _ => ⟨⟨cond, l, hop⟩, by omega, b', hb', hkb'⟩⟩
+        fun _ _ _ => ⟨hdone, ⟨cond, l, hop⟩, b', by rw [hn']; exact hb', hkb'⟩⟩
     · by_cases hcl1 : e = 1 ∧ ¬ R.Cut (k, 1) ∧ R.Cut (k, 2)
       · obtain ⟨he1, hnc1, hcut2⟩ := hcl1
+        subst he1
         exfalso
         obtain ⟨hcc, hA, ht, hlt, hch⟩ := hr
         have hp : InvPath (P.X g) c π i pi ci ar0 w0 tr :=
@@ -247,9 +244,9 @@ theorem step_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
         obtain ⟨a0, ha0, h1⟩ := EmptyInner.armRun_succ r0 hstep0 h'
         obtain ⟨cl0, hc0, -⟩ := I0.get _ _ ha0
         have hE0 : EdgeStep (P.W g) cl0 y0.2.2.1.step.val :=
-          (ep pi ci ar0 w0 tr hp _ ch0 cl0 hstep0 hc0).2.2.2 he1 hnc1 hcut2
-        obtain ⟨⟨cond, l, hop⟩, -, b', hb', hkb'⟩ := hE0
-        obtain ⟨lo, b0, hb0, same0⟩ := EmptyInner.pushed_step I0 (BeamcProofs.CertCheck.JccSteps.jcc_noStep hop) ha0 hc0
+          (ep pi ci ar0 w0 tr hp _ ch0 cl0 hstep0 hc0).2.2.2 rfl hnc1 hcut2
+        obtain ⟨hdone, ⟨cond, l, hop⟩, b', hb', hkb'⟩ := hE0
+        obtain ⟨lo, b0, hb0, same0⟩ := EmptyInner.pushed_step I0 (by intro _ _ hr'; rw [hdone] at hr'; cases hr') ha0 hc0
         rw [hb'] at hb0; cases hb0
         have hke : a0.kind = .End := kind_of_skel (by have := same0.1; rw [hkb'] at this; exact this) fun _ _ _ e => by cases e
         rcases h1 with ⟨h1, -⟩ | ⟨_, _, _, hk_br, -⟩
