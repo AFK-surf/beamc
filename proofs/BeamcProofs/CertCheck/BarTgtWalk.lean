@@ -1542,7 +1542,8 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
   let stB0 : certcheck_mach.MState := stB
   have gAsp : Grows arB ar2 := ⟨hpreB2, hovB2⟩
   have faB0 : Facts arB0 := BeamcProofs.CertCheck.Walk.facts_back' (a := (arB, stB)) (b := (ar2, st2)) gAsp fa2
-  have stAsp : st2.regs = stB.regs ∧ st2.mem = stB.mem ∧ st2.unboxed = stB.unboxed ∧
+  have stAsp : stB0 = stB := rfl
+  have hst2_fields : st2.regs = stB.regs ∧ st2.mem = stB.mem ∧ st2.unboxed = stB.unboxed ∧
       st2.epoch = stB.epoch ∧ st2.ctx_slots = stB.ctx_slots := by
     rw [hst2A]; exact ⟨rfl, rfl, rfl, rfl, rfl⟩
   have hbar : ps'.bars.val[psT.bars.val.length]? =
@@ -3340,13 +3341,13 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
               rw [ite_eq_right (by omega)]
             · simp only [fz, dite_eq_right hmg, fz0, fzOf]
               rw [ite_eq_right (by omega)]
-          have hno_reg2 : ¬ ∃ r', RegHolds st2 r' b.val := by simpa [stAsp] using hno_regB0
+          have hno_reg2 : ¬ ∃ r', RegHolds st2 r' b.val := by simpa [RegHolds, hst2_fields.1] using hno_regB0
           rw [ite_eq_right hnp_b, dite_eq_right hno_reg2, ite_eq_right (by simp [hnp_none]), ite_eq_right hnp_b, hmv_slot]
         rcases (known E hE).2 b hb_in with hl | ⟨-, wp, x, hwp, hrep_x, hobj_b⟩
         · exfalso
           obtain ⟨u0, hu0, -⟩ := hl
           have hfr : ar2.nodes.val[b.val]? = some (.Fresh kf_b) := by
-            simpa [stAsp] using hkfB0'
+            simpa [RegHolds, hst2_fields.1] using hkfB0'
           rw [hfr] at hu0; cases hu0
         have hwp_eq : wp = R'.mem.read64 (ρ u.1.val) := Option.some.inj (hwp.symm.trans hpin_b)
         rw [hwp_eq] at hrep_x
