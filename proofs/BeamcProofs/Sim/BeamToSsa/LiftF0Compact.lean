@@ -30,6 +30,7 @@ def F0Prim : ssa.PrimOp → Prop
   | .MapPutAssoc | .MapPutExact | .UpdateRecord _ _ _ | .BsCreateBin _ _ => True
   | .RecvNext | .RecvTimeout | .CheckTimeout | .RecvMarkerReserve | .RecvMarkerBind
   | .RecvMarkerUse | .RecvMarkerClear => True
+  | .FloatBox | .FloatUnbox | .FloatFromTerm | .FloatArith _ => True
   | .GetException | .ReRaise => True
   | _ => False
 
@@ -52,7 +53,8 @@ with no exception edge; its `Branch` is the block's terminator. List cells and t
 (`check_narrow` refuses the function that keeps one, `ssa::program::refused_instr`). Only `get_map_elements` has a failure
 edge (`F0EdgePrim`). A `send` outside a handler is a `Send`. -/
 def F0Emit (direct made : ssa.FuncId → Nat → Prop) : ssa.SsaInstr → Prop
-  | .ConstSmall _ _ | .ConstAtom _ _ | .ConstNil _ | .ConstLiteral _ _ | .Line _ | .RedsCheck _
+  | .ConstSmall _ _ | .ConstAtom _ _ | .ConstNil _ | .ConstLiteral _ _ | .ConstFloatBits _ _
+  | .Line _ | .RedsCheck _
   | .HeapCheck _ | .ConsHead _ _ | .ConsTail _ _ | .MakeCons _ _ _ | .MakeTuple _ _ _
   | .TupleGet _ _ _ => True
   | .Prim _ op _ none => F0Prim op

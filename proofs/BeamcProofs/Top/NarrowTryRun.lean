@@ -26,7 +26,373 @@ open BeamcProofs.Top.NarrowRawTryEdges (GoodE)
 open BeamcProofs.Top.NarrowTryBase
 open BeamcProofs.Top.NarrowTryWorkers
 open BeamcProofs.Top.NarrowTryAll (EffsPushed)
-open BeamcProofs.Top.NarrowRowsAll (certified_not_float)
+
+private theorem res_err_ne_ok {α : Type} {res : core.result.Result Never beamc_core.CompileError}
+    {v : α} {r : core.result.Result α beamc_core.CompileError}
+    (hr : core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+      α (core.convert.FromSame beamc_core.CompileError) res = ok r)
+    (hok : r = .Ok v) : False := by
+  cases res with
+  | Ok n => nomatch n
+  | Err _ =>
+    simp only [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+      core.convert.FromSame.from] at hr
+    obtain ⟨_, _, hr⟩ := (bind_eq_ok _ _ _).mp hr
+    have := Result.ok_injective hr
+    rw [hok] at this; cases this
+
+private theorem read_f_goodE (self : FnLift) (input : LiftInput)
+    (a : beam.BeamArg) (idx : Usize) :
+    HoldsG (FnLift.read_f self input a idx) (fun out => GoodELen input.m self out.2) True := by
+  intro ⟨r, after⟩ _ run
+  unfold FnLift.read_f at run
+  cases a with
+  | FReg _ =>
+    simp only at run
+    obtain ⟨rid, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases rid with
+    | none =>
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run); exact goodELen_refl input.m self
+    | some _ =>
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run); exact goodELen_refl input.m self
+  | FloatBits b =>
+    simp only [bind_ok] at run
+    obtain ⟨⟨d, s1⟩, nv, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨s2, em, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact goodELen_trans (WorkerE.new_val self .F64 (d, s1) trivial nv)
+      (WorkerE.emit s1 (.ConstFloatBits d b) rfl s2 trivial em)
+  | LiteralRef _ =>
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨node, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases node with
+    | FloatBits b =>
+      simp only [bind_ok] at run
+      obtain ⟨⟨d, s1⟩, nv, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨s2, em, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+      exact goodELen_trans (WorkerE.new_val self .F64 (d, s1) trivial nv)
+        (WorkerE.emit s1 (.ConstFloatBits d b) rfl s2 trivial em)
+    | _ =>
+      simp only [bind_ok] at run
+      obtain ⟨⟨rr, s1⟩, rd, run⟩ := (bind_eq_ok _ _ _).mp run
+      have g1 := WorkerE.read self input _ idx rfl (rr, s1) trivial rd
+      obtain ⟨cf, hcf, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases rr with
+      | Err _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+        obtain rfl := Result.ok_injective hcf
+        obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run); exact g1
+      | Ok _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+        obtain rfl := Result.ok_injective hcf
+        simp only [lift, bind_ok] at run
+        obtain ⟨⟨_, s2⟩, pr, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+        exact goodELen_trans g1 (WorkerE.prim1_non_try s1 .FloatUnbox _ .F64 none (by intro h; cases h) _ trivial pr)
+  | _ =>
+    simp only [bind_ok] at run
+    obtain ⟨⟨rr, s1⟩, rd, run⟩ := (bind_eq_ok _ _ _).mp run
+    have g1 := WorkerE.read self input _ idx rfl (rr, s1) trivial rd
+    obtain ⟨cf, hcf, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases rr with
+    | Err _ =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+      obtain rfl := Result.ok_injective hcf
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run); exact g1
+    | Ok _ =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+      obtain rfl := Result.ok_injective hcf
+      simp only [lift, bind_ok] at run
+      obtain ⟨⟨_, s2⟩, pr, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+      exact goodELen_trans g1 (WorkerE.prim1_non_try s1 .FloatUnbox _ .F64 none (by intro h; cases h) _ trivial pr)
+
+private theorem lift_float_goodE {m : beam.BeamModule} (self : FnLift) (input : LiftInput)
+    (a : Slice beam.BeamArg) (op : U16) (idx : Usize)
+    (hm : m = input.m) (code : ∀ ins ∈ input.m.code.val, LiftAdmit.Certified ins) :
+    HoldsG (FnLift.lift_float self input a op idx)
+      (fun out => ∀ u, out.1 = .Ok u → GoodELen m self out.2) True := by
+  subst hm
+  intro out _ run u hok
+  have hwrap : ∀ {s : FnLift} {r : core.result.Result Unit beamc_core.CompileError}
+      {out' : core.result.Result Unit beamc_core.CompileError × FnLift},
+      (do
+        let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+        match cf with
+        | .Continue _ => ok (.Ok (), s)
+        | .Break res => do
+          let r2 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame beamc_core.CompileError) res
+          ok (r2, s)) = ok out' → out'.2 = s := by
+    intro s r out' h
+    obtain ⟨cf, cfRun, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases r with
+    | Ok _ =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+      obtain rfl := Result.ok_injective cfRun
+      exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+    | Err _ =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+      obtain rfl := Result.ok_injective cfRun
+      obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+      exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+  unfold FnLift.lift_float at run
+  by_cases h96 : op = 96#u16
+  · subst h96; dsimp only at run
+    obtain ⟨ba, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨src_f, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨ba1, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨dst_f, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases src_f <;> cases dst_f <;> simp only [↓reduceIte, Bool.false_eq_true] at run
+    · obtain ⟨⟨r0, s1⟩, rd, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨cf, hcf, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases r0 with
+      | Err _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+        obtain rfl := Result.ok_injective hcf
+        obtain ⟨r1, hr1, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨heq, _⟩ := Prod.mk.inj (Result.ok_injective run)
+        exact (res_err_ne_ok (heq ▸ hr1) hok).elim
+      | Ok v =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+        obtain rfl := Result.ok_injective hcf
+        obtain ⟨⟨rw0, s2⟩, wr, run⟩ := (bind_eq_ok _ _ _).mp run
+        rw [hwrap run]
+        exact goodELen_trans (WorkerE.read self input ba idx rfl (.Ok v, s1) trivial rd)
+          (WorkerE.write s1 input ba1 v idx rfl (rw0, s2) trivial wr)
+    · obtain ⟨⟨r0, s1⟩, rd, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨cf, hcf, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases r0 with
+      | Err _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+        obtain rfl := Result.ok_injective hcf
+        obtain ⟨r1, hr1, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨heq, _⟩ := Prod.mk.inj (Result.ok_injective run)
+        exact (res_err_ne_ok (heq ▸ hr1) hok).elim
+      | Ok v =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+        obtain rfl := Result.ok_injective hcf
+        obtain ⟨⟨rw0, s2⟩, wr, run⟩ := (bind_eq_ok _ _ _).mp run
+        rw [hwrap run]
+        exact goodELen_trans (read_f_goodE self input ba idx _ trivial rd)
+          (WorkerE.write s1 input ba1 v idx rfl (rw0, s2) trivial wr)
+    · obtain ⟨⟨r0, s1⟩, rd, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨cf, hcf, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases r0 with
+      | Err _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+        obtain rfl := Result.ok_injective hcf
+        obtain ⟨r1, hr1, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨heq, _⟩ := Prod.mk.inj (Result.ok_injective run)
+        exact (res_err_ne_ok (heq ▸ hr1) hok).elim
+      | Ok _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+        obtain rfl := Result.ok_injective hcf
+        obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨⟨d, s2⟩, pr, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨⟨rw0, s3⟩, wr, run⟩ := (bind_eq_ok _ _ _).mp run
+        rw [hwrap run]
+        exact goodELen_trans (read_f_goodE self input ba idx _ trivial rd)
+          (goodELen_trans (WorkerE.prim1_non_try s1 .FloatBox _ .Term none (by intro h; cases h) _ trivial pr)
+            (WorkerE.write s2 input ba1 d idx rfl (rw0, s3) trivial wr))
+    · obtain ⟨⟨r0, s1⟩, rd, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨cf, hcf, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases r0 with
+      | Err _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+        obtain rfl := Result.ok_injective hcf
+        obtain ⟨r1, hr1, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨heq, _⟩ := Prod.mk.inj (Result.ok_injective run)
+        exact (res_err_ne_ok (heq ▸ hr1) hok).elim
+      | Ok v =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+        obtain rfl := Result.ok_injective hcf
+        obtain ⟨⟨rw0, s2⟩, wr, run⟩ := (bind_eq_ok _ _ _).mp run
+        rw [hwrap run]
+        exact goodELen_trans (read_f_goodE self input ba idx _ trivial rd)
+          (WorkerE.write s1 input ba1 v idx rfl (rw0, s2) trivial wr)
+  by_cases h97 : op = 97#u16
+  · subst h97; dsimp only at run
+    obtain ⟨ba, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨r0, s1⟩, rd, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨cf, hcf, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases r0 with
+    | Err _ =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+      obtain rfl := Result.ok_injective hcf
+      obtain ⟨r1, hr1, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨heq, _⟩ := Prod.mk.inj (Result.ok_injective run)
+      exact (res_err_ne_ok (heq ▸ hr1) hok).elim
+    | Ok _ =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+      obtain rfl := Result.ok_injective hcf
+      obtain ⟨⟨r1, s2⟩, ex, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨cf1, hcf1, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases r1 with
+      | Err _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+        obtain rfl := Result.ok_injective hcf1
+        obtain ⟨r2, hr2, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨heq, _⟩ := Prod.mk.inj (Result.ok_injective run)
+        exact (res_err_ne_ok (heq ▸ hr2) hok).elim
+      | Ok e =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+        obtain rfl := Result.ok_injective hcf1
+        obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨⟨d, s3⟩, pr, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨ba1, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨⟨rw0, s4⟩, wr, run⟩ := (bind_eq_ok _ _ _).mp run
+        rw [hwrap run]
+        exact goodELen_trans (WorkerE.read self input ba idx rfl (.Ok _, s1) trivial rd)
+          (goodELen_trans (WorkerE.exc_edge s1 input idx rfl code (.Ok e, s2) trivial ex e rfl)
+            (goodELen_trans (WorkerE.prim1_non_try s2 .FloatFromTerm _ .F64 e (by intro h; cases h) _ trivial pr)
+              (WorkerE.write s3 input ba1 d idx rfl (rw0, s4) trivial wr)))
+  by_cases h102 : op = 102#u16
+  · subst h102; dsimp only at run
+    obtain ⟨ba, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨r0, s1⟩, rd, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨cf, hcf, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases r0 with
+    | Err _ =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+      obtain rfl := Result.ok_injective hcf
+      obtain ⟨r1, hr1, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨heq, _⟩ := Prod.mk.inj (Result.ok_injective run)
+      exact (res_err_ne_ok (heq ▸ hr1) hok).elim
+    | Ok _ =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+      obtain rfl := Result.ok_injective hcf
+      obtain ⟨⟨r1, s2⟩, ex, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨cf1, hcf1, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases r1 with
+      | Err _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+        obtain rfl := Result.ok_injective hcf1
+        obtain ⟨r2, hr2, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨heq, _⟩ := Prod.mk.inj (Result.ok_injective run)
+        exact (res_err_ne_ok (heq ▸ hr2) hok).elim
+      | Ok e =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+        obtain rfl := Result.ok_injective hcf1
+        obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨⟨d, s3⟩, pr, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨ba1, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨⟨rw0, s4⟩, wr, run⟩ := (bind_eq_ok _ _ _).mp run
+        rw [hwrap run]
+        exact goodELen_trans (read_f_goodE self input ba idx _ trivial rd)
+          (goodELen_trans (WorkerE.exc_edge s1 input idx rfl code (.Ok e, s2) trivial ex e rfl)
+            (goodELen_trans (WorkerE.prim1_non_try s2 (.FloatArith .Neg) _ .F64 e (by intro h; cases h) _ trivial pr)
+              (WorkerE.write s3 input ba1 d idx rfl (rw0, s4) trivial wr)))
+  have hbin : ∀ {fop : ssa.FloatOp},
+      (do
+        let ba ← Slice.index_usize a 1#usize
+        let (r, s1) ← FnLift.read_f self input ba idx
+        let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+        match cf with
+        | .Continue val => do
+          let ba1 ← Slice.index_usize a 2#usize
+          let (r1, s2) ← FnLift.read_f s1 input ba1 idx
+          let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+          match cf1 with
+          | .Continue val1 => do
+            let (r2, s3) ← FnLift.exc_edge s2 input idx
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | .Continue val2 => do
+              let y ← lift (Std.Array.to_slice (Array.make 2#usize [val, val1] : Array ssa.ValId 2#usize))
+              let ret := alloc.slice.Slice.into_vec y
+              let (d, s4) ← FnLift.prim1 s3 (ssa.PrimOp.FloatArith fop) ret ssa.ValType.F64 val2
+              let ba2 ← Slice.index_usize a 3#usize
+              let (r3, s5) ← FnLift.write s4 input ba2 d idx
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | .Continue _ => ok (.Ok (), s5)
+              | .Break res => do
+                let r4 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame beamc_core.CompileError) res
+                ok (r4, s5)
+            | .Break res => do
+              let r3 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame beamc_core.CompileError) res
+              ok (r3, s3)
+          | .Break res => do
+            let r2 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame beamc_core.CompileError) res
+            ok (r2, s2)
+        | .Break res => do
+          let r1 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame beamc_core.CompileError) res
+          ok (r1, s1)) = ok out → GoodELen input.m self out.2 := by
+    intro fop br
+    obtain ⟨ba, _, br⟩ := (bind_eq_ok _ _ _).mp br
+    obtain ⟨⟨r0, s1⟩, rd, br⟩ := (bind_eq_ok _ _ _).mp br
+    obtain ⟨cf, hcf, br⟩ := (bind_eq_ok _ _ _).mp br
+    cases r0 with
+    | Err _ =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+      obtain rfl := Result.ok_injective hcf
+      obtain ⟨r1, hr1, br⟩ := (bind_eq_ok _ _ _).mp br
+      obtain ⟨heq, _⟩ := Prod.mk.inj (Result.ok_injective br)
+      exact (res_err_ne_ok (heq ▸ hr1) hok).elim
+    | Ok _ =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+      obtain rfl := Result.ok_injective hcf
+      obtain ⟨ba1, _, br⟩ := (bind_eq_ok _ _ _).mp br
+      obtain ⟨⟨r1, s2⟩, rd1, br⟩ := (bind_eq_ok _ _ _).mp br
+      obtain ⟨cf1, hcf1, br⟩ := (bind_eq_ok _ _ _).mp br
+      cases r1 with
+      | Err _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+        obtain rfl := Result.ok_injective hcf1
+        obtain ⟨r2, hr2, br⟩ := (bind_eq_ok _ _ _).mp br
+        obtain ⟨heq, _⟩ := Prod.mk.inj (Result.ok_injective br)
+        exact (res_err_ne_ok (heq ▸ hr2) hok).elim
+      | Ok _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+        obtain rfl := Result.ok_injective hcf1
+        obtain ⟨⟨r2, s3⟩, ex, br⟩ := (bind_eq_ok _ _ _).mp br
+        obtain ⟨cf2, hcf2, br⟩ := (bind_eq_ok _ _ _).mp br
+        cases r2 with
+        | Err _ =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf2
+          obtain rfl := Result.ok_injective hcf2
+          obtain ⟨r3, hr3, br⟩ := (bind_eq_ok _ _ _).mp br
+          obtain ⟨heq, _⟩ := Prod.mk.inj (Result.ok_injective br)
+          exact (res_err_ne_ok (heq ▸ hr3) hok).elim
+        | Ok e =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf2
+          obtain rfl := Result.ok_injective hcf2
+          obtain ⟨_, _, br⟩ := (bind_eq_ok _ _ _).mp br
+          obtain ⟨⟨d, s4⟩, pr, br⟩ := (bind_eq_ok _ _ _).mp br
+          obtain ⟨ba2, _, br⟩ := (bind_eq_ok _ _ _).mp br
+          obtain ⟨⟨rw0, s5⟩, wr, br⟩ := (bind_eq_ok _ _ _).mp br
+          rw [hwrap br]
+          exact goodELen_trans (read_f_goodE self input ba idx _ trivial rd)
+            (goodELen_trans (read_f_goodE s1 input ba1 idx _ trivial rd1)
+              (goodELen_trans (WorkerE.exc_edge s2 input idx rfl code (.Ok e, s3) trivial ex e rfl)
+                (goodELen_trans (WorkerE.prim1_non_try s3 (.FloatArith fop) _ .F64 e (by intro h; cases h) _ trivial pr)
+                  (WorkerE.write s4 input ba2 d idx rfl (rw0, s5) trivial wr))))
+  by_cases h98 : op = 98#u16
+  · subst h98; dsimp only at run; obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run; exact hbin run
+  by_cases h99 : op = 99#u16
+  · subst h99; dsimp only at run; obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run; exact hbin run
+  by_cases h100 : op = 100#u16
+  · subst h100; dsimp only at run; obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run; exact hbin run
+  by_cases h101 : op = 101#u16
+  · subst h101; dsimp only at run; obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run; exact hbin run
+  have b96 : op.bv ≠ 96#16 := fun e => h96 (by cases op; exact congrArg UScalar.mk e)
+  have b97 : op.bv ≠ 97#16 := fun e => h97 (by cases op; exact congrArg UScalar.mk e)
+  have b98 : op.bv ≠ 98#16 := fun e => h98 (by cases op; exact congrArg UScalar.mk e)
+  have b99 : op.bv ≠ 99#16 := fun e => h99 (by cases op; exact congrArg UScalar.mk e)
+  have b100 : op.bv ≠ 100#16 := fun e => h100 (by cases op; exact congrArg UScalar.mk e)
+  have b101 : op.bv ≠ 101#16 := fun e => h101 (by cases op; exact congrArg UScalar.mk e)
+  have b102 : op.bv ≠ 102#16 := fun e => h102 (by cases op; exact congrArg UScalar.mk e)
+  split at run <;> first | (exfalso; simp_all) | (cases run)
 
 private theorem branch_continue_eq_ok {α E : Type} {r : core.result.Result α E} {v : α}
     (hb : core.result.Result.Insts.CoreOpsTry.branch r =
@@ -813,9 +1179,24 @@ elab "dispatch_lift_instr_leaf" : tactic => withMainContext do
              exact close_res_ok (_heq ▸ _hr1)))))
   else if has "lift_float" then
     evalTactic (← `(tactic| (
-      intro out _ _ _ _ _
-      first
-        | exact absurd (LiftHandlerOrigin.op_of_bv (by assumption)) (by assumption))))
+      intro out hg0 hr s hs hfa
+      cases out with | mk out1 out2 =>
+      try dsimp only at hs hfa hr
+      subst hs
+      try simp only [eq_rec_const, eq_ndrec_const, eq_ndrec_symm_const] at hr
+      try dsimp only at hr
+      obtain ⟨⟨r, s1⟩, hfl, hr⟩ := (bind_eq_ok _ _ _).mp hr
+      obtain ⟨cf, hcf, hr⟩ := (bind_eq_ok _ _ _).mp hr
+      cases cf with
+      | Continue _ =>
+        obtain ⟨_, heq2⟩ := Prod.mk.inj (Result.ok_injective hr)
+        subst heq2
+        have g := lift_float_goodE _ _ _ _ _ rfl (by assumption) (r, s1) trivial hfl _ (branch_continue_eq_ok hcf)
+        exact g.2 hfa hg0
+      | Break res =>
+        obtain ⟨r1, hr1, hr⟩ := (bind_eq_ok _ _ _).mp hr
+        obtain ⟨heq, _⟩ := Prod.mk.inj (Result.ok_injective hr)
+        exact (res_err_ne_ok (heq ▸ hr1) rfl).elim)))
   else if has "finish_raise" then
     evalTactic (← `(tactic| (
       intro out hg0 hr s hs hfa
@@ -946,8 +1327,6 @@ theorem lift_instr_goodE {self after : FnLift} {input : LiftInput} {idx b step :
   have insMem : ins ∈ input.m.code.val := by
     obtain ⟨inside, rfl⟩ := vidx_ok _ _ _ insAt
     exact List.getElem_mem inside
-  obtain ⟨nf96, nf97, nf98, nf99, nf100, nf101, nf102⟩ :=
-    certified_not_float (code ins insMem)
   expand_lift_instr_match
   split_lift_instr_dite
   all_goals dispatch_lift_instr_leaf

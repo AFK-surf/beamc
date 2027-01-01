@@ -2548,8 +2548,10 @@ theorem projectSource_some {link : Linkage} {m d : BeamModule} {bytes : Slice U8
     (atomsIn : ∀ a ∈ m.atoms.val, a ∈ link.names) (narrow : TablesNarrow m)
     (atomsUnique : m.atoms.val.Nodup)
     (exportsUnique : (m.exports.val.map fun e => (e.fun_atom.val, e.arity.val)).Nodup)
-    (f0 : ∀ ins ∈ m.code.val, ins.opcode.val ≠ 177 → Projects ins) (literals : List (Option FullVal))
+    (f0 : ∀ ins ∈ m.code.val, ins.opcode.val ≠ 177 → ins.opcode.val ∉ Fragment.floatOps → Projects ins)
+    (literals : List (Option FullVal))
     (createBin : Fragment.GroupLowers link m literals Fragment.createBinOps)
+    (floats : Fragment.GroupLowers link m literals Fragment.floatOps)
     (litsTotal : ∀ i, i < m.literals.val.length → ∃ v, literals[i]? = some (some v)) :
     ∃ p, LiftGuard.projectSource link m literals = some p := by
   subst hm
@@ -2585,7 +2587,9 @@ theorem projectSource_some {link : Linkage} {m d : BeamModule} {bytes : Slice U8
     obtain ⟨out, hout⟩ := Option.isSome_iff_exists.mp (by
       by_cases h177 : ins.opcode.val = 177
       · exact createBin ctx hctx i ins insAt (by simp [Fragment.createBinOps, h177]) pc hpc
-      · exact lower_f0 hd rfl atomsIn narrow litsTotal hctx insAt (f0 ins insMem h177) hpc)
+      · by_cases hFlt : ins.opcode.val ∈ Fragment.floatOps
+        · exact floats ctx hctx i ins insAt hFlt pc hpc
+        · exact lower_f0 hd rfl atomsIn narrow litsTotal hctx insAt (f0 ins insMem h177 hFlt) hpc)
     simp [hpc, hout]
   have exportOne : ∀ e ∈ m.exports.val, ∃ atom pc, atomId link m e.fun_atom.val = some atom ∧
       ctx.pc e.label.val = some pc := by
@@ -2981,7 +2985,8 @@ theorem sourceProjects_narrow {raw : List (Slice Std.U8)} {target : BeamcCore.Op
     (inFragment : ∀ i m, st.beam.modules.val[i]? = some m →
       Fragment.InFragment link m (moduleLiterals link st.beam.modules.val i))
     (tables : ∀ m ∈ st.beam.modules.val, TablesNarrow m)
-    (f0 : ∀ m ∈ st.beam.modules.val, ∀ ins ∈ m.code.val, ins.opcode.val ≠ 177 → Projects ins)
+    (f0 : ∀ m ∈ st.beam.modules.val, ∀ ins ∈ m.code.val, ins.opcode.val ≠ 177 →
+      ins.opcode.val ∉ Fragment.floatOps → Projects ins)
     (litsTotal : ∀ k m, st.beam.modules.val[k]? = some m → ∀ i, i < m.literals.val.length →
       ∃ v, (moduleLiterals link st.beam.modules.val k)[i]? = some (some v))
     (namesDistinct : ∀ (i j : Nat) (m m' : BeamModule), st.beam.modules.val[i]? = some m →
@@ -3004,7 +3009,7 @@ theorem sourceProjects_narrow {raw : List (Slice Std.U8)} {target : BeamcCore.Op
     have uniq := (inFragment k m hm).exportsUnique
     obtain ⟨p, hp⟩ := projectSource_some hd hmd atomsIn (tables m mem)
       (inFragment k m hm).atomsUnique uniq (f0 m mem) (moduleLiterals link st.beam.modules.val k)
-      (inFragment k m hm).createBin (litsTotal k m hm)
+      (inFragment k m hm).createBin (inFragment k m hm).floats (litsTotal k m hm)
     have funsUnique := ConformanceUnique.check_conformance_unique
       (ConformanceUnique.validate_module_conformance (decode_module_validated hd))
     subst hmd

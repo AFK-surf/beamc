@@ -772,8 +772,10 @@ theorem refFunctions_of_run {prod : Production} {raw : List (Slice Std.U8)} {tar
     (noExc : ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val, ∀ d op args exc,
       BeamcCore.Opt.ssa.SsaInstr.Prim d op args exc ∈ b.instrs.val →
         op ≠ .GetException ∧ op ≠ .ReRaise ∧ (∀ u segs, op ≠ .BsCreateBin u segs) ∧
-          ¬ Narrow.RecvPrimOk (alloc.vec.Vec.deref f.val_types) op d args exc)
-    (noRecv : ∀ f ∈ st.core.functions.val, LiftHopGeneric.NoRecv f) :
+          ¬ Narrow.RecvPrimOk (alloc.vec.Vec.deref f.val_types) op d args exc ∧
+          ¬ Narrow.FloatPrimOk (alloc.vec.Vec.deref f.val_types) op d args exc)
+    (noRecv : ∀ f ∈ st.core.functions.val, LiftHopGeneric.NoRecv f)
+    (noFloat : ∀ f ∈ st.core.functions.val, LiftHopGeneric.NoFloat f) :
     ∀ f ∈ st.core.functions.val,
       CoreToFullSsa.RefFunctionNif (CoreToFullSsa.programLink st.core (some st.funIndex)) f := by
   obtain ⟨_, _, _, spec, _, _⟩ := run
@@ -821,7 +823,7 @@ theorem refFunctions_of_run {prod : Production} {raw : List (Slice Std.U8)} {tar
     (directTails f member) (directCalls f member) (makeFuns f member) (typed f member)
     (NarrowLiterals.literalsLinked_of_narrow narrow f member)
     (NarrowFacts.primRows_of_narrow narrow noExc f member)
-    (cmps f member) (switches f member) (noRecv f member)
+    (cmps f member) (switches f member) (noRecv f member) (noFloat f member)
 
 /-- Every function of a certified run is a `NarrowExtLink.NarrowFunction` (handler-tolerant:
 admits `try` / `GetException` / `ReRaise` / caught calls / all three `Raise` classes). -/
@@ -921,7 +923,7 @@ theorem narrowFunctions_of_run {prod : Production} {raw : List (Slice Std.U8)} {
     (NarrowFacts.primRowsNarrow_of_narrow narrow f member)
     (cmps f member) (switches f member)
     (fun blk hb => by
-      obtain ⟨hw, hp, ht⟩ := recvOk blk hb
+      obtain ⟨hw, hp, ht, hfc⟩ := recvOk blk hb
       have hw' : ∀ (l : List BeamcCore.Opt.ssa.SsaInstr),
           NarrowRowsBase.WaitOnlyAtEnd l → NarrowExtLink.WaitOnlyAtEnd l := fun l => by
         induction l with
@@ -930,7 +932,7 @@ theorem narrowFunctions_of_run {prod : Production} {raw : List (Slice Std.U8)} {
           cases l with
           | nil => exact id
           | cons b rest => exact fun ⟨h1, h2⟩ => ⟨h1, ih h2⟩
-      exact ⟨hw' _ hw, hp, ht⟩)
+      exact ⟨hw' _ hw, hp, ht, hfc⟩)
 
 /-- **The lift link at a certified run** (handler-tolerant: `NarrowExtLink.narrow_ext_link`). -/
 theorem ext_of_run {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
@@ -958,16 +960,18 @@ theorem reference_of_run_noRaise {prod : Production} {raw : List (Slice Std.U8)}
       b.term ≠ .Switch v k cases d args)
     (noBifExc : ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val, ∀ d m n args e,
       BeamcCore.Opt.ssa.SsaInstr.CallBif d m n args (some e) ∉ b.instrs.val)
-    (noRecv : ∀ f ∈ st.core.functions.val, LiftHopGeneric.NoRecv f) :
+    (noRecv : ∀ f ∈ st.core.functions.val, LiftHopGeneric.NoRecv f)
+    (noFloat : ∀ f ∈ st.core.functions.val, LiftHopGeneric.NoFloat f) :
     ∃ std, CoreToFullSsa.program st.core external (some st.funIndex) = some std ∧
       CoreToFullSsa.programExt st.core external (some st.funIndex) = some std :=
   have noExc : ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val, ∀ d op args exc,
       BeamcCore.Opt.ssa.SsaInstr.Prim d op args exc ∈ b.instrs.val →
         op ≠ .GetException ∧ op ≠ .ReRaise ∧ (∀ u segs, op ≠ .BsCreateBin u segs) ∧
-          ¬ Narrow.RecvPrimOk (alloc.vec.Vec.deref f.val_types) op d args exc :=
+          ¬ Narrow.RecvPrimOk (alloc.vec.Vec.deref f.val_types) op d args exc ∧
+          ¬ Narrow.FloatPrimOk (alloc.vec.Vec.deref f.val_types) op d args exc :=
     fun f hf b hb d op args exc hmem => (noQuery f hf b hb d op args exc hmem).elim
   CoreToFullSsa.programExt_eq_program_of_noRaise external
-    (fun f member => (refFunctions_of_run run noTry noExc noRecv f member).ext (noQuery f member) (noCons f member)
+    (fun f member => (refFunctions_of_run run noTry noExc noRecv noFloat f member).ext (noQuery f member) (noCons f member)
       (noSwitch f member) (noBifExc f member)) noRaise
 
 /-- **`LIFT-LINK` for every certified run** (narrow build): the lifter's linked program exists

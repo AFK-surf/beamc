@@ -61,6 +61,22 @@ def RecvPeekRow (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
     f.val_types.val[msg.val]? = some .Term ∧ f.val_types.val[flag.val]? = some .Bool
   | _ => False
 
+/-- A float instruction accepted in the narrow certified build (`ConstFloatBits`, `FloatBox`,
+`FloatUnbox`, `FloatFromTerm`, and `FloatArith` for `Add`/`Sub`/`Mul`/`Div`/`Neg`). -/
+def FloatRow (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
+  | .ConstFloatBits dst _ =>
+    f.val_types.val[dst.val]? = some .F64 ∨ f.val_types.val[dst.val]? = some .Term
+  | .Prim _ .FloatBox _ none
+  | .Prim _ .FloatUnbox _ none => True
+  | .Prim _ .FloatFromTerm _ fail
+  | .Prim _ (.FloatArith .Add) _ fail
+  | .Prim _ (.FloatArith .Sub) _ fail
+  | .Prim _ (.FloatArith .Mul) _ fail
+  | .Prim _ (.FloatArith .Div) _ fail
+  | .Prim _ (.FloatArith .Neg) _ fail =>
+    fail = none ∨ ∃ e row, fail = some e ∧ f.blocks.val[e.val]? = some row ∧ row.params.val = []
+  | _ => False
+
 /-- A `RecvWait` whose timeout operand and block are either both absent or both present with a
 parameterless timeout block. -/
 def RecvWaitRow (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
@@ -105,7 +121,8 @@ def NarrowInstr (link : CoreToFullSsa.Link) (f : ssa.SsaFunction) (i : ssa.SsaIn
       ∃ tsegs tops, CoreToFullSsa.createBinWithUtf segs.val ops = some (tsegs, tops)) ∨
   RecvPrimRow i ∨
   RecvPeekRow f i ∨
-  RecvWaitRow f i
+  RecvWaitRow f i ∨
+  FloatRow f i
 
 /-- A terminator accepted by both `CoreToFullSsa.termBlockExt` and `LiftSsaExt.termBlock`. -/
 def NarrowTerm (link : CoreToFullSsa.Link) (f : ssa.SsaFunction) (t : ssa.SsaTerm) : Prop :=
@@ -205,7 +222,7 @@ theorem narrow_instr_some {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {
       (LiftSsaExt.instr names f base entry i link).isSome := by
   rcases ok with ⟨ref, _⟩ | query | cmp | cons | test | ⟨dsts, rfl⟩ |
       ⟨dsts, args, fail, rfl, failOk⟩ | ⟨ordinary, e, isCall, isHandler, hasCall⟩ | mp | bf |
-      ⟨dsts, unit, segs, args, rfl, valid⟩ | rp | pk | wt
+      ⟨dsts, unit, segs, args, rfl, valid⟩ | rp | pk | wt | flt
   · obtain ⟨r, hr, gr⟩ := ref_pair_of_edge (names := names) (base := base) (entry := entry)
       (resume := resume) ref
     exact ⟨by rw [hr]; rfl, by rw [gr]; rfl⟩
@@ -358,6 +375,70 @@ theorem narrow_instr_some {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {
         · simp [CoreToFullSsa.instrExt, CoreToFullSsa.callEdge, CoreToFullSsa.instr, hedge, hnext]
         · simp [LiftSsaExt.instr, LiftSsaExt.callEdge, CoreToFullSsa.instr, hedge]
     | _ => exact wt.elim
+  · cases i with
+    | ConstFloatBits dst bits =>
+      have hi : ∃ row, CoreToFullSsa.instr f base entry (.ConstFloatBits dst bits) link = some row := by
+        simp only [CoreToFullSsa.instr]
+        change ∃ row, (match f.val_types.val[dst.val]? with
+          | some .Term => some _
+          | some .F64 => some _
+          | _ => none) = some row
+        rcases flt with ht | ht <;> rw [ht] <;> exact ⟨_, rfl⟩
+      obtain ⟨row, hrow⟩ := hi
+      constructor <;>
+        simp [CoreToFullSsa.instrExt, LiftSsaExt.instr, CoreToFullSsa.callEdge, LiftSsaExt.callEdge,
+          hrow, CoreToFullSsa.rawFailure, LiftSsaExt.rawFailure,
+          CoreToFullSsa.primitiveBlock, primitiveBlock, CoreToFullSsa.lowerPrimitive] <;>
+        cases row <;> rfl
+    | Prim dsts op args fail =>
+      cases op <;> try exact flt.elim
+      case FloatBox =>
+        cases fail <;> try exact flt.elim
+        constructor <;>
+          simp [CoreToFullSsa.instrExt, LiftSsaExt.instr, CoreToFullSsa.callEdge, LiftSsaExt.callEdge,
+            CoreToFullSsa.instr, CoreToFullSsa.prim, CoreToFullSsa.primExt,
+            CoreToFullSsa.primitiveWithOperands, CoreToFullSsa.rawFailure, LiftSsaExt.rawFailure,
+            CoreToFullSsa.primitiveBlock, primitiveBlock, CoreToFullSsa.lowerPrimitive, continuation]
+      case FloatUnbox =>
+        cases fail <;> try exact flt.elim
+        constructor <;>
+          simp [CoreToFullSsa.instrExt, LiftSsaExt.instr, CoreToFullSsa.callEdge, LiftSsaExt.callEdge,
+            CoreToFullSsa.instr, CoreToFullSsa.prim, CoreToFullSsa.primExt,
+            CoreToFullSsa.primitiveWithOperands, CoreToFullSsa.rawFailure, LiftSsaExt.rawFailure,
+            CoreToFullSsa.primitiveBlock, primitiveBlock, CoreToFullSsa.lowerPrimitive, continuation]
+      case FloatFromTerm =>
+        rcases flt with rfl | ⟨e, row, rfl, hrow, hparams⟩
+        · constructor <;>
+            simp [CoreToFullSsa.instrExt, LiftSsaExt.instr, CoreToFullSsa.callEdge, LiftSsaExt.callEdge,
+              CoreToFullSsa.instr, CoreToFullSsa.prim, CoreToFullSsa.primExt,
+              CoreToFullSsa.primitiveWithOperands, CoreToFullSsa.rawFailure, LiftSsaExt.rawFailure,
+              CoreToFullSsa.primitiveBlock, primitiveBlock, CoreToFullSsa.lowerPrimitive, continuation]
+        · have hedge : continuation f base (some e) = some (some (CoreToFullSsa.blockPc f base e.val)) := by
+            simp [continuation, hrow, hparams]
+          constructor <;>
+            simp [CoreToFullSsa.instrExt, LiftSsaExt.instr, CoreToFullSsa.callEdge, LiftSsaExt.callEdge,
+              CoreToFullSsa.instr, CoreToFullSsa.prim, CoreToFullSsa.primExt,
+              CoreToFullSsa.primitiveWithOperands, CoreToFullSsa.rawFailure, LiftSsaExt.rawFailure,
+              CoreToFullSsa.primitiveBlock, primitiveBlock, CoreToFullSsa.lowerPrimitive, hedge]
+      case FloatArith fo =>
+        cases fo <;> try exact flt.elim
+        all_goals
+          rcases flt with rfl | ⟨e, row, rfl, hrow, hparams⟩
+          · constructor <;>
+              simp [CoreToFullSsa.instrExt, LiftSsaExt.instr, CoreToFullSsa.callEdge, LiftSsaExt.callEdge,
+                CoreToFullSsa.instr, CoreToFullSsa.prim, CoreToFullSsa.primExt, LiftSsaExt.prim,
+                CoreToFullSsa.primitiveWithOperands, LiftSsaExt.primitiveWithOperands,
+                CoreToFullSsa.rawFailure, LiftSsaExt.rawFailure,
+                CoreToFullSsa.primitiveBlock, primitiveBlock, CoreToFullSsa.lowerPrimitive, continuation]
+          · have hedge : continuation f base (some e) = some (some (CoreToFullSsa.blockPc f base e.val)) := by
+              simp [continuation, hrow, hparams]
+            constructor <;>
+              simp [CoreToFullSsa.instrExt, LiftSsaExt.instr, CoreToFullSsa.callEdge, LiftSsaExt.callEdge,
+                CoreToFullSsa.instr, CoreToFullSsa.prim, CoreToFullSsa.primExt, LiftSsaExt.prim,
+                CoreToFullSsa.primitiveWithOperands, LiftSsaExt.primitiveWithOperands,
+                CoreToFullSsa.rawFailure, LiftSsaExt.rawFailure,
+                CoreToFullSsa.primitiveBlock, primitiveBlock, CoreToFullSsa.lowerPrimitive, hedge]
+    | _ => exact flt.elim
 
 /-- Both `bodyExt` and `mapM LiftSsaExt.instr` succeed on a list of `NarrowInstr` rows. -/
 theorem narrow_body_some {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}

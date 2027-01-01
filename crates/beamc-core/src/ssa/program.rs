@@ -1413,6 +1413,8 @@ fn data_opcode(op: u16) -> bool {
         op >= 39
     } else if op <= 60 {
         op >= 55
+    } else if op >= 96 {
+        data_opcode_high(op)
     } else {
         op == 64
             || op == 65
@@ -1422,36 +1424,40 @@ fn data_opcode(op: u16) -> bool {
             || op == 73
             || op == 74
             || op == 77
-            || op == 104
-            || op == 105
-            || op == 106
-            || op == 107
-            || op == 108
-            || op == 112
-            || op == 113
-            || op == 114
-            || op == 115
-            || op == 129
-            || op == 136
-            || op == 154
-            || op == 155
-            || op == 156
-            || op == 157
-            || op == 158
-            || op == 159
-            || op == 162
-            || op == 163
-            || op == 164
-            || op == 169
-            || op == 171
-            || op == 173
-            || op == 174
-            || op == 175
-            || op == 176
-            || op == 177
-            || op == 180
-            || op == 181
     }
+}
+
+fn data_opcode_high(op: u16) -> bool {
+    op <= 102
+        || op == 104
+        || op == 105
+        || op == 106
+        || op == 107
+        || op == 108
+        || op == 112
+        || op == 113
+        || op == 114
+        || op == 115
+        || op == 129
+        || op == 136
+        || op == 154
+        || op == 155
+        || op == 156
+        || op == 157
+        || op == 158
+        || op == 159
+        || op == 162
+        || op == 163
+        || op == 164
+        || op == 169
+        || op == 171
+        || op == 173
+        || op == 174
+        || op == 175
+        || op == 176
+        || op == 177
+        || op == 180
+        || op == 181
 }
 
 /// The BIF instructions: `bif0` 9, `bif1` 10, `bif2` 11, `bif3` 185, `gc_bif1` 124, `gc_bif2` 125 and
@@ -1517,7 +1523,18 @@ fn data_narrow(op: u16, args: &[BeamArg]) -> bool {
             }
     } else if op == 171 {
         make_fun_narrow(args)
-    } else if op == 154 || op == 155 {
+    } else if op < 96 {
+        true
+    } else if op <= 102 {
+        float_narrow(op, args)
+    } else {
+        data_narrow_high(op, args)
+    }
+}
+
+/// Operand shape checks for high `data_opcode`s (`154..=181`).
+fn data_narrow_high(op: u16, args: &[BeamArg]) -> bool {
+    if op == 154 || op == 155 {
         put_map_narrow(args)
     } else if op == 157 {
         map_keys_narrow(args)
@@ -1533,6 +1550,19 @@ fn data_narrow(op: u16, args: &[BeamArg]) -> bool {
         update_record_narrow(args)
     } else {
         true
+    }
+}
+
+/// The operand shapes of the float opcodes `96..=102`: two operands for `fmove` (96) and `fconv`
+/// (97), fail label `0` and three operands for `fnegate` (102), and fail label `0` and four
+/// operands for `fadd`/`fsub`/`fmul`/`fdiv` (98..=101).
+fn float_narrow(op: u16, args: &[BeamArg]) -> bool {
+    if op == 96 || op == 97 {
+        args.len() == 2
+    } else if op == 102 {
+        args.len() == 3 && zero_label(&args[0])
+    } else {
+        args.len() == 4 && zero_label(&args[0])
     }
 }
 
@@ -1911,6 +1941,72 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
         }
         SsaInstr::Prim {
             dsts,
+            op: PrimOp::FloatBox,
+            args,
+            fail,
+        } => {
+            if fail.is_none() && args.len() == 1 && dsts.len() == 1 {
+                !one_term_val(val_types, dsts)
+            } else {
+                true
+            }
+        }
+        SsaInstr::Prim {
+            dsts,
+            op: PrimOp::FloatUnbox,
+            args,
+            fail,
+        } => {
+            if fail.is_none() && args.len() == 1 && dsts.len() == 1 {
+                !one_f64_val(val_types, dsts)
+            } else {
+                true
+            }
+        }
+        SsaInstr::Prim {
+            dsts,
+            op: PrimOp::FloatFromTerm,
+            args,
+            ..
+        } => {
+            if args.len() == 1 && dsts.len() == 1 {
+                !one_f64_val(val_types, dsts)
+            } else {
+                true
+            }
+        }
+        SsaInstr::Prim {
+            dsts,
+            op: PrimOp::FloatArith(super::FloatOp::Neg),
+            args,
+            ..
+        } => {
+            if args.len() == 1 && dsts.len() == 1 {
+                !one_f64_val(val_types, dsts)
+            } else {
+                true
+            }
+        }
+        SsaInstr::Prim {
+            dsts,
+            op:
+                PrimOp::FloatArith(
+                    super::FloatOp::Add
+                    | super::FloatOp::Sub
+                    | super::FloatOp::Mul
+                    | super::FloatOp::Div,
+                ),
+            args,
+            ..
+        } => {
+            if args.len() == 2 && dsts.len() == 1 {
+                !one_f64_val(val_types, dsts)
+            } else {
+                true
+            }
+        }
+        SsaInstr::Prim {
+            dsts,
             op: PrimOp::ReRaise,
             args,
             ..
@@ -1998,11 +2094,21 @@ fn three_term_vals(val_types: &[ValType], dsts: &[ValId]) -> bool {
     }
 }
 
-/// The single destination of `RecvMarkerReserve` is in bounds and typed `Term`.
+/// The single destination of `RecvMarkerReserve` or `FloatBox` is in bounds and typed `Term`.
 fn one_term_val(val_types: &[ValType], dsts: &[ValId]) -> bool {
     let d0 = dsts[0].0 as usize;
     if d0 < val_types.len() {
         matches!(val_types[d0], ValType::Term)
+    } else {
+        false
+    }
+}
+
+/// The single destination of a float primitive is in bounds and typed `F64`.
+fn one_f64_val(val_types: &[ValType], dsts: &[ValId]) -> bool {
+    let d0 = dsts[0].0 as usize;
+    if d0 < val_types.len() {
+        matches!(val_types[d0], ValType::F64)
     } else {
         false
     }
@@ -4538,6 +4644,45 @@ mod nif_query_row_tests {
                 fail: None,
             }
         ));
+    }
+
+    #[test]
+    fn float_in_the_narrow_fragment() {
+        let ins = |op: u16, args: Vec<BeamArg>| crate::beam::BeamInstr { opcode: op, args };
+        use BeamArg::{FReg, FloatBits, Label, XReg};
+        assert!(narrow_instr(&ins(96, alloc::vec![FReg(0), XReg(0)])));
+        assert!(narrow_instr(&ins(96, alloc::vec![FloatBits(0), FReg(0)])));
+        assert!(!narrow_instr(&ins(96, alloc::vec![FReg(0)])));
+        assert!(narrow_instr(&ins(97, alloc::vec![XReg(0), FReg(0)])));
+        assert!(!narrow_instr(&ins(97, alloc::vec![XReg(0)])));
+        assert!(narrow_instr(&ins(98, alloc::vec![Label(0), FReg(0), FReg(1), FReg(2)])));
+        assert!(!narrow_instr(&ins(98, alloc::vec![Label(3), FReg(0), FReg(1), FReg(2)])));
+        assert!(narrow_instr(&ins(99, alloc::vec![Label(0), FReg(0), FReg(1), FReg(2)])));
+        assert!(narrow_instr(&ins(100, alloc::vec![Label(0), FReg(0), FReg(1), FReg(2)])));
+        assert!(narrow_instr(&ins(101, alloc::vec![Label(0), FReg(0), FReg(1), FReg(2)])));
+        assert!(narrow_instr(&ins(102, alloc::vec![Label(0), FReg(0), FReg(1)])));
+        assert!(!narrow_instr(&ins(102, alloc::vec![Label(3), FReg(0), FReg(1)])));
+        let p = SsaProgram {
+            atom_table: Vec::new(),
+            functions: Vec::new(),
+            literals: Vec::new(),
+            records: Vec::new(),
+            exports: Vec::new(),
+            on_load: Vec::new(),
+        };
+        let vt = [ValType::Term, ValType::F64];
+        let prim = |dsts: Vec<ValId>, op: PrimOp, args: Vec<ValId>, fail: Option<crate::ssa::BlockId>| {
+            SsaInstr::Prim { dsts, op, args, fail }
+        };
+        assert!(!refused_instr(&p, &vt, &prim(alloc::vec![ValId(0)], PrimOp::FloatBox, alloc::vec![ValId(1)], None)));
+        assert!(refused_instr(&p, &vt, &prim(alloc::vec![ValId(1)], PrimOp::FloatBox, alloc::vec![ValId(1)], None)));
+        assert!(refused_instr(&p, &vt, &prim(alloc::vec![ValId(0)], PrimOp::FloatBox, alloc::vec![ValId(1)], Some(crate::ssa::BlockId(1)))));
+        assert!(!refused_instr(&p, &vt, &prim(alloc::vec![ValId(1)], PrimOp::FloatUnbox, alloc::vec![ValId(0)], None)));
+        assert!(refused_instr(&p, &vt, &prim(alloc::vec![ValId(0)], PrimOp::FloatUnbox, alloc::vec![ValId(0)], None)));
+        assert!(!refused_instr(&p, &vt, &prim(alloc::vec![ValId(1)], PrimOp::FloatFromTerm, alloc::vec![ValId(0)], Some(crate::ssa::BlockId(1)))));
+        assert!(!refused_instr(&p, &vt, &prim(alloc::vec![ValId(1)], PrimOp::FloatArith(super::super::FloatOp::Add), alloc::vec![ValId(1), ValId(1)], None)));
+        assert!(!refused_instr(&p, &vt, &prim(alloc::vec![ValId(1)], PrimOp::FloatArith(super::super::FloatOp::Neg), alloc::vec![ValId(1)], Some(crate::ssa::BlockId(1)))));
+        assert!(refused_instr(&p, &vt, &prim(alloc::vec![ValId(1)], PrimOp::FloatArith(super::super::FloatOp::Sqrt), alloc::vec![ValId(1)], None)));
     }
 }
 
