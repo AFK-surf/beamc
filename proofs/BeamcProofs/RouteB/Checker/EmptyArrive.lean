@@ -415,15 +415,12 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
       · rw [ite_eq_right hgt] at hfold
         have e := Result.ok_injective hfold; simp only [Prod.mk.injEq] at e; exact ⟨e.1.symm, e.2.1.symm⟩
     rcases hp1_eq with ⟨rfl, rfl⟩
-    simp only [] at hjcc
-    by_cases hf0 : fold
-    · rw [ite_eq_left hf0] at hjcc
-      have e := Result.ok_injective hjcc; simp only [Prod.mk.injEq] at e
+    split at hjcc
+    · have e := Result.ok_injective hjcc; simp only [Prod.mk.injEq] at e
       have hlen := congrArg List.length hk
       simp only [kinds, List.length_map, List.length_append, List.length_cons, List.length_nil] at hlen
       rw [← e.2.1] at hlen; omega
-    · rw [ite_eq_right hf0] at hjcc
-      obtain ⟨exc, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
+    · obtain ⟨exc, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
       obtain ⟨n0, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
       obtain ⟨⟨f0, ar1⟩, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
       obtain ⟨i0, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
@@ -700,9 +697,6 @@ theorem edge_atCut {pin : EntryPin} {ci : Usize} (hs : ci.val < (P.X g).segs.val
         obtain ⟨m, hm, hkm⟩ := kind_at (by omega : c.pB.steps.val.length ≤ c.pB.steps.val.length + 1) hbf hk1
         have hm1 : m = 1 := by omega
         subst hm1
-        simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hkm
-        -- Here `es` is `EdgeStep` (step `len + 2` is `End`), while `ks = [Branch, Float]` has `Float` at `len + 1`.
-        -- Contradicts `jcc_handler_clob_iff` + `edge_atCut` being called only on non-clob edges (`ncl`).
         have : c.pA.steps.val.length = c.pB.steps.val.length + 3 := by
           have := congrArg List.length hk1
           simp only [kinds, List.length_map, List.length_append, List.length_cons, List.length_nil] at this
@@ -712,10 +706,10 @@ theorem edge_atCut {pin : EntryPin} {ci : Usize} (hs : ci.val < (P.X g).segs.val
           exact fun hcl' => ncl (by
             exact ⟨hcl'.1, hcl'.2.1, h0_eq.symm ▸ by omega, bf, b, hbf, hkm, by rw [← h_cl_len]; exact hb, hkb⟩))
       · rw [hst] at hs'; cases Result.ok_injective hs'
-    refine ⟨hat, Or.inr (Or.inr (Or.inl ⟨i, rfl, hpr, fun _ h => by rw [hopi] at h; cases h,
+    refine ⟨hat, ⟨Or.inr (Or.inr (Or.inl ⟨i, rfl, hpr, fun _ h => by rw [hopi] at h; cases h,
       fun _ h => by rw [hopi] at h; cases h, fun _ h => by rw [hopi] at h; cases h,
       EmptySteps.frames_le_step hstep (by rintro ⟨-, ⟨_, _, h⟩ | ⟨_, _, h⟩⟩; rw [hopi] at h; cases h; rw [hopi] at h; cases h)⟩)),
-      by rintro ⟨i', h', hcl, -⟩; obtain rfl : i' = i := by omega; exact hnh hcl⟩
+      by rintro ⟨i', h', hcl, -⟩; obtain rfl : i' = i := by omega; exact hnh hcl⟩⟩
 
 variable {eC : Nat → BitVec 64} {pin : EntryPin} {cm : Usize → BeamcProofs.CertCheck.PendPin.PathCm}
   {ma : Usize → BeamcProofs.CertCheck.PendPin.PathMa} {pw : Usize → BeamcProofs.CertCheck.PendPin.PathRets} {c : Nat}
@@ -859,7 +853,7 @@ theorem emptyPos_macro
         have hpr : Produced P (τ.st i') := by
           unfold Produced; rw [hfi]
           exact ⟨hg, ci, hs, _, cl, hI'.lt hc, hc, by rw [hsi]; rfl, fun _ h => by rw [hop] at h; cases h⟩
-        obtain ⟨_, _, ks, _, _, hl, hk1, -, -⟩ := jcc_end cl hop (by omega : cl.pB.steps.val.length ≤ v.val + 1) hb' hkb'
+        obtain ⟨_, _, ks, _, _, hl, hk1, -, -⟩ := BeamcProofs.CertCheck.JccSteps.jcc_end cl hop (by omega : cl.pB.steps.val.length ≤ v.val + 1) hb' hkb'
         rcases hl with ⟨-, -, hbk⟩ | ⟨sb', hs', -⟩
         · have hclA : HandlerClobAt P (τ.st i') :=
             (jcc_handler_clob_iff hfi (by rw [← hfi]; exact T.code) cl hop hst0 (hI'.ok _ _ hc) hk1 hbk hopi
@@ -871,7 +865,7 @@ theorem emptyPos_macro
               · exact ⟨cd0, t0, e0, rfl⟩)
           exact ⟨⟨hat, stubB hat⟩, (arr_handler_clob ⟨hat, stubB hat⟩ np hclA hpr
             (frames_le_step hstep' (by rintro ⟨-, ⟨_, _, h⟩ | ⟨_, _, h⟩⟩ <;> cases hopi.symm.trans h))).symm⟩
-        · rw [hst0] at hs'; cases Result.ok_injective hs'⟩
+        · rw [hst0] at hs'; cases Result.ok_injective hs'
 
 omit hB nB in
 /-- **The run comes to the op of the walk's next call**, a `FrameExit` too (`reach_call`). -/
