@@ -388,8 +388,13 @@ theorem stay_next {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun 
       StackR P mabi R row ks σa (R.T.st k'.1) ∧ (R.T.st k'.1).func = (R.T.st k.1).func := by
   obtain ⟨⟨run, np⟩, sk, ahead, rc, nh, hd⟩ := stack
   have K := kept_next hRB h0 hz thunk htbl hP Sh hg (fn g hg) T E0 sf hop hI hp hx hl hsrc runs stub
-    (SilentOp.silent_op hRB hC hE h0 hz thunk (fn g hg) T E0 hop ep hI (fun j hj => push_same j hj)
-      fun he => (mac he).1)
+    (fun he pi ci ar0 w0 tr hr hpc hs y psT lits y' cl hT hi hy' hc nt hfe hfx =>
+      SilentOp.silent_op hRB hC hE h0 hz thunk (fn g hg) T E0 hop ep hI (fun j hj => push_same j hj)
+        (fun he => (mac he).1) he pi ci ar0 w0 tr hr hpc hs y psT lits y' cl hT hi hy' hc nt hfe hfx
+        (ncl ci cl y (by
+          obtain ⟨fa, vu⟩ := BeamcProofs.CertCheck.CutChecked.facts_at hr.2.1 hr.2.2.1 (by have := hr.2.2.2.1; omega) hT (BeamcProofs.RouteB.Checker.Walk.iter_running hi)
+          exact (hI pi ci ar0 w0 tr hr.1 hr.2.1 hr.2.2.1 (by have := hr.2.2.2.1; omega)
+            (fun j hj => (hr.2.2.2.2 j (by omega)).trans (push_same j hj)) y psT lits hT fa vu (BeamcProofs.RouteB.Checker.Walk.iter_running hi)).2.2.2.2.2.2.2.2.2) hc))
     (fun he => (mac he).1) ahead np keep ncl nha nclE
   have hfg : (R.T.st k.1).func = g := by
     obtain ⟨pi, ci, ar0, w0, tr, hr⟩ := runAt_of (fn g hg) hp hx hl
