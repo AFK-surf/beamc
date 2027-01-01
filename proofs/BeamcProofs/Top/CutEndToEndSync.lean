@@ -499,9 +499,8 @@ theorem not_waitPair_of_isSyncCallSite_project
         | _ => False at hsync
       rw [hidx] at hsync
       unfold LiftVertical.projectRow LiftVertical.rowOf LiftVertical.lowerBlock LiftVertical.extRow at hsync
-      cases (blocks r.frame.point.modAtom)[r.frame.point.pc + 1]? <;>
-        simp [LiftVertical.resumeOf] at hsync <;>
-        cases hres : LiftVertical.resumeOf _ <;> simp [hres] at hsync
+      cases hres : LiftVertical.resumeOf (blocks r.frame.point.modAtom)[r.frame.point.pc + 1]? <;>
+        simp [hres] at hsync
   · cases program with
     | reference code =>
       simp [LiftSsaExt.Program.fetch] at hfetch
@@ -520,8 +519,7 @@ theorem not_waitPair_of_isSyncCallSite_project
         | _ => False at hsync
       rw [hidx] at hsync
       unfold LiftVertical.projectRow LiftVertical.rowOf LiftVertical.lowerBlock LiftVertical.extRow at hsync
-      cases (blocks r.frame.point.modAtom)[r.frame.point.pc + 1]? <;>
-        simp [LiftVertical.resumeOf] at hsync <;>
-        cases hres : LiftVertical.resumeOf _ <;> simp [hres] at hsync
+      cases hres : LiftVertical.resumeOf (blocks r.frame.point.modAtom)[r.frame.point.pc + 1]? <;>
+        simp [hres] at hsync
 
 end BeamcProofs.Top.CutEndToEndSync
