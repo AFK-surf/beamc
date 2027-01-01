@@ -236,8 +236,8 @@ structure ProducerOf (P : WProg World) : Prop where
   cret : ∀ g, (P.W g).p0.ri.cret.val = P.arch.retReg
   next : ∀ c, ResolverCallee c → (P.tbl.row c).resumes = .next
   tramp : ∀ g ops, P.prog.funcs[g]? = some ops →
-    BeamcProofs.CertCheck.SegprodLinkWalk.LP (P.W g).mf (P.W g).p0.label_pos ∧
-    BeamcProofs.CertCheck.SegprodAbsorbStep.LabelsBelow (P.W g).mf ∧
+    BeamcProofs.CertCheck.SegprodTrace.LP (P.W g).mf (P.W g).p0.label_pos ∧
+    BeamcProofs.CertCheck.SegprodTrace.LabelsBelow (P.W g).mf ∧
     BeamcProofs.Sim.F0.LabelsUnique (P.W g).mf.ops.val
 
 /-- **After a resolver that returned** the run is at the ops after it, in the same function, one by one up to the third:
@@ -430,9 +430,9 @@ theorem silent_off {s s' : MachEv.State World} {tr : Trace}
 followed by `Label l_chk` at `rpos + 4`, `CmpRI cret, imm_chk` at `rpos + 5`, and `Jcc Eq, h1` at `rpos + 6`. -/
 theorem resolver_tramp_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {rpos : Usize} (hrh : mach_verify.segprod.resolver_handler_call_at p mf rpos = ok true)
-    (hlp : BeamcProofs.CertCheck.SegprodLinkWalk.LP mf p.label_pos) :
+    (hlp : BeamcProofs.CertCheck.SegprodTrace.LP mf p.label_pos) :
     mf.ops.val[rpos.val + 1]? = some (.CmpRI p.ri.cret 0#i32) ∧
-      ∃ l_rerr l_chk h1 lp_rerr (imm_nv : U64) (imm_chk : I32),
+      ∃ l_rerr l_chk h1 lp_rerr imm_nv imm_chk,
         mf.ops.val[rpos.val + 2]? = some (.Jcc .Eq l_rerr) ∧
         p.label_pos.val[l_rerr.val]? = some lp_rerr ∧
         mf.ops.val[lp_rerr.val]? = some (.Label l_rerr) ∧
