@@ -2186,7 +2186,7 @@ theorem srcPart_barrier_post_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World
         | false =>
           obtain ⟨blk, ins', uses, argsv, a1, hbk', hins', -, -, -, -, -, s3, a2, -, -, hresB⟩ :=
             BeamcProofs.SsaSym.Ext.src_row_barrier hrowZ (fun e => by rw [e] at hq; simp at hq)
-          have hsb_eq : blk = sb := Option.some.inj (hbk'.symm.trans h2.hsb)
+          have hsb_eq : blk = sb := Option.some.inj (hbk'.symm.trans (by rw [h2.hbu]; exact h2.hsb))
           subst hsb_eq
           have hpb_ex : ∃ (a_m : BeamcCore.Opt.ssa_sym.sym.Arena) (rr : alloc.vec.Vec Std.U32)
               (a3 : BeamcCore.Opt.ssa_sym.sym.Arena) (q : certcheck_mach.path_check.P) (w2 : Std.U64)
@@ -2273,10 +2273,12 @@ theorem srcPart_barrier_post_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World
       obtain ⟨biE, gE, chE', lastE⟩ := src_walk_trace hwalkE nbE hne_fb
       have restE := rtg_to_last h1 chE' lastE
       obtain ⟨-, -, -, -, e5, -, -⟩ := walk_exit_tail restE lastE nbE h2 hidx hterm hst
+      simp only at e5
       have hstep1 : ps1.step.val = z.2.1.step.val :=
         congrArg (·.2.val) (BeamcProofs.SsaSym.Ext.pair_barrier_next_bar hpb).2
       have hfit : z.2.1.step.val + 1 < 4294967296 := by
-        have : psE.step.val < 4294967296 := by scalar_tac
+        have hltE : psE.step.val < 4294967296 := by scalar_tac
+        rw [e5] at hltE
         omega
       have hnone := src_row_at_term cnt hiw (by rw [hbw]; exact h2.hsb)
         harm' (by rw [← hfr_none]; exact hfr') (by rw [hidx] at r1; simpa using r1) hfit hrow_z
@@ -2298,21 +2300,23 @@ theorem srcPart_barrier_post_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World
       obtain ⟨iw, hiw, hbw⟩ := Option.map_eq_some_iff.mp h2.blk
       obtain ⟨hfr_ne, hfr_eq⟩ : fr ≠ ssa_sym.sym.NONE ∧ z.2.2.2.1.val = fr.val := by
         have hleft := h2.left; obtain ⟨az, pz, wz, kz, lz⟩ := z; simp only at hleft; subst hleft
-        obtain ⟨-, -, takes, _, _, _, _, _, _, _, _, hrowZ, _, htake, _, _⟩ := blk_cont hstepR
+        obtain ⟨-, -, takes, rR, ar1R', ps1R', w1R', left1R', st1R', k1R', htake, hrowZ, -, -, -, _⟩ := blk_cont hstepR
         cases takes with
         | false =>
-          have := Result.ok_injective (hrowZ.symm.trans hrowR)
+          have := Option.some.inj (Result.ok_injective (hrowZ.symm.trans hrowR))
           cases this
-        | true => exact htake rfl
+        | true =>
+          have h := htake.mp rfl
+          exact ⟨h.1, h.2.symm⟩
       have hss_z : z.2.1.step = ss := by
         have hpb_ex : ∃ (a_m : BeamcCore.Opt.ssa_sym.sym.Arena) (key' : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId)
             (rr : alloc.vec.Vec Std.U32) (wm : Std.U64) (a3 : BeamcCore.Opt.ssa_sym.sym.Arena) (q : certcheck_mach.path_check.P) (w2 : Std.U64),
             certcheck_mach.path_check.pair_barrier a_m X.f X.cert.paths.val[pi.val] z.2.1 key' wm =
               ok (some rr, a3, q, w2) := by
           rcases htR with hte' | htp'
-          · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, hpb, -⟩ := hte'
+          · obtain ⟨-, -, key', r', a3', ps1', w1', ps2', -, hpb, -⟩ := hte'
             exact ⟨_, _, _, _, _, _, _, hpb⟩
-          · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, hpb, -⟩ := htp'
+          · obtain ⟨-, -, key', r', a3', ps1', w1', -, hpb, -⟩ := htp'
             exact ⟨_, _, _, _, _, _, _, hpb⟩
         obtain ⟨a_m, key', rr, wm, a3, q, w2, hpb⟩ := hpb_ex
         obtain ⟨barz, hbz, hpz, -⟩ := pair_barrier_pairs hpb
