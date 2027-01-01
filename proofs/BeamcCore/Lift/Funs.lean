@@ -38822,6 +38822,36 @@ def ssa.program.put_map_narrow (args : Slice beam.BeamArg) : Result Bool := do
     else ok false
   else ok false
 
+/-- [beamc_core::ssa::program::bs_match_narrow]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.bs_match_narrow (args : Slice beam.BeamArg) : Result Bool := do
+  let i := Slice.len args
+  if i = 3#usize
+  then
+    let ba ← Slice.index_usize args 0#usize
+    let b ← ssa.program.nonzero_label ba
+    if b
+    then
+      let ba1 ← Slice.index_usize args 2#usize
+      match ba1 with
+      | beam.BeamArg.LiteralInt _ => ok false
+      | beam.BeamArg.BigInt _ => ok false
+      | beam.BeamArg.Atom _ => ok false
+      | beam.BeamArg.XReg _ => ok false
+      | beam.BeamArg.YReg _ => ok false
+      | beam.BeamArg.FReg _ => ok false
+      | beam.BeamArg.Label _ => ok false
+      | beam.BeamArg.LiteralRef _ => ok false
+      | beam.BeamArg.FloatBits _ => ok false
+      | beam.BeamArg.List _ => ok true
+      | beam.BeamArg.AllocList _ => ok false
+      | beam.BeamArg.TypedReg _ _ _ => ok false
+      | beam.BeamArg.Unsigned _ => ok false
+      | beam.BeamArg.Nil => ok false
+      | beam.BeamArg.Char _ => ok false
+    else ok false
+  else ok false
+
 /-- [beamc_core::ssa::program::data_narrow_high]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.data_narrow_high
@@ -38838,28 +38868,51 @@ def ssa.program.data_narrow_high
         if op = 158#u16
         then ssa.program.get_map_narrow args
         else
-          if op = 173#u16
+          if op = 165#u16
           then let i := Slice.len args
-               ok (i = 2#usize)
+               ok (i = 3#usize)
           else
-            if op = 174#u16
+            if op = 167#u16
             then let i := Slice.len args
-                 ok (i = 1#usize)
+                 ok (i = 3#usize)
             else
-              if op = 175#u16
+              if op = 168#u16
               then let i := Slice.len args
-                   ok (i = 1#usize)
+                   ok (i = 2#usize)
               else
-                if op = 176#u16
+                if op = 166#u16
                 then let i := Slice.len args
-                     ok (i = 1#usize)
+                     ok (i = 4#usize)
                 else
-                  if op = 177#u16
-                  then ssa.program.bs_create_bin_narrow args
+                  if op = 170#u16
+                  then let i := Slice.len args
+                       ok (i = 4#usize)
                   else
-                    if op = 181#u16
-                    then ssa.program.update_record_narrow args
-                    else ok true
+                    if op = 173#u16
+                    then let i := Slice.len args
+                         ok (i = 2#usize)
+                    else
+                      if op = 174#u16
+                      then let i := Slice.len args
+                           ok (i = 1#usize)
+                      else
+                        if op = 175#u16
+                        then let i := Slice.len args
+                             ok (i = 1#usize)
+                        else
+                          if op = 176#u16
+                          then let i := Slice.len args
+                               ok (i = 1#usize)
+                          else
+                            if op = 177#u16
+                            then ssa.program.bs_create_bin_narrow args
+                            else
+                              if op = 181#u16
+                              then ssa.program.update_record_narrow args
+                              else
+                                if op = 182#u16
+                                then ssa.program.bs_match_narrow args
+                                else ok true
 
 /-- [beamc_core::ssa::program::bif_opcode]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
@@ -39183,31 +39236,55 @@ def ssa.program.data_opcode_high (op : Std.U16) : Result Bool := do
                                           if op = 164#u16
                                           then ok true
                                           else
-                                            if op = 169#u16
+                                            if op = 165#u16
                                             then ok true
                                             else
-                                              if op = 171#u16
+                                              if op = 166#u16
                                               then ok true
                                               else
-                                                if op = 173#u16
+                                                if op = 167#u16
                                                 then ok true
                                                 else
-                                                  if op = 174#u16
+                                                  if op = 168#u16
                                                   then ok true
                                                   else
-                                                    if op = 175#u16
+                                                    if op = 169#u16
                                                     then ok true
                                                     else
-                                                      if op = 176#u16
+                                                      if op = 170#u16
                                                       then ok true
                                                       else
-                                                        if op = 177#u16
+                                                        if op = 171#u16
                                                         then ok true
                                                         else
-                                                          if op = 180#u16
+                                                          if op = 173#u16
                                                           then ok true
                                                           else
-                                                            ok (op = 181#u16)
+                                                            if op = 174#u16
+                                                            then ok true
+                                                            else
+                                                              if op = 175#u16
+                                                              then ok true
+                                                              else
+                                                                if op = 176#u16
+                                                                then ok true
+                                                                else
+                                                                  if op =
+                                                                    177#u16
+                                                                  then ok true
+                                                                  else
+                                                                    if op =
+                                                                    180#u16
+                                                                    then
+                                                                    ok true
+                                                                    else
+                                                                    if op =
+                                                                    181#u16
+                                                                    then
+                                                                    ok true
+                                                                    else
+                                                                    ok (op =
+                                                                    182#u16)
 
 /-- [beamc_core::ssa::program::data_opcode]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
@@ -40657,33 +40734,61 @@ def ssa.program.refused_instr
         else ok false
       ok (¬ b1)
     | ssa.PrimOp.BsStartMatch =>
-      let s := alloc.vec.Vec.deref dsts
-      let s1 := alloc.vec.Vec.deref args
-      let b := core.option.Option.is_none fail1
-      let b1 ←
-        ssa.program.nif_query_row val_types s ssa.PrimOp.BsStartMatch s1 b
-      ok (¬ b1)
+      let i := alloc.vec.Vec.len args
+      let b ←
+        if i = 1#usize
+        then
+          let i1 := alloc.vec.Vec.len dsts
+          if i1 = 1#usize
+          then
+            let s := alloc.vec.Vec.deref dsts
+            ssa.program.one_term_val val_types s
+          else ok false
+        else ok false
+      ok (¬ b)
     | ssa.PrimOp.BsGetPosition =>
-      let s := alloc.vec.Vec.deref dsts
-      let s1 := alloc.vec.Vec.deref args
       let b := core.option.Option.is_none fail1
       let b1 ←
-        ssa.program.nif_query_row val_types s ssa.PrimOp.BsGetPosition s1 b
+        if b
+        then
+          let i := alloc.vec.Vec.len args
+          if i = 1#usize
+          then
+            let i1 := alloc.vec.Vec.len dsts
+            if i1 = 1#usize
+            then
+              let s := alloc.vec.Vec.deref dsts
+              ssa.program.one_term_val val_types s
+            else ok false
+          else ok false
+        else ok false
       ok (¬ b1)
     | ssa.PrimOp.BsSetPosition =>
-      let s := alloc.vec.Vec.deref dsts
-      let s1 := alloc.vec.Vec.deref args
       let b := core.option.Option.is_none fail1
       let b1 ←
-        ssa.program.nif_query_row val_types s ssa.PrimOp.BsSetPosition s1 b
+        if b
+        then
+          do
+          let b2 ← alloc.vec.Vec.is_empty dsts
+          if b2
+          then let i := alloc.vec.Vec.len args
+               ok (i = 2#usize)
+          else ok false
+        else ok false
       ok (¬ b1)
     | ssa.PrimOp.BsGetTail =>
-      let s := alloc.vec.Vec.deref dsts
-      let s1 := alloc.vec.Vec.deref args
-      let b := core.option.Option.is_none fail1
-      let b1 ←
-        ssa.program.nif_query_row val_types s ssa.PrimOp.BsGetTail s1 b
-      ok (¬ b1)
+      let i := alloc.vec.Vec.len args
+      let b ←
+        if i = 1#usize
+        then
+          let i1 := alloc.vec.Vec.len dsts
+          if i1 = 1#usize
+          then
+            let s := alloc.vec.Vec.deref dsts
+            ssa.program.one_term_val val_types s
+          else ok false
+        else ok false
+      ok (¬ b)
     | ssa.PrimOp.BsTestTail _ =>
       let s := alloc.vec.Vec.deref dsts
       let s1 := alloc.vec.Vec.deref args
@@ -40698,15 +40803,13 @@ def ssa.program.refused_instr
       ok (¬ b1)
     | ssa.PrimOp.BsEnsureAtLeast _ _ =>
       let s := alloc.vec.Vec.deref dsts
-      let s1 := alloc.vec.Vec.deref args
       let b := core.option.Option.is_none fail1
-      let b1 ← ssa.program.nif_query_row val_types s po s1 b
+      let b1 ← ssa.program.cmp_row_ok val_types s b
       ok (¬ b1)
     | ssa.PrimOp.BsEnsureExactly _ =>
       let s := alloc.vec.Vec.deref dsts
-      let s1 := alloc.vec.Vec.deref args
       let b := core.option.Option.is_none fail1
-      let b1 ← ssa.program.nif_query_row val_types s po s1 b
+      let b1 ← ssa.program.cmp_row_ok val_types s b
       ok (¬ b1)
     | ssa.PrimOp.BsMatchString _ _ =>
       let s := alloc.vec.Vec.deref dsts
@@ -40714,24 +40817,67 @@ def ssa.program.refused_instr
       let b := core.option.Option.is_none fail1
       let b1 ← ssa.program.nif_query_row val_types s po s1 b
       ok (¬ b1)
-    | ssa.PrimOp.BsEqual _ _ =>
-      let s := alloc.vec.Vec.deref dsts
-      let s1 := alloc.vec.Vec.deref args
-      let b := core.option.Option.is_none fail1
-      let b1 ← ssa.program.nif_query_row val_types s po s1 b
-      ok (¬ b1)
-    | ssa.PrimOp.BsGet _ _ _ =>
-      let s := alloc.vec.Vec.deref dsts
-      let s1 := alloc.vec.Vec.deref args
-      let b := core.option.Option.is_none fail1
-      let b1 ← ssa.program.nif_query_row val_types s po s1 b
-      ok (¬ b1)
-    | ssa.PrimOp.BsSkip _ _ _ =>
-      let s := alloc.vec.Vec.deref dsts
-      let s1 := alloc.vec.Vec.deref args
-      let b := core.option.Option.is_none fail1
-      let b1 ← ssa.program.nif_query_row val_types s po s1 b
-      ok (¬ b1)
+    | ssa.PrimOp.BsEqual bits _ =>
+      if bits > 64#u32
+      then ok true
+      else
+        let s := alloc.vec.Vec.deref dsts
+        let b := core.option.Option.is_none fail1
+        let b1 ← ssa.program.cmp_row_ok val_types s b
+        ok (¬ b1)
+    | ssa.PrimOp.BsGet kind _ flags =>
+      let kind_ok ←
+        match kind with
+        | ssa.BsKind.Integer => ok true
+        | ssa.BsKind.Float =>
+          do
+          let i ← lift (flags &&& 256#u32)
+          ok (i = 0#u32)
+        | ssa.BsKind.Binary => ok true
+        | ssa.BsKind.Utf8 => ok true
+        | ssa.BsKind.Utf16 => ok true
+        | ssa.BsKind.Utf32 => ok true
+        | ssa.BsKind.String => ok false
+        | ssa.BsKind.Append => ok false
+        | ssa.BsKind.PrivateAppend => ok false
+      let b ←
+        if kind_ok
+        then
+          let i := alloc.vec.Vec.len args
+          if i = 2#usize
+          then
+            let i1 := alloc.vec.Vec.len dsts
+            if i1 = 1#usize
+            then
+              let s := alloc.vec.Vec.deref dsts
+              ssa.program.one_term_val val_types s
+            else ok false
+          else ok false
+        else ok false
+      ok (¬ b)
+    | ssa.PrimOp.BsSkip kind _ _ =>
+      let kind_ok ←
+        match kind with
+        | ssa.BsKind.Integer => ok true
+        | ssa.BsKind.Float => ok false
+        | ssa.BsKind.Binary => ok false
+        | ssa.BsKind.Utf8 => ok true
+        | ssa.BsKind.Utf16 => ok true
+        | ssa.BsKind.Utf32 => ok true
+        | ssa.BsKind.String => ok false
+        | ssa.BsKind.Append => ok false
+        | ssa.BsKind.PrivateAppend => ok false
+      let b ←
+        if kind_ok
+        then
+          do
+          let b1 ← alloc.vec.Vec.is_empty dsts
+          if b1
+          then let i := alloc.vec.Vec.len args
+               ok (i = 2#usize)
+          else ok false
+        else ok false
+      ok (¬ b)
     | ssa.PrimOp.BsInitWritable =>
       let s := alloc.vec.Vec.deref dsts
       let s1 := alloc.vec.Vec.deref args

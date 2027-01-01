@@ -1180,18 +1180,124 @@ theorem proj_recvMarkerUse : ProjOk ⟨176, BeamcProofs.Sim.BeamToSsa.LiftAdmit.
 
 /-! ### The certified build -/
 
+private theorem spec_SDU : (toStr "SDU").val = [83#u8, 68#u8, 85#u8] := by
+  decide +kernel
+
+private theorem spec_LSUD : (toStr "LSUD").val = [76#u8, 83#u8, 85#u8, 68#u8] := by
+  decide +kernel
+
+set_option maxRecDepth 4096 in
+theorem opInfo_165 : beam.opcodes.op_info 165#u32 = ok (some
+    { «name» := toStr "bs_get_tail", arity := 3#u8, spec := toStr "SDU", obsolete := false }) := by
+  apply lookupOp _ 165#usize
+  · scalar_tac
+  · rw [beam.opcodes.MAX_GENERIC_OPCODE]; scalar_tac
+  · apply UScalar.eq_of_val_eq; simp
+  · unfold beam.opcodes.OPCODES; rfl
+
+set_option maxRecDepth 4096 in
+theorem opInfo_166 : beam.opcodes.op_info 166#u32 = ok (some
+    { «name» := toStr "bs_start_match3", arity := 4#u8, spec := toStr "LSUD", obsolete := false }) := by
+  apply lookupOp _ 166#usize
+  · scalar_tac
+  · rw [beam.opcodes.MAX_GENERIC_OPCODE]; scalar_tac
+  · apply UScalar.eq_of_val_eq; simp
+  · unfold beam.opcodes.OPCODES; rfl
+
+set_option maxRecDepth 4096 in
+theorem opInfo_167 : beam.opcodes.op_info 167#u32 = ok (some
+    { «name» := toStr "bs_get_position", arity := 3#u8, spec := toStr "SDU", obsolete := false }) := by
+  apply lookupOp _ 167#usize
+  · scalar_tac
+  · rw [beam.opcodes.MAX_GENERIC_OPCODE]; scalar_tac
+  · apply UScalar.eq_of_val_eq; simp
+  · unfold beam.opcodes.OPCODES; rfl
+
+set_option maxRecDepth 4096 in
+theorem opInfo_168 : beam.opcodes.op_info 168#u32 = ok (some
+    { «name» := toStr "bs_set_position", arity := 2#u8, spec := toStr "SS", obsolete := false }) := by
+  apply lookupOp _ 168#usize
+  · scalar_tac
+  · rw [beam.opcodes.MAX_GENERIC_OPCODE]; scalar_tac
+  · apply UScalar.eq_of_val_eq; simp
+  · unfold beam.opcodes.OPCODES; rfl
+
+/-- `bs_get_tail` 165 `SDU`. -/
+theorem proj_bsGetTail : ProjOk ⟨165, BeamcProofs.Sim.BeamToSsa.LiftAdmit.bsMatchArg3Shape⟩ := by
+  intro link m d bytes hd hm atomsIn _ lits litsTotal ctx hctx i ins insAt op _ pc _
+  have o := operands_of_decoded hd hm atomsIn litsTotal hctx (List.mem_of_getElem? insAt)
+  replace op : ins.opcode.val = 165 := op
+  obtain ⟨len, kinds⟩ := o.entry (X := 165#u32) (by rw [op]; rfl) opInfo_165
+  obtain ⟨a, b, c, args⟩ := Loader.len3 (by simpa using len)
+  have sa := kind_source (Loader.kindAt spec_SDU kinds 0 (by simp) _ rfl a (by simp [args]))
+  have kb := Loader.kind_dest (Loader.kindAt spec_SDU kinds 1 (by simp) _ rfl b (by simp [args]))
+  obtain ⟨u, rfl⟩ := kind_unsigned (Loader.kindAt spec_SDU kinds 2 (by simp) _ rfl c (by simp [args]))
+  obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp (o.source a (by simp [args]) sa)
+  obtain ⟨y, hy⟩ := Option.isSome_iff_exists.mp (o.dest b (by simp [args]) kb)
+  exact Loader.lowerSource_of_lowerInstruction
+    (by simp [lowerInstruction, op, args, lowerSingle, lowerComparison, lowerBits, hx, hy])
+
+/-- `bs_start_match3` 166 `LSUD`. -/
+theorem proj_bsStartMatch3 : ProjOk ⟨166, BeamcProofs.Sim.BeamToSsa.LiftAdmit.bsMatchArg4Shape⟩ := by
+  intro link m d bytes hd hm atomsIn _ lits litsTotal ctx hctx i ins insAt op _ pc _
+  have o := operands_of_decoded hd hm atomsIn litsTotal hctx (List.mem_of_getElem? insAt)
+  replace op : ins.opcode.val = 166 := op
+  obtain ⟨len, kinds⟩ := o.entry (X := 166#u32) (by rw [op]; rfl) opInfo_166
+  obtain ⟨a, b, c, e, args⟩ := Loader.len4 (by simpa using len)
+  obtain ⟨l, rfl⟩ := kind_label (Loader.kindAt spec_LSUD kinds 0 (by simp) _ rfl a (by simp [args]))
+  have sb := kind_source (Loader.kindAt spec_LSUD kinds 1 (by simp) _ rfl b (by simp [args]))
+  obtain ⟨u, rfl⟩ := kind_unsigned (Loader.kindAt spec_LSUD kinds 2 (by simp) _ rfl c (by simp [args]))
+  have ke := Loader.kind_dest (Loader.kindAt spec_LSUD kinds 3 (by simp) _ rfl e (by simp [args]))
+  obtain ⟨ft, hft⟩ := Option.isSome_iff_exists.mp (failTarget_label_isSome (fun nz => o.label l (by simp [args]) nz))
+  obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp (o.source b (by simp [args]) sb)
+  obtain ⟨y, hy⟩ := Option.isSome_iff_exists.mp (o.dest e (by simp [args]) ke)
+  exact Loader.lowerSource_of_lowerInstruction
+    (by simp [lowerInstruction, op, args, lowerSingle, lowerComparison, lowerBits, hft, hx, hy])
+
+/-- `bs_get_position` 167 `SDU`. -/
+theorem proj_bsGetPosition : ProjOk ⟨167, BeamcProofs.Sim.BeamToSsa.LiftAdmit.bsMatchArg3Shape⟩ := by
+  intro link m d bytes hd hm atomsIn _ lits litsTotal ctx hctx i ins insAt op _ pc _
+  have o := operands_of_decoded hd hm atomsIn litsTotal hctx (List.mem_of_getElem? insAt)
+  replace op : ins.opcode.val = 167 := op
+  obtain ⟨len, kinds⟩ := o.entry (X := 167#u32) (by rw [op]; rfl) opInfo_167
+  obtain ⟨a, b, c, args⟩ := Loader.len3 (by simpa using len)
+  have sa := kind_source (Loader.kindAt spec_SDU kinds 0 (by simp) _ rfl a (by simp [args]))
+  have kb := Loader.kind_dest (Loader.kindAt spec_SDU kinds 1 (by simp) _ rfl b (by simp [args]))
+  obtain ⟨u, rfl⟩ := kind_unsigned (Loader.kindAt spec_SDU kinds 2 (by simp) _ rfl c (by simp [args]))
+  obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp (o.source a (by simp [args]) sa)
+  obtain ⟨y, hy⟩ := Option.isSome_iff_exists.mp (o.dest b (by simp [args]) kb)
+  exact Loader.lowerSource_of_lowerInstruction
+    (by simp [lowerInstruction, op, args, lowerSingle, lowerComparison, lowerBits, hx, hy])
+
+/-- `bs_set_position` 168 `SS`. -/
+theorem proj_bsSetPosition : ProjOk ⟨168, BeamcProofs.Sim.BeamToSsa.LiftAdmit.bsMatchArg2Shape⟩ := by
+  intro link m d bytes hd hm atomsIn _ lits litsTotal ctx hctx i ins insAt op _ pc _
+  have o := operands_of_decoded hd hm atomsIn litsTotal hctx (List.mem_of_getElem? insAt)
+  replace op : ins.opcode.val = 168 := op
+  obtain ⟨len, kinds⟩ := o.entry (X := 168#u32) (by rw [op]; rfl) opInfo_168
+  obtain ⟨a, b, args⟩ := Loader.len2 (by simpa using len)
+  have sa := kind_source (Loader.kindAt spec_SS kinds 0 (by simp) _ rfl a (by simp [args]))
+  have sb := kind_source (Loader.kindAt spec_SS kinds 1 (by simp) _ rfl b (by simp [args]))
+  obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp (o.source a (by simp [args]) sa)
+  obtain ⟨y, hy⟩ := Option.isSome_iff_exists.mp (o.source b (by simp [args]) sb)
+  exact Loader.lowerSource_of_lowerInstruction
+    (by simp [lowerInstruction, op, args, lowerSingle, lowerComparison, lowerBits, hx, hy])
+
 /-- **The projection of every opcode of `wideOps` except `bs_create_bin` (177)** (which
-`check_fragment` decides via `Fragment.InFragment.createBin`) and the float opcodes `96..102`
-(`Fragment.InFragment.floats`, `FragmentShapes.float_lowers`). -/
-theorem projects_wide : ∀ n ∈ wideOpcodes, n ≠ 177 → n ∉ Fragment.floatOps → ProjOk ⟨n, wideShape n⟩ := by
-  intro n mem ne177 notFloat
+`check_fragment` decides via `Fragment.InFragment.createBin`), the float opcodes `96..102`
+(`Fragment.InFragment.floats`, `FragmentShapes.float_lowers`), `bs_start_match4` (170,
+`Fragment.InFragment.startMatch`), and `bs_match` (182, `Fragment.InFragment.bsMatch`). -/
+theorem projects_wide : ∀ n ∈ wideOpcodes, n ≠ 177 → n ∉ Fragment.floatOps →
+    n ∉ Fragment.startMatchOps → n ∉ Fragment.bsMatchOps → ProjOk ⟨n, wideShape n⟩ := by
+  intro n mem ne177 notFloat notStart notBsm
   simp only [wideOpcodes, List.mem_cons, List.not_mem_nil, or_false] at mem
   rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+    rfl | rfl | rfl | rfl | rfl | rfl
   · exact proj_typeTest (by simp [typeTestOpcodes])
   · exact proj_typeTest (by simp [typeTestOpcodes])
   · exact proj_typeTest (by simp [typeTestOpcodes])
@@ -1242,8 +1348,14 @@ theorem projects_wide : ∀ n ∈ wideOpcodes, n ≠ 177 → n ∉ Fragment.floa
   · exact proj_putMap (.inr rfl)
   · exact proj_mapFields
   · exact proj_getMap
+  · exact proj_bsGetTail
+  · exact proj_bsStartMatch3
+  · exact proj_bsGetPosition
+  · exact proj_bsSetPosition
+  · exact absurd (by simp [Fragment.startMatchOps]) notStart
   · exact absurd rfl ne177
   · exact proj_updateRecord
+  · exact absurd (by simp [Fragment.bsMatchOps]) notBsm
   · exact proj_send
   · exact proj_removeMessage
   · exact proj_timeout
@@ -1263,12 +1375,16 @@ theorem projects_wide : ∀ n ∈ wideOpcodes, n ≠ 177 → n ∉ Fragment.floa
   · exact proj_raise
   · exact proj_isFunction2
 
-/-- Every instruction the certified build accepts other than `bs_create_bin` (177) has a proved projection. -/
+/-- Every instruction the certified build accepts other than `bs_create_bin` (177), float ops,
+`bs_start_match4` (170), and `bs_match` (182) has a proved projection. -/
 theorem projects_certified {ins : BeamInstr} (ne177 : ins.opcode.val ≠ 177)
-    (notFloat : ins.opcode.val ∉ Fragment.floatOps) (h : Certified ins) : Projects ins := by
+    (notFloat : ins.opcode.val ∉ Fragment.floatOps)
+    (notStart : ins.opcode.val ∉ Fragment.startMatchOps)
+    (notBsm : ins.opcode.val ∉ Fragment.bsMatchOps)
+    (h : Certified ins) : Projects ins := by
   rcases h with ⟨spec, mem, op, shape, _⟩ | ⟨mem, shape⟩
   · exact ⟨spec, projects_all spec mem, op, shape⟩
-  · exact ⟨⟨ins.opcode.val, wideShape ins.opcode.val⟩, projects_wide _ (wide_val mem) ne177 notFloat, rfl, shape⟩
+  · exact ⟨⟨ins.opcode.val, wideShape ins.opcode.val⟩, projects_wide _ (wide_val mem) ne177 notFloat notStart notBsm, rfl, shape⟩
 
 /-- **Every instruction of a certified module lowers** under the source front end, so every
 opcode group of `Fragment.InFragment` does. -/
@@ -1279,11 +1395,15 @@ theorem CompileSpec.groupLowers {raw : List (Slice Std.U8)} {target : BeamcCore.
     (litsTotal : ∀ k m, st.beam.modules.val[k]? = some m → ∀ i, i < m.literals.val.length →
       ∃ v, (moduleLiterals link st.beam.modules.val k)[i]? = some (some v))
     {i : Nat} {m : BeamModule} (hm : st.beam.modules.val[i]? = some m) (ops : List Nat)
-    (no177 : 177 ∉ ops) (noFloat : ∀ op ∈ ops, op ∉ Fragment.floatOps) :
+    (no177 : 177 ∉ ops) (noFloat : ∀ op ∈ ops, op ∉ Fragment.floatOps)
+    (noStart : ∀ op ∈ ops, op ∉ Fragment.startMatchOps)
+    (noBsm : ∀ op ∈ ops, op ∉ Fragment.bsMatchOps) :
     Fragment.GroupLowers link m (moduleLiterals link st.beam.modules.val i) ops := by
   intro ctx hctx index ins insAt opMem pc hpc
   have ne177 : ins.opcode.val ≠ 177 := fun h => no177 (h ▸ opMem)
   have notFloat : ins.opcode.val ∉ Fragment.floatOps := noFloat _ opMem
+  have notStart : ins.opcode.val ∉ Fragment.startMatchOps := noStart _ opMem
+  have notBsm : ins.opcode.val ∉ Fragment.bsMatchOps := noBsm _ opMem
   have h := compiled.narrow
   rw [(CertMode.certified (mode := bm))] at h
   obtain ⟨_, _, t, ht, tge, -⟩ := Narrow.check_narrow_ok' h
@@ -1295,7 +1415,7 @@ theorem CompileSpec.groupLowers {raw : List (Slice Std.U8)} {target : BeamcCore.
     rw [← eq]
     exact (first_untabled_module_ok ht tge i hi).1
   exact lower_f0 hd hmd atomsIn tables (litsTotal i m hm) hctx insAt
-    (projects_certified ne177 notFloat (Narrow.CompileSpec.f0Instr compiled m mem ins (List.mem_of_getElem? insAt))) hpc
+    (projects_certified ne177 notFloat notStart notBsm (Narrow.CompileSpec.f0Instr compiled m mem ins (List.mem_of_getElem? insAt))) hpc
 
 /-- **`DECODE-PROJ` in the certified build**: `check_narrow` (`first_wide_module`,
 `first_untabled_module`) gives the narrow check's table facts, so the reference front end projects
@@ -1318,8 +1438,8 @@ theorem CompileSpec.sourceProjects {raw : List (Slice Std.U8)} {target : BeamcCo
   have untabled := first_untabled_module_ok ht tge
   refine sourceProjects_narrow compiled linked prepared inFragment
     (fun m mem => ?_)
-    (fun m mem ins inside ne177 notFloat =>
-      projects_certified ne177 notFloat (Narrow.CompileSpec.f0Instr compiled m mem ins inside)) litsTotal (fun i j m m' hm hm' same => ?_)
+    (fun m mem ins inside ne177 notFloat notStart notBsm =>
+      projects_certified ne177 notFloat notStart notBsm (Narrow.CompileSpec.f0Instr compiled m mem ins inside)) litsTotal (fun i j m m' hm hm' same => ?_)
   · obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem mem
     exact (untabled i hi).1
   · obtain ⟨hi, rfl⟩ := List.getElem?_eq_some_iff.mp hm

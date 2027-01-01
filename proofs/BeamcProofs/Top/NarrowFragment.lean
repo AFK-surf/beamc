@@ -30,9 +30,9 @@ theorem Narrow.CompileSpec.inFragmentRest {raw : List (Slice Std.U8)} {target : 
   have mem := List.mem_of_getElem? hm
   have lowers := DecodeProj.CompileSpec.groupLowers compiled linked
     (Narrow.CompileSpec.moduleLiteralsTotal compiled link linked) hm
-  exact { metadata := lowers _ (by decide) (by decide)
-          putRecord := lowers _ (by decide) (by decide)
-          fieldLists := lowers _ (by decide) (by decide)
+  exact { metadata := lowers _ (by decide) (by decide) (by decide) (by decide)
+          putRecord := lowers _ (by decide) (by decide) (by decide) (by decide)
+          fieldLists := lowers _ (by decide) (by decide) (by decide) (by decide)
           atomsUnique := Narrow.CompileSpec.atomsUnique compiled m mem }
 
 namespace General

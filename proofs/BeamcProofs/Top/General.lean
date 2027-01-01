@@ -773,7 +773,8 @@ theorem refFunctions_of_run {prod : Production} {raw : List (Slice Std.U8)} {tar
       BeamcCore.Opt.ssa.SsaInstr.Prim d op args exc ∈ b.instrs.val →
         op ≠ .GetException ∧ op ≠ .ReRaise ∧ (∀ u segs, op ≠ .BsCreateBin u segs) ∧
           ¬ Narrow.RecvPrimOk (alloc.vec.Vec.deref f.val_types) op d args exc ∧
-          ¬ Narrow.FloatPrimOk (alloc.vec.Vec.deref f.val_types) op d args exc)
+          ¬ Narrow.FloatPrimOk (alloc.vec.Vec.deref f.val_types) op d args exc ∧
+          ¬ Narrow.BsMatchPrimOk (alloc.vec.Vec.deref f.val_types) op d args exc)
     (noRecv : ∀ f ∈ st.core.functions.val, LiftHopGeneric.NoRecv f)
     (noFloat : ∀ f ∈ st.core.functions.val, LiftHopGeneric.NoFloat f) :
     ∀ f ∈ st.core.functions.val,
@@ -968,7 +969,8 @@ theorem reference_of_run_noRaise {prod : Production} {raw : List (Slice Std.U8)}
       BeamcCore.Opt.ssa.SsaInstr.Prim d op args exc ∈ b.instrs.val →
         op ≠ .GetException ∧ op ≠ .ReRaise ∧ (∀ u segs, op ≠ .BsCreateBin u segs) ∧
           ¬ Narrow.RecvPrimOk (alloc.vec.Vec.deref f.val_types) op d args exc ∧
-          ¬ Narrow.FloatPrimOk (alloc.vec.Vec.deref f.val_types) op d args exc :=
+          ¬ Narrow.FloatPrimOk (alloc.vec.Vec.deref f.val_types) op d args exc ∧
+          ¬ Narrow.BsMatchPrimOk (alloc.vec.Vec.deref f.val_types) op d args exc :=
     fun f hf b hb d op args exc hmem => (noQuery f hf b hb d op args exc hmem).elim
   CoreToFullSsa.programExt_eq_program_of_noRaise external
     (fun f member => (refFunctions_of_run run noTry noExc noRecv noFloat f member).ext (noQuery f member) (noCons f member)
