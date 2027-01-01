@@ -2880,4 +2880,129 @@ theorem liftGuard_guard_select_drain
             exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
     | _ => exact hgs.elim
 
+/-- `FullMachine.unwind` never reads or writes `process.mailbox` or `process.world`, so any
+`.next` unwinding step commutes identically with `drainState`. -/
+theorem unwind_drain
+    {proc : Process World} {exc : Exception} {fr : FullMachine.Frame}
+    {stk : List FullMachine.Continuation} {ev : Trace} {s' : FullMachine.State World}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hnext : FullMachine.unwind proc exc fr stk = .next ev s') :
+    FullMachine.unwind { proc with
+      world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending }
+      exc fr stk = .next ev (drainState s' pending w') ∧
+    s'.process.pid = proc.pid ∧
+    s'.process.world = proc.world := by
+  induction stk generalizing fr with
+  | nil =>
+    cases hh : fr.handlers with
+    | nil => simp [FullMachine.unwind, hh] at hnext
+    | cons h hs =>
+      simp only [FullMachine.unwind, hh, TracedStep.next.injEq] at hnext ⊢
+      obtain ⟨rfl, rfl⟩ := hnext
+      exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+  | cons cont rest ih =>
+    cases hh : fr.handlers with
+    | cons h hs =>
+      simp only [FullMachine.unwind, hh, TracedStep.next.injEq] at hnext ⊢
+      obtain ⟨rfl, rfl⟩ := hnext
+      exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+    | nil =>
+      cases hc : cont.callHandler with
+      | some h =>
+        simp only [FullMachine.unwind, hh, hc, TracedStep.next.injEq] at hnext ⊢
+        obtain ⟨rfl, rfl⟩ := hnext
+        exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+      | none =>
+        simp only [FullMachine.unwind, hh, hc] at hnext ⊢
+        exact ih hnext
+
+/-- All 6 exception-handler `FullSsa.Term` constructors (`installHandler`, `removeTry`,
+`landingPad`, `raiseTryClause`, `finishCatch`, `throwException`) commute identically with
+`drainState`. -/
+theorem fullSsa_execTerm_handler_drain
+    {runtime : Runtime World} {p : FullSsa.Program}
+    {s s' : FullMachine.State World} {term : FullSsa.Term} {ev : Trace}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hhand : match term with
+      | .installHandler _ _ _ | .removeTry _ | .landingPad _
+      | .raiseTryClause _ | .finishCatch _ | .throwException _ _ _ => True
+      | _ => False)
+    (hnext : FullSsa.execTerm runtime p s term = .next ev s') :
+    FullSsa.execTerm runtime p (drainState s pending w') term = .next ev (drainState s' pending w') ∧
+    s'.process.pid = s.process.pid ∧
+    s'.process.world = s.process.world := by
+  have hpop : ∀ (slot : Nat) (kind : FullMachine.HandlerKind),
+      FullMachine.popHandler s slot kind = .next ev s' →
+      FullMachine.popHandler (drainState s pending w') slot kind =
+        .next ev (drainState s' pending w') ∧
+      s'.process.pid = s.process.pid ∧
+      s'.process.world = s.process.world := by
+    intro slot kind hp
+    unfold FullMachine.popHandler at hp ⊢
+    cases hh : s.frame.handlers with
+    | nil => simp [hh] at hp
+    | cons h rest =>
+      simp only [show (drainState s pending w').frame.handlers = s.frame.handlers from rfl, hh] at hp ⊢
+      by_cases hcond : (h.slot == slot && h.kind == kind) = true
+      · simp only [hcond, ↓reduceIte, FullMachine.State.advance, drainState,
+          TracedStep.next.injEq] at hp ⊢
+        obtain ⟨rfl, rfl⟩ := hp
+        exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+      · simp [hcond] at hp
+  cases term with
+  | installHandler slot target kind =>
+    simp only [FullSsa.execTerm, FullMachine.pushHandler, FullMachine.State.advance,
+      drainState, TracedStep.next.injEq] at hnext ⊢
+    obtain ⟨rfl, rfl⟩ := hnext
+    exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+  | removeTry slot => exact hpop slot .tryHandler hnext
+  | landingPad slot =>
+    simp only [FullSsa.execTerm, FullMachine.tryCase] at hnext ⊢
+    cases hc : s.frame.caught with
+    | none => simp [hc] at hnext
+    | some pair =>
+      rcases pair with ⟨h, exc⟩
+      simp only [show (drainState s pending w').frame.caught = s.frame.caught from rfl, hc] at hnext ⊢
+      by_cases hcond : (h.slot == slot && h.kind == .tryHandler) = true
+      · simp only [hcond, ↓reduceIte, FullMachine.State.advance, drainState,
+          TracedStep.next.injEq] at hnext ⊢
+        obtain ⟨rfl, rfl⟩ := hnext
+        exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+      · simp [hcond] at hnext
+  | raiseTryClause op =>
+    simp only [FullSsa.execTerm] at hnext ⊢
+    cases ho : op.read s.frame.regs with
+    | none => simp [ho] at hnext
+    | some val =>
+      simp only [show (drainState s pending w').frame.regs = s.frame.regs from rfl,
+        ho, FullMachine.tryCaseEnd, FullMachine.State.raise] at hnext ⊢
+      exact unwind_drain hnext
+  | finishCatch slot =>
+    simp only [FullSsa.execTerm, FullMachine.catchEnd] at hnext ⊢
+    cases hc : s.frame.caught with
+    | none =>
+      simp only [show (drainState s pending w').frame.caught = s.frame.caught from rfl, hc] at hnext ⊢
+      exact hpop slot .catchHandler hnext
+    | some pair =>
+      rcases pair with ⟨h, exc⟩
+      simp only [show (drainState s pending w').frame.caught = s.frame.caught from rfl, hc] at hnext ⊢
+      by_cases hcond : (h.slot == slot && h.kind == .catchHandler) = true
+      · simp only [hcond, ↓reduceIte, FullMachine.State.advance, drainState,
+          TracedStep.next.injEq] at hnext ⊢
+        obtain ⟨rfl, rfl⟩ := hnext
+        exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+      · simp [hcond] at hnext
+  | throwException cls reason stacktrace =>
+    simp only [FullSsa.execTerm] at hnext ⊢
+    cases hr : reason.read s.frame.regs with
+    | none => simp [hr] at hnext
+    | some rval =>
+      cases hs : stacktrace.read s.frame.regs with
+      | none => simp [hr, hs] at hnext
+      | some sval =>
+        simp only [show (drainState s pending w').frame.regs = s.frame.regs from rfl,
+          hr, hs, FullMachine.State.raise] at hnext ⊢
+        exact unwind_drain hnext
+  | _ => exact hhand.elim
+
 end BeamcProofs.Top.CutEndToEndSync
