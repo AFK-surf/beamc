@@ -281,11 +281,12 @@ theorem not_inRes (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {k : Nat} (h
                 simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, show P.prog.opAt (τ.st j).func (τ.st j).m.pc = some (.CallFunc f n) from hopj] at hcal'
                 cases hth : P.tbl.thunkOf f.val with
                 | none =>
-                  simp [hth] at hcal'
+                  rw [hth] at hcal'
                   cases hcal'
                   cases hcr
                 | some tk =>
-                  simp [hth] at hcal'
+                  rw [hth] at hcal'
+                  dsimp only at hcal'
                   cases hcal'
                   cases hcr
                   rfl
@@ -301,6 +302,7 @@ theorem not_inRes (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {k : Nat} (h
           | stepped hr' _ _ _ => exact hns.r _ _ hr'
           | inCall lo _ _ _ =>
             have hlt_b := (List.getElem?_eq_some_iff.mp (by assumption)).1
+            have := hns.np
             omega
       · rcases Nat.lt_or_ge i (j + 1) with hi1 | hi2
         · obtain rfl : i = j := by omega
