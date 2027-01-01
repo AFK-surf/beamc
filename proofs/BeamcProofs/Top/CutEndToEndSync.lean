@@ -143,9 +143,6 @@ theorem nativeRefinesCut_of_runFactsRel
       (fun s last final => CutCompose.low model.runtime lowered s = .done last final)
       (fun s => CutCompose.low model.runtime lowered s = .stuck)
       guard (MidStop i.arch i.abi i.prog (i.tbl World)) s0 σ0)
-    (hflush : ∀ {t m owed}, outer.related t m owed → guard m →
-      Realized (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime)
-        (Ends i.arch i.abi i.prog (i.tbl World)) m owed)
     (hprog : ∀ trace reached, EventPath (stripEdge (NativeEdge isa reds model obj)) native trace reached →
       (∃ events next, stripEdge (NativeEdge isa reds model obj) reached events next) ∨
         (∃ last final, EventFinal model.abi.strip reached last final) ∨
@@ -171,7 +168,7 @@ theorem nativeRefinesCut_of_runFactsRel
   · intro trace reached path
     obtain ⟨_, raw, segN, rfl⟩ := relSeg_unstrip_of_eventPath path
     obtain ⟨n, mtr, t, owed, segM, relM, eqM⟩ := replay_relSeg outer rf.guarded (.nil s0) segN rel0
-    obtain ⟨n', more, t', segM2, restM⟩ := hflush relM (rf.guarded segM)
+    obtain ⟨n', more, t', segM2, restM⟩ := outer.realized relM (rf.guarded segM)
     have hraw_eq : eraseInternalEvents raw = eraseInternalEvents mtr ++ eraseInternalEvents owed := by
       simpa only [List.nil_append, eraseInternalEvents_append] using eqM
     rcases restM with hcov | ⟨lastM, finalM, hendM, hcov⟩
