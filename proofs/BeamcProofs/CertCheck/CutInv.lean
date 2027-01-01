@@ -367,7 +367,7 @@ def EdgeLabel (W : SegCalls) (c : BeamcProofs.CertCheck.SegprodTrace.Call W.mf W
 is a cut, so the call pushes the edge after its `Branch` or its `Gc`, and returns `Done`. -/
 def EdgeStep (W : SegCalls) (c : BeamcProofs.CertCheck.SegprodTrace.Call W.mf W.sigs W.atoms)
     (j : Nat) : Prop :=
-  c.r = .Ok .Done ∧ (∃ cond l, c.op = .Jcc cond l) ∧
+  (c.r = .Ok .Done ∨ c.r = .Err mach_verify.segprod.ERR_SEGMENT_SIZE) ∧ (∃ cond l, c.op = .Jcc cond l) ∧
     ∃ b, c.pA.steps.val[j]? = some b ∧ b.kind = .End
 
 /-- **The machine past a `Jcc` whose cut edge is still to walk** (EMPTY-STEPS, LV / P4 12-22): the

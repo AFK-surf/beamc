@@ -342,7 +342,7 @@ def JccShape (p p' : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMac
     ((∃ sb, mach_verify.segprod.stub_at p mf label = ok (some sb)) → StubPart p p' r) ∧
     (mach_verify.segprod.stub_at p mf label = ok none →
       ∃ ks, kinds p' = kinds p ++ ks ∧ (ks = [] ∨ BranchKinds ks))) ∨
-  (r = .Ok .Done ∧ ∃ l' ks, EndEdge p p' mf s l' ks ∧
+  ((r = .Ok .Done ∨ r = .Err mach_verify.segprod.ERR_SEGMENT_SIZE) ∧ ∃ l' ks, EndEdge p p' mf s l' ks ∧
     ((mach_verify.segprod.stub_at p mf label = ok none ∧ l' = label ∧ BranchKinds ks) ∨
       ∃ sb, mach_verify.segprod.stub_at p mf label = ok (some sb) ∧ l' = sb.back ∧ StubKinds ks))
 
@@ -378,7 +378,7 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
       · exact .inl ⟨h.1, h.2.1, fun _ => h.2.2, fun h0 => by
           rw [hst] at h0
           cases Result.ok_injective h0⟩
-      · exact .inr ⟨hr, stub.back, ks, he, .inr ⟨stub, hst, rfl, hk⟩⟩
+      · exact .inr ⟨.inl hr, stub.back, ks, he, .inr ⟨stub, hst, rfl, hk⟩⟩
     dsimp only at h
     by_cases hn : stub.sp = opt_verify.seg.NONE
     · by_cases hc : stub.collects = true
@@ -588,10 +588,10 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
     have k5e : kinds p5 = kinds p ++ ([.Branch cn opt_verify.seg.NONE opt_verify.seg.NONE] ++ [.End]) :=
       k5.resolve_right (by
         intro hbad
-        have := congrArg List.length hbad
-        have := (edge_push hp5 rfl).2.1
-        rw [kinds_length, a4.length] at this
-        simp [kinds_length] at this hbad
+        have hlen := congrArg List.length hbad
+        have h5len := (edge_push hp5 rfl).2.1
+        rw [a4.length] at h5len
+        simp only [kinds_length, List.length_append, List.length_cons, List.length_nil] at hlen h5len
         omega)
     by_cases hhj : hj = true
     · rw [if_pos hhj] at h16
@@ -599,17 +599,26 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
       obtain ⟨_, -, h16⟩ := (bind_eq_ok _ _ _).mp h16
       obtain ⟨⟨r2, p7⟩, hp7, h16⟩ := (bind_eq_ok _ _ _).mp h16
       simp only [uncurry_apply_pair] at h16
-      rcases adds_push hp7 with ⟨_, rfl⟩ | ⟨val2, hr2, hv2, a7⟩
-      · obtain ⟨r3, hr3, h16⟩ := (bind_eq_ok _ _ _).mp (by
-          rw [hp7] at h16; simp only [Std.bind_ok, uncurry_apply_pair] at h16; exact h16)
+      rcases adds_push hp7 with ⟨hr2, rfl⟩ | ⟨val2, hr2, hv2, a7⟩
+      · subst hr2
+        rw [hp7] at h16
+        simp only [Std.bind_ok, uncurry_apply_pair] at h16
+        rw [show core.result.Result.Insts.CoreOpsTry.branch
+          (core.result.Result.Err mach_verify.segprod.ERR_SEGMENT_SIZE :
+            core.result.Result U32 U16) =
+          ok (core.ops.control_flow.ControlFlow.Break
+            (core.result.Result.Err mach_verify.segprod.ERR_SEGMENT_SIZE)) from rfl] at h16
+        simp only [Std.bind_ok] at h16
+        obtain ⟨r3, hr3, h16⟩ := (bind_eq_ok _ _ _).mp h16
         have e := Result.ok_injective h16
         simp only [Prod.mk.injEq] at e
         obtain ⟨rfl, rfl, -⟩ := e
-        exact .inl ⟨⟨fun j s0 hj0 h0 => by
-            have := (List.getElem?_eq_some_iff.mp h0).1
-            exact absurd rfl (by cases h : r; simp at h)⟩,
-          noStep_err _, fun h => (ns h).elim,
-          fun _ => ⟨_, k5e, .inl (by simp)⟩⟩
+        have hr3e : r3 = .Err mach_verify.segprod.ERR_SEGMENT_SIZE := by
+          unfold core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual at hr3
+          cases Result.ok_injective hr3; rfl
+        exact .inr ⟨.inr hr3e, label, [.Branch cn opt_verify.seg.NONE opt_verify.seg.NONE],
+          ⟨e', v', ⟨.inl k5e, o5⟩, hc5, hne5, by simpa using hv5, he5⟩,
+          .inl ⟨hst, rfl, cn, opt_verify.seg.NONE, opt_verify.seg.NONE, rfl⟩⟩
       · subst hr2
         rw [show core.result.Result.Insts.CoreOpsTry.branch
           (core.result.Result.Ok val2 : core.result.Result U32 U16) =
@@ -639,9 +648,15 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
           show ((backc { ssc with next := e }).val.map (fun s => s.kind)) = _
           rw [hsetc, map_set_eq]
           show (kinds p7).set i2.val ssc.kind = kinds p7
-          have : (kinds p7)[i2.val]? = some ssc.kind := by
-            unfold JccSteps.kinds; rw [List.getElem?_map, List.getElem?_eq_getElem hltc, hssc]; rfl
-          rw [List.set_eq_of_getElem?_eq_some this]
+          apply List.ext_getElem?
+          intro k
+          by_cases hk : k = i2.val
+          · subst hk
+            rw [List.getElem?_set_self (by rw [kinds_length]; exact hltc)]
+            unfold JccSteps.kinds
+            rw [List.getElem?_map, List.getElem?_eq_getElem hltc, hssc]
+            rfl
+          · rw [List.getElem?_set_ne (Ne.symm hk)]
         have hkb : ss1.kind = .Branch cn opt_verify.seg.NONE opt_verify.seg.NONE := by
           have h1 : (kinds { p7 with steps := backc { ssc with next := e } })[i3.val]? = some ss1.kind := by
             unfold JccSteps.kinds; rw [List.getElem?_map, List.getElem?_eq_getElem hlt1, hss1]; rfl
@@ -650,13 +665,13 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
         rw [hkb] at hsk
         have hsk' := Result.ok_injective hsk
         have hsk2 : [sk] = [opt_verify.seg.StepKind.Branch cn val2 opt_verify.seg.NONE] := by rw [← hsk']
-        refine .inr ⟨rfl, label, [sk], ⟨e', v', ⟨.inr ?_, o5⟩, hc5, hne5, by simpa using hv5, ?_⟩,
+        refine .inr ⟨.inl rfl, label, [sk], ⟨e', v', ⟨.inr ?_, o5⟩, hc5, hne5, by simpa using hv5, ?_⟩,
           .inl ⟨hst, rfl, cn, val2, opt_verify.seg.NONE, hsk2⟩⟩
         · show ((back1 { ss1 with kind := sk }).val.map (fun s => s.kind)) = _
           rw [hset1, map_set_eq]
           show (kinds { p7 with steps := backc { ssc with next := e } }).set i3.val sk = _
           rw [hkc, k7, hib]
-          exact set_mid _ _ _ _
+          simp [List.set_append]
         · show p7.ends.val = _
           rw [a7.ends, he5]
     · rw [if_neg hhj] at h16
@@ -686,7 +701,7 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
       rw [hkb] at hsk
       have hsk' := Result.ok_injective hsk
       have hsk2 : [sk] = [opt_verify.seg.StepKind.Branch cn e opt_verify.seg.NONE] := by rw [← hsk']
-      refine .inr ⟨rfl, label, [sk], ⟨e', v', ⟨.inl ?_, o5⟩, hc5, hne5, by simpa using hv5, he5⟩,
+      refine .inr ⟨.inl rfl, label, [sk], ⟨e', v', ⟨.inl ?_, o5⟩, hc5, hne5, by simpa using hv5, he5⟩,
         .inl ⟨hst, rfl, cn, e, opt_verify.seg.NONE, hsk2⟩⟩
       show ((back { ss with kind := sk }).val.map (fun s => s.kind)) = _
       rw [hset, map_set_eq]
@@ -726,7 +741,7 @@ theorem jcc_end {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 �
     {atoms : Slice String} (c : Call mf sigs atoms) {cond : beamc_core.mach.Cond} {l : U32}
     (ho : c.op = .Jcc cond l) {j : Nat} {b : SymStep} (lo : c.pB.steps.val.length ≤ j)
     (hb : c.pA.steps.val[j]? = some b) (hk : b.kind = .End) :
-    c.r = .Ok .Done ∧ ∃ l' ks e v,
+    (c.r = .Ok .Done ∨ c.r = .Err mach_verify.segprod.ERR_SEGMENT_SIZE) ∧ ∃ l' ks e v,
       ((mach_verify.segprod.stub_at c.pB mf l = ok none ∧ l' = l ∧ BranchKinds ks) ∨
         ∃ sb, mach_verify.segprod.stub_at c.pB mf l = ok (some sb) ∧ l' = sb.back ∧ StubKinds ks) ∧
       (kinds c.pA = kinds c.pB ++ (ks ++ [.End]) ∨ kinds c.pA = kinds c.pB ++ (ks ++ [.End, .Float])) ∧
@@ -766,7 +781,7 @@ theorem jcc_end {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 �
           · omega
           · rw [h1] at hkj; simp at hkj
     have hlen : c.pB.steps.val.length + ks.length + 1 ≤ c.pA.steps.val.length := by
-      rcases k1 with k1 | k1 <;> rw [← kinds_length, k1] <;> simp [kinds_length, Nat.add_assoc]
+      rcases k1 with k1 | k1 <;> (have h := congrArg List.length k1; simp only [kinds_length, List.length_append, List.length_cons, List.length_nil] at h; omega)
     exact ⟨hr, l', ks, e, v, hl, k1, hj, by omega, hc, ⟨hne, ho⟩, by omega, hend⟩
 
 /-- The producer's own `End` step of a call in the segment's table. -/
@@ -782,8 +797,9 @@ theorem inCall_end {W : CutWalk.SegCalls} {ci : Usize} {steps : List SymStep}
   cases o with
   | stepped hs _ _ _ =>
     -- `jcc` returns no `Step`
-    rcases call_shape c ho with ⟨-, n, -⟩ | ⟨hr, -⟩
+    rcases call_shape c ho with ⟨-, n, -⟩ | ⟨hr | hr, -⟩
     · exact absurd hs (n _ _)
+    · rw [hr] at hs; cases hs
     · rw [hr] at hs; cases hs
   | inCall lo hb same _ =>
     refine ⟨lo, _, hb, ?_⟩
