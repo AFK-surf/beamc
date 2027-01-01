@@ -125,7 +125,10 @@ propagation block loads the non-value. -/
 theorem prim_arm (lp : ∀ g ops, P.prog.funcs[g]? = some ops → LP (P.W g).mf (P.W g).p0.label_pos)
     (below : ∀ g ops, P.prog.funcs[g]? = some ops → LabelsBelow (P.W g).mf) {r : U8} {imm : I32} {sf : U32}
     (hop : P.prog.opAt s.func s.m.pc = some (.CallRt .Prim sf))
-    (ns : ∀ i, InLen R.T.len i → R.T.st i = s → ¬ InStub P R.T.st i) (site : RetSite P s.func (s.m.pc + 1))
+    (ns : ∀ i, InLen R.T.len i → R.T.st i = s → ¬ InStub P R.T.st i)
+    (nh : ¬ ∃ q : Usize, s.m.pc + 2 = q.val + 2 ∧
+      BeamcCore.CertCheck.mach_verify.segprod.resolver_handler_call_at (P.W s.func).p0 (P.W s.func).mf q = ok true)
+    (site : RetSite P s.func (s.m.pc + 1))
     (hcmp : ops[s.m.pc + 1]? = some (.CmpRI r imm)) (himm : imm.bv.signExtend 64 = 0) (hload : Loads ops pcs 0)
     (hz0 : mabi.excClassOf 0 = none) (hraised : RowRaises P mabi (P.tbl.row cal) σs s)
     (land : UnwStacked P mabi R Stack σs k'.1) :
@@ -140,7 +143,11 @@ theorem prim_arm (lp : ∀ g ops, P.prog.funcs[g]? = some ops → LP (P.W g).mf 
     exact hcal
   obtain rfl : s = R.T.st i := hs.trans hsi.symm
   obtain ⟨h1, h2⟩ := prim_lands (Stack := Stack) hP hA hRB hE hW cl hin hci hL hops hpc h0 hpend hfr hk hres lp below
-    hop (ns i (hin.le (Nat.le_succ i)) rfl) site hcmp himm hload hz0 hraised land 0
+    hop (ns i (hin.le (Nat.le_succ i)) rfl) (by
+      obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hci (R.T.step i hin)
+      have hR := hrow.1; rw [hres] at hR
+      obtain ⟨hpc', hfn, -⟩ := hR
+      rwa [hfn, hpc']) site hcmp himm hload hz0 hraised land 0
   exact ⟨h1, depth_row rfl hsi hr (BeamcProofs.Sim.F0.step_call' hci (R.T.step i hin)).2 hres, _, h2⟩
 
 end Arm
@@ -193,7 +200,8 @@ theorem resolver_arm (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog) (hR
     (hhop : R.T.hop R.B R.E k ev k') (he : k.2 = R.E k.1) (run : BranchRun P R.T.st k.1)
     (hf : (R.T.st k.1).func = g) {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} {d : I64}
     (a : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((R.T.st k.1).m.pc, d) c.entry)
-    {s : MachEv.State World} (hs : s = movePc (R.T.st k.1) c.pos.val) (hr : AtResolver P s) {σs : State World}
+    {s : MachEv.State World} (hs : s = movePc (R.T.st k.1) c.pos.val) (hr : AtResolver P s)
+    (nh : ¬ AtHandlerResolver P s) {σs : State World}
     {ops : List beamc_core.mach.MachOp} {pcs : List Nat} (hL : pcs.length ∈ P.ulens)
     (hops : P.prog.funcs[s.func]? = some ops) (hpc : PropCode P.arch P.prog s.func ops pcs)
     (h0 : pcs[0]? = some (s.m.pc + 1)) (hpend : s.proc.pendingExit = none)
@@ -224,11 +232,11 @@ theorem resolver_arm (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog) (hR
       obtain ⟨h1, -⟩ := unwW_entry_applyMfa (σs := σs) hops hpc h0 (fun l' h => by rw [hcmp] at h; cases h)
         (fun a imm' h => by rw [hcmp] at h; cases h; exact himm) hload hpend hfr (hW.next cal hcr) hk hz0
         (BeamcProofs.Sim.F0.step_call' hcs (R.T.step i hin)).2 (hraised cal hcs)
-      exact .inr (.inr (.inr (.inl (.inr ⟨i, by omega, by omega, hr, h1⟩))))
+      exact .inr (.inr (.inr (.inl (.inr ⟨i, by omega, by omega, hr, nh, h1⟩))))
   obtain rfl : s = R.T.st i := hs.trans hsi.symm
   obtain ⟨h1, h2⟩ := resolver_lands (Stack := Stack) hP hA hRB hE hW cl hin hcs hL hops hpc h0 hpend hfr hk
     (hW.next cal hcr)
-    lp below hr hcmp himm hload fold hz0 (hraised cal hcs) (land i rfl rfl) 0
+    lp below hr nh hcmp himm hload fold hz0 (hraised cal hcs) (land i rfl rfl) 0
   exact ⟨h1, depth_row rfl hsi hrun (BeamcProofs.Sim.F0.step_call' hcs (R.T.step i hin)).2 (hW.next cal hcr), _, h2⟩
 
 end BeamcProofs.RouteB.Checker.UnwindArm

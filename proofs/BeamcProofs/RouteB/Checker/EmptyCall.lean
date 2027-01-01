@@ -298,12 +298,15 @@ theorem cutAt_entered {st : Nat → MachEv.State World} {i : Nat} {tr : Trace}
   rcases hop with hc | ht
   · exact (arr_enter hnb (fun h => hw h.1) (hlt hc)).symm
   · refine (if_neg ?_).symm
-    rintro ⟨-, -, h | h | ⟨i', h, -, -, hf, -⟩ | ⟨i', h, -, hl⟩⟩
+    rintro ⟨-, -, h | h | ⟨i', h, -, -, hf, -⟩ | ⟨i', h, -, hl⟩ | ⟨i', h, l', hh, -⟩⟩
     · exact hnb h
     · exact hw h.1
     · obtain rfl : i' = i := by omega
       exact hf f ht
     · obtain rfl : i' = i := by omega
       omega
+    · obtain rfl : i' = i := by omega
+      rw [ht] at hh
+      cases hh
 
 end BeamcProofs.RouteB.Checker.EmptyCall
