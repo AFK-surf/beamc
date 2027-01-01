@@ -3130,7 +3130,7 @@ theorem noStub_of_prop {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
         · exact absurd (hs.1.symm.trans hc1) (by decide)
         · exact hs.elim
         · exact hs.elim
-    exact hne (hb.symm.trans inv.1)
+    exact False.elim (hne (hb.symm.trans inv.1))
 
 /-- **`one_op` on a cold stub's `Jcc` is `jcc`**: a folded arithmetic check's label is the propagation block. -/
 theorem one_op_jcc_stub {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
@@ -3162,7 +3162,7 @@ theorem one_op_jcc_stub {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.m
       obtain ⟨i, -, hrh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrh
       split at hrh; · cases Result.ok_injective hrh
       obtain ⟨_, -, hrh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrh
-      obtain ⟨_, -, hrh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrh
+      obtain ⟨mo, -, hrh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrh
       obtain ⟨⟨p1, cmp0_ok⟩, hcmp0, hrh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrh
       obtain ⟨i3, hi3, hrh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrh
       obtain ⟨mo1, hmo1, hrh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrh
@@ -3187,7 +3187,7 @@ theorem one_op_jcc_stub {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.m
       split at hrh; swap; · cases Result.ok_injective hrh
       split at hrh; swap; · cases Result.ok_injective hrh
       rename_i htrampt
-      have hmo1_eq : mo1 = .Jcc .Eq l_rerr := by
+      have hmo1_eq : mo1 = .Jcc .Eq l := by
         rw [alloc.vec.Vec.index_slice_index] at hmo1
         obtain ⟨hlt2, eop2⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hmo1
         have a := UScalar.add_equiv p.resolver_pos 2#usize
@@ -3198,7 +3198,7 @@ theorem one_op_jcc_stub {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.m
           rw [List.getElem?_eq_getElem hlt2, ← eop2]
         rw [show p.resolver_pos.val + 2 = pos.val by omega, hat] at hg
         exact Option.some.inj hg.symm
-      have hl_eq : l_rerr' = l_rerr := by
+      have hl_eq : l_rerr' = l := by
         subst hmo1_eq; exact (Result.ok_injective hl_rerr).symm
       subst hl_eq
       have hp1 : p1 = p := by
@@ -3226,9 +3226,9 @@ theorem one_op_jcc_stub {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.m
       have hat0_eq : at0 = pos0 := by
         rw [alloc.vec.Vec.index_slice_index] at hat0
         obtain ⟨hlt, e⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hat0
-        have hi2v : idx2.val = l_rerr.val := by
-          have := Result.ok_injective hidx2; simp [lift] at this; subst this; simp
-        have hg : p.label_pos.val[l_rerr.val]? = some at0 := by
+        have hi2v : idx2.val = l.val := by
+          have := Result.ok_injective hidx2; simp at this; subst this; simp
+        have hg : p.label_pos.val[l.val]? = some at0 := by
           rw [← hi2v]; change p.label_pos.slice.val[idx2.val]? = some at0
           rw [List.getElem?_eq_getElem hlt, ← e]
         exact Option.some.inj (hg.symm.trans h0)
@@ -3241,11 +3241,13 @@ theorem one_op_jcc_stub {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.m
       obtain ⟨⟨_, mov_ok⟩, hmov, hrb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrb
       obtain ⟨mo7, hmo7, hrb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrb
       obtain ⟨jmp_ok, hjmp, hrb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrb
-      have he := (Prod.mk.inj (Result.ok_injective hrb)).2
+      obtain ⟨b1, hb1, hrb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrb
+      have hb1t : b1 = true := by simpa using (Prod.mk.inj (Result.ok_injective hrb)).2
+      rw [hb1t] at hb1
       have hmovt : mov_ok = true := by
-        cases mov_ok <;> simp at he; rfl
+        cases mov_ok <;> simp at hb1; rfl
       have hjmpt : jmp_ok = true := by
-        cases jmp_ok <;> simp [hmovt] at he; rfl
+        cases jmp_ok <;> simp [hmovt] at hb1; rfl
       have hm6 : mf.ops.val[pos0.val + 1]? = some mo6 := by
         rw [alloc.vec.Vec.index_slice_index] at hmo6
         obtain ⟨hlt, e⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hmo6
@@ -3290,7 +3292,7 @@ theorem one_op_jcc_stub {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.m
         · have h2i : s1.i.val = pos0.val + 2 := by omega
           rw [h2i, hm2] at hop; cases hop
           exact absurd (hs.1.symm.trans hc1) (by decide)
-    exact hne (hb.symm.trans inv.1)
+    exact False.elim (hne (hb.symm.trans inv.1))
   · exact h
 
 end BeamcProofs.CertCheck.SegprodTrace
