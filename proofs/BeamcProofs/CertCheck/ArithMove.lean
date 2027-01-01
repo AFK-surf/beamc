@@ -214,7 +214,7 @@ theorem arith_free (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
     (hI : Inv X entryCsr pin cm ma pw W c π i σs σt)
     (reads : ArithReads X pin c W (push π i (p.choice i)) i σt o va vb)
     (pos : BeamcProofs.CertCheck.CaughtPos.CaughtPos X.code σs) : σs.frame.caught = none := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, free, -⟩ :=
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, free, -⟩ :=
     arith_first R0 gcG S hreg al8 hnc hP acc hp hext hlt hsrc hI reads
   exact free pos
 
@@ -380,7 +380,7 @@ theorem inv_arith (R0 : Reads) (gcG : GcGrows) (bgc : BarrierGcGrowsP) (S : Call
     fun pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hy fa vu hi hte fa2 =>
       iff_of_false nt (evt pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht
         (hI pi ci ar0 w0 tr hr.1 hr.2.1 hr.2.2.1 (by have := hr.2.2.2.1; omega)
-          (fun j hj => (hr.2.2.2.2 j (by omega)).trans (by unfold push; rw [if_neg (by omega)])) y psT lits ht fa vu hy)
+          (fun j hj => (hr.2.2.2.2 j (by omega)).trans (by unfold push; rw [ite_eq_right (by omega)])) y psT lits ht fa vu hy)
         hi hte fa2).1
   refine ⟨σs', tr1, plus, er, pk, ln nt, ?_⟩
   refine inv_step (inv_congr hI fun j hj => by unfold push; rw [ite_eq_right (by omega)]) gcG
