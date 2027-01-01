@@ -206,6 +206,7 @@ theorem bar_lits_kept {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : ce
   · peel_bind h as L
     peel_bind h as v13
     peel_bind h
+    peel_bind h
     peel_bind h as b1 with hb1
     obtain rfl := Result.ok_injective (hb1.symm.trans hcol)
     change (ite _ _ _) = _ at h
@@ -1338,11 +1339,13 @@ private theorem tgtEvent_barrier_ctx_eq {ar ar2 : Arena} {seg : opt_verify.seg.S
     (hn : certcheck_mach.path_check.is_bs_start_match_barrier op (alloc.vec.Vec.deref imm) = ok false)
     (h : certcheck_mach.path_check.tgt_event ar seg st ps cur (.Barrier step op imm args) =
       ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2)) :
-    ∃ (vals : alloc.vec.Vec U32) (ar1 : Arena) (res terms : alloc.vec.Vec U32) (st1 : certcheck_mach.MState),
-      BarParts ar seg st ps cur step vals ar1 res terms ar2 st2 cur2 ∧
+    ∃ (vals : alloc.vec.Vec U32) (ar1 arB : Arena) (res terms : alloc.vec.Vec U32)
+      (st1 stB : certcheck_mach.MState) (psMid psAsp : certcheck_mach.path_check.P),
+      BarParts ar seg st ps cur step vals ar1 res terms arB stB cur2 ∧
       certcheck_mach.finish_barrier ar1 seg st step (alloc.vec.Vec.deref res)
-        (alloc.vec.Vec.deref terms) cur = ok (true, ar2, st1, cur2) ∧
-      st2 = st1 := by
+        (alloc.vec.Vec.deref terms) cur = ok (true, arB, st1, cur2) ∧
+      stB = st1 ∧
+      certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) := by
   unfold certcheck_mach.path_check.tgt_event at h
   simp only at h
   obtain ⟨i, hi, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -1362,7 +1365,7 @@ private theorem tgtEvent_barrier_ctx_eq {ar ar2 : Arena} {seg : opt_verify.seg.S
     obtain ⟨st1'', hrec, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     have heq_rec := record_ctx_slots_eq_of_false hn hrec
     rw [heq_rec] at h
-    obtain ⟨⟨ar4', st4', ps4'⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨ar4', st4', ps4'⟩, hasp', h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -1376,13 +1379,13 @@ private theorem tgtEvent_barrier_ctx_eq {ar ar2 : Arena} {seg : opt_verify.seg.S
       simp only [Prod.mk.injEq] at he
       obtain ⟨-, h_ar, h_st, -, h_cur⟩ := he
       subst h_ar; subst h_st; subst h_cur
-      exact ⟨t0.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2, ar1', res', terms', st1',
+      exact ⟨t0.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2, ar1', ar3, res', terms', st1', st1', _, ps4',
         ⟨by simpa using BeamcProofs.CertCheck.TgtBarrier.loop0_vals h0 (.inl rfl),
          BeamcProofs.CertCheck.TgtBarrier.loop1_spec h1 rfl,
          fun t htm => BeamcProofs.CertCheck.TgtBarrier.barrierTerms_sub ht t
            (by simpa [BeamcProofs.Ssa.deref_val] using htm),
          ⟨st1', hf', st1'.ctx_slots, rfl⟩,
-         i, ss, nres, t0, hi, hss, hnres, h0, rfl, h1, ht⟩, hf', rfl⟩
+         i, ss, nres, t0, hi, hss, hnres, h0, rfl, h1, ht⟩, hf', rfl, hasp'⟩
     · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -1391,13 +1394,13 @@ private theorem tgtEvent_barrier_ctx_eq {ar ar2 : Arena} {seg : opt_verify.seg.S
       simp only [Prod.mk.injEq] at he
       obtain ⟨-, h_ar, h_st, -, h_cur⟩ := he
       subst h_ar; subst h_st; subst h_cur
-      exact ⟨t0.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2, ar1', res', terms', st1',
+      exact ⟨t0.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2, ar1', ar3, res', terms', st1', st1', _, ps4',
         ⟨by simpa using BeamcProofs.CertCheck.TgtBarrier.loop0_vals h0 (.inl rfl),
          BeamcProofs.CertCheck.TgtBarrier.loop1_spec h1 rfl,
          fun t htm => BeamcProofs.CertCheck.TgtBarrier.barrierTerms_sub ht t
            (by simpa [BeamcProofs.Ssa.deref_val] using htm),
          ⟨st1', hf', st1'.ctx_slots, rfl⟩,
-         i, ss, nres, t0, hi, hss, hnres, h0, rfl, h1, ht⟩, hf', rfl⟩
+         i, ss, nres, t0, hi, hss, hnres, h0, rfl, h1, ht⟩, hf', rfl, hasp'⟩
   · simp only [hb] at h
     have he := Result.ok_injective h
     simp only [Prod.mk.injEq, certcheck.CC_SYNC, opt_verify.VALID] at he
@@ -3731,14 +3734,20 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
             simp [this]
           · rw [if_neg hlen]
         · rw [if_neg hopB]
-    obtain ⟨vals', ar1', res', terms', st1'', hbp', hf1'', hst2_eq⟩ := tgtEvent_barrier_ctx_eq hnb hte
+    obtain ⟨vals', ar1', arB', res', terms', st1'', stB', psMid', psAsp', hbp', hf1'', hstB_eq, hasp'⟩ :=
+      tgtEvent_barrier_ctx_eq hnb hte
     obtain ⟨-, ear1, eres, eterms⟩ := barParts_det bp hbp'
     subst ear1; subst eres; subst eterms
+    obtain ⟨-, -, ⟨_, _, _, hst2A⟩, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
+    obtain ⟨-, -, ⟨_, _, _, hst2A'⟩, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp'
     have hdet := hf1''.symm.trans hfin
-    have hst_eq : st2 = st1 := by
-      rw [hst2_eq]
-      simp only [ok.injEq, Prod.mk.injEq] at hdet
-      exact hdet.2.2.1
+    have hst_eq : stB = st1 := by
+      have hcs_eq : stB.ctx_slots = stB'.ctx_slots := by rw [← hst2A]; rw [hst2A']
+      have hst1_eq : st1'' = st1 := by
+        simp only [ok.injEq, Prod.mk.injEq] at hdet
+        exact hdet.2.2.1
+      rw [hcs, hstB_eq, hst1_eq] at hcs_eq
+      rw [hcs]; exact congrArg (fun c => { st1 with ctx_slots := c }) hcs_eq
     have hcs_eq : cs = st1.ctx_slots := by
       have : ({ st1 with ctx_slots := cs } : certcheck_mach.MState).ctx_slots = st1.ctx_slots := by
         rw [← hcs, hst_eq]
@@ -3746,7 +3755,7 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
     have hcr1 : certcheck_mach.cursor_region_of st1 b k w = ok certcheck_mach.RG_CURSOR := by
       unfold certcheck_mach.cursor_region_of at hcr ⊢
       simpa [hcs_eq] using hcr
-    have hmem2 : b ∈ st2.ctx_slots.val := by rw [hcs]; exact hmem
+    have hmem2 : b ∈ st2.ctx_slots.val := by rw [hst2A]; dsimp only; rw [hcs]; exact hmem
     have hblt : b.val < ar2.nodes.val.length := sia2.2.2.2.2 b hmem2
     exact M.cursorPost ar2 st1 E ρ φ coh' b k w hw hcr1 hmem2 hblt
 
