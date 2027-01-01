@@ -321,8 +321,8 @@ noncomputable def compactHopSync (runtime : Runtime World)
 theorem atSyncChainOf_compact_fwd
     {retained : Nat → Nat → Bool} {program : FullSsa.Program}
     (safe : RemovesOnlyChecks retained program)
-    {m pc : Nat} (h : BeamcProofs.Top.AtSyncChainOf ErasableCheck program m pc) :
-    BeamcProofs.Top.AtSyncChainOf ErasableCheck (compact retained program) m
+    {m pc : Nat} (h : BeamcProofs.Top.AtSyncChainOf LowerRtReductionTrace.ErasableCheck program m pc) :
+    BeamcProofs.Top.AtSyncChainOf LowerRtReductionTrace.ErasableCheck (compact retained program) m
       (Opt.FullPassSound.Compaction.position (retained m) pc) := by
   induction h with
   | @call pc blk hblk hc =>
@@ -364,13 +364,13 @@ theorem atSyncChainOf_compact_bwd
     {retained : Nat → Nat → Bool} {program : FullSsa.Program}
     (safe : RemovesOnlyChecks retained program)
     {m pc : Nat}
-    (h : BeamcProofs.Top.AtSyncChainOf ErasableCheck (compact retained program) m
+    (h : BeamcProofs.Top.AtSyncChainOf LowerRtReductionTrace.ErasableCheck (compact retained program) m
       (Opt.FullPassSound.Compaction.position (retained m) pc)) :
-    BeamcProofs.Top.AtSyncChainOf ErasableCheck program m pc := by
+    BeamcProofs.Top.AtSyncChainOf LowerRtReductionTrace.ErasableCheck program m pc := by
   have go : ∀ d pc, (program.blocks m).size - pc ≤ d →
-      BeamcProofs.Top.AtSyncChainOf ErasableCheck (compact retained program) m
+      BeamcProofs.Top.AtSyncChainOf LowerRtReductionTrace.ErasableCheck (compact retained program) m
         (Opt.FullPassSound.Compaction.position (retained m) pc) →
-      BeamcProofs.Top.AtSyncChainOf ErasableCheck program m pc := by
+      BeamcProofs.Top.AtSyncChainOf LowerRtReductionTrace.ErasableCheck program m pc := by
     intro d
     induction d with
     | zero =>
@@ -469,31 +469,31 @@ theorem compactHopSyncAt (runtime : Runtime World)
     ∃ low : BeamcProofs.Top.ResumableHopSync runtime commutes drainPrefix
         (FullSsa.step runtime target) (FullSsa.step runtime source) t s,
       ∀ {u v}, low.hop.sim.related u v →
-        BeamcProofs.Top.AtSyncChainOf ErasableCheck target u.currentModule u.frame.point.pc →
-        BeamcProofs.Top.AtSyncChainOf ErasableCheck source v.currentModule v.frame.point.pc := by
+        BeamcProofs.Top.AtSyncChainOf LowerRtReductionTrace.ErasableCheck target u.currentModule u.frame.point.pc →
+        BeamcProofs.Top.AtSyncChainOf LowerRtReductionTrace.ErasableCheck source v.currentModule v.frame.point.pc := by
   refine ⟨compactHopSync runtime sourceWait targetWait sourceSafe targetSafe code entry, ?_⟩
-  intro u v ⟨m, hmv, hum⟩ hu
+  intro u v ⟨⟨m, _, _⟩, hum, hmv, _⟩ hu
   have h1 := atSyncChainOf_compact_fwd targetSafe hu
   have hmod1 : u.currentModule = m.currentModule := by
-    have := congrArg (fun x : FullMachine.State World => x.frame.point.modAtom) hum
+    have := congrArg (fun x : FullMachine.State World => x.frame.point.modAtom) hum.2
     simpa [withBudget, layout, Opt.FullPassSound.PcLayout.state,
       Opt.FullPassSound.PcLayout.frame, Opt.FullPassSound.PcLayout.point,
       FullMachine.State.currentModule] using this.symm
   have hpc1 : Opt.FullPassSound.Compaction.position (targetKeep u.currentModule) u.frame.point.pc =
       m.frame.point.pc := by
-    have := congrArg (fun x : FullMachine.State World => x.frame.point.pc) hum
+    have := congrArg (fun x : FullMachine.State World => x.frame.point.pc) hum.2
     simpa [withBudget, layout, Opt.FullPassSound.PcLayout.state,
       Opt.FullPassSound.PcLayout.frame, Opt.FullPassSound.PcLayout.point,
       FullMachine.State.currentModule] using this.symm
   rw [code, hmod1, hpc1] at h1
   have hmod2 : m.currentModule = v.currentModule := by
-    have := congrArg (fun x : FullMachine.State World => x.frame.point.modAtom) hmv.1
+    have := congrArg (fun x : FullMachine.State World => x.frame.point.modAtom) hmv.2.1
     simpa [withBudget, layout, Opt.FullPassSound.PcLayout.state,
       Opt.FullPassSound.PcLayout.frame, Opt.FullPassSound.PcLayout.point,
       FullMachine.State.currentModule] using this
   have hpc2 : m.frame.point.pc =
       Opt.FullPassSound.Compaction.position (sourceKeep v.currentModule) v.frame.point.pc := by
-    have := congrArg (fun x : FullMachine.State World => x.frame.point.pc) hmv.1
+    have := congrArg (fun x : FullMachine.State World => x.frame.point.pc) hmv.2.1
     simpa [withBudget, layout, Opt.FullPassSound.PcLayout.state,
       Opt.FullPassSound.PcLayout.frame, Opt.FullPassSound.PcLayout.point,
       FullMachine.State.currentModule] using this
