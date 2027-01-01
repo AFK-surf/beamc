@@ -452,8 +452,8 @@ theorem isSyncCallSite_block_cases {code : FullSsa.Program} {s : FullMachine.Sta
     | control c =>
       cases c <;> simp at h
       · exact .inr (.inl ⟨_, _, _, _, rfl⟩)
-      · exact .inr (.inr (.inl ⟨_, _, _, _, rfl⟩))
       · exact .inr (.inr (.inr (.inl ⟨_, _, _, rfl⟩)))
+      · exact .inr (.inr (.inl ⟨_, _, _, _, rfl⟩))
     | ext e =>
       cases e <;> simp at h
       exact .inr (.inr (.inr (.inr ⟨_, _, rfl⟩)))
