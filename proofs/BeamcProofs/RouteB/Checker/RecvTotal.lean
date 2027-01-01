@@ -73,7 +73,7 @@ theorem rowSat_recvSt (ap : RetApart arch)
   have hview := heapView_recvSt (prog := prog) ap (s := s) (v := v) (mb := mb)
   unfold RowSat
   refine ⟨?_, hr, rfl, rfl, rfl, rfl, rfl, rfl, rfl, recvSt_reg ap.ctx, ?_, fun _ _ _ => .inl rfl,
-    fun _ _ _ _ => .inr (.inl rfl), ?_, s.proc.world, holds, ?_, ⟨rfl, .inl rfl, fun _ h => h⟩, ?_,
+    fun _ _ _ _ => .inr (.inl rfl), ?_, s.proc.world, holds, ?_, ⟨rfl, .inl rfl, fun h => h⟩, ?_,
     fun _ h => h, fun _ h => h, fun _ _ _ _ => .inl rfl, fun h => h.1, fun h => h, ?_⟩
   · rw [next]
     exact ⟨rfl, rfl, rfl, rfl, hsp⟩

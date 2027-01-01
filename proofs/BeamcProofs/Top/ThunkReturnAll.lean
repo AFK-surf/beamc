@@ -495,7 +495,7 @@ theorem ret_row {prog : Prog} {row : AbiRow}
         exact List.take_length
       · rw [hv]
         exact ⟨fun _ _ h => h, fun _ bs h => ⟨bs, h, List.prefix_refl _⟩, rfl⟩
-  · refine ⟨ms1.proc.world, holds, ?_, ⟨rfl, .inl rfl, fun _ h => h⟩, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · refine ⟨ms1.proc.world, holds, ?_, ⟨rfl, .inl rfl, fun h => h⟩, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
     · rw [if_pos ⟨hexh, hown⟩]
       refine ⟨[], none, quiet _ _, ?_, le_refl _, ?_, ?_⟩
       · change List.Forall₂ _ (ms1.proc.mailbox.drop ms1.proc.mailbox.length) _

@@ -43,8 +43,8 @@ def main():
         got = unjudged(old, new)
         assert got == ["RowSem.applyFun.5.event"], "%s: %s" % (name, got)
     # the only clause of a conjunct: its `.event` assertion goes, and the verdict is left over
-    peek = "tr = [] ∧ s'.proc.pendingExit = pend"
-    got = unjudged(peek, "s'.proc.pendingExit = pend")
+    peek = "tr = [] ∧ s'.proc.pendingExit = s.proc.pendingExit"
+    got = unjudged(peek, "s'.proc.pendingExit = s.proc.pendingExit")
     assert got == ["RowSem.recvPeek.4.event"], got
     # a clause that speaks of the world through an oracle's answer (`look`, `expired`)
     for old, new in (("later = [] ∧ w₁ = w ∧", "later = [] ∧"),

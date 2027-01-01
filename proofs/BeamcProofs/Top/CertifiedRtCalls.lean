@@ -355,8 +355,8 @@ theorem abiTable_recvWait {W : Type} {arch thunkOf unpack exportOf} {c : Callee}
   · cases k <;> cases h
   · cases h
 
-/-- **No call site of a certified x86-64 program has the row that may return with a fetched exit**
-(`RowSem.recvPeek`; half of the `noLook` premise of `machEvStep_unkilled`, `SCOPE-LANDING-PENDING`). -/
+/-- **No call site of a certified x86-64 program has `RowSem.recvPeek`** (no longer required by
+`landing_alive_x86` / `landing_alive_x86_cut` since `SCOPE-LANDING-PENDING (2)` closed). -/
 theorem certified_noPeek {W : Type} {prod : Production} {raw : List (Slice Std.U8)}
     {witness : witness.ProgramWitness} {st : Stages} {img : Image} {i : MachEvInst}
     (run : General.CertifiedRun prod raw .LinuxX86_64 witness st img)
@@ -365,8 +365,8 @@ theorem certified_noPeek {W : Type} {prod : Production} {raw : List (Slice Std.U
   fun h => noRt_of_ops inst.funcs (certified_no_recvPeek_op run) g k
     (called.trans (congrArg some (abiTable_recvPeek h)))
 
-/-- **Nor the row of a wait's poll** (`RowSem.recvWait`), which moves the world by a look (`Runtime.look`): no law says what a
-look does to a fetched exit. With `certified_noPeek` it is the `noLook` premise of `machEvStep_unkilled`. -/
+/-- **Nor the row of a wait's poll** (`RowSem.recvWait`; no longer required by `landing_alive_x86` /
+`landing_alive_x86_cut` since `Runtime.LookKeepsExit`, `SCOPE-LANDING-PENDING (2)`). -/
 theorem certified_noWait {W : Type} {prod : Production} {raw : List (Slice Std.U8)}
     {witness : witness.ProgramWitness} {st : Stages} {img : Image} {i : MachEvInst}
     (run : General.CertifiedRun prod raw .LinuxX86_64 witness st img)

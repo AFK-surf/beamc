@@ -126,7 +126,7 @@ theorem yield_arrive_rowSat {arch : Arch} {abi : Abi} {prog : Prog} {runtime : R
     refine ⟨by rw [hmail]; simp, fun i w v hi hv => ⟨w, ?_, hv⟩⟩
     rw [hmail, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hi).1]
     exact hi
-  refine ⟨s.proc.world, ⟨rfl, rfl⟩, ?_, ⟨rfl, Or.inl rfl, fun _ h => h⟩, id, fun _ => id, fun _ => id,
+  refine ⟨s.proc.world, ⟨rfl, rfl⟩, ?_, ⟨rfl, Or.inl rfl, fun h => h⟩, id, fun _ => id, fun _ => id,
     fun _ _ _ _ => Or.inl rfl, fun h => h.1, id, id⟩
   · rw [if_pos ⟨rfl, rfl⟩]
     refine ⟨_, _, .fetch hf (.done _), ?_, ?_, ?_, ?_⟩
@@ -152,13 +152,10 @@ theorem recvPeek_finds (arch : Arch) (abi : Abi) (prog : Prog) {s : MachEv.State
   refine ⟨{ s with
     m := { s.m with regs := Function.update s.m.regs arch.retReg nilW }
     proc := { s.proc with mbox := found.setPeeked found.peek } }, ?_, Function.update_self ..⟩
-  refine ⟨[(false, .nil)], none, [nilW], 8, ?_, rfl, .cons fullRepr_nil .nil, rfl, ?_, ?_, rfl, ?_⟩
+  refine ⟨[(false, .nil)], [nilW], 8, ?_, rfl, .cons fullRepr_nil .nil, rfl, rfl, fun _ => alive, rfl, ?_⟩
   · rw [world]
     exact .fetch (f := { messages := [(false, .nil)] }) (msgs := []) (exit := none) (w₁ := 8)
       ⟨rfl, rfl⟩ (.done 8)
-  · show s.proc.pendingExit = _
-    rw [alive]; rfl
-  · intro _; rw [alive]; rfl
   · refine (Function.update_self ..).trans ?_
     rw [empty]; rfl
 

@@ -1011,7 +1011,7 @@ theorem live_yield (lo : LiveObj obj xr) (prog : Prog) (tbl : AbiTable World)
       simp only [Arch.x86, List.mem_cons, List.not_mem_nil, or_false] at hr
       rcases hr with rfl | rfl | rfl <;> exact reg' _ (by decide) (by decide)
   · -- the scheduler yields (`[evYield]`), no signal arrives, the world is unchanged
-    refine ⟨ms1.proc.world, ⟨rfl, rfl⟩, ?_, ⟨rfl, .inl rfl, fun _ h => h⟩, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    refine ⟨ms1.proc.world, ⟨rfl, rfl⟩, ?_, ⟨rfl, .inl rfl, fun h => h⟩, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
     · rw [if_pos ⟨rfl, rfl⟩]
       refine ⟨[], none, Spec.Runtime.Fetches.done _, ?_, le_refl _, ?_, ?_⟩
       · change List.Forall₂ _ (ms1.proc.mailbox.drop ms1.proc.mailbox.length) _
@@ -1484,7 +1484,7 @@ theorem live_thunk (lo : LiveObj obj xr) (rt : LiveRt obj R) (prog : Prog) (tbl 
       simp only [Option.map_some, Option.some.injEq] at this
       exact this.symm
     have hgmi := live.2.1
-    refine ⟨ms1.proc.world, ⟨mfaMod (t.r 6), mfaFun (t.r 6), 1, ?_, ?_⟩, ?_, ⟨rfl, .inl rfl, fun _ h => h⟩, ?_, ?_, ?_,
+    refine ⟨ms1.proc.world, ⟨mfaMod (t.r 6), mfaFun (t.r 6), 1, ?_, ?_⟩, ?_, ⟨rfl, .inl rfl, fun h => h⟩, ?_, ?_, ?_,
       ?_, ?_, ?_, ?_⟩
     · change unpackMfa (ms1.m.regs 6) = _
       rw [← treg 6 (by decide) (by decide), unpackMfa_eq, hgmi.2.2]

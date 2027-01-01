@@ -786,7 +786,7 @@ theorem Related.rowSat (h : Related prog s) (hp : ProgOfImage Arch.x86 objS noLi
       · exact absurd h.regRoot hno
       · exact reg' _ (by decide) (by decide) (by decide) (by decide)
       · exact reg' _ (by decide) (by decide) (by decide) (by decide)
-  · refine ⟨s.proc.world, ⟨rfl, rfl, ?_⟩, ?_, ⟨rfl, .inl rfl, fun _ h => h⟩, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · refine ⟨s.proc.world, ⟨rfl, rfl, ?_⟩, ?_, ⟨rfl, .inl rfl, fun h => h⟩, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
     · -- room for the two words asked for
       show ((afterOf prog s).m.regs 13).toNat + 8 * (s.m.regs 6).toNat ≤ _
       rw [hT', cwH, h.limit, h.reg (by decide) (by decide)]
