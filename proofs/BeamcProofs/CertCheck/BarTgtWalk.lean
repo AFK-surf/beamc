@@ -205,6 +205,8 @@ theorem bar_lits_kept {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : ce
   rcases h with ⟨-, h⟩ | ⟨-, h⟩
   · peel_bind h as L
     peel_bind h as v13
+    peel_bind h as ⟨ar4, st4, ps4⟩
+    peel_bind h
     peel_bind h
     peel_bind h
     peel_bind h as b1 with hb1
@@ -544,7 +546,7 @@ theorem cPrem_of_parts {K : Nat → Prop} [DecidablePred K] {R R' : Reads} {Zn Z
             certcheck_mach.cursor_region_of { st1 with ctx_slots := cs } b k w = ok certcheck_mach.RG_CURSOR →
             (ρ b.val + k.bv).toNat + w.val ≤ 2 ^ 64 ∧ Zn'.cursor (ρ b.val + k.bv).toNat w.val))) :
     CPrem (Zn := Zn) (hv := hv) K R R' Zn' hv' ma vn pin fz lits ar seg st ps cur step ar2 st2 cur2 P P' mv := by
-  intro vals' ar1' res' terms' bp'
+  intro vals' ar1' res' terms' arB' stB' psMid' psAsp' bp' hpw0' hasp'
   have hdet : vals' = vals ∧ ar1' = ar1 ∧ res' = res ∧ terms' = terms := by
     obtain ⟨-, -, -, -, i, ss, nres, t0, hi, hss, hn, h0, hv, hl, ht⟩ := bp
     obtain ⟨-, -, -, -, i', ss', nres', t0', hi', hss', hn', h0', hv', hl', ht'⟩ := bp'
@@ -615,15 +617,15 @@ theorem written_result (R : Reads) {s : opt_verify.seg.Segment} {ar ar2 : Arena}
     (hr : RegHolds st2 r x.val) :
     ∃ bar, ps1.bars.val[ps.bars.val.length]? = some bar ∧ x ∈ bar.results.val := by
   obtain ⟨vals, ar1, res, terms, -, l1, hfin, hb⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish h
-  obtain ⟨st1, hfin, cs, rfl⟩ := hfin
+  obtain ⟨arB, st1, hfin, pB2, oB2, cs, ts, tg, sz, hst2A⟩ := hfin
   obtain ⟨stp, ws, c, arA, stA, stN, v, st3, run⟩ :=
     BeamcProofs.CertCheck.FinishBarrierRun.finish_barrier_spec1 hfin
       fun _ _ _ _ _ _ h => BeamcProofs.CertCheck.BarrierSorted.barrierGc_sorted R h ba.1
   have ba1 : Below (ar1, st) :=
     ⟨ba.1, fun r x h => lt_of_lt_of_le (ba.2.1 r x h) l1.1.length_le,
       ba.2.2.imp id fun hf => lt_of_lt_of_le hf l1.1.length_le⟩
-  have noB : ar2.overflow = false := fa2.2.2.1
-  have hrB : RegHolds st1 r x.val := hr
+  have noB : arB.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows ⟨pB2, oB2⟩ fa2.2.2.1
+  have hrB : RegHolds st1 r x.val := by simpa [RegHolds, hst2A] using hr
   obtain ⟨j, hj, -, hw⟩ := BeamcProofs.CertCheck.RetWord.written_old R run noB ba1 hold
     (lt_of_lt_of_le hx l1.1.length_le) hrB
   have wlen : ws.val.length = stp.writes.val.length := run.2.2.2.2.2.2.1
@@ -1350,6 +1352,7 @@ private theorem tgtEvent_barrier_ctx_eq {ar ar2 : Arena} {seg : opt_verify.seg.S
     obtain ⟨st1'', hrec, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     have heq_rec := record_ctx_slots_eq_of_false hn hrec
     rw [heq_rec] at h
+    obtain ⟨⟨ar4', st4', ps4'⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -1566,7 +1569,8 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
   have nfE : NodeFacts ar st (excVn psT ps' npin vn) :=
     ⟨nf.tagsIn, nf.sizesIn, nf.sizesPos, fun t v h1 h2 => nf.val t v h1 (excVn_term h2)⟩
   have l1 := bp.2.1
-  obtain ⟨g1, fa1, nn1, termsRes, hfz, resNodes⟩ := EventBarrier.barParts_grow gcG.2 bp fa2 valsVal
+  have faB : Facts arB := facts_back' (a := (arB, stB)) (b := (ar2, st2)) ⟨hpreB2, hovB2⟩ fa2
+  obtain ⟨g1, fa1, nn1, termsRes, hfz, resNodes⟩ := EventBarrier.barParts_grow gcG.2 bp faB valsVal
     fz0 (fzNew_of _ _ _ _ _ _)
   have noFresh : ResNamed ar psT ps' step → ∀ t ∈ (alloc.vec.Vec.deref terms).val,
       ¬ ∃ k, ar1.nodes.val[t.val]? = some (.Fresh k) := by
@@ -1830,10 +1834,10 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
         have hTnkEq0 : Tnk0 = stA0.terms := hTnk0 op' imm' args' ro (es0 ▸ hk) hcol'
         obtain ⟨ie0, ve0, -, -, estN0⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hne0
         obtain ⟨fg0, est30, -⟩ := wi0
-        have gA20 : BeamcProofs.CertCheck.AddSound.Grows arA0 ar2 := ⟨fg0.1, fg0.2.1⟩
+        have gA20 : BeamcProofs.CertCheck.AddSound.Grows arA0 ar2 := ⟨fg0.1.trans hpreB2, fun ho => hovB2 (fg0.2.1 ho)⟩
         have noA0 : arA0.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gA20 fa2.2.2.1
-        have hst2_tags : st2.tags = G0 := by rw [hcs0, est20, est30, estN0, hstA0]
-        have hst2_sizes : st2.sizes = Z0 := by rw [hcs0, est20, est30, estN0, hstA0]
+        have hst2_tags : stB.tags = G0 := by rw [hcs0, est20, est30, estN0, hstA0]
+        have hst2_sizes : stB.sizes = Z0 := by rw [hcs0, est20, est30, estN0, hstA0]
         have hMvB0 : ∀ m ∈ stB0'.moved.val, m.1.val ≤ stB0'.epoch.val := by
           rw [(TagsWalk.step_facts ch0.1).2.1, ch0.1.2.2.2.2.1,
             (TagsWalk.step_facts ss.1).2.1, ss.1.2.2.2.2.1]
@@ -1920,8 +1924,8 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
       · obtain ⟨-, -, ⟨Tnk0, -, hTnk0, hne0⟩, -, wi0, ⟨v10, -, est20⟩, -⟩ := run0
         obtain ⟨ie0, ve0, -, -, estN0⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hne0
         obtain ⟨fg0, est30, -⟩ := wi0
-        have heqT : st2.tags = st.tags := by rw [hcs0, est20, est30, estN0, hstA0]
-        have heqZ : st2.sizes = st.sizes := by rw [hcs0, est20, est30, estN0, hstA0]
+        have heqT : stB.tags = st.tags := by rw [hcs0, est20, est30, estN0, hstA0]
+        have heqZ : stB.sizes = st.sizes := by rw [hcs0, est20, est30, estN0, hstA0]
         exact nfE.keep ⟨fun e he => heqT ▸ he, fun e he => heqZ ▸ he⟩ pre2⟩
   · -- the collection
     intro stp' ws cc arA stA stN v st3 run op1 imm1 args1 roots1 sv hk1 hsv hgb
@@ -3804,7 +3808,7 @@ theorem barTgt_places_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bi
       · exact .inr (.inr (.inl h))) memNamed resTy (.inl noF) coh0.1 pf0 al0 vo coh M
   have hnnc : ¬ BeamcProofs.CertCheck.MovedWords.isNcBar ps' st2.epoch.val := by
     rintro ⟨_, b, hb, hbe, hbf⟩
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hwr⟩ := ht
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hwr⟩ := ht
     have hblt := walkRun_bars_lt (Reads.ofState σt.m) (fun _ h0 => by cases h0) hwr
       (.inl (BeamcProofs.RouteB.Checker.Walk.iter_running hi))
     have hss := BeamcProofs.CertCheck.CallMove.stop_sstep (Reads.ofState (seen X W ci σt y).m) hi
@@ -3835,7 +3839,7 @@ theorem barTgt_places_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bi
     · simp only [List.mem_singleton] at h2; subst h2
       rw [hbop, hcol] at hbf
       exact Bool.noConfusion (Result.ok_injective hbf)
-  exact ⟨Zn', fz, .inl ⟨h, hnnc⟩, M.zones⟩
+  exact ⟨Zn', fz, none, .inl ⟨h, hnnc⟩, M.zones⟩
 
 /-- **`BarTgt` at a call of an accepted path, from the machine's half** (BAR-TGT, the checker's half): the call
 returns in the places `Ret`. -/
