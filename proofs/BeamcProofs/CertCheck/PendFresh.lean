@@ -3379,9 +3379,6 @@ theorem apply_src_projs_noKid {x : Nat} {kf : U32}
       obtain ⟨rfl, rfl, rfl⟩ := e
       exact ⟨gr, hinv⟩
 
-/-- `NoKid x` and `¬ StateNodeF st x` are preserved along an entire `WalkRun` whose final arena
-does not overflow, given segment avoidance, state `Below`/`Sorted`/`csr_homes` along the walk, and
-that no barrier event processed along the run reads `x` from `bar_res`. -/
 /-- An accepted `tgt_event` on a `.Barrier` preserves `NoKid x` and `¬ StateNodeF st x`
 when `ps.bar_res` at `step` avoids `x` and the step's memory addresses/roots and `st.csr_homes` avoid `x`. -/
 theorem tgtEvent_barrier_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.GcGrows) {x : Nat} {kf : U32}
@@ -3865,6 +3862,9 @@ theorem iter_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.GcGrows) {x 
     simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
     exact absurd e.2.2.2.1.symm (hne_end _ _)
 
+/-- `NoKid x` and `¬ StateNodeF st x` are preserved along an entire `WalkRun` whose final arena
+does not overflow, given segment avoidance, state `Below`/`Sorted`/`csr_homes` along the walk, and
+that no barrier event processed along the run reads `x` from `bar_res`. -/
 theorem walkRun_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.GcGrows) {x : Nat} {kf : U32}
     {s : opt_verify.seg.Segment} {choices : Slice U32}
     {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P}
