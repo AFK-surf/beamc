@@ -1,0 +1,117 @@
+import BeamcProofs.RouteB.Checker.StubRunCut
+import BeamcProofs.RouteB.Checker.MacroWindowCut
+import BeamcProofs.Top.CutSelHop
+
+/-!
+# `RunFactsRel` of the followed CUT whole program (`Wall 1 A2`)
+
+Exact relational mirror of `CutSelHop.runFacts_followed`: combines `StubRunCut.macroFactsCut_run`,
+`MacroFactsCut.{macroStepsCut_of, resettlesCut_of}`, `MacroWindowCut.settles_of_cut`,
+`FollowCutRuns.runFactsRel_of_boundariesCut`, and `CutDead.not_dead` / `CutNoTrap.noTrap_reach`.
+-/
+
+namespace BeamcProofs.Top.CutSelHopSync
+
+open BeamcCore.CertCheck
+open BeamcCore.Opt BeamcCore.Mach BeamcCore.LowerRt
+open BeamcProofs.CertCheck.SegprodGcStub (GoesOnAt)
+open BeamcProofs.RouteB.Checker
+open BeamcProofs.RouteB.Checker.CutDead (LiveGuard)
+open BeamcProofs.RouteB.Checker.CutWhole
+open BeamcProofs.RouteB.Checker.CutWholeBoot (BootX)
+open BeamcProofs.RouteB.Checker.CutWholeBootRun (withProph)
+open BeamcProofs.RouteB.Checker.CutWholeRuns
+open BeamcProofs.RouteB.Checker.CutWholeSync (SafeFromWCut)
+open BeamcProofs.RouteB.Checker.FollowCut
+open BeamcProofs.RouteB.Checker.FollowCutRuns
+open BeamcProofs.RouteB.Checker.FollowRun (Boot selfProg selfRun)
+open BeamcProofs.RouteB.Checker.FollowStubCut
+open BeamcProofs.RouteB.Checker.MacroBounds
+open BeamcProofs.RouteB.Checker.MacroFactsCut
+open BeamcProofs.RouteB.Checker.MacroWindowCut
+open BeamcProofs.RouteB.Checker.StubInside (stubsOf_prog)
+open BeamcProofs.RouteB.Checker.StubRunCut
+open BeamcProofs.RouteB.Checker.WholeStep (ProgStat)
+open BeamcProofs.SsaSym (Sigs)
+open BeamcProofs.SsaSym.W (Reads)
+open BeamcProofs.Spec FullMachine
+open BeamcProofs.Sim BeamcProofs.Sim.MachEv BeamcProofs.Sim.MachRel
+open BeamcProofs.Top BeamcProofs.Top.CutSelHop
+
+variable {World : Type} {P : WProg World} {mabi : MachEv.Abi}
+  {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+  {s0 : MachEv.State World} {σ0 : FullMachine.State World}
+  {row : MachEv.AbiRow} {sigs : Sigs}
+
+/-- **`RunFactsRel` of the followed CUT whole program at a boot state**, from the guard at the
+reachable states and relational safety `safeCut`. -/
+theorem runFactsRel_followed_cut (R0 : Reads)
+    (S : ∀ cm ma pw, ProgStat (withProph P cm ma pw) mabi row sigs)
+    (ulens : ∀ L ∈ P.ulens, 0 < L) (hne : ∃ L, L ∈ P.ulens)
+    {cert : MachRel.Cert} (hX : BootX P mabi cert)
+    (hcert : ∀ g fc, cert.funcs g = some fc → g < P.nfun)
+    (b : Boot P mabi cert s0 σ0)
+    (O : RunsOweCut P mabi drainPrefix row σ0 s0)
+    (safeCut : ∀ τ : Traj (edgeW P mabi) s0,
+      SafeFromWCut (selfProg τ) mabi (selfRun τ) drainPrefix σ0)
+    (ap : RecvTotal.RetApart P.arch)
+    {guard : MachEv.State World → Prop}
+    (guarded : ∀ {n tr t}, RelSeg (edgeW P mabi) s0 n tr t → guard t)
+    (live : ∀ {t}, guard t → LiveGuard P.arch mabi P.prog P.tbl t) :
+    RunFactsRel (edgeW P mabi) (MachEv.Ends P.arch mabi P.prog P.tbl)
+      (lowCut P.runtime P.prog.f0Adm drainPrefix P.code)
+      (fun s last final => CutCompose.low P.runtime P.code s = .done last final)
+      (fun s => CutCompose.low P.runtime P.code s = .stuck)
+      guard (MidStop P.arch mabi P.prog P.tbl) s0 σ0 := by
+  have S0 : ProgStat P mabi row sigs := S P.cm P.ma P.pw
+  have at' := followedAt_all_cut R0 S ulens hne hX hcert b O safeCut
+  have M := macroFactsCut_run R0 S ulens hne hX hcert b O safeCut
+  have can : ∀ (τ : Traj (edgeW P mabi) s0) j, InLen τ.len j →
+      CanStep P.arch mabi P.prog P.tbl (τ.st j) :=
+    fun τ j hin => by
+      obtain ⟨tr, p⟩ := HeapRun.path_traj τ j hin
+      exact (live (guarded p)).canStep
+  have dead : ∀ {n tr t}, RelSeg (edgeW P mabi) s0 n tr t →
+      (¬ ∃ output t', edgeW P mabi t output t') →
+      (¬ ∃ output final, MachEv.Ends P.arch mabi P.prog P.tbl t output final) →
+      ¬ MidStop P.arch mabi P.prog P.tbl t →
+      ∃ k trace σ, RelSeg (lowCut P.runtime P.prog.f0Adm drainPrefix P.code) σ0 k trace σ ∧
+        CutCompose.low P.runtime P.code σ = .stuck := by
+    intro n tr t path noStep noEnd noStop
+    exfalso
+    obtain ⟨_, _, _, htbl⟩ := S0.tbl
+    have run0 : s0.outcome ≠ .fault := by
+      obtain ⟨_, _, _, _, init, -⟩ := b.boot
+      rw [init.2.2.2.1]
+      exact nofun
+    have nd := CutDead.not_dead (runtime := P.runtime) (abi := mabi) (prog := P.prog) ap run0
+      (fun k tr' t' p => by
+        rw [← htbl] at p ⊢
+        exact live (guarded p))
+      (fun k tr' t' p run => by
+        obtain ⟨τ, hl, rfl, -⟩ := exists_traj p
+        have hin : InLen τ.len k := fun m e => by rw [hl] at e; cases e; exact Nat.le_refl _
+        have hF := follow_all_cut R0 S ulens hne hX hcert b O safeCut τ
+        have hnt := BeamcProofs.RouteB.Checker.NoTrapRun.no_trap_run (b_zero_cut (at' τ))
+          (fun m hm hb => (atB_followed_cut hF (at' τ) S0.facts (len_of S0.trace)
+            (lastNoCall_of S0.trace) (fun _ _ _ _ h => by rw [S0.unw] at h; exact h)
+            hin run (owes_all_cut R0 S ulens hne hX hcert b O safeCut τ hin) m hm hb).imp_right
+            fun ⟨⟨_, _, _, hj, hf, hc, hp⟩, hn⟩ =>
+              ⟨BeamcProofs.RouteB.Checker.WalkPos.noTrap_of_prop hf hc hj hp, hn⟩)
+          (fun j hj hst => CutSelHop.noTrap_stub S0 τ
+            (fun i sb hi hat => falls_all_cut R0 S ulens hne hX hcert b O safeCut τ hi hat)
+            (hin.le hj) hst)
+          (fun j hj hw => BeamcProofs.RouteB.Checker.WalkPos.noTrap_window S0.prod (hin.le hj) hw)
+          k (Nat.le_refl _)
+        rw [← htbl]
+        exact hnt)
+      (by rw [← htbl]; exact path)
+    rw [← htbl] at nd
+    exact nd.elim noStep fun h => h.elim noEnd noStop
+  exact runFactsRel_of_boundariesCut
+    (fun τ => (follow_all_cut R0 S ulens hne hX hcert b O safeCut τ).boundaries)
+    (fun τ => macroStepsCut_of (M τ))
+    (resettlesCut_of M (settles_of_cut S0.prod at' can))
+    guarded dead
+
+end BeamcProofs.Top.CutSelHopSync
