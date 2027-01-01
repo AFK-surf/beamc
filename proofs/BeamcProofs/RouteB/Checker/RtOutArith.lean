@@ -370,17 +370,22 @@ theorem homes_ncbar (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {eC : Nat �
     (up : P.saved Arch.x86 s.func ≠ [] →
       s.entered = true ∧ pin.sp = s.m.regs Arch.x86.spReg + BitVec.ofNat 64 (P.frameSize s.func)) :
     ∀ r ∈ Arch.x86.csrs, homeCsr Arch.x86 P s r = eC r := by
-  obtain ⟨vals, ar1, res, terms, -, l1, -, hf, -⟩ := BeamcProofs.CertCheck.EventBarrier.barParts_of hte
+  obtain ⟨vals, ar1, res, terms, arB, stB, psMid, psAsp, ⟨-, l1, -, hf, -⟩, -, hasp⟩ :=
+    BeamcProofs.CertCheck.EventBarrier.barParts_of hte
+  obtain ⟨hpreB2, hovB2, -, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
   obtain ⟨st1, hf, cs, rfl⟩ := hf
   have g1 : BeamcProofs.CertCheck.Walk.Grow (ar, st) (ar1, st) := ⟨l1.1, l1.2.1⟩
   have g2 := BeamcProofs.CertCheck.CutWalk.finishBarrier_grow gcG.2 hf
-  have fa1 : Facts ar1 := BeamcProofs.CertCheck.Walk.facts_back' (a := (ar1, st)) (b := (ar2, st1)) g2 fa2
+  have gB2 : BeamcProofs.CertCheck.Walk.Grow (arB, stB) (ar2, st2) := ⟨hpreB2, hovB2⟩
+  have faB : Facts arB := BeamcProofs.CertCheck.Walk.facts_back' (a := (arB, stB)) (b := (ar2, st2)) gB2 fa2
+  have fa1 : Facts ar1 := BeamcProofs.CertCheck.Walk.facts_back' (a := (ar1, st)) (b := (arB, st1)) g2 faB
   have fa : Facts ar := BeamcProofs.CertCheck.Walk.facts_back' (a := (ar, st)) (b := (ar1, st)) g1 fa1
   have hP : BeamcProofs.CertCheck.Walk.FrameStable (CutEnvV X eC pin ma Zn npin y psT) :=
     BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _
   have c1 := stop_coh hP hi fa nnv coh
   have c2 := BeamcProofs.CertCheck.FinishBarrierWalk.cohAtP_grow_pin hP (Reads.ofState s.m) c1 g1 fa1
-    (nnv2.split (BeamcProofs.CertCheck.Coh.wArena_prefix g1.1) (BeamcProofs.CertCheck.Coh.wArena_prefix g2.1)).1
+    (nnv2.split (BeamcProofs.CertCheck.Coh.wArena_prefix g1.1)
+      ((BeamcProofs.CertCheck.Coh.wArena_prefix g2.1).trans (BeamcProofs.CertCheck.Coh.wArena_prefix gB2.1))).1
     (fun _ => none) (fun _ _ h => by cases h)
   have tab : BeamcProofs.CertCheck.CsrHomesAt.HomesTab X.abi.csr_slots.val (ar1, st) :=
     (BeamcProofs.CertCheck.CsrHomesAt.homesTab_step (BeamcProofs.RouteB.Checker.CallHomes.stop_step R0 ls hi)
@@ -2018,7 +2023,9 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
                 simp [h1, h2, h3, h4] at hnc')
             coh0.1 pf0 al0 (by rwa [pw1] at vo) coh hM
           have hfk : BeamcProofs.CertCheck.FactDefs.FactsKept st st2 := by
-            obtain ⟨vals, ar1, res, terms, bp⟩ := BeamcProofs.CertCheck.EventBarrier.barParts_of hte'
+            obtain ⟨vals, ar1, res, terms, arB, stB, psMid, psAsp, bp, -, hasp⟩ :=
+              BeamcProofs.CertCheck.EventBarrier.barParts_of hte'
+            obtain ⟨-, -, ⟨_, _, _, hst2A⟩, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
             obtain ⟨st1', hfin, cs', hcs'⟩ := bp.2.2.2.1
             obtain ⟨stp', ws, c0, arA, stA, stN, v0, st3, hs, hg, hst2, -, wi, ⟨v1, -, hst2_eq⟩, -⟩ :=
               BeamcProofs.CertCheck.FinishBarrier.finish_barrier_spec hfin

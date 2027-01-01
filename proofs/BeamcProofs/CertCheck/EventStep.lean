@@ -588,7 +588,9 @@ private theorem nodeFacts_of_tgtEvent_barrier (R : Reads) {ar ar2 : BeamcCore.Op
     (nf : BeamcProofs.CertCheck.FactDefs.NodeFacts ar st vn)
     (hno2 : ar2.overflow = false) :
     BeamcProofs.CertCheck.FactDefs.NodeFacts ar2 st2 vn := by
-  obtain ⟨vals, ar1, res, terms, -, l1, -, hf, -⟩ := BeamcProofs.CertCheck.EventBarrier.barParts_of h
+  obtain ⟨vals, ar1, res, terms, arB, stB, psMid, psAsp, ⟨-, l1, -, hf, -⟩, -, hasp⟩ :=
+    BeamcProofs.CertCheck.EventBarrier.barParts_of h
+  obtain ⟨hpreB2, hovB2, ⟨tsA, tgA, szA, hst2A⟩, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
   obtain ⟨st1, hf, cs, rfl⟩ := hf
   have pre1 : ar.nodes.val <+: ar1.nodes.val := l1.1
   have bm1 : BeamcProofs.CertCheck.SegStep.BelowM (ar1, st) := fun e he =>
@@ -1467,8 +1469,9 @@ theorem invBody_event_barrier (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryC
         (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps') →
       ∀ x w, fz x = some w → npin x = none ∨ ∃ r, RegHolds st2 r x := by
     intro h x w hf
-    obtain ⟨vals, ar1, res, terms, bp⟩ := BeamcProofs.CertCheck.EventBarrier.barParts_of hte
-    rcases (h vals ar1 res terms bp).2.1 x w hf with h1 | ⟨-, -, -, hnp, -⟩
+    obtain ⟨vals, ar1, res, terms, arB, stB, psMid, psAsp, bp, hpw0, hasp⟩ :=
+      BeamcProofs.CertCheck.EventBarrier.barParts_of hte
+    rcases (h vals ar1 res terms arB stB psMid psAsp bp hpw0 hasp).2.1 x w hf with h1 | ⟨-, -, -, hnp, -⟩
     · obtain ⟨-, -, -, -, _, _, _, -, -, -, -, -, -, -, -, -, -, pn, -⟩ := id coh'
       cases hp : npin x with
       | none => exact .inl rfl
@@ -1613,8 +1616,9 @@ theorem invBody_event_barrier (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryC
       | none => rw [hw]; exact moreC z w (by change npinM z = some w; rw [keepM z hz hnfY, hfzy, hw]; rfl)
       | some wf =>
         rcases prem with hc_prem | ⟨-, hold⟩
-        · obtain ⟨vals, ar1, res, terms, bp⟩ := BeamcProofs.CertCheck.EventBarrier.barParts_of hte
-          rcases (hc_prem.1 vals ar1 res terms bp).2.1 z wf hfzy with h1 | ⟨k, hk, -⟩
+        · obtain ⟨vals, ar1, res, terms, arB, stB, psMid, psAsp, bp, hpw0, hasp⟩ :=
+            BeamcProofs.CertCheck.EventBarrier.barParts_of hte
+          rcases (hc_prem.1 vals ar1 res terms arB stB psMid psAsp bp hpw0 hasp).2.1 z wf hfzy with h1 | ⟨k, hk, -⟩
           · obtain ⟨-, -, -, -, _, _, _, -, -, -, -, -, -, -, -, -, -, pn, -⟩ := id coh'
             have h2 := (pn z w hw).1
             simp only at h2

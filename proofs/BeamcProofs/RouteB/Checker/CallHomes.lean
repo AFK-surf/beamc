@@ -134,15 +134,20 @@ theorem homes_barrier (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {eC : Nat 
     (up : P.saved Arch.x86 s.func ≠ [] →
       s.entered = true ∧ pin.sp = s.m.regs Arch.x86.spReg + BitVec.ofNat 64 (P.frameSize s.func)) :
     ∀ r ∈ Arch.x86.csrs, homeCsr Arch.x86 P s r = eC r := by
-  obtain ⟨vals, ar1, res, terms, -, l1, -, ⟨st1, hf, -⟩, -⟩ := BeamcProofs.CertCheck.EventBarrier.barParts_of hte
+  obtain ⟨vals, ar1, res, terms, arB, stB, psMid, psAsp, ⟨-, l1, -, ⟨st1, hf, -⟩, -⟩, -, hasp⟩ :=
+    BeamcProofs.CertCheck.EventBarrier.barParts_of hte
+  obtain ⟨hpreB2, hovB2, -, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
   have g1 : BeamcProofs.CertCheck.Walk.Grow (ar, st) (ar1, st) := ⟨l1.1, l1.2.1⟩
   have g2 := finishBarrier_grow gcG.2 hf
-  have fa1 : Facts ar1 := facts_back' (a := (ar1, st)) (b := (ar2, st1)) g2 fa2
+  have gB2 : BeamcProofs.CertCheck.Walk.Grow (arB, stB) (ar2, st2) := ⟨hpreB2, hovB2⟩
+  have faB : Facts arB := facts_back' (a := (arB, stB)) (b := (ar2, st2)) gB2 fa2
+  have fa1 : Facts ar1 := facts_back' (a := (ar1, st)) (b := (arB, st1)) g2 faB
   have fa : Facts ar := facts_back' (a := (ar, st)) (b := (ar1, st)) g1 fa1
   have hP : FrameStable (CutEnvV X eC pin ma Zn npin y psT) := frameStable_walkEnvS _ _ _ _ _ _ _ _ _
   have c1 := stop_coh hP hi fa nnv coh
   have c2 := BeamcProofs.CertCheck.FinishBarrierWalk.cohAtP_grow_pin hP (Reads.ofState s.m) c1 g1 fa1
-    (nnv2.split (BeamcProofs.CertCheck.Coh.wArena_prefix g1.1) (BeamcProofs.CertCheck.Coh.wArena_prefix g2.1)).1
+    (nnv2.split (BeamcProofs.CertCheck.Coh.wArena_prefix g1.1)
+      ((BeamcProofs.CertCheck.Coh.wArena_prefix g2.1).trans (BeamcProofs.CertCheck.Coh.wArena_prefix gB2.1))).1
     (fun _ => none) (fun _ _ h => by cases h)
   have tab : HomesTab X.abi.csr_slots.val (ar1, st) :=
     (BeamcProofs.CertCheck.CsrHomesAt.homesTab_step (stop_step R0 ls hi)

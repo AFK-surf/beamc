@@ -1042,9 +1042,11 @@ theorem movedCross_bar (gcG : GcGrows) {X : CutCtx World} {eC eC' csr1 : Nat →
   have ss := BeamcProofs.CertCheck.CallMove.stop_sstep (Reads.ofState (seen X W ci σt y).m) hi
   have cs := stop_coh (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) hi fa nny coh
   -- the event's parts, and the collection's base
-  obtain ⟨vals, ar1, res, terms, bp⟩ := BeamcProofs.CertCheck.EventBarrier.barParts_of hte
-  have pB2 : ar2.nodes.val <+: ar2.nodes.val := List.prefix_refl _
-  have oB2 : ∀ _ : ar2.overflow = true, ar2.overflow = true := id
+  obtain ⟨vals, ar1, res, terms, arB, stB, psMid, psAsp, bp, -, hasp⟩ :=
+    BeamcProofs.CertCheck.EventBarrier.barParts_of hte
+  obtain ⟨hpreB2, hovB2, ⟨_, _, _, hst2A⟩, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
+  have pB2 : arB.nodes.val <+: ar2.nodes.val := hpreB2
+  have oB2 : ∀ _ : arB.overflow = true, ar2.overflow = true := hovB2
   obtain ⟨_, _, nres, _, -, -, -, -, -, hl, -⟩ := bp.2.2.2.2
   have g01 := tgt_event_loop1_grow (st := st) hl
   obtain ⟨st1_fb, hfin_fb, cs_fb, hcs_fb⟩ := bp.2.2.2.1
@@ -1258,7 +1260,9 @@ theorem movedCross_ncbar (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bi
     hpc hsg hi hte
   have ss := BeamcProofs.CertCheck.CallMove.stop_sstep (Reads.ofState (seen X W ci σt y).m) hi
   have cs := stop_coh (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) hi fa nny coh
-  obtain ⟨vals, ar1, res, terms, bp⟩ := BeamcProofs.CertCheck.EventBarrier.barParts_of hte
+  obtain ⟨vals, ar1, res, terms, arB, stB, psMid, psAsp, bp, -, hasp⟩ :=
+    BeamcProofs.CertCheck.EventBarrier.barParts_of hte
+  obtain ⟨hpreB2, hovB2, ⟨_, _, _, hst2A⟩, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
   obtain ⟨st1_fb, hfin_fb, cs_fb, hcs_fb⟩ := bp.2.2.2.1
   have same := barrier_stay (BeamcProofs.CertCheck.FinishBarrier.finish_barrier_spec hfin_fb
     (fun _ _ _ _ _ _ hg => BeamcProofs.CertCheck.BarrierSorted.barrierGc_sorted
@@ -1266,6 +1270,7 @@ theorem movedCross_ncbar (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bi
   have rec1 := (BeamcProofs.CertCheck.TagsWalk.step_facts ss.1).2
   have hep : st.epoch = y.2.1.epoch := ss.1.2.2.2.2.1
   have nxt : st2.epoch.val = y.2.1.epoch.val + 1 := by
+    rw [hst2A]; dsimp only
     rw [hcs_fb]
     exact (show st1_fb.epoch.val = st.epoch.val + 1 from
       BeamcProofs.CertCheck.WalkEpoch.finishBarrier_epoch (Reads.ofState σt.m) hfin_fb).trans (by rw [hep])

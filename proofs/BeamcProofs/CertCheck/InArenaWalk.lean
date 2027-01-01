@@ -299,10 +299,14 @@ theorem tgt_event_kept (R : Reads) {ar ar2 : Arena} {seg : opt_verify.seg.Segmen
     Kept hr ar2 st2 ∧ ∀ q ∈ ps1.src_proj_words.val, q.2.val < ar2.nodes.val.length := by
   cases ev with
   | Barrier step op imm args =>
-    obtain ⟨_, _, _, _, ⟨-, -, -, ⟨st1, hf, cs, rfl⟩, -⟩⟩ := BeamcProofs.CertCheck.EventBarrier.barParts_of h
+    obtain ⟨_, _, _, _, arB, stB, psMid, psAsp, ⟨-, -, -, ⟨st1, hf, cs, rfl⟩, -⟩, -, hasp⟩ :=
+      BeamcProofs.CertCheck.EventBarrier.barParts_of h
+    obtain ⟨-, -, ⟨_, _, _, hst2A⟩, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
     obtain ⟨h1, h2⟩ := finishBarrier_heapRegFrom R hf
     obtain ⟨sia, hpw2⟩ := BeamcProofs.CertCheck.BarrierInArena.inArena_event_pw R h k.1 hom rv no hMv hpwIn
-    refine ⟨⟨sia, h1, h2.trans k.2.2⟩, hpw2⟩
+    refine ⟨⟨sia, ?_, ?_⟩, hpw2⟩
+    · rw [hst2A]; exact h1
+    · rw [hst2A]; exact h2.trans k.2.2
   | Branch step cond taken =>
     unfold certcheck_mach.path_check.tgt_event at h
     simp only at h

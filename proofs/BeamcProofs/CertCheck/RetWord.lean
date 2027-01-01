@@ -358,15 +358,20 @@ theorem BarAt.one {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : Std
   have g1 : Grow (ar, st) (ar2, st2) :=
     tgt_event_grow (barGrows BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows) hte
   have no2 : ar2.overflow = false := fa.2.2.1
-  obtain ⟨vals, ar1, res, terms, ⟨hvals, l1, -, hfin, _, _, nres, _, _, -, -, -, -, hl, -⟩⟩ :=
+  obtain ⟨vals, ar1, res, terms, arB, stB, psMid, psAsp, ⟨hvals, l1, -, hfin, _, _, nres, _, _, -, -, -, -, hl, -⟩, -, hasp⟩ :=
     BeamcProofs.CertCheck.EventBarrier.barParts_of hte
+  obtain ⟨hpreB2, hovB2, ⟨_, _, _, hst2A⟩, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
   obtain ⟨st1, hfin, cs, rfl⟩ := hfin
   have hregsB : st1.regs = st1.regs := rfl
   obtain ⟨stp, ws, c, arA, stA, stN, vt, st3, run⟩ := finish_barrier_spec1 hfin
     (fun _ _ _ _ _ _ hg => BeamcProofs.CertCheck.BarrierSorted.barrierGc_sorted reads0 hg ba.1)
-  have gF : Grow (ar1, st) (ar2, st1) :=
+  have gF : Grow (ar1, st) (arB, st1) :=
     finishBarrier_grow BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows.2 hfin
-  have noB : ar2.overflow = false := no2
+  have gB2 : Grow (arB, stB) (ar2, st2) := ⟨hpreB2, hovB2⟩
+  have noB : arB.overflow = false := by
+    cases ho : arB.overflow with
+    | false => rfl
+    | true => rw [gB2.2 ho] at no2; cases no2
   have no1 : ar1.overflow = false := by
     cases ho : ar1.overflow with
     | false => rfl

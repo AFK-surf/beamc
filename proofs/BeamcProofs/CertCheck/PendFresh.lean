@@ -3211,11 +3211,14 @@ theorem tgtEvent_barrier_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.
     (h : certcheck_mach.path_check.tgt_event ar seg st ps cur (.Barrier step op imm args) =
       ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2)) :
     NoKid x ar2 ∧ ¬ StateNodeF st2 x := by
-  obtain ⟨vals, ar1, res, terms, hvals, hl1, htms_sub, hfb, -⟩ :=
+  obtain ⟨vals, ar1, res, terms, arB, stB, psMid, psAsp, ⟨hvals, hl1, htms_sub, hfb, -⟩, -, hasp⟩ :=
     BeamcProofs.CertCheck.EventBarrier.barParts_of h
+  obtain ⟨hpreB2, hovB2, ⟨_, _, _, hst2A⟩, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
   obtain ⟨st1, hfb, cs, rfl⟩ := hfb
-  have hfb_g : Grows ar1 ar2 := BeamcProofs.CertCheck.CutWalk.barGrows gcG _ _ _ _ _ _ _ _ _ _ hfb
-  have ho1 : ar1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows hfb_g ho2
+  have gB2 : Grows arB ar2 := ⟨hpreB2, hovB2⟩
+  have hfb_g : Grows ar1 arB := BeamcProofs.CertCheck.CutWalk.barGrows gcG _ _ _ _ _ _ _ _ _ _ hfb
+  have hoB : arB.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gB2 ho2
+  have ho1 : ar1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows hfb_g hoB
   have hfr1 : ar1.nodes.val[x]? = some (.Fresh kf) := prefix_getElem? hl1.1 hfr
   have hx_lt : x < ar.nodes.val.length := (List.getElem?_eq_some_iff.mp hfr).1
   have nk1 : NoKid x ar1 := by

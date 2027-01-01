@@ -363,8 +363,10 @@ theorem pendFree_barrier (R : Reads) {s : opt_verify.seg.Segment} {ar ar2 : Aren
     (ba : Below (ar, st)) {arH : Arena} (hom : HomesInv arH (ar, st)) (rv : ResVal ps ar) (dj : ResDisj ps)
     (sia : InArena (ar2, st2)) (pf : PendFree ps ps.lits (ar, st))
     (hMv : ∀ m ∈ st.moved.val, m.1.val ≤ st.epoch.val) : PendFree ps1 ps1.lits (ar2, st2) := by
-  obtain ⟨vals, ar1, res, terms, ⟨hv, l1, trm, hf, -⟩, hrm⟩ :=
+  obtain ⟨vals, ar1, res, terms, arB, stB, psMid, psAsp, ⟨hv, l1, trm, hf, -⟩, hpw0, hasp, hrm⟩ :=
     BeamcProofs.CertCheck.EventBarrier.barParts_of_remap h
+  obtain ⟨hpreB2, hovB2, -, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
+  have gB2 : Grows arB ar2 := ⟨hpreB2, hovB2⟩
   obtain ⟨hr, hb⟩ := BeamcProofs.CertCheck.EventBarrier.tgtEvent_barrier_ps h
   have hsub := BeamcProofs.CertCheck.WalkRecord.barrier_lits_sub R h
   -- this barrier is in the record
@@ -427,7 +429,7 @@ theorem pendFree_barrier (R : Reads) {s : opt_verify.seg.Segment} {ar ar2 : Aren
         · exact lt_of_lt_of_le (List.getElem?_eq_some_iff.mp hk).1 g01.1.length_le
         · exact lt_of_lt_of_le (List.getElem?_eq_some_iff.mp hj).1 g01.1.length_le
     · exact (hnew no1).2
-  have hltB : ar2.overflow = false → ∀ r x, RegHolds st1 r x → x < ar2.nodes.val.length := by
+  have hltB : arB.overflow = false → ∀ r x, RegHolds st1 r x → x < arB.nodes.val.length := by
     intro noB
     obtain ⟨-, hg', hst2', -, wi', ⟨v1', hv1', rfl⟩, wlen', wall', hl2', srtA', -⟩ := run
     rcases hst2' with ⟨_, _, _, hne_eq⟩
@@ -441,12 +443,12 @@ theorem pendFree_barrier (R : Reads) {s : opt_verify.seg.Segment} {ar ar2 : Aren
   obtain ⟨gA2, cv2⟩ := cov_finish run nm memA
     (fun r hr => (hres r (by rwa [BeamcProofs.Ssa.deref_val] at hr)).mono g1A)
     (fun t ht => trm t ht) g1A hltB
-  have hpwB : ∀ q ∈ ps1.src_proj_words.val, RL (fun i => ¬ Pend ps1 i) ar2 q.2.val := by
-    intro q hq
-    rw [hrm] at hq
-    exact ((pf.2.2 q hq).mono (grows_trans g01 (grows_trans g1A gA2))).monoL down
-  exact ⟨cv2, fun p hp =>
-    ((pf.2.1 p (hsub p hp)).mono (grows_trans g01 (grows_trans g1A gA2))).monoL down,
+  have ⟨cv3, hpw3⟩ := BeamcProofs.CertCheck.PendFreeStart.apply_src_projs_cov hasp cv2
+    (fun q hq => by rw [hpw0] at hq; cases hq)
+  have hpwB : ∀ q ∈ ps1.src_proj_words.val, RL (fun i => ¬ Pend ps1 i) ar2 q.2.val := fun q hq =>
+    hpw3 q (hrm ▸ hq)
+  exact ⟨cv3, fun p hp =>
+    ((pf.2.1 p (hsub p hp)).mono (grows_trans g01 (grows_trans g1A (grows_trans gA2 gB2)))).monoL down,
     hpwB⟩
 
 /-! ## On an accepted path -/

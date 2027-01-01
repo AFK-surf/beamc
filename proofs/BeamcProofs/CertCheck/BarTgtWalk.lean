@@ -1692,7 +1692,6 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
       have cg := BeamcProofs.CertCheck.FinishBarrierWalk.cohAtP_grow_pin hP R coh g1 fa1 nn1 fz0 hfz
       rwa [heq] at cg
   have pfd : PendFree psT ps'.lits (ar, st) := ⟨pf.1, fun p hp => pf.2.1 p (hsub p hp), by
-    obtain ⟨_, _, _, _, -, hrm⟩ := BeamcProofs.CertCheck.EventBarrier.barParts_of_remap hte
     intro q hq
     exact pf.2.2 q hq⟩
   obtain ⟨st1', hfin', cs', hcs'⟩ := bp.2.2.2.1
@@ -3823,8 +3822,11 @@ theorem barTgt_places_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bi
     rcases List.mem_append.mp hb with h1 | h2
     · have hlt' := hblt b h1
       have hsucc : st2.epoch.val = st.epoch.val + 1 := by
-        obtain ⟨vals, ar1, res, terms, bp⟩ := BeamcProofs.CertCheck.EventBarrier.barParts_of hte
+        obtain ⟨vals, ar1, res, terms, arB, stB, psMid, psAsp, bp, -, hasp⟩ :=
+          BeamcProofs.CertCheck.EventBarrier.barParts_of hte
+        obtain ⟨-, -, ⟨_, _, _, hst2A⟩, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
         obtain ⟨st1, hf, cs, hcs⟩ := bp.2.2.2.1
+        rw [hst2A]; dsimp only
         rw [hcs]; dsimp only
         exact BeamcProofs.CertCheck.WalkEpoch.finishBarrier_epoch (Reads.ofState σt.m) hf
       rw [hsucc, hep] at hbe
@@ -3872,9 +3874,11 @@ private theorem not_isNcBar_of_collects {X : CutCtx World} {pi ci : Usize} {ar0 
   rcases List.mem_append.mp hb with h1 | h2
   · have hlt' := hblt b h1
     have hsucc : st2.epoch.val = st.epoch.val + 1 := by
-      obtain ⟨vals, ar1, res, terms, bp⟩ := BeamcProofs.CertCheck.EventBarrier.barParts_of hte
+      obtain ⟨vals, ar1, res, terms, arB, stB, psMid, psAsp, bp, -, hasp⟩ :=
+        BeamcProofs.CertCheck.EventBarrier.barParts_of hte
+      obtain ⟨-, -, ⟨_, _, _, hst2A⟩, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
       obtain ⟨st1, hfin, cs, rfl⟩ := bp.2.2.2.1
-      dsimp only
+      rw [hst2A]; dsimp only
       exact BeamcProofs.CertCheck.WalkEpoch.finishBarrier_epoch (Reads.ofState σt.m) hfin
     rw [hsucc, hep] at hbe
     omega
