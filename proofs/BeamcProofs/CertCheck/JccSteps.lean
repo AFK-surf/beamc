@@ -603,13 +603,13 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
       rcases adds_push hp7 with ⟨hr2, rfl⟩ | ⟨val2, hr2, hv2, a7⟩
       · have hr2e : r2 = .Err mach_verify.segprod.ERR_SEGMENT_SIZE := by
           unfold mach_verify.segprod.push_step at hp7
+          dsimp only at hp7
           split at hp7
           · exact (Prod.mk.inj (Result.ok_injective hp7)).1.symm
           · obtain ⟨_, -, hp7⟩ := (bind_eq_ok _ _ _).mp hp7
             obtain ⟨_, -, hp7⟩ := (bind_eq_ok _ _ _).mp hp7
             exact absurd (Prod.mk.inj (Result.ok_injective hp7)).1.symm (hr2 _)
         subst hr2e
-        simp only [Std.bind_ok, uncurry_apply_pair] at h16
         rw [show core.result.Result.Insts.CoreOpsTry.branch
           (core.result.Result.Err mach_verify.segprod.ERR_SEGMENT_SIZE :
             core.result.Result U32 U16) =
