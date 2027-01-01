@@ -513,8 +513,10 @@ theorem cPrem_of_parts {K : Nat → Prop} [DecidablePred K] {R R' : Reads} {Zn Z
     {st : certcheck_mach.MState} {ps : certcheck_mach.path_check.P} {cur : certcheck_mach.Cursor} {step : U32}
     {ar2 : Arena} {st2 : certcheck_mach.MState} {cur2 : certcheck_mach.Cursor} {P P' : WEnv → Prop}
     {mv : Nat → Option (BitVec 64)}
-    {vals res terms : alloc.vec.Vec U32} {ar1 : Arena}
-    (bp : BarParts ar seg st ps cur step vals ar1 res terms ar2 st2 cur2)
+    {vals res terms : alloc.vec.Vec U32} {ar1 arB : Arena} {stB : certcheck_mach.MState}
+    {psMid psAsp : certcheck_mach.path_check.P}
+    (bp : BarParts ar seg st ps cur step vals ar1 res terms arB stB cur2)
+    (hasp : certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp))
     (h : (∀ t ∈ vals.val, (∃ k, ar.nodes.val[t.val]? = some (.Val k)) ∨
         ∃ k, ar.nodes.val[t.val]? = some (.Fresh k)) ∧
       (∀ x w, fz x = some w →
@@ -531,22 +533,25 @@ theorem cPrem_of_parts {K : Nat → Prop} [DecidablePred K] {R R' : Reads} {Zn Z
       (∀ stp, seg.steps.val[step.val]? = some stp → ∀ op imm args roots,
         stp.kind = .Barrier op imm args roots → certcheck_mach.barrier_collects op = ok true) ∧
       (∀ st1, certcheck_mach.finish_barrier ar1 seg st step (alloc.vec.Vec.deref res)
-        (alloc.vec.Vec.deref terms) cur = ok (true, ar2, st1, cur2) →
-        (∃ cs, st2 = { st1 with ctx_slots := cs }) →
+        (alloc.vec.Vec.deref terms) cur = ok (true, arB, st1, cur2) →
+        (∃ cs, stB = { st1 with ctx_slots := cs }) →
         BeamcProofs.CertCheck.FinishBarrierCollect.BarGcPrem Zn Zn' R R' hv hv' ma (fun x => (fz x).or (pin x)) vn lits
-          seg step ar1 st (alloc.vec.Vec.deref res) (alloc.vec.Vec.deref terms) ar2 st1 P P' mv ∧
+          seg step ar1 st (alloc.vec.Vec.deref res) (alloc.vec.Vec.deref terms) arB st1 P P' mv ∧
         BeamcProofs.CertCheck.FinishBarrierCollect.BarPendOK K R lits seg step ar1 st (alloc.vec.Vec.deref res)
-          (alloc.vec.Vec.deref terms) ar2 st1 ∧
-        (∀ cs, st2 = { st1 with ctx_slots := cs } →
-          ∀ E ρ φ, BeamcProofs.CertCheck.Coh.Coh Zn' R' ar2 st1 E ρ φ →
+          (alloc.vec.Vec.deref terms) arB st1 ∧
+        InArena (arB, stB) ∧
+        (∀ cs, stB = { st1 with ctx_slots := cs } →
+          ∀ E ρ φ, BeamcProofs.CertCheck.Coh.Coh Zn' R' arB st1 E ρ φ →
           ∀ (b : U32) (k : I64) (w : U8), 0 < w.val →
             certcheck_mach.cursor_region_of { st1 with ctx_slots := cs } b k w = ok certcheck_mach.RG_CURSOR →
             (ρ b.val + k.bv).toNat + w.val ≤ 2 ^ 64 ∧ Zn'.cursor (ρ b.val + k.bv).toNat w.val))) :
     CPrem (Zn := Zn) (hv := hv) K R R' Zn' hv' ma vn pin fz lits ar seg st ps cur step ar2 st2 cur2 P P' mv := by
   intro vals' ar1' res' terms' arB' stB' psMid' psAsp' bp' hpw0' hasp'
-  have hdet : vals' = vals ∧ ar1' = ar1 ∧ res' = res ∧ terms' = terms := by
-    obtain ⟨-, -, -, -, i, ss, nres, t0, hi, hss, hn, h0, hv, hl, ht⟩ := bp
-    obtain ⟨-, -, -, -, i', ss', nres', t0', hi', hss', hn', h0', hv', hl', ht'⟩ := bp'
+  obtain ⟨-, -, ⟨_, _, _, hst2A⟩, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
+  obtain ⟨-, -, ⟨_, _, _, hst2A'⟩, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp'
+  have hdet : vals' = vals ∧ ar1' = ar1 ∧ res' = res ∧ terms' = terms ∧ arB' = arB ∧ stB' = stB := by
+    obtain ⟨-, -, -, ⟨st1, hf, cs, rfl⟩, i, ss, nres, t0, hi, hss, hn, h0, hv, hl, ht⟩ := bp
+    obtain ⟨-, -, -, ⟨st1', hf', cs', rfl⟩, i', ss', nres', t0', hi', hss', hn', h0', hv', hl', ht'⟩ := bp'
     have ei : i' = i := Result.ok_injective (hi'.symm.trans hi)
     rw [ei] at hss'
     have es : ss' = ss := Result.ok_injective (hss'.symm.trans hss)
@@ -560,9 +565,17 @@ theorem cPrem_of_parts {K : Nat → Prop} [DecidablePred K] {R R' : Reads} {Zn Z
     simp only [Prod.mk.injEq] at el
     rw [el.1, el.2] at ht'
     have et : terms' = terms := Result.ok_injective (ht'.symm.trans ht)
-    exact ⟨ev, el.1, el.2, et⟩
-  obtain ⟨e1, e2, e3, e4⟩ := hdet
-  subst e1 e2 e3 e4
+    rw [el.1, el.2, et] at hf'
+    have ef := Result.ok_injective (hf'.symm.trans hf)
+    simp only [Prod.mk.injEq] at ef
+    have hcs_eq : cs' = cs := by
+      have h1 : st2.ctx_slots = cs := by rw [hst2A]
+      have h2 : st2.ctx_slots = cs' := by rw [hst2A']
+      exact h2.symm.trans h1
+    refine ⟨ev, el.1, el.2, et, ef.2.1, ?_⟩
+    rw [ef.2.2.1, hcs_eq]
+  obtain ⟨e1, e2, e3, e4, e5, e6⟩ := hdet
+  subst e1 e2 e3 e4 e5 e6
   exact h
 
 /-! ## The pending results -/
@@ -1782,7 +1795,7 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
           RegHolds st r.val w0.val)
     then some (R'.reg (Classical.choose h).val)
     else none
-  refine ⟨fz, mv, cPrem_of_parts (mv := mv) bp ⟨valsVal,
+  refine ⟨fz, mv, cPrem_of_parts (mv := mv) bp hasp ⟨valsVal,
     fun x w hx => by
       by_cases hmg : ∃ (flag flagReg : U32),
           MapGetFlag ar st psT step psT.lits npin flag ∧
