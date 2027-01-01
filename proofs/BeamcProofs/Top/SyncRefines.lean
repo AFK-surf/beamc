@@ -760,4 +760,41 @@ theorem relInfiniteRun_of_pos_chain {S : Type} {rel : S → Trace → S → Prop
   obtain ⟨ss, se, ⟨hs0, hstep⟩, hvis⟩ := flatten_relSegs s m y hseg (fun i => ⟨0, by simpa using hpos i⟩)
   exact ⟨ss, se, ⟨by rw [← h0]; exact hs0, hstep⟩, hvis⟩
 
+/-- Assemble a `NativeRefinesCut` directly from finite prefix/terminal realization (`RunFactsRel`
+shape), progress, and a per-infinite-run positive `RelSeg` chain (`CutSelHopSync.chain_of_boundariesCut`
+shape). Leaves `Top.NativeRefines` and `Stmt.endToEndStrict` untouched. -/
+theorem nativeRefinesCut_of_chain {St World : Type}
+    {edge : EventState St World → Trace → EventState St World → Prop}
+    {abi : EventABI St World} {native : EventState St World}
+    {srcEdge : State World → Trace → State World → Prop}
+    {srcEnds : State World → Trace → Final → Prop}
+    {srcBlock : State World → Trace → State World → Prop}
+    {start : State World}
+    (hpref : ∀ trace reached, EventPath edge native trace reached →
+      ∃ k events s', RelSeg srcEdge start k events s' ∧
+        (eraseInternalEvents trace <+: eraseInternalEvents events ∨
+         ∃ last final, srcEnds s' last final ∧
+           eraseInternalEvents trace <+: eraseInternalEvents (events ++ last)))
+    (hterm : ∀ trace reached last final, EventPath edge native trace reached →
+      EventFinal abi reached last final →
+      ∃ k before s' last', RelSeg srcEdge start k before s' ∧ srcEnds s' last' final ∧
+        eraseInternalEvents (before ++ last') = eraseInternalEvents (trace ++ last))
+    (hprog : ∀ trace reached, EventPath edge native trace reached →
+      (∃ events next, edge reached events next) ∨ (∃ last final, EventFinal abi reached last final) ∨
+        abi.failStopAt reached.cpu ∨ ∃ e, abi.envEndAt reached.cpu reached.world e)
+    (hdiv : ∀ states events, NativeInfiniteRun edge native states events →
+      ∃ (s : Nat → State World) (m : Nat → Nat) (y : Nat → Trace),
+        s 0 = start ∧ (∀ i, 0 < m i) ∧
+        (∀ i, RelSeg srcEdge (s i) (m i) (y i) (s (i + 1))) ∧
+        ∀ visible, Opt.FullPassSound.VisiblePrefix y visible ↔
+          Opt.FullPassSound.VisiblePrefix events visible) :
+    NativeRefinesCut edge abi native srcEdge srcEnds srcBlock start where
+  prefixes := hpref
+  terminal := hterm
+  progress := hprog
+  diverges states events run := by
+    obtain ⟨s, m, y, h0, hpos, hseg, hvis⟩ := hdiv states events run
+    obtain ⟨ss, se, hrun, hvis'⟩ := relInfiniteRun_of_pos_chain s m y h0 hpos hseg
+    exact .inl ⟨ss, se, hrun, fun visible => (hvis' visible).trans (hvis visible)⟩
+
 end BeamcProofs.Top
