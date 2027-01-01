@@ -325,12 +325,11 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                     rw [show UScalar.cast .Usize (Std.U32.ofNatCore (ss'.val - step.val) hlt_w) =
                         Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize from
                       UScalar.eq_of_val_eq (by
-                        simp only [UScalar.cast_val_mod_pow_of_inBounds_eq .Usize _ (by
-                          have := hlt_w; cases UScalarTy.Usize.numBits <;> omega), UScalar.val_ofNatCore])]
+                        rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; rfl)]
                     rw [show UScalar.cast .U32 (Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize) =
                         Std.U32.ofNatCore (ss'.val - step.val) hlt_w from
                       UScalar.eq_of_val_eq (by
-                        simp only [UScalar.cast_val_mod_pow_of_inBounds_eq .U32 _ (by omega), UScalar.val_ofNatCore])]
+                        rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; rfl)]
                     simp only [hlt_u, ↓reduceIte, hne_u, decide_false, bind_ok, hn32, hstep2, hstep3, hbi1]
                     rw [loop.eq_1]
                     unfold certcheck_mach.path_check.src_row_at_loop.body
@@ -372,8 +371,7 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                       rw [show UScalar.cast .Usize (Std.U32.ofNatCore (ss'.val - step.val) hlt_w) =
                           Std.Usize.ofNatCore (ss'.val - step.val) (by scalar_tac) from
                         UScalar.eq_of_val_eq (by
-                          simp only [UScalar.cast_val_mod_pow_of_inBounds_eq .Usize _ (by
-                            have := hlt_w; cases UScalarTy.Usize.numBits <;> omega), UScalar.val_ofNatCore])]
+                          rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; rfl)]
                       simp only [hlt_f', ↓reduceIte, bind_ok, hn32, hstep2, hstep3, hbi1]
                       unfold certcheck_mach.path_check.src_row_at_loop at hq
                       exact hq
