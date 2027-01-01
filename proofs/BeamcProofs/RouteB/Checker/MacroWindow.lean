@@ -425,12 +425,14 @@ theorem silent_off {s s' : MachEv.State World} {tr : Trace}
   | rtCall _ hc => rw [off] at hc; cases hc
   | _ => rfl
 
+set_option maxHeartbeats 800000 in
 /-- What the cold trampoline of a `resolver_handler_call_at` site contains:
-`l_rerr` (`Label`, `MovRI cret, imm_nv` with `imm_nv` sign-extending to `TERM_THE_NON_VALUE`, `Jmp l_chk`)
+`l_rerr` (`Label`, `MovRI cret, imm_nv` with `imm_nv` equal to `TERM_THE_NON_VALUE`, `Jmp l_chk`)
 followed by `Label l_chk` at `rpos + 4`, `CmpRI cret, imm_chk` at `rpos + 5`, and `Jcc Eq, h1` at `rpos + 6`. -/
 theorem resolver_tramp_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {rpos : Usize} (hrh : mach_verify.segprod.resolver_handler_call_at p mf rpos = ok true)
-    (hlp : BeamcProofs.CertCheck.SegprodTrace.LP mf p.label_pos) :
+    (hlp : BeamcProofs.CertCheck.SegprodTrace.LP mf p.label_pos)
+    (hbelow : BeamcProofs.CertCheck.SegprodTrace.LabelsBelow mf) :
     mf.ops.val[rpos.val + 1]? = some (.CmpRI p.ri.cret 0#i32) ∧
       ∃ l_rerr l_chk h1 lp_rerr imm_nv imm_chk,
         mf.ops.val[rpos.val + 2]? = some (.Jcc .Eq l_rerr) ∧
@@ -452,130 +454,126 @@ theorem resolver_tramp_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
       mf.ops.val[lp_rerr.val + 1]? = some (.MovRI p.ri.cret imm_nv) ∧
       imm_nv = BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE ∧
       mf.ops.val[lp_rerr.val + 2]? = some (.Jmp l_chk) := by
-  unfold mach_verify.segprod.resolver_handler_call_at at hrh
-  dsimp only at hrh
-  obtain ⟨i, -, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
-  split at hrh; · cases Result.ok_injective hrh
-  obtain ⟨_, -, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
-  obtain ⟨mo, -, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
-  obtain ⟨⟨p1, cmp0_ok⟩, hcmp0, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
-  obtain ⟨i3, hi3, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
-  obtain ⟨mo1, hmo1, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
-  obtain ⟨l_rerr', hl_rerr, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
-  obtain ⟨_, -, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
-  obtain ⟨mo2, hmo2, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
-  obtain ⟨⟨p2, call_ok⟩, hcall, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
-  obtain ⟨i5, hi5, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
-  obtain ⟨mo3, hmo3, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
-  obtain ⟨l_chk', hl_chk', hrh⟩ := (bind_eq_ok _ _ _).mp hrh
-  obtain ⟨_, -, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
-  obtain ⟨mo4, _, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
-  obtain ⟨⟨p3, cmp1_ok⟩, hcmp1', hrh⟩ := (bind_eq_ok _ _ _).mp hrh
-  obtain ⟨_, -, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
-  obtain ⟨_, -, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
-  obtain ⟨⟨_, tramp_ok⟩, htramp, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
-  obtain ⟨_, -, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
-  obtain ⟨_, -, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
-  obtain ⟨_, -, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
-  split at hrh; swap; · cases Result.ok_injective hrh
-  split at hrh; swap; · cases Result.ok_injective hrh
-  split at hrh; swap; · cases Result.ok_injective hrh
-  split at hrh; swap; · cases Result.ok_injective hrh
-  rename_i htrampt
-  have hmo1_eq : mo1 = .Jcc .Eq l_rerr := by
-    have hg := op_at hi3 hmo1
-    simp only [show (2#usize).val = 2 from rfl] at hg
-    rw [hj1] at hg; exact Option.some.inj hg.symm
-  have hlr_eq : l_rerr' = l_rerr := by subst hmo1_eq; exact (Result.ok_injective hl_rerr).symm
-  have hmo3_eq : mo3 = .Label l_chk := by
-    have hg := op_at hi5 hmo3
-    simp only [show (4#usize).val = 4 from rfl] at hg
-    rw [hlbl] at hg; exact Option.some.inj hg.symm
-  have hlc_eq : l_chk' = l_chk := by subst hmo3_eq; exact (Result.ok_injective hl_chk').symm
-  rw [hlr_eq, hlc_eq] at htramp
-  have hp1 : p1 = p := by
-    cases mo <;> simp only at hcmp0 <;> first | (cases Result.ok_injective hcmp0; rfl) | (
-      obtain ⟨_, _, hcmp0⟩ := (bind_eq_ok _ _ _).mp hcmp0
-      cases Result.ok_injective hcmp0; rfl)
-  have hp2 : p2 = p1 := by cases mo2 <;> cases Result.ok_injective hcall <;> rfl
-  have hp3 : p3 = p2 := by
-    cases mo4 <;> simp only at hcmp1' <;> first | (cases Result.ok_injective hcmp1'; rfl) | (
-      obtain ⟨_, _, hcmp1'⟩ := (bind_eq_ok _ _ _).mp hcmp1'
-      cases Result.ok_injective hcmp1'; rfl)
-  have hp3p : p3 = p := hp3.trans (hp2.trans hp1)
-  rw [hp3p] at htramp
-  have hteq : tramp_ok = true := by simpa using htrampt
-  rw [hteq] at htramp
-  split at htramp; swap; · cases Result.ok_injective htramp
-  split at htramp; swap; · cases Result.ok_injective htramp
-  obtain ⟨_, -, htramp⟩ := (bind_eq_ok _ _ _).mp htramp
-  obtain ⟨⟨_, b'⟩, hrb, htramp⟩ := (bind_eq_ok _ _ _).mp htramp
-  have hbt : b' = true := by simpa using (Prod.mk.inj (Result.ok_injective htramp)).2
-  rw [hbt] at hrb
-  split at hrb; swap; · cases Result.ok_injective hrb
-  obtain ⟨idx2, hidx2, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
-  obtain ⟨at0, hat0, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
-  have hi2v : idx2.val = l_rerr.val := by have := Result.ok_injective hidx2; subst this; simp
-  have hlp0 : p.label_pos.val[l_rerr.val]? = some at0 := by
-    rw [alloc.vec.Vec.index_slice_index] at hat0
-    obtain ⟨hlt, e⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hat0
-    rw [← hi2v]; change p.label_pos.slice.val[idx2.val]? = some at0
-    rw [List.getElem?_eq_getElem hlt, ← e]
-  have hlbl_rerr : mf.ops.val[at0.val]? = some (.Label l_rerr) := hlp _ _ hlp0
-  split at hrb; swap; · cases Result.ok_injective hrb
-  obtain ⟨i10, hi10, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
-  split at hrb; swap; · cases Result.ok_injective hrb
-  obtain ⟨i12, hi12, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
-  obtain ⟨mo6, hmo6, hrh_m⟩ := (bind_eq_ok _ _ _).mp hrb
-  obtain ⟨⟨_, mov_ok⟩, hmov, hrh_m⟩ := (bind_eq_ok _ _ _).mp hrh_m
-  obtain ⟨mo7, hmo7, hrh_m⟩ := (bind_eq_ok _ _ _).mp hrh_m
-  obtain ⟨jmp_ok, hjmp, hrh_m⟩ := (bind_eq_ok _ _ _).mp hrh_m
-  obtain ⟨b1, hb1, hrh_m⟩ := (bind_eq_ok _ _ _).mp hrh_m
-  have hb1t : b1 = true := by simpa using (Prod.mk.inj (Result.ok_injective hrh_m)).2
-  rw [hb1t] at hb1
-  have hmovt : mov_ok = true := by cases mov_ok <;> simp at hb1; rfl
-  have hjmpt : jmp_ok = true := by cases jmp_ok <;> simp [hmovt] at hb1; rfl
-  have hm6 := op_at hi12 hmo6
-  have hm7 := op_at hi10 hmo7
-  simp only [show (1#usize).val = 1 from rfl] at hm6
-  simp only [show (2#usize).val = 2 from rfl] at hm7
-  have hmo6_eq : ∃ imm_nv : U64, mo6 = .MovRI p.ri.cret imm_nv ∧
-      imm_nv = BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE := by
-    cases mo6 <;> simp only at hmov <;> first
-      | (cases Result.ok_injective hmov; simp at hmovt)
-      | (rename_i d imm_nv
-         obtain ⟨b2, hb2, hmov⟩ := (bind_eq_ok _ _ _).mp hmov
-         obtain ⟨b3, hb3, hmov⟩ := (bind_eq_ok _ _ _).mp hmov
-         have hdt : d = p.ri.cret ∧ b3 = true := by
-           have := Prod.mk.inj (Result.ok_injective hmov)
-           have h3 : b3 = true := by simpa [hmovt] using this.2
-           exact ⟨by
-             cases b2 with
-             | true =>
-               split at hb2
-               · rename_i hd; exact hd
-               · cases Result.ok_injective hb2
-             | false => simp [h3] at hb3, h3⟩
-         rw [hdt.1] at *
-         have h2 : b2 = true := by
-           cases b2 with
-           | true => rfl
-           | false => simp [hdt.2] at hb3
-         rw [h2] at hb2
-         have hce : imm_nv = BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE := by
-           simpa using Result.ok_injective hb2
-         exact ⟨imm_nv, rfl, hce⟩)
-  have hmo7_eq : mo7 = .Jmp l_chk := by
-    cases mo7 <;> simp only at hjmp <;> first
-      | (rename_i lc; have : lc = l_chk := by
-           have := Result.ok_injective hjmp
-           exact of_decide_eq_true (this.trans hjmpt)
-         rw [this])
-      | (cases Result.ok_injective hjmp; simp at hjmpt)
-  obtain ⟨imm_nv, rfl, himm_nv⟩ := hmo6_eq
-  rw [hmo7_eq] at hm7
-  exact ⟨at0, imm_nv, hlp0, hlbl_rerr, hm6, himm_nv, hm7⟩
-
+    unfold mach_verify.segprod.resolver_handler_call_at at hrh
+    dsimp only at hrh
+    obtain ⟨i, -, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
+    split at hrh; · cases Result.ok_injective hrh
+    obtain ⟨_, -, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
+    obtain ⟨mo, -, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
+    obtain ⟨⟨p1, cmp0_ok⟩, hcmp0, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
+    obtain ⟨i3, hi3, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
+    obtain ⟨mo1, hmo1, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
+    obtain ⟨l_rerr', hl_rerr, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
+    obtain ⟨_, -, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
+    obtain ⟨mo2, hmo2, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
+    obtain ⟨⟨p2, call_ok⟩, hcall, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
+    obtain ⟨i5, hi5, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
+    obtain ⟨mo3, hmo3, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
+    obtain ⟨l_chk', hl_chk', hrh⟩ := (bind_eq_ok _ _ _).mp hrh
+    obtain ⟨_, -, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
+    obtain ⟨mo4, _, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
+    obtain ⟨⟨p3, cmp1_ok⟩, hcmp1', hrh⟩ := (bind_eq_ok _ _ _).mp hrh
+    obtain ⟨_, -, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
+    obtain ⟨_, -, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
+    obtain ⟨⟨_, tramp_ok⟩, htramp, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
+    obtain ⟨_, -, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
+    obtain ⟨_, -, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
+    obtain ⟨_, -, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
+    split at hrh; swap; · cases Result.ok_injective hrh
+    split at hrh; swap; · cases Result.ok_injective hrh
+    split at hrh; swap; · cases Result.ok_injective hrh
+    split at hrh; swap; · cases Result.ok_injective hrh
+    rename_i htrampt
+    have hmo1_eq : mo1 = .Jcc .Eq l_rerr := by
+      have hg := op_at hi3 hmo1
+      simp only [show (2#usize).val = 2 from rfl] at hg
+      rw [hj1] at hg; exact Option.some.inj hg.symm
+    have hlr_eq : l_rerr' = l_rerr := by subst hmo1_eq; exact (Result.ok_injective hl_rerr).symm
+    have hmo3_eq : mo3 = .Label l_chk := by
+      have hg := op_at hi5 hmo3
+      simp only [show (4#usize).val = 4 from rfl] at hg
+      rw [hlbl] at hg; exact Option.some.inj hg.symm
+    have hlc_eq : l_chk' = l_chk := by subst hmo3_eq; exact (Result.ok_injective hl_chk').symm
+    rw [hlr_eq, hlc_eq] at htramp
+    have hp1 : p1 = p := by
+      cases mo <;> simp only at hcmp0 <;> first | (cases Result.ok_injective hcmp0; rfl) | (
+        obtain ⟨_, _, hcmp0⟩ := (bind_eq_ok _ _ _).mp hcmp0
+        cases Result.ok_injective hcmp0; rfl)
+    have hp2 : p2 = p1 := by cases mo2 <;> cases Result.ok_injective hcall <;> rfl
+    have hp3 : p3 = p2 := by
+      cases mo4 <;> simp only at hcmp1' <;> first | (cases Result.ok_injective hcmp1'; rfl) | (
+        obtain ⟨_, _, hcmp1'⟩ := (bind_eq_ok _ _ _).mp hcmp1'
+        cases Result.ok_injective hcmp1'; rfl)
+    have hp3p : p3 = p := hp3.trans (hp2.trans hp1)
+    rw [hp3p] at htramp
+    have hteq : tramp_ok = true := by simpa using htrampt
+    rw [hteq] at htramp
+    split at htramp; swap; · cases Result.ok_injective htramp
+    split at htramp; swap; · cases Result.ok_injective htramp
+    obtain ⟨_, -, htramp⟩ := (bind_eq_ok _ _ _).mp htramp
+    obtain ⟨⟨_, b'⟩, hrb, htramp⟩ := (bind_eq_ok _ _ _).mp htramp
+    have hbt : b' = true := by simpa using (Prod.mk.inj (Result.ok_injective htramp)).2
+    rw [hbt] at hrb
+    split at hrb; swap; · cases Result.ok_injective hrb
+    obtain ⟨idx2, hidx2, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
+    obtain ⟨at0, hat0, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
+    have hi2v : idx2.val = l_rerr.val := by have := Result.ok_injective hidx2; subst this; simp
+    have hlp0 : p.label_pos.val[l_rerr.val]? = some at0 := by
+      rw [alloc.vec.Vec.index_slice_index] at hat0
+      obtain ⟨hlt, e⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hat0
+      rw [← hi2v]; change p.label_pos.slice.val[idx2.val]? = some at0
+      rw [List.getElem?_eq_getElem hlt, ← e]
+    split at hrb; swap; · cases Result.ok_injective hrb
+    rename_i hnopos
+    have hlbl_rerr : mf.ops.val[at0.val]? = some (.Label l_rerr) := by
+      obtain ⟨l', hl', heq⟩ := hlp.2 l_rerr.val at0 hlp0 (by simpa [bne_iff_ne] using hnopos)
+      rcases heq with hl_eq | hlast
+      · have : l' = l_rerr := UScalar.eq_of_val_eq hl_eq
+        rwa [this] at hl'
+      · have hlt := hbelow at0.val l' hl'
+        have := hlp.1
+        omega
+    obtain ⟨i10, hi10, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
+    split at hrb; swap; · cases Result.ok_injective hrb
+    obtain ⟨i12, hi12, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
+    obtain ⟨mo6, hmo6, hrh_m⟩ := (bind_eq_ok _ _ _).mp hrb
+    obtain ⟨⟨_, mov_ok⟩, hmov, hrh_m⟩ := (bind_eq_ok _ _ _).mp hrh_m
+    obtain ⟨mo7, hmo7, hrh_m⟩ := (bind_eq_ok _ _ _).mp hrh_m
+    obtain ⟨jmp_ok, hjmp, hrh_m⟩ := (bind_eq_ok _ _ _).mp hrh_m
+    obtain ⟨b1, hb1, hrh_m⟩ := (bind_eq_ok _ _ _).mp hrh_m
+    have hb1t : b1 = true := by simpa using (Prod.mk.inj (Result.ok_injective hrh_m)).2
+    rw [hb1t] at hb1
+    have hmovt : mov_ok = true := by cases mov_ok <;> simp at hb1; rfl
+    have hjmpt : jmp_ok = true := by cases jmp_ok <;> simp [hmovt] at hb1; rfl
+    have hm6 := op_at hi12 hmo6
+    have hm7 := op_at hi10 hmo7
+    simp only [show (1#usize).val = 1 from rfl] at hm6
+    simp only [show (2#usize).val = 2 from rfl] at hm7
+    have hmo6_eq : ∃ imm_nv : U64, mo6 = .MovRI p.ri.cret imm_nv ∧
+        imm_nv = BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE := by
+      cases mo6 <;> simp only at hmov <;> first
+        | (cases Result.ok_injective hmov; simp at hmovt)
+        | (rename_i d imm_nv
+           obtain ⟨d', hd', hmov⟩ := (bind_eq_ok _ _ _).mp hmov
+           obtain ⟨_, _, hmov⟩ := (bind_eq_ok _ _ _).mp hmov
+           simp only [ok.injEq, Prod.mk.injEq] at hmov
+           have hd_eq : d = p.ri.cret := by
+             cases hmov.2
+             simp_all [decide_eq_true_eq]
+           have hce : imm_nv = BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE := by
+             cases hmov.2
+             simp_all [decide_eq_true_eq]
+           exact ⟨imm_nv, by rw [hd_eq], hce⟩)
+    have hmo7_eq : mo7 = .Jmp l_chk := by
+      cases mo7 <;> simp only at hjmp <;> first
+        | (rename_i lc; have : lc = l_chk := by
+             have := Result.ok_injective hjmp
+             exact of_decide_eq_true (this.trans hjmpt)
+           rw [this])
+        | (cases Result.ok_injective hjmp; simp at hjmpt)
+    obtain ⟨imm_nv, rfl, himm_nv⟩ := hmo6_eq
+    rw [hmo7_eq] at hm7
+    exact ⟨at0, imm_nv, hlp0, hlbl_rerr, hm6, himm_nv, hm7⟩
   obtain ⟨lp_rerr, imm_nv, hlp0, hlbl_rerr, hm6, himm_nv, hm7⟩ := htramp
   exact ⟨lp_rerr, imm_nv, imm_chk, hj1, hlp0, hlbl_rerr, hm6, himm_nv, hm7, hlbl, hcmp1_s, himm_chk, hj2⟩
 
@@ -660,7 +658,7 @@ theorem handler_state (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : N
   subst hmf
   obtain ⟨hcmp0, l_rerr, l_chk, h1, lp_rerr, imm_nv, imm_chk,
     hj1, hlp_rerr, hlbl_rerr, hmov, himm_nv, hjmp, hlbl_chk, hcmp1, himm_chk, hj2⟩ :=
-    resolver_tramp_spec hshape hlp
+    resolver_tramp_spec hshape hlp hbelow
   have at_ : ∀ m, P.prog.opAt (τ.st i).func m = (P.W (τ.st i).func).mf.ops.val[m]? := by
     intro m; simp [MachEv.Prog.opAt, hops]
   have hnv_bv : imm_nv.bv = BeamcProofs.Sim.MachEv.theNonValue := by
@@ -668,10 +666,11 @@ theorem handler_state (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : N
     unfold BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE BeamcProofs.Sim.MachEv.theNonValue
     decide
   have hchk_bv : imm_chk.bv.signExtend 64 = BeamcProofs.Sim.MachEv.theNonValue := by
-    have : BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE.bv = BeamcProofs.Sim.MachEv.theNonValue := by
-      unfold BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE BeamcProofs.Sim.MachEv.theNonValue; decide
-    rw [← this, ← himm_chk]
-    rfl
+    have h1 := BeamcProofs.CertCheck.SegprodSound.imm_cast_bv (off := imm_chk) rfl rfl
+    rw [himm_chk] at h1
+    rw [← h1]
+    unfold BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE BeamcProofs.Sim.MachEv.theNonValue
+    decide
   have ho1 : P.prog.opAt (τ.st (i + 1)).func (τ.st (i + 1)).m.pc =
       some (.CmpRI (P.W (τ.st i).func).p0.ri.cret 0#i32) := by
     rw [hfn1, hpc1, at_, hq]; exact hcmp0
@@ -710,7 +709,7 @@ theorem handler_state (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : N
     exact ⟨by rw [e4, e3, e2]; exact hrun1, by simp [MachEv.AbiTable.calleeAt, ho4], fun h => by omega⟩
   have e5 := local_step_movRI (by rw [f4]; exact hops) ho4 (τ.step (i + 4) (hin.le (by omega)))
   have f5 : (τ.st (i + 5)).func = (τ.st i).func := by rw [e5]; exact f4
-  have p5 : (τ.st (i + 5)).m.pc = lp_rerr.val + 2 := by rw [e5]; simp [MState.adv, p4]
+  have p5 : (τ.st (i + 5)).m.pc = lp_rerr.val + 2 := by rw [e5]; simp [MState.adv]; omega
   have hret5 : (τ.st (i + 5)).m.regs P.arch.retReg = BeamcProofs.Sim.MachEv.theNonValue := by
     rw [e5]; simp [MState.adv, MState.set, hP.cret, hnv_bv]
   have ho5 : P.prog.opAt (τ.st (i + 5)).func (τ.st (i + 5)).m.pc = some (.Jmp l_chk) := by
