@@ -182,6 +182,7 @@ private theorem u32_sat_add_val' (x y : Std.U32) :
 /-- If `src_row_at f pc ss0 = ok (some (b0, k0, false))` and `ss' ≥ ss0` lies within the same
 block's non-failure range (`ss' < step + n` and `ss' ≠ fr`), then
 `src_row_at f pc ss' = ok (some (b0, k0 + (ss' - ss0), false))`. -/
+set_option maxHeartbeats 400000 in
 theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
     {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {ss0 ss' : Std.U32}
     {b0 k0 : Std.Usize}
@@ -329,6 +330,11 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                         rw [lift]; congr 1; exact UScalar.eq_of_val_eq (by
                           rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; rfl)]
                       rw [bind_ok, if_pos hlt_u]
+                      rw [show lift (UScalar.cast .Usize (Std.U32.ofNatCore (ss'.val - step.val) hlt_w)) =
+                          ok (Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize) from by
+                        rw [lift]; congr 1; exact UScalar.eq_of_val_eq (by
+                          rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; rfl)]
+                      rw [bind_ok]
                       rw [show lift (UScalar.cast .U32 (Std.Usize.ofNatCore (ss'.val - step.val) hlt_usize)) =
                           ok (Std.U32.ofNatCore (ss'.val - step.val) hlt_w) from by
                         rw [lift]; congr 1; exact UScalar.eq_of_val_eq (by
@@ -379,7 +385,13 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                         dsimp only
                         rw [if_neg hb1lt_n, if_neg harm_n, hsb, bind_ok, harm, bind_ok, hfr, bind_ok,
                           hn, bind_ok, if_pos hge', hw', bind_ok]
-                        have hlt_u' : ss'.val - step.val < 2 ^ UScalarTy.Usize.numBits := by scalar_tac
+                        have hlt_u' : ss'.val - step.val < 2 ^ UScalarTy.Usize.numBits := by
+                          have h := ss'.hBounds; change ss'.val < 2 ^ 32 at h
+                          have hnb := System.Platform.numBits_eq
+                          change ss'.val - step.val < 2 ^ UScalarTy.Usize.numBits
+                          have : 32 ≤ UScalarTy.Usize.numBits := by
+                            rcases hnb with e | e <;> simp [UScalarTy.Usize.numBits, e]
+                          exact Nat.lt_of_lt_of_le (by omega) (Nat.pow_le_pow_right (by decide) this)
                         rw [show lift (UScalar.cast .Usize (Std.U32.ofNatCore (ss'.val - step.val) hlt_w)) =
                             ok (Std.Usize.ofNatCore (ss'.val - step.val) hlt_u') from by
                           rw [lift]; congr 1; exact UScalar.eq_of_val_eq (by
