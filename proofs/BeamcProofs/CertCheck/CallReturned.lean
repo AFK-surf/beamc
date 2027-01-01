@@ -2337,7 +2337,22 @@ theorem srcPart_barrier_post_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World
       obtain ⟨_, _, htrue⟩ := src_row_at_left cnt hiw (by rw [hbw]; exact h2.hsb) harm hfr
         (by simpa using r1) (List.getElem?_eq_some_iff.mp hins).1 hfr_ne hfr_eq hrow_z
       cases htrue
-  have core : ∀ land,
+  have core : ∀ (land : ∀ (Es : Env) (b' : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) (z : BState)
+      (σ1' : State World) (tr1 : BeamcProofs.Spec.Trace),
+      ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ1' →
+      BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr1 = [] →
+      SrcAtPos X.linked X.runtime X.code X.f X.base X.m X.entry Es b' z.2.2.2.1.val z.1 z.2.1 σ1' →
+      X.f.blocks.val[b']? = some sb → z.2.1.next_pair.val = psT.bars.val.length →
+      b' = b0.val → z.2.2.2.1.val = k0.val →
+      ∀ ins key, sb.instrs.val[z.2.2.2.1.val]? = some ins →
+        certcheck_mach.path_check.barrier_key ins = ok (some key) →
+        BeamcProofs.SsaSym.Ext.addSub ins = false →
+        (SrcRet X.runtime X.code X.entry ins σ1' σ' ∧
+          (∀ d r, verifierDestinations ins = [d] →
+            (∃ bar, ps'.bars.val[psT.bars.val.length]? = some bar ∧ bar.results.val = [r]) →
+            Pend psT r.val → ¬ Pend ps' r.val → ValAt ar r.val d.val →
+            (pwOf X RR H ci pi ar0 w0).val d.val = σ'.frame.regs (slot X.entry d))) ∨
+          ExcRet X psT ps' ar (pwOf X RR H ci pi ar0 w0) ins σ1' σ'),
       SrcPart X c σ' pi ci ar0 w0 ps' (excVn psT ps' npin vn) (pwOf X RR H ci pi ar0 w0) st2.epoch.val
           (LeftWord (H (i + 1)) (barPin ps' npin fz st2 (RR ar0 w0 (i + 1)))) ∧
       ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
