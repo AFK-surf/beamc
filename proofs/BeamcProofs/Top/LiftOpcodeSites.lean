@@ -337,8 +337,7 @@ theorem binary_lowered {ctx : Frontend.Context} {pc : Nat} {ins : beam.BeamInstr
 /-! ## The families from their opcodes -/
 
 /-- **A reachable instruction of a `PlacedFamily` is placed, or is a later piece of a `bs_match`** (then it is in
-`binary`). -/
-/-- `placed_or_piece` generalized to `LiftCleanEntry.ReachableDrain` + `sourceStep s ≠ .stuck`. -/
+`binary`), generalized to `LiftCleanEntry.ReachableDrain` + `sourceStep s ≠ .stuck`. -/
 theorem placed_or_piece_drain {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core]
     {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     {entry s t : State World} {instruction : LiftGuard.SourceInstruction}
