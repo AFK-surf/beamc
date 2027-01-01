@@ -903,14 +903,19 @@ theorem tgt_event_facts (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt
           simp only [Prod.mk.injEq] at e
           obtain ⟨-, rfl, rfl, -, -⟩ := e
           exact ⟨rfl, rfl⟩
-      have ⟨_, htr, hpw⟩ := hstep ar3 _ _ ⟨psAsp, by rwa [ear, est] at hasp⟩
-      have htf := apply_src_projs_tags hasp htr hpw (by rw [ear]; exact no)
+      have hsp' : ∀ arB stB psB,
+          (∃ psA, certcheck_mach.path_check.apply_src_projs arB stB psB step = ok (ar2, st2, psA)) →
+          (∀ m ∈ stB.moved.val, m.2.2.val < arB.nodes.val.length) ∧
+          (∀ t ∈ stB.terms.val, t.val < arB.nodes.val.length) ∧
+          (∀ p ∈ psB.src_proj_words.val, p.2.val < arB.nodes.val.length) := hstep
+      have ⟨_, htr, hpw⟩ := hsp' ar3 _ _ ⟨psAsp, ear ▸ est ▸ hasp⟩
+      have htf := apply_src_projs_tags hasp htr hpw (ear ▸ no)
       intro e he
-      rcases htf e (by rw [est]; exact he) with h1 | h1
+      rcases htf e (est ▸ he) with h1 | h1
       · rcases (finishBarrier_facts R hf).1 e (by simpa using h1) with h2 | ⟨ep', w', hm⟩
         · exact .inl h2
         · exact .inr fun _ => hmv (ep', w', e.1) (by rw [← est, hst2A]; simpa using hm)
-      · exact .inr fun wf => by rw [← ear]; exact h1 (by rw [ear]; exact wf)
+      · exact .inr fun wf => ear ▸ h1 (ear ▸ wf)
     · ok_inj h
       exact absurd h.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])
   | Branch step cond taken =>
