@@ -170,8 +170,10 @@ theorem arr_jmp {P : WProg World} {st : Nat → MachEv.State World} {i : Nat} {l
       obtain rfl : op = .Jmp l := Option.some.inj (ho.symm.trans hop)
       simp [EndOp] at he
     · obtain rfl : i' = i := by omega
-      cases Option.some.inj (ho.symm.trans hop)
-  · rintro ⟨-, -, i', h, ⟨_, _, _, _, _, _, _, ho, -⟩, -⟩
+      rw [hop] at ho
+      cases ho
+  · rintro ⟨-, -, i', h, hhj, -⟩
+    obtain ⟨_, _, _, -, -, -, -, ho, -⟩ := hhj
     obtain rfl : i' = i := by omega
     rw [hop] at ho
     exact absurd ho (by simp)
