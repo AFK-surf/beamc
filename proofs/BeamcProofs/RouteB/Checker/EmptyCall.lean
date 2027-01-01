@@ -180,6 +180,10 @@ theorem resume_pos (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (tr : P.Trac
     R.Trav g c k0 ch.length (kr, 0) ∧
       EmptyPos (P.X g) (P.W g) R.Cut c (shiftCh ch (fun _ => 0)) ch.length (kr, 0) := by
   refine ⟨⟨?_, trav.2.1, by rw [hU]; exact np⟩, emptyPos_resume tr h segs T sf _ kr ?_⟩
+  · have h1 := atrav_resume R trav.1 ret (notCut_returns nr hC ret (not_inProp_of np))
+    obtain ⟨-, p, -, i, -, rfl, -⟩ := resume_path h
+    rw [chOf_length] at h1 ⊢
+    exact h1
   · intro hc2
     rw [hC] at hc2
     have h2 : 2 = arr P R.T.st kr := hc2.2
@@ -187,18 +191,15 @@ theorem resume_pos (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (tr : P.Trac
     split at h2
     · rename_i hcl
       obtain ⟨i', h', ⟨⟨_, _, hop'⟩, -⟩, -⟩ := hcl.2.2
-      have := congrArg (fun _ => h') rfl
-      -- `atEnd` at `i` is not a `Jcc`
-      have hkr_eq : i' = i := by omega
-      subst hkr_eq
-      obtain ⟨op, hop, hend⟩ := atEnd
+      obtain ⟨-, -, -, hd, ⟨kc, hk, hlt, -, deep⟩, hlen⟩ := ret
+      have hf : (R.T.st (i' + 1)).frames.length < (R.T.st i').frames.length := by
+        rw [← h', hd]; exact deep i' (by omega) (by omega)
+      have hs : MachEvStep P.arch mabi P.prog P.tbl P.runtime (R.T.st i') (R.T.ev i') (R.T.st (i' + 1)) :=
+        R.T.step i' (hlen i' (by omega))
+      obtain ⟨op, hop, hend⟩ := atEnd_of_pop nr hs hf
       rw [hop] at hop'; cases hop'
       simp [EndOp] at hend
     · split at h2 <;> omega
-  have h1 := atrav_resume R trav.1 ret (notCut_returns nr hC ret (not_inProp_of np))
-  obtain ⟨-, p, -, i, -, rfl, -⟩ := resume_path h
-  rw [chOf_length] at h1 ⊢
-  exact h1
 
 /-- **The position after a runtime call that returned** (`StepW`'s `.rtcall`), from what `EmptyWire.plain_next` gives at
 the step. -/
@@ -314,6 +315,10 @@ theorem cutAt_entered {st : Nat → MachEv.State World} {i : Nat} {tr : Trace}
   · exact (arr_enter hnb (fun h => hw h.1) (hlt hc)).symm
   · unfold arr
     rw [if_neg, if_neg]
+    · rintro ⟨-, -, i', h, ⟨⟨_, _, ho⟩, -⟩, -⟩
+      obtain rfl : i' = i := by omega
+      rw [ht] at ho
+      cases ho
     · rintro ⟨-, -, h | h | ⟨i', h, -, -, hf, -⟩ | ⟨i', h, -, hl⟩ | ⟨i', h, hj, -⟩⟩
       · exact hnb h
       · exact hw h.1
@@ -325,9 +330,5 @@ theorem cutAt_entered {st : Nat → MachEv.State World} {i : Nat} {tr : Trace}
         obtain ⟨l', hh, -⟩ := hj
         rw [ht] at hh
         cases hh
-    · rintro ⟨-, -, i', h, ⟨⟨_, _, ho⟩, -⟩, -⟩
-      obtain rfl : i' = i := by omega
-      rw [ht] at ho
-      cases ho
 
 end BeamcProofs.RouteB.Checker.EmptyCall
