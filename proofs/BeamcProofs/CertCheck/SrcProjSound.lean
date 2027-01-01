@@ -343,9 +343,9 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
             · ok_inj hsm; rw [← hsm.2.1]; exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho
             · split at hsm
               · ok_inj hsm; rw [← hsm.2.1]; exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho
-              · rename_i hnf
-                have hleft : left = false := by cases left with | false => rfl | true => exact absurd rfl hnf
-                subst hleft
+              rename_i hnf
+              have hleft : left = false := by cases left with | false => rfl | true => exact absurd rfl hnf
+              subst hleft
               peel_bind hsm as sb with hsb
               peel_bind hsm as ins with hins
               peel_bind hsm as mp with hmatch
@@ -461,9 +461,9 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
             · rename_i hoh1_t; exact absurd ha1 (hoh1_ne hoh1_t)
             · split at hsm
               · ok_inj hsm; rw [← hsm.2.2.2] at hop2; cases hop2
-              · rename_i hnf
-                have hleft : left = false := by cases left with | false => rfl | true => exact absurd rfl hnf
-                subst hleft
+              rename_i hnf
+              have hleft : left = false := by cases left with | false => rfl | true => exact absurd rfl hnf
+              subst hleft
               peel_bind hsm as sb with hsb
               peel_bind hsm as ins with hins
               peel_bind hsm as mp with hmatch
@@ -851,9 +851,9 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
             · split at hsm
               · ok_inj hsm; rw [← hsm.2.1, ← hsm.2.2.2]
                 exact ⟨m, rows, by omega, (fun h => by cases h), hopenM, hnpM, hpw, hrl, hflen, hidx, hline⟩
-              · rename_i hnf
-                have hleft : left = false := by cases left with | false => rfl | true => exact absurd rfl hnf
-                subst hleft
+              rename_i hnf
+              have hleft : left = false := by cases left with | false => rfl | true => exact absurd rfl hnf
+              subst hleft
               peel_bind hsm as sb with hsb
               peel_bind hsm as ins with hins
               peel_bind hsm as mp with hmatch
