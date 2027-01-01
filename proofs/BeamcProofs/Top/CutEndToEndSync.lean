@@ -2451,16 +2451,23 @@ theorem pair_resumableSyncOf_drain
     exact hsync
   have srcSyncR : ReachableSync runtime commutes drainPrefix
       (resumeStep (LiftGuard.sourceStep runtime folded)) start s := by
-    obtain ⟨n, tr, hseg⟩ := srcR
-    exact reachableSync_extend entry.1 (by
-      induction hseg with
-      | nil _ => exact .refl _
-      | @cons x hd y z _ _ hs _ ih =>
-        exact .step (by simp [resumeStep, hs]) ih)
+    obtain ⟨tr, hsteps⟩ := srcR
+    have go : ∀ {a b : FullMachine.State World} {tr : Trace},
+        ReachableSync runtime commutes drainPrefix
+          (resumeStep (LiftGuard.sourceStep runtime folded)) start a →
+        Opt.Extracted.ProgramSimulation.Steps (LiftGuard.sourceStep runtime folded) a tr b →
+        ReachableSync runtime commutes drainPrefix
+          (resumeStep (LiftGuard.sourceStep runtime folded)) start b := by
+      intro a b tr ha hs
+      induction hs with
+      | refl => exact ha
+      | @next x y z head _ hd _ ih => exact ih (.step ha (tr := head) (by simp [resumeStep, hd]))
+    exact go entry.1 hsteps
   let entry' : (resumableSyncOf prefixSteps quiet covered).Entry
       (drainState s pending w') (drainState t pending w') :=
     ⟨.drain srcSyncR hsync, pairsSync_drain_agree agree tgtSyncR hsyncT⟩
-  exact ⟨drainState s pending w', drainState t pending w', entry', ⟨0, [], .nil _⟩, ⟨0, [], .nil _⟩,
+  exact ⟨drainState s pending w', drainState t pending w', entry',
+    ⟨[], .refl _⟩, ⟨[], .refl _⟩,
     (resumableSyncOf prefixSteps quiet covered).cover entry' |>.initial⟩
 
 /-- Clean 4-case `RelR` dispatcher proving `canSyncOfSyncWeak` for `resumableSyncOf` at any state
