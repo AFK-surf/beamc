@@ -1386,11 +1386,11 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
             rcases ht1 with ⟨hk, -⟩
             rw [h2.hbu, h2.hsb] at hb'; cases hb'
             rcases hrc with ⟨d, m, fn, xs, t, hcb⟩ | ⟨ds, fn, xs, t, hcd, -⟩ | ⟨ds, pa, t, hpr'⟩
-            · rw [hcb] at hi' his'; cases hi'
+            · dsimp only at hcb; rw [hcb] at hi' his'; cases hi'
               simp [BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext, BeamcCore.CertCheck.ssa_sym.ssa.instr_sym] at his'
-            · rw [hcd] at hi' his'; cases hi'
+            · dsimp only at hcd; rw [hcd] at hi' his'; cases hi'
               simp [BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext, BeamcCore.CertCheck.ssa_sym.ssa.instr_sym] at his'
-            · rw [hpr'] at hi' his'; cases hi'
+            · dsimp only at hpr'; rw [hpr'] at hi' his'; cases hi'
               simp [BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext, BeamcCore.CertCheck.ssa_sym.ssa.instr_sym] at his'
           · obtain ⟨_, _, _, _, _, _, _, hpb, -⟩ := ht1.2.2
             obtain ⟨bar_pb, hb_pb, hq_pb, -⟩ := pair_barrier_pairs hpb
