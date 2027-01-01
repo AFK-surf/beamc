@@ -376,9 +376,11 @@ theorem edge_atCut {pin : EntryPin} {ci : Usize} (hs : ci.val < (P.X g).segs.val
         rcases h with rfl | ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, _, _, rfl⟩ <;> simp [hke] at hmem
       · obtain ⟨m, hj, hm⟩ := kind_at lo_a hb_a k1
         obtain ⟨m', hj', hm'⟩ := kind_at lo_b hb_b k1
-        obtain ⟨-, -, b_e, hb_e, hke⟩ := es
+        obtain ⟨hes, -, b_e, hb_e, hke⟩ := es
         rw [hb_b] at hb_e
         cases hb_e
+        have hlt_y : y.2.2.1.step.val < y'.2.2.1.step.val := lt
+        have hmlt : m < m' := by omega
         rcases hks with rfl | rfl
         · have hm1 : m' = 1 := by
             have := (List.getElem?_eq_some_iff.mp hm').1
@@ -401,7 +403,7 @@ theorem edge_atCut {pin : EntryPin} {ci : Usize} (hs : ci.val < (P.X g).segs.val
             have hm1 : m = 1 := by omega
             subst hm1 hm2
             have heq : y.2.2.1.step.val + 1 = y'.2.2.1.step.val := by omega
-            exact ncl ⟨es.1, ⟨cond, l, hop⟩, hj, b_a, b_b, hb_a, by simpa using hm.symm, heq ▸ hb_b, hke⟩
+            exact ncl ⟨hes, ⟨cond, l, hop⟩, hj, b_a, b_b, hb_a, by simpa using hm.symm, heq ▸ hb_b, hke⟩
       · rw [hst] at h
         cases Result.ok_injective h
     obtain ⟨cd, t, e, hk⟩ := edge_before I hop hst ha hc hc' lt h0_eq
@@ -509,7 +511,8 @@ theorem emptyPos_macro
           · obtain ⟨m, hj1, hm⟩ := kind_at (by omega : cl.pB.steps.val.length ≤ v.val) hb0 k1
             have hm1 : m = 1 := by omega
             subst hm1
-            rcases hks with ⟨_, _, _, _, rfl⟩ | ⟨_, rfl | rfl⟩ <;> simp [hkb] at hm
+            obtain ⟨_, _, _, _, rfl⟩ := hks
+            simp [hkb] at hm
         | none =>
           obtain ⟨lo_a, -, -, -⟩ := pushed_step hI' (jcc_noStep hop) ha hc
           obtain ⟨cd, t, e, hk⟩ := edge_before hI' hop hst ha hc hc' lt (by omega)
