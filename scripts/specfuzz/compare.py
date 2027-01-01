@@ -51,7 +51,19 @@ def _parse(res):
 
 TRUE, FALSE = sfterm.Atom("true"), sfterm.Atom("false")
 BADARG = sfterm.Atom("badarg")
+BADMAP = sfterm.Atom("badmap")
+BADKEY = sfterm.Atom("badkey")
 NOMATCH = sfterm.Atom("nomatch")
+
+
+def _is_map_fail(r):
+    """True for `error badarg`, `error {badmap, _}`, or `error {badkey, _}`."""
+    if r[0] != "X" or r[1] != "error":
+        return False
+    reason = r[2]
+    return reason == BADARG or (
+        isinstance(reason, sfterm.Tup) and len(reason) == 2 and reason[0] in (BADMAP, BADKEY)
+    )
 
 
 def project(prim, r):
@@ -59,20 +71,26 @@ def project(prim, r):
 
     Guard-context prims (`cmp *`, `exact`, `hasMapFields`, `getMapElements`) are lowered
     with a failure label (`DecodeInstructions.lean`: `lowerComparison`, `lowerStructured`
-    pass `ctx.failTarget fail`), and `FullBeam.exec` takes that label on `.failed`. The
-    `badarg` they return is therefore never raised: it is the branch to the clause the
-    generated Erlang answers with `false` / `nomatch`. Any other failure stays an exception.
+    pass `ctx.failTarget fail`), and `FullBeamSpec` takes that label on any `.failed`. The
+    failure they return (`badarg`, or `{badmap, _}` / `{badkey, _}` from `mapGetMany`) is
+    therefore never raised: it is the branch to the clause the generated Erlang answers with
+    `false` / `nomatch`. Any other failure stays an exception.
     """
     head = prim.split(" ")[0]
     failed = r[0] == "X" and r[1] == "error" and r[2] == BADARG
     if r[0] == "V" and head.startswith("cmpI64") and r[1] and isinstance(r[1][0], sfterm.Atom):
         return r  # the *Term variants already return atoms
-    if head in ("cmp", "exact", "hasMapFields", "typeTest"):
+    if head in ("cmp", "exact", "typeTest"):
         if r == ("V", ()):
             return ("V", (TRUE,))
         if failed:
             return ("V", (FALSE,))
-    if head == "getMapElements" and failed:
+    if head == "hasMapFields":
+        if r == ("V", ()):
+            return ("V", (TRUE,))
+        if _is_map_fail(r):
+            return ("V", (FALSE,))
+    if head == "getMapElements" and _is_map_fail(r):
         return ("V", (NOMATCH,))
     if r[0] == "V":
         vals = []
