@@ -568,7 +568,7 @@ theorem notCut_macro
     have hjcc_op : P.prog.opAt (τ.st (j + 2)).func (τ.st (j + 2)).m.pc = some (.Jcc .Eq l1) := by
       rw [f2, p2, at_, hq]; exact hjcc
     have hhj : HandlerJump P (τ.st (j + 2)) := by
-      refine ⟨l1, hjcc_op, ⟨q, c, by rw [p2, hq], by rw [f2, ← hq]; exact hcal, hcr, by rw [f2]; exact hres⟩, ?_⟩
+      refine ⟨l1, hjcc_op, ⟨q, c', by rw [p2, hq], by rw [f2, ← hq]; exact hcal, hcr, by rw [f2]; exact hres⟩, ?_⟩
       rw [e2]; simp only [MState.condition, MState.setFlags, MState.adv, cmpCond]
       rw [hP.cret, hnh.2]; simp
     have hjk2 : j + 2 < k' := by

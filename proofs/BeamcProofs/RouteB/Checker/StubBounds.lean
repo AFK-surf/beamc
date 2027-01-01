@@ -288,7 +288,7 @@ theorem falls_of_pos (hP : ProducerOf P) (tbl : ∀ g, g < P.nfun → TableOf P 
         unfold opOf; rw [hfn1, hpc1]; simp [MachEv.Prog.opAt, hops, hq]; exact hcmp
       rw [ho1] at hop; cases hop
     · obtain rfl : i = i0 + 2 := by omega
-      obtain ⟨l', ho', ⟨q, hq, hsh⟩, -⟩ := (MacroWindow.handler_state hP hin hi0 hi3 hres hz).2.2 rfl
+      obtain ⟨l', ho', ⟨q, -, hq, -, -, hsh⟩, -⟩ := (MacroWindow.handler_state hP hin hi0 hi3 hres hz).2.2 rfl
       cases Option.some.inj (ho'.symm.trans hop)
       obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st (i0 + 2)).func]? = some ops := by
         cases hf' : P.prog.funcs[(τ.st (i0 + 2)).func]? with
@@ -322,7 +322,7 @@ theorem noStub_boundary (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : N
   rintro ⟨i0, sb, h⟩
   have h' := h
   obtain ⟨hlt, ⟨cc, l, hop, hst⟩, no⟩ := h'
-  rcases hB with hB | ⟨i, sb', hi, hat, hbk, first⟩ | ⟨i, hr, hj⟩ | hB | ⟨i, rfl, ⟨-, hB, -⟩ | ⟨op, ho, he⟩ | ⟨l', hop', ⟨q, hpq, hres⟩, -⟩⟩
+  rcases hB with hB | ⟨i, sb', hi, hat, hbk, first⟩ | ⟨i, hr, hj⟩ | hB | ⟨i, rfl, ⟨-, hB, -⟩ | ⟨op, ho, he⟩ | ⟨l', hop', ⟨q, -, hpq, -, -, hres⟩, -⟩⟩
   · exact hB.2 ⟨i0, sb, h⟩
   · have hat' := hat
     obtain ⟨cc', l', hop', hst'⟩ := hat'
