@@ -725,11 +725,11 @@ theorem jcc_branch {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
       have hssc_eq : ssc = ⟨.Float, vc, opt_verify.seg.NONE, opt_verify.seg.NONE, opt_verify.seg.NONE⟩ := by
         have e := (List.getElem?_eq_getElem hic').trans (congrArg some hssc.symm)
         rw [ci2, at7_c] at e
-        exact Option.some.inj e
+        exact (Option.some.inj e).symm
       have hss1_eq : ss1 = st4 := by
         have e := (List.getElem?_eq_getElem hi1'').trans (congrArg some hss1.symm)
-        rw [hsetc', ci3, List.getElem?_set_ne (by rw [ci2, ci3]; exact hne_bc), at5] at e
-        exact Option.some.inj e
+        rw [hsetc', ci3, List.getElem?_set_ne (by rw [ci2]; exact hne_bc), at7_b] at e
+        exact (Option.some.inj e).symm
       obtain ⟨sk, hsk, h⟩ := (bind_eq_ok _ _ _).mp h
       have skc : ∃ el, sk = .Branch c val2 el := by
         rw [hss1_eq, k4] at hsk

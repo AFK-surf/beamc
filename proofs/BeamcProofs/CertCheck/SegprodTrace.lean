@@ -744,11 +744,15 @@ theorem jcc_ext {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
                     refine ⟨?_, ⟨rfl, rfl, rfl, rfl⟩, .same rfl⟩
                     obtain ⟨hlt, hget, hset⟩ := index_mut_elem hmc
                     rw [hset]
-                    exact (Mono.refl _).trans (by
-                      refine ⟨by simp, fun i hi => ?_⟩
-                      by_cases hix : i = i2.val
-                      · subst hix; simp [hlt, hget, Same]
-                      · simp [List.getElem?_set_ne hix, Same.refl])
+                    refine ⟨by simp, fun i a ha => ?_⟩
+                    by_cases hix : i = i2.val
+                    · subst hix
+                      have ha' : a = ssc := by
+                        rw [List.getElem?_eq_getElem hlt, ← hget] at ha
+                        exact Option.some.inj ha.symm
+                      subst ha'
+                      exact ⟨{ ssc with next := val1 }, by simp [hlt], ⟨rfl, rfl, rfl, rfl⟩⟩
+                    · exact ⟨a, by rw [List.getElem?_set_ne hix]; exact ha, Same.refl a⟩
                   have e1s : Ext { p7 with steps := backc { ssc with next := val1 } }
                       { p7 with steps := back1 { ss1 with kind := sk } } :=
                     Ext.setKind hm1 (by
