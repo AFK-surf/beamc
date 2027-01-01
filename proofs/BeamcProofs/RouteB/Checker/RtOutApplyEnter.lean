@@ -1256,7 +1256,9 @@ private theorem enter_function_caught (R0 : Reads) (S : ProgStat P abiReal row s
       let σe : State World := ⟨BeamcProofs.RouteB.Checker.RaiseFrom.landed
         { applyCont σ1 (slot (P.X g).entry dst) with callHandler := some xt.handler } xt.handler e, rest, pr⟩
       have rs : BeamcProofs.CertCheck.CutWalk.RaisedStep (P.X g) σ1 σe :=
-        .inr ⟨b, jj, sb, dst, m, fn, us, eg, xt, hbRow, cRow.hk, pcRow, het, X.md, rfl, rfl, safe⟩
+        .inr ⟨b, jj, sb, dst, m, fn, us, eg, xt, hbRow, cRow.hk, pcRow, het, X.md, rfl, by
+          show xt.handler.target = blockPc (P.X g).f (P.X g).base eg.val
+          exact (BeamcProofs.Opt.Extracted.CoreToFullSsa.handler_target_eq het).symm, by rw [e4, e5]; exact safe⟩
       refine runs_core (ret := (R.T.st kr).m.regs P.arch.retReg) R0 S hg hI H
         (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) run stop rfl
         (fun R' st2 res held hreg =>
@@ -1428,7 +1430,7 @@ private theorem enter_function_caught (R0 : Reads) (S : ProgStat P abiReal row s
         cases hx
         dsimp only
         obtain ⟨_, _, _, -, hcode, -⟩ := S.shared g hg
-        have hmd1 : σ1.advance.frame.point.modAtom = (P.X g).m := X.md
+        have hmd1 : (applyCont σ1 (slot (P.X g).entry dst)).frame.point.modAtom = (P.X g).m := X.md
         rw [hmd1]
         exact hcode ▸ BeamcProofs.CertCheck.CaughtPos.landPos_of_target F.edge.rows het
       · exact nh3.2 q hq
@@ -1938,6 +1940,7 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
       Runtime.bifCall_of_no_ctx (BeamcProofs.Sim.F0.argsRepr_no_ctx sameX),
       State.charge, Spec.charge, State.currentModule, FullSsa.finishCaughtCall, TracedStep.prepend] at hstep_eq'
     simp only [State.currentModule] at hb
+    rw [show (σ1.charge (P.X g).runtime 1).2.process.world = σ1.process.world from rfl] at hstep_eq'
     rw [hb] at hstep_eq'
     have hσ' : σ' = { ({ σ1 with process := { (σ1.charge (P.X g).runtime 1).2.process with world := w } } : State World).advance.withRegs
         (σ1.frame.regs.write (slot (P.X g).entry dst) v) with
@@ -1966,6 +1969,7 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
       Runtime.bifCall_of_no_ctx (BeamcProofs.Sim.F0.argsRepr_no_ctx sameX),
       State.charge, Spec.charge, State.currentModule, FullSsa.finishCaughtCall, TracedStep.prepend] at hstep_eq'
     simp only [State.currentModule] at hb
+    rw [show (σ1.charge (P.X g).runtime 1).2.process.world = σ1.process.world from rfl] at hstep_eq'
     rw [hb] at hstep_eq'
     have hσ' : σ' = { ({ σ1 with process := { (σ1.charge (P.X g).runtime 1).2.process with world := w } } : State World).advance.withRegs
         (σ1.frame.regs.write (slot (P.X g).entry dst) v) with
@@ -3160,7 +3164,7 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
         have hlp0 := ok'.pb.1
         rw [ok'.pb.2.labelPos] at hlp0
         exact BeamcProofs.RouteB.Checker.RtOutResolver.not_prop_of_resolver_handler_call hrh
-          (by rw [hqp]; exact o2) hlp0 F.table.below F.table.uniq hpb), ?_, RetSiteOf.not_stepAt_resolver (by rw [ft]; exact F.table) S.uniq atR, fun cal h' => ?_⟩
+          o2 hlp0 F.table.below F.table.uniq hpb), ?_, RetSiteOf.not_stepAt_resolver (by rw [ft]; exact F.table) S.uniq atR, fun cal h' => ?_⟩
       · obtain ⟨ops, pcs, h1', h2', h3', h4', h5', h6'⟩ := AL.codePacked g hg _ _ cl A.call f n hcop hf op imm xs roots ws hr hexp
         exact ⟨ops, pcs, ⟨h1', by rw [ft]; exact h2', by rw [ft]; exact h3',
           by rw [show (movePc (R.T.st k.1) cl.pos.val).m.pc = cl.pos.val from rfl]; exact h4',
