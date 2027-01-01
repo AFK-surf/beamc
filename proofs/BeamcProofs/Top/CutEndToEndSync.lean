@@ -3063,17 +3063,13 @@ theorem fullSsa_execPrim_drain_of_eval
       match block.op.eval runtime s.currentModule s.process args with
       | .values defs proc tr =>
         block.op.eval runtime s.currentModule
-          { s.process with world := w',
-            mailbox := CertCheck.WorldAhead.enqueueAll s.process.mailbox pending } args =
-        .values defs { proc with world := w',
-            mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending } tr ∧
+          (drainState s pending w').process args =
+        .values defs { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending } tr ∧
         proc.pid = s.process.pid ∧ proc.world = s.process.world
       | .failed exc proc tr =>
         block.op.eval runtime s.currentModule
-          { s.process with world := w',
-            mailbox := CertCheck.WorldAhead.enqueueAll s.process.mailbox pending } args =
-        .failed exc { proc with world := w',
-            mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending } tr ∧
+          (drainState s pending w').process args =
+        .failed exc { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending } tr ∧
         proc.pid = s.process.pid ∧ proc.world = s.process.world
       | .malformed => True)
     (hnext : FullSsa.execPrim runtime s block = .next ev s') :
