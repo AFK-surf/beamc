@@ -455,8 +455,7 @@ theorem lead_first (fn : ∀ g, g < P.nfun → FnFacts P g)
                           have : P.prog.funcs[(st (i + 1)).func]? = some (P.W (st (i + 1)).func).mf.ops.val := by
                             cases hf' : P.prog.funcs[(st (i + 1)).func]? with
                             | some ops =>
-                              rw [hops _ _ hf'] at hf'
-                              exact hf'
+                              exact congrArg some (hops _ _ hf')
                             | none => simp [opOf, MachEv.Prog.opAt, hf'] at hop'
                           simp [MachEv.Prog.opAt, this, hj2']
                         change P.prog.opAt (st (i + 1)).func (st (i + 1)).m.pc = _
@@ -845,9 +844,9 @@ theorem boundaryOwes_empty (hP : MacroWindow.ProducerOf P) {τ : Traj (edgeW P m
     exact ⟨i0, rfl, hr0, z0⟩
   refine AbsorbedOf.boundaryOwes_of hP F h0 hz hin R (fun g hg => (fn g hg).func) T ?_ ?_
   · intro k hk hb g pin ci y h c hc hp
-    exact moved_of (R := runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) fn' hP.ops hB hC hE abs hnd htr (stubB k hk hb (np h)) h hc hp
+    exact moved_of (R := runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) fn' (fun g ops h => hP.ops g ops h) hB hC hE abs hnd htr (stubB k hk hb (np h)) h hc hp
   · intro k hk hb g pin ci y h c d hc
-    exact notEdge_of (R := runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) fn' hP.ops hB hC hE abs hnd htr (stubB k hk hb (np h)) h hc
+    exact notEdge_of (R := runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) fn' (fun g ops h => hP.ops g ops h) hB hC hE abs hnd htr (stubB k hk hb (np h)) h hc
 
 /-- **For any trajectory of a producer from an empty stack at pc 0**, a taken cold trampoline jump `q + 2`
 came from `AtHandlerResolver` at `i - 2` with `retReg = 0` at `i - 1`. -/
