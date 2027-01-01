@@ -713,18 +713,18 @@ theorem jcc_ext {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
               obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
               obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
               obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                have ep := Result.ok_injective h
-                have epp : p' = { p5 with steps := back { ss with kind := sk } } :=
-                  (Prod.mk.inj (Prod.mk.inj ep).2).1.symm
-                subst epp
-                exact Ext.setKind hm (by
-                  cases hks : ss.kind <;> rw [hks] at hsk <;>
-                    simp only [Result.ok.injEq] at hsk <;> subst hsk <;> rfl)
-              | Break _ =>
-                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                have ep := Result.ok_injective h
-                have epp : p' = p5 := (Prod.mk.inj (Prod.mk.inj ep).2).1.symm
-                subst epp; exact Ext.refl _
+              have ep := Result.ok_injective h
+              have epp : p' = { p5 with steps := back { ss with kind := sk } } :=
+                (Prod.mk.inj (Prod.mk.inj ep).2).1.symm
+              subst epp
+              exact Ext.setKind hm (by
+                cases hks : ss.kind <;> rw [hks] at hsk <;>
+                  simp only [Result.ok.injEq] at hsk <;> subst hsk <;> rfl)
+            | Break _ =>
+              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              have ep := Result.ok_injective h
+              have epp : p' = p5 := (Prod.mk.inj (Prod.mk.inj ep).2).1.symm
+              subst epp; exact Ext.refl _
           · -- non-cut label: pushes tasks only
             obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
             obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -1359,6 +1359,7 @@ theorem one_op_jcc_arith {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
   obtain ⟨rfl, rfl, -, rfl, -⟩ := e
   exact ⟨rfl, rfl, hr⟩
 
+set_option maxHeartbeats 800000 in
 /-- **What `resolver_handler_call_at p mf rpos = ok true` guarantees** (cold-trampoline form):
 `ops[rpos + 1]` is `CmpRI p.ri.cret 0`, `ops[rpos + 2]` is `Jcc Eq l_rerr` (`l_rerr ≠ NONE`) branching
 to the cold trampoline `MovRI r0, TERM_THE_NON_VALUE; Jmp l_chk`, `ops[rpos + 3]` is `CallInd cret`,
@@ -1508,14 +1509,13 @@ theorem resolver_handler_call_spec_tramp {p : mach_verify.segprod.Prod} {mf : Be
         · cases Result.ok_injective hb0
       have hcall_eq : ∃ sp, mo2 = .CallInd p.ri.cret sp := by
         cases mo2 <;> simp only at hcall
-        all_goals try (have := Result.ok_injective hcall; simp only [Prod.mk.injEq] at this; exact absurd this.2 (by simp [hcallt]))
-        rename_i reg sp
-        have e := Result.ok_injective hcall
-        simp only [Prod.mk.injEq] at e
-        have hr : reg = p1.ri.cret := by
-          have : (decide (reg = p1.ri.cret)) = true := e.2.trans (by simpa using hcallt)
-          exact of_decide_eq_true this
-        exact ⟨sp, by rw [hr, hp1]⟩
+        all_goals first
+          | (rename_i reg sp
+             have e := Result.ok_injective hcall
+             simp only [Prod.mk.injEq] at e
+             have hr : reg = p1.ri.cret := by simpa [hcallt] using e.2
+             exact ⟨sp, by rw [hr, hp1]⟩)
+          | (have := Result.ok_injective hcall; simp only [Prod.mk.injEq] at this; exact absurd this.2 (by simp [hcallt]))
       have hlbl_eq : mo3 = .Label l_chk := by
         cases mo3 <;> simp only at hl_chk
         all_goals try (have e := Result.ok_injective hl_chk; exact absurd e.symm htramp_ne.2)
