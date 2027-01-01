@@ -472,4 +472,56 @@ theorem not_waitPair_of_fetch_call
   · exact hcall.1 h
   · exact hcall.2 v to_ h
 
+/-- A `WaitPair` target state always fetches `.recvWaitForever` or `.recvWait`, whose vertical
+projection in `LiftVertical.project program` is never an `isSyncCallSite`. -/
+theorem not_waitPair_of_isSyncCallSite_project
+    {runtime : Runtime World} {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program}
+    {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {s r : FullMachine.State World}
+    (hsync : isSyncCallSite (LiftVertical.project program) r)
+    (wp : LiftReceiveWait.WaitPair runtime source program core s r) : False := by
+  refine not_waitPair_of_fetch_call ⟨?_, ?_⟩ wp <;> intro hfetch
+  · cases program with
+    | reference code =>
+      simp [LiftSsaExt.Program.fetch] at hfetch
+    | extended tables blocks =>
+      simp only [LiftSsaExt.Program.fetch] at hfetch
+      unfold isSyncCallSite LiftVertical.project at hsync
+      have hidx : ((blocks r.frame.point.modAtom).mapIdx (LiftVertical.projectRow (blocks r.frame.point.modAtom)))[r.frame.point.pc]? =
+          some (LiftVertical.projectRow (blocks r.frame.point.modAtom) r.frame.point.pc .recvWaitForever) := by
+        rw [Array.getElem?_mapIdx, hfetch]; rfl
+      change match ((blocks r.frame.point.modAtom).mapIdx (LiftVertical.projectRow (blocks r.frame.point.modAtom)))[r.frame.point.pc]? with
+        | some (.prim ⟨.callBif _ _, _, _, _⟩)
+        | some (.control (.callImport _ _ _ _))
+        | some (.control (.callApply _ _ _ _))
+        | some (.control (.callClosure _ _ _))
+        | some (.ext (.caughtCall _ _)) => True
+        | _ => False at hsync
+      rw [hidx] at hsync
+      unfold LiftVertical.projectRow LiftVertical.rowOf LiftVertical.lowerBlock LiftVertical.extRow at hsync
+      cases (blocks r.frame.point.modAtom)[r.frame.point.pc + 1]? <;>
+        simp [LiftVertical.resumeOf] at hsync <;>
+        cases hres : LiftVertical.resumeOf _ <;> simp [hres] at hsync
+  · cases program with
+    | reference code =>
+      simp [LiftSsaExt.Program.fetch] at hfetch
+    | extended tables blocks =>
+      simp only [LiftSsaExt.Program.fetch] at hfetch
+      unfold isSyncCallSite LiftVertical.project at hsync
+      have hidx : ((blocks r.frame.point.modAtom).mapIdx (LiftVertical.projectRow (blocks r.frame.point.modAtom)))[r.frame.point.pc]? =
+          some (LiftVertical.projectRow (blocks r.frame.point.modAtom) r.frame.point.pc (.recvWait _ _)) := by
+        rw [Array.getElem?_mapIdx, hfetch]; rfl
+      change match ((blocks r.frame.point.modAtom).mapIdx (LiftVertical.projectRow (blocks r.frame.point.modAtom)))[r.frame.point.pc]? with
+        | some (.prim ⟨.callBif _ _, _, _, _⟩)
+        | some (.control (.callImport _ _ _ _))
+        | some (.control (.callApply _ _ _ _))
+        | some (.control (.callClosure _ _ _))
+        | some (.ext (.caughtCall _ _)) => True
+        | _ => False at hsync
+      rw [hidx] at hsync
+      unfold LiftVertical.projectRow LiftVertical.rowOf LiftVertical.lowerBlock LiftVertical.extRow at hsync
+      cases (blocks r.frame.point.modAtom)[r.frame.point.pc + 1]? <;>
+        simp [LiftVertical.resumeOf] at hsync <;>
+        cases hres : LiftVertical.resumeOf _ <;> simp [hres] at hsync
+
 end BeamcProofs.Top.CutEndToEndSync
