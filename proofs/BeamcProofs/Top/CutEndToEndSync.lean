@@ -275,6 +275,7 @@ theorem liftHopSyncAt_of_shape (runtime : Runtime World)
     Nonempty (ResumableHopSyncAt runtime commutes drainPrefix canSyncIn (fun _ => True)
       (FullSsa.step runtime input) (LiftGuard.sourceStep runtime real.canonical)
       (FullMachine.State.initial s process call.args) start) := by
+  letI : LiftMixed.ProgOf core := real.progOf
   have setting : Setting runtime core real lifted real.folded := ⟨linked, rfl, atoms, rfl⟩
   have safeFold : SafeFrom (LiftGuard.sourceStep runtime real.folded) start := by
     let fold := Classical.choice (LiftTailSource.folded_resumableHop_sync (commutes := commutes)
