@@ -1212,14 +1212,15 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
           obtain ⟨_, _, _, _, _, _, _, _, _, _, -, hbr⟩ :=
             BeamcProofs.SsaSym.Ext.src_row_barrier_or_bifApply hrow (by
               have hq' := hq; dsimp only at hq'; exact fun e => by rw [e] at hq'; omega)
-          rcases hbr with ⟨-, s3, arb, -, -, hbn⟩ | ⟨-, -, -, -, -, -, -, -, -, -, hpb, -⟩
-          · rcases hbn with ⟨-, _, _, _, _, _, _, _, _, hpb, -, -, -, -⟩ | ⟨-, _, _, _, _, _, _, _, hpb, -, -, -, -⟩
+          rcases hbr with ⟨-, s3, arb, -, -, hbn⟩ | ⟨-, -, -, -, -, -, -, -, -, -, hcb⟩
+          · rcases hbn with ⟨-, _, _, _, _, _, _, _, _, hpb, -⟩ | ⟨-, _, _, _, _, _, _, _, hpb, -⟩
             · obtain ⟨bar_pb, hb_pb, hq_pb, -⟩ := pair_barrier_pairs hpb
               rw [← hbq_eq bar_pb hb_pb]; exact List.mem_of_getElem? hq_pb
             · obtain ⟨bar_pb, hb_pb, hq_pb, -⟩ := pair_barrier_pairs hpb
               rw [← hbq_eq bar_pb hb_pb]; exact List.mem_of_getElem? hq_pb
-          · obtain ⟨bar_pb, hb_pb, hq_pb, -⟩ := pair_barrier_pairs hpb
-            rw [← hbq_eq bar_pb hb_pb]; exact List.mem_of_getElem? hq_pb
+          · obtain ⟨ts, ss, b', res', -, -, hq_pb, hb_pb, hts, hss, -⟩ :=
+              BeamcProofs.SsaSym.Ext.call_bif_apply_row_next_full hcb
+            rw [← hss, ← hbq_eq b' hb_pb, ← hts]; exact List.mem_of_getElem? hq_pb
       obtain ⟨o_sr, ho_sr⟩ := BeamcProofs.CertCheck.CutWalk.paired_results_src_row_ok hpr' hmem
       obtain ⟨xe, ye, chE, last, nb⟩ := walk_last_of hA hs0 hpc hpx hne_fb
       have rest := rtg_to_last h1 chE last
@@ -1362,7 +1363,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
       simp only at hedg; subst hedg
       obtain ⟨rfl, rfl, rfl⟩ : r = .Left t' a' := by
         cases r with
-        | Next => simp at hleft
+        | Next => simp [BeamcProofs.CertCheck.CutWalk.blkBody] at hleft
         | Left t'' a'' =>
           have h := Option.some.inj hleft
           rw [h]; exact ⟨rfl, rfl, rfl⟩
@@ -1384,13 +1385,17 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
           obtain ⟨_, _, _, _, _, _, _, _, _, _, -, _, -, -, htkn, -⟩ :=
             BeamcProofs.SsaSym.Ext.src_row_taken hrow
           rcases htkn with ht1 | ht1 | ht1
-          · obtain ⟨_, _, _, _, _, _, _, _, _, hpb, -⟩ := ht1
+          · obtain ⟨_, _, _, _, _, _, _, _, _, _, -⟩ := ht1
+            exfalso
+            rcases ht1 with ⟨hk, -⟩
+            rcases hrc with ⟨d, m, fn, xs, t, hcb⟩ | ⟨ds, fn, xs, t, hcd, -⟩ | ⟨ds, pa, t, hpr'⟩
+            · simp [BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext, BeamcCore.CertCheck.ssa_sym.ssa.instr_sym] at *
+            · simp [BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext, BeamcCore.CertCheck.ssa_sym.ssa.instr_sym] at *
+            · simp [BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext, BeamcCore.CertCheck.ssa_sym.ssa.instr_sym] at *
+          · obtain ⟨_, _, _, _, _, _, _, hpb, -⟩ := ht1.2.2
             obtain ⟨bar_pb, hb_pb, hq_pb, -⟩ := pair_barrier_pairs hpb
             rw [← hbq_eq bar_pb hb_pb]; exact List.mem_of_getElem? hq_pb
-          · obtain ⟨_, _, _, _, _, _, _, _, _, hpb, -⟩ := ht1
-            obtain ⟨bar_pb, hb_pb, hq_pb, -⟩ := pair_barrier_pairs hpb
-            rw [← hbq_eq bar_pb hb_pb]; exact List.mem_of_getElem? hq_pb
-          · obtain ⟨_, _, _, _, _, _, _, _, _, hpb, -⟩ := ht1
+          · obtain ⟨_, _, _, _, _, _, hpb, -⟩ := ht1.2.2
             obtain ⟨bar_pb, hb_pb, hq_pb, -⟩ := pair_barrier_pairs hpb
             rw [← hbq_eq bar_pb hb_pb]; exact List.mem_of_getElem? hq_pb
       obtain ⟨o_sr, ho_sr⟩ := BeamcProofs.CertCheck.CutWalk.paired_results_src_row_ok hpr' hmem
