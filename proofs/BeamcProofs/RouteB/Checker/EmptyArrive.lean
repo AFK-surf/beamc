@@ -1204,7 +1204,15 @@ theorem emptyPos_macro
         obtain ⟨hcmp', -, -, -, -, -, -, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hres'
         rw [hqi_eq, hcmp'] at hcall_i
         cases hcall_i
-      exact (nB _ (by omega) hlt' (b_of_produced hpr_j hst hw hnh)).elim
+      by_cases hhj : HandlerJump P (τ.st (j + 1))
+      · rcases Nat.lt_or_ge (j + 1) k' with hlt1 | hge1
+        · exact (nB (j + 2) (by omega) (by omega) (b_of_handler hhj)).elim
+        · have hk'2 : k' = j + 1 := by omega
+          subst hk'2
+          obtain ⟨q', -, -, hp8, -, -, hres', hop8, -⟩ := hhj
+          rw [hopj] at hop8
+          cases hop8
+      exact (nB _ (by omega) hlt' (b_of_produced hpr_j hst hw hnh hhj)).elim
     have hclA_orig := hclA
     obtain ⟨⟨cond, l, hop', hst0⟩, -⟩ := hclA_orig
     have hop_eq : cl.op = .Jcc cond l := Option.some.inj (hopj.symm.trans hop')
@@ -1678,7 +1686,21 @@ theorem notCut_macro
     exact na (.inr (.inr (.inr (.inr ⟨j + 8, by omega, hhj, hfl⟩))))
   have hk' : k' = j + 1 := by
     rcases Nat.lt_or_ge (j + 1) k' with h | h
-    · exact (nB _ (by omega) h (b_of_produced hpr hst hw hnh)).elim
+    · by_cases hhj : HandlerJump P (τ.st (j + 1))
+      · rcases Nat.lt_or_ge (j + 2) k' with hlt2 | hge2
+        · exact (nB (j + 2) (by omega) hlt2 (b_of_handler hhj)).elim
+        · have hk'2 : k' = j + 2 := by omega
+          have hfl : (τ.st k').frames.length ≤ (τ.st (j + 1)).frames.length := by
+            obtain ⟨-, -, -, -, -, -, -, hjcc_op, hcond⟩ := hhj
+            have hst1 := τ.step (j + 1) (hin.le (by omega))
+            obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st (j + 1)).func]? = some ops := by
+              cases hf' : P.prog.funcs[(τ.st (j + 1)).func]? with
+              | some ops => exact ⟨ops, rfl⟩
+              | none => simp [opOf, MachEv.Prog.opAt, hf'] at hjcc_op
+            obtain ⟨q', -, hmv⟩ := BeamcProofs.RouteB.Checker.BranchHopOf.step_jccTaken hops hjcc_op hcond hst1
+            rw [hk'2, hmv]
+          exact na (.inr (.inr (.inr (.inr ⟨j + 1, by omega, hhj, hfl⟩))))
+      · exact (nB _ (by omega) h (b_of_produced hpr hst hw hnh hhj)).elim
     · omega
   subst hk'
   refine na (.inr (.inr (.inl ⟨j, rfl, hpr, fun l h => ?_, fun g' h => ?_, fun r h => ?_, ?_⟩)))

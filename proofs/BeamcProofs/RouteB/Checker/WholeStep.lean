@@ -221,7 +221,7 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
     obtain ⟨ops, hops⟩ := Option.ne_none_iff_exists'.mp hg
     exact (S.fn g (S.all g ops hops)).table
   have hnd : ¬ MacroBounds.HandlerJump P (R.T.st k.1) := by
-    rintro ⟨q, cal, l, hpq, hcal0, hcr0, hrh, hopk, -⟩
+    rintro ⟨q, cal, l, hpq, hcal0, hcr0, hrh, hopk, hcond_k⟩
     have hf : (R.T.st k.1).func = g := hpc.1.trans (S.shared g hg).2.2.2.2.2
     rw [hf] at hcal0 hrh
     obtain ⟨hcmp, l_rerr, l_chk, h1l, -, -, -, -, -, hlbl_chk, ⟨imm_c, hcmp1, -⟩, hj2, hpb, hnoStub⟩ :=
@@ -232,7 +232,7 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
     have oj : P.prog.opAt g (q.val + 6) = some (.Jcc .Eq h1l) := by rw [at_]; exact hj2
     have hrun : (R.T.st k.1).outcome = .running := RunBounds.hop_running hop
     rcases hb with ⟨⟨hlt, e, he, hpc'⟩, -⟩ | ⟨i, sb, -, -, hbk, -⟩ | ⟨i, ri, hi⟩ | h |
-        ⟨i, hk_eq, ⟨hpr_i, nw⟩ | ⟨op', ho', he⟩ | ⟨q', c', l', hpq', hcal', hcr', hrh', hop', hcond'⟩⟩
+        ⟨i, hk_eq, ⟨-, -, -, -, nhj⟩ | ⟨op', ho', he⟩ | ⟨q', c', l', hpq', hcal', hcr', hrh', hop', hcond'⟩⟩
     · have he' : e < (P.X g).cert.cut.cuts.val.length := by rwa [← hf]
       have hpc'' : (R.T.st k.1).m.pc = cutPc (P.X g) e := by rwa [← hf]
       obtain ⟨l', hl'⟩ := (cutLabels_of (S.facts g hg) (S.fn g hg).entry e he').1 (by
@@ -243,57 +243,45 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
       rw [oj] at hl''; cases hl''
     · unfold MacroBounds.AtBack opOf at hbk
       rw [hf, hpq, oj] at hbk; cases hbk
-    · obtain ⟨-, hf_r, hp_r, op_r, ho_r, h4_r⟩ :=
-        MacroWindow.resolver_at S.prod (τ := EmptyWire.trajOf R) (WTrace.hop_in hop).1 ri (by
-          rcases hi with hi_eq | ⟨hi_eq, _⟩ <;> omega) (by rcases hi with hi_eq | ⟨hi_eq, _⟩ <;> omega)
-      change (R.T.st k.1).func = (R.T.st i).func at hf_r
-      change (R.T.st k.1).m.pc = (R.T.st i).m.pc + _ at hp_r
-      change P.prog.opAt (R.T.st k.1).func (R.T.st k.1).m.pc = some op_r at ho_r
-      rw [hf, hpq] at ho_r
-      cases Option.some.inj (ho_r.symm.trans oj)
-      rcases hi with hi_eq | ⟨hi_eq, ht⟩
-      · rcases h4_r with ⟨h, -⟩ | ⟨h, -⟩ | ⟨-, ⟨_, _, h⟩ | ⟨_, h⟩⟩
+    · rcases hi with hi_eq | ⟨hi_eq, _⟩
+      · obtain ⟨i1, hi1, hf1, hp1⟩ := MacroPred.pred_at (τ := EmptyWire.trajOf R) r.frames r.pc
+          (WTrace.hop_in hop).1 hrun hf hpq
+          (by simp [MachEv.AbiTable.calleeAt, oj]) (fun _ h => by cases oj.symm.trans h)
+          (by rintro ⟨-, ⟨_, _, h⟩ | ⟨_, _, h⟩⟩ <;> cases oc.symm.trans h)
+        have hi1_eq : i1 = i + 3 := by omega
+        rw [hi1_eq] at hf1 hp1
+        obtain ⟨-, -, -, op_r, ho_r, h4_r⟩ :=
+          MacroWindow.resolver_at S.prod (τ := EmptyWire.trajOf R)
+            ((WTrace.hop_in hop).1.le (by omega)) ri (by omega) (by omega)
+        change P.prog.opAt (R.T.st (i + 3)).func (R.T.st (i + 3)).m.pc = some op_r at ho_r
+        rw [hf1, hp1] at ho_r
+        cases Option.some.inj (ho_r.symm.trans oc)
+        rcases h4_r with ⟨h, -⟩ | ⟨h, -⟩ | ⟨-, ⟨_, _, h⟩ | ⟨_, h⟩⟩
         · exact absurd h (by omega)
         · exact absurd h (by omega)
         · cases h
         · cases h
-      · rcases h4_r with ⟨h, -⟩ | ⟨h, -⟩ | ⟨-, ⟨_, _, h⟩ | ⟨_, h⟩⟩
+      · obtain ⟨-, -, -, op_r, ho_r, h4_r⟩ :=
+          MacroWindow.resolver_at S.prod (τ := EmptyWire.trajOf R) (WTrace.hop_in hop).1 ri (by omega) (by omega)
+        change P.prog.opAt (R.T.st k.1).func (R.T.st k.1).m.pc = some op_r at ho_r
+        rw [hf, hpq] at ho_r
+        cases Option.some.inj (ho_r.symm.trans oj)
+        rcases h4_r with ⟨h, -⟩ | ⟨h, -⟩ | ⟨-, ⟨_, _, h⟩ | ⟨_, h⟩⟩
         · exact absurd h (by omega)
         · exact absurd h (by omega)
         · cases h
         · cases h
     · exact np h
-    · have hrun_k : (R.T.st k.1).outcome = .running := hrun
-      obtain ⟨i1, hi1, hf1, hp1⟩ := MacroPred.pred_at (τ := EmptyWire.trajOf R) r.frames r.pc
-        (WTrace.hop_in hop).1 hrun_k hf hpq
+    · exact nhj ⟨q, cal, l, hpq, by rw [hf]; exact hcal0, hcr0, by rw [hf]; exact hrh, hopk, hcond_k⟩
+    · obtain ⟨i1, hi1, hf1, hp1⟩ := MacroPred.pred_at (τ := EmptyWire.trajOf R) r.frames r.pc
+        (WTrace.hop_in hop).1 hrun hf hpq
         (by simp [MachEv.AbiTable.calleeAt, oj]) (fun _ h => by cases oj.symm.trans h)
         (by rintro ⟨-, ⟨_, _, h⟩ | ⟨_, _, h⟩⟩ <;> cases oc.symm.trans h)
       have hi1_eq : i1 = i := by omega
       rw [hi1_eq] at hf1 hp1
-      change (R.T.st i).func = g at hf1
-      change (R.T.st i).m.pc = q.val + 5 at hp1
-      obtain ⟨-, ci', hs', j', ca', hj', hC', hpos', -⟩ := hpr_i
-      have hca_op : ca'.op = .CmpRI (P.W g).p0.ri.cret imm_c := by
-        have h1 := ca'.atOp
-        rw [← hpos', hp1] at h1
-        rw [hf1] at h1
-        rw [hcmp1] at h1
-        exact Option.some.inj h1
-      have htbl_i := (S.fn (R.T.st i).func (by rw [hf1]; exact hg)).table.inv ci' hs'
-      obtain ⟨c1, hc1, o1, -⟩ := htbl_i.get j' _ (List.getElem?_eq_getElem hj')
-      rw [hC'] at hc1; cases hc1
-      cases o1 with
-      | stepped hr' _ _ _ =>
-        have hstep_cmp := ca'.eq
-        rw [hca_op, hr'] at hstep_cmp
-        simp [BeamcCore.CertCheck.mach_verify.segprod.one_op] at hstep_cmp
-      | inCall lo hb' _ _ =>
-        have hlt := (List.getElem?_eq_some_iff.mp hb').1
-        exact absurd hlt (by omega)
-    · have : op' = .Jcc .Eq h1l := by
-        unfold opOf at ho'; have hki_eq : k.1 = i := by omega
-        rw [hki_eq] at hf hpq; rw [hf, hpq] at ho'; exact Option.some.inj (ho'.symm.trans oj)
-      subst this; exact he
+      unfold opOf at ho'; rw [hf1, hp1] at ho'
+      cases Option.some.inj (ho'.symm.trans oc)
+      cases he
     · have hini : InLen R.T.len (i + 1) := fun n hn => by
         have := (WTrace.hop_in hop).1 n hn; omega
       obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(R.T.st i).func]? = some ops := by
@@ -302,7 +290,7 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
         | none => simp [opOf, MachEv.Prog.opAt, hf'] at hop'
       obtain ⟨q_l, hlab, e⟩ := BranchHopOf.step_jccTaken hops hop' hcond' (R.T.step i hini)
       have hop_lab : opOf P (R.T.st (i + 1)) = some (.Label l') := by
-        rw [e]; simp only [opOf, MachEv.Prog.opAt, MidState.movePc, hops, Option.bind_eq_bind, Option.bind_some]; exact hlab
+        rw [e]; simp only [opOf, MachEv.Prog.opAt, hops, Option.bind_eq_bind, Option.bind_some]; exact hlab
       rw [← hk_eq, hopk] at hop_lab; cases hop_lab
   refine ⟨hres, r.noStub S trav hop, np,
     RaisingRun.unw_of (τ := EmptyWire.trajOf R) S.prod S.thunk r.frames r.pc (WTrace.hop_in hop).1 (RunBounds.hop_running hop)
@@ -582,12 +570,14 @@ theorem unwStep_at_exc {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
           rcases List.mem_cons.mp hfr with rfl | hmem
           · exact .inr (.inr ⟨_, _, by simpa using hop⟩)
           · exact .inl hmem
-        | ret _ hfrs _ _ _ _ => exact .inl (by rw [hfrs]; exact List.mem_cons_of_mem _ hfr)
-        | xret _ _ _ hfrs _ _ _ => exact .inl (by rw [hfrs]; exact List.mem_cons_of_mem _ hfr)
+        | ret _ _ hfrs _ _ _ => exact .inl (by rw [hfrs]; exact List.mem_cons_of_mem _ hfr)
+        | xret _ _ _ _ hfrs _ _ _ => exact .inl (by rw [hfrs]; exact List.mem_cons_of_mem _ hfr)
         | rtCall _ _ _ hrow =>
           exact .inl (by
-            rcases hrow with ⟨⟨-, -, -, hfr_eq, -⟩, -⟩
-            exact hfr_eq ▸ hfr)
+            cases hres : (P.tbl.row _).resumes <;> rw [hres] at hrow
+            · exact hrow.1.2.2.1 ▸ hfr
+            · exact hrow.1.2.2.1 ▸ hfr
+            · simp [hrow.1.2.1] at hfr)
         | _ => all_goals (try exact .inl hfr); (try exact .inl (by simpa using hfr))
       rcases hst_fn hst fr hfr with hmem | hcall
       · exact ih fr (hin.le (by omega)) hmem

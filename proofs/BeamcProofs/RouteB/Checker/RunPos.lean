@@ -124,7 +124,12 @@ theorem pos_between {st : Nat → MachEv.State World} {n k j : Nat} (h : AtWalk 
                 rcases Nat.lt_or_ge (i + 8) j with hgt | hle
                 · exact (no (i + 9) (by omega) (by omega) (b_of_handler (hj8 (by omega)))).elim
                 · exact .inr (.inr (.inr (.inr (.inr (.inr ⟨i, by omega, by omega, h3.1, h3.2⟩)))))
-              · exact (no (i + 1) (by omega) hij' (b_of_produced hprod h1 h2 h3)).elim
+              · by_cases h4 : HandlerJump P (st (i + 1))
+                · rcases Nat.lt_or_ge (i + 1) j with hlt1 | hge1
+                  · exact (no (i + 2) (by omega) (by omega) (b_of_handler h4)).elim
+                  · obtain rfl : j = i + 1 := by omega
+                    exact .inr (.inr (.inr (.inr (.inr (.inr h4)))))
+                · exact (no (i + 1) (by omega) hij' (b_of_produced hprod h1 h2 h3 h4)).elim
       · obtain rfl : i = j := by omega
         right; left
         unfold OnCall

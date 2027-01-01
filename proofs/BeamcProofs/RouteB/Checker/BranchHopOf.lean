@@ -902,6 +902,32 @@ theorem branch_at {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m
       obtain ⟨c', hc', -⟩ := h.1.1
       have hopi' : P.prog.opAt (τ.st i).func (τ.st i).m.pc = some (.Jcc cond l) := hopi
       simp [MachEv.AbiTable.calleeAt, hopi'] at hc')
+      (by
+        rintro ⟨q, cal, l', hpq, -, -, hrh, hop1, -⟩
+        obtain ⟨-, -, -, -, -, -, -, -, -, -, ⟨imm_c, hcmp1, -⟩, -, -, -⟩ :=
+          BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hrh
+        have hstep := τ.step i (hin.le (by omega))
+        have hopi' : P.prog.opAt (τ.st i).func (τ.st i).m.pc = some (.Jcc cond l) := hopi
+        cases hcond' : (τ.st i).m.condition cond with
+        | some true =>
+          obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st i).func]? = some ops := by
+            rw [hfi]; exact ⟨_, T.code⟩
+          obtain ⟨q_l, hlab, e⟩ := step_jccTaken hops hopi' hcond' hstep
+          have : opOf P (τ.st (i + 1)) = some (.Label l) := by
+            rw [e]; simp only [opOf, MachEv.Prog.opAt, MidState.movePc, hops, Option.bind_eq_bind, Option.bind_some]; exact hlab
+          rw [hop1] at this; cases this
+        | some false =>
+          have e := step_jccNotTaken hopi' hcond' hstep
+          have hfn1 : (τ.st (i + 1)).func = g := by rw [e]; exact hfi
+          have hpc1 : (τ.st (i + 1)).m.pc = (τ.st i).m.pc + 1 := by rw [e]; rfl
+          have hq5 : (τ.st i).m.pc = q.val + 5 := by omega
+          rw [hfn1] at hcmp1
+          have : P.prog.opAt (τ.st i).func (q.val + 5) = some (.CmpRI (P.W g).p0.ri.cret imm_c) := by
+            rw [hfi]; simp [MachEv.Prog.opAt, T.code]; exact hcmp1
+          rw [← hq5, hopi'] at this; cases this
+        | none =>
+          have e := step_jccNone hopi' hcond' hstep
+          omega)
     · unfold Produced
       rw [hfi]
       exact ⟨hg, ci, hs, _, c, (T.inv ci hs).lt hc, hc, hpi.symm, fun l' h => by rw [hop] at h; cases h⟩

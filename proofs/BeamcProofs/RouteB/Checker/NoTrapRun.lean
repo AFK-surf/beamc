@@ -195,7 +195,12 @@ theorem between {st : Nat → MachEv.State World} {n k j : Nat} (h : AtWalk P st
                 rcases Nat.lt_or_ge j (i + 9) with hlt9 | hge9
                 · exact .inl (nt j (by omega) hlt9 hj)
                 · exact (no (i + 9) (by omega) (by omega) (b_of_handler (hj8 (by omega)))).elim
-              · exact (no (i + 1) (by omega) hij' (b_of_produced hprod h1 h2 h3)).elim
+              · by_cases h4 : HandlerJump P (st (i + 1))
+                · rcases Nat.lt_or_ge (i + 1) j with hlt1 | hge1
+                  · exact (no (i + 2) (by omega) (by omega) (b_of_handler h4)).elim
+                  · obtain rfl : j = i + 1 := by omega
+                    exact .inl (hj h4)
+                · exact (no (i + 1) (by omega) hij' (b_of_produced hprod h1 h2 h3 h4)).elim
       · obtain rfl : i = j := by omega
         exact .inl fun e => hnt c hc (Option.some.inj (hop.symm.trans e))
     · rcases hu with hu | hh | ht

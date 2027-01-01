@@ -187,7 +187,14 @@ theorem lead_call (fn : ∀ g, g < P.nfun → FnFacts P g) {st : Nat → MachEv.
             rcases Nat.lt_or_ge (i + 8) j with hgt | hle
             · exact no (i + 9) (by omega) (by omega) (b_of_handler (hj8 (hin.le (by omega))))
             · exact hnl j hin (by omega) hle hop
-          · exact no (i + 1) (by omega) hlt (b_of_produced hprod h1 h2 h3)
+          · by_cases h4 : HandlerJump P (st (i + 1))
+            · exfalso
+              rcases Nat.lt_or_ge (i + 1) j with hlt1 | hge1
+              · exact no (i + 2) (by omega) (by omega) (b_of_handler h4)
+              · obtain rfl : j = i + 1 := by omega
+                obtain ⟨-, -, -, -, -, -, -, hop', -⟩ := h4
+                rcases hop with ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> rw [hop'] at h <;> cases h
+            · exact no (i + 1) (by omega) hlt (b_of_produced hprod h1 h2 h3 h4)
     · obtain rfl : i = j := by omega
       exact leadCall_of F.code hop hfi hpi (I.ok _ _ hc)
   · rcases hu with hu | hh | ht

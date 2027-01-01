@@ -391,7 +391,33 @@ theorem emit_of {thunkOf : Nat → Option MachEv.ThunkKind}
       exact .inr (.inl hr)
   · by_cases hnh : AtHandlerResolver P (τ.st i) ∧ (τ.st (i + 1)).m.regs P.arch.retReg = 0
     · exact .inr (.inr hnh)
-    · exact .inl (b_of_produced (called i c hin out hc loud) out' hw hnh)
+    · exact .inl (b_of_produced (called i c hin out hc loud) out' hw hnh (by
+        rintro ⟨q, cal, l, hpq, -, -, hrh, hop1, -⟩
+        obtain ⟨-, -, -, -, -, -, -, -, -, -, ⟨imm_c, hcmp1, -⟩, -, -, -⟩ :=
+          BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hrh
+        obtain ⟨-, hres⟩ := BeamcProofs.Sim.F0.step_call' hc (τ.step i hin)
+        obtain ⟨hr, -⟩ := hres
+        cases hrm : (P.tbl.row c).resumes <;> rw [hrm] at hr
+        · obtain ⟨hpc', hfn', -⟩ := hr
+          have hq5 : (τ.st i).m.pc = q.val + 5 := by omega
+          have hci' : P.tbl.calleeAt P.prog (τ.st (i + 1)).func (q.val + 5) = some c := by
+            rw [hfn', ← hq5]; exact hc
+          unfold MachEv.AbiTable.calleeAt at hci'
+          simp [MachEv.Prog.opAt, hP.code, hcmp1] at hci'
+        · obtain ⟨hpc', hfn', -⟩ := hr
+          rcases hpc' with hpc' | hpc'
+          · have hq5 : (τ.st i).m.pc = q.val + 5 := by omega
+            have hci' : P.tbl.calleeAt P.prog (τ.st (i + 1)).func (q.val + 5) = some c := by
+              rw [hfn', ← hq5]; exact hc
+            unfold MachEv.AbiTable.calleeAt at hci'
+            simp [MachEv.Prog.opAt, hP.code, hcmp1] at hci'
+          · have hq6 : (τ.st i).m.pc = q.val + 6 := by omega
+            have hci' : P.tbl.calleeAt P.prog (τ.st (i + 1)).func (τ.st (i + 1)).m.pc = some c := by
+              rw [hfn', hpc']; exact hc
+            unfold MachEv.AbiTable.calleeAt opOf at hci' hop1
+            simp [hop1] at hci'
+        · obtain ⟨hpc', -⟩ := hr
+          omega))
 
 theorem runEvents_congr {ev ev' : Nat → Trace} : ∀ n, (∀ k, k < n → ev k = ev' k) →
     runEvents ev n = runEvents ev' n
@@ -861,7 +887,9 @@ theorem next_boundary {st : Nat → MachEv.State World}
         exact ⟨i0 + 4, by omega, .inr (.inr (.inl ⟨i0, hr, .inl rfl⟩))⟩
       · by_cases hnh : AtHandlerResolver P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg = 0
         · exact ⟨i + 9, by omega, b_of_handler (hnd i hnh.1 hnh.2)⟩
-        · exact ⟨i + 1, by omega, b_of_produced hp hs hw hnh⟩
+        · by_cases hhj : HandlerJump P (st (i + 1))
+          · exact ⟨i + 2, by omega, b_of_handler hhj⟩
+          · exact ⟨i + 1, by omega, b_of_produced hp hs hw hnh hhj⟩
   · exact ⟨i + 1, by omega, b_of_end he⟩
   · exact ⟨i + 1, by omega, b_of_unwind hu⟩
   · exact ⟨i + 1, by omega, .inr (.inr (.inr (.inl hi)))⟩

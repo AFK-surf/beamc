@@ -359,11 +359,11 @@ resolver's call. `ns` .. `nw`: the call before it is in none, and is neither a s
 theorem b_check {st : Nat → MachEv.State World} {k : Nat} {r : U8} {imm : I32}
     (hop : opOf P (st (k + 1)) = some (.CmpRI r imm)) (hs : StepAt P (st (k + 1)).func (st (k + 1)).m.pc)
     (ns : ¬ InStub P st k) (nj : ∀ sb, ¬ AtStub P (st k) sb) (na : ¬ AtResolver P (st k))
-    (nw : ∀ i, k = i + 1 → ¬ Resolved P st i) : B P st (k + 1 + 1) := by
+    (nw : ∀ i, k = i + 1 → ¬ Resolved P st i) (nhj : ¬ HandlerJump P (st (k + 1 + 1))) : B P st (k + 1 + 1) := by
   refine b_of_produced hs (fun h => ?_) (fun ⟨i, h1, h2, hr, _⟩ => ?_) (fun h => by
     obtain ⟨c, hc, -⟩ := h.1.1
     have hop' : P.prog.opAt (st (k + 1)).func (st (k + 1)).m.pc = some (.CmpRI r imm) := hop
-    simp [MachEv.AbiTable.calleeAt, hop'] at hc)
+    simp [MachEv.AbiTable.calleeAt, hop'] at hc) nhj
   · rcases inStub_prev h with h | ⟨sb, _, _, h, -⟩
     · rcases inStub_prev h with h | ⟨sb, h⟩
       · exact ns h
@@ -451,7 +451,9 @@ theorem unwPos_prim {L k : Nat} {σs : State World} {sf : U32} (hin : InLen R.T.
     exact hcmp
   obtain ⟨l, hj⟩ := site.2.2.1
   refine unwPos_check hP hA hRB hE hW cl lp below hop1 site.1 hj site.2.2.2 (fun _ => ?_) nh hL hu
-  refine b_check hop1 site.2.1 ns ?_ (fun h => ?_) fun i h hres => ?_
+  refine b_check hop1 site.2.1 ns ?_ (fun h => ?_) (fun i h hres => ?_) (by
+    rintro ⟨q', -, -, hpq', -, -, hrh', -, -⟩
+    exact nh ⟨q', .inr (by rw [← hpc]; omega), by rw [← hfn]; exact hrh'⟩)
   · rintro sb ⟨_, _, h, -⟩
     have h : P.prog.opAt (R.T.st k).func (R.T.st k).m.pc = _ := h
     cases hop.symm.trans h
@@ -514,7 +516,9 @@ theorem enter_of
   rw [← ef, ← ep] at site
   obtain ⟨l, hj⟩ := site.2.2.1
   refine unwPos_check hP hA hRB hE hW cl lp below hop site.1 hj site.2.2.2 (fun _ => ?_) nh hL' hu'
-  refine b_check hop site.2.1 (fun h => ?_) ?_ (fun h => ?_) fun i h hres => ?_
+  refine b_check hop site.2.1 (fun h => ?_) ?_ (fun h => ?_) (fun i h hres => ?_) (by
+    rintro ⟨q', -, -, hpq', -, -, hrh', -, -⟩
+    exact nh ⟨q', .inr (by omega), hrh'⟩)
   · obtain ⟨op, ho, hs⟩ := ops k (hin.le (by omega)) h
     cases Option.some.inj (ho.symm.trans hr)
     exact hs.2.2.2.2.1 (by simp [EndOp])

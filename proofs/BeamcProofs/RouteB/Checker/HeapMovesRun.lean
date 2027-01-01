@@ -263,7 +263,9 @@ theorem body_step {i : Nat} (hki : k ≤ i) (hi : i + 1 ≤ n)
           · exact nH ⟨i, by omega, hn9, hnh.1, hnh.2⟩
           · have hj := ((MacroWindow.handler_state hP (hin.le (by omega)) (by omega) (by omega) hnh.1 hnh.2).2.2 rfl).1
             exact no (i + 9) (by omega) hn9 (b_of_handler hj)
-        · exact noB (b_of_produced hprod (outS _ (by omega) hi) (outW _ (by omega) hi) hnh)
+        · by_cases hhj : HandlerJump P (τ.st (i + 1))
+          · exact no (i + 2) (by omega) (by omega) (b_of_handler hhj)
+          · exact noB (b_of_produced hprod (outS _ (by omega) hi) (outW _ (by omega) hi) hnh hhj)
     · have hop : P.prog.opAt (τ.st i).func (τ.st i).m.pc = some ca.op := call_opAt ca hfn hp.symm
       rcases goto_op ca hr with ⟨l, hl⟩ | ⟨l, hl⟩ | ⟨cc, l, hl⟩ | ⟨reg, m, hl⟩ | ⟨reg, imm, hl⟩
       · obtain ⟨-, e, hsp⟩ := absorb_label_step ca hr hl hst hop hp.symm

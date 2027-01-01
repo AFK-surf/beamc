@@ -474,8 +474,8 @@ theorem b_after {st : Nat → MachEv.State World} {g : Nat} (hg : g < P.nfun) {c
     {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (hc : (P.W g).C ci j = some c) {k i : Nat} (R : BranchRun P st k)
     (hki : k ≤ i) (hf : (st i).func = g) (hp : (st i).m.pc = c.pos.val) (nl : ∀ l, c.op ≠ .Label l)
     (out : ¬ InRes P st i) (pass : ∀ m, k ≤ m → m < i → Passed P st m) (nstub : ∀ sb, ¬ AtStub P (st i) sb)
-    (nres : ¬ AtResolver P (st i)) : B P st (i + 1) := by
-  refine b_of_produced ?_ ?_ ?_ (fun h => nres ⟨h.1.1, let ⟨q, hq, hs⟩ := h.1.2; ⟨q, hq, .inl (.inr hs)⟩⟩)
+    (nres : ¬ AtResolver P (st i)) (nhj : ¬ HandlerJump P (st (i + 1))) : B P st (i + 1) := by
+  refine b_of_produced ?_ ?_ ?_ (fun h => nres ⟨h.1.1, let ⟨q, hq, hs⟩ := h.1.2; ⟨q, hq, .inl (.inr hs)⟩⟩) nhj
   · unfold Produced
     rw [hf]
     exact ⟨hg, ci, hs, j, c, hj, hc, hp.symm, nl⟩
@@ -549,7 +549,7 @@ theorem next_row (Sh : P.Shared) (CL : CutLabels P g) (hg : g < P.nfun) {k k' : 
   have hci : P.tbl.calleeAt P.prog (τ.st i).func (τ.st i).m.pc = some cal := by rw [hfi, hpi]; exact hcal
   have hB1 : B P τ.st (i + 1) := by
     refine b_after hg hs hj hc R hki hfi hpi
-      (fun l h => by rcases ops with ⟨_, _, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩ <;> cases h.symm.trans e) out pass ?_ ?_
+      (fun l h => by rcases ops with ⟨_, _, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩ <;> cases h.symm.trans e) out pass ?_ ?_ ?_
     · rintro sb ⟨cd, l, hop, -⟩
       unfold opOf at hop
       rw [hfi, hpi, hopc] at hop
@@ -558,6 +558,30 @@ theorem next_row (Sh : P.Shared) (CL : CutLabels P g) (hg : g < P.nfun) {k k' : 
       rw [hci] at h
       cases h
       exact nres hr
+    · rintro ⟨q, cal', l', hpq, -, -, hrh, hop1, -⟩
+      obtain ⟨-, -, -, -, -, -, -, -, -, -, ⟨imm_c, hcmp1, -⟩, -, -, -⟩ :=
+        BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hrh
+      obtain ⟨-, hres'⟩ := BeamcProofs.Sim.F0.step_call' hci (τ.step i (hin.le (by omega)))
+      obtain ⟨hr', -⟩ := hres'
+      cases hrm : (P.tbl.row cal).resumes <;> rw [hrm] at hr'
+      · obtain ⟨hpc', hfn', -⟩ := hr'
+        have hq5 : (τ.st i).m.pc = q.val + 5 := by omega
+        have hci' : P.tbl.calleeAt P.prog (τ.st (i + 1)).func (q.val + 5) = some cal := by
+          rw [hfn', ← hq5]; exact hci
+        unfold MachEv.AbiTable.calleeAt at hci'
+        simp [MachEv.Prog.opAt, T.code, hcmp1, hfn', hfi] at hci'
+      · obtain ⟨hpc', hfn', -⟩ := hr'
+        rcases hpc' with hpc' | hpc'
+        · have hq5 : (τ.st i).m.pc = q.val + 5 := by omega
+          have hci' : P.tbl.calleeAt P.prog (τ.st (i + 1)).func (q.val + 5) = some cal := by
+            rw [hfn', ← hq5]; exact hci
+          unfold MachEv.AbiTable.calleeAt at hci'
+          simp [MachEv.Prog.opAt, T.code, hcmp1, hfn', hfi] at hci'
+        · have hci' : P.tbl.calleeAt P.prog (τ.st (i + 1)).func (τ.st (i + 1)).m.pc = some cal := by
+            rw [hfn', hpc']; exact hci
+          unfold MachEv.AbiTable.calleeAt opOf at hci' hop1
+          simp [hop1] at hci'
+      · obtain ⟨hpc', -⟩ := hr'; omega
   obtain rfl : k' = i + 1 := by
     rcases Nat.lt_or_ge (i + 1) k' with h | h
     · exact absurd hB1 (nB _ (by omega) h)
