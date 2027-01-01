@@ -1248,7 +1248,7 @@ private theorem jcc_cut_ne_noEnd {p p' : mach_verify.segprod.Prod} {mf : BeamcCo
             have herr := hne_err _ (e.1.symm.trans hr0_eq)
             have h_ne0 : er0 ≠ 0#u16 := by
               have h_er0 : er0 = e3 := by
-                have : core.result.Result.Err er0 = core.result.Result.Err e3 := by
+                have : core.result.Result.Err (T := mach_verify.segprod.Op) er0 = core.result.Result.Err e3 := by
                   rw [← hr0_eq]
                   simpa [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] using hr0
                 exact Result.Err.inj this
