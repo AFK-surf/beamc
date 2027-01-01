@@ -370,13 +370,7 @@ theorem stay_next {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun 
       ¬ Raising P R.T.st k'.1 ∧ ¬ InWindow P R.T.st k'.1)
     {σa : State World} {row : MachEv.AbiRow} {ks : List (Kont World)} (stack : StackR P mabi R row ks σa (R.T.st k.1))
     (keep : ∀ m, InLen R.T.len (m + 1) → StaysAt P (R.T.st m) (R.T.st (m + 1)) →
-      KeepsCallers P mabi (R.T.st m) (R.T.st (m + 1)))
-    (ncl : ∀ ci (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) y,
-      TgtPc (P.X g) (P.W g) pin ci (R.T.st k.1) y → (P.W g).C ci y.2.2.1.step.val = some cl →
-        ¬ HandlerClobStep (P.W g) cl y.2.2.1.step.val)
-    (nha : k.2 < R.E k.1 → ¬ HandlerClobArr P R.T.st k.1)
-    (nclE : k.2 < R.E k.1 → ∀ pi ci ar0 w0 tr, RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 tr → ∀ n ch cl,
-      tr[i]? = some (n, ch) → (P.W g).C ci n = some cl → ¬ HandlerClobStep (P.W g) cl n) :
+      KeepsCallers P mabi (R.T.st m) (R.T.st (m + 1))) :
     (semW P mabi R).erase ev = [] ∧ wdepthT R k' ≤ wdepthT R k ∧
       (¬ R.Cut k' ∧ (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length ∧ ¬ R.U k'.1) ∧
       EmptyPos (P.X g) (P.W g) R.Cut c (push π i (p.choice i)) (i + 1) k' ∧
@@ -387,12 +381,7 @@ theorem stay_next {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun 
   have K := kept_next hRB h0 hz thunk htbl hP Sh hg (fn g hg) T E0 sf hop hI hp hx hl hsrc runs stub
     (fun he pi ci ar0 w0 tr hr hpc hs y psT lits y' cl hT hi hy' hc nt hfe hfx =>
       SilentOp.silent_op hRB hC hE h0 hz thunk (fn g hg) T E0 hop ep hI (fun j hj => push_same j hj)
-        (fun he => (mac he).1) he pi ci ar0 w0 tr hr hpc hs y psT lits y' cl hT hi hy' hc nt hfe hfx
-        (ncl ci cl y (by
-          obtain ⟨fa, vu⟩ := BeamcProofs.RouteB.Checker.EmptyWire.facts_at hr.2.1 hr.2.2.1 (by have := hr.2.2.2.1; omega) hT (BeamcProofs.RouteB.Checker.Walk.iter_running hi)
-          obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ := hI pi ci ar0 w0 tr hr.1 hr.2.1 hr.2.2.1 (by have := hr.2.2.2.1; omega)
-            (fun j hj => (hr.2.2.2.2 j (by omega)).trans (push_same j hj)) y psT lits hT fa vu (BeamcProofs.RouteB.Checker.Walk.iter_running hi)
-          exact h) hc))
+        (fun he => (mac he).1) he pi ci ar0 w0 tr hr hpc hs y psT lits y' cl hT hi hy' hc nt hfe hfx)
     (fun he => (mac he).1) ahead np keep ncl
   have hfg : (R.T.st k.1).func = g := by
     obtain ⟨pi, ci, ar0, w0, tr, hr⟩ := runAt_of (fn g hg) hp hx hl
@@ -405,7 +394,7 @@ theorem stay_next {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun 
     · rw [hk]
     · exact (mac he).2.2.1.trans hfg.symm
   obtain ⟨n1, n2⟩ := (plain_next fn hRB hC hU hE h0 hz hP thunk abs (EmptyMoved.hnd_of hP (τ := trajOf R)) hg T (cutLabels_of (fn g hg) E0) no sf stubB trav ep hI
-    pre hop hp hx arm ncl nha nclE fun he => by
+    pre hop hp hx arm fun he => by
       obtain ⟨m1, m2, m3, m4, m5⟩ := mac he
       refine ⟨m1, m2, m3, by rw [K.frames], m4, m5, fun ci cl d y h ok _ fl => ?_⟩
       obtain ⟨k, e⟩ := k
@@ -460,13 +449,7 @@ theorem plain_stay {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun
     {row : MachEv.AbiRow} {ks : List (Kont World)} (stack : StackR P mabi R row ks σs (R.T.st k.1))
     (ent : EntryCsr P mabi eC' ks (R.T.st k'.1)) (pend : Pend P R ks k.1)
     (keep : ∀ m, InLen R.T.len (m + 1) → StaysAt P (R.T.st m) (R.T.st (m + 1)) →
-      KeepsCallers P mabi (R.T.st m) (R.T.st (m + 1)))
-    (ncl : ∀ ci (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) y,
-      TgtPc (P.X g) (P.W g) pin ci (R.T.st k.1) y → (P.W g).C ci y.2.2.1.step.val = some cl →
-        ¬ HandlerClobStep (P.W g) cl y.2.2.1.step.val)
-    (nha : k.2 < R.E k.1 → ¬ HandlerClobArr P R.T.st k.1)
-    (nclE : k.2 < R.E k.1 → ∀ pi ci ar0 w0 tr, RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 tr → ∀ n ch cl,
-      tr[i]? = some (n, ch) → (P.W g).C ci n = some cl → ¬ HandlerClobStep (P.W g) cl n) :
+      KeepsCallers P mabi (R.T.st m) (R.T.st (m + 1))) :
     ∃ σs' evs, (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧
       (if p.shape.src i then (semW P mabi R).SrcPlus σs evs σs'
        else σs' = σs ∧ evs = [] ∧ wdepthT R k' ≤ wdepthT R k) ∧

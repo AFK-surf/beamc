@@ -204,7 +204,8 @@ theorem emptyPos_arrive
       (v : U32) a cl, TgtPc X W pin ci σt y → tr[i]? = some (y.2.2.1.step.val, ch) →
         X.segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some a → W.C ci y.2.2.1.step.val = some cl →
         W.C ci v.val = some cl → y.2.2.1.step.val < v.val → (EdgeStep W cl v.val ∨ HandlerClobStep W cl v.val) →
-        (∀ cd t e, a.kind = .Branch cd t e → v.val = t.val ∧ ch = 0) → ∃ x, Cut (k', x)) :
+        (∀ cd t e, a.kind = .Branch cd t e → v.val = t.val ∧ ch = 0) →
+        (EdgeStep W cl v.val → Cut (k', 1)) ∧ (HandlerClobStep W cl v.val → Cut (k', 2))) :
     EmptyPos X W Cut c π' (i + 1) (k', 0) := by
   intro pi ci ar0 w0 tr hr n' ch' cl' h' hc'
   refine ⟨fun _ => ?_, fun h => absurd rfl h⟩
@@ -223,9 +224,9 @@ theorem emptyPos_arrive
     · split at h <;> exact ⟨_, h⟩
   rcases h with ⟨-, h⟩ | ⟨rfl, hb, h | h | h | ⟨lc, h⟩⟩
   · exact .inr (.inl h)
-  · exact .inr (.inr (.inr h))
-  · exact .inr (.inr (.inl ⟨.inl h, edge pi ci ar0 w0 tr hr hs y ch v a _ hpc hstep ha hc hc' lt (.inl h) hb⟩))
-  · exact .inr (.inr (.inl ⟨.inr h, edge pi ci ar0 w0 tr hr hs y ch v a _ hpc hstep ha hc hc' lt (.inr h) hb⟩))
+  · exact .inr (.inr (.inr (.inr h)))
+  · exact .inr (.inr (.inl ⟨h, (edge pi ci ar0 w0 tr hr hs y ch v a _ hpc hstep ha hc hc' lt (.inl h) hb).1 h⟩))
+  · exact .inr (.inr (.inr (.inl ⟨h, (edge pi ci ar0 w0 tr hr hs y ch v a _ hpc hstep ha hc hc' lt (.inr h) hb).2 h⟩)))
   · exact (gone pi ci ar0 w0 tr hr y ch hpc hstep _ hc lc h).elim
 
 omit hI same in
@@ -250,7 +251,7 @@ theorem emptyPos_barrier
   obtain ⟨_, _, _, _, hk⟩ := bar pi ci ar0 w0 tr hr hs n ch a hstep ha
   rcases h with ⟨-, h⟩ | ⟨rfl, hb, h | h | h | ⟨lc, h⟩⟩
   · exact .inr (.inl h)
-  · exact .inr (.inr (.inr h))
+  · exact .inr (.inr (.inr (.inr h)))
   · obtain ⟨-, ⟨cond, l, hop⟩, -⟩ := h
     exact (jcc_notBarrier I hop ha hc _ _ _ _ hk).elim
   · obtain ⟨-, ⟨cond, l, hop⟩, -⟩ := h
@@ -448,15 +449,32 @@ theorem emptyPos_macro
       n ch a cl cd t e cond l b, tr[i]? = some (n, ch) → (P.X g).segs.val[ci.val].steps.val[n]? = some a →
         (P.W g).C ci n = some cl → a.kind = .Branch cd t e → cl.op = .Jcc cond l →
         (τ.st k).m.condition cond = some b → b = decide (ch = 0))
-    (ncl : ∀ ci (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) y,
-      TgtPc (P.X g) (P.W g) pin ci (τ.st k) y → (P.W g).C ci y.2.2.1.step.val = some cl →
-        ¬ HandlerClobStep (P.W g) cl y.2.2.1.step.val)
     (back : ∀ ci n (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) cond l sb y,
       TgtPc (P.X g) (P.W g) pin ci (τ.st k) y → y.2.2.1.step.val = n → (P.W g).C ci n = some cl →
         n ≠ cl.pB.steps.val.length → (∀ d, ¬ EdgeAt (P.W g) cl (τ.st k) d y) → cl.op = .Jcc cond l →
         mach_verify.segprod.stub_at (P.W g).p0 (P.W g).mf l = ok (some sb) →
           AtBack P (τ.st k') sb ∧ (τ.st k').func = g) :
     EmptyPos (P.X g) (P.W g) (CutAt P τ.st) c π' (i + 1) (k', 0) := by
+  have ncl : ∀ pi ci ar0 w0 tr, RunAt (P.X g) c π' i pi ci ar0 w0 tr → ∀ y ch cl,
+      TgtPc (P.X g) (P.W g) pin ci (τ.st k) y → tr[i]? = some (y.2.2.1.step.val, ch) →
+        (P.W g).C ci y.2.2.1.step.val = some cl → ¬ HandlerClobStep (P.W g) cl y.2.2.1.step.val := by
+    intro pi ci ar0 w0 tr hr y ch cl _ hstep hc hCl
+    obtain ⟨hcc, hA, ht, hl, hch⟩ := hr
+    have hp : InvPath (P.X g) c π i pi ci ar0 w0 tr :=
+      ⟨hcc, hA, ht, by omega, fun j hj => (hch j (by omega)).trans (same j hj)⟩
+    by_cases h0' : E P τ.st τ.len k = 0 ∨ CutAt P τ.st (k, E P τ.st τ.len k)
+    · rcases (ep pi ci ar0 w0 tr hp _ ch cl hstep hc).1 h0' with h | h | ⟨-, hcut⟩ | ⟨-, hcut⟩ | h
+      · -- at i = 0, a Jcc's Float clobber is not a path's start
+        exact False.elim (by exact ‹_›)
+      · obtain ⟨-, -, hj, -⟩ := hCl; omega
+      · have hle : arr P τ.st k ≤ E P τ.st τ.len k := by unfold E; omega
+        have := hcut.2; omega
+      · have hle : arr P τ.st k ≤ E P τ.st τ.len k := by unfold E; omega
+        have := hcut.2; omega
+      · obtain ⟨-, ⟨cond, l, hop⟩, -⟩ := hCl
+        exact (h.ne_jcc cond l hop).elim
+    · push_neg at h0'
+      exact absurd hCl ((ep pi ci ar0 w0 tr hp _ ch cl hstep hc).2 h0'.1 h0'.2).2
   have gone : ∀ pi ci ar0 w0 tr, RunAt (P.X g) c π' i pi ci ar0 w0 tr → ∀ y ch,
       TgtPc (P.X g) (P.W g) pin ci (τ.st k) y → tr[i]? = some (y.2.2.1.step.val, ch) → ∀ cl,
         (P.W g).C ci y.2.2.1.step.val = some cl → LeadCall cl →
@@ -480,7 +498,7 @@ theorem emptyPos_macro
       · exact h2 h3
       · rw [h3] at h2
         cases h2
-    · exact ncl ci cl y hpc hc hCl
+    · exact ncl pi ci ar0 w0 tr hr y ch cl hpc hstep hc hCl
   have hat := match es with
     | .inl es => edge_atCut h0 hz thunk hg F T CL hlt hin hB nB R hs hpc ha hc hc' lt es
         (fun cd t e hk => (hb cd t e hk).2)
@@ -489,7 +507,7 @@ theorem emptyPos_macro
           (.inr (.inr (.inr ⟨cond, l, sb, hop, by
             obtain ⟨-, _, _, _, -, I, -⟩ := hpc
             exact (stub_at_congr (I.ok _ _ hc).pb.2 l).trans hst⟩)))) nE hop hst)
-        (ncl ci cl y hpc hc)
+        (ncl pi ci ar0 w0 tr hr y ch cl hpc hstep hc)
     | .inr hCl => by
         obtain ⟨hd, ⟨cond, l, hop⟩, hj, b, b', hb0, hkb, hb', hkb'⟩ := hCl
         have hltC : cl.pB.steps.val.length < cl.pA.steps.val.length := by
@@ -580,9 +598,6 @@ theorem notCut_macro
     (same : ∀ j < i, π' j = π j) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64}
     {tr : List (Nat × Nat)} (hr : RunAt (P.X g) c π' i pi ci ar0 w0 tr)
     (fr : (τ.st k').frames.length ≤ (τ.st k).frames.length) (np : ¬ InProp P τ.st k') (win : ¬ InWindow P τ.st k')
-    (ncl : ∀ ci (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) y,
-      TgtPc (P.X g) (P.W g) pin ci (τ.st k) y → (P.W g).C ci y.2.2.1.step.val = some cl →
-        ¬ HandlerClobStep (P.W g) cl y.2.2.1.step.val)
     (tail : ∀ ci (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) d y, TailAt (P.W g) cl (τ.st k) d y →
       CallOk (P.W g).p0 cl → (P.W g).C ci y.2.2.1.step.val = some cl →
         y.2.2.1.step.val = cl.pB.steps.val.length + 1 → ¬ AtCut P (τ.st k')) : ¬ CutAt P τ.st (k', 0) := by

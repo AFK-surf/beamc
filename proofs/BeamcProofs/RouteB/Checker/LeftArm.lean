@@ -217,13 +217,7 @@ theorem plain_left (R0 : Reads) (gcG : GcGrows) (tro : P.TraceOk) (UA : CutUnwin
     {row : MachEv.AbiRow} {ks : List (Kont World)} (stack : StackL P mabi (StackR P mabi R row) ks σs (R.T.st k.1))
     (ent : EntryCsr P mabi eC' ks (R.T.st k'.1)) (pend : Pend P R ks k.1)
     (keep : ∀ m, InLen R.T.len (m + 1) → StaysAt P (R.T.st m) (R.T.st (m + 1)) →
-      KeepsCallers P mabi (R.T.st m) (R.T.st (m + 1)))
-    (ncl : ∀ ci (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) y,
-      TgtPc (P.X g) (P.W g) pin ci (R.T.st k.1) y → (P.W g).C ci y.2.2.1.step.val = some cl →
-        ¬ HandlerClobStep (P.W g) cl y.2.2.1.step.val)
-    (nha : k.2 < R.E k.1 → ¬ HandlerClobArr P R.T.st k.1)
-    (nclE : k.2 < R.E k.1 → ∀ pi ci ar0 w0 tr, RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 tr → ∀ n ch cl,
-      tr[i]? = some (n, ch) → (P.W g).C ci n = some cl → ¬ HandlerClobStep (P.W g) cl n) :
+      KeepsCallers P mabi (R.T.st m) (R.T.st (m + 1))) :
     P.kind g p (nextEnd P g p i) = .ret ∧
     (semW P mabi R).erase ev = [] ∧ wdepthT R k' ≤ wdepthT R k ∧
       (¬ R.Cut k' ∧ (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length ∧ ¬ R.U k'.1) ∧
@@ -247,7 +241,7 @@ theorem plain_left (R0 : Reads) (gcG : GcGrows) (tro : P.TraceOk) (UA : CutUnwin
   obtain ⟨pr, st, hpr, tw⟩ := stack
   obtain ⟨q, hd, n1, n2, hI', st', hfn⟩ := PlainStay.stay_next fn hRB hC hU hE h0 hz thunk htbl abs hP Sh hg T E0 no lk
     lf sf
-    hop stubB trav ep hI pre hp hx hl hsrc arm runs opens stub mac st keep ncl nha nclE
+    hop stubB trav ep hI pre hp hx hl hsrc arm runs opens stub mac st keep
   exact ⟨hret, q, hd, n1, n2, leftAll_stay F.paths hp hx hsrc la, eC', pin, hI', ⟨pr, st', hpr,
       EnterStay.tailW_next hRB hC hP UA all entry hop (fun he => (mac he).1.stub) hfn n1.1 n1.2.1 st'.1.1 tw⟩, ent,
     pend_hop (noRestart htbl) hRB hop n1.2.1.ge pend⟩

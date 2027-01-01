@@ -392,8 +392,7 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
     {n ch : Nat} (hn : tr[i]? = some (n, ch)) {a : SymStep}
     (ha : (P.X g).segs.val[ci.val].steps.val[n]? = some a) (hk : a.kind = .End)
     {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (hc : (P.W g).C ci n = some cl)
-    (ops : (∃ l, cl.op = .Label l) ∨ (∃ l, cl.op = .Jmp l) ∨ ∃ cond l, cl.op = .Jcc cond l)
-    (nha : k.2 < R.E k.1 → ¬ HandlerClobArr P R.T.st k.1) :
+    (ops : (∃ l, cl.op = .Label l) ∨ (∃ l, cl.op = .Jmp l) ∨ ∃ cond l, cl.op = .Jcc cond l) :
     (R.Cut k' ∧ ¬ R.U k'.1) ∧ ev = [] ∧ ∃ l' q, EdgeTo (P.W g) cl l' q ∧ R.T.st k'.1 = movePc (R.T.st k.1) q := by
   have I : Inv (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 (P.X g).segs.val[ci.val].steps.val (P.W g).arF
     ((P.W g).C ci) := T.inv ci hs
@@ -417,26 +416,29 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
         rw [hc] at h1
         cases h1
         exact epk.1 (.inl h0))
-      (fun c1 h1 he0 hnc => by
-        rw [hc] at h1
-        cases h1
-        exact (epk.2 he0 hnc).1)
+      (fun c1 h1 he0 hnc => (epk.2 he0 hnc).1)
     rw [hc] at hc1
     cases hc1
-    rcases h with ⟨lc, hf1, -⟩ | ⟨-, h, at'⟩ | hh | hCl
+    rcases h with ⟨lc, hf1, -⟩ | ⟨-, h, at'⟩ | hh | ⟨hCl, -⟩
     · exfalso
       rcases ops with ⟨l, h⟩ | ⟨l, h⟩ | ⟨cond, l, h⟩
       · exact lc.not_label l h
       · rcases lc with ⟨_, h'⟩ | ⟨_, h'⟩ | ⟨_, h'⟩ | ⟨_, _, _, h', -⟩ <;> cases h.symm.trans h'
       · have := past cond l h
         omega
-    · rcases h with h | hh
-      · refine ⟨⟨h, trav.2.2⟩, hev, ?_⟩
-        rcases at' with ⟨l, h1, h2⟩ | ⟨d, -, -, cond, l, l', h1, h2, h3⟩
-        · exact ⟨l, _, .inl ⟨h1, h2.symm⟩, rfl⟩
-        · exact ⟨l', _, .inr (.inr ⟨cond, l, h1, h2, h3⟩), rfl⟩
-      · exact absurd hh (nha he)
-    · exact absurd hh.1 (nha he)
+    · refine ⟨⟨h, trav.2.2⟩, hev, ?_⟩
+      rcases at' with ⟨l, h1, h2⟩ | ⟨d, -, -, cond, l, l', h1, h2, h3⟩
+      · exact ⟨l, _, .inl ⟨h1, h2.symm⟩, rfl⟩
+      · exact ⟨l', _, .inr (.inr ⟨cond, l, h1, h2, h3⟩), rfl⟩
+    · rcases hh.2 with ⟨l, hlab⟩ | ⟨-, ne, ncl, nt⟩
+      · exfalso
+        -- Label at End with HandlerClobArr: step = len, so e = 0 cannot have arr = 2
+        exact absurd hh.1 (by assumption)
+      · exfalso
+        rcases ops with ⟨l, h⟩ | ⟨l, h⟩ | ⟨cond, l, h⟩
+        · exact nt (by omega)
+        · exact (ne (by omega)).elim
+        · exact ne (hedge cond l h)
     · obtain ⟨hd, -, -, b, -, hb, hkb, -⟩ := hCl
       obtain ⟨-, b', hb', same⟩ := BeamcProofs.RouteB.Checker.EmptyInner.pushed_step I (fun _ _ hr => by rw [hd] at hr; cases hr) ha hc
       rw [hb] at hb'
@@ -674,8 +676,7 @@ theorem plain_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs
       (R.T.st k.1)) (ep : EmptyPos (P.X g) (P.W g) R.Cut c π i k)
     (run : k.2 = R.E k.1 → BranchRun P R.T.st k.1) {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i)
-    (hl : ¬ i + 1 < p.shape.len) (hk : P.kind g p i = .plain)
-    (nha : k.2 < R.E k.1 → ¬ HandlerClobArr P R.T.st k.1) :
+    (hl : ¬ i + 1 < p.shape.len) (hk : P.kind g p i = .plain) :
     (R.Cut k' ∧ ¬ R.U k'.1) ∧ ev = [] ∧
     ∃ (pi ci : Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : U64) (t : List (Nat × Nat))
       (hs : ci.val < (P.X g).segs.val.length) (hpx : pi.val < (P.X g).cert.cut.paths.val.length) (n ch : Nat)
@@ -697,7 +698,7 @@ theorem plain_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.
     · obtain ⟨b, ws, rfl⟩ := entry_edge hk1 ha hkE hm hv (F.ends ci hsg).sorted
       exact absurd rfl (hne b ws)
   obtain ⟨hcut, hev, l', q, het, hst⟩ :=
-    cut_end fn hRB hC hU hE h0 hz thunk abs hnd hg T CL sf stubB trav hop hI ep run ip hsg hn ha hkE hc ops nha
+    cut_end fn hRB hC hU hE h0 hz thunk abs hnd hg T CL sf stubB trav hop hI ep run ip hsg hn ha hkE hc ops
   exact ⟨hcut, hev, pi, ci, ar0, w0, t, hsg, hxp, n, ch, a, cl, l', q, ip, hpe, hlen, hn, ha, hkE, hc, het, hst⟩
 
 end BeamcProofs.RouteB.Checker.EmptyEnd

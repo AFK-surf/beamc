@@ -407,8 +407,8 @@ theorem silent_op {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi} (hRB :
         (alloc.vec.Vec.deref (P.X g).cert.cut.paths.val[pi.val].g_arms) y y' → y'.2.2.2.2 = true →
       (P.W g).C ci y.2.2.1.step.val = some cl → ¬ TailRes (P.W g) cl →
       (∀ f, cl.op ≠ .FrameEnter f) → (∀ f, cl.op ≠ .FrameExit f) →
-      ¬ HandlerClobStep (P.W g) cl y.2.2.1.step.val → AdvOp cl.op = true := by
-  intro he pi ci ar0 w0 tr hr hpc hs y psT lits y' cl hT hi hy' hc nt hfe hfx ncl
+      AdvOp cl.op = true := by
+  intro he pi ci ar0 w0 tr hr hpc hs y psT lits y' cl hT hi hy' hc nt hfe hfx
   have run := run he
   have I := T.inv ci hs
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
@@ -453,6 +453,36 @@ theorem silent_op {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi} (hRB :
     rw [hRB] at hB nB
     exact lead_gone (τ := trajOf R) h0 hz thunk T (cutLabels_of F E0) hlt hin hB nB run F.func tpc hc lc
       (fun a b => ((ep' pi ci ar0 w0 tr hp _ ch cl hstep hc).2 a b).1) hfst
-  · exact absurd hCl ncl
+  · exfalso
+    obtain ⟨fa, vu⟩ := facts_at hA ht (by omega) hT hy
+    have tpc : TgtPc (P.X g) (P.W g) pin ci (R.T.st k.1) y := by
+      obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ :=
+        hI pi ci ar0 w0 tr hp.1 hp.2.1 hp.2.2.1 hp.2.2.2.1 hp.2.2.2.2 y psT lits hT fa vu hy
+      exact h
+    obtain ⟨ch, hstep⟩ : ∃ ch, tr[i]? = some (y.2.2.1.step.val, ch) := by
+      rcases step_of_trace hT ht hy with h | h
+      · exact h
+      · have := I.lt hc
+        have := I.cap
+        omega
+    obtain ⟨k, e⟩ := k
+    obtain ⟨k', e'⟩ := k'
+    have hE' : e = E P R.T.st R.T.len k := by rw [← hE]; exact he
+    have ep' : EmptyPos (P.X g) (P.W g) (CutAt P R.T.st) c π i (k, E P R.T.st R.T.len k) := by
+      rw [← hC, ← hE']
+      exact ep
+    by_cases h0 : E P R.T.st R.T.len k = 0 ∨ CutAt P R.T.st (k, E P R.T.st R.T.len k)
+    · rcases (ep' pi ci ar0 w0 tr hp _ ch cl hstep hc).1 h0 with h | h | ⟨-, hcut⟩ | ⟨-, hcut⟩ | h
+      · -- at i = 0, a Jcc's Float clobber is not a path's start
+        omega
+      · obtain ⟨-, -, hj, -⟩ := hCl; omega
+      · have hle : arr P R.T.st k ≤ E P R.T.st R.T.len k := by unfold E; omega
+        have := hcut.2; omega
+      · have hle : arr P R.T.st k ≤ E P R.T.st R.T.len k := by unfold E; omega
+        have := hcut.2; omega
+      · obtain ⟨-, ⟨cond, l, hop⟩, -⟩ := hCl
+        exact (h.ne_jcc cond l hop).elim
+    · push_neg at h0
+      exact absurd hCl (ep' pi ci ar0 w0 tr hp _ ch cl hstep hc).2 h0.1 h0.2 |>.2
 
 end BeamcProofs.RouteB.Checker.SilentOp
