@@ -121,7 +121,8 @@ theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
     (omem : MachEv.OffInMem (P.X g).prog (R.T.st k'.1))
     {row : MachEv.AbiRow} {ks : List (Kont World)} (stack : StackR P mabi R row ks σs (R.T.st k.1))
     (ent : EntryCsr P mabi eC ks (R.T.st k.1)) (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart)
-    (fc : Callee.FrameCert P.arch P.prog) (pend : Pend P R ks k.1) :
+    (fc : Callee.FrameCert P.arch P.prog) (pend : Pend P R ks k.1)
+    (nha : k.2 < R.E k.1 → ¬ HandlerClobArr P R.T.st k.1) :
     ∃ σs' evs, (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧
       (if p.shape.src i then (semW P mabi R).SrcPlus σs evs σs'
        else σs' = σs ∧ evs = [] ∧ wdepthT R k' ≤ wdepthT R k) ∧
@@ -135,7 +136,7 @@ theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
        else (R.Cut k' ∧ ¬ R.U k'.1) ∧ ∃ eC' pin', CutStart P g eC' pin' p.shape.endCut σs' (R.T.st k'.1) ∧
           Stacked P mabi R (StackR P mabi R row) eC' ks σs' k') := by
   obtain ⟨hcut, hev, pi, ci, ar0, w0, t, hs, hpx, n, ch, a, cl, l', q, ip, hpe, hlen, hn, ha, hkE, hc, het, hst⟩ :=
-    plain_end fn hRB hC hU hE h0 hz thunk abs hnd hg T CL sf tr segs stubB trav hop hI ep run hp hx hl hk
+    plain_end fn hRB hC hU hE h0 hz thunk abs hnd hg T CL sf tr segs stubB trav hop hI ep run hp hx hl hk nha
   obtain ⟨hci, hA, ht, hit, hch⟩ := id ip
   obtain ⟨hpc, hsg, y, psT, lits, ar, st, cur, stp, e, hT, hy, fa, vu, hi, rfl, hcy, hlast, e0, he0, _, _, _, _,
     hres⟩ :=

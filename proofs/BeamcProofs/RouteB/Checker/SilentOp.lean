@@ -239,9 +239,12 @@ theorem jcc_first (ne : NoErr (W.C ci)) {cond : beamc_core.mach.Cond} {l : U32} 
         rcases m with _ | _ | m
         · simp at hm; rw [← hm] at hsb; simp [Sil] at hsb
         · rfl
-        · have := (List.getElem?_eq_some_iff.mp hm).1
-          simp only [List.cons_append, List.nil_append, List.length_cons, List.length_nil] at this
-          omega
+        · cases m with
+          | zero => simp at hm; rw [← hm] at hsb; simp [Sil] at hsb
+          | succ m =>
+            have := (List.getElem?_eq_some_iff.mp hm).1
+            simp only [List.cons_append, List.nil_append, List.length_cons, List.length_nil] at this
+            omega
       subst hm1
       have hlen := congrArg List.length k1
       simp only [List.length_append, List.cons_append, List.nil_append, List.length_cons, List.length_nil, kinds, List.length_map] at hlen
