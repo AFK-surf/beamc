@@ -2274,4 +2274,26 @@ theorem hdiv_of_boundariesCut_oweW
   hdiv_of_boundariesCut outer rel0 hguard mkBound hflushOuter
     (fun τ k y o hk hat => visiblePrefix_of_oweW_chain τ.ev k y o hk hat (hflushOwe τ k y o hk hat))
 
+/-- Along any finite `RelSeg (lowCut ...)` starting at `σ`, either **some** `CutCompose.low`
+step executes (yielding its trace head `hd`), or **every** step in the segment is a silent
+`SyncStep` (`tr = []`). -/
+theorem relSeg_lowCut_first_low_or_all_silent
+    (P : RouteB.Checker.CutWhole.WProg World)
+    (drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop)
+    {σ σ' : FullMachine.State World} {m : Nat} {tr : Trace}
+    (seg : RelSeg (lowCut P.runtime P.prog.f0Adm drainPrefix P.code) σ m tr σ') :
+    (∃ σ1 σ2 hd tl,
+      CutCompose.low P.runtime P.code σ1 = .next hd σ2 ∧
+      tr = hd ++ tl ∧
+      ∃ k0, k0 ≤ m ∧ (k0 = 0 → σ1 = σ)) ∨
+    tr = [] := by
+  induction seg with
+  | nil s => exact .inr rfl
+  | @cons x hd y z n tl hstep rest ih =>
+    rcases hstep with hbase | ⟨_, rfl, _, _, _, rfl⟩
+    · exact .inl ⟨x, y, hd, tl, hbase, rfl, 0, Nat.zero_le _, fun _ => rfl⟩
+    · rcases ih with ⟨σ1, σ2, hd', tl', hlow, rfl, k0, hk0, _⟩ | rfl
+      · exact .inl ⟨σ1, σ2, hd', tl', hlow, by simp, k0 + 1, by omega, fun h => by omega⟩
+      · exact .inr rfl
+
 end BeamcProofs.Top.CutEndToEndSync
