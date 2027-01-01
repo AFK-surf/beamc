@@ -76,14 +76,15 @@ theorem callApplyCaughtRow_entered {m₀ f₀ a pc : Nat} {ys : List FullVal} {x
           a pc ys) := by
   have hstep := callApplyCaughtRow_step row md het clean
   let σh : State World := { σ with frame := { σ.frame with handlers := [xt.handler] }, stack := [] }
-  rw [hstep, apply_atoms]
-  obtain ⟨evs, her, hru⟩ := BeamcProofs.RouteB.Checker.ApplyUnwrapRow.unwrapApplyBy_cost
-    (isApply := X.runtime.isApply) (m := m₀) (f := f₀) (args := vs)
-  refine ⟨_, ?_, ?_⟩
-  · simpa [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, BeamcProofs.CertCheck.TailVals.charge_erase] using her
-  · rw [enters]
-    simp only [finishCaughtCall, entered, σh, applyCont, State.charge, State.advance, State.atPc,
-      enterCall, TracedStep.prepend, List.append_nil]
+  rw [hstep, apply_atoms, BeamcProofs.RouteB.Checker.ApplyUnwrapRow.invokeExport_unwrapped, enters]
+  have hch := BeamcProofs.CertCheck.TailVals.charge_erase (runtime := X.runtime) σh 1
+  have hev : eraseInternalEvents (unwrapApply X.runtime m₀ f₀ vs).events = [] :=
+    BeamcProofs.RouteB.Checker.ApplyUnwrapRow.erase_unwrap (unwrapApply_events X.runtime m₀ f₀ vs)
+  refine ⟨(σh.charge X.runtime 1).1 ++ ([Event.evApply m₀ f₀ vs] ++ (unwrapApply X.runtime m₀ f₀ vs).events), ?_, ?_⟩
+  · simp [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, hch, hev,
+      BeamcProofs.Opt.FullPassSound.eraseInternalEvents]
+  · simp only [finishCaughtCall, entered, σh, applyCont, State.charge, State.advance, State.atPc,
+      enterCall, TracedStep.prepend, List.append_assoc]
     simp [clean]
 
 end BeamcProofs.RouteB.Checker.RtOutCallApplyCaught
