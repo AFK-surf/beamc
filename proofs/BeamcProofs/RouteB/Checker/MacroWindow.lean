@@ -841,7 +841,7 @@ back (`back`), or where a resolver's call is done. -/
 theorem next_boundary {st : Nat → MachEv.State World}
     (back : ∀ i sb, AtStub P (st i) sb → ∃ j, i < j ∧ AtBack P (st j) sb)
     (hnd : ∀ i, AtHandlerResolver P (st i) → (st (i + 1)).m.regs P.arch.retReg = 0 →
-      HandlerJump P (st (i + 2)))
+      HandlerJump P (st (i + 8)))
     {k : Nat} (h : ComesTo P st k) : ∃ k', k < k' ∧ B P st k' := by
   obtain ⟨i, hk, hp | he | hu | hi⟩ := h
   · by_cases hs : InStub P st (i + 1)
@@ -860,7 +860,7 @@ theorem next_boundary {st : Nat → MachEv.State World}
       · obtain ⟨i0, h1, h2, hr, -⟩ := hw
         exact ⟨i0 + 4, by omega, .inr (.inr (.inl ⟨i0, hr, .inl rfl⟩))⟩
       · by_cases hnh : AtHandlerResolver P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg = 0
-        · exact ⟨i + 3, by omega, b_of_handler (hnd i hnh.1 hnh.2)⟩
+        · exact ⟨i + 9, by omega, b_of_handler (hnd i hnh.1 hnh.2)⟩
         · exact ⟨i + 1, by omega, b_of_produced hp hs hw hnh⟩
   · exact ⟨i + 1, by omega, b_of_end he⟩
   · exact ⟨i + 1, by omega, b_of_unwind hu⟩

@@ -212,7 +212,7 @@ theorem later_of_tgtPc {st : Nat → MachEv.State World} {g : Nat} (hlt : g < P.
     -- past the `TailJmpInd`, the activation's end (`b_of_end`). MACRO-FACTS, LV; also P4's `tailLand_of`
     (tail : ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → TailAt (P.W g) c (st k) d y → B P st (k + 1))
     (hnd : ∀ i, AtHandlerResolver P (st i) → (st (i + 1)).m.regs P.arch.retReg = 0 →
-      HandlerJump P (st (i + 2)))
+      HandlerJump P (st (i + 8)))
     (htr : ∀ i, TrampolineJump P (st i) → ∃ k', i < k' ∧ B P st k') :
     ∃ k', k < k' ∧ B P st k' := by
   have hs : ci.val < (P.X g).segs.val.length := h.2.1
