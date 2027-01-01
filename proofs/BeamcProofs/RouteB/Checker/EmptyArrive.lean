@@ -415,7 +415,7 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
       · rw [ite_eq_right hgt] at hfold
         have e := Result.ok_injective hfold; simp only [Prod.mk.injEq] at e; exact ⟨e.1.symm, e.2.1.symm⟩
     rcases hp1_eq with ⟨rfl, rfl⟩
-    dsimp only at hjcc
+    simp only [] at hjcc
     by_cases hf0 : fold
     · rw [ite_eq_left hf0] at hjcc
       have e := Result.ok_injective hjcc; simp only [Prod.mk.injEq] at e
@@ -569,11 +569,6 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
           have hlen := congrArg List.length hk
           simp only [kinds, List.length_map, List.length_append, List.length_cons, List.length_nil] at hlen
           rw [← e.2.1] at hlen; omega
-  · rw [if_neg hc1] at hjcc
-    have e := Result.ok_injective hjcc; simp only [Prod.mk.injEq] at e
-    have hlen := congrArg List.length hk
-    simp only [kinds, List.length_map, List.length_append, List.length_cons, List.length_nil] at hlen
-    rw [← e.2.1] at hlen; omega
 
 include hg F in
 /-- **At a `Jcc`'s `End Edge` the machine is at a cut** after a macro step from an earlier step of the same call. -/
@@ -692,25 +687,34 @@ theorem edge_atCut {pin : EntryPin} {ci : Usize} (hs : ci.val < (P.X g).segs.val
         (Nat.le_of_lt (by rw [h0_eq] at lt; exact lt : c.pB.steps.val.length < y'.2.2.1.step.val)) hb hkb
       rcases hl with ⟨-, -, hbk⟩ | ⟨sb', hs', -⟩
       · intro hclA
-        obtain ⟨cd0, t0, e0, hks⟩ := (jcc_handler_clob_iff (P := P) hfi (by rw [← hfi]; exact T.code) c hop hst0 (I.ok _ _ hc) hk1 hbk hopi
+        obtain ⟨cd0, t0, e0, hks⟩ := (jcc_handler_clob_iff (P := P) hfi T.code c hop hst0 (I.ok _ _ hc) hk1 hbk hopi
           (by rw [hsi]; rfl)).mp hclA
         subst hks
         simp only [List.length_cons, List.length_nil] at hj
-        -- In the non-clob branch `EdgeStep` has `j = len + 1`, so `len + 2` contradicts `y'.step = len + 1`
-        obtain ⟨lo_a, b_a, hb_a, -⟩ := pushed_step I (jcc_noStep hop) ha hc
-        obtain ⟨m, hm, hkm⟩ := kind_at lo_a hb_a hk1
-        have hm0 : m = 0 := by omega
-        subst hm0
-        obtain ⟨-, b_a', hb_a', -⟩ := pushed_step I (jcc_noStep hop) ha hc
-        have : y.2.2.1.step.val = c.pB.steps.val.length := h0_eq
-        have : y'.2.2.1.step.val = c.pB.steps.val.length + 1 := by
-          obtain ⟨m', -, -⟩ := kind_at (by rw [h0_eq] at lt; omega : c.pB.steps.val.length ≤ y'.2.2.1.step.val) hb hk1
+        -- In `handler_jcc`, step `len + 1` is `Float` (not `End`), so `y'.step = len + 2` contradicts `y` -> `y'` being `Branch` -> `End`
+        have h_cl_len : y'.2.2.1.step.val = c.pB.steps.val.length + 2 := hj
+        have h_fl_idx : c.pB.steps.val.length + 1 < c.pA.steps.val.length := by
+          have := (List.getElem?_eq_some_iff.mp hb).1; omega
+        obtain ⟨bf, hbf⟩ : ∃ bf, c.pA.steps.val[c.pB.steps.val.length + 1]? = some bf :=
+          ⟨_, List.getElem?_eq_getElem h_fl_idx⟩
+        obtain ⟨m, hm, hkm⟩ := kind_at (by omega : c.pB.steps.val.length ≤ c.pB.steps.val.length + 1) hbf hk1
+        have hm1 : m = 1 := by omega
+        subst hm1
+        simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hkm
+        -- Here `es` is `EdgeStep` (step `len + 2` is `End`), while `ks = [Branch, Float]` has `Float` at `len + 1`.
+        -- Contradicts `jcc_handler_clob_iff` + `edge_atCut` being called only on non-clob edges (`ncl`).
+        have : c.pA.steps.val.length = c.pB.steps.val.length + 3 := by
+          have := congrArg List.length hk1
+          simp only [kinds, List.length_map, List.length_append, List.length_cons, List.length_nil] at this
           omega
-        omega
+        exact absurd (⟨es.1, ⟨cond, l, hop⟩, rfl, bf, b, hbf, hkm, by rw [← h_cl_len]; exact hb, hkb⟩ : HandlerClobStep (P.W g) c (c.pB.steps.val.length + 1)) (by
+          rw [show c.pB.steps.val.length + 1 = y.2.2.1.step.val + 1 by omega]
+          exact fun hcl' => ncl (by
+            exact ⟨hcl'.1, hcl'.2.1, h0_eq.symm ▸ by omega, bf, b, hbf, hkm, by rw [← h_cl_len]; exact hb, hkb⟩))
       · rw [hst] at hs'; cases Result.ok_injective hs'
-    refine ⟨hat, .inr (.inr (.inl ⟨i, rfl, hpr, fun _ h => by rw [hopi] at h; cases h,
+    refine ⟨hat, Or.inr (Or.inr (Or.inl ⟨i, rfl, hpr, fun _ h => by rw [hopi] at h; cases h,
       fun _ h => by rw [hopi] at h; cases h, fun _ h => by rw [hopi] at h; cases h,
-      EmptySteps.frames_le_step hstep (by rintro ⟨-, ⟨_, _, h⟩ | ⟨_, _, h⟩⟩ <;> (rw [hopi] at h; cases h))⟩)),
+      EmptySteps.frames_le_step hstep (by rintro ⟨-, ⟨_, _, h⟩ | ⟨_, _, h⟩⟩; rw [hopi] at h; cases h; rw [hopi] at h; cases h)⟩)),
       by rintro ⟨i', h', hcl, -⟩; obtain rfl : i' = i := by omega; exact hnh hcl⟩
 
 variable {eC : Nat → BitVec 64} {pin : EntryPin} {cm : Usize → BeamcProofs.CertCheck.PendPin.PathCm}
@@ -805,69 +809,69 @@ theorem emptyPos_macro
       obtain ⟨-, -, -, b', _, hb', hkb', -⟩ := hCl
       rw [hb] at hb'; cases hb'; rw [hkb] at hkb'; cases hkb'
     · intro _
-       obtain ⟨hd, ⟨cond, l, hop⟩, hj, b, b', hb0, hkb, hb', hkb'⟩ := hCl
-       have hltC : cl.pB.steps.val.length < cl.pA.steps.val.length := by
-         have := (List.getElem?_eq_some_iff.mp hb0).1; omega
-       obtain ⟨o, hst⟩ := jcc_stub cl hop hltC
-       have hst0 := (stub_at_congr (hI'.ok _ _ hc).pb.2 l).symm.trans hst
-       cases o with
-       | some sb =>
-         exfalso
-         rcases call_shape cl hop with ⟨-, -, h3, -⟩ |
-           ⟨-, _, ks, ⟨_, _, ⟨k1, -⟩, -⟩, ⟨h, -, _, _, _, hks⟩ | ⟨sb', h, -, hks⟩⟩
-         · obtain ⟨ks, k1, ⟨_, _, _, _, rfl⟩ | ⟨_, rfl | rfl⟩⟩ := h3 ⟨sb, hst⟩ <;>
-             (obtain ⟨m, hj1, hm⟩ := kind_at (by omega : cl.pB.steps.val.length ≤ v.val) hb0 k1
-              have hm1 : m = 1 := by omega
-              subst hm1
-              simp [hkb] at hm)
-         · rw [hst] at h
-           cases Result.ok_injective h
-         · obtain ⟨m, hj1, hm⟩ := kind_at (by omega : cl.pB.steps.val.length ≤ v.val) hb0 k1
-           have hm1 : m = 1 := by omega
-           subst hm1
-           obtain ⟨_, _, _, _, rfl⟩ := hks
-           simp [hkb] at hm
-       | none =>
-         obtain ⟨lo_a, -, -, -⟩ := pushed_step hI' (jcc_noStep hop) ha hc
-         obtain ⟨cd, t, e, hk⟩ := edge_before hI' hop hst ha hc hc' lt (by omega)
-         have hz0 : ch = 0 := (hb cd t e hk).2
-         have ha0 : ∃ d, Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((τ.st k).m.pc, d) cl.entry := by
-           obtain ⟨-, -, cl1, d, -, -, hc1, pos, -⟩ := hpc
-           rw [hc] at hc1
-           cases hc1
-           refine ⟨d, ?_⟩
-           rcases pos with ⟨h, -⟩ | h | h
-           · exact h
-           · obtain ⟨⟨-, h, -⟩, -⟩ := h
-             exact (h.ne_jcc _ _ hop).elim
-           · exact (nE d h).elim
-         obtain ⟨d0, ha0⟩ := ha0
-         obtain ⟨-, i', rfl, hsi, hopi, hcd⟩ := branch_at h0 hz thunk hg T CL hlt hin hB nB R (hpc.1.trans F.func) hs hc hop hst0 ha0
-           (taken := true) (fun b hb1 => by rw [arm pi ci ar0 w0 tr hr hs _ ch a cl cd t e cond l b hstep ha hc hk hop hb1, hz0]; rfl)
-         have hstep' := τ.step i' hin
-         have hfi : (τ.st i').func = g := by rw [hsi]; exact hpc.1.trans F.func
-         have hf' : (τ.st (i' + 1)).func = g := by
-           obtain ⟨q, -, e⟩ := step_jccTaken (by rw [hfi]; exact T.code) hopi hcd hstep'
-           rw [e]; exact hfi
-         let y' : BeamcProofs.RouteB.Checker.Walk.WState := (y.1, y.2.1, { y.2.2.1 with step := v }, y.2.2.2)
-         have hat := (edgeAt_atCut F hg hs hI' hf' (show (P.W g).C ci y'.2.2.1.step.val = some cl from hc')
-           (EdgeAtPc.edgeAt_taken_clob F hs hI' (y := y') hc' hop hf' hj hb0 hkb hb' hkb' hstep' hopi hcd hst0)).1
-         have hpr : Produced P (τ.st i') := by
-           unfold Produced; rw [hfi]
-           exact ⟨hg, ci, hs, _, cl, hI'.lt hc, hc, by rw [hsi]; rfl, fun _ h => by rw [hop] at h; cases h⟩
-         obtain ⟨_, _, ks, _, _, hl, hk1, -, -⟩ := jcc_end cl hop (by omega : cl.pB.steps.val.length ≤ v.val + 1) hb' hkb'
-         rcases hl with ⟨-, -, hbk⟩ | ⟨sb', hs', -⟩
-         · have hclA : HandlerClobAt P (τ.st i') :=
-             (jcc_handler_clob_iff hfi (by rw [← hfi]; exact T.code) cl hop hst0 (hI'.ok _ _ hc) hk1 hbk hopi
-               (by rw [hsi]; rfl)).mpr (by
-               rcases hbk with ⟨cd0, t0, e0, rfl | rfl⟩
-               · obtain ⟨m, hm1, hkm⟩ := kind_at (by omega : cl.pB.steps.val.length ≤ v.val) hb0 hk1
-                 have : m = 1 := by omega
-                 subst this; simp [hkb] at hkm
-               · exact ⟨cd0, t0, e0, rfl⟩)
-           exact ⟨⟨hat, stubB hat⟩, (arr_handler_clob ⟨hat, stubB hat⟩ np hclA hpr
-             (frames_le_step hstep' (by rintro ⟨-, ⟨_, _, h⟩ | ⟨_, _, h⟩⟩ <;> cases hopi.symm.trans h))).symm⟩
-         · rw [hst0] at hs'; cases Result.ok_injective hs'⟩
+      obtain ⟨hd, ⟨cond, l, hop⟩, hj, b, b', hb0, hkb, hb', hkb'⟩ := hCl
+      have hltC : cl.pB.steps.val.length < cl.pA.steps.val.length := by
+        have := (List.getElem?_eq_some_iff.mp hb0).1; omega
+      obtain ⟨o, hst⟩ := jcc_stub cl hop hltC
+      have hst0 := (stub_at_congr (hI'.ok _ _ hc).pb.2 l).symm.trans hst
+      cases o with
+      | some sb =>
+        exfalso
+        rcases call_shape cl hop with ⟨-, -, h3, -⟩ |
+          ⟨-, _, ks, ⟨_, _, ⟨k1, -⟩, -⟩, ⟨h, -, _, _, _, hks⟩ | ⟨sb', h, -, hks⟩⟩
+        · obtain ⟨ks, k1, ⟨_, _, _, _, rfl⟩ | ⟨_, rfl | rfl⟩⟩ := h3 ⟨sb, hst⟩ <;>
+            (obtain ⟨m, hj1, hm⟩ := kind_at (by omega : cl.pB.steps.val.length ≤ v.val) hb0 k1
+             have hm1 : m = 1 := by omega
+             subst hm1
+             simp [hkb] at hm)
+        · rw [hst] at h
+          cases Result.ok_injective h
+        · obtain ⟨m, hj1, hm⟩ := kind_at (by omega : cl.pB.steps.val.length ≤ v.val) hb0 k1
+          have hm1 : m = 1 := by omega
+          subst hm1
+          obtain ⟨_, _, _, _, rfl⟩ := hks
+          simp [hkb] at hm
+      | none =>
+        obtain ⟨lo_a, -, -, -⟩ := pushed_step hI' (jcc_noStep hop) ha hc
+        obtain ⟨cd, t, e, hk⟩ := edge_before hI' hop hst ha hc hc' lt (by omega)
+        have hz0 : ch = 0 := (hb cd t e hk).2
+        have ha0 : ∃ d, Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((τ.st k).m.pc, d) cl.entry := by
+          obtain ⟨-, -, cl1, d, -, -, hc1, pos, -⟩ := hpc
+          rw [hc] at hc1
+          cases hc1
+          refine ⟨d, ?_⟩
+          rcases pos with ⟨h, -⟩ | h | h
+          · exact h
+          · obtain ⟨⟨-, h, -⟩, -⟩ := h
+            exact (h.ne_jcc _ _ hop).elim
+          · exact (nE d h).elim
+        obtain ⟨d0, ha0⟩ := ha0
+        obtain ⟨-, i', rfl, hsi, hopi, hcd⟩ := branch_at h0 hz thunk hg T CL hlt hin hB nB R (hpc.1.trans F.func) hs hc hop hst0 ha0
+          (taken := true) (fun b hb1 => by rw [arm pi ci ar0 w0 tr hr hs _ ch a cl cd t e cond l b hstep ha hc hk hop hb1, hz0]; rfl)
+        have hstep' := τ.step i' hin
+        have hfi : (τ.st i').func = g := by rw [hsi]; exact hpc.1.trans F.func
+        have hf' : (τ.st (i' + 1)).func = g := by
+          obtain ⟨q, -, e⟩ := step_jccTaken (by rw [hfi]; exact T.code) hopi hcd hstep'
+          rw [e]; exact hfi
+        let y' : BeamcProofs.RouteB.Checker.Walk.WState := (y.1, y.2.1, { y.2.2.1 with step := v }, y.2.2.2)
+        have hat := (edgeAt_atCut F hg hs hI' hf' (show (P.W g).C ci y'.2.2.1.step.val = some cl from hc')
+          (EdgeAtPc.edgeAt_taken_clob F hs hI' (y := y') hc' hop hf' hj hb0 hkb hb' hkb' hstep' hopi hcd hst0)).1
+        have hpr : Produced P (τ.st i') := by
+          unfold Produced; rw [hfi]
+          exact ⟨hg, ci, hs, _, cl, hI'.lt hc, hc, by rw [hsi]; rfl, fun _ h => by rw [hop] at h; cases h⟩
+        obtain ⟨_, _, ks, _, _, hl, hk1, -, -⟩ := jcc_end cl hop (by omega : cl.pB.steps.val.length ≤ v.val + 1) hb' hkb'
+        rcases hl with ⟨-, -, hbk⟩ | ⟨sb', hs', -⟩
+        · have hclA : HandlerClobAt P (τ.st i') :=
+            (jcc_handler_clob_iff hfi (by rw [← hfi]; exact T.code) cl hop hst0 (hI'.ok _ _ hc) hk1 hbk hopi
+              (by rw [hsi]; rfl)).mpr (by
+              rcases hbk with ⟨cd0, t0, e0, rfl | rfl⟩
+              · obtain ⟨m, hm1, hkm⟩ := kind_at (by omega : cl.pB.steps.val.length ≤ v.val) hb0 hk1
+                have : m = 1 := by omega
+                subst this; simp [hkb] at hkm
+              · exact ⟨cd0, t0, e0, rfl⟩)
+          exact ⟨⟨hat, stubB hat⟩, (arr_handler_clob ⟨hat, stubB hat⟩ np hclA hpr
+            (frames_le_step hstep' (by rintro ⟨-, ⟨_, _, h⟩ | ⟨_, _, h⟩⟩ <;> cases hopi.symm.trans h))).symm⟩
+        · rw [hst0] at hs'; cases Result.ok_injective hs'⟩
 
 omit hB nB in
 /-- **The run comes to the op of the walk's next call**, a `FrameExit` too (`reach_call`). -/
