@@ -1975,9 +1975,9 @@ theorem not_raised_of_no_exc {X : CutCtx World} {pi ci : Std.Usize}
   rcases raised_callBif (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais with
     ⟨d, m, fn, xs, t, hcb⟩ | ⟨ds, pa, t, hpr⟩
   · have := Option.some.inj (hins.symm.trans hcb); subst this
-    simp [certcheck_mach.path_check.barrier_no_exc, _root_.core.option.Option.is_none] at hno_exc
+    simp [certcheck_mach.path_check.barrier_no_exc, core.option.Option.is_none] at hno_exc
   · have := Option.some.inj (hins.symm.trans hpr); subst this
-    simp [certcheck_mach.path_check.barrier_no_exc, _root_.core.option.Option.is_none] at hno_exc
+    simp [certcheck_mach.path_check.barrier_no_exc, core.option.Option.is_none] at hno_exc
 
 /-- Given a barrier step `(step, ss) ∈ px.pairs` with `src_row_at ss = some (b, k0, false)`,
 any `RowAt` state `z` paired with `step` at `psT.bars.length` sits at `(b.val, k0.val)`. -/
@@ -2337,7 +2337,7 @@ theorem srcPart_barrier_post_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World
       obtain ⟨_, _, htrue⟩ := src_row_at_left cnt hiw (by rw [hbw]; exact h2.hsb) harm hfr
         (by simpa using r1) (List.getElem?_eq_some_iff.mp hins).1 hfr_ne hfr_eq hrow_z
       cases htrue
-  have core : ∀ (land : ∀ (Es : Env) (b' : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) (z : BState)
+  have core_all : ∀ (land : ∀ (Es : Env) (b' : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) (z : BState)
       (σ1' : State World) (tr1 : BeamcProofs.Spec.Trace),
       ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ1' →
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr1 = [] →
@@ -2379,7 +2379,7 @@ theorem srcPart_barrier_post_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World
   rcases B with ⟨B, one⟩ | B | B
   · rcases B with B | B
     swap
-    · exact core fun Es b' sb z σ2 tr2 run2 _ at2 hsb _ hbe hke ins key hins hkey hna => by
+    · exact core_all fun Es b' sb z σ2 tr2 run2 _ at2 hsb _ hbe hke ins key hins hkey hna => by
         obtain ⟨rfl, -⟩ := sil_det run run2 stop (at2.atRow hsb hins hkey hna)
         obtain ⟨bR, kR, sbR, dR, mR, fnR, xsR, tR, _, _, _, _, _, hRb, hRk, hRpc, -⟩ := B.row
         have hltR := (List.getElem?_eq_some_iff.mp hRk).1
@@ -2389,8 +2389,8 @@ theorem srcPart_barrier_post_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World
         rw [hb_eq, hke] at hRk
         have hsi_eq := Option.some.inj (hRk.symm.trans hinstr)
         subst hsi_eq
-        simp [certcheck_mach.path_check.barrier_no_exc, _root_.core.option.Option.is_none] at hno_exc
-    exact core fun Es b' sb z σ2 tr2 run2 _ at2 hsb _ _ _ ins key hins hkey hna => by
+        simp [certcheck_mach.path_check.barrier_no_exc, core.option.Option.is_none] at hno_exc
+    exact core_all fun Es b' sb z σ2 tr2 run2 _ at2 hsb _ _ _ ins key hins hkey hna => by
       obtain ⟨rfl, -⟩ := sil_det run run2 stop (at2.atRow hsb hins hkey hna)
       rcases B.row b' _ sb ins key hsb hins hkey at2.pc with ⟨h3, h4⟩ | ⟨vs, L, vals⟩
       · refine .inl ⟨h3, fun d r hd hbar hp hnp hv => ?_⟩
@@ -2403,7 +2403,7 @@ theorem srcPart_barrier_post_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World
         exact ⟨w, pwVal_place hpc hsg ht hi hte fa2 uq ba pfB (regs := fun _ => some w) hp hnp hva hh
           ⟨t, w, ht', rfl, rep⟩, sv⟩
   · obtain ⟨bE, kE, sbE, insE, keyE, hEb, hEk, hEkey, hEpc, hEexc, _⟩ := B
-    exact core fun Es b' sb z σ2 tr2 run2 _ at2 hsb _ _ _ ins key hins hkey hna => by
+    exact core_all fun Es b' sb z σ2 tr2 run2 _ at2 hsb _ _ _ ins key hins hkey hna => by
       obtain ⟨rfl, -⟩ := sil_det run run2 stop (at2.atRow hsb hins hkey hna)
       have hlt := (List.getElem?_eq_some_iff.mp hEk).1
       obtain ⟨rfl, rfl⟩ := pos_uniq hEb hsb (Nat.le_of_lt hlt)
@@ -2415,7 +2415,7 @@ theorem srcPart_barrier_post_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World
       obtain ⟨t, q, w, ht', hh, rep, sv⟩ := vals j d r v hd hr hv
       exact ⟨w, pwVal_place hpc hsg ht hi hte fa2 uq ba pfB (regs := fun _ => some w) hp hnp hva hh
         ⟨t, w, ht', rfl, rep⟩, sv⟩
-  · exact core fun Es b' sb z σ2 tr2 run2 _ at2 hsb _ hbe hke ins key hins hkey hna => by
+  · exact core_all fun Es b' sb z σ2 tr2 run2 _ at2 hsb _ hbe hke ins key hins hkey hna => by
       obtain ⟨rfl, -⟩ := sil_det run run2 stop (at2.atRow hsb hins hkey hna)
       obtain ⟨bM, kM, sbM, dsM, paM, tM, keyM, flagM, hMb, hMk, hMkey, hMpc, -⟩ := B
       have hltM := (List.getElem?_eq_some_iff.mp hMk).1
@@ -2425,6 +2425,6 @@ theorem srcPart_barrier_post_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World
       rw [hb_eq, hke] at hMk
       have hsi_eq := Option.some.inj (hMk.symm.trans hinstr)
       subst hsi_eq
-      simp [certcheck_mach.path_check.barrier_no_exc, _root_.core.option.Option.is_none] at hno_exc
+      simp [certcheck_mach.path_check.barrier_no_exc, core.option.Option.is_none] at hno_exc
 
 end BeamcProofs.CertCheck.CutWalk
