@@ -401,7 +401,7 @@ theorem unwPos_resolver {L k : Nat} {σs : State World} (hin : InLen R.T.len (k 
     rcases hshape with (h | h) | h
     · obtain ⟨l, _, a, b, -⟩ := resolver_ops h
       exact ⟨l, a, b⟩
-    · obtain ⟨a, l, -, b, -, -⟩ := resolver_handler_call_spec h
+    · obtain ⟨a, l, -, -, -, b, -, -, -⟩ := resolver_handler_call_spec h
       exact ⟨l, a, b⟩
     · obtain ⟨l, _, a, b, -⟩ := tail_ops h
       exact ⟨l, a, b⟩
