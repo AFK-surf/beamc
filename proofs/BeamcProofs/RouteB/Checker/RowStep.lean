@@ -176,7 +176,8 @@ theorem call_step {R : WRun P mabi} (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).fr
   · rintro ⟨q, cal', l', hpq, -, -, hrh, hop1, -⟩
     obtain ⟨-, -, -, -, -, -, -, -, -, -, ⟨imm_c, hcmp1, -⟩, -, -, -⟩ :=
       BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hrh
-    obtain ⟨-, hres'⟩ := BeamcProofs.Sim.F0.step_call' (by rw [hfi, hpi]; exact hcal) (R.T.step i ((WTrace.hop_in hop).2.le hik))
+    obtain ⟨-, hres'⟩ := BeamcProofs.Sim.F0.step_call' (by rw [hfi, hpi]; exact hcal) (R.T.step i (by
+      intro n hn; have := (WTrace.hop_in hop).2 n hn; omega))
     obtain ⟨hr', -⟩ := hres'
     cases hrm : (P.tbl.row cal).resumes <;> rw [hrm] at hr'
     · obtain ⟨hpc', hfn', -⟩ := hr'
