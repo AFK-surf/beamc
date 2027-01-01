@@ -560,12 +560,14 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
               · rw [ite_eq_left h2] at e
                 -- packed apply_mfa thunk: `apply_call` or `apply_tail` (excluded by `hnt`) or error
                 repeat' (first
+                  | (dsimp only at e)
                   | (rw [BeamcProofs.Ssa.bind_eq_ok] at e; obtain ⟨_, hx, e⟩ := e;
-                     try (have hp := BeamcProofs.CertCheck.SegprodBranch.rt_row_call_p hx; rw [hp] at e))
+                     try (have hp := BeamcProofs.CertCheck.SegprodTrace.rt_row_call_p hx; rw [hp] at e))
                   | (split at e)
                   | (have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]))
               · rw [ite_eq_right h2] at e
                 repeat' (first
+                  | (dsimp only at e)
                   | (split at e)
                   | (rw [BeamcProofs.Ssa.bind_eq_ok] at e; obtain ⟨_, _, e⟩ := e)
                   | (have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]))
@@ -605,12 +607,12 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
                     | (have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e';
                        try rw [← e'.2.1]))
                 · rcases BeamcProofs.CertCheck.SegprodTrace.apply_handler_call_cases h1 with
-                    ⟨-, rfl⟩ | ⟨_, _, _, _, e', -⟩
-                  · rfl
+                    ⟨-, hp⟩ | ⟨_, _, _, _, e', -⟩
+                  · rw [hp]
                   · cases e'
                 · rcases BeamcProofs.CertCheck.SegprodTrace.apply_mfa_call_cases h1 with
-                    ⟨-, rfl⟩ | ⟨_, _, _, e', -⟩
-                  · rfl
+                    ⟨-, hp⟩ | ⟨_, _, _, e', -⟩
+                  · rw [hp]
                   · cases e'
             case ApplyFun =>
               rcases hr : cl.r with op' | err
@@ -643,8 +645,8 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
                     | (have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e';
                        try rw [← e'.2.1]))
                 · rcases BeamcProofs.CertCheck.SegprodTrace.apply_mfa_call_cases h1 with
-                    ⟨-, rfl⟩ | ⟨_, _, _, e', -⟩
-                  · rfl
+                    ⟨-, hp⟩ | ⟨_, _, _, e', -⟩
+                  · rw [hp]
                   · cases e'
             all_goals
               unfold mach_verify.segprod.one_op at e

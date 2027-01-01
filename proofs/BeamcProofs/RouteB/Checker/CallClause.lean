@@ -322,6 +322,7 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
         rw [ite_eq_right h2] at e
         have h3 : ¬ (f.val ≥ 4294967040) := by have := H.direct; omega
         repeat' (first
+          | (dsimp only at e)
           | (rw [BeamcProofs.Ssa.bind_eq_ok] at e; obtain ⟨_, _, e⟩ := e)
           | (split at e)
           | (have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]))
