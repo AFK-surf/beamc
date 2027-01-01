@@ -60,9 +60,11 @@ theorem arr_pos {k : Nat} (hc : Cut P st k) (hp : ¬ InProp P st k) (h : Arrived
   · rw [if_neg fun h' => hh h'.2.2, if_pos ⟨hc, hp, h⟩]; omega
 
 theorem arr_handler_clob {i : Nat} (hc : Cut P st (i + 1)) (hp : ¬ InProp P st (i + 1))
-    (h1 : HandlerClobAt P (st i)) (h2 : Produced P (st i)) (hf : (st (i + 1)).frames.length ≤ (st i).frames.length) :
+    (h1 : HandlerClobAt P (st i))
+    (ht : ∃ cond l, opOf P (st i) = some (.Jcc cond l) ∧ (st i).m.condition cond = some true)
+    (h2 : Produced P (st i)) (hf : (st (i + 1)).frames.length ≤ (st i).frames.length) :
     arr P st (i + 1) = 2 :=
-  if_pos ⟨hc, hp, i, rfl, h1, h2, hf⟩
+  if_pos ⟨hc, hp, i, rfl, h1, ht, h2, hf⟩
 
 theorem arr_one {k : Nat} (hc : Cut P st k) (hp : ¬ InProp P st k) (h : Arrived P st k)
     (nh : ¬ HandlerClobArr P st k) : arr P st k = 1 := by

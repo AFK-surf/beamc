@@ -72,7 +72,9 @@ def HandlerClobAt (P : WProg World) (s : MachEv.State World) : Prop :=
 /-- **The machine came to `k` by a `handler_jcc` taken jump**: `Branch -> Float [cret := NONE] -> End Edge`,
 so two empty steps (`Float`, then `End Edge`) are left at the cut point `k`. -/
 def HandlerClobArr (P : WProg World) (st : Nat → MachEv.State World) (k : Nat) : Prop :=
-  ∃ i, k = i + 1 ∧ HandlerClobAt P (st i) ∧ Produced P (st i) ∧ (st (i + 1)).frames.length ≤ (st i).frames.length
+  ∃ i, k = i + 1 ∧ HandlerClobAt P (st i) ∧
+    (∃ cond l, opOf P (st i) = some (.Jcc cond l) ∧ (st i).m.condition cond = some true) ∧
+    Produced P (st i) ∧ (st (i + 1)).frames.length ≤ (st i).frames.length
 
 open Classical in
 /-- The empty steps of the next call. -/
