@@ -1387,11 +1387,29 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
             rw [h2.hbu, h2.hsb] at hb'; cases hb'
             rcases hrc with ⟨d, m, fn, xs, t, hcb⟩ | ⟨ds, fn, xs, t, hcd, -⟩ | ⟨ds, pa, t, hpr'⟩
             · dsimp only at hcb; rw [hcb] at hi'; cases hi'
-              simp [BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext, BeamcCore.CertCheck.ssa_sym.ssa.instr_sym] at his'
+              rcases hk with hkf | ⟨-, hadd⟩
+              · unfold certcheck_mach.path_check.instr_sym at his'
+                obtain ⟨_, -, his'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp his'
+                simp only [BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext,
+                  BeamcCore.CertCheck.ssa_sym.ssa.instr_sym] at his'
+                split at his' <;> cases his' <;> cases hkf
+              · cases hadd
             · dsimp only at hcd; rw [hcd] at hi'; cases hi'
-              simp [BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext, BeamcCore.CertCheck.ssa_sym.ssa.instr_sym] at his'
+              rcases hk with hkf | ⟨-, hadd⟩
+              · unfold certcheck_mach.path_check.instr_sym at his'
+                obtain ⟨_, -, his'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp his'
+                simp only [BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext,
+                  BeamcCore.CertCheck.ssa_sym.ssa.instr_sym] at his'
+                split at his' <;> cases his' <;> cases hkf
+              · cases hadd
             · dsimp only at hpr'; rw [hpr'] at hi'; cases hi'
-              simp [BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext, BeamcCore.CertCheck.ssa_sym.ssa.instr_sym] at his'
+              rcases hk with hkf | ⟨-, hadd⟩
+              · unfold certcheck_mach.path_check.instr_sym at his'
+                obtain ⟨_, -, his'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp his'
+                simp only [BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext,
+                  BeamcCore.CertCheck.ssa_sym.ssa.instr_sym] at his'
+                split at his' <;> cases his' <;> cases hkf
+              · cases hadd
           · obtain ⟨_, _, _, _, _, _, _, hpb, -⟩ := ht1.2.2
             obtain ⟨bar_pb, hb_pb, hq_pb, -⟩ := pair_barrier_pairs hpb
             rw [← hbq_eq bar_pb hb_pb]; exact List.mem_of_getElem? hq_pb
