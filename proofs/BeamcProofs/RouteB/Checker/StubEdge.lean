@@ -49,7 +49,7 @@ theorem tgtPc_stubEdge {P : WProg World} {g : Nat} (F : FnFacts P g) {pin : Entr
     rw [hc] at hc1
     cases hc1
     cases o with
-    | stepped hst _ _ _ => rcases hr with hr | hr <;> rw [hr] at hst <;> cases hst
+    | stepped hst _ _ _ => rw [hr] at hst; cases hst
     | inCall _ hb' same _ =>
       rw [hb] at hb'
       cases hb'

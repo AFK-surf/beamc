@@ -84080,102 +84080,102 @@ def mach_verify.segprod.jcc
           let c1 ← mach_verify.segprod.cut_of p4 label
           if c1 != opt_verify.seg.NONE
           then
-            let (r1, p5) ← mach_verify.segprod.push_edge p4 mf1 c1 s
-            let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-            match cf1 with
-            | core.ops.control_flow.ControlFlow.Continue val1 =>
-              let (p6, handler_jcc) ←
-                if pos >= 5#usize
-                then
-                  do
-                  let i1 ← pos - 5#usize
-                  let mo ←
-                    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                      beamc_core.mach.MachOp) mf1.ops i1
-                  match mo with
-                  | beamc_core.mach.MachOp.Label _ => ok (p5, false)
-                  | beamc_core.mach.MachOp.MovRR _ _ => ok (p5, false)
-                  | beamc_core.mach.MachOp.MovRI _ _ => ok (p5, false)
-                  | beamc_core.mach.MachOp.Load _ _ _ => ok (p5, false)
-                  | beamc_core.mach.MachOp.Store _ _ _ => ok (p5, false)
-                  | beamc_core.mach.MachOp.Lea _ _ _ => ok (p5, false)
-                  | beamc_core.mach.MachOp.AluRR _ _ _ => ok (p5, false)
-                  | beamc_core.mach.MachOp.AluRI _ _ _ => ok (p5, false)
-                  | beamc_core.mach.MachOp.MulOvf _ _ => ok (p5, false)
-                  | beamc_core.mach.MachOp.Shift _ _ _ => ok (p5, false)
-                  | beamc_core.mach.MachOp.CmpRR _ _ => ok (p5, false)
-                  | beamc_core.mach.MachOp.CmpRI _ _ => ok (p5, false)
-                  | beamc_core.mach.MachOp.SetCC _ _ => ok (p5, false)
-                  | beamc_core.mach.MachOp.Jmp _ => ok (p5, false)
-                  | beamc_core.mach.MachOp.Jcc _ _ => ok (p5, false)
-                  | beamc_core.mach.MachOp.DivRem _ => ok (p5, false)
-                  | beamc_core.mach.MachOp.CallFunc _ _ => ok (p5, false)
-                  | beamc_core.mach.MachOp.CallRt rs _ =>
-                    let b ←
-                      match rs with
-                      | beamc_core.mach.RtSym.Yield => ok false
-                      | beamc_core.mach.RtSym.GcAlloc => ok false
-                      | beamc_core.mach.RtSym.GrowStack => ok false
-                      | beamc_core.mach.RtSym.Raise => ok false
-                      | beamc_core.mach.RtSym.ApplyMfa =>
-                        mach_verify.segprod.resolver_handler_call_at p5 mf1 i1
-                      | beamc_core.mach.RtSym.Send => ok false
-                      | beamc_core.mach.RtSym.RecvPeek => ok false
-                      | beamc_core.mach.RtSym.RecvWait => ok false
-                      | beamc_core.mach.RtSym.RecvRemove => ok false
-                      | beamc_core.mach.RtSym.BifAdd => ok false
-                      | beamc_core.mach.RtSym.BifSub => ok false
-                      | beamc_core.mach.RtSym.BifMul => ok false
-                      | beamc_core.mach.RtSym.BifDiv => ok false
-                      | beamc_core.mach.RtSym.BifRem => ok false
-                      | beamc_core.mach.RtSym.BifCmp => ok false
-                      | beamc_core.mach.RtSym.ApplyFun => ok false
-                      | beamc_core.mach.RtSym.MakeFun => ok false
-                      | beamc_core.mach.RtSym.Prim => ok false
-                      | beamc_core.mach.RtSym.BsStartMatch => ok false
-                      | beamc_core.mach.RtSym.BsMatch => ok false
-                    ok (p5, b)
-                  | beamc_core.mach.MachOp.TailJmpFunc _ => ok (p5, false)
-                  | beamc_core.mach.MachOp.GrowStack _ => ok (p5, false)
-                  | beamc_core.mach.MachOp.FrameEnter _ => ok (p5, false)
-                  | beamc_core.mach.MachOp.FrameExit _ => ok (p5, false)
-                  | beamc_core.mach.MachOp.Ret => ok (p5, false)
-                  | beamc_core.mach.MachOp.Trap => ok (p5, false)
-                  | beamc_core.mach.MachOp.LeaSym _ _ => ok (p5, false)
-                  | beamc_core.mach.MachOp.PrimDesc _ _ => ok (p5, false)
-                  | beamc_core.mach.MachOp.CallInd _ _ => ok (p5, false)
-                  | beamc_core.mach.MachOp.TailJmpInd _ => ok (p5, false)
-                  | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => ok (p5, false)
-                  | beamc_core.mach.MachOp.Bswap _ _ => ok (p5, false)
-                  | beamc_core.mach.MachOp.RorRI _ _ => ok (p5, false)
-                  | beamc_core.mach.MachOp.FloatBin _ _ _ _ => ok (p5, false)
-                  | beamc_core.mach.MachOp.FloatSqrt _ _ => ok (p5, false)
-                  | beamc_core.mach.MachOp.FloatNeg _ _ => ok (p5, false)
-                  | beamc_core.mach.MachOp.IntToFloat _ _ => ok (p5, false)
-                  | beamc_core.mach.MachOp.FloatToInt _ _ => ok (p5, false)
-                  | beamc_core.mach.MachOp.FloatCmp _ _ => ok (p5, false)
-                else ok (p5, false)
-              if handler_jcc
+            let (mf2, handler_jcc) ←
+              if pos >= 5#usize
               then
-                let i1 ← lift (UScalar.cast .U32 p6.ri.cret)
-                let v ←
-                  mach_verify.segprod.one
-                    ({
-                       loc := (opt_verify.seg.Loc.Reg i1),
-                       val := opt_verify.seg.NONE
-                     } : opt_verify.seg.Write)
-                let (r2, p7) ←
-                  mach_verify.segprod.push_step p6
-                    opt_verify.seg.StepKind.Float v
+                do
+                let i1 ← pos - 5#usize
+                let mo ←
+                  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                    beamc_core.mach.MachOp) mf1.ops i1
+                let b ←
+                  match mo with
+                  | beamc_core.mach.MachOp.Label _ => ok false
+                  | beamc_core.mach.MachOp.MovRR _ _ => ok false
+                  | beamc_core.mach.MachOp.MovRI _ _ => ok false
+                  | beamc_core.mach.MachOp.Load _ _ _ => ok false
+                  | beamc_core.mach.MachOp.Store _ _ _ => ok false
+                  | beamc_core.mach.MachOp.Lea _ _ _ => ok false
+                  | beamc_core.mach.MachOp.AluRR _ _ _ => ok false
+                  | beamc_core.mach.MachOp.AluRI _ _ _ => ok false
+                  | beamc_core.mach.MachOp.MulOvf _ _ => ok false
+                  | beamc_core.mach.MachOp.Shift _ _ _ => ok false
+                  | beamc_core.mach.MachOp.CmpRR _ _ => ok false
+                  | beamc_core.mach.MachOp.CmpRI _ _ => ok false
+                  | beamc_core.mach.MachOp.SetCC _ _ => ok false
+                  | beamc_core.mach.MachOp.Jmp _ => ok false
+                  | beamc_core.mach.MachOp.Jcc _ _ => ok false
+                  | beamc_core.mach.MachOp.DivRem _ => ok false
+                  | beamc_core.mach.MachOp.CallFunc _ _ => ok false
+                  | beamc_core.mach.MachOp.CallRt rs _ =>
+                    match rs with
+                    | beamc_core.mach.RtSym.Yield => ok false
+                    | beamc_core.mach.RtSym.GcAlloc => ok false
+                    | beamc_core.mach.RtSym.GrowStack => ok false
+                    | beamc_core.mach.RtSym.Raise => ok false
+                    | beamc_core.mach.RtSym.ApplyMfa =>
+                      mach_verify.segprod.resolver_handler_call_at p4 mf1 i1
+                    | beamc_core.mach.RtSym.Send => ok false
+                    | beamc_core.mach.RtSym.RecvPeek => ok false
+                    | beamc_core.mach.RtSym.RecvWait => ok false
+                    | beamc_core.mach.RtSym.RecvRemove => ok false
+                    | beamc_core.mach.RtSym.BifAdd => ok false
+                    | beamc_core.mach.RtSym.BifSub => ok false
+                    | beamc_core.mach.RtSym.BifMul => ok false
+                    | beamc_core.mach.RtSym.BifDiv => ok false
+                    | beamc_core.mach.RtSym.BifRem => ok false
+                    | beamc_core.mach.RtSym.BifCmp => ok false
+                    | beamc_core.mach.RtSym.ApplyFun => ok false
+                    | beamc_core.mach.RtSym.MakeFun => ok false
+                    | beamc_core.mach.RtSym.Prim => ok false
+                    | beamc_core.mach.RtSym.BsStartMatch => ok false
+                    | beamc_core.mach.RtSym.BsMatch => ok false
+                  | beamc_core.mach.MachOp.TailJmpFunc _ => ok false
+                  | beamc_core.mach.MachOp.GrowStack _ => ok false
+                  | beamc_core.mach.MachOp.FrameEnter _ => ok false
+                  | beamc_core.mach.MachOp.FrameExit _ => ok false
+                  | beamc_core.mach.MachOp.Ret => ok false
+                  | beamc_core.mach.MachOp.Trap => ok false
+                  | beamc_core.mach.MachOp.LeaSym _ _ => ok false
+                  | beamc_core.mach.MachOp.PrimDesc _ _ => ok false
+                  | beamc_core.mach.MachOp.CallInd _ _ => ok false
+                  | beamc_core.mach.MachOp.TailJmpInd _ => ok false
+                  | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => ok false
+                  | beamc_core.mach.MachOp.Bswap _ _ => ok false
+                  | beamc_core.mach.MachOp.RorRI _ _ => ok false
+                  | beamc_core.mach.MachOp.FloatBin _ _ _ _ => ok false
+                  | beamc_core.mach.MachOp.FloatSqrt _ _ => ok false
+                  | beamc_core.mach.MachOp.FloatNeg _ _ => ok false
+                  | beamc_core.mach.MachOp.IntToFloat _ _ => ok false
+                  | beamc_core.mach.MachOp.FloatToInt _ _ => ok false
+                  | beamc_core.mach.MachOp.FloatCmp _ _ => ok false
+                ok (mf1, b)
+              else ok (mf1, false)
+            if handler_jcc
+            then
+              let i1 ← lift (UScalar.cast .U32 p4.ri.cret)
+              let v ←
+                mach_verify.segprod.one
+                  ({
+                     loc := (opt_verify.seg.Loc.Reg i1),
+                     val := opt_verify.seg.NONE
+                   } : opt_verify.seg.Write)
+              let (r1, p5) ←
+                mach_verify.segprod.push_step p4 opt_verify.seg.StepKind.Float
+                  v
+              let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+              match cf1 with
+              | core.ops.control_flow.ControlFlow.Continue val1 =>
+                let (r2, p6) ← mach_verify.segprod.push_edge p5 mf2 c1 s
                 let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
                 match cf2 with
                 | core.ops.control_flow.ControlFlow.Continue val2 =>
-                  let i2 ← lift (UScalar.cast .Usize val2)
+                  let i2 ← lift (UScalar.cast .Usize val1)
                   let (ss, index_mut_back) ←
                     alloc.vec.Vec.index_mut
                       (core.slice.index.SliceIndexUsizeSlice
-                      opt_verify.seg.SymStep) p7.steps i2
-                  let v1 := index_mut_back { ss with next := val1 }
+                      opt_verify.seg.SymStep) p6.steps i2
+                  let v1 := index_mut_back { ss with next := val2 }
                   let i3 ← lift (UScalar.cast .Usize val)
                   let (ss1, index_mut_back1) ←
                     alloc.vec.Vec.index_mut
@@ -84190,7 +84190,7 @@ def mach_verify.segprod.jcc
                     | opt_verify.seg.StepKind.Barrier _ _ _ _ => ok ss1.kind
                     | opt_verify.seg.StepKind.Gc _ _ _ _ => ok ss1.kind
                     | opt_verify.seg.StepKind.Branch i4 _ i5 =>
-                      ok (opt_verify.seg.StepKind.Branch i4 val2 i5)
+                      ok (opt_verify.seg.StepKind.Branch i4 val1 i5)
                     | opt_verify.seg.StepKind.Join =>
                       ok opt_verify.seg.StepKind.Join
                     | opt_verify.seg.StepKind.End =>
@@ -84210,19 +84210,29 @@ def mach_verify.segprod.jcc
                        } : mach_verify.segprod.Task)
                   let v3 := index_mut_back1 { ss1 with kind := sk }
                   ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
-                    { p7 with steps := v3 }, ar2, first1, prev, sub1)
+                    { p6 with steps := v3 }, ar2, first1, prev, sub1)
                 | core.ops.control_flow.ControlFlow.Break residual =>
                   let r3 ←
                     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                       mach_verify.segprod.Op (core.convert.FromSame Std.U16)
                       residual
-                  ok (r3, p7, ar2, first1, prev, sub)
-              else
+                  ok (r3, p6, ar2, first1, prev, sub)
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                let r2 ←
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    mach_verify.segprod.Op (core.convert.FromSame Std.U16)
+                    residual
+                ok (r2, p5, ar2, first1, prev, sub)
+            else
+              let (r1, p5) ← mach_verify.segprod.push_edge p4 mf2 c1 s
+              let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+              match cf1 with
+              | core.ops.control_flow.ControlFlow.Continue val1 =>
                 let i1 ← lift (UScalar.cast .Usize val)
                 let (ss, index_mut_back) ←
                   alloc.vec.Vec.index_mut
                     (core.slice.index.SliceIndexUsizeSlice
-                    opt_verify.seg.SymStep) p6.steps i1
+                    opt_verify.seg.SymStep) p5.steps i1
                 let sk ←
                   match ss.kind with
                   | opt_verify.seg.StepKind.Float =>
@@ -84251,13 +84261,13 @@ def mach_verify.segprod.jcc
                      } : mach_verify.segprod.Task)
                 let v1 := index_mut_back { ss with kind := sk }
                 ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
-                  { p6 with steps := v1 }, ar2, first1, prev, sub1)
-            | core.ops.control_flow.ControlFlow.Break residual =>
-              let r2 ←
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                  mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                  residual
-              ok (r2, p5, ar2, first1, prev, sub)
+                  { p5 with steps := v1 }, ar2, first1, prev, sub1)
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                let r2 ←
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    mach_verify.segprod.Op (core.convert.FromSame Std.U16)
+                    residual
+                ok (r2, p5, ar2, first1, prev, sub)
           else
             let v ← alloc.vec.CloneVec.clone core.clone.CloneU32 on_path
             let sub1 ←

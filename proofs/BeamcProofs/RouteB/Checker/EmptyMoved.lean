@@ -480,91 +480,12 @@ theorem at_cut (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB : 
     obtain ⟨c1, h1, lc⟩ := lead_first fn abs hnd hg (hf.trans F.func) hs I hp hl
     have ha := List.getElem?_eq_getElem (I.lt h1)
     generalize (P.X g).segs.val[ci.val].steps.val[0]'(I.lt h1) = a at ha
-    have hno_err_edge : ∀ {cd : beamc_core.mach.Cond} {l : U32} {b : SymStep} {j : Nat},
-        c1.op = .Jcc cd l → c1.pB.steps.val.length ≤ j →
-        c1.pA.steps.val[j]? = some b → b.kind = .End →
-        c1.r = .Err mach_verify.segprod.ERR_SEGMENT_SIZE → False := by
-      intro cd l b j hop lo hb hk hd
-      obtain ⟨sb, hst⟩ : ∃ sb, mach_verify.segprod.stub_at c1.pB (P.W g).mf l = ok (some sb) := by
-        rcases lc with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, sb, h, hst⟩ <;> rw [hop] at h <;> cases h
-        exact ⟨sb, hst⟩
-      have eq := c1.eq
-      rw [hop] at eq
-      obtain ⟨hj, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.one_op_jcc_stub hst (hop ▸ c1.atOp)
-        (by rw [hd]; simp [mach_verify.segprod.ERR_SEGMENT_SIZE, mach_verify.segprod.ERR_ARITH_CHECK]) eq
-      unfold mach_verify.segprod.jcc at hj
-      obtain ⟨o, ho, hj⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hj
-      rw [hst] at ho; cases Result.ok_injective ho
-      dsimp only at hj
-      have hne_end : ∀ {ks : List opt_verify.seg.StepKind},
-          BeamcProofs.CertCheck.JccSteps.kinds c1.pA = BeamcProofs.CertCheck.JccSteps.kinds c1.pB ++ ks →
-          opt_verify.seg.StepKind.End ∉ ks → False := by
-        intro ks k1 n1
-        have hkj : (BeamcProofs.CertCheck.JccSteps.kinds c1.pA)[j]? = some .End := by
-          unfold BeamcProofs.CertCheck.JccSteps.kinds
-          rw [List.getElem?_map, hb, Option.map_some, hk]
-        rw [k1, List.getElem?_append_right (by rw [BeamcProofs.CertCheck.JccSteps.kinds_length]; exact lo)] at hkj
-        exact absurd (List.mem_of_getElem? hkj) n1
-      by_cases hc0 : sb.collects = true
-      · rw [ite_eq_left hc0] at hj
-        split at hj
-        · exact absurd ((Prod.mk.inj (Result.ok_injective hj)).1.trans hd)
-            (by simp [mach_verify.segprod.ERR_SEGMENT_SIZE, mach_verify.segprod.ERR_GC_ROOTS])
-        · obtain ⟨_, -, hj⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hj
-          split at hj
-          · exact absurd ((Prod.mk.inj (Result.ok_injective hj)).1.trans hd)
-              (by simp [mach_verify.segprod.ERR_SEGMENT_SIZE, mach_verify.segprod.ERR_GC_ROOTS])
-          · obtain ⟨b0, -, hj⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hj
-            cases b0 <;> simp only [Bool.false_eq_true, ↓reduceIte] at hj
-            · exact absurd ((Prod.mk.inj (Result.ok_injective hj)).1.trans hd)
-                (by simp [mach_verify.segprod.ERR_SEGMENT_SIZE, mach_verify.segprod.ERR_GC_ROOTS])
-            · obtain ⟨b1, -, hj⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hj
-              cases b1 <;> simp only [Bool.false_eq_true, ↓reduceIte] at hj
-              · exact absurd ((Prod.mk.inj (Result.ok_injective hj)).1.trans hd)
-                  (by simp [mach_verify.segprod.ERR_SEGMENT_SIZE, mach_verify.segprod.ERR_MISSING_LABEL])
-              · obtain ⟨⟨rr, kept⟩, -, hj⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hj
-                obtain ⟨⟨roots, ar1⟩, -, hj⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hj
-                obtain ⟨keep, -, hj⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hj
-                rcases BeamcProofs.CertCheck.JccSteps.stub_shape hj with ⟨⟨ks, k1, n1⟩, -⟩ | ⟨hr, -⟩
-                · exact hne_end k1 n1
-                · rw [hd] at hr; cases hr
-      · rw [ite_eq_right hc0] at hj
-        obtain ⟨b0, -, hj⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hj
-        cases b0 <;> simp only [Bool.false_eq_true, ↓reduceIte] at hj
-        · exact absurd ((Prod.mk.inj (Result.ok_injective hj)).1.trans hd)
-            (by simp [mach_verify.segprod.ERR_SEGMENT_SIZE, mach_verify.segprod.ERR_GC_ROOTS])
-        · obtain ⟨b1, -, hj⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hj
-          cases b1 <;> simp only [Bool.false_eq_true, ↓reduceIte] at hj
-          · exact absurd ((Prod.mk.inj (Result.ok_injective hj)).1.trans hd)
-              (by simp [mach_verify.segprod.ERR_SEGMENT_SIZE, mach_verify.segprod.ERR_MISSING_LABEL])
-          · obtain ⟨⟨rr, kept⟩, -, hj⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hj
-            obtain ⟨⟨roots, ar1⟩, -, hj⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hj
-            obtain ⟨keep, -, hj⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hj
-            rcases BeamcProofs.CertCheck.JccSteps.stub_shape hj with ⟨⟨ks, k1, n1⟩, -⟩ | ⟨hr, -⟩
-            · exact hne_end k1 n1
-            · rw [hd] at hr; cases hr
     rcases trace_one hs ht ha hstep with hn | ⟨cd, t, e, hk, hn⟩
     · rw [hn] at hc ⊢
       obtain ⟨rfl, he⟩ := lc.next I h1 ha hc
-      refine ⟨lc.not_label, ?_⟩
-      rintro ⟨hd, ⟨cd, l, hop⟩, b, hb, hk⟩
-      rcases hd with hd | hd
-      · exact he hd b hb hk
-      · obtain ⟨c2, hc2, o2, -⟩ := I.get a.next.val _ (List.getElem?_eq_getElem (I.lt hc))
-        rw [hc] at hc2; cases hc2
-        cases o2 with
-        | stepped hs2 _ _ _ => rw [hd] at hs2; cases hs2
-        | inCall lo2 _ _ _ => exact hno_err_edge hop lo2 hb hk hd
+      exact ⟨lc.not_label, fun ⟨hd, _, b, hb, hk⟩ => he hd b hb hk⟩
     · obtain ⟨rfl, he⟩ := lc.arm I h1 ha hk hn hc
-      refine ⟨lc.not_label, ?_⟩
-      rintro ⟨hd, ⟨cd, l, hop⟩, b, hb, hk'⟩
-      rcases hd with hd | hd
-      · exact he hd
-      · obtain ⟨c2, hc2, o2, -⟩ := I.get y.2.2.1.step.val _ (List.getElem?_eq_getElem (I.lt hc))
-        rw [hc] at hc2; cases hc2
-        cases o2 with
-        | stepped hs2 _ _ _ => rw [hd] at hs2; cases hs2
-        | inCall lo2 _ _ _ => exact hno_err_edge hop lo2 hb hk' hd
+      exact ⟨lc.not_label, fun ⟨hd, _⟩ => he hd⟩
   · -- no empty step: the path's first step
     subst hi
     left
@@ -619,12 +540,12 @@ theorem edgeAt_atCut {g : Nat} (F : FnFacts P g) (hg : g < P.nfun) {ci : Usize}
   cases h1
   have lo : c.pB.steps.val.length ≤ y.2.2.1.step.val := by
     cases o with
-    | stepped hr _ _ _ => rcases hd with hd | hd <;> rw [hd] at hr <;> cases hr
+    | stepped hr _ _ _ => rw [hd] at hr; cases hr
     | inCall lo _ _ _ => exact lo
   obtain ⟨-, l2, ks, e, v, hl2, -, hj, -, hcc, ⟨hne, -⟩, -⟩ :=
     BeamcProofs.CertCheck.JccSteps.jcc_end c hop lo hb' hk
   have hll : l2 = l' ∧ 0 < ks.length := by
-    rcases hl2 with ⟨h1, h2, _, _, _, h3⟩ | ⟨sb, h1, h2, _, _, _, _, h3⟩ <;>
+    rcases hl2 with ⟨h1, h2, _, _, _, h3 | h3⟩ | ⟨sb, h1, h2, _, _, _, _, h3⟩ <;>
       rcases hel with ⟨h4, h5⟩ | ⟨sb', h4, h5⟩ <;> rw [h1] at h4 <;> cases Result.ok_injective h4 <;>
         exact ⟨h2.trans h5.symm, by rw [h3]; simp⟩
   obtain ⟨rfl, hks⟩ := hll

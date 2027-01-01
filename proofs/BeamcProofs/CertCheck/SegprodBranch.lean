@@ -603,29 +603,18 @@ theorem jcc_new {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
           refine (link_new hp4).trans ?_
           obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
           split at h
-          · obtain ⟨⟨_, p5⟩, hp5, h⟩ := (bind_eq_ok _ _ _).mp h
-            simp only [uncurry_eq] at h
-            refine (push_edge_new hp5).trans ?_
-            obtain ⟨cf1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-            cases cf1 with
-            | Continue val1 =>
-              obtain ⟨⟨p6, hj⟩, hp6, h⟩ := (bind_eq_ok _ _ _).mp h
-              have hp6eq : p6 = p5 := by
-                split at hp6
-                · obtain ⟨_, -, hp6⟩ := (bind_eq_ok _ _ _).mp hp6
-                  obtain ⟨mo, -, hp6⟩ := (bind_eq_ok _ _ _).mp hp6
-                  cases mo <;> first
-                    | (exact (Prod.mk.inj (Result.ok_injective hp6)).1.symm)
-                    | (obtain ⟨_, -, hp6⟩ := (bind_eq_ok _ _ _).mp hp6
-                       exact (Prod.mk.inj (Result.ok_injective hp6)).1.symm)
-                · exact (Prod.mk.inj (Result.ok_injective hp6)).1.symm
-              subst p6
-              simp only [uncurry_apply_pair] at h
-              split at h
-              · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                obtain ⟨⟨_, p7⟩, hp7, h⟩ := (bind_eq_ok _ _ _).mp h
-                refine (push_step_new (Q := NotBr) hp7 trivial).trans ?_
+          · obtain ⟨⟨mf2, hj⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            simp only [uncurry_apply_pair] at h
+            split at h
+            · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨⟨_, p5⟩, hp5, h⟩ := (bind_eq_ok _ _ _).mp h
+              refine (push_step_new (Q := NotBr) hp5 trivial).trans ?_
+              obtain ⟨cf1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              cases cf1 with
+              | Continue val1 =>
+                obtain ⟨⟨_, p6⟩, hp6, h⟩ := (bind_eq_ok _ _ _).mp h
+                refine (push_edge_new hp6).trans ?_
                 obtain ⟨cf2, -, h⟩ := (bind_eq_ok _ _ _).mp h
                 split at h
                 · obtain ⟨i2, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -638,7 +627,7 @@ theorem jcc_new {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
                   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
                   have ep := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
                   subst ep
-                  have ec : New NotBr p7 { p7 with steps := backc { ssc with next := val1 } } := by
+                  have ec : New NotBr p6 { p6 with steps := backc { ssc with next := val2 } } := by
                     obtain ⟨hltc, hgetc, hsetc⟩ := index_mut_elem hmc
                     refine ⟨⟨⟨fun i a ha => by
                       by_cases hix : i = i2.val
@@ -647,21 +636,21 @@ theorem jcc_new {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
                           rw [List.getElem?_eq_getElem hltc, ← hgetc] at ha
                           exact Option.some.inj ha.symm
                         subst a
-                        exact ⟨{ ssc with next := val1 }, by rw [hsetc]; simp [hltc], ⟨rfl, rfl, rfl, rfl⟩⟩
+                        exact ⟨{ ssc with next := val2 }, by rw [hsetc]; simp [hltc], ⟨rfl, rfl, rfl, rfl⟩⟩
                       · exact ⟨a, by rw [hsetc, List.getElem?_set_ne (Ne.symm hix)]; exact ha, Same.refl a⟩⟩,
                       ⟨rfl, rfl, rfl, rfl⟩, .same rfl⟩, fun j b hj hb => by
                       have := (List.getElem?_eq_some_iff.mp hb).1
                       rw [hsetc, List.length_set] at this; omega⟩
-                  have e1s : New NotBr { p7 with steps := backc { ssc with next := val1 } }
-                      { p7 with steps := back1 { ss1 with kind := sk } } := by
+                  have e1s : New NotBr { p6 with steps := backc { ssc with next := val2 } }
+                      { p6 with steps := back1 { ss1 with kind := sk } } := by
                     obtain ⟨hlt1, hget1, hset1⟩ := index_mut_elem hm1
                     have hsk' : skel sk = skel ss1.kind := by
                       cases hks : ss1.kind <;> rw [hks] at hsk <;>
                         simp only [Result.ok.injEq] at hsk <;> subst hsk <;> rfl
                     refine ⟨Ext.setKind hm1 hsk'.symm, fun j b hj hb => by
                       have hlt := (List.getElem?_eq_some_iff.mp hb).1
-                      have hlc : (backc { ssc with next := val1 }).val.length = p7.steps.val.length := by
-                        rw [(index_mut_elem hmc).2.2 { ssc with next := val1 }, List.length_set]
+                      have hlc : (backc { ssc with next := val2 }).val.length = p6.steps.val.length := by
+                        rw [(index_mut_elem hmc).2.2 { ssc with next := val2 }, List.length_set]
                       dsimp only at hj hlt
                       rw [hset1, List.length_set, hlc] at hlt
                       rw [hlc] at hj
@@ -670,7 +659,17 @@ theorem jcc_new {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
                 · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
                   have ep := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
                   subst ep; exact .refl _
-              · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              | Break _ =>
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                have ep := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
+                subst ep; exact .refl _
+            · obtain ⟨⟨_, p5⟩, hp5, h⟩ := (bind_eq_ok _ _ _).mp h
+              simp only [uncurry_eq] at h
+              refine (push_edge_new hp5).trans ?_
+              obtain ⟨cf1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              cases cf1 with
+              | Continue val1 =>
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
                 obtain ⟨⟨ss, back⟩, hm, h⟩ := (bind_eq_ok _ _ _).mp h
                 obtain ⟨sk, hsk, h⟩ := (bind_eq_ok _ _ _).mp h
                 obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -685,9 +684,10 @@ theorem jcc_new {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
                 refine ⟨Ext.setKind hm hsk'.symm, fun j b hj hb => by
                   have := (List.getElem?_eq_some_iff.mp hb).1
                   rw [hset, List.length_set] at this; omega⟩
-            | Break _ =>
-              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-              have ep := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
+              | Break _ =>
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                have ep := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
+                subst ep; exact .refl _
               subst ep; exact .refl _
           · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
             obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h

@@ -225,7 +225,7 @@ theorem at_call {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCalls}
     rcases pos with ⟨h, -⟩ | h | h
     · exact h
     · exact absurd (h.1.1.symm.trans hr) (by simp)
-    · rcases h.1.1 with e | e <;> exact absurd (e.symm.trans hr) (by simp)
+    · exact absurd (h.1.1.symm.trans hr) (by simp)
   obtain ⟨rfl, tr, h⟩ := one d ha
   exact ⟨_, tr, h, hfx, by rw [hfx]; exact hops, rfl, hctx, hsp⟩
 
