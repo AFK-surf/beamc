@@ -14,6 +14,7 @@ canonical BEAM source (`source`), with explicit `drainPrefix` and zero `sorry`.
 
 namespace BeamcProofs.Top.CutComposeAllSync
 
+open Aeneas Aeneas.Std
 open BeamcCore.Opt BeamcCore.Mach BeamcCore.LowerRt
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Opt.FullPassSound (ExportedCall)
