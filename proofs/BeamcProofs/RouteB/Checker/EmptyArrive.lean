@@ -587,10 +587,12 @@ theorem notCut_macro
       · omega
     have hfl : (τ.st (j + 3)).frames.length ≤ (τ.st (j + 2)).frames.length := by
       have hst2 := τ.step (j + 2) (hin.le (by omega))
+      obtain ⟨_, -, -, hcond⟩ := hhj
       obtain ⟨q', -, hmv⟩ := BeamcProofs.RouteB.Checker.BranchHopOf.step_jccTaken
-        (by rw [f2]; exact hops) hhj.1 hhj.2.2 hst2
-      rw [hmv]; simp [movePc]
-    exact na (.inr (.inr (.inr (.inr ⟨j + 2, by omega, hhj, by rw [hk'3]; exact hfl⟩))))
+        (by rw [f2]; exact hops) hjcc_op hcond hst2
+      rw [hmv]; rfl
+    rw [hk'3] at na
+    exact na (.inr (.inr (.inr (.inr ⟨j + 2, by omega, hhj, hfl⟩))))
   have hk' : k' = j + 1 := by
     rcases Nat.lt_or_ge (j + 1) k' with h | h
     · exact (nB _ (by omega) h (b_of_produced hpr hst hw hnh)).elim

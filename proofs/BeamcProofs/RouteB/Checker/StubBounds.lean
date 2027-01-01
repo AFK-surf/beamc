@@ -298,8 +298,7 @@ theorem falls_of_pos (hP : ProducerOf P) (tbl : ∀ g, g < P.nfun → TableOf P 
       subst hmf
       obtain ⟨_, l'', -, o2', -, hst'⟩ := resolver_handler_call_spec hsh
       have hj : (P.W (τ.st (i0 + 2)).func).mf.ops.val[q.val + 2]? = some (.Jcc .Eq l) := by
-        rw [hq] at ho'
-        simpa [opOf, MachEv.Prog.opAt, hops] using ho'
+        simpa [opOf, MachEv.Prog.opAt, hops, hq] using ho'
       rw [hj] at o2'
       cases o2'
       cases Result.ok_injective (hst'.symm.trans hst)
