@@ -246,6 +246,7 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
               obtain ⟨hblt, hbg⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hb
               have hb_get : pc.f_blocks.val[bi.val]? = some b := by rw [hbg]; exact List.getElem?_eq_getElem hblt
               peel_bind stp as b1 with hb1
+              have hb1e : UScalar.cast .Usize b = b1 := Result.ok_injective (by simpa [lift] using hb1)
               have hb1v : b1.val = b.val := by
                 have := congrArg UScalar.val (Result.ok_injective hb1).symm; simp [lift] at this; omega
               peel_bind stp as ⟨step1, out1, bad1⟩ with hbr
@@ -319,8 +320,8 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                     unfold certcheck_mach.path_check.src_row_at_loop.body
                     have hge' : ss' ≥ step := by change step.val ≤ ss'.val; omega
                     simp only [hbilt, ↓reduceIte, core.option.Option.is_none, Option.isNone_none,
-                      Bool.false_eq_true, hb, hb1, bind_ok, hb1lt_n, harm_n, hsb, harm, hfr, hn,
-                      hge', hw', lift, hlt_u, hn32, hstep2, hstep3, hbi1, hne_u, decide_false]
+                      Bool.false_eq_true, hb, lift, hb1e, bind_ok, hb1lt_n, harm_n, hsb, harm, hfr, hn,
+                      hge', hw', hlt_u, hn32, hstep2, hstep3, hbi1, hne_u, decide_false]
                     rw [loop.eq_1]
                     unfold certcheck_mach.path_check.src_row_at_loop.body
                     simp [core.option.Option.is_none]
@@ -356,8 +357,8 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                         have h2 : n.val ≤ i6.val := Nat.not_lt.mp hlt0
                         omega
                       simp only [hbilt, ↓reduceIte, core.option.Option.is_none, Option.isNone_none,
-                        Bool.false_eq_true, hb, hb1, bind_ok, hb1lt_n, harm_n, hsb, harm, hfr, hn,
-                        hge', hw', lift, hlt_f', hn32, hstep2, hstep3, hbi1]
+                        Bool.false_eq_true, hb, lift, hb1e, bind_ok, hb1lt_n, harm_n, hsb, harm, hfr, hn,
+                        hge', hw', hlt_f', hn32, hstep2, hstep3, hbi1]
                       unfold certcheck_mach.path_check.src_row_at_loop at hq
                       convert hq using 1
                       rfl
