@@ -1585,7 +1585,7 @@ theorem erasableCheck_fullSsa_drain
     refine ⟨(s.charge runtime cost).1, (s.charge runtime cost).2.advance, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
     · rw [hstep]
     · rw [hstepD]; rfl
-    · exact Opt.FullPassSound.eraseInternalEvents_charge runtime.slice s.process.reds cost
+    · exact Opt.FullPassSound.eraseInternalEvents_charge _ _ _
     · unfold FullMachine.State.charge; split <;> rfl
     · unfold FullMachine.State.charge; split <;> rfl
     · unfold FullMachine.State.charge; split <;> rfl
