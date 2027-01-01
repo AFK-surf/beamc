@@ -1335,8 +1335,10 @@ private theorem fact_of_snoc_ne {xs ys : alloc.vec.Vec (U32 × U64)} {w1 b : U32
     by_cases ho : out = core.num.U64.MAX
     · simp only [ho, ↓reduceIte] at hr_y
       obtain ⟨⟨a, t⟩, hidx, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
-      obtain ⟨_, hget⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hidx
-      simp only [alloc.vec.Vec.deref] at hget
+      obtain ⟨hlt_idx, hget0⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hidx
+      have hget : ys.val[i.val]? = some (a, t) := by
+        rw [List.getElem?_eq_getElem (by simpa [BeamcProofs.Ssa.deref_val] using hlt_idx)]
+        exact congrArg some (by simpa [BeamcProofs.Ssa.deref_val] using hget0.symm)
       rw [heq, hie, List.getElem?_append_right (le_refl _)] at hget
       simp at hget; obtain ⟨rfl, rfl⟩ := hget
       have hne : w1 ≠ b := hbw.symm
@@ -1369,21 +1371,22 @@ private theorem fact_of_snoc_ne {xs ys : alloc.vec.Vec (U32 × U64)} {w1 b : U32
     by_cases ho : out = core.num.U64.MAX
     · simp only [ho, ↓reduceIte] at hr_y ⊢
       obtain ⟨⟨a, t⟩, hidx, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
-      obtain ⟨_, hget_y⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hidx
-      simp only [alloc.vec.Vec.deref] at hget_y
+      obtain ⟨hlt_idx, hget0⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hidx
+      have hget_y : ys.val[i.val]? = some (a, t) := by
+        rw [List.getElem?_eq_getElem (by simpa [BeamcProofs.Ssa.deref_val] using hlt_idx)]
+        exact congrArg some (by simpa [BeamcProofs.Ssa.deref_val] using hget0.symm)
       have hget_x : xs.val[i.val]? = some (a, t) := by
         rwa [heq, List.getElem?_append_left (by omega)] at hget_y
       have hilt_x : i.val < xs.deref.val.length := by simp [alloc.vec.Vec.deref]; omega
       have hidx_x : Slice.index_usize xs.deref i = ok (a, t) := by
         unfold Slice.index_usize
-        simp only [hilt_x, ↓reduceIte]
+        rw [if_pos hilt_x]
         have hg' : xs.deref.val[i.val] = (a, t) := by
           have := List.getElem?_eq_getElem hilt_x
           rw [show xs.deref.val = xs.val from rfl] at this
           rw [hget_x] at this; exact Option.some.inj this.symm
         rw [hg']
       rw [hidx_x, bind_ok]
-      dsimp only at hr_y ⊢
       obtain ⟨o1, ho1, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
       obtain ⟨i4, hi4, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
       have hr_eq := Result.ok_injective hr_y; subst hr_eq
@@ -1416,8 +1419,10 @@ private theorem size_of_obj_snoc_ne {xs ys : alloc.vec.Vec (U32 × I64)} {w1 b :
     have hge_x : ¬ (i < Slice.len xs.deref) := by simp [Slice.len, alloc.vec.Vec.deref]; omega
     simp only [hlt_y, hge_x, ↓reduceIte] at hr_y ⊢
     obtain ⟨⟨a, t⟩, hidx, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
-    obtain ⟨_, hget⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hidx
-    simp only [alloc.vec.Vec.deref] at hget
+    obtain ⟨hlt_idx, hget0⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hidx
+    have hget : ys.val[i.val]? = some (a, t) := by
+      rw [List.getElem?_eq_getElem (by simpa [BeamcProofs.Ssa.deref_val] using hlt_idx)]
+      exact congrArg some (by simpa [BeamcProofs.Ssa.deref_val] using hget0.symm)
     rw [heq, hie, List.getElem?_append_right (le_refl _)] at hget
     simp at hget; obtain ⟨rfl, rfl⟩ := hget
     have hne : w1 ≠ b := hbw.symm
@@ -1442,21 +1447,22 @@ private theorem size_of_obj_snoc_ne {xs ys : alloc.vec.Vec (U32 × I64)} {w1 b :
     unfold certcheck_mach.size_of_obj_loop.body at hr_y ⊢
     simp only [hlt_x, hlt_y, ↓reduceIte] at hr_y ⊢
     obtain ⟨⟨a, t⟩, hidx, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
-    obtain ⟨_, hget_y⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hidx
-    simp only [alloc.vec.Vec.deref] at hget_y
+    obtain ⟨hlt_idx, hget0⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hidx
+    have hget_y : ys.val[i.val]? = some (a, t) := by
+      rw [List.getElem?_eq_getElem (by simpa [BeamcProofs.Ssa.deref_val] using hlt_idx)]
+      exact congrArg some (by simpa [BeamcProofs.Ssa.deref_val] using hget0.symm)
     have hget_x : xs.val[i.val]? = some (a, t) := by
       rwa [heq, List.getElem?_append_left (by omega)] at hget_y
     have hilt_x : i.val < xs.deref.val.length := by simp [alloc.vec.Vec.deref]; omega
     have hidx_x : Slice.index_usize xs.deref i = ok (a, t) := by
       unfold Slice.index_usize
-      simp only [hilt_x, ↓reduceIte]
+      rw [if_pos hilt_x]
       have hg' : xs.deref.val[i.val] = (a, t) := by
         have := List.getElem?_eq_getElem hilt_x
         rw [show xs.deref.val = xs.val from rfl] at this
         rw [hget_x] at this; exact Option.some.inj this.symm
       rw [hg']
     rw [hidx_x, bind_ok]
-    dsimp only at hr_y ⊢
     obtain ⟨o1, ho1, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
     obtain ⟨i4, hi4, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
     have hr_eq := Result.ok_injective hr_y; subst hr_eq
@@ -1481,8 +1487,8 @@ private theorem termWord_back_of_ne {s s4 : MState} {w1 b : U32} {k : I64} {wd :
     · have hd : s4.tags.deref = s.tags.deref := by
         cases h1 : s4.tags with | mk sl1 =>
         cases h2 : s.tags with | mk sl2 =>
-        simp only [h1, h2] at h
-        have h' : sl1 = sl2 := h
+        rw [h1, h2] at h
+        have h' : sl1 = sl2 := Subtype.ext (by simpa [BeamcProofs.Ssa.deref_val] using h)
         rw [h']
       rw [← hd]; exact hft
     · exact fact_of_snoc_ne h hbw hft
@@ -1493,16 +1499,16 @@ private theorem termWord_back_of_ne {s s4 : MState} {w1 b : U32} {k : I64} {wd :
       · have hd : s4.sizes.deref = s.sizes.deref := by
           cases h1 : s4.sizes with | mk sl1 =>
           cases h2 : s.sizes with | mk sl2 =>
-          simp only [h1, h2] at h
-          have h' : sl1 = sl2 := h
+          rw [h1, h2] at h
+          have h' : sl1 = sl2 := Subtype.ext (by simpa [BeamcProofs.Ssa.deref_val] using h)
           rw [h']
         rw [← hd]; exact hb
       · split at hb
         · split at hb
           · peel_bind hb as i1; peel_bind hb as i2
             split at hb
-            · peel_bind hb as i3; peel_bind hb as i4
-              peel_bind hb as sz with hsz
+            · peel_bind hb as i3
+              peel_bind hb as i4 with hsz
               have hsz0 := size_of_obj_snoc_ne h hbw hsz
               simp only [hsz0, bind_ok] at hb ⊢; exact hb
             · simp at hb
@@ -1510,7 +1516,7 @@ private theorem termWord_back_of_ne {s s4 : MState} {w1 b : U32} {k : I64} {wd :
         · simp at hb
     · exact .inr hcn
 
-private theorem termWord_region_step_gen {Zn : Zones} {hv : BeamcProofs.Sim.HeapView}
+private theorem termWord_region_step_gen {Zn : Zones}
     {s s4 : MState} {w1 : U32} {p : certcheck_mach.path_check.SrcProj}
     {ρ : Nat → BitVec 64} {x : BeamcProofs.Spec.FullVal}
     (htags_eq : s4.tags.val = s.tags.val ∨ s4.tags.val = s.tags.val ++ [(w1, p.tag)])
