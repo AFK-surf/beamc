@@ -123,10 +123,11 @@ theorem callApplyCaughtRow_lands {m₀ f₀ a f : Nat} {xt : FullSsa.ExceptionTa
     rw [callApplyCaughtRow_step row md het clean, apply_atoms,
       BeamcProofs.RouteB.Checker.ApplyUnwrapRow.invokeExport_unwrapped, unwraps]
     simp only [run, invokeResolved, builtin, Runtime.callBif,
-      Runtime.bifCall_of_no_ctx plain, State.charge, Spec.charge,
-      σh, finishCaughtCall, TracedStep.prepend, List.append_assoc, List.map_nil, List.nil_append]
+      Runtime.bifCall_of_no_ctx plain, State.charge, Spec.charge, State.currentModule,
+      σh, finishCaughtCall, TracedStep.prepend]
     simp only [State.currentModule] at hb
     rw [hb]
+    simp only [List.append_assoc, List.map_nil, List.nil_append]
     rfl
   refine ⟨_, _, hstep_eq, ?_, ?_, rfl, rfl, rfl⟩
   · simp [State.withRegs, RegFile.write, σh]
@@ -174,11 +175,11 @@ theorem callApplyCaughtRow_raised {m₀ f₀ a f : Nat} {xt : FullSsa.ExceptionT
     rw [callApplyCaughtRow_step row md het clean, apply_atoms,
       BeamcProofs.RouteB.Checker.ApplyUnwrapRow.invokeExport_unwrapped, unwraps]
     simp only [run, invokeResolved, builtin, Runtime.callBif,
-      Runtime.bifCall_of_no_ctx plain, State.charge, Spec.charge,
-      σh, State.raise, unwind, finishCaughtCall, TracedStep.prepend,
-      List.append_assoc, List.map_nil, List.nil_append]
+      Runtime.bifCall_of_no_ctx plain, State.charge, Spec.charge, State.currentModule,
+      σh, State.raise, unwind, finishCaughtCall, TracedStep.prepend]
     simp only [State.currentModule] at hb
     rw [hb]
+    simp only [List.append_assoc, List.map_nil, List.nil_append]
     rfl
   refine ⟨_, _, hstep_eq, rfl, rfl, rfl, rfl, ?_⟩
   · rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append,
