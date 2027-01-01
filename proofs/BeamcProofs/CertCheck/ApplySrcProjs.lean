@@ -1342,7 +1342,8 @@ private theorem fact_of_snoc_ne {xs ys : alloc.vec.Vec (U32 × U64)} {w1 b : U32
       rw [heq, hie, List.getElem?_append_right (le_refl _)] at hget
       simp at hget; obtain ⟨rfl, rfl⟩ := hget
       have hne : w1 ≠ b := hbw.symm
-      simp only [hne, ↓reduceIte, bind_ok] at hr_y
+      dsimp only at hr_y
+      rw [if_neg hne, bind_ok] at hr_y
       obtain ⟨i4, hi4, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
       have hr_eq := Result.ok_injective hr_y; subst hr_eq
       dsimp only at hl_y
@@ -1380,16 +1381,13 @@ private theorem fact_of_snoc_ne {xs ys : alloc.vec.Vec (U32 × U64)} {w1 b : U32
       have hilt_x : i.val < xs.deref.val.length := by simp [alloc.vec.Vec.deref]; omega
       have hidx_x : Slice.index_usize xs.deref i = ok (a, t) := by
         unfold Slice.index_usize
-        rw [if_pos hilt_x]
-        have hg' : xs.deref.val[i.val] = (a, t) := by
-          have := List.getElem?_eq_getElem hilt_x
-          rw [show xs.deref.val = xs.val from rfl] at this
-          rw [hget_x] at this; exact Option.some.inj this.symm
-        rw [hg']
+        change (match xs.val[i.val]? with | none => fail _ | some x => ok x) = ok (a, t)
+        rw [hget_x]
       rw [hidx_x, bind_ok]
       obtain ⟨o1, ho1, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
       obtain ⟨i4, hi4, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
       have hr_eq := Result.ok_injective hr_y; subst hr_eq
+      dsimp only at ⊢
       rw [ho1, bind_ok, hi4, bind_ok, bind_ok]
       dsimp only at hl_y ⊢
       exact ih i4 o1 (by have := usize_add_one hi4; omega) (by have := usize_add_one hi4; omega) hl_y
@@ -1426,7 +1424,8 @@ private theorem size_of_obj_snoc_ne {xs ys : alloc.vec.Vec (U32 × I64)} {w1 b :
     rw [heq, hie, List.getElem?_append_right (le_refl _)] at hget
     simp at hget; obtain ⟨rfl, rfl⟩ := hget
     have hne : w1 ≠ b := hbw.symm
-    simp only [hne, ↓reduceIte, bind_ok] at hr_y
+    dsimp only at hr_y
+    rw [if_neg hne, bind_ok] at hr_y
     obtain ⟨i4, hi4, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
     have hr_eq := Result.ok_injective hr_y; subst hr_eq
     dsimp only at hl_y
@@ -1456,16 +1455,13 @@ private theorem size_of_obj_snoc_ne {xs ys : alloc.vec.Vec (U32 × I64)} {w1 b :
     have hilt_x : i.val < xs.deref.val.length := by simp [alloc.vec.Vec.deref]; omega
     have hidx_x : Slice.index_usize xs.deref i = ok (a, t) := by
       unfold Slice.index_usize
-      rw [if_pos hilt_x]
-      have hg' : xs.deref.val[i.val] = (a, t) := by
-        have := List.getElem?_eq_getElem hilt_x
-        rw [show xs.deref.val = xs.val from rfl] at this
-        rw [hget_x] at this; exact Option.some.inj this.symm
-      rw [hg']
+      change (match xs.val[i.val]? with | none => fail _ | some x => ok x) = ok (a, t)
+      rw [hget_x]
     rw [hidx_x, bind_ok]
     obtain ⟨o1, ho1, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
     obtain ⟨i4, hi4, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
     have hr_eq := Result.ok_injective hr_y; subst hr_eq
+    dsimp only at ⊢
     rw [ho1, bind_ok, hi4, bind_ok, bind_ok]
     dsimp only at hl_y ⊢
     exact ih i4 o1 (by have := usize_add_one hi4; omega) (by have := usize_add_one hi4; omega) hl_y
@@ -1488,7 +1484,7 @@ private theorem termWord_back_of_ne {s s4 : MState} {w1 b : U32} {k : I64} {wd :
         cases h1 : s4.tags with | mk sl1 =>
         cases h2 : s.tags with | mk sl2 =>
         rw [h1, h2] at h
-        have h' : sl1 = sl2 := Subtype.ext (by simpa [BeamcProofs.Ssa.deref_val] using h)
+        have h' : sl1 = sl2 := Subtype.ext h
         rw [h']
       rw [← hd]; exact hft
     · exact fact_of_snoc_ne h hbw hft
@@ -1500,17 +1496,24 @@ private theorem termWord_back_of_ne {s s4 : MState} {w1 b : U32} {k : I64} {wd :
           cases h1 : s4.sizes with | mk sl1 =>
           cases h2 : s.sizes with | mk sl2 =>
           rw [h1, h2] at h
-          have h' : sl1 = sl2 := Subtype.ext (by simpa [BeamcProofs.Ssa.deref_val] using h)
+          have h' : sl1 = sl2 := Subtype.ext h
           rw [h']
         rw [← hd]; exact hb
       · split at hb
-        · split at hb
-          · peel_bind hb as i1; peel_bind hb as i2
+        · rename_i htag
+          rw [if_pos htag]
+          split at hb
+          · rename_i hk
+            rw [if_pos hk]
+            peel_bind hb as i1; peel_bind hb as i2
             split at hb
-            · peel_bind hb as i3
+            · rename_i hmod
+              rw [if_pos hmod]
+              peel_bind hb as i3
               peel_bind hb as i4 with hsz
               have hsz0 := size_of_obj_snoc_ne h hbw hsz
-              simp only [hsz0, bind_ok] at hb ⊢; exact hb
+              rw [hsz0, bind_ok]
+              exact hb
             · simp at hb
           · simp at hb
         · simp at hb
