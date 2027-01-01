@@ -326,7 +326,7 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
               rw [hb] at hb'; cases hb'; rw [hkb] at hkb'; cases hkb'
             · exact h2
             · obtain ⟨-, ⟨cond, l, hop⟩, -⟩ := hcl0
-              exact (h.ne_jcc cond l hop).elim
+              exact (h.2.1.ne_jcc cond l hop).elim
           · exact absurd hcl0 (pos2 c hc he0 (hno e (Nat.le_refl e))).2.2
         exact .inr (.inr ⟨hcl0, hcut2⟩)
       have hat := hcut.1
@@ -389,18 +389,23 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
             by_cases he0 : e = 0
             · rcases pos c hc he0 with h | h | ⟨-, h1⟩ | ⟨hCl', -⟩ | h
               · omega
-              · have := edge_past hE (by
-                  obtain ⟨-, -, b, hb, -⟩ := hE
-                  have hlt := (List.getElem?_eq_some_iff.mp hb).1
-                  have := (I.ok _ _ hc).pb.1
-                  exact hlt)
+              · have hlt : cl.pB.steps.val.length < y.2.2.1.step.val := by
+                  obtain ⟨-, ⟨cond, l, hop⟩, b, hb, hk⟩ := hE
+                  have lo : cl.pB.steps.val.length ≤ y.2.2.1.step.val := by
+                    obtain ⟨lo, -⟩ := BeamcProofs.RouteB.Checker.EmptyInner.pushed_step I
+                      (fun _ _ hr => by rw [hE.1] at hr; cases hr)
+                      (List.getElem?_eq_getElem (I.lt hc)) hc
+                    exact lo
+                  obtain ⟨-, _, ks, _, _, hl, -, hj, -⟩ := BeamcProofs.CertCheck.CutInv.jcc_end cl hop lo hb hk
+                  rcases hl with ⟨-, -, _, _, _, rfl | rfl⟩ | ⟨_, -, _, _, _, _, _, rfl⟩ <;>
+                    simp only [List.length_cons, List.length_nil] at hj <;> omega
                 omega
               · exact h1
               · obtain ⟨-, -, b, hb, hkb⟩ := hE
                 obtain ⟨-, -, -, b', _, hb', hkb', -⟩ := hCl'
                 rw [hb] at hb'; cases hb'; rw [hkb] at hkb'; cases hkb'
               · obtain ⟨-, ⟨cond, l, hop⟩, -⟩ := hE
-                exact (h.ne_jcc cond l hop).elim
+                exact (h.2.1.ne_jcc cond l hop).elim
             · exact (pos2 c hc he0 (hno e (Nat.le_refl e))).2.1 hE
           exact .inl ⟨fun _ a ha => edge_end I ha hE hc, hcut1, .inr ⟨d, ed⟩⟩
         · exact absurd hCl hcl0
@@ -495,10 +500,29 @@ theorem emptyPos_empty
   cases h'
   rw [hc1] at hc'
   cases hc'
-  refine ⟨fun h => ?_, fun _ _ => ⟨fun h => by omega, fun hE => absurd hE ne, fun _ => by omega⟩⟩
-  rcases h with h | h
-  · exact absurd h (Nat.succ_ne_zero e)
-  · exact absurd h nc
+  refine ⟨fun h => ?_, fun _ _ => ⟨fun h => by omega, fun hE => absurd hE ne, fun hCl => ?_⟩⟩
+  · rcases h with h | h
+    · exact absurd h (Nat.succ_ne_zero e)
+    · exact absurd h nc
+  · obtain ⟨hdone, ⟨cond, l, hop⟩, hj, b, b', hb, hkb, hb', hkb'⟩ := hCl
+    rcases lc with ⟨_, h0⟩ | ⟨_, h0⟩ | ⟨_, h0⟩ | ⟨_, _, sb, h0, hst⟩
+    · rw [hop] at h0; cases h0
+    · rw [hop] at h0; cases h0
+    · rw [hop] at h0; cases h0
+    · rw [hop] at h0; cases h0
+      rcases BeamcProofs.CertCheck.CutInv.call_shape c1 hop with ⟨-, -, h3, -⟩ |
+        ⟨-, _, ks, ⟨_, _, ⟨k1, -⟩, -⟩, ⟨h, -⟩ | ⟨sb', h, -, hks⟩⟩
+      · obtain ⟨ks, k1, ⟨_, _, _, _, rfl⟩ | ⟨_, rfl | rfl⟩⟩ := h3 ⟨sb, hst⟩ <;>
+          (obtain ⟨m, hj1, hm⟩ := BeamcProofs.CertCheck.CutInv.kind_at (by omega : c1.pB.steps.val.length ≤ n1) hb k1
+           have hm1 : m = 1 := by omega
+           subst hm1
+           simp [hkb] at hm)
+      · rw [hst] at h; cases Result.ok_injective h
+      · obtain ⟨m, hj1, hm⟩ := BeamcProofs.CertCheck.CutInv.kind_at (by omega : c1.pB.steps.val.length ≤ n1) hb k1
+        have hm1 : m = 1 := by omega
+        subst hm1
+        obtain ⟨_, _, _, _, rfl⟩ := hks
+        simp [hkb] at hm
 
 /-- **P4's selection at an empty step**: the walk's next step is of the same call, no tail resolver's and past no cut
 edge. `T` is not read there. -/

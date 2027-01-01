@@ -195,7 +195,7 @@ theorem step_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
           rw [hb] at hb'; cases hb'; rw [hkb] at hkb'; cases hkb'
         · exact h2
         · obtain ⟨-, ⟨cond, l, hop⟩, -⟩ := hCl
-          exact (h.ne_jcc cond l hop).elim
+          exact (h.2.1.ne_jcc cond l hop).elim
       have hnc1 : ¬ R.Cut (k, e + 1) := fun h1 => by
         rw [hC] at h1 hcut2
         have := h1.2.symm.trans hcut2.2

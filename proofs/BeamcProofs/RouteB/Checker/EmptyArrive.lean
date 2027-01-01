@@ -472,7 +472,7 @@ theorem emptyPos_macro
       · have hle : arr P τ.st k ≤ E P τ.st τ.len k := by unfold E; omega
         have := hcut.2; omega
       · obtain ⟨-, ⟨cond, l, hop⟩, -⟩ := hCl
-        exact (h.ne_jcc cond l hop).elim
+        exact (h.2.1.ne_jcc cond l hop).elim
     · push_neg at h0'
       exact absurd hCl ((ep pi ci ar0 w0 tr hp _ ch cl hstep hc).2 h0'.1 h0'.2).2
   have gone : ∀ pi ci ar0 w0 tr, RunAt (P.X g) c π' i pi ci ar0 w0 tr → ∀ y ch,
