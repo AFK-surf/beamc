@@ -1841,6 +1841,12 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
   · -- the collection
     intro stp' ws cc arA stA stN v st3 run op1 imm1 args1 roots1 sv hk1 hsv hgb
     obtain ⟨cs, hcs⟩ := hc
+    have hcs0 : stB0 = { st1 with ctx_slots := cs } := hcs
+    have hcs_regs : st2.regs = st1.regs := by rw [hst2_fields.1, hcs]
+    have hcs_mem : st2.mem = st1.mem := by rw [hst2_fields.2.1, hcs]
+    have hcs_ub : st2.unboxed = st1.unboxed := by rw [hst2_fields.2.2.1, hcs]
+    have hcs_ep : st2.epoch = st1.epoch := by rw [hst2_fields.2.2.2.1, hcs]
+    have hcs_cs : st2.ctx_slots = cs := by rw [hst2_fields.2.2.2.2, hcs]
     have es : stp' = stp := Option.some.inj (run.1.symm.trans hstp)
     have er : roots1 = ro := by
       rw [es, hk] at hk1
@@ -1872,8 +1878,7 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
     have lk : LitsKept (wArena arB) st2.epoch.val (ubS stB) ps'.lits := by
       have hubEq : ubS stB = ubS st2 := by
         unfold ubS
-        rw [hcs]; dsimp only
-        rw [eub]
+        rw [hcs_ub, eub]
       rw [hubEq]
       have hS2 := bar_lits_kept hte hcol
       have hl : ∀ p ∈ ps'.lits.v.val, p.1.val < (wArena arB).length := fun p hp => by
@@ -1937,12 +1942,12 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
         (∃ k, ar.nodes.val[x]? = some (.Val k)) → Ret p := by
       intro p x hr hp ⟨n, hn⟩
       obtain ⟨e, he, -, u, hu, rfl⟩ := id hp
-      exact BeamcProofs.CertCheck.BarRetReg.result_place R run onlyB fa2 ba1 fa1.2.2.2.1
+      exact BeamcProofs.CertCheck.BarRetReg.result_place R run onlyB faB0 ba1 fa1.2.2.2.1
         (fun r h => BeamcProofs.CertCheck.RetWord.not_pend_of_reg pf fa h ⟨n, hn, rfl⟩ hp) (pf.1.mono g01)
         (fun h => h hp) (prefix_getElem? pre1 hn)
         (by cases p with
-            | reg r => obtain ⟨e, he, h1, h2⟩ := hr; exact ⟨e, by rw [hcs] at he; exact he, h1, h2⟩
-            | ctx off => obtain ⟨e, he, h1, h2⟩ := hr; exact ⟨e, by rw [hcs] at he; exact he, h1, h2⟩)
+            | reg r => obtain ⟨e, he, h1, h2⟩ := hr; exact ⟨e, by rw [hcs_regs] at he; exact he, h1, h2⟩
+            | ctx off => obtain ⟨e, he, h1, h2⟩ := hr; exact ⟨e, by rw [hcs_mem] at he; exact he, h1, h2⟩)
     have up2 : ∀ {p x}, Has (wArena arB) st2 p x → Has (wArena ar2) st2 p x := fun h => h.mono (wArena_prefix gB2.1)
     -- the returned word
     have retP : ∀ p, ∀ y ∈ res.val, Has (wArena arB) st2 p y.val → ∀ k, (wArena arB)[y.val]? = some (.Val k) →
@@ -2080,8 +2085,8 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
       have heq_st := barrier_base run out ⟨op', imm', args', ro, es ▸ hk, hcol'⟩
       obtain ⟨vv, T, G, Z, Mv, Pa, C, hstA, ⟨-, hrec⟩, ch, -, -, -, -, -, hregOK, hG, -, hZ, -⟩ := out
       obtain ⟨-, nw, hMvEq, hnw⟩ := hrec
-      have htg : stB0.tags = G := by rw [← stAsp, hcs]; dsimp only; rw [heq_st.2.2.2.2.2.2.1, hstA]
-      have hsz : stB0.sizes = Z := by rw [← stAsp, hcs]; dsimp only; rw [heq_st.2.2.2.2.2.2.2.1, hstA]
+      have htg : stB0.tags = G := by rw [hcs0]; dsimp only; rw [heq_st.2.2.2.2.2.2.1, hstA]
+      have hsz : stB0.sizes = Z := by rw [hcs0]; dsimp only; rw [heq_st.2.2.2.2.2.2.2.1, hstA]
       have hmv_ge : ∀ ep' w x, ep'.val = stB.epoch.val + 1 → (ep', w, x) ∈ Mv.val → arB.nodes.val.length ≤ x.val := by
         intro ep' w x hep' hmem
         rw [hMvEq] at hmem
@@ -2250,7 +2255,7 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
         (fun t hmt hm => by
           obtain ⟨ep', w, tag, sz, hep', hmem, known0, hkt0, hmem0⟩ := hm
           have heq_st := barrier_base run out ⟨op', imm', args', ro, es ▸ hk, hcol'⟩
-          have hmt' : t ∈ stB0.terms.val := by rw [← stAsp, hcs]; exact hmt
+          have hmt' : t ∈ stB0.terms.val := by rw [hcs0]; exact hmt
           have out0 := out
           obtain ⟨vv, T, G, Z, Mv, Pa, C, hstA, ⟨⟨arL2, hl2_eq, fgL2, hcb⟩, hrec⟩, ch, hep0, -, hcar0, g12, hlen, hregOK, hG, -, hZ, -, hro⟩ := out
           have pBA : arB.nodes.val <+: arA.nodes.val := g12.1
@@ -2266,7 +2271,7 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
             change st2.moved = Mv
             rw [hcs]; dsimp only; rw [est', est3, est2, hstA]
           have hstB0_mem : stB0.mem.val = cc.val ++ BeamcProofs.CertCheck.FinishBarrier.memWrites ws.val :=
-            by rw [← stAsp, hcs]; dsimp only; exact (barrier_base run out0 ⟨op', imm', args', ro, es ▸ hk, hcol'⟩).2.2.2.2.1
+            by rw [hcs0]; dsimp only; exact (barrier_base run out0 ⟨op', imm', args', ro, es ▸ hk, hcol'⟩).2.2.2.2.1
           have hmem_c : ∀ e ∈ stB0.mem.val, arB.nodes.val.length ≤ e.2.2.val → e.2.2.val < arB0.nodes.val.length → e ∈ cc.val := by
             intro e he hge hlt_e
             rw [hstB0_mem] at he
@@ -2477,7 +2482,7 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
               rw [hTnk op' imm' args' ro (es ▸ hk) hcol'] at hne'
               obtain ⟨ie, ve, -, -, est2⟩ := FinishBarrier.new_epoch_eq hne'
               have hr3 : RegHolds st3 r' t.val :=
-                ⟨e', by rw [show st3.regs = stB0.regs from by rw [← stAsp, hcs]; dsimp only; rw [est']]; exact he', he1', he2'⟩
+                ⟨e', by rw [show st3.regs = stB0.regs from by rw [hcs0]; dsimp only; rw [est']]; exact he', he1', he2'⟩
               rcases wi.2.2.2.2 _ _ hr3 with ⟨⟨e2, he2, -, he22⟩, -⟩ | ⟨j', hj', hlj, -, hval⟩
               · have heV : e2 ∈ vv.val := by rw [est2, hstA] at he2; exact he2
                 obtain ⟨j2, hlj2, hje2⟩ := List.mem_iff_getElem.mp heV
@@ -2565,9 +2570,9 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
               (by rw [← hgv, hslot_eq]; exact hrep_x)
             have hobj_t : BeamcProofs.CertCheck.FactDefs.ObjFacts stB0 t x := by
               have hstB0_G : stB0.tags = G :=
-                (by rw [← stAsp, hcs]; dsimp only; exact (barrier_base run out0 ⟨op', imm', args', ro, es ▸ hk, hcol'⟩).2.2.2.2.2.2.1.trans (by rw [hstA]))
+                (by rw [hcs0]; dsimp only; exact (barrier_base run out0 ⟨op', imm', args', ro, es ▸ hk, hcol'⟩).2.2.2.2.2.2.1.trans (by rw [hstA]))
               have hstB0_Z : stB0.sizes = Z :=
-                (by rw [← stAsp, hcs]; dsimp only; exact (barrier_base run out0 ⟨op', imm', args', ro, es ▸ hk, hcol'⟩).2.2.2.2.2.2.2.1.trans (by rw [hstA]))
+                (by rw [hcs0]; dsimp only; exact (barrier_base run out0 ⟨op', imm', args', ro, es ▸ hk, hcol'⟩).2.2.2.2.2.2.2.1.trans (by rw [hstA]))
               refine ⟨?_, ?_⟩
               · intro et htt hteq
                 rw [hstB0_G] at htt
@@ -2599,8 +2604,8 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
                     exact ⟨es', hes', by rw [← h2]; exact hlen'⟩
             refine ⟨R'.mem.read64 (BeamcProofs.CertCheck.CutWalk.evalSp pin.sp (wArena arB0) u.1.val),
               x, ?_, by rw [he_val, hgv]; exact hrep_s,
-              ⟨fun e he h1 => hobj_t.1 e (by rw [← stAsp, hcs]; exact he) h1,
-               fun e he h1 => hobj_t.2 e (by rw [← stAsp, hcs]; exact he) h1⟩⟩
+              ⟨fun e he h1 => hobj_t.1 e (by rw [hcs0]; exact he) h1,
+               fun e he h1 => hobj_t.2 e (by rw [hcs0]; exact he) h1⟩⟩
             unfold barPin
             rw [ite_eq_right hnp_t, dite_eq_right hno_regB0, ite_eq_right (by simp [hnp_none]), ite_eq_right hnp_t, hmv_slot]
           have hrk := hregOK j hj1 hj2
@@ -2883,8 +2888,8 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
             rw [(gReg r_c hrc_root).1 (.inr ⟨x, by rw [hR_eq]; exact hrep_x⟩),
                 (gReg stB.regs.val[j].1 hroot).1 (.inr ⟨x, hrep_x⟩), hR_eq]
           refine ⟨_, x, ?_, hrep_g,
-            ⟨fun e he h1 => (hobj_t x hobj_w).1 e (by rw [← stAsp, hcs]; exact he) h1,
-             fun e he h1 => (hobj_t x hobj_w).2 e (by rw [← stAsp, hcs]; exact he) h1⟩⟩
+            ⟨fun e he h1 => (hobj_t x hobj_w).1 e (by rw [hcs0]; exact he) h1,
+             fun e he h1 => (hobj_t x hobj_w).2 e (by rw [hcs0]; exact he) h1⟩⟩
           unfold barPin
           rw [ite_eq_right hnp_t]
           by_cases hexR : ∃ r', RegHolds stB0 r' t.val
@@ -2896,7 +2901,7 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
             obtain ⟨ie, ve, -, -, est2⟩ := FinishBarrier.new_epoch_eq hne
             have hr3 : RegHolds st3 (Classical.choose hexR) t.val := by
               obtain ⟨e', he', he1', he2'⟩ := hr'
-              exact ⟨e', by rw [show st3.regs = stB0.regs from by rw [← stAsp, hcs]; dsimp only; rw [est']]; exact he', he1', he2'⟩
+              exact ⟨e', by rw [show st3.regs = stB0.regs from by rw [hcs0]; dsimp only; rw [est']]; exact he', he1', he2'⟩
             rcases wi.2.2.2.2 _ _ hr3 with ⟨hrA, -⟩ | ⟨j', hj', hlj, hwr, hval⟩
             · obtain ⟨e', he', he1', he2'⟩ := hrA
               have heV : e' ∈ vv.val := by rw [est2, hstA] at he'; exact he'
@@ -3181,7 +3186,7 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
         exact M'.slotStack arB stB E ρ φ preB faB hcB hE ad hm_ro)
       (fun E ρ φ hcB hE evn b kf wd hwd tw hmv u hunc huc hge_b => by
         have hb_in : b ∈ stB0.terms.val := by
-          rw [← stAsp, hcs]; dsimp only
+          rw [hcs0]; dsimp only
           simpa [BeamcProofs.Ssa.deref_val] using BeamcProofs.CertCheck.Region.contains_mem tw.1
         obtain ⟨ep', w0, hep', hmemA⟩ := hmv
         have out0 := out
@@ -3370,7 +3375,7 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
           have out0 := out
           obtain ⟨vv, T, G, Z, Mv, Pa, C, hstA, ⟨⟨arL2, hl2_eq, fgL2, hcb⟩, hrec⟩, ch, hep0, -, hcar0, -, -, hregOK, -, -, -, -⟩ := out
           have hstB0_mem : stB0.mem.val = cc.val ++ BeamcProofs.CertCheck.FinishBarrier.memWrites ws.val :=
-            by rw [← stAsp, hcs]; dsimp only; exact (barrier_base run out0 ⟨op', imm', args', ro, es ▸ hk, hcol'⟩).2.2.2.2.1
+            by rw [hcs0]; dsimp only; exact (barrier_base run out0 ⟨op', imm', args', ro, es ▸ hk, hcol'⟩).2.2.2.2.1
           have hstB0_moved : stB0.moved = Mv := by
             obtain ⟨-, -, ⟨Tnk, -, hTnk, hne⟩, -, wi, ⟨v1, -, est'⟩, -⟩ := run
             rw [hTnk op' imm' args' ro (es ▸ hk) hcol'] at hne
@@ -3460,7 +3465,7 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
               change st2.moved = Mv
               rw [hcs]; dsimp only; rw [est', est3, est2, hstA]
             have hstB0_mem : stB0.mem.val = cc.val ++ BeamcProofs.CertCheck.FinishBarrier.memWrites ws.val :=
-              by rw [← stAsp, hcs]; dsimp only; exact (barrier_base run out0 ⟨op', imm', args', ro, es ▸ hk, hcol'⟩).2.2.2.2.1
+              by rw [hcs0]; dsimp only; exact (barrier_base run out0 ⟨op', imm', args', ro, es ▸ hk, hcol'⟩).2.2.2.2.1
             have hmemA : (ep', w0, b) ∈ stA.moved.val := by rw [hstA, ← hstB0_moved]; exact hmem
             have hepB : ep'.val = stB.epoch.val + 1 := by rw [hep0]; exact hep'
             obtain ⟨-, nw, hMvEq, hnw⟩ := hrec
@@ -3495,7 +3500,7 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
               rcases hrk.2 with ⟨heq, -⟩ | hf
               · exact absurd (by rw [← he1, ← he2]; exact heq.symm) hne
               · rw [he2] at hf; exact (hf faA.2.2.1).1
-            exact .inl ⟨hby ▸ hge, (by rwa [← stAsp, hcs] at hnr), hnc, ep', w0, b, hby, hepB, hmemA,
+            exact .inl ⟨hby ▸ hge, (by rwa [hcs0] at hnr), hnc, ep', w0, b, hby, hepB, hmemA,
               hw0T.imp id (fun ⟨hik, hlf⟩ E ρ φ hcB hE evn vw cvB hpinB => by
                 have heldB : ∀ b ∈ st.terms.val, ∃ x, FullRepr E.view (ρ b.val) x ∧
                     BeamcProofs.CertCheck.FactDefs.ObjFacts st b x := fun b hbt => by
@@ -3564,6 +3569,12 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
         have et : st.terms = y.2.1.terms := rs.2.2.1
         rw [ec, et]; exact hsub_y
       obtain ⟨cs, hcs⟩ := hc
+    have hcs0 : stB0 = { st1 with ctx_slots := cs } := hcs
+    have hcs_regs : st2.regs = st1.regs := by rw [hst2_fields.1, hcs]
+    have hcs_mem : st2.mem = st1.mem := by rw [hst2_fields.2.1, hcs]
+    have hcs_ub : st2.unboxed = st1.unboxed := by rw [hst2_fields.2.2.1, hcs]
+    have hcs_ep : st2.epoch = st1.epoch := by rw [hst2_fields.2.2.2.1, hcs]
+    have hcs_cs : st2.ctx_slots = cs := by rw [hst2_fields.2.2.2.2, hcs]
       have hsub1 : ∀ b ∈ st1.ctx_slots.val, b ∈ st1.terms.val := by
         obtain ⟨hrun1, hg, hst2, hvt, wi, ⟨_, _, est'⟩, -⟩ := run
         obtain ⟨Tnk, -, hTnk, hne2⟩ := hst2
