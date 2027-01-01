@@ -406,7 +406,7 @@ def ApplySrc (P : WProg World) (g : Nat) (cl : Call (P.W g).mf (P.W g).sigs (P.W
     ((∃ op imm args roots ws, cl.r = .Ok (.Step (.Barrier op imm args roots) ws) ∧ imm.val = []) ∧
       ∃ b j sb dst m fn bargs, vm = .atom m.val ∧ vf = .atom fn.val ∧
         BeamcProofs.CertCheck.BifVals.CallBifApplyRow (P.X g) σ1 b j sb dst m fn bargs vs) ∨
-    ((∃ op imm args roots ws, cl.r = .Ok (.Step (.Barrier op imm args roots) ws)) ∧
+    ((∃ op imm args roots ws, cl.r = .Ok (.Step (.Barrier op imm args roots) ws) ∧ imm.val ≠ []) ∧
       ∃ b j sb dst m fn us eg, CallApplyCaughtRow (P.X g) σ1 b j sb dst m fn us eg vm vf vs)
 
 /-- **Both sides at a dynamic apply's call** (SAME-REQUEST), `RtOutResolver.resolver_pair` with the module and the
@@ -542,7 +542,32 @@ theorem apply_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
               have ty := BeamcProofs.CertCheck.SameArgs.callApply_types F.edge.wf r.hb r.hk
               have cRow : CallApplyCaughtRow (P.X g) σ1 b n sb dst m fn us eg vm vf vs :=
                 ⟨r.code, r.hb, r.hk, r.pc, rm, rf, rds, ty.1, hnd, het⟩
-              exact ⟨vm, vf, vs, .inr (.inr (.inr ⟨⟨_, _, _, _, _, hr⟩, b, n, sb, dst, m, fn, us, eg, cRow⟩)),
+              have himm_ne : imm0.val ≠ [] := by
+                rw [himmE.symm, hbimm]
+                have hk' := r.hkey
+                unfold certcheck_mach.path_check.barrier_key at hk'
+                obtain ⟨_, -, hk'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk'
+                obtain ⟨_, -, hk'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk'
+                obtain ⟨_, -, hk'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk'
+                obtain ⟨ei, hei, hk'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk'
+                have hei_eq : ei = eg := Result.ok_injective hei
+                subst hei_eq
+                obtain ⟨blk, hblk, -⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.exceptionTarget_in_func het
+                have hlt : eg.val < (P.X g).f.blocks.val.length := (List.getElem?_eq_some_iff.mp hblk).1
+                have hsm : (P.X g).f.blocks.val.length < 2 ^ 32 := F.call.small
+                have hnv : ssa_sym.sym.NONE.val = 4294967295 := BeamcProofs.CertCheck.Coh.none_val
+                have hei' : eg ≠ ssa_sym.sym.NONE := fun he => by
+                  have := congrArg UScalar.val he
+                  omega
+                have hne : (eg != ssa_sym.sym.NONE) = true := by simpa [bne_iff_ne] using hei'
+                rw [if_pos hne] at hk'
+                obtain ⟨im, him, hk'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk'
+                have e := Option.some.inj (Result.ok_injective hk')
+                rw [← e]
+                have hp := BeamcProofs.Ssa.push_ok _ _ _ him
+                rw [hp]
+                simp
+              exact ⟨vm, vf, vs, .inr (.inr (.inr ⟨⟨_, _, _, _, _, hr, himm_ne⟩, b, n, sb, dst, m, fn, us, eg, cRow⟩)),
                 resTy (by intro _ _ _ h; cases h) (T := .Term) (fun d hd => by
                   obtain rfl : d = dst := by simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using hd
                   exact cRow.ty)
@@ -885,7 +910,7 @@ theorem out_tailApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
   -- both sides at the call
   obtain ⟨vm, vf, vs, X⟩ := apply_at R0 S r hg G cs init here hop trav hI hp hx hl hk stack A he ra run stop pk hcop
   obtain ⟨b, sb, m, fn, xs, aRow⟩ : ∃ b sb m fn us, ApplyRow (P.X g) σ1 b sb m fn us vm vf vs := by
-    rcases X.src with ⟨-, h⟩ | ⟨⟨_, _, _, _, _, h, -⟩, -⟩ | ⟨⟨_, _, _, _, _, h, -⟩, -⟩ | ⟨⟨_, _, _, _, _, h⟩, -⟩
+    rcases X.src with ⟨-, h⟩ | ⟨⟨_, _, _, _, _, h, -⟩, -⟩ | ⟨⟨_, _, _, _, _, h, -⟩, -⟩ | ⟨⟨_, _, _, _, _, h, -⟩, -⟩
     · exact h
     · rw [hT.1] at h
       cases h
