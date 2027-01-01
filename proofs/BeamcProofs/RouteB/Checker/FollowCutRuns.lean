@@ -191,10 +191,11 @@ theorem runFactsRel_of_boundariesCut {S World : Type} {edge : S → Trace → S 
       obtain ⟨k', before, σ', last, q, hend, eq⟩ := (macros τ).endsIn hlast hin hq he h
       obtain ⟨pseg, -, heq⟩ := h
       refine ⟨K + k', trace ++ before, σ', last, pseg.append q, hend, ?_⟩
+      have hq' : eraseInternalEvents (runEvents τ.ev n) = eraseInternalEvents (runEvents τ.ev k) := hq.symm
       have eq' : eraseInternalEvents before ++ eraseInternalEvents last =
           eraseInternalEvents o ++ eraseInternalEvents output := by
         simpa [eraseInternalEvents_append] using eq
-      simp only [eraseInternalEvents_append, List.append_assoc, ← hq, heq, eq']
+      simp only [eraseInternalEvents_append, List.append_assoc, hq', heq, eq']
     · exact ((macros τ).noEnds hlast hin hq he).elim
   guarded := guarded
   dead := dead
