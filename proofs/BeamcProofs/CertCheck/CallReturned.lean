@@ -2208,7 +2208,7 @@ theorem srcPart_barrier_post_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World
             Nat.le_of_not_lt fun hlt => r2 h2.left fr.val (Nat.zero_le _) hlt ⟨hneF, rfl⟩
           exact rowAt_pos_of_step hA hs hpc hpx' hpair hrow h1 h2 hpz hpwS
             (List.getElem?_eq_some_iff.mp hins').1 runs
-      have hres_row := srcPart_barrier_row R0 gcG hA ht hpc hsg sf ct hi hte no2 hs
+      have hres_row := srcPart_barrier_row (c := c) (npin := npin) R0 gcG hA ht hpc hsg sf ct hi hte no2 hs
         S hnames (.refl _) h1 h2 hstep hl hq hn at1 link' vin' hndZ
         (pend.of_push gz rfl fun _ hb => hb)
         fun ins' key' hins' hkey' h => land Es b' sb z σ1' tr1' st1' er1' at1 h2.hsb hn hpos.1 hpos.2 ins' key' hins' hkey'
@@ -2299,15 +2299,19 @@ theorem srcPart_barrier_post_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World
         ⟨by dsimp only; omega, fun jj hjj => by dsimp only at hjj; omega⟩ rest h2.going
       obtain ⟨iw, hiw, hbw⟩ := Option.map_eq_some_iff.mp h2.blk
       obtain ⟨hfr_ne, hfr_eq⟩ : fr ≠ ssa_sym.sym.NONE ∧ z.2.2.2.1.val = fr.val := by
+        obtain ⟨zR0, tR0, aR0, hstepR0, hlR0, _⟩ := hrais
         have hleft := h2.left; obtain ⟨az, pz, wz, kz, lz⟩ := z; simp only at hleft; subst hleft
-        obtain ⟨-, -, takes, rR, ar1R', ps1R', w1R', left1R', st1R', k1R', htake, hrowZ, -, -, -, _⟩ := blk_cont hstepR
-        cases takes with
-        | false =>
-          have := Option.some.inj (Result.ok_injective (hrowZ.symm.trans hrowR))
-          cases this
-        | true =>
-          have h := htake.mp rfl
-          exact ⟨h.1, h.2.symm⟩
+        obtain ⟨-, -, takes, rR, ar1R', ps1R', w1R', left1R', st1R', k1R', htake, hrowZ, hleft1R, -, -, rfl⟩ := blk_cont hstepR0
+        simp only at hlR0; subst hlR0
+        cases rR with
+        | Next => simp [certcheck_mach.path_check.row_left] at hleft1R
+        | Bad e => simp [certcheck_mach.path_check.row_left] at hleft1R
+        | Left t' a' =>
+          cases takes with
+          | false => exact absurd hrowZ BeamcProofs.SsaSym.Ext.src_row_not_left
+          | true =>
+            have h := htake.mp rfl
+            exact ⟨h.1, h.2.symm⟩
       have hss_z : z.2.1.step = ss := by
         have hpb_ex : ∃ (a_m : BeamcCore.Opt.ssa_sym.sym.Arena) (key' : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId)
             (rr : alloc.vec.Vec Std.U32) (wm : Std.U64) (a3 : BeamcCore.Opt.ssa_sym.sym.Arena) (q : certcheck_mach.path_check.P) (w2 : Std.U64),
