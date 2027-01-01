@@ -391,7 +391,7 @@ theorem cohAtP_event_barrier_c {P P' : WEnv → Prop} (hP : FrameStable P)
       CohAtP P' Zn' R' hv' cm ma vn (fun x => if K x then (fz x).or (pin x) else mv x) lits (arB, stB) := by
   obtain ⟨vals, ar1, res, terms, arB, stB, psMid, psAsp, bp, hpw0, hasp⟩ := barParts_of h
   obtain ⟨valsVal, fzOk, col, barPrem⟩ := prem vals ar1 res terms arB stB psMid psAsp bp hpw0 hasp
-  obtain ⟨hpreB2, hovB2, -, -⟩ := BeamcProofs.CertCheck.CutInv.apply_src_projs_fields hasp
+  obtain ⟨hpreB2, hovB2, -, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
   have gB2 : Grow (arB, stB) (ar2, st2) := ⟨hpreB2, hovB2⟩
   have faB : Facts arB := facts_back' (a := (arB, stB)) (b := (ar2, st2)) gB2 fa
   let fzNew : Nat → Option (BitVec 64) := fun x => if ar.nodes.val.length ≤ x then fz x else none

@@ -319,14 +319,14 @@ theorem tgt_event_rec (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.s
       peel_bind h as ⟨ar4, st4, ps4⟩ with hasp
       have hep4 : st4.epoch = st1.epoch := by
         simpa using apply_src_projs_epoch hasp
-      have hps4 : ps4.lits = ps.lits ∧ ps4.lits_ep = ps.lits_ep ∧ ps4.gc_epochs = v10g ∧
+      have hps4 : ps4.lits = ps.lits ∧ ps4.lit_at = ps.lit_at ∧ ps4.lits_ep = ps.lits_ep ∧ ps4.gc_epochs = v10g ∧
           ps4.alive = ps.alive ∧ ps4.bars = ps.bars := by
         unfold certcheck_mach.path_check.apply_src_projs at hasp
         obtain ⟨⟨_, _, _⟩, -, hasp⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hasp
         have e2 := Result.ok_injective hasp
         simp only [Prod.mk.injEq] at e2; obtain ⟨-, -, rfl⟩ := e2
-        exact ⟨rfl, rfl, rfl, rfl, rfl⟩
-      rcases hps4 with ⟨hlits4, hlitsep4, hgc4, halive4, hbars4⟩
+        exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+      rcases hps4 with ⟨hlits4, hlitat4, hlitsep4, hgc4, halive4, hbars4⟩
       peel_bind h as L with hL
       peel_bind h as v13 with h13
       peel_bind h
@@ -346,7 +346,7 @@ theorem tgt_event_rec (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.s
         obtain ⟨-, rfl, rfl, -⟩ := e
         refine .barrier res L prev now (by rw [hep4]; exact he) (BeamcProofs.CertCheck.ApplyGcSpec.clone_val hL) ?_ ?_ ?_ ?_ hpv ?_
         · exact push_val h13
-        · rfl
+        · exact hlitat4
         · exact push_val h16
         · intro x hx; exact filter_lits_sub hfl x hx
         · exact push_val h12
@@ -359,7 +359,7 @@ theorem tgt_event_rec (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.s
         obtain ⟨-, rfl, rfl, -⟩ := e
         refine .barrier res L prev now1 (by rw [hep4]; exact he) (BeamcProofs.CertCheck.ApplyGcSpec.clone_val hL) ?_ ?_ ?_ ?_ hpv ?_
         · exact push_val h13
-        · rfl
+        · exact hlitat4
         · exact push_val h16
         · intro x hx; exact hx
         · exact push_val h12
