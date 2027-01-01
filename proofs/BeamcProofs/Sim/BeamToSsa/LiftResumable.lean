@@ -508,8 +508,8 @@ noncomputable def ResumableCoverage.hopSyncAt {commutes : Nat → Nat → Nat �
     {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
     {canSyncTgt canSyncSrc : State World → Prop}
     {e l : State World} (entry : rc.Entry e l)
-    (hpid : ∀ {t s}, (rc.hop entry).sim.related t s → t.process.pid = s.process.pid)
-    (hworld : ∀ {t s}, (rc.hop entry).sim.related t s → t.process.world = s.process.world)
+    (hpid : ∀ {t s}, (rc.hop entry).sim.related t s → canSyncTgt t → t.process.pid = s.process.pid)
+    (hworld : ∀ {t s}, (rc.hop entry).sim.related t s → canSyncTgt t → t.process.world = s.process.world)
     (hcs : ∀ {t s}, (rc.hop entry).sim.related t s → canSyncTgt t → canSyncSrc s)
     (hdrain : ∀ {t s pending w'}, (rc.hop entry).sim.related t s → canSyncTgt t →
       SyncStep runtime s.process.pid commutes drainPrefix s.process.world pending w' →
