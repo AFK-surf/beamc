@@ -123,8 +123,9 @@ theorem callApplyCaughtRow_lands {m₀ f₀ a f : Nat} {xt : FullSsa.ExceptionTa
     rw [callApplyCaughtRow_step row md het clean, apply_atoms,
       BeamcProofs.RouteB.Checker.ApplyUnwrapRow.invokeExport_unwrapped, unwraps]
     simp only [run, invokeResolved, builtin, Runtime.callBif,
-      Runtime.bifCall_of_no_ctx plain, State.charge, Spec.charge, State.currentModule,
+      Runtime.bifCall_of_no_ctx plain, State.charge, Spec.charge,
       σh, finishCaughtCall, TracedStep.prepend, List.append_assoc, List.map_nil, List.nil_append]
+    simp only [State.currentModule] at hb
     rw [hb]
     rfl
   refine ⟨_, _, hstep_eq, ?_, ?_, rfl, rfl, rfl⟩
@@ -173,9 +174,10 @@ theorem callApplyCaughtRow_raised {m₀ f₀ a f : Nat} {xt : FullSsa.ExceptionT
     rw [callApplyCaughtRow_step row md het clean, apply_atoms,
       BeamcProofs.RouteB.Checker.ApplyUnwrapRow.invokeExport_unwrapped, unwraps]
     simp only [run, invokeResolved, builtin, Runtime.callBif,
-      Runtime.bifCall_of_no_ctx plain, State.charge, Spec.charge, State.currentModule,
+      Runtime.bifCall_of_no_ctx plain, State.charge, Spec.charge,
       σh, State.raise, unwind, finishCaughtCall, TracedStep.prepend,
       List.append_assoc, List.map_nil, List.nil_append]
+    simp only [State.currentModule] at hb
     rw [hb]
     rfl
   refine ⟨_, _, hstep_eq, rfl, rfl, rfl, rfl, ?_⟩
