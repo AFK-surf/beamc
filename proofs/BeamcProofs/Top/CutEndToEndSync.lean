@@ -3544,10 +3544,11 @@ theorem invokeExport_drain_of_bif
     | call m f xs evs cost =>
       dsimp only at hnext ⊢
       let c := s.charge runtime cost
-      have hcd : (drainState s pending w').charge runtime cost = (c.1, drainState c.2 pending w') := by
+      have hcd1 : ((drainState s pending w').charge runtime cost).1 = c.1 := by
         simp [c, FullMachine.State.charge, drainState]
-      rw [show ((drainState s pending w').charge runtime cost).1 = c.1 from congrArg Prod.fst hcd,
-          show ((drainState s pending w').charge runtime cost).2 = drainState c.2 pending w' from congrArg Prod.snd hcd]
+      have hcd2 : ((drainState s pending w').charge runtime cost).2 = drainState c.2 pending w' := by
+        simp [c, FullMachine.State.charge, drainState]
+      rw [hcd1, hcd2]
       cases hi : FullMachine.invokeResolved runtime exports c.2 m f xs mode with
       | next iev is =>
         rw [hi] at hnext
@@ -3564,10 +3565,11 @@ theorem invokeExport_drain_of_bif
     | localFun funVal m index arity captures xs evs cost =>
       dsimp only at hnext ⊢
       let c := s.charge runtime cost
-      have hcd : (drainState s pending w').charge runtime cost = (c.1, drainState c.2 pending w') := by
+      have hcd1 : ((drainState s pending w').charge runtime cost).1 = c.1 := by
         simp [c, FullMachine.State.charge, drainState]
-      rw [show ((drainState s pending w').charge runtime cost).1 = c.1 from congrArg Prod.fst hcd,
-          show ((drainState s pending w').charge runtime cost).2 = drainState c.2 pending w' from congrArg Prod.snd hcd]
+      have hcd2 : ((drainState s pending w').charge runtime cost).2 = drainState c.2 pending w' := by
+        simp [c, FullMachine.State.charge, drainState]
+      rw [hcd1, hcd2]
       cases hl : FullMachine.enterLocalFun runtime funs c.2 funVal m index arity captures xs mode with
       | next lev ls =>
         rw [hl] at hnext
@@ -3583,10 +3585,11 @@ theorem invokeExport_drain_of_bif
     | raise exc evs cost =>
       dsimp only at hnext ⊢
       let c := s.charge runtime cost
-      have hcd : (drainState s pending w').charge runtime cost = (c.1, drainState c.2 pending w') := by
+      have hcd1 : ((drainState s pending w').charge runtime cost).1 = c.1 := by
         simp [c, FullMachine.State.charge, drainState]
-      rw [show ((drainState s pending w').charge runtime cost).1 = c.1 from congrArg Prod.fst hcd,
-          show ((drainState s pending w').charge runtime cost).2 = drainState c.2 pending w' from congrArg Prod.snd hcd]
+      have hcd2 : ((drainState s pending w').charge runtime cost).2 = drainState c.2 pending w' := by
+        simp [c, FullMachine.State.charge, drainState]
+      rw [hcd1, hcd2]
       cases hr : c.2.raise exc with
       | next rev rs =>
         rw [hr] at hnext
