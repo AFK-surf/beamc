@@ -561,6 +561,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
               obtain ⟨i1, hi1, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
               by_cases h2 : f = i1
               · subst h2
+                rw [ite_eq_left rfl] at e
                 rcases hr : cl.r with op' | err
                 · cases op' with
                   | Step kind ws =>
@@ -568,21 +569,63 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
                         (.CallFunc f n') cl.pos cl.sp cl.start cl.onPath cl.first cl.prev cl.sub =
                         ok (.Ok (.Step kind ws), cl.pA, cl.arA, cl.sp', cl.onPath', cl.first', cl.prev', cl.sub') := by
                       rw [← hf, ← hr]; exact cl.eq
-                    have hk_eq : kind = .Barrier b0 imm0 args0 roots0 := by
-                      cases o with
-                      | stepped h _ same _ =>
-                        have s := same.1; rw [hk0] at s
-                        rw [hr] at h; cases h
-                        exact (BeamcProofs.CertCheck.SegprodTrace.kind_of_skel s.symm fun _ _ _ h' => by cases h')
-                      | inCall lo hb same _ =>
-                        exact absurd (by
-                          have := (BeamcProofs.CertCheck.SegprodTrace.one_op_new_CallFunc hcl_eq).1
-                          exact (this.new _ _ lo hb).2) (by
-                          have s := same.1; rw [hk0] at s; rw [s]; decide)
-                    subst hk_eq
-                    obtain ⟨_, _, _, _, _, _, _, _, _, hp, -⟩ :=
-                      BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier_or_export hi1 hcl_eq
-                    rw [hp]
+                    rw [hr] at e
+                    obtain ⟨i2, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                    obtain ⟨o_cb, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                    cases o_cb with
+                    | none =>
+                      have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; cases e'.1
+                    | some k0 =>
+                      obtain ⟨i3, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                      obtain ⟨m0, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                      obtain ⟨i4, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                      obtain ⟨i5, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                      obtain ⟨f0, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                      obtain ⟨i6, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                      obtain ⟨i7, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                      obtain ⟨n0, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                      obtain ⟨bt, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                      by_cases hbt : bt
+                      · rw [ite_eq_left hbt] at e
+                        obtain ⟨ba, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                        by_cases hba : ba
+                        · rw [ite_eq_left hba] at e
+                          obtain ⟨i8, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                          obtain ⟨bo, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                          by_cases hbo : bo
+                          · rw [ite_eq_left hbo] at e
+                            obtain ⟨⟨rx, ar1⟩, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                            obtain ⟨cfx, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                            cases cfx with
+                            | Continue vx =>
+                              obtain ⟨⟨r1, p1, ar2, f1, pv1⟩, htail, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                              have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'
+                              exact absurd e'.1 (BeamcProofs.CertCheck.SegprodTrace.apply_mfa_tail_nst htail _ _)
+                            | Break res =>
+                              obtain ⟨r1, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                              have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
+                          · rw [ite_eq_right hbo] at e
+                            have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; cases e'.1
+                        · rw [ite_eq_right hba] at e
+                          have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; cases e'.1
+                      · rw [ite_eq_right hbt] at e
+                        obtain ⟨brs, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                        by_cases hbrs : brs
+                        · rw [ite_eq_left hbrs] at e
+                          obtain ⟨ba, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                          by_cases hba : ba
+                          · rw [ite_eq_left hba] at e
+                            obtain ⟨⟨r1, p1, ar1⟩, hcall, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                            have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'
+                            rcases BeamcProofs.CertCheck.SegprodTrace.apply_mfa_call_cases hcall with
+                              ⟨-, hp⟩ | ⟨_, _, _, -, hp⟩ <;> (rw [← e'.2.1, hp])
+                          · rw [ite_eq_right hba] at e
+                            obtain ⟨⟨r1, p1, ar1⟩, hpk, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                            have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'
+                            have hp := BeamcProofs.RouteB.E2.packed_export_call_step (e'.1 ▸ hpk)
+                            rw [← e'.2.1, hp.2.2.2.2.2.1]
+                        · rw [ite_eq_right hbrs] at e
+                          have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; cases e'.1
                   | Done =>
                     exact absurd (BeamcProofs.RouteB.Checker.EventTgt.tailRes_of hr
                       (by rw [hf]; exact .inl ⟨f, n', hi1, rfl⟩)) hnt
@@ -680,8 +723,8 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
               repeat' (first
                 | (split at e)
                 | (rw [BeamcProofs.Ssa.bind_eq_ok] at e; obtain ⟨_, hx, e⟩ := e)
-                | (have hp := BeamcProofs.CertCheck.SegprodTrace.rt_row_call_p hx; rw [hp] at e)
                 | (have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]))
+              try rw [BeamcProofs.CertCheck.SegprodTrace.rt_row_call_p hx]
         cases o with
         | stepped _ _ _ _ => rw [hlen] at *; omega
         | inCall lo hb _ _ =>
