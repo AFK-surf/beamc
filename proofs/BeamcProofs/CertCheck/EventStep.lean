@@ -1393,6 +1393,7 @@ private theorem iter_barrier_not_gc {s : opt_verify.seg.Segment} {choices : Slic
     certcheck_mach.Ev.Barrier step op imm args, false)) at hi
   split at hi <;> simp at hi
 
+open Classical in
 /-- What lifts `CohAtP` and `NodeFacts` across the `apply_src_projs` tail of a collecting barrier. -/
 abbrev LiftAsp {World : Type} (X : CutCtx World) (entryCsr' : Nat → BitVec 64)
     (pin : EntryPin) (cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm)
@@ -1575,10 +1576,10 @@ theorem invBody_event_barrier (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryC
             simp only [npinA, hbx, Option.some_or, Option.some.injEq] at hx
             subst hx
             rcases barPin_cases sia hbx with ⟨hp, hx⟩ | hf | ⟨hn, hnr, hx⟩ | ⟨hp, hnr, hn, hm⟩
-            · exact .inl (moreA0 x w (by simp only [hp, ↓reduceIte]; exact hx))
+            · exact .inl (moreA0 x wb (by simp only [hp, ↓reduceIte]; exact hx))
             · exact .inr hf
             · have hnp_or_hr : npin x = none ∨ ∃ r, RegHolds st2 r x := by
-                rcases (hc_prem vals ar1 res terms arB stB psMid psAsp bp hpw0 hasp).2.1 x w hx with h1 | ⟨-, -, -, hnp, -⟩
+                rcases (hc_prem vals ar1 res terms arB stB psMid psAsp bp hpw0 hasp).2.1 x wb hx with h1 | ⟨-, -, -, hnp, -⟩
                 · obtain ⟨-, -, -, -, _, _, _, -, -, -, -, -, -, -, -, -, -, pn, -⟩ := id coh'
                   cases hp' : npin x with
                   | none => exact .inl rfl
@@ -1587,7 +1588,7 @@ theorem invBody_event_barrier (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryC
               rcases hnp_or_hr with hnp | hr
               · rw [hnp] at hn; cases hn
               · exact absurd hr hnr
-            · exact .inl (moreA0 x w (by rw [if_neg hp]; exact hm)))
+            · exact .inl (moreA0 x wb (by rw [if_neg hp]; exact hm)))
       exact ⟨npinA, fun x w hx => by simp only [npinA, hx, Option.some_or], hcoA, nf2⟩
     · exact ⟨npinB, fun _ _ h => h, hn_prem.repin (barPin_kept sia hold hmv), nfSt.keep hfk gEv.1⟩
   obtain ⟨npinA, moreA, hcoB, nf2⟩ := hcoB_nf
