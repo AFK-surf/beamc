@@ -2428,7 +2428,8 @@ fn resolver_handler_call_at(p: &Prod, mf: &PhysMachFunction, pos: usize) -> bool
         None => true,
         Some(_) => false,
     };
-    cmp0_ok && call_ok && cmp1_ok && h1 != NONE && h1 == h2 && !prop_block(p, mf, h1) && not_stub
+    let h1_is_cut = cut_of(p, h1) != NONE;
+    cmp0_ok && call_ok && cmp1_ok && h1 != NONE && h1 == h2 && h1_is_cut && !prop_block(p, mf, h1) && not_stub
 }
 
 /// Emits one `B_CALL_APPLY` barrier with `imm = [1]` (handler-edge mode) for a `try/catch`
@@ -3162,8 +3163,20 @@ fn jcc(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, 
     let c = cut_of(p, label);
     if c != NONE {
         let e = push_edge(p, mf, c, s)?;
+        let handler_jcc = pos >= 5
+            && match mf.ops[pos - 5] {
+                MachOp::CallRt { sym: RtSym::ApplyMfa, .. } => resolver_handler_call_at(p, mf, pos - 5),
+                _ => false,
+            };
+        let then_id = if handler_jcc {
+            let clob = push_step(p, StepKind::Float, one(Write { loc: Loc::Reg(p.ri.cret as u32), val: NONE }))?;
+            p.steps[clob as usize].next = e;
+            clob
+        } else {
+            e
+        };
         if let StepKind::Branch { then_step, .. } = &mut p.steps[b as usize].kind {
-            *then_step = e;
+            *then_step = then_id;
         }
     } else {
         sub.push(Task { pos: tp, sp: s, start: NOPOS, on_path: on_path.clone(), fix_step: b, fix_then: true });
@@ -5344,8 +5357,10 @@ mod tests {
         ];
         let slot = || MachSafepoint { line: 0, roots: Vec::new() };
         let m = mf(ops, 32, 1, alloc::vec![slot(), slot()]);
+        let mut ar_nocut = Arena::new();
+        assert_eq!(produce(&mut ar_nocut, &m, Target::LinuxX86_64, 1, &[], &[]).err(), Some(ERR_CALLRT));
         let mut ar = Arena::new();
-        let out = produce(&mut ar, &m, Target::LinuxX86_64, 1, &[], &[]).unwrap();
+        let out = produce(&mut ar, &m, Target::LinuxX86_64, 2, &[(1, 1)], &[]).unwrap();
         let seg = &out.segs[0];
         let bars: Vec<&StepKind> = seg.steps.iter().map(|x| &x.kind).filter(|k| matches!(k, StepKind::Barrier { .. })).collect();
         assert_eq!(bars.len(), 1);
@@ -5355,6 +5370,19 @@ mod tests {
             }
             _ => panic!("no barrier"),
         }
+        let br_then = seg
+            .steps
+            .iter()
+            .find_map(|x| match x.kind {
+                StepKind::Branch { then_step, .. } => Some(then_step),
+                _ => None,
+            })
+            .expect("handler branch");
+        let clob = &seg.steps[br_then as usize];
+        assert!(matches!(clob.kind, StepKind::Float));
+        assert_eq!(clob.writes, alloc::vec![Write { loc: Loc::Reg(ri.cret as u32), val: NONE }]);
+        assert_ne!(clob.next, NONE);
+        assert!(matches!(seg.steps[clob.next as usize].kind, StepKind::End));
     }
 
     #[test]
