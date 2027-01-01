@@ -87,6 +87,10 @@ theorem tail_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
+    (hnd : ∀ i, InLen R.T.len (i + 1) → AtHandlerResolver P (R.T.st i) →
+      (R.T.st (i + 1)).m.regs P.arch.retReg = 0 →
+      (InLen R.T.len (i + 2) → HandlerJump P (R.T.st (i + 2))) ∧
+      ∀ m, InLen R.T.len m → i < m → m ≤ i + 2 → ¬ LeadOp P (R.T.st m))
     (Sh : P.Shared) (tr : P.TraceOk) (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart)
     {row : MachEv.AbiRow} (A : TailAbi P mabi) {g : Nat} (hg : g < P.nfun)
     (T : TableOf P g) (segs : SegsOk P g)
@@ -123,7 +127,7 @@ theorem tail_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
   have en := F.ends ci H.hs
   obtain ⟨f, hf⟩ := op_tail (T.inv ci H.hs) en H.step H.isEnd H.call H.kind
   have nop : ∀ {o : beamc_core.mach.MachOp}, cl.op = o → o ≠ .TailJmpFunc f → False := fun h hn => hn (h.symm.trans hf)
-  have he : k.2 = R.E k.1 := StepArm.macro_at fn hRB hC hE abs hg CL stubB sf trav hop hI ep H.path H.here H.call
+  have he : k.2 = R.E k.1 := StepArm.macro_at fn hRB hC hE abs hnd hg CL stubB sf trav hop hI ep H.path H.here H.call
     (fun _ h => nop h nofun) (fun _ _ h => nop h nofun) fun h => by
       rcases h with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> exact nop h nofun
   obtain ⟨d, ab⟩ := absorb_here H.pos H.call

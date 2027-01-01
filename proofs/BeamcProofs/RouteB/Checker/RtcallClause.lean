@@ -532,14 +532,14 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
   obtain ⟨pi, ci, ar0, w0, t, y, cl, ip, ⟨ch, hn⟩, ra, A⟩ := rt_here F T tr segs hI hp hx hl hk
   obtain ⟨nl, nj, nc⟩ := A.plain
   have he : k.2 = R.E k.1 :=
-    StepArm.macro_at fn hRB hC hE abs hg (CL g hg) stubB (fun ci h => CS.fwd ci.val h) trav hop hI ep
+    StepArm.macro_at fn hRB hC hE abs (EmptyMoved.hnd_of hW) hg (CL g hg) stubB (fun ci h => CS.fwd ci.val h) trav hop hI ep
       ip hn A.call nl nj nc
   obtain ⟨-, -, -, e4, e5, e6⟩ := Sh g hg
   have hfg : (R.T.st k.1).func = g := A.pos.1.trans e6
   -- where a call that landed in the frame leaves the walk
   have next_of : ∀ land : Landed R g k k', (¬ R.Cut k' ∧ (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length ∧
       ¬ R.U k'.1) ∧ EmptyPos (P.X g) (P.W g) R.Cut c (push π i (p.choice i)) (i + 1) k' := fun land =>
-    (EmptyWire.plain_next fn hRB hC hU hE h0 hz thunk abs hg T (CL g hg) no
+    (EmptyWire.plain_next fn hRB hC hU hE h0 hz hW thunk abs (EmptyMoved.hnd_of hW) hg T (CL g hg) no
       (fun ci h => CS.fwd ci.val h) stubB trav ep hI pre hop hp hx
       (fun _ => onArm_barrier F hp hx hsrc fun ci hs => (T.inv ci hs).cap) fun _ =>
       ⟨br he, land.stub, land.func, land.frames, land.prop, land.window, fun ci cl d y h ok _ fl => by

@@ -205,6 +205,10 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
     (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
+    (hnd : ∀ i, InLen R.T.len (i + 1) → AtHandlerResolver P (R.T.st i) →
+      (R.T.st (i + 1)).m.regs P.arch.retReg = 0 →
+      (InLen R.T.len (i + 2) → HandlerJump P (R.T.st (i + 2))) ∧
+      ∀ m, InLen R.T.len m → i < m → m ≤ i + 2 → ¬ LeadOp P (R.T.st m))
     (Sh : P.Shared) (tr : P.TraceOk) {row : MachEv.AbiRow} (A : RetAbi P row)
     (prog : ∀ g, g < P.nfun → TableOf P g ∧ SegsOk P g ∧
       ∀ (ci : Usize) (hs : ci.val < (P.X g).segs.val.length), SegFwd (P.X g).segs.val[ci.val])
@@ -258,7 +262,7 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
         exact (H.none hno (BeamcProofs.CertCheck.CutWalk.tailBar_left R0 H.path.2.1 H.tgt H.run hb (Or.inr ho') src)).elim
     have nop : ∀ {o : beamc_core.mach.MachOp}, cl.op = o → o ≠ .CallFunc f n → False :=
       fun h hn => hn (h.symm.trans hf)
-    have he : k.2 = R.E k.1 := StepArm.macro_at fn hRB hC hE abs hg CL stubB sf trav hop hI ep H.path H.here H.call
+    have he : k.2 = R.E k.1 := StepArm.macro_at fn hRB hC hE abs hnd hg CL stubB sf trav hop hI ep H.path H.here H.call
       (fun _ h => nop h nofun) (fun _ _ h => nop h nofun) fun h => EmptySel.lead_notTail h tl
     obtain ⟨e1, e2, -, -, -, e6⟩ := Sh g hg
     have hfn : (R.T.st k.1).func = g := H.pos.1.trans e6
@@ -288,7 +292,7 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
   · exact (BeamcProofs.CertCheck.CutWalk.no_trap_call R0 gcG H.path.2.1 H.tgt H.run H.body H.facts (F.ends ci) lk lf
       S.stat cl H.call ht).elim
   have nop : ∀ {o : beamc_core.mach.MachOp}, cl.op = o → o ≠ .Ret → False := fun h hn => hn (h.symm.trans hret)
-  have he : k.2 = R.E k.1 := StepArm.macro_at fn hRB hC hE abs hg CL stubB sf trav hop hI ep H.path H.here H.call
+  have he : k.2 = R.E k.1 := StepArm.macro_at fn hRB hC hE abs hnd hg CL stubB sf trav hop hI ep H.path H.here H.call
     (fun _ h => nop h nofun) (fun _ _ h => nop h nofun) fun h => by
       rcases h with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> exact nop h nofun
   obtain ⟨d, ab⟩ := absorb_here H.pos H.call

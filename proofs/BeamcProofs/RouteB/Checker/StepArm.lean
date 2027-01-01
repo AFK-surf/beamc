@@ -46,6 +46,10 @@ variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi}
 theorem macro_at (fn : ∀ g, g < P.nfun → FnFacts P g) (hB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
     (hE : R.E = E P R.T.st R.T.len)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
+    (hnd : ∀ i, InLen R.T.len (i + 1) → AtHandlerResolver P (R.T.st i) →
+      (R.T.st (i + 1)).m.regs P.arch.retReg = 0 →
+      (InLen R.T.len (i + 2) → HandlerJump P (R.T.st (i + 2))) ∧
+      ∀ m, InLen R.T.len m → i < m → m ≤ i + 2 → ¬ LeadOp P (R.T.st m))
     {g k0 c i : Nat} (hg : g < P.nfun) (CL : CutLabels P g) {k k' : Nat × Nat} {ev : List (semM P mabi).Ev}
     (stubB : AtCut P (R.T.st k.1) → ¬ InStub P R.T.st k.1)
     (sf : ∀ (ci : Usize) (hs : ci.val < (P.X g).segs.val.length), SegFwd (P.X g).segs.val[ci.val])
@@ -67,7 +71,7 @@ theorem macro_at (fn : ∀ g, g < P.nfun → FnFacts P g) (hB : R.B = B P R.T.st
   obtain ⟨y, ch', hpc, hstep⟩ := at_inv hI hp
   have hp' := hp
   obtain ⟨hcc, -, ht, -, -⟩ := hp'
-  obtain ⟨cl', hc', h⟩ := empty_call fn hB hC hE abs hg CL stubB sf trav he hcc ht hstep hpc
+  obtain ⟨cl', hc', h⟩ := empty_call fn hB hC hE abs hnd hg CL stubB sf trav he hcc ht hstep hpc
     fun cl hc h0 => (ep pi ci ar0 w0 tr hp _ ch' cl hstep hc).1 (.inl h0)
   rw [hn] at hstep
   obtain ⟨rfl, -⟩ := Prod.mk.inj (Option.some.inj hstep)

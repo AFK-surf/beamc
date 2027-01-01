@@ -388,7 +388,7 @@ theorem stay_next {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun 
     rcases id hop with ⟨-, hk, -⟩ | ⟨he, -⟩
     · rw [hk]
     · exact (mac he).2.2.1.trans hfg.symm
-  obtain ⟨n1, n2⟩ := (plain_next fn hRB hC hU hE h0 hz thunk abs hg T (cutLabels_of (fn g hg) E0) no sf stubB trav ep hI
+  obtain ⟨n1, n2⟩ := (plain_next fn hRB hC hU hE h0 hz hP thunk abs (EmptyMoved.hnd_of hP) hg T (cutLabels_of (fn g hg) E0) no sf stubB trav ep hI
     pre hop hp hx arm fun he => by
       obtain ⟨m1, m2, m3, m4, m5⟩ := mac he
       refine ⟨m1, m2, m3, by rw [K.frames], m4, m5, fun ci cl d y h ok _ fl => ?_⟩
