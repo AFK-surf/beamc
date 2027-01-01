@@ -535,14 +535,14 @@ theorem tgt_event_fixed (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt
               ok_inj step; subst step
               split at hbr
               · peel_bind hbr as bk
-                peel_bind hbr as ⟨s2, w1⟩
+                peel_bind hbr as ⟨s2, w1⟩ with hw1
                 have es2 : s2 = s := by
-                  split at hbr
-                  · have e' := Result.ok_injective hbr; simp at e'
-                  · peel_bind hbr as w2
-                    split at hbr
-                    · peel_bind hbr as w3; ok_inj hbr; exact (Prod.mk.inj hbr).1.symm
-                    · ok_inj hbr; exact (Prod.mk.inj hbr).1.symm
+                  split at hw1
+                  · exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
+                  · peel_bind hw1 as w_p
+                    split at hw1
+                    · peel_bind hw1 as w2; exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
+                    · exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
                 change (if (w1 != ssa_sym.sym.NONE) = true then _ else _) = ok (a1', s1', ws1, kl1) at hbr
                 split at hbr
                 · peel_bind hbr; peel_bind hbr; peel_bind hbr; peel_bind hbr; peel_bind hbr; peel_bind hbr
@@ -588,7 +588,8 @@ theorem tgt_event_fixed (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt
           rw [Prod.mk.injEq] at e; obtain ⟨-, e⟩ := e
           rw [Prod.mk.injEq] at e; obtain ⟨rfl, -⟩ := e
           rfl
-      exact hfix.trans (hfix_asp.trans (finishBarrier_fixed R hf))
+      have hfb : fixedPart { st1 with ctx_slots := cs } = fixedPart st := finishBarrier_fixed R hf
+      exact hfix.trans (hfix_asp.trans hfb)
     · ok_inj h
       exact absurd h.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])
   | Branch step cond taken =>

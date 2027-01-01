@@ -659,7 +659,7 @@ theorem cohAtP_bifcmp {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s
         exact ht b k w hw ⟨tw0.1, tw0.2.1, tw0.2.2⟩
   have cov : BeamcProofs.CertCheck.LiveWalk.Cov E.live ar2 { { st2 with flags := ssa_sym.sym.NONE } with
       terms := Tnk, mem := carry, epoch := ie, epoch_regs := ve, heap0 := ssa_sym.sym.NONE, room := 0#i64,
-      mem_facts := alloc.vec.Vec.len carry } := by
+      mem_facts := alloc.vec.Vec.len carry, ctx_rem_bounds := alloc.vec.Vec.new _ } := by
     intro x hx
     rcases hx with hx | ⟨hne, -⟩
     · rcases hx with ⟨e, he, rfl⟩ | ⟨e, he, h1⟩ | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | ⟨t, ht, rfl⟩

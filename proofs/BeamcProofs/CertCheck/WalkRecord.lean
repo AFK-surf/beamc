@@ -295,7 +295,7 @@ theorem tgt_event_rec (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.s
     peel_bind h as i
     peel_bind h as ss
     peel_bind h as nres
-    peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', v9t, v10g, isLo, isHi, v11a, vmv, vps, vsd, vals⟩ with h0
+    peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', v9t, v10g, isLo, isHi, v11a, vmv, vps, vsd, vlt, vsp, vspw, vals⟩ with h0
     have k := loop0_log h0
     simp only at k
     obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := k
@@ -336,14 +336,14 @@ theorem tgt_event_rec (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.s
               · peel_bind step as p; peel_bind step as ⟨a1', s1', ws1, kl1⟩ with hbr; peel_bind step as i1
                 ok_inj step; subst step
                 split at hbr
-                · peel_bind hbr as bk; peel_bind hbr as ⟨s2', w1⟩
+                · peel_bind hbr as bk; peel_bind hbr as ⟨s2', w1⟩ with hw1
                   have es2 : s2' = s := by
-                    split at hbr
-                    · have e' := Result.ok_injective hbr; simp at e'
-                    · peel_bind hbr as w2
-                      split at hbr
-                      · peel_bind hbr as w3; ok_inj hbr; exact (Prod.mk.inj hbr).1.symm
-                      · ok_inj hbr; exact (Prod.mk.inj hbr).1.symm
+                    split at hw1
+                    · exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
+                    · peel_bind hw1 as w_p
+                      split at hw1
+                      · peel_bind hw1 as w2; exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
+                      · exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
                   change (if (w1 != ssa_sym.sym.NONE) = true then _ else _) = ok (a1', s1', ws1, kl1) at hbr
                   split at hbr
                   · peel_bind hbr; peel_bind hbr; peel_bind hbr; peel_bind hbr; peel_bind hbr; peel_bind hbr
@@ -369,6 +369,7 @@ theorem tgt_event_rec (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.s
             _ _ rfl hl'
         exact ⟨hep, rfl, rfl, rfl, rfl, rfl⟩
       rcases hasp_k with ⟨hep4, hlits4, hlitsep4, hgc4, halive4, hbars4⟩
+      rw [hlits4, hlitsep4, hgc4, halive4, hbars4, hep4] at h
       peel_bind h as L with hL
       peel_bind h as v13 with h13
       peel_bind h
@@ -383,12 +384,12 @@ theorem tgt_event_rec (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.s
         have e := Result.ok_injective h
         simp only [Prod.mk.injEq, true_and] at e
         obtain ⟨-, rfl, rfl, -⟩ := e
-        refine .barrier res L prev now (hep4.trans he) (by rw [hlits4] at hL; exact BeamcProofs.CertCheck.ApplyGcSpec.clone_val hL) ?_ ?_ ?_ ?_ hpv ?_
-        · rw [hlitsep4] at h13; exact push_val h13
-        · exact hgc4
-        · rw [hbars4] at h16; exact push_val h16
-        · intro x hx; rw [hlits4] at hfl; exact filter_lits_sub hfl x hx
-        · rw [halive4, hep4] at h12; exact push_val h12
+        refine .barrier res L prev now (by rw [hep4]; exact he) (BeamcProofs.CertCheck.ApplyGcSpec.clone_val hL) ?_ ?_ ?_ ?_ hpv ?_
+        · exact push_val h13
+        · rfl
+        · exact push_val h16
+        · intro x hx; exact filter_lits_sub hfl x hx
+        · exact push_val h12
       · peel_bind h as now
         peel_bind h as now1
         peel_bind h as v11 with h12
@@ -396,12 +397,12 @@ theorem tgt_event_rec (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.s
         have e := Result.ok_injective h
         simp only [Prod.mk.injEq, true_and] at e
         obtain ⟨-, rfl, rfl, -⟩ := e
-        refine .barrier res L prev now1 (hep4.trans he) (by rw [hlits4] at hL; exact BeamcProofs.CertCheck.ApplyGcSpec.clone_val hL) ?_ ?_ ?_ ?_ hpv ?_
-        · rw [hlitsep4] at h13; exact push_val h13
-        · exact hgc4
-        · rw [hbars4] at h16; exact push_val h16
-        · intro x hx; rw [hlits4]; exact hx
-        · rw [halive4, hep4] at h12; exact push_val h12
+        refine .barrier res L prev now1 (by rw [hep4]; exact he) (BeamcProofs.CertCheck.ApplyGcSpec.clone_val hL) ?_ ?_ ?_ ?_ hpv ?_
+        · exact push_val h13
+        · rfl
+        · exact push_val h16
+        · intro x hx; exact hx
+        · exact push_val h12
     · have e := Result.ok_injective h
       simp only [Prod.mk.injEq] at e
       exact absurd e.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])
@@ -506,7 +507,7 @@ theorem tgt_event_gcs {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
     peel_bind h as i
     peel_bind h as ss
     peel_bind h as nres
-    peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', v9t, v10g, isLo, isHi, v11a, vmv, vps, vsd, vals⟩ with h0
+    peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', v9t, v10g, isLo, isHi, v11a, vmv, vps, vsd, vlt, vsp, vspw, vals⟩ with h0
     have k := loop0_gcs h0
     simp only at k
     subst k
@@ -542,14 +543,14 @@ theorem tgt_event_gcs {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
               · peel_bind step as p; peel_bind step as ⟨a1', s1', ws1, kl1⟩ with hbr; peel_bind step as i1
                 ok_inj step; subst step
                 split at hbr
-                · peel_bind hbr as bk; peel_bind hbr as ⟨s2', w1⟩
+                · peel_bind hbr as bk; peel_bind hbr as ⟨s2', w1⟩ with hw1
                   have es2 : s2' = s := by
-                    split at hbr
-                    · have e' := Result.ok_injective hbr; simp at e'
-                    · peel_bind hbr as w2
-                      split at hbr
-                      · peel_bind hbr as w3; ok_inj hbr; exact (Prod.mk.inj hbr).1.symm
-                      · ok_inj hbr; exact (Prod.mk.inj hbr).1.symm
+                    split at hw1
+                    · exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
+                    · peel_bind hw1 as w_p
+                      split at hw1
+                      · peel_bind hw1 as w2; exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
+                      · exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
                   change (if (w1 != ssa_sym.sym.NONE) = true then _ else _) = ok (a1', s1', ws1, kl1) at hbr
                   split at hbr
                   · peel_bind hbr; peel_bind hbr; peel_bind hbr; peel_bind hbr; peel_bind hbr; peel_bind hbr
