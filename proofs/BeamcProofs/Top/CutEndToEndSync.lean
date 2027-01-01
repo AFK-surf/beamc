@@ -2314,4 +2314,58 @@ def mkBound_of_macroFactsCut
       PLift (RouteB.Checker.FollowCutRuns.MacroStepsCut D) :=
   ⟨(F τ).boundaries, ⟨RouteB.Checker.MacroFactsCut.macroStepsCut_of (mf τ)⟩⟩
 
+/-- End-to-end `hdiv` obligation of `nativeRefinesCut_source_of_closed_low` assembled from
+`FollowedCut`, `MacroFactsCut`, `mkBound_of_macroFactsCut`, and `hdiv_of_boundariesCut_oweW`. -/
+theorem hdiv_of_followedCut_run
+    {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
+    {model : NativeModel isa.St World} {obj : Image}
+    {i : MachEvInst} {guard : MachEv.State World → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {P : RouteB.Checker.CutWhole.WProg World}
+    {native : EventState isa.St World} {s0 : MachEv.State World} {σ0 : FullMachine.State World}
+    (harch : P.arch = i.arch) (hprog : P.prog = i.prog) (htbl : P.tbl = i.tbl World)
+    (hruntime : P.runtime = model.runtime)
+    (outer : FirstHopI isa reds model obj i guard)
+    (rel0 : outer.related native s0 [])
+    (hguard : ∀ {n tr s}, RelSeg (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime) s0 n tr s → guard s)
+    (F : ∀ τ : Traj (RouteB.Checker.CutWholeRuns.edgeW P i.abi) s0,
+      RouteB.Checker.FollowCut.FollowedCut P i.abi drainPrefix σ0 τ)
+    (mf : ∀ τ, RouteB.Checker.MacroFactsCut.MacroFactsCut (F τ))
+    (hflushOuter : ∀ {raw trSeq owed : Nat → Trace},
+      owed 0 = [] →
+      (∀ j, eraseInternalEvents (owed j ++ raw j) = eraseInternalEvents (trSeq j ++ owed (j + 1))) →
+      ∀ n, ∃ d, eraseInternalEvents (owed n) <+:
+        eraseInternalEvents (Opt.FullPassSound.accumulated (fun j => trSeq (n + j)) d))
+    (hflushOwe : ∀ (τ : Traj (RouteB.Checker.CutWholeRuns.edgeW P i.abi) s0)
+      (k : Nat → Nat) (y o : Nat → Trace),
+      (∀ j, k j < k (j + 1)) →
+      (∀ j, eraseInternalEvents (runEvents τ.ev (k j)) =
+        eraseInternalEvents (Opt.FullPassSound.accumulated y j ++ o j)) →
+      ∀ j, ∃ d, eraseInternalEvents (o j) <+:
+        eraseInternalEvents (Opt.FullPassSound.accumulated (fun r => y (j + r)) d)) :
+    ∀ states events,
+      NativeInfiniteRun (stripEdge (NativeEdge isa reds model obj)) native states events →
+      ∃ (s : Nat → FullMachine.State World) (m : Nat → Nat) (y : Nat → Trace),
+        s 0 = σ0 ∧ (∀ j, 0 < m j) ∧
+        (∀ j, RelSeg (lowCut model.runtime P.prog.f0Adm drainPrefix P.code) (s j) (m j) (y j) (s (j + 1))) ∧
+        ∀ visible, VisiblePrefix (fun j => (y j).map Event.strip) visible ↔
+          VisiblePrefix events visible := by
+  have hedge : RouteB.Checker.CutWholeRuns.edgeW P i.abi =
+      MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime := by
+    unfold RouteB.Checker.CutWholeRuns.edgeW
+    rw [harch, hprog, htbl, hruntime]
+  have hlow : lowCut P.runtime P.prog.f0Adm drainPrefix P.code =
+      lowCut model.runtime P.prog.f0Adm drainPrefix P.code := by
+    rw [hruntime]
+  have hlow' : lowCut model.runtime P.prog.f0Adm drainPrefix P.code =
+      lowCut model.runtime i.prog.f0Adm drainPrefix P.code := by
+    rw [hprog]
+  exact hdiv_of_boundariesCut_oweW outer rel0 hguard
+    (fun τ _ => by
+      have h := mkBound_of_macroFactsCut F mf (hedge ▸ τ)
+      rw [hedge] at h
+      exact h)
+    hflushOuter
+    (fun τ k y o hk hat => hflushOwe (hedge ▸ τ) k y o hk (by simpa [hedge] using hat))
+
 end BeamcProofs.Top.CutEndToEndSync
