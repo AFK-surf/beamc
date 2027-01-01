@@ -153,11 +153,8 @@ theorem applyFun_code {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcC
     rcases applyFun_cases hC (X.noErr ci hci) hop with hT | ⟨-, h⟩
     · obtain ⟨l, _, o1, o2, -, -⟩ := tail_ops (tailRes_mfa hT)
       exact ⟨l, o1, o2, tail_prop (tailRes_mfa hT) o2⟩
-    · have nh' : ¬ mach_verify.segprod.resolver_handler_call_at c.pB (W g).mf c.pos = ok true := fun hr =>
-        nh (BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_at_congr
-          (((X.inv ci hci).ok _ _ hC).pb.2) hr)
-      obtain ⟨l, _, o1, o2, -⟩ := resolver_ops (h.resolve_right nh')
-      exact ⟨l, o1, o2, resolver_prop (h.resolve_right nh') o2⟩
+    · obtain ⟨l, _, o1, o2, -⟩ := resolver_ops h
+      exact ⟨l, o1, o2, resolver_prop h o2⟩
   have R := ((X.inv ci hci).lp j c hC).2
   rw [prop_block_congr R] at hb
   rw [R.ri] at o1
@@ -327,9 +324,35 @@ theorem apply_rows {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore
     · exact BeamcProofs.RouteB.Checker.MacroWindow.resolver_handler_ops h
   have e := c.eq
   rw [hr, hop] at e
-  obtain ⟨-, -, hcall, -⟩ := BeamcProofs.CertCheck.SegprodTrace.one_op_applyMfa_step e
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, ⟨sp1, q, sp2, s1, hq, s2, same⟩, -⟩ :=
-    BeamcProofs.RouteB.E2.apply_mfa_call_ok hcall
+  obtain ⟨sp1, q, sp2, s1, hq, s2, same⟩ : ∃ sp1 (q : Usize) sp2,
+      mach_verify.segprod.call_safepoint (W g).mf c.pos = ok sp1 ∧
+      q.val = c.pos.val + 3 ∧
+      mach_verify.segprod.call_safepoint (W g).mf q = ok sp2 ∧
+      mach_verify.segprod.same_safepoint (W g).mf sp1 sp2 = ok true := by
+    rcases (BeamcProofs.CertCheck.SegprodTrace.one_op_applyMfa e).1 with ⟨-, -, h1⟩ | ⟨-, -, hcall, -, -⟩ | ⟨-, hcall, -, -⟩
+    · exact absurd (BeamcProofs.CertCheck.SegprodTrace.apply_mfa_tail_nst h1 _ _) (by cases hr)
+    · unfold mach_verify.segprod.apply_handler_call at hcall
+      obtain ⟨_, -, hcall⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcall
+      obtain ⟨_, -, hcall⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcall
+      obtain ⟨o, -, hcall⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcall
+      cases o with
+      | none =>
+        have ep := Result.ok_injective hcall; simp only [Prod.mk.injEq] at ep; rw [← ep.1] at hr; cases hr
+      | some k =>
+        obtain ⟨_, -, hcall⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcall
+        split at hcall
+        · have ep := Result.ok_injective hcall; simp only [Prod.mk.injEq] at ep; rw [← ep.1] at hr; cases hr
+        · obtain ⟨sp1, s1, hcall⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcall
+          obtain ⟨q, hq, hcall⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcall
+          obtain ⟨sp2, s2, hcall⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcall
+          obtain ⟨same, hsame, hcall⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcall
+          by_cases hs : same = true
+          · subst hs; exact ⟨sp1, q, sp2, s1, by rw [← Result.ok_injective hq]; scalar_tac, s2, hsame⟩
+          · rw [ite_eq_right hs] at hcall
+            have ep := Result.ok_injective hcall; simp only [Prod.mk.injEq] at ep; rw [← ep.1] at hr; cases hr
+    · obtain ⟨-, -, -, -, -, -, -, -, -, -, h, -⟩ :=
+        BeamcProofs.RouteB.E2.apply_mfa_call_ok hcall
+      exact h
   obtain ⟨b1, b2, eqr⟩ := same_safepoint_roots same
   -- both safepoints are named
   have named : ∀ {k : Nat} {op : beamc_core.mach.MachOp} {sp : U32}, (W g).mf.ops.val[k]? = some op →

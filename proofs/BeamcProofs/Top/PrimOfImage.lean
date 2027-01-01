@@ -499,8 +499,8 @@ theorem code_cert {po : BeamcCore.Opt.ssa.PrimOp} {v bs : alloc.vec.Vec Std.U8} 
       | split at h
       | (obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; dsimp only at h)
   all_goals
-    simp only [Result.ok.injEq, Prod.mk.injEq] at h
-    obtain ⟨rfl, _⟩ := h
+    simp only [Result.ok.injEq, Prod.mk.injEq, bind_ok] at h
+    try (obtain ⟨rfl, _⟩ := h)
     first
       | rfl
       | simp [codeOf, BeamcCore.CertCheck.ssa.prim_opcode, BeamcCore.CertCheck.ssa.PRIM_GET_EXCEPTION,
