@@ -116,11 +116,11 @@ theorem quiet_or_window {τ : Traj (edgeW P mabi) s0} {F : Followed P mabi σ0 �
             by_contra hge
             exact hl.2.2 (k + d + 3) (by omega) (by omega) (b_of_tailWindow h.followed hr ht)
           · exact hl.2.2 (k + d + 4) (by omega) (by omega) (b_of_afterWindow h.followed hr)
-        · by_cases hlt : j < k + d + 3
+        · by_cases hlt : j < k + d + 9
           · exact hh ⟨k + d, by omega, hlt, hnh.1, hnh.2⟩
           · have hhj := h.handlerStep (hin.le (by omega)) hnh.1 hnh.2
-            exact hl.2.2 (k + d + 3) (by omega) (by omega)
-              (show F.B (k + d + 3) by rw [h.followed.bounds]; exact MacroBounds.b_of_handler hhj)
+            exact hl.2.2 (k + d + 9) (by omega) (by omega)
+              (show F.B (k + d + 9) by rw [h.followed.bounds]; exact MacroBounds.b_of_handler hhj)
       have h1 := ih (by omega)
       unfold Quiet at h1 ⊢
       rw [← Nat.add_assoc, runEvents_succ, eraseInternalEvents_append, hs, List.append_nil]
