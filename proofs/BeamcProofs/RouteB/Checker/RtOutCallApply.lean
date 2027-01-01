@@ -321,9 +321,9 @@ private theorem one_op_applyMfa_imm_nil_resolver {p p' : mach_verify.segprod.Pro
   · rcases BeamcProofs.CertCheck.SegprodTrace.apply_mfa_call_cases h1 with ⟨⟨_, e⟩, -⟩ | ⟨_, _, _, e, hp⟩
     · cases e
     · cases e
-      exact (resolver_call_at_congr
-        (p := { p with resolved := none, resolver_pos := pos }) (p' := p) ⟨rfl, rfl, rfl, rfl⟩ hb).trans
-        (by rw [hp]; rfl)
+      subst hp
+      exact resolver_call_at_congr
+        (p := { p with resolved := none, resolver_pos := pos }) (p' := p) ⟨rfl, rfl, rfl, rfl⟩ hb
 
 set_option maxHeartbeats 1000000 in
 /-- **What a dynamic apply's call did where it is no tail call** (`StepFacts.out` there): the resolver ran a builtin,
