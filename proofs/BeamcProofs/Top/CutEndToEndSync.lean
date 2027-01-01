@@ -1585,18 +1585,18 @@ theorem erasableCheck_fullSsa_drain
     refine ⟨(s.charge runtime cost).1, (s.charge runtime cost).2.advance, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
     · rw [hstep]
     · rw [hstepD]; rfl
-    · unfold FullMachine.State.charge; split <;> simp [eraseInternalEvents]
+    · unfold FullMachine.State.charge; split <;> simp [eraseInternalEvents, Opt.FullPassSound.eraseInternalEvents]
     · unfold FullMachine.State.charge; split <;> rfl
     · unfold FullMachine.State.charge; split <;> rfl
     · unfold FullMachine.State.charge; split <;> rfl
     · unfold FullMachine.State.charge; split <;> rfl
   | heap words =>
     refine ⟨[.evGcSafepoint words], s.advance, ?_, ?_, ?_, rfl, rfl, rfl, rfl⟩
-    · simp [FullSsa.step, hblk, FullSsa.exec, FullSsa.execPrim, FullPrim.eval]
+    · simp [FullSsa.step, hblk, FullSsa.exec, FullSsa.execPrim, Spec.Prim.eval]
     · have hblkD : (code.blocks (drainState s pending w').currentModule)[
           (drainState s pending w').frame.point.pc]? =
           some (.prim { op := .gcSafepoint words, args := [], replacements := [], failBlock := none }) := hblk
-      simp [FullSsa.step, hblkD, FullSsa.exec, FullSsa.execPrim, FullPrim.eval]; rfl
+      simp [FullSsa.step, hblkD, FullSsa.exec, FullSsa.execPrim, Spec.Prim.eval]; rfl
     · simp [eraseInternalEvents]
 
 end BeamcProofs.Top.CutEndToEndSync
