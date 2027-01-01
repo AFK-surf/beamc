@@ -1102,7 +1102,7 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
         ok (v4, v5, v6, i0, v7, v8, al1, at1, op1, oh1) →
       px0.pairs = px.pairs →
       (ss.val < ss0.val → at0 ≠ step → at1 ≠ step) ∧
-      (ss.val = ss0.val → oh0 = false → at1 = step → oh1 = true) ∧
+      (ss.val = ss0.val → oh0 = false → at0 ≠ step → at1 = step → oh1 = true) ∧
       (ss0.val < ss.val → (at1 = step ∧ op1 = true → at0 = step ∧ op0 = true ∧ oh1 = false)) ∧
       (oh1 = true → oh0 = true ∨ ∃ pr ∈ px.pairs.val, pr.1 = at1 ∧ pr.2 = ss) ∧
       (al1.val = [] ∨ al1 = al0) := by
@@ -1111,13 +1111,13 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
     exact BeamcProofs.Opt.Escape.loop_success _
       (fun y =>
         (ss.val < ss0.val → at0 ≠ step → y.2.1 ≠ step) ∧
-        (ss.val = ss0.val → oh0 = false → y.2.1 = step → y.2.2.2.1 = true) ∧
+        (ss.val = ss0.val → oh0 = false → at0 ≠ step → y.2.1 = step → y.2.2.2.1 = true) ∧
         (ss0.val < ss.val → (y.2.1 = step ∧ y.2.2.1 = true → at0 = step ∧ op0 = true ∧ y.2.2.2.1 = false)) ∧
         (y.2.2.2.1 = true → oh0 = true ∨ ∃ pr ∈ px.pairs.val, pr.1 = y.2.1 ∧ pr.2 = ss) ∧
         (y.1.val = [] ∨ y.1 = al0))
       (fun r =>
         (ss.val < ss0.val → at0 ≠ step → r.2.2.2.2.2.2.2.1 ≠ step) ∧
-        (ss.val = ss0.val → oh0 = false → r.2.2.2.2.2.2.2.1 = step → r.2.2.2.2.2.2.2.2.2 = true) ∧
+        (ss.val = ss0.val → oh0 = false → at0 ≠ step → r.2.2.2.2.2.2.2.1 = step → r.2.2.2.2.2.2.2.2.2 = true) ∧
         (ss0.val < ss.val → (r.2.2.2.2.2.2.2.1 = step ∧ r.2.2.2.2.2.2.2.2.1 = true →
           at0 = step ∧ op0 = true ∧ r.2.2.2.2.2.2.2.2.2 = false)) ∧
         (r.2.2.2.2.2.2.2.2.2 = true → oh0 = true ∨ ∃ pr ∈ px.pairs.val, pr.1 = r.2.2.2.2.2.2.2.1 ∧ pr.2 = ss) ∧
@@ -1132,12 +1132,13 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
           peel_bind st as _; ok_inj st; subst st
           split at hb
           · rename_i heq2
+            have heq2v : p2.val = ss.val := congrArg UScalar.val heq2
             replace hb := Result.ok_injective hb; simp only [Prod.mk.injEq] at hb
             obtain ⟨rfl, rfl, rfl, rfl⟩ := hb
             refine ⟨?_, ?_, ?_, ?_, .inl rfl⟩
-            · intro hlt _ hp1; have := (huniq (p1, p2) hmem).mp hp1; omega
-            · intro _ _ _; rfl
-            · intro hgt ⟨hp1, _⟩; have := (huniq (p1, p2) hmem).mp hp1; omega
+            · intro hlt _ hp1; have hp2 := congrArg UScalar.val ((huniq (p1, p2) hmem).mp hp1); omega
+            · intro _ _ _ _; rfl
+            · intro hgt ⟨hp1, _⟩; have hp2 := congrArg UScalar.val ((huniq (p1, p2) hmem).mp hp1); omega
             · intro _; exact .inr ⟨(p1, p2), hmem, rfl, heq2⟩
           · replace hb := Result.ok_injective hb; simp only [Prod.mk.injEq] at hb
             obtain ⟨rfl, rfl, rfl, rfl⟩ := hb
@@ -1148,7 +1149,7 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
         split at st
         · peel_bind st as ⟨_, _⟩; peel_bind st as ⟨_, _, _, _⟩; peel_bind st as _; simp at st
         · ok_inj st; subst st; exact hinv)
-      _ _ ⟨fun _ h => h, fun _ _ _ => absurd rfl (by simp), fun _ ⟨_, _⟩ => ⟨rfl, rfl, rfl⟩,
+      _ _ ⟨fun _ h => h, fun _ _ hne heq => absurd heq hne, fun _ ⟨h1, h2⟩ => ⟨h1, h2, rfl⟩,
         fun h => .inl h, .inr rfl⟩ hpl
   have hgoal : ∃ (m : Nat) (rows : List Nat),
       m ≤ n.val ∧
@@ -1261,7 +1262,7 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
           intro ho1 ha1
           rcases lt_trichotomy ss.val ss0.val with hlt0 | heq0 | hgt0
           · exact absurd ha1 (hp_bef hlt0 (hbef (Nat.le_of_lt hlt0)))
-          · have hoht := hp_eq heq0 rfl ha1
+          · have hoht := hp_eq heq0 rfl (hbef (by omega)) ha1
             rcases hp_oh hoht with h | ⟨pr, _, -, -⟩
             · cases h
             · -- opened at `ss0`, so `al1` was reset to `[]`
@@ -1287,50 +1288,9 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
             rcases hp_al with h | rfl
             · exact h
             · exact hal_step ho0 ha0
-        have hno_push_eq : ∀ (hfilt : o2.val.filter (fun p => p.at == step) = o.val.filter (fun p => p.at == step)),
-            ∃ (m' : Nat) (rows' : List Nat),
-              m' ≤ ss1.val ∧
-              (op2 = true → at1 = step → m' = ss1.val ∧ ss0.val < ss1.val) ∧
-              (∀ ss', ss0.val < ss' → ss' < m' → ∀ (hss' : ss' < 2 ^ 32),
-                ∃ (b k : Usize) (sb : ssa.SsaBlock) (ins : ssa.SsaInstr),
-                  certcheck_mach.path_check.src_row_at f pc' (U32.ofNatCore ss' hss') = ok (some (b, k, false)) ∧
-                  f.blocks.val[b.val]? = some sb ∧
-                  sb.instrs.val[k.val]? = some ins ∧
-                  certcheck_mach.path_check.row_closes_proj ins = ok false) ∧
-              rows'.Pairwise (· < ·) ∧
-              (∀ r ∈ rows', ss0.val < r ∧ r < m') ∧
-              (o2.val.filter (fun p => p.at == step)).length = rows'.length ∧
-              (∀ (idx : Nat) (h1 : idx < rows'.length),
-                ∃ (p : certcheck_mach.path_check.SrcProj) (hss : rows'[idx] < 2 ^ 32)
-                  (b k : Usize) (sb : ssa.SsaBlock) (ins : ssa.SsaInstr),
-                  (o2.val.filter (fun p => p.at == step))[idx]? = some p ∧
-                  certcheck_mach.path_check.src_row_at f pc' (U32.ofNatCore rows'[idx] hss) = ok (some (b, k, false)) ∧
-                  f.blocks.val[b.val]? = some sb ∧
-                  sb.instrs.val[k.val]? = some ins ∧
-                  ProjMatches p ins) ∧
-              (∀ ss', ss0.val < ss' → ss' < m' → ss' ∉ rows' →
-                ∃ (hss : ss' < 2 ^ 32) (b k : Usize) (sb : ssa.SsaBlock) (ln : U32),
-                  certcheck_mach.path_check.src_row_at f pc' (U32.ofNatCore ss' hss) = ok (some (b, k, false)) ∧
-                  f.blocks.val[b.val]? = some sb ∧
-                  sb.instrs.val[k.val]? = some (.Line ln)) := by
-          intro hfilt
-          -- If we just opened at `ss = ss0`, `m'` advances to `ss0 + 1`; otherwise keep `m`.
-          by_cases hopen_now : op2 = true ∧ at1 = step ∧ ss.val = ss0.val
-          · refine ⟨ss1.val, rows, Nat.le_refl _, fun _ _ => ⟨rfl, by omega⟩,
-              fun ss' h1 h2 => by omega, hpw, fun r hr => by have := hrl r hr; omega,
-              by rw [hfilt]; exact hflen, by rw [hfilt]; exact hidx, fun ss' h1 h2 => by omega⟩
-          · refine ⟨m, rows, by omega, ?_, hopenM, hpw, hrl,
-              by rw [hfilt]; exact hflen, by rw [hfilt]; exact hidx, hline⟩
-            intro ho2 ha2
-            rcases lt_trichotomy ss.val ss0.val with hlt0 | heq0 | hgt0
-            · exact absurd ha2 (hp_bef hlt0 (hbef (Nat.le_of_lt hlt0)))
-            · exact absurd ⟨ho2, ha2, heq0⟩ hopen_now
-            · -- Can only happen when `op2 = true ∧ at1 = step` and `oh1 = false`, impossible to stay open with `m ≠ ss1` unless handled in push branch
-              exfalso; exact absurd rfl (by omega)
-        -- Common helper to extract `f2 = f`, `al2.val = []` when `op2 = true ∧ at1 = step`, and `o2` preservation.
         cases row with
         | none =>
-          dsimp only at hbr; ok_inj hbr
+          ok_inj hbr
           obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hbr
           exact ⟨rfl, hpxeq, by omega, fun hle1 => by
             rcases Nat.lt_or_eq_of_le (by omega : ss.val ≤ ss0.val) with hlt0 | heq0
@@ -1341,7 +1301,12 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
             hopenM, hpw, hrl, hflen, hidx, hline⟩
         | some t =>
           rcases t with ⟨b, k, left⟩
-          dsimp only at hbr
+          change (do
+            let (sf, v9, v10, b1) ←
+              if oh1 = true then ok (f, o, al1, op1)
+              else if left = true then ok (f, o, alloc.vec.Vec.new _, false)
+              else _
+            ok (sf, v9, v10, b1, cur_bi)) = ok (f2, o2, al2, op2, cb1) at hbr
           split at hbr
           · rename_i hoh_t
             ok_inj hbr; obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hbr
@@ -1351,16 +1316,15 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
               · cases h
               · have hss_eq : ss.val = pr.2.val := congrArg UScalar.val hp2.symm
                 intro hat1
-                have := (huniq pr hmem).mp (by rw [hp1, hat1])
+                have := congrArg UScalar.val ((huniq pr hmem).mp (by rw [hp1, hat1]))
                 omega
             · exact fun ho1 ha1 => hal1_step ho1 ha1
             · by_cases ha1 : at1 = step ∧ op1 = true
               · rcases hp_oh hoh_t with h | ⟨pr, hmem, hp1, hp2⟩
                 · cases h
                 · have hss0_eq : ss.val = ss0.val := by
-                    have := (huniq pr hmem).mp (by rw [hp1, ha1.1])
-                    have := congrArg UScalar.val this
-                    have := congrArg UScalar.val hp2
+                    have h1 := congrArg UScalar.val ((huniq pr hmem).mp (by rw [hp1, ha1.1]))
+                    have h2 := congrArg UScalar.val hp2
                     omega
                   exact ⟨ss1.val, rows, Nat.le_refl _, fun _ _ => ⟨rfl, by omega⟩,
                     fun ss' h1 h2 => by omega, hpw, fun r hr => by have := hrl r hr; omega,
@@ -1404,7 +1368,7 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                 intro ho1 ha1
                 rcases lt_trichotomy ss.val ss0.val with hlt0 | heq0 | hgt0
                 · exact absurd ha1 (hp_bef hlt0 (hbef (Nat.le_of_lt hlt0)))
-                · exact absurd (hp_eq heq0 rfl ha1) (by rw [hoh1f]; decide)
+                · exact absurd (hp_eq heq0 rfl (hbef (by omega)) ha1) (by rw [hoh1f]; decide)
                 · exact hgt0
               refine ⟨rfl, hpxeq, by omega,
                 fun hle1 => hp_bef (by omega) (hbef (by omega)),
