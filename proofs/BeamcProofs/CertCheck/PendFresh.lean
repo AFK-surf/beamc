@@ -3211,7 +3211,7 @@ theorem tgtEvent_barrier_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.
     (h : certcheck_mach.path_check.tgt_event ar seg st ps cur (.Barrier step op imm args) =
       ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2)) :
     NoKid x ar2 ∧ ¬ StateNodeF st2 x := by
-  obtain ⟨vals, ar1, res, terms, arB, stB, psMid, psAsp, ⟨hvals, hl1, htms_sub, hfb, -⟩, -, hasp⟩ :=
+  obtain ⟨vals, ar1, res, terms, arB, stB, psMid, psAsp, ⟨hvals, hl1, htms_sub, hfb, -⟩, hpw0, hasp⟩ :=
     BeamcProofs.CertCheck.EventBarrier.barParts_of h
   obtain ⟨hpreB2, hovB2, ⟨_, _, _, hst2A⟩, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
   obtain ⟨st1, hfb, cs, rfl⟩ := hfb
@@ -3252,8 +3252,209 @@ theorem tgtEvent_barrier_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.
     fun t ht => hres t (htms_sub t ht)
   have hres_nk := (finishBarrier_noKid R hfr1 hnn nk1 nst hcsr hMv hres htms haddr hroots
     (fun stp c ar1' st1' ws _ hgb => BeamcProofs.CertCheck.BarrierSorted.barrierGc_sorted R hgb hsrt)
-    hfb).2 ho2
-  exact hres_nk
+    hfb).2 hoB
+  have hfrB : arB.nodes.val[x]? = some (.Fresh kf) := prefix_getElem? (grows_trans ⟨hl1.1, hl1.2.1⟩ hfb_g).1 hfr
+  exact apply_src_projs_noKid hfrB hres_nk.1 hres_nk.2 hpw0 ho2 hasp
+
+private theorem apply_src_projs_noKid {x : Nat} {kf : U32}
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : certcheck_mach.MState}
+    {ps ps' : certcheck_mach.path_check.P} {at_ : U32}
+    (hfr : ar.nodes.val[x]? = some (.Fresh kf))
+    (nk : NoKid x ar)
+    (nst : ¬ StateNodeF st x)
+    (hpw0 : ps.src_proj_words.val = [])
+    (ho' : ar'.overflow = false)
+    (h : certcheck_mach.path_check.apply_src_projs ar st ps at_ = ok (ar', st', ps')) :
+    NoKid x ar' ∧ ¬ StateNodeF st' x := by
+  have hterm_ne : ∀ {a : Arena} {ts : Slice U32} {v w : U32},
+      (∀ t ∈ ts.val, t.val ≠ x) →
+      certcheck_mach.path_check.term_val_lookup a ts v = ok w → w.val ≠ x := by
+    intro a ts v w hts hw
+    unfold certcheck_mach.path_check.term_val_lookup certcheck_mach.path_check.term_val_lookup_loop at hw
+    refine BeamcProofs.Opt.Escape.loop_success _ (fun _ => True)
+      (fun r => r = ssa_sym.sym.NONE ∨ r ∈ ts.val) ?_ ?_ _ _ trivial hw |> fun h => ?_
+    · rcases h with rfl | hm
+      · exfalso
+        have h1 := (List.getElem?_eq_some_iff.mp hfr).1
+        exact absurd rfl (by omega)
+      · exact hts w hm
+    · intro i i' _ step
+      unfold certcheck_mach.path_check.term_val_lookup_loop.body at step
+      dsimp only at step
+      split at step
+      · peel_bind step as x1; peel_bind step as n; peel_bind step as b
+        change (if b then _ else _) = ok (cont i') at step
+        split at step
+        · cases Result.ok_injective step
+        · trivial
+      · cases Result.ok_injective step
+    · intro i r _ step
+      unfold certcheck_mach.path_check.term_val_lookup_loop.body at step
+      dsimp only at step
+      split at step
+      · peel_bind step as x1 with hx1; peel_bind step as n; peel_bind step as b
+        change (if b then _ else _) = ok (done r) at step
+        split at step
+        · obtain ⟨rfl⟩ := ControlFlow.done.inj (Result.ok_injective step)
+          right
+          obtain ⟨hlt, hget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hx1
+          rw [hget]; exact List.getElem_mem hlt
+        · cases Result.ok_injective step
+      · obtain ⟨rfl⟩ := ControlFlow.done.inj (Result.ok_injective step); left; rfl
+  have hpw_ne : ∀ {ws : Slice (U32 × U32)} {v w : U32},
+      (∀ p ∈ ws.val, p.2.val ≠ x) →
+      certcheck_mach.path_check.proj_word_lookup ws v = ok w → w.val ≠ x := by
+    intro ws v w hws hw
+    unfold certcheck_mach.path_check.proj_word_lookup certcheck_mach.path_check.proj_word_lookup_loop at hw
+    refine BeamcProofs.Opt.Escape.loop_success _ (fun _ => True)
+      (fun r => r = ssa_sym.sym.NONE ∨ ∃ p ∈ ws.val, p.2 = r) ?_ ?_ _ _ trivial hw |> fun h => ?_
+    · rcases h with rfl | ⟨p, hp, rfl⟩
+      · exfalso
+        have h1 := (List.getElem?_eq_some_iff.mp hfr).1
+        exact absurd rfl (by omega)
+      · exact hws p hp
+    · intro i i' _ step
+      unfold certcheck_mach.path_check.proj_word_lookup_loop.body at step
+      dsimp only at step
+      split at step
+      · peel_bind step as p; peel_bind step as b
+        change (if b then _ else _) = ok (cont i') at step
+        split at step
+        · cases Result.ok_injective step
+        · trivial
+      · cases Result.ok_injective step
+    · intro i r _ step
+      unfold certcheck_mach.path_check.proj_word_lookup_loop.body at step
+      dsimp only at step
+      split at step
+      · peel_bind step as p with hp; peel_bind step as b
+        change (if b then _ else _) = ok (done r) at step
+        split at step
+        · obtain ⟨rfl⟩ := ControlFlow.done.inj (Result.ok_injective step)
+          right
+          obtain ⟨hlt, hget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hp
+          exact ⟨p, by rw [hget]; exact List.getElem_mem hlt, rfl⟩
+        · cases Result.ok_injective step
+      · obtain ⟨rfl⟩ := ControlFlow.done.inj (Result.ok_injective step); left; rfl
+  unfold certcheck_mach.path_check.apply_src_projs at h
+  obtain ⟨⟨a', s', w'⟩, hl, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨rfl, rfl, rfl⟩ := e
+  have hInv0 : (Grows ar ar ∧ (ar.overflow = false → NoKid x ar)) ∧
+      ¬ StateNodeF st x ∧ (∀ p ∈ ps.src_proj_words.val, p.2.val ≠ x) :=
+    ⟨⟨⟨List.prefix_refl _, id⟩, fun _ => nk⟩, nst, fun p hp => by rw [hpw0] at hp; cases hp⟩
+  have hres := BeamcProofs.Opt.Escape.loop_success _
+    (fun y => (Grows ar y.1 ∧ (y.1.overflow = false → NoKid x y.1)) ∧
+      ¬ StateNodeF y.2.1 x ∧ (∀ p ∈ y.2.2.1.val, p.2.val ≠ x))
+    (fun y => (Grows ar y.1 ∧ (y.1.overflow = false → NoKid x y.1)) ∧
+      ¬ StateNodeF y.2.1 x ∧ (∀ p ∈ y.2.2.val, p.2.val ≠ x)) ?_ ?_ _ _ hInv0 hl
+  · exact ⟨hres.1.2 ho', hres.2.1⟩
+  · rintro ⟨a, s, ws, kl, i⟩ y ⟨⟨ga, hnk⟩, hns, hws⟩ step
+    unfold certcheck_mach.path_check.apply_src_projs_loop.body at step
+    dsimp only at step
+    split at step
+    · peel_bind step as p; peel_bind step as ⟨a1, s1, ws1, kl1⟩ with hbr; peel_bind step as i1
+      ok_inj step; subst step
+      split at hbr
+      · peel_bind hbr as bk; peel_bind hbr as ⟨s2, w1⟩ with hw1
+        have hw1_res : s2 = s ∧ (w1 = ssa_sym.sym.NONE ∨ w1.val ≠ x) := by
+          split at hw1
+          · ok_inj hw1; exact ⟨hw1.1.symm, .inl hw1.2.symm⟩
+          · peel_bind hw1 as w_p with hwp
+            split at hw1
+            · peel_bind hw1 as w2 with hw2
+              ok_inj hw1
+              exact ⟨hw1.1.symm, .inr (hw1.2 ▸ hterm_ne (fun t ht => hns.1 t ht) hw2)⟩
+            · ok_inj hw1
+              exact ⟨hw1.1.symm, .inr (hw1.2 ▸ hpw_ne hws hwp)⟩
+        obtain ⟨rfl, hw1_ne⟩ := hw1_res
+        change (if (w1 != ssa_sym.sym.NONE) = true then _ else _) = ok (a1, s1, ws1, kl1) at hbr
+        split at hbr
+        · rename_i hne_b
+          have hw_ne : w1.val ≠ x := by
+            rcases hw1_ne with rfl | hne
+            · simp at hne_b
+            · exact hne
+          peel_bind hbr as b1; peel_bind hbr as v3 with hv3
+          peel_bind hbr as b2; peel_bind hbr as v4 with hv4
+          peel_bind hbr as v5 with hv5
+          peel_bind hbr as i1'
+          peel_bind hbr as ⟨k, a2⟩ with himm
+          peel_bind hbr as ⟨ad, a3⟩ with hadd
+          peel_bind hbr as ⟨ll, a4⟩ with hint
+          peel_bind hbr as v6 with hv6
+          ok_inj hbr; obtain ⟨rfl, rfl, rfl, -⟩ := hbr
+          have hfra : a.nodes.val[x]? = some (.Fresh kf) := prefix_getElem? ga.1 hfr
+          have gim : Grows a a2 := BeamcProofs.CertCheck.AddSound.imm_grows himm
+          have gad : Grows a2 a3 :=
+            let g := BeamcProofs.CertCheck.AddSound.add_sound (ρ := fun _ => 0) hadd
+            ⟨g.1, g.2.1⟩
+          have gin : Grows a3 a4 := BeamcProofs.CertCheck.AddSound.intern_grows hint
+          have g04 : Grows a a4 := grows_trans gim (grows_trans gad gin)
+          refine ⟨⟨grows_trans ga g04, fun ho4 => ?_⟩, ?_, ?_⟩
+          · have ho3 := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gin ho4
+            have ho2 := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gad ho3
+            have ho0 := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gim ho2
+            have nk0 := hnk ho0
+            have nk2 := imm_noKid himm nk0
+            have hk_ne : k.val ≠ x := by
+              intro hkeq
+              have hkc := BeamcProofs.CertCheck.AddSound.imm_node himm ho2
+              rw [hkeq] at hkc
+              rw [prefix_getElem? gim.1 hfra] at hkc; cases hkc
+            have hfra2 : a2.nodes.val[x]? = some (.Fresh kf) := prefix_getElem? gim.1 hfra
+            obtain ⟨-, hnk3, had_ne⟩ := add_noKid hfra2 nk2 hw_ne hk_ne hadd
+            have hnk3' := hnk3 ho3
+            have had_ne' := had_ne ho3
+            exact intern_noKid hint hnk3' (by
+              simp [ofExtractedLeaf, decodeLeaf, ofExtracted, BeamcProofs.CertCheck.EvalStable.kidsW]
+              exact had_ne')
+          · have hv3_ne : ∀ t ∈ v3.val, t.val ≠ x := by
+              split at hv3
+              · ok_inj hv3; subst hv3; exact hns.1
+              · rw [BeamcProofs.Ssa.push_ok _ _ _ hv3]; intro t ht
+                rcases List.mem_append.mp ht with ht | ht
+                · exact hns.1 t ht
+                · simp at ht; rw [ht]; exact hw_ne
+            have hv4_ne : ∀ t ∈ v4.val, t.val ≠ x := by
+              split at hv4
+              · ok_inj hv4; subst hv4; exact hns.2.1
+              · rw [BeamcProofs.Ssa.push_ok _ _ _ hv4]; intro t ht
+                rcases List.mem_append.mp ht with ht | ht
+                · exact hns.2.1 t ht
+                · simp at ht; rw [ht]; exact hw_ne
+            have hv5_ne : ∀ t ∈ v5.val, t.val ≠ x := by
+              split at hv5
+              · peel_bind hv5 as i1_s
+                split at hv5
+                · rw [BeamcProofs.Ssa.push_ok _ _ _ hv5]; intro t ht
+                  rcases List.mem_append.mp ht with ht | ht
+                  · exact hns.2.2.1 t ht
+                  · simp at ht; rw [ht]; exact hw_ne
+                · ok_inj hv5; subst hv5; exact hns.2.2.1
+              · ok_inj hv5; subst hv5; exact hns.2.2.1
+            exact ⟨hv3_ne, hv4_ne, hv5_ne, hns.2.2.2⟩
+          · rw [BeamcProofs.Ssa.push_ok _ _ _ hv6]
+            intro q hq
+            rcases List.mem_append.mp hq with hq | hq
+            · exact hws q hq
+            · simp only [List.mem_singleton] at hq; rw [hq]
+              intro hlx
+              have hll := BeamcProofs.CertCheck.AddSound.intern_node hint ho4
+              rw [hlx] at hll
+              rw [prefix_getElem? g04.1 hfra] at hll; cases hll
+        · peel_bind hbr as kl2; ok_inj hbr; obtain ⟨rfl, rfl, rfl, -⟩ := hbr
+          exact ⟨⟨ga, hnk⟩, hns, hws⟩
+      · ok_inj hbr; obtain ⟨rfl, rfl, rfl, -⟩ := hbr
+        exact ⟨⟨ga, hnk⟩, hns, hws⟩
+    · simp at step
+  · rintro ⟨a, s, ws, kl, i⟩ y hI step
+    unfold certcheck_mach.path_check.apply_src_projs_loop.body at step
+    dsimp only at step
+    split at step
+    · peel_bind step as p; peel_bind step as ⟨a1, s1, ws1, kl1⟩; peel_bind step as i1; simp at step
+    · ok_inj step; subst step; exact hI
 
 /-- An accepted `tgt_event` on any `Ev` preserves `NoKid x` and `¬ StateNodeF st x`
 (only `.Barrier` modifies `ar` or `st`; all other events leave both unchanged). -/

@@ -1133,8 +1133,10 @@ theorem barrier_bar {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify
     {step op imm args}
     (h : certcheck_mach.path_check.tgt_event ar seg st ps cur (.Barrier step op imm args) =
       ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2)) :
-    ∃ vals ar1 res terms,
-      BarParts ar seg st ps cur step vals ar1 res terms ar2 st2 cur2 ∧
+    ∃ vals ar1 res terms arB stB psMid psAsp,
+      BarParts ar seg st ps cur step vals ar1 res terms arB stB cur2 ∧
+      psMid.src_proj_words.val = [] ∧
+      certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) ∧
       ps1.bars.val = ps.bars.val ++ [{ step, op, imm, args, results := res, epoch := st.epoch }] := by
   unfold certcheck_mach.path_check.tgt_event at h
   simp only at h
@@ -1168,6 +1170,8 @@ theorem barrier_bar {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify
   rcases h with ⟨hb, h⟩ | ⟨-, h⟩
   · subst hb
     peel_bind h as L with hrec
+    peel_bind h as ⟨ar4, st2', psAsp⟩ with hasp
+    obtain ⟨-, -, -, ws, hpsAsp⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
     peel_bind h as v13
     peel_bind h
     peel_bind h
@@ -1182,8 +1186,9 @@ theorem barrier_bar {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify
       have e := Result.ok_injective h
       simp only [Prod.mk.injEq, true_and] at e
       obtain ⟨rfl, rfl, rfl, rfl⟩ := e
-      exact ⟨vals, ar1, res, terms, bp hf (BeamcProofs.CertCheck.TgtBarrier.record_ctx_slots_eq hrec),
-        BeamcProofs.Ssa.push_ok _ _ _ h16⟩
+      exact ⟨vals, ar1, res, terms, ar3, L, _, psAsp,
+        bp hf (BeamcProofs.CertCheck.TgtBarrier.record_ctx_slots_eq hrec), rfl, hasp,
+        by simpa [hpsAsp] using BeamcProofs.Ssa.push_ok _ _ _ h16⟩
     · peel_bind h as now
       peel_bind h as now1
       peel_bind h as v11
@@ -1191,8 +1196,9 @@ theorem barrier_bar {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify
       have e := Result.ok_injective h
       simp only [Prod.mk.injEq, true_and] at e
       obtain ⟨rfl, rfl, rfl, rfl⟩ := e
-      exact ⟨vals, ar1, res, terms, bp hf (BeamcProofs.CertCheck.TgtBarrier.record_ctx_slots_eq hrec),
-        BeamcProofs.Ssa.push_ok _ _ _ h16⟩
+      exact ⟨vals, ar1, res, terms, ar3, L, _, psAsp,
+        bp hf (BeamcProofs.CertCheck.TgtBarrier.record_ctx_slots_eq hrec), rfl, hasp,
+        by simpa [hpsAsp] using BeamcProofs.Ssa.push_ok _ _ _ h16⟩
   · have e := Result.ok_injective h
     simp only [Prod.mk.injEq] at e
     exact absurd e.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])
@@ -1269,6 +1275,8 @@ theorem tgt_event_bar_vals {s : opt_verify.seg.Segment} {ar ar2 : BeamcCore.Opt.
   · rename_i hb
     subst hb
     obtain ⟨st1', -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨ar4, st2', psAsp⟩, hasp, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨-, -, -, ws, hpsAsp⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
     obtain ⟨L, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨v13, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨b1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -1283,7 +1291,7 @@ theorem tgt_event_bar_vals {s : opt_verify.seg.Segment} {ar ar2 : BeamcCore.Opt.
       obtain ⟨-, -, -, rfl, -⟩ := e
       refine ⟨_, nres, ar1, res, hl0.2, (loop1_len h1).2, (loop1_len h1).1, ?_⟩
       dsimp only
-      rw [BeamcProofs.Ssa.push_ok _ _ _ hv16]
+      rw [BeamcProofs.Ssa.push_ok _ _ _ hv16, hpsAsp]
       simp only [k.1, k.2.1, k.2.2.1, k.2.2.2.1, k.2.2.2.2]
     · obtain ⟨l1', -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       obtain ⟨v11, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -1294,7 +1302,7 @@ theorem tgt_event_bar_vals {s : opt_verify.seg.Segment} {ar ar2 : BeamcCore.Opt.
       obtain ⟨-, -, -, rfl, -⟩ := e
       refine ⟨_, nres, ar1, res, hl0.2, (loop1_len h1).2, (loop1_len h1).1, ?_⟩
       dsimp only
-      rw [BeamcProofs.Ssa.push_ok _ _ _ hv16]
+      rw [BeamcProofs.Ssa.push_ok _ _ _ hv16, hpsAsp]
       simp only [k.1, k.2.1, k.2.2.1, k.2.2.2.1, k.2.2.2.2]
   · have e := Result.ok_injective h
     simp only [Prod.mk.injEq] at e

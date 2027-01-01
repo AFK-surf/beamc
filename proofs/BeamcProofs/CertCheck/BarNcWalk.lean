@@ -361,7 +361,8 @@ theorem coh_barrier_nc (gcG : GcGrows) {X : CutCtx World} {eC : Nat → BitVec 6
   obtain ⟨EsP, pv0⟩ := pendVal_of_src R gcG hA ht hr vo.1 rv0
   have pv : PendVal (pwOf X RR H ci pi ar0 w0) ar psT vn EsP := pv0.of_push preY rfl (fun _ h => h)
   -- the event's parts
-  obtain ⟨vals, ar1, res, terms, bp, hbars⟩ := barrier_bar hte
+  obtain ⟨vals, ar1, res, terms, arB, stB, psMid, psAsp, bp, -, hasp, hbars⟩ := barrier_bar hte
+  obtain ⟨hpreB2, hovB2, ⟨_, _, _, hst2A⟩, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
   have valsVal : ∀ t ∈ vals.val, ∃ k, ar.nodes.val[t.val]? = some (.Val k) := fun t ht => by
     rcases BeamcProofs.CertCheck.ResVal.valsVal_of bp.1 rv t ht with hV | ⟨j, hj⟩
     · exact hV

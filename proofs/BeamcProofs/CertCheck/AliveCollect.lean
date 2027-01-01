@@ -694,16 +694,18 @@ theorem aliveVal_barrier {lits : certcheck_word.Lits} {s : opt_verify.seg.Segmen
   rw [heq] at hx
   rcases boundaryAlive_spec hnw x hx with ⟨hxp, kk, hkk, hh⟩ | hx
   · have hxp' : x ∈ prev.val := by simpa [BeamcProofs.Ssa.deref_val] using hxp
-    have hlt2 : x.val < ar2.nodes.val.length := lt_of_lt_of_le (ai hp x hxp').1 pre.length_le
+    have hlt2 : x.val < ar2.nodes.val.length := lt_of_lt_of_le (ai prev hp x hxp').1 pre.length_le
     have hkk2 : ar2.nodes.val[x.val]? = some (.Val kk) := by
-      have hp' := hpreOut.getElem?_eq_of_lt hlt2
-      rwa [hp'] at hkk
+      obtain ⟨tl, htl⟩ := hpreOut
+      rw [← htl, List.getElem?_append_left hlt2] at hkk
+      exact hkk
     have hl : E.live x.val := old _ (aliveVal_of_prev ai pre hp hxp' hkk2)
     have hkB := old_at hkk2
     rcases hh with hu | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩
     · refine .inl (unb_gcLive nt hkB ?_ hl)
+      unfold ubS at hu ⊢
       rw [hubO] at hu
-      unfold ubS at hu ⊢; rw [← ub']; exact hu
+      rw [← ub']; exact hu
     · rw [hregsO] at he
       have hr : RegHolds st3 e.1.val e.2.val := ⟨e, by rw [← regs']; exact he, rfl, rfl⟩
       rcases hregs _ _ hr with ⟨⟨e', he', h1, h2⟩, -⟩ | ⟨j, -, hj, -, ⟨hne, hy⟩ | ⟨-, hlo | ho⟩⟩

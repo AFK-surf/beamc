@@ -1514,7 +1514,8 @@ theorem barPrem_walk_ty (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bit
     rw [show stM.unboxed = st0.unboxed by unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hmf; rw [hmf]]
     exact BeamcProofs.CertCheck.StartUnboxed.startRun_unboxed hsr
   -- the event's parts
-  obtain ⟨vals, ar1, res, terms, bp, hbars⟩ := barrier_bar hte
+  obtain ⟨vals, ar1, res, terms, arB, stB, psMid, psAsp, bp, -, hasp, hbars⟩ := barrier_bar hte
+  obtain ⟨hpreB2, hovB2, ⟨_, _, _, hst2A⟩, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
   have valsVal : ∀ t ∈ vals.val, (∃ k, ar.nodes.val[t.val]? = some (.Val k)) ∨
       ∃ k, ar.nodes.val[t.val]? = some (.Fresh k) := by
     intro t ht
