@@ -244,11 +244,11 @@ theorem macro_of_event {π' : Nat → Nat} (same : ∀ j < i, π' j = π j) {pi 
       · have := I.lt hc; have := I.cap; omega
     subst en0
     obtain rfl := Option.some.inj (hc.symm.trans hc0)
-    obtain ⟨hd, -, b, hb, hkb⟩ := hCl
+    obtain ⟨hd, -, -, b, -, hb, hkb, -⟩ := hCl
     obtain ⟨-, b', hb', same0⟩ := EmptyInner.pushed_step I (fun _ _ hr' => by rw [hd] at hr'; cases hr') ha hc
     rw [hb] at hb'; cases hb'
     have hke : a.kind = .Float := by
-      have := same0.1; rw [hkb] at this; cases ha' : a.kind <;> simp [ha'] at this ⊢
+      have := same0.1; rw [hkb] at this; cases ha' : a.kind <;> rw [ha'] at this <;> simp [BeamcProofs.CertCheck.SegprodTrace.skel] at this ⊢
     rcases no with ⟨_, nf, -⟩ | ⟨_, _, _, hb_k⟩
     · exact nf hke
     · rw [hb_k] at hke; cases hke
@@ -281,7 +281,7 @@ theorem macro_of_event {π' : Nat → Nat} (same : ∀ j < i, π' j = π j) {pi 
       obtain ⟨-, b', hb', same0⟩ := EmptyInner.pushed_step I (fun _ _ hr' => by rw [hd] at hr'; cases hr') ha hc
       rw [hb] at hb'; cases hb'
       have hke : a.kind = .End := by
-        have := same0.1; rw [hkb] at this; cases ha' : a.kind <;> simp [ha'] at this ⊢
+        have := same0.1; rw [hkb] at this; cases ha' : a.kind <;> rw [ha'] at this <;> simp [BeamcProofs.CertCheck.SegprodTrace.skel] at this ⊢
       rcases no with ⟨_, -, ne⟩ | ⟨_, _, _, hb_k⟩
       · exact ne hke
       · rw [hb_k] at hke; cases hke
@@ -297,7 +297,7 @@ theorem macro_of_event {π' : Nat → Nat} (same : ∀ j < i, π' j = π j) {pi 
       omega
   subst en
   obtain rfl := Option.some.inj (hc.symm.trans hc1)
-  rcases no with ⟨hr', nf⟩ | ⟨cd, t, e', hk⟩
+  rcases no with ⟨hr', nf, -⟩ | ⟨cd, t, e', hk⟩
   · exact nf (lead_float I lc ha hc hn hr')
   · exact (EmptySel.lead_stays I lc ha hc hn).1 cd t e' hk
 
