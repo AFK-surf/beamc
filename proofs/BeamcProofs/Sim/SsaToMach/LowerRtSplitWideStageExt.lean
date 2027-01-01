@@ -340,32 +340,35 @@ private theorem atSyncChainOf_of_splitCodeExt
     {m pc : Nat}
     (hs : BeamcProofs.Top.AtSyncChainOf LowerRtReductionTrace.ErasableCheck T m pc) :
     BeamcProofs.Top.AtSyncChainOf LowerRtReductionTrace.ErasableCheck U m pc := by
+  have not_in_range : ∀ {q},
+      BeamcProofs.Top.AtSyncChainOf LowerRtReductionTrace.ErasableCheck T m q →
+      ∀ c, chains c → ¬ c.InRange ⟨m, q⟩ := by
+    intro q hq c hc ⟨hm, hlo, hhi⟩
+    dsimp only at hm hlo hhi
+    have hidx : q - c.a < c.rows.length := by omega
+    have hrow := code.tRow c hc (q - c.a) hidx
+    rw [show c.a + (q - c.a) = q by omega] at hrow
+    have hpure := (pureRows c hc).1 (q - c.a) hidx
+    have hblkT : (T.blocks m)[q]? = some (.prim (c.rows[q - c.a]'hidx)) := by
+      rw [hm]; exact hrow
+    cases hq with
+    | call hblk' hc' =>
+      rw [hblkT] at hblk'
+      cases hblk'
+      exact not_isSyncOrCheck_of_pureChainOp hblkT hpure (.inl hc')
+    | check hblk' her _ =>
+      rw [hblkT] at hblk'
+      cases hblk'
+      exact not_isSyncOrCheck_of_pureChainOp hblkT hpure (.inr her)
   induction hs with
   | @call pc blk hblk hc =>
-    have hnot : ¬ ∃ c, chains c ∧ c.m = m ∧ c.a ≤ pc ∧ pc < c.a + c.rows.length := by
-      rintro ⟨c, hc', rfl, hlo, hhi⟩
-      have hidx : pc - c.a < c.rows.length := by omega
-      have hrow := code.tRow c hc' (pc - c.a) hidx
-      rw [show c.a + (pc - c.a) = pc by omega] at hrow
-      rw [hrow] at hblk
-      cases hblk
-      exact not_isSyncOrCheck_of_pureChainOp hrow ((pureRows c hc').1 (pc - c.a) hidx) (.inl hc)
-    have hsame := code.same m pc hnot
-    rw [hblk] at hsame
-    exact .call hsame.symm hc
-  | @check pc blk hblk her _ ih =>
-    have hnot : ¬ ∃ c, chains c ∧ c.m = m ∧ c.a ≤ pc ∧ pc < c.a + c.rows.length := by
-      rintro ⟨c, hc', rfl, hlo, hhi⟩
-      have hidx : pc - c.a < c.rows.length := by omega
-      have hrow := code.tRow c hc' (pc - c.a) hidx
-      rw [show c.a + (pc - c.a) = pc by omega] at hrow
-      rw [hrow] at hblk
-      cases hblk
-      cases her
-      exact not_isSyncOrCheck_of_pureChainOp hrow ((pureRows c hc').1 (pc - c.a) hidx) (.inr (.heap _))
-    have hsame := code.same m pc hnot
-    rw [hblk] at hsame
-    exact .check hsame.symm her ih
+    have hsh := code.shared m pc (not_in_range (.call hblk hc))
+    rw [hsh] at hblk
+    exact .call hblk hc
+  | @check pc blk hblk her hnext ih =>
+    have hsh := code.shared m pc (not_in_range (.check hblk her hnext))
+    rw [hsh] at hblk
+    exact .check hblk her ih
 
 private theorem atSyncChainOf_of_relatedSync
     {World : Type} {runtime : Runtime World}
