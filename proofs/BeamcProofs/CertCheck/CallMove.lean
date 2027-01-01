@@ -1046,15 +1046,16 @@ theorem liftAsp_of_barrier_row (R0 : Reads) {X : CutCtx World} (S : CallStat X)
             excVn psT ps' npin vn w.val = some (.Term, x) →
             σ0.frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry v) = some x)) :
     LiftAsp X entryCsr' pin cm ma W σt' pi ci ar0 w0 psT ps' step ar2 st2 cur2 vn npin fz mv := by
+  have ht_copy := ht
   obtain ⟨_, _, _, w1, ar3, st0, stM, env0, rd0, ar4, br0, bf0, trs0, sp0, ar4s, st2s, ps0, al0,
     -, -, -, -, -, -, hsp_src, hasp0, hw0⟩ := ht
   obtain ⟨-, -, -, ⟨_, hps0⟩⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp0
-  have hpsT : psT.src_projs = sp0 := (walkRun_src_projs hw0).trans hps0
+  have hpsT : psT.src_projs = sp0 := (walkRun_src_projs hw0).trans (congrArg (·.src_projs) hps0)
   have hstep_ne : step ≠ ssa_sym.sym.NONE := bar_step_ne_none hi
   obtain ⟨_, _, arS0, psS0, wS0, _, _, _, _, hs0, -⟩ := src_walk_of_accepted hA
   have hpwS : psS0.bars.val.Pairwise (fun a b => a.step.val < b.step.val) := by
     obtain ⟨_, _, arET, stET, curET, stpET, eET, psET, runT, hlogT, -, -, -⟩ :=
-      BeamcProofs.CertCheck.CutWalk.tgt_rest R0 ht (BeamcProofs.RouteB.Checker.Walk.iter_running hi) hs0
+      BeamcProofs.CertCheck.CutWalk.tgt_rest R0 ht_copy (BeamcProofs.RouteB.Checker.Walk.iter_running hi) hs0
     obtain ⟨nET, wET⟩ := BeamcProofs.CertCheck.CutWalk.walkRun_append_mstep runT hw0
     obtain ⟨_, _, crun⟩ := ct
     have cr0 : CurRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
@@ -1064,12 +1065,12 @@ theorem liftAsp_of_barrier_row (R0 : Reads) {X : CutCtx World} (S : CallStat X)
     exact BeamcProofs.CertCheck.CutWalk.bars_pairwise_lt (S.fwd _ hsg) wET rfl cr0
       (by simp [CutWalk.startP, hps0])
   have huniq : ∀ pr ∈ X.cert.paths.val[pi.val].pairs.val, pr.1 = step → pr.2 = ss0 := by
-    intro pr hprm hpr1
+    rintro ⟨p1, p2⟩ hprm hpr1
+    dsimp only at hpr1 ⊢; subst hpr1
     obtain ⟨j1, hj1, h1⟩ := List.getElem?_of_mem hprm
     obtain ⟨j2, hj2, h2⟩ := List.getElem?_of_mem hmem
-    rw [← hpr1] at hj1
     exact BeamcProofs.CertCheck.CutWalk.step_pairs_uniq (step := step) hA hs0 hpc hpx hne_fb hpwS
-      j1 j2 pr.2 ss0 (by rwa [show pr = (pr.1, pr.2) from rfl] at h1) h2
+      j1 j2 p2 ss0 h1 h2
   by_cases hexc : left0 = true ∨ ∃ sb ins e, X.f.blocks.val[b0.val]? = some sb ∧
       sb.instrs.val[k0.val]? = some ins ∧ BeamcCore.CertCheck.ssa.verify.instr_edge ins = ok (some e)
   · exact liftAsp_of_empty_step (by
