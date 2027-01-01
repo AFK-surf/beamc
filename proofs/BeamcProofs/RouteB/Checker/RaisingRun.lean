@@ -364,7 +364,7 @@ theorem unw_of (hP : ProducerOf P)
             · exact ⟨.rt .ApplyMfa, by simp [MachEv.AbiTable.calleeAt, hop0], .inr (.inl rfl)⟩
             · exact ⟨.rt .ApplyFun, by simp [MachEv.AbiTable.calleeAt, hop0], .inr (.inr rfl)⟩
           obtain ⟨cal, hcal0, hcr0⟩ := hcal0
-          exact absurd ⟨q, cal, hp.symm.trans hpos, by rw [hf]; exact hcal0, hcr0, by rw [hf]; exact hrhc⟩ nhj
+          exact absurd ⟨q, cal, .inl (hp.symm.trans hpos), by rw [hf]; exact hcal0, hcr0, by rw [hf]; exact hrhc⟩ nhj
     · obtain ⟨⟨-, -, _, n, -, -, h3, h4⟩, ⟨-, hp, -⟩ | ⟨-, hp, -⟩⟩ := tl
       · rw [hp] at hop1
         cases hop1.symm.trans h3

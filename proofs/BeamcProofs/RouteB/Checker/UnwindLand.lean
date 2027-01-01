@@ -133,7 +133,7 @@ theorem resolver_lands {r : U8} {imm : I32} (hr : AtResolver P (R.T.st i))
 /-- **A primitive that raised**, at its call: it answers `0` as a resolver does, and `site` says its check is folded. -/
 theorem prim_lands {r : U8} {imm : I32} {sf : U32}
     (hop : P.prog.opAt (R.T.st i).func (R.T.st i).m.pc = some (.CallRt .Prim sf)) (ns : ¬ InStub P R.T.st i)
-    (nh : ¬ ∃ q : Usize, (R.T.st (i + 1)).m.pc + 1 = q.val + 2 ∧
+    (nh : ¬ ∃ q : Usize, ((R.T.st (i + 1)).m.pc + 1 = q.val + 2 ∨ (R.T.st (i + 1)).m.pc + 1 = q.val + 6) ∧
       BeamcCore.CertCheck.mach_verify.segprod.resolver_handler_call_at (P.W (R.T.st (i + 1)).func).p0 (P.W (R.T.st (i + 1)).func).mf q = ok true)
     (site : RetSite P (R.T.st i).func ((R.T.st i).m.pc + 1))
     (hcmp : ops[(R.T.st i).m.pc + 1]? = some (.CmpRI r imm)) (himm : imm.bv.signExtend 64 = 0)

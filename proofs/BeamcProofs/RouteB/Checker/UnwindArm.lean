@@ -126,7 +126,7 @@ theorem prim_arm (lp : ∀ g ops, P.prog.funcs[g]? = some ops → LP (P.W g).mf 
     (below : ∀ g ops, P.prog.funcs[g]? = some ops → LabelsBelow (P.W g).mf) {r : U8} {imm : I32} {sf : U32}
     (hop : P.prog.opAt s.func s.m.pc = some (.CallRt .Prim sf))
     (ns : ∀ i, InLen R.T.len i → R.T.st i = s → ¬ InStub P R.T.st i)
-    (nh : ¬ ∃ q : Usize, s.m.pc + 2 = q.val + 2 ∧
+    (nh : ¬ ∃ q : Usize, (s.m.pc + 2 = q.val + 2 ∨ s.m.pc + 2 = q.val + 6) ∧
       BeamcCore.CertCheck.mach_verify.segprod.resolver_handler_call_at (P.W s.func).p0 (P.W s.func).mf q = ok true)
     (site : RetSite P s.func (s.m.pc + 1))
     (hcmp : ops[s.m.pc + 1]? = some (.CmpRI r imm)) (himm : imm.bv.signExtend 64 = 0) (hload : Loads ops pcs 0)
