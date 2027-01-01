@@ -191,7 +191,7 @@ theorem step_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
         · have h0 := h
           subst h0
           obtain ⟨ch0, hch0⟩ := EmptyMoved.armRun_head ht.2.2
-          rw [hch0] at hstep; cases hstep
+          have hstep0 := congrArg Prod.fst (Option.some.inj (hch0.symm.trans hstep))
           obtain ⟨-, -, hj, -⟩ := hCl; omega
         · obtain ⟨-, -, hj, -⟩ := hCl; omega
         · obtain ⟨-, -, b, hb, hkb⟩ := hE

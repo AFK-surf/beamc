@@ -476,13 +476,13 @@ theorem silent_op {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi} (hRB :
       · have h0' := h
         subst h0'
         obtain ⟨ch0, hch0⟩ := EmptyMoved.armRun_head ht.2.2
-        rw [hch0] at hstep; cases hstep
+        have hstep0 := congrArg Prod.fst (Option.some.inj (hch0.symm.trans hstep))
         obtain ⟨-, -, hj, -⟩ := hCl; omega
       · obtain ⟨-, -, hj, -⟩ := hCl; omega
-      · have h1 := hcut.2
+      · have h1 : E P R.T.st R.T.len k + 1 = arr P R.T.st k := hcut.2
         have hle : arr P R.T.st k ≤ E P R.T.st R.T.len k := by unfold E; exact Nat.le_add_right _ _
         omega
-      · have h1 := hcut.2
+      · have h1 : E P R.T.st R.T.len k + 2 = arr P R.T.st k := hcut.2
         have hle : arr P R.T.st k ≤ E P R.T.st R.T.len k := by unfold E; exact Nat.le_add_right _ _
         omega
       · obtain ⟨-, ⟨cond, l, hop⟩, -⟩ := hCl
