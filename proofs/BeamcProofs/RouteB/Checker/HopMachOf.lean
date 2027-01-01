@@ -464,8 +464,7 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
         · rw [(Result.ok_injective hp3).symm]
       have len2 : p2.steps.val.length = cl.pB.steps.val.length + 1 := by
         rcases BeamcProofs.CertCheck.SegprodTrace.push_step_ok hp2 with ⟨hr, -⟩ | ⟨_, -, -, hs, -⟩
-        · have : cf0 = .Continue val := hcf0
-          rw [hr] at hcf0; cases hcf0
+        · cases hr
         · rw [hs, List.length_append, List.length_singleton]
       have len4 : p4.steps.val.length = cl.pB.steps.val.length + 1 := by
         have := (BeamcProofs.CertCheck.JccSteps.adds_link hp4).eqk
@@ -486,7 +485,7 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
         omega
       rw [if_pos hcut] at h_eq
       obtain ⟨⟨mf2, hjb⟩, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
-      simp only [SegprodTrace.uncurry_apply_pair] at h_eq
+      simp only [Aeneas.Std.uncurry_apply_pair] at h_eq
       by_cases hhj : hjb = true
       · rw [if_pos hhj] at h_eq
         obtain ⟨i1, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
