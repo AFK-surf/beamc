@@ -454,11 +454,9 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
         obtain ⟨p3, hp3, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
         have hlen3_rest : p3.steps.val.length = p2.steps.val.length ∧ BeamcProofs.CertCheck.SegprodTrace.Rest p2 p3 := by
           split at hp3
-          · obtain ⟨_, hset, hp3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hp3
+          · obtain ⟨_, -, hp3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hp3
             have e3 := Result.ok_injective hp3
-            have hsm := BeamcProofs.CertCheck.SegprodTrace.set_arm_mono hset
-            rw [← e3]
-            exact ⟨hsm.2.1, hsm.2.2.1⟩
+            rw [← e3]; exact ⟨rfl, ⟨rfl, rfl, rfl, rfl⟩⟩
           · have e3 := Result.ok_injective hp3
             rw [← e3]; exact ⟨rfl, .refl _⟩
         have hlen3 : p3.steps.val.length = p2.steps.val.length := hlen3_rest.1
@@ -525,7 +523,7 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
           rw [hiff]
           cases hb with
           | true =>
-            dsimp only at hjcc
+            simp only [Bool.true_eq_true, ↓reduceIte] at hjcc
             obtain ⟨i1, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
             obtain ⟨v0, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
             obtain ⟨⟨r1', p5⟩, hp5, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
@@ -606,7 +604,7 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
                   | Join => rw [hsk_k] at hsk; rw [← Result.ok_injective hsk] at hkm0; cases hkm0
                   | End => rw [hsk_k] at hsk; rw [← Result.ok_injective hsk] at hkm0; cases hkm0
           | false =>
-            dsimp only at hjcc
+            simp only [Bool.false_eq_true, ↓reduceIte] at hjcc
             obtain ⟨⟨r2, p5⟩, hp5, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
             have hlen5 : p5.steps.val.length = p4.steps.val.length + 1 :=
               (BeamcProofs.CertCheck.JccSteps.edge_push hp5 rfl).1
@@ -632,7 +630,7 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
           have e := Result.ok_injective hjcc; simp only [Prod.mk.injEq] at e
           have hlen := congrArg List.length hk
           simp only [kinds, List.length_map, List.length_append, List.length_cons, List.length_nil] at hlen
-          rw [← e.2.1] at hlen; omega
+          rw [← e.2.1, hlen4, hlen3, hlen2] at hlen; omega
 
 include hg F in
 /-- **At a `Jcc`'s `End Edge` the machine is at a cut** after a macro step from an earlier step of the same call. -/
@@ -760,11 +758,11 @@ theorem edge_atCut {pin : EntryPin} {ci : Usize} (hs : ci.val < (P.X g).segs.val
         have hm0_0 : m0 = 0 := by omega
         subst hm0_0
         simp only [List.cons_append, List.nil_append, List.getElem?_cons_zero, Option.some.injEq] at hkm0
-        have hka : a.kind = .Branch cd0 t0 e0 := by
-          have h1 := same_a.1; rw [hkm0] at h1; exact h1
-        rw [hk] at hka
-        cases hka
-        have hvt : v.val = t0.val := (hch cd t e hk).1
+        have hvt : v.val = t0.val := by
+          have h1 := same_a.1
+          rw [hkm0, hk] at h1
+          cases h1
+          exact (hch cd t e hk).1
         simp only [List.length_cons, List.length_nil] at hj
         omega
       · rw [hst] at hs'; cases Result.ok_injective hs'
