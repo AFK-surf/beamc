@@ -232,7 +232,7 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
     have oj : P.prog.opAt g (q.val + 6) = some (.Jcc .Eq h1l) := by rw [at_]; exact hj2
     have hrun : (R.T.st k.1).outcome = .running := RunBounds.hop_running hop
     rcases hb with ⟨⟨hlt, e, he, hpc'⟩, -⟩ | ⟨i, sb, -, -, hbk, -⟩ | ⟨i, ri, hi⟩ | h |
-        ⟨i, rfl, ⟨-, -, nw⟩ | ⟨op', ho', he⟩ | ⟨q', c', l', hpq', hcal', hcr', hrh', hop', hcond'⟩⟩
+        ⟨i, hk_eq, ⟨-, -, nw⟩ | ⟨op', ho', he⟩ | ⟨q', c', l', hpq', hcal', hcr', hrh', hop', hcond'⟩⟩
     · obtain ⟨l', hl'⟩ := (cutLabels_of (S.facts g hg) (S.fn g hg).entry e he).1 (by omega)
       have hl'' : P.prog.opAt g (q.val + 6) = some (.Label l') := by
         rw [at_, ← hpq, ← hpc']; exact hl'
@@ -243,7 +243,7 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
           rcases hi with rfl | ⟨rfl, _⟩ <;> omega) (by rcases hi with rfl | ⟨rfl, _⟩ <;> omega)
       rw [hf] at hf_r; rw [hpq] at hp_r
       cases Option.some.inj (ho_r.symm.trans (by rw [hf_r, hp_r]; exact oj))
-      rcases hi with rfl | ⟨rfl, ht⟩
+      rcases hi with hi_eq | ⟨hi_eq, ht⟩
       · rcases h4_r with ⟨h, -⟩ | ⟨h, -⟩ | ⟨-, ⟨_, _, h⟩ | ⟨_, h⟩⟩ <;> (try omega) <;> cases h
       · rcases h4_r with ⟨h, -⟩ | ⟨h, -⟩ | ⟨-, ⟨_, _, h⟩ | ⟨_, h⟩⟩ <;> (try omega) <;> cases h
     · exact np h
@@ -527,24 +527,30 @@ theorem unwStep_at_exc {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
     | succ k ih =>
       intro fr hin hfr
       have hst := R.T.step k hin
-      generalize R.T.ev k = ev at hst
-      cases hst with
-      | localOp _ _ _ _ => exact ih fr (hin.le (by omega)) hfr
-      | rtCall _ _ _ _ => exact ih fr (hin.le (by omega)) hfr
-      | callFunc _ hop _ _ _ _ _ _ =>
-        rcases List.mem_cons.mp hfr with rfl | hmem
-        · exact .inl ⟨_, _, by simpa using hop⟩
-        · exact ih fr (hin.le (by omega)) hmem
-      | callInd _ hop _ _ _ _ _ =>
-        rcases List.mem_cons.mp hfr with rfl | hmem
-        · exact .inr ⟨_, _, by simpa using hop⟩
-        · exact ih fr (hin.le (by omega)) hmem
-      | callXret _ _ _ _ _ _ _ => exact ih fr (hin.le (by omega)) hfr
-      | tailFunc _ _ _ _ _ => exact ih fr (hin.le (by omega)) hfr
-      | tailInd _ _ _ _ _ _ => exact ih fr (hin.le (by omega)) hfr
-      | ret _ _ _ _ _ _ => exact ih fr (hin.le (by omega)) (List.mem_cons_of_mem _ hfr)
-      | frameNop _ _ => exact ih fr (hin.le (by omega)) hfr
-      | _ => exact ih fr (hin.le (by omega)) hfr
+      have hst_fn : ∀ {s s' ev}, edgeW P mabi s ev s' → ∀ fr ∈ s'.frames,
+          fr ∈ s.frames ∨ (∃ f n, P.prog.opAt fr.func (fr.retOp - 1) = some (.CallFunc f n)) ∨
+            ∃ r n, P.prog.opAt fr.func (fr.retOp - 1) = some (.CallInd r n) := by
+        intro s s' ev h fr hfr
+        cases h with
+        | localOp _ _ _ _ => exact .inl hfr
+        | rtCall _ _ _ _ => exact .inl hfr
+        | callFunc _ hop _ _ _ _ _ _ =>
+          rcases List.mem_cons.mp hfr with rfl | hmem
+          · exact .inr (.inl ⟨_, _, by simpa using hop⟩)
+          · exact .inl hmem
+        | callInd _ hop _ _ _ _ _ =>
+          rcases List.mem_cons.mp hfr with rfl | hmem
+          · exact .inr (.inr ⟨_, _, by simpa using hop⟩)
+          · exact .inl hmem
+        | callXret _ _ _ _ _ _ _ => exact .inl hfr
+        | tailFunc _ _ _ _ _ => exact .inl hfr
+        | tailInd _ _ _ _ _ _ => exact .inl hfr
+        | ret _ _ _ _ _ _ => exact .inl (List.mem_cons_of_mem _ hfr)
+        | frameNop _ _ => exact .inl hfr
+        | _ => exact .inl hfr
+      rcases hst_fn hst fr hfr with hmem | hcall
+      · exact ih fr (hin.le (by omega)) hmem
+      · exact hcall
   have enter := UnwindPos.enter_of S.unw S.arch r.B r.E S.prod
     (fun g hg => cutLabels_of (S.facts g hg) (S.fn g hg).entry)
     (fun g ops h => S.lp g (S.all g ops h))
