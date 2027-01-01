@@ -511,18 +511,15 @@ theorem RankedSimulationRel.refinesCut_of_flush {St World : Type}
       | succ n ih =>
         have hstep := heq n
         simp only [accumulated, eraseInternalEvents_append, List.append_assoc] at ih hstep ⊢
-        calc eraseInternalEvents (accumulated events n) ++ eraseInternalEvents (events n)
-            = (eraseInternalEvents (accumulated tr n) ++ eraseInternalEvents (owed n)) ++
-                eraseInternalEvents (events n) := by rw [ih]
-          _ = eraseInternalEvents (accumulated tr n) ++
-                (eraseInternalEvents (owed n) ++ eraseInternalEvents (events n)) := List.append_assoc ..
-          _ = eraseInternalEvents (accumulated tr n) ++
-                (eraseInternalEvents (tr n) ++ eraseInternalEvents (owed (n + 1))) := by rw [hstep]
-          _ = (eraseInternalEvents (accumulated tr n) ++ eraseInternalEvents (tr n)) ++
-                eraseInternalEvents (owed (n + 1)) := (List.append_assoc ..).symm
+        rw [ih, List.append_assoc, hstep]
     refine .inl ⟨originStates, originEvents, by rw [← hs0]; exact hrun, fun visible => ?_⟩
     rw [hvis]
     constructor
+    · rintro ⟨n, hpref⟩
+      refine ⟨n, ?_⟩
+      obtain ⟨suffix, hsuffix⟩ := hpref
+      refine ⟨suffix ++ eraseInternalEvents (owed n), ?_⟩
+      rw [hacc n, eraseInternalEvents_append, hsuffix, List.append_assoc]
     · rintro ⟨n, hpref⟩
       obtain ⟨t, ht⟩ := hfl n
       refine ⟨n + t, ?_⟩
@@ -537,10 +534,5 @@ theorem RankedSimulationRel.refinesCut_of_flush {St World : Type}
       rw [ht, List.append_nil] at hacc_nt
       refine ⟨suffix ++ eraseInternalEvents rest, ?_⟩
       rw [← hacc_nt, ← hrest, eraseInternalEvents_append, hsuffix, List.append_assoc]
-    · rintro ⟨n, hpref⟩
-      refine ⟨n, ?_⟩
-      obtain ⟨suffix, hsuffix⟩ := hpref
-      refine ⟨suffix ++ eraseInternalEvents (owed n), ?_⟩
-      rw [hacc n, eraseInternalEvents_append, hsuffix, List.append_assoc]
 
 end BeamcProofs.Top
