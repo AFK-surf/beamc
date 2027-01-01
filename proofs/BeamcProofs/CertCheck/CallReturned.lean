@@ -2289,7 +2289,8 @@ theorem liftAsp_of_barrier {X : CutCtx World} {entryCsr' : Nat → BitVec 64}
             hno (ss0.val + 1 + (a + d)) hm ⟨by omega, by omega⟩
           have hltm : ss0.val + 1 + (a + d) < m := by omega
           obtain ⟨hss, b', k, sb, ln, hrowl, hsbl, hinsl⟩ := hline (ss0.val + 1 + (a + d)) (by omega) hltm hnot
-          obtain ⟨hb_eq, hk_eq⟩ := hrow_blk _ hss (by omega) b' k sb (.Line ln) hrowl hsbl hinsl
+          obtain ⟨hb_eq, hk_eq⟩ := hrow_blk _ hss (by omega)
+            (fun r hr1 hr2 hr => hopen r hr1 (by omega) hr) b' k sb (.Line ln) hrowl hsbl hinsl
           rw [hb_eq, hb0] at hsbl; cases hsbl
           have hfr := hσsem (a + d) (by omega) (.Line ln) (by rwa [show k0 + (a + d) = k.val by omega])
           rw [show a + (d + 1) = a + d + 1 by omega, hfr r, ih (by omega) r]
