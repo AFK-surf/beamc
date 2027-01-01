@@ -720,7 +720,10 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
     (off : RaisedOff X) (small : X.f.blocks.val.length < 2 ^ 32) :
     SrcPart X c σ' pi ci ar0 w0 ps' (excVn psT ps' npin vn) (pwOf X RR H ci pi ar0 w0) st2.epoch.val
         (LeftWord (H (i + 1)) (barPin ps' npin fz st2 (RR ar0 w0 (i + 1)) mv)) ∨
-      SrcOff X pi ci ar0 w0 ps' st2.epoch.val (barPin ps' npin fz st2 (RR ar0 w0 (i + 1)) mv) := by
+      (SrcOff X pi ci ar0 w0 ps' st2.epoch.val (barPin ps' npin fz st2 (RR ar0 w0 (i + 1)) mv) ∧
+        ∃ bM kM sbM dsM paM tM, X.f.blocks.val[bM]? = some sbM ∧
+          sbM.instrs.val[kM]? = some (.Prim dsM .MapGetElements paM (some tM)) ∧
+          σ1.frame.point.pc = blockPc X.f X.base bM + kM) := by
   have no2 : ar2.overflow = false := fa2.2.2.1
   obtain ⟨vals, ar1, res, terms, hv, L1, hfin, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
   obtain ⟨bar0, hbar0⟩ : ∃ bar, ps'.bars.val[psT.bars.val.length]? = some bar := by
@@ -938,7 +941,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
       rtg_grow R0 gcG (b := ((ar, st, cur, certcheck_mach.Ev.Barrier step op imm args, false), psT))
         (Relation.ReflTransGen.single (.iter (ps := psT) hi)) (.inr fun _ h => by cases h)
     by_cases hoff : SrcOff X pi ci ar0 w0 ps' st2.epoch.val (barPin ps' npin fz st2 (RR ar0 w0 (i + 1)) mv)
-    · exact .inr hoff
+    · exact .inr ⟨hoff, bM, kM, sbM, dsM, paM, tM, hMb, hMk, hMpc⟩
     · refine .inl ?_
       intro arS0 psS0 wS0 hs
       obtain ⟨-, hep2, ⟨-, pre2⟩, hnb0, ⟨resB, hbarB⟩, -⟩ := barrier_epochs R0 gcG ht hy hs hpc hsg hi hte
