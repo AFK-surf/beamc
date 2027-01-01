@@ -419,7 +419,6 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
     cases hfold_b : fold with
     | true =>
       rw [hfold_b] at hjcc
-      dsimp only at hjcc
       obtain ⟨i, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
       have e := Result.ok_injective hjcc; simp only [Prod.mk.injEq] at e
       have hlen := congrArg List.length hk
@@ -427,7 +426,6 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
       rw [← e.2.1] at hlen; omega
     | false =>
       rw [hfold_b] at hjcc
-      dsimp only at hjcc
       obtain ⟨exc, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
       obtain ⟨n0, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
       obtain ⟨⟨f0, ar1⟩, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
@@ -718,8 +716,8 @@ theorem edge_atCut {pin : EntryPin} {ci : Usize} (hs : ci.val < (P.X g).segs.val
       · intro _ h; unfold opOf at h; rw [hopi] at h; cases h
       · refine EmptySteps.frames_le_step hstep ?_
         rintro ⟨-, ⟨_, _, h⟩ | ⟨_, _, h⟩⟩
-        · unfold opOf at h; rw [hopi] at h; cases h
-        · unfold opOf at h; rw [hopi] at h; cases h
+        · rw [hopi] at h; cases h
+        · rw [hopi] at h; cases h
     · rintro ⟨i', h', hcl, -⟩
       obtain rfl : i' = i := by omega
       exact hnh hcl
