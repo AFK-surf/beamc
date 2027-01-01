@@ -3196,6 +3196,94 @@ theorem relR_pre_zero_drain
     | @next x y z head _ hd _ ih => exact ih (.step ha (tr := head) (by simp [resumeStep, hd]))
   exact sync_of_statesAgree_reachable prefixSteps quiet covered agree (go entry.1 hsteps) tgtSyncR
 
+/-- `FullMachine.invokeResolved` commutes identically with `drainState` on all 3 export cases
+(`.function`, `.undefined`, and `.builtin` whenever `runtime.callBif` commutes with draining
+`pending` into the process mailbox). -/
+theorem invokeResolved_drain_of_bif
+    {runtime : Runtime World} {exports : FullMachine.Exports}
+    {s s' : FullMachine.State World} {modAtom funAtom : Nat}
+    {args : List FullVal} {mode : FullMachine.CallMode} {ev : Trace}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hbif : ∀ (out : FullMachine.BifOutcome) (proc : Process World) (tr : Trace),
+      exports modAtom funAtom args.length = .builtin →
+      runtime.callBif s.process s.currentModule modAtom funAtom args = (out, proc, tr) →
+      runtime.callBif (drainState s pending w').process s.currentModule modAtom funAtom args =
+        (out, { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending }, tr) ∧
+      proc.pid = s.process.pid ∧ proc.world = s.process.world)
+    (hnext : FullMachine.invokeResolved runtime exports s modAtom funAtom args mode = .next ev s') :
+    FullMachine.invokeResolved runtime exports (drainState s pending w')
+      modAtom funAtom args mode = .next ev (drainState s' pending w') ∧
+    s'.process.pid = s.process.pid ∧
+    s'.process.world = s.process.world := by
+  unfold FullMachine.invokeResolved at hnext ⊢
+  cases hexp : exports modAtom funAtom args.length with
+  | function pc =>
+    simp only [hexp, FullMachine.enterCall, drainState] at hnext ⊢
+    cases mode <;> simp only [TracedStep.next.injEq] at hnext ⊢ <;>
+      (try (obtain ⟨rfl, rfl⟩ := hnext; exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩)) <;>
+      (cases hst : s.stack with
+        | nil => simp [hst] at hnext
+        | cons cont rest =>
+          simp only [hst, TracedStep.next.injEq] at hnext ⊢
+          obtain ⟨rfl, rfl⟩ := hnext; exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩)
+  | undefined =>
+    simp only [hexp, FullMachine.State.raise] at hnext ⊢
+    exact unwind_drain hnext
+  | builtin =>
+    simp only [hexp] at hnext ⊢
+    cases hc : runtime.callBif s.process s.currentModule modAtom funAtom args with
+    | mk out rest =>
+      rcases rest with ⟨proc, tr⟩
+      have ⟨hcD, hpid, hworld⟩ := hbif out proc tr hexp hc
+      simp only [show (drainState s pending w').currentModule = s.currentModule from rfl,
+        hcD] at hnext ⊢
+      cases out with
+      | returned val =>
+        cases mode with
+        | tail =>
+          simp only [FullMachine.returnCall, FullMachine.returnValue,
+            FullMachine.returnValues] at hnext ⊢
+          cases hs : s.stack with
+          | nil => simp [hs] at hnext
+          | cons cont rest =>
+            simp only [hs, drainState] at hnext ⊢
+            cases hw : cont.frame.regs.writeMany (cont.workerDsts.getD [cont.dst]) [val] with
+            | none => simp [hw] at hnext
+            | some regs =>
+              cases hp : TracedStep.prepend tr (TracedStep.next [] ⟨{ cont.frame with regs }, rest, proc⟩) <;>
+                simp only [hw, TracedStep.prepend, TracedStep.next.injEq] at hnext ⊢
+              obtain ⟨rfl, rfl⟩ := hnext
+              exact ⟨⟨rfl, rfl⟩, hpid, hworld⟩
+        | keep dst =>
+          simp only [FullMachine.returnCall, TracedStep.prepend, FullMachine.State.advance,
+            FullMachine.State.withRegs, drainState, TracedStep.next.injEq] at hnext ⊢
+          obtain ⟨rfl, rfl⟩ := hnext
+          exact ⟨⟨rfl, rfl⟩, hpid, hworld⟩
+        | keepMany dsts =>
+          cases dsts with
+          | nil => simp [FullMachine.returnCall, TracedStep.prepend] at hnext
+          | cons d ds =>
+            cases ds with
+            | nil =>
+              simp only [FullMachine.returnCall, TracedStep.prepend, FullMachine.State.advance,
+                FullMachine.State.withRegs, drainState, TracedStep.next.injEq] at hnext ⊢
+              obtain ⟨rfl, rfl⟩ := hnext
+              exact ⟨⟨rfl, rfl⟩, hpid, hworld⟩
+            | cons _ _ => simp [FullMachine.returnCall, TracedStep.prepend] at hnext
+      | raised exc =>
+        simp only [FullMachine.State.raise] at hnext ⊢
+        cases hu : FullMachine.unwind proc exc s.frame s.stack with
+        | next uev us =>
+          rw [hu] at hnext
+          simp only [TracedStep.prepend, TracedStep.next.injEq] at hnext
+          obtain ⟨rfl, rfl⟩ := hnext
+          obtain ⟨huD, upid, uworld⟩ := unwind_drain (pending := pending) (w' := w') hu
+          refine ⟨?_, upid.trans hpid, uworld.trans hworld⟩
+          simpa only [drainState, TracedStep.prepend] using congrArg (TracedStep.prepend tr) huD
+        | done _ _ => rw [hu] at hnext; cases hnext
+        | blocked _ _ => rw [hu] at hnext; cases hnext
+        | stuck => rw [hu] at hnext; cases hnext
+
 /-- Variant of `hdiv_of_followedCut_run` that passes `outer`'s **actual** `sSeq`/`trSeq`/`owedSeq`
 trajectory (with `outer.related` and `RelSeg`) directly to `hflushOuter`, avoiding any
 `MachEvStep` determinism assumption. -/
