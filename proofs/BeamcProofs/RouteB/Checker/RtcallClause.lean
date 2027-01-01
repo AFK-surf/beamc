@@ -656,26 +656,26 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
                             rw [← e'.2.1]
                             have hlen' : p1.steps.val = cl.pB.steps.val := by
                               unfold mach_verify.segprod.packed_export_call at hpk
-                                obtain ⟨im, -, hpk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpk
-                                by_cases hm : im ≥ (P.W g).atoms.len
-                                · rw [ite_eq_left hm] at hpk; have ep := Result.ok_injective hpk; simp at ep
-                                · rw [ite_eq_right hm] at hpk
-                                  obtain ⟨ifn, -, hpk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpk
-                                  by_cases hfn : ifn ≥ (P.W g).atoms.len
-                                  · rw [ite_eq_left hfn] at hpk; have ep := Result.ok_injective hpk; simp at ep
-                                  · rw [ite_eq_right hfn] at hpk
-                                    obtain ⟨sm, -, hpk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpk
-                                    obtain ⟨sf, -, hpk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpk
-                                    obtain ⟨dm, -, hpk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpk
-                                    obtain ⟨df, -, hpk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpk
-                                    obtain ⟨o1, -, hpk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpk
-                                    cases o1 with
-                                    | none =>
-                                      have ep := Result.ok_injective hpk; simp only [Prod.mk.injEq] at ep; rw [← ep.2.1]
-                                    | some val =>
-                                      obtain ⟨⟨ws, ar2⟩, -, hpk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpk
-                                      obtain ⟨⟨roots, ar3⟩, -, hpk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpk
-                                      have ep := Result.ok_injective hpk; simp only [Prod.mk.injEq] at ep; rw [← ep.2.1]
+                              obtain ⟨im, -, hpk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpk
+                              by_cases hm : im ≥ (P.W g).atoms.len
+                              · rw [ite_eq_left hm] at hpk; have ep := Result.ok_injective hpk; simp at ep
+                              · rw [ite_eq_right hm] at hpk
+                                obtain ⟨ifn, -, hpk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpk
+                                by_cases hfn : ifn ≥ (P.W g).atoms.len
+                                · rw [ite_eq_left hfn] at hpk; have ep := Result.ok_injective hpk; simp at ep
+                                · rw [ite_eq_right hfn] at hpk
+                                  obtain ⟨sm, -, hpk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpk
+                                  obtain ⟨sf, -, hpk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpk
+                                  obtain ⟨dm, -, hpk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpk
+                                  obtain ⟨df, -, hpk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpk
+                                  obtain ⟨o1, -, hpk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpk
+                                  cases o1 with
+                                  | none =>
+                                    have ep := Result.ok_injective hpk; simp only [Prod.mk.injEq] at ep; rw [← ep.2.1]
+                                  | some val =>
+                                    obtain ⟨⟨ws, ar2⟩, -, hpk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpk
+                                    obtain ⟨⟨roots, ar3⟩, -, hpk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpk
+                                    have ep := Result.ok_injective hpk; simp only [Prod.mk.injEq] at ep; rw [← ep.2.1]
                             exact hlen'
                         · rw [ite_eq_right hbrs] at e
                           have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; cases e'.1
