@@ -1,6 +1,9 @@
 import BeamcProofs.RouteB.Checker.StubRunCut
 import BeamcProofs.RouteB.Checker.MacroWindowCut
-import BeamcProofs.Top.CutSelHop
+import BeamcProofs.RouteB.Checker.CutDead
+import BeamcProofs.RouteB.Checker.NoTrapRun
+import BeamcProofs.RouteB.Checker.WalkPos
+import BeamcProofs.RouteB.Checker.HeapRun
 
 /-!
 # `RunFactsRel` of the followed CUT whole program (`Wall 1 A2`)
@@ -36,12 +39,36 @@ open BeamcProofs.SsaSym (Sigs)
 open BeamcProofs.SsaSym.W (Reads)
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv BeamcProofs.Sim.MachRel
-open BeamcProofs.Top BeamcProofs.Top.CutSelHop
+open BeamcProofs.Top
 
 variable {World : Type} {P : WProg World} {mabi : MachEv.Abi}
   {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
   {s0 : MachEv.State World} {σ0 : FullMachine.State World}
   {row : MachEv.AbiRow} {sigs : Sigs}
+
+private theorem stubOp_not_trap' {p : mach_verify.segprod.Prod} {op : beamc_core.mach.MachOp}
+    (h : BeamcProofs.CertCheck.SegprodGcStubTrack.StubOp p op) : op ≠ .Trap := by
+  rintro rfl
+  rcases h with ⟨_, h⟩ | ⟨_, _, h⟩ | h
+  · rcases h with ⟨_, h⟩ | ⟨_, _, h, -⟩ | ⟨_, _, h, -⟩ | ⟨_, _, h, -⟩ <;> cases h
+  · rcases h with ⟨_, h, -⟩ | ⟨⟨_, h⟩, -⟩ <;> cases h
+  · rcases h with ⟨_, h⟩ | ⟨_, _, h, -⟩ | ⟨_, h⟩ <;> cases h
+
+private theorem noTrap_stub' (S0 : ProgStat P mabi row sigs) (τ : Traj (edgeW P mabi) s0)
+    (falls : ∀ i sb, InLen τ.len (i + 1) → AtStub P (τ.st i) sb →
+      GoesOnAt (P.W (τ.st i).func).mf.ops.val (τ.st i).m.pc sb.back) {j : Nat} (hin : InLen τ.len j)
+    (h : InStub P τ.st j) : BeamcProofs.RouteB.Checker.NoTrapRun.NoTrap P (τ.st j) := by
+  obtain ⟨_, _, _, htbl⟩ := S0.tbl
+  obtain ⟨i, sb, h⟩ := h
+  have F : ∀ k, k < j → BeamcProofs.RouteB.Checker.MacroStub.FallsAt P τ.st k :=
+    fun k hk sb' hat' _ => falls k sb' (hin.le (Nat.succ_le_of_lt hk)) hat'
+  have hij : i < j := h.1
+  have out := BeamcProofs.RouteB.Checker.MacroStub.branch_outside htbl S0.prod.ops (stubsOf_prog S0) i
+    (hin.le (Nat.le_of_lt hij)) (fun k hk => F k (Nat.lt_trans hk hij)) sb h.2.1
+  obtain ⟨op, ho, hso⟩ := BeamcProofs.RouteB.Checker.MacroStub.inside_op htbl S0.prod.ops (stubsOf_prog S0)
+    hin h out (F i hij)
+  intro ht
+  exact stubOp_not_trap' hso (Option.some.inj (ho.symm.trans ht))
 
 /-- **`RunFactsRel` of the followed CUT whole program at a boot state**, from the guard at the
 reachable states and relational safety `safeCut`. -/
@@ -98,7 +125,7 @@ theorem runFactsRel_followed_cut (R0 : Reads)
             hin run (owes_all_cut R0 S ulens hne hX hcert b O safeCut τ hin) m hm hb).imp_right
             fun ⟨⟨_, _, _, hj, hf, hc, hp⟩, hn⟩ =>
               ⟨BeamcProofs.RouteB.Checker.WalkPos.noTrap_of_prop hf hc hj hp, hn⟩)
-          (fun j hj hst => CutSelHop.noTrap_stub S0 τ
+          (fun j hj hst => noTrap_stub' S0 τ
             (fun i sb hi hat => falls_all_cut R0 S ulens hne hX hcert b O safeCut τ hi hat)
             (hin.le hj) hst)
           (fun j hj hw => BeamcProofs.RouteB.Checker.WalkPos.noTrap_window S0.prod (hin.le hj) hw)
