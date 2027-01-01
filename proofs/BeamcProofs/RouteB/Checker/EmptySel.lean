@@ -512,10 +512,10 @@ theorem emptyPos_empty
     · rw [hop] at h0; cases h0
     · rw [hop] at h0; cases h0
       obtain ⟨-, _, ks, _, _, hl, hk1, -, -⟩ := BeamcProofs.CertCheck.JccSteps.jcc_end cl hop
-        (by omega : cl.pB.steps.val.length ≤ n1 + 1) hb' hkb'
+        (by omega : cl.pB.steps.val.length ≤ n' + 1) hb' hkb'
       rcases hl with ⟨hn0, -, -⟩ | ⟨sb', -, -, sp0, roots0, lv0, room0, rfl⟩
       · rw [hst] at hn0; cases Result.ok_injective hn0
-      · obtain ⟨m, hm1, hkm⟩ := BeamcProofs.CertCheck.JccSteps.kind_at (by omega : cl.pB.steps.val.length ≤ n1) hb hk1
+      · obtain ⟨m, hm1, hkm⟩ := BeamcProofs.RouteB.Checker.EventTgt.kind_at (by omega : cl.pB.steps.val.length ≤ n') hb hk1
         have hm_eq : m = 1 := by omega
         subst hm_eq
         simp [hkb] at hkm
