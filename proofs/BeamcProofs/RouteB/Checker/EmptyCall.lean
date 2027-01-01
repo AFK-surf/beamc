@@ -190,7 +190,7 @@ theorem resume_pos (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (tr : P.Trac
     unfold arr at h2
     split at h2
     · rename_i hcl
-      obtain ⟨i', h', ⟨⟨_, _, hop'⟩, -⟩, -⟩ := hcl.2.2
+      obtain ⟨i', h', ⟨⟨_, _, hop', -⟩, -⟩, -⟩ := hcl.2.2
       obtain ⟨-, -, -, hd, ⟨kc, hk, hlt, -, deep⟩, hlen⟩ := ret
       have hf : (R.T.st (i' + 1)).frames.length < (R.T.st i').frames.length := by
         rw [← h', hd]; exact deep i' (by omega) (by omega)
@@ -314,12 +314,13 @@ theorem cutAt_entered {st : Nat → MachEv.State World} {i : Nat} {tr : Trace}
   rcases hop with hc | ht
   · exact (arr_enter hnb (fun h => hw h.1) (hlt hc)).symm
   · unfold arr
-    rw [if_neg, if_neg]
-    · rintro ⟨-, -, i', h, ⟨⟨_, _, ho⟩, -⟩, -⟩
+    have hna : ¬ (Cut P st (i + 1) ∧ ¬ InProp P st (i + 1) ∧ HandlerClobArr P st (i + 1)) := by
+      rintro ⟨-, -, i', h, ⟨⟨_, _, ho, -⟩, -⟩, -⟩
       obtain rfl : i' = i := by omega
       rw [ht] at ho
       cases ho
-    · rintro ⟨-, -, h | h | ⟨i', h, -, -, hf, -⟩ | ⟨i', h, -, hl⟩ | ⟨i', h, hj, -⟩⟩
+    have hnb' : ¬ (Cut P st (i + 1) ∧ ¬ InProp P st (i + 1) ∧ Arrived P st (i + 1)) := by
+      rintro ⟨-, -, h | h | ⟨i', h, -, -, hf, -⟩ | ⟨i', h, -, hl⟩ | ⟨i', h, hj, -⟩⟩
       · exact hnb h
       · exact hw h.1
       · obtain rfl : i' = i := by omega
@@ -330,5 +331,6 @@ theorem cutAt_entered {st : Nat → MachEv.State World} {i : Nat} {tr : Trace}
         obtain ⟨l', hh, -⟩ := hj
         rw [ht] at hh
         cases hh
+    rw [ite_eq_right hna, ite_eq_right hnb']
 
 end BeamcProofs.RouteB.Checker.EmptyCall
