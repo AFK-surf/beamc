@@ -1416,7 +1416,28 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                     peel_bind hmatch as i6 with hi6
                     peel_bind hmatch as o4 with ho4
                     ok_inj hmatch; rw [← hmatch.1, BeamcProofs.Ssa.push_ok _ _ _ ho4]
-                    refine ⟨ss1.val, rows ++ [ss.val], Nat.le_refl _, fun _ _ => ⟨rfl, by omega⟩,
+                    have hi2v : i2.val = idx.val := by
+                      have hcast : UScalar.hcast .I64 idx = i2 := Result.ok_injective hi2
+                      rw [← hcast, UScalar.hcast_val_eq]
+                      have hb : idx.val < 2 ^ 32 := idx.hBounds
+                      exact Int.bmod_eq_of_le (by simp [IScalarTy.numBits]) (by simp [IScalarTy.numBits]; omega)
+                    have hi3v : i3.val = 2 + idx.val := by
+                      have := IScalar.add_equiv 2#i64 i2; rw [hi3] at this; simp at this; omega
+                    have hi4v : i4.val = idx.val := by
+                      have hcast : UScalar.hcast .I64 idx = i4 := Result.ok_injective hi4
+                      rw [← hcast, UScalar.hcast_val_eq]
+                      have hb : idx.val < 2 ^ 32 := idx.hBounds
+                      exact Int.bmod_eq_of_le (by simp [IScalarTy.numBits]) (by simp [IScalarTy.numBits]; omega)
+                    have hi5v : i5.val = 8 * idx.val := by
+                      have := IScalar.mul_equiv 8#i64 i4
+                      change (8#i64.mul i4) = ok i5 at hi5; simp [hi5] at this; omega
+                    have hi6v : i6.val = 8 * idx.val + 6 := by
+                      have := IScalar.add_equiv i5 6#i64; rw [hi6] at this; simp at this; omega
+                    have hi1eq : i1 = tuple := by
+                      rcases alias_lookup_mem hi1 with rfl | hmem
+                      · rfl
+                      · rw [BeamcProofs.Ssa.deref_val, hal1e] at hmem; cases hmem
+                    refine ⟨ss1.val, rows ++ [ss.val], Nat.le_refl _, fun _ _ => ⟨rfl, by rw [hss1v]; omega⟩,
                       ?_, ?_, ?_, ?_, ?_, ?_⟩
                     · intro ss' h1 h2 hss'
                       by_cases heq : ss' = ss.val
@@ -1446,7 +1467,7 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                         refine ⟨_, by simp [ss.hBounds], b, k, sb, .TupleGet dst tuple idx, ?_, ?_,
                           by rw [List.getElem?_eq_getElem hblt, hsbget],
                           by rw [List.getElem?_eq_getElem hklt, hinsget],
-                          by refine ⟨⟨hi1, hi2, hi3, hi4, hi5, hi6⟩, rfl, rfl⟩⟩
+                          ⟨hi1eq, rfl, hi3v, rfl, hi6v⟩⟩
                         · simp only [List.filter_append, List.filter_cons, List.filter_nil, ha1, beq_self_eq_true, ↓reduceIte]
                           rw [List.getElem?_append_right (by rw [hflen])]; simp [hflen]
                         · simp only [List.getElem_append_right (le_refl _), Nat.sub_self, List.getElem_cons_zero]
@@ -1456,13 +1477,17 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                       exact hline ss' h1 (by omega) (fun hm' => hnot (List.mem_append_left _ hm'))
                   | ConsHead dst list =>
                     dsimp only at hmatch
-                    peel_bind hmatch as _ with hcast
+                    peel_bind hmatch as i1 with hi1
                     peel_bind hmatch as o4 with ho4
                     ok_inj hmatch; rw [← hmatch.1, BeamcProofs.Ssa.push_ok _ _ _ ho4]
+                    have hi1eq : i1 = list := by
+                      rcases alias_lookup_mem hi1 with rfl | hmem
+                      · rfl
+                      · rw [BeamcProofs.Ssa.deref_val, hal1e] at hmem; cases hmem
                     have hfilt_push : (o.val ++ [_]).filter (fun q => q.at == step) =
                         o.val.filter (fun q => q.at == step) ++ [_] := by
                       rw [List.filter_append]; simp [ha1]
-                    refine ⟨ss1.val, rows ++ [ss.val], Nat.le_refl _, fun _ _ => ⟨rfl, by omega⟩,
+                    refine ⟨ss1.val, rows ++ [ss.val], Nat.le_refl _, fun _ _ => ⟨rfl, by rw [hss1v]; omega⟩,
                       ?_, ?_, ?_, ?_, ?_, ?_⟩
                     · intro ss' h1 h2 hss'
                       by_cases heq : ss' = ss.val
@@ -1490,7 +1515,7 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                         subst heq'
                         refine ⟨_, by simp [ss.hBounds], b, k, sb, .ConsHead dst list, ?_, ?_,
                           by rw [List.getElem?_eq_getElem hblt, hsbget],
-                          by rw [List.getElem?_eq_getElem hklt, hinsget], by exact ⟨rfl, rfl, rfl, hcast⟩⟩
+                          by rw [List.getElem?_eq_getElem hklt, hinsget], ⟨hi1eq, rfl, rfl, rfl, rfl⟩⟩
                         · rw [hfilt_push, List.getElem?_append_right (by rw [hflen])]; simp [hflen]
                         · simp only [List.getElem_append_right (le_refl _), Nat.sub_self, List.getElem_cons_zero]
                           rw [show U32.ofNatCore ss.val ss.hBounds = ss from UScalar.eq_of_val_eq rfl]; exact hrow
@@ -1499,13 +1524,17 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                       exact hline ss' h1 (by omega) (fun hm' => hnot (List.mem_append_left _ hm'))
                   | ConsTail dst list =>
                     dsimp only at hmatch
-                    peel_bind hmatch as _ with hcast
+                    peel_bind hmatch as i1 with hi1
                     peel_bind hmatch as o4 with ho4
                     ok_inj hmatch; rw [← hmatch.1, BeamcProofs.Ssa.push_ok _ _ _ ho4]
+                    have hi1eq : i1 = list := by
+                      rcases alias_lookup_mem hi1 with rfl | hmem
+                      · rfl
+                      · rw [BeamcProofs.Ssa.deref_val, hal1e] at hmem; cases hmem
                     have hfilt_push : (o.val ++ [_]).filter (fun q => q.at == step) =
                         o.val.filter (fun q => q.at == step) ++ [_] := by
                       rw [List.filter_append]; simp [ha1]
-                    refine ⟨ss1.val, rows ++ [ss.val], Nat.le_refl _, fun _ _ => ⟨rfl, by omega⟩,
+                    refine ⟨ss1.val, rows ++ [ss.val], Nat.le_refl _, fun _ _ => ⟨rfl, by rw [hss1v]; omega⟩,
                       ?_, ?_, ?_, ?_, ?_, ?_⟩
                     · intro ss' h1 h2 hss'
                       by_cases heq : ss' = ss.val
@@ -1533,7 +1562,7 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                         subst heq'
                         refine ⟨_, by simp [ss.hBounds], b, k, sb, .ConsTail dst list, ?_, ?_,
                           by rw [List.getElem?_eq_getElem hblt, hsbget],
-                          by rw [List.getElem?_eq_getElem hklt, hinsget], by exact ⟨rfl, rfl, rfl, hcast⟩⟩
+                          by rw [List.getElem?_eq_getElem hklt, hinsget], ⟨hi1eq, rfl, rfl, rfl, rfl⟩⟩
                         · rw [hfilt_push, List.getElem?_append_right (by rw [hflen])]; simp [hflen]
                         · simp only [List.getElem_append_right (le_refl _), Nat.sub_self, List.getElem_cons_zero]
                           rw [show U32.ofNatCore ss.val ss.hBounds = ss from UScalar.eq_of_val_eq rfl]; exact hrow
@@ -1571,8 +1600,12 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                       simp at hpure),
                       hopenM, hpw, hrl, hflen, hidx, hline⟩
                 · have hm : o = o3 := by
-                    have := Result.ok_injective hmatch
-                    exact (Prod.mk.inj this).1
+                    cases ins1 <;> dsimp only at hmatch <;> first
+                      | (ok_inj hmatch; exact hmatch.1)
+                      | (peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
+                         peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
+                         peel_bind hmatch as _; ok_inj hmatch; exact hmatch.1)
+                      | (peel_bind hmatch as _; peel_bind hmatch as _; ok_inj hmatch; exact hmatch.1)
                   rw [← hm]
                   exact ⟨m, rows, by omega, fun hob _ => absurd (hkeep_inv hob).2.1 (by assumption),
                     hopenM, hpw, hrl, hflen, hidx, hline⟩
