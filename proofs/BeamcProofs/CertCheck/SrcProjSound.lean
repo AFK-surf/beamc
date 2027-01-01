@@ -319,13 +319,16 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
           refine ⟨?_, by rw [hpx_eq, hpxeq], by rw [hpx_eq]; exact hpx1, ?_, ?_, ?_, by dsimp only; omega⟩
           · rw [← hbr.1]
             split at hsm
-            · peel_bind hsm as ⟨sf1, b2⟩ with hoh
-              ok_inj hsm
+            · obtain ⟨⟨sf1, b2⟩, hoh, hsm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsm
+              replace hsm := Result.ok_injective hsm; simp only [Prod.mk.injEq] at hsm
               have hsf1 : sf1 = f := by
                 split at hoh
-                · ok_inj hoh; exact hoh.1
-                · peel_bind hoh as _; peel_bind hoh as _; peel_bind hoh as _; peel_bind hoh as _
-                  ok_inj hoh; exact hoh.1
+                · replace hoh := Result.ok_injective hoh; simp only [Prod.mk.injEq] at hoh; exact hoh.1
+                · obtain ⟨_, _, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
+                  obtain ⟨_, _, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
+                  obtain ⟨_, _, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
+                  obtain ⟨_, _, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
+                  replace hoh := Result.ok_injective hoh; simp only [Prod.mk.injEq] at hoh; exact hoh.1
               exact hsm.1.symm.trans hsf1
             · split at hsm
               · ok_inj hsm; exact hsm.1.symm
@@ -336,8 +339,9 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
                 replace hsm := Result.ok_injective hsm; simp only [Prod.mk.injEq] at hsm; exact hsm.1.symm
           · dsimp only; rw [← hbr.2.2.1]
             split at hsm
-            · peel_bind hsm as ⟨sf1, b2⟩ with hoh
-              ok_inj hsm; rw [← hsm.2.2.1]; exact hal1
+            · obtain ⟨⟨sf1, b2⟩, hoh, hsm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsm
+              replace hsm := Result.ok_injective hsm; simp only [Prod.mk.injEq] at hsm
+              rw [← hsm.2.2.1]; exact hal1
             · split at hsm
               · ok_inj hsm; rw [← hsm.2.2.1]; rfl
               · peel_bind hsm as _; peel_bind hsm as _; peel_bind hsm as mp
@@ -348,8 +352,9 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
                 split at hbp <;> (ok_inj hbp; rw [← hbp.1]; first | rfl | exact hal1)
           · dsimp only; rw [← hbr.2.1]
             split at hsm
-            · peel_bind hsm as ⟨sf1, b2⟩ with hoh
-              ok_inj hsm; rw [← hsm.2.1]; exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho
+            · obtain ⟨⟨sf1, b2⟩, hoh, hsm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsm
+              replace hsm := Result.ok_injective hsm; simp only [Prod.mk.injEq] at hsm
+              rw [← hsm.2.1]; exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho
             · split at hsm
               · ok_inj hsm; rw [← hsm.2.1]; exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho
               rename_i hnf
@@ -833,13 +838,16 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
           refine ⟨?_, by rw [hpx_eq, hpxeq], by rw [hpx_eq]; exact hpx1, ?_, by dsimp only; omega, ?_⟩
           · rw [← hbr.1]
             split at hsm
-            · peel_bind hsm as ⟨sf1, b2⟩ with hoh
-              ok_inj hsm
+            · obtain ⟨⟨sf1, b2⟩, hoh, hsm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsm
+              replace hsm := Result.ok_injective hsm; simp only [Prod.mk.injEq] at hsm
               have hsf1 : sf1 = f := by
                 split at hoh
-                · ok_inj hoh; exact hoh.1
-                · peel_bind hoh as _; peel_bind hoh as _; peel_bind hoh as _; peel_bind hoh as _
-                  ok_inj hoh; exact hoh.1
+                · replace hoh := Result.ok_injective hoh; simp only [Prod.mk.injEq] at hoh; exact hoh.1
+                · obtain ⟨_, _, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
+                  obtain ⟨_, _, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
+                  obtain ⟨_, _, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
+                  obtain ⟨_, _, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
+                  replace hoh := Result.ok_injective hoh; simp only [Prod.mk.injEq] at hoh; exact hoh.1
               exact hsm.1.symm.trans hsf1
             · split at hsm
               · ok_inj hsm; exact hsm.1.symm
@@ -850,8 +858,9 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                 replace hsm := Result.ok_injective hsm; simp only [Prod.mk.injEq] at hsm; exact hsm.1.symm
           · dsimp only; rw [← hbr.2.2.1]
             split at hsm
-            · peel_bind hsm as ⟨sf1, b2⟩ with hoh
-              ok_inj hsm; rw [← hsm.2.2.1]; exact hal1
+            · obtain ⟨⟨sf1, b2⟩, hoh, hsm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsm
+              replace hsm := Result.ok_injective hsm; simp only [Prod.mk.injEq] at hsm
+              rw [← hsm.2.2.1]; exact hal1
             · split at hsm
               · ok_inj hsm; rw [← hsm.2.2.1]; rfl
               · peel_bind hsm as _; peel_bind hsm as _; peel_bind hsm as mp
@@ -863,14 +872,9 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
           · dsimp only; rw [← hbr.2.1, ← hbr.2.2.2.1]
             split at hsm
             · rename_i hoh1_t
-              peel_bind hsm as ⟨sf1, b2⟩ with hoh
-              ok_inj hsm; rw [← hsm.2.1, ← hsm.2.2.2]
-              have hb2_op : b2 = true → op1 = true := by
-                intro hb2
-                split at hoh
-                · ok_inj hoh; cases hoh.2 ▸ hb2
-                · peel_bind hoh as _; peel_bind hoh as _; peel_bind hoh as _; peel_bind hoh as _
-                  split at hoh <;> (ok_inj hoh; first | (cases hoh.2 ▸ hb2) | exact hoh.2.symm.trans hb2)
+              obtain ⟨⟨sf1, b2⟩, hoh, hsm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsm
+              replace hsm := Result.ok_injective hsm; simp only [Prod.mk.injEq] at hsm
+              rw [← hsm.2.1, ← hsm.2.2.2]
               exact ⟨m, rows, by omega, (fun _ ha => absurd ha (hoh1_ne hoh1_t)), hopenM, hnpM, hpw, hrl, hflen, hidx, hline⟩
             · split at hsm
               · ok_inj hsm; rw [← hsm.2.1, ← hsm.2.2.2]
@@ -1339,19 +1343,27 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
           obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hbr_e
           split at hbr_in
           · rename_i hoh_t
-            peel_bind hbr_in as ⟨sf1, b2⟩ with hoh
-            ok_inj hbr_in; obtain ⟨rfl, rfl, rfl, rfl⟩ := hbr_in
+            obtain ⟨⟨sf1, b2⟩, hoh, hbr_in⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr_in
+            replace hbr_in := Result.ok_injective hbr_in; simp only [Prod.mk.injEq] at hbr_in
+            obtain ⟨rfl, rfl, rfl, rfl⟩ := hbr_in
             have hsf1 : sf1 = f := by
               split at hoh
-              · ok_inj hoh; exact hoh.1
-              · peel_bind hoh as _; peel_bind hoh as _; peel_bind hoh as _; peel_bind hoh as _
-                ok_inj hoh; exact hoh.1
+              · replace hoh := Result.ok_injective hoh; simp only [Prod.mk.injEq] at hoh; exact hoh.1
+              · obtain ⟨_, _, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
+                obtain ⟨_, _, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
+                obtain ⟨_, _, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
+                obtain ⟨_, _, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
+                replace hoh := Result.ok_injective hoh; simp only [Prod.mk.injEq] at hoh; exact hoh.1
             have hb2_op : b2 = true → op1 = true := by
               intro hb2
               split at hoh
-              · ok_inj hoh; cases hoh.2 ▸ hb2
-              · peel_bind hoh as _; peel_bind hoh as _; peel_bind hoh as _; peel_bind hoh as _
-                split at hoh <;> (ok_inj hoh; first | (cases hoh.2 ▸ hb2) | exact hoh.2.symm.trans hb2)
+              · replace hoh := Result.ok_injective hoh; simp only [Prod.mk.injEq] at hoh; cases hoh.2 ▸ hb2
+              · obtain ⟨_, _, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
+                obtain ⟨_, _, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
+                obtain ⟨_, _, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
+                obtain ⟨b4, hb4, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
+                replace hoh := Result.ok_injective hoh; simp only [Prod.mk.injEq] at hoh
+                split at hb4 <;> (replace hb4 := Result.ok_injective hb4; first | (cases hoh.2 ▸ hb4 ▸ hb2) | (rw [← hoh.2, ← hb4] at hb2; exact hb2))
             refine ⟨hsf1, hv4_eq, hle_n, ?_, ?_, ?_⟩
             · intro hle1
               dsimp only at hle1 ⊢
