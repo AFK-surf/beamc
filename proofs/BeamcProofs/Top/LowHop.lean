@@ -58,4 +58,24 @@ theorem lowHop_generic_sync {World : Type}
     StageResumableSync runtime commutes drainPrefix external funIndex p (loweredProgram p low) :=
   Sim.SsaToMach.LowerRtProgram.DomainShape.lowHop_certified_ext_sync runtime cert run before outside ids
 
+/-- **`lowHop` preserving explicit `SyncStep` and `AtSyncChainOf ErasableCheck`** (`Wall 1 A2`). -/
+theorem lowHop_generic_syncAt {World : Type}
+    (runtime : Runtime World)
+    {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {p : ssa.SsaProgram} {target : Target}
+    {mode : U64} {low : lower_rt.LowProgram} (cert : mode &&& build_mode.CERTIFIED ≠ 0#u64)
+    (run : lower_rt.lower_program_mode p target mode = ok (.Ok low))
+    {external : Exports} {funIndex : Option Opt.Extracted.CoreToFullSsa.FunIndexTable}
+    {source : FullSsa.Program}
+    (before : programExt p external funIndex = some source)
+    (outside : ∀ f ∈ p.functions.val,
+      Sim.SsaToMach.LowerRtReductionLink.ExternalOutside external f.mod_atom.val)
+    (ids : BeamcProofs.Opt.FullPassSound.Gvn.FunctionIds p) :
+    StageResumableSyncAt runtime commutes drainPrefix
+      (fun P x => AtSyncChainOf Sim.SsaToMach.LowerRtReductionTrace.ErasableCheck P
+        x.currentModule x.frame.point.pc)
+      external funIndex p (loweredProgram p low) :=
+  Sim.SsaToMach.LowerRtProgram.DomainShape.lowHop_certified_ext_syncAt runtime cert run before outside ids
+
 end BeamcProofs.Top

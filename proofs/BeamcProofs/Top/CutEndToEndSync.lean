@@ -1071,4 +1071,156 @@ theorem atSyncChain_compact_fwd_bwd
   rw [code, hpc, hmod] at h1
   exact atSyncChain_compact_bwd sourceSafe h1
 
+/-- Bridge between `Top.AtSyncChainOf ErasableCheck` (used by `lowHop_generic_syncAt`) and
+`CutEndToEndSync.AtSyncChain`. -/
+theorem atSyncChain_of_atSyncChainOf {code : FullSsa.Program} {m pc : Nat}
+    (h : AtSyncChainOf Sim.SsaToMach.LowerRtReductionTrace.ErasableCheck code m pc) :
+    AtSyncChain code m pc := by
+  induction h with
+  | @call pc blk hblk hc =>
+    refine .call ?_
+    rw [isSyncCallSite]
+    dsimp only [FullMachine.State.currentModule]
+    rw [hblk]
+    cases blk with
+    | prim p => cases p with | mk op _ _ _ => cases op <;> exact hc
+    | control c => cases c <;> exact hc
+    | ext e => cases e <;> exact hc
+  | @check pc blk hblk her _ ih =>
+    exact .check hblk her ih
+
+/-- Bridge from `CutEndToEndSync.AtSyncChain` to `Top.AtSyncChainOf ErasableCheck`. -/
+theorem atSyncChainOf_of_atSyncChain {code : FullSsa.Program} {m pc : Nat}
+    (h : AtSyncChain code m pc) :
+    AtSyncChainOf Sim.SsaToMach.LowerRtReductionTrace.ErasableCheck code m pc := by
+  induction h with
+  | @call pc hcall =>
+    rw [isSyncCallSite] at hcall
+    cases hblk : (code.blocks m)[pc]? with
+    | none => rw [hblk] at hcall; exact absurd hcall id
+    | some blk =>
+      rw [hblk] at hcall
+      refine .call hblk ?_
+      cases blk with
+      | prim p => cases p with | mk op _ _ _ => cases op <;> exact hcall
+      | control c => cases c <;> exact hcall
+      | ext e => cases e <;> exact hcall
+  | @check pc blk hblk her _ ih =>
+    exact .check hblk her ih
+
+/-- `isSyncCallSite` transfers unconditionally across `lowHop_generic_syncAt`'s simulation
+relation into `AtSyncChain` on `input`. -/
+theorem atSyncChain_of_lowHop_sync
+    {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {lowered input : FullSsa.Program} {lowStart inStart : FullMachine.State World}
+    {low : ResumableHopSync runtime commutes drainPrefix
+      (FullSsa.step runtime lowered) (FullSsa.step runtime input) lowStart inStart}
+    (pres : ∀ {u v}, low.hop.sim.related u v →
+      AtSyncChainOf Sim.SsaToMach.LowerRtReductionTrace.ErasableCheck lowered u.currentModule u.frame.point.pc →
+      AtSyncChainOf Sim.SsaToMach.LowerRtReductionTrace.ErasableCheck input v.currentModule v.frame.point.pc)
+    {u v : FullMachine.State World}
+    (rel : low.hop.sim.related u v)
+    (hs : isSyncCallSite lowered u) :
+    AtSyncChain input v.currentModule v.frame.point.pc :=
+  atSyncChain_of_atSyncChainOf (pres rel (atSyncChainOf_of_atSyncChain (atSyncChain_of_isSyncCallSite hs)))
+
+/-- **End-to-end `hcsLow` closed**: `isSyncCallSite` in `lowered` transfers through
+`lowHop_generic_syncAt` + `LiftProjectStep.projectHopSync` and strictly rules out `WaitPair`. -/
+theorem not_waitPair_of_lowHop_and_project
+    {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program}
+    {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {lowered input : FullSsa.Program} {lowStart inStart : FullMachine.State World}
+    {low : ResumableHopSync runtime commutes drainPrefix
+      (FullSsa.step runtime lowered) (FullSsa.step runtime input) lowStart inStart}
+    (pres : ∀ {u v}, low.hop.sim.related u v →
+      AtSyncChainOf Sim.SsaToMach.LowerRtReductionTrace.ErasableCheck lowered u.currentModule u.frame.point.pc →
+      AtSyncChainOf Sim.SsaToMach.LowerRtReductionTrace.ErasableCheck input v.currentModule v.frame.point.pc)
+    {u v r s : FullMachine.State World}
+    (relLow : low.hop.sim.related u v)
+    (hs : isSyncCallSite lowered u)
+    (hpt : v.currentModule = r.currentModule ∧ v.frame.point.pc = r.frame.point.pc)
+    (heq : LiftVertical.project program = input)
+    (wp : LiftReceiveWait.WaitPair runtime source program core s r) : False := by
+  have hc := atSyncChain_of_lowHop_sync pres relLow hs
+  rw [← heq, hpt.1, hpt.2] at hc
+  exact not_waitPair_of_atSyncChain_project hc wp
+
+/-- `runEvents ev n` equals `Opt.FullPassSound.accumulated ev n`. -/
+theorem runEvents_eq_accumulated (ev : Nat → Trace) (n : Nat) :
+    runEvents ev n = Opt.FullPassSound.accumulated ev n := by
+  induction n with
+  | zero => simp [runEvents, Opt.FullPassSound.accumulated]
+  | succ n ih =>
+    simp [runEvents, List.range_succ, List.flatMap_append, Opt.FullPassSound.accumulated] at ih ⊢
+    exact ih
+
+/-- Unstrip a `NativeInfiniteRun` and lift it through `outer : FirstHopI` into a `RelInfiniteRun`
+of `MachEvStep`, reusing `SyncRefines.flatten_relSegs`. -/
+theorem lift_nativeInfiniteRun_to_machEv
+    {M S : Type} {e1 : M → Trace → M → Prop} {f1 : M → Trace → Final → Prop}
+    {e2 : S → Trace → S → Prop} {f2 : S → Trace → Final → Prop}
+    {guard : S → Prop} (sim : RankedSimulationRel e1 f1 e2 f2 guard)
+    {m0 : M} {s0 : S} (rel0 : sim.related m0 s0 [])
+    (hg : ∀ {n tr s}, RelSeg e2 s0 n tr s → guard s)
+    {states : Nat → M} {events : Nat → Trace}
+    (run : NativeInfiniteRun e1 m0 states events) :
+    ∃ (mSeq : Nat → M) (sSeq : Nat → S) (kSeq : Nat → Nat) (trSeq : Nat → Trace)
+      (owedSeq : Nat → Trace),
+      sSeq 0 = s0 ∧ owedSeq 0 = [] ∧
+      (∀ i, RelSeg e2 (sSeq i) (kSeq i) (trSeq i) (sSeq (i + 1))) ∧
+      (∀ i, sim.related (states i) (sSeq i) (owedSeq i)) ∧
+      (∀ i, eraseInternalEvents (owedSeq i ++ events i) =
+        eraseInternalEvents (trSeq i ++ owedSeq (i + 1))) ∧
+      (∀ i, ∃ t, 0 < kSeq (i + t)) := by
+  classical
+  have h0 : states 0 = m0 := run.1
+  let St := Σ (i : Nat) (s : S) (owed : Trace),
+    PLift (sim.related (states i) s owed ∧ ∃ n acc, RelSeg e2 s0 n acc s)
+  let step : ∀ (st : St), Σ (k : Nat) (tr : Trace) (st' : St),
+      PLift (RelSeg e2 st.2.1 k tr st'.2.1 ∧
+        eraseInternalEvents (st.2.2.1 ++ events st.1) = eraseInternalEvents (tr ++ st'.2.2.1) ∧
+        (k = 0 → sim.lt (sim.rank (states st'.1) st'.2.1 st'.2.2.1)
+          (sim.rank (states st.1) st.2.1 st.2.2.1))) := by
+    intro ⟨i, s, owed, ⟨hrel, n, acc, hreach⟩⟩
+    have hstep := run.2 i
+    have hex := sim.continuing hrel (hg hreach) hstep
+    let k := Classical.choose hex
+    have h1 := Classical.choose_spec hex
+    let tr := Classical.choose h1
+    have h2 := Classical.choose_spec h1
+    let s' := Classical.choose h2
+    have h3 := Classical.choose_spec h2
+    let owed' := Classical.choose h3
+    have hs := Classical.choose_spec h3
+    exact ⟨k, tr, ⟨i + 1, s', owed', ⟨hs.2.1, n + k, acc ++ tr, hreach.append hs.1⟩⟩,
+      ⟨hs.1, hs.2.2.1, hs.2.2.2⟩⟩
+  let seq : Nat → St := Nat.rec
+    ⟨0, s0, [], ⟨h0 ▸ rel0, 0, [], .nil s0⟩⟩
+    (fun _ cur => (step cur).2.2.1)
+  have idx_eq : ∀ i, (seq i).1 = i := by
+    intro i; induction i with | zero => rfl | succ i ih => dsimp [seq, step]; rw [ih]
+  have progress : ∀ i, ∃ t, 0 < (step (seq (i + t))).1 := by
+    intro i
+    by_contra hall
+    push_neg at hall
+    have hzero : ∀ t, (step (seq (i + t))).1 = 0 := fun t => Nat.eq_zero_of_le_zero (hall t)
+    have hdesc : ∀ t, sim.lt
+        (sim.rank (states (seq (i + (t + 1))).1) (seq (i + (t + 1))).2.1 (seq (i + (t + 1))).2.2.1)
+        (sim.rank (states (seq (i + t)).1) (seq (i + t)).2.1 (seq (i + t)).2.2.1) := by
+      intro t
+      have := (step (seq (i + t))).2.2.2.down.2.2 (hzero t)
+      simpa only [seq, Nat.add_assoc] using this
+    exact (WellFounded.not_infinite_descending sim.wf) ⟨_, hdesc⟩
+  refine ⟨states, fun i => (seq i).2.1, fun i => (step (seq i)).1, fun i => (step (seq i)).2.1,
+    fun i => (seq i).2.2.1, rfl, rfl,
+    fun i => (step (seq i)).2.2.2.down.1,
+    fun i => by rw [← idx_eq i]; exact (seq i).2.2.2.down.1,
+    fun i => by
+      have := (step (seq i)).2.2.2.down.2.1
+      rwa [idx_eq i] at this,
+    progress⟩
+
 end BeamcProofs.Top.CutEndToEndSync
