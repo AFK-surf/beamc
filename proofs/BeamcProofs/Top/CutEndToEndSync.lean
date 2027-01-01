@@ -3413,10 +3413,20 @@ theorem hflushOuter_of_owed_nil
       eraseInternalEvents (Opt.FullPassSound.accumulated (fun j => trSeq (n + j)) d) :=
   fun n => ⟨0, by rw [howedNil (hrel n)]; exact ⟨_, rfl⟩⟩
 
+/-- Every pair related by a `BlockCover` whose `Block` forces `owed = []` carries `owed = []`. -/
+theorem blockCover_owed_nil {T M : Type} {edge : T → Trace → T → Prop}
+    {ends : T → Trace → Final → Prop} {halt : T → Prop}
+    {midEdge : M → Trace → M → Prop} {midEnds : M → Trace → Final → Prop}
+    {stuck : T → M → Prop} {guard : M → Prop}
+    (cover : BlockCover edge ends halt midEdge midEnds stuck guard)
+    (hblock : ∀ {t m owed}, cover.Block t m owed → owed = [])
+    {t : T} {m : M} {owed : Trace} (h : cover.Related t m owed) : owed = [] :=
+  hblock h.1.choose_spec.1
+
 /-- Every pair related by `x86Cover` (`x86FirstHop` / `x86FirstHopNative`) carries `owed = []`. -/
-theorem x86FirstHop_owed_nil {W : Type} {code : List Std.U8} {relocs : List X86.Reloc}
-    {dataAddr : String → Option (BitVec 64)} {abi : EventABI X86.X86St W}
-    {runtime : Runtime W} {reds : RedsBackend X86.X86St} {costs : Nat → Option Nat}
+theorem x86FirstHop_owed_nil {W : Type} {code : List Std.U8} {relocs : List Reloc}
+    {dataAddr : String → Option (BitVec 64)} {abi : EventABI X86St W}
+    {runtime : Runtime W} {reds : RedsBackend X86St} {costs : Nat → Option Nat}
     {mabi : MachEv.Abi} {prog : MachEv.Prog} {tbl : MachEv.AbiTable W} {ret : Nat}
     {dep : Nat → Nat → Bool} {start : Nat → Nat → Bool}
     {inv : MachEv.State W → Prop}
@@ -3426,10 +3436,10 @@ theorem x86FirstHop_owed_nil {W : Type} {code : List Std.U8} {relocs : List X86.
     {quiet : CodeQuietX86 code abi} {land : ReturnLandingX86 code abi mabi prog ret}
     {landOk : ∀ {ms : MachEv.State W}, C ms → OffInMemX86 prog ms ∧ MachEv.BinsInMem ms}
     {pcOf : ∀ s, reds.pc s = s.pc} {noSite : costs ret = none}
-    {trapNoSite : ∀ p, X86.X86BytesAt code p [15#u8, 11#u8] → costs p = none}
-    {t : EventState X86.X86St W} {m : MachEv.State W} {owed : Trace}
+    {trapNoSite : ∀ p, X86BytesAt code p [15#u8, 11#u8] → costs p = none}
+    {t : EventState X86St W} {m : MachEv.State W} {owed : Trace}
     (h : (x86Cover inv closed running quiet land landOk pcOf noSite trapNoSite).Related t m owed) :
     owed = [] :=
-  h.1.choose_spec.1.1.1
+  blockCover_owed_nil _ (fun hb => hb.1.1) h
 
 end BeamcProofs.Top.CutEndToEndSync
