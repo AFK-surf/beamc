@@ -87,11 +87,11 @@ theorem reg_bound_holds {st : MState} {r v : U32} (h : certcheck_mach.reg_bound 
 abbrev slotB (ar : Arena) (st : MState) (addr : U32) (x : Usize × U32 × Bool) :=
   certcheck_mach.slot_bound_loop.body ar st.regs st.flags st.mem st.epoch st.epoch_regs st.stack_lo
     st.stack_hi st.terms st.unboxed st.raw st.tags st.sizes st.heap_reg st.heap0 st.room st.csr_homes
-    st.mem_facts st.moved st.past st.ctx_slots addr x.1 x.2.1 x.2.2
+    st.mem_facts st.moved st.past st.ctx_slots st.ctx_rem_bounds addr x.1 x.2.1 x.2.2
 abbrev readB (ar : Arena) (st : MState) (addr : U32) (x : Usize × U32 × Bool) :=
   certcheck_mach.mem_read_loop.body ar st.regs st.flags st.mem st.epoch st.epoch_regs st.stack_lo
     st.stack_hi st.terms st.unboxed st.raw st.tags st.sizes st.heap_reg st.heap0 st.room st.csr_homes
-    st.mem_facts st.moved st.past st.ctx_slots addr 8#u8 x.1 x.2.1 x.2.2
+    st.mem_facts st.moved st.past st.ctx_slots st.ctx_rem_bounds addr 8#u8 x.1 x.2.1 x.2.2
 
 /-- A turn that goes on is the same whatever the loop returns at its end. -/
 theorem cont_leaf {β γ : Type} {y x' : Usize × U32 × Bool}
@@ -228,7 +228,7 @@ theorem slot_bound_read {ar : Arena} {st : MState} {addr v : U32}
     (h : certcheck_mach.slot_bound ar st addr = ok v) :
     ∃ d, certcheck_mach.mem_read_loop ar st.regs st.flags st.mem st.epoch st.epoch_regs st.stack_lo
       st.stack_hi st.terms st.unboxed st.raw st.tags st.sizes st.heap_reg st.heap0 st.room st.csr_homes
-      st.mem_facts st.moved st.past st.ctx_slots addr 8#u8 (alloc.vec.Vec.len st.mem) ssa_sym.sym.NONE false = ok (v, d) := by
+      st.mem_facts st.moved st.past st.ctx_slots st.ctx_rem_bounds addr 8#u8 (alloc.vec.Vec.len st.mem) ssa_sym.sym.NONE false = ok (v, d) := by
   unfold certcheck_mach.slot_bound certcheck_mach.slot_bound_loop at h
   unfold certcheck_mach.mem_read_loop
   refine BeamcProofs.Opt.Escape.loop_success (slotB ar st addr)

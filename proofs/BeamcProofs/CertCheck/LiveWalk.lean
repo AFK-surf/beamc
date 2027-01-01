@@ -570,6 +570,51 @@ theorem branchFacts_tags {ar ar' : Arena} {st st' : MState} {c : U32} {taken : B
       (∀ t ∈ st'.terms.val, t ∈ st.terms.val ∨ Reaches (wArena ar) c.val t.val) ∧
       ∀ e ∈ st'.tags.val, e ∈ st.tags.val ∨ Reaches (wArena ar) c.val e.1.val :=
     fun e => fin st.tags st.sizes st.terms (fun e he => .inl he) (fun t ht => .inl ht) e
+  have trivCrb : ∀ crb, (ok (ar, { st with ctx_rem_bounds := crb }) : Result (Arena × MState)) = ok (ar', st') →
+      ar' = ar ∧ st'.regs = st.regs ∧ st'.flags = st.flags ∧ st'.mem = st.mem ∧
+      st'.epoch_regs = st.epoch_regs ∧
+      (∀ t ∈ st'.terms.val, t ∈ st.terms.val ∨ Reaches (wArena ar) c.val t.val) ∧
+      ∀ e ∈ st'.tags.val, e ∈ st.tags.val ∨ Reaches (wArena ar) c.val e.1.val := by
+    intro crb e
+    have e := Result.ok_injective e
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl⟩ := e
+    exact ⟨rfl, rfl, rfl, rfl, rfl, fun t ht => .inl ht, fun e he => .inl he⟩
+  have ugeLoad : ∀ {a e : U32} {size_off : I64} {k : U64},
+      (do
+        let (b, off) ← certcheck_mach.base_off ar a
+        if e = st.epoch then
+          if off = size_off then
+            let s := alloc.vec.Vec.deref st.ctx_slots
+            let b1 ← certcheck_mach.contains s b
+            if b1 then
+              let b2 ← certcheck_mach.mem_unmodified_base_off ar st b size_off 8#u8
+              if b2 then
+                let v ← alloc.vec.Vec.push st.ctx_rem_bounds (b, st.epoch, k)
+                ok (ar, { st with ctx_rem_bounds := v })
+              else ok (ar, st)
+            else ok (ar, st)
+          else ok (ar, st)
+        else ok (ar, st)) = ok (ar', st') →
+      ar' = ar ∧ st'.regs = st.regs ∧ st'.flags = st.flags ∧ st'.mem = st.mem ∧
+      st'.epoch_regs = st.epoch_regs ∧
+      (∀ t ∈ st'.terms.val, t ∈ st.terms.val ∨ Reaches (wArena ar) c.val t.val) ∧
+      ∀ e ∈ st'.tags.val, e ∈ st.tags.val ∨ Reaches (wArena ar) c.val e.1.val := by
+    intro a e size_off k hu
+    obtain ⟨⟨b, off⟩, -, hu⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hu
+    split at hu
+    · change (if off = size_off then _ else _) = ok (ar', st') at hu
+      split at hu
+      · obtain ⟨b1, -, hu⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hu
+        split at hu
+        · obtain ⟨b2, -, hu⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hu
+          split at hu
+          · obtain ⟨v, -, hu⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hu
+            exact trivCrb v hu
+          · exact triv hu
+        · exact triv hu
+      · exact triv hu
+    · exact triv hu
   unfold certcheck_mach.branch_facts at h
   obtain ⟨n, hn, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   have hn' := BeamcProofs.CertCheck.ArenaFacts.get_ok hn
@@ -577,12 +622,47 @@ theorem branchFacts_tags {ar ar' : Arena} {st st' : MState} {c : U32} {taken : B
   case SetCC cc p q =>
     obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨eq, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨uge, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     cases eq
-    · simp only [Bool.false_eq_true, ↓reduceIte] at h; exact triv h
+    · simp only [Bool.false_eq_true, ↓reduceIte] at h
+      cases uge
+      · simp only [Bool.false_eq_true, ↓reduceIte] at h; exact triv h
+      · simp only [↓reduceIte] at h
+        obtain ⟨n1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        cases n1
+        case Imm k =>
+          dsimp only at h
+          obtain ⟨flag, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          obtain ⟨i2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          obtain ⟨i3, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          obtain ⟨size_off, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          split at h
+          · obtain ⟨n2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+            cases n2
+            case Load a e => exact ugeLoad h
+            all_goals exact triv h
+          · exact triv h
+        all_goals exact triv h
     simp only [↓reduceIte] at h
     obtain ⟨n1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     cases n1
     case Imm k =>
+      cases uge
+      case true =>
+        simp only [↓reduceIte] at h
+        obtain ⟨flag, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨i2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨i3, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨size_off, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        split at h
+        · obtain ⟨n2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          cases n2
+          case Load a e => exact ugeLoad h
+          all_goals exact triv h
+        · exact triv h
+      case false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
       obtain ⟨n2, hn2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       have hn2' := BeamcProofs.CertCheck.ArenaFacts.get_ok hn2
       cases n2

@@ -218,6 +218,10 @@ pub struct MState {
     /// `RG_ALLOC` when a `HDR_SUB_BIN` with `MATCH_CTX_FLAG` (bit 62) set is written, carried
     /// across GC only for live-root cursor words (Option 3 red lines 2–4).
     pub ctx_slots: Vec<u32>,
+    /// Dominating unsigned lower bounds `(ctx, epoch, min_rem)` established in `branch_facts`
+    /// from `Load(ctx + SUB_BIN_SIZE, epoch) >= min_rem` (`min_rem < MATCH_CTX_FLAG`). Cleared on
+    /// `new_epoch` and `gc_filter_facts` so stale bounds never leak across epochs.
+    pub ctx_rem_bounds: Vec<(u32, u32, u64)>,
 }
 
 /// The end of an epoch a collection closed: its writes, the heap-top register's node, and its
@@ -255,6 +259,7 @@ impl MState {
             moved: Vec::new(),
             past: Vec::new(),
             ctx_slots: Vec::new(),
+            ctx_rem_bounds: Vec::new(),
         }
     }
 }
@@ -610,13 +615,31 @@ fn branch_facts(ar: &mut Arena, st: &mut MState, c: u32, taken: bool) {
     };
     use crate::ssa_sym::sym::cond_code;
     let eq = (cc == cond_code(crate::mach::Cond::Eq) && taken) || (cc == cond_code(crate::mach::Cond::Ne) && !taken);
-    if !eq {
+    let uge = (cc == cond_code(crate::mach::Cond::Uge) && taken) || (cc == cond_code(crate::mach::Cond::Ult) && !taken);
+    if !eq && !uge {
         return;
     }
     let k = match ar.get(q) {
         Node::Imm(k) => k,
         _ => return,
     };
+    if uge {
+        let flag = crate::abi_names::term_layout::MATCH_CTX_FLAG;
+        let size_off = crate::abi_names::term_layout::SUB_BIN_SIZE as i64 * 8 - 2;
+        if k < flag {
+            if let Node::Load(a, e) = ar.get(p) {
+                let (b, off) = base_off(ar, a);
+                if e == st.epoch
+                    && off == size_off
+                    && contains(&st.ctx_slots, b)
+                    && mem_unmodified_base_off(ar, st, b, size_off, 8)
+                {
+                    st.ctx_rem_bounds.push((b, st.epoch, k));
+                }
+            }
+        }
+        return;
+    }
     match ar.get(p) {
         Node::And(x, y) => {
             // Operands in either order (the arena orders commutative operands by id).
@@ -1869,9 +1892,86 @@ fn cursor_pos_ok(ar: &Arena, v: u32) -> bool {
     }
 }
 
+/// Whether no write in the current epoch (`st.mem[st.mem_facts..]`) overlaps or may alias
+/// `[target_b + target_off, target_b + target_off + width)`. Writes to `RG_STACK` or `RG_CTX`
+/// are disjoint from heap `MatchCtx` cursors; any other base is conservatively treated as a
+/// potential alias.
+fn mem_unmodified_base_off(ar: &Arena, st: &MState, target_b: u32, target_off: i64, width: u8) -> bool {
+    let mut i = st.mem.len();
+    while i > st.mem_facts {
+        i -= 1;
+        let (a, w, _) = st.mem[i];
+        let (ab, aoff) = base_off(ar, a);
+        if ab == target_b {
+            let a_end = aoff.saturating_add(w as i64);
+            let t_end = target_off.saturating_add(width as i64);
+            if aoff < t_end && target_off < a_end {
+                return false;
+            }
+        } else {
+            let r = region_of(ar, st, a, w);
+            if r != RG_STACK && r != RG_CTX {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Whether `st.ctx_rem_bounds` holds a dominating bound `(ctx, st.epoch, k)` with `delta <= k`.
+fn has_ctx_rem_bound(st: &MState, ctx: u32, delta: u64) -> bool {
+    let mut i = 0;
+    let mut found = false;
+    while i < st.ctx_rem_bounds.len() && !found {
+        let (b, ep, k) = st.ctx_rem_bounds[i];
+        if b == ctx && ep == st.epoch && delta <= k {
+            found = true;
+        }
+        i += 1;
+    }
+    found
+}
+
+/// Guarded cursor position check (`SUB_BIN_OFFSET` at `+14`): accepts static `cursor_pos_ok`
+/// values, or `Add(Load(ctx + 14, ep_p), Imm(delta))` (either operand order) when:
+/// - `ep_p == st.epoch` (no cross-epoch stale position load),
+/// - `delta < MATCH_CTX_FLAG` (rules out `u64::MAX` and bit-62 overflow),
+/// - a dominating `remaining >= k` bound for `(ctx, st.epoch)` exists with `delta <= k`, and
+/// - neither `ctx + 6` (`SUB_BIN_SIZE`) nor `ctx + 14` (`SUB_BIN_OFFSET`) was overwritten or
+///   potentially aliased in `st.mem[st.mem_facts..]`.
+fn cursor_pos_guarded_ok(ar: &Arena, st: &MState, ctx: u32, v: u32) -> bool {
+    if cursor_pos_ok(ar, v) {
+        return true;
+    }
+    let flag = crate::abi_names::term_layout::MATCH_CTX_FLAG;
+    let size_off = crate::abi_names::term_layout::SUB_BIN_SIZE as i64 * 8 - 2;
+    let pos_off = crate::abi_names::term_layout::SUB_BIN_OFFSET as i64 * 8 - 2;
+    let (x, y) = match ar.get(v) {
+        Node::Add(x, y) => (x, y),
+        _ => return false,
+    };
+    let (load_node, delta) = match (ar.get(x), ar.get(y)) {
+        (Node::Load(a, ep), Node::Imm(d)) => ((a, ep), d),
+        (Node::Imm(d), Node::Load(a, ep)) => ((a, ep), d),
+        _ => return false,
+    };
+    let (a, ep_p) = load_node;
+    if ep_p != st.epoch || delta >= flag {
+        return false;
+    }
+    let (b, off) = base_off(ar, a);
+    if b != ctx || off != pos_off {
+        return false;
+    }
+    if !has_ctx_rem_bound(st, ctx, delta) {
+        return false;
+    }
+    mem_unmodified_base_off(ar, st, ctx, pos_off, 8) && mem_unmodified_base_off(ar, st, ctx, size_off, 8)
+}
+
 /// Option 3 cursor write check (`RG_CURSOR`): `width == 8`, target address is a mutable field
 /// (`SUB_BIN_SIZE` at `+6` or `SUB_BIN_OFFSET` at `+14`) of a live `MatchCtx` in `st.ctx_slots`,
-/// and any write to `SUB_BIN_OFFSET` satisfies `cursor_pos_ok` (red lines 5 & 6).
+/// and any write to `SUB_BIN_OFFSET` satisfies `cursor_pos_guarded_ok` (red lines 5 & 6).
 fn cursor_write_ok(ar: &Arena, st: &MState, a: u32, v: u32, w: &Write) -> bool {
     let width = match &w.loc {
         Loc::Mem { width, .. } => *width,
@@ -1880,10 +1980,10 @@ fn cursor_write_ok(ar: &Arena, st: &MState, a: u32, v: u32, w: &Write) -> bool {
     if width != 8 || region_of(ar, st, a, width) != RG_CURSOR {
         return false;
     }
-    let (_, k) = base_off(ar, a);
+    let (b, k) = base_off(ar, a);
     let pos_off = crate::abi_names::term_layout::SUB_BIN_OFFSET as i64 * 8 - 2;
     if k == pos_off {
-        cursor_pos_ok(ar, v)
+        cursor_pos_guarded_ok(ar, st, b, v)
     } else {
         true
     }
@@ -2093,6 +2193,7 @@ pub fn new_epoch(st: &mut MState) {
     st.heap0 = NONE;
     st.epoch += 1;
     st.epoch_regs = st.regs.clone();
+    st.ctx_rem_bounds = Vec::new();
 }
 
 /// Is `x` a value-layer node (it denotes a value's representation in the current heap and so
@@ -3371,6 +3472,7 @@ pub fn gc_filter_facts(ar: &Arena, st: &mut MState, roots: &[Loc], carry: &[(u32
     st.terms = terms;
     st.sizes = sizes;
     st.ctx_slots = ctx_slots;
+    st.ctx_rem_bounds = Vec::new();
 }
 
 /// Is `x` a `Val` a root keeps across the collection: held by a root register (`roots`) or by a
@@ -15335,9 +15437,70 @@ mod cut_tests {
         let v_load_add_comm = ar.intern(Node::Add(v_delta_ok, load_pos));
         let v_delta_max = ar.intern(Node::Imm(flag - 1));
         let v_load_add_max = ar.intern(Node::Add(load_pos, v_delta_max));
-        assert!(!cursor_write_ok(&ar, &st, a_pos, v_load_add, &Write { loc: Loc::Mem { addr: a_pos, width: 8 }, val: v_load_add }));
-        assert!(!cursor_write_ok(&ar, &st, a_pos, v_load_add_comm, &Write { loc: Loc::Mem { addr: a_pos, width: 8 }, val: v_load_add_comm }));
-        assert!(!cursor_write_ok(&ar, &st, a_pos, v_load_add_max, &Write { loc: Loc::Mem { addr: a_pos, width: 8 }, val: v_load_add_max }));
+        let w_load_add = Write { loc: Loc::Mem { addr: a_pos, width: 8 }, val: v_load_add };
+        let w_load_add_comm = Write { loc: Loc::Mem { addr: a_pos, width: 8 }, val: v_load_add_comm };
+        let w_load_add_max = Write { loc: Loc::Mem { addr: a_pos, width: 8 }, val: v_load_add_max };
+        assert!(!cursor_write_ok(&ar, &st, a_pos, v_load_add, &w_load_add));
+        assert!(!cursor_write_ok(&ar, &st, a_pos, v_load_add_comm, &w_load_add_comm));
+        assert!(!cursor_write_ok(&ar, &st, a_pos, v_load_add_max, &w_load_add_max));
+
+        // Guarded dynamic advance (`branch_facts` records `Load(ctx + 6, ep) >= 16` from `Ult` not taken).
+        let load_size = ar.intern(Node::Load(a_size, 0));
+        let v_guard_u64max = ar.intern(Node::Imm(u64::MAX));
+        let c_u64max = ar.intern(Node::SetCC(crate::ssa_sym::sym::cond_code(crate::mach::Cond::Ult), load_size, v_guard_u64max));
+        branch_facts(&mut ar, &mut st, c_u64max, false);
+        assert!(st.ctx_rem_bounds.is_empty(), "u64::MAX guard must not be recorded");
+
+        let v_guard_16 = ar.intern(Node::Imm(16));
+        let c_ult_16 = ar.intern(Node::SetCC(crate::ssa_sym::sym::cond_code(crate::mach::Cond::Ult), load_size, v_guard_16));
+        branch_facts(&mut ar, &mut st, c_ult_16, false);
+        assert_eq!(st.ctx_rem_bounds, alloc::vec![(ctx_val, 0, 16)]);
+        assert!(cursor_write_ok(&ar, &st, a_pos, v_load_add, &w_load_add));
+        assert!(cursor_write_ok(&ar, &st, a_pos, v_load_add_comm, &w_load_add_comm));
+        // Insufficient guard (`delta = 24 > 16`) is rejected.
+        let v_delta_24 = ar.intern(Node::Imm(24));
+        let v_load_add_24 = ar.intern(Node::Add(load_pos, v_delta_24));
+        assert!(!cursor_write_ok(&ar, &st, a_pos, v_load_add_24, &Write { loc: Loc::Mem { addr: a_pos, width: 8 }, val: v_load_add_24 }));
+
+        // Disjoint stack store does not invalidate the guard.
+        st.stack_lo = 64;
+        let sp = ar.intern(Node::SpEntry);
+        let sp_off = ar.intern(Node::Imm(-8i64 as u64));
+        let a_sp = ar.intern(Node::Add(sp, sp_off));
+        st.mem.push((a_sp, 8, v_size));
+        assert!(cursor_write_ok(&ar, &st, a_pos, v_load_add, &w_load_add));
+
+        let base_mem = st.mem.clone();
+        // Same-epoch overwrite of `ctx + 6` invalidates the guard.
+        st.mem.push((a_size, 8, v_size));
+        assert!(!cursor_write_ok(&ar, &st, a_pos, v_load_add, &w_load_add));
+        st.mem = base_mem.clone();
+        // Same-epoch overwrite of `ctx + 14` invalidates the position load.
+        st.mem.push((a_pos, 8, v_pos_ok));
+        assert!(!cursor_write_ok(&ar, &st, a_pos, v_load_add, &w_load_add));
+        st.mem = base_mem.clone();
+        // Unknown base write conservatively invalidates the guard (potential alias).
+        st.mem.push((a_other, 8, v_size));
+        assert!(!cursor_write_ok(&ar, &st, a_pos, v_load_add, &w_load_add));
+        st.mem = base_mem;
+
+        // Cross-epoch stale position load is rejected even if a bound exists in the new epoch.
+        let old_ep_load_pos = load_pos;
+        new_epoch(&mut st);
+        assert!(st.ctx_rem_bounds.is_empty(), "new_epoch must clear ctx_rem_bounds");
+        let load_size_e1 = ar.intern(Node::Load(a_size, 1));
+        let c_uge_16_e1 = ar.intern(Node::SetCC(crate::ssa_sym::sym::cond_code(crate::mach::Cond::Uge), load_size_e1, v_guard_16));
+        // Stale epoch guard load (`ep = 0 != 1`) is ignored.
+        branch_facts(&mut ar, &mut st, c_ult_16, false);
+        assert!(st.ctx_rem_bounds.is_empty());
+        branch_facts(&mut ar, &mut st, c_uge_16_e1, true);
+        assert_eq!(st.ctx_rem_bounds, alloc::vec![(ctx_val, 1, 16)]);
+        // Stale epoch position load (`ep = 0 != 1`) is rejected.
+        let v_stale_add = ar.intern(Node::Add(old_ep_load_pos, v_delta_ok));
+        assert!(!cursor_write_ok(&ar, &st, a_pos, v_stale_add, &Write { loc: Loc::Mem { addr: a_pos, width: 8 }, val: v_stale_add }));
+        let load_pos_e1 = ar.intern(Node::Load(a_pos, 1));
+        let v_fresh_add = ar.intern(Node::Add(load_pos_e1, v_delta_ok));
+        assert!(cursor_write_ok(&ar, &st, a_pos, v_fresh_add, &Write { loc: Loc::Mem { addr: a_pos, width: 8 }, val: v_fresh_add }));
 
         // `B_PRIM` (`BsStartMatch`) producer key matches `encode::prim_key`.
         let (code, key) = crate::encode::prim_key(&crate::ssa::PrimOp::BsStartMatch);
@@ -15347,11 +15510,12 @@ mod cut_tests {
         assert!(!path_check::is_bs_start_match_barrier(path_check::B_PRIM, &[34]));
         assert!(!path_check::is_bs_start_match_barrier(path_check::B_CALL_BIF, &key));
 
-        // GC retains only live-root ctx_slots (red line 4).
+        // GC retains only live-root ctx_slots (red line 4) and clears ctx_rem_bounds.
         st.ctx_slots.push(other_val);
         st.regs.push((0, ctx_val));
         st.regs.push((1, other_val));
         gc_filter_facts(&ar, &mut st, &[Loc::Reg(0)], &[]);
         assert_eq!(st.ctx_slots, alloc::vec![ctx_val]);
+        assert!(st.ctx_rem_bounds.is_empty());
     }
 }

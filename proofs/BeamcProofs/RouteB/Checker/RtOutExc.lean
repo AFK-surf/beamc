@@ -2415,7 +2415,7 @@ private theorem eregsBelow_of_iter (R : BeamcProofs.SsaSym.W.Reads) (s : opt_ver
       · have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
         exact ⟨e.1.symm, e.2.1.symm⟩
     obtain ⟨rfl, rfl⟩ := fin
-    obtain ⟨e21, t, z, tm, rfl, -⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hb2
+    obtain ⟨e21, t, z, tm, crb, rfl, -⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hb2
     subst e21
     exact eregsBelow_of_step (BeamcProofs.CertCheck.SubstState.substS R hs).1.1 hb
   case h_6 hk =>

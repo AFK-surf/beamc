@@ -131,7 +131,7 @@ theorem branchFactsAt_of (gcG : GcGrows) {X : CutCtx World} {entryCsr : Nat → 
     BranchFactsAt X entryCsr pin c W cm ma pw pi ci ar0 w0 σs σt y psT cc taken st2 := by
   intro cond ar1 st1 hs ar2 hbf fa Zn vn npin _ vof
   obtain ⟨src, -, -, vnl, nf⟩ := vof
-  obtain ⟨ea, tg, sz, tm, est, grown⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hbf
+  obtain ⟨ea, tg, sz, tm, crb, est, grown⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hbf
   rw [ea] at fa
   have ss := (substS (Reads.ofState σt.m) hs).1
   have pre : y.1.nodes.val <+: ar1.nodes.val := ss.1.1.1

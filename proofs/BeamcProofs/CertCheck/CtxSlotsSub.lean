@@ -37,29 +37,29 @@ theorem filter_terms_has
     {v5 : alloc.vec.Vec (U32 × U64)} {v6 : alloc.vec.Vec (U32 × I64)} {i4 i5 : U32}
     {i6 : I64} {v7 : alloc.vec.Vec (U32 × U32)} {i7 : Usize}
     {mvd : alloc.vec.Vec (U32 × U32 × U32)} {pst : alloc.vec.Vec certcheck_mach.Past}
-    {cs : alloc.vec.Vec U32} {roots : Slice opt_verify.seg.Loc}
+    {cs : alloc.vec.Vec U32} {crb : alloc.vec.Vec (U32 × U32 × U64)} {roots : Slice opt_verify.seg.Loc}
     {carry : Slice (U32 × U8 × U32)} {terms out : alloc.vec.Vec U32} {k : Usize}
     (h : certcheck_mach.gc_filter_facts_loop1 ar v i v1 i1 v2 i2 i3 v3 v4 rv v5 v6 i4 i5 i6 v7 i7
-      mvd pst cs roots carry terms k = ok out) :
+      mvd pst cs crb roots carry terms k = ok out) :
     ∀ e, (e ∈ terms.val ∨ ∃ (j : Nat) (hj : j < v3.val.length), k.val ≤ j ∧ v3.val[j] = e ∧
       certcheck_mach.root_keeps_val ar
         { regs := v, flags := i, mem := v1, epoch := i1, epoch_regs := v2, stack_lo := i2,
           stack_hi := i3, terms := v3, unboxed := v4, raw := rv, tags := v5, sizes := v6,
           heap_reg := i4, heap0 := i5, room := i6, csr_homes := v7, mem_facts := i7, moved := mvd,
-          past := pst, ctx_slots := cs } roots carry e = ok true) →
+          past := pst, ctx_slots := cs, ctx_rem_bounds := crb } roots carry e = ok true) →
       e ∈ out.val := by
   intro e he
   unfold certcheck_mach.gc_filter_facts_loop1 at h
   refine BeamcProofs.Opt.Escape.loop_success
     (fun (y : alloc.vec.Vec U32 × Usize) => certcheck_mach.gc_filter_facts_loop1.body ar v
-      i v1 i1 v2 i2 i3 v3 v4 rv v5 v6 i4 i5 i6 v7 i7 mvd pst cs roots carry y.1 y.2)
+      i v1 i1 v2 i2 i3 v3 v4 rv v5 v6 i4 i5 i6 v7 i7 mvd pst cs crb roots carry y.1 y.2)
     (fun (y : alloc.vec.Vec U32 × Usize) =>
       e ∈ y.1.val ∨ ∃ (j : Nat) (hj : j < v3.val.length), y.2.val ≤ j ∧ v3.val[j] = e ∧
         certcheck_mach.root_keeps_val ar
           { regs := v, flags := i, mem := v1, epoch := i1, epoch_regs := v2, stack_lo := i2,
             stack_hi := i3, terms := v3, unboxed := v4, raw := rv, tags := v5, sizes := v6,
             heap_reg := i4, heap0 := i5, room := i6, csr_homes := v7, mem_facts := i7, moved := mvd,
-            past := pst, ctx_slots := cs } roots carry e = ok true)
+            past := pst, ctx_slots := cs, ctx_rem_bounds := crb } roots carry e = ok true)
     (fun r => e ∈ r.val) ?_ ?_ _ _ he h
   · rintro ⟨tg, kk⟩ ⟨tg', kk'⟩ inv step
     unfold certcheck_mach.gc_filter_facts_loop1.body at step
@@ -118,38 +118,38 @@ theorem filter_ctx_slots_mem
     {v5 : alloc.vec.Vec (U32 × U64)} {v6 : alloc.vec.Vec (U32 × I64)} {i4 i5 : U32}
     {i6 : I64} {v7 : alloc.vec.Vec (U32 × U32)} {i7 : Usize}
     {mvd : alloc.vec.Vec (U32 × U32 × U32)} {pst : alloc.vec.Vec certcheck_mach.Past}
-    {cs : alloc.vec.Vec U32} {roots : Slice opt_verify.seg.Loc}
+    {cs : alloc.vec.Vec U32} {crb : alloc.vec.Vec (U32 × U32 × U64)} {roots : Slice opt_verify.seg.Loc}
     {carry : Slice (U32 × U8 × U32)} {ctx out : alloc.vec.Vec U32} {k : Usize}
     (h : certcheck_mach.gc_filter_facts_loop3 ar v i v1 i1 v2 i2 i3 v3 v4 rv v5 v6 i4 i5 i6 v7 i7
-      mvd pst cs roots carry ctx k = ok out)
+      mvd pst cs crb roots carry ctx k = ok out)
     (hi : ∀ e ∈ ctx.val, e ∈ cs.val ∧
       certcheck_mach.root_keeps_val ar
         { regs := v, flags := i, mem := v1, epoch := i1, epoch_regs := v2, stack_lo := i2,
           stack_hi := i3, terms := v3, unboxed := v4, raw := rv, tags := v5, sizes := v6,
           heap_reg := i4, heap0 := i5, room := i6, csr_homes := v7, mem_facts := i7, moved := mvd,
-          past := pst, ctx_slots := cs } roots carry e = ok true) :
+          past := pst, ctx_slots := cs, ctx_rem_bounds := crb } roots carry e = ok true) :
     ∀ e ∈ out.val, e ∈ cs.val ∧
       certcheck_mach.root_keeps_val ar
         { regs := v, flags := i, mem := v1, epoch := i1, epoch_regs := v2, stack_lo := i2,
           stack_hi := i3, terms := v3, unboxed := v4, raw := rv, tags := v5, sizes := v6,
           heap_reg := i4, heap0 := i5, room := i6, csr_homes := v7, mem_facts := i7, moved := mvd,
-          past := pst, ctx_slots := cs } roots carry e = ok true := by
+          past := pst, ctx_slots := cs, ctx_rem_bounds := crb } roots carry e = ok true := by
   unfold certcheck_mach.gc_filter_facts_loop3 at h
   refine BeamcProofs.Opt.Escape.loop_success
     (fun (y : alloc.vec.Vec U32 × Usize) => certcheck_mach.gc_filter_facts_loop3.body ar v
-      i v1 i1 v2 i2 i3 v3 v4 rv v5 v6 i4 i5 i6 v7 i7 mvd pst cs roots carry y.1 y.2)
+      i v1 i1 v2 i2 i3 v3 v4 rv v5 v6 i4 i5 i6 v7 i7 mvd pst cs crb roots carry y.1 y.2)
     (fun (y : alloc.vec.Vec U32 × Usize) => ∀ e ∈ y.1.val, e ∈ cs.val ∧
       certcheck_mach.root_keeps_val ar
         { regs := v, flags := i, mem := v1, epoch := i1, epoch_regs := v2, stack_lo := i2,
           stack_hi := i3, terms := v3, unboxed := v4, raw := rv, tags := v5, sizes := v6,
           heap_reg := i4, heap0 := i5, room := i6, csr_homes := v7, mem_facts := i7, moved := mvd,
-          past := pst, ctx_slots := cs } roots carry e = ok true)
+          past := pst, ctx_slots := cs, ctx_rem_bounds := crb } roots carry e = ok true)
     (fun r => ∀ e ∈ r.val, e ∈ cs.val ∧
       certcheck_mach.root_keeps_val ar
         { regs := v, flags := i, mem := v1, epoch := i1, epoch_regs := v2, stack_lo := i2,
           stack_hi := i3, terms := v3, unboxed := v4, raw := rv, tags := v5, sizes := v6,
           heap_reg := i4, heap0 := i5, room := i6, csr_homes := v7, mem_facts := i7, moved := mvd,
-          past := pst, ctx_slots := cs } roots carry e = ok true) ?_ ?_ _ _ hi h
+          past := pst, ctx_slots := cs, ctx_rem_bounds := crb } roots carry e = ok true) ?_ ?_ _ _ hi h
   · rintro ⟨tg, kk⟩ ⟨tg', kk'⟩ inv step
     unfold certcheck_mach.gc_filter_facts_loop3.body at step
     try dsimp only at step inv
@@ -222,14 +222,14 @@ theorem gcBoundary_ctx_sub (R : Reads) {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena
     (bind_eq_ok (α := BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState × Bool ×
       alloc.vec.Vec (U32 × U8 × U32) × alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
   try simp only [bind_ok] at h
-  obtain ⟨⟨ar2', v, i, v1, i1, v2, i2, i3, v3, v4, rv, v5, v6, i4, i5, i6, v7, i7, mvd, pst, cs, carry1⟩,
+  obtain ⟨⟨ar2', v, i, v1, i1, v2, i2, i3, v3, v4, rv, v5, v6, i4, i5, i6, v7, i7, mvd, pst, cs, crb, carry1⟩,
     h1, h⟩ :=
     (bind_eq_ok (α := BeamcCore.Opt.ssa_sym.sym.Arena × alloc.vec.Vec (U32 × U32) × U32 ×
       alloc.vec.Vec (U32 × U8 × U32) × U32 × alloc.vec.Vec (U32 × U32) × I64 × I64 ×
       alloc.vec.Vec U32 × alloc.vec.Vec Bool × alloc.vec.Vec Bool × alloc.vec.Vec (U32 × U64) ×
       alloc.vec.Vec (U32 × I64) × U32 × U32 × I64 × alloc.vec.Vec (U32 × U32) × Usize ×
       alloc.vec.Vec (U32 × U32 × U32) × alloc.vec.Vec certcheck_mach.Past × alloc.vec.Vec U32 ×
-      alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
+      alloc.vec.Vec (U32 × U32 × U64) × alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
   obtain ⟨carry2, -, h⟩ := (bind_eq_ok (α := alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
   obtain ⟨cl, -, h⟩ := (bind_eq_ok (α := certcheck_mach.Past) _ _ _).mp h
   obtain ⟨old, -, h⟩ := (bind_eq_ok (α := alloc.vec.Vec (U32 × U32)) _ _ _).mp h
@@ -244,7 +244,7 @@ theorem gcBoundary_ctx_sub (R : Reads) {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena
     have e2 : st1.terms = st.terms := ch0.1.2.2.2.2.2.2.2.1
     rw [e1, e2]; exact hsub
   have hsub1 : ∀ b ∈ cs.val, b ∈ v3.val := by
-    obtain ⟨-, -, -, -, -, -, -, -, et, -, -, -, -, -, -, -, -, -, -, -, ec, -⟩ :=
+    obtain ⟨-, -, -, -, -, -, -, -, et, -, -, -, -, -, -, -, -, -, -, -, ec, -, -⟩ :=
       BeamcProofs.CertCheck.ApplyGcMem.loop1_spec R h1
     rw [ec, et]; exact hsub0
   have hsub2 : ∀ b ∈ stM.ctx_slots.val, b ∈ stM.terms.val := gcFilterFacts_ctx_sub hgf hsub1
@@ -571,7 +571,7 @@ theorem iter_ctx_sub (R : Reads) (s : opt_verify.seg.Segment) (choices : Slice U
           · have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
             exact ⟨e.1.symm, e.2.1.symm⟩
         obtain ⟨rfl, rfl⟩ := fin
-        obtain ⟨e21, t, z, tm, rfl, g⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hb
+        obtain ⟨e21, t, z, tm, crb, rfl, g⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hb
         subst e21
         have h1 := sstep_ctx_sub (BeamcProofs.CertCheck.SubstState.substS R hs).1 hsub
         intro b hbm
