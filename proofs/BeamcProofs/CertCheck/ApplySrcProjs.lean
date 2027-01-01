@@ -487,20 +487,20 @@ theorem apply_src_projs_tts {ar ar1 : Coh.Arena} {st st1 : MState}
           have hv6_eq : v6.val = ws.val ++ [(p.dst, l)] := BeamcProofs.Ssa.push_ok _ _ _ hv6
           have hv3_eq : v3.val = s.terms.val ∨ v3.val = s.terms.val ++ [w1] := by
             split at hv3
-            · exact .inl (by rw [Result.ok_injective hv3])
-            · exact .inr (BeamcProofs.Ssa.push_ok _ _ _ hv3)
+            · rw [es2] at hv3; exact .inl (by rw [Result.ok_injective hv3])
+            · rw [es2] at hv3; exact .inr (BeamcProofs.Ssa.push_ok _ _ _ hv3)
           have hv4_eq : v4.val = s.tags.val ∨ v4.val = s.tags.val ++ [(w1, p.tag)] := by
             split at hv4
-            · exact .inl (by rw [Result.ok_injective hv4])
-            · exact .inr (BeamcProofs.Ssa.push_ok _ _ _ hv4)
+            · rw [es2] at hv4; exact .inl (by rw [Result.ok_injective hv4])
+            · rw [es2] at hv4; exact .inr (BeamcProofs.Ssa.push_ok _ _ _ hv4)
           have hv5_eq : v5.val = s.sizes.val ∨ (p.size > 0#i64 ∧ v5.val = s.sizes.val ++ [(w1, p.size)]) := by
             split at hv5
             · rename_i hpos
               peel_bind hv5 as i1_sz
               split at hv5
-              · exact .inr ⟨hpos, BeamcProofs.Ssa.push_ok _ _ _ hv5⟩
-              · exact .inl (by rw [Result.ok_injective hv5])
-            · exact .inl (by rw [Result.ok_injective hv5])
+              · rw [es2] at hv5; exact .inr ⟨hpos, BeamcProofs.Ssa.push_ok _ _ _ hv5⟩
+              · rw [es2] at hv5; exact .inl (by rw [Result.ok_injective hv5])
+            · rw [es2] at hv5; exact .inl (by rw [Result.ok_injective hv5])
           have hv3_sub : ∀ t ∈ v3.val, t ∈ s.terms.val ∨ t = w1 := by
             intro t ht
             split at hv3
@@ -531,9 +531,6 @@ theorem apply_src_projs_tts {ar ar1 : Coh.Arena} {st st1 : MState}
                 · exact .inl h1
                 · exact .inr ⟨hpos, by simpa using h2⟩
               · rw [es2] at hv5; exact .inl (by rw [← Result.ok_injective hv5] at he; exact he)
-            · rw [es2] at hv5; exact .inl (by rw [← Result.ok_injective hv5] at he; exact he)
-              · exact .inl h1
-              · exact .inr ⟨hpos, by simpa using h2⟩
             · rw [es2] at hv5; exact .inl (by rw [← Result.ok_injective hv5] at he; exact he)
           refine ⟨pre.trans pre12, by rw [es2]; exact hep, fun h4o => ?_⟩
           have ha_o : a.overflow = false := by
@@ -1330,53 +1327,70 @@ private theorem fact_of_snoc_ne {xs ys : alloc.vec.Vec (U32 × U64)} {w1 b : U32
   | zero =>
     have hie : i.val = xs.val.length := by omega
     rw [loop.eq_1] at hl ⊢
-    unfold certcheck_mach.fact_of_loop.body at hl ⊢
-    have hlt_y : i < alloc.vec.Vec.len ys := by
-      simp [alloc.vec.Vec.len, heq]; omega
-    have hge_x : ¬ (i < alloc.vec.Vec.len xs) := by
-      simp [alloc.vec.Vec.len]; omega
-    have hlt_y' : i < Slice.len ys.deref := by simpa [Slice.len, alloc.vec.Vec.deref] using hlt_y
-    have hge_x' : ¬ (i < Slice.len xs.deref) := by simpa [Slice.len, alloc.vec.Vec.deref] using hge_x
-    simp only [hlt_y', hge_x', ↓reduceIte] at hl ⊢
+    obtain ⟨r_y, hr_y, hl_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hl
+    unfold certcheck_mach.fact_of_loop.body at hr_y ⊢
+    have hlt_y' : i < Slice.len ys.deref := by simp [Slice.len, alloc.vec.Vec.deref, heq]; omega
+    have hge_x' : ¬ (i < Slice.len xs.deref) := by simp [Slice.len, alloc.vec.Vec.deref]; omega
+    simp only [hlt_y', hge_x', ↓reduceIte] at hr_y ⊢
     by_cases ho : out = core.num.U64.MAX
-    · simp only [ho, ↓reduceIte] at hl
-      obtain ⟨⟨a, t⟩, hidx, hl⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hl
-      have hget : ys.val[i.val]? = some (a, t) := by
-        obtain ⟨_, hg⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hidx; exact hg
+    · simp only [ho, ↓reduceIte] at hr_y
+      obtain ⟨⟨a, t⟩, hidx, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
+      obtain ⟨_, hget⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hidx
       rw [heq, hie, List.getElem?_append_right (le_refl _)] at hget
       simp at hget; obtain ⟨rfl, rfl⟩ := hget
       have hne : w1 ≠ b := hbw.symm
-      simp only [hne, ↓reduceIte, bind_ok] at hl
-      obtain ⟨i4, hi4, hl⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hl
-      rw [loop.eq_1] at hl
-      unfold certcheck_mach.fact_of_loop.body at hl
+      simp only [hne, ↓reduceIte, bind_ok] at hr_y
+      obtain ⟨i4, hi4, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
+      have hr_eq := Result.ok_injective hr_y; subst hr_eq
+      dsimp only at hl_y
+      rw [loop.eq_1] at hl_y
+      obtain ⟨r_y2, hr_y2, hl_y2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hl_y
+      unfold certcheck_mach.fact_of_loop.body at hr_y2
       have hge_y : ¬ (i4 < Slice.len ys.deref) := by
         have := usize_add_one hi4; simp [Slice.len, alloc.vec.Vec.deref, heq]; omega
-      simp only [hge_y, ↓reduceIte] at hl
-      simp only [ho] at hl ⊢
-      exact hl
-    · simp only [ho, ↓reduceIte] at hl; exact hl
+      simp only [hge_y, ↓reduceIte] at hr_y2
+      have hr_eq2 := Result.ok_injective hr_y2; subst hr_eq2
+      dsimp only at hl_y2
+      simp only [bind_ok, ho] at hl_y2 ⊢
+      exact hl_y2
+    · simp only [ho, ↓reduceIte] at hr_y
+      have hr_eq := Result.ok_injective hr_y; subst hr_eq
+      dsimp only at hl_y
+      simp only [bind_ok] at hl_y ⊢
+      exact hl_y
   | succ k ih =>
     have hlt_x : i < Slice.len xs.deref := by simp [Slice.len, alloc.vec.Vec.deref]; omega
     have hlt_y : i < Slice.len ys.deref := by simp [Slice.len, alloc.vec.Vec.deref, heq]; omega
     rw [loop.eq_1] at hl ⊢
-    unfold certcheck_mach.fact_of_loop.body at hl ⊢
-    simp only [hlt_x, hlt_y, ↓reduceIte] at hl ⊢
+    obtain ⟨r_y, hr_y, hl_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hl
+    unfold certcheck_mach.fact_of_loop.body at hr_y ⊢
+    simp only [hlt_x, hlt_y, ↓reduceIte] at hr_y ⊢
     by_cases ho : out = core.num.U64.MAX
-    · simp only [ho, ↓reduceIte] at hl ⊢
-      obtain ⟨⟨a, t⟩, hidx, hl⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hl
-      have hget_y : ys.val[i.val]? = some (a, t) := by
-        obtain ⟨_, hg⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hidx; exact hg
+    · simp only [ho, ↓reduceIte] at hr_y ⊢
+      obtain ⟨⟨a, t⟩, hidx, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
+      obtain ⟨_, hget_y⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hidx
       have hget_x : xs.val[i.val]? = some (a, t) := by
         rwa [heq, List.getElem?_append_left (by omega)] at hget_y
+      have hilt_x : i.val < xs.deref.val.length := by simp [alloc.vec.Vec.deref]; omega
       have hidx_x : Slice.index_usize xs.deref i = ok (a, t) := by
-        exact (BeamcProofs.Ssa.sidx_eq_ok xs.deref i (a, t)).mpr ⟨by simp [Slice.len, alloc.vec.Vec.deref]; omega, hget_x⟩
+        unfold Slice.index_usize
+        simp only [hilt_x, ↓reduceIte]
+        have hg' : xs.deref.val[i.val] = (a, t) := by
+          have := List.getElem?_eq_getElem hilt_x
+          rw [show xs.deref.val = xs.val from rfl] at this
+          rw [hget_x] at this; exact Option.some.inj this.symm
+        simp [hg']
       rw [hidx_x, bind_ok]
-      obtain ⟨o1, ho1, hl⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hl
-      obtain ⟨i4, hi4, hl⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hl
-      rw [ho1, bind_ok, hi4, bind_ok]
-      exact ih i4 o1 (by have := usize_add_one hi4; omega) (by have := usize_add_one hi4; omega) hl
-    · simp only [ho, ↓reduceIte] at hl ⊢; exact hl
+      obtain ⟨o1, ho1, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
+      obtain ⟨i4, hi4, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
+      have hr_eq := Result.ok_injective hr_y; subst hr_eq
+      rw [ho1, bind_ok, hi4, bind_ok, bind_ok]
+      dsimp only at hl_y ⊢
+      exact ih i4 o1 (by have := usize_add_one hi4; omega) (by have := usize_add_one hi4; omega) hl_y
+    · simp only [ho, ↓reduceIte] at hr_y ⊢
+      have hr_eq := Result.ok_injective hr_y; subst hr_eq
+      dsimp only at hl_y ⊢
+      exact hl_y
 
 private theorem size_of_obj_snoc_ne {xs ys : alloc.vec.Vec (U32 × I64)} {w1 b : U32} {sv : I64}
     (heq : ys.val = xs.val ++ [(w1, sv)]) (hbw : b ≠ w1) {sz : I64}
@@ -1386,49 +1400,63 @@ private theorem size_of_obj_snoc_ne {xs ys : alloc.vec.Vec (U32 × I64)} {w1 b :
   suffices ∀ (i : Usize) (out : I64), i.val ≤ xs.val.length →
       loop (fun (i1, o1) => certcheck_mach.size_of_obj_loop.body ys.deref b i1 o1) (i, out) = ok sz →
       loop (fun (i1, o1) => certcheck_mach.size_of_obj_loop.body xs.deref b i1 o1) (i, out) = ok sz from
-    this 0#usize 0#i64 (Nat.zero_le _) (by simpa only using h)
+    this 0#usize 1#i64 (Nat.zero_le _) h
   intro i out hi hl
   generalize hk : xs.val.length - i.val = k
   induction k generalizing i out with
   | zero =>
     have hie : i.val = xs.val.length := by omega
     rw [loop.eq_1] at hl ⊢
-    unfold certcheck_mach.size_of_obj_loop.body at hl ⊢
+    obtain ⟨r_y, hr_y, hl_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hl
+    unfold certcheck_mach.size_of_obj_loop.body at hr_y ⊢
     have hlt_y : i < Slice.len ys.deref := by simp [Slice.len, alloc.vec.Vec.deref, heq]; omega
     have hge_x : ¬ (i < Slice.len xs.deref) := by simp [Slice.len, alloc.vec.Vec.deref]; omega
-    simp only [hlt_y, hge_x, ↓reduceIte] at hl ⊢
-    obtain ⟨⟨a, t⟩, hidx, hl⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hl
-    have hget : ys.val[i.val]? = some (a, t) := by
-      obtain ⟨_, hg⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hidx; exact hg
+    simp only [hlt_y, hge_x, ↓reduceIte] at hr_y ⊢
+    obtain ⟨⟨a, t⟩, hidx, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
+    obtain ⟨_, hget⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hidx
     rw [heq, hie, List.getElem?_append_right (le_refl _)] at hget
     simp at hget; obtain ⟨rfl, rfl⟩ := hget
     have hne : w1 ≠ b := hbw.symm
-    simp only [hne, ↓reduceIte, bind_ok] at hl
-    obtain ⟨i4, hi4, hl⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hl
-    rw [loop.eq_1] at hl
-    unfold certcheck_mach.size_of_obj_loop.body at hl
+    simp only [hne, ↓reduceIte, bind_ok] at hr_y
+    obtain ⟨i4, hi4, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
+    have hr_eq := Result.ok_injective hr_y; subst hr_eq
+    dsimp only at hl_y
+    rw [loop.eq_1] at hl_y
+    obtain ⟨r_y2, hr_y2, hl_y2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hl_y
+    unfold certcheck_mach.size_of_obj_loop.body at hr_y2
     have hge_y : ¬ (i4 < Slice.len ys.deref) := by
       have := usize_add_one hi4; simp [Slice.len, alloc.vec.Vec.deref, heq]; omega
-    simp only [hge_y, ↓reduceIte] at hl
-    exact hl
+    simp only [hge_y, ↓reduceIte] at hr_y2
+    have hr_eq2 := Result.ok_injective hr_y2; subst hr_eq2
+    dsimp only at hl_y2 ⊢
+    exact hl_y2
   | succ k ih =>
     have hlt_x : i < Slice.len xs.deref := by simp [Slice.len, alloc.vec.Vec.deref]; omega
     have hlt_y : i < Slice.len ys.deref := by simp [Slice.len, alloc.vec.Vec.deref, heq]; omega
     rw [loop.eq_1] at hl ⊢
-    unfold certcheck_mach.size_of_obj_loop.body at hl ⊢
-    simp only [hlt_x, hlt_y, ↓reduceIte] at hl ⊢
-    obtain ⟨⟨a, t⟩, hidx, hl⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hl
-    have hget_y : ys.val[i.val]? = some (a, t) := by
-      obtain ⟨_, hg⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hidx; exact hg
+    obtain ⟨r_y, hr_y, hl_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hl
+    unfold certcheck_mach.size_of_obj_loop.body at hr_y ⊢
+    simp only [hlt_x, hlt_y, ↓reduceIte] at hr_y ⊢
+    obtain ⟨⟨a, t⟩, hidx, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
+    obtain ⟨_, hget_y⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hidx
     have hget_x : xs.val[i.val]? = some (a, t) := by
       rwa [heq, List.getElem?_append_left (by omega)] at hget_y
+    have hilt_x : i.val < xs.deref.val.length := by simp [alloc.vec.Vec.deref]; omega
     have hidx_x : Slice.index_usize xs.deref i = ok (a, t) := by
-      exact (BeamcProofs.Ssa.sidx_eq_ok xs.deref i (a, t)).mpr ⟨by show i.val < xs.val.length; omega, hget_x⟩
+      unfold Slice.index_usize
+      simp only [hilt_x, ↓reduceIte]
+      have hg' : xs.deref.val[i.val] = (a, t) := by
+        have := List.getElem?_eq_getElem hilt_x
+        rw [show xs.deref.val = xs.val from rfl] at this
+        rw [hget_x] at this; exact Option.some.inj this.symm
+      simp [hg']
     rw [hidx_x, bind_ok]
-    obtain ⟨o1, ho1, hl⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hl
-    obtain ⟨i4, hi4, hl⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hl
-    rw [ho1, bind_ok, hi4, bind_ok]
-    exact ih i4 o1 (by have := usize_add_one hi4; omega) (by have := usize_add_one hi4; omega) hl
+    obtain ⟨o1, ho1, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
+    obtain ⟨i4, hi4, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
+    have hr_eq := Result.ok_injective hr_y; subst hr_eq
+    rw [ho1, bind_ok, hi4, bind_ok, bind_ok]
+    dsimp only at hl_y ⊢
+    exact ih i4 o1 (by have := usize_add_one hi4; omega) (by have := usize_add_one hi4; omega) hl_y
 
 private theorem termWord_back_of_ne {s s4 : MState} {w1 b : U32} {k : I64} {wd : U8}
     {tag_v : U64} {sz_v : I64}
