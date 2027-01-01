@@ -565,8 +565,12 @@ private theorem postEv_and_rest (R : Reads) {X : CutCtx World} {pi ci : Std.Usiz
   unfold TgtAt at ht
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, bv0, sa0, hsr, hal, hpr, htr, hsm, hbf, hbc0, hsa0, hw⟩ := ht
   rw [hbc] at hbc0; obtain rfl := Result.ok_injective hbc0
+  obtain ⟨w1s, ar3s, st0s, envs, rds, litss, hsrs, hsas⟩ := hsa_ex
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ps, _, _, _, _, _, _, _, _, _, _, _, _, bv', sa', hsr', hal', hpr', htr', hsm', hbc', hsa', hbf', hloop, -, -, -, -, -, -, hpsS0⟩ := hs
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := BeamcProofs.CertCheck.CutWalk.startRun_det hsr' hsr
+  have hsas' := hsas
+  obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := BeamcProofs.CertCheck.CutWalk.startRun_det hsrs hsr
+  rw [hsa0] at hsas; simp only [Result.ok.injEq] at hsas; subst sa
   obtain rfl := AliveRun.det hal hal'
   rw [hpr] at hpr'; simp only [Result.ok.injEq, Prod.mk.injEq, Option.some.injEq] at hpr'
   obtain ⟨rfl, rfl⟩ := hpr'
@@ -577,14 +581,14 @@ private theorem postEv_and_rest (R : Reads) {X : CutCtx World} {pi ci : Std.Usiz
   rw [hsa0] at hsa'; obtain rfl := Result.ok_injective hsa'
   obtain ⟨_, stp, e, -, hw2⟩ := BeamcProofs.CertCheck.CutWalk.path_loop1_walk hloop
   have r1 := BeamcProofs.CertCheck.WalkRecord.rtg_of_walkRun hw
-  refine ⟨bv, sa, st3, _, _, _, stp, e, ps, hbc, hsa_ex, by rw [hof], by rw [hof], by rw [hof], by rw [hof],
+  refine ⟨bv, sa0, st3, _, _, _, stp, e, ps, hbc, ⟨_, _, _, _, _, _, hsrs, hsas'⟩, by rw [hof], by rw [hof], by rw [hof], by rw [hof],
     hz, rtg_rest r1 (BeamcProofs.CertCheck.WalkRecord.rtg_of_walkRun hw2) end_stuck, ?_⟩
   rw [hpsS0]
 
 private theorem run_bars_ge (R : Reads) {s : opt_verify.seg.Segment} {choices : Slice U32}
     {f : BeamcCore.Opt.ssa.SsaFunction}
     {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool}
-    {z1 z2 : RState} (hrt : Relation.ReflTransGen (MStep s choices f bar_cont) z1 z2)
+    {z1 z2 : RState} (hrt : Relation.ReflTransGen (MStep s choices f bar_cont smf_allow) z1 z2)
     (b0) (hb0 : b0 ∈ z2.2.bars.val) :
     b0 ∈ z1.2.bars.val ∨ z1.1.2.1.epoch.val ≤ b0.epoch.val := by
   induction hrt with
@@ -803,7 +807,7 @@ theorem movedCross_gc (gcG : GcGrows) {X : CutCtx World} {entryCsr entryCsr' : N
       refine .inl ⟨hl'.2.2.2.2.2 ▸ run_gcs (rtg_rest hz run end_stuck) _ hgc, ?_⟩
       rintro ⟨_, b, hb, hbe, -⟩
       rw [hl'.1] at hb
-      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hwr⟩ := ht
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hwr⟩ := ht
       have hblt := BeamcProofs.CertCheck.CutWalk.walkRun_bars_lt (Reads.ofState σt.m)
         (fun _ h0 => by cases h0) hwr (.inl hr)
       have hbars_eq : ps'.bars = psT.bars := by
@@ -899,7 +903,7 @@ theorem movedCross_bifcmp (gcG : GcGrows) {X : CutCtx World} {entryCsr entryCsr'
       refine .inl ⟨hl'.2.2.2.2.2 ▸ run_gcs (rtg_rest hz run end_stuck) _ hgc, ?_⟩
       rintro ⟨_, b, hb, hbe, -⟩
       rw [hl'.1] at hb
-      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hwr⟩ := ht
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hwr⟩ := ht
       have hblt := BeamcProofs.CertCheck.CutWalk.walkRun_bars_lt (Reads.ofState σt.m)
         (fun _ h0 => by cases h0) hwr (.inl hr)
       have hbars_eq : ps'.bars = psT.bars := by
@@ -1191,7 +1195,7 @@ theorem movedCross_bar (gcG : GcGrows) {X : CutCtx World} {eC eC' csr1 : Nat →
       refine .inl ⟨hl'.2.2.2.2.2 ▸ run_gcs (rtg_rest hz run end_stuck) _ hgc, ?_⟩
       rintro ⟨_, b, hb, hbe, hbf⟩
       rw [hl'.1] at hb
-      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hwr⟩ := ht
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hwr⟩ := ht
       have hblt := BeamcProofs.CertCheck.CutWalk.walkRun_bars_lt (Reads.ofState σt.m)
         (fun _ h0 => by cases h0) hwr (.inl hr)
       have hbars_eq : ∃ bar, bar.epoch = st.epoch ∧ bar.op = op ∧ ps'.bars.val = psT.bars.val ++ [bar] := by
