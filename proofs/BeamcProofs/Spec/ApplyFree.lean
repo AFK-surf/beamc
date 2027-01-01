@@ -124,7 +124,12 @@ def applyFreeBasis : List (String × String × Nat) :=
     ("binary", "matches", 2), ("binary", "matches", 3),
     ("binary", "compile_pattern", 1), ("ets", "match_spec_run_r", 3),
     ("erlang", "term_to_binary", 1), ("erlang", "term_to_binary", 2),
-    ("erlang", "term_to_iovec", 1), ("erlang", "term_to_iovec", 2)]
+    ("erlang", "term_to_iovec", 1), ("erlang", "term_to_iovec", 2),
+    ("erlang", "system_info", 1), ("os", "getenv", 1),
+    ("erlang", "module_loaded", 1), ("file", "native_name_encoding", 0),
+    ("erlang", "registered", 0), ("erlang", "processes", 0),
+    ("erlang", "ports", 0),
+    ("erlang", "has_prepared_code_on_load", 1), ("erlang", "display_string", 2)]
 
 /-- Every admitted builtin has an R-RT-BIF-APPLYFREE basis. -/
 theorem f0Builtins_sub_applyFreeBasis : ∀ b ∈ f0Builtins, b ∈ applyFreeBasis :=

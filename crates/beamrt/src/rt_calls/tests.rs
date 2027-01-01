@@ -1538,7 +1538,7 @@ fn builtins_answer_through_the_thunks() {
         let pat = heap::make_binary(p, b",");
         let tup = heap::make_tuple(p, &[Eterm::small(1)]);
         let (float, digits, decimal) = (heap::make_float(p, 1.5), heap::make_charlist(p, "ok"), heap::make_binary(p, b"-12"));
-        let cases: [Case; 405] = [
+        let cases: [Case; 419] = [
             ("erlang", "get_module_info", vec![Eterm::small(1)], Err((error, "badarg"))),
             ("erlang", "get_module_info", vec![Eterm::small(1), Eterm::OK], Err((error, "badarg"))),
             ("erlang", "halt", vec![Eterm::OK, Eterm::NIL], Err((error, "badarg"))),
@@ -1946,6 +1946,20 @@ fn builtins_answer_through_the_thunks() {
             ("erlang", "term_to_iovec", vec![Eterm::small(1)], Ok("[<<131,97,1>>]")),
             ("erlang", "term_to_iovec", vec![Eterm::OK, Eterm::NIL], Ok("[<<131,119,2,111,107>>]")),
             ("erlang", "term_to_iovec", vec![Eterm::OK, Eterm::OK], Err((error, "badarg"))),
+            ("erlang", "system_info", vec![crate::atom!("wordsize")], Ok("8")),
+            ("erlang", "system_info", vec![Eterm::small(123)], Err((error, "badarg"))),
+            ("os", "getenv", vec![heap::make_charlist(p, "__BEAMC_NO_SUCH_ENV_VAR__")], Ok("false")),
+            ("os", "getenv", vec![Eterm::small(123)], Err((error, "badarg"))),
+            ("erlang", "module_loaded", vec![crate::atom!("erlang")], Ok("true")),
+            ("erlang", "module_loaded", vec![Eterm::small(123)], Err((error, "badarg"))),
+            ("file", "native_name_encoding", vec![], Ok("utf8")),
+            ("erlang", "registered", vec![], Ok("a list")),
+            ("erlang", "processes", vec![], Ok("a list")),
+            ("erlang", "ports", vec![], Ok("a list")),
+            ("erlang", "has_prepared_code_on_load", vec![crate::atom!("erlang")], Err((error, "badarg"))),
+            ("erlang", "has_prepared_code_on_load", vec![Eterm::small(123)], Err((error, "badarg"))),
+            ("erlang", "display_string", vec![crate::atom!("stdout"), heap::make_charlist(p, "")], Ok("true")),
+            ("erlang", "display_string", vec![Eterm::small(123), Eterm::OK], Err((error, "badarg"))),
         ];
         for row in beamc_core::mach_verify::linear::table::ADMITTED {
             let key = (row.module, row.function, row.arity);
@@ -1954,6 +1968,7 @@ fn builtins_answer_through_the_thunks() {
         // Once unseen: they make the atoms of their own words on first use (`observe_naming`); the thunk makes the one of an
         // exception's error_info in `lists`.
         crate::atom::atom("erl_stdlib_errors");
+        crate::atom::atom("erl_kernel_errors");
         for (module, name, args, _) in &cases {
             let index = bif::lookup(crate::atom::atom(module), crate::atom::atom(name), args.len()).unwrap();
             let _ = bif::call(p, index, args);
@@ -1964,7 +1979,9 @@ fn builtins_answer_through_the_thunks() {
             let arity = args.len();
             // Compiled code reaches the others by name alone.
             let key = direct_key(module, name, arity);
-            let by_name_only = ["get_module_info", "halt", "load_nif", "nif_error", "display", "nodes"].contains(&name)
+            let by_name_only = ["get_module_info", "halt", "load_nif", "nif_error", "display", "nodes",
+                "getenv", "module_loaded", "native_name_encoding", "registered", "processes",
+                "ports", "has_prepared_code_on_load", "display_string"].contains(&name)
                 || (module, name) == ("persistent_term", "put");
             assert_eq!(key.is_none(), by_name_only, "{module}:{name}/{arity}");
             let word = |i: usize| args.get(i).map_or(0, |arg| arg.0);
@@ -3567,6 +3584,20 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
     ("erlang", "term_to_iovec", |_| vec![Eterm::OK]),
     ("erlang", "term_to_iovec", |_| vec![Eterm::OK, Eterm::NIL]),
     ("erlang", "term_to_iovec", |_| vec![Eterm::OK, Eterm::OK]),
+    ("erlang", "system_info", |_| vec![crate::atom!("wordsize")]),
+    ("erlang", "system_info", |_| vec![Eterm::small(123)]),
+    ("os", "getenv", |p| vec![heap::make_charlist(p, "PATH")]),
+    ("os", "getenv", |_| vec![Eterm::small(123)]),
+    ("erlang", "module_loaded", |_| vec![crate::atom!("erlang")]),
+    ("erlang", "module_loaded", |_| vec![Eterm::small(123)]),
+    ("file", "native_name_encoding", |_| vec![]),
+    ("erlang", "registered", |_| vec![]),
+    ("erlang", "processes", |_| vec![]),
+    ("erlang", "ports", |_| vec![]),
+    ("erlang", "has_prepared_code_on_load", |_| vec![crate::atom!("erlang")]),
+    ("erlang", "has_prepared_code_on_load", |_| vec![Eterm::small(123)]),
+    ("erlang", "display_string", |p| vec![crate::atom!("stdout"), heap::make_charlist(p, "")]),
+    ("erlang", "display_string", |_| vec![Eterm::small(123), Eterm::OK]),
     // Controls: an answer that a queued request changes; a queued message, and a queued exit signal, that the
     // builtin has dealt with otherwise; a builtin that puts a message into its caller's own queue.
     ("control: answer", "group_leader", |_| vec![]),
@@ -3598,7 +3629,10 @@ const NEVER_RAISE: &[(&str, &str, &str)] =
       ("erlang", "time_offset", "0"), ("os", "timestamp", "0"), ("os", "perf_counter", "0"),
       ("erlang", "unique_integer", "0"), ("erlang", "get", "0"), ("ets", "is_compiled_ms", "1"),
       ("erlang", "phash2", "1"), ("erlang", "external_size", "1"),
-      ("erlang", "term_to_binary", "1"), ("erlang", "term_to_iovec", "1")];
+      ("erlang", "term_to_binary", "1"), ("erlang", "term_to_iovec", "1"),
+      ("file", "native_name_encoding", "0"),
+      ("erlang", "registered", "0"), ("erlang", "processes", "0"),
+      ("erlang", "ports", "0")];
 
 /// `{sent, [Binary, 1]}`, the binary off the heap.
 fn a_message(p: &mut Process) -> Eterm {
@@ -4316,7 +4350,8 @@ fn yielding_rows_are_covered(p: &mut Process) {
 fn a_builtin_that_yields_part_way_does_nothing_else() {
     in_a_process_alone("rt_calls::tests::a_builtin_that_yields_part_way_does_nothing_else", |p| {
         bif::link_all_bif_families();
-        crate::atom::atom("erl_stdlib_errors"); // named in the error_info of an exception in `lists`
+        crate::atom::atom("erl_stdlib_errors");
+        crate::atom::atom("erl_kernel_errors"); // named in the error_info of an exception in `lists`
         furnish(p);
         yielding_rows_are_covered(p);
         for (case, (module, name, args)) in YIELDING.iter().enumerate() {

@@ -255,6 +255,7 @@ fn every_admitted_builtin_has_cases() {
                 }
                 "erlang:throw/1" => assert!(cases("{throw,") > 0, "{name} {form}"),
                 "erlang:monotonic_time/1" => assert!(cases("{true,true,true,true}") > 0, "{name} {form}"),
+                "erlang:has_prepared_code_on_load/1" => assert!(cases("{error,badarg}") > 0, "{name} {form}"),
                 _ => assert!(cases("{r,") > 0, "{name}: no case returns in form {form}"),
             }
         }

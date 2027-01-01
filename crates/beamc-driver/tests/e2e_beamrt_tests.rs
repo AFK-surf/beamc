@@ -1898,7 +1898,7 @@ fn e2e_user_io_ignores_exit_signals_other_than_kill() {
 /// before and after the call, mailbox 3 after the drain).
 #[test]
 fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
-    const COVERED: [&str; 237] = [
+    const COVERED: [&str; 246] = [
         "erlang:get_module_info/1",
         "erlang:get_module_info/2",
         "erlang:display/1",
@@ -2136,6 +2136,15 @@ fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
         "erlang:term_to_binary/2",
         "erlang:term_to_iovec/1",
         "erlang:term_to_iovec/2",
+        "erlang:system_info/1",
+        "os:getenv/1",
+        "erlang:module_loaded/1",
+        "file:native_name_encoding/0",
+        "erlang:registered/0",
+        "erlang:processes/0",
+        "erlang:ports/0",
+        "erlang:has_prepared_code_on_load/1",
+        "erlang:display_string/2",
     ];
     use beamc_core::mach_verify::linear::table::ADMITTED;
     use std::collections::BTreeSet;
@@ -2608,6 +2617,20 @@ fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
             "{term_to_iovec_1,true}",
             "{term_to_iovec_2,true}",
             "{term_to_iovec_2_bad,true}",
+            "{system_info_1,true}",
+            "{system_info_1_bad,true}",
+            "{os_getenv_1,true}",
+            "{os_getenv_1_bad,true}",
+            "{module_loaded_1,true}",
+            "{module_loaded_1_bad,true}",
+            "{native_name_encoding_0,true}",
+            "{registered_0,true}",
+            "{processes_0,true}",
+            "{ports_0,true}",
+            "{has_prepared_code_on_load_1,true}",
+            "{has_prepared_code_on_load_1_bad,true}",
+            "{display_string_2,true}",
+            "{display_string_2_bad,true}",
             "{ets_match_2,true}",
             "{ets_match_2_bad,true}",
             "{ets_select_2,true}",

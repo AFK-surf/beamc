@@ -297,7 +297,16 @@ s({erlang, term_to_binary}, [T]) -> R = erlang:term_to_binary(T), id(R);
 s({erlang, term_to_binary}, [T, O]) -> R = erlang:term_to_binary(T, O), id(R);
 s({erlang, term_to_iovec}, [T]) -> R = erlang:term_to_iovec(T), id(R);
 s({erlang, term_to_iovec}, [T, O]) -> R = erlang:term_to_iovec(T, O), id(R);
-s({ets, take}, [T, K]) -> R = ets:take(T, K), id(R).
+s({ets, take}, [T, K]) -> R = ets:take(T, K), id(R);
+s({erlang, system_info}, [K]) -> R = erlang:system_info(K), id(R);
+s({os, getenv}, [K]) -> R = os:getenv(K), id(R);
+s({erlang, module_loaded}, [M]) -> R = erlang:module_loaded(M), id(R);
+s({file, native_name_encoding}, []) -> R = file:native_name_encoding(), id(R);
+s({erlang, registered}, []) -> R = erlang:registered(), id(R);
+s({erlang, processes}, []) -> R = erlang:processes(), id(R);
+s({erlang, ports}, []) -> R = erlang:ports(), id(R);
+s({erlang, has_prepared_code_on_load}, [M]) -> R = erlang:has_prepared_code_on_load(M), id(R);
+s({erlang, display_string}, [D, S]) -> R = erlang:display_string(D, S), id(R).
 
 t(get_module_info, [M]) -> erlang:get_module_info(M);
 t(get_module_info, [M, I]) -> erlang:get_module_info(M, I);
@@ -536,7 +545,16 @@ t({erlang, term_to_binary}, [T]) -> erlang:term_to_binary(T);
 t({erlang, term_to_binary}, [T, O]) -> erlang:term_to_binary(T, O);
 t({erlang, term_to_iovec}, [T]) -> erlang:term_to_iovec(T);
 t({erlang, term_to_iovec}, [T, O]) -> erlang:term_to_iovec(T, O);
-t({ets, take}, [T, K]) -> ets:take(T, K).
+t({ets, take}, [T, K]) -> ets:take(T, K);
+t({erlang, system_info}, [K]) -> erlang:system_info(K);
+t({os, getenv}, [K]) -> os:getenv(K);
+t({erlang, module_loaded}, [M]) -> erlang:module_loaded(M);
+t({file, native_name_encoding}, []) -> file:native_name_encoding();
+t({erlang, registered}, []) -> erlang:registered();
+t({erlang, processes}, []) -> erlang:processes();
+t({erlang, ports}, []) -> erlang:ports();
+t({erlang, has_prepared_code_on_load}, [M]) -> erlang:has_prepared_code_on_load(M);
+t({erlang, display_string}, [D, S]) -> erlang:display_string(D, S).
 
 %% `{r, Result}` or `{Class, Reason}`
 try_(F) -> try F() catch C:R -> {C, R} end.
@@ -1518,7 +1536,16 @@ batch14_cases() ->
     bifs("erlang:term_to_binary/1", {erlang, term_to_binary}, [{ok, [ok]}]),
     bifs("erlang:term_to_binary/2", {erlang, term_to_binary}, [{ok, [ok, [deterministic]]}, {bad, [ok, [bad]]}]),
     bifs("erlang:term_to_iovec/1", {erlang, term_to_iovec}, [{ok, [ok]}]),
-    bifs("erlang:term_to_iovec/2", {erlang, term_to_iovec}, [{ok, [ok, [deterministic]]}, {bad, [ok, [bad]]}]).
+    bifs("erlang:term_to_iovec/2", {erlang, term_to_iovec}, [{ok, [ok, [deterministic]]}, {bad, [ok, [bad]]}]),
+    bifs("erlang:system_info/1", {erlang, system_info}, [{wordsize, [wordsize]}, {bad, [123]}]),
+    bifs("os:getenv/1", {os, getenv}, [{missing, ["__BEAMC_NO_SUCH_ENV_VAR__"]}, {bad, [123]}]),
+    bifs("erlang:module_loaded/1", {erlang, module_loaded}, [{erlang, [erlang]}, {missing, [no_such_beamc_mod]}, {bad, [123]}]),
+    bifs("file:native_name_encoding/0", {file, native_name_encoding}, [{ok, []}]),
+    [record({"erlang:registered/0", ok, Form}, fun() -> case bif({erlang, registered}, [], Form) of {r, L} -> {r, is_list(L)}; R -> R end end) || Form <- [s, t, a]],
+    [record({"erlang:processes/0", ok, Form}, fun() -> case bif({erlang, processes}, [], Form) of {r, L} -> {r, is_list(L)}; R -> R end end) || Form <- [s, t, a]],
+    [record({"erlang:ports/0", ok, Form}, fun() -> case bif({erlang, ports}, [], Form) of {r, L} -> {r, is_list(L)}; R -> R end end) || Form <- [s, t, a]],
+    bifs("erlang:has_prepared_code_on_load/1", {erlang, has_prepared_code_on_load}, [{erlang, [erlang]}, {bad, [123]}]),
+    bifs("erlang:display_string/2", {erlang, display_string}, [{empty, [stdout, ""]}, {bad, [123, ok]}]).
 
 %% ---- send
 

@@ -8301,6 +8301,15 @@ mod tests {
                 ("term_to_iovec", 2) => vec![Eterm::OK, Eterm::NIL],
                 ("hd", 1) => vec![Eterm::NIL],
                 ("self", 0) => vec![],
+                ("system_info", 1) => vec![crate::atom::atom("wordsize")],
+                ("getenv", 1) => vec![Eterm::NIL],
+                ("module_loaded", 1) => vec![crate::atom::atom("erlang")],
+                ("native_name_encoding", 0) => vec![],
+                ("registered", 0) => vec![],
+                ("processes", 0) => vec![],
+                ("ports", 0) => vec![],
+                ("has_prepared_code_on_load", 1) => vec![crate::atom::atom("erlang")],
+                ("display_string", 2) => vec![crate::atom::atom("stdout"), Eterm::NIL],
                 _ => panic!("{}:{}/{} has no case here", row.module, row.function, row.arity),
             };
             let idx = crate::bif::lookup(crate::atom::atom(row.module), crate::atom::atom(row.function), row.arity)
