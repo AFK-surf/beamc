@@ -447,7 +447,13 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
       swap
       · obtain ⟨r1, hr1, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
         obtain ⟨_, rfl⟩ := BeamcProofs.RouteB.E2.residual_err hr1
-        cases Result.ok_injective h_eq
+        have ep := Result.ok_injective h_eq; simp only [Prod.mk.injEq] at ep
+        obtain ⟨-, hp_eq, -⟩ := ep
+        have hlen2 : p2.steps.val.length ≤ cl.pB.steps.val.length + 1 := by
+          rcases BeamcProofs.CertCheck.SegprodTrace.push_step_ok hp2 with ⟨-, rfl⟩ | ⟨_, -, -, hs, -⟩
+          · omega
+          · rw [hs, List.length_append, List.length_singleton]
+        have := (List.getElem?_eq_some_iff.mp hb').1; rw [← hp_eq] at this; omega
       obtain ⟨p3, hp3, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
       obtain ⟨⟨p4, f4⟩, hp4, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
       obtain ⟨bc, hbc, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
@@ -456,14 +462,15 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
         · obtain ⟨_, -, hp3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hp3
           rw [(Result.ok_injective hp3).symm]
         · rw [(Result.ok_injective hp3).symm]
-      have a4 := (BeamcProofs.CertCheck.JccSteps.adds_push_ok hp2).trans (by
-        have : BeamcProofs.CertCheck.JccSteps.Adds p2 p3 := by
-          unfold BeamcProofs.CertCheck.JccSteps.Adds; rw [hp3_eq]
-        exact this)
+      have len2 : p2.steps.val.length = cl.pB.steps.val.length + 1 := by
+        rcases BeamcProofs.CertCheck.SegprodTrace.push_step_ok hp2 with ⟨hr, -⟩ | ⟨_, -, -, hs, -⟩
+        · have : cf0 = .Continue val := hcf0
+          rw [hr] at hcf0; cases hcf0
+        · rw [hs, List.length_append, List.length_singleton]
       have len4 : p4.steps.val.length = cl.pB.steps.val.length + 1 := by
-        have := (a4.trans (BeamcProofs.CertCheck.JccSteps.adds_link hp4)).eqk
+        have := (BeamcProofs.CertCheck.JccSteps.adds_link hp4).eqk
         have := congrArg List.length this
-        simp [BeamcProofs.CertCheck.JccSteps.kinds] at this
+        simp [BeamcProofs.CertCheck.JccSteps.kinds, hp3_eq, len2] at this
         omega
       by_cases hcut : (bc != opt_verify.seg.NONE) = true
       swap
