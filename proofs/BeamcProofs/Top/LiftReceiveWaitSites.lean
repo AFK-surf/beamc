@@ -886,4 +886,58 @@ theorem waits_all : WaitsAll := by
   · intro s t _ _ pair noNext
     exact answer_stops (.refl _) rfl pair.answer noNext
 
+/-- **`WaitsAll` generalized to `LiftCleanEntry.ReachableDrain` + `sourceStep s ≠ .stuck`**
+(works under both deterministic `Reachable` and `Sync`-closed `ReachableSync`). -/
+theorem waits_suspends_drain {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core]
+    {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    {entry s t sourceWait atEnd resumed : State World} {events setup raw : Trace}
+    (setting : Setting runtime core real lifted folded) (shape : ProgramShape real.beam)
+    (bifs : LiftVisibleExports.BifFirstExactN real.link real.link.names)
+    (clean : CleanEntry entry) (exported : TabledEntry folded entry)
+    (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
+    (reached : LiftCleanEntry.ReachableDrain (resumeStep (LiftGuard.sourceStep runtime folded)) entry s)
+    (notStuck : LiftGuard.sourceStep runtime folded s ≠ .stuck)
+    (related : StatesAgree core lifted s t ∨ WaitPair runtime folded lifted core s t)
+    (suspends : LiftGuard.sourceStep runtime folded s = .blocked events sourceWait)
+    (runs : Steps (LiftSsaExt.step runtime lifted) t setup atEnd)
+    (last : LiftSsaExt.step runtime lifted atEnd = .blocked raw resumed) :
+    WaitPair runtime folded lifted core sourceWait resumed := by
+  rcases related with agree | pair
+  · obtain ⟨i, fetched, shapes⟩ := blocked_waits suspends
+    have family : instrFamily (.reference i) = .receive := by
+      rcases shapes with ⟨_, rfl⟩ | ⟨_, _, rfl⟩ <;> rfl
+    obtain ⟨op, ⟨placed⟩⟩ :=
+      placed_receive_drain setting shape bifs clean exported safe reached notStuck agree fetched family
+    have waits : op = 25 ∨ op = 26 := by
+      have opcode := placed.opcode
+      obtain ⟨f, same, ⟨_, rfl, _⟩ | ⟨origin, _, _⟩⟩ := receive_lowered placed.lowered family
+      · obtain rfl := LiftGuard.SourceInstruction.reference.inj same
+        rcases shapes with ⟨_, h⟩ | ⟨_, _, h⟩ <;> cases h
+      · obtain rfl := LiftGuard.SourceInstruction.reference.inj same
+        rcases shapes with ⟨_, rfl⟩ | ⟨_, _, rfl⟩ <;>
+          simp only [LiftReceiveOrigin.ReceiveOrigin] at origin <;> omega
+    obtain ⟨r, _, prelude, _, answer⟩ := waiting_answer placed family waits
+    exact answer_suspends prelude answer suspends runs last
+  · exact answer_suspends (.refl _) pair.answer suspends runs last
+
+theorem waits_continuing_drain {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core]
+    {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    {s t s' : State World} {events : Trace}
+    (pair : WaitPair runtime folded lifted core s t)
+    (moves : LiftGuard.sourceStep runtime folded s = .next events s') :
+    ∃ raw t', ObservedSteps core runtime folded lifted s t events raw s' t' ∧
+      LocalSpan folded (LiftSsaExt.step runtime lifted) s s' t raw t' ∧
+      StatesAgree core lifted s' t' := by
+  obtain ⟨raw, t', steps, same, span, agrees⟩ := pair.answer.next _ _ moves
+  refine ⟨raw, t', .ordinary ?_ steps same, .emitted span, agrees⟩
+  simpa only [List.append_nil] using Steps.next moves (.refl _)
+
+theorem waits_stops_drain {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core]
+    {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    {s t : State World}
+    (pair : WaitPair runtime folded lifted core s t)
+    (noNext : ∀ events s', LiftGuard.sourceStep runtime folded s ≠ .next events s') :
+    LiftReverse.StopSite runtime lifted t (LiftGuard.sourceStep runtime folded s) :=
+  answer_stops (.refl _) rfl pair.answer noNext
+
 end BeamcProofs.Top.LiftReceiveWaitSites
