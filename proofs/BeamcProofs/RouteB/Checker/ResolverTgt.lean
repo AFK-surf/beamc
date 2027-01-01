@@ -193,7 +193,7 @@ private theorem resolver_handler_ops {p : mach_verify.segprod.Prod} {mf : BeamcC
     have hres' : mach_verify.segprod.resolver_handler_call_at p' mf p'.resolver_pos = ok true :=
       BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_at_congr (p := p') (p' := p) ⟨rfl, rfl, rfl, rfl⟩ h
     have hs' : mach_verify.segprod.stub_at p' mf l = ok (some sb) := by
-      rw [BeamcProofs.CertCheck.SegprodTrace.stub_at_congr (p := p') (p' := p) ⟨rfl, rfl, rfl, rfl⟩]
+      rw [BeamcProofs.CertCheck.SegprodTrace.stub_at_congr (p := p) (p' := p') ⟨rfl, rfl, rfl, rfl⟩]
       exact hs
     exact BeamcProofs.CertCheck.SegprodTrace.noStub_of_resolver_handler_call hres'
       (pos := UScalar.ofNatCore (pos.val + 2) (by have := mf.ops.property; scalar_tac)) (by simp) (by simp [p']) o2 hs'
