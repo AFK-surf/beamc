@@ -147,7 +147,7 @@ theorem raised_unwind (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : Nat
     rcases hshape with (h | h) | h
     · obtain ⟨l, _, a, b, -⟩ := resolver_ops h
       exact ⟨l, a, b⟩
-    · obtain ⟨a, l, -, b, -, -⟩ := resolver_handler_call_spec h
+    · obtain ⟨a, l, -, -, -, b, -, -, -⟩ := resolver_handler_call_spec h
       exact ⟨l, a, b⟩
     · obtain ⟨l, _, a, b, -⟩ := tail_ops h
       exact ⟨l, a, b⟩
@@ -207,7 +207,7 @@ theorem not_inRes (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {k : Nat} (h
         | none => simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hf'] at hcal
       have hmf := hP.ops _ _ hops
       subst hmf
-      obtain ⟨hcmp, l1, -, hjcc, -, -⟩ := resolver_handler_call_spec hres
+      obtain ⟨hcmp, l1, -, -, -, hjcc, -, -, -⟩ := resolver_handler_call_spec hres
       have at_ : ∀ m, P.prog.opAt (τ.st j).func m = (P.W (τ.st j).func).mf.ops.val[m]? := by
         intro m; simp [MachEv.Prog.opAt, hops]
       have ho1 : opOf P (τ.st (j + 1)) = some (.CmpRI (P.W (τ.st j).func).p0.ri.cret 0#i32) := by

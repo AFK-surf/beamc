@@ -645,7 +645,7 @@ theorem hnd_of (hP : MacroWindow.ProducerOf P) {τ : Traj (edgeW P mabi) s0} :
   · obtain rfl : m = i + 2 := by omega
     obtain ⟨l1, ho2, ⟨q, -, hq, -, -, hshape⟩, -⟩ := hj hm
     rcases hl with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨sb, _, l, h, hst⟩ <;> rw [ho2] at h <;> cases h
-    obtain ⟨-, l1', -, hjcc, -, hns⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hshape
+    obtain ⟨-, l1', -, -, -, hjcc, -, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hshape
     have hpc2 : opOf P (τ.st (i + 2)) = (P.W (τ.st (i + 2)).func).mf.ops.val[(τ.st (i + 2)).m.pc]? := by
       cases hf' : P.prog.funcs[(τ.st (i + 2)).func]? with
       | some ops =>
@@ -659,7 +659,17 @@ theorem hnd_of (hP : MacroWindow.ProducerOf P) {τ : Traj (edgeW P mabi) s0} :
     rw [hpc2, hq] at ho2
     have heq := Option.some.inj (ho2.symm.trans (hjcc : _ = some (.Jcc .Eq l1')))
     cases heq
-    cases Result.ok_injective (hns.symm.trans hst)
+    have hlt := (List.getElem?_eq_some_iff.mp hjcc).1
+    have hq2 : q.val + 2 < UScalar.size .Usize := by
+      have := (P.W (τ.st (i + 2)).func).mf.ops.property; omega
+    let p' := { (P.W (τ.st (i + 2)).func).p0 with resolver_pos := q }
+    have hres' : mach_verify.segprod.resolver_handler_call_at p' (P.W (τ.st (i + 2)).func).mf p'.resolver_pos = ok true :=
+      resolver_handler_call_at_congr ⟨rfl, rfl, rfl, rfl⟩ hshape
+    have hst' : mach_verify.segprod.stub_at p' (P.W (τ.st (i + 2)).func).mf l1' = ok (some sb) := by
+      rw [BeamcProofs.CertCheck.SegprodCallInd.stub_at_congr (p := p') (p' := (P.W (τ.st (i + 2)).func).p0) ⟨rfl, rfl, rfl, rfl⟩]
+      exact hst
+    exact False.elim (noStub_of_resolver_handler_call hres' (pos := UScalar.ofNatCore (q.val + 2) hq2)
+      (by simp) (by simp [p']) hjcc hst')
 
 /-- **`BoundaryOwes` of a followed run** whose empty steps are EMPTY-STEPS' (`EmptySteps.E`): left is T6's
 `stubB`, outside the propagation codes. -/

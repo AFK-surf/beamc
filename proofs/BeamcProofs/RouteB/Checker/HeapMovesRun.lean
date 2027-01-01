@@ -620,7 +620,7 @@ theorem moves_local {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : Pro
       | none => simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hf'] at hcal
     have hmf := S.prod.ops _ _ hops0
     subst hmf
-    obtain ⟨hcmp, l1, -, hjcc, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hshape
+    obtain ⟨hcmp, l1, -, -, -, hjcc, -, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hshape
     have at_ : ∀ m, P.prog.opAt (τ.st i).func m = (P.W (τ.st i).func).mf.ops.val[m]? := by
       intro m; simp [MachEv.Prog.opAt, hops0]
     have ho1 : P.prog.opAt (τ.st (i + 1)).func (τ.st (i + 1)).m.pc =

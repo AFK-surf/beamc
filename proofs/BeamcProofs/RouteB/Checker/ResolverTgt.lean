@@ -186,9 +186,19 @@ private theorem resolver_handler_ops {p : mach_verify.segprod.Prod} {mf : BeamcC
       mf.ops.val[pos.val + 2]? = some (.Jcc .Eq l) ∧
       mf.ops.val[pos.val + 3]? = some (.CallInd p.ri.cret n1) ∧
       (∀ sb, mach_verify.segprod.stub_at p mf l ≠ ok (some sb)) := by
-  obtain ⟨o1, l, -, o2, -, hst⟩ := resolver_handler_call_spec h
+  obtain ⟨o1, l, -, -, -, o2, -, -, -⟩ := resolver_handler_call_spec h
   have hnostub : ∀ sb, mach_verify.segprod.stub_at p mf l ≠ ok (some sb) := fun sb hs => by
-    rw [hst] at hs; cases Result.ok_injective hs
+    have hlt := (List.getElem?_eq_some_iff.mp o2).1
+    have hp2 : pos.val + 2 < UScalar.size .Usize := by
+      have := mf.ops.property; omega
+    let p' := { p with resolver_pos := pos }
+    have hres' : mach_verify.segprod.resolver_handler_call_at p' mf p'.resolver_pos = ok true :=
+      BeamcProofs.CertCheck.SegprodCallInd.resolver_handler_call_at_congr ⟨rfl, rfl, rfl, rfl⟩ h
+    have hs' : mach_verify.segprod.stub_at p' mf l = ok (some sb) := by
+      rw [BeamcProofs.CertCheck.SegprodCallInd.stub_at_congr (p := p') (p' := p) ⟨rfl, rfl, rfl, rfl⟩]
+      exact hs
+    exact BeamcProofs.CertCheck.SegprodTrace.noStub_of_resolver_handler_call hres'
+      (pos := UScalar.ofNatCore (pos.val + 2) hp2) (by simp) (by simp [p']) o2 hs'
   unfold mach_verify.segprod.resolver_handler_call_at at h
   obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
   by_cases hlen : i ≥ alloc.vec.Vec.len mf.ops

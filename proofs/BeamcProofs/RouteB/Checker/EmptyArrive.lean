@@ -1510,7 +1510,7 @@ theorem emptyPos_macro
           | none => simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hf'] at hcal
         have hmf := hP.ops _ _ hops
         subst hmf
-        obtain ⟨hcmp, l1, -, hjcc, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hres
+        obtain ⟨hcmp, l1, -, -, -, hjcc, -, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hres
         have at_ : ∀ m, P.prog.opAt (τ.st j).func m = (P.W (τ.st j).func).mf.ops.val[m]? := by
           intro m; simp [MachEv.Prog.opAt, hops]
         have ho1 : P.prog.opAt (τ.st (j + 1)).func (τ.st (j + 1)).m.pc =
@@ -2017,7 +2017,7 @@ theorem notCut_macro
       | none => simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hf'] at hcal
     have hmf := hP.ops _ _ hops
     subst hmf
-    obtain ⟨hcmp, l1, -, hjcc, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hres
+    obtain ⟨hcmp, l1, -, -, -, hjcc, -, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hres
     have at_ : ∀ m, P.prog.opAt (τ.st j).func m = (P.W (τ.st j).func).mf.ops.val[m]? := by
       intro m; simp [MachEv.Prog.opAt, hops]
     have ho1 : P.prog.opAt (τ.st (j + 1)).func (τ.st (j + 1)).m.pc =

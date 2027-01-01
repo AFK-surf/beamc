@@ -224,7 +224,7 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
     rintro ⟨l, hopk, ⟨q, cal, hpq, hcal0, hcr0, hrh⟩, -⟩
     have hf : (R.T.st k.1).func = g := hpc.1.trans (S.shared g hg).2.2.2.2.2
     rw [hf] at hcal0 hrh
-    obtain ⟨hcmp, -, -, hjcc, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hrh
+    obtain ⟨hcmp, -, -, -, -, hjcc, -, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hrh
     have at_ : ∀ m, P.prog.opAt g m = (P.W g).mf.ops.val[m]? := by
       intro m; simp [MachEv.Prog.opAt, (S.fn g hg).table.code]
     have oc : P.prog.opAt g (q.val + 1) = some (.CmpRI (P.W g).p0.ri.cret 0#i32) := by rw [at_]; exact hcmp

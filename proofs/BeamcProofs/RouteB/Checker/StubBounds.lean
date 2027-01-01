@@ -261,11 +261,20 @@ theorem falls_of_pos (hP : ProducerOf P) (tbl : ∀ g, g < P.nfun → TableOf P 
     rw [hf] at hst
     rcases hsh with (h | h) | h
     · cases noStub_of_prop (resolver_prop h hj) hst
-    · obtain ⟨_, l', -, o2', -, hst'⟩ := resolver_handler_call_spec h
+    · obtain ⟨_, l', -, -, -, o2', -, -, -⟩ := resolver_handler_call_spec h
       rw [hj] at o2'
       cases o2'
-      rw [hst'] at hst
-      cases Result.ok_injective hst
+      have hlt := (List.getElem?_eq_some_iff.mp hj).1
+      have hq2 : q.val + 2 < UScalar.size .Usize := by
+        have := (P.W (τ.st i0).func).mf.ops.property; omega
+      let p' := { (P.W (τ.st i0).func).p0 with resolver_pos := q }
+      have hres' : mach_verify.segprod.resolver_handler_call_at p' (P.W (τ.st i0).func).mf p'.resolver_pos = ok true :=
+        BeamcProofs.CertCheck.SegprodCallInd.resolver_handler_call_at_congr ⟨rfl, rfl, rfl, rfl⟩ h
+      have hst' : mach_verify.segprod.stub_at p' (P.W (τ.st i0).func).mf l = ok (some sb) := by
+        rw [BeamcProofs.CertCheck.SegprodCallInd.stub_at_congr (p := p') (p' := (P.W (τ.st i0).func).p0) ⟨rfl, rfl, rfl, rfl⟩]
+        exact hst
+      exact False.elim (noStub_of_resolver_handler_call hres'
+        (pos := UScalar.ofNatCore (q.val + 2) hq2) (by simp) (by simp [p']) hj hst')
     · cases noStub_of_prop (tail_prop h hj) hst
   · -- a `try/catch` `ApplyMfa` handler check window: `CmpRI` or `Jcc Eq` to a non-stub label
     exfalso
@@ -296,12 +305,22 @@ theorem falls_of_pos (hP : ProducerOf P) (tbl : ∀ g, g < P.nfun → TableOf P 
         | none => simp [opOf, MachEv.Prog.opAt, hf'] at ho'
       have hmf := hP.ops _ _ hops
       subst hmf
-      obtain ⟨_, l'', -, o2', -, hst'⟩ := resolver_handler_call_spec hsh
+      obtain ⟨_, l'', -, -, -, o2', -, -, -⟩ := resolver_handler_call_spec hsh
       have hj : (P.W (τ.st (i0 + 2)).func).mf.ops.val[q.val + 2]? = some (.Jcc .Eq l) := by
         simpa [opOf, MachEv.Prog.opAt, hops, hq] using ho'
       rw [hj] at o2'
       cases o2'
-      cases Result.ok_injective (hst'.symm.trans hst)
+      have hlt := (List.getElem?_eq_some_iff.mp hj).1
+      have hq2 : q.val + 2 < UScalar.size .Usize := by
+        have := (P.W (τ.st (i0 + 2)).func).mf.ops.property; omega
+      let p' := { (P.W (τ.st (i0 + 2)).func).p0 with resolver_pos := q }
+      have hres' : mach_verify.segprod.resolver_handler_call_at p' (P.W (τ.st (i0 + 2)).func).mf p'.resolver_pos = ok true :=
+        BeamcProofs.CertCheck.SegprodCallInd.resolver_handler_call_at_congr ⟨rfl, rfl, rfl, rfl⟩ hsh
+      have hst' : mach_verify.segprod.stub_at p' (P.W (τ.st (i0 + 2)).func).mf l = ok (some sb) := by
+        rw [BeamcProofs.CertCheck.SegprodCallInd.stub_at_congr (p := p') (p' := (P.W (τ.st (i0 + 2)).func).p0) ⟨rfl, rfl, rfl, rfl⟩]
+        exact hst
+      exact False.elim (noStub_of_resolver_handler_call hres'
+        (pos := UScalar.ofNatCore (q.val + 2) hq2) (by simp) (by simp [p']) hj hst')
 
 /-- **Inside a cold stub the run is at no branch, no call of a function, no frame exit and no end**, and its runtime call
 is a yield, an allocation or a stack growth. -/
@@ -363,7 +382,7 @@ theorem noStub_boundary (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : N
     · obtain ⟨op', ho', hs⟩ := ops i (by omega) (inStub_sub h h1 (by omega))
       exact hs.1 .Eq l' (Option.some.inj (ho'.symm.trans hop'))
     · cases Option.some.inj (hop.symm.trans hop')
-      obtain ⟨-, h1, -, h2, -, hs0⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hres
+      obtain ⟨-, h1, -, -, -, h2, -, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hres
       obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st i0).func]? = some ops := by
         cases hf' : P.prog.funcs[(τ.st i0).func]? with
         | some ops => exact ⟨ops, rfl⟩
@@ -374,6 +393,16 @@ theorem noStub_boundary (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : N
         simp only [MachEv.Prog.opAt, hops, hpq, Option.bind_eq_bind, Option.bind_some]
         exact h2
       cases Option.some.inj (hop.symm.trans h2')
-      cases Result.ok_injective (hst.symm.trans hs0)
+      have hlt := (List.getElem?_eq_some_iff.mp h2).1
+      have hq2 : q.val + 2 < UScalar.size .Usize := by
+        have := (P.W (τ.st i0).func).mf.ops.property; omega
+      let p' := { (P.W (τ.st i0).func).p0 with resolver_pos := q }
+      have hres' : mach_verify.segprod.resolver_handler_call_at p' (P.W (τ.st i0).func).mf p'.resolver_pos = ok true :=
+        BeamcProofs.CertCheck.SegprodCallInd.resolver_handler_call_at_congr ⟨rfl, rfl, rfl, rfl⟩ hres
+      have hst' : mach_verify.segprod.stub_at p' (P.W (τ.st i0).func).mf l = ok (some sb) := by
+        rw [BeamcProofs.CertCheck.SegprodCallInd.stub_at_congr (p := p') (p' := (P.W (τ.st i0).func).p0) ⟨rfl, rfl, rfl, rfl⟩]
+        exact hst
+      exact False.elim (noStub_of_resolver_handler_call hres'
+        (pos := UScalar.ofNatCore (q.val + 2) hq2) (by simp) (by simp [p']) h2 hst')
 
 end BeamcProofs.RouteB.Checker.StubBounds
