@@ -1849,23 +1849,25 @@ theorem src_projs_step_empty_of_exc
           rcases hexc with rfl | ⟨sb0, ins0, e0, hsb0, hins0, hsome0⟩
           · replace hoh := Result.ok_injective hoh; simp only [Prod.mk.injEq] at hoh
             rw [← hoh.2] at hb2; cases hb2
-          · obtain ⟨sb1, hsb1, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
-            obtain ⟨ins1, hins1, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
-            obtain ⟨o1, ho1, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
-            obtain ⟨b4, hb4, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
-            replace hoh := Result.ok_injective hoh; simp only [Prod.mk.injEq] at hoh
-            obtain ⟨_, hsb1_eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb1
-            obtain ⟨_, hins1_eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hins1
-            have : sb1 = sb0 := by rw [hsb1_eq] at hsb0; exact Option.some.inj hsb0
-            subst this
-            have : ins1 = ins0 := by rw [hins1_eq] at hins0; exact Option.some.inj hins0
-            subst this
-            have ho1_eq : o1 = some e0 := Result.ok_injective (ho1.symm.trans hsome0)
-            subst ho1_eq
-            change core.option.Option.is_some (some e0) = true at *
-            rw [show core.option.Option.is_some (some e0) = true from rfl] at hb4
-            replace hb4 := Result.ok_injective hb4
-            rw [← hoh.2, ← hb4] at hb2; cases hb2
+          · split at hoh
+            · replace hoh := Result.ok_injective hoh; simp only [Prod.mk.injEq] at hoh
+              rw [← hoh.2] at hb2; cases hb2
+            · obtain ⟨sb1, hsb1, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
+              obtain ⟨ins1, hins1, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
+              obtain ⟨o1, ho1, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
+              obtain ⟨b4, hb4, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
+              replace hoh := Result.ok_injective hoh; simp only [Prod.mk.injEq] at hoh
+              obtain ⟨_, hsb1_eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb1
+              obtain ⟨_, hins1_eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hins1
+              have : sb1 = sb0 := by rw [hsb1_eq] at hsb0; exact Option.some.inj hsb0
+              subst this
+              have : ins1 = ins0 := by rw [hins1_eq] at hins0; exact Option.some.inj hins0
+              subst this
+              have ho1_eq : o1 = some e0 := Result.ok_injective (ho1.symm.trans hsome0)
+              subst ho1_eq
+              rw [show core.option.Option.is_some (some e0) = true from rfl] at hb4
+              replace hb4 := Result.ok_injective hb4
+              rw [← hoh.2, ← hb4] at hb2; cases hb2
         · rename_i hoh_f
           have hoh1f : oh1 = false := by cases oh1 with | false => rfl | true => exact absurd rfl hoh_f
           have hcl1' : op1 = true → at1 ≠ step := hcl1 hoh1f
@@ -1884,7 +1886,7 @@ theorem src_projs_step_empty_of_exc
               split at hmatch
               · rename_i ho1
                 have hat_ne : at1 ≠ step := hcl1' ho1
-                cases ins1 <;> first
+                cases ins <;> first
                   | (ok_inj hmatch; rw [← hmatch.1]; exact hno)
                   | (peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
                      peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
