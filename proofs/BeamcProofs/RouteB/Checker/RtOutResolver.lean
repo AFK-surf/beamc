@@ -1137,16 +1137,11 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
                  · simp [ha] at hcmp)
           subst hp1
           have hmo1_eq : mo1 = .Jcc .Eq l1 := by
-            have hv : i3.val = cl.pos.val + 2 := by
-              have hadd := Usize.add_bv_eq hi3
-              omega
-            obtain ⟨hlt3, hx⟩ := BeamcProofs.Ssa.vidx_ok hmo1
-            have hget : (P.W g).mf.ops.val[i3.val]? = some mo1 := by
-              rw [List.getElem?_eq_getElem hlt3, hx]
-            rw [hv, hjcc] at hget
+            have hget := BeamcProofs.RouteB.Checker.MacroWindow.op_at hi3 hmo1
+            rw [hjcc] at hget
             exact Option.some.inj hget.symm
           rw [hmo1_eq] at hjcc_ok
-          have e := hpb.symm.trans hjcc_ok
+          have e := Result.ok_injective (hpb.symm.trans hjcc_ok)
           cases e
         · exact absurd hT hnt
       refine .resolver ⟨atR, nhR, ?_, RetSiteOf.not_stepAt_resolver (by rw [ft]; exact F.table) S.uniq atR,
