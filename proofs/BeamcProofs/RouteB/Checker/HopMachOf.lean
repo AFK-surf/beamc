@@ -480,120 +480,35 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
         have := (List.getElem?_eq_some_iff.mp hb').1
         omega
       rw [ite_eq_left hcut] at h_eq
-      obtain ⟨⟨mf2, hjb⟩, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
-      simp only [Aeneas.Std.uncurry_apply_pair] at h_eq
-      by_cases hhj : hjb = true
-      · rw [ite_eq_left hhj] at h_eq
-        obtain ⟨i1, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
-        obtain ⟨v, hv, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
-        obtain ⟨⟨r1, p5⟩, hp5, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
-        obtain ⟨cf1, hcf1, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
-        rcases BeamcProofs.RouteB.E2.branch_cases hcf1 with ⟨val1, rfl, rfl⟩ | ⟨_, rfl, rfl⟩
-        swap
-        · obtain ⟨r2, hr2, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
-          have ep := Result.ok_injective h_eq; simp only [Prod.mk.injEq] at ep
-          exact (BeamcProofs.CertCheck.SegprodTrace.from_residual_err hr2 .Done ep.1).elim
-        obtain ⟨⟨r2, p6⟩, hp6, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
-        obtain ⟨cf2, hcf2, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
-        rcases BeamcProofs.RouteB.E2.branch_cases hcf2 with ⟨val2, rfl, rfl⟩ | ⟨_, rfl, rfl⟩
-        swap
-        · obtain ⟨r3, hr3, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
-          have ep := Result.ok_injective h_eq; simp only [Prod.mk.injEq] at ep
-          exact (BeamcProofs.CertCheck.SegprodTrace.from_residual_err hr3 .Done ep.1).elim
-        obtain ⟨i2, hi2, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
-        obtain ⟨⟨ssc, backc⟩, hmc, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
-        obtain ⟨i3, hi3, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
-        obtain ⟨⟨ss1, back1⟩, hm1, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
-        obtain ⟨sk0, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
-        obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
-        obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
-        obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
-        have ep := Result.ok_injective h_eq
-        simp only [Prod.mk.injEq] at ep
-        obtain ⟨-, hp_eq, -⟩ := ep
-        obtain ⟨h5s, hval1, -, -⟩ := BeamcProofs.RouteB.E2.push_step_ok hp5
-        have hval1_eq : val1.val = y.2.2.1.step.val := by omega
-        have hi2_eq : i2.val = y.2.2.1.step.val := by
-          simp only [lift] at hi2
-          rw [← Result.ok_injective hi2]
-          have := UScalar.cast_val_mod_pow_of_inBounds_eq .Usize val1 (by scalar_tac)
-          omega
-        have hval2_eq : val2.val = y.2.2.1.step.val + 1 := by
-          have hp6e := BeamcProofs.CertCheck.SegprodTrace.push_end_ok (BeamcProofs.RouteB.E2.push_edge_ok_end hp6)
-          rcases hp6e with ⟨hr6, -⟩ | ⟨i6, hr6, hi6, -, -, -⟩
-          · exact (hr6 _ rfl).elim
-          · have : i6 = val2 := by cases hr6; rfl
-            rw [← this, hi6, h5s, List.length_append, List.length_singleton]; omega
-        have hv_val : v.val = [{ loc := opt_verify.seg.Loc.Reg i1, val := opt_verify.seg.NONE }] := by
-          unfold mach_verify.segprod.one at hv
-          rw [BeamcProofs.RouteB.E2.vec_push_val hv]
-          rfl
-        obtain ⟨hltc, hss_c, hsetc⟩ := BeamcProofs.CertCheck.SegprodTrace.index_mut_elem hmc
-        obtain ⟨hlt1, -, hset1⟩ := BeamcProofs.CertCheck.SegprodTrace.index_mut_elem hm1
-        have hstep_b : ({ p6 with steps := back1 { ss1 with kind := sk0 } }).steps.val[y.2.2.1.step.val]? =
-            some { ssc with next := val2 } := by
-          rw [hset1, List.getElem?_set_ne (by
-            have hi3v : i3.val = cl.pB.steps.val.length := by
-              simp only [lift] at hi3
-              rw [← Result.ok_injective hi3]
-              have := UScalar.cast_val_mod_pow_of_inBounds_eq .Usize val (by scalar_tac)
-              omega
-            omega)]
-          rw [hsetc, hi2_eq, List.getElem?_set_self (by rw [← hi2_eq]; exact hltc)]
-        have hssc_w : ssc.writes = v := by
-          have h5_get : p5.steps.val[y.2.2.1.step.val]? = some (BeamcProofs.CertCheck.SegprodTrace.fresh .Float v) := by
-            rw [h5s, List.getElem?_append_right (by rw [hj, len4]), show y.2.2.1.step.val - p4.steps.val.length = 0 by rw [hj, len4]; omega]
-            rfl
-          have h6_get := (BeamcProofs.CertCheck.SegprodTrace.push_edge_ext hp6).mono.get _ _ h5_get
-          obtain ⟨a6, ha6, hsame6⟩ := h6_get
-          have hi2_get : p6.steps.val[i2.val]? = some ssc := by
-            rw [List.getElem?_eq_getElem hltc, ← hss_c]
-          rw [hi2_eq] at hi2_get
-          rw [ha6] at hi2_get; cases hi2_get
-          exact hsame6.2.1.symm
-        obtain ⟨c1, hc1, o, -⟩ := I.get _ _ hstp
-        rw [hc] at hc1; cases hc1
-        cases o with
-        | stepped _ hl _ _ =>
-          have := (List.getElem?_eq_some_iff.mp hb).1; omega
-        | inCall _ hb1 same _ =>
-          rw [← hp_eq] at hb1
-          rw [hstep_b] at hb1; cases hb1
-          have hstay_n := (I.stay _ _ _ hstp hc (.inl (by have := (List.getElem?_eq_some_iff.mp hb').1; omega))
-            (.inr hdone) hne_stp).2 (fun _ _ hr' => by rw [hdone] at hr'; cases hr') _ (by rw [← hp_eq]; exact hstep_b)
-          refine ⟨by rw [hstay_n, hval2_eq], ?_⟩
-          rw [BeamcProofs.Ssa.deref_val, ← same.2.1, hssc_w, hv_val]
-          intro w hw; simp at hw; subst hw; exact ⟨rfl, .inl ⟨i1, rfl⟩⟩
-      · rw [ite_eq_right hhj] at h_eq
-        obtain ⟨⟨r1, p5⟩, hp5, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
-        obtain ⟨cf1, hcf1, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
-        rcases BeamcProofs.RouteB.E2.branch_cases hcf1 with ⟨val1, rfl, rfl⟩ | ⟨_, rfl, rfl⟩
-        swap
-        · obtain ⟨r2, hr2, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
-          have ep := Result.ok_injective h_eq; simp only [Prod.mk.injEq] at ep
-          exact (BeamcProofs.CertCheck.SegprodTrace.from_residual_err hr2 .Done ep.1).elim
-        obtain ⟨i2, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
-        obtain ⟨⟨ss1, back1⟩, hm1, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
-        obtain ⟨sk0, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
-        obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
-        obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
-        obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
-        have ep := Result.ok_injective h_eq
-        simp only [Prod.mk.injEq] at ep
-        obtain ⟨-, hp_eq, -⟩ := ep
-        have hlen5 : p5.steps.val.length = p4.steps.val.length + 1 := by
-          have hp5e := BeamcProofs.CertCheck.SegprodTrace.push_end_ok (BeamcProofs.RouteB.E2.push_edge_ok_end hp5)
-          rcases hp5e with ⟨hr5, -⟩ | ⟨_, -, -, h5s, -, -⟩
-          · exact (hr5 _ rfl).elim
-          · rw [h5s, List.length_append, List.length_singleton]
-        have hset_len : (back1 { ss1 with kind := sk0 }).val.length = p5.steps.val.length := by
-          obtain ⟨-, -, hset1⟩ := BeamcProofs.CertCheck.SegprodTrace.index_mut_elem hm1
-          rw [hset1, List.length_set]
-        have hlt_b' := (List.getElem?_eq_some_iff.mp hb').1
-        rw [← hp_eq] at hlt_b'
-        change y.2.2.1.step.val + 1 < (back1 { ss1 with kind := sk0 }).val.length at hlt_b'
-        rw [hset_len, hlen5, len4] at hlt_b'
-        omega
+      obtain ⟨⟨r1, p5⟩, hp5, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
+      obtain ⟨cf1, hcf1, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
+      rcases BeamcProofs.RouteB.E2.branch_cases hcf1 with ⟨val1, rfl, rfl⟩ | ⟨_, rfl, rfl⟩
+      swap
+      · obtain ⟨r2, hr2, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
+        have ep := Result.ok_injective h_eq; simp only [Prod.mk.injEq] at ep
+        exact (BeamcProofs.CertCheck.SegprodTrace.from_residual_err hr2 .Done ep.1).elim
+      obtain ⟨i2, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
+      obtain ⟨⟨ss1, back1⟩, hm1, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
+      obtain ⟨sk0, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
+      obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
+      obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
+      obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
+      have ep := Result.ok_injective h_eq
+      simp only [Prod.mk.injEq] at ep
+      obtain ⟨-, hp_eq, -⟩ := ep
+      have hlen5 : p5.steps.val.length = p4.steps.val.length + 1 := by
+        have hp5e := BeamcProofs.CertCheck.SegprodTrace.push_end_ok (BeamcProofs.RouteB.E2.push_edge_ok_end hp5)
+        rcases hp5e with ⟨hr5, -⟩ | ⟨_, -, -, h5s, -, -⟩
+        · exact (hr5 _ rfl).elim
+        · rw [h5s, List.length_append, List.length_singleton]
+      have hset_len : (back1 { ss1 with kind := sk0 }).val.length = p5.steps.val.length := by
+        obtain ⟨-, -, hset1⟩ := BeamcProofs.CertCheck.SegprodTrace.index_mut_elem hm1
+        rw [hset1, List.length_set]
+      have hlt_b' := (List.getElem?_eq_some_iff.mp hb').1
+      rw [← hp_eq] at hlt_b'
+      change y.2.2.1.step.val + 1 < (back1 { ss1 with kind := sk0 }).val.length at hlt_b'
+      rw [hset_len, hlen5, len4] at hlt_b'
+      omega
   -- split macro vs empty steps so `hcl_n` is only used where `k.2 = R.E k.1`
   by_cases he : k.2 = R.E k.1
   swap
