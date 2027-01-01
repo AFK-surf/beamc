@@ -164,13 +164,16 @@ theorem step_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs
       (R.T.st k)) (ep : EmptyPos (P.X g) (P.W g) R.Cut c π i (k, e))
     (pre : ∀ pi ci ar0 w0 y psT lits, Accepted (P.X g) pi ci ar0 w0 → TgtAt (P.X g) pi ci ar0 w0 i y psT lits →
-      (P.W g).arF.nodes.val <+: y.1.nodes.val) :
+      (P.W g).arF.nodes.val <+: y.1.nodes.val)
+    (nha : ¬ HandlerClobArr P R.T.st k)
+    (ncl : ∀ pi ci ar0 w0 tr, RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 tr → ∀ n ch cl,
+      tr[i]? = some (n, ch) → (P.W g).C ci n = some cl → ¬ HandlerClobStep (P.W g) cl n) :
     OnArm (P.X g) eC pin c π i p (R.T.st k) ∧
       ∀ pi ci ar0 w0 tr, RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 tr →
         ¬ R.Cut (k, e + 1) ∧ EmptyPos (P.X g) (P.W g) R.Cut c (push π i (p.choice i)) (i + 1) (k, e + 1) := by
   refine ⟨?_, fun pi ci ar0 w0 tr hr =>
-    ⟨(EmptySel.empty_next fn hB hC hE abs hnd hg CL stubB sf trav he hI ep push_same hr).1,
-      EmptySel.emptyPos_empty fn hB hC hE abs hnd hg CL stubB sf trav he hI ep push_same⟩⟩
+    ⟨(EmptySel.empty_next fn hB hC hE abs hnd hg CL stubB sf trav he hI ep push_same hr nha (ncl pi ci ar0 w0 tr hr)).1,
+      EmptySel.emptyPos_empty fn hB hC hE abs hnd hg CL stubB sf trav he hI ep push_same nha ncl⟩⟩
   intro pi ci ar0 w0 tr hr hpc hs y psT lits hT hy
   obtain ⟨hcc, hA, ht, hl, hch⟩ := hr
   obtain ⟨fa, vu⟩ := facts_at hA ht (by omega) hT hy
@@ -236,6 +239,9 @@ theorem step_macro {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.
       (P.W g).arF.nodes.val <+: y.1.nodes.val)
     (nst : ¬ InStub P τ.st k') (fn' : (τ.st k').func = g) (fr : (τ.st k').frames.length ≤ (τ.st k).frames.length)
     (np : ¬ InProp P τ.st k') (win : ¬ InWindow P τ.st k')
+    (ncl : ∀ ci (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) y,
+      TgtPc (P.X g) (P.W g) pin ci (τ.st k) y → (P.W g).C ci y.2.2.1.step.val = some cl →
+        ¬ HandlerClobStep (P.W g) cl y.2.2.1.step.val)
     (tail : ∀ ci (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) d y, TailAt (P.W g) cl (τ.st k) d y →
       CallOk (P.W g).p0 cl → (P.W g).C ci y.2.2.1.step.val = some cl →
         y.2.2.1.step.val = cl.pB.steps.val.length + 1 → ¬ AtCut P (τ.st k'))
@@ -243,9 +249,9 @@ theorem step_macro {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.
     (hr : RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 tr) :
     ¬ CutAt P τ.st (k', 0) ∧
       EmptyPos (P.X g) (P.W g) (CutAt P τ.st) c (push π i (p.choice i)) (i + 1) (k', 0) := by
-  refine ⟨notCut_macro h0 hz thunk hg F T CL hlt hin hB nB R hP hI push_same hr fr np win tail,
+  refine ⟨notCut_macro h0 hz thunk hg F T CL hlt hin hB nB R hP hI push_same hr fr np win ncl tail,
     emptyPos_macro h0 hz thunk hg F T CL hlt hin hB nB R hI ep push_same sf (fun _ => nst)
-      (arm_of_onArm T no hI oa pre) ?_⟩
+      (arm_of_onArm T no hI oa pre) ncl ?_⟩
   -- the run is back from the cold stub at the next boundary
   intro ci n cl cond l sb y hpc hn hc hne nE hop hst
   subst hn
@@ -310,6 +316,12 @@ theorem plain_next (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
       (P.W g).arF.nodes.val <+: y.1.nodes.val)
     (hop : R.T.hop R.B R.E k ev k') (hp : p ∈ P.paths g) (hx : Extends p c π i)
     (arm : k.2 = R.E k.1 → OnArm (P.X g) eC pin c π i p (R.T.st k.1))
+    (ncl : ∀ ci (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) y,
+      TgtPc (P.X g) (P.W g) pin ci (R.T.st k.1) y → (P.W g).C ci y.2.2.1.step.val = some cl →
+        ¬ HandlerClobStep (P.W g) cl y.2.2.1.step.val)
+    (nha : k.2 < R.E k.1 → ¬ HandlerClobArr P R.T.st k.1)
+    (nclE : k.2 < R.E k.1 → ∀ pi ci ar0 w0 tr, RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 tr → ∀ n ch cl,
+      tr[i]? = some (n, ch) → (P.W g).C ci n = some cl → ¬ HandlerClobStep (P.W g) cl n)
     (mac : k.2 = R.E k.1 → BranchRun P R.T.st k.1 ∧ ¬ InStub P R.T.st k'.1 ∧ (R.T.st k'.1).func = g ∧
       (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length ∧ ¬ Raising P R.T.st k'.1 ∧
       ¬ InWindow P R.T.st k'.1 ∧
@@ -324,7 +336,7 @@ theorem plain_next (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
   obtain ⟨k', e'⟩ := k'
   rcases hop with ⟨he, hk, -, -⟩ | ⟨he, h2, hlt, hB, nB, hlen, -⟩
   · obtain ⟨rfl, rfl⟩ := Prod.mk.inj hk
-    obtain ⟨oa, nx⟩ := step_empty (p := p) fn hRB hC hE abs hnd hg CL no stubB sf trav he hI ep pre
+    obtain ⟨oa, nx⟩ := step_empty (p := p) fn hRB hC hE abs hnd hg CL no stubB sf trav he hI ep pre (nha he) (nclE he)
     refine ⟨oa, fun hl => ?_⟩
     obtain ⟨pi, ci, ar0, w0, tr, hr⟩ := runAt_of (fn g hg) hp hx hl
     obtain ⟨a, b⟩ := nx pi ci ar0 w0 tr hr
@@ -343,7 +355,7 @@ theorem plain_next (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
       exact ep
     rw [hRB] at hB nB
     obtain ⟨a, b⟩ := step_macro (τ := trajOf R) h0 hz hP thunk hg (fn g hg) T CL no hlt hin hB nB run hI ep' sf
-      (arm he) pre nst fn' (Nat.le_of_eq fr) (not_inProp_of np) win tail hr
+      (arm he) pre nst fn' (Nat.le_of_eq fr) (not_inProp_of np) win ncl tail hr
     rw [hC]
     exact ⟨⟨a, fr, by rw [hU]; exact np⟩, b⟩
 
