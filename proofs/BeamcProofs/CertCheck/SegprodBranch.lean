@@ -625,7 +625,7 @@ theorem jcc_new {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
               · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
                 obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
                 obtain ⟨⟨_, p7⟩, hp7, h⟩ := (bind_eq_ok _ _ _).mp h
-                refine (push_step_new (Q := NotBr) hp7 (by intro _ _ _; nofun)).trans ?_
+                refine (push_step_new (Q := NotBr) hp7 trivial).trans ?_
                 obtain ⟨cf2, -, h⟩ := (bind_eq_ok _ _ _).mp h
                 split at h
                 · obtain ⟨i2, -, h⟩ := (bind_eq_ok _ _ _).mp h
