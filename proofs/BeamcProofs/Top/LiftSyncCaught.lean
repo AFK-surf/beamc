@@ -391,7 +391,7 @@ theorem joinedCoveredSync_of_entry
       LiftGuard.sourceStep runtime folded s'' ≠ .stuck)
     (agreement : StatesAgree core lifted start landed) :
     JoinedCoveredSync runtime commutes drainPrefix core folded lifted start landed
-      (fun s t => StatesAgree core lifted s t ∨ LiftReceiveWaitSites.WaitPair runtime folded lifted core s t) where
+      (fun s t => StatesAgree core lifted s t ∨ LiftReceiveWait.WaitPair runtime folded lifted core s t) where
   initial := .inl agreement
   continuing := by
     intro s t s' events srcR tgtR joins moves
