@@ -452,7 +452,7 @@ theorem boundaryOwes_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (F : F
     subst hmf
     obtain ⟨hcmp0, l_rerr, l_chk, h1l, lp_rerr, d_nv, imm_nv, imm_chk,
       hj1, hlp_rerr, hlbl_rerr, _, hmov, _, hjmp, hlbl_chk, hcmp1, _, hj2⟩ :=
-      BeamcProofs.CertCheck.SegprodTrace.resolver_tramp_spec hshape hlp hbelow
+      MacroWindow.resolver_tramp_spec hshape hlp hbelow
     have at_ : ∀ r, P.prog.opAt (τ.st i).func r = (P.W (τ.st i).func).mf.ops.val[r]? := by
       intro r; simp [MachEv.Prog.opAt, hops]
     have ho1 : P.prog.opAt (τ.st (i + 1)).func (τ.st (i + 1)).m.pc =
@@ -547,8 +547,7 @@ theorem boundaryOwes_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (F : F
       rw [at_]; exact o1
     have ho2 : P.prog.opAt (τ.st i).func (q.val + 2) = some (.Jcc .Eq l') := by
       rw [at_]; exact o2
-    have hruni : (τ.st i).outcome = .running := by
-      cases hst : τ.step i (hin.le (by omega)) <;> assumption
+    have hruni : (τ.st i).outcome = .running := edge_running (τ.step i (hin.le (by omega)))
     obtain ⟨i1, rfl, f1, p1⟩ := MacroPred.pred_at (p := q.val + 1) h0 hz (hin.le (by omega)) hruni rfl hp
       (by simp [MachEv.AbiTable.calleeAt, ho2]) (fun _ h => by rw [ho2] at h; cases h) (by
       rintro ⟨-, ⟨_, _, h⟩ | ⟨_, _, h⟩⟩ <;> (rw [ho1] at h; cases h))
