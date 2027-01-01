@@ -188,7 +188,7 @@ theorem view_of {X : CutCtx World} {W : SegCalls} {ci : Usize} {σ σ' : MachEv.
     (fun E ρ φ co q => (eff E ρ φ co q).pinned nw) swf (fun _ => cmp) hH hn hr seen_mem seen_mem
     (reg σ y) ?_ proc hE z sep os
   show (if X.arch.heapReg = spR ∨ X.arch.heapReg = ctxR then _ else (seen X W ci σ' y').m.regs X.arch.heapReg) = _
-  rw [if_neg (by rw [hsp, hctx, arch]; decide)]
+  rw [ite_eq_right (by rw [hsp, hctx, arch]; decide)]
   exact reg σ' y'
 
 /-! ## The premises -/
@@ -365,13 +365,40 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
     have h_eq := cl.eq
     rw [hop, hdone] at h_eq
     unfold mach_verify.segprod.one_op at h_eq
-    obtain ⟨ss, hss, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
-    obtain ⟨at_s, hat_s, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
-    split at h_eq
-    · -- stub arm: kinds are `[Float, Gc, ...]` or `[Float, Gc, End]`, never `[Branch, Float, End]`
+    obtain ⟨ss, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
+    have h_jcc : ∃ r, mach_verify.segprod.jcc cl.pB (P.W g).mf cl.arB cl.pos cl.sp cond l
+        cl.onPath cl.first cl.prev cl.sub = ok (r, cl.pA, cl.arA, cl.firstA, cl.prevA, cl.subA) := by
+      have hlen_gt : cl.pB.steps.val.length < cl.pA.steps.val.length := by
+        have := (List.getElem?_eq_some_iff.mp hb').1; omega
+      split at h_eq
+      · obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
+        have ep := Result.ok_injective h_eq; simp only [Prod.mk.injEq] at ep
+        obtain ⟨-, rfl, -⟩ := ep; omega
+      · split at h_eq
+        · obtain ⟨i0, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
+          split at h_eq
+          · obtain ⟨b1, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
+            split at h_eq
+            · obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
+              have ep := Result.ok_injective h_eq; simp only [Prod.mk.injEq] at ep
+              obtain ⟨-, rfl, -⟩ := ep; omega
+            · obtain ⟨⟨r, p1, ar1, f1, pv1, sb1⟩, hjcc, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
+              have ep := Result.ok_injective h_eq; simp only [Prod.mk.injEq] at ep
+              obtain ⟨-, rfl, rfl, -, rfl, rfl, rfl⟩ := ep; exact ⟨r, hjcc⟩
+          · obtain ⟨⟨r, p1, ar1, f1, pv1, sb1⟩, hjcc, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
+            have ep := Result.ok_injective h_eq; simp only [Prod.mk.injEq] at ep
+            obtain ⟨-, rfl, rfl, -, rfl, rfl, rfl⟩ := ep; exact ⟨r, hjcc⟩
+        · obtain ⟨⟨r, p1, ar1, f1, pv1, sb1⟩, hjcc, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
+          have ep := Result.ok_injective h_eq; simp only [Prod.mk.injEq] at ep
+          obtain ⟨-, rfl, rfl, -, rfl, rfl, rfl⟩ := ep; exact ⟨r, hjcc⟩
+    obtain ⟨rj, h_eq⟩ := h_jcc
+    unfold mach_verify.segprod.jcc at h_eq
+    obtain ⟨o_stub, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
+    cases o_stub with
+    | some sb =>
+      -- stub arm: kinds are `[Float, Gc, ...]` or `[Float, Gc, End]`, never `[Branch, Float, End]`
       exfalso
-      obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
-      have ⟨_, -, -, _, _, hl, hk1, -, -⟩ := BeamcProofs.CertCheck.JccSteps.jcc_end cl hop (by omega) hb' hkb'
+      obtain ⟨_, -, _, _, _, hl, hk1, -, -⟩ := BeamcProofs.CertCheck.JccSteps.jcc_end cl hop (by omega) hb' hkb'
       rcases hl with ⟨-, -, _, _, _, rfl | rfl⟩ | ⟨_, -, _, _, _, _, _, rfl⟩
       · obtain ⟨m, hm1, hkm⟩ := BeamcProofs.RouteB.Checker.EventTgt.kind_at (by omega : cl.pB.steps.val.length ≤ y.2.2.1.step.val) hb hk1
         have : m = 1 := by omega
@@ -382,8 +409,37 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
       · obtain ⟨m, hm1, hkm⟩ := BeamcProofs.RouteB.Checker.EventTgt.kind_at (by omega : cl.pB.steps.val.length ≤ y.2.2.1.step.val) hb hk1
         have : m = 1 := by omega
         subst this; simp [hkb] at hkm
-    · obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
+    | none =>
+      obtain ⟨tp, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
+      split at h_eq
+      · have ep := Result.ok_injective h_eq; simp only [Prod.mk.injEq] at ep
+        obtain ⟨-, rfl, -⟩ := ep
+        have := (List.getElem?_eq_some_iff.mp hb').1; omega
+      obtain ⟨⟨p1, mf1, fold⟩, hp1, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
+      have hp1_eq : p1 = cl.pB := by
+        split at hp1
+        · obtain ⟨_, -, hp1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hp1
+          split at hp1
+          · obtain ⟨_, -, hp1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hp1
+            obtain ⟨mo, -, hp1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hp1
+            obtain ⟨⟨p2, _⟩, hp2, hp1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hp1
+            have hp2_eq : p2 = cl.pB := by
+              cases mo <;> first | (exact (Prod.mk.inj (Result.ok_injective hp2)).1.symm) |
+                (obtain ⟨_, -, hp2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hp2; exact (Prod.mk.inj (Result.ok_injective hp2)).1.symm)
+            exact hp2_eq ▸ (Prod.mk.inj (Result.ok_injective hp1)).1.symm
+          · exact (Prod.mk.inj (Result.ok_injective hp1)).1.symm
+        · exact (Prod.mk.inj (Result.ok_injective hp1)).1.symm
+      subst hp1_eq
+      split at h_eq
+      · obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
+        have ep := Result.ok_injective h_eq; simp only [Prod.mk.injEq] at ep
+        obtain ⟨-, rfl, -⟩ := ep
+        have := (List.getElem?_eq_some_iff.mp hb').1; omega
       obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
+      obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
+      obtain ⟨⟨_, _⟩, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
+      obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
+      obtain ⟨⟨_, _⟩, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
       obtain ⟨⟨r0, p2⟩, hp2, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
       obtain ⟨cf0, hcf0, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
       rcases BeamcProofs.RouteB.E2.branch_cases hcf0 with ⟨val, rfl, rfl⟩ | ⟨_, rfl, rfl⟩
@@ -391,13 +447,18 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
       · obtain ⟨r1, hr1, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
         obtain ⟨_, rfl⟩ := BeamcProofs.RouteB.E2.residual_err hr1
         cases Result.ok_injective h_eq
-      obtain ⟨⟨p3, f3⟩, hp3, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
+      obtain ⟨p3, hp3, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
       obtain ⟨⟨p4, f4⟩, hp4, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
       obtain ⟨bc, hbc, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
-      have a4 := (BeamcProofs.CertCheck.JccSteps.adds_push_ok hp2).trans (by
+      have hp3_eq : p3.steps = p2.steps := by
         split at hp3
-        · exact BeamcProofs.CertCheck.JccSteps.adds_link hp3
-        · exact BeamcProofs.CertCheck.JccSteps.Adds.refl p2)
+        · obtain ⟨_, -, hp3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hp3
+          rw [(Result.ok_injective hp3).symm]
+        · rw [(Result.ok_injective hp3).symm]
+      have a4 := (BeamcProofs.CertCheck.JccSteps.adds_push_ok hp2).trans (by
+        have : BeamcProofs.CertCheck.JccSteps.Adds p2 p3 := by
+          unfold BeamcProofs.CertCheck.JccSteps.Adds; rw [hp3_eq]
+        exact this)
       have len4 : p4.steps.val.length = cl.pB.steps.val.length + 1 := by
         have := (a4.trans (BeamcProofs.CertCheck.JccSteps.adds_link hp4)).eqk
         have := congrArg List.length this
@@ -717,7 +778,7 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
       (evs := (toM R.T Sh hg).evs k.1 (k'.1 - k.1)) I ne sf hi hy' hnx hstp hc mac stay one bnd
       (fun _ => S.mabi.symm) fa.1 swf grow H.env G.logic ff
   -- it is enough to give the machine's part
-  suffices key : ((TailRes (P.W g) cl → (toM R.T Sh hg).macro R.B k.1 ((toM R.T Sh hg).evs k.1 (k'.1 - k.1)) k'.1) ∧
+  suffices key : ((TailRes (P.W g) cl → BeamcProofs.CertCheck.CutChecked.MTrace.macro (toM R.T Sh hg) R.B k.1 ((toM R.T Sh hg).evs k.1 (k'.1 - k.1)) k'.1) ∧
       (LeadCall cl ∧ y.2.2.1.step.val = cl.pB.steps.val.length → R.T.st k'.1 = R.T.st k.1) ∧
       (AdvOp cl.op = true → (∀ l, cl.op ≠ .Label l) →
         OneStep (P.X g) mabi (P.W g) (R.T.st k.1) (R.T.st k'.1) cl) ∧
@@ -756,7 +817,7 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
     refine hop_of_hopMach hi fa' (fun pin _ => tgt pin) ⟨fun _ => ?_, fun _ => quiet⟩
     · refine ⟨stp, hstp, sia, swf, nnv, P.arch.spReg, P.arch.ctxReg, G.nw ci hs _ stp hstp,
         G.free pi ci ar0 w0 (i + 1) y' psT lits hA hT' hy', eff', fun _ => cmp, view⟩
-  have hm : (toM R.T Sh hg).macro R.B k.1 ((toM R.T Sh hg).evs k.1 (k'.1 - k.1)) k'.1 := by
+  have hm : BeamcProofs.CertCheck.CutChecked.MTrace.macro (toM R.T Sh hg) R.B k.1 ((toM R.T Sh hg).evs k.1 (k'.1 - k.1)) k'.1 := by
     rcases hop with ⟨h, -⟩ | ⟨-, -, a, b, c, d, -⟩
     · exact absurd he (Nat.ne_of_lt h)
     · exact ⟨a, b, c, d, rfl⟩
@@ -886,7 +947,7 @@ theorem stay_hop (R0 : Reads) {row : MachEv.AbiRow} {sigs : BeamcProofs.SsaSym.S
   fun _ _ _ _ _ hr hpc hs _ _ _ _ hT hi fa hy Zn =>
     hop_of_run S.facts r.B r.Cut r.E r.frames r.pc S.thunk r.abs S.prod S.shared hg (S.fn g hg) G hop
       (fun _ => r.noStub S trav hop) trav ep hI
-      (fun j hj => by unfold BeamcProofs.RouteB.Checker.push; rw [if_neg (by omega)])
+      (fun j hj => by unfold BeamcProofs.RouteB.Checker.push; rw [ite_eq_right (by omega)])
       (fun _ => r.branch S hg trav hop hI hpx) H (r.mem k.1 (WTrace.hop_in hop).1) R0 hr hpc hs hT hi fa hy Zn
 
 end BeamcProofs.RouteB.Checker.HopMachOf
