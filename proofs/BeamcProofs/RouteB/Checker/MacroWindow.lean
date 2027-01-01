@@ -553,8 +553,8 @@ theorem resolver_tramp_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
            have hbt : b2 = true := by
              cases b2 with
              | true => rfl
-             | false => exfalso; exact Bool.false_ne_true (hmovt.symm.trans hpr.2)
-           have hd_eq : d' = p.ri.cret := by simpa using Result.ok_injective hd'
+             | false => exfalso; exact Bool.false_ne_true (hpr.2.trans hmovt)
+           have hd_eq : d' = p.ri.cret := (Result.ok_injective hd').symm
            have hboth : d = d' ∧ imm_nv = BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE := by
              rw [hbt] at hb2
              exact of_decide_eq_true (by simpa [beq_iff_eq] using hb2)
@@ -688,7 +688,7 @@ theorem handler_state (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : N
   have hq3_eq : q3 = lp_rerr.val := by
     obtain ⟨l', hl', heq⟩ := hlp.2 l_rerr.val lp_rerr hlp_rerr hlbl_rerr
     rcases heq with heq | hlast
-    · exact (huniq l_rerr q3 lp_rerr.val hq3_lbl (by rwa [UScalar.eq_of_val_eq heq] at hl')).symm
+    · exact huniq l_rerr q3 lp_rerr.val hq3_lbl (by rwa [UScalar.eq_of_val_eq heq] at hl')
     · have := hbelow q3 l_rerr hq3_lbl
       have := hlp.1
       omega
