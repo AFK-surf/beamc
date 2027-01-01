@@ -1957,7 +1957,7 @@ theorem usize_succ {a b : Usize} (h : a + 1#usize = ok b) : b.val = a.val + 1 :=
 theorem TaskInv.landed {steps : List SymStep} {ar : XA} {C : Nat → Option (Call mf sigs atoms)}
     (I : Inv mf sigs atoms p0 steps ar C) {t : mach_verify.segprod.Task} (h : TaskInv C t) :
     Landed mf t.pos.val := by
-  obtain ⟨-, -, c0, h0, e⟩ := h
+  obtain ⟨-, -, c0, h0, e, -⟩ := h
   have hl := (I.ok _ _ h0).pb.1.labOk
   unfold Call.armExit at e
   split at e
@@ -1973,7 +1973,7 @@ theorem TaskInv.landed {steps : List SymStep} {ar : XA} {C : Nat → Option (Cal
 theorem TaskInv.free {steps : List SymStep} {ar : XA} {C : Nat → Option (Call mf sigs atoms)}
     (I : Inv mf sigs atoms p0 steps ar C) {t : mach_verify.segprod.Task} (h : TaskInv C t) :
     Free mf t.pos.val := by
-  obtain ⟨-, -, c0, h0, e⟩ := h
+  obtain ⟨-, -, c0, h0, e, -⟩ := h
   have hl := (I.ok _ _ h0).pb.1.labOk
   have hat := c0.atOp
   unfold Call.armExit at e
