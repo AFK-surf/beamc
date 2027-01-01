@@ -443,7 +443,7 @@ theorem lead_first (fn : ∀ g, g < P.nfun → FnFacts P g) {st : Nat → MachEv
                 · obtain rfl : j = i + 1 := by omega
                   obtain ⟨_, _, _, _, _, _, _, hop', _⟩ := h4
                   unfold opOf at hop'
-                  rcases hop with ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> (unfold opOf at h; rw [hop'] at h; cases h)
+                  rcases hop with ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> (simp only [opOf, MachEv.Prog.opAt] at hop' h; rw [hop'] at h; cases h)
               · exact no (i + 1) (by omega) hlt (b_of_produced hprod h1 h2 h3 h4)
     · obtain rfl : i = j := by omega
       exact leadCall_of F.code hop hfi hpi (I.ok _ _ h0)

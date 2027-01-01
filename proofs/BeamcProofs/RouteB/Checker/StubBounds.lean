@@ -387,6 +387,22 @@ theorem falls_of_pos (hP : ProducerOf P) (tbl : ∀ g, g < P.nfun → TableOf P 
     rw [f8] at hst
     rw [hnoStub] at hst
     cases Result.ok_injective hst
+  · -- a taken `try/catch` `ApplyMfa` handler jump: `stub_at h1 = ok none`
+    exfalso
+    obtain ⟨q, -, l', hpq, -, -, hsh, hop', -⟩ := h
+    obtain ⟨-, -, -, h1l, -, -, -, -, -, -, -, hj2', -, hnoStub⟩ :=
+      BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hsh
+    obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st i).func]? = some ops := by
+      cases hf' : P.prog.funcs[(τ.st i).func]? with
+      | some ops => exact ⟨ops, rfl⟩
+      | none => simp [opOf, MachEv.Prog.opAt, hf'] at hop'
+    have hmf := hP.ops _ _ hops
+    subst hmf
+    have hj_op : (P.W (τ.st i).func).mf.ops.val[q.val + 6]? = some (.Jcc cc l) := by
+      rw [← hpq]; simpa [opOf, MachEv.Prog.opAt, hops] using hop
+    cases Option.some.inj (hj_op.symm.trans hj2')
+    rw [hnoStub] at hst
+    cases Result.ok_injective hst
 
 /-- **Inside a cold stub the run is at no branch, no call of a function, no frame exit and no end**, and its runtime call
 is a yield, an allocation or a stack growth. -/
