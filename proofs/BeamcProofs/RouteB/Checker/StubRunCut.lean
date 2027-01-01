@@ -19,7 +19,7 @@ open BeamcProofs.RouteB.Checker.CutWholeBoot (BootX)
 open BeamcProofs.RouteB.Checker.CutWholeBootRun (withProph)
 open BeamcProofs.RouteB.Checker.CutWholeRuns
 open BeamcProofs.RouteB.Checker.FollowCut
-open BeamcProofs.RouteB.Checker.FollowRun (Boot)
+open BeamcProofs.RouteB.Checker.FollowRun (Boot selfProg selfRun)
 open BeamcProofs.RouteB.Checker.FollowStubCut
 open BeamcProofs.RouteB.Checker.MacroBounds
 open BeamcProofs.RouteB.Checker.MacroFactsCut
@@ -37,7 +37,6 @@ variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {s0 : MachEv.State
   {σ0 : State World} {row : MachEv.AbiRow} {sigs : Sigs}
 
 /-- **MACRO-FACTS of every CUT run from the boot state**, its cold stubs included. -/
-set_option maxHeartbeats 800000 in
 theorem macroFactsCut_run (R0 : Reads)
     (S : ∀ cm ma pw, ProgStat (withProph P cm ma pw) mabi row sigs)
     (ulens : ∀ L ∈ P.ulens, 0 < L) (hne : ∃ L, L ∈ P.ulens)
