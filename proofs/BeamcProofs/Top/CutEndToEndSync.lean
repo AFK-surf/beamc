@@ -3591,7 +3591,7 @@ theorem invokeExport_drain_of_bif
         obtain ⟨rfl, rfl⟩ := hnext
         have ⟨hrD, hpid, hworld⟩ := unwind_drain (pending := pending) (w' := w') hr
         refine ⟨?_, hpid, hworld⟩
-        simpa only [FullMachine.State.raise, drainState, TracedStep.prepend] using
+        simpa only [FullMachine.State.raise, drainState, drainProc, TracedStep.prepend] using
           congrArg (fun x => TracedStep.prepend (s.charge runtime cost).1 (TracedStep.prepend evs x)) hrD
       | done _ _ => rw [hr] at hnext; simp [TracedStep.prepend] at hnext
       | blocked _ _ => rw [hr] at hnext; simp [TracedStep.prepend] at hnext
