@@ -207,13 +207,13 @@ theorem step_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
         have hlen_tot : cl0.pA.steps.val.length = cl0.pB.steps.val.length + 3 := by
           have hlen := congrArg List.length hk1
           simp only [BeamcProofs.CertCheck.JccSteps.kinds, List.length_map, List.length_append] at hlen
-          rcases hl with ⟨-, -, ⟨cd0, t0, e0, hks | hks⟩⟩ | ⟨sb', -, -, -, -, -, -, hks⟩
-          · rw [hks] at hk1
+          rcases hl with ⟨-, -, ⟨cd0, t0, e0, hks1 | hks2⟩⟩ | ⟨sb', -, -, sp0, roots0, lv0, room0, rfl⟩
+          · rw [hks1] at hk1
             obtain ⟨m, hm1, hkm⟩ := EventTgt.kind_at (by omega : cl0.pB.steps.val.length ≤ y0.2.2.1.step.val) hb hk1
             have : m = 1 := by omega
             subst this; simp [hkb] at hkm
-          · rw [hks] at hlen; simp only [List.length_cons, List.length_nil] at hlen; omega
-          · rw [hks] at hlen; simp only [List.length_cons, List.length_nil] at hlen; omega
+          · rw [hks2] at hlen; simp only [List.length_cons, List.length_nil] at hlen; omega
+          · simp only [List.length_cons, List.length_nil] at hlen; omega
         have hne_none : a0.next ≠ opt_verify.seg.NONE := by
           intro h0
           rcases h1 with ⟨_, _, hnx⟩ | ⟨_, _, _, hk_br, -⟩
