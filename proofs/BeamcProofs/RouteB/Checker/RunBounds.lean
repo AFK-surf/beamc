@@ -286,7 +286,7 @@ theorem not_inRes (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {k : Nat} (h
                 | some tk =>
                   simp [hth] at hcal'
                   subst hcal'
-                  cases tk <;> cases hcr <;> rfl
+                  cases tk <;> simp [CutWhole.ResolverCallee] at hcr <;> rfl
               exact .inl ⟨f, n, uniq f hc', rfl⟩
             · exact .inr (.inl ⟨n, rfl⟩)
             · exact .inr (.inr ⟨n, rfl⟩)
