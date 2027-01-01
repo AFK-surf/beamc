@@ -95,13 +95,30 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
     (nf : BeamcProofs.CertCheck.FactDefs.NodeFacts ar2 st2 vn)
     (hcp : CurPinned ps' st2 npin')
     (tpc : TgtPc X W pin ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true))
-    (hMv : ∀ m ∈ st.moved.val, m.1.val ≤ st.epoch.val) :
+    (hMv : ∀ m ∈ st.moved.val, m.1.val ≤ st.epoch.val)
+    (liftAsp : ∀ arB stB psMid psAsp,
+      psMid.src_proj_words.val = [] →
+      certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) →
+      CohAtP (CutEnvV X entryCsr' pin (ma pi ar0 w0) Zn'
+          (fun x => if BeamcProofs.CertCheck.PendPin.Pend ps' x then (fz x).or (npin x) else mv x)
+          (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps')
+        Zn' (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m)
+        (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (cm pi ar0 w0) (ma pi ar0 w0) vn
+        (fun x => if BeamcProofs.CertCheck.PendPin.Pend ps' x then (fz x).or (npin x) else mv x) ps'.lits (arB, stB) →
+      CohAtP (CutEnvV X entryCsr' pin (ma pi ar0 w0) Zn'
+          (fun x => if BeamcProofs.CertCheck.PendPin.Pend ps' x then (fz x).or (npin x) else mv x)
+          (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps')
+        Zn' (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m)
+        (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (cm pi ar0 w0) (ma pi ar0 w0) vn
+        (fun x => if BeamcProofs.CertCheck.PendPin.Pend ps' x then (fz x).or (npin x) else mv x) ps'.lits (ar2, st2)) :
     InvBody X entryCsr' pin c cm ma pw W σs' σt' pi ci ar0 w0
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps' :=
   have hps := tgtEvent_barrier_ps h
-  have hco' := CohAtP.repin (cohAtP_event_barrier_c hP (frameStable_walkEnvS _ _ _ _ _ _ _ _ _) bgc R _ h
+  have hcoB := cohAtP_event_barrier_c hP (frameStable_walkEnvS _ _ _ _ _ _ _ _ _) bgc R _ h
       (CohAtP.lits_sub coh (BeamcProofs.CertCheck.WalkRecord.barrier_lits_sub R h)) fa sia nnvR fz _
-      (pendStable_walkEnvS fun _ h => h.2.2) prem hMv) (fun x w hx => by
+      (pendStable_walkEnvS fun _ h => h.2.2) prem hMv
+  let ⟨arB, stB, psMid, psAsp, hpw0, hasp, hco0⟩ := hcoB
+  have hco' := CohAtP.repin (liftAsp arB stB psMid psAsp hpw0 hasp hco0) (fun x w hx => by
         by_cases hp : BeamcProofs.CertCheck.PendPin.Pend ps' x
         · rcases (keepP x hp).2 w hx with h' | h'
           · exact .inl (by simp only [hp, ↓reduceIte]; exact h')
@@ -119,8 +136,8 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
             cases h0 : fz y with
             | none => rfl
             | some w' =>
-              obtain ⟨vals, ar1, res, terms, bp⟩ := barParts_of h
-              rcases (prem vals ar1 res terms bp).2.1 y w' h0 with hge | ⟨k, hk, -⟩
+              obtain ⟨vals, ar1, res, terms, arB, stB, psMid, psAsp, bp, hpw0, hasp⟩ := barParts_of h
+              rcases (prem vals ar1 res terms arB stB psMid psAsp bp hpw0 hasp).2.1 y w' h0 with hge | ⟨k, hk, -⟩
               · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, pn0, -⟩ := coh
                 exact absurd (pn0 y w hw).1 (Nat.not_lt.mpr hge.1)
               · cases ha : ar.nodes.val[y]? with
