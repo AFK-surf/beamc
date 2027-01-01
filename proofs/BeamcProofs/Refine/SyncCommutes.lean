@@ -565,7 +565,7 @@ theorem StageResumableSyncAt.trans {World : Type} {runtime : Runtime World}
     obtain ⟨k2, rest, s'', seg2, srcStuck⟩ := h1.hop.stuckMatches rel' stuck
     exact safe (k1 + k2) (srcTr ++ rest) s'' (seg1.append seg2.toAddSyncEdge) srcStuck
   obtain ⟨h2, p2⟩ := hopBC call process t u linkedB validB ht hu safeMid
-  exact ⟨h1.trans h2, fun {x z} ⟨y, hxy, hyz⟩ hx => p1 hxy (p2 hyz hx)⟩
+  exact ⟨h1.trans h2, fun {x z} ⟨y, h2r, h1r, _⟩ hx => p1 h1r.1 (p2 h2r.1 hx)⟩
 
 theorem StageResumableSyncAt.refl {World : Type} {runtime : Runtime World}
     {commutes : Nat → Nat → Nat → Prop}
