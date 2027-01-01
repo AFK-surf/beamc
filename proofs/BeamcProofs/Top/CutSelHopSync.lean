@@ -208,9 +208,9 @@ theorem runFactsRel_followed_cut (R0 : Reads)
 connected by a nonempty `RelSeg srcEdge σ m y σ'` (`0 < m`) with preserved trace accounting. -/
 theorem at_moves_seg {S World : Type} {edge : S → Trace → S → Prop}
     {ends : S → Trace → Final → Prop}
-    {srcEdge : State World → Trace → State World → Prop}
-    {srcEnds : State World → Trace → Final → Prop}
-    {s0 : S} {σ0 : State World} {τ : Traj edge s0}
+    {srcEdge : FullMachine.State World → Trace → FullMachine.State World → Prop}
+    {srcEnds : FullMachine.State World → Trace → Final → Prop}
+    {s0 : S} {σ0 : FullMachine.State World} {τ : Traj edge s0}
     {D : BoundariesCut edge ends srcEdge srcEnds σ0 τ}
     (M : MacroStepsCut D) (inf : τ.len = none) :
     ∀ (w : D.W) {k K trace σ o}, D.At k K trace σ o w →
