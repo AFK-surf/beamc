@@ -1134,7 +1134,8 @@ private theorem enter_function_caught (R0 : Reads) (S : ProgStat P abiReal row s
       have hrC : mach_verify.segprod.resolver_call_at (P.W g).p0 (P.W g).mf cl.pos = ok true :=
         resolver_call_at_congr (ok'.pb.2.trans (one_op_ext cl.eq).rest)
           (RtOutCallApply.one_op_applyMfa_imm_nil_resolver (by rw [← hcop]; exact eqc) himm')
-      exact RtOutCallApply.not_atHandlerResolver_of_resolver_call_at ft rfl hrC
+      exact RtOutCallApply.not_atHandlerResolver_of_resolver_call_at
+        (by rw [← ok'.pb.2.labelPos]; exact ok'.pb.1) F.table.below F.table.uniq ft rfl hrC
         ⟨⟨.rt .ApplyMfa, hcalS, by simp [ResolverCallee]⟩, cl.pos, rfl, by rw [ft]; exact hH⟩
     rcases X.src.resolve_left (fun h => nT h.1) with
       ⟨⟨op, imm, args, roots, ws, hr', himm'⟩, -⟩ |
@@ -1643,7 +1644,8 @@ private theorem extract_caught_row {g : Nat} (hg : g < P.nfun)
     have hrC : mach_verify.segprod.resolver_call_at (P.W g).p0 (P.W g).mf cl.pos = ok true :=
       resolver_call_at_congr (ok'.pb.2.trans (one_op_ext cl.eq).rest)
         (RtOutCallApply.one_op_applyMfa_imm_nil_resolver (by rw [← hcop]; exact eqc) himm)
-    exact RtOutCallApply.not_atHandlerResolver_of_resolver_call_at ft hpc hrC
+    exact RtOutCallApply.not_atHandlerResolver_of_resolver_call_at
+      (by rw [← ok'.pb.2.labelPos]; exact ok'.pb.1) F.table.below F.table.uniq ft hpc hrC
       ⟨⟨.rt .ApplyMfa, hcalS, by simp [ResolverCallee]⟩, cl.pos, hpc, by rw [ft]; exact hH⟩
   rcases src.resolve_left (fun h => nT h.1) with
     ⟨⟨op, imm, args, roots, ws, hr, himm⟩, -⟩ |
@@ -1733,7 +1735,8 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
       have hrC : mach_verify.segprod.resolver_call_at (P.W g).p0 (P.W g).mf cl.pos = ok true :=
         resolver_call_at_congr (ok'.pb.2.trans (one_op_ext cl.eq).rest)
           (RtOutCallApply.one_op_applyMfa_imm_nil_resolver (by rw [← hcop]; exact eqc) himm')
-      exact RtOutCallApply.not_atHandlerResolver_of_resolver_call_at ft rfl hrC
+      exact RtOutCallApply.not_atHandlerResolver_of_resolver_call_at
+        (by rw [← ok'.pb.2.labelPos]; exact ok'.pb.1) F.table.below F.table.uniq ft rfl hrC
         ⟨⟨.rt .ApplyMfa, hcalS, by simp [ResolverCallee]⟩, cl.pos, rfl, by rw [ft]; exact hH⟩
     rcases X.src.resolve_left (fun h => nT h.1) with
       ⟨⟨op, imm, args, roots, ws, hr', himm'⟩, -⟩ |

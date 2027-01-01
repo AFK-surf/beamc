@@ -1064,12 +1064,14 @@ theorem out_callFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
         rw [hfn] at hrh
         have hqp : q' = cl.pos := UScalar.eq_of_val_eq hq'.symm
         rw [hqp] at hrh
-        obtain ⟨-, l1, -, hjcc, hnp, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hrh
+        obtain ⟨-, l1, -, -, -, hjcc, -, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hrh
         rw [o2] at hjcc
         cases hjcc
         have hpb := BeamcProofs.RouteB.Checker.ResolverTgt.resolver_prop hres o2
-        rw [hpb] at hnp
-        cases hnp) X src hn hcalS sat hz)
+        have hlp0 : LP (P.W g).mf (P.W g).p0.label_pos := by
+          rw [← ok'.pb.2.labelPos]; exact ok'.pb.1
+        exact BeamcProofs.RouteB.Checker.RtOutResolver.not_prop_of_resolver_handler_call hrh
+          (by rw [hqp]; exact o2) hlp0 F.table.below F.table.uniq hpb) X src hn hcalS sat hz)
       fun q hq hkq => ?_
     obtain ⟨trs, pr, e, tn, rz, eff⟩ : ∃ (trs : Trace) (pr : Process World) (e : Exception), e.stacktrace = .nil ∧
         RaisesFrom P.runtime P.code σ1 trs e { σ1 with process := pr } ∧

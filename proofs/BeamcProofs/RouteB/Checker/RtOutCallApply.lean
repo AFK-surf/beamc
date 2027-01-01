@@ -212,6 +212,9 @@ end ExtHelpers
 are strictly mutually exclusive at any resolver position `cl.pos`. -/
 theorem not_atHandlerResolver_of_resolver_call_at {g : Nat} {s : MachEv.State World}
     {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
+    (hlp : LP (P.W g).mf (P.W g).p0.label_pos)
+    (hbelow : LabelsBelow (P.W g).mf)
+    (huniq : BeamcProofs.Sim.F0.LabelsUnique (P.W g).mf.ops.val)
     (ft : s.func = g) (hpc : s.m.pc = cl.pos.val)
     (hrC : mach_verify.segprod.resolver_call_at (P.W g).p0 (P.W g).mf cl.pos = ok true) :
     ¬ AtHandlerResolver P s := by
@@ -219,7 +222,7 @@ theorem not_atHandlerResolver_of_resolver_call_at {g : Nat} {s : MachEv.State Wo
   have hqE : q' = cl.pos := UScalar.eq_of_val_eq (by rw [hpc] at hq'; exact hq'.symm)
   subst hqE
   rw [ft] at hrH
-  obtain ⟨-, l1, -, hjcc, hpb, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hrH
+  obtain ⟨-, l1, -, -, -, hjcc, -, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hrH
   unfold mach_verify.segprod.resolver_call_at at hrC
   obtain ⟨i, hi, hrC⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrC
   dsimp only at hrC
@@ -254,7 +257,7 @@ theorem not_atHandlerResolver_of_resolver_call_at {g : Nat} {s : MachEv.State Wo
     rw [hjcc] at hget
     exact Option.some.inj hget.symm
   rw [hmo1_eq] at hjcc_ok
-  exact absurd (Result.ok_injective (hpb.symm.trans hjcc_ok)) (by decide)
+  exact BeamcProofs.RouteB.Checker.RtOutResolver.not_prop_of_resolver_handler_call hrH hjcc hlp hbelow huniq hjcc_ok
 
 /-- A `CallRt ApplyMfa` barrier with empty immediate list (`imm = []`) came from `apply_call`
 (`resolver_call_at`), not `apply_handler_call` (which always emits `imm = [1#u64]`). -/
@@ -622,7 +625,8 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
       resolver_call_at_congr (ok'.pb.2.trans (one_op_ext cl.eq).rest)
         (one_op_applyMfa_imm_nil_resolver (by rw [← hcop]; exact eqc) h_imm)
     have nhR : ¬ AtHandlerResolver P (movePc (R.T.st k.1) cl.pos.val) :=
-      not_atHandlerResolver_of_resolver_call_at ft rfl hres_call
+      not_atHandlerResolver_of_resolver_call_at (by rw [← ok'.pb.2.labelPos]; exact ok'.pb.1)
+        F.table.below F.table.uniq ft rfl hres_call
     refine .resolver (h_hk atR nhR hn hcalS sat hz)
       fun q hq hkq => ?_
     obtain ⟨trs, pr, e, tn, rz, eff⟩ : ∃ (trs : Trace) (pr : Process World) (e : Exception), e.stacktrace = .nil ∧
