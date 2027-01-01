@@ -1235,16 +1235,17 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
         · rw [if_pos hln] at htramp ⊢
           obtain ⟨i7, hi7, htramp⟩ := (bind_eq_ok _ _ _).mp htramp
           obtain ⟨⟨r, b⟩, hrb, htramp⟩ := (bind_eq_ok _ _ _).mp htramp
+          have hre : r = ri' := congrArg mach_verify.segprod.Prod.ri (Prod.mk.inj (Result.ok_injective htramp)).1
           have hbt : tramp_ok = b := (Prod.mk.inj (Result.ok_injective htramp)).2.symm
           rw [hi7, bind_ok]
-          refine (bind_eq_ok _ _ _).mpr ⟨(r, b), ?_, by rw [hbt]⟩
+          refine (bind_eq_ok _ _ _).mpr ⟨(r, b), ?_, by subst hre; rw [hbt]⟩
           by_cases hlt : i7 < lp'.len
           · rw [if_pos hlt] at hrb ⊢
             obtain ⟨i9, hi9, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
             obtain ⟨at0, hat0, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
             have hi9e : i9 = i7 := Result.ok_injective (hi9.symm.trans hi7)
             subst hi9e
-            simp only [hi7, hat0, bind_ok]
+            simp only [hat0, bind_ok]
             by_cases hnp : (at0 != mach_verify.segprod.NOPOS) = true
             · rw [if_pos hnp] at hrb ⊢
               obtain ⟨i10, hi10, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
@@ -1257,7 +1258,7 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
                 obtain ⟨⟨r1, mov_ok⟩, hr1, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
                 obtain ⟨mo7, hmo7, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
                 obtain ⟨tok1, htok1, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
-                rw [hi12, bind_ok, hmo6, bind_ok, hr1, bind_ok, hmo7, bind_ok, htok1, bind_ok]
+                simp only [hi12, hmo6, hr1, hmo7, htok1, bind_ok]
                 exact hrb
               · rw [if_neg hlt10] at hrb ⊢; exact hrb
             · rw [if_neg hnp] at hrb ⊢; exact hrb
@@ -1266,8 +1267,7 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
           rw [(Prod.mk.inj (Result.ok_injective htramp)).2]
       · rw [if_neg h1n] at htramp ⊢
         rw [(Prod.mk.inj (Result.ok_injective htramp)).2]
-    · simp only at h ⊢
-      have hr : Rest p_lhs
+    · have hr : Rest p_lhs
           ⟨ri', lp', co', fr', st', en', re', rp', lc', eb'⟩ := ⟨rfl, rfl, rfl, rfl⟩
       rw [stub_at_congr hr, propBlock_congr hr] at h
       simp only [mach_verify.segprod.cut_of] at h ⊢
