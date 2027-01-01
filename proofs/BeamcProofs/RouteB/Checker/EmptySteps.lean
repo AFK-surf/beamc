@@ -62,7 +62,8 @@ def Arrived (P : WProg World) (st : Nat → MachEv.State World) (k : Nat) : Prop
 /-- **The state is at a `handler_jcc` `Jcc`** (`pos - 5` is a `CallRt ApplyMfa` with `resolver_handler_call_at = ok true`):
 its taken branch to a cut pushes `Float [Reg cret := NONE]` before `End Edge` (`segprod.rs:3165`). -/
 def HandlerClobAt (P : WProg World) (s : MachEv.State World) : Prop :=
-  (∃ cond l, opOf P s = some (.Jcc cond l)) ∧
+  (∃ cond l, opOf P s = some (.Jcc cond l) ∧
+    BeamcCore.CertCheck.mach_verify.segprod.stub_at (P.W s.func).p0 (P.W s.func).mf l = .ok none) ∧
   5 ≤ s.m.pc ∧
   ∃ q : Aeneas.Std.Usize, q.val = s.m.pc - 5 ∧
     (∃ n, (P.W s.func).mf.ops.val[q.val]? = some (.CallRt .ApplyMfa n)) ∧

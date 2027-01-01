@@ -458,7 +458,7 @@ theorem empty_next {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 :
   obtain ⟨y, ch, hpc, hstep⟩ := at_inv hI hp
   obtain ⟨cl, hc, h⟩ := empty_call fn hB hC hE abs hnd hg CL stubB sf trav he hcc ht hstep hpc
     (fun cl hc h0 => (ep pi ci ar0 w0 tr hp _ ch cl hstep hc).1 (.inl h0))
-    (fun cl hc he0 hnc => (ep pi ci ar0 w0 tr hp _ ch cl hstep hc).2 he0 hnc)
+    (fun cl hc he0 hnc => (ep pi ci ar0 w0 tr hp _ ch cl hstep hc).2.2 he0 hnc)
   obtain ⟨-, hs, _, _, -, I, -⟩ := hpc
   obtain ⟨_, _, r⟩ := ht
   obtain ⟨⟨n', ch'⟩, h'⟩ : ∃ q, tr[i + 1]? = some q := ⟨_, List.getElem?_eq_getElem hlt⟩
@@ -501,7 +501,7 @@ theorem emptyPos_empty
   cases h'
   rw [hc1] at hc'
   cases hc'
-  refine ⟨fun h => ?_, fun _ _ => ⟨fun h => by omega, fun hE => absurd hE ne, fun hCl => ?_⟩⟩
+  refine ⟨fun h => ?_, fun h => absurd h (Nat.succ_ne_zero e), fun _ _ => ⟨fun h => by omega, fun hE => absurd hE ne, fun hCl => ?_⟩⟩
   · rcases h with h | h
     · exact absurd h (Nat.succ_ne_zero e)
     · exact absurd h nc

@@ -120,12 +120,12 @@ theorem barrier_at (tr : P.TraceOk) {g : Nat} (segs : SegsOk P g) {p : CPath} (h
 theorem emptyPos_resume (tr : P.TraceOk) {g c : Nat} {ch : List Nat} (h : WCut.resume g c ch ∈ resumes P)
     (segs : SegsOk P g) (T : TableOf P g)
     (sf : ∀ (ci : Usize) (hs : ci.val < (P.X g).segs.val.length), SegFwd (P.X g).segs.val[ci.val])
-    (Cut : Nat × Nat → Prop) (k' : Nat) :
+    (Cut : Nat × Nat → Prop) (k' : Nat) (ncl2 : ¬ Cut (k', 2)) :
     EmptyPos (P.X g) (P.W g) Cut c (shiftCh ch (fun _ => 0)) ch.length (k', 0) := by
   obtain ⟨-, p, hp, i, rfl, rfl, hi, hk⟩ := resume_path h
   rw [chOf_length]
-  exact emptyPos_barrier T.noErr sf T.inv fun pi ci ar0 w0 t hr hs n ch a hn ha =>
-    barrier_at tr segs hp hi hk (fun j hj => shiftCh_chOf (by omega)) hr hs hn ha
+  exact emptyPos_barrier T.noErr sf T.inv (fun pi ci ar0 w0 t hr hs n ch a hn ha =>
+    barrier_at tr segs hp hi hk (fun j hj => shiftCh_chOf (by omega)) hr hs hn ha) ncl2
 
 /-! ## Where a callee returned -/
 
@@ -179,7 +179,22 @@ theorem resume_pos (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (tr : P.Trac
     (np : ¬ Raising P R.T.st kr) :
     R.Trav g c k0 ch.length (kr, 0) ∧
       EmptyPos (P.X g) (P.W g) R.Cut c (shiftCh ch (fun _ => 0)) ch.length (kr, 0) := by
-  refine ⟨⟨?_, trav.2.1, by rw [hU]; exact np⟩, emptyPos_resume tr h segs T sf _ kr⟩
+  refine ⟨⟨?_, trav.2.1, by rw [hU]; exact np⟩, emptyPos_resume tr h segs T sf _ kr ?_⟩
+  · intro hc2
+    rw [hC] at hc2
+    have h2 : 2 = arr P R.T.st kr := hc2.2
+    unfold arr at h2
+    split at h2
+    · rename_i hcl
+      obtain ⟨i', h', ⟨⟨_, _, hop'⟩, -⟩, -⟩ := hcl.2.2
+      have := congrArg (fun _ => h') rfl
+      -- `atEnd` at `i` is not a `Jcc`
+      have hkr_eq : i' = i := by omega
+      subst hkr_eq
+      obtain ⟨op, hop, hend⟩ := atEnd
+      rw [hop] at hop'; cases hop'
+      simp [EndOp] at hend
+    · split at h2 <;> omega
   have h1 := atrav_resume R trav.1 ret (notCut_returns nr hC ret (not_inProp_of np))
   obtain ⟨-, p, -, i, -, rfl, -⟩ := resume_path h
   rw [chOf_length] at h1 ⊢
