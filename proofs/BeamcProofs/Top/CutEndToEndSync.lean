@@ -195,7 +195,7 @@ theorem nativeRefinesCut_of_runFactsRel
       refine ⟨k, before.map Event.strip, σ', relSeg_lowCut_strip segS, .inr ⟨last.map Event.strip, finalM.strip,
         endsUpTo_strip endS, ?_⟩⟩
       rw [← List.map_append, eraseInternalEvents_map_strip, eraseInternalEvents_map_strip, eqS]
-      rw [List.append_assoc] at hpre
+      rw [← List.append_assoc] at hpre
       exact hpre.map Event.strip
   · intro trace reached last final path ended
     obtain ⟨_, raw, segN, rfl⟩ := relSeg_unstrip_of_eventPath path
@@ -213,9 +213,20 @@ theorem nativeRefinesCut_of_runFactsRel
         eraseInternalEvents_map_strip, eraseInternalEvents_map_strip, eqS]
       have hlastStrip : (eraseInternalEvents last').map Event.strip = (eraseInternalEvents lastM').map Event.strip := by
         rw [← eraseInternalEvents_map_strip, ← eraseInternalEvents_map_strip, hlastM]
-      simp only [List.nil_append, eraseInternalEvents_append, List.map_append, List.append_assoc] at eqM eq2 ⊢
-      rw [← hlastStrip, ← List.map_append, ← eraseInternalEvents_append, eq2, eqM,
-        eraseInternalEvents_append]
+      have hsum : eraseInternalEvents (mtr ++ before ++ last') = eraseInternalEvents (raw ++ lastRaw) := by
+        simp only [List.nil_append, eraseInternalEvents_append, List.append_assoc] at eqM eq2 ⊢
+        rw [eq2, eqM]
+      calc (eraseInternalEvents (mtr ++ before ++ lastM')).map Event.strip
+          = ((eraseInternalEvents mtr ++ eraseInternalEvents before) ++ eraseInternalEvents lastM').map Event.strip := by
+              simp only [eraseInternalEvents_append]
+        _ = (eraseInternalEvents mtr ++ eraseInternalEvents before).map Event.strip ++ (eraseInternalEvents lastM').map Event.strip :=
+              List.map_append ..
+        _ = (eraseInternalEvents mtr ++ eraseInternalEvents before).map Event.strip ++ (eraseInternalEvents last').map Event.strip := by
+              rw [hlastStrip]
+        _ = (eraseInternalEvents (mtr ++ before ++ last')).map Event.strip := by
+              rw [← List.map_append]; simp only [eraseInternalEvents_append]
+        _ = (eraseInternalEvents (raw ++ lastRaw)).map Event.strip := by
+              rw [hsum]
   · intro states events run
     obtain ⟨s, m, y, h0, hpos, hseg, hvis⟩ := hdiv states events run
     exact ⟨s, m, fun j => (y j).map Event.strip, h0, hpos,
