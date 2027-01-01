@@ -318,7 +318,7 @@ private theorem resume_function_caught (R0 : Reads) (S : ProgStat P abiReal row 
         (R.T.st kr).m.regs P.arch.retReg = MachEv.theNonValue →
         MachEv.ExcOf P.arch abiReal P.prog (R.T.st kr) e →
         e.stacktrace = .nil →
-        CallRuns (P.X g) (homeCsr P.arch P.prog t3) (homeCsr P.arch P.prog (R.T.st kr)) pin c
+        CallRuns (P.X g) eC (homeCsr P.arch P.prog (R.T.st kr)) pin c
           (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) (push π i (p.choice i))
           i σs (R.T.st k.1) (R.T.st kr)
           (fun _ σ' => σ' = ⟨BeamcProofs.RouteB.Checker.RaiseFrom.landed
@@ -1256,9 +1256,12 @@ private theorem enter_function_caught (R0 : Reads) (S : ProgStat P abiReal row s
       let σe : State World := ⟨BeamcProofs.RouteB.Checker.RaiseFrom.landed
         { applyCont σ1 (slot (P.X g).entry dst) with callHandler := some xt.handler } xt.handler e, rest, pr⟩
       have rs : BeamcProofs.CertCheck.CutWalk.RaisedStep (P.X g) σ1 σe :=
-        .inr ⟨b, jj, sb, dst, m, fn, us, eg, xt, hbRow, cRow.hk, pcRow, het, X.md, rfl, by
-          show xt.handler.target = blockPc (P.X g).f (P.X g).base eg.val
-          exact (BeamcProofs.Opt.Extracted.CoreToFullSsa.handler_target_eq het).symm, by rw [e4, e5]; exact safe⟩
+        .inr ⟨b, jj, sb, dst, m, fn, us, eg, xt, hbRow, cRow.hk, pcRow, het, X.md,
+          by
+            show xt.handler.target = blockPc (P.X g).f (P.X g).base eg.val
+            obtain ⟨_, _, heq⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.exceptionTarget_in_func het
+            exact heq,
+          rfl, by rw [e4, e5]; exact safe⟩
       refine runs_core (ret := (R.T.st kr).m.regs P.arch.retReg) R0 S hg hI H
         (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) run stop rfl
         (fun R' st2 res held hreg =>
