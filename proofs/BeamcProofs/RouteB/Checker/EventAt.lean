@@ -100,6 +100,16 @@ theorem recvWait_refused {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Sli
 variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {s0 : MachEv.State World}
   {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
 
+/-- **The row of any callee at the runtime's table** resumes at the next op, or is `RecvWait` polling
+at its own call site (`Sim/RecvWaitPoll.lean`). -/
+theorem resumes_of (htbl : P.tbl = MachEv.abiTable P.arch thunkOfLinear unpack exportOf) {g : Nat} (_T : TableOf P g)
+    {ci : Usize} {j : Nat}
+    {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (_hc : (P.W g).C ci j = some c) {cal : MachEv.Callee}
+    (_hcal : P.tbl.calleeAt P.prog g c.pos.val = some cal) :
+    (P.tbl.row cal).resumes = .next ∨ (cal = .rt .RecvWait ∧ (P.tbl.row cal).resumes = .poll) := by
+  rw [htbl]
+  exact ResolverTgt.abiTable_next (W := World) P.arch thunkOfLinear unpack exportOf cal
+
 /-- **The row of an accepted call resumes at the next op** (`next` of `tgtPc_event`). -/
 theorem next_of (htbl : P.tbl = MachEv.abiTable P.arch thunkOfLinear unpack exportOf) {g : Nat} (T : TableOf P g)
     {ci : Usize} {j : Nat} (hs : ci.val < (P.X g).segs.val.length)

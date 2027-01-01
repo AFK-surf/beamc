@@ -957,7 +957,7 @@ theorem prim_site (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
       (fun l h => by
         rw [cl.atOp, hcop] at h
         cases h)
-      (fun cal h => cs.run.noPoll _ _ _ h)
+      (cs.run.noPoll_at_of (op := cl.op) (by simp [MachEv.Prog.opAt, (S.facts g hg).code, cl.atOp]) (by rw [hcop]; simp))
     rw [hsj] at hm henv
     have d := main ms lr (by rw [← hm]; exact henv)
     rw [← hm] at d

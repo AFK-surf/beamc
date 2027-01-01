@@ -1010,7 +1010,10 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     intro a1 kk h1 h2
     have h := arg1_run (σ := R.T.st) (ev := R.T.ev) (n := j) (g := g) (fun q hq => R.T.step q (hinj.le (by omega))) init
       (by rw [hsj]; exact stack.1.1) (by rw [hsj]; exact fk) (S.facts g hg).code (c := cl)
-      (congrArg (fun s => s.m.pc) hsj) hcop (F.args _ _ cl A.call) (fun cal h => cs.run.noPoll _ _ _ h) h1 h2
+      (congrArg (fun s => s.m.pc) hsj) hcop (F.args _ _ cl A.call)
+      (cs.run.noPoll_at_of (op := cl.op)
+        (by rw [hsj, fk]; simp [MachEv.Prog.opAt, (S.facts g hg).code, movePc, MState.goto, cl.atOp])
+        (by rw [hcop]; simp)) h1 h2
     rw [hsj] at h
     exact h
   obtain ⟨pi0, ci0, ar00, w00, t0, y0, psT0, ps0, lits0, arA, arB, stA, stB, curA, curB, step0, op0, imm0, args0, H⟩ :=

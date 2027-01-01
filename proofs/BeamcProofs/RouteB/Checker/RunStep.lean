@@ -220,7 +220,18 @@ theorem pcIn_step {s s' : MachEv.State W} {tr : Trace} (st : RunStatic prog tbl 
         · cases hc
       obtain ⟨op, hop, hk⟩ := hop
       exact pcIn_after ss (by rw [fn]; exact hop) pc (.inl hk)
-    | poll => exact absurd hr (st.noPoll _ _ _ (by assumption))
+    | poll =>
+      rw [hr] at res
+      obtain ⟨hpos, fn, -, -, -, -⟩ := res
+      obtain ⟨rfl, n, hop⟩ := st.pollOnlyRecvWait _ _ _ hc hr
+      rcases hpos with pc | pc
+      · exact pcIn_after ss (by rw [fn]; exact hop) pc
+          (.inl (by unfold BeamcProofs.Top.DepthKeeping; simp))
+      · cases hf : prog.funcs[s.func]? with
+        | none => simp [Prog.opAt, hf] at hop
+        | some ops =>
+          exact ⟨ops, .CallRt .RecvWait n, by rw [fn]; exact hf,
+            by rw [pc]; simpa [Prog.opAt, hf] using hop⟩
     | restart =>
       rw [hr] at res
       exact zero res.2.2.2.1 res.1

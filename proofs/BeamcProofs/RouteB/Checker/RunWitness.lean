@@ -210,7 +210,7 @@ theorem runStatic : RunStatic prog (tbl (W := W)) dep where
     · cases hc; rcases col with col | col <;> cases col
     · simp [tbl, abiTable] at hc
     · cases hc
-  noPoll := RunGuard.noPoll_abiTable fun g k n h => by opc h
+  pollOnlyRecvWait := RunGuard.pollOnlyRecvWait_abiTable
   tail g k r h := by opc h
 
 theorem stepStatic : StepStatic prog (tbl (W := W)) where

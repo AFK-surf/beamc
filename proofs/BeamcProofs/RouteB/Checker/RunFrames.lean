@@ -52,12 +52,28 @@ structure RunStatic (prog : Prog) (tbl : AbiTable W) (dep : Nat → Nat → Bool
   /-- So does a runtime call that may collect, and `Send`, which the checker compares as a barrier. -/
   rowRoots : ∀ g k c, tbl.calleeAt prog g k = some c → ((tbl.row c).collects = true ∨ c = .rt .Send) →
     SafepointCallAt prog g k ∧ (prog.stackRoots g (k + 1)).isSome
-  /-- No runtime call polls: a row that resumes at its own call site (`CallRt RecvWait`, which
-  suspends) is refused. -/
-  noPoll : ∀ g k c, tbl.calleeAt prog g k = some c → (tbl.row c).resumes ≠ .poll
+  /-- Only `CallRt RecvWait` polls (`resumes = .poll`), never any other callee. -/
+  pollOnlyRecvWait : ∀ g k c, tbl.calleeAt prog g k = some c →
+    (tbl.row c).resumes = .poll → c = .rt .RecvWait ∧ ∃ n, prog.opAt g k = some (.CallRt .RecvWait n)
   /-- An indirect tail jump follows a `FrameExit`. -/
   tail : ∀ g k r, prog.opAt g k = some (.TailJmpInd r) →
     ∃ j n, k = j + 1 ∧ prog.opAt g j = some (.FrameExit n)
+
+/-- At any non-`RecvWait` call site, no callee resumes with `.poll`. -/
+theorem RunStatic.noPoll_at {prog : Prog} {tbl : AbiTable W} {dep : Nat → Nat → Bool}
+    (st : RunStatic prog tbl dep) {g k : Nat}
+    (h : ∀ n, prog.opAt g k ≠ some (.CallRt .RecvWait n)) :
+    ∀ c, tbl.calleeAt prog g k = some c → (tbl.row c).resumes ≠ .poll := by
+  intro c hc hp
+  obtain ⟨-, n, hop⟩ := st.pollOnlyRecvWait g k c hc hp
+  exact h n hop
+
+/-- At a call site whose op is known not to be `CallRt RecvWait`, no callee resumes with `.poll`. -/
+theorem RunStatic.noPoll_at_of {prog : Prog} {tbl : AbiTable W} {dep : Nat → Nat → Bool}
+    (st : RunStatic prog tbl dep) {g k : Nat} {op : mach.MachOp}
+    (hop : prog.opAt g k = some op) (hne : ∀ n, op ≠ .CallRt .RecvWait n) :
+    ∀ c, tbl.calleeAt prog g k = some c → (tbl.row c).resumes ≠ .poll :=
+  st.noPoll_at fun n h => hne n (Option.some.inj (hop.symm.trans h))
 
 /-- **The runtime table's facts**: no row writes a stack slot of its own, and neither the stack growth
 nor `BifCmp` collects. -/
@@ -526,7 +542,27 @@ theorem FrInv.step {s s' : MachEv.State W} {tr : Trace} (st : RunStatic prog tbl
           exact absurd m (root_not_slot st.cs.frames (body_of_callee st hc hg).1 I.chain hlow
             (fun f hf => (I.ctxOut f hf).2) hb hi)
       · rw [fn, pc, dep_callee st hc, en]; exact I.entered
-    | poll => exact absurd hr (st.noPoll _ _ _ (by assumption))
+    | poll =>
+      rw [hr] at res
+      obtain ⟨hpos, fn, fr, en, sp, stk⟩ := res
+      have hd : dep s'.func s'.m.pc = dep s.func s.m.pc := by
+        rcases hpos with pc | pc
+        · rw [fn, pc, dep_callee st hc]
+        · rw [fn, pc]
+      have ea : entrySlot prog dep s' = entrySlot prog dep s := by
+        unfold entrySlot; rw [sp, hd, fn]
+      refine I.same top lo fr ca ea ?_ cr ?_
+      · refine I.chain.keep ht fun b hb hi => ?_
+        have ge' := slots_ge hb
+        have al := I.align b hb
+        rcases stk b ⟨by omega, hi⟩ (by omega) with w | e | ⟨col, m⟩
+        · obtain ⟨_, _, w, -⟩ := w
+          rw [tf.noSlots] at w; simp at w
+        · exact e
+        · have hg : c ≠ .grow := by rintro rfl; rw [tf.grow] at col; cases col
+          exact absurd m (root_not_slot st.cs.frames (body_of_callee st hc hg).1 I.chain hlow
+            (fun f hf => (I.ctxOut f hf).2) hb hi)
+      · rw [hd, en]; exact I.entered
     | restart =>
       rw [hr] at res
       obtain ⟨pc, fr, en, -, ra, l1, l2, al, -, -⟩ := res
