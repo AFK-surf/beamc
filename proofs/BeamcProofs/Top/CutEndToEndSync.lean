@@ -929,17 +929,18 @@ theorem atSyncChain_compact_bwd
                 | heap words =>
                   cases op <;> simp [Opt.FullPassSound.rewriteBlock] at heq
                   obtain ⟨rfl, hargs, hrepl, hfail⟩ := heq
-                  have hargs' : args = [] := by simpa [List.map_eq_nil_iff] using hargs.symm
-                  have hrepl' : repl = [] := hrepl.symm
-                  have hfail' : fail = none := by simpa [Option.map_eq_none_iff] using hfail.symm
+                  have hargs' : args = [] := by simpa [List.map_eq_nil_iff] using hargs
+                  have hrepl' : repl = [] := hrepl
+                  have hfail' : fail = none := by simpa [Option.map_eq_none_iff] using hfail
                   cases hargs'; cases hrepl'; cases hfail'
-                  exact .check hblk (.heap words) (ih (pc + 1) (by omega) hnext)
+                  exact .check hblk (.heap _) (ih (pc + 1) (by omega) hnext)
             | control c =>
               cases her' with
               | heap _ => simp [Opt.FullPassSound.rewriteBlock] at heq
               | reductions cost =>
                 cases c <;> first
-                  | exact .check hblk (.reductions cost) (ih (pc + 1) (by omega) hnext)
+                  | (change FullSsa.Block.control _ = FullSsa.Block.control _ at heq; cases heq;
+                     exact .check hblk (.reductions _) (ih (pc + 1) (by omega) hnext))
                   | (change FullSsa.Block.control _ = FullSsa.Block.control _ at heq; cases heq)
             | ext e =>
               cases her' <;> cases e <;> simp [Opt.FullPassSound.rewriteBlock] at heq
