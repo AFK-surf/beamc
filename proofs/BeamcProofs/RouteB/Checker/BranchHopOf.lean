@@ -520,19 +520,20 @@ theorem not_unwind_of {g : Nat} {s : MachEv.State World} (hf : s.func = g)
     rw [at_] at hop hcall
     exact key hpc hcall hop (fun _ h => by cases h) (fun _ _ h => by cases h) (fun _ h => by cases h)
 
-/-- **No op the producer goes over after another one is a `try/catch` handler jump**: the check's `Jcc Eq` stands
-behind its `CmpRI cret 0`. -/
+/-- **No op the producer goes over after another one is a `try/catch` handler jump**: the check's `Jcc Eq` at `q + 6`
+stands behind its `CmpRI cret TERM_THE_NON_VALUE`. -/
 theorem not_handler_of {g : Nat} (code : P.prog.funcs[g]? = some (P.W g).mf.ops.val) {s : MachEv.State World}
     (hf : s.func = g) (af : AfterGoto (P.W g).mf.ops.val s.m.pc) : ¬ HandlerJump P s := by
   subst hf
-  rintro ⟨l, hop, ⟨q, -, hpq, -, -, hres⟩, -⟩
-  obtain ⟨hcmp, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hres
+  rintro ⟨q, -, l, hpq, -, -, hres, hop, -⟩
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, ⟨imm, hcmp1, -⟩, -, -, -⟩ :=
+    BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hres
   rcases af with ⟨l', h⟩ | ⟨p, hp, h⟩
   · simp only [opOf, MachEv.Prog.opAt, code, Option.bind_eq_bind, Option.bind_some] at hop
     rw [h] at hop
     cases hop
-  · obtain rfl : p = q.val + 1 := by omega
-    rcases h with ⟨l', h⟩ | ⟨cond, l', h⟩ <;> rw [hcmp] at h <;> cases h
+  · obtain rfl : p = q.val + 5 := by omega
+    rcases h with ⟨l', h⟩ | ⟨cond, l', h⟩ <;> rw [hcmp1] at h <;> cases h
 
 /-- **No cut-less `Label` at op 0** (CUT-LABELS, named premise): the entry's cut is at op 0, before the prologue, so a
 `Label` there the producer has no cut for would be gone over while the machine stands at a cut point. `produce` does
@@ -767,7 +768,26 @@ theorem absorbed_silent {i : Nat} (hin : InLen τ.len (i + 1)) (out : ¬ InRes P
         simp only [movePc, MState.adv, MState.goto, hq, hp]
       | true =>
         by_cases hj : IsHandlerJcc P (τ.st i)
-        · exact (nh ⟨l, hop, hj, hcond⟩).elim
+        · rcases hj with ⟨q', c', hpc' | hpc', hcal', hcr', hres'⟩
+          · exact (out (by
+              obtain ⟨o1, _, _, _, _, o2, -, -, -⟩ :=
+                BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hres'
+              have ho1 : P.prog.opAt (τ.st i).func (q'.val + 1) =
+                  some (.CmpRI (P.W (τ.st i).func).p0.ri.cret 0#i32) := by
+                rw [hf]; simp only [MachEv.Prog.opAt, T.code, Option.bind_eq_bind, Option.bind_some]; exact o1
+              have ho2 : P.prog.opAt (τ.st i).func (q'.val + 2) = some (.Jcc .Eq _) := by
+                rw [hf]; simp only [MachEv.Prog.opAt, T.code, Option.bind_eq_bind, Option.bind_some]; exact o2
+              have hruni : (τ.st i).outcome = .running := edge_running hst
+              obtain ⟨i1, hi1, f1, p1⟩ := pred_at (p := q'.val + 1) h0 hz (hin.le (by omega)) hruni rfl hpc'
+                (by simp [MachEv.AbiTable.calleeAt, ho2]) (fun _ h => by rw [ho2] at h; cases h) (by
+                  rintro ⟨-, ⟨_, _, h⟩ | ⟨_, _, h⟩⟩ <;> (rw [ho1] at h; cases h))
+              have in1 : InLen τ.len i1 := hin.le (by omega)
+              obtain ⟨i0, hi0, f0, p0⟩ := pred_at (p := q'.val) h0 hz in1 (edge_running (τ.step i1 (hin.le (by omega))))
+                f1 p1 (by simp [MachEv.AbiTable.calleeAt, ho1]) (fun _ h => by rw [ho1] at h; cases h) (by
+                  rintro ⟨h, -⟩; rw [hcal'] at h; cases h)
+              exact ⟨i0, by omega, by omega, ⟨⟨c', by rw [f0, p0]; exact hcal', hcr'⟩, q', p0,
+                .inl (.inr (by rw [f0]; exact hres'))⟩, fun ⟨h3, _⟩ => by omega⟩)).elim
+          · exact (nh ⟨q', c', l, hpc', hcal', hcr', hres', hop, hcond⟩).elim
         · exact (nu (.inl ⟨l, hop, not_produced_of_fold T hf hp hr np ok' hl, hj, hcond⟩)).elim
   · exact (out (inRes_of h0 hz thunk T hin hf hp hr ok' (.inl h))).elim
   · exact (out (inRes_of h0 hz thunk T hin hf hp hr ok' (.inr h))).elim
