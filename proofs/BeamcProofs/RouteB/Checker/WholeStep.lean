@@ -510,7 +510,7 @@ theorem unwStep_at_exc {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
     (hlc : ∀ σs n (K : Kont World) (ks : List (Kont World)) eC g,
       UnwStacked P mabi R (StackR P mabi R row) σs n →
       Stacked P mabi R (StackR P mabi R row) eC (K :: ks) g (n, 0) →
-      K.cont.callHandler.isSome = true → LocalCheck P K.call.func K.call.m.pc) :
+      K.cont.callHandler.isSome = true → MacroBounds.LocalCheckOrLabel P K.call.func K.call.m.pc) :
     UnwStep P mabi R (StackR P mabi R row) := by
   obtain ⟨_, _, _, htbl⟩ := S.tbl
   have enter := UnwindPos.enter_of S.unw S.arch r.B r.E S.prod
@@ -653,11 +653,11 @@ theorem unwStep_at_exc {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
           · rw [hfr_eq] at hfs; cases hfs
             rw [hpost]; exact ⟨rfl, hretpost.2.2.2.1⟩
           · rw [hfr_eq] at hfs; cases hfs
-        have hlc' : LocalCheck P (R.T.st (k.1 + 1)).func K.call.m.pc := by
+        have hlc' : MacroBounds.LocalCheckOrLabel P (R.T.st (k.1 + 1)).func K.call.m.pc := by
           rw [hret_pos.1]
           exact hlc σs k.1 K ks eC g hst0 ⟨st, ent, pend⟩ (by rw [hch]; rfl)
         have hnp' : ¬ Raising P R.T.st (k.1 + 1) :=
-          ResumeExc.not_raising_of_ret_local S.prod hin hr hlc' hret_pos.2
+          ResumeExc.not_raising_of_ret_localOrLabel S.prod hin hr hlc' hret_pos.2
         obtain ⟨htrav', hemp'⟩ := EmptyCall.resume_pos S.ret.nr S.trace r.Cut r.U hresK.1 (S.fn K.g hKg).segs
           (S.fn K.g hKg).table (S.fn K.g hKg).fwd htravK hretK hnp'
         have hexc_e : MachEv.ExcOf P.arch mabi P.prog (R.T.st k.1) e_u :=

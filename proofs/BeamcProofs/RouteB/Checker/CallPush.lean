@@ -60,6 +60,6 @@ theorem stackK_call (lay : SaveLayout P.arch) (c : FrameCert P.arch P.prog) (ck 
     rw [hk]
     exact stackK_keep h rfl rfl fun _ _ kp => AheadStay.kept_move kp
   exact stackK_push h' rfl hs resume (kept_entry lay c ck push site hop hth e) site
-    (fun s _ kp => rs.at_ s kp.frames kp.lims.1) hno
+    (fun s _ kp => rs.at_ s kp.frames kp.lims.1) (fun h => .inl (hno h))
 
 end BeamcProofs.RouteB.Checker.CalleeRun

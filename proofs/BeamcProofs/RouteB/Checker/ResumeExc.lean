@@ -253,6 +253,20 @@ theorem not_raising_of_ret (hP : ProducerOf P) {n : Nat}
     · rw [hr] at ho
       cases ho
 
+/-- A state at `pc + 1` where the call at `pc` has a local handler check (`LocalCheckOrLabel`) is not
+`AtFail` (its branch does not jump to a propagation block, or it returns to a `Label l_chk` before the check). -/
+theorem not_atFail_of_localCheckOrLabel {s : MachEv.State World} {pc : Nat}
+    (hlc : MacroBounds.LocalCheckOrLabel P s.func pc) (hpc : s.m.pc = pc + 1) : ¬ AtFail P s := by
+  rintro ⟨-, q, l, -, K, hq, -, -⟩
+  have heq : q.val = pc := by omega
+  rcases hlc with hlc | ⟨l_chk, -, -, hlbl, -⟩
+  · rw [← heq] at hlc
+    exact OwnCheck.not_localCheck_of_checkAt K hlc
+  · have hcmp := K.cmp
+    rw [heq] at hcmp
+    rw [hcmp] at hlbl
+    cases hlbl
+
 /-- Returning from propagation code (`Ret`) into a call with a local handler check (`LocalCheck`)
 lands outside `Raising`. -/
 theorem not_raising_of_ret_local (hP : ProducerOf P) {n pc : Nat}
@@ -260,5 +274,12 @@ theorem not_raising_of_ret_local (hP : ProducerOf P) {n pc : Nat}
     (hlc : LocalCheck P (R.T.st (n + 1)).func pc) (hpc : (R.T.st (n + 1)).m.pc = pc + 1) :
     ¬ Raising P R.T.st (n + 1) :=
   not_raising_of_ret hP hin hr (not_atFail_of_localCheck hlc hpc)
+
+/-- Returning from propagation code (`Ret`) into a call with `LocalCheckOrLabel` lands outside `Raising`. -/
+theorem not_raising_of_ret_localOrLabel (hP : ProducerOf P) {n pc : Nat}
+    (hin : BeamcProofs.Top.InLen R.T.len (n + 1)) (hr : opOf P (R.T.st n) = some .Ret)
+    (hlc : MacroBounds.LocalCheckOrLabel P (R.T.st (n + 1)).func pc) (hpc : (R.T.st (n + 1)).m.pc = pc + 1) :
+    ¬ Raising P R.T.st (n + 1) :=
+  not_raising_of_ret hP hin hr (not_atFail_of_localCheckOrLabel hlc hpc)
 
 end BeamcProofs.RouteB.Checker.ResumeExc
