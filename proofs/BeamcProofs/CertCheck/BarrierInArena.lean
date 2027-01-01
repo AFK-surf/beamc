@@ -286,11 +286,15 @@ theorem inArena_event_both (R : Reads) {s : opt_verify.seg.Segment} {ar ar2 : Ar
     (by intro q hq; rw [hpw0] at hq; cases hq)
   have htIn2 : ∀ t ∈ st2.terms.val, t.val < ar2.nodes.val.length := hts.1
   have hpwIn2 : ∀ q ∈ ps1.src_proj_words.val, q.2.val < ar2.nodes.val.length := by
-    rw [hpwAsp]
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, hrm⟩ :=
+      BeamcProofs.CertCheck.EventBarrier.barParts_of_remap h
+    rw [hrm]
     exact hts.2.2.1
-  refine ⟨⟨⟨srt3, fun r x hx => by
-      have : st3.regs = st2.regs := by rw [hst2A]
-      exact lt_of_lt_of_le (regs r x (by rwa [this])) hlenB2, .inl (by rw [hst2A]; exact ef)⟩,
+  refine ⟨⟨⟨by rw [hst2A]; exact srt3, fun r x hx => by
+      have hrg : st2.regs = st3.regs := by rw [hst2A]
+      have hx' : RegHolds st3 r x := by
+        simpa [RegHolds, hrg] using hx
+      exact lt_of_lt_of_le (regs r x hx') hlenB2, .inl (by rw [hst2A]; exact ef)⟩,
     fun e he => by
       have he' : e ∈ c.val ++ FinishBarrier.memWrites ws.val := by
         rw [← em]; rw [hst2A] at he; exact he
