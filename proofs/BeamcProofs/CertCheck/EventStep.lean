@@ -1427,10 +1427,10 @@ abbrev LiftAsp {World : Type} (X : CutCtx World) (entryCsr' : Nat → BitVec 64)
     (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64)
     (psT ps' : certcheck_mach.path_check.P) (step : Std.U32)
     (ar2 : BeamcCore.Opt.ssa_sym.sym.Arena) (st2 : certcheck_mach.MState)
-    (cur2 : certcheck_mach.Cursor) : Prop :=
-  ∀ (Zn' : BeamcProofs.CertCheck.Region.Zones)
+    (cur2 : certcheck_mach.Cursor)
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal))
-    (npin fz mv : Nat → Option (BitVec 64))
+    (npin fz mv : Nat → Option (BitVec 64)) : Prop :=
+  ∀ (Zn' : BeamcProofs.CertCheck.Region.Zones)
     (arB : BeamcCore.Opt.ssa_sym.sym.Arena) (stB : certcheck_mach.MState)
     (psMid psAsp : certcheck_mach.path_check.P),
     let R' := Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m
@@ -1497,7 +1497,7 @@ theorem invBody_event_barrier (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryC
       AliveIn y.1 psT y.2.1.epoch → BeamcProofs.CertCheck.PendPin.PendPinned (pw pi ar0 w0).word y.1 psT npin →
       SrcPart X c σs pi ci ar0 w0 psT vn (pw pi ar0 w0) y.2.1.epoch.val
         (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) npin) →
-      LiftAsp X entryCsr' pin cm ma W σt' pi ci ar0 w0 psT ps' step ar2 st2 cur2 ∧
+      LiftAsp X entryCsr' pin cm ma W σt' pi ci ar0 w0 psT ps' step ar2 st2 cur2 vn npin fz mv ∧
       (SrcPart X c σs' pi ci ar0 w0 ps' (excVn psT ps' npin vn) (pw pi ar0 w0) st2.epoch.val
           (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt')
             (barPin ps' npin fz st2 (Reads.ofState (seen X W ci σt'
@@ -1601,7 +1601,7 @@ theorem invBody_event_barrier (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryC
       obtain ⟨hTags0, hSizes0, hZone, hMem, hHasMem, hTermTy⟩ :=
         hAsp vals ar1 res terms arB stB psMid psAsp bp hpw0 hasp
       obtain ⟨npinA0, moreA0, hcoA0, nf2⟩ :=
-        liftAsp Zn' vn npin fz mv arB stB psMid psAsp hpw0 hspMid hasp hco0 nfB
+        liftAsp Zn' arB stB psMid psAsp hpw0 hspMid hasp hco0 nfB
           hTags0 hSizes0 hZone hMem hHasMem hTermTy
       let npinA : Nat → Option (BitVec 64) := fun x => (npinB x).or (npinA0 x)
       have hcoA : BeamcProofs.CertCheck.Walk.CohAtP (CutEnvV X entryCsr' pin (ma pi ar0 w0) Zn' npinB
@@ -1845,7 +1845,7 @@ theorem invBody_event (gcG : GcGrows) (bgc : BarrierGcGrowsP) {X : CutCtx World}
         AliveIn y.1 psT y.2.1.epoch → BeamcProofs.CertCheck.PendPin.PendPinned (pw pi ar0 w0).word y.1 psT npin →
         SrcPart X c σs pi ci ar0 w0 psT vn (pw pi ar0 w0) y.2.1.epoch.val
           (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) npin) →
-        LiftAsp X entryCsr' pin cm ma W σt' pi ci ar0 w0 psT ps' step ar2 st2 cur2 ∧
+        LiftAsp X entryCsr' pin cm ma W σt' pi ci ar0 w0 psT ps' step ar2 st2 cur2 vn npin fz mv ∧
         (SrcPart X c σs' pi ci ar0 w0 ps' (excVn psT ps' npin vn) (pw pi ar0 w0) st2.epoch.val
             (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt')
               (barPin ps' npin fz st2 (Reads.ofState (seen X W ci σt'

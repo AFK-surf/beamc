@@ -2119,6 +2119,8 @@ theorem liftAsp_of_barrier {X : CutCtx World} {entryCsr' : Nat → BitVec 64}
     {psT ps' : certcheck_mach.path_check.P} {step ss0 : Std.U32}
     {ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st2 : certcheck_mach.MState}
     {cur2 : certcheck_mach.Cursor}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
+    {npin fz mv : Nat → Option (BitVec 64)}
     {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {px : BeamcCore.Opt.certfmt.PathExt}
     {sp : alloc.vec.Vec certcheck_mach.path_check.SrcProj}
     {b0 k0 : Nat} {sb0 : BeamcCore.Opt.ssa.SsaBlock} {σ0 : State World}
@@ -2138,12 +2140,11 @@ theorem liftAsp_of_barrier {X : CutCtx World} {entryCsr' : Nat → BitVec 64}
     (hsafe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ0)
     (fa2 : Facts ar2)
     (hpsT : psT.src_projs = sp)
-    (hVal : ∀ {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
-      {npin fz mv : Nat → Option (BitVec 64)} {arB stB psMid psAsp},
+    (hVal : ∀ {arB stB psMid psAsp},
       certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) →
       ∀ w v x, w ∈ stB.terms.val → arB.nodes.val[w.val]? = some (.Val v) →
         excVn psT ps' npin vn w.val = some (.Term, x) → σ0.frame.regs (slot X.entry v) = some x) :
-    LiftAsp X entryCsr' pin cm ma W σt' pi ci ar0 w0 psT ps' step ar2 st2 cur2 := by
+    LiftAsp X entryCsr' pin cm ma W σt' pi ci ar0 w0 psT ps' step ar2 st2 cur2 vn npin fz mv := by
   obtain ⟨n, m, rows, hmle, hopen, hpw, hrl, hflen, hidx, hline⟩ :=
     BeamcProofs.CertCheck.SrcProjSound.src_projs_step_seq hsp_src hstep huniq
   let mP := m - (ss0.val + 1)
@@ -2161,7 +2162,7 @@ theorem liftAsp_of_barrier {X : CutCtx World} {entryCsr' : Nat → BitVec 64}
     if h : v < 2 ^ UScalarTy.U32.numBits then
       (σs' (min (k - (ss0.val + 1)) mP)).frame.regs (slot X.entry (Std.U32.ofNatCore v h))
     else none
-  intro Zn' vn npin fz mv arB stB psMid psAsp R' npinB npinK hpw0 hpsMid hasp hco0 nfB
+  intro Zn' arB stB psMid psAsp R' npinB npinK hpw0 hpsMid hasp hco0 nfB
     hTags0 hSizes0 hZone hMem hHasMem hTermTy
   have hsp_mid := hpsMid.trans hpsT
   have hres := BeamcProofs.CertCheck.ApplySrcProjs.cohAtP_apply_src_projs_barrier
@@ -2171,7 +2172,7 @@ theorem liftAsp_of_barrier {X : CutCtx World} {entryCsr' : Nat → BitVec 64}
       dsimp only [valOfStep]
       rw [dif_pos v.hBounds, show Std.U32.ofNatCore v.val v.hBounds = v from UScalar.eq_of_val_eq rfl,
         Nat.zero_sub, Nat.zero_min, hσ0]
-      exact hVal (vn := vn) (npin := npin) (fz := fz) (mv := mv) hasp w v x hwm hw4 hvn)
+      exact hVal hasp w v x hwm hw4 hvn)
     hTermTy
     (valOfStep := valOfStep) (rows := rows)
     (by rw [hsp_mid]; exact hflen) hpw
