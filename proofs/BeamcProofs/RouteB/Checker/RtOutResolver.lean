@@ -1091,17 +1091,17 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
       rw [e4, e5] at rf
       have nhR : ¬ AtHandlerResolver P (movePc (R.T.st k.1) cl.pos.val) := by
         rintro ⟨-, q', hq', hrH⟩
-        have hqE : q' = cl.pos := UScalar.eq_of_val_eq (by simpa [movePc] using hq'.symm)
+        have hqE : q' = cl.pos := UScalar.eq_of_val_eq (by simpa [movePc, MState.goto] using hq'.symm)
         subst hqE
         rw [ft] at hrH
         obtain ⟨-, l1, -, hjcc, hpb, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hrH
-        have hok := (F.table.inv ci0 H.hs).ok _ _ A.call
+        have hok := (F.table.inv ci0 H.hs).ok _ _ H.call
         have hne := F.table.noErr ci0 H.hs
         have hnt : ¬ TailRes (P.W g) cl := fun hT => by
           obtain ⟨_, _, _, _, o3⟩ := BeamcProofs.RouteB.Checker.MacroWindow.resolver_handler_ops hrH
           obtain ⟨-, -, _, _, -, -, h3, -⟩ := hT
           rw [o3] at h3; cases h3
-        rcases resOp_answer A.call hne (.inl ⟨f, n, hf, hcop⟩) with
+        rcases resOp_answer H.call hne (.inl ⟨f, n, hf, hcop⟩) with
           ⟨op', imm', args', roots', ws', hr⟩ | hT
         · have heq := cl.eq
           rw [hr, hcop] at heq
