@@ -955,14 +955,10 @@ private theorem resolver_handler_call_ind3 {p : mach_verify.segprod.Prod}
     obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     split at h; swap; · cases Result.ok_injective h
     split at h; swap; · cases Result.ok_injective h
-    split at h; swap; · cases Result.ok_injective h
-    split at h; swap; · cases Result.ok_injective h
-    split at h; swap; · cases Result.ok_injective h
-    split at h; swap; · cases Result.ok_injective h
     rename_i hct
     cases mo2 <;> simp only [Result.ok.injEq, Prod.mk.injEq] at hcall
     case CallInd reg n => exact ⟨reg, n, hmo2_get⟩
-    all_goals exact absurd (hcall.2.symm.trans hct) (by decide)
+    all_goals exact absurd (hcall.2 ▸ hct) (by decide)
 
 private theorem jcc_cut_ne_noEnd {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
