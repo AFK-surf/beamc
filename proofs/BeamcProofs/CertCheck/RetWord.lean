@@ -685,7 +685,7 @@ theorem barrier_finish {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : c
       simp only [Prod.mk.injEq, true_and] at e
       obtain ⟨rfl, rfl, rfl, rfl⟩ := e
       exact ⟨vals, ar1, res, terms, hv, l1,
-        ⟨ar3, st1, hf, hpreAsp, hovAsp, cs, tsA, tgA, szA, by rw [hst2A]; rfl⟩,
+        ⟨ar3, st1, hf, hpreAsp, hovAsp, cs, tsA, tgA, szA, by rw [hst2A]⟩,
         by simpa [hpsAsp] using BeamcProofs.Ssa.push_ok _ _ _ h16⟩
     · peel_bind h as now
       peel_bind h as now1
@@ -695,7 +695,7 @@ theorem barrier_finish {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : c
       simp only [Prod.mk.injEq, true_and] at e
       obtain ⟨rfl, rfl, rfl, rfl⟩ := e
       exact ⟨vals, ar1, res, terms, hv, l1,
-        ⟨ar3, st1, hf, hpreAsp, hovAsp, cs, tsA, tgA, szA, by rw [hst2A]; rfl⟩,
+        ⟨ar3, st1, hf, hpreAsp, hovAsp, cs, tsA, tgA, szA, by rw [hst2A]⟩,
         by simpa [hpsAsp] using BeamcProofs.Ssa.push_ok _ _ _ h16⟩
   · have e := Result.ok_injective h
     simp only [Prod.mk.injEq] at e
@@ -727,7 +727,7 @@ theorem result_held {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : S
   have noB : arB.overflow = false := by
     cases ho : arB.overflow with
     | false => rfl
-    | true => rw [hovB2 ho] at fa; cases fa.2.2.1
+    | true => have h := hovB2 ho; rw [fa.2.2.1] at h; cases h
   have no1 : ar1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gF noB
   have resV : BeamcProofs.CertCheck.ResVal.ResVal psT ar := by
     unfold TgtAt at ht
@@ -744,7 +744,7 @@ theorem result_held {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : S
       · exact .inl ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? p4s hk⟩
       · exact .inr ⟨j, BeamcProofs.CertCheck.AddSound.prefix_getElem? p4s hj⟩
     exact BeamcProofs.CertCheck.ResVal.resVal_run reads0 gc (WalkRun.iter hw hi) (.inr fun _ h => by cases h) h0
-  have small : ar1.nodes.val.length ≤ 4294967295 := gF.1.length_le.trans fa.2.2.2.1
+  have small : ar1.nodes.val.length ≤ 4294967295 := gF.1.length_le.trans (hpreB2.length_le.trans fa.2.2.2.1)
   have nn : ∀ u ∈ (alloc.vec.Vec.deref res).val, u ≠ ssa_sym.sym.NONE := by
     intro u hu he
     rw [BeamcProofs.Ssa.deref_val] at hu

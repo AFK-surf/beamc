@@ -689,7 +689,9 @@ theorem aliveVal_barrier {lits : certcheck_word.Lits} {s : opt_verify.seg.Segmen
   have old_at : ∀ {i : Nat} {k : U32}, ar2.nodes.val[i]? = some (.Val k) →
       arB.nodes.val[i]? = some (.Val k) := fun h => old_node g12 noA (old_node fg2 no h)
   rintro u ⟨⟨alv, ha, x, hx, rfl⟩, hv, -⟩
-  rw [BeamcProofs.CertCheck.AliveStep.alive_at_push hal (by rwa [← hepO])] at hx
+  rw [← hepO] at ha
+  have heq : alv = nw := BeamcProofs.CertCheck.AliveStep.alive_at_push hal ha
+  rw [heq] at hx
   rcases boundaryAlive_spec hnw x hx with ⟨hxp, kk, hkk, hh⟩ | hx
   · have hxp' : x ∈ prev.val := by simpa [BeamcProofs.Ssa.deref_val] using hxp
     have hlt2 : x.val < ar2.nodes.val.length := lt_of_lt_of_le (ai hp x hxp').1 pre.length_le
