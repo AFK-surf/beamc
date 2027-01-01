@@ -1342,7 +1342,8 @@ private theorem fact_of_snoc_ne {xs ys : alloc.vec.Vec (U32 × U64)} {w1 b : U32
       rw [heq, hie, List.getElem?_append_right (le_refl _)] at hget
       simp at hget; obtain ⟨rfl, rfl⟩ := hget
       have hne : w1 ≠ b := hbw.symm
-      change (do let out1 ← if w1 = b then ok tv else ok core.num.U64.MAX; let i4 ← i + 1#usize; ok (ControlFlow.cont (i4, out1))) = ok r_y at hr_y
+      change (Std.bind (if w1 = b then ok tv else ok core.num.U64.MAX) fun out1 =>
+        Std.bind (i + 1#usize) fun i4 => ok (ControlFlow.cont (i4, out1))) = ok r_y at hr_y
       rw [if_neg hne, bind_ok] at hr_y
       obtain ⟨i4, hi4, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
       have hr_eq := Result.ok_injective hr_y; subst hr_eq
@@ -1386,7 +1387,8 @@ private theorem fact_of_snoc_ne {xs ys : alloc.vec.Vec (U32 × U64)} {w1 b : U32
       obtain ⟨o1, ho1, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
       obtain ⟨i4, hi4, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
       have hr_eq := Result.ok_injective hr_y; subst hr_eq
-      change (do let r ← (do let out1 ← if a = b then ok t else ok core.num.U64.MAX; let i4 ← i + 1#usize; ok (ControlFlow.cont (i4, out1))); _) = ok tag
+      change (Std.bind (Std.bind (if a = b then ok t else ok core.num.U64.MAX) fun out1 =>
+        Std.bind (i + 1#usize) fun i4 => ok (ControlFlow.cont (i4, out1))) _) = ok tag
       rw [ho1, bind_ok, hi4, bind_ok, bind_ok]
       dsimp only at hl_y ⊢
       exact ih i4 o1 (by have := usize_add_one hi4; omega) (by have := usize_add_one hi4; omega) hl_y
@@ -1423,7 +1425,8 @@ private theorem size_of_obj_snoc_ne {xs ys : alloc.vec.Vec (U32 × I64)} {w1 b :
     rw [heq, hie, List.getElem?_append_right (le_refl _)] at hget
     simp at hget; obtain ⟨rfl, rfl⟩ := hget
     have hne : w1 ≠ b := hbw.symm
-    change (do let out1 ← if w1 = b then if sv > out then ok sv else ok out else ok out; let i4 ← i + 1#usize; ok (ControlFlow.cont (i4, out1))) = ok r_y at hr_y
+    change (Std.bind (if w1 = b then (if sv > out then ok sv else ok out) else ok out) fun out1 =>
+      Std.bind (i + 1#usize) fun i4 => ok (ControlFlow.cont (i4, out1))) = ok r_y at hr_y
     rw [if_neg hne, bind_ok] at hr_y
     obtain ⟨i4, hi4, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
     have hr_eq := Result.ok_injective hr_y; subst hr_eq
@@ -1459,7 +1462,8 @@ private theorem size_of_obj_snoc_ne {xs ys : alloc.vec.Vec (U32 × I64)} {w1 b :
     obtain ⟨o1, ho1, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
     obtain ⟨i4, hi4, hr_y⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr_y
     have hr_eq := Result.ok_injective hr_y; subst hr_eq
-    change (do let r ← (do let out1 ← if a = b then if t > out then ok t else ok out else ok out; let i4 ← i + 1#usize; ok (ControlFlow.cont (i4, out1))); _) = ok sz
+    change (Std.bind (Std.bind (if a = b then (if t > out then ok t else ok out) else ok out) fun out1 =>
+      Std.bind (i + 1#usize) fun i4 => ok (ControlFlow.cont (i4, out1))) _) = ok sz
     rw [ho1, bind_ok, hi4, bind_ok, bind_ok]
     dsimp only at hl_y ⊢
     exact ih i4 o1 (by have := usize_add_one hi4; omega) (by have := usize_add_one hi4; omega) hl_y
@@ -1482,10 +1486,13 @@ private theorem termWord_back_of_ne {s s4 : MState} {w1 b : U32} {k : I64} {wd :
         cases h1 : s4.tags with | mk sl1 =>
         cases h2 : s.tags with | mk sl2 =>
         rw [h1, h2] at h
-        cases sl1 with | mk l1 p1 =>
-        cases sl2 with | mk l2 p2 =>
-        have hl : l1 = l2 := h
-        subst hl; rfl
+        cases sl1 with | mk l1 p1 b1 =>
+        cases sl2 with | mk l2 p2 b2 =>
+        have hp : p1 = p2 := h
+        subst hp
+        have hl : l1 = l2 := b1.symm.trans b2
+        subst hl
+        rfl
       rw [← hd]; exact hft
     · exact fact_of_snoc_ne h hbw hft
   · rcases hbc with hb | hcn
@@ -1496,10 +1503,13 @@ private theorem termWord_back_of_ne {s s4 : MState} {w1 b : U32} {k : I64} {wd :
           cases h1 : s4.sizes with | mk sl1 =>
           cases h2 : s.sizes with | mk sl2 =>
           rw [h1, h2] at h
-          cases sl1 with | mk l1 p1 =>
-          cases sl2 with | mk l2 p2 =>
-          have hl : l1 = l2 := h
-          subst hl; rfl
+          cases sl1 with | mk l1 p1 b1 =>
+          cases sl2 with | mk l2 p2 b2 =>
+          have hp : p1 = p2 := h
+          subst hp
+          have hl : l1 = l2 := b1.symm.trans b2
+          subst hl
+          rfl
         rw [← hd]; exact hb
       · split at hb
         · rename_i htag
