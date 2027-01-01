@@ -486,14 +486,14 @@ theorem at_cut (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB : 
       obtain ⟨rfl, he⟩ := lc.next I h1 ha hc
       refine ⟨lc.not_label, fun ⟨hd, _, b, hb, hk⟩ => he hd b hb hk, ?_⟩
       rintro ⟨hd, ⟨cd, l, hop⟩, hjl, b, b', hb, hbk, hb', hb'k⟩
-      obtain ⟨sb, hst⟩ : ∃ sb, mach_verify.segprod.stub_at c1.pB (P.W g).mf l = ok (some sb) := by
+      obtain ⟨sb, hst⟩ : ∃ sb, mach_verify.segprod.stub_at c.pB (P.W g).mf l = ok (some sb) := by
         rcases lc with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, sb, h, hst⟩ <;> rw [hop] at h <;> cases h
         exact ⟨sb, hst⟩
       obtain ⟨-, l2, ks, -, -, hl2, k1, hj2, -⟩ :=
-        BeamcProofs.CertCheck.JccSteps.jcc_end c1 hop (by omega) hb' hb'k
+        BeamcProofs.CertCheck.JccSteps.jcc_end c hop (by omega) hb' hb'k
       rcases hl2 with ⟨h0, -⟩ | ⟨sb', -, -, _, _, _, _, rfl⟩
       · rw [hst] at h0; cases Result.ok_injective h0
-      · have hkb : (BeamcProofs.CertCheck.JccSteps.kinds c1.pA)[c1.pB.steps.val.length + 1]? = some b.kind := by
+      · have hkb : (BeamcProofs.CertCheck.JccSteps.kinds c.pA)[c.pB.steps.val.length + 1]? = some b.kind := by
           unfold BeamcProofs.CertCheck.JccSteps.kinds
           rw [List.getElem?_map, ← hjl, hb, Option.map_some]
         rw [k1, List.getElem?_append_right (by rw [BeamcProofs.CertCheck.JccSteps.kinds_length]; omega),

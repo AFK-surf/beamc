@@ -57,19 +57,27 @@ theorem tgtPc_stubEdge {P : WProg World} {g : Nat} (F : FnFacts P g) {pin : Entr
         have s := same.1
         rw [hbk] at s
         exact hk (kind_of_skel s (fun _ _ _ h => by cases h))
-    · rintro ⟨hr, -, -, b, -, hb, hbk, -⟩
+    · rintro ⟨hr, -, hjl, b, b', hb, hbk, hb', hb'k⟩
       obtain ⟨c1, hc1, o, -⟩ := I.get _ _ ha
       rw [hc] at hc1
       cases hc1
       cases o with
       | stepped hst _ _ _ => rw [hr] at hst; cases hst
-      | inCall _ hb' same _ =>
-        rw [hb] at hb'
-        cases hb'
-        have s := same.1
-        rw [hbk] at s
-        have := kind_of_skel s (fun _ _ _ h => by cases h)
-        cases this.symm.trans hk
+      | inCall lo _ _ _ =>
+        obtain ⟨-, l2, ks, -, -, hl2, k1, -⟩ :=
+          BeamcProofs.CertCheck.JccSteps.jcc_end c ho (by omega) hb' hb'k
+        have hst := (BeamcProofs.CertCheck.SegprodTrace.stub_at_congr (I.ok _ _ hc).pb.2 l).trans stub
+        rcases hl2 with ⟨h0, -⟩ | ⟨sb', -, -, _, _, _, _, rfl⟩
+        · rw [hst] at h0; cases Result.ok_injective h0
+        · have hkb : (BeamcProofs.CertCheck.JccSteps.kinds c.pA)[c.pB.steps.val.length + 1]? = some b.kind := by
+            unfold BeamcProofs.CertCheck.JccSteps.kinds
+            rw [List.getElem?_map, ← hjl, hb, Option.map_some]
+          rw [k1, List.getElem?_append_right (by rw [BeamcProofs.CertCheck.JccSteps.kinds_length]; omega),
+            BeamcProofs.CertCheck.JccSteps.kinds_length] at hkb
+          simp only [Nat.add_sub_cancel_left, List.cons_append, List.nil_append, List.getElem?_cons_succ,
+            List.getElem?_cons_zero, Option.some.injEq] at hkb
+          rw [hbk] at hkb
+          cases hkb
   exact tgtPc_backEdge ht hc spR ctxR nEnd nT nE hc'
     (EdgeAtPc.edgeAt_back F hs I ha' hk' hc' ho hg stub at') back
 

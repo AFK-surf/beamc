@@ -254,8 +254,8 @@ theorem branch_then {j : Nat} {b : SymStep} (lo : c.pB.steps.val.length ≤ j)
           j - c.pB.steps.val.length = 2 := by omega
       rcases hc with hc | hc | hc
       · omega
-      · rw [hc] at h; simp at h
-      · rw [hc] at h; simp at h
+      · rw [hc] at h; simp [Nat.add_sub_cancel_left] at h
+      · rw [hc] at h; simp [Nat.add_sub_cancel_left] at h
     have h := at_ k1 (by omega) hb'
     have hl := (List.getElem?_eq_some_iff.mp h).1
     simp only [List.length_append, List.length_cons, List.length_nil] at hl
@@ -936,8 +936,7 @@ theorem branchHop_of {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s
   cases hc0
   obtain ⟨cond, l, b, t0, e0, hop, lo, hb, bk⟩ := branch_call o hk
   have ok' := I.ok _ _ hc
-  obtain ⟨hst, hend⟩ := branch_then c hop lo hb bk (fun err h => by
-    have := ok'.noErr; rw [h] at this; exact this rfl)
+  obtain ⟨hst, hend⟩ := branch_then c hop lo hb bk (fun err h => T.noErr ci hs _ c hc err h)
   have hst0 : mach_verify.segprod.stub_at (P.W g).p0 (P.W g).mf l = ok none :=
     (stub_at_congr ok'.pb.2 l).symm.trans hst
   have nT : ¬ TailRes (P.W g) c := by
