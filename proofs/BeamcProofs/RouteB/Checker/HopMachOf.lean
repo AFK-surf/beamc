@@ -393,22 +393,20 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
           obtain ⟨-, rfl, rfl, -, -, rfl, rfl, rfl⟩ := ep; exact ⟨r, hjcc⟩
     obtain ⟨rj, h_eq⟩ := h_jcc
     unfold mach_verify.segprod.jcc at h_eq
-    obtain ⟨o_stub, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
+    obtain ⟨o_stub, h_stub, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
     cases o_stub with
     | some sb =>
-      -- stub arm: kinds are `[Float, Gc, ...]` or `[Float, Gc, End]`, never `[Branch, Float, End]`
+      -- stub arm: kinds are `[Float, Gc, End]`, never `[Branch, Float, End]`
       exfalso
-      obtain ⟨_, l', ks, e, v, hl, hk1, -, -⟩ := BeamcProofs.CertCheck.JccSteps.jcc_end cl hop (by omega) hb' hkb'
-      rcases hl with ⟨-, -, rfl | rfl⟩ | ⟨_, -, -, rfl⟩
-      · obtain ⟨m, hm1, hkm⟩ := BeamcProofs.RouteB.Checker.EventTgt.kind_at (by omega : cl.pB.steps.val.length ≤ y.2.2.1.step.val) hb hk1
-        have : m = 1 := by omega
-        subst this; simp [hkb] at hkm
-      · obtain ⟨m, hm1, hkm⟩ := BeamcProofs.RouteB.Checker.EventTgt.kind_at (by omega : cl.pB.steps.val.length ≤ y.2.2.1.step.val) hb hk1
-        have : m = 1 := by omega
-        subst this; simp [hkb] at hkm
-      · obtain ⟨m, hm1, hkm⟩ := BeamcProofs.RouteB.Checker.EventTgt.kind_at (by omega : cl.pB.steps.val.length ≤ y.2.2.1.step.val) hb hk1
-        have : m = 1 := by omega
-        subst this; simp [hkb] at hkm
+      obtain ⟨_, l', ks, e, v, hl, hk1, hj_eq, -, -⟩ := BeamcProofs.CertCheck.JccSteps.jcc_end cl hop (by omega) hb' hkb'
+      rcases hl with ⟨hnone, -, -⟩ | ⟨_, -, -, sp0, roots0, lv0, room0, rfl⟩
+      · cases h_stub.symm.trans hnone
+      · have hk_get : (BeamcProofs.CertCheck.JccSteps.kinds cl.pA)[y.2.2.1.step.val]? = some b.kind := by
+          unfold BeamcProofs.CertCheck.JccSteps.kinds
+          rw [List.getElem?_map, hb, Option.map_some]
+        rw [hk1, List.getElem?_append_right (by rw [BeamcProofs.CertCheck.JccSteps.kinds_length]; omega)] at hk_get
+        rw [BeamcProofs.CertCheck.JccSteps.kinds_length, show y.2.2.1.step.val - cl.pB.steps.val.length = 1 by omega] at hk_get
+        simp [hkb] at hk_get
     | none =>
       obtain ⟨tp, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
       split at h_eq
@@ -430,6 +428,7 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
           · exact (Prod.mk.inj (Result.ok_injective hp1)).1.symm
         · exact (Prod.mk.inj (Result.ok_injective hp1)).1.symm
       subst hp1_eq
+      dsimp only at h_eq
       split at h_eq
       · obtain ⟨_, -, h_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h_eq
         have ep := Result.ok_injective h_eq; simp only [Prod.mk.injEq] at ep
@@ -547,7 +546,7 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
           rw [ha6] at hi2_get; cases hi2_get
           -- `ssc.writes = a5.writes = v`, `same` preserves writes
           exact rfl
-        have ⟨c1, hc1, o, -⟩ := I.get _ _ hstp
+        obtain ⟨c1, hc1, o, -⟩ := I.get _ _ hstp
         rw [hc] at hc1; cases hc1
         cases o with
         | stepped _ hl _ _ =>
