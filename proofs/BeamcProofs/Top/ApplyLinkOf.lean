@@ -324,7 +324,7 @@ theorem apply_rows {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore
     · exact BeamcProofs.RouteB.Checker.MacroWindow.resolver_handler_ops h
   have e := c.eq
   rw [hr, hop] at e
-  obtain ⟨sp1, q, sp2, s1, hq, s2, same⟩ : ∃ sp1 (q : Usize) sp2,
+  obtain ⟨sp1, q, sp2, s1, hq, s2, same⟩ : ∃ (sp1 : U32) (q : Usize) (sp2 : U32),
       mach_verify.segprod.call_safepoint (W g).mf c.pos = ok sp1 ∧
       q.val = c.pos.val + 3 ∧
       mach_verify.segprod.call_safepoint (W g).mf q = ok sp2 ∧
