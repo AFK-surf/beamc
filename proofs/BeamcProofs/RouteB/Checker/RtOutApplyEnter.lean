@@ -902,7 +902,7 @@ theorem enter_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSt
       · exact hd3.clear q hq
   · exact EntryCsrOf.entryCsr_enter reg34 S.ret.fc slots34 le34 csr3
 
-set_option maxHeartbeats 2000000 in
+set_option maxHeartbeats 400000 in
 /-- **The `CallInd` enters the function the resolver found at a caught `CallApply`** (`callHandler = some xt.handler`). -/
 private theorem enter_function_caught (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) (x86 : P.arch = Arch.x86) {g : Nat}
     (hg : g < P.nfun) (G : MoveStat P g) (B : BifStat P g) (hmf : MfIn P.arch.csrs P.prog g (P.W g).mf)
@@ -1438,7 +1438,23 @@ private theorem localCheck_of_resolver_handler_call_at {g : Nat} {pos : Usize}
   have hh : h1 ≠ opt_verify.seg.NONE ∧ h2 = h1 ∧ pb = false := by
     clear hcmp0 hcall_ok hcmp1 hh1 hh2 hmo3 hmo4 hpb
     revert h
-    split <;> split <;> split <;> simp_all
+    split
+    · intro h; cases Result.ok_injective h
+    · rename_i hne
+      split
+      · intro h; cases Result.ok_injective h
+      · rename_i hne2
+        split
+        · intro h; cases Result.ok_injective h
+        · rename_i heq
+          intro h
+          have hpbf : pb = false := by
+            cases pb with
+            | true => cases Result.ok_injective h
+            | false => rfl
+          refine ⟨?_, ?_, hpbf⟩
+          · intro e; exact hne (by simp [e])
+          · simpa using heq
   obtain ⟨h1_ne, rfl, rfl⟩ := hh
   have hmo4_eq : (P.W g).mf.ops.val[pos.val + 5]? = some (.Jcc .Eq h1) := by
     have hget : (P.W g).mf.ops.val[pos.val + 5]? = some mo4 :=
@@ -1499,7 +1515,7 @@ private theorem extract_caught_row {g : Nat} (hg : g < P.nfun)
   · exact absurd himm (fun h => no_nil op imm args roots ws hr h)
   · exact ⟨op, imm, args, roots, ws, b, j, sb, dst, m, fn, us, eg, hr, himm_ne, cRow⟩
 
-set_option maxHeartbeats 2000000 in
+set_option maxHeartbeats 400000 in
 /-- **What a caught dynamic apply's call did (`resolver_handler_call_at` holds)**:
 - if the resolver raised (`retReg = 0`), the handler check (`CmpRI cret, 0; Jcc Eq, h1`) jumps to `h1`
   and the source catches at `xt.handler` (`callApplyCaughtRow_{badarg,raised,ends_from}`);
