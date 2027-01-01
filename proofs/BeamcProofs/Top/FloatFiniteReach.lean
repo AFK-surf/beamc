@@ -16,7 +16,6 @@ What follows at such a state:
   `floatArith_runs`, `oversized_float`;
 * the machine's words are finite too: the 64 bits of a value in a float register (`f64_word_finite`), and those
   a boxed float holds (`boxed_word_finite`).
-  A certified program has no `FloatBox` row (`lowOf_noFloatBox`), so beamrt boxes no register of it.
 -/
 
 namespace BeamcProofs.Top.FloatFiniteReach

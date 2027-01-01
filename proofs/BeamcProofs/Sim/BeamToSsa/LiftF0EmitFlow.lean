@@ -923,6 +923,741 @@ theorem emit_recvMarker {opc : U16} (is : opc = 173#u16 ∨ opc = 174#u16 ∨ op
         exact (st1.trans (emit_f0 s2 _ (by rcases hop with rfl | rfl <;> simp [F0Emit, LiftF0Compact.F0Prim]) st1.1 s3 pRun)).lifted
     forward_state <;> exact step
 
+private theorem prim1_f0_steps {avoid rows : Nat} (s : FnLift) (op : ssa.PrimOp)
+    (args : alloc.vec.Vec ssa.ValId) (t : ssa.ValType) (good : Good direct made avoid rows s)
+    (hop : LiftF0Compact.F0Prim op) :
+    Post (FnLift.prim1 s op args t none) (fun out => Steps direct made avoid rows s out.2) := by
+  rintro ⟨_, after⟩ run
+  unfold FnLift.prim1 at run
+  obtain ⟨⟨_, s1⟩, nv, run⟩ := (bind_eq_ok _ _ _).mp run
+  have st1 := new_val_steps s t good _ nv
+  obtain ⟨si, resRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have hsi : ∃ dsts, si = .Prim dsts op args none := by
+    unfold ssa.lift.result_primitive at resRun
+    obtain ⟨dsts1, _, resRun⟩ := (bind_eq_ok _ _ _).mp resRun
+    exact ⟨dsts1, (Result.ok_injective resRun).symm⟩
+  obtain ⟨dsts, rfl⟩ := hsi
+  obtain ⟨s2, em, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+  exact st1.trans (emit_f0 s1 _ (by simpa [F0Emit] using hop) st1.1 s2 em)
+
+private theorem read_f_steps_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput)
+    (a : beam.BeamArg) (idx : Usize) (good : Good direct made avoid rows s) :
+    Post (FnLift.read_f s input a idx) (fun out => Steps direct made avoid rows s out.2) := by
+  rintro ⟨res, after⟩ run
+  unfold FnLift.read_f at run
+  cases a with
+  | FReg r =>
+    simp only at run
+    obtain ⟨rid, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases rid with
+    | none =>
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run); exact Steps.refl good
+    | some _ =>
+      unfold FnLift.reg_val at run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run); exact Steps.refl good
+  | FloatBits b =>
+    simp only [bind_ok] at run
+    obtain ⟨⟨_, s1⟩, nv, run⟩ := (bind_eq_ok _ _ _).mp run
+    have st1 := new_val_steps s .F64 good _ nv
+    obtain ⟨s2, em, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact st1.trans (emit_f0 s1 _ (by simp [F0Emit]) st1.1 s2 em)
+  | LiteralRef i =>
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨node, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases node with
+    | FloatBits b =>
+      simp only [bind_ok] at run
+      obtain ⟨⟨_, s1⟩, nv, run⟩ := (bind_eq_ok _ _ _).mp run
+      have st1 := new_val_steps s .F64 good _ nv
+      obtain ⟨s2, em, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+      exact st1.trans (emit_f0 s1 _ (by simp [F0Emit]) st1.1 s2 em)
+    | _ =>
+      simp only [bind_ok] at run
+      obtain ⟨⟨r1, s1⟩, rd, run⟩ := (bind_eq_ok _ _ _).mp run
+      have st1 := read_steps s input (.LiteralRef i) idx good _ rd
+      obtain ⟨cf, hcf, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases r1 with
+      | Err _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+        obtain rfl := Result.ok_injective hcf
+        obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run); exact st1
+      | Ok _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+        obtain rfl := Result.ok_injective hcf
+        simp only [lift, bind_ok] at run
+        obtain ⟨⟨_, s2⟩, pr, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+        exact st1.trans (prim1_f0_steps s1 .FloatUnbox _ .F64 st1.1 (by simp [LiftF0Compact.F0Prim]) _ pr)
+  | _ =>
+    simp only [bind_ok] at run
+    obtain ⟨⟨r1, s1⟩, rd, run⟩ := (bind_eq_ok _ _ _).mp run
+    have st1 := read_steps s input _ idx good _ rd
+    obtain ⟨cf, hcf, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases r1 with
+    | Err _ =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+      obtain rfl := Result.ok_injective hcf
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run); exact st1
+    | Ok _ =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+      obtain rfl := Result.ok_injective hcf
+      simp only [lift, bind_ok] at run
+      obtain ⟨⟨_, s2⟩, pr, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+      exact st1.trans (prim1_f0_steps s1 .FloatUnbox _ .F64 st1.1 (by simp [LiftF0Compact.F0Prim]) _ pr)
+
+private theorem push_lit_hstack {s s1 : FnLift} {n : ssa.LitNode} {lit : Std.U32}
+    (h : FnLift.push_lit s n = ok (lit, s1)) : s1.hstack = s.hstack := by
+  unfold FnLift.push_lit at h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  rfl
+
+private theorem const_small_hstack {s s1 : FnLift} {v : Std.I64} {vi : ssa.ValId}
+    (h : FnLift.const_small s v = ok (vi, s1)) : s1.hstack = s.hstack := by
+  unfold FnLift.const_small at h
+  obtain ⟨b, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · exact emit_constant_hstack s _ _ h
+  · obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨_, sl⟩, pl, h⟩ := (bind_eq_ok _ _ _).mp h
+    rw [emit_constant_hstack sl _ _ h, push_lit_hstack pl]
+
+private theorem read_hstack_any {s after : FnLift} {input : LiftInput} {a : beam.BeamArg} {idx : Usize}
+    {res : core.result.Result ssa.ValId beamc_core.CompileError}
+    (h : FnLift.read s input a idx = ok (res, after)) : after.hstack = s.hstack := by
+  unfold FnLift.read at h
+  cases a with
+  | LiteralInt n =>
+    simp only [FnLift.rid, bind_ok] at h
+    obtain ⟨⟨_, s1⟩, smallRun, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact const_small_hstack smallRun
+  | Atom _ => exact read_hstack s input _ idx (by trivial) _ h
+  | XReg _ => exact read_hstack s input _ idx (by trivial) _ h
+  | YReg _ => exact read_hstack s input _ idx (by trivial) _ h
+  | LiteralRef _ => exact read_hstack s input _ idx (by trivial) _ h
+  | Nil => exact read_hstack s input _ idx (by trivial) _ h
+  | TypedReg _ _ _ =>
+    obtain ⟨rid, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases rid with
+    | none =>
+      obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); rfl
+    | some _ =>
+      unfold FnLift.reg_val at h
+      obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); rfl
+  | FReg _ =>
+    obtain ⟨rid, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases rid with
+    | none =>
+      obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); rfl
+    | some _ =>
+      unfold FnLift.reg_val at h
+      obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); rfl
+  | BigInt _ =>
+    simp only [FnLift.rid, bind_ok] at h
+    obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨_, sl⟩, pl, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨_, _⟩, ec, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    rw [emit_constant_hstack sl _ _ ec, push_lit_hstack pl]
+  | FloatBits _ =>
+    simp only [FnLift.rid, bind_ok] at h
+    obtain ⟨⟨_, sl⟩, pl, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨_, _⟩, ec, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    rw [emit_constant_hstack sl _ _ ec, push_lit_hstack pl]
+  | Unsigned _ =>
+    simp only [FnLift.rid, bind_ok] at h
+    obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    · obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); rfl
+    · obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨⟨_, _⟩, cs, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact const_small_hstack cs
+  | Label _ =>
+    simp only [FnLift.rid, bind_ok] at h
+    obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); rfl
+  | List _ =>
+    simp only [FnLift.rid, bind_ok] at h
+    obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); rfl
+  | AllocList _ =>
+    simp only [FnLift.rid, bind_ok] at h
+    obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); rfl
+  | Char _ =>
+    simp only [FnLift.rid, bind_ok] at h
+    obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨_, _⟩, cs, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact const_small_hstack cs
+
+private theorem read_f_hstack {s after : FnLift} {input : LiftInput} {a : beam.BeamArg} {idx : Usize}
+    {res : core.result.Result ssa.ValId beamc_core.CompileError}
+    (h : FnLift.read_f s input a idx = ok (res, after)) : after.hstack = s.hstack := by
+  unfold FnLift.read_f at h
+  cases a with
+  | FReg r =>
+    simp only at h
+    obtain ⟨rid, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases rid with
+    | none =>
+      obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); rfl
+    | some _ =>
+      unfold FnLift.reg_val at h
+      obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); rfl
+  | FloatBits b =>
+    simp only [bind_ok] at h
+    obtain ⟨⟨_, s1⟩, nv, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨s2, em, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    rw [congrArg FnLift.hstack (emit_shape s1 _ _ em), congrArg FnLift.hstack (new_val_shape s .F64 _ nv)]
+  | LiteralRef i =>
+    obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨node, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases node with
+    | FloatBits b =>
+      simp only [bind_ok] at h
+      obtain ⟨⟨_, s1⟩, nv, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨s2, em, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      rw [congrArg FnLift.hstack (emit_shape s1 _ _ em), congrArg FnLift.hstack (new_val_shape s .F64 _ nv)]
+    | _ =>
+      simp only [bind_ok] at h
+      obtain ⟨⟨r1, s1⟩, rd, h⟩ := (bind_eq_ok _ _ _).mp h
+      have hs1 := read_hstack_any rd
+      obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases r1 with
+      | Err _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+        obtain rfl := Result.ok_injective hcf
+        obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact hs1
+      | Ok _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+        obtain rfl := Result.ok_injective hcf
+        simp only [lift, bind_ok] at h
+        obtain ⟨⟨_, s2⟩, pr, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        unfold FnLift.prim1 at pr
+        obtain ⟨⟨_, sm⟩, nv, pr⟩ := (bind_eq_ok _ _ _).mp pr
+        obtain ⟨_, _, pr⟩ := (bind_eq_ok _ _ _).mp pr
+        obtain ⟨se, em, pr⟩ := (bind_eq_ok _ _ _).mp pr
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective pr)
+        rw [congrArg FnLift.hstack (emit_shape sm _ _ em), congrArg FnLift.hstack (new_val_shape s1 .F64 _ nv), hs1]
+  | _ =>
+    simp only [bind_ok] at h
+    obtain ⟨⟨r1, s1⟩, rd, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hs1 := read_hstack_any rd
+    obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases r1 with
+    | Err _ =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+      obtain rfl := Result.ok_injective hcf
+      obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact hs1
+    | Ok _ =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+      obtain rfl := Result.ok_injective hcf
+      simp only [lift, bind_ok] at h
+      obtain ⟨⟨_, s2⟩, pr, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      unfold FnLift.prim1 at pr
+      obtain ⟨⟨_, sm⟩, nv, pr⟩ := (bind_eq_ok _ _ _).mp pr
+      obtain ⟨_, _, pr⟩ := (bind_eq_ok _ _ _).mp pr
+      obtain ⟨se, em, pr⟩ := (bind_eq_ok _ _ _).mp pr
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective pr)
+      rw [congrArg FnLift.hstack (emit_shape sm _ _ em), congrArg FnLift.hstack (new_val_shape s1 .F64 _ nv), hs1]
+
+theorem emit_float {operands : beam.BeamInstr → Prop} {code : Nat}
+    (which : code = 96 ∨ code = 97 ∨ code = 98 ∨ code = 99 ∨ code = 100 ∨ code = 101 ∨ code = 102) :
+    EmitOk ⟨code, operands⟩ := by
+  emit_start
+  have h : ins.opcode = 96#u16 ∨ ins.opcode = 97#u16 ∨ ins.opcode = 98#u16 ∨ ins.opcode = 99#u16 ∨
+      ins.opcode = 100#u16 ∨ ins.opcode = 101#u16 ∨ ins.opcode = 102#u16 := by
+    rcases which with rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    · exact .inl (UScalar.eq_of_val_eq op)
+    · exact .inr (.inl (UScalar.eq_of_val_eq op))
+    · exact .inr (.inr (.inl (UScalar.eq_of_val_eq op)))
+    · exact .inr (.inr (.inr (.inl (UScalar.eq_of_val_eq op))))
+    · exact .inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq op)))))
+    · exact .inr (.inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq op))))))
+    · exact .inr (.inr (.inr (.inr (.inr (.inr (UScalar.eq_of_val_eq op))))))
+  rcases h with h | h | h | h | h | h | h
+  · rw [h] at run; reduce_at run
+    obtain ⟨⟨r, s1⟩, flRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have step : Lifted direct made avoid rows s s1 := by
+      unfold FnLift.lift_float at flRun; dsimp only at flRun
+      obtain ⟨ba, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+      obtain ⟨src_f, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+      obtain ⟨ba1, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+      obtain ⟨dst_f, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+      cases src_f <;> cases dst_f <;> simp only [↓reduceIte, Bool.false_eq_true] at flRun
+      · obtain ⟨⟨r0, s2⟩, rd, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        have st1 := read_steps s input ba idx good _ rd
+        obtain ⟨cf, hcf, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        cases r0 with
+        | Err _ =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+          obtain rfl := Result.ok_injective hcf
+          obtain ⟨_, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective flRun)
+          exact st1.lifted
+        | Ok v =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+          obtain rfl := Result.ok_injective hcf
+          obtain ⟨⟨rw0, s3⟩, wr, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          have st2 := write_steps s2 input ba1 v idx st1.1 _ wr
+          obtain ⟨cf1, hcf1, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          cases rw0 with
+          | Err _ =>
+            simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+            obtain rfl := Result.ok_injective hcf1
+            obtain ⟨_, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+            obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective flRun)
+            exact (st1.trans st2).lifted
+          | Ok _ =>
+            simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+            obtain rfl := Result.ok_injective hcf1
+            obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective flRun)
+            exact (st1.trans st2).lifted
+      · obtain ⟨⟨r0, s2⟩, rd, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        have st1 := read_f_steps_f0 s input ba idx good _ rd
+        obtain ⟨cf, hcf, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        cases r0 with
+        | Err _ =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+          obtain rfl := Result.ok_injective hcf
+          obtain ⟨_, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective flRun)
+          exact st1.lifted
+        | Ok v =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+          obtain rfl := Result.ok_injective hcf
+          obtain ⟨⟨rw0, s3⟩, wr, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          have st2 := write_steps s2 input ba1 v idx st1.1 _ wr
+          obtain ⟨cf1, hcf1, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          cases rw0 with
+          | Err _ =>
+            simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+            obtain rfl := Result.ok_injective hcf1
+            obtain ⟨_, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+            obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective flRun)
+            exact (st1.trans st2).lifted
+          | Ok _ =>
+            simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+            obtain rfl := Result.ok_injective hcf1
+            obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective flRun)
+            exact (st1.trans st2).lifted
+      · obtain ⟨⟨r0, s2⟩, rd, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        have st1 := read_f_steps_f0 s input ba idx good _ rd
+        obtain ⟨cf, hcf, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        cases r0 with
+        | Err _ =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+          obtain rfl := Result.ok_injective hcf
+          obtain ⟨_, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective flRun)
+          exact st1.lifted
+        | Ok v =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+          obtain rfl := Result.ok_injective hcf
+          obtain ⟨_, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          obtain ⟨⟨d, s3⟩, pr, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          have st2 := prim1_f0_steps s2 .FloatBox _ .Term st1.1 (by simp [LiftF0Compact.F0Prim]) _ pr
+          obtain ⟨⟨rw0, s4⟩, wr, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          have st3 := write_steps s3 input ba1 d idx st2.1 _ wr
+          obtain ⟨cf1, hcf1, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          cases rw0 with
+          | Err _ =>
+            simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+            obtain rfl := Result.ok_injective hcf1
+            obtain ⟨_, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+            obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective flRun)
+            exact ((st1.trans st2).trans st3).lifted
+          | Ok _ =>
+            simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+            obtain rfl := Result.ok_injective hcf1
+            obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective flRun)
+            exact ((st1.trans st2).trans st3).lifted
+      · obtain ⟨⟨r0, s2⟩, rd, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        have st1 := read_f_steps_f0 s input ba idx good _ rd
+        obtain ⟨cf, hcf, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        cases r0 with
+        | Err _ =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+          obtain rfl := Result.ok_injective hcf
+          obtain ⟨_, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective flRun)
+          exact st1.lifted
+        | Ok v =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+          obtain rfl := Result.ok_injective hcf
+          obtain ⟨⟨rw0, s3⟩, wr, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          have st2 := write_steps s2 input ba1 v idx st1.1 _ wr
+          obtain ⟨cf1, hcf1, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          cases rw0 with
+          | Err _ =>
+            simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+            obtain rfl := Result.ok_injective hcf1
+            obtain ⟨_, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+            obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective flRun)
+            exact (st1.trans st2).lifted
+          | Ok _ =>
+            simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+            obtain rfl := Result.ok_injective hcf1
+            obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective flRun)
+            exact (st1.trans st2).lifted
+    forward_state <;> exact step
+  · rw [h] at run; reduce_at run
+    obtain ⟨⟨r, s1⟩, flRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have step : Lifted direct made avoid rows s s1 := by
+      unfold FnLift.lift_float at flRun; dsimp only at flRun
+      obtain ⟨ba, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+      obtain ⟨⟨r0, s2⟩, rd, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+      have st1 := read_steps s input ba idx good _ rd
+      obtain ⟨cf, hcf, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+      cases r0 with
+      | Err _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+        obtain rfl := Result.ok_injective hcf
+        obtain ⟨_, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective flRun)
+        exact st1.lifted
+      | Ok v =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+        obtain rfl := Result.ok_injective hcf
+        have hhs : s2.hstack.val = [] := by rw [read_hstack_any rd, noHandler]
+        rw [exc_edge_empty s2 input idx hhs] at flRun
+        simp only [bind_ok] at flRun
+        obtain ⟨cf1, hcf1, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+        obtain rfl := Result.ok_injective hcf1
+        obtain ⟨_, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        obtain ⟨⟨d, s3⟩, pr, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        have st2 := prim1_f0_steps s2 .FloatFromTerm _ .F64 st1.1 (by simp [LiftF0Compact.F0Prim]) _ pr
+        obtain ⟨ba1, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        obtain ⟨⟨rw0, s4⟩, wr, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        have st3 := write_steps s3 input ba1 d idx st2.1 _ wr
+        obtain ⟨cf2, hcf2, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        cases rw0 with
+        | Err _ =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf2
+          obtain rfl := Result.ok_injective hcf2
+          obtain ⟨_, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective flRun)
+          exact ((st1.trans st2).trans st3).lifted
+        | Ok _ =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf2
+          obtain rfl := Result.ok_injective hcf2
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective flRun)
+          exact ((st1.trans st2).trans st3).lifted
+    forward_state <;> exact step
+  · rw [h] at run; reduce_at run
+    obtain ⟨⟨r, s1⟩, flRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have step : Lifted direct made avoid rows s s1 := by
+      unfold FnLift.lift_float at flRun; dsimp only at flRun
+      obtain ⟨fop, hfop, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+      obtain rfl : fop = .Add := (Result.ok_injective hfop).symm
+      obtain ⟨ba, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+      obtain ⟨⟨r0, s2⟩, rd, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+      have st1 := read_f_steps_f0 s input ba idx good _ rd
+      obtain ⟨cf, hcf, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+      cases r0 with
+      | Err _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+        obtain rfl := Result.ok_injective hcf
+        obtain ⟨_, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective flRun)
+        exact st1.lifted
+      | Ok v0 =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+        obtain rfl := Result.ok_injective hcf
+        obtain ⟨ba1, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        obtain ⟨⟨r1, s3⟩, rd1, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        have st2 := read_f_steps_f0 s2 input ba1 idx st1.1 _ rd1
+        obtain ⟨cf1, hcf1, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        cases r1 with
+        | Err _ =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+          obtain rfl := Result.ok_injective hcf1
+          obtain ⟨_, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective flRun)
+          exact (st1.trans st2).lifted
+        | Ok v1 =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+          obtain rfl := Result.ok_injective hcf1
+          have hhs : s3.hstack.val = [] := by rw [read_f_hstack rd1, read_f_hstack rd, noHandler]
+          rw [exc_edge_empty s3 input idx hhs] at flRun
+          simp only [bind_ok] at flRun
+          obtain ⟨cf2, hcf2, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf2
+          obtain rfl := Result.ok_injective hcf2
+          obtain ⟨_, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          obtain ⟨⟨d, s4⟩, pr, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          have st3 := prim1_f0_steps s3 (.FloatArith .Add) _ .F64 st2.1 (by simp [LiftF0Compact.F0Prim]) _ pr
+          obtain ⟨ba2, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          obtain ⟨⟨rw0, s5⟩, wr, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          have st4 := write_steps s4 input ba2 d idx st3.1 _ wr
+          obtain ⟨cf3, hcf3, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          cases rw0 with
+          | Err _ =>
+            simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf3
+            obtain rfl := Result.ok_injective hcf3
+            obtain ⟨_, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+            obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective flRun)
+            exact (((st1.trans st2).trans st3).trans st4).lifted
+          | Ok _ =>
+            simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf3
+            obtain rfl := Result.ok_injective hcf3
+            obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective flRun)
+            exact (((st1.trans st2).trans st3).trans st4).lifted
+    forward_state <;> exact step
+  · rw [h] at run; reduce_at run
+    obtain ⟨⟨r, s1⟩, flRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have step : Lifted direct made avoid rows s s1 := by
+      unfold FnLift.lift_float at flRun; dsimp only at flRun
+      obtain ⟨fop, hfop, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+      obtain rfl : fop = .Sub := (Result.ok_injective hfop).symm
+      obtain ⟨ba, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+      obtain ⟨⟨r0, s2⟩, rd, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+      have st1 := read_f_steps_f0 s input ba idx good _ rd
+      obtain ⟨cf, hcf, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+      cases r0 with
+      | Err _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+        obtain rfl := Result.ok_injective hcf
+        obtain ⟨_, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective flRun)
+        exact st1.lifted
+      | Ok v0 =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+        obtain rfl := Result.ok_injective hcf
+        obtain ⟨ba1, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        obtain ⟨⟨r1, s3⟩, rd1, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        have st2 := read_f_steps_f0 s2 input ba1 idx st1.1 _ rd1
+        obtain ⟨cf1, hcf1, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        cases r1 with
+        | Err _ =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+          obtain rfl := Result.ok_injective hcf1
+          obtain ⟨_, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective flRun)
+          exact (st1.trans st2).lifted
+        | Ok v1 =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+          obtain rfl := Result.ok_injective hcf1
+          have hhs : s3.hstack.val = [] := by rw [read_f_hstack rd1, read_f_hstack rd, noHandler]
+          rw [exc_edge_empty s3 input idx hhs] at flRun
+          simp only [bind_ok] at flRun
+          obtain ⟨cf2, hcf2, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf2
+          obtain rfl := Result.ok_injective hcf2
+          obtain ⟨_, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          obtain ⟨⟨d, s4⟩, pr, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          have st3 := prim1_f0_steps s3 (.FloatArith .Sub) _ .F64 st2.1 (by simp [LiftF0Compact.F0Prim]) _ pr
+          obtain ⟨ba2, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          obtain ⟨⟨rw0, s5⟩, wr, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          have st4 := write_steps s4 input ba2 d idx st3.1 _ wr
+          obtain ⟨cf3, hcf3, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          cases rw0 with
+          | Err _ =>
+            simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf3
+            obtain rfl := Result.ok_injective hcf3
+            obtain ⟨_, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+            obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective flRun)
+            exact (((st1.trans st2).trans st3).trans st4).lifted
+          | Ok _ =>
+            simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf3
+            obtain rfl := Result.ok_injective hcf3
+            obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective flRun)
+            exact (((st1.trans st2).trans st3).trans st4).lifted
+    forward_state <;> exact step
+  · rw [h] at run; reduce_at run
+    obtain ⟨⟨r, s1⟩, flRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have step : Lifted direct made avoid rows s s1 := by
+      unfold FnLift.lift_float at flRun; dsimp only at flRun
+      obtain ⟨fop, hfop, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+      obtain rfl : fop = .Mul := (Result.ok_injective hfop).symm
+      obtain ⟨ba, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+      obtain ⟨⟨r0, s2⟩, rd, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+      have st1 := read_f_steps_f0 s input ba idx good _ rd
+      obtain ⟨cf, hcf, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+      cases r0 with
+      | Err _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+        obtain rfl := Result.ok_injective hcf
+        obtain ⟨_, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective flRun)
+        exact st1.lifted
+      | Ok v0 =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+        obtain rfl := Result.ok_injective hcf
+        obtain ⟨ba1, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        obtain ⟨⟨r1, s3⟩, rd1, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        have st2 := read_f_steps_f0 s2 input ba1 idx st1.1 _ rd1
+        obtain ⟨cf1, hcf1, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        cases r1 with
+        | Err _ =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+          obtain rfl := Result.ok_injective hcf1
+          obtain ⟨_, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective flRun)
+          exact (st1.trans st2).lifted
+        | Ok v1 =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+          obtain rfl := Result.ok_injective hcf1
+          have hhs : s3.hstack.val = [] := by rw [read_f_hstack rd1, read_f_hstack rd, noHandler]
+          rw [exc_edge_empty s3 input idx hhs] at flRun
+          simp only [bind_ok] at flRun
+          obtain ⟨cf2, hcf2, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf2
+          obtain rfl := Result.ok_injective hcf2
+          obtain ⟨_, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          obtain ⟨⟨d, s4⟩, pr, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          have st3 := prim1_f0_steps s3 (.FloatArith .Mul) _ .F64 st2.1 (by simp [LiftF0Compact.F0Prim]) _ pr
+          obtain ⟨ba2, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          obtain ⟨⟨rw0, s5⟩, wr, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          have st4 := write_steps s4 input ba2 d idx st3.1 _ wr
+          obtain ⟨cf3, hcf3, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          cases rw0 with
+          | Err _ =>
+            simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf3
+            obtain rfl := Result.ok_injective hcf3
+            obtain ⟨_, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+            obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective flRun)
+            exact (((st1.trans st2).trans st3).trans st4).lifted
+          | Ok _ =>
+            simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf3
+            obtain rfl := Result.ok_injective hcf3
+            obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective flRun)
+            exact (((st1.trans st2).trans st3).trans st4).lifted
+    forward_state <;> exact step
+  · rw [h] at run; reduce_at run
+    obtain ⟨⟨r, s1⟩, flRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have step : Lifted direct made avoid rows s s1 := by
+      unfold FnLift.lift_float at flRun; dsimp only at flRun
+      obtain ⟨fop, hfop, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+      obtain rfl : fop = .Div := (Result.ok_injective hfop).symm
+      obtain ⟨ba, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+      obtain ⟨⟨r0, s2⟩, rd, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+      have st1 := read_f_steps_f0 s input ba idx good _ rd
+      obtain ⟨cf, hcf, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+      cases r0 with
+      | Err _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+        obtain rfl := Result.ok_injective hcf
+        obtain ⟨_, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective flRun)
+        exact st1.lifted
+      | Ok v0 =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+        obtain rfl := Result.ok_injective hcf
+        obtain ⟨ba1, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        obtain ⟨⟨r1, s3⟩, rd1, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        have st2 := read_f_steps_f0 s2 input ba1 idx st1.1 _ rd1
+        obtain ⟨cf1, hcf1, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        cases r1 with
+        | Err _ =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+          obtain rfl := Result.ok_injective hcf1
+          obtain ⟨_, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective flRun)
+          exact (st1.trans st2).lifted
+        | Ok v1 =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+          obtain rfl := Result.ok_injective hcf1
+          have hhs : s3.hstack.val = [] := by rw [read_f_hstack rd1, read_f_hstack rd, noHandler]
+          rw [exc_edge_empty s3 input idx hhs] at flRun
+          simp only [bind_ok] at flRun
+          obtain ⟨cf2, hcf2, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf2
+          obtain rfl := Result.ok_injective hcf2
+          obtain ⟨_, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          obtain ⟨⟨d, s4⟩, pr, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          have st3 := prim1_f0_steps s3 (.FloatArith .Div) _ .F64 st2.1 (by simp [LiftF0Compact.F0Prim]) _ pr
+          obtain ⟨ba2, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          obtain ⟨⟨rw0, s5⟩, wr, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          have st4 := write_steps s4 input ba2 d idx st3.1 _ wr
+          obtain ⟨cf3, hcf3, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          cases rw0 with
+          | Err _ =>
+            simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf3
+            obtain rfl := Result.ok_injective hcf3
+            obtain ⟨_, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+            obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective flRun)
+            exact (((st1.trans st2).trans st3).trans st4).lifted
+          | Ok _ =>
+            simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf3
+            obtain rfl := Result.ok_injective hcf3
+            obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective flRun)
+            exact (((st1.trans st2).trans st3).trans st4).lifted
+    forward_state <;> exact step
+  · rw [h] at run; reduce_at run
+    obtain ⟨⟨r, s1⟩, flRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have step : Lifted direct made avoid rows s s1 := by
+      unfold FnLift.lift_float at flRun; simp only [bind_ok] at flRun
+      obtain ⟨ba, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+      obtain ⟨⟨r0, s2⟩, rd, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+      have st1 := read_f_steps_f0 s input ba idx good _ rd
+      obtain ⟨cf, hcf, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+      cases r0 with
+      | Err _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+        obtain rfl := Result.ok_injective hcf
+        obtain ⟨_, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective flRun)
+        exact st1.lifted
+      | Ok v =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+        obtain rfl := Result.ok_injective hcf
+        have hhs : s2.hstack.val = [] := by rw [read_f_hstack rd, noHandler]
+        rw [exc_edge_empty s2 input idx hhs] at flRun
+        simp only [bind_ok] at flRun
+        obtain ⟨cf1, hcf1, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+        obtain rfl := Result.ok_injective hcf1
+        obtain ⟨_, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        obtain ⟨⟨d, s3⟩, pr, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        have st2 := prim1_f0_steps s2 (.FloatArith .Neg) _ .F64 st1.1 (by simp [LiftF0Compact.F0Prim]) _ pr
+        obtain ⟨ba1, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        obtain ⟨⟨rw0, s4⟩, wr, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        have st3 := write_steps s3 input ba1 d idx st2.1 _ wr
+        obtain ⟨cf2, hcf2, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+        cases rw0 with
+        | Err _ =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf2
+          obtain rfl := Result.ok_injective hcf2
+          obtain ⟨_, _, flRun⟩ := (bind_eq_ok _ _ _).mp flRun
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective flRun)
+          exact ((st1.trans st2).trans st3).lifted
+        | Ok _ =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf2
+          obtain rfl := Result.ok_injective hcf2
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective flRun)
+          exact ((st1.trans st2).trans st3).lifted
+    forward_state <;> exact step
+
 /-- **The `emits` field of every opcode of `wideOps`.** -/
 theorem emits_wide : ∀ op ∈ wideOps, EmitOk ⟨op.val, wideShape op.val⟩ := by
   intro op mem
@@ -932,7 +1667,7 @@ theorem emits_wide : ∀ op ∈ wideOps, EmitOk ⟨op.val, wideShape op.val⟩ :
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   iterate 15 exact emit_typeTest (by simp [typeTestOps])
   · rw [show (58#u16 : U16).val = 58 by simp]; exact emit_testArity
   · rw [show (159#u16 : U16).val = 159 by simp]; exact emit_isTaggedTuple
@@ -984,6 +1719,13 @@ theorem emits_wide : ∀ op ∈ wideOps, EmitOk ⟨op.val, wideShape op.val⟩ :
   · exact emit_recvMarker (.inr (.inl rfl))
   · exact emit_recvMarker (.inr (.inr (.inl rfl)))
   · exact emit_recvMarker (.inr (.inr (.inr rfl)))
+  · exact emit_float (.inl rfl)
+  · exact emit_float (.inr (.inl rfl))
+  · exact emit_float (.inr (.inr (.inl rfl)))
+  · exact emit_float (.inr (.inr (.inr (.inl rfl))))
+  · exact emit_float (.inr (.inr (.inr (.inr (.inl rfl)))))
+  · exact emit_float (.inr (.inr (.inr (.inr (.inr (.inl rfl))))))
+  · exact emit_float (.inr (.inr (.inr (.inr (.inr (.inr rfl))))))
   · exact emit_try (.inl rfl)
   · exact emit_try (.inr rfl)
   · rw [show (106#u16 : U16).val = 106 by simp]; exact emit_tryCase

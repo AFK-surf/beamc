@@ -35,7 +35,8 @@ def NarrowPrim : ssa.PrimOp → Prop
 
 /-- Instruction rows kept by the narrow certified build, allowing exception edges. -/
 def NarrowEmit (direct made : ssa.FuncId → Nat → Prop) : ssa.SsaInstr → Prop
-  | .ConstSmall _ _ | .ConstAtom _ _ | .ConstNil _ | .ConstLiteral _ _ | .Line _ | .RedsCheck _
+  | .ConstSmall _ _ | .ConstAtom _ _ | .ConstNil _ | .ConstLiteral _ _ | .ConstFloatBits _ _
+  | .Line _ | .RedsCheck _
   | .HeapCheck _ | .ConsHead _ _ | .ConsTail _ _ | .MakeCons _ _ _ | .MakeTuple _ _ _
   | .TupleGet _ _ _ => True
   | .Prim _ op _ _ => NarrowPrim op
