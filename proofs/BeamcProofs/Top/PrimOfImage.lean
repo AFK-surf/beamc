@@ -482,10 +482,27 @@ theorem code_verify {po : BeamcCore.Opt.ssa.PrimOp} {v bs : alloc.vec.Vec Std.U8
     repeat' first
       | (simp only [Result.ok.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, _⟩ := h; first
           | rfl
-          | (simp [codeOf, ssa.PRIM_GET_EXCEPTION, ssa.PRIM_CATCH_VALUE,
-              ssa.PRIM_OP_CORE_ONLY] <;> done))
+          | (simp [codeOf, encode.PRIM_GET_EXCEPTION, encode.PRIM_CATCH_VALUE,
+              encode.PRIM_OP_CORE_ONLY] <;> done))
       | split at h
       | (obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h)
+
+private theorem prim_opcode_codeOf {po : BeamcCore.Opt.ssa.PrimOp} {c : Std.U32}
+    (h : BeamcCore.CertCheck.ssa.prim_opcode po = ok c) : c.val = codeOf po := by
+  unfold BeamcCore.CertCheck.ssa.prim_opcode at h
+  cases po with
+  | FloatArith fo =>
+    cases fo <;> simp only [Result.ok.injEq] at h <;> subst h <;>
+      first
+      | rfl
+      | (simp [codeOf, BeamcCore.CertCheck.ssa.PRIM_OP_CORE_ONLY] <;> done)
+  | _ =>
+    simp only [Result.ok.injEq] at h
+    subst h
+    first
+    | rfl
+    | (simp [codeOf, BeamcCore.CertCheck.ssa.PRIM_GET_EXCEPTION,
+        BeamcCore.CertCheck.ssa.PRIM_CATCH_VALUE, BeamcCore.CertCheck.ssa.PRIM_OP_CORE_ONLY] <;> done)
 
 set_option maxHeartbeats 1600000 in
 /-- `codeOf` is the encoder's code, in the checker's extraction. -/
@@ -498,8 +515,9 @@ theorem code_cert {po : BeamcCore.Opt.ssa.PrimOp} {v bs : alloc.vec.Vec Std.U8} 
     repeat' first
       | (simp only [Result.ok.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, _⟩ := h; first
           | rfl
-          | (simp [codeOf, BeamcCore.CertCheck.ssa.PRIM_GET_EXCEPTION, BeamcCore.CertCheck.ssa.PRIM_CATCH_VALUE,
-              BeamcCore.CertCheck.ssa.PRIM_OP_CORE_ONLY] <;> done))
+          | exact prim_opcode_codeOf ‹_›
+          | (simp [codeOf, BeamcCore.CertCheck.ssa.PRIM_GET_EXCEPTION,
+              BeamcCore.CertCheck.ssa.PRIM_CATCH_VALUE, BeamcCore.CertCheck.ssa.PRIM_OP_CORE_ONLY] <;> done))
       | split at h
       | (obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h)
 
