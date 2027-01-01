@@ -465,7 +465,7 @@ theorem absorb_of {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : Usize
   rcases ha with ⟨h, -⟩ | h | h
   · exact ⟨d, h⟩
   · exact absurd h.1.1 nD
-  · exact absurd h.1.1 nD
+  · rcases h.1 with h1 | h1 <;> exact absurd h1.1 nD
 
 /-- **Just after a producer call is a boundary**: the run came to its op, no cold stub's and no resolver's, over
 absorbed ops from the boundary `k`. -/

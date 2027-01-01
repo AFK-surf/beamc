@@ -80,17 +80,27 @@ theorem branch_first {c : Call mf sigs atoms} {cond : beamc_core.mach.Cond} {l :
   | some sb => exact absurd (.inr (.inr (.inr ⟨cond, l, sb, hop, ho⟩))) nl
   | none =>
     rcases BeamcProofs.CertCheck.JccSteps.call_shape c hop with
-      ⟨-, -, -, hx⟩ | ⟨-, l', ks, ⟨_, _, ⟨k1, -⟩, -⟩, ⟨-, -, _, _, _, rfl⟩ | ⟨_, h2, -⟩⟩
-    · obtain ⟨ks, k1, rfl | ⟨_, _, _, rfl⟩⟩ := hx ho <;>
-        (rw [k1, List.getElem?_append_right lo', BeamcProofs.CertCheck.JccSteps.kinds_length] at hkj
-         have := (List.getElem?_eq_some_iff.mp hkj).1
-         simp at this <;> omega)
+      ⟨-, -, -, hx⟩ | ⟨-, l', ks, ⟨_, _, ⟨k1, -⟩, -⟩, ⟨-, -, _, _, _, rfl | rfl⟩ | ⟨_, h2, -⟩⟩
+    · obtain ⟨ks, k1, rfl | ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, -, -, rfl⟩⟩ := hx ho
+      · rw [k1, List.getElem?_append_right lo', BeamcProofs.CertCheck.JccSteps.kinds_length] at hkj
+        have := (List.getElem?_eq_some_iff.mp hkj).1; simp at this
+      · rw [k1, List.getElem?_append_right lo', BeamcProofs.CertCheck.JccSteps.kinds_length] at hkj
+        have := (List.getElem?_eq_some_iff.mp hkj).1; simp at this; omega
+      · rw [k1, List.getElem?_append_right lo', BeamcProofs.CertCheck.JccSteps.kinds_length] at hkj
+        have := (List.getElem?_eq_some_iff.mp hkj).1; simp at this; omega
     · rw [k1, List.getElem?_append_right lo', BeamcProofs.CertCheck.JccSteps.kinds_length] at hkj
       generalize hn : j - c.pB.steps.val.length = n at hkj
       match n with
       | 0 => omega
       | 1 => simp at hkj
       | n + 2 => simp at hkj
+    · rw [k1, List.getElem?_append_right lo', BeamcProofs.CertCheck.JccSteps.kinds_length] at hkj
+      generalize hn : j - c.pB.steps.val.length = n at hkj
+      match n with
+      | 0 => omega
+      | 1 => simp at hkj
+      | 2 => simp at hkj
+      | n + 3 => simp at hkj
     · rw [ho] at h2
       cases Result.ok_injective h2
 
@@ -277,11 +287,8 @@ theorem noBranch_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi
     · obtain ⟨⟨-, h2, -⟩, -⟩ := tl
       rw [hop] at h2
       rcases h2 with ⟨_, _, -, h2⟩ | ⟨_, h2⟩ | ⟨_, h2⟩ <;> cases h2
-    · obtain ⟨⟨-, -, b2, h2, hk2⟩, -⟩ := ed
-      rw [hb'] at h2
-      cases h2
-      rw [hkb] at hk2
-      cases hk2
+    · rcases ed.1 with ⟨-, -, b2, h2, hk2⟩ | ⟨-, -, -, b2, -, h2, hk2, -⟩ <;>
+        (rw [hb'] at h2; cases h2; rw [hkb] at hk2; cases hk2)
 
 /-- **`ArmTaken` at an empty step** (`StepHop`'s `OnArm` there). `pre`: the walk's arena extends the producer's. -/
 theorem armTaken_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB : R.B = B P R.T.st)
