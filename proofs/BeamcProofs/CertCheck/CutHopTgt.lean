@@ -236,17 +236,16 @@ theorem tgtPc_stay {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : Std.
     (ne : ∀ c, W.C ci y.2.2.1.step.val = some c → ¬ EdgeStep W c y.2.2.1.step.val)
     (ne' : ∀ c, W.C ci y.2.2.1.step.val = some c →
       (HandlerClobStep W c y.2.2.1.step.val → y'.2.2.1.step.val = y.2.2.1.step.val + 1) ∧
-      (¬ HandlerClobStep W c y.2.2.1.step.val → ¬ EdgeStep W c y'.2.2.1.step.val)) :
+      (¬ HandlerClobStep W c y.2.2.1.step.val → ¬ EdgeStep W c y'.2.2.1.step.val) ∧
+      (W.C ci 0 = some c → ¬ HandlerClobStep W c y.2.2.1.step.val)) :
     TgtPc X W pin ci σt y' := by
   obtain ⟨hf, hs, c, d, hops, hinv, hc, ha, hctx, hsp, hen, hun⟩ := ht
   -- a tail resolver's steps are each one machine hop: no empty step stays in its call
   have tl : TailAt W c σt d y → TailAt W c σt d y' := fun h => absurd h.1 (nt c hc)
   refine ⟨hf, hs, c, d, hops, hinv, sel c hc, ?_, hctx, hsp, hen, hun.imp_right (Or.imp_right tl)⟩
   rcases ha with h | h | ed
-  · refine .inl ⟨h.1, fun ht => absurd ht (nt c hc), h.2.2.imp_right fun h0 => ⟨h0.1, (ne' c hc).2 fun hCl => ?_⟩⟩
-    have hz := hinv.at_zero h0.1
-    have hj := hCl.2.2.1
-    omega
+  · exact .inl ⟨h.1, fun ht => absurd ht (nt c hc), h.2.2.imp_right fun h0 =>
+      ⟨h0.1, (ne' c hc).2.1 ((ne' c hc).2.2 h0.1)⟩⟩
   · exact .inr (.inl (tl h))
   · rcases ed.1 with hE | hCl
     · exact absurd hE (ne c hc)
@@ -359,7 +358,8 @@ def TgtSel (X : CutCtx World) (W : SegCalls) {mabi : BeamcProofs.Sim.MachEv.Abi}
       ∀ c, W.C ci y.2.2.1.step.val = some c →
         ¬ TailRes W c ∧ ¬ EdgeStep W c y.2.2.1.step.val ∧
         (HandlerClobStep W c y.2.2.1.step.val → y'.2.2.1.step.val = y.2.2.1.step.val + 1) ∧
-        (¬ HandlerClobStep W c y.2.2.1.step.val → ¬ EdgeStep W c y'.2.2.1.step.val)) ∧
+        (¬ HandlerClobStep W c y.2.2.1.step.val → ¬ EdgeStep W c y'.2.2.1.step.val) ∧
+        (W.C ci 0 = some c → ¬ HandlerClobStep W c y.2.2.1.step.val)) ∧
     (k.2 = E k.1 → (MoveSel W ci y y' ∧ CallLand X W pin ci y y' (T.st k.1) (T.st k'.1)) ∨
       ((∃ c, W.C ci y.2.2.1.step.val = some c ∧ TailRes W c) ∧
         TailLand X W pin ci y y' (T.st k.1) (T.st k'.1)))

@@ -481,7 +481,8 @@ theorem tgtSel_empty {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0
     exact hc'
   · exact ⟨lead_notTail lc, by rw [hn]; exact lead_notEdge lc,
       fun hCl => absurd hCl (ncl _ ch cl h1 hc),
-      fun _ => by rw [hn1]; exact ne⟩
+      fun _ => by rw [hn1]; exact ne,
+      fun _ hCl => absurd hCl (ncl _ ch cl h1 hc)⟩
 
 end Run
 
