@@ -253,6 +253,7 @@ structure Landed (R : WRun P mabi) (g : Nat) (k k' : Nat × Nat) : Prop where
   frames : (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length
   prop : ¬ Raising P R.T.st k'.1
   window : ¬ InWindow P R.T.st k'.1
+  handler : ¬ InHandler P R.T.st k'.1
 
 /-- No op the target unwinds through calls the runtime. -/
 theorem propOp_notCall {arch : MachEv.Arch} {prog : MachEv.Prog} {g : Nat} {ops : List beamc_core.mach.MachOp}
@@ -281,7 +282,8 @@ theorem landed_next (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz :
     (hcal : P.tbl.calleeAt P.prog g cl.pos.val = some cal) (nres : ¬ CutWhole.ResolverCallee cal)
     (next : (P.tbl.row cal).resumes = .next)
     (nb : ∀ i, k'.1 = i + 1 → R.T.st i = movePc (R.T.st k.1) cl.pos.val → ¬ BifRaised P R.T.st i)
-    (nr : ∀ sp, cl.op ≠ .CallRt .Raise sp) (nf : ¬ AtFail P (R.T.st k'.1)) :
+    (nr : ∀ sp, cl.op ≠ .CallRt .Raise sp) (nf : ¬ AtFail P (R.T.st k'.1))
+    (nhnd : ¬ InHandler P R.T.st k'.1) :
     Landed R g k k' := by
   have hf : (R.T.st k.1).func = g := A.pos.1.trans (Sh g hg).2.2.2.2.2
   obtain ⟨i, hki, rfl, -, hin, hsi, out, nst, -⟩ :=
@@ -313,7 +315,7 @@ theorem landed_next (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz :
     rw [hopi] at h
     rcases ops with ⟨_, _, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩ <;> (rw [e] at h; cases h)
   refine ⟨?_, hfn.trans hfi, ?_, raising_land ?_ ncmp
-    (fun sp h => nr sp (Option.some.inj (hopi.symm.trans h))) nf, ?_⟩
+    (fun sp h => nr sp (Option.some.inj (hopi.symm.trans h))) nf, ?_, nhnd⟩
   · rintro ⟨i0, sb, hi0, hat, nobk⟩
     have hi0 : i0 < i + 1 := hi0
     rcases Nat.lt_or_ge i0 i with h | h
@@ -408,7 +410,7 @@ structure PrimSite (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi) (s : 
   prop : ∃ ops pcs, PropAfter P s ops pcs ∧ Loads ops pcs 0 ∧
     ∃ r imm, ops[s.m.pc + 1]? = some (.CmpRI r imm) ∧ imm.bv.signExtend 64 = 0
   site : RetSite P s.func (s.m.pc + 1)
-  nh : ¬ ∃ q : Usize, s.m.pc + 2 = q.val + 2 ∧
+  nh : ¬ ∃ q : Usize, (s.m.pc + 2 = q.val + 2 ∨ s.m.pc + 2 = q.val + 6) ∧
     BeamcCore.CertCheck.mach_verify.segprod.resolver_handler_call_at (P.W s.func).p0 (P.W s.func).mf q = ok true
   raised : CutUnwindEntry.RowRaises P mabi (P.tbl.row (.rt .Prim)) σ1 s
 
@@ -797,7 +799,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
     (EmptyWire.plain_next fn hRB hC hU hE h0 hz hW thunk abs (EmptyMoved.hnd_of hW (τ := EmptyWire.trajOf R)) (EmptyMoved.htr_of hW h0 hz (τ := EmptyWire.trajOf R)) hg T (CL g hg) no
       (fun ci h => CS.fwd ci.val h) stubB trav ep hI pre hop hp hx
       (fun _ => onArm_barrier F hp hx hsrc fun ci hs => (T.inv ci hs).cap) fun _ =>
-      ⟨br he, land.stub, land.func, land.frames, land.prop, land.window, stubOp, fun ci cl d y h ok _ fl => by
+      ⟨br he, land.stub, land.func, land.frames, land.prop, land.window, land.handler, stubOp, fun ci cl d y h ok _ fl => by
         obtain ⟨k, e⟩ := k
         obtain ⟨k', e'⟩ := k'
         rcases hop with ⟨h, -⟩ | ⟨-, -, hlt, -, nB, hlen, -⟩
