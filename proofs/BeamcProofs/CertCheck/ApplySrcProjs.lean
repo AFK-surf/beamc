@@ -1488,14 +1488,12 @@ private theorem termWord_back_of_ne {s s4 : MState} {w1 b : U32} {k : I64} {wd :
         rw [h1, h2] at h
         cases sl1 with | mk l1 p1 b1 =>
         cases sl2 with | mk l2 p2 b2 =>
-        have hv : p1.val = p2.val := h
-        have hl : l1 = l2 := by
-          have := congrArg List.length hv
-          rw [p1.property, p2.property] at this
-          exact this
+        cases p1 with | mk xs1 hx1 =>
+        cases p2 with | mk xs2 hx2 =>
+        have hv : xs1 = xs2 := h
+        subst hv
+        have hl : l1 = l2 := hx1.symm.trans hx2
         subst hl
-        have hp : p1 = p2 := Subtype.ext hv
-        subst hp
         rfl
       rw [← hd]; exact hft
     · exact fact_of_snoc_ne h hbw hft
@@ -1509,14 +1507,12 @@ private theorem termWord_back_of_ne {s s4 : MState} {w1 b : U32} {k : I64} {wd :
           rw [h1, h2] at h
           cases sl1 with | mk l1 p1 b1 =>
           cases sl2 with | mk l2 p2 b2 =>
-          have hv : p1.val = p2.val := h
-          have hl : l1 = l2 := by
-            have := congrArg List.length hv
-            rw [p1.property, p2.property] at this
-            exact this
+          cases p1 with | mk xs1 hx1 =>
+          cases p2 with | mk xs2 hx2 =>
+          have hv : xs1 = xs2 := h
+          subst hv
+          have hl : l1 = l2 := hx1.symm.trans hx2
           subst hl
-          have hp : p1 = p2 := Subtype.ext hv
-          subst hp
           rfl
         rw [← hd]; exact hb
       · split at hb
