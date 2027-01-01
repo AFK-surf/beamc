@@ -485,7 +485,20 @@ theorem apply_src_projs_tts {ar ar1 : Coh.Arena} {st st1 : MState}
           have pre12 : a.nodes.val <+: a4.nodes.val := g1.1.trans (g2.1.trans g3.1)
           have hle := pre12.length_le
           have hv6_eq : v6.val = ws.val ++ [(p.dst, l)] := BeamcProofs.Ssa.push_ok _ _ _ hv6
-          have hv3_sub : ∀ t ∈ v3.val, t ∈ s.terms.val ∨ t = w1 := by
+          have hv3_eq : v3.val = s.terms.val ∨ v3.val = s.terms.val ++ [w1] := by
+          split at hv3
+          · exact .inl (by rw [Result.ok_injective hv3])
+          · exact .inr (BeamcProofs.Ssa.push_ok _ _ _ hv3)
+        have hv4_eq : v4.val = s.tags.val ∨ v4.val = s.tags.val ++ [(w1, p.tag)] := by
+          split at hv4
+          · exact .inl (by rw [Result.ok_injective hv4])
+          · exact .inr (BeamcProofs.Ssa.push_ok _ _ _ hv4)
+        have hv5_eq : v5.val = s.sizes.val ∨ (p.size > 0#i64 ∧ v5.val = s.sizes.val ++ [(w1, p.size)]) := by
+          split at hv5
+          · rename_i hpos
+            exact .inr ⟨hpos, BeamcProofs.Ssa.push_ok _ _ _ hv5⟩
+          · exact .inl (by rw [Result.ok_injective hv5])
+        have hv3_sub : ∀ t ∈ v3.val, t ∈ s.terms.val ∨ t = w1 := by
             intro t ht
             split at hv3
             · rw [es2] at hv3; exact .inl (by rw [← Result.ok_injective hv3] at ht; exact ht)
@@ -1280,6 +1293,191 @@ private theorem termWord_region_step {Zn : Zones} {hv : BeamcProofs.Sim.HeapView
       hox'
     exact BeamcProofs.CertCheck.HeapZoneOf.termWord_region zone hrx' hox4 htw
 
+private theorem contains_of_push_ne {xs ys : alloc.vec.Vec U32} {w1 b : U32}
+    (heq : ys.val = xs.val ++ [w1]) (hbw : b ≠ w1)
+    (h : certcheck_mach.contains (alloc.vec.Vec.deref ys) b = ok true) :
+    certcheck_mach.contains (alloc.vec.Vec.deref xs) b = ok true := by
+  have hm := BeamcProofs.CertCheck.Region.contains_mem h
+  rw [BeamcProofs.Ssa.deref_val, heq] at hm
+  rcases List.mem_append.mp hm with h1 | h2
+  · exact BeamcProofs.CertCheck.Region.contains_of_mem (by rwa [BeamcProofs.Ssa.deref_val])
+  · simp only [List.mem_singleton] at h2; exact absurd h2 hbw
+
+private theorem fact_of_snoc_ne {xs ys : alloc.vec.Vec (U32 × U64)} {w1 b : U32} {tv : U64}
+    (heq : ys.val = xs.val ++ [(w1, tv)]) (hbw : b ≠ w1) {tag : U64}
+    (h : certcheck_mach.fact_of (alloc.vec.Vec.deref ys) b = ok tag) :
+    certcheck_mach.fact_of (alloc.vec.Vec.deref xs) b = ok tag := by
+  unfold certcheck_mach.fact_of certcheck_mach.fact_of_loop at h ⊢
+  suffices ∀ (i : Usize) (out : U64), i.val ≤ xs.val.length →
+      loop (fun (i1, o1) => certcheck_mach.fact_of_loop.body ys.deref b i1 o1) (i, out) = ok tag →
+      loop (fun (i1, o1) => certcheck_mach.fact_of_loop.body xs.deref b i1 o1) (i, out) = ok tag from
+    this 0#usize core.num.U64.MAX (Nat.zero_le _) h
+  intro i out hi hl
+  generalize hk : xs.val.length - i.val = k
+  induction k generalizing i out with
+  | zero =>
+    have hie : i.val = xs.val.length := by omega
+    rw [loop_eq] at hl ⊢
+    unfold certcheck_mach.fact_of_loop.body at hl ⊢
+    have hlt_y : i < Slice.len ys.deref := by
+      show i.val < ys.val.length; rw [heq]; simp; omega
+    have hge_x : ¬ (i < Slice.len xs.deref) := by
+      show ¬ (i.val < xs.val.length); omega
+    simp only [hlt_y, hge_x, ↓reduceIte] at hl ⊢
+    by_cases ho : out = core.num.U64.MAX
+    · simp only [ho, ↓reduceIte] at hl
+      obtain ⟨⟨a, t⟩, hidx, hl⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hl
+      have hget : ys.val[i.val]? = some (a, t) := by
+        obtain ⟨_, hg⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hidx; exact hg
+      rw [heq, hie, List.getElem?_append_right (le_refl _)] at hget
+      simp at hget; obtain ⟨rfl, rfl⟩ := hget
+      have hne : w1 ≠ b := hbw.symm
+      simp only [hne, ↓reduceIte, bind_ok] at hl
+      obtain ⟨i4, hi4, hl⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hl
+      rw [loop_eq] at hl
+      unfold certcheck_mach.fact_of_loop.body at hl
+      have hge_y : ¬ (i4 < Slice.len ys.deref) := by
+        show ¬ (i4.val < ys.val.length)
+        have := usize_add_one hi4; rw [heq]; simp; omega
+      simp only [hge_y, ↓reduceIte] at hl
+      simp only [ho] at hl ⊢
+      exact hl
+    · simp only [ho, ↓reduceIte] at hl; exact hl
+  | succ k ih =>
+    have hlt_x : i < Slice.len xs.deref := by show i.val < xs.val.length; omega
+    have hlt_y : i < Slice.len ys.deref := by show i.val < ys.val.length; rw [heq]; simp; omega
+    rw [loop_eq] at hl ⊢
+    unfold certcheck_mach.fact_of_loop.body at hl ⊢
+    simp only [hlt_x, hlt_y, ↓reduceIte] at hl ⊢
+    by_cases ho : out = core.num.U64.MAX
+    · simp only [ho, ↓reduceIte] at hl ⊢
+      obtain ⟨⟨a, t⟩, hidx, hl⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hl
+      have hget_y : ys.val[i.val]? = some (a, t) := by
+        obtain ⟨_, hg⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hidx; exact hg
+      have hget_x : xs.val[i.val]? = some (a, t) := by
+        rwa [heq, List.getElem?_append_left (by omega)] at hget_y
+      have hidx_x : Slice.index_usize xs.deref i = ok (a, t) := by
+        exact (BeamcProofs.Ssa.sidx_eq_ok xs.deref i (a, t)).mpr ⟨by show i.val < xs.val.length; omega, hget_x⟩
+      rw [hidx_x, bind_ok]
+      obtain ⟨o1, ho1, hl⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hl
+      obtain ⟨i4, hi4, hl⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hl
+      rw [ho1, bind_ok, hi4, bind_ok]
+      exact ih i4 o1 (by have := usize_add_one hi4; omega) (by have := usize_add_one hi4; omega) hl
+    · simp only [ho, ↓reduceIte] at hl ⊢; exact hl
+
+private theorem size_of_obj_snoc_ne {xs ys : alloc.vec.Vec (U32 × I64)} {w1 b : U32} {sv : I64}
+    (heq : ys.val = xs.val ++ [(w1, sv)]) (hbw : b ≠ w1) {sz : I64}
+    (h : certcheck_mach.size_of_obj (alloc.vec.Vec.deref ys) b = ok sz) :
+    certcheck_mach.size_of_obj (alloc.vec.Vec.deref xs) b = ok sz := by
+  unfold certcheck_mach.size_of_obj certcheck_mach.size_of_obj_loop at h ⊢
+  suffices ∀ (i : Usize) (out : I64), i.val ≤ xs.val.length →
+      loop (fun (i1, o1) => certcheck_mach.size_of_obj_loop.body ys.deref b i1 o1) (i, out) = ok sz →
+      loop (fun (i1, o1) => certcheck_mach.size_of_obj_loop.body xs.deref b i1 o1) (i, out) = ok sz from
+    this 0#usize 0#i64 (Nat.zero_le _) h
+  intro i out hi hl
+  generalize hk : xs.val.length - i.val = k
+  induction k generalizing i out with
+  | zero =>
+    have hie : i.val = xs.val.length := by omega
+    rw [loop_eq] at hl ⊢
+    unfold certcheck_mach.size_of_obj_loop.body at hl ⊢
+    have hlt_y : i < Slice.len ys.deref := by show i.val < ys.val.length; rw [heq]; simp; omega
+    have hge_x : ¬ (i < Slice.len xs.deref) := by show ¬ (i.val < xs.val.length); omega
+    simp only [hlt_y, hge_x, ↓reduceIte] at hl ⊢
+    obtain ⟨⟨a, t⟩, hidx, hl⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hl
+    have hget : ys.val[i.val]? = some (a, t) := by
+      obtain ⟨_, hg⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hidx; exact hg
+    rw [heq, hie, List.getElem?_append_right (le_refl _)] at hget
+    simp at hget; obtain ⟨rfl, rfl⟩ := hget
+    have hne : w1 ≠ b := hbw.symm
+    simp only [hne, ↓reduceIte, bind_ok] at hl
+    obtain ⟨i4, hi4, hl⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hl
+    rw [loop_eq] at hl
+    unfold certcheck_mach.size_of_obj_loop.body at hl
+    have hge_y : ¬ (i4 < Slice.len ys.deref) := by
+      show ¬ (i4.val < ys.val.length); have := usize_add_one hi4; rw [heq]; simp; omega
+    simp only [hge_y, ↓reduceIte] at hl
+    exact hl
+  | succ k ih =>
+    have hlt_x : i < Slice.len xs.deref := by show i.val < xs.val.length; omega
+    have hlt_y : i < Slice.len ys.deref := by show i.val < ys.val.length; rw [heq]; simp; omega
+    rw [loop_eq] at hl ⊢
+    unfold certcheck_mach.size_of_obj_loop.body at hl ⊢
+    simp only [hlt_x, hlt_y, ↓reduceIte] at hl ⊢
+    obtain ⟨⟨a, t⟩, hidx, hl⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hl
+    have hget_y : ys.val[i.val]? = some (a, t) := by
+      obtain ⟨_, hg⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hidx; exact hg
+    have hget_x : xs.val[i.val]? = some (a, t) := by
+      rwa [heq, List.getElem?_append_left (by omega)] at hget_y
+    have hidx_x : Slice.index_usize xs.deref i = ok (a, t) := by
+      exact (BeamcProofs.Ssa.sidx_eq_ok xs.deref i (a, t)).mpr ⟨by show i.val < xs.val.length; omega, hget_x⟩
+    rw [hidx_x, bind_ok]
+    obtain ⟨o1, ho1, hl⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hl
+    obtain ⟨i4, hi4, hl⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hl
+    rw [ho1, bind_ok, hi4, bind_ok]
+    exact ih i4 o1 (by have := usize_add_one hi4; omega) (by have := usize_add_one hi4; omega) hl
+
+private theorem termWord_back_of_ne {s s4 : MState} {w1 b : U32} {k : I64} {wd : U8}
+    {tag_v : U64} {sz_v : I64}
+    (hterm_eq : s4.terms.val = s.terms.val ∨ s4.terms.val = s.terms.val ++ [w1])
+    (htags_eq : s4.tags.val = s.tags.val ∨ s4.tags.val = s.tags.val ++ [(w1, tag_v)])
+    (hsizes_eq : s4.sizes.val = s.sizes.val ∨ (sz_v > 0#i64 ∧ s4.sizes.val = s.sizes.val ++ [(w1, sz_v)]))
+    (hbw : b ≠ w1) (htw : TermWord b k wd s4) : TermWord b k wd s := by
+  obtain ⟨hc, hwd, tag, hft, hbc⟩ := htw
+  refine ⟨?_, hwd, tag, ?_, ?_⟩
+  · rcases hterm_eq with h | h
+    · have hm := BeamcProofs.CertCheck.Region.contains_mem hc
+      rw [BeamcProofs.Ssa.deref_val, h] at hm
+      exact BeamcProofs.CertCheck.Region.contains_of_mem (by rwa [BeamcProofs.Ssa.deref_val])
+    · exact contains_of_push_ne h hbw hc
+  · rcases htags_eq with h | h
+    · simpa [BeamcProofs.Ssa.deref_val, h] using hft
+    · exact fact_of_snoc_ne h hbw hft
+  · rcases hbc with hb | hcn
+    · left
+      unfold BeamcProofs.CertCheck.Region.boxedTest at hb ⊢
+      rcases hsizes_eq with h | ⟨_, h⟩
+      · simpa [BeamcProofs.Ssa.deref_val, h] using hb
+      · obtain ⟨sz, hsz, hb'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+        have hsz0 := size_of_obj_snoc_ne h hbw hsz
+        rw [hsz0] at hb'; exact hb'
+    · exact .inr hcn
+
+private theorem termWord_region_step_gen {Zn : Zones} {hv : BeamcProofs.Sim.HeapView}
+    {s s4 : MState} {w1 : U32} {p : certcheck_mach.path_check.SrcProj}
+    {ρ : Nat → BitVec 64} {x : BeamcProofs.Spec.FullVal}
+    (htags_eq : s4.tags.val = s.tags.val ∨ s4.tags.val = s.tags.val ++ [(w1, p.tag)])
+    (hsizes_eq : s4.sizes.val = s.sizes.val ∨ (p.size > 0#i64 ∧ s4.sizes.val = s.sizes.val ++ [(w1, p.size)]))
+    (hterm_eq : s4.terms.val = s.terms.val ∨ s4.terms.val = s.terms.val ++ [w1])
+    (hw1_tag : ptag x = p.tag.val)
+    (hw1_sz : p.size > 0#i64 → ∃ es, x = .tuple es ∧ p.size.val ≤ es.length + 1)
+    (hw1_obj : ObjFacts s w1 x)
+    (hreg0 : ∀ b k wd, 0 < wd.val → TermWord b k wd s →
+      (ρ b.val + k.bv).toNat + wd.val ≤ 2 ^ 64 ∧ Zn.heap (ρ b.val + k.bv).toNat wd.val)
+    {b : U32} {k : I64} {wd : U8} (hw : 0 < wd.val) (htw : TermWord b k wd s4)
+    (hnew : ∀ (q : U32) (hq : q = w1), ObjFacts s4 q x → TermWord q k wd s4 →
+      (ρ q.val + k.bv).toNat + wd.val ≤ 2 ^ 64 ∧ Zn.heap (ρ q.val + k.bv).toNat wd.val) :
+    (ρ b.val + k.bv).toNat + wd.val ≤ 2 ^ 64 ∧ Zn.heap (ρ b.val + k.bv).toNat wd.val := by
+  by_cases hbw : b = w1
+  · subst hbw
+    have htags_sub : ∀ e ∈ s4.tags.val, e ∈ s.tags.val ∨ e = (b, p.tag) := fun e he => by
+      rcases htags_eq with h | h
+      · exact .inl (h ▸ he)
+      · rw [h] at he; simpa [List.mem_append] using he
+    have hsizes_sub : ∀ e ∈ s4.sizes.val, e ∈ s.sizes.val ∨ (p.size > 0#i64 ∧ e = (b, p.size)) := fun e he => by
+      rcases hsizes_eq with h | ⟨hpos, h⟩
+      · exact .inl (h ▸ he)
+      · rw [h] at he
+        rcases List.mem_append.mp he with h1 | h2
+        · exact .inl h1
+        · exact .inr ⟨hpos, by simpa using h2⟩
+    have ho4 : ObjFacts s4 b x := objFacts_mono
+      (fun e he => (htags_sub e he).imp_right fun h => by rw [h]; intro _; exact hw1_tag.symm)
+      (fun e he => (hsizes_sub e he).imp_right fun ⟨hpos, h⟩ => by rw [h]; intro _; exact hw1_sz hpos)
+      hw1_obj
+    exact hnew b rfl ho4 htw
+  · exact hreg0 b k wd hw (termWord_back_of_ne hterm_eq htags_eq hsizes_eq hbw htw)
+
 private theorem contains_false_not_mem {xs : Slice U32} {x : U32}
     (h : certcheck_mach.contains xs x = ok false) : x ∉ xs.val := by
   unfold certcheck_mach.contains certcheck_mach.contains_loop at h
@@ -1324,7 +1522,7 @@ set_option maxHeartbeats 1200000 in
 /-- **Pin-extending `CohAtP` preservation for `apply_src_projs` at the start of a path**
 (`st.tags = []`, `st.sizes = []`, `ps.src_proj_words = []`), supporting step-indexed SSA
 redefinitions via `valOfStep` and `killed` (Bug #5+#6). -/
-theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
+theorem cohAtP_apply_src_projs_barrier {P : WEnv → Prop} (hP : FrameStable P)
     {Zn : Zones} {R : Reads} {hv : BeamcProofs.Sim.HeapView}
     {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Openings}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
@@ -1336,8 +1534,8 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
     (hc : CohAtP P Zn R hv cm ma vn npin lits (ar, st))
     (fa1 : BeamcProofs.CertCheck.Walk.Facts ar1)
     (nf0 : NodeFacts ar st vn)
-    (hTags0 : ∀ e ∈ st.tags.val, ((wArena ar)[e.1.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true)
-    (hSizes0 : ∀ e ∈ st.sizes.val, ((wArena ar)[e.1.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true)
+    (hTags0 : ∀ e ∈ st.tags.val, ∀ a', ar.nodes.val[e.1.val]? ≠ some (.Load a' st.epoch))
+    (hSizes0 : ∀ e ∈ st.sizes.val, ∀ a', ar.nodes.val[e.1.val]? ≠ some (.Load a' st.epoch))
     (hpw0 : ps.src_proj_words.val = [])
     (zone : ∀ a x, hv.stable a = some x → a + 8 ≤ 2 ^ 64 ∧ Zn.heap a 8)
     (hMem : ∀ M a x, ma st.epoch.val = some M → hv.stable a = some x → M.read64 a = BitVec.ofNat 64 x.toNat)
@@ -1346,7 +1544,6 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
       vn w.val = some (.Term, x) → valOfStep 0 v.val = some x)
     (hTermTy : ∀ t ∈ st.terms.val, ((wArena ar)[t.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true →
       ∀ ty x, vn t.val = some (ty, x) → ty = .Term)
-    (hTerms0 : ∀ t ∈ st.terms.val, ((wArena ar)[t.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true)
     (hLen : (ps.src_projs.val.filter (fun p => p.at == at_)).length = rows.length)
     (hPw : rows.Pairwise (· < ·))
     (hStep : ∀ (idx : Nat) (h1 : idx < rows.length) p,
@@ -1397,11 +1594,9 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
           vn w.val = some (.Term, x) → valOfStep 0 v.val = some x) →
         (∀ t ∈ s.terms.val, ((wArena a)[t.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true →
           ∀ ty x, vn t.val = some (ty, x) → ty = .Term) →
-        (∀ b0 ∈ s.terms.val, ((wArena a)[b0.val]?.any BeamcProofs.SsaSym.W.isValueNode) = false →
-          ∃ q ∈ ws.val, q.2 = b0) →
-        (∀ e ∈ s.tags.val, ((wArena a)[e.1.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true ∨
+        (∀ e ∈ s.tags.val, (∀ a', a.nodes.val[e.1.val]? ≠ some (.Load a' st.epoch)) ∨
           ∃ q ∈ ws.val, q.2 = e.1) →
-        (∀ e ∈ s.sizes.val, ((wArena a)[e.1.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true ∨
+        (∀ e ∈ s.sizes.val, (∀ a', a.nodes.val[e.1.val]? ≠ some (.Load a' st.epoch)) ∨
           ∃ q ∈ ws.val, q.2 = e.1) →
         (∀ q ∈ ws.val,
           BeamcProofs.CertCheck.CutWalk.WordNode a q.2.val ∧ ∃ w x, npinC q.2.val = some w ∧
@@ -1430,7 +1625,6 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
       hl rfl (fun _ _ hw => hw)
       ba0 bm0 rb0 lb0 hco0 opq0 cov0 lt0 lrl0 vw0 ci0 ecm0 ema0 evn0 pn0 hPE0
       nf0 hVal hTermTy
-      (fun b0 hb0 hnv => by rw [hTerms0 b0 hb0] at hnv; cases hnv)
       (fun e he => .inl (hTags0 e he))
       (fun e he => .inl (hSizes0 e he))
       (fun q hq => by rw [hpw0] at hq; cases hq)
@@ -1461,7 +1655,61 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
       exact ⟨h1, w, x, h3, h4, h5⟩⟩
   | succ m' ih =>
     intro j a s ws kl idx cur npinC EC ρC φC hm hle hidx hcur_le hcur_gt hstep hep hmono
-      baC bmC rbC lbC hcoC opqC covC ltC lrlC vwC ciC ecmC emaC evnC pnC hPEC nfC hValC hTermTyC hTermsWs hTagsWs hSizesWs hwsC hws_nn hws_val hklC
+      baC bmC rbC lbC hcoC opqC covC ltC lrlC vwC ciC ecmC emaC evnC pnC hPEC nfC hValC hTermTyC hTagsWs hSizesWs hwsC hws_nn hws_val hklC
+
+/-- Backwards-compatible wrapper for `cohAtP_apply_src_projs_barrier` when all existing
+`st.terms`/`st.tags`/`st.sizes` entries are `Val` nodes (segment start). -/
+theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
+    {Zn : Zones} {R : Reads} {hv : BeamcProofs.Sim.HeapView}
+    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Openings}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
+    {npin : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits}
+    {ar ar1 : Coh.Arena} {st st1 : MState} {ps ps1 : certcheck_mach.path_check.P} {at_ : U32}
+    {valOfStep : Nat → Nat → Option BeamcProofs.Spec.FullVal}
+    {rows : List Nat}
+    (h : certcheck_mach.path_check.apply_src_projs ar st ps at_ = ok (ar1, st1, ps1))
+    (hc : CohAtP P Zn R hv cm ma vn npin lits (ar, st))
+    (fa1 : BeamcProofs.CertCheck.Walk.Facts ar1)
+    (nf0 : NodeFacts ar st vn)
+    (hTags0 : ∀ e ∈ st.tags.val, ((wArena ar)[e.1.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true)
+    (hSizes0 : ∀ e ∈ st.sizes.val, ((wArena ar)[e.1.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true)
+    (hpw0 : ps.src_proj_words.val = [])
+    (zone : ∀ a x, hv.stable a = some x → a + 8 ≤ 2 ^ 64 ∧ Zn.heap a 8)
+    (hMem : ∀ M a x, ma st.epoch.val = some M → hv.stable a = some x → M.read64 a = BitVec.ofNat 64 x.toNat)
+    (hHasMem : ∃ M, ma st.epoch.val = some M)
+    (hVal : ∀ w v x, w ∈ st.terms.val → ar.nodes.val[w.val]? = some (.Val v) →
+      vn w.val = some (.Term, x) → valOfStep 0 v.val = some x)
+    (hTermTy : ∀ t ∈ st.terms.val, ((wArena ar)[t.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true →
+      ∀ ty x, vn t.val = some (ty, x) → ty = .Term)
+    (_hTerms0 : ∀ t ∈ st.terms.val, ((wArena ar)[t.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true)
+    (hLen : (ps.src_projs.val.filter (fun p => p.at == at_)).length = rows.length)
+    (hPw : rows.Pairwise (· < ·))
+    (hStep : ∀ (idx : Nat) (h1 : idx < rows.length) p,
+      (ps.src_projs.val.filter (fun p => p.at == at_))[idx]? = some p →
+      ∀ x, valOfStep rows[idx] p.obj.val = some x →
+        ∃ y, ProjShape p x y ∧ valOfStep (rows[idx] + 1) p.dst.val = some y)
+    (hFrame : ∀ (idx : Nat) (h1 : idx < rows.length) p,
+      (ps.src_projs.val.filter (fun p => p.at == at_))[idx]? = some p →
+      ∀ (v : Nat), v ≠ p.dst.val → valOfStep (rows[idx] + 1) v = valOfStep rows[idx] v)
+    (hGap : ∀ k1 k2, k1 ≤ k2 → (∀ r ∈ rows, ¬ (k1 ≤ r ∧ r < k2)) →
+      ∀ v, valOfStep k2 v = valOfStep k1 v) :
+    ∃ npin' : Nat → Option (BitVec 64),
+      (∀ i w, npin i = some w → npin' i = some w) ∧
+      CohAtP P Zn R hv cm ma vn npin' lits (ar1, st1) ∧
+      NodeFacts ar1 st1 vn ∧
+      (∀ (t : U32) (p : U32 × U32), p ∈ ps1.src_proj_words.val → p.2 = t →
+        BeamcProofs.CertCheck.CutWalk.WordNode ar1 t.val ∧ ∃ w x, npin' t.val = some w ∧
+          BeamcProofs.Sim.LaneRepr hv .Term w x ∧ ObjFacts st1 t x) :=
+  cohAtP_apply_src_projs_barrier hP h hc fa1 nf0
+    (fun e he a' ha' => by
+      have hv0 := hTags0 e he
+      have hw := BeamcProofs.CertCheck.Rebuild.w_plain ha' (by simp [decodeLeaf])
+      simp [wArena, ha', hw, BeamcProofs.SsaSym.W.isValueNode, ofExtracted] at hv0)
+    (fun e he a' ha' => by
+      have hv0 := hSizes0 e he
+      have hw := BeamcProofs.CertCheck.Rebuild.w_plain ha' (by simp [decodeLeaf])
+      simp [wArena, ha', hw, BeamcProofs.SsaSym.W.isValueNode, ofExtracted] at hv0)
+    hpw0 zone hMem hHasMem hVal hTermTy hLen hPw hStep hFrame hGap
     unfold certcheck_mach.path_check.apply_src_projs_loop at hstep
     rw [loop.eq_1] at hstep
     obtain ⟨cf, hbody, hstep⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hstep
@@ -1584,6 +1832,19 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
         have hnnv14 : NoNewVal (wArena a) (wArena a4') :=
           (noNewVal_step (noNewVal_imm himm) (noNewVal_step (noNewVal_add hadd) (noNewVal_intern hint rfl))).2
         have hv6_eq : v6.val = ws.val ++ [(p.dst, l)] := BeamcProofs.Ssa.push_ok _ _ _ hv6
+        have hv3_eq : v3.val = s.terms.val ∨ v3.val = s.terms.val ++ [w1] := by
+          split at hv3
+          · exact .inl (by rw [Result.ok_injective hv3])
+          · exact .inr (BeamcProofs.Ssa.push_ok _ _ _ hv3)
+        have hv4_eq : v4.val = s.tags.val ∨ v4.val = s.tags.val ++ [(w1, p.tag)] := by
+          split at hv4
+          · exact .inl (by rw [Result.ok_injective hv4])
+          · exact .inr (BeamcProofs.Ssa.push_ok _ _ _ hv4)
+        have hv5_eq : v5.val = s.sizes.val ∨ (p.size > 0#i64 ∧ v5.val = s.sizes.val ++ [(w1, p.size)]) := by
+          split at hv5
+          · rename_i hpos
+            exact .inr ⟨hpos, BeamcProofs.Ssa.push_ok _ _ _ hv5⟩
+          · exact .inl (by rw [Result.ok_injective hv5])
         have hv3_sub : ∀ t ∈ v3.val, t ∈ s.terms.val ∨ t = w1 := by
           intro t ht
           split at hv3
@@ -1805,26 +2066,14 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
         have hreg_new : ∀ b' k' wd', 0 < wd'.val →
             TermWord b' k' wd' { s with terms := v3, tags := v4, sizes := v5 } →
             (ρ1 b'.val + k'.bv).toNat + wd'.val ≤ 2 ^ 64 ∧ Zn.heap (ρ1 b'.val + k'.bv).toNat wd'.val := by
-          intro b' k' wd' _ htw
-          have hrep_term : ∀ b0 ∈ s.terms.val, ∃ x', BeamcProofs.Sim.FullRepr hv (ρ1 b0.val) x' ∧ ObjFacts s b0 x' := by
-            intro b0 hb0
-            rw [ρold b0.val (rbC.2.1 b0 hb0)]
-            have hcov0 := covC b0.val (.inl (.inr (.inr (.inr (.inr ⟨b0, hb0, rfl⟩)))))
-            by_cases hvn0 : ((wArena a)[b0.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true
-            · have hlive0 : EC.live b0.val :=
-                hcov0 a ⟨List.prefix_refl _, fun h => h⟩ ha_of ha_sm ha_wf b0.val .refl hvn0
-              obtain ⟨ty, x', hvnx, hlr⟩ := hcoC.pv.value b0.val hlive0 hvn0
-              have hvn_eq0 : vn b0.val = some (ty, x') := by rw [← evnC]; exact hvnx
-              have hty : ty = .Term := hTermTyC b0 hb0 hvn0 ty x' hvn_eq0
-              subst hty
-              exact ⟨x', BeamcProofs.Sim.FullRepr.mono vwC hlr, nfC.val b0 x' hvn0 hvn_eq0⟩
-            · obtain ⟨q0, hq0, hq0eq⟩ := hTermsWs b0 hb0 (Bool.eq_false_iff.mpr hvn0)
-              obtain ⟨-, w0, x0, hpin0, hlr0, hobj0, -⟩ := hwsC q0 hq0
-              subst hq0eq
-              obtain ⟨-, hρ0⟩ := pnC q0.2.val w0 hpin0
-              exact ⟨x0, hρ0 ▸ hlr0, hobj0⟩
-          exact termWord_region_step zone hv4_sub hv5_sub hptag hpsz hx_obj
-            hrep_term hv3_sub htw
+          intro b' k' wd' hw_pos htw
+          exact termWord_region_step_gen hv4_eq hv5_eq hv3_eq hptag hpsz hx_obj
+            (fun b0 k0 wd0 hw0 htw0 => by
+              have hmem0 := BeamcProofs.CertCheck.Region.contains_mem htw0.1
+              rw [BeamcProofs.Ssa.deref_val] at hmem0
+              rw [ρold b0.val (rbC.2.1 b0 hmem0)]
+              exact hcoC.region.term b0 k0 wd0 hw0 htw0)
+            hw_pos htw
             (fun q hq ho4 htwq => BeamcProofs.CertCheck.HeapZoneOf.termWord_region zone
               (hq ▸ ρold w1.val hw1_lt ▸ hx_rep) ho4 htwq)
         have hco1 : Coh Zn R a4' { s with terms := v3, tags := v4, sizes := v5 } E1 ρ1 φ1 :=
@@ -1968,21 +2217,18 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
                     · have := BeamcProofs.CertCheck.Rebuild.w_plain hn (by simp [decodeLeaf])
                       simp [this, BeamcProofs.SsaSym.W.isValueNode, ofExtracted]
                   rw [hval_f] at hv_a; cases hv_a)
-          (fun b0 hb0 hnv4 => by
-            rcases hv3_sub b0 hb0 with h0 | hbw1
-            · have hlt0 := rbC.2.1 b0 h0
-              have hnv_a : ((wArena a)[b0.val]?.any BeamcProofs.SsaSym.W.isValueNode) = false := by
-                have hl0 : b0.val < (wArena a).length := by simpa [wArena] using hlt0
-                rwa [BeamcProofs.CertCheck.AddSound.prefix_getElem? (BeamcProofs.CertCheck.Coh.wArena_prefix pre14)
-                  (List.getElem?_eq_getElem hl0), ← List.getElem?_eq_getElem hl0] at hnv4
-              obtain ⟨q0, hq0, hq0e⟩ := hTermsWs b0 h0 hnv_a
-              exact ⟨q0, by rw [hv6_eq]; exact List.mem_append_left _ hq0, hq0e⟩
-            · subst hbw1
-              have hnv_a : ((wArena a)[b0.val]?.any BeamcProofs.SsaSym.W.isValueNode) = false := by
-                have hl0 : b0.val < (wArena a).length := by simpa [wArena] using hw1_lt
-                rwa [BeamcProofs.CertCheck.AddSound.prefix_getElem? (BeamcProofs.CertCheck.Coh.wArena_prefix pre14)
-                  (List.getElem?_eq_getElem hl0), ← List.getElem?_eq_getElem hl0] at hnv4
-              split at hw1
+          (fun e he => by
+            rcases hv4_sub e he with h0 | rfl
+            · rcases hTagsWs e h0 with hnl | ⟨q0, hq0, hq0e⟩
+              · exact .inl (fun a' ha' => by
+                  have hlt0 := nfC.tagsIn e h0
+                  cases hg : a.nodes.val[e.1.val]? with
+                  | none => rw [List.getElem?_eq_none_iff] at hg; omega
+                  | some n0 =>
+                    have := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre14 hg
+                    rw [ha'] at this; cases this; exact hnl a' hg)
+              · exact .inr ⟨q0, by rw [hv6_eq]; exact List.mem_append_left _ hq0, hq0e⟩
+            · split at hw1
               · exact absurd (Prod.mk.inj (Result.ok_injective hw1)).2.symm hne
               · peel_bind hw1 as w with hpwl
                 split at hw1
@@ -1992,69 +2238,43 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
                   subst hweq
                   have htv := term_val_lookup_mem (terms := s.terms.deref) htvl hne
                   rw [BeamcProofs.Ssa.deref_val] at htv
-                  have := BeamcProofs.CertCheck.Rebuild.w_plain htv.2 (by simp [decodeLeaf])
-                  simp [this, BeamcProofs.SsaSym.W.isValueNode, ofExtracted] at hnv_a
+                  exact .inl (fun a' ha' => by
+                    have := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre14 htv.2
+                    rw [ha'] at this; cases this)
                 · rename_i hwn
                   have hpv := proj_word_lookup_mem (ws := ws.deref) hpwl hwn
                   rw [BeamcProofs.Ssa.deref_val] at hpv
                   have ew := (Prod.mk.inj (Result.ok_injective hw1)).2
-                  exact ⟨(p.obj, w), by rw [hv6_eq]; exact List.mem_append_left _ hpv, ew⟩)
-          (fun e he => by
-            rcases hv4_sub e he with h0 | rfl
-            · rcases hTagsWs e h0 with hv0 | ⟨q0, hq0, hq0e⟩
-              · have hl0 : e.1.val < (wArena a).length := by simpa [wArena] using nfC.tagsIn e h0
-                exact .inl (by rwa [BeamcProofs.CertCheck.AddSound.prefix_getElem? (BeamcProofs.CertCheck.Coh.wArena_prefix pre14)
-                  (List.getElem?_eq_getElem hl0), ← List.getElem?_eq_getElem hl0])
-              · exact .inr ⟨q0, by rw [hv6_eq]; exact List.mem_append_left _ hq0, hq0e⟩
-            · by_cases hvw1 : ((wArena a)[w1.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true
-              · have hl0 : w1.val < (wArena a).length := by simpa [wArena] using hw1_lt
-                exact .inl (by rwa [BeamcProofs.CertCheck.AddSound.prefix_getElem? (BeamcProofs.CertCheck.Coh.wArena_prefix pre14)
-                  (List.getElem?_eq_getElem hl0), ← List.getElem?_eq_getElem hl0])
-              · split at hw1
-                · exact absurd (Prod.mk.inj (Result.ok_injective hw1)).2.symm hne
-                · peel_bind hw1 as w with hpwl
-                  split at hw1
-                  · peel_bind hw1 as w2 with htvl
-                    have e2 := Result.ok_injective hw1
-                    simp only [Prod.mk.injEq] at e2; obtain ⟨_, hweq⟩ := e2
-                    subst hweq
-                    have htv := term_val_lookup_mem (terms := s.terms.deref) htvl hne
-                    rw [BeamcProofs.Ssa.deref_val] at htv
-                    have := BeamcProofs.CertCheck.Rebuild.w_plain htv.2 (by simp [decodeLeaf])
-                    exact absurd (by simp [this, BeamcProofs.SsaSym.W.isValueNode, ofExtracted]) hvw1
-                  · rename_i hwn
-                    have hpv := proj_word_lookup_mem (ws := ws.deref) hpwl hwn
-                    rw [BeamcProofs.Ssa.deref_val] at hpv
-                    have ew := (Prod.mk.inj (Result.ok_injective hw1)).2
-                    exact .inr ⟨(p.obj, w), by rw [hv6_eq]; exact List.mem_append_left _ hpv, ew⟩)
+                  exact .inr ⟨(p.obj, w), by rw [hv6_eq]; exact List.mem_append_left _ hpv, ew⟩)
           (fun e he => by
             rcases hv5_sub e he with h0 | ⟨_, rfl⟩
-            · rcases hSizesWs e h0 with hv0 | ⟨q0, hq0, hq0e⟩
-              · have hl0 : e.1.val < (wArena a).length := by simpa [wArena] using nfC.sizesIn e h0
-                exact .inl (by rwa [BeamcProofs.CertCheck.AddSound.prefix_getElem? (BeamcProofs.CertCheck.Coh.wArena_prefix pre14)
-                  (List.getElem?_eq_getElem hl0), ← List.getElem?_eq_getElem hl0])
+            · rcases hSizesWs e h0 with hnl | ⟨q0, hq0, hq0e⟩
+              · exact .inl (fun a' ha' => by
+                  have hlt0 := nfC.sizesIn e h0
+                  cases hg : a.nodes.val[e.1.val]? with
+                  | none => rw [List.getElem?_eq_none_iff] at hg; omega
+                  | some n0 =>
+                    have := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre14 hg
+                    rw [ha'] at this; cases this; exact hnl a' hg)
               · exact .inr ⟨q0, by rw [hv6_eq]; exact List.mem_append_left _ hq0, hq0e⟩
-            · by_cases hvw1 : ((wArena a)[w1.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true
-              · have hl0 : w1.val < (wArena a).length := by simpa [wArena] using hw1_lt
-                exact .inl (by rwa [BeamcProofs.CertCheck.AddSound.prefix_getElem? (BeamcProofs.CertCheck.Coh.wArena_prefix pre14)
-                  (List.getElem?_eq_getElem hl0), ← List.getElem?_eq_getElem hl0])
-              · split at hw1
-                · exact absurd (Prod.mk.inj (Result.ok_injective hw1)).2.symm hne
-                · peel_bind hw1 as w with hpwl
-                  split at hw1
-                  · peel_bind hw1 as w2 with htvl
-                    have e2 := Result.ok_injective hw1
-                    simp only [Prod.mk.injEq] at e2; obtain ⟨_, hweq⟩ := e2
-                    subst hweq
-                    have htv := term_val_lookup_mem (terms := s.terms.deref) htvl hne
-                    rw [BeamcProofs.Ssa.deref_val] at htv
-                    have := BeamcProofs.CertCheck.Rebuild.w_plain htv.2 (by simp [decodeLeaf])
-                    exact absurd (by simp [this, BeamcProofs.SsaSym.W.isValueNode, ofExtracted]) hvw1
-                  · rename_i hwn
-                    have hpv := proj_word_lookup_mem (ws := ws.deref) hpwl hwn
-                    rw [BeamcProofs.Ssa.deref_val] at hpv
-                    have ew := (Prod.mk.inj (Result.ok_injective hw1)).2
-                    exact .inr ⟨(p.obj, w), by rw [hv6_eq]; exact List.mem_append_left _ hpv, ew⟩)
+            · split at hw1
+              · exact absurd (Prod.mk.inj (Result.ok_injective hw1)).2.symm hne
+              · peel_bind hw1 as w with hpwl
+                split at hw1
+                · peel_bind hw1 as w2 with htvl
+                  have e2 := Result.ok_injective hw1
+                  simp only [Prod.mk.injEq] at e2; obtain ⟨_, hweq⟩ := e2
+                  subst hweq
+                  have htv := term_val_lookup_mem (terms := s.terms.deref) htvl hne
+                  rw [BeamcProofs.Ssa.deref_val] at htv
+                  exact .inl (fun a' ha' => by
+                    have := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre14 htv.2
+                    rw [ha'] at this; cases this)
+                · rename_i hwn
+                  have hpv := proj_word_lookup_mem (ws := ws.deref) hpwl hwn
+                  rw [BeamcProofs.Ssa.deref_val] at hpv
+                  have ew := (Prod.mk.inj (Result.ok_injective hw1)).2
+                  exact .inr ⟨(p.obj, w), by rw [hv6_eq]; exact List.mem_append_left _ hpv, ew⟩)
           (fun q hq => by
             rw [hv6_eq] at hq
             rcases List.mem_append.mp hq with h0 | h1
@@ -2092,13 +2312,15 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
               refine ⟨.inr ⟨ad, st.epoch, hl_node⟩, BitVec.ofNat 64 w_elem.toNat, y, hpin_l, hy_rep, ?_, hrl_l⟩
               exact ⟨fun e he hEq => by
                   rcases hv4_sub e he with h0 | rfl
-                  · rcases hTagsWs e h0 with hv0 | ⟨q0, hq0, hq0e⟩
-                    · have hl0 : e.1.val < (wArena a).length := by simpa [wArena] using nfC.tagsIn e h0
-                      have hv0' : ((wArena a4')[e.1.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true := by
-                        rwa [BeamcProofs.CertCheck.AddSound.prefix_getElem? (BeamcProofs.CertCheck.Coh.wArena_prefix pre14)
-                          (List.getElem?_eq_getElem hl0), ← List.getElem?_eq_getElem hl0]
-                      rw [hEq] at hv0'
-                      rw [hl_nv] at hv0'; cases hv0'
+                  · rcases hTagsWs e h0 with hnl | ⟨q0, hq0, hq0e⟩
+                    · have hlt0 := nfC.tagsIn e h0
+                      have hg : a.nodes.val[e.1.val]? ≠ some (.Load ad st.epoch) := hnl ad
+                      have hpre : a4'.nodes.val[e.1.val]? = a.nodes.val[e.1.val]? := by
+                        cases hga : a.nodes.val[e.1.val]? with
+                        | none => rw [List.getElem?_eq_none_iff] at hga; omega
+                        | some n0 => exact BeamcProofs.CertCheck.AddSound.prefix_getElem? pre14 hga
+                      rw [hEq, hl_node] at hpre
+                      exact absurd hpre.symm hg
                     · obtain ⟨-, w0, y0, hpin0, hlr0, hobj0, -⟩ := hwsC q0 hq0
                       have hρw0 : ρ1 l.val = w0 := by
                         rw [hq0e, hEq] at hpin0
@@ -2113,13 +2335,15 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
                     exact hptag,
                 fun e he hEq => by
                   rcases hv5_sub e he with h0 | ⟨hpos, rfl⟩
-                  · rcases hSizesWs e h0 with hv0 | ⟨q0, hq0, hq0e⟩
-                    · have hl0 : e.1.val < (wArena a).length := by simpa [wArena] using nfC.sizesIn e h0
-                      have hv0' : ((wArena a4')[e.1.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true := by
-                        rwa [BeamcProofs.CertCheck.AddSound.prefix_getElem? (BeamcProofs.CertCheck.Coh.wArena_prefix pre14)
-                          (List.getElem?_eq_getElem hl0), ← List.getElem?_eq_getElem hl0]
-                      rw [hEq] at hv0'
-                      rw [hl_nv] at hv0'; cases hv0'
+                  · rcases hSizesWs e h0 with hnl | ⟨q0, hq0, hq0e⟩
+                    · have hlt0 := nfC.sizesIn e h0
+                      have hg : a.nodes.val[e.1.val]? ≠ some (.Load ad st.epoch) := hnl ad
+                      have hpre : a4'.nodes.val[e.1.val]? = a.nodes.val[e.1.val]? := by
+                        cases hga : a.nodes.val[e.1.val]? with
+                        | none => rw [List.getElem?_eq_none_iff] at hga; omega
+                        | some n0 => exact BeamcProofs.CertCheck.AddSound.prefix_getElem? pre14 hga
+                      rw [hEq, hl_node] at hpre
+                      exact absurd hpre.symm hg
                     · obtain ⟨-, w0, y0, hpin0, hlr0, hobj0, -⟩ := hwsC q0 hq0
                       have hρw0 : ρ1 l.val = w0 := by
                         rw [hq0e, hEq] at hpin0
@@ -2187,7 +2411,7 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
         have hkl2_eq : kl2.val = kl.val ++ [p.dst] := BeamcProofs.Ssa.push_ok _ _ _ hkl2
         refine ih j1 a s ws kl2 (idx + 1) (rows[idx] + 1) npinC EC ρC φC
           (by omega) (by omega) hidx1_eq hcur_le_next hcur_gt_next hstep hep hmono
-          baC bmC rbC lbC hcoC opqC covC ltC lrlC vwC ciC ecmC emaC evnC pnC hPEC nfC hValC hTermTyC hTermsWs hTagsWs hSizesWs hwsC hws_nn
+          baC bmC rbC lbC hcoC opqC covC ltC lrlC vwC ciC ecmC emaC evnC pnC hPEC nfC hValC hTermTyC hTagsWs hSizesWs hwsC hws_nn
           (fun wi hwi hnk hlast w0 x0 hpin0 hlr0 => by
             rw [hkl2_eq] at hnk
             have hnk_old : ws.val[wi].1 ∉ kl.val := fun hm => hnk (List.mem_append_left _ hm)
@@ -2209,6 +2433,60 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
       have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, rfl, rfl, rfl⟩ := e3
       exact ih j1 a s ws kl idx cur npinC EC ρC φC
         (by omega) (by omega) hidx1_eq hcur_le hcur_gt hstep hep hmono
-        baC bmC rbC lbC hcoC opqC covC ltC lrlC vwC ciC ecmC emaC evnC pnC hPEC nfC hValC hTermTyC hTermsWs hTagsWs hSizesWs hwsC hws_nn hws_val hklC
+        baC bmC rbC lbC hcoC opqC covC ltC lrlC vwC ciC ecmC emaC evnC pnC hPEC nfC hValC hTermTyC hTagsWs hSizesWs hwsC hws_nn hws_val hklC
+
+/-- Backwards-compatible wrapper for `cohAtP_apply_src_projs_barrier` when all existing
+`st.terms`/`st.tags`/`st.sizes` entries are `Val` nodes (segment start). -/
+theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
+    {Zn : Zones} {R : Reads} {hv : BeamcProofs.Sim.HeapView}
+    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Openings}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
+    {npin : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits}
+    {ar ar1 : Coh.Arena} {st st1 : MState} {ps ps1 : certcheck_mach.path_check.P} {at_ : U32}
+    {valOfStep : Nat → Nat → Option BeamcProofs.Spec.FullVal}
+    {rows : List Nat}
+    (h : certcheck_mach.path_check.apply_src_projs ar st ps at_ = ok (ar1, st1, ps1))
+    (hc : CohAtP P Zn R hv cm ma vn npin lits (ar, st))
+    (fa1 : BeamcProofs.CertCheck.Walk.Facts ar1)
+    (nf0 : NodeFacts ar st vn)
+    (hTags0 : ∀ e ∈ st.tags.val, ((wArena ar)[e.1.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true)
+    (hSizes0 : ∀ e ∈ st.sizes.val, ((wArena ar)[e.1.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true)
+    (hpw0 : ps.src_proj_words.val = [])
+    (zone : ∀ a x, hv.stable a = some x → a + 8 ≤ 2 ^ 64 ∧ Zn.heap a 8)
+    (hMem : ∀ M a x, ma st.epoch.val = some M → hv.stable a = some x → M.read64 a = BitVec.ofNat 64 x.toNat)
+    (hHasMem : ∃ M, ma st.epoch.val = some M)
+    (hVal : ∀ w v x, w ∈ st.terms.val → ar.nodes.val[w.val]? = some (.Val v) →
+      vn w.val = some (.Term, x) → valOfStep 0 v.val = some x)
+    (hTermTy : ∀ t ∈ st.terms.val, ((wArena ar)[t.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true →
+      ∀ ty x, vn t.val = some (ty, x) → ty = .Term)
+    (_hTerms0 : ∀ t ∈ st.terms.val, ((wArena ar)[t.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true)
+    (hLen : (ps.src_projs.val.filter (fun p => p.at == at_)).length = rows.length)
+    (hPw : rows.Pairwise (· < ·))
+    (hStep : ∀ (idx : Nat) (h1 : idx < rows.length) p,
+      (ps.src_projs.val.filter (fun p => p.at == at_))[idx]? = some p →
+      ∀ x, valOfStep rows[idx] p.obj.val = some x →
+        ∃ y, ProjShape p x y ∧ valOfStep (rows[idx] + 1) p.dst.val = some y)
+    (hFrame : ∀ (idx : Nat) (h1 : idx < rows.length) p,
+      (ps.src_projs.val.filter (fun p => p.at == at_))[idx]? = some p →
+      ∀ (v : Nat), v ≠ p.dst.val → valOfStep (rows[idx] + 1) v = valOfStep rows[idx] v)
+    (hGap : ∀ k1 k2, k1 ≤ k2 → (∀ r ∈ rows, ¬ (k1 ≤ r ∧ r < k2)) →
+      ∀ v, valOfStep k2 v = valOfStep k1 v) :
+    ∃ npin' : Nat → Option (BitVec 64),
+      (∀ i w, npin i = some w → npin' i = some w) ∧
+      CohAtP P Zn R hv cm ma vn npin' lits (ar1, st1) ∧
+      NodeFacts ar1 st1 vn ∧
+      (∀ (t : U32) (p : U32 × U32), p ∈ ps1.src_proj_words.val → p.2 = t →
+        BeamcProofs.CertCheck.CutWalk.WordNode ar1 t.val ∧ ∃ w x, npin' t.val = some w ∧
+          BeamcProofs.Sim.LaneRepr hv .Term w x ∧ ObjFacts st1 t x) :=
+  cohAtP_apply_src_projs_barrier hP h hc fa1 nf0
+    (fun e he a' ha' => by
+      have hv0 := hTags0 e he
+      have hw := BeamcProofs.CertCheck.Rebuild.w_plain ha' (by simp [decodeLeaf])
+      simp [wArena, ha', hw, BeamcProofs.SsaSym.W.isValueNode, ofExtracted] at hv0)
+    (fun e he a' ha' => by
+      have hv0 := hSizes0 e he
+      have hw := BeamcProofs.CertCheck.Rebuild.w_plain ha' (by simp [decodeLeaf])
+      simp [wArena, ha', hw, BeamcProofs.SsaSym.W.isValueNode, ofExtracted] at hv0)
+    hpw0 zone hMem hHasMem hVal hTermTy hLen hPw hStep hFrame hGap
 
 end BeamcProofs.CertCheck.ApplySrcProjs
