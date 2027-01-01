@@ -114,7 +114,7 @@ theorem call_held (R0 : Reads) (gcG : GcGrows) {pi ci : Std.Usize} {ar0 : BeamcC
   intro r hr q hq
   have noB : arB.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gB2 fa2.2.2.1
   have smB : arB.nodes.val.length ≤ 4294967295 := gB2.1.length_le.trans fa2.2.2.2.1
-  exact held_of_onlyRet R0 run (onlyR stp run.1) noB ba1 (gF.1.length_le.trans smB) new hret r hr q hq
+  exact held_of_onlyRet R0 run (onlyR stp run.1) noB ba1 (gF.1.length_le.trans smB) new hret r hr q (by simpa [RegHolds, hst2A] using hq)
 
 section
 variable {b k : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock}
