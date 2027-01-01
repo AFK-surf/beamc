@@ -8249,26 +8249,27 @@ mod path_check {
         let mut cur_bi: usize = 0;
         let mut ss: u32 = 0;
         while ss < n {
+            let mut opened_here = false;
             let mut pi = 0;
             while pi < px.pairs.len() {
                 if px.pairs[pi].1 == ss {
                     at = px.pairs[pi].0;
                     open = true;
+                    opened_here = true;
                     al = Vec::new();
                 }
                 pi += 1;
             }
             match src_row_at(f, pc, ss) {
                 None => {
-                    // Block terminator: close open facts so projections stay within a single
-                    // basic block segment (never crossing loop back-edges where a later block
-                    // can redefine a value that was live-in at the segment start).
                     open = false;
                     al = Vec::new();
                     cur_bi += 1;
                 }
                 Some((b, k, left)) => {
-                    if left {
+                    if opened_here {
+                        // This row IS the barrier that opened the window; collect starting at ss + 1.
+                    } else if left {
                         open = false;
                         al = Vec::new();
                     } else {
@@ -8341,7 +8342,7 @@ mod path_check {
                     if !tag_list_has(&st.tags, w) {
                         st.tags.push((w, p.tag));
                     }
-                    if p.size > 0 {
+                    if p.size > 0 && size_of_obj(&st.sizes, w) < p.size {
                         st.sizes.push((w, p.size));
                     }
                     let k = ar.imm(p.off as u64);
@@ -8402,6 +8403,8 @@ mod path_check {
                 let terms = barrier_terms(ar, &ps.bar_res, step, &res, &ps.term_res);
                 if finish_barrier(ar, seg, st, step, &res, &terms, cur) {
                     record_ctx_slots(st, op, &imm, &terms);
+                    ps.src_proj_words = Vec::new();
+                    apply_src_projs(ar, st, ps, step);
                     ps.lits_ep.push((epoch, ps.lits.v.clone()));
                     // No word is carried over a barrier: one that does not collect may still build objects
                     // (`B_ADD`, `B_SUB`), which the closed epoch's memory does not have.
