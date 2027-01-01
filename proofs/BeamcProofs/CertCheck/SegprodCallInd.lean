@@ -284,7 +284,92 @@ theorem jcc_kr {T : Prop} {pos0 : Usize} {p p' : mach_verify.segprod.Prod} {mf :
       simp only [uncurry_eq] at h3
       have h := h3
       clear h3
-      kr_auto
+      split at h
+      · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        have e := ok_snd h; subst e; exact Kr.refl _
+      · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        simp only [uncurry_eq] at h
+        obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        simp only [uncurry_eq] at h
+        obtain ⟨⟨_, p2⟩, hp2, h⟩ := (bind_eq_ok _ _ _).mp h
+        simp only [uncurry_eq] at h
+        refine (push_step_kr hp2).trans ?_
+        obtain ⟨cf, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        split at h
+        · obtain ⟨p3, hp3, h⟩ := (bind_eq_ok _ _ _).mp h
+          have e3 : Kr T pos0 p2 p3 := by
+            split at hp3
+            · obtain ⟨_, -, hp3⟩ := (bind_eq_ok _ _ _).mp hp3
+              have e := Result.ok_injective hp3; subst e; exact ⟨rfl, .inl rfl⟩
+            · have e := Result.ok_injective hp3; subst e; exact Kr.refl _
+          refine e3.trans ?_
+          obtain ⟨⟨p4, _⟩, hp4, h⟩ := (bind_eq_ok _ _ _).mp h
+          simp only [uncurry_eq] at h
+          refine (link_kr hp4).trans ?_
+          obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          split at h
+          · obtain ⟨⟨_, p5⟩, hp5, h⟩ := (bind_eq_ok _ _ _).mp h
+            simp only [uncurry_eq] at h
+            refine (push_edge_kr hp5).trans ?_
+            obtain ⟨cf1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            cases cf1 with
+            | Continue val1 =>
+              obtain ⟨⟨p6, hj⟩, hp6, h⟩ := (bind_eq_ok _ _ _).mp h
+              have hp6eq : p6 = p5 := by
+                split at hp6
+                · obtain ⟨_, -, hp6⟩ := (bind_eq_ok _ _ _).mp hp6
+                  obtain ⟨mo, -, hp6⟩ := (bind_eq_ok _ _ _).mp hp6
+                  cases mo <;> first
+                    | (exact (Prod.mk.inj (Result.ok_injective hp6)).1.symm)
+                    | (obtain ⟨_, -, hp6⟩ := (bind_eq_ok _ _ _).mp hp6
+                       exact (Prod.mk.inj (Result.ok_injective hp6)).1.symm)
+                · exact (Prod.mk.inj (Result.ok_injective hp6)).1.symm
+              subst p6
+              simp only [uncurry_apply_pair] at h
+              split at h
+              · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨⟨_, p7⟩, hp7, h⟩ := (bind_eq_ok _ _ _).mp h
+                refine (push_step_kr hp7).trans ?_
+                obtain ⟨cf2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                split at h
+                · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                  obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                  obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                  have ep := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
+                  subst ep; exact ⟨rfl, .inl rfl⟩
+                · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                  have ep := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
+                  subst ep; exact Kr.refl _
+              · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                have ep := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
+                subst ep; exact ⟨rfl, .inl rfl⟩
+            | Break _ =>
+              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              have ep := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
+              subst ep; exact Kr.refl _
+          · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            have ep := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
+            subst ep; exact Kr.refl _
+        · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          have ep := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
+          subst ep; exact Kr.refl _
   | some stub =>
     simp only at h1
     have h := h1
