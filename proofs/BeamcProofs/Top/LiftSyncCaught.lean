@@ -1,4 +1,5 @@
 import BeamcProofs.Top.LiftCleanEntry
+import BeamcProofs.Top.LiftTypedStep
 import BeamcProofs.Refine.SyncCommutes
 import BeamcProofs.Sim.BeamToSsa.LiftProjectStep
 import BeamcProofs.Sim.BeamToSsa.LiftTailHop
@@ -198,6 +199,41 @@ theorem caughtInv_of_reachableSync
     · cases same
   | @drain x pending w' _ _ ih =>
     exact (caughtInv_drainState_iff folded x pending w').mpr ih
+
+/-- `drainState` leaves `StateHeld` unchanged (it modifies only `process.world` and `process.mailbox`). -/
+theorem stateHeld_drainState_iff {Held : Point → (Nat → Option FullVal) → Prop}
+    (s : State World) (pending : List (Bool × FullVal)) (w' : World) :
+    LiftHeldRegs.StateHeld Held (drainState s pending w') ↔ LiftHeldRegs.StateHeld Held s :=
+  ⟨fun h => ⟨⟨h.handlers, h.stack⟩, h.regs, h.caught⟩,
+   fun h => ⟨⟨h.handlers, h.stack⟩, h.regs, h.caught⟩⟩
+
+/-- **`StateHeld` is preserved across all `ReachableSync` states**, extending `LiftTypedStep.typed_reachable`
+with explicit silent `SyncStep` (`drainState`) transitions. -/
+theorem typed_reachable_sync
+    {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
+    (fits : LiftTypedStep.Fits real) (marked : LiftTypedStep.MarkedReturns runtime real)
+    {entry s : State World} (clean : CleanEntry entry) (tabled : TabledEntry real.folded entry)
+    (hr : ReachableSync runtime commutes drainPrefix
+      (resumeStep (LiftGuard.sourceStep runtime real.folded)) entry s) :
+    LiftHeldRegs.StateHeld (LiftTypedStep.Held real) s := by
+  have go : CaughtInv real.folded s ∧ LiftHeldRegs.StateHeld (LiftTypedStep.Held real) s := by
+    induction hr with
+    | refl => exact ⟨clean.caughtInv real.folded, LiftTypedStep.typed_entry fits clean tabled⟩
+    | @step x y tr _ hstep ih =>
+      obtain ⟨inv, held⟩ := ih
+      have kept := LiftCaughtAtHead.step_inv runtime (pushesHeaded_real real) x inv
+      have typed := LiftTypedStep.typed_step fits marked held inv
+      rcases resumeStep_cases hstep with ⟨_, _, same, raw | raw⟩ | ⟨_, _, same, _⟩ | ⟨same, _⟩
+      · cases same; rw [raw] at kept typed; exact ⟨kept, typed⟩
+      · cases same; rw [raw] at kept typed; exact ⟨kept, typed⟩
+      · cases same
+      · cases same
+    | @drain x pending w' _ _ ih =>
+      exact ⟨(caughtInv_drainState_iff real.folded x pending w').mpr ih.1,
+        (stateHeld_drainState_iff x pending w').mpr ih.2⟩
+  exact go.2
 
 end BeamcProofs.Top.LiftSyncCaught
 
