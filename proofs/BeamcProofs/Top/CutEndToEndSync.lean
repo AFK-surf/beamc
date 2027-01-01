@@ -2610,10 +2610,15 @@ theorem fullSsa_execTerm_pure_drain
     s'.process.world = s.process.world := by
   cases term with
   | branch target =>
-    simp only [FullSsa.execTerm, FullSsa.jump, FullMachine.State.charge, FullMachine.State.withRegs,
-      drainState, TracedStep.next.injEq] at hnext ⊢
-    obtain ⟨rfl, rfl⟩ := hnext
-    exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+    simp only [FullSsa.execTerm, FullMachine.jump, FullMachine.State.charge,
+      FullMachine.State.atPc, drainState] at hnext ⊢
+    by_cases hle : target ≤ s.frame.point.pc
+    · simp only [hle, ↓reduceIte, TracedStep.next.injEq] at hnext ⊢
+      obtain ⟨rfl, rfl⟩ := hnext
+      exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+    · simp only [hle, ↓reduceIte, TracedStep.next.injEq] at hnext ⊢
+      obtain ⟨rfl, rfl⟩ := hnext
+      exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
   | condBr c yes no =>
     simp only [FullSsa.execTerm] at hnext ⊢
     cases hc : c.read s.frame.regs with
@@ -2621,25 +2626,40 @@ theorem fullSsa_execTerm_pure_drain
     | some v =>
       cases v <;> simp only [hc, reduceCtorEq] at hnext ⊢
       rename_i b
-      cases b <;>
-        simp only [FullSsa.execEdge, FullSsa.jump, FullMachine.State.charge,
-          FullMachine.State.withRegs, drainState] at hnext ⊢ <;>
-        cases hargs : (if _ then yes else no).arguments.mapM _ with
-        | none => simp [hargs] at hnext
+      have hedge : ∀ (e : FullSsa.Edge),
+          FullSsa.execEdge runtime s e = .next ev s' →
+          FullSsa.execEdge runtime (drainState s pending w') e =
+            .next ev (drainState s' pending w') ∧
+          s'.process.pid = s.process.pid ∧
+          s'.process.world = s.process.world := by
+        intro e he
+        simp only [FullSsa.execEdge] at he ⊢
+        cases hargs : e.arguments.mapM (fun (_, op) => op.read s.frame.regs) with
+        | none => simp [hargs] at he
         | some args =>
-          simp only [hargs, TracedStep.next.injEq] at hnext ⊢
-          obtain ⟨rfl, rfl⟩ := hnext
-          exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+          simp only [hargs, FullMachine.jump, FullMachine.State.charge,
+            FullMachine.State.atPc, FullMachine.State.withRegs, drainState] at he ⊢
+          by_cases hle : e.target ≤ s.frame.point.pc
+          · simp only [hle, ↓reduceIte, TracedStep.next.injEq] at he ⊢
+            obtain ⟨rfl, rfl⟩ := he
+            exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+          · simp only [hle, ↓reduceIte, TracedStep.next.injEq] at he ⊢
+            obtain ⟨rfl, rfl⟩ := he
+            exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+      cases b
+      · exact hedge no hnext
+      · exact hedge yes hnext
   | callDirect target args mode =>
     simp only [FullSsa.execTerm] at hnext ⊢
     cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
     | none => simp [hargs] at hnext
     | some vals =>
-      simp only [hargs] at hnext ⊢
-      cases mode <;>
-        simp only [FullSsa.callLocal, FullMachine.State.charge, FullMachine.State.withRegs,
-          drainState, TracedStep.next.injEq] at hnext ⊢ <;>
-        obtain ⟨rfl, rfl⟩ := hnext <;> exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+      simp only [hargs, FullMachine.callLocal, FullMachine.State.charge,
+        FullMachine.enterCall, drainState] at hnext ⊢
+      cases mode <;> simp only [TracedStep.prepend, TracedStep.next.injEq] at hnext ⊢ <;>
+        (try obtain ⟨rfl, rfl⟩ := hnext; exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩) <;>
+        (split at hnext <;> simp only [TracedStep.next.injEq] at hnext ⊢ <;>
+          obtain ⟨rfl, rfl⟩ := hnext <;> exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩)
   | reenterLocal target args =>
     simp only [FullSsa.execTerm] at hnext ⊢
     cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
@@ -2654,12 +2674,14 @@ theorem fullSsa_execTerm_pure_drain
     | none => simp [hargs] at hnext
     | some vals =>
       simp only [hargs] at hnext ⊢
-      split at hnext ⊢
-      · cases mode <;>
-          simp only [FullSsa.callLocal, FullMachine.State.charge, FullMachine.State.withRegs,
-            drainState, TracedStep.next.injEq] at hnext ⊢ <;>
-          obtain ⟨rfl, rfl⟩ := hnext <;> exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
-      · simp at hnext
+      by_cases hacc : CallRep.acceptsAll params vals = true
+      · simp only [hacc, ↓reduceIte, FullMachine.callLocal, FullMachine.State.charge,
+          FullMachine.enterCall, drainState] at hnext ⊢
+        cases mode <;> simp only [TracedStep.prepend, TracedStep.next.injEq] at hnext ⊢ <;>
+          (try obtain ⟨rfl, rfl⟩ := hnext; exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩) <;>
+          (split at hnext <;> simp only [TracedStep.next.injEq] at hnext ⊢ <;>
+            obtain ⟨rfl, rfl⟩ := hnext <;> exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩)
+      · simp [hacc] at hnext
   | checkReductions cost =>
     simp only [FullSsa.execTerm, FullMachine.State.charge, FullMachine.State.advance,
       drainState, TracedStep.next.injEq] at hnext ⊢
@@ -2670,31 +2692,39 @@ theorem fullSsa_execTerm_pure_drain
     cases hop : op.read s.frame.regs with
     | none => simp [hop] at hnext
     | some val =>
-      simp only [hop, FullSsa.returnValue] at hnext ⊢
+      simp only [hop, FullMachine.returnValue, FullMachine.returnValues] at hnext ⊢
       cases hs : s.stack with
       | nil => simp [hs] at hnext
       | cons cont rest =>
-        simp only [hs, drainState, TracedStep.next.injEq] at hnext ⊢
-        obtain ⟨rfl, rfl⟩ := hnext
-        exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+        simp only [hs, drainState] at hnext ⊢
+        cases hw : cont.frame.regs.writeMany (cont.workerDsts.getD [cont.dst]) [val] with
+        | none => simp [hw] at hnext
+        | some regs =>
+          simp only [hw, TracedStep.next.injEq] at hnext ⊢
+          obtain ⟨rfl, rfl⟩ := hnext
+          exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
   | retMany ops =>
     simp only [FullSsa.execTerm] at hnext ⊢
     cases hops : ops.mapM (FullSsa.Operand.read s.frame.regs) with
     | none => simp [hops] at hnext
     | some vals =>
-      simp only [hops, FullSsa.returnValues] at hnext ⊢
+      simp only [hops, FullMachine.returnValues] at hnext ⊢
       cases hs : s.stack with
-      | nil => simp [hs] at hnext
+      | nil => cases vals <;> simp [hs] at hnext
       | cons cont rest =>
-        simp only [hs, drainState, TracedStep.next.injEq] at hnext ⊢
-        obtain ⟨rfl, rfl⟩ := hnext
-        exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+        simp only [hs, drainState] at hnext ⊢
+        cases hw : cont.frame.regs.writeMany (cont.workerDsts.getD [cont.dst]) vals with
+        | none => simp [hw] at hnext
+        | some regs =>
+          simp only [hw, TracedStep.next.injEq] at hnext ⊢
+          obtain ⟨rfl, rfl⟩ := hnext
+          exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
   | _ => cases hpure
 
 /-- `LiftGuard.sourceStep` on any `.data`, `.raise`, or `.trim` instruction never inspects
 `process.mailbox` or `process.world`, so it commutes identically with `drainState`. -/
 theorem liftGuard_pure_source_drain
-    {runtime : Runtime World} {tables : LiftGuard.SourceTables}
+    {runtime : Runtime World} {tables : FullBeam.Program}
     {code : Nat → Array LiftGuard.SourceInstruction}
     {s s' : FullMachine.State World} {ev : Trace}
     {pending : List (Bool × FullVal)} {w' : World}
