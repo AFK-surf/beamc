@@ -2812,4 +2812,72 @@ theorem liftGuard_pure_source_drain
       exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
     | _ => exact hpure.elim
 
+/-- `LiftGuard.sourceStep` on `.guard` or `.select` never reads or writes `process.mailbox` or
+`process.world`, so it commutes identically with `drainState`. -/
+theorem liftGuard_guard_select_drain
+    {runtime : Runtime World} {tables : FullBeam.Program}
+    {code : Nat → Array LiftGuard.SourceInstruction}
+    {s s' : FullMachine.State World} {ev : Trace}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hgs : match (code s.currentModule)[s.frame.point.pc]? with
+      | some (.guard _) | some (.select _) => True
+      | _ => False)
+    (hnext : LiftGuard.sourceStep runtime (.extended tables code) s = .next ev s') :
+    LiftGuard.sourceStep runtime (.extended tables code) (drainState s pending w') =
+      .next ev (drainState s' pending w') ∧
+    s'.process.pid = s.process.pid ∧
+    s'.process.world = s.process.world := by
+  simp only [LiftGuard.sourceStep] at hnext ⊢
+  cases hf : (code s.currentModule)[s.frame.point.pc]? with
+  | none => rw [hf] at hgs; exact hgs.elim
+  | some ins =>
+    rw [hf] at hgs hnext
+    simp only [show (drainState s pending w').currentModule = s.currentModule from rfl,
+      show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl, hf]
+    cases ins with
+    | guard g =>
+      dsimp only at hnext ⊢
+      unfold LiftGuard.SourceGuard.step at hnext ⊢
+      cases hs : g.subject.read s.frame.regs with
+      | none => simp [hs] at hnext
+      | some val =>
+        simp only [hs, show (drainState s pending w').frame.regs = s.frame.regs from rfl] at hnext ⊢
+        by_cases hdef : g.guard.defined val = true
+        · simp only [hdef, ↓reduceIte] at hnext ⊢
+          by_cases htest : g.guard.test val = true
+          · simp only [htest, ↓reduceIte, FullMachine.State.advance, drainState,
+              TracedStep.next.injEq] at hnext ⊢
+            obtain ⟨rfl, rfl⟩ := hnext
+            exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+          · simp only [htest, Bool.false_eq_true, ↓reduceIte, FullMachine.jump,
+              FullMachine.State.charge, FullMachine.State.atPc, drainState] at hnext ⊢
+            by_cases hle : g.failure ≤ s.frame.point.pc
+            · simp only [hle, ↓reduceIte, TracedStep.next.injEq] at hnext ⊢
+              obtain ⟨rfl, rfl⟩ := hnext
+              exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+            · simp only [hle, ↓reduceIte, TracedStep.next.injEq] at hnext ⊢
+              obtain ⟨rfl, rfl⟩ := hnext
+              exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+        · simp [hdef] at hnext
+    | select sel =>
+      dsimp only at hnext ⊢
+      unfold LiftGuard.SourceSelect.step at hnext ⊢
+      cases ho : sel.operand.read s.frame.regs with
+      | none => simp [ho] at hnext
+      | some val =>
+        cases hc : sel.readCases s.frame.regs with
+        | none => simp [ho, hc] at hnext
+        | some cs =>
+          simp only [ho, hc, show (drainState s pending w').frame.regs = s.frame.regs from rfl,
+            FullMachine.jump, FullMachine.State.charge, FullMachine.State.atPc,
+            drainState] at hnext ⊢
+          by_cases hle : LiftSsaExt.selectDestination sel.kind val cs sel.fallback ≤ s.frame.point.pc
+          · simp only [hle, ↓reduceIte, TracedStep.next.injEq] at hnext ⊢
+            obtain ⟨rfl, rfl⟩ := hnext
+            exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+          · simp only [hle, ↓reduceIte, TracedStep.next.injEq] at hnext ⊢
+            obtain ⟨rfl, rfl⟩ := hnext
+            exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+    | _ => exact hgs.elim
+
 end BeamcProofs.Top.CutEndToEndSync
