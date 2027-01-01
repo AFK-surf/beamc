@@ -1180,7 +1180,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
     have hpwS : psS0.bars.val.Pairwise (fun a b => a.step.val < b.step.val) := by
       obtain ⟨_, _, arET, stET, curET, stpET, eET, psET, runT, hlogT, -, -, -⟩ :=
         BeamcProofs.CertCheck.CutWalk.tgt_rest R0 ht_copy hy hs0
-      obtain ⟨nET, wET⟩ := BeamcProofs.CertCheck.CutWalk.walkRun_append_mstep runT (by
+      obtain ⟨nET, wET⟩ := BeamcProofs.CertCheck.CutWalk.walkRun_append_mstep (x := (y, psT)) runT (by
         obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, hw0⟩ := id ht_copy
         exact hw0)
       obtain ⟨_, _, crun⟩ := ct
@@ -1199,7 +1199,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
       have syZ : SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b' k'.val arz ps :=
         srcSync_row (hpc := hpc) (hpx := hpx) h1 h2
       obtain ⟨-, -, logZ, curZ, -⟩ := src_sync_facts_of hA hs0 syZ hnb0 (fun _ he => absurd he hne_fb)
-      obtain ⟨-, _, resB2, hbarS, -, -⟩ := tgt_bar_pend R0 gcG ht hs0 hpc hsg (S.fwd _ hsg) ct hi hte fa2.2.2.1
+      obtain ⟨_, resB2, hbarS, -, -⟩ := tgt_bar_pend R0 gcG ht hs0 hpc hsg (S.fwd _ hsg) ct hi hte fa2.2.2.1
         (by obtain ⟨_, _, ⟨_, pre2⟩, -, -, -⟩ := barrier_epochs R0 gcG ht hy hs0 hpc hsg hi hte; exact pre2)
       have hpb := (blk_cont hstep).2.2.2.2.2.2.1
       have hbq_eq : ∀ bar_pb, ps.bars.val[ps.next_pair.val]? = some bar_pb →
@@ -1283,7 +1283,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
               -- wait: `hl` is `z'.2.2.2.2 = none` while `hedgR` is `some (.Edge _ _)`!
               exact absurd rfl (by simp))
     · -- `LeftTerm`: `src_row_at = ok none`
-      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, hsp_src, hasp0, hw0⟩ := id ht_copy
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, sp0, _, _, _, _, -, -, -, -, -, -, hsp_src, hasp0, hw0⟩ := id ht_copy
       obtain ⟨-, -, -, ⟨_, hps0⟩⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp0
       have hpsT : psT.src_projs = sp0 := (walkRun_src_projs hw0).trans (congrArg (·.src_projs) hps0)
       have hstep_ne : step ≠ ssa_sym.sym.NONE := bar_step_ne_none hi
@@ -1291,7 +1291,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
       have syZ : SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b' z.2.2.2.1.val z.1 z.2.1 :=
         srcSync_row (hpc := hpc) (hpx := hpx) h1 h2
       obtain ⟨-, -, logZ, curZ, -⟩ := src_sync_facts_of hA hs0 syZ hnb0 (fun _ he => absurd he hne_fb)
-      obtain ⟨-, _, resB2, hbarS, -, -⟩ := tgt_bar_pend R0 gcG ht hs0 hpc hsg (S.fwd _ hsg) ct hi hte fa2.2.2.1
+      obtain ⟨_, resB2, hbarS, -, -⟩ := tgt_bar_pend R0 gcG ht hs0 hpc hsg (S.fwd _ hsg) ct hi hte fa2.2.2.1
         (by obtain ⟨_, _, ⟨_, pre2⟩, -, -, -⟩ := barrier_epochs R0 gcG ht hy hs0 hpc hsg hi hte; exact pre2)
       obtain ⟨_, _, hpb, -⟩ := hterm
       obtain ⟨bar_pb, hb_pb, hq_pb, -⟩ := pair_barrier_pairs hpb
@@ -1320,7 +1320,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
       have syZ : SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b' k'.val arz ps :=
         srcSync_row (hpc := hpc) (hpx := hpx) h1 h2
       obtain ⟨-, -, logZ, curZ, -⟩ := src_sync_facts_of hA hs0 syZ hnb0 (fun _ he => absurd he hne_fb)
-      obtain ⟨-, _, resB2, hbarS, -, -⟩ := tgt_bar_pend R0 gcG ht hs0 hpc hsg (S.fwd _ hsg) ct hi hte fa2.2.2.1
+      obtain ⟨_, resB2, hbarS, -, -⟩ := tgt_bar_pend R0 gcG ht hs0 hpc hsg (S.fwd _ hsg) ct hi hte fa2.2.2.1
         (by obtain ⟨_, _, ⟨_, pre2⟩, -, -, -⟩ := barrier_epochs R0 gcG ht hy hs0 hpc hsg hi hte; exact pre2)
       have hpb := (blk_cont hstep).2.2.2.2.2.2.1
       have hbq_eq : ∀ bar_pb, ps.bars.val[ps.next_pair.val]? = some bar_pb →
