@@ -104,10 +104,15 @@ theorem macroStepsCut_of {τ : Traj (edgeW P mabi) s0}
       F.B j → ¬ MachEv.Ends P.arch mabi P.prog P.tbl (τ.st j) output final) :
     MacroStepsCut F.boundaries where
   later := h.later
-  endsIn := fun hl hin hq he hat => h.endsIn hl hin hq he hat
-  noEnds := fun hl hin hq he =>
-    if hBj : F.B _ then noEndsB hl hin hq hBj he
-    else (quiet_or_window_cut h hl hBj hin).elim hq fun hw => h.windowEnds hin hw he
+  endsIn := by
+    intro _ _ _ _ hl hin hq he _ _ _ _ _ hat
+    exact h.endsIn hl hin hq he hat
+  noEnds := by
+    classical
+    intro _ _ _ _ hl hin hq he
+    by_cases hBj : F.B _
+    · exact noEndsB hl hin hq hBj he
+    · exact (quiet_or_window_cut h hl hBj hin).elim hq fun hw => h.windowEnds hin hw he
 
 /-- **`ResettlesCut` from `MacroFactsCut` and `SettlesCut`.** -/
 theorem resettlesCut_of {F : ∀ τ : Traj (edgeW P mabi) s0, FollowedCut P mabi drainPrefix σ0 τ}
@@ -116,6 +121,8 @@ theorem resettlesCut_of {F : ∀ τ : Traj (edgeW P mabi) s0, FollowedCut P mabi
   intro τ k n hl hin hq
   by_cases hBn : (F τ).B n
   · exact ⟨τ, n, hin, hBn, rfl⟩
-  · exact (quiet_or_window_cut (h τ) hl hBn hin).elim (fun q => absurd q hq) (hs τ hin)
+  · exact (quiet_or_window_cut (h τ) hl hBn hin).elim (fun q => absurd q hq) fun hw =>
+      let ⟨τ', k', hin', hB', heq⟩ := hs τ hin hw
+      ⟨τ', k', hin', hB', heq.symm⟩
 
 end BeamcProofs.RouteB.Checker.MacroFactsCut
