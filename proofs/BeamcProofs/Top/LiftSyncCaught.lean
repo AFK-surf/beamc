@@ -414,6 +414,53 @@ theorem joinedCoveredSync_of_entry
       (reachableDrain_of_reachableSync srcR) (resumed_not_stuck_sync safeCut srcR)
       joins blocked run last)
 
+/-- Extend `ReachableSync` along a deterministic `Steps` segment. -/
+theorem reachableSync_extend
+    {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {step : Opt.FullPassSound.StepFn (State World)} {entry a b : State World} {tr : Trace}
+    (ha : ReachableSync runtime commutes drainPrefix step entry a)
+    (hs : Opt.Extracted.ProgramSimulation.Steps step a tr b) :
+    ReachableSync runtime commutes drainPrefix step entry b := by
+  induction hs with
+  | refl => exact ha
+  | next hd _ ih => exact ih (.step ha hd)
+
+/-- Extend `ReachableSync` across a resumed suspension (`step s = .blocked events s'`). -/
+theorem reachableSync_blocked
+    {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {step : Opt.FullPassSound.StepFn (State World)} {entry s s' : State World} {events : Trace}
+    (hs : ReachableSync runtime commutes drainPrefix (resumeStep step) entry s)
+    (hb : step s = .blocked events s') :
+    ReachableSync runtime commutes drainPrefix (resumeStep step) entry s' :=
+  .step hs (by simp [resumeStep, hb])
+
+/-- `PairsSync`: `Sync`-closed analogue of `LiftCoverageRest.Pairs`. -/
+def PairsSync (runtime : Runtime World)
+    (commutes : Nat → Nat → Nat → Prop)
+    (drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop)
+    (lifted : LiftSsaExt.Program) (start booted landed : State World)
+    (joined : State World → State World → Prop) (s t : State World) : Prop :=
+  (joined s t ∧ ReachableSync runtime commutes drainPrefix (resumeStep (LiftSsaExt.step runtime lifted)) landed t) ∨
+    (s = start ∧ t = booted)
+
+/-- `drainState` preserves `StatesAgree` pairs inside `PairsSync` (for any `SyncStep`). -/
+theorem pairsSync_drain_agree
+    {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {core : ssa.SsaProgram} [ProgOf core] {lifted : LiftSsaExt.Program}
+    {start booted landed s t : State World}
+    {waiting : State World → State World → Prop}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (agree : StatesAgree core lifted s t)
+    (tgtR : ReachableSync runtime commutes drainPrefix (resumeStep (LiftSsaExt.step runtime lifted)) landed t)
+    (hsync : SyncStep runtime t.process.pid commutes drainPrefix t.process.world pending w') :
+    PairsSync runtime commutes drainPrefix lifted start booted landed
+      (fun a b => StatesAgree core lifted a b ∨ waiting a b)
+      (drainState s pending w') (drainState t pending w') :=
+  Or.inl ⟨Or.inl (statesAgree_drainState agree), .drain tgtR hsync⟩
+
 end BeamcProofs.Top.LiftSyncCaught
 
 /-!
