@@ -490,16 +490,18 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
               | CallRt rs n =>
                 cases rs with
                 | ApplyMfa =>
-                  exact Result.ok_injective ((BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_at_congr hrest4 hres).symm.trans hb0)
+                  have hr4_sym : BeamcProofs.CertCheck.SegprodTrace.Rest p4 (P.W g).p0 :=
+                    ⟨hrest4.ri.symm, hrest4.labelPos.symm, hrest4.isCut.symm, hrest4.frame.symm⟩
+                  exact Result.ok_injective ((BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_at_congr hr4_sym hres).symm.trans hb0)
                 | _ =>
                   obtain ⟨n0, hn0⟩ := hca
                   rw [hf] at hn0
-                  have hm := BeamcProofs.RouteB.Checker.MacroWindow.op_at (show q + 0#usize = ok q by simp) hmo
+                  have hm := BeamcProofs.RouteB.Checker.MacroWindow.op_at (show i1 + 0#usize = ok i1 by simp) hmo
                   simp at hm; rw [hm] at hn0; cases hn0
               | _ =>
                 obtain ⟨n0, hn0⟩ := hca
                 rw [hf] at hn0
-                have hm := BeamcProofs.RouteB.Checker.MacroWindow.op_at (show q + 0#usize = ok q by simp) hmo
+                have hm := BeamcProofs.RouteB.Checker.MacroWindow.op_at (show i1 + 0#usize = ok i1 by simp) hmo
                 simp at hm; rw [hm] at hn0; cases hn0
             · intro hbt
               subst hbt
