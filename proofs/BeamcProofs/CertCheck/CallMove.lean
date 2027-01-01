@@ -164,38 +164,48 @@ theorem bar_step_ne_none {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
   unfold certcheck_mach.next_event_loop.body at hi
   simp only [↓reduceIte] at hi
   split at hi
-  · ok_inj hi
+  · ok_inj hi; simp at hi
   · rename_i hne
     peel_bind hi as i with hi0
     split at hi
-    · ok_inj hi
+    · ok_inj hi; simp at hi
     · peel_bind hi as i2 with hi2
       peel_bind hi as stp with hstp
       cases hk : stp.kind with
       | Float =>
         rw [hk] at hi; dsimp only at hi
         split at hi
-        · peel_bind hi as _; split at hi <;> (try ok_inj hi)
-          peel_bind hi as _; peel_bind hi as _; split at hi
-          · peel_bind hi as _; split at hi <;> (try ok_inj hi)
-            peel_bind hi as _; split at hi
-            · ok_inj hi
-            · peel_bind hi as _; split at hi <;> (try ok_inj hi)
-          · peel_bind hi as _; split at hi <;> (try ok_inj hi)
-        · peel_bind hi as _; split at hi <;> (try ok_inj hi)
+        · peel_bind hi as _; split at hi
+          · ok_inj hi; simp at hi
+          · peel_bind hi as _; peel_bind hi as _; split at hi
+            · peel_bind hi as _; split at hi
+              · ok_inj hi; simp at hi
+              · peel_bind hi as _; split at hi
+                · ok_inj hi; simp at hi
+                · peel_bind hi as _; split at hi <;> (ok_inj hi; simp at hi)
+            · peel_bind hi as _; split at hi
+              · ok_inj hi; simp at hi
+              · peel_bind hi as _; split at hi <;> (ok_inj hi; simp at hi)
+        · peel_bind hi as ⟨b, _, _⟩; dsimp only at hi; split at hi <;> (ok_inj hi; simp at hi)
       | Branch _ _ _ =>
         rw [hk] at hi; dsimp only at hi
-        peel_bind hi as _; split at hi <;> (try ok_inj hi)
-        peel_bind hi as _; split at hi <;> (try ok_inj hi)
+        peel_bind hi as _; split at hi
+        · ok_inj hi; simp at hi
+        · peel_bind hi as _; split at hi <;> (ok_inj hi; simp at hi)
       | Gc _ _ _ _ =>
         rw [hk] at hi; dsimp only at hi
-        peel_bind hi as ⟨b, _, _⟩; split at hi <;> (try ok_inj hi)
+        peel_bind hi as ⟨b, _, _⟩; dsimp only at hi; split at hi <;> (ok_inj hi; simp at hi)
       | Barrier _ _ _ _ =>
         rw [hk] at hi; dsimp only at hi
-        peel_bind hi as _; split at hi <;> (try ok_inj hi)
+        peel_bind hi as _; split at hi
+        · ok_inj hi; simp at hi
         · ok_inj hi; obtain ⟨-, -, -, hst, -⟩ := hi; subst hst; exact hne
       | End =>
-        rw [hk] at hi; dsimp only at hi; ok_inj hi
+        rw [hk] at hi; ok_inj hi; simp at hi
+      | Stutter _ =>
+        rw [hk] at hi; dsimp only at hi; ok_inj hi; simp at hi
+      | Join _ =>
+        rw [hk] at hi; dsimp only at hi; ok_inj hi; simp at hi
 
 /-- **Discharge `LiftAsp` trivially when `src_projs` emits no projections for `step`**
 (including every raising barrier row with `left = true` or `instr_edge.isSome = true` via
