@@ -441,7 +441,7 @@ theorem lead_first (fn : ∀ g, g < P.nfun → FnFacts P g) {st : Nat → MachEv
                 rcases Nat.lt_or_ge (i + 1) j with hlt1 | hge1
                 · exact no (i + 2) (by omega) (by omega) (b_of_handler h4)
                 · obtain rfl : j = i + 1 := by omega
-                  obtain ⟨-, -, -, -, -, -, -, hop', -⟩ := h4
+                  obtain ⟨_, _, _, _, _, _, _, hop', _⟩ := h4
                   unfold opOf at hop'
                   rcases hop with ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> rw [hop'] at h <;> cases h
               · exact no (i + 1) (by omega) hlt (b_of_produced hprod h1 h2 h3 h4)
