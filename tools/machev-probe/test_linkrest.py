@@ -6,7 +6,7 @@ usage: test_linkrest.py   (needs ld.lld and an assembler for AArch64: $AARCH64_C
 import os, shlex, struct, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from linkrest import Image, Link, map_sections, merged_sections  # noqa: E402
+from linkrest import Image, Link, gaps, map_sections, merged_sections  # noqa: E402
 
 FILL = 520  # words between the two: more than a page of them, and not a whole number of pages
 
@@ -20,6 +20,10 @@ def load(name, apart=False):
 SOURCE = (".globl _start, one\n.section .text._start,\"ax\"\n_start:\n" + load("one") + load("one", True)
           + "".join(f".globl fill{i}\n" + load(f"fill{i}") for i in range(FILL)) + ".globl two\n" + load("two")
           + ".section .text.other,\"ax\"\n.globl other\nother:\n" + load("two", True) + load("one")
+          # .tbss lies over .data.rel.ro: its second where b is, 8 bytes behind a. Behind b, 8 more to two empty ones
+          + "".join(f".section {name},{kind}\n.balign {align}\n" + f".zero {size}\n" * (size > 0) for name, kind, align, size in [
+              (".tdata", '"awT"', 16, 8), (".tbss.a", '"awT",@nobits', 8, 24), (".tbss.b", '"awT",@nobits', 4, 4), (".data.rel.ro.a", '"aw"', 8, 8),
+              (".data.rel.ro.b", '"aw"', 16, 8), (".data.rel.ro.c", '"aw"', 16, 0), (".data.rel.ro.d", '"aw"', 8, 0), (".data.rel.ro.e", '"aw"', 8, 8)])
           + ".data\n.balign 8\none:\ntwo: .quad 1\n" + "".join(f"fill{i}: .quad {i}\n" for i in range(FILL)))
 
 
@@ -42,6 +46,14 @@ def main():
         run("ld.lld", "-pie", "--no-dynamic-linker", "-u", "other", "-Map", "t.map", "-o", "t.exe", "libt.a", "-e", "_start", "-u", "_start")
         image = Image(f"{tmp}/t.exe")
         link = Link(f"{tmp}/libt.a", map_sections(f"{tmp}/t.map", "libt.a"), image, merged_sections(f"{tmp}/t.map"))
+        lines = open(f"{tmp}/t.map").read().splitlines(True)
+        assert gaps(f"{tmp}/t.map", image.elf) == [], gaps(f"{tmp}/t.map", image.elf)
+        over = {line.split()[0] for line in lines if line.endswith((":(.tbss.b)\n", ":(.data.rel.ro.b)\n"))}
+        assert len(over) == 1, over
+        for section, size in ("a", 0x10), ("b", 0x18), ("c", 8):  # the map without one of them: what it took is nobody's
+            open(f"{tmp}/less.map", "w").writelines(line for line in lines if not line.endswith(f":(.data.rel.ro.{section})\n"))
+            bad = gaps(f"{tmp}/less.map", image.elf)
+            assert len(bad) == 1 and bad[0].startswith(f".data.rel.ro: {size:#x} bytes"), (section, bad)
     assert compared(link) == [], link.bad[:5]
     at, = image.names["one"]
     words = sorted(link.places(("at", at), True))

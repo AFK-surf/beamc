@@ -118,18 +118,19 @@ def gaps(path, elf):
     """What the map leaves unsaid of the image's loaded sections: more room between two inputs than the second one's
     alignment takes, or behind the last"""
     out = []
-    lines = sorted((int(m[1], 16), int(m[2], 16), int(m[3])) for m in map(INPUT.match, open(path)) if m)  # an empty one aligns, too
+    # .tbss takes no addresses: its own are those of what follows it. An empty one aligns, too: those of one address stay
+    # in the map's order, the first of them being what moved it there
+    lines = sorted(((int(m[1], 16), int(m[2], 16), int(m[3])) for line in open(path) if ":(.tbss" not in line and (m := INPUT.match(line))),
+                   key=lambda line: line[0])
     for sec in elf.sections:
         if not sec[2] & ALLOC or sec[2] & TLS and sec[1] == NOBITS or not sec[5] or sec[0] == ".relro_padding":
-            continue  # .tbss takes no addresses; the padding is the linker's, to the page's end
+            continue  # the padding is the linker's, to the page's end
         at, end = sec[3], sec[3] + sec[5]
         if sec[0] == ".eh_frame" and elf.content(sec)[-4:] == bytes(4):
             end -= 4  # the zero that ends it
-        for lo, size, align in lines[bisect.bisect_left(lines, (at, 0, 0)):]:
+        for lo, size, align in lines[bisect.bisect_left(lines, (at,)):]:
             if lo >= end:
                 break
-            if lo + size > end:
-                continue  # .tbss, lying over what follows it
             if lo - at >= max(align, 1):
                 out.append(f"{sec[0]}: {lo - at:#x} bytes at {at:#x} that the map gives to no input")
             at = max(at, lo + size)
