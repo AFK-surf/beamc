@@ -683,7 +683,15 @@ theorem next_run {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row si
         rcases Nat.lt_or_ge (k.1 + 1) k'.1 with h | h
         · exact absurd bnd (nB _ (Nat.lt_succ_self _) h)
         · omega
-    · exact absurd h.1 (not_edgeStep I hi hy' hc)
+    · rcases h.1 with hE | hCl
+      · exact absurd hE (not_edgeStep I hi hy' hc)
+      · obtain ⟨hd, -, -, b, -, hb, hkb, -⟩ := hCl
+        obtain ⟨-, b', hb', same⟩ := EmptyInner.pushed_step I (fun _ _ hr' => by rw [hd] at hr'; cases hr') hstp hc
+        rw [hb] at hb'; cases hb'
+        have := same.1
+        rw [hkb] at this
+        have hkf := kind_of_skel this fun _ _ _ e => by cases e
+        cases hkf <;> simp_all
   -- an event
   have nbar := noBarrier_of_stay F.paths hp hx hsrc hr hpc hs hT hi hte
   rcases event_cases hte (BeamcProofs.CertCheck.SlotRun.event_nobad hi hte) (event_nofail reads0 hs tpc hi hte) with
@@ -712,9 +720,16 @@ theorem next_run {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row si
       have hst0 : mach_verify.segprod.stub_at (P.W g).p0 (P.W g).mf l = ok (some sb) :=
         (stub_at_congr (I.ok _ _ hc).pb.2 l).symm.trans hst
       have ha' : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((R.T.st k.1).m.pc, d) cl.entry := by
-        rcases pos with ⟨h, -⟩ | ⟨⟨-, h, -⟩, -⟩ | ⟨⟨hr', -, b1, hb1, hk1⟩, -⟩
+        rcases pos with ⟨h, -⟩ | ⟨⟨-, h, -⟩, -⟩ | ⟨⟨hr', -, b1, hb1, hk1⟩ | ⟨hr', -, -, b1, -, hb1, hk1, -⟩, -⟩
         · exact h
         · exact (h.ne_jcc _ _ hj).elim
+        · exfalso
+          rcases kind_cases S' I with ⟨_, _, h1, -⟩ | ⟨b, -, hb, h2⟩
+          · cases hr'.symm.trans h1
+          · rw [hb1] at hb
+            cases hb
+            rw [hk1] at h2
+            rcases hk with ⟨_, _, _, _, h⟩ | ⟨_, _, _, h⟩ <;> rw [h] at h2 <;> cases h2
         · exfalso
           rcases kind_cases S' I with ⟨_, _, h1, -⟩ | ⟨b, -, hb, h2⟩
           · cases hr'.symm.trans h1

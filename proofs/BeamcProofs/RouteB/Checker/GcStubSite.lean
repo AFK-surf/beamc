@@ -322,7 +322,13 @@ theorem sp_jcc {cond : beamc_core.mach.Cond} {l : U32} (ho : cl.op = .Jcc cond l
     rcases pos with ⟨h, -⟩ | h | h
     · exact BeamcProofs.CertCheck.OpenTgt.absorb_offset h
     · exact absurd h.1 nT
-    · exact absurd h.1 nE
+    · exact absurd h.1 fun h0 => h0.elim nE fun hCl => by
+        obtain ⟨hd, -, -, b, -, hb, hkb, -⟩ := hCl
+        obtain ⟨-, b', hb', same⟩ := BeamcProofs.RouteB.Checker.EmptyInner.pushed_step H.inv
+          (fun _ _ hr' => by rw [hd] at hr'; cases hr') H.step.at_ H.step.call
+        rw [hb] at hb'; cases hb'
+        have := same.1
+        rw [hkb, H.kind] at this; cases this
   subst hd
   rw [H.x86] at hun
   rw [(H.inv.lp _ _ H.step.call).2.ri, H.ri.1] at hsp
