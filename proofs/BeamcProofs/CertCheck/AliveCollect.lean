@@ -633,8 +633,7 @@ theorem barrier_table {s : opt_verify.seg.Segment} {ar ar2 arOut : Arena} {st st
       have e := Result.ok_injective h
       simp only [Prod.mk.injEq, true_and] at e
       obtain ⟨rfl, rfl, rfl, -⟩ := e
-      refine ⟨now, prev, hpv, ?_, by simpa [hpsAsp] using push_val h12⟩
-      rw [hst2A]; dsimp only
+      refine ⟨now, prev, hpv, ?_, by simpa [hst2A, hpsAsp] using push_val h12⟩
       rw [boundary_alive_ctx_slots _ _ cs_bp cs']
       exact hnow
     · exact absurd rfl hne

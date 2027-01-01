@@ -401,6 +401,7 @@ theorem tgtEvent_bars_ne_none {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
           peel_bind hy
           peel_bind hy
           peel_bind hy
+          peel_bind hy
           split at hy
           · peel_bind hy; peel_bind hy; peel_bind hy; peel_bind hy
             ok_inj hy; subst hy; exact hyc rfl
