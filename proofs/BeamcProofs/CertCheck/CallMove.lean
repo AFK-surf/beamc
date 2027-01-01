@@ -179,10 +179,10 @@ private theorem u32_sat_add_val' (x y : Std.U32) :
   rw [BitVec.toNat_ofNat]
   omega
 
+set_option maxHeartbeats 400000 in
 /-- If `src_row_at f pc ss0 = ok (some (b0, k0, false))` and `ss' ≥ ss0` lies within the same
 block's non-failure range (`ss' < step + n` and `ss' ≠ fr`), then
 `src_row_at f pc ss' = ok (some (b0, k0 + (ss' - ss0), false))`. -/
-set_option maxHeartbeats 400000 in
 theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
     {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {ss0 ss' : Std.U32}
     {b0 k0 : Std.Usize}
@@ -387,10 +387,9 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                           hn, bind_ok, if_pos hge', hw', bind_ok]
                         have hlt_u' : ss'.val - step.val < 2 ^ UScalarTy.Usize.numBits := by
                           have h := ss'.hBounds; change ss'.val < 2 ^ 32 at h
-                          have hnb := System.Platform.numBits_eq
-                          change ss'.val - step.val < 2 ^ UScalarTy.Usize.numBits
                           have : 32 ≤ UScalarTy.Usize.numBits := by
-                            rcases hnb with e | e <;> simp [UScalarTy.Usize.numBits, e]
+                            rcases System.Platform.numBits_eq with e | e <;>
+                              (change 32 ≤ System.Platform.numBits; omega)
                           exact Nat.lt_of_lt_of_le (by omega) (Nat.pow_le_pow_right (by decide) this)
                         rw [show lift (UScalar.cast .Usize (Std.U32.ofNatCore (ss'.val - step.val) hlt_w)) =
                             ok (Std.Usize.ofNatCore (ss'.val - step.val) hlt_u') from by
@@ -432,7 +431,8 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
       dsimp only at hbad_n hnone hsome
       unfold certcheck_mach.path_check.src_row_at_loop.body at stp
       by_cases hbi_lt : bi < pc.f_blocks.len
-      · rw [if_pos hbi_lt] at stp
+      · dsimp only at stp
+        rw [if_pos hbi_lt] at stp
         cases out with
         | some v =>
           rw [show core.option.Option.is_none (some v) = false from rfl, if_neg (by decide)] at stp
@@ -452,7 +452,8 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
             rw [if_neg (by decide)] at stp
             peel_bind stp as _; peel_bind stp as _; peel_bind stp as _; peel_bind stp as _
             ok_inj stp
-      · rw [if_neg hbi_lt] at stp
+      · dsimp only at stp
+        rw [if_neg hbi_lt] at stp
         ok_inj stp; subst stp
         cases bd with
         | true => intro hr; cases hr
