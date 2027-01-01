@@ -454,7 +454,9 @@ theorem lead_first (fn : ∀ g, g < P.nfun → FnFacts P g)
                         have hcode : P.prog.opAt (st (i + 1)).func (q.val + 6) = some (.Jcc .Eq h1l) := by
                           have : P.prog.funcs[(st (i + 1)).func]? = some (P.W (st (i + 1)).func).mf.ops.val := by
                             cases hf' : P.prog.funcs[(st (i + 1)).func]? with
-                            | some ops => exact congrArg some (hops _ _ hf') ▸ hf'
+                            | some ops =>
+                              rw [hops _ _ hf'] at hf'
+                              exact hf'
                             | none => simp [opOf, MachEv.Prog.opAt, hf'] at hop'
                           simp [MachEv.Prog.opAt, this, hj2']
                         change P.prog.opAt (st (i + 1)).func (st (i + 1)).m.pc = _
@@ -552,7 +554,8 @@ theorem at_cut (fn : ∀ g, g < P.nfun → FnFacts P g)
     exact ⟨hz, fun l hl => by rw [hp]; exact nl l hl⟩
 
 /-- **`moved`**: past a boundary's empty steps the walk's step is not the cut `Label` the machine is at. -/
-theorem moved_of (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB : R.B = B P R.T.st)
+theorem moved_of (fn : ∀ g, g < P.nfun → FnFacts P g)
+    (hops : ∀ g ops, P.prog.funcs[g]? = some ops → ops = (P.W g).mf.ops.val) {R : WRun P mabi} (hB : R.B = B P R.T.st)
     (hC : R.Cut = CutAt P R.T.st) (hE : R.E = E P R.T.st R.T.len)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) →
       ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
@@ -578,7 +581,7 @@ theorem moved_of (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB 
     unfold AtCut
     rw [hpcT.1, F.func]
     exact ⟨hg, e, he, hp.trans hpe⟩
-  rcases at_cut fn hB hC hE abs hnd htr ⟨hat, stubB hat⟩ h hc with ⟨-, h1⟩ | ⟨h1, -⟩
+  rcases at_cut fn hops hB hC hE abs hnd htr ⟨hat, stubB hat⟩ h hc with ⟨-, h1⟩ | ⟨h1, -⟩
   · exact h1 l hl hp.symm
   · exact h1 l hl
 
@@ -627,7 +630,8 @@ theorem edgeAt_atCut {g : Nat} (F : FnFacts P g) (hg : g < P.nfun) {ci : Usize}
     exact ⟨hg, e', he, hp.trans hpe⟩
 
 /-- **`notEdge`**: past a boundary's empty steps the walk has no `Jcc`'s cut edge left to take. -/
-theorem notEdge_of (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB : R.B = B P R.T.st)
+theorem notEdge_of (fn : ∀ g, g < P.nfun → FnFacts P g)
+    (hops : ∀ g ops, P.prog.funcs[g]? = some ops → ops = (P.W g).mf.ops.val) {R : WRun P mabi} (hB : R.B = B P R.T.st)
     (hC : R.Cut = CutAt P R.T.st) (hE : R.E = E P R.T.st R.T.len)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) →
       ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
@@ -650,7 +654,7 @@ theorem notEdge_of (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
     exact h
   obtain ⟨hf, hs, _, _, -, I, -⟩ := hpcT
   obtain ⟨hat, hpos⟩ := edgeAt_atCut F hg hs I (hf.trans F.func) hc ed
-  rcases at_cut fn hB hC hE abs hnd htr ⟨hat, stubB hat⟩ h hc with ⟨hz, -⟩ | ⟨-, h1, h2⟩
+  rcases at_cut fn hops hB hC hE abs hnd htr ⟨hat, stubB hat⟩ h hc with ⟨hz, -⟩ | ⟨-, h1, h2⟩
   · omega
   · exact ed.1.elim h1 h2
 
@@ -841,9 +845,9 @@ theorem boundaryOwes_empty (hP : MacroWindow.ProducerOf P) {τ : Traj (edgeW P m
     exact ⟨i0, rfl, hr0, z0⟩
   refine AbsorbedOf.boundaryOwes_of hP F h0 hz hin R (fun g hg => (fn g hg).func) T ?_ ?_
   · intro k hk hb g pin ci y h c hc hp
-    exact moved_of (R := runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) fn' hB hC hE abs hnd htr (stubB k hk hb (np h)) h hc hp
+    exact moved_of (R := runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) fn' hP.ops hB hC hE abs hnd htr (stubB k hk hb (np h)) h hc hp
   · intro k hk hb g pin ci y h c d hc
-    exact notEdge_of (R := runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) fn' hB hC hE abs hnd htr (stubB k hk hb (np h)) h hc
+    exact notEdge_of (R := runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) fn' hP.ops hB hC hE abs hnd htr (stubB k hk hb (np h)) h hc
 
 /-- **For any trajectory of a producer from an empty stack at pc 0**, a taken cold trampoline jump `q + 2`
 came from `AtHandlerResolver` at `i - 2` with `retReg = 0` at `i - 1`. -/
