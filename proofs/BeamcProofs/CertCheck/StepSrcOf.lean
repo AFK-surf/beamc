@@ -58,6 +58,7 @@ structure EventPrem (X : CutCtx World) (entryCsr entryCsr' : Nat → BitVec 64) 
     BeamcProofs.CertCheck.Walk.InArena (ar2, st2) ∧
     BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena ar) ∧
     BeamcProofs.CertCheck.Extend.NoNewVal (wArena ar) (wArena ar2) ∧
+    LiftAsp X entryCsr' pin cm ma W σt' pi ci ar0 w0 psT ps' step ar2 st2 cur2 ∧
     BarTgt (ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 (pw pi ar0 w0) y psT)
       X entryCsr entryCsr' pin W ci (cm pi ar0 w0) (ma pi ar0 w0) σt σt' s y
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ar st cur step psT ps' ∧

@@ -859,7 +859,7 @@ private theorem safeFrom_next_local {S : Type} {step : BeamcProofs.Opt.FullPassS
 /-- A pure `row_closes_proj = ok false` instruction steps deterministically to `k + 1`,
 preserving every register other than its destination, and projecting exact tuple/cons values
 for `TupleGet`/`ConsHead`/`ConsTail`. -/
-private theorem pure_instr_step {X : CutCtx World} {b k : Nat} {blk : BeamcCore.Opt.ssa.SsaBlock}
+theorem pure_instr_step {X : CutCtx World} {b k : Nat} {blk : BeamcCore.Opt.ssa.SsaBlock}
     {ins : BeamcCore.Opt.ssa.SsaInstr} {σ : State World}
     (rows : BeamcProofs.SsaSym.Ext.RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
     (hb : X.f.blocks.val[b]? = some blk)
@@ -1806,7 +1806,7 @@ private theorem src_row_at_open_block0 {f : BeamcCore.Opt.ssa.SsaFunction}
 /-- Step `FullSsa` through the first `m` open instructions of block `b` (all `TupleGet`,
 `ConsHead`, `ConsTail`, or `Line`), returning the trace `σs` of intermediate states and exact
 semantics of every instruction `j < m`. -/
-private theorem step_open_prefix {X : CutCtx World} {b : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock}
+theorem step_open_prefix {X : CutCtx World} {b : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock}
     (rows : BeamcProofs.SsaSym.Ext.RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
     (hb : X.f.blocks.val[b]? = some sb)
     {m : Nat} {σ0 : State World}
