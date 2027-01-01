@@ -1656,60 +1656,6 @@ theorem cohAtP_apply_src_projs_barrier {P : WEnv → Prop} (hP : FrameStable P)
   | succ m' ih =>
     intro j a s ws kl idx cur npinC EC ρC φC hm hle hidx hcur_le hcur_gt hstep hep hmono
       baC bmC rbC lbC hcoC opqC covC ltC lrlC vwC ciC ecmC emaC evnC pnC hPEC nfC hValC hTermTyC hTagsWs hSizesWs hwsC hws_nn hws_val hklC
-
-/-- Backwards-compatible wrapper for `cohAtP_apply_src_projs_barrier` when all existing
-`st.terms`/`st.tags`/`st.sizes` entries are `Val` nodes (segment start). -/
-theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
-    {Zn : Zones} {R : Reads} {hv : BeamcProofs.Sim.HeapView}
-    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Openings}
-    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
-    {npin : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits}
-    {ar ar1 : Coh.Arena} {st st1 : MState} {ps ps1 : certcheck_mach.path_check.P} {at_ : U32}
-    {valOfStep : Nat → Nat → Option BeamcProofs.Spec.FullVal}
-    {rows : List Nat}
-    (h : certcheck_mach.path_check.apply_src_projs ar st ps at_ = ok (ar1, st1, ps1))
-    (hc : CohAtP P Zn R hv cm ma vn npin lits (ar, st))
-    (fa1 : BeamcProofs.CertCheck.Walk.Facts ar1)
-    (nf0 : NodeFacts ar st vn)
-    (hTags0 : ∀ e ∈ st.tags.val, ((wArena ar)[e.1.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true)
-    (hSizes0 : ∀ e ∈ st.sizes.val, ((wArena ar)[e.1.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true)
-    (hpw0 : ps.src_proj_words.val = [])
-    (zone : ∀ a x, hv.stable a = some x → a + 8 ≤ 2 ^ 64 ∧ Zn.heap a 8)
-    (hMem : ∀ M a x, ma st.epoch.val = some M → hv.stable a = some x → M.read64 a = BitVec.ofNat 64 x.toNat)
-    (hHasMem : ∃ M, ma st.epoch.val = some M)
-    (hVal : ∀ w v x, w ∈ st.terms.val → ar.nodes.val[w.val]? = some (.Val v) →
-      vn w.val = some (.Term, x) → valOfStep 0 v.val = some x)
-    (hTermTy : ∀ t ∈ st.terms.val, ((wArena ar)[t.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true →
-      ∀ ty x, vn t.val = some (ty, x) → ty = .Term)
-    (_hTerms0 : ∀ t ∈ st.terms.val, ((wArena ar)[t.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true)
-    (hLen : (ps.src_projs.val.filter (fun p => p.at == at_)).length = rows.length)
-    (hPw : rows.Pairwise (· < ·))
-    (hStep : ∀ (idx : Nat) (h1 : idx < rows.length) p,
-      (ps.src_projs.val.filter (fun p => p.at == at_))[idx]? = some p →
-      ∀ x, valOfStep rows[idx] p.obj.val = some x →
-        ∃ y, ProjShape p x y ∧ valOfStep (rows[idx] + 1) p.dst.val = some y)
-    (hFrame : ∀ (idx : Nat) (h1 : idx < rows.length) p,
-      (ps.src_projs.val.filter (fun p => p.at == at_))[idx]? = some p →
-      ∀ (v : Nat), v ≠ p.dst.val → valOfStep (rows[idx] + 1) v = valOfStep rows[idx] v)
-    (hGap : ∀ k1 k2, k1 ≤ k2 → (∀ r ∈ rows, ¬ (k1 ≤ r ∧ r < k2)) →
-      ∀ v, valOfStep k2 v = valOfStep k1 v) :
-    ∃ npin' : Nat → Option (BitVec 64),
-      (∀ i w, npin i = some w → npin' i = some w) ∧
-      CohAtP P Zn R hv cm ma vn npin' lits (ar1, st1) ∧
-      NodeFacts ar1 st1 vn ∧
-      (∀ (t : U32) (p : U32 × U32), p ∈ ps1.src_proj_words.val → p.2 = t →
-        BeamcProofs.CertCheck.CutWalk.WordNode ar1 t.val ∧ ∃ w x, npin' t.val = some w ∧
-          BeamcProofs.Sim.LaneRepr hv .Term w x ∧ ObjFacts st1 t x) :=
-  cohAtP_apply_src_projs_barrier hP h hc fa1 nf0
-    (fun e he a' ha' => by
-      have hv0 := hTags0 e he
-      have hw := BeamcProofs.CertCheck.Rebuild.w_plain ha' (by simp [decodeLeaf])
-      simp [wArena, ha', hw, BeamcProofs.SsaSym.W.isValueNode, ofExtracted] at hv0)
-    (fun e he a' ha' => by
-      have hv0 := hSizes0 e he
-      have hw := BeamcProofs.CertCheck.Rebuild.w_plain ha' (by simp [decodeLeaf])
-      simp [wArena, ha', hw, BeamcProofs.SsaSym.W.isValueNode, ofExtracted] at hv0)
-    hpw0 zone hMem hHasMem hVal hTermTy hLen hPw hStep hFrame hGap
     unfold certcheck_mach.path_check.apply_src_projs_loop at hstep
     rw [loop.eq_1] at hstep
     obtain ⟨cf, hbody, hstep⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hstep
