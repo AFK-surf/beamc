@@ -1361,19 +1361,14 @@ theorem out_callFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
       rw [e4] at called
       rw [e4, e5] at rz
       have atSyncP : isSyncCallSite P.code σ1 := by
-        obtain ⟨blk', rws, hb', hbe, hcode⟩ := fRow.code
-        rw [fRow.hb] at hb'; cases hb'
-        obtain ⟨hlen, -, hback⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockExt_rows hbe
-        have hlt : rws.length - 1 < rws.length := by omega
-        have hrw : rws[rws.length - 1]? = some (rws[rws.length - 1]'hlt) := List.getElem?_eq_getElem hlt
-        rcases hback _ _ hrw with ⟨i, hi, _⟩ | ⟨heq, lowered⟩
-        · exact absurd hi (by rw [List.getElem?_eq_none (by omega)]; simp)
-        · rw [fRow.term] at lowered
-          have hat := hcode _ _ hrw
-          unfold isSyncCallSite; rw [← e5, X.md, fRow.pc, ← heq, hat]
-          unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.termBlockExt at lowered
-          simp only [Option.some.injEq] at lowered
-          rw [← lowered]; trivial
+        obtain ⟨rq, qq, h1, h2⟩ := BeamcProofs.CertCheck.CaughtPos.row_at cRow.code cRow.hb cRow.hk
+        unfold isSyncCallSite; rw [← e5, md, cRow.pc, h1]
+        have erq : rq = .control (.callClosure (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry fn)
+            (us.val.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry))
+            (.keep (slot (P.X g).entry dst))) := by
+          simpa [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt, BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
+            BeamcProofs.Opt.Extracted.CoreToFullSsa.instr] using h2.symm
+        rw [erq]; trivial
       refine .resolver_sync atSyncP pending (movePc (R.T.st k.1) cl.pos.val).proc.world hsyncP
         (fun_raised_site_sync S hg BL K AL A.call hcop (s := movePc (R.T.st k.1) cl.pos.val) (hpid k.1 hin) ft rfl stack.1.2
           (callers k.1 cl.pos.val (.rt .ApplyFun) hin (by rw [fk]; exact hcal) (fun h => h)) atR X hu0 adm0 sameWorld rfl srcS hnS hcalS sat hz)
