@@ -327,6 +327,8 @@ theorem tgt_event_rec (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.s
         simp only [Prod.mk.injEq] at e2; obtain ⟨-, -, rfl⟩ := e2
         exact ⟨rfl, rfl, rfl, rfl, rfl⟩
       rcases hps4 with ⟨hlits4, hlitsep4, hgc4, halive4, hbars4⟩
+      dsimp only [bind, Result.bind] at h
+      simp only [] at h
       rw [hlits4, hlitsep4, hgc4, halive4, hbars4, hep4] at h
       peel_bind h as L with hL
       peel_bind h as v13 with h13
