@@ -580,10 +580,10 @@ theorem isSyncCallSite_compact_of_retained
     Opt.FullPassSound.PcLayout.point]
   dsimp only [FullMachine.State.currentModule] at hlook ⊢
   rw [hlook]
-  cases hblk : (program.blocks s.currentModule)[s.frame.point.pc]? with
-  | none => simp
+  cases hblk : (program.blocks s.frame.point.modAtom)[s.frame.point.pc]? with
+  | none => exact Iff.rfl
   | some blk =>
-    simp only [Option.map_some]
+    dsimp only [Option.map_some]
     exact isSyncCallSite_rewriteBlock_iff _ _ blk
 
 /-- `RemovesOnlyChecks` implies `isSyncCallSite` is preserved forward into `compact`. -/
