@@ -136,7 +136,7 @@ private theorem relSeg_at {S : Type} {rel : S → Trace → S → Prop}
 
 /-- Helper: given an infinite sequence of nonempty `RelSeg`s (with zero-length segments allowed
 as long as a positive step always occurs eventually), construct the single `RelInfiniteRun`. -/
-private theorem flatten_relSegs {S : Type} {rel : S → Trace → S → Prop}
+theorem flatten_relSegs {S : Type} {rel : S → Trace → S → Prop}
     (s : Nat → S) (k : Nat → Nat) (tr : Nat → Trace)
     (seg : ∀ i, RelSeg rel (s i) (k i) (tr i) (s (i + 1)))
     (progress : ∀ i, ∃ t, 0 < k (i + t)) :
