@@ -720,7 +720,7 @@ theorem inRes_of {i : Nat} (hin : InLen τ.len (i + 1)) {ca : Call (P.W g).mf (P
       · obtain ⟨l, -, o1, o2, -⟩ := resolver_ops hres
         have hreg := (Call_callInd_resolver ca hr hop).1
         exact ⟨l, o1, o2, by rw [← hpos, ca.atOp, hop, hreg]⟩
-      · obtain ⟨o1, l, -, o2, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hres
+      · obtain ⟨o1, l, -, -, -, o2, -, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hres
         have hreg := (Call_callInd_resolver ca hr hop).1
         exact ⟨l, o1, o2, by rw [← hpos, ca.atOp, hop, hreg]⟩
     obtain ⟨l, o1, o2, o3⟩ := o123

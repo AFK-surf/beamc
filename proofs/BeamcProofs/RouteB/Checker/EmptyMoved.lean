@@ -661,12 +661,14 @@ theorem hnd_of (hP : MacroWindow.ProducerOf P) {τ : Traj (edgeW P mabi) s0} :
     cases heq
     have hlt := (List.getElem?_eq_some_iff.mp hjcc).1
     have hq2 : q.val + 2 < UScalar.size .Usize := by
-      have := (P.W (τ.st (i + 2)).func).mf.ops.property; omega
+      have hp := (P.W (τ.st (i + 2)).func).mf.ops.property
+      have hmax : Usize.max < UScalar.size .Usize := UScalar.max_lt_size .Usize
+      omega
     let p' := { (P.W (τ.st (i + 2)).func).p0 with resolver_pos := q }
     have hres' : mach_verify.segprod.resolver_handler_call_at p' (P.W (τ.st (i + 2)).func).mf p'.resolver_pos = ok true :=
-      resolver_handler_call_at_congr ⟨rfl, rfl, rfl, rfl⟩ hshape
-    have hst' : mach_verify.segprod.stub_at p' (P.W (τ.st (i + 2)).func).mf l1' = ok (some sb) := by
-      rw [BeamcProofs.CertCheck.SegprodCallInd.stub_at_congr (p := p') (p' := (P.W (τ.st (i + 2)).func).p0) ⟨rfl, rfl, rfl, rfl⟩]
+      BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_at_congr (p := p') (p' := (P.W (τ.st (i + 2)).func).p0) ⟨rfl, rfl, rfl, rfl⟩ hshape
+    have hst' : mach_verify.segprod.stub_at p' (P.W (τ.st (i + 2)).func).mf l = ok (some sb) := by
+      rw [BeamcProofs.CertCheck.SegprodTrace.stub_at_congr (p := p') (p' := (P.W (τ.st (i + 2)).func).p0) ⟨rfl, rfl, rfl, rfl⟩]
       exact hst
     exact False.elim (noStub_of_resolver_handler_call hres' (pos := UScalar.ofNatCore (q.val + 2) hq2)
       (by simp) (by simp [p']) hjcc hst')
