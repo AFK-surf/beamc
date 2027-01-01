@@ -170,7 +170,7 @@ theorem tupleGet_denote_of_rowsNext (runtime : Runtime World) (code : Program) (
     · obtain ⟨_, _, _, hb, _⟩ := (env'.1 tuple i hi hne).2.2 hraw
       rw [hreg] at hb; cases hb
     · rw [(env'.1 tuple i hi hne).2.1 hraw, hreg]
-  have pre : absArena ar <+: absArena ar' := rowsNext_prefix just run nov (by dsimp only; omega)
+  have pre : absArena ar <+: absArena ar' := (rowsNext_prefix just run nov (by dsimp only; omega)).1
   exact ⟨es, by rwa [← denote_prefix E pre i hIn0], hlt, htag, hsize⟩
 
 theorem consHead_denote_of_rowsNext (runtime : Runtime World) (code : Program) (names : ExtCtx)
@@ -206,7 +206,7 @@ theorem consHead_denote_of_rowsNext (runtime : Runtime World) (code : Program) (
     · obtain ⟨_, _, _, hb, _⟩ := (env'.1 list i hi hne).2.2 hraw
       rw [hreg] at hb; cases hb
     · rw [(env'.1 list i hi hne).2.1 hraw, hreg]
-  have pre : absArena ar <+: absArena ar' := rowsNext_prefix just run nov (by dsimp only; omega)
+  have pre : absArena ar <+: absArena ar' := (rowsNext_prefix just run nov (by dsimp only; omega)).1
   exact ⟨hd, tl, by rwa [← denote_prefix E pre i hIn0], htag⟩
 
 theorem consTail_denote_of_rowsNext (runtime : Runtime World) (code : Program) (names : ExtCtx)
@@ -242,7 +242,7 @@ theorem consTail_denote_of_rowsNext (runtime : Runtime World) (code : Program) (
     · obtain ⟨_, _, _, hb, _⟩ := (env'.1 list i hi hne).2.2 hraw
       rw [hreg] at hb; cases hb
     · rw [(env'.1 list i hi hne).2.1 hraw, hreg]
-  have pre : absArena ar <+: absArena ar' := rowsNext_prefix just run nov (by dsimp only; omega)
+  have pre : absArena ar <+: absArena ar' := (rowsNext_prefix just run nov (by dsimp only; omega)).1
   exact ⟨hd, tl, by rwa [← denote_prefix E pre i hIn0], htag⟩
 
 end BeamcProofs.CertCheck.SrcProj
