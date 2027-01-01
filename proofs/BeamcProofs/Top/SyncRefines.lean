@@ -98,6 +98,12 @@ theorem NativeRefinesCut.congr_srcEdge {S World : Type}
 
 /-! ## Flattening an infinite chain of `RelSeg`s into a `RelInfiniteRun` -/
 
+/-- Zero-length `RelSeg` preserves state and emits an empty trace. -/
+private theorem relSeg_zero_eq {S : Type} {rel : S → Trace → S → Prop}
+    {a b : S} {t : Trace} (h : RelSeg rel a 0 t b) : a = b ∧ t = [] := by
+  cases h with
+  | nil _ => exact ⟨rfl, rfl⟩
+
 /-- Extract the `j`-th intermediate state and step trace from a `RelSeg`. -/
 private theorem relSeg_at {S : Type} {rel : S → Trace → S → Prop}
     {a b : S} {k : Nat} {tr : Trace} (seg : RelSeg rel a k tr b) :
@@ -208,8 +214,7 @@ private theorem flatten_relSegs {S : Type} {rel : S → Trace → S → Prop}
         have hprev := ih (by omega)
         have hseg := seg j
         rw [hkj] at hseg
-        cases hseg
-        exact hprev.symm ▸ rfl
+        exact (relSeg_zero_eq hseg).1.symm.trans hprev
     exact this (blk 0) (by omega)
   have origin_step : ∀ n, rel (originStates n) (originEvents n) (originStates (n + 1)) := by
     intro n
@@ -225,29 +230,25 @@ private theorem flatten_relSegs {S : Type} {rel : S → Trace → S → Prop}
           apply Nat.le_antisymm
           · exact Nat.find_min' (blk_ex (n + 1)) hsame
           · by_contra hlt
-            push_neg at hlt
+            push Not at hlt
             have h1 := blk_hi (n + 1)
             have h2 := total_mono (a := blk (n + 1) + 1) (b := blk n) (by omega)
             omega
         rw [hblk_eq]
         congr 1; omega
       · have heq : n + 1 = total (blk n + 1) := by omega
-        have hj_end : n - total (blk n) + 1 = k (blk n) := by rw [total_succ] at hhi; omega
+        have hj_end : n - total (blk n) + 1 = k (blk n) := by rw [total_succ] at hhi heq; omega
         rw [hj_end, (segSpec (blk n)).2.1]
         have hlo' := blk_lo (n + 1)
         have hhi' := blk_hi (n + 1)
+        have hge : blk n + 1 ≤ blk (n + 1) := by
+          by_contra hlt; push Not at hlt
+          have h2 := total_mono (a := blk (n + 1) + 1) (b := blk n + 1) (by omega)
+          omega
         have hzero : n + 1 - total (blk (n + 1)) = 0 := by
-          have : blk n + 1 ≤ blk (n + 1) := by
-            by_contra hlt; push_neg at hlt
-            have h2 := total_mono (a := blk (n + 1) + 1) (b := blk n) (by omega)
-            omega
-          have hle : total (blk n + 1) ≤ total (blk (n + 1)) := total_mono this
+          have hle : total (blk n + 1) ≤ total (blk (n + 1)) := total_mono hge
           omega
         rw [hzero, (segSpec (blk (n + 1))).1]
-        have hge : blk n + 1 ≤ blk (n + 1) := by
-          by_contra hlt; push_neg at hlt
-          have h2 := total_mono (a := blk (n + 1) + 1) (b := blk n) (by omega)
-          omega
         have : ∀ a b, a ≤ b → total a = total b → s b = s a := by
           intro a b hab ht
           induction hab with
@@ -258,8 +259,7 @@ private theorem flatten_relSegs {S : Type} {rel : S → Trace → S → Prop}
             have hkm : k m = 0 := by omega
             have hseg := seg m
             rw [hkm] at hseg
-            cases hseg
-            exact (ih (by omega))
+            exact (relSeg_zero_eq hseg).1.symm.trans (ih (by omega))
         exact (this (blk n + 1) (blk (n + 1)) hge (by omega)).symm
     rw [← hnext]
     exact hst
@@ -280,7 +280,7 @@ private theorem flatten_relSegs {S : Type} {rel : S → Trace → S → Prop}
           have hblk_eq : blk (total i + m) = i := by
             apply Nat.le_antisymm
             · exact Nat.find_min' (blk_ex (total i + m)) hlt
-            · by_contra hgt; push_neg at hgt
+            · by_contra hgt; push Not at hgt
               have h1 := blk_hi (total i + m)
               have h2 := total_mono (a := blk (total i + m) + 1) (b := i) (by omega)
               omega
@@ -298,18 +298,39 @@ private theorem flatten_relSegs {S : Type} {rel : S → Trace → S → Prop}
     refine ⟨blk n + 1, ?_⟩
     rw [← acc_eq (blk n + 1)]
     have hle : n ≤ total (blk n + 1) := Nat.le_of_lt (blk_hi n)
-    have hsub : accumulated originEvents n <+: accumulated originEvents (total (blk n + 1)) := by
-      clear hpref
-      induction hle with
+    have hsub_of_le : ∀ {a b}, a ≤ b → accumulated originEvents a <+: accumulated originEvents b := by
+      intro a b hab
+      induction hab with
       | refl => exact List.prefix_refl _
       | @step m _ ih =>
-        exact ih.trans (⟨originEvents m, rfl⟩)
-    exact hpref.trans (by
+        exact List.IsPrefix.trans ih ⟨originEvents m, rfl⟩
+    have hsub : accumulated originEvents n <+: accumulated originEvents (total (blk n + 1)) :=
+      hsub_of_le hle
+    exact List.IsPrefix.trans hpref (by
       obtain ⟨rest, hrest⟩ := hsub
       refine ⟨eraseInternalEvents rest, ?_⟩
       rw [← hrest, eraseInternalEvents_append])
   · rintro ⟨i, hpref⟩
     exact ⟨total i, by rwa [acc_eq i]⟩
+
+/-- Relational analogue of `RankedSimulationRel.path_segment` (does not assume `srcEdge` is a
+`StepFn`). -/
+private theorem path_segment_rel {X Y : Type} {e : X → Trace → X → Prop}
+    {f : X → Trace → Final → Prop} {srcEdge : Y → Trace → Y → Prop}
+    {g : Y → Trace → Final → Prop} (sim : RankedSimulationRel e f srcEdge g)
+    {x : X} {y : Y} {owed : Trace} (related : sim.related x y owed) {trace : Trace} {x' : X}
+    (path : EventPath e x trace x') :
+    ∃ k sourceTrace y' owed', RelSeg srcEdge y k sourceTrace y' ∧
+      eraseInternalEvents (owed ++ trace) = eraseInternalEvents (sourceTrace ++ owed') ∧
+      sim.related x' y' owed' := by
+  induction path generalizing y owed with
+  | refl => exact ⟨0, [], y, owed, .nil y, by simp, related⟩
+  | step first _ ih =>
+    obtain ⟨k, early, y₁, owed₁, segment, after, projected, _⟩ := sim.continuing related trivial first
+    obtain ⟨k', late, y₂, owed₂, rest, same, final⟩ := ih after
+    refine ⟨k + k', early ++ late, y₂, owed₂, segment.append rest, ?_, final⟩
+    simp only [eraseInternalEvents_append, List.append_assoc] at projected same ⊢
+    rw [← List.append_assoc, projected, List.append_assoc, same]
 
 /-- **Lag-free `RankedSimulationRel` → `NativeRefinesCut`** over any relational `srcEdge`
 (including `addSyncEdge` and `sourceStepCutResumed`). Does NOT assume determinism of `srcEdge`. -/
@@ -328,7 +349,7 @@ theorem RankedSimulationRel.refinesCut_lagFree {St World : Type}
         abi.failStopAt reached.cpu ∨ ∃ e, abi.envEndAt reached.cpu reached.world e) :
     NativeRefinesCut edge abi native srcEdge srcEnds srcBlock start where
   prefixes trace reached path := by
-    obtain ⟨k, sourceTrace, s, owed, seg, same, here⟩ := sim.path_segment initial path
+    obtain ⟨k, sourceTrace, s, owed, seg, same, here⟩ := path_segment_rel sim initial path
     obtain rfl := lagFree here
     rw [List.nil_append] at same
     refine ⟨k, sourceTrace, s, seg, .inl ?_⟩
@@ -336,7 +357,7 @@ theorem RankedSimulationRel.refinesCut_lagFree {St World : Type}
     rw [same]
     exact List.prefix_refl _
   terminal trace reached last final path ended := by
-    obtain ⟨k, sourceTrace, s, owed, seg, same, here⟩ := sim.path_segment initial path
+    obtain ⟨k, sourceTrace, s, owed, seg, same, here⟩ := path_segment_rel sim initial path
     obtain rfl := lagFree here
     obtain ⟨k', before, s', lastSource, rest, done, projected⟩ := sim.finished here trivial ended
     refine ⟨k + k', sourceTrace ++ before, s', lastSource, seg.append rest, done, ?_⟩
