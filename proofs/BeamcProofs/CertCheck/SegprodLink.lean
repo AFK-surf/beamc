@@ -1278,6 +1278,7 @@ theorem jcc_lk {p p' : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
                 obtain ⟨i1, -, h16⟩ := (bind_eq_ok _ _ _).mp h16
                 obtain ⟨v, -, h16⟩ := (bind_eq_ok _ _ _).mp h16
                 obtain ⟨⟨r2, p7⟩, hp7, h16⟩ := (bind_eq_ok _ _ _).mp h16
+                simp only [uncurry_apply_pair] at h16
                 obtain ⟨g7, hr2⟩ := good_push_step g5 hp7 (by simp [Bare])
                 rcases hr2 with ⟨hr2e, hp7e⟩ | ⟨val2, hr2e, hcl1, hcl2, hcl3, hcl4, hclN⟩
                 · subst hr2e hp7e
