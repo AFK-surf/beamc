@@ -387,7 +387,7 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
         omega
       obtain ⟨σ2, tr2, run2, -, stop2, -, -, h⟩ :=
         call_stops R0 gcG CS F.paths F.acc hp hx hl (src_call F tr segs hp (by omega) hk) hI
-          (noArithAt_of T H.run hn H.call (notArith_func hf))
+          (noArithAt_of T H.run hn H.call (notArith_func hf) (notFunArity_func hf))
       obtain ⟨rfl, -⟩ := BeamcProofs.RouteB.Cut.Word.sil_det run2 run stop2 stop
       exact h nt1
     have hres_mem : WCut.resume g c (chOf p (i + 1)) ∈ resumes P := by
@@ -412,7 +412,7 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
           have runsN : BeamcProofs.CertCheck.CallMove.CallRuns (P.X g) eC (Callee.homeCsr P.arch P.prog (R.T.st kr))
               pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) (push π i (p.choice i)) i σs (R.T.st k.1) (R.T.st kr)
               (fun _ σ' => σ' = σs') := by
-            refine ⟨noArithAt_of T H.run hn H.call (notArith_func hf), TG, fun σ2 tr2 run2 stop2 _ => ⟨σs', rfl, ?_⟩⟩
+            refine ⟨noArithAt_of T H.run hn H.call (notArith_func hf) (notFunArity_func hf), TG, fun σ2 tr2 run2 stop2 _ => ⟨σs', rfl, ?_⟩⟩
             obtain ⟨rfl, -⟩ := BeamcProofs.RouteB.Cut.Word.sil_det run2 run stop2 stop
             intro pi' ci' ar0' w0' tr' hr' hpc' hs' y' psT' lits' ar' st' cur' step' op' imm' args' ps'' ar2' st2' cur2'
               ht' hi' hte' bar' hbar'
@@ -484,7 +484,7 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
           have eT : rts = [.Term] := (Option.some.inj (hrets.symm.trans sigr)).trans (rets f.val hf')
           have TG := tgt H _ kr hret trav' hback rts [] hrt' eT (.inr ⟨hnv,
             OwnCheck.localCheck_of_own (((T.inv ci H.hs).ok _ cl H.call).pb.2) hown⟩)
-          refine ⟨noArithAt_of T H.run hn H.call (notArith_func hf), TG, fun σ2 tr2 run2 stop2 _ => ⟨_, rfl, ?_⟩⟩
+          refine ⟨noArithAt_of T H.run hn H.call (notArith_func hf) (notFunArity_func hf), TG, fun σ2 tr2 run2 stop2 _ => ⟨_, rfl, ?_⟩⟩
           obtain ⟨rfl, -⟩ := BeamcProofs.RouteB.Cut.Word.sil_det run2 run stop2 stop
           intro pi' ci' ar0' w0' tr' hr' hpc'' hs' y' psT' lits' ar' st' cur' step' op' imm' args' ps'' ar2' st2' cur2'
             ht' hi' hte' bar' hbar'

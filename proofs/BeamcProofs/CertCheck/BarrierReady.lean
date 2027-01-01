@@ -460,8 +460,9 @@ theorem sil_readableSub {Ls : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction}
     obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, _, _, -, -, htn⟩ :=
       BeamcProofs.SsaSym.Ext.src_row_next h np
     refine ih.trans (ReadableSub.of_eq ?_)
-    rcases htn with ⟨-, -, hps, -⟩ | ⟨-, -, -, _, _, -, -, -, hps, -⟩ | ⟨-, _, _, _, _, -, -, -, -, -, hps, -⟩
+    rcases htn with ⟨-, -, hps, -⟩ | ⟨-, -, -, -, _, _, -, -, -, hps, -⟩ | ⟨-, -, -, _, _, _, _, _, -, -, -, -, -, -, hps, -⟩ | ⟨-, _, _, _, _, -, -, -, -, -, hps, -⟩
     · dsimp only; rw [hps]
+    · exact hps
     · exact hps
     · exact hps
   | taken bu kk n _ h np bind _ _ ih =>
@@ -576,6 +577,8 @@ theorem barrier_ready (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {
     (env : BeamcProofs.SsaSym.Ext.EnvDenote (BeamcProofs.SsaSym.Ext.absArena arS) Es X.f X.entry psS
       σs.frame.regs (b, k))
     (S : Statics X Es) (link : ValLinkV arS arS vn Es)
+    (noDeadVal : ∀ i t v, BeamcProofs.RouteB.Cut.Word.DeadRaw arS Es i t v → vn i = some (t, v) →
+      ∀ u, arS.nodes.val[i]? ≠ some (.Val u))
     (eps : EpsOk X.linked X.f Es arS psS y.2.1.epoch.val)
     (reach : BeamcProofs.Opt.Extracted.Sroa.PReach X.f (b, k))
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs)
@@ -599,7 +602,7 @@ theorem barrier_ready (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {
   obtain ⟨-, -, -, hnb, ⟨res, hbar⟩, -⟩ := barrier_epochs R gcG ht hy hs hpc hsg hi hte
   have more : psS.next_pair.val < psS0.bars.val.length := by
     rw [hnp]; exact (List.getElem?_eq_some_iff.mp hbar).1
-  obtain ⟨ok0, -⟩ := ok_at_barrier R gcG hA ht hy hs hpc hsg hi hte coh' fa termL sy hnp side aliveLt S.envT link eps
+  obtain ⟨ok0, -⟩ := ok_at_barrier R gcG hA ht hy hs hpc hsg hi hte coh' fa termL sy hnp side aliveLt S.envT link noDeadVal eps
     typed ltOk
   obtain ⟨_, hpx, wS, x', b', sb, bu, fr, z, h1, h2, h3, h4, h5⟩ := src_to_next hA hs sy hnb more
   obtain ⟨σ1, tr, st1, er1, at1, pk1⟩ := sil_quiet S h3 σs ⟨hmod, hpcσ, env, reach, ok0, safe⟩

@@ -324,7 +324,14 @@ theorem applyFun_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi 
         rcases isF with rfl | rfl <;>
           (simp only [mach_verify.segprod.B_TAIL_FUN, mach_verify.segprod.B_CALL_FUN,
              mach_verify.segprod.B_CALL_DIRECT]
-           decide)) hb hseen fa nnv
+           decide))
+      (by
+        rintro ⟨ho, -⟩
+        rw [hopE] at ho
+        rcases isF with rfl | rfl <;>
+          (simp only [certcheck_mach.path_check.B_PRIM, mach_verify.segprod.B_TAIL_FUN,
+             mach_verify.segprod.B_CALL_FUN] at ho
+           exact absurd ho (by decide))) hb hseen fa nnv
       S.call.lk S.call.lf S.call.stat S.call.small S.edge.wf S.edge.heap (by rw [arch]; exact al8) (by rw [arch]; exact hnc) hres nn
       (argWord := funWord P.arch mabi s)
       (fun coh e1 e2 => fun_words A.xr A.hoff hx hri hres nn fa.1 (gr.1.trans grown)

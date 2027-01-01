@@ -33,7 +33,7 @@ open Aeneas Aeneas.Std Result ControlFlow
 open BeamcCore.CertCheck
 open BeamcProofs.CertCheck.AddSound (Grows prefix_getElem?)
 open BeamcProofs.CertCheck.BarNcKeepRun (InRoles)
-open BeamcProofs.CertCheck.BarTgtWalk (BarMach barTgt_places barTgt_places_mapGet barTgt_places_mapGet_empty MapGetFlag)
+open BeamcProofs.CertCheck.BarTgtWalk (BarMach barTgt_places barTgt_places_ty barTgt_places_mapGet barTgt_places_mapGet_empty MapGetFlag)
 open BeamcProofs.CertCheck.CallMove (CallTgt restart stop_sstep)
 open BeamcProofs.CertCheck.CallVals (funcOp_at call_run call_vals packed_ne)
 open BeamcProofs.CertCheck.CsrSiteMach (SavedOk)
@@ -448,7 +448,7 @@ packed resolver (`RtOutResolver`) or of a runtime entry (`RtOutMakeFun`, `RtOutE
 `σv`: the machine as the walk reads it, back from the call (`cb`); `Ret`: the places the results come back in; `retW`: the
 word there is a term's, or `THE_NON_VALUE` where the path names the results (a builtin's call that raised); `one`: a register
 holds the result of a call with one; `resTy`: the barrier's paired results are terms. -/
-theorem barTgt_at (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) (r : RunStat R)
+theorem barTgt_at_ty (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) (r : RunStat R)
     (x86 : P.arch = Arch.x86) {g : Nat} (hg : g < P.nfun) (G : MoveStat P g) (B : BifStat P g)
     (hmf : MfIn P.arch.csrs P.prog g (P.W g).mf) (frame : P.prog.frameSize g = (P.W g).mf.frame_size.val)
     (epo : EpochOpens R) (pwo : RetsOpen R) {c k0 i : Nat} {k : Nat × Nat} {π : Nat → Nat} {p : CPath}
@@ -469,6 +469,7 @@ theorem barTgt_at (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) (r
     (hvw : MachEv.heapView P.arch P.prog (R.T.st kr) = MachEv.heapView P.arch P.prog σv)
     (hca : (R.T.st kr).proc.ctxAddr = σv.proc.ctxAddr)
     {Ret : BeamcProofs.CertCheck.BarPlace.Place → Prop}
+    {ty : BeamcCore.Opt.ssa.ValType}
     (onlyR : BeamcProofs.CertCheck.BarRetReg.OnlyPlaces (BeamcProofs.RouteB.Checker.MachInv.wArena ar) Ret a.writes.val)
     (cxE : ∀ p, Ret p → p.word pin.ctx (Reads.ofState σv.m) =
       BeamcProofs.CertCheck.RetWord.wordAt (P.X g) (Reads.ofState σv.m) p)
@@ -605,7 +606,7 @@ theorem barTgt_at (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) (r
         rw [eA]
         exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1))
       (by rw [eP]; exact M.omem) memOpen.1 mach
-  exact barTgt_places gcG hA ct hlt H.tgt H.hpc hs H.body H.iter H.event H.facts2 uq2 sia2 hstp hka col noBsm pre (G.chk ci hs)
+  exact barTgt_places_ty (ty := ty) gcG hA ct hlt H.tgt H.hpc hs H.body H.iter H.event H.facts2 uq2 sia2 hstp hka col noBsm pre (G.chk ci hs)
     (fun ad w h => s8 ad w (by rwa [deref_val] at h)) (by rw [eP]; exact M.omem)
     (by
       rw [eA, eP]
@@ -1022,7 +1023,7 @@ theorem barTgt_core (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) 
     exact BeamcProofs.CertCheck.RetWord.result_held hs H.hpc H.tgt H.iter H.event H.facts2 ba
       (fun stp h => by rw [← Option.some.inj (hstp.symm.trans h)]; exact onlyR.noMem) hbar
       (by rw [hq]; exact List.mem_singleton_self _)
-  have T := barTgt_at R0 gcG S r x86 hg G B hmf frame epo pwo H sc named ha BS.answer hk hin trav pc cb mv seenV hvw hca
+  have T := barTgt_at_ty (ty := .Term) R0 gcG S r x86 hg G B hmf frame epo pwo H sc named ha BS.answer hk hin trav pc cb mv seenV hvw hca
     (onlyR.places _) (by rintro _ ⟨q, -, rfl⟩; rfl) ?_ (by rintro off ⟨q, -, h⟩; cases h)
     (fun bar hb q hq u hu => .inl (resTy bar hb q hq u hu))
     (BeamcProofs.CertCheck.NoFresh.noFresh_of_accepted_notMap R0 gcG H.path.2.2.1 H.path.2.1 H.tgt H.hpc hs

@@ -23,7 +23,7 @@ theorem codes18 :
 /-! ## Shared facts -/
 
 theorem opSig_lt {o : Nat} {r : List (Option BeamcCore.Opt.ssa.ValType) × BeamcCore.Opt.ssa.ValType}
-    (h : BeamcProofs.SsaSym.opSig o = some r) : o < 300 := by
+    (h : BeamcProofs.SsaSym.opSig o = some r) : o < 32768 := by
   by_contra hc
   unfold BeamcProofs.SsaSym.opSig at h
   rw [if_neg (by omega), if_neg (by omega)] at h
@@ -189,8 +189,12 @@ theorem rule_sound_W_UNBOX {Side : SideT} (hwx : WexpandSoundThm Side) :
   obtain ⟨n1, n6, n11, n20, n23, n26, n27, n28⟩ := codes18
   rw [c18] at h
   unfold certcheck_mach.path_check.word_rule at h
-  simp only [c1, c6, c11, c18, c20, c23, c26, c27, c28, n1, n6, n11, n20, n23, n26, n27, n28,
+  have c30 : certcheck_word.W_PRIM_BOOL = 30#u16 := by unfold certcheck_word.W_PRIM_BOOL; rfl
+  have c31 : certcheck_word.W_FUN_ARITY = 31#u16 := by unfold certcheck_word.W_FUN_ARITY; rfl
+  simp only [c1, c6, c11, c18, c20, c23, c26, c27, c28, c30, c31, n1, n6, n11, n20, n23, n26, n27, n28,
     W_LIT_SAME_eq, (eq_false (by decide) : ((18#u16 : Std.U16) = 29#u16) = False),
+    (eq_false (by decide) : ((18#u16 : Std.U16) = 30#u16) = False),
+    (eq_false (by decide) : ((18#u16 : Std.U16) = 31#u16) = False),
     if_false, ite_false, ↓reduceIte] at h
   obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
   have hget := BeamcProofs.CertCheck.ArenaOk.get_ok hn
@@ -378,17 +382,17 @@ theorem opRow_big {o : Nat} (ho : 300 ≤ o) (va : FullVal) (x : Option FullVal)
   unfold BeamcProofs.SsaSym.opRow
   split <;> first | omega | rfl
 
-theorem extEval_big (names : List String) {o : Nat} (ho : 300 ≤ o) (va : FullVal)
+theorem extEval_big (names : List String) {o : Nat} (ho : 300 ≤ o) (hne : o ≠ 28673) (va : FullVal)
     (x : Option FullVal) : BeamcProofs.SsaSym.extEval names o va x = none := by
   unfold BeamcProofs.SsaSym.extEval
   rw [if_neg (by omega), if_neg (by omega)]
   split <;> first | omega | rfl
 
-theorem evalOpX_big (names : List String) {o : Nat} (ho : 300 ≤ o) (va : FullVal)
+theorem evalOpX_big (names : List String) {o : Nat} (ho : 300 ≤ o) (hne : o ≠ 28673) (va : FullVal)
     (x : Option FullVal) : BeamcProofs.SsaSym.evalOpX names o va x = none := by
   unfold BeamcProofs.SsaSym.evalOpX
   rw [opRow_big ho]
-  exact extEval_big names ho va x
+  exact extEval_big names ho hne va x
 
 /-- A lane-`t` operand has a lane-`t` value. -/
 theorem lane_of {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
@@ -569,8 +573,12 @@ theorem rule_sound_W_I64_ARITH {Side : SideT} (hwx : WexpandSoundThm Side)
   obtain ⟨n1, n6, n11, n18, n20, n26, n27, n28⟩ := codes23
   rw [c23] at h
   unfold certcheck_mach.path_check.word_rule at h
-  simp only [c1, c6, c11, c18, c20, c23, c26, c27, c28, n1, n6, n11, n18, n20, n26, n27, n28,
+  have c30 : certcheck_word.W_PRIM_BOOL = 30#u16 := by unfold certcheck_word.W_PRIM_BOOL; rfl
+  have c31 : certcheck_word.W_FUN_ARITY = 31#u16 := by unfold certcheck_word.W_FUN_ARITY; rfl
+  simp only [c1, c6, c11, c18, c20, c23, c26, c27, c28, c30, c31, n1, n6, n11, n18, n20, n26, n27, n28,
     W_LIT_SAME_eq, (eq_false (by decide) : ((23#u16 : Std.U16) = 29#u16) = False),
+    (eq_false (by decide) : ((23#u16 : Std.U16) = 30#u16) = False),
+    (eq_false (by decide) : ((23#u16 : Std.U16) = 31#u16) = False),
     if_false, ite_false, ↓reduceIte] at h
   obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
   have hget := BeamcProofs.CertCheck.ArenaOk.get_ok hn
@@ -694,7 +702,8 @@ theorem rule_sound_W_I64_ARITH {Side : SideT} (hwx : WexpandSoundThm Side)
       have hd := (hden (by rintro ⟨o, a', b', e⟩; rw [hget'] at e; cases e)).resolve_right
         fun ⟨_, _, h⟩ => by rcases h with ⟨_, e, _⟩ | ⟨_, e, _⟩ <;> (rw [hget'] at e; cases e)
       obtain ⟨va, -, hcase⟩ := denote_op_some (absArena_op hget' h14) hd
-      rcases hcase with ⟨-, he⟩ | ⟨-, vb, -, he⟩ <;> rw [evalOpX_big _ hbig] at he <;> cases he
+      rcases hcase with ⟨-, he⟩ | ⟨-, vb, -, he⟩ <;> rw [evalOpX_big _ hbig (by
+        rcases hres with ⟨e | e, -⟩ | ⟨e, -⟩ <;> rw [e] <;> simp only [c_add_hi, c_sub_hi, c_mul_hi] <;> omega)] at he <;> cases he
     · try simp at h
       obtain ⟨alv, halv, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨now, hnow, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -951,8 +960,12 @@ theorem rule_sound_W_TERM_ORDER {Side : SideT} (hwx : WexpandSoundThm Side) :
   obtain ⟨n1, n6, n11, n18, n23, n26, n27, n28⟩ := codes20
   rw [c20] at h
   unfold certcheck_mach.path_check.word_rule at h
-  simp only [c1, c6, c11, c18, c20, c23, c26, c27, c28, n1, n6, n11, n18, n23, n26, n27, n28,
+  have c30 : certcheck_word.W_PRIM_BOOL = 30#u16 := by unfold certcheck_word.W_PRIM_BOOL; rfl
+  have c31 : certcheck_word.W_FUN_ARITY = 31#u16 := by unfold certcheck_word.W_FUN_ARITY; rfl
+  simp only [c1, c6, c11, c18, c20, c23, c26, c27, c28, c30, c31, n1, n6, n11, n18, n23, n26, n27, n28,
     W_LIT_SAME_eq, (eq_false (by decide) : ((20#u16 : Std.U16) = 29#u16) = False),
+    (eq_false (by decide) : ((20#u16 : Std.U16) = 30#u16) = False),
+    (eq_false (by decide) : ((20#u16 : Std.U16) = 31#u16) = False),
     if_false, ite_false, ↓reduceIte] at h
   obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
   have hget := BeamcProofs.CertCheck.ArenaOk.get_ok hn
@@ -1349,8 +1362,12 @@ theorem rule_sound_W_TERM_ADD {Side : SideT} (hwx : WexpandSoundThm Side)
   obtain ⟨n6, n11, n18, n20, n23, n26, n27, n28⟩ := codes1
   rw [c1] at h
   unfold certcheck_mach.path_check.word_rule at h
-  simp only [c1, c6, c11, c18, c20, c23, c26, c27, c28, n6, n11, n18, n20, n23, n26, n27, n28,
+  have c30 : certcheck_word.W_PRIM_BOOL = 30#u16 := by unfold certcheck_word.W_PRIM_BOOL; rfl
+  have c31 : certcheck_word.W_FUN_ARITY = 31#u16 := by unfold certcheck_word.W_FUN_ARITY; rfl
+  simp only [c1, c6, c11, c18, c20, c23, c26, c27, c28, c30, c31, n6, n11, n18, n20, n23, n26, n27, n28,
     W_LIT_SAME_eq, (eq_false (by decide) : ((1#u16 : Std.U16) = 29#u16) = False),
+    (eq_false (by decide) : ((1#u16 : Std.U16) = 30#u16) = False),
+    (eq_false (by decide) : ((1#u16 : Std.U16) = 31#u16) = False),
     if_false, ite_false, ↓reduceIte] at h
   obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
   have hget := BeamcProofs.CertCheck.ArenaOk.get_ok hn
@@ -1565,7 +1582,8 @@ theorem rule_sound_W_TERM_ADD {Side : SideT} (hwx : WexpandSoundThm Side)
       have hd := (hden (by rintro ⟨o, a', b', e⟩; rw [hget'] at e; cases e)).resolve_right
         fun ⟨_, _, h⟩ => by rcases h with ⟨_, e, _⟩ | ⟨_, e, _⟩ <;> (rw [hget'] at e; cases e)
       obtain ⟨va, -, hcase⟩ := denote_op_some (absArena_op hget' h14) hd
-      rcases hcase with ⟨-, he⟩ | ⟨-, vb, -, he⟩ <;> rw [evalOpX_big _ hbig] at he <;> cases he
+      rcases hcase with ⟨-, he⟩ | ⟨-, vb, -, he⟩ <;> rw [evalOpX_big _ hbig (by
+        rcases hop with e | e | e <;> rw [e] <;> simp only [c_addt_hi, c_subt_hi, c_mult_hi] <;> omega)] at he <;> cases he
     · try simp at h
       obtain ⟨alv, halv, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨now, hnow, h⟩ := (bind_eq_ok _ _ _).mp h

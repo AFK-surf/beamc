@@ -115,13 +115,22 @@ theorem epochOk_close {X : CutCtx World} {ar arS : BeamcCore.Opt.ssa_sym.sym.Are
     (aliveLt : ∀ alv, certcheck_mach.path_check.alive_at psT st.epoch = ok alv →
       ∀ u ∈ alv.val, u.val < ar.nodes.val.length)
     (envT : EnvTyped X.f Es) (link : ValLinkV arS arS vn Es)
+    (noDeadVal : ∀ i t v, BeamcProofs.RouteB.Cut.Word.DeadRaw arS Es i t v → vn i = some (t, v) →
+      ∀ u, arS.nodes.val[i]? ≠ some (.Val u))
     (typed : BeamcProofs.SsaSym.TypedOps X.f (absArena arS))
     (rec : (∀ now, certcheck_mach.path_check.lits_at psS st.epoch = ok now → now.v.val = psT.lits.v.val) ∧
       (∀ stp lit pol, (stp, lit, pol, st.epoch) ∈ psS.lit_at.val → (lit, pol) ∈ psT.lits.v.val) ∧
       ∀ alv, certcheck_mach.path_check.alive_at psS st.epoch = ok alv →
         certcheck_mach.path_check.alive_at psT st.epoch = ok alv)
     (gcs : ∀ g ∈ psT.gc_epochs.val, g ∈ psS.gc_epochs.val)
-    (ltTuples : LitTuplesOk Es psS) :
+    (ltTuples : LitTuplesOk Es psS)
+    (hvt : ∀ (b : certcheck_mach.path_check.Bar) (cond v : Std.U32),
+      b ∈ psS.bars.val → b.op = certcheck_mach.path_check.B_PRIM → b.epoch.val ≤ st.epoch.val →
+      b.results.val = [cond] →
+      (∃ h0 : 0 < b.imm.val.length,
+        UScalar.cast .U32 b.imm.val[0] = 2#u32 ∨ UScalar.cast .U32 b.imm.val[0] = 8#u32) →
+      ar.nodes.val[cond.val]? = some (.Val v) →
+      X.f.val_types.val[v.val]? = some .Bool) :
     EpochOk X.linked X.f Es arS psS st.epoch := by
   obtain ⟨hnow, hat, hal⟩ := rec
   obtain ⟨nov, bd, fu⟩ := okS
@@ -130,6 +139,11 @@ theorem epochOk_close {X : CutCtx World} {ar arS : BeamcCore.Opt.ssa_sym.sym.Are
   obtain ⟨hE, es, hlv⟩ := side E hP
   refine epochOk_of_coh_val pre (fu _ pre).1 kidsS wfS typed envT hc.pv hE ?_ ?_ lt ?_ lb ?_ hat (es.sub gcs)
     (fun alv ha u hu => ⟨aliveLt alv (hal alv ha) u hu, hlv alv (hal alv ha) u hu⟩) hc.fv ci.1 ltTuples
+    (primBoolRun_of_valTypes pre hc.pv
+      (fun i t v hi hv => by rw [evn] at hv; exact link i t v (Nat.lt_of_lt_of_le hi pre.length_le) hv)
+      (fun i t v hd hv u => by rw [evn] at hv; exact noDeadVal i t v hd hv u)
+      (fun w v hr => termL w v (BeamcProofs.CertCheck.FinishBarrierWalk.laneRepr_mono vw hr))
+      envT hvt)
   · intro i t v hi hv
     rw [evn] at hv
     exact link i t v (Nat.lt_of_lt_of_le hi pre.length_le) hv
@@ -156,12 +170,16 @@ theorem srcPart_event {X : CutCtx World} {c : Nat} {σs : State World} {pi ci : 
       SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS → psS.next_pair.val = psT.bars.val.length →
       EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es →
       ValLinkV arS arS vn Es →
+      (∀ i t v, BeamcProofs.RouteB.Cut.Word.DeadRaw arS Es i t v → vn i = some (t, v) →
+        ∀ u, arS.nodes.val[i]? ≠ some (.Val u)) →
       EpsOk X.linked X.f Es arS psS ep → EpsOk X.linked X.f Es arS psS ep')
     -- the same where the source waits at its tail BIF (`SrcLeft`)
     (epsL : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 → ∀ arS psS Es, ArOK X.linked arS →
       arS0.nodes.val <+: arS.nodes.val → Log psS = Log psS0 → BeamcProofs.SsaSym.TypedOps X.f (absArena arS) →
       EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es →
       ValLinkV arS arS vn Es →
+      (∀ i t v, BeamcProofs.RouteB.Cut.Word.DeadRaw arS Es i t v → vn i = some (t, v) →
+        ∀ u, arS.nodes.val[i]? ≠ some (.Val u)) →
       EpsOk X.linked X.f Es arS psS ep → EpsOk X.linked X.f Es arS psS ep') :
     SrcPart X c σs pi ci ar0 w0 ps' vn pw ep' rv' := by
   intro arS0 psS0 wS0 hs
@@ -176,11 +194,13 @@ theorem srcPart_event {X : CutCtx World} {c : Nat} {σs : State World} {pi ci : 
         h.2 (g h.1), g15, g16, g17,
       fun i t v hd hv => by obtain ⟨hm, hl⟩ := hnd i t v hd hv; exact ⟨by unfold IsMapGetRes at hm ⊢; rwa [hb], hl⟩,
       g18.of_push (List.prefix_refl _) hr (fun b hb' => by rw [hb]; exact hb'),
-      epsL arS0 psS0 wS0 hs arS psS Es g8 g9 g10 g11 g15 g16 g20.2.1 g17.1 g19, g20⟩
+      epsL arS0 psS0 wS0 hs arS psS Es g8 g9 g10 g11 g15 g16 g20.2.1 g17.1
+        (fun i t v hd hv u => (hnd i t v hd hv).2 u) g19, g20⟩
   exact .inl ⟨b, k, arS, psS, Es, σp, h0, h1, by rw [hb]; exact h2, h3, h4, h5, h6, h7, h8, h9,
     fun i t v hd hv => by obtain ⟨hm, hl⟩ := hnd i t v hd hv; exact ⟨by unfold IsMapGetRes at hm ⊢; rwa [hb], hl⟩,
     h10.of_push (List.prefix_refl _) hr (fun b hb' => by rw [hb]; exact hb'),
-    eps arS0 psS0 wS0 hs b k arS psS Es h1 h2 h6 h7 h8 h9.1 h11, h12, h13⟩
+    eps arS0 psS0 wS0 hs b k arS psS Es h1 h2 h6 h7 h8 h9.1
+      (fun i t v hd hv u => (hnd i t v hd hv).2 u) h11, h12, h13⟩
 
 /-! ## The arenas at a sync point, on any path -/
 
@@ -316,18 +336,27 @@ theorem srcPart_gc (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs
       arS0.nodes.val <+: arS.nodes.val → Log psS = Log psS0 → BeamcProofs.SsaSym.TypedOps X.f (absArena arS) →
       EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es →
       ValLinkV arS arS vn Es →
+      (∀ i t v, BeamcProofs.RouteB.Cut.Word.DeadRaw arS Es i t v → vn i = some (t, v) →
+        ∀ u, arS.nodes.val[i]? ≠ some (.Val u)) →
       EpsOk X.linked X.f Es arS psS y.2.1.epoch.val → EpsOk X.linked X.f Es arS psS st2.epoch.val := by
-    intro arS0 psS0 wS0 hs arS psS Es okS preS logS typedS envT hlit hnames link eps
+    intro arS0 psS0 wS0 hs arS psS Es okS preS logS typedS envT hlit hnames link noDeadVal eps
     obtain ⟨hep, -, hrec⟩ := gc_epochs R ht hy hs hpc hsg hi hte
     obtain ⟨_, _, arE, stE, curE, stp, e, psE, run, -, preE, -, -⟩ := tgt_rest R ht hy hs
     have pre : y.1.nodes.val <+: arS.nodes.val :=
       (rtg_grow R gcG run (.inr fun k hk => by cases hk)).trans (preE.trans preS)
     obtain ⟨side, aliveLt⟩ := cutEnv_side lk lf (entryCsr := entryCsr) (pin := pin) (ma := ma) (Vw := Vw) rfl al
       (List.prefix_refl _) hlit hnames
+    obtain ⟨arE, preSE, hvtE⟩ := prim_query_bar_bool_of_accepted hA hs
+    have preYE : y.1.nodes.val <+: arE.nodes.val :=
+      ((rtg_grow R gcG run (.inr fun k hk => by cases hk)).trans preE).trans preSE
     have cur' : EpochOk X.linked X.f Es arS psS y.2.1.epoch :=
-      epochOk_close (psT := psT) coh fa termL pre okS side aliveLt envT link typedS (hrec psS logS)
+      epochOk_close (psT := psT) coh fa termL pre okS side aliveLt envT link noDeadVal typedS (hrec psS logS)
         (gcs_sub R ht hy hs logS)
         (litTuplesOk_of_facts lf hlit hnames.1 ((congrArg (·.2.2.2.2.2.2) logS).trans (srcStart_litTuples hs)))
+        (fun b cond v hb hop _ hres himm hvc =>
+          hvtE b cond v (by rwa [← show psS.bars = psS0.bars from congrArg (·.1) logS])
+            hop hres himm
+            (BeamcProofs.CertCheck.AddSound.prefix_getElem? preYE hvc))
     refine ⟨eps.1, fun s0 lit pol ep hl hlt => ?_⟩
     rw [hep] at hlt
     rcases Nat.lt_succ_iff_lt_or_eq.mp hlt with hlt | he
@@ -367,10 +396,10 @@ theorem srcPart_gc (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs
     | same ng _ _ _ => exact absurd rfl (ng _)
     | lit _ _ _ ng _ _ _ _ _ _ _ => exact absurd rfl (ng _)
     | gc _ _ _ _ _ _ _ _ h _ _ => exact h
-  intro arS0 psS0 wS0 hs b k' arS psS Es sy _ envT hlit hnames link eps
+  intro arS0 psS0 wS0 hs b k' arS psS Es sy _ envT hlit hnames link noDeadVal eps
   obtain ⟨_, _, _, _, _, _, _, _, _, -, _, -, hnb⟩ := tgt_rest R ht hy hs
   obtain ⟨okS, preS, logS⟩ := src_sync_arena hA hs sy hnb
   exact close arS0 psS0 wS0 hs arS psS Es okS preS logS (typed_of_accepted hA _ _ _ hs _ _ _ _ sy) envT hlit hnames
-    link eps
+    link noDeadVal eps
 
 end BeamcProofs.CertCheck.CutWalk

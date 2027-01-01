@@ -781,8 +781,9 @@ def RawTrace (h : HeapView) (w : BitVec 64) (cls : ExcClass) : Prop :=
   ∃ rest : List FullVal, (rest.length = 1 ∨ rest.length = 2) ∧
     FullRepr h w (.tuple (.atom h.consts.rawMark :: .atom (Beam.classAtom cls) :: rest))
 
-/-- `beamc_core::encode::PRIM_GET_EXCEPTION` and `PRIM_RE_RAISE`'s value: the primitive codes `RowSem.prim`
-knows (`prim_codes_match_the_lean_row` compares them with the Rust encoder's). -/
+/-- `beamc_core::encode::PRIM_*` values: the primitive codes `RowSem.prim` knows
+(`prim_codes_match_the_lean_row` compares them with the Rust encoder's). -/
+def primIsFunctionArity : Nat := 2
 def primHasMapFields : Nat := 8
 def primUpdateRecord : Nat := 10
 def primMapGetElements : Nat := 11
@@ -794,6 +795,13 @@ def primReRaise : Nat := 22
 /-- `beamc_core::abi_names::PRIM_BRANCH_ONLY`: bit 32 of `CallRt Prim`'s count argument marks a
 branch-only `MapGetElements` (returns 0 without raising on a missing map or key). -/
 def primBranchOnlyFlag : Nat := 2 ^ 32
+
+/-- `erlang:is_function/2` (`beamrt::bif::has_arity`): `true` iff `f` is a local or export fun
+whose arity matches the small integer `n` (`0 ≤ n < 2^32`). -/
+def isFunArityBool : FullVal → FullVal → Bool
+  | .fn (.local _ _ a) _, .int n => decide (0 ≤ n ∧ n < 2 ^ 32 ∧ n.toNat = a)
+  | .fn (.exported _ _ a) _, .int n => decide (0 ≤ n ∧ n < 2 ^ 32 ∧ n.toNat = a)
+  | _, _ => false
 
 /-- The exit a pending exit signal causes. -/
 def exitOf (reason : FullVal) : Exception := ⟨.exit, reason, .nil⟩
@@ -1651,6 +1659,10 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
         ∃ cls reason, RawTrace (heapView arch prog s) (ctxWord abi s (.xReg 0)) cls ∧
           FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 1)) reason ∧
           s'.m.regs arch.retReg = 0 ∧ ExcOf arch abi prog s' ⟨cls, reason, .nil⟩) ∨
+      (prog.primOf (arch.arg s.m 1).toNat = some primIsFunctionArity ∧ arch.arg s.m 2 = 2 ∧
+        ∃ fv av, FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 0)) fv ∧
+          FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 1)) av ∧
+          s'.m.regs arch.retReg = if isFunArityBool fv av then 1 else 0) ∨
       (prog.primOf (arch.arg s.m 1).toNat = some primHasMapFields ∧
         let n := (arch.arg s.m 2).toNat
         1 ≤ n ∧ n ≤ abi.xMax ∧
@@ -1807,6 +1819,9 @@ def RowSem.pre (arch : Arch) (abi : Abi) (prog : Prog) : RowSem → State W → 
       (prog.primOf (arch.arg s.m 1).toNat = some primReRaise ∧ arch.arg s.m 2 = 2 ∧
         ∃ cls reason, RawTrace (heapView arch prog s) (ctxWord abi s (.xReg 0)) cls ∧
           FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 1)) reason) ∨
+      (prog.primOf (arch.arg s.m 1).toNat = some primIsFunctionArity ∧ arch.arg s.m 2 = 2 ∧
+        ∃ fv av, FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 0)) fv ∧
+          FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 1)) av) ∨
       (prog.primOf (arch.arg s.m 1).toNat = some primHasMapFields ∧
         let n := (arch.arg s.m 2).toNat
         1 ≤ n ∧ n ≤ abi.xMax ∧ ∃ args, xArgsRepr arch abi prog s n args) ∨
@@ -1964,21 +1979,23 @@ theorem RowSem.pre_of_holds {arch : Arch} {abi : Abi} {prog : Prog} {runtime : R
     obtain ⟨dest, msg, -, h1, h2, -⟩ := h
     exact ⟨dest, msg, h1, h2⟩
   | prim =>
-    obtain ⟨-, -, h1 | h2 | h3 | h4 | h5 | h6 | h7⟩ := h
+    obtain ⟨-, -, h1 | h2 | hifa | h3 | h4 | h5 | h6 | h7⟩ := h
     · obtain ⟨hp, hn, e, he, ht, -⟩ := h1
       exact .inl ⟨hp, hn, e, he, ht⟩
     · obtain ⟨hp, hn, cls, reason, hr, hf, -⟩ := h2
       exact .inr (.inl ⟨hp, hn, cls, reason, hr, hf⟩)
+    · obtain ⟨hp, hn, fv, av, h1, h2, -⟩ := hifa
+      exact .inr (.inr (.inl ⟨hp, hn, fv, av, h1, h2⟩))
     · obtain ⟨hp, hge, hle, args, hargs, -⟩ := h3
-      exact .inr (.inr (.inl ⟨hp, hge, hle, args, hargs⟩))
-    · obtain ⟨hp, hge, hle, args, hargs, -⟩ := h4
       exact .inr (.inr (.inr (.inl ⟨hp, hge, hle, args, hargs⟩)))
+    · obtain ⟨hp, hge, hle, args, hargs, -⟩ := h4
+      exact .inr (.inr (.inr (.inr (.inl ⟨hp, hge, hle, args, hargs⟩))))
     · obtain ⟨hp, hge, hle, hodd, args, hargs, -⟩ := h5
-      exact .inr (.inr (.inr (.inr (.inl ⟨hp, hge, hle, hodd, args, hargs⟩))))
-    · obtain ⟨hp, hge, hle, hodd, args, hargs, -⟩ := h6
       exact .inr (.inr (.inr (.inr (.inr (.inl ⟨hp, hge, hle, hodd, args, hargs⟩)))))
+    · obtain ⟨hp, hge, hle, hodd, args, hargs, -⟩ := h6
+      exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨hp, hge, hle, hodd, args, hargs⟩))))))
     · obtain ⟨hp, sz, idxs, hpay, hbd, hn, t, vals, hlen, ht, hvals, -⟩ := h7
-      exact .inr (.inr (.inr (.inr (.inr (.inr ⟨hp, sz, idxs, hpay, hbd, hn, t, vals, hlen, ht, hvals⟩)))))
+      exact .inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨hp, sz, idxs, hpay, hbd, hn, t, vals, hlen, ht, hvals⟩))))))
   | unmodeled => exact h.elim
 
 /-- **`pre ∧ gate` is necessary for a successor**: the calling-state part of `holds`. Its converse,

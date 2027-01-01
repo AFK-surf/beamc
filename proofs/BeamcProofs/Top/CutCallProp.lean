@@ -943,6 +943,9 @@ theorem callFunc_compared {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice
     (h1 : mf.ops.val[k.val + 1]? = some op1)
     (hc : mach_verify.segprod.is_cmp_value op1 cret v = ok true) :
     mach_verify.segprod.term_result low (.CallFunc f n) = ok true := by
+  have hat : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beamc_core.mach.MachOp) mf.ops k =
+      ok (.CallFunc f n) := by
+    simp only [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, alloc.vec.Vec.getElem?_Nat_eq, hop]
   unfold mach_verify.segprod.call_checked at h
   obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨hl, em⟩ := vidx_ok _ _ _ hmo

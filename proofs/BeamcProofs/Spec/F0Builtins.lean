@@ -738,7 +738,7 @@ per-opcode differential classes, linked from R-RT-ROW-DATA); a primitive outside
 `MachEv` behaviour. One line per opcode, ascending, `code, -- PrimOp::Variant (owner)`; the
 convention is at `ADMITTED_PRIMS`. -/
 def primAdmitted : List Nat := [
-  -- 2, -- PrimOp::IsFunctionArity (example row, not admitted)
+  2, -- PrimOp::IsFunctionArity (V1b)
   8, -- PrimOp::HasMapFields (P3)
   10, -- PrimOp::UpdateRecord (P4)
   11, -- PrimOp::MapGetElements (P3)

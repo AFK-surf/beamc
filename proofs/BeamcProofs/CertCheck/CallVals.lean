@@ -558,7 +558,7 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   obtain ⟨-, -, ⟨p1, p2⟩, hnb0, ⟨res, hbar⟩, hrec⟩ := barrier_epochs R gcG ht hy hs hpc hsg hi hte
   have hlt := (List.getElem?_eq_some_iff.mp hbar).1
   rcases src arS0 psS0 wS0 hs with ⟨b0, k0, arS, psS, Es, σp, sil, sy, hnp, hmod, hpcσ, env, envT, hlit,
-    hnames, ⟨link, vin⟩, -, pend, eps, reach, safe⟩ |
+    hnames, ⟨link, vin⟩, hnd, pend, eps, reach, safe⟩ |
     ⟨-, -, -, -, -, -, psS, -, -, -, -, -, -, -, -, -, -, g5, g6, -, -, -, g10, -⟩
   swap
   · exfalso
@@ -571,7 +571,8 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   obtain ⟨hpx, x', b', sb, bu, fr, z, σ1, tr1, h1, h2, h5, hn, st1, er1, at1, coh1, frz, pk, -⟩ :=
     barrier_ready R gcG hA ht hy hpc hsg hi hte
       (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) coh fa side aliveLt nnv
-      BeamcProofs.CertCheck.BootShape.termLane hs sy hnp hmod hpcσ env S link eps reach safe
+      BeamcProofs.CertCheck.BootShape.termLane hs sy hnp hmod hpcσ env S link
+      (fun i t v hd hv u => (hnd i t v hd hv).2 u) eps reach safe
       (typed_of_accepted hA _ _ _ hs _ _ _ _ sy)
       (fun _ h => litTuplesOk_of_facts lf hlit hnames.1 h)
   obtain ⟨tr1, st1, er1, pk⟩ := sil.1.andThen st1 er1 pk
@@ -730,7 +731,7 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
       have entry := BeamcProofs.CertCheck.CutWalk.raised_entry R gcG hA ht hpc hsg hi hte hs h1 h2 hrais hn
         (by intro ds' pa' t' hpr; rw [hcd] at hpr; cases hpr)
       refine ⟨σ1, tr1, b', z.2.2.2.1.val, sb, ds, us, some t0, t, ps, rs, st1, er1, pk, at1.md,
-        ⟨b', sb, h2.hsb, .inl ⟨z.2.2.2.1.val, _, key, hins, at1.pc, hkey, rfl⟩⟩, at1.pc, h2.hsb, hins, hdc,
+        ⟨b', sb, h2.hsb, .inl ⟨z.2.2.2.1.val, _, key, hins, at1.pc, hkey, rfl, rfl⟩⟩, at1.pc, h2.hsb, hins, hdc,
         (by intro h; cases h), (fun edge he => by cases he; exact ⟨hown, .inr entry, xt, het⟩), at1.safe,
         hps, hrs, tyd, by omega, ⟨arS0, psS0, wS0, hs, p2, fun bar hb r hr u hu => ?_⟩, fun vs reads => ?_⟩
       · exfalso
@@ -953,7 +954,7 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
     rw [ed]
     exact List.mem_singleton_self _
   refine ⟨σ1, tr1, b', k.val, sb, ds, us, fail, t, ps, rs, st1, er1, pk, at1.md,
-    ⟨b', sb, hsb, .inl ⟨k.val, _, key, hins, at1.pc, hkey, rfl⟩⟩, at1.pc, hsb, hins, hdc,
+    ⟨b', sb, hsb, .inl ⟨k.val, _, key, hins, at1.pc, hkey, rfl, rfl⟩⟩, at1.pc, hsb, hins, hdc,
     hstepS, hcaught, at1.safe,
     hps, hrs, tyd, hd1, ⟨arS0, psS0, wS0, hs, p2, fun bar hb r hr u hu => ?_⟩, fun vs reads => ?_⟩
   · rw [hbar] at hb

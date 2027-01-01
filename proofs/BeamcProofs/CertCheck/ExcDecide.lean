@@ -206,11 +206,28 @@ theorem justifies_setCC {ar ar' : Arena} {ps : certcheck_mach.path_check.P} {px 
     exact ⟨rfl, ep, ho⟩
   · exfalso
     replace h := iteP_f cr h
-    obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
-    have hn := BeamcProofs.CertCheck.ArenaOk.get_ok hn
-    rw [hc] at hn
-    obtain rfl := Option.some.inj hn
-    exact bad h
+    by_cases cr30 : rule = certcheck_word.W_PRIM_BOOL
+    · replace h := iteP_t cr30 h
+      obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+      have e := Result.ok_injective h
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨ht, rfl, -⟩ := e
+      unfold certcheck_mach.path_check.prim_bool_rule at hb1
+      obtain ⟨n, hn, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
+      have hn := BeamcProofs.CertCheck.ArenaOk.get_ok hn
+      rw [hc] at hn
+      obtain rfl := Option.some.inj hn
+      dsimp only at hb1
+      simp only [bind_ok] at hb1
+      have e1 := Result.ok_injective hb1
+      rw [← e1] at ht
+      cases ht
+    · replace h := iteP_f cr30 h
+      obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
+      have hn := BeamcProofs.CertCheck.ArenaOk.get_ok hn
+      rw [hc] at hn
+      obtain rfl := Option.some.inj hn
+      exact bad h
 
 /-- **An accepted exception check with an edge** (`exc_decide`): the call has one result `r`; the log's first literal
 of the epoch the call opened is `SetCC(Eq, r, THE_NON_VALUE)`, with the polarity the path claims (`takes`). -/

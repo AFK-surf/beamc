@@ -236,12 +236,31 @@ theorem srcTail_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   · -- Pure
     replace h := iteB_f (c := false) rfl h
     bad_if (alloc.vec.Vec.len s3.defs != 1#usize) as hlen in h
-    bindv h as ⟨vi, i1⟩ with hx
-    bad_ifp i1 = BeamcCore.CertCheck.ssa_sym.sym.NONE as hne in h
-    bindv h as i2 with hi2
-    bindv h as ⟨z, back⟩ with hm
-    obtain ⟨-, rfl, -⟩ := ok_next h
-    exact ⟨rfl, Or.inl ⟨rfl, rfl⟩⟩
+    bindv h as b3 with hb3
+    cases b3
+    · replace h := iteB_f rfl h
+      bindv h as ⟨vi, i1⟩ with hx
+      bad_ifp i1 = BeamcCore.CertCheck.ssa_sym.sym.NONE as hne in h
+      bindv h as i2 with hi2
+      bindv h as ⟨z, back⟩ with hm
+      obtain ⟨-, rfl, -⟩ := ok_next h
+      exact ⟨rfl, Or.inl ⟨rfl, rfl⟩⟩
+    · replace h := iteB_t rfl h
+      bindv h as b4 with hft
+      cases b4
+      · exact absurd (iteB_f rfl h) bad_ne
+      replace h := iteB_t rfl h
+      bad_if (alloc.vec.Vec.len args != 2#usize) as hlen2 in h
+      bindv h as i2 with hi2
+      bad_ifp i2 = BeamcCore.CertCheck.ssa_sym.sym.NONE as hne2 in h
+      bindv h as i3 with hi3
+      bad_ifp i3 = BeamcCore.CertCheck.ssa_sym.sym.NONE as hne3 in h
+      bindv h as ⟨i4, ar3⟩ with hin
+      bindv h as ⟨vi, u0⟩ with hx
+      bindv h as i5 with hi5
+      bindv h as ⟨z, back⟩ with hm
+      obtain ⟨-, rfl, -⟩ := ok_next h
+      exact ⟨rfl, Or.inl ⟨rfl, rfl⟩⟩
   · -- Fallible
     bad_if (alloc.vec.Vec.len s3.defs != 1#usize) as hlen in h
     bad_ifp s3.fails = BeamcCore.CertCheck.ssa_sym.sym.NONE as hfn in h
@@ -262,6 +281,10 @@ theorem srcTail_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     obtain ⟨n, rfl⟩ := next_dec_shape hnd
     exact ⟨rfl, Or.inl ⟨rfl, rfl⟩⟩
   · -- Raising
+    bindv h as bt0 with hbt0
+    cases bt0
+    · exact absurd (iteB_f rfl h) bad_ne
+    replace h := iteB_t rfl h
     bindv h as handler with hh
     bindv h as bt with hbt
     bad_if bt as hbtf in h
@@ -318,6 +341,10 @@ theorem srcTail_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     obtain ⟨nd, rfl⟩ := exc_decide_shape hex
     exact ⟨h2c.trans h3b, Or.inr ⟨by rw [h2a]; exact h3c, by rw [h2b]; exact h3a⟩⟩
   · -- Effect
+    bindv h as bt0 with hbt0
+    cases bt0
+    · exact absurd (iteB_f rfl h) bad_ne
+    replace h := iteB_t rfl h
     bindv h as handler with hh
     bindv h as bt with hbt
     bad_if bt as hbtf in h
@@ -409,7 +436,11 @@ theorem srcTail_taken_ne_next {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction
     | some tt =>
       rw [hx] at h
       exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
-  · bindv h as handler with hh
+  · bindv h as bt0 with hbt0
+    cases bt0
+    · exact absurd (iteB_f rfl h) bad_ne
+    replace h := iteB_t rfl h
+    bindv h as handler with hh
     bindv h as bt with hbt
     bad_if bt as hbtf in h
     bindv h as o with ho
@@ -436,7 +467,11 @@ theorem srcTail_taken_ne_next {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction
     replace h := iteP_f hraised h
     bad_if (ex != BeamcCore.CertCheck.opt_verify.VALID) as hvalid in h
     exact edge_of_taken hbt hbtf ((exc_decide_facts hex).2.1 (by simpa using hvalid) rfl)
-  · bindv h as handler with hh
+  · bindv h as bt0 with hbt0
+    cases bt0
+    · exact absurd (iteB_f rfl h) bad_ne
+    replace h := iteB_t rfl h
+    bindv h as handler with hh
     bindv h as bt with hbt
     bad_if bt as hbtf in h
     bindv h as o with ho
