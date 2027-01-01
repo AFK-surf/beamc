@@ -226,9 +226,7 @@ theorem edge_err_ne_zero {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
       subst hr1e
       have e := (Prod.mk.inj (Result.ok_injective h)).1
       cases e; simp [mach_verify.segprod.ERR_SEGMENT_SIZE]
-    · rw [hr] at h
-      simp only [Std.bind_ok] at h
-      obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
+    · obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
       unfold core.result.Result.Insts.CoreOpsTry.branch at hcf
       dsimp only at hcf
       cases Result.ok_injective hcf
