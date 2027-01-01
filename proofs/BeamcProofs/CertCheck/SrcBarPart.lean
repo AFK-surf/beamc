@@ -761,9 +761,23 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
       SrcAtPos X.linked X.runtime X.code X.f X.base X.m X.entry Es b' z.2.2.2.1.val z.1 z.2.1 σ1 →
       SrcOff X pi ci ar0 w0 ps' st2.epoch.val npin') :
     SrcPart X c σ' pi ci ar0 w0 ps' (excVn psT ps' npin vn) pw st2.epoch.val rv' ∨
-      SrcOff X pi ci ar0 w0 ps' st2.epoch.val npin' := by
-  by_cases hoff : SrcOff X pi ci ar0 w0 ps' st2.epoch.val npin'
-  · exact .inr hoff
+      (SrcOff X pi ci ar0 w0 ps' st2.epoch.val npin' ∧
+        ∃ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 ∧
+          ∃ (hpx : pi.val < X.cert.paths.val.length) x' b' sb bu fr (z : BState),
+            Relation.ReflTransGen (ContStep (walkBody X.f X.cert.paths.val[pi.val]
+              X.cert.cut.paths.val[pi.val])) (arS0, psS0, wS0, .Bad certcheck.CC_END, 0#usize, true) x' ∧
+            RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z ∧
+            RaisedAt X.f X.cert.paths.val[pi.val] sb bu fr z ∧
+            z.2.1.next_pair.val = psT.bars.val.length) := by
+  by_cases hOffR : SrcOff X pi ci ar0 w0 ps' st2.epoch.val npin' ∧
+      ∃ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 ∧
+        ∃ (hpx : pi.val < X.cert.paths.val.length) x' b' sb bu fr (z : BState),
+          Relation.ReflTransGen (ContStep (walkBody X.f X.cert.paths.val[pi.val]
+            X.cert.cut.paths.val[pi.val])) (arS0, psS0, wS0, .Bad certcheck.CC_END, 0#usize, true) x' ∧
+          RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z ∧
+          RaisedAt X.f X.cert.paths.val[pi.val] sb bu fr z ∧
+          z.2.1.next_pair.val = psT.bars.val.length
+  · exact .inr hOffR
   refine .inl ?_
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   have hep : st.epoch = y.2.1.epoch := by
@@ -814,7 +828,8 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
       omega) at1.env
   rcases h5 with ⟨z', hstep, hl, hq⟩ | ⟨hidx, arm, ts, ar', ps1, w', hterm, hst, hnp1⟩ | hrais
   rotate_left 2
-  · exact absurd (exc arS0 psS0 wS0 hs hpx x' b' sb bu fr z σ1 tr1 Es h1 h2 hrais hn st1 at1) hoff
+  · exact absurd ⟨exc arS0 psS0 wS0 hs hpx x' b' sb bu fr z σ1 tr1 Es h1 h2 hrais hn st1 at1,
+      arS0, psS0, wS0, hs, hpx, x', b', sb, bu, fr, z, h1, h2, hrais, hn⟩ hOffR
   rotate_left
   · exact .inr (srcLeft_of_row R gcG hA ht hpc hsg sf ct hi hte no2 hs envT hlit hnames h1 h2 hidx hterm hst hnp1
       hn at1 link' vin' hndZ (pend.of_push gz rfl fun _ hb => hb)

@@ -721,9 +721,17 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
     SrcPart X c σ' pi ci ar0 w0 ps' (excVn psT ps' npin vn) (pwOf X RR H ci pi ar0 w0) st2.epoch.val
         (LeftWord (H (i + 1)) (barPin ps' npin fz st2 (RR ar0 w0 (i + 1)) mv)) ∨
       (SrcOff X pi ci ar0 w0 ps' st2.epoch.val (barPin ps' npin fz st2 (RR ar0 w0 (i + 1)) mv) ∧
-        ∃ bM kM sbM dsM paM tM, X.f.blocks.val[bM]? = some sbM ∧
-          sbM.instrs.val[kM]? = some (.Prim dsM .MapGetElements paM (some tM)) ∧
-          σ1.frame.point.pc = blockPc X.f X.base bM + kM) := by
+        ((∃ bM kM sbM insM eM, X.f.blocks.val[bM]? = some sbM ∧
+            sbM.instrs.val[kM]? = some insM ∧
+            BeamcCore.CertCheck.ssa.verify.instr_edge insM = ok (some eM) ∧
+            σ1.frame.point.pc = blockPc X.f X.base bM + kM) ∨
+          ∃ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 ∧
+            ∃ (hpx : pi.val < X.cert.paths.val.length) x' b' sb bu fr (z : BState),
+              Relation.ReflTransGen (ContStep (walkBody X.f X.cert.paths.val[pi.val]
+                X.cert.cut.paths.val[pi.val])) (arS0, psS0, wS0, .Bad certcheck.CC_END, 0#usize, true) x' ∧
+              RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z ∧
+              RaisedAt X.f X.cert.paths.val[pi.val] sb bu fr z ∧
+              z.2.1.next_pair.val = psT.bars.val.length)) := by
   have no2 : ar2.overflow = false := fa2.2.2.1
   obtain ⟨vals, ar1, res, terms, hv, L1, hfin, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
   obtain ⟨bar0, hbar0⟩ : ∃ bar, ps'.bars.val[psT.bars.val.length]? = some bar := by
@@ -801,14 +809,18 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
     rcases B with B | B
     swap
     · -- the call raised
-      refine srcPart_barrier_raised R0 gcG hA ht hpc hsg sf ct hi hte no2 na nm nf src coh fa lk lf al nnv termL stat small run stop
-        B.row fun bar r hbar hr => ?_
+      refine (srcPart_barrier_raised R0 gcG hA ht hpc hsg sf ct hi hte no2 na nm nf src coh fa lk lf al nnv termL stat small run stop
+        B.row fun bar r hbar hr => ?_).imp id (fun h => ⟨h, .inl (by
+          rcases B.row with ⟨b1, k1, sb1, d, m, fn, xs, t, _, _, _, _, _, hb1, hi1, hpc1, -⟩ |
+            ⟨b1, k1, sb1, ds, fn, xs, t, _, hb1, hi1, hpc1, -⟩
+          · exact ⟨b1, k1, sb1, _, t, hb1, hi1, rfl, hpc1⟩
+          · exact ⟨b1, k1, sb1, _, t, hb1, hi1, rfl, hpc1⟩)⟩)
       obtain rfl : bar0 = bar := Option.some.inj (hbar0.symm.trans hbar)
       obtain ⟨q, hq, hpin⟩ := barPin_held (npin := npin) (fz := fz) (R' := RR ar0 w0 (i + 1))
         (notPend_res r (by rw [hr]; simp)) (one r hr)
       rw [hpin, B.word r hr q hq]
-    refine srcPart_barrier R0 gcG hA ht hpc hsg sf ct hi hte na nm nf no2 src coh fa lk lf al nnv termL stat
-      ?_ ?_ ?_
+    refine (srcPart_barrier R0 gcG hA ht hpc hsg sf ct hi hte na nm nf no2 src coh fa lk lf al nnv termL stat
+      ?_ ?_ ?_).imp id (fun ⟨h1, h2⟩ => ⟨h1, .inr h2⟩)
     · -- a `TailCallBif`
       intro arS0 psS0 wS0 _ _ x' b' sb bu fr z arm ts ar' ps1 w' _ h2 hk hbif _ _ _ Es σ2 tr2 _ _ _ _ _ _
         run2 _ at2
@@ -872,8 +884,8 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
         exact B.not_mapGet b' _ sb ds pa t h2.hsb hpr at2.pc
   · -- returned via `ExcRow` (`GetException` / `MapPutAssoc` / `MapPutExact`): `one` is never needed
     obtain ⟨bE, kE, sbE, insE, keyE, hEb, hEk, hEkey, hEpc, hEexc, hEnmg⟩ := B
-    refine srcPart_barrier R0 gcG hA ht hpc hsg sf ct hi hte na nm nf no2 src coh fa lk lf al nnv termL stat
-      ?_ ?_ ?_
+    refine (srcPart_barrier R0 gcG hA ht hpc hsg sf ct hi hte na nm nf no2 src coh fa lk lf al nnv termL stat
+      ?_ ?_ ?_).imp id (fun ⟨h1, h2⟩ => ⟨h1, .inr h2⟩)
     · -- cannot be a `TailCallBif`
       intro arS0 psS0 wS0 _ _ x' b' sb bu fr z arm ts ar' ps1 w' _ h2 hk hbif _ _ _ Es σ2 tr2 _ _ _ _ _ _
         run2 _ at2
@@ -941,7 +953,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
       rtg_grow R0 gcG (b := ((ar, st, cur, certcheck_mach.Ev.Barrier step op imm args, false), psT))
         (Relation.ReflTransGen.single (.iter (ps := psT) hi)) (.inr fun _ h => by cases h)
     by_cases hoff : SrcOff X pi ci ar0 w0 ps' st2.epoch.val (barPin ps' npin fz st2 (RR ar0 w0 (i + 1)) mv)
-    · exact .inr ⟨hoff, bM, kM, sbM, dsM, paM, tM, hMb, hMk, hMpc⟩
+    · exact .inr ⟨hoff, .inl ⟨bM, kM, sbM, _, tM, hMb, hMk, rfl, hMpc⟩⟩
     · refine .inl ?_
       intro arS0 psS0 wS0 hs
       obtain ⟨-, hep2, ⟨-, pre2⟩, hnb0, ⟨resB, hbarB⟩, -⟩ := barrier_epochs R0 gcG ht hy hs hpc hsg hi hte

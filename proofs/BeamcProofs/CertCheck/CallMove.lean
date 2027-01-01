@@ -1226,7 +1226,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
           (by simpa using r1) hklt runs ho_sr
       exact liftAsp_of_barrier_row R0 S hA ct ht hpc hpx hsg hi fa2 hne_fb hmem (by rw [ho_sr, e_sr])
         (fun hl0f hnoEdge => by
-          rcases key with keyP | ⟨_, bM, kM, sbM, dsM, paM, tM, hMb, hMk, hMpc⟩
+          rcases key with keyP | ⟨_, hexOrR⟩
           · rcases keyP arS0 psS0 wS0 hs0 with ⟨b1, k1', arS1, psS1, Es1, σp1, lag1, sy1, hnp1', hmod1, hpc1, env1, envT1, hlit1, hnames1, ⟨link1, vin1⟩, hnd1, pend1, eps1, reach1, safe1⟩ |
               ⟨-, -, -, -, -, -, psS1, -, -, -, -, -, -, -, -, -, -, -, g6, -, -, -, g10, -⟩
             · refine ⟨sb, σp1, Es1, by rw [eb0, hbw]; exact h2.hsb, envT1, hlit1, hnames1, hmod1, ?_, safe1, ?_⟩
@@ -1254,25 +1254,34 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
               rw [hbars'] at g6
               omega
           · exfalso
-            obtain ⟨side, aliveLt⟩ := cutEnv_side S.lk S.lf (entryCsr := entryCsr) (pin := pin) (ma := ma)
-              (Vw := Vw) (by
-                have ev := BeamcProofs.CertCheck.WalkRecord.iter_evEp R0 hi (.inr fun k hk => by cases hk)
-                  (.inr ⟨.inl hy, rfl⟩)
-                rcases ev with ⟨⟨-, k, hk⟩, -⟩ | ⟨-, h⟩
-                · cases hk
-                · exact UScalar.eq_of_val_eq h) al pre hlit hnames
-            obtain ⟨_, _, _, _, _, _, _, σ1', tr1', _, h2', -, -, st1', _, at1', -, -, -, -⟩ :=
-              barrier_ready R0 gcG hA ht hy hpc hsg hi hte
-                (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) coh fa side aliveLt P.nnv
-                BeamcProofs.CertCheck.BootShape.termLane hs0 sy hnp hmod hpcσ env (S.stat Es envT hlit hnames)
-                link (fun i t v hd hv u => (hnd i t v hd hv).2 u) eps reach safe
-                (typed_of_accepted hA _ _ _ hs0 _ _ _ _ sy)
-                (fun _ h => litTuplesOk_of_facts S.lf hlit hnames.1 h)
-            obtain ⟨rfl, -⟩ := sil_det run st1' stop at1'
-            obtain ⟨rfl, rfl⟩ := pos_uniq hMb h2'.hsb
-              (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hMk).1)
-              (Nat.le_of_lt hklt) (hMpc.symm.trans at1'.pc)
-            exact hnoEdge sbM (.Prim dsM .MapGetElements paM (some tM)) tM hMb hMk rfl)
+            rcases hexOrR with ⟨bM, kM, sbM, insM, eM, hMb, hMk, hMe, hMpc⟩ |
+              ⟨arSR, psSR, wSR, hsR, hpxR, xR, bR, sbR, buR, frR, zR, h1R, h2R, hraisR, hnR⟩
+            · obtain ⟨side, aliveLt⟩ := cutEnv_side S.lk S.lf (entryCsr := entryCsr) (pin := pin) (ma := ma)
+                (Vw := Vw) (by
+                  have ev := BeamcProofs.CertCheck.WalkRecord.iter_evEp R0 hi (.inr fun k hk => by cases hk)
+                    (.inr ⟨.inl hy, rfl⟩)
+                  rcases ev with ⟨⟨-, k, hk⟩, -⟩ | ⟨-, h⟩
+                  · cases hk
+                  · exact UScalar.eq_of_val_eq h) al pre hlit hnames
+              obtain ⟨_, _, _, _, _, _, _, σ1', tr1', _, h2', -, -, st1', _, at1', -, -, -, -⟩ :=
+                barrier_ready R0 gcG hA ht hy hpc hsg hi hte
+                  (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) coh fa side aliveLt P.nnv
+                  BeamcProofs.CertCheck.BootShape.termLane hs0 sy hnp hmod hpcσ env (S.stat Es envT hlit hnames)
+                  link (fun i t v hd hv u => (hnd i t v hd hv).2 u) eps reach safe
+                  (typed_of_accepted hA _ _ _ hs0 _ _ _ _ sy)
+                  (fun _ h => litTuplesOk_of_facts S.lf hlit hnames.1 h)
+              obtain ⟨rfl, -⟩ := sil_det run st1' stop at1'
+              obtain ⟨rfl, rfl⟩ := pos_uniq hMb h2'.hsb
+                (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hMk).1)
+                (Nat.le_of_lt hklt) (hMpc.symm.trans at1'.pc)
+              exact hnoEdge sbM insM eM hMb hMk hMe
+            · obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hsR hs0
+              have ⟨rfl, rfl⟩ := BeamcProofs.CertCheck.CutWalk.rowAt_det h1R h1 h2R h2 (by rw [hnR, hn])
+              obtain ⟨zR', -, -, hstepR, hedgR, -⟩ := hraisR
+              have hdet := BeamcProofs.CertCheck.CutWalk.blkBody_det hstepR hstep
+              cases hdet.symm.trans (by rw [hl])
+              -- wait: `hl` is `z'.2.2.2.2 = none` while `hedgR` is `some (.Edge _ _)`!
+              exact absurd rfl (by simp))
     · -- `LeftTerm`: `src_row_at = ok none`
       obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, hsp_src, hasp0, hw0⟩ := id ht_copy
       obtain ⟨-, -, -, ⟨_, hps0⟩⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp0
