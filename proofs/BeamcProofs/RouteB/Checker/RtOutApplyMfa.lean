@@ -854,6 +854,7 @@ theorem out_tailApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
     (run : ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1)
     (stop : AtBarrier (P.X g).f (P.X g).base σ1) (pk : ProcKeep σs σ1)
     (safeSync : ∀ pending w',
+      isSyncCallSite (P.X g).code σ1 →
       SyncStep (P.X g).runtime σ1.process.pid (P.X g).prog.f0Adm drainPrefix σ1.process.world pending w' →
       BeamcProofs.Top.SafeFrom (FullSsa.step (P.X g).runtime (P.X g).code)
         { σ1 with process := { σ1.process with
@@ -946,8 +947,22 @@ theorem out_tailApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
           world := (movePc (R.T.st k.1) cl.pos.val).proc.world
           mailbox := BeamcProofs.CertCheck.WorldAhead.enqueueAll σ1.process.mailbox pending } }
     have hpid1 : σ1.process.pid = (movePc (R.T.st k.1) cl.pos.val).proc.pid := X.ahead.pid
+    have atSync1' : isSyncCallSite (P.X g).code σ1 := by
+      obtain ⟨blk', rws, hb', hbe, hcode⟩ := aRow.code
+      rw [aRow.hb] at hb'; cases hb'
+      obtain ⟨hlen, -, hback⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockExt_rows hbe
+      have hlt : rws.length - 1 < rws.length := by omega
+      have hrw : rws[rws.length - 1]? = some (rws[rws.length - 1]'hlt) := List.getElem?_eq_getElem hlt
+      rcases hback _ _ hrw with ⟨i, hi, _⟩ | ⟨heq, lowered⟩
+      · exact absurd hi (by rw [List.getElem?_eq_none (by omega)]; simp)
+      · rw [aRow.term] at lowered
+        have hat := hcode _ _ hrw
+        unfold isSyncCallSite; rw [X.md, aRow.pc, ← heq, hat]
+        unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.termBlockExt at lowered
+        simp only [Option.some.injEq] at lowered
+        rw [← lowered]; trivial
     have safeS : BeamcProofs.Top.SafeFrom (FullSsa.step (P.X g).runtime (P.X g).code) σsync :=
-      safeSync pending (movePc (R.T.st k.1) cl.pos.val).proc.world (hpid1 ▸ hsyncStep)
+      safeSync pending (movePc (R.T.st k.1) cl.pos.val).proc.world atSync1' (hpid1 ▸ hsyncStep)
     have hsyncP : SyncStep P.runtime σ1.process.pid P.prog.f0Adm drainPrefix σ1.process.world pending
         (movePc (R.T.st k.1) cl.pos.val).proc.world := by
       rw [e4, eP] at hsyncStep

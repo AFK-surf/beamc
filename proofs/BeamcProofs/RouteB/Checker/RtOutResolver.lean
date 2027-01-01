@@ -1002,6 +1002,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     (run : ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1)
     (stop : AtBarrier (P.X g).f (P.X g).base σ1) (pk : ProcKeep σs σ1)
     (safeSync : ∀ pending w',
+      isSyncCallSite (P.X g).code σ1 →
       SyncStep (P.X g).runtime σ1.process.pid (P.X g).prog.f0Adm drainPrefix σ1.process.world pending w' →
       BeamcProofs.Top.SafeFrom (FullSsa.step (P.X g).runtime (P.X g).code)
         { σ1 with process := { σ1.process with
@@ -1121,7 +1122,8 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
       | tail flag code hb hbif pcs reads => exact .tail flag code hb hbif pcs reads
     have hpid1 : σ1.process.pid = (movePc (R.T.st k.1) cl.pos.val).proc.pid := ah1.pid
     have safeS : BeamcProofs.Top.SafeFrom (FullSsa.step (P.X g).runtime (P.X g).code) σsync :=
-      safeSync pending (movePc (R.T.st k.1) cl.pos.val).proc.world (hpid1 ▸ hsyncStep)
+      safeSync pending (movePc (R.T.st k.1) cl.pos.val).proc.world
+        (BeamcProofs.RouteB.Checker.RtOutRun.isSyncCallSite_of_bifRow md bifRow) (hpid1 ▸ hsyncStep)
     have hsyncP : SyncStep P.runtime σ1.process.pid P.prog.f0Adm drainPrefix σ1.process.world pending
         (movePc (R.T.st k.1) cl.pos.val).proc.world := by
       rw [e4, eP] at hsyncStep

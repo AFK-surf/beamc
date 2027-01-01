@@ -743,6 +743,7 @@ theorem out_applyMfa (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     (run : ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1)
     (stop : AtBarrier (P.X g).f (P.X g).base σ1) (pk : ProcKeep σs σ1)
     (safeSync : ∀ pending w',
+      isSyncCallSite (P.X g).code σ1 →
       SyncStep (P.X g).runtime σ1.process.pid (P.X g).prog.f0Adm drainPrefix σ1.process.world pending w' →
       BeamcProofs.Top.SafeFrom (FullSsa.step (P.X g).runtime (P.X g).code)
         { σ1 with process := { σ1.process with

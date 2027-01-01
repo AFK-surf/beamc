@@ -401,21 +401,24 @@ theorem steps_owed_cut (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} {cert : 
             exact (lastNoCall_of S1.trace g p hp).2 (by rw [show p.shape.len - 1 = i by omega]; exact hk)
           obtain ⟨-, -, -, e4, e5, -⟩ := S1.shared g hg
           have safeSync : ∀ pending w',
+              isSyncCallSite ((selfProg τ).X g).code σ1 →
               SyncStep ((selfProg τ).X g).runtime σ1.process.pid ((selfProg τ).X g).prog.f0Adm drainPrefix
                 σ1.process.world pending w' →
               BeamcProofs.Top.SafeFrom (FullSsa.step ((selfProg τ).X g).runtime ((selfProg τ).X g).code)
                 { σ1 with process := { σ1.process with
                     world := w'
                     mailbox := BeamcProofs.CertCheck.WorldAhead.enqueueAll σ1.process.mailbox pending } } :=
-            fun pending w' hsync => by
+            fun pending w' hat hsync => by
               have hrun' := run
               rw [e4, e5] at hrun'
+              have hat' : isSyncCallSite (selfProg τ).code σ1 := by
+                rw [e5] at hat; exact hat
               have hsync' : SyncStep (selfProg τ).runtime σ1.process.pid (selfProg τ).prog.f0Adm drainPrefix
                   σ1.process.world pending w' := by
                 rw [e4, (S1.shared g hg).2.1] at hsync
                 exact hsync
               rw [e4, e5]
-              exact ((hsafe.of_resVia hrun').of_sync hsync').toSafeFrom
+              exact ((hsafe.of_resVia hrun').of_sync hat' hsync').toSafeFrom
           rcases A.op with ⟨f, n, e⟩ | ⟨sym, n, e, h1, h2⟩
           swap
           · rcases RtOps.rt_owed (S1.fn g hg).table A hna (fun f pc s sp h => by
