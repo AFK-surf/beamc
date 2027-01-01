@@ -362,7 +362,9 @@ theorem RankedSimulationRel.refinesCut_lagFree {St World : Type}
     refine ⟨k + k', sourceTrace ++ before, s', lastSource, seg.append rest, done, ?_⟩
     rw [List.nil_append] at same
     simp only [eraseInternalEvents_append, List.append_assoc, List.nil_append] at same projected ⊢
-    rw [projected, ← same]
+    have same' : eraseInternalEvents trace = eraseInternalEvents sourceTrace := by
+      simpa [eraseInternalEvents] using same
+    rw [projected, same']
   progress trace reached path := progress trace reached path
   diverges states events run := by
     have init0 : sim.related (states 0) start [] := by rw [run.1]; exact initial
