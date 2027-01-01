@@ -267,4 +267,68 @@ theorem Runtime.queueWitness_not_fetches (pid : EntityId) (m₁ m : FullVal) (ms
   intro h
   rcases ends h with e | e <;> simp at e
 
+/-! ## `Sync`: explicit source-side prefix catch-up for `fetch_local: false` calls (Wall 1 / A2) -/
+
+/-- **Source-side prefix catch-up** (`Runtime.Sync`, Wall 1 Route A2): when the machine's world
+`w'` leads the source's world `w` by `msgs` (`runtime.Apart pid commutes w msgs w'`), an explicit
+source-side silent/stuttering `sync` step (`drainPrefix w pid msgs w'`) executes that leading
+control batch so both sides stand at the same world `w'` (`Apart.same w'`), leaving any `selfSend`
+enqueued behind `msgs` untouched. A subsequent `!commutes` (`fetch_local: false`) atomic BIF
+(`put/2`, `erase/0,1`, `group_leader/0`, `link/1`, `unlink/1`, `monitor/2`, `demonitor/1`, `exit/2`,
+…) then steps identically on both sides without weakening `COMMUTE`.
+
+**Explicit TCB clauses (Fable pre-review, 2027-01-01)**:
+1. **Source-side step extension (not implicit world teleportation)**: `drainPrefix` specifies an
+   explicit silent/stuttering `sync` step added to the source semantics when `f.exit = none`, never
+   an unstated lemma about unmodified `FullMachine`.
+2. **Control-signal side effects and `Trace = []`**: `msgs` records only mailbox arrivals
+   (`f.messages`), not replies to other processes (e.g., `process_info` answers sent to `Q`). The
+   `sync` step stands for executing the machine's prior fetched control-signal batch at this same
+   logical source point, restricted to silent signals (`Trace = []`) so no externally visible trace
+   event is dropped.
+3. **Excluded `send`-sensitive queries**: preserves the exclusions in `FetchApart.lean:77-81`,
+   in particular `process_info(messages | message_queue_len)` (which has a real `0` vs `1`
+   counterexample under `self-send`). `dictionary`, `links`, `monitors`, and `exit` signal ordering
+   are unaffected because `!commutes` BIFs execute in `w'` after `sync` resets to `Apart.same w'`. -/
+structure Runtime.Sync (runtime : Runtime World) (pid : EntityId) (commutes : Nat → Nat → Nat → Prop)
+    (drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop) : Prop where
+  /-- Every `Apart` lead `msgs` can be caught up to `w'` by an explicit silent source `sync` step. -/
+  sync : ∀ {w w' msgs}, runtime.Apart pid commutes w msgs w' → drainPrefix w pid msgs w'
+  /-- `drainPrefix` preserves `look` up to the drained prefix `msgs` (non-vacuous: rejects
+  `drainPrefix := fun _ _ _ _ => True`). -/
+  look_prefix : ∀ {w w' msgs}, drainPrefix w pid msgs w' →
+    runtime.look w pid = (runtime.look w' pid).map fun (ms, next) => (msgs ++ ms, next)
+  /-- `drainPrefix` preserves `fetchedExit` (no hidden exit signal dropped or injected). -/
+  exit_kept : ∀ {w w' msgs}, drainPrefix w pid msgs w' →
+    runtime.fetchedExit w' = runtime.fetchedExit w
+
+/-- **Explicit source-side silent/stuttering `sync` step** on `World` (with delivered batch `msgs`
+and `Trace = []`): executes `drainPrefix`. Callers with a `Mailbox` (e.g., `CertCheck.WorldAheadRow`)
+apply `enqueueAll mb msgs` so priority/ordinary lanes and arrival IDs stay aligned. -/
+inductive SyncStep (runtime : Runtime World) (pid : EntityId) (commutes : Nat → Nat → Nat → Prop)
+    (drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop) :
+    World → List (Bool × FullVal) → World → Prop where
+  | sync {w w' : World} {msgs : List (Bool × FullVal)} :
+      drainPrefix w pid msgs w' →
+      SyncStep runtime pid commutes drainPrefix w msgs w'
+
+/-- **R10 witness**: `Runtime.queueWitness` admits `Runtime.Sync` via exact prefix stripping
+(`w.1 = msgs ++ w'.1 ∧ w.2 = w'.2`), even in the `self-send` case where `Runtime.Fetches` fails
+(`queueWitness_not_fetches`). -/
+theorem Runtime.queueWitness_sync {pid : EntityId} {commutes : Nat → Nat → Nat → Prop} :
+    Runtime.queueWitness.Sync pid commutes (fun w _ msgs w' => w.1 = msgs ++ w'.1 ∧ w.2 = w'.2) where
+  sync h := Runtime.queueWitness_queue h
+  look_prefix h := by
+    simp [Runtime.queueWitness, h.1, h.2]
+  exit_kept _ := rfl
+
+/-- **Non-empty self-send prefix witness (R10)**: `queueWitness_sync` catches up
+`[(false, m₁), (false, m)]` past `[(false, m₁)]` to `[(false, m)]`, leaving `self-send` `m` intact. -/
+theorem Runtime.queueWitness_sync_selfSend (pid : EntityId) (commutes : Nat → Nat → Nat → Prop)
+    (m₁ m dest : FullVal) :
+    SyncStep Runtime.queueWitness pid commutes
+      (fun w _ msgs w' => w.1 = msgs ++ w'.1 ∧ w.2 = w'.2)
+      ([(false, m₁), (false, m)], 0) [(false, m₁)] ([(false, m)], 0) := by
+  exact .sync (Runtime.queueWitness_sync.sync (Runtime.queueWitness_selfSend pid commutes m₁ m dest))
+
 end BeamcProofs.Spec

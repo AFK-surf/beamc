@@ -316,4 +316,23 @@ theorem holds_world {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W
   | recvWait => cases plain
   | unmodeled => exact h.elim
 
+/-! ## Explicit `sync` catch-up for `!commutes` (`fetch_local: false`) rows (Wall 1 / A2) -/
+
+/-- **Resetting `Apart` before a `!commutes` atomic BIF**: given `Runtime.Sync` and an explicit
+source-side silent `SyncStep` (Fable's 3 TCB clauses in `Spec/FetchApart.lean`), the source catches
+up from `w` to the machine's world `w'` (with `Trace = []`, enqueuing `msgs` via `enqueueAll` to
+preserve priority/ordinary lanes and arrival IDs), resetting the lead to `Apart.same w'` while
+preserving `look` up to `msgs` and `fetchedExit`. -/
+theorem effectAhead_sync {runtime : Runtime World} {pid : EntityId} {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    (hsync : runtime.Sync pid commutes drainPrefix)
+    {w w' : World} {msgs : List (Bool × FullVal)}
+    (ha : runtime.Apart pid commutes w msgs w') :
+    SyncStep runtime pid commutes drainPrefix w msgs w' ∧
+      runtime.Apart pid commutes w' [] w' ∧
+      runtime.look w pid = (runtime.look w' pid).map (fun (ms, next) => (msgs ++ ms, next)) ∧
+      runtime.fetchedExit w' = runtime.fetchedExit w :=
+  let h := hsync.sync ha
+  ⟨.sync h, .same _, hsync.look_prefix h, hsync.exit_kept h⟩
+
 end BeamcProofs.CertCheck.WorldAhead
