@@ -1275,13 +1275,18 @@ theorem jcc_lk {p p' : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
               simp only [uncurry_apply_pair] at h16
               by_cases hhj : hj = true
               · rw [if_pos hhj] at h16
-                obtain ⟨_, -, h16⟩ := (bind_eq_ok _ _ _).mp h16
-                obtain ⟨_, -, h16⟩ := (bind_eq_ok _ _ _).mp h16
+                obtain ⟨i1, -, h16⟩ := (bind_eq_ok _ _ _).mp h16
+                obtain ⟨v, -, h16⟩ := (bind_eq_ok _ _ _).mp h16
                 obtain ⟨⟨r2, p7⟩, hp7, h16⟩ := (bind_eq_ok _ _ _).mp h16
                 obtain ⟨g7, hr2⟩ := good_push_step g5 hp7 (by simp [Bare])
-                rcases hr2 with ⟨rfl, rfl⟩ | ⟨val2, rfl, hcl1, hcl2, hcl3, hcl4, hclN⟩
-                · obtain ⟨cf2, hcf2, h16⟩ := (bind_eq_ok _ _ _).mp h16
-                  cases Result.ok_injective hcf2
+                rcases hr2 with ⟨hr2e, hp7e⟩ | ⟨val2, hr2e, hcl1, hcl2, hcl3, hcl4, hclN⟩
+                · subst hr2e hp7e
+                  rw [show core.result.Result.Insts.CoreOpsTry.branch
+                    (core.result.Result.Err mach_verify.segprod.ERR_SEGMENT_SIZE :
+                      core.result.Result U32 U16) =
+                    ok (core.ops.control_flow.ControlFlow.Break
+                      (core.result.Result.Err mach_verify.segprod.ERR_SEGMENT_SIZE)) from rfl] at h16
+                  simp only [Std.bind_ok] at h16
                   obtain ⟨r3, hr3, h16⟩ := (bind_eq_ok _ _ _).mp h16
                   have e := Result.ok_injective h16
                   simp only [Prod.mk.injEq] at e
@@ -1289,8 +1294,11 @@ theorem jcc_lk {p p' : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
                   exact ⟨g7, .inl rfl, ⟨[], by simp, by simp⟩,
                     fun q hq _ => absurd hq (from_residual_ne hr3 _),
                     fun k ws hk => absurd hk (from_residual_ne hr3 _)⟩
-                · obtain ⟨cf2, hcf2, h16⟩ := (bind_eq_ok _ _ _).mp h16
-                  cases Result.ok_injective hcf2
+                · subst hr2e
+                  rw [show core.result.Result.Insts.CoreOpsTry.branch
+                    (core.result.Result.Ok val2 : core.result.Result U32 U16) =
+                    ok (core.ops.control_flow.ControlFlow.Continue val2) from rfl] at h16
+                  simp only [Std.bind_ok] at h16
                   obtain ⟨i2, hi2, h16⟩ := (bind_eq_ok _ _ _).mp h16
                   have hi2v : i2.val = val2.val := by
                     simp only [lift] at hi2
