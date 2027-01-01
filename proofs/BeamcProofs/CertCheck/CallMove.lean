@@ -1076,7 +1076,7 @@ theorem liftAsp_of_barrier_row (R0 : Reads) {X : CutCtx World} (S : CallStat X)
   · exact liftAsp_of_empty_step (by
       rw [hpsT]
       exact BeamcProofs.CertCheck.SrcProjSound.src_projs_step_empty_of_exc
-        hsp_src hstep_ne huniq (.inr ⟨b0, k0, left0, hrow0, hexc⟩))
+        hsp_src hstep_ne huniq (.inr (.inr ⟨b0, k0, left0, hrow0, hexc⟩)))
   · push_neg at hexc
     have hl0f : left0 = false := by cases left0 <;> simp_all
     subst hl0f
@@ -1281,7 +1281,13 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
                   (typed_of_accepted hA _ _ _ hs0 _ _ _ _ sy)
                   (fun _ h => litTuplesOk_of_facts S.lf hlit hnames.1 h)
               obtain ⟨tr1', st1', -, -⟩ := sil.1.andThen st1' er1' pk1'
-              exact hnoEdge sbM insM eM hMb hMk hMe
+              obtain ⟨rfl, -⟩ := BeamcProofs.RouteB.Cut.Word.sil_det run st1' stop at1'
+              have hsb0 : X.f.blocks.val[b0.val]? = some sb := by rw [eb0, hbw]; exact h2.hsb
+              have hpc_eq : blockPc X.f X.base b0.val + k0.val = blockPc X.f X.base bM + kM := by
+                rw [eb0, ek0, ← at1'.pc, hMpc]
+              obtain ⟨rfl, rfl⟩ := BeamcProofs.CertCheck.CutWalk.pos_uniq hsb0 hMb
+                (by rw [ek0]; omega) (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hMk).1) hpc_eq
+              exact hnoEdge sb insM eM hsb0 hMk hMe
             · obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hsR hs0
               have hrcR := BeamcProofs.CertCheck.CutWalk.raised_call_exc (hpc := hpc) (hpx := hpx) hA hs0 h1R h2R hraisR
               have ⟨sideR, aliveLtR⟩ := cutEnv_side S.lk S.lf (entryCsr := entryCsr) (pin := pin) (ma := ma pi ar0 w0)
@@ -1344,14 +1350,18 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
           rw [hidx]; exact (BeamcProofs.CertCheck.CutWalk.failure_row_lt hfr').resolve_left hneF) ⟨hneF, rfl⟩
         exact hlt
       obtain ⟨iw, hiw, hbw⟩ := Option.map_eq_some_iff.mp h2.blk
-      have ho_none : o_sr = none :=
-        BeamcProofs.CertCheck.CutWalk.src_row_at_term cnt hiw (by rw [hbw]; exact h2.hsb) harm'
-          (hfrN ▸ hfr') (by simpa [hidx] using r1) (by
-            have hnb := z.2.1.step.hBounds; omega) ho_sr
       exact liftAsp_of_empty_step (by
         rw [hpsT]
-        exact BeamcProofs.CertCheck.SrcProjSound.src_projs_step_empty_of_exc
-          hsp_src hstep_ne huniq (.inl (by rw [ho_sr, ho_none])))
+        by_cases hfit : z.2.1.step.val + 1 < 4294967296
+        · have ho_none : o_sr = none :=
+            BeamcProofs.CertCheck.CutWalk.src_row_at_term cnt hiw (by rw [hbw]; exact h2.hsb) harm'
+              (hfrN ▸ hfr') (by simpa [hidx] using r1) hfit ho_sr
+          exact BeamcProofs.CertCheck.SrcProjSound.src_projs_step_empty_of_exc
+            hsp_src hstep_ne huniq (.inr (.inl (by rw [ho_sr, ho_none])))
+        · have hmax : z.2.1.step.val = 4294967295 := by
+            have hnb := z.2.1.step.hBounds; omega
+          exact BeamcProofs.CertCheck.SrcProjSound.src_projs_step_empty_of_exc
+            hsp_src hstep_ne huniq (.inl hmax))
     · -- `Raised` (`RaisedAt`)
       have hrc := BeamcProofs.CertCheck.CutWalk.raised_call_exc (hpc := hpc) (hpx := hpx) hA hs0 h1 h2 hrais
       obtain ⟨z', t', a', hstep, hedg, hnp'⟩ := hrais

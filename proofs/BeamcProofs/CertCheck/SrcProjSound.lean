@@ -1702,7 +1702,7 @@ theorem src_projs_step_empty_of_exc
     (h : certcheck_mach.path_check.src_projs f pc px = ok out)
     (hstep : step ≠ NONE32)
     (huniq : ∀ pr ∈ px.pairs.val, pr.1 = step → pr.2 = ss0)
-    (hnone_or_exc : certcheck_mach.path_check.src_row_at f pc ss0 = ok none ∨
+    (hnone_or_exc : ss0.val = 4294967295 ∨ certcheck_mach.path_check.src_row_at f pc ss0 = ok none ∨
       ∃ b0 k0 left0, certcheck_mach.path_check.src_row_at f pc ss0 = ok (some (b0, k0, left0)) ∧
         (left0 = true ∨ ∃ sb ins e, f.blocks.val[b0.val]? = some sb ∧
           sb.instrs.val[k0.val]? = some ins ∧ BeamcCore.CertCheck.ssa.verify.instr_edge ins = ok (some e))) :
@@ -1744,7 +1744,7 @@ theorem src_projs_step_empty_of_exc
         · ok_inj st; subst st; rfl)
       _ _ trivial hl0
   let pc' : opt_verify.cut.PathCert := { g_blocks := v, g_arms := v1, f_blocks := v2, f_arms := v3, «end» := pe }
-  have hne0 : certcheck_mach.path_check.src_row_at f pc' ss0 = ok none ∨
+  have hne0 : ss0.val = 4294967295 ∨ certcheck_mach.path_check.src_row_at f pc' ss0 = ok none ∨
       ∃ b0 k0 left0, certcheck_mach.path_check.src_row_at f pc' ss0 = ok (some (b0, k0, left0)) ∧
         (left0 = true ∨ ∃ sb ins e, f.blocks.val[b0.val]? = some sb ∧
           sb.instrs.val[k0.val]? = some ins ∧ BeamcCore.CertCheck.ssa.verify.instr_edge ins = ok (some e)) := by
@@ -1765,7 +1765,8 @@ theorem src_projs_step_empty_of_exc
     unfold certcheck_mach.path_check.src_projs_loop1.body at step'
     dsimp only at step'
     split at step'
-    · obtain ⟨⟨v4, v5, v6, i, v7, v8, al1, at1, op1, oh1⟩, hpl, step'⟩ :=
+    · rename_i hlt_n
+      obtain ⟨⟨v4, v5, v6, i, v7, v8, al1, at1, op1, oh1⟩, hpl, step'⟩ :=
         (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step'
       have hpl_inv : ∀ {px0 : certfmt.PathExt} {al0 : alloc.vec.Vec (U32 × U32)} {at0 : U32} {op0 : Bool}
           {oh0 : Bool} {pi0 : Usize} {v4 v5 v6 v7 v8 al1 at1 op1 oh1 i0},
@@ -1846,7 +1847,9 @@ theorem src_projs_step_empty_of_exc
           intro hb2 hat1
           have hss_eq : ss = ss0 := UScalar.eq_of_val_eq (hoh1 hoh_t hat1)
           subst hss_eq
-          rcases hne0 with hnone | ⟨b0, k0, left0, hrow0', hexc⟩
+          rcases hne0 with hmax | hnone | ⟨b0, k0, left0, hrow0', hexc⟩
+          · have hnb : n.val < 4294967296 := n.hBounds
+            omega
           · cases Result.ok_injective (hrow.symm.trans hnone)
           have hrow_eq := Result.ok_injective (hrow.symm.trans hrow0')
           simp only [Option.some.injEq, Prod.mk.injEq] at hrow_eq
