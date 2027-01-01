@@ -302,4 +302,117 @@ theorem liftHopSyncAt_of_shape (runtime : Runtime World)
   exact liftHopSyncAt_of_mid runtime real.tailSites real.canonical linked full s process call.args start
     (fun _ _ => trivial) (hcsMid prefixEvents landed prefixSteps quiet covered) mid
 
+/-- **Eliminate `hsusp` completely** when the lowered `NativeRefinesCut` comes from
+`nativeRefinesCut_of_chain` (its `diverges` branch is always an infinite run `.inl`, never `.inr`). -/
+theorem refinesCut_of_chain_and_hop {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
+    (model : NativeModel isa.St World) (obj : Image)
+    (drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop)
+    {canSyncLow canSyncSrc : FullMachine.State World → Prop}
+    {lowered : FullSsa.Program} {source : BeamToSsa.LiftGuard.SourceProgram}
+    {native : EventState isa.St World} {lowStart srcStart : FullMachine.State World}
+    (hpref : ∀ trace reached, EventPath (stripEdge (NativeEdge isa reds model obj)) native trace reached →
+      ∃ k events s',
+        RelSeg (addSyncEdgeAt model.runtime (CutStmtSync.commutesOf model.link.names) drainPrefix canSyncLow
+          (resumeStep (stripStep (FullSsa.step model.runtime lowered)))) lowStart k events s' ∧
+        (eraseInternalEvents trace <+: eraseInternalEvents events ∨
+         ∃ last final,
+           stepEnds (resumeStep (stripStep (FullSsa.step model.runtime lowered))) s' last final ∧
+           eraseInternalEvents trace <+: eraseInternalEvents (events ++ last)))
+    (hterm : ∀ trace reached last final, EventPath (stripEdge (NativeEdge isa reds model obj)) native trace reached →
+      EventFinal model.abi.strip reached last final →
+      ∃ k before s' last',
+        RelSeg (addSyncEdgeAt model.runtime (CutStmtSync.commutesOf model.link.names) drainPrefix canSyncLow
+          (resumeStep (stripStep (FullSsa.step model.runtime lowered)))) lowStart k before s' ∧
+        stepEnds (resumeStep (stripStep (FullSsa.step model.runtime lowered))) s' last' final ∧
+        eraseInternalEvents (before ++ last') = eraseInternalEvents (trace ++ last))
+    (hprog : ∀ trace reached, EventPath (stripEdge (NativeEdge isa reds model obj)) native trace reached →
+      (∃ events next, stripEdge (NativeEdge isa reds model obj) reached events next) ∨
+        (∃ last final, EventFinal model.abi.strip reached last final) ∨
+        model.abi.strip.failStopAt reached.cpu ∨
+        ∃ e, model.abi.strip.envEndAt reached.cpu reached.world e)
+    (hdiv : ∀ states events, NativeInfiniteRun (stripEdge (NativeEdge isa reds model obj)) native states events →
+      ∃ (s : Nat → FullMachine.State World) (m : Nat → Nat) (y : Nat → Trace),
+        s 0 = lowStart ∧ (∀ j, 0 < m j) ∧
+        (∀ j, RelSeg (addSyncEdgeAt model.runtime (CutStmtSync.commutesOf model.link.names) drainPrefix canSyncLow
+          (resumeStep (stripStep (FullSsa.step model.runtime lowered)))) (s j) (m j) (y j) (s (j + 1))) ∧
+        ∀ visible, VisiblePrefix y visible ↔ VisiblePrefix events visible)
+    (hop : SafeHopSyncAt model.runtime (CutStmtSync.commutesOf model.link.names) drainPrefix
+      canSyncLow canSyncSrc
+      (FullSsa.step model.runtime lowered)
+      (BeamToSsa.LiftGuard.sourceStep model.runtime source)
+      lowStart srcStart)
+    (safe : SafeFromCut (sourceStepCutResumed model.runtime model.link.names drainPrefix source)
+      (BeamToSsa.LiftGuard.sourceStep model.runtime source) srcStart) :
+    NativeRefinesCut
+      (stripEdge (NativeEdge isa reds model obj))
+      model.abi.strip
+      native
+      (sourceStepCutResumed model.runtime model.link.names drainPrefix source)
+      (sourceDoneCut model.runtime source)
+      (fun s tr s' => stripStep (BeamToSsa.LiftGuard.sourceStep model.runtime source) s = .blocked tr s')
+      srcStart := by
+  have safeSrc : ∀ n tr s,
+      RelSeg (addSyncEdgeAt model.runtime (CutStmtSync.commutesOf model.link.names) drainPrefix canSyncSrc
+        (resumeStep (BeamToSsa.LiftGuard.sourceStep model.runtime source))) srcStart n tr s →
+      BeamToSsa.LiftGuard.sourceStep model.runtime source s ≠ .stuck := by
+    intro n tr s seg
+    have go : ∀ {a b : FullMachine.State World} {m : Nat} {t : Trace},
+        RelSeg (addSyncEdgeAt model.runtime (CutStmtSync.commutesOf model.link.names) drainPrefix canSyncSrc
+          (resumeStep (BeamToSsa.LiftGuard.sourceStep model.runtime source))) a m t b →
+        RelSeg (addSyncEdge model.runtime (CutStmtSync.commutesOf model.link.names) drainPrefix
+          (resumeStep (stripStep (BeamToSsa.LiftGuard.sourceStep model.runtime source)))) a m
+          (t.map Event.strip) b := by
+      intro a b m t hs
+      induction hs with
+      | nil => exact .nil _
+      | @cons x y z len hd tl step rest ih =>
+        rw [List.map_append]
+        rcases step with base | ⟨_, rfl, pending, w', hsync, rfl⟩
+        · refine .cons (.inl ?_) ih
+          rw [resumeStep_stripStep]
+          exact stripStep_next.mpr ⟨hd, base, rfl⟩
+        · refine .cons (.inr ⟨rfl, pending, w', hsync, rfl⟩) ih
+    have segCut : RelSeg (sourceStepCutResumed model.runtime model.link.names drainPrefix source)
+        srcStart n (tr.map Event.strip) s := by
+      rw [sourceStepCutResumed_eq_addSyncEdge]
+      exact go seg
+    exact safe n (tr.map Event.strip) s segCut
+  obtain ⟨hs⟩ := hop safeSrc
+  have hs' := hs.strip
+  have composed : NativeRefinesCut
+      (stripEdge (NativeEdge isa reds model obj))
+      model.abi.strip
+      native
+      (addSyncEdgeAt model.runtime (CutStmtSync.commutesOf model.link.names) drainPrefix canSyncSrc
+        (resumeStep (stripStep (BeamToSsa.LiftGuard.sourceStep model.runtime source))))
+      (stepEnds (resumeStep (stripStep (BeamToSsa.LiftGuard.sourceStep model.runtime source))))
+      (fun s tr s' => stripStep (BeamToSsa.LiftGuard.sourceStep model.runtime source) s = .blocked tr s')
+      srcStart :=
+    { prefixes := fun trace reached path => by
+        obtain ⟨k, events, t', seg, hrest⟩ := hpref trace reached path
+        obtain ⟨k', srcTr, s', seg', rel', eq⟩ := hs'.replay seg hs'.hop.initial
+        rcases hrest with hp | ⟨last, final, done, hp⟩
+        · exact ⟨k', srcTr, s', seg', .inl (by rwa [eq])⟩
+        · obtain ⟨m, before, last', s'', seg2, done', eq2⟩ := hs'.hop.sim.finished rel' done
+          refine ⟨k' + m, srcTr ++ before, s'', seg'.append seg2.toAddSyncEdgeAt,
+            .inr ⟨last', final, done', ?_⟩⟩
+          simp only [eraseInternalEvents_append, List.append_assoc] at eq eq2 hp ⊢
+          rwa [eq, eq2]
+      terminal := fun trace reached last final path ended => by
+        obtain ⟨k, before, t', last', seg, done, eq⟩ := hterm trace reached last final path ended
+        obtain ⟨k', srcTr, s', seg', rel', eq1⟩ := hs'.replay seg hs'.hop.initial
+        obtain ⟨m, srcMid, srcLast, s'', seg2, done', eq2⟩ := hs'.hop.sim.finished rel' done
+        refine ⟨k' + m, srcTr ++ srcMid, s'', srcLast, seg'.append seg2.toAddSyncEdgeAt, done', ?_⟩
+        simp only [eraseInternalEvents_append, List.append_assoc] at eq eq1 eq2 ⊢
+        rw [eq1, eq2, eq]
+      progress := hprog
+      diverges := fun states events run => by
+        obtain ⟨s, m, y, h0, hpos, hseg, hvis⟩ := hdiv states events run
+        obtain ⟨os, oe, ⟨hos0, hstep⟩, hvis'⟩ := relInfiniteRun_of_pos_chain s m y h0 hpos hseg
+        obtain ⟨ss, se, hs0, hss, hvis''⟩ := replay_infinite_syncAt hs' os oe hos0 hstep
+        exact .inl ⟨ss, se, ⟨hs0, hss⟩, fun visible => ((hvis'' visible).trans (hvis' visible)).trans (hvis visible)⟩ }
+  exact NativeRefinesCut.congr_srcEdge
+    (sourceStepCutResumed_eq_addSyncEdge model.runtime model.link.names drainPrefix source).symm
+    (NativeRefinesCut.mono_srcEdge addSyncEdgeAt_le_addSyncEdge composed)
+
 end BeamcProofs.Top.CutEndToEndSync

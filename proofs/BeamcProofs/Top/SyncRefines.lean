@@ -608,7 +608,7 @@ private theorem step_replay_syncAt {World : Type} {runtime : Runtime World}
 
 /-- Replay an infinite `addSyncEdgeAt` run through a `ResumableHopSyncAt`: the source always moves
 infinitely often (stuttering base steps strictly decrease `rank`, and `SyncStep` emits `k = 1`). -/
-private theorem replay_infinite_syncAt {World : Type} {runtime : Runtime World}
+theorem replay_infinite_syncAt {World : Type} {runtime : Runtime World}
     {commutes : Nat → Nat → Nat → Prop}
     {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
     {canSyncTgt canSyncSrc : State World → Prop}
