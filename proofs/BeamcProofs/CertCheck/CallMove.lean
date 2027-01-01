@@ -241,9 +241,8 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
           | true => simp [core.option.Option.is_none] at stp
           | false =>
             rcases hnone rfl rfl with ⟨hstep_le, hpre⟩ | hstep_gt
-            · change (if true = true then _ else _) = _ at stp
-            rw [ite_eq_left rfl, ite_eq_right (by decide)] at stp
-            peel_bind stp as b with hb
+            · simp only [core.option.Option.is_none, ↓reduceIte, Bool.false_eq_true] at stp
+              peel_bind stp as b with hb
             obtain ⟨hblt, hbg⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hb
             have hb_get : pc.f_blocks.val[bi.val]? = some b := by rw [hbg]; exact List.getElem?_eq_getElem hblt
             peel_bind stp as b1 with hb1
@@ -355,8 +354,7 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                       hge', hw', lift, hlt_f', hn32, hstep2, hstep3, hbi1]
                     exact hq
                   · exact .inr hgt3
-            · change (if true = true then _ else _) = _ at stp
-              rw [ite_eq_left rfl, ite_eq_right (by decide)] at stp
+            · simp only [core.option.Option.is_none, ↓reduceIte, Bool.false_eq_true] at stp
               peel_bind stp as b; peel_bind stp as b1
               peel_bind stp as ⟨step1, out1, bad1⟩ with hbr
               peel_bind stp as bi1
@@ -388,8 +386,8 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
       split at stp
       · split at stp
         · split at stp
-          · ok_inj stp; subst stp; intro hr; cases hr
-          · simp at stp
+          · ok_inj stp; subst stp; intro hr; simp at hr
+          · peel_bind stp as _; peel_bind stp as _; peel_bind stp as _; peel_bind stp as _; simp at stp
         · ok_inj stp; subst stp
           cases bd with
           | true => intro hr; cases hr
