@@ -415,4 +415,47 @@ theorem refinesCut_of_chain_and_hop {isa : Spec.Mach.LTS} {reds : RedsBackend is
     (sourceStepCutResumed_eq_addSyncEdge model.runtime model.link.names drainPrefix source).symm
     (NativeRefinesCut.mono_srcEdge addSyncEdgeAt_le_addSyncEdge composed)
 
+/-- `LiftProjectStep.projectState` only rewrites saved stack frames, leaving `currentModule` and
+`frame.point.pc` unchanged, so `isSyncCallSite` is strictly preserved (`Iff.rfl`). -/
+theorem isSyncCallSite_projectState_iff (p : LiftSsaExt.Program) (code : FullSsa.Program)
+    (s : FullMachine.State World) :
+    isSyncCallSite code (LiftProjectStep.projectState p s) ↔ isSyncCallSite code s :=
+  Iff.rfl
+
+/-- `isSyncCallSite` is invariant under replacing `s.process` (it inspects only `currentModule`
+and `frame.point.pc`). -/
+theorem isSyncCallSite_with_process (code : FullSsa.Program) (s : FullMachine.State World)
+    (q : Process World) :
+    isSyncCallSite code { s with process := q } ↔ isSyncCallSite code s :=
+  Iff.rfl
+
+/-- On an `isSyncCallSite`, `FullSsa.step` matches one of the five call constructors; it is never
+a `recvWait` setup instruction. -/
+theorem isSyncCallSite_block_cases {code : FullSsa.Program} {s : FullMachine.State World}
+    (h : isSyncCallSite code s) :
+    (∃ fn args dst cont ty, (code.blocks s.currentModule)[s.frame.point.pc]? = some (.prim ⟨.callBif fn args, dst, cont, ty⟩)) ∨
+    (∃ m fn args cont, (code.blocks s.currentModule)[s.frame.point.pc]? = some (.control (.callImport m fn args cont))) ∨
+    (∃ m fn args cont, (code.blocks s.currentModule)[s.frame.point.pc]? = some (.control (.callApply m fn args cont))) ∨
+    (∃ fn args cont, (code.blocks s.currentModule)[s.frame.point.pc]? = some (.control (.callClosure fn args cont))) ∨
+    (∃ a b, (code.blocks s.currentModule)[s.frame.point.pc]? = some (.ext (.caughtCall a b))) := by
+  unfold isSyncCallSite at h
+  cases hk : (code.blocks s.currentModule)[s.frame.point.pc]? with
+  | none => simp [hk] at h
+  | some blk =>
+    rw [hk] at h
+    cases blk with
+    | prim p =>
+      cases p with
+      | mk op a b c =>
+        cases op <;> simp at h
+        exact .inl ⟨_, _, _, _, _, rfl⟩
+    | control c =>
+      cases c <;> simp at h
+      · exact .inr (.inl ⟨_, _, _, _, rfl⟩)
+      · exact .inr (.inr (.inl ⟨_, _, _, _, rfl⟩))
+      · exact .inr (.inr (.inr (.inl ⟨_, _, _, rfl⟩)))
+    | ext e =>
+      cases e <;> simp at h
+      exact .inr (.inr (.inr (.inr ⟨_, _, rfl⟩)))
+
 end BeamcProofs.Top.CutEndToEndSync
