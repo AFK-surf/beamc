@@ -110,14 +110,16 @@ variable {World : Type}
 /-- A tail fun call collects. -/
 theorem collects_tailFun : certcheck_mach.barrier_collects mach_verify.segprod.B_TAIL_FUN = ok true := by
   rw [BeamcProofs.CertCheck.BarrierRow.barrier_collects_eq]
-  simp (config := { decide := true }) [BeamcProofs.CertCheck.BarrierRow.IsArith, mach_verify.segprod.B_TAIL_FUN,
-    mach_verify.segprod.B_BIFCMP, mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB]
+  simp (config := { decide := true }) [BeamcProofs.CertCheck.BarrierRow.IsArith,
+    mach_verify.segprod.B_TAIL_FUN, mach_verify.segprod.B_BIFCMP, mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB,
+    mach_verify.segprod.B_BS_START]
 
 /-- A non-tail fun call collects. -/
 theorem collects_callFun : certcheck_mach.barrier_collects mach_verify.segprod.B_CALL_FUN = ok true := by
   rw [BeamcProofs.CertCheck.BarrierRow.barrier_collects_eq]
-  simp (config := { decide := true }) [BeamcProofs.CertCheck.BarrierRow.IsArith, mach_verify.segprod.B_CALL_FUN,
-    mach_verify.segprod.B_BIFCMP, mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB]
+  simp (config := { decide := true }) [BeamcProofs.CertCheck.BarrierRow.IsArith,
+    mach_verify.segprod.B_CALL_FUN, mach_verify.segprod.B_BIFCMP, mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB,
+    mach_verify.segprod.B_BS_START]
 
 /-- Every exception raised by `funUnwrap` has an empty stacktrace. -/
 private theorem funUnwrap_raise_nil (isApply : Nat → Nat → Nat → Bool) (fv : FullVal) (vals : List FullVal)

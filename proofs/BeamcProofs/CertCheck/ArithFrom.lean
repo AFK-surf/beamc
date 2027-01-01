@@ -188,6 +188,50 @@ theorem step_rt_arith {sym : beamc_core.mach.RtSym} {k : U32}
   case Send =>
     obtain ⟨-, -, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, ho⟩ := BeamcProofs.RouteB.E2.one_op_send h
     exact send_notArith (bar_op_eq ho ▸ hb)
+  case BsStartMatch =>
+    unfold mach_verify.segprod.one_op at h
+    obtain ⟨⟨_, _⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; obtain ⟨rfl, -⟩ := e
+    unfold mach_verify.segprod.bs_call at h1
+    split at h1
+    · split at h1
+      · have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e'; cases e'.1
+      · obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1; obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1; obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1; obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1; obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e'
+        exact absurd (bar_op_eq (core.result.Result.Ok.inj e'.1) ▸ hb)
+          (by unfold IsArith mach_verify.segprod.B_BS_START mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB; decide)
+    · obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1; obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1; obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1; obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1; obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e'
+      exact absurd (bar_op_eq (core.result.Result.Ok.inj e'.1) ▸ hb)
+        (by unfold IsArith mach_verify.segprod.B_BS_START mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB; decide)
+  case BsMatch =>
+    unfold mach_verify.segprod.one_op at h
+    obtain ⟨⟨_, _⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; obtain ⟨rfl, -⟩ := e
+    unfold mach_verify.segprod.bs_call at h1
+    split at h1
+    · split at h1
+      · have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e'; cases e'.1
+      · obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1; obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1; obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1; obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1; obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e'
+        exact absurd (bar_op_eq (core.result.Result.Ok.inj e'.1) ▸ hb)
+          (by unfold IsArith mach_verify.segprod.B_BS_MATCH mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB; decide)
+    · obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1; obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1; obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1; obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1; obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e'
+      exact absurd (bar_op_eq (core.result.Result.Ok.inj e'.1) ▸ hb)
+        (by unfold IsArith mach_verify.segprod.B_BS_MATCH mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB; decide)
 
 /-- **A runtime call that hands back an arithmetic barrier (incl. `B_MUL`) is `BifAdd`, `BifSub` or `BifMul`.** -/
 theorem step_rt_arith_any {sym : beamc_core.mach.RtSym} {k : U32}
@@ -245,6 +289,54 @@ theorem step_rt_arith_any {sym : beamc_core.mach.RtSym} {k : U32}
   case Send =>
     obtain ⟨-, -, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, ho⟩ := BeamcProofs.RouteB.E2.one_op_send h
     exact send_notAnyArith (bar_op_eq ho ▸ hb)
+  case BsStartMatch =>
+    unfold mach_verify.segprod.one_op at h
+    obtain ⟨⟨_, _⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; obtain ⟨rfl, -⟩ := e
+    unfold mach_verify.segprod.bs_call at h1
+    split at h1
+    · split at h1
+      · have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e'; cases e'.1
+      · obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1; obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1; obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1; obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1; obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e'
+        exact absurd (bar_op_eq (core.result.Result.Ok.inj e'.1) ▸ hb)
+          (by unfold BeamcProofs.CertCheck.ArithStep.IsAnyArith IsArith mach_verify.segprod.B_BS_START
+                mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB mach_verify.segprod.B_MUL; decide)
+    · obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1; obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1; obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1; obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1; obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e'
+      exact absurd (bar_op_eq (core.result.Result.Ok.inj e'.1) ▸ hb)
+        (by unfold BeamcProofs.CertCheck.ArithStep.IsAnyArith IsArith mach_verify.segprod.B_BS_START
+              mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB mach_verify.segprod.B_MUL; decide)
+  case BsMatch =>
+    unfold mach_verify.segprod.one_op at h
+    obtain ⟨⟨_, _⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; obtain ⟨rfl, -⟩ := e
+    unfold mach_verify.segprod.bs_call at h1
+    split at h1
+    · split at h1
+      · have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e'; cases e'.1
+      · obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1; obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1; obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1; obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1; obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e'
+        exact absurd (bar_op_eq (core.result.Result.Ok.inj e'.1) ▸ hb)
+          (by unfold BeamcProofs.CertCheck.ArithStep.IsAnyArith IsArith mach_verify.segprod.B_BS_MATCH
+                mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB mach_verify.segprod.B_MUL; decide)
+    · obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1; obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1; obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1; obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1; obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e'
+      exact absurd (bar_op_eq (core.result.Result.Ok.inj e'.1) ▸ hb)
+        (by unfold BeamcProofs.CertCheck.ArithStep.IsAnyArith IsArith mach_verify.segprod.B_BS_MATCH
+              mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB mach_verify.segprod.B_MUL; decide)
 
 end Step
 

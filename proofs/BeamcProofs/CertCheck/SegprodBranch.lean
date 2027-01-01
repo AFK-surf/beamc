@@ -1144,6 +1144,72 @@ theorem one_op_new_CallFunc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Ma
     · rw [if_neg h2] at h
       exact ⟨by show New NotBr p p'; new_auto, by nb_auto⟩
 
+private theorem bs_call_body_nb {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {pos : Usize} {s : I64} {op : U32} {collects : Bool}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (hx : (do
+      let i ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U8) p.ri.args 1#usize
+      let (ms, ar1) ← mach_verify.segprod.reg p ar i s
+      let args ← alloc.vec.Vec.push (alloc.vec.Vec.new U32) ms
+      let (ar2, args1) ←
+        if collects then do
+          let i1 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U8) p.ri.args 2#usize
+          let (i2, ar3) ← mach_verify.segprod.reg p ar1 i1 s
+          let args2 ← alloc.vec.Vec.push args i2
+          let i3 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U8) p.ri.args 3#usize
+          let (i4, ar4) ← mach_verify.segprod.reg p ar3 i3 s
+          let args3 ← alloc.vec.Vec.push args2 i4
+          let i5 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U8) p.ri.args 4#usize
+          let (i6, ar5) ← mach_verify.segprod.reg p ar4 i5 s
+          let args4 ← alloc.vec.Vec.push args3 i6
+          ok (ar5, args4)
+        else do
+          let i1 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U8) p.ri.args 2#usize
+          let (i2, ar3) ← mach_verify.segprod.reg p ar1 i1 s
+          let args2 ← alloc.vec.Vec.push args i2
+          ok (ar3, args2)
+      let cret ← lift (UScalar.cast .U32 p.ri.cret)
+      let s1 ← lift (Array.to_slice (Array.make 1#usize [cret]))
+      let (ws1, ar3) ← mach_verify.segprod.call_clobbers p ar2 s1
+      let (ar4, roots) ←
+        if collects then do
+          let (roots1, ar5) ← mach_verify.segprod.call_roots p mf ar3 pos s
+          ok (ar5, roots1)
+        else ok (ar3, alloc.vec.Vec.new opt_verify.seg.Loc)
+      ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
+        (opt_verify.seg.StepKind.Barrier op (alloc.vec.Vec.new U64) args1 roots) ws1), ar4)) = ok (r, ar')) :
+    StepNB r := by
+  intro k ws hr
+  obtain ⟨_, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
+  obtain ⟨⟨_, _⟩, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
+  obtain ⟨_, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
+  obtain ⟨⟨_, _⟩, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
+  obtain ⟨_, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
+  obtain ⟨_, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
+  obtain ⟨⟨_, _⟩, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
+  obtain ⟨⟨_, _⟩, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
+  have e := Result.ok_injective hx
+  simp only [Prod.mk.injEq] at e
+  have er := e.1.trans hr
+  cases er
+  trivial
+
+private theorem bs_call_nb {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {pos : Usize} {s : I64} {op : U32} {collects : Bool}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (hx : mach_verify.segprod.bs_call p mf ar pos s op collects = ok (r, ar')) :
+    StepNB r := by
+  unfold mach_verify.segprod.bs_call at hx
+  split at hx
+  · split at hx
+    · intro k ws hr
+      have e := Result.ok_injective hx
+      simp only [Prod.mk.injEq] at e
+      have er := e.1.trans hr
+      cases er
+    · exact bs_call_body_nb hx
+  · exact bs_call_body_nb hx
+
 set_option maxHeartbeats 3000000 in
 theorem one_op_new_CallRt {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
@@ -1153,12 +1219,23 @@ theorem one_op_new_CallRt {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt x0 x1) pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub')) :
     New (OpQ ar ar' (.CallRt x0 x1)) p p' ∧ StepNB r := by
-  unfold mach_verify.segprod.one_op at h
-  simp only at h
-  constructor
-  · show New NotBr p p'
-    new_auto
-  · nb_auto
+  cases x0 with
+  | BsStartMatch | BsMatch =>
+    unfold mach_verify.segprod.one_op at h
+    obtain ⟨⟨r1, ar1⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl, -⟩ := e
+    exact ⟨⟨Ext.refl _, fun j b hj hb => by
+      have : j < p.steps.val.length := (List.getElem?_eq_some_iff.mp hb).1
+      omega⟩, bs_call_nb h1⟩
+  | _ =>
+    unfold mach_verify.segprod.one_op at h
+    simp only at h
+    constructor
+    · show New NotBr p p'
+      new_auto
+    · nb_auto
 
 set_option maxHeartbeats 1000000 in
 theorem one_op_new_TailJmpFunc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}

@@ -1376,6 +1376,7 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
         unfold certcheck_mach.barrier_collects certcheck_mach.barrier_rt_row
           mach_verify.segprod.B_CALL_APPLY
           mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB mach_verify.segprod.B_MUL
+          mach_verify.segprod.B_BS_START mach_verify.segprod.B_BS_MATCH
           mach_verify.segprod.B_BIFCMP
         simp,
         .inl (by unfold mach_verify.segprod.B_CALL_APPLY certcheck_mach.path_check.B_PRIM; decide),
@@ -2302,6 +2303,7 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
           unfold certcheck_mach.barrier_collects certcheck_mach.barrier_rt_row
             mach_verify.segprod.B_CALL_APPLY
             mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB mach_verify.segprod.B_MUL
+            mach_verify.segprod.B_BS_START mach_verify.segprod.B_BS_MATCH
             mach_verify.segprod.B_BIFCMP
           simp,
           .inl (by unfold mach_verify.segprod.B_CALL_APPLY certcheck_mach.path_check.B_PRIM; decide),

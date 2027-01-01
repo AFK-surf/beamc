@@ -140,6 +140,37 @@ theorem gc_op (S : StepTo W ci s y y' a c) (I : Inv W.mf W.sigs W.atoms W.p0 s.s
         obtain ⟨-, -, -, -, _, _, ho⟩ := one_op_applyFun_step e
         cases ho
         exact absurd hl (nb _ _ _ _)
+      | BsStartMatch | BsMatch =>
+        unfold mach_verify.segprod.one_op at e
+        obtain ⟨⟨_, _⟩, h1, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+        have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'
+        rw [e'.1] at h1
+        unfold mach_verify.segprod.bs_call at h1
+        split at h1
+        · split at h1
+          · have e'' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e''; cases e''.1
+          · obtain ⟨_, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+            obtain ⟨⟨_, _⟩, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+            obtain ⟨_, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+            obtain ⟨⟨_, _⟩, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+            obtain ⟨_, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+            obtain ⟨_, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+            obtain ⟨⟨_, _⟩, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+            obtain ⟨⟨_, _⟩, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+            have e'' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e''
+            cases e''.1
+            exact absurd hl (nb _ _ _ _)
+        · obtain ⟨_, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+          obtain ⟨⟨_, _⟩, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+          obtain ⟨_, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+          obtain ⟨⟨_, _⟩, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+          obtain ⟨_, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+          obtain ⟨_, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+          obtain ⟨⟨_, _⟩, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+          obtain ⟨⟨_, _⟩, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+          have e'' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e''
+          cases e''.1
+          exact absurd hl (nb _ _ _ _)
       | _ => exact row (BeamcProofs.RouteB.E2.one_op_callRt_row (by exact trivial) e).1
     · exact .inr (.inr (.inl h))
     · exfalso

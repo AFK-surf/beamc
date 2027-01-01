@@ -15,6 +15,7 @@ NC_BARRIERS = {
     # the helper their thunk calls, where C15 probes the same calls
     "B_ADD": ("rt.BifAdd", "beamrt_bif_add"),
     "B_SUB": ("rt.BifSub", "beamrt_bif_sub"),
+    "B_BS_START": ("rt.BsStartMatch", "beamrt_bs_start_match_thunk"),
 }
 NC_EXTRA = {callee for callee, _ in NC_BARRIERS.values()}
 

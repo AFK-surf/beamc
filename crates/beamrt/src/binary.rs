@@ -2276,6 +2276,24 @@ impl BsMatchState {
     }
 
     pub fn start(t: Eterm) -> Option<Self> {
+        if t.is_match_ctx() {
+            let orig = t.word_term(beamc_core::abi_names::term_layout::SUB_BIN_ORIG - 1);
+            let pos = t.word(beamc_core::abi_names::term_layout::SUB_BIN_OFFSET - 1)
+                & !beamc_core::abi_names::term_layout::MATCH_CTX_FLAG;
+            let rem = t.word(beamc_core::abi_names::term_layout::SUB_BIN_SIZE - 1);
+            let (root, off0) = unwrap_root(orig);
+            let (base, root_off, _) = parts(root);
+            debug_assert_eq!(root_off, 0);
+            debug_assert_ne!(root.subtag(), abi::HDR_SUB_BIN);
+            let offset = off0.checked_add(pos)?;
+            let end = offset.checked_add(rem)?;
+            return Some(BsMatchState {
+                bin: root.0,
+                base: abi_slot::pack(base),
+                offset,
+                end,
+            });
+        }
         if !t.is_bitstring() {
             return None;
         }

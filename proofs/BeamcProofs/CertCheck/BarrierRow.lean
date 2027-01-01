@@ -77,19 +77,37 @@ structure MulRow (e : BeamcCore.Verify.mach_verify.linear.table.RtEntry) : Prop 
   collects : e.collects = true
   suspends : e.suspends = true
 
-/-- The extracted `RT_ENTRIES`: twenty-one rows, the first fifteen of none of `BifCmp`, `BifAdd`, `BifSub`, `BifMul`, then theirs (rows 18–19 are `BsStartMatch`/`BsMatch`, row 20 is `BifMul`). -/
+/-- What the checker reads of the `BsStartMatch` row: kind `RtBs` (no boundary, `barrier_keeps_frame` refuses it),
+neither collects nor suspends. -/
+structure BsStartRow (e : BeamcCore.Verify.mach_verify.linear.table.RtEntry) : Prop where
+  key : e.key = BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BsStartMatch
+  kind : e.kind = BeamcCore.Verify.mach_verify.linear.table.RtKind.RtBs
+  collects : e.collects = false
+  suspends : e.suspends = false
+
+/-- What the checker reads of the `BsMatch` row: kind `RtBs` (no boundary, `barrier_keeps_frame` refuses it),
+collects and does not suspend. -/
+structure BsMatchRow (e : BeamcCore.Verify.mach_verify.linear.table.RtEntry) : Prop where
+  key : e.key = BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BsMatch
+  kind : e.kind = BeamcCore.Verify.mach_verify.linear.table.RtKind.RtBs
+  collects : e.collects = true
+  suspends : e.suspends = false
+
+/-- The extracted `RT_ENTRIES`: twenty-one rows, the first fifteen of none of `BifCmp`, `BifAdd`, `BifSub`, `BsStartMatch`, `BsMatch`, `BifMul`, then theirs (rows 18–19 are `BsStartMatch`/`BsMatch`, row 20 is `BifMul`). -/
 theorem rt_entries_bifCmp :
     ∃ a, mach_verify.linear.table.RT_ENTRIES = ok a ∧ a.val.length = 21 ∧
       (∀ j, j < 15 → ∃ e, a.val[j]? = some e ∧
         e.key ≠ BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BifCmp ∧
         e.key ≠ BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BifAdd ∧
         e.key ≠ BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BifSub ∧
+        e.key ≠ BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BsStartMatch ∧
+        e.key ≠ BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BsMatch ∧
         e.key ≠ BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BifMul) ∧
       a.val[15]? = some bifCmpRow ∧
       (∃ e, a.val[16]? = some e ∧ ArithRow .BifAdd e) ∧
       (∃ e, a.val[17]? = some e ∧ ArithRow .BifSub e) ∧
-      (∃ e, a.val[18]? = some e ∧ e.key = BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BsStartMatch) ∧
-      (∃ e, a.val[19]? = some e ∧ e.key = BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BsMatch) ∧
+      (∃ e, a.val[18]? = some e ∧ BsStartRow e) ∧
+      (∃ e, a.val[19]? = some e ∧ BsMatchRow e) ∧
       (∃ e, a.val[20]? = some e ∧ MulRow e) := by
   have c1 : mach_verify.linear.table.CTX_EXC_CLASS = ok 64#u16 := by
     unfold mach_verify.linear.table.CTX_EXC_CLASS; rfl
@@ -105,8 +123,8 @@ theorem rt_entries_bifCmp :
   refine ⟨_, rfl, by simp [Array.make], ?_, by simp [Array.make, bifCmpRow],
     ⟨_, by simp only [Array.make]; rfl, rfl, rfl, rfl, rfl⟩,
     ⟨_, by simp only [Array.make]; rfl, rfl, rfl, rfl, rfl⟩,
-    ⟨_, by simp only [Array.make]; rfl, rfl⟩,
-    ⟨_, by simp only [Array.make]; rfl, rfl⟩,
+    ⟨_, by simp only [Array.make]; rfl, rfl, rfl, rfl, rfl⟩,
+    ⟨_, by simp only [Array.make]; rfl, rfl, rfl, rfl, rfl⟩,
     ⟨_, by simp only [Array.make]; rfl, rfl, rfl, rfl, rfl⟩⟩
   intro j hj
   have cs : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3 ∨ j = 4 ∨ j = 5 ∨ j = 6 ∨ j = 7 ∨ j = 8 ∨ j = 9 ∨
@@ -114,12 +132,13 @@ theorem rt_entries_bifCmp :
   rcases cs with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl <;> simp [Array.make]
 
-/-- The derived `PartialEq` on `NativeThunk` against the four keys. -/
+/-- The derived `PartialEq` on `NativeThunk` against the six keys. -/
 theorem nt_eq_ne {y : BeamcCore.Mach.abi_names.native_thunk.NativeThunk}
-    (hy : y = .BifCmp ∨ y = .BifAdd ∨ y = .BifSub ∨ y = .BifMul) (x : BeamcCore.Mach.abi_names.native_thunk.NativeThunk)
+    (hy : y = .BifCmp ∨ y = .BifAdd ∨ y = .BifSub ∨ y = .BsStartMatch ∨ y = .BsMatch ∨ y = .BifMul)
+    (x : BeamcCore.Mach.abi_names.native_thunk.NativeThunk)
     (h : x ≠ y) :
     abi_names.native_thunk.NativeThunk.Insts.CoreCmpPartialEqNativeThunk.eq x y = ok false := by
-  rcases hy with rfl | rfl | rfl | rfl <;> cases x <;> first
+  rcases hy with rfl | rfl | rfl | rfl | rfl | rfl <;> cases x <;> first
     | exact absurd rfl h
     | simp (config := { decide := true })
         [abi_names.native_thunk.NativeThunk.Insts.CoreCmpPartialEqNativeThunk.eq, read_discriminant,
@@ -131,7 +150,8 @@ theorem nt_eq_self (y : BeamcCore.Mach.abi_names.native_thunk.NativeThunk) :
 
 /-- **`rt_row`'s scan** passes the rows of other keys and stops at the first row of the key. -/
 theorem rt_row_scan {a} (hA : mach_verify.linear.table.RT_ENTRIES = ok a) (hlen : a.val.length = 21)
-    {y : BeamcCore.Mach.abi_names.native_thunk.NativeThunk} (hy : y = .BifCmp ∨ y = .BifAdd ∨ y = .BifSub ∨ y = .BifMul)
+    {y : BeamcCore.Mach.abi_names.native_thunk.NativeThunk}
+    (hy : y = .BifCmp ∨ y = .BifAdd ∨ y = .BifSub ∨ y = .BsStartMatch ∨ y = .BsMatch ∨ y = .BifMul)
     {n : Nat} (hn : n < 21) {r : BeamcCore.Verify.mach_verify.linear.table.RtEntry} (hr : a.val[n]? = some r)
     (hk : r.key = y) (hne : ∀ j, j < n → ∃ e, a.val[j]? = some e ∧ e.key ≠ y) :
     mach_verify.linear.table.rt_row y = ok (some r) := by
@@ -180,7 +200,7 @@ theorem rt_row_bifCmp :
       ok (some bifCmpRow) := by
   obtain ⟨a, hA, hlen, hne, h15, -, -, -⟩ := rt_entries_bifCmp
   exact rt_row_scan hA hlen (.inl rfl) (by omega) h15 rfl fun j hj => by
-    obtain ⟨e, he, h, -, -, -⟩ := hne j hj
+    obtain ⟨e, he, h, -, -, -, -, -⟩ := hne j hj
     exact ⟨e, he, h⟩
 
 /-- **The extracted table's `BifAdd` and `BifSub` rows.** -/
@@ -188,7 +208,7 @@ theorem rt_row_bifAdd : ∃ e, mach_verify.linear.table.rt_row .BifAdd = ok (som
   obtain ⟨a, hA, hlen, hne, h15, ⟨e16, h16, r16⟩, -, -⟩ := rt_entries_bifCmp
   refine ⟨e16, rt_row_scan hA hlen (.inr (.inl rfl)) (by omega) h16 r16.key fun j hj => ?_, r16⟩
   rcases Nat.lt_or_ge j 15 with h | h
-  · obtain ⟨e, he, -, h, -, -⟩ := hne j h
+  · obtain ⟨e, he, -, h, -, -, -, -⟩ := hne j h
     exact ⟨e, he, h⟩
   · obtain rfl : j = 15 := by omega
     exact ⟨_, h15, by simp [bifCmpRow]⟩
@@ -198,44 +218,83 @@ theorem rt_row_bifSub : ∃ e, mach_verify.linear.table.rt_row .BifSub = ok (som
   obtain ⟨a, hA, hlen, hne, h15, ⟨e16, h16, r16⟩, ⟨e17, h17, r17⟩, -⟩ := rt_entries_bifCmp
   refine ⟨e17, rt_row_scan hA hlen (.inr (.inr (.inl rfl))) (by omega) h17 r17.key fun j hj => ?_, r17⟩
   rcases Nat.lt_or_ge j 15 with h | h
-  · obtain ⟨e, he, -, -, h, -⟩ := hne j h
+  · obtain ⟨e, he, -, -, h, -, -, -⟩ := hne j h
     exact ⟨e, he, h⟩
   · obtain rfl | rfl : j = 15 ∨ j = 16 := by omega
     · exact ⟨_, h15, by simp [bifCmpRow]⟩
     · exact ⟨_, h16, by rw [r16.key]; simp⟩
 
+/-- **The extracted table's `BsStartMatch` and `BsMatch` rows.** -/
+theorem rt_row_bsStartMatch :
+    ∃ e, mach_verify.linear.table.rt_row .BsStartMatch = ok (some e) ∧ BsStartRow e := by
+  obtain ⟨a, hA, hlen, hne, h15, ⟨e16, h16, r16⟩, ⟨e17, h17, r17⟩, ⟨e18, h18, r18⟩, -⟩ := rt_entries_bifCmp
+  refine ⟨e18, rt_row_scan hA hlen (.inr (.inr (.inr (.inl rfl)))) (by omega) h18 r18.key fun j hj => ?_, r18⟩
+  rcases Nat.lt_or_ge j 15 with h | h
+  · obtain ⟨e, he, -, -, -, h, -, -⟩ := hne j h
+    exact ⟨e, he, h⟩
+  · obtain rfl | rfl | rfl : j = 15 ∨ j = 16 ∨ j = 17 := by omega
+    · exact ⟨_, h15, by simp [bifCmpRow]⟩
+    · exact ⟨_, h16, by rw [r16.key]; simp⟩
+    · exact ⟨_, h17, by rw [r17.key]; simp⟩
+
+@[inherit_doc rt_row_bsStartMatch]
+theorem rt_row_bsMatch :
+    ∃ e, mach_verify.linear.table.rt_row .BsMatch = ok (some e) ∧ BsMatchRow e := by
+  obtain ⟨a, hA, hlen, hne, h15, ⟨e16, h16, r16⟩, ⟨e17, h17, r17⟩, ⟨e18, h18, r18⟩, ⟨e19, h19, r19⟩, -⟩ := rt_entries_bifCmp
+  refine ⟨e19, rt_row_scan hA hlen (.inr (.inr (.inr (.inr (.inl rfl))))) (by omega) h19 r19.key fun j hj => ?_, r19⟩
+  rcases Nat.lt_or_ge j 15 with h | h
+  · obtain ⟨e, he, -, -, -, -, h, -⟩ := hne j h
+    exact ⟨e, he, h⟩
+  · obtain rfl | rfl | rfl | rfl : j = 15 ∨ j = 16 ∨ j = 17 ∨ j = 18 := by omega
+    · exact ⟨_, h15, by simp [bifCmpRow]⟩
+    · exact ⟨_, h16, by rw [r16.key]; simp⟩
+    · exact ⟨_, h17, by rw [r17.key]; simp⟩
+    · exact ⟨_, h18, by rw [r18.key]; simp⟩
+
 /-- **The extracted table's `BifMul` row.** -/
 theorem rt_row_bifMul : ∃ e, mach_verify.linear.table.rt_row .BifMul = ok (some e) ∧ MulRow e := by
-  obtain ⟨a, hA, hlen, hne, h15, ⟨e16, h16, r16⟩, ⟨e17, h17, r17⟩, ⟨e18, h18, k18⟩, ⟨e19, h19, k19⟩, ⟨e20, h20, r20⟩⟩ := rt_entries_bifCmp
-  refine ⟨e20, rt_row_scan hA hlen (.inr (.inr (.inr rfl))) (by omega) h20 r20.key fun j hj => ?_, r20⟩
+  obtain ⟨a, hA, hlen, hne, h15, ⟨e16, h16, r16⟩, ⟨e17, h17, r17⟩, ⟨e18, h18, r18⟩, ⟨e19, h19, r19⟩, ⟨e20, h20, r20⟩⟩ := rt_entries_bifCmp
+  refine ⟨e20, rt_row_scan hA hlen (.inr (.inr (.inr (.inr (.inr rfl))))) (by omega) h20 r20.key fun j hj => ?_, r20⟩
   rcases Nat.lt_or_ge j 15 with h | h
-  · obtain ⟨e, he, -, -, -, h⟩ := hne j h
+  · obtain ⟨e, he, -, -, -, -, -, h⟩ := hne j h
     exact ⟨e, he, h⟩
   · obtain rfl | rfl | rfl | rfl | rfl : j = 15 ∨ j = 16 ∨ j = 17 ∨ j = 18 ∨ j = 19 := by omega
     · exact ⟨_, h15, by simp [bifCmpRow]⟩
     · exact ⟨_, h16, by rw [r16.key]; simp⟩
     · exact ⟨_, h17, by rw [r17.key]; simp⟩
-    · exact ⟨_, h18, by rw [k18]; simp⟩
-    · exact ⟨_, h19, by rw [k19]; simp⟩
+    · exact ⟨_, h18, by rw [r18.key]; simp⟩
+    · exact ⟨_, h19, by rw [r19.key]; simp⟩
 
 /-- The non-collecting paired barriers of term arithmetic: `B_ADD`, `B_SUB`. -/
 def IsArith (op : Std.U32) : Prop := op = mach_verify.segprod.B_ADD ∨ op = mach_verify.segprod.B_SUB
 
 instance (op : Std.U32) : Decidable (IsArith op) := by unfold IsArith; infer_instance
 
+/-- The bit-syntax cursor barriers: `B_BS_START` (non-collecting) and `B_BS_MATCH` (collecting). -/
+def IsBs (op : Std.U32) : Prop := op = mach_verify.segprod.B_BS_START ∨ op = mach_verify.segprod.B_BS_MATCH
+
+instance (op : Std.U32) : Decidable (IsBs op) := by unfold IsBs; infer_instance
+
 /-- `barrier_rt_row`: BifCmp's row at `B_BIFCMP`, a non-collecting arithmetic row at `B_ADD` and `B_SUB`,
-the collecting `BifMul` row at `B_MUL`, none elsewhere. -/
+the collecting `BifMul` row at `B_MUL`, the `RtBs` rows at `B_BS_START` (non-collecting) and `B_BS_MATCH` (collecting),
+none elsewhere. -/
 theorem barrier_rt_row_eq (op : Std.U32) :
     (op = mach_verify.segprod.B_BIFCMP ∧ certcheck_mach.barrier_rt_row op = ok (some bifCmpRow)) ∨
       (IsArith op ∧ op ≠ mach_verify.segprod.B_BIFCMP ∧
         ∃ k e, certcheck_mach.barrier_rt_row op = ok (some e) ∧ ArithRow k e) ∨
       (op = mach_verify.segprod.B_MUL ∧ op ≠ mach_verify.segprod.B_BIFCMP ∧ ¬ IsArith op ∧
         ∃ e, certcheck_mach.barrier_rt_row op = ok (some e) ∧ MulRow e) ∨
-      (op ≠ mach_verify.segprod.B_BIFCMP ∧ ¬ IsArith op ∧ op ≠ mach_verify.segprod.B_MUL ∧
+      (op = mach_verify.segprod.B_BS_START ∧ op ≠ mach_verify.segprod.B_BIFCMP ∧ ¬ IsArith op ∧ op ≠ mach_verify.segprod.B_MUL ∧
+        ∃ e, certcheck_mach.barrier_rt_row op = ok (some e) ∧ BsStartRow e) ∨
+      (op = mach_verify.segprod.B_BS_MATCH ∧ op ≠ mach_verify.segprod.B_BIFCMP ∧ ¬ IsArith op ∧ op ≠ mach_verify.segprod.B_MUL ∧
+        ∃ e, certcheck_mach.barrier_rt_row op = ok (some e) ∧ BsMatchRow e) ∨
+      (op ≠ mach_verify.segprod.B_BIFCMP ∧ ¬ IsArith op ∧ op ≠ mach_verify.segprod.B_MUL ∧ ¬ IsBs op ∧
         certcheck_mach.barrier_rt_row op = ok none) := by
   obtain ⟨ea, ha, ra⟩ := rt_row_bifAdd
   obtain ⟨es, hs, rs⟩ := rt_row_bifSub
   obtain ⟨em, hm, rm⟩ := rt_row_bifMul
+  obtain ⟨ebs, hbs, rbs⟩ := rt_row_bsStartMatch
+  obtain ⟨ebm, hbm, rbm⟩ := rt_row_bsMatch
   unfold certcheck_mach.barrier_rt_row
   by_cases h1 : op = mach_verify.segprod.B_BIFCMP
   · exact .inl ⟨h1, by rw [if_pos h1]; exact rt_row_bifCmp⟩
@@ -245,7 +304,14 @@ theorem barrier_rt_row_eq (op : Std.U32) :
   · exact .inr (.inl ⟨.inr h3, h1, _, es, by rw [if_neg h1, if_neg h2, if_pos h3]; exact hs, rs⟩)
   by_cases h4 : op = mach_verify.segprod.B_MUL
   · exact .inr (.inr (.inl ⟨h4, h1, fun h => h.elim h2 h3, em, by rw [if_neg h1, if_neg h2, if_neg h3, if_pos h4]; exact hm, rm⟩))
-  · exact .inr (.inr (.inr ⟨h1, fun h => h.elim h2 h3, h4, by rw [if_neg h1, if_neg h2, if_neg h3, if_neg h4]⟩))
+  by_cases h5 : op = mach_verify.segprod.B_BS_START
+  · exact .inr (.inr (.inr (.inl ⟨h5, h1, fun h => h.elim h2 h3, h4, ebs,
+      by rw [if_neg h1, if_neg h2, if_neg h3, if_neg h4, if_pos h5]; exact hbs, rbs⟩)))
+  by_cases h6 : op = mach_verify.segprod.B_BS_MATCH
+  · exact .inr (.inr (.inr (.inr (.inl ⟨h6, h1, fun h => h.elim h2 h3, h4, ebm,
+      by rw [if_neg h1, if_neg h2, if_neg h3, if_neg h4, if_neg h5, if_pos h6]; exact hbm, rbm⟩))))
+  · exact .inr (.inr (.inr (.inr (.inr ⟨h1, fun h => h.elim h2 h3, h4, fun h => h.elim h5 h6,
+      by rw [if_neg h1, if_neg h2, if_neg h3, if_neg h4, if_neg h5, if_neg h6]⟩))))
 
 /-- An arithmetic row is no boundary: it answers a value. -/
 theorem row_is_boundary_arith {k e} (h : ArithRow k e) : certcheck_mach.row_is_boundary e = ok false := by
@@ -285,65 +351,103 @@ theorem row_is_boundary_bifCmp : certcheck_mach.row_is_boundary bifCmpRow = ok t
       core.cmp.PartialEq.ne.default, mach_verify.linear.table.RtKind.Insts.CoreCmpPartialEqRtKind,
       mach_verify.linear.table.RtKind.Insts.CoreCmpPartialEqRtKind.eq, read_discriminant]
 
+/-- A bit-syntax cursor row is no boundary: its kind is `RtBs`. -/
+theorem row_is_boundary_rtBs {e} (hk : e.kind = BeamcCore.Verify.mach_verify.linear.table.RtKind.RtBs) :
+    certcheck_mach.row_is_boundary e = ok false := by
+  unfold certcheck_mach.row_is_boundary
+  first
+  | simp (config := { decide := true }) [hk, core.cmp.PartialEq.ne.trait_default,
+      core.cmp.PartialEq.ne.default,
+      mach_verify.linear.table.RtKind.Insts.CoreCmpPartialEqRtKind.eq, read_discriminant,
+      BeamcCore.Verify.mach_verify.linear.table.RtKind.read_discriminant]
+  | simp (config := { decide := true }) [hk, core.cmp.PartialEq.ne.trait_default,
+      core.cmp.PartialEq.ne.default,
+      mach_verify.linear.table.RtKind.Insts.CoreCmpPartialEqRtKind.eq, read_discriminant]
+
 /-- **`barrier_is_boundary`** holds exactly at `B_BIFCMP`, read from BifCmp's row. -/
 theorem barrier_is_boundary_eq (op : Std.U32) :
     certcheck_mach.barrier_is_boundary op = ok (decide (op = mach_verify.segprod.B_BIFCMP)) := by
   unfold certcheck_mach.barrier_is_boundary
-  rcases barrier_rt_row_eq op with ⟨h, e⟩ | ⟨-, h, _, _, e, r⟩ | ⟨-, h, -, _, e, r⟩ | ⟨h, -, -, e⟩ <;> rw [e]
+  rcases barrier_rt_row_eq op with
+    ⟨h, e⟩ | ⟨-, h, _, _, e, r⟩ | ⟨-, h, -, _, e, r⟩ | ⟨-, h, -, -, _, e, r⟩ | ⟨-, h, -, -, _, e, r⟩ |
+    ⟨h, -, -, -, e⟩ <;> rw [e]
   · simp [h, row_is_boundary_bifCmp]
   · simp [h, row_is_boundary_arith r]
   · simp [h, row_is_boundary_mul r]
+  · simp [h, row_is_boundary_rtBs r.kind]
+  · simp [h, row_is_boundary_rtBs r.kind]
   · simp [h]
 
-/-- **`barrier_collects`**: every barrier but `B_BIFCMP`, `B_ADD` and `B_SUB`, whose rows do not collect. -/
+/-- **`barrier_collects`**: every barrier but `B_BIFCMP`, `B_ADD`, `B_SUB` and `B_BS_START`, whose rows do not collect. -/
 theorem barrier_collects_eq (op : Std.U32) :
-    certcheck_mach.barrier_collects op = ok (decide (op ≠ mach_verify.segprod.B_BIFCMP ∧ ¬ IsArith op)) := by
+    certcheck_mach.barrier_collects op = ok (decide (op ≠ mach_verify.segprod.B_BIFCMP ∧ ¬ IsArith op ∧ op ≠ mach_verify.segprod.B_BS_START)) := by
   unfold certcheck_mach.barrier_collects
-  rcases barrier_rt_row_eq op with ⟨h, e⟩ | ⟨ha, h, _, _, e, r⟩ | ⟨-, h, ha, _, e, r⟩ | ⟨h, ha, -, e⟩ <;> rw [e]
+  rcases barrier_rt_row_eq op with
+    ⟨h, e⟩ | ⟨ha, h, _, _, e, r⟩ | ⟨hm, -, ha, _, e, r⟩ | ⟨hbs, h, ha, -, _, e, r⟩ | ⟨hbm, h, ha, -, _, e, r⟩ |
+    ⟨h, ha, -, hb, e⟩ <;> rw [e]
   · simp [h, bifCmpRow]
   · simp [ha, r.collects]
-  · simp [h, ha, r.collects]
-  · simp [h, ha]
+  · simp (config := { decide := true }) [hm, ha, r.collects, IsArith,
+      mach_verify.segprod.B_MUL, mach_verify.segprod.B_BIFCMP,
+      mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB, mach_verify.segprod.B_BS_START]
+  · simp [hbs, r.collects]
+  · simp (config := { decide := true }) [hbm, r.collects, IsArith,
+      mach_verify.segprod.B_BIFCMP, mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB,
+      mach_verify.segprod.B_BS_MATCH, mach_verify.segprod.B_BS_START]
+  · simp [h, ha, show op ≠ mach_verify.segprod.B_BS_START from fun hx => hb (.inl hx)]
 
 /-- A compiled call collects. -/
 theorem collects_direct : certcheck_mach.barrier_collects mach_verify.segprod.B_CALL_DIRECT = ok true := by
   rw [barrier_collects_eq]
   simp (config := { decide := true }) [IsArith, mach_verify.segprod.B_CALL_DIRECT, mach_verify.segprod.B_BIFCMP,
-    mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB]
+    mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB, mach_verify.segprod.B_BS_START]
 
 /-- A `call_bif_direct` collects. -/
 theorem collects_bif : certcheck_mach.barrier_collects mach_verify.segprod.B_CALL_BIF = ok true := by
   rw [barrier_collects_eq]
   simp (config := { decide := true }) [IsArith, mach_verify.segprod.B_CALL_BIF, mach_verify.segprod.B_BIFCMP,
-    mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB]
+    mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB, mach_verify.segprod.B_BS_START]
 
 /-- A `MakeFun` collects. -/
 theorem collects_makeFun : certcheck_mach.barrier_collects mach_verify.linear.table.BAR_MAKE_FUN = ok true := by
   rw [barrier_collects_eq]
   simp (config := { decide := true }) [IsArith, mach_verify.linear.table.BAR_MAKE_FUN, mach_verify.segprod.B_BIFCMP,
-    mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB]
+    mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB, mach_verify.segprod.B_BS_START]
 
 /-- A `send` collects. -/
 theorem collects_send : certcheck_mach.barrier_collects mach_verify.segprod.B_SEND = ok true := by
   rw [barrier_collects_eq]
   simp (config := { decide := true }) [IsArith, mach_verify.segprod.B_SEND, mach_verify.segprod.B_BIFCMP,
-    mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB]
+    mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB, mach_verify.segprod.B_BS_START]
 
 /-- A `mul` collects. -/
 theorem collects_mul : certcheck_mach.barrier_collects mach_verify.segprod.B_MUL = ok true := by
   rw [barrier_collects_eq]
   simp (config := { decide := true }) [IsArith, mach_verify.segprod.B_MUL, mach_verify.segprod.B_BIFCMP,
-    mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB]
+    mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB, mach_verify.segprod.B_BS_START]
 
-/-- **`barrier_keeps_frame`** holds exactly at the three barriers whose rows do not collect. -/
+/-- **`barrier_keeps_frame`** holds exactly at the three barriers whose rows do not collect and are not `RtBs`. -/
 theorem barrier_keeps_frame_eq (op : Std.U32) :
     certcheck_mach.barrier_keeps_frame op =
       ok (decide (op = mach_verify.segprod.B_BIFCMP ∨ IsArith op)) := by
   unfold certcheck_mach.barrier_keeps_frame
-  rcases barrier_rt_row_eq op with ⟨h, e⟩ | ⟨ha, h, _, _, e, r⟩ | ⟨-, h, ha, _, e, r⟩ | ⟨h, ha, -, e⟩ <;> rw [e]
-  · simp [h, bifCmpRow]
-  · simp [ha, r.collects, r.suspends]
-  · simp [h, ha, r.collects, r.suspends]
+  rcases barrier_rt_row_eq op with
+    ⟨h, e⟩ | ⟨ha, h, _, _, e, r⟩ | ⟨-, h, ha, _, e, r⟩ | ⟨hb, h, ha, -, _, e, r⟩ | ⟨hb, h, ha, -, _, e, r⟩ |
+    ⟨h, ha, -, -, e⟩ <;> rw [e]
+  · simp (config := { decide := true }) [h, bifCmpRow,
+      core.cmp.PartialEq.ne.trait_default, core.cmp.PartialEq.ne.default,
+      mach_verify.linear.table.RtKind.Insts.CoreCmpPartialEqRtKind.eq, read_discriminant,
+      BeamcCore.Verify.mach_verify.linear.table.RtKind.read_discriminant]
+  · simp (config := { decide := true }) [ha, r.collects, r.suspends, r.kind,
+      core.cmp.PartialEq.ne.trait_default, core.cmp.PartialEq.ne.default,
+      mach_verify.linear.table.RtKind.Insts.CoreCmpPartialEqRtKind.eq, read_discriminant,
+      BeamcCore.Verify.mach_verify.linear.table.RtKind.read_discriminant]
+  · simp [h, ha, r.collects]
+  · simp (config := { decide := true }) [h, ha, r.collects, r.suspends, r.kind,
+      core.cmp.PartialEq.ne.trait_default, core.cmp.PartialEq.ne.default,
+      mach_verify.linear.table.RtKind.Insts.CoreCmpPartialEqRtKind.eq, read_discriminant,
+      BeamcCore.Verify.mach_verify.linear.table.RtKind.read_discriminant]
+  · simp [h, ha, r.collects]
   · simp [h, ha]
 
 end BeamcProofs.CertCheck.BarrierRow

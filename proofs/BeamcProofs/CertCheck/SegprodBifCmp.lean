@@ -670,6 +670,70 @@ theorem step_bifcmp_op {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.ma
       obtain ⟨-, -, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, ho⟩ :=
         BeamcProofs.RouteB.E2.one_op_send h
       exact absurd (bar_op_eq ho).symm b_send_ne
+    case BsStartMatch =>
+      unfold mach_verify.segprod.one_op at h
+      obtain ⟨⟨r1, ar1⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+      have e := Result.ok_injective h
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨rfl, -⟩ := e
+      unfold mach_verify.segprod.bs_call at h1
+      split at h1
+      · split at h1
+        · have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e'; cases e'.1
+        · obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+          obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+          obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+          obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+          obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+          obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+          obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+          obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+          have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e'
+          have hbar := bar_op_eq (core.result.Result.Ok.inj e'.1)
+          exact absurd hbar (by unfold mach_verify.segprod.B_BS_START mach_verify.segprod.B_BIFCMP; decide)
+      · obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e'
+        have hbar := bar_op_eq (core.result.Result.Ok.inj e'.1)
+        exact absurd hbar (by unfold mach_verify.segprod.B_BS_START mach_verify.segprod.B_BIFCMP; decide)
+    case BsMatch =>
+      unfold mach_verify.segprod.one_op at h
+      obtain ⟨⟨r1, ar1⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+      have e := Result.ok_injective h
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨rfl, -⟩ := e
+      unfold mach_verify.segprod.bs_call at h1
+      split at h1
+      · split at h1
+        · have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e'; cases e'.1
+        · obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+          obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+          obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+          obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+          obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+          obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+          obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+          obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+          have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e'
+          have hbar := bar_op_eq (core.result.Result.Ok.inj e'.1)
+          exact absurd hbar (by unfold mach_verify.segprod.B_BS_MATCH mach_verify.segprod.B_BIFCMP; decide)
+      · obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e'
+        have hbar := bar_op_eq (core.result.Result.Ok.inj e'.1)
+        exact absurd hbar (by unfold mach_verify.segprod.B_BS_MATCH mach_verify.segprod.B_BIFCMP; decide)
 
 /-! ## The origin of a `B_BIFCMP` step -/
 

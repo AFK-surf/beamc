@@ -565,7 +565,11 @@ theorem coh_barrier_nc (gcG : GcGrows) {X : CutCtx World} {eC : Nat → BitVec 6
       unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_SUB; decide
     have h4 : certcheck_mach.path_check.B_PRIM ≠ mach_verify.segprod.B_MUL := by
       unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_MUL; decide
-    simp [h1, h2, h3, h4] at hnc
+    have h5 : certcheck_mach.path_check.B_PRIM ≠ mach_verify.segprod.B_BS_START := by
+      unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_BS_START; decide
+    have h6 : certcheck_mach.path_check.B_PRIM ≠ mach_verify.segprod.B_BS_MATCH := by
+      unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_BS_MATCH; decide
+    simp [h1, h2, h3, h4, h5, h6] at hnc
   have retP := ret_repr ht hpc hsg hi hte fa fa1 fa2 uq2 preY hRR hH onlyR retW resTy hnot11 pv vo.2.1 ba pf pf2 bp.1 l1
     once R run hbar rfl
   have hexc_eq : excVn psT ps' fz0 vn = excVn psT ps' npin vn := by

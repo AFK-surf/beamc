@@ -72,6 +72,12 @@ pub const B_SUB: u32 = 10;
 /// `CallRt BifMul`: the slow path of a term `*` (`trapping_arith_helper!` / `blocking_thunk!`).
 /// Modeled with `collects: true, suspends: true` so it carries safepoint roots and does not pass `sp`.
 pub const B_MUL: u32 = 12;
+/// `CallRt BsStartMatch` (`beamrt_bs_start_match_thunk`): initializes the caller's 32-byte
+/// `BsMatchState` stack slot (`writtenSlots = [(arg 1, 32)]`). Non-collecting, non-suspending.
+pub const B_BS_START: u32 = 13;
+/// `CallRt BsMatch` (`beamrt_bs_match_thunk`): runs a `BSM_*` step on the caller's 32-byte
+/// `BsMatchState` stack slot (`writtenSlots = [(arg 1, 32)]`). May collect and allocate.
+pub const B_BS_MATCH: u32 = 14;
 
 /// Native thunk ids (`abi_names::native_thunk`).
 const THUNK_CALL_BIF_DIRECT: u32 = u32::MAX - 4;
@@ -2273,6 +2279,8 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
                 apply_tail(p, mf, ar, pos, s, first, prev, B_TAIL_FUN, 1)
             }
         }
+        MachOp::CallRt { sym: RtSym::BsStartMatch, .. } => bs_call(p, mf, ar, pos, s, B_BS_START, false),
+        MachOp::CallRt { sym: RtSym::BsMatch, .. } => bs_call(p, mf, ar, pos, s, B_BS_MATCH, true),
         MachOp::CallRt { sym, .. } => rt_row_call(p, mf, sigs, ar, pos, s, *sym),
         _ => Err(ERR_OP),
     }
@@ -2545,6 +2553,33 @@ fn arith_call(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i6
         Vec::new()
     };
     Ok(Op::Step(StepKind::Barrier { op: row.barrier, imm: Vec::new(), args, roots }, ws))
+}
+
+/// `CallRt BsStartMatch` / `CallRt BsMatch` at `pos`: verifies the frame is set up and emits
+/// `Barrier { B_BS_START | B_BS_MATCH, [], args, roots }`. `B_BS_MATCH` collects (`call_roots`);
+/// `B_BS_START` does not. Both write the caller's 32-byte `BsMatchState` slot at `arg 1`.
+fn bs_call(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, op: u32, collects: bool) -> Result<Op, u16> {
+    if s == 0 && mf.frame_size != 0 {
+        return Err(ERR_CALLRT);
+    }
+    let ms = reg(p, ar, p.ri.args[1], s);
+    let mut args = Vec::new();
+    args.push(ms);
+    if collects {
+        args.push(reg(p, ar, p.ri.args[2], s));
+        args.push(reg(p, ar, p.ri.args[3], s));
+        args.push(reg(p, ar, p.ri.args[4], s));
+    } else {
+        args.push(reg(p, ar, p.ri.args[2], s));
+    }
+    let cret = p.ri.cret as u32;
+    let ws = call_clobbers(p, ar, &[cret]);
+    let roots = if collects {
+        call_roots(p, mf, ar, pos, s)
+    } else {
+        Vec::new()
+    };
+    Ok(Op::Step(StepKind::Barrier { op, imm: Vec::new(), args, roots }, ws))
 }
 
 /// The `Jcc Eq` at `j`, on whether the word before it is `THE_NON_VALUE`, goes to the propagation block. No

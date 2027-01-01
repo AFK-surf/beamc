@@ -241,10 +241,13 @@ static void bin_parts(Eterm t, const uint8_t **base, uint64_t *off, uint64_t *bi
     }
 }
 
+static int gen_ms(Eterm t, BsMatchState *out);
+
 /* `beamrt_bs_start_match(ctx, ms, bin)` exactly as exported by beamrt: true/false atom. */
 uint64_t beamrt_bs_start_match(ProcessCtx *c, BsMatchState *ms, Eterm bin) {
     (void)c;
     bs_starts++;
+    if (gen_ms(bin, ms)) return ATOM_TRUE;
     const uint8_t *base; uint64_t off, bits; int ok;
     bin_parts(bin, &base, &off, &bits, &ok);
     if (!ok) return ATOM_FALSE;
@@ -300,6 +303,12 @@ static GenCtx *as_gen(Eterm t) {
     GenCtx *g = (GenCtx *)(uintptr_t)(t & ~3ULL);
     if ((t & 3) == 2 && g >= gen_pool && g < gen_pool + 4096) return g;
     return NULL;
+}
+static int gen_ms(Eterm t, BsMatchState *out) {
+    GenCtx *g = as_gen(t);
+    if (!g) return 0;
+    *out = g->ms;
+    return 1;
 }
 
 static uint64_t get_bits(const uint8_t *base, uint64_t off, uint32_t bits, int little) {

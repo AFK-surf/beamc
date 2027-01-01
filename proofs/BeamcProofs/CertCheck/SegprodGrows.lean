@@ -1501,6 +1501,96 @@ theorem one_op_grows_CallRt_Prim {p p' : mach_verify.segprod.Prod} {mf : BeamcCo
   simp only at h
   grows_auto4
 
+private theorem bs_call_body_grows {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {pos : Usize} {s : I64} {op : U32} {collects : Bool}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (hx : (do
+      let i ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U8) p.ri.args 1#usize
+      let (ms, ar1) ← mach_verify.segprod.reg p ar i s
+      let args ← alloc.vec.Vec.push (alloc.vec.Vec.new U32) ms
+      let (ar2, args1) ←
+        if collects then do
+          let i1 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U8) p.ri.args 2#usize
+          let (i2, ar3) ← mach_verify.segprod.reg p ar1 i1 s
+          let args2 ← alloc.vec.Vec.push args i2
+          let i3 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U8) p.ri.args 3#usize
+          let (i4, ar4) ← mach_verify.segprod.reg p ar3 i3 s
+          let args3 ← alloc.vec.Vec.push args2 i4
+          let i5 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U8) p.ri.args 4#usize
+          let (i6, ar5) ← mach_verify.segprod.reg p ar4 i5 s
+          let args4 ← alloc.vec.Vec.push args3 i6
+          ok (ar5, args4)
+        else do
+          let i1 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U8) p.ri.args 2#usize
+          let (i2, ar3) ← mach_verify.segprod.reg p ar1 i1 s
+          let args2 ← alloc.vec.Vec.push args i2
+          ok (ar3, args2)
+      let cret ← lift (UScalar.cast .U32 p.ri.cret)
+      let s1 ← lift (Array.to_slice (Array.make 1#usize [cret]))
+      let (ws, ar3) ← mach_verify.segprod.call_clobbers p ar2 s1
+      let (ar4, roots) ←
+        if collects then do
+          let (roots1, ar5) ← mach_verify.segprod.call_roots p mf ar3 pos s
+          ok (ar5, roots1)
+        else ok (ar3, alloc.vec.Vec.new opt_verify.seg.Loc)
+      ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
+        (opt_verify.seg.StepKind.Barrier op (alloc.vec.Vec.new U64) args1 roots) ws), ar4)) = ok (r, ar')) :
+    Grows ar ar' := by
+  obtain ⟨i, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
+  obtain ⟨⟨ms, ar1⟩, h1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+  obtain ⟨args, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
+  obtain ⟨⟨ar2, args1⟩, hargs, hx⟩ := (bind_eq_ok _ _ _).mp hx
+  have g1 : Grows ar ar1 := reg_grows h1
+  have g2 : Grows ar1 ar2 := by
+    cases collects
+    · simp only [Bool.false_eq_true, ↓reduceIte] at hargs
+      obtain ⟨i1, -, hargs⟩ := (bind_eq_ok _ _ _).mp hargs
+      obtain ⟨⟨i2, ar3⟩, hr1, hargs⟩ := (bind_eq_ok _ _ _).mp hargs
+      obtain ⟨args2, -, hargs⟩ := (bind_eq_ok _ _ _).mp hargs
+      have e := Result.ok_injective hargs; cases e
+      exact reg_grows hr1
+    · simp only [↓reduceIte] at hargs
+      obtain ⟨i1, -, hargs⟩ := (bind_eq_ok _ _ _).mp hargs
+      obtain ⟨⟨i2, ar3⟩, hr1, hargs⟩ := (bind_eq_ok _ _ _).mp hargs
+      obtain ⟨args2, -, hargs⟩ := (bind_eq_ok _ _ _).mp hargs
+      obtain ⟨i3, -, hargs⟩ := (bind_eq_ok _ _ _).mp hargs
+      obtain ⟨⟨i4, ar4⟩, hr2, hargs⟩ := (bind_eq_ok _ _ _).mp hargs
+      obtain ⟨args3, -, hargs⟩ := (bind_eq_ok _ _ _).mp hargs
+      obtain ⟨i5, -, hargs⟩ := (bind_eq_ok _ _ _).mp hargs
+      obtain ⟨⟨i6, ar5⟩, hr3, hargs⟩ := (bind_eq_ok _ _ _).mp hargs
+      obtain ⟨args4, -, hargs⟩ := (bind_eq_ok _ _ _).mp hargs
+      have e := Result.ok_injective hargs; cases e
+      exact (reg_grows hr1).trans ((reg_grows hr2).trans (reg_grows hr3))
+  obtain ⟨cret, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
+  obtain ⟨s1, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
+  obtain ⟨⟨ws, ar3⟩, hc, hx⟩ := (bind_eq_ok _ _ _).mp hx
+  obtain ⟨⟨ar4, roots⟩, hrt, hx⟩ := (bind_eq_ok _ _ _).mp hx
+  have e := Result.ok_injective hx
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨-, rfl⟩ := e
+  have gc : Grows ar2 ar3 := call_clobbers_grows hc
+  have gr : Grows ar3 ar4 := by
+    cases collects
+    · simp only [Bool.false_eq_true, ↓reduceIte] at hrt
+      have e := Result.ok_injective hrt; cases e
+      exact Grows.refl _
+    · simp only [↓reduceIte] at hrt
+      obtain ⟨⟨roots1, ar5⟩, hr, hrt⟩ := (bind_eq_ok _ _ _).mp hrt
+      have e := Result.ok_injective hrt; cases e
+      exact call_roots_grows hr
+  exact g1.trans (g2.trans (gc.trans gr))
+
+private theorem bs_call_grows {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {pos : Usize} {s : I64} {op : U32} {collects : Bool}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (hx : mach_verify.segprod.bs_call p mf ar pos s op collects = ok (r, ar')) : Grows ar ar' := by
+  unfold mach_verify.segprod.bs_call at hx
+  split at hx
+  · split at hx
+    · have e := Result.ok_injective hx; cases e; exact Grows.refl _
+    · exact bs_call_body_grows hx
+  · exact bs_call_body_grows hx
+
 set_option maxHeartbeats 1000000 in
 theorem one_op_grows_CallRt_BsStartMatch {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
@@ -1510,8 +1600,11 @@ theorem one_op_grows_CallRt_BsStartMatch {p p' : mach_verify.segprod.Prod} {mf :
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt .BsStartMatch x1) pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub')) : Grows ar ar' := by
   unfold mach_verify.segprod.one_op at h
-  simp only at h
-  grows_auto4
+  obtain ⟨⟨r1, ar1⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨-, -, rfl, -⟩ := e
+  exact bs_call_grows h1
 
 set_option maxHeartbeats 1000000 in
 theorem one_op_grows_CallRt_BsMatch {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
@@ -1522,8 +1615,11 @@ theorem one_op_grows_CallRt_BsMatch {p p' : mach_verify.segprod.Prod} {mf : Beam
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt .BsMatch x1) pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub')) : Grows ar ar' := by
   unfold mach_verify.segprod.one_op at h
-  simp only at h
-  grows_auto4
+  obtain ⟨⟨r1, ar1⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨-, -, rfl, -⟩ := e
+  exact bs_call_grows h1
 
 theorem one_op_grows_CallRt {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}

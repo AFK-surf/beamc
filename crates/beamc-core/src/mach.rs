@@ -8448,6 +8448,33 @@ fn sel_bs_start(s: &mut Sel, ctx_v: ValId, bin: ValId, fail: Option<BlockId>) ->
     let ms = ms_off(s, ctx_v);
     let fail_l = exc_target(s, fail);
     let regs = cold_live_regs(s);
+    // `BsMatchState::start` handles both bitstrings and `MatchCtx` directly (zero alloc/GC),
+    // so when `fail.is_some()` a `false` return goes straight to `lfail` with no cold prim path.
+    if fail.is_some() {
+        store_xargs(s, &[bin])?;
+        emit_saves(s, &regs);
+        let sp0 = next_safepoint(s);
+        call_rt(
+            s,
+            RtSym::BsStartMatch,
+            &[RtArg::Ctx, RtArg::FrameAddr(ms), RtArg::XReg(0)],
+            sp0,
+        )?;
+        let lfail = exception_restore_label(s, fail_l, !regs.is_empty());
+        emit(s, MachOp::CmpRI { a: cret, imm: ATOM_TRUE_TERM as i32 });
+        emit(s, MachOp::Jcc { cond: Cond::Ne, label: lfail });
+        emit_restores(s, &regs);
+        bs_off_sync_in(s, ctx_v);
+        if lfail != fail_l {
+            let ldone = new_label(s);
+            emit(s, MachOp::Jmp { label: ldone });
+            emit(s, MachOp::Label(lfail));
+            emit_restores(s, &regs);
+            emit(s, MachOp::Jmp { label: fail_l });
+            emit(s, MachOp::Label(ldone));
+        }
+        return Ok(());
+    }
     // The operand is kept in x0 for the cold conversion path (it may be dead afterwards).
     store_xargs(s, &[bin])?;
     emit_saves(s, &regs);

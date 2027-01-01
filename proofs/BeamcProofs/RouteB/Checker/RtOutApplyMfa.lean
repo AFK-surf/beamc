@@ -212,8 +212,9 @@ structure EntersFn (P : WProg World) (u : Unwrapped) (s' : MachEv.State World) (
 /-- A dynamic apply collects. -/
 theorem collects_tailApply : certcheck_mach.barrier_collects mach_verify.segprod.B_TAIL_APPLY = ok true := by
   rw [BeamcProofs.CertCheck.BarrierRow.barrier_collects_eq]
-  simp (config := { decide := true }) [BeamcProofs.CertCheck.BarrierRow.IsArith, mach_verify.segprod.B_TAIL_APPLY,
-    mach_verify.segprod.B_BIFCMP, mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB]
+  simp (config := { decide := true }) [BeamcProofs.CertCheck.BarrierRow.IsArith,
+    mach_verify.segprod.B_TAIL_APPLY, mach_verify.segprod.B_BIFCMP, mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB,
+    mach_verify.segprod.B_BS_START]
 
 /-- **The resolver of terms that answered `0`** for two atoms: of what their call unwraps to, an admitted builtin raised,
 any other name is not in the export table and not BIF first, and a local fun has another arity or, captures included,
@@ -268,8 +269,9 @@ theorem terms_zero {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog} 
 /-- A dynamic apply that is no tail call collects. -/
 theorem collects_callApply : certcheck_mach.barrier_collects mach_verify.segprod.B_CALL_APPLY = ok true := by
   rw [BeamcProofs.CertCheck.BarrierRow.barrier_collects_eq]
-  simp (config := { decide := true }) [BeamcProofs.CertCheck.BarrierRow.IsArith, mach_verify.segprod.B_CALL_APPLY,
-    mach_verify.segprod.B_BIFCMP, mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB]
+  simp (config := { decide := true }) [BeamcProofs.CertCheck.BarrierRow.IsArith,
+    mach_verify.segprod.B_CALL_APPLY, mach_verify.segprod.B_BIFCMP, mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB,
+    mach_verify.segprod.B_BS_START]
 
 /-- Every exception raised by `unwrapApplyBy` has an empty stacktrace. -/
 theorem unwrapApplyBy_raise_nil (isApply : Nat → Nat → Nat → Bool) (m f : Nat) (args : List FullVal)

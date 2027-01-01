@@ -2017,7 +2017,11 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
                   unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_SUB; decide
                 have h4 : certcheck_mach.path_check.B_PRIM ≠ mach_verify.segprod.B_MUL := by
                   unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_MUL; decide
-                simp [h1, h2, h3, h4] at hnc')
+                have h5 : certcheck_mach.path_check.B_PRIM ≠ mach_verify.segprod.B_BS_START := by
+                  unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_BS_START; decide
+                have h6 : certcheck_mach.path_check.B_PRIM ≠ mach_verify.segprod.B_BS_MATCH := by
+                  unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_BS_MATCH; decide
+                simp [h1, h2, h3, h4, h5, h6] at hnc')
             coh0.1 pf0 al0 (by rwa [pw1] at vo) coh hM
           have hfk : BeamcProofs.CertCheck.FactDefs.FactsKept st st2 := by
             obtain ⟨vals, ar1, res, terms, bp⟩ := BeamcProofs.CertCheck.EventBarrier.barParts_of hte'
@@ -2104,7 +2108,11 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
                   unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_SUB; decide
                 have h4 : certcheck_mach.path_check.B_PRIM ≠ mach_verify.segprod.B_MUL := by
                   unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_MUL; decide
-                simp [h1, h2, h3, h4] at hnc')
+                have h5 : certcheck_mach.path_check.B_PRIM ≠ mach_verify.segprod.B_BS_START := by
+                  unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_BS_START; decide
+                have h6 : certcheck_mach.path_check.B_PRIM ≠ mach_verify.segprod.B_BS_MATCH := by
+                  unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_BS_MATCH; decide
+                simp [h1, h2, h3, h4, h5, h6] at hnc')
             r' hbars q hq
       · intro nc σ' pk
         exact stack_arith S x86 cs rfl hereS hereE hcal' next sem sat stack pk nc

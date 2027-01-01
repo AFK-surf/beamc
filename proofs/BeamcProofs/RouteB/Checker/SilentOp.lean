@@ -95,6 +95,34 @@ theorem callRt_bar {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.ve
   cases sym with
   | Yield => exact absurd rfl hy
   | GcAlloc => exact absurd rfl hg
+  | BsStartMatch | BsMatch =>
+    obtain ⟨⟨_, _⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; obtain ⟨rfl, -⟩ := e
+    intro k ws hr
+    unfold mach_verify.segprod.bs_call at h1
+    split at h1
+    · split at h1
+      · have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e'; cases e'.1.trans hr
+      · obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e'; cases e'.1.trans hr
+        exact ⟨_, _, _, _, rfl⟩
+    · obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e'; cases e'.1.trans hr
+      exact ⟨_, _, _, _, rfl⟩
   | _ =>
     try simp only at h
     repeat' (first

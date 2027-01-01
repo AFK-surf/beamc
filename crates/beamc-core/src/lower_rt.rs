@@ -1119,8 +1119,9 @@ fn edge_args_to(t: &SsaTerm, a: usize) -> Vec<ValId> {
 /// Classification of a binary-match primitive on an inline web: `(class, safepoints)`, or
 /// `None` when the instruction is not one (generic runtime primitive or other instruction).
 /// * creating `BsStartMatch`: register-saving call of `beamrt_bs_start_match` on the main
-///   path (+ a cold fallback through the generic runtime for runtime match contexts):
-///   4 safepoints; a resuming start (operand in the web) is the identity;
+///   path (+ a cold fallback through the generic runtime for runtime match contexts when
+///   `fail` is `None`: 4 safepoints; when `fail` is `Some`: 1 safepoint); a resuming start
+///   (operand in the web) is the identity;
 /// * position / ensure / test primitives: inline, no safepoint;
 /// * `bs_get` / `bs_skip`: inline fast path (byte-aligned 8/16/32-bit integers), cold slow
 ///   path `beamrt_bs_match`; other kinds and `bs_get_tail` always call `beamrt_bs_match`
@@ -1131,7 +1132,7 @@ pub fn bs_inline_class(webs: &BsWebs, i: &SsaInstr) -> Option<(PrimClass, u32)> 
     }
     match i {
         SsaInstr::Prim {
-            op, args, dsts, ..
+            op, args, dsts, fail, ..
         } => {
             if !is_bs_op(op) {
                 None
@@ -1141,6 +1142,8 @@ pub fn bs_inline_class(webs: &BsWebs, i: &SsaInstr) -> Option<(PrimClass, u32)> 
                         if dsts.len() == 1 && webs.of(dsts[0]) != BS_WEB_NONE {
                             if args.len() == 1 && webs.of(args[0]) != BS_WEB_NONE {
                                 Some((PrimClass::Pure, 0))
+                            } else if fail.is_some() {
+                                Some((PrimClass::Cold, 1))
                             } else {
                                 Some((PrimClass::Cold, 4))
                             }

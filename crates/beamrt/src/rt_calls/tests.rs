@@ -4502,3 +4502,32 @@ fn an_exit_that_comes_while_a_builtin_yields_ends_the_process_there() {
     let cases: Vec<(&str, Body)> = names.iter().map(|name| (name.as_str(), body as Body)).collect();
     in_processes_that_are_killed("rt_calls::tests::an_exit_that_comes_while_a_builtin_yields_ends_the_process_there", &cases);
 }
+
+#[test]
+fn bs_start_match_accepts_match_ctx() {
+    in_a_process_alone("rt_calls::tests::bs_start_match_accepts_match_ctx", |p| {
+        let root = heap::make_binary(p, b"abcdefgh");
+        let sub = heap::make_sub_binary(p, root, 8, 48);
+        let mc = heap::make_sub_binary(p, sub, 16, 24);
+        unsafe {
+            *mc.boxed_ptr().add(beamc_core::abi_names::term_layout::SUB_BIN_OFFSET) |=
+                beamc_core::abi_names::term_layout::MATCH_CTX_FLAG;
+        }
+        assert!(mc.is_match_ctx());
+        let mut ms = Box::new(crate::binary::BsMatchState {
+            bin: 0,
+            base: crate::abi_slot::pack(core::ptr::null()),
+            offset: 0,
+            end: 0,
+        });
+        let (ret, seen) = observe_naming(p, |p| {
+            call(p, beamrt_bs_start_match_thunk as *const (), [(&mut *ms as *mut crate::binary::BsMatchState) as u64, mc.0, 0])
+        });
+        assert_eq!(ret, crate::atom!("true").0);
+        assert_eq!(ms.bin, root.0);
+        assert_eq!(ms.offset, 24);
+        assert_eq!(ms.end, 48);
+        assert!(seen.events.is_empty(), "{:?}", seen.events);
+        assert!(seen.changed.is_empty(), "{:?}", seen.changed);
+    });
+}

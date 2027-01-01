@@ -284,6 +284,12 @@ theorem lastOf_callee {W : SegCalls} {ci : Usize} {s : opt_verify.seg.Segment} {
     | GrowStack => exact row (one_op_callRt_growStack e)
     | ApplyMfa => exact lastOf_of S I (.inl (by rw [(one_op_applyMfa_step e).2.2.1]))
     | ApplyFun => exact lastOf_of S I (.inl (by rw [(one_op_applyFun_step e).2.2.1]))
+    | BsStartMatch | BsMatch =>
+      unfold mach_verify.segprod.one_op at e
+      obtain ⟨⟨_, _⟩, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+      have e' := Result.ok_injective e
+      simp only [Prod.mk.injEq] at e'
+      exact eq e'.2.1.symm
     | _ => exact row (BeamcProofs.RouteB.E2.one_op_callRt_row (by exact trivial) e).1
   · rw [hop] at e
     exact rt (BeamcProofs.RouteB.E2.one_op_growStack_pair e).2

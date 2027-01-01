@@ -3011,6 +3011,10 @@ pub(crate) fn barrier_rt_row(op: u32) -> Option<crate::mach_verify::linear::tabl
         crate::mach_verify::linear::table::rt_row(crate::abi_names::native_thunk::NativeThunk::BifSub)
     } else if op == crate::mach_verify::segprod::B_MUL {
         crate::mach_verify::linear::table::rt_row(crate::abi_names::native_thunk::NativeThunk::BifMul)
+    } else if op == crate::mach_verify::segprod::B_BS_START {
+        crate::mach_verify::linear::table::rt_row(crate::abi_names::native_thunk::NativeThunk::BsStartMatch)
+    } else if op == crate::mach_verify::segprod::B_BS_MATCH {
+        crate::mach_verify::linear::table::rt_row(crate::abi_names::native_thunk::NativeThunk::BsMatch)
     } else {
         None
     }
@@ -3048,7 +3052,7 @@ pub fn barrier_is_boundary(op: u32) -> bool {
 /// (BIFCMP-ROW-TRUSTED 2): `B_BIFCMP` (R-RT-BifCmp), `B_ADD` and `B_SUB`.
 pub fn barrier_keeps_frame(op: u32) -> bool {
     match barrier_rt_row(op) {
-        Some(e) => !e.collects && !e.suspends,
+        Some(e) => !e.collects && !e.suspends && e.kind != crate::mach_verify::linear::table::RtKind::RtBs,
         None => false,
     }
 }
@@ -6038,6 +6042,10 @@ mod path_check {
     /// A tail call of a fun (`src_tail_apply`), as `B_TAIL_APPLY`.
     pub const B_TAIL_FUN: u32 = 11;
     pub const B_MUL: u32 = 12;
+    #[allow(dead_code)]
+    pub const B_BS_START: u32 = 13;
+    #[allow(dead_code)]
+    pub const B_BS_MATCH: u32 = 14;
 
     /// The pairing key of `op` (`encode::prim_key`: its serialized opcode, then its payload)
     /// when it is an admitted primitive (`mach_verify::linear::table::ADMITTED_PRIMS`):

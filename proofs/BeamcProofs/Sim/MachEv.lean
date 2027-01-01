@@ -2522,8 +2522,8 @@ def entryOf : Callee → Option RtEntry
   | .rt .RecvWait => some ⟨.rt .RecvWait, .rtRecv, fpMailbox, true, [], true, true, false⟩
   -- R-RT-GetException / R-RT-ReRaise: one thunk, one row, the bound of the two.
   | .rt .Prim => some ⟨.rt .Prim, .primDispatch, fpWorld, true, excFields, false, true, true⟩
-  -- Inline binary matching (Front C `bs_match` PR 1; SF PR #2522; not admitted until PR 2 wires
-  -- `RowSem` / `CutRtOps` and `certcheck_mach`).
+  -- Inline binary matching (Front C `bs_match` PR 1; SF PR #2522; kept `admitted: false` until
+  -- PR 3 tightens `RowSem` post-state and wires `RtOutBs`, `CutRtOps`, and `CertifiedRtCalls`).
   | .rt .BsStartMatch => some ⟨.rt .BsStartMatch, .rtBs, 0, false, [], false, false, false⟩
   | .rt .BsMatch => some ⟨.rt .BsMatch, .rtBs, 0, true, [], false, false, false⟩
   | _ => none

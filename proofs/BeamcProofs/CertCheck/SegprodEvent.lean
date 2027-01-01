@@ -860,6 +860,34 @@ theorem one_op_nd_CallRt {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
   | Raise => exact absurd rfl hs
   | ApplyMfa => exact absurd rfl ha
   | ApplyFun => exact absurd rfl hf
+  | BsStartMatch | BsMatch =>
+    obtain ⟨⟨_, _⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, -⟩ := e
+    intro hr
+    unfold mach_verify.segprod.bs_call at h1
+    split at h1
+    · split at h1
+      · have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e'; cases e'.1.trans hr
+      · obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e'; cases e'.1.trans hr
+    · obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e'; cases e'.1.trans hr
   | _ =>
     try simp only at h
     nd_auto

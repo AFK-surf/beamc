@@ -214,8 +214,9 @@ theorem one_result {W : SegCalls} {c : Call W.mf W.sigs W.atoms} {a : SymStep} {
 /-- A primitive's row collects. -/
 theorem collects_prim : certcheck_mach.barrier_collects 7#u32 = ok true := by
   rw [BeamcProofs.CertCheck.BarrierRow.barrier_collects_eq]
-  simp (config := { decide := true }) [BeamcProofs.CertCheck.BarrierRow.IsArith, mach_verify.segprod.B_BIFCMP,
-    mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB]
+  simp (config := { decide := true }) [BeamcProofs.CertCheck.BarrierRow.IsArith,
+    mach_verify.segprod.B_BIFCMP, mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB,
+    mach_verify.segprod.B_BS_START]
 
 section Here
 variable {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow} {sigs : Sigs} {g c k0 i : Nat} {π : Nat → Nat}

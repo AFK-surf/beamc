@@ -1080,7 +1080,8 @@ pub(crate) const RT_ENTRIES: [RtEntry; 21] = [
     // Inline binary matching (`beamrt_bs_start_match_thunk` / `beamrt_bs_match_thunk`,
     // `exports.rs:2285,2299`, Front C `bs_match` PR 1; SF PR #2522): appended at indices 18–19 so
     // existing row indices 0..17 (`ApplyMfa`..`BifSub`) do not shift. Kept `admitted: false` until
-    // PR 2 wires `RowSem` / `CutRtOps` and `certcheck_mach` (keeps `certifiedRtName_ten` intact).
+    // PR 3 tightens `RowSem` post-state and wires `RtOutBs`, `CutRtOps`, and `CertifiedRtCalls`
+    // (probes and `certcheck_mach` barrier plumbing landed in BsWeb PR 2).
     RtEntry { key: NativeThunk::BsStartMatch, kind: RtKind::RtBs, footprint: 0, collects: false,
         ctx_writes: 0, suspends: false, may_exit: false, admitted: false, fetch_local: true,
         args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },

@@ -291,6 +291,37 @@ theorem one_op_nz_CallRt {sym : beamc_core.mach.RtSym} {k} (hs : sym ≠ .Raise)
   unfold mach_verify.segprod.one_op at h
   cases sym with
   | Raise => exact absurd rfl hs
+  | BsStartMatch | BsMatch =>
+    obtain ⟨⟨_, _⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, -⟩ := e
+    intro c hr h0
+    subst h0
+    unfold mach_verify.segprod.bs_call at h1
+    split at h1
+    · split at h1
+      · have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e'
+        have ec := core.result.Result.Err.inj (e'.1.trans hr)
+        exact absurd ec (by unfold mach_verify.segprod.ERR_CALLRT; decide)
+      · obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e'; cases e'.1.trans hr
+    · obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e'; cases e'.1.trans hr
   | _ =>
     try simp only at h
     nz_auto

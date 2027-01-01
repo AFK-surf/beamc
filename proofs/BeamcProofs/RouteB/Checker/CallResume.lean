@@ -564,6 +564,70 @@ private theorem notFunArity_from {W : SegCalls} {ci : Usize} {steps : List SymSt
           have := BeamcProofs.CertCheck.SegprodBifCmp.bar_op_eq ho
           rw [this] at hb
           exact absurd hb (by unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_SEND; decide)
+        case BsStartMatch =>
+          unfold mach_verify.segprod.one_op at e
+          obtain ⟨⟨_, _⟩, h1, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+          have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; rw [e'.1] at h1
+          unfold mach_verify.segprod.bs_call at h1
+          split at h1
+          · split at h1
+            · have e'' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e''; cases e''.1
+            · obtain ⟨_, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+              obtain ⟨⟨_, _⟩, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+              obtain ⟨_, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+              obtain ⟨⟨_, _⟩, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+              obtain ⟨_, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+              obtain ⟨_, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+              obtain ⟨⟨_, _⟩, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+              obtain ⟨⟨_, _⟩, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+              have e'' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e''
+              have := BeamcProofs.CertCheck.SegprodBifCmp.bar_op_eq (core.result.Result.Ok.inj e''.1)
+              rw [← this] at hb
+              exact absurd hb (by unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_BS_START; decide)
+          · obtain ⟨_, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+            obtain ⟨⟨_, _⟩, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+            obtain ⟨_, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+            obtain ⟨⟨_, _⟩, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+            obtain ⟨_, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+            obtain ⟨_, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+            obtain ⟨⟨_, _⟩, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+            obtain ⟨⟨_, _⟩, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+            have e'' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e''
+            have := BeamcProofs.CertCheck.SegprodBifCmp.bar_op_eq (core.result.Result.Ok.inj e''.1)
+            rw [← this] at hb
+            exact absurd hb (by unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_BS_START; decide)
+        case BsMatch =>
+          unfold mach_verify.segprod.one_op at e
+          obtain ⟨⟨_, _⟩, h1, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+          have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; rw [e'.1] at h1
+          unfold mach_verify.segprod.bs_call at h1
+          split at h1
+          · split at h1
+            · have e'' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e''; cases e''.1
+            · obtain ⟨_, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+              obtain ⟨⟨_, _⟩, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+              obtain ⟨_, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+              obtain ⟨⟨_, _⟩, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+              obtain ⟨_, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+              obtain ⟨_, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+              obtain ⟨⟨_, _⟩, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+              obtain ⟨⟨_, _⟩, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+              have e'' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e''
+              have := BeamcProofs.CertCheck.SegprodBifCmp.bar_op_eq (core.result.Result.Ok.inj e''.1)
+              rw [← this] at hb
+              exact absurd hb (by unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_BS_MATCH; decide)
+          · obtain ⟨_, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+            obtain ⟨⟨_, _⟩, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+            obtain ⟨_, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+            obtain ⟨⟨_, _⟩, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+            obtain ⟨_, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+            obtain ⟨_, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+            obtain ⟨⟨_, _⟩, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+            obtain ⟨⟨_, _⟩, -, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+            have e'' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e''
+            have := BeamcProofs.CertCheck.SegprodBifCmp.bar_op_eq (core.result.Result.Ok.inj e''.1)
+            rw [← this] at hb
+            exact absurd hb (by unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_BS_MATCH; decide)
   | @inCall lo b' hb' same pre =>
     have s := same.1
     rw [hk] at s

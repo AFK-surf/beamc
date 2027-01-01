@@ -917,7 +917,7 @@ def lower_rt.bs_inline_class
     | ssa.SsaInstr.ConstLiteral _ _ => ok none
     | ssa.SsaInstr.MakeFun _ _ _ => ok none
     | ssa.SsaInstr.CallFun _ _ _ _ => ok none
-    | ssa.SsaInstr.Prim dsts op args _ =>
+    | ssa.SsaInstr.Prim dsts op args fail1 =>
       let b ← lower_rt.is_bs_op op
       if b
       then
@@ -1397,8 +1397,16 @@ def lower_rt.bs_inline_class
                 let i4 ← lower_rt.BsWebs.of webs vi1
                 if i4 != lower_rt.BS_WEB_NONE
                 then ok (some (lower_rt.PrimClass.Pure, 0#u32))
+                else
+                  let b1 := core.option.Option.is_some fail1
+                  if b1
+                  then ok (some (lower_rt.PrimClass.Cold, 1#u32))
+                  else ok (some (lower_rt.PrimClass.Cold, 4#u32))
+              else
+                let b1 := core.option.Option.is_some fail1
+                if b1
+                then ok (some (lower_rt.PrimClass.Cold, 1#u32))
                 else ok (some (lower_rt.PrimClass.Cold, 4#u32))
-              else ok (some (lower_rt.PrimClass.Cold, 4#u32))
             else ok none
           else ok none
         | ssa.PrimOp.BsGetPosition =>

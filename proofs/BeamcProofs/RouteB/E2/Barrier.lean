@@ -351,7 +351,6 @@ theorem one_op_callFunc {func k : Std.U32} (direct : func.val < 4294967040)
         (∃ own, mach_verify.segprod.own_check p mf pos = ok own ∧ mach_verify.segprod.direct_imm func own = ok imm) ∧
         o = .Step (.Barrier mach_verify.segprod.B_CALL_DIRECT imm args roots) ws := by
   unfold mach_verify.segprod.one_op at h
-  try dsimp only at h
   obtain ⟨t1, ht1, h⟩ := (bind_eq_ok _ _ _).mp h
   have v1 := u32_max_sub (by unfold mach_verify.segprod.THUNK_CALL_BIF_DIRECT at ht1; exact ht1)
   by_cases e : func = t1
@@ -374,6 +373,7 @@ theorem one_op_callFunc {func k : Std.U32} (direct : func.val < 4294967040)
   · exfalso
     scalar_tac
   obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+  dsimp only at h
   split at h
   · have e := Result.ok_injective h
     simp at e
@@ -712,7 +712,6 @@ theorem one_op_callBifDirect {func k : Std.U32}
       first prev sub = ok (.Ok o, p', ar', sp', on', first', prev', sub')) :
     p' = p ∧ sp' = sp ∧ mach_verify.segprod.call_bif_direct p mf atoms ar pos sp = ok (.Ok o, ar') := by
   unfold mach_verify.segprod.one_op at h
-  try dsimp only at h
   obtain ⟨t1, ht1, h⟩ := (bind_eq_ok _ _ _).mp h
   rw [hf] at ht1
   cases Result.ok_injective ht1
