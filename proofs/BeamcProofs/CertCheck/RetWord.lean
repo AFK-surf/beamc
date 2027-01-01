@@ -367,7 +367,7 @@ theorem BarAt.one {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : Std
     (fun _ _ _ _ _ _ hg => BeamcProofs.CertCheck.BarrierSorted.barrierGc_sorted reads0 hg ba.1)
   have gF : Grow (ar1, st) (arB, st1) :=
     finishBarrier_grow BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows.2 hfin
-  have gB2 : Grow (arB, stB) (ar2, st2) := ⟨hpreB2, hovB2⟩
+  have gB2 : Grow (arB, { st1 with ctx_slots := cs }) (ar2, st2) := ⟨hpreB2, hovB2⟩
   have noB : arB.overflow = false := by
     cases ho : arB.overflow with
     | false => rfl
@@ -382,7 +382,8 @@ theorem BarAt.one {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : Std
   have hx : x < ar.nodes.val.length := (List.getElem?_eq_some_iff.mp hv).1
   have hx1 : x < ar1.nodes.val.length := lt_of_lt_of_le hx l1.1.length_le
   have hsm : ar2.nodes.val.length ≤ 4294967295 := fa.2.2.2.1
-  have hsm1 : ar1.nodes.val.length ≤ 4294967295 := gF.1.length_le.trans hsm
+  have hsmB : arB.nodes.val.length ≤ 4294967295 := gB2.1.length_le.trans hsm
+  have hsm1 : ar1.nodes.val.length ≤ 4294967295 := gF.1.length_le.trans hsmB
   -- the event's paired values are distinct
   have nd : vals.val.Nodup := by
     unfold TgtAt at ht
@@ -416,9 +417,25 @@ theorem BarAt.one {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : Std
     | ctx off => obtain ⟨e, -, -, hex⟩ := hr; exact ⟨_, hex⟩
   have cov1 : Cov L ar1 st := cov.mono ⟨l1.1, l1.2.1⟩
   have hv' := BeamcProofs.CertCheck.AddSound.prefix_getElem? l1.1 hv
-  have faB : Facts ar2 := fa
-  have hrB : Has (wArena ar2) st1 r u.val := by cases r <;> exact hr
-  have hrB' : Has (wArena ar2) st1 r' u.val := by cases r' <;> exact hr'
+  have faB : Facts arB := BeamcProofs.CertCheck.Walk.facts_back' (a := (arB, st1)) (b := (ar2, st2)) gB2 fa
+  have hst2_regs : st2.regs = st1.regs := by rw [hst2A]
+  have hst2_cs : st2.ctx_slots = cs := by rw [hst2A]
+  have hrB : Has (wArena arB) st1 r u.val := by
+    cases r with
+    | reg rr =>
+      obtain ⟨e, he, h1, h2⟩ := hr
+      exact ⟨e, by rwa [← hst2_regs], h1, h2⟩
+    | ctx off =>
+      obtain ⟨e, he, h1, h2⟩ := hr
+      exact ⟨e, by rwa [← hst2_cs], h1, h2⟩
+  have hrB' : Has (wArena arB) st1 r' u.val := by
+    cases r' with
+    | reg rr =>
+      obtain ⟨e, he, h1, h2⟩ := hr'
+      exact ⟨e, by rwa [← hst2_regs], h1, h2⟩
+    | ctx off =>
+      obtain ⟨e, he, h1, h2⟩ := hr'
+      exact ⟨e, by rwa [← hst2_cs], h1, h2⟩
   obtain ⟨j1, hj1, hw1, hv1⟩ := placed_old reads0 run faB ba1 hold cov1 hL hv' hrB
   obtain ⟨j2, hj2, hw2, hv2⟩ := placed_old reads0 run faB ba1 hold cov1 hL hv' hrB'
   obtain ⟨m, mono⟩ := run.2.2.2.2.2.2.2.2.2.2.1
@@ -647,6 +664,8 @@ theorem barrier_finish {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : c
   rcases h with ⟨hb, h⟩ | ⟨-, h⟩
   · subst hb
     peel_bind h as L with hrec
+    peel_bind h as ⟨ar4, st2', psAsp⟩ with hasp
+    obtain ⟨-, -, -, ws, hpsAsp⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
     peel_bind h as v13
     peel_bind h
     peel_bind h
@@ -662,7 +681,7 @@ theorem barrier_finish {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : c
       simp only [Prod.mk.injEq, true_and] at e
       obtain ⟨rfl, rfl, rfl, rfl⟩ := e
       exact ⟨vals, ar1, res, terms, hv, l1, ⟨st1, hf, BeamcProofs.CertCheck.TgtBarrier.record_ctx_slots_eq hrec⟩,
-        BeamcProofs.Ssa.push_ok _ _ _ h16⟩
+        by simpa [hpsAsp] using BeamcProofs.Ssa.push_ok _ _ _ h16⟩
     · peel_bind h as now
       peel_bind h as now1
       peel_bind h as v11
@@ -671,7 +690,7 @@ theorem barrier_finish {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : c
       simp only [Prod.mk.injEq, true_and] at e
       obtain ⟨rfl, rfl, rfl, rfl⟩ := e
       exact ⟨vals, ar1, res, terms, hv, l1, ⟨st1, hf, BeamcProofs.CertCheck.TgtBarrier.record_ctx_slots_eq hrec⟩,
-        BeamcProofs.Ssa.push_ok _ _ _ h16⟩
+        by simpa [hpsAsp] using BeamcProofs.Ssa.push_ok _ _ _ h16⟩
   · have e := Result.ok_injective h
     simp only [Prod.mk.injEq] at e
     exact absurd e.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])

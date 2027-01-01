@@ -574,9 +574,11 @@ theorem barrier_table {s : opt_verify.seg.Segment} {ar ar2 arOut : Arena} {st st
     (hcol : certcheck_mach.barrier_collects op = ok true) {vals : alloc.vec.Vec U32} {ar1 : Arena}
     {res terms : alloc.vec.Vec U32} (bp : BarParts ar s st ps cur step vals ar1 res terms ar2 st2 cur3) :
     ∃ nw prev : alloc.vec.Vec U32, certcheck_mach.path_check.alive_at ps st.epoch = ok prev ∧
-      certcheck_mach.path_check.boundary_alive ar2 st2 (alloc.vec.Vec.deref prev)
+      certcheck_mach.path_check.boundary_alive arOut stOut (alloc.vec.Vec.deref prev)
         (alloc.vec.Vec.deref res) = ok nw ∧
-      ps1.alive.val = ps.alive.val ++ [(st2.epoch, nw)] := by
+      ar2.nodes.val <+: arOut.nodes.val ∧
+      (∃ ts tg sz, stOut = { st2 with terms := ts, tags := tg, sizes := sz }) ∧
+      ps1.alive.val = ps.alive.val ++ [(stOut.epoch, nw)] := by
   obtain ⟨-, -, -, ⟨st1_bp, hfb, cs_bp, rfl⟩, i0, ss0, nres0, t0, hi0, hss0, hn0, h00, hv0, h10, hbt0⟩ := bp
   unfold certcheck_mach.path_check.tgt_event at h
   simp only at h
@@ -617,7 +619,7 @@ theorem barrier_table {s : opt_verify.seg.Segment} {ar ar2 arOut : Arena} {st st
     peel_bind h as st1' with hrec
     obtain ⟨cs', rfl⟩ := BeamcProofs.CertCheck.TgtBarrier.record_ctx_slots_eq hrec
     peel_bind h as ⟨ar4, st2', psAsp⟩ with hasp
-    obtain ⟨-, -, ⟨_, _, _, hst2A⟩, ws, hpsAsp⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
+    obtain ⟨hpreAsp, -, ⟨tsA, tgA, szA, hst2A⟩, ws, hpsAsp⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
     peel_bind h as L
     peel_bind h as v13
     peel_bind h
@@ -633,9 +635,8 @@ theorem barrier_table {s : opt_verify.seg.Segment} {ar ar2 arOut : Arena} {st st
       have e := Result.ok_injective h
       simp only [Prod.mk.injEq, true_and] at e
       obtain ⟨rfl, rfl, rfl, -⟩ := e
-      refine ⟨now, prev, hpv, ?_, by simpa [hst2A, hpsAsp] using push_val h12⟩
-      rw [boundary_alive_ctx_slots _ _ cs_bp cs']
-      exact hnow
+      refine ⟨now, prev, hpv, hnow, hpreAsp, ⟨tsA, tgA, szA, by rw [hst2A]; rfl⟩,
+        by simpa [hpsAsp] using push_val h12⟩
     · exact absurd rfl hne
   · exact absurd hb hne
 
@@ -665,7 +666,7 @@ theorem aliveVal_barrier {lits : certcheck_word.Lits} {s : opt_verify.seg.Segmen
     (pre : ar.nodes.val <+: ar2.nodes.val) (ai : AliveIn ar ps st.epoch)
     (old : ∀ u, AliveVal ar ps st.epoch u → E.live u) :
     ∀ u, AliveVal ar2 ps1 st2.epoch u → BarLive R roots (alloc.vec.Vec.deref res) arB st2 E ρ u := by
-  obtain ⟨nw, prev, hp, hnw, hal⟩ := barrier_table h hcol bp
+  obtain ⟨nw, prev, hp, hnw, hpreOut, ⟨tsO, tgO, szO, hstOut⟩, hal⟩ := barrier_table h hcol bp
   obtain ⟨cs, rfl⟩ := hcs
   obtain ⟨-, -, hst2, -, wi, ⟨v1, -, est'⟩, wlen, wall, -, -, -, mr⟩ := run
   obtain ⟨vv, T, G, Z, Mv, Pa, C, hstA, -, ch, -, -, hcar0, g12, hlen, hreg, -⟩ := out
@@ -687,15 +688,22 @@ theorem aliveVal_barrier {lits : certcheck_word.Lits} {s : opt_verify.seg.Segmen
   have old_at : ∀ {i : Nat} {k : U32}, ar2.nodes.val[i]? = some (.Val k) →
       arB.nodes.val[i]? = some (.Val k) := fun h => old_node g12 noA (old_node fg2 no h)
   rintro u ⟨⟨alv, ha, x, hx, rfl⟩, hv, -⟩
+  rw [show stOut.epoch = st1.epoch by rw [hstOut]] at ha
   rw [BeamcProofs.CertCheck.AliveStep.alive_at_push hal ha] at hx
   rcases boundaryAlive_spec hnw x hx with ⟨hxp, kk, hkk, hh⟩ | hx
   · have hxp' : x ∈ prev.val := by simpa [BeamcProofs.Ssa.deref_val] using hxp
-    have hl : E.live x.val := old _ (aliveVal_of_prev ai pre hp hxp' hkk)
-    have hkB := old_at hkk
+    have hlt2 : x.val < ar2.nodes.val.length := lt_of_lt_of_le (ai hp x hxp').1 pre.length_le
+    have hkk2 : ar2.nodes.val[x.val]? = some (.Val kk) := by
+      have hp' := hpreOut.getElem?_eq_of_lt hlt2
+      rwa [hp'] at hkk
+    have hl : E.live x.val := old _ (aliveVal_of_prev ai pre hp hxp' hkk2)
+    have hkB := old_at hkk2
     rcases hh with hu | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩
     · refine .inl (unb_gcLive nt hkB ?_ hl)
+      rw [hstOut] at hu
       unfold ubS at hu ⊢; rw [← ub']; exact hu
-    · have hr : RegHolds st3 e.1.val e.2.val := ⟨e, by rw [← regs']; exact he, rfl, rfl⟩
+    · rw [hstOut] at he
+      have hr : RegHolds st3 e.1.val e.2.val := ⟨e, by rw [← regs']; exact he, rfl, rfl⟩
       rcases hregs _ _ hr with ⟨⟨e', he', h1, h2⟩, -⟩ | ⟨j, -, hj, -, ⟨hne, hy⟩ | ⟨-, hlo | ho⟩⟩
       · have hev : e' ∈ vv.val := by
           have he'' : e' ∈ stN.regs.val := he'
@@ -714,7 +722,8 @@ theorem aliveVal_barrier {lits : certcheck_word.Lits} {s : opt_verify.seg.Segmen
         have h2 := g12.1.length_le
         omega
       · rw [no] at ho; cases ho
-    · rw [mem'] at he
+    · rw [hstOut] at he
+      rw [mem'] at he
       rcases List.mem_append.mp he with he | he
       · exact .inl (carry_gcLive hc noB s8 slotTree (by cases h : arA.overflow; rfl; rw [fg2.2.1 h] at no; cases no) (hcar e he) hkB hl)
       · have hm := (mr.vals e he).2.2
