@@ -69,8 +69,8 @@ structure MacroFacts {τ : Traj (edgeW P mabi) s0} (F : Followed P mabi σ0 τ) 
   /-- 4b. No end inside a raised `try/catch` `ApplyMfa` handler check, and its `Jcc Eq` is a `HandlerJump`. -/
   handlerEnds : ∀ {j output final}, InLen τ.len j → MacroBounds.InHandler P τ.st j →
     ¬ MachEv.Ends P.arch mabi P.prog P.tbl (τ.st j) output final
-  handlerStep : ∀ {i}, InLen τ.len (i + 2) → MacroBounds.AtHandlerResolver P (τ.st i) →
-    (τ.st (i + 1)).m.regs P.arch.retReg = 0 → MacroBounds.HandlerJump P (τ.st (i + 2))
+  handlerStep : ∀ {i}, InLen τ.len (i + 8) → MacroBounds.AtHandlerResolver P (τ.st i) →
+    (τ.st (i + 1)).m.regs P.arch.retReg = 0 → MacroBounds.HandlerJump P (τ.st (i + 8))
 
 /-- **5. A resolver's call (or raised handler check) can finish**, emitting nothing more, on some run. -/
 def Settles (F : ∀ τ : Traj (edgeW P mabi) s0, Followed P mabi σ0 τ) : Prop :=

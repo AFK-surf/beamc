@@ -161,7 +161,7 @@ theorem arr_jmp {P : WProg World} {st : Nat → MachEv.State World} {i : Nat} {l
     arr P st (i + 1) = 0 := by
   unfold arr
   rw [if_neg, if_neg]
-  · rintro ⟨-, -, h | h | ⟨i', h, -, hj, -⟩ | ⟨i', h, ⟨op, ho, he⟩, -⟩ | ⟨i', h, ⟨_, ho, -⟩, -⟩⟩
+  · rintro ⟨-, -, h | h | ⟨i', h, -, hj, -⟩ | ⟨i', h, ⟨op, ho, he⟩, -⟩ | ⟨i', h, ⟨_, _, _, _, _, _, _, ho, -⟩, -⟩⟩
     · exact hs h
     · exact hw h.1
     · obtain rfl : i' = i := by omega
@@ -171,7 +171,7 @@ theorem arr_jmp {P : WProg World} {st : Nat → MachEv.State World} {i : Nat} {l
       simp [EndOp] at he
     · obtain rfl : i' = i := by omega
       cases Option.some.inj (ho.symm.trans hop)
-  · rintro ⟨-, -, i', h, ⟨⟨_, _, _, _, _, _, _, ho, -⟩, -⟩, -⟩
+  · rintro ⟨-, -, i', h, ⟨_, _, _, _, _, _, _, ho, -⟩, -⟩
     obtain rfl : i' = i := by omega
     cases Option.some.inj (ho.symm.trans hop)
 

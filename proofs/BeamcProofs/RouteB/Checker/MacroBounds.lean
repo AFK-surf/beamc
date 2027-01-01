@@ -225,7 +225,7 @@ def InWindow (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Pro
 /-- **Position `j` is inside a raised `try/catch` `ApplyMfa` handler check**: at its `CmpRI cret 0` (`i + 1`)
 or its `Jcc Eq h1` (`i + 2`). -/
 def InHandler (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
-  ∃ i, i < j ∧ j < i + 3 ∧ AtHandlerResolver P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg = 0
+  ∃ i, i < j ∧ j < i + 9 ∧ AtHandlerResolver P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg = 0
 
 /-- **A resolver's call is done at `j`.** -/
 def AfterWindow (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
