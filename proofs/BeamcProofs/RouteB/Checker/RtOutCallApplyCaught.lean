@@ -1,3 +1,4 @@
+import BeamcProofs.RouteB.Checker.ApplyMfaRaise
 import BeamcProofs.RouteB.Checker.ApplyMfaReturn
 import BeamcProofs.RouteB.Checker.RtOutApplyMfa
 
@@ -188,5 +189,70 @@ theorem callApplyCaughtRow_raised {m₀ f₀ a f : Nat} {xt : FullSsa.ExceptionT
     simp only [BeamcProofs.Opt.FullPassSound.eraseInternalEvents, List.filter_cons, List.filter_nil,
       List.nil_append, List.append_nil]
     rfl
+
+/-- **A caught `CallApply` whose module or function is no atom** catches `badarg` at `xt.handler`. -/
+theorem callApplyCaughtRow_badarg {xt : FullSsa.ExceptionTarget}
+    (row : CallApplyCaughtRow X σ b k sb dst m fn us eg vm vf vs)
+    (md : σ.currentModule = X.m)
+    (het : exceptionTarget X.f X.base eg = some xt)
+    (clean : σ.frame.handlers = [])
+    (bad : ∀ a f, ¬ (vm = .atom a ∧ vf = .atom f)) :
+    ∃ tr σ', FullSsa.step X.runtime X.code σ = .next tr σ' ∧
+      σ'.frame.point.pc = xt.handler.target ∧
+      σ'.frame.caught = some (xt.handler, BeamcProofs.RouteB.Checker.ApplyMfaRaise.badarg) ∧
+      σ'.frame.handlers = [] ∧
+      σ'.stack = σ.stack ∧
+      eraseInternalEvents tr = [] := by
+  let σh : State World := { σ with frame := { σ.frame with handlers := [xt.handler] }, stack := [] }
+  have hch := BeamcProofs.CertCheck.TailVals.charge_erase (runtime := X.runtime) σh 1
+  have hstep_eq : FullSsa.step X.runtime X.code σ =
+      .next (σh.charge X.runtime 1).1
+        { frame := { σ.frame with point := { σ.frame.point with pc := xt.handler.target },
+                                  handlers := [], caught := some (xt.handler, BeamcProofs.RouteB.Checker.ApplyMfaRaise.badarg) },
+          stack := σ.stack,
+          process := (σh.charge X.runtime 1).2.process } := by
+    rw [callApplyCaughtRow_step row md het clean]
+    unfold FullMachine.apply
+    cases vm <;> cases vf
+    all_goals first
+      | exact absurd ⟨rfl, rfl⟩ (bad _ _)
+      | (simp only [State.raise, State.charge, Spec.charge, unwind, finishCaughtCall, TracedStep.prepend,
+          σh, List.map_nil, List.nil_append, List.append_nil]; rfl)
+  exact ⟨_, _, hstep_eq, rfl, rfl, rfl, rfl, hch⟩
+
+/-- **A caught `CallApply` whose unwrapped call raises `e` regardless of state** (`undef`, `badarity`, unwrap error)
+catches `e` at `xt.handler`, emitting no observable events. -/
+theorem callApplyCaughtRow_ends_from {m₀ f₀ : Nat} {xt : FullSsa.ExceptionTarget} {e : Exception}
+    (row : CallApplyCaughtRow X σ b k sb dst m fn us eg (.atom m₀) (.atom f₀) vs)
+    (md : σ.currentModule = X.m)
+    (het : exceptionTarget X.f X.base eg = some xt)
+    (clean : σ.frame.handlers = [])
+    (raises : ∀ s : State World,
+      run X.runtime X.code.exports X.code.funs s (.keep (slot X.entry dst)) (unwrapApply X.runtime m₀ f₀ vs) = s.raise e) :
+    ∃ tr σ', FullSsa.step X.runtime X.code σ = .next tr σ' ∧
+      σ'.frame.point.pc = xt.handler.target ∧
+      σ'.frame.caught = some (xt.handler, e) ∧
+      σ'.frame.handlers = [] ∧
+      σ'.stack = σ.stack ∧
+      eraseInternalEvents tr = [] := by
+  let σh : State World := { σ with frame := { σ.frame with handlers := [xt.handler] }, stack := [] }
+  have hch := BeamcProofs.CertCheck.TailVals.charge_erase (runtime := X.runtime) σh 1
+  have hev : eraseInternalEvents (unwrapApply X.runtime m₀ f₀ vs).events = [] :=
+    BeamcProofs.RouteB.Checker.ApplyUnwrapRow.erase_unwrap (unwrapApply_events X.runtime m₀ f₀ vs)
+  have hstep_eq : FullSsa.step X.runtime X.code σ =
+      .next ((σh.charge X.runtime 1).1 ++ ([Event.evApply m₀ f₀ vs] ++ (unwrapApply X.runtime m₀ f₀ vs).events))
+        { frame := { σ.frame with point := { σ.frame.point with pc := xt.handler.target },
+                                  handlers := [], caught := some (xt.handler, e) },
+          stack := σ.stack,
+          process := (σh.charge X.runtime 1).2.process } := by
+    rw [callApplyCaughtRow_step row md het clean, apply_atoms,
+      BeamcProofs.RouteB.Checker.ApplyUnwrapRow.invokeExport_unwrapped, raises]
+    simp only [State.raise, State.charge, Spec.charge, unwind, finishCaughtCall, TracedStep.prepend,
+      σh, List.map_nil, List.nil_append, List.append_nil]
+    rfl
+  refine ⟨_, _, hstep_eq, rfl, rfl, rfl, rfl, ?_⟩
+  rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append,
+    BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, hch, hev]
+  rfl
 
 end BeamcProofs.RouteB.Checker.RtOutCallApplyCaught
