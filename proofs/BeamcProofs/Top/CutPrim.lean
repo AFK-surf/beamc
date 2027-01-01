@@ -65,17 +65,28 @@ theorem prim_desc_before_value {mf : BeamcCore.Mach.mach.PhysMachFunction} {pos 
   rw [lineRun_env d (run.mono (Nat.le_succ j)), e]
   exact (lineRun_keeps d (run.mono (Nat.le_succ j)) nw).trans s
 
+/-- Decode a single `ssa.BsSegment` into its `Spec.BinSegment` (either regular or UTF). -/
+def bsSegModel (seg : BeamcCore.Opt.ssa.BsSegment) : Option BeamcProofs.Spec.BinSegment :=
+  match BeamcProofs.Opt.Extracted.CoreToFullSsa.utfBinSegment seg with
+  | some op => some op
+  | none => BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinSegment seg
+
 /-- **The linked program has the selected program's primitives** (PRIM-OF-IMAGE, `PrimOfImage.primsLinked_inst`): the
 word a function loads for a descriptor `l` it uses names, in the image's primitive table, the code `encode.prim_key`
-gives that descriptor, and for `UpdateRecord`, its `(size, indices)` payload. -/
+gives that descriptor, and for `UpdateRecord` / `BsCreateBin`, its decoded payload. -/
 def PrimsLinked (prog : MachEv.Prog) (mach' : BeamcCore.Mach.mach.PhysMachProgram) : Prop :=
   ∀ (g : Nat) (mf : BeamcCore.Mach.mach.PhysMachFunction), mach'.functions.val[g]? = some mf →
     ∀ (j : Nat) (d : U8) (l : U32), mf.ops.val[j]? = some (.PrimDesc d l) →
       ∀ pd (code : U32) (key : alloc.vec.Vec U64), mf.prims.val[l.val]? = some pd →
         encode.prim_key pd = ok (code, key) →
         prog.primOf ((prog.consts g).prims l).toNat = some code.val ∧
-        ∀ sz idxs ip, pd = .UpdateRecord sz idxs ip →
-          prog.primUpdateRecordOf ((prog.consts g).prims l).toNat = some (sz.val, idxs.val.map (·.val))
+        (∀ sz idxs ip, pd = .UpdateRecord sz idxs ip →
+          prog.primUpdateRecordOf ((prog.consts g).prims l).toNat = some (sz.val, idxs.val.map (·.val))) ∧
+        (∀ u segs, pd = .BsCreateBin u segs →
+          (segs.val.map (fun s => 16 + s.bytes.val.length + (4 - s.bytes.val.length % 4) % 4)).sum + 8 < 2 ^ 32 ∧
+          (∀ s ∈ segs.val, s.bytes.val.length < 2 ^ 32) ∧
+          ∀ bsSegs, segs.val.mapM bsSegModel = some bsSegs →
+            prog.primBsCreateBinOf ((prog.consts g).prims l).toNat = some bsSegs)
 
 variable {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore.Mach.mach.PhysMachProgram}
   {certs : Slice BeamcCore.Opt.certfmt.Cert} {sigs : Slice (U32 × U32)} {E : CutEnv World}
@@ -332,6 +343,385 @@ theorem prim_key_updateRecord_eq {pd : BeamcCore.Opt.ssa.PrimOp} {sz : U32} {idx
   have eidxs : idxs' = idxs := alloc.vec.Vec.ext _ _ (u32le_list_inj hp.2.2.2.2.2.2.2.2.2.2.2.2)
   exact ⟨ip', by rw [esz, eidxs]⟩
 
+private theorem u32le_len (v : Nat) : (u32le v).length = 4 := rfl
+
+private theorem take4_u32le (a : Nat) (rest : List Nat) : (u32le a ++ rest).take 4 = u32le a := by
+  simp [u32le]
+
+private theorem append_cancel_l {α : Type _} {a b c : List α} (h : a ++ b = a ++ c) : b = c := by
+  induction a with
+  | nil => exact h
+  | cons _ _ ih => exact ih (List.cons.inj h).2
+
+private def bsKindCode : BeamcCore.Opt.ssa.BsKind → Nat
+  | .Integer => 0 | .Float => 1 | .Binary => 2 | .Utf8 => 3 | .Utf16 => 4
+  | .Utf32 => 5 | .String => 6 | .Append => 7 | .PrivateAppend => 8
+
+private theorem bsKindCode_inj {a b : BeamcCore.Opt.ssa.BsKind} (h : bsKindCode a = bsKindCode b) : a = b := by
+  cases a <;> cases b <;> first | rfl | simp [bsKindCode] at h
+
+private theorem put_bytes_padded_loop0_val {bs : Slice Std.U8} {buf buf' : alloc.vec.Vec Std.U8} {i : Std.Usize}
+    (h : encode.put_bytes_padded_loop0 buf bs i = ok buf') :
+    buf'.val.map UScalar.val = buf.val.map UScalar.val ++ (bs.val.drop i.val).map UScalar.val := by
+  unfold encode.put_bytes_padded_loop0 at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun s => buf.val.map UScalar.val ++ (bs.val.drop i.val).map UScalar.val =
+      s.1.val.map UScalar.val ++ (bs.val.drop s.2.val).map UScalar.val)
+    (fun r => r.val.map UScalar.val = buf.val.map UScalar.val ++ (bs.val.drop i.val).map UScalar.val)
+    ?_ ?_ (buf, i) buf' rfl h
+  · rintro ⟨b, j⟩ ⟨b1, j1⟩ inv step
+    dsimp only at step
+    unfold encode.put_bytes_padded_loop0.body at step
+    dsimp only at step
+    split at step
+    · obtain ⟨x, hx, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨b2, hb2, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨j2, hj2, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (ControlFlow.cont.inj (Result.ok_injective step))
+      obtain ⟨hj_lt, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hx
+      rw [inv, push_val hb2, BeamcProofs.Ssa.add1_ok _ _ hj2, List.map_append, List.map_singleton,
+        List.append_assoc]
+      congr 1
+      rw [List.drop_eq_getElem_cons hj_lt, List.map_cons]
+      rfl
+    · cases Result.ok_injective step
+  · rintro ⟨b, j⟩ r inv step
+    dsimp only at step
+    unfold encode.put_bytes_padded_loop0.body at step
+    dsimp only at step
+    split at step
+    · obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+    · rename_i hge
+      obtain rfl := ControlFlow.done.inj (Result.ok_injective step)
+      have hge' : bs.val.length ≤ j.val := by
+        change ¬ j.val < (Slice.len bs).val at hge
+        simp only [Slice.len_val, Slice.length] at hge
+        omega
+      rw [inv, List.drop_eq_nil_of_le hge', List.map_nil, List.append_nil]
+
+private theorem put_bytes_padded_loop1_val {buf buf' : alloc.vec.Vec Std.U8}
+    (h : encode.put_bytes_padded_loop1 buf = ok buf') :
+    buf'.val.map UScalar.val =
+      buf.val.map UScalar.val ++ List.replicate ((4 - buf.val.length % 4) % 4) 0 := by
+  unfold encode.put_bytes_padded_loop1 at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun s => buf.val.map UScalar.val ++ List.replicate ((4 - buf.val.length % 4) % 4) 0 =
+      s.val.map UScalar.val ++ List.replicate ((4 - s.val.length % 4) % 4) 0)
+    (fun r => r.val.map UScalar.val =
+      buf.val.map UScalar.val ++ List.replicate ((4 - buf.val.length % 4) % 4) 0)
+    ?_ ?_ buf buf' rfl h
+  · intro b b1 inv step
+    unfold encode.put_bytes_padded_loop1.body at step
+    dsimp only at step
+    obtain ⟨m, hm, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+    have hmv : m.val = b.val.length % 4 := by
+      have sp := UScalar.rem_spec (x := alloc.vec.Vec.len b) (y := 4#usize) (by decide)
+      obtain ⟨z, hz, hzv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp sp
+      have eq : z = m := Result.ok_injective (hz.symm.trans hm)
+      subst eq; simpa [alloc.vec.Vec.len] using hzv
+    split at step
+    · rename_i hne
+      obtain ⟨b2, hb2, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain rfl := ControlFlow.cont.inj (Result.ok_injective step)
+      rw [inv, push_val hb2, List.map_append, List.map_singleton, List.length_append, List.length_singleton,
+        List.append_assoc]
+      congr 1
+      have hne0 : b.val.length % 4 ≠ 0 := by
+        intro h0
+        have hm0 : m = 0#usize := UScalar.eq_of_val_eq (hmv.trans h0)
+        subst hm0
+        simp at hne
+      have hrep : (4 - b.val.length % 4) % 4 = 1 + (4 - (b.val.length + 1) % 4) % 4 := by omega
+      rw [hrep, List.replicate_add]; rfl
+    · cases Result.ok_injective step
+  · intro b r inv step
+    unfold encode.put_bytes_padded_loop1.body at step
+    dsimp only at step
+    obtain ⟨m, hm, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+    have hmv : m.val = b.val.length % 4 := by
+      have sp := UScalar.rem_spec (x := alloc.vec.Vec.len b) (y := 4#usize) (by decide)
+      obtain ⟨z, hz, hzv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp sp
+      have eq : z = m := Result.ok_injective (hz.symm.trans hm)
+      subst eq; simpa [alloc.vec.Vec.len] using hzv
+    split at step
+    · obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+    · rename_i heq
+      obtain rfl := ControlFlow.done.inj (Result.ok_injective step)
+      have h0 : b.val.length % 4 = 0 := hmv.symm.trans (by simpa using heq)
+      rw [inv, h0]; simp
+
+private theorem put_bytes_padded_val {buf buf' : alloc.vec.Vec Std.U8} {bs : Slice Std.U8}
+    (hmod : buf.val.length % 4 = 0)
+    (h : encode.put_bytes_padded buf bs = ok buf') :
+    buf'.val.map UScalar.val = buf.val.map UScalar.val ++
+      u32le (UScalar.cast .U32 (Slice.len bs)).val ++
+      bs.val.map UScalar.val ++ List.replicate ((4 - bs.val.length % 4) % 4) 0 := by
+  unfold encode.put_bytes_padded at h
+  simp only [lift, bind_ok] at h
+  obtain ⟨b1, hb1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨b2, hb2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  rw [put_bytes_padded_loop1_val h, put_bytes_padded_loop0_val hb2, put_u32_val hb1]
+  have hlen2 : b2.val.length = buf.val.length + 4 + bs.val.length := by
+    have h1 : b2.val.map UScalar.val = buf.val.map UScalar.val ++ u32le (UScalar.cast .U32 (Slice.len bs)).val ++ bs.val.map UScalar.val := by
+      rw [put_bytes_padded_loop0_val hb2, put_u32_val hb1]; rfl
+    have h2 := congrArg List.length h1
+    simp only [List.length_map, List.length_append, u32le_len] at h2
+    omega
+  have hpad : (4 - b2.val.length % 4) % 4 = (4 - bs.val.length % 4) % 4 := by
+    have hrem : b2.val.length % 4 = bs.val.length % 4 := by omega
+    rw [hrem]
+  rw [hpad]
+  simp only [show (0#usize : Std.Usize).val = 0 from rfl, List.drop_zero, List.append_assoc]
+
+private theorem bs_kind_code_val {k : BeamcCore.Opt.ssa.BsKind} {c : U32}
+    (h : encode.bs_kind_code k = ok c) : c.val = bsKindCode k := by
+  cases k <;> (
+    unfold encode.bs_kind_code at h
+    have e := Result.ok_injective h
+    subst e
+    simp [bsKindCode, ssa.BSK_INTEGER, ssa.BSK_FLOAT, ssa.BSK_BINARY, ssa.BSK_UTF8, ssa.BSK_UTF16,
+      ssa.BSK_UTF32, ssa.BSK_STRING, ssa.BSK_APPEND, ssa.BSK_PRIVATE_APPEND])
+
+private def bsSegBytes (seg : BeamcCore.Opt.ssa.BsSegment) : List Nat :=
+  let bs := seg.bytes.val.map UScalar.val
+  let pad := (4 - bs.length % 4) % 4
+  u32le (bsKindCode seg.kind) ++ u32le seg.unit.val ++ u32le seg.flags.val ++
+    u32le (bs.length % 2 ^ 32) ++ bs ++ List.replicate pad 0
+
+private theorem bsSegBytes_len_mod4 (seg : BeamcCore.Opt.ssa.BsSegment) :
+    (bsSegBytes seg).length % 4 = 0 := by
+  simp only [bsSegBytes, List.length_append, u32le_len, List.length_map, List.length_replicate]
+  omega
+
+private theorem serialize_prim_loop_val {segs : alloc.vec.Vec BeamcCore.Opt.ssa.BsSegment}
+    {buf buf' : alloc.vec.Vec Std.U8} {i : Std.Usize}
+    (hmod : buf.val.length % 4 = 0)
+    (h : encode.serialize_prim_loop segs buf i = ok buf') :
+    buf'.val.map UScalar.val =
+      buf.val.map UScalar.val ++ (segs.val.drop i.val).flatMap bsSegBytes := by
+  unfold encode.serialize_prim_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun s => s.1.val.length % 4 = 0 ∧
+      buf.val.map UScalar.val ++ (segs.val.drop i.val).flatMap bsSegBytes =
+        s.1.val.map UScalar.val ++ (segs.val.drop s.2.val).flatMap bsSegBytes)
+    (fun r => r.val.map UScalar.val =
+      buf.val.map UScalar.val ++ (segs.val.drop i.val).flatMap bsSegBytes)
+    ?_ ?_ (buf, i) buf' ⟨hmod, rfl⟩ h
+  · rintro ⟨b, j⟩ ⟨b1, j1⟩ ⟨hbmod, hacc⟩ step
+    dsimp only at hbmod hacc step
+    unfold encode.serialize_prim_loop.body at step
+    dsimp only at step
+    split at step
+    · obtain ⟨seg, hseg, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨kc, hkc, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨o1, ho1, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨o2, ho2, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨o3, ho3, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨o4, ho4, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨j2, hj2, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (ControlFlow.cont.inj (Result.ok_injective step))
+      obtain ⟨hj_lt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hseg
+      have ho3_map : o3.val.map UScalar.val =
+          b.val.map UScalar.val ++ u32le (bsKindCode segs.val[j.val].kind) ++
+            u32le segs.val[j.val].unit.val ++ u32le segs.val[j.val].flags.val := by
+        rw [put_u32_val ho3, put_u32_val ho2, put_u32_val ho1, bs_kind_code_val hkc]
+      have ho3_mod : o3.val.length % 4 = 0 := by
+        have hlen3 : o3.val.length = b.val.length + 12 := by
+          have := congrArg List.length ho3_map
+          simp only [List.length_map, List.length_append, u32le_len] at this
+          exact this
+        rw [hlen3]; omega
+      have ho4_map : o4.val.map UScalar.val = b.val.map UScalar.val ++ bsSegBytes segs.val[j.val] := by
+        rw [put_bytes_padded_val ho3_mod ho4, ho3_map]
+        simp only [bsSegBytes, alloc.vec.Vec.deref, UScalar.cast_val_eq, Slice.len_val, Slice.length,
+          Slice.from_val, UScalarTy.numBits, List.length_map, List.append_assoc]
+      have ho4_mod : o4.val.length % 4 = 0 := by
+        have hlen4 : o4.val.length = b.val.length + (bsSegBytes segs.val[j.val]).length := by
+          have := congrArg List.length ho4_map
+          simp only [List.length_map, List.length_append] at this
+          exact this
+        have hsegm := bsSegBytes_len_mod4 segs.val[j.val]
+        rw [hlen4]; omega
+      refine ⟨ho4_mod, ?_⟩
+      rw [hacc, ho4_map, BeamcProofs.Ssa.add1_ok _ _ hj2, List.drop_eq_getElem_cons hj_lt,
+        List.flatMap_cons, List.append_assoc]
+    · cases Result.ok_injective step
+  · rintro ⟨b, j⟩ r ⟨-, hacc⟩ step
+    dsimp only at step
+    unfold encode.serialize_prim_loop.body at step
+    dsimp only at step
+    split at step
+    · obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+    · rename_i hge
+      obtain rfl := ControlFlow.done.inj (Result.ok_injective step)
+      have hge' : segs.val.length ≤ j.val := by
+        have hge'' : ¬ j.val < segs.val.length := by simpa [alloc.vec.Vec.len] using hge
+        omega
+      rw [hacc, List.drop_eq_nil_of_le hge', List.flatMap_nil, List.append_nil]
+
+private theorem serialize_bsCreateBin_val {u : U32} {segs : alloc.vec.Vec BeamcCore.Opt.ssa.BsSegment}
+    {code : U32} {p : alloc.vec.Vec Std.U8}
+    (h : encode.serialize_prim (.BsCreateBin u segs) (alloc.vec.Vec.new Std.U8) = ok (code, p)) :
+    code = 48#u32 ∧
+      p.val.map UScalar.val = u32le u.val ++
+        u32le (UScalar.cast .U32 (alloc.vec.Vec.len segs)).val ++
+        segs.val.flatMap bsSegBytes := by
+  unfold encode.serialize_prim at h
+  obtain ⟨o1, ho1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  simp only [lift, bind_ok] at h
+  obtain ⟨o2, ho2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨o3, ho3, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  simp only [ssa.prim_opcode, bind_ok] at h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  have ho2_map : o2.val.map UScalar.val =
+      u32le u.val ++ u32le (UScalar.cast .U32 (alloc.vec.Vec.len segs)).val := by
+    rw [put_u32_val ho2, put_u32_val ho1]
+    simp [alloc.vec.Vec.new, List.append_assoc]
+  have ho2_mod : o2.val.length % 4 = 0 := by
+    have hlen2 := congrArg List.length ho2_map
+    simp only [List.length_map, List.length_append, u32le_len] at hlen2
+    omega
+  refine ⟨by simp [ssa.PRIM_BS_CREATE_BIN], ?_⟩
+  rw [serialize_prim_loop_val ho2_mod ho3, ho2_map]
+  simp only [show (0#usize : Std.Usize).val = 0 from rfl, List.drop_zero, List.append_assoc]
+
+private theorem bsSegs_flatMap_inj :
+    ∀ {xs ys : List BeamcCore.Opt.ssa.BsSegment},
+      (∀ x ∈ xs, x.bytes.val.length < 2 ^ 32) →
+      (∀ y ∈ ys, y.bytes.val.length < 2 ^ 32) →
+      xs.flatMap bsSegBytes = ys.flatMap bsSegBytes → xs = ys
+  | [], [], _, _, _ => rfl
+  | [], y :: _, _, _, h => by simp [bsSegBytes, u32le] at h
+  | x :: _, [], _, _, h => by simp [bsSegBytes, u32le] at h
+  | x :: xs, y :: ys, hxs, hys, h => by
+    have hxlt : x.bytes.val.length < 2 ^ 32 := hxs x List.mem_cons_self
+    have hylt : y.bytes.val.length < 2 ^ 32 := hys y List.mem_cons_self
+    simp only [List.flatMap_cons, bsSegBytes, Nat.mod_eq_of_lt hxlt, Nat.mod_eq_of_lt hylt,
+      List.append_assoc] at h
+    have ek_l : u32le (bsKindCode x.kind) = u32le (bsKindCode y.kind) := by
+      simpa only [take4_u32le] using congrArg (List.take 4) h
+    have ek : x.kind = y.kind := bsKindCode_inj (u32le_inj
+      (by cases x.kind <;> simp [bsKindCode]) (by cases y.kind <;> simp [bsKindCode]) ek_l)
+    rw [ek_l] at h
+    have h1 := append_cancel_l h
+    have eu_l : u32le x.unit.val = u32le y.unit.val := by
+      simpa only [take4_u32le] using congrArg (List.take 4) h1
+    have eu : x.unit = y.unit := UScalar.eq_of_val_eq (u32le_inj
+      (by have := x.unit.hBounds; scalar_tac) (by have := y.unit.hBounds; scalar_tac) eu_l)
+    rw [eu_l] at h1
+    have h2 := append_cancel_l h1
+    have ef_l : u32le x.flags.val = u32le y.flags.val := by
+      simpa only [take4_u32le] using congrArg (List.take 4) h2
+    have ef : x.flags = y.flags := UScalar.eq_of_val_eq (u32le_inj
+      (by have := x.flags.hBounds; scalar_tac) (by have := y.flags.hBounds; scalar_tac) ef_l)
+    rw [ef_l] at h2
+    have h3 := append_cancel_l h2
+    simp only [List.length_map, Nat.mod_eq_of_lt hxlt, Nat.mod_eq_of_lt hylt] at h3
+    have el_l : u32le x.bytes.val.length = u32le y.bytes.val.length := by
+      simpa only [take4_u32le] using congrArg (List.take 4) h3
+    have el : x.bytes.val.length = y.bytes.val.length := u32le_inj hxlt hylt el_l
+    rw [el_l] at h3
+    have h4 := append_cancel_l h3
+    have eb_l : x.bytes.val.map UScalar.val = y.bytes.val.map UScalar.val := by
+      have := congrArg (List.take x.bytes.val.length) h4
+      simpa [List.take_append_of_le_length, List.length_map, el] using this
+    have eb : x.bytes = y.bytes := alloc.vec.Vec.ext _ _ (by
+      refine List.ext_getElem el fun k hk1 hk2 => ?_
+      have := congrArg (fun l => l[k]?) eb_l
+      simp only [List.getElem?_map, List.getElem?_eq_getElem hk1, List.getElem?_eq_getElem hk2,
+        Option.map_some, Option.some.injEq] at this
+      exact UScalar.eq_of_val_eq this)
+    rw [eb_l] at h4
+    have h5 := append_cancel_l h4
+    rw [el] at h5
+    have h6 := append_cancel_l h5
+    have exy : x = y := by cases x; cases y; simp_all
+    rw [exy, bsSegs_flatMap_inj
+      (fun a ha => hxs a (List.mem_cons_of_mem _ ha))
+      (fun a ha => hys a (List.mem_cons_of_mem _ ha)) h6]
+
+private theorem bsSegs_byte_le : ∀ {ss : List BeamcCore.Opt.ssa.BsSegment} {s},
+    s ∈ ss → s.bytes.val.length ≤ (ss.flatMap bsSegBytes).length
+  | [], _, h => nomatch h
+  | x :: xs, s, h => by
+    simp only [List.flatMap_cons, List.length_append]
+    rcases List.mem_cons.mp h with rfl | hrest
+    · have : s.bytes.val.length ≤ (bsSegBytes s).length := by
+        simp only [bsSegBytes, List.length_append, u32le_len, List.length_map, List.length_replicate]; omega
+      omega
+    · exact Nat.le_trans (bsSegs_byte_le hrest) (Nat.le_add_left _ _)
+
+private theorem bsSegs_flatMap_len_eq : ∀ ss : List BeamcCore.Opt.ssa.BsSegment,
+    (ss.flatMap bsSegBytes).length =
+      (ss.map (fun s => 16 + s.bytes.val.length + (4 - s.bytes.val.length % 4) % 4)).sum
+  | [] => rfl
+  | x :: xs => by
+    simp only [List.flatMap_cons, List.length_append, List.map_cons, List.sum_cons,
+      bsSegBytes, u32le_len, List.length_map, List.length_replicate, bsSegs_flatMap_len_eq xs]
+
+/-- Two `BsCreateBin` descriptors with the same `prim_key` have the same `(unit, segments)`. -/
+theorem prim_key_bsCreateBin_eq {pd : BeamcCore.Opt.ssa.PrimOp} {u : U32}
+    {segs : alloc.vec.Vec BeamcCore.Opt.ssa.BsSegment}
+    {code : U32} {key : alloc.vec.Vec U64}
+    (h1 : encode.prim_key pd = ok (code, key))
+    (h2 : encode.prim_key (.BsCreateBin u segs) = ok (code, key))
+    (hp1_lt : ∀ u' segs', pd = .BsCreateBin u' segs' →
+      (segs'.val.map (fun s => 16 + s.bytes.val.length + (4 - s.bytes.val.length % 4) % 4)).sum + 8 < 2 ^ 32)
+    (hlt1 : ∀ u' segs', pd = .BsCreateBin u' segs' → ∀ s ∈ segs'.val, s.bytes.val.length < 2 ^ 32) :
+    pd = .BsCreateBin u segs := by
+  have h1s := h1
+  have h2s := h2
+  unfold encode.prim_key at h1s h2s
+  obtain ⟨⟨c1, p1⟩, hs1, -⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1s
+  obtain ⟨⟨c2, p2⟩, hs2, -⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h2s
+  obtain ⟨rfl, hp⟩ := prim_key_payload_eq hs1 hs2 h1 h2
+  obtain ⟨hc48, ep2⟩ := serialize_bsCreateBin_val hs2
+  have hpd := (BeamcProofs.SsaSym.Ext.serialize_prim_admitted hs1).2.2.2.2.2.2.2.2.1 hc48
+  obtain ⟨u', segs', rfl⟩ := hpd
+  obtain ⟨-, ep1⟩ := serialize_bsCreateBin_val hs1
+  have hlen_p2 : p2.val.length < 2 ^ 32 := by
+    have hsum1 := hp1_lt u' segs' rfl
+    have hlen1 : p1.val.length = (segs'.val.flatMap bsSegBytes).length + 8 := by
+      have := congrArg List.length ep1
+      simp only [List.length_map, List.length_append, u32le_len] at this; omega
+    have hlen_eq : p1.val.length = p2.val.length := by simpa [List.length_map] using congrArg List.length hp
+    rw [bsSegs_flatMap_len_eq] at hlen1
+    omega
+  have hlt2 : ∀ s ∈ segs.val, s.bytes.val.length < 2 ^ 32 := by
+    intro s hs
+    have h1 := bsSegs_byte_le hs
+    have h2 : (segs.val.flatMap bsSegBytes).length ≤ p2.val.length := by
+      have := congrArg List.length ep2
+      simp only [List.length_map, List.length_append, u32le_len] at this; omega
+    omega
+  rw [ep1, ep2] at hp
+  simp only [List.append_assoc] at hp
+  have eu_l : u32le u'.val = u32le u.val := by
+    simpa only [take4_u32le] using congrArg (List.take 4) hp
+  have eu : u' = u := UScalar.eq_of_val_eq (u32le_inj
+    (by have := u'.hBounds; scalar_tac) (by have := u.hBounds; scalar_tac) eu_l)
+  rw [eu_l] at hp
+  have hp1 := append_cancel_l hp
+  have ec_l : u32le (UScalar.cast .U32 (alloc.vec.Vec.len segs')).val =
+      u32le (UScalar.cast .U32 (alloc.vec.Vec.len segs)).val := by
+    simpa only [take4_u32le] using congrArg (List.take 4) hp1
+  rw [ec_l] at hp1
+  have hp2 := append_cancel_l hp1
+  have esegs : segs' = segs := alloc.vec.Vec.ext _ _
+    (bsSegs_flatMap_inj (hlt1 u' segs' rfl) hlt2 hp2)
+  rw [eu, esegs]
+
 /-- **The image's primitives are the producer's, at a certified run's CUT program.** -/
 theorem primOk_wprog (st : ProgStruct low mach') (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t D W)
     (U : CutCallers.UlensOk E.prog rd.ulens) (I : PrimsLinked E.prog mach') :
@@ -346,7 +736,7 @@ theorem primOk_wprog (st : ProgStruct low mach') (L : LinkedX86 E mach') (A : Pr
   have hpf : mach'.functions.val[g]? = some (W g).mf := by
     rw [A.mf g hg]
     exact (A.acc g hg).mf
-  refine ⟨?_, fun r2 k hr2 hk => ?_, fun chk => ?_, fun sz idxs ip hpk => ?_⟩
+  refine ⟨?_, fun r2 k hr2 hk => ?_, fun chk => ?_, fun sz idxs ip hpk => ?_, fun u segs bsSegs hpk hmapM => ?_⟩
   · obtain ⟨j, l, pd, hj, str, hop', hpd, hkey, main⟩ := prim_desc_before_value hdesc
     refine ⟨j, hj, str, fun ms run henv => ?_⟩
     have henv : (ms cl.pos.val).env = E.prog.consts g := henv
@@ -369,6 +759,16 @@ theorem primOk_wprog (st : ProgStruct low mach') (L : LinkedX86 E mach') (A : Pr
     have henv : (ms cl.pos.val).env = E.prog.consts g := henv
     show E.prog.primUpdateRecordOf (E.arch.arg (ms cl.pos.val) 1).toNat = some (sz.val, idxs.val.map (·.val))
     rw [arg_of_ri (ms cl.pos.val) calls.ri (by rw [L.arch]; rfl) hr1, main ms run, henv]
-    exact (I g _ hpf j r1 l hop' _ code key hpd hkey).2 sz idxs ip' rfl
+    exact (I g _ hpf j r1 l hop' _ code key hpd hkey).2.1 sz idxs ip' rfl
+  · obtain ⟨j, l, pd, hj, str, hop', hpd, hkey, main⟩ := prim_desc_before_value hdesc
+    have hpd_eq := prim_key_bsCreateBin_eq hkey hpk
+      (fun u' segs' h' => ((I g _ hpf j r1 l hop' _ code key hpd hkey).2.2 u' segs' h').1)
+      (fun u' segs' h' => ((I g _ hpf j r1 l hop' _ code key hpd hkey).2.2 u' segs' h').2.1)
+    subst hpd_eq
+    refine ⟨j, hj, str, fun ms run henv => ?_⟩
+    have henv : (ms cl.pos.val).env = E.prog.consts g := henv
+    show E.prog.primBsCreateBinOf (E.arch.arg (ms cl.pos.val) 1).toNat = some bsSegs
+    rw [arg_of_ri (ms cl.pos.val) calls.ri (by rw [L.arch]; rfl) hr1, main ms run, henv]
+    exact ((I g _ hpf j r1 l hop' _ code key hpd hkey).2.2 u segs rfl).2.2 bsSegs hmapM
 
 end BeamcProofs.Top.CutPrim

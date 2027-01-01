@@ -53,6 +53,10 @@ structure RawChecked (f : ssa.SsaFunction) (R : ssa.ValId → Prop) : Prop where
     .Prim d (.UpdateRecord sz idxs ip) a x ∈ blk.instrs.val →
     a.val.length = 1 + idxs.val.length ∧ (∀ i ∈ idxs.val, i.val < sz.val) ∧
       BeamcProofs.SsaSym.AllTy f a.val .Term
+  bsCreateBin : ∀ blk ∈ f.blocks.val, ∀ d u segs a x,
+    .Prim d (.BsCreateBin u segs) a x ∈ blk.instrs.val →
+    a.val.length = BeamcProofs.SsaSym.Ext.bsCreateBinSsaArity segs.val ∧
+      BeamcProofs.SsaSym.AllTy f a.val .Term
 
 /-- The array marks exactly the marked ids. -/
 theorem RawChecked.iff {f : ssa.SsaFunction} {R : ssa.ValId → Prop} (c : RawChecked f R) (v : ssa.ValId) :
@@ -98,5 +102,6 @@ theorem RawChecked.flow {f : ssa.SsaFunction} {R : ssa.ValId → Prop} (c : RawC
     obtain ⟨t, r, e, ht, hr, ty⟩ := c.reraise blk hb d a x hi
     exact ⟨t, r, e, (c.iff t).mpr ht, fun h => hr ((c.iff r).mp h), ty⟩
   updateRecord := c.updateRecord
+  bsCreateBin := c.bsCreateBin
 
 end BeamcProofs.CertCheck.RawFlowSound

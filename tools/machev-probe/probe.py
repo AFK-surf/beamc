@@ -62,6 +62,7 @@ NC_STAR = {callee for callee, _ in _NCB.values()}
 REGS_BY_NO = {0: "rax", 1: "rcx", 2: "rdx", 3: "rbx", 4: "rsp", 5: "rbp", 6: "rsi", 7: "rdi", 8: "r8", 9: "r9", 10: "r10", 11: "r11", 12: "r12", 13: "r13", 14: "r14", 15: "r15"}
 REGS = ["rax","rbx","rcx","rdx","rsi","rdi","rbp","rsp","r8","r9","r10","r11","r12","r13","r14","r15","rip"]
 import bsmatch  # noqa: E402  (C38: bs_match thunks and OP_BS_* prims; no gdb)
+import bscreate  # noqa: E402  (C40: BsCreateBin; no gdb)
 import excprim  # noqa: E402  (C37: GetException / ReRaise; no gdb)
 import mapprim  # noqa: E402  (C39: HasMapFields / MapGetElements / MapPutAssoc / MapPutExact; no gdb)
 import funcells  # noqa: E402  (C16 / C17 / C25 / C26: what the calls on funs read; no gdb)
@@ -1063,6 +1064,8 @@ class Ret(gdb.Breakpoint):
                         s["bs_prim"] = bsmatch.prim_side(s["ctx"], CTXOFF, rd, _gc, pending_exit_hex(s["regs"]["r15"]), mc_word=_mc)
                     elif "map_prim" in pre:
                         s["map_prim"] = mapprim.side(s["ctx"], CTXOFF, rd, gc_hits.get(s["regs"]["r15"], 0))
+                    elif "bs_create" in pre:
+                        s["bs_create"] = bscreate.side(s["ctx"], CTXOFF, rd, gc_hits.get(s["regs"]["r15"], 0), pending_exit_hex(s["regs"]["r15"]))
                     else:
                         s["prim"] = excprim.side(s["ctx"], CTXOFF, rd, lambda w: fingerprint(w, fp_word, fp_cache), decode)
                         s["prim"]["gc"] = gc_hits.get(s["regs"]["r15"], 0)
@@ -1161,7 +1164,7 @@ class Entry(gdb.Breakpoint):
         fr = None
         if self.callee == "rt.Prim":
             _op = prim_op(int(gdb.selected_frame().read_register("rsi")) & MASK)
-            if _op not in (excprim.GET_EXCEPTION, excprim.RE_RAISE) and _op not in bsmatch.BS_OPS and _op not in mapprim.MAP_OPS:
+            if _op not in (excprim.GET_EXCEPTION, excprim.RE_RAISE) and _op not in bsmatch.BS_OPS and _op not in mapprim.MAP_OPS and _op != bscreate.BS_CREATE_BIN:
                 return False
         if self.callee not in SPEC_ROWS:
             fr = gdb.selected_frame()
@@ -1262,6 +1265,9 @@ class Entry(gdb.Breakpoint):
             elif _op in mapprim.MAP_OPS:
                 s["map_prim"] = dict(mapprim.side(s["ctx"], CTXOFF, rd, gc_hits.get(s["regs"]["r15"], 0)),
                                      op=_op, nargs=s["regs"]["rdx"])
+            elif _op == bscreate.BS_CREATE_BIN:
+                s["bs_create"] = dict(bscreate.side(s["ctx"], CTXOFF, rd, gc_hits.get(s["regs"]["r15"], 0), pending_exit_hex(s["regs"]["r15"])),
+                                      op=_op, nargs=s["regs"]["rdx"])
             else:
                 s["prim"] = {"op": _op, "nargs": s["regs"]["rdx"], "gc": gc_hits.get(s["regs"]["r15"], 0),
                              "at": excprim.side(s["ctx"], CTXOFF, rd, lambda w: fingerprint(w, fp_word, fp_cache), decode)}

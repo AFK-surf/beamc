@@ -167,7 +167,9 @@ theorem prim_here {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow} {s
       ((code = 10#u32 ∧ (∃ sz idxs ip, pop = .UpdateRecord sz idxs ip ∧
           BeamcCore.CertCheck.encode.prim_key (.UpdateRecord sz idxs ip) = ok (code, key)) ∧ ds.val.length = 1) ∨
         (code = 18#u32 ∧ pop = .GetException ∧ ds.val.length = 3) ∨
-        (code = 22#u32 ∧ pop = .ReRaise ∧ ds.val.length = 0))) ∨
+        (code = 22#u32 ∧ pop = .ReRaise ∧ ds.val.length = 0) ∨
+        (code = 48#u32 ∧ (∃ u segs, pop = .BsCreateBin u segs ∧
+          BeamcCore.CertCheck.encode.prim_key (.BsCreateBin u segs) = ok (code, key)) ∧ ds.val.length = 1))) ∨
     (∃ (ci : Usize) (m : Nat) (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (a : SymStep) (code n : U32)
       (key : alloc.vec.Vec U64) (xs : alloc.vec.Vec U32) (ro : alloc.vec.Vec opt_verify.seg.Loc) (σ1 : State World)
       (b k : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) (ds : alloc.vec.Vec BeamcCore.Opt.ssa.ValId)
@@ -358,7 +360,7 @@ theorem rtPre_prim {P : WProg World} {s0 : MachEv.State World} {σ0 : State Worl
       rw [h, BitVec.toNat_ofNat]
       omega
     rw [← x86, sem]
-    rcases hcase with ⟨rfl, ⟨sz, idxs, ip, rfl, hpk⟩, -⟩ | ⟨rfl, rfl, -⟩ | ⟨rfl, rfl, -⟩
+    rcases hcase with ⟨rfl, ⟨sz, idxs, ip, rfl, hpk⟩, -⟩ | ⟨rfl, rfl, -⟩ | ⟨rfl, rfl, -⟩ | ⟨rfl, ⟨u, segs, rfl, hpk⟩, -⟩
     · obtain ⟨hlen', hbd, ty⟩ :=
         Q.raw.updateRecord sb (List.mem_of_getElem? Q.hb) ds sz idxs ip us none (List.mem_of_getElem? Q.hk)
       obtain ⟨j, hj, str, main⟩ := C.updatePayload sz idxs ip hpk
@@ -388,6 +390,436 @@ theorem rtPre_prim {P : WProg World} {s0 : MachEv.State World} {σ0 : State Worl
       exact held.link.1 hd e (pk.caught _ he)
     · obtain ⟨cls, reason, two, -, raw, val⟩ := reRaise_args S hg Q safe
       exact Or.inr (Or.inl ⟨named, counted 2 two (by omega), cls, reason, raw, val⟩)
+    · -- BsCreateBin (48)
+      obtain ⟨hssa_len, ty⟩ := Q.raw.bsCreateBin sb (List.mem_of_getElem? Q.hb) ds u segs us none (List.mem_of_getElem? Q.hk)
+      obtain ⟨blk, rws, hb', hbe, hcode⟩ := Q.rows
+      obtain rfl : sb = blk := Option.some.inj (Q.hb.symm.trans hb')
+      obtain ⟨-, fwd, -⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockExt_rows hbe
+      obtain ⟨rw', hrw, lowered⟩ := fwd kb _ Q.hk
+      have hcb_extract : ∃ bsSegs ops,
+          ((segs.val.mapM BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinSegment = some bsSegs ∧
+              ops = us.val.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry)) ∨
+            BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinWithUtf segs.val
+              (us.val.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry)) = some (bsSegs, ops)) ∧
+          rw' = .prim ⟨.bsCreateBin bsSegs, ops,
+            ds.val.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot (P.X g).entry), none⟩ := by
+        simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt,
+          BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
+          BeamcProofs.Opt.Extracted.CoreToFullSsa.instr,
+          BeamcProofs.Opt.Extracted.CoreToFullSsa.prim,
+          BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock,
+          BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveWithOperands,
+          BeamcProofs.Opt.Extracted.CoreToFullSsa.primExt,
+          BeamcProofs.Opt.Extracted.CoreToFullSsa.boxResult,
+          BeamcProofs.Opt.Extracted.CoreToFullSsa.resultRep,
+          BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive,
+          BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal.continuation,
+          Option.bind_eq_bind, Option.bind_none, Option.map_eq_map] at lowered
+        cases hm : segs.val.mapM BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinSegment with
+        | some bsSegs =>
+          simp only [hm, Option.map_some, Option.bind_some, Option.pure_def, Option.some.injEq] at lowered
+          exact ⟨bsSegs, us.val.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry),
+            .inl ⟨rfl, rfl⟩, lowered.symm⟩
+        | none =>
+          simp only [hm, Option.map_none] at lowered
+          cases hcb : BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinWithUtf segs.val
+              (us.val.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry)) with
+          | none => simp [hcb] at lowered
+          | some pr =>
+            obtain ⟨bsSegs, ops⟩ := pr
+            simp only [hcb, Option.bind_some, Option.pure_def, Option.some.injEq] at lowered
+            exact ⟨bsSegs, ops, .inr rfl, lowered.symm⟩
+      obtain ⟨bsSegs, ops, hcb, erw'⟩ := hcb_extract
+      have hmapM : segs.val.mapM (fun seg => match BeamcProofs.Opt.Extracted.CoreToFullSsa.utfBinSegment seg with
+          | some op => some op
+          | none => BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinSegment seg) = some bsSegs := by
+        rcases hcb with ⟨hm, -⟩ | hcb
+        · have haux : ∀ (ss : List BeamcCore.Opt.ssa.BsSegment) bs,
+              ss.mapM BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinSegment = some bs →
+              ss.mapM (fun seg => match BeamcProofs.Opt.Extracted.CoreToFullSsa.utfBinSegment seg with
+                | some op => some op
+                | none => BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinSegment seg) = some bs := by
+            intro ss
+            induction ss with
+            | nil => intro bs h; exact h
+            | cons s tl ih =>
+              intro bs h
+              rw [List.mapM_cons] at h ⊢
+              cases hcs : BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinSegment s with
+              | none => simp [hcs] at h
+              | some op =>
+                have hutf : BeamcProofs.Opt.Extracted.CoreToFullSsa.utfBinSegment s = none := by
+                  cases hsk : s.kind <;> simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinSegment,
+                    BeamcProofs.Opt.Extracted.CoreToFullSsa.utfBinSegment, hsk] at hcs ⊢
+                simp only [hcs, hutf, Option.bind_some] at h ⊢
+                cases htl : tl.mapM BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinSegment with
+                | none => simp [htl] at h
+                | some bs' =>
+                  simp only [hcs, htl, Option.bind_eq_bind, Option.bind_some, Option.pure_def, Option.some.injEq] at h
+                  subst h
+                  simp [ih bs' htl]
+          exact haux segs.val bsSegs hm
+        · have haux : ∀ (ss : List BeamcCore.Opt.ssa.BsSegment) (xs : List FullSsa.Operand) bs ops,
+              BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinWithUtf ss xs = some (bs, ops) →
+              ss.mapM (fun seg => match BeamcProofs.Opt.Extracted.CoreToFullSsa.utfBinSegment seg with
+                | some op => some op
+                | none => BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinSegment seg) = some bs := by
+            intro ss
+            induction ss with
+            | nil =>
+              intro xs bs ops h
+              cases xs <;> simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinWithUtf] at h
+              rcases h with ⟨rfl, rfl⟩; rfl
+            | cons s tl ih =>
+              intro xs bs ops h
+              unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinWithUtf at h
+              dsimp only at h
+              cases hsk : s.kind <;> rw [hsk] at h
+              case String =>
+                cases hcs : BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinSegment s with
+                | none => simp [hcs] at h
+                | some op =>
+                  simp only [hcs, Option.map_some, Option.bind_eq_bind, Option.bind_some] at h
+                  cases htl : BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinWithUtf tl xs with
+                  | none => simp [htl] at h
+                  | some pr =>
+                    simp only [htl, Option.bind_some, Option.pure_def, Option.some.injEq] at h
+                    rcases h with ⟨rfl, rfl⟩
+                    have hutf : BeamcProofs.Opt.Extracted.CoreToFullSsa.utfBinSegment s = none := by
+                      simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.utfBinSegment, hsk]
+                    simp [List.mapM_cons, hutf, hcs, ih _ _ _ htl]
+              all_goals
+                cases xs with
+                | nil => simp at h
+                | cons v xs1 =>
+                  cases xs1 with
+                  | nil => simp at h
+                  | cons sz xs2 =>
+                    simp only [Option.bind_eq_bind] at h
+                    cases hutf : BeamcProofs.Opt.Extracted.CoreToFullSsa.utfBinSegment s with
+                    | some op =>
+                      simp only [hutf, Option.bind_some] at h
+                      cases htl : BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinWithUtf tl xs2 with
+                      | none => simp [htl] at h
+                      | some pr =>
+                        simp only [htl, Option.bind_some, Option.pure_def, Option.some.injEq] at h
+                        rcases h with ⟨rfl, rfl⟩
+                        simp [List.mapM_cons, hutf, ih _ _ _ htl]
+                    | none =>
+                      simp only [hutf] at h
+                      cases hcs : BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinSegment s with
+                      | none => simp [hcs] at h
+                      | some op =>
+                        simp only [hcs, Option.map_some, Option.bind_some] at h
+                        cases htl : BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinWithUtf tl xs2 with
+                        | none => simp [htl] at h
+                        | some pr =>
+                          simp only [htl, Option.bind_some, Option.pure_def, Option.some.injEq] at h
+                          rcases h with ⟨rfl, rfl⟩
+                          simp [List.mapM_cons, hutf, hcs, ih _ _ _ htl]
+          exact haux segs.val _ bsSegs ops hcb
+      obtain ⟨j, hj, str, main⟩ := C.bsCreateBinPayload u segs bsSegs hpk hmapM
+      obtain ⟨ms, lr, hm, henv⟩ := line j hj str
+      rw [hm] at henv
+      have hpay := main ms lr henv
+      rw [← hm] at hpay
+      have hstep : FullSsa.step (P.X g).runtime (P.X g).code σ1 =
+          FullSsa.execPrim (P.X g).runtime σ1 ⟨.bsCreateBin bsSegs, ops,
+            ds.val.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot (P.X g).entry), none⟩ := by
+        rw [step_at (by rw [Q.md, Q.pc]; exact hcode kb rw' hrw), erw']; rfl
+      obtain ⟨args, hargs⟩ : ∃ args, ops.mapM (FullSsa.Operand.read σ1.frame.regs) = some args := by
+        cases h : ops.mapM (FullSsa.Operand.read σ1.frame.regs) with
+        | some args => exact ⟨args, rfl⟩
+        | none =>
+          refine absurd ?_ (safeFrom_now safe)
+          rw [hstep]; simp [FullSsa.execPrim, h]
+      have hxr : us.val.length ≤ abiReal.xRegs := by
+        obtain ⟨ar1, hxw, -⟩ := B.words
+        have hn16 : n1.val ≤ 16 := (BeamcProofs.CertCheck.SegprodSound.xreg_words_writes hxw).2.1
+        have hx := S.call.xr
+        omega
+      have hn_le_xMax : (P.arch.arg (τ.st n).m 2).toNat ≤ abiReal.xMax := by
+        have hcnt' : (P.arch.arg (τ.st n).m 2).toNat = cnt.val := by rw [count]; rfl
+        have := abiReal.xRegs_le
+        omega
+      have harity_eq : BeamcProofs.SsaSym.Ext.bsCreateBinSsaArity segs.val = MachEv.bsCreateBinArity bsSegs := by
+        have haux : ∀ (ss : List BeamcCore.Opt.ssa.BsSegment) bs,
+            ss.mapM (fun seg => match BeamcProofs.Opt.Extracted.CoreToFullSsa.utfBinSegment seg with
+              | some op => some op
+              | none => BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinSegment seg) = some bs →
+            BeamcProofs.SsaSym.Ext.bsCreateBinSsaArity ss = MachEv.bsCreateBinArity bs := by
+          intro ss
+          induction ss with
+          | nil => intro bs h; simp at h; subst h; rfl
+          | cons s tl ih =>
+            intro bs h
+            rw [List.mapM_cons] at h
+            cases hop : (match BeamcProofs.Opt.Extracted.CoreToFullSsa.utfBinSegment s with
+              | some op => some op
+              | none => BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinSegment s) with
+            | none => simp [hop] at h
+            | some op =>
+              simp only [hop, Option.bind_eq_bind, Option.bind_some] at h
+              cases htl : tl.mapM (fun seg => match BeamcProofs.Opt.Extracted.CoreToFullSsa.utfBinSegment seg with
+                | some op => some op
+                | none => BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinSegment seg) with
+              | none => simp [htl] at h
+              | some bs' =>
+                simp only [hop, htl, Option.bind_eq_bind, Option.bind_some, Option.pure_def, Option.some.injEq] at h
+                subst h
+                have hrec := ih bs' htl
+                cases hsk : s.kind
+                case String =>
+                  simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.utfBinSegment,
+                    BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinSegment, hsk] at hop
+                  split at hop
+                  · cases hop; simpa [BeamcProofs.SsaSym.Ext.bsCreateBinSsaArity,
+                      MachEv.bsCreateBinArity, hsk] using hrec
+                  · cases hop
+                all_goals
+                  simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.utfBinSegment,
+                    BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinSegment, hsk] at hop
+                  cases hop
+                  simp [BeamcProofs.SsaSym.Ext.bsCreateBinSsaArity, MachEv.bsCreateBinArity, hsk, hrec]
+        exact haux segs.val bsSegs hmapM
+      have hus_arity : us.val.length = MachEv.bsCreateBinArity bsSegs := hssa_len.trans harity_eq
+      have hpair : MachEv.bsCreateBinXArgs P.arch abiReal P.prog (τ.st n) bsSegs 0 args := by
+        have hword : ∀ (j : Nat) (u : BeamcCore.Opt.ssa.ValId) (v : FullVal),
+            us.val[j]? = some u →
+            FullSsa.Operand.read σ1.frame.regs
+              (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry u) = some v →
+            FullRepr (heapView P.arch P.prog (τ.st n)) (MachEv.ctxWord abiReal (τ.st n) (.xReg j)) v := by
+          intro j u v hu hx
+          obtain ⟨y', w1, -, f'⟩ := Q.wordAt ty j u v hu hx
+          have hnr : ¬ BeamcProofs.SsaSym.Ext.RawId (P.X g).f u :=
+            Q.raw.row sb (List.mem_of_getElem? Q.hb) _ (List.mem_of_getElem? Q.hk)
+              (by intro _ _ _ h; cases h) u (by simpa [BeamcProofs.SsaSym.Ext.symOperands,
+                BeamcProofs.Opt.Extracted.CoreToFullSsa.instrOperands] using List.mem_of_getElem? hu)
+          obtain rfl := w1 hnr
+          have hju : j < us.val.length := (List.getElem?_eq_some_iff.mp hu).1
+          obtain ⟨eA, eP, -⟩ := S.shared g hg
+          rw [eA, eP, MachEv.xWord_lt (i := j) (by omega)] at f'
+          exact f'
+        rcases hcb with ⟨hm, rfl⟩ | hcb
+        · have haux : ∀ (ss : List BeamcCore.Opt.ssa.BsSegment) (bs : List BeamcProofs.Spec.BinSegment)
+              (xs : List BeamcCore.Opt.ssa.ValId) (vs : List FullVal) (off : Nat),
+              ss.mapM BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinSegment = some bs →
+              (xs.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry)).mapM
+                (FullSsa.Operand.read σ1.frame.regs) = some vs →
+              xs.length = MachEv.bsCreateBinArity bs →
+              (∀ j u, xs[j]? = some u → us.val[off + j]? = some u) →
+              MachEv.bsCreateBinXArgs P.arch abiReal P.prog (τ.st n) bs off vs := by
+            intro ss
+            induction ss with
+            | nil =>
+              intro bs xs vs off h hr hlen _
+              simp at h; subst h
+              cases xs with
+              | nil => simp at hr; subst hr; trivial
+              | cons _ _ => simp [MachEv.bsCreateBinArity] at hlen
+            | cons s tl ih =>
+              intro bs xs vs off h hr hlen hsub
+              rw [List.mapM_cons] at h
+              cases hcs : BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinSegment s with
+              | none => simp [hcs] at h
+              | some op =>
+                simp only [hcs, Option.bind_some] at h
+                cases htl : tl.mapM BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinSegment with
+                | none => simp [htl] at h
+                | some bs' =>
+                  simp only [hcs, htl, Option.bind_eq_bind, Option.bind_some, Option.pure_def, Option.some.injEq] at h
+                  subst h
+                  cases hsk : s.kind
+                  case String =>
+                    simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinSegment, hsk] at hcs
+                    split at hcs <;> cases hcs
+                    exact ih bs' xs vs off htl hr hlen hsub
+                  case Utf8 | Utf16 | Utf32 =>
+                    simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinSegment, hsk] at hcs
+                  all_goals
+                    have hop_cs : (∃ su en, op = .integer su en) ∨ (∃ su, op = .bits su) ∨
+                        (∃ su en, op = .float su en) := by
+                      simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinSegment, hsk] at hcs
+                      first
+                      | exact .inl ⟨_, _, hcs.symm⟩
+                      | exact .inr (.inr ⟨_, _, hcs.symm⟩)
+                      | exact .inr (.inl ⟨_, hcs.symm⟩)
+                    have hlen_step : xs.length = 2 + MachEv.bsCreateBinArity bs' := by
+                      rcases hop_cs with ⟨su, en, rfl⟩ | ⟨su, rfl⟩ | ⟨su, en, rfl⟩ <;>
+                        simpa [MachEv.bsCreateBinArity] using hlen
+                    cases xs with
+                    | nil => simp at hlen_step
+                    | cons u1 xs1 =>
+                      cases xs1 with
+                      | nil => simp at hlen_step; omega
+                      | cons u2 xs2 =>
+                        simp only [List.map_cons, List.mapM_cons, Option.bind_eq_bind] at hr
+                        cases h1 : FullSsa.Operand.read σ1.frame.regs
+                            (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry u1) with
+                        | none => simp [h1] at hr
+                        | some v1 =>
+                          simp only [h1, Option.bind_some] at hr
+                          cases h2 : FullSsa.Operand.read σ1.frame.regs
+                              (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry u2) with
+                          | none => simp [h2] at hr
+                          | some v2 =>
+                            simp only [h2, Option.bind_some] at hr
+                            cases h3 : (xs2.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry)).mapM
+                                (FullSsa.Operand.read σ1.frame.regs) with
+                            | none => simp [h3] at hr
+                            | some vs' =>
+                              simp only [h3, Option.bind_some, Option.pure_def, Option.some.injEq] at hr
+                              subst hr
+                              have hsub' : ∀ j u, xs2[j]? = some u → us.val[off + 2 + j]? = some u := by
+                                intro j u hj
+                                have := hsub (j + 2) u (by simpa using hj)
+                                rwa [show off + (j + 2) = off + 2 + j by omega] at this
+                              have hargs' := ih bs' xs2 vs' (off + 2) htl h3 (by simp at hlen_step; omega) hsub'
+                              have hw1 := hword off u1 v1 (by simpa using hsub 0 u1 rfl) h1
+                              have hw2 := hword (off + 1) u2 v2 (by simpa using hsub 1 u2 rfl) h2
+                              rcases hop_cs with ⟨su, en, rfl⟩ | ⟨su, rfl⟩ | ⟨su, en, rfl⟩ <;> exact ⟨hw1, hw2, hargs'⟩
+          exact haux segs.val bsSegs us.val args 0 hm hargs hus_arity (fun j u h => by simpa using h)
+        · have haux : ∀ (ss : List BeamcCore.Opt.ssa.BsSegment) (xs : List BeamcCore.Opt.ssa.ValId)
+              (bs : List BeamcProofs.Spec.BinSegment) (ops1 : List FullSsa.Operand) (vs : List FullVal) (off : Nat),
+              BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinWithUtf ss
+                (xs.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry)) = some (bs, ops1) →
+              ops1.mapM (FullSsa.Operand.read σ1.frame.regs) = some vs →
+              (∀ j u, xs[j]? = some u → us.val[off + j]? = some u) →
+              MachEv.bsCreateBinXArgs P.arch abiReal P.prog (τ.st n) bs off vs := by
+            intro ss
+            induction ss with
+            | nil =>
+              intro xs bs ops1 vs off h hr _
+              cases xs with
+              | nil =>
+                simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinWithUtf] at h
+                rcases h with ⟨rfl, rfl⟩
+                simp at hr; subst hr
+                trivial
+              | cons _ _ =>
+                simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinWithUtf] at h
+            | cons s tl ih =>
+              intro xs bs ops1 vs off h hr hsub
+              unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinWithUtf at h
+              dsimp only at h
+              cases hsk : s.kind <;> rw [hsk] at h
+              case String =>
+                cases hcs : BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinSegment s with
+                | none => simp [hcs] at h
+                | some op =>
+                  simp only [hcs, Option.map_some, Option.bind_eq_bind, Option.bind_some] at h
+                  cases htl : BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinWithUtf tl
+                      (xs.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry)) with
+                  | none => simp [htl] at h
+                  | some pr =>
+                    obtain ⟨bs', ops'⟩ := pr
+                    simp only [htl, Option.bind_some, Option.pure_def, Option.some.injEq] at h
+                    rcases h with ⟨rfl, rfl⟩
+                    simp only [List.nil_append] at hr
+                    have hop_str : ∃ bytes, op = .string bytes := by
+                      unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinSegment at hcs
+                      rw [hsk] at hcs
+                      dsimp only at hcs
+                      split at hcs
+                      · exact ⟨_, (Option.some.inj hcs).symm⟩
+                      · cases hcs
+                    obtain ⟨bytes, rfl⟩ := hop_str
+                    exact ih xs bs' ops' vs off htl hr hsub
+              all_goals
+                cases xs with
+                | nil => simp at h
+                | cons u1 xs1 =>
+                  cases xs1 with
+                  | nil => simp at h
+                  | cons u2 xs2 =>
+                    simp only [List.map_cons, Option.bind_eq_bind] at h
+                    cases hutf : BeamcProofs.Opt.Extracted.CoreToFullSsa.utfBinSegment s with
+                    | some op =>
+                      simp only [hutf, Option.bind_some] at h
+                      cases htl : BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinWithUtf tl
+                          (xs2.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry)) with
+                      | none => simp [htl] at h
+                      | some pr =>
+                        obtain ⟨bs', ops'⟩ := pr
+                        simp only [htl, Option.bind_some, Option.pure_def, Option.some.injEq] at h
+                        rcases h with ⟨rfl, rfl⟩
+                        simp only [List.singleton_append, List.mapM_cons, Option.bind_eq_bind] at hr
+                        cases h1 : FullSsa.Operand.read σ1.frame.regs
+                            (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry u1) with
+                        | none => simp [h1] at hr
+                        | some v1 =>
+                          simp only [h1, Option.bind_some] at hr
+                          cases h2 : ops'.mapM (FullSsa.Operand.read σ1.frame.regs) with
+                          | none => simp [h2] at hr
+                          | some vs' =>
+                            simp only [h2, Option.bind_some, Option.pure_def, Option.some.injEq] at hr
+                            subst hr
+                            have hsub' : ∀ j u, xs2[j]? = some u → us.val[off + 2 + j]? = some u := by
+                              intro j u hj
+                              have := hsub (j + 2) u (by simpa using hj)
+                              rwa [show off + (j + 2) = off + 2 + j by omega] at this
+                            have hargs' := ih xs2 bs' ops' vs' (off + 2) htl h2 hsub'
+                            have hw1 := hword off u1 v1 (by simpa using hsub 0 u1 rfl) h1
+                            have hop_utf : op = .utf8 ∨ (∃ en, op = .utf16 en) ∨ (∃ en, op = .utf32 en) := by
+                              unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.utfBinSegment at hutf
+                              rw [hsk] at hutf
+                              simp at hutf
+                              (try first
+                                | exact .inl hutf.symm
+                                | exact .inr (.inl ⟨_, hutf.symm⟩)
+                                | exact .inr (.inr ⟨_, hutf.symm⟩))
+                            rcases hop_utf with rfl | ⟨en, rfl⟩ | ⟨en, rfl⟩ <;> exact ⟨hw1, hargs'⟩
+                    | none =>
+                      simp only [hutf] at h
+                      cases hcs : BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinSegment s with
+                      | none => simp [hcs] at h
+                      | some op =>
+                        simp only [hcs, Option.map_some, Option.bind_some] at h
+                        cases htl : BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinWithUtf tl
+                            (xs2.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry)) with
+                        | none => simp [htl] at h
+                        | some pr =>
+                          obtain ⟨bs', ops'⟩ := pr
+                          simp only [htl, Option.bind_some, Option.pure_def, Option.some.injEq] at h
+                          rcases h with ⟨rfl, rfl⟩
+                          simp only [List.cons_append, List.nil_append, List.mapM_cons, Option.bind_eq_bind] at hr
+                          cases h1 : FullSsa.Operand.read σ1.frame.regs
+                              (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry u1) with
+                          | none => simp [h1] at hr
+                          | some v1 =>
+                            simp only [h1, Option.bind_some] at hr
+                            cases h2 : FullSsa.Operand.read σ1.frame.regs
+                                (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry u2) with
+                            | none => simp [h2] at hr
+                            | some v2 =>
+                              simp only [h2, Option.bind_some] at hr
+                              cases h3 : ops'.mapM (FullSsa.Operand.read σ1.frame.regs) with
+                              | none => simp [h3] at hr
+                              | some vs' =>
+                                simp only [h3, Option.bind_some, Option.pure_def, Option.some.injEq] at hr
+                                subst hr
+                                have hsub' : ∀ j u, xs2[j]? = some u → us.val[off + 2 + j]? = some u := by
+                                  intro j u hj
+                                  have := hsub (j + 2) u (by simpa using hj)
+                                  rwa [show off + (j + 2) = off + 2 + j by omega] at this
+                                have hargs' := ih xs2 bs' ops' vs' (off + 2) htl h3 hsub'
+                                have hw1 := hword off u1 v1 (by simpa using hsub 0 u1 rfl) h1
+                                have hw2 := hword (off + 1) u2 v2 (by simpa using hsub 1 u2 rfl) h2
+                                have hop_cs : (∃ su en, op = .integer su en) ∨ (∃ su, op = .bits su) ∨
+                                    (∃ su en, op = .float su en) := by
+                                  unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.createBinSegment at hcs
+                                  rw [hsk] at hcs
+                                  simp at hcs
+                                  (try first
+                                    | exact .inl ⟨_, _, hcs.symm⟩
+                                    | exact .inr (.inr ⟨_, _, hcs.symm⟩)
+                                    | exact .inr (.inl ⟨_, hcs.symm⟩))
+                                rcases hop_cs with ⟨su, en, rfl⟩ | ⟨su, rfl⟩ | ⟨su, en, rfl⟩ <;> exact ⟨hw1, hw2, hargs'⟩
+          exact haux segs.val us.val bsSegs ops args 0 hcb hargs (fun j u h => by simpa using h)
+      have hcnt' : (P.arch.arg (τ.st n).m 2).toNat = cnt.val := by rw [count]; rfl
+      refine Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (.inr
+        ⟨named, hn_le_xMax, bsSegs, args, hpay, ?_, hpair⟩))))))))
+      omega
   · -- map primitives (8 / 11 / 12 / 13)
     obtain ⟨r1, hr1, hdesc⟩ := B.desc
     obtain ⟨r2, cnt, hr2, hcnt, hcnt_cond⟩ := B.count
@@ -561,7 +993,7 @@ theorem rtPre_prim {P : WProg World} {s0 : MachEv.State World} {σ0 : State Worl
     rw [MachEv.xWord_lt (i := 1) (show 1 < abiReal.xRegs by unfold abiReal; decide)] at hfv
     rw [MachEv.xWord_lt (i := 2) (show 2 < abiReal.xRegs by unfold abiReal; decide)] at hav
     rw [← x86, sem]
-    exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr
-      ⟨named, count, mv, fv, av, hmv, hfv, hav⟩)))))))
+    exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl
+      ⟨named, count, mv, fv, av, hmv, hfv, hav⟩))))))))
 
 end BeamcProofs.RouteB.Checker.PrimPreRun

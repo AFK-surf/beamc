@@ -3973,7 +3973,7 @@ theorem recipe_ok {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : List Nat} {
              fun _ _ _ _ hf => by cases exc <;> (simp only [recipe, extRecipe, baseRecipe] at hf; split at hf <;> cases hf)⟩
     | Prim dsts op pargs fl =>
       cases op with
-      | IsFunctionArity | HasMapFields | UpdateRecord | MapGetElements | MapPutAssoc | MapPutExact | GetException | ReRaise | NifStart =>
+      | IsFunctionArity | HasMapFields | UpdateRecord | MapGetElements | MapPutAssoc | MapPutExact | GetException | ReRaise | BsCreateBin | NifStart =>
         exact ⟨fun _ _ hp => by simp only [recipe] at hp; (split at hp <;> (try cases fl) <;> cases hp),
                fun _ _ _ _ hf => by simp only [recipe] at hf; (split at hf <;> (try cases fl) <;> cases hf)⟩
       | _ => exact h
@@ -4378,11 +4378,15 @@ theorem src_row_step (runtime : Runtime World) (code : Program) (names : ExtCtx)
     intro u hu'
     rw [BeamcProofs.Ssa.deref_val, huses] at hu'
     exact row_scoped pscope reach hb hk hu u hu'
-  have plain : (∀ d a x, ins ≠ .Prim d .ReRaise a x) ∧ ∀ d a x, ins ≠ .Prim d .GetException a x := by
+  have plain : (∀ d a x, ins ≠ .Prim d .ReRaise a x) ∧
+      (∀ d a x, ins ≠ .Prim d .GetException a x) ∧
+      (∀ d u segs a x, ins ≠ .Prim d (.BsCreateBin u segs) a x) := by
     rcases tn with ⟨h, -⟩ | ⟨h, -⟩ | ⟨-, hfa, -⟩ | ⟨h | ⟨h, -⟩, -⟩
     · exact row_plain rel (by simp [absInstrSym, absKind, h]) (by simp [absInstrSym, absKind, h])
     · exact row_plain rel (by simp [absInstrSym, absKind, h]) (by simp [absInstrSym, absKind, h])
-    · exact ⟨by rintro d a x rfl; simp [funArityPrim] at hfa, by rintro d a x rfl; simp [funArityPrim] at hfa⟩
+    · exact ⟨by rintro d a x rfl; simp [funArityPrim] at hfa,
+        by rintro d a x rfl; simp [funArityPrim] at hfa,
+        by rintro d u segs a x rfl; simp [funArityPrim] at hfa⟩
     · exact row_plain rel (by simp [absInstrSym, absKind, h]) (by simp [absInstrSym, absKind, h])
     · exact row_plain rel (by simp [absInstrSym, absKind, h]) (by simp [absInstrSym, absKind, h])
   have nr : ∀ u ∈ uses.deref.val, ¬ RawId f u := by
@@ -4465,7 +4469,7 @@ theorem src_row_step (runtime : Runtime World) (code : Program) (names : ExtCtx)
         exact this.symm
       · rw [realized_lane R (by omega)]
         exact ((recipe_typed alanes (dsafe ins _ vi t (.inl hrc)) hlen).1 vi t hrc).2
-      · exact rf.dst blk (List.mem_of_getElem? hb) ins (List.mem_of_getElem? hk) plain.2 vi (by rw [recipe_pure_dests hrc]; simp)
+      · exact rf.dst blk (List.mem_of_getElem? hb) ins (List.mem_of_getElem? hk) plain.2.1 vi (by rw [recipe_pure_dests hrc]; simp)
   · -- an unpaired `IsFunctionArity` primitive row
     obtain ⟨dsts, pargs, d, u0, u1, rfl, hd, hpa, hdt, hu0t, hu1t⟩ := hft
     have hIR := intern_spec hin nov (by omega)
@@ -4583,7 +4587,7 @@ theorem src_row_step (runtime : Runtime World) (code : Program) (names : ExtCtx)
             simp only [baseRecipe, hd, hpa] at hr
             split at hr <;> cases hr
           · simp only [laneOf, hget4, opSig]; norm_num; simp [valType, hdt]
-          · exact rf.dst blk (List.mem_of_getElem? hb) _ (List.mem_of_getElem? hk) plain.2 d
+          · exact rf.dst blk (List.mem_of_getElem? hb) _ (List.mem_of_getElem? hk) plain.2.1 d
               (by simp [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations, hd])
   · -- a fallible row, or a raising `Add` / `Sub` on its fast path, not taken
     replace hk' := hk'.imp id (·.1)
@@ -4641,7 +4645,7 @@ theorem src_row_step (runtime : Runtime World) (code : Program) (names : ExtCtx)
           · exfalso; rw [h1] at ilt; omega
         rw [laneOf_prefix (pmid.trans pre2) imid, realized_lane R1 (by have := pmid.length_le; omega)]
         exact (hrc.typed alanes dsafe hlen).2.2
-      · exact rf.dst blk (List.mem_of_getElem? hb) ins (List.mem_of_getElem? hk) plain.2 vi (by rw [dests]; simp)
+      · exact rf.dst blk (List.mem_of_getElem? hb) ins (List.mem_of_getElem? hk) plain.2.1 vi (by rw [dests]; simp)
 
 
 open BeamcProofs.Opt.Extracted.SinkLayout (UniqueDefs) in
@@ -4742,7 +4746,7 @@ theorem join_row_step (runtime : Runtime World) (code : Program) (names : ExtCtx
         exact this.symm
       · rw [realized_lane R (by omega)]
         exact ((recipe_typed alanes (dsafe ins _ vi t' (.inl hrc)) hlen).1 vi t' hrc).2
-      · exact rf.dst blk (List.mem_of_getElem? hb) ins (List.mem_of_getElem? hk) plain.2 vi (by rw [recipe_pure_dests hrc]; simp)
+      · exact rf.dst blk (List.mem_of_getElem? hb) ins (List.mem_of_getElem? hk) plain.2.1 vi (by rw [recipe_pure_dests hrc]; simp)
 
 /-- `syms` only grows the arena. -/
 theorem syms_loop_prefix {f : ssa.SsaFunction} {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {vs : Slice ssa.ValId}
@@ -5142,11 +5146,12 @@ theorem sym_nokey {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.
       | true =>
         exfalso
         rcases (prim_defs_ok_spec hb).2 with ⟨rfl, hl⟩ | ⟨rfl, hl⟩ | ⟨⟨_, _, _, rfl⟩, hl⟩ | ⟨rfl, hge, hl⟩ |
-            ⟨rfl, hl⟩ | ⟨rfl, hl⟩ | ⟨rfl, hl⟩ | ⟨rfl, hl⟩ | ⟨rfl, hl⟩
+            ⟨rfl, hl⟩ | ⟨rfl, hl⟩ | ⟨rfl, hl⟩ | ⟨rfl, hl⟩ | ⟨⟨_, _, rfl⟩, hl⟩ | ⟨rfl, hl⟩
         · rw [BeamcProofs.Ssa.deref_val] at hl; exact ne dsts.val (by simp [recipe, hl])
         · rw [BeamcProofs.Ssa.deref_val] at hl; exact ne dsts.val (by simp [recipe, hl])
         · rw [BeamcProofs.Ssa.deref_val] at hl; exact ne dsts.val (by simp [recipe, hl])
         · rw [BeamcProofs.Ssa.deref_val] at hge hl; exact ne dsts.val (by simp [recipe, hge, hl])
+        · rw [BeamcProofs.Ssa.deref_val] at hl; exact ne dsts.val (by simp [recipe, hl])
         · rw [BeamcProofs.Ssa.deref_val] at hl; exact ne dsts.val (by simp [recipe, hl])
         · rw [BeamcProofs.Ssa.deref_val] at hl; exact ne dsts.val (by simp [recipe, hl])
         · rw [BeamcProofs.Ssa.deref_val] at hl; exact ne dsts.val (by simp [recipe, hl])

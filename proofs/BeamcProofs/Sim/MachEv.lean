@@ -237,6 +237,9 @@ structure Prog where
   /-- The `(size, indices)` payload of an `UpdateRecord` descriptor (`CallRt Prim`'s argument 1),
   as beamrt reads it (`prim.rs` `update_record`: `[10, size, inplace, count, idx...]`). -/
   primUpdateRecordOf : Nat → Option (Nat × List Nat) := fun _ => none
+  /-- The decoded `BinSegment` list of a `BsCreateBin` descriptor (`CallRt Prim`'s argument 1),
+  as beamrt reads it (`prim.rs` `bs_create`). -/
+  primBsCreateBinOf : Nat → Option (List Spec.BinSegment) := fun _ => none
   /-- The dense jump tables of each function (MACHEV-JUMP-TABLE): `denseTables f d = some ts` when
   function `f` has a `Dense` `JumpTable` (`mach.rs` `SwitchTableKind::Dense`) whose dispatch label
   is `d`, with target labels `ts` (index `i` in `s0` jumps to `ts[i]`). `BSearch` / `Value` tables
@@ -792,6 +795,103 @@ def primMapPutExact : Nat := 13
 def primGetException : Nat := 18
 def primReRaise : Nat := 22
 def primNifStart : Nat := 49
+
+def primBsCreateBin : Nat := 48
+
+/-- Operand count a `BsCreateBin` segment list consumes from `x_regs` (`0` for `.string`, `2` otherwise). -/
+def bsCreateBinArity : List Spec.BinSegment → Nat
+  | [] => 0
+  | .string _ :: segs => bsCreateBinArity segs
+  | _ :: segs => 2 + bsCreateBinArity segs
+
+/-- `x_regs[off..]` represent the `args` passed to `BinSegment.build`: string segments consume
+0 slots, UTF-8/16/32 segments consume 2 slots and ignore the trailing dummy size slot, and
+integer/bits/float segments consume 2 represented slots. -/
+def bsCreateBinXArgs (arch : Arch) (abi : Abi) (prog : Prog) (s : State W) :
+    List Spec.BinSegment → Nat → List FullVal → Prop
+  | [], _, [] => True
+  | .string _ :: segs, off, args => bsCreateBinXArgs arch abi prog s segs off args
+  | .utf8 :: segs, off, v :: args
+  | .utf16 _ :: segs, off, v :: args
+  | .utf32 _ :: segs, off, v :: args =>
+    FullRepr (heapView arch prog s) (ctxWord abi s (.xReg off)) v ∧
+    bsCreateBinXArgs arch abi prog s segs (off + 2) args
+  | .integer _ _ :: segs, off, v :: sz :: args
+  | .bits _ :: segs, off, v :: sz :: args
+  | .float _ _ :: segs, off, v :: sz :: args =>
+    FullRepr (heapView arch prog s) (ctxWord abi s (.xReg off)) v ∧
+    FullRepr (heapView arch prog s) (ctxWord abi s (.xReg (off + 1))) sz ∧
+    bsCreateBinXArgs arch abi prog s segs (off + 2) args
+  | _, _, _ => False
+
+theorem bsCreateBinXArgs_eq {arch : Arch} {abi : Abi} {prog : Prog} {s : State W}
+    (functional : ∀ {w v1 v2}, FullRepr (heapView arch prog s) w v1 →
+      FullRepr (heapView arch prog s) w v2 → v1 = v2) :
+    ∀ {segs : List Spec.BinSegment} {off : Nat} {a1 a2 : List FullVal},
+      bsCreateBinXArgs arch abi prog s segs off a1 →
+      bsCreateBinXArgs arch abi prog s segs off a2 → a1 = a2 := by
+  intro segs
+  induction segs with
+  | nil =>
+    intro off a1 a2 h1 h2
+    cases a1 <;> cases a2 <;> simp [bsCreateBinXArgs] at h1 h2 ⊢
+  | cons seg tl ih =>
+    intro off a1 a2 h1 h2
+    cases seg with
+    | string _ => exact ih h1 h2
+    | utf8 | utf16 _ | utf32 _ =>
+      cases a1 with
+      | nil => simp [bsCreateBinXArgs] at h1
+      | cons v1 t1 =>
+        cases a2 with
+        | nil => simp [bsCreateBinXArgs] at h2
+        | cons v2 t2 =>
+          simp only [bsCreateBinXArgs] at h1 h2
+          rw [functional h1.1 h2.1, ih h1.2 h2.2]
+    | integer _ _ | bits _ | float _ _ =>
+      cases a1 with
+      | nil => simp [bsCreateBinXArgs] at h1
+      | cons v1 r1 =>
+        cases r1 with
+        | nil => simp [bsCreateBinXArgs] at h1
+        | cons s1 t1 =>
+          cases a2 with
+          | nil => simp [bsCreateBinXArgs] at h2
+          | cons v2 r2 =>
+            cases r2 with
+            | nil => simp [bsCreateBinXArgs] at h2
+            | cons s2 t2 =>
+              simp only [bsCreateBinXArgs] at h1 h2
+              rw [functional h1.1 h2.1, functional h1.2.1 h2.2.1, ih h1.2.2 h2.2.2]
+
+theorem bsCreateBinXArgs_setPc {arch : Arch} {abi : Abi} {prog : Prog} {s : State W} {pc : Nat} :
+    ∀ {segs : List Spec.BinSegment} {off : Nat} {args : List FullVal},
+      bsCreateBinXArgs arch abi prog { s with m := { s.m with pc := pc } } segs off args ↔
+      bsCreateBinXArgs arch abi prog s segs off args := by
+  intro segs
+  induction segs with
+  | nil => intro off args; cases args <;> exact Iff.rfl
+  | cons seg tl ih =>
+    intro off args
+    cases seg with
+    | string _ => exact ih
+    | utf8 | utf16 _ | utf32 _ =>
+      cases args with
+      | nil => exact Iff.rfl
+      | cons _ rest => exact and_congr Iff.rfl ih
+    | integer _ _ | bits _ | float _ _ =>
+      cases args with
+      | nil => exact Iff.rfl
+      | cons _ r =>
+        cases r with
+        | nil => exact Iff.rfl
+        | cons _ rest => exact and_congr Iff.rfl (and_congr Iff.rfl ih)
+
+theorem bsCreateBinXArgs_adv {arch : Arch} {abi : Abi} {prog : Prog} {s : State W}
+    {segs : List Spec.BinSegment} {off : Nat} {args : List FullVal} :
+    bsCreateBinXArgs arch abi prog { s with m := s.m.adv } segs off args ↔
+    bsCreateBinXArgs arch abi prog s segs off args :=
+  bsCreateBinXArgs_setPc
 
 /-- `beamc_core::abi_names::PRIM_BRANCH_ONLY`: bit 32 of `CallRt Prim`'s count argument marks a
 branch-only `MapGetElements` (returns 0 without raising on a missing map or key). -/
@@ -1737,7 +1837,20 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
            | .atom m, .atom f, .int n =>
              0 ≤ n → n ≤ 255 → runtime.nifLoaded s.proc.world m f n.toNat = false
            | _, _, _ => True) ∧
-          s'.m.regs arch.retReg = 0))
+          s'.m.regs arch.retReg = 0) ∨
+      (prog.primOf (arch.arg s.m 1).toNat = some primBsCreateBin ∧
+        let n := (arch.arg s.m 2).toNat
+        n ≤ abi.xMax ∧
+        ∃ segs args, prog.primBsCreateBinOf (arch.arg s.m 1).toNat = some segs ∧
+          n = bsCreateBinArity segs ∧
+          bsCreateBinXArgs arch abi prog s segs 0 args ∧
+          match BinSegment.build runtime.allAtom segs args with
+          | some bits =>
+            s'.m.regs arch.retReg = 1 ∧
+            FullRepr (heapView arch prog s') (ctxWord abi s' (.xReg 0)) (.bitstring ⟨bits⟩)
+          | none =>
+            s'.m.regs arch.retReg = 0 ∧
+            ExcOf arch abi prog s' (bsCreateBinFailure segs args)))
   | .bsStartMatch, s, tr, w₁, s' =>
     tr = [] ∧ w₁ = s.proc.world ∧
     (arch.arg s.m 1).toNat % 8 = 0 ∧ (s.m.regs arch.spReg).toNat ≤ (arch.arg s.m 1).toNat ∧
@@ -1878,7 +1991,13 @@ def RowSem.pre (arch : Arch) (abi : Abi) (prog : Prog) : RowSem → State W → 
       (prog.primOf (arch.arg s.m 1).toNat = some primNifStart ∧ arch.arg s.m 2 = 3 ∧
         ∃ mv fv av, FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 0)) mv ∧
           FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 1)) fv ∧
-          FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 2)) av)
+          FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 2)) av) ∨
+      (prog.primOf (arch.arg s.m 1).toNat = some primBsCreateBin ∧
+        let n := (arch.arg s.m 2).toNat
+        n ≤ abi.xMax ∧
+        ∃ segs args, prog.primBsCreateBinOf (arch.arg s.m 1).toNat = some segs ∧
+          n = bsCreateBinArity segs ∧
+          bsCreateBinXArgs arch abi prog s segs 0 args)
   | .bsStartMatch, s =>
     (arch.arg s.m 1).toNat % 8 = 0 ∧ (s.m.regs arch.spReg).toNat ≤ (arch.arg s.m 1).toNat ∧
     (arch.arg s.m 1).toNat + 32 +
@@ -2026,7 +2145,7 @@ theorem RowSem.pre_of_holds {arch : Arch} {abi : Abi} {prog : Prog} {runtime : R
     obtain ⟨dest, msg, -, h1, h2, -⟩ := h
     exact ⟨dest, msg, h1, h2⟩
   | prim =>
-    obtain ⟨-, -, h1 | h2 | hifa | h3 | h4 | h5 | h6 | h7 | hns⟩ := h
+    obtain ⟨-, -, h1 | h2 | hifa | h3 | h4 | h5 | h6 | h7 | hns | h8⟩ := h
     · obtain ⟨hp, hn, e, he, ht, -⟩ := h1
       exact .inl ⟨hp, hn, e, he, ht⟩
     · obtain ⟨hp, hn, cls, reason, hr, hf, -⟩ := h2
@@ -2044,7 +2163,9 @@ theorem RowSem.pre_of_holds {arch : Arch} {abi : Abi} {prog : Prog} {runtime : R
     · obtain ⟨hp, sz, idxs, hpay, hbd, hn, t, vals, hlen, ht, hvals, -⟩ := h7
       exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨hp, sz, idxs, hpay, hbd, hn, t, vals, hlen, ht, hvals⟩)))))))
     · obtain ⟨hp, hn, mv, fv, av, h1, h2, h3, -⟩ := hns
-      exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨hp, hn, mv, fv, av, h1, h2, h3⟩)))))))
+      exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨hp, hn, mv, fv, av, h1, h2, h3⟩))))))))
+    · obtain ⟨hp, hle, segs, args, hpay, har, hargs, -⟩ := h8
+      exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨hp, hle, segs, args, hpay, har, hargs⟩))))))))
   | bsStartMatch =>
     obtain ⟨-, -, ha, hs, hub, hv⟩ := h; exact ⟨ha, hs, hub, hv⟩
   | bsMatch =>

@@ -140,7 +140,9 @@ theorem reach_past_labels {s0 : MachEv.State World} {ops : List beamc_core.mach.
 /-- `RowSem.pre` reads no pc (`RowSem.pre_adv`, for any pc). -/
 theorem pre_pc (sem : RowSem) (s : MachEv.State World) (pc : Nat) :
     sem.pre arch abi prog { s with m := { s.m with pc := pc } } ↔ sem.pre arch abi prog s := by
-  cases sem <;> (try cases ‹MfaSrc›) <;> exact Iff.rfl
+  cases sem <;> (try cases ‹MfaSrc›) <;> try exact Iff.rfl
+  simp only [RowSem.pre, MachEv.bsCreateBinXArgs_setPc]
+  exact Iff.rfl
 
 /-- **The stack bounds never move along a run.** -/
 theorem stack_bounds {a t : MachEv.State World} {k : Nat} {tr : Trace}

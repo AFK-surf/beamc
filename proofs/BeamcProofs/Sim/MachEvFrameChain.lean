@@ -145,7 +145,9 @@ theorem ChainHere.label {arch : Arch} {prog : Prog} {tbl : AbiTable W}
 /-- `RowSem.pre` reads no pc: it is the same after the pc moves on. -/
 theorem RowSem.pre_adv {arch : Arch} {abi : Abi} {prog : Prog} (sem : RowSem) (ms : State W) :
     sem.pre arch abi prog { ms with m := ms.m.adv } ↔ sem.pre arch abi prog ms := by
-  cases sem <;> (try cases ‹MfaSrc›) <;> exact Iff.rfl
+  cases sem <;> (try cases ‹MfaSrc›) <;> try exact Iff.rfl
+  simp only [RowSem.pre, bsCreateBinXArgs_adv]
+  exact Iff.rfl
 
 /-- `PreHere` survives a `Label` (the op ahead and every word `RowSem.pre` reads are the same). -/
 theorem PreHere.label {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W} {ms : State W}

@@ -293,6 +293,9 @@ structure Image where
   /-- The `(size, indices)` payloads of `UpdateRecord` rows of `beamc_prim_table`, in row order (`IMAGE-DATA`,
   `programPrimPayloads`). -/
   primPayloads : List (Option (Nat × List Nat)) := []
+  /-- The decoded `BinSegment` lists of `BsCreateBin` rows of `beamc_prim_table`, in row order (`IMAGE-DATA`,
+  `programPrimBsPayloads`). -/
+  primBsPayloads : List (Option (List BeamcProofs.Spec.BinSegment)) := []
   /-- The text offset of `beamc_xret` (`SYM_XRET`), the return trampoline of the boot frame and of
   x-entry calls; `none` if the object defines no such symbol. -/
   xret : Option Nat := none
@@ -539,6 +542,71 @@ noncomputable def programPrimPayloads (out : BeamcCore.Verify.encode.CompiledPro
     primPayloadsOf ((out.rodata.val.drop h.choose.1.val).take (h.choose.2.val - h.choose.1.val))
   else []
 
+/-- Decode one encoded `BsSegment` (`kind, unit, flags, bytes`) into `Spec.BinSegment`. -/
+def bsSegmentOfCode (kind unit flags : Nat) (bytes : List UInt8) : Option BeamcProofs.Spec.BinSegment :=
+  let endian : BeamcProofs.Spec.Endian :=
+    if flags.testBit 1 || flags.testBit 4 then .little else .big
+  match kind with
+  | 0 => some (.integer (.fromOperand unit) endian)
+  | 1 => some (.float (.fromOperand unit) endian)
+  | 2 => some (.bits (if flags.testBit 8 then .wholeFromOperand unit else .fromOperand unit))
+  | 3 => some .utf8
+  | 4 => some (.utf16 endian)
+  | 5 => some (.utf32 endian)
+  | 6 =>
+    if bytes.length < 2 ^ 32 ∧ (bytes.length * 8) % max 1 unit = 0 then
+      some (.string bytes)
+    else none
+  | 7 => some (.bits (.wholeFromOperand unit))
+  | 8 => some (.bits (.wholeFromOperand unit))
+  | _ => none
+
+/-- Decode `n` encoded `BsSegment` records starting at byte offset `p` within `t` (bounded by `stop`). -/
+def decodeBsSegments (t : List Std.U8) (p stop : Nat) : Nat → Option (List BeamcProofs.Spec.BinSegment)
+  | 0 => some []
+  | n + 1 =>
+    if p + 16 ≤ stop then
+      let kind := rdv t p
+      let unit := rdv t (p + 4)
+      let flags := rdv t (p + 8)
+      let blen := rdv t (p + 12)
+      let pad := (4 - blen % 4) % 4
+      let next := p + 16 + blen + pad
+      if next ≤ stop then
+        let bytes := ((t.drop (p + 16)).take blen).map fun b => UInt8.ofNat b.val
+        match bsSegmentOfCode kind unit flags bytes, decodeBsSegments t next stop n with
+        | some seg, some rest => some (seg :: rest)
+        | _, _ => none
+      else none
+    else none
+
+/-- The `BsCreateBin` payload at row `r` of a `beamc_prim_table` (`None` for any other opcode). -/
+def primBsPayloadAt (t : List Std.U8) (r : Nat) : Option (List BeamcProofs.Spec.BinSegment) :=
+  let e := 8 + 16 * r
+  if rdv t e == 48 then
+    let off := rdv t (e + 4)
+    let len := rdv t (e + 8)
+    let p := 8 + 16 * rdv t 0 + off
+    if 8 ≤ len then
+      let n := rdv t (p + 4)
+      decodeBsSegments t (p + 8) (p + len) n
+    else none
+  else none
+
+/-- The `BsCreateBin` payloads of the rows of a `beamc_prim_table`, in row order. -/
+def primBsPayloadsOf (t : List Std.U8) : List (Option (List BeamcProofs.Spec.BinSegment)) :=
+  (List.range (rdv t 0)).map fun r => primBsPayloadAt t r
+
+/-- **The `BsCreateBin` payloads of a compiled program's `.rodata`** (`Image.primBsPayloads`), read at the
+`beamc_prim_table` symbol. -/
+noncomputable def programPrimBsPayloads (out : BeamcCore.Verify.encode.CompiledProgram) :
+    List (Option (List BeamcProofs.Spec.BinSegment)) :=
+  open Classical in
+  if h : ∃ ab : Std.Usize × Std.Usize,
+      BeamcCore.Verify.encode.verify.meta.table out beamc_core.abi.SYM_PRIM_TABLE = ok (.Ok ab) then
+    primBsPayloadsOf ((out.rodata.val.drop h.choose.1.val).take (h.choose.2.val - h.choose.1.val))
+  else []
+
 /-- **The certified run's image**: the validated `CompiledProgram` (`finish_checked`'s output)
 read as an `Image`. -/
 noncomputable def Image.ofProgram (out : BeamcCore.Verify.encode.CompiledProgram) : Image :=
@@ -547,6 +615,7 @@ noncomputable def Image.ofProgram (out : BeamcCore.Verify.encode.CompiledProgram
     localFuns := (localFunIndexedRows out).getD []
     prims := programPrims out
     primPayloads := programPrimPayloads out
+    primBsPayloads := programPrimBsPayloads out
     litProg := some out }
 
 /-- **The FunT index of function `g`'s closures in the object** (FUNINDEX-OF-IMAGE): the
@@ -566,6 +635,10 @@ def Image.primOf (obj : Image) (w : Nat) : Option Nat := obj.prims[w]?
 /-- **The `UpdateRecord` payload of a descriptor word in the object**. -/
 def Image.primUpdateRecordOf (obj : Image) (w : Nat) : Option (Nat × List Nat) :=
   (obj.primPayloads[w]?).join
+
+/-- **The `BsCreateBin` payload of a descriptor word in the object**. -/
+def Image.primBsCreateBinOf (obj : Image) (w : Nat) : Option (List BeamcProofs.Spec.BinSegment) :=
+  (obj.primBsPayloads[w]?).join
 
 /-- **The object's lambda table** (`LoadsImage.lambdas`): the x-entry of the lambda of module atom `m`
 and FunT index `index` with `arity` arguments and `n` captures, `none` when the object has no such

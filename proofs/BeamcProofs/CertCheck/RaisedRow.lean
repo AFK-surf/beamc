@@ -357,8 +357,9 @@ theorem raised_call_exc (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa
             have hop : op = .IsFunctionArity ∨ op = .HasMapFields ∨
                 (∃ sz idxs ip, op = .UpdateRecord sz idxs ip) ∨ op = .MapGetElements ∨
                 op = .MapPutAssoc ∨ op = .MapPutExact ∨ op = .GetException ∨ op = .ReRaise ∨
+                (∃ u segs, op = .BsCreateBin u segs) ∨
                 op = .NifStart := by
-              rcases hpro.2.2 with ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩
+              rcases hpro.2.2 with ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩
               · exact .inl (hadm.1 hc)
               · exact .inr (.inl (hadm.2.1 hc))
               · exact .inr (.inr (.inl (hadm.2.2.1 hc)))
@@ -367,7 +368,8 @@ theorem raised_call_exc (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa
               · exact .inr (.inr (.inr (.inr (.inr (.inl (hadm.2.2.2.2.2.1 hc))))))
               · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl (hadm.2.2.2.2.2.2.1 hc)))))))
               · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl (hadm.2.2.2.2.2.2.2.1 hc))))))))
-              · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (hadm.2.2.2.2.2.2.2.2 hc))))))))
+              · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl (hadm.2.2.2.2.2.2.2.2.1 hc)))))))))
+              · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (hadm.2.2.2.2.2.2.2.2.2 hc)))))))))
             have g : Fr ar2 z'.1 := (BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ hp).trans
               (BeamcProofs.RouteB.Checker.SrcFrame.gt_prim_bo_row _ hbo)
             obtain ⟨-, bd, -⟩ := arOK_down (g.trans (raised_fr (rtg_to_last h1 chE last) last nb h2 hstep)) finE
@@ -399,11 +401,12 @@ theorem raised_call_exc (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa
           | false => simp [hrb] at hb1
           | true => rfl
         have h11 : code = 11#u32 := by
-          rcases hpro.2.2 with ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨h, _, _⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩
+          rcases hpro.2.2 with ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨h, _, _⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩
           · exact absurd (hf.symm.trans hbo) (by decide)
           · exact absurd (hf.symm.trans hbo) (by decide)
           · exact absurd (hf.symm.trans hbo) (by decide)
           · exact h
+          · exact absurd (hf.symm.trans hbo) (by decide)
           · exact absurd (hf.symm.trans hbo) (by decide)
           · exact absurd (hf.symm.trans hbo) (by decide)
           · exact absurd (hf.symm.trans hbo) (by decide)

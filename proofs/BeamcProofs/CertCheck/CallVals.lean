@@ -479,6 +479,54 @@ theorem words_of_runs {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env} {ps : certch
   rw [hy, hx] at ri
   exact ⟨h2, y, ri, r⟩
 
+/-- Single-index variant of `words_of_runs`: requires only that operand `j` reads `some v` (without requiring
+unrelated operands in `us` to be defined in `regs`). -/
+theorem words_of_runs_at {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env} {ps : certcheck_mach.path_check.P}
+    {us : List BeamcCore.Opt.ssa.ValId} {args : List U32} {ep : U32} {ar a : BeamcCore.Opt.ssa_sym.sym.Arena}
+    (runs : ∀ j < us.length, ArgRun f ps us args ep ar a j) (nov : a.overflow = false)
+    (bd : (absArena a).length < BeamcProofs.SsaSym.NONE) {entry : List BeamcCore.Opt.ssa.ValId} {regs : RegFile}
+    {pos : Nat × Nat} (env : EnvDenote (absArena ar) V f entry ps regs pos) (dom : ∀ u ∈ us, DefDominates f u pos)
+    (rf : BeamcProofs.SsaSym.Ext.RawFlow f) (envT : EnvTyped f V) (tyA : TypedOps f (absArena a))
+    (ty : ∀ u ∈ us, TyIs f u .Term) {Ew : WEnv} {ρ : Nat → BitVec 64}
+    (snd : ∀ alv ls, certcheck_mach.path_check.alive_at ps ep = ok alv →
+      certcheck_mach.path_check.lits_at ps ep = ok ls →
+      WexpandSound V Ew ρ a ls (alloc.vec.Vec.deref alv) ep ∧ ∀ u ∈ (alloc.vec.Vec.deref alv).val, Ew.live u.val)
+    {hv : BeamcProofs.Sim.HeapView} (le : Ew.view.Le hv) (ms : MovedIsSound V ρ a ps ep hv)
+    {j : Nat} {u : BeamcCore.Opt.ssa.ValId} {v : FullVal}
+    (hu : us[j]? = some u) (hx : Operand.read regs (operand entry u) = some v) :
+    ∃ (h2 : j < args.length) (y : FullVal),
+      BeamcProofs.SsaSym.Ext.RegIs V (BeamcProofs.SsaSym.Ext.RawId f u) (some y) (some v) ∧
+        FullRepr hv (ρ args[j].val) y := by
+  obtain ⟨hj, rfl⟩ := List.getElem?_eq_some_iff.mp hu
+  have hd := dom _ (List.getElem_mem hj)
+  obtain ⟨_, h2, a0, a1, w0, w1, f0, run, f1⟩ := id (runs j hj)
+  obtain ⟨nov0, pre0⟩ := fr_down ((gt_arg_ok _ run).trans f1) nov bd
+  have bd0 : (absArena a0).length < BeamcProofs.SsaSym.NONE := Nat.lt_of_le_of_lt pre0.length_le bd
+  have env0 := envDenote_prefix env (fr_down f0 nov0 bd0).2
+  obtain ⟨n, ri, hw⟩ := arg_ok_regis run f1 nov bd env0 hd rf
+  obtain ⟨y, hy⟩ := ri.some hx
+  have r := hw snd le ms y hy
+  have hv : valLane y = .Term := by
+    by_cases hn : BeamcProofs.SsaSym.Ext.RawId f us[j]
+    · obtain ⟨_, _, e, -⟩ := ri.2 hn
+      cases Option.some.inj (hy.symm.trans e)
+      rfl
+    · have e : y = v := Option.some.inj (hy.symm.trans ((ri.1 hn).trans hx))
+      obtain ⟨i, den, lane⟩ := SameArgs.argRun_node (runs j hj) nov bd env (BeamcProofs.SsaSym.Ext.dstSafe f) hj hd
+        rf hn
+      have hty : valType f us[j] = some .Term := ty _ (List.getElem_mem hj)
+      rw [hty] at lane
+      cases hln : laneOf f (absArena a) i with
+      | none => rw [hln] at lane; simp at lane
+      | some t =>
+        rw [hln] at lane
+        obtain rfl : t = .Term := valTypeCode_inj (by simpa using lane)
+        rw [e]
+        exact (BeamcProofs.SsaSym.denote_laneValue envT tyA i _ _ hln (den.trans hx)).1
+  rw [hv] at r
+  rw [hy, show regs (slot entry us[j]) = some v from hx] at ri
+  exact ⟨h2, y, ri, r⟩
+
 /-! ## At the call -/
 
 variable {World : Type} {X : CutCtx World} {c : Nat} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64}

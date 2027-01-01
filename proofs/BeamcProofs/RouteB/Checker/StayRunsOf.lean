@@ -1092,7 +1092,9 @@ private theorem recipe_pure_info
     (hk : isym.kind = BeamcCore.Opt.ssa_sym.ssa.Kind.Pure) :
     (∃ dst node, isym.defs.val = [(dst, node)]) ∧
     BeamcProofs.SsaSym.Ext.NoCaughtEdge f base ins ∧
-    ((∀ d a x, ins ≠ .Prim d .ReRaise a x) ∧ ∀ d a x, ins ≠ .Prim d .GetException a x) := by
+    ((∀ d a x, ins ≠ .Prim d .ReRaise a x) ∧
+      (∀ d a x, ins ≠ .Prim d .GetException a x) ∧
+      ∀ d u segs a x, ins ≠ .Prim d (.BsCreateBin u segs) a x) := by
   have RR := rel.2.resolve_left (by simp [BeamcProofs.SsaSym.Ext.absInstrSym,
     BeamcProofs.SsaSym.Ext.absKind, hk])
   cases hrc : BeamcProofs.SsaSym.Ext.recipe f ins syms <;> rw [hrc] at RR <;>
@@ -1137,11 +1139,14 @@ private theorem recipe_pure_info
               BeamcProofs.SsaSym.Ext.baseRecipe] at hrc
             all_goals (try (split at hrc <;> simp at hrc))
           | _ => simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.rawFailure]
-        · constructor
+        · refine ⟨?_, ?_, ?_⟩
           · intro _ _ _ heq; subst heq
             simp [BeamcProofs.SsaSym.Ext.recipe] at hrc
             split at hrc <;> simp at hrc
           · intro _ _ _ heq; subst heq
+            simp [BeamcProofs.SsaSym.Ext.recipe] at hrc
+            split at hrc <;> simp at hrc
+          · intro _ _ _ _ _ heq; subst heq
             simp [BeamcProofs.SsaSym.Ext.recipe] at hrc
             split at hrc <;> simp at hrc
   all_goals

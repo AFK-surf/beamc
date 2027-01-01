@@ -1172,6 +1172,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from nc_rows import NC_EXTRA  # noqa: E402
 from termfp import KINDS  # noqa: E402
 import bsmatch  # noqa: E402  (C38)
+import bscreate  # noqa: E402  (C40)
 import excprim  # noqa: E402  (C37)
 import mapprim  # noqa: E402  (C39)
 
@@ -2526,6 +2527,8 @@ def main():
                     bsmatch.check_prim(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
                 elif "map_prim" in e["pre"]:
                     mapprim.check(e, atoms, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
+                elif "bs_create" in e["pre"]:
+                    bscreate.check(e, atoms, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
                 else:
                     excprim.check(e, atoms, fr_allows if fr is not None else None, prim_marks, stats,
                                   lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
@@ -2857,6 +2860,11 @@ def main():
         print("- C39 rt.Prim (Map 8/11/12/13): %s; failures %d" % (
               ", ".join("%s %d" % (k, stats[("rt.Prim", k)]) for k in c39ks),
               sum(len(v) for k, v in fails.items() if k[1].startswith("C39"))))
+    c40ks = sorted(k for (cc, k) in stats if cc == "rt.Prim" and k.startswith("c40"))
+    if c40ks:
+        print("- C40 rt.Prim (BsCreateBin 48): %s; failures %d" % (
+              ", ".join("%s %d" % (k, stats[("rt.Prim", k)]) for k in c40ks),
+              sum(len(v) for k, v in fails.items() if k[1].startswith("C40"))))
     b1 = lambda k: stats[("rt.RecvWait", k)]
     print("- B1 RecvWait (RT-BLOCKING-THUNK): calls returned %d (checked %d, undecided %d), polls %d, polls whose fetches were counted %d (undecided %d), blocked calls %d, blocked polls %d, CSR roots relocated during the wait %d, ended in the call %d, failures %d" %
           (b1("events") - noret["rt.RecvWait"], b1("b1-checked"), b1("b1-undecided"), b1("b1-polls"), b1("b1-fetch-polls"), b1("b1-fetch-undecided"), b1("b1-blocked-calls"), b1("b1-blocked-polls"), b1("b1-csr-relocated"),

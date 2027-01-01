@@ -39119,6 +39119,97 @@ def certcheck_mach.idxs_below
   (idxs : Slice Std.U32) (size : Std.U32) : Result Bool := do
   certcheck_mach.idxs_below_loop idxs size 0#usize
 
+/-- [beamc_core::certcheck_mach::bs_create_bin_args_ok]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.bs_create_bin_args_ok_loop.body
+  (segments : Slice BeamcCore.Opt.ssa.BsSegment) (rem : Std.Usize) (i : Std.Usize) :
+  Result (ControlFlow (Std.Usize × Std.Usize) Bool)
+  := do
+  let i1 := Slice.len segments
+  if i < i1
+  then
+    let bs ← Slice.index_usize segments i
+    match bs.kind with
+    | BeamcCore.Opt.ssa.BsKind.Integer =>
+      if rem < 2#usize
+      then ok (done false)
+      else
+        let rem1 ← rem - 2#usize
+        let i2 ← i + 1#usize
+        ok (cont (rem1, i2))
+    | BeamcCore.Opt.ssa.BsKind.Float =>
+      if rem < 2#usize
+      then ok (done false)
+      else
+        let rem1 ← rem - 2#usize
+        let i2 ← i + 1#usize
+        ok (cont (rem1, i2))
+    | BeamcCore.Opt.ssa.BsKind.Binary =>
+      if rem < 2#usize
+      then ok (done false)
+      else
+        let rem1 ← rem - 2#usize
+        let i2 ← i + 1#usize
+        ok (cont (rem1, i2))
+    | BeamcCore.Opt.ssa.BsKind.Utf8 =>
+      if rem < 2#usize
+      then ok (done false)
+      else
+        let rem1 ← rem - 2#usize
+        let i2 ← i + 1#usize
+        ok (cont (rem1, i2))
+    | BeamcCore.Opt.ssa.BsKind.Utf16 =>
+      if rem < 2#usize
+      then ok (done false)
+      else
+        let rem1 ← rem - 2#usize
+        let i2 ← i + 1#usize
+        ok (cont (rem1, i2))
+    | BeamcCore.Opt.ssa.BsKind.Utf32 =>
+      if rem < 2#usize
+      then ok (done false)
+      else
+        let rem1 ← rem - 2#usize
+        let i2 ← i + 1#usize
+        ok (cont (rem1, i2))
+    | BeamcCore.Opt.ssa.BsKind.String => let i2 ← i + 1#usize
+                                         ok (cont (rem, i2))
+    | BeamcCore.Opt.ssa.BsKind.Append =>
+      if rem < 2#usize
+      then ok (done false)
+      else
+        let rem1 ← rem - 2#usize
+        let i2 ← i + 1#usize
+        ok (cont (rem1, i2))
+    | BeamcCore.Opt.ssa.BsKind.PrivateAppend =>
+      if rem < 2#usize
+      then ok (done false)
+      else
+        let rem1 ← rem - 2#usize
+        let i2 ← i + 1#usize
+        ok (cont (rem1, i2))
+  else ok (done (rem = 0#usize))
+
+/-- [beamc_core::certcheck_mach::bs_create_bin_args_ok]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.bs_create_bin_args_ok_loop
+  (segments : Slice BeamcCore.Opt.ssa.BsSegment) (rem : Std.Usize) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (rem1, i1) => certcheck_mach.bs_create_bin_args_ok_loop.body segments
+      rem1 i1)
+    (rem, i)
+
+/-- [beamc_core::certcheck_mach::bs_create_bin_args_ok]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[reducible]
+def certcheck_mach.bs_create_bin_args_ok
+  (segments : Slice BeamcCore.Opt.ssa.BsSegment) (rem : Std.Usize) : Result Bool := do
+  certcheck_mach.bs_create_bin_args_ok_loop segments rem 0#usize
+
 /-- [beamc_core::certcheck_mach::raw_instr_ok]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs', lines 1346:0-1372:1 -/
 def certcheck_mach.raw_instr_ok
@@ -39488,10 +39579,20 @@ def certcheck_mach.raw_instr_ok
       let us ← ssa.verify.instr_uses ins (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId)
       let s := alloc.vec.Vec.deref us
       certcheck_mach.none_raw s 0#usize raw
-    | BeamcCore.Opt.ssa.PrimOp.BsCreateBin _ _ =>
-      let us ← ssa.verify.instr_uses ins (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId)
-      let s := alloc.vec.Vec.deref us
-      certcheck_mach.none_raw s 0#usize raw
+    | BeamcCore.Opt.ssa.PrimOp.BsCreateBin _ segments =>
+      let s := alloc.vec.Vec.deref segments
+      let i := alloc.vec.Vec.len args
+      let b ← certcheck_mach.bs_create_bin_args_ok s i
+      if b
+      then
+        let s1 := alloc.vec.Vec.deref args
+        let b1 ← certcheck_mach.all_terms f s1
+        if b1
+        then
+          let s2 := alloc.vec.Vec.deref args
+          certcheck_mach.none_raw s2 0#usize raw
+        else ok false
+      else ok false
     | BeamcCore.Opt.ssa.PrimOp.NifStart =>
       let us ← ssa.verify.instr_uses ins (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId)
       let s := alloc.vec.Vec.deref us
@@ -46843,8 +46944,8 @@ def certcheck_mach.finish_barrier
     Visibility: public -/
 @[global_simps, irreducible]
 def mach_verify.linear.table.ADMITTED_PRIMS
-  : Array mach_verify.linear.table.AdmittedPrim 9#usize :=
-  Array.make 9#usize [
+  : Array mach_verify.linear.table.AdmittedPrim 10#usize :=
+  Array.make 10#usize [
     {
       code := 2#u32,
       result := mach_verify.linear.table.PrimResult.Query,
@@ -46898,6 +46999,13 @@ def mach_verify.linear.table.ADMITTED_PRIMS
       code := 22#u32,
       result := (mach_verify.linear.table.PrimResult.XRegs 0#u32),
       collects := false,
+      barrier := mach_verify.linear.table.BAR_PRIM,
+      branch_only := false
+    },
+    {
+      code := 48#u32,
+      result := (mach_verify.linear.table.PrimResult.XRegs 1#u32),
+      collects := true,
       barrier := mach_verify.linear.table.BAR_PRIM,
       branch_only := false
     },

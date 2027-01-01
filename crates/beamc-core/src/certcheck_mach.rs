@@ -1340,9 +1340,27 @@ fn idxs_below(idxs: &[u32], size: u32) -> bool {
     true
 }
 
+fn bs_create_bin_args_ok(segments: &[crate::ssa::BsSegment], mut rem: usize) -> bool {
+    let mut i = 0usize;
+    while i < segments.len() {
+        match segments[i].kind {
+            crate::ssa::BsKind::String => {}
+            _ => {
+                if rem < 2 {
+                    return false;
+                }
+                rem -= 2;
+            }
+        }
+        i += 1;
+    }
+    rem == 0
+}
+
 /// `ReRaise` reads a raw trace first and nowhere else (the runtime would take a tuple of the same
 /// shape apart, the source would not), then a term; `UpdateRecord` reads `1 + idxs.len()` terms
-/// with all indices below `size`; any other instruction reads no raw trace.
+/// with all indices below `size`; `BsCreateBin` reads 2 terms per non-string segment; any other
+/// instruction reads no raw trace.
 fn raw_instr_ok(f: &crate::ssa::SsaFunction, ins: &crate::ssa::SsaInstr, raw: &[bool]) -> bool {
     match ins {
         crate::ssa::SsaInstr::Prim { op: crate::ssa::PrimOp::ReRaise, args, .. } => {
@@ -1358,6 +1376,17 @@ fn raw_instr_ok(f: &crate::ssa::SsaFunction, ins: &crate::ssa::SsaInstr, raw: &[
             ..
         } => {
             if args.len() == 1 + idxs.len() && idxs_below(idxs, *size) && all_terms(f, args) {
+                none_raw(args, 0, raw)
+            } else {
+                false
+            }
+        }
+        crate::ssa::SsaInstr::Prim {
+            op: crate::ssa::PrimOp::BsCreateBin { segments, .. },
+            args,
+            ..
+        } => {
+            if bs_create_bin_args_ok(segments, args.len()) && all_terms(f, args) {
                 none_raw(args, 0, raw)
             } else {
                 false

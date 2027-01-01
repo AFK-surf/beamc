@@ -798,6 +798,20 @@ theorem raw_instr_ok_spec {f : Fn} {ins : Ins} {raw : Slice Bool} (h : certcheck
       refine none_raw_mem h u ?_
       rw [deref_val]
       simpa [symOperands, BeamcProofs.Opt.Extracted.CoreToFullSsa.instrOperands] using hu
+    | BsCreateBin _ _ =>
+      dsimp only at h
+      peel_bind h as b0 with hb0
+      split at h
+      swap
+      · exact absurd (Result.ok_injective h) (by decide)
+      peel_bind h as b1 with hb1
+      split at h
+      swap
+      · exact absurd (Result.ok_injective h) (by decide)
+      intro u hu
+      refine none_raw_mem h u ?_
+      rw [deref_val]
+      simpa [symOperands, BeamcProofs.Opt.Extracted.CoreToFullSsa.instrOperands] using hu
     | _ => exact key h
   | _ => exact key h
 
@@ -1002,6 +1016,116 @@ theorem raw_updateRecord_spec {f : Fn} {d a : alloc.vec.Vec V} {sz : U32} {idxs 
   refine ⟨la, ?_, ?_⟩
   · have := idxs_below_spec hb
     rwa [deref_val] at this
+  · have := all_terms_spec hb1
+    rwa [deref_val] at this
+
+/-- **Loop invariant for `bs_create_bin_args_ok_loop`.** -/
+private theorem bs_create_bin_args_ok_loop_spec (segments : Slice BeamcCore.Opt.ssa.BsSegment) :
+    ∀ (k : Nat) (rem i : Std.Usize), segments.val.length - i.val = k → i.val ≤ segments.val.length →
+      certcheck_mach.bs_create_bin_args_ok_loop segments rem i = ok true →
+      rem.val = BeamcProofs.SsaSym.Ext.bsCreateBinSsaArity (segments.val.drop i.val) := by
+  intro k
+  induction k with
+  | zero =>
+    intro rem i hk hle h
+    unfold certcheck_mach.bs_create_bin_args_ok_loop at h
+    rw [loop.eq_def] at h
+    unfold certcheck_mach.bs_create_bin_args_ok_loop.body at h
+    have hnot : ¬ i < Slice.len segments := by
+      intro hlt
+      have : i.val < segments.val.length := by simpa [Slice.length] using hlt
+      omega
+    simp only [hnot, ↓reduceIte, bind_ok] at h
+    have hrem : rem = 0#usize := of_decide_eq_true (Result.ok_injective h)
+    have hdrop : segments.val.drop i.val = [] := List.drop_eq_nil_of_le (by omega)
+    rw [hrem, hdrop]
+    rfl
+  | succ k ih =>
+    intro rem i hk hle h
+    unfold certcheck_mach.bs_create_bin_args_ok_loop at h
+    rw [loop.eq_def] at h
+    obtain ⟨cf, hbody, hcf⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    unfold certcheck_mach.bs_create_bin_args_ok_loop.body at hbody
+    have hlt : i < Slice.len segments := by
+      show i.val < (Slice.len segments).val
+      simpa [Slice.length] using (show i.val < segments.val.length by omega)
+    simp only [hlt, ↓reduceIte] at hbody
+    obtain ⟨bs, hbs, hbody⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbody
+    have hbs_eq : bs = segments.val[i.val]'(by omega) := by
+      unfold Slice.index_usize at hbs
+      rw [show segments[i]? = segments.val[i.val]? from rfl, List.getElem?_eq_getElem (by omega)] at hbs
+      exact (Result.ok_injective hbs).symm
+    have hdrop : segments.val.drop i.val =
+        segments.val[i.val]'(by omega) :: segments.val.drop (i.val + 1) :=
+      List.drop_eq_getElem_cons (by omega)
+    rw [hdrop, ← hbs_eq]
+    cases hsk : bs.kind <;> try rw [hsk] at hbody
+    case String =>
+      obtain ⟨i2, hi2, hbody⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbody
+      cases Result.ok_injective hbody
+      dsimp only at hcf
+      have hi2_val : i2.val = i.val + 1 := by
+        obtain ⟨j, hj, hv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1
+          (Usize.add_spec (x := i) (y := 1#usize) (by have := (Slice.len segments).hBounds; scalar_tac))
+        cases Result.ok_injective (hi2.symm.trans hj)
+        exact hv
+      have hrec := ih rem i2 (by omega) (by omega) (by simpa [certcheck_mach.bs_create_bin_args_ok_loop] using hcf)
+      rw [← hi2_val]
+      simpa [BeamcProofs.SsaSym.Ext.bsCreateBinSsaArity, hsk] using hrec
+    all_goals
+      by_cases hlt2 : rem < 2#usize
+      · simp only [hlt2, ↓reduceIte] at hbody
+        cases Result.ok_injective hbody
+        dsimp only at hcf
+        exact absurd (Result.ok_injective hcf) (by decide)
+      · simp only [hlt2, ↓reduceIte] at hbody
+        obtain ⟨rem1, hrem1, hbody⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbody
+        obtain ⟨i2, hi2, hbody⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbody
+        cases Result.ok_injective hbody
+        dsimp only at hcf
+        have hrem_ge : 2 ≤ rem.val := by
+          have : ¬ rem.val < 2 := hlt2; omega
+        have hrem1_val : rem1.val = rem.val - 2 := by
+          obtain ⟨j, hj, hv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1
+            (Usize.sub_spec (x := rem) (y := 2#usize) (by scalar_tac))
+          cases Result.ok_injective (hrem1.symm.trans hj)
+          exact hv.1
+        have hi2_val : i2.val = i.val + 1 := by
+          obtain ⟨j, hj, hv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1
+            (Usize.add_spec (x := i) (y := 1#usize) (by have := (Slice.len segments).hBounds; scalar_tac))
+          cases Result.ok_injective (hi2.symm.trans hj)
+          exact hv
+        have hrec := ih rem1 i2 (by omega) (by omega) (by simpa [certcheck_mach.bs_create_bin_args_ok_loop] using hcf)
+        rw [← hi2_val]
+        simp [BeamcProofs.SsaSym.Ext.bsCreateBinSsaArity, hsk]
+        omega
+
+/-- **What `BsCreateBin` may read**: `2 * count(non-string)` terms. -/
+theorem raw_bsCreateBin_spec {f : Fn} {d a : alloc.vec.Vec V} {u : U32}
+    {segs : alloc.vec.Vec BeamcCore.Opt.ssa.BsSegment}
+    {x : Option BeamcCore.Opt.ssa.BlockId} {raw : Slice Bool}
+    (h : certcheck_mach.raw_instr_ok f (.Prim d (.BsCreateBin u segs) a x) raw = ok true) :
+    a.val.length = BeamcProofs.SsaSym.Ext.bsCreateBinSsaArity segs.val ∧
+      BeamcProofs.SsaSym.AllTy f a.val .Term := by
+  unfold certcheck_mach.raw_instr_ok at h
+  dsimp only at h
+  peel_bind h as b0 with hb0
+  split at h
+  swap
+  · exact absurd (Result.ok_injective h) (by decide)
+  rename_i hbt0
+  rw [hbt0] at hb0
+  peel_bind h as b1 with hb1
+  split at h
+  swap
+  · exact absurd (Result.ok_injective h) (by decide)
+  rename_i hbt1
+  rw [hbt1] at hb1
+  refine ⟨?_, ?_⟩
+  · have hlen := bs_create_bin_args_ok_loop_spec (alloc.vec.Vec.deref segs)
+      (alloc.vec.Vec.deref segs).val.length (alloc.vec.Vec.len a) 0#usize (by simp) (by simp)
+      (by simpa [certcheck_mach.bs_create_bin_args_ok] using hb0)
+    simpa [deref_val, alloc.vec.Vec.len] using hlen
   · have := all_terms_spec hb1
     rwa [deref_val] at this
 
@@ -1253,7 +1377,7 @@ theorem rawFlow_of_ok {f : Fn} {raw : alloc.vec.Vec Bool} (hv : certcheck_mach.r
   obtain ⟨got, sound⟩ := raw_vals_spec hv
   obtain ⟨entry, -, blocks, edges, he, onEdges⟩ := raw_flow_ok_spec h
   rw [deref_val] at entry
-  refine RawChecked.flow (R := Marked raw.val) ⟨?_, sound, ?_, ?_, ?_, entry, ?_, ?_⟩ uniq
+  refine RawChecked.flow (R := Marked raw.val) ⟨?_, sound, ?_, ?_, ?_, entry, ?_, ?_, ?_⟩ uniq
   · intro blk hb ds ar x hi v hv
     exact got blk hb _ hi ds ar x v rfl hv (bound blk hb _ hi v (List.mem_of_getElem? hv))
   · intro blk hb tb us tblk hed ht q u p hu hp
@@ -1271,5 +1395,7 @@ theorem rawFlow_of_ok {f : Fn} {raw : alloc.vec.Vec Bool} (hv : certcheck_mach.r
     rwa [deref_val] at this
   · intro blk hb d sz idxs ip a x hi
     exact raw_updateRecord_spec ((raw_block_ok_spec (blocks blk hb)).2 _ hi)
+  · intro blk hb d u segs a x hi
+    exact raw_bsCreateBin_spec ((raw_block_ok_spec (blocks blk hb)).2 _ hi)
 
 end BeamcProofs.CertCheck.RawFlowOk
