@@ -355,7 +355,7 @@ theorem unw_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames
           subst hl
           rw [hp] at w
           exact nr (.inl (inProp_arith h0 hz hin run T hf (hP.cret g) hcall hy w hb hcond))
-        · exact absurd ⟨q, hpos, by rw [hf]; exact hrhc⟩ nhj
+        · exact absurd ⟨q, hp.trans hpos, by rw [hf]; exact hrhc⟩ nhj
     · obtain ⟨⟨-, -, _, n, -, -, h3, h4⟩, ⟨-, hp, -⟩ | ⟨-, hp, -⟩⟩ := tl
       · rw [hp] at hop1
         cases hop1.symm.trans h3
