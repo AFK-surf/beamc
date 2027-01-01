@@ -1484,6 +1484,42 @@ theorem resolver_handler_call_spec_tramp {p : mach_verify.segprod.Prod} {mf : Be
           cases Result.ok_injective hcmp1; rfl)
       have hp3p : p3 = p := hp3.trans (hp2.trans hp1)
       have htramp_eq : tramp_ok = true := by simpa using htrampt
+      have hp4 : p4 = p := by
+        have hp4_p3 : p4 = p3 := by
+          rw [htramp_eq] at htramp
+          split at htramp
+          · split at htramp
+            · obtain ⟨_, _, htramp⟩ := (bind_eq_ok _ _ _).mp htramp
+              obtain ⟨⟨r, b'⟩, hrb, htramp⟩ := (bind_eq_ok _ _ _).mp htramp
+              have hpe := Result.ok_injective htramp
+              have hp4e : p4 = { p3 with ri := r } := (Prod.mk.inj hpe).1.symm
+              have hr : r = p3.ri := by
+                split at hrb
+                · obtain ⟨_, _, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
+                  obtain ⟨_, _, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
+                  split at hrb
+                  · split at hrb
+                    · obtain ⟨_, _, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
+                      obtain ⟨mo6, _, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
+                      obtain ⟨⟨r1, _⟩, hr1, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
+                      obtain ⟨_, _, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
+                      obtain ⟨_, _, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
+                      obtain ⟨_, _, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
+                      have hre : r = r1 := (Prod.mk.inj (Result.ok_injective hrb)).1.symm
+                      have hr1e : r1 = p3.ri := by
+                        cases mo6 <;> simp only at hr1 <;> first
+                          | (exact (Prod.mk.inj (Result.ok_injective hr1)).1.symm)
+                          | (obtain ⟨_, _, hr1⟩ := (bind_eq_ok _ _ _).mp hr1
+                             obtain ⟨_, _, hr1⟩ := (bind_eq_ok _ _ _).mp hr1
+                             exact (Prod.mk.inj (Result.ok_injective hr1)).1.symm)
+                      exact hre.trans hr1e
+                    · exact (Prod.mk.inj (Result.ok_injective hrb)).1.symm
+                  · exact (Prod.mk.inj (Result.ok_injective hrb)).1.symm
+                · exact (Prod.mk.inj (Result.ok_injective hrb)).1.symm
+              rw [hp4e, hr]
+            · cases Result.ok_injective htramp; rfl
+          · cases Result.ok_injective htramp; rfl
+        exact hp4_p3.trans hp3p
       have htramp_ne : l_rerr ≠ opt_verify.seg.NONE ∧ l_chk ≠ opt_verify.seg.NONE := by
         rw [htramp_eq] at htramp
         split at htramp
@@ -1508,14 +1544,18 @@ theorem resolver_handler_call_spec_tramp {p : mach_verify.segprod.Prod} {mf : Be
           rw [ha, hi0]
         · cases Result.ok_injective hb0
       have hcall_eq : ∃ sp, mo2 = .CallInd p.ri.cret sp := by
-        cases mo2 <;> simp only at hcall
-        all_goals first
-          | (rename_i reg sp
-             have e := Result.ok_injective hcall
-             simp only [Prod.mk.injEq] at e
-             have hr : reg = p1.ri.cret := by simpa [hcallt] using e.2
-             exact ⟨sp, by rw [hr, hp1]⟩)
-          | (have := Result.ok_injective hcall; simp only [Prod.mk.injEq] at this; exact absurd this.2 (by simp [hcallt]))
+        cases mo2 with
+        | CallInd reg sp =>
+          simp only at hcall
+          have e := Result.ok_injective hcall
+          simp only [Prod.mk.injEq] at e
+          have hr : reg = p1.ri.cret := by simpa [hcallt] using e.2
+          exact ⟨sp, by rw [hr, hp1]⟩
+        | _ =>
+          simp only at hcall
+          have := Result.ok_injective hcall
+          simp only [Prod.mk.injEq] at this
+          exact absurd this.2 (by simp [hcallt])
       have hlbl_eq : mo3 = .Label l_chk := by
         cases mo3 <;> simp only at hl_chk
         all_goals try (have e := Result.ok_injective hl_chk; exact absurd e.symm htramp_ne.2)
@@ -1569,7 +1609,9 @@ theorem resolver_handler_call_spec_tramp {p : mach_verify.segprod.Prod} {mf : Be
       rw [hlbl_eq] at hmo3_get
       rw [hjcc_h1] at hmo5_get
       rw [hbf] at hb
+      rw [hp4] at hb
       rw [ho_none] at ho
+      rw [hp4] at ho
       exact ⟨hmo_get, l_rerr, l_chk, h1, htramp_ne.1, htramp_ne.2, hne, hmo1_get,
         by obtain ⟨sp, hsp⟩ := hcall_eq; rw [hsp] at hmo2_get; exact ⟨sp, hmo2_get⟩,
         hmo3_get,
