@@ -3550,25 +3550,23 @@ theorem invokeExport_drain_of_bif
     | call m f xs evs cost =>
       dsimp only at hnext ⊢
       rw [hcd1 cost, hcd2 cost]
-      let c := s.charge runtime cost
-      cases hi : FullMachine.invokeResolved runtime exports c.2 m f xs mode with
+      cases hi : FullMachine.invokeResolved runtime exports (s.charge runtime cost).2 m f xs mode with
       | next iev is =>
         rw [hi] at hnext
         simp only [TracedStep.prepend, TracedStep.next.injEq] at hnext
         obtain ⟨rfl, rfl⟩ := hnext
         have ⟨hiD, hpid, hworld⟩ := invokeResolved_drain_of_bif
-          (fun out proc tr hexp hcb => hbif c.2 m f xs out proc tr rfl rfl rfl rfl hexp hcb) hi
+          (fun out proc tr hexp hcb => hbif (s.charge runtime cost).2 m f xs out proc tr rfl rfl rfl rfl hexp hcb) hi
         refine ⟨?_, hpid, hworld⟩
         simpa only [drainState, TracedStep.prepend] using
-          congrArg (fun x => TracedStep.prepend c.1 (TracedStep.prepend evs x)) hiD
+          congrArg (fun x => TracedStep.prepend (s.charge runtime cost).1 (TracedStep.prepend evs x)) hiD
       | done _ _ => rw [hi] at hnext; simp [TracedStep.prepend] at hnext
       | blocked _ _ => rw [hi] at hnext; simp [TracedStep.prepend] at hnext
       | stuck => rw [hi] at hnext; simp [TracedStep.prepend] at hnext
     | localFun funVal m index arity captures xs evs cost =>
       dsimp only at hnext ⊢
       rw [hcd1 cost, hcd2 cost]
-      let c := s.charge runtime cost
-      cases hl : FullMachine.enterLocalFun runtime funs c.2 funVal m index arity captures xs mode with
+      cases hl : FullMachine.enterLocalFun runtime funs (s.charge runtime cost).2 funVal m index arity captures xs mode with
       | next lev ls =>
         rw [hl] at hnext
         simp only [TracedStep.prepend, TracedStep.next.injEq] at hnext
@@ -3576,15 +3574,14 @@ theorem invokeExport_drain_of_bif
         have ⟨hlD, hpid, hworld⟩ := enterLocalFun_drain hl
         refine ⟨?_, hpid, hworld⟩
         simpa only [drainState, TracedStep.prepend] using
-          congrArg (fun x => TracedStep.prepend c.1 (TracedStep.prepend evs x)) hlD
+          congrArg (fun x => TracedStep.prepend (s.charge runtime cost).1 (TracedStep.prepend evs x)) hlD
       | done _ _ => rw [hl] at hnext; simp [TracedStep.prepend] at hnext
       | blocked _ _ => rw [hl] at hnext; simp [TracedStep.prepend] at hnext
       | stuck => rw [hl] at hnext; simp [TracedStep.prepend] at hnext
     | raise exc evs cost =>
       dsimp only at hnext ⊢
       rw [hcd1 cost, hcd2 cost]
-      let c := s.charge runtime cost
-      cases hr : c.2.raise exc with
+      cases hr : (s.charge runtime cost).2.raise exc with
       | next rev rs =>
         rw [hr] at hnext
         simp only [TracedStep.prepend, TracedStep.next.injEq] at hnext
@@ -3592,7 +3589,7 @@ theorem invokeExport_drain_of_bif
         have ⟨hrD, hpid, hworld⟩ := unwind_drain hr
         refine ⟨?_, hpid, hworld⟩
         simpa only [drainState, TracedStep.prepend] using
-          congrArg (fun x => TracedStep.prepend c.1 (TracedStep.prepend evs x)) hrD
+          congrArg (fun x => TracedStep.prepend (s.charge runtime cost).1 (TracedStep.prepend evs x)) hrD
       | done _ _ => rw [hr] at hnext; simp [TracedStep.prepend] at hnext
       | blocked _ _ => rw [hr] at hnext; simp [TracedStep.prepend] at hnext
       | stuck => rw [hr] at hnext; simp [TracedStep.prepend] at hnext
