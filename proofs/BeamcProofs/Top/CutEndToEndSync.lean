@@ -1176,61 +1176,62 @@ theorem lift_nativeInfiniteRun_to_machEv
   classical
   let St := Σ (i : Nat) (s : S) (owed : Trace),
     PLift (sim.related (states i) s owed ∧ ∃ n acc, RelSeg e2 s0 n acc s)
-  let step : ∀ (st : St), Σ (k : Nat) (tr : Trace) (st' : St),
-      PLift (RelSeg e2 st.2.1 k tr st'.2.1 ∧
-        eraseInternalEvents (st.2.2.1 ++ events st.1) = eraseInternalEvents (tr ++ st'.2.2.1) ∧
-        (k = 0 → sim.lt (sim.rank (states st'.1) st'.2.1 st'.2.2.1)
-          (sim.rank (states st.1) st.2.1 st.2.2.1))) := by
+  have step_ex : ∀ (st : St), ∃ (k : Nat) (tr : Trace) (st' : St),
+      st'.1 = st.1 + 1 ∧
+      RelSeg e2 st.2.1 k tr st'.2.1 ∧
+      eraseInternalEvents (st.2.2.1 ++ events st.1) = eraseInternalEvents (tr ++ st'.2.2.1) ∧
+      (k = 0 → sim.lt (sim.rank (states st'.1) st'.2.1 st'.2.2.1)
+        (sim.rank (states st.1) st.2.1 st.2.2.1)) := by
     intro ⟨i, s, owed, ⟨hrel, hreach⟩⟩
-    have hstep := hsteps i
-    have hex : ∃ k trace m' owed', RelSeg e2 s k trace m' ∧ sim.related (states (i + 1)) m' owed' ∧
-        eraseInternalEvents (owed ++ events i) = eraseInternalEvents (trace ++ owed') ∧
-        (k = 0 → sim.lt (sim.rank (states (i + 1)) m' owed') (sim.rank (states i) s owed)) := by
-      obtain ⟨n, acc, hr⟩ := hreach
-      exact sim.continuing hrel (hg hr) hstep
-    let k := Classical.choose hex
-    have h1 := Classical.choose_spec hex
-    let tr := Classical.choose h1
-    have h2 := Classical.choose_spec h1
-    let s' := Classical.choose h2
-    have h3 := Classical.choose_spec h2
-    let owed' := Classical.choose h3
-    have hs := Classical.choose_spec h3
-    have hreach' : ∃ n acc, RelSeg e2 s0 n acc s' := by
-      obtain ⟨n, acc, hr⟩ := hreach
-      exact ⟨n + k, acc ++ tr, hr.append hs.1⟩
-    exact ⟨k, tr, ⟨i + 1, s', owed', ⟨hs.2.1, hreach'⟩⟩,
-      ⟨hs.1, hs.2.2.1, hs.2.2.2⟩⟩
+    obtain ⟨n, acc, hr⟩ := hreach
+    obtain ⟨k, tr, s', owed', seg, rel', eq, lt⟩ := sim.continuing hrel (hg hr) (hsteps i)
+    exact ⟨k, tr, ⟨i + 1, s', owed', ⟨rel', n + k, acc ++ tr, hr.append seg⟩⟩,
+      rfl, seg, eq, lt⟩
+  let nextK : St → Nat := fun st => (step_ex st).choose
+  let nextTr : St → Trace := fun st => (step_ex st).choose_spec.choose
+  let nextSt : St → St := fun st => (step_ex st).choose_spec.choose_spec.choose
+  have next_spec : ∀ st,
+      (nextSt st).1 = st.1 + 1 ∧
+      RelSeg e2 st.2.1 (nextK st) (nextTr st) (nextSt st).2.1 ∧
+      eraseInternalEvents (st.2.2.1 ++ events st.1) =
+        eraseInternalEvents (nextTr st ++ (nextSt st).2.2.1) ∧
+      (nextK st = 0 → sim.lt (sim.rank (states (nextSt st).1) (nextSt st).2.1 (nextSt st).2.2.1)
+        (sim.rank (states st.1) st.2.1 st.2.2.1)) :=
+    fun st => (step_ex st).choose_spec.choose_spec.choose_spec
   let seq : Nat → St := Nat.rec
     ⟨0, s0, [], ⟨h0 ▸ rel0, 0, [], .nil s0⟩⟩
-    (fun _ cur => (step cur).2.2.1)
+    (fun _ cur => nextSt cur)
+  have seq_succ : ∀ i, seq (i + 1) = nextSt (seq i) := fun _ => rfl
   have idx_eq : ∀ i, (seq i).1 = i := by
-    intro i; induction i with | zero => rfl | succ i ih => dsimp [seq, step]; rw [ih]
-  have progress : ∀ i, ∃ t, 0 < (step (seq (i + t))).1 := by
+    intro i
+    induction i with
+    | zero => rfl
+    | succ i ih => rw [seq_succ, (next_spec (seq i)).1, ih]
+  have progress : ∀ i, ∃ t, 0 < nextK (seq (i + t)) := by
     intro i
     by_contra hall
     push_neg at hall
-    have hzero : ∀ t, (step (seq (i + t))).1 = 0 := fun t => Nat.eq_zero_of_le_zero (hall t)
+    have hzero : ∀ t, nextK (seq (i + t)) = 0 := fun t => Nat.eq_zero_of_le_zero (hall t)
     let rk : Nat → sim.Rank := fun t =>
       sim.rank (states (seq (i + t)).1) (seq (i + t)).2.1 (seq (i + t)).2.2.1
     have hdesc : ∀ t, sim.lt (rk (t + 1)) (rk t) := by
       intro t
-      have := (step (seq (i + t))).2.2.2.down.2.2 (hzero t)
-      have heq : seq (i + (t + 1)) = (step (seq (i + t))).2.2.1 := by
-        rw [show i + (t + 1) = (i + t) + 1 by omega]
+      have := (next_spec (seq (i + t))).2.2.2 (hzero t)
+      have heq : seq (i + (t + 1)) = nextSt (seq (i + t)) := by
+        rw [show i + (t + 1) = (i + t) + 1 by omega, seq_succ]
       dsimp only [rk]
       rw [heq]
       exact this
     obtain ⟨_, ⟨t, rfl⟩, hmin⟩ := sim.wf.has_min { r | ∃ t, rk t = r } ⟨rk 0, 0, rfl⟩
     exact hmin (rk (t + 1)) ⟨t + 1, rfl⟩ (hdesc t)
-  refine ⟨states, fun i => (seq i).2.1, fun i => (step (seq i)).1, fun i => (step (seq i)).2.1,
+  refine ⟨states, fun i => (seq i).2.1, fun i => nextK (seq i), fun i => nextTr (seq i),
     fun i => (seq i).2.2.1, rfl, rfl,
-    fun i => (step (seq i)).2.2.2.down.1,
+    fun i => (next_spec (seq i)).2.1,
     fun i => by
       have hr := (seq i).2.2.2.down.1
       rwa [idx_eq i] at hr,
     fun i => by
-      have := (step (seq i)).2.2.2.down.2.1
+      have := (next_spec (seq i)).2.2.1
       rwa [idx_eq i] at this,
     progress⟩
 
