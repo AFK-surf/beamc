@@ -415,87 +415,16 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
       · rw [ite_eq_right hgt] at hfold
         have e := Result.ok_injective hfold; simp only [Prod.mk.injEq] at e; exact ⟨e.1.symm, e.2.1.symm⟩
     rcases hp1_eq with ⟨rfl, rfl⟩
+    dsimp (config := { zeta := true }) only at hjcc
     by_cases hf0 : fold = true
-    · have hjcc' : (do let i ← c.pos + 1#usize; ok (core.result.Result.Ok (mach_verify.segprod.Op.Goto i), c.pB, c.arB, c.first, c.prev, c.sub)) =
-          ok (c.r, c.pA, c.arA, c.first', c.prev', c.sub') := by
-        simpa [hf0] using hjcc
-      obtain ⟨i, -, hjcc'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc'
-      have e := Result.ok_injective hjcc'; simp only [Prod.mk.injEq] at e
+    · rw [if_pos hf0] at hjcc
+      obtain ⟨i, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
+      have e := Result.ok_injective hjcc; simp only [Prod.mk.injEq] at e
       have hlen := congrArg List.length hk
       simp only [kinds, List.length_map, List.length_append, List.length_cons, List.length_nil] at hlen
       rw [← e.2.1] at hlen; omega
-    · have hjcc' : (do
-          let exc ← mach_verify.segprod.exc_check c.pB (P.W g).mf c.pos cond
-          let n ← certcheck_mach.in_flags
-          let (f, ar1) ← ssa_sym.sym.Arena.intern c.arB n
-          let i ← ssa_sym.sym.cond_code cond
-          let (c0, ar2) ← ssa_sym.sym.Arena.intern ar1 (BeamcCore.Opt.ssa_sym.sym.Node.SetCC i f f)
-          let (r1, p2) ← mach_verify.segprod.push_step c.pB (opt_verify.seg.StepKind.Branch c0 opt_verify.seg.NONE opt_verify.seg.NONE) (alloc.vec.Vec.new opt_verify.seg.Write)
-          let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-          match cf1 with
-          | core.ops.control_flow.ControlFlow.Continue val =>
-            let p3 ← if exc then do let v ← alloc.vec.Vec.push p2.exc_branches val; ok { p2 with exc_branches := v } else ok p2
-            let (p4, first1) ← mach_verify.segprod.link p3 c.first c.prev val
-            let c1' ← mach_verify.segprod.cut_of p4 l
-            if c1' != opt_verify.seg.NONE then
-              let (mf2, handler_jcc) ← if c.pos >= 5#usize then do
-                let i1 ← c.pos - 5#usize
-                let mo ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beamc_core.mach.MachOp) (P.W g).mf.ops i1
-                let b ← match mo with
-                  | beamc_core.mach.MachOp.CallRt beamc_core.mach.RtSym.ApplyMfa _ => mach_verify.segprod.resolver_handler_call_at p4 (P.W g).mf i1
-                  | _ => ok false
-                ok ((P.W g).mf, b)
-              else ok ((P.W g).mf, false)
-              if handler_jcc then
-                let i1 ← lift (UScalar.cast .U32 p4.ri.cret)
-                let v ← mach_verify.segprod.one ({ loc := opt_verify.seg.Loc.Reg i1, val := opt_verify.seg.NONE } : opt_verify.seg.Write)
-                let (r1, p5) ← mach_verify.segprod.push_step p4 opt_verify.seg.StepKind.Float v
-                let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r1
-                match cf2 with
-                | core.ops.control_flow.ControlFlow.Continue val1 =>
-                  let (r2, p6) ← mach_verify.segprod.push_edge p5 mf2 c1' c.sp
-                  let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf3 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let i2 ← lift (UScalar.cast .Usize val1)
-                    let (ss, back) ← alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice opt_verify.seg.SymStep) p6.steps i2
-                    let v1 := back { ss with next := val2 }
-                    let i3 ← lift (UScalar.cast .Usize val)
-                    let (ss1, back1) ← alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice opt_verify.seg.SymStep) v1 i3
-                    let sk ← match ss1.kind with
-                      | opt_verify.seg.StepKind.Branch i4 _ i5 => ok (opt_verify.seg.StepKind.Branch i4 val1 i5)
-                      | _ => ok ss1.kind
-                    let i4 ← c.pos + 1#usize
-                    let v2 ← alloc.vec.CloneVec.clone core.clone.CloneU32 c.onPath
-                    let v3 ← alloc.vec.CloneVec.clone core.clone.CloneU32 c.onPath
-                    let (p7, first2, prev2) ← mach_verify.segprod.push_branch { p6 with steps := back1 { ss1 with kind := sk } } v2 v3 i4 val1
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p7, ar2, first2, prev2, c.sub)
-                  | core.ops.control_flow.ControlFlow.Break res =>
-                    let r3 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual mach_verify.segprod.Op (core.convert.FromSame U16) res
-                    ok (r3, p6, ar2, first1, val, c.sub)
-                | core.ops.control_flow.ControlFlow.Break res =>
-                  let r3 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual mach_verify.segprod.Op (core.convert.FromSame U16) res
-                  ok (r3, p5, ar2, first1, val, c.sub)
-              else
-                let (r2, p5) ← mach_verify.segprod.push_edge p4 mf2 c1' c.sp
-                let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                match cf2 with
-                | core.ops.control_flow.ControlFlow.Continue val1 =>
-                  let i2 ← c.pos + 1#usize
-                  ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p5, ar2, first1, val, c.sub)
-                | core.ops.control_flow.ControlFlow.Break res =>
-                  let r3 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual mach_verify.segprod.Op (core.convert.FromSame U16) res
-                  ok (r3, p5, ar2, first1, val, c.sub)
-            else
-              ok (core.result.Result.Err mach_verify.segprod.ERR_MISSING_LABEL, p4, ar2, first1, val, c.sub)
-          | core.ops.control_flow.ControlFlow.Break res =>
-            let r3 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual mach_verify.segprod.Op (core.convert.FromSame U16) res
-            ok (r3, p2, ar2, c.first, c.prev, c.sub)) =
-          ok (c.r, c.pA, c.arA, c.first', c.prev', c.sub') := by
-        have h' : (if fold = true then _ else _) = _ := hjcc
-        rw [if_neg hf0] at h'
-        exact h'
-      obtain ⟨exc, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc'
+    · rw [if_neg hf0] at hjcc
+      obtain ⟨exc, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
       obtain ⟨n0, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
       obtain ⟨⟨f0, ar1⟩, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
       obtain ⟨i0, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
@@ -773,14 +702,23 @@ theorem edge_atCut {pin : EntryPin} {ci : Usize} (hs : ci.val < (P.X g).segs.val
         have hm1 : m = 1 := by omega
         subst hm1
         simp only [List.cons_append, List.nil_append, List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hkm
-        exact absurd hkm.symm (by
-          intro h_fl
-          exact h_fl ▸ (by rfl : opt_verify.seg.StepKind.Float = .Float) |> fun _ => by omega)
+        exact absurd hkm (by
+          intro _
+          have : y'.2.2.1.step.val = y.2.2.1.step.val + 1 := by omega
+          omega)
       · rw [hst] at hs'; cases Result.ok_injective hs'
-    refine ⟨hat, ⟨Or.inr (Or.inr (Or.inl ⟨i, rfl, hpr, fun _ h => by rw [hopi] at h; cases h,
-      fun _ h => by rw [hopi] at h; cases h, fun _ h => by rw [hopi] at h; cases h,
-      EmptySteps.frames_le_step hstep (by rintro ⟨-, ⟨_, _, h⟩ | ⟨_, _, h⟩⟩; rw [hopi] at h; cases h; rw [hopi] at h; cases h)⟩)),
-      by rintro ⟨i', h', hcl, -⟩; obtain rfl : i' = i := by omega; exact hnh hcl⟩⟩
+    refine ⟨hat, ?_, ?_⟩
+    · refine Or.inr (Or.inr (Or.inl ⟨i, rfl, hpr, ?_, ?_, ?_, ?_⟩))
+      · intro _ h; rw [hopi] at h; cases h
+      · intro _ h; rw [hopi] at h; cases h
+      · intro _ h; rw [hopi] at h; cases h
+      · refine EmptySteps.frames_le_step hstep ?_
+        rintro ⟨-, ⟨_, _, h⟩ | ⟨_, _, h⟩⟩
+        · rw [hopi] at h; cases h
+        · rw [hopi] at h; cases h
+    · rintro ⟨i', h', hcl, -⟩
+      obtain rfl : i' = i := by omega
+      exact hnh hcl
 
 variable {eC : Nat → BitVec 64} {pin : EntryPin} {cm : Usize → BeamcProofs.CertCheck.PendPin.PathCm}
   {ma : Usize → BeamcProofs.CertCheck.PendPin.PathMa} {pw : Usize → BeamcProofs.CertCheck.PendPin.PathRets} {c : Nat}
