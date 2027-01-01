@@ -577,7 +577,7 @@ theorem isSyncCallSite_compact_of_retained
     s.currentModule s.frame.point.pc hret
   unfold isSyncCallSite Sim.SsaToMach.LowerRtReductionTrace.compact Sim.SsaToMach.LowerRtReductionTrace.layout
   simp only [Opt.FullPassSound.PcLayout.state, Opt.FullPassSound.PcLayout.frame,
-    Opt.FullPassSound.PcLayout.point, FullMachine.State.currentModule]
+    Opt.FullPassSound.PcLayout.point]
   rw [hlook]
   cases hblk : (program.blocks s.currentModule)[s.frame.point.pc]? with
   | none => simp
