@@ -461,6 +461,108 @@ theorem pairsSync_drain_agree
       (drainState s pending w') (drainState t pending w') :=
   Or.inl ⟨Or.inl (statesAgree_drainState agree), .drain tgtR hsync⟩
 
+/-- `Sync`-closed analogue of `LiftCoverageRest.coupledFrom`: from any `PairsSync` pair `(e, l)`
+whose source is `ReachableSync` from `start`, produce a `LiftReverse.CoupledCoverage` (whose
+`continuing` and `stops` hold under arbitrary `SyncStep` drains). -/
+def coupledFromSync
+    {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {core : ssa.SsaProgram} [ProgOf core]
+    {folded : LiftGuard.SourceProgram} {lifted : LiftSsaExt.Program}
+    {start booted landed : State World} {joined : State World → State World → Prop}
+    {prefixEvents : Trace}
+    (prefixSteps : Opt.Extracted.ProgramSimulation.Steps (LiftSsaExt.step runtime lifted)
+      booted prefixEvents landed)
+    (quiet : Opt.FullPassSound.eraseInternalEvents prefixEvents = [])
+    (covered : JoinedCoveredSync runtime commutes drainPrefix core folded lifted start landed joined)
+    {e l : State World}
+    (sourceFrom : ReachableSync runtime commutes drainPrefix
+      (resumeStep (LiftGuard.sourceStep runtime folded)) start e)
+    (initial : PairsSync runtime commutes drainPrefix lifted start booted landed joined e l) :
+    LiftReverse.CoupledCoverage core runtime folded lifted e l where
+  related := PairsSync runtime commutes drainPrefix lifted start booted landed joined
+  initial := initial
+  continuing := by
+    intro s t s' events reached _ related moves
+    obtain ⟨_, srcSteps⟩ := reached
+    have srcFromE := reachableSync_of_steps (runtime := runtime) (commutes := commutes)
+      (drainPrefix := drainPrefix) srcSteps
+    rcases related with ⟨joins, fromLanded⟩ | ⟨atStart, atBoot⟩
+    · have srcR : ReachableSync runtime commutes drainPrefix
+          (resumeStep (LiftGuard.sourceStep runtime folded)) start s :=
+        by
+          have go : ∀ {a b : State World} {tr : Trace},
+              ReachableSync runtime commutes drainPrefix
+                (resumeStep (LiftGuard.sourceStep runtime folded)) start a →
+              Opt.Extracted.ProgramSimulation.Steps (LiftGuard.sourceStep runtime folded) a tr b →
+              ReachableSync runtime commutes drainPrefix
+                (resumeStep (LiftGuard.sourceStep runtime folded)) start b := by
+            intro a b tr ha hs
+            induction hs with
+            | refl => exact ha
+            | next hd _ ih => exact ih (.step ha (by simp [resumeStep, hd]))
+          exact go sourceFrom srcSteps
+      obtain ⟨raw, t', observed, span, joins'⟩ :=
+        covered.continuing s t s' events srcR fromLanded joins moves
+      have tgtR' : ReachableSync runtime commutes drainPrefix
+          (resumeStep (LiftSsaExt.step runtime lifted)) landed t' := by
+        have go : ∀ {a b : State World} {tr : Trace},
+            ReachableSync runtime commutes drainPrefix
+              (resumeStep (LiftSsaExt.step runtime lifted)) landed a →
+            Opt.Extracted.ProgramSimulation.Steps (LiftSsaExt.step runtime lifted) a tr b →
+            ReachableSync runtime commutes drainPrefix
+              (resumeStep (LiftSsaExt.step runtime lifted)) landed b := by
+          intro a b tr ha hs
+          induction hs with
+          | refl => exact ha
+          | next hd _ ih => exact ih (.step ha (by simp [resumeStep, hd]))
+        exact go fromLanded observed.runs.2
+      exact ⟨raw, t', observed, span, Or.inl ⟨joins', tgtR'⟩⟩
+    · rw [atStart] at moves
+      rw [atStart, atBoot]
+      obtain ⟨raw, t', observed, span, joins'⟩ :=
+        covered.continuing start landed s' events .refl .refl covered.initial moves
+      have prefixObserved :
+          ObservedSteps core runtime folded lifted start booted [] prefixEvents start landed :=
+        .ordinary (.refl _) prefixSteps (by rw [quiet]; rfl)
+      have tgtR' : ReachableSync runtime commutes drainPrefix
+          (resumeStep (LiftSsaExt.step runtime lifted)) landed t' := by
+        have go : ∀ {a b : State World} {tr : Trace},
+            ReachableSync runtime commutes drainPrefix
+              (resumeStep (LiftSsaExt.step runtime lifted)) landed a →
+            Opt.Extracted.ProgramSimulation.Steps (LiftSsaExt.step runtime lifted) a tr b →
+            ReachableSync runtime commutes drainPrefix
+              (resumeStep (LiftSsaExt.step runtime lifted)) landed b := by
+          intro a b tr ha hs
+          induction hs with
+          | refl => exact ha
+          | next hd _ ih => exact ih (.step ha (by simp [resumeStep, hd]))
+        exact go .refl observed.runs.2
+      exact ⟨prefixEvents ++ raw, t', by simpa only [List.nil_append] using prefixObserved.append observed,
+        LiftReverse.LocalSpan.behindPrefix prefixSteps quiet span, Or.inl ⟨joins', tgtR'⟩⟩
+  stops := by
+    intro s t reached _ related noNext
+    obtain ⟨_, srcSteps⟩ := reached
+    rcases related with ⟨joins, fromLanded⟩ | ⟨atStart, atBoot⟩
+    · have srcR : ReachableSync runtime commutes drainPrefix
+          (resumeStep (LiftGuard.sourceStep runtime folded)) start s := by
+        have go : ∀ {a b : State World} {tr : Trace},
+            ReachableSync runtime commutes drainPrefix
+              (resumeStep (LiftGuard.sourceStep runtime folded)) start a →
+            Opt.Extracted.ProgramSimulation.Steps (LiftGuard.sourceStep runtime folded) a tr b →
+            ReachableSync runtime commutes drainPrefix
+              (resumeStep (LiftGuard.sourceStep runtime folded)) start b := by
+          intro a b tr ha hs
+          induction hs with
+          | refl => exact ha
+          | next hd _ ih => exact ih (.step ha (by simp [resumeStep, hd]))
+        exact go sourceFrom srcSteps
+      exact covered.stops s t srcR fromLanded joins noNext
+    · rw [atStart] at noNext
+      rw [atStart, atBoot]
+      exact LiftReverse.StopSite.behindPrefix prefixSteps quiet
+        (covered.stops start landed .refl .refl covered.initial noNext)
+
 end BeamcProofs.Top.LiftSyncCaught
 
 /-!
