@@ -88,4 +88,100 @@ theorem callApplyCaughtRow_entered {m₀ f₀ a pc : Nat} {ys : List FullVal} {x
       enterCall, TracedStep.prepend, List.append_assoc]
     simp [clean]
 
+/-- **A builtin that returns `v` to a caught `CallApply`** (`ApplyMfaReturn.callApplyRow_lands`):
+the source lands at the next row with `v` in `dst`, restoring `σ.stack` and keeping `handlers = []`. -/
+theorem callApplyCaughtRow_lands {m₀ f₀ a f : Nat} {xt : FullSsa.ExceptionTarget}
+    {xs : List FullVal} {evs₀ : Trace} {c₀ : Nat} {v : FullVal}
+    (row : CallApplyCaughtRow X σ b k sb dst m fn us eg (.atom m₀) (.atom f₀) vs)
+    (md : σ.currentModule = X.m)
+    (het : exceptionTarget X.f X.base eg = some xt)
+    (clean : σ.frame.handlers = [])
+    (unwraps : unwrapApply X.runtime m₀ f₀ vs = .call a f xs evs₀ c₀)
+    (builtin : X.code.exports a f xs.length = .builtin)
+    (plain : ∀ address, FullVal.matchCtx address ∉ xs)
+    (ret : (X.runtime.bifStep σ.process.world σ.currentModule a f xs).1 = .returned v) :
+    ∃ tr σ', FullSsa.step X.runtime X.code σ = .next tr σ' ∧
+      σ'.frame.regs (slot X.entry dst) = some v ∧
+      eraseInternalEvents tr = eraseInternalEvents (X.runtime.bifStep σ.process.world σ.currentModule a f xs).2.2 ∧
+      σ'.stack = σ.stack ∧ σ'.frame.handlers = [] ∧ σ'.frame.caught = σ.frame.caught := by
+  let σh : State World := { σ with frame := { σ.frame with handlers := [xt.handler] }, stack := [] }
+  obtain ⟨c1, -, -, -⟩ := BeamcProofs.CertCheck.SrcBif.charge_keeps σh X.runtime 1
+  rcases hb : X.runtime.bifStep σ.process.world σ.currentModule a f xs with ⟨o, w, tb⟩
+  rw [hb] at ret
+  simp only at ret
+  subst ret
+  have hcb : X.runtime.callBif (σh.charge X.runtime 1).2.process σh.currentModule a f xs =
+      (.returned v, { (σh.charge X.runtime 1).2.process with world := w }, tb) := by
+    unfold Runtime.callBif
+    rw [Runtime.bifCall_of_no_ctx plain, c1, hb]
+  have hch := BeamcProofs.CertCheck.TailVals.charge_erase (runtime := X.runtime) σh 1
+  have hev : eraseInternalEvents (unwrapApply X.runtime m₀ f₀ vs).events = [] :=
+    BeamcProofs.RouteB.Checker.ApplyUnwrapRow.erase_unwrap (unwrapApply_events X.runtime m₀ f₀ vs)
+  refine ⟨(σh.charge X.runtime 1).1 ++ ([Event.evApply m₀ f₀ vs] ++ ((unwrapApply X.runtime m₀ f₀ vs).events ++ (tb ++ []))),
+    _, ?_, ?_, ?_, rfl, rfl, rfl⟩
+  · rw [callApplyCaughtRow_step row md het clean, apply_atoms,
+      BeamcProofs.RouteB.Checker.ApplyUnwrapRow.invokeExport_unwrapped, unwraps]
+    simp only [run, invokeResolved, builtin,
+      show (σh.charge X.runtime 1).2.currentModule = σh.currentModule from rfl, hcb,
+      finishCaughtCall, TracedStep.prepend, List.append_assoc, List.map_nil, List.nil_append]
+    rfl
+  · simp [State.withRegs, RegFile.write]
+  · rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append,
+      BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append,
+      BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append,
+      BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, hch, hev]
+    simp only [BeamcProofs.Opt.FullPassSound.eraseInternalEvents, List.filter_cons, List.filter_nil,
+      List.nil_append, List.append_nil]
+    rfl
+
+/-- **A builtin that raises `e` inside a caught `CallApply`** catches at `xt.handler`, restoring `σ.stack` and
+leaving `frame.handlers = []`. -/
+theorem callApplyCaughtRow_raised {m₀ f₀ a f : Nat} {xt : FullSsa.ExceptionTarget}
+    {xs : List FullVal} {evs₀ : Trace} {c₀ : Nat} {e : Exception}
+    (row : CallApplyCaughtRow X σ b k sb dst m fn us eg (.atom m₀) (.atom f₀) vs)
+    (md : σ.currentModule = X.m)
+    (het : exceptionTarget X.f X.base eg = some xt)
+    (clean : σ.frame.handlers = [])
+    (unwraps : unwrapApply X.runtime m₀ f₀ vs = .call a f xs evs₀ c₀)
+    (builtin : X.code.exports a f xs.length = .builtin)
+    (plain : ∀ address, FullVal.matchCtx address ∉ xs)
+    (raised : (X.runtime.bifStep σ.process.world σ.currentModule a f xs).1 = .raised e) :
+    ∃ tr σ', FullSsa.step X.runtime X.code σ = .next tr σ' ∧
+      σ'.frame.point.pc = xt.handler.target ∧
+      σ'.frame.caught = some e ∧
+      σ'.frame.handlers = [] ∧
+      σ'.stack = σ.stack ∧
+      eraseInternalEvents tr = eraseInternalEvents (X.runtime.bifStep σ.process.world σ.currentModule a f xs).2.2 := by
+  let σh : State World := { σ with frame := { σ.frame with handlers := [xt.handler] }, stack := [] }
+  obtain ⟨c1, -, -, -⟩ := BeamcProofs.CertCheck.SrcBif.charge_keeps σh X.runtime 1
+  rcases hb : X.runtime.bifStep σ.process.world σ.currentModule a f xs with ⟨o, w, tb⟩
+  rw [hb] at raised
+  simp only at raised
+  subst raised
+  have hcb : X.runtime.callBif (σh.charge X.runtime 1).2.process σh.currentModule a f xs =
+      (.raised e, { (σh.charge X.runtime 1).2.process with world := w }, tb) := by
+    unfold Runtime.callBif
+    rw [Runtime.bifCall_of_no_ctx plain, c1, hb]
+  have hch := BeamcProofs.CertCheck.TailVals.charge_erase (runtime := X.runtime) σh 1
+  have hev : eraseInternalEvents (unwrapApply X.runtime m₀ f₀ vs).events = [] :=
+    BeamcProofs.RouteB.Checker.ApplyUnwrapRow.erase_unwrap (unwrapApply_events X.runtime m₀ f₀ vs)
+  refine ⟨(σh.charge X.runtime 1).1 ++ ([Event.evApply m₀ f₀ vs] ++ ((unwrapApply X.runtime m₀ f₀ vs).events ++ (tb ++ [Event.evCatch xt.handler.kind e]))),
+    _, ?_, ?_, ?_, rfl, rfl, ?_⟩
+  · rw [callApplyCaughtRow_step row md het clean, apply_atoms,
+      BeamcProofs.RouteB.Checker.ApplyUnwrapRow.invokeExport_unwrapped, unwraps]
+    simp only [run, invokeResolved, builtin,
+      show (σh.charge X.runtime 1).2.currentModule = σh.currentModule from rfl, hcb,
+      State.raise, State.charge, unwind, finishCaughtCall, TracedStep.prepend,
+      List.append_assoc, List.map_nil, List.nil_append]
+    rfl
+  · rfl
+  · rfl
+  · rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append,
+      BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append,
+      BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append,
+      BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, hch, hev]
+    simp only [BeamcProofs.Opt.FullPassSound.eraseInternalEvents, List.filter_cons, List.filter_nil,
+      List.nil_append, List.append_nil]
+    rfl
+
 end BeamcProofs.RouteB.Checker.RtOutCallApplyCaught
