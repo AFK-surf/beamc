@@ -336,7 +336,7 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                           rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; rfl)]
                       rw [bind_ok, show decide (Std.U32.ofNatCore (ss'.val - step.val) hlt_w = fr) = false by
                         simp [hne_u], bind_ok, hn32, bind_ok, hstep2, bind_ok, hstep3, bind_ok, hbi1, bind_ok]
-                      dsimp only; rw [bind_ok]
+                      simp only [bind_ok]
                     unfold certcheck_mach.path_check.src_row_at_loop
                     rw [loop.eq_1]; dsimp only; rw [hbody', bind_ok]
                     dsimp only
@@ -391,7 +391,7 @@ theorem src_row_at_in_block {f : BeamcCore.Opt.ssa.SsaFunction}
                           rw [lift]; congr 1; exact UScalar.eq_of_val_eq (by
                             rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; rfl)]
                         rw [bind_ok, if_neg hlt_f', bind_ok, hn32, bind_ok, hstep2, bind_ok, hstep3, bind_ok, hbi1, bind_ok]
-                        dsimp only; rw [bind_ok]
+                        simp only [bind_ok]
                       dsimp only; rw [hbody', bind_ok]
                       exact hq
                     · exact .inr (Nat.lt_of_not_ge hle3)
