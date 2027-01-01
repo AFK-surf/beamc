@@ -701,7 +701,9 @@ theorem not_isSyncOrCheck_of_pureChainOp
   rcases hs with hcall | ⟨blk', hblk', her⟩
   · unfold isSyncCallSite at hcall
     rw [hblk] at hcall
-    cases hop : pb.op <;> simp [hop, Sim.SsaToMach.LowerRtSplitWide.StepExt.PureChainOp] at hpure hcall
+    cases hop : pb.op <;>
+      simp only [hop, Sim.SsaToMach.LowerRtSplitWide.StepExt.PureChainOp] at hpure hcall <;>
+      first | exact hcall | exact hpure
   · rw [hblk] at hblk'
     cases Option.some.inj hblk'
     cases her with
@@ -712,12 +714,12 @@ theorem not_isSyncOrCheck_of_pureChainOp
 theorem isSyncOrCheck_of_relatedSync
     {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
     {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
-    {T U : FullSsa.Program} {chains : Sim.SsaToMach.LowerRtSplitWide.ChainSite → Prop}
+    {T U : FullSsa.Program} {chains : Sim.SsaToMach.LowerRtSplitWide.Step.ChainSite → Prop}
     {In : FullMachine.Point → Prop} {F : Nat → Prop}
     (code : Sim.SsaToMach.LowerRtSplitWide.StepExt.SplitCodeExt runtime T U chains In F)
     (pureRows : ∀ c, chains c →
       (∀ i (h : i < c.rows.length),
-        Sim.SsaToMach.LowerRtSplitWide.StepExt.PureChainOp c.rows[i].op) ∧
+        Sim.SsaToMach.LowerRtSplitWide.StepExt.PureChainOp (c.rows[i]'h).op) ∧
       Sim.SsaToMach.LowerRtSplitWide.StepExt.PureChainOp c.wide.op)
     {t u : FullMachine.State World}
     (hrel : Sim.SsaToMach.LowerRtSplitWide.StepExt.RelatedSync runtime commutes drainPrefix U chains In F t u)
@@ -767,7 +769,7 @@ theorem isSyncOrCheck_of_relatedSync
       rw [ins.t0At]
     have hpc : (Sim.SsaToMach.LowerRtSplitWide.Step.place t0 (c.a + i) regs p).frame.point.pc = c.a + i := rfl
     have hblkT : (T.blocks (Sim.SsaToMach.LowerRtSplitWide.Step.place t0 (c.a + i) regs p).currentModule)[
-        (Sim.SsaToMach.LowerRtSplitWide.Step.place t0 (c.a + i) regs p).frame.point.pc]? = some (.prim c.rows[i]) := by
+        (Sim.SsaToMach.LowerRtSplitWide.Step.place t0 (c.a + i) regs p).frame.point.pc]? = some (.prim (c.rows[i]'ins.lt)) := by
       rw [hmod, hpc]; exact hrow
     exact absurd hs (not_isSyncOrCheck_of_pureChainOp hblkT ((pureRows c hc).1 i ins.lt))
 
