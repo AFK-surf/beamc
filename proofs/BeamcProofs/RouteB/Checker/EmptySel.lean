@@ -457,7 +457,8 @@ theorem tgtSel_empty {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0
   refine ⟨fun c0 h0 => ?_, fun c0 h0 => ?_⟩ <;> rw [hc] at h0 <;> cases h0
   · rw [hn1]
     exact hc'
-  · exact ⟨lead_notTail lc, by rw [hn]; exact lead_notEdge lc, by rw [hn1]; exact ne⟩
+  · exact ⟨lead_notTail lc, by rw [hn]; exact lead_notEdge lc, by rw [hn1]; exact ne,
+      fun ⟨-, -, h, -⟩ => by omega⟩
 
 end Run
 

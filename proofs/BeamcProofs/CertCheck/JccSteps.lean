@@ -822,7 +822,7 @@ theorem edgeAt_of {World : Type} {W : CutWalk.SegCalls} {ci : Usize} {steps : Li
     rcases hl with ⟨h1, h2, -⟩ | ⟨sb, h1, h2, -⟩
     · exact .inl ⟨h1, h2⟩
     · exact .inr ⟨sb, h1, h2⟩
-  exact ⟨⟨hr, ⟨cond, l, ho⟩, b, hb, hbk⟩, rfl, cond, l, l', ho, hl', hpc l' hl'⟩
+  exact ⟨.inl ⟨hr, ⟨cond, l, ho⟩, b, hb, hbk⟩, rfl, cond, l, l', ho, hl', hpc l' hl'⟩
 
 /-- **What the walk reads at a `Jcc`'s cut edge**: `end_of` gives the `Edge` to the cut the producer
 has at the edge's label, a cut of the function. -/

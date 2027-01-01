@@ -431,7 +431,8 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
     have sel := EmptySel.tgtSel_empty fn hRB hC hE abs (EmptyMoved.hnd_of hP (τ := EmptyWire.trajOf R)) hg CL stubB S.fwd trav hlt' hI ep same hr hs hT hi
       (toM R.T Sh hg) pin' (k, e + 1) hy'
     obtain ⟨ss, nt'⟩ := sel.1 hlt'
-    exact tgtPc_stay tp ss (fun c h => (nt' c h).1) (fun c h => (nt' c h).2.1) fun c h => (nt' c h).2.2
+    exact tgtPc_stay tp ss (fun c h => (nt' c h).1) (fun c h => (nt' c h).2.1) (fun c h => (nt' c h).2.2.1)
+      (fun c h => (nt' c h).2.2.2)
   -- a macro step
   have hm : (toM R.T Sh hg).macro R.B k.1 ((toM R.T Sh hg).evs k.1 (k'.1 - k.1)) k'.1 := by
     rcases hop with ⟨h, -⟩ | ⟨-, -, a, b, c, d, -⟩
