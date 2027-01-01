@@ -782,7 +782,8 @@ enum TimerKind {
     #[cfg(not(target_arch = "wasm32"))]
     IdleHeap { pid: u64 },
     /// `send_after` / `start_timer`; dropped when the ref was cancelled. `msg` is a term of the
-    /// scope the timer was set in, which has to stay for as long: it is dropped after it.
+    /// scope the timer was set in, which has to stay for as long: it is dropped after it. To a
+    /// process of another scope it is the message encoded (`scope::pack`).
     Send {
         msg: OwnedTerm,
         scope: Option<SendTimer>,
@@ -1885,10 +1886,12 @@ impl Scheduler {
                         .unwrap_or_else(|e| e.into_inner())
                         .remove(&tref)
                         .is_some();
-                    if live {
-                        deliver_owned(dest, msg);
-                    } else {
+                    if !live {
                         drop(msg);
+                    } else if dest.is_local_pid() && scope.is_foreign(dest.pid_id()) {
+                        scope::send_packed(dest.pid_id(), msg);
+                    } else {
+                        deliver_owned(dest, msg);
                     }
                 }
             }
@@ -4989,6 +4992,10 @@ pub(crate) fn send_after_with_id(tref: u64, ms: u64, dest: Eterm, msg: OwnedTerm
             .contains_key(&tref),
         "send_after_with_id called with duplicate tref {tref}"
     );
+    let msg = match dest.is_local_pid() && scope.is_foreign(dest.pid_id()) {
+        true => scope::pack(dest.pid_id(), msg),
+        false => msg,
+    };
     // 0 is over at once, not at the next millisecond (`get_timeout_pos` of OTP's `erl_hl_timer.c`).
     let now = if ms == 0 { rt.now_ms() } else { rt.now_ms_up() };
     #[cfg(target_arch = "wasm32")]

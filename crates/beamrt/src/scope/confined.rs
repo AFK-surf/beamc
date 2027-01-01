@@ -2,11 +2,11 @@
 //! code of every program finds it in the scope or in the [`Directory`](super::Directory): so a
 //! program that cannot start a scope does without.
 
+use super::cross::Packed;
 use super::{border, meter, ScopeRef};
 use crate::bif::Exc;
 use crate::binary::BadArg;
 use crate::heap::{LiteralSnapshot, TermAlloc};
-use crate::process::Process;
 use crate::scheduler::BadDest;
 use crate::term::Eterm;
 use std::cmp;
@@ -32,13 +32,12 @@ pub(crate) struct Confined {
     pub(super) release: unsafe fn(ScopeRef),
 
     // What goes on between scopes ([`border`]).
-    pub(super) send: Send,
+    pub(super) pack: fn(u64, Eterm) -> Result<Option<Packed>, BadDest>,
+    pub(super) deliver: fn(u64, Option<u64>, bool, &Packed) -> Result<(), BadDest>,
     pub(super) watch: fn(Eterm, u64, u64, bool) -> bool,
     pub(super) unwatch: fn(Eterm, u64, u64),
     pub(super) down: fn(Eterm, u64, Eterm, bool),
 }
-
-type Send = fn(Option<&mut Process>, u64, Option<u64>, bool, Eterm) -> Result<(), BadDest>;
 
 pub(super) static CONFINED: Confined = Confined {
     pass: meter::pass_metered,
@@ -51,7 +50,8 @@ pub(super) static CONFINED: Confined = Confined {
     chardata: crate::bif_ext::chardata_metered,
     next_segment: super::next_segment,
     release: super::release,
-    send: border::send_across,
+    pack: border::pack_across,
+    deliver: border::deliver_across,
     watch: border::watch_across,
     unwatch: border::unwatch_across,
     down: border::down_across,

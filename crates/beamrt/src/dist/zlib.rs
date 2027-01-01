@@ -65,10 +65,9 @@ impl Inflater {
         if written > self.limit - self.out.len() {
             return Err(ZError::TooLarge);
         }
-        self.out
-            .try_reserve(written)
-            .map_err(|_| ZError::TooLarge)?;
-        self.out.extend_from_slice(&chunk[..written]);
+        if !crate::scope::append(&mut self.out, &chunk[..written]) {
+            return Err(ZError::TooLarge);
+        }
         if status == Status::StreamEnd {
             return Ok(true);
         }
@@ -118,10 +117,9 @@ impl Deflater {
             .compress(&input[start..end], &mut chunk, flush)
             .map_err(|_| ZError::TooLarge)?;
         let written = (self.stream.total_out() - before) as usize;
-        self.out
-            .try_reserve(written)
-            .map_err(|_| ZError::TooLarge)?;
-        self.out.extend_from_slice(&chunk[..written]);
+        if !crate::scope::append(&mut self.out, &chunk[..written]) {
+            return Err(ZError::TooLarge);
+        }
         if status == Status::StreamEnd {
             return Ok(true);
         }

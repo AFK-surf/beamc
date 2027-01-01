@@ -969,8 +969,12 @@ impl Emitter<'_, '_> {
         self.b.return_();
     }
 
-    pub(super) fn direct_call_or_helper(&mut self, instr: &SsaInstr, resume: NodeId) -> Check {
-        match instr {
+    pub(super) fn direct_call_or_helper(
+        &mut self,
+        instr: &SsaInstr,
+        resume: NodeId,
+    ) -> Result<Check, CompileError> {
+        Ok(match instr {
             SsaInstr::CallDirect {
                 callee,
                 args,
@@ -982,16 +986,16 @@ impl Emitter<'_, '_> {
                 fun_atom,
                 args,
                 ..
-            } => self.dynamic_call(Dynamic::Bif(*mod_atom, *fun_atom), args, Some(resume)),
+            } => self.dynamic_call(Dynamic::Bif(*mod_atom, *fun_atom), args, Some(resume))?,
             SsaInstr::CallFun { fun_val, args, .. } => {
-                self.dynamic_call(Dynamic::Fun(*fun_val), args, Some(resume))
+                self.dynamic_call(Dynamic::Fun(*fun_val), args, Some(resume))?
             }
             SsaInstr::CallApply {
                 mod_val,
                 fun_val,
                 args,
                 ..
-            } => self.dynamic_call(Dynamic::Apply(*mod_val, *fun_val), args, Some(resume)),
+            } => self.dynamic_call(Dynamic::Apply(*mod_val, *fun_val), args, Some(resume))?,
             SsaInstr::RecvWait {
                 timeout,
                 timeout_bb,
@@ -1022,7 +1026,7 @@ impl Emitter<'_, '_> {
                 }
             }
             _ => unreachable!("only calls and suspend ops need a continuation"),
-        }
+        })
     }
 
     pub(super) fn dynamic_result(&mut self, resume: Option<NodeId>) -> Check {

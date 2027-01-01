@@ -891,7 +891,7 @@ pub(crate) const BIF_BINARY_SEARCH: usize = 23;
 pub(crate) const BIF_CRYPTO_DIGEST: usize = 24;
 pub(crate) const BIF_CRYPTO_MAC: usize = 25;
 pub(crate) const BIF_CRYPTO_EQUALS: usize = 26;
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) const BIF_CRYPTO_RAND: usize = 27;
 pub(crate) const BIF_BINARY_COPY: usize = 28;
 pub(crate) const BIF_IOLIST_SIZE: usize = 29;
@@ -926,8 +926,7 @@ const CONTINUATION_IDS: &[usize] = &[
     BIF_TUPLE_TO_LIST, BIF_LIST_TO_TUPLE, BIF_MAKE_TUPLE, BIF_BINARY_TO_LIST, BIF_CHECKSUM,
     BIF_ETS_DRAIN, BIF_ETS_SCAN, BIF_MAP_LIST, BIF_MAP_BUILD, BIF_ETF_ENCODE, BIF_ETF_DECODE,
     BIF_UNICODE, BIF_BINARY_SEARCH, BIF_CRYPTO_DIGEST, BIF_CRYPTO_MAC, BIF_CRYPTO_EQUALS,
-    27, // BIF_CRYPTO_RAND (wasm32 only)
-    BIF_BINARY_COPY, BIF_IOLIST_SIZE, BIF_BITLIST, BIF_COMMON_AFFIX,
+    BIF_CRYPTO_RAND, BIF_BINARY_COPY, BIF_IOLIST_SIZE, BIF_BITLIST, BIF_COMMON_AFFIX,
     32, // BIF_HOST_PORT_WAIT (bare Wasm only)
     BIF_HASH, BIF_BIGNUM_ARITHMETIC, BIF_BIGNUM_TO_LIST, BIF_BIGNUM_PARSE, BIF_RE_RUN,
     BIF_RE_REPLACE, BIF_RE_SPLIT, BIF_RE_COMPILE, BIF_SYSTEM_CHECK,
@@ -2126,7 +2125,7 @@ fn short_iolist_to_binary_medium(
     out.extend(prefix);
     let mut stack = IoBuffer::new();
     stack.extend(unsafe { core::slice::from_raw_parts(tails.as_ptr().cast(), tail_count) });
-    let state = IoState::new(out, stack, crate::bulk::OUTPUT_SIZING);
+    let state = IoState::new(out, stack, crate::bulk::output_sizing());
     continue_iolist(p, state, cur, steps % ELEMS_PER_RED, false)
 }
 
@@ -2148,7 +2147,7 @@ fn iolist_to_output(p: &mut Process, data: Eterm, iovec: bool) -> BifResult {
         .unwrap_or_else(|| {
             let mut stack = IoBuffer::new();
             stack.push(data);
-            IoState::new(IoBuffer::new(), stack, crate::bulk::OUTPUT_SIZING)
+            IoState::new(IoBuffer::new(), stack, crate::bulk::output_sizing())
         });
     let cur = st.stack.pop().unwrap_or(Eterm::NIL);
     continue_iolist(p, st, cur, 0, iovec)
@@ -4452,11 +4451,11 @@ pub(crate) const ITEMS: &[(&str, Given, Items)] = &[
 #[cfg(all(test, not(target_arch = "wasm32")))]
 type Given = fn(&mut crate::process::Proc, Eterm) -> Vec<Eterm>;
 
-/// Every builtin there is, linked or not.
+/// Every builtin there is, linked or not, also those of Wasm alone.
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) fn every_entry() -> Vec<&'static BifEntry> {
     let families = MODULE_BIF_FAMILIES.iter().chain(CONTROL_FAMILIES).flat_map(|family| family.entries);
-    BIFS.iter().filter(|entry| !entry.family).chain(families).collect()
+    BIFS.iter().filter(|entry| !entry.family).chain(WASM_BIFS).chain(families).collect()
 }
 
 /// Families linked so far (append-only, so registry indices stay valid).
@@ -4507,7 +4506,7 @@ pub(crate) fn linked_bif_families() -> Vec<&'static BifFamily> {
 /// Wasm-only BIFs for OTP library functions that native programs get from a NIF: the
 /// `crypto` subset of [`crate::bif_crypto`] and [`crate::bif_mldsa`]. They follow [`BIFS`], which stays the same on
 /// every target.
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", test))]
 static WASM_BIFS: &[BifEntry] = &[
     crypto_bif("hash", 2, crate::bif_crypto::hash),
     crypto_bif("hash_init", 1, crate::bif_crypto::hash_init),
@@ -4562,7 +4561,7 @@ const _: () = {
         i += 1;
     }
 };
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", test))]
 const fn crypto_bif(name: &'static str, arity: u8, f: BifFn) -> BifEntry {
     BifEntry {
         module: "crypto",
@@ -4574,7 +4573,7 @@ const fn crypto_bif(name: &'static str, arity: u8, f: BifFn) -> BifEntry {
         root: false,
     }
 }
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", test)))]
 static WASM_BIFS: &[BifEntry] = &[];
 
 /// Every registered BIF: [`BIFS`], the Wasm additions and the linked families.
@@ -4914,7 +4913,7 @@ impl BifIndex {
         let mut arg_gated: Vec<BifEntry> = Vec::new();
         let entries: Box<[BifEntry]> = BIFS
             .iter()
-            .chain(WASM_BIFS)
+            .chain(if cfg!(target_arch = "wasm32") { WASM_BIFS } else { &[] })
             .chain(families.iter().flat_map(|f| f.entries))
             .map(|&entry| {
                 if gated && !crate::certified::admitted(entry.module, entry.name, entry.arity.into()) {
@@ -5779,7 +5778,7 @@ mod tests {
             } else {
                 continue_iolist(
                     p,
-                    IoState::new(IoBuffer::new(), IoBuffer::new(), crate::bulk::OUTPUT_SIZING),
+                    IoState::new(IoBuffer::new(), IoBuffer::new(), crate::bulk::output_sizing()),
                     data,
                     0,
                     false,

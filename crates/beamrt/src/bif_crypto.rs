@@ -643,7 +643,7 @@ impl MacJob {
             match &mut self.phase {
                 MacPhase::Key { alg, key, len } => {
                     let done = self.walk.run(p, &mut |bytes| {
-                        *len += bytes.len();
+                        *len = len.saturating_add(bytes.len());
                         let Some(alg) = *alg else { return };
                         match key {
                             Key::Short(short) => {
@@ -798,7 +798,7 @@ pub fn exor(p: &mut Process, x: &[Eterm]) -> BifResult {
             Some(at) => walk.run(p, &mut |chunk| {
                 let rest = bytes.get_mut(*at..).unwrap_or_default();
                 rest.iter_mut().zip(chunk).for_each(|(a, b)| *a ^= b);
-                *at += chunk.len();
+                *at = at.saturating_add(chunk.len());
             }),
         }?;
         if !done {
@@ -821,19 +821,17 @@ pub fn exor(p: &mut Process, x: &[Eterm]) -> BifResult {
 // strong_rand_bytes/1
 // ------------------------------------------------------------------------------------------
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", test))]
 struct RandJob {
     bytes: Vec<u8>,
     len: usize,
 }
 
-#[cfg(target_arch = "wasm32")]
-
 /// `crypto:strong_rand_bytes/1` from the host's CSPRNG (`random_bytes` on the reactor,
 /// `random_get` on WASI), one 64 KiB host call at a time, trapping when the slice's
 /// reductions run out. `N` must fit OTP's `unsigned int` (else `badarg`); a host failure
 /// raises `error:low_entropy`, as OTP does when its source fails.
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", test))]
 pub fn strong_rand_bytes(p: &mut Process, x: &[Eterm]) -> BifResult {
     use crate::bif::BIF_CRYPTO_RAND;
     use crate::sys::random::{fill, CHUNK};

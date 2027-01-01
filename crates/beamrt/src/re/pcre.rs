@@ -393,7 +393,7 @@ impl Parser {
                 return None;
             }
             // As many nodes as a step makes, and more.
-            if !super::grow(&mut self.parsed.nodes, 16) {
+            if !crate::scope::grow(&mut self.parsed.nodes, 16) {
                 return Some(err(TOO_LARGE, 0));
             }
             let (before, work) = (self.pos, self.work);

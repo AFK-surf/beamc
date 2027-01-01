@@ -30,7 +30,7 @@ use crate::bif::{BifResult, Exc, BIF_RE_COMPILE, BIF_RE_REPLACE, BIF_RE_RUN, BIF
 use crate::heap::{self, TermAlloc};
 use crate::nif::builtin::MagicRef;
 use crate::process::Process;
-use crate::scope;
+use crate::scope::{self, append, grow};
 use crate::term::Eterm;
 use program::Text;
 use search::{Compiling, Engine, GaveUp, Groups, Pattern, Rules, Search, Want, UNSET};
@@ -1342,31 +1342,6 @@ struct ReplaceState {
     /// Matches that were replaced, and where the last of them ends.
     replaced: usize,
     last: usize,
-}
-
-/// Makes `out` large enough for `more` at once; whether the scope has room for that.
-#[inline]
-pub(crate) fn grow<T>(out: &mut Vec<T>, more: usize) -> bool {
-    more <= out.capacity() - out.len() || grow_now(out, more)
-}
-
-#[cold]
-fn grow_now<T>(out: &mut Vec<T>, more: usize) -> bool {
-    let growth = crate::binary::growth(out, more);
-    if growth > scope::WIDE_BYTES && !scope::has_room(growth) {
-        return false;
-    }
-    out.reserve(more);
-    true
-}
-
-/// Appends `bytes` to `out`; whether the scope has room for them.
-pub(crate) fn append(out: &mut Vec<u8>, bytes: &[u8]) -> bool {
-    let roomy = grow(out, bytes.len());
-    if roomy {
-        out.extend_from_slice(bytes);
-    }
-    roomy
 }
 
 impl ReplaceState {

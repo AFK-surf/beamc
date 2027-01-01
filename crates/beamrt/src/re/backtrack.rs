@@ -5,7 +5,8 @@
 use super::chars;
 use super::program::{How, Op, Program, Text, MANY};
 use super::search::{GaveUp, Groups, Rules, UNSET};
-use super::{grow, vec_size};
+use super::vec_size;
+use crate::scope::grow;
 
 /// What to undo, or where to go on, when what was tried fails.
 enum Entry {

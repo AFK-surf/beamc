@@ -142,35 +142,68 @@ fn confined() -> Option<&'static Confined> {
 #[cold]
 #[inline(never)]
 pub(crate) fn send(from: Option<&mut Process>, id: u64, alias: Option<u64>, priority: bool, msg: Eterm) -> Result<(), BadDest> {
-    confined().map_or(Ok(()), |confined| (confined.send)(from, id, alias, priority, msg))
-}
-
-pub(super) fn send_across(
-    from: Option<&mut Process>,
-    id: u64,
-    alias: Option<u64>,
-    priority: bool,
-    msg: Eterm,
-) -> Result<(), BadDest> {
-    let here = current();
-    let Some(there) = here.is_foreign(id).then(|| home(id)).flatten() else {
+    let Some(confined) = confined() else {
         return Ok(());
     };
-    let packed = match Packed::new(msg, None) {
-        Ok(packed) => packed,
-        Err(Refused::Term) => return Err(BadDest),
-        Err(Refused::Memory) => {
-            here.account().line().pass_limit();
-            return Ok(());
-        }
+    let Some(packed) = (confined.pack)(id, msg)? else {
+        return Ok(());
     };
     if let Some(p) = from {
         p.ctx.reds_left -= (packed.len() / BYTES_PER_RED) as i64;
     }
+    (confined.deliver)(id, alias, priority, &packed)
+}
+
+/// What a timer holds that will send `msg` to process `id`, of another scope: the message as it
+/// goes there. So it is whoever sets the timer that encodes it and has the memory, for each timer
+/// its own; whoever fires it only has to take in what was paid for. A message that cannot be sent is
+/// nothing, as nobody is there to be told once the timer is over.
+#[cold]
+#[inline(never)]
+pub(crate) fn pack(id: u64, msg: OwnedTerm) -> OwnedTerm {
+    let packed = confined().and_then(|confined| (confined.pack)(id, msg.term).ok().flatten());
+    packed.map_or(OwnedTerm::immediate(Eterm::NIL), Packed::into_binary)
+}
+
+/// Sends process `id` what [`pack`] made for it.
+#[cold]
+#[inline(never)]
+pub(crate) fn send_packed(id: u64, msg: OwnedTerm) {
+    if let (Some(confined), Some(packed)) = (confined(), Packed::kept(&msg)) {
+        let _ = (confined.deliver)(id, None, false, &packed);
+    }
+}
+
+/// `msg` for process `id`; `None` if there is no such process in another scope, or this scope has no
+/// room for it.
+pub(super) fn pack_across(id: u64, msg: Eterm) -> Result<Option<Packed>, BadDest> {
+    let here = current();
+    if !here.is_foreign(id) || super::with_process(id, |_| ()).is_none() {
+        return Ok(None);
+    }
+    match Packed::new(msg, None) {
+        Ok(packed) => Ok(Some(packed)),
+        Err(Refused::Term) => Err(BadDest),
+        Err(Refused::Memory) => {
+            here.account().line().pass_limit();
+            Ok(None)
+        }
+    }
+}
+
+pub(super) fn deliver_across(id: u64, alias: Option<u64>, priority: bool, packed: &Packed) -> Result<(), BadDest> {
+    let here = current();
+    let Some(there) = home(id) else {
+        return Ok(());
+    };
     let _in = enter(there.scope);
-    let msg = unpack_lent(&packed, here.account.clone()).ok_or(BadDest)?;
+    // For a process that ended the message is not even made, nor looked at for atoms.
+    if there.with(id, |_| ()).is_none() {
+        return Ok(());
+    }
+    let msg = unpack_lent(packed, here.account.clone()).ok_or(BadDest)?;
     let message = Signal::Foreign { alias: alias.and_then(NonZeroU64::new), priority, msg, node: UncountedNode::new() };
-    // To a process that ended the message is dropped, here in its scope.
+    // If the process ended since, the message is dropped, here in its scope.
     let _ = scheduler::deliver_to_pid(there.scope, id, message, priority);
     Ok(())
 }
@@ -391,6 +424,62 @@ mod tests {
             assert_eq!(outcome(h, &s, &scope), "{returned,normal}");
             assert_eq!(lent(&scope), 0);
             assert_eq!(sent(h, s.entry, reply), Ok(()), "to a process that ended");
+        });
+    }
+
+    #[test]
+    fn nothing_is_learned_from_a_process_that_ended() {
+        owner(|h| {
+            let ended = h.spawn(|_| {});
+            while scheduler::is_alive(ended) {
+                h.yield_now();
+            }
+            let entry = body(|h| {
+                let (ended, own) = (h.x(0), crate::atom::try_intern("only an island's own").unwrap());
+                assert_eq!(sent(h, ended, Eterm::from_atom(own)), Ok(()), "not whether the program knows the atom");
+            });
+            let (s, scope) = started(h, 2 * MB, entry, ended);
+            assert_eq!(outcome(h, &s, &scope), "{returned,normal}");
+        });
+    }
+
+    /// Timers that share a binary take no memory for it, but each makes those that fire it copy it.
+    #[test]
+    fn whoever_sets_a_timer_for_another_scope_encodes_its_message() {
+        const TIMERS: usize = 5;
+        owner(|h| {
+            let entry = body(|h| {
+                let parent = h.x(0);
+                let big = heap::make_binary(h.process(), &vec![7; MB as usize]);
+                let used = |h: &mut Proc| h.process().scope.account().used();
+                let before = used(h);
+                let after = Eterm::small(100);
+                for _ in 0..TIMERS - 1 {
+                    let reds = h.process().ctx.reds_left;
+                    assert!(crate::bif::b_send_after(h.process(), &[after, parent, big]).is_ok());
+                    let spent = reds - h.process().ctx.reds_left;
+                    assert!(spent >= (MB as usize / BYTES_PER_RED) as i64, "{spent}");
+                }
+                assert!(crate::bif::b_start_timer(h.process(), &[after, parent, big]).is_ok());
+                assert!(used(h) - before > (TIMERS as u64 * MB) as i64, "{before} {}", used(h));
+                // The atom of an island, known to nobody else, is where nobody can be told.
+                let own = Eterm::from_atom(crate::atom::try_intern("an island's timer").unwrap());
+                assert!(crate::bif::b_send_after(h.process(), &[Eterm::small(0), parent, own]).is_ok());
+                assert_eq!(next(h), Eterm::OK);
+                assert!(used(h) - before < MB as i64, "{before} {}", used(h));
+            });
+            let me = h.pid();
+            let (s, scope) = started(h, 64 * MB, entry, me);
+            for n in 0..TIMERS {
+                let message = next(h);
+                let bytes = match n == TIMERS - 1 {
+                    true => message.tuple_elems()[2],
+                    false => message,
+                };
+                assert_eq!(crate::binary::to_bytes(bytes), vec![7; MB as usize]);
+            }
+            assert!(crate::bif::b_send_after(h.process(), &[Eterm::small(1), s.entry, Eterm::OK]).is_ok());
+            assert_eq!(outcome(h, &s, &scope), "{returned,normal}");
         });
     }
 

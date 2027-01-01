@@ -971,7 +971,7 @@ impl IodataWalk {
     /// [`IodataWalk::run`] that appends the bytes to `out`: `system_limit` when the scope has no room.
     pub(crate) fn collect(&mut self, p: &mut Process, out: &mut Vec<u8>) -> Result<bool, Exc> {
         let mut roomy = true;
-        let done = self.run(p, &mut |bytes| roomy = roomy && crate::re::append(out, bytes))?;
+        let done = self.run(p, &mut |bytes| roomy = roomy && crate::scope::append(out, bytes))?;
         if roomy { Ok(done) } else { Err(Exc::system_limit()) }
     }
 }
@@ -1033,10 +1033,7 @@ pub fn md5_init(p: &mut Process, _: &[Eterm]) -> BifResult {
 }
 
 fn md5_context(arg: Eterm) -> Result<crate::dist::md5::Context, Exc> {
-    if !arg.is_binary() {
-        return Err(Exc::badarg());
-    }
-    let bytes = crate::binary::to_bytes(arg);
+    let bytes = crate::binary::borrow_binary(arg).ok_or_else(Exc::badarg)?;
     crate::dist::md5::Context::decode(&bytes).ok_or_else(Exc::badarg)
 }
 

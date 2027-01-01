@@ -5,9 +5,11 @@
 //! stay where they are.
 
 use crate::dist::etf::{Decoder, EncodeState, EtfError};
-use crate::heap::{copy_words, OwnedTerm};
+use crate::binary::borrow_binary;
+use crate::heap::{copy_words, make_binary_from_vec, OwnedTerm};
 use crate::nif::heap::TermHeap;
 use crate::term::Eterm;
+use std::borrow::Cow;
 
 /// Why a term did not leave its scope.
 #[derive(Debug, PartialEq, Eq)]
@@ -20,7 +22,7 @@ pub(crate) enum Refused {
 
 /// A term on its way.
 pub(crate) struct Packed {
-    bytes: Vec<u8>,
+    bytes: Cow<'static, [u8]>,
     /// Only the atoms the receiver knows arrive.
     known_atoms: bool,
 }
@@ -47,7 +49,7 @@ impl Packed {
             }
             // Of a scope that ends, or has no room any more, what is complete is still told.
             if done {
-                return Ok(Self { bytes, known_atoms: scope.island.is_some() });
+                return Ok(Self { bytes: bytes.into(), known_atoms: scope.island.is_some() });
             }
             if bytes.len() > room || scope.is_ending() {
                 return Err(Refused::Memory);
@@ -57,6 +59,16 @@ impl Packed {
 
     pub(crate) fn len(&self) -> usize {
         self.bytes.len()
+    }
+
+    /// A binary of the current scope, which the term is from, to keep it in until it goes.
+    pub(crate) fn into_binary(self) -> OwnedTerm {
+        OwnedTerm::build(|frag| make_binary_from_vec(frag, self.bytes.into_owned()))
+    }
+
+    /// What [`Self::into_binary`] keeps in `kept`, while that is there.
+    pub(crate) fn kept(kept: &OwnedTerm) -> Option<Self> {
+        Some(Self { bytes: borrow_binary(kept.term)?, known_atoms: super::current().island.is_some() })
     }
 
     /// The term, made in the current scope.

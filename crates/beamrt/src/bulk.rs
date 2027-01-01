@@ -56,11 +56,16 @@ pub(crate) enum OutputSizing {
 /// mark (a 64 MiB result took over 128 MiB): measure first. Native allocators return large
 /// blocks as they are freed, and a second walk over a long list costs 16-60% more time than
 /// the doubling's copies (Linux x86-64): grow and join.
-pub(crate) const OUTPUT_SIZING: OutputSizing = if cfg!(target_arch = "wasm32") {
+const OUTPUT_SIZING: OutputSizing = if cfg!(target_arch = "wasm32") {
     OutputSizing::MeasureFirst
 } else {
     OutputSizing::GrowThenJoin
 };
+
+/// The target's sizing, but a scope with a limit is asked for room, and so has to be told how much.
+pub(crate) fn output_sizing() -> OutputSizing {
+    if crate::scope::confined().is_some() { OutputSizing::MeasureFirst } else { OUTPUT_SIZING }
+}
 
 /// Outputs past this many bytes continue in fixed chunks.
 pub(crate) const LARGE_OUTPUT: usize = 1 << 20;
@@ -670,9 +675,9 @@ fn put_short(w: &mut binary::BitWriter, t: Eterm) -> bool {
     true
 }
 
-/// `list_to_bitstring/1`, sized by the target's [`OUTPUT_SIZING`]; copies in slices.
+/// `list_to_bitstring/1`; copies in slices.
 pub(crate) fn list_to_bitstring(p: &mut Process, a: &[Eterm]) -> BifResult {
-    list_to_bitstring_sized(p, a, OUTPUT_SIZING)
+    list_to_bitstring_sized(p, a, output_sizing())
 }
 
 /// [`list_to_bitstring`] with the sizing given: the first call picks the phase, which a

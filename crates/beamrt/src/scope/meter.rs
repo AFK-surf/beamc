@@ -129,6 +129,30 @@ pub(crate) fn has_room(bytes: usize) -> bool {
     crate::account::has_room(bytes)
 }
 
+/// Makes `out` large enough for `more` at once; whether the scope has room for that.
+#[inline]
+pub(crate) fn grow<T>(out: &mut Vec<T>, more: usize) -> bool {
+    more <= out.capacity() - out.len() || grow_now(out, more)
+}
+
+#[cold]
+fn grow_now<T>(out: &mut Vec<T>, more: usize) -> bool {
+    let growth = crate::binary::growth(out, more);
+    if growth > WIDE_BYTES && !has_room(growth) {
+        return false;
+    }
+    out.try_reserve(more).is_ok()
+}
+
+/// Appends `bytes` to `out`; whether the scope has room for them.
+pub(crate) fn append(out: &mut Vec<u8>, bytes: &[u8]) -> bool {
+    let roomy = grow(out, bytes.len());
+    if roomy {
+        out.extend_from_slice(bytes);
+    }
+    roomy
+}
+
 impl Meter {
     /// The bound on a walk that starts now in the current scope.
     pub(crate) fn new() -> Self {

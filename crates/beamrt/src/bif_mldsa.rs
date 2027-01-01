@@ -3,19 +3,29 @@
 //! are the standard's encodings, the context is empty and signing takes 32 random bytes.
 
 use crate::bif::{set_trap, take_trap, Exc, BIF_CRYPTO_MLDSA};
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", test))]
 use crate::bif::{charge, BifResult};
 use crate::bif_apps::IodataWalk;
+#[cfg(any(target_arch = "wasm32", test))]
+use crate::bif_apps::IODATA_BYTES_PER_RED;
+use crate::binary::borrow_binary;
 use crate::bif_crypto::{atom_is, nif_error};
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", test))]
 use crate::heap;
 use crate::process::Process;
 use crate::term::Eterm;
 use fips204::ml_dsa_87::{PrivateKey, PublicKey, KG, PK_LEN, SIG_LEN, SK_LEN};
 use fips204::traits::{KeyGen, SerDes, Signer, Verifier};
+use std::borrow::Cow;
 
-/// What a key or signature operation costs, one to three milliseconds: a whole slice.
+/// What a key or signature operation costs, one to three milliseconds: a whole slice. Its message
+/// is hashed besides.
 const OPERATION_REDS: i64 = 4000;
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn charge_operation(p: &mut Process, message: &[u8]) {
+    charge(p, OPERATION_REDS + (message.len() / IODATA_BYTES_PER_RED) as i64);
+}
 
 fn key_pair(seed: &[u8; 32]) -> ([u8; PK_LEN], [u8; SK_LEN]) {
     let (public, private) = KG::keygen_from_seed(seed);
@@ -47,15 +57,12 @@ fn bad_key(p: &mut Process) -> Exc {
     nif_error(p, "error", "pkey.c", 649, "Can't create PKEY fromdata")
 }
 
-fn key_bytes(p: &mut Process, key: Eterm) -> Result<Vec<u8>, Exc> {
-    if !key.is_binary() {
-        // OTP says "public" for both.
-        return Err(nif_error(p, "error", "pkey.c", 621, "Invalid public key"));
-    }
-    Ok(crate::binary::to_bytes(key))
+fn key_bytes(p: &mut Process, key: Eterm) -> Result<Cow<'static, [u8]>, Exc> {
+    // OTP says "public" for both.
+    borrow_binary(key).ok_or_else(|| nif_error(p, "error", "pkey.c", 621, "Invalid public key"))
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", test))]
 fn random() -> Result<[u8; 32], Exc> {
     let mut bytes = [0; 32];
     crate::sys::random::fill(&mut bytes)
@@ -64,7 +71,7 @@ fn random() -> Result<[u8; 32], Exc> {
 }
 
 /// `crypto:generate_key(mldsa87, [])`: `{PublicKey, PrivateKey}`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", test))]
 pub fn generate_key(p: &mut Process, x: &[Eterm]) -> BifResult {
     if !atom_is(x[0], "mldsa87") {
         return Err(nif_error(p, "notsup", "evp.c", 259, "Unsupported key type"));
@@ -124,7 +131,7 @@ fn message(p: &mut Process, x: &[Eterm]) -> Result<Vec<u8>, Exc> {
 
 /// `crypto:sign(mldsa87, none, Msg, Key)`, where `Key` is a private key, `{expandedkey, Key}` or
 /// `{seed, Seed}`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", test))]
 pub fn sign(p: &mut Process, x: &[Eterm]) -> BifResult {
     let message = message(p, x)?;
     let (key, seed) = match x[3] {
@@ -140,7 +147,7 @@ pub fn sign(p: &mut Process, x: &[Eterm]) -> BifResult {
         return Err(bad_key(p));
     };
     let signature = sign_message(&key, &message, &random()?);
-    charge(p, OPERATION_REDS);
+    charge_operation(p, &message);
     match signature {
         Some(signature) => Ok(heap::make_binary(p, &signature)),
         None => Err(nif_error(p, "error", "pkey.c", 884, "Can't EVP_PKEY_sign")),
@@ -148,15 +155,15 @@ pub fn sign(p: &mut Process, x: &[Eterm]) -> BifResult {
 }
 
 /// `crypto:verify(mldsa87, none, Msg, Signature, PublicKey)`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", test))]
 pub fn verify(p: &mut Process, x: &[Eterm]) -> BifResult {
     let message = message(p, x)?;
-    if !x[3].is_binary() {
+    let Some(signature) = borrow_binary(x[3]) else {
         return Err(nif_error(p, "badarg", "pkey.c", 1041, "Expected a binary"));
-    }
+    };
     let key = key_bytes(p, x[4])?;
-    let valid = verify_message(&key, &message, &crate::binary::to_bytes(x[3]));
-    charge(p, OPERATION_REDS);
+    let valid = verify_message(&key, &message, &signature);
+    charge_operation(p, &message);
     valid.map(Eterm::from_bool).ok_or_else(|| bad_key(p))
 }
 

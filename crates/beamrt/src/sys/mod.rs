@@ -10,6 +10,8 @@ mod wasm;
 pub use unix::nif;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use unix::{clock, fd, memory, signal, thread, tty};
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use unix::random;
 
 #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
 pub(crate) use wasm::env;

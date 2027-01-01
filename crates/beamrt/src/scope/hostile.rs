@@ -13,6 +13,7 @@ use crate::process::Proc;
 use crate::term::Eterm;
 use beamc_core::abi_names::direct_bif;
 use beamc_core::opt::facts::bifs::{Ret, Row};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -22,7 +23,7 @@ fn calls() -> usize {
     std::env::var("HOSTILE_CALLS").ok().and_then(|n| n.parse().ok()).unwrap_or(100)
 }
 
-fn atom(name: &str) -> Eterm {
+pub(super) fn atom(name: &str) -> Eterm {
     Eterm::from_atom(crate::atom::try_intern(name).expect("room for an atom"))
 }
 
@@ -171,6 +172,19 @@ fn right(h: &mut Proc, name: &str) -> Vec<Eterm> {
         "erts_internal:atomics_new/2" => vec![small(8), small(0)],
         "erts_internal:counters_new/1" => vec![small(8)],
         "ets:new/2" => vec![atom("table"), Eterm::NIL],
+        "crypto:hash/2" => vec![atom("sha256"), h.binary(b"42")],
+        "crypto:hash_init/1" => vec![atom("sha256")],
+        "crypto:hash_update/2" | "crypto:hash_final/1" => {
+            let state = named(h, "crypto:hash_init/1", &[atom("sha256")]).expect("a state");
+            if name.contains("final") { vec![state] } else { vec![state, h.binary(b"42")] }
+        }
+        "crypto:mac/4" => vec![atom("hmac"), atom("sha256"), h.binary(b"key"), h.binary(b"42")],
+        "crypto:generate_key/2" => vec![atom("mldsa87"), Eterm::NIL],
+        "crypto:sign/4" => {
+            let seed = h.binary(&[7; 32]);
+            vec![atom("mldsa87"), atom("none"), h.binary(b"42"), h.tuple(&[atom("seed"), seed])]
+        }
+        "crypto:verify/5" => vec![atom("mldsa87"), atom("none"), h.binary(b"42"), h.binary(&[0; 4627]), h.binary(&[0; 2592])],
         "ets:match_spec_compile/1" => {
             let body = h.list(&[small(1)]);
             let clause = h.tuple(&[small(1), Eterm::NIL, body]);
@@ -209,8 +223,14 @@ fn not_given(scope: ScopeRef, answer: Eterm, parent: Eterm) -> Vec<Eterm> {
     found
 }
 
+/// Takes what the scope of `h` has left, but for a few hundred kilobytes or a few megabytes: `n` tells how many.
+pub(super) fn ballast(h: &mut Proc, n: usize) -> Vec<u8> {
+    let left = (300 << 10) << (n % 5);
+    Vec::with_capacity(h.process().scope.account().room().saturating_sub(left))
+}
+
 /// Calls `entry` and waits for its answer.
-fn call(h: &mut Proc, entry: &BifEntry, args: &[Eterm]) -> BifResult {
+pub(super) fn call(h: &mut Proc, entry: &BifEntry, args: &[Eterm]) -> BifResult {
     loop {
         match bif::call_entry(h.process(), entry, args) {
             Err(e) if e.is_trap() => h.yield_now(),
@@ -220,33 +240,50 @@ fn call(h: &mut Proc, entry: &BifEntry, args: &[Eterm]) -> BifResult {
     }
 }
 
-fn builtin(name: &str) -> &'static BifEntry {
-    let is = |entry: &&'static BifEntry| format!("{}:{}/{}", entry.module, entry.name, entry.arity) == name;
-    bif::every_entry().into_iter().find(is).unwrap_or_else(|| panic!("there is no {name}"))
+pub(super) fn builtin(name: &str) -> &'static BifEntry {
+    static ALL: std::sync::OnceLock<HashMap<String, &'static BifEntry>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| bif::every_entry().into_iter().map(|entry| (format!("{}:{}/{}", entry.module, entry.name, entry.arity), entry)).collect())
+        .get(name)
+        .unwrap_or_else(|| panic!("there is no {name}"))
 }
 
 fn named(h: &mut Proc, name: &str, args: &[Eterm]) -> Option<Eterm> {
     call(h, builtin(name), args).ok()
 }
 
+/// What the scope has left when a call is made.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Room {
+    Much,
+    /// A few hundred kilobytes or a few megabytes.
+    Little,
+    /// Nothing before the first, and all are made in the turn it has left.
+    None,
+}
+
 /// What the calls of one builtin have come to.
-struct Calls {
+pub(super) struct Calls {
     entry: &'static BifEntry,
-    /// The scope is out of memory before the first, and all are made in the turn it has left.
-    late: bool,
-    name: String,
+    room: Room,
+    pub(super) name: String,
     /// Calls begun.
-    begun: AtomicUsize,
+    pub(super) begun: AtomicUsize,
     /// All have been.
-    over: AtomicBool,
-    refused: AtomicUsize,
+    pub(super) over: AtomicBool,
+    pub(super) refused: AtomicUsize,
     /// Calls that returned.
-    answered: AtomicUsize,
+    pub(super) answered: AtomicUsize,
     /// The longest it kept its thread at once.
-    slowest: Mutex<Duration>,
+    pub(super) slowest: Mutex<Duration>,
     /// Which arguments the last call had, of those of [`arguments`].
-    last: Mutex<Vec<usize>>,
-    wrong: Mutex<Vec<String>>,
+    pub(super) last: Mutex<Vec<usize>>,
+    pub(super) wrong: Mutex<Vec<String>>,
+}
+
+impl Calls {
+    pub(super) fn new(entry: &'static BifEntry, name: &str, room: Room) -> Arc<Self> {
+        Arc::new(Self { entry, room, name: name.into(), begun: AtomicUsize::new(0), over: AtomicBool::new(false), refused: AtomicUsize::new(0), answered: AtomicUsize::new(0), slowest: Default::default(), last: Default::default(), wrong: Default::default() })
+    }
 }
 
 /// At least as many as [`arguments`] and [`right`] make.
@@ -279,7 +316,7 @@ fn call_on(h: &mut Proc, calls: &Calls, total: usize) {
         })
         .collect();
     let all = known.checked_pow(arity as u32).unwrap_or(usize::MAX);
-    if calls.late {
+    if calls.room == Room::None {
         assert!(!super::pass(usize::MAX) && scope.is_ending());
     }
     loop {
@@ -321,7 +358,9 @@ fn call_on(h: &mut Proc, calls: &Calls, total: usize) {
             .collect();
         drop(last);
         let given = promise.as_mut().map(|promise| promise.given(&args));
-        let answer = if calls.late { bif::call_entry(h.process(), entry, &args) } else { call(h, entry, &args) };
+        let ballast = (calls.room == Room::Little).then(|| ballast(h, n));
+        let answer = if calls.room == Room::None { bif::call_entry(h.process(), entry, &args) } else { call(h, entry, &args) };
+        drop(ballast);
         if let Ok(term) = &answer {
             calls.answered.fetch_add(1, Ordering::Relaxed);
             // Also of one that ends early for want of room: the caller goes on with it until its turn ends.
@@ -347,24 +386,29 @@ fn call_on(h: &mut Proc, calls: &Calls, total: usize) {
         }
         h.process().roots.truncate(known);
         h.gc_if_needed();
-        if !calls.late {
+        if calls.room != Room::None {
             h.bump_reds(1);
         }
     }
 }
 
 /// Makes all calls of `entry`, in as many scopes as they end; what came of it.
-fn try_builtin(h: &mut Proc, entry: &'static BifEntry, name: &str, total: usize, late: bool) -> Tried {
-    let calls = Arc::new(Calls { entry, late, name: name.into(), begun: AtomicUsize::new(0), over: AtomicBool::new(false), refused: AtomicUsize::new(0), answered: AtomicUsize::new(0), slowest: Default::default(), last: Default::default(), wrong: Default::default() });
-    let mut waits = false;
-    let mut before = 0;
+fn try_builtin(h: &mut Proc, entry: &'static BifEntry, name: &str, total: usize, room: Room) -> Tried {
     // Making the arguments again takes longer than most calls, and some builtins end a scope with
     // nearly each.
     let each = if row(entry).is_some() { POOL * entry.arity as usize } else { 0 };
-    for _ in 0..1 + (total + each) / 25 {
+    tried(h, Calls::new(entry, name, room), 1 + (total + each) / 25, move |h, calls| call_on(h, calls, total))
+}
+
+/// Has `play` make the calls, in `most` scopes at most; what came of it.
+pub(super) fn tried(h: &mut Proc, calls: Arc<Calls>, most: usize, play: impl Fn(&mut Proc, &Calls) + Copy + Send + 'static) -> Tried {
+    let name = &calls.name;
+    let mut waits = false;
+    let mut before = 0;
+    for _ in 0..most {
         let theirs = calls.clone();
         let me = h.pid();
-        let (s, scope) = started(h, 32 * MB, body(move |h| call_on(h, &theirs, total)), me);
+        let (s, scope) = started(h, 32 * MB, body(move |h| play(h, &theirs)), me);
         let mut quiet = (usize::MAX, Instant::now());
         loop {
             // What it sends us is its own until we take it.
@@ -383,7 +427,7 @@ fn try_builtin(h: &mut Proc, entry: &'static BifEntry, name: &str, total: usize,
             } else if scope.island().is_stopping() {
                 if quietly > Duration::from_secs(20) {
                     calls.wrong.lock().unwrap().push(format!("{name}: call {begun} does not end with its scope"));
-                    return (calls, waits);
+                    return (calls.clone(), waits);
                 }
             } else if quietly > Duration::from_millis(200) && scope.island().queue.lock().unwrap().idle {
                 // It waits for something that does not come.
@@ -412,14 +456,14 @@ fn try_builtin(h: &mut Proc, entry: &'static BifEntry, name: &str, total: usize,
         before = begun;
         h.process().roots.clear();
     }
-    (calls, waits)
+    (calls.clone(), waits)
 }
 
 /// What came of the calls of one builtin, and whether it waited in any.
-type Tried = (Arc<Calls>, bool);
+pub(super) type Tried = (Arc<Calls>, bool);
 
 /// What came of every builtin that is one of `chosen`, on four threads.
-fn try_each(total: usize, late: bool, chosen: fn(&BifEntry) -> bool) -> Vec<Tried> {
+fn try_each(total: usize, room: Room, chosen: fn(&BifEntry) -> bool) -> Vec<Tried> {
     let next = Arc::new(AtomicUsize::new(0));
     let all: Arc<Mutex<Vec<Tried>>> = Default::default();
     let only = std::env::var("HOSTILE_ONLY").ok();
@@ -440,7 +484,7 @@ fn try_each(total: usize, late: bool, chosen: fn(&BifEntry) -> bool) -> Vec<Trie
                     if only.is_some() || std::env::var("HOSTILE_CALLS").is_ok() {
                         eprintln!("{name}");
                     }
-                    let tried = try_builtin(h, entry, &name, total, late);
+                    let tried = try_builtin(h, entry, &name, total, room);
                     all.lock().unwrap().push(tried);
                 })
             })
@@ -459,7 +503,7 @@ fn row(entry: &BifEntry) -> Option<&'static Row> {
 #[test]
 fn built_ins_return_what_the_compiler_was_promised() {
     let (mut wrong, mut silent) = (Vec::new(), Vec::new());
-    for (calls, _) in try_each(calls(), false, |entry| row(entry).is_some()) {
+    for (calls, _) in try_each(calls(), Room::Much, |entry| row(entry).is_some()) {
         wrong.append(&mut calls.wrong.lock().unwrap());
         let answers = row(calls.entry).is_some_and(|row| !matches!(row.ret, Ret::Never | Ret::Raise));
         if answers && calls.answered.load(Ordering::Relaxed) == 0 {
@@ -470,10 +514,22 @@ fn built_ins_return_what_the_compiler_was_promised() {
     assert!(silent.is_empty(), "never answered: {silent:?}");
 }
 
+/// What takes much at once asks for it before.
+#[test]
+fn nothing_takes_much_without_asking() {
+    if !alone("hostile::nothing_takes_much_without_asking") {
+        return;
+    }
+    let all = try_each(calls(), Room::Little, |_| true);
+    let wrong: Vec<_> = all.iter().flat_map(|(calls, _)| std::mem::take(&mut *calls.wrong.lock().unwrap())).collect();
+    let found = crate::account::unasked::found();
+    assert!(found.is_empty() && wrong.is_empty(), "{}", [found, wrong].concat().join("\n"));
+}
+
 /// Compiled code goes on until its turn ends, and believes what it is told until then.
 #[test]
 fn built_ins_keep_their_promises_when_the_scope_is_out_of_memory() {
-    let all = try_each(calls(), true, |_| true);
+    let all = try_each(calls(), Room::None, |_| true);
     let wrong: Vec<_> = all.iter().flat_map(|(calls, _)| std::mem::take(&mut *calls.wrong.lock().unwrap())).collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
@@ -595,7 +651,7 @@ fn nothing_in_a_scope_is_reached_by_its_id() {
 #[test]
 fn no_builtin_does_harm_whatever_it_is_called_with() {
     let (mut told, mut wrong) = (Vec::new(), Vec::new());
-    for (calls, waits) in try_each(calls(), false, |_| true) {
+    for (calls, waits) in try_each(calls(), Room::Much, |_| true) {
         let refused = calls.refused.load(Ordering::Relaxed) != 0;
         wrong.append(&mut calls.wrong.lock().unwrap());
         told.push((*calls.slowest.lock().unwrap(), calls.name.clone(), refused, waits));
@@ -613,13 +669,13 @@ fn no_builtin_does_harm_whatever_it_is_called_with() {
 
 /// Whether nothing else runs in this process, which has a single arena: the test `name` is run again
 /// in one like that, or else what [`allocated`] tells is of everybody, or not of all.
-fn alone(name: &str) -> bool {
+pub(super) fn alone(name: &str) -> bool {
     const ALONE: &str = "BEAMRT_ALONE";
     if std::env::var_os(ALONE).is_some() {
         return true;
     }
     let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-    command.args(["--exact", &format!("scope::hostile::{name}"), "--nocapture"]).env(ALONE, "1").env("MALLOC_ARENA_MAX", "1");
+    command.args(["--exact", &format!("scope::{name}"), "--nocapture"]).env(ALONE, "1").env("MALLOC_ARENA_MAX", "1");
     // What a thread's own bins keep counts as taken.
     command.env("GLIBC_TUNABLES", "glibc.malloc.tcache_count=0");
     let out = command.output().unwrap();
@@ -722,7 +778,7 @@ fn kept(h: &mut Proc, entry: &BifEntry, args: &[usize], from: i64) -> Option<(i6
 #[test]
 #[cfg(target_env = "gnu")]
 fn what_a_builtin_keeps_is_charged() {
-    if !alone("what_a_builtin_keeps_is_charged") {
+    if !alone("hostile::what_a_builtin_keeps_is_charged") {
         return;
     }
     let free = Arc::new(Mutex::new(Vec::new()));
@@ -807,7 +863,7 @@ fn ends_after(limit: u64, f: impl FnOnce(&mut Proc) + Send + 'static) -> (String
 #[test]
 #[cfg(target_env = "gnu")]
 fn what_a_table_takes_is_charged() {
-    if !alone("what_a_table_takes_is_charged") {
+    if !alone("hostile::what_a_table_takes_is_charged") {
         return;
     }
     /// A table of `objects` objects `{I}`, or all `{1}`: its place on the roots.
@@ -1101,7 +1157,7 @@ fn a_buffer_that_is_large_enough_needs_no_room() {
         let account = h.process().scope.account();
         // What was asked for at once is there at once: three parts do not double it twice.
         let mut parts: Vec<u8> = Vec::with_capacity(64 << 10);
-        assert!(crate::re::grow(&mut parts, 192 << 10));
+        assert!(crate::scope::grow(&mut parts, 192 << 10));
         assert_eq!(parts.capacity(), 192 << 10);
         let mut out = Vec::with_capacity(1 << 20);
         let _rest = vec![0u8; account.room() - (128 << 10)];
@@ -1247,7 +1303,7 @@ fn mapped() -> (i64, usize) {
 fn a_scope_pays_for_the_containers_its_blocks_keep() {
     use crate::binary::RcBinary;
     use crate::heap::Block;
-    if !alone("a_scope_pays_for_the_containers_its_blocks_keep") {
+    if !alone("hostile::a_scope_pays_for_the_containers_its_blocks_keep") {
         return;
     }
     /// Memory that the instance keeps for everybody, whatever a scope does: pools, spare carriers.
@@ -1824,7 +1880,7 @@ fn no_port_crosses() {
 #[test]
 fn no_call_by_name_goes_round_the_table() {
     // It tells the instance that there are hooks, and other tests export functions of these names.
-    if !alone("no_call_by_name_goes_round_the_table") {
+    if !alone("hostile::no_call_by_name_goes_round_the_table") {
         return;
     }
     use crate::exports::{resolve_fun_impl, resolve_mfa_by_name, resolve_mfa_impl};

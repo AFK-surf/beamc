@@ -411,22 +411,22 @@ fn gc_state<A: heap::TermAlloc + ?Sized>(process: &mut Process, out: &mut A) -> 
         + h.survivors.iter().map(|f| f.used_words()).sum::<usize>();
     let (bin, bin_limit, old_bin, old_bin_limit) = h.binary_heap_state();
     let values = [
-        ("old_heap_block_size", h.old.as_ref().map_or(0, |b| b.words())),
-        ("heap_block_size", h.young.words()),
-        ("mbuf_size", mbuf),
-        ("recent_size", h.high_water.saturating_sub(young) / 8),
-        ("stack_size", stack_words(process)),
-        ("old_heap_size", h.old_used_words()),
-        ("heap_size", (process.ctx.heap_top() as usize).saturating_sub(young) / 8),
-        ("bin_vheap_size", bin),
-        ("bin_vheap_block_size", bin_limit),
-        ("bin_old_vheap_size", old_bin),
-        ("bin_old_vheap_block_size", old_bin_limit),
+        (crate::atom!("old_heap_block_size"), h.old.as_ref().map_or(0, |b| b.words())),
+        (crate::atom!("heap_block_size"), h.young.words()),
+        (crate::atom!("mbuf_size"), mbuf),
+        (crate::atom!("recent_size"), h.high_water.saturating_sub(young) / 8),
+        (crate::atom!("stack_size"), stack_words(process)),
+        (crate::atom!("old_heap_size"), h.old_used_words()),
+        (crate::atom!("heap_size"), (process.ctx.heap_top() as usize).saturating_sub(young) / 8),
+        (crate::atom!("bin_vheap_size"), bin),
+        (crate::atom!("bin_vheap_block_size"), bin_limit),
+        (crate::atom!("bin_old_vheap_size"), old_bin),
+        (crate::atom!("bin_old_vheap_block_size"), old_bin_limit),
     ];
     let mut result = Eterm::NIL;
     for (key, value) in values.into_iter().rev() {
         let value = heap::make_uint(out, value as u64);
-        let item = heap::make_tuple(out, &[atom(key), value]);
+        let item = heap::make_tuple(out, &[key, value]);
         result = heap::make_cons(out, item, result);
     }
     result

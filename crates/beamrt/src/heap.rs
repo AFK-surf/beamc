@@ -2136,7 +2136,9 @@ impl HeapFrag {
         } else {
             unsafe { MbufHeader::payload_cap(self.tail) }
         };
-        let size = words.max(prev.saturating_mul(2)).max(16);
+        // Twice as large as the chunk before, but at most half of the room that is left.
+        let ahead = prev.saturating_mul(2).min(crate::account::room() / (2 * size_of::<u64>()));
+        let size = words.max(ahead).max(16);
         let used_u32 = u32::try_from(words).expect("MbufHeader used_words exceeds u32::MAX");
         let hdr = MbufHeader::alloc(size);
         unsafe {

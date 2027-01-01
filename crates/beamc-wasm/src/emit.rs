@@ -1653,11 +1653,11 @@ impl<'a, 'state> Emitter<'a, 'state> {
             if splits_call(instr) && direct_bif.is_none() {
                 let next = n.next.expect("call continuation");
                 if self.is_direct() {
-                    let check = self.direct_call_or_helper(instr, next);
+                    let check = self.direct_call_or_helper(instr, next)?;
                     self.work.push(Work::Edge(next, &[], self.frame_live));
                     self.check(check);
                 } else {
-                    self.call(instr, next);
+                    self.call(instr, next)?;
                 }
                 return Ok(());
             }
@@ -1995,10 +1995,10 @@ impl<'a, 'state> Emitter<'a, 'state> {
                 fun_val,
                 args,
             } => {
-                self.dynamic_call(Dynamic::Apply(*mod_val, *fun_val), args, None);
+                self.dynamic_call(Dynamic::Apply(*mod_val, *fun_val), args, None)?;
             }
             SsaTerm::TailCallFun { fun_val, args } => {
-                self.dynamic_call(Dynamic::Fun(*fun_val), args, None);
+                self.dynamic_call(Dynamic::Fun(*fun_val), args, None)?;
             }
             SsaTerm::TailCallBif {
                 mod_atom,
@@ -2026,7 +2026,7 @@ impl<'a, 'state> Emitter<'a, 'state> {
                     self.b.load(I32, CONT);
                     self.b.return_call_indirect(self.plan.returns.sig);
                 } else {
-                    self.dynamic_call(Dynamic::Bif(*mod_atom, *fun_atom), args, None);
+                    self.dynamic_call(Dynamic::Bif(*mod_atom, *fun_atom), args, None)?;
                 }
             }
             SsaTerm::Unreachable => self.b.unreachable(),
@@ -2467,7 +2467,10 @@ impl Emitter<'_, '_> {
         self.b.set(hp);
     }
 
-    fn xargs(&mut self, args: &[ValId]) {
+    fn xargs(&mut self, args: &[ValId]) -> Result<(), CompileError> {
+        if args.len() > CTX_X_MAX_ARGS {
+            return Err(error("call arity exceeds the x register file"));
+        }
         if args.len() > CTX_X_REG_COUNT {
             let helper = self
                 .global
@@ -2486,6 +2489,7 @@ impl Emitter<'_, '_> {
             }
             self.b.store(if typ == I32 { I64 } else { typ }, offset);
         }
+        Ok(())
     }
 
     fn install_continuation(&mut self, node: NodeId) {
@@ -2575,7 +2579,7 @@ impl Emitter<'_, '_> {
         Check::Fail(exc)
     }
 
-    fn call(&mut self, instr: &SsaInstr, resume: NodeId) {
+    fn call(&mut self, instr: &SsaInstr, resume: NodeId) -> Result<(), CompileError> {
         use beamc_wasm_abi::Helper;
         match instr {
             SsaInstr::CallDirect { callee, args, .. } => {
@@ -2629,7 +2633,7 @@ impl Emitter<'_, '_> {
                 args,
                 ..
             } => {
-                self.dynamic_call(Dynamic::Bif(*mod_atom, *fun_atom), args, Some(resume));
+                self.dynamic_call(Dynamic::Bif(*mod_atom, *fun_atom), args, Some(resume))?;
             }
             SsaInstr::CallApply {
                 mod_val,
@@ -2637,10 +2641,10 @@ impl Emitter<'_, '_> {
                 args,
                 ..
             } => {
-                self.dynamic_call(Dynamic::Apply(*mod_val, *fun_val), args, Some(resume));
+                self.dynamic_call(Dynamic::Apply(*mod_val, *fun_val), args, Some(resume))?;
             }
             SsaInstr::CallFun { fun_val, args, .. } => {
-                self.dynamic_call(Dynamic::Fun(*fun_val), args, Some(resume));
+                self.dynamic_call(Dynamic::Fun(*fun_val), args, Some(resume))?;
             }
             SsaInstr::RecvWait { timeout, .. } => {
                 self.install_continuation(resume);
@@ -2661,9 +2665,15 @@ impl Emitter<'_, '_> {
             }
             _ => unreachable!("only calls and suspend ops need a continuation"),
         }
+        Ok(())
     }
 
-    fn dynamic_call(&mut self, dynamic: Dynamic, args: &[ValId], resume: Option<NodeId>) -> Check {
+    fn dynamic_call(
+        &mut self,
+        dynamic: Dynamic,
+        args: &[ValId],
+        resume: Option<NodeId>,
+    ) -> Result<Check, CompileError> {
         use beamc_wasm_abi::Helper;
         if !self.is_direct() {
             if let Some(resume) = resume {
@@ -2671,7 +2681,7 @@ impl Emitter<'_, '_> {
             }
         }
         self.save_site();
-        self.xargs(args);
+        self.xargs(args)?;
         let func = match dynamic {
             Dynamic::Fun(_) => self.helper(Helper::ApplyFun, SYM_APPLY_FUN, &[I32, I64, I64]),
             _ => self.helper(Helper::ApplyMfa, SYM_APPLY_MFA, &[I32, I64, I64, I64]),
@@ -2691,7 +2701,7 @@ impl Emitter<'_, '_> {
         self.b.const_i64(args.len() as u64);
         self.b.call(func);
         if self.is_direct() {
-            return self.dynamic_result(resume);
+            return Ok(self.dynamic_result(resume));
         }
         self.return_if_block();
         if resume.is_none() {
@@ -2722,7 +2732,7 @@ impl Emitter<'_, '_> {
         self.b.get(self.result_local);
         self.b.i32_wrap_i64();
         self.b.return_call_indirect(self.global.xentry);
-        Check::None
+        Ok(Check::None)
     }
 }
 
@@ -2734,7 +2744,7 @@ impl Emitter<'_, '_> {
             SsaInstr::HeapCheck { words } => self.heap_check(*words),
             SsaInstr::MakeFun { dst, callee, free } => {
                 self.save_site();
-                self.xargs(free);
+                self.xargs(free)?;
                 let helper = self.helper(Helper::MakeFun, SYM_MAKE_FUN, &[I32, I64, I64, I64]);
                 self.b.get(CTX);
                 self.b

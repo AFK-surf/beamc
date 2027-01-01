@@ -233,7 +233,7 @@ impl EncodeJob {
                         self.stage = if self.local {
                             EncodeStage::Local(LocalHash::new(self.body.len() - 6))
                         } else {
-                            self.after_hash()
+                            self.after_hash()?
                         };
                     }
                 }
@@ -246,7 +246,7 @@ impl EncodeJob {
                             unreachable!();
                         };
                         self.body[2..6].copy_from_slice(&hash.finish().to_be_bytes());
-                        self.stage = self.after_hash();
+                        self.stage = self.after_hash()?;
                     }
                 }
                 EncodeStage::Compress(stream) => {
@@ -272,13 +272,13 @@ impl EncodeJob {
         Ok((initial, false))
     }
 
-    fn after_hash(&self) -> EncodeStage {
+    fn after_hash(&self) -> Result<EncodeStage, EtfError> {
         if self.compressed {
             let mut header = [VERSION, COMPRESSED, 0, 0, 0, 0];
-            header[2..].copy_from_slice(&((self.body.len() - 1) as u32).to_be_bytes());
-            EncodeStage::Compress(zlib::Deflater::new(&header))
+            header[2..].copy_from_slice(&length(self.body.len() - 1)?);
+            Ok(EncodeStage::Compress(zlib::Deflater::new(&header)))
         } else {
-            EncodeStage::Done
+            Ok(EncodeStage::Done)
         }
     }
 
@@ -359,7 +359,7 @@ impl EncodeState {
             return Err(EtfError::Unencodable(text));
         }
         out.push(BINARY_EXT);
-        out.extend_from_slice(&(text.len() as u32).to_be_bytes());
+        out.extend_from_slice(&length(text.len())?);
         out.extend_from_slice(text.as_bytes());
         Ok(())
     }
@@ -538,8 +538,8 @@ impl EncodeState {
                 }
                 EncodeOp::PatchFunSize { start } => {
                     self.patches -= 1;
-                    let size = (out.len() - start - 1) as u32;
-                    out[start + 1..start + 5].copy_from_slice(&size.to_be_bytes());
+                    let size = length(out.len() - start - 1)?;
+                    out[start + 1..start + 5].copy_from_slice(&size);
                     continue;
                 }
             };
@@ -601,7 +601,7 @@ impl EncodeState {
                         out.push(bytes as u8);
                     } else {
                         out.push(LARGE_BIG_EXT);
-                        out.extend_from_slice(&(bytes as u32).to_be_bytes());
+                        out.extend_from_slice(&length(bytes)?);
                     }
                     out.push(neg as u8);
                     stack.push(EncodeOp::Bignum {
@@ -631,13 +631,13 @@ impl EncodeState {
                         out.push(elems.len() as u8);
                     } else {
                         out.push(LARGE_TUPLE_EXT);
-                        out.extend_from_slice(&(elems.len() as u32).to_be_bytes());
+                        out.extend_from_slice(&length(elems.len())?);
                     }
                     stack.push(EncodeOp::Terms(elems));
                 }
                 BoxedView::Map => {
                     out.push(MAP_EXT);
-                    out.extend_from_slice(&(map::size(cur) as u32).to_be_bytes());
+                    out.extend_from_slice(&length(map::size(cur))?);
                     self.maps.push(MapEncode {
                         cursor: map::Entries::new(cur),
                         sorted: Default::default(),
@@ -654,14 +654,14 @@ impl EncodeState {
                             .any(|name| crate::atom::is_own(name.atom_id())) =>
                 {
                     out.push(LARGE_TUPLE_EXT);
-                    out.extend_from_slice(&(record::field_count(cur) as u32 + 1).to_be_bytes());
+                    out.extend_from_slice(&length(record::field_count(cur) + 1)?);
                     stack.push(EncodeOp::RecordValues { record: cur, index: 0 });
                     stack.push(EncodeOp::Term(record::name(cur)));
                 }
                 BoxedView::Record => {
                     let n = record::field_count(cur);
                     out.push(RECORD_EXT);
-                    out.extend_from_slice(&(n as u32).to_be_bytes());
+                    out.extend_from_slice(&length(n)?);
                     out.push(u8::from(record::exported(cur)));
                     encode_atom_as(
                         atom::name(record::module(cur).atom_id()).unwrap_or(""),
@@ -687,10 +687,10 @@ impl EncodeState {
                     let nbytes = bits.div_ceil(8);
                     if bits.is_multiple_of(8) {
                         out.push(BINARY_EXT);
-                        out.extend_from_slice(&(nbytes as u32).to_be_bytes());
+                        out.extend_from_slice(&length(nbytes)?);
                     } else {
                         out.push(BIT_BINARY_EXT);
-                        out.extend_from_slice(&(nbytes as u32).to_be_bytes());
+                        out.extend_from_slice(&length(nbytes)?);
                         out.push((bits % 8) as u8);
                     }
                     stack.push(EncodeOp::Bitstring {
@@ -758,7 +758,7 @@ impl EncodeState {
                     out.push(entry.arity as u8);
                     out.extend_from_slice(&uniq);
                     out.extend_from_slice(&entry.index.to_be_bytes());
-                    out.extend_from_slice(&(free.len() as u32).to_be_bytes());
+                    out.extend_from_slice(&length(free.len())?);
                     // Module, OldIndex, OldUniq, Pid:
                     encode_atom_as(
                         atom::name(Eterm(entry.module).atom_id()).unwrap_or(""),
@@ -787,6 +787,11 @@ pub fn encode_term(t: Term, out: &mut Vec<u8>) -> Result<(), EtfError> {
     let mut state = EncodeState::new(t);
     while !state.step(4096, out)?.1 {}
     Ok(())
+}
+
+/// A length or a count as the format has it: 4 GiB or more cannot be told.
+fn length(n: impl TryInto<u32>) -> Result<[u8; 4], EtfError> {
+    n.try_into().map(u32::to_be_bytes).map_err(|_| EtfError::SystemLimit)
 }
 
 fn encode_int(v: i128, out: &mut Vec<u8>) {
@@ -1706,6 +1711,13 @@ pub fn decode(data: &[u8], h: &mut Heap) -> Result<Term, EtfError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn what_has_4_gib_is_not_told_to_be_short() {
+        assert_eq!(length(0xffff_ffff_usize).ok(), Some([0xff; 4]));
+        assert!(matches!(length(1_usize << 32), Err(EtfError::SystemLimit)));
+    }
 
     #[test]
     fn roundtrip_core_tags() {

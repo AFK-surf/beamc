@@ -12,6 +12,10 @@ atom_space
 bad_name
 bad_return_value
 beamrt_poll
+bin_old_vheap_block_size
+bin_old_vheap_size
+bin_vheap_block_size
+bin_vheap_size
 blocks
 boolean
 broadcast

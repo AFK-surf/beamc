@@ -2,6 +2,18 @@ pub(crate) mod fd;
 pub(crate) mod memory;
 pub mod nif;
 
+/// In place of the host's in tests of the builtins that only Wasm has.
+#[cfg(test)]
+pub(crate) mod random {
+    pub(crate) const CHUNK: usize = 65_536;
+
+    pub(crate) fn fill(out: &mut [u8]) -> Result<(), i32> {
+        use std::io::Read;
+        let read = std::fs::File::open("/dev/urandom").and_then(|mut file| file.read_exact(out));
+        read.map_err(|e| e.raw_os_error().unwrap_or(-1))
+    }
+}
+
 pub(crate) mod clock {
     pub(crate) use std::time::Instant;
     use std::time::{SystemTime, UNIX_EPOCH};

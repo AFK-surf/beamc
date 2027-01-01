@@ -957,7 +957,7 @@ impl Emitter<'_, '_> {
                 self.tag_small();
                 self.put(dsts[0]);
                 self.b.else_();
-                self.xargs(args);
+                self.xargs(args)?;
                 // The operand is raw float bits, so no x register is a root.
                 self.call_primitive(&PrimOp::FloatBox, 0);
                 self.call_inline_bif(*mod_atom, *fun_atom, 1);
@@ -1006,7 +1006,7 @@ impl Emitter<'_, '_> {
                 if inline {
                     self.b.else_();
                 }
-                self.xargs(args);
+                self.xargs(args)?;
                 self.call_inline_bif(*mod_atom, *fun_atom, args.len() as u64);
                 self.b.get(self.result_local);
                 if inline {
@@ -1055,7 +1055,7 @@ impl Emitter<'_, '_> {
             | PrimOp::BsSkip { .. }
             | PrimOp::BsInitWritable
             | PrimOp::BsCreateBin { .. }
-            | PrimOp::NifStart => return Ok(self.generic_primitive(dsts, op, args, fail)),
+            | PrimOp::NifStart => return self.generic_primitive(dsts, op, args, fail),
         }
         Ok(Check::None)
     }
@@ -1437,7 +1437,7 @@ impl Emitter<'_, '_> {
         if !convert_integer && mach::prim_branch_only(self.f, fail) {
             self.b.const_i32(1);
         } else {
-            self.generic_primitive(&[dst], op, &[src], fail);
+            self.generic_primitive(&[dst], op, &[src], fail)?;
             // The result already lives in a typed local. Later helpers may scan
             // the x bank as tagged terms.
             self.b.get(CTX);
@@ -1479,15 +1479,18 @@ impl Emitter<'_, '_> {
         op: &PrimOp,
         args: &[ValId],
         fail: Option<BlockId>,
-    ) -> Check {
-        self.xargs(args);
+    ) -> Result<Check, CompileError> {
+        if dsts.len() > CTX_X_REG_COUNT {
+            return Err(error("primitive result count exceeds the x register file"));
+        }
+        self.xargs(args)?;
         let nargs = mach::prim_call_nargs(self.f, op, args.len(), fail);
         self.call_primitive(op, nargs);
         if dsts.len() == 1 && self.val(dsts[0]) == ssa::ValType::Bool {
             self.b.get(self.result_local);
             self.b.i32_wrap_i64();
             self.put(dsts[0]);
-            return Check::None;
+            return Ok(Check::None);
         }
         for (i, &dst) in dsts.iter().enumerate() {
             self.b.read_x(i, ty(self.val(dst)));
@@ -1495,7 +1498,7 @@ impl Emitter<'_, '_> {
         }
         self.b.get(self.result_local);
         self.b.i64_eqz();
-        Check::Fail(fail)
+        Ok(Check::Fail(fail))
     }
 }
 
@@ -1712,5 +1715,66 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The context has `CTX_X_MAX_ARGS` x registers, the last of them in a buffer of their own.
+    /// An operation with more operands or results would write or read past it.
+    #[test]
+    fn operands_and_results_past_the_x_registers_are_refused() {
+        let mut atoms: Vec<_> = ssa::WELL_KNOWN_ATOM_NAMES
+            .iter()
+            .map(|name| (*name).into())
+            .collect();
+        let module = atoms.len() as u32;
+        atoms.extend(["wide".into(), "f".into()]);
+        let compiled = |op: PrimOp, args: usize, dsts: usize| {
+            let instr = SsaInstr::Prim {
+                dsts: (1..=dsts as u32).map(ValId).collect(),
+                op,
+                args: vec![ValId(0); args],
+                fail: Some(BlockId(1)),
+            };
+            let block = |id, params: Vec<ValId>, instrs| SsaBlock {
+                id: BlockId(id),
+                params,
+                instrs,
+                term: SsaTerm::Return(vec![ValId(0)]),
+            };
+            let program = LowProgram {
+                atom_table: atoms.clone(),
+                functions: vec![LowFunction {
+                    ssa: SsaFunction {
+                        id: FuncId(0),
+                        mod_atom: module,
+                        fun_atom: module + 1,
+                        arity: 1,
+                        conv: CallConv::Boxed,
+                        param_types: vec![ssa::ValType::Term],
+                        ret_types: vec![ssa::ValType::Term],
+                        val_types: vec![ssa::ValType::Term; 1 + dsts],
+                        blocks: vec![block(0, vec![ValId(0)], vec![instr]), block(1, vec![], vec![])],
+                    },
+                    safepoints: vec![lower_rt::Safepoint {
+                        block: 0,
+                        instr: 0,
+                        line: 0,
+                        roots: vec![(ValId(0), GcRootKind::TaggedTerm)],
+                    }],
+                }],
+                exports: vec![],
+                literals: vec![],
+                on_load: vec![],
+                records: vec![],
+            };
+            [Tier::Direct, Tier::CpsOnly].map(|tier| {
+                let options = CompileOptions { tier, ..CompileOptions::default() };
+                super::super::compile(&program, vec![], &options).is_ok()
+            })
+        };
+        let elements = || PrimOp::GetRecordElements { keys: vec![0; CTX_X_REG_COUNT + 1] };
+        assert_eq!(compiled(PrimOp::HasMapFields, CTX_X_MAX_ARGS, 0), [true; 2]);
+        assert_eq!(compiled(PrimOp::HasMapFields, CTX_X_MAX_ARGS + 1, 0), [false; 2]);
+        assert_eq!(compiled(elements(), 1, CTX_X_REG_COUNT), [true; 2]);
+        assert_eq!(compiled(elements(), 1, CTX_X_REG_COUNT + 1), [false; 2]);
     }
 }

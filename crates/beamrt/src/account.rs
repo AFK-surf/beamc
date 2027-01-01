@@ -133,6 +133,8 @@ impl Line {
     pub(crate) fn post(&self, delta: i64) {
         let held = self.held.fetch_add(delta, Ordering::Relaxed) + delta;
         if self.limited {
+            #[cfg(all(test, not(target_arch = "wasm32")))]
+            unasked::look(delta, held - self.limit);
             self.look(held);
         }
     }
@@ -339,12 +341,21 @@ pub(crate) fn limit() -> usize {
 
 /// Checks the account that the allocation will actually be posted to.
 pub(crate) fn has_room(bytes: usize) -> bool {
-    let line = line();
-    if !line.limited || bytes <= bytes_of(line.limit.saturating_sub(line.held.load(Ordering::Relaxed))) {
-        return true;
+    let roomy = bytes <= room();
+    if !roomy {
+        line().pass_limit();
     }
-    line.pass_limit();
-    false
+    roomy
+}
+
+/// The bytes that are left in that account.
+pub(crate) fn room() -> usize {
+    let line = line();
+    if line.limited {
+        bytes_of(line.limit.saturating_sub(line.held.load(Ordering::Relaxed)))
+    } else {
+        usize::MAX
+    }
 }
 
 /// `n` bytes, none if it is negative. A limit may be more than an address space has.
@@ -669,5 +680,48 @@ mod tests {
         assert!(std::ptr::eq(line(), account.line()));
         drop(before);
         assert!(ours().contains(&(line() as *const Line)));
+    }
+}
+
+/// What takes much at once and has not asked whether there is room ([`has_room`]): it would have been
+/// told that there is none.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) mod unasked {
+    use super::*;
+    use std::collections::BTreeMap;
+    use std::sync::Mutex;
+
+    /// More bytes at once are much. (An integer has no more, in any form, and no output has before it
+    /// goes on in chunks.)
+    const MUCH: i64 = 1 << 20;
+
+    /// Where it was, with the most bytes.
+    static FOUND: Mutex<BTreeMap<String, i64>> = Mutex::new(BTreeMap::new());
+
+    /// What was found in this process so far.
+    pub(crate) fn found() -> Vec<String> {
+        FOUND.lock().unwrap().iter().map(|(place, most)| format!("{most} bytes: {place}")).collect()
+    }
+
+    pub(super) fn look(delta: i64, beyond: i64) {
+        if delta > MUCH && beyond > 0 {
+            tell(delta);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn tell(delta: i64) {
+        let _root = switch(None);
+        let trace = std::backtrace::Backtrace::force_capture().to_string();
+        // (The collector makes room, for which it needs some.)
+        if trace.contains("beamrt::gc::collect") {
+            return;
+        }
+        let own = |line: &&str| line.contains("beamrt::") && !["account::", "fatal::", "unasked"].iter().any(|part| line.contains(part));
+        let place: Vec<_> = trace.lines().filter(own).take(12).map(|line| line.trim().split_once(": ").map_or(line, |line| line.1)).collect();
+        let mut found = FOUND.lock().unwrap();
+        let most = found.entry(place.join(" < ")).or_default();
+        *most = delta.max(*most);
     }
 }

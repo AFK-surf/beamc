@@ -1225,10 +1225,11 @@ const STATICS: &[(&str, &str, Static)] = &[
     ("zlib.rs", "CHUNK_OUTPUT IDLE_DEFLATER IDLE_INFLATER", CACHE),
 ];
 
-/// The lines of the sources, with their file, but for comments, test modules and the files only Wasm builds.
+/// The lines of the sources, with their file, but for comments, test modules (also those in a file of their own) and
+/// the files only Wasm builds.
 pub(crate) fn source_lines() -> Vec<(String, String)> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let (mut dirs, mut found) = (vec![root.clone()], Vec::new());
+    let (mut dirs, mut found, mut test_files) = (vec![root.clone()], Vec::new(), Vec::new());
     while let Some(dir) = dirs.pop() {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
@@ -1242,16 +1243,22 @@ pub(crate) fn source_lines() -> Vec<(String, String)> {
             }
             let text = std::fs::read_to_string(&path).unwrap();
             let mut in_tests = false;
-            let mut cfg_test = false;
+            let (mut cfg_test, mut only_test) = (false, false);
             for line in text.lines().filter(|line| !line.trim_start().starts_with("//")) {
                 in_tests = in_tests && line != "}" || cfg_test && (line.starts_with("mod ") || line.starts_with("pub(crate) mod ")) && line.ends_with('{');
+                if let Some(name) = line.strip_prefix("mod ").and_then(|line| line.strip_suffix(';')).filter(|_| only_test) {
+                    let dir = file.trim_end_matches(".rs").trim_end_matches("lib");
+                    test_files.push(std::path::Path::new(dir).join(format!("{name}.rs")).to_str().unwrap().to_owned());
+                }
                 cfg_test = line.starts_with("#[cfg(") && line.contains("test");
+                only_test = line.starts_with("#[cfg(test") || line.starts_with("#[cfg(all(test");
                 if !in_tests {
                     found.push((file.clone(), line.to_owned()));
                 }
             }
         }
     }
+    found.retain(|(file, _)| !test_files.contains(file));
     found
 }
 
