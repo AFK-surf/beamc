@@ -432,45 +432,50 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
       rcases at' with ⟨l, h1, h2⟩ | ⟨d, -, -, cond, l, l', h1, h2, h3⟩
       · exact ⟨l, _, .inl ⟨h1, h2.symm⟩, rfl⟩
       · exact ⟨l', _, .inr (.inr ⟨cond, l, h1, h2, h3⟩), rfl⟩
-    · rcases hh with ⟨hh_arr, hlt_a, ⟨l, hlab⟩ | ⟨-, ne, ncl, nt⟩⟩
-      · exfalso
-        by_cases hc2 : R.Cut (k, 2)
-        · by_cases he0 : e = 0
-          · have hnc0 : ¬ R.Cut (k, e) := fun hc0 => by
-              rw [hC] at hc0 hc2
-              have : e = arr P R.T.st k := hc0.2
-              have : 2 = arr P R.T.st k := hc2.2
-              omega
-            obtain ⟨-, ⟨cond, l', hop⟩, -⟩ := epk.2.1 he0 hnc0 hc2
-            rw [hlab] at hop; cases hop
-          · have he1 : e = 1 := by
-              rw [hC] at hc2
-              have h2 : 2 = arr P R.T.st k := hc2.2
-              omega
-            have hnc1 : ¬ R.Cut (k, e) := fun hc1 => by
-              rw [hC] at hc1 hc2
-              have : e = arr P R.T.st k := hc1.2
-              have : 2 = arr P R.T.st k := hc2.2
-              omega
-            obtain ⟨-, ⟨cond, l', hop⟩, -⟩ := epk.2.2.2 he1 hnc1 hc2
-            rw [hlab] at hop; cases hop
-        · rw [hC] at hc2
-          have h_arr : arr P R.T.st k = 2 := by
-            unfold arr at hlt_a ⊢
-            split at hlt_a
-            · rename_i h; rw [ite_eq_left h]
-            · split at hlt_a <;> omega
-          have hcut_k : Cut P R.T.st k := by
-            unfold arr at h_arr
-            split at h_arr
-            · rename_i h; exact h.1
-            · split at h_arr <;> omega
-          exact hc2 ⟨hcut_k, h_arr.symm⟩
-      · exfalso
-        rcases ops with ⟨l, h⟩ | ⟨l, h⟩ | ⟨cond, l, h⟩
-        · exact nt (by omega)
-        · exact (ne (by omega)).elim
-        · exact ne (hedge cond l h)
+    · rcases hh with ⟨hh_arr, hlt_a, h_sub⟩
+      exfalso
+      have h_arr : arr P R.T.st k = 2 := by
+        have h_cut_np : Cut P R.T.st k ∧ ¬ InProp P R.T.st k := by
+          by_contra h
+          unfold arr at hlt_a
+          rw [ite_eq_right fun h' => h ⟨h'.1, h'.2.1⟩, ite_eq_right fun h' => h ⟨h'.1, h'.2.1⟩] at hlt_a
+          omega
+        unfold arr
+        rw [ite_eq_left ⟨h_cut_np.1, h_cut_np.2, hh_arr⟩]
+      have hcut_k : Cut P R.T.st k := by
+        unfold arr at h_arr
+        split at h_arr
+        · rename_i h; exact h.1
+        · split at h_arr <;> omega
+      have hc2 : R.Cut (k, 2) := by rw [hC]; exact ⟨hcut_k, h_arr.symm⟩
+      have he_lt2 : e < 2 := by rw [← h_arr]; exact hlt_a
+      rcases h_sub with ⟨l, hlab⟩ | ⟨-, ne, ncl, -⟩
+      · by_cases he0 : e = 0
+        · have hnc0 : ¬ R.Cut (k, e) := fun hc0 => by
+            rw [hC] at hc0
+            have : e = arr P R.T.st k := hc0.2
+            omega
+          obtain ⟨-, ⟨cond, l', hop⟩, -⟩ := epk.2.1 he0 hnc0 hc2
+          rw [hlab] at hop; cases hop
+        · have he1 : e = 1 := by omega
+          have hnc1 : ¬ R.Cut (k, e) := fun hc1 => by
+            rw [hC] at hc1
+            have : e = arr P R.T.st k := hc1.2
+            omega
+          obtain ⟨-, ⟨cond, l', hop⟩, -⟩ := epk.2.2.2 he1 hnc1 hc2
+          rw [hlab] at hop; cases hop
+      · by_cases he0 : e = 0
+        · have hnc0 : ¬ R.Cut (k, e) := fun hc0 => by
+            rw [hC] at hc0
+            have : e = arr P R.T.st k := hc0.2
+            omega
+          exact ncl (epk.2.1 he0 hnc0 hc2)
+        · have he1 : e = 1 := by omega
+          have hnc1 : ¬ R.Cut (k, e) := fun hc1 => by
+            rw [hC] at hc1
+            have : e = arr P R.T.st k := hc1.2
+            omega
+          exact ne (epk.2.2.2 he1 hnc1 hc2)
     · obtain ⟨hd, -, -, b, -, hb, hkb, -⟩ := hCl
       obtain ⟨-, b', hb', same⟩ := BeamcProofs.RouteB.Checker.EmptyInner.pushed_step I (fun _ _ hr => by rw [hd] at hr; cases hr) ha hc
       rw [hb] at hb'
