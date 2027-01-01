@@ -127,7 +127,7 @@ theorem callApplyCaughtRow_lands {m₀ f₀ a f : Nat} {xt : FullSsa.ExceptionTa
       σh, finishCaughtCall, TracedStep.prepend]
     simp only [State.currentModule] at hb
     rw [hb]
-    simp only [List.append_assoc, List.map_nil, List.nil_append]
+    simp only [List.map_nil, List.nil_append]
     rfl
   refine ⟨_, _, hstep_eq, ?_, ?_, rfl, rfl, rfl⟩
   · simp [State.withRegs, RegFile.write, σh]
@@ -179,8 +179,7 @@ theorem callApplyCaughtRow_raised {m₀ f₀ a f : Nat} {xt : FullSsa.ExceptionT
       σh, State.raise, unwind, finishCaughtCall, TracedStep.prepend]
     simp only [State.currentModule] at hb
     rw [hb]
-    simp only [List.append_assoc, List.map_nil, List.nil_append]
-    rfl
+    simp only [List.map_nil, List.nil_append]
   refine ⟨_, _, hstep_eq, rfl, rfl, rfl, rfl, ?_⟩
   · rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append,
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append,
