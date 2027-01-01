@@ -602,8 +602,9 @@ private theorem step_replay_syncAt {World : Type} {runtime : Runtime World}
     have hcs := hs.sync.canSync_src rel hct
     have rel' := hs.sync.drain rel hct hsyncS
     exact ⟨1, [], drainState s pending w',
-      .cons (Or.inr ⟨hcs, rfl, pending, w', hsyncS, rfl⟩) (.nil _), rel', rfl,
-      fun h => absurd h (Nat.one_ne_zero)⟩
+      by simpa using RelSeg.cons (rel := addSyncEdgeAt runtime commutes drainPrefix canSyncSrc
+          (resumeStep source)) (Or.inr ⟨hcs, rfl, pending, w', hsyncS, rfl⟩) (.nil _),
+      rel', rfl, fun h => absurd h (Nat.one_ne_zero)⟩
 
 /-- Replay an infinite `addSyncEdgeAt` run through a `ResumableHopSyncAt`: the source always moves
 infinitely often (stuttering base steps strictly decrease `rank`, and `SyncStep` emits `k = 1`). -/
@@ -629,8 +630,8 @@ private theorem replay_infinite_syncAt {World : Type} {runtime : Runtime World}
   have hP0 : P 0 sourceStart := by
     show hs.hop.sim.related (os 0) sourceStart
     rw [h0]; exact hs.hop.initial
-  let nextS : ∀ n, { st // P n st } →
-      Σ (k : Nat) (tr : Trace) (s' : { st // P (n + 1) st }),
+  let nextS : ∀ n (st : { x // P n x }),
+      Σ (k : Nat) (tr : Trace) (s' : { x // P (n + 1) x }),
         PLift (RelSeg (addSyncEdgeAt runtime commutes drainPrefix canSyncSrc (resumeStep source))
           st.1 k tr s'.1 ∧
           eraseInternalEvents tr = eraseInternalEvents (oe n) ∧
