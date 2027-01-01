@@ -685,13 +685,31 @@ theorem next_run {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row si
         · omega
     · rcases h.1 with hE | hCl
       · exact absurd hE (not_edgeStep I hi hy' hc)
-      · obtain ⟨hd, -, -, b, -, hb, hkb, -⟩ := hCl
-        obtain ⟨-, b', hb', same⟩ := EmptyInner.pushed_step I (fun _ _ hr' => by rw [hd] at hr'; cases hr') hstp hc
-        rw [hb] at hb'; cases hb'
-        have := same.1
-        rw [hkb] at this
-        have hkf := kind_of_skel this fun _ _ _ e => by cases e
-        rw [hkf] at hk; exact hk
+      · obtain ⟨ch, hstep⟩ : ∃ ch, tr[i]? = some (y.2.2.1.step.val, ch) := by
+          rcases step_of_trace hT hr.2.2.1 hy with h' | h'
+          · exact h'
+          · have := I.lt hc; have := I.cap; omega
+        have hp' : InvPath (P.X g) c π i pi ci ar0 w0 tr :=
+          ⟨hr.1, hr.2.1, hr.2.2.1, by have := hr.2.2.2.1; omega, fun j hj => (hr.2.2.2.2 j (by omega)).trans (same j hj)⟩
+        obtain ⟨k0', e0'⟩ := k
+        by_cases he0 : e0' = 0 ∨ R.Cut (k0', e0')
+        · rcases (ep pi ci ar0 w0 tr hp' _ ch cl hstep hc).1 he0 with h' | h' | ⟨-, hcut⟩ | ⟨-, hcut⟩ | h'
+          · subst h'
+            obtain ⟨ch0, hch0⟩ := EmptyMoved.armRun_head hr.2.2.1.2.2
+            have := congrArg Prod.fst (Option.some.inj (hch0.symm.trans hstep))
+            obtain ⟨-, -, hj, -⟩ := hCl; omega
+          · obtain ⟨-, -, hj, -⟩ := hCl; omega
+          · rw [r.Cut] at hcut; have h1 : e0' + 1 = arr P R.T.st k0' := hcut.2
+            have hle : arr P R.T.st k0' ≤ E P R.T.st R.T.len k0' := by unfold E; exact Nat.le_add_right _ _
+            have : e0' = E P R.T.st R.T.len k0' := by rw [← r.E]; exact he
+            omega
+          · rw [r.Cut] at hcut; have h1 : e0' + 2 = arr P R.T.st k0' := hcut.2
+            have hle : arr P R.T.st k0' ≤ E P R.T.st R.T.len k0' := by unfold E; exact Nat.le_add_right _ _
+            have : e0' = E P R.T.st R.T.len k0' := by rw [← r.E]; exact he
+            omega
+          · obtain ⟨-, ⟨cond, l, hop'⟩, -⟩ := hCl; exact (h'.2.1.ne_jcc cond l hop').elim
+        · push Not at he0
+          exact absurd hCl ((ep pi ci ar0 w0 tr hp' _ ch cl hstep hc).2.2.1 he0.1 he0.2).2.2
   -- an event
   have nbar := noBarrier_of_stay F.paths hp hx hsrc hr hpc hs hT hi hte
   rcases event_cases hte (BeamcProofs.CertCheck.SlotRun.event_nobad hi hte) (event_nofail reads0 hs tpc hi hte) with

@@ -320,13 +320,19 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
       · obtain ⟨-, -, hj, -⟩ := hCl; omega
       · rw [hC] at hcut; have h1 : e0' + 1 = arr P R.T.st k0' := hcut.2
         have hle : arr P R.T.st k0' ≤ E P R.T.st R.T.len k0' := by unfold E; exact Nat.le_add_right _ _
-        have : e0' ≤ E P R.T.st R.T.len k0' := by
-          rw [← hE]; exact he
+        have hle0 : e0' ≤ E P R.T.st R.T.len k0' := by
+          rw [← hE]
+          rcases hop with ⟨hlt0, -⟩ | ⟨heq0, -⟩
+          · exact Nat.le_of_lt hlt0
+          · exact Nat.le_of_eq heq0
         omega
       · rw [hC] at hcut; have h1 : e0' + 2 = arr P R.T.st k0' := hcut.2
         have hle : arr P R.T.st k0' ≤ E P R.T.st R.T.len k0' := by unfold E; exact Nat.le_add_right _ _
-        have : e0' ≤ E P R.T.st R.T.len k0' := by
-          rw [← hE]; exact he
+        have hle0 : e0' ≤ E P R.T.st R.T.len k0' := by
+          rw [← hE]
+          rcases hop with ⟨hlt0, -⟩ | ⟨heq0, -⟩
+          · exact Nat.le_of_lt hlt0
+          · exact Nat.le_of_eq heq0
         omega
       · obtain ⟨-, ⟨cond, l, hop'⟩, -⟩ := hCl; exact (h.2.1.ne_jcc cond l hop').elim
     · push Not at he0
