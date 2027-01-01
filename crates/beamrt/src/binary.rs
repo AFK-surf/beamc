@@ -1029,12 +1029,12 @@ pub fn to_bytes(t: Eterm) -> Vec<u8> {
     out
 }
 
-/// The order of the bytes of two binaries: of no meaning, as in all that follow, if the scope ends.
+/// The order of the bytes of two binaries. As in all that follow, they differ if the scope ends (`term::cmp_walk`).
 #[inline]
 pub(crate) fn cmp_bytes(a: &[u8], b: &[u8]) -> Ordering {
     let n = a.len().min(b.len());
     if n > scope::LONG_BYTES && !scope::pass_bytes(n) {
-        return Ordering::Equal;
+        return Ordering::Less;
     }
     a.cmp(b)
 }
@@ -1065,7 +1065,7 @@ pub fn cmp_bitstrings(a: Eterm, b: Eterm) -> Ordering {
     let n = sa.min(sb);
     // Bit by bit, a byte takes the time of a word.
     if n - i > 8 * scope::WIDE as u64 && !scope::pass(((n - i) / 8) as usize) {
-        return Ordering::Equal;
+        return Ordering::Less;
     }
     while i < n {
         let k = (n - i).min(64) as u32;

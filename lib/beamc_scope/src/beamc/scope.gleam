@@ -4,8 +4,9 @@
 //// (`beamc --island plugins=plugin,plugin@*`). The processes of a scope hold no more memory than
 //// its limit, take no more of a processor than one process does, and reach no files, no network
 //// and no process whose pid or subject they were not given. When the scope ends, all of it is
-//// gone but for messages it sent that are still to be received. Nothing the code of an Island
-//// does can break that.
+//// gone but for messages it sent that are still to be received. That is meant to hold whatever the
+//// code of an Island does, but every audit so far has found ways around it: see README.md before
+//// you run code that you do not trust.
 ////
 //// The entry is written where the scope is started, as the function's name: `plugin.render`.
 //// Anywhere else, in an anonymous function too, the compiler refuses a function of an Island.

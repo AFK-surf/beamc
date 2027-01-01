@@ -148,7 +148,8 @@ impl Int {
             }
             .norm();
         }
-        match cmp_mag_counted(&self.mag, &o.mag) {
+        // (It has to be right: the smaller is taken from the larger.)
+        match cmp_mag(&self.mag, &o.mag) {
             Ordering::Equal => Int::zero(),
             Ordering::Greater => Int {
                 neg: self.neg,
@@ -439,10 +440,10 @@ fn radix_chunk(radix: u64) -> (u64, usize) {
     (chunk, digits)
 }
 
-/// [`cmp_mag`] as work of the scope: `Equal`, of no meaning, where it ends.
+/// [`cmp_mag`] as work of the scope: where it ends, they differ (`term::cmp_walk`).
 fn cmp_mag_counted(a: &[u64], b: &[u64]) -> Ordering {
     if a.len() == b.len() && !crate::scope::pass_wide(a.len()) {
-        return Ordering::Equal;
+        return Ordering::Less;
     }
     cmp_mag(a, b)
 }

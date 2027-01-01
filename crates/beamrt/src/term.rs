@@ -1659,7 +1659,8 @@ pub(crate) fn compare_metered(a: Eterm, b: Eterm, exact: bool, equality: bool) -
     }
 }
 
-/// The result of a walk that gives up is [`Ordering::Equal`].
+/// A walk that gives up says that the terms differ: compiled code goes on until its turn ends, and
+/// takes what is said to be equal to a term for what that is.
 fn cmp_walk<const EQUALITY: bool, W: Walk>(
     a0: Eterm,
     b0: Eterm,
@@ -1677,7 +1678,7 @@ fn cmp_walk<const EQUALITY: bool, W: Walk>(
                 return Ordering::Less;
             }
             if !walk.object(a) {
-                return Ordering::Equal;
+                return Ordering::Less;
             }
             let ca = a.class();
             let cb = b.class();
@@ -1853,7 +1854,7 @@ fn cmp_walk<const EQUALITY: bool, W: Walk>(
                             break;
                         }
                         if !walk.words(1) {
-                            return Ordering::Equal;
+                            return Ordering::Less;
                         }
                         let ha = a.head();
                         let hb = b.head();

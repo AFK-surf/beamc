@@ -41,6 +41,7 @@ run() ->
     ?IS({error, memory_exceeded}, beamc_scope:run(#{memory => 4_000_000}, fun plugin:grow/1, [])),
     ?IS({error, memory_exceeded}, beamc_scope:run(#{memory => 4_000_000}, fun plugin:folds/1, <<0:1_000_000/unit:8>>)),
     ?IS({error, memory_exceeded}, beamc_scope:run(#{memory => 4_000_000}, fun plugin:randoms/1, 4_000_000_000)),
+    ?IS({error, memory_exceeded}, beamc_scope:run(#{memory => 4_000_000}, fun plugin:compares/1, 12_345_678)),
     ?IS({error, timed_out}, beamc_scope:run(#{memory => 4_000_000, timeout => 50}, fun plugin:spin/1, 0)),
     {error, {crashed, _}} = beamc_scope:run(?LIMITS, fun plugin:makes_fun/1, 1),
     {error, {crashed, _}} = beamc_scope:run(?LIMITS, fun plugin:makes_atom/1, "an atom of the plugin alone"),

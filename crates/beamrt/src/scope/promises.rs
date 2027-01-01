@@ -3,6 +3,7 @@
 
 use crate::term::Eterm;
 use beamc_core::opt::facts::bifs::{self, Ret, Row, ROWS};
+use beamc_core::ssa::bifs::Predicate;
 use beamc_core::opt::facts::types::*;
 
 /// How many elements of a list or a map are looked at.
@@ -56,6 +57,13 @@ impl Promise {
     pub(super) fn broken(&mut self, given: &Given, answer: Eterm) -> Option<String> {
         if let Some(k) = given.must_fail {
             return Some(format!("returns though argument {k} is not what it takes"));
+        }
+        if let Ret::Predicate(Predicate::Equal { exact, negated }) = self.row.ret {
+            // Code goes on with each as what the other is.
+            let like = if exact { given.types[0] } else { self.types.equal_to(given.types[0]) };
+            if (answer == Eterm::TRUE) != negated && self.types.meet(like, given.types[1]) == NONE {
+                return Some("says that two terms are the same that have nothing in common".into());
+            }
         }
         let says = bifs::returned(&mut self.types, self.row, &given.types, given.index);
         (!holds(&self.types, says, answer)).then(|| "returns what was not promised".into())
@@ -201,6 +209,10 @@ fn a_broken_promise_is_noticed() {
     assert!(broken("erlang", "tl", &[cell], one));
     assert!(!broken("erlang", "tl", &[cell], Eterm::NIL));
     assert!(broken("erlang", "integer_to_list", &[one], Eterm::NIL));
+    assert!(broken("erlang", "=:=", &[pair, cell], Eterm::TRUE));
+    assert!(broken("erlang", "/=", &[pair, cell], Eterm::FALSE));
+    assert!(!broken("erlang", "=:=", &[pair, pair], Eterm::TRUE));
+    assert!(!broken("erlang", "=:=", &[pair, cell], Eterm::FALSE));
 }
 
 #[test]

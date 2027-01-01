@@ -2,9 +2,10 @@
 //! or a hash of it goes through) can be exponentially larger than the memory it takes, and a
 //! builtin is not preempted. In a scope with a limit a term therefore counts at its unfolded
 //! size wherever a builtin goes through it: one that would not fit in the scope's memory ends the
-//! scope as any other lack of memory does, and the builtin gives up with a result of no meaning
-//! that nobody sees. What builtins go through is charged as reductions, too, and a builtin that
-//! goes on far beyond its turn without giving it up ends the scope in the same way.
+//! scope as any other lack of memory does, and the builtin gives up. What it returns then says nothing,
+//! but is still what the compiler was promised: compiled code goes on with it until its turn ends.
+//! What builtins go through is charged as reductions, too, and a builtin that goes on far beyond its
+//! turn without giving it up ends the scope in the same way.
 //!
 //! The loops are generic over [`Walk`], and choose once, where a term turns out to be nested. The bounded
 //! ones are in [`Confined`](super::confined::Confined).
@@ -321,7 +322,7 @@ mod tests {
             drop(sort);
             assert!(!super::is_admitted());
             assert!(crate::ets::in_order(raw(&nested)).is_empty(), "a key would be lost as equal to the other");
-            assert!(term::cmp_exact(nested[0], nested[1]).is_eq(), "outside of one they give up");
+            assert!(term::cmp_exact(nested[1], nested[0]).is_lt(), "outside of one they give up");
         });
         assert!(ended.starts_with("{stopped,"), "{ended}");
     }
@@ -336,6 +337,38 @@ mod tests {
             assert!(!super::pass(number.len()));
             let quotient = crate::bignum::div_small_quotient(&mut Vec::new(), &mut Vec::new(), &number, &number);
             assert_eq!(quotient, Some(1));
+            // Nor does one of a sum.
+            let less = crate::bignum::Int { neg: true, mag: vec![1; super::WIDE + 1] };
+            let sum = crate::bignum::Int { neg: false, mag: number.clone() }.add(&less);
+            assert!(!sum.neg && sum.mag.len() == number.len());
+        });
+        assert!(ended.starts_with("{stopped,"), "{ended}");
+    }
+
+    /// Compiled code takes what is equal to a term for what that is.
+    #[test]
+    fn terms_differ_where_there_is_no_room_to_compare_them() {
+        let ended = outcome(|h| {
+            let [a, b] = [1, 2].map(|first| {
+                let mut bytes = vec![0; 1 << 14];
+                bytes[0] = first;
+                h.binary(&bytes)
+            });
+            let bits = 8 * (1 << 14);
+            let [short_a, short_b] = [a, b].map(|x| heap::make_sub_binary(h.process(), x, 0, bits - 1));
+            let [odd_a, odd_b] = [a, b].map(|x| heap::make_sub_binary(h.process(), x, 3, bits - 3));
+            let number = [3, 4].map(|last| {
+                let mut limbs = vec![1; super::WIDE + 1];
+                limbs[0] = last;
+                heap::make_bignum(h.process(), false, &limbs)
+            });
+            let pairs = [[a, b], [short_a, short_b], [odd_a, odd_b], number, [folded(h), folded(h)]];
+            h.process().scope.island().stop();
+            for [x, y] in pairs {
+                assert!(!term::eq_exact(x, y) && !term::eq(x, y), "{}", term::cmp(x, y) as i8);
+                assert!(term::cmp(x, y).is_ne() && term::cmp_exact(x, y).is_ne());
+                assert!(term::eq_exact(x, x) && term::cmp(x, x).is_eq());
+            }
         });
         assert!(ended.starts_with("{stopped,"), "{ended}");
     }
@@ -363,8 +396,8 @@ mod tests {
     fn a_term_too_large_when_unfolded_ends_the_scope() {
         let ways: [fn(&mut Proc, Eterm); 14] = [
             |h, t| h.send(h.pid(), t),
-            |h, t| assert!(term::eq_exact(t, folded(h))),
-            |h, t| assert!(term::cmp(t, folded(h)).is_eq()),
+            |h, t| assert!(!term::eq_exact(t, folded(h))),
+            |h, t| assert!(term::cmp(t, folded(h)).is_ne()),
             |_, t| assert_ne!(term::hash_term(t, 0), 1),
             |h, t| {
                 let tail = h.list(&[t, t]);

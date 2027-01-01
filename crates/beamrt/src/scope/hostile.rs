@@ -232,6 +232,8 @@ fn named(h: &mut Proc, name: &str, args: &[Eterm]) -> Option<Eterm> {
 /// What the calls of one builtin have come to.
 struct Calls {
     entry: &'static BifEntry,
+    /// The scope is out of memory before the first, and all are made in the turn it has left.
+    late: bool,
     name: String,
     /// Calls begun.
     begun: AtomicUsize,
@@ -277,6 +279,9 @@ fn call_on(h: &mut Proc, calls: &Calls, total: usize) {
         })
         .collect();
     let all = known.checked_pow(arity as u32).unwrap_or(usize::MAX);
+    if calls.late {
+        assert!(!super::pass(usize::MAX) && scope.is_ending());
+    }
     loop {
         let n = calls.begun.fetch_add(1, Ordering::Relaxed);
         // The place that has its turn, and with what.
@@ -316,7 +321,7 @@ fn call_on(h: &mut Proc, calls: &Calls, total: usize) {
             .collect();
         drop(last);
         let given = promise.as_mut().map(|promise| promise.given(&args));
-        let answer = call(h, entry, &args);
+        let answer = if calls.late { bif::call_entry(h.process(), entry, &args) } else { call(h, entry, &args) };
         if let Ok(term) = &answer {
             calls.answered.fetch_add(1, Ordering::Relaxed);
             // Also of one that ends early for want of room: the caller goes on with it until its turn ends.
@@ -342,13 +347,15 @@ fn call_on(h: &mut Proc, calls: &Calls, total: usize) {
         }
         h.process().roots.truncate(known);
         h.gc_if_needed();
-        h.bump_reds(1);
+        if !calls.late {
+            h.bump_reds(1);
+        }
     }
 }
 
 /// Makes all calls of `entry`, in as many scopes as they end; what came of it.
-fn try_builtin(h: &mut Proc, entry: &'static BifEntry, name: &str, total: usize) -> Tried {
-    let calls = Arc::new(Calls { entry, name: name.into(), begun: AtomicUsize::new(0), over: AtomicBool::new(false), refused: AtomicUsize::new(0), answered: AtomicUsize::new(0), slowest: Default::default(), last: Default::default(), wrong: Default::default() });
+fn try_builtin(h: &mut Proc, entry: &'static BifEntry, name: &str, total: usize, late: bool) -> Tried {
+    let calls = Arc::new(Calls { entry, late, name: name.into(), begun: AtomicUsize::new(0), over: AtomicBool::new(false), refused: AtomicUsize::new(0), answered: AtomicUsize::new(0), slowest: Default::default(), last: Default::default(), wrong: Default::default() });
     let mut waits = false;
     let mut before = 0;
     // Making the arguments again takes longer than most calls, and some builtins end a scope with
@@ -412,7 +419,7 @@ fn try_builtin(h: &mut Proc, entry: &'static BifEntry, name: &str, total: usize)
 type Tried = (Arc<Calls>, bool);
 
 /// What came of every builtin that is one of `chosen`, on four threads.
-fn try_each(total: usize, chosen: fn(&BifEntry) -> bool) -> Vec<Tried> {
+fn try_each(total: usize, late: bool, chosen: fn(&BifEntry) -> bool) -> Vec<Tried> {
     let next = Arc::new(AtomicUsize::new(0));
     let all: Arc<Mutex<Vec<Tried>>> = Default::default();
     let only = std::env::var("HOSTILE_ONLY").ok();
@@ -433,7 +440,7 @@ fn try_each(total: usize, chosen: fn(&BifEntry) -> bool) -> Vec<Tried> {
                     if only.is_some() || std::env::var("HOSTILE_CALLS").is_ok() {
                         eprintln!("{name}");
                     }
-                    let tried = try_builtin(h, entry, &name, total);
+                    let tried = try_builtin(h, entry, &name, total, late);
                     all.lock().unwrap().push(tried);
                 })
             })
@@ -452,7 +459,7 @@ fn row(entry: &BifEntry) -> Option<&'static Row> {
 #[test]
 fn built_ins_return_what_the_compiler_was_promised() {
     let (mut wrong, mut silent) = (Vec::new(), Vec::new());
-    for (calls, _) in try_each(calls(), |entry| row(entry).is_some()) {
+    for (calls, _) in try_each(calls(), false, |entry| row(entry).is_some()) {
         wrong.append(&mut calls.wrong.lock().unwrap());
         let answers = row(calls.entry).is_some_and(|row| !matches!(row.ret, Ret::Never | Ret::Raise));
         if answers && calls.answered.load(Ordering::Relaxed) == 0 {
@@ -461,6 +468,14 @@ fn built_ins_return_what_the_compiler_was_promised() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     assert!(silent.is_empty(), "never answered: {silent:?}");
+}
+
+/// Compiled code goes on until its turn ends, and believes what it is told until then.
+#[test]
+fn built_ins_keep_their_promises_when_the_scope_is_out_of_memory() {
+    let all = try_each(calls(), true, |entry| row(entry).is_some());
+    let wrong: Vec<_> = all.iter().flat_map(|(calls, _)| std::mem::take(&mut *calls.wrong.lock().unwrap())).collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// What reaches beyond the scope is refused before its arguments are looked at.
@@ -580,7 +595,7 @@ fn nothing_in_a_scope_is_reached_by_its_id() {
 #[test]
 fn no_builtin_does_harm_whatever_it_is_called_with() {
     let (mut told, mut wrong) = (Vec::new(), Vec::new());
-    for (calls, waits) in try_each(calls(), |_| true) {
+    for (calls, waits) in try_each(calls(), false, |_| true) {
         let refused = calls.refused.load(Ordering::Relaxed) != 0;
         wrong.append(&mut calls.wrong.lock().unwrap());
         told.push((*calls.slowest.lock().unwrap(), calls.name.clone(), refused, waits));
