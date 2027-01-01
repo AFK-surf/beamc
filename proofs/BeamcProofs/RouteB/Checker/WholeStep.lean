@@ -214,13 +214,101 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
     rw [← r.B]
     exact RunBounds.atrav_boundary trav.1
   obtain ⟨ci, y, hpc⟩ := RaisingRun.tgtPc_here (S.facts g hg) hI hpx
-  refine ⟨fun op ho nx => ?_, r.noStub S trav hop, np,
+  have hres : ∀ op, opOf P (R.T.st k.1) = some op → (∀ f, op ≠ .FrameExit f) → ¬ InRes P R.T.st k.1 := by
+    intro op ho nx
+    refine RunBounds.not_inRes (τ := EmptyWire.trajOf R) S.prod (WTrace.hop_in hop).1 (fun g hg => ?_)
+      (fun g hg => cutLabels_of (S.facts g hg) (S.fn g hg).entry) S.uniq hb np ho nx
+    obtain ⟨ops, hops⟩ := Option.ne_none_iff_exists'.mp hg
+    exact (S.fn g (S.all g ops hops)).table
+  have hnd : ¬ MacroBounds.HandlerJump P (R.T.st k.1) := by
+    rintro ⟨l, hopk, ⟨q, hpq, hrh⟩, -⟩
+    have hf : (R.T.st k.1).func = g := hpc.1.trans (S.shared g hg).2.2.2.2.2
+    rw [hf] at hrh
+    obtain ⟨hcmp, -, -, hjcc, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hrh
+    have at_ : ∀ m, P.prog.opAt g m = (P.W g).mf.ops.val[m]? := by
+      intro m; simp [MachEv.Prog.opAt, (S.fn g hg).code]
+    have oc : P.prog.opAt g (q.val + 1) = some (.CmpRI (P.W g).p0.ri.cret 0#i32) := by rw [at_]; exact hcmp
+    have oj : P.prog.opAt g (q.val + 2) = some (.Jcc .Eq l) := by
+      rw [← hf, ← hpq]; exact hopk
+    have hrun : (R.T.st k.1).outcome = .running := RunBounds.hop_running hop
+    obtain ⟨i1, hk1, hf1, hp1⟩ := MacroPred.pred_at (τ := EmptyWire.trajOf R) r.frames r.pc
+      (WTrace.hop_in hop).1 hrun hf hpq
+      (by simp [MachEv.AbiTable.calleeAt, oj]) (fun _ h => by cases oj.symm.trans h)
+      (by rintro ⟨-, ⟨_, _, h⟩ | ⟨_, _, h⟩⟩ <;> cases oc.symm.trans h)
+    have hrun1 : (R.T.st i1).outcome = .running :=
+      MacroPred.edge_running (R.T.step i1 (hk1 ▸ (WTrace.hop_in hop).1))
+    -- from `TgtPc`, `ops[q]` is a resolver call (`ResCall`)
+    obtain ⟨-, hs, c, d, -, I, hc, pos, -⟩ := hpc
+    have hop1 : (P.W g).mf.ops.val[(R.T.st k.1).m.pc]? = some (.Jcc .Eq l) := by
+      rw [← at_, ← hf]; exact hopk
+    have hres0 : ∃ rop, BeamcProofs.CertCheck.SegprodTrace.ResCall rop ∧ P.prog.opAt g q.val = some rop := by
+      rcases pos with ⟨ab, -, -⟩ | tl | ed
+      · generalize hy : c.entry = y' at ab
+        cases ab with
+        | refl =>
+          have hp' : c.pos.val = (R.T.st k.1).m.pc := congrArg Prod.fst hy
+          exfalso
+          have := c.atOp; rw [hp', hop1] at this
+          have := c.isCall; simp [this] at *
+        | goto ca hx hr nps ok' _ _ =>
+          have hp' : ca.pos.val = (R.T.st k.1).m.pc := congrArg Prod.fst hx
+          have hop2 : ca.op = .Jcc .Eq l := Option.some.inj (ca.atOp.symm.trans (by rw [hp']; exact hop1))
+          rcases RaisingRun.checkAt_absorbed ca hop2 hr nps ok' with
+            ⟨q', imm, hpos', K, o1⟩ | ⟨hac, hpb⟩ | ⟨q', rop, hpos', hrc, hop_r, hrhc, -⟩
+          · exfalso
+            have hqeq : q' = q := UScalar.eq_of_val_eq (by omega)
+            subst hqeq
+            have hj' : (P.W g).mf.ops.val[q'.val + 2]? = some (.Jcc .Eq l) := by
+              rw [← at_, show q'.val + 2 = q'.val + 2 from rfl, ← hpq]; rw [← hf] at hopk; exact hopk
+            have := K.jcc.symm.trans hj'; cases this
+            have ⟨-, -, -, -, hnp, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hrh
+            rw [K.prop] at hnp; cases hnp
+          · exfalso
+            have ⟨-, l1, -, hjcc', hnp, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hrh
+            rw [show ca.pos.val = q.val + 2 by omega] at hop1
+            rw [hpq] at hop1
+            have := hjcc'.symm.trans (by rw [← hpq]; exact hop1); cases this
+            rw [hpb] at hnp; cases hnp
+          · have hqeq : q' = q := UScalar.eq_of_val_eq (by omega)
+            subst hqeq
+            exact ⟨rop, hrc, by rw [at_]; exact hop_r⟩
+      · obtain ⟨⟨-, -, _, n, -, -, h3, h4⟩, ⟨-, hp', -⟩ | ⟨-, hp', -⟩⟩ := tl
+        · rw [hp'] at hop1; cases hop1.symm.trans h3
+        · rw [hp'] at hop1; cases hop1.symm.trans h4
+      · obtain ⟨-, -, -, _, l', -, -, hp'⟩ := ed
+        rcases (I.ok _ _ hc).pb.1.labOk l' with h | ⟨_, h⟩
+        · have lt := (List.getElem?_eq_some_iff.mp hop1).1
+          have le := (P.W g).mf.ops.property
+          rw [hp', h, HeapStepRun.nopos_val] at lt; omega
+        · rw [← hp', hop1] at h; cases h
+    obtain ⟨rop, hrc, hop0⟩ := hres0
+    have hcal0 : ∃ cal, P.tbl.calleeAt P.prog g q.val = some cal ∧ ResolverCallee cal := by
+      rcases hrc with ⟨f, k', hf', rfl⟩ | ⟨k', rfl⟩ | ⟨k', rfl⟩
+      · exact ⟨.thunk .applyMfaPacked, by simp [MachEv.AbiTable.calleeAt, hop0, S.thunk f hf'], .inl rfl⟩
+      · exact ⟨.rt .ApplyMfa, by simp [MachEv.AbiTable.calleeAt, hop0], .inr (.inl rfl)⟩
+      · exact ⟨.rt .ApplyFun, by simp [MachEv.AbiTable.calleeAt, hop0], .inr (.inr rfl)⟩
+    obtain ⟨i0, hi0, hf0, hp0⟩ : ∃ i0, i1 = i0 + 1 ∧ (R.T.st i0).func = g ∧ (R.T.st i0).m.pc = q.val := by
+      cases i1 with
+      | zero => rw [r.pc] at hp1; omega
+      | succ i0 =>
+        have hin0 : InLen R.T.len (i0 + 1) := by
+          have := (WTrace.hop_in hop).1; rw [hk1] at this; exact this.le (by omega)
+        have st0 := R.T.step i0 hin0
+        have hfo0 := MacroPred.framesOk_run (τ := EmptyWire.trajOf R) r.frames i0 (hin0.le (Nat.le_succ i0))
+        rcases MacroPred.pred_step st0 hfo0 hrun1
+            (by rw [hf1, hp1]; simp [MachEv.AbiTable.calleeAt, oc]) (by omega)
+            (by rw [hf1, hp1]; intro _ h; cases oc.symm.trans h) with
+          ⟨a, b⟩ | ⟨pc, a, b⟩
+        · exact ⟨i0, rfl, a.trans hf1, by omega⟩
+        · obtain rfl : pc = q.val := by omega
+          obtain ⟨cal, hcal, -⟩ := hcal0
+          exfalso
+          have := b.1; rw [hf1] at this; rw [this] at hcal; cases hcal
+    exact hres (.Jcc .Eq l) hopk (by nofun)
+      ⟨i0, by omega, by omega, ⟨by rw [hf0, hp0]; exact hcal0, q, by rw [hp0], .inl (.inr (by rw [hf0]; exact hrh))⟩, by omega⟩
+  refine ⟨hres, r.noStub S trav hop, np,
     RaisingRun.unw_of (τ := EmptyWire.trajOf R) S.prod r.frames r.pc (WTrace.hop_in hop).1 (RunBounds.hop_running hop)
-      hg (S.fn g hg).table (hpc.1.trans (S.shared g hg).2.2.2.2.2) hpc nr⟩
-  refine RunBounds.not_inRes (τ := EmptyWire.trajOf R) S.prod (WTrace.hop_in hop).1 (fun g hg => ?_)
-    (fun g hg => cutLabels_of (S.facts g hg) (S.fn g hg).entry) S.uniq hb np ho nx
-  obtain ⟨ops, hops⟩ := Option.ne_none_iff_exists'.mp hg
-  exact (S.fn g (S.all g ops hops)).table
+      hg (S.fn g hg).table (hpc.1.trans (S.shared g hg).2.2.2.2.2) hpc nr, hnd⟩
 
 /-- **The word at a tail resolver's `TailJmpInd`** (`RunBounds.xret_tail`). -/
 theorem RunStat.tailXret {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row sigs) (r : RunStat R)
