@@ -218,7 +218,7 @@ theorem inArena_event_both (R : Reads) {s : opt_verify.seg.Segment} {ar ar2 : Ar
     (ia : InArena (ar, st)) {arH : Arena} (hom : HomesInv arH (ar, st)) (rv : ResVal ps ar)
     (noB : ar2.overflow = false) (hMv : ∀ m ∈ st.moved.val, m.1.val ≤ st.epoch.val) :
     InArena (ar2, st2) ∧ ∀ q ∈ ps1.src_proj_words.val, q.2.val < ar2.nodes.val.length := by
-  obtain ⟨vals, ar1, arB, res, terms, st1, cs, psMid, psAsp, hv, l1, trm, hf, hpw0, hasp, hcm⟩ :=
+  obtain ⟨vals, ar1, arB, res, terms, st1, cs, psMid, psAsp, hv, l1, trm, hf, hpw0, hasp, hpw1, hcm⟩ :=
     BeamcProofs.CertCheck.TgtBarrier.tgtEvent_barrier_ctx_mem h
   obtain ⟨hpreB2, hovB2, ⟨tsA, tgA, szA, hst2A⟩, hpwAsp⟩ :=
     BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
@@ -286,9 +286,7 @@ theorem inArena_event_both (R : Reads) {s : opt_verify.seg.Segment} {ar ar2 : Ar
     (by intro q hq; rw [hpw0] at hq; cases hq)
   have htIn2 : ∀ t ∈ st2.terms.val, t.val < ar2.nodes.val.length := hts.1
   have hpwIn2 : ∀ q ∈ ps1.src_proj_words.val, q.2.val < ar2.nodes.val.length := by
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, hrm⟩ :=
-      BeamcProofs.CertCheck.EventBarrier.barParts_of_remap h
-    rw [hrm]
+    rw [hpw1]
     exact hts.2.2.1
   refine ⟨⟨⟨by rw [hst2A]; exact srt3, fun r x hx => by
       have hrg : st2.regs = st3.regs := by rw [hst2A]

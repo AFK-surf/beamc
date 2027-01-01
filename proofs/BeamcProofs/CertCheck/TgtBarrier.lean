@@ -563,6 +563,7 @@ theorem tgtEvent_barrier_ctx_mem {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg
       ps_mid.src_proj_words.val = [] ∧
       certcheck_mach.path_check.apply_src_projs ar_fb { st1 with ctx_slots := cs } ps_mid step =
         ok (ar2, st2, ps_asp) ∧
+      ps1.src_proj_words = ps_asp.src_proj_words ∧
       ∀ x ∈ cs.val, x ∈ st1.ctx_slots.val ∨ x ∈ terms.val := by
   unfold certcheck_mach.path_check.tgt_event at h
   simp only at h
@@ -598,7 +599,7 @@ theorem tgtEvent_barrier_ctx_mem {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg
       have hm := record_ctx_slots_mem hrec
       rw [hcs] at hasp
       exact ⟨vals, ar1, ar3, res, terms, st1, cs, _, ps4, by simpa using loop0_vals h0 (.inl rfl),
-        loop1_spec h1 rfl, barrierTerms_sub ht, hf, rfl, hasp, fun x hx => by
+        loop1_spec h1 rfl, barrierTerms_sub ht, hf, rfl, hasp, rfl, fun x hx => by
           simpa [BeamcProofs.Ssa.deref_val] using hm x (by rw [hcs]; exact hx)⟩
     · peel_bind h; peel_bind h; peel_bind h; peel_bind h
       ok_inj h
@@ -607,7 +608,7 @@ theorem tgtEvent_barrier_ctx_mem {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg
       have hm := record_ctx_slots_mem hrec
       rw [hcs] at hasp
       exact ⟨vals, ar1, ar3, res, terms, st1, cs, _, ps4, by simpa using loop0_vals h0 (.inl rfl),
-        loop1_spec h1 rfl, barrierTerms_sub ht, hf, rfl, hasp, fun x hx => by
+        loop1_spec h1 rfl, barrierTerms_sub ht, hf, rfl, hasp, rfl, fun x hx => by
           simpa [BeamcProofs.Ssa.deref_val] using hm x (by rw [hcs]; exact hx)⟩
   · ok_inj h
     exact absurd h.1.1 (by unfold certcheck.CC_SYNC opt_verify.VALID; decide)
