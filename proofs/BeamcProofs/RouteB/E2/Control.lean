@@ -680,7 +680,7 @@ theorem jcc_branch {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
              exact (Prod.mk.inj (Result.ok_injective hp6)).1.symm)
       · exact (Prod.mk.inj (Result.ok_injective hp6)).1.symm
     subst p6
-    simp only [Function.uncurry] at h
+    simp only [uncurry_apply_pair] at h
     by_cases hhj : handler_jcc = true
     · rw [if_pos hhj] at h
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
