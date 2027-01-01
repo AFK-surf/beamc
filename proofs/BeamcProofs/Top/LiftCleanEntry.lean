@@ -5,6 +5,7 @@ import BeamcProofs.Top.LayoutNarrowY
 import BeamcProofs.Top.DecoderFacts
 import BeamcProofs.Top.LiftLiteralSite
 import BeamcProofs.Top.NarrowRegisters
+import BeamcProofs.Refine.SyncCommutes
 
 /-! # Placement at a primitive, from a clean entry (shared by the G4 families)
 
@@ -119,6 +120,54 @@ theorem caughtInv_of_steps {runtime : Runtime World} {program : LiftGuard.Source
       exact ih result
     · cases same
     · cases same
+
+/-- Reachability under `step` extended with silent `drainState` transitions (`world`/`mailbox` only).
+Both deterministic `Reachable` and `Sync`-closed `ReachableSync` embed directly, without threading
+`commutes`/`drainPrefix` through the `Lift*` family hierarchy. -/
+inductive ReachableDrain {World : Type} (step : BeamcProofs.Opt.FullPassSound.StepFn (State World))
+    (entry : State World) : State World → Prop where
+  | refl : ReachableDrain step entry entry
+  | step {s s' : State World} {tr : Trace} :
+      ReachableDrain step entry s → step s = .next tr s' → ReachableDrain step entry s'
+  | drain {s : State World} {pending : List (Bool × FullVal)} {w' : World} :
+      ReachableDrain step entry s → ReachableDrain step entry (BeamcProofs.Top.drainState s pending w')
+
+/-- Deterministic `Reachable` embeds directly into `ReachableDrain`. -/
+theorem reachableDrain_of_reachable {step : BeamcProofs.Opt.FullPassSound.StepFn (State World)}
+    {entry s : State World} (reached : ProgramSimulation.Reachable step entry s) :
+    ReachableDrain step entry s := by
+  obtain ⟨_, run⟩ := reached
+  have go : ∀ {a b : State World} {tr : Trace},
+      ReachableDrain step entry a → ProgramSimulation.Steps step a tr b →
+      ReachableDrain step entry b := by
+    intro a b tr ha hs
+    induction hs with
+    | refl => exact ha
+    | next hd _ ih => exact ih (.step ha hd)
+  exact go .refl run
+
+/-- From a clean entry of a real program's folded source, every `ReachableDrain` state keeps
+`CAUGHT-AT-HEAD`. -/
+theorem caughtInv_reachableDrain
+    {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
+    {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (setting : Setting runtime core real lifted folded) {entry s : State World} (clean : CleanEntry entry)
+    (reached : ReachableDrain (resumeStep (LiftGuard.sourceStep runtime folded)) entry s) :
+    LiftCaughtAtHead.CaughtInv folded s := by
+  have pushes : LiftCaughtAtHead.PushesHeaded folded := by
+    rw [setting.fold]
+    exact pushesHeaded_real real
+  induction reached with
+  | refl => exact clean.caughtInv folded
+  | @step x y tr _ hstep ih =>
+    have result := LiftCaughtAtHead.step_inv runtime pushes x ih
+    rcases resumeStep_cases hstep with ⟨_, _, same, raw | raw⟩ | ⟨_, _, same, _⟩ | ⟨same, _⟩
+    · cases same; rw [raw] at result; exact result
+    · cases same; rw [raw] at result; exact result
+    · cases same
+    · cases same
+  | @drain x pending w' _ ih =>
+    exact ⟨ih.1, ih.2, ih.3⟩
 
 /-- From a clean entry of a real program's folded source, every reachable state keeps `CAUGHT-AT-HEAD`. -/
 theorem caughtInv_reachable
