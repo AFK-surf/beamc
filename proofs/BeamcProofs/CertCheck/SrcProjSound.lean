@@ -1263,6 +1263,8 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
         peel_bind step' as ss1 with hss1
         ok_inj step'; subst step'
         have hss1v := u32_add_one hss1
+        have hle_n : ss1.val ≤ n.val := by omega
+        have hmle' : m ≤ ss1.val := by omega
         -- `al` is empty whenever `at1 = step` and `op1 = true` and `oh1 = false`.
         have hal1_step : op1 = true → at1 = step → al1.val = [] := by
           intro ho1 ha1
@@ -1300,8 +1302,6 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
           peel_bind hbr as cb2
           ok_inj hbr
           obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hbr
-          have hle_n : ss1.val ≤ n.val := by omega
-          have hmle' : m ≤ ss1.val := by omega
           refine ⟨rfl, hv4_eq, hle_n,
             (fun hle1 => by dsimp only at hle1; exact hp_bef (by omega) (hbef (by omega))),
             (fun h _ => by cases h),
@@ -1313,12 +1313,12 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
           have hbr_e := Result.ok_injective hbr
           simp only [Prod.mk.injEq] at hbr_e
           obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hbr_e
-          have hbr := hbr_in
-          split at hbr
+          split at hbr_in
           · rename_i hoh_t
-            ok_inj hbr; obtain ⟨rfl, rfl, rfl, rfl⟩ := hbr
-            refine ⟨rfl, hv4_eq, by omega, ?_, ?_, ?_⟩
+            ok_inj hbr_in; obtain ⟨rfl, rfl, rfl, rfl⟩ := hbr_in
+            refine ⟨rfl, hv4_eq, hle_n, ?_, ?_, ?_⟩
             · intro hle1
+              dsimp only at hle1 ⊢
               rcases hp_oh hoh_t with h | ⟨pr, hmem, hp1, hp2⟩
               · cases h
               · have hss_eq : ss.val = pr.2.val := congrArg UScalar.val hp2.symm
@@ -1333,34 +1333,35 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                     have h1 := congrArg UScalar.val ((huniq pr hmem).mp (by rw [hp1, ha1.1]))
                     have h2 := congrArg UScalar.val hp2
                     omega
-                  exact ⟨ss1.val, rows, Nat.le_refl _, fun _ _ => ⟨rfl, by omega⟩,
-                    fun ss' h1 h2 => by omega, hpw, fun r hr => by have := hrl r hr; omega,
+                  refine ⟨ss1.val, rows, Nat.le_refl _, fun _ _ => ⟨rfl, by omega⟩,
+                    fun ss' h1 h2 => by omega, hpw, fun r hr => ?_,
                     hflen, hidx, fun ss' h1 h2 => by omega⟩
-              · exact ⟨m, rows, by omega, fun ho1 ha => absurd ⟨ha, ho1⟩ ha1,
+                  have := hrl r hr; exact ⟨this.1, by omega⟩
+              · exact ⟨m, rows, hmle', fun ho1 ha => absurd ⟨ha, ho1⟩ ha1,
                   hopenM, hpw, hrl, hflen, hidx, hline⟩
           · rename_i hoh_f
             have hoh1f : oh1 = false := by cases oh1 with | false => rfl | true => exact absurd rfl hoh_f
-            split at hbr
+            split at hbr_in
             · -- `left = true`: closes projection window
-              ok_inj hbr; obtain ⟨rfl, rfl, rfl, rfl⟩ := hbr
-              exact ⟨rfl, hv4_eq, by omega,
-                (fun hle1 => hp_bef (by omega) (hbef (by omega))),
+              ok_inj hbr_in; obtain ⟨rfl, rfl, rfl, rfl⟩ := hbr_in
+              exact ⟨rfl, hv4_eq, hle_n,
+                (fun hle1 => by dsimp only at hle1 ⊢; exact hp_bef (by omega) (hbef (by omega))),
                 (fun h _ => by cases h),
-                m, rows, (by omega), (fun h _ => by cases h),
+                m, rows, hmle', (fun h _ => by cases h),
                 hopenM, hpw, hrl, hflen, hidx, hline⟩
             · -- `left = false`: instruction row
               rename_i hnf
               have hleft : left = false := by cases left with | false => rfl | true => exact absurd rfl hnf
               subst hleft
-              peel_bind hbr as sb with hsb
-              peel_bind hbr as ins with hins
-              peel_bind hbr as mp with hmatch
+              peel_bind hbr_in as sb with hsb
+              peel_bind hbr_in as ins with hins
+              peel_bind hbr_in as mp with hmatch
               cases mp with | mk o3 ins1 =>
-              peel_bind hbr as b2 with hb2
-              peel_bind hbr as bp with hbp
+              peel_bind hbr_in as b2 with hb2
+              peel_bind hbr_in as bp with hbp
               cases bp with | mk al_b op_b =>
-              replace hbr := Result.ok_injective hbr; simp only [Prod.mk.injEq] at hbr
-              obtain ⟨rfl, rfl, rfl, rfl⟩ := hbr
+              replace hbr_in := Result.ok_injective hbr_in; simp only [Prod.mk.injEq] at hbr_in
+              obtain ⟨rfl, rfl, rfl, rfl⟩ := hbr_in
               obtain ⟨hblt, hsbget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
               obtain ⟨hklt, hinsget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hins
               have hkeep_inv : op_b = true → b2 = false ∧ op1 = true ∧ al_b = al1 := by
