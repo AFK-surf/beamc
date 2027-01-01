@@ -1672,10 +1672,21 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
           rcases hia with rfl | rfl <;>
             simp [certcheck_mach.sp_args, mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB]
         have hstp : (P.X g).segs.val[ci'.val].steps.val[step.val]? = some a := by rw [estp]; exact ha'
-        have hT1 : TgtAt (P.X g) pi ci' ar0 w0 (i + 1) (restart ar2 st2 cur2) ps' lits := by
-          obtain ⟨a1, b1, c1, w1, ar3', st0, stM, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5, h6, w⟩ := ht'
-          exact ⟨a1, b1, c1, w1, ar3', st0, stM, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5, h6,
-            .event (.iter w hi') hte'⟩
+        have hT1_ex : ∃ st3, TgtAt (P.X g) pi ci' ar0 w0 (i + 1) (restart ar2 st3 cur2) ps' lits ∧
+            st3.epoch = st2.epoch := by
+          have hpx' : pi.val < (P.X g).cert.paths.val.length := ht'.choose_spec.choose
+          obtain ⟨arS0, psS0, wS0, hs0⟩ := BeamcProofs.CertCheck.CutWalk.srcStart_of_accepted_gen hA
+          obtain ⟨bv, sa, st3, hbc, hsa_ex, hp, -⟩ :=
+            BeamcProofs.CertCheck.MovedRec.postEv_of_tgt_event ht' hs0 hpc hpx' hsg hi' hte'
+          obtain ⟨_, _, _, w1, ar3', st0, stM, env, rd, ar4, br, bf, trs, al, bc0, sa0, hsr, hal, hpr, htr, hsm, hbf, hbc0, hsa0, w⟩ := ht'
+          rw [hbc] at hbc0; simp only [Result.ok.injEq] at hbc0; subst hbc0
+          obtain ⟨w1s, ar3s, st0s, envs, rds, litss, hsrs, hsas⟩ := hsa_ex
+          obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := BeamcProofs.CertCheck.CutWalk.startRun_det hsrs hsr
+          rw [hsa0] at hsas; simp only [Result.ok.injEq] at hsas; subst sa
+          have hof := (BeamcProofs.CertCheck.SrcMustFacts.postEv_pbf hp).frame
+          exact ⟨st3, ⟨hpc, hpx', hsg, w1, ar3', st0, stM, env, rd, ar4, br, bf, trs, al, bv, sa0,
+            hsr, hal, hpr, htr, hsm, hbf, hbc, hsa0, .event (.iter w hi') hte' hp⟩, by rw [hof]⟩
+        obtain ⟨st3, hT1, h3e⟩ := hT1_ex
         have trav' : R.ATrav k0 (i + 1) (k'.1, 0) := by
           rw [← hk0]
           exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window⟩ fk cb.frames
@@ -1810,7 +1821,7 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
                 (tgt_event_grow (barGrows CutStepGlue.gcGrows) hte').1
                 (BeamcProofs.RouteB.Checker.EmptyWire.leaves_at hA ct hlT hT1 rfl)
               have sin : BeamcProofs.CertCheck.RegsIn.SIn (BeamcProofs.CertCheck.BarNcKeepRun.InRoles (P.X g).abi) st := by
-                obtain ⟨_, _, _, w1, ar3', st0, stM, env, rd, ar4, br', bf, trs, al, hsr, _, _, _, hsm, _, w⟩ := id ht'
+                obtain ⟨_, _, _, w1, ar3', st0, stM, env, rd, ar4, br', bf, trs, al, _, _, hsr, _, _, _, hsm, _, _, _, w⟩ := id ht'
                 exact BeamcProofs.CertCheck.RegsIn.regsIn_run _ R0 (w.iter hi') (.inr fun _ h => by cases h)
                   (B.writes ci' hsg) hL (by
                     have hfr := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
