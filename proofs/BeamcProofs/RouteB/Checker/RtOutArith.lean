@@ -1685,8 +1685,8 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
           rw [hsa0] at hsas; simp only [Result.ok.injEq] at hsas; subst sa
           have hof := (BeamcProofs.CertCheck.SrcMustFacts.postEv_pbf hp).frame
           exact ⟨st3, ⟨hpc, hpx', hsg, w1, ar3', st0, stM, env, rd, ar4, br, bf, trs, al, bv, sa0,
-            hsr, hal, hpr, htr, hsm, hbf, hbc, hsa0, .event (.iter w hi') hte' hp⟩, by rw [hof]⟩
-        obtain ⟨st3, hT1, h3e⟩ := hT1_ex
+            hsr, hal, hpr, htr, hsm, hbf, hbc, hsa0, .event (.iter w hi') hte' hp⟩, by rw [hof], hof⟩
+        obtain ⟨st3, hT1, h3e, h3of⟩ := hT1_ex
         have trav' : R.ATrav k0 (i + 1) (k'.1, 0) := by
           rw [← hk0]
           exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window⟩ fk cb.frames
@@ -1731,8 +1731,9 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
           obtain ⟨h1, h2, -⟩ := epo trav' hA ht' hT1 hy' rfl (by
             have h1 := BeamcProofs.CertCheck.SlotRun.event_barrier_epoch R0 hte'
             have h2 : st.epoch = y'.2.1.epoch := (stop_sstep R0 hi').1.2.2.2.2.1
-            show y'.2.1.epoch.val < st2.epoch.val
-            rw [← h2]; exact h1)
+            show y'.2.1.epoch.val < st3.epoch.val
+            rw [h3e, ← h2]; exact h1)
+          rw [h3e] at h1 h2
           exact ⟨h1, h2 (by
             show ps'.gc_epochs.val ≠ _
             rw [(BeamcProofs.CertCheck.WalkRecord.tgt_event_gcs hte').2.2.1 _ _ _ _ rfl]
@@ -1992,11 +1993,16 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
             memOpen (by
               rw [(BeamcProofs.CertCheck.WalkRecord.tgt_event_gcs hte').2.2.1 _ _ _ _ rfl]
               exact List.mem_append_right _ (List.mem_singleton_self _))
-            (by dsimp only; rw [seenV]; rfl) pw3 pw2 onlyR
+            (by
+              have hseen_eq : seen (P.X g) (P.W g) ci' (R.T.st k'.1) (restart ar2 st3 cur2) =
+                  seen (P.X g) (P.W g) ci' (R.T.st k'.1) (restart ar2 st2 cur2) := rfl
+              dsimp only; rw [hseen_eq, seenV]; rfl) pw3 pw2 onlyR
             (fun q hq => .inl ⟨v, by
               have eq := List.mem_singleton.mp hq
+              have hseen_eq : seen (P.X g) (P.W g) ci' (R.T.st k'.1) (restart ar2 st3 cur2) =
+                  seen (P.X g) (P.W g) ci' (R.T.st k'.1) (restart ar2 st2 cur2) := rfl
               dsimp only
-              rw [seenV, eA, eP, eq, hcret_val]
+              rw [hseen_eq, seenV, eA, eP, eq, hcret_val]
               exact hres⟩)
             hresTy
             (BeamcProofs.CertCheck.NoFresh.noFresh_of_accepted_notMap R0 CutStepGlue.gcGrows ct hA ht' hpc hsg
