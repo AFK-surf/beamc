@@ -63,7 +63,7 @@ theorem macro_at (fn : ∀ g, g < P.nfun → FnFacts P g) (hB : R.B = B P R.T.st
     {tr : List (Nat × Nat)} (hp : InvPath (P.X g) c π i pi ci ar0 w0 tr) {n ch : Nat} (hn : tr[i]? = some (n, ch))
     {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (hc : (P.W g).C ci n = some cl) (nl : ∀ l, cl.op ≠ .Label l)
     (nj : ∀ cond l, cl.op ≠ .Jcc cond l) (nc : ¬ LeadCall cl)
-    (h1 : ¬ TailRes (P.W g) cl → cl.pA.steps.val.length ≤ cl.pB.steps.val.length + 1) : k.2 = R.E k.1 := by
+    (h1 : ¬ TailRes (P.W g) cl → n ≤ cl.pB.steps.val.length) : k.2 = R.E k.1 := by
   obtain ⟨k, e⟩ := k
   rcases hop with ⟨he, -⟩ | ⟨he, -⟩
   swap

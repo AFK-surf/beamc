@@ -260,7 +260,7 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
           ((∃ l, cl.op = .Label l ∧ cl.pos.val = (R.T.st k).m.pc) ∨
             ∃ d, EdgeAt (P.W g) cl (R.T.st k) d y)) ∨
         ((HandlerClobArr P R.T.st k ∧ ((∃ l, cl.op = .Label l) ∨
-            (cl.pB.steps.val.length + 1 < cl.pA.steps.val.length ∧
+            (cl.pB.steps.val.length < y.2.2.1.step.val ∧
               ¬ EdgeStep (P.W g) cl y.2.2.1.step.val ∧
               ¬ HandlerClobStep (P.W g) cl y.2.2.1.step.val ∧
               ¬ TailRes (P.W g) cl))) ∨
@@ -351,8 +351,7 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
           · have := tl h
             omega
         · by_cases hh : HandlerClobArr P R.T.st k
-          · have hltA := I.lt hc
-            exact .inr (.inl ⟨hh, .inr ⟨by omega, ne, hcl0, fun h => by have := tl h; omega⟩⟩)
+          · exact .inr (.inl ⟨hh, .inr ⟨by omega, ne, hcl0, fun h => by have := tl h; omega⟩⟩)
           · exfalso
             have h01 : arr P R.T.st k ≤ 1 := by
               unfold arr
