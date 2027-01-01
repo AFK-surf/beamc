@@ -619,4 +619,33 @@ theorem isSyncCallSite_compact_fwd_bwd
   exact (isSyncCallSite_compact_of_retained
     (s := Opt.FullPassSound.Licm.withBudget s 0) hretS).mp h1
 
+/-- Either an `isSyncCallSite` or an `ErasableCheck` (`checkReductions` / `gcSafepoint`), which
+is the exact invariant preserved unconditionally backwards across `compactHopSync`. -/
+def isSyncOrCheck (code : FullSsa.Program) (s : FullMachine.State World) : Prop :=
+  isSyncCallSite code s ∨
+    ∃ blk, (code.blocks s.currentModule)[s.frame.point.pc]? = some blk ∧
+      Sim.SsaToMach.LowerRtReductionTrace.ErasableCheck blk
+
+/-- `isSyncCallSite` in `target` maps unconditionally through `compactHopSync` to
+`isSyncOrCheck` in `source` (no `hretS` assumption required). -/
+theorem isSyncOrCheck_of_compact_fwd_bwd
+    {source target : FullSsa.Program}
+    {sourceKeep targetKeep : Nat → Nat → Bool}
+    (targetSafe : Sim.SsaToMach.LowerRtReductionTrace.RemovesOnlyChecks targetKeep target)
+    (sourceSafe : Sim.SsaToMach.LowerRtReductionTrace.RemovesOnlyChecks sourceKeep source)
+    (code : Sim.SsaToMach.LowerRtReductionTrace.compact targetKeep target =
+      Sim.SsaToMach.LowerRtReductionTrace.compact sourceKeep source)
+    {t s : FullMachine.State World}
+    (hrel : (Sim.SsaToMach.LowerRtReductionTrace.layout targetKeep).state
+        (Opt.FullPassSound.Licm.withBudget t 0) =
+      (Sim.SsaToMach.LowerRtReductionTrace.layout sourceKeep).state
+        (Opt.FullPassSound.Licm.withBudget s 0))
+    (hs : isSyncCallSite target t) :
+    isSyncOrCheck source s := by
+  by_cases hretS : sourceKeep s.currentModule s.frame.point.pc = true
+  · exact .inl (isSyncCallSite_compact_fwd_bwd targetSafe code hretS hrel hs)
+  · have hfalse : sourceKeep s.currentModule s.frame.point.pc = false := by
+      cases h : sourceKeep s.currentModule s.frame.point.pc <;> simp_all
+    exact .inr (sourceSafe _ _ hfalse)
+
 end BeamcProofs.Top.CutEndToEndSync
