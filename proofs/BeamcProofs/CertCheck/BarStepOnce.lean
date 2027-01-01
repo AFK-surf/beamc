@@ -135,6 +135,8 @@ theorem tgtEvent_bars {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_veri
     rw [ite_eq_iff] at h
     rcases h with ⟨-, h⟩ | ⟨-, h⟩
     · peel_bind h
+      peel_bind h as ⟨ar4, st2', psAsp⟩ with hasp
+      obtain ⟨-, -, -, ws, hpsAsp⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
       peel_bind h
       peel_bind h
       peel_bind h
@@ -149,7 +151,7 @@ theorem tgtEvent_bars {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_veri
         have e := Result.ok_injective h
         simp only [Prod.mk.injEq] at e
         obtain ⟨-, -, -, rfl, -⟩ := e
-        exact fin hpush
+        exact fin (by simpa [hpsAsp] using hpush)
       · peel_bind h
         peel_bind h
         peel_bind h
@@ -157,7 +159,7 @@ theorem tgtEvent_bars {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_veri
         have e := Result.ok_injective h
         simp only [Prod.mk.injEq] at e
         obtain ⟨-, -, -, rfl, -⟩ := e
-        exact fin hpush
+        exact fin (by simpa [hpsAsp] using hpush)
     · ok_inj h
       exact absurd h.1.1 (by unfold certcheck.CC_SYNC opt_verify.VALID; decide)
   | Branch step cond taken =>

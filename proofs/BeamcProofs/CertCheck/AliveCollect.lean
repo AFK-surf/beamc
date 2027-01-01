@@ -616,6 +616,8 @@ theorem barrier_table {s : opt_verify.seg.Segment} {ar ar2 arOut : Arena} {st st
   · subst hb
     peel_bind h as st1' with hrec
     obtain ⟨cs', rfl⟩ := BeamcProofs.CertCheck.TgtBarrier.record_ctx_slots_eq hrec
+    peel_bind h as ⟨ar4, st2', psAsp⟩ with hasp
+    obtain ⟨-, -, ⟨_, _, _, hst2A⟩, ws, hpsAsp⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
     peel_bind h as L
     peel_bind h as v13
     peel_bind h
@@ -631,7 +633,8 @@ theorem barrier_table {s : opt_verify.seg.Segment} {ar ar2 arOut : Arena} {st st
       have e := Result.ok_injective h
       simp only [Prod.mk.injEq, true_and] at e
       obtain ⟨rfl, rfl, rfl, -⟩ := e
-      refine ⟨now, prev, hpv, ?_, push_val h12⟩
+      refine ⟨now, prev, hpv, ?_, by simpa [hpsAsp] using push_val h12⟩
+      rw [hst2A]; dsimp only
       rw [boundary_alive_ctx_slots _ _ cs_bp cs']
       exact hnow
     · exact absurd rfl hne

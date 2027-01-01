@@ -195,6 +195,8 @@ theorem event_rec' (R : Reads) {ar ar2 : Arena} {seg : opt_verify.seg.Segment} {
     rcases h with ⟨hb, h⟩ | ⟨-, h⟩
     · peel_bind h as L with hrec
       obtain ⟨_, rfl⟩ := BeamcProofs.CertCheck.TgtBarrier.record_ctx_slots_eq hrec
+      peel_bind h as ⟨ar4, st2', psAsp⟩ with hasp
+      obtain ⟨hpreAsp, hovAsp, ⟨_, _, _, hst2A⟩, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
       peel_bind h as v13
       peel_bind h
       peel_bind h
@@ -212,7 +214,7 @@ theorem event_rec' (R : Reads) {ar ar2 : Arena} {seg : opt_verify.seg.Segment} {
           obtain ⟨rfl, e2⟩ := e
           have es := (Prod.mk.inj e2).1
           subst es
-          exact ⟨⟨List.prefix_refl _, id⟩, ⟨rfl, rfl⟩⟩
+          exact ⟨⟨hpreAsp, hovAsp⟩, ⟨by rw [hst2A]; rfl, by rw [hst2A]; rfl⟩⟩
         · peel_bind h as now
           peel_bind h as now1
           peel_bind h as v11
@@ -221,7 +223,7 @@ theorem event_rec' (R : Reads) {ar ar2 : Arena} {seg : opt_verify.seg.Segment} {
           obtain ⟨rfl, e2⟩ := e
           have es := (Prod.mk.inj e2).1
           subst es
-          exact ⟨⟨List.prefix_refl _, id⟩, ⟨rfl, rfl⟩⟩
+          exact ⟨⟨hpreAsp, hovAsp⟩, ⟨by rw [hst2A]; rfl, by rw [hst2A]; rfl⟩⟩
       rcases finishBarrier_rec R hf with r1 | c1
       · exact .inl ⟨hrec.1.trans r1.1, hrec.2.trans r1.2⟩
       · exact .inr ⟨(c1.next hg2 hrec).back (tgt_event_loop1_grow (st := st) hl), _, _, _, _, rfl⟩

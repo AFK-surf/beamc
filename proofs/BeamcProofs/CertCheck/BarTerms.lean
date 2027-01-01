@@ -334,6 +334,8 @@ theorem tgtEvent_termRes {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
     · have ht := loop0_termRes h0
       dsimp only at ht
       peel_bind h
+      peel_bind h as ⟨ar4, st2', psAsp⟩ with hasp
+      obtain ⟨-, -, -, ws, hpsAsp⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
       peel_bind h
       peel_bind h
       peel_bind h
@@ -348,7 +350,7 @@ theorem tgtEvent_termRes {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
         have e := Result.ok_injective h
         simp only [Prod.mk.injEq] at e
         obtain ⟨-, -, -, rfl, -⟩ := e
-        exact ht
+        dsimp only; rw [hpsAsp]; exact ht
       · peel_bind h
         peel_bind h
         peel_bind h
@@ -356,7 +358,7 @@ theorem tgtEvent_termRes {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
         have e := Result.ok_injective h
         simp only [Prod.mk.injEq] at e
         obtain ⟨-, -, -, rfl, -⟩ := e
-        exact ht
+        dsimp only; rw [hpsAsp]; exact ht
     · ok_inj h
       exact absurd h.1.1 (by unfold certcheck.CC_SYNC opt_verify.VALID; decide)
   | Branch step cond taken =>
