@@ -513,7 +513,7 @@ theorem unwStep_at_exc {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
       K.cont.callHandler.isSome = true → MacroBounds.LocalCheckOrLabel P K.call.func K.call.m.pc) :
     UnwStep P mabi R (StackR P mabi R row) := by
   obtain ⟨_, _, _, htbl⟩ := S.tbl
-  have retCall : ∀ k (fr : MachEv.MachFrame), InLen R.T.len k → fr ∈ (R.T.st k).frames →
+  have retCall : ∀ k (fr : BeamcProofs.Sim.MachFrame), InLen R.T.len k → fr ∈ (R.T.st k).frames →
       (∃ f n, P.prog.opAt fr.func (fr.retOp - 1) = some (.CallFunc f n)) ∨
         ∃ r n, P.prog.opAt fr.func (fr.retOp - 1) = some (.CallInd r n) := by
     intro k

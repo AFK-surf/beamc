@@ -181,7 +181,9 @@ theorem raised_unwind (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : Nat
       have hq4 : q.val = q'.val + 4 := by omega
       have hlbl_op : P.prog.opAt (τ.st j).func q.val = some (.Label l_chk) := by
         rw [at_, hq4]; exact hlbl_chk
-      simp [MachEv.AbiTable.calleeAt, hlbl_op] at hcal
+      unfold MachEv.AbiTable.calleeAt at hcal
+      rw [hlbl_op] at hcal
+      simp at hcal
   · rw [e2]
     simp only [MState.condition, MState.setFlags, MState.adv, cmpCond]
     rw [hP.cret, z]
