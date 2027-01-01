@@ -1,3 +1,4 @@
+import BeamcProofs.RouteB.Checker.ApplyMfaReturn
 import BeamcProofs.RouteB.Checker.RtOutApplyMfa
 
 /-!
@@ -12,18 +13,14 @@ namespace BeamcProofs.RouteB.Checker.RtOutCallApplyCaught
 
 open Aeneas Aeneas.Std Result
 open BeamcCore.CertCheck
-open BeamcProofs.CertCheck.BifReturn (BifBack)
 open BeamcProofs.CertCheck.CutWalk (CutCtx)
-open BeamcProofs.CertCheck.SrcBif (Called charge_keeps)
 open BeamcProofs.CertCheck.TailVals (entered)
-open BeamcProofs.CertCheck.WorldAhead (Ahead)
 open BeamcProofs.Opt.Extracted.CoreToFullSsa
-  (blockPc exceptionTarget exec_caughtCall instrExt_caughtCall operand slot)
+  (exceptionTarget exec_caughtCall operand slot)
 open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
-open BeamcProofs.RouteB.Checker.ApplyMfaReturn (SrcRet applyCont)
-open BeamcProofs.RouteB.Checker.ApplyUnwrapRow (applyStep_unwrapped run)
+open BeamcProofs.RouteB.Checker.ApplyMfaReturn (applyCont)
+open BeamcProofs.RouteB.Checker.ApplyUnwrapRow (apply_atoms run)
 open BeamcProofs.RouteB.Checker.RtOutApplyMfa (CallApplyCaughtRow)
-open BeamcProofs.Sim.MachEv (ArgsRepr LaneRepr heapView)
 open BeamcProofs.Spec FullMachine FullSsa
 open BeamcProofs.Sim
 
@@ -33,7 +30,7 @@ variable {World : Type} {X : CutCtx World} {σ : State World} {b k : Nat}
   {vm vf : FullVal} {vs : List FullVal}
 
 /-- At a `CallApplyCaughtRow` with `exceptionTarget = some xt` in a clean frame (`σ.frame.handlers = []`),
-`FullSsa.step` runs `finishCaughtCall` around the lowered `.callApply` term. -/
+`FullSsa.step` runs `finishCaughtCall` around `FullSsa.apply`. -/
 theorem callApplyCaughtRow_step {xt : FullSsa.ExceptionTarget}
     (row : CallApplyCaughtRow X σ b k sb dst m fn us eg vm vf vs)
     (md : σ.currentModule = X.m)
@@ -41,7 +38,7 @@ theorem callApplyCaughtRow_step {xt : FullSsa.ExceptionTarget}
     (clean : σ.frame.handlers = []) :
     FullSsa.step X.runtime X.code σ =
       finishCaughtCall σ xt.handler
-        (callApply X.runtime X.code.exports X.code.funs
+        (FullSsa.apply X.runtime X.code.exports X.code.funs
           { σ with frame := { σ.frame with handlers := [xt.handler] }, stack := [] }
           vm vf vs (.keep (slot X.entry dst))) := by
   obtain ⟨blk, rws, hb', hbe, hcode⟩ := row.code
@@ -79,15 +76,14 @@ theorem callApplyCaughtRow_entered {m₀ f₀ a pc : Nat} {ys : List FullVal} {x
           a pc ys) := by
   have hstep := callApplyCaughtRow_step row md het clean
   let σh : State World := { σ with frame := { σ.frame with handlers := [xt.handler] }, stack := [] }
-  have hap : callApply X.runtime X.code.exports X.code.funs σh (.atom m₀) (.atom f₀) vs
-      (.keep (slot X.entry dst)) =
-      (run X.runtime X.code.exports X.code.funs (σh.charge X.runtime 1).2 (.keep (slot X.entry dst))
-        (unwrapApply X.runtime m₀ f₀ vs)).prepend [.evTick] := by
-    rfl
-  rw [hstep]
-  refine ⟨[.evTick], rfl, ?_⟩
-  simp only [hap, enters, finishCaughtCall, entered, σh, applyCont, State.charge, State.advance, State.atPc,
-    enterCall, TracedStep.prepend, List.append_nil]
-  simp [clean]
+  rw [hstep, apply_atoms]
+  obtain ⟨evs, her, hru⟩ := BeamcProofs.RouteB.Checker.ApplyUnwrapRow.unwrapApplyBy_cost
+    (isApply := X.runtime.isApply) (m := m₀) (f := f₀) (args := vs)
+  refine ⟨_, ?_, ?_⟩
+  · simpa [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, BeamcProofs.CertCheck.TailVals.charge_erase] using her
+  · rw [enters]
+    simp only [finishCaughtCall, entered, σh, applyCont, State.charge, State.advance, State.atPc,
+      enterCall, TracedStep.prepend, List.append_nil]
+    simp [clean]
 
 end BeamcProofs.RouteB.Checker.RtOutCallApplyCaught
