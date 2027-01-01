@@ -1228,11 +1228,15 @@ theorem lift_nativeInfiniteRun_to_machEv
     fun i => (seq i).2.2.1, rfl, rfl,
     fun i => (next_spec (seq i)).2.1,
     fun i => by
-      have hr := (seq i).2.2.2.down.1
-      rwa [idx_eq i] at hr,
+      have aux : ∀ (st : St), st.1 = i → sim.related (states i) st.2.1 st.2.2.1 := by
+        rintro ⟨j, s, owed, ⟨hr, _⟩⟩ rfl; exact hr
+      exact aux (seq i) (idx_eq i),
     fun i => by
-      have := (next_spec (seq i)).2.2.1
-      rwa [idx_eq i] at this,
+      have aux : ∀ (st : St), st.1 = i →
+          eraseInternalEvents (st.2.2.1 ++ events i) =
+            eraseInternalEvents (nextTr st ++ (nextSt st).2.2.1) := by
+        intro st h; rw [← h]; exact (next_spec st).2.2.1
+      exact aux (seq i) (idx_eq i),
     progress⟩
 
 end BeamcProofs.Top.CutEndToEndSync
