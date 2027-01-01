@@ -680,6 +680,27 @@ theorem typed_reachable (fits : Fits real) (marked : MarkedReturns runtime real)
   obtain ⟨_, run⟩ := reached
   exact typed_steps fits marked run (clean.caughtInv real.folded) (typed_entry fits clean tabled)
 
+/-- **Every `ReachableDrain` state has typed registers** (`drainState` changes only `world`/`mailbox`). -/
+theorem typed_reachableDrain (fits : Fits real) (marked : MarkedReturns runtime real) {entry s : State World}
+    (clean : LiftCleanEntry.CleanEntry entry) (tabled : LiftCleanEntry.TabledEntry real.folded entry)
+    (reached : LiftCleanEntry.ReachableDrain
+      (resumeStep (LiftGuard.sourceStep runtime real.folded)) entry s) : StateHeld (Held real) s := by
+  have go : LiftCaughtAtHead.CaughtInv real.folded s ∧ StateHeld (Held real) s := by
+    induction reached with
+    | refl => exact ⟨clean.caughtInv real.folded, typed_entry fits clean tabled⟩
+    | @step x y tr _ hstep ih =>
+      obtain ⟨inv, held⟩ := ih
+      have kept := LiftCaughtAtHead.step_inv runtime (LiftHopGeneric.pushesHeaded_real real) _ inv
+      have typed := typed_step fits marked held inv
+      rcases resumeStep_cases hstep with ⟨_, _, same, raw | raw⟩ | ⟨_, _, same, _⟩ | ⟨same, _⟩
+      · cases same; rw [raw] at kept typed; exact ⟨kept, typed⟩
+      · cases same; rw [raw] at kept typed; exact ⟨kept, typed⟩
+      · cases same
+      · cases same
+    | @drain x pending w' _ ih =>
+      exact ⟨⟨ih.1.1, ih.1.2, ih.1.3⟩, ⟨⟨ih.2.handlers, ih.2.stack⟩, ih.2.regs, ih.2.caught⟩⟩
+  exact go.2
+
 end
 
 end BeamcProofs.Top.LiftTypedStep

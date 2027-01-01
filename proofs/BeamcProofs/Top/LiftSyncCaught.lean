@@ -267,6 +267,18 @@ theorem resumed_not_stuck_sync
   obtain ⟨n, tr, seg⟩ := relSeg_of_reachableSync hr
   exact safe n tr s seg
 
+/-- Forget the `SyncStep` witnesses to embed `ReachableSync` into `LiftCleanEntry.ReachableDrain`. -/
+theorem reachableDrain_of_reachableSync
+    {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {step : Opt.FullPassSound.StepFn (State World)} {entry s : State World}
+    (hr : ReachableSync runtime commutes drainPrefix step entry s) :
+    ReachableDrain step entry s := by
+  induction hr with
+  | refl => exact .refl
+  | step _ hstep ih => exact .step ih hstep
+  | drain _ _ ih => exact .drain ih
+
 end BeamcProofs.Top.LiftSyncCaught
 
 /-!
