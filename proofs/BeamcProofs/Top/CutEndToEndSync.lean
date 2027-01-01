@@ -583,8 +583,7 @@ theorem isSyncCallSite_compact_of_retained
   cases hblk : (program.blocks s.frame.point.modAtom)[s.frame.point.pc]? with
   | none => exact Iff.rfl
   | some blk =>
-    rw [hblk]
-    exact isSyncCallSite_rewriteBlock_iff _ _ blk
+    exact isSyncCallSite_rewriteBlock_iff (Opt.FullPassSound.Compaction.position (retained s.frame.point.modAtom)) id blk
 
 /-- `RemovesOnlyChecks` implies `isSyncCallSite` is preserved forward into `compact`. -/
 theorem isSyncCallSite_compact_of_sync
