@@ -461,6 +461,17 @@ theorem pairsSync_drain_agree
       (drainState s pending w') (drainState t pending w') :=
   Or.inl ⟨Or.inl (statesAgree_drainState agree), .drain tgtR hsync⟩
 
+private theorem reachableSync_extend_resumed
+    {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {step : Opt.FullPassSound.StepFn (State World)} {entry a b : State World} {tr : Trace}
+    (ha : ReachableSync runtime commutes drainPrefix (resumeStep step) entry a)
+    (hs : Opt.Extracted.ProgramSimulation.Steps step a tr b) :
+    ReachableSync runtime commutes drainPrefix (resumeStep step) entry b := by
+  induction hs with
+  | refl => exact ha
+  | @next x y z head _ hd _ ih => exact ih (.step ha (tr := head) (by simp [resumeStep, hd]))
+
 /-- `Sync`-closed analogue of `LiftCoverageRest.coupledFrom`: from any `PairsSync` pair `(e, l)`
 whose source is `ReachableSync` from `start`, produce a `LiftReverse.CoupledCoverage` (whose
 `continuing` and `stops` hold under arbitrary `SyncStep` drains). -/
@@ -485,39 +496,11 @@ def coupledFromSync
   continuing := by
     intro s t s' events reached _ related moves
     obtain ⟨_, srcSteps⟩ := reached
-    have srcFromE := reachableSync_of_steps (runtime := runtime) (commutes := commutes)
-      (drainPrefix := drainPrefix) srcSteps
     rcases related with ⟨joins, fromLanded⟩ | ⟨atStart, atBoot⟩
-    · have srcR : ReachableSync runtime commutes drainPrefix
-          (resumeStep (LiftGuard.sourceStep runtime folded)) start s :=
-        by
-          have go : ∀ {a b : State World} {tr : Trace},
-              ReachableSync runtime commutes drainPrefix
-                (resumeStep (LiftGuard.sourceStep runtime folded)) start a →
-              Opt.Extracted.ProgramSimulation.Steps (LiftGuard.sourceStep runtime folded) a tr b →
-              ReachableSync runtime commutes drainPrefix
-                (resumeStep (LiftGuard.sourceStep runtime folded)) start b := by
-            intro a b tr ha hs
-            induction hs with
-            | refl => exact ha
-            | next hd _ ih => exact ih (.step ha (by simp [resumeStep, hd]))
-          exact go sourceFrom srcSteps
+    · have srcR := reachableSync_extend_resumed sourceFrom srcSteps
       obtain ⟨raw, t', observed, span, joins'⟩ :=
         covered.continuing s t s' events srcR fromLanded joins moves
-      have tgtR' : ReachableSync runtime commutes drainPrefix
-          (resumeStep (LiftSsaExt.step runtime lifted)) landed t' := by
-        have go : ∀ {a b : State World} {tr : Trace},
-            ReachableSync runtime commutes drainPrefix
-              (resumeStep (LiftSsaExt.step runtime lifted)) landed a →
-            Opt.Extracted.ProgramSimulation.Steps (LiftSsaExt.step runtime lifted) a tr b →
-            ReachableSync runtime commutes drainPrefix
-              (resumeStep (LiftSsaExt.step runtime lifted)) landed b := by
-          intro a b tr ha hs
-          induction hs with
-          | refl => exact ha
-          | next hd _ ih => exact ih (.step ha (by simp [resumeStep, hd]))
-        exact go fromLanded observed.runs.2
-      exact ⟨raw, t', observed, span, Or.inl ⟨joins', tgtR'⟩⟩
+      exact ⟨raw, t', observed, span, Or.inl ⟨joins', reachableSync_extend_resumed fromLanded observed.runs.2⟩⟩
     · rw [atStart] at moves
       rw [atStart, atBoot]
       obtain ⟨raw, t', observed, span, joins'⟩ :=
@@ -525,43 +508,52 @@ def coupledFromSync
       have prefixObserved :
           ObservedSteps core runtime folded lifted start booted [] prefixEvents start landed :=
         .ordinary (.refl _) prefixSteps (by rw [quiet]; rfl)
-      have tgtR' : ReachableSync runtime commutes drainPrefix
-          (resumeStep (LiftSsaExt.step runtime lifted)) landed t' := by
-        have go : ∀ {a b : State World} {tr : Trace},
-            ReachableSync runtime commutes drainPrefix
-              (resumeStep (LiftSsaExt.step runtime lifted)) landed a →
-            Opt.Extracted.ProgramSimulation.Steps (LiftSsaExt.step runtime lifted) a tr b →
-            ReachableSync runtime commutes drainPrefix
-              (resumeStep (LiftSsaExt.step runtime lifted)) landed b := by
-          intro a b tr ha hs
-          induction hs with
-          | refl => exact ha
-          | next hd _ ih => exact ih (.step ha (by simp [resumeStep, hd]))
-        exact go .refl observed.runs.2
       exact ⟨prefixEvents ++ raw, t', by simpa only [List.nil_append] using prefixObserved.append observed,
-        LiftReverse.LocalSpan.behindPrefix prefixSteps quiet span, Or.inl ⟨joins', tgtR'⟩⟩
+        LiftReverse.LocalSpan.behindPrefix prefixSteps quiet span,
+        Or.inl ⟨joins', reachableSync_extend_resumed .refl observed.runs.2⟩⟩
   stops := by
     intro s t reached _ related noNext
     obtain ⟨_, srcSteps⟩ := reached
     rcases related with ⟨joins, fromLanded⟩ | ⟨atStart, atBoot⟩
-    · have srcR : ReachableSync runtime commutes drainPrefix
-          (resumeStep (LiftGuard.sourceStep runtime folded)) start s := by
-        have go : ∀ {a b : State World} {tr : Trace},
-            ReachableSync runtime commutes drainPrefix
-              (resumeStep (LiftGuard.sourceStep runtime folded)) start a →
-            Opt.Extracted.ProgramSimulation.Steps (LiftGuard.sourceStep runtime folded) a tr b →
-            ReachableSync runtime commutes drainPrefix
-              (resumeStep (LiftGuard.sourceStep runtime folded)) start b := by
-          intro a b tr ha hs
-          induction hs with
-          | refl => exact ha
-          | next hd _ ih => exact ih (.step ha (by simp [resumeStep, hd]))
-        exact go sourceFrom srcSteps
-      exact covered.stops s t srcR fromLanded joins noNext
+    · exact covered.stops s t (reachableSync_extend_resumed sourceFrom srcSteps) fromLanded joins noNext
     · rw [atStart] at noNext
       rw [atStart, atBoot]
       exact LiftReverse.StopSite.behindPrefix prefixSteps quiet
         (covered.stops start landed .refl .refl covered.initial noNext)
+
+/-- `Sync`-closed analogue of `LiftCoverageRest.resumableOf`: builds a `ResumableCoverage`
+whose entries are `ReachableSync` pairs across suspensions and `SyncStep` drains. -/
+def resumableSyncOf
+    {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {core : ssa.SsaProgram} [ProgOf core]
+    {folded : LiftGuard.SourceProgram} {lifted : LiftSsaExt.Program}
+    {start booted landed : State World} {joined : State World → State World → Prop}
+    {prefixEvents : Trace}
+    (prefixSteps : Opt.Extracted.ProgramSimulation.Steps (LiftSsaExt.step runtime lifted)
+      booted prefixEvents landed)
+    (quiet : Opt.FullPassSound.eraseInternalEvents prefixEvents = [])
+    (covered : JoinedCoveredSync runtime commutes drainPrefix core folded lifted start landed joined) :
+    LiftResumable.ResumableCoverage core runtime folded lifted where
+  Entry e l := ReachableSync runtime commutes drainPrefix
+      (resumeStep (LiftGuard.sourceStep runtime folded)) start e ∧
+    PairsSync runtime commutes drainPrefix lifted start booted landed joined e l
+  cover entry := coupledFromSync prefixSteps quiet covered entry.1 entry.2
+  resumes := by
+    intro e l entry s t events sourceWait setup raw atEnd resumed reached _ related blocked setupSteps last
+    obtain ⟨_, srcSteps⟩ := reached
+    have fromStart := reachableSync_extend_resumed entry.1 srcSteps
+    refine ⟨reachableSync_blocked fromStart blocked, Or.inl ?_⟩
+    rcases related with ⟨joins, fromLanded⟩ | ⟨atStart, atBoot⟩
+    · exact ⟨covered.suspends s t sourceWait atEnd resumed events setup raw fromStart fromLanded joins blocked
+        setupSteps last, reachableSync_blocked (reachableSync_extend_resumed fromLanded setupSteps) last⟩
+    · rw [atStart] at blocked
+      rw [atBoot] at setupSteps
+      obtain ⟨rest, fromLanding⟩ := LiftCoverageRest.steps_rest prefixSteps setupSteps
+        (fun events next continues => by rw [last] at continues; cases continues)
+      exact ⟨covered.suspends start landed sourceWait atEnd resumed events rest raw .refl .refl
+        covered.initial blocked fromLanding last,
+        reachableSync_blocked (reachableSync_extend_resumed .refl fromLanding) last⟩
 
 end BeamcProofs.Top.LiftSyncCaught
 
