@@ -397,27 +397,31 @@ theorem emit_of {thunkOf : Nat → Option MachEv.ThunkKind}
           BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hrh
         obtain ⟨-, hres⟩ := BeamcProofs.Sim.F0.step_call' hc (τ.step i hin)
         obtain ⟨hr, -⟩ := hres
+        have ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st (i + 1)).func]? = some ops := by
+          cases hf' : P.prog.funcs[(τ.st (i + 1)).func]? with
+          | some ops => exact ⟨ops, rfl⟩
+          | none => simp [opOf, MachEv.Prog.opAt, hf'] at hop1
+        have hcode := hP.ops _ _ hops
         cases hrm : (P.tbl.row c).resumes <;> rw [hrm] at hr
         · obtain ⟨hpc', hfn', -⟩ := hr
           have hq5 : (τ.st i).m.pc = q.val + 5 := by omega
           have hci' : P.tbl.calleeAt P.prog (τ.st (i + 1)).func (q.val + 5) = some c := by
             rw [hfn', ← hq5]; exact hc
           unfold MachEv.AbiTable.calleeAt at hci'
-          simp [MachEv.Prog.opAt, hP.code, hcmp1] at hci'
+          simp [MachEv.Prog.opAt, hops, hcode, hcmp1] at hci'
         · obtain ⟨hpc', hfn', -⟩ := hr
           rcases hpc' with hpc' | hpc'
           · have hq5 : (τ.st i).m.pc = q.val + 5 := by omega
             have hci' : P.tbl.calleeAt P.prog (τ.st (i + 1)).func (q.val + 5) = some c := by
               rw [hfn', ← hq5]; exact hc
             unfold MachEv.AbiTable.calleeAt at hci'
-            simp [MachEv.Prog.opAt, hP.code, hcmp1] at hci'
-          · have hq6 : (τ.st i).m.pc = q.val + 6 := by omega
-            have hci' : P.tbl.calleeAt P.prog (τ.st (i + 1)).func (τ.st (i + 1)).m.pc = some c := by
+            simp [MachEv.Prog.opAt, hops, hcode, hcmp1] at hci'
+          · have hci' : P.tbl.calleeAt P.prog (τ.st (i + 1)).func (τ.st (i + 1)).m.pc = some c := by
               rw [hfn', hpc']; exact hc
             unfold MachEv.AbiTable.calleeAt opOf at hci' hop1
             simp [hop1] at hci'
         · obtain ⟨hpc', -⟩ := hr
-          omega))
+          rw [hpc'] at hpq; omega))
 
 theorem runEvents_congr {ev ev' : Nat → Trace} : ∀ n, (∀ k, k < n → ev k = ev' k) →
     runEvents ev n = runEvents ev' n
