@@ -327,6 +327,7 @@ theorem lead_gone {X : CutCtx World} (hX : X.func = g) {pin : EntryPin} {ci : Us
   have h1 : E P τ.st τ.len k = arr P τ.st k := h.2
   omega
 
+omit h0 hz thunk hg F T CL hlt hin hB nB R in
 /-- For a non-stub `Jcc` call that ended at a cut edge, `handler_jcc` (`HandlerClobAt`) holds iff the call pushed
 `[Branch, Float, End]` (length 3) rather than `[Branch, End]` (length 2). -/
 private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.func = g)
@@ -382,7 +383,7 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
   obtain ⟨st0, hst0, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
   have hst0' : st0 = none := by
     have := (BeamcProofs.CertCheck.SegprodTrace.stub_at_congr hok.pb.2 l).trans hst
-    exact Option.some.inj (Result.ok_injective (hst0.symm.trans this))
+    exact Result.ok_injective (hst0.symm.trans this)
   subst hst0'
   obtain ⟨c1, -, hjcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjcc
   by_cases hc1 : c1 = mach_verify.segprod.NOPOS
@@ -414,6 +415,7 @@ private theorem jcc_handler_clob_iff {g : Nat} {s : MachEv.State World} (hf : s.
       · rw [ite_eq_right hgt] at hfold
         have e := Result.ok_injective hfold; simp only [Prod.mk.injEq] at e; exact ⟨e.1.symm, e.2.1.symm⟩
     rcases hp1_eq with ⟨rfl, rfl⟩
+    dsimp only at hjcc
     by_cases hf0 : fold
     · rw [ite_eq_left hf0] at hjcc
       have e := Result.ok_injective hjcc; simp only [Prod.mk.injEq] at e
@@ -687,10 +689,10 @@ theorem edge_atCut {pin : EntryPin} {ci : Usize} (hs : ci.val < (P.X g).segs.val
     have hnh : ¬ HandlerClobAt P (τ.st i) := by
       obtain ⟨-, b, hb, hkb⟩ := es.2
       obtain ⟨-, _, ks, _, _, hl, hk1, hj, -⟩ := BeamcProofs.CertCheck.JccSteps.jcc_end c hop
-        (Nat.le_of_lt (by omega : c.pB.steps.val.length < y'.2.2.1.step.val)) hb hkb
+        (Nat.le_of_lt (by rw [h0_eq] at lt; exact lt : c.pB.steps.val.length < y'.2.2.1.step.val)) hb hkb
       rcases hl with ⟨-, -, hbk⟩ | ⟨sb', hs', -⟩
       · intro hclA
-        obtain ⟨cd0, t0, e0, hks⟩ := (jcc_handler_clob_iff hfi (by rw [← hfi]; exact T.code) c hop hst0 (I.ok _ _ hc) hk1 hbk hopi
+        obtain ⟨cd0, t0, e0, hks⟩ := (jcc_handler_clob_iff (P := P) hfi (by rw [← hfi]; exact T.code) c hop hst0 (I.ok _ _ hc) hk1 hbk hopi
           (by rw [hsi]; rfl)).mp hclA
         subst hks
         simp only [List.length_cons, List.length_nil] at hj
@@ -702,13 +704,13 @@ theorem edge_atCut {pin : EntryPin} {ci : Usize} (hs : ci.val < (P.X g).segs.val
         obtain ⟨-, b_a', hb_a', -⟩ := pushed_step I (jcc_noStep hop) ha hc
         have : y.2.2.1.step.val = c.pB.steps.val.length := h0_eq
         have : y'.2.2.1.step.val = c.pB.steps.val.length + 1 := by
-          obtain ⟨m', -, -⟩ := kind_at (by omega : c.pB.steps.val.length ≤ y'.2.2.1.step.val) hb hk1
+          obtain ⟨m', -, -⟩ := kind_at (by rw [h0_eq] at lt; omega : c.pB.steps.val.length ≤ y'.2.2.1.step.val) hb hk1
           omega
         omega
-      · rw [hst0] at hs'; cases Result.ok_injective hs'
-    refine ⟨hat, .inr (.inr (.inl ⟨i, rfl, hpr, fun _ h => by cases hopi.symm.trans h,
-      fun _ h => by cases hopi.symm.trans h, fun _ h => by cases hopi.symm.trans h,
-      EmptySteps.frames_le_step hstep (by rintro ⟨-, ⟨_, _, h⟩ | ⟨_, _, h⟩⟩ <;> cases hopi.symm.trans h)⟩)),
+      · rw [hst] at hs'; cases Result.ok_injective hs'
+    refine ⟨hat, .inr (.inr (.inl ⟨i, rfl, hpr, fun _ h => by rw [hopi] at h; cases h,
+      fun _ h => by rw [hopi] at h; cases h, fun _ h => by rw [hopi] at h; cases h,
+      EmptySteps.frames_le_step hstep (by rintro ⟨-, ⟨_, _, h⟩ | ⟨_, _, h⟩⟩ <;> (rw [hopi] at h; cases h))⟩)),
       by rintro ⟨i', h', hcl, -⟩; obtain rfl : i' = i := by omega; exact hnh hcl⟩
 
 variable {eC : Nat → BitVec 64} {pin : EntryPin} {cm : Usize → BeamcProofs.CertCheck.PendPin.PathCm}
