@@ -62,7 +62,8 @@ theorem macro_at (fn : ∀ g, g < P.nfun → FnFacts P g) (hB : R.B = B P R.T.st
     (ep : EmptyPos (P.X g) (P.W g) R.Cut c π i k) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64}
     {tr : List (Nat × Nat)} (hp : InvPath (P.X g) c π i pi ci ar0 w0 tr) {n ch : Nat} (hn : tr[i]? = some (n, ch))
     {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (hc : (P.W g).C ci n = some cl) (nl : ∀ l, cl.op ≠ .Label l)
-    (nj : ∀ cond l, cl.op ≠ .Jcc cond l) (nc : ¬ LeadCall cl) : k.2 = R.E k.1 := by
+    (nj : ∀ cond l, cl.op ≠ .Jcc cond l) (nc : ¬ LeadCall cl)
+    (nha : k.2 < R.E k.1 → ¬ HandlerClobArr P R.T.st k.1) : k.2 = R.E k.1 := by
   obtain ⟨k, e⟩ := k
   rcases hop with ⟨he, -⟩ | ⟨he, -⟩
   swap
@@ -77,9 +78,12 @@ theorem macro_at (fn : ∀ g, g < P.nfun → FnFacts P g) (hB : R.B = B P R.T.st
   obtain ⟨rfl, -⟩ := Prod.mk.inj (Option.some.inj hstep)
   rw [hc] at hc'
   cases hc'
-  rcases h with ⟨h, -⟩ | ⟨-, -, ⟨l, h, -⟩ | ⟨_, ⟨-, ⟨cond, l, h⟩, -⟩, -⟩⟩
+  rcases h with ⟨h, -⟩ | ⟨-, -, ⟨l, h, -⟩ | ⟨_, ⟨-, ⟨cond, l, h⟩, -⟩ | ⟨-, ⟨cond, l, h⟩, -⟩, -⟩⟩ | hh | ⟨-, ⟨cond, l, h⟩, -⟩
   · exact nc h
   · exact nl l h
+  · exact nj cond l h
+  · exact nj cond l h
+  · exact absurd hh (nha he)
   · exact nj cond l h
 
 /-- **`StepW`'s `.call` / `.tail` clause, the machine's half**: at a call or tail call of the function `f` the hop is

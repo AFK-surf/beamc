@@ -730,11 +730,21 @@ theorem kept_event (CL : CutLabels P g) {pin : EntryPin} {ci : Usize} {y y' : WS
     obtain ⟨-, _, c0, d, -, -, hc0, hpos, -⟩ := id ht
     rw [S.call] at hc0
     cases hc0
-    rcases hpos with ⟨h, -⟩ | ⟨⟨-, h, -⟩, -⟩ | ⟨⟨hr, -, b1, hb1, hk1⟩, -⟩
+    rcases hpos with ⟨h, -⟩ | ⟨⟨-, h, -⟩, -⟩ | ⟨hE | hCl, -⟩
     · exact ⟨d, h⟩
     · exact (h.ne_jcc _ _ hj).elim
     · -- the walk is at the event's step, no `End`
       exfalso
+      obtain ⟨hr, -, b1, hb1, hk1⟩ := hE
+      rcases kind_cases S I with ⟨_, _, h1, -⟩ | ⟨b, -, hb, h2⟩
+      · cases hr.symm.trans h1
+      · rw [hb1] at hb
+        cases hb
+        rw [hk1] at h2
+        rcases hk with ⟨_, _, _, _, h⟩ | ⟨_, _, _, h⟩ <;> rw [h] at h2 <;> cases h2
+    · -- the walk is at the event's step, no `Float`
+      exfalso
+      obtain ⟨hr, -, -, b1, -, hb1, hk1, -⟩ := hCl
       rcases kind_cases S I with ⟨_, _, h1, -⟩ | ⟨b, -, hb, h2⟩
       · cases hr.symm.trans h1
       · rw [hb1] at hb

@@ -392,7 +392,8 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
     {n ch : Nat} (hn : tr[i]? = some (n, ch)) {a : SymStep}
     (ha : (P.X g).segs.val[ci.val].steps.val[n]? = some a) (hk : a.kind = .End)
     {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (hc : (P.W g).C ci n = some cl)
-    (ops : (∃ l, cl.op = .Label l) ∨ (∃ l, cl.op = .Jmp l) ∨ ∃ cond l, cl.op = .Jcc cond l) :
+    (ops : (∃ l, cl.op = .Label l) ∨ (∃ l, cl.op = .Jmp l) ∨ ∃ cond l, cl.op = .Jcc cond l)
+    (nha : k.2 < R.E k.1 → ¬ HandlerClobArr P R.T.st k.1) :
     (R.Cut k' ∧ ¬ R.U k'.1) ∧ ev = [] ∧ ∃ l' q, EdgeTo (P.W g) cl l' q ∧ R.T.st k'.1 = movePc (R.T.st k.1) q := by
   have I : Inv (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 (P.X g).segs.val[ci.val].steps.val (P.W g).arF
     ((P.W g).C ci) := T.inv ci hs
@@ -417,18 +418,27 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
       exact epk.1 (.inl h0)
     rw [hc] at hc1
     cases hc1
-    rcases h with ⟨lc, hf1, -⟩ | ⟨-, h, at'⟩
-    swap
-    · refine ⟨⟨h, trav.2.2⟩, hev, ?_⟩
-      rcases at' with ⟨l, h1, h2⟩ | ⟨d, -, -, cond, l, l', h1, h2, h3⟩
-      · exact ⟨l, _, .inl ⟨h1, h2.symm⟩, rfl⟩
-      · exact ⟨l', _, .inr (.inr ⟨cond, l, h1, h2, h3⟩), rfl⟩
-    exfalso
-    rcases ops with ⟨l, h⟩ | ⟨l, h⟩ | ⟨cond, l, h⟩
-    · exact lc.not_label l h
-    · rcases lc with ⟨_, h'⟩ | ⟨_, h'⟩ | ⟨_, h'⟩ | ⟨_, _, _, h', -⟩ <;> cases h.symm.trans h'
-    · have := past cond l h
-      omega
+    rcases h with ⟨lc, hf1, -⟩ | ⟨-, h, at'⟩ | hh | hCl
+    · exfalso
+      rcases ops with ⟨l, h⟩ | ⟨l, h⟩ | ⟨cond, l, h⟩
+      · exact lc.not_label l h
+      · rcases lc with ⟨_, h'⟩ | ⟨_, h'⟩ | ⟨_, h'⟩ | ⟨_, _, _, h', -⟩ <;> cases h.symm.trans h'
+      · have := past cond l h
+        omega
+    · rcases h with h | hh
+      · refine ⟨⟨h, trav.2.2⟩, hev, ?_⟩
+        rcases at' with ⟨l, h1, h2⟩ | ⟨d, -, -, cond, l, l', h1, h2, h3⟩
+        · exact ⟨l, _, .inl ⟨h1, h2.symm⟩, rfl⟩
+        · exact ⟨l', _, .inr (.inr ⟨cond, l, h1, h2, h3⟩), rfl⟩
+      · exact absurd hh (nha he)
+    · exact absurd hh (nha he)
+    · obtain ⟨hd, -, -, b, -, hb, hkb, -⟩ := hCl
+      obtain ⟨-, b', hb', same⟩ := pushed_step I (fun _ _ hr => by rw [hd] at hr; cases hr) ha hc
+      rw [hb] at hb'
+      cases hb'
+      have hkf : a.kind = .Float := kind_of_skel (by have h1 := same.1; rw [hkb] at h1; exact h1) fun _ _ _ e => by cases e
+      rw [hk] at hkf
+      cases hkf
   -- a macro step
   obtain rfl : e' = 0 := h2
   obtain rfl : e = R.E k := he
@@ -469,8 +479,8 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
     · obtain ⟨-, h6, -⟩ := h
       rcases h6 with ⟨_, _, -, h6⟩ | ⟨_, h6⟩ | ⟨_, h6⟩ <;>
         rcases ops with ⟨l, h⟩ | ⟨l, h⟩ | ⟨cond, l, h⟩ <;> cases h.symm.trans h6
-    · obtain ⟨⟨-, ⟨cond, l, h⟩, -⟩, -⟩ := h
-      exact (nJ cond l h).elim
+    · rcases h.1 with ⟨-, ⟨cond, l, h⟩, -⟩ | ⟨-, ⟨cond, l, h⟩, -⟩ <;>
+        exact (nJ cond l h).elim
   rw [hRB] at hB nB
   rw [hC]
   have quiet : (∀ m, k ≤ m → m < k' → P.tbl.calleeAt P.prog ((trajOf R).st m).func ((trajOf R).st m).m.pc = none ∧
