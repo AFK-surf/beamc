@@ -313,7 +313,25 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
         refine ⟨fun _ a ha => ?_, by rw [hC]; exact ⟨hcut, show e + 1 = arr P R.T.st k by omega⟩, key⟩
         rcases key with ⟨l, h, -⟩ | ⟨_, h⟩
         · exact label_end I ha h hc
-        · exact edge_end I ha h.1 hc
+        · rcases h.1 with hE | hCl
+          · exact edge_end I ha hE hc
+          · exfalso
+            obtain ⟨hd, ⟨cond, l, hJ⟩, hj, b, -, hb, hkb, -⟩ := hCl
+            obtain ⟨-, b', hb', same⟩ := pushed_step I (fun _ _ hr => by rw [hd] at hr; cases hr) ha hc
+            rw [hb] at hb'
+            cases hb'
+            have hka : a.kind = .Float := kind_of_skel (by have h1 := same.1; rw [hkb] at h1; exact h1) fun _ _ _ e => by cases e
+            rcases pos c hc (by omega) with hi0 | hlen | ⟨hE', -⟩ | hT
+            · obtain ⟨_, hz⟩ := trace_zero ht
+              rw [hi0, hstep] at hz
+              have : y.2.2.1.step.val = 0 := congrArg Prod.fst (Option.some.inj hz)
+              omega
+            · omega
+            · have := edge_end I ha hE' hc
+              rw [this] at hka
+              cases hka
+            · obtain ⟨-, ho, -⟩ := hT
+              rcases ho with ⟨_, _, -, hop⟩ | ⟨_, hop⟩ | ⟨_, hop⟩ <;> (rw [hop] at hJ; cases hJ)
       have hat := hcut.1
       unfold AtCut at hat
       rw [hfg] at hat
@@ -458,7 +476,7 @@ theorem tgtSel_empty {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0
   · rw [hn1]
     exact hc'
   · exact ⟨lead_notTail lc, by rw [hn]; exact lead_notEdge lc, by rw [hn1]; exact ne,
-      fun ⟨-, -, h, -⟩ => by omega⟩
+      fun ⟨_, _, h, _⟩ => by omega⟩
 
 end Run
 
