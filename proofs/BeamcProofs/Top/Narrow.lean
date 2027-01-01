@@ -27,6 +27,7 @@ open BeamcProofs.Sim.BeamToSsa.LiftAdmit (Admitted Certified wideOps wideOpcodes
   failShape noFailShape labelFailShape bifOpcodes testArityShape putTupleShape selectWideShape makeFunWideShape
   putMapShape mapKeysShape getMapShape bsCreateBinShape updateRecordShape
   recvEmptyShape recvLabel1Shape recvLabel2Shape recvArg1Shape recvArg2Shape
+  bsMatchArg2Shape bsMatchArg3Shape bsMatchArg4Shape bsMatchShape
   floatArg2Shape floatZeroLabel4Shape floatZeroLabel3Shape
   admittedSpecs OpSpec opcodes_eq mem_label mem_funcInfo
   mem_intCodeEnd mem_call mem_callLast mem_callOnly mem_return mem_callExtOnly mem_line mem_testHeap
@@ -708,7 +709,7 @@ private theorem ite_true {p : Prop} [Decidable p] {a b : Result Bool} (h : (if p
 
 private theorem data_opcode_high_total (op : U16) : ∃ b, ssa.program.data_opcode_high op = ok b := by
   unfold ssa.program.data_opcode_high
-  iterate 29 refine ite_total ⟨_, rfl⟩ ?_
+  iterate 35 refine ite_total ⟨_, rfl⟩ ?_
   exact ⟨_, rfl⟩
 
 private theorem data_opcode_total (op : U16) : ∃ b, ssa.program.data_opcode op = ok b := by
@@ -729,8 +730,9 @@ theorem data_opcode_true {op : U16} (h : ssa.program.data_opcode op = ok true) :
   have values : op.val = 7 ∨ op.val = 8 ∨ op.val = 20 ∨ (21 ≤ op.val ∧ op.val ≤ 26) ∨ op.val = 169 ∨ (39 ≤ op.val ∧ op.val ≤ 53) ∨ (55 ≤ op.val ∧ op.val ≤ 60) ∨ op.val = 64 ∨ op.val = 65 ∨ op.val = 66 ∨
       op.val = 69 ∨ op.val = 72 ∨ op.val = 73 ∨ op.val = 74 ∨ op.val = 77 ∨ (96 ≤ op.val ∧ op.val ≤ 102) ∨ op.val = 104 ∨ op.val = 105 ∨ op.val = 106 ∨ op.val = 107 ∨ op.val = 108 ∨
       op.val = 112 ∨ op.val = 113 ∨ op.val = 114 ∨ op.val = 115 ∨ op.val = 129 ∨
-      op.val = 136 ∨ op.val = 154 ∨ op.val = 155 ∨ op.val = 156 ∨ op.val = 157 ∨ op.val = 158 ∨ op.val = 159 ∨ op.val = 162 ∨ op.val = 163 ∨ op.val = 164 ∨ op.val = 171 ∨
-      op.val = 173 ∨ op.val = 174 ∨ op.val = 175 ∨ op.val = 176 ∨ op.val = 177 ∨ op.val = 180 ∨ op.val = 181 := by
+      op.val = 136 ∨ op.val = 154 ∨ op.val = 155 ∨ op.val = 156 ∨ op.val = 157 ∨ op.val = 158 ∨ op.val = 159 ∨ op.val = 162 ∨ op.val = 163 ∨ op.val = 164 ∨
+      op.val = 165 ∨ op.val = 166 ∨ op.val = 167 ∨ op.val = 168 ∨ op.val = 170 ∨ op.val = 171 ∨
+      op.val = 173 ∨ op.val = 174 ∨ op.val = 175 ∨ op.val = 176 ∨ op.val = 177 ∨ op.val = 180 ∨ op.val = 181 ∨ op.val = 182 := by
     unfold ssa.program.data_opcode at h
     rw [bif_opcode_eq, bind_ok] at h
     rcases ite_true h with ⟨c, _⟩ | ⟨_, h⟩
@@ -751,7 +753,7 @@ theorem data_opcode_true {op : U16} (h : ssa.program.data_opcode op = ok true) :
       rcases ite_true h with ⟨le102, _⟩ | ⟨_, h⟩
       · have : 96 ≤ op.val ∧ op.val ≤ 102 := by scalar_tac
         omega
-      iterate 28
+      iterate 34
         rcases ite_true h with ⟨c, _⟩ | ⟨_, h⟩
         · subst c
           decide
@@ -1546,12 +1548,18 @@ private theorem data_narrow_true {ins : beam.BeamInstr}
     have o155 : ins.opcode.val ≠ 155 := by scalar_tac
     have o157 : ins.opcode.val ≠ 157 := by scalar_tac
     have o158 : ins.opcode.val ≠ 158 := by scalar_tac
+    have o165 : ins.opcode.val ≠ 165 := by scalar_tac
+    have o166 : ins.opcode.val ≠ 166 := by scalar_tac
+    have o167 : ins.opcode.val ≠ 167 := by scalar_tac
+    have o168 : ins.opcode.val ≠ 168 := by scalar_tac
+    have o170 : ins.opcode.val ≠ 170 := by scalar_tac
     have o173 : ins.opcode.val ≠ 173 := by scalar_tac
     have o174 : ins.opcode.val ≠ 174 := by scalar_tac
     have o175 : ins.opcode.val ≠ 175 := by scalar_tac
     have o176 : ins.opcode.val ≠ 176 := by scalar_tac
     have o177 : ins.opcode.val ≠ 177 := by scalar_tac
     have o181 : ins.opcode.val ≠ 181 := by scalar_tac
+    have o182 : ins.opcode.val ≠ 182 := by scalar_tac
     have other : ∀ {n : U16}, ¬ ins.opcode = n → ins.opcode.val ≠ n.val := fun differ same =>
       differ (UScalar.eq_of_val_eq same)
     have n44 : ¬ ins.opcode.val ≤ 44 := by scalar_tac
@@ -1567,7 +1575,8 @@ private theorem data_narrow_true {ins : beam.BeamInstr}
     have n171 : ins.opcode.val ≠ 171 := by simpa using other o171
     simp only [wideShape, n9, n7, n8, n20, n21, n22, n23, n24, n25, n26, isBif, n44, n48, n52,
       n56, n57, n58, n59, n60, o96, o97, o98, o99, o100, o101, o102,
-      o154, o155, n156, o157, o158, n164, n171, o173, o174, o175, o176, o177, o181,
+      o154, o155, n156, o157, o158, n164, o165, o166, o167, o168, o170, n171,
+      o173, o174, o175, o176, o177, o181, o182,
       or_self, ↓reduceIte]
     trivial
   simp only [lt96, ↓reduceIte] at h
@@ -1653,6 +1662,46 @@ private theorem data_narrow_true {ins : beam.BeamInstr}
       rwa [args] at shape
     simpa [wideShape, bifOpcodes, o158] using shape
   simp only [o158, ↓reduceIte] at h
+  by_cases o165 : ins.opcode = 165#u16
+  · simp only [o165, ↓reduceIte, Result.ok.injEq, decide_eq_true_eq] at h
+    have shape : bsMatchArg3Shape ins := by
+      unfold bsMatchArg3Shape
+      have := congrArg UScalar.val h
+      simpa [Slice.len, args] using this
+    simpa [wideShape, bifOpcodes, o165] using shape
+  rw [ite_eq_right o165] at h
+  by_cases o167 : ins.opcode = 167#u16
+  · simp only [o167, ↓reduceIte, Result.ok.injEq, decide_eq_true_eq] at h
+    have shape : bsMatchArg3Shape ins := by
+      unfold bsMatchArg3Shape
+      have := congrArg UScalar.val h
+      simpa [Slice.len, args] using this
+    simpa [wideShape, bifOpcodes, o167] using shape
+  rw [ite_eq_right o167] at h
+  by_cases o168 : ins.opcode = 168#u16
+  · simp only [o168, ↓reduceIte, Result.ok.injEq, decide_eq_true_eq] at h
+    have shape : bsMatchArg2Shape ins := by
+      unfold bsMatchArg2Shape
+      have := congrArg UScalar.val h
+      simpa [Slice.len, args] using this
+    simpa [wideShape, bifOpcodes, o168] using shape
+  rw [ite_eq_right o168] at h
+  by_cases o166 : ins.opcode = 166#u16
+  · simp only [o166, ↓reduceIte, Result.ok.injEq, decide_eq_true_eq] at h
+    have shape : bsMatchArg4Shape ins := by
+      unfold bsMatchArg4Shape
+      have := congrArg UScalar.val h
+      simpa [Slice.len, args] using this
+    simpa [wideShape, bifOpcodes, o166] using shape
+  rw [ite_eq_right o166] at h
+  by_cases o170 : ins.opcode = 170#u16
+  · simp only [o170, ↓reduceIte, Result.ok.injEq, decide_eq_true_eq] at h
+    have shape : bsMatchArg4Shape ins := by
+      unfold bsMatchArg4Shape
+      have := congrArg UScalar.val h
+      simpa [Slice.len, args] using this
+    simpa [wideShape, bifOpcodes, o170] using shape
+  rw [ite_eq_right o170] at h
   by_cases o173 : ins.opcode = 173#u16
   · simp only [o173, ↓reduceIte, Result.ok.injEq, decide_eq_true_eq] at h
     have shape : recvArg2Shape ins := by
@@ -1698,6 +1747,38 @@ private theorem data_narrow_true {ins : beam.BeamInstr}
       have shape := update_record_narrow_true h
       rwa [args] at shape
     simpa [wideShape, bifOpcodes, o181] using shape
+  simp only [o181, ↓reduceIte] at h
+  by_cases o182 : ins.opcode = 182#u16
+  · simp only [o182, ↓reduceIte] at h
+    unfold ssa.program.bs_match_narrow at h
+    dsimp only at h
+    split at h
+    · rename_i hlen
+      obtain ⟨ba0, hba0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨b, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases b with
+      | false => simp at h
+      | true =>
+        simp only [↓reduceIte] at h
+        obtain ⟨ba1, hba1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        have shape : bsMatchShape ins := by
+          refine ⟨?_, ?_, ?_⟩
+          · have := congrArg UScalar.val hlen; simpa [Slice.len, args] using this
+          · have h0 : ins.args.val[0]? = some ba0 := by
+              rw [← args]; exact slice_get hba0
+            cases ba0 with
+            | Label l =>
+              refine ⟨l, h0, ?_⟩
+              simp [ssa.program.nonzero_label] at hb
+              exact fun h0 => hb (by simp [h0])
+            | _ => simp [ssa.program.nonzero_label] at hb
+          · have h2 : ins.args.val[2]? = some ba1 := by
+              rw [← args]; exact slice_get hba1
+            cases ba1 with
+            | List cmds => exact ⟨cmds, h2⟩
+            | _ => simp at h
+        simpa [wideShape, bifOpcodes, o182] using shape
+    · cases Result.ok_injective h
   have other : ∀ {n : U16}, ¬ ins.opcode = n → ins.opcode.val ≠ n.val := fun differ same =>
     differ (UScalar.eq_of_val_eq same)
   have n48 : ins.opcode.val ≠ 48 := by simpa using other o48
@@ -1720,6 +1801,12 @@ private theorem data_narrow_true {ins : beam.BeamInstr}
   have n176 : ins.opcode.val ≠ 176 := by simpa using other o176
   have n177 : ins.opcode.val ≠ 177 := by simpa using other o177
   have n181 : ins.opcode.val ≠ 181 := by simpa using other o181
+  have n165 : ins.opcode.val ≠ 165 := by simpa using other o165
+  have n166 : ins.opcode.val ≠ 166 := by simpa using other o166
+  have n167 : ins.opcode.val ≠ 167 := by simpa using other o167
+  have n168 : ins.opcode.val ≠ 168 := by simpa using other o168
+  have n170 : ins.opcode.val ≠ 170 := by simpa using other o170
+  have n182 : ins.opcode.val ≠ 182 := by simpa using other o182
   have n44 : ¬ ins.opcode.val ≤ 44 := by scalar_tac
   have n96 : ins.opcode.val ≠ 96 := by scalar_tac
   have n97 : ins.opcode.val ≠ 97 := by scalar_tac
@@ -1730,7 +1817,7 @@ private theorem data_narrow_true {ins : beam.BeamInstr}
   have n102 : ins.opcode.val ≠ 102 := by scalar_tac
   simp only [wideShape, n9, n7, n8, n20, n21, n22, n23, n24, n25, n26, isBif, n44, n48, n52, n56, n57, n58, n59, n60,
     n96, n97, n98, n99, n100, n101, n102, n156, n164, n171,
-    n154, n155, n157, n158, n173, n174, n175, n176, n177, n181, or_self, ↓reduceIte]
+    n154, n155, n157, n158, n165, n166, n167, n168, n170, n173, n174, n175, n176, n177, n181, n182, or_self, ↓reduceIte]
   trivial
 
 /-- **A data, test or BIF instruction the narrow check accepts has its opcode's shape.** -/
@@ -2801,6 +2888,27 @@ def FloatPrimOk (vt : Slice ssa.ValType) (op : ssa.PrimOp)
     args.val.length = 2 ∧ dsts.val.length = 1 ∧
     ∀ v ∈ dsts.val, vt.val[v.val]? = some .F64)
 
+/-- The `bs_match` family primitive rows admitted by `refused_instr`. -/
+def BsMatchPrimOk (vt : Slice ssa.ValType) (op : ssa.PrimOp)
+    (dsts args : alloc.vec.Vec ssa.ValId) (exc : Option ssa.BlockId) : Prop :=
+  ((op = .BsStartMatch ∨ op = .BsGetTail) ∧ args.val.length = 1 ∧ dsts.val.length = 1 ∧
+    ∀ v ∈ dsts.val, vt.val[v.val]? = some .Term) ∨
+  (exc = none ∧ op = .BsGetPosition ∧ args.val.length = 1 ∧ dsts.val.length = 1 ∧
+    ∀ v ∈ dsts.val, vt.val[v.val]? = some .Term) ∨
+  (exc = none ∧ op = .BsSetPosition ∧ dsts.val = [] ∧ args.val.length = 2) ∨
+  (∃ kind unit flags, op = .BsGet kind unit flags ∧
+    (kind = .Integer ∨ (kind = .Float ∧ (flags &&& 256#u32) = 0#u32) ∨
+      kind = .Binary ∨ kind = .Utf8 ∨ kind = .Utf16 ∨ kind = .Utf32) ∧
+    args.val.length = 2 ∧ dsts.val.length = 1 ∧
+    ∀ v ∈ dsts.val, vt.val[v.val]? = some .Term) ∨
+  (∃ kind unit flags, op = .BsSkip kind unit flags ∧
+    (kind = .Integer ∨ kind = .Utf8 ∨ kind = .Utf16 ∨ kind = .Utf32) ∧
+    dsts.val = [] ∧ args.val.length = 2) ∨
+  (((∃ bits unit, op = .BsEnsureAtLeast bits unit) ∨
+    (∃ bits, op = .BsEnsureExactly bits) ∨
+    (∃ bits value, op = .BsEqual bits value ∧ bits.val ≤ 64)) ∧
+    exc = none ∧ ∃ dst, dsts.val = [dst] ∧ vt.val[dst.val]? = some .Bool)
+
 /-- A kept primitive row is a comparison with no exception edge, a test into one `Bool` with no
 exception edge (`refused_instr`'s `Cmp` and test arm, `cmp_row_ok`), the `-nifs` stub's query
 (`nif_query_row`), a map or record row (`put_map_*` / `update_record` with no exception edge,
@@ -2821,7 +2929,8 @@ theorem kept_prim {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {d : alloc.ve
       (op = .ReRaise ∧ d.val = [] ∧ args.val.length = 2) ∨
       (exc = none ∧ ∃ u segs, op = .BsCreateBin u segs ∧ BsCreateBinRowOk segs.val args.val.length) ∨
       RecvPrimOk vt op d args exc ∨
-      FloatPrimOk vt op d args exc := by
+      FloatPrimOk vt op d args exc ∨
+      BsMatchPrimOk vt op d args exc := by
   by_cases cmp : ∃ k, op = .Cmp k
   · exact .inl ⟨cmp, (kept_bool_row (.inl cmp) h).1⟩
   by_cases test : IsTest op
@@ -3090,7 +3199,7 @@ theorem kept_prim {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {d : alloc.ve
               (by simpa [alloc.vec.Vec.deref] using hv)⟩))⟩
         · cases Result.ok_injective h
   case FloatFromTerm =>
-    refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ?_))))))))
+    refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ?_)))))))))
     simp only [Kept, ssa.program.refused_instr] at h
     split at h
     · rename_i a1
@@ -3109,7 +3218,7 @@ theorem kept_prim {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {d : alloc.ve
       · cases Result.ok_injective h
     · cases Result.ok_injective h
   case FloatUnbox =>
-    refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ?_))))))))
+    refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ?_)))))))))
     simp only [Kept, ssa.program.refused_instr] at h
     cases exc with
     | some _ => simp [Std.core.option.Option.is_none] at h
@@ -3132,7 +3241,7 @@ theorem kept_prim {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {d : alloc.ve
         · cases Result.ok_injective h
       · cases Result.ok_injective h
   case FloatBox =>
-    refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ?_))))))))
+    refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ?_)))))))))
     simp only [Kept, ssa.program.refused_instr] at h
     cases exc with
     | some _ => simp [Std.core.option.Option.is_none] at h
@@ -3165,7 +3274,7 @@ theorem kept_prim {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {d : alloc.ve
       subst qTrue
       exact .inr (.inr (.inl (query_row_true qRun)))
     | Neg =>
-      refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ?_))))))))
+      refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ?_)))))))))
       simp only [Kept, ssa.program.refused_instr] at h
       split at h
       · rename_i a1
@@ -3184,7 +3293,7 @@ theorem kept_prim {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {d : alloc.ve
         · cases Result.ok_injective h
       · cases Result.ok_injective h
     | Add =>
-      refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ?_))))))))
+      refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ?_)))))))))
       simp only [Kept, ssa.program.refused_instr] at h
       split at h
       · rename_i a2
@@ -3203,7 +3312,7 @@ theorem kept_prim {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {d : alloc.ve
         · cases Result.ok_injective h
       · cases Result.ok_injective h
     | Sub =>
-      refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ?_))))))))
+      refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ?_)))))))))
       simp only [Kept, ssa.program.refused_instr] at h
       split at h
       · rename_i a2
@@ -3222,7 +3331,7 @@ theorem kept_prim {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {d : alloc.ve
         · cases Result.ok_injective h
       · cases Result.ok_injective h
     | Mul =>
-      refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ?_))))))))
+      refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ?_)))))))))
       simp only [Kept, ssa.program.refused_instr] at h
       split at h
       · rename_i a2
@@ -3241,7 +3350,7 @@ theorem kept_prim {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {d : alloc.ve
         · cases Result.ok_injective h
       · cases Result.ok_injective h
     | Div =>
-      refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ?_))))))))
+      refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ?_)))))))))
       simp only [Kept, ssa.program.refused_instr] at h
       split at h
       · rename_i a2
@@ -3259,6 +3368,176 @@ theorem kept_prim {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {d : alloc.ve
               (by simpa [alloc.vec.Vec.deref] using hv)⟩)))
         · cases Result.ok_injective h
       · cases Result.ok_injective h
+  case BsStartMatch =>
+    refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ?_)))))))))
+    simp only [Kept, ssa.program.refused_instr] at h
+    split at h
+    · rename_i a1
+      split at h
+      · rename_i hd1
+        obtain ⟨q, qRun, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        have qTrue : q = true := by
+          have hnb : (¬ q) = false := by simpa using Result.ok_injective h
+          cases q <;> simp at hnb ⊢
+        subst qTrue
+        have aLen : args.val.length = 1 := by simpa using vec_len_eq a1
+        have dLen : d.val.length = 1 := by simpa using vec_len_eq hd1
+        exact .inl ⟨.inl rfl, aLen, dLen, fun v hv =>
+          one_term_val_true (d := alloc.vec.Vec.deref d) (by simpa [alloc.vec.Vec.deref] using dLen) qRun v
+            (by simpa [alloc.vec.Vec.deref] using hv)⟩
+      · simp at h
+    · simp at h
+  case BsGetTail =>
+    refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ?_)))))))))
+    simp only [Kept, ssa.program.refused_instr] at h
+    split at h
+    · rename_i a1
+      split at h
+      · rename_i hd1
+        obtain ⟨q, qRun, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        have qTrue : q = true := by
+          have hnb : (¬ q) = false := by simpa using Result.ok_injective h
+          cases q <;> simp at hnb ⊢
+        subst qTrue
+        have aLen : args.val.length = 1 := by simpa using vec_len_eq a1
+        have dLen : d.val.length = 1 := by simpa using vec_len_eq hd1
+        exact .inl ⟨.inr rfl, aLen, dLen, fun v hv =>
+          one_term_val_true (d := alloc.vec.Vec.deref d) (by simpa [alloc.vec.Vec.deref] using dLen) qRun v
+            (by simpa [alloc.vec.Vec.deref] using hv)⟩
+      · simp at h
+    · simp at h
+  case BsGetPosition =>
+    refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ?_)))))))))
+    simp only [Kept, ssa.program.refused_instr] at h
+    obtain ⟨b1, hb1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    have b1t : b1 = true := by
+      have hnb : (¬ b1) = false := by simpa using Result.ok_injective h
+      cases b1 <;> simp at hnb ⊢
+    subst b1t
+    cases exc with
+    | some _ => simp [Std.core.option.Option.is_none] at hb1
+    | none =>
+      simp only [Std.core.option.Option.is_none, ↓reduceIte] at hb1
+      by_cases a1 : alloc.vec.Vec.len args = 1#usize
+      · simp only [a1, ↓reduceIte] at hb1
+        by_cases hd1 : alloc.vec.Vec.len d = 1#usize
+        · simp only [hd1, ↓reduceIte] at hb1
+          have aLen : args.val.length = 1 := by simpa using vec_len_eq a1
+          have dLen : d.val.length = 1 := by simpa using vec_len_eq hd1
+          exact .inr (.inl ⟨rfl, rfl, aLen, dLen, fun v hv =>
+            one_term_val_true (d := alloc.vec.Vec.deref d) (by simpa [alloc.vec.Vec.deref] using dLen) hb1 v
+              (by simpa [alloc.vec.Vec.deref] using hv)⟩)
+        · simp only [hd1, ↓reduceIte] at hb1; cases Result.ok_injective hb1
+      · simp only [a1, ↓reduceIte] at hb1; cases Result.ok_injective hb1
+  case BsSetPosition =>
+    refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ?_)))))))))
+    simp only [Kept, ssa.program.refused_instr] at h
+    obtain ⟨b1, hb1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    have b1t : b1 = true := by
+      have hnb : (¬ b1) = false := by simpa using Result.ok_injective h
+      cases b1 <;> simp at hnb ⊢
+    subst b1t
+    cases exc with
+    | some _ => simp [Std.core.option.Option.is_none] at hb1
+    | none =>
+      simp only [Std.core.option.Option.is_none, ↓reduceIte] at hb1
+      obtain ⟨b2, hb2, hb1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1
+      cases b2 with
+      | false => simp at hb1
+      | true =>
+        simp only [↓reduceIte, Result.ok.injEq, decide_eq_true_eq] at hb1
+        have dNil : d.val = [] := by
+          simp only [alloc.vec.Vec.is_empty, Result.ok.injEq, decide_eq_true_eq] at hb2
+          exact List.eq_nil_of_length_eq_zero hb2
+        have aLen : args.val.length = 2 := by simpa using vec_len_eq hb1
+        exact .inr (.inr (.inl ⟨rfl, rfl, dNil, aLen⟩))
+  case BsGet kind unit flags =>
+    refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ?_)))))))))
+    simp only [Kept, ssa.program.refused_instr] at h
+    obtain ⟨kok, hkok, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨b1, hb1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    have b1t : b1 = true := by
+      have hnb : (¬ b1) = false := by simpa using Result.ok_injective h
+      cases b1 <;> simp at hnb ⊢
+    subst b1t
+    cases kok with
+    | false => simp at hb1
+    | true =>
+      simp only [↓reduceIte] at hb1
+      split at hb1
+      · rename_i a2
+        split at hb1
+        · rename_i hd1
+          have aLen : args.val.length = 2 := by simpa using vec_len_eq a2
+          have dLen : d.val.length = 1 := by simpa using vec_len_eq hd1
+          have hk : kind = .Integer ∨ (kind = .Float ∧ (flags &&& 256#u32) = 0#u32) ∨
+              kind = .Binary ∨ kind = .Utf8 ∨ kind = .Utf16 ∨ kind = .Utf32 := by
+            cases kind <;> simp at hkok ⊢
+            obtain ⟨i, hi, hkok⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkok
+            have hi0 : i = 0#u32 := by simpa using Result.ok_injective hkok
+            rw [hi0] at hi
+            exact Result.ok_injective hi
+          exact .inr (.inr (.inr (.inl ⟨kind, unit, flags, rfl, hk, aLen, dLen, fun v hv =>
+            one_term_val_true (d := alloc.vec.Vec.deref d) (by simpa [alloc.vec.Vec.deref] using dLen) hb1 v
+              (by simpa [alloc.vec.Vec.deref] using hv)⟩)))
+        · cases Result.ok_injective hb1
+      · cases Result.ok_injective hb1
+  case BsSkip kind unit flags =>
+    refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ?_)))))))))
+    simp only [Kept, ssa.program.refused_instr] at h
+    obtain ⟨kok, hkok, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨b1, hb1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    have b1t : b1 = true := by
+      have hnb : (¬ b1) = false := by simpa using Result.ok_injective h
+      cases b1 <;> simp at hnb ⊢
+    subst b1t
+    cases kok with
+    | false => simp at hb1
+    | true =>
+      simp only [↓reduceIte] at hb1
+      obtain ⟨b2, hb2, hb1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1
+      cases b2 with
+      | false => simp at hb1
+      | true =>
+        simp only [↓reduceIte, Result.ok.injEq, decide_eq_true_eq] at hb1
+        have dNil : d.val = [] := by
+          simp only [alloc.vec.Vec.is_empty, Result.ok.injEq, decide_eq_true_eq] at hb2
+          exact List.eq_nil_of_length_eq_zero hb2
+        have aLen : args.val.length = 2 := by simpa using vec_len_eq hb1
+        have hk : kind = .Integer ∨ kind = .Utf8 ∨ kind = .Utf16 ∨ kind = .Utf32 := by
+          cases kind <;> simp at hkok ⊢
+        exact .inr (.inr (.inr (.inr (.inl ⟨kind, unit, flags, rfl, hk, dNil, aLen⟩))))
+  case BsEnsureAtLeast bits unit =>
+    refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ?_)))))))))
+    simp only [Kept, ssa.program.refused_instr] at h
+    obtain ⟨b1, hb1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    have b1t : b1 = true := by
+      have hnb : (¬ b1) = false := by simpa using Result.ok_injective h
+      cases b1 <;> simp at hnb ⊢
+    subst b1t
+    exact .inr (.inr (.inr (.inr (.inr ⟨.inl ⟨bits, unit, rfl⟩, cmp_row_true hb1⟩))))
+  case BsEnsureExactly bits =>
+    refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ?_)))))))))
+    simp only [Kept, ssa.program.refused_instr] at h
+    obtain ⟨b1, hb1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    have b1t : b1 = true := by
+      have hnb : (¬ b1) = false := by simpa using Result.ok_injective h
+      cases b1 <;> simp at hnb ⊢
+    subst b1t
+    exact .inr (.inr (.inr (.inr (.inr ⟨.inr (.inl ⟨bits, rfl⟩), cmp_row_true hb1⟩))))
+  case BsEqual bits value =>
+    refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ?_)))))))))
+    simp only [Kept, ssa.program.refused_instr] at h
+    by_cases hgt : bits > 64#u32
+    · rw [ite_eq_left hgt] at h; cases Result.ok_injective h
+    · rw [ite_eq_right hgt] at h
+      obtain ⟨b1, hb1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      have b1t : b1 = true := by
+        have hnb : (¬ b1) = false := by simpa using Result.ok_injective h
+        cases b1 <;> simp at hnb ⊢
+      subst b1t
+      have hle : bits.val ≤ 64 := by scalar_tac
+      exact .inr (.inr (.inr (.inr (.inr ⟨.inr (.inr ⟨bits, value, rfl, hle⟩), cmp_row_true hb1⟩))))
   all_goals
     unfold Kept ssa.program.refused_instr at h
     obtain ⟨q, qRun, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h

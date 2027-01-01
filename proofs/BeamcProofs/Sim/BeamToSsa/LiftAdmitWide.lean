@@ -105,6 +105,22 @@ def floatZeroLabel4Shape (ins : beam.BeamInstr) : Prop :=
 def floatZeroLabel3Shape (ins : beam.BeamInstr) : Prop :=
   ins.args.val.length = 3 ∧ ins.args.val[0]? = some (.Label 0#u32)
 
+/-- A two-operand `bs_match` family instruction (`bs_set_position` 168). -/
+def bsMatchArg2Shape (ins : beam.BeamInstr) : Prop := ins.args.val.length = 2
+
+/-- A three-operand `bs_match` family instruction (`bs_get_tail` 165, `bs_get_position` 167). -/
+def bsMatchArg3Shape (ins : beam.BeamInstr) : Prop := ins.args.val.length = 3
+
+/-- A four-operand `bs_start_match3`/`4` instruction (166, 170). -/
+def bsMatchArg4Shape (ins : beam.BeamInstr) : Prop := ins.args.val.length = 4
+
+/-- `bs_match Fail Ctx [Cmd...]` (182): nonzero fail label and a command list (its contents are
+checked by `fragment_shape_ok` / `S5`). -/
+def bsMatchShape (ins : beam.BeamInstr) : Prop :=
+  ins.args.val.length = 3 ∧
+  (∃ l, ins.args.val[0]? = some (.Label l) ∧ l ≠ 0#u32) ∧
+  (∃ cmds, ins.args.val[2]? = some (.List cmds))
+
 /-- `update_record Hint Size Src Dst [Pos, Val...]` (`ssa::program::update_record_narrow`): an atom
 hint, a size fitting `u32`, a source operand and at least one pair of a 1-based `Unsigned` position
 within `size` and a source value. -/
@@ -141,7 +157,8 @@ def wideOps : List U16 :=
     39#u16, 40#u16, 41#u16, 42#u16, 43#u16, 44#u16, 136#u16, 72#u16, 73#u16, 74#u16, 180#u16,
     9#u16, 10#u16, 11#u16, 185#u16, 124#u16, 125#u16, 152#u16, 7#u16, 8#u16, 169#u16,
     64#u16, 171#u16, 59#u16, 60#u16, 156#u16, 112#u16, 113#u16,
-    154#u16, 155#u16, 157#u16, 158#u16, 177#u16, 181#u16, 20#u16,
+    154#u16, 155#u16, 157#u16, 158#u16, 165#u16, 166#u16, 167#u16, 168#u16, 170#u16,
+    177#u16, 181#u16, 182#u16, 20#u16,
     21#u16, 22#u16, 23#u16, 24#u16, 25#u16, 26#u16, 173#u16, 174#u16, 175#u16, 176#u16,
     96#u16, 97#u16, 98#u16, 99#u16, 100#u16, 101#u16, 102#u16,
     104#u16, 105#u16, 106#u16, 107#u16, 108#u16, 115#u16]
@@ -150,7 +167,7 @@ def wideOps : List U16 :=
 def wideOpcodes : List Nat :=
   [45, 46, 47, 48, 49, 50, 51, 52, 53, 55, 56, 57, 77, 114, 129, 58, 159, 65, 66, 69, 162, 163, 164,
     39, 40, 41, 42, 43, 44, 136, 72, 73, 74, 180, 9, 10, 11, 185, 124, 125, 152, 7, 8, 169,
-    64, 171, 59, 60, 156, 112, 113, 154, 155, 157, 158, 177, 181, 20,
+    64, 171, 59, 60, 156, 112, 113, 154, 155, 157, 158, 165, 166, 167, 168, 170, 177, 181, 182, 20,
     21, 22, 23, 24, 25, 26, 173, 174, 175, 176,
     96, 97, 98, 99, 100, 101, 102, 104, 105, 106, 107, 108, 115]
 
@@ -170,6 +187,10 @@ def wideShape (op : Nat) : beam.BeamInstr → Prop :=
   else if op = 154 ∨ op = 155 then putMapShape
   else if op = 157 then mapKeysShape
   else if op = 158 then getMapShape
+  else if op = 165 ∨ op = 167 then bsMatchArg3Shape
+  else if op = 168 then bsMatchArg2Shape
+  else if op = 166 ∨ op = 170 then bsMatchArg4Shape
+  else if op = 182 then bsMatchShape
   else if op = 96 ∨ op = 97 then floatArg2Shape
   else if op = 98 ∨ op = 99 ∨ op = 100 ∨ op = 101 then floatZeroLabel4Shape
   else if op = 102 then floatZeroLabel3Shape

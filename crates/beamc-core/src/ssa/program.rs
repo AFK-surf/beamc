@@ -1449,7 +1449,12 @@ fn data_opcode_high(op: u16) -> bool {
         || op == 162
         || op == 163
         || op == 164
+        || op == 165
+        || op == 166
+        || op == 167
+        || op == 168
         || op == 169
+        || op == 170
         || op == 171
         || op == 173
         || op == 174
@@ -1458,6 +1463,7 @@ fn data_opcode_high(op: u16) -> bool {
         || op == 177
         || op == 180
         || op == 181
+        || op == 182
 }
 
 /// The BIF instructions: `bif0` 9, `bif1` 10, `bif2` 11, `bif3` 185, `gc_bif1` 124, `gc_bif2` 125 and
@@ -1540,6 +1546,12 @@ fn data_narrow_high(op: u16, args: &[BeamArg]) -> bool {
         map_keys_narrow(args)
     } else if op == 158 {
         get_map_narrow(args)
+    } else if op == 165 || op == 167 {
+        args.len() == 3
+    } else if op == 168 {
+        args.len() == 2
+    } else if op == 166 || op == 170 {
+        args.len() == 4
     } else if op == 173 {
         args.len() == 2
     } else if op == 174 || op == 175 || op == 176 {
@@ -1548,9 +1560,17 @@ fn data_narrow_high(op: u16, args: &[BeamArg]) -> bool {
         bs_create_bin_narrow(args)
     } else if op == 181 {
         update_record_narrow(args)
+    } else if op == 182 {
+        bs_match_narrow(args)
     } else {
         true
     }
+}
+
+/// The operand shape of `bs_match` (182): fail label, context register, and command list
+/// (command contents are checked by `fragment_shape_ok` / `S5`).
+fn bs_match_narrow(args: &[BeamArg]) -> bool {
+    args.len() == 3 && nonzero_label(&args[0]) && matches!(args[2], BeamArg::List(_))
 }
 
 /// The operand shapes of the float opcodes `96..=102`: two operands for `fmove` (96) and `fconv`
@@ -1847,16 +1867,23 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
                 | PrimOp::IsFunctionArity
                 | PrimOp::TestArity(_)
                 | PrimOp::IsTaggedTuple { .. }
-                | PrimOp::HasMapFields,
+                | PrimOp::HasMapFields
+                | PrimOp::BsEnsureAtLeast { .. }
+                | PrimOp::BsEnsureExactly { .. },
             fail,
             ..
         } => {
-            // A comparison, a type, arity or tagged-tuple test or a map key test: one `Bool`
-            // destination and no exception edge (`LiftHopF0Reference.CmpTyped`, the unboxed rows
-            // `CoreToFullSsaF0Ext.CmpRow` and `TestRow`; the lifter makes it with
-            // `new_val(Bool)`, `lift_guard`).
+            // A comparison, a type, arity or tagged-tuple test, a map key test, or a bs_match
+            // length test: one `Bool` destination and no exception edge (`LiftHopF0Reference.CmpTyped`,
+            // `LiftBsMatchSemantics`).
             !cmp_row_ok(val_types, dsts, fail.is_none())
         }
+        SsaInstr::Prim {
+            dsts,
+            op: PrimOp::BsEqual { bits, .. },
+            fail,
+            ..
+        } => *bits > 64 || !cmp_row_ok(val_types, dsts, fail.is_none()),
         SsaInstr::ConstLiteral { dst, lit } => {
             // A module literal's constant (`move {literal, i}`): a `Term` value of a pool node
             // (`LiftHopF0Reference.LiteralsLinked`).
@@ -2011,10 +2038,60 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
             args,
             ..
         } => !(dsts.is_empty() && args.len() == 2),
+        SsaInstr::Prim {
+            dsts,
+            op: PrimOp::BsStartMatch | PrimOp::BsGetTail,
+            args,
+            ..
+        } => !(args.len() == 1 && dsts.len() == 1 && one_term_val(val_types, dsts)),
+        SsaInstr::Prim {
+            dsts,
+            op: PrimOp::BsGetPosition,
+            args,
+            fail,
+        } => !(fail.is_none() && args.len() == 1 && dsts.len() == 1 && one_term_val(val_types, dsts)),
+        SsaInstr::Prim {
+            dsts,
+            op: PrimOp::BsSetPosition,
+            args,
+            fail,
+        } => !(fail.is_none() && dsts.is_empty() && args.len() == 2),
+        SsaInstr::Prim {
+            dsts,
+            op: PrimOp::BsGet { kind, flags, .. },
+            args,
+            ..
+        } => {
+            let kind_ok = match kind {
+                super::BsKind::Integer
+                | super::BsKind::Binary
+                | super::BsKind::Utf8
+                | super::BsKind::Utf16
+                | super::BsKind::Utf32 => true,
+                super::BsKind::Float => (*flags & 0x100) == 0,
+                super::BsKind::String | super::BsKind::Append | super::BsKind::PrivateAppend => false,
+            };
+            !(kind_ok && args.len() == 2 && dsts.len() == 1 && one_term_val(val_types, dsts))
+        }
+        SsaInstr::Prim {
+            dsts,
+            op: PrimOp::BsSkip { kind, .. },
+            args,
+            ..
+        } => {
+            let kind_ok = matches!(
+                kind,
+                super::BsKind::Integer
+                    | super::BsKind::Utf8
+                    | super::BsKind::Utf16
+                    | super::BsKind::Utf32
+            );
+            !(kind_ok && dsts.is_empty() && args.len() == 2)
+        }
         // Any other primitive row (`Prim`): only the `-nifs` stub's query row (`nif_query_row`),
         // which no admitted opcode produces until `nif_start` (179) is admitted (NIFSTART-ADMIT).
         // With the arms above, every kept `Prim` row is a query, comparison, test, map,
-        // `BsCreateBin`, `GetException`, `ReRaise`, or `receive` row
+        // `BsCreateBin`, `bs_match`, `GetException`, `ReRaise`, or `receive` row
         // (`LiftHopF0Reference.refFunctionNif_of_rows` reads this).
         SsaInstr::Prim {
             dsts,
@@ -4683,6 +4760,56 @@ mod nif_query_row_tests {
         assert!(!refused_instr(&p, &vt, &prim(alloc::vec![ValId(1)], PrimOp::FloatArith(super::super::FloatOp::Add), alloc::vec![ValId(1), ValId(1)], None)));
         assert!(!refused_instr(&p, &vt, &prim(alloc::vec![ValId(1)], PrimOp::FloatArith(super::super::FloatOp::Neg), alloc::vec![ValId(1)], Some(crate::ssa::BlockId(1)))));
         assert!(refused_instr(&p, &vt, &prim(alloc::vec![ValId(1)], PrimOp::FloatArith(super::super::FloatOp::Sqrt), alloc::vec![ValId(1)], None)));
+    }
+
+    #[test]
+    fn bs_match_in_the_narrow_fragment() {
+        use crate::beam::{BeamArg::*, BeamInstr};
+        let ins = |opcode: u16, args: Vec<BeamArg>| BeamInstr { opcode, args };
+        assert!(narrow_instr(&ins(165, alloc::vec![XReg(0), XReg(1), Unsigned(1)])));
+        assert!(!narrow_instr(&ins(165, alloc::vec![XReg(0), XReg(1)])));
+        assert!(narrow_instr(&ins(166, alloc::vec![Label(1), XReg(0), Unsigned(1), XReg(1)])));
+        assert!(!narrow_instr(&ins(166, alloc::vec![Label(1), XReg(0), XReg(1)])));
+        assert!(narrow_instr(&ins(167, alloc::vec![XReg(0), XReg(1), Unsigned(1)])));
+        assert!(!narrow_instr(&ins(167, alloc::vec![XReg(0), XReg(1)])));
+        assert!(narrow_instr(&ins(168, alloc::vec![XReg(0), XReg(1)])));
+        assert!(narrow_instr(&ins(170, alloc::vec![Label(1), Unsigned(1), XReg(0), XReg(1)])));
+        assert!(narrow_instr(&ins(182, alloc::vec![Label(1), XReg(0), List(Vec::new())])));
+        assert!(!narrow_instr(&ins(182, alloc::vec![Label(0), XReg(0), List(Vec::new())])));
+        let p = SsaProgram {
+            atom_table: Vec::new(),
+            functions: Vec::new(),
+            literals: Vec::new(),
+            records: Vec::new(),
+            exports: Vec::new(),
+            on_load: Vec::new(),
+        };
+        let vt = [ValType::Term, ValType::Bool];
+        let prim = |dsts: Vec<ValId>, op: PrimOp, args: Vec<ValId>, fail: Option<crate::ssa::BlockId>| {
+            SsaInstr::Prim { dsts, op, args, fail }
+        };
+        let b1 = Some(crate::ssa::BlockId(1));
+        assert!(!refused_instr(&p, &vt, &prim(alloc::vec![ValId(0)], PrimOp::BsStartMatch, alloc::vec![ValId(0)], b1)));
+        assert!(refused_instr(&p, &vt, &prim(alloc::vec![], PrimOp::BsStartMatch, alloc::vec![ValId(0)], b1)));
+        assert!(refused_instr(&p, &vt, &prim(alloc::vec![ValId(1)], PrimOp::BsStartMatch, alloc::vec![ValId(0)], b1)));
+        assert!(refused_instr(&p, &vt, &prim(alloc::vec![ValId(0), ValId(0)], PrimOp::BsStartMatch, alloc::vec![ValId(0)], b1)));
+        assert!(!refused_instr(&p, &vt, &prim(alloc::vec![ValId(0)], PrimOp::BsGetPosition, alloc::vec![ValId(0)], None)));
+        assert!(refused_instr(&p, &vt, &prim(alloc::vec![ValId(0)], PrimOp::BsGetPosition, alloc::vec![ValId(0)], b1)));
+        assert!(!refused_instr(&p, &vt, &prim(alloc::vec![], PrimOp::BsSetPosition, alloc::vec![ValId(0), ValId(0)], None)));
+        assert!(refused_instr(&p, &vt, &prim(alloc::vec![], PrimOp::BsSetPosition, alloc::vec![ValId(0), ValId(0)], b1)));
+        assert!(!refused_instr(&p, &vt, &prim(alloc::vec![ValId(0)], PrimOp::BsGetTail, alloc::vec![ValId(0)], b1)));
+        assert!(!refused_instr(&p, &vt, &prim(alloc::vec![ValId(0)], PrimOp::BsGet { kind: super::super::BsKind::Integer, unit: 1, flags: 0 }, alloc::vec![ValId(0), ValId(0)], b1)));
+        assert!(!refused_instr(&p, &vt, &prim(alloc::vec![ValId(0)], PrimOp::BsGet { kind: super::super::BsKind::Float, unit: 1, flags: 0 }, alloc::vec![ValId(0), ValId(0)], b1)));
+        assert!(refused_instr(&p, &vt, &prim(alloc::vec![ValId(0)], PrimOp::BsGet { kind: super::super::BsKind::Float, unit: 1, flags: 1 << 8 }, alloc::vec![ValId(0), ValId(0)], b1)));
+        assert!(refused_instr(&p, &vt, &prim(alloc::vec![ValId(1)], PrimOp::BsGet { kind: super::super::BsKind::Integer, unit: 1, flags: 0 }, alloc::vec![ValId(0), ValId(0)], None)));
+        assert!(!refused_instr(&p, &vt, &prim(alloc::vec![], PrimOp::BsSkip { kind: super::super::BsKind::Integer, unit: 1, flags: 0 }, alloc::vec![ValId(0), ValId(0)], b1)));
+        assert!(refused_instr(&p, &vt, &prim(alloc::vec![], PrimOp::BsSkip { kind: super::super::BsKind::Binary, unit: 1, flags: 0 }, alloc::vec![ValId(0), ValId(0)], b1)));
+        assert!(refused_instr(&p, &vt, &prim(alloc::vec![], PrimOp::BsSkip { kind: super::super::BsKind::Float, unit: 1, flags: 0 }, alloc::vec![ValId(0), ValId(0)], b1)));
+        assert!(!refused_instr(&p, &vt, &prim(alloc::vec![ValId(1)], PrimOp::BsEnsureAtLeast { bits: 8, unit: 1 }, alloc::vec![ValId(0)], None)));
+        assert!(refused_instr(&p, &vt, &prim(alloc::vec![ValId(0)], PrimOp::BsEnsureAtLeast { bits: 8, unit: 1 }, alloc::vec![ValId(0)], None)));
+        assert!(!refused_instr(&p, &vt, &prim(alloc::vec![ValId(1)], PrimOp::BsEnsureExactly { bits: 8 }, alloc::vec![ValId(0)], None)));
+        assert!(!refused_instr(&p, &vt, &prim(alloc::vec![ValId(1)], PrimOp::BsEqual { bits: 8, value: 42 }, alloc::vec![ValId(0)], None)));
+        assert!(refused_instr(&p, &vt, &prim(alloc::vec![ValId(1)], PrimOp::BsEqual { bits: 65, value: 42 }, alloc::vec![ValId(0)], None)));
     }
 }
 

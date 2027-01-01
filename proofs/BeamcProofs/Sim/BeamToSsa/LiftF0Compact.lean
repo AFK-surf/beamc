@@ -31,6 +31,9 @@ def F0Prim : ssa.PrimOp → Prop
   | .RecvNext | .RecvTimeout | .CheckTimeout | .RecvMarkerReserve | .RecvMarkerBind
   | .RecvMarkerUse | .RecvMarkerClear => True
   | .FloatBox | .FloatUnbox | .FloatFromTerm | .FloatArith _ => True
+  | .BsStartMatch | .BsGetTail | .BsGetPosition | .BsSetPosition => True
+  | .BsGet _ _ _ | .BsSkip _ _ _ => True
+  | .BsEnsureAtLeast _ _ | .BsEnsureExactly _ | .BsEqual _ _ => True
   | .GetException | .ReRaise => True
   | _ => False
 
@@ -39,6 +42,7 @@ def F0Prim : ssa.PrimOp → Prop
 (`FnLift.trampoline`). -/
 def F0EdgePrim : ssa.PrimOp → Prop
   | .MapGetElements => True
+  | .BsStartMatch | .BsGetTail | .BsGet _ _ _ | .BsSkip _ _ _ => True
   | _ => False
 
 /-- The rows the lifter emits for the F0 fragment. A non-tail direct call (`call`, 4) has one
