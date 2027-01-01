@@ -213,7 +213,7 @@ theorem cutAt_xentered (hP : ProducerOf P) {s0 : MachEv.State World} {τ : Traj 
       unfold opOf at hh
       rw [hop] at hh
       cases hh
-  · rintro ⟨-, -, i', h, ⟨⟨_, _, ho⟩, -⟩, -⟩
+  · rintro ⟨-, -, i', h, ⟨⟨_, _, ho, -⟩, -⟩, -⟩
     obtain rfl : i' = i := by omega
     unfold opOf at ho
     rw [hop] at ho

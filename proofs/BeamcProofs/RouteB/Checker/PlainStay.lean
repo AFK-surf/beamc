@@ -289,7 +289,7 @@ theorem kept_next {σa : State World} (run : k.2 = R.E k.1 → BranchRun P R.T.s
     (ahead : Ahead P.runtime P.arch P.prog σa (R.T.st k.1)) (np : (R.T.st k.1).proc.pendingExit = none)
     (keep : ∀ m, InLen R.T.len (m + 1) → StaysAt P (R.T.st m) (R.T.st (m + 1)) →
       KeepsCallers P mabi (R.T.st m) (R.T.st (m + 1)))
-    (ncl : ∀ pi ci ar0 w0 tr, InvPath (P.X g) c π i pi ci ar0 w0 tr → ∀ y ch (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms),
+    (ncl : k.2 = R.E k.1 → ∀ pi ci ar0 w0 tr, InvPath (P.X g) c π i pi ci ar0 w0 tr → ∀ y ch (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms),
       TgtPc (P.X g) (P.W g) pin ci (R.T.st k.1) y → tr[i]? = some (y.2.2.1.step.val, ch) →
         (P.W g).C ci y.2.2.1.step.val = some cl → ¬ HandlerClobStep (P.W g) cl y.2.2.1.step.val) :
     Kept P mabi σa (R.T.st k.1) ev (R.T.st k'.1) := by
@@ -319,7 +319,7 @@ theorem kept_next {σa : State World} (run : k.2 = R.E k.1 → BranchRun P R.T.s
           rcases step_of_trace hT hr.2.2.1 hy with h | h
           · exact h
           · have := I.lt hc; have := I.cap; omega
-        exact ncl pi ci ar0 w0 tr ⟨hr.1, hr.2.1, hr.2.2.1, by have := hr.2.2.2.1; omega,
+        exact ncl he pi ci ar0 w0 tr ⟨hr.1, hr.2.1, hr.2.2.1, by have := hr.2.2.2.1; omega,
           fun j hj => (hr.2.2.2.2 j (by omega)).trans (push_same j hj)⟩ y ch cl tpc hstep hc) view).1
   -- an event
   have nbar := noBarrier_of_stay F.paths hp hx hsrc hr hpc hs hT hi hte
@@ -389,7 +389,7 @@ theorem stay_next {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun 
     (fun he pi ci ar0 w0 tr hr hpc hs y psT lits y' cl hT hi hy' hc nt hfe hfx =>
       SilentOp.silent_op hRB hC hE h0 hz thunk (fn g hg) T E0 hop ep hI (fun j hj => push_same j hj)
         (fun he => (mac he).1) he pi ci ar0 w0 tr hr hpc hs y psT lits y' cl hT hi hy' hc nt hfe hfx)
-    (fun he => (mac he).1) ahead np keep fun pi ci ar0 w0 tr hp' y ch cl hpc hstep hc hCl => by
+    (fun he => (mac he).1) ahead np keep fun he pi ci ar0 w0 tr hp' y ch cl hpc hstep hc hCl => by
       obtain ⟨k, e⟩ := k
       have hE' : e = E P R.T.st R.T.len k := by rw [← hE]; exact he
       by_cases h0 : e = 0 ∨ R.Cut (k, e)
