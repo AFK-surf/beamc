@@ -364,7 +364,7 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
           rcases pos c hc he0 with h | h | ⟨hE, -⟩ | ⟨hCl, -⟩ | h
           · omega
           · omega
-          · exact absurd hE ne
+          · exact absurd hE ne.1
           · exact absurd hCl hcl0
           · have := tl h
             omega
@@ -372,7 +372,7 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
           · have hlt_a : e < arr P R.T.st k := by
               by_contra h
               exact hno (arr P R.T.st k) (show _ ≤ e by omega) (by rw [hC]; exact ⟨hcut, rfl⟩)
-            exact .inr (.inl ⟨hh, hlt_a, .inr ⟨by omega, ne, hcl0, fun h => by have := tl h; omega⟩⟩)
+            exact .inr (.inl ⟨hh, hlt_a, .inr ⟨by omega, ne.1, hcl0, fun h => by have := tl h; omega⟩⟩)
           · exfalso
             have h01 : arr P R.T.st k ≤ 1 := by
               unfold arr
@@ -565,8 +565,22 @@ theorem tgtSel_empty {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0
       fun hCl => absurd hCl (ncl _ ch cl h1 hc),
       fun _ => by rw [hn1]; exact ne,
       fun _ hCl => by
-        obtain ⟨-, ⟨cond, l, hop⟩, -⟩ := hCl
-        rcases lc with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> rw [hop] at h <;> cases h⟩
+        obtain ⟨-, ⟨cond, l, hop⟩, hj, b, b', hb, hkb, hb', hkb'⟩ := hCl
+        rcases lc with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨cond0, l0, sb, h, hst⟩
+        · rw [hop] at h; cases h
+        · rw [hop] at h; cases h
+        · rw [hop] at h; cases h
+        · rw [hop] at h; cases h
+          obtain ⟨_, _, ks, _, _, hl, hk1, hj_eq, -⟩ :=
+            BeamcProofs.CertCheck.JccSteps.jcc_end cl hop (by omega) hb' hkb'
+          rcases hl with ⟨hnone, -, -⟩ | ⟨_, -, -, sp0, roots0, lv0, room0, rfl⟩
+          · cases Result.ok_injective (hst.symm.trans hnone)
+          · have hk_get : (BeamcProofs.CertCheck.JccSteps.kinds cl.pA)[n']? = some b.kind := by
+              unfold BeamcProofs.CertCheck.JccSteps.kinds
+              rw [List.getElem?_map, hb, Option.map_some]
+            rw [hk1, List.getElem?_append_right (by rw [BeamcProofs.CertCheck.JccSteps.kinds_length]; omega)] at hk_get
+            rw [BeamcProofs.CertCheck.JccSteps.kinds_length, show n' - cl.pB.steps.val.length = 1 by omega] at hk_get
+            simp [hkb] at hk_get⟩
 
 end Run
 
