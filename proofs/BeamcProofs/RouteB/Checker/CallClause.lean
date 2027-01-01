@@ -320,34 +320,37 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
             exact congrArg UScalar.val (Result.ok_injective (ht2.symm.trans this))
           omega
         rw [ite_eq_right h2] at e
-        have h3 : ¬ (f.val ≥ 4294967040) := by have := H.direct; omega
-        rw [ite_eq_right h3] at e
-        obtain ⟨i2, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-        by_cases hge : i2 >= Slice.len (P.W g).sigs
-        · rw [ite_eq_left hge] at e
+        obtain ⟨b_t, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+        by_cases hbt : b_t
+        · rw [ite_eq_left hbt] at e
           have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
-        · rw [ite_eq_right hge] at e
-          obtain ⟨i4, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-          obtain ⟨⟨np, nr⟩, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-          obtain ⟨⟨r0, ar1⟩, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-          obtain ⟨cf, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-          cases cf with
-          | Continue val =>
-            obtain ⟨r1, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-            obtain ⟨cf1, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-            cases cf1 with
-            | Continue val1 =>
-              obtain ⟨⟨ws, ar2⟩, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-              obtain ⟨⟨roots, ar3⟩, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-              obtain ⟨i5, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-              obtain ⟨v, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-              have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
-            | Break res =>
-              obtain ⟨r2, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-              have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
-          | Break res =>
-            obtain ⟨r1, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+        · rw [ite_eq_right hbt] at e
+          obtain ⟨i2, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+          by_cases hge : i2 >= Slice.len (P.W g).sigs
+          · rw [ite_eq_left hge] at e
             have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
+          · rw [ite_eq_right hge] at e
+            obtain ⟨i4, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+            obtain ⟨⟨np, nr⟩, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+            obtain ⟨⟨r0, ar1⟩, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+            obtain ⟨cf, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+            cases cf with
+            | Continue val =>
+              obtain ⟨r1, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+              obtain ⟨cf1, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+              cases cf1 with
+              | Continue val1 =>
+                obtain ⟨⟨ws, ar2⟩, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                obtain ⟨⟨roots, ar3⟩, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                obtain ⟨i5, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                obtain ⟨v, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
+              | Break res =>
+                obtain ⟨r2, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+                have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
+            | Break res =>
+              obtain ⟨r1, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+              have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
       cases o with
       | stepped _ _ _ _ => rw [hlen] at *; omega
       | inCall lo hb _ _ =>

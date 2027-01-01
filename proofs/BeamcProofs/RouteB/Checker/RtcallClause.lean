@@ -544,7 +544,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
         obtain ⟨hs', a0, b0, imm0, args0, roots0, ha0, hk0, -, -⟩ := A.bar
         obtain ⟨c1, hc1, o, -⟩ := (T.inv ci hs').get _ _ ha0
         rw [A.call] at hc1; cases hc1
-        have hne := T.noErr ci hs' _ _ A.call
+        have hne := T.noErr ci hs' A.call
         have hlen : cl.pA.steps.val = cl.pB.steps.val := by
           rcases A.op with ⟨f, n', hf⟩ | ⟨sym, n', hsym, hy, hg'⟩
           · have e := cl.eq; rw [hf] at e
