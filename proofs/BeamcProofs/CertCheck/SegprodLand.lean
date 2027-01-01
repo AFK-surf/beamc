@@ -1035,6 +1035,7 @@ theorem tgtSel_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCall
     (notail : k.2 < E k.1 → ∀ c, W.C ci y.2.2.1.step.val = some c → ¬ CutWalk.TailRes W c)
     (noedge : k.2 < E k.1 → ∀ c, W.C ci y.2.2.1.step.val = some c → ¬ CutWalk.EdgeStep W c y'.2.2.1.step.val)
     (nocl : k.2 < E k.1 → ∀ c, W.C ci y.2.2.1.step.val = some c → ¬ CutWalk.HandlerClobStep W c y.2.2.1.step.val)
+    (nocl' : k.2 < E k.1 → ∀ c, W.C ci y.2.2.1.step.val = some c → ¬ CutWalk.HandlerClobStep W c y'.2.2.1.step.val)
     (pin : CutWalk.EntryPin)
     (diff : y'.2.2.2.2 = true → k.2 = E k.1 → (∀ c c', W.C ci y.2.2.1.step.val = some c →
         W.C ci y'.2.2.1.step.val = some c' → c' ≠ c) ∨
@@ -1046,7 +1047,7 @@ theorem tgtSel_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCall
     fun c hc => ⟨notail hlt c hc, not_edgeStep I hi hr hc,
       fun hCl => absurd hCl (nocl hlt c hc),
       fun _ => noedge hlt c hc,
-      fun _ hCl => absurd hCl (nocl hlt c hc)⟩⟩, fun heq => ?_⟩
+      fun _ hCl => absurd hCl (nocl' hlt c hc)⟩⟩, fun heq => ?_⟩
   rcases diff hr heq with dne | tl
   swap
   · exact .inr tl
