@@ -16,13 +16,14 @@
 
 use crate::binary::OwnedRcBinary;
 use crate::heap::{self, HeapFrag, OwnedTerm, TermAlloc};
+use crate::scope::Places;
 use crate::term::Eterm;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::{RefCell, UnsafeCell};
 use std::num::NonZeroU64;
 use std::ptr;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 pub enum ExitKind {
     Link,
@@ -695,6 +696,9 @@ const _: () = {
     assert!(core::mem::offset_of!(ScanNode, prev) == 12);
 };
 
+/// What a message takes in the queue, itself left out.
+pub(crate) const PLACE_BYTES: usize = size_of::<ScanNode>() + size_of::<HeapFrag>();
+
 impl ScanNode {
     #[inline]
     fn new(term: Eterm) -> Self {
@@ -787,15 +791,17 @@ pub struct MsgQueue {
     // Last root in each lane known to be stable until the next major collection.
     old_prio: u32,
     old_ord: u32,
+    data: MessageQueueData,
+    /// Messages came from other scopes.
+    foreign: bool,
     len: usize,
     /// How many messages there were when the wait that is suspended began, unless the scan had
     /// come to its end before it ([`Peeked::End`]).
     waiting: Option<usize>,
     markers: Vec<MarkerSlot>,
     next_marker: u64,
-    data: MessageQueueData,
-    /// Messages came from other scopes.
-    foreign: bool,
+    /// What others pay for of the queue, if messages came from other scopes to one with a limit.
+    places: Option<Arc<Places>>,
 }
 
 // scan_nodes points into this queue's owned allocation. It only travels with the
@@ -872,6 +878,7 @@ impl MsgQueue {
             next_marker: 1,
             data: MessageQueueData::default(),
             foreign: false,
+            places: None,
         }
     }
 
@@ -889,9 +896,12 @@ impl MsgQueue {
 
     /// Bytes of the queue itself, without the messages.
     pub(crate) fn index_bytes(&self) -> usize {
-        self.nodes.capacity() * core::mem::size_of::<ScanNode>()
-            + self.frags.capacity() * core::mem::size_of::<HeapFrag>()
-            + self.markers.capacity() * core::mem::size_of::<MarkerSlot>()
+        self.slot_bytes() + self.markers.capacity() * core::mem::size_of::<MarkerSlot>()
+    }
+
+    fn slot_bytes(&self) -> usize {
+        debug_assert_eq!(self.nodes.capacity(), self.frags.capacity());
+        self.nodes.capacity() * PLACE_BYTES
     }
 
     pub fn is_empty(&self) -> bool {
@@ -971,16 +981,12 @@ impl MsgQueue {
     /// Adds a message from another scope. Until it is received it is not the process's memory: its
     /// fragment stays with the queue, whatever [`Self::data`] says.
     pub(crate) fn push_foreign(&mut self, msg: OwnedTerm, priority: bool) {
-        self.foreign = true;
-        if self.free_head == NIL && self.nodes.len() == self.nodes.capacity() {
-            if let Some(loan) = msg.frag.loan() {
-                // Before it grows: a scope that is over its limit for a moment ends.
-                let more = self.nodes.len();
-                debug_assert_eq!(self.frags.capacity(), more);
-                crate::scope::queue_grows(loan, more * (size_of::<ScanNode>() + size_of::<HeapFrag>()));
-                self.nodes.reserve_exact(more);
-                self.frags.reserve_exact(more);
-            }
+        if !self.foreign {
+            self.foreign = true;
+            self.places = Places::new(self.slot_bytes());
+        }
+        if let (Some(places), Some(loan)) = (&self.places, msg.frag.loan()) {
+            crate::scope::placed(loan, places);
         }
         self.push(msg, priority);
     }
@@ -1028,11 +1034,36 @@ impl MsgQueue {
             }
             i
         } else {
-            self.nodes.push(node);
-            self.frags.push(msg.frag);
-            self.scan_nodes = self.nodes.as_mut_ptr();
-            (self.nodes.len() - 1) as u32
+            let idx = self.nodes.len();
+            if idx == self.nodes.capacity() {
+                self.grow();
+            }
+            // SAFETY: both are as long as each other and have room for one more.
+            unsafe {
+                self.nodes.as_mut_ptr().add(idx).write(node);
+                self.nodes.set_len(idx + 1);
+                self.frags.as_mut_ptr().add(idx).write(msg.frag);
+                self.frags.set_len(idx + 1);
+            }
+            idx as u32
         }
+    }
+
+    /// Makes the queue twice as large.
+    #[cold]
+    #[inline(never)]
+    fn grow(&mut self) {
+        let more = self.nodes.len();
+        debug_assert!(more >= 2 && self.frags.len() == more);
+        if let Some(places) = &self.places {
+            // Before it grows: a scope that is over its limit for a moment ends.
+            places.change(0, (more * PLACE_BYTES) as i64);
+        }
+        self.nodes.reserve_exact(more);
+        self.frags.reserve_exact(more);
+        // (As the safety of `alloc` rests on it.)
+        assert!(self.frags.capacity() >= self.nodes.capacity());
+        self.scan_nodes = self.nodes.as_mut_ptr();
     }
 
     fn link_after_tail(&mut self, prio: bool, idx: u32) {
@@ -1334,10 +1365,14 @@ impl MsgQueue {
         }
         let frag = self.frags.pop()?;
         if self.foreign && self.frags.len() <= self.frags.capacity() / 2 {
+            let bytes = self.slot_bytes();
             self.nodes.truncate(self.frags.len());
             self.nodes.shrink_to_fit();
             self.scan_nodes = self.nodes.as_mut_ptr();
             self.frags.shrink_to_fit();
+            if let Some(places) = &self.places {
+                places.change(0, self.slot_bytes() as i64 - bytes as i64);
+            }
         }
         Some(frag)
     }

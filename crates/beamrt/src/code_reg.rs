@@ -463,10 +463,11 @@ fn name(term: Eterm) -> Result<&'static str, Exc> {
     atom::name(term.atom_id()).ok_or_else(Exc::badarg)
 }
 
+/// Whether the processes of the current scope have `module`.
 pub(crate) fn is_available(module: Eterm) -> bool {
     name(module).is_ok_and(|s| {
         NATIVE_PRELOADS.contains(&s)
-            || (program::has_module(module.atom_id()) && crate::on_load::is_available(module))
+            || (program::has_module(module.atom_id()) && crate::on_load::is_available(module) && program::is_callable(module.atom_id()))
     })
 }
 
@@ -501,7 +502,7 @@ pub(crate) fn pre_loaded(p: &mut Process, _: &[Eterm]) -> BifResult {
 
 pub(crate) fn module_loaded(_: &mut Process, args: &[Eterm]) -> BifResult {
     name(args[0])?;
-    Ok(Eterm::from_bool(is_available(args[0]) && program::is_callable(args[0].atom_id())))
+    Ok(Eterm::from_bool(is_available(args[0])))
 }
 
 pub(crate) fn get_path(p: &mut Process, _: &[Eterm]) -> BifResult {
@@ -571,6 +572,10 @@ pub(crate) fn is_loaded(p: &mut Process, args: &[Eterm]) -> BifResult {
 fn module_location(p: &mut Process, module: &str) -> Eterm {
     if OTP_PRELOADS.contains(&module) {
         return atom::atom("preloaded");
+    }
+    // Where the files are is for the root scope to know.
+    if !p.scope.is_root() {
+        return atom::atom("embedded");
     }
     location_term(p, beam_path(module))
 }

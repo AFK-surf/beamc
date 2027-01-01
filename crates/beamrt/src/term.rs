@@ -2427,22 +2427,21 @@ fn fmt_term(t: Eterm, f: &mut impl fmt::Write, depth: usize, lim: &mut PrintLimi
     }
     if t.is_cons() {
         // Printable strings.
-        if let Some(s) = crate::binary::printable_charlist(t) {
+        let last = if lim.0.is_none() { char::MAX } else { '\u{FF}' };
+        if let Some(characters) = crate::binary::printable_charlist(t, last) {
             if lim.0.is_none() {
-                return write!(f, "{s:?}");
+                return write!(f, "{:?}", characters.collect::<String>());
             }
-            if s.chars().all(|c| u32::from(c) < 256) {
-                f.write_char('"')?;
-                for character in s.chars() {
-                    lim.consume()?;
-                    match character {
-                        '\n' => f.write_str("\\n")?,
-                        '"' => f.write_str("\\\"")?,
-                        other => f.write_char(other)?,
-                    }
+            f.write_char('"')?;
+            for character in characters {
+                lim.consume()?;
+                match character {
+                    '\n' => f.write_str("\\n")?,
+                    '"' => f.write_str("\\\"")?,
+                    other => f.write_char(other)?,
                 }
-                return f.write_char('"');
             }
+            return f.write_char('"');
         }
         f.write_str("[")?;
         let mut cur = t;
@@ -2572,7 +2571,11 @@ fn fmt_term(t: Eterm, f: &mut impl fmt::Write, depth: usize, lim: &mut PrintLimi
         }
         abi::HDR_MAP => {
             f.write_str("#{")?;
-            let mut entries = Vec::new();
+            let size = crate::map::size(t);
+            if size > scope::WIDE && !scope::has_room_for::<(Eterm, Eterm)>(size) {
+                return Err(fmt::Error);
+            }
+            let mut entries = Vec::with_capacity(size);
             crate::map::for_each(t, &mut |k, v| entries.push((k, v)));
             sort_pairs_by_key_exact(&mut entries);
             for (i, (k, v)) in entries.iter().enumerate() {

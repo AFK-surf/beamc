@@ -424,7 +424,7 @@ pub(super) fn tried(h: &mut Proc, calls: Arc<Calls>, most: usize, play: impl Fn(
             let quietly = quiet.1.elapsed();
             if begun != quiet.0 {
                 quiet = (begun, Instant::now());
-            } else if scope.island().is_stopping() {
+            } else if scope.account().is_stopped() {
                 if quietly > Duration::from_secs(20) {
                     calls.wrong.lock().unwrap().push(format!("{name}: call {begun} does not end with its scope"));
                     return (calls.clone(), waits);
@@ -432,11 +432,11 @@ pub(super) fn tried(h: &mut Proc, calls: Arc<Calls>, most: usize, play: impl Fn(
             } else if quietly > Duration::from_millis(200) && scope.island().queue.lock().unwrap().idle {
                 // It waits for something that does not come.
                 waits = true;
-                scope.island().stop();
+                scope.stop();
                 quiet.1 = Instant::now();
             } else if quietly > Duration::from_secs(1) {
                 // It has more to go through than there is time for, but gives up its turns.
-                scope.island().stop();
+                scope.stop();
                 quiet.1 = Instant::now();
             }
         }
@@ -991,7 +991,20 @@ fn what_is_made_in_one_go_is_refused_before() {
     fn wide(h: &mut Proc) -> Eterm {
         h.tuple(NILS)
     }
-    let ways: [Way; 24] = [
+    /// Makes its dictionary of 3 MB, and a list as large.
+    fn dictionary(h: &mut Proc) {
+        for i in 0..60_000 {
+            h.process().dict.put(Eterm::small(i), Eterm::NIL);
+        }
+        let _held = h.list(&NILS[..200_000]);
+    }
+    /// A binary of 5 MB, as `term_to_binary/1` has it.
+    static ENCODED: [u8; 6 + (5 << 20)] = {
+        let mut bytes = [0; 6 + (5 << 20)];
+        (bytes[0], bytes[1], bytes[3]) = (131, 109, 5 << 4);
+        bytes
+    };
+    let ways: [Way; 31] = [
         ("a copy", |h| {
             // It fits, but not besides what there is.
             let row = h.tuple(&NILS[..300]);
@@ -1048,6 +1061,40 @@ fn what_is_made_in_one_go_is_refused_before() {
             let (field, options) = (h.tuple(&[name, Eterm::OK]), crate::map::from_pairs(h.process(), &[(flag, Eterm::TRUE)]));
             let fields = h.list(&vec![field; 200_000]);
             named(h, "records:create/4", &[name, name, fields, options]);
+        }),
+        ("the names of a native record's fields", |h| {
+            let field = atom("lists");
+            let record = crate::record::make(h.process(), field, field, true, &vec![field; 280_000], &NILS[..280_000]);
+            named(h, "records:get_field_names/1", &[record]);
+        }),
+        ("the process dictionary", |h| {
+            dictionary(h);
+            named(h, "erlang:get/0", &[]);
+        }),
+        ("the keys of the process dictionary", |h| {
+            dictionary(h);
+            named(h, "erlang:get_keys/0", &[]);
+        }),
+        ("the process dictionary, taken", |h| {
+            dictionary(h);
+            named(h, "erlang:erase/0", &[]);
+        }),
+        ("a binary in bytes", |h| {
+            let bytes = heap::make_refc_binary(h.process(), crate::binary::RcBinary::from_static(&ENCODED), ENCODED.len());
+            let _held = h.list(&NILS[..220_000]);
+            named(h, "erlang:binary_to_term/1", &[bytes]);
+        }),
+        ("a part of a text of the program", |h| {
+            let bytes = heap::make_refc_binary(h.process(), crate::binary::RcBinary::from_static(BYTES), BYTES.len());
+            let (_held, pattern) = (h.list(&NILS[..300_000]), h.binary(b"a"));
+            named(h, "re:split/2", &[bytes, pattern]);
+        }),
+        ("options of re:split", |h| {
+            // Nothing is made of them: what ends the scope is the text.
+            let options = h.list(&vec![atom("trim"); 250_000]);
+            let (text, pattern) = (h.binary(&BYTES[..3 << 20]), h.binary(b"a"));
+            assert!(h.process().scope.account().peak() < 8 * MB as i64);
+            named(h, "re:split/3", &[text, pattern, options]);
         }),
         ("append_element", |h| {
             let term = wide(h);
@@ -1150,6 +1197,41 @@ fn what_is_made_in_one_go_is_refused_before() {
     });
     println!("{end}, {most}");
     assert!(end == "{returned,normal}" && most < 6 * MB as i64, "{end}, {most}");
+    let (end, most) = ends_after(8 * MB, |h| {
+        // Of 4.6 MB.
+        let text = h.list(const { &[Eterm::small(97); 300_000] });
+        assert_eq!(named(h, "erlang:list_to_atom/1", &[text]), None);
+        assert_eq!(named(h, "erlang:list_to_existing_atom/1", &[text]), None);
+    });
+    assert!(end == "{returned,normal}" && most < 5 * MB as i64, "{end}, {most}");
+}
+
+/// What is sent to another scope is the sender's until it is received: that it is encoded, and that it is
+/// made there, is not begun without room for it.
+#[test]
+fn what_goes_to_another_scope_needs_room_here() {
+    type Way = fn(&mut Proc, Eterm, Eterm);
+    let ways: [Way; 2] = [
+        |h, to, message| h.send(to, message),
+        |h, to, message| assert!(named(h, "erlang:send_after/3", &[Eterm::small(0), to, message]).is_some()),
+    ];
+    for way in ways {
+        owner(move |h| {
+            let idle = |h: &mut Proc| _ = h.receive_any(None);
+            let to = crate::scheduler::spawn_rust(idle, Default::default(), Some(h.process()));
+            let entry = body(move |h| {
+                // There is room for this and another, not for a third.
+                let message = h.binary(&vec![0; 7 << 19]);
+                way(h, to, message);
+                h.receive_any(None);
+            });
+            let (s, scope) = started(h, 8 * MB, entry, Eterm::NIL);
+            let end = super::runner::tests::outcome(h, &s, &scope);
+            let most = scope.account().peak();
+            assert!(end == "memory_exceeded" && most < 9 * MB as i64, "{end}, {most}");
+            h.send(to, Eterm::NIL);
+        });
+    }
 }
 
 /// Bytes that are appended to a buffer need room only where the buffer has to grow.
@@ -1639,7 +1721,8 @@ fn what_is_read_or_made_at_once_is_work() {
             ("erlang:binary_to_float/1", vec![digits], LONG / 64),
             ("erlang:binary_to_atom/2", vec![digits, atom("utf8")], LONG / 64),
             ("erlang:binary_to_atom/2", vec![digits, atom("latin1")], LONG / 64),
-            ("erlang:list_to_atom/1", vec![text], LONG / 8),
+            ("erlang:list_to_binary/1", vec![text], LONG / 8),
+            ("erlang:list_to_float/1", vec![text], LONG / 8),
             ("records:get_field_names/1", vec![record], LONG / 8),
             ("erlang:phash2/1", vec![record], LONG / 8),
             ("erlang:map_get/2", vec![same, map], LONG / 64),

@@ -268,7 +268,11 @@ impl ProcDict {
         *self = Self::default();
     }
 
+    /// None if the scope has no room for them and a list of pairs.
     pub(crate) fn sorted_entries(&self) -> Vec<(Eterm, Eterm)> {
+        if self.len > crate::scope::WIDE && !crate::scope::has_room_for::<[Eterm; 7]>(self.len) {
+            return Vec::new();
+        }
         let mut entries = Vec::with_capacity(self.len);
         entries.extend(
             self.slots

@@ -242,8 +242,13 @@ pub(super) struct Making {
     lengths: HashMap<Id, Option<(u32, u32)>>,
 }
 
+/// A look behind is refused for its length.
+fn refused_length<T>(msg: &str) -> Result<T, Error> {
+    Err(Error { msg: msg.into(), offset: 0 })
+}
+
 fn no_length<T>() -> Result<T, Error> {
-    Err(Error { msg: "length of lookbehind assertion is not limited".into(), offset: 0 })
+    refused_length("length of lookbehind assertion is not limited")
 }
 
 fn too_large<T>() -> Result<T, Error> {
@@ -531,7 +536,7 @@ impl Making {
                     _ => return self.repeat(body, min, max, greedy),
                 }
             }
-            Node::Look(look, body) => self.look(look, body, None),
+            Node::Look(look, body) => self.look(look, body, None)?,
             Node::Backref { ref groups, caseless } => {
                 let same = |group: usize| Op::Same { group: group as u32, caseless };
                 let groups = groups.clone();
@@ -570,7 +575,7 @@ impl Making {
                     self.tasks.push(Task::Second { from, id: no });
                     self.tasks.push(Task::Node(yes));
                 }
-                Cond::Assert(look, body) => self.look(look, body, Some((yes, no))),
+                Cond::Assert(look, body) => self.look(look, body, Some((yes, no)))?,
             },
         }
         Ok(())
@@ -584,8 +589,11 @@ impl Making {
     }
 
     /// A look around, or the condition of two branches.
-    fn look(&mut self, look: Look, body: Id, branches: Option<(Id, Id)>) {
+    fn look(&mut self, look: Look, body: Id, branches: Option<(Id, Id)>) -> Result<(), Error> {
         let behind = matches!(look, Look::Behind | Look::NegBehind);
+        if behind {
+            self.may_look_behind(body)?;
+        }
         let negative = matches!(look, Look::NegAhead | Look::NegBehind);
         let (mark, here) = (self.reg(), self.reg());
         let begun = self.add(Op::Mark(mark, if behind { Marked::Behind(NONE) } else { Marked::Ahead }));
@@ -615,6 +623,7 @@ impl Making {
         } else {
             Task::Node(body)
         });
+        Ok(())
     }
 
     fn repeat(&mut self, body: Id, min: u32, max: Option<u32>, greedy: bool) -> Result<(), Error> {
@@ -702,6 +711,26 @@ impl Making {
                 _ => {}
             }
         }
+    }
+
+    /// Whether it may look behind for `of`: PCRE's limits, of which one is for what varies in length.
+    fn may_look_behind(&mut self, of: Id) -> Result<(), Error> {
+        let (mut most, mut varies, mut next, mut last) = (0, false, 0, false);
+        while !last {
+            let part;
+            (part, last) = self.alternative(of, next);
+            let (min, max) = self.length(part)?;
+            most = most.max(max);
+            varies |= min != max;
+            next += 1;
+        }
+        if most > 65_535 {
+            return refused_length("lookbehind assertion is too long");
+        }
+        if varies && most > 255 {
+            return refused_length("branch too long in variable-length lookbehind assertion");
+        }
+        Ok(())
     }
 
     /// How many characters `of` matches, for a look behind.

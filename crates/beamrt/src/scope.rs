@@ -27,7 +27,7 @@ mod runner;
 pub(crate) use runner::runner_entry;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use runner::step;
-pub(crate) use border::{down, is_loan, pack, queue_grows, received, refuse_foreign, send, send_packed, unwatch, watch};
+pub(crate) use border::{down, is_loan, pack, placed, received, refuse_foreign, send, send_packed, unwatch, watch, Places};
 pub(crate) use meter::{admit, admit_sort, append, crowd, grow, has_room, has_room_for, is_admitted, is_counted, pass, pass_bytes, pass_wide, Free, Meter, Walk, CROWD, LONG_BYTES, WIDE, WIDE_BYTES};
 pub(crate) use runner::Runner;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -43,7 +43,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::ops::{Deref, Range};
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 
 pub(crate) const REG_SHARDS: usize = 64;
@@ -108,15 +108,11 @@ pub(crate) struct Island {
     queue: Mutex<Queue>,
     /// The process of the root scope that runs the processes of this one.
     runner: AtomicU64,
-    /// The scope is to end.
-    stopping: AtomicBool,
     segments: Mutex<Vec<u64>>,
     /// What may come to work in the scope without a process of it: threads, and timers ([`Stay`]).
     visitors: AtomicUsize,
     /// What its processes asked of the runner since it last looked.
     requests: Mutex<Vec<border::Request>>,
-    /// What its builtins went through that has not been charged yet ([`meter`]).
-    unpolled: AtomicUsize,
     /// Nanoseconds of processor time the longest turn of a process took.
     #[cfg(test)]
     longest_turn: AtomicU64,
@@ -190,11 +186,9 @@ impl Scope {
             island: Some(Island {
                 queue: Default::default(),
                 runner: AtomicU64::new(0),
-                stopping: AtomicBool::new(false),
                 segments: Default::default(),
                 visitors: AtomicUsize::new(0),
                 requests: Default::default(),
-                unpolled: AtomicUsize::new(0),
                 #[cfg(test)]
                 longest_turn: AtomicU64::new(0),
             }),
@@ -281,7 +275,13 @@ impl Scope {
 
     /// The scope is to end: whatever its process is doing is of no use any more.
     pub(crate) fn is_ending(&self) -> bool {
-        self.island.as_ref().is_some_and(|island| island.is_stopping() || self.account().is_over())
+        self.account.as_ref().is_some_and(|account| account.line().is_ending())
+    }
+
+    /// Ends the scope: its processes do not run again, and all it holds is freed.
+    pub(crate) fn stop(&self) {
+        self.account().stop();
+        self.island().wake_runner();
     }
 
     /// A pid of the scope that no process ever has: the group leader its processes start with, so
@@ -483,16 +483,6 @@ impl Island {
         if let Some(runner) = runner {
             scheduler::push_signal(&runner, crate::mailbox::Signal::RequestComplete, false);
         }
-    }
-
-    /// Ends the scope: its processes do not run again, and all it holds is freed.
-    pub(crate) fn stop(&self) {
-        self.stopping.store(true, Ordering::SeqCst);
-        self.wake_runner();
-    }
-
-    pub(crate) fn is_stopping(&self) -> bool {
-        self.stopping.load(Ordering::SeqCst)
     }
 }
 

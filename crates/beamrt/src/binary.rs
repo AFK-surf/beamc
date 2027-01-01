@@ -1087,28 +1087,16 @@ pub(crate) fn eq_bitstrings(a: Eterm, b: Eterm) -> bool {
     }
 }
 
-/// If `t` is a non-empty proper list of printable Latin-1/Unicode characters, returns it.
-pub fn printable_charlist(t: Eterm) -> Option<String> {
-    let mut s = String::new();
-    let mut cur = t;
-    while cur.is_cons() {
-        let c = cur.head().as_small()?;
-        let ch = char::from_u32(u32::try_from(c).ok()?)?;
-        if !(ch == '\n'
-            || ch == '\t'
-            || (' '..='~').contains(&ch)
-            || (ch as u32 >= 0xA0 && ch != '\u{FFFD}'))
-        {
-            return None;
-        }
-        s.push(ch);
+/// The characters of `t` if it is a non-empty proper list of printable ones up to `last`.
+pub fn printable_charlist(t: Eterm, last: char) -> Option<impl Iterator<Item = char>> {
+    let char_of = |c: Eterm| char::from_u32(u32::try_from(c.as_small()?).ok()?);
+    let is_printable = |ch: char| matches!(ch, '\n' | '\t' | ' '..='~') || ch >= '\u{A0}' && ch <= last && ch != '\u{FFFD}';
+    let (mut cur, mut count) = (t, 0);
+    while cur.is_cons() && char_of(cur.head()).is_some_and(is_printable) {
         cur = cur.tail();
+        count += 1;
     }
-    if cur.is_nil() && !s.is_empty() {
-        Some(s)
-    } else {
-        None
-    }
+    (crate::scope::pass_wide(count) && count > 0 && cur.is_nil()).then(|| t.list_iter().filter_map(char_of))
 }
 
 // ------------------------------------------------------------------------------------------

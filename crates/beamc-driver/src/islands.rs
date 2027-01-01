@@ -234,7 +234,7 @@ impl Check<'_> {
                 if closed(module) {
                     refuse((module, name, args.len() as u32), "calls");
                 }
-                if STARTS.contains(&(self.atom(module), self.atom(name))) {
+                if own == 0 && STARTS.contains(&(self.atom(module), self.atom(name))) {
                     if let Some(at) = args.get(ENTRY_ARG).and_then(|entry| uses.iter().position(|used| used == entry)) {
                         uses.swap_remove(at);
                     }
