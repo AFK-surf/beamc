@@ -473,7 +473,7 @@ fn built_ins_return_what_the_compiler_was_promised() {
 /// Compiled code goes on until its turn ends, and believes what it is told until then.
 #[test]
 fn built_ins_keep_their_promises_when_the_scope_is_out_of_memory() {
-    let all = try_each(calls(), true, |entry| row(entry).is_some());
+    let all = try_each(calls(), true, |_| true);
     let wrong: Vec<_> = all.iter().flat_map(|(calls, _)| std::mem::take(&mut *calls.wrong.lock().unwrap())).collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
@@ -935,7 +935,7 @@ fn what_is_made_in_one_go_is_refused_before() {
     fn wide(h: &mut Proc) -> Eterm {
         h.tuple(NILS)
     }
-    let ways: [Way; 19] = [
+    let ways: [Way; 23] = [
         ("a copy", |h| {
             // It fits, but not besides what there is.
             let row = h.tuple(&NILS[..300]);
@@ -1022,6 +1022,24 @@ fn what_is_made_in_one_go_is_refused_before() {
             let (text, other) = (h.binary(&[b'a'; 5 << 20]), h.binary(b"b"));
             named(h, "re:replace/4", &[text, other, other, Eterm::NIL]);
         }),
+        ("calls of a group of a pattern", |h| {
+            let (text, pattern) = (h.binary(&[b'a'; 50_000]), h.binary(format!("(a){}(?1)*", "()".repeat(500)).as_bytes()));
+            named(h, "re:run/2", &[text, pattern]);
+        }),
+        ("matches of a pattern of many groups", |h| {
+            let (text, pattern) = (h.binary(&[b'a'; 50_000]), h.binary(format!("a{}", "()".repeat(5000)).as_bytes()));
+            let options = h.list(&[atom("global")]);
+            named(h, "re:run/3", &[text, pattern, options]);
+        }),
+        ("a pattern that repeats much", |h| {
+            let (_held, pattern) = (h.binary(&BYTES[..4 << 20]), h.binary(b"(?:(?:ab){1000}){250}"));
+            named(h, "re:compile/1", &[pattern]);
+        }),
+        ("a persistent term", |h| {
+            // There is room for one copy, not for that of the key and that of the value.
+            let term = h.tuple(&NILS[..400_000]);
+            named(h, "persistent_term:put/2", &[term, term]);
+        }),
         ("the stack of compiled code", |h| {
             let deep = |h: &mut Proc| loop {
                 unsafe { crate::exports::beamrt_grow_stack(h.process().ctx_ptr(), 8000) };
@@ -1037,6 +1055,19 @@ fn what_is_made_in_one_go_is_refused_before() {
     assert!(ends.iter().all(|(_, (end, most))| end == "memory_exceeded" && *most < 9 * MB as i64), "{ends:?}");
     // The stack, which grows to twice its size at a time, can still be most of the memory.
     assert!(ends.last().unwrap().1.1 > 7 * MB as i64, "{ends:?}");
+    // Many small objects are copied once, and no more of them when it is too much. (What they are copied to grows
+    // to twice its size at a time.)
+    let (end, most) = ends_after(8 * MB, |h| {
+        let options = h.list(&[atom("duplicate_bag")]);
+        let table = named(h, "ets:new/2", &[atom("lists"), options]).expect("a table");
+        let row = h.tuple(&NILS[..100]);
+        for _ in 0..5000 {
+            named(h, "ets:insert/2", &[table, row]);
+        }
+        h.yield_now();
+        named(h, "ets:slot/2", &[table, Eterm::small(0)]);
+    });
+    assert!(end == "memory_exceeded" && most < 10 * MB as i64, "{end}, {most}");
     // The zeros in front of a number are not copied.
     let (end, most) = ends_after(8 * MB, |h| {
         let zeros = h.binary(&[0; 5 << 20]);
@@ -1069,7 +1100,7 @@ fn a_buffer_that_is_large_enough_needs_no_room() {
         });
         let account = h.process().scope.account();
         // What was asked for at once is there at once: three parts do not double it twice.
-        let mut parts = Vec::with_capacity(64 << 10);
+        let mut parts: Vec<u8> = Vec::with_capacity(64 << 10);
         assert!(crate::re::grow(&mut parts, 192 << 10));
         assert_eq!(parts.capacity(), 192 << 10);
         let mut out = Vec::with_capacity(1 << 20);

@@ -39,18 +39,6 @@ fn pair(t: Eterm) -> Option<(Eterm, Eterm)> {
     (t.is_tuple() && t.tuple_elems().len() == 2).then(|| (t.tuple_elems()[0], t.tuple_elems()[1]))
 }
 
-/// Bytes of iodata (binaries, bytes, nested lists); `badarg` otherwise.
-fn iodata(t: Eterm) -> Result<std::borrow::Cow<'static, [u8]>, Exc> {
-    if t.is_bitstring() {
-        return crate::binary::as_bytes(t)
-            .map(Into::into)
-            .ok_or_else(Exc::badarg);
-    }
-    let mut out = Vec::new();
-    crate::binary::flatten_iolist(t, &mut out).map_err(|_| Exc::badarg())?;
-    Ok(out.into())
-}
-
 // ------------------------------------------------------------------------------------------
 // Floats
 // ------------------------------------------------------------------------------------------
@@ -866,6 +854,8 @@ enum Digest {
     Crc32(u32),
     Adler32(u32),
     Md5(crate::dist::md5::Context),
+    /// To be gone on with.
+    Md5Part(crate::dist::md5::Context),
 }
 
 impl Digest {
@@ -873,7 +863,7 @@ impl Digest {
         match self {
             Self::Crc32(value) => *value = crc32_update(*value, bytes),
             Self::Adler32(value) => *value = adler32_update(*value, bytes),
-            Self::Md5(ctx) => ctx.update(bytes),
+            Self::Md5(ctx) | Self::Md5Part(ctx) => ctx.update(bytes),
         }
     }
 
@@ -881,6 +871,7 @@ impl Digest {
         match self {
             Self::Crc32(value) | Self::Adler32(value) => Eterm::small(i64::from(value)),
             Self::Md5(ctx) => heap::make_binary(p, &ctx.finish()),
+            Self::Md5Part(ctx) => heap::make_binary(p, &ctx.encode()),
         }
     }
 }
@@ -1050,11 +1041,7 @@ fn md5_context(arg: Eterm) -> Result<crate::dist::md5::Context, Exc> {
 }
 
 pub fn md5_update(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let mut state = md5_context(x[0])?;
-    let bytes = iodata(x[1])?;
-    crate::bif::charge(p, (bytes.len() / 256) as i64);
-    state.update(&bytes);
-    Ok(heap::make_binary(p, &state.encode()))
+    checksum(p, x[1], Digest::Md5Part(md5_context(x[0])?))
 }
 
 pub fn md5_final(p: &mut Process, x: &[Eterm]) -> BifResult {

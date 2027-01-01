@@ -6,7 +6,7 @@ use super::chars::{self, SharedRanges};
 use super::classes::Classes;
 use super::literals::Lead;
 use super::pcre::{Cond, Error, Extent, Id, Look, Newline, Node, Parsed, RepeatKind, Zero, TOO_LARGE, UNLIMITED};
-use super::{arc_size, vec_size};
+use super::{arc_size, grow, vec_size};
 use std::collections::HashMap;
 
 /// Matches one character.
@@ -242,6 +242,10 @@ pub(super) struct Making {
     lengths: HashMap<Id, Option<(u32, u32)>>,
 }
 
+fn no_length<T>() -> Result<T, Error> {
+    Err(Error { msg: "length of lookbehind assertion is not limited".into(), offset: 0 })
+}
+
 fn too_large<T>() -> Result<T, Error> {
     Err(Error { msg: TOO_LARGE.into(), offset: 0 })
 }
@@ -285,11 +289,11 @@ impl Making {
             }
             match &mut self.phase {
                 Phase::Write => {
-                    let before = self.at();
+                    let (before, known) = (self.at(), self.lengths.len());
                     if let Err(e) = self.write() {
                         return Some(Err(e));
                     }
-                    *steps = steps.saturating_sub(1 + self.at().saturating_sub(before) as usize / 8);
+                    *steps = steps.saturating_sub(1 + self.at().saturating_sub(before) as usize / 8 + self.lengths.len() - known);
                     if self.tasks.is_empty() {
                         self.phase = Phase::Lead;
                     }
@@ -363,8 +367,8 @@ impl Making {
     }
 
     /// Whether `more` ops may be written.
-    fn room(&self, more: usize) -> Result<(), Error> {
-        if self.program.ops.len().saturating_add(more) > MAX_OPS {
+    fn room(&mut self, more: usize) -> Result<(), Error> {
+        if self.program.ops.len().saturating_add(more) > MAX_OPS || !grow(&mut self.program.ops, more) {
             return too_large();
         }
         Ok(())
@@ -425,7 +429,7 @@ impl Making {
             Task::Behind { of, next, split, ends, here } => {
                 let ends = self.next_alternative(split, ends);
                 let (part, last) = self.alternative(of, next);
-                let (min, max) = self.length(part, 0)?;
+                let (min, max) = self.length(part)?;
                 if last {
                     self.tasks.push(Task::Ends(ends));
                 } else {
@@ -700,74 +704,80 @@ impl Making {
         }
     }
 
-    /// How many characters `id` matches, for a look behind.
-    fn length(&mut self, id: Id, depth: usize) -> Result<(u32, u32), Error> {
-        let refuse = |msg: &str| Err(Error { msg: msg.into(), offset: 0 });
-        let Extent { min, max, .. } = self.extent(id);
-        let shallow = !self.parsed.calls && !self.parsed.refers;
-        if shallow && max == UNLIMITED {
-            return refuse("length of lookbehind assertion is not limited");
-        }
-        if shallow || !matches!(self.parsed.nodes[id as usize], Node::Seq(_) | Node::Alt(_) | Node::Capture(..) | Node::Atomic(_) | Node::Repeat { .. } | Node::Conditional { .. } | Node::Call(_) | Node::Backref { .. } | Node::Look(Look::Behind | Look::NegBehind, _)) {
-            return if max == UNLIMITED { refuse("length of lookbehind assertion is not limited") } else { Ok((min, max)) };
-        }
-        // As deep as groups nest and call each other.
-        match self.lengths.get(&id) {
-            Some(&Some(length)) => return Ok(length),
-            None if depth < 1000 => {}
-            Some(None) => return refuse("length of lookbehind assertion is not limited"),
-            None => return refuse("lookbehind assertion is too complicated"),
-        }
-        self.lengths.insert(id, None);
-        let parts = |parts: &[Id]| parts.to_vec();
-        let length = match self.parsed.nodes[id as usize] {
-            Node::Seq(ref items) => {
-                let mut sum = (0u32, 0u32);
-                for id in parts(items) {
-                    let (min, max) = self.length(id, depth + 1)?;
-                    sum = (sum.0.saturating_add(min), sum.1.saturating_add(max));
+    /// How many characters `of` matches, for a look behind.
+    fn length(&mut self, of: Id) -> Result<(u32, u32), Error> {
+        // Each is a part of the one before. With its own parts, and how many of them were looked at.
+        let mut open: Vec<(Id, Vec<Id>, usize)> = Vec::new();
+        let mut id = of;
+        loop {
+            match self.known_length(id)? {
+                Some(length) if open.is_empty() => return Ok(length),
+                Some(_) => {}
+                None => {
+                    self.lengths.insert(id, None);
+                    open.push((id, self.parts(id)?, 0));
                 }
-                sum
             }
-            Node::Alt(ref items) => self.widest(&parts(items), depth)?,
-            // To PCRE one without another branch always takes this one.
-            Node::Conditional { yes, no, .. } if self.parsed.nodes[no as usize] == Node::Empty => self.length(yes, depth + 1)?,
-            Node::Conditional { yes, no, .. } => self.widest(&[yes, no], depth)?,
-            Node::Capture(_, body) | Node::Atomic(body) => self.length(body, depth + 1)?,
-            Node::Repeat { body, min, max: Some(max), .. } => {
-                let own = self.length(body, depth + 1)?;
-                (own.0.saturating_mul(min), own.1.saturating_mul(max))
+            let (last, parts, seen) = open.last_mut().expect("one that is not known yet");
+            id = *last;
+            if let Some(&part) = parts.get(*seen) {
+                *seen += 1;
+                id = part;
+            } else {
+                let length = self.length_by(id, parts)?;
+                self.lengths.insert(id, Some(length));
+                open.pop();
             }
-            Node::Look(_, body) => {
-                self.length(body, depth + 1)?;
-                (0, 0)
-            }
-            Node::Backref { ref groups, .. } if groups.len() > 1 => return refuse("length of lookbehind assertion is not limited"),
-            Node::Call(_) | Node::Backref { .. } => {
-                let group = match self.parsed.nodes[id as usize] {
-                    Node::Backref { ref groups, .. } => groups[0],
-                    Node::Call(group) => group,
-                    _ => unreachable!("the arm's"),
-                };
-                let body = self.parsed.bodies.get(&group).copied().unwrap_or(self.parsed.root);
-                self.length(body, depth + 1)?
-            }
-            _ => return refuse("length of lookbehind assertion is not limited"),
-        };
-        if length.1 == UNLIMITED {
-            return refuse("length of lookbehind assertion is not limited");
         }
-        self.lengths.insert(id, Some(length));
-        Ok(length)
     }
 
-    fn widest(&mut self, items: &[Id], depth: usize) -> Result<(u32, u32), Error> {
-        let mut all = (UNLIMITED, 0);
-        for &id in items {
-            let (min, max) = self.length(id, depth + 1)?;
-            all = (all.0.min(min), all.1.max(max));
+    /// The length of `id`, if it is known. It has none if it is a part of itself.
+    fn known_length(&self, id: Id) -> Result<Option<(u32, u32)>, Error> {
+        let Extent { min, max, .. } = self.extent(id);
+        let shallow = !self.parsed.calls && !self.parsed.refers;
+        let whole = shallow || !matches!(self.parsed.nodes[id as usize], Node::Seq(_) | Node::Alt(_) | Node::Capture(..) | Node::Atomic(_) | Node::Repeat { .. } | Node::Conditional { .. } | Node::Call(_) | Node::Backref { .. } | Node::Look(Look::Behind | Look::NegBehind, _));
+        let length = if whole {
+            Some((min, max))
+        } else {
+            match self.lengths.get(&id) {
+                Some(&length) => length,
+                None => return Ok(None),
+            }
+        };
+        match length {
+            Some((_, UNLIMITED)) | None => no_length(),
+            known => Ok(known),
         }
-        Ok(all)
+    }
+
+    /// What the length of `id` depends on.
+    fn parts(&self, id: Id) -> Result<Vec<Id>, Error> {
+        let body = |group: &usize| self.parsed.bodies.get(group).copied().unwrap_or(self.parsed.root);
+        Ok(match self.parsed.nodes[id as usize] {
+            Node::Seq(ref items) | Node::Alt(ref items) => items.clone(),
+            // To PCRE one without another branch always takes this one.
+            Node::Conditional { yes, no, .. } if self.parsed.nodes[no as usize] == Node::Empty => vec![yes],
+            Node::Conditional { yes, no, .. } => vec![yes, no],
+            Node::Capture(_, body) | Node::Atomic(body) | Node::Repeat { body, max: Some(_), .. } | Node::Look(_, body) => vec![body],
+            Node::Call(ref group) => vec![body(group)],
+            Node::Backref { ref groups, .. } if groups.len() == 1 => vec![body(&groups[0])],
+            _ => return no_length(),
+        })
+    }
+
+    /// The length of `id` by those of its `parts`.
+    fn length_by(&self, id: Id, parts: &[Id]) -> Result<(u32, u32), Error> {
+        let mut lengths = Vec::with_capacity(parts.len());
+        for &part in parts {
+            lengths.extend(self.known_length(part)?);
+        }
+        let lengths = lengths.into_iter();
+        Ok(match self.parsed.nodes[id as usize] {
+            Node::Look(..) => (0, 0),
+            Node::Seq(_) => lengths.fold((0, 0), |sum: (u32, u32), own| (sum.0.saturating_add(own.0), sum.1.saturating_add(own.1))),
+            Node::Repeat { min, max: Some(max), .. } => lengths.fold((0, 0), |_, own| (own.0.saturating_mul(min), own.1.saturating_mul(max))),
+            _ => lengths.fold((UNLIMITED, 0), |all, own| (all.0.min(own.0), all.1.max(own.1))),
+        })
     }
 
     // ---- when it is written ----

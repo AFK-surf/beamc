@@ -12,6 +12,7 @@ use crate::binary;
 use crate::heap::{self as rt_heap, TermAlloc};
 use crate::map;
 use crate::record;
+use crate::scope;
 use crate::term::{self, BoxedView, Eterm};
 use beamc_core::abi;
 use core::cmp::Ordering;
@@ -993,30 +994,21 @@ impl OwnedTerm {
         }
     }
 
-    /// Copies `elems` directly into a single fresh `HeapFrag` root tuple (one allocation,
-    /// one copy per element, never pointing into `.rodata`).
-    pub fn from_tuple_elems(elems: &[Term]) -> Self {
-        let mut size = 1 + elems.len();
-        for &e in elems {
-            size += size_words(e);
+    /// A tuple of copies of the `arity` terms that `elem` gives, in one allocation. (In a scope that has no room
+    /// for them it is like [`rt_heap::stub`]'s.)
+    pub fn tuple(arity: usize, elem: impl Fn(usize) -> Term) -> Self {
+        let words = (0..arity).try_fold(1 + arity, |sum, i| Some(rt_heap::copy_words(Eterm(elem(i)), usize::MAX)?.saturating_add(sum)));
+        let words = words.filter(|&words| words <= scope::WIDE || scope::has_room(words.saturating_mul(8)));
+        let (roomy, words) = (words.is_some(), words.unwrap_or(1 + arity));
+        let mut frag = rt_heap::HeapFrag::with_capacity(words);
+        let mut tuple = rt_heap::TupleBuilder::new(&mut frag, arity);
+        for i in 0..arity {
+            let own = Eterm(elem(i));
+            tuple.push(if roomy || own.is_immed() { rt_heap::copy_term(own, &mut frag) } else { Eterm::NIL });
         }
-        let mut frag = rt_heap::HeapFrag::with_capacity(size);
-        let mut stack = [Eterm::NIL; 8];
-        let root = if elems.len() <= stack.len() {
-            for (dst, &e) in stack[..elems.len()].iter_mut().zip(elems) {
-                *dst = rt_heap::copy_term(Eterm(e), &mut frag);
-            }
-            rt_heap::make_tuple(&mut frag, &stack[..elems.len()]).0
-        } else {
-            let mut copied = Vec::with_capacity(elems.len());
-            for &e in elems {
-                copied.push(rt_heap::copy_term(Eterm(e), &mut frag));
-            }
-            rt_heap::make_tuple(&mut frag, &copied).0
-        };
         OwnedTerm {
             backing: OwnedBacking::Frag(frag),
-            root,
+            root: tuple.finish().0,
         }
     }
 

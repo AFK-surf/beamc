@@ -1465,21 +1465,15 @@ pub fn from_twos_complement_le<A: TermAlloc + ?Sized>(
             *l &= (1u64 << rem) - 1;
         }
     }
-    let v = if neg {
-        // value = raw - 2^nbits
-        let raw = Int {
-            neg: false,
-            mag: limbs,
+    if neg {
+        // 2^nbits less what is there, which is not 0: the others of the bits, and one more.
+        let mut carry = true;
+        for (i, l) in limbs.iter_mut().enumerate().take(full + usize::from(rem > 0)) {
+            let bits = if i == full { (1u64 << rem) - 1 } else { u64::MAX };
+            (*l, carry) = (!*l & bits).overflowing_add(u64::from(carry));
         }
-        .norm();
-        raw.sub(&Int::from_i64(1).shl(nbits))
-    } else {
-        Int {
-            neg: false,
-            mag: limbs,
-        }
-        .norm()
-    };
+    }
+    let v = Int { neg, mag: limbs }.norm();
     fits(&v.mag).then(|| v.to_term(a))
 }
 
@@ -2154,6 +2148,19 @@ mod tests {
             from_twos_complement_le(&mut f, &ones, n, true),
             Some(Eterm::small(-1))
         );
+
+        // What is there less a power of two, for every length of a few words.
+        for bits in 1..200u64 {
+            for fill in [0, 0xA5, 0xFF] {
+                let mut le = vec![fill; bits.div_ceil(8) as usize + 1];
+                let top = bits - 1;
+                le[(top / 8) as usize] |= 1 << (top % 8);
+                let there = from_twos_complement_le(&mut f, &le, bits, false).and_then(Int::from_term).unwrap();
+                let less = there.sub(&Int::from_i64(1).shl(bits));
+                let told = from_twos_complement_le(&mut f, &le, bits, true).and_then(Int::from_term);
+                assert_eq!(told, Some(less), "{bits} bits of {fill:x}");
+            }
+        }
 
         // Text: leading zeros do not count; a bad digit is `badarg` below OTP's text size
         // limits and `system_limit` above them.

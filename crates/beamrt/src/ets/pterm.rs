@@ -5,7 +5,7 @@
 use crate::heap::{self, HeapFrag, TermAlloc};
 use crate::nif::heap::{Heap, Term};
 use crate::process::Process;
-use crate::scope::ScopeRef;
+use crate::scope::{self, ScopeRef};
 use crate::term::{self, Eterm};
 use std::hash::{BuildHasher, RandomState};
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
@@ -31,8 +31,12 @@ fn sized(term: Eterm) -> (Eterm, usize) {
 
 impl PersistentSlab {
     fn new(key: Eterm, value: Eterm) -> Self {
-        let (key, key_words) = sized(key);
-        let (value, value_words) = sized(value);
+        let (mut key, mut key_words) = sized(key);
+        let (mut value, mut value_words) = sized(value);
+        let words = key_words + value_words;
+        if words > scope::WIDE && !scope::has_room(words.saturating_mul(8)) {
+            ((key, key_words), (value, value_words)) = ((Eterm::NIL, 0), (Eterm::NIL, 0));
+        }
         let mut storage = HeapFrag::with_capacity(key_words + value_words);
         let key = if key_words == 0 {
             key

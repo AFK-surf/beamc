@@ -4,8 +4,8 @@
 
 use super::chars;
 use super::program::{How, Op, Program, Text, MANY};
-use super::search::{Groups, Limit, Rules, UNSET};
-use super::vec_size;
+use super::search::{GaveUp, Groups, Rules, UNSET};
+use super::{grow, vec_size};
 
 /// What to undo, or where to go on, when what was tried fails.
 enum Entry {
@@ -123,7 +123,7 @@ impl Search {
 
     /// Goes on for `steps`, which it counts down; `None` when they are not enough. Whether there is a
     /// match, whose groups are in `groups` then.
-    pub(super) fn go_on(&mut self, program: &Program, text: Text, groups: &mut Groups, steps: &mut usize) -> Option<Result<bool, Limit>> {
+    pub(super) fn go_on(&mut self, program: &Program, text: Text, groups: &mut Groups, steps: &mut usize) -> Option<Result<bool, GaveUp>> {
         loop {
             if self.seeking {
                 if !self.seek(program, text, steps)? {
@@ -144,7 +144,7 @@ impl Search {
                     self.from = text.after(self.from);
                     self.seeking = true;
                 }
-                Err(limit) => return Some(Err(limit)),
+                Err(why) => return Some(Err(why)),
             }
         }
     }
@@ -187,7 +187,7 @@ impl Search {
     }
 
     /// Whether there is a match from `from` on.
-    fn attempt(&mut self, program: &Program, text: Text, steps: &mut usize) -> Option<Result<bool, Limit>> {
+    fn attempt(&mut self, program: &Program, text: Text, steps: &mut usize) -> Option<Result<bool, GaveUp>> {
         let Store { groups, regs, frames, old_regs, old_groups, trail } = &mut *self.store;
         let reg = |reg: u32| program.groups + reg as usize;
         let (mut pc, mut at) = (self.pc, self.at);
@@ -200,6 +200,10 @@ impl Search {
             }
             if !undoing {
                 *steps -= 1;
+                // All but the return from a call leave one entry at most; to undo takes none.
+                if !grow(trail, 1) {
+                    return Some(Err(GaveUp::Limit));
+                }
                 // Whether what is tried fails here, or goes on at `pc` and `at`.
                 let fails = match program.ops[pc as usize] {
                     Op::One(one) => match text.next(at) {
@@ -386,12 +390,15 @@ impl Search {
                         let mut outer = self.frame;
                         while outer != NONE && frames[outer].at == at {
                             if frames[outer].group == group {
-                                return Some(Err(Limit));
+                                return Some(Err(GaveUp::Limit));
                             }
                             outer = frames[outer].outer;
                             *steps = steps.saturating_sub(1);
                         }
                         *steps = steps.saturating_sub((regs.len() + groups.len()) / 16);
+                        if !(grow(frames, 1) && grow(old_regs, regs.len()) && grow(old_groups, groups.len())) {
+                            return Some(Err(GaveUp::Limit));
+                        }
                         frames.push(Frame {
                             group,
                             back: pc + 1,
@@ -411,6 +418,9 @@ impl Search {
                             let own = &frames[self.frame];
                             let count = regs.len();
                             *steps = steps.saturating_sub((count + groups.len()) / 4);
+                            if !grow(trail, count + groups.len() + 1) {
+                                return Some(Err(GaveUp::Limit));
+                            }
                             for (i, (now, &old)) in regs.iter_mut().zip(&old_regs[self.frame * count..]).enumerate() {
                                 if *now != old {
                                     trail.push(match (i as u32).checked_sub(program.groups as u32) {
@@ -437,6 +447,10 @@ impl Search {
                         let rules = self.rules;
                         let unwanted = at == self.begin && (rules.never_empty || rules.nonempty && at == self.origin);
                         if !unwanted {
+                            // By a `\K` in a group that was called from a look around.
+                            if self.begin < self.origin || self.begin > at {
+                                return Some(Err(GaveUp::Begin));
+                            }
                             self.at = at;
                             return Some(Ok(true));
                         }
@@ -448,7 +462,7 @@ impl Search {
                 }
                 self.failures += 1;
                 if self.failures > LIMIT {
-                    return Some(Err(Limit));
+                    return Some(Err(GaveUp::Limit));
                 }
                 undoing = true;
             }

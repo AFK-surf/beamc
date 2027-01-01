@@ -33,7 +33,7 @@ use crate::process::Process;
 use crate::scope;
 use crate::term::Eterm;
 use program::Text;
-use search::{Compiling, Engine, Groups, Limit, Pattern, Rules, Search, Want, UNSET};
+use search::{Compiling, Engine, GaveUp, Groups, Pattern, Rules, Search, Want, UNSET};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -785,10 +785,7 @@ fn parse_run_opts(opts: Eterm, allow_replace: bool) -> Result<(RunOpts, Vec<Eter
         let e = o.tuple_elems();
         match (e.len(), e[0]) {
             (2, k) if k == a("offset") => {
-                r.offset = e[1]
-                    .as_small()
-                    .filter(|n| *n >= 0)
-                    .ok_or_else(Exc::badarg)? as usize
+                r.offset = e[1].as_small().and_then(|n| usize::try_from(n).ok()).ok_or_else(Exc::badarg)?
             }
             (2 | 3, k) if k == a("capture") => {
                 // The last one counts, and is looked at alone, as in OTP: each can name the same long list.
@@ -993,7 +990,7 @@ struct Finder {
     width: usize,
     count: usize,
     done: bool,
-    gave_up: bool,
+    gave_up: Option<GaveUp>,
 }
 
 impl Finder {
@@ -1019,7 +1016,7 @@ impl Finder {
             width: 1,
             count: 0,
             done: false,
-            gave_up: false,
+            gave_up: None,
         }
     }
 
@@ -1038,6 +1035,9 @@ impl Finder {
             self.step(t, &mut left);
         }
         charge_steps(p, had, left);
+        if self.gave_up == Some(GaveUp::Begin) {
+            return Err(Exc::error(a("internal_error")));
+        }
         Ok(self.done)
     }
 
@@ -1077,6 +1077,10 @@ impl Finder {
                 self.after_empty = begin == end;
                 self.pos = end;
                 if !(self.asked.splits && begin == end && (begin == 0 || begin == bytes.len())) {
+                    if !grow(&mut self.found, self.groups.len()) {
+                        self.done = true;
+                        return;
+                    }
                     self.width = self.groups.len();
                     self.found.extend_from_slice(&self.groups);
                     self.count += 1;
@@ -1091,7 +1095,7 @@ impl Finder {
                 self.after_empty = false;
             }
             Ok(_) => self.done = true,
-            Err(Limit) => (self.done, self.gave_up) = (true, true),
+            Err(why) => (self.done, self.gave_up) = (true, Some(why)),
         }
     }
 }
@@ -1101,17 +1105,18 @@ impl Finder {
 /// ones to heap binaries, so those are copied here).
 fn capture_binary(p: &mut Process, whole: Eterm, subj: &[u8], s: usize, e: usize) -> Eterm {
     const ONHEAP_LIMIT: usize = 64;
-    if e - s > ONHEAP_LIMIT
+    let part = &subj[s..e];
+    if part.len() > ONHEAP_LIMIT
         && whole.is_binary()
         && crate::binary::byte_size(whole) as usize == subj.len()
     {
         let (orig, off) = crate::binary::unwrap_root(whole);
-        return heap::make_sub_binary(p, orig, off + s as u64 * 8, (e - s) as u64 * 8);
+        return heap::make_sub_binary(p, orig, off + s as u64 * 8, part.len() as u64 * 8);
     }
-    if e - s > scope::WIDE_BYTES && !scope::has_room(e - s) {
+    if part.len() > scope::WIDE_BYTES && !scope::has_room(part.len()) {
         return Eterm::NIL;
     }
-    heap::make_binary(p, &subj[s..e])
+    heap::make_binary(p, part)
 }
 
 fn capture_term(p: &mut Process, whole: Eterm, subj: &[u8], found: &[(usize, usize)], groups: &Chosen, ty: CapType, unicode: bool) -> Eterm {
@@ -1210,7 +1215,7 @@ impl RunState {
         }
         let finder = &self.finder;
         if finder.count == 0 {
-            if finder.gave_up && self.report_errors {
+            if finder.gave_up.is_some() && self.report_errors {
                 return Ok(heap::make_tuple(p, &[a("error"), a("match_limit")]));
             }
             return Ok(a("nomatch"));
@@ -1339,8 +1344,14 @@ struct ReplaceState {
     last: usize,
 }
 
-/// Makes `out` large enough for `more` bytes at once; whether the scope has room for that.
-pub(crate) fn grow(out: &mut Vec<u8>, more: usize) -> bool {
+/// Makes `out` large enough for `more` at once; whether the scope has room for that.
+#[inline]
+pub(crate) fn grow<T>(out: &mut Vec<T>, more: usize) -> bool {
+    more <= out.capacity() - out.len() || grow_now(out, more)
+}
+
+#[cold]
+fn grow_now<T>(out: &mut Vec<T>, more: usize) -> bool {
     let growth = crate::binary::growth(out, more);
     if growth > scope::WIDE_BYTES && !scope::has_room(growth) {
         return false;
@@ -1503,7 +1514,7 @@ pub fn split(p: &mut Process, x: &[Eterm]) -> BifResult {
                     trim = true;
                     parts = None;
                 } else {
-                    parts = Some(n as usize);
+                    parts = Some(usize::try_from(n).unwrap_or(usize::MAX));
                 }
             }
         } else {

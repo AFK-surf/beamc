@@ -1276,10 +1276,10 @@ pub(crate) fn flatten_metered(t: Eterm, out: &mut Vec<u8>) -> Result<(), BadArg>
 
 /// By how many bytes the buffer of `out` grows when `more` are appended.
 #[inline]
-pub(crate) fn growth(out: &Vec<u8>, more: usize) -> usize {
+pub(crate) fn growth<T>(out: &Vec<T>, more: usize) -> usize {
     match out.len().saturating_add(more) {
         len if len <= out.capacity() => 0,
-        len => len.max(out.capacity().saturating_mul(2)) - out.capacity(),
+        len => (len.max(out.capacity().saturating_mul(2)) - out.capacity()).saturating_mul(size_of::<T>()),
     }
 }
 

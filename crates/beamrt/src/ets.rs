@@ -117,6 +117,9 @@ impl OrderedEntry {
     fn into_obj(self) -> OwnedTerm {
         self.obj
     }
+    fn copy(&self, out: &mut impl TermAlloc) -> (Eterm, Eterm) {
+        copy_entry(self.key, core::slice::from_ref(&self.obj), out)
+    }
 }
 impl Borrow<KeyRef<Equal>> for OrderedEntry {
     #[inline]
@@ -751,7 +754,7 @@ fn exit_table_with_heir(pid: Term, can_inherit: impl FnOnce(Term) -> bool) -> Op
             let note = data.map(|data| {
                 let mut h = Heap::new(); // has `id` until it is copied
                 let id = tab_id_term(&tab, &mut h).0;
-                OwnedTerm::from_tuple_elems(&[heap::mk_atom("ETS-TRANSFER"), id, pid, data.term()])
+                OwnedTerm::tuple(4, |i| [heap::mk_atom("ETS-TRANSFER"), id, pid, data.term()][i])
             });
             return Some(ExitTable::Transfer(to, note));
         }
@@ -803,7 +806,19 @@ fn shard_of(hash: u64, n: usize) -> usize {
 
 #[inline]
 fn copy_objects(objs: &[OwnedTerm], out: &mut impl TermAlloc) -> Eterm {
-    rt_heap::copy_term_list(objs.iter().map(|obj| Eterm(obj.term())), out)
+    let mut list = Eterm::NIL;
+    for (i, some) in objs.rchunks(scope::WIDE).enumerate() {
+        if i > 0 && scope::current().is_ending() {
+            break;
+        }
+        list = rt_heap::copy_term_list(some.iter().map(|obj| Eterm(obj.term())), list, out);
+    }
+    list
+}
+
+/// A key and its objects.
+fn copy_entry(key: Term, objs: &[OwnedTerm], out: &mut impl TermAlloc) -> (Eterm, Eterm) {
+    (rt_heap::copy_term(Eterm(key), out), copy_objects(objs, out))
 }
 
 impl Table {
@@ -1454,19 +1469,11 @@ impl Table {
                         return Ok(None);
                     }
                     let v = new as i64;
-                    let owned = if def_elems.len() <= 8 {
-                        let mut buf = [0u64; 8];
-                        let elems = &mut buf[..def_elems.len()];
-                        elems.copy_from_slice(def_elems);
-                        elems[keypos - 1] = key;
-                        elems[pos - 1] = heap::small(v);
-                        OwnedTerm::from_tuple_elems(elems)
-                    } else {
-                        let mut elems = def_elems.to_vec();
-                        elems[keypos - 1] = key;
-                        elems[pos - 1] = heap::small(v);
-                        OwnedTerm::from_tuple_elems(&elems)
-                    };
+                    let owned = OwnedTerm::tuple(def_elems.len(), |i| match i + 1 {
+                        i if i == keypos => key,
+                        i if i == pos => heap::small(v),
+                        _ => def_elems[i],
+                    });
                     Ok(Some((owned, v)))
                 };
                 match m.update_or_insert_one(h, key, bump_live, make_default)? {
@@ -1713,9 +1720,9 @@ impl Table {
         }
     }
 
-    /// `ets:slot/2`: returns `Ok(Some(objs))` for a valid slot index, `Ok(None)` at the end
+    /// `ets:slot/2`: the list of the objects at a valid slot index, `Ok(None)` at the end
     /// (`'$end_of_table'`), or `Err(Badarg)` when `index` is past the end.
-    pub fn slot(&self, caller: Term, index: usize, out: &mut Heap) -> Result<Option<Vec<Term>>, EtsError> {
+    pub fn slot(&self, caller: Term, index: usize, out: &mut impl TermAlloc) -> Result<Option<Eterm>, EtsError> {
         self.check(caller, false)?;
         match &self.store {
             Store::Hashed { shards, .. } => {
@@ -1727,13 +1734,12 @@ impl Table {
                 }
                 let s = shards[index].read().unwrap_or_else(|e| e.into_inner());
                 crate::scope::pass_wide(s.slot_count());
-                let mut res = Vec::new();
-                for objs in s.values() {
-                    for o in objs.as_slice() {
-                        res.push(heap::copy_term(o.term(), out));
-                    }
+                let mut list = Eterm::NIL;
+                for o in while_there_is_room(s.values().flat_map(|objs| objs.as_slice().iter().rev()), |o| o.term()) {
+                    let o = rt_heap::copy_term(Eterm(o.term()), out);
+                    list = rt_heap::make_cons(out, o, list);
                 }
-                Ok(Some(res))
+                Ok(Some(list))
             }
             Store::Ordered(m) => {
                 let m = m.read().unwrap_or_else(|e| e.into_inner());
@@ -1744,73 +1750,38 @@ impl Table {
                     return Err(EtsError::Badarg);
                 }
                 crate::scope::pass_wide(index);
-                let Some(e) = m.iter().nth(index) else {
-                    return Ok(None);
-                };
-                Ok(Some(vec![heap::copy_term(e.obj().term(), out)]))
+                Ok(m.iter().nth(index).map(|e| copy_objects(core::slice::from_ref(e.obj()), out)))
             }
         }
     }
 
-    /// `ets:first_lookup/1`.
-    pub fn first_lookup(
-        &self,
-        caller: Term,
-        out: &mut Heap,
-    ) -> Result<Option<(Term, Vec<Term>)>, EtsError> {
+    /// `ets:first_lookup/1`: a key and the list of its objects.
+    pub fn first_lookup(&self, caller: Term, out: &mut impl TermAlloc) -> Result<Option<(Eterm, Eterm)>, EtsError> {
         self.check(caller, false)?;
         Ok(match &self.store {
-            Store::Hashed { shards, .. } => shards.iter().find_map(|s| {
-                let guard = s.read().unwrap_or_else(|e| e.into_inner());
-                guard.first_entry().map(|(k, objs)| {
-                    let kc = heap::copy_term(k, out);
-                    let oc = objs.iter().map(|o| heap::copy_term(o.term(), out)).collect();
-                    (kc, oc)
-                })
-            }),
-            Store::Ordered(m) => m
-                .read()
-                .unwrap_or_else(|e| e.into_inner())
-                .first()
-                .map(|e| {
-                    (
-                        heap::copy_term(e.key(), out),
-                        vec![heap::copy_term(e.obj().term(), out)],
-                    )
-                }),
+            Store::Hashed { shards, .. } => Self::first_of(shards, out),
+            Store::Ordered(m) => m.read().unwrap_or_else(|e| e.into_inner()).first().map(|e| e.copy(out)),
+        })
+    }
+
+    fn first_of(shards: &[TableLock<HashShard>], out: &mut impl TermAlloc) -> Option<(Eterm, Eterm)> {
+        shards.iter().find_map(|s| {
+            let guard = s.read().unwrap_or_else(|e| e.into_inner());
+            guard.first_entry().map(|(k, objs)| copy_entry(k, objs, out))
         })
     }
 
     /// `ets:last_lookup/1` (ordered_set; other types behave like `first_lookup/1`).
-    pub fn last_lookup(
-        &self,
-        caller: Term,
-        out: &mut Heap,
-    ) -> Result<Option<(Term, Vec<Term>)>, EtsError> {
-        match &self.store {
-            Store::Ordered(m) => {
-                self.check(caller, false)?;
-                Ok(m.read()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .last()
-                    .map(|e| {
-                        (
-                            heap::copy_term(e.key(), out),
-                            vec![heap::copy_term(e.obj().term(), out)],
-                        )
-                    }))
-            }
-            Store::Hashed { .. } => self.first_lookup(caller, out),
-        }
+    pub fn last_lookup(&self, caller: Term, out: &mut impl TermAlloc) -> Result<Option<(Eterm, Eterm)>, EtsError> {
+        let Store::Ordered(m) = &self.store else {
+            return self.first_lookup(caller, out);
+        };
+        self.check(caller, false)?;
+        Ok(m.read().unwrap_or_else(|e| e.into_inner()).last().map(|e| e.copy(out)))
     }
 
     /// `ets:next_lookup/2`.
-    pub fn next_lookup(
-        &self,
-        caller: Term,
-        key: Term,
-        out: &mut Heap,
-    ) -> Result<Option<(Term, Vec<Term>)>, EtsError> {
+    pub fn next_lookup(&self, caller: Term, key: Term, out: &mut impl TermAlloc) -> Result<Option<(Eterm, Eterm)>, EtsError> {
         self.check(caller, false)?;
         Ok(match &self.store {
             Store::Hashed { shards, .. } => {
@@ -1818,62 +1789,30 @@ impl Table {
                 let start = shard_of(h, shards.len());
                 let after = {
                     let guard = shards[start].read().unwrap_or_else(|e| e.into_inner());
-                    guard
-                        .next_entry(h, key)
-                        .ok_or(EtsError::Badarg)?
-                        .map(|(k, objs)| {
-                            let kc = heap::copy_term(k, out);
-                            let oc = objs.iter().map(|o| heap::copy_term(o.term(), out)).collect();
-                            (kc, oc)
-                        })
+                    guard.next_entry(h, key).ok_or(EtsError::Badarg)?.map(|(k, objs)| copy_entry(k, objs, out))
                 };
-                after.or_else(|| {
-                    shards[start + 1..].iter().find_map(|s| {
-                        let guard = s.read().unwrap_or_else(|e| e.into_inner());
-                        guard.first_entry().map(|(k, objs)| {
-                            let kc = heap::copy_term(k, out);
-                            let oc = objs.iter().map(|o| heap::copy_term(o.term(), out)).collect();
-                            (kc, oc)
-                        })
-                    })
-                })
+                after.or_else(|| Self::first_of(&shards[start + 1..], out))
             }
             Store::Ordered(m) => m
                 .read()
                 .unwrap_or_else(|e| e.into_inner())
                 .range::<KeyRef<Equal>, _>((Bound::Excluded(Self::step_from(&key)?), Bound::Unbounded))
                 .next()
-                .map(|e| {
-                    (
-                        heap::copy_term(e.key(), out),
-                        vec![heap::copy_term(e.obj().term(), out)],
-                    )
-                }),
+                .map(|e| e.copy(out)),
         })
     }
 
     /// `ets:prev_lookup/2` (ordered_set; other types behave like `next_lookup/2`).
-    pub fn prev_lookup(
-        &self,
-        caller: Term,
-        key: Term,
-        out: &mut Heap,
-    ) -> Result<Option<(Term, Vec<Term>)>, EtsError> {
+    pub fn prev_lookup(&self, caller: Term, key: Term, out: &mut impl TermAlloc) -> Result<Option<(Eterm, Eterm)>, EtsError> {
+        let Store::Ordered(m) = &self.store else {
+            return self.next_lookup(caller, key, out);
+        };
         self.check(caller, false)?;
-        match &self.store {
-            Store::Ordered(m) => Ok(m
-                .read()
-                .unwrap_or_else(|e| e.into_inner())
-                .range::<KeyRef<Equal>, _>((Bound::Unbounded, Bound::Excluded(Self::step_from(&key)?)))
-                .next_back()
-                .map(|e| {
-                    (
-                        heap::copy_term(e.key(), out),
-                        vec![heap::copy_term(e.obj().term(), out)],
-                    )
-                })),
-            Store::Hashed { .. } => self.next_lookup(caller, key, out),
-        }
+        Ok(m.read()
+            .unwrap_or_else(|e| e.into_inner())
+            .range::<KeyRef<Equal>, _>((Bound::Unbounded, Bound::Excluded(Self::step_from(&key)?)))
+            .next_back()
+            .map(|e| e.copy(out)))
     }
 
     fn candidates(&self, spec: &MatchSpec, mut f: impl FnMut(&OwnedTerm)) {
@@ -2794,7 +2733,7 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(heap::tuple_elems(rows[0]).unwrap()[1], heap::small(107));
 
-        // 3. Default tuple wider than the 8-element stack buffer in `OwnedTerm::from_tuple_elems`.
+        // 3. A wider default tuple.
         let k2 = crate::atom::atom("uc_k2").0;
         let wide_elems = [
             k2,

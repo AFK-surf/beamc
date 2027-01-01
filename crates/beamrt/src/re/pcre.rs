@@ -392,6 +392,10 @@ impl Parser {
             if *steps == 0 {
                 return None;
             }
+            // As many nodes as a step makes, and more.
+            if !super::grow(&mut self.parsed.nodes, 16) {
+                return Some(err(TOO_LARGE, 0));
+            }
             let (before, work) = (self.pos, self.work);
             let done = self.step();
             *steps = steps.saturating_sub(1 + (self.pos - before) + (self.work - work));

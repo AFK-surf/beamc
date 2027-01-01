@@ -99,13 +99,6 @@ fn caller(p: &Process) -> nh::Term {
     p.pid().0
 }
 
-/// Copies a list of NIF-arena terms onto the process heap as a list.
-fn nif_list_out(p: &mut Process, items: &[nh::Term]) -> Eterm {
-    charge(p, items.len());
-    let v: Vec<Eterm> = items.iter().map(|t| from_nif(*t, p)).collect();
-    heap::make_list(p, &v)
-}
-
 /// A reusable arena for ETS BIFs that still use a NIF heap, such as `update_counter`
 /// and match-spec operations. It is cleared when the BIF returns (or freed if it grew
 /// large). A nested call gets its own arena while the thread's slot is in use.
@@ -425,44 +418,33 @@ fn match_spec(ms: Eterm, h: &mut NHeap) -> Result<MatchSpec, Exc> {
     MatchSpec::compile(to_nif(ms, h)).map_err(|_| Exc::badarg())
 }
 
-fn lookup_pair_or_end(p: &mut Process, entry: Option<(nh::Term, Vec<nh::Term>)>) -> Eterm {
+fn lookup_pair_or_end(p: &mut Process, entry: Option<(Eterm, Eterm)>) -> Eterm {
     match entry {
         Some((k, objs)) => {
-            let kt = from_nif(k, p);
-            let list = nif_list_out(p, &objs);
-            heap::make_tuple(p, &[kt, list])
+            charge(p, objs.list_iter().count());
+            heap::make_tuple(p, &[k, objs])
         }
         None => a("$end_of_table"),
     }
 }
 
 pub fn ets_first_lookup(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let tab = table(x[0])?;
-    let mut h = Scratch::take();
-    let entry = tab.first_lookup(caller(p), &mut h).map_err(ets_err)?;
+    let entry = table(x[0])?.first_lookup(caller(p), p).map_err(ets_err)?;
     Ok(lookup_pair_or_end(p, entry))
 }
 
 pub fn ets_last_lookup(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let tab = table(x[0])?;
-    let mut h = Scratch::take();
-    let entry = tab.last_lookup(caller(p), &mut h).map_err(ets_err)?;
+    let entry = table(x[0])?.last_lookup(caller(p), p).map_err(ets_err)?;
     Ok(lookup_pair_or_end(p, entry))
 }
 
 pub fn ets_next_lookup(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let tab = table(x[0])?;
-    let mut h = Scratch::take();
-    let key = to_nif(x[1], &mut h);
-    let entry = tab.next_lookup(caller(p), key, &mut h).map_err(ets_err)?;
+    let entry = table(x[0])?.next_lookup(caller(p), x[1].0, p).map_err(ets_err)?;
     Ok(lookup_pair_or_end(p, entry))
 }
 
 pub fn ets_prev_lookup(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let tab = table(x[0])?;
-    let mut h = Scratch::take();
-    let key = to_nif(x[1], &mut h);
-    let entry = tab.prev_lookup(caller(p), key, &mut h).map_err(ets_err)?;
+    let entry = table(x[0])?.prev_lookup(caller(p), x[1].0, p).map_err(ets_err)?;
     Ok(lookup_pair_or_end(p, entry))
 }
 
@@ -849,11 +831,11 @@ pub fn ets_setopts(p: &mut Process, x: &[Eterm]) -> BifResult {
 pub fn ets_slot(p: &mut Process, x: &[Eterm]) -> BifResult {
     let tab = table(x[0])?;
     let idx = small_usize(x[1])?;
-    let mut h = Scratch::take();
-    match tab.slot(caller(p), idx, &mut h).map_err(ets_err)? {
-        Some(objs) => Ok(nif_list_out(p, &objs)),
-        None => Ok(a("$end_of_table")),
-    }
+    let Some(objs) = tab.slot(caller(p), idx, p).map_err(ets_err)? else {
+        return Ok(a("$end_of_table"));
+    };
+    charge(p, objs.list_iter().count());
+    Ok(objs)
 }
 
 pub fn erts_internal_ets_lookup_binary_info(p: &mut Process, x: &[Eterm]) -> BifResult {

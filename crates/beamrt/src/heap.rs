@@ -4201,18 +4201,19 @@ pub fn copy_term<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A) -> Eterm {
     copy_term_with_lits(t, a, &lits)
 }
 
-/// Copies a slice/iterator of terms into a newly constructed proper list in `a` under a single
+/// Copies a slice/iterator of terms into a newly constructed list in `a`, before `tail`, under a single
 /// `LiteralSnapshot`, using the flat-item fast path per element without forcing a large upfront
 /// multi-object `alloc_words` that could spill the entire list out of the young heap's tail.
 pub(crate) fn copy_term_list<A: TermAlloc + ?Sized>(
     terms: impl DoubleEndedIterator<Item = Eterm> + ExactSizeIterator,
+    tail: Eterm,
     a: &mut A,
 ) -> Eterm {
     if terms.len() == 0 {
-        return Eterm::NIL;
+        return tail;
     }
     let lits = LiteralSnapshot::capture();
-    let mut list = Eterm::NIL;
+    let mut list = tail;
     for t in terms.rev() {
         let copied = copy_term_with_lits(t, a, &lits);
         list = make_cons(a, copied, list);
@@ -5228,12 +5229,12 @@ mod tests {
 
         // Empty list returns NIL without allocating.
         let mut empty_dst = HeapFrag::new();
-        assert_eq!(copy_term_list(core::iter::empty(), &mut empty_dst), Eterm::NIL);
+        assert_eq!(copy_term_list(core::iter::empty(), Eterm::NIL, &mut empty_dst), Eterm::NIL);
         assert_eq!(empty_dst.used_words(), 0);
 
         // Flat tuples take the flat-item fast path and track RefcBin MSO entries.
         let mut dst = HeapFrag::new();
-        let list = copy_term_list([t1, t2].into_iter(), &mut dst);
+        let list = copy_term_list([t1, t2].into_iter(), Eterm::NIL, &mut dst);
         assert_eq!(dst.mso_len(), 1, "RefcBin MSO entry must be tracked");
         let items: Vec<Eterm> = list.list_iter().collect();
         assert_eq!(items.len(), 2);
@@ -5245,7 +5246,7 @@ mod tests {
         // Nested tuple falls back cleanly while preserving order and values.
         let nested = make_tuple(&mut src, &[Eterm::small(7), t1]);
         let mut dst2 = HeapFrag::new();
-        let list2 = copy_term_list([t1, nested].into_iter(), &mut dst2);
+        let list2 = copy_term_list([t1, nested].into_iter(), Eterm::NIL, &mut dst2);
         let items2: Vec<Eterm> = list2.list_iter().collect();
         assert_eq!(items2.len(), 2);
         assert_eq!(items2[1].tuple_elems()[0], Eterm::small(7));

@@ -29,10 +29,22 @@ fn matches(c: &Arc<Compiled>, subj: &[u8], asked: Asked, steps: usize) -> Vec<Ma
         }
         finder.step(Eterm::NIL, &mut { steps });
     }
-    assert!(finder.done, "{:?} gets on with {steps}", String::from_utf8_lossy(&c.src));
-    assert!(!finder.gave_up, "not that many choices");
+    let src = String::from_utf8_lossy(&c.src);
+    assert!(finder.done, "{src:?} gets on with {steps}");
+    assert_ne!(finder.gave_up, Some(GaveUp::Limit), "not that many choices");
     let group = |&own| if own == UNSET { None } else { Some(own) };
-    (0..finder.count).map(|i| finder.found(i).iter().map(group).collect()).collect()
+    let mut all: Vec<Match> = (0..finder.count).map(|i| finder.found(i).iter().map(group).collect()).collect();
+    // No match begins before the one before it ends, nor does any part end before it begins.
+    let mut from = asked.offset;
+    for own in &all {
+        let (begin, end) = own[0].expect("the match");
+        assert!(from <= begin && own.iter().flatten().all(|part| part.0 <= part.1 && part.1 <= subj.len()), "{src:?}: {own:?}");
+        from = end;
+    }
+    if finder.gave_up.is_some() {
+        all.push(Match::new());
+    }
+    all
 }
 
 fn asked(offset: usize, most: usize) -> Asked {
@@ -81,7 +93,7 @@ fn assert_one_answer(Ways { own, other }: &Ways, subj: &[u8]) {
                 let found = matches(own, subj, asked, usize::MAX);
                 assert_eq!(matches(own, subj, asked, 1), found, "{}", told());
                 assert_eq!(matches(other, subj, asked, 1), found, "{}", told());
-                let whole = |found: &[Match]| found.iter().map(|m| m[0]).collect::<Vec<_>>();
+                let whole = |found: &[Match]| found.iter().map(|m| m.first().copied()).collect::<Vec<_>>();
                 let less = matches(own, subj, Asked { want: Want::Whole, ..asked }, usize::MAX);
                 assert_eq!(whole(&less), whole(&found), "{}", told());
                 // Where it begins has to be known for this option.
@@ -90,7 +102,7 @@ fn assert_one_answer(Ways { own, other }: &Ways, subj: &[u8]) {
                 while !finder.done {
                     finder.step(Eterm::NIL, &mut 2);
                 }
-                assert_eq!(finder.count != 0, !found.is_empty(), "{}", told());
+                assert_eq!(finder.count != 0, found.first().is_some_and(|m| !m.is_empty()), "{}", told());
             }
         }
     }
@@ -227,6 +239,28 @@ fn every_way_to_search_finds_the_same_with_any_pattern() {
         }
     }
     assert!(compiled > 650 && regular > 300, "{regular} of {compiled}");
+    // Parts that are called, from a look around as well, and have the match begin elsewhere.
+    let (mut compiled, mut refused) = (0, 0);
+    for _ in 0..1_000 {
+        let mut part = || {
+            let mut src = String::new();
+            pattern(&mut random, 1, &mut src);
+            src
+        };
+        let [a, b, before, after] = [(); 4].map(|()| part());
+        // (More often where it has the match begin after its end.)
+        let [before, after] = [before, after].map(|part| if random(3) == 0 { part } else { String::new() });
+        let look = ["(?=", "(?=", "(?=", "(?<=", "(?!", "(?>", "(?<!", "(?:", "(?(?=", "(?(?<="][random(10)];
+        let close = if look.starts_with("(?(") { ")a|b)" } else { ")" };
+        let src = format!(r"(?(DEFINE)({a}\K{b})){before}{look}(?1){close}{after}");
+        let subj: String = (0..random(9)).map(|_| ['a', 'b'][random(2)]).collect();
+        if let Some(ways) = ways(src.as_bytes(), Flags::default()) {
+            compiled += 1;
+            refused += usize::from(matches(&ways.own, subj.as_bytes(), asked(0, usize::MAX), 3).last().is_some_and(|last| last.is_empty()));
+            assert_one_answer(&ways, subj.as_bytes());
+        }
+    }
+    assert!(compiled > 650 && refused > 50, "{refused} of {compiled}");
 }
 
 #[test]
@@ -617,4 +651,65 @@ fn what_refers_to_many_groups_is_as_quick_as_to_one() {
         let (s, scope) = started(h, 64 * MB, entry, Eterm::NIL);
         assert_eq!(outcome(h, &s, &scope), "{returned,normal}");
     });
+}
+
+/// A group that is called from a look around may have the match begin after its end or before the search does.
+/// That is an error, as in OTP 29.1.2, which these are the answers of.
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn a_match_that_would_begin_elsewhere_is_an_error() {
+    crate::scope::testing::owner(|h| {
+        let (ahead, behind) = (r"(?(DEFINE)(aa\K))(?=(?1))", r"(?(DEFINE)(a\Ka))(?<=(?1))");
+        let behind_b = format!("{behind}b");
+        // Longer than what is copied.
+        let long = "a".repeat(100) + "b";
+        let offset = h.tuple(&[a("offset"), Eterm::small(2)]);
+        let whole = h.tuple(&[a("capture"), a("all"), a("binary")]);
+        let text = h.tuple(&[a("capture"), a("all"), a("list")]);
+        let global = a("global");
+        let wrong = "error internal_error";
+        for (f, subject, pattern, option, answer) in [
+            (run as fn(&mut Process, &[Eterm]) -> BifResult, "aaaab", ahead, None, wrong),
+            (run, "aaaab", ahead, Some(whole), wrong),
+            (run, &long, ahead, Some(whole), wrong),
+            (run, "aaaab", ahead, Some(text), wrong),
+            (run, "aaaab", ahead, Some(global), wrong),
+            (run, "aaaab", behind, None, "{match,[{1,1}]}"),
+            (run, "aaaab", behind, Some(offset), wrong),
+            (run, "aaaab", behind, Some(a("firstline")), "{match,[{1,1}]}"),
+            (run, "aaaab", &behind_b, Some(global), "{match,[[{3,2}]]}"),
+            (run, "aaaab", r"(?(DEFINE)(a\Ka))(?=(?1))aaa", None, "{match,[{1,2}]}"),
+            (split, "aaaab", ahead, None, wrong),
+            (split, "aaaab", behind, None, wrong),
+        ] {
+            let options = h.list(option.as_slice());
+            let args = [h.binary(subject.as_bytes()), h.binary(pattern.as_bytes()), options];
+            let told = f(h.process(), &args).map_or_else(|e| format!("error {}", e.reason), |t| t.to_string());
+            assert_eq!(told, answer, "{pattern} on {subject}, {option:?}");
+        }
+        let replaced = |h: &mut crate::process::Proc, pattern: &str| {
+            let args = [h.binary(b"aaaab"), h.binary(pattern.as_bytes()), h.binary(b"x"), Eterm::NIL];
+            replace(h.process(), &args).map_or_else(|e| format!("error {}", e.reason), |t| t.to_string())
+        };
+        assert_eq!(replaced(h, ahead), wrong);
+        assert_eq!(replaced(h, &behind_b), "<<\"aaax\">>");
+    });
+}
+
+/// How long a look behind is takes no stack to find out, however deep its groups call each other.
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn the_length_of_a_look_behind_takes_no_stack() {
+    let small = std::thread::Builder::new().stack_size(128 << 10);
+    let found = small.spawn(|| {
+        let calls: String = (2..=5000).map(|group| format!("(b|(?{group}))")).collect();
+        let c = compile_src(format!("(?(DEFINE){calls}(a))(?<=(?1))c").as_bytes(), Flags::default()).expect("a length");
+        next_match(&c, b"cac", 0).map(|found| found[0])
+    });
+    assert_eq!(found.unwrap().join().unwrap(), Some(Some((2, 3))));
+    // One that is a part of itself has none.
+    for src in ["(?(DEFINE)(a|b(?2))(c|(?1)))(?<=(?1))", "(?<=(a(?1)?))"] {
+        let refused = made(src.as_bytes(), Flags::default(), usize::MAX).err().expect(src);
+        assert_eq!(refused.0, "length of lookbehind assertion is not limited");
+    }
 }

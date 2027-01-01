@@ -12,9 +12,14 @@ pub(super) type Groups = Vec<(usize, usize)>;
 /// Of a group that is not set.
 pub(super) const UNSET: (usize, usize) = (usize::MAX, usize::MAX);
 
-/// The search gave up.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) struct Limit;
+/// Why a search gave up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum GaveUp {
+    /// It took too much.
+    Limit,
+    /// The match would begin after its end, or before the search does.
+    Begin,
+}
 
 /// What matches a search is for.
 #[derive(Debug, Clone, Copy, Default)]
@@ -149,7 +154,7 @@ impl Engine {
     /// Goes on with `search` for `steps`, which it counts down; `None` when they are not enough.
     /// Whether there is a match, whose groups are in `groups` then, or the first only. `within` is
     /// from one search of a text to the next: after where what every match has in it was found last.
-    pub(super) fn go_on(&self, search: &mut Search, text: Text, within: &mut usize, groups: &mut Groups, steps: &mut usize) -> Option<Result<bool, Limit>> {
+    pub(super) fn go_on(&self, search: &mut Search, text: Text, within: &mut usize, groups: &mut Groups, steps: &mut usize) -> Option<Result<bool, GaveUp>> {
         let program = &self.program;
         if !search.checked {
             if *within <= search.origin {

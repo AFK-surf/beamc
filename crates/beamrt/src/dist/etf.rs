@@ -1521,7 +1521,8 @@ impl<'a, 'h> Decoder<'a, 'h> {
                         uniq,
                         index,
                         module,
-                        items: Vec::with_capacity(total),
+                        // (Funs in funs may each claim the bytes that follow them all.)
+                        items: Vec::new(),
                         remaining: total,
                     });
                     continue;
