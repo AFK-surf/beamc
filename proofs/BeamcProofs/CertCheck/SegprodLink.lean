@@ -1248,20 +1248,22 @@ theorem jcc_lk {p p' : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
               obtain ⟨g5, hr1⟩ := good_push_step g4 hp5 (by simp [Bare])
               rcases hr1 with ⟨hr1e, hp5e⟩ | ⟨val1, hr1e, hcl1, hcl2, hcl3, hcl4, hclN⟩
               · subst hr1e hp5e
-                rw [show core.result.Result.Insts.CoreOpsTry.branch
-                  (core.result.Result.Err mach_verify.segprod.ERR_SEGMENT_SIZE :
-                    core.result.Result U32 U16) =
-                  ok (core.ops.control_flow.ControlFlow.Break
-                    (core.result.Result.Err mach_verify.segprod.ERR_SEGMENT_SIZE)) from rfl] at h14
-                simp only [Std.bind_ok] at h14
-                obtain ⟨r2, hr2, h14⟩ := (bind_eq_ok _ _ _).mp h14
-                have e := Result.ok_injective h14
+                rw [hp5] at h14
+                simp only [Std.bind_ok, uncurry_apply_pair] at h14
+                obtain ⟨cf1, hcf1, h15⟩ := (bind_eq_ok _ _ _).mp h14
+                simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+                cases Result.ok_injective hcf1
+                simp only at h15
+                obtain ⟨r2, hr2, h16⟩ := (bind_eq_ok _ _ _).mp h15
+                have e := Result.ok_injective h16
                 simp only [Prod.mk.injEq] at e
                 obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := e
                 exact ⟨g5, .inl rfl, ⟨[], by simp, by simp⟩,
                   fun q hq _ => absurd hq (from_residual_ne hr2 _),
                   fun k ws hk => absurd hk (from_residual_ne hr2 _)⟩
               · subst hr1e
+                rw [hp5] at h14
+                simp only [Std.bind_ok, uncurry_apply_pair] at h14
                 rw [show core.result.Result.Insts.CoreOpsTry.branch
                   (core.result.Result.Ok val1 : core.result.Result U32 U16) =
                   ok (core.ops.control_flow.ControlFlow.Continue val1) from rfl] at h14
