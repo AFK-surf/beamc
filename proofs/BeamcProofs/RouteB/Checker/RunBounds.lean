@@ -269,7 +269,7 @@ theorem not_inRes (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {k : Nat} (h
           obtain ⟨opj, hopj, hres_j'⟩ := hcallj
           obtain ⟨hltp, ci, hs, jj, c', hjj, hc', hpc', _⟩ := hp'
           have hfn1' : (τ.st (j + 1)).func = (τ.st j).func := hfn1
-          generalize (τ.st (j + 1)).func = gf at hltp hs hjj hc' hpc' hfn1'
+          generalize (τ.st (j + 1)).func = gf at hltp hs c' hjj hc' hpc' hfn1'
           subst hfn1'
           have hT := T _ code
           have hoj : (P.W (τ.st j).func).mf.ops.val[q.val]? = some opj := by
