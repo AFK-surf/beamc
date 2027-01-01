@@ -217,7 +217,7 @@ theorem emptyPos_arrive
       (v : U32) a cl cl', TgtPc X W pin ci σt y → tr[i]? = some (y.2.2.1.step.val, ch) →
         tr[i + 1]? = some (v.val, ch') →
         X.segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some a → W.C ci y.2.2.1.step.val = some cl →
-        W.C ci v.val = some cl' → v.val = cl'.pB.steps.val.length → ¬ Cut (k', 2))
+        W.C ci v.val = some cl' → y.2.2.1.step.val < v.val → v.val = cl'.pB.steps.val.length → ¬ Cut (k', 2))
     (ncl2_other : ∀ pi ci ar0 w0 tr, RunAt X c π' i pi ci ar0 w0 tr → ∀ (hs : ci.val < X.segs.val.length) y ch
       (v : U32) cl, TgtPc X W pin ci σt y → tr[i]? = some (y.2.2.1.step.val, ch) →
         W.C ci y.2.2.1.step.val = some cl → W.C ci v.val = some cl → y.2.2.1.step.val < v.val →
@@ -246,7 +246,7 @@ theorem emptyPos_arrive
     · exact .inr (.inr (.inr (.inl ⟨h, (edge pi ci ar0 w0 tr hr hs y ch v a _ hpc hstep ha hc hc' lt (.inr h) hb).2 h⟩)))
     · exact (gone pi ci ar0 w0 tr hr y ch hpc hstep _ hc lc h).elim
   · rcases h with ⟨-, h⟩ | ⟨rfl, hb, h | h | h | ⟨lc, h⟩⟩
-    · exact (ncl2_new pi ci ar0 w0 tr hr hs y ch ch' v a _ _ hpc hstep h' ha hc hc' h hc2).elim
+    · exact (ncl2_new pi ci ar0 w0 tr hr hs y ch ch' v a _ _ hpc hstep h' ha hc hc' lt h hc2).elim
     · exact (ncl2_other pi ci ar0 w0 tr hr hs y ch v _ hpc hstep hc hc' lt (.inl h) hc2).elim
     · exact (ncl2_edge pi ci ar0 w0 tr hr hs y ch v a _ hpc hstep ha hc hc' lt hb h hc2).elim
     · exact h
@@ -1209,14 +1209,14 @@ private theorem jcc_cut_ne_noEnd {p p' : mach_verify.segprod.Prod} {mf : BeamcCo
               have hi7_val : ic7.val = val2.val := by
                 have hic7' := Result.ok_injective hic7; rw [← hic7']
                 have hcast := UScalar.cast_val_eq .Usize val2
-                have hb2 := val2.hBounds
+                have hb2 : val2.val < 2 ^ 32 := val2.hBounds
                 rw [hcast]; exact Nat.mod_eq_of_lt (by
                   have hnb : UScalarTy.Usize.numBits = System.Platform.numBits := rfl
                   rw [hnb]; cases System.Platform.numBits_eq <;> omega)
               have hi8_val : ic8.val = val1.val := by
                 have hic8' := Result.ok_injective hic8; rw [← hic8']
                 have hcast := UScalar.cast_val_eq .Usize val1
-                have hb1 := val1.hBounds
+                have hb1 : val1.val < 2 ^ 32 := val1.hBounds
                 rw [hcast]; exact Nat.mod_eq_of_lt (by
                   have hnb : UScalarTy.Usize.numBits = System.Platform.numBits := rfl
                   rw [hnb]; cases System.Platform.numBits_eq <;> omega)
@@ -1312,7 +1312,7 @@ private theorem jcc_cut_ne_noEnd {p p' : mach_verify.segprod.Prod} {mf : BeamcCo
             have hic_val : ic.val = val1.val := by
               have hic' := Result.ok_injective hic; rw [← hic']
               have hcast := UScalar.cast_val_eq .Usize val1
-              have hb1 := val1.hBounds
+              have hb1 : val1.val < 2 ^ 32 := val1.hBounds
               rw [hcast]; exact Nat.mod_eq_of_lt (by
                 have hnb : UScalarTy.Usize.numBits = System.Platform.numBits := rfl
                 rw [hnb]; cases System.Platform.numBits_eq <;> omega)
@@ -1497,8 +1497,8 @@ theorem emptyPos_macro
               have hmf := hP.ops _ _ hops
               rw [hfn_i, hqi_add] at hind
               simp only [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hops, hmf, hq0] at hcal
-              dsimp only [bind, Option.bind] at hcal
-              rw [hind] at hcal; cases hcal
+              simp only [Bind.bind, Option.bind_some, hind] at hcal
+              cases hcal
           · exact absurd (⟨i0, by omega, hgt4, rs, fun ht => (htail ht).elim⟩ : InWindow P τ.st k') win
       by_cases hnh : AtHandlerResolver P (τ.st j) ∧ (τ.st (j + 1)).m.regs P.arch.retReg = 0
       · obtain ⟨⟨c', hcal, hcr⟩, q, hq, hres⟩ := hnh.1
@@ -1696,7 +1696,7 @@ theorem emptyPos_macro
               (frames_le_step hstep' (by rintro ⟨-, ⟨_, _, h⟩ | ⟨_, _, h⟩⟩ <;> cases hopi.symm.trans h))).symm⟩
           · rw [hst] at hs'; cases Result.ok_injective hs'
   · -- ncl2_new
-    intro pi ci ar0 w0 tr hr hs y ch ch' v a cl cl' hpc hstep hnext ha hc hc' h_first hc2
+    intro pi ci ar0 w0 tr hr hs y ch ch' v a cl cl' hpc hstep hnext ha hc hc' lt h_first hc2
     have hI' := T.inv ci hs
     have nl : ∀ l, cl.op ≠ .Label l := by
       intro l hlab
@@ -1798,7 +1798,7 @@ theorem emptyPos_macro
             · rw [ha] at h1; cases h1
               have hs := same.1
               rw [← hkm] at hs
-              cases hak : a.kind <;> rw [hak] at hs <;> first | exact (h2_nb _ _ _ rfl).elim | cases hs
+              cases hak : a.kind <;> rw [hak] at hs <;> first | exact (h2_nb _ _ _ hak).elim | cases hs
             · rw [ha] at h1; cases h1
               have hch0 : ch = 0 := by
                 have hdec := arm pi ci ar0 w0 tr hr hs _ ch a cl cd t e cond l true hstep ha hc hk_br hop hcd_cl
