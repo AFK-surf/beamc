@@ -170,7 +170,7 @@ theorem raised_unwind (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : Nat
   · unfold Produced
     rw [f2, p2]
     exact fold
-  · rintro ⟨q', hq', hres'⟩
+  · rintro ⟨q', -, hq', -, -, hres'⟩
     have eqq : q' = q := UScalar.eq_of_val_eq (by omega)
     subst eqq
     rw [f2] at hres'

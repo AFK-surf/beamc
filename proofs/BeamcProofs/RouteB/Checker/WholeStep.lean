@@ -221,9 +221,9 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
     obtain ⟨ops, hops⟩ := Option.ne_none_iff_exists'.mp hg
     exact (S.fn g (S.all g ops hops)).table
   have hnd : ¬ MacroBounds.HandlerJump P (R.T.st k.1) := by
-    rintro ⟨l, hopk, ⟨q, hpq, hrh⟩, -⟩
+    rintro ⟨l, hopk, ⟨q, cal, hpq, hcal0, hcr0, hrh⟩, -⟩
     have hf : (R.T.st k.1).func = g := hpc.1.trans (S.shared g hg).2.2.2.2.2
-    rw [hf] at hrh
+    rw [hf] at hcal0 hrh
     obtain ⟨hcmp, -, -, hjcc, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hrh
     have at_ : ∀ m, P.prog.opAt g m = (P.W g).mf.ops.val[m]? := by
       intro m; simp [MachEv.Prog.opAt, (S.fn g hg).table.code]
@@ -239,111 +239,6 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
     change (R.T.st i1).m.pc = q.val + 1 at hp1
     have hrun1 : (R.T.st i1).outcome = .running :=
       MacroPred.edge_running (R.T.step i1 (fun n hn => Nat.lt_of_lt_of_le (by omega) ((WTrace.hop_in hop).1 n hn)))
-    -- from `TgtPc`, `ops[q]` is a resolver call (`ResCall`)
-    obtain ⟨-, hs, c, d, -, I, hc, pos, -⟩ := hpc
-    have hop1 : (P.W g).mf.ops.val[(R.T.st k.1).m.pc]? = some (.Jcc .Eq l) := by
-      rw [← at_, ← hf]; exact hopk
-    have hres0 : ∃ rop, BeamcProofs.CertCheck.SegprodTrace.ResCall rop ∧ P.prog.opAt g q.val = some rop := by
-      rcases pos with ⟨ab, -, -⟩ | tl | ed
-      · generalize hy : c.entry = y' at ab
-        cases ab with
-        | refl =>
-          have hp' : c.pos.val = (R.T.st k.1).m.pc := congrArg Prod.fst hy
-          have hcop : c.op = .Jcc .Eq l := Option.some.inj (c.atOp.symm.trans (by rw [hp']; exact hop1))
-          have hok := (S.fn g hg).table.inv ci hs |>.ok _ _ hc
-          have hnp_r : c.pA.steps.val.length = c.pB.steps.val.length := by
-            have := c.eq; rw [hcop] at this
-            by_cases he : ∃ tgt, c.r = .Ok (.Goto tgt)
-            · obtain ⟨tgt, hr⟩ := he
-              rw [hr] at this
-              rcases BeamcProofs.CertCheck.SegprodTrace.one_op_jcc_split this with
-                ⟨-, -, -, -, -, -, -, -, -, hlen⟩ | ⟨-, -, -, -, -, -, -, -, -, hlen⟩ | ⟨_, _, _⟩
-              · exact hlen
-              · exact hlen
-              · exact rfl
-            · cases hr' : c.r with
-              | Err e =>
-                rw [hr'] at this
-                unfold mach_verify.segprod.one_op at this
-                simp [hcop] at this
-              | Ok r' =>
-                cases r' with
-                | Goto tgt => exact absurd ⟨tgt, hr'⟩ he
-                | Done =>
-                  rw [hr'] at this
-                  unfold mach_verify.segprod.one_op at this
-                  simp [hcop] at this
-                | Step st ws =>
-                  rw [hr'] at this
-                  unfold mach_verify.segprod.one_op at this
-                  simp [hcop] at this
-          cases hr' : c.r with
-          | Err e =>
-            have := c.eq; rw [hcop, hr'] at this
-            unfold mach_verify.segprod.one_op at this; simp [hcop] at this
-          | Ok r' =>
-            cases r' with
-            | Done =>
-              have := c.eq; rw [hcop, hr'] at this
-              unfold mach_verify.segprod.one_op at this; simp [hcop] at this
-            | Step st ws =>
-              have := c.eq; rw [hcop, hr'] at this
-              unfold mach_verify.segprod.one_op at this; simp [hcop] at this
-            | Goto tgt =>
-              rcases RaisingRun.checkAt_absorbed c hcop hr' hnp_r hok with
-                ⟨q', imm, hpos', K, o1⟩ | ⟨hac, hpb⟩ | ⟨q', rop, hpos', hrc, hop_r, hrhc, -⟩
-              · exfalso
-                have hqeq : q' = q := UScalar.eq_of_val_eq (by omega)
-                subst hqeq
-                have hj' : (P.W g).mf.ops.val[q'.val + 2]? = some (.Jcc .Eq l) := by
-                  rw [← hpq]; exact hop1
-                cases Option.some.inj (K.jcc.symm.trans hj')
-                obtain ⟨-, -, -, -, hnp, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hrh
-                exact Bool.noConfusion (Aeneas.Std.Result.ok_injective (K.prop.symm.trans hnp))
-              · exfalso
-                obtain ⟨-, l1, -, hjcc', hnp, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hrh
-                rw [hpq] at hop1
-                cases Option.some.inj (hjcc'.symm.trans hop1)
-                exact Bool.noConfusion (Aeneas.Std.Result.ok_injective (hpb.symm.trans hnp))
-              · have hqeq : q' = q := UScalar.eq_of_val_eq (by omega)
-                subst hqeq
-                exact ⟨rop, hrc, by rw [at_]; exact hop_r⟩
-        | goto ca hx hr nps ok' _ _ =>
-          have hp' : ca.pos.val = (R.T.st k.1).m.pc := congrArg Prod.fst hx
-          have hop2 : ca.op = .Jcc .Eq l := Option.some.inj (ca.atOp.symm.trans (by rw [hp']; exact hop1))
-          rcases RaisingRun.checkAt_absorbed ca hop2 hr nps ok' with
-            ⟨q', imm, hpos', K, o1⟩ | ⟨hac, hpb⟩ | ⟨q', rop, hpos', hrc, hop_r, hrhc, -⟩
-          · exfalso
-            have hqeq : q' = q := UScalar.eq_of_val_eq (by omega)
-            subst hqeq
-            have hj' : (P.W g).mf.ops.val[q'.val + 2]? = some (.Jcc .Eq l) := by
-              rw [← hpq]; exact hop1
-            cases Option.some.inj (K.jcc.symm.trans hj')
-            obtain ⟨-, -, -, -, hnp, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hrh
-            exact Bool.noConfusion (Aeneas.Std.Result.ok_injective (K.prop.symm.trans hnp))
-          · exfalso
-            obtain ⟨-, l1, -, hjcc', hnp, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hrh
-            rw [hpq] at hop1
-            cases Option.some.inj (hjcc'.symm.trans hop1)
-            exact Bool.noConfusion (Aeneas.Std.Result.ok_injective (hpb.symm.trans hnp))
-          · have hqeq : q' = q := UScalar.eq_of_val_eq (by omega)
-            subst hqeq
-            exact ⟨rop, hrc, by rw [at_]; exact hop_r⟩
-      · obtain ⟨⟨-, -, _, n, -, -, h3, h4⟩, ⟨-, hp', -⟩ | ⟨-, hp', -⟩⟩ := tl
-        · rw [hp'] at hop1; cases hop1.symm.trans h3
-        · rw [hp'] at hop1; cases hop1.symm.trans h4
-      · obtain ⟨-, -, -, _, l', -, -, hp'⟩ := ed
-        rcases (I.ok _ _ hc).pb.1.labOk l' with h | ⟨_, h⟩
-        · have lt := (List.getElem?_eq_some_iff.mp hop1).1
-          have le := (P.W g).mf.ops.property
-          rw [hp', h, HeapStepRun.nopos_val] at lt; omega
-        · rw [← hp', hop1] at h; cases h
-    obtain ⟨rop, hrc, hop0⟩ := hres0
-    have hcal0 : ∃ cal, P.tbl.calleeAt P.prog g q.val = some cal ∧ ResolverCallee cal := by
-      rcases hrc with ⟨f, k', hf', rfl⟩ | ⟨k', rfl⟩ | ⟨k', rfl⟩
-      · exact ⟨.thunk .applyMfaPacked, by simp [MachEv.AbiTable.calleeAt, hop0, S.thunk f hf'], .inl rfl⟩
-      · exact ⟨.rt .ApplyMfa, by simp [MachEv.AbiTable.calleeAt, hop0], .inr (.inl rfl)⟩
-      · exact ⟨.rt .ApplyFun, by simp [MachEv.AbiTable.calleeAt, hop0], .inr (.inr rfl)⟩
     obtain ⟨i0, hi0, hf0, hp0⟩ : ∃ i0, i1 = i0 + 1 ∧ (R.T.st i0).func = g ∧ (R.T.st i0).m.pc = q.val := by
       cases i1 with
       | zero =>
@@ -360,13 +255,12 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
           ⟨a, b⟩ | ⟨pc, a, b⟩
         · exact ⟨i0, rfl, a.trans hf1, by omega⟩
         · obtain rfl : pc = q.val := by omega
-          obtain ⟨cal, hcal, -⟩ := hcal0
           exfalso
-          have := b.1; rw [hf1] at this; rw [this] at hcal; cases hcal
+          have := b.1; rw [hf1] at this; rw [this] at hcal0; cases hcal0
     exact hres (.Jcc .Eq l) hopk (by nofun)
-      ⟨i0, by omega, by omega, ⟨by rw [hf0, hp0]; exact hcal0, q, by rw [hp0], .inl (.inr (by rw [hf0]; exact hrh))⟩, by omega⟩
+      ⟨i0, by omega, by omega, ⟨⟨cal, by rw [hf0, hp0]; exact hcal0, hcr0⟩, q, by rw [hp0], .inl (.inr (by rw [hf0]; exact hrh))⟩, by omega⟩
   refine ⟨hres, r.noStub S trav hop, np,
-    RaisingRun.unw_of (τ := EmptyWire.trajOf R) S.prod r.frames r.pc (WTrace.hop_in hop).1 (RunBounds.hop_running hop)
+    RaisingRun.unw_of (τ := EmptyWire.trajOf R) S.prod S.thunk r.frames r.pc (WTrace.hop_in hop).1 (RunBounds.hop_running hop)
       hg (S.fn g hg).table (hpc.1.trans (S.shared g hg).2.2.2.2.2) hpc nr, hnd⟩
 
 /-- **The word at a tail resolver's `TailJmpInd`** (`RunBounds.xret_tail`). -/

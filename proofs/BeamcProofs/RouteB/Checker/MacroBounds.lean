@@ -98,7 +98,8 @@ def StubBack (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Pro
 /-- A `Jcc Eq` that is the failure branch of a `try/catch` `ApplyMfa` handler call (`resolver_handler_call_at`):
 it jumps to a local handler (`!prop_block`), not to a propagation block. -/
 def IsHandlerJcc (P : WProg World) (s : MachEv.State World) : Prop :=
-  ∃ (q : Usize), s.m.pc = q.val + 2 ∧
+  ∃ (q : Usize) (c : MachEv.Callee), s.m.pc = q.val + 2 ∧
+    P.tbl.calleeAt P.prog s.func q.val = some c ∧ ResolverCallee c ∧
     BeamcCore.CertCheck.mach_verify.segprod.resolver_handler_call_at (P.W s.func).p0 (P.W s.func).mf q = ok true
 
 /-- A taken `Jcc Eq` of a `try/catch` `ApplyMfa` handler call: jumps to a local handler block (`!prop_block`),

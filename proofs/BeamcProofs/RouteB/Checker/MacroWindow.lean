@@ -448,7 +448,7 @@ theorem handler_state (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : N
     have ho2 : P.prog.opAt (τ.st (i + 2)).func (τ.st (i + 2)).m.pc = some (.Jcc .Eq l1) := by
       rw [f2, p2, at_, hq]; exact hjcc
     refine ⟨by rw [e2]; exact hrun1, by simp [MachEv.AbiTable.calleeAt, ho2], fun _ => ?_⟩
-    refine ⟨l1, ho2, ⟨q, by rw [p2, hq], by rw [f2]; exact hshape⟩, ?_⟩
+    refine ⟨l1, ho2, ⟨q, c, by rw [p2, hq], by rw [f2, ← hq]; exact hcal, hcr, by rw [f2]; exact hshape⟩, ?_⟩
     rw [e2]; simp only [MState.condition, MState.setFlags, MState.adv, cmpCond]
     rw [hP.cret, z]; simp
 
@@ -529,7 +529,7 @@ theorem settles_of {σ0 : State World} (hP : ProducerOf P)
       have ho2 : P.prog.opAt (τ'.st (i + 2)).func (τ'.st (i + 2)).m.pc = some (.Jcc .Eq l1) := by
         rw [f2, p2, at_, hq]; exact hjcc
       have hhj : HandlerJump P (τ'.st (i + 2)) := by
-        refine ⟨l1, ho2, ⟨q, by rw [p2, hq], by rw [f2]; exact hshape⟩, ?_⟩
+        refine ⟨l1, ho2, ⟨q, c, by rw [p2, hq], by rw [f2, ← hq]; exact hcal, hcr, by rw [f2]; exact hshape⟩, ?_⟩
         rw [e2, hst' (i + 1) (by omega)]
         simp only [MState.condition, MState.setFlags, MState.adv, cmpCond]
         rw [hP.cret, z]; simp

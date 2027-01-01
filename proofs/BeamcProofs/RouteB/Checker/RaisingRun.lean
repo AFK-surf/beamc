@@ -298,7 +298,9 @@ theorem inProp_arith {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s
     exact hpn
 
 /-- **A walk position outside `Raising` is at no unwinding jump.** -/
-theorem unw_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m.pc = 0) {k : Nat}
+theorem unw_of (hP : ProducerOf P)
+    (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
+    {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m.pc = 0) {k : Nat}
     (hin : InLen τ.len k) (run : (τ.st k).outcome = .running) {g : Nat} (hg : g < P.nfun) (T : TableOf P g)
     (hf : (τ.st k).func = g) {pin : EntryPin} {ci : Usize} {y : BeamcProofs.RouteB.Checker.Walk.WState}
     (hpc : TgtPc (P.X g) (P.W g) pin ci (τ.st k) y) (nr : ¬ Raising P τ.st k) : ¬ UnwindJump P (τ.st k) := by
@@ -355,7 +357,14 @@ theorem unw_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames
           subst hl
           rw [hp] at w
           exact nr (.inl (inProp_arith h0 hz hin run T hf (hP.cret g) hcall hy w hb hcond))
-        · exact absurd ⟨q, hp.symm.trans hpos, by rw [hf]; exact hrhc⟩ nhj
+        · have hcal0 : ∃ cal, P.tbl.calleeAt P.prog g q.val = some cal ∧ ResolverCallee cal := by
+            have hop0 : P.prog.opAt g q.val = some op := by rw [at_]; exact hop_r
+            rcases hrc with ⟨f, k', hf', rfl⟩ | ⟨k', rfl⟩ | ⟨k', rfl⟩
+            · exact ⟨.thunk .applyMfaPacked, by simp [MachEv.AbiTable.calleeAt, hop0, thunk f hf'], .inl rfl⟩
+            · exact ⟨.rt .ApplyMfa, by simp [MachEv.AbiTable.calleeAt, hop0], .inr (.inl rfl)⟩
+            · exact ⟨.rt .ApplyFun, by simp [MachEv.AbiTable.calleeAt, hop0], .inr (.inr rfl)⟩
+          obtain ⟨cal, hcal0, hcr0⟩ := hcal0
+          exact absurd ⟨q, cal, hp.symm.trans hpos, by rw [hf]; exact hcal0, hcr0, by rw [hf]; exact hrhc⟩ nhj
     · obtain ⟨⟨-, -, _, n, -, -, h3, h4⟩, ⟨-, hp, -⟩ | ⟨-, hp, -⟩⟩ := tl
       · rw [hp] at hop1
         cases hop1.symm.trans h3
