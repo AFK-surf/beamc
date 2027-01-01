@@ -8268,7 +8268,11 @@ mod path_check {
                 }
                 Some((b, k, left)) => {
                     if opened_here {
-                        // This row IS the barrier that opened the window; collect starting at ss + 1.
+                        // This row IS the barrier that opened the window; collect starting at ss + 1
+                        // only when this row has no local exception/failure edge.
+                        if left || crate::ssa::verify::instr_edge(&f.blocks[b].instrs[k]).is_some() {
+                            open = false;
+                        }
                     } else if left {
                         open = false;
                         al = Vec::new();
