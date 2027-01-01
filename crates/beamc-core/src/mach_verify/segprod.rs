@@ -3162,7 +3162,6 @@ fn jcc(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, 
     link(p, first, *prev, b);
     let c = cut_of(p, label);
     if c != NONE {
-        let e = push_edge(p, mf, c, s)?;
         let handler_jcc = pos >= 5
             && match mf.ops[pos - 5] {
                 MachOp::CallRt { sym: RtSym::ApplyMfa, .. } => resolver_handler_call_at(p, mf, pos - 5),
@@ -3170,10 +3169,11 @@ fn jcc(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, 
             };
         let then_id = if handler_jcc {
             let clob = push_step(p, StepKind::Float, one(Write { loc: Loc::Reg(p.ri.cret as u32), val: NONE }))?;
+            let e = push_edge(p, mf, c, s)?;
             p.steps[clob as usize].next = e;
             clob
         } else {
-            e
+            push_edge(p, mf, c, s)?
         };
         if let StepKind::Branch { then_step, .. } = &mut p.steps[b as usize].kind {
             *then_step = then_id;
