@@ -238,7 +238,8 @@ structure ProducerOf (P : WProg World) : Prop where
   tramp : ∀ g ops, P.prog.funcs[g]? = some ops →
     BeamcProofs.CertCheck.SegprodTrace.LP (P.W g).mf (P.W g).p0.label_pos ∧
     BeamcProofs.CertCheck.SegprodTrace.LabelsBelow (P.W g).mf ∧
-    BeamcProofs.Sim.F0.LabelsUnique (P.W g).mf.ops.val
+    BeamcProofs.Sim.F0.LabelsUnique (P.W g).mf.ops.val ∧
+    ∀ r, (P.W g).p0.ri.rets.val[0]? = some r → r.val = P.arch.retReg
 
 /-- **After a resolver that returned** the run is at the ops after it, in the same function, one by one up to the third:
 the `CmpRI`, the `Jcc Eq` it does not take, then the `CallInd`, or a tail call's `FrameExit`. -/
@@ -434,11 +435,12 @@ theorem resolver_tramp_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
     (hlp : BeamcProofs.CertCheck.SegprodTrace.LP mf p.label_pos)
     (hbelow : BeamcProofs.CertCheck.SegprodTrace.LabelsBelow mf) :
     mf.ops.val[rpos.val + 1]? = some (.CmpRI p.ri.cret 0#i32) ∧
-      ∃ l_rerr l_chk h1 lp_rerr imm_nv imm_chk,
+      ∃ l_rerr l_chk h1 lp_rerr d_nv imm_nv imm_chk,
         mf.ops.val[rpos.val + 2]? = some (.Jcc .Eq l_rerr) ∧
         p.label_pos.val[l_rerr.val]? = some lp_rerr ∧
         lp_rerr ≠ mach_verify.segprod.NOPOS ∧
-        mf.ops.val[lp_rerr.val + 1]? = some (.MovRI p.ri.cret imm_nv) ∧
+        p.ri.rets.val[0]? = some d_nv ∧
+        mf.ops.val[lp_rerr.val + 1]? = some (.MovRI d_nv imm_nv) ∧
         imm_nv = BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE ∧
         mf.ops.val[lp_rerr.val + 2]? = some (.Jmp l_chk) ∧
         mf.ops.val[rpos.val + 4]? = some (.Label l_chk) ∧
@@ -448,10 +450,11 @@ theorem resolver_tramp_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
   obtain ⟨hcmp0_s, l_rerr, l_chk, h1, hlr_ne, hlc_ne, hh1_ne, hj1, -, hlbl, ⟨imm_chk, hcmp1_s, himm_chk⟩, hj2, -, -⟩ :=
     BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hrh
   refine ⟨hcmp0_s, l_rerr, l_chk, h1, ?_⟩
-  have htramp : ∃ (lp_rerr : Usize) (imm_nv : U64),
+  have htramp : ∃ (lp_rerr : Usize) (d_nv : U8) (imm_nv : U64),
       p.label_pos.val[l_rerr.val]? = some lp_rerr ∧
       lp_rerr ≠ mach_verify.segprod.NOPOS ∧
-      mf.ops.val[lp_rerr.val + 1]? = some (.MovRI p.ri.cret imm_nv) ∧
+      p.ri.rets.val[0]? = some d_nv ∧
+      mf.ops.val[lp_rerr.val + 1]? = some (.MovRI d_nv imm_nv) ∧
       imm_nv = BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE ∧
       mf.ops.val[lp_rerr.val + 2]? = some (.Jmp l_chk) := by
     unfold mach_verify.segprod.resolver_handler_call_at at hrh
@@ -542,7 +545,7 @@ theorem resolver_tramp_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
     have hm7 := op_at hi10 hmo7
     simp only [show (1#usize).val = 1 from rfl] at hm6
     simp only [show (2#usize).val = 2 from rfl] at hm7
-    have hmo6_eq : ∃ imm_nv : U64, mo6 = .MovRI p.ri.cret imm_nv ∧
+    have hmo6_eq : ∃ (d_nv : U8) (imm_nv : U64), p.ri.rets.val[0]? = some d_nv ∧ mo6 = .MovRI d_nv imm_nv ∧
         imm_nv = BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE := by
       cases mo6 <;> simp only at hmov <;> first
         | (cases Result.ok_injective hmov; simp at hmovt)
@@ -554,11 +557,13 @@ theorem resolver_tramp_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
              cases b2 with
              | true => rfl
              | false => exfalso; exact Bool.false_ne_true (hpr.2.trans hmovt)
-           have hd_eq : d' = p.ri.cret := (Result.ok_injective hd').symm
+           have hd_at : p.ri.rets.val[0]? = some d' := by
+             have := op_at (pos := 0#usize) (k := 0#usize) rfl hd'
+             simpa using this
            have hboth : d = d' ∧ imm_nv = BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE := by
              rw [hbt] at hb2
              exact of_decide_eq_true (by simpa [beq_iff_eq] using hb2)
-           exact ⟨imm_nv, by rw [hboth.1, hd_eq], hboth.2⟩)
+           exact ⟨d', imm_nv, hd_at, by rw [hboth.1], hboth.2⟩)
     have hmo7_eq : mo7 = .Jmp l_chk := by
       cases mo7 <;> simp only at hjmp <;> first
         | (rename_i lc; have : lc = l_chk := by
@@ -566,11 +571,11 @@ theorem resolver_tramp_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
              exact of_decide_eq_true (this.trans hjmpt)
            rw [this])
         | (cases Result.ok_injective hjmp; simp at hjmpt)
-    obtain ⟨imm_nv, rfl, himm_nv⟩ := hmo6_eq
+    obtain ⟨d_nv, imm_nv, hd_at, rfl, himm_nv⟩ := hmo6_eq
     rw [hmo7_eq] at hm7
-    exact ⟨at0, imm_nv, hlp0, hlbl_rerr, hm6, himm_nv, hm7⟩
-  obtain ⟨lp_rerr, imm_nv, hlp0, hlbl_rerr, hm6, himm_nv, hm7⟩ := htramp
-  exact ⟨lp_rerr, imm_nv, imm_chk, hj1, hlp0, hlbl_rerr, hm6, himm_nv, hm7, hlbl, hcmp1_s, himm_chk, hj2⟩
+    exact ⟨at0, d_nv, imm_nv, hlp0, hlbl_rerr, hd_at, hm6, himm_nv, hm7⟩
+  obtain ⟨lp_rerr, d_nv, imm_nv, hlp0, hlbl_rerr, hd_at, hm6, himm_nv, hm7⟩ := htramp
+  exact ⟨lp_rerr, d_nv, imm_nv, imm_chk, hj1, hlp0, hlbl_rerr, hd_at, hm6, himm_nv, hm7, hlbl, hcmp1_s, himm_chk, hj2⟩
 
 private theorem local_step_jccTaken {s s' : MachEv.State World} {tr : Trace} {c : beamc_core.mach.Cond} {l : U32}
     {ops : List beamc_core.mach.MachOp} (hfun : P.prog.funcs[s.func]? = some ops)
@@ -649,10 +654,10 @@ theorem handler_state (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : N
     | some ops => exact ⟨ops, rfl⟩
     | none => simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hf'] at hcal
   have hmf := hP.ops _ _ hops
-  obtain ⟨hlp, hbelow, huniq⟩ := hP.tramp _ _ hops
+  obtain ⟨hlp, hbelow, huniq, hrets0⟩ := hP.tramp _ _ hops
   subst hmf
-  obtain ⟨hcmp0, l_rerr, l_chk, h1, lp_rerr, imm_nv, imm_chk,
-    hj1, hlp_rerr, hlbl_rerr, hmov, himm_nv, hjmp, hlbl_chk, hcmp1, himm_chk, hj2⟩ :=
+  obtain ⟨hcmp0, l_rerr, l_chk, h1, lp_rerr, d_nv, imm_nv, imm_chk,
+    hj1, hlp_rerr, hlbl_rerr, hd_nv, hmov, himm_nv, hjmp, hlbl_chk, hcmp1, himm_chk, hj2⟩ :=
     resolver_tramp_spec hshape hlp hbelow
   have at_ : ∀ m, P.prog.opAt (τ.st i).func m = (P.W (τ.st i).func).mf.ops.val[m]? := by
     intro m; simp [MachEv.Prog.opAt, hops]
@@ -703,7 +708,7 @@ theorem handler_state (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : N
   have f4 : (τ.st (i + 4)).func = (τ.st i).func := by rw [e4]; exact f3
   have p4 : (τ.st (i + 4)).m.pc = lp_rerr.val + 1 := by rw [e4]; simp [MState.adv, p3]
   have ho4 : P.prog.opAt (τ.st (i + 4)).func (τ.st (i + 4)).m.pc =
-      some (.MovRI (P.W (τ.st i).func).p0.ri.cret imm_nv) := by
+      some (.MovRI d_nv imm_nv) := by
     rw [f4, p4, at_]; exact hmov
   rcases Nat.lt_or_ge j (i + 5) with h5 | h5
   · obtain rfl : j = i + 4 := by omega
@@ -712,7 +717,7 @@ theorem handler_state (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : N
   have f5 : (τ.st (i + 5)).func = (τ.st i).func := by rw [e5]; exact f4
   have p5 : (τ.st (i + 5)).m.pc = lp_rerr.val + 2 := by rw [e5]; simp [MState.adv, MState.set]; omega
   have hret5 : (τ.st (i + 5)).m.regs P.arch.retReg = BeamcProofs.Sim.MachEv.theNonValue := by
-    rw [e5]; simp [MState.adv, MState.set, hP.cret, hnv_bv]
+    rw [e5]; simp [MState.adv, MState.set, hrets0 d_nv hd_nv, hnv_bv]
   have ho5 : P.prog.opAt (τ.st (i + 5)).func (τ.st (i + 5)).m.pc = some (.Jmp l_chk) := by
     rw [f5, p5, at_]; exact hjmp
   rcases Nat.lt_or_ge j (i + 6) with h6 | h6
