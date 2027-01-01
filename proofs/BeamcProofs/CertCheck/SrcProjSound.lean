@@ -323,12 +323,12 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
               replace hsm := Result.ok_injective hsm; simp only [Prod.mk.injEq] at hsm
               have hsf1 : sf1 = f := by
                 split at hoh
-                · replace hoh := Result.ok_injective hoh; simp only [Prod.mk.injEq] at hoh; exact hoh.1
+                · replace hoh := Result.ok_injective hoh; simp only [Prod.mk.injEq] at hoh; exact hoh.1.symm
                 · obtain ⟨_, _, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
                   obtain ⟨_, _, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
                   obtain ⟨_, _, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
                   obtain ⟨_, _, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
-                  replace hoh := Result.ok_injective hoh; simp only [Prod.mk.injEq] at hoh; exact hoh.1
+                  replace hoh := Result.ok_injective hoh; simp only [Prod.mk.injEq] at hoh; exact hoh.1.symm
               exact hsm.1.symm.trans hsf1
             · split at hsm
               · ok_inj hsm; exact hsm.1.symm
@@ -842,12 +842,12 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
               replace hsm := Result.ok_injective hsm; simp only [Prod.mk.injEq] at hsm
               have hsf1 : sf1 = f := by
                 split at hoh
-                · replace hoh := Result.ok_injective hoh; simp only [Prod.mk.injEq] at hoh; exact hoh.1
+                · replace hoh := Result.ok_injective hoh; simp only [Prod.mk.injEq] at hoh; exact hoh.1.symm
                 · obtain ⟨_, _, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
                   obtain ⟨_, _, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
                   obtain ⟨_, _, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
                   obtain ⟨_, _, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
-                  replace hoh := Result.ok_injective hoh; simp only [Prod.mk.injEq] at hoh; exact hoh.1
+                  replace hoh := Result.ok_injective hoh; simp only [Prod.mk.injEq] at hoh; exact hoh.1.symm
               exact hsm.1.symm.trans hsf1
             · split at hsm
               · ok_inj hsm; exact hsm.1.symm
@@ -1348,12 +1348,12 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
             obtain ⟨rfl, rfl, rfl, rfl⟩ := hbr_in
             have hsf1 : sf1 = f := by
               split at hoh
-              · replace hoh := Result.ok_injective hoh; simp only [Prod.mk.injEq] at hoh; exact hoh.1
+              · replace hoh := Result.ok_injective hoh; simp only [Prod.mk.injEq] at hoh; exact hoh.1.symm
               · obtain ⟨_, _, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
                 obtain ⟨_, _, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
                 obtain ⟨_, _, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
                 obtain ⟨_, _, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
-                replace hoh := Result.ok_injective hoh; simp only [Prod.mk.injEq] at hoh; exact hoh.1
+                replace hoh := Result.ok_injective hoh; simp only [Prod.mk.injEq] at hoh; exact hoh.1.symm
             have hb2_op : b2 = true → op1 = true := by
               intro hb2
               split at hoh
@@ -1363,7 +1363,7 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                 obtain ⟨_, _, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
                 obtain ⟨b4, hb4, hoh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh
                 replace hoh := Result.ok_injective hoh; simp only [Prod.mk.injEq] at hoh
-                split at hb4 <;> (replace hb4 := Result.ok_injective hb4; first | (cases hoh.2 ▸ hb4 ▸ hb2) | (rw [← hoh.2, ← hb4] at hb2; exact hb2))
+                split at hb4 <;> (replace hb4 := Result.ok_injective hb4; rw [← hoh.2, ← hb4] at hb2; first | cases hb2 | exact hb2)
             refine ⟨hsf1, hv4_eq, hle_n, ?_, ?_, ?_⟩
             · intro hle1
               dsimp only at hle1 ⊢
