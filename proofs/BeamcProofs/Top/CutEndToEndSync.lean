@@ -2302,12 +2302,12 @@ def mkBound_of_macroFactsCut
     {P : RouteB.Checker.CutWhole.WProg World} {mabi : MachEv.Abi}
     {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
     {s0 : MachEv.State World} {σ0 : FullMachine.State World}
-    (F : ∀ τ : Traj (RouteB.Checker.CutWhole.edgeW P mabi) s0,
+    (F : ∀ τ : Traj (RouteB.Checker.CutWholeRuns.edgeW P mabi) s0,
       RouteB.Checker.FollowCut.FollowedCut P mabi drainPrefix σ0 τ)
     (mf : ∀ τ, RouteB.Checker.MacroFactsCut.MacroFactsCut (F τ))
-    (τ : Traj (RouteB.Checker.CutWhole.edgeW P mabi) s0) :
+    (τ : Traj (RouteB.Checker.CutWholeRuns.edgeW P mabi) s0) :
     Σ (D : RouteB.Checker.FollowCut.BoundariesCut
-        (RouteB.Checker.CutWhole.edgeW P mabi)
+        (RouteB.Checker.CutWholeRuns.edgeW P mabi)
         (MachEv.Ends P.arch mabi P.prog P.tbl)
         (lowCut P.runtime P.prog.f0Adm drainPrefix P.code)
         (fun s last final => CutCompose.low P.runtime P.code s = .done last final) σ0 τ),
