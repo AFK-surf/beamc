@@ -59,15 +59,30 @@ def Arrived (P : WProg World) (st : Nat → MachEv.State World) (k : Nat) : Prop
   (∃ i, k = i + 1 ∧ AtEnd P (st i) ∧ (st (i + 1)).frames.length < (st i).frames.length) ∨
   ∃ i, k = i + 1 ∧ HandlerJump P (st i) ∧ (st (i + 1)).frames.length ≤ (st i).frames.length
 
+/-- **The state is at a `handler_jcc` `Jcc`** (`pos - 5` is a `CallRt ApplyMfa` with `resolver_handler_call_at = ok true`):
+its taken branch to a cut pushes `Float [Reg cret := NONE]` before `End Edge` (`segprod.rs:3165`). -/
+def HandlerClobAt (P : WProg World) (s : MachEv.State World) : Prop :=
+  (∃ cond l, opOf P s = some (.Jcc cond l)) ∧
+  5 ≤ s.m.pc ∧
+  ∃ q : Aeneas.Std.Usize, q.val = s.m.pc - 5 ∧
+    BeamcCore.CertCheck.mach_verify.segprod.resolver_handler_call_at (P.W s.func).p0 (P.W s.func).mf q = .ok true
+
+/-- **The machine came to `k` by a `handler_jcc` taken jump**: `Branch -> Float [cret := NONE] -> End Edge`,
+so two empty steps (`Float`, then `End Edge`) are left at the cut point `k`. -/
+def HandlerClobArr (P : WProg World) (st : Nat → MachEv.State World) (k : Nat) : Prop :=
+  ∃ i, k = i + 1 ∧ HandlerClobAt P (st i) ∧ Produced P (st i) ∧ (st (i + 1)).frames.length ≤ (st i).frames.length
+
 open Classical in
 /-- The empty steps of the next call. -/
 noncomputable def lead (P : WProg World) (st : Nat → MachEv.State World) (len : Option Nat) (k : Nat) : Nat :=
   if Leads P st len k then 1 else 0
 
 open Classical in
-/-- **The empty steps at `k` of the path that arrives there**: its `End Edge`, at a cut point. -/
+/-- **The empty steps at `k` of the path that arrives there**: its `End Edge`, at a cut point (and the
+preceding `Float [cret := NONE]` clobber after a taken `handler_jcc`). -/
 noncomputable def arr (P : WProg World) (st : Nat → MachEv.State World) (k : Nat) : Nat :=
-  if Cut P st k ∧ ¬ InProp P st k ∧ Arrived P st k then 1 else 0
+  if Cut P st k ∧ ¬ InProp P st k ∧ HandlerClobArr P st k then 2
+  else if Cut P st k ∧ ¬ InProp P st k ∧ Arrived P st k then 1 else 0
 
 /-- **The empty steps at boundary `k`.** -/
 noncomputable def E (P : WProg World) (st : Nat → MachEv.State World) (len : Option Nat) (k : Nat) : Nat :=
@@ -85,21 +100,25 @@ theorem cutB {P : WProg World} {st : Nat → MachEv.State World} {len : Option N
 /-- Nothing arrives at position `0`. -/
 theorem arr_zero (P : WProg World) (st : Nat → MachEv.State World) : arr P st 0 = 0 := by
   unfold arr
-  rw [if_neg]
-  rintro ⟨-, -, ⟨i, _, h, -⟩ | ⟨-, i, h, -⟩ | ⟨i, h, -⟩ | ⟨i, h, -⟩⟩ <;> omega
+  rw [if_neg, if_neg]
+  · rintro ⟨-, -, ⟨i, _, h, -⟩ | ⟨-, i, h, -⟩ | ⟨i, h, -⟩ | ⟨i, h, -⟩⟩ <;> omega
+  · rintro ⟨-, -, i, h, -⟩; omega
 
 /-- `Followed.cut0`, for a run that starts at a cut point (`MacroBounds.cut_zero`). -/
 theorem cut0 {P : WProg World} {st : Nat → MachEv.State World} (h : Cut P st 0) : CutAt P st (0, 0) :=
   ⟨h, (arr_zero P st).symm⟩
 
 /-- `arr k` counts only at a cut point. -/
-theorem arr_off {P : WProg World} {st : Nat → MachEv.State World} {k : Nat} (h : ¬ Cut P st k) : arr P st k = 0 :=
-  if_neg fun h' => h h'.1
+theorem arr_off {P : WProg World} {st : Nat → MachEv.State World} {k : Nat} (h : ¬ Cut P st k) : arr P st k = 0 := by
+  unfold arr
+  rw [if_neg fun h' => h h'.1, if_neg fun h' => h h'.1]
 
 /-- **In propagation code there is no empty step.** -/
 theorem E_prop {P : WProg World} {st : Nat → MachEv.State World} {len : Option Nat} {k : Nat} (h : InProp P st k) :
     E P st len k = 0 := by
-  have h1 : arr P st k = 0 := if_neg fun h' => h'.2.1 h
+  have h1 : arr P st k = 0 := by
+    unfold arr
+    rw [if_neg fun h' => h'.2.1 h, if_neg fun h' => h'.2.1 h]
   have h2 : lead P st len k = 0 := if_neg fun h' => h'.1 h
   unfold E
   omega
@@ -109,16 +128,16 @@ theorem E_prop {P : WProg World} {st : Nat → MachEv.State World} {len : Option
 theorem arr_enter {P : WProg World} {st : Nat → MachEv.State World} {i : Nat} (hs : ¬ StubBack P st (i + 1))
     (hw : ¬ PastWindow P st (i + 1)) (hf : (st i).frames.length < (st (i + 1)).frames.length) :
     arr P st (i + 1) = 0 := by
-  refine if_neg ?_
-  rintro ⟨-, -, h | h | ⟨i', h, -, -, -, -, hle⟩ | ⟨i', h, -, hle⟩ | ⟨i', h, -, hle⟩⟩
-  · exact hs h
-  · exact hw h
-  · obtain rfl : i' = i := by omega
-    omega
-  · obtain rfl : i' = i := by omega
-    omega
-  · obtain rfl : i' = i := by omega
-    omega
+  unfold arr
+  rw [if_neg, if_neg]
+  · rintro ⟨-, -, h | h | ⟨i', h, -, -, -, -, hle⟩ | ⟨i', h, -, hle⟩ | ⟨i', h, -, hle⟩⟩
+    · exact hs h
+    · exact hw h
+    · obtain rfl : i' = i := by omega; omega
+    · obtain rfl : i' = i := by omega; omega
+    · obtain rfl : i' = i := by omega; omega
+  · rintro ⟨-, -, i', h, -, -, hle⟩
+    obtain rfl : i' = i := by omega; omega
 
 /-- **Where a resolver's `CallInd` entered an export the call is not done**: the frames are deeper than at each of its
 ops. -/
@@ -132,16 +151,20 @@ theorem pastWindow_enter {P : WProg World} {st : Nat → MachEv.State World} {k 
 theorem arr_jmp {P : WProg World} {st : Nat → MachEv.State World} {i : Nat} {l : Aeneas.Std.U32}
     (hs : ¬ StubBack P st (i + 1)) (hw : ¬ AfterWindow P st (i + 1)) (hop : opOf P (st i) = some (.Jmp l)) :
     arr P st (i + 1) = 0 := by
-  refine if_neg ?_
-  rintro ⟨-, -, h | h | ⟨i', h, -, hj, -⟩ | ⟨i', h, ⟨op, ho, he⟩, -⟩ | ⟨i', h, ⟨_, ho, -⟩, -⟩⟩
-  · exact hs h
-  · exact hw h.1
-  · obtain rfl : i' = i := by omega
-    exact hj l hop
-  · obtain rfl : i' = i := by omega
-    obtain rfl : op = .Jmp l := Option.some.inj (ho.symm.trans hop)
-    simp [EndOp] at he
-  · obtain rfl : i' = i := by omega
+  unfold arr
+  rw [if_neg, if_neg]
+  · rintro ⟨-, -, h | h | ⟨i', h, -, hj, -⟩ | ⟨i', h, ⟨op, ho, he⟩, -⟩ | ⟨i', h, ⟨_, ho, -⟩, -⟩⟩
+    · exact hs h
+    · exact hw h.1
+    · obtain rfl : i' = i := by omega
+      exact hj l hop
+    · obtain rfl : i' = i := by omega
+      obtain rfl : op = .Jmp l := Option.some.inj (ho.symm.trans hop)
+      simp [EndOp] at he
+    · obtain rfl : i' = i := by omega
+      cases Option.some.inj (ho.symm.trans hop)
+  · rintro ⟨-, -, i', h, ⟨⟨_, _, ho⟩, -⟩, -⟩
+    obtain rfl : i' = i := by omega
     cases Option.some.inj (ho.symm.trans hop)
 
 /-- **`FollowedAt`** of a run followed at these boundaries, cut points and propagation codes. -/

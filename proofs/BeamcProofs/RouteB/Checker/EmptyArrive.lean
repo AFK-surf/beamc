@@ -81,12 +81,12 @@ theorem jcc_notBarrier {cond : beamc_core.mach.Cond} {l : U32} (hop : c.op = .Jc
     exact h _ (List.mem_of_getElem? hm) _ _ _ _ hbk
   obtain ⟨o, hst⟩ := jcc_stub c hop (Nat.lt_of_le_of_lt lo (List.getElem?_eq_some_iff.mp hb).1)
   rcases call_shape c hop with ⟨-, -, h3, h4⟩ |
-    ⟨-, l', ks, ⟨_, _, ⟨k1, -⟩, -⟩, ⟨-, -, _, _, _, rfl⟩ | ⟨_, -, -, _, _, _, _, rfl⟩⟩
+    ⟨-, l', ks, ⟨_, _, ⟨k1, -⟩, -⟩, ⟨-, -, _, _, _, hks⟩ | ⟨_, -, -, _, _, _, _, rfl⟩⟩
   · cases o with
     | some sb =>
       obtain ⟨ks, k1, ⟨_, _, _, _, rfl⟩ | ⟨-, rfl | rfl⟩⟩ := h3 ⟨sb, hst⟩ <;> exact no k1 (by simp)
     | none => obtain ⟨ks, k1, rfl | ⟨_, _, _, rfl⟩⟩ := h4 hst <;> exact no k1 (by simp)
-  · exact no k1 (by simp)
+  · rcases hks with rfl | rfl <;> exact no k1 (by simp)
   · exact no k1 (by simp)
 
 /-- **A call with an empty step first pushes no `Barrier` first.** -/
@@ -125,7 +125,7 @@ theorem edge_before {cond : beamc_core.mach.Cond} {l : U32} (hop : c.op = .Jcc c
   obtain ⟨lo, b, hb, same⟩ := pushed_step I (jcc_noStep hop) ha hc
   obtain ⟨lo', b', hb', -⟩ := pushed_step I (jcc_noStep hop) (List.getElem?_eq_getElem (I.lt hc')) hc'
   rcases call_shape c hop with ⟨-, -, -, h4⟩ |
-    ⟨-, l', ks, ⟨_, _, ⟨k1, -⟩, -⟩, ⟨-, -, x, t, e, rfl⟩ | ⟨_, h, -⟩⟩
+    ⟨-, l', ks, ⟨_, _, ⟨k1, -⟩, -⟩, ⟨-, -, x, t, e, hks⟩ | ⟨_, h, -⟩⟩
   · exfalso
     obtain ⟨ks, k1, h⟩ := h4 hst
     obtain ⟨m', hj', hm'⟩ := kind_at lo' hb' k1
@@ -134,10 +134,11 @@ theorem edge_before {cond : beamc_core.mach.Cond} {l : U32} (hop : c.op = .Jcc c
     omega
   · obtain ⟨m, hj, hm⟩ := kind_at lo hb k1
     obtain ⟨m', hj', hm'⟩ := kind_at lo' hb' k1
-    have := (List.getElem?_eq_some_iff.mp hm').1
-    simp only [List.length_append, List.length_cons, List.length_nil] at this
-    obtain rfl : m = 0 := by omega
-    have hbk : b.kind = .Branch x t e := by simpa using hm.symm
+    have hlen' := (List.getElem?_eq_some_iff.mp hm').1
+    have hm0 : m = 0 := by
+      rcases hks with rfl | rfl <;> (simp only [List.length_append, List.length_cons, List.length_nil] at hlen'; omega)
+    subst hm0
+    have hbk : b.kind = .Branch x t e := by rcases hks with rfl | rfl <;> simpa using hm.symm
     obtain ⟨t', e', hk⟩ := skel_branch (k := a.kind) (cd := x) (t := opt_verify.seg.NONE)
       (e := opt_verify.seg.NONE) (by rw [← same.1, hbk]; rfl)
     exact ⟨_, _, _, hk⟩
@@ -190,7 +191,7 @@ theorem emptyPos_arrive
     (edge : ∀ pi ci ar0 w0 tr, RunAt X c π' i pi ci ar0 w0 tr → ∀ (hs : ci.val < X.segs.val.length) y ch
       (v : U32) a cl, TgtPc X W pin ci σt y → tr[i]? = some (y.2.2.1.step.val, ch) →
         X.segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some a → W.C ci y.2.2.1.step.val = some cl →
-        W.C ci v.val = some cl → y.2.2.1.step.val < v.val → EdgeStep W cl v.val →
+        W.C ci v.val = some cl → y.2.2.1.step.val < v.val → (EdgeStep W cl v.val ∨ HandlerClobStep W cl v.val) →
         (∀ cd t e, a.kind = .Branch cd t e → v.val = t.val ∧ ch = 0) → ∃ x, Cut (k', x)) :
     EmptyPos X W Cut c π' (i + 1) (k', 0) := by
   intro pi ci ar0 w0 tr hr n' ch' cl' h' hc'
@@ -208,10 +209,11 @@ theorem emptyPos_arrive
     obtain ⟨_, -, ⟨-, -, h⟩ | ⟨_, t, e, -, h⟩⟩ := armRun_succ r hstep h'
     · exact ⟨_, h⟩
     · split at h <;> exact ⟨_, h⟩
-  rcases h with ⟨-, h⟩ | ⟨rfl, hb, h | h | ⟨lc, h⟩⟩
+  rcases h with ⟨-, h⟩ | ⟨rfl, hb, h | h | h | ⟨lc, h⟩⟩
   · exact .inr (.inl h)
   · exact .inr (.inr (.inr h))
-  · exact .inr (.inr (.inl ⟨h, edge pi ci ar0 w0 tr hr hs y ch v a _ hpc hstep ha hc hc' lt h hb⟩))
+  · exact .inr (.inr (.inl ⟨.inl h, edge pi ci ar0 w0 tr hr hs y ch v a _ hpc hstep ha hc hc' lt (.inl h) hb⟩))
+  · exact .inr (.inr (.inl ⟨.inr h, edge pi ci ar0 w0 tr hr hs y ch v a _ hpc hstep ha hc hc' lt (.inr h) hb⟩))
   · exact (gone pi ci ar0 w0 tr hr y ch hpc hstep _ hc lc h).elim
 
 omit hI same in
@@ -234,9 +236,11 @@ theorem emptyPos_barrier
   obtain ⟨cl, hc, -⟩ := I.get n a0 ha0
   obtain ⟨a, ha, lt, h⟩ := next_step I (ne ci hs) (sf ci hs) r hstep h' hc hc'
   obtain ⟨_, _, _, _, hk⟩ := bar pi ci ar0 w0 tr hr hs n ch a hstep ha
-  rcases h with ⟨-, h⟩ | ⟨rfl, hb, h | h | ⟨lc, h⟩⟩
+  rcases h with ⟨-, h⟩ | ⟨rfl, hb, h | h | h | ⟨lc, h⟩⟩
   · exact .inr (.inl h)
   · exact .inr (.inr (.inr h))
+  · obtain ⟨-, ⟨cond, l, hop⟩, -⟩ := h
+    exact (jcc_notBarrier I hop ha hc _ _ _ _ hk).elim
   · obtain ⟨-, ⟨cond, l, hop⟩, -⟩ := h
     exact (jcc_notBarrier I hop ha hc _ _ _ _ hk).elim
   · exact (lead_notBarrier I (ne ci hs) lc ha hc h _ _ _ _ hk).elim
@@ -299,9 +303,9 @@ theorem lead_gone {X : CutCtx World} (hX : X.func = g) {pin : EntryPin} {ci : Us
     rcases arm with ⟨h, -⟩ | h | h
     · exact h
     · exact (lead_notTail lc h.1).elim
-    · have h1 := h.1
-      rw [hn] at h1
-      exact (lead_notEdge lc h1).elim
+    · rcases h.1 with hE | hCl
+      · exact (lead_notEdge lc (hn ▸ hE)).elim
+      · have := hCl.2.2.1; omega
   have hl := leads_call h0 hz thunk T CL hlt hin hB nB R (hf.trans hX) lc (I.ok _ _ hc) ha
   have he : E P τ.st τ.len k = arr P τ.st k + 1 := by
     unfold E lead
@@ -352,8 +356,16 @@ theorem edge_atCut {pin : EntryPin} {ci : Usize} (hs : ci.val < (P.X g).segs.val
       · exact h
       · obtain ⟨⟨-, h, -⟩, -⟩ := h
         exact (h.ne_jcc _ _ hop).elim
-      · rw [edge_end I ha h.1 hc] at hk
-        cases hk
+      · rcases h.1 with hE | hCl
+        · rw [edge_end I ha hE hc] at hk
+          cases hk
+        · obtain ⟨hd, -, -, b, -, hb, hkb, -⟩ := hCl
+          obtain ⟨-, b', hb', same⟩ := pushed_step I (fun _ _ hr => by rw [hd] at hr; cases hr) ha hc
+          rw [hb] at hb'
+          cases hb'
+          have hka : a.kind = .Float := kind_of_skel (by have h1 := same.1; rw [hkb] at h1; exact h1) fun _ _ _ e => by cases e
+          rw [hka] at hk
+          cases hk
     obtain ⟨-, i, rfl, hsi, hopi, hcd⟩ := branch_at h0 hz thunk hg T CL hlt hin hB nB R hf0 hs hc hop hst0 ha0
       (taken := true) (fun b hb => by rw [arm cd t e cond l b hk hop hb, hz0]; rfl)
     have hstep := τ.step i hin
@@ -379,6 +391,9 @@ theorem emptyPos_macro
       n ch a cl cd t e cond l b, tr[i]? = some (n, ch) → (P.X g).segs.val[ci.val].steps.val[n]? = some a →
         (P.W g).C ci n = some cl → a.kind = .Branch cd t e → cl.op = .Jcc cond l →
         (τ.st k).m.condition cond = some b → b = decide (ch = 0))
+    (ncl : ∀ ci (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) y,
+      TgtPc (P.X g) (P.W g) pin ci (τ.st k) y → (P.W g).C ci y.2.2.1.step.val = some cl →
+        ¬ HandlerClobStep (P.W g) cl y.2.2.1.step.val)
     (back : ∀ ci n (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) cond l sb y,
       TgtPc (P.X g) (P.W g) pin ci (τ.st k) y → y.2.2.1.step.val = n → (P.W g).C ci n = some cl →
         n ≠ cl.pB.steps.val.length → (∀ d, ¬ EdgeAt (P.W g) cl (τ.st k) d y) → cl.op = .Jcc cond l →
@@ -402,18 +417,53 @@ theorem emptyPos_macro
     intro d he
     obtain ⟨-, -, ⟨_, _, r⟩, hl, -⟩ := hr
     obtain ⟨a1, h1, h2⟩ := armRun_succ r hstep (List.getElem?_eq_getElem hl)
-    have h3 := edge_end hI' h1 he.1 hc
-    rcases h2 with ⟨h2, -⟩ | ⟨_, _, _, h2, -⟩
-    · exact h2 h3
-    · rw [h3] at h2
-      cases h2
-  have hat := edge_atCut h0 hz thunk hg F T CL hlt hin hB nB R hs hpc ha hc hc' lt es
-    (fun cd t e hk => (hb cd t e hk).2)
-    (fun cd t e cond l b hk hop => arm pi ci ar0 w0 tr hr hs _ ch a cl cd t e cond l b hstep ha hc hk hop)
-    (fun cond l sb hop hst => back ci _ cl cond l sb y hpc rfl hc (gone pi ci ar0 w0 tr hr y ch hpc hstep cl hc
-      (.inr (.inr (.inr ⟨cond, l, sb, hop, by
-        obtain ⟨-, _, _, _, -, I, -⟩ := hpc
-        exact (stub_at_congr (I.ok _ _ hc).pb.2 l).trans hst⟩)))) nE hop hst)
+    rcases he.1 with hE | hCl
+    · have h3 := edge_end hI' h1 hE hc
+      rcases h2 with ⟨h2, -⟩ | ⟨_, _, _, h2, -⟩
+      · exact h2 h3
+      · rw [h3] at h2
+        cases h2
+    · exact ncl ci cl y hpc hc hCl
+  have hat := match es with
+    | .inl es => edge_atCut h0 hz thunk hg F T CL hlt hin hB nB R hs hpc ha hc hc' lt es
+        (fun cd t e hk => (hb cd t e hk).2)
+        (fun cd t e cond l b hk hop => arm pi ci ar0 w0 tr hr hs _ ch a cl cd t e cond l b hstep ha hc hk hop)
+        (fun cond l sb hop hst => back ci _ cl cond l sb y hpc rfl hc (gone pi ci ar0 w0 tr hr y ch hpc hstep cl hc
+          (.inr (.inr (.inr ⟨cond, l, sb, hop, by
+            obtain ⟨-, _, _, _, -, I, -⟩ := hpc
+            exact (stub_at_congr (I.ok _ _ hc).pb.2 l).trans hst⟩)))) nE hop hst)
+    | .inr hCl => by
+        obtain ⟨hd, ⟨cond, l, hop⟩, hj, b, b', hb, hkb, hb', hkb'⟩ := hCl
+        have hltC : cl.pB.steps.val.length < cl.pA.steps.val.length := by
+          have := (List.getElem?_eq_some_iff.mp hb).1; omega
+        obtain ⟨o, hst⟩ := jcc_stub cl hop hltC
+        have hst0 := (stub_at_congr (hI'.ok _ _ hc).pb.2 l).symm.trans hst
+        cases o with
+        | some sb =>
+          obtain ⟨hbk, hf'⟩ := back ci _ cl cond l sb y hpc rfl hc (by omega) nE hop hst0
+          exact (edgeAt_atCut F hg hs hI' hf' hc'
+            (EdgeAtPc.edgeAt_back F hs hI'
+              (List.getElem?_eq_getElem (hI'.lt hc')) (edge_end hI' (List.getElem?_eq_getElem (hI'.lt hc')) ⟨hd, ⟨cond, l, hop⟩, b', hb', hkb'⟩ hc')
+              hc' hop hf' hst0 hbk)).1
+        | none =>
+          obtain ⟨cd, t, e, hk⟩ := edge_before hI' hop hst ha hc hc' lt
+          have hz0 : ch = 0 := (hb cd t e hk).2
+          have ha0 : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((τ.st k).m.pc, _) cl.entry := by
+            obtain ⟨-, -, _, d, -, -, -, pos, -⟩ := hpc
+            rcases pos with ⟨h, -⟩ | h | h
+            · exact h
+            · obtain ⟨⟨-, h, -⟩, -⟩ := h
+              exact (h.ne_jcc _ _ hop).elim
+            · exact (nE d h).elim
+          obtain ⟨-, i', rfl, hsi, hopi, hcd⟩ := branch_at h0 hz thunk hg T CL hlt hin hB nB R (hpc.1.trans F.func) hs hc hop hst0 ha0
+            (taken := true) (fun b hb => by rw [arm pi ci ar0 w0 tr hr hs _ ch a cl cd t e cond l b hstep ha hc hk hop hb, hz0]; rfl)
+          have hstep' := τ.step i' hin
+          have hfi : (τ.st i').func = g := by rw [hsi]; exact hpc.1.trans F.func
+          have hf' : (τ.st (i' + 1)).func = g := by
+            obtain ⟨q, -, e⟩ := step_jccTaken (by rw [hfi]; exact T.code) hopi hcd hstep'
+            rw [e]; exact hfi
+          exact (edgeAt_atCut F hg hs hI' hf' hc'
+            (EdgeAtPc.edgeAt_taken_clob F hs hI' hc' hop hf' hstep' hopi hcd hst0)).1
   exact ⟨arr P τ.st k', ⟨hat, stubB hat⟩, rfl⟩
 
 omit hB nB in
@@ -456,14 +506,17 @@ theorem notCut_macro
     (same : ∀ j < i, π' j = π j) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64}
     {tr : List (Nat × Nat)} (hr : RunAt (P.X g) c π' i pi ci ar0 w0 tr)
     (fr : (τ.st k').frames.length ≤ (τ.st k).frames.length) (np : ¬ InProp P τ.st k') (win : ¬ InWindow P τ.st k')
+    (ncl : ∀ ci (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) y,
+      TgtPc (P.X g) (P.W g) pin ci (τ.st k) y → (P.W g).C ci y.2.2.1.step.val = some cl →
+        ¬ HandlerClobStep (P.W g) cl y.2.2.1.step.val)
     (tail : ∀ ci (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) d y, TailAt (P.W g) cl (τ.st k) d y →
       CallOk (P.W g).p0 cl → (P.W g).C ci y.2.2.1.step.val = some cl →
         y.2.2.1.step.val = cl.pB.steps.val.length + 1 → ¬ AtCut P (τ.st k')) : ¬ CutAt P τ.st (k', 0) := by
   rintro ⟨hcut, h1⟩
   have na : ¬ Arrived P τ.st k' := fun h => by
-    have h2 : (0 : Nat) = arr P τ.st k' := h1
-    rw [arr_one hcut np h] at h2
-    cases h2
+    have h2 : 0 < arr P τ.st k' := arr_pos hcut np h
+    rw [← h1] at h2
+    omega
   obtain ⟨hcc, hA, ht, hl, hch⟩ := hr
   obtain ⟨y, ch, hpc, hstep⟩ := at_inv hI (⟨hcc, hA, ht, by omega,
     fun j hj => (hch j (by omega)).trans (same j hj)⟩ : InvPath (P.X g) c π i pi ci ar0 w0 tr)
@@ -493,7 +546,9 @@ theorem notCut_macro
         · omega
         · omega
         · exact (nE e).elim
-    · exact (nE (edge_end I ha h.1 hc)).elim
+    · rcases h.1 with hE | hCl
+      · exact (nE (edge_end I ha hE hc)).elim
+      · exact (ncl ci cl y hpc hc hCl).elim
   obtain ⟨j, hkj, hjk, hsj⟩ := reach_op h0 hz thunk T CL hlt hin R (fun h => notB_of_passed R hlt h hB) hf0 nl ha0
   have hfj : (τ.st j).func = g := by rw [hsj]; exact hf0
   have hpj : (τ.st j).m.pc = cl.pos.val := by rw [hsj]; rfl
@@ -610,9 +665,9 @@ omit h0 hz thunk T CL hlt hin hB nB R in
 theorem notCut_ret {i : Nat} (he : AtEnd P (τ.st i)) (hf : (τ.st (i + 1)).frames.length < (τ.st i).frames.length)
     (np : ¬ InProp P τ.st (i + 1)) : ¬ CutAt P τ.st (i + 1, 0) := by
   rintro ⟨hc, h⟩
-  have h2 : (0 : Nat) = arr P τ.st (i + 1) := h
-  rw [arr_ret hc np he hf] at h2
-  cases h2
+  have h2 : 0 < arr P τ.st (i + 1) := arr_ret_pos hc np he hf
+  rw [← h] at h2
+  omega
 
 end Run
 

@@ -165,9 +165,9 @@ theorem notCut_returns (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) {R : WRu
     R.T.step i (hlen i (by omega))
   rw [hC]
   rintro ⟨hc, h⟩
-  have h2 : (0 : Nat) = arr P R.T.st (i + 1) := h
-  rw [arr_ret hc np (atEnd_of_pop nr hs hf) hf] at h2
-  cases h2
+  have h2 : 0 < arr P R.T.st (i + 1) := arr_ret_pos hc np (atEnd_of_pop nr hs hf) hf
+  rw [← h] at h2
+  omega
 
 /-- **The caller's position when its callee has returned**: the traversal and `EmptyPos` of `WContract`'s `.resume`. -/
 theorem resume_pos (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (tr : P.TraceOk) {R : WRun P mabi}

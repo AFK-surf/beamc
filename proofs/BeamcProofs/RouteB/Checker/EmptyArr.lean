@@ -53,53 +53,75 @@ theorem frames_le_step {P : WProg World} {mabi : MachEv.Abi} {s s' : MachEv.Stat
 section Arr
 variable {P : WProg World} {st : Nat → MachEv.State World}
 
-theorem arr_one {k : Nat} (hc : Cut P st k) (hp : ¬ InProp P st k) (h : Arrived P st k) : arr P st k = 1 :=
-  if_pos ⟨hc, hp, h⟩
+theorem arr_pos {k : Nat} (hc : Cut P st k) (hp : ¬ InProp P st k) (h : Arrived P st k) : 0 < arr P st k := by
+  unfold arr
+  by_cases hh : HandlerClobArr P st k
+  · rw [if_pos ⟨hc, hp, hh⟩]; omega
+  · rw [if_neg fun h' => hh h'.2.2, if_pos ⟨hc, hp, h⟩]; omega
+
+theorem arr_handler_clob {i : Nat} (hc : Cut P st (i + 1)) (hp : ¬ InProp P st (i + 1))
+    (h1 : HandlerClobAt P (st i)) (h2 : Produced P (st i)) (hf : (st (i + 1)).frames.length ≤ (st i).frames.length) :
+    arr P st (i + 1) = 2 :=
+  if_pos ⟨hc, hp, i, rfl, h1, h2, hf⟩
+
+theorem arr_one {k : Nat} (hc : Cut P st k) (hp : ¬ InProp P st k) (h : Arrived P st k)
+    (nh : ¬ HandlerClobArr P st k) : arr P st k = 1 := by
+  unfold arr
+  rw [if_neg fun h' => nh h'.2.2, if_pos ⟨hc, hp, h⟩]
 
 /-- **After a producer call that is no jump of its own and enters no callee, the `End Edge` is left**: a `Jcc` to the
 cut, taken, an op that falls into the cut's `Label`, a runtime call that returned before it. -/
 theorem arr_of_call {mabi : MachEv.Abi} {i : Nat} {tr : Trace} (hc : Cut P st (i + 1)) (hp : ¬ InProp P st (i + 1))
     (hpr : Produced P (st i)) (hs : MachEvStep P.arch mabi P.prog P.tbl P.runtime (st i) tr (st (i + 1)))
     (nc : ¬ CallAt P (st i).func (st i).m.pc) (nj : ∀ l, opOf P (st i) ≠ some (.Jmp l))
-    (nf : ∀ g, opOf P (st i) ≠ some (.TailJmpFunc g)) (nt : ∀ r, opOf P (st i) ≠ some (.TailJmpInd r)) :
+    (nf : ∀ g, opOf P (st i) ≠ some (.TailJmpFunc g)) (nt : ∀ r, opOf P (st i) ≠ some (.TailJmpInd r))
+    (nh : ¬ HandlerClobAt P (st i)) :
     arr P st (i + 1) = 1 :=
   arr_one hc hp (.inr (.inr (.inl ⟨i, rfl, hpr, nj, nf, nt, frames_le_step hs nc⟩)))
+    (by rintro ⟨i', h', hcl, -⟩; obtain rfl : i' = i := by omega; exact nh hcl)
 
-/-- The `Jcc` to a cut. -/
+/-- The `Jcc` to a cut (not a `handler_jcc`, which has `arr = 2`). -/
 theorem arr_jcc {mabi : MachEv.Abi} {i : Nat} {tr : Trace} {cond : beamc_core.mach.Cond} {l : Aeneas.Std.U32}
     (hc : Cut P st (i + 1)) (hp : ¬ InProp P st (i + 1)) (hpr : Produced P (st i))
     (hs : MachEvStep P.arch mabi P.prog P.tbl P.runtime (st i) tr (st (i + 1)))
-    (hop : opOf P (st i) = some (.Jcc cond l)) : arr P st (i + 1) = 1 := by
-  refine arr_of_call hc hp hpr hs ?_ (fun _ h => ?_) (fun _ h => ?_) (fun _ h => ?_)
+    (hop : opOf P (st i) = some (.Jcc cond l)) (nh : ¬ HandlerClobAt P (st i)) : arr P st (i + 1) = 1 := by
+  refine arr_of_call hc hp hpr hs ?_ (fun _ h => ?_) (fun _ h => ?_) (fun _ h => ?_) nh
   · rintro ⟨-, ⟨_, _, h⟩ | ⟨_, _, h⟩⟩ <;> cases hop.symm.trans h
   all_goals cases hop.symm.trans h
 
 /-- Back from a cold stub. -/
-theorem arr_stub {k : Nat} (hc : Cut P st k) (hp : ¬ InProp P st k) (h : StubBack P st k) : arr P st k = 1 :=
-  arr_one hc hp (.inl h)
+theorem arr_stub {k : Nat} (hc : Cut P st k) (hp : ¬ InProp P st k) (h : StubBack P st k)
+    (nh : ¬ HandlerClobArr P st k) : arr P st k = 1 :=
+  arr_one hc hp (.inl h) nh
 
 /-- Past a resolver's call that entered no callee. -/
-theorem arr_window {k : Nat} (hc : Cut P st k) (hp : ¬ InProp P st k) (h : PastWindow P st k) : arr P st k = 1 :=
-  arr_one hc hp (.inr (.inl h))
+theorem arr_window {k : Nat} (hc : Cut P st k) (hp : ¬ InProp P st k) (h : PastWindow P st k)
+    (nh : ¬ HandlerClobArr P st k) : arr P st k = 1 :=
+  arr_one hc hp (.inr (.inl h)) nh
 
 /-- **Where a callee returned.** -/
+theorem arr_ret_pos {i : Nat} (hc : Cut P st (i + 1)) (hp : ¬ InProp P st (i + 1)) (he : AtEnd P (st i))
+    (hf : (st (i + 1)).frames.length < (st i).frames.length) : 0 < arr P st (i + 1) :=
+  arr_pos hc hp (.inr (.inr (.inr (.inl ⟨i, rfl, he, hf⟩))))
+
 theorem arr_ret {i : Nat} (hc : Cut P st (i + 1)) (hp : ¬ InProp P st (i + 1)) (he : AtEnd P (st i))
-    (hf : (st (i + 1)).frames.length < (st i).frames.length) : arr P st (i + 1) = 1 :=
-  arr_one hc hp (.inr (.inr (.inr (.inl ⟨i, rfl, he, hf⟩))))
+    (hf : (st (i + 1)).frames.length < (st i).frames.length) (nh : ¬ HandlerClobArr P st (i + 1)) :
+    arr P st (i + 1) = 1 :=
+  arr_one hc hp (.inr (.inr (.inr (.inl ⟨i, rfl, he, hf⟩)))) nh
 
 /-- **Over an absorbed op nothing is left**: the arriving path's `End Edge` is the macro step. -/
 theorem arr_absorbed {i : Nat} (hs : ¬ StubBack P st (i + 1)) (hw : ¬ AfterWindow P st (i + 1))
     (hpr : ¬ Produced P (st i)) (he : ¬ AtEnd P (st i)) (nh : ¬ HandlerJump P (st i)) : arr P st (i + 1) = 0 := by
-  refine if_neg ?_
-  rintro ⟨-, -, h | h | ⟨i', h, h', -⟩ | ⟨i', h, h', -⟩ | ⟨i', h, h', -⟩⟩
-  · exact hs h
-  · exact hw h.1
-  · obtain rfl : i' = i := by omega
-    exact hpr h'
-  · obtain rfl : i' = i := by omega
-    exact he h'
-  · obtain rfl : i' = i := by omega
-    exact nh h'
+  unfold arr
+  rw [if_neg, if_neg]
+  · rintro ⟨-, -, h | h | ⟨i', h, h', -⟩ | ⟨i', h, h', -⟩ | ⟨i', h, h', -⟩⟩
+    · exact hs h
+    · exact hw h.1
+    · obtain rfl : i' = i := by omega; exact hpr h'
+    · obtain rfl : i' = i := by omega; exact he h'
+    · obtain rfl : i' = i := by omega; exact nh h'
+  · rintro ⟨-, -, i', h, -, h', -⟩
+    obtain rfl : i' = i := by omega; exact hpr h'
 
 /-- **A `LeadOp` is the next call**: its first step is empty. -/
 theorem lead_one {len : Option Nat} {k i : Nat} (hp : ¬ InProp P st k) (hki : k ≤ i)

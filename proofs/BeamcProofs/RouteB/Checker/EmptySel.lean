@@ -248,13 +248,16 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
     (hstep : tr[i]? = some (y.2.2.1.step.val, ch)) (hpc : TgtPc (P.X g) (P.W g) pin ci (R.T.st k) y)
     (pos : ∀ cl, (P.W g).C ci y.2.2.1.step.val = some cl → e = 0 → i = 0 ∨
       y.2.2.1.step.val = cl.pB.steps.val.length ∨
-      (EdgeStep (P.W g) cl y.2.2.1.step.val ∧ ∃ a, R.Cut (k, a)) ∨ TailRes (P.W g) cl) :
+      ((EdgeStep (P.W g) cl y.2.2.1.step.val ∨ HandlerClobStep (P.W g) cl y.2.2.1.step.val) ∧ ∃ a, R.Cut (k, a)) ∨
+      TailRes (P.W g) cl) :
     ∃ cl, (P.W g).C ci y.2.2.1.step.val = some cl ∧
       ((LeadCall cl ∧ y.2.2.1.step.val = cl.pB.steps.val.length ∧ ¬ R.Cut (k, e + 1)) ∨
         ((∀ (hs : ci.val < (P.X g).segs.val.length) a,
-          (P.X g).segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some a → a.kind = .End) ∧ R.Cut (k, e + 1) ∧
+          (P.X g).segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some a → a.kind = .End) ∧
+          (R.Cut (k, e + 1) ∨ HandlerClobArr P R.T.st k) ∧
           ((∃ l, cl.op = .Label l ∧ cl.pos.val = (R.T.st k).m.pc) ∨
-            ∃ d, EdgeAt (P.W g) cl (R.T.st k) d y))) := by
+            ∃ d, EdgeAt (P.W g) cl (R.T.st k) d y)) ∨
+        (HandlerClobArr P R.T.st k ∨ HandlerClobStep (P.W g) cl y.2.2.1.step.val)) := by
   subst hci
   obtain ⟨trav, hp, -⟩ := trav
   have F := fn g hg
@@ -302,33 +305,24 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
     by_cases hcut : Cut P R.T.st k
     · -- the path arrives at a cut point: only its `End` is left
       right
+      by_cases hh : HandlerClobArr P R.T.st k
+      · exact .inr (.inr (.inl hh))
       have h01 : arr P R.T.st k ≤ 1 := by
         unfold arr
+        rw [if_neg fun h' => hh h'.2.2]
         split <;> omega
       have hlt1 : e < arr P R.T.st k := by
         by_contra h
         exact hno (arr P R.T.st k) (show _ ≤ e by omega) (by rw [hC]; exact ⟨hcut, rfl⟩)
+      have hcut_or : R.Cut (k, e + 1) ∨ HandlerClobArr P R.T.st k :=
+        .inl (by rw [hC]; exact ⟨hcut, show e + 1 = arr P R.T.st k by omega⟩)
       suffices key : (∃ l, c.op = .Label l ∧ c.pos.val = (R.T.st k).m.pc) ∨
           ∃ d, EdgeAt (P.W g) c (R.T.st k) d y by
-        refine ⟨fun _ a ha => ?_, by rw [hC]; exact ⟨hcut, show e + 1 = arr P R.T.st k by omega⟩, key⟩
-        rcases key with ⟨l, h, -⟩ | ⟨_, h⟩
-        · exact label_end I ha h hc
-        · rcases h.1 with hE | hCl
-          · exact edge_end I ha hE hc
-          · exfalso
-            obtain ⟨hd, ⟨cond, l, hJ⟩, hj, b, -, hb, hkb, -⟩ := hCl
-            obtain ⟨-, b', hb', same⟩ := pushed_step I (fun _ _ hr => by rw [hd] at hr; cases hr) ha hc
-            rw [hb] at hb'
-            cases hb'
-            have hka : a.kind = .Float := kind_of_skel (by have h1 := same.1; rw [hkb] at h1; exact h1) fun _ _ _ e => by cases e
-            rcases pos c hc (by omega) with hi0 | hlen | ⟨hE', -⟩ | hT
-            · omega
-            · omega
-            · have := edge_end I ha hE' hc
-              rw [this] at hka
-              cases hka
-            · obtain ⟨-, ho, -⟩ := hT
-              rcases ho with ⟨_, _, -, hop⟩ | ⟨_, hop⟩ | ⟨_, hop⟩ <;> (rw [hop] at hJ; cases hJ)
+        rcases key with ⟨l, h, hpc'⟩ | ⟨d, ed⟩
+        · exact .inl ⟨fun _ a ha => label_end I ha h hc, hcut_or, .inl ⟨l, h, hpc'⟩⟩
+        · rcases ed.1 with hE | hCl
+          · exact .inl ⟨fun _ a ha => edge_end I ha hE hc, hcut_or, .inr ⟨d, ed⟩⟩
+          · exact .inr (.inr (.inr hCl))
       have hat := hcut.1
       unfold AtCut at hat
       rw [hfg] at hat
@@ -345,10 +339,12 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
         rw [hpc, hl'] at hat
         exact .inl ⟨l', (Option.some.inj hat).symm, hpc⟩
       · have hz0 := I.at_zero h0
-        rcases pos c hc (by omega) with h | h | h | h
+        have he0 : e = 0 := by omega
+        rcases pos c hc he0 with h | h | ⟨hE | hCl, -⟩ | h
         · omega
         · omega
-        · exact absurd h.1 ne
+        · exact absurd hE ne
+        · obtain ⟨-, -, hj, -⟩ := hCl; omega
         · have := tl h
           omega
       · exfalso
