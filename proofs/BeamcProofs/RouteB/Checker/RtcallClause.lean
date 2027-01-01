@@ -569,8 +569,8 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
                         (.CallFunc f n') cl.pos cl.sp cl.start cl.onPath cl.first cl.prev cl.sub =
                         ok (.Ok (.Step kind ws), cl.pA, cl.arA, cl.sp', cl.onPath', cl.first', cl.prev', cl.sub') := by
                       rw [← hf, ← hr]; exact cl.eq
-                    exact congrArg (·.val) (congrArg mach_verify.segprod.Prod.steps
-                      (BeamcProofs.CertCheck.SegprodTrace.one_op_len_CallFunc hcl_eq (.Step kind ws) rfl (by simp)))
+                    exact congrArg (·.val)
+                      (BeamcProofs.CertCheck.SegprodTrace.one_op_len_CallFunc hcl_eq (.Step kind ws) rfl (by simp))
                   | Done =>
                     exact absurd (BeamcProofs.RouteB.Checker.EventTgt.tailRes_of hr
                       (by rw [hf]; exact .inl ⟨f, n', hi1, rfl⟩)) hnt
@@ -617,7 +617,9 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
                       obtain ⟨r1, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
                       have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
           · have e := cl.eq; rw [hsym] at e
-            cases sym <;> try exact absurd rfl hy <;> try exact absurd rfl hg'
+            cases sym with
+            | Yield => exact absurd rfl hy
+            | GcAlloc => exact absurd rfl hg'
             case ApplyMfa =>
               rcases hr : cl.r with op' | err
               · cases op' with
@@ -685,7 +687,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
                     cl.pA.steps.val[y.2.2.1.step.val]? = some b →
                     BeamcProofs.CertCheck.SegprodTrace.Same b a0 → False := by
                   intro lo b hb same
-                  have hne := BeamcProofs.CertCheck.SegprodTrace.one_op_ie_CallRt hy hg' (by decide) (by decide) (by rw [hsym]; exact cl.eq)
+                  have hne := BeamcProofs.CertCheck.SegprodTrace.one_op_ie_CallRt hy hg' (by nofun) (by nofun) (hsym ▸ cl.eq)
                   have s := same.1; rw [hk0] at s
                   have q := (hne.new _ _ lo hb).2
                   rw [s] at q; cases q
@@ -723,6 +725,46 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
               obtain ⟨v, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
               have e' := Result.ok_injective e; simp only [Prod.mk.injEq] at e'
               rw [← e'.2.1]
+            case BifCmp =>
+              have hcl_eq : mach_verify.segprod.one_op cl.pB (P.W g).mf (P.W g).sigs (P.W g).atoms cl.arB
+                  (.CallRt .BifCmp n') cl.pos cl.sp cl.start cl.onPath cl.first cl.prev cl.sub =
+                  ok (cl.r, cl.pA, cl.arA, cl.sp', cl.onPath', cl.first', cl.prev', cl.sub') := hsym ▸ cl.eq
+              unfold mach_verify.segprod.one_op at hcl_eq
+              dsimp only at hcl_eq
+              obtain ⟨i, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+              obtain ⟨o1, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+              cases o1 with
+              | none =>
+                have e' := Result.ok_injective hcl_eq; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
+              | some i1 =>
+                by_cases h0 : i1 = 0#uscalar
+                · subst h0
+                  obtain ⟨i2, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                  obtain ⟨⟨a, ar1⟩, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                  obtain ⟨i3, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                  obtain ⟨⟨b, ar2⟩, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                  obtain ⟨⟨e0, ar3⟩, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                  obtain ⟨cret, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                  obtain ⟨s, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                  obtain ⟨⟨ws, ar4⟩, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                  obtain ⟨n0, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                  obtain ⟨⟨i4, ar5⟩, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                  obtain ⟨⟨w0, back⟩, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                  obtain ⟨args, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                  obtain ⟨args1, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                  obtain ⟨args2, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                  obtain ⟨⟨i5, ar6⟩, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                  obtain ⟨args3, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                  obtain ⟨v, -, hcl_eq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcl_eq
+                  have e' := Result.ok_injective hcl_eq; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
+                · by_cases h1 : i1 = 1#uscalar
+                  · subst h1
+                    have e' := Result.ok_injective (by simpa using hcl_eq); simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
+                  · have e' : ok (core.result.Result.Err mach_verify.segprod.ERR_BIFCMP_EXACT, cl.pB, cl.arB, cl.sp,
+                        cl.onPath, cl.first, cl.prev, cl.sub) = ok (cl.r, cl.pA, cl.arA, cl.sp', cl.onPath',
+                        cl.first', cl.prev', cl.sub') := by
+                      simpa [h0, h1] using hcl_eq
+                    have e'' := Result.ok_injective e'; simp only [Prod.mk.injEq] at e''; rw [← e''.2.1]
             all_goals
               unfold mach_verify.segprod.one_op at e
               dsimp only at e
