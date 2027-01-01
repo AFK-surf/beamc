@@ -205,12 +205,22 @@ theorem step_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
         obtain ⟨_, _, ks, _, _, hl, hk1, -, -⟩ := BeamcProofs.CertCheck.JccSteps.jcc_end cl0 hop
           (by omega : cl0.pB.steps.val.length ≤ y0.2.2.1.step.val + 1) hb' hkb'
         have hlen_tot : cl0.pA.steps.val.length = cl0.pB.steps.val.length + 3 := by
-          have := congrArg List.length hk1
-          simp only [BeamcProofs.CertCheck.JccSteps.kinds, List.length_map, List.length_append, List.length_cons, List.length_nil] at this
-          rcases hl with ⟨-, -, ⟨_, _, _, rfl | rfl⟩⟩ | ⟨sb', -, hsb'⟩ <;> simp_all <;> omega
-        have hin0 : y0.2.2.1.step.val < cl0.pA.steps.val.length := (List.getElem?_eq_some_iff.mp hb).1
-        obtain ⟨h1', -⟩ := I0.stay _ a0 cl0 ha0 hc0 hin0 (.inr hdone) (by intro _ _ _ h; rw [hkf] at h; cases h)
-        have h_in : a0.next.val < cl0.pA.steps.val.length := h1'
+          have hlen := congrArg List.length hk1
+          simp only [BeamcProofs.CertCheck.JccSteps.kinds, List.length_map, List.length_append, List.length_cons, List.length_nil] at hlen
+          rcases hl with ⟨-, -, ⟨cd0, t0, e0, rfl | rfl⟩⟩ | ⟨sb', -, hsb'⟩
+          · obtain ⟨m, hm1, hkm⟩ := EventTgt.kind_at (by omega : cl0.pB.steps.val.length ≤ y0.2.2.1.step.val) hb hk1
+            have : m = 1 := by omega
+            subst this; simp [hkb] at hkm
+          · simp only [List.length_cons, List.length_nil] at hlen; omega
+          · rcases hsb' with ⟨-, -, -, -, -, -, -, rfl⟩; simp only [List.length_cons, List.length_nil] at hlen; omega
+        have hin0 : BeamcProofs.CertCheck.SegprodLinkWalk.Inner cl0 y0.2.2.1.step.val :=
+          ⟨by omega, (List.getElem?_eq_some_iff.mp hb).1⟩
+        obtain ⟨h1', -⟩ := I0.stay _ a0 cl0 ha0 hc0 hin0 (.inr hdone) (by intro h; rw [hkf] at h; cases h)
+        have ha_next : (P.X g).segs.val[ci'.val].steps.val[a0.next.val]? = some (P.X g).segs.val[ci'.val].steps.val[a0.next.val] := by
+          have hlt_n' : a0.next.val < (P.X g).segs.val[ci'.val].steps.val.length := (I0.lt h1')
+          exact List.getElem?_eq_getElem hlt_n'
+        obtain ⟨-, b_next, hb_next, -⟩ := EmptyInner.pushed_step I0 (by intro _ _ hr; rw [hdone] at hr; cases hr) ha_next h1'
+        have h_in : a0.next.val < cl0.pA.steps.val.length := (List.getElem?_eq_some_iff.mp hb_next).1
         omega
       have hn' : n' = y0.2.2.1.step.val + 1 := by
         obtain ⟨lo, b0, hb0, same0⟩ := EmptyInner.pushed_step I0 (by intro _ _ hr; rw [hdone] at hr; cases hr) ha0 hc0
