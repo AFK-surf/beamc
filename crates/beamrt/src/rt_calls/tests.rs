@@ -370,6 +370,20 @@ fn handler_primitives_do_nothing_else() {
                 assert_eq!((&p.raw_trace, show(Eterm(p.ctx.exc_trace))), (&addresses, shown));
                 assert_eq!(raised(p), (class, "5".into()));
             }
+            // `PrimOp::Raise` (code 23) with its 8-byte LE exception class payload.
+            let mut tbl = [0u32; 2 + 4 + 2];
+            tbl[0] = 1; // count
+            tbl[2] = 23; // PRIM_RAISE
+            tbl[3] = 0; // payload_off
+            tbl[4] = 8; // payload_len
+            let cls_bytes = class.to_le_bytes();
+            tbl[6] = u32::from_le_bytes(cls_bytes[0..4].try_into().unwrap());
+            tbl[7] = u32::from_le_bytes(cls_bytes[4..8].try_into().unwrap());
+            crate::prim::set_prim_table(tbl.as_ptr() as usize);
+            p.set_x(0, Eterm::small(7));
+            assert_eq!(quiet(p, "Prim", prim, [0, 1, 0], &[], &[]), 0);
+            assert_eq!(raised(p), (class, "7".into()));
+            crate::prim::set_prim_table(TABLE.as_ptr() as usize);
         }
     });
 }

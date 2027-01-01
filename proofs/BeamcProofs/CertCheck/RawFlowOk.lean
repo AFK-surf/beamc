@@ -812,6 +812,28 @@ theorem raw_instr_ok_spec {f : Fn} {ins : Ins} {raw : Slice Bool} (h : certcheck
       refine none_raw_mem h u ?_
       rw [deref_val]
       simpa [symOperands, BeamcProofs.Opt.Extracted.CoreToFullSsa.instrOperands] using hu
+    | Raise cls =>
+      dsimp only at h
+      split at h
+      swap
+      · exact absurd (Result.ok_injective h) (by decide)
+      rename_i hlen
+      peel_bind h as r with hr
+      peel_bind h as b with hb
+      split at h
+      swap
+      · exact absurd (Result.ok_injective h) (by decide)
+      have l1 : a.val.length = 1 := by
+        have e := congrArg UScalar.val hlen
+        simpa using e
+      obtain ⟨r', e⟩ := List.length_eq_one_iff.mp l1
+      intro u hu
+      have hu' : u = r' := by
+        simp only [symOperands, BeamcProofs.Opt.Extracted.CoreToFullSsa.instrOperands, e, List.mem_singleton] at hu
+        exact hu
+      subst hu'
+      refine none_raw_spec h 0 u (by simp) ?_
+      rw [deref_val, e]; rfl
     | _ => exact key h
   | _ => exact key h
 
@@ -1128,6 +1150,34 @@ theorem raw_bsCreateBin_spec {f : Fn} {d a : alloc.vec.Vec V} {u : U32}
     simpa [deref_val, alloc.vec.Vec.len] using hlen
   · have := all_terms_spec hb1
     rwa [deref_val] at this
+/-- **What `Raise` may read**: one unmarked term. -/
+theorem raw_raise_spec {f : Fn} {d a : alloc.vec.Vec V} {cls : Std.U64}
+    {x : Option BeamcCore.Opt.ssa.BlockId} {raw : Slice Bool}
+    (h : certcheck_mach.raw_instr_ok f (.Prim d (.Raise cls) a x) raw = ok true) :
+    ∃ r, a.val = [r] ∧ ¬ Marked raw.val r ∧ BeamcProofs.SsaSym.TyIs f r .Term := by
+  unfold certcheck_mach.raw_instr_ok at h
+  dsimp only at h
+  split at h
+  swap
+  · exact absurd (Result.ok_injective h) (by decide)
+  rename_i hlen
+  peel_bind h as r with hr
+  peel_bind h as b with hb
+  split at h
+  swap
+  · exact absurd (Result.ok_injective h) (by decide)
+  rename_i hbt
+  rw [hbt] at hb
+  have l1 : a.val.length = 1 := by
+    have e := congrArg UScalar.val hlen
+    simpa using e
+  obtain ⟨hlt, er⟩ := vidx_ok _ _ _ hr
+  obtain ⟨r', e⟩ := List.length_eq_one_iff.mp l1
+  have e0 : r = r' := by simpa [e] using er
+  subst e0
+  refine ⟨r, e, none_raw_spec h 0 r (by simp) ?_, is_term_spec hb⟩
+  rw [deref_val, e]
+  rfl
 
 theorem termUses_eq {t : Trm} {values : alloc.vec.Vec V}
     (hj : ∀ b a, t ≠ .Jump b a) (hb : ∀ c b1 a1 b2 a2, t ≠ .Branch c b1 a1 b2 a2)
@@ -1377,7 +1427,7 @@ theorem rawFlow_of_ok {f : Fn} {raw : alloc.vec.Vec Bool} (hv : certcheck_mach.r
   obtain ⟨got, sound⟩ := raw_vals_spec hv
   obtain ⟨entry, -, blocks, edges, he, onEdges⟩ := raw_flow_ok_spec h
   rw [deref_val] at entry
-  refine RawChecked.flow (R := Marked raw.val) ⟨?_, sound, ?_, ?_, ?_, entry, ?_, ?_, ?_⟩ uniq
+  refine RawChecked.flow (R := Marked raw.val) ⟨?_, sound, ?_, ?_, ?_, entry, ?_, ?_, ?_, ?_⟩ uniq
   · intro blk hb ds ar x hi v hv
     exact got blk hb _ hi ds ar x v rfl hv (bound blk hb _ hi v (List.mem_of_getElem? hv))
   · intro blk hb tb us tblk hed ht q u p hu hp
@@ -1397,5 +1447,8 @@ theorem rawFlow_of_ok {f : Fn} {raw : alloc.vec.Vec Bool} (hv : certcheck_mach.r
     exact raw_updateRecord_spec ((raw_block_ok_spec (blocks blk hb)).2 _ hi)
   · intro blk hb d u segs a x hi
     exact raw_bsCreateBin_spec ((raw_block_ok_spec (blocks blk hb)).2 _ hi)
+  · intro blk hb d cls a x hi
+    have := raw_raise_spec ((raw_block_ok_spec (blocks blk hb)).2 _ hi)
+    rwa [deref_val] at this
 
 end BeamcProofs.CertCheck.RawFlowOk

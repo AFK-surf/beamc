@@ -1392,6 +1392,13 @@ fn raw_instr_ok(f: &crate::ssa::SsaFunction, ins: &crate::ssa::SsaInstr, raw: &[
                 false
             }
         }
+        crate::ssa::SsaInstr::Prim { op: crate::ssa::PrimOp::Raise { .. }, args, .. } => {
+            if args.len() == 1 && is_term(f, args[0]) {
+                none_raw(args, 0, raw)
+            } else {
+                false
+            }
+        }
         _ => {
             let mut us = Vec::new();
             crate::ssa::verify::instr_uses(ins, &mut us);

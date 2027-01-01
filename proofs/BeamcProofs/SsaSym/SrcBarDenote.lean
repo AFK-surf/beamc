@@ -36,6 +36,7 @@ private theorem extRecipe_ne_effect {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {
     simp only [extRecipe]
     exact baseRecipe_ne_effect hcd
 
+set_option maxHeartbeats 800000 in
 theorem recipe_effect_dests {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : List Nat}
     {ds : List ssa.ValId} (h : recipe f ins args = .effect ds) :
     verifierDestinations ins = ds ∧

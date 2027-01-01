@@ -1096,19 +1096,19 @@ private theorem prim_none_exit_none {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
             · exact hother h
             · obtain ⟨b3, -, h⟩ := (bind_eq_ok _ _ _).mp h
               split at h
-              · rcases hpop with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨⟨_, _, _, rfl⟩, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨⟨_, _, rfl⟩, _⟩ | ⟨rfl, _⟩ <;>
+              · rcases hpop with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨⟨_, _, _, rfl⟩, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨⟨_, rfl⟩, _⟩ | ⟨⟨_, _, rfl⟩, _⟩ | ⟨rfl, _⟩ <;>
                   (try dsimp only at h; exact hother h)
               · exact hother h
           · obtain ⟨b3, -, h⟩ := (bind_eq_ok _ _ _).mp h
             split at h
-            · rcases hpop with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨⟨_, _, _, rfl⟩, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨⟨_, _, rfl⟩, _⟩ | ⟨rfl, _⟩ <;>
+            · rcases hpop with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨⟨_, _, _, rfl⟩, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨⟨_, rfl⟩, _⟩ | ⟨⟨_, _, rfl⟩, _⟩ | ⟨rfl, _⟩ <;>
                 (try dsimp only at h; exact hother h)
             · exact hother h
     unfold ssa_sym.ssa.instr_sym_ext at hext
     dsimp only at hext
     split at hext
     · split at hext
-      · rcases hpop with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨⟨_, _, _, rfl⟩, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨⟨_, _, rfl⟩, _⟩ | ⟨rfl, _⟩ <;>
+      · rcases hpop with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨⟨_, _, _, rfl⟩, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨⟨_, rfl⟩, _⟩ | ⟨⟨_, _, rfl⟩, _⟩ | ⟨rfl, _⟩ <;>
           (try dsimp only at hext; exact absurd hext hbase)
       · exact absurd hext hbase
     · exact absurd hext hbase

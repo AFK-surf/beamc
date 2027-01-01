@@ -83,7 +83,8 @@ noncomputable def instX86 (st : Stages) (img : Image) (out : encode.CompiledProg
       funIndexAt := img.funIndexOf
       primOf := img.primOf
       primUpdateRecordOf := img.primUpdateRecordOf
-      primBsCreateBinOf := img.primBsCreateBinOf }
+      primBsCreateBinOf := img.primBsCreateBinOf
+      primRaiseClass := img.primRaiseClass }
   thunkOf := reservedThunk
   unpack := unpackMfa
   exportOf := fun m f a => (img.entries m f a).map (BitVec.ofNat 64)

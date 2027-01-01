@@ -37,14 +37,18 @@ returning call row (`callArgs`, the registers its mode writes; `applyArgs`) or a
 failure exit. A tail call is not an effect row. -/
 def effectArgs : Block → Option (List Operand × List Nat)
   | .control t =>
-    match callArgs t with
-    | some (args, .keep dst) => some (args, [dst])
-    | some (args, .keepMany dsts) => some (args, dsts)
-    | _ => applyArgs t
+    match t with
+    | .throwException _ arg _ => some ([arg], [])
+    | _ =>
+      match callArgs t with
+      | some (args, .keep dst) => some (args, [dst])
+      | some (args, .keepMany dsts) => some (args, dsts)
+      | _ => applyArgs t
   | .prim ⟨.send, args, writes, none⟩ => some (args, writes)
   | .prim ⟨.makeFun _, args, writes, none⟩ => some (args, writes)
   | .ext (.primitive (.test (.typeTest .functionArity) _) args writes none) => some (args, writes)
   | .ext (.primitive (.test .hasMapFields _) args writes none) => some (args, writes)
+  | .ext (.primitive (.raise _) args writes none) => some (args, writes)
   | .prim ⟨.getMapElements, args, writes, none⟩ => some (args, writes)
   | .prim ⟨.putMapAssoc, args, writes, none⟩ => some (args, writes)
   | .prim ⟨.putMapExact, args, writes, none⟩ => some (args, writes)

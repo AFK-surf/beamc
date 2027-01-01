@@ -763,7 +763,7 @@ theorem prim_nif_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nf
         have h2' := prim_key_head hpk'
         rw [← hbimm, hii, h2'] at h1'
         exact cast64_inj (Option.some.inj h1').symm
-      have hpop : pop = .NifStart := (BeamcProofs.SsaSym.Ext.prim_key_admitted hpk).2.2.2.2.2.2.2.2.2 ec
+      have hpop : pop = .NifStart := (BeamcProofs.SsaSym.Ext.prim_key_admitted hpk).2.2.2.2.2.2.2.2.2.2 ec
       subst hpop
       have hfl_n : fl = none := hfl.elim id (fun ⟨h, _⟩ => by cases h)
       subst hfl_n
@@ -857,12 +857,13 @@ theorem prim_nif_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nf
       have h2' := prim_key_head hpk'
       rw [← hbimm, hii, h2'] at h1'
       exact cast64_inj (Option.some.inj h1').symm
-    have hpop : pop = .NifStart := (BeamcProofs.SsaSym.Ext.prim_key_admitted hpk).2.2.2.2.2.2.2.2.2 ec
+    have hpop : pop = .NifStart := (BeamcProofs.SsaSym.Ext.prim_key_admitted hpk).2.2.2.2.2.2.2.2.2.2 ec
     subst hpop
     have hfl_n : fl = none := hfl.elim id (fun ⟨h, _⟩ => by cases h)
     subst hfl_n
     have hdlen : ds.val.length = 1 := by
-      rcases hcase with ⟨h, -⟩ | ⟨h, -⟩ | ⟨⟨_, _, _, h⟩, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨⟨_, _, h⟩, -⟩ | ⟨-, l⟩
+      rcases hcase with ⟨h, -⟩ | ⟨h, -⟩ | ⟨⟨_, _, _, h⟩, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨⟨_, h⟩, -⟩ | ⟨⟨_, _, h⟩, -⟩ | ⟨-, l⟩
+      · cases h
       · cases h
       · cases h
       · cases h
@@ -1312,7 +1313,7 @@ theorem out_nifStart (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, h, -⟩ := h
     rw [sem] at h
     unfold MachEv.RowSem.holds at h
-    obtain ⟨htr, -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨-, -, mv', fv', av', hm', hf', ha', hun', hr'⟩ | ⟨h, -⟩⟩ := h
+    obtain ⟨htr, -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨-, -, mv', fv', av', hm', hf', ha', hun', hr'⟩ | ⟨h, -⟩ | ⟨h, -⟩⟩ := h
     · exact absurd (hprim.symm.trans h) (by simp [MachEv.primNifStart, MachEv.primGetException])
     · exact absurd (hprim.symm.trans h) (by simp [MachEv.primNifStart, MachEv.primReRaise])
     · exact absurd (hprim.symm.trans h) (by simp [MachEv.primNifStart, MachEv.primIsFunctionArity])
@@ -1333,6 +1334,7 @@ theorem out_nifStart (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
         · exact .inl fun h => absurd h h0
       · rfl
     · exact absurd (hprim.symm.trans h) (by simp [MachEv.primNifStart, MachEv.primBsCreateBin])
+    · exact absurd (hprim.symm.trans h) (by simp [MachEv.primNifStart, MachEv.primRaise])
   have hmv_eq : mv' = mv := FullRepr.functional hmv' hmv
   have hfv_eq : fv' = fv := FullRepr.functional hfv' hfv
   have hav_eq : av' = av := FullRepr.functional hav' hav
@@ -1404,9 +1406,10 @@ theorem out_nifStart (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
         dsimp only at hsent
         have hqrow : prow.result = .Query := by
           rcases (BeamcProofs.SsaSym.Ext.prim_row_ok hprow prow rfl).2.2 with
-            ⟨_, h, _⟩ | ⟨_, h, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨_, h, _⟩
+            ⟨_, h, _⟩ | ⟨_, h, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨_, h, _⟩
           · exact h
           · exact h
+          · exact absurd he (by decide)
           · exact absurd he (by decide)
           · exact absurd he (by decide)
           · exact absurd he (by decide)
