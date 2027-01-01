@@ -416,7 +416,9 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
         rw [hc] at h1
         cases h1
         exact epk.1 (.inl h0))
-      (fun c1 h1 he0 hnc => (epk.2.2.1 he0 hnc))
+      (fun c1 h1 he0 hnc => by
+        rw [hc] at h1; cases h1
+        exact epk.2.2.1 he0 hnc)
     rw [hc] at hc1
     cases hc1
     rcases h with ⟨lc, hf1, -⟩ | ⟨-, h, at'⟩ | hh | ⟨hCl, -⟩
@@ -430,7 +432,7 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
       rcases at' with ⟨l, h1, h2⟩ | ⟨d, -, -, cond, l, l', h1, h2, h3⟩
       · exact ⟨l, _, .inl ⟨h1, h2.symm⟩, rfl⟩
       · exact ⟨l', _, .inr (.inr ⟨cond, l, h1, h2, h3⟩), rfl⟩
-    · rcases hh.2 with ⟨l, hlab⟩ | ⟨-, ne, ncl, nt⟩
+    · rcases hh with ⟨hh_arr, hlt_a, ⟨l, hlab⟩ | ⟨-, ne, ncl, nt⟩⟩ | ⟨hCl0, -⟩
       · exfalso
         by_cases hc2 : R.Cut (k, 2)
         · by_cases he0 : e = 0
@@ -444,27 +446,37 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
           · have he1 : e = 1 := by
               rw [hC] at hc2
               have h2 : 2 = arr P R.T.st k := hc2.2
-              unfold E at he
               have : e < 2 := by
-                have := he; rw [hE] at this; unfold E at this; omega
+                have := hlt_a; omega
               omega
             have hnc1 : ¬ R.Cut (k, e) := fun hc1 => by
               rw [hC] at hc1 hc2; omega
             obtain ⟨⟨cond, l', hop⟩, -⟩ := epk.2.2.2 he1 hnc1 hc2
             rw [hlab] at hop; cases hop
         · rw [hC] at hc2
-          exact hc2 ⟨by
-            by_contra hnc_k
-            have := he; rw [hE] at this; unfold E at this
-            unfold arr at this
-            rw [ite_eq_right fun h => hnc_k h.1, ite_eq_right fun h => hnc_k h.1] at this
-            exact absurd (by omega) hnc_k, by
-            unfold arr; rw [ite_eq_left ⟨by assumption, by assumption, hh.1⟩]⟩
+          have h_arr : arr P R.T.st k = 2 := by
+            unfold arr at hlt_a ⊢
+            split at hlt_a
+            · rename_i h; rw [ite_eq_left h]
+            · split at hlt_a <;> omega
+          have hcut_k : Cut P R.T.st k := by
+            unfold arr at h_arr
+            split at h_arr
+            · rename_i h; exact h.1
+            · split at h_arr <;> omega
+          exact hc2 ⟨hcut_k, h_arr.symm⟩
       · exfalso
         rcases ops with ⟨l, h⟩ | ⟨l, h⟩ | ⟨cond, l, h⟩
         · exact nt (by omega)
         · exact (ne (by omega)).elim
         · exact ne (hedge cond l h)
+      · obtain ⟨hd, -, -, b, -, hb, hkb, -⟩ := hCl0
+        obtain ⟨-, b', hb', same⟩ := BeamcProofs.RouteB.Checker.EmptyInner.pushed_step I (fun _ _ hr => by rw [hd] at hr; cases hr) ha hc
+        rw [hb] at hb'
+        cases hb'
+        have hkf : a.kind = .Float := kind_of_skel (by have h1 := same.1; rw [hkb] at h1; exact h1) fun _ _ _ e => by cases e
+        rw [hk] at hkf
+        cases hkf
     · obtain ⟨hd, -, -, b, -, hb, hkb, -⟩ := hCl
       obtain ⟨-, b', hb', same⟩ := BeamcProofs.RouteB.Checker.EmptyInner.pushed_step I (fun _ _ hr => by rw [hd] at hr; cases hr) ha hc
       rw [hb] at hb'
@@ -495,17 +507,18 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
       · omega
       · exact h4 (hedge cond l h)
     by_cases h5 : R.E k = 0
-    · rcases epk.1 (.inl h5) with h4 | h4 | ⟨-, a, h4⟩ | h4
+    · rcases epk.1 (.inl h5) with h4 | h4 | ⟨-, h4⟩ | ⟨-, h4⟩ | h4
       · subst h4
         obtain ⟨_, h6⟩ := trace_zero hp.2.2.1
         rw [hn] at h6
         have : y.2.2.1.step.val = 0 := congrArg Prod.fst (Option.some.inj h6)
         omega
       · omega
-      · exact hcut (cutk a h4)
+      · exact hcut (cutk _ h4)
+      · exact hcut (cutk _ h4)
       · obtain ⟨-, h6, -⟩ := h4
         exact (h6.ne_jcc _ _ h).elim
-    · exact (epk.2 h5 fun h4 => hcut (cutk _ h4)).2 (fun a h4 => hcut (cutk a h4)) (hedge cond l h)
+    · exact hcut (cutk _ ((epk.2.2.1 h5 fun h4 => hcut (cutk _ h4)).2.1 (hedge cond l h)))
   have ab : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((R.T.st k).m.pc, d) cl.entry := by
     rcases pos with ⟨h, -⟩ | ⟨h, -⟩ | h
     · exact h
