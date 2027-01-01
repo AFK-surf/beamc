@@ -71,8 +71,8 @@ theorem macroFactsCut_followed {thunkOf : Nat → Option MachEv.ThunkKind}
     have run := running_of_step hin'
     exact RunPos.called_of_pos hP hi
       (pos_followed_cut F hF fn len lastNoCall unw hi run (owes i' hi run) i' (Nat.le_refl i')) out hc
-  endsIn := fun {_ _ _ _ _ _ _} _ hlt hnoB hin _ he _ => by
-    have hB : ¬ MacroBounds.B P τ.st _ := by rwa [← hF.bounds]
+  endsIn := fun {_ j _ _ _ _ _} _ hlt hnoB hin _ he _ => by
+    have hB : ¬ MacroBounds.B P τ.st j := by rwa [← hF.bounds]
     exact absurd he (MacroEnds.endsIn_of (Nat.zero_lt_of_lt hlt) hin hB)
   windowEnds := fun hin hw => MacroWindow.windowEnds_of hP hin hw
 
