@@ -1,3 +1,4 @@
+import BeamcProofs.CertCheck.SegprodAbsorbStep
 import BeamcProofs.RouteB.Checker.MacroFacts
 import BeamcProofs.RouteB.Checker.MacroEmit
 import BeamcProofs.RouteB.E2.ApplyMfaRun
@@ -371,6 +372,7 @@ theorem tramp_ops {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysM
           cases System.Platform.numBits_eq <;> omega
         have hltp : l_rerr.val < 2 ^ System.Platform.numBits :=
           lt_of_lt_of_le hlt32 (Nat.pow_le_pow_right (by omega) hbits)
+        change l_rerr.val % 2 ^ System.Platform.numBits = il2.val at h
         rw [Nat.mod_eq_of_lt hltp] at h
         exact h.symm
       rw [← eil]
