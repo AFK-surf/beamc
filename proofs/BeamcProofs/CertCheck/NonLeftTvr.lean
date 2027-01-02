@@ -2306,11 +2306,11 @@ theorem bind_params_notStartRd {f : BeamcCore.Opt.ssa.SsaFunction}
     split at step
     · obtain ⟨prm, hprm, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       obtain ⟨u, hu, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-      have huv : u.val = prm.val := by
-        simpa [lift] using congrArg UScalar.val (Result.ok_injective hu).symm
-      obtain ⟨aq, haq, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-      obtain ⟨lt_a, hget_a⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ haq
-      have haq_mem : aq ∈ a.val := by
+      obtain ⟨idx, hidx, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      have hidx_v : idx.val = u.val := by
+        simpa [lift] using congrArg UScalar.val (Result.ok_injective hidx).symm
+      obtain ⟨lt_a, hget_a⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hprm
+      have haq_mem : prm ∈ a.val := by
         rw [← hget_a]; exact List.getElem_mem lt_a
       obtain ⟨⟨_, back⟩, hm, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
@@ -2320,9 +2320,9 @@ theorem bind_params_notStartRd {f : BeamcCore.Opt.ssa.SsaFunction}
       unfold alloc.vec.Vec.index_mut_usize at hm
       obtain ⟨lt_e, -, hm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hm
       obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hm)
-      by_cases heq : u.val = v
+      by_cases heq : idx.val = v
       · subst heq
-        refine .inr ⟨aq.val, ?_, hne_a aq haq_mem⟩
+        refine .inr ⟨prm.val, ?_, hne_a prm haq_mem⟩
         unfold BeamcProofs.SsaSym.Ext.envOf
         rw [alloc.vec.Vec.set_val_eq, List.map_set, List.getElem?_set_self (by simpa [List.length_map] using lt_e)]
       · rcases hns with hrf | ⟨w, hw, hne⟩
@@ -2392,7 +2392,7 @@ theorem path_valid_src_projs_start_ok
   change (ite _ _ _) = _ at hpeel
   rw [ite_eq_iff] at hpeel
   rcases hpeel with ⟨_, hbad⟩ | ⟨hcode, hpeel⟩
-  · have := Result.ok_injective hbad; simp at this
+  · ok_inj hbad; exact absurd hbad.1 BeamcProofs.CertCheck.PathRank.valid_ne_sync.symm
   have hcode' := BeamcProofs.CertCheck.PathRank.bne_false hcode
   subst hcode'
   obtain ⟨⟨_, _⟩, -, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
@@ -2412,7 +2412,7 @@ theorem path_valid_src_projs_start_ok
   obtain ⟨⟨_, _⟩, -, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
   obtain ⟨⟨o, _⟩, -, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
   rcases o with _ | br
-  · have := Result.ok_injective hpeel; simp at this
+  · ok_inj hpeel; exact absurd hpeel.1 BeamcProofs.CertCheck.PathRank.valid_ne_sync.symm
   obtain ⟨_, -, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
   obtain ⟨_, -, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
   obtain ⟨_, -, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
@@ -2423,13 +2423,13 @@ theorem path_valid_src_projs_start_ok
   change (ite _ _ _) = _ at hpeel
   rw [ite_eq_iff] at hpeel
   rcases hpeel with ⟨_, hbad⟩ | ⟨hcode1, hpeel⟩
-  · have := Result.ok_injective hbad; simp at this
+  · ok_inj hbad; exact absurd hbad.1 BeamcProofs.CertCheck.PathRank.valid_ne_sync.symm
   have hcode1' := BeamcProofs.CertCheck.PathRank.bne_false hcode1
   subst hcode1'
   obtain ⟨_, -, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
   rw [ite_eq_iff] at hpeel
   rcases hpeel with ⟨_, hbad⟩ | ⟨_, hpeel⟩
-  · have := Result.ok_injective hbad; simp at this
+  · ok_inj hbad; exact absurd hbad.1 BeamcProofs.CertCheck.PathRank.valid_ne_sync.symm
   obtain ⟨_, -, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
   obtain ⟨⟨_, _, _⟩, -, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
   obtain ⟨⟨_, _⟩, -, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
@@ -2439,47 +2439,50 @@ theorem path_valid_src_projs_start_ok
   obtain ⟨⟨fo, ar8, ps1, w3⟩, hsrc, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
   refine ⟨hpcl, hpxl, hkl, v15, start_rd, _, _, w2, fo, ar8, ps1, w3, ⟨v14, hv14, hv15⟩, hsr_eq, hsrc, ?_⟩
   rcases fo with ⟨t, a⟩ | ⟨t⟩ | ⟨c, r⟩ | ⟨x⟩
-  · rw [ite_eq_iff] at hpeel
-    rcases hpeel with ⟨_, hb⟩ | ⟨_, hpeel⟩
-    · have := Result.ok_injective hb; simp at this
+  · dsimp only at hpeel
     rw [ite_eq_iff] at hpeel
     rcases hpeel with ⟨_, hb⟩ | ⟨_, hpeel⟩
-    · have := Result.ok_injective hb; simp at this
+    · ok_inj hb; exact absurd hb.1 BeamcProofs.CertCheck.PathRank.valid_ne_sync.symm
     rw [ite_eq_iff] at hpeel
     rcases hpeel with ⟨_, hb⟩ | ⟨_, hpeel⟩
-    · have := Result.ok_injective hb; simp at this
+    · ok_inj hb; exact absurd hb.1 BeamcProofs.CertCheck.PathRank.valid_ne_sync.symm
+    rw [ite_eq_iff] at hpeel
+    rcases hpeel with ⟨_, hb⟩ | ⟨_, hpeel⟩
+    · ok_inj hb; exact absurd hb.1 BeamcProofs.CertCheck.PathRank.valid_ne_sync.symm
     obtain ⟨b_sr, hb_sr, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
     cases b_sr
     · simp only [Bool.false_eq_true, ↓reduceIte] at hpeel
-      have := Result.ok_injective hpeel; simp at this
+      ok_inj hpeel; exact absurd hpeel.1 BeamcProofs.CertCheck.PathRank.valid_ne_sync.symm
     exact .inr hb_sr
-  · rw [ite_eq_iff] at hpeel
-    rcases hpeel with ⟨_, hb⟩ | ⟨_, hpeel⟩
-    · have := Result.ok_injective hb; simp at this
+  · dsimp only at hpeel
     rw [ite_eq_iff] at hpeel
     rcases hpeel with ⟨_, hb⟩ | ⟨_, hpeel⟩
-    · have := Result.ok_injective hb; simp at this
+    · ok_inj hb; exact absurd hb.1 BeamcProofs.CertCheck.PathRank.valid_ne_sync.symm
     rw [ite_eq_iff] at hpeel
     rcases hpeel with ⟨_, hb⟩ | ⟨_, hpeel⟩
-    · have := Result.ok_injective hb; simp at this
+    · ok_inj hb; exact absurd hb.1 BeamcProofs.CertCheck.PathRank.valid_ne_sync.symm
+    rw [ite_eq_iff] at hpeel
+    rcases hpeel with ⟨_, hb⟩ | ⟨_, hpeel⟩
+    · ok_inj hb; exact absurd hb.1 BeamcProofs.CertCheck.PathRank.valid_ne_sync.symm
     obtain ⟨b_sr, hb_sr, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
     cases b_sr
     · simp only [Bool.false_eq_true, ↓reduceIte] at hpeel
-      have := Result.ok_injective hpeel; simp at this
+      ok_inj hpeel; exact absurd hpeel.1 BeamcProofs.CertCheck.PathRank.valid_ne_sync.symm
     exact .inr hb_sr
-  · rw [ite_eq_iff] at hpeel
-    rcases hpeel with ⟨_, hb⟩ | ⟨_, hpeel⟩
-    · have := Result.ok_injective hb; simp at this
+  · dsimp only at hpeel
     rw [ite_eq_iff] at hpeel
     rcases hpeel with ⟨_, hb⟩ | ⟨_, hpeel⟩
-    · have := Result.ok_injective hb; simp at this
+    · ok_inj hb; exact absurd hb.1 BeamcProofs.CertCheck.PathRank.valid_ne_sync.symm
     rw [ite_eq_iff] at hpeel
     rcases hpeel with ⟨_, hb⟩ | ⟨_, hpeel⟩
-    · have := Result.ok_injective hb; simp at this
+    · ok_inj hb; exact absurd hb.1 BeamcProofs.CertCheck.PathRank.valid_ne_sync.symm
+    rw [ite_eq_iff] at hpeel
+    rcases hpeel with ⟨_, hb⟩ | ⟨_, hpeel⟩
+    · ok_inj hb; exact absurd hb.1 BeamcProofs.CertCheck.PathRank.valid_ne_sync.symm
     obtain ⟨b_sr, hb_sr, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
     cases b_sr
     · simp only [Bool.false_eq_true, ↓reduceIte] at hpeel
-      have := Result.ok_injective hpeel; simp at this
+      ok_inj hpeel; exact absurd hpeel.1 BeamcProofs.CertCheck.PathRank.valid_ne_sync.symm
     exact .inr hb_sr
   · have := Result.ok_injective hpeel
     exact .inl (congrArg certcheck_mach.path_check.SrcOut.Bad (congrArg Prod.fst this))

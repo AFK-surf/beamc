@@ -1122,7 +1122,16 @@ theorem invBody_event_gc (gcG : GcGrows) {X : CutCtx World} {entryCsr entryCsr' 
       hsrc lk lf hco fa hal termL (fun r v hf ha hl => by
         obtain ⟨w, hw, hl'⟩ := left0 r v hf ha hl
         exact ⟨w, more _ _ hw, hl'⟩),
-      fun hnl hpc' hnd w v x hw hval hvx hnr => by
+      fun hnl hpc' hnd w v x hw hval hvx hnr hq => by
+        have hsp_eq : ps'.src_projs = psT.src_projs := by
+          have h := hte
+          unfold certcheck_mach.path_check.tgt_event at h
+          try simp only at h
+          peel_bind h as ep; peel_bind h as L; peel_bind h as v1; peel_bind h as l
+          peel_bind h as b; peel_bind h as v; peel_bind h as prev; peel_bind h as now; peel_bind h as v3
+          have e := Result.ok_injective h
+          simp only [Prod.mk.injEq, true_and] at e
+          obtain ⟨-, -, rfl, -⟩ := e; rfl
         have ⟨har_eq, hst_eq, _⟩ : ar2 = ar ∧ st2 = st ∧ ∀ p ∈ ps'.lits.v.val, p ∈ psT.lits.v.val := by
           obtain ⟨ep, -, -, h1, -⟩ := BeamcProofs.CertCheck.AliveStep.gc_alive hte
           obtain ⟨-, -, ha, hs, -⟩ := BeamcProofs.CertCheck.AliveCollect.gc_table hte h1
@@ -1144,7 +1153,7 @@ theorem invBody_event_gc (gcG : GcGrows) {X : CutCtx World} {entryCsr entryCsr' 
           | some n0 =>
             have := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hg
             rw [hval] at this; cases this; rfl
-        exact tvr hnl hpc' hnd w v x hw0 hval0 hvx hnr⟩, tpc⟩
+        exact tvr hnl hpc' hnd w v x hw0 hval0 hvx hnr (hsp_eq ▸ hq)⟩, tpc⟩
 
 /-- A `Gc` event leaves the arena and the state as the step left them, and only drops literals. -/
 theorem gc_event_same {s : opt_verify.seg.Segment} {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
