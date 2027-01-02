@@ -112,11 +112,12 @@ theorem not_localCheck_of_own (r : Rest (P.W g).p0 p) (h : mach_verify.segprod.o
 
 /-- **A check the producer folds is not the code's own.** -/
 theorem not_localCheck_of_checkAt {l : U32} (K : CheckAt (P.W g).p0 (P.W g).mf q l) : ¬ LocalCheck P g q.val := by
-  rintro (⟨q', l', -, -, h2, h3⟩ | ⟨-, -, -, -, -, -, hlbl, -⟩)
+  intro hlc
+  rcases hlc with ⟨_, _, _, _, h2, h3⟩ | ⟨_, _, _, _, _, _, hlbl, _⟩
   · rw [K.jcc] at h2
     cases h2
     exact h3 K.prop
-  · obtain ⟨_, _, hcmp, -⟩ := K.cmp
+  · obtain ⟨_, _, hcmp, _⟩ := K.cmp
     rw [hcmp] at hlbl
     cases hlbl
 
