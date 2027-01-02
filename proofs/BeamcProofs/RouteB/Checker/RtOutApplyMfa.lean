@@ -620,95 +620,94 @@ theorem not_tramp_of_not_callFunc {p : mach_verify.segprod.Prod} {mf : BeamcCore
     {pos : Usize} {op : beamc_core.mach.MachOp} (ho : mf.ops.val[pos.val]? = some op)
     (hnc : ∀ f n, op ≠ .CallFunc f n) :
     mach_verify.segprod.resolver_tramp_at p mf pos ≠ ok true := by
-  intro htr
-  unfold mach_verify.segprod.resolver_tramp_at at htr
-  obtain ⟨i6, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-  dsimp only at htr
+  intro h
+  unfold mach_verify.segprod.resolver_tramp_at at h
+  obtain ⟨i6, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  dsimp only at h
   by_cases hge6 : i6 ≥ mf.ops.len
-  · rw [ite_eq_left hge6] at htr; cases Result.ok_injective htr
-  rw [ite_eq_right hge6] at htr
-  obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-  obtain ⟨mo0, hmo0, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-  obtain ⟨packed, hpk, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  · rw [ite_eq_left hge6] at h; cases Result.ok_injective h
+  rw [ite_eq_right hge6] at h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨mo0, hmo0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨packed, hpk, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨mo2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases mo2 <;> try (dsimp only at h; cases Result.ok_injective h)
+  rename_i c _; cases c <;> try (dsimp only at h; cases Result.ok_injective h)
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨mo4, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases mo4 <;> try (dsimp only at h; cases Result.ok_injective h)
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  by_cases hp : packed = true
+  swap; · rw [ite_eq_right hp] at h; cases Result.ok_injective h
   obtain ⟨lt, eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hmo0
   have h0 : mf.ops.val[pos.val]? = some mo0 := by rw [List.getElem?_eq_getElem lt, eq]
   have emo : mo0 = op := Option.some.inj (h0.symm.trans ho)
   subst mo0
-  cases op <;> try (
-    dsimp only at hpk
-    have hpf : packed = false := (Result.ok_injective hpk).symm
-    subst hpf
-    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-    obtain ⟨mo2, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-    cases mo2 <;> try (dsimp only at htr; cases Result.ok_injective htr)
-    rename_i c _; cases c <;> try (dsimp only at htr; cases Result.ok_injective htr)
-    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-    obtain ⟨mo4, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-    cases mo4 <;> try (dsimp only at htr; cases Result.ok_injective htr)
-    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-    have ite_ne : ∀ (b1 b2 : Bool),
-        (if b1 = true then if b2 = true then (ok false : Result Bool) else ok false else ok false) ≠ ok true := by
-      intro b1 b2; cases b1 <;> cases b2 <;> intro h <;> cases Result.ok_injective h
-    exact ite_ne _ _ htr)
+  subst hp
+  cases op <;> try (dsimp only at hpk; cases Result.ok_injective hpk)
   exact hnc _ _ rfl
 
 /-- A packed resolver whose `pos + 3` is a `FrameExit` is not a cold trampoline. -/
 theorem not_tramp_of_frameExit {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {pos : Usize} {n : U32} (ho3 : mf.ops.val[pos.val + 3]? = some (.FrameExit n)) :
     mach_verify.segprod.resolver_tramp_at p mf pos ≠ ok true := by
-  intro htr
-  unfold mach_verify.segprod.resolver_tramp_at at htr
-  obtain ⟨i6, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-  dsimp only at htr
+  intro h
+  unfold mach_verify.segprod.resolver_tramp_at at h
+  obtain ⟨i6, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  dsimp only at h
   by_cases hge6 : i6 ≥ mf.ops.len
-  · rw [ite_eq_left hge6] at htr; cases Result.ok_injective htr
-  rw [ite_eq_right hge6] at htr
-  obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-  obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-  obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-  obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-  obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-  obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-  obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-  obtain ⟨mo2, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-  cases mo2 <;> try (dsimp only at htr; cases Result.ok_injective htr)
-  rename_i c _
-  cases c <;> try (dsimp only at htr; cases Result.ok_injective htr)
-  obtain ⟨i3, hi3, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-  obtain ⟨mo3, hmo3, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-  obtain ⟨call_ok, hcok, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  · rw [ite_eq_left hge6] at h; cases Result.ok_injective h
+  rw [ite_eq_right hge6] at h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨packed, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨cmp_ok, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨mo2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases mo2 <;> try (dsimp only at h; cases Result.ok_injective h)
+  rename_i c _; cases c <;> try (dsimp only at h; cases Result.ok_injective h)
+  obtain ⟨i3, hi3, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨mo3, hmo3, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨call_ok, hcok, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨mo4, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases mo4 <;> try (dsimp only at h; cases Result.ok_injective h)
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  by_cases hp : packed = true
+  swap; · rw [ite_eq_right hp] at h; cases Result.ok_injective h
+  rw [ite_eq_left hp] at h
+  by_cases hc : cmp_ok = true
+  swap; · rw [ite_eq_right hc] at h; cases Result.ok_injective h
+  rw [ite_eq_left hc] at h
+  by_cases hcl : call_ok = true
+  swap; · rw [ite_eq_right hcl] at h; cases Result.ok_injective h
   obtain ⟨lt, eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hmo3
   have hi3v : i3.val = pos.val + 3 := by
     have e := UScalar.add_equiv pos 3#usize; rw [hi3] at e; exact e.2.1
   have h3 : mf.ops.val[pos.val + 3]? = some mo3 := by
     rw [← hi3v, List.getElem?_eq_getElem lt, eq]
   have emo : mo3 = .FrameExit n := Option.some.inj (h3.symm.trans ho3)
-  subst emo
+  subst mo3
+  subst hcl
   dsimp only at hcok
-  have hcf : call_ok = false := (Result.ok_injective hcok).symm
-  subst hcf
-  obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-  obtain ⟨mo4, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-  cases mo4 <;> try (dsimp only at htr; cases Result.ok_injective htr)
-  obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-  obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-  obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-  obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-  obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-  have ite_ne : ∀ (b1 b2 : Bool),
-      (if b1 = true then if b2 = true then (ok false : Result Bool) else ok false else ok false) ≠ ok true := by
-    intro b1 b2; cases b1 <;> cases b2 <;> intro h <;> cases Result.ok_injective h
-  exact ite_ne _ _ htr
+  cases Result.ok_injective hcok
 
 /-- **A dynamic apply that raised** (`RtcallClause.ResolverSite`): the resolver at `s` answered `0`, and the source's
 step, whatever it does with an answer (`mode`), ends its run with the same exception. -/
