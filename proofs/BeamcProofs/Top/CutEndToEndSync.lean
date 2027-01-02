@@ -7625,7 +7625,7 @@ theorem fullSsa_execTerm_stuck_drain
   | condBr condition yes no =>
     simp only [FullSsa.execTerm] at hstuck ⊢
     cases hc : condition.read s.frame.regs with
-    | none => simp [hc]
+    | none => rw [hprocEq, hc]
     | some v =>
       rw [hprocEq, hc]; rw [hc] at hstuck
       cases v with
@@ -7633,7 +7633,7 @@ theorem fullSsa_execTerm_stuck_drain
         simp only [FullSsa.execEdge] at hstuck ⊢
         cases hargs : (if b then yes else no).arguments.mapM
             (fun (slot, op) => (op.read s.frame.regs).map (slot, ·)) with
-        | none => simp [hargs]
+        | none => rfl
         | some ws =>
           simp only [hargs, FullMachine.jump, FullMachine.State.charge,
             FullMachine.State.atPc, drainState] at hstuck ⊢
@@ -7661,7 +7661,7 @@ theorem fullSsa_execTerm_stuck_drain
   | raiseTryClause operand =>
     simp only [FullSsa.execTerm] at hstuck ⊢
     cases ho : operand.read s.frame.regs with
-    | none => simp [ho]
+    | none => rw [hprocEq, ho]
     | some val =>
       rw [hprocEq, ho]; rw [ho] at hstuck
       dsimp only [FullMachine.tryCaseEnd, FullMachine.State.raise] at hstuck ⊢
@@ -7685,17 +7685,17 @@ theorem fullSsa_execTerm_stuck_drain
   | throwException cls reason stacktrace =>
     simp only [FullSsa.execTerm] at hstuck ⊢
     cases h1 : reason.read s.frame.regs with
-    | none => simp [h1]
+    | none => rw [hprocEq, h1]
     | some r =>
       cases h2 : stacktrace.read s.frame.regs with
-      | none => simp [h1, h2]
+      | none => rw [hprocEq, h1, h2]
       | some tr =>
         simp only [hprocEq, h1, h2, FullMachine.State.raise] at hstuck ⊢
         exact unwind_stuck_drain hstuck
   | callDirect target args mode =>
     simp only [FullSsa.execTerm] at hstuck ⊢
     cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
-    | none => simp [hargs]
+    | none => rw [hprocEq, hargs]
     | some vals =>
       rw [hprocEq, hargs]; rw [hargs] at hstuck
       simp only [FullMachine.callLocal, FullMachine.enterCall, drainState, TracedStep.prepend] at hstuck ⊢
@@ -7704,14 +7704,14 @@ theorem fullSsa_execTerm_stuck_drain
   | reenterLocal target args =>
     simp only [FullSsa.execTerm] at hstuck ⊢
     cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
-    | none => simp [hargs]
+    | none => rw [hprocEq, hargs]
     | some vals =>
       rw [hprocEq, hargs]; rw [hargs] at hstuck
       simp [FullMachine.State.charge, drainState] at hstuck
   | callWorker target params args mode =>
     simp only [FullSsa.execTerm] at hstuck ⊢
     cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
-    | none => simp [hargs]
+    | none => rw [hprocEq, hargs]
     | some vals =>
       rw [hprocEq, hargs]; rw [hargs] at hstuck
       by_cases hacc : CallRep.acceptsAll params vals = true
@@ -7723,41 +7723,45 @@ theorem fullSsa_execTerm_stuck_drain
     simp [FullSsa.execTerm, FullMachine.State.charge, drainState] at hstuck
   | ret operand =>
     simp only [FullSsa.execTerm] at hstuck ⊢
-    cases hv : operand.read s.frame.regs <;> rw [hprocEq, hv] <;> rw [hv] at hstuck
-    · rfl
-    · exact returnValues_stuck_drain hstuck
+    cases hv : operand.read s.frame.regs with
+    | none => rw [hprocEq, hv]
+    | some val =>
+      rw [hprocEq, hv]; rw [hv] at hstuck
+      exact returnValues_stuck_drain hstuck
   | retMany operands =>
     simp only [FullSsa.execTerm] at hstuck ⊢
-    cases hv : operands.mapM (FullSsa.Operand.read s.frame.regs) <;> rw [hprocEq, hv] <;> rw [hv] at hstuck
-    · rfl
-    · exact returnValues_stuck_drain hstuck
+    cases hv : operands.mapM (FullSsa.Operand.read s.frame.regs) with
+    | none => rw [hprocEq, hv]
+    | some vals =>
+      rw [hprocEq, hv]; rw [hv] at hstuck
+      exact returnValues_stuck_drain hstuck
   | callImport modAtom funAtom args mode =>
     simp only [FullSsa.execTerm] at hstuck ⊢
     cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
-    | none => simp [hargs]
+    | none => rw [hprocEq, hargs]
     | some vals =>
       rw [hprocEq, hargs]; rw [hargs] at hstuck
       exact hcallStuck modAtom funAtom vals mode hstuck
   | callClosure funOperand args mode =>
     simp only [FullSsa.execTerm] at hstuck ⊢
     cases hf : funOperand.read s.frame.regs with
-    | none => simp [hf]
+    | none => rw [hprocEq, hf]
     | some fval =>
       cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
-      | none => simp [hf, hargs]
+      | none => rw [hprocEq, hf, hargs]
       | some vals =>
         rw [hprocEq, hf, hargs]; rw [hf, hargs] at hstuck
         exact hfunStuck fval vals mode hstuck
   | callApply modOperand funOperand args mode =>
     simp only [FullSsa.execTerm] at hstuck ⊢
     cases hm : modOperand.read s.frame.regs with
-    | none => simp [hm]
+    | none => rw [hprocEq, hm]
     | some mval =>
       cases hf : funOperand.read s.frame.regs with
-      | none => simp [hm, hf]
+      | none => rw [hprocEq, hm, hf]
       | some fval =>
         cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
-        | none => simp [hm, hf, hargs]
+        | none => rw [hprocEq, hm, hf, hargs]
         | some vals =>
           rw [hprocEq, hm, hf, hargs]; rw [hm, hf, hargs] at hstuck
           exact happlyStuck mval fval vals mode hstuck
