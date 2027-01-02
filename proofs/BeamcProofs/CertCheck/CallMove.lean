@@ -1174,7 +1174,7 @@ private theorem atBarrier_of_pairsAt {X : CutCtx World} {pi ci : Std.Usize}
             unfold mach_verify.segprod.two
             have h1 : 1 ≤ U32.max ∨ 1 ≤ Usize.max := Or.inl (by simp [U32.max, U32.numBits])
             have h2 : 1 < U32.max ∨ 1 < Usize.max := Or.inl (by simp [U32.max, U32.numBits])
-            exact ⟨_, by simp [alloc.vec.Vec.new, alloc.vec.Vec.push, lift, h1, h2]⟩
+            exact ⟨_, by simp [alloc.vec.Vec.new, alloc.vec.Vec.push, lift, h1, h2]; rfl⟩
           obtain ⟨v, hv⟩ := hv
           rw [hv]; simp only [bind_ok]
           rw [BeamcProofs.CertCheck.BootRun.vec_clone_id (fun _ => rfl) bargs]; simp only [bind_ok]
@@ -1368,7 +1368,10 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
               ⟨-, -, -, -, -, -, psS1, -, -, -, -, -, -, -, -, -, -, g5, g6, -, -, -, g10, -⟩
             · refine ⟨sb, σp1, Es1, by rw [eb0, hbw]; exact h2.hsb, envT1, hlit1, hnames1, hmod1, ?_, safe1, ?_⟩
               · rw [hpc1, eb0, hbw, ek0]; congr 1
-              · intro hnd {arB stB psMid psAsp} hasp w v x hwm hw4 hvn hq
+              · intro hnd
+                change ∀ {arB stB psMid psAsp},
+                  certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) → _
+                intro arB stB psMid psAsp hasp w v x hwm hw4 hvn hq
                 obtain ⟨hpreB, -, -, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
                 have hpre_S0_S1 : arS0.nodes.val <+: arS1.nodes.val :=
                   (src_sync_facts_of hA hs0 sy1 hnb0 (fun _ he => absurd he hne_fb)).2.1
