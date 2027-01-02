@@ -1223,7 +1223,8 @@ fn b_append(p: &mut Process, a: &[Eterm]) -> BifResult {
 struct SubtractState {
     left: Eterm,
     right: Eterm,
-    counts: std::collections::BTreeMap<term::ExactKey, usize>,
+    pending: term::InlineStack<Eterm>,
+    counts: map::ExactCounts,
     list: heap::ListBuilder,
 }
 
@@ -1233,15 +1234,13 @@ fn b_subtract(p: &mut Process, a: &[Eterm]) -> BifResult {
         .unwrap_or_else(|| SubtractState {
             left: a[0],
             right: a[1],
+            pending: term::InlineStack::new(),
             counts: Default::default(),
             list: heap::ListBuilder::new(),
         });
     let mut steps = 0;
     while state.right.is_cons() {
-        *state
-            .counts
-            .entry(term::ExactKey(state.right.head()))
-            .or_default() += 1;
+        state.pending.push(state.right.head())?;
         state.right = state.right.tail();
         if budget_chunk(p, &mut steps) {
             return Err(set_trap(p, BIF_SUBTRACT, state));
@@ -1250,26 +1249,28 @@ fn b_subtract(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !state.right.is_nil() {
         return Err(Exc::badarg());
     }
-    // Each occurrence in the right operand removes the first remaining exact
-    // match, so one count per exact key suffices when scanning left to right.
-    while state.left.is_cons() {
+    // The right operand is a multiset. Apply each removal to the
+    // first remaining left cell when possible, indexing only unmatched
+    // removals. Popping the validation stack costs one visit per item,
+    // even if no pair cancels. Never search past the first left cell.
+    while let Some(key) = state.pending.pop() {
+        if !state.left.is_cons() { break; }
         let value = state.left.head();
-        match state.counts.entry(term::ExactKey(value)) {
-            std::collections::btree_map::Entry::Occupied(mut count) => {
-                if *count.get() == 1 {
-                    count.remove();
-                } else {
-                    *count.get_mut() -= 1;
-                }
-            }
-            std::collections::btree_map::Entry::Vacant(_) => state.list.push(p, value),
+        if key == value || term::equal_again(key, value, true) {
+            state.left = state.left.tail();
+        } else {
+            state.counts.add(key)?;
         }
-        state.left = state.left.tail();
         if budget_chunk(p, &mut steps) {
             return Err(set_trap(p, BIF_SUBTRACT, state));
         }
     }
-    while state.counts.pop_first().is_some() {
+    while state.left.is_cons() {
+        let value = state.left.head();
+        if !state.counts.take(value) {
+            state.list.push(p, value);
+        }
+        state.left = state.left.tail();
         if budget_chunk(p, &mut steps) {
             return Err(set_trap(p, BIF_SUBTRACT, state));
         }

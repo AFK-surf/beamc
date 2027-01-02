@@ -2551,6 +2551,28 @@ fn bin(p: &mut Proc, s: &[u8]) -> Eterm {
 }
 
 #[test]
+fn subtract_removes_first_occurrences_by_exact_value() {
+    assert_eq!(run(|p| {
+        let one = Eterm::small(1);
+        let float = p.float(1.0);
+        let item = p.tuple(&[one]);
+        let other = p.tuple(&[one]);
+        let left = p.list(&[one, float, item, one, item, one]);
+        let right = p.list(&[other, one, one]);
+        let result = p.call_bif("erlang", "--", &[left, right]).unwrap();
+        assert_eq!(result.list_iter().collect::<Vec<_>>(), [float, item, one]);
+        let mut left = vec![one, float, item, one, item, one];
+        left.extend([one; 256]);
+        let left = p.list(&left);
+        let mut right = vec![one; 258];
+        right.push(other);
+        let right = p.list(&right);
+        let result = p.call_bif("erlang", "--", &[left, right]).unwrap();
+        assert_eq!(result.list_iter().collect::<Vec<_>>(), [float, item, one]);
+    }), "normal");
+}
+
+#[test]
 fn append_copies_left_cells_onto_heap_and_charges_reductions() {
     let r = run(|p| {
         let one = Eterm::small(1);

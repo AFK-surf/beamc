@@ -9,13 +9,12 @@
 //! stacks with zero OS-stack recursion and charge the scope as they go.
 
 use crate::bif;
-use crate::map::Entries;
+use crate::map::{Entries, ExactCounts};
 use crate::nif::atom;
 use crate::scope;
 use crate::nif::heap::{self, Heap, OwnedTerm, Term, View, NIL};
-use crate::term::{self, Eterm, ExactKey, InlineStack, Refused};
+use crate::term::{self, Eterm, InlineStack, Refused};
 use core::cmp::Ordering;
-use std::collections::BTreeSet;
 
 /// After how many steps the scope is asked whether to go on.
 const STEPS_ASKED: usize = 1 << 14;
@@ -469,7 +468,7 @@ impl MatchSpec {
         let mut out: Vec<Term> = Vec::with_capacity(self.clauses.len());
         // Going through the keys so far is quicker while they are few.
         const FEW: usize = 8;
-        let mut seen = BTreeSet::new();
+        let mut seen = ExactCounts::default();
         for c in &self.clauses {
             let e = heap::tuple_elems(c.head.term())?;
             let k = *e.get(keypos - 1)?;
@@ -480,7 +479,7 @@ impl MatchSpec {
             let new = if self.clauses.len() <= FEW {
                 !out.iter().any(|&prev| same(prev, k))
             } else {
-                seen.insert(ExactKey(Eterm(k)))
+                seen.add(Eterm(k)).ok()?
             };
             if new {
                 out.push(k);

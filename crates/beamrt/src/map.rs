@@ -41,6 +41,70 @@ pub fn key_hash(k: Eterm) -> u64 {
     term::hash_term(k, 0x4D41_5053)
 }
 
+/// Exact multiplicities for non-moving terms (BIF traps or an owned match
+/// specification). Store the full hash so growing the table never walks a
+/// term again. No entry owns its term, so dropping the table needs no walk.
+#[derive(Default)]
+pub(crate) struct ExactCounts {
+    table: hashbrown::HashTable<(u64, term::ExactKey, usize)>,
+    #[cfg(test)]
+    comparisons: usize,
+}
+
+impl ExactCounts {
+    fn count(&mut self, hash: u64, key: Eterm) -> Option<&mut usize> {
+        self.table.find_mut(hash, |&(stored, other, _)| {
+            if stored != hash {
+                return false;
+            }
+            #[cfg(test)]
+            { self.comparisons += 1; }
+            other == term::ExactKey(key)
+        }).map(|entry| &mut entry.2)
+    }
+
+    /// Whether this is the first occurrence.
+    pub(crate) fn add(&mut self, key: Eterm) -> Result<bool, term::Refused> {
+        self.add_hashed(key_hash(key), key)
+    }
+
+    fn add_hashed(&mut self, hash: u64, key: Eterm) -> Result<bool, term::Refused> {
+        if let Some(count) = self.count(hash, key) {
+            *count += 1;
+            return Ok(false);
+        }
+        if self.table.len() == self.table.capacity() {
+            self.grow()?;
+        }
+        self.table.insert_unique(hash, (hash, term::ExactKey(key), 1), |entry| entry.0);
+        Ok(true)
+    }
+
+    // No tombstones: hashbrown doubles a full allocation. One control byte
+    // per bucket, plus at most one group of trailing control bytes.
+    #[cold]
+    fn grow(&mut self) -> Result<(), term::Refused> {
+        let buckets = self.table.num_buckets().saturating_mul(2).max(4);
+        let bytes = buckets.saturating_mul(size_of::<(u64, term::ExactKey, usize)>() + 1).saturating_add(16);
+        if bytes > scope::WIDE_BYTES && !scope::has_room(bytes) {
+            return Err(term::Refused);
+        }
+        self.table.try_reserve(1, |entry| entry.0).map_err(|_| term::Refused)
+    }
+
+    pub(crate) fn take(&mut self, key: Eterm) -> bool {
+        if self.table.is_empty() {
+            return false;
+        }
+        let Some(count) = self.count(key_hash(key), key) else { return false };
+        if *count == 0 {
+            return false;
+        }
+        *count -= 1;
+        true
+    }
+}
+
 pub fn empty<A: TermAlloc + ?Sized>(a: &mut A) -> Eterm {
     Eterm::make_boxed(alloc_flat(a, 0))
 }
@@ -1891,6 +1955,37 @@ pub fn cmp_maps(a: Eterm, b: Eterm, exact: bool) -> Ordering {
 mod tests {
     use super::*;
     use crate::heap::HeapFrag;
+
+    #[test]
+    fn exact_counts_compare_only_full_hash_matches() {
+        let mut heap = crate::heap::HeapFrag::new();
+        let integer = Eterm::small(1);
+        let float = crate::heap::make_float(&mut heap, 1.0);
+        let mut counts = ExactCounts::default();
+        assert!(counts.add_hashed(7, integer).unwrap());
+        assert!(counts.add_hashed(7, float).unwrap());
+        assert!(!counts.add_hashed(7, integer).unwrap());
+        assert_eq!(counts.count(7, integer).copied(), Some(2));
+        assert_eq!(counts.count(7, float).copied(), Some(1));
+
+        for n in [128, 2048] {
+            let mut counts = ExactCounts::default();
+            let mut keys = Vec::new();
+            for i in 0..n {
+                let mut key = Eterm::small(i);
+                for _ in 0..32 {
+                    key = crate::heap::make_cons(&mut heap, Eterm::OK, key);
+                }
+                assert!(counts.add(key).unwrap());
+                keys.push(key);
+            }
+            for key in keys {
+                assert!(counts.take(key));
+                assert!(!counts.take(key));
+            }
+            assert_eq!(counts.comparisons, 2 * n as usize);
+        }
+    }
 
     #[test]
     fn structural_keys_fill_hamt_root_branches() {
