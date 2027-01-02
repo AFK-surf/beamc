@@ -667,7 +667,9 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
       rfl hpr hov4 hsr_w
   · intro _ _ w v x hw hwv hvx hnr
     dsimp only at hw hwv hvx
-    have hspec := BeamcProofs.CertCheck.ApplySrcProjs.apply_src_projs_tts hasp fa4s.2.2.1
+    have hstM_terms : stM.terms = st.terms := by
+      unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hmf; rw [hmf]
+    have hspec := BeamcProofs.CertCheck.ApplySrcProjs.apply_src_projs_tts hasp fa.2.2.1
       (fun t ht => Nat.lt_of_lt_of_le (hterm3 t (by rwa [← hstM_terms] at ht)) g.1.length_le)
       (fun q hq => by simp [startP] at hq)
     have hw_st : w ∈ st.terms.val := by
@@ -677,7 +679,7 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
         have hword := (hpw w q hq hqw).1
         rw [BeamcProofs.CertCheck.CutWalk.WordNode] at hword
         rw [hwv] at hword; cases hword
-    obtain ⟨ov, hu3, -⟩ := BeamcProofs.CertCheck.StartTerms.terms_startRun hsr fa3.2.2.1 w hw_st
+    obtain ⟨ov, hu3, hty_ov⟩ := BeamcProofs.CertCheck.StartTerms.terms_startRun hsr fa3.2.2.1 w hw_st
     have hov_eq : ov = v := by
       have h34s := BeamcProofs.CertCheck.AddSound.prefix_getElem? (g.1.trans p4s) hu3
       rw [hwv] at h34s; cases h34s; rfl
@@ -701,16 +703,16 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
     have hread : rd.val[ov.val]? = some true := by
       simpa [BeamcProofs.Ssa.deref_val] using hsr_w.2 w.val .refl ov hu3
     have henv_none : (BeamcProofs.SsaSym.Ext.envOf (startP env rd lits bf br tr al))[ov.val]? = some BeamcProofs.SsaSym.NONE := by
-      have hlen_rd := (List.getElem?_eq_some_iff.mp hread).1
-      have hlen_e : env.val.length = rd.val.length := by
-        have := BeamcProofs.CertCheck.CutWalk.StartRun.env_eq hsr
-        have := BeamcProofs.CertCheck.CutWalk.StartRun.rd_eq hsr
-        omega
-      have hnone := BeamcProofs.CertCheck.CutWalk.resize_none (BeamcProofs.CertCheck.CutWalk.StartRun.env_eq hsr)
+      have hlt_ov : ov.val < X.f.val_types.val.length := (List.getElem?_eq_some_iff.mp hty_ov).1
+      have hspec_e := alloc.vec.Vec.resize_spec core.clone.CloneU32 (alloc.vec.Vec.new Std.U32)
+        (alloc.vec.Vec.len X.f.val_types) ssa_sym.sym.NONE rfl
+      rw [BeamcProofs.CertCheck.CutWalk.StartRun.env_eq hsr] at hspec_e
+      have hcontent : env.val = List.replicate X.f.val_types.val.length ssa_sym.sym.NONE := by
+        simpa [List.resize] using (WP.spec_ok env).mp hspec_e
       unfold BeamcProofs.SsaSym.Ext.envOf
       change (env.val.map (·.val))[ov.val]? = some BeamcProofs.SsaSym.NONE
-      rw [List.getElem?_map, List.getElem?_eq_getElem (by omega), hnone _ (List.getElem_mem _)]
-      rfl
+      rw [hcontent, List.map_replicate, List.getElem?_replicate, if_pos hlt_ov]
+      simp [BeamcProofs.SsaSym.NONE, ssa_sym.sym.NONE]
     have hreg := (henvP.2.1 ov henv_none hread).1 hnr
     rw [hEv] at hreg; exact hreg.symm
   intro arS0 psS0 wS0 hs
