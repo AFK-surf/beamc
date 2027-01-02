@@ -612,9 +612,8 @@ theorem went (S : ProgStat P abiReal row sigs) (r : RunStat R) (x86 : P.arch = A
 /-! ## The stack relation after the call -/
 
 /-- **The stack relation after a resolver that returned**, `RtOutRun.stack_after` over the silent ops from the row's
-end `s1` to `s'`. `own`: what the running activation keeps of its caller; `effect`: what the row and the source's step
-did to the two worlds. -/
-theorem stack_past (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86) {dep : Nat → Nat → Bool}
+end `s1` to `s'`, with an optional raised exception `o`. -/
+theorem stack_past_exc (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86) {dep : Nat → Nat → Bool}
     {names : List String} {pid : EntityId} (BL : BifLink P names pid) {t0 t s1 s' : MachEv.State World}
     (hpid : t0.proc.pid = pid) {q : Nat} (ht : t = movePc t0 q)
     (here : RunHere P dep t) {cal : MachEv.Callee} (next : (P.tbl.row cal).resumes = .next)
@@ -652,6 +651,25 @@ theorem stack_past (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86) {
   · rw [fn']
     exact rc
   · exact (nh.keep pk.handlers pk.stack).keep shand sstack
+
+/-- **The stack relation after a resolver that returned**, `RtOutRun.stack_after` over the silent ops from the row's
+end `s1` to `s'`. `own`: what the running activation keeps of its caller; `effect`: what the row and the source's step
+did to the two worlds. -/
+theorem stack_past (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86) {dep : Nat → Nat → Bool}
+    {names : List String} {pid : EntityId} (BL : BifLink P names pid) {t0 t s1 s' : MachEv.State World}
+    (hpid : t0.proc.pid = pid) {q : Nat} (ht : t = movePc t0 q)
+    (here : RunHere P dep t) {cal : MachEv.Callee} (next : (P.tbl.row cal).resumes = .next)
+    (noPeek : (P.tbl.row cal).sem ≠ .recvPeek) (plain : (P.tbl.row cal).sem.ownsMailbox = false) {tr : Trace}
+    (sat : MachEv.RowSat P.arch abiReal P.prog P.runtime P.tbl.signals (P.tbl.row cal) t tr s1)
+    (PP : Past P.prog s1 s') (own : ∀ a, SiteOk P.arch abiReal P.prog a → Kept P.arch abiReal P.prog a t →
+      Kept P.arch abiReal P.prog a s') {ks : List (Kont World)} {σs σ1 σ' : State World}
+    (stack : StackR P abiReal R row ks σs t0) (pk : ProcKeep σs σ1) (sstack : σ'.stack = σ1.stack)
+    (shand : σ1.frame.handlers = [] → σ'.frame.handlers = []) (free : σ1.frame.caught = none)
+    (gains : Gains P.code none σ1 σ')
+    (effect : ∀ w₁, MachEv.RowSem.holds P.arch abiReal P.prog P.runtime (P.tbl.row cal).sem t tr w₁ s1 →
+      EffectAhead P.runtime P.prog.f0Adm t.proc.pid σs σ' t.proc.world w₁) :
+    StackR P abiReal R row ks σ' s' :=
+  stack_past_exc S x86 BL hpid ht here next noPeek plain sat PP own stack pk sstack shand free gains nofun effect
 
 /-- **The entry words after a resolver that returned** (`GcRun.entry_inline`), at `s'`, which the walk reads as
 `asBack`. -/
@@ -782,6 +800,7 @@ theorem resolver_pair {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
       BeamcProofs.Top.SafeFrom (FullSsa.step (P.X g).runtime (P.X g).code) σ1 ∧ BifRow (P.X g) σ1 m fn vs own ∧
       (own = true → mach_verify.segprod.resolver_tramp_at cl.pA (P.W g).mf cl.pos = ok true) ∧
       (own = false → mach_verify.segprod.resolver_tramp_at cl.pA (P.W g).mf cl.pos ≠ ok true) ∧
+      (own = true → ResNamed ar psT ps' step) ∧
       (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ q ∈ bar.results.val, ∀ u,
         ar.nodes.val[q.val]? = some (.Val u) → (P.X g).f.val_types.val[u.val]? = some .Term) ∧
       unpack (P.arch.arg σt.m 1) = some (m.val, fn.val, nr.val) ∧
@@ -816,7 +835,7 @@ theorem resolver_pair {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
   have hctx : pin.ctx = σt.proc.ctxAddr := by
     obtain ⟨_, _, _, -, -, ⟨h, -⟩, -⟩ := id H.body
     exact h
-  obtain ⟨σ1, tr1, m', fn', vs, own, run, -, -, md, stop, safe, him, bifRow, -, resTy, repr⟩ :=
+  obtain ⟨σ1, tr1, m', fn', vs, own, run, -, -, md, stop, safe, him, bifRow, nmd, resTy, repr⟩ :=
     bif_pair R0 CutStepGlue.gcGrows H.path.2.1 H.tgt H.hpc hs H.iter H.event hopE H.body seenA H.facts H.noNew
       F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap (by rw [eA]; exact al8) (by rw [eA]; exact hnc) hres nn
       (argWord := fun j => xWord mabi σt j)
@@ -849,6 +868,7 @@ theorem resolver_pair {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     clear * -
     cases own <;> cases own' <;> simp
   rw [em, ef, eo] at bifRow
+  rw [eo] at nmd
   rw [hlen, eA, eP] at repr
   have noNone : opt_verify.seg.Loc.Reg opt_verify.seg.NONE ∉ ro.val := by
     have h := BeamcProofs.CertCheck.SegprodGcInline.roots_ok_noNone
@@ -860,7 +880,7 @@ theorem resolver_pair {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     BeamcProofs.CertCheck.BarrierRow.collects_bif,
     .inl (by unfold mach_verify.segprod.B_CALL_BIF certcheck_mach.path_check.B_PRIM; decide),
     ⟨q, rets, arC, arc, ard, hq, hcc, hcr, gA⟩, noNone,
-    UScalar.cast .U32 r0, ?_, ?_⟩, run, stop, md, safe, bifRow, htrT, htrF,
+    UScalar.cast .U32 r0, ?_, ?_⟩, run, stop, md, safe, bifRow, htrT, htrF, nmd,
     resTy (F.fwd ci hs) _ H.path.2.2.1 H.facts2.2.2.1, ?_,
     f0Builtin_of_check (K.atoms _ hg) adm, ?_, h16, repr⟩
   · exact (UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)).trans er1
@@ -1557,18 +1577,19 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
           · rw [hki6, e6', e5', e4', e3, e2]
           · rw [hki6, e6', e5', e4', e3, e2]
           · rw [hki6, e6', e5', e4', e3, e2]
-            simp only [MState.adv, MState.set, MState.setFlags, MState.goto, Function.update_of_ne (hr_ne r hr)]
-          · rw [hki6, e6', e5', e4', e3, e2]
+            dsimp [MState.adv, MState.set, MState.setFlags, MState.goto]
+            exact Function.update_of_ne (hr_ne r hr) _ _
+          · rw [hki6, e6', e5', e4', e3, e2]; rfl
           · rw [hki6, e6', e5', e4', e3, e2]
             exact heapView_congr rfl (by
-              simp only [MState.adv, MState.set, MState.setFlags, MState.goto,
-                Function.update_of_ne (hr_ne _ (by rw [x86]; decide))]) rfl
+              dsimp [MState.adv, MState.set, MState.setFlags, MState.goto]
+              exact Function.update_of_ne (hr_ne P.arch.heapReg (by rw [x86]; decide)) _ _) rfl
           · rw [hki6, e6', e5', e4', e3, e2]; rfl
         have np6 : ¬ InProp P R.T.st (ir + 6) := by
           rintro (⟨q, hq, hd, ch⟩ | ⟨q, hq1, hq2, hrq, hzq, hntq⟩)
           · rcases Nat.lt_trichotomy q ir with hqi | rfl | hqi
             · exact hnp_inl_lt (ir + 6) q (by omega) hqi ch
-            · exact hnp_i ir rfl hd
+            · exact hnp_i q rfl hd
             · rcases (show q = ir + 1 ∨ q = ir + 2 ∨ q = ir + 3 ∨ q = ir + 4 ∨ q = ir + 5 by omega) with
                 hq' | hq' | hq' | hq' | hq' <;> rw [hq'] at hd
               · rcases hd with ⟨hu, -⟩ | ⟨c', hc', -⟩
@@ -1593,46 +1614,45 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
                 · simp [MachEv.AbiTable.calleeAt, e5', e4', e3, e2, h1, at_g, MState.adv, MState.set, MState.setFlags, MState.goto, oj] at hc'
           · rcases Nat.lt_or_eq_of_le (show ir ≤ q by omega) with hqi | rfl
             · obtain ⟨-, opq, hoq, h5⟩ := MacroWindow.tramp_at (τ := trajOf R) S.prod (hin'.le (by omega)) htrR hqi (by omega)
-              rcases RunBounds.res_call hrq.1 hoq with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;>
+              rcases RunBounds.res_call hrq hoq with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;>
                 (rcases h5 with ⟨_, _, h'⟩ | ⟨_, _, h'⟩ | ⟨_, h'⟩ | ⟨_, _, h', -⟩ | ⟨_, h'⟩ <;> cases h')
             · omega
         have np_k : ¬ InProp P R.T.st k'.1 := by rw [hki6]; exact np6
+        have hno_win : ¬ InWindow P R.T.st k'.1 := by
+          rintro hw
+          rw [hki6] at hw
+          rcases hw with ⟨m, h1m, h2m, hrm, _⟩ | ⟨m, h1m, h2m, htm⟩
+          · rcases Nat.lt_trichotomy m ir with hmi | hm_eq | hmi
+            · exact (RunBounds.no_nested (τ := trajOf R) S.prod (hin'.le (by omega)) hrm hmi (by omega)) (by change AtResolver P (R.T.st ir); rwa [hsi])
+            · rw [hm_eq] at hrm; exact hrm.2 hz
+            · obtain ⟨-, opm, hom, h5⟩ := MacroWindow.tramp_at (τ := trajOf R) S.prod (hin'.le (by omega)) htrR hmi (by omega)
+              rcases RunBounds.res_call hrm.1 hom with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;>
+                (rcases h5 with ⟨_, _, h'⟩ | ⟨_, _, h'⟩ | ⟨_, h'⟩ | ⟨_, _, h', -⟩ | ⟨_, h'⟩ <;> cases h')
+          · rcases Nat.lt_trichotomy m ir with hmi | hm_eq | hmi
+            · exact (RunBounds.no_nested_tramp (τ := trajOf R) S.prod (hin'.le (by omega)) htm hmi (by omega)) (by change AtResolver P (R.T.st ir); rwa [hsi])
+            · omega
+            · obtain ⟨-, opm, hom, h5⟩ := MacroWindow.tramp_at (τ := trajOf R) S.prod (hin'.le (by omega)) htrR hmi (by omega)
+              rcases RunBounds.res_call htm.1 hom with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;>
+                (rcases h5 with ⟨_, _, h'⟩ | ⟨_, _, h'⟩ | ⟨_, h'⟩ | ⟨_, _, h', -⟩ | ⟨_, h'⟩ <;> cases h')
+        have hno_fail : ¬ AtFail P (R.T.st k'.1) :=
+          noFail_op (by rw [opOf, fE, pE, at_g]; exact o4) (fun _ _ h => by cases h)
+        have hno_raise : ¬ AtRaise P (R.T.st k'.1) := by
+          rintro ⟨_, _, hopr⟩
+          rw [opOf, fE, pE, at_g, o4] at hopr; cases hopr
         have land : Landed R g k k' := by
-          refine ⟨?_, fE, by rw [frE], ?_, ?_⟩
+          refine ⟨?_, fE, by rw [frE], ?_, hno_win⟩
           · exact StubBounds.noStub_boundary (τ := trajOf R) S.prod hin'
               (fun m' hm' hs' => r.stub m' (hin'.le hm') hs') hB np_k
-          · rintro (hp | hw | hst)
+          · rintro (hp | hst | ⟨m, hm_eq, hm_f⟩)
             · exact np_k hp
-            · rw [hki6] at hw
-              rcases hw with ⟨m, h1m, h2m, hrm, _⟩ | ⟨m, h1m, h2m, htm⟩
-              · rcases Nat.lt_trichotomy m ir with hmi | hm_eq | hmi
-                · exact (RunBounds.no_nested (τ := trajOf R) S.prod (hin'.le (by omega)) hrm hmi (by omega)) (by rwa [hsi])
-                · rw [hm_eq] at hrm; exact hrm.2 hz
-                · obtain ⟨-, opm, hom, h5⟩ := MacroWindow.tramp_at (τ := trajOf R) S.prod (hin'.le (by omega)) htrR hmi (by omega)
-                  rcases RunBounds.res_call hrm.1.1 hom with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;>
-                    (rcases h5 with ⟨_, _, h'⟩ | ⟨_, _, h'⟩ | ⟨_, h'⟩ | ⟨_, _, h', -⟩ | ⟨_, h'⟩ <;> cases h')
-              · rcases Nat.lt_trichotomy m ir with hmi | hm_eq | hmi
-                · exact (RunBounds.no_nested_tramp (τ := trajOf R) S.prod (hin'.le (by omega)) htm hmi (by omega)) (by rwa [hsi])
-                · omega
-                · obtain ⟨-, opm, hom, h5⟩ := MacroWindow.tramp_at (τ := trajOf R) S.prod (hin'.le (by omega)) htrR hmi (by omega)
-                  rcases RunBounds.res_call htm.1.1 hom with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;>
-                    (rcases h5 with ⟨_, _, h'⟩ | ⟨_, _, h'⟩ | ⟨_, h'⟩ | ⟨_, _, h', -⟩ | ⟨_, h'⟩ <;> cases h')
-            · exact noFail_op (by rw [opOf, fE, pE, at_g]; exact o4) (fun _ _ h => by cases h)
-          · rintro hw
-            rw [hki6] at hw
-            rcases hw with ⟨m, h1m, h2m, hrm, _⟩ | ⟨m, h1m, h2m, htm⟩
-            · rcases Nat.lt_trichotomy m ir with hmi | hm_eq | hmi
-              · exact (RunBounds.no_nested (τ := trajOf R) S.prod (hin'.le (by omega)) hrm hmi (by omega)) (by rwa [hsi])
-              · rw [hm_eq] at hrm; exact hrm.2 hz
-              · obtain ⟨-, opm, hom, h5⟩ := MacroWindow.tramp_at (τ := trajOf R) S.prod (hin'.le (by omega)) htrR hmi (by omega)
-                rcases RunBounds.res_call hrm.1.1 hom with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;>
-                  (rcases h5 with ⟨_, _, h'⟩ | ⟨_, _, h'⟩ | ⟨_, h'⟩ | ⟨_, _, h', -⟩ | ⟨_, h'⟩ <;> cases h')
-            · rcases Nat.lt_trichotomy m ir with hmi | hm_eq | hmi
-              · exact (RunBounds.no_nested_tramp (τ := trajOf R) S.prod (hin'.le (by omega)) htm hmi (by omega)) (by rwa [hsi])
-              · omega
-              · obtain ⟨-, opm, hom, h5⟩ := MacroWindow.tramp_at (τ := trajOf R) S.prod (hin'.le (by omega)) htrR hmi (by omega)
-                rcases RunBounds.res_call htm.1.1 hom with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;>
-                  (rcases h5 with ⟨_, _, h'⟩ | ⟨_, _, h'⟩ | ⟨_, h'⟩ | ⟨_, _, h', -⟩ | ⟨_, h'⟩ <;> cases h')
+            · exact hno_fail hst
+            · have hm_eq' : m = ir + 5 := by omega
+              subst hm_eq'
+              have ho5_m : opOf P (R.T.st (ir + 5)) = some (.Jmp l_chk) := by
+                rw [opOf, e5', e4', e3, e2, h1, at_g]; exact oj
+              rcases hm_f with hf' | hr'
+              · exact noFail_op ho5_m (fun _ _ h => by cases h) hf'
+              · rcases hr' with ⟨_, _, hopr⟩; rw [ho5_m] at hopr; cases hopr
         have trav' : R.ATrav k0 (i + 1) (k'.1, 0) := by
           have h := atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window⟩ fk frE
           rwa [show k' = (k'.1, 0) from Prod.ext rfl hk2] at h
@@ -1674,18 +1694,15 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
             Kept P.arch abiReal P.prog a (R.T.st k'.1) := fun a sa ka => by
           have h := (own_k a sa ka).1; rw [x86] at h ⊢; exact kept_asBack h
         have ent : EntryCsr P abiReal eC ks (R.T.st k.1) →
-            EntryCsr P abiReal (homeCsr P.arch P.prog (R.T.st k'.1)) ks (R.T.st k'.1) := fun ent0 => by
-          have h := entry_past x86 (t0 := R.T.st k.1) rfl (fun a sa ka => (own_k a sa ka).2) homes stack.2.1 ent0
-          have heq_h : homeCsr P.arch P.prog (asBack (R.T.st k'.1) MachEv.theNonValue (cl.pos.val + 1)) =
-              homeCsr P.arch P.prog (R.T.st k'.1) := by
-            funext q; simp [homeCsr, asBack]
-          rwa [heq_h] at h
+            EntryCsr P abiReal (homeCsr P.arch P.prog (asBack (R.T.st k'.1) MachEv.theNonValue (cl.pos.val + 1)))
+              ks (R.T.st k'.1) := fun ent0 =>
+          entry_past x86 (t0 := R.T.st k.1) rfl (fun a sa ka => (own_k a sa ka).2) homes stack.2.1 ent0
         have hev : ev = R.T.ev ir := by
           rcases id hop with ⟨h, -⟩ | ⟨-, -, -, -, -, -, h⟩
           · exact absurd he (Nat.ne_of_lt h)
           · rw [h]
             obtain ⟨i0, hki0, hik0, hsi0, -, pass0⟩ :=
-              ResolverTgt.to_call (τ := trajOf R) r.frames r.pc S.thunk F.table
+              OpenTgtOf.to_call (τ := trajOf R) r.frames r.pc S.thunk F.table
                 (cutLabels_of (S.facts g hg) F.entry) hlt hin' hB br fk ab
                 (fun _ h => by rw [hcop] at h; cases h) (fun _ h => by rw [hcop] at h; cases h)
             have hi_eq : ir = i0 := by
@@ -1720,16 +1737,16 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
                   simp [MachEv.AbiTable.calleeAt, hom])
         have excE : ∀ e', some e = some e' → MachEv.ExcOf P.arch abiReal P.prog (R.T.st k'.1) e' ∧ e'.stacktrace = .nil := by
           rintro _ ⟨rfl⟩
-          have hm_k : (R.T.st k'.1).m.mem = (R.T.st (ir + 1)).m.mem := by rw [hki6, e6', e5', e4', e3, e2]
+          have hm_k : (R.T.st k'.1).m.mem = (R.T.st (ir + 1)).m.mem := by rw [hki6, e6', e5', e4', e3, e2]; rfl
           have hh_k : (R.T.st k'.1).m.regs P.arch.heapReg = (R.T.st (ir + 1)).m.regs P.arch.heapReg := by
             rw [hki6, e6', e5', e4', e3, e2]
-            simp only [MState.adv, MState.set, MState.setFlags, MState.goto,
-              Function.update_of_ne (show P.arch.heapReg ≠ r0.val by rw [r0_val, e0, x86]; decide)]
+            dsimp [MState.adv, MState.set, MState.setFlags, MState.goto]
+            exact Function.update_of_ne (show P.arch.heapReg ≠ r0.val by rw [r0_val, e0, x86]; decide) _ _
           exact ⟨(BeamcProofs.RouteB.Checker.CutUnwind.excOf_congr hm_k hh_k PP.proc).mpr ans.2, ans.2.2.2⟩
         have after : ∀ σ', σ'.stack = σ1.stack → (σ1.frame.handlers = [] → σ'.frame.handlers = []) →
             Called P.runtime σ1 σ' m.val fn.val vs → Gains P.code (some e) σ1 σ' →
             StackR P abiReal R row ks σ' (R.T.st k'.1) := fun σ' h1s h2s h3s h4s =>
-          stack_past S x86 BL (hpid k.1 hin) rfl hereS next (by rw [K.sem]; nofun) (by rw [K.sem]; rfl) sat PP own1 stack pk
+          stack_past_exc S x86 BL (hpid k.1 hin) rfl hereS next (by rw [K.sem]; nofun) (by rw [K.sem]; rfl) sat PP own1 stack pk
             h1s h2s free h4s excE (effect σ' h3s)
         have threwX : BifThrew (P.X g).arch (P.X g).prog (P.X g).runtime (movePc (R.T.st k.1) cl.pos.val)
             (R.T.ev ir) w₁ (fun j => xWord abiReal (movePc (R.T.st k.1) cl.pos.val) j) m.val fn.val nr.val us e := by
@@ -1738,7 +1755,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
         have tgt : ∀ pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args
             (H : BarHere P g c k0 π i p eC pin σs (R.T.st k.1) pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2
               step op imm args cl),
-            (CallTgt (P.X g) eC (homeCsr P.arch P.prog (R.T.st k'.1)) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g)
+            (CallTgt (P.X g) eC (homeCsr P.arch P.prog (asBack (R.T.st k'.1) MachEv.theNonValue (cl.pos.val + 1))) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g)
               σs (R.T.st k.1) (R.T.st k'.1) pi ci ar0 w0 ((P.X g).segs.val[ci.val]'H.hs) y psT ps' ar st cur step
               ar2 st2 cur2 ∧
             (∃ RR HH, P.pw g k0 pi = pwOf (P.X g) RR HH ci pi ∧
@@ -1751,7 +1768,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
                 (Reads.ofState (seen (P.X g) (P.W g) ci (R.T.st k'.1) (restart ar2 st2 cur2)).m).reg q =
                   MachEv.theNonValue := by
           intro pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args H'
-          obtain ⟨a, immB, xs, ro, _, _, _, _, _, _, _, ha', BS', -, -, -, -, -, -, -, -, -, -, -, -⟩ :=
+          obtain ⟨a, immB, xs, ro, _, _, _, _, _, _, ownP, ha', BS', -, -, -, -, -, -, htrTP, -, hnmd', hresTy', -, -, -, -, -⟩ :=
             resolver_pair R0 S hg G K H' hcop hf al8 hnc (hcb_of H') key1 hbif
           have hs' := H'.hs
           have I' := F.table.inv ci hs'
@@ -1767,7 +1784,13 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
           have hr_s : ∃ op' imm' xs' ro' ws', cl.r = .Ok (.Step (.Barrier op' imm' xs' ro') ws') := by
             rcases resOp_answer H'.call (F.table.noErr ci hs') ho with h | h
             · exact h
-            · rcases h with ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> (rw [hcop] at h; cases h)
+            · obtain ⟨-, -, _, _, -, -, hfe, -⟩ := h
+              have hrc : mach_verify.segprod.resolver_call_at (P.W g).p0 (P.W g).mf cl.pos = ok true := by
+                unfold mach_verify.segprod.resolver_tramp_at at htr_p0
+                cases h1' : mach_verify.segprod.resolver_call_at (P.W g).p0 (P.W g).mf cl.pos <;> simp [h1'] at htr_p0
+                next b => cases b <;> simp at htr_p0; rfl
+              obtain ⟨_, _, -, -, hci⟩ := MacroWindow.resolver_ops hrc
+              rw [hci] at hfe; cases hfe
           obtain ⟨op', imm', xs', ro', ws', hrb'⟩ := hr_s
           have named : n ≠ opt_verify.seg.NONE := by
             rcases (cs.run.rowRoots g cl.pos.val _ hcal (.inl coll)).1 with ⟨f', n', h, hn⟩ | ⟨_, _, h, -⟩ | ⟨_, _, h, -⟩
@@ -1775,16 +1798,34 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
               exact fun e => hn (by rw [e]; exact BeamcProofs.CertCheck.SegprodSound.seg_none_val)
             · cases h.symm.trans hopP
             · cases h.symm.trans hopP
+          have hsp_k : (R.T.st k'.1).m.regs P.arch.spReg = (movePc (R.T.st k.1) cl.pos.val).m.regs P.arch.spReg := by
+            rw [hki6, e6', e5', e4', e3, e2]
+            dsimp [MState.adv, MState.set, MState.setFlags, MState.goto]
+            rw [Function.update_of_ne (by rw [r0_val, e0, x86]; decide)]
+            exact cb_i.sp
+          have hctx_k : (R.T.st k'.1).m.regs P.arch.ctxReg = (movePc (R.T.st k.1) cl.pos.val).m.regs P.arch.ctxReg := by
+            rw [hki6, e6', e5', e4', e3, e2]
+            dsimp [MState.adv, MState.set, MState.setFlags, MState.goto]
+            rw [Function.update_of_ne (by rw [r0_val, e0, x86]; decide)]
+            exact cb_i.ctx
           have pc' : TgtPc (P.X g) (P.W g) pin ci (R.T.st k'.1) (restart ar2 st2 cur2) :=
             ResolverTgt.tgtPc_resolver_of (T := F.table) hs' tpc' sT (F.fwd ci hs')
               (by rw [ri', eA]; exact F.ri.1) (by rw [ri', eA]; exact F.ri.2) ho hrb' fun d ab =>
-                ⟨fE, pE, frE, PP.proc.trans cb_i.proc,
-                  fun r hr => (PP.regs r hr).trans (cb_i.regs r hr),
-                  fun addr haddr => (PP.mem addr haddr).trans (cb_i.mem addr haddr)⟩
+                ⟨fE.trans fk.symm, pE, hsp_k, hctx_k,
+                  fun h => PP.entered.symm ▸ cb_i.entered h,
+                  fun hd hf0 => by
+                    refine .inl ?_
+                    rw [PP.entered]
+                    have hent_eq : (R.T.st (ir + 1)).entered = (movePc (R.T.st k.1) cl.pos.val).entered := by
+                      have hsat' := hsat_i
+                      unfold MachEv.RowSat at hsat'
+                      rw [next] at hsat'
+                      exact hsat'.1.2.2.2.1
+                    exact hent_eq.trans hf0⟩
           have seenV : Reads.ofState (seen (P.X g) (P.W g) ci (R.T.st k'.1) (restart ar2 st2 cur2)).m =
               Reads.ofState (asBack (R.T.st k'.1) MachEv.theNonValue (cl.pos.val + 1)).m := by
             rw [seen_step F.table hs' (F.fwd ci hs') sT ho hrb']
-            exact reads_asBack (by rw [e0]; exact nv)
+            exact reads_asBack (by rwa [← e0])
           have notMap : ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64) := by
             intro ⟨hopB, _⟩
             obtain ⟨est, -⟩ := barrier_at H'.iter
@@ -1799,16 +1840,20 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
             rw [x86]; exact asBack_view.symm
           have hr0' : (asBack (R.T.st k'.1) MachEv.theNonValue (cl.pos.val + 1)).m.regs P.arch.retReg =
               MachEv.theNonValue := by rw [e0, asBack_ret]
+          have hownP_t : ownP = true := by
+            by_contra hne
+            have : ownP = false := by cases ownP <;> simp_all
+            exact htrTP this htr_ok
           refine ⟨barTgt_core (σv := asBack (R.T.st k'.1) MachEv.theNonValue (cl.pos.val + 1)) R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H' (.inl ⟨f, hcop⟩) named ha' BS'
-            (Nat.le_of_lt hlt) hin' trav' pc' cbV (cbV.rootsMove S.ret.row.collects) seenV vV rfl (.inr ⟨hr0', rfl⟩)
-            (by decide) notMap
+            (Nat.le_of_lt hlt) hin' trav' pc' cbV (cbV.rootsMove S.ret.row.collects) seenV vV rfl (.inr ⟨hr0', hnmd' hownP_t, notMap⟩)
+            hresTy' notMap
             (BeamcProofs.RouteB.Checker.BarTgtRun.barStackOk_of_here S cs hereS fk
               (fun _ => cs.run.depth.callFunc _ _ _ _ hopP)),
             fun bar hbar => by
               rw [seenV]
               exact held_core R0 S hg H' ha' BS' (R' := Reads.ofState (asBack (R.T.st k'.1) MachEv.theNonValue (cl.pos.val + 1)).m)
                 hr0' hbar notMap⟩
-        exact .returned land (homeCsr P.arch P.prog (R.T.st k'.1))
+        exact .returned land (homeCsr P.arch P.prog (asBack (R.T.st k'.1) MachEv.theNonValue (cl.pos.val + 1)))
           (runs_raised R0 S hg hI H (BeamcProofs.RouteB.Checker.CallResume.notArith_func hcop)
             (BeamcProofs.RouteB.Checker.CallResume.notFunArity_func hcop)
             run stop bifRow md safe naX buX threwX nv flX.1 flX.2 ahX modX sameX hev after tgt) ent
@@ -1909,7 +1954,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
             hereq.probe hereS.heap.sep hereS.extra hcalS next (by rw [K.sem]; rfl) sat' sa ka
         have stackq : StackR P abiReal R row ks { σ1 with process := pr } (R.T.st (q + 1)) :=
           stack_past S x86 BL (hpid k.1 hin) rfl hereS next (by rw [K.sem]; nofun) (by rw [K.sem]; rfl) satq
-            ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, fun _ _ => rfl, rfl, rfl⟩ ownq stack pk rfl id free (.of_eq rfl) nofun
+            ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, fun _ _ => rfl, rfl, rfl⟩ ownq stack pk rfl id free (.of_eq rfl)
             (effect _ called)
         have entq := GcRun.entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcalS next satq homes
           (fun h => by rw [coll] at h; cases h) stack.2.1 entC
@@ -2047,7 +2092,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
       Called P.runtime σ1 σ' m.val fn.val vs → Gains P.code none σ1 σ' →
       StackR P abiReal R row ks σ' (R.T.st k'.1) := fun σ' h1 h2 h3 h4 =>
     stack_past S x86 BL (hpid k.1 hin) rfl hereS next (by rw [K.sem]; nofun) (by rw [K.sem]; rfl) sat PP own1 stack pk
-      h1 h2 free h4 nofun (effect σ' h3)
+      h1 h2 free h4 (effect σ' h3)
   exact .returned land _ (runs_back R0 S hg hI H
     (BeamcProofs.RouteB.Checker.CallResume.notArith_func hcop)
     (BeamcProofs.RouteB.Checker.CallResume.notFunArity_func hcop) run stop bifRow md safe naX buX backX flX.1 flX.2
