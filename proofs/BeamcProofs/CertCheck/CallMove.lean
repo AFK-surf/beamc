@@ -1668,7 +1668,7 @@ private theorem walkBody_exit_after_pair {f : BeamcCore.Opt.ssa.SsaFunction}
           have : k1.val < sb2.instrs.val.length := hklt
           omega
         · exfalso
-          rcases (BeamcProofs.SsaSym.Ext.src_term_edge hterm hsb2).2 with
+          rcases (BeamcProofs.SsaSym.Ext.src_term_edge (ho_eq ▸ hterm) hsb2).2 with
             (⟨_, _, h⟩ | ⟨_, _, _, _, _, h⟩) | ⟨_, _, _, _, _, h⟩ | ⟨_, h⟩
           all_goals rcases hlt_t with ⟨_, _, _, ht⟩ | ⟨_, _, _, ht⟩ | ⟨_, _, ht⟩ <;> rw [h] at ht <;> cases ht
         · exfalso
@@ -1852,7 +1852,8 @@ private theorem src_projs_at_empty_of_last_instr {X : CutCtx World} {pi : Std.Us
   have hlt_n : n.val < 2 ^ 32 := n.hBounds
   obtain ⟨b1, k1, sb1, ins1, hsr1, hsb1, hins1, -⟩ :=
     hopen (ss0.val + 1) (by omega) hlt_m (by omega)
-  have ⟨eb, ek⟩ := src_row_at_succ_in_block hsr0 hsr1 rfl (by omega)
+  have ⟨eb, ek⟩ := src_row_at_succ_in_block hsr0 hsr1 rfl
+    (Nat.lt_of_le_of_lt (Nat.succ_le_of_lt hlt_m) (Nat.lt_of_le_of_lt hm hlt_n))
   subst eb
   rw [hsb0] at hsb1; cases hsb1
   have hklt := (List.getElem?_eq_some_iff.mp hins1).1
@@ -2115,7 +2116,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
                     obtain ⟨q, hq_mem, hq_at, -⟩ := hq
                     rw [hpsT] at hq_mem
                     exact src_projs_at_empty_of_last_instr hpc hpx hsp_src0 (bar_step_ne_none hi) huniq
-                      (by rw [ho_sr, e_sr]) hsb0 hlt_s q hq_mem hq_at
+                      (by rw [ho_sr, e_sr, hl0f]) hsb0 hlt_s q hq_mem hq_at
                 obtain ⟨bS, kS, arS, psS, EsS, syS, hpreS, hbarsS, hnbS, hdenS, posS, henvS⟩ :=
                   keyS hnl arS0 psS0 wS0 hs0
                 obtain ⟨hpreB, -, -, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
@@ -2167,7 +2168,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
                 obtain ⟨q, hq_mem, hq_at, -⟩ := hq
                 rw [hpsT] at hq_mem
                 exact src_projs_at_empty_of_last_instr hpc hpx hsp_src0 (bar_step_ne_none hi) huniq
-                  (by rw [ho_sr, e_sr]) hsb0 hlt_s q hq_mem hq_at
+                  (by rw [ho_sr, e_sr, hl0f]) hsb0 hlt_s q hq_mem hq_at
           · exfalso
             obtain ⟨side, aliveLt⟩ := cutEnv_side S.lk S.lf (entryCsr := entryCsr) (pin := pin) (ma := ma pi ar0 w0)
               (by
