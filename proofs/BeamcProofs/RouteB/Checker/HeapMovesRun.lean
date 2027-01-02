@@ -321,10 +321,10 @@ theorem body_step {i : Nat} (hki : k ≤ i) (hi : i + 1 ≤ n)
                 have hreg0 : (τ.st (i0 + 1)).m.regs P.arch.retReg = 0 := by
                   have hc2 : (τ.st i).m.condition .Eq = some true := hcond
                   rw [show i = i1 + 1 by omega, e1] at hc2
-                  simp only [MState.condition, MState.setFlags, MState.adv, MacroWindow.cmpCond] at hc2
+                  simp only [MState.condition, MState.setFlags, MState.adv, cmpCond] at hc2
                   rw [hP.cret] at hc2
                   have hbv0 : ((τ.st i1).m.regs P.arch.retReg : BitVec 64) = 0 := by
-                    simpa using hc2
+                    simpa [cmpCond] using hc2
                   rw [show i0 + 1 = i1 by omega]
                   exact hbv0
                 have hr0 : AtHandlerResolver P (τ.st i0) :=
@@ -687,9 +687,11 @@ theorem moves_local {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : Pro
     rcases Nat.lt_or_ge n (i + 3) with hlt | hge
     · obtain rfl : n = i + 2 := by omega
       simp [MachEv.Prog.opAt, hops] at ho2
-      exact .inl (by cases step <;> simp_all [MState.adv])
+      exact .inl (by
+        cases step <;> (try simp_all only [Option.some.injEq, reduceCtorEq]) <;>
+          simp [MState.adv, MState.goto, MState.setFlags])
     have hcond2 : (τ.st (i + 2)).m.condition .Eq = some true := by
-      rw [e2]; simp only [MState.condition, MState.setFlags, MState.adv, MacroWindow.cmpCond]
+      rw [e2]; simp only [MState.condition, MState.setFlags, MState.adv, cmpCond]
       rw [S.prod.cret, z]; simp
     obtain ⟨q3, hq3_lbl, e3⟩ := MacroWindow.local_step_jccTaken (by rw [f2]; exact hops0) ho2 hcond2
       (τ.step (i + 2) (hin.le (by omega)))
@@ -720,7 +722,9 @@ theorem moves_local {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : Pro
         have hr := hrets0 d_nv hd_nv
         have hrh : P.arch.retReg ≠ P.arch.heapReg := S.arch.retHeap
         omega
-      exact .inl (by cases step <;> simp_all [MState.adv, MState.set, Function.update_of_ne hne.symm])
+      exact .inl (by
+        cases step <;> (try simp_all only [Option.some.injEq, reduceCtorEq]) <;>
+          simp [MState.adv, MState.set, Function.update_of_ne hne.symm])
     have e5 := MacroWindow.local_step_movRI (by rw [f4]; exact hops0) ho4 (τ.step (i + 4) (hin.le (by omega)))
     have f5 : (τ.st (i + 5)).func = (τ.st i).func := by rw [e5]; exact f4
     have p5 : (τ.st (i + 5)).m.pc = lp_rerr.val + 2 := by rw [e5]; simp [MState.adv, MState.set]; omega
@@ -729,7 +733,9 @@ theorem moves_local {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : Pro
     rcases Nat.lt_or_ge n (i + 6) with hlt | hge
     · obtain rfl : n = i + 5 := by omega
       simp [MachEv.Prog.opAt, hops] at ho5
-      exact .inl (by cases step <;> simp_all [MState.adv, MState.goto])
+      exact .inl (by
+        cases step <;> (try simp_all only [Option.some.injEq, reduceCtorEq]) <;>
+          simp [MState.adv, MState.goto])
     obtain ⟨q6, hq6_lbl, e6⟩ := MacroWindow.local_step_jmp (by rw [f5]; exact hops0) ho5
       (τ.step (i + 5) (hin.le (by omega)))
     have hq6_eq : q6 = q.val + 4 := huniq l_chk q6 (q.val + 4) hq6_lbl hlbl_chk
