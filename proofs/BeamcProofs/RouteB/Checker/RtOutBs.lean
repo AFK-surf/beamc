@@ -1731,4 +1731,27 @@ theorem bsStart_envDenote_taken {ar ar' : BeamcProofs.SsaSym.Arena} {E : BeamcPr
     BeamcProofs.SsaSym.Ext.envDenote_prefix env pre
   exact BeamcProofs.SsaSym.Ext.envDenote_cleared env1 hcl
 
+/-- `FullRepr` has no `.matchCtx` constructor, so any represented value is never a match context. -/
+theorem fullRepr_ne_matchCtx {view : HeapView} {w : BitVec 64} {v : BeamcProofs.Spec.FullVal}
+    (hv : FullRepr view w v) (addr : Nat) : v ≠ .matchCtx addr := by
+  intro heq; subst heq; cases hv
+
+/-- Combining `bsStart_fullRepr_agree` with `fullRepr_ne_matchCtx`: on a `FullRepr`-represented
+source operand, `retReg = atomTrue` implies `∃ slice, v = .bitstring slice`, and
+`retReg = atomFalse` discharges both `bsStart_src_miss_step` premises directly. -/
+theorem bsStart_fullRepr_bitstring_iff {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog}
+    {rt : BeamcProofs.Spec.Runtime World}
+    {s s' : MachEv.State World} {tr : BeamcProofs.Spec.Trace} {w₁ : World}
+    {v : BeamcProofs.Spec.FullVal}
+    (h : MachEv.RowSem.holds arch abi prog rt .bsStartMatch s tr w₁ s')
+    (hv : FullRepr (heapView arch prog s) (arch.arg s.m 2) v) :
+    (s'.m.regs arch.retReg = MachEv.atomTrue → ∃ slice, v = .bitstring slice) ∧
+    (s'.m.regs arch.retReg = MachEv.atomFalse →
+      (∀ slice, v ≠ .bitstring slice) ∧ (∀ addr, v = .matchCtx addr → False)) := by
+  obtain ⟨ht, hf⟩ := bsStart_fullRepr_agree h hv
+  refine ⟨fun h1 => ?_, fun h2 => ⟨(hf h2).1, fun addr ha => fullRepr_ne_matchCtx hv addr ha⟩⟩
+  rcases ht h1 with hbs | ⟨addr, ha⟩
+  · exact hbs
+  · exact absurd ha (fullRepr_ne_matchCtx hv addr)
+
 end BeamcProofs.RouteB.Checker.RtOutBs
