@@ -2308,6 +2308,8 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
         hregs_cb _ (by rw [x86]; decide)
       have hview6 : MachEv.heapView P.arch P.prog (R.T.st (j + 6)) = MachEv.heapView P.arch P.prog (R.T.st (j + 1)) :=
         MachEv.heapView_congr hmem6 hproc6 (hregs_cb _ (by rw [x86]; decide))
+      have hview6_m : MachEv.heapView P.arch P.prog (movePc (R.T.st (j + 6)) (cl.pos.val + 1)) =
+          MachEv.heapView P.arch P.prog (R.T.st (j + 1)) := hview6
       have hread6 : ∀ l ∈ MachEv.machRoots P.arch abiReal P.prog (movePc (R.T.st k.1) cl.pos.val)
           ((movePc (R.T.st k.1) cl.pos.val).m.pc + 1)
           ((P.tbl.row (.rt .ApplyMfa)).liveX (movePc (R.T.st k.1) cl.pos.val).m)
@@ -2319,13 +2321,12 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
         | reg r' =>
           simp only [MachEv.State.read, movePc, MState.goto]
           have hlive0 : (P.tbl.row (.rt .ApplyMfa)).liveX (movePc (R.T.st k.1) cl.pos.val).m = 0 := by
-            rw [Ks.terms]; rfl
+            obtain ⟨_, _, _, htbl⟩ := S.tbl; rw [htbl]; rfl
           have hcw_t : (P.tbl.row (.rt .ApplyMfa)).ctxWrites = (fun _ => true) := by
-            rw [Ks.terms]; rfl
+            obtain ⟨_, _, _, htbl⟩ := S.tbl; rw [htbl]; rfl
           rw [hlive0, hcw_t] at hl
           have hcsr : r' ∈ P.arch.csrs := ResolverBack.roots_reg S.ret.fc hl
           exact hregs_cb r' (fun he => by rw [he, x86] at hcsr; simp [MachEv.Arch.x86] at hcsr)
-        | ctx f => simp only [MachEv.State.read, movePc, MState.goto, ctxWord, hctx6', hmem6]
       have cbV6 : CallContract.CallBack P.arch abiReal P.prog
           (P.tbl.row (.rt .ApplyMfa)) (movePc (R.T.st k.1) cl.pos.val) (movePc (R.T.st k'.1) (cl.pos.val + 1)) := by
         refine ⟨rfl, hland.func.trans fk.symm, by rw [hkj6, hfr6]; exact cbV.frames,
@@ -2347,11 +2348,11 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
           refine ⟨?_, ?_⟩
           · rw [hkj6]
             refine ⟨fun l hl v hv => ?_, ?_, ?_, ?_, ?_⟩
-            · rw [hread6 l hl, hview6]; exact h.1.1 l hl v hv
-            · rw [hview6, hproc6]; exact h.1.2.1
-            · rw [hview6, hproc6]; exact h.1.2.2.1
-            · rw [hview6, hproc6]; exact h.1.2.2.2.1
-            · rw [hview6, hproc6]; exact h.1.2.2.2.2
+            · rw [hread6 l hl, hview6_m]; exact h.1.1 l hl v hv
+            · rw [hview6_m]; simpa only [movePc, MState.goto, hproc6] using h.1.2.1
+            · rw [hview6_m]; simpa only [movePc, MState.goto, hproc6] using h.1.2.2.1
+            · rw [hview6_m]; simpa only [movePc, MState.goto, hproc6] using h.1.2.2.2.1
+            · rw [hview6_m]; simpa only [movePc, MState.goto, hproc6] using h.1.2.2.2.2
           · intro r' hr' hnr'
             rw [hkj6]; show (R.T.st (j + 6)).m.regs r' = _
             rw [hregs_cb r' (fun he => by rw [he, x86] at hr'; simp [MachEv.Arch.x86] at hr')]
