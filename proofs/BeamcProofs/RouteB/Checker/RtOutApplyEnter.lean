@@ -2263,14 +2263,17 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
         cases Option.some.inj he'
         refine .inr ⟨rfl, ?_⟩
         have hlp_t := BeamcProofs.CertCheck.CaughtPos.landPos_of_target F.edge.rows het
+        have hcode_eq : (P.X g).code = P.code := (S.shared g hg).2.2.2.2.1
+        rw [← hcode_eq]
+        have hmod : σ'.frame.point.modAtom = (P.X g).m := by
+          rw [show σ'.frame.point.modAtom = σ'.currentModule from by
+            have := hmd'; rfl]
+          exact hmd'.trans X.md
         have hpt_eq : σ'.frame.point = ⟨(P.X g).m, xt.pc⟩ := by
           cases hpt : σ'.frame.point with
           | mk m_p pc_p =>
-            have hpc_p : pc_p = xt.pc := by rw [hpt] at hpc'; exact hpc'
-            have hm_p : m_p = (P.X g).m := by
-              rw [hpt] at hmd'
-              exact (show m_p = σ1.currentModule from by exact hmd'.trans (by rfl)).trans X.md
-            exact congrArg₂ _ hm_p hpc_p
+            rw [hpt] at hmod hpc'
+            exact congrArg₂ _ hmod hpc'
         rw [hpt_eq]
         exact hlp_t
       have hexc_k' : MachEv.ExcOf P.arch abiReal P.prog (R.T.st k'.1) e_c ∧ e_c.stacktrace = .nil := by
@@ -2333,8 +2336,8 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
             simp only [List.mem_append, List.mem_map, List.mem_filter, Bool.not_true, and_false,
               exists_false, or_false] at hl ⊢
             rcases hl with ((h1 | h2) | ⟨a, _, ha⟩) | ⟨a, _, ha⟩
-            · exact .inl h1
-            · exact .inr h2
+            · exact Or.inl (Or.inl (Or.inl h1))
+            · exact Or.inl (Or.inl (Or.inr h2))
             · exact nomatch ha
             · exact nomatch ha
           have hcsr : r' ∈ P.arch.csrs := ResolverBack.roots_reg S.ret.fc hl0
