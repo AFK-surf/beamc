@@ -48863,8 +48863,8 @@ def mach_verify.linear.table.admitted_row
     Visibility: public -/
 @[global_simps, irreducible]
 def mach_verify.linear.table.ADMITTED
-  : Array BeamcCore.MachVerify.mach_verify.linear.table.Admitted 246#usize :=
-  Array.make 246#usize [
+  : Array BeamcCore.MachVerify.mach_verify.linear.table.Admitted 267#usize :=
+  Array.make 267#usize [
     ({
        module := (toStr "erlang"),
        function := (toStr "get_module_info"),
@@ -51324,6 +51324,216 @@ def mach_verify.linear.table.ADMITTED
        suspends := false,
        may_exit := true,
        fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "list_to_tuple"),
+       arity := 1#usize,
+       footprint := 0#u8,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "unicode"),
+       function := (toStr "characters_to_list"),
+       arity := 2#usize,
+       footprint := 0#u8,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "function_exported"),
+       arity := 3#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "unicode"),
+       function := (toStr "characters_to_binary"),
+       arity := 2#usize,
+       footprint := 0#u8,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "pid_to_list"),
+       arity := 1#usize,
+       footprint := 0#u8,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "port_to_list"),
+       arity := 1#usize,
+       footprint := 0#u8,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "is_builtin"),
+       arity := 3#usize,
+       footprint := 0#u8,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "md5_update"),
+       arity := 2#usize,
+       footprint := 0#u8,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "nodes"),
+       arity := 1#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erts_internal"),
+       function := (toStr "list_to_integer"),
+       arity := 2#usize,
+       footprint := 0#u8,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "loaded"),
+       arity := 0#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "md5_final"),
+       arity := 1#usize,
+       footprint := 0#u8,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "md5_init"),
+       arity := 0#usize,
+       footprint := 0#u8,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "nodes"),
+       arity := 2#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "pre_loaded"),
+       arity := 0#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "ref_to_list"),
+       arity := 1#usize,
+       footprint := 0#u8,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "os"),
+       function := (toStr "getpid"),
+       arity := 0#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "net_kernel"),
+       function := (toStr "dflag_unicode_io"),
+       arity := 1#usize,
+       footprint := 0#u8,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "io"),
+       function := (toStr "printable_range"),
+       arity := 0#usize,
+       footprint := 0#u8,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "error_logger"),
+       function := (toStr "warning_map"),
+       arity := 0#usize,
+       footprint := 0#u8,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "string"),
+       function := (toStr "list_to_float"),
+       arity := 1#usize,
+       footprint := 0#u8,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
      } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted)
     ]
 
@@ -51340,7 +51550,7 @@ def mach_verify.linear.table.admitted_at
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs', lines 67:0-67:38
     Visibility: public -/
 @[global_simps, irreducible]
-def mach_verify.linear.table.ADMITTED_COUNT : Std.Usize := 246#usize
+def mach_verify.linear.table.ADMITTED_COUNT : Std.Usize := 267#usize
 
 /-- [beamc_core::mach_verify::linear::table::f0_builtin]: loop body 0:
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs', lines 645:4-654:1

@@ -2821,6 +2821,9 @@ pub(crate) fn spawn_system_process(p: &mut Process, args: &[Eterm]) -> Result<Et
     Ok(spawn_common(p, args, options)?.pid)
 }
 pub fn b_function_exported(_p: &mut Process, a: &[Eterm]) -> Result<Eterm, Exc> {
+    if !a[0].is_atom() || !a[1].is_atom() {
+        return Err(Exc::badarg());
+    }
     let n = a[2].as_small().ok_or_else(Exc::badarg)?;
     let Ok(arity) = u32::try_from(n) else {
         return Ok(Eterm::FALSE);

@@ -64,7 +64,7 @@ pub struct Admitted {
 }
 
 /// Number of admitted builtins.
-pub const ADMITTED_COUNT: usize = 246;
+pub const ADMITTED_COUNT: usize = 267;
 
 /// **The admitted builtins**, the one list (lead ruling: a whitelist; BIF model r3, A0): the
 /// builtins certified code may call, the runtime gate's list (`R-RT-BIF-GATE`, beamrt reads it)
@@ -644,6 +644,49 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
     Admitted { module: "erlang", function: "has_prepared_code_on_load", arity: 1, footprint: FP_WORLD,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
     Admitted { module: "erlang", function: "display_string", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Pure and read-only non-suspending F0Commutes OTP 29 BIF batch (twenty-eighth batch):
+    Admitted { module: "erlang", function: "list_to_tuple", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "unicode", function: "characters_to_list", arity: 2, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "function_exported", arity: 3, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "unicode", function: "characters_to_binary", arity: 2, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "pid_to_list", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "port_to_list", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "is_builtin", arity: 3, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "md5_update", arity: 2, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "nodes", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erts_internal", function: "list_to_integer", arity: 2, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "loaded", arity: 0, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "md5_final", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "md5_init", arity: 0, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "nodes", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "pre_loaded", arity: 0, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "ref_to_list", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "os", function: "getpid", arity: 0, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "net_kernel", function: "dflag_unicode_io", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "io", function: "printable_range", arity: 0, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "error_logger", function: "warning_map", arity: 0, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "string", function: "list_to_float", arity: 1, footprint: 0,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
 ];
 

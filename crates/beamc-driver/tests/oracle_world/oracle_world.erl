@@ -306,7 +306,28 @@ s({erlang, registered}, []) -> R = erlang:registered(), id(R);
 s({erlang, processes}, []) -> R = erlang:processes(), id(R);
 s({erlang, ports}, []) -> R = erlang:ports(), id(R);
 s({erlang, has_prepared_code_on_load}, [M]) -> R = erlang:has_prepared_code_on_load(M), id(R);
-s({erlang, display_string}, [D, S]) -> R = erlang:display_string(D, S), id(R).
+s({erlang, display_string}, [D, S]) -> R = erlang:display_string(D, S), id(R);
+s({erlang, list_to_tuple}, [L]) -> R = erlang:list_to_tuple(L), id(R);
+s({unicode, characters_to_list}, [D, E]) -> R = unicode:characters_to_list(D, E), id(R);
+s({erlang, function_exported}, [M, F, A]) -> R = erlang:function_exported(M, F, A), id(R);
+s({unicode, characters_to_binary}, [D, E]) -> R = unicode:characters_to_binary(D, E), id(R);
+s({erlang, pid_to_list}, [P]) -> R = erlang:pid_to_list(P), id(R);
+s({erlang, port_to_list}, [P]) -> R = erlang:port_to_list(P), id(R);
+s({erlang, is_builtin}, [M, F, A]) -> R = erlang:is_builtin(M, F, A), id(R);
+s({erlang, md5_update}, [C, D]) -> R = erlang:md5_update(C, D), id(R);
+s({erlang, nodes}, [A]) -> R = erlang:nodes(A), id(R);
+s({erts_internal, list_to_integer}, [L, B]) -> R = erts_internal:list_to_integer(L, B), id(R);
+s({erlang, loaded}, []) -> R = erlang:loaded(), id(R);
+s({erlang, md5_final}, [C]) -> R = erlang:md5_final(C), id(R);
+s({erlang, md5_init}, []) -> R = erlang:md5_init(), id(R);
+s({erlang, nodes}, [A, O]) -> R = erlang:nodes(A, O), id(R);
+s({erlang, pre_loaded}, []) -> R = erlang:pre_loaded(), id(R);
+s({erlang, ref_to_list}, [Ref]) -> R = erlang:ref_to_list(Ref), id(R);
+s({os, getpid}, []) -> R = os:getpid(), id(R);
+s({net_kernel, dflag_unicode_io}, [P]) -> R = net_kernel:dflag_unicode_io(P), id(R);
+s({io, printable_range}, []) -> R = io:printable_range(), id(R);
+s({error_logger, warning_map}, []) -> R = error_logger:warning_map(), id(R);
+s({string, list_to_float}, [L]) -> R = string:list_to_float(L), id(R).
 
 t(get_module_info, [M]) -> erlang:get_module_info(M);
 t(get_module_info, [M, I]) -> erlang:get_module_info(M, I);
@@ -554,7 +575,28 @@ t({erlang, registered}, []) -> erlang:registered();
 t({erlang, processes}, []) -> erlang:processes();
 t({erlang, ports}, []) -> erlang:ports();
 t({erlang, has_prepared_code_on_load}, [M]) -> erlang:has_prepared_code_on_load(M);
-t({erlang, display_string}, [D, S]) -> erlang:display_string(D, S).
+t({erlang, display_string}, [D, S]) -> erlang:display_string(D, S);
+t({erlang, list_to_tuple}, [L]) -> erlang:list_to_tuple(L);
+t({unicode, characters_to_list}, [D, E]) -> unicode:characters_to_list(D, E);
+t({erlang, function_exported}, [M, F, A]) -> erlang:function_exported(M, F, A);
+t({unicode, characters_to_binary}, [D, E]) -> unicode:characters_to_binary(D, E);
+t({erlang, pid_to_list}, [P]) -> erlang:pid_to_list(P);
+t({erlang, port_to_list}, [P]) -> erlang:port_to_list(P);
+t({erlang, is_builtin}, [M, F, A]) -> erlang:is_builtin(M, F, A);
+t({erlang, md5_update}, [C, D]) -> erlang:md5_update(C, D);
+t({erlang, nodes}, [A]) -> erlang:nodes(A);
+t({erts_internal, list_to_integer}, [L, B]) -> erts_internal:list_to_integer(L, B);
+t({erlang, loaded}, []) -> erlang:loaded();
+t({erlang, md5_final}, [C]) -> erlang:md5_final(C);
+t({erlang, md5_init}, []) -> erlang:md5_init();
+t({erlang, nodes}, [A, O]) -> erlang:nodes(A, O);
+t({erlang, pre_loaded}, []) -> erlang:pre_loaded();
+t({erlang, ref_to_list}, [Ref]) -> erlang:ref_to_list(Ref);
+t({os, getpid}, []) -> os:getpid();
+t({net_kernel, dflag_unicode_io}, [P]) -> net_kernel:dflag_unicode_io(P);
+t({io, printable_range}, []) -> io:printable_range();
+t({error_logger, warning_map}, []) -> error_logger:warning_map();
+t({string, list_to_float}, [L]) -> string:list_to_float(L).
 
 %% `{r, Result}` or `{Class, Reason}`
 try_(F) -> try F() catch C:R -> {C, R} end.
@@ -1545,7 +1587,33 @@ batch14_cases() ->
     [record({"erlang:processes/0", ok, Form}, fun() -> case bif({erlang, processes}, [], Form) of {r, L} -> {r, is_list(L)}; R -> R end end) || Form <- [s, t, a]],
     [record({"erlang:ports/0", ok, Form}, fun() -> case bif({erlang, ports}, [], Form) of {r, L} -> {r, is_list(L)}; R -> R end end) || Form <- [s, t, a]],
     bifs("erlang:has_prepared_code_on_load/1", {erlang, has_prepared_code_on_load}, [{erlang, [erlang]}, {bad, [123]}]),
-    bifs("erlang:display_string/2", {erlang, display_string}, [{empty, [stdout, ""]}, {bad, [123, ok]}]).
+    bifs("erlang:display_string/2", {erlang, display_string}, [{empty, [stdout, ""]}, {bad, [123, ok]}]),
+    bifs("erlang:list_to_tuple/1", {erlang, list_to_tuple}, [{ok, [[1, 2]]}, {bad, [ok]}]),
+    bifs("unicode:characters_to_list/2", {unicode, characters_to_list}, [{ok, [<<"hi">>, utf8]}, {bad, [ok, utf8]}]),
+    bifs("erlang:function_exported/3", {erlang, function_exported}, [{ok, [erlang, length, 1]}, {bad, [123, length, 1]}]),
+    bifs("unicode:characters_to_binary/2", {unicode, characters_to_binary}, [{ok, ["hi", utf8]}, {bad, [ok, utf8]}]),
+    [record({"erlang:pid_to_list/1", ok, Form}, fun() -> case bif({erlang, pid_to_list}, [self()], Form) of {r, L} -> {r, is_list(L)}; R -> R end end) || Form <- [s, t, a]],
+    bifs("erlang:pid_to_list/1", {erlang, pid_to_list}, [{bad, [ok]}]),
+    [record({"erlang:port_to_list/1", ok, Form}, fun() -> case erlang:ports() of [P | _] -> case bif({erlang, port_to_list}, [P], Form) of {r, L} -> {r, is_list(L)}; R -> R end; [] -> {r, true} end end) || Form <- [s, t, a]],
+    bifs("erlang:port_to_list/1", {erlang, port_to_list}, [{bad, [ok]}]),
+    bifs("erlang:is_builtin/3", {erlang, is_builtin}, [{ok, [erlang, length, 1]}, {bad, [123, length, 1]}]),
+    [record({"erlang:md5_update/2", ok, Form}, fun() -> case bif({erlang, md5_update}, [erlang:md5_init(), <<"a">>], Form) of {r, B} -> {r, is_binary(B)}; R -> R end end) || Form <- [s, t, a]],
+    bifs("erlang:md5_update/2", {erlang, md5_update}, [{bad, [ok, <<"a">>]}]),
+    bifs("erlang:nodes/1", {erlang, nodes}, [{visible, [visible]}, {bad, [123]}]),
+    bifs("erts_internal:list_to_integer/2", {erts_internal, list_to_integer}, [{ok, ["42", 10]}, {bad, [ok, 10]}]),
+    [record({"erlang:loaded/0", ok, Form}, fun() -> case bif({erlang, loaded}, [], Form) of {r, L} -> {r, is_list(L)}; R -> R end end) || Form <- [s, t, a]],
+    [record({"erlang:md5_final/1", ok, Form}, fun() -> bif({erlang, md5_final}, [erlang:md5_update(erlang:md5_init(), <<"a">>)], Form) end) || Form <- [s, t, a]],
+    bifs("erlang:md5_final/1", {erlang, md5_final}, [{bad, [ok]}]),
+    [record({"erlang:md5_init/0", ok, Form}, fun() -> case bif({erlang, md5_init}, [], Form) of {r, B} -> {r, is_binary(B)}; R -> R end end) || Form <- [s, t, a]],
+    bifs("erlang:nodes/2", {erlang, nodes}, [{visible, [visible, #{}]}, {bad, [123, ok]}]),
+    [record({"erlang:pre_loaded/0", ok, Form}, fun() -> case bif({erlang, pre_loaded}, [], Form) of {r, L} -> {r, is_list(L)}; R -> R end end) || Form <- [s, t, a]],
+    [record({"erlang:ref_to_list/1", ok, Form}, fun() -> case bif({erlang, ref_to_list}, [make_ref()], Form) of {r, L} -> {r, is_list(L)}; R -> R end end) || Form <- [s, t, a]],
+    bifs("erlang:ref_to_list/1", {erlang, ref_to_list}, [{bad, [ok]}]),
+    [record({"os:getpid/0", ok, Form}, fun() -> case bif({os, getpid}, [], Form) of {r, L} -> {r, is_list(L)}; R -> R end end) || Form <- [s, t, a]],
+    [record({"net_kernel:dflag_unicode_io/1", ok, Form}, fun() -> bif({net_kernel, dflag_unicode_io}, [self()], Form) end) || Form <- [s, t, a]],
+    bifs("io:printable_range/0", {io, printable_range}, [{ok, []}]),
+    bifs("error_logger:warning_map/0", {error_logger, warning_map}, [{ok, []}]),
+    bifs("string:list_to_float/1", {string, list_to_float}, [{ok, ["1.5"]}, {bad, [ok]}]).
 
 %% ---- send
 

@@ -22,7 +22,7 @@ const TARGETS: [Target; 3] = [
     Target::MacOSAArch64,
 ];
 
-// Atoms: 0 = m, 1 = erlang, 2 = get_module_info, 3 = module_info, 4 = list_to_tuple,
+// Atoms: 0 = m, 1 = erlang, 2 = get_module_info, 3 = module_info, 4 = exit,
 // 5 = function_clause, 6 = ok, 7 = error.
 fn atoms() -> Vec<String> {
     vec![
@@ -30,7 +30,7 @@ fn atoms() -> Vec<String> {
         "erlang".into(),
         "get_module_info".into(),
         "module_info".into(),
-        "list_to_tuple".into(),
+        "exit".into(),
         "function_clause".into(),
         "ok".into(),
         "error".into(),
@@ -124,7 +124,7 @@ fn f0_functions() -> Vec<SsaFunction> {
                 SsaTerm::Return(vec![ValId(1)]),
             )],
         ),
-        // f(X) -> erlang:list_to_tuple(X).   (direct BIF tail call: not an F0 builtin, uncovered)
+        // f(X) -> erlang:exit(X, X).   (direct BIF tail call: not an F0 builtin, uncovered)
         func(
             4,
             vec![ValId(0)],
@@ -136,7 +136,7 @@ fn f0_functions() -> Vec<SsaFunction> {
                 SsaTerm::TailCallBif {
                     mod_atom: 1,
                     fun_atom: 4,
-                    args: vec![ValId(0)],
+                    args: vec![ValId(0), ValId(0)],
                 },
             )],
         ),
@@ -288,7 +288,7 @@ fn f0_functions() -> Vec<SsaFunction> {
     ]
 }
 
-/// `erlang:list_to_tuple/1` is a direct BIF but not an F0 builtin.
+/// `erlang:exit/2` is a direct BIF but not an F0 builtin.
 const NON_F0_BUILTIN_FN: usize = 4;
 
 fn program() -> LowProgram {
@@ -671,8 +671,6 @@ fn f0_builtin_matches_the_list() {
         ("erlang", "get", 2),
         ("erlang", "get_keys", 0),
         ("erlang", "node", 2),
-        ("erlang", "nodes", 1),
-        ("erlang", "nodes", 2),
         ("erlang", "band", 1),
         ("ets", "get", 1),
         ("erlang", "error", 0),
@@ -701,8 +699,6 @@ fn f0_builtin_matches_the_list() {
         ("maps", "from_list", 2),
         ("lists", "keymember", 2),
         ("erlang", "iolist_to_binary", 2),
-        ("unicode", "characters_to_list", 2),
-        ("unicode", "characters_to_binary", 2),
         ("erlang", "list_to_integer", 2),
         ("erlang", "hd", 0),
         ("erlang", "hd", 2),
@@ -730,7 +726,7 @@ fn f0_builtin_matches_the_list() {
     for (m, f, a) in near {
         assert!(!f0_builtin(m, f, a), "{m}:{f}/{a}");
     }
-    assert_eq!(ADMITTED.len(), 246);
+    assert_eq!(ADMITTED.len(), 267);
 }
 
 /// `ARG_ADMITTED`: `arg_row_from` walks exactly the rows of a name in table order; no row's name

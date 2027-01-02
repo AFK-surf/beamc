@@ -2498,7 +2498,7 @@ def AdmittedRow (e : mach_verify.linear.table.Admitted) (t : String × String ×
 
 /-- **The extracted `ADMITTED` is `f0Builtins`, row for row** (A0: one list; adding a builtin is
 adding a row on both sides, `f0_builtins_match_the_lean_spec` keeps them equal). -/
-private theorem f0Builtins_length : f0Builtins.length = 246 := by decide +kernel
+private theorem f0Builtins_length : f0Builtins.length = 267 := by decide +kernel
 
 private theorem admitted_count_val :
     mach_verify.linear.table.ADMITTED_COUNT.val = f0Builtins.length := by

@@ -555,7 +555,18 @@ def f0Builtins : List (String × String × Nat) :=
     ("erlang", "module_loaded", 1), ("file", "native_name_encoding", 0),
     ("erlang", "registered", 0), ("erlang", "processes", 0),
     ("erlang", "ports", 0),
-    ("erlang", "has_prepared_code_on_load", 1), ("erlang", "display_string", 2)]
+    ("erlang", "has_prepared_code_on_load", 1), ("erlang", "display_string", 2),
+    ("erlang", "list_to_tuple", 1), ("unicode", "characters_to_list", 2),
+    ("erlang", "function_exported", 3), ("unicode", "characters_to_binary", 2),
+    ("erlang", "pid_to_list", 1), ("erlang", "port_to_list", 1),
+    ("erlang", "is_builtin", 3), ("erlang", "md5_update", 2),
+    ("erlang", "nodes", 1), ("erts_internal", "list_to_integer", 2),
+    ("erlang", "loaded", 0), ("erlang", "md5_final", 1),
+    ("erlang", "md5_init", 0), ("erlang", "nodes", 2),
+    ("erlang", "pre_loaded", 0), ("erlang", "ref_to_list", 1),
+    ("os", "getpid", 0), ("net_kernel", "dflag_unicode_io", 1),
+    ("io", "printable_range", 0), ("error_logger", "warning_map", 0),
+    ("string", "list_to_float", 1)]
 
 /-- A pattern of an argument row (`ARG_ADMITTED`'s `ArgPat`). -/
 inductive F0ArgPat where

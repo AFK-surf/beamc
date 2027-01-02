@@ -1538,7 +1538,7 @@ fn builtins_answer_through_the_thunks() {
         let pat = heap::make_binary(p, b",");
         let tup = heap::make_tuple(p, &[Eterm::small(1)]);
         let (float, digits, decimal) = (heap::make_float(p, 1.5), heap::make_charlist(p, "ok"), heap::make_binary(p, b"-12"));
-        let cases: [Case; 419] = [
+        let cases: [Case; 453] = [
             ("erlang", "get_module_info", vec![Eterm::small(1)], Err((error, "badarg"))),
             ("erlang", "get_module_info", vec![Eterm::small(1), Eterm::OK], Err((error, "badarg"))),
             ("erlang", "halt", vec![Eterm::OK, Eterm::NIL], Err((error, "badarg"))),
@@ -1960,6 +1960,40 @@ fn builtins_answer_through_the_thunks() {
             ("erlang", "has_prepared_code_on_load", vec![Eterm::small(123)], Err((error, "badarg"))),
             ("erlang", "display_string", vec![crate::atom!("stdout"), heap::make_charlist(p, "")], Ok("true")),
             ("erlang", "display_string", vec![Eterm::small(123), Eterm::OK], Err((error, "badarg"))),
+            ("erlang", "list_to_tuple", vec![heap::make_list(p, &[Eterm::small(1), Eterm::small(2)])], Ok("{1,2}")),
+            ("erlang", "list_to_tuple", vec![Eterm::OK], Err((error, "badarg"))),
+            ("unicode", "characters_to_list", vec![heap::make_binary(p, b"hi"), crate::atom!("utf8")], Ok("\"hi\"")),
+            ("unicode", "characters_to_list", vec![Eterm::OK, crate::atom!("utf8")], Err((error, "badarg"))),
+            ("erlang", "function_exported", vec![crate::atom!("erlang"), crate::atom!("length"), Eterm::small(1)], Ok("true")),
+            ("erlang", "function_exported", vec![Eterm::small(123), crate::atom!("length"), Eterm::small(1)], Err((error, "badarg"))),
+            ("unicode", "characters_to_binary", vec![heap::make_charlist(p, "hi"), crate::atom!("utf8")], Ok("<<\"hi\">>")),
+            ("unicode", "characters_to_binary", vec![Eterm::OK, crate::atom!("utf8")], Err((error, "badarg"))),
+            ("erlang", "pid_to_list", vec![p.pid()], Ok("a list")),
+            ("erlang", "pid_to_list", vec![Eterm::OK], Err((error, "badarg"))),
+            ("erlang", "port_to_list", vec![Eterm::OK], Err((error, "badarg"))),
+            ("erlang", "is_builtin", vec![crate::atom!("erlang"), crate::atom!("length"), Eterm::small(1)], Ok("true")),
+            ("erlang", "is_builtin", vec![Eterm::small(123), crate::atom!("length"), Eterm::small(1)], Err((error, "badarg"))),
+            ("erlang", "md5_update", vec![crate::bif::call(p, bif::lookup(crate::atom!("erlang"), crate::atom!("md5_init"), 0).unwrap(), &[]).unwrap(), heap::make_binary(p, b"a")], Ok("a binary")),
+            ("erlang", "md5_update", vec![Eterm::OK, heap::make_binary(p, b"a")], Err((error, "badarg"))),
+            ("erlang", "nodes", vec![crate::atom!("visible")], Ok("[]")),
+            ("erlang", "nodes", vec![Eterm::small(123)], Err((error, "badarg"))),
+            ("erts_internal", "list_to_integer", vec![heap::make_charlist(p, "42"), Eterm::small(10)], Ok("{42,[]}")),
+            ("erts_internal", "list_to_integer", vec![Eterm::OK, Eterm::small(10)], Ok("not_a_list")),
+            ("erlang", "loaded", vec![], Ok("a list")),
+            ("erlang", "md5_final", vec![crate::bif::call(p, bif::lookup(crate::atom!("erlang"), crate::atom!("md5_init"), 0).unwrap(), &[]).unwrap()], Ok("a binary")),
+            ("erlang", "md5_final", vec![Eterm::OK], Err((error, "badarg"))),
+            ("erlang", "md5_init", vec![], Ok("a binary")),
+            ("erlang", "nodes", vec![crate::atom!("visible"), crate::map::from_pairs(p, &[])], Ok("[]")),
+            ("erlang", "nodes", vec![Eterm::small(123), Eterm::OK], Err((error, "badarg"))),
+            ("erlang", "pre_loaded", vec![], Ok("a list")),
+            ("erlang", "ref_to_list", vec![crate::bif::call(p, bif::lookup(crate::atom!("erlang"), crate::atom!("make_ref"), 0).unwrap(), &[]).unwrap()], Ok("a list")),
+            ("erlang", "ref_to_list", vec![Eterm::OK], Err((error, "badarg"))),
+            ("os", "getpid", vec![], Ok("a list")),
+            ("net_kernel", "dflag_unicode_io", vec![p.pid()], Ok("true")),
+            ("io", "printable_range", vec![], Ok("latin1")),
+            ("error_logger", "warning_map", vec![], Ok("warning")),
+            ("string", "list_to_float", vec![heap::make_charlist(p, "1.5")], Ok("{1.500000e+00,[]}")),
+            ("string", "list_to_float", vec![Eterm::OK], Ok("{error,not_a_list}")),
         ];
         for row in beamc_core::mach_verify::linear::table::ADMITTED {
             let key = (row.module, row.function, row.arity);
@@ -1981,8 +2015,14 @@ fn builtins_answer_through_the_thunks() {
             let key = direct_key(module, name, arity);
             let by_name_only = ["get_module_info", "halt", "load_nif", "nif_error", "display", "nodes",
                 "getenv", "module_loaded", "native_name_encoding", "registered", "processes",
-                "ports", "has_prepared_code_on_load", "display_string"].contains(&name)
-                || (module, name) == ("persistent_term", "put");
+                "ports", "has_prepared_code_on_load", "display_string",
+                "function_exported", "pid_to_list", "port_to_list", "is_builtin",
+                "md5_update", "loaded", "md5_final", "md5_init", "pre_loaded",
+                "ref_to_list", "getpid", "dflag_unicode_io", "printable_range",
+                "warning_map"].contains(&name)
+                || (module, name) == ("persistent_term", "put")
+                || (module, name) == ("erts_internal", "list_to_integer")
+                || (module, name) == ("string", "list_to_float");
             assert_eq!(key.is_none(), by_name_only, "{module}:{name}/{arity}");
             let word = |i: usize| args.get(i).map_or(0, |arg| arg.0);
             let event = [Event::Builtin(format!("{module}:{name}/{arity}"))];
@@ -2022,6 +2062,7 @@ fn builtins_answer_through_the_thunks() {
                             "_" => answer.is_small(),
                             "an integer" => answer.is_integer(),
                             "a list" => answer.is_list(),
+                            "a binary" => answer.is_binary(),
                             "a tuple" => answer.is_tuple(),
                             "the caller" => answer == p.pid(),
                             "a reference" => answer.is_local_ref(),
@@ -3598,6 +3639,40 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
     ("erlang", "has_prepared_code_on_load", |_| vec![Eterm::small(123)]),
     ("erlang", "display_string", |p| vec![crate::atom!("stdout"), heap::make_charlist(p, "")]),
     ("erlang", "display_string", |_| vec![Eterm::small(123), Eterm::OK]),
+    ("erlang", "list_to_tuple", |p| vec![heap::make_list(p, &[Eterm::small(1), Eterm::small(2)])]),
+    ("erlang", "list_to_tuple", |_| vec![Eterm::OK]),
+    ("unicode", "characters_to_list", |p| vec![heap::make_binary(p, b"hi"), crate::atom!("utf8")]),
+    ("unicode", "characters_to_list", |_| vec![Eterm::OK, crate::atom!("utf8")]),
+    ("erlang", "function_exported", |_| vec![crate::atom!("erlang"), crate::atom!("length"), Eterm::small(1)]),
+    ("erlang", "function_exported", |_| vec![Eterm::small(123), crate::atom!("length"), Eterm::small(1)]),
+    ("unicode", "characters_to_binary", |p| vec![heap::make_charlist(p, "hi"), crate::atom!("utf8")]),
+    ("unicode", "characters_to_binary", |_| vec![Eterm::OK, crate::atom!("utf8")]),
+    ("erlang", "pid_to_list", |p| vec![p.pid()]),
+    ("erlang", "pid_to_list", |_| vec![Eterm::OK]),
+    ("erlang", "port_to_list", |_| vec![Eterm::OK]),
+    ("erlang", "is_builtin", |_| vec![crate::atom!("erlang"), crate::atom!("length"), Eterm::small(1)]),
+    ("erlang", "is_builtin", |_| vec![Eterm::small(123), crate::atom!("length"), Eterm::small(1)]),
+    ("erlang", "md5_update", |p| vec![crate::bif::call(p, bif::lookup(crate::atom!("erlang"), crate::atom!("md5_init"), 0).unwrap(), &[]).unwrap(), heap::make_binary(p, b"a")]),
+    ("erlang", "md5_update", |p| vec![Eterm::OK, heap::make_binary(p, b"a")]),
+    ("erlang", "nodes", |_| vec![crate::atom!("visible")]),
+    ("erlang", "nodes", |_| vec![Eterm::small(123)]),
+    ("erts_internal", "list_to_integer", |p| vec![heap::make_charlist(p, "42"), Eterm::small(10)]),
+    ("erts_internal", "list_to_integer", |_| vec![Eterm::OK, Eterm::small(10)]),
+    ("erlang", "loaded", |_| vec![]),
+    ("erlang", "md5_final", |p| vec![crate::bif::call(p, bif::lookup(crate::atom!("erlang"), crate::atom!("md5_init"), 0).unwrap(), &[]).unwrap()]),
+    ("erlang", "md5_final", |_| vec![Eterm::OK]),
+    ("erlang", "md5_init", |_| vec![]),
+    ("erlang", "nodes", |p| vec![crate::atom!("visible"), crate::map::from_pairs(p, &[])]),
+    ("erlang", "nodes", |_| vec![Eterm::small(123), Eterm::OK]),
+    ("erlang", "pre_loaded", |_| vec![]),
+    ("erlang", "ref_to_list", |p| vec![crate::bif::call(p, bif::lookup(crate::atom!("erlang"), crate::atom!("make_ref"), 0).unwrap(), &[]).unwrap()]),
+    ("erlang", "ref_to_list", |_| vec![Eterm::OK]),
+    ("os", "getpid", |_| vec![]),
+    ("net_kernel", "dflag_unicode_io", |p| vec![p.pid()]),
+    ("io", "printable_range", |_| vec![]),
+    ("error_logger", "warning_map", |_| vec![]),
+    ("string", "list_to_float", |p| vec![heap::make_charlist(p, "1.5")]),
+    ("string", "list_to_float", |_| vec![Eterm::OK]),
     // Controls: an answer that a queued request changes; a queued message, and a queued exit signal, that the
     // builtin has dealt with otherwise; a builtin that puts a message into its caller's own queue.
     ("control: answer", "group_leader", |_| vec![]),
@@ -3632,7 +3707,12 @@ const NEVER_RAISE: &[(&str, &str, &str)] =
       ("erlang", "term_to_binary", "1"), ("erlang", "term_to_iovec", "1"),
       ("file", "native_name_encoding", "0"),
       ("erlang", "registered", "0"), ("erlang", "processes", "0"),
-      ("erlang", "ports", "0")];
+      ("erlang", "ports", "0"),
+      ("erlang", "loaded", "0"), ("erlang", "md5_init", "0"),
+      ("erlang", "pre_loaded", "0"), ("os", "getpid", "0"),
+      ("net_kernel", "dflag_unicode_io", "1"),
+      ("io", "printable_range", "0"), ("error_logger", "warning_map", "0"),
+      ("erts_internal", "list_to_integer", "2"), ("string", "list_to_float", "1")];
 
 /// `{sent, [Binary, 1]}`, the binary off the heap.
 fn a_message(p: &mut Process) -> Eterm {
@@ -3999,6 +4079,8 @@ fn commute_body(p: &mut Process) {
             format!("a number: {}", p.x(0).is_integer()) // two runs are two moments
         } else if name == "timestamp" {
             format!("a triple: {}", p.x(0).is_tuple()) // two runs are two moments
+        } else if name == "getpid" {
+            format!("a list: {}", p.x(0).is_list()) // two runs are two processes
         } else {
             show(p.x(0))
         };

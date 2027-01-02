@@ -191,9 +191,9 @@ mod tests {
     #[test]
     fn an_unadmitted_builtin_ends_a_certified_instance() {
         let out = in_child("certified::tests::an_unadmitted_builtin_ends_a_certified_instance", || {
-            call_by_mfa("erlang", "list_to_tuple", &[Eterm::NIL])
+            call_by_mfa("erlang", "exit", &[Eterm::from_pid(1), Eterm::OK])
         });
-        assert_gated(&out, "builtin erlang:list_to_tuple/1");
+        assert_gated(&out, "builtin erlang:exit/2");
     }
 
     /// `erlang:load_nif/2` is admitted (N-CLOSED): in a certified instance it binds the calling
@@ -292,7 +292,7 @@ mod tests {
         assert!(!adm("os", "set_signal", &[a("sigint"), a("handle")]));
         assert!(!adm("os", "set_signal", &[a("sigcont"), a("ignore")]));
         assert!(adm("erlang", "display", &[Eterm::small(1)]));
-        assert!(!adm("erlang", "list_to_tuple", &[Eterm::NIL]));
+        assert!(!adm("erlang", "exit", &[Eterm::from_pid(1), Eterm::OK]));
         for r in super::ARG_ADMITTED.iter() {
             assert!(!super::row_admits(r, me, &[]), "{}:{} with no arguments", r.module, r.function);
         }
@@ -536,12 +536,12 @@ mod tests {
         let out = in_child("certified::tests::an_unadmitted_direct_slot_ends_a_certified_instance", || {
             let slot = crate::bif::DIRECT_BIFS
                 .iter()
-                .find(|s| !s.family && (s.module, s.name, s.arity) == ("erlang", "list_to_tuple", 1))
-                .expect("erlang:list_to_tuple/1 is a core direct slot");
-            crate::bif_fast::gate_direct(slot, Eterm::from_pid(1), &[Eterm::NIL]);
+                .find(|s| !s.family && (s.module, s.name, s.arity) == ("erlang", "exit", 2))
+                .expect("erlang:exit/2 is a core direct slot");
+            crate::bif_fast::gate_direct(slot, Eterm::from_pid(1), &[Eterm::from_pid(1), Eterm::OK]);
             panic!("the slot ran")
         });
-        assert_gated(&out, "builtin erlang:list_to_tuple/1");
+        assert_gated(&out, "builtin erlang:exit/2");
     }
 
     #[test]
