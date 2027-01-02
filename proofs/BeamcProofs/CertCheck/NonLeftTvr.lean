@@ -3744,7 +3744,7 @@ theorem walkRun_notStartRd {f : BeamcCore.Opt.ssa.SsaFunction}
       certcheck_mach.path_check.src_term ar1 f px ps1 bu i2 w1 = ok (.Edge t a, ar2, ps3, w2) →
       ∀ x ∈ a.val, x.val ≠ BeamcProofs.SsaSym.NONE)
     {v : Nat} (h0 : NotStartRd x0.2.1 v) : NotStartRd xe.2.1 v := by
-  revert h0 hne_res hdefs_lt
+  revert hdefs_lt hne_res h0
   refine Relation.ReflTransGen.head_induction_on
     (motive := fun a _ =>
       NotStartRd a.2.1 v →
@@ -3967,7 +3967,7 @@ theorem srcRows_notStartRd_to_end {X : CutCtx World} {pi : Std.Usize} {b0 b k : 
       · exact hps2
     rcases Relation.ReflTransGen.cases_head rest with rfl | ⟨y2, hstep2, -⟩
     · exact hps1
-    · have hmore_true : y.2.2.2.2.2 = true := by
+    · have hmore_true : more = true := by
         obtain ⟨hg, -⟩ := walk_cont hstep2
         exact hg
       have hlb2 : (BeamcProofs.SsaSym.Ext.envOf ps2).length = (BeamcProofs.SsaSym.Ext.envOf psS).length ∧
@@ -5471,8 +5471,8 @@ theorem barResAt_src_row_next {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     (hdefs_nd : ∀ ar1 s3 ar2 ins args,
       certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2) →
       (s3.defs.val.map (fun p => p.1.val)).Nodup)
-    (hdefs_lt : ∀ (p : certcheck_mach.path_check.P) (d : BeamcCore.Opt.ssa.ValId),
-      d.val < f.val_types.val.length → d.val < (BeamcProofs.SsaSym.Ext.envOf p).length)
+    (hdefs_lt : ∀ d : BeamcCore.Opt.ssa.ValId,
+      d.val < f.val_types.val.length → d.val < (BeamcProofs.SsaSym.Ext.envOf ps).length)
     (hdefs_vt : ∀ ar1 s3 ar2 ins args,
       certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2) →
       ∀ d ∈ s3.defs.val, d.1.val < f.val_types.val.length)
@@ -5569,7 +5569,10 @@ theorem barResAt_src_row_next {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
           have hdefs_bd : ∀ d ∈ s3.defs.val.map (·.1), d.val < (BeamcProofs.SsaSym.Ext.envOf ps2).length := by
             intro d hd
             obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hd
-            exact hdefs_lt ps2 p.1 (hdefs_vt ar1 s3 ar2 ins args.deref his p hp)
+            obtain ⟨_, _, hps1_eq'⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
+            obtain ⟨_, hps2_eq'⟩ := BeamcProofs.SsaSym.Ext.exc_decide_shape hex
+            rw [hps2_eq']; dsimp only; rw [hps1_eq']
+            exact hdefs_lt p.1 (hdefs_vt ar1 s3 ar2 ins args.deref his p hp)
           have hdefs_nd' : ((s3.defs.val.map (·.1)).map (·.val)).Nodup := by
             rw [List.map_map]; exact hdefs_nd ar1 s3 ar2 ins args.deref his
           have hnone_pb : ar3_pb.nodes.val.length < BeamcProofs.SsaSym.NONE :=
@@ -5600,7 +5603,9 @@ theorem barResAt_src_row_next {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
             simpa [BeamcProofs.Ssa.deref_val] using hdefs_nd ar1 s3 ar2 ins args.deref his
           have hbd_bo : ∀ d ∈ (s3.defs.deref).val, d.1.val < (BeamcProofs.SsaSym.Ext.envOf ps1).length := by
             intro d hd
-            exact hdefs_lt ps1 d.1 (hdefs_vt ar1 s3 ar2 ins args.deref his d (by simpa [BeamcProofs.Ssa.deref_val] using hd))
+            obtain ⟨_, _, hps1_eq'⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
+            rw [hps1_eq']
+            exact hdefs_lt d.1 (hdefs_vt ar1 s3 ar2 ins args.deref his d (by simpa [BeamcProofs.Ssa.deref_val] using hd))
           have hbar1 : bar ∈ ps1.bars.val := by
             obtain ⟨_, _, hps1_eq'⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
             have hb1 : ps1.bars = ps.bars := congrArg (·.bars) hps1_eq'
@@ -5623,7 +5628,7 @@ theorem barResAt_src_row_next {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
           have hmem_d : dst ∈ s0.defs.val.map (·.1) := by rw [hsd0]; simp
           obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hmem_d
           exact hdefs_vt ar30 s0 ar' _ args.deref his0 p hp
-        obtain ⟨henv, hne⟩ := (callBifApply_val_in_env hcb (fun ar3 s ar'' his => hdefs1_cb dst m fn bargs exc ar3 s ar'' args.deref his) (hdefs_lt ps dst hdst_vt) hnone).2 bar x v hbar hxm hval'
+        obtain ⟨henv, hne⟩ := (callBifApply_val_in_env hcb (fun ar3 s ar'' his => hdefs1_cb dst m fn bargs exc ar3 s ar'' args.deref his) (hdefs_lt dst hdst_vt) hnone).2 bar x v hbar hxm hval'
         rw [hb0] at hbar; cases hbar
         rw [← hres_eq0] at hxm
         obtain ⟨j0, hj0⟩ := List.mem_iff_getElem?.mp hxm
@@ -6313,7 +6318,7 @@ theorem barResAt_walkRun {f : BeamcCore.Opt.ssa.SsaFunction}
     (hgoing : xe.2.2.2.2.2 = true)
     (h0 : BarResAt f pc x0.2.2.2.2.1.val 0 x0.1 x0.2.1) :
     BarResAt f pc xe.2.2.2.2.1.val 0 xe.1 xe.2.1 := by
-  revert h0 hnone_all hne_res hdefs_lt
+  revert h0 hdefs_lt hne_res hnone_all
   refine Relation.ReflTransGen.head_induction_on
     (motive := fun a _ =>
       (∀ c, Relation.ReflTransGen (ContStep (walkBody f px pc)) a c →
