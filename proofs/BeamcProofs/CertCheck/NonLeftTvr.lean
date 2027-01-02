@@ -1962,22 +1962,27 @@ theorem clear_defs_env_readable_frame {ps ps' : certcheck_mach.path_check.P}
       have hne : u.val ≠ v := by
         rw [huv]
         obtain ⟨lt, hget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hvi
-        exact hnot (vi, vx) (by rw [show (vi, vx) = defs.val[d.val]'lt from by simpa using hget.symm]; exact List.getElem_mem lt)
+        exact hnot (vi, vx) (by rw [show (vi, vx) = defs.val[d.val]'lt from by simpa using hget]; exact List.getElem_mem lt)
       have henv_s := BeamcProofs.SsaSym.Ext.env_set_none hm
-      split at step
-      · obtain ⟨⟨_, back1⟩, hm1, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨ve, vr⟩, hif, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      ok_inj step; subst step
+      split at hif
+      · obtain ⟨⟨_, back1⟩, hm1, hif⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hif
         rw [alloc.vec.Vec.index_mut_slice_index] at hm1
         unfold alloc.vec.Vec.index_mut_usize at hm1
         obtain ⟨_, -, hm1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hm1
         obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hm1)
-        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-        ok_inj step; subst step
+        have e := Result.ok_injective hif
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl⟩ := e
         refine ⟨?_, ?_⟩
         · change (BeamcProofs.SsaSym.Ext.envOf { p with env := back ssa_sym.sym.NONE })[v]? = _
           rw [henv_s, List.getElem?_set_ne hne]; exact he
         · simpa [alloc.vec.Vec.set_val_eq, List.getElem?_set_ne hne] using hr
-      · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-        ok_inj step; subst step
+      · have e := Result.ok_injective hif
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl⟩ := e
         refine ⟨?_, hr⟩
         change (BeamcProofs.SsaSym.Ext.envOf { p with env := back ssa_sym.sym.NONE })[v]? = _
         rw [henv_s, List.getElem?_set_ne hne]; exact he
@@ -1988,12 +1993,9 @@ theorem clear_defs_env_readable_frame {ps ps' : certcheck_mach.path_check.P}
     · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-      split at step
-      · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-        cases Result.ok_injective step
-      · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-        cases Result.ok_injective step
+      obtain ⟨⟨_, _⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
     · ok_inj step; subst step; exact I1
 
 end BeamcProofs.CertCheck.CutWalk
