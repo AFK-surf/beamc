@@ -12157,18 +12157,18 @@ under `drainProc`** (via `callBif_nonquiet_drain` and `oversized_drainProc`). -/
 theorem prim_eval_bif_nonquiet_drain
     {runtime : Runtime World} {caller : Nat} {proc proc' : Process World}
     {op : Prim} {args : List FullVal}
-    {defs : List FullVal} {exc : Exception} {tr : Trace}
+    {tr : Trace}
     {pending : List (Bool × FullVal)} {w' : World}
     (hbifOp : match op with
       | .callBif _ _ | .callSizeBif _ _ => True
       | _ => False)
     (hne : eraseInternalEvents tr ≠ []) :
-    (Prim.eval runtime caller proc op args = .values defs proc' tr →
+    (∀ {defs : List FullVal}, Prim.eval runtime caller proc op args = .values defs proc' tr →
       (∃ val pD tD, Prim.eval runtime caller (drainProc proc pending w') op args = .values [val] pD tD ∧
         eraseInternalEvents tD ≠ []) ∨
       (∃ eD pD tD, Prim.eval runtime caller (drainProc proc pending w') op args = .failed eD pD tD ∧
         eraseInternalEvents tD ≠ [])) ∧
-    (Prim.eval runtime caller proc op args = .failed exc proc' tr →
+    (∀ {exc : Exception}, Prim.eval runtime caller proc op args = .failed exc proc' tr →
       (∃ val pD tD, Prim.eval runtime caller (drainProc proc pending w') op args = .values [val] pD tD ∧
         eraseInternalEvents tD ≠ []) ∨
       (∃ eD pD tD, Prim.eval runtime caller (drainProc proc pending w') op args = .failed eD pD tD ∧
@@ -12198,7 +12198,7 @@ theorem prim_eval_bif_nonquiet_drain
   cases op with
   | callBif modAtom funAtom =>
     constructor
-    · intro h
+    · intro defs h
       simp only [Prim.eval] at h ⊢
       cases hc : runtime.callBif proc caller modAtom funAtom args with
       | mk out rest =>
@@ -12207,7 +12207,7 @@ theorem prim_eval_bif_nonquiet_drain
         cases out with
         | returned _ => simp only [PrimOutcome.values.injEq] at h; obtain ⟨_, rfl, rfl⟩ := h; exact hstep hc
         | raised _ => simp at h
-    · intro h
+    · intro exc h
       simp only [Prim.eval] at h ⊢
       cases hc : runtime.callBif proc caller modAtom funAtom args with
       | mk out rest =>
@@ -12218,7 +12218,7 @@ theorem prim_eval_bif_nonquiet_drain
         | raised _ => simp only [PrimOutcome.failed.injEq] at h; obtain ⟨_, rfl, rfl⟩ := h; exact hstep hc
   | callSizeBif modAtom funAtom =>
     constructor
-    · intro h
+    · intro defs h
       simp only [Prim.eval] at h ⊢
       rw [oversized_drainProc]
       by_cases hov : oversized proc args = true
@@ -12231,7 +12231,7 @@ theorem prim_eval_bif_nonquiet_drain
           cases out with
           | returned _ => simp only [PrimOutcome.values.injEq] at h; obtain ⟨_, rfl, rfl⟩ := h; exact hstep hc
           | raised _ => simp at h
-    · intro h
+    · intro exc h
       simp only [Prim.eval] at h ⊢
       rw [oversized_drainProc]
       by_cases hov : oversized proc args = true
