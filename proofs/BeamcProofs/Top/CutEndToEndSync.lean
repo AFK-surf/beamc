@@ -13499,16 +13499,18 @@ theorem fullBeam_exec_stuck_drain
     cases h : s.frame.handlers <;> simp [h] at hstuck ⊢
   | tryEnd _ =>
     dsimp only [FullBeam.exec, FullMachine.tryEnd, FullMachine.popHandler] at hstuck ⊢
+    rw [show (drainState s pending w').frame.handlers = s.frame.handlers from rfl]
     cases h : s.frame.handlers with
     | nil => simp [h] at hstuck ⊢
     | cons hd tl => simp only [h] at hstuck ⊢; split at hstuck <;> simp_all
   | tryCase _ =>
     dsimp only [FullBeam.exec, FullMachine.tryCase] at hstuck ⊢
+    rw [show (drainState s pending w').frame.caught = s.frame.caught from rfl]
     cases h : s.frame.caught with
     | none => simp [h] at hstuck ⊢
     | some p =>
       rcases p with ⟨hd, exc⟩
-      simp only [show (drainState s pending w').frame.caught = s.frame.caught from rfl, h] at hstuck ⊢
+      simp only [h] at hstuck ⊢
       split at hstuck <;> simp_all
   | tryCaseEnd arg =>
     dsimp only [FullBeam.exec] at hstuck ⊢
