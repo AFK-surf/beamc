@@ -2198,7 +2198,7 @@ private theorem raised_call_bif_ident
     (nbs : op ≠ mach_verify.segprod.B_BS_START)
     (hnotMap : ∀ ds1 pa1 t1, ins ≠ .Prim ds1 .MapGetElements pa1 (some t1))
     (hrc : (∃ d m fn xs t, sb.instrs.val[k.val]? = some (.CallBif d m fn xs (some t))) ∨
-      (∃ ds fn xs (t : BeamcCore.Opt.ssa.BlockId),
+      (∃ ds fn xs, ∃ (t : BeamcCore.Opt.ssa.BlockId),
         sb.instrs.val[k.val]? = some (.CallDirect ds fn xs (some t)) ∧ ds.val.length = 1) ∨
       (∃ ds pa t, sb.instrs.val[k.val]? = some (.Prim ds .MapGetElements pa (some t))) ∨
       (∃ ds pa t, sb.instrs.val[k.val]? = some (.Prim ds .BsStartMatch pa (some t))))
@@ -2261,7 +2261,7 @@ private theorem raised_bif_sync_bv {World : Type} {X : CutCtx World} {c : ℕ}
     {x' : WSt} {b' : ℕ} {sb tb : BeamcCore.Opt.ssa.SsaBlock}
     {bu : Std.Usize} {fr d0 : Std.U32} {m0 fn0 : Std.U32}
     {xs0 : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {t0 : BeamcCore.Opt.ssa.BlockId}
-    {z z' : BeamcProofs.CertCheck.SrcWalk.BState}
+    {z z' : BState}
     {a' : alloc.vec.Vec Std.U32}
     (hA : Accepted X pi ci ar0 w0)
     (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0)
@@ -2274,7 +2274,7 @@ private theorem raised_bif_sync_bv {World : Type} {X : CutCtx World} {c : ℕ}
     (hl : z'.2.2.2.2 = some (.Edge t0 a'))
     (htb : X.f.blocks.val[t0.val]? = some tb)
     (hpar : tb.params.val = [])
-    (hnil : a' = alloc.vec.Vec.new Std.U32)
+    (hnil : a'.val = [])
     (hins' : sb.instrs.val[z.2.2.2.1.val]? = some (.CallBif d0 m0 fn0 xs0 (some t0)))
     (frn : fr ≠ ssa_sym.sym.NONE)
     (frv : fr.val = z.2.2.2.1.val) :
