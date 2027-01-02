@@ -873,22 +873,17 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
         obtain ⟨_, _, _, _, _, ins', _, _, _, _, _, -, -, hins', -, -, -, -, -, -, -, tk, -⟩ := raisedAt_exc h2 hrais
         obtain rfl := Option.some.inj (hins'.symm.trans hbs)
         obtain rfl := Option.some.inj (hins.symm.trans hbs)
-        have hnb0 : z.2.1.next_bar.val = psT.bars.val.length := by
-          obtain ⟨-, -, -, h, -⟩ := barrier_epochs R0 gcG ht (BeamcProofs.RouteB.Checker.Walk.iter_running hi) hs hpc hsg hi hte
-          have hne : (X.cert.cut.paths.val[pi.val]).f_blocks.val ≠ [] := by
-            intro he; have := h2.blk; rw [he] at this; simp at this
-          obtain ⟨-, -, _, curZ, -⟩ := src_sync_facts_of hA hs (srcSync_row (b0 := 0) (hpc := hpc) (hpx := hpx) h1 h2) h
-            (fun _ he => absurd he hne)
-          exact curZ.trans hn
+        have hne : (X.cert.cut.paths.val[pi.val]).f_blocks.val ≠ [] := by
+          intro he; have := h2.blk; rw [he] at this; simp at this
+        obtain ⟨-, -, _, hnb0_eq, ⟨res', hbar'⟩, -⟩ := barrier_epochs R0 gcG ht (BeamcProofs.RouteB.Checker.Walk.iter_running hi) hs hpc hsg hi hte
+        obtain ⟨-, -, logZ, curZ, -⟩ := src_sync_facts_of hA hs (srcSync_row (b0 := 0) (hpc := hpc) (hpx := hpx) h1 h2) hnb0_eq
+          (fun _ he => absurd he hne)
+        have hnb0 : z.2.1.next_bar.val = psT.bars.val.length := curZ.trans hn
         rcases tk with ⟨-, -, key', _, _, _, _, _, hkey', hp', -⟩ | ⟨-, -, key', _, _, _, _, hkey', hp', -⟩ <;>
         · obtain ⟨bar', hb1, hbop⟩ := pair_bar_op hp'
-          obtain ⟨-, -, logZ, -, -⟩ := src_sync_facts_of hA hs (srcSync_row (b0 := 0) (hpc := hpc) (hpx := hpx) h1 h2)
-            (by omega) (fun _ he => absurd he (by intro he; have := h2.blk; rw [he] at this; simp at this))
-          rw [show z.2.1.bars = psS0.bars from congrArg (·.1) logZ, hnb0] at hb1
-          obtain ⟨_, -, -, -, ⟨res', hbar'⟩, -⟩ := barrier_epochs R0 gcG ht (BeamcProofs.RouteB.Checker.Walk.iter_running hi) hs hpc hsg hi hte
-          rw [hbar'] at hb1; cases hb1
+          rw [show z.2.1.bars = psS0.bars from congrArg (·.1) logZ, hnb0, hbar'] at hb1; cases hb1
           have hk' := Option.some.inj (Result.ok_injective (hkey'.symm.trans hkey))
-          subst hk'
+          rw [hk'] at hbop
           have hkeq : key.1 = certcheck_mach.path_check.B_BS_START := by
             have ho_none : ∀ {o1}, certcheck_mach.path_check.prim_query_key .BsStartMatch = ok o1 → o1 = none := by
               intro o1 ho1
@@ -1006,7 +1001,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
         · obtain ⟨bar', hb1, hbop⟩ := pair_bar_op hp'
           rw [show z.2.1.bars = psS0.bars from congrArg (·.1) logZ, hnb0, hbar'] at hb1; cases hb1
           have hk' := Option.some.inj (Result.ok_injective (hkey'.symm.trans hkey))
-          subst hk'
+          rw [hk'] at hbop
           have hkeq : key.1 = certcheck_mach.path_check.B_BS_START := by
             have ho_none : ∀ {o1}, certcheck_mach.path_check.prim_query_key .BsStartMatch = ok o1 → o1 = none := by
               intro o1 ho1
