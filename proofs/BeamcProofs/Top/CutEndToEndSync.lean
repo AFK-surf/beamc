@@ -4775,4 +4775,31 @@ theorem hdiv_of_followedCut_run_lowFirst
     simpa only [hmap] using hstripY
   exact he i.arch i.prog (i.tbl World) model.runtime harch hprog htbl hruntime outer howedNil rel0 hguard
 
+/-- Any nonempty `(semW P mabi R).SrcPlus` step (such as those emitted by `CutWhole.StepL` and
+`CutWhole.UnwStep` inside `CutWholeSync.{stepOb_leftCut, stepOb_wholeCut}`) lowers to a positive
+`RelSeg (lowCut ...)` whose very **first** step is a `CutCompose.low` step (`.inl`), never a
+silent `SyncStep` (`.inr`). -/
+theorem relSeg_lowCut_of_srcPlus_base
+    (P : RouteB.Checker.CutWhole.WProg World) (mabi : MachEv.Abi)
+    (R : RouteB.Checker.CutWhole.WRun P mabi)
+    (drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop)
+    {s s' : FullMachine.State World} {tr : Trace}
+    (h : (RouteB.Checker.CutWhole.semW P mabi R).SrcPlus s tr s') :
+    ∃ n σ1 hd tl, 0 < n ∧
+      CutCompose.low P.runtime P.code s = .next hd σ1 ∧
+      tr = hd ++ tl ∧
+      RelSeg (lowCut P.runtime P.prog.f0Adm drainPrefix P.code) s n tr s' := by
+  have go : ∀ {a b : FullMachine.State World} {e : Trace},
+      (RouteB.Checker.CutWhole.semW P mabi R).SrcSteps a e b →
+      ∃ k, RelSeg (lowCut P.runtime P.prog.f0Adm drainPrefix P.code) a k e b := by
+    intro a b e hs
+    induction hs with
+    | refl _ => exact ⟨0, .nil _⟩
+    | step h1 _ ih =>
+      obtain ⟨k, hk⟩ := ih
+      exact ⟨k + 1, .cons (.inl h1) hk⟩
+  obtain ⟨σ1, hd, tl, h1, h2, rfl⟩ := h
+  obtain ⟨k, hk⟩ := go h2
+  exact ⟨k + 1, σ1, hd, tl, Nat.succ_pos _, h1, rfl, .cons (.inl h1) hk⟩
+
 end BeamcProofs.Top.CutEndToEndSync
