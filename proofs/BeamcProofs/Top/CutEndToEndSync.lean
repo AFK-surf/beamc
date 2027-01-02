@@ -5189,6 +5189,7 @@ theorem fullBeam_exec_drain_of_bif
       | cons c rs =>
         rw [hs] at hnext
         simp only [show (drainState s pending w').stack = c :: rs from hs]
+        dsimp only at hnext ⊢
         cases hw : c.frame.regs.writeMany (c.workerDsts.getD [c.dst]) [v] with
         | none => rw [hw] at hnext; cases hnext
         | some regs =>
