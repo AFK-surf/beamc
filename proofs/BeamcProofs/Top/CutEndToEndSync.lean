@@ -8405,7 +8405,7 @@ theorem invokeExport_drain_of_quiet
       simp only [TracedStep.prepend, TracedStep.next.injEq] at hb1 hnext
       rw [hiD]
       simp only [TracedStep.prepend, TracedStep.next.injEq]
-      exact ⟨by rw [← hb1.1, hnext.1], hpid, hworld⟩
+      exact ⟨⟨by rw [hb1.1, hnext.1], trivial⟩, hpid, hworld⟩
     | localFun funVal m index arity captures xs evs cost =>
       rw [hu] at hnext
       dsimp only at hnext ⊢
@@ -8419,7 +8419,7 @@ theorem invokeExport_drain_of_quiet
       simp only [TracedStep.prepend, TracedStep.next.injEq] at hb1 hnext
       rw [heD]
       simp only [TracedStep.prepend, TracedStep.next.injEq]
-      exact ⟨by rw [← hb1.1, hnext.1], hpid, hworld⟩
+      exact ⟨⟨by rw [hb1.1, hnext.1], trivial⟩, hpid, hworld⟩
     | raise exc evs cost =>
       rw [hu] at hnext
       dsimp only at hnext ⊢
@@ -8435,7 +8435,7 @@ theorem invokeExport_drain_of_quiet
           .next b2 (drainState s' pending w') := hrD
       rw [hrD']
       simp only [TracedStep.prepend, TracedStep.next.injEq]
-      exact ⟨by rw [← hb1.1, hnext.1], hpid, hworld⟩
+      exact ⟨⟨by rw [hb1.1, hnext.1], trivial⟩, hpid, hworld⟩
   · simp only [ha, Bool.false_eq_true, ↓reduceIte] at hnext ⊢
     exact invokeResolved_drain_of_quiet hq hnext
 
@@ -8494,7 +8494,7 @@ theorem apply_drain_of_quiet
     rw [hb1] at hnext
     rw [hb2] at hb1
     simp only [TracedStep.prepend, TracedStep.next.injEq] at hb1 hnext ⊢
-    exact ⟨by rw [← hb1.1, hnext.1], hpid, hworld⟩
+    exact ⟨⟨by rw [hb1.1, hnext.1], trivial⟩, hpid, hworld⟩
   all_goals
     obtain ⟨_, b1, hb1, _⟩ := eraseInternalEvents_prepend_left hnext hq
     have ⟨hrD, hpid, hworld⟩ := unwind_drain (pending := pending) (w' := w') hb1
@@ -8538,7 +8538,7 @@ theorem callFun_drain_of_quiet
     rw [hb1] at hr
     rw [hb2] at hb1
     simp only [TracedStep.prepend, TracedStep.next.injEq] at hb1 hr ⊢
-    exact ⟨by rw [← hb1.1, hr.1], hpid, hworld⟩
+    exact ⟨⟨by rw [hb1.1, hr.1], trivial⟩, hpid, hworld⟩
   unfold FullMachine.callFun at hnext ⊢
   dsimp only at hnext ⊢
   rw [hcd1, hcd2]
@@ -8572,7 +8572,7 @@ theorem callFun_drain_of_quiet
         rw [hb1] at hnext
         rw [hb2] at hb1
         simp only [TracedStep.prepend, TracedStep.next.injEq] at hb1 hnext ⊢
-        exact ⟨by rw [← hb1.1, hnext.1], hpid, hworld⟩
+        exact ⟨⟨by rw [hb1.1, hnext.1], trivial⟩, hpid, hworld⟩
       · rw [if_neg hlen] at hnext ⊢; exact hra _ _ hnext
     | legacy _ =>
       dsimp only at hnext ⊢; exact hra _ _ hnext
@@ -8580,7 +8580,7 @@ theorem callFun_drain_of_quiet
     dsimp only at hnext ⊢
     obtain ⟨_, b1, hb1, _⟩ := eraseInternalEvents_prepend_left hnext hq
     have ⟨hrD, hpid, hworld⟩ := unwind_drain (pending := pending) (w' := w') hb1
-    have hrD' : (drainState (s.charge runtime 1).2 pending w').raise FullMachine.badarg =
+    have hrD' : (drainState (s.charge runtime 1).2 pending w').raise _ =
         .next b1 (drainState s' pending w') := hrD
     rw [hrD']
     rw [hb1] at hnext
