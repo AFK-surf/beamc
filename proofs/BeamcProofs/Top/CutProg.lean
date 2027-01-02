@@ -328,16 +328,18 @@ theorem exists_data (h : certcheck_mach.path_check.check_program_cut low .LinuxX
       refine ⟨(BeamcProofs.CertCheck.BifCmpEff.x86_conv hregs).1, fun r0 hr0 => ?_⟩
       unfold mach_verify.segprod.regs_of at hregs
       obtain ⟨v, -, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
-      obtain ⟨v1, hv1, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
+      obtain ⟨v1, -, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
       obtain ⟨v2, -, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
-      obtain ⟨v3, -, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
-      cases Result.ok_injective hregs
+      obtain ⟨v3, hv3, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
+      have hri_eq := Result.ok_injective hregs
+      rw [← hri_eq] at hr0
       obtain ⟨w1, hread, hshape⟩ := (BeamcProofs.CertCheck.SegprodGcSite.spec_ok _ _).mp
         (alloc.slice.Slice.to_vec_spec core.clone.CloneU8 beamc_core.mach.X86_REGS.rets (fun _ _ => rfl))
-      have hv1_eq : v1 = w1 := Result.ok_injective (hv1.symm.trans hread)
-      subst hv1_eq
+      have hv3_eq : v3 = w1 := Result.ok_injective (hv3.symm.trans hread)
+      subst hv3_eq
       have h0 := congrArg (·[0]?) hshape
       simp [beamc_core.mach.X86_REGS] at h0
+      dsimp only at hr0
       rw [hr0] at h0
       cases h0
       rfl
@@ -351,7 +353,7 @@ theorem exists_data (h : certcheck_mach.path_check.check_program_cut low .LinuxX
       exact ⟨d, w, hc'.1, hc'.2, fun h => absurd h hg⟩
   choose D W hc hrets0 hD using one'
   exact ⟨sigs, D, W, hsigs, hnrets, fun g hg => (hD g hg).1, fun g hg => (hD g hg).2.1, fun g hg => (hD g hg).2.2.1,
-    fun g hg => (hD g hg).2.2.2.1, fun g hg => (hD g hg).2.2.2.2.1, fun g hg => (hD g hg).2.2.2.2.2.1, hc,
+    fun g hg => (hD g hg).2.2.2.1, fun g hg => (hD g hg).2.2.2.2.1, fun g hg => (hD g hg).2.2.2.2.2.1, hc, hrets0,
     fun g hg => (hD g hg).2.2.2.2.2.2⟩
 
 /-- The entry cut of an accepted function. -/
@@ -581,7 +583,9 @@ theorem progStat_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX
       lp := fun g ops hops => lp_of (A.acc g (all g ops hops)) (A.calls g (all g ops hops))
       rets0 := fun g r0 hr0 => by rw [ha]; exact A.rets0 g r0 hr0
       retNeHeap := by rw [ha]; decide
-      uniq := fun g ops hops => (lab g (all g ops hops)).2
+      uniq := fun g ops hops => by
+        rw [Option.some.inj (hops.symm.trans (code g (all g ops hops)))]
+        exact (lab g (all g ops hops)).2
       below := fun g ops hops => (lab g (all g ops hops)).1 }
     keep := by rw [ht]; exact MacroEnds.rowKeepsNoExit_abiTable
     exc := exc_abiReal
