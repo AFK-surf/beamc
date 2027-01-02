@@ -1577,33 +1577,31 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
               rw [eb0, hbw, ek0]; exact at1'.pc
             obtain ⟨bar_t, hbar_t⟩ : ∃ bar_t, ps'.bars.val[psT.bars.val.length]? = some bar_t := by
               obtain ⟨_, _, _, _, -, -, -, hbars'⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
-              exact ⟨_, by rw [hbars']; simp⟩
+              exact ⟨_, by rw [hbars', List.getElem?_append_right (Nat.le_refl _)]; simp⟩
             have ⟨hmod_s', hpc_s', hsafe_s'⟩ : σ'.currentModule = X.m ∧
                 σ'.frame.point.pc = BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base b0.val + (k0.val + 1) ∧
                 BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ' := by
               rcases back bar_t hbar_t with ⟨⟨cb, -⟩ | cr, -⟩ | ce | cmg
-              · obtain ⟨b_r, k_r, sb_r, ins_r, key_r, hrb, hrk, hkey_r, hrpc, hrow_r⟩ := by
-                  rcases BeamcProofs.CertCheck.CutWalk.atBarrier_of_pairsAt hA hpc hpx hs0 h1 h2 h5_keep at1'
-                    (by
-                      have hbq := congrArg (·.1) logZ
-                      dsimp only at hbq
-                      rw [hbq, curZ, hn, hbarS]) rfl rfl na nm nf with ⟨_, _, _, hr⟩
-                  rcases hr with ⟨k_r, ins_r, key_r, hrk, hrpc, hkey_r, -, -⟩ | ⟨hrpc, hterm⟩
-                  · exact ⟨_, k_r, _, ins_r, key_r, ‹_›, hrk, hkey_r, hrpc,
-                      cb.row _ k_r _ ins_r key_r ‹_› hrk hkey_r hrpc⟩
-                  · exfalso
-                    have ⟨eb, ek⟩ := BeamcProofs.CertCheck.CutWalk.pos_uniq hsb0 ‹_›
-                      (Nat.le_of_lt (by rw [ek0]; exact hklt)) (Nat.le_refl _) (hpc_1.symm.trans hrpc)
-                    subst eb; omega
-                rcases hrow_r with ⟨retI, -⟩ | ⟨_, L, -⟩
-                · exact ⟨retI.md.trans at1'.md, by rw [retI.pc, hpc_1]; omega, retI.safe⟩
-                · exact ⟨L.md.trans at1'.md, by rw [L.pc, hpc_1]; omega, L.safe⟩
+              · obtain ⟨_, _, _, hr⟩ := hat1'
+                rcases hr with ⟨k_r, ins_r, key_r, hrk, hrpc, hkey_r, -, -⟩ | ⟨hrpc, hterm⟩
+                · rcases cb.row _ k_r _ ins_r key_r ‹_› hrk hkey_r hrpc with ⟨retI, -⟩ | ⟨_, L, -⟩
+                  · exact ⟨retI.md.trans at1'.md, by rw [retI.pc, hpc_1]; omega, retI.safe⟩
+                  · exact ⟨L.md.trans at1'.md, by rw [L.pc, hpc_1]; omega, L.safe⟩
+                · exfalso
+                  have ⟨eb, ek⟩ := BeamcProofs.CertCheck.CutWalk.pos_uniq hsb0 ‹_›
+                    (Nat.le_of_lt (by rw [ek0]; exact hklt)) (Nat.le_refl _) (hpc_1.symm.trans hrpc)
+                  subst eb; omega
               · exfalso
-                rcases cr.row with ⟨bR, kR, sbR, insR, eR, hRb, hRk, hRe, hRpc, -⟩
-                obtain ⟨eb, ek⟩ := BeamcProofs.CertCheck.CutWalk.pos_uniq hsb0 hRb
-                  (Nat.le_of_lt (by rw [ek0]; exact hklt)) (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hRk).1)
-                  (hpc_1.symm.trans hRpc)
-                exact hnoEdge sb insR eR hsb0 (by rwa [← eb, ← ek]) hRe
+                rcases cr.row with ⟨bR, kR, sbR, dR, mR, fnR, xsR, tR, -, -, -, -, -, hRb, hRk, hRpc, -⟩ |
+                  ⟨bR, kR, sbR, dsR, fnR, xsR, tR, -, hRb, hRk, hRpc, -⟩
+                · obtain ⟨eb, ek⟩ := BeamcProofs.CertCheck.CutWalk.pos_uniq hsb0 hRb
+                    (Nat.le_of_lt (by rw [ek0]; exact hklt)) (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hRk).1)
+                    (hpc_1.symm.trans hRpc)
+                  exact hnoEdge sb (.CallBif dR mR fnR xsR (some tR)) tR hsb0 (by rwa [← eb, ← ek]) rfl
+                · obtain ⟨eb, ek⟩ := BeamcProofs.CertCheck.CutWalk.pos_uniq hsb0 hRb
+                    (Nat.le_of_lt (by rw [ek0]; exact hklt)) (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hRk).1)
+                    (hpc_1.symm.trans hRpc)
+                  exact hnoEdge sb (.CallDirect dsR fnR xsR (some tR)) tR hsb0 (by rwa [← eb, ← ek]) rfl
               · obtain ⟨bE, kE, sbE, insE, keyE, hEb, hEk, -, hEpc, ⟨_, L, -⟩, -⟩ := ce
                 exact ⟨L.md.trans at1'.md, by rw [L.pc, hpc_1]; omega, L.safe⟩
               · exfalso
