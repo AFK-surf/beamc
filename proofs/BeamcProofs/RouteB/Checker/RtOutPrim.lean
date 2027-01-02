@@ -839,22 +839,24 @@ theorem prim_site (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
   · rintro ⟨q, hq, hres⟩
     have hfn : (movePc (R.T.st k.1) cl.pos.val).func = g := fk
     rw [hfn] at hres
-    obtain ⟨hopM, -, -, -, -, -, -, -, -, hlbl, -, -, -, -⟩ :=
-      BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hres
     rcases hq with hq | hq
     · have hqp : q.val = cl.pos.val := by
         have hpc : (movePc (R.T.st k.1) cl.pos.val).m.pc = cl.pos.val := rfl
         omega
-      rw [hqp, cl.atOp] at hopM
-      rw [hcop] at hopM
-      cases hopM
+      obtain ⟨-, l_rerr, -, -, -, hjcc, -, -, -⟩ :=
+        BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hres
+      have ok' := (F.table.inv ci A.bar.1).ok _ _ A.call
+      have hlp0 := ok'.pb.1
+      rw [ok'.pb.2.labelPos] at hlp0
+      exact BeamcProofs.RouteB.Checker.RtOutResolver.not_prop_of_resolver_handler_call hres
+        (by rw [hqp]; exact K.jcc) hlp0 F.table.below F.table.uniq K.prop
     · have hqp : q.val + 4 = cl.pos.val := by
         have hpc : (movePc (R.T.st k.1) cl.pos.val).m.pc = cl.pos.val := rfl
         omega
-      rw [hqp, cl.atOp] at hlbl
-      rw [hcop] at hlbl
+      obtain ⟨-, -, -, -, -, -, -, -, hlbl, -, -, -, -⟩ :=
+        BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hres
+      rw [hqp, cl.atOp, hcop] at hlbl
       cases hlbl
-      (by rw [hqp]; exact K.jcc) hlp0 F.table.below F.table.uniq K.prop
   · exact reRaise_raises S hg Q safe nh1 named
 
 end Run
