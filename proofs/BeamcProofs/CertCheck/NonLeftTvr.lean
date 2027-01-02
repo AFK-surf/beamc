@@ -2633,7 +2633,7 @@ theorem callBifApply_notStartRd {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   obtain ⟨_, _, b0, res, s0, ar30, -, hb0, -, -, -, -, -, hres_eq, hlen_eq, -, his0, -, -,
     -, -, -, -, hset, heq⟩ := BeamcProofs.SsaSym.Ext.call_bif_apply_row_next_full h
   have hrd : ps'.readable = ps.readable := congrArg (·.readable) heq
-  have hsd0 := hdefs1_cb ar30 s0 ar' args.deref his0
+  have hsd0 := hdefs1_cb ar30 s0 ar' args his0
   have hres_len : res.val.length = 1 := by
     rw [hlen_eq]; have := congrArg List.length hsd0; simpa [List.length_map] using this
   have hne' : res.val ≠ [] := fun he => by rw [he] at hres_len; cases hres_len
@@ -2860,11 +2860,11 @@ theorem src_row_next_notStartRd {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         BeamcProofs.SsaSym.Ext.call_bif_apply_row_next_full hcb
       have hdst_vt : dst.val < f.val_types.val.length := by
         have hmem_d : dst ∈ s0.defs.val.map (·.1) := by
-          rw [hdefs1_cb dst m fn bargs exc ar30 s0 ar' args.deref (hins_eq ▸ his0)]; simp
+          rw [hdefs1_cb dst m fn bargs exc ar30 s0 ar' args.deref his0]; simp
         obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hmem_d
-        exact hdefs_vt ar30 s0 ar' _ args.deref (hins_eq ▸ his0) p hp
+        exact hdefs_vt ar30 s0 ar' _ args.deref his0 p hp
       exact callBifApply_notStartRd hcb hne_res
-        (fun ar3 s ar'' args' his' => hdefs1_cb dst m fn bargs exc ar3 s ar'' args' (hins_eq ▸ his'))
+        (fun ar3 s ar'' args' his' => hdefs1_cb dst m fn bargs exc ar3 s ar'' args' his')
         (hdefs_lt dst hdst_vt) h0
   · push_neg at hpair
     rcases BeamcProofs.SsaSym.Ext.src_row_tail h with ⟨ins, args, ar1, hst⟩ |
@@ -2877,11 +2877,11 @@ theorem src_row_next_notStartRd {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         BeamcProofs.SsaSym.Ext.call_bif_apply_row_next_full hcb
       have hdst_vt : dst.val < f.val_types.val.length := by
         have hmem_d : dst ∈ s0.defs.val.map (·.1) := by
-          rw [hdefs1_cb dst m fn bargs exc ar30 s0 ar' args.deref (hins_eq ▸ his0)]; simp
+          rw [hdefs1_cb dst m fn bargs exc ar30 s0 ar' args.deref his0]; simp
         obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hmem_d
-        exact hdefs_vt ar30 s0 ar' _ args.deref (hins_eq ▸ his0) p hp
+        exact hdefs_vt ar30 s0 ar' _ args.deref his0 p hp
       exact callBifApply_notStartRd hcb hne_res
-        (fun ar3 s ar'' args' his' => hdefs1_cb dst m fn bargs exc ar3 s ar'' args' (hins_eq ▸ his'))
+        (fun ar3 s ar'' args' his' => hdefs1_cb dst m fn bargs exc ar3 s ar'' args' his')
         (hdefs_lt dst hdst_vt) h0
 
 /-- Along a `blkBody` run that stays in the block (`left = none`), `NotStartRd` is preserved. -/
