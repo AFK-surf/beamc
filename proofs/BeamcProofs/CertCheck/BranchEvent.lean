@@ -597,7 +597,8 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     rw [hep]
     refine .inl ⟨srcPart_event hsrc (fun _ _ _ _ _ r v _ _ ⟨e, alv, he, ha, hr⟩ =>
       ⟨⟨e, alv, he, (BeamcProofs.RouteB.Cut.Word.alive_at_congr rfl _).trans ha, hr⟩, fun h => ?_⟩)
-      rfl rfl (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h => h),
+      rfl rfl (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h => h)
+      (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h => h),
       fun hpc' hnd w v x hw hval hvx hnr => by
         have hw1 : w ∈ st1.terms.val := by
           rw [est] at hw; dsimp only at hw
