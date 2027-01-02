@@ -3139,22 +3139,184 @@ theorem noStub_of_prop {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
         · exact hs.elim
     exact hne (hb.symm.trans inv.1)
 
-/-- **`one_op` on a cold stub's `Jcc` is `jcc`**: a folded arithmetic check's label is the propagation block. -/
+/-- A packed resolver's cold trampoline label is no cold stub: its two instructions are `MovRI r0 TERM_THE_NON_VALUE; Jmp l_chk`. -/
+theorem noStub_of_tramp {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {pos i2 : Std.Usize} {cond : beamc_core.mach.Cond} {l : U32} {sb : mach_verify.segprod.Stub}
+    (hge : pos ≥ 2#usize) (hi2 : pos - 2#usize = ok i2)
+    (hop : mf.ops.val[pos.val]? = some (.Jcc cond l))
+    (htr : mach_verify.segprod.resolver_tramp_at p mf i2 = ok true)
+    (hst : mach_verify.segprod.stub_at p mf l = ok (some sb)) : False := by
+  unfold mach_verify.segprod.resolver_tramp_at at htr
+  obtain ⟨i, hi, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  dsimp only at htr
+  by_cases hlen : i ≥ alloc.vec.Vec.len mf.ops
+  · rw [if_pos hlen] at htr; simp at htr
+  rw [if_neg hlen] at htr
+  obtain ⟨r0, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  obtain ⟨mo, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  obtain ⟨packed, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  obtain ⟨i2', -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  obtain ⟨mo1, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  obtain ⟨cmp_ok, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  obtain ⟨i3, hi3, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  obtain ⟨mo2, hmo2, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  cases mo2 <;> try simp at htr
+  case Jcc c label =>
+    cases c <;> try simp at htr
+    -- `i3 = i2 + 2 = pos`, so `mf.ops[i3] = .Jcc .Eq label` gives `label = l`.
+    have hi3_eq : i3.val = pos.val := by
+      have hsub := UScalar.sub_equiv pos 2#usize
+      rw [hi2] at hsub
+      have hadd := UScalar.add_equiv i2 2#usize
+      rw [hi3] at hadd
+      simp at hsub hadd
+      omega
+    obtain ⟨lt2, hmo2_get⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hmo2
+    have hmo2_opt : mf.ops.val[i3.val]? = some (.Jcc .Eq label) := by rw [List.getElem?_eq_getElem lt2, hmo2_get]
+    rw [hi3_eq, hop] at hmo2_opt
+    cases hmo2_opt
+    obtain ⟨i4, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨mo3, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨call_ok, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨i5, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨mo4, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    cases mo4 <;> try simp at htr
+    case Label l_chk =>
+      obtain ⟨i6, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+      obtain ⟨mo5, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+      obtain ⟨chk_cmp_ok, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+      obtain ⟨mo6, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+      obtain ⟨chk_jcc_ok, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+      cases packed with
+      | false => rw [if_neg Bool.false_ne_true] at htr; simp at htr
+      | true =>
+      rw [if_pos rfl] at htr
+      cases cmp_ok with
+      | false => rw [if_neg Bool.false_ne_true] at htr; simp at htr
+      | true =>
+      rw [if_pos rfl] at htr
+      cases call_ok with
+      | false => rw [if_neg Bool.false_ne_true] at htr; simp at htr
+      | true =>
+      rw [if_pos rfl] at htr
+      cases chk_cmp_ok with
+      | false => rw [if_neg Bool.false_ne_true] at htr; simp at htr
+      | true =>
+      rw [if_pos rfl] at htr
+      cases chk_jcc_ok with
+      | false => rw [if_neg Bool.false_ne_true] at htr; simp at htr
+      | true =>
+      rw [if_pos rfl] at htr
+      obtain ⟨i7, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+      by_cases h7 : i7.val = opt_verify.seg.NONE.val
+      swap
+      · rw [if_neg h7] at htr; simp at htr
+      rw [if_pos h7] at htr
+      obtain ⟨i8, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+      by_cases h8 : i8.val = opt_verify.seg.NONE.val
+      swap
+      · rw [if_neg h8] at htr; simp at htr
+      rw [if_pos h8] at htr
+      obtain ⟨atPos, hat, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+      by_cases hatN : atPos = mach_verify.segprod.NOPOS
+      · rw [if_pos hatN] at htr; simp at htr
+      rw [if_neg hatN] at htr
+      obtain ⟨i9, hi9, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+      by_cases h9len : mf.ops.val.length ≤ i9.val
+      · rw [if_pos h9len] at htr; simp at htr
+      rw [if_neg h9len] at htr
+      obtain ⟨i11, hi11, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+      obtain ⟨mo7, hmo7, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+      obtain ⟨mov_ok, hmov, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+      obtain ⟨mo8, hmo8, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+      obtain ⟨jmp_ok, hjmp_ok, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+      cases mov_ok with
+      | false => rw [if_neg Bool.false_ne_true] at htr; simp at htr
+      | true =>
+      rw [if_pos rfl] at htr
+      have hjmp_true : jmp_ok = true := Result.ok_injective htr
+      have hmo7_v : ∃ dst imm, mf.ops.val[i11.val]? = some (.MovRI dst imm) := by
+        obtain ⟨lt7, hg⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hmo7
+        cases mo7 <;> try simp at hmov
+        exact ⟨_, _, by rw [List.getElem?_eq_getElem lt7, hg]⟩
+      have hmo8_v : ∃ l', mf.ops.val[i9.val]? = some (.Jmp l') := by
+        obtain ⟨lt8, hg⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hmo8
+        cases mo8 <;> try (simp [hjmp_true] at hjmp_ok)
+        exact ⟨_, by rw [List.getElem?_eq_getElem lt8, hg]⟩
+      obtain ⟨pos0, h0, -, frame, -, -, i0, sc, hi0, run, -, hb, hne, -⟩ :=
+        SegprodGcStub.stub_at_spec hst
+      have hlat : mach_verify.segprod.label_at p l = ok pos0 := by
+        obtain ⟨hlt, _⟩ := List.getElem?_eq_some_iff.mp h0
+        have hc : (UScalar.cast .Usize l : Std.Usize).val = l.val := BeamcProofs.Ssa.cast_usize l
+        have hlt' : (UScalar.cast .Usize l : Std.Usize).val < p.label_pos.val.length := by rw [hc]; exact hlt
+        unfold mach_verify.segprod.label_at
+        refine (BeamcProofs.Ssa.bind_eq_ok _ _ _).mpr ⟨UScalar.cast .Usize l, rfl, ?_⟩
+        dsimp only
+        rw [if_pos (show (UScalar.cast .Usize l : Std.Usize) < alloc.vec.Vec.len p.label_pos by
+          simpa [alloc.vec.Vec.len] using hlt')]
+        refine (BeamcProofs.Ssa.bind_eq_ok _ _ _).mpr ⟨UScalar.cast .Usize l, rfl, ?_⟩
+        rw [alloc.vec.Vec.index_slice_index]
+        unfold alloc.vec.Vec.index_usize
+        have e : p.label_pos[(UScalar.cast .Usize l : Std.Usize).val]? = some pos0 := by
+          show p.label_pos.val[(UScalar.cast .Usize l : Std.Usize).val]? = some pos0
+          rw [hc]; exact h0
+        rw [e]
+      rw [hlat] at hat
+      have hat_eq : atPos = pos0 := Result.ok_injective hat.symm
+      have hi11_eq : i11.val = pos0.val + 1 := by
+        have := BeamcProofs.Ssa.add1_ok _ _ hi11
+        rw [hat_eq] at this
+        omega
+      have hi9_eq : i9.val = pos0.val + 2 := by
+        have hadd := UScalar.add_equiv atPos 2#usize
+        rw [hi9] at hadd
+        simp [hat_eq] at hadd
+        omega
+      have inv : sc.back = opt_verify.seg.NONE ∧ sc.called = false ∧
+          pos0.val < sc.i.val ∧ sc.i.val ≤ pos0.val + 2 := by
+        clear hb
+        induction run with
+        | refl =>
+          have := BeamcProofs.Ssa.add1_ok _ _ hi0
+          exact ⟨rfl, rfl, by show pos0.val < i0.val; omega, by show i0.val ≤ pos0.val + 2; omega⟩
+        | @tail s1 s2 _ st ih =>
+          obtain ⟨hb1, hc1, lo, hi⟩ := ih
+          obtain ⟨-, op, hop', hs⟩ := st
+          have hcase : s1.i.val = pos0.val + 1 ∨ s1.i.val = pos0.val + 2 := by omega
+          rcases hcase with h1 | h2
+          · obtain ⟨d, v, hmv⟩ := hmo7_v
+            rw [hi11_eq, ← h1] at hmv
+            rw [hop'] at hmv
+            cases hmv
+            obtain ⟨-, -, -, -, hc2, -, -, -, hb2, -, -, hi', -⟩ := hs
+            exact ⟨hb2.trans hb1, hc2.trans hc1, by omega, by omega⟩
+          · obtain ⟨l', hjp⟩ := hmo8_v
+            rw [hi9_eq, ← h2] at hjp
+            rw [hop'] at hjp
+            cases hjp
+            exact absurd (hs.1.symm.trans hc1) (by decide)
+      exact hne (hb.symm.trans inv.1)
+
+/-- **`one_op` on a cold stub's `Jcc` is `jcc`**: a folded arithmetic check's label is the propagation block,
+and a packed resolver's cold trampoline is `MovRI; Jmp`, never a stub. -/
 theorem one_op_jcc_stub {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
     {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
     {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
     {r : core.result.Result mach_verify.segprod.Op U16} {cond : beamc_core.mach.Cond} {l : U32}
-    {sb : mach_verify.segprod.Stub} (hst : mach_verify.segprod.stub_at p mf l = ok (some sb))
+    {sb : mach_verify.segprod.Stub} (hop : mf.ops.val[pos.val]? = some (.Jcc cond l))
+    (hst : mach_verify.segprod.stub_at p mf l = ok (some sb))
     (ne : r ≠ .Err mach_verify.segprod.ERR_ARITH_CHECK)
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Jcc cond l) pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub')) :
     mach_verify.segprod.jcc p mf ar pos sp cond l onPath first prev sub = ok (r, p', ar', first', prev', sub') ∧
       sp' = sp ∧ onPath' = onPath := by
-  rcases one_op_jcc_split h with ⟨-, -, -, -, -, -, -, -, hr⟩ | h
-  · rcases past_check_cases hr with ⟨hb, -⟩ | ⟨-, h⟩
-    · cases noStub_of_prop hb hst
-    · exact absurd h ne
+  rcases one_op_jcc_split h with ⟨-, -, -, -, -, -, -, hbr⟩ | h
+  · rcases hbr with ⟨-, hr⟩ | ⟨-, i2, -, hge, -, -, hi2, htr, -, -⟩
+    · rcases past_check_cases hr with ⟨hb, -⟩ | ⟨-, h⟩
+      · cases noStub_of_prop hb hst
+      · exact absurd h ne
+    · exact (noStub_of_tramp hge hi2 hop htr hst).elim
   · exact h
 
 end BeamcProofs.CertCheck.SegprodTrace

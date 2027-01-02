@@ -64,23 +64,89 @@ theorem exc_direct {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
 section
 variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {s0 : MachEv.State World}
 
-/-- **The check an absorbed `Jcc` ends**, as the producer reads it: a call's (`CheckAt`), or an arithmetic call's. -/
+/-- **The check an absorbed `Jcc` ends**, as the producer reads it: a call's (`CheckAt`), an arithmetic call's, or a
+packed resolver's cold trampoline. -/
 theorem checkAt_absorbed {p0 : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {atoms : Slice String} (c : Call mf sigs atoms) {l : U32} (hop : c.op = .Jcc .Eq l)
     {g : Usize} (hr : c.r = .Ok (.Goto g)) (np : c.pA.steps.val.length = c.pB.steps.val.length) (ok' : CallOk p0 c) :
-    (∃ (q : Usize) (imm : I32), c.pos.val = q.val + 2 ∧ CheckAt p0 mf q l ∧
+    (∃ (q : Usize) (imm : I32), c.pos.val = q.val + 2 ∧
+      (CheckAt p0 mf q l ∨
+        (imm = 0#i32 ∧ mf.ops.val[q.val + 2]? = some (.Jcc .Eq l) ∧
+          mach_verify.segprod.resolver_tramp_at p0 mf q = ok true)) ∧
       mf.ops.val[q.val + 1]? = some (.CmpRI p0.ri.cret imm)) ∨
     (mach_verify.segprod.arith_check (alloc.vec.Vec.deref mf.ops) p0.ri.cret c.pos = ok true ∧
       mach_verify.segprod.prop_block p0 mf l = ok true) := by
   have hst := absorbed_noStub c hop hr np
   have e := c.eq
   rw [hop, hr] at e
-  rcases one_op_jcc_split e with ⟨-, -, -, -, -, -, -, hc, hp⟩ | ⟨e, -, -⟩
+  rcases one_op_jcc_split e with ⟨-, -, -, -, -, -, -, ⟨hc, hp⟩ | ⟨i1, i2, i3, hge, -, -, h2, htr, -, -⟩⟩ | ⟨e, -, -⟩
   · refine .inr ⟨by rw [← ok'.pb.2.ri]; exact hc, ?_⟩
     rcases past_check_cases hp with ⟨hb, -⟩ | ⟨-, h⟩
     · rw [← propBlock_congr ok'.pb.2]
       exact hb
     · cases h
+  · have hpos : c.pos.val = i2.val + 2 := by
+      have hs := UScalar.sub_equiv c.pos 2#usize
+      rw [h2] at hs; simp at hs; omega
+    have htr0 : mach_verify.segprod.resolver_tramp_at p0 mf i2 = ok true := by
+      rw [← BeamcProofs.RouteB.Checker.AbsorbedOf.resolver_tramp_at_congr ok'.pb.2]
+      exact htr
+    have o1 : mf.ops.val[i2.val + 1]? = some (.CmpRI p0.ri.cret 0#i32) := by
+      unfold mach_verify.segprod.resolver_tramp_at at htr0
+      obtain ⟨ii, -, htr0⟩ := (bind_eq_ok _ _ _).mp htr0
+      dsimp only at htr0
+      by_cases hlen : ii ≥ alloc.vec.Vec.len mf.ops
+      · rw [if_pos hlen] at htr0; cases Result.ok_injective htr0
+      rw [if_neg hlen] at htr0
+      obtain ⟨r0, -, htr0⟩ := (bind_eq_ok _ _ _).mp htr0
+      obtain ⟨mo, -, htr0⟩ := (bind_eq_ok _ _ _).mp htr0
+      obtain ⟨packed, -, htr0⟩ := (bind_eq_ok _ _ _).mp htr0
+      obtain ⟨i2', hi2', htr0⟩ := (bind_eq_ok _ _ _).mp htr0
+      obtain ⟨mo1, hmo1, htr0⟩ := (bind_eq_ok _ _ _).mp htr0
+      obtain ⟨cmp_ok, hcmp, htr0⟩ := (bind_eq_ok _ _ _).mp htr0
+      obtain ⟨i3', -, htr0⟩ := (bind_eq_ok _ _ _).mp htr0
+      obtain ⟨mo2, -, htr0⟩ := (bind_eq_ok _ _ _).mp htr0
+      cases mo2 with
+      | Jcc cc _ =>
+        cases cc with
+        | Eq =>
+          obtain ⟨i4', -, htr0⟩ := (bind_eq_ok _ _ _).mp htr0
+          obtain ⟨mo3, -, htr0⟩ := (bind_eq_ok _ _ _).mp htr0
+          obtain ⟨call_ok, -, htr0⟩ := (bind_eq_ok _ _ _).mp htr0
+          obtain ⟨i5', -, htr0⟩ := (bind_eq_ok _ _ _).mp htr0
+          obtain ⟨mo4, -, htr0⟩ := (bind_eq_ok _ _ _).mp htr0
+          cases mo4 with
+          | Label _ =>
+            obtain ⟨i6', -, htr0⟩ := (bind_eq_ok _ _ _).mp htr0
+            obtain ⟨mo5, -, htr0⟩ := (bind_eq_ok _ _ _).mp htr0
+            obtain ⟨chk_cmp, -, htr0⟩ := (bind_eq_ok _ _ _).mp htr0
+            obtain ⟨mo6, -, htr0⟩ := (bind_eq_ok _ _ _).mp htr0
+            obtain ⟨chk_jcc, -, htr0⟩ := (bind_eq_ok _ _ _).mp htr0
+            cases packed with
+            | false => rw [if_neg Bool.false_ne_true] at htr0; cases Result.ok_injective htr0
+            | true =>
+              cases cmp_ok with
+              | false => rw [if_neg Bool.false_ne_true] at htr0; cases Result.ok_injective htr0
+              | true =>
+                cases mo1 with
+                | CmpRI a imm =>
+                  dsimp only at hcmp
+                  by_cases ha : a = p0.ri.cret
+                  · rw [if_pos ha] at hcmp
+                    have himm : imm = 0#i32 := by simpa using Result.ok_injective hcmp
+                    subst ha himm
+                    have hi2v : i2'.val = i2.val + 1 := by
+                      have ha' := UScalar.add_equiv i2 1#usize
+                      rw [hi2'] at ha'; simp at ha'; omega
+                    obtain ⟨lt1, hm1⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hmo1
+                    rw [← hi2v, List.getElem?_eq_getElem lt1, hm1]
+                  · rw [if_neg ha] at hcmp; cases Result.ok_injective hcmp
+                | _ => cases Result.ok_injective hcmp
+          | _ => cases Result.ok_injective htr0
+        | _ => cases Result.ok_injective htr0
+      | _ => cases Result.ok_injective htr0
+    have hat : mf.ops.val[i2.val + 2]? = some (.Jcc .Eq l) := by rw [← hpos, c.atOp, hop]
+    exact .inl ⟨i2, 0#i32, hpos, .inr ⟨rfl, hat, htr0⟩, o1⟩
   have hstn : mach_verify.segprod.stub_at c.pB mf l = ok none := by
     have e' := e
     unfold mach_verify.segprod.jcc at e'
@@ -94,7 +160,7 @@ theorem checkAt_absorbed {p0 : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.ma
   have o1 : mf.ops.val[q.val + 1]? = some (.CmpRI p0.ri.cret imm) := by
     rw [show q.val + 1 = c.pos.val - 1 by omega, o1, ok'.pb.2.ri]
   have hat : mf.ops.val[c.pos.val]? = some (.Jcc .Eq l) := by rw [c.atOp, hop]
-  refine .inl ⟨q, imm, hpos, ⟨?_, by rw [← hpos]; exact hat, imm, k, o1, conv, fun p hri hl => ?_⟩, o1⟩
+  refine .inl ⟨q, imm, hpos, .inl ⟨?_, by rw [← hpos]; exact hat, imm, k, o1, conv, fun p hri hl => ?_⟩, o1⟩
   · rw [← propBlock_congr ok'.pb.2]
     exact hb
   · exact call_exc_value_congr (hri.trans ok'.pb.2.ri.symm) (fun r n h => (hl r n h).trans
@@ -369,6 +435,76 @@ theorem retSafe_of (hP : ProducerOf P)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     {R : WRun P mabi} (h0 : (R.T.st 0).frames = []) : RetSafe P R := by
   rintro i hin hop h v hv ⟨run, q, l, imm, K, hpc, hopc, hreg⟩
+  rcases K with K | ⟨rfl, o2, htr⟩
+  swap
+  · have hopc : P.prog.opAt (R.T.st (i + 1)).func (R.T.st (i + 1)).m.pc =
+      some (.CmpRI (P.W (R.T.st (i + 1)).func).p0.ri.cret 0#i32) := hopc
+    have code : P.prog.funcs[(R.T.st (i + 1)).func]? = some (P.W (R.T.st (i + 1)).func).mf.ops.val := by
+      cases hfs : P.prog.funcs[(R.T.st (i + 1)).func]? with
+      | none => simp [MachEv.Prog.opAt, hfs] at hopc
+      | some ops => rw [hP.ops _ _ hfs]
+    have at_ : ∀ j, P.prog.opAt (R.T.st (i + 1)).func j = (P.W (R.T.st (i + 1)).func).mf.ops.val[j]? := by
+      intro j
+      simp [MachEv.Prog.opAt, code]
+    have hcall_q : ∃ f n, (P.W (R.T.st (i + 1)).func).mf.ops.val[q.val]? = some (.CallFunc f n) ∧
+        mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f := by
+      unfold mach_verify.segprod.resolver_tramp_at at htr
+      obtain ⟨ii, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
+      dsimp only at htr
+      by_cases hlen : ii ≥ alloc.vec.Vec.len (P.W (R.T.st (i + 1)).func).mf.ops
+      · rw [if_pos hlen] at htr; cases Result.ok_injective htr
+      rw [if_neg hlen] at htr
+      obtain ⟨r0, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
+      obtain ⟨mo, hmo, htr⟩ := (bind_eq_ok _ _ _).mp htr
+      obtain ⟨packed, hpk, htr⟩ := (bind_eq_ok _ _ _).mp htr
+      obtain ⟨i2', -, htr⟩ := (bind_eq_ok _ _ _).mp htr
+      obtain ⟨mo1, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
+      obtain ⟨cmp_ok, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
+      obtain ⟨i3', -, htr⟩ := (bind_eq_ok _ _ _).mp htr
+      obtain ⟨mo2, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
+      cases mo2 with
+      | Jcc cc _ =>
+        cases cc with
+        | Eq =>
+          obtain ⟨i4', -, htr⟩ := (bind_eq_ok _ _ _).mp htr
+          obtain ⟨mo3, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
+          obtain ⟨call_ok, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
+          obtain ⟨i5', -, htr⟩ := (bind_eq_ok _ _ _).mp htr
+          obtain ⟨mo4, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
+          cases mo4 with
+          | Label _ =>
+            obtain ⟨i6', -, htr⟩ := (bind_eq_ok _ _ _).mp htr
+            obtain ⟨mo5, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
+            obtain ⟨chk_cmp, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
+            obtain ⟨mo6, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
+            obtain ⟨chk_jcc, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
+            cases packed with
+            | false => rw [if_neg Bool.false_ne_true] at htr; cases Result.ok_injective htr
+            | true =>
+              cases mo with
+              | CallFunc fn ar =>
+                obtain ⟨tk, htk, hpk⟩ := (bind_eq_ok _ _ _).mp hpk
+                have hfeq : fn = tk := by simpa using Result.ok_injective hpk
+                subst hfeq
+                obtain ⟨lt0, hmo_get⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hmo
+                exact ⟨fn, ar, by rw [List.getElem?_eq_getElem lt0, hmo_get], htk⟩
+              | _ => cases Result.ok_injective hpk
+          | _ => cases Result.ok_injective htr
+        | _ => cases Result.ok_injective htr
+      | _ => cases Result.ok_injective htr
+    obtain ⟨f, n, ho, hp⟩ := hcall_q
+    rcases pred_step (R.T.step i hin) (framesOk_run (τ := trajOf R) h0 i (hin.le (Nat.le_succ i))) run
+        (by simp [MachEv.AbiTable.calleeAt, hopc]) (by omega) (fun _ h => by cases hopc.symm.trans h) with
+      ⟨a, b⟩ | ⟨pc, a, b⟩
+    · have h1 : opOf P (R.T.st i) = some (.CallFunc f n) := by
+        show P.prog.opAt (R.T.st i).func (R.T.st i).m.pc = some (.CallFunc f n)
+        rw [a, show (R.T.st i).m.pc = q.val by omega, at_]
+        exact ho
+      rcases hop with h2 | ⟨r, h2⟩ <;> cases h1.symm.trans h2
+    · obtain rfl : pc = q.val := by omega
+      have h1 := b.1
+      have h2 : P.prog.opAt (R.T.st (i + 1)).func q.val = some (.CallFunc f n) := by rw [at_]; exact ho
+      simp [MachEv.AbiTable.calleeAt, h2, thunk f hp] at h1
   obtain ⟨imm', k, o1, conv, exc⟩ := K.cmp
   have hopc : P.prog.opAt (R.T.st (i + 1)).func (R.T.st (i + 1)).m.pc =
     some (.CmpRI (P.W (R.T.st (i + 1)).func).p0.ri.cret imm) := hopc

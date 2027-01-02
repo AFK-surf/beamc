@@ -997,31 +997,42 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
         obtain ⟨blk, ins, uses, argsv, ara, hb, hins, huses, hsy, nova, -, hbr⟩ :=
           BeamcProofs.SsaSym.Ext.src_row_barrier_or_bifApply hrow (fun e => by rw [e] at hq; omega)
         rcases hbr with ⟨-, s3, arb, hsym, novb, hbn⟩ |
-          ⟨dst, m, fn, bargs, exc, b2, hins', -, -, he, -⟩
+          ⟨dst, m, fn, bargs, exc, b2, handler, hins', -, -, he, -⟩
         swap
         · exfalso
           rw [h2.hbu, h2.hsb] at hb; cases hb
           obtain ⟨key, hkey⟩ : ∃ key, certcheck_mach.path_check.barrier_key ins = ok (some key) := by
             rw [hins']
             unfold certcheck_mach.path_check.barrier_key
-            simp only [he, Std.bind_ok, ne_eq, bne_self_eq_false]
-            obtain ⟨imm0, himm0⟩ : ∃ v, mach_verify.segprod.bif_imm m fn false = ok v := by
+            simp only [he, Std.bind_ok, bne_self_eq_false]
+            obtain ⟨imm0, himm0⟩ : ∃ v, mach_verify.segprod.bif_imm m fn (handler != ssa_sym.sym.NONE) = ok v := by
               unfold mach_verify.segprod.bif_imm mach_verify.segprod.two
-              have hmax : 1 < Usize.max := by
+              have hmax : 2 < Usize.max := by
                 rcases System.Platform.numBits_eq with h | h <;>
                   simp [Usize.max, UScalarTy.numBits, h, Usize.numBits]
               have hlen0 : (alloc.vec.Vec.new Std.U64).val.length < Usize.max := by
                 simp only [alloc.vec.Vec.new, List.length_nil]
-                exact Nat.lt_trans Nat.zero_lt_one hmax
+                exact Nat.lt_trans (by decide : 0 < 2) hmax
               obtain ⟨v1, hv1, hvv1⟩ := (BeamcCore.Opt.InterfProofs.spec_iff_ok _ _).1
                 (alloc.vec.Vec.push_spec (alloc.vec.Vec.new Std.U64) (UScalar.cast .U64 m) hlen0)
               have hlen1 : v1.val.length < Usize.max := by
-                rw [hvv1]; simp only [alloc.vec.Vec.new, List.nil_append, List.length_singleton]; exact hmax
-              obtain ⟨v2, hv2, -⟩ := (BeamcCore.Opt.InterfProofs.spec_iff_ok _ _).1
+                rw [hvv1]; simp only [alloc.vec.Vec.new, List.nil_append, List.length_singleton]
+                exact Nat.lt_trans (by decide : 1 < 2) hmax
+              obtain ⟨v2, hv2, hvv2⟩ := (BeamcCore.Opt.InterfProofs.spec_iff_ok _ _).1
                 (alloc.vec.Vec.push_spec v1 (UScalar.cast .U64 fn) hlen1)
-              exact ⟨v2, by
-                simp only [lift, Bool.false_eq_true, ↓reduceIte, Std.bind_ok]
-                rw [hv1, Std.bind_ok, hv2, Std.bind_ok]⟩
+              cases hb_own : (handler != ssa_sym.sym.NONE)
+              · exact ⟨v2, by
+                  simp only [lift, Bool.false_eq_true, ↓reduceIte, Std.bind_ok]
+                  rw [hv1, Std.bind_ok, hv2, Std.bind_ok]⟩
+              · have hlen2 : v2.val.length < Usize.max := by
+                  rw [hvv2, hvv1]; simp only [alloc.vec.Vec.new, List.nil_append, List.singleton_append,
+                    List.length_cons, List.length_nil]
+                  exact hmax
+                obtain ⟨v3, hv3, -⟩ := (BeamcCore.Opt.InterfProofs.spec_iff_ok _ _).1
+                  (alloc.vec.Vec.push_spec v2 1#u64 hlen2)
+                exact ⟨v3, by
+                  simp only [lift, ↓reduceIte, Std.bind_ok]
+                  rw [hv1, Std.bind_ok, hv2, Std.bind_ok, hv3]⟩
             rw [himm0, Std.bind_ok, BeamcProofs.SsaSym.Ext.clone_valid bargs, Std.bind_ok]
             exact ⟨_, rfl⟩
           obtain ⟨rfl, rfl⟩ := sil_det run st1 stop (at1.atRow h2.hsb hins hkey (by rw [hins']; rfl) (by rw [hins']; rfl))
@@ -1459,8 +1470,8 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
       · -- `RaisedAt` (`TakenPrim`)
         obtain ⟨z', t', a, hstep, hl, hq⟩ := id hrais
         obtain ⟨psr, st1', hzp, hrow, frn, frv⟩ := raisedAt_step hstep hl
-        obtain ⟨t2, a2, ar2', ps2', w2', ins, uses, argsv, ara, arb, s3, -, hrow2, hins, huses, hsy, nov1, hnn, hec,
-          hsym, nov2, tk, ha⟩ := raisedAt_exc h2 hrais
+        obtain ⟨t2, a2, ar2', ps2', w2', ins, uses, argsv, ara, -, hrow2, hins, huses, hsy, nov1, hnn,
+          htk, ha⟩ := raisedAt_exc h2 hrais
         rw [hrow] at hrow2
         have er := Result.ok_injective hrow2
         simp only [Prod.mk.injEq, certcheck_mach.path_check.RowOut.Left.injEq] at er
@@ -1474,8 +1485,8 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
             ⟨_, _, _, _, _, hcbR⟩ | ⟨_, _, _, _, hcbR, -⟩ | ⟨_, _, _, hcbR⟩ <;>
           · obtain rfl := Option.some.inj (hins.symm.trans hcbR); rfl
         have hkey0 : ∃ key, certcheck_mach.path_check.barrier_key ins = ok (some key) := by
-          rcases tk with ⟨-, -, key, -, -, -, -, -, hkey, -⟩ | ⟨-, -, key, -, -, -, -, hkey, -⟩ <;>
-            exact ⟨key, hkey⟩
+          obtain ⟨ins', key, hins', hkey'⟩ := raisedAt_row h2 hrais
+          rw [hins] at hins'; cases hins'; exact ⟨key, hkey'⟩
         obtain ⟨key0, hkey0⟩ := hkey0
         obtain ⟨rfl, -⟩ := sil_det run st1 stop (at1.atRow h2.hsb hins hkey0 hnas hnf)
         obtain ⟨hse, hke⟩ := pos_uniq hMb h2.hsb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hMk).1)
@@ -1483,7 +1494,8 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
         have hins' := hins
         rw [hse, hke, hMk] at hins'
         obtain rfl := Option.some.inj hins'
-        rcases tk with tkE | tkP
+        rcases htk with ⟨-, arb, s3, hsym, nov2, tkE | tkP⟩ | ⟨_, _, _, _, _, _, hins_eq, -⟩
+        on_goal 3 => cases hins_eq
         · exfalso
           obtain ⟨hkE, hx, keyE, rE, ar3E, ps1E, w1E, ps2E, hkeyE, hpE, -, hlenE, -, hexE, -⟩ := tkE
           have htne := (prim_handler_ok S.struct small hMb hMk).1

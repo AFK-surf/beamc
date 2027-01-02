@@ -505,7 +505,7 @@ theorem row_pairedKey {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.op
     exact ⟨eb.trans hb.symm, ek⟩
   have eb : ps'.bars = ps.bars := congrArg (·.1.1.1) hh
   have e0 := hp.1
-  rcases hbr with ⟨-, s3, arb, hsym, -, hbn⟩ | ⟨dst, m, fn, bargs, exc, b2, hins_eq, -, -, -, hcall⟩
+  rcases hbr with ⟨-, s3, arb, hsym, -, hbn⟩ | ⟨dst, m, fn, bargs, exc, b2, handler, hins_eq, -, -, -, hcall⟩
   · obtain ⟨key, psp, arp, rr, w1p, hs3k, hkey, hpb⟩ : ∃ key psp arp rr w1p,
         (s3.kind = .Raising ∨ s3.kind = .Effect) ∧
         certcheck_mach.path_check.barrier_key ins = ok (some key) ∧
@@ -534,7 +534,7 @@ theorem row_pairedKey {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.op
       obtain ⟨hkop, hkimm⟩ := mapGetElements_key hkey
       exact ⟨rfl, hop'.trans hkop, by rw [himm']; exact hkimm⟩
     · exact hp.2 idx (by omega)
-  · obtain ⟨ts, ss, bar, hq, hb1, hts, hss_eq, -, -⟩ :=
+  · obtain ⟨ts, ss, bar, hq, hb1, hts, hss_eq, -, -, -⟩ :=
       BeamcProofs.SsaSym.Ext.call_bif_apply_row_next_meta hcall
     refine ⟨by omega, fun idx hidx => ?_⟩
     rw [eb]
@@ -562,7 +562,7 @@ theorem taken_pairedKey {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.
     (runs : fr0 ≠ ssa_sym.sym.NONE → k.val ≤ fr0.val)
     (h : certcheck_mach.path_check.src_row ar f px ps b k true w = ok (.Left t a, ar', ps', w'))
     (hp : PairedKey f pc px ps) : PairedKey f pc px ps' := by
-  obtain ⟨blk, ins, uses, argsv, ara, hbk, hins, -, -, -, -, -, s3, arb, hsym, -, tk, -⟩ :=
+  obtain ⟨blk, ins, uses, argsv, ara, hbk, hins, -, -, -, -, htk⟩ :=
     BeamcProofs.SsaSym.Ext.src_row_taken h
   have eblk : blk = sb := Option.some.inj (by rw [hb] at hbk; exact hbk.symm.trans h2)
   subst eblk
@@ -574,6 +574,22 @@ theorem taken_pairedKey {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.
     simp only [Option.some.injEq, Prod.mk.injEq] at e
     obtain ⟨rfl, rfl, -⟩ := e
     exact ⟨eb.trans hb.symm, ek⟩
+  rcases htk with ⟨-, s3, arb, hsym, -, tk⟩ | ⟨dst, m, fn, bargs, exc, b2, rfl, hb2, hb2op, -, -, hcb⟩
+  swap
+  · obtain ⟨-, -, -, ts, ss, bar, hq, hbar, rfl, rfl, hbar_op, -, hbars', hnb', hnp', -⟩ :=
+      BeamcProofs.SsaSym.Ext.call_bif_apply_row_left_meta hcb
+    rw [hb2] at hbar; cases hbar
+    refine ⟨by have := hp.1; omega, fun idx hidx => ?_⟩
+    rw [hbars']
+    by_cases heq : idx = ps.next_pair.val
+    · subst heq
+      refine ⟨(b2.step, ps.step), b2, hq, by rw [← hp.1]; exact hb2, rfl, fun b' k' sb' ds po pa t' hsr hsb' hins' => ?_⟩
+      obtain ⟨eb, ek⟩ := hrow_at b' k' sb' ds po pa t' hsr hsb' hins'
+      rw [eb, hb, h2] at hsb'
+      obtain rfl := Option.some.inj hsb'
+      rw [ek, hins] at hins'
+      cases hins'
+    · exact hp.2 idx (by omega)
   rcases tk with tk | tk | tk
   · obtain ⟨-, vi, i1, d, ps2, -, hnd, -, -, -, _, -, rfl⟩ := tk
     obtain ⟨n', rfl⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd

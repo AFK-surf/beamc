@@ -294,9 +294,16 @@ theorem packed_export_call_ng {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.
     obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
-    intro q hq; rw [← e.1] at hq; cases hq
+    obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨b3, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    by_cases hb3 : b3 = true
+    · rw [if_pos hb3] at h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+      intro q hq; rw [← e.1] at hq; cases hq
+    · rw [if_neg hb3] at h
+      have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+      intro q hq; rw [← e.1] at hq; cases hq
   | Break res =>
     obtain ⟨r1, hr1, h⟩ := (bind_eq_ok _ _ _).mp h
     have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e

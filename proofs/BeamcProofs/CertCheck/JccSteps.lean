@@ -612,7 +612,7 @@ theorem call_shape {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U3
     (ho : c.op = .Jcc cond l) : JccShape c.pB c.pA mf c.sp l c.r := by
   have h := c.eq
   rw [ho] at h
-  rcases one_op_jcc_split h with ⟨hp, -, -, -, -, -, -, -, hr⟩ | ⟨h, -, -⟩
+  rcases one_op_jcc_split h with ⟨hp, -, -, -, -, -, -, ⟨-, hr⟩ | ⟨i1, i2, i3, hge, hi1, ha1, hi2, ht2, -, hr⟩⟩ | ⟨h, -, -⟩
   · -- a folded arithmetic check pushes nothing
     rw [hp]
     refine .inl ⟨(Adds.refl _).noEnd (by simp), past_check_noStep hr, fun ⟨sb, hs⟩ => ?_,
@@ -620,6 +620,12 @@ theorem call_shape {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U3
     rcases past_check_cases hr with ⟨hb, -⟩ | ⟨-, he⟩
     · cases noStub_of_prop hb hs
     · exact ⟨_, (Adds.refl _).eqk, .inr ⟨⟨_, he⟩, .inl rfl⟩⟩
+  · -- a cold resolver trampoline branch pushes nothing
+    rw [hp, hr]
+    exact .inl ⟨(Adds.refl _).noEnd (by simp),
+      (fun k ws hk => by cases hk),
+      (fun ⟨sb, hs⟩ => (noStub_of_tramp hge hi2 (by rw [c.atOp, ho]) ht2 hs).elim),
+      (fun _ => ⟨_, (Adds.refl _).eqk, .inl rfl⟩)⟩
   · exact jcc_shape h
 
 /-- **An `End` a `Jcc` call pushed is its cut edge**: the call returned `Done`, the edge is its last

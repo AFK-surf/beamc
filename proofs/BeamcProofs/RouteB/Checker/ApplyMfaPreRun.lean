@@ -348,7 +348,7 @@ theorem applyMfa_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi 
       ((List.range args.val.length).map (applyWord P.arch mabi s)) (vm :: vf :: vs) := by
     rcases arms with ⟨b, n, sb, ins, key, r, hbop, -, -, -, -, reads⟩ | ⟨e, -⟩ |
       ⟨-, -, -, b, sb, m, fn, us, vm, vf, vs, -, repr⟩ | ⟨e, -⟩ |
-      ⟨-, -, b, k, sb, dst, m, fn, bargs, vs, hlen_b, -, -, repr, rm0, rf0⟩
+      ⟨-, (⟨-, b, k, sb, dst, m, fn, bargs, vs, hlen_b, -, -, repr, rm0, rf0⟩ | ⟨himm1, -⟩)⟩
     · rcases isA with e | e
       · exact absurd (hbop.symm.trans (hopE.trans (e.trans tailApply_code))) (barrier_key_ne_tail r.hkey)
       · obtain ⟨_, _, _, _, vm, vf, vs, -, hins, -, mem, ty, rd⟩ :=
@@ -373,6 +373,7 @@ theorem applyMfa_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi 
         congr 2; apply List.map_congr_left; intro j _; congr 1; omega
       rw [hrange]
       exact .cons rm0 (.cons rf0 repr)
+    · exact absurd ((hii.trans himm0).symm.trans himm1) (by simp)
   rw [hlen, arch, F.prog] at repr
   obtain ⟨rm, rf, rv⟩ := applyWord_split repr
   exact ⟨c, a3, k, vm, vf, vs, tp.1.trans F.func, hcop, hp, hri, h3, hk3, rm, rf, rv⟩

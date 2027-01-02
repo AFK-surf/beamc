@@ -846,7 +846,7 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
             BeamcProofs.SsaSym.Ext.src_row_barrier_or_bifApply hrow (fun e => by rw [e] at hq; omega)
           rw [hbu0, hsb0] at hb; cases hb
           rw [hins] at hins'; cases hins'
-          rcases hcase with ⟨-, s3, arb, -, -, hbar_or⟩ | ⟨dst, m, fn, bargs, exc, b2, hins_cb, -⟩
+          rcases hcase with ⟨-, s3, arb, -, -, hbar_or⟩ | ⟨dst, m, fn, bargs, exc, b2, handler, hins_cb, -⟩
           · have ⟨key', ps1', ar3', r', w1', hkey', hpb⟩ :
                 ∃ key' ps1' ar3' r' w1',
                   certcheck_mach.path_check.barrier_key ins = ok (some key') ∧

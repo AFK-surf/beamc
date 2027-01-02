@@ -9,6 +9,7 @@ import BeamcProofs.RouteB.Checker.CallChecks
 import BeamcProofs.RouteB.Checker.GuardPreRun
 import BeamcProofs.RouteB.Checker.OwnCheck
 import BeamcProofs.RouteB.Checker.Pending
+import BeamcProofs.RouteB.Checker.ResumeExc
 import BeamcProofs.RouteB.Checker.RunSites
 import BeamcProofs.RouteB.Checker.StackRun
 import BeamcProofs.RouteB.Checker.StayRunsOf
@@ -842,14 +843,8 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
   have rest : Rest (P.W g).p0 cl.pB := by
     obtain ⟨hs, -⟩ := A.bar
     exact ((F.table.inv ci hs).lp _ _ A.call).2
-  have nfl : AtFail P (R.T.st k'.1) → ¬ LocalCheck P g cl.pos.val := by
-    rintro ⟨-, q, l, im, K, hq, -, -⟩
-    rw [fE] at K
-    have e : q.val = cl.pos.val := by
-      have h := pE.symm.trans hq
-      omega
-    rw [← e]
-    exact not_localCheck_of_checkAt K
+  have nfl : AtFail P (R.T.st k'.1) → ¬ LocalCheck P g cl.pos.val := fun haf hlc =>
+    BeamcProofs.RouteB.Checker.ResumeExc.not_atFail_of_localCheck S.prod (by rwa [fE]) pE haf
   have named : n ≠ opt_verify.seg.NONE := by
     rcases (cs.run.rowRoots g cl.pos.val _ hcal (.inl coll)).1 with ⟨f', n', h, hn⟩ | ⟨_, _, h, -⟩ | ⟨_, _, h, -⟩
     · cases Option.some.inj (h.symm.trans hopP)

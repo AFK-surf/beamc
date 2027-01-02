@@ -166,12 +166,13 @@ theorem gt_call_bif_apply_row {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     {px : BeamcCore.Opt.certfmt.PathExt} {ps : certcheck_mach.path_check.P}
     {dst : BeamcCore.Opt.ssa.ValId} {mod_atom fun_atom : Std.U32}
     {bargs : Slice BeamcCore.Opt.ssa.ValId} {args : Slice Std.U32}
-    {ins : BeamcCore.Opt.ssa.SsaInstr} {takes : Bool} {work : Std.U64} :
+    {ins : BeamcCore.Opt.ssa.SsaInstr} {handler : Std.U32} {takes : Bool} {work : Std.U64} :
     GT ar (certcheck_mach.path_check.call_bif_apply_row
-      ar f px ps dst mod_atom fun_atom bargs args ins takes work) (fun x => x.2.1) := by
+      ar f px ps dst mod_atom fun_atom bargs args ins handler takes work) (fun x => x.2.1) := by
   have j0 := @gt_imm
   have j1 := @gt_call_bif_apply_row_loop
   have j2 := @gt_instr_sym
+  have j3 := @gt_exc_decide
   unfold certcheck_mach.path_check.call_bif_apply_row
   kcrawl
 
@@ -200,18 +201,21 @@ theorem gt_src_row {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcC
   clear hi hu hs hb1
   cases ins
   case CallBif x0 x1 x2 x3 x4 =>
-    cases takes
-    · simp only [Bool.false_eq_true, ↓reduceIte] at h
-      by_cases hlt : ps.next_bar < ps.bars.len
-      · rw [if_pos hlt] at h
-        obtain ⟨b2, hb2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-        by_cases hop : b2.op = certcheck_mach.path_check.B_CALL_APPLY
-        · rw [if_pos hop] at h
-          obtain ⟨i1, hi1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-          by_cases he : i1 = BeamcCore.CertCheck.ssa_sym.sym.NONE
-          · rw [if_pos he] at h
+    dsimp only at h
+    by_cases hlt : ps.next_bar < ps.bars.len
+    · rw [if_pos hlt] at h
+      obtain ⟨b2, hb2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      by_cases hop : b2.op = certcheck_mach.path_check.B_CALL_APPLY
+      · rw [if_pos hop] at h
+        obtain ⟨handler, hi1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        by_cases hhd : (handler != BeamcCore.CertCheck.ssa_sym.sym.NONE) = true
+        · rw [if_pos hhd] at h
+          exact g1.trans (gt_call_bif_apply_row _ h)
+        · rw [if_neg hhd] at h
+          cases takes
+          · rw [if_neg (by decide)] at h
             exact g1.trans (gt_call_bif_apply_row _ h)
-          · rw [if_neg he] at h
+          · rw [if_pos rfl] at h
             obtain ⟨hk, hhk, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
             cases hkb : hk
             · rw [if_neg (by simp [hkb])] at h
@@ -220,28 +224,13 @@ theorem gt_src_row {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcC
             · rw [if_pos hkb] at h
               obtain ⟨b4, hh4, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
               cases hb4 : b4
-              · rw [if_neg (by simp [hb4])] at h; exact g1.trans (gt_srcTail (ar := ar1) (f := f) (px := px) (ps := ps) (args := args) (takes := false) (work := work) _ (by
+              · rw [if_neg (by simp [hb4])] at h; exact g1.trans (gt_srcTail (ar := ar1) (f := f) (px := px) (ps := ps) (args := args) (takes := true) (work := work) _ (by
                 unfold certcheck_mach.path_check.srcTail
                 rw [hh4, hb4]; simp only [Std.bind_ok, Bool.false_eq_true, ↓reduceIte]
                 exact h))
               · rw [if_pos hb4] at h
                 have e := Result.ok_injective h; subst e; exact g1
-        · rw [if_neg hop] at h
-          obtain ⟨hk, hhk, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-          cases hkb : hk
-          · rw [if_neg (by simp [hkb])] at h
-            have e := Result.ok_injective h
-            subst e; exact g1
-          · rw [if_pos hkb] at h
-            obtain ⟨b4, hh4, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-            cases hb4 : b4
-            · rw [if_neg (by simp [hb4])] at h; exact g1.trans (gt_srcTail (ar := ar1) (f := f) (px := px) (ps := ps) (args := args) (takes := false) (work := work) _ (by
-                unfold certcheck_mach.path_check.srcTail
-                rw [hh4, hb4]; simp only [Std.bind_ok, Bool.false_eq_true, ↓reduceIte]
-                exact h))
-            · rw [if_pos hb4] at h
-              have e := Result.ok_injective h; subst e; exact g1
-      · rw [if_neg hlt] at h
+      · rw [if_neg hop] at h
         obtain ⟨hk, hhk, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         cases hkb : hk
         · rw [if_neg (by simp [hkb])] at h
@@ -250,13 +239,13 @@ theorem gt_src_row {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcC
         · rw [if_pos hkb] at h
           obtain ⟨b4, hh4, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
           cases hb4 : b4
-          · rw [if_neg (by simp [hb4])] at h; exact g1.trans (gt_srcTail (ar := ar1) (f := f) (px := px) (ps := ps) (args := args) (takes := false) (work := work) _ (by
-                unfold certcheck_mach.path_check.srcTail
-                rw [hh4, hb4]; simp only [Std.bind_ok, Bool.false_eq_true, ↓reduceIte]
-                exact h))
+          · rw [if_neg (by simp [hb4])] at h; exact g1.trans (gt_srcTail (ar := ar1) (f := f) (px := px) (ps := ps) (args := args) (takes := takes) (work := work) _ (by
+              unfold certcheck_mach.path_check.srcTail
+              rw [hh4, hb4]; simp only [Std.bind_ok, Bool.false_eq_true, ↓reduceIte]
+              exact h))
           · rw [if_pos hb4] at h
             have e := Result.ok_injective h; subst e; exact g1
-    · simp only [↓reduceIte] at h
+    · rw [if_neg hlt] at h
       obtain ⟨hk, hhk, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       cases hkb : hk
       · rw [if_neg (by simp [hkb])] at h
@@ -265,10 +254,10 @@ theorem gt_src_row {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcC
       · rw [if_pos hkb] at h
         obtain ⟨b4, hh4, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         cases hb4 : b4
-        · rw [if_neg (by simp [hb4])] at h; exact g1.trans (gt_srcTail (ar := ar1) (f := f) (px := px) (ps := ps) (args := args) (takes := true) (work := work) _ (by
-                unfold certcheck_mach.path_check.srcTail
-                rw [hh4, hb4]; simp only [Std.bind_ok, Bool.false_eq_true, ↓reduceIte]
-                exact h))
+        · rw [if_neg (by simp [hb4])] at h; exact g1.trans (gt_srcTail (ar := ar1) (f := f) (px := px) (ps := ps) (args := args) (takes := takes) (work := work) _ (by
+            unfold certcheck_mach.path_check.srcTail
+            rw [hh4, hb4]; simp only [Std.bind_ok, Bool.false_eq_true, ↓reduceIte]
+            exact h))
         · rw [if_pos hb4] at h
           have e := Result.ok_injective h; subst e; exact g1
   case ConstSmall x0 x1 => exact g1.trans (gt_srcTail _ h)

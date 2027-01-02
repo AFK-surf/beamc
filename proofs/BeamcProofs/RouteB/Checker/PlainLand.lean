@@ -213,23 +213,74 @@ theorem dull_step {s s' : MachEv.State World} {tr : Trace}
 theorem nofail_dull (hP : ProducerOf P) {s s' : MachEv.State World} {tr : Trace}
     (h : MachEvStep P.arch mabi P.prog P.tbl P.runtime s tr s') {op : beamc_core.mach.MachOp}
     (hop : opOf P s = some op) (d : Dull op) : ¬ AtFail P s' := by
-  rintro ⟨run, q, l, imm, K, hpc, ho, -⟩
-  obtain ⟨hf, hp⟩ := dull_step htbl h hop d
-  have ho : P.prog.opAt s'.func s'.m.pc = some (.CmpRI (P.W s'.func).p0.ri.cret imm) := ho
-  rcases hp run with hp | ⟨l', hl⟩
-  swap
-  · cases ho.symm.trans hl
-  have code : P.prog.funcs[s'.func]? = some (P.W s'.func).mf.ops.val := by
-    cases hfs : P.prog.funcs[s'.func]? with
-    | none => simp [MachEv.Prog.opAt, hfs] at ho
-    | some ops => rw [hP.ops _ _ hfs]
-  obtain ⟨_, k, -, -, exc⟩ := K.cmp
-  have hx := exc { (P.W s'.func).p0 with last_callind := q } rfl fun _ _ _ => rfl
-  have hat : (P.W s'.func).mf.ops.val[q.val]? = some op := by
-    have h1 : P.prog.opAt s.func s.m.pc = some op := hop
-    rw [← hf, show s.m.pc = q.val by omega] at h1
-    simpa [MachEv.Prog.opAt, code] using h1
-  exact call_exc_dull hat d hx
+  rintro ⟨run, q, l, imm, (K | ⟨-, -, htr⟩), hpc, ho, -⟩
+  · obtain ⟨hf, hp⟩ := dull_step htbl h hop d
+    have ho : P.prog.opAt s'.func s'.m.pc = some (.CmpRI (P.W s'.func).p0.ri.cret imm) := ho
+    rcases hp run with hp | ⟨l', hl⟩
+    swap
+    · cases ho.symm.trans hl
+    have code : P.prog.funcs[s'.func]? = some (P.W s'.func).mf.ops.val := by
+      cases hfs : P.prog.funcs[s'.func]? with
+      | none => simp [MachEv.Prog.opAt, hfs] at ho
+      | some ops => rw [hP.ops _ _ hfs]
+    obtain ⟨_, k, -, -, exc⟩ := K.cmp
+    have hx := exc { (P.W s'.func).p0 with last_callind := q } rfl fun _ _ _ => rfl
+    have hat : (P.W s'.func).mf.ops.val[q.val]? = some op := by
+      have h1 : P.prog.opAt s.func s.m.pc = some op := hop
+      rw [← hf, show s.m.pc = q.val by omega] at h1
+      simpa [MachEv.Prog.opAt, code] using h1
+    exact call_exc_dull hat d hx
+  · obtain ⟨hf, hp⟩ := dull_step htbl h hop d
+    have ho : P.prog.opAt s'.func s'.m.pc = some (.CmpRI (P.W s'.func).p0.ri.cret imm) := ho
+    rcases hp run with hp | ⟨l', hl⟩
+    swap
+    · cases ho.symm.trans hl
+    have code : P.prog.funcs[s'.func]? = some (P.W s'.func).mf.ops.val := by
+      cases hfs : P.prog.funcs[s'.func]? with
+      | none => simp [MachEv.Prog.opAt, hfs] at ho
+      | some ops => rw [hP.ops _ _ hfs]
+    have hat : (P.W s'.func).mf.ops.val[q.val]? = some op := by
+      have h1 : P.prog.opAt s.func s.m.pc = some op := hop
+      rw [← hf, show s.m.pc = q.val by omega] at h1
+      simpa [MachEv.Prog.opAt, code] using h1
+    unfold mach_verify.segprod.resolver_tramp_at at htr
+    obtain ⟨i6, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
+    dsimp only at htr
+    by_cases hge6 : i6 ≥ (P.W s'.func).mf.ops.len
+    · rw [if_pos hge6] at htr; cases Result.ok_injective htr
+    rw [if_neg hge6] at htr
+    obtain ⟨_, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
+    obtain ⟨mo, hmo, htr⟩ := (bind_eq_ok _ _ _).mp htr
+    have hmo_eq : mo = op := by
+      simp only [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, alloc.vec.Vec.getElem?_Nat_eq, hat] at hmo
+      exact (Result.ok_injective hmo).symm
+    subst hmo_eq
+    obtain ⟨packed, hpk, htr⟩ := (bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
+    obtain ⟨mo2, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
+    cases mo2 <;> try (dsimp only at htr; cases Result.ok_injective htr)
+    rename_i c _
+    cases c <;> try (dsimp only at htr; cases Result.ok_injective htr)
+    obtain ⟨_, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
+    obtain ⟨mo4, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
+    cases mo4 <;> try (dsimp only at htr; cases Result.ok_injective htr)
+    obtain ⟨_, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
+    by_cases hp : packed = true
+    swap; · rw [if_neg hp] at htr; cases Result.ok_injective htr
+    subst hp
+    cases mo with
+    | CallFunc fn sp => exact d.1 fn sp rfl
+    | _ => simp at hpk
 
 /-- **It enters no propagation code**, where it is no unwinding jump. -/
 theorem np_dull {st : Nat → MachEv.State World} {i : Nat} (np : ¬ InProp P st i) {op : beamc_core.mach.MachOp}

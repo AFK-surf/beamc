@@ -149,7 +149,7 @@ theorem absorbed_noStub {q : Usize} (hr : c.r = .Ok (.Goto q))
   intro h
   have e := c.eq
   rw [hr, ho] at e
-  obtain ⟨j, hj, ⟨st, hst, -, -⟩, -⟩ := BeamcProofs.RouteB.E2.jcc_stub_float_gc h (one_op_jcc_stub h (by simp) e).1
+  obtain ⟨j, hj, ⟨st, hst, -, -⟩, -⟩ := BeamcProofs.RouteB.E2.jcc_stub_float_gc h (one_op_jcc_stub (by simpa [ho] using c.atOp) h (by simp) e).1
   have := (List.getElem?_eq_some_iff.mp hst).1
   omega
 
@@ -158,10 +158,63 @@ theorem absorbed_cmp {q : Usize} (hr : c.r = .Ok (.Goto q)) (np : c.pA.steps.val
     0 < c.pos.val ∧ ∃ r imm, mf.ops.val[c.pos.val - 1]? = some (.CmpRI r imm) := by
   have e := c.eq
   rw [hr, ho] at e
-  rcases one_op_jcc_split e with ⟨-, -, -, -, -, -, -, hc, -⟩ | ⟨hj, -, -⟩
+  rcases one_op_jcc_split e with ⟨-, -, -, -, -, -, -, ⟨hc, -⟩ | ⟨i1, i2, i3, hge, -, -, hi2, ht2, -, -⟩⟩ | ⟨hj, -, -⟩
   · obtain ⟨k, _, _, _, -, -, i0, r, imm, h0, h1, -, h2, -⟩ :=
       arith_check_window hc (List.getElem?_eq_some_iff.mp c.atOp).1
     exact ⟨by omega, r, imm, h2⟩
+  · have hpos_gt : 0 < c.pos.val := by
+      have hle : (2#usize).val ≤ c.pos.val := hge; simp at hle; omega
+    have hi2v : i2.val + 2 = c.pos.val := by
+      have := UScalar.sub_equiv c.pos 2#usize; rw [hi2] at this; simp at this; omega
+    have hmo1 : mf.ops.val[c.pos.val - 1]? = some (.CmpRI c.pB.ri.cret 0#i32) := by
+      unfold mach_verify.segprod.resolver_tramp_at at ht2
+      obtain ⟨i6, -, ht2⟩ := (bind_eq_ok _ _ _).mp ht2
+      dsimp only at ht2
+      by_cases hg6 : i6 ≥ mf.ops.len
+      · rw [if_pos hg6] at ht2; cases Result.ok_injective ht2
+      rw [if_neg hg6] at ht2
+      obtain ⟨_, -, ht2⟩ := (bind_eq_ok _ _ _).mp ht2
+      obtain ⟨_, -, ht2⟩ := (bind_eq_ok _ _ _).mp ht2
+      obtain ⟨packed, -, ht2⟩ := (bind_eq_ok _ _ _).mp ht2
+      obtain ⟨ip1, hip1, ht2⟩ := (bind_eq_ok _ _ _).mp ht2
+      obtain ⟨mo1, hmo1', ht2⟩ := (bind_eq_ok _ _ _).mp ht2
+      obtain ⟨cmp_ok, hcmp, ht2⟩ := (bind_eq_ok _ _ _).mp ht2
+      obtain ⟨_, -, ht2⟩ := (bind_eq_ok _ _ _).mp ht2
+      obtain ⟨mo2, -, ht2⟩ := (bind_eq_ok _ _ _).mp ht2
+      cases mo2 <;> try (dsimp only at ht2; cases Result.ok_injective ht2)
+      rename_i cc ll
+      cases cc <;> try (dsimp only at ht2; cases Result.ok_injective ht2)
+      obtain ⟨_, -, ht2⟩ := (bind_eq_ok _ _ _).mp ht2
+      obtain ⟨_, -, ht2⟩ := (bind_eq_ok _ _ _).mp ht2
+      obtain ⟨_, -, ht2⟩ := (bind_eq_ok _ _ _).mp ht2
+      obtain ⟨_, -, ht2⟩ := (bind_eq_ok _ _ _).mp ht2
+      obtain ⟨mo4, -, ht2⟩ := (bind_eq_ok _ _ _).mp ht2
+      cases mo4 <;> try (dsimp only at ht2; cases Result.ok_injective ht2)
+      obtain ⟨_, -, ht2⟩ := (bind_eq_ok _ _ _).mp ht2
+      obtain ⟨_, -, ht2⟩ := (bind_eq_ok _ _ _).mp ht2
+      obtain ⟨_, -, ht2⟩ := (bind_eq_ok _ _ _).mp ht2
+      obtain ⟨_, -, ht2⟩ := (bind_eq_ok _ _ _).mp ht2
+      obtain ⟨_, -, ht2⟩ := (bind_eq_ok _ _ _).mp ht2
+      by_cases hp : packed = true
+      swap; · rw [if_neg hp] at ht2; cases Result.ok_injective ht2
+      rw [if_pos hp] at ht2
+      by_cases hck : cmp_ok = true
+      swap; · rw [if_neg hck] at ht2; cases Result.ok_injective ht2
+      subst hck
+      have hip1v : ip1.val = c.pos.val - 1 := by
+        have := UScalar.add_equiv i2 1#usize; rw [hip1] at this; simp at this; omega
+      obtain ⟨lt1, hg1⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hmo1'
+      have e1 : mf.ops.val[c.pos.val - 1]? = some mo1 := by
+        have := (List.getElem?_eq_getElem lt1).trans (congrArg some hg1.symm)
+        rwa [hip1v] at this
+      have hmo1_eq : mo1 = .CmpRI c.pB.ri.cret 0#i32 := by
+        cases mo1 <;> first
+          | (dsimp only at hcmp; cases Result.ok_injective hcmp)
+          | (dsimp only at hcmp; split at hcmp
+             · rename_i ha; have := Result.ok_injective hcmp; subst ha; simp at this; rw [this]
+             · cases Result.ok_injective hcmp)
+      rw [hmo1_eq] at e1; exact e1
+    exact ⟨hpos_gt, c.pB.ri.cret, 0#i32, hmo1⟩
   · have hj1 := hj
     unfold mach_verify.segprod.jcc at hj1
     obtain ⟨o, hst, -⟩ := (bind_eq_ok _ _ _).mp hj1

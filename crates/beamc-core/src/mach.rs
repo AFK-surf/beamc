@@ -5402,12 +5402,21 @@ fn sel_dyn_call(
     call_rt(s, resolver, rt_args, sp1)?;
     let cret = s.ri.cret;
     let target = exc_target(s, exc);
+    let r0 = s.ri.rets[0];
+    let packed_exc = resolver == RtSym::ApplyMfa && exc.is_some() && pack_apply_mfa(rt_args).is_some();
+    let tramp = if packed_exc {
+        let l_rerr = new_label(s);
+        let l_chk = new_label(s);
+        Some((l_rerr, l_chk))
+    } else {
+        None
+    };
     emit(s, MachOp::CmpRI { a: cret, imm: 0 });
     emit(
         s,
         MachOp::Jcc {
             cond: Cond::Eq,
-            label: target,
+            label: tramp.map(|(l_rerr, _)| l_rerr).unwrap_or(target),
         },
     );
     let sp2 = next_safepoint(s);
@@ -5418,7 +5427,15 @@ fn sel_dyn_call(
             safepoint: sp2,
         },
     );
-    let r0 = s.ri.rets[0];
+    if let Some((l_rerr, l_chk)) = tramp {
+        emit(s, MachOp::Label(l_chk));
+        s.cold.push(MachOp::Label(l_rerr));
+        s.cold.push(MachOp::MovRI {
+            dst: r0,
+            imm: TERM_THE_NON_VALUE,
+        });
+        s.cold.push(MachOp::Jmp { label: l_chk });
+    }
     exc_check(s, Some(r0), exc);
     put(s, dst, r0)
 }

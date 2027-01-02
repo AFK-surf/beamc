@@ -374,8 +374,15 @@ private theorem packed_export_call_nz {p p' : mach_verify.segprod.Prod} {mf : Be
     obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
-    rw [← e.1]; exact nofun
+    obtain ⟨b3, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    by_cases hb3 : b3 = true
+    · rw [if_pos hb3] at h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+      rw [← e.1]; exact nofun
+    · rw [if_neg hb3] at h
+      have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+      rw [← e.1]; exact nofun
   | Break residual =>
     obtain ⟨r1, hr1, h⟩ := (bind_eq_ok _ _ _).mp h
     have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
@@ -426,6 +433,7 @@ theorem one_op_nz_CallFunc {f n}
             rw [← e.1]
             exact packed_export_call_nz (p' := x.2.1) (ar' := x.2.2) hx
           · rw [ite_eq_left rfl] at h
+            obtain ⟨own, -, h⟩ := (bind_eq_ok _ _ _).mp h
             obtain ⟨⟨xr, ar1⟩, hxr, h⟩ := (bind_eq_ok _ _ _).mp h
             have hzn := xreg_words_nz hxr
             obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -442,8 +450,6 @@ theorem one_op_nz_CallFunc {f n}
               obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
               obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
               obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
               obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h; nz_leaf
       · rw [ite_eq_left rfl] at h
         obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h

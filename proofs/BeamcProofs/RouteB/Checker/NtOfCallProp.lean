@@ -164,7 +164,10 @@ private theorem add_ex {a b : Usize} (h : a.val + b.val ≤ Usize.max) :
 theorem resolver_call_of {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction} {q : Usize}
     {l n : U32} (hb : mach_verify.segprod.prop_block p mf l = ok true)
     (o1 : mf.ops.val[q.val + 1]? = some (.CmpRI p.ri.cret 0#i32)) (o2 : mf.ops.val[q.val + 2]? = some (.Jcc .Eq l))
-    (o3 : mf.ops.val[q.val + 3]? = some (.CallInd p.ri.cret n)) :
+    (o3 : mf.ops.val[q.val + 3]? = some (.CallInd p.ri.cret n))
+    (h6 : q.val + 6 ≤ Usize.max) (hrets : ∃ r0, p.ri.rets.val[0]? = some r0)
+    (hno_lbl : ∀ l', mf.ops.val[q.val + 4]? ≠ some (.Label l'))
+    (hq0 : ∃ op0, mf.ops.val[q.val]? = some op0) :
     mach_verify.segprod.resolver_call_at p mf q = ok true := by
   have hlt := (List.getElem?_eq_some_iff.mp o3).1
   have hmax : mf.ops.val.length ≤ Usize.max := mf.ops.property
@@ -182,10 +185,63 @@ theorem resolver_call_of {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mac
   have e1 := ResolverTgt.index_of (v := mf.ops) (i := i1) (by rw [v1]; exact o1)
   have e2 := ResolverTgt.index_of (v := mf.ops) (i := i2) (by rw [v2]; exact o2)
   have e3 := ResolverTgt.index_of (v := mf.ops) (i := i3) (by rw [v3]; exact o3)
+  have htr : mach_verify.segprod.resolver_tramp_at p mf q = ok false := by
+    obtain ⟨i6, h6_ok, v6⟩ := add_ex (a := q) (b := 6#usize) (by have : (6#usize : Usize).val = 6 := rfl; omega)
+    unfold mach_verify.segprod.resolver_tramp_at
+    rw [h6_ok, bind_ok]
+    dsimp only
+    by_cases hge6 : i6 ≥ alloc.vec.Vec.len mf.ops
+    · rw [ite_eq_left hge6]
+    rw [ite_eq_right hge6]
+    have hlt6 : q.val + 6 < mf.ops.val.length := by
+      have hl : (alloc.vec.Vec.len mf.ops).val = mf.ops.val.length := by simp [alloc.vec.Vec.len]
+      have : ¬ (alloc.vec.Vec.len mf.ops).val ≤ i6.val := hge6
+      have v6' : i6.val = q.val + 6 := v6
+      omega
+    obtain ⟨r0, hr0⟩ := hrets
+    have er0 : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U8) p.ri.rets 0#usize = ok r0 := by
+      simpa using ResolverTgt.index_of (v := p.ri.rets) (i := 0#usize) (by simpa using hr0)
+    obtain ⟨op0, hop0⟩ := hq0
+    have e0 := ResolverTgt.index_of (v := mf.ops) (i := q) hop0
+    obtain ⟨i4, h4, v4⟩ := add_ex (a := q) (b := 4#usize) (by have : (4#usize : Usize).val = 4 := rfl; omega)
+    have h4_lt : q.val + 4 < mf.ops.val.length := by omega
+    have hop4 : mf.ops.val[q.val + 4]? = some mf.ops.val[q.val + 4] := List.getElem?_eq_getElem h4_lt
+    have e4 := ResolverTgt.index_of (v := mf.ops) (i := i4) (by rw [v4]; exact hop4)
+    have hth : ∃ f0, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f0 := by
+      unfold mach_verify.segprod.THUNK_APPLY_MFA_PACKED
+      have hle : (3#u32 : U32).val ≤ core.num.U32.MAX.val := by
+        change 3 ≤ 4294967295; omega
+      obtain ⟨v, hv, -⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1
+        (U32.sub_spec (x := core.num.U32.MAX) (y := 3#u32) hle)
+      exact ⟨v, hv⟩
+    obtain ⟨f0, hf0⟩ := hth
+    rw [er0, bind_ok, e0, bind_ok]
+    clear hop0 e0
+    have hstep : ∀ (r : Result Bool) (k : Bool → Result Bool),
+        (∃ b, r = ok b) → (∀ b, k b = ok false) → (do let x ← r; k x) = ok false := by
+      rintro _ k ⟨b, rfl⟩ hk
+      rw [bind_ok]
+      exact hk b
+    refine hstep _ _ ?_ ?_
+    · cases op0 <;> (try simp only [hf0, bind_ok]) <;> exact ⟨_, rfl⟩
+    · intro bpk
+      rw [h1, bind_ok, e1, bind_ok]
+      dsimp only
+      rw [if_pos rfl, bind_ok]
+      rw [h2, bind_ok, e2, bind_ok]
+      dsimp only
+      rw [h3, bind_ok, e3, bind_ok]
+      dsimp only
+      rw [bind_ok]
+      rw [h4, bind_ok, e4, bind_ok]
+      cases hop4_eq : mf.ops.val[q.val + 4] with
+      | Label l' => exact absurd (hop4_eq ▸ hop4) (hno_lbl l')
+      | _ => rfl
   unfold mach_verify.segprod.resolver_call_at
-  rw [h3, bind_ok]
+  rw [htr, bind_ok]
+  rw [ite_eq_right Bool.false_ne_true, h3, bind_ok]
   dsimp only
-  rw [if_neg hge, h1, bind_ok, e1, bind_ok]
+  rw [ite_eq_right hge, h1, bind_ok, e1, bind_ok]
   rw [alloc.vec.Vec.index_slice_index] at e2
   simp [h2, e2, e3, hb]
 

@@ -445,7 +445,7 @@ theorem applyLink_r10 {certs : Slice certfmt.Cert} {sigs : Slice (U32 × U32)} {
       rw [hcode]
       exact hop ▸ cl.atOp
     exact absurd (S.rt g cl.pos.val .ApplyFun n hopP) (by simp)
-  codePacked := fun g hg ci j cl hC f n hop hf op imm xs roots ws hr hopE => by
+  codePacked := fun g hg ci j cl hC f n hop hf op imm xs roots ws hr hopE _ => by
     have e := cl.eq
     rw [hr, hop] at e
     obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, hres, -⟩ :=

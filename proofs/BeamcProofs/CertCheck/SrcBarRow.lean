@@ -715,7 +715,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
     BeamcProofs.SsaSym.Ext.src_row_barrier_or_bifApply hrow (fun e => by rw [e] at hq; omega)
   rcases hbar_or with
     ⟨-, s3, arb, hsym, novb, hbn⟩ |
-    ⟨dst, m, fn, bargs, exc, b2, hins_eq, hb2, hop, hexc, hcb⟩
+    ⟨dst, m, fn, bargs, exc, b2, handler, hins_eq, hb2, hop, hexc, hcb⟩
   · -- ordinary paired barrier row (`pair_barrier`)
     rcases hbn with ⟨hkind, key, psp, arp, rr, w1p, psq, arc, hkey, hpb, novp, hlen, hexc, hbd, hbA, dst1⟩ |
       ⟨hkind, key, psp, arp, rr, w1p, handler, hkey, hpb, _, hexit, hpbo, hbo_row⟩
@@ -1117,8 +1117,8 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
     rw [h2.hbu, h2.hsb] at hb
     cases hb
     have hsb := h2.hsb
-    obtain ⟨ts, ss, b, rr, s, ar3, -, hb', -, -, -, -, -, hres_eq, hres_len, -, hsym, nov1', hrn,
-      hbars1, hdec1, h6v, h7v, henv1, hps1_eq⟩ :=
+    obtain ⟨ts, ss, b, rr, s, ar3, ar4, -, hb', -, -, -, -, -, hres_eq, hres_len, -, hsym, nov1', hrn,
+      hbars1, hdec1, h6v, h7v, henv1, hps1_eq, hnone1⟩ :=
       BeamcProofs.SsaSym.Ext.call_bif_apply_row_next_full hcb
     have hbz : ps.bars.val[ps.next_bar.val]? =
         some { step, op, imm, args, results := res, epoch := st.epoch } := by
@@ -1129,24 +1129,35 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
     obtain ⟨key, hkey⟩ : ∃ key,
         certcheck_mach.path_check.barrier_key (.CallBif dst m fn bargs exc) = ok (some key) := by
       unfold certcheck_mach.path_check.barrier_key
-      simp only [hexc, Std.bind_ok, ne_eq, bne_self_eq_false]
-      obtain ⟨imm0, himm0⟩ : ∃ v, mach_verify.segprod.bif_imm m fn false = ok v := by
+      simp only [hexc, Std.bind_ok]
+      obtain ⟨imm0, himm0⟩ : ∃ v, mach_verify.segprod.bif_imm m fn (handler != ssa_sym.sym.NONE) = ok v := by
         unfold mach_verify.segprod.bif_imm mach_verify.segprod.two
-        have hmax : 1 < Usize.max := by
+        have hmax : 2 < Usize.max := by
           rcases System.Platform.numBits_eq with h | h <;>
             simp [Usize.max, UScalarTy.numBits, h, Usize.numBits]
         have hlen0 : (alloc.vec.Vec.new Std.U64).val.length < Usize.max := by
           simp only [alloc.vec.Vec.new, List.length_nil]
-          exact Nat.lt_trans Nat.zero_lt_one hmax
+          exact Nat.lt_trans (by decide : 0 < 2) hmax
         obtain ⟨v1, hv1, hvv1⟩ := (BeamcCore.Opt.InterfProofs.spec_iff_ok _ _).1
           (alloc.vec.Vec.push_spec (alloc.vec.Vec.new Std.U64) (UScalar.cast .U64 m) hlen0)
         have hlen1 : v1.val.length < Usize.max := by
-          rw [hvv1]; simp only [alloc.vec.Vec.new, List.nil_append, List.length_singleton]; exact hmax
-        obtain ⟨v2, hv2, -⟩ := (BeamcCore.Opt.InterfProofs.spec_iff_ok _ _).1
+          rw [hvv1]; simp only [alloc.vec.Vec.new, List.nil_append, List.length_singleton]
+          exact Nat.lt_trans (by decide : 1 < 2) hmax
+        obtain ⟨v2, hv2, hvv2⟩ := (BeamcCore.Opt.InterfProofs.spec_iff_ok _ _).1
           (alloc.vec.Vec.push_spec v1 (UScalar.cast .U64 fn) hlen1)
-        exact ⟨v2, by
-          simp only [lift, Bool.false_eq_true, ↓reduceIte, Std.bind_ok]
-          rw [hv1, Std.bind_ok, hv2, Std.bind_ok]⟩
+        cases hb_own : (handler != ssa_sym.sym.NONE)
+        · exact ⟨v2, by
+            simp only [lift, Bool.false_eq_true, ↓reduceIte, Std.bind_ok]
+            rw [hv1, Std.bind_ok, hv2, Std.bind_ok]⟩
+        · have hlen2 : v2.val.length < Usize.max := by
+            rw [hvv2, hvv1]; simp only [alloc.vec.Vec.new, List.nil_append, List.singleton_append,
+              List.length_cons, List.length_nil]
+            exact hmax
+          obtain ⟨v3, hv3, -⟩ := (BeamcCore.Opt.InterfProofs.spec_iff_ok _ _).1
+            (alloc.vec.Vec.push_spec v2 1#u64 hlen2)
+          exact ⟨v3, by
+            simp only [lift, ↓reduceIte, Std.bind_ok]
+            rw [hv1, Std.bind_ok, hv2, Std.bind_ok, hv3]⟩
       rw [himm0, Std.bind_ok, BeamcProofs.SsaSym.Ext.clone_valid bargs, Std.bind_ok]
       exact ⟨_, rfl⟩
     have back := ret (.CallBif dst m fn bargs exc) key hins hkey (.inr (.inr rfl))
@@ -1190,14 +1201,149 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
       rw [hres_len, ← List.length_map (·.1), hdefs]; rfl
     obtain ⟨r0, hr0⟩ : ∃ r0, rr.val = [r0] := List.length_eq_one_iff.mp hrr_len
     have hres_eq' : rr.val = res.val := congrArg alloc.vec.Vec.val hres_eq
-    have hnode : ar1.nodes.val[r0.val]? = some (.Val dst) := by
+    have hnode4 : ar4.nodes.val[r0.val]? = some (.Val dst) := by
       unfold certcheck_mach.path_check.results_named at hrn
       simp only [Bool.false_eq_true, ↓reduceIte] at hrn
       exact BeamcProofs.SsaSym.Ext.results_are_dsts_at hrn 0
-        (by simpa [alloc.vec.Vec.deref, hdefs])
-        (by simpa [alloc.vec.Vec.deref, hr0])
+        (by simp [alloc.vec.Vec.deref, hdefs])
+        (by simp [alloc.vec.Vec.deref, hr0])
+    have hnode : ar1.nodes.val[r0.val]? = some (.Val dst) := by
+      by_cases hnone : handler = ssa_sym.sym.NONE
+      · rw [(hnone1 hnone).1]; exact hnode4
+      · -- Unfold `call_bif_apply_row` to expose `results_named ar4' ...` and `exc_decide ar4' ... = ok (_, ar1, ...)`
+        have hcb' := hcb
+        unfold certcheck_mach.path_check.call_bif_apply_row at hcb'
+        by_cases h1 : ps.next_pair ≥ (X.cert.paths.val[pi.val]).pairs.len
+        · rw [if_pos h1] at hcb'; exact absurd (Result.ok_injective hcb') (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
+        rw [if_neg h1] at hcb'
+        by_cases h2' : ps.next_bar ≥ ps.bars.len
+        · rw [if_pos h2'] at hcb'; exact absurd (Result.ok_injective hcb') (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
+        rw [if_neg h2'] at hcb'
+        obtain ⟨⟨ts_c, ss_c⟩, -, hcb'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcb'
+        obtain ⟨b_c, hb_c, hcb'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcb'
+        obtain ⟨imm_ok, -, hcb'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcb'
+        by_cases h3 : (ts_c != b_c.step) = true
+        · rw [if_pos h3] at hcb'; exact absurd (Result.ok_injective hcb') (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
+        rw [if_neg h3] at hcb'
+        by_cases h4 : (ss_c != ps.step) = true
+        · rw [if_pos h4] at hcb'; exact absurd (Result.ok_injective hcb') (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
+        rw [if_neg h4] at hcb'
+        by_cases h5 : (b_c.op != certcheck_mach.path_check.B_CALL_APPLY) = true
+        · rw [if_pos h5] at hcb'; exact absurd (Result.ok_injective hcb') (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
+        rw [if_neg h5] at hcb'
+        by_cases h6 : imm_ok = true
+        swap
+        · rw [if_neg h6] at hcb'; exact absurd (Result.ok_injective hcb') (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
+        rw [if_pos h6] at hcb'
+        obtain ⟨i1, -, hcb'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcb'
+        by_cases h7 : (b_c.args.len != i1) = true
+        · rw [if_pos h7] at hcb'; exact absurd (Result.ok_injective hcb') (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
+        rw [if_neg h7] at hcb'
+        obtain ⟨i4, -, hcb'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcb'
+        obtain ⟨⟨m_want, _⟩, -, hcb'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcb'
+        obtain ⟨i5, -, hcb'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcb'
+        obtain ⟨⟨f_want, ar2'⟩, -, hcb'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcb'
+        change (if ar2'.overflow = true then _ else _) = _ at hcb'
+        by_cases hov2 : ar2'.overflow = true
+        · rw [if_pos hov2] at hcb'; exact absurd (Result.ok_injective hcb') (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
+        rw [if_neg hov2] at hcb'
+        obtain ⟨m_got, -, hcb'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcb'
+        obtain ⟨f_got, -, hcb'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcb'
+        by_cases hm : (m_got != m_want) = true
+        · rw [if_pos hm] at hcb'; exact absurd (Result.ok_injective hcb') (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
+        rw [if_neg hm] at hcb'
+        by_cases hf : (f_got != f_want) = true
+        · rw [if_pos hf] at hcb'; exact absurd (Result.ok_injective hcb') (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
+        rw [if_neg hf] at hcb'
+        obtain ⟨⟨ar3', _, ok1⟩, -, hcb'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcb'
+        change (if ok1 = true then _ else _) = _ at hcb'
+        by_cases hok1 : ok1 = true
+        swap
+        · rw [if_neg hok1] at hcb'; exact absurd (Result.ok_injective hcb') (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
+        rw [if_pos hok1] at hcb'
+        obtain ⟨b1_c, hb1_c, hcb'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcb'
+        obtain ⟨res_b, hres_b, hcb'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcb'
+        obtain ⟨_, -, hcb'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcb'
+        obtain ⟨_, -, hcb'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcb'
+        obtain ⟨⟨s_i, ar4'⟩, hsy', hcb'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcb'
+        change (if ar4'.overflow = true then _ else _) = _ at hcb'
+        by_cases hov4 : ar4'.overflow = true
+        · rw [if_pos hov4] at hcb'; exact absurd (Result.ok_injective hcb') (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
+        rw [if_neg hov4] at hcb'
+        change (if (s_i.defs.len != res_b.len) = true then _ else _) = _ at hcb'
+        by_cases hlen' : (s_i.defs.len != res_b.len) = true
+        · rw [if_pos hlen'] at hcb'; exact absurd (Result.ok_injective hcb') (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
+        rw [if_neg hlen'] at hcb'
+        obtain ⟨b_rn, hrn', hcb'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcb'
+        by_cases hbrn : b_rn = true
+        swap
+        · rw [if_neg hbrn] at hcb'; exact absurd (Result.ok_injective hcb') (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
+        rw [if_pos hbrn] at hcb'
+        have hh : (handler != ssa_sym.sym.NONE) = true := by simpa [bne_iff_ne] using hnone
+        rw [if_pos hh] at hcb'
+        obtain ⟨⟨ex, ar5, ps_e, w_e⟩, hex, hcb'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcb'
+        change (if ex = certcheck_mach.path_check.EXC_RAISED then _ else _) = _ at hcb'
+        by_cases hexr : ex = certcheck_mach.path_check.EXC_RAISED
+        · rw [if_pos hexr] at hcb'
+          obtain ⟨_, -, hcb'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcb'
+          exact absurd (Result.ok_injective hcb') (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
+        rw [if_neg hexr] at hcb'
+        by_cases hnv : (ex != BeamcCore.CertCheck.opt_verify.VALID) = true
+        · rw [if_pos hnv] at hcb'; exact absurd (Result.ok_injective hcb') (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
+        rw [if_neg hnv] at hcb'
+        obtain ⟨i10, -, hcb1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcb'
+        obtain ⟨i11, -, hcb2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcb1
+        obtain ⟨⟨_, back⟩, -, hcb3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcb2
+        have hcb3' := Result.ok_injective hcb3
+        simp only [Prod.mk.injEq] at hcb3'
+        obtain ⟨-, har5, -, -⟩ := hcb3'
+        rw [har5] at hex
+        have hdefs' : s_i.defs.val.map (·.1) = [dst] := by
+          cases exc with
+          | none =>
+            unfold certcheck_mach.path_check.instr_sym at hsy'
+            simp only [Std.bind_ok] at hsy'
+            obtain ⟨defs, hd, he⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsy'
+            obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective he)
+            unfold alloc.vec.Vec.push at hd; try dsimp only at hd
+            split at hd
+            · rw [← Result.ok_injective hd]; simp
+            · simp at hd
+          | some e =>
+            unfold certcheck_mach.path_check.instr_sym at hsy'
+            simp only [Std.bind_ok] at hsy'
+            obtain ⟨defs, hd, he⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsy'
+            obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective he)
+            unfold alloc.vec.Vec.push at hd; try dsimp only at hd
+            split at hd
+            · rw [← Result.ok_injective hd]; simp
+            · simp at hd
+        obtain ⟨hlt_b1, hg_b1⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hb1_c
+        have hb1_eq : ps.bars.val[ps.next_bar.val]? = some b1_c :=
+          (List.getElem?_eq_getElem hlt_b1).trans (congrArg some hg_b1.symm)
+        rw [hbz] at hb1_eq; cases hb1_eq
+        have hres_b_eq : res_b = res := by
+          unfold alloc.vec.CloneVec.clone at hres_b
+          obtain ⟨sv, hsv, hres_b⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hres_b
+          have sp := Slice.clone_spec (clone := liftFun1 core.clone.impls.CloneU32.clone) (s := res.slice) (fun _ _ => rfl)
+          rw [hsv] at sp
+          have hs' := (Aeneas.Std.WP.spec_ok _).mp sp
+          subst hs'; have := Result.ok_injective hres_b; subst this; rfl
+        have hres_b_val : res_b.val = [r0] := by
+          rw [hres_b_eq, ← hres_eq', hr0]
+        subst hbrn
+        unfold certcheck_mach.path_check.results_named at hrn'
+        simp only [Bool.false_eq_true, ↓reduceIte] at hrn'
+        have hnode4' : ar4'.nodes.val[r0.val]? = some (.Val dst) :=
+          BeamcProofs.SsaSym.Ext.results_are_dsts_at hrn' 0
+            (by simp [alloc.vec.Vec.deref, hdefs'])
+            (by simp [alloc.vec.Vec.deref, hres_b_val])
+        have p41 : absArena ar4' <+: absArena ar1 :=
+          (BeamcProofs.RouteB.Checker.SrcFrame.gt_exc_decide _ hex).2 nov1
+            (Nat.lt_of_add_right_lt (show (absArena ar1).length + 4 < _ from bd1))
+        exact BeamcProofs.CertCheck.AddSound.prefix_getElem? (BeamcProofs.SsaSym.Ext.ext_prefix p41) hnode4'
     let ps1' : certcheck_mach.path_check.P :=
-      { ps1 with next_bar := ps.next_bar, next_pair := ps.next_pair }
+      { ps1 with next_bar := ps.next_bar, next_pair := ps.next_pair, next_dec := ps.next_dec }
     have hbinds : BeamcProofs.SsaSym.Ext.Binds ps ps1' [dst] [r0] := by
       refine ⟨?_, ?_⟩
       · simpa [ps1', BeamcProofs.SsaSym.Ext.envOf] using henv1 r0 (by rw [hr0]; rfl)

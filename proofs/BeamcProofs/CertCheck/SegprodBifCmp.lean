@@ -359,7 +359,13 @@ private theorem packed_export_call_p {p p' : mach_verify.segprod.Prod} {mf : Bea
     obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    exact (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
+    obtain ⟨b3, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    by_cases hb3 : b3 = true
+    · rw [if_pos hb3] at h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      exact (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
+    · rw [if_neg hb3] at h
+      exact (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
   | Break residual =>
     obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
     exact (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm

@@ -39,52 +39,72 @@ open BeamcProofs.Sim
 /-! ## The producer's side -/
 
 set_option maxHeartbeats 2000000 in
+/-- `resolver_tramp_at` reads only the register roles and the producer's tables, which no call changes. -/
+theorem resolver_tramp_at_congr {p p' : mach_verify.segprod.Prod} (r : Rest p p')
+    {mf : BeamcCore.Mach.mach.PhysMachFunction} {pos : Usize} :
+    mach_verify.segprod.resolver_tramp_at p' mf pos =
+      mach_verify.segprod.resolver_tramp_at p mf pos := by
+  have hc : ∀ l, mach_verify.segprod.cut_of p' l = mach_verify.segprod.cut_of p l :=
+    BeamcProofs.RouteB.E2.cut_of_congr r.isCut
+  have hl : ∀ l, mach_verify.segprod.label_at p' l = mach_verify.segprod.label_at p l :=
+    BeamcProofs.CertCheck.SegprodTrace.label_at_congr r.labelPos
+  have hp : ∀ l, mach_verify.segprod.prop_block p' mf l = mach_verify.segprod.prop_block p mf l :=
+    fun l => prop_block_congr r mf l
+  unfold mach_verify.segprod.resolver_tramp_at
+  simp only [r.ri, hc, hl, hp]
+
+set_option maxHeartbeats 2000000 in
 /-- `resolver_call_at` reads the register roles and the producer's tables, which no call changes. -/
 theorem resolver_call_at_congr {p p' : mach_verify.segprod.Prod} (r : Rest p p')
     {mf : BeamcCore.Mach.mach.PhysMachFunction} {pos : Usize}
     (h : mach_verify.segprod.resolver_call_at p' mf pos = ok true) :
     mach_verify.segprod.resolver_call_at p mf pos = ok true := by
   unfold mach_verify.segprod.resolver_call_at at h ⊢
-  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
-  refine (bind_eq_ok _ _ _).mpr ⟨i, hi, ?_⟩
-  dsimp only at h ⊢
-  by_cases hlt : i ≥ alloc.vec.Vec.len mf.ops
-  · rw [if_pos hlt] at h
-    have e := Result.ok_injective h
-    simp at e
-  rw [if_neg hlt] at h ⊢
-  obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
-  refine (bind_eq_ok _ _ _).mpr ⟨i2, hi2, ?_⟩
-  obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
-  refine (bind_eq_ok _ _ _).mpr ⟨mo, hmo, ?_⟩
-  obtain ⟨⟨p1, b⟩, hc, hrest⟩ := (bind_eq_ok _ _ _).mp h
-  clear h
-  have hc' : p1 = p' := by
-    cases mo with
-    | CmpRI a imm =>
-      dsimp only at hc
-      obtain ⟨b1, -, hc⟩ := (bind_eq_ok _ _ _).mp hc
-      exact (congrArg Prod.fst (Result.ok_injective hc)).symm
-    | _ =>
-      dsimp only at hc
-      exact (congrArg Prod.fst (Result.ok_injective hc)).symm
-  subst hc'
-  refine (bind_eq_ok _ _ _).mpr ⟨(p, b), ?_, ?_⟩
-  · cases mo with
-    | CmpRI a imm =>
-      dsimp only at hc ⊢
-      obtain ⟨b1, hb1, hc⟩ := (bind_eq_ok _ _ _).mp hc
-      have e2 : b1 = b := congrArg Prod.snd (Result.ok_injective hc)
-      subst e2
-      rw [r.ri] at hb1
-      exact (bind_eq_ok _ _ _).mpr ⟨b1, hb1, rfl⟩
-    | _ =>
-      dsimp only at hc ⊢
-      have e2 : false = b := congrArg Prod.snd (Result.ok_injective hc)
-      rw [← e2]
-  · simp only [uncurry_eq] at hrest ⊢
-    simp only [prop_block_congr r, r.ri] at hrest
-    exact hrest
+  rw [resolver_tramp_at_congr r] at h
+  obtain ⟨bt, hbt, h⟩ := (bind_eq_ok _ _ _).mp h
+  refine (bind_eq_ok _ _ _).mpr ⟨bt, hbt, ?_⟩
+  cases bt
+  · dsimp only at h ⊢
+    obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+    refine (bind_eq_ok _ _ _).mpr ⟨i, hi, ?_⟩
+    by_cases hlt : i ≥ alloc.vec.Vec.len mf.ops
+    · rw [if_pos hlt] at h
+      have e := Result.ok_injective h
+      simp at e
+    rw [if_neg hlt] at h ⊢
+    obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+    refine (bind_eq_ok _ _ _).mpr ⟨i2, hi2, ?_⟩
+    obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
+    refine (bind_eq_ok _ _ _).mpr ⟨mo, hmo, ?_⟩
+    obtain ⟨⟨p1, b⟩, hc, hrest⟩ := (bind_eq_ok _ _ _).mp h
+    clear h
+    have hc' : p1 = p' := by
+      cases mo with
+      | CmpRI a imm =>
+        dsimp only at hc
+        obtain ⟨b1, -, hc⟩ := (bind_eq_ok _ _ _).mp hc
+        exact (congrArg Prod.fst (Result.ok_injective hc)).symm
+      | _ =>
+        dsimp only at hc
+        exact (congrArg Prod.fst (Result.ok_injective hc)).symm
+    subst hc'
+    refine (bind_eq_ok _ _ _).mpr ⟨(p, b), ?_, ?_⟩
+    · cases mo with
+      | CmpRI a imm =>
+        dsimp only at hc ⊢
+        obtain ⟨b1, hb1, hc⟩ := (bind_eq_ok _ _ _).mp hc
+        have e2 : b1 = b := congrArg Prod.snd (Result.ok_injective hc)
+        subst e2
+        rw [r.ri] at hb1
+        exact (bind_eq_ok _ _ _).mpr ⟨b1, hb1, rfl⟩
+      | _ =>
+        dsimp only at hc ⊢
+        have e2 : false = b := congrArg Prod.snd (Result.ok_injective hc)
+        rw [← e2]
+    · simp only [uncurry_eq] at hrest ⊢
+      simp only [prop_block_congr r, r.ri] at hrest
+      exact hrest
+  · exact h
 
 set_option maxHeartbeats 1000000 in
 /-- **A resolver's call that hands a barrier back**, no tail call: the four ops have the resolver's shape, and the call

@@ -2918,9 +2918,9 @@ set_option maxHeartbeats 800000 in
 private theorem call_bif_apply_row_next_pair {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
     {dst : BeamcCore.Opt.ssa.ValId} {m fn : U32} {bargs : Slice BeamcCore.Opt.ssa.ValId}
-    {args : Slice U32} {ins : ssa.SsaInstr} {takes : Bool} {w w' : U64}
+    {args : Slice U32} {ins : ssa.SsaInstr} {handler : U32} {takes : Bool} {w w' : U64}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.call_bif_apply_row
-      ar f px ps dst m fn bargs args ins takes w =
+      ar f px ps dst m fn bargs args ins handler takes w =
       ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Next, ar', ps', w')) :
     ps'.next_pair ≠ ps.next_pair := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.call_bif_apply_row at h
@@ -2934,7 +2934,7 @@ private theorem call_bif_apply_row_next_pair {ar ar' : ssa_sym.sym.Arena} {f : s
   rw [if_neg hnb] at h
   obtain ⟨⟨ts, ss⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨imm_empty, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨imm_ok, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   by_cases hts : (ts != b.step) = true
   · rw [if_pos hts] at h
     exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
@@ -2947,7 +2947,7 @@ private theorem call_bif_apply_row_next_pair {ar ar' : ssa_sym.sym.Arena} {f : s
   · rw [if_pos hop] at h
     exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
   rw [if_neg hop] at h
-  by_cases himm : imm_empty = true
+  by_cases himm : imm_ok = true
   swap
   · rw [if_neg himm] at h
     exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
@@ -2961,51 +2961,12 @@ private theorem call_bif_apply_row_next_pair {ar ar' : ssa_sym.sym.Arena} {f : s
   obtain ⟨⟨m_want, ar1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨i5, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨⟨f_want, ar2⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  have h : (if ar2.overflow = true then
-      ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Bad BeamcCore.CertCheck.opt_verify.REJECT_SIZE, ar2, ps, w)
-    else do
-      let m_got ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) b.args 0#usize
-      let f_got ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) b.args 1#usize
-      if (m_got != m_want) = true then
-        ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Bad BeamcCore.CertCheck.certcheck.CC_SYNC, ar2, ps, w)
-      else if (f_got != f_want) = true then
-        ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Bad BeamcCore.CertCheck.certcheck.CC_SYNC, ar2, ps, w)
-      else do
-        let (ar3, work1, ok1) ← BeamcCore.CertCheck.certcheck_mach.path_check.call_bif_apply_row_loop
-          ar2 f ps.env ps.readable ps.lits ps.lit_at ps.lits_ep ps.bars ps.next_bar ps.next_pair
-          ps.next_dec ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.room ps.bar_res ps.decided
-          ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed ps.lit_tuples
-          ps.src_projs ps.src_proj_words bargs w b.epoch true 0#usize
-        if ok1 = true then do
-          let b1 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.CertCheck.certcheck_mach.path_check.Bar) ps.bars ps.next_bar
-          let res ← alloc.vec.CloneVec.clone core.clone.CloneU32 b1.results
-          let i6 ← ps.next_bar + 1#usize
-          let i7 ← ps.next_pair + 1#usize
-          let (s, ar4) ← BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym ar3 f ins args
-          if ar4.overflow = true then
-            ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Bad BeamcCore.CertCheck.opt_verify.REJECT_SIZE,
-              ar4, { ps with next_bar := i6, next_pair := i7 }, work1)
-          else if (s.defs.len != res.len) = true then
-            ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Bad BeamcCore.CertCheck.certcheck.CC_SYNC,
-              ar4, { ps with next_bar := i6, next_pair := i7 }, work1)
-          else do
-            let b2 ← BeamcCore.CertCheck.certcheck_mach.path_check.results_named ar4 s.defs.deref res.deref takes
-            if b2 = true then do
-              let i10 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) res 0#usize
-              let i11 ← lift (UScalar.cast .Usize dst)
-              let (_, back) ← alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice U32) ps.env i11
-              ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Next, ar4,
-                { ps with env := back i10, next_bar := i6, next_pair := i7 }, work1)
-            else
-              ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Bad BeamcCore.CertCheck.certcheck.CC_SYNC,
-                ar4, { ps with next_bar := i6, next_pair := i7 }, work1)
-        else
-          ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Bad BeamcCore.CertCheck.certcheck.CC_SYNC,
-            ar3, ps, work1)) = _ := h
-  by_cases hov2 : ar2.overflow = true
-  · rw [if_pos hov2] at h
+  change (if ar2.overflow = true then _ else _) = _ at h
+  cases hov2 : ar2.overflow
+  case true =>
+    rw [hov2] at h; simp only [↓reduceIte] at h
     exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
-  rw [if_neg hov2] at h
+  rw [hov2] at h; simp only [Bool.false_eq_true, ↓reduceIte] at h
   obtain ⟨m_got, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨f_got, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   by_cases hm : (m_got != m_want) = true
@@ -3017,63 +2978,23 @@ private theorem call_bif_apply_row_next_pair {ar ar' : ssa_sym.sym.Arena} {f : s
     exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
   rw [if_neg hf] at h
   obtain ⟨⟨ar3, work1, ok1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  have h : (if ok1 = true then do
-      let b1 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.CertCheck.certcheck_mach.path_check.Bar) ps.bars ps.next_bar
-      let res ← alloc.vec.CloneVec.clone core.clone.CloneU32 b1.results
-      let i6 ← ps.next_bar + 1#usize
-      let i7 ← ps.next_pair + 1#usize
-      let (s, ar4) ← BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym ar3 f ins args
-      if ar4.overflow = true then
-        ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Bad BeamcCore.CertCheck.opt_verify.REJECT_SIZE,
-          ar4, { ps with next_bar := i6, next_pair := i7 }, work1)
-      else if (s.defs.len != res.len) = true then
-        ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Bad BeamcCore.CertCheck.certcheck.CC_SYNC,
-          ar4, { ps with next_bar := i6, next_pair := i7 }, work1)
-      else do
-        let b2 ← BeamcCore.CertCheck.certcheck_mach.path_check.results_named ar4 s.defs.deref res.deref takes
-        if b2 = true then do
-          let i10 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) res 0#usize
-          let i11 ← lift (UScalar.cast .Usize dst)
-          let (_, back) ← alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice U32) ps.env i11
-          ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Next, ar4,
-            { ps with env := back i10, next_bar := i6, next_pair := i7 }, work1)
-        else
-          ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Bad BeamcCore.CertCheck.certcheck.CC_SYNC,
-            ar4, { ps with next_bar := i6, next_pair := i7 }, work1)
-    else
-      ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Bad BeamcCore.CertCheck.certcheck.CC_SYNC,
-        ar3, ps, work1)) = _ := h
-  by_cases hok1 : ok1 = true
-  swap
-  · rw [if_neg hok1] at h
+  change (if ok1 = true then _ else _) = _ at h
+  cases hok1 : ok1
+  case false =>
+    rw [hok1] at h; simp only [Bool.false_eq_true, ↓reduceIte] at h
     exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
-  rw [if_pos hok1] at h
+  rw [hok1] at h; simp only [↓reduceIte] at h
   obtain ⟨b1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨res, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨i6, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨i7, hi7, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨⟨s, ar4⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  have h : (if ar4.overflow = true then
-      ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Bad BeamcCore.CertCheck.opt_verify.REJECT_SIZE,
-        ar4, { ps with next_bar := i6, next_pair := i7 }, work1)
-    else if (s.defs.len != res.len) = true then
-      ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Bad BeamcCore.CertCheck.certcheck.CC_SYNC,
-        ar4, { ps with next_bar := i6, next_pair := i7 }, work1)
-    else do
-      let b2 ← BeamcCore.CertCheck.certcheck_mach.path_check.results_named ar4 s.defs.deref res.deref takes
-      if b2 = true then do
-        let i10 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) res 0#usize
-        let i11 ← lift (UScalar.cast .Usize dst)
-        let (_, back) ← alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice U32) ps.env i11
-        ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Next, ar4,
-          { ps with env := back i10, next_bar := i6, next_pair := i7 }, work1)
-      else
-        ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Bad BeamcCore.CertCheck.certcheck.CC_SYNC,
-          ar4, { ps with next_bar := i6, next_pair := i7 }, work1)) = _ := h
-  by_cases hov4 : ar4.overflow
-  · rw [if_pos hov4] at h
+  change (if ar4.overflow = true then _ else _) = _ at h
+  cases hov4 : ar4.overflow
+  case true =>
+    rw [hov4] at h; simp only [↓reduceIte] at h
     exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
-  rw [if_neg hov4] at h
+  rw [hov4] at h; simp only [Bool.false_eq_true, ↓reduceIte] at h
   by_cases hdl : (s.defs.len != res.len) = true
   · rw [if_pos hdl] at h
     exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
@@ -3084,194 +3005,38 @@ private theorem call_bif_apply_row_next_pair {ar ar' : ssa_sym.sym.Arena} {f : s
   · rw [if_neg hb2] at h
     exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
   rw [if_pos hb2] at h
-  obtain ⟨i10, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨i11, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨⟨_, back⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  have e := Result.ok_injective h
-  simp only [Prod.mk.injEq] at e
-  obtain ⟨-, -, rfl, -⟩ := e
-  intro heq
-  have hv : i7.val = ps.next_pair.val := congrArg UScalar.val heq
   have hs := UScalar.add_equiv ps.next_pair 1#usize
   rw [hi7] at hs
   simp at hs
-  omega
-
-set_option maxHeartbeats 800000 in
-/-- `call_bif_apply_row` never returns `Left`. -/
-private theorem call_bif_apply_row_not_left {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
-    {dst : BeamcCore.Opt.ssa.ValId} {m fn : U32} {bargs : Slice BeamcCore.Opt.ssa.ValId}
-    {args : Slice U32} {ins : ssa.SsaInstr} {takes : Bool} {w w' : U64}
-    {t : U32} {a : alloc.vec.Vec U32}
-    (h : BeamcCore.CertCheck.certcheck_mach.path_check.call_bif_apply_row
-      ar f px ps dst m fn bargs args ins takes w =
-      ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Left t a, ar', ps', w')) : False := by
-  unfold BeamcCore.CertCheck.certcheck_mach.path_check.call_bif_apply_row at h
-  by_cases hnp : ps.next_pair ≥ px.pairs.len
-  · rw [if_pos hnp] at h
-    exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
-  rw [if_neg hnp] at h
-  by_cases hnb : ps.next_bar ≥ ps.bars.len
-  · rw [if_pos hnb] at h
-    exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
-  rw [if_neg hnb] at h
-  obtain ⟨⟨ts, ss⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨imm_empty, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  by_cases hts : (ts != b.step) = true
-  · rw [if_pos hts] at h
-    exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
-  rw [if_neg hts] at h
-  by_cases hss : (ss != ps.step) = true
-  · rw [if_pos hss] at h
-    exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
-  rw [if_neg hss] at h
-  by_cases hop : (b.op != BeamcCore.CertCheck.certcheck_mach.path_check.B_CALL_APPLY) = true
-  · rw [if_pos hop] at h
-    exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
-  rw [if_neg hop] at h
-  by_cases himm : imm_empty = true
-  swap
-  · rw [if_neg himm] at h
-    exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
-  rw [if_pos himm] at h
-  obtain ⟨i3, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  by_cases hlen : (b.args.len != i3) = true
-  · rw [if_pos hlen] at h
-    exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
-  rw [if_neg hlen] at h
-  obtain ⟨i4, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨⟨m_want, ar1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨i5, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨⟨f_want, ar2⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  have h : (if ar2.overflow = true then
-      ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Bad BeamcCore.CertCheck.opt_verify.REJECT_SIZE, ar2, ps, w)
-    else do
-      let m_got ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) b.args 0#usize
-      let f_got ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) b.args 1#usize
-      if (m_got != m_want) = true then
-        ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Bad BeamcCore.CertCheck.certcheck.CC_SYNC, ar2, ps, w)
-      else if (f_got != f_want) = true then
-        ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Bad BeamcCore.CertCheck.certcheck.CC_SYNC, ar2, ps, w)
-      else do
-        let (ar3, work1, ok1) ← BeamcCore.CertCheck.certcheck_mach.path_check.call_bif_apply_row_loop
-          ar2 f ps.env ps.readable ps.lits ps.lit_at ps.lits_ep ps.bars ps.next_bar ps.next_pair
-          ps.next_dec ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.room ps.bar_res ps.decided
-          ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed ps.lit_tuples
-          ps.src_projs ps.src_proj_words bargs w b.epoch true 0#usize
-        if ok1 = true then do
-          let b1 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.CertCheck.certcheck_mach.path_check.Bar) ps.bars ps.next_bar
-          let res ← alloc.vec.CloneVec.clone core.clone.CloneU32 b1.results
-          let i6 ← ps.next_bar + 1#usize
-          let i7 ← ps.next_pair + 1#usize
-          let (s, ar4) ← BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym ar3 f ins args
-          if ar4.overflow = true then
-            ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Bad BeamcCore.CertCheck.opt_verify.REJECT_SIZE,
-              ar4, { ps with next_bar := i6, next_pair := i7 }, work1)
-          else if (s.defs.len != res.len) = true then
-            ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Bad BeamcCore.CertCheck.certcheck.CC_SYNC,
-              ar4, { ps with next_bar := i6, next_pair := i7 }, work1)
-          else do
-            let b2 ← BeamcCore.CertCheck.certcheck_mach.path_check.results_named ar4 s.defs.deref res.deref takes
-            if b2 = true then do
-              let i10 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) res 0#usize
-              let i11 ← lift (UScalar.cast .Usize dst)
-              let (_, back) ← alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice U32) ps.env i11
-              ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Next, ar4,
-                { ps with env := back i10, next_bar := i6, next_pair := i7 }, work1)
-            else
-              ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Bad BeamcCore.CertCheck.certcheck.CC_SYNC,
-                ar4, { ps with next_bar := i6, next_pair := i7 }, work1)
-        else
-          ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Bad BeamcCore.CertCheck.certcheck.CC_SYNC,
-            ar3, ps, work1)) = _ := h
-  by_cases hov2 : ar2.overflow = true
-  · rw [if_pos hov2] at h
-    exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
-  rw [if_neg hov2] at h
-  obtain ⟨m_got, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨f_got, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  by_cases hm : (m_got != m_want) = true
-  · rw [if_pos hm] at h
-    exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
-  rw [if_neg hm] at h
-  by_cases hf : (f_got != f_want) = true
-  · rw [if_pos hf] at h
-    exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
-  rw [if_neg hf] at h
-  obtain ⟨⟨ar3, work1, ok1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  have h : (if ok1 = true then do
-      let b1 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.CertCheck.certcheck_mach.path_check.Bar) ps.bars ps.next_bar
-      let res ← alloc.vec.CloneVec.clone core.clone.CloneU32 b1.results
-      let i6 ← ps.next_bar + 1#usize
-      let i7 ← ps.next_pair + 1#usize
-      let (s, ar4) ← BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym ar3 f ins args
-      if ar4.overflow = true then
-        ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Bad BeamcCore.CertCheck.opt_verify.REJECT_SIZE,
-          ar4, { ps with next_bar := i6, next_pair := i7 }, work1)
-      else if (s.defs.len != res.len) = true then
-        ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Bad BeamcCore.CertCheck.certcheck.CC_SYNC,
-          ar4, { ps with next_bar := i6, next_pair := i7 }, work1)
-      else do
-        let b2 ← BeamcCore.CertCheck.certcheck_mach.path_check.results_named ar4 s.defs.deref res.deref takes
-        if b2 = true then do
-          let i10 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) res 0#usize
-          let i11 ← lift (UScalar.cast .Usize dst)
-          let (_, back) ← alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice U32) ps.env i11
-          ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Next, ar4,
-            { ps with env := back i10, next_bar := i6, next_pair := i7 }, work1)
-        else
-          ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Bad BeamcCore.CertCheck.certcheck.CC_SYNC,
-            ar4, { ps with next_bar := i6, next_pair := i7 }, work1)
-    else
-      ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Bad BeamcCore.CertCheck.certcheck.CC_SYNC,
-        ar3, ps, work1)) = _ := h
-  by_cases hok1 : ok1 = true
-  swap
-  · rw [if_neg hok1] at h
-    exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
-  rw [if_pos hok1] at h
-  obtain ⟨b1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨res, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨i6, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨i7, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨⟨s, ar4⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  have h : (if ar4.overflow = true then
-      ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Bad BeamcCore.CertCheck.opt_verify.REJECT_SIZE,
-        ar4, { ps with next_bar := i6, next_pair := i7 }, work1)
-    else if (s.defs.len != res.len) = true then
-      ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Bad BeamcCore.CertCheck.certcheck.CC_SYNC,
-        ar4, { ps with next_bar := i6, next_pair := i7 }, work1)
-    else do
-      let b2 ← BeamcCore.CertCheck.certcheck_mach.path_check.results_named ar4 s.defs.deref res.deref takes
-      if b2 = true then do
-        let i10 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) res 0#usize
-        let i11 ← lift (UScalar.cast .Usize dst)
-        let (_, back) ← alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice U32) ps.env i11
-        ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Next, ar4,
-          { ps with env := back i10, next_bar := i6, next_pair := i7 }, work1)
-      else
-        ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Bad BeamcCore.CertCheck.certcheck.CC_SYNC,
-          ar4, { ps with next_bar := i6, next_pair := i7 }, work1)) = _ := h
-  by_cases hov4 : ar4.overflow
-  · rw [if_pos hov4] at h
-    exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
-  rw [if_neg hov4] at h
-  by_cases hdl : (s.defs.len != res.len) = true
-  · rw [if_pos hdl] at h
-    exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
-  rw [if_neg hdl] at h
-  obtain ⟨b2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  by_cases hb2 : b2 = true
-  swap
-  · rw [if_neg hb2] at h
-    exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
-  rw [if_pos hb2] at h
-  obtain ⟨i10, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨i11, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨⟨_, back⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
+  by_cases hhd : (handler != BeamcCore.CertCheck.ssa_sym.sym.NONE) = true
+  · rw [if_pos hhd] at h
+    obtain ⟨⟨ex, ar5, ps1, w2⟩, hex, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    change (if ex = BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED then _ else _) = _ at h
+    by_cases hxr : ex = BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED
+    · rw [if_pos hxr] at h
+      obtain ⟨ps2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
+    rw [if_neg hxr] at h
+    by_cases hnv : (ex != BeamcCore.CertCheck.opt_verify.VALID) = true
+    · rw [if_pos hnv] at h
+      exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
+    rw [if_neg hnv] at h
+    obtain ⟨i10, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨i11, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨_, back⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; obtain ⟨-, -, rfl, -⟩ := e
+    obtain ⟨nd, rfl⟩ := exc_decide_shape hex
+    intro heq
+    have hv : i7.val = ps.next_pair.val := congrArg UScalar.val heq
+    omega
+  · rw [if_neg hhd] at h
+    obtain ⟨i10, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨i11, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨_, back⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; obtain ⟨-, -, rfl, -⟩ := e
+    intro heq
+    have hv : i7.val = ps.next_pair.val := congrArg UScalar.val heq
+    omega
 
 set_option maxHeartbeats 800000 in
 /-- **`src_row` without a taken failure**, decomposed: a `Next` row that consumed no barrier pair
@@ -3326,21 +3091,18 @@ theorem src_row_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   case ConsTail x0 x1 => exact srcTail_next (ins := (.ConsTail x0 x1)) h7 noPair
   case CallDirect x0 x1 x2 x3 => exact srcTail_next (ins := (.CallDirect x0 x1 x2 x3)) h7 noPair
   case CallBif x0 x1 x2 x3 x4 =>
-    rw [if_neg (by decide)] at h7
     by_cases hbar : ps.next_bar < ps.bars.len
     · rw [if_pos hbar] at h7
       obtain ⟨b2, -, h7⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h7
       by_cases hop : b2.op = BeamcCore.CertCheck.certcheck_mach.path_check.B_CALL_APPLY
       · rw [if_pos hop] at h7
-        obtain ⟨i1, -, h7⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h7
-        by_cases hne : i1 = BeamcCore.CertCheck.ssa_sym.sym.NONE
-        · rw [if_pos hne] at h7
+        obtain ⟨handler, -, h7⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h7
+        by_cases hhd : (handler != BeamcCore.CertCheck.ssa_sym.sym.NONE) = true
+        · rw [if_pos hhd] at h7
           exact absurd noPair (call_bif_apply_row_next_pair h7)
-        · rw [if_neg hne] at h7
-          obtain ⟨hk, -, h8⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h7
-          cases hkb : hk
-          · exact absurd (iteB_f hkb h8) bad_ne
-          · exact srcTail_next (ins := .CallBif x0 x1 x2 x3 x4) (iteB_t hkb h8) noPair
+        · rw [if_neg hhd] at h7
+          rw [if_neg (by decide)] at h7
+          exact absurd noPair (call_bif_apply_row_next_pair h7)
       · rw [if_neg hop] at h7
         obtain ⟨hk, -, h8⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h7
         cases hkb : hk
@@ -3375,8 +3137,241 @@ theorem src_row_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   case Prim x0 x1 x2 x3 =>
     exact srcTail_next (ins := (.Prim x0 x1 x2 x3)) h7 noPair
 
+/-- **`call_bif_apply_row` returning `RowOut.Left`**: consumes one `B_CALL_APPLY` handler barrier,
+runs `exc_decide` yielding `EXC_RAISED`, clears `defs`, and jumps to `handler` with `[]`. -/
+theorem call_bif_apply_row_left_meta {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
+    {dst : BeamcCore.Opt.ssa.ValId} {mod_atom fun_atom : U32}
+    {bargs : Slice BeamcCore.Opt.ssa.ValId} {args : Slice U32}
+    {ins : ssa.SsaInstr} {handler : U32} {takes : Bool} {w w' : U64}
+    {t : U32} {a : alloc.vec.Vec U32}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.call_bif_apply_row
+      ar f px ps dst mod_atom fun_atom bargs args ins handler takes w = ok (.Left t a, ar', ps', w')) :
+    t = handler ∧ a.val = [] ∧ handler ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE ∧
+      ∃ ts ss b,
+        px.pairs.val[ps.next_pair.val]? = some (ts, ss) ∧
+        ps.bars.val[ps.next_bar.val]? = some b ∧
+        ts = b.step ∧ ss = ps.step ∧
+        b.op = BeamcCore.CertCheck.certcheck_mach.path_check.B_CALL_APPLY ∧
+        b.imm.val = [1#u64] ∧
+        ps'.bars = ps.bars ∧
+        ps'.next_bar.val = ps.next_bar.val + 1 ∧
+        ps'.next_pair.val = ps.next_pair.val + 1 ∧
+        ∃ env rd, ps' = { ps with env, readable := rd, next_bar := ps'.next_bar, next_pair := ps'.next_pair, next_dec := ps'.next_dec } := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.call_bif_apply_row at h
+  by_cases hnp : ps.next_pair ≥ px.pairs.len
+  · rw [if_pos hnp] at h
+    exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
+  rw [if_neg hnp] at h
+  by_cases hnb : ps.next_bar ≥ ps.bars.len
+  · rw [if_pos hnb] at h
+    exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
+  rw [if_neg hnb] at h
+  obtain ⟨⟨ts, ss⟩, hpair, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨b, hbar, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨imm_ok, himm_e, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  by_cases hts : (ts != b.step) = true
+  · rw [if_pos hts] at h
+    exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
+  rw [if_neg hts] at h
+  by_cases hss : (ss != ps.step) = true
+  · rw [if_pos hss] at h
+    exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
+  rw [if_neg hss] at h
+  by_cases hbop_ne : (b.op != BeamcCore.CertCheck.certcheck_mach.path_check.B_CALL_APPLY) = true
+  · rw [if_pos hbop_ne] at h
+    exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
+  rw [if_neg hbop_ne] at h
+  have hbop : b.op = BeamcCore.CertCheck.certcheck_mach.path_check.B_CALL_APPLY := by
+    have hval : b.op.val = BeamcCore.CertCheck.certcheck_mach.path_check.B_CALL_APPLY.val := by
+      simpa [bne_iff_ne] using hbop_ne
+    cases e1 : b.op
+    cases e2 : BeamcCore.CertCheck.certcheck_mach.path_check.B_CALL_APPLY
+    rw [e1, e2] at hval
+    have : _ = _ := BitVec.eq_of_toNat_eq hval
+    exact congrArg _ this
+  cases himm_ok : imm_ok
+  · rw [himm_ok] at h
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
+  rw [himm_ok] at h
+  simp only [↓reduceIte] at h
+  have himm_true : imm_ok = true := himm_ok
+  obtain ⟨i3, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  by_cases hlen : (b.args.len != i3) = true
+  · rw [if_pos hlen] at h
+    exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
+  rw [if_neg hlen] at h
+  obtain ⟨i4, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨m_want, ar1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨i5, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨f_want, ar2⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  change (if ar2.overflow = true then _ else _) = _ at h
+  cases hov2 : ar2.overflow
+  case true =>
+    rw [hov2] at h; simp only [↓reduceIte] at h
+    exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
+  rw [hov2] at h; simp only [Bool.false_eq_true, ↓reduceIte] at h
+  obtain ⟨m_got, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨f_got, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  by_cases hm : (m_got != m_want) = true
+  · rw [if_pos hm] at h
+    exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
+  rw [if_neg hm] at h
+  by_cases hf : (f_got != f_want) = true
+  · rw [if_pos hf] at h
+    exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
+  rw [if_neg hf] at h
+  obtain ⟨⟨ar3, work1, ok1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  change (if ok1 = true then _ else _) = _ at h
+  cases hok1 : ok1
+  case false =>
+    rw [hok1] at h; simp only [Bool.false_eq_true, ↓reduceIte] at h
+    exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
+  rw [hok1] at h; simp only [↓reduceIte] at h
+  obtain ⟨b1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨res, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨i6, hi6, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨i7, hi7, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨s, ar4⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  change (if ar4.overflow = true then _ else _) = _ at h
+  cases hov4 : ar4.overflow
+  case true =>
+    rw [hov4] at h; simp only [↓reduceIte] at h
+    exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
+  rw [hov4] at h; simp only [Bool.false_eq_true, ↓reduceIte] at h
+  by_cases hrl : (s.defs.len != res.len) = true
+  · rw [if_pos hrl] at h
+    exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
+  rw [if_neg hrl] at h
+  obtain ⟨b2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  by_cases hb2 : b2 = true
+  swap
+  · rw [if_neg hb2] at h
+    exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
+  rw [if_pos hb2] at h
+  by_cases hhd : (handler != BeamcCore.CertCheck.ssa_sym.sym.NONE) = true
+  swap
+  · rw [if_neg hhd] at h
+    obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
+  rw [if_pos hhd] at h
+  obtain ⟨⟨ex, ar5, ps1, work2⟩, hex, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  change (if ex = BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED then _ else _) = _ at h
+  by_cases her : ex = BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED
+  swap
+  · rw [if_neg her] at h
+    by_cases hnv : (ex != BeamcCore.CertCheck.opt_verify.VALID) = true
+    · rw [if_pos hnv] at h
+      exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
+    · rw [if_neg hnv] at h
+      obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      exact absurd (Result.ok_injective h) (by simp only [Prod.mk.injEq, reduceCtorEq, false_and, not_false_eq_true])
+  rw [if_pos her] at h
+  obtain ⟨ps2, hcl, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq, BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Left.injEq] at e
+  obtain ⟨⟨et, ea⟩, -, ep, -⟩ := e
+  subst et ea ep
+  have hhd_ne : handler ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE := by
+    simpa [bne_iff_ne] using hhd
+  have himm_val : b.imm.val = [1#u64] := by
+    rw [if_pos hhd, himm_true] at himm_e
+    dsimp only at himm_e
+    cases hbv : b.imm.len.val with
+    | zero =>
+      have : b.imm.len = 0#usize := by
+        cases e : b.imm.len
+        rw [e] at hbv
+        exact congrArg _ (BitVec.eq_of_toNat_eq (by simpa [UScalar.val] using hbv))
+      rw [this] at himm_e; simp at himm_e
+    | succ n =>
+      cases n with
+      | zero =>
+        have hlen1 : b.imm.len = 1#usize := by
+          cases e : b.imm.len
+          rw [e] at hbv
+          exact congrArg _ (BitVec.eq_of_toNat_eq (by simpa [UScalar.val] using hbv))
+        rw [hlen1] at himm_e
+        simp only [↓reduceIte] at himm_e
+        obtain ⟨v0, hv0, heq0⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp himm_e
+        obtain ⟨lt0, hv0'⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hv0
+        have ev0 : v0 = 1#u64 := by simpa using Result.ok_injective heq0
+        have hblen : b.imm.val.length = 1 := hbv
+        obtain ⟨x, hx⟩ := List.length_eq_one_iff.mp hblen
+        simp only [hx] at hv0' ⊢
+        simp [ev0] at hv0'
+        exact congrArg (· :: []) hv0'.symm
+      | succ m =>
+        have hne1 : b.imm.len ≠ 1#usize := fun he => by
+          have := congrArg UScalar.val he; simp [hbv] at this
+        rw [if_neg hne1] at himm_e; cases Result.ok_injective himm_e
+  have hpair_get : px.pairs.val[ps.next_pair.val]? = some (ts, ss) := by
+    obtain ⟨ltp, e'⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hpair
+    rw [List.getElem?_eq_getElem ltp, e']
+  have hbar_get : ps.bars.val[ps.next_bar.val]? = some b := by
+    obtain ⟨ltb, e'⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hbar
+    rw [List.getElem?_eq_getElem ltb, e']
+  have hi6v : i6.val = ps.next_bar.val + 1 := by
+    have := UScalar.add_equiv ps.next_bar 1#usize; rw [hi6] at this; simp at this; simpa using this.2.1
+  have hi7v : i7.val = ps.next_pair.val + 1 := by
+    have := UScalar.add_equiv ps.next_pair 1#usize; rw [hi7] at this; simp at this; simpa using this.2.1
+  obtain ⟨nd, rfl⟩ := exc_decide_shape hex
+  have hcl_eq : ∀ {p0 p1 : BeamcCore.CertCheck.certcheck_mach.path_check.P}
+      {ds : Slice (BeamcCore.Opt.ssa.ValId × U32)},
+      BeamcCore.CertCheck.certcheck_mach.path_check.clear_defs p0 ds = ok p1 →
+      ∃ env rd, p1 = { p0 with env, readable := rd } := by
+    intro p0 p1 ds hc
+    unfold BeamcCore.CertCheck.certcheck_mach.path_check.clear_defs at hc
+    unfold BeamcCore.CertCheck.certcheck_mach.path_check.clear_defs_loop at hc
+    exact BeamcProofs.Opt.Escape.loop_success _
+      (fun st => ∃ env rd, st.1 = { p0 with env, readable := rd })
+      (fun r => ∃ env rd, r = { p0 with env, readable := rd })
+      (fun st st' ⟨env, rd, hI⟩ hs => by
+        rcases st with ⟨q, d⟩
+        dsimp only at hI; subst hI
+        unfold BeamcCore.CertCheck.certcheck_mach.path_check.clear_defs_loop.body at hs
+        dsimp only at hs
+        by_cases hlt : d < Slice.len ds
+        · rw [if_pos hlt] at hs
+          obtain ⟨⟨_, _⟩, -, hs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs
+          obtain ⟨_, -, hs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs
+          obtain ⟨⟨_, _⟩, -, hs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs
+          obtain ⟨_, -, hs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs
+          obtain ⟨_, -, hs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs
+          simp at hs
+          obtain ⟨-, rfl⟩ := hs
+          exact ⟨_, _, rfl⟩
+        · rw [if_neg hlt] at hs; simp at hs)
+      (fun st r hI hs => by
+        rcases st with ⟨q, d⟩
+        unfold BeamcCore.CertCheck.certcheck_mach.path_check.clear_defs_loop.body at hs
+        dsimp only at hs
+        by_cases hlt : d < Slice.len ds
+        · rw [if_pos hlt] at hs
+          obtain ⟨⟨_, _⟩, -, hs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs
+          obtain ⟨_, -, hs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs
+          obtain ⟨⟨_, _⟩, -, hs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs
+          obtain ⟨_, -, hs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs
+          obtain ⟨_, -, hs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs
+          simp at hs
+        · rw [if_neg hlt] at hs; simp at hs; subst hs; exact hI)
+      _ _ ⟨p0.env, p0.readable, rfl⟩ hc
+  obtain ⟨env', rd', hcl_p⟩ := hcl_eq hcl
+  refine ⟨rfl, rfl, hhd_ne, ts, ss, b, hpair_get, hbar_get,
+    by cases e1 : ts; cases e2 : b.step; simp [bne_iff_ne, e1, e2] at hts; exact congrArg _ hts,
+    by cases e1 : ss; cases e2 : ps.step; simp [bne_iff_ne, e1, e2] at hss; exact congrArg _ hss,
+    hbop, himm_val,
+    by rw [hcl_p], by rw [hcl_p]; exact hi6v, by rw [hcl_p]; exact hi7v,
+    env', rd', by rw [hcl_p]⟩
+
 set_option maxHeartbeats 800000 in
-/-- **`src_row` with a taken failure**, decomposed. -/
+/-- **`src_row` with a taken failure**, decomposed (including `CallBif` paired with a `B_CALL_APPLY`
+handler barrier via `call_bif_apply_row`). -/
 theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b k : Usize} {w w' : U64}
     {t : U32} {a : alloc.vec.Vec U32}
@@ -3386,10 +3381,17 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       BeamcCore.CertCheck.ssa.verify.instr_uses ins (alloc.vec.Vec.new _) = ok uses ∧
       BeamcCore.CertCheck.certcheck_mach.path_check.syms ar f ps uses.deref = ok (args, ar1) ∧ ar1.overflow = false ∧
       BeamcCore.CertCheck.certcheck_mach.path_check.has_none args.deref = ok false ∧
-      BeamcCore.CertCheck.certcheck_mach.path_check.handler_edge_unrelated f ins = ok false ∧ ∃ s3 ar2,
-      BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym ar1 f ins args.deref = ok (s3, ar2) ∧ ar2.overflow = false ∧
-      (TakenOut px ps w ins s3 ar2 ar' ps' w' t ∨ TakenExc f px ps w ins s3 ar2 ar' ps' w' t ∨
-       TakenPrimBo f px ps w ins s3 ar2 ar' ps' w' t) ∧ a.val = [] := by
+      ((BeamcCore.CertCheck.certcheck_mach.path_check.handler_edge_unrelated f ins = ok false ∧ ∃ s3 ar2,
+        BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym ar1 f ins args.deref = ok (s3, ar2) ∧ ar2.overflow = false ∧
+        (TakenOut px ps w ins s3 ar2 ar' ps' w' t ∨ TakenExc f px ps w ins s3 ar2 ar' ps' w' t ∨
+         TakenPrimBo f px ps w ins s3 ar2 ar' ps' w' t)) ∨
+       (∃ dst m fn bargs exc b2, ins = .CallBif dst m fn bargs exc ∧
+        ps.bars.val[ps.next_bar.val]? = some b2 ∧
+        b2.op = BeamcCore.CertCheck.certcheck_mach.path_check.B_CALL_APPLY ∧
+        BeamcCore.CertCheck.certcheck_mach.path_check.exit_block exc = ok t ∧
+        t ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE ∧
+        BeamcCore.CertCheck.certcheck_mach.path_check.call_bif_apply_row ar1 f px ps dst m fn
+          bargs.deref args.deref ins t true w = ok (.Left t a, ar', ps', w'))) ∧ a.val = [] := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_row at h
   obtain ⟨blk, hb, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨ins, hi, h2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
@@ -3408,54 +3410,40 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     by rw [hins]; exact List.getElem?_eq_getElem lt2, hu, hs, hov1, by rw [hb1, hb1f], ?_⟩
   clear h h1 h2 h3 h4 h5 h6 hi hins hu hs hb1
   cases ins <;> dsimp only at h7
-  case ConstSmall x0 x1 => exact srcTail_taken (ins := (.ConstSmall x0 x1)) h7
-  case ConstAtom x0 x1 => exact srcTail_taken (ins := (.ConstAtom x0 x1)) h7
-  case ConstNil x0 => exact srcTail_taken (ins := (.ConstNil x0)) h7
-  case ConstFloatBits x0 x1 => exact srcTail_taken (ins := (.ConstFloatBits x0 x1)) h7
-  case BoxI64 x0 x1 => exact srcTail_taken (ins := (.BoxI64 x0 x1)) h7
-  case UnboxI64 x0 x1 x2 => exact srcTail_taken (ins := (.UnboxI64 x0 x1 x2)) h7
-  case Add x0 x1 x2 x3 => exact srcTail_taken (ins := (.Add x0 x1 x2 x3)) h7
-  case Sub x0 x1 x2 x3 => exact srcTail_taken (ins := (.Sub x0 x1 x2 x3)) h7
-  case Mul x0 x1 x2 x3 => exact srcTail_taken (ins := (.Mul x0 x1 x2 x3)) h7
-  case IntDiv x0 x1 x2 x3 => exact srcTail_taken (ins := (.IntDiv x0 x1 x2 x3)) h7
-  case IntRem x0 x1 x2 x3 => exact srcTail_taken (ins := (.IntRem x0 x1 x2 x3)) h7
-  case CmpEq x0 x1 x2 => exact srcTail_taken (ins := (.CmpEq x0 x1 x2)) h7
-  case CmpLt x0 x1 x2 => exact srcTail_taken (ins := (.CmpLt x0 x1 x2)) h7
-  case MakeTuple x0 x1 x2 => exact srcTail_taken (ins := (.MakeTuple x0 x1 x2)) h7
-  case TupleGet x0 x1 x2 => exact srcTail_taken (ins := (.TupleGet x0 x1 x2)) h7
-  case MakeCons x0 x1 x2 => exact srcTail_taken (ins := (.MakeCons x0 x1 x2)) h7
-  case ConsHead x0 x1 => exact srcTail_taken (ins := (.ConsHead x0 x1)) h7
-  case ConsTail x0 x1 => exact srcTail_taken (ins := (.ConsTail x0 x1)) h7
-  case CallDirect x0 x1 x2 x3 => exact srcTail_taken (ins := (.CallDirect x0 x1 x2 x3)) h7
   case CallBif x0 x1 x2 x3 x4 =>
-    rw [if_pos rfl] at h7
-    obtain ⟨hk, -, h8⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h7
-    cases hkb : hk
-    · exact absurd (iteB_f hkb h8) (fun e => by have e' := Result.ok_injective e; simp at e')
-    · exact srcTail_taken (ins := .CallBif x0 x1 x2 x3 x4) (iteB_t hkb h8)
-  case CallApply x0 x1 x2 x3 x4 => exact srcTail_taken (ins := (.CallApply x0 x1 x2 x3 x4)) h7
-  case Send x0 x1 x2 x3 =>
-    exact srcTail_taken (ins := (.Send x0 x1 x2 x3)) h7
-  case RecvPeek x0 x1 =>
-    exact srcTail_taken (ins := (.RecvPeek x0 x1)) h7
-  case RecvWait x0 x1 =>
-    exact srcTail_taken (ins := (.RecvWait x0 x1)) h7
-  case RecvRemove =>
-    exact srcTail_taken (ins := .RecvRemove) h7
-  case RedsCheck x0 =>
-    exact srcTail_taken (ins := (.RedsCheck x0)) h7
-  case HeapCheck x0 =>
-    exact srcTail_taken (ins := (.HeapCheck x0)) h7
-  case Line x0 =>
-    exact srcTail_taken (ins := (.Line x0)) h7
-  case ConstLiteral x0 x1 =>
-    exact srcTail_taken (ins := (.ConstLiteral x0 x1)) h7
-  case MakeFun x0 x1 x2 =>
-    exact srcTail_taken (ins := (.MakeFun x0 x1 x2)) h7
-  case CallFun x0 x1 x2 x3 =>
-    exact srcTail_taken (ins := (.CallFun x0 x1 x2 x3)) h7
-  case Prim x0 x1 x2 x3 =>
-    exact srcTail_taken (ins := (.Prim x0 x1 x2 x3)) h7
+    by_cases hlt : ps.next_bar < ps.bars.len
+    · rw [if_pos hlt] at h7
+      obtain ⟨b2, hb2, h8⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h7
+      by_cases hop : b2.op = BeamcCore.CertCheck.certcheck_mach.path_check.B_CALL_APPLY
+      · rw [if_pos hop] at h8
+        obtain ⟨handler, hi1, h9⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h8
+        by_cases hhd : (handler != BeamcCore.CertCheck.ssa_sym.sym.NONE) = true
+        · rw [if_pos hhd] at h9
+          obtain ⟨rfl, ea, hne, -⟩ := call_bif_apply_row_left_meta h9
+          obtain ⟨ltb, hb2'⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hb2
+          exact ⟨.inr ⟨x0, x1, x2, x3, x4, b2, rfl,
+            by rw [hb2']; exact List.getElem?_eq_getElem ltb, hop, hi1, hne, h9⟩, ea⟩
+        · rw [if_neg hhd] at h9
+          obtain ⟨hk, -, h10⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp (by simpa only [↓reduceIte] using h9)
+          cases hkb : hk
+          · exact absurd (iteB_f hkb h10) (fun e => by have e' := Result.ok_injective e; simp at e')
+          · obtain ⟨ha, s3, ar2, hs3, hov2, htk, ea⟩ := srcTail_taken (ins := .CallBif x0 x1 x2 x3 x4) (iteB_t hkb h10)
+            exact ⟨.inl ⟨ha, s3, ar2, hs3, hov2, htk⟩, ea⟩
+      · rw [if_neg hop] at h8
+        obtain ⟨hk, -, h10⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp (by simpa only [↓reduceIte] using h8)
+        cases hkb : hk
+        · exact absurd (iteB_f hkb h10) (fun e => by have e' := Result.ok_injective e; simp at e')
+        · obtain ⟨ha, s3, ar2, hs3, hov2, htk, ea⟩ := srcTail_taken (ins := .CallBif x0 x1 x2 x3 x4) (iteB_t hkb h10)
+          exact ⟨.inl ⟨ha, s3, ar2, hs3, hov2, htk⟩, ea⟩
+    · rw [if_neg hlt] at h7
+      obtain ⟨hk, -, h10⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp (by simpa only [↓reduceIte] using h7)
+      cases hkb : hk
+      · exact absurd (iteB_f hkb h10) (fun e => by have e' := Result.ok_injective e; simp at e')
+      · obtain ⟨ha, s3, ar2, hs3, hov2, htk, ea⟩ := srcTail_taken (ins := .CallBif x0 x1 x2 x3 x4) (iteB_t hkb h10)
+        exact ⟨.inl ⟨ha, s3, ar2, hs3, hov2, htk⟩, ea⟩
+  all_goals
+    obtain ⟨ha, s3, ar2, hs3, hov2, htk, ea⟩ := srcTail_taken h7
+    exact ⟨.inl ⟨ha, s3, ar2, hs3, hov2, htk⟩, ea⟩
 
 open BeamcProofs.Ssa (push_ok) in
 /-- `verify::instr_uses` lists `symOperands`. -/
@@ -5212,8 +5200,13 @@ theorem src_taken_quiet {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     (just : JustifiesFails E Ok) (bound : (absArena ar').length < NONE) :
     ∃ blk ins, f.blocks.val[b.val]? = some blk ∧ blk.instrs.val[k.val]? = some ins ∧
       QuietRow ins := by
-  obtain ⟨blk, ins, uses, args, ar1, hb, hk, -, -, -, -, -, s3, ar2, hq, nov2, tk, -⟩ :=
+  obtain ⟨blk, ins, uses, args, ar1, hb, hk, -, -, -, -, hbr, -⟩ :=
     src_row_taken row
+  rcases hbr with ⟨-, s3, ar2, hq, nov2, tk⟩ | hcb
+  swap
+  · obtain ⟨_, _, _, _, _, _, -, -, -, -, -, hcb⟩ := hcb
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, hcnp⟩ := call_bif_apply_row_left_meta hcb
+    have := congrArg (·.val) noPair; omega
   replace tk := tk.resolve_right (by
     rintro (e | ⟨-, -, _, _, _, _, _, _, hp, -, -, hbo⟩)
     · exact takenExc_pairs e noPair
@@ -7045,8 +7038,13 @@ theorem src_taken_sound (runtime : Runtime World) (code : Program) (names : ExtC
       s'.currentModule = m ∧ s'.frame.point.pc = blockPc f base t.val ∧
       EnvDenote (absArena ar') E f entry ps'' s'.frame.regs (t.val, 0) ∧ (absArena ar').WF ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach f (t.val, 0) ∧ ProcKeep s s' := by
-  obtain ⟨blk, ins, uses, args, ar1, hb, hk, hu, hs, nov1, hn, hec, s3, ar2, hq, nov2, tk, ha⟩ :=
+  obtain ⟨blk, ins, uses, args, ar1, hb, hk, hu, hs, nov1, hn, hbr, ha⟩ :=
     src_row_taken row
+  rcases hbr with ⟨hec, s3, ar2, hq, nov2, tk⟩ | hcb
+  swap
+  · obtain ⟨_, _, _, _, _, _, -, -, -, -, -, hcb⟩ := hcb
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, hcnp⟩ := call_bif_apply_row_left_meta hcb
+    have := congrArg (·.val) noPair; omega
   replace tk := tk.resolve_right (by
     rintro (e | ⟨-, -, _, _, _, _, _, _, hp, -, -, hbo⟩)
     · exact takenExc_pairs e noPair

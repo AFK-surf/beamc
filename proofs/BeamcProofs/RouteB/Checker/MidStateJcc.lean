@@ -36,9 +36,43 @@ theorem absorbed_jcc (c : Call W.mf W.sigs W.atoms) {q : Usize} (hr : c.r = .Ok 
     q.val = c.pos.val + 1 ∧ c.sp' = c.sp ∧ cond = .Eq := by
   have e := c.eq
   rw [hr, hl] at e
-  rcases one_op_jcc_split e with ⟨-, -, hsp, -, -, -, -, hc, hp⟩ | ⟨hj, hsp, -⟩
+  rcases one_op_jcc_split e with ⟨-, -, hsp, -, -, -, -, ⟨hc, hp⟩ | ⟨i1, i2, i3, hge, hi1, -, hi2, ht2, hi3, hr'⟩⟩ | ⟨hj, hsp, -⟩
   · rcases past_check_cases hp with ⟨-, _, h, hg⟩ | ⟨-, h⟩ <;> cases h
     exact ⟨hg, hsp, arith_check_cond hc (by rw [c.atOp, hl])⟩
+  · cases hr'
+    have hcond : cond = .Eq := by
+      have hpos : W.mf.ops.val[c.pos.val]? = some (beamc_core.mach.MachOp.Jcc cond l) := by rw [c.atOp, hl]
+      unfold mach_verify.segprod.resolver_tramp_at at ht2
+      obtain ⟨i, -, ht2⟩ := (bind_eq_ok _ _ _).mp ht2
+      dsimp only at ht2
+      by_cases hi : i ≥ W.mf.ops.len
+      · rw [if_pos hi] at ht2; cases Result.ok_injective ht2
+      rw [if_neg hi] at ht2
+      obtain ⟨_, -, ht2⟩ := (bind_eq_ok _ _ _).mp ht2
+      obtain ⟨_, -, ht2⟩ := (bind_eq_ok _ _ _).mp ht2
+      obtain ⟨_, -, ht2⟩ := (bind_eq_ok _ _ _).mp ht2
+      obtain ⟨_, -, ht2⟩ := (bind_eq_ok _ _ _).mp ht2
+      obtain ⟨_, -, ht2⟩ := (bind_eq_ok _ _ _).mp ht2
+      obtain ⟨_, -, ht2⟩ := (bind_eq_ok _ _ _).mp ht2
+      obtain ⟨i3', hi3', ht2⟩ := (bind_eq_ok _ _ _).mp ht2
+      obtain ⟨mo2, hmo2, ht2⟩ := (bind_eq_ok _ _ _).mp ht2
+      have h3v : i3'.val = c.pos.val := by
+        have h1 : i2.val + 2 = c.pos.val := by
+          have := UScalar.sub_equiv c.pos 2#usize
+          rw [hi2] at this; simp at this; omega
+        have h2 := UScalar.add_equiv i2 2#usize
+        rw [hi3'] at h2; simp at h2; omega
+      obtain ⟨lt2, hmo2'⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hmo2
+      have hmo2_eq : mo2 = .Jcc cond l := by
+        have e0 : W.mf.ops.val[i3'.val]? = some mo2 :=
+          (List.getElem?_eq_getElem lt2).trans (congrArg some hmo2'.symm)
+        rw [h3v, hpos] at e0
+        exact (Option.some.inj e0).symm
+      subst hmo2_eq
+      cases cond <;> first
+        | rfl
+        | (dsimp only at ht2; cases Result.ok_injective ht2)
+    exact ⟨BeamcProofs.Ssa.add1_ok _ _ hi3, hsp, hcond⟩
   have hj0 := hj
   unfold mach_verify.segprod.jcc at hj
   obtain ⟨o, ho, -⟩ := (bind_eq_ok _ _ _).mp hj

@@ -29,7 +29,7 @@ open BeamcProofs.RouteB.Checker.CutWholeRuns
 open BeamcProofs.RouteB.Checker.CutUnwind (RunCode IsWin)
 open BeamcProofs.RouteB.Checker.MacroBounds
 open BeamcProofs.RouteB.Checker.MacroWindow
-open BeamcProofs.RouteB.Checker.ResolverTgt (resolver_prop tail_prop)
+open BeamcProofs.RouteB.Checker.ResolverTgt (resolver_prop tail_prop noStub_of_prop_or_tramp)
 open BeamcProofs.RouteB.Checker.RunPos
 open BeamcProofs.Top (Traj InLen)
 open BeamcProofs.Spec FullMachine
@@ -103,7 +103,7 @@ theorem call_falls {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U3
     (ne : ∀ e, c.r = .Err e → e = 0#u16) : GoesOnAt mf.ops.val c.pos.val sb.back := by
   have e := c.eq
   rw [ho] at e
-  exact jcc_falls hst (one_op_jcc_stub hst (fun h => by
+  exact jcc_falls hst (one_op_jcc_stub (by simpa [ho] using c.atOp) hst (fun h => by
     have h1 := congrArg UScalar.val (ne _ h)
     simp [mach_verify.segprod.ERR_ARITH_CHECK] at h1) e).1 ne
 
@@ -259,7 +259,7 @@ theorem falls_of_pos (hP : ProducerOf P) (tbl : ∀ g, g < P.nfun → TableOf P 
       rw [hf, hpc, hq] at ho
       simpa [MachEv.Prog.opAt, hops] using ho
     rw [hf] at hst
-    cases noStub_of_prop (hsh.elim (fun h => resolver_prop h hj) fun h => tail_prop h hj) hst
+    exact noStub_of_prop_or_tramp (hsh.elim (fun h => resolver_prop h hj) fun h => .inl (tail_prop h hj)) hj hst
 
 /-- **Inside a cold stub the run is at no branch, no call of a function, no frame exit and no end**, and its runtime call
 is a yield, an allocation or a stack growth. -/

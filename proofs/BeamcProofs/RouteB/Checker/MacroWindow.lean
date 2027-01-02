@@ -36,10 +36,72 @@ theorem resolver_ops {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
       mf.ops.val[pos.val + 2]? = some (.Jcc .Eq l) ∧
       mf.ops.val[pos.val + 3]? = some (.CallInd p.ri.cret n) := by
   unfold mach_verify.segprod.resolver_call_at at h
-  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨bt, hbt, h⟩ := (bind_eq_ok _ _ _).mp h
   dsimp only at h
-  split at h
-  · have e := Result.ok_injective h; simp at e
+  cases bt with
+  | true =>
+    clear h
+    unfold mach_verify.segprod.resolver_tramp_at at hbt
+    obtain ⟨i6, hi6, hbt⟩ := (bind_eq_ok _ _ _).mp hbt
+    dsimp only at hbt
+    by_cases hge6 : i6 ≥ mf.ops.len
+    · rw [if_pos hge6] at hbt; cases Result.ok_injective hbt
+    rw [if_neg hge6] at hbt
+    obtain ⟨r0, -, hbt⟩ := (bind_eq_ok _ _ _).mp hbt
+    obtain ⟨mo0, -, hbt⟩ := (bind_eq_ok _ _ _).mp hbt
+    obtain ⟨packed, -, hbt⟩ := (bind_eq_ok _ _ _).mp hbt
+    obtain ⟨i2, hi2, hbt⟩ := (bind_eq_ok _ _ _).mp hbt
+    obtain ⟨mo1, hmo1, hbt⟩ := (bind_eq_ok _ _ _).mp hbt
+    obtain ⟨cmp_ok, hcmp, hbt⟩ := (bind_eq_ok _ _ _).mp hbt
+    obtain ⟨i3, hi3, hbt⟩ := (bind_eq_ok _ _ _).mp hbt
+    obtain ⟨mo2, hmo2, hbt⟩ := (bind_eq_ok _ _ _).mp hbt
+    cases mo2 <;> try (dsimp only at hbt; cases Result.ok_injective hbt)
+    rename_i c label
+    cases c <;> try (dsimp only at hbt; cases Result.ok_injective hbt)
+    obtain ⟨i4, hi4, hbt⟩ := (bind_eq_ok _ _ _).mp hbt
+    obtain ⟨mo3, hmo3, hbt⟩ := (bind_eq_ok _ _ _).mp hbt
+    obtain ⟨call_ok, hcall, hbt⟩ := (bind_eq_ok _ _ _).mp hbt
+    obtain ⟨i5, -, hbt⟩ := (bind_eq_ok _ _ _).mp hbt
+    obtain ⟨mo4, -, hbt⟩ := (bind_eq_ok _ _ _).mp hbt
+    cases mo4 <;> try (dsimp only at hbt; cases Result.ok_injective hbt)
+    obtain ⟨i5b, -, hbt⟩ := (bind_eq_ok _ _ _).mp hbt
+    obtain ⟨mo5, -, hbt⟩ := (bind_eq_ok _ _ _).mp hbt
+    obtain ⟨chk_cmp_ok, -, hbt⟩ := (bind_eq_ok _ _ _).mp hbt
+    obtain ⟨mo6, -, hbt⟩ := (bind_eq_ok _ _ _).mp hbt
+    obtain ⟨chk_jcc_ok, -, hbt⟩ := (bind_eq_ok _ _ _).mp hbt
+    by_cases hp : packed = true
+    swap; · rw [if_neg hp] at hbt; cases Result.ok_injective hbt
+    rw [if_pos hp] at hbt
+    by_cases hc : cmp_ok = true
+    swap; · rw [if_neg hc] at hbt; cases Result.ok_injective hbt
+    rw [if_pos hc] at hbt
+    by_cases hcl : call_ok = true
+    swap; · rw [if_neg hcl] at hbt; cases Result.ok_injective hbt
+    rw [if_pos hcl] at hbt
+    have e1 := op_at hi2 hmo1
+    have e2 := op_at hi3 hmo2
+    have e3 := op_at hi4 hmo3
+    subst hc hcl
+    have hmo1_eq : mo1 = .CmpRI p.ri.cret 0#i32 := by
+      cases mo1 <;> first
+        | (dsimp only at hcmp; cases Result.ok_injective hcmp)
+        | (dsimp only at hcmp; split at hcmp
+           · rename_i ha; have := Result.ok_injective hcmp; subst ha; simp at this; rw [this]
+           · cases Result.ok_injective hcmp)
+    have hmo3_eq : ∃ n, mo3 = .CallInd p.ri.cret n := by
+      cases mo3 <;> first
+        | (dsimp only at hcall; cases Result.ok_injective hcall)
+        | (rename_i reg n; dsimp only at hcall; have := Result.ok_injective hcall; simp at this; exact ⟨n, by rw [this]⟩)
+    obtain ⟨n, hmo3_eq⟩ := hmo3_eq
+    rw [hmo1_eq] at e1
+    rw [hmo3_eq] at e3
+    exact ⟨label, n, e1, e2, e3⟩
+  | false =>
+  simp only [Bool.false_eq_true, ↓reduceIte] at h
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases hge : i ≥ mf.ops.len
+  · rw [if_pos hge] at h; have e := Result.ok_injective h; simp at e
+  rw [if_neg hge] at h
   obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨p1, cmp⟩, hcmp, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -95,8 +157,9 @@ theorem tail_ops {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMa
   unfold mach_verify.segprod.tail_mfa_at at h
   obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
   dsimp only at h
-  split at h
-  · have e := Result.ok_injective h; simp at e
+  by_cases hge : i ≥ mf.ops.len
+  · rw [if_pos hge] at h; have e := Result.ok_injective h; simp at e
+  rw [if_neg hge] at h
   obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨a, ha, h⟩ := (bind_eq_ok _ _ _).mp h

@@ -285,32 +285,69 @@ theorem noFail_ind {g q0 : Nat} (T : TableOf P g) {s : MachEv.State World} (hf :
     {r : U8} {n : U32} (o3 : (P.W g).mf.ops.val[q0]? = some (.CallInd r n)) {h : HeapView} {v : FullVal}
     (hv : FullRepr h (s.m.regs P.arch.retReg) v) : ¬ AtFail P s := by
   subst hf
-  rintro ⟨-, q, l, im, K, hpc, hopc, hreg⟩
-  obtain ⟨im', k, o1, conv, exc⟩ := K.cmp
-  have hopc : P.prog.opAt s.func s.m.pc = some (.CmpRI (P.W s.func).p0.ri.cret im) := hopc
-  have at_ : ∀ j, P.prog.opAt s.func j = (P.W s.func).mf.ops.val[j]? := by
-    intro j
-    simp [MachEv.Prog.opAt, T.code]
-  obtain rfl : im = im' := by
-    rw [at_, hpc, o1] at hopc
-    cases hopc
-    rfl
-  obtain ⟨op, ho, alt⟩ := BeamcProofs.CertCheck.SegprodSound.call_exc_value_spec
-    (exc { (P.W s.func).p0 with last_callind := q } rfl fun _ _ _ => rfl)
-  rw [show q.val = q0 by omega, o3] at ho
-  have hk : k = abi.TERM_THE_NON_VALUE := by
-    cases ho
-    rcases alt with ⟨_, _, h, -⟩ | ⟨_, _, -, hk, -⟩ | ⟨_, h, -⟩ | ⟨_, _, h, -⟩
-    · cases h
-    · exact hk
-    · cases h
-    · cases h
-  obtain ⟨i1, c1, c2⟩ := conv
-  have e : k.bv = im.bv.signExtend 64 := BeamcProofs.CertCheck.SegprodSound.imm_cast_bv c1 c2
-  have e2 : s.m.regs P.arch.retReg = MachEv.theNonValue :=
-    hreg.trans (e.symm.trans (by rw [hk]; exact RaisingRun.nonValue_bv))
-  rw [e2] at hv
-  exact FullRepr.not_theNonValue hv
+  rintro ⟨-, q, l, im, (K | ⟨-, -, htr⟩), hpc, hopc, hreg⟩
+  · obtain ⟨im', k, o1, conv, exc⟩ := K.cmp
+    have hopc : P.prog.opAt s.func s.m.pc = some (.CmpRI (P.W s.func).p0.ri.cret im) := hopc
+    have at_ : ∀ j, P.prog.opAt s.func j = (P.W s.func).mf.ops.val[j]? := by
+      intro j
+      simp [MachEv.Prog.opAt, T.code]
+    obtain rfl : im = im' := by
+      rw [at_, hpc, o1] at hopc
+      cases hopc
+      rfl
+    obtain ⟨op, ho, alt⟩ := BeamcProofs.CertCheck.SegprodSound.call_exc_value_spec
+      (exc { (P.W s.func).p0 with last_callind := q } rfl fun _ _ _ => rfl)
+    rw [show q.val = q0 by omega, o3] at ho
+    have hk : k = abi.TERM_THE_NON_VALUE := by
+      cases ho
+      rcases alt with ⟨_, _, h, -⟩ | ⟨_, _, -, hk, -⟩ | ⟨_, h, -⟩ | ⟨_, _, h, -⟩
+      · cases h
+      · exact hk
+      · cases h
+      · cases h
+    obtain ⟨i1, c1, c2⟩ := conv
+    have e : k.bv = im.bv.signExtend 64 := BeamcProofs.CertCheck.SegprodSound.imm_cast_bv c1 c2
+    have e2 : s.m.regs P.arch.retReg = MachEv.theNonValue :=
+      hreg.trans (e.symm.trans (by rw [hk]; exact RaisingRun.nonValue_bv))
+    rw [e2] at hv
+    exact FullRepr.not_theNonValue hv
+  · unfold mach_verify.segprod.resolver_tramp_at at htr
+    obtain ⟨i6, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    dsimp only at htr
+    by_cases hge6 : i6 ≥ (P.W s.func).mf.ops.len
+    · rw [if_pos hge6] at htr; cases Result.ok_injective htr
+    rw [if_neg hge6] at htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨mo, hmo, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    have hmo_eq : mo = .CallInd r n := by
+      have hat : (P.W s.func).mf.ops.val[q.val]? = some (.CallInd r n) := by rw [show q.val = q0 by omega]; exact o3
+      simp only [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, alloc.vec.Vec.getElem?_Nat_eq, hat] at hmo
+      exact (Result.ok_injective hmo).symm
+    subst hmo_eq
+    obtain ⟨packed, hpk, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    have hpk' : packed = false := (Result.ok_injective hpk).symm
+    subst hpk'
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨mo2, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    cases mo2 <;> try (dsimp only at htr; cases Result.ok_injective htr)
+    rename_i c _
+    cases c <;> try (dsimp only at htr; cases Result.ok_injective htr)
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨mo4, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    cases mo4 <;> try (dsimp only at htr; cases Result.ok_injective htr)
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    rw [if_neg Bool.false_ne_true] at htr
+    cases Result.ok_injective htr
 
 /-- **The macro step of a resolver that returned lands** outside every cold stub, resolver's window and propagation
 code: `i` the resolver, `j` the step's end, past its check. -/
@@ -648,8 +685,74 @@ variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiR
   {st st2 : certcheck_mach.MState} {cur cur2 : certcheck_mach.Cursor} {step op : U32} {imm : alloc.vec.Vec U64}
   {args : alloc.vec.Vec U32} {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
 
+/-- A `CallInd` whose successor is not a `Label` cannot sit inside a cold trampoline. -/
+theorem not_tramp_of_ind {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction} {pos : Usize}
+    (hno : ∀ (pc : Nat) r n l, mf.ops.val[pc]? = some (.CallInd r n) →
+      mf.ops.val[pc + 1]? ≠ some (.Label l)) :
+    mach_verify.segprod.resolver_tramp_at p mf pos ≠ ok true := by
+  intro htr
+  unfold mach_verify.segprod.resolver_tramp_at at htr
+  obtain ⟨i6, hi6, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  dsimp only at htr
+  by_cases hge6 : i6 ≥ mf.ops.len
+  · rw [ite_eq_left hge6] at htr; cases Result.ok_injective htr
+  rw [ite_eq_right hge6] at htr
+  obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  obtain ⟨mo2, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  cases mo2 <;> try (dsimp only at htr; cases Result.ok_injective htr)
+  rename_i c _
+  cases c <;> try (dsimp only at htr; cases Result.ok_injective htr)
+  obtain ⟨i3, hi3, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  obtain ⟨mo3, hmo3, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  obtain ⟨call_ok, hcok, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  obtain ⟨i4, hi4, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  obtain ⟨mo4, hmo4, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  cases mo4 <;> try (dsimp only at htr; cases Result.ok_injective htr)
+  rename_i l_chk
+  have add_ok_val : ∀ {a b c : Usize}, a + b = ok c → c.val = a.val + b.val := by
+    intro a b c hab
+    have e := UScalar.add_equiv a b
+    rw [hab] at e
+    exact e.2.1
+  have hi3v : i3.val = pos.val + 3 := add_ok_val hi3
+  have hi4v : i4.val = pos.val + 4 := add_ok_val hi4
+  have ho4 : mf.ops.val[pos.val + 4]? = some (.Label l_chk) := by
+    obtain ⟨lt, eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hmo4
+    have h4 : mf.ops.val[i4.val]? = some (.Label l_chk) := by
+      rw [List.getElem?_eq_getElem lt, eq]
+    rwa [hi4v] at h4
+  cases hck : call_ok with
+  | false =>
+    rw [hck] at htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    have ite_ne : ∀ (b1 b2 : Bool),
+        (if b1 = true then if b2 = true then (ok false : Result Bool) else ok false else ok false) ≠ ok true := by
+      intro b1 b2; cases b1 <;> cases b2 <;> intro h <;> cases Result.ok_injective h
+    exact ite_ne _ _ htr
+  | true =>
+    rw [hck] at hcok
+    cases mo3 <;> try (dsimp only at hcok; cases Result.ok_injective hcok)
+    rename_i r n
+    have ho3 : mf.ops.val[pos.val + 3]? = some (.CallInd r n) := by
+      obtain ⟨lt, eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hmo3
+      have h3 : mf.ops.val[i3.val]? = some (.CallInd r n) := by
+        rw [List.getElem?_eq_getElem lt, eq]
+      rwa [hi3v] at h3
+    exact hno (pos.val + 3) r n l_chk ho3 ho4
+
 /-- **Both sides at a packed resolver's call** (SAME-REQUEST), `RtOutRun.direct_pair` with the resolver's key and the
 x registers' words. -/
+
 theorem resolver_pair {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     (G : MoveStat P g) (K : Keys P unpack exportOf)
@@ -662,7 +765,8 @@ theorem resolver_pair {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     (key1 : ∀ (a1 : U8) (k : U64), cl.pB.ri.args.val[1]? = some a1 →
       mach_verify.segprod.const_before (P.W g).mf cl.pos a1 = ok (some k) → P.arch.arg σt.m 1 = k.bv)
     (hbif : ∀ op imm xs roots ws, cl.r = .Ok (.Step (.Barrier op imm xs roots) ws) →
-      op = mach_verify.segprod.B_CALL_BIF) :
+      op = mach_verify.segprod.B_CALL_BIF)
+    (noTramp : mach_verify.segprod.resolver_tramp_at cl.pA (P.W g).mf cl.pos ≠ ok true) :
     ∃ (a : SymStep) (imm0 : alloc.vec.Vec U64) (xs : alloc.vec.Vec U32) (ro : alloc.vec.Vec opt_verify.seg.Loc)
       (σ1 : State World) (tr1 : Trace) (m fn nr : U32) (vs : List FullVal),
       ((P.X g).segs.val[ci.val]'H.hs).steps.val[y.2.2.1.step.val]? = some a ∧
@@ -710,7 +814,14 @@ theorem resolver_pair {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
       (argWord := fun j => xWord mabi σt j)
       (fun coh e1 _ => BeamcProofs.CertCheck.SameArgs.resolver_words S.call.xr S.call.hoff hxw hres nn H.facts.1
         (gr.1.trans pre) (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr F.room) H.facts.2.2.2.1 coh (e1.trans hctx))
-  have e := him.symm.trans (hii.trans himm)
+  have himm_val : imm0.val = [UScalar.cast .U64 m, UScalar.cast .U64 fn] := by
+    rcases himm with h | ⟨-, own', htr', h⟩
+    · exact h
+    · rcases htr' with htr'
+      cases own' with
+      | false => simpa using h
+      | true => exact absurd htr' noTramp
+  have e := him.symm.trans (hii.trans himm_val)
   simp only [List.cons_append, List.nil_append, List.cons.injEq] at e
   have em : m' = m := cast64_inj e.1
   have ef : fn' = fn := cast64_inj e.2.1
@@ -1013,7 +1124,8 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
       op = mach_verify.segprod.B_CALL_BIF)
     (hcb : ∀ a' barOp' imm' xs' ro',
       ((P.X g).segs.val[ci.val]?.bind fun s => s.steps.val[y.2.2.1.step.val]?) = some a' →
-      a'.kind = .Barrier barOp' imm' xs' ro' → barOp' = mach_verify.segprod.B_CALL_BIF) :
+      a'.kind = .Barrier barOp' imm' xs' ro' → barOp' = mach_verify.segprod.B_CALL_BIF)
+    (noTramp : mach_verify.segprod.resolver_tramp_at cl.pA (P.W g).mf cl.pos ≠ ok true) :
     RtOut P abiReal R (StackR P abiReal R row) g c k0 (push π i (p.choice i)) i eC pin ks σs σ1 k ev k'
       (movePc (R.T.st k.1) cl.pos.val) := by
   have F := S.fn g hg
@@ -1087,7 +1199,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     exact hopE.trans (hcb a0 barOp0 _ _ _ hstep hk0)
   have hcb0 : op0 = mach_verify.segprod.B_CALL_BIF := hcb_of H
   obtain ⟨a, immB, xs, ro, σ1', tr1', m, fn, nr, vs, ha, BS, run', stop', md, safe, bifRow, -, key, adm, hadm_ok, h16, same⟩ :=
-    resolver_pair R0 S hg G K H hcop hf al8 hnc hcb0 key1 hbif
+    resolver_pair R0 S hg G K H hcop hf al8 hnc hcb0 key1 hbif noTramp
   obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
   rw [eσ] at md safe bifRow
   have key : unpack (P.arch.arg (movePc (R.T.st k.1) cl.pos.val).m 1) = some (m.val, fn.val, nr.val) := key
@@ -1286,7 +1398,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     arm stack A he ra hereS hcal next coll ⟨by nofun, by nofun⟩ (.inl ⟨f, hcop⟩) named (cs.run.depth.callFunc _ _ _ _ hopP) V nf ⟨v, hv⟩
     (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ H' => by
       obtain ⟨a, immB, xs, ro, _, _, _, _, _, _, ha, BS, -, -, -, -, -, resTy, -⟩ :=
-        resolver_pair R0 S hg G K H' hcop hf al8 hnc (hcb_of H') key1 hbif
+        resolver_pair R0 S hg G K H' hcop hf al8 hnc (hcb_of H') key1 hbif noTramp
       exact ⟨a, _, immB, xs, ro, ha, BS,
         by unfold mach_verify.segprod.B_CALL_BIF certcheck_mach.path_check.B_PRIM; decide, resTy⟩)
     fun ci hs y y' a tpc sT spR ctxR => by

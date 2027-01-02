@@ -1011,9 +1011,17 @@ private theorem packed_export_call_bar {p : mach_verify.segprod.Prod} {mf : Beam
     obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
-    obtain ⟨rfl, -, -⟩ := e
-    exact fun k ws hk => by cases hk; exact ⟨_, _, _, _, rfl⟩
+    obtain ⟨b3, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    by_cases hb3 : b3 = true
+    · rw [if_pos hb3] at h
+      obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+      obtain ⟨rfl, -, -⟩ := e
+      exact fun k ws hk => by cases hk; exact ⟨_, _, _, _, rfl⟩
+    · rw [if_neg hb3] at h
+      have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+      obtain ⟨rfl, -, -⟩ := e
+      exact fun k ws hk => by cases hk; exact ⟨_, _, _, _, rfl⟩
   | Break residual =>
     obtain ⟨r1, hr1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
@@ -1069,6 +1077,7 @@ theorem callFunc_bar {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
             rw [← e.1]
             exact packed_export_call_bar hx
           · rw [ite_eq_left rfl] at h
+            obtain ⟨own, -, h⟩ := (bind_eq_ok _ _ _).mp h
             obtain ⟨⟨xr, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
             obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
             simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
@@ -1083,8 +1092,6 @@ theorem callFunc_bar {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
               obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
               obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
               obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
               obtain ⟨_, hfr, h⟩ := (bind_eq_ok _ _ _).mp h; bar_leaf
       · rw [ite_eq_left rfl] at h
         obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h

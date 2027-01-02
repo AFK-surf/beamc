@@ -312,8 +312,65 @@ theorem Call.fold_congr {c c' : Call mf sigs atoms} (k : CallOk p0 c) (k' : Call
       · rw [hb] at hb'
         cases Result.ok_injective hb'
       · cases h
-  have hj := (one_op_jcc_plain e hc).1
-  have hj' := (one_op_jcc_plain e' (by rw [rr.ri]; exact hc)).1
+  have resolver_tramp_at_congr : ∀ {p1 p2 : mach_verify.segprod.Prod} (_ : Rest p1 p2) {pos : Usize},
+      mach_verify.segprod.resolver_tramp_at p2 mf pos =
+        mach_verify.segprod.resolver_tramp_at p1 mf pos := by
+    intro p1 p2 r pos
+    obtain ⟨ri, lp, co, fr, st, en, re, rp, lc, eb⟩ := p1
+    obtain ⟨ri', lp', co', fr', st', en', re', rp', lc', eb'⟩ := p2
+    obtain ⟨h1, h2, h3, h4⟩ := r
+    simp only at h1 h2 h3 h4
+    subst h1 h2 h3 h4
+    rfl
+  by_cases htr : ∃ i1 i2, c.pos ≥ 2#usize ∧ c.pos - 1#usize = ok i1 ∧
+      mach_verify.segprod.after_packed_resolver mf i1 = ok true ∧
+      c.pos - 2#usize = ok i2 ∧ mach_verify.segprod.resolver_tramp_at c.pB mf i2 = ok true
+  · obtain ⟨i1, i2, hge, hi1, hb1, hi2, hb2⟩ := htr
+    have htr' : mach_verify.segprod.resolver_tramp_at c'.pB mf i2 = ok true := by
+      rw [resolver_tramp_at_congr rr]
+      exact hb2
+    rcases one_op_jcc_split e with ⟨-, -, -, -, -, -, -, ⟨h1, -⟩ | ⟨_, _, i3, -, hi1', -, hi2', -, hi3, hr1⟩⟩ | ⟨hj1, -⟩
+    · exact absurd h1 hc
+    · rcases one_op_jcc_split e' with ⟨hpA, -, -, -, -, -, -, ⟨h1', -⟩ | ⟨_, _, i3', -, -, -, -, -, hi3', hr1'⟩⟩ | ⟨hj1', -⟩
+      · exact absurd h1' (by rw [rr.ri]; exact hc)
+      · exact ⟨⟨_, hr1'⟩, by rw [hpA]⟩
+      · unfold mach_verify.segprod.one_op at e'
+        dsimp only at e'
+        have hc' : mach_verify.segprod.arith_check (alloc.vec.Vec.deref mf.ops) c'.pB.ri.cret c.pos ≠ ok true := by
+          rw [rr.ri]; exact hc
+        obtain ⟨b, hb, e'⟩ := (bind_eq_ok _ _ _).mp e'
+        cases b with
+        | true => exact absurd hb hc'
+        | false =>
+          rw [if_neg Bool.false_ne_true, if_pos hge, hi1, Std.bind_ok, hb1, Std.bind_ok, if_pos rfl, hi2,
+            Std.bind_ok, htr', Std.bind_ok, if_pos rfl, hi3, Std.bind_ok] at e'
+          have h := Prod.mk.inj (Result.ok_injective e')
+          have h2 := Prod.mk.inj h.2
+          exact ⟨⟨i3, h.1.symm⟩, by rw [h2.1.symm]⟩
+    · unfold mach_verify.segprod.one_op at e'
+      dsimp only at e'
+      have hc' : mach_verify.segprod.arith_check (alloc.vec.Vec.deref mf.ops) c'.pB.ri.cret c.pos ≠ ok true := by
+        rw [rr.ri]; exact hc
+      obtain ⟨b, hb, e'⟩ := (bind_eq_ok _ _ _).mp e'
+      cases b with
+      | true => exact absurd hb hc'
+      | false =>
+        rw [if_neg Bool.false_ne_true, if_pos hge, hi1, Std.bind_ok, hb1, Std.bind_ok, if_pos rfl, hi2,
+          Std.bind_ok, htr', Std.bind_ok, if_pos rfl] at e'
+        obtain ⟨i3, -, e'⟩ := (bind_eq_ok _ _ _).mp e'
+        have h := Prod.mk.inj (Result.ok_injective e')
+        have h2 := Prod.mk.inj h.2
+        exact ⟨⟨i3, h.1.symm⟩, by rw [h2.1.symm]⟩
+  have htr' : ¬ ∃ i1 i2, c.pos ≥ 2#usize ∧ c.pos - 1#usize = ok i1 ∧
+      mach_verify.segprod.after_packed_resolver mf i1 = ok true ∧
+      c.pos - 2#usize = ok i2 ∧ mach_verify.segprod.resolver_tramp_at c'.pB mf i2 = ok true := by
+    rintro ⟨i1, i2, hge, hi1, hb1, hi2, hb2⟩
+    apply htr
+    refine ⟨i1, i2, hge, hi1, hb1, hi2, ?_⟩
+    rw [resolver_tramp_at_congr rr] at hb2
+    exact hb2
+  have hj := (one_op_jcc_plain e hc htr).1
+  have hj' := (one_op_jcc_plain e' (by rw [rr.ri]; exact hc) htr').1
   have hst : mach_verify.segprod.stub_at c.pB mf l = ok none := by
     have hj1 := hj
     unfold mach_verify.segprod.jcc at hj1

@@ -235,7 +235,40 @@ theorem callNt_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX86
     refine ⟨q, op, rfl, hres, ?_, ?_⟩
     · show E.prog.opAt g q.val = _
       simp [MachEv.Prog.opAt, ops_of L hmf, o0]
-    · refine resolver_call_of (n := sf) (l := l) hb ?_ o2 ?_
+    · obtain ⟨_, q_ind, l_ind, hq_ind, hck_ind⟩ := ind_checked h A C hmf ho
+      obtain ⟨_, _, o_cmp_ind, -⟩ := hck_ind.cmp
+      have o5_ind := hck_ind.jcc
+      have h6_ok : q.val + 6 ≤ Usize.max := by
+        have hlt5 := (List.getElem?_eq_some_iff.mp o5_ind).1
+        have hmax := (W g).mf.ops.property
+        omega
+      have hrets_ok : ∃ r0, (W g).p0.ri.rets.val[0]? = some r0 := by
+        obtain ⟨ri, hri, hregs⟩ := (A.calls g (List.getElem?_eq_some_iff.mp hmf).1).ri
+        have hri_eq : ri = beamc_core.mach.X86_REGS := by
+          unfold BeamcCore.CertCheck.mach.reg_info at hri
+          exact (Result.ok_injective hri).symm
+        subst hri_eq
+        unfold mach_verify.segprod.regs_of at hregs
+        obtain ⟨v, -, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
+        obtain ⟨v1, -, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
+        obtain ⟨v2, -, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
+        obtain ⟨v3, h3, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
+        have hrets : (W g).p0.ri.rets = v3 :=
+          (congrArg mach_verify.segprod.Regs.rets (Result.ok_injective hregs)).symm
+        obtain ⟨w, read, shape⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
+          (alloc.slice.Slice.to_vec_spec core.clone.CloneU8 beamc_core.mach.X86_REGS.rets (fun _ _ => rfl))
+        cases Result.ok_injective (read.symm.trans h3)
+        refine ⟨0#u8, ?_⟩
+        rw [hrets, show v3.val = beamc_core.mach.X86_REGS.rets.val from congrArg Slice.val shape.symm]
+        unfold beamc_core.mach.X86_REGS beamc_core.mach.X86_RETS
+        rfl
+      have hno_lbl : ∀ l', (W g).mf.ops.val[q.val + 4]? ≠ some (.Label l') := by
+        intro l' hl'
+        rw [show q.val + 4 = q_ind.val + 1 by omega] at hl'
+        rw [o_cmp_ind] at hl'
+        cases hl'
+      refine resolver_call_of (n := sf) (l := l) hb ?_ o2 ?_ h6_ok hrets_ok hno_lbl
+        ⟨op, by show (W g).mf.ops.val[q.val]? = some op; rw [em]; exact o0⟩
       · change (W g).mf.ops.val[q.val + 1]? = some (.CmpRI (W g).p0.ri.cret 0#i32)
         rw [hc, em]
         exact R.cmp

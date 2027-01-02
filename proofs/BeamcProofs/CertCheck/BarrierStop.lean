@@ -174,7 +174,7 @@ theorem barrier_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
     obtain ⟨blk, ins, uses, argsv, ara, hb, hins, huses, hsy, nov1, hnn, hbr⟩ :=
       BeamcProofs.SsaSym.Ext.src_row_barrier_or_bifApply hrow (fun e => by rw [e] at hq; omega)
     rcases hbr with ⟨hedge, s3, arb, hsym, nov2, hbn⟩ |
-      ⟨dst, m, fn, bargs, exc, b2, hins', hb2, hop, he, hcall⟩
+      ⟨dst, m, fn, bargs, exc, b2, handler, hins', hb2, hop, he, hcall⟩
     · rw [hbu, hsb] at hb
       cases hb
       rcases hbn with ⟨-, key, ps1, ar3, r, w1, ps2, ar4, hkey, hpb, -⟩ |
@@ -183,30 +183,41 @@ theorem barrier_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
       · exact at1.atRow hsb hins hkey (pair_notArith hpb hkey hbz na nm) (pair_notFunArity hpb hkey hbz nf)
     · rw [hbu, hsb] at hb
       cases hb
-      obtain ⟨_, _, b3, _, hb3, -, -, hop3, -⟩ := BeamcProofs.SsaSym.Ext.call_bif_apply_row_next_meta hcall
+      obtain ⟨_, _, b3, _, hb3, -, -, hop3, -, -⟩ := BeamcProofs.SsaSym.Ext.call_bif_apply_row_next_meta hcall
       rw [hbz] at hb3
       cases hb3
       obtain ⟨key, hkey⟩ : ∃ key, certcheck_mach.path_check.barrier_key ins = ok (some key) := by
         rw [hins']
         unfold certcheck_mach.path_check.barrier_key
-        simp only [he, Std.bind_ok, ne_eq, bne_self_eq_false]
-        obtain ⟨imm0, himm0⟩ : ∃ v, mach_verify.segprod.bif_imm m fn false = ok v := by
+        simp only [he, Std.bind_ok, bne_self_eq_false]
+        obtain ⟨imm0, himm0⟩ : ∃ v, mach_verify.segprod.bif_imm m fn (handler != ssa_sym.sym.NONE) = ok v := by
           unfold mach_verify.segprod.bif_imm mach_verify.segprod.two
-          have hmax : 1 < Usize.max := by
+          have hmax : 2 < Usize.max := by
             rcases System.Platform.numBits_eq with h | h <;>
               simp [Usize.max, UScalarTy.numBits, h, Usize.numBits]
           have hlen0 : (alloc.vec.Vec.new Std.U64).val.length < Usize.max := by
             simp only [alloc.vec.Vec.new, List.length_nil]
-            exact Nat.lt_trans Nat.zero_lt_one hmax
+            exact Nat.lt_trans (by decide : 0 < 2) hmax
           obtain ⟨v1, hv1, hvv1⟩ := (BeamcCore.Opt.InterfProofs.spec_iff_ok _ _).1
             (alloc.vec.Vec.push_spec (alloc.vec.Vec.new Std.U64) (UScalar.cast .U64 m) hlen0)
           have hlen1 : v1.val.length < Usize.max := by
-            rw [hvv1]; simp only [alloc.vec.Vec.new, List.nil_append, List.length_singleton]; exact hmax
-          obtain ⟨v2, hv2, -⟩ := (BeamcCore.Opt.InterfProofs.spec_iff_ok _ _).1
+            rw [hvv1]; simp only [alloc.vec.Vec.new, List.nil_append, List.length_singleton]
+            exact Nat.lt_trans (by decide : 1 < 2) hmax
+          obtain ⟨v2, hv2, hvv2⟩ := (BeamcCore.Opt.InterfProofs.spec_iff_ok _ _).1
             (alloc.vec.Vec.push_spec v1 (UScalar.cast .U64 fn) hlen1)
-          exact ⟨v2, by
-            simp only [lift, Bool.false_eq_true, ↓reduceIte, Std.bind_ok]
-            rw [hv1, Std.bind_ok, hv2, Std.bind_ok]⟩
+          cases hb_own : (handler != ssa_sym.sym.NONE)
+          · exact ⟨v2, by
+              simp only [lift, Bool.false_eq_true, ↓reduceIte, Std.bind_ok]
+              rw [hv1, Std.bind_ok, hv2, Std.bind_ok]⟩
+          · have hlen2 : v2.val.length < Usize.max := by
+              rw [hvv2, hvv1]; simp only [alloc.vec.Vec.new, List.nil_append, List.singleton_append,
+                List.length_cons, List.length_nil]
+              exact hmax
+            obtain ⟨v3, hv3, -⟩ := (BeamcCore.Opt.InterfProofs.spec_iff_ok _ _).1
+              (alloc.vec.Vec.push_spec v2 1#u64 hlen2)
+            exact ⟨v3, by
+              simp only [lift, ↓reduceIte, Std.bind_ok]
+              rw [hv1, Std.bind_ok, hv2, Std.bind_ok, hv3]⟩
         rw [himm0, Std.bind_ok, BeamcProofs.SsaSym.Ext.clone_valid bargs, Std.bind_ok]
         exact ⟨_, rfl⟩
       exact at1.atRow hsb hins hkey (by rw [hins']; rfl) (by rw [hins']; rfl)
