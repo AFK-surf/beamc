@@ -974,10 +974,13 @@ theorem back_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
     rw [hopBs] at hc
     obtain ⟨e, he, er⟩ := BeamcProofs.CertCheck.BarrierRow.rt_row_bsStartMatch
     unfold certcheck_mach.barrier_collects certcheck_mach.barrier_rt_row at hc
-    simp only [certcheck_mach.path_check.B_BS_START, mach_verify.segprod.B_BIFCMP,
+    have h1 : (13#u32 : U32) ≠ 16#u32 := by decide
+    have h2 : (13#u32 : U32) ≠ 9#u32 := by decide
+    have h3 : (13#u32 : U32) ≠ 10#u32 := by decide
+    have h4 : (13#u32 : U32) ≠ 12#u32 := by decide
+    simp [certcheck_mach.path_check.B_BS_START, mach_verify.segprod.B_BIFCMP,
       mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB, mach_verify.segprod.B_MUL,
-      mach_verify.segprod.B_BS_START, ↓reduceIte, if_false, he, er.collects] at hc
-    exact absurd (Result.ok_injective hc) (by decide)
+      mach_verify.segprod.B_BS_START, h1, h2, h3, h4, he, er.collects] at hc
   refine ⟨barTgt_core R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H sc named ha BS (Nat.le_of_lt hlt) hin'
     trav' pc cbV (cbV.rootsMove S.ret.row.collects) seenV vV rfl (.inl ?_) resTy notMap notBs
     (BeamcProofs.RouteB.Checker.BarTgtRun.barStackOk_of_here S cs hereS fk

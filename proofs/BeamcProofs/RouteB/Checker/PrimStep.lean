@@ -764,47 +764,83 @@ theorem key_prim {ins : BeamcCore.Opt.ssa.SsaInstr}
   cases ins
   case Prim ds op args fl =>
     dsimp only at h
-    have hbs_ne : ∀ {x : Std.U32}, x = certcheck_mach.path_check.B_BS_START ∨
-        x = certcheck_mach.path_check.B_BS_MATCH → x ≠ certcheck_mach.path_check.B_PRIM := by
-      rintro x (rfl | rfl)
-      · unfold certcheck_mach.path_check.B_BS_START certcheck_mach.path_check.B_PRIM; decide
-      · unfold certcheck_mach.path_check.B_BS_MATCH certcheck_mach.path_check.B_PRIM; decide
+    have hne_s : certcheck_mach.path_check.B_BS_START ≠ 7#u32 := by
+      unfold certcheck_mach.path_check.B_BS_START; decide
+    have hne_m : certcheck_mach.path_check.B_BS_MATCH ≠ 7#u32 := by
+      unfold certcheck_mach.path_check.B_BS_MATCH; decide
     obtain ⟨bs, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    have htail : (do
-        let b ← certcheck_mach.path_check.prim_defs_ok (alloc.vec.Vec.deref ds) op (alloc.vec.Vec.deref args)
-          (core.option.Option.is_some fl)
-        if b = true then do
-          let o1 ← certcheck_mach.path_check.prim_query_key op
-          match o1 with
-          | none => ok none
-          | some imm => do
-            let v ← alloc.vec.CloneVec.clone BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone args
-            ok (some (certcheck_mach.path_check.B_PRIM, imm, v))
-        else ok none) = ok (some key) := by
+    let T : Result (Option (Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId)) := do
+      let b ← certcheck_mach.path_check.prim_defs_ok (alloc.vec.Vec.deref ds) op (alloc.vec.Vec.deref args)
+        (core.option.Option.is_some fl)
+      if b = true then do
+        let o1 ← certcheck_mach.path_check.prim_query_key op
+        match o1 with
+        | none => ok none
+        | some imm => do
+          let v ← alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone args
+          ok (some (certcheck_mach.path_check.B_PRIM, imm, v))
+      else ok none
+    have htail : T = ok (some key) := by
+      have from_b2 : ∀ {b2 : Bool},
+          (if b2 = true then
+            if alloc.vec.Vec.len ds = 1#usize then
+              if alloc.vec.Vec.len args = 1#usize then
+                if core.option.Option.is_none fl = true then do
+                  let i4 ← lift (UScalar.cast .U64 lower_rt.BSM_GET_TAIL)
+                  let imm1 ← alloc.vec.Vec.push (alloc.vec.Vec.new Std.U64) i4
+                  let imm2 ← alloc.vec.Vec.push imm1 0#u64
+                  let imm3 ← alloc.vec.Vec.push imm2 0#u64
+                  ok (some (certcheck_mach.path_check.B_BS_MATCH, imm3, alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId))
+                else T
+              else T
+            else T
+          else T) = ok (some key) → T = ok (some key) := by
+        intro b2 hp
+        split at hp
+        · split at hp
+          · split at hp
+            · split at hp
+              · obtain ⟨_, -, hp⟩ := (bind_eq_ok _ _ _).mp hp
+                obtain ⟨_, -, hp⟩ := (bind_eq_ok _ _ _).mp hp
+                obtain ⟨_, -, hp⟩ := (bind_eq_ok _ _ _).mp hp
+                obtain ⟨_, -, hp⟩ := (bind_eq_ok _ _ _).mp hp
+                have e := Option.some.inj (Result.ok_injective hp)
+                exact absurd ((congrArg Prod.fst e).trans hop) hne_m
+              · exact hp
+            · exact hp
+          · exact hp
+        · exact hp
+      have from_mid : ∀ {m : Result Bool},
+          (do
+            let b2 ← m
+            if b2 = true then
+              if alloc.vec.Vec.len ds = 1#usize then
+                if alloc.vec.Vec.len args = 1#usize then
+                  if core.option.Option.is_none fl = true then do
+                    let i4 ← lift (UScalar.cast .U64 lower_rt.BSM_GET_TAIL)
+                    let imm1 ← alloc.vec.Vec.push (alloc.vec.Vec.new Std.U64) i4
+                    let imm2 ← alloc.vec.Vec.push imm1 0#u64
+                    let imm3 ← alloc.vec.Vec.push imm2 0#u64
+                    ok (some (certcheck_mach.path_check.B_BS_MATCH, imm3, alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId))
+                  else T
+                else T
+              else T
+            else T) = ok (some key) → T = ok (some key) := by
+        intro m hm
+        obtain ⟨b2, -, hb2⟩ := (bind_eq_ok _ _ _).mp hm
+        exact from_b2 hb2
       split at h
       · split at h
         · split at h
           · split at h
             · obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
               have e := Option.some.inj (Result.ok_injective h)
-              exact absurd (hop ▸ congrArg Prod.fst e.symm) (hbs_ne (.inl rfl))
-            · exact h
-          · exact h
-        · exact h
-      · split at h
-        · split at h
-          · split at h
-            · split at h
-              · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                have e := Option.some.inj (Result.ok_injective h)
-                exact absurd (hop ▸ congrArg Prod.fst e.symm) (hbs_ne (.inr rfl))
-              · exact h
-            · exact h
-          · exact h
-        · exact h
+              exact absurd ((congrArg Prod.fst e).trans hop) hne_s
+            · exact from_mid h
+          · exact from_mid h
+        · exact from_mid h
+      · exact from_mid h
+    dsimp only [T] at htail
     obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp htail
     split at h
     swap
