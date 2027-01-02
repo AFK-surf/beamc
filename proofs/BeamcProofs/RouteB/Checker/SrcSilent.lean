@@ -339,8 +339,11 @@ theorem silEdge_quiet {runtime : Runtime World} {code : Program} {names : ExtCtx
       (fun v i hv ne => ⟨(hs.env.1 v i hv ne).1, hs.env.2.2.2.1 v i hv ne⟩) S.envT S.dsafe
       jframe_forall justOk_forall fu hs.ok (fun _ _ _ _ _ _ tk => (takenExc_pairs tk np).elim)
       (fun _ _ _ _ _ _ tk => by
-        obtain ⟨-, -, _, _, _, _, _, -, hp, -, -, hbo⟩ := tk
-        have h1 := BeamcProofs.SsaSym.Ext.prim_bo_row_next_pair hbo
+        obtain ⟨-, -, _, _, _, ps1, _, -, hp, -, hbo⟩ := tk
+        have h1 : ps1.next_pair = ps.next_pair := by
+          rcases hbo with ⟨-, hbo⟩ | ⟨-, hbo⟩
+          · exact BeamcProofs.SsaSym.Ext.prim_bo_row_next_pair hbo
+          · exact BeamcProofs.SsaSym.Ext.bs_start_bo_row_next_pair hbo
         have h2 := BeamcProofs.SsaSym.Ext.pair_barrier_next hp
         have h1v := congrArg (·.val) h1
         have hnp := congrArg (·.val) np
