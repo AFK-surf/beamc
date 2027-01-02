@@ -779,9 +779,13 @@ theorem bsStart_barrier_key_inv {ins : BeamcCore.Opt.ssa.SsaInstr}
             subst e
             have hdl : ds.val.length = 1 := by simpa [alloc.vec.Vec.len] using congrArg UScalar.val hd
             have hpl : pa.val.length = 1 := by simpa [alloc.vec.Vec.len] using congrArg UScalar.val hp
-            rcases hdv : ds.val with _ | ⟨d, _ | _⟩ <;> simp_all
-            rcases hpv : pa.val with _ | ⟨src, _ | _⟩ <;> simp_all
-            exact ⟨d, src, hcl hv⟩
+            rcases hdv : ds.val with _ | ⟨d, _ | _⟩
+            · simp [hdv] at hdl
+            · rcases hpv : pa.val with _ | ⟨src, _ | _⟩
+              · simp [hpv] at hpl
+              · exact ⟨ds, d, pa, src, t, rfl, hdv, hpv, rfl, hcl hv⟩
+              · simp [hpv] at hpl
+            · simp [hdv] at hdl
         · exfalso
           simp only [hp, ↓reduceIte] at hkey
           exact tail_ne hkey
@@ -791,7 +795,7 @@ theorem bsStart_barrier_key_inv {ins : BeamcCore.Opt.ssa.SsaInstr}
     · exfalso
       obtain ⟨b, hb, hkey⟩ := (bind_eq_ok _ _ _).mp hkey
       have hbf : b = false := by
-        cases pop <;> simp_all
+        cases pop <;> first | exact absurd rfl hpop | exact (Result.ok_injective hb).symm
       subst hbf
       simp only [Bool.false_eq_true, ↓reduceIte] at hkey
       exact tail_ne hkey
