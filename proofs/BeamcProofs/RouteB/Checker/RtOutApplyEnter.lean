@@ -639,7 +639,7 @@ theorem enter_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSt
         change opOf P (R.T.st j) = some opm at hom
         rw [hopj] at hom
         cases hom
-        rcases resj with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;>
+        rcases resj with ⟨_, _, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;>
           (rcases h5 with ⟨_, _, h'⟩ | ⟨_, _, h'⟩ | ⟨_, h'⟩ | ⟨_, _, h', -⟩ | ⟨_, h'⟩ <;> cases h.symm.trans h')
       exact (arr_enter (i := j + 3) back4 (pastWindow_enter_res deep hnt6) (deep (j + 3) (by omega) (by omega))).symm
   -- the source's step
@@ -2180,10 +2180,10 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
     · show 0 = arr P R.T.st (j + 4)
       have hnt6 : ∀ i0, TrampRaised P R.T.st i0 → j + 4 ≠ i0 + 6 := fun i0 ht0 heq => by
         obtain ⟨-, opm, hom, h5⟩ := MacroWindow.tramp_at (τ := trajOf R) S.prod (hin'.le (by omega)) ht0 (j := j) (by omega) (by omega)
-        change opOf P (R.T.st j) = some opm at hom
+        change opOf P ((trajOf R).st j) = some opm at hom
         rw [hopj] at hom
         cases hom
-        rcases resj with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;>
+        rcases resj with ⟨_, _, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;>
           (rcases h5 with ⟨_, _, h'⟩ | ⟨_, _, h'⟩ | ⟨_, h'⟩ | ⟨_, _, h', -⟩ | ⟨_, h'⟩ <;> cases h.symm.trans h')
       exact (arr_enter (i := j + 3) back4 (pastWindow_enter_res deep hnt6) (deep (j + 3) (by omega) (by omega))).symm
   -- the source's step

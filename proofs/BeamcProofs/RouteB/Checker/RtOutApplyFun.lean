@@ -1779,7 +1779,7 @@ theorem enter_fun_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : R
         change opOf P (R.T.st j) = some opm at hom
         rw [hopj] at hom
         cases hom
-        rcases resj with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;>
+        rcases resj with ⟨_, _, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;>
           (rcases h5 with ⟨_, _, h'⟩ | ⟨_, _, h'⟩ | ⟨_, h'⟩ | ⟨_, _, h', -⟩ | ⟨_, h'⟩ <;> cases h.symm.trans h')
       exact (arr_enter (i := j + 3) back4 (pastWindow_enter_res deep hnt6) (deep (j + 3) (by omega) (by omega))).symm
   have notLegacy : ∀ e caps, vf ≠ .fn (.legacy e) caps := fun e _ hv =>
