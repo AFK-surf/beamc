@@ -93,13 +93,16 @@ theorem callersStat_of (h : certcheck_mach.path_check.check_program_cut low .Lin
         obtain ⟨qK, lK, hqK, K_ind⟩ := K
         have ho_mf : (alloc.vec.Vec.deref mf.ops).val[q3.val]? = some (.CallInd r sf) := by
           rw [deref_val, hq3]
-          have := ops_of L hmf
-          simpa [MachEv.Prog.opAt, this] using hop
+          have ho' := hop
+          unfold MachEv.Prog.opAt at ho'
+          rw [ops_of L hmf] at ho'
+          simpa using ho'
         obtain ⟨l_chk, hlbl⟩ := handler_checked_next_label ho_mf hh
         obtain ⟨imm, _, hcmp, -⟩ := K_ind.cmp
         have em : (W g).mf = mf := (A.mf g (List.getElem?_eq_some_iff.mp hmf).1).trans
           (Option.some.inj ((A.acc g (List.getElem?_eq_some_iff.mp hmf).1).mf.symm.trans hmf))
         rw [em, hqK, ← hq3] at hcmp
+        rw [deref_val] at hlbl
         rw [hlbl] at hcmp; cases hcmp
       · refine .inr ⟨hres, K, fun fr e1 e2 => ?_⟩
         obtain ⟨L', h1, h2⟩ := hs fr e1 e2
