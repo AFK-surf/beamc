@@ -1181,4 +1181,36 @@ theorem prim_bo_row_readable_eq {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
             · simp at h
         · simp at h
 
+/-- Any `src_row` returning `RowOut.Next` (with `takes = false`) preserves `ps.readable`. -/
+theorem src_row_next_readable_eq {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {f : BeamcCore.Opt.ssa.SsaFunction}
+    {px : BeamcCore.Opt.certfmt.PathExt}
+    {ps ps' : certcheck_mach.path_check.P} {b k : Std.Usize} {w w' : Std.U64}
+    (h : certcheck_mach.path_check.src_row ar f px ps b k false w = ok (.Next, ar', ps', w')) :
+    ps'.readable = ps.readable := by
+  by_cases hpair : ps'.next_pair ≠ ps.next_pair
+  · obtain ⟨_, _, _, _, _, _, _, _, _, _, hbr⟩ :=
+      BeamcProofs.SsaSym.Ext.src_row_barrier_or_bifApply h hpair
+    rcases hbr with ⟨-, _, _, -, -, hbn⟩ | ⟨dst, m, fn, bargs, exc, b2, hins, -, -, -, hcb⟩
+    · rcases hbn with ⟨-, _, ps1, _, _, _, ps2, _, -, hpb, hov3, -, hex, hb⟩ |
+        ⟨-, _, ps1, _, _, _, _, -, hpb, -, -, -, hbo⟩
+      · obtain ⟨_, _, hp1⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
+        obtain ⟨⟨_, hp2⟩, -⟩ := hex.shape hov3
+        rw [hb.binds.2]; dsimp only
+        rw [hp2]; dsimp only
+        rw [hp1]
+      · obtain ⟨_, _, hp1⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
+        rw [prim_bo_row_readable_eq hbo, hp1]
+    · obtain ⟨_, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, heq⟩ :=
+        BeamcProofs.SsaSym.Ext.call_bif_apply_row_next_full hcb
+      exact congrArg (·.readable) heq
+  · push_neg at hpair
+    rcases BeamcProofs.SsaSym.Ext.src_row_tail h with ⟨ins, args, ar1, hst⟩ |
+      ⟨-, dst, m, fn, bargs, exc, args, ar1, hcb⟩
+    · obtain ⟨-, _, _, -, -, htn⟩ := BeamcProofs.SsaSym.Ext.srcTail_next hst hpair
+      exact (tailNext_env_readable htn).1
+    · obtain ⟨_, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, heq⟩ :=
+        BeamcProofs.SsaSym.Ext.call_bif_apply_row_next_full hcb
+      exact congrArg (·.readable) heq
+
 end BeamcProofs.CertCheck.CutWalk
