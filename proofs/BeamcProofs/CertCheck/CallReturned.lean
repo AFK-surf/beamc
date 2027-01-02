@@ -881,7 +881,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
             (fun _ he => absurd he hne)
           exact curZ.trans hn
         rcases tk with ⟨-, -, key', _, _, _, _, _, hkey', hp', -⟩ | ⟨-, -, key', _, _, _, _, hkey', hp', -⟩ <;>
-        · obtain ⟨bar', hb1, hbop, -⟩ := pair_bar_op hp'
+        · obtain ⟨bar', hb1, hbop⟩ := pair_bar_op hp'
           obtain ⟨-, -, logZ, -, -⟩ := src_sync_facts_of hA hs (srcSync_row (b0 := 0) (hpc := hpc) (hpx := hpx) h1 h2)
             (by omega) (fun _ he => absurd he (by intro he; have := h2.blk; rw [he] at this; simp at this))
           rw [show z.2.1.bars = psS0.bars from congrArg (·.1) logZ, hnb0] at hb1
@@ -890,6 +890,33 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
           have hk' := Option.some.inj (Result.ok_injective (hkey'.symm.trans hkey))
           subst hk'
           have hkeq : key.1 = certcheck_mach.path_check.B_BS_START := by
+            have ho_none : ∀ {o1}, certcheck_mach.path_check.prim_query_key .BsStartMatch = ok o1 → o1 = none := by
+              intro o1 ho1
+              unfold certcheck_mach.path_check.prim_query_key at ho1
+              obtain ⟨⟨code, k⟩, hk, ho1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp ho1
+              obtain ⟨o2, ho2, ho1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp ho1
+              cases o2 with
+              | none => exact (Result.ok_injective ho1).symm
+              | some row =>
+                have hpro := BeamcProofs.SsaSym.Ext.prim_row_ok ho2 row rfl
+                unfold encode.prim_key at hk
+                obtain ⟨⟨c2, p2⟩, hser, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk
+                obtain ⟨_, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk
+                obtain ⟨_, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk
+                obtain ⟨_, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk
+                have ec : c2 = code := (Prod.mk.inj (Result.ok_injective hk)).1
+                subst ec
+                have hadm := BeamcProofs.SsaSym.Ext.serialize_prim_admitted hser
+                rcases hpro.2.2 with ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩
+                · cases hadm.1 hc
+                · cases hadm.2.1 hc
+                · obtain ⟨_, _, _, h⟩ := hadm.2.2.1 hc; cases h
+                · cases hadm.2.2.2.1 hc
+                · cases hadm.2.2.2.2.1 hc
+                · cases hadm.2.2.2.2.2.1 hc
+                · cases hadm.2.2.2.2.2.2.1 hc
+                · cases hadm.2.2.2.2.2.2.2.1 hc
+                · cases hadm.2.2.2.2.2.2.2.2 hc
             unfold certcheck_mach.path_check.barrier_key at hkey
             simp only [bind_ok, ↓reduceIte, core.option.Option.is_some, core.option.Option.is_none] at hkey
             split at hkey
@@ -897,24 +924,14 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
               · obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
                 have e := Option.some.inj (Result.ok_injective hkey); rw [← e]
               · obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-                simp only [Bool.false_eq_true, ↓reduceIte] at hkey
-                obtain ⟨b, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
                 split at hkey
                 · obtain ⟨o1, ho1, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-                  have : o1 = none := by
-                    unfold certcheck_mach.path_check.prim_query_key at ho1
-                    simp at ho1; exact ho1.symm
-                  subst this; simp at hkey
+                  have := ho_none ho1; subst this; simp at hkey
                 · simp at hkey
             · obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-              simp only [Bool.false_eq_true, ↓reduceIte] at hkey
-              obtain ⟨b, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
               split at hkey
               · obtain ⟨o1, ho1, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-                have : o1 = none := by
-                  unfold certcheck_mach.path_check.prim_query_key at ho1
-                  simp at ho1; exact ho1.symm
-                subst this; simp at hkey
+                have := ho_none ho1; subst this; simp at hkey
               · simp at hkey
           exact absurd (hbop.symm.trans hkeq) nbs
   · -- returned via `ExcRow` (`GetException` / `MapPutAssoc` / `MapPutExact`): `one` is never needed
@@ -975,9 +992,66 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
         cases he.symm.trans (Option.some.inj (hEk.symm.trans hcd))
       · exact absurd (Option.some.inj (hins.symm.trans hpr)) (hEnmg ds pa t)
       · exfalso
-        obtain ⟨vs, L, -⟩ := hEexc
-        obtain ⟨⟨_, _, _, _, he, -⟩, -⟩ := L
-        cases he.symm.trans (Option.some.inj (hEk.symm.trans hbs))
+        obtain ⟨_, _, _, _, _, ins', _, _, _, _, _, -, -, hins', -, -, -, -, -, -, -, tk, -⟩ := raisedAt_exc h2 hrais
+        obtain rfl := Option.some.inj (hins'.symm.trans hbs)
+        obtain rfl := Option.some.inj (hins.symm.trans hbs)
+        have hne : (X.cert.cut.paths.val[pi.val]).f_blocks.val ≠ [] := by
+          intro he; have := h2.blk; rw [he] at this; simp at this
+        obtain ⟨-, -, _, _, ⟨res', hbar'⟩, -⟩ := barrier_epochs R0 gcG ht (BeamcProofs.RouteB.Checker.Walk.iter_running hi) hs hpc hsg hi hte
+        obtain ⟨-, -, -, hnb0_eq, -, -⟩ := barrier_epochs R0 gcG ht (BeamcProofs.RouteB.Checker.Walk.iter_running hi) hs hpc hsg hi hte
+        obtain ⟨-, -, logZ, curZ, -⟩ := src_sync_facts_of hA hs (srcSync_row (b0 := 0) (hpc := hpc) (hpx := hpx) h1 h2) hnb0_eq
+          (fun _ he => absurd he hne)
+        have hnb0 : z.2.1.next_bar.val = psT.bars.val.length := curZ.trans hn
+        rcases tk with ⟨-, -, key', _, _, _, _, _, hkey', hp', -⟩ | ⟨-, -, key', _, _, _, _, hkey', hp', -⟩ <;>
+        · obtain ⟨bar', hb1, hbop⟩ := pair_bar_op hp'
+          rw [show z.2.1.bars = psS0.bars from congrArg (·.1) logZ, hnb0, hbar'] at hb1; cases hb1
+          have hk' := Option.some.inj (Result.ok_injective (hkey'.symm.trans hkey))
+          subst hk'
+          have hkeq : key.1 = certcheck_mach.path_check.B_BS_START := by
+            have ho_none : ∀ {o1}, certcheck_mach.path_check.prim_query_key .BsStartMatch = ok o1 → o1 = none := by
+              intro o1 ho1
+              unfold certcheck_mach.path_check.prim_query_key at ho1
+              obtain ⟨⟨code, k⟩, hk, ho1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp ho1
+              obtain ⟨o2, ho2, ho1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp ho1
+              cases o2 with
+              | none => exact (Result.ok_injective ho1).symm
+              | some row =>
+                have hpro := BeamcProofs.SsaSym.Ext.prim_row_ok ho2 row rfl
+                unfold encode.prim_key at hk
+                obtain ⟨⟨c2, p2⟩, hser, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk
+                obtain ⟨_, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk
+                obtain ⟨_, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk
+                obtain ⟨_, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk
+                have ec : c2 = code := (Prod.mk.inj (Result.ok_injective hk)).1
+                subst ec
+                have hadm := BeamcProofs.SsaSym.Ext.serialize_prim_admitted hser
+                rcases hpro.2.2 with ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩
+                · cases hadm.1 hc
+                · cases hadm.2.1 hc
+                · obtain ⟨_, _, _, h⟩ := hadm.2.2.1 hc; cases h
+                · cases hadm.2.2.2.1 hc
+                · cases hadm.2.2.2.2.1 hc
+                · cases hadm.2.2.2.2.2.1 hc
+                · cases hadm.2.2.2.2.2.2.1 hc
+                · cases hadm.2.2.2.2.2.2.2.1 hc
+                · cases hadm.2.2.2.2.2.2.2.2 hc
+            unfold certcheck_mach.path_check.barrier_key at hkey
+            simp only [bind_ok, ↓reduceIte, core.option.Option.is_some, core.option.Option.is_none] at hkey
+            split at hkey
+            · split at hkey
+              · obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
+                have e := Option.some.inj (Result.ok_injective hkey); rw [← e]
+              · obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
+                split at hkey
+                · obtain ⟨o1, ho1, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
+                  have := ho_none ho1; subst this; simp at hkey
+                · simp at hkey
+            · obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
+              split at hkey
+              · obtain ⟨o1, ho1, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
+                have := ho_none ho1; subst this; simp at hkey
+              · simp at hkey
+          exact absurd (hbop.symm.trans hkeq) nbs
   · -- branch-only `MapGetElements` (`fl = some t`)
     obtain ⟨bM, kM, sbM, dsM, paM, tM, keyM, flagM, hMb, hMk, hMkey, hMpc, hMflag0, hMflagF, hMdsTy, hMcase⟩ := B
     have hnotPend_flag : ¬ Pend ps' flagM.val :=
