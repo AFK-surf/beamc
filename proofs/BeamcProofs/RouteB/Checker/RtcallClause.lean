@@ -314,20 +314,8 @@ theorem landed_next (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz :
     intro r imm h
     rw [hopi] at h
     rcases ops with ⟨_, _, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩ <;> (rw [e] at h; cases h)
-  have hnr : ¬ Raising P R.T.st k'.1 :=
-    raising_land ?_ ncmp (fun sp h => nr sp (Option.some.inj (hopi.symm.trans h))) nf
-  refine ⟨?_, hfn.trans hfi, ?_, hnr, ?_, nhnd (Raising.not_inProp_of hnr)⟩
-  · rintro ⟨i0, sb, hi0, hat, nobk⟩
-    have hi0 : i0 < i + 1 := hi0
-    rcases Nat.lt_or_ge i0 i with h | h
-    · exact nst ⟨i0, sb, h, hat, fun m a b => nobk m a (by show m ≤ i + 1; omega)⟩
-    · obtain rfl : i0 = i := by omega
-      obtain ⟨cd, l, h1, -⟩ := hat
-      rw [hopi] at h1
-      rcases ops with ⟨_, _, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩ <;> (rw [e] at h1; cases h1)
-  · show (R.T.st (i + 1)).frames.length = _
-    rw [hfr, hsi]
-  · rintro (⟨i0, h1, hu, hall⟩ | ⟨i0, h1, h2, at_, -⟩)
+  have hnp : ¬ InProp P R.T.st (i + 1) := by
+    rintro (⟨i0, h1, hu, hall⟩ | ⟨i0, h1, h2, at_, -⟩)
     · have h1 : i0 < i + 1 := h1
       rcases Nat.lt_or_ge i0 i with h | h
       · obtain ⟨os, ho, -, p⟩ := hall i h (Nat.lt_succ_self i)
@@ -354,6 +342,19 @@ theorem landed_next (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz :
       · exact out ⟨i0, h, by omega, at_, fun ⟨heq, _⟩ => by omega⟩
       · obtain rfl : i0 = i := by omega
         exact nresi at_
+  have hnr : ¬ Raising P R.T.st (i + 1) :=
+    raising_land hnp ncmp (fun sp h => nr sp (Option.some.inj (hopi.symm.trans h))) nf
+  refine ⟨?_, hfn.trans hfi, ?_, hnr, ?_, nhnd (Raising.not_inProp_of hnr)⟩
+  · rintro ⟨i0, sb, hi0, hat, nobk⟩
+    have hi0 : i0 < i + 1 := hi0
+    rcases Nat.lt_or_ge i0 i with h | h
+    · exact nst ⟨i0, sb, h, hat, fun m a b => nobk m a (by show m ≤ i + 1; omega)⟩
+    · obtain rfl : i0 = i := by omega
+      obtain ⟨cd, l, h1, -⟩ := hat
+      rw [hopi] at h1
+      rcases ops with ⟨_, _, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩ <;> (rw [e] at h1; cases h1)
+  · show (R.T.st (i + 1)).frames.length = _
+    rw [hfr, hsi]
   · rintro ⟨i0, h1, h2, rs, -⟩
     have h1 : i0 < i + 1 := h1
     have h2 : i + 1 < i0 + 4 := h2
