@@ -481,6 +481,24 @@ pub(crate) mod tests {
         open(owner, 0, limit, entry, SpawnOpts::default(), input).unwrap_or_else(|_| panic!("not started"))
     }
 
+    /// How long `work` goes on once `scope` is stopped, which is `after` it began. What it waits for a core
+    /// is no work, so that is not more than all it did. Only for what never waits for anything else: a lock
+    /// or I/O that kept it after the stop would not be seen.
+    pub(in crate::scope) fn goes_on(scope: ScopeRef, after: Duration, work: impl FnOnce()) -> Duration {
+        use std::time::Instant;
+        let stop = std::thread::spawn(move || {
+            std::thread::sleep(after);
+            scope.stop();
+            Instant::now()
+        });
+        let before = thread_cpu_ns();
+        work();
+        let (over, worked) = (Instant::now(), Duration::from_nanos(thread_cpu_ns() - before));
+        let late = over.saturating_duration_since(stop.join().unwrap());
+        println!("{late:?} late, {worked:?} of work");
+        late.min(worked)
+    }
+
     /// The reason in the owner's `DOWN` for the runner, as text. By then the scope is gone.
     pub(crate) fn outcome(h: &mut Proc, started: &Started, scope: &Scope) -> String {
         let Some(down) = h.receive_any(Some(Duration::from_secs(60))) else {

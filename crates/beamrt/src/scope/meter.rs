@@ -311,7 +311,7 @@ mod tests {
     use crate::bif::BifResult;
     use crate::process::{Entry, Proc, Process};
     use crate::scheduler::{self, spawn_and_wait, SpawnOpts};
-    use crate::scope::runner::tests::open_plain;
+    use crate::scope::runner::tests::{goes_on, open_plain};
     use crate::term::{self, Eterm};
     use std::time::{Duration, Instant};
 
@@ -381,16 +381,7 @@ mod tests {
             let bytes = h.binary(&[0; 300]);
             let mut key = |i: u64| (heap::make_sub_binary(h.process(), bytes, 1, 2000 - i % 7), Eterm::NIL);
             let mut keys: Vec<_> = (0..100_000).map(&mut key).collect();
-            let scope = h.process().scope;
-            let stop = std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(20));
-                scope.stop();
-                Instant::now()
-            });
-            term::sort_pairs_by_key_exact(&mut keys);
-            let over = Instant::now();
-            let late = over.saturating_duration_since(stop.join().unwrap());
-            println!("{late:?}");
+            let late = goes_on(h.process().scope, Duration::from_millis(20), || term::sort_pairs_by_key_exact(&mut keys));
             assert!(late < Duration::from_secs(1), "{late:?}");
         });
         assert!(ended.starts_with("{stopped,"), "{ended}");

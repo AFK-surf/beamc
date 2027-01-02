@@ -5,7 +5,7 @@
 //! harmed, and a call stops when its scope does.
 
 use super::promises::{self, Promise};
-use super::runner::tests::{body, owner, started, MB};
+use super::runner::tests::{body, goes_on, owner, started, MB};
 use super::ScopeRef;
 use crate::bif::{self, BifEntry, BifResult};
 use crate::heap::{self, TermAlloc};
@@ -2529,17 +2529,8 @@ fn comparisons_end_when_the_scope_is_stopped() {
         let outcome = ends(64 * MB, move |h| {
             let work = way(h);
             h.yield_now();
-            let scope = h.process().scope;
-            let stop = std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(5));
-                scope.stop();
-                Instant::now()
-            });
-            let begun = Instant::now();
-            work(h);
-            let over = Instant::now();
-            let late = over.saturating_duration_since(stop.join().unwrap());
-            println!("{name}: {late:?} late, {:?}", over - begun);
+            print!("{name}: ");
+            let late = goes_on(h.process().scope, Duration::from_millis(5), || work(h));
             assert!(late < Duration::from_millis(200), "{name}: {late:?}");
         });
         assert!(outcome.starts_with("{stopped,"), "{name}: {outcome}");
