@@ -569,6 +569,29 @@ def f0Builtins : List (String × String × Nat) :=
     ("string", "list_to_float", 1),
     ("re", "run", 3), ("re", "run", 2)]
 
+/-- `(module, function, arity)` of every non-suspending `Runtime.Sync`-admitted (`fetch_local: false`)
+builtin: rows that break `fetch_commutes` (`Spec/FetchApart.lean`'s `fetchCommuteBreakers`) and are
+sound after an explicit source-side prefix catch-up (`Runtime.Sync` / `drainPrefix` /
+`effectAhead_sync`). Kept separate from `f0Builtins` so `f0Builtins_no_breaker` and all existing
+`Runtime.Apart` theorems remain unchanged.
+
+Row for row equal to `SYNC_ADMITTED` in `crates/beamc-core/src/mach_verify/linear/table.rs`
+(`sync_builtins_match_the_lean_spec`). -/
+def f0SyncBuiltins : List (String × String × Nat) :=
+  [("erlang", "group_leader", 0),
+    ("erlang", "unlink", 1),
+    ("erlang", "monitor", 2),
+    ("erlang", "link", 1),
+    ("erlang", "send", 3),
+    ("erlang", "send", 2),
+    ("erlang", "monitor", 3)]
+
+/-- Predicate form of `f0SyncBuiltins`. -/
+def F0SyncBuiltin (m f : String) (n : Nat) : Prop := (m, f, n) ∈ f0SyncBuiltins
+
+instance (m f : String) (n : Nat) : Decidable (F0SyncBuiltin m f n) :=
+  inferInstanceAs (Decidable ((m, f, n) ∈ f0SyncBuiltins))
+
 /-- A pattern of an argument row (`ARG_ADMITTED`'s `ArgPat`). -/
 inductive F0ArgPat where
   | any

@@ -2463,6 +2463,15 @@ fn admitted_builtin(atoms: &[String], m: u32, f: u32, n: u32) -> bool {
     }
 }
 
+/// `m:f/n` (atom indices) is a `Runtime.Sync`-admitted (`fetch_local: false`) builtin (`sync_builtin`).
+fn sync_admitted_builtin(atoms: &[String], m: u32, f: u32, n: u32) -> bool {
+    if (m as usize) >= atoms.len() || (f as usize) >= atoms.len() {
+        false
+    } else {
+        crate::mach_verify::linear::table::sync_builtin(&atoms[m as usize], &atoms[f as usize], n as usize)
+    }
+}
+
 /// `m:f/n` (atom indices) may use `B_TAIL_APPLY`: both atoms are in the program's table, arity fits
 /// the X registers, it is not `erlang:apply/2,3`, and it has no argument row (`ARG_ADMITTED`: the
 /// proof's `BifLink` and `F0FetchApart` cover `f0_builtin` only).
@@ -2969,7 +2978,7 @@ fn call_bif_direct(p: &Prod, mf: &PhysMachFunction, atoms: &[String], ar: &mut A
         None => return Err(ERR_DIRECT_BIF_KEY),
     };
     let (m, f, n) = direct_bif_fun(atoms, key)?;
-    if !admitted_builtin(atoms, m, f, n as u32) {
+    if !admitted_builtin(atoms, m, f, n as u32) && !sync_admitted_builtin(atoms, m, f, n as u32) {
         return Err(ERR_DIRECT_BIF_ADMIT);
     }
     if 2 + n as usize > p.ri.args.len() {

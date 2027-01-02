@@ -54,9 +54,14 @@ pub(crate) fn enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
 }
 
-/// `module:function/arity` is on the admitted list.
+/// `module:function/arity` is on the admitted list (`ADMITTED`).
 pub(crate) fn admitted(module: &str, function: &str, arity: usize) -> bool {
     beamc_core::mach_verify::linear::table::f0_builtin(module, function, arity)
+}
+
+/// `module:function/arity` is on the `Runtime.Sync`-admitted list (`SYNC_ADMITTED`, `fetch_local: false`).
+pub(crate) fn sync_admitted(module: &str, function: &str, arity: usize) -> bool {
+    beamc_core::mach_verify::linear::table::sync_builtin(module, function, arity)
 }
 
 pub(crate) use beamc_core::mach_verify::linear::table::{ArgAdmitted, ArgPat, ARG_ADMITTED};
@@ -100,7 +105,9 @@ pub(crate) fn arg_admitted(module: &str, function: &str, caller: Eterm, args: &[
 /// admitted, or an argument row admits these arguments. The one test of every gated BIF exit
 /// (the index's gated entries, the core direct-call slots).
 pub(crate) fn admitted_call(module: &str, function: &str, caller: Eterm, args: &[Eterm]) -> bool {
-    admitted(module, function, args.len()) || arg_admitted(module, function, caller, args)
+    admitted(module, function, args.len())
+        || sync_admitted(module, function, args.len())
+        || arg_admitted(module, function, caller, args)
 }
 
 /// `resolve_call` unwraps `erlang:apply/2,3` itself, without the BIF index: compiled code's dynamic call of

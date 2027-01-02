@@ -147,6 +147,12 @@ def fetchCommuteBreakers : List (String × String × Nat) :=
 /-- None of them is admitted by name: admitting one breaks this proof, not the clause silently. -/
 theorem f0Builtins_no_breaker : ∀ b ∈ fetchCommuteBreakers, b ∉ f0Builtins := by decide
 
+/-- Every `Runtime.Sync`-admitted (`fetch_local: false`) builtin is deliberately disjoint from
+`f0Builtins` and belongs to `fetchCommuteBreakers`. -/
+theorem f0SyncBuiltins_disjoint : ∀ b ∈ f0SyncBuiltins, b ∉ f0Builtins := by decide
+
+theorem f0SyncBuiltins_are_breakers : ∀ b ∈ f0SyncBuiltins, b ∈ fetchCommuteBreakers := by decide
+
 theorem Runtime.Fetches.apart {runtime : Runtime World} {pid : EntityId} {commutes : Nat → Nat → Nat → Prop}
     {w₀ w w' : World} {msgs₀ msgs : List (Bool × FullVal)} (a : runtime.Apart pid commutes w₀ msgs₀ w)
     (h : runtime.Fetches pid w msgs none w') : runtime.Apart pid commutes w₀ (msgs₀ ++ msgs) w' := by

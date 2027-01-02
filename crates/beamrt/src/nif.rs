@@ -823,7 +823,10 @@ fn install(
         .map(|(name, arity, fptr, flags)| {
             // A certified image runs no NIF function its admitted list does not hold: the
             // call ends the instance instead (`call_nif_xregs_ref`, R-RT-BIF-GATE).
-            let fptr = if gated && !crate::certified::admitted(module, &name, arity as usize) {
+            let fptr = if gated
+                && !crate::certified::admitted(module, &name, arity as usize)
+                && !crate::certified::sync_admitted(module, &name, arity as usize)
+            {
                 gated_nif as NifFptr
             } else {
                 fptr

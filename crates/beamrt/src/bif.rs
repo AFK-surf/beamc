@@ -4926,7 +4926,10 @@ impl BifIndex {
             .chain(if cfg!(target_arch = "wasm32") { WASM_BIFS } else { &[] })
             .chain(families.iter().flat_map(|f| f.entries))
             .map(|&entry| {
-                if gated && !crate::certified::admitted(entry.module, entry.name, entry.arity.into()) {
+                if gated
+                    && !crate::certified::admitted(entry.module, entry.name, entry.arity.into())
+                    && !crate::certified::sync_admitted(entry.module, entry.name, entry.arity.into())
+                {
                     if crate::certified::arg_rows(entry.module, entry.name, entry.arity.into()).next().is_some() {
                         arg_gated.push(entry);
                     }
@@ -5310,6 +5313,7 @@ mod tests {
         assert_eq!(plain.entries.len(), gated.entries.len());
         let f0: Vec<(&str, &str, usize)> = beamc_core::mach_verify::linear::table::ADMITTED
             .iter()
+            .chain(beamc_core::mach_verify::linear::table::SYNC_ADMITTED.iter())
             .map(|e| (e.module, e.function, e.arity))
             .collect();
         let mut admitted = Vec::new();
@@ -5352,7 +5356,11 @@ mod tests {
         assert_eq!(admitted, expected);
         let mut direct: Vec<_> = DIRECT_BIFS
             .iter()
-            .filter(|s| !s.family && crate::certified::admitted(s.module, s.name, s.arity.into()))
+            .filter(|s| {
+                !s.family
+                    && (crate::certified::admitted(s.module, s.name, s.arity.into())
+                        || crate::certified::sync_admitted(s.module, s.name, s.arity.into()))
+            })
             .map(|s| (s.module, s.name, usize::from(s.arity)))
             .collect();
         let mut expected_direct: Vec<_> = f0

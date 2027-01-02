@@ -922,6 +922,40 @@ fn f0_builtins_match_the_lean_spec() {
     }
 }
 
+#[test]
+fn sync_builtins_match_the_lean_spec() {
+    let text = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../proofs/BeamcProofs/Spec/F0Builtins.lean"
+    ));
+    let start = text.find("def f0SyncBuiltins").expect("f0SyncBuiltins definition");
+    let body = &text[start..];
+    let open = body.find('[').expect("list start");
+    let close = body.find(']').expect("list end");
+    let list = &body[open + 1..close];
+    let mut lean: Vec<(String, String, usize)> = Vec::new();
+    for tuple in list.split(')') {
+        let t = tuple.trim().trim_start_matches(',').trim().trim_start_matches('(');
+        if t.is_empty() {
+            continue;
+        }
+        let parts: Vec<&str> = t.split(',').map(|p| p.trim()).collect();
+        assert_eq!(parts.len(), 3, "tuple {t:?}");
+        lean.push((
+            parts[0].trim_matches('"').into(),
+            parts[1].trim_matches('"').into(),
+            parts[2].parse().expect("arity"),
+        ));
+    }
+    assert_eq!(list.matches("(\"").count(), lean.len(), "unparsed tuples in f0SyncBuiltins");
+    let rust = super::table::SYNC_ADMITTED;
+    assert_eq!(lean.len(), rust.len(), "{lean:?} vs {rust:?}");
+    for (i, (m, f, a)) in lean.iter().enumerate() {
+        assert_eq!((m.as_str(), f.as_str(), *a), (rust[i].module, rust[i].function, rust[i].arity), "sync entry {i}");
+        assert!(super::table::sync_builtin(m, f, *a), "sync_builtin missing {m}:{f}/{a}");
+    }
+}
+
 /// `direct_bif::INLINE_BIFS` mirrors the patterns of the selector's `inline_call` match row by row: the default
 /// build's inline forms. What an arm answers is not read: under `no_tables` `inline_call` returns `None` for all.
 #[test]
@@ -2137,6 +2171,18 @@ fn rt_entries_invariants() {
         assert_eq!(call_suspends(packed, *b), b.suspends);
         assert_eq!(call_collects(direct, *b), direct.collects || b.collects);
         assert_eq!(call_suspends(direct, *b), b.suspends);
+    }
+    // `Runtime.Sync`-admitted rows (`fetch_local: false`): strictly disjoint from `ADMITTED`,
+    // non-suspending, and within the certified footprint.
+    for b in SYNC_ADMITTED.iter() {
+        assert!(!b.fetch_local, "{}:{}/{} in SYNC_ADMITTED has fetch_local = true", b.module, b.function, b.arity);
+        assert!(!b.suspends, "{}:{}/{} in SYNC_ADMITTED suspends", b.module, b.function, b.arity);
+        assert!(!f0_builtin(b.module, b.function, b.arity), "{}:{}/{} in both ADMITTED and SYNC_ADMITTED", b.module, b.function, b.arity);
+        assert_eq!(b.footprint & CERTIFIED_FOOTPRINT, b.footprint);
+        assert_eq!(call_collects(packed, *b), packed.collects || b.collects);
+        assert_eq!(call_suspends(packed, *b), false);
+        assert_eq!(call_collects(direct, *b), direct.collects || b.collects);
+        assert_eq!(call_suspends(direct, *b), false);
     }
     let suspending: Vec<_> = ADMITTED.iter().filter(|b| b.suspends).map(|b| (b.module, b.function, b.arity)).collect();
     let yields = [

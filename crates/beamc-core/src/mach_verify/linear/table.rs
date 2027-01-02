@@ -721,6 +721,56 @@ pub fn f0_builtin(module: &str, function: &str, arity: usize) -> bool {
     }
 }
 
+/// Number of `Runtime.Sync`-admitted (`fetch_local: false`) builtins.
+pub const SYNC_ADMITTED_COUNT: usize = 7;
+
+/// **The `Runtime.Sync`-admitted builtins** (`fetch_local: false`): non-suspending BIFs that break
+/// `fetch_commutes` (`Spec/FetchApart.lean`'s `fetchCommuteBreakers`) and run after an explicit
+/// source-side prefix catch-up (`Runtime.Sync` / `drainPrefix` / `effectAhead_sync`), keeping
+/// `ADMITTED` / `f0Builtins` strictly `fetch_local: true`. Row for row equal to
+/// `proofs/BeamcProofs/Spec/F0Builtins.lean`'s `f0SyncBuiltins` (`sync_builtins_match_the_lean_spec`).
+///
+/// Excluded on purpose from this batch:
+/// - `erlang:demonitor/2` (`[flush]` removes matching `DOWN` messages directly from `p.mbox`).
+/// - `erlang:exit/2` (legacy self-exit with `kill` or `!trap_exit` calls `die_now` inline).
+/// - `erlang:is_process_alive/1` (calls `process_request::wait_for`, so `suspends: true`).
+/// - `erlang:process_flag/2` (`save_calls` / `max_heap_size` remain outside the blanket gate).
+pub const SYNC_ADMITTED: [Admitted; SYNC_ADMITTED_COUNT] = [
+    Admitted { module: "erlang", function: "group_leader", arity: 0, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: false },
+    Admitted { module: "erlang", function: "unlink", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: false },
+    Admitted { module: "erlang", function: "monitor", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: false },
+    Admitted { module: "erlang", function: "link", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: false },
+    Admitted { module: "erlang", function: "send", arity: 3, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: false },
+    Admitted { module: "erlang", function: "send", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: false },
+    Admitted { module: "erlang", function: "monitor", arity: 3, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: false },
+];
+
+/// Does row `index` of `SYNC_ADMITTED` name `module:function/arity`?
+fn sync_admitted_at(index: usize, module: &str, function: &str, arity: usize) -> bool {
+    admitted_row(SYNC_ADMITTED[index], module, function, arity)
+}
+
+/// `module:function/arity` is a `Runtime.Sync`-admitted (`fetch_local: false`) builtin.
+pub fn sync_builtin(module: &str, function: &str, arity: usize) -> bool {
+    let mut i = 0;
+    loop {
+        if i >= SYNC_ADMITTED_COUNT {
+            break false;
+        }
+        if sync_admitted_at(i, module, function, arity) {
+            break true;
+        }
+        i += 1;
+    }
+}
+
 /// One argument position of an argument row ([`ARG_ADMITTED`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArgPat {
