@@ -4163,7 +4163,7 @@ theorem liftSsaExt_finishTailCall_drain (p : LiftSsaExt.Program) (s : FullMachin
       | nil => simp [drainState, h]
       | cons caller rest =>
         simp only [drainState, h]
-        split <;> rfl
+        by_cases hlen : ts.stack.length = rest.length <;> simp [hlen, drainState]
 
 /-- `LiftSsaExt.exec` on any non-receive, non-NIF `.reference`, `.select`, or `.landing` block
 commutes identically with `drainState` whenever the block's primitive eval (if any) and resolved
@@ -4187,15 +4187,19 @@ theorem liftSsaExt_exec_drain_of_bif
       | .recvPeek _ _ | .recvWait _ _ | .recvWaitForever => False)
     (hevalPrim : match blk with
       | .reference (.prim pb) =>
-        ∀ vs, pb.args.mapM (FullSsa.Operand.read s.frame.regs) = some vs →
-          (∀ defs proc' tr, pb.op.eval runtime s.currentModule s.process vs = .values defs proc' tr →
-            pb.op.eval runtime s.currentModule (drainState s pending w').process vs =
-              .values defs { proc' with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc'.mailbox pending } tr ∧
-            proc'.pid = s.process.pid ∧ proc'.world = s.process.world) ∧
-          (∀ exc proc' tr, pb.op.eval runtime s.currentModule s.process vs = .failed exc proc' tr →
-            pb.op.eval runtime s.currentModule (drainState s pending w').process vs =
-              .failed exc { proc' with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc'.mailbox pending } tr ∧
-            proc'.pid = s.process.pid ∧ proc'.world = s.process.world)
+        ∀ args,
+          match pb.op.eval runtime s.currentModule s.process args with
+          | .values defs proc tr =>
+            pb.op.eval runtime s.currentModule
+              (drainState s pending w').process args =
+            .values defs { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending } tr ∧
+            proc.pid = s.process.pid ∧ proc.world = s.process.world
+          | .failed exc proc tr =>
+            pb.op.eval runtime s.currentModule
+              (drainState s pending w').process args =
+            .failed exc { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending } tr ∧
+            proc.pid = s.process.pid ∧ proc.world = s.process.world
+          | .malformed => True
       | _ => True)
     (hbif : ∀ (s1 : FullMachine.State World) (m f : Nat) (xs : List FullVal)
       (out : Spec.BifOutcome) (proc : Process World) (tr : Trace),
@@ -4224,20 +4228,17 @@ theorem liftSsaExt_exec_drain_of_bif
       .next ev (drainState s' pending w') ∧
     s'.process.pid = s.process.pid ∧
     s'.process.world = s.process.world := by
+  have hret_frame : (p.returnInput s).frame = s.frame := by
+    unfold LiftSsaExt.Program.returnInput; cases s.stack <;> rfl
+  have hret_proc : (p.returnInput s).process = s.process := by
+    unfold LiftSsaExt.Program.returnInput; cases s.stack <;> rfl
+  have hret_mod : (p.returnInput s).currentModule = s.currentModule := by
+    change (p.returnInput s).frame.point.modAtom = s.frame.point.modAtom; rw [hret_frame]
   cases blk with
   | reference rb =>
     cases rb with
     | prim pb =>
-      have hEval : ∀ vs, pb.args.mapM (FullSsa.Operand.read s.frame.regs) = some vs →
-          (∀ defs proc' tr, pb.op.eval runtime s.currentModule s.process vs = .values defs proc' tr →
-            pb.op.eval runtime s.currentModule (drainState s pending w').process vs =
-              .values defs { proc' with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc'.mailbox pending } tr ∧
-            proc'.pid = s.process.pid ∧ proc'.world = s.process.world) ∧
-          (∀ exc proc' tr, pb.op.eval runtime s.currentModule s.process vs = .failed exc proc' tr →
-            pb.op.eval runtime s.currentModule (drainState s pending w').process vs =
-              .failed exc { proc' with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc'.mailbox pending } tr ∧
-            proc'.pid = s.process.pid ∧ proc'.world = s.process.world) := hevalPrim
-      exact fullSsa_execPrim_drain_of_eval hEval hnext
+      exact fullSsa_execPrim_drain_of_eval hevalPrim hnext
     | ext _ => exact hnr.elim
     | control term =>
       cases term with
@@ -4249,8 +4250,10 @@ theorem liftSsaExt_exec_drain_of_bif
         have ⟨hD, hpid, hworld⟩ := fullSsa_execTerm_drain_of_bif (s := p.returnInput s)
           (pending := pending) (w' := w') trivial
           (fun s1 m f xs out proc tr hm hp hw hmb hexp hcb =>
-            hbif s1 m f xs out proc tr hm hp hw hmb hexp hcb) hnext
-        exact ⟨hD, hpid, hworld⟩
+            hbif s1 m f xs out proc tr (hm.trans hret_mod)
+              (hp.trans (by rw [hret_proc])) (hw.trans (by rw [hret_proc]))
+              (hmb.trans (by rw [hret_proc])) hexp hcb) hnext
+        exact ⟨hD, hpid.trans (by rw [hret_proc]), hworld.trans (by rw [hret_proc])⟩
       | retMany operands =>
         change FullSsa.execTerm runtime p.tables (p.returnInput s) (.retMany operands) = .next ev s' at hnext
         change FullSsa.execTerm runtime p.tables (p.returnInput (drainState s pending w')) (.retMany operands) =
@@ -4259,12 +4262,15 @@ theorem liftSsaExt_exec_drain_of_bif
         have ⟨hD, hpid, hworld⟩ := fullSsa_execTerm_drain_of_bif (s := p.returnInput s)
           (pending := pending) (w' := w') trivial
           (fun s1 m f xs out proc tr hm hp hw hmb hexp hcb =>
-            hbif s1 m f xs out proc tr hm hp hw hmb hexp hcb) hnext
-        exact ⟨hD, hpid, hworld⟩
+            hbif s1 m f xs out proc tr (hm.trans hret_mod)
+              (hp.trans (by rw [hret_proc])) (hw.trans (by rw [hret_proc]))
+              (hmb.trans (by rw [hret_proc])) hexp hcb) hnext
+        exact ⟨hD, hpid.trans (by rw [hret_proc]), hworld.trans (by rw [hret_proc])⟩
       | recvWait _ _ | recvWaitForever _ => exact hnr.elim
       | callImport m f args mode =>
         cases mode with
-        | keep | keepMany =>
+        | keep _ | keepMany _ =>
+          change FullSsa.execTerm runtime p.tables s _ = .next ev s' at hnext
           exact fullSsa_execTerm_drain_of_bif trivial hbif hnext
         | tail =>
           change p.finishTailCall s (p.tailBuiltinReturns runtime s (.callImport m f args .tail))
@@ -4299,7 +4305,8 @@ theorem liftSsaExt_exec_drain_of_bif
           | stuck => rw [ht] at hnext; unfold LiftSsaExt.Program.finishTailCall at hnext; cases hnext
       | callApply m f args mode =>
         cases mode with
-        | keep | keepMany =>
+        | keep _ | keepMany _ =>
+          change FullSsa.execTerm runtime p.tables s _ = .next ev s' at hnext
           exact fullSsa_execTerm_drain_of_bif trivial hbif hnext
         | tail =>
           change p.finishTailCall s (p.tailBuiltinReturns runtime s (.callApply m f args .tail))
@@ -4334,7 +4341,8 @@ theorem liftSsaExt_exec_drain_of_bif
           | stuck => rw [ht] at hnext; unfold LiftSsaExt.Program.finishTailCall at hnext; cases hnext
       | callClosure fn args mode =>
         cases mode with
-        | keep | keepMany =>
+        | keep _ | keepMany _ =>
+          change FullSsa.execTerm runtime p.tables s _ = .next ev s' at hnext
           exact fullSsa_execTerm_drain_of_bif trivial hbif hnext
         | tail =>
           change p.finishTailCall s (p.tailBuiltinReturns runtime s (.callClosure fn args .tail))
@@ -4371,6 +4379,7 @@ theorem liftSsaExt_exec_drain_of_bif
       | callWorker _ _ _ _ | checkReductions _ | installHandler _ _
       | removeTry _ | landingPad _ | raiseTryClause _ | finishCatch _
       | throwException _ _ _ =>
+        change FullSsa.execTerm runtime p.tables s _ = .next ev s' at hnext
         exact fullSsa_execTerm_drain_of_bif trivial hbif hnext
   | primitive _ _ _ _ => exact hextra hnext
   | caughtPrimitive _ _ _ _ => exact hextra hnext
@@ -4382,12 +4391,13 @@ theorem liftSsaExt_exec_drain_of_bif
     | some v =>
       rw [hread] at hnext; dsimp only at hnext ⊢
       unfold FullSsa.execEdge at hnext ⊢
-      cases hb : FullSsa.bindEdge s.frame.regs (LiftSsaExt.selectDestination kind v cases fallback) with
-      | none => rw [hb] at hnext; cases hnext
-      | some regs =>
-        rw [hb] at hnext; dsimp only at hnext ⊢
+      cases hargs : (LiftSsaExt.selectDestination kind v cases fallback).arguments.mapM
+          (fun (dst, op) => (op.read s.frame.regs).map (dst, ·)) with
+      | none => rw [hargs] at hnext; cases hnext
+      | some args =>
+        rw [hargs] at hnext; dsimp only at hnext ⊢
         unfold FullMachine.jump at hnext ⊢
-        simp only [FullMachine.State.charge] at hnext ⊢
+        simp only [FullMachine.State.charge, FullMachine.State.withRegs] at hnext ⊢
         split at hnext <;> simp_all
   | landing kind writes =>
     dsimp only [LiftSsaExt.exec] at hnext ⊢
@@ -4396,16 +4406,16 @@ theorem liftSsaExt_exec_drain_of_bif
     | some p =>
       rcases p with ⟨h, exc⟩
       rw [hc] at hnext; dsimp only at hnext ⊢
-      split at hnext
-      · rename_i hkind
-        rw [if_pos hkind]
+      by_cases hkind : h.kind = kind
+      · simp only [hkind, ↓reduceIte] at hnext ⊢
         cases hbind : FullSsa.bindResults s.frame.regs writes (LiftSsaExt.landingValues runtime kind exc) with
         | none => rw [hbind] at hnext; cases hnext
         | some regs =>
           rw [hbind] at hnext; simp only [TracedStep.next.injEq] at hnext
           obtain ⟨rfl, rfl⟩ := hnext
           exact ⟨rfl, rfl, rfl⟩
-      · cases hnext
+      · simp only [hkind, ↓reduceIte] at hnext
+        cases hnext
   | recvPeek _ _ | recvWait _ _ | recvWaitForever => exact hnr.elim
 
 end BeamcProofs.Top.CutEndToEndSync
