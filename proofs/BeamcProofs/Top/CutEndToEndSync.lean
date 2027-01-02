@@ -3908,13 +3908,11 @@ theorem fullSsa_step_drain_of_bif
           match blk.op.eval runtime s.currentModule s.process args with
           | .values defs proc tr =>
             blk.op.eval runtime s.currentModule (drainState s pending w').process args =
-              .values defs { proc with world := w',
-                mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending } tr ∧
+              .values defs { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending } tr ∧
             proc.pid = s.process.pid ∧ proc.world = s.process.world
           | .failed exc proc tr =>
             blk.op.eval runtime s.currentModule (drainState s pending w').process args =
-              .failed exc { proc with world := w',
-                mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending } tr ∧
+              .failed exc { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending } tr ∧
             proc.pid = s.process.pid ∧ proc.world = s.process.world
           | .malformed => True
       | some (.control term) =>
@@ -3930,8 +3928,7 @@ theorem fullSsa_step_drain_of_bif
           p.exports m f xs.length = .builtin →
           runtime.callBif s1.process s1.currentModule m f xs = (out, proc, tr) →
           runtime.callBif (drainState s1 pending w').process s1.currentModule m f xs =
-            (out, { proc with world := w',
-              mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending }, tr) ∧
+            (out, { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending }, tr) ∧
           proc.pid = s1.process.pid ∧ proc.world = s1.process.world
       | _ => False)
     (hnext : FullSsa.step runtime p s = .next ev s') :
