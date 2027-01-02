@@ -373,6 +373,9 @@ theorem bsStart_rt_exc_false (p : mach_verify.segprod.Prod)
     exact ⟨rfl, rfl⟩
   rw [he]
   simp only [bind_ok, hrf.1, hrf.2]
-  simp [BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq]
+  simp only [core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+    BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+    read_discriminant]
+  rfl
 
 end BeamcProofs.RouteB.Checker.RtOutBs
