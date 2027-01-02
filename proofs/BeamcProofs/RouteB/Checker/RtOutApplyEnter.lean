@@ -2065,10 +2065,14 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
           have hview : MachEv.heapView P.arch P.prog (R.T.st (j + 9)) =
               MachEv.heapView P.arch P.prog (R.T.st (j + 1)) :=
             MachEv.heapView_congr hmem9 hproc9 (hregs9 _ (by rw [x86]; decide))
-          refine ⟨⟨h1.keep, ?_⟩, h2⟩
-          intro i0 r0 v0 hi0 hr0 hrow0 hloc0 hv0
-          rw [hview]
-          exact h1.root i0 r0 v0 hi0 hr0 hrow0 hloc0 hv0)
+          refine ⟨⟨h1.keep, ?_, ?_⟩, h2⟩
+          · intro i0 r0 v0 hi0 hr0 hrow0 hloc0 hv0
+            rw [hview]
+            exact h1.root i0 r0 v0 hi0 hr0 hrow0 hloc0 hv0
+          · refine h1.move.congr fun i0 x0 _ _ => ?_
+            cases hloc : Callee.lvlLoc P.arch P.prog K0.call 0 i0 x0 with
+            | reg r => rfl
+            | mem a => simp only [entryWord, MachEv.State.read, hmem9])
     · exact stack_past S x86 BL (hpid k.1 hin) rfl hereS next (by rw [Ks.terms]; nofun) (by rw [Ks.terms]; rfl) sat_k
         ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, fun _ _ => rfl, rfl, rfl⟩
         (fun a sa ka => ka) stack pk hst' (fun _ => hhd') free (.of_eq rfl) (fun _ _ => by exact ⟨rfl, rfl, rfl⟩)
@@ -2089,7 +2093,7 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
         tgtPc_resolver_of F.table hs0 tpc0 sT0 (F.fwd ci0' hs0)
           (by rw [(I0.lp _ _ H0.call).2.ri, eA]; exact F.ri.1)
           (by rw [(I0.lp _ _ H0.call).2.ri, eA]; exact F.ri.2) ho hr fun _ _ =>
-          ⟨hland.func, hpc', cbV.sp, cbV.ctx, cbV.entered, cbV.fresh⟩
+          ⟨hland.func.trans fk.symm, hpc', cbV.sp, cbV.ctx, cbV.entered, cbV.fresh⟩
       have seenV : Reads.ofState (seen (P.X g) (P.W g) ci0' (R.T.st k'.1) (restart ar2' st2' cur2')).m =
           Reads.ofState (R.T.st k'.1).m := by
         rw [seen_step F.table hs0 (F.fwd ci0' hs0) sT0 ho hr]
