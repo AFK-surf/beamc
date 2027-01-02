@@ -764,12 +764,12 @@ theorem not_handlerJump_of_jcc_goto {ca : Call (P.W g).mf (P.W g).sigs (P.W g).a
     ⟨-, -, -, -, -, -, -, -, hrp, hrh2, -, -, -⟩ |
     ⟨hj, -, -⟩
   · rcases BeamcProofs.CertCheck.SegprodTrace.past_check_cases hp_past with ⟨hpb', -⟩ | ⟨-, h⟩
-    · rw [BeamcProofs.CertCheck.SegprodTrace.propBlock_congr ok'.pb.2, hpb] at hpb'; cases hpb'
+    · rw [BeamcProofs.CertCheck.SegprodTrace.propBlock_congr ok'.pb.2, hpb] at hpb'; cases Result.ok_injective hpb'
     · cases h
   · have hq4 : ca.pB.resolver_pos.val = q'.val + 4 := by omega
     have hcall_at := (BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hrh2).1
     rw [hq4, hcmp1] at hcall_at
-    have himm0 : (0#i32 : I32) = imm_c := (beamc_core.mach.MachOp.CmpRI.inj (Option.some.inj hcall_at)).2
+    have himm0 : imm_c = (0#i32 : I32) := (beamc_core.mach.MachOp.CmpRI.inj (Option.some.inj hcall_at)).2
     subst himm0
     have hz : IScalar.hcast .U64 (IScalar.cast .I64 (0#i32 : I32)) = 0#u64 := by decide
     rw [hz] at himm_c
@@ -784,7 +784,7 @@ theorem not_handlerJump_of_jcc_goto {ca : Call (P.W g).mf (P.W g).sigs (P.W g).a
       obtain ⟨-, -, -, -, -, -, -, -, imm_g, k_g, -, -, hp_g⟩ :=
         BeamcProofs.CertCheck.SegprodSound.jcc_goto hj ho
       obtain ⟨-, -, -, -, hpb'⟩ := BeamcProofs.CertCheck.SegprodSound.p_prop_spec hp_g
-      rw [BeamcProofs.CertCheck.SegprodTrace.propBlock_congr ok'.pb.2, hpb] at hpb'; cases hpb'
+      rw [BeamcProofs.CertCheck.SegprodTrace.propBlock_congr ok'.pb.2, hpb] at hpb'; cases Result.ok_injective hpb'
 
 /-- **An absorbed op outside a resolver's call only moves the pc**, to where the producer goes on, at the same offset,
 unless it is an unwinding jump. -/
