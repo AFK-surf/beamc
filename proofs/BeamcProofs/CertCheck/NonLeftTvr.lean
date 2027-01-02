@@ -1694,8 +1694,7 @@ theorem join_cond_env_readable_frame {ar arJ : BeamcCore.Opt.ssa_sym.sym.Arena}
         by_cases he : qi.val = v'
         · subst he
           refine .inr ⟨?_, ⟨(qi, qi_v), hmem_q, rfl⟩⟩
-          rw [henv_s, List.getElem?_set_self']
-          · exact hlen ▸ (sh.2.1 (qi, qi_v) hmem_q).2
+          rw [henv_s, List.getElem?_set_self (by rw [show (BeamcProofs.SsaSym.Ext.envOf p).length = (BeamcProofs.SsaSym.Ext.envOf ps1).length from hlen]; exact (sh.2.1 (qi, qi_v) hmem_q).2)]
         · rw [henv_s, List.getElem?_set_ne he]; exact hpe v'
       · simp at step
     · rintro ⟨p, q⟩ r ⟨hpr, -, hpe⟩ step
