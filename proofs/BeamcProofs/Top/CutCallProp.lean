@@ -549,20 +549,22 @@ theorem callFunc_inv {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice Bool
               unfold mach_verify.segprod.handler_tramp_at at ht
               dsimp only at ht
               obtain ⟨i, -, ht⟩ := (bind_eq_ok _ _ _).mp ht
-              split at ht; · cases Result.ok_injective ht
-              obtain ⟨mo, hmo, ht⟩ := (bind_eq_ok _ _ _).mp ht
-              obtain ⟨b0, hb0, ht⟩ := (bind_eq_ok _ _ _).mp ht
-              cases b0 with
-              | false => simp only [Bool.false_eq_true, ↓reduceIte] at ht; cases Result.ok_injective ht
-              | true =>
-                have hget : (alloc.vec.Vec.deref mf.ops).val[pos.val]? = some mo := sget hmo
-                unfold mach_verify.segprod.is_apply_mfa at hb0
-                cases mo with
-                | CallRt sym n =>
-                  cases sym with
-                  | ApplyMfa => exact ⟨n, hget⟩
+              by_cases hge : i ≥ Slice.len (alloc.vec.Vec.deref mf.ops)
+              · rw [if_pos hge] at ht; cases Result.ok_injective ht
+              · rw [if_neg hge] at ht
+                obtain ⟨mo, hmo, ht⟩ := (bind_eq_ok _ _ _).mp ht
+                obtain ⟨b0, hb0, ht⟩ := (bind_eq_ok _ _ _).mp ht
+                cases b0 with
+                | false => simp only [Bool.false_eq_true, ↓reduceIte] at ht; cases Result.ok_injective ht
+                | true =>
+                  have hget : (alloc.vec.Vec.deref mf.ops).val[pos.val]? = some mo := sget hmo
+                  unfold mach_verify.segprod.is_apply_mfa at hb0
+                  cases mo with
+                  | CallRt sym n =>
+                    cases sym with
+                    | ApplyMfa => exact ⟨n, hget⟩
+                    | _ => cases Result.ok_injective hb0
                   | _ => cases Result.ok_injective hb0
-                | _ => cases Result.ok_injective hb0
             cases bh with
             | true =>
               obtain ⟨n, hn⟩ := htr k hbh
@@ -596,21 +598,22 @@ private theorem not_handlerChecked_of {ops : Slice beamc_core.mach.MachOp} {labe
     unfold mach_verify.segprod.handler_tramp_at at ht
     dsimp only at ht
     obtain ⟨i, -, ht⟩ := (bind_eq_ok _ _ _).mp ht
-    split at ht; · cases Result.ok_injective ht
-    obtain ⟨mo, hmo, ht⟩ := (bind_eq_ok _ _ _).mp ht
-    obtain ⟨b0, hb0, ht⟩ := (bind_eq_ok _ _ _).mp ht
-    split at ht
-    · rename_i hb0t
-      have hb0e : b0 = true := by simpa using hb0t
-      rw [hb0e] at hb0
-      have hget : ops.val[pos.val]? = some mo := sget hmo
-      cases mo with
-      | CallRt sym n =>
-        cases sym with
-        | ApplyMfa => exact ⟨n, hget⟩
-        | _ => simp [mach_verify.segprod.is_apply_mfa] at hb0
-      | _ => simp [mach_verify.segprod.is_apply_mfa] at hb0
-    · cases Result.ok_injective ht
+    by_cases hge : i ≥ Slice.len ops
+    · rw [if_pos hge] at ht; cases Result.ok_injective ht
+    · rw [if_neg hge] at ht
+      obtain ⟨mo, hmo, ht⟩ := (bind_eq_ok _ _ _).mp ht
+      obtain ⟨b0, hb0, ht⟩ := (bind_eq_ok _ _ _).mp ht
+      cases b0 with
+      | false => simp only [Bool.false_eq_true, ↓reduceIte] at ht; cases Result.ok_injective ht
+      | true =>
+        have hget : ops.val[pos.val]? = some mo := sget hmo
+        unfold mach_verify.segprod.is_apply_mfa at hb0
+        cases mo with
+        | CallRt sym n =>
+          cases sym with
+          | ApplyMfa => exact ⟨n, hget⟩
+          | _ => cases Result.ok_injective hb0
+        | _ => cases Result.ok_injective hb0
   cases b with
   | true =>
     obtain ⟨n, hn⟩ := htr k hb

@@ -790,10 +790,11 @@ private theorem resolver_handler_call_ind3 {p : mach_verify.segprod.Prod}
       · cases call_ok
         · simp only [↓reduceIte, Bool.false_eq_true] at h; cases Result.ok_injective h
         · rfl
-    have hc := (Prod.mk.inj (Result.ok_injective hcall)).2
     cases mo2 with
     | CallInd reg n => exact ⟨reg, n, hmo2_get⟩
-    | _ => simp only at hc; exact absurd (hc.symm.trans hct) (by decide)
+    | _ =>
+      have hc := (Prod.mk.inj (Result.ok_injective hcall)).2
+      exact absurd (hc.symm.trans hct) (by decide)
 
 omit h0 hz thunk hg F T CL hlt hin hB nB R in
 private theorem jcc_cut_ne_noEnd {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
