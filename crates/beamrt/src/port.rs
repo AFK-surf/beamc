@@ -167,9 +167,96 @@ impl PortMonitors {
     }
 }
 
+/// Keep the usual owner-only port compact. Preserve insertion order for
+/// port_info and close, even after an unlink in the middle of a large set.
+#[derive(Debug)]
+enum PortLinks {
+    Small(Vec<Eterm>),
+    Large(Box<OrderedLinks>),
+}
+
+#[derive(Debug, Default)]
+struct OrderedLinks {
+    next: u64,
+    order: crate::peer_index::Records<(Eterm, u64)>,
+    positions: crate::peer_index::Index,
+}
+
+impl OrderedLinks {
+    fn insert(&mut self, pid: Eterm) {
+        if self.positions.get(&(pid.0, 0)).is_none() {
+            let slot = self.order.insert((0, self.next), (pid, self.next));
+            self.positions.insert((pid.0, 0), slot);
+            self.next += 1;
+        }
+    }
+
+    fn peers(&self) -> Vec<Eterm> {
+        self.order.index.values().map(|&i| self.order.at(i).0).collect()
+    }
+}
+
+impl Default for PortLinks {
+    fn default() -> Self { Self::Small(Vec::new()) }
+}
+
+impl PortLinks {
+    fn insert(&mut self, pid: Eterm) {
+        match self {
+            Self::Small(v) if v.contains(&pid) => {}
+            Self::Small(v) if v.len() < 8 => v.push(pid),
+            Self::Small(v) => {
+                let mut links = Box::<OrderedLinks>::default();
+                for peer in v.drain(..).chain([pid]) {
+                    links.insert(peer);
+                }
+                *self = Self::Large(links);
+            }
+            Self::Large(links) => links.insert(pid),
+        }
+    }
+
+    fn remove(&mut self, pid: Eterm) -> bool {
+        match self {
+            Self::Small(v) => {
+                let Some(i) = v.iter().position(|p| *p == pid) else { return false };
+                v.remove(i);
+            }
+            Self::Large(links) => {
+                let Some(i) = links.positions.remove(&(pid.0, 0)) else { return false };
+                let id = links.order.at(i).1;
+                links.order.remove(&(0, id));
+                if links.positions.len() <= 4 {
+                    *self = Self::Small(links.peers());
+                }
+            }
+        }
+        true
+    }
+
+    fn as_list(&self, p: &mut Process) -> Eterm {
+        match self {
+            Self::Small(v) => heap::make_list(p, v),
+            Self::Large(links) => heap::make_list(p, &links.peers()),
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn is_empty(&self) -> bool { matches!(self, Self::Small(v) if v.is_empty()) }
+
+    fn storage_bytes(&self) -> usize {
+        match self {
+            Self::Small(v) => v.capacity() * size_of::<Eterm>(),
+            Self::Large(links) => size_of::<OrderedLinks>()
+                + links.positions.len() * size_of::<(crate::peer_index::Key, usize)>()
+                + links.order.storage_bytes(),
+        }
+    }
+}
+
 struct PortState {
     owner: Eterm,
-    links: Vec<Eterm>,
+    links: PortLinks,
     monitors: PortMonitors,
     data: Option<OwnedTerm>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -207,7 +294,7 @@ impl PortState {
     fn new(owner: Eterm) -> Self {
         Self {
             owner,
-            links: vec![owner],
+            links: PortLinks::Small(vec![owner]),
             monitors: PortMonitors::default(),
             data: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -1875,7 +1962,7 @@ fn info_value(p: &mut Process, port: &Port, state: &PortState, key: &str) -> Opt
     let (buffer_bytes, queued) = (0, 0);
     let value = match key {
         "name" => heap::make_bytelist(p, port.name.as_bytes()),
-        "links" => heap::make_list(p, &state.links),
+        "links" => state.links.as_list(p),
         "id" => heap::make_int_i128(p, i128::from(port.id)),
         "connected" => state.owner,
         "input" => heap::make_int_i128(p, i128::from(port.bytes_in.load(Ordering::Relaxed))),
@@ -1890,7 +1977,7 @@ fn info_value(p: &mut Process, port: &Port, state: &PortState, key: &str) -> Opt
             p,
             (size_of::<Port>()
                 + port.name.capacity()
-                + state.links.capacity() * size_of::<Eterm>()
+                + state.links.storage_bytes()
                 + buffer_bytes) as i128,
         ),
         "queue_size" => heap::make_int_i128(p, queued as i128),
@@ -2123,7 +2210,7 @@ pub fn port_close(p: &mut Process, port: Eterm) -> Result<(), Exc> {
     // A caller that traps exits and is linked gets `{'EXIT', Port, normal}`, as the others linked do.
     if !p.trap_exit {
         let mut st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
-        st.links.retain(|l| *l != p.pid());
+        st.links.remove(p.pid());
         drop(st);
         p.remove_link(port);
     }
@@ -2161,9 +2248,7 @@ pub fn port_connect(p: &mut Process, port: Eterm, pid: Eterm) -> Result<(), Exc>
     if let Some(inet) = &pt.inet {
         inet.change_owner(pid);
     }
-    if !st.links.contains(&pid) {
-        st.links.push(pid);
-    }
+    st.links.insert(pid);
     drop(st);
     scheduler::push_signal(&proc, crate::mailbox::Signal::Link { from: port }, false);
     if !scheduler::is_alive(pid) {
@@ -2263,9 +2348,7 @@ pub fn link(port: Eterm, pid: Eterm) {
     match get(port) {
         Some(pt) => {
             let mut st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
-            if !st.links.contains(&pid) {
-                st.links.push(pid);
-            }
+            st.links.insert(pid);
         }
         None => scheduler::send_exit(port, pid, crate::atom!("noproc"), true),
     }
@@ -2277,7 +2360,7 @@ pub fn unlink(port: Eterm, pid: Eterm) {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .links
-            .retain(|l| *l != pid);
+            .remove(pid);
     }
 }
 
@@ -2298,8 +2381,7 @@ pub fn owner_exited(port: Eterm, pid: Eterm, reason: Eterm) {
 fn link_exited_now(pt: &Arc<Port>, pid: Eterm, reason: Eterm) {
     let should_close = {
         let mut st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
-        let linked = st.links.contains(&pid);
-        st.links.retain(|l| *l != pid);
+        let linked = st.links.remove(pid);
         // A serial device belongs to its opener even after unlink/1.
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "openbsd"))]
         let linked = linked || (st.serial.is_some() && st.owner == pid);
@@ -2406,7 +2488,7 @@ fn close_with(
         st.closed = true;
         let owner = st.owner;
         if without_owner {
-            st.links.retain(|l| *l != owner);
+            st.links.remove(owner);
         }
         st.data = None;
         if pt.id < PORT_DIRECT_CAP as u64 {
@@ -2472,12 +2554,16 @@ fn close_with(
     }
     #[cfg(not(target_arch = "wasm32"))]
     crate::dist::control::owner_exited(me, reason);
-    for l in links {
+    let notify = |l: Eterm| {
         if closer == Closer::PortClose && reason == Eterm::NORMAL && l.is_local_pid() {
             scheduler::send_port_closed(me, l);
         } else {
             scheduler::send_exit(me, l, reason, true);
         }
+    };
+    match links {
+        PortLinks::Small(v) => v.into_iter().for_each(notify),
+        PortLinks::Large(links) => links.order.into_values().map(|(pid, _)| pid).for_each(notify),
     }
     monitors.for_each(|id, pid| {
         scheduler::port_down(pid, id, reason);
@@ -2775,7 +2861,7 @@ pub(crate) fn world(change: bool) -> String {
                     1 => st.inbuf.push(1),
                     2 => st.data = Some(OwnedTerm::immediate(Eterm::OK)),
                     3 => st.monitors.insert(1, Eterm::OK),
-                    4 => st.links.push(Eterm::OK),
+                    4 => st.links.insert(Eterm::OK),
                     _ => drop(next.fetch_add(1, Ordering::SeqCst)),
                 }
             }
@@ -2806,6 +2892,22 @@ pub(crate) fn world(change: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn port_links_keep_order_through_promotion_and_shrink() {
+        let mut links = PortLinks::default();
+        for i in 0..2048 {
+            links.insert(Eterm::from_pid(i));
+            links.insert(Eterm::from_pid(i));
+        }
+        for i in 2..2046 {
+            assert!(links.remove(Eterm::from_pid(i)));
+            assert!(!links.remove(Eterm::from_pid(i)));
+        }
+        let PortLinks::Small(peers) = links else { panic!() };
+        assert_eq!(peers, [0, 1, 2046, 2047].map(Eterm::from_pid));
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     use std::os::unix::process::ExitStatusExt;
 
@@ -3025,7 +3127,7 @@ mod tests {
             #[cfg(not(target_os = "wasi"))]
             inet: None,
             st: Mutex::new(PortState {
-                links: Vec::new(),
+                links: PortLinks::default(),
                 ..PortState::new(Eterm::UNDEFINED)
             }),
             fd_write: Mutex::new(()),
@@ -3062,7 +3164,7 @@ mod tests {
                 #[cfg(not(target_os = "wasi"))]
                 inet: None,
                 st: Mutex::new(PortState {
-                    links: Vec::new(),
+                    links: PortLinks::default(),
                     ..PortState::new(Eterm::UNDEFINED)
                 }),
                 fd_write: Mutex::new(()),

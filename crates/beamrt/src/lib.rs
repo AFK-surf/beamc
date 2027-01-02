@@ -93,6 +93,7 @@ pub mod inflate_sites;
 mod lazy_blocks;
 #[cfg(not(target_arch = "wasm32"))]
 mod pcln;
+mod peer_index;
 pub mod port;
 pub mod prim;
 mod erl_tracer;

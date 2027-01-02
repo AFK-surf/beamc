@@ -14,6 +14,7 @@ use crate::nif_bridge::{from_nif, to_nif};
 use crate::process::Process;
 use crate::term::{boxed_view, BoxedView};
 use crate::{atom::atom, scheduler, Eterm};
+use crate::peer_index::{Index, Records as Slots};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
@@ -46,12 +47,12 @@ struct Entry {
     // Links and monitors between local processes and processes of this node, kept on the
     // connection as OTP keeps them on the distribution entry (`dist.c`): when the
     // connection goes down, each link and each local monitor ends with `noconnection`.
-    links: Vec<RemoteLink>,
-    monitors: Vec<RemoteMonitor>,
-    monitored: Vec<Monitored>,
+    links: Records<RemoteLink>,
+    monitors: Index,
+    monitored: Records<Monitored>,
     // Spawn requests of local processes to this node not answered yet: OTP's pending spawn
     // monitors, which the connection going down answers with `noconnection`.
-    spawns: Vec<PendingSpawn>,
+    spawns: Slots<PendingSpawn>,
 }
 
 /// A link between local process `local` and process `remote` of the entry's node.
@@ -60,11 +61,74 @@ struct RemoteLink {
     remote: OwnedTerm,
 }
 
-/// Monitor `ref_id` of local process `watcher` on a process (or name) of the entry's node.
-struct RemoteMonitor {
-    watcher: Eterm,
-    ref_id: u64,
+/// A connection must answer two different questions: what did a remote
+/// unlink/demonitor name, and what belongs to an exiting local process?
+/// Keep the owned terms only in the primary tree. The index uses scalar
+/// hashes, never pointers into a moving heap or term comparisons in Ord.
+/// Sequence numbers preserve duplicates and delivery order per local pid.
+struct Records<T> {
+    next: u64,
+    local: Slots<T>,
+    remote: Index,
 }
+
+impl<T> Default for Records<T> {
+    fn default() -> Self {
+        Self { next: 0, local: Slots::default(), remote: Index::default() }
+    }
+}
+
+trait Record {
+    fn owner(&self) -> Eterm;
+    fn hash(&self) -> u64;
+}
+
+impl Record for RemoteLink {
+    fn owner(&self) -> Eterm { self.local }
+    fn hash(&self) -> u64 { crate::term::hash_term(self.remote.term, self.local.0) }
+}
+
+impl Record for Monitored {
+    fn owner(&self) -> Eterm { self.target }
+    fn hash(&self) -> u64 { monitor_hash(self.watcher.term, self.reference.term) }
+}
+
+fn monitor_hash(watcher: Eterm, reference: Eterm) -> u64 {
+    crate::term::hash_term(reference, crate::map::key_hash(watcher))
+}
+
+impl<T: Record> Records<T> {
+    fn push(&mut self, record: T) {
+        let id = self.next;
+        self.next += 1;
+        let owner = record.owner().0;
+        let hash = record.hash();
+        let slot = self.local.insert((owner, id), record);
+        self.remote.insert((hash, id), slot);
+    }
+
+    fn forget(&mut self, hash: u64, mut matches: impl FnMut(&T) -> bool) {
+        let hits: Vec<_> = self.remote.group(hash)
+            .filter_map(|(&(_, id), &slot)| {
+                let record = self.local.at(slot);
+                matches(record).then(|| (record.owner().0, id))
+            }).collect();
+        for (owner, id) in hits {
+            self.remote.remove(&(hash, id));
+            self.local.remove(&(owner, id));
+        }
+    }
+
+    fn end(&mut self, who: Eterm) -> impl Iterator<Item = T> + '_ {
+        std::iter::from_fn(move || {
+            let (&key, _) = self.local.index.group(who.0).next()?;
+            let record = self.local.remove(&key).unwrap();
+            self.remote.remove(&(record.hash(), key.1));
+            Some(record)
+        })
+    }
+}
+
 
 /// Spawn request `ref_id` of local process `requester` to the entry's node.
 struct PendingSpawn {
@@ -118,9 +182,9 @@ struct Monitored {
 /// The links and local monitors of a connection that went down.
 #[must_use]
 struct Broken {
-    links: Vec<RemoteLink>,
-    monitors: Vec<RemoteMonitor>,
-    spawns: Vec<PendingSpawn>,
+    links: Records<RemoteLink>,
+    monitors: Index,
+    spawns: Slots<PendingSpawn>,
 }
 
 impl Broken {
@@ -128,7 +192,7 @@ impl Broken {
     /// `'DOWN'` of a monitor whose connection is lost). Called without the table lock.
     fn deliver(self) {
         let reason = atom("noconnection");
-        for link in self.links {
+        for link in self.links.local.into_values() {
             let signal = RemoteSignal::Exit {
                 from: link.remote,
                 reason: OwnedTerm::immediate(reason),
@@ -136,11 +200,11 @@ impl Broken {
             };
             scheduler::deliver_remote(link.local, signal);
         }
-        for monitor in self.monitors {
+        for ((watcher, ref_id), _) in self.monitors.drain() {
             let reason = OwnedTerm::immediate(reason);
-            scheduler::remote_monitor_down(monitor.watcher, monitor.ref_id, reason);
+            scheduler::remote_monitor_down(Eterm(watcher), ref_id, reason);
         }
-        for spawn in self.spawns {
+        for spawn in self.spawns.into_values() {
             if spawn.ended.is_some() {
                 continue;
             }
@@ -809,9 +873,9 @@ fn on_connection(node: Eterm, record: impl FnOnce(&mut Entry)) -> bool {
 
 fn forget_link(node: Eterm, local: Eterm, remote: Eterm) {
     if let Some(entry) = table().peers.get_mut(&node) {
-        entry
-            .links
-            .retain(|link| link.local != local || !crate::term::eq_exact(link.remote.term, remote));
+        entry.links.forget(crate::term::hash_term(remote, local.0), |link| {
+            link.local == local && crate::term::eq_exact(link.remote.term, remote)
+        });
     }
 }
 
@@ -903,7 +967,7 @@ pub(crate) fn monitor(watcher: Eterm, ref_id: u64, target: Eterm) -> Result<(), 
     if is_own_name(node) {
         return Err(atom("noproc"));
     }
-    if !on_connection(node, |entry| entry.monitors.push(RemoteMonitor { watcher, ref_id })) {
+    if !on_connection(node, |entry| { entry.monitors.insert((watcher.0, ref_id), 0); }) {
         return Err(atom("noconnection"));
     }
     let reference = OwnedTerm::build(|f| heap::make_ref(f, ref_id, watcher.pid_id()));
@@ -928,9 +992,7 @@ pub(crate) fn demonitor(watcher: Eterm, ref_id: u64, target: Eterm) {
         let mut table = table();
         let entry = table.peers.get_mut(&node);
         entry.map(|entry| {
-            entry
-                .monitors
-                .retain(|m| m.watcher != watcher || m.ref_id != ref_id);
+            entry.monitors.remove(&(watcher.0, ref_id));
         })
     };
     if connected.is_none() {
@@ -1198,9 +1260,9 @@ fn receive_frame(node: Eterm, bytes: &[u8]) -> BifResult {
                 return Err(invalid());
             }
             if let Some(entry) = table().peers.get_mut(&node) {
-                entry.monitored.retain(|m| {
-                    !crate::term::eq_exact(m.reference.term, Eterm(reference))
-                        || !crate::term::eq_exact(m.watcher.term, Eterm(from))
+                entry.monitored.forget(monitor_hash(Eterm(from), Eterm(reference)), |m| {
+                    crate::term::eq_exact(m.reference.term, Eterm(reference))
+                        && crate::term::eq_exact(m.watcher.term, Eterm(from))
                 });
             }
         }
@@ -1305,9 +1367,7 @@ fn remote_down(
     if reference.is_local_ref() {
         let ref_id = reference.word(0);
         if let Some(entry) = table().peers.get_mut(&node) {
-            entry
-                .monitors
-                .retain(|m| m.watcher != watcher || m.ref_id != ref_id);
+            entry.monitors.remove(&(watcher.0, ref_id));
         }
         scheduler::remote_monitor_down(watcher, ref_id, reason);
     }
@@ -1456,14 +1516,9 @@ fn spawn_reply(
     let Some(entry) = table.peers.get_mut(&node) else {
         return Ok(());
     };
-    let Some(i) = entry
-        .spawns
-        .iter()
-        .position(|s| s.requester == to && s.ref_id == ref_id)
-    else {
+    let Some(mut spawn) = entry.spawns.remove(&(to.0, ref_id)) else {
         return Ok(());
     };
-    let mut spawn = entry.spawns.swap_remove(i);
     let (link, monitor) = (
         spawned && spawn.link && flags & SPAWN_FLAG_LINK != 0,
         spawned && spawn.monitor && flags & SPAWN_FLAG_MONITOR != 0,
@@ -1493,7 +1548,7 @@ fn spawn_reply(
         entry.links.push(RemoteLink { local: to, remote });
     }
     if monitor {
-        entry.monitors.push(RemoteMonitor { watcher: to, ref_id });
+        entry.monitors.insert((to.0, ref_id), 0);
     }
     drop(table);
     (spawn.link, spawn.monitor) = (link, monitor);
@@ -1513,8 +1568,8 @@ pub(crate) fn abandon_spawn(requester: Eterm, ref_id: u64) -> bool {
     table
         .peers
         .values_mut()
-        .flat_map(|entry| entry.spawns.iter_mut())
-        .find(|s| s.requester == requester && s.ref_id == ref_id && s.ended.is_none())
+        .filter_map(|entry| entry.spawns.get_mut(&(requester.0, ref_id)))
+        .find(|s| s.ended.is_none())
         .map(|s| s.ended = Some(OwnedTerm::immediate(atom("abandoned"))))
         .is_some()
 }
@@ -1599,7 +1654,9 @@ fn send_spawn_request(
 ) -> Option<(PendingSpawn, &'static str)> {
     let (from, id) = (pending.requester, pending.ref_id);
     let mut pending = Some(pending);
-    on_connection(node, |entry| entry.spawns.extend(pending.take()));
+    on_connection(node, |entry| {
+        entry.spawns.insert((from.0, id), pending.take().unwrap());
+    });
     if let Some(pending) = pending {
         return Some((pending, "noconnection"));
     }
@@ -1618,8 +1675,7 @@ fn send_spawn_request(
     // Not sent: take the request back, unless the connection going down answered it.
     let mut table = table();
     let spawns = &mut table.peers.get_mut(&node)?.spawns;
-    let i = spawns.iter().position(|s| s.requester == from && s.ref_id == id)?;
-    Some((spawns.swap_remove(i), "noconnection"))
+    Some((spawns.remove(&(from.0, id))?, "noconnection"))
 }
 
 /// The options of a spawn request this node sends (`erts_internal_dist_spawn_request_4`):
@@ -1833,22 +1889,20 @@ pub(crate) fn owner_exited(who: Eterm, reason: Eterm) {
         // What is left of `who`'s links and monitors with this node: a link the process could
         // not end itself (one that reached it as it was exiting), and the monitors processes
         // of that node hold on it, which live only here.
-        let (ended, kept): (Vec<_>, _) = std::mem::take(&mut entry.links)
-            .into_iter()
-            .partition(|link| link.local == who);
-        entry.links = kept;
-        links.extend(ended.into_iter().map(|link: RemoteLink| (node, link.remote)));
-        entry.monitors.retain(|monitor| monitor.watcher != who);
+        links.extend(entry.links.end(who).map(|link| (node, link.remote)));
+        loop {
+            let next = entry.monitors.group(who.0).next().map(|(&key, _)| key);
+            let Some(key) = next else { break };
+            entry.monitors.remove(&key);
+        }
         // A reply still to come ends the link and the monitor it brings (OTP
         // `handle_dist_spawn_reply_exiting`).
-        for spawn in entry.spawns.iter_mut().filter(|s| s.requester == who) {
+        let keys: Vec<_> = entry.spawns.index.group(who.0).map(|(&key, _)| key).collect();
+        for key in keys {
+            let spawn = entry.spawns.get_mut(&key).unwrap();
             spawn.ended.get_or_insert_with(|| OwnedTerm::copy_of(reason));
         }
-        let (ended, kept): (Vec<_>, _) = std::mem::take(&mut entry.monitored)
-            .into_iter()
-            .partition(|monitor| monitor.target == who);
-        entry.monitored = kept;
-        monitored.extend(ended.into_iter().map(|monitor: Monitored| (node, monitor)));
+        monitored.extend(entry.monitored.end(who).map(|monitor| (node, monitor)));
         if stop_kernel || entry.controller == Some(who) || entry.port_receiver == Some(who) {
             if let Some(port) = entry.controller.filter(|p| p.is_local_port() && *p != who) {
                 ports.push(port);
@@ -1917,6 +1971,33 @@ pub(crate) fn world(change: bool) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn peer_indexes_skip_unrelated_records_and_preserve_duplicates() {
+        let local = Eterm::from_pid(1);
+        let remote = Eterm::from_pid(2);
+        for n in [128, 2048] {
+            let mut links = Records::default();
+            for i in 3..n + 3 {
+                links.push(RemoteLink { local: Eterm::from_pid(i), remote: OwnedTerm::immediate(remote) });
+            }
+            for _ in 0..2 {
+                links.push(RemoteLink { local, remote: OwnedTerm::immediate(remote) });
+            }
+            let mut probes = 0;
+            links.forget(crate::term::hash_term(remote, local.0), |link| {
+                probes += 1;
+                link.local == local && link.remote.term == remote
+            });
+            assert_eq!(probes, 2);
+            assert_eq!(links.local.len(), n as usize);
+            assert_eq!(links.end(local).count(), 0);
+            for i in 3..n + 3 {
+                assert_eq!(links.end(Eterm::from_pid(i)).count(), 1);
+            }
+            assert!(links.remote.is_empty());
+        }
+    }
+
     use super::*;
     use crate::process::Proc;
     use crate::scheduler::SpawnOpts;
