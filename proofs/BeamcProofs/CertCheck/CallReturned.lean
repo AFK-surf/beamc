@@ -962,18 +962,16 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
               Lag X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS σ' σp ∧
               SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS ∧
               psS.next_pair.val = ps'.bars.val.length ∧
-              ModuleOk X.f Es ∧ σp.frame.point.pc = blockPc X.f X.base b + k ∧
-              (∃ pos, BeamcProofs.SsaSym.Ext.EnvDenote (BeamcProofs.SsaSym.Ext.absArena arS) Es X.f X.entry psS
-                σp.frame.regs pos) ∧
+              σp.currentModule = X.m ∧ σp.frame.point.pc = blockPc X.f X.base b + k ∧
+              BeamcProofs.SsaSym.Ext.EnvDenote (BeamcProofs.SsaSym.Ext.absArena arS) Es X.f X.entry psS
+                σp.frame.regs (b, k) ∧
               EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ X.SrcNames Es ∧
-              (Link (BeamcProofs.SsaSym.Ext.absArena arS) Es (excVn psT ps' npin vn) ∧
-                ∀ i t v, excVn psT ps' npin vn i = some (t, v) → i < (BeamcProofs.SsaSym.Ext.absArena arS).length) ∧
-              DeadNotDenote (BeamcProofs.SsaSym.Ext.absArena arS) Es (excVn psT ps' npin vn) arS.nodes.val ∧
-              PendOk X.f (pwOf X RR H ci pi ar0 w0) (BeamcProofs.SsaSym.Ext.absArena arS) Es psS.bars.val psS.next_bar.val ∧
-              EpochsOk (BeamcProofs.SsaSym.Ext.absArena arS) Es X.f psS st2.epoch.val ∧
-              ReachFrom X.f (cutBlock X c) b k ∧
-              SafePos (LeftWord (H (i + 1)) (barPin ps' npin fz st2 (RR ar0 w0 (i + 1)) mv))
-                (BeamcProofs.SsaSym.Ext.absArena arS) Es psS.bars.val psS.next_bar.val) ∧
+              (ValLinkV arS arS (excVn psT ps' npin vn) Es ∧ VnIn arS (excVn psT ps' npin vn)) ∧
+              DeadIsMapGet arS psS ps' (excVn psT ps' npin vn) Es ∧
+              PendVal (pwOf X RR H ci pi ar0 w0) arS ps' (excVn psT ps' npin vn) Es ∧
+              EpsOk X.linked X.f Es arS psS st2.epoch.val ∧
+              BeamcProofs.Opt.Extracted.Sroa.PReach X.f (b, k) ∧
+              BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σp) ∧
             (∃ (b k : Nat) (arS : BeamcCore.Opt.ssa_sym.sym.Arena) (psS : certcheck_mach.path_check.P)
               (Es : Env),
               SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS ∧
@@ -1028,7 +1026,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
           { h2 with rows := h2.rows.tail hstep, left := hl }
         have syZ' : SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b' z'.2.2.2.1.val z'.1 z'.2.1 :=
           srcSync_row (hpc := hpc) (hpx := hpx) h1 h2'
-        obtain ⟨okZ', preZ', logZ', -⟩ := src_sync_facts_of hA hs syZ' hnb0 (fun _ he => absurd he hne)
+        obtain ⟨okZ', preZ', logZ', curZ', -⟩ := src_sync_facts_of hA hs syZ' hnb0 (fun _ he => absurd he hne)
         have hkn : z.2.2.2.1.val < sb.instrs.val.length := by
           obtain ⟨a, p, w, k, l⟩ := z; simpa using (blk_cont hstep).1
         obtain ⟨arz, ps, w, k, left⟩ := z
@@ -1474,12 +1472,12 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
             hmg_link_hit, hnd_hit, pendZ', ?_,
             at1.reach.tail ⟨sb, h2.hsb, .inl ⟨hkn, rfl⟩⟩, hsafe'⟩,
             ⟨b', k.val + 1, ar1, { ps1 with step := st1' }, Es, hbar_hit,
-              pre2.trans (preZ'.trans n01), congrArg (·.1.val) logZ', by rw [hbars, hq, hn]; simp,
+              pre2.trans preZ', congrArg (·.1.val) logZ', by rw [curZ', hbars, hq, hn]; simp,
               fun w v x hwS hvn => by
                 rcases hmg_link_hit.1 w.val .Term x (hmg_link_hit.2 w.val _ hvn) hvn with hd | hdead
                 · exact hd
                 · exact absurd hwS ((hnd_hit w.val .Term x hdead hvn).2 v),
-              envN⟩⟩
+              ⟨(b', k.val + 1), envN⟩⟩⟩
           refine ⟨(at1.ok.2.2.2.1.«prefix» p01).dec (BeamcProofs.SsaSym.Ext.NewDec.of_eq hdec1), ?_⟩
           intro s0 lit pol ep hle hlt
           have lg : BeamcProofs.SsaSym.Ext.Log ps1 = BeamcProofs.SsaSym.Ext.Log ps := logZ'.trans logZ.symm
@@ -1747,7 +1745,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
                 by unfold walkBody certcheck_mach.path_check.src_walk_loop1.body; simp, ha,
                 ⟨bb, arm, fr, sb, t', hbb, harm, by rw [hbv]; exact h2.hsb, hfr, frn,
                   .inr (.inr ⟨dsM, paM, by rw [frv, ← htt]; exact hins⟩)⟩, rfl, rfl⟩
-          obtain ⟨⟨novL, bdL, fuL⟩, -, logL, -, -⟩ := src_sync_facts_of hA hs sync hnb0 (fun _ he => absurd he hne)
+          obtain ⟨⟨novL, bdL, fuL⟩, -, logL, curL, -⟩ := src_sync_facts_of hA hs sync hnb0 (fun _ he => absurd he hne)
           obtain ⟨kids1, wf1, -⟩ := fuL _ (List.prefix_refl _)
           have p3 : BeamcProofs.SsaSym.Ext.absArena ar3P <+: BeamcProofs.SsaSym.Ext.absArena z'.1 :=
             (BeamcProofs.RouteB.Checker.SrcFrame.gt_prim_bo_row _ hboP).2 novL (by simp only; omega)
@@ -1879,8 +1877,8 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
                     (by simp [hpar])) i t v hd hv_old
               exact ⟨by obtain ⟨bar, hb, hop, hi', r, hr, rfl⟩ := h0.1
                         exact ⟨bar, by rw [hbars]; exact List.mem_append_left _ hb, hop, hi', r, hr, rfl⟩, h0.2⟩
-          have envMiss : ∃ pos, BeamcProofs.SsaSym.Ext.EnvDenote (BeamcProofs.SsaSym.Ext.absArena z'.1) Es X.f X.entry z'.2.1
-              σ'.frame.regs pos := by
+          have envMiss : BeamcProofs.SsaSym.Ext.EnvDenote (BeamcProofs.SsaSym.Ext.absArena z'.1) Es X.f X.entry z'.2.1
+              σ'.frame.regs (t'.val, 0) := by
             rw [hzp]
             exact BeamcProofs.SsaSym.Ext.envDenote_edge
               (BeamcProofs.SsaSym.Ext.envDenote_cleared
@@ -1899,12 +1897,12 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
             S.envT, S.literals, hnames, hmg_link_miss, hnd_miss, pendZ', ?_,
             at1.reach.tail ⟨sb, h2.hsb, .inr (.inl ⟨_, tM, by rw [← hse, ← hke] at hMk; exact hMk, rfl, by rw [htt], (List.getElem?_eq_some_iff.mp htb).1⟩)⟩, hsafe'⟩,
             ⟨t'.val, 0, z'.1, z'.2.1, Es, sync,
-              pre2.trans (preZ.trans n01), congrArg (·.1.val) logL, by rw [hbars, hq, hn]; simp,
+              pre2.trans (preZ.trans n01), congrArg (·.1.val) logL, by rw [curL, hbars, hq, hn]; simp,
               fun w v x hwS hvn => by
                 rcases hmg_link_miss.1 w.val .Term x (hmg_link_miss.2 w.val _ hvn) hvn with hd | hdead
                 · exact hd
                 · exact absurd hwS ((hnd_miss w.val .Term x hdead hvn).2 v),
-              envMiss⟩⟩
+              ⟨(t'.val, 0), envMiss⟩⟩⟩
           have hdec1 : z'.2.1.decided = z.2.1.decided := by
             obtain ⟨⟨_, _, hc⟩, -⟩ := hclP'
             rw [hzp]; dsimp only; rw [hc]; exact hdecP
