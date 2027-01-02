@@ -8828,23 +8828,15 @@ theorem prim_eval_drain_of_quiet
       Prim.eval runtime caller (drainProc proc pending w') op args =
         .failed exc (drainProc proc' pending w') tr ∧
       proc'.pid = proc.pid ∧ proc'.world = proc.world) := by
-  cases op with
-  | send | recvMarkerReserve | recvMarkerBind | recvMarkerUse | recvMarkerClear
-  | loopRec | recvNext | removeMessage | recvTimeout => exact hnm.elim
-  | callBif _ _ | callSizeBif _ _ | callTotalBif _ _ =>
-    exact prim_eval_bif_drain_of_quiet trivial hq
-  | _ =>
-    have hw := Spec.Prim.eval_with_mailbox_world (runtime := runtime) (caller := caller)
-      (proc := proc) (args := args)
+  by_cases hbif : match op with
+    | .callBif _ _ | .callSizeBif _ _ | .callTotalBif _ _ => True
+    | _ => False
+  · exact prim_eval_bif_drain_of_quiet hbif hq
+  · have hw := Spec.Prim.eval_with_mailbox_world (runtime := runtime) (caller := caller)
+      (proc := proc) (op := op) (args := args)
       (CertCheck.WorldAhead.enqueueAll proc.mailbox pending) w'
-      (by trivial)
-    constructor
-    · intro h
-      rw [h] at hw
-      exact hw
-    · intro h
-      rw [h] at hw
-      exact hw
+      (by cases op <;> first | exact hnm | exact hbif trivial | trivial)
+    constructor <;> (intro h; rw [h] at hw; exact hw)
 
 /-- **Any quiet `FullSsa.ExtPrim.eval` call on a non-`checkTimeout`, non-`test`, non-mailbox,
 non-`send` primitive commutes unconditionally with `drainProc`.** -/
