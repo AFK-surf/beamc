@@ -768,7 +768,7 @@ theorem barrier_epochs (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : S
   simp only at he1
   have hep3 : st3.epoch = st2.epoch := by
     unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hfr
-    exact (congrArg (·.epoch) hfr).symm
+    rw [hfr]
   cases tgt_event_rec R hte with
   | same _ nb _ _ => exact absurd rfl (nb _ _ _ _)
   | lit _ _ _ _ nb _ _ _ _ _ _ => exact absurd rfl (nb _ _ _ _)
