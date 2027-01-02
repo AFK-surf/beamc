@@ -2394,7 +2394,6 @@ theorem src_term_edge_envOf_len_bars {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
       have e := Result.ok_injective (BeamcProofs.SsaSym.Ext.iteB_t hb1 h)
       simp at e
     replace h := BeamcProofs.SsaSym.Ext.iteB_f hb1 h
-    rw [hn] at h
     obtain ⟨tv, htv, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     dsimp only [ssa_sym.ssa.term_sym] at htv
     obtain ⟨v0, -, htv⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htv
