@@ -396,7 +396,8 @@ theorem fun_raised_site (S : ProgStat P abiReal row sigs) {g : Nat} (hg : g < P.
     (hC : (P.W g).C ci j = some cl) {n : U32} (hcop : cl.op = .CallRt .ApplyFun n) {s s' : MachEv.State World}
     (hpid : s.proc.pid = pid)
     (fs : s.func = g) (ps : s.m.pc = cl.pos.val) (quiet : s.proc.pendingExit = none)
-    (callers : ∀ fr ∈ s.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp)
+    (callers : ∀ fr ∈ s.frames, CutUnwind.LocalCheckOrLabel P fr.func (fr.retOp - 1) ∨
+      ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp)
     (atR : AtResolver P s) (nh : ¬ AtHandlerResolver P s) {σ1 : State World} {vf : FullVal} {vs : List FullVal}
     (X : FunAt P dep g cl s σ1 vf vs) {mode : CallMode} (src : FunStep (P.X g) σ1 vf vs mode)
     (hn : RaiseLand.StackLand P.code σ1) (hcal : P.tbl.calleeAt P.prog s.func s.m.pc = some (.rt .ApplyFun)) {tr : Trace}

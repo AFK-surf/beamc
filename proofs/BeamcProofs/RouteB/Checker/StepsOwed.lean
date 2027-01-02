@@ -361,8 +361,8 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
     have M := PO g hg ci m cl hC n0 hop code key r1 h1 h2
     ⟨M.desc, M.count, M.prop⟩
   have callers : ∀ m pc cal, InLen τ.len m → P.tbl.calleeAt P.prog (τ.st m).func pc = some cal →
-      ¬ CallChecks.Quiet cal → ∀ fr ∈ (τ.st m).frames, ∃ L' ∈ P.ulens, CutUnwind.PropSite P.arch P.prog L' fr ∧
-        CutUnwind.RetSite P fr.func fr.retOp := fun m pc cal hin hc nq =>
+      ¬ CallChecks.Quiet cal → ∀ fr ∈ (τ.st m).frames, CutUnwind.LocalCheckOrLabel P fr.func (fr.retOp - 1) ∨
+        ∃ L' ∈ P.ulens, CutUnwind.PropSite P.arch P.prog L' fr ∧ CutUnwind.RetSite P fr.func fr.retOp := fun m pc cal hin hc nq =>
     CallersRun.callers_run S0 CS init.2.2.1 init.2.1 (fun k hk => by
       obtain ⟨_, _, _, h⟩ := so.before k hk
       exact h k (Nat.le_refl k)) so.stub hin hc nq

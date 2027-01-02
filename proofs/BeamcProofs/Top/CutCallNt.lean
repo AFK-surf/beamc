@@ -145,39 +145,60 @@ theorem resolver_checked (h : certcheck_mach.path_check.check_program_cut low .L
     have := (thunk_bifDirect hb).1
     omega
 
-/-- **A `CallInd` has the producer's check**, against the non-value. -/
+/-- **A `CallInd` has the producer's check**, against the non-value, or is checked by a `try/catch` handler trampoline. -/
 theorem ind_checked (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_64 mach' certs =
       ok (k, opt_verify.VALID)) (A : ProgData low mach' certs sigs E p t D W)
     (C : CallProp low .LinuxX86_64 mach' nt cret) {g : Nat} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     (hmf : mach'.functions.val[g]? = some mf) {j : Nat} {r : U8} {n : U32}
     (hop : mf.ops.val[j]? = some (.CallInd r n)) :
-    (W g).mf = mf ∧ ∃ (q : Usize) (l : U32), q.val = j ∧ CheckAt (W g).p0 (W g).mf q l := by
+    (W g).mf = mf ∧
+      ((∃ (q : Usize) (l : U32), q.val = j ∧ CheckAt (W g).p0 (W g).mf q l) ∨
+       ∃ (lf : BeamcCore.Mach.lower_rt.LowFunction) (labels : alloc.vec.Vec Usize) (q : Usize),
+         low.functions.val[g]? = some lf ∧
+         mach_verify.segprod.label_table (alloc.vec.Vec.deref mf.ops) (UScalar.cast .Usize mf.num_labels) = ok labels ∧
+         q.val = j ∧
+         mach_verify.segprod.handler_checked (alloc.vec.Vec.deref mf.ops) (alloc.vec.Vec.deref labels)
+           (alloc.vec.Vec.len lf.ssa.blocks) cret q = ok true) := by
   obtain ⟨lf, mf', labels, _, _, hlf, hmf', hlab, hall⟩ := C.checked g (List.getElem?_eq_some_iff.mp hmf).1
   obtain rfl : mf = mf' := Option.some.inj (hmf.symm.trans hmf')
   obtain ⟨q, rfl, hq⟩ := hall j (List.getElem?_eq_some_iff.mp hop).1
-  obtain ⟨v, hv, h1⟩ := indirect_inv hq hop (.inl ⟨r, n, rfl⟩)
-  obtain ⟨em, l, hck⟩ := checkAt_of (progStruct_of_cut h) A C hlf hmf hlab
-    (fun _ last => excValue_ind hop hv (last r n hop)) h1
-  exact ⟨em, q, l, rfl, hck⟩
+  rcases indirect_inv hq hop (.inl ⟨r, n, rfl⟩) with ⟨v, hv, h1⟩ | hh
+  · obtain ⟨em, l, hck⟩ := checkAt_of (progStruct_of_cut h) A C hlf hmf hlab
+      (fun _ last => excValue_ind hop hv (last r n hop)) h1
+    exact ⟨em, .inl ⟨q, l, rfl, hck⟩⟩
+  · have hg := (List.getElem?_eq_some_iff.mp hmf).1
+    have em : (W g).mf = mf := (A.mf g hg).trans (Option.some.inj ((A.acc g hg).mf.symm.trans hmf))
+    exact ⟨em, .inr ⟨lf, labels, q, hlf, hlab, rfl, hh⟩⟩
 
-/-- **A dynamic apply's resolver has the producer's check**, where a `CallInd` follows (`up`). -/
+/-- **A dynamic apply's resolver has the producer's check**, where a `CallInd` follows (`up`), or is checked by a
+`try/catch` handler trampoline. -/
 theorem applyMfa_checked (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_64 mach' certs =
       ok (k, opt_verify.VALID)) (A : ProgData low mach' certs sigs E p t D W)
     (C : CallProp low .LinuxX86_64 mach' nt cret) {g : Nat} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     (hmf : mach'.functions.val[g]? = some mf) {j : Nat} {op : beamc_core.mach.MachOp} (hop : mf.ops.val[j]? = some op)
     (hres : (∃ n, op = .CallRt .ApplyMfa n) ∨ ∃ n, op = .CallRt .ApplyFun n)
     (up : ∃ (j : Nat) (op : beamc_core.mach.MachOp), mf.ops.val[j]? = some op ∧ FrameScan.UpOp op) :
-    (W g).mf = mf ∧ ∃ (q : Usize) (l : U32), q.val = j ∧ CheckAt (W g).p0 (W g).mf q l := by
+    (W g).mf = mf ∧
+      ((∃ (q : Usize) (l : U32), q.val = j ∧ CheckAt (W g).p0 (W g).mf q l) ∨
+       ∃ (lf : BeamcCore.Mach.lower_rt.LowFunction) (labels : alloc.vec.Vec Usize) (q : Usize),
+         low.functions.val[g]? = some lf ∧
+         mach_verify.segprod.label_table (alloc.vec.Vec.deref mf.ops) (UScalar.cast .Usize mf.num_labels) = ok labels ∧
+         q.val = j ∧
+         mach_verify.segprod.handler_checked (alloc.vec.Vec.deref mf.ops) (alloc.vec.Vec.deref labels)
+           (alloc.vec.Vec.len lf.ssa.blocks) cret q = ok true) := by
   obtain ⟨lf, mf', labels, _, _, hlf, hmf', hlab, hall⟩ := C.checked g (List.getElem?_eq_some_iff.mp hmf).1
   obtain rfl : mf = mf' := Option.some.inj (hmf.symm.trans hmf')
   obtain ⟨q, rfl, hq⟩ := hall j (List.getElem?_eq_some_iff.mp hop).1
-  obtain ⟨v, hv, h1⟩ := indirect_inv hq hop (.inr hres)
-  obtain rfl : (0#u64 : U64) = v := by
-    unfold mach_verify.segprod.exc_value at hv
-    rcases hres with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> exact Option.some.inj (Result.ok_injective hv)
-  obtain ⟨em, l, hck⟩ := checkAt_of (progStruct_of_cut h) A C hlf hmf hlab
-    (fun _ _ => ResolverOp.exc_resolver hop (.inr hres)) h1
-  exact ⟨em, q, l, rfl, hck⟩
+  rcases indirect_inv hq hop (.inr hres) with ⟨v, hv, h1⟩ | hh
+  · obtain rfl : (0#u64 : U64) = v := by
+      unfold mach_verify.segprod.exc_value at hv
+      rcases hres with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> exact Option.some.inj (Result.ok_injective hv)
+    obtain ⟨em, l, hck⟩ := checkAt_of (progStruct_of_cut h) A C hlf hmf hlab
+      (fun _ _ => ResolverOp.exc_resolver hop (.inr hres)) h1
+    exact ⟨em, .inl ⟨q, l, rfl, hck⟩⟩
+  · have hg := (List.getElem?_eq_some_iff.mp hmf).1
+    have em : (W g).mf = mf := (A.mf g hg).trans (Option.some.inj ((A.acc g hg).mf.symm.trans hmf))
+    exact ⟨em, .inr ⟨lf, labels, q, hlf, hlab, rfl, hh⟩⟩
 
 /-- **`CallChecks.stackOk_run`'s premises `nt` and `site`, and `OfResolver` at every `CallInd`**, of the whole program
 of an accepted `check_program_cut`. -/

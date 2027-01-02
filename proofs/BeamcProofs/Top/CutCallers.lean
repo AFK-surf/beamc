@@ -86,14 +86,15 @@ theorem callersStat_of (h : certcheck_mach.path_check.check_program_cut low .Lin
     obtain ⟨-, -, -, hi⟩ := callNt_of (rd := rd) h L A
     obtain ⟨nt, cret, C⟩ := callProp_of_cut h
     intro g pc r sf hop
-    obtain ⟨K, ops, ho, hs⟩ := ind_code rd h L A C hop
-    refine ⟨hi g pc r sf hop, K, fun fr e1 e2 => ?_⟩
-    obtain ⟨L', h1, h2⟩ := hs fr e1 e2
-    have h3 : 0 < L' := by
-      obtain ⟨_, pcs, -, hc, hl, -⟩ := h2
-      rw [← hl]
-      exact hc.1
-    exact ⟨L', U g ops L' ho h3 (by omega), h2⟩
+    rcases ind_code rd h L A C hop with hlc | ⟨K, ops, ho, hs⟩
+    · exact ⟨hi g pc r sf hop, .inl hlc⟩
+    · refine ⟨hi g pc r sf hop, .inr ⟨K, fun fr e1 e2 => ?_⟩⟩
+      obtain ⟨L', h1, h2⟩ := hs fr e1 e2
+      have h3 : 0 < L' := by
+        obtain ⟨_, pcs, -, hc, hl, -⟩ := h2
+        rw [← hl]
+        exact hc.1
+      exact ⟨L', U g ops L' ho h3 (by omega), h2⟩
   next g hg ci hci := by
     have hd := A.acc g hg
     have hci' : ci.val < (D g).segs.val.length := hci

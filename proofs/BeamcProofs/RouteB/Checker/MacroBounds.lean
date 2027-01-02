@@ -158,24 +158,11 @@ def AtPacked (P : WProg World) (s : MachEv.State World) : Prop :=
 `own_check`): the next two ops compare the returned word with the non-value and branch on it (`own_check_at`), and the
 branch does not lead to a propagation block (`prop_block`), so the check is not folded and the source takes the call's
 exception edge inside the function. `OwnCheck.lean`: the producer's flag at the call says exactly this. -/
-def LocalCheck (P : WProg World) (g pc : Nat) : Prop :=
-  ∃ (q : Usize) (l : U32), q.val = pc ∧
-    BeamcCore.CertCheck.mach_verify.segprod.own_check_at (alloc.vec.Vec.deref (P.W g).mf.ops) (P.W g).p0.ri.cret q =
-      ok true ∧
-    (P.W g).mf.ops.val[pc + 2]? = some (.Jcc .Eq l) ∧
-    BeamcCore.CertCheck.mach_verify.segprod.prop_block (P.W g).p0 (P.W g).mf l ≠ ok true
+abbrev LocalCheck (P : WProg World) (g pc : Nat) : Prop := CutUnwind.LocalCheck P g pc
 
 /-- Either `LocalCheck` or a `Label` before `CmpRI cret, TERM_THE_NON_VALUE; Jcc Eq, l` (where `prop_block l ≠ ok true`,
 as in `resolver_handler_call_at`'s cold trampoline return target `l_chk`). -/
-def LocalCheckOrLabel (P : WProg World) (g pc : Nat) : Prop :=
-  LocalCheck P g pc ∨
-    ∃ (l_chk l : U32) (imm : Aeneas.Std.I32),
-      (P.W g).mf.ops.val[pc + 1]? = some (.Label l_chk) ∧
-      (P.W g).mf.ops.val[pc + 2]? = some (.CmpRI (P.W g).p0.ri.cret imm) ∧
-      Aeneas.Std.IScalar.hcast .U64 (Aeneas.Std.IScalar.cast .I64 imm) =
-        BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE ∧
-      (P.W g).mf.ops.val[pc + 3]? = some (.Jcc .Eq l) ∧
-      BeamcCore.CertCheck.mach_verify.segprod.prop_block (P.W g).p0 (P.W g).mf l ≠ ok true
+abbrev LocalCheckOrLabel (P : WProg World) (g pc : Nat) : Prop := CutUnwind.LocalCheckOrLabel P g pc
 
 /-- The state is at a runtime call that can raise by itself: the addition, the subtraction, the multiplication or the send. -/
 def AtRtRaise (P : WProg World) (s : MachEv.State World) : Prop :=

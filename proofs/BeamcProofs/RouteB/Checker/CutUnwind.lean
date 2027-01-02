@@ -326,6 +326,26 @@ def StepAt (P : WProg World) (g pc : Nat) : Prop :=
     st < (P.X g).segs.val[ci.val].steps.val.length ∧
     (P.W g).C ci st = some c ∧ c.pos.val = pc ∧ ∀ l, c.op ≠ .Label l
 
+/-- The code checks a call's exception itself (`own_check_at`): `CmpRI cret, NV; Jcc Eq l` jumping to non-prop `l`. -/
+def LocalCheck (P : WProg World) (g pc : Nat) : Prop :=
+  ∃ (q : Std.Usize) (l : Std.U32), q.val = pc ∧
+    BeamcCore.CertCheck.mach_verify.segprod.own_check_at (alloc.vec.Vec.deref (P.W g).mf.ops) (P.W g).p0.ri.cret q =
+      ok true ∧
+    (P.W g).mf.ops.val[pc + 2]? = some (.Jcc .Eq l) ∧
+    BeamcCore.CertCheck.mach_verify.segprod.prop_block (P.W g).p0 (P.W g).mf l ≠ ok true
+
+/-- Either `LocalCheck` or a `Label` before `CmpRI cret, TERM_THE_NON_VALUE; Jcc Eq, l` (where `prop_block l ≠ ok true`,
+as in `resolver_handler_call_at`'s cold trampoline return target `l_chk`). -/
+def LocalCheckOrLabel (P : WProg World) (g pc : Nat) : Prop :=
+  LocalCheck P g pc ∨
+    ∃ (l_chk l : Std.U32) (imm : Std.I32),
+      (P.W g).mf.ops.val[pc + 1]? = some (.Label l_chk) ∧
+      (P.W g).mf.ops.val[pc + 2]? = some (.CmpRI (P.W g).p0.ri.cret imm) ∧
+      Std.IScalar.hcast .U64 (Std.IScalar.cast .I64 imm) =
+        BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE ∧
+      (P.W g).mf.ops.val[pc + 3]? = some (.Jcc .Eq l) ∧
+      BeamcCore.CertCheck.mach_verify.segprod.prop_block (P.W g).p0 (P.W g).mf l ≠ ok true
+
 /-- **The op after a call, as the producer reads it** (N2, beside `PropSite`): it has a step for the check's `CmpRI` at
 `a`, and goes over the `Jcc Eq` after it without one (the fold). -/
 def RetSite (P : WProg World) (g a : Nat) : Prop :=
@@ -350,7 +370,8 @@ def unwW (P : WProg World) (mabi : MachEv.Abi) (L j : Nat) (σs : State World)
     σt.proc.pendingExit = none ∧ MachEv.ctxWord mabi σt .excClass ≠ 0 ∧
     (∃ e', MachEv.ExcOf P.arch mabi P.prog σt e' ∧ e'.cls = e.cls ∧ e'.reason = e.reason) ∧
     -- the frames below
-    ∀ fr ∈ σt.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp
+    ∀ fr ∈ σt.frames, LocalCheckOrLabel P fr.func (fr.retOp - 1) ∨
+      ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp
 
 /-! ## The steps of the code -/
 
@@ -605,7 +626,8 @@ theorem unwW_next {P : WProg World} {mabi : MachEv.Abi} {L j : Nat} {σs : State
     (hrun : σt.outcome = .running) (hpend : σt.proc.pendingExit = none)
     (hcls : MachEv.ctxWord mabi σt .excClass ≠ 0)
     (hexc : ∃ e', MachEv.ExcOf P.arch mabi P.prog σt e' ∧ e'.cls = e.cls ∧ e'.reason = e.reason)
-    (hfr : ∀ fr ∈ σt.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp)
+    (hfr : ∀ fr ∈ σt.frames, LocalCheckOrLabel P fr.func (fr.retOp - 1) ∨
+      ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp)
     (hfunc : σt'.func = σt.func) (hfrs : σt'.frames = σt.frames) (hout : σt'.outcome = σt.outcome)
     (hp : σt'.proc = σt.proc) (hm : σt'.m.mem = σt.m.mem)
     (hh : σt'.m.regs P.arch.heapReg = σt.m.regs P.arch.heapReg)
