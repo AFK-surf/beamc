@@ -237,7 +237,7 @@ theorem not_atFail_of_localCheck (hP : ProducerOf P) {s : MachEv.State World} {p
   · have heq : q.val = pc := by omega
     rw [← heq] at hlc
     exact OwnCheck.not_localCheck_of_checkAt K hlc
-  · rcases hlc with ⟨q', -, hq', ho, -, -⟩ | ⟨-, -, -, -, -, -, hlbl, -⟩
+  · rcases hlc with ⟨q', -, hq', ho, -, -⟩ | ⟨r, n, l_chk, q1, l', _, hlbl, _, _, _, _⟩
     · obtain ⟨op1, -, -, h1, -, hcmp, -, -⟩ := BeamcProofs.Top.CutCallProp.ownCheckAt_inv ho
       rw [BeamcProofs.Ssa.deref_val] at h1
       unfold opOf MachEv.Prog.opAt at hop

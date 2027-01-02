@@ -337,7 +337,7 @@ theorem inProp_arith {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s
     · rw [hfi] at hj hn
       rw [hpi] at hj
       exact hn (by rw [window_noLocal w hj]; exact hb)
-    · rw [hfi, hpi, hcall] at hci
+    · rw [hfi, hpi, Nat.add_zero, hcall] at hci
       cases hci
   · obtain ⟨s, rfl⟩ := Nat.exists_eq_add_of_lt h1
     obtain ⟨hfm, hpm⟩ := pos (s + 1) (by omega)
