@@ -10313,13 +10313,13 @@ theorem fullBeam_exec_drain_of_quiet
               FullMachine.State World).currentModule = s.currentModule := rfl
           change (match Prim.eval runtime ({ frame := s.frame, stack := s.stack, process := drainProc s.process pending w' } :
               FullMachine.State World).currentModule (drainProc s.process pending w') op vs with
-            | .malformed => .stuck
-            | .values results process tr =>
+            | PrimOutcome.malformed => TracedStep.stuck
+            | PrimOutcome.values results process tr =>
               match s.frame.regs.writeMany dsts results with
-              | some regs => .next tr { ({ frame := s.frame, stack := s.stack, process := drainProc s.process pending w' } :
+              | some regs => TracedStep.next tr { ({ frame := s.frame, stack := s.stack, process := drainProc s.process pending w' } :
                   FullMachine.State World).advance.withRegs regs with process }
-              | none => .stuck
-            | .failed exception process tr =>
+              | none => TracedStep.stuck
+            | PrimOutcome.failed exception process tr =>
               (match fail with
                 | some target => FullMachine.jump runtime { frame := s.frame, stack := s.stack, process } target
                 | none => ({ frame := s.frame, stack := s.stack, process } : FullMachine.State World).raise exception).prepend tr) = _
@@ -10349,13 +10349,11 @@ theorem fullBeam_exec_drain_of_quiet
               · simp only [show ({ s with process := proc } : FullMachine.State World).frame.point.pc = s.frame.point.pc from rfl,
                   hle, ↓reduceIte, TracedStep.next.injEq] at hj
                 obtain ⟨rfl, rfl⟩ := hj
-                dsimp only [drainState, drainProc]
-                rw [if_pos hle, hmb]
+                simp only [drainState, drainProc, hle, ↓reduceIte, hmb]
               · simp only [show ({ s with process := proc } : FullMachine.State World).frame.point.pc = s.frame.point.pc from rfl,
                   hle, ↓reduceIte, TracedStep.next.injEq] at hj
                 obtain ⟨rfl, rfl⟩ := hj
-                dsimp only [drainState, drainProc]
-                rw [if_neg hle, hmb]
+                simp only [drainState, drainProc, hle, ↓reduceIte, hmb]
             rw [hjD]
             simp only [TracedStep.prepend, TracedStep.next.injEq] at hnext ⊢
             obtain ⟨rfl, rfl⟩ := hnext
