@@ -692,6 +692,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
     (na : ¬ BeamcProofs.CertCheck.BarrierRow.IsArith op)
     (nm : op ≠ mach_verify.segprod.B_MUL)
     (nf : ¬ IsFunArity op imm)
+    (nbs : op ≠ mach_verify.segprod.B_BS_START)
     (fa2 : Facts ar2) (uq : ValUniq ar2) (ba : Below (ar, st)) (pfB : PendFree psT psT.lits (ar, st))
     (pf' : PendFree ps' ps'.lits (ar2, st2))
     -- the prophecy, read off the target's run
@@ -803,7 +804,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
       obtain ⟨q, hq, hpin⟩ := barPin_held (npin := npin) (fz := fz) (R' := RR ar0 w0 (i + 1))
         (notPend_res r (by rw [hr]; simp)) (one r hr)
       rw [hpin, B.word r hr q hq]
-    refine srcPart_barrier R0 gcG hA ht hpc hsg sf ct hi hte na nm nf no2 src coh fa lk lf al nnv termL stat
+    refine srcPart_barrier R0 gcG hA ht hpc hsg sf ct hi hte na nm nf nbs no2 src coh fa lk lf al nnv termL stat
       ?_ ?_ ?_
     · -- a `TailCallBif`
       intro arS0 psS0 wS0 _ _ x' b' sb bu fr z arm ts ar' ps1 w' _ h2 hk hbif _ _ _ Es σ2 tr2 _ _ _ _ _ _
@@ -868,7 +869,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
         exact B.not_mapGet b' _ sb ds pa t h2.hsb hpr at2.pc
   · -- returned via `ExcRow` (`GetException` / `MapPutAssoc` / `MapPutExact`): `one` is never needed
     obtain ⟨bE, kE, sbE, insE, keyE, hEb, hEk, hEkey, hEpc, hEexc, hEnmg⟩ := B
-    refine srcPart_barrier R0 gcG hA ht hpc hsg sf ct hi hte na nm nf no2 src coh fa lk lf al nnv termL stat
+    refine srcPart_barrier R0 gcG hA ht hpc hsg sf ct hi hte na nm nf nbs no2 src coh fa lk lf al nnv termL stat
       ?_ ?_ ?_
     · -- cannot be a `TailCallBif`
       intro arS0 psS0 wS0 _ _ x' b' sb bu fr z arm ts ar' ps1 w' _ h2 hk hbif _ _ _ Es σ2 tr2 _ _ _ _ _ _

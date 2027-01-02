@@ -703,6 +703,7 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
     (na : ¬ BeamcProofs.CertCheck.BarrierRow.IsArith op)
     (nm : op ≠ mach_verify.segprod.B_MUL)
     (nf : ¬ IsFunArity op imm)
+    (nbs : op ≠ mach_verify.segprod.B_BS_START)
     (no2 : ar2.overflow = false)
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {pw : Rets} {σs σ' : State World}
     {rv rv' : Std.U32 → FullVal → Prop} (src : SrcPart X c σs pi ci ar0 w0 psT vn pw y.2.1.epoch.val rv)
@@ -860,5 +861,6 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
           · subst hins_cb
             rfl
       exact land Es b' sb z σ1 tr1 st1 er1 at1 h2.hsb hn ins key hins hkey ((h.resolve_left na).resolve_left nm) hnfs)
+    (hnoBs := nbs)
 
 end BeamcProofs.CertCheck.CutWalk
