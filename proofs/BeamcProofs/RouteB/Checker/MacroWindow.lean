@@ -728,7 +728,6 @@ theorem handler_state (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : N
 /-- After a raised `AtHandlerResolver` call at `i`, the 8-op cold trampoline lands at `i + 9` with every
 non-return register, memory, stack, frames, proc, outcome, and function identical to `i + 1`, and
 `retReg = TERM_THE_NON_VALUE` (and records `pc(i + 2) = pc(i) + 2`). -/
-set_option maxHeartbeats 800000 in
 theorem handler_land (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i : Nat}
     (hin : InLen τ.len (i + 9))
     (hres : AtHandlerResolver P (τ.st i)) (z : (τ.st (i + 1)).m.regs P.arch.retReg = 0) :
@@ -836,21 +835,51 @@ theorem handler_land (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i : Nat}
     rw [e8]; simp only [MState.condition, MState.setFlags, MState.adv, cmpCond]
     rw [hP.cret, hret7, hchk_bv]; simp
   obtain ⟨q9, hq9, e9⟩ := local_step_jccTaken (by rw [f8]; exact hops) ho8 hcond8 (τ.step (i + 8) (hin.le (by omega)))
+  have same : ∀ {a b : MachEv.State World} {ma}, b = { a with m := ma } →
+      b.func = a.func ∧ b.frames = a.frames ∧ b.entered = a.entered ∧
+      b.stackTop = a.stackTop ∧ b.stackLo = a.stackLo ∧ b.outcome = a.outcome ∧ b.proc = a.proc := by
+    intro a b ma h; subst h; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  have s2 := same e2; have s3 := same e3; have s4 := same e4; have s5 := same e5
+  have s6 := same e6; have s7 := same e7; have s8 := same e8; have s9 := same e9
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, p2⟩
-  · rw [e9, f8, hfn1]
-  · change (τ.st (i + 9)).frames = _; rw [e9, e8, e7, e6, e5, e4, e3, e2]
-  · change (τ.st (i + 9)).entered = _; rw [e9, e8, e7, e6, e5, e4, e3, e2]
-  · change (τ.st (i + 9)).stackTop = _; rw [e9, e8, e7, e6, e5, e4, e3, e2]
-  · change (τ.st (i + 9)).stackLo = _; rw [e9, e8, e7, e6, e5, e4, e3, e2]
-  · change (τ.st (i + 9)).outcome = _; rw [e9, e8, e7, e6, e5, e4, e3, e2]
-  · change (τ.st (i + 9)).proc = _; rw [e9, e8, e7, e6, e5, e4, e3, e2]
-  · rw [e9, e8, e7, e6, e5, e4, e3, e2]; rfl
-  · rw [e9, e8, e7, e6, e5, e4, e3, e2]; rfl
+  · exact s9.1.trans (s8.1.trans (s7.1.trans (s6.1.trans (s5.1.trans (s4.1.trans (s3.1.trans s2.1))))))
+  · exact s9.2.1.trans (s8.2.1.trans (s7.2.1.trans (s6.2.1.trans (s5.2.1.trans (s4.2.1.trans (s3.2.1.trans s2.2.1))))))
+  · exact s9.2.2.1.trans (s8.2.2.1.trans (s7.2.2.1.trans (s6.2.2.1.trans (s5.2.2.1.trans (s4.2.2.1.trans (s3.2.2.1.trans s2.2.2.1))))))
+  · exact s9.2.2.2.1.trans (s8.2.2.2.1.trans (s7.2.2.2.1.trans (s6.2.2.2.1.trans (s5.2.2.2.1.trans (s4.2.2.2.1.trans (s3.2.2.2.1.trans s2.2.2.2.1))))))
+  · exact s9.2.2.2.2.1.trans (s8.2.2.2.2.1.trans (s7.2.2.2.2.1.trans (s6.2.2.2.2.1.trans (s5.2.2.2.2.1.trans (s4.2.2.2.2.1.trans (s3.2.2.2.2.1.trans s2.2.2.2.2.1))))))
+  · exact s9.2.2.2.2.2.1.trans (s8.2.2.2.2.2.1.trans (s7.2.2.2.2.2.1.trans (s6.2.2.2.2.2.1.trans (s5.2.2.2.2.2.1.trans (s4.2.2.2.2.2.1.trans (s3.2.2.2.2.2.1.trans s2.2.2.2.2.2.1))))))
+  · exact s9.2.2.2.2.2.2.trans (s8.2.2.2.2.2.2.trans (s7.2.2.2.2.2.2.trans (s6.2.2.2.2.2.2.trans (s5.2.2.2.2.2.2.trans (s4.2.2.2.2.2.2.trans (s3.2.2.2.2.2.2.trans s2.2.2.2.2.2.2))))))
+  · have h9 : (τ.st (i + 9)).m.env = (τ.st (i + 8)).m.env := by rw [e9]; rfl
+    have h8 : (τ.st (i + 8)).m.env = (τ.st (i + 7)).m.env := by rw [e8]; rfl
+    have h7 : (τ.st (i + 7)).m.env = (τ.st (i + 6)).m.env := by rw [e7]; rfl
+    have h6 : (τ.st (i + 6)).m.env = (τ.st (i + 5)).m.env := by rw [e6]; rfl
+    have h5 : (τ.st (i + 5)).m.env = (τ.st (i + 4)).m.env := by rw [e5]; rfl
+    have h4 : (τ.st (i + 4)).m.env = (τ.st (i + 3)).m.env := by rw [e4]; rfl
+    have h3 : (τ.st (i + 3)).m.env = (τ.st (i + 2)).m.env := by rw [e3]; rfl
+    have h2 : (τ.st (i + 2)).m.env = (τ.st (i + 1)).m.env := by rw [e2]; rfl
+    exact h9.trans (h8.trans (h7.trans (h6.trans (h5.trans (h4.trans (h3.trans h2))))))
+  · have h9 : (τ.st (i + 9)).m.mem = (τ.st (i + 8)).m.mem := by rw [e9]; rfl
+    have h8 : (τ.st (i + 8)).m.mem = (τ.st (i + 7)).m.mem := by rw [e8]; rfl
+    have h7 : (τ.st (i + 7)).m.mem = (τ.st (i + 6)).m.mem := by rw [e7]; rfl
+    have h6 : (τ.st (i + 6)).m.mem = (τ.st (i + 5)).m.mem := by rw [e6]; rfl
+    have h5 : (τ.st (i + 5)).m.mem = (τ.st (i + 4)).m.mem := by rw [e5]; rfl
+    have h4 : (τ.st (i + 4)).m.mem = (τ.st (i + 3)).m.mem := by rw [e4]; rfl
+    have h3 : (τ.st (i + 3)).m.mem = (τ.st (i + 2)).m.mem := by rw [e3]; rfl
+    have h2 : (τ.st (i + 2)).m.mem = (τ.st (i + 1)).m.mem := by rw [e2]; rfl
+    exact h9.trans (h8.trans (h7.trans (h6.trans (h5.trans (h4.trans (h3.trans h2))))))
   · rw [e9]; exact hret8
   · intro r hr
-    rw [e9, e8, e7, e6, e5, e4, e3, e2]
-    simp only [MState.goto, MState.adv, MState.setFlags, MState.set]
-    exact Function.update_of_ne (fun h => hr (by rw [h, hrets0 d_nv hd_nv])) _ _
+    have h9 : (τ.st (i + 9)).m.regs r = (τ.st (i + 8)).m.regs r := by rw [e9]; rfl
+    have h8 : (τ.st (i + 8)).m.regs r = (τ.st (i + 7)).m.regs r := by rw [e8]; rfl
+    have h7 : (τ.st (i + 7)).m.regs r = (τ.st (i + 6)).m.regs r := by rw [e7]; rfl
+    have h6 : (τ.st (i + 6)).m.regs r = (τ.st (i + 5)).m.regs r := by rw [e6]; rfl
+    have h5 : (τ.st (i + 5)).m.regs r = (τ.st (i + 4)).m.regs r := by
+      rw [e5]; simp only [MState.adv, MState.set]
+      exact if_neg (fun h => hr (by rw [h, hrets0 d_nv hd_nv]))
+    have h4 : (τ.st (i + 4)).m.regs r = (τ.st (i + 3)).m.regs r := by rw [e4]; rfl
+    have h3 : (τ.st (i + 3)).m.regs r = (τ.st (i + 2)).m.regs r := by rw [e3]; rfl
+    have h2 : (τ.st (i + 2)).m.regs r = (τ.st (i + 1)).m.regs r := by rw [e2]; rfl
+    exact h9.trans (h8.trans (h7.trans (h6.trans (h5.trans (h4.trans (h3.trans h2))))))
 
 /-- **MACRO-FACTS 5** (`Settles`): from inside a resolver's call some run reaches its end, silently.
 `can`: a running state at no runtime call steps (the guard's `CanStep`, CUT-P-GUARD). -/
