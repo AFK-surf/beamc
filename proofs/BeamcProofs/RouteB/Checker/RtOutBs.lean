@@ -1482,4 +1482,90 @@ theorem bsStart_machine_half
   exact ⟨n0, tr, j, w₁, hcop, hopP, hcal, by rw [hsj]; exact hcal', htr, by rw [hk'],
     cb.func.trans fk, cb.pc, cb.running, hret01, by rw [hsj]; exact hsat, hh, hev⟩
 
+/-- `bsStart` lands at `cl.pos + 1` on the run (`Landed`, `ATrav`, `EntryCsr`, `Pend`). -/
+theorem bsStart_landed_bundle
+    {P : BeamcProofs.RouteB.Checker.CutWhole.WProg World}
+    {row : MachEv.AbiRow} {sigs : BeamcProofs.SsaSym.Sigs}
+    {R : BeamcProofs.RouteB.Checker.CutWhole.WRun P BeamcProofs.Sim.F0.AbiWitness.abiReal}
+    (S : BeamcProofs.RouteB.Checker.WholeStep.ProgStat P BeamcProofs.Sim.F0.AbiWitness.abiReal row sigs)
+    (r : BeamcProofs.RouteB.Checker.WholeStep.RunStat R)
+    (x86 : P.arch = Arch.x86) {g : Nat} (hg : g < P.nfun)
+    {dep : Nat → Nat → Bool} {fl : Nat → Nat → beamc_core.mach.Cond → Bool}
+    (cs : BeamcProofs.RouteB.Checker.RunGuard.CodeStatic P.prog P.tbl dep fl)
+    {c k0 i : Nat} {k k' : Nat × Nat}
+    {ev : List (BeamcProofs.RouteB.Checker.CutWhole.semM P BeamcProofs.Sim.F0.AbiWitness.abiReal).Ev}
+    (hop : R.T.hop R.B R.E k ev k')
+    (trav : R.Trav g c k0 i k) {π : Nat → Nat}
+    (ep : BeamcProofs.CertCheck.CutChecked.EmptyPos (P.X g) (P.W g) R.Cut c π i k)
+    {eC : Nat → BitVec 64} {pin : BeamcProofs.CertCheck.CutWalk.EntryPin}
+    {σs : BeamcProofs.Spec.FullMachine.State World}
+    (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs
+      (R.T.st k.1))
+    {p : BeamcProofs.RouteB.Checker.CPath} (hp : p ∈ P.paths g)
+    (hx : BeamcProofs.RouteB.Checker.Extends p c π i) (hl : i + 1 < p.shape.len)
+    (arm : BeamcProofs.CertCheck.CutChecked.OnArm (P.X g) eC pin c π i p (R.T.st k.1))
+    {ks : List (BeamcProofs.RouteB.Checker.CutWhole.Kont World)}
+    (stack : BeamcProofs.RouteB.Checker.StackRun.StackR P BeamcProofs.Sim.F0.AbiWitness.abiReal R row ks σs (R.T.st k.1))
+    (ent : BeamcProofs.RouteB.Checker.CutWhole.EntryCsr P BeamcProofs.Sim.F0.AbiWitness.abiReal eC ks (R.T.st k.1))
+    (pend : BeamcProofs.RouteB.Checker.Pending.Pend P R ks k.1)
+    {ci : Usize} {y : BeamcProofs.RouteB.Checker.Walk.WState}
+    {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
+    (A : BeamcProofs.RouteB.Checker.RtcallClause.RtAt P g pin (R.T.st k.1) ci y cl)
+    {n0 : U32} (hcop : cl.op = .CallRt .BsStartMatch n0)
+    (hri : cl.pB.ri = (P.W g).p0.ri)
+    (he : k.2 = R.E k.1) {j : Nat} {tr : BeamcProofs.Spec.Trace}
+    (hcal : P.tbl.calleeAt P.prog g cl.pos.val = some (.rt .BsStartMatch))
+    (hcal' : P.tbl.calleeAt P.prog (R.T.st j).func (R.T.st j).m.pc = some (.rt .BsStartMatch))
+    (hopP : P.prog.opAt g cl.pos.val = some (.CallRt .BsStartMatch n0))
+    (hk' : k' = (k'.1, 0))
+    (fE : (R.T.st k'.1).func = g) (pE : (R.T.st k'.1).m.pc = cl.pos.val + 1)
+    (sat : MachEv.RowSat P.arch BeamcProofs.Sim.F0.AbiWitness.abiReal P.prog P.runtime P.tbl.signals
+      (P.tbl.row (.rt .BsStartMatch)) (R.T.st j) tr (R.T.st k'.1))
+    (hereS : BeamcProofs.RouteB.Checker.StoreRun.RunHere P dep (R.T.st j))
+    (homes : ∀ q ∈ P.arch.csrs, BeamcProofs.RouteB.Checker.CallHomes.homeCsr P.arch P.prog (R.T.st k.1) q = eC q)
+    (next_of : ∀ land : BeamcProofs.RouteB.Checker.RtcallClause.Landed R g k k',
+      (¬ R.Cut k' ∧ (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length ∧ ¬ R.U k'.1) ∧
+      BeamcProofs.CertCheck.CutChecked.EmptyPos (P.X g) (P.W g) R.Cut c (BeamcProofs.RouteB.Checker.push π i (p.choice i)) (i + 1) k') :
+    BeamcProofs.RouteB.Checker.RtcallClause.Landed R g k k' ∧
+    R.ATrav k0 (i + 1) (k'.1, 0) ∧
+    BeamcProofs.RouteB.Checker.CutWhole.EntryCsr P BeamcProofs.Sim.F0.AbiWitness.abiReal
+      (BeamcProofs.RouteB.Checker.CallHomes.homeCsr P.arch P.prog (R.T.st k'.1)) ks (R.T.st k'.1) ∧
+    BeamcProofs.RouteB.Checker.Pending.Pend P R ks k'.1 ∧
+    ((¬ R.Cut k' ∧ (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length ∧ ¬ R.U k'.1) ∧
+      BeamcProofs.CertCheck.CutChecked.EmptyPos (P.X g) (P.W g) R.Cut c (BeamcProofs.RouteB.Checker.push π i (p.choice i)) (i + 1) k') := by
+  have F := S.fn g hg
+  obtain ⟨-, -, -, -, -, eF⟩ := S.shared g hg
+  have fk : (R.T.st k.1).func = g := A.pos.1.trans eF
+  obtain ⟨coll, next, sem, _⟩ := bsStart_row_abi S
+  have br := r.branch S hg trav hop hI ⟨p, hp, hx⟩
+  have cb := BeamcProofs.RouteB.Checker.CallContract.rowSat_callBack sat next hereS.extra
+  have nf := bsStart_not_atFail S hg A hcop hri fE pE
+  have land : BeamcProofs.RouteB.Checker.RtcallClause.Landed R g k k' :=
+    BeamcProofs.RouteB.Checker.RtcallClause.landed_next r.B r.frames r.pc S.thunk F.table S.shared
+      (BeamcProofs.RouteB.Checker.BranchHopOf.cutLabels_of (S.facts g hg) F.entry)
+      hg hop he br A hcal (by rintro (h | h | h) <;> cases h) next
+      (fun j' _ h => by
+        rintro ⟨cal, h1, -, h2, -⟩
+        rw [h] at h1 h2
+        cases Option.some.inj (hcal'.symm.trans h1)
+        rw [sem] at h2
+        rcases h2 with h2 | ⟨_, _, ho, hy⟩
+        · cases h2
+        · have ho : P.prog.opAt (R.T.st k.1).func cl.pos.val = _ := ho
+          rw [fk, hopP] at ho
+          cases ho
+          rcases hy with e | e | e | e <;> cases e)
+      (fun sp h => by rw [hcop] at h; cases h) nf
+  have trav' : R.ATrav k0 (i + 1) (k'.1, 0) := by
+    rw [← hk']
+    exact BeamcProofs.RouteB.Checker.StayRunsOf.atrav_next S r hg hop trav ep hI hp hx hl arm he
+      ⟨land.stub, land.func, land.prop, land.window⟩ fk cb.frames
+  have nx := next_of land
+  have ent' := entry_bsStart S x86 cs rfl hereS hcal' sat homes stack.2.1 ent
+  have pend' : BeamcProofs.RouteB.Checker.Pending.Pend P R ks k'.1 := by
+    obtain ⟨th, un, ex, htbl⟩ := S.tbl
+    exact BeamcProofs.RouteB.Checker.Pending.pend_hop (BeamcProofs.RouteB.Checker.Pending.noRestart htbl)
+      r.B hop nx.1.2.1.ge pend
+  exact ⟨land, trav', ent', pend', nx⟩
+
 end BeamcProofs.RouteB.Checker.RtOutBs
