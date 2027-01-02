@@ -349,75 +349,6 @@ theorem inStub_prev {st : Nat → MachEv.State World} {i : Nat} (h : InStub P st
   · obtain rfl : i0 = i := by omega
     exact .inr ⟨sb, hat⟩
 
-/-- **MACRO-FACTS 2**: a step that emits an external event ends at a boundary, or is a resolver's
-that returned. `stubQuiet`: a cold stub's runtime call is a yield, an allocation or a stack growth
-(`stub_at`, G7); `called`: any other runtime call the run comes to is a producer call (the walk's
-position). -/
-theorem emit_of {thunkOf : Nat → Option MachEv.ThunkKind}
-    {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
-    {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
-    (htbl : P.tbl = MachEv.abiTable P.arch thunkOf unpack exportOf) (hP : ProducerOf P)
-    {τ : Traj (edgeW P mabi) s0}
-    (stubQuiet : ∀ i c, InLen τ.len i → InStub P τ.st i →
-      P.tbl.calleeAt P.prog (τ.st i).func (τ.st i).m.pc = some c → MacroEmit.QuietCallee c)
-    (called : ∀ i c, InLen τ.len (i + 1) → ¬ InStub P τ.st i →
-      P.tbl.calleeAt P.prog (τ.st i).func (τ.st i).m.pc = some c → ¬ MacroEmit.QuietCallee c →
-      Produced P (τ.st i))
-    {i : Nat} (hin : InLen τ.len (i + 1))
-    (ne : BeamcProofs.Opt.FullPassSound.eraseInternalEvents (τ.ev i) ≠ []) :
-    B P τ.st (i + 1) ∨ Resolved P τ.st i ∨
-      (AtHandlerResolver P (τ.st i) ∧ (τ.st (i + 1)).m.regs P.arch.retReg = 0) := by
-  have key : ∀ (s s' : MachEv.State World) (tr : Trace),
-      MachEvStep P.arch mabi P.prog P.tbl P.runtime s tr s' →
-      BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr ≠ [] →
-      ∃ c, P.tbl.calleeAt P.prog s.func s.m.pc = some c ∧ ¬ MacroEmit.QuietCallee c := by
-    rw [htbl]
-    exact fun _ _ _ h hne => MacroEmit.emit_callee h hne
-  obtain ⟨c, hc, loud⟩ := key _ _ _ (τ.step i hin) ne
-  have hi : InLen τ.len i := hin.le (Nat.le_succ i)
-  have out : ¬ InStub P τ.st i := fun h => loud (stubQuiet i c hi h hc)
-  have out' : ¬ InStub P τ.st (i + 1) := by
-    intro h
-    rcases inStub_prev h with h | ⟨sb, cc, l, hop, -⟩
-    · exact out h
-    · simp only [opOf] at hop
-      simp [MachEv.AbiTable.calleeAt, hop] at hc
-  by_cases hw : InWindow P τ.st (i + 1)
-  · obtain ⟨i0, h1, h2, hr, h3⟩ := hw
-    rcases Nat.lt_or_ge i0 i with h | h
-    · have := (window_state hP hi ⟨i0, h, by omega, hr, fun ht => by have := h3 ht; omega⟩).2
-      rw [hc] at this; cases this
-    · obtain rfl : i0 = i := by omega
-      exact .inr (.inl hr)
-  · by_cases hnh : AtHandlerResolver P (τ.st i) ∧ (τ.st (i + 1)).m.regs P.arch.retReg = 0
-    · exact .inr (.inr hnh)
-    · exact .inl (b_of_produced (called i c hin out hc loud) out' hw hnh (by
-        rintro ⟨i0, h1, h2, hr, hz⟩
-        rcases Nat.lt_or_ge i0 i with hlt | hge
-        · have := (handler_state hP hi hlt (by omega) hr hz).2.1
-          rw [hc] at this; cases this
-        · obtain rfl : i0 = i := by omega
-          exact hnh ⟨hr, hz⟩))
-        · obtain ⟨hpc', hfn', -⟩ := hr
-          have hq5 : (τ.st i).m.pc = q.val + 5 := by omega
-          have hci' : P.tbl.calleeAt P.prog (τ.st (i + 1)).func (q.val + 5) = some c := by
-            rw [hfn', ← hq5]; exact hc
-          unfold MachEv.AbiTable.calleeAt at hci'
-          simp [MachEv.Prog.opAt, hops, hcode, hcmp1] at hci'
-        · obtain ⟨hpc', -⟩ := hr
-          rw [hpc'] at hpq; omega
-        · obtain ⟨hpc', hfn', -⟩ := hr
-          rcases hpc' with hpc' | hpc'
-          · have hq5 : (τ.st i).m.pc = q.val + 5 := by omega
-            have hci' : P.tbl.calleeAt P.prog (τ.st (i + 1)).func (q.val + 5) = some c := by
-              rw [hfn', ← hq5]; exact hc
-            unfold MachEv.AbiTable.calleeAt at hci'
-            simp [MachEv.Prog.opAt, hops, hcode, hcmp1] at hci'
-          · have hci' : P.tbl.calleeAt P.prog (τ.st (i + 1)).func (τ.st (i + 1)).m.pc = some c := by
-              rw [hfn', hpc']; exact hc
-            unfold MachEv.AbiTable.calleeAt at hci'
-            unfold opOf at hop1
-            simp [hop1] at hci'))
 
 theorem runEvents_congr {ev ev' : Nat → Trace} : ∀ n, (∀ k, k < n → ev k = ev' k) →
     runEvents ev n = runEvents ev' n
@@ -861,6 +792,56 @@ a producer call, to the end of its activation, to an unwinding jump, or goes on 
 code. -/
 def ComesTo (P : WProg World) (st : Nat → MachEv.State World) (k : Nat) : Prop :=
   ∃ i, k ≤ i ∧ (Produced P (st i) ∨ AtEnd P (st i) ∨ UnwindJump P (st i) ∨ InProp P st (i + 1))
+
+/-- **MACRO-FACTS 2**: a step that emits an external event ends at a boundary, or is a resolver's
+that returned. `stubQuiet`: a cold stub's runtime call is a yield, an allocation or a stack growth
+(`stub_at`, G7); `called`: any other runtime call the run comes to is a producer call (the walk's
+position). -/
+theorem emit_of {thunkOf : Nat → Option MachEv.ThunkKind}
+    {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
+    (htbl : P.tbl = MachEv.abiTable P.arch thunkOf unpack exportOf) (hP : ProducerOf P)
+    {τ : Traj (edgeW P mabi) s0}
+    (stubQuiet : ∀ i c, InLen τ.len i → InStub P τ.st i →
+      P.tbl.calleeAt P.prog (τ.st i).func (τ.st i).m.pc = some c → MacroEmit.QuietCallee c)
+    (called : ∀ i c, InLen τ.len (i + 1) → ¬ InStub P τ.st i →
+      P.tbl.calleeAt P.prog (τ.st i).func (τ.st i).m.pc = some c → ¬ MacroEmit.QuietCallee c →
+      Produced P (τ.st i))
+    {i : Nat} (hin : InLen τ.len (i + 1))
+    (ne : BeamcProofs.Opt.FullPassSound.eraseInternalEvents (τ.ev i) ≠ []) :
+    B P τ.st (i + 1) ∨ Resolved P τ.st i ∨
+      (AtHandlerResolver P (τ.st i) ∧ (τ.st (i + 1)).m.regs P.arch.retReg = 0) := by
+  have key : ∀ (s s' : MachEv.State World) (tr : Trace),
+      MachEvStep P.arch mabi P.prog P.tbl P.runtime s tr s' →
+      BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr ≠ [] →
+      ∃ c, P.tbl.calleeAt P.prog s.func s.m.pc = some c ∧ ¬ MacroEmit.QuietCallee c := by
+    rw [htbl]
+    exact fun _ _ _ h hne => MacroEmit.emit_callee h hne
+  obtain ⟨c, hc, loud⟩ := key _ _ _ (τ.step i hin) ne
+  have hi : InLen τ.len i := hin.le (Nat.le_succ i)
+  have out : ¬ InStub P τ.st i := fun h => loud (stubQuiet i c hi h hc)
+  have out' : ¬ InStub P τ.st (i + 1) := by
+    intro h
+    rcases inStub_prev h with h | ⟨sb, cc, l, hop, -⟩
+    · exact out h
+    · simp only [opOf] at hop
+      simp [MachEv.AbiTable.calleeAt, hop] at hc
+  by_cases hw : InWindow P τ.st (i + 1)
+  · obtain ⟨i0, h1, h2, hr, h3⟩ := hw
+    rcases Nat.lt_or_ge i0 i with h | h
+    · have := (window_state hP hi ⟨i0, h, by omega, hr, fun ht => by have := h3 ht; omega⟩).2
+      rw [hc] at this; cases this
+    · obtain rfl : i0 = i := by omega
+      exact .inr (.inl hr)
+  · by_cases hnh : AtHandlerResolver P (τ.st i) ∧ (τ.st (i + 1)).m.regs P.arch.retReg = 0
+    · exact .inr (.inr hnh)
+    · exact .inl (b_of_produced (called i c hin out hc loud) out' hw hnh (by
+        rintro ⟨i0, h1, h2, hr, hz⟩
+        rcases Nat.lt_or_ge i0 i with hlt | hge
+        · have := (handler_state hP hi hlt (by omega) hr hz).2.1
+          rw [hc] at this; cases this
+        · obtain rfl : i0 = i := by omega
+          exact hnh ⟨hr, hz⟩))
 
 /-- **From a boundary to a later one**: past the call it comes to, or where that call's stub comes
 back (`back`), or where a resolver's call is done. -/
