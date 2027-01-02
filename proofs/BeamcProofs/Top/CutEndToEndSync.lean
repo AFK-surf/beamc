@@ -15610,4 +15610,111 @@ theorem atSyncChain_segment_prefix_to_call_drain
           .cons hstep hseg1, fun pending w' => .cons (hstepD pending w') (hseg1D pending w'),
           hseg2, hpM.trans hpidB, hwM.trans hworldB, hend⟩
 
+/-- **A `LandingPrefixAt` commutes identically with `drainState`** (exact same `events` and
+`drainState finish pending w'`), proving the boot pair `(start, booted)` drains cleanly to
+`(drainState start, drainState landed)`. -/
+theorem landingPrefixAt_drain_segment
+    {program : LiftSsaExt.Program} {frame final : Frame} {count : Nat}
+    (path : LiftMixed.LandingPrefixAt program frame final count)
+    (runtime : Runtime World) (state : FullMachine.State World)
+    (hframe : state.frame = frame) (pending : List (Bool × FullVal)) (w' : World) :
+    ∃ events finish,
+      Opt.FullPassSound.Segment (LiftSsaExt.step runtime program) state count events finish ∧
+      Opt.FullPassSound.Segment (LiftSsaExt.step runtime program)
+        (drainState state pending w') count events (drainState finish pending w') ∧
+      eraseInternalEvents events = [] ∧
+      finish.frame = final ∧
+      finish.stack = state.stack ∧
+      finish.process = { state.process with reds := finish.process.reds } := by
+  induction path generalizing state with
+  | done => exact ⟨[], state, .nil _, .nil _, rfl, hframe, rfl, by cases state; rfl⟩
+  | @check frame final cost count fetched rest ih =>
+    have atCheck : program.fetch state.frame.point =
+        some (.reference (.control (.checkReductions cost))) := by rwa [hframe]
+    have atCheckD : program.fetch (drainState state pending w').frame.point =
+        some (.reference (.control (.checkReductions cost))) := by
+      simpa [drainState] using atCheck
+    let arrived := (state.charge runtime cost).2.advance
+    have first : LiftSsaExt.step runtime program state =
+        .next (state.charge runtime cost).1 arrived := by
+      rw [LiftSsaExt.step_of_fetch runtime program state atCheck]; rfl
+    have firstD : LiftSsaExt.step runtime program (drainState state pending w') =
+        .next (state.charge runtime cost).1 (drainState arrived pending w') := by
+      rw [LiftSsaExt.step_of_fetch runtime program (drainState state pending w') atCheckD]
+      simp [arrived, LiftSsaExt.exec, FullSsa.exec, FullSsa.execTerm,
+        state_charge_drainState, drainState, FullMachine.State.advance, FullMachine.State.atPc]
+    have frameAt : arrived.frame =
+        { frame with point := { frame.point with pc := frame.point.pc + 1 } } := by
+      change state.advance.frame = _
+      rw [FullMachine.State.advance, FullMachine.State.atPc, hframe]
+    obtain ⟨tail, finish, steps, stepsD, silent, placed, stack, proc⟩ := ih arrived frameAt
+    refine ⟨_, finish, .cons first steps, .cons firstD stepsD, ?_, placed, stack, proc⟩
+    rw [eraseInternalEvents_append, silent]
+    simp only [FullMachine.State.charge, Spec.charge]
+    split <;> rfl
+  | @safepoint frame final words count fetched rest ih =>
+    have atSp : program.fetch state.frame.point =
+        some (.reference (.prim ⟨.gcSafepoint words, [], [], none⟩)) := by rwa [hframe]
+    have atSpD : program.fetch (drainState state pending w').frame.point =
+        some (.reference (.prim ⟨.gcSafepoint words, [], [], none⟩)) := by
+      simpa [drainState] using atSp
+    have first : LiftSsaExt.step runtime program state =
+        .next [.evGcSafepoint words] state.advance := by
+      rw [LiftSsaExt.step_of_fetch runtime program state atSp]
+      simp [LiftSsaExt.exec, FullSsa.exec, FullSsa.execPrim, Prim.eval,
+        FullSsa.bindResults, FullMachine.State.advance, FullMachine.State.withRegs,
+        FullMachine.State.atPc]
+    have firstD : LiftSsaExt.step runtime program (drainState state pending w') =
+        .next [.evGcSafepoint words] (drainState state.advance pending w') := by
+      rw [LiftSsaExt.step_of_fetch runtime program (drainState state pending w') atSpD]
+      simp [LiftSsaExt.exec, FullSsa.exec, FullSsa.execPrim, Prim.eval,
+        FullSsa.bindResults, drainState, FullMachine.State.advance, FullMachine.State.withRegs,
+        FullMachine.State.atPc]
+    have frameAt : state.advance.frame =
+        { frame with point := { frame.point with pc := frame.point.pc + 1 } } := by
+      rw [FullMachine.State.advance, FullMachine.State.atPc, hframe]
+    obtain ⟨tail, finish, steps, stepsD, silent, placed, stack, proc⟩ := ih state.advance frameAt
+    exact ⟨_, finish, .cons first steps, .cons firstD stepsD,
+      by rw [eraseInternalEvents_append, silent]; rfl, placed, stack, proc⟩
+  | @jump frame final edge writes count fetched arguments rest ih =>
+    have atJump : program.fetch state.frame.point =
+        some (.reference (.control (.condBr (.constant (.bool true)) edge edge))) := by
+      rwa [hframe]
+    have atJumpD : program.fetch (drainState state pending w').frame.point =
+        some (.reference (.control (.condBr (.constant (.bool true)) edge edge))) := by
+      simpa [drainState] using atJump
+    let passed := state.withRegs
+      (writes.foldl (fun regs (slot, value) => regs.write slot value) state.frame.regs)
+    have read : edge.arguments.mapM (fun (slot, operand) =>
+        (operand.read state.frame.regs).map (slot, ·)) = some writes := by rwa [hframe]
+    have jumped : LiftSsaExt.step runtime program state = FullMachine.jump runtime passed edge.target := by
+      rw [LiftSsaExt.step_of_fetch runtime program state atJump]
+      change FullSsa.execEdge runtime state edge = _
+      unfold FullSsa.execEdge; rw [read]
+    have jumpedD : LiftSsaExt.step runtime program (drainState state pending w') =
+        FullMachine.jump runtime (drainState passed pending w') edge.target := by
+      rw [LiftSsaExt.step_of_fetch runtime program (drainState state pending w') atJumpD]
+      change FullSsa.execEdge runtime (drainState state pending w') edge = _
+      unfold FullSsa.execEdge
+      have readD : edge.arguments.mapM (fun (slot, operand) =>
+          (operand.read (drainState state pending w').frame.regs).map (slot, ·)) = some writes := by
+        simpa [drainState] using read
+      rw [readD]; rfl
+    obtain ⟨events, arrived, ran, erased, frameAt, stack, proc⟩ :=
+      LiftMixed.advance_jump runtime passed edge.target
+    have ranD : FullMachine.jump runtime (drainState passed pending w') edge.target =
+        .next events (drainState arrived pending w') := by
+      simp [FullMachine.jump, state_charge_drainState, drainState, FullMachine.State.atPc] at ran ⊢
+      obtain ⟨rfl, rfl⟩ := ran
+      rfl
+    have actual : arrived.frame = { frame with
+        point := { frame.point with pc := edge.target }
+        regs := writes.foldl (fun regs (slot, value) => regs.write slot value) frame.regs } := by
+      rw [frameAt]; simp only [passed, FullMachine.State.withRegs, FullMachine.State.atPc, hframe]
+    obtain ⟨tail, finish, steps, stepsD, silent, placed, saved, outcome⟩ := ih arrived actual
+    refine ⟨events ++ tail, finish, .cons (jumped.trans ran) steps,
+      .cons (jumpedD.trans ranD) stepsD,
+      by rw [eraseInternalEvents_append, erased, silent, List.nil_append],
+      placed, saved.trans stack, by rw [outcome, proc]; rfl⟩
+
 end BeamcProofs.Top.CutEndToEndSync
