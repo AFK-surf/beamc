@@ -5134,27 +5134,27 @@ theorem barResAt_src_row_taken {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       have hne_blk_k : b0 ≠ b.val ∨ k0 ≠ k.val := by
         rcases hord with hlt_bi | ⟨hbi_eq, hlt_k⟩
         · left; intro heq
-          have hb0' := hbi0; rw [← hbi] at hb0'
-          have hinj := (List.nodup_iff_injective_getElem.mp hnd_fb)
-          have hlt0 := (List.getElem?_eq_some_iff.mp hb0').1
-          have hlt1 := (List.getElem?_eq_some_iff.mp hbi).1
-          have hge0 := (List.getElem?_eq_some_iff.mp hb0').2
-          have hge1 := (List.getElem?_eq_some_iff.mp hbi).2
-          have hfin := hinj (i := ⟨bi0, hlt0⟩) (j := ⟨bi, hlt1⟩) (by
+          subst heq
+          obtain ⟨u0, hu0, hv0⟩ := Option.map_eq_some_iff.mp hbi0
+          obtain ⟨u1, hu1, hv1⟩ := Option.map_eq_some_iff.mp hbi
+          have hlt0 := (List.getElem?_eq_some_iff.mp hu0).1
+          have hlt1 := (List.getElem?_eq_some_iff.mp hu1).1
+          have hge0 := (List.getElem?_eq_some_iff.mp hu0).2
+          have hge1 := (List.getElem?_eq_some_iff.mp hu1).2
+          have hfin := (List.nodup_iff_injective_getElem.mp hnd_fb) (i := ⟨bi0, hlt0⟩) (j := ⟨bi, hlt1⟩) (by
             apply UScalar.eq_of_val_eq
-            have e0 := Option.some.inj (by simpa using hge0)
-            have e1 := Option.some.inj (by simpa using hge1)
-            omega)
+            change pc.f_blocks.val[bi0].val = pc.f_blocks.val[bi].val
+            rw [hge0, hge1, hv0, hv1])
           have : bi0 = bi := congrArg Fin.val hfin
           omega
         · right; omega
       have hdisj : ∀ d ∈ s3.defs.val, d.1.val ≠ v.val := fun d hd =>
         uniqueDefs_instr_ne uniq hb0 hk0 hv0 hblk hins hne_blk_k d.1 (hdefs_sub _ _ _ _ _ hsym d hd)
       obtain ⟨henv_step, -, -⟩ := hexc_frame ar3 ps1 px r.deref t w1 ar' ps2 ps' w' s3.defs.deref v.val hexc hclr
-      have henv_eq_v := henv_step hdisj
+      have henv_eq_v := henv_step (by simpa [BeamcProofs.Ssa.deref_val] using hdisj)
       have henv_pb : (BeamcProofs.SsaSym.Ext.envOf ps1)[v.val]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v.val]? := by
         obtain ⟨_, _, hps1_eq'⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
-        rw [hps1_eq']
+        simp [BeamcProofs.SsaSym.Ext.envOf, hps1_eq']
       refine ⟨?_, hne, bi0, b0, k0, sb0, ins0, ?_, hbi0, hb0, hk0, hv0, hkind0⟩
       · rw [henv_eq_v, henv_pb]; exact henv
       · rcases hord with h1 | ⟨rfl, h2⟩
@@ -5196,27 +5196,27 @@ theorem barResAt_src_row_taken {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       have hne_blk_k : b0 ≠ b.val ∨ k0 ≠ k.val := by
         rcases hord with hlt_bi | ⟨hbi_eq, hlt_k⟩
         · left; intro heq
-          have hb0' := hbi0; rw [← hbi] at hb0'
-          have hinj := (List.nodup_iff_injective_getElem.mp hnd_fb)
-          have hlt0 := (List.getElem?_eq_some_iff.mp hb0').1
-          have hlt1 := (List.getElem?_eq_some_iff.mp hbi).1
-          have hge0 := (List.getElem?_eq_some_iff.mp hb0').2
-          have hge1 := (List.getElem?_eq_some_iff.mp hbi).2
-          have hfin := hinj (i := ⟨bi0, hlt0⟩) (j := ⟨bi, hlt1⟩) (by
+          subst heq
+          obtain ⟨u0, hu0, hv0⟩ := Option.map_eq_some_iff.mp hbi0
+          obtain ⟨u1, hu1, hv1⟩ := Option.map_eq_some_iff.mp hbi
+          have hlt0 := (List.getElem?_eq_some_iff.mp hu0).1
+          have hlt1 := (List.getElem?_eq_some_iff.mp hu1).1
+          have hge0 := (List.getElem?_eq_some_iff.mp hu0).2
+          have hge1 := (List.getElem?_eq_some_iff.mp hu1).2
+          have hfin := (List.nodup_iff_injective_getElem.mp hnd_fb) (i := ⟨bi0, hlt0⟩) (j := ⟨bi, hlt1⟩) (by
             apply UScalar.eq_of_val_eq
-            have e0 := Option.some.inj (by simpa using hge0)
-            have e1 := Option.some.inj (by simpa using hge1)
-            omega)
+            change pc.f_blocks.val[bi0].val = pc.f_blocks.val[bi].val
+            rw [hge0, hge1, hv0, hv1])
           have : bi0 = bi := congrArg Fin.val hfin
           omega
         · right; omega
       have hdisj : ∀ d ∈ s3.defs.val, d.1.val ≠ v.val := fun d hd =>
         uniqueDefs_instr_ne uniq hb0 hk0 hv0 hblk hins hne_blk_k d.1 (hdefs_sub _ _ _ _ _ hsym d hd)
       obtain ⟨henv_step, -, -⟩ := hbo_kept v.val hbo
-      have henv_eq_v := henv_step hdisj
+      have henv_eq_v := henv_step (by simpa [BeamcProofs.Ssa.deref_val] using hdisj)
       have henv_pb : (BeamcProofs.SsaSym.Ext.envOf ps1)[v.val]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v.val]? := by
         obtain ⟨_, _, hps1_eq'⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
-        rw [hps1_eq']
+        simp [BeamcProofs.SsaSym.Ext.envOf, hps1_eq']
       refine ⟨?_, hne, bi0, b0, k0, sb0, ins0, ?_, hbi0, hb0, hk0, hv0, hkind0⟩
       · rw [henv_eq_v, henv_pb]; exact henv
       · rcases hord with h1 | ⟨rfl, h2⟩
@@ -5398,21 +5398,17 @@ theorem barResAt_src_block_more {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       cases takes
       · cases r with
         | Next => simp [certcheck_mach.path_check.row_left] at hleft'
-        | Bad e =>
-          simp only [certcheck_mach.path_check.row_left, Result.ok.injEq, Option.some.injEq] at hleft'
-          exact absurd hleft'.symm (nb _)
+        | Bad e => simp [certcheck_mach.path_check.row_left] at hleft'
         | Left t' a' => exact (BeamcProofs.SsaSym.Ext.src_row_not_left hrow).elim
       · cases r with
         | Next => exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_taken_ne_next
-        | Bad e =>
-          simp only [certcheck_mach.path_check.row_left, Result.ok.injEq, Option.some.injEq] at hleft'
-          exact absurd hleft'.symm (nb _)
+        | Bad e => simp [certcheck_mach.path_check.row_left] at hleft'
         | Left t' a' =>
           have hbraR := barResAt_src_row_taken hrow hbi_map hnd_fb uniq (hpre_blk b fr _ _ _ hlast)
             (hres_lt_all arM psM) hdefs_sub
-            (hpb_bar arM arR psM psR b kM true wM wR (.Left t' a') hrow)
+            (hpb_bar arM ar1 psM psR b kM true wM w1 (.Left t' a') hrow)
             hrn_taken_no_val hbo_taken_no_val hcleared_frame hexc_frame hbraM
-          exact hbind_step (kM.val + 1) arR { psR with step := stR } har_eq.symm
+          exact hbind_step (kM.val + 1) ar1 { psR with step := stR } har_eq.symm
             (by rw [hps_eq]) (by rw [hps_eq]) (by rw [hps_eq])
             (fun j bar hj hbar x v hxm hval => hbraR j bar hj hbar x v hxm hval)
   · have hnone_1 : ar1.nodes.val.length < BeamcProofs.SsaSym.NONE :=
@@ -5431,11 +5427,9 @@ theorem barResAt_src_block_more {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     have hnb3 : ps3.next_bar = ps1.next_bar := congrArg (fun x => x.2.1) hkept_term
     obtain ⟨tblk, htblk, -, -, -, hkept2, -, -, -⟩ := BeamcProofs.SsaSym.Ext.bind_params_spec (by rw [hps_eq] at hbind; exact hbind)
     have hbars2 : ps'.bars = ps3.bars := by
-      have := congrArg (fun x => x.2.2.2.2.1) hkept2
-      rw [hps_eq] at this; exact this
+      simpa [hps_eq] using congrArg (fun x => x.2.2.2.2.1) hkept2
     have hnb2 : ps'.next_bar = ps3.next_bar := by
-      have := congrArg (fun x => x.2.2.2.2.2.1) hkept2
-      rw [hps_eq] at this; exact this
+      simpa [hps_eq] using congrArg (fun x => x.2.2.2.2.2.1) hkept2
     intro j bar hj hbar x v hxm hval1
     rw [hbars2, hbars3] at hbar
     rw [hnb2, hnb3] at hj
@@ -5561,7 +5555,7 @@ theorem barResAt_walkRun {f : BeamcCore.Opt.ssa.SsaFunction}
     have hmore : more = true := by
       cases more
       · rcases Relation.ReflTransGen.cases_head rest with e | ⟨c, h2, -⟩
-        · subst e; exact absurd hgoing (by decide)
+        · subst e; exact Bool.false_ne_true hgoing
         · exact absurd (walk_cont h2).1 (by decide)
       · rfl
     have hnone_1 := hnone_a _ (Relation.ReflTransGen.single hstep)
