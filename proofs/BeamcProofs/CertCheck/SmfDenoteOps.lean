@@ -28,7 +28,7 @@ open BeamcProofs.Spec
 open BeamcProofs.Spec.FullSsa
 open BeamcProofs.CertCheck.SrcMustFacts (TagsSound SizesSound OnlyFactsChanged)
 open BeamcProofs.CertCheck.SmfExecAdvance (SmfDenoteAt maybe_advance_smf_loop_preserves_denoteAt)
-open BeamcProofs.CertCheck.SmfExecLoop (advance_smf_after_branch_loop0_denote)
+open BeamcProofs.CertCheck.SmfExecLoop (IdxInBlock advance_smf_after_branch_loop0_denote)
 open BeamcProofs.CertCheck.SmfAdvanceSound
   (arena_snapshot_eq tagsSound_of_prefix_terms sizesSound_of_prefix_terms)
 open BeamcProofs.CertCheck.SmfBranchBridge (maybe_advance_smf_frame)
@@ -191,37 +191,25 @@ theorem smfFacts_of_maybe_advance_denote
     (hinv0 : SmfDenoteAt runtime p m cfg.f base entry cfg.pc E ar q.1)
     (hidx0 : BeamcProofs.CertCheck.SmfExecLoop.IdxInBlock cfg.f cfg.pc q.1)
     (hsw0 : ar.nodes.val.length ≤ 2 ^ 20 ∧ (BeamcProofs.SsaSym.Ext.absArena ar).WF)
-    (hpure : ∀ a a' sm (blk : Std.U32) b ins uses args isym env' (idx' : Std.Usize),
-      ar.nodes.val <+: a'.nodes.val →
+    (hstep : ∀ a s sm (blk : Std.U32) b ins r a' s' sm',
+      ar.nodes.val <+: a.nodes.val →
       a.nodes.val.length ≤ 2 ^ 20 →
       (BeamcProofs.SsaSym.Ext.absArena a).WF →
+      s.terms = st2.terms → s.raw = st2.raw →
+      TagsSound a st2 evVal s.tags.val → SizesSound a st2 evVal s.sizes.val →
       SmfDenoteAt runtime p m cfg.f base entry cfg.pc E a sm →
+      IdxInBlock cfg.f cfg.pc sm →
       sm.done = false →
       cfg.pc.f_blocks.val[sm.bi.val]? = some blk →
       cfg.f.blocks.val[blk.val]? = some b →
       b.instrs.val[sm.idx.val]? = some ins →
-      ssa.verify.instr_uses ins (alloc.vec.Vec.new ValId) = ok uses →
-      certcheck_mach.path_check.smf_step_pure_loop0
-        sm.env uses (alloc.vec.Vec.new Std.U32) false 0#usize = ok (args, false) →
-      certcheck_mach.path_check.instr_sym a cfg.f ins (alloc.vec.Vec.deref args) = ok (isym, a') →
-      a'.overflow = false →
-      isym.kind = .Pure →
-      isym.fails = ssa_sym.sym.NONE →
-      isym.exit = none →
-      certcheck_mach.path_check.smf_step_pure_loop1
-        sm.env isym.defs 0#usize = ok env' →
-      idx'.val = sm.idx.val + 1 →
-      SmfDenoteAt runtime p m cfg.f base entry cfg.pc E a' { sm with idx := idx', env := env' } ∧
-        a'.nodes.val.length ≤ 2 ^ 20 ∧ (BeamcProofs.SsaSym.Ext.absArena a').WF)
-    (hmarker : ∀ a sm (blk : Std.U32) b ins (idx' : Std.Usize),
-      SmfDenoteAt runtime p m cfg.f base entry cfg.pc E a sm →
-      sm.done = false →
-      cfg.pc.f_blocks.val[sm.bi.val]? = some blk →
-      cfg.f.blocks.val[blk.val]? = some b →
-      b.instrs.val[sm.idx.val]? = some ins →
-      idx'.val = sm.idx.val + 1 →
-      (match ins with | .Line _ | .HeapCheck _ | .RedsCheck _ => True | _ => False) →
-      SmfDenoteAt runtime p m cfg.f base entry cfg.pc E a { sm with idx := idx' })
+      certcheck_mach.path_check.smf_step_instr a cfg.f ps s sm ins = ok (r, a', s', sm') →
+      a.nodes.val <+: a'.nodes.val ∧ s'.terms = st2.terms ∧ s'.raw = st2.raw ∧
+        TagsSound a' st2 evVal s'.tags.val ∧ SizesSound a' st2 evVal s'.sizes.val ∧
+        SmfDenoteAt runtime p m cfg.f base entry cfg.pc E a' sm' ∧
+        IdxInBlock cfg.f cfg.pc sm' ∧
+        (sm'.done = false → a'.nodes.val.length ≤ 2 ^ 20 ∧ (BeamcProofs.SsaSym.Ext.absArena a').WF) ∧
+        sm'.env.val.length = sm.env.val.length)
     (hjump : ∀ a sm (blk next_blk : Std.U32) b sb target args vals env' (bi' : Std.Usize),
       SmfDenoteAt runtime p m cfg.f base entry cfg.pc E a sm →
       sm.done = false →
@@ -514,8 +502,8 @@ theorem pure_single_def_denote
     refine ⟨blk, b, σ', hb1, hb2, hm', ?_, safeFrom_next hsafe hst, ?_⟩
     · rw [hidx]; exact hpc'
     · rw [hregs']
-      exact EnvDenoteSmf.write_single_def hdefs hloop hagree'
-        (write_single_def_hit hdefs hlt hloop) hnode_lt hval hslot
+      exact EnvDenoteSmf.write_single_def (smf' := { sm with env := env' }) hdefs hloop hagree'
+        (write_single_def_hit (smf' := { sm with env := env' }) hdefs hlt hloop) hnode_lt hval hslot
 
 /-- When `prm.val` has no duplicates and `write_params` (`loop59`) succeeds, every in-bounds
 parameter index `d = prm[k]` in `env'` holds `vals[k]`. -/
@@ -916,7 +904,7 @@ theorem argsDenote_of_read_uses
     (hsym_eq : symOperands ins = instrOperands ins)
     (hnotraw : ∀ u ∈ instrOperands ins, ¬ BeamcProofs.SsaSym.Ext.RawId f u) :
     ArgsDenote (absArena ar) E entry regs (instrOperands ins) (args.val.map (·.val)) := by
-  have ⟨hlen, hspec⟩ := read_uses_spec (by simp [alloc.vec.Vec.new])
+  have ⟨-, hlen, hspec⟩ := read_uses_spec (by simp [alloc.vec.Vec.new])
     (fun _ _ h => by simp [alloc.vec.Vec.new] at h) hread
   have huses_eq : uses.val = instrOperands ins := (cc_uses_eq huses).trans hsym_eq
   refine List.forall₂_iff_get.mpr ⟨by rw [List.length_map, hlen, huses_eq], fun k hk1 hk2 => ?_⟩
@@ -994,7 +982,8 @@ theorem pure_leaf
     SmfDenoteAt runtime p m f base entry pc E a' { sm with idx := idx', env := env' } := by
   have _hreal := instr_sym_realizes hisym hnoOvf hbound
   rcases hdef_case with hempty | ⟨dst, node, hdefs, hlt_dst⟩
-  · have henv_eq : env' = sm.env := write_defs_empty hempty hwrite
+  · have hsm_eq : { sm with env := env' } = sm := write_defs_empty hempty hwrite
+    have henv_eq : env' = sm.env := congrArg certcheck_mach.path_check.SmfCur.env hsm_eq
     subst henv_eq
     refine ⟨h.envIn.mono hpre, fun _ => ?_⟩
     obtain ⟨blk1, b1, σ, hb1, hb2, hm, hpc, hsafe, hagree⟩ := h.atDone hdn
