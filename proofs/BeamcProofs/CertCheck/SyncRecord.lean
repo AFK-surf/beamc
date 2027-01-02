@@ -1004,20 +1004,37 @@ private theorem barrier_prim_types_ok_fun_arity {f : BeamcCore.Opt.ssa.SsaFuncti
       all_goals try simp at hk
       all_goals (
         repeat (rw [BeamcProofs.Ssa.bind_eq_ok] at hk; obtain ⟨_, -, hk⟩ := hk)
-        have hres := Result.ok_injective hk
-        simp only [Option.some.injEq, Prod.mk.injEq] at hres
-        exact absurd hres.1 (by
-          unfold certcheck_mach.path_check.B_PRIM
-          first
-          | (unfold certcheck_mach.path_check.B_ADD; decide)
-          | (unfold certcheck_mach.path_check.B_SUB; decide)
-          | (unfold certcheck_mach.path_check.B_MUL; decide)
-          | (unfold certcheck_mach.path_check.B_CALL_DIRECT; decide)
-          | (unfold certcheck_mach.path_check.B_CALL_BIF; decide)
-          | (unfold certcheck_mach.path_check.B_CALL_APPLY; decide)
-          | (unfold certcheck_mach.path_check.B_SEND; decide)
-          | (unfold certcheck_mach.path_check.B_MAKE_FUN; decide)
-          | (unfold certcheck_mach.path_check.B_CALL_FUN; decide)))
+        first
+        | (split at hk <;> (
+            repeat (rw [BeamcProofs.Ssa.bind_eq_ok] at hk; obtain ⟨_, -, hk⟩ := hk)
+            have hres := Result.ok_injective hk
+            simp only [Option.some.injEq, Prod.mk.injEq] at hres
+            exact absurd hres.1 (by
+              unfold certcheck_mach.path_check.B_PRIM
+              first
+              | (unfold certcheck_mach.path_check.B_ADD; decide)
+              | (unfold certcheck_mach.path_check.B_SUB; decide)
+              | (unfold certcheck_mach.path_check.B_MUL; decide)
+              | (unfold certcheck_mach.path_check.B_CALL_DIRECT; decide)
+              | (unfold certcheck_mach.path_check.B_CALL_BIF; decide)
+              | (unfold certcheck_mach.path_check.B_CALL_APPLY; decide)
+              | (unfold certcheck_mach.path_check.B_SEND; decide)
+              | (unfold certcheck_mach.path_check.B_MAKE_FUN; decide)
+              | (unfold certcheck_mach.path_check.B_CALL_FUN; decide))))
+        | (have hres := Result.ok_injective hk
+           simp only [Option.some.injEq, Prod.mk.injEq] at hres
+           exact absurd hres.1 (by
+             unfold certcheck_mach.path_check.B_PRIM
+             first
+             | (unfold certcheck_mach.path_check.B_ADD; decide)
+             | (unfold certcheck_mach.path_check.B_SUB; decide)
+             | (unfold certcheck_mach.path_check.B_MUL; decide)
+             | (unfold certcheck_mach.path_check.B_CALL_DIRECT; decide)
+             | (unfold certcheck_mach.path_check.B_CALL_BIF; decide)
+             | (unfold certcheck_mach.path_check.B_CALL_APPLY; decide)
+             | (unfold certcheck_mach.path_check.B_SEND; decide)
+             | (unfold certcheck_mach.path_check.B_MAKE_FUN; decide)
+             | (unfold certcheck_mach.path_check.B_CALL_FUN; decide))))
   obtain ⟨dsts, op, args, exc, rfl, hdefs, hqk⟩ := hprim
   unfold certcheck_mach.path_check.prim_query_key at hqk
   obtain ⟨⟨code, key⟩, hpk, hqk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hqk
@@ -1869,23 +1886,43 @@ private theorem src_taken_not_prim_query_val {ar ar' arE : BeamcCore.Opt.ssa_sym
         all_goals try simp at hbk
         all_goals (
           repeat (rw [BeamcProofs.Ssa.bind_eq_ok] at hbk; obtain ⟨_, -, hbk⟩ := hbk)
-          have hres' := Result.ok_injective hbk
-          simp only [Option.some.injEq, Prod.mk.injEq] at hres'
-          have hbp := hres'.1
-          unfold certcheck_mach.path_check.is_prim_branch_only at hbo_flag
-          simp only [← hbp] at hbo_flag
-          exact absurd hbo_flag (by
-            unfold certcheck_mach.path_check.B_PRIM
-            first
-            | (unfold certcheck_mach.path_check.B_ADD; simp)
-            | (unfold certcheck_mach.path_check.B_SUB; simp)
-            | (unfold certcheck_mach.path_check.B_MUL; simp)
-            | (unfold certcheck_mach.path_check.B_CALL_DIRECT; simp)
-            | (unfold certcheck_mach.path_check.B_CALL_BIF; simp)
-            | (unfold certcheck_mach.path_check.B_CALL_APPLY; simp)
-            | (unfold certcheck_mach.path_check.B_SEND; simp)
-            | (unfold certcheck_mach.path_check.B_MAKE_FUN; simp)
-            | (unfold certcheck_mach.path_check.B_CALL_FUN; simp)))
+          first
+          | (split at hbk <;> (
+              repeat (rw [BeamcProofs.Ssa.bind_eq_ok] at hbk; obtain ⟨_, -, hbk⟩ := hbk)
+              have hres' := Result.ok_injective hbk
+              simp only [Option.some.injEq, Prod.mk.injEq] at hres'
+              have hbp := hres'.1
+              unfold certcheck_mach.path_check.is_prim_branch_only at hbo_flag
+              simp only [← hbp] at hbo_flag
+              exact absurd hbo_flag (by
+                unfold certcheck_mach.path_check.B_PRIM
+                first
+                | (unfold certcheck_mach.path_check.B_ADD; simp)
+                | (unfold certcheck_mach.path_check.B_SUB; simp)
+                | (unfold certcheck_mach.path_check.B_MUL; simp)
+                | (unfold certcheck_mach.path_check.B_CALL_DIRECT; simp)
+                | (unfold certcheck_mach.path_check.B_CALL_BIF; simp)
+                | (unfold certcheck_mach.path_check.B_CALL_APPLY; simp)
+                | (unfold certcheck_mach.path_check.B_SEND; simp)
+                | (unfold certcheck_mach.path_check.B_MAKE_FUN; simp)
+                | (unfold certcheck_mach.path_check.B_CALL_FUN; simp))))
+          | (have hres' := Result.ok_injective hbk
+             simp only [Option.some.injEq, Prod.mk.injEq] at hres'
+             have hbp := hres'.1
+             unfold certcheck_mach.path_check.is_prim_branch_only at hbo_flag
+             simp only [← hbp] at hbo_flag
+             exact absurd hbo_flag (by
+               unfold certcheck_mach.path_check.B_PRIM
+               first
+               | (unfold certcheck_mach.path_check.B_ADD; simp)
+               | (unfold certcheck_mach.path_check.B_SUB; simp)
+               | (unfold certcheck_mach.path_check.B_MUL; simp)
+               | (unfold certcheck_mach.path_check.B_CALL_DIRECT; simp)
+               | (unfold certcheck_mach.path_check.B_CALL_BIF; simp)
+               | (unfold certcheck_mach.path_check.B_CALL_APPLY; simp)
+               | (unfold certcheck_mach.path_check.B_SEND; simp)
+               | (unfold certcheck_mach.path_check.B_MAKE_FUN; simp)
+               | (unfold certcheck_mach.path_check.B_CALL_FUN; simp))))
 
 /-- **Every `B_PRIM` query barrier in an accepted path's src walk resolves to a `Bool`-typed SSA value.** -/
 theorem prim_query_bar_bool_of_accepted {X : CutCtx World} {pi ci : Std.Usize}
