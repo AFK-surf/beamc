@@ -8997,7 +8997,7 @@ theorem fullSsa_execPrim_drain_of_quiet
             show (drainState s pending w').process = drainProc s.process pending w' from rfl, hdev,
             hf, FullMachine.jump, FullMachine.State.charge, FullMachine.State.atPc,
             drainState, hle, ↓reduceIte, TracedStep.prepend]
-          exact ⟨rfl, hpid, hworld⟩
+          exact ⟨by simp [drainProc], hpid, hworld⟩
         · simp only [hle, ↓reduceIte, TracedStep.prepend, TracedStep.next.injEq] at hnext
           obtain ⟨rfl, rfl⟩ := hnext
           rw [eraseInternalEvents_append] at hq
@@ -9007,7 +9007,7 @@ theorem fullSsa_execPrim_drain_of_quiet
             show (drainState s pending w').process = drainProc s.process pending w' from rfl, hdev,
             hf, FullMachine.jump, FullMachine.State.charge, FullMachine.State.atPc,
             drainState, hle, ↓reduceIte, TracedStep.prepend]
-          exact ⟨rfl, hpid, hworld⟩
+          exact ⟨by simp [drainProc], hpid, hworld⟩
       | none =>
         simp only [hf, FullMachine.State.raise] at hnext
         obtain ⟨_, b, hb, hbQ⟩ := eraseInternalEvents_prepend_left hnext hq
@@ -9062,8 +9062,10 @@ theorem fullSsa_execPrim_drain_of_quiet
           exact hnext.1
         exact ⟨by
           have hgoal := congrArg (TracedStep.prepend tr) huD'
-          rw [show (drainState s pending w').process = drainProc s.process pending w' from rfl, hdev]
-          simpa only [FullMachine.State.raise, TracedStep.prepend, htr] using hgoal,
+          simp only [show (drainState s pending w').currentModule = s.currentModule from rfl,
+            show (drainState s pending w').process = drainProc s.process pending w' from rfl,
+            hdev, hf, FullMachine.State.raise, TracedStep.prepend, htr] at hgoal ⊢
+          exact hgoal,
           hpid.trans hpid0, hworld.trans hworld0⟩
 
 end BeamcProofs.Top.CutEndToEndSync
