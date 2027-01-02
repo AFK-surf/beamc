@@ -946,10 +946,8 @@ private theorem barrier_key_prim_eq {dsts : alloc.vec.Vec BeamcCore.Opt.ssa.ValI
           ok (some (certcheck_mach.path_check.B_PRIM, imm', v))
       else ok none) = ok (some (certcheck_mach.path_check.B_PRIM, imm, kargs)) := by
     obtain ⟨bs, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk
-    repeat' first
+    repeat' (first
       | exact hk
-      | (obtain ⟨_, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk)
-      | (split at hk)
       | (exfalso
          repeat' (obtain ⟨_, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk)
          have e := Result.ok_injective hk
@@ -957,6 +955,8 @@ private theorem barrier_key_prim_eq {dsts : alloc.vec.Vec BeamcCore.Opt.ssa.ValI
          first
            | exact absurd e.1 (by unfold certcheck_mach.path_check.B_BS_START certcheck_mach.path_check.B_PRIM; decide)
            | exact absurd e.1 (by unfold certcheck_mach.path_check.B_BS_MATCH certcheck_mach.path_check.B_PRIM; decide))
+      | (obtain ⟨_, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk)
+      | (split at hk))
   obtain ⟨b, hb, tail⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp tail
   cases b with
   | false => simp at tail
