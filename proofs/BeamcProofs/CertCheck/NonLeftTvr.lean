@@ -741,7 +741,7 @@ theorem iter_terms_val (R : BeamcProofs.SsaSym.W.Reads)
   split at hi
   · have e := Result.ok_injective hi
     simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
-    exact hw
+    rw [← e.2.1] at hw; exact hw
   obtain ⟨stp, -, hi⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hi
   split at hi
   case h_1 hk =>
@@ -758,7 +758,8 @@ theorem iter_terms_val (R : BeamcProofs.SsaSym.W.Reads)
       split at hi
       · exact bad hi ⟨_, rfl⟩
       have ht1 := (BeamcProofs.CertCheck.SubstState.substS R hs).1.1
-      have htm1 : st1.terms = st.terms := ht1.2.2.2.2.2.2.2.2.1
+      have htm1 : st1.terms = st.terms :=
+        (BeamcProofs.CertCheck.TagsWalk.step_facts ht1).2.1
       by_cases h81 : i8 = 1#u32
       · simp only [h81, ↓reduceIte] at hi
         have e := Result.ok_injective hi
@@ -858,7 +859,7 @@ theorem iter_terms_val (R : BeamcProofs.SsaSym.W.Reads)
     · exact bad hi ⟨_, rfl⟩
     obtain ⟨⟨ar2, st2⟩, hbf, hi⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hi
     have ht1 : st1.terms = st.terms :=
-      (BeamcProofs.CertCheck.SubstState.substS R hs).1.1.2.2.2.2.2.2.2.2.1
+      (BeamcProofs.CertCheck.TagsWalk.step_facts (BeamcProofs.CertCheck.SubstState.substS R hs).1.1).2.1
     by_cases h80 : i8 = 0#u32 <;> simp only [h80, ↓reduceIte] at hi <;>
     · have e := Result.ok_injective hi
       simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
