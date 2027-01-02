@@ -366,6 +366,7 @@ structure CallProp (low : BeamcCore.Mach.lower_rt.LowProgram) (target : BeamcCor
   checked : ∀ g : Nat, g < prog.functions.val.length →
       ∃ (lf : BeamcCore.Mach.lower_rt.LowFunction) (mf : BeamcCore.Mach.mach.PhysMachFunction)
         (labels : alloc.vec.Vec Std.Usize) (arg1 arg2 r0 : Std.U8),
+      (∀ ri, mach.reg_info target = ok ri → ri.rets.val[0]? = some r0) ∧
       low.functions.val[g]? = some lf ∧
     prog.functions.val[g]? = some mf ∧
     mach_verify.segprod.label_table (alloc.vec.Vec.deref mf.ops) (UScalar.cast .Usize mf.num_labels) =
@@ -414,14 +415,19 @@ theorem callProp_of_cutCalls {low : BeamcCore.Mach.lower_rt.LowProgram} {target 
   · rename_i hbt
     rw [hbt] at hb
     obtain ⟨ri, hri, hfi⟩ := (bind_eq_ok _ _ _).mp hfi
-    obtain ⟨r0, -, hfi⟩ := (bind_eq_ok _ _ _).mp hfi
+    obtain ⟨r0, hr0, hfi⟩ := (bind_eq_ok _ _ _).mp hfi
     obtain ⟨arg1, -, hfi⟩ := (bind_eq_ok _ _ _).mp hfi
     obtain ⟨arg2, -, hfi⟩ := (bind_eq_ok _ _ _).mp hfi
     obtain ⟨hlen, hcl⟩ := nothrowClosed_all hb
     refine ⟨alloc.vec.Vec.deref nt, ri.cret, ⟨ri, hri, rfl⟩, hlen, hcl, fun g hg => ?_⟩
     obtain ⟨lf, mf, h1, h2, h3⟩ := callsCheckedLoop_all hfi hge' g hg
     obtain ⟨labels, hl, hall⟩ := fnCallsChecked_all h3
-    exact ⟨lf, mf, labels, arg1, arg2, r0, h1, h2, hl, hall⟩
+    refine ⟨lf, mf, labels, arg1, arg2, r0, ?_, h1, h2, hl, hall⟩
+    intro ri' hri'
+    cases Result.ok_injective (hri.symm.trans hri')
+    unfold Slice.index_usize at hr0
+    rw [show ri.rets[0#usize]? = ri.rets.val[0]? from rfl] at hr0
+    exact Option.some.inj hr0 ▸ rfl
   · exact none_ (Result.ok_injective hfi).symm
 
 /-- **CALL-PROP-CHECK of an accepted `check_program_cut`.** -/

@@ -336,11 +336,18 @@ def RetSite (P : WProg World) (g a : Nat) : Prop :=
 branch does not lead to a propagation block (`prop_block`), so the check is not folded and the source takes the call's
 exception edge inside the function. `OwnCheck.lean`: the producer's flag at the call says exactly this. -/
 def LocalCheck (P : WProg World) (g pc : Nat) : Prop :=
-  ∃ (q : Std.Usize) (l : Std.U32), q.val = pc ∧
+  (∃ (q : Std.Usize) (l : Std.U32), q.val = pc ∧
     BeamcCore.CertCheck.mach_verify.segprod.own_check_at (Aeneas.Std.alloc.vec.Vec.deref (P.W g).mf.ops) (P.W g).p0.ri.cret q =
       Aeneas.Std.Result.ok true ∧
     (P.W g).mf.ops.val[pc + 2]? = some (.Jcc .Eq l) ∧
-    BeamcCore.CertCheck.mach_verify.segprod.prop_block (P.W g).p0 (P.W g).mf l ≠ Aeneas.Std.Result.ok true
+    BeamcCore.CertCheck.mach_verify.segprod.prop_block (P.W g).p0 (P.W g).mf l ≠ Aeneas.Std.Result.ok true) ∨
+  (∃ (r : Std.U8) (n : Std.U32) (l_chk : Std.U32) (q1 : Std.Usize) (l : Std.U32),
+    (P.W g).mf.ops.val[pc]? = some (.CallInd r n) ∧
+    (P.W g).mf.ops.val[pc + 1]? = some (.Label l_chk) ∧ q1.val = pc + 1 ∧
+    BeamcCore.CertCheck.mach_verify.segprod.own_check_at (Aeneas.Std.alloc.vec.Vec.deref (P.W g).mf.ops) (P.W g).p0.ri.cret q1 =
+      Aeneas.Std.Result.ok true ∧
+    (P.W g).mf.ops.val[pc + 3]? = some (.Jcc .Eq l) ∧
+    BeamcCore.CertCheck.mach_verify.segprod.prop_block (P.W g).p0 (P.W g).mf l ≠ Aeneas.Std.Result.ok true)
 
 /-- **The unwinding relation** at step `j` of an `L`-step propagation code. -/
 def unwW (P : WProg World) (mabi : MachEv.Abi) (L j : Nat) (σs : State World)

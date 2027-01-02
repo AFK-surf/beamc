@@ -50,8 +50,9 @@ structure CallersStat (P : WProg World) : Prop where
       ∀ fr : MachFrame, fr.func = g → fr.retOp = pc + 1 → ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr
   /-- Every `CallInd` is a resolver's, and its check follows, on a propagation code. -/
   ind : ∀ g pc r sf, P.prog.opAt g pc = some (.CallInd r sf) → OfResolver P g pc ∧
-    (∃ (q : Usize) (l : U32), q.val = pc ∧ CheckAt (P.W g).p0 (P.W g).mf q l) ∧
-    ∀ fr : MachFrame, fr.func = g → fr.retOp = pc + 1 → ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr
+    (LocalCheck P g pc ∨
+      (∃ (q : Usize) (l : U32), q.val = pc ∧ CheckAt (P.W g).p0 (P.W g).mf q l) ∧
+      ∀ fr : MachFrame, fr.func = g → fr.retOp = pc + 1 → ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr)
   /-- A plain step of a segment goes on to a later one. -/
   next : ∀ g, g < P.nfun → ∀ (ci : Usize) (h : ci.val < (P.X g).segs.val.length), NextOk (P.X g).segs.val[ci.val]
 
@@ -171,27 +172,29 @@ theorem callers_run {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row
         obtain ⟨L', h1, h2⟩ := ps fr e1 e2
         exact ⟨L', h1, h2, R⟩)
     (fun k hk r sf hop => by
-      obtain ⟨⟨q, op, hq, ho, hat, hres⟩, ⟨q3, l, hq3, K⟩, ps⟩ := C.ind _ _ r sf hop
-      have hg := fn hop
-      have T := (S.fn _ hg).table
-      have hk' : InLen τ.len k := hk.le (Nat.le_succ k)
-      have at_ : ∀ j, P.prog.opAt (τ.st k).func j = (P.W (τ.st k).func).mf.ops.val[j]? := fun j => by
-        simp [MachEv.Prog.opAt, T.code]
-      -- the run was at the resolver
-      obtain ⟨_, _, o1, o2, o3⟩ := resolver_ops hres
-      rw [← at_] at o1 o2 o3
-      obtain ⟨cal, hcal, -⟩ := ResolverOp.callee_of_resOp S.thunk ho hat
-      obtain ⟨i, rfl, f0, p0, -⟩ := resolver_back h0 hz hk' (edge_running (τ.step k hk)) rfl hq
-        (by simp [MachEv.AbiTable.calleeAt, o3]) (fun _ h => by rw [o3] at h; cases h) o1 o2 hcal
-      have st := stepAt_call S.prod (hk'.le (by omega)) (pos i (hk'.le (by omega))) (stub i (hk'.le (by omega)))
-        (frameCall_resOp ho) (by rw [f0, p0]; exact hat)
-      rw [f0, p0] at st
-      have R := retSite_resolver T hg (C.next _ hg) (hq3.trans hq) K (by rw [← at_]; exact hat) ho hres st
-      intro fr e1 e2
-      refine .inl ?_
-      obtain ⟨L', h1, h2⟩ := ps fr e1 e2
-      rw [hq]
-      exact ⟨L', h1, h2, R⟩)
+      obtain ⟨⟨q, op, hq, ho, hat, hres⟩, hck⟩ := C.ind _ _ r sf hop
+      rcases hck with hlc | ⟨⟨q3, l, hq3, K⟩, ps⟩
+      · exact fun fr e1 e2 => .inr (by simpa [e2] using hlc)
+      · have hg := fn hop
+        have T := (S.fn _ hg).table
+        have hk' : InLen τ.len k := hk.le (Nat.le_succ k)
+        have at_ : ∀ j, P.prog.opAt (τ.st k).func j = (P.W (τ.st k).func).mf.ops.val[j]? := fun j => by
+          simp [MachEv.Prog.opAt, T.code]
+        -- the run was at the resolver
+        obtain ⟨_, _, o1, o2, o3⟩ := resolver_ops hres
+        rw [← at_] at o1 o2 o3
+        obtain ⟨cal, hcal, -⟩ := ResolverOp.callee_of_resOp S.thunk ho hat
+        obtain ⟨i, rfl, f0, p0, -⟩ := resolver_back h0 hz hk' (edge_running (τ.step k hk)) rfl hq
+          (by simp [MachEv.AbiTable.calleeAt, o3]) (fun _ h => by rw [o3] at h; cases h) o1 o2 hcal
+        have st := stepAt_call S.prod (hk'.le (by omega)) (pos i (hk'.le (by omega))) (stub i (hk'.le (by omega)))
+          (frameCall_resOp ho) (by rw [f0, p0]; exact hat)
+        rw [f0, p0] at st
+        have R := retSite_resolver T hg (C.next _ hg) (hq3.trans hq) K (by rw [← at_]; exact hat) ho hres st
+        intro fr e1 e2
+        refine .inl ?_
+        obtain ⟨L', h1, h2⟩ := ps fr e1 e2
+        rw [hq]
+        exact ⟨L', h1, h2, R⟩)
     m hin
   exact fun fr hfr => H.checked (not_nt_of_raise nt hc nq) fr hfr fr rfl rfl
 

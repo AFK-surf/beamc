@@ -116,7 +116,7 @@ theorem direct_code (rd : RunData) (h : certcheck_mach.path_check.check_program_
   have hg := (List.getElem?_eq_some_iff.mp hmf).1
   obtain ⟨code, F⟩ := codeFacts_of st L A hg
   have em : (W g).mf = mf := (A.mf g hg).trans (Option.some.inj ((A.acc g hg).mf.symm.trans hmf))
-  obtain ⟨lf, mf', labels, arg1, arg2, hlf, hmf', hlab, hall⟩ := C.checked g hg
+  obtain ⟨lf, mf', labels, arg1, arg2, r0, _, hlf, hmf', hlab, hall⟩ := C.checked g hg
   obtain rfl : mf = mf' := Option.some.inj (hmf.symm.trans hmf')
   obtain ⟨q, rfl, hq⟩ := hall pc (List.getElem?_eq_some_iff.mp ho).1
   -- the producer's check
@@ -139,7 +139,7 @@ theorem direct_code (rd : RunData) (h : certcheck_mach.path_check.check_program_
       obtain ⟨f0, hf0⟩ := packed_ok
       rw [hf0]
       exact congrArg ok (UScalar.eq_of_val_eq (by have := packed_val hf0; omega))
-  rcases callFunc_inv hq ho with h1 | h1 | ⟨v, hv, h1⟩ | h1
+  rcases callFunc_inv hq ho with h1 | h1 | ⟨v, hv, h1⟩ | h1 | h1
   · exact .inl h1
   · obtain ⟨⟨f', n', ho', hb⟩, hl⟩ := returnedAsIs_inv h1
     rw [deref_val] at ho' hl
@@ -247,25 +247,29 @@ theorem call_code (h : certcheck_mach.path_check.check_program_cut low .LinuxX86
     rintro fr rfl hr
     exact ⟨_, h2, ops, pcs, h1, h3, rfl, by rw [hr]; exact h4, r, imm, by rw [hr]; exact h5, h6⟩
 
-/-- **After a `CallInd`** its check follows, a `PropSite` of the frame the call pushes. -/
+/-- **After a `CallInd`** its check follows, a `PropSite` of the frame the call pushes, or a local handler check
+(`LocalCheck`, arm 2: cold trampoline). -/
 theorem ind_code (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_64 mach' certs =
       ok (k, opt_verify.VALID)) (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t D W)
     (C : CallProp low .LinuxX86_64 mach' nt cret) {g pc : Nat} {r : U8} {n : U32}
     (hop : (wprog E p t mach'.functions.val.length D W rd).prog.opAt g pc = some (.CallInd r n)) :
-    (∃ (q : Usize) (l : U32), q.val = pc ∧ CheckAt (W g).p0 (W g).mf q l) ∧
-      ∃ ops, (wprog E p t mach'.functions.val.length D W rd).prog.funcs[g]? = some ops ∧
-        ∀ fr : MachFrame, fr.func = g → fr.retOp = pc + 1 → ∃ L', L' ≤ 3 * ops.length + 3 ∧
-          PropSite (wprog E p t mach'.functions.val.length D W rd).arch
-            (wprog E p t mach'.functions.val.length D W rd).prog L' fr := by
+    LocalCheck (wprog E p t mach'.functions.val.length D W rd) g pc ∨
+      (∃ (q : Usize) (l : U32), q.val = pc ∧ CheckAt (W g).p0 (W g).mf q l) ∧
+        ∃ ops, (wprog E p t mach'.functions.val.length D W rd).prog.funcs[g]? = some ops ∧
+          ∀ fr : MachFrame, fr.func = g → fr.retOp = pc + 1 → ∃ L', L' ≤ 3 * ops.length + 3 ∧
+            PropSite (wprog E p t mach'.functions.val.length D W rd).arch
+              (wprog E p t mach'.functions.val.length D W rd).prog L' fr := by
   obtain ⟨mf, hmf, ho⟩ := codeOf L g pc _ hop
   obtain ⟨code, F⟩ := codeFacts_of (progStruct_of_cut h) L A (List.getElem?_eq_some_iff.mp hmf).1
-  obtain ⟨em, q, l, rfl, K⟩ := ind_checked h A C hmf ho
-  rw [← em] at ho
-  obtain ⟨imm, o1, hv⟩ := check_val_ind K ho
-  obtain ⟨pcs, h1, h2, h3, -⟩ := fold_code F K o1 (.inl hv)
-  refine ⟨⟨q, l, rfl, K⟩, _, code, ?_⟩
-  rintro fr rfl hr
-  exact ⟨_, h1, _, pcs, code, h2, rfl, by rw [hr]; exact h3, _, imm, by rw [hr]; exact o1, hv⟩
+  obtain ⟨em, hck⟩ := ind_checked (rd := rd) h A C hmf ho
+  rcases hck with hlc | ⟨q, l, rfl, K⟩
+  · exact .inl hlc
+  · rw [← em] at ho
+    obtain ⟨imm, o1, hv⟩ := check_val_ind K ho
+    obtain ⟨pcs, h1, h2, h3, -⟩ := fold_code F K o1 (.inl hv)
+    refine .inr ⟨⟨q, l, rfl, K⟩, _, code, ?_⟩
+    rintro fr rfl hr
+    exact ⟨_, h1, _, pcs, code, h2, rfl, by rw [hr]; exact h3, _, imm, by rw [hr]; exact o1, hv⟩
 
 /-- A function of `nt` is no thunk. -/
 theorem nt_no_thunk (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_64 mach' certs =
@@ -351,7 +355,7 @@ theorem send_code (h : certcheck_mach.path_check.check_program_cut low .LinuxX86
   obtain ⟨mf, hmf, ho⟩ := codeOf (p := p) (t := t) (D := D) (W := W) (rd := rd) L g pc _ hop
   have hg := (List.getElem?_eq_some_iff.mp hmf).1
   obtain ⟨code, F⟩ := codeFacts_of st L A hg
-  obtain ⟨lf, mf', labels, _, _, hlf, hmf', hlab, hall⟩ := C.checked g hg
+  obtain ⟨lf, mf', labels, _, _, _, _, hlf, hmf', hlab, hall⟩ := C.checked g hg
   obtain rfl : mf = mf' := Option.some.inj (hmf.symm.trans hmf')
   obtain ⟨q, rfl, hq⟩ := hall pc (List.getElem?_eq_some_iff.mp ho).1
   obtain ⟨em, l, K⟩ := checkAt_of st A C hlf hmf hlab (fun _ _ => exc_nonValue ho (.inr ⟨n, rfl⟩))

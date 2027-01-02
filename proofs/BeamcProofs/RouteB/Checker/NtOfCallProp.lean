@@ -64,6 +64,7 @@ theorem ntSet_of (C : CallProp low target prog nt cret) (code : CodeOf P prog)
 /-- **A call of a compiled function has its check, or its callee is in `NT`.** -/
 theorem site_of {Ck : Nat → Nat → Prop} (C : CallProp low target prog nt cret) (code : CodeOf P prog)
     (hbif : ∀ f, mach_verify.segprod.THUNK_CALL_BIF_DIRECT = ok f → P.tbl.thunkOf f.val ≠ none)
+    (hpacked : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val ≠ none)
     (chk : ∀ g lf mf labels (k : Std.Usize) f n v, low.functions.val[g]? = some lf →
       prog.functions.val[g]? = some mf →
       mach_verify.segprod.label_table (alloc.vec.Vec.deref mf.ops) (UScalar.cast .Usize mf.num_labels) = ok labels →
@@ -79,11 +80,11 @@ theorem site_of {Ck : Nat → Nat → Prop} (C : CallProp low target prog nt cre
           mach_verify.segprod.own_checked (alloc.vec.Vec.deref mf.ops) (alloc.vec.Vec.deref labels) cret k = ok true := by
   intro g pc f sf hop ht
   obtain ⟨mf, hmf, ho⟩ := code g pc _ hop
-  obtain ⟨lf, mf', labels, arg1, arg2, hlf, hmf', hlab, hall⟩ := C.checked g (List.getElem?_eq_some_iff.mp hmf).1
+  obtain ⟨lf, mf', labels, arg1, arg2, r0, _, hlf, hmf', hlab, hall⟩ := C.checked g (List.getElem?_eq_some_iff.mp hmf).1
   rw [hmf] at hmf'
   cases hmf'
   obtain ⟨k, rfl, hk⟩ := hall pc (List.getElem?_eq_some_iff.mp ho).1
-  rcases callFunc_inv hk ho with h | h | ⟨v, hv, h⟩ | h
+  rcases callFunc_inv hk ho with h | h | ⟨v, hv, h⟩ | h | h
   · exact .inr (.inl h)
   · obtain ⟨⟨f', n', ho', hb⟩, -⟩ := returnedAsIs_inv h
     rw [deref_val, ho] at ho'
@@ -91,6 +92,27 @@ theorem site_of {Ck : Nat → Nat → Prop} (C : CallProp low target prog nt cre
     exact absurd ht (hbif _ hb)
   · exact .inl (chk g lf mf labels k f sf v hlf hmf hlab ho hv h)
   · exact .inr (.inr ⟨mf, labels, k, hmf, hlab, rfl, h⟩)
+  · exfalso
+    unfold mach_verify.segprod.tramp_checked at h
+    obtain ⟨b, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    cases b with
+    | true =>
+      obtain ⟨_, _, _, _, _, h0, -⟩ := trampShapeAt_inv hb
+      rw [deref_val, ho] at h0
+      cases h0
+      exact absurd ht (hpacked _ rfl)
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      split at h
+      · obtain ⟨i, hi, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨_, _, _, _, _, -, -, -, h3, -⟩ := trampShapeAt_inv h
+        have hi3 : i.val + 3 = k.val := by
+          have e1 := UScalar.sub_equiv k 3#usize
+          rw [hi] at e1
+          omega
+        rw [hi3, deref_val, ho] at h3
+        cases h3
+      · simp at h
 
 /-! ## An accepted `check_follows` is a `CheckAt` -/
 

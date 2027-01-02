@@ -237,26 +237,37 @@ theorem not_atFail_of_localCheck (hP : ProducerOf P) {s : MachEv.State World} {p
   · have heq : q.val = pc := by omega
     rw [← heq] at hlc
     exact OwnCheck.not_localCheck_of_checkAt K hlc
-  · obtain ⟨q', -, hq', ho, -, -⟩ := hlc
-    obtain ⟨op1, -, -, h1, -, hcmp, -, -⟩ := BeamcProofs.Top.CutCallProp.ownCheckAt_inv ho
-    rw [BeamcProofs.Ssa.deref_val] at h1
-    unfold opOf MachEv.Prog.opAt at hop
-    cases hops : P.prog.funcs[s.func]? with
-    | none => simp [hops] at hop
-    | some ops =>
-      have hmf := hP.ops _ _ hops
-      subst hmf
-      rw [hops] at hop
-      change (P.W s.func).mf.ops.val[s.m.pc]? = some (.CmpRI (P.W s.func).p0.ri.cret 0#i32) at hop
-      have hop' : (P.W s.func).mf.ops.val[q'.val + 1]? = some (.CmpRI (P.W s.func).p0.ri.cret 0#i32) := by
-        rw [hq', show pc + 1 = s.m.pc from hpc.symm]; exact hop
-      rw [hop'] at h1
-      cases Option.some.inj h1
-      unfold BeamcCore.CertCheck.mach_verify.segprod.is_cmp_value
-        BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE at hcmp
-      simp only [↓reduceIte, Aeneas.Std.lift, Std.bind_ok, Aeneas.Std.IScalar.cast,
-        Aeneas.Std.IScalar.hcast, Aeneas.Std.Result.ok.injEq] at hcmp
-      exact absurd hcmp (by decide)
+  · rcases hlc with ⟨q', -, hq', ho, -, -⟩ | ⟨-, -, -, -, -, -, hlbl, -⟩
+    · obtain ⟨op1, -, -, h1, -, hcmp, -, -⟩ := BeamcProofs.Top.CutCallProp.ownCheckAt_inv ho
+      rw [BeamcProofs.Ssa.deref_val] at h1
+      unfold opOf MachEv.Prog.opAt at hop
+      cases hops : P.prog.funcs[s.func]? with
+      | none => simp [hops] at hop
+      | some ops =>
+        have hmf := hP.ops _ _ hops
+        subst hmf
+        rw [hops] at hop
+        change (P.W s.func).mf.ops.val[s.m.pc]? = some (.CmpRI (P.W s.func).p0.ri.cret 0#i32) at hop
+        have hop' : (P.W s.func).mf.ops.val[q'.val + 1]? = some (.CmpRI (P.W s.func).p0.ri.cret 0#i32) := by
+          rw [hq', show pc + 1 = s.m.pc from hpc.symm]; exact hop
+        rw [hop'] at h1
+        cases Option.some.inj h1
+        unfold BeamcCore.CertCheck.mach_verify.segprod.is_cmp_value
+          BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE at hcmp
+        simp only [↓reduceIte, Aeneas.Std.lift, Std.bind_ok, Aeneas.Std.IScalar.cast,
+          Aeneas.Std.IScalar.hcast, Aeneas.Std.Result.ok.injEq] at hcmp
+        exact absurd hcmp (by decide)
+    · unfold opOf MachEv.Prog.opAt at hop
+      cases hops : P.prog.funcs[s.func]? with
+      | none => simp [hops] at hop
+      | some ops =>
+        have hmf := hP.ops _ _ hops
+        subst hmf
+        rw [hops] at hop
+        change (P.W s.func).mf.ops.val[s.m.pc]? = some (.CmpRI (P.W s.func).p0.ri.cret 0#i32) at hop
+        rw [hpc] at hop
+        rw [hlbl] at hop
+        cases hop
 
 /-- After a `Ret` step, `Raising` holds at `n + 1` only if `AtFail` holds there. -/
 theorem not_raising_of_ret (hP : ProducerOf P) {n : Nat}
