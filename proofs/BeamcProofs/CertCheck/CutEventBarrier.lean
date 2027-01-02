@@ -81,7 +81,7 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
       Forced Zn' (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) (ar2, st2) x w)
     (src : (SrcPart X c σs' pi ci ar0 w0 ps' vn (pw pi ar0 w0) st2.epoch.val
         (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') npin') ∧
-      TermValRegs X pi ar2 st2 vn σs') ∨
+      NonLeftTvr X pi ar2 st2 vn σs') ∨
       SrcOff X pi ci ar0 w0 ps' st2.epoch.val npin')
     (mvi : CohAtP (CutEnvV X entryCsr' pin (ma pi ar0 w0) Zn' npin'
         (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps') Zn'

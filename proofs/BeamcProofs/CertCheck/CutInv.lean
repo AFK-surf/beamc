@@ -998,6 +998,20 @@ theorem termValRegs_of_envDenote {X : CutCtx World} {pi : Std.Usize}
     have hr := (env.2.1 v hb hrd).1 hnr
     rw [hEv] at hr; exact hr.symm
 
+/-- Whether `σs` is waiting at a `LeftTerm` (`TailCallBif` / `TailCallApply`) exit row. -/
+def AtLeftTerm (X : CutCtx World) (σs : State World) : Prop :=
+  ∃ (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock),
+    X.f.blocks.val[b]? = some sb ∧
+    BeamcProofs.SsaSym.Ext.LeftTerm sb.term ∧
+    σs.frame.point.pc = blockPc X.f X.base b + sb.instrs.val.length
+
+/-- `TermValRegs` when `σs` is not at a `LeftTerm` exit (`SrcLeft` carries no `EnvDenote`
+and `src_row_at = ok none` there, so `apply_src_projs` is a no-op). -/
+abbrev NonLeftTvr (X : CutCtx World) (pi : Std.Usize) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
+    (st : certcheck_mach.MState) (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal))
+    (σs : State World) : Prop :=
+  ¬ AtLeftTerm X σs → TermValRegs X pi ar st vn σs
+
 /-- **`Inv`'s conclusion at one walk state** `y` (record `psT`) of path `pi`, with the literals the
 record holds (`psT.lits`: those the branches taken so far gave, less the ones a collection dropped; the
 start contract's own are empty on an accepted certificate, `check_mach_listed` refuses facts):
@@ -1034,7 +1048,7 @@ abbrev InvBody (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin
       BeamcProofs.CertCheck.Walk.AliveIn y.1 psT y.2.1.epoch) ∧
     ((SrcPart X c σs pi ci ar0 w0 psT vn (pw pi ar0 w0) y.2.1.epoch.val
         (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) npin) ∧
-      TermValRegs X pi y.1 y.2.1 vn σs) ∨
+      NonLeftTvr X pi y.1 y.2.1 vn σs) ∨
       SrcOff X pi ci ar0 w0 psT y.2.1.epoch.val npin) ∧
     TgtPc X W pin ci σt y
 

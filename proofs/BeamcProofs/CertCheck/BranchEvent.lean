@@ -498,7 +498,7 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
       (fun E ρ φ hc hp => (arm stp ch hstp hch Zn E ρ φ hc hp.1).1 cond th el hk)
   obtain ⟨hsrc, tvr⟩ : SrcPart X c σs pi ci ar0 w0 psT vn (pw pi ar0 w0) sy.epoch.val
       (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) npin) ∧
-      TermValRegs X pi ay sy vn σs :=
+      NonLeftTvr X pi ay sy vn σs :=
     match hsrc with
     | .inl h => h
     | .inr ho => (not_srcOff_of_branch (Reads.ofState σt.m) gcG hA ht hpc hsg hi fa
@@ -599,7 +599,7 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
       ⟨⟨e, alv, he, (BeamcProofs.RouteB.Cut.Word.alive_at_congr rfl _).trans ha, hr⟩, fun h => ?_⟩)
       rfl rfl (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h => h)
       (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h => h),
-      fun hpc' hnd w v x hw hval hvx hnr => by
+      fun hnl hpc' hnd w v x hw hval hvx hnr => by
         have hw1 : w ∈ st1.terms.val := by
           rw [est] at hw; dsimp only at hw
           rcases grown with rfl | ⟨gx, hgx, hif, -, -⟩
@@ -619,7 +619,7 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
           | some n0 =>
             have := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hg
             rw [hval] at this; cases this; rfl
-        exact tvr hpc' hnd w v x hw0 hval0 hvx hnr⟩
+        exact tvr hnl hpc' hnd w v x hw0 hval0 hvx hnr⟩
     obtain ⟨w, hw, hrep⟩ := h
     exact ⟨w, more _ _ hw, BeamcProofs.CertCheck.FinishBarrierWalk.laneRepr_mono hop.view hrep⟩
 
