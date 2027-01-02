@@ -721,18 +721,15 @@ theorem trampShapeAt_rerr {ops : Slice beamc_core.mach.MachOp} {labels : Slice S
   | true =>
   rw [if_pos rfl] at h
   obtain ⟨i7, hi7, h⟩ := (bind_eq_ok _ _ _).mp h
-  dsimp only at h
   by_cases hge7 : i7 ≥ Slice.len labels
   · rw [if_pos hge7] at h; cases Result.ok_injective h
   rw [if_neg hge7] at h
   obtain ⟨i9, hi9, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨atPos, hatPos, h⟩ := (bind_eq_ok _ _ _).mp h
-  dsimp only at h
   by_cases hge10 : atPos ≥ Slice.len ops
   · rw [if_pos hge10] at h; cases Result.ok_injective h
   rw [if_neg hge10] at h
   obtain ⟨i11, hi11, h⟩ := (bind_eq_ok _ _ _).mp h
-  dsimp only at h
   by_cases hge11 : i11 ≥ Slice.len ops
   · rw [if_pos hge11] at h; cases Result.ok_injective h
   rw [if_neg hge11] at h
