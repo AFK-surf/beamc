@@ -268,20 +268,29 @@ impl ProcDict {
         *self = Self::default();
     }
 
-    /// None if the scope has no room for them and a list of pairs.
-    pub(crate) fn sorted_entries(&self) -> Vec<(Eterm, Eterm)> {
-        if self.len > crate::scope::WIDE && !crate::scope::has_room_for::<[Eterm; 7]>(self.len) {
-            return Vec::new();
+    /// OTP leaves the order unspecified. Visit each slot once, without
+    /// comparing keys (a single key may itself be an arbitrarily deep term).
+    fn slots_for_list(&self) -> &[Slot] {
+        // Allow for the snapshot and the resulting list of pairs.
+        let room = self.len <= crate::scope::WIDE || crate::scope::has_room_for::<[Eterm; 7]>(self.len);
+        if room { &self.slots } else { &[] }
+    }
+
+    pub(crate) fn entries(&self) -> impl DoubleEndedIterator<Item = (Eterm, Eterm)> + '_ {
+        self.slots_for_list().iter().filter(|slot| !slot.is_empty()).map(|slot| (slot.key, slot.value))
+    }
+
+    // The caller needs to allocate on the same process while consuming
+    // these terms. Keep only the fields it needs, and check room first.
+    pub(crate) fn snapshot<T>(&self, mut project: impl FnMut((Eterm, Eterm)) -> T) -> Vec<T> {
+        let mut out = Vec::new();
+        for item in self.entries() {
+            if out.is_empty() {
+                out.reserve_exact(self.len);
+            }
+            out.push(project(item));
         }
-        let mut entries = Vec::with_capacity(self.len);
-        entries.extend(
-            self.slots
-                .iter()
-                .filter(|slot| !slot.is_empty())
-                .map(|slot| (slot.key, slot.value)),
-        );
-        term::sort_map_entries(&mut entries);
-        entries
+        out
     }
 
     pub(crate) fn visit_roots(&mut self, mut visit: impl FnMut(&mut Eterm)) {
@@ -301,6 +310,29 @@ mod tests {
     use super::*;
     use crate::heap::{self, HeapFrag};
     use crate::term::tests::HASH_TEST_KEYS;
+
+    #[test]
+    fn dictionary_enumeration_visits_each_live_slot_once() {
+        for n in [128, 2048] {
+            let mut dict = ProcDict::default();
+            for i in 0..n {
+                dict.put(Eterm::small(n - i), Eterm::small(i));
+            }
+            for i in (1..=n).step_by(3) {
+                dict.erase(Eterm::small(i));
+            }
+            let mut visited = 0;
+            let expected: Vec<_> = dict.slots.iter()
+                .filter(|s| !s.is_empty()).map(|s| (s.key, s.value)).collect();
+            let pairs = dict.snapshot(|pair| {
+                visited += 1;
+                pair
+            });
+            assert_eq!(pairs, expected);
+            assert_eq!(visited, dict.len);
+            assert!(dict.slots.len() <= 4 * visited);
+        }
+    }
 
     #[test]
     fn structural_keys_keep_probe_chains_short() {

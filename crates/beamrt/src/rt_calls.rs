@@ -117,7 +117,9 @@ pub(crate) fn own_half(p: &Process) -> Items {
         })
         .collect();
     let messages: Vec<_> = mbox.terms().map(show).collect();
-    let dictionary: Vec<_> = dict.sorted_entries().into_iter().map(|(k, v)| (show(k), show(v))).collect();
+    let mut entries: Vec<_> = dict.entries().collect();
+    crate::term::sort_map_entries(&mut entries);
+    let dictionary: Vec<_> = entries.into_iter().map(|(k, v)| (show(k), show(v))).collect();
     vec![
         ("identity", format!("{id} {started} {hibernating} {spawned_by:?} {initial_call:?}")),
         ("links", format!("{links:?}")),
