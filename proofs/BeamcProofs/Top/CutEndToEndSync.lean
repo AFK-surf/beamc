@@ -6576,8 +6576,8 @@ theorem nativeRefinesCut_of_followed_prog_weak
     intro n tr s' seg
     rw [RouteB.Checker.CutWholeRuns.edgeW, harch, hprogP, htbl, hruntime] at seg
     exact hguard seg
-  have F := fun τ => RouteB.Checker.FollowStubCut.follow_all_cut R0 hstat ulens hne hX hcert bP O safeCutW τ
-  have mf := fun τ => RouteB.Checker.StubRunCut.macroFactsCut_run R0 hstat ulens hne hX hcert bP O safeCutW τ
+  let F := fun τ => RouteB.Checker.FollowStubCut.follow_all_cut R0 hstat ulens hne hX hcert bP O safeCutW τ
+  let mf := fun τ => RouteB.Checker.StubRunCut.macroFactsCut_run R0 hstat ulens hne hX hcert bP O safeCutW τ
   have rfP := CutSelHopSync.runFactsRel_followed_cut R0 hstat ulens hne hX hcert bP O safeCutW ap hguardP live
   have rf : RunFactsRel
       (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime)
