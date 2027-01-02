@@ -341,7 +341,7 @@ private theorem not_propBlock_of_trampShapeAt {p : mach_verify.segprod.Prod}
       have hcf1' := Result.ok_injective hcf1
       subst hcf1'
       have hv2 : i2.val = at_.val + 2 := by
-        have e := UScalar.add_equiv i1 1#usize; rw [hi2] at e; dsimp only at e; omega
+        have e := UScalar.add_equiv i1 1#usize; rw [hi2] at e; omega
       exact ⟨1#u8, .inl rfl, i2, hv2, hst⟩
     | false =>
       rw [hso, if_neg (by decide)] at hcf1
@@ -350,7 +350,7 @@ private theorem not_propBlock_of_trampShapeAt {p : mach_verify.segprod.Prod}
       have hcf1' := Result.ok_injective hcf1
       subst hcf1'
       have hv2 : i2.val = at_.val + 2 := by
-        have e := UScalar.add_equiv i1 1#usize; rw [hi2] at e; dsimp only at e; omega
+        have e := UScalar.add_equiv i1 1#usize; rw [hi2] at e; omega
       exact ⟨2#u8, .inr rfl, i2, hv2, hst⟩
   obtain ⟨s1, hs1, i2, hi2v, hst⟩ := hst1
   have hs1_lt : s1 < 3#u8 := by rcases hs1 with rfl | rfl <;> decide
@@ -390,8 +390,9 @@ private theorem not_propBlock_of_trampShapeAt {p : mach_verify.segprod.Prod}
       obtain ⟨lt_t, eq_t⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ htgt
       rw [← hcast l_chk, List.getElem?_eq_getElem lt_t, eq_t]
     · rw [if_neg hlt_c] at htgt
-      have e := Result.ok_injective htgt
-      exact absurd (by simp [e]) hne_t
+      have e : tgt = mach_verify.segprod.NOPOS := (Result.ok_injective htgt).symm
+      rw [e] at hne_t
+      simp at hne_t
   have htv : tgt.val = pos.val + 4 := hpos_chk tgt hpt
   by_cases hne_i : tgt != i2
   swap
@@ -409,10 +410,10 @@ private theorem not_propBlock_of_trampShapeAt {p : mach_verify.segprod.Prod}
   have hs2_eq : s2 = s1 := (congrArg Prod.fst hjm_eq).symm
   have hi12_eq : i12 = tgt := (congrArg (fun p => p.2.1) hjm_eq).symm
   have hhp2_eq : hp2 = true := (congrArg (fun p => p.2.2) hjm_eq).symm
-  subst hs2_eq hi12_eq hhp2_eq
+  rw [hs2_eq, hi12_eq, hhp2_eq] at hi3 hst
   -- unfold step 3 (`i3 = tgt + 1 = pos + 5`: `CmpRI r0 imm5`)
   have hi3v : i3.val = pos.val + 5 := by
-    have e := UScalar.add_equiv tgt 1#usize; rw [hi3] at e; dsimp only at e; omega
+    have e := UScalar.add_equiv tgt 1#usize; rw [hi3] at e; omega
   rw [loop.eq_1] at hst
   obtain ⟨cf3, hcf3, hst⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hst
   dsimp only at hcf3
