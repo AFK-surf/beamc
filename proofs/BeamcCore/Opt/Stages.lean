@@ -7998,28 +7998,59 @@ def opt.wf.Ctx.instr
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                 Unit (core.convert.FromSame CompileError) residual
           | ssa.PrimOp.FloatFromTerm =>
-            let s2 := alloc.vec.Vec.deref dsts
-            let s3 := alloc.vec.Vec.deref args
-            let r2 ←
-              opt.wf.Ctx.prim_results self ssa.PrimOp.FloatFromTerm s2 s3
-            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-            match cf2 with
-            | core.ops.control_flow.ControlFlow.Continue _ =>
-              ok (core.result.Result.Ok ())
-            | core.ops.control_flow.ControlFlow.Break residual =>
-              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                Unit (core.convert.FromSame CompileError) residual
+            let i1 := alloc.vec.Vec.len args
+            if i1 != 1#usize
+            then
+              let ce ←
+                opt.wf.err (toStr "float conversion arity mismatch") self.fid
+              ok (core.result.Result.Err ce)
+            else
+              let s2 := alloc.vec.Vec.deref args
+              let r2 ← opt.wf.Ctx.want_all self s2 ssa.ValType.Term
+              let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+              match cf2 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                let s3 := alloc.vec.Vec.deref dsts
+                let s4 := alloc.vec.Vec.deref args
+                let r3 ←
+                  opt.wf.Ctx.prim_results self ssa.PrimOp.FloatFromTerm s3 s4
+                let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                match cf3 with
+                | core.ops.control_flow.ControlFlow.Continue _ =>
+                  ok (core.result.Result.Ok ())
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame CompileError) residual
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
           | ssa.PrimOp.FloatUnbox =>
-            let s2 := alloc.vec.Vec.deref dsts
-            let s3 := alloc.vec.Vec.deref args
-            let r2 ← opt.wf.Ctx.prim_results self ssa.PrimOp.FloatUnbox s2 s3
-            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-            match cf2 with
-            | core.ops.control_flow.ControlFlow.Continue _ =>
-              ok (core.result.Result.Ok ())
-            | core.ops.control_flow.ControlFlow.Break residual =>
-              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                Unit (core.convert.FromSame CompileError) residual
+            let i1 := alloc.vec.Vec.len args
+            if i1 != 1#usize
+            then
+              let ce ←
+                opt.wf.err (toStr "float conversion arity mismatch") self.fid
+              ok (core.result.Result.Err ce)
+            else
+              let s2 := alloc.vec.Vec.deref args
+              let r2 ← opt.wf.Ctx.want_all self s2 ssa.ValType.Term
+              let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+              match cf2 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                let s3 := alloc.vec.Vec.deref dsts
+                let s4 := alloc.vec.Vec.deref args
+                let r3 ←
+                  opt.wf.Ctx.prim_results self ssa.PrimOp.FloatUnbox s3 s4
+                let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                match cf3 with
+                | core.ops.control_flow.ControlFlow.Continue _ =>
+                  ok (core.result.Result.Ok ())
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame CompileError) residual
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
           | ssa.PrimOp.FloatBox =>
             let s2 := alloc.vec.Vec.deref dsts
             let s3 := alloc.vec.Vec.deref args
@@ -8031,28 +8062,74 @@ def opt.wf.Ctx.instr
             | core.ops.control_flow.ControlFlow.Break residual =>
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                 Unit (core.convert.FromSame CompileError) residual
-          | ssa.PrimOp.FloatArith _ =>
-            let s2 := alloc.vec.Vec.deref dsts
-            let s3 := alloc.vec.Vec.deref args
-            let r2 ← opt.wf.Ctx.prim_results self op s2 s3
-            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-            match cf2 with
-            | core.ops.control_flow.ControlFlow.Continue _ =>
-              ok (core.result.Result.Ok ())
-            | core.ops.control_flow.ControlFlow.Break residual =>
-              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                Unit (core.convert.FromSame CompileError) residual
-          | ssa.PrimOp.FloatArithUnchecked _ =>
-            let s2 := alloc.vec.Vec.deref dsts
-            let s3 := alloc.vec.Vec.deref args
-            let r2 ← opt.wf.Ctx.prim_results self op s2 s3
-            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-            match cf2 with
-            | core.ops.control_flow.ControlFlow.Continue _ =>
-              ok (core.result.Result.Ok ())
-            | core.ops.control_flow.ControlFlow.Break residual =>
-              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.FloatArith fop =>
+            let expected_args ←
+              match fop with
+              | ssa.FloatOp.Add => ok 2#usize
+              | ssa.FloatOp.Sub => ok 2#usize
+              | ssa.FloatOp.Mul => ok 2#usize
+              | ssa.FloatOp.Div => ok 2#usize
+              | ssa.FloatOp.Neg => ok 1#usize
+              | ssa.FloatOp.Sqrt => ok 1#usize
+            let i1 := alloc.vec.Vec.len args
+            if i1 != expected_args
+            then
+              let ce ←
+                opt.wf.err (toStr "float arithmetic arity mismatch") self.fid
+              ok (core.result.Result.Err ce)
+            else
+              let s2 := alloc.vec.Vec.deref args
+              let r2 ← opt.wf.Ctx.want_all self s2 ssa.ValType.F64
+              let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+              match cf2 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                let s3 := alloc.vec.Vec.deref dsts
+                let s4 := alloc.vec.Vec.deref args
+                let r3 ← opt.wf.Ctx.prim_results self op s3 s4
+                let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                match cf3 with
+                | core.ops.control_flow.ControlFlow.Continue _ =>
+                  ok (core.result.Result.Ok ())
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame CompileError) residual
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+          | ssa.PrimOp.FloatArithUnchecked fop =>
+            let expected_args ←
+              match fop with
+              | ssa.FloatOp.Add => ok 2#usize
+              | ssa.FloatOp.Sub => ok 2#usize
+              | ssa.FloatOp.Mul => ok 2#usize
+              | ssa.FloatOp.Div => ok 2#usize
+              | ssa.FloatOp.Neg => ok 1#usize
+              | ssa.FloatOp.Sqrt => ok 1#usize
+            let i1 := alloc.vec.Vec.len args
+            if i1 != expected_args
+            then
+              let ce ←
+                opt.wf.err (toStr "float arithmetic arity mismatch") self.fid
+              ok (core.result.Result.Err ce)
+            else
+              let s2 := alloc.vec.Vec.deref args
+              let r2 ← opt.wf.Ctx.want_all self s2 ssa.ValType.F64
+              let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+              match cf2 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                let s3 := alloc.vec.Vec.deref dsts
+                let s4 := alloc.vec.Vec.deref args
+                let r3 ← opt.wf.Ctx.prim_results self op s3 s4
+                let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                match cf3 with
+                | core.ops.control_flow.ControlFlow.Continue _ =>
+                  ok (core.result.Result.Ok ())
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame CompileError) residual
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
           | ssa.PrimOp.FloatCmp _ =>
             let s2 := alloc.vec.Vec.deref dsts
             let s3 := alloc.vec.Vec.deref args
@@ -9785,29 +9862,59 @@ def opt.wf.Ctx.instr
                 core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                   Unit (core.convert.FromSame CompileError) residual
             | ssa.PrimOp.FloatFromTerm =>
-              let s2 := alloc.vec.Vec.deref dsts
-              let s3 := alloc.vec.Vec.deref args
-              let r3 ←
-                opt.wf.Ctx.prim_results self ssa.PrimOp.FloatFromTerm s2 s3
-              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-              match cf3 with
-              | core.ops.control_flow.ControlFlow.Continue _ =>
-                ok (core.result.Result.Ok ())
-              | core.ops.control_flow.ControlFlow.Break residual =>
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                  Unit (core.convert.FromSame CompileError) residual
+              let i1 := alloc.vec.Vec.len args
+              if i1 != 1#usize
+              then
+                let ce ←
+                  opt.wf.err (toStr "float conversion arity mismatch") self.fid
+                ok (core.result.Result.Err ce)
+              else
+                let s2 := alloc.vec.Vec.deref args
+                let r3 ← opt.wf.Ctx.want_all self s2 ssa.ValType.Term
+                let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                match cf3 with
+                | core.ops.control_flow.ControlFlow.Continue _ =>
+                  let s3 := alloc.vec.Vec.deref dsts
+                  let s4 := alloc.vec.Vec.deref args
+                  let r4 ←
+                    opt.wf.Ctx.prim_results self ssa.PrimOp.FloatFromTerm s3 s4
+                  let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
+                  match cf4 with
+                  | core.ops.control_flow.ControlFlow.Continue _ =>
+                    ok (core.result.Result.Ok ())
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      Unit (core.convert.FromSame CompileError) residual
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame CompileError) residual
             | ssa.PrimOp.FloatUnbox =>
-              let s2 := alloc.vec.Vec.deref dsts
-              let s3 := alloc.vec.Vec.deref args
-              let r3 ←
-                opt.wf.Ctx.prim_results self ssa.PrimOp.FloatUnbox s2 s3
-              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-              match cf3 with
-              | core.ops.control_flow.ControlFlow.Continue _ =>
-                ok (core.result.Result.Ok ())
-              | core.ops.control_flow.ControlFlow.Break residual =>
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                  Unit (core.convert.FromSame CompileError) residual
+              let i1 := alloc.vec.Vec.len args
+              if i1 != 1#usize
+              then
+                let ce ←
+                  opt.wf.err (toStr "float conversion arity mismatch") self.fid
+                ok (core.result.Result.Err ce)
+              else
+                let s2 := alloc.vec.Vec.deref args
+                let r3 ← opt.wf.Ctx.want_all self s2 ssa.ValType.Term
+                let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                match cf3 with
+                | core.ops.control_flow.ControlFlow.Continue _ =>
+                  let s3 := alloc.vec.Vec.deref dsts
+                  let s4 := alloc.vec.Vec.deref args
+                  let r4 ←
+                    opt.wf.Ctx.prim_results self ssa.PrimOp.FloatUnbox s3 s4
+                  let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
+                  match cf4 with
+                  | core.ops.control_flow.ControlFlow.Continue _ =>
+                    ok (core.result.Result.Ok ())
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      Unit (core.convert.FromSame CompileError) residual
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame CompileError) residual
             | ssa.PrimOp.FloatBox =>
               let s2 := alloc.vec.Vec.deref dsts
               let s3 := alloc.vec.Vec.deref args
@@ -9819,28 +9926,74 @@ def opt.wf.Ctx.instr
               | core.ops.control_flow.ControlFlow.Break residual =>
                 core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                   Unit (core.convert.FromSame CompileError) residual
-            | ssa.PrimOp.FloatArith _ =>
-              let s2 := alloc.vec.Vec.deref dsts
-              let s3 := alloc.vec.Vec.deref args
-              let r3 ← opt.wf.Ctx.prim_results self op s2 s3
-              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-              match cf3 with
-              | core.ops.control_flow.ControlFlow.Continue _ =>
-                ok (core.result.Result.Ok ())
-              | core.ops.control_flow.ControlFlow.Break residual =>
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                  Unit (core.convert.FromSame CompileError) residual
-            | ssa.PrimOp.FloatArithUnchecked _ =>
-              let s2 := alloc.vec.Vec.deref dsts
-              let s3 := alloc.vec.Vec.deref args
-              let r3 ← opt.wf.Ctx.prim_results self op s2 s3
-              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-              match cf3 with
-              | core.ops.control_flow.ControlFlow.Continue _ =>
-                ok (core.result.Result.Ok ())
-              | core.ops.control_flow.ControlFlow.Break residual =>
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                  Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.FloatArith fop =>
+              let expected_args ←
+                match fop with
+                | ssa.FloatOp.Add => ok 2#usize
+                | ssa.FloatOp.Sub => ok 2#usize
+                | ssa.FloatOp.Mul => ok 2#usize
+                | ssa.FloatOp.Div => ok 2#usize
+                | ssa.FloatOp.Neg => ok 1#usize
+                | ssa.FloatOp.Sqrt => ok 1#usize
+              let i1 := alloc.vec.Vec.len args
+              if i1 != expected_args
+              then
+                let ce ←
+                  opt.wf.err (toStr "float arithmetic arity mismatch") self.fid
+                ok (core.result.Result.Err ce)
+              else
+                let s2 := alloc.vec.Vec.deref args
+                let r3 ← opt.wf.Ctx.want_all self s2 ssa.ValType.F64
+                let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                match cf3 with
+                | core.ops.control_flow.ControlFlow.Continue _ =>
+                  let s3 := alloc.vec.Vec.deref dsts
+                  let s4 := alloc.vec.Vec.deref args
+                  let r4 ← opt.wf.Ctx.prim_results self op s3 s4
+                  let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
+                  match cf4 with
+                  | core.ops.control_flow.ControlFlow.Continue _ =>
+                    ok (core.result.Result.Ok ())
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      Unit (core.convert.FromSame CompileError) residual
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame CompileError) residual
+            | ssa.PrimOp.FloatArithUnchecked fop =>
+              let expected_args ←
+                match fop with
+                | ssa.FloatOp.Add => ok 2#usize
+                | ssa.FloatOp.Sub => ok 2#usize
+                | ssa.FloatOp.Mul => ok 2#usize
+                | ssa.FloatOp.Div => ok 2#usize
+                | ssa.FloatOp.Neg => ok 1#usize
+                | ssa.FloatOp.Sqrt => ok 1#usize
+              let i1 := alloc.vec.Vec.len args
+              if i1 != expected_args
+              then
+                let ce ←
+                  opt.wf.err (toStr "float arithmetic arity mismatch") self.fid
+                ok (core.result.Result.Err ce)
+              else
+                let s2 := alloc.vec.Vec.deref args
+                let r3 ← opt.wf.Ctx.want_all self s2 ssa.ValType.F64
+                let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                match cf3 with
+                | core.ops.control_flow.ControlFlow.Continue _ =>
+                  let s3 := alloc.vec.Vec.deref dsts
+                  let s4 := alloc.vec.Vec.deref args
+                  let r4 ← opt.wf.Ctx.prim_results self op s3 s4
+                  let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
+                  match cf4 with
+                  | core.ops.control_flow.ControlFlow.Continue _ =>
+                    ok (core.result.Result.Ok ())
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      Unit (core.convert.FromSame CompileError) residual
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame CompileError) residual
             | ssa.PrimOp.FloatCmp _ =>
               let s2 := alloc.vec.Vec.deref dsts
               let s3 := alloc.vec.Vec.deref args
