@@ -176,6 +176,10 @@ private theorem vecIdx_of_sliceIdx {α} (v : alloc.vec.Vec α) (i : Usize) (x : 
   rw [alloc.vec.Vec.index_slice_index]
   unfold alloc.vec.Vec.index_usize
   unfold Slice.index_usize at h
+  have hv : (alloc.vec.Vec.deref v)[i]? = v[i.val]? := by
+    change (alloc.vec.Vec.deref v).val[i.val]? = v.val[i.val]?
+    rw [deref_val]
+  rw [hv] at h
   exact h
 
 /-- Extract list lookup from `Slice.index_usize`. -/
@@ -341,6 +345,7 @@ private theorem propFromLoop_ne_three_of_pastLabels
             simp only [bind_ok] at hpair
             have hpeq := Result.ok_injective hpair
             cases hpeq
+            dsimp only at hcf
             rw [hx1] at hcf
             simp only [bind_ok] at hcf
             have hcf_eq := Result.ok_injective hcf
