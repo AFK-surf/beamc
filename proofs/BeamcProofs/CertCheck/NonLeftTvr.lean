@@ -168,4 +168,64 @@ theorem name_field_terms_val {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     obtain ⟨_, _, _, hld, -⟩ := BeamcProofs.CertCheck.NameField.isField_cases hb
     rw [hval] at hld; cases hld
 
+/-- `apply_writes_loop1` preserves `st.terms` across all write locations (`Reg`, `Mem`, `Flags`). -/
+theorem apply_writes_loop1_terms {st1 st2 : certcheck_mach.MState}
+    {ws : Aeneas.Std.Slice opt_verify.seg.Write} {vals addrs : alloc.vec.Vec Std.U32}
+    {ok1 : Bool} {i : Std.Usize}
+    (h : certcheck_mach.apply_writes_loop1 st1 ws vals addrs ok1 i = ok st2) :
+    st2.terms = st1.terms := by
+  unfold certcheck_mach.apply_writes_loop1 at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun x : certcheck_mach.MState × Std.Usize => x.1.terms = st1.terms)
+    (fun st => st.terms = st1.terms) ?_ ?_ _ _ rfl h
+  · rintro ⟨s, j⟩ y' ht step
+    unfold certcheck_mach.apply_writes_loop1.body at step; dsimp only at step
+    split at step
+    · split at step
+      · obtain ⟨w, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨s3, hs3, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+        have hts : s3.terms = s.terms := by
+          cases hloc : w.loc with
+          | Reg rr =>
+            rw [hloc] at hs3; simp only at hs3
+            obtain ⟨_, -, hreg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs3
+            unfold certcheck_mach.reg_set at hreg
+            obtain ⟨_, -, hreg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hreg
+            try dsimp only at hreg
+            split at hreg
+            · obtain ⟨⟨k, _⟩, -, hreg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hreg
+              change (if k = _ then _ else _) = _ at hreg
+              split at hreg
+              · obtain ⟨⟨⟨_, _⟩, _⟩, -, hreg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hreg
+                rw [← Result.ok_injective hreg]
+              · obtain ⟨_, -, hreg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hreg
+                rw [← Result.ok_injective hreg]
+            · obtain ⟨_, -, hreg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hreg
+              rw [← Result.ok_injective hreg]
+          | Mem _ _ =>
+            rw [hloc] at hs3; simp only at hs3
+            obtain ⟨_, -, hs3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs3
+            obtain ⟨_, -, hs3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs3
+            obtain ⟨_, -, hs3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs3
+            rw [← Result.ok_injective hs3]
+          | Flags =>
+            rw [hloc] at hs3; simp only at hs3
+            obtain ⟨_, -, hs3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs3
+            rw [← Result.ok_injective hs3]
+        exact hts.trans ht
+      · cases Result.ok_injective step
+    · cases Result.ok_injective step
+  · rintro ⟨s, j⟩ y' ht step
+    unfold certcheck_mach.apply_writes_loop1.body at step; dsimp only at step
+    split at step
+    · split at step
+      · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+      · cases Result.ok_injective step; exact ht
+    · cases Result.ok_injective step; exact ht
+
 end BeamcProofs.CertCheck.CutWalk
