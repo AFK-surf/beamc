@@ -14740,14 +14740,11 @@ theorem liftSsaExt_step_stuck_drain
 /-- **Unified `hstop` closure helper for `nativeRefinesCut_of_followed_prog_quiet_pw_bif`**,
 composing `liftGuard_sourceStep_{done,stuck}_drain` and `liftSsaExt_step_{done,stuck}_drain`. -/
 theorem hstop_of_drain_steps
-    {runtime : Runtime World} {rc : LiftResumable.ResumableConfig}
+    {runtime : Runtime World}
     {folded : LiftGuard.SourceProgram} {lifted : LiftSsaExt.Program}
     {s0' atEnd : FullMachine.State World}
     {pending : List (Bool × FullVal)} {w' : World}
     (noNext : ∀ events s', LiftGuard.sourceStep runtime folded s0' ≠ .next events s')
-    (hmatch : LiftResumable.StopMatch rc
-      (LiftGuard.sourceStep runtime folded s0')
-      (LiftSsaExt.step runtime lifted atEnd))
     (hnotBlk : ∀ ev sw, LiftGuard.sourceStep runtime folded s0' ≠ .blocked ev sw)
     (hsrcStep : match folded with
       | .reference code =>
