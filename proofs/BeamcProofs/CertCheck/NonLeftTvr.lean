@@ -3150,26 +3150,38 @@ theorem srcRows_notStartRd_to_end {X : CutCtx World} {pi : Std.Usize} {b0 b k : 
   rcases h with ⟨rfl, rfl, rfl⟩ | ⟨wS, kk, sb, arm, fr, bu, hbu, hsb, harm, hfr, rows, rfl⟩
   · exact walkRun_notStartRd hrest nb hne_res hlen_res hres_ne hdefs_lt hdefs_ne hintern_ne hbp_ne h0
   · rcases Relation.ReflTransGen.cases_head hrest with rfl | ⟨y, hs, rest⟩
-    · exact absurd (last_not_going last rfl hbk) id
+    · exfalso
+      obtain ⟨a, ha, -⟩ := Option.map_eq_some_iff.mp hbk
+      have hlt_bi : bi.val < X.cert.cut.paths.val[pi.val].f_blocks.val.length :=
+        (List.getElem?_eq_some_iff.mp ha).1
+      unfold walkBody certcheck_mach.path_check.src_walk_loop1.body at last
+      dsimp only at last
+      rw [if_pos rfl, if_pos (by scalar_tac)] at last
+      obtain ⟨⟨⟨_, _⟩, _, _, _⟩, -, last⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp last
+      obtain ⟨_, -, last⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp last
+      cases Result.ok_injective last
     have hnb_o : ∀ e, y.2.2.2.1 ≠ .Bad e := step_nb hs rest nb
     obtain ⟨-, -, o, more, ar1, ps1, w1, bi1, hblk, -, rfl⟩ := walk_cont hs
     obtain ⟨b', ps2, body, tail⟩ := src_block_spec hblk hnb_o
-    obtain ⟨_, arm', sb', fr', nfail, arR, psR, wR, left, k1, hb', harm', hsb', hfr', -, chain, hstop, hmid⟩ := body
+    obtain ⟨hbi, arm', sb', fr', nfail, arR, psR, wR, left, k1, hb', harm', hsb', hfr', -, chain, hstop, hmid⟩ := body
     have hbeq : b' = bu := by
+      obtain ⟨a, ha, hbv⟩ := Option.map_eq_some_iff.mp hbk
+      rw [List.getElem?_eq_getElem hbi] at ha
+      cases ha
       apply UScalar.eq_of_val_eq
-      rw [hb', hbu]
-      simpa using hbk
-    subst hbeq
-    have hsb_eq : sb' = sb := Option.some.inj (hsb'.symm.trans hsb)
-    subst hsb_eq
+      rw [hb', hbu, ← hbv]
+    subst bu
+    have hsb_eq : sb' = sb := Option.some.inj (hsb'.symm.trans (by rw [← hbu]; exact hsb))
+    subst sb
     have harm_eq : arm' = arm := Option.some.inj (harm'.symm.trans harm)
-    subst harm_eq
+    subst arm
     have hfr_eq : fr' = fr := Result.ok_injective (hfr'.symm.trans hfr)
-    subst hfr_eq
+    subst fr
     have htail_rows := contStep_subchain rows chain (fun x hx => by
       obtain ⟨hklt, hln, -⟩ := blk_cont hx
       rcases hstop with hge | hne_l
-      · omega
+      · change _ < _ at hklt
+        exact absurd (lt_of_lt_of_le hklt hge) (lt_irrefl _)
       · exact hne_l hln)
     have hps2 : NotStartRd ps2 v := by
       rcases hmid with ⟨hl, -, rfl, -⟩ | ⟨hl, -, ps3, st3, ⟨i2, -, hterm⟩, -, rfl⟩
@@ -3203,22 +3215,22 @@ theorem srcRows_notStartRd_to_end {X : CutCtx World} {pi : Std.Usize} {b0 b k : 
           blkRun_notStartRd htail_rows rfl hl hne_res hlen_res hres_ne hdefs_lt hdefs_ne hintern_ne h0
         rcases tail with ⟨t, a, ho_eq, _⟩ | ⟨hxr, -, rfl⟩
         · rw [ho_eq] at hterm
-          rcases (BeamcProofs.SsaSym.Ext.src_term_edge hterm hsb).2 with hj | hsw | ⟨args, htd⟩
+          rcases (BeamcProofs.SsaSym.Ext.src_term_edge hterm hsb').2 with hj | hsw | ⟨args, htd⟩
           · simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf] using
-              src_term_edge_notStartRd hsb (.inl hj) hterm hpsR
+              src_term_edge_notStartRd hsb' (.inl hj) hterm hpsR
           · simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf] using
-              src_term_edge_notStartRd hsb (.inr hsw) hterm hpsR
+              src_term_edge_notStartRd hsb' (.inr hsw) hterm hpsR
           · unfold certcheck_mach.path_check.src_term at hterm
-            obtain ⟨sb', hsb', hterm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hterm
-            obtain ⟨lt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb'
-            have heq : X.f.blocks.val[bu.val]'lt = sb :=
-              Option.some.inj ((List.getElem?_eq_getElem lt).symm.trans hsb)
+            obtain ⟨sb'', hsb'', hterm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hterm
+            obtain ⟨lt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb''
+            have heq : X.f.blocks.val[b'.val]'lt = sb' :=
+              Option.some.inj ((List.getElem?_eq_getElem lt).symm.trans hsb')
             obtain ⟨_, -, hterm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hterm
             obtain ⟨⟨_, arS'⟩, -, hterm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hterm
             cases hov : arS'.overflow
             case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hov hterm) (fun e => by cases Result.ok_injective e)
             replace hterm := BeamcProofs.SsaSym.Ext.iteB_f hov hterm
-            have hn : (X.f.blocks.val[bu.val]'lt).term = .TailCallDirect X.f.id args := by rw [heq, htd]
+            have hn : (X.f.blocks.val[b'.val]'lt).term = .TailCallDirect X.f.id args := by rw [heq, htd]
             rw [hn] at hterm; dsimp only at hterm
             obtain ⟨b1, -, hterm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hterm
             cases hb1 : b1
@@ -3238,14 +3250,14 @@ theorem srcRows_notStartRd_to_end {X : CutCtx World} {pi : Std.Usize} {b0 b k : 
               simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, e.2.2.1] using hpsR
         · rcases hxr with ⟨t, ho_eq⟩ | ⟨c, r, ho_eq⟩
           · rw [ho_eq] at hterm
-            by_cases hlt : BeamcProofs.SsaSym.Ext.LeftTerm sb.term
-            · obtain ⟨_, _, _, _, _, _, hpb, -, -, -⟩ := BeamcProofs.SsaSym.Ext.src_term_left hterm hsb hlt
+            by_cases hlt : BeamcProofs.SsaSym.Ext.LeftTerm sb'.term
+            · obtain ⟨_, _, _, _, _, _, hpb, -, -, -⟩ := BeamcProofs.SsaSym.Ext.src_term_left hterm hsb' hlt
               obtain ⟨_, _, hp_eq⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
               simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, hp_eq] using hpsR
-            · obtain ⟨_, _, -, -, -, -, -, hps_eq, -⟩ := BeamcProofs.SsaSym.Ext.src_term_exit hterm hsb hlt
+            · obtain ⟨_, _, -, -, -, -, -, hps_eq, -⟩ := BeamcProofs.SsaSym.Ext.src_term_exit hterm hsb' hlt
               simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, hps_eq] using hpsR
           · rw [ho_eq] at hterm
-            obtain ⟨_, _, _, -, -, -, -, -, -, hps_eq⟩ := BeamcProofs.SsaSym.Ext.src_term_raise hterm hsb
+            obtain ⟨_, _, _, -, -, -, -, -, -, hps_eq⟩ := BeamcProofs.SsaSym.Ext.src_term_raise hterm hsb'
             simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, hps_eq] using hpsR
     have hps1 : NotStartRd ps1 v := by
       rcases tail with ⟨t, a, rfl, ⟨-, -, -, hbp⟩ | ⟨-, -, rfl⟩⟩ | ⟨-, -, rfl⟩
@@ -3275,7 +3287,7 @@ theorem srcRows_notStartRd_to_end {X : CutCtx World} {pi : Std.Usize} {b0 b k : 
                     obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, _, _, -, -, -, ha_empty⟩ :=
                       BeamcProofs.SsaSym.Ext.src_row_taken hrow
                     simp [BeamcProofs.Ssa.deref_val, ha_empty] at hx
-            · exact hbp_ne arR X.f X.cert.paths.val[pi.val] psR bu i2 wR t a ar1 ps3 w1 hterm x
+            · exact hbp_ne arR X.f X.cert.paths.val[pi.val] psR b' i2 wR t a ar1 ps3 w1 hterm x
                 (by simpa [BeamcProofs.Ssa.deref_val] using hx))
           hps2
       · exact hps2
