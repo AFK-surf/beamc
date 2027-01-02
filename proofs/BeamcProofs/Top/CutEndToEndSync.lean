@@ -9699,9 +9699,9 @@ private theorem liftPrim_eval_drain_of_quiet
         have hmb := prim_eval_values_mailbox_eq_of_quiet hnm' hq hev
         refine ⟨?_, hw.2.1, hw.2.2, hmb⟩
         change (match Prim.eval runtime caller (drainProc proc pending w') p args with
-          | .values _ next events => .values [if boxed then .atom atomTrue else .bool true] next events
-          | .failed _ _ _ => .values [if boxed then .atom atomFalse else .bool false] (drainProc proc pending w')
-          | .malformed => .malformed) = _
+          | PrimOutcome.values _ next events => PrimOutcome.values [if boxed then .atom atomTrue else .bool true] next events
+          | PrimOutcome.failed _ _ _ => PrimOutcome.values [if boxed then .atom atomFalse else .bool false] (drainProc proc pending w')
+          | PrimOutcome.malformed => PrimOutcome.malformed) = _
         have hw' : Prim.eval runtime caller (drainProc proc pending w') p args =
             .values ds (drainProc p1 pending w') t1 := by
           simpa [drainProc, hmb] using hw.1
@@ -9900,10 +9900,16 @@ theorem liftSsaExt_exec_drain_of_quiet
             rw [hev] at hnext
             obtain ⟨htrQ, b, hb, _⟩ := eraseInternalEvents_prepend_left hnext hq
             have hmb0 := prim_eval_failed_mailbox_eq_of_quiet hblock htrQ hev
-            cases pb.failBlock with
+            cases hf : pb.failBlock with
             | some target =>
-              exact (unwind_mailbox_eq hb).trans hmb0
+              rw [hf] at hb; dsimp only at hb
+              unfold FullMachine.jump at hb
+              by_cases hle : target ≤ s.frame.point.pc <;>
+                simp only [FullMachine.State.charge, FullMachine.State.atPc, hle, ↓reduceIte,
+                  TracedStep.prepend] at hb <;>
+                (repeat split at hb) <;> (try simp at hb) <;> (try obtain ⟨-, rfl⟩ := hb) <;> exact hmb0
             | none =>
+              rw [hf] at hb; dsimp only at hb
               exact (unwind_mailbox_eq hb).trans hmb0
       have hst : drainState s' pending w' =
           { s' with process := { pid := s'.process.pid, reds := s'.process.reds, heap := s'.process.heap, mailbox := CertCheck.WorldAhead.enqueueAll s.process.mailbox pending, world := w' } } := by
@@ -9947,7 +9953,7 @@ theorem liftSsaExt_exec_drain_of_quiet
             have htev : tev = ev := by
               unfold LiftSsaExt.Program.finishTailCall at hnext
               split at hnext <;> simp only [TracedStep.next.injEq] at hnext <;> exact hnext.1
-            subst htev
+            subst tev
             rw [tailBuiltinReturns_drain_of_quiet hq ht]
             have ⟨htD, hp, hw⟩ := fullSsa_execTerm_drain_of_quiet (pending := pending) (w' := w') trivial hq ht
             rw [htD]
@@ -9987,7 +9993,7 @@ theorem liftSsaExt_exec_drain_of_quiet
             have htev : tev = ev := by
               unfold LiftSsaExt.Program.finishTailCall at hnext
               split at hnext <;> simp only [TracedStep.next.injEq] at hnext <;> exact hnext.1
-            subst htev
+            subst tev
             rw [tailBuiltinReturns_drain_of_quiet hq ht]
             have ⟨htD, hp, hw⟩ := fullSsa_execTerm_drain_of_quiet (pending := pending) (w' := w') trivial hq ht
             rw [htD]
@@ -10027,7 +10033,7 @@ theorem liftSsaExt_exec_drain_of_quiet
             have htev : tev = ev := by
               unfold LiftSsaExt.Program.finishTailCall at hnext
               split at hnext <;> simp only [TracedStep.next.injEq] at hnext <;> exact hnext.1
-            subst htev
+            subst tev
             rw [tailBuiltinReturns_drain_of_quiet hq ht]
             have ⟨htD, hp, hw⟩ := fullSsa_execTerm_drain_of_quiet (pending := pending) (w' := w') trivial hq ht
             rw [htD]
@@ -10056,7 +10062,7 @@ theorem liftSsaExt_exec_drain_of_quiet
         dsimp only [LiftSsaExt.exec, FullSsa.exec] at hnext ⊢
         exact fullSsa_execTerm_drain_of_quiet trivial hq hnext
   | primitive op args writes failure =>
-    dsimp only [LiftSsaExt.exec, LiftSsaExt.execPrimitive] at hnext ⊢
+    dsimp only [LiftSsaExt.exec] at hnext ⊢
     cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
     | none => rw [hargs] at hnext; cases hnext
     | some vals =>
@@ -10107,7 +10113,7 @@ theorem liftSsaExt_exec_drain_of_quiet
           rw [← hst]
           simpa [FullMachine.State.raise] using hraise
   | caughtPrimitive op args writes handler =>
-    dsimp only [LiftSsaExt.exec, LiftSsaExt.execPrimitive] at hnext ⊢
+    dsimp only [LiftSsaExt.exec] at hnext ⊢
     cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
     | none => rw [hargs] at hnext; cases hnext
     | some vals =>
@@ -10148,7 +10154,7 @@ theorem liftSsaExt_exec_drain_of_quiet
           exact ⟨rfl, hp, hw⟩
   | caughtCall call handler =>
     have ⟨hD, hp, hw⟩ := fullSsa_caughtCall_drain_of_quiet (p := p.tables)
-      (pending := pending) (w' := w') hblock hq hnext
+      (pending := pending) (w' := w') hblock hq (by exact hnext)
     exact ⟨hD, hp, hw⟩
   | select kind operand cases fallback =>
     dsimp only [LiftSsaExt.exec] at hnext ⊢
@@ -10230,9 +10236,12 @@ theorem liftSsaExt_step_drain_of_quiet
   | reference code =>
     dsimp only [LiftSsaExt.step] at hnext ⊢
     cases hf : (code.blocks s.currentModule)[s.frame.point.pc]? with
-    | none => simp [LiftSsaExt.Program.fetch, hf] at hblock
+    | none =>
+      rw [LiftSsaExt.Program.fetch, show s.frame.point.modAtom = s.currentModule from rfl, hf] at hblock
+      exact hblock.elim
     | some rb =>
-      simp only [LiftSsaExt.Program.fetch, hf] at hblock ⊢
+      rw [LiftSsaExt.Program.fetch, show s.frame.point.modAtom = s.currentModule from rfl, hf] at hblock
+      dsimp only at hblock
       have hblk : match (LiftSsaExt.Block.reference rb) with
         | .reference (.prim pb) => isNonMailboxPrim pb.op
         | .reference (.control (.recvWait _ _)) | .reference (.control (.recvWaitForever _)) => False
@@ -10245,7 +10254,10 @@ theorem liftSsaExt_step_drain_of_quiet
         | .select _ _ _ _ => True
         | .landing _ _ => True
         | .recvPeek _ _ | .recvWait _ _ | .recvWaitForever => False := by
-        cases rb <;> exact hblock
+        cases rb with
+        | prim pb => exact hblock
+        | ext e => exact hblock.elim
+        | control term => cases term <;> exact hblock
       have hnext' : LiftSsaExt.exec runtime (.reference code) s (.reference rb) = .next ev s' := by
         unfold FullSsa.step at hnext
         rw [hf] at hnext
@@ -10255,7 +10267,6 @@ theorem liftSsaExt_step_drain_of_quiet
         | control term =>
           cases term with
           | ret _ | retMany _ =>
-            change FullSsa.execTerm runtime code s _ = .next ev s' at hnext
             simpa [LiftSsaExt.exec, LiftSsaExt.Program.returnInput] using hnext
           | callImport _ _ _ mode | callApply _ _ _ mode | callClosure _ _ mode =>
             cases mode <;> simpa [LiftSsaExt.exec, LiftSsaExt.Program.finishTailCall_reference] using hnext
@@ -10278,9 +10289,12 @@ theorem liftSsaExt_step_drain_of_quiet
   | extended tables blocks =>
     dsimp only [LiftSsaExt.step] at hnext ⊢
     cases hf : (blocks s.currentModule)[s.frame.point.pc]? with
-    | none => simp [LiftSsaExt.Program.fetch, hf] at hblock
+    | none =>
+      rw [LiftSsaExt.Program.fetch, show s.frame.point.modAtom = s.currentModule from rfl, hf] at hblock
+      exact hblock.elim
     | some blk =>
-      simp only [LiftSsaExt.Program.fetch, hf] at hblock ⊢
+      rw [LiftSsaExt.Program.fetch, show s.frame.point.modAtom = s.currentModule from rfl, hf] at hblock
+      dsimp only at hblock
       rw [hf] at hnext
       exact liftSsaExt_exec_drain_of_quiet (p := .extended tables blocks) hblock hq hnext
 
