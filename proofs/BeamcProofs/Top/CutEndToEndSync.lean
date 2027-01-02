@@ -7883,4 +7883,97 @@ theorem fullSsa_execPrim_stuck_drain_of_eval
           dsimp only [drainState]
           rw [hresD]
 
+/-- `FullSsa.step` returning `.done` is preserved identically under `drainState` on any `.prim`
+or non-`receive` `.control` block (combining `fullSsa_execPrim_done_drain_of_eval` and
+`fullSsa_execTerm_done_drain`). -/
+theorem fullSsa_step_done_drain
+    {runtime : Runtime World} {p : FullSsa.Program}
+    {s : FullMachine.State World} {blk : FullSsa.Block} {ev : Trace} {final : Final}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hblk : (p.blocks s.currentModule)[s.frame.point.pc]? = some blk)
+    (heval : match blk with
+      | .prim pb =>
+        ∀ args,
+          match pb.op.eval runtime s.currentModule s.process args with
+          | .values defs proc tr =>
+            pb.op.eval runtime s.currentModule (drainState s pending w').process args =
+            .values defs (drainProc proc pending w') tr
+          | .failed exc proc tr =>
+            pb.op.eval runtime s.currentModule (drainState s pending w').process args =
+            .failed exc (drainProc proc pending w') tr
+          | .malformed =>
+            pb.op.eval runtime s.currentModule (drainState s pending w').process args = .malformed
+      | .control (.recvWait _ _) | .control (.recvWaitForever _) => False
+      | .control _ => True
+      | .ext _ => False)
+    (hcallDone : ∀ m f xs mode,
+      FullMachine.callExt runtime p.exports p.funs s m f xs mode = .done ev final →
+      FullMachine.callExt runtime p.exports p.funs (drainState s pending w') m f xs mode =
+        .done ev final)
+    (hfunDone : ∀ fn xs mode,
+      FullMachine.callFun runtime p.exports p.funs s fn xs mode = .done ev final →
+      FullMachine.callFun runtime p.exports p.funs (drainState s pending w') fn xs mode =
+        .done ev final)
+    (happlyDone : ∀ m f xs mode,
+      FullMachine.apply runtime p.exports p.funs s m f xs mode = .done ev final →
+      FullMachine.apply runtime p.exports p.funs (drainState s pending w') m f xs mode =
+        .done ev final)
+    (hdone : FullSsa.step runtime p s = .done ev final) :
+    FullSsa.step runtime p (drainState s pending w') = .done ev final := by
+  have hblkD : (p.blocks (drainState s pending w').currentModule)[
+      (drainState s pending w').frame.point.pc]? = some blk := hblk
+  simp only [FullSsa.step, hblk, hblkD, FullSsa.exec] at hdone ⊢
+  cases blk with
+  | prim pb => exact fullSsa_execPrim_done_drain_of_eval heval hdone
+  | control term =>
+    exact fullSsa_execTerm_done_drain
+      (by cases term <;> first | exact heval | trivial)
+      hcallDone hfunDone happlyDone hdone
+  | ext _ => exact heval.elim
+
+/-- `FullSsa.step` returning `.stuck` is preserved identically under `drainState` on any `.prim`
+or non-`receive` `.control` block (combining `fullSsa_execPrim_stuck_drain_of_eval` and
+`fullSsa_execTerm_stuck_drain`). -/
+theorem fullSsa_step_stuck_drain
+    {runtime : Runtime World} {p : FullSsa.Program}
+    {s : FullMachine.State World} {blk : FullSsa.Block}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hblk : (p.blocks s.currentModule)[s.frame.point.pc]? = some blk)
+    (heval : match blk with
+      | .prim pb =>
+        ∀ args,
+          match pb.op.eval runtime s.currentModule s.process args with
+          | .values defs proc tr =>
+            pb.op.eval runtime s.currentModule (drainState s pending w').process args =
+            .values defs (drainProc proc pending w') tr
+          | .failed exc proc tr =>
+            pb.op.eval runtime s.currentModule (drainState s pending w').process args =
+            .failed exc (drainProc proc pending w') tr
+          | .malformed =>
+            pb.op.eval runtime s.currentModule (drainState s pending w').process args = .malformed
+      | .control (.recvWait _ _) | .control (.recvWaitForever _) => False
+      | .control _ => True
+      | .ext _ => False)
+    (hcallStuck : ∀ m f xs mode,
+      FullMachine.callExt runtime p.exports p.funs s m f xs mode = .stuck →
+      FullMachine.callExt runtime p.exports p.funs (drainState s pending w') m f xs mode = .stuck)
+    (hfunStuck : ∀ fn xs mode,
+      FullMachine.callFun runtime p.exports p.funs s fn xs mode = .stuck →
+      FullMachine.callFun runtime p.exports p.funs (drainState s pending w') fn xs mode = .stuck)
+    (happlyStuck : ∀ m f xs mode,
+      FullMachine.apply runtime p.exports p.funs s m f xs mode = .stuck →
+      FullMachine.apply runtime p.exports p.funs (drainState s pending w') m f xs mode = .stuck)
+    (hstuck : FullSsa.step runtime p s = .stuck) :
+    FullSsa.step runtime p (drainState s pending w') = .stuck := by
+  have hblkD : (p.blocks (drainState s pending w').currentModule)[
+      (drainState s pending w').frame.point.pc]? = some blk := hblk
+  simp only [FullSsa.step, hblk, hblkD, FullSsa.exec] at hstuck ⊢
+  cases blk with
+  | prim pb => exact fullSsa_execPrim_stuck_drain_of_eval heval hstuck
+  | control term =>
+    exact fullSsa_execTerm_stuck_drain
+      (by cases term <;> first | exact heval | trivial)
+      hcallStuck hfunStuck happlyStuck hstuck
+  | ext _ => exact heval.elim
+
 end BeamcProofs.Top.CutEndToEndSync
