@@ -1102,10 +1102,10 @@ theorem tailNext_env_readable {f : BeamcCore.Opt.ssa.SsaFunction}
     ⟨-, vi, i1, d, ps1, hd, -, -, -, he, hr, -⟩
   · exact ⟨rfl, fun _ _ => rfl⟩
   · exact ⟨hr, fun v hv => by
-      rw [he, List.getElem?_set_ne (hv vi (by rw [hd]; simp)).symm]⟩
+      rw [he, List.getElem?_set_ne (hv (vi, i1) (by rw [hd]; simp))]⟩
   · exact ⟨hr, fun v hv => by
-      rw [he, List.getElem?_set_ne (hv vi (by rw [hd]; simp)).symm]⟩
+      rw [he, List.getElem?_set_ne (hv (vi, i0) (by rw [hd]; simp))]⟩
   · exact ⟨hr, fun v hv => by
-      rw [he, List.getElem?_set_ne (hv vi (by rw [hd]; simp)).symm]⟩
+      rw [he, List.getElem?_set_ne (hv (vi, i1) (by rw [hd]; simp))]⟩
 
 end BeamcProofs.CertCheck.CutWalk
