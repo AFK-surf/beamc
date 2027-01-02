@@ -926,7 +926,7 @@ private theorem smf_step_instr_preserves
               rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
               nomatch Result.ok_injective step
         · have := ControlFlow.done.inj (Result.ok_injective step); subst this; rfl
-    subst hsm_a
+    subst sm_a
     have hp1 : (if missing = true then ok ((2#u8, ar, sm0) : Std.U8 × BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.path_check.SmfCur)
       else do
         let (isym, ar1) ← certcheck_mach.path_check.instr_sym ar f ins (alloc.vec.Vec.deref args)
