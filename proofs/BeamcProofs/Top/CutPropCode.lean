@@ -166,11 +166,14 @@ private theorem trampShapeAt_rerr {ops : Slice beamc_core.mach.MachOp} {labels :
   | true =>
   rw [if_pos rfl] at h
   obtain ⟨i7, hi7, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  have hi7_eq : i7 = UScalar.cast .Usize l_rerr := by simpa using Result.ok_injective hi7
+  have hi7_eq : i7 = UScalar.cast .Usize l_rerr := by simpa using (Result.ok_injective hi7).symm
   subst hi7_eq
   by_cases hge_l : UScalar.cast .Usize l_rerr ≥ Slice.len labels
   · rw [if_pos hge_l] at h; cases Result.ok_injective h
   rw [if_neg hge_l] at h
+  obtain ⟨i9, hi9, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have hi9_eq : i9 = UScalar.cast .Usize l_rerr := by simpa using (Result.ok_injective hi9).symm
+  subst hi9_eq
   obtain ⟨at_, hat, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   by_cases hge_a : at_ ≥ Slice.len ops
   · rw [if_pos hge_a] at h; cases Result.ok_injective h
@@ -230,8 +233,9 @@ private theorem not_propBlock_of_trampShapeAt {p : mach_verify.segprod.Prod}
   have hlen_r : l_rerr.val < p.label_pos.val.length := (List.getElem?_eq_some_iff.mp hpos_rerr).1
   unfold mach_verify.segprod.prop_block at hp
   obtain ⟨i0, hi0, hp⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hp
-  have hi0_eq : i0 = UScalar.cast .Usize l_rerr := by simpa using Result.ok_injective hi0
+  have hi0_eq : i0 = UScalar.cast .Usize l_rerr := by simpa using (Result.ok_injective hi0).symm
   subst hi0_eq
+  dsimp only at hp
   have hlt_r : UScalar.cast .Usize l_rerr < alloc.vec.Vec.len p.label_pos := by
     change (UScalar.cast .Usize l_rerr).val < p.label_pos.val.length; rw [hcast]; exact hlen_r
   rw [if_pos hlt_r] at hp
@@ -543,16 +547,15 @@ theorem direct_code (rd : RunData) (h : certcheck_mach.path_check.check_program_
           obtain ⟨nl, n1, t0, y, hnl, hn1, hres, hloop, hy2, hlp⟩ := (A.calls g hg).scan
           have htbl := BeamcProofs.RouteB.Checker.LabelTables.scan_table hres hloop hy2
           have hlt_c : l_chk'.val < nl.val := by
-            have := (List.getElem?_eq_some_iff.mp ht).1
-            have hb_chk := F.below l_chk' (q.val + 4) (by rw [← em]; exact h4')
+            have hb_chk := F.below (q.val + 4) l_chk' (by rw [em]; exact h4')
             exact Nat.lt_of_lt_of_le hb_chk hnl
           have hty : y.1.val[l_chk'.val]? = some t := by rw [← hlp l_chk'.val hlt_c]; exact ht
           have hlast := htbl.2 l_chk'.val t hty
           rcases hlast with ⟨_, ⟨l', hl', heq'⟩, _⟩ | ⟨_, hno⟩
-          · have : l' = l_chk' := UScalar.eq_of_val_eq heq'
-            subst this
-            exact F.uniq l_chk' t.val (q.val + 4) (by rw [← em]; exact hl') (by rw [← em]; exact h4')
-          · exact absurd rfl (hno (q.val + 4) l_chk' (Nat.zero_le _) (List.getElem?_eq_some_iff.mp h4').1 (by rw [← em]; exact h4'))
+          · have heql : l' = l_chk' := UScalar.eq_of_val_eq heq'
+            subst l'
+            exact F.uniq l_chk' t.val (q.val + 4) hl' (by rw [em]; exact h4')
+          · exact absurd rfl (hno (q.val + 4) l_chk' (Nat.zero_le _) (by rw [em]; exact (List.getElem?_eq_some_iff.mp h4').1) (by rw [em]; exact h4'))
         exact not_propBlock_of_trampShapeAt (by rw [em]; exact h4')
           (by rw [em]; exact h5') hpos_rerr hpos_chk (by rw [em]; exact hatlt)
           (by rw [em]; exact h7') (by rw [em]; exact h8') hpb
