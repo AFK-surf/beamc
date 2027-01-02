@@ -190,7 +190,7 @@ theorem direct_code (rd : RunData) (h : certcheck_mach.path_check.check_program_
         | true => exact hb1
     have hp : mach_verify.segprod.prop_block (W g).p0 (W g).mf l = ok true := by
       by_contra hn
-      refine own hne4 ⟨q, l, rfl, ?_, ?_, hn⟩
+      refine own hne4 (.inl ⟨q, l, rfl, ?_, ?_, hn⟩)
       · change mach_verify.segprod.own_check_at (alloc.vec.Vec.deref (W g).mf.ops) (W g).p0.ri.cret q = ok true
         rw [em, cr]
         exact at_
@@ -217,7 +217,7 @@ theorem direct_code (rd : RunData) (h : certcheck_mach.path_check.check_program_
       obtain ⟨f', _, ni, _, l_chk, _, hf', h0, -, -, h3, h4, -⟩ := trampShapeAt_inv hb
       rw [deref_val, ho] at h0
       cases h0
-      have hfp : f'.val = 2 ^ 32 - 4 := by
+      have hfp : f.val = 2 ^ 32 - 4 := by
         have := BeamcProofs.RouteB.Checker.EventAt.packed_val hf'; omega
       rw [deref_val] at h3 h4
       have ho3 : E.prog.opAt g (q.val + 3) = some (.CallInd cret ni) := by
