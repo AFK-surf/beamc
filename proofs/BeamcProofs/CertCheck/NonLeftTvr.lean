@@ -972,4 +972,68 @@ theorem src_projs_obj_not_raw {f : BeamcCore.Opt.ssa.SsaFunction}
     exact rf.row sb hmem_sb _ hmem_ins (by rintro _ _ _ h; cases h) _
       (by simp [BeamcProofs.SsaSym.Ext.symOperands, BeamcProofs.Opt.Extracted.CoreToFullSsa.instrOperands])
 
+/-- Folding `List.set` over `ps` preserves every index not written, and writes each `(d, x)`
+when `vs` has distinct indices (modulo `d.val < e.length`). -/
+private theorem foldl_set_getElem?_of_nodup {e : List Nat} {ps : List (BeamcCore.Opt.ssa.ValId × Std.U32)}
+    (hnd : (ps.map (fun p => p.1.val)).Nodup)
+    {d : BeamcCore.Opt.ssa.ValId} {x : Std.U32}
+    (hmem : (d, x) ∈ ps) (hlt : d.val < e.length) :
+    (ps.foldl (fun acc p => acc.set p.1.val p.2.val) e)[d.val]? = some x.val := by
+  induction ps generalizing e with
+  | nil => cases hmem
+  | cons hd tl ih =>
+    simp only [List.map_cons, List.nodup_cons] at hnd
+    simp only [List.foldl_cons]
+    rcases List.mem_cons.mp hmem with rfl | htl
+    · have hkeep : ∀ (l : List (BeamcCore.Opt.ssa.ValId × Std.U32)) (acc : List Nat),
+          d.val ∉ l.map (fun p => p.1.val) →
+          (l.foldl (fun a p => a.set p.1.val p.2.val) acc)[d.val]? = acc[d.val]? := by
+        intro l
+        induction l with
+        | nil => intros; rfl
+        | cons a l' ihl =>
+          intro acc hnot
+          simp only [List.map_cons, List.mem_cons, not_or] at hnot
+          simp only [List.foldl_cons]
+          rw [ihl _ hnot.2, List.getElem?_set_ne (fun h => hnot.1 h.symm)]
+      rw [hkeep tl _ hnd.1, List.getElem?_set_self hlt]
+    · exact ih hnd.2 htl (by simpa [List.length_set] using hlt)
+
+/-- On a `BarBinds` step (from `BarNext`), every `.Val v` result node `x ∈ r` is immediately
+bound in `envOf ps'` to itself (`(envOf ps')[v.val]? = some x.val ∧ x.val ≠ NONE`), and
+`ps'.readable = ps1.readable`. -/
+theorem barBinds_val_in_env {ps1 ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
+    {defs : List BeamcCore.Opt.ssa.ValId} {r : List Std.U32}
+    {arp ar3 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    (hb : BeamcProofs.SsaSym.Ext.BarBinds ps1 ps' defs r arp ar3 ar')
+    (hlen : defs.length = r.length)
+    (hnd : (defs.map (·.val)).Nodup)
+    (hbd : ∀ d ∈ defs, d.val < (BeamcProofs.SsaSym.Ext.envOf ps1).length)
+    (hnone : arp.nodes.val.length < BeamcProofs.SsaSym.NONE) :
+    ps'.readable = ps1.readable ∧
+    ∀ x v, x ∈ r → arp.nodes.val[x.val]? = some (.Val v) →
+      (BeamcProofs.SsaSym.Ext.envOf ps')[v.val]? = some x.val ∧
+      x.val ≠ BeamcProofs.SsaSym.NONE := by
+  refine ⟨by rw [hb.binds.2], ?_⟩
+  intro x v hx hval
+  obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hx
+  have hj_lt : j < r.length := (List.getElem?_eq_some_iff.mp hj).1
+  have hjd : j < defs.length := by omega
+  let d := defs[j]
+  have hd : defs[j]? = some d := List.getElem?_eq_some_iff.mpr ⟨hjd, rfl⟩
+  have hleaf := hb.leaf j d x hd hj
+  rw [hval] at hleaf; cases hleaf
+  have hzip_mem : (d, x) ∈ defs.zip r := by
+    refine List.mem_iff_getElem?.mpr ⟨j, ?_⟩
+    rw [List.getElem?_zip, hd, hj]; rfl
+  have hzip_nd : ((defs.zip r).map (fun p => p.1.val)).Nodup := by
+    have : (defs.zip r).map Prod.fst = defs := List.map_fst_zip (Nat.le_of_eq hlen)
+    have hmap : (defs.zip r).map (fun p => p.1.val) = defs.map (·.val) := by
+      rw [← this, List.map_map]; rfl
+    rwa [hmap]
+  have hlt_x : x.val < arp.nodes.val.length := (List.getElem?_eq_some_iff.mp hval).1
+  refine ⟨?_, by omega⟩
+  rw [hb.binds.1]
+  exact foldl_set_getElem?_of_nodup hzip_nd hzip_mem (hbd d (List.mem_of_getElem? hd))
+
 end BeamcProofs.CertCheck.CutWalk
