@@ -569,23 +569,12 @@ theorem progStat_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX
           obtain ⟨_, -, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
           obtain ⟨_, -, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
           obtain ⟨v3, h3, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
-          obtain ⟨_, -, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
-          obtain ⟨_, -, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
-          obtain ⟨_, -, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
-          obtain ⟨_, -, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
-          obtain ⟨_, -, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
-          obtain ⟨_, -, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
-          obtain ⟨_, -, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
-          obtain ⟨_, -, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
-          obtain ⟨_, -, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
-          obtain ⟨_, -, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
-          obtain ⟨_, -, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
-          obtain ⟨_, -, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
           have e := Result.ok_injective hregs
           rw [← e] at hr
           have hrets : v3.val = [0#u8, 2#u8, 1#u8, 6#u8, 7#u8, 8#u8] := by
-            have := alloc.vec.Vec.from_slice_spec (by simp [beamc_core.mach.X86_REGS, beamc_core.mach.X86_RETS]) h3
-            exact this
+            simp only [alloc.vec.Vec.from_slice] at h3
+            exact (Result.ok_injective h3).symm ▸ by
+              simp [beamc_core.mach.X86_REGS, beamc_core.mach.X86_RETS]
           have h0 : v3.val[0]? = some 0#u8 := by rw [hrets]; rfl
           rw [h0] at hr
           cases Option.some.inj hr

@@ -286,7 +286,8 @@ theorem macro_of_event {π' : Nat → Nat} (same : ∀ j < i, π' j = π j) {pi 
       · exact ne hke
       · rw [hb_k] at hke; cases hke
   obtain ⟨-, _, n, ch, _, _, cl', a', h1, -, hc1, lc, hn, ha', -⟩ :=
-    EmptySel.empty_next S.facts r.B r.Cut r.E r.abs (EmptyMoved.hnd_of S.prod (τ := EmptyWire.trajOf R)) hg (cutLabels_of (S.facts g hg) F.entry) stubB F.fwd trav hlt hI ep
+    EmptySel.empty_next S.facts S.prod.ops r.B r.Cut r.E r.abs (EmptyMoved.hnd_of S.prod (τ := EmptyWire.trajOf R))
+      (EmptyMoved.htr_of S.prod r.frames r.pc (τ := EmptyWire.trajOf R)) hg (cutLabels_of (S.facts g hg) F.entry) stubB F.fwd trav hlt hI ep
       same hr nha hcl_n
   have en : n = y.2.2.1.step.val := by
     rcases step_of_trace hT hr.2.2.1 hy with ⟨ch1, h⟩ | h
@@ -310,7 +311,8 @@ theorem atrav_next {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i) (h
   have F := S.fn g hg
   obtain ⟨hlt, hin, -, nB⟩ := macro_at r hop he
   have run := r.branch S hg trav hop hI ⟨p, hp, hx⟩
-  obtain ⟨n1, -⟩ := (EmptyWire.plain_next S.facts r.B r.Cut r.U r.E r.frames r.pc S.prod S.thunk r.abs (EmptyMoved.hnd_of S.prod (τ := EmptyWire.trajOf R)) hg F.table
+  obtain ⟨n1, -⟩ := (EmptyWire.plain_next S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk S.prod.ops r.abs
+    (EmptyMoved.hnd_of S.prod (τ := EmptyWire.trajOf R)) (EmptyMoved.htr_of S.prod r.frames r.pc (τ := EmptyWire.trajOf R)) hg F.table
     (cutLabels_of (S.facts g hg) F.entry) F.room F.fwd (fun _ => r.noStub S trav hop) trav ep hI (F.grow i) hop hp hx
     (fun _ => arm) fun _ => ⟨run, next.1, next.2.1, by rw [fr], next.2.2.1, next.2.2.2,
       fun m hm hst => r.stub m (hin.le (by omega)) hst,
