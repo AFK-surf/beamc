@@ -6058,7 +6058,7 @@ theorem liftHopSyncAt_of_shape_weak
     {commutes : Nat → Nat → Nat → Prop}
     {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
     (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
-    (real : LiftMixed.RealLift core) (lifted : LiftSsaExt.Program)
+    (real : RealLift core) (lifted : LiftSsaExt.Program)
     {external : Exports} {funIndex : Option CoreToFullSsa.FunIndexTable}
     {input : FullSsa.Program}
     (linked : LiftSsaExt.program core external funIndex = some lifted)
@@ -6100,7 +6100,7 @@ theorem liftHopSyncAt_of_shape_weak
       (FullSsa.step runtime input) (LiftGuard.sourceStep runtime real.canonical)
       (FullMachine.State.initial s process call.args) start) := by
   letI : LiftMixed.ProgOf core := real.progOf
-  have setting : LiftMixed.Setting runtime core real lifted real.folded := ⟨linked, rfl, atoms, rfl⟩
+  have setting : Setting runtime core real lifted real.folded := ⟨linked, rfl, atoms, rfl⟩
   have safeFold : SafeFrom (LiftGuard.sourceStep runtime real.folded) start := by
     let fold := Classical.choice (LiftTailSource.folded_resumableHop_sync (commutes := commutes)
       (drainPrefix := drainPrefix) runtime real.tailSites real.canonical start)
