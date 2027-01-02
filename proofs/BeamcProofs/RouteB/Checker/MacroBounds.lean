@@ -209,10 +209,14 @@ def Resolved (P : WProg World) (st : Nat → MachEv.State World) (i : Nat) : Pro
 def InWindow (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
   ∃ i, i < j ∧ j < i + 4 ∧ Resolved P st i ∧ (AtTailResolver P (st i) → j < i + 3)
 
-/-- **Position `j` is inside a raised `try/catch` `ApplyMfa` handler check**: at its `CmpRI cret 0` (`i + 1`)
-or its `Jcc Eq h1` (`i + 2`). -/
+/-- **Position `j` is inside a raised `try/catch` `ApplyMfa` handler trampoline** (before `Label l_chk` at `i + 6`,
+where `m.pc = cl.pos.val + 4` and `retReg = TERM_THE_NON_VALUE`). -/
 def InHandler (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
-  ∃ i, i < j ∧ j < i + 9 ∧ AtHandlerResolver P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg = 0
+  ∃ i, i < j ∧ j < i + 6 ∧ AtHandlerResolver P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg = 0
+
+/-- **A raised `try/catch` `ApplyMfa` handler trampoline reached `Label l_chk` (`i + 6`, `pc = cl.pos.val + 4`).** -/
+def HandlerChk (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
+  ∃ i, j = i + 6 ∧ AtHandlerResolver P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg = 0
 
 /-- **A resolver's call is done at `j`.** -/
 def AfterWindow (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
@@ -233,7 +237,7 @@ def B (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
       ((Produced P (st i) ∧ ¬ InStub P st j ∧ ¬ InWindow P st j ∧
           ¬ (AtHandlerResolver P (st i) ∧ (st j).m.regs P.arch.retReg = 0) ∧
           ¬ InHandler P st j) ∨
-        AtEnd P (st i) ∨ HandlerJump P (st i))
+        AtEnd P (st i) ∨ HandlerJump P (st i) ∨ HandlerChk P st j)
 
 theorem cut_sub {P : WProg World} {st : Nat → MachEv.State World} {j : Nat} (h : Cut P st j) :
     B P st j := .inl h
@@ -270,7 +274,13 @@ theorem b_of_unwind {P : WProg World} {st : Nat → MachEv.State World} {i : Nat
 /-- Just after a taken `try/catch` `ApplyMfa` handler jump is a boundary. -/
 theorem b_of_handler {P : WProg World} {st : Nat → MachEv.State World} {i : Nat}
     (h : HandlerJump P (st i)) : B P st (i + 1) :=
-  .inr (.inr (.inr (.inr ⟨i, rfl, .inr (.inr h)⟩)))
+  .inr (.inr (.inr (.inr ⟨i, rfl, .inr (.inr (.inl h))⟩)))
+
+/-- At `Label l_chk` (`i + 6`, `pc = cl.pos.val + 4`, `retReg = TERM_THE_NON_VALUE`) of a raised `try/catch`
+`ApplyMfa` handler trampoline is a boundary. -/
+theorem b_of_handlerChk {P : WProg World} {st : Nat → MachEv.State World} {i : Nat}
+    (h : AtHandlerResolver P (st i)) (z : (st (i + 1)).m.regs P.arch.retReg = 0) : B P st (i + 6) :=
+  .inr (.inr (.inr (.inr ⟨i + 5, rfl, .inr (.inr (.inr ⟨i, rfl, h, z⟩))⟩)))
 
 /-- **A resolver met on the way to the next boundary `k'` returned**, when `k'` is in no propagation code: after one
 whose builtin raised the next state is a boundary, in the code. -/

@@ -880,6 +880,119 @@ theorem handler_land (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i : Nat}
     have h2 : (τ.st (i + 2)).m.regs r = (τ.st (i + 1)).m.regs r := by rw [e2]; rfl
     exact h9.trans (h8.trans (h7.trans (h6.trans (h5.trans (h4.trans (h3.trans h2))))))
 
+/-- After a raised `AtHandlerResolver` call at `i`, the cold trampoline reaches `Label l_chk` at `i + 6`
+with `m.pc = (τ.st i).m.pc + 4`, `retReg = TERM_THE_NON_VALUE`, and every non-return register, memory,
+stack, frames, proc, outcome, env, and function identical to `i + 1`. -/
+theorem handler_chk (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i : Nat}
+    (hin : InLen τ.len (i + 6))
+    (hres : AtHandlerResolver P (τ.st i)) (z : (τ.st (i + 1)).m.regs P.arch.retReg = 0) :
+    (τ.st (i + 6)).m.pc = (τ.st i).m.pc + 4 ∧
+    (τ.st (i + 6)).func = (τ.st (i + 1)).func ∧
+    (τ.st (i + 6)).frames = (τ.st (i + 1)).frames ∧
+    (τ.st (i + 6)).entered = (τ.st (i + 1)).entered ∧
+    (τ.st (i + 6)).stackTop = (τ.st (i + 1)).stackTop ∧
+    (τ.st (i + 6)).stackLo = (τ.st (i + 1)).stackLo ∧
+    (τ.st (i + 6)).outcome = (τ.st (i + 1)).outcome ∧
+    (τ.st (i + 6)).proc = (τ.st (i + 1)).proc ∧
+    (τ.st (i + 6)).m.env = (τ.st (i + 1)).m.env ∧
+    (τ.st (i + 6)).m.mem = (τ.st (i + 1)).m.mem ∧
+    (τ.st (i + 6)).m.regs P.arch.retReg = BeamcProofs.Sim.MachEv.theNonValue ∧
+    (∀ r, r ≠ P.arch.retReg → (τ.st (i + 6)).m.regs r = (τ.st (i + 1)).m.regs r) := by
+  obtain ⟨⟨c, hcal, hcr⟩, q, hq, hshape⟩ := hres
+  obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hcal (τ.step i (hin.le (by omega)))
+  obtain ⟨hres', -, -⟩ := hrow
+  rw [hP.next c hcr] at hres'
+  obtain ⟨hpc1, hfn1, -⟩ := hres'
+  obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st i).func]? = some ops := by
+    cases hf' : P.prog.funcs[(τ.st i).func]? with
+    | some ops => exact ⟨ops, rfl⟩
+    | none => simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hf'] at hcal
+  have hmf := hP.ops _ _ hops
+  obtain ⟨hlp, hbelow, huniq, hrets0⟩ := hP.tramp _ _ hops
+  subst hmf
+  obtain ⟨hcmp0, l_rerr, l_chk, h1, lp_rerr, d_nv, imm_nv, imm_chk,
+    hj1, hlp_rerr, hlbl_rerr, hd_nv, hmov, himm_nv, hjmp, hlbl_chk, -, -, -⟩ :=
+    resolver_tramp_spec hshape hlp hbelow
+  have at_ : ∀ m, P.prog.opAt (τ.st i).func m = (P.W (τ.st i).func).mf.ops.val[m]? := by
+    intro m; simp [MachEv.Prog.opAt, hops]
+  have hnv_bv : imm_nv.bv = BeamcProofs.Sim.MachEv.theNonValue := by
+    rw [himm_nv]
+    unfold BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE BeamcProofs.Sim.MachEv.theNonValue
+    decide
+  have ho1 : P.prog.opAt (τ.st (i + 1)).func (τ.st (i + 1)).m.pc =
+      some (.CmpRI (P.W (τ.st i).func).p0.ri.cret 0#i32) := by
+    rw [hfn1, hpc1, at_, hq]; exact hcmp0
+  obtain ⟨-, e2⟩ := BeamcProofs.RouteB.E2.step_cmpRI ho1 (τ.step (i + 1) (hin.le (by omega)))
+  have f2 : (τ.st (i + 2)).func = (τ.st i).func := by rw [e2]; exact hfn1
+  have p2 : (τ.st (i + 2)).m.pc = (τ.st i).m.pc + 2 := by
+    rw [e2]; simp [MState.adv, MState.setFlags, hpc1]
+  have ho2 : P.prog.opAt (τ.st (i + 2)).func (τ.st (i + 2)).m.pc = some (.Jcc .Eq l_rerr) := by
+    rw [f2, p2, at_, hq]; exact hj1
+  have hcond2 : (τ.st (i + 2)).m.condition .Eq = some true := by
+    rw [e2]; simp only [MState.condition, MState.setFlags, MState.adv, cmpCond]
+    rw [hP.cret, z]; simp
+  obtain ⟨q3, hq3_lbl, e3⟩ := local_step_jccTaken (by rw [f2]; exact hops) ho2 hcond2 (τ.step (i + 2) (hin.le (by omega)))
+  have hq3_eq : q3 = lp_rerr.val := by
+    obtain ⟨l', hl', heq⟩ := hlp.2 l_rerr.val lp_rerr hlp_rerr hlbl_rerr
+    rcases heq with heq | hlast
+    · exact huniq l_rerr q3 lp_rerr.val hq3_lbl (by rwa [UScalar.eq_of_val_eq heq] at hl')
+    · have := hbelow q3 l_rerr hq3_lbl
+      have := hlp.1
+      omega
+  have f3 : (τ.st (i + 3)).func = (τ.st i).func := by rw [e3]; exact f2
+  have p3 : (τ.st (i + 3)).m.pc = lp_rerr.val := by rw [e3]; exact hq3_eq
+  have ho3 : P.prog.opAt (τ.st (i + 3)).func (τ.st (i + 3)).m.pc = some (.Label l_rerr) := by
+    rw [f3, p3, at_, ← hq3_eq]; exact hq3_lbl
+  have e4 := local_step_label (by rw [f3]; exact hops) ho3 (τ.step (i + 3) (hin.le (by omega)))
+  have f4 : (τ.st (i + 4)).func = (τ.st i).func := by rw [e4]; exact f3
+  have p4 : (τ.st (i + 4)).m.pc = lp_rerr.val + 1 := by rw [e4]; simp [MState.adv, p3]
+  have ho4 : P.prog.opAt (τ.st (i + 4)).func (τ.st (i + 4)).m.pc = some (.MovRI d_nv imm_nv) := by
+    rw [f4, p4, at_]; exact hmov
+  have e5 := local_step_movRI (by rw [f4]; exact hops) ho4 (τ.step (i + 4) (hin.le (by omega)))
+  have f5 : (τ.st (i + 5)).func = (τ.st i).func := by rw [e5]; exact f4
+  have p5 : (τ.st (i + 5)).m.pc = lp_rerr.val + 2 := by rw [e5]; simp [MState.adv, MState.set]; omega
+  have hret5 : (τ.st (i + 5)).m.regs P.arch.retReg = BeamcProofs.Sim.MachEv.theNonValue := by
+    rw [e5]; simp [MState.adv, MState.set, hrets0 d_nv hd_nv, hnv_bv]
+  have ho5 : P.prog.opAt (τ.st (i + 5)).func (τ.st (i + 5)).m.pc = some (.Jmp l_chk) := by
+    rw [f5, p5, at_]; exact hjmp
+  obtain ⟨q6, hq6_lbl, e6⟩ := local_step_jmp (by rw [f5]; exact hops) ho5 (τ.step (i + 5) (hin.le (by omega)))
+  have hq6_eq : q6 = q.val + 4 := huniq l_chk q6 (q.val + 4) hq6_lbl hlbl_chk
+  have same : ∀ {a b : MachEv.State World} {ma}, b = { a with m := ma } →
+      b.func = a.func ∧ b.frames = a.frames ∧ b.entered = a.entered ∧
+      b.stackTop = a.stackTop ∧ b.stackLo = a.stackLo ∧ b.outcome = a.outcome ∧ b.proc = a.proc := by
+    intro a b ma h; subst h; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  have s2 := same e2; have s3 := same e3; have s4 := same e4; have s5 := same e5; have s6 := same e6
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · rw [e6]; simp only [MState.goto, hq6_eq, hq]
+  · exact s6.1.trans (s5.1.trans (s4.1.trans (s3.1.trans s2.1)))
+  · exact s6.2.1.trans (s5.2.1.trans (s4.2.1.trans (s3.2.1.trans s2.2.1)))
+  · exact s6.2.2.1.trans (s5.2.2.1.trans (s4.2.2.1.trans (s3.2.2.1.trans s2.2.2.1)))
+  · exact s6.2.2.2.1.trans (s5.2.2.2.1.trans (s4.2.2.2.1.trans (s3.2.2.2.1.trans s2.2.2.2.1)))
+  · exact s6.2.2.2.2.1.trans (s5.2.2.2.2.1.trans (s4.2.2.2.2.1.trans (s3.2.2.2.2.1.trans s2.2.2.2.2.1)))
+  · exact s6.2.2.2.2.2.1.trans (s5.2.2.2.2.2.1.trans (s4.2.2.2.2.2.1.trans (s3.2.2.2.2.2.1.trans s2.2.2.2.2.2.1)))
+  · exact s6.2.2.2.2.2.2.trans (s5.2.2.2.2.2.2.trans (s4.2.2.2.2.2.2.trans (s3.2.2.2.2.2.2.trans s2.2.2.2.2.2.2)))
+  · have h6 : (τ.st (i + 6)).m.env = (τ.st (i + 5)).m.env := by rw [e6]; rfl
+    have h5 : (τ.st (i + 5)).m.env = (τ.st (i + 4)).m.env := by rw [e5]; rfl
+    have h4 : (τ.st (i + 4)).m.env = (τ.st (i + 3)).m.env := by rw [e4]; rfl
+    have h3 : (τ.st (i + 3)).m.env = (τ.st (i + 2)).m.env := by rw [e3]; rfl
+    have h2 : (τ.st (i + 2)).m.env = (τ.st (i + 1)).m.env := by rw [e2]; rfl
+    exact h6.trans (h5.trans (h4.trans (h3.trans h2)))
+  · have h6 : (τ.st (i + 6)).m.mem = (τ.st (i + 5)).m.mem := by rw [e6]; rfl
+    have h5 : (τ.st (i + 5)).m.mem = (τ.st (i + 4)).m.mem := by rw [e5]; rfl
+    have h4 : (τ.st (i + 4)).m.mem = (τ.st (i + 3)).m.mem := by rw [e4]; rfl
+    have h3 : (τ.st (i + 3)).m.mem = (τ.st (i + 2)).m.mem := by rw [e3]; rfl
+    have h2 : (τ.st (i + 2)).m.mem = (τ.st (i + 1)).m.mem := by rw [e2]; rfl
+    exact h6.trans (h5.trans (h4.trans (h3.trans h2)))
+  · rw [e6]; exact hret5
+  · intro r hr
+    have h6 : (τ.st (i + 6)).m.regs r = (τ.st (i + 5)).m.regs r := by rw [e6]; rfl
+    have h5 : (τ.st (i + 5)).m.regs r = (τ.st (i + 4)).m.regs r := by
+      rw [e5]; simp only [MState.adv, MState.set, hrets0 d_nv hd_nv]; simp [hr]
+    have h4 : (τ.st (i + 4)).m.regs r = (τ.st (i + 3)).m.regs r := by rw [e4]; rfl
+    have h3 : (τ.st (i + 3)).m.regs r = (τ.st (i + 2)).m.regs r := by rw [e3]; rfl
+    have h2 : (τ.st (i + 2)).m.regs r = (τ.st (i + 1)).m.regs r := by rw [e2]; rfl
+    exact h6.trans (h5.trans (h4.trans (h3.trans h2)))
+
 /-- **MACRO-FACTS 5** (`Settles`): from inside a resolver's call some run reaches its end, silently.
 `can`: a running state at no runtime call steps (the guard's `CanStep`, CUT-P-GUARD). -/
 theorem settles_of {σ0 : State World} (hP : ProducerOf P)
