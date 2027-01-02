@@ -3171,6 +3171,7 @@ theorem srcRows_notStartRd_to_end {X : CutCtx World} {pi : Std.Usize} {b0 b k : 
       apply UScalar.eq_of_val_eq
       rw [hb', hbu, ← hbv]
     subst bu
+    rw [← hbu] at hsb
     have hsb_eq : sb' = sb := Option.some.inj (hsb'.symm.trans hsb)
     subst sb
     have harm_eq : arm' = arm := Option.some.inj (harm'.symm.trans harm)
