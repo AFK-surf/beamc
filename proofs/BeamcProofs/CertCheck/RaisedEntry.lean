@@ -804,13 +804,15 @@ theorem raised_entry (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : CutCt
     (h2 : RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z)
     (h : RaisedAt X.f X.cert.paths.val[pi.val] sb bu fr z)
     (hn : z.2.1.next_pair.val = psT.bars.val.length)
-    (notPrim : ∀ ds pa t, sb.instrs.val[z.2.2.2.1.val]? ≠ some (.Prim ds .MapGetElements pa (some t))) :
+    (notPrim : ∀ ds pa t, sb.instrs.val[z.2.2.2.1.val]? ≠ some (.Prim ds .MapGetElements pa (some t)))
+    (notCallApply : ∀ d m fn xs t, sb.instrs.val[z.2.2.2.1.val]? ≠ some (.CallApply d m fn xs (some t))) :
     ∃ e ∈ psT.bar_res.val, e.1 = step := by
   have hcb_cd : (∃ d m fn xs t, sb.instrs.val[z.2.2.2.1.val]? = some (.CallBif d m fn xs (some t))) ∨
       (∃ ds fn xs t, sb.instrs.val[z.2.2.2.1.val]? = some (.CallDirect ds fn xs (some t))) := by
     rcases raised_call_exc hA hs (hpc := hpc) (hpx := hpx) h1 h2 h with
-      ⟨d, m, fn, xs, t, hi'⟩ | ⟨ds, fn, xs, t, hi', -⟩ | ⟨ds, pa, t, hpr⟩
+      ⟨d, m, fn, xs, t, hi'⟩ | ⟨d, m, fn, xs, t, hca⟩ | ⟨ds, fn, xs, t, hi', -⟩ | ⟨ds, pa, t, hpr⟩
     · exact .inl ⟨d, m, fn, xs, t, hi'⟩
+    · exact absurd hca (notCallApply d m fn xs t)
     · exact .inr ⟨ds, fn, xs, t, hi'⟩
     · exact absurd hpr (notPrim ds pa t)
   obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ := raisedAt_exc h2 h

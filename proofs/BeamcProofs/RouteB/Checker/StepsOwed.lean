@@ -321,7 +321,17 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
     (U : ∀ (g : Nat) (ops : List beamc_core.mach.MachOp) (n : Nat), P.prog.funcs[g]? = some ops → 0 < n → n ≤ 4 * ops.length + 3 → n ∈ P.ulens)
     (ops : ∀ g pc s sp, P.prog.opAt g pc = some (.CallRt s sp) →
       s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨
-        s = .ApplyMfa ∨ s = .Prim ∨ s = .BifAdd ∨ s = .BifSub ∨ s = .BifMul ∨ s = .Send ∨ s = .ApplyFun) :
+        s = .ApplyMfa ∨ s = .Prim ∨ s = .BifAdd ∨ s = .BifSub ∨ s = .BifMul ∨ s = .Send ∨ s = .ApplyFun)
+    (noLocal : ∀ g, g < P.nfun → ∀ (q : Usize),
+      ((∃ f n, P.prog.opAt g q.val = some (.CallFunc f n)) → ¬ MacroBounds.LocalCheckOrLabel P g q.val) ∧
+      ((∃ n, P.prog.opAt g q.val = some (.CallRt .ApplyMfa n)) →
+        ¬ mach_verify.segprod.resolver_handler_call_at (P.W g).p0 (P.W g).mf q = ok true →
+        ¬ MacroBounds.LocalCheckOrLabel P g (q.val + 3)) ∧
+      ((∃ n, P.prog.opAt g q.val = some (.CallRt .ApplyFun n)) →
+        ¬ MacroBounds.LocalCheckOrLabel P g (q.val + 3)) ∧
+      ((∃ f n, P.prog.opAt g q.val = some (.CallFunc f n) ∧
+          mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f) →
+        ¬ MacroBounds.LocalCheckOrLabel P g (q.val + 3))) :
     StepsOwe (selfRun τ) row := by
   have S0 : ProgStat P abiReal row sigs := S P.cm P.ma P.pw
   have S1 : ProgStat (selfProg τ) abiReal row sigs := S _ _ _
@@ -409,6 +419,13 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
         homes := fun hk => homes_run R0 S1 G1 x86 frame hg hI hp hx hk
         site := fun _ => StepSites.site_of_run (P := selfProg τ) x86 cs.run cs.step (S1.fn g hg).table hf
           (here k.1 hin run).frames
+        nlc := fun _ q f n at_ => by
+          obtain ⟨_, _, cl, _, -, hpos, hcop, -, -⟩ := at_
+          have hopP : P.prog.opAt g cl.pos.val = some (.CallFunc f n) := by
+            simp only [MachEv.Prog.opAt, (S0.fn g hg).table.code, Option.bind_eq_bind, Option.bind_some]
+            exact hcop ▸ cl.atOp
+          rw [← hpos]
+          exact (noLocal g hg cl.pos).1 ⟨f, n, hopP⟩
         resume := by
           have safeC : SafeCalls (selfProg τ) g := by
             intro q f n hq nt e
@@ -616,6 +633,9 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
               have AL1 : RtOutApplyMfa.ApplyLink (selfProg τ) exportOf :=
                 ⟨AL0.nonzero, AL0.function, AL0.missing, AL0.applies, AL0.code0, AL0.lambda, AL0.code, AL0.rows,
                   AL0.codeFun, AL0.rowsFun, AL0.codePacked, AL0.rowsPacked⟩
+              have hopP : P.prog.opAt g cl.pos.val = some (.CallFunc f n) := by
+                simp only [MachEv.Prog.opAt, (S0.fn g hg).table.code, Option.bind_eq_bind, Option.bind_some]
+                exact e ▸ cl.atOp
               exact RtOutApplyEnter.out_packedExport R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
                 (epochOpens_self R0 τ) (retsOpen_self τ) BL1 pids K1 AL1 init0 here1 callers hop trav ep hI hp hx hl hk
                 arm stack A he ra run stop pk e h hr hexp er1 hs.2.1 hs.2.2
@@ -766,7 +786,10 @@ theorem rtPre_of {P : WProg World} {s0 : BeamcProofs.Sim.MachEv.State World} {σ
   have nW : ¬ InWindow P τ.st n := fun h => by
     rw [(window_state S.prod hin h).2] at hc
     cases hc
-  rcases here_followed b S hin (Nat.le_refl n) runs H nS nW with ⟨g, body⟩ | hp
+  have nH : ¬ InHandler P τ.st n := fun ⟨j, h1, h2, hres, z⟩ => by
+    rw [(MacroWindow.handler_state S.prod hin h1 (by omega : n < j + 9) hres z).2.1] at hc
+    cases hc
+  rcases here_followed b S hin (Nat.le_refl n) runs H nS nW nH with ⟨g, body⟩ | hp
   swap
   · rw [noCall_of_prop hp] at hc
     cases hc

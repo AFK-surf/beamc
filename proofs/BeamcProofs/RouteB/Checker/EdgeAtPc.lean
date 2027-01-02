@@ -82,4 +82,39 @@ theorem edgeAt_back {sb : mach_verify.segprod.Stub}
 
 end
 
+/-- **After a taken `handler_jcc` to a cut** (walk sits on the `Float [Reg cret := NONE]` clobber at
+`len + 1`, right before `End Edge` at `len + 2`). -/
+theorem edgeAt_taken_clob {P : WProg World} {mabi : MachEv.Abi} {g : Nat} (F : FnFacts P g) {ci : Usize}
+    (hs : ci.val < (P.X g).segs.val.length)
+    (I : Inv (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 (P.X g).segs.val[ci.val].steps.val (P.W g).arF
+      ((P.W g).C ci))
+    {y : BeamcProofs.RouteB.Checker.Walk.WState}
+    {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (hc : (P.W g).C ci y.2.2.1.step.val = some c)
+    {cond : beamc_core.mach.Cond} {l : U32} (ho : c.op = .Jcc cond l)
+    {σt : MachEv.State World} (hf : σt.func = g)
+    (hj : y.2.2.1.step.val = c.pB.steps.val.length + 1)
+    {b b' : opt_verify.seg.SymStep}
+    (hb : c.pA.steps.val[y.2.2.1.step.val]? = some b) (hbk : b.kind = .Float)
+    (hb' : c.pA.steps.val[y.2.2.1.step.val + 1]? = some b') (hb'k : b'.kind = .End)
+    {σ : MachEv.State World} {tr : BeamcProofs.Spec.Trace}
+    (step : MachEvStep P.arch mabi P.prog P.tbl P.runtime σ tr σt)
+    (hop : P.prog.opAt σ.func σ.m.pc = some (.Jcc cond l)) (hcond : σ.m.condition cond = some true)
+    (noStub : mach_verify.segprod.stub_at (P.W g).p0 (P.W g).mf l = ok none) :
+    EdgeAt (P.W g) c σt c.sp y := by
+  obtain ⟨hr, l2, _, e, _, hl, -, -, -, hcc, ⟨hne, -⟩, -, -⟩ := jcc_end c ho (by omega) hb' hb'k
+  have h1 : EdgeLabel (P.W g) c l l :=
+    .inl ⟨(BeamcProofs.CertCheck.SegprodTrace.stub_at_congr (I.ok _ _ hc).pb.2 l).trans noStub, rfl⟩
+  have h2 : EdgeLabel (P.W g) c l l2 := by
+    rcases hl with ⟨h1', h2', -⟩ | ⟨sb, h1', h2', -⟩
+    · exact .inl ⟨h1', h2'⟩
+    · exact .inr ⟨sb, h1', h2'⟩
+  rw [edgeLabel_unique h2 h1] at hcc
+  have hat : (P.W g).mf.ops.val[σt.m.pc]? = some (.Label l) := by
+    have h := MacroPred.jccTaken_label step hop hcond
+    unfold opOf MachEv.Prog.opAt at h
+    rw [hf, F.code] at h
+    exact h
+  exact ⟨.inr ⟨hr, ⟨cond, l, ho⟩, hj, b, b', hb, hbk, hb', hb'k⟩, rfl, cond, l, l, ho, h1,
+    (F.edgePc ci hs _ c l e _ hc hcc hne hat).symm⟩
+
 end BeamcProofs.RouteB.Checker.EdgeAtPc

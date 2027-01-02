@@ -150,7 +150,7 @@ non-value, and a failing check goes to a block that takes the frame down and ret
 takes the exception. -/
 def SendCode (P : WProg World) : Prop :=
   ∀ g pc (n : U32), P.prog.opAt g pc = some (.CallRt .Send n) →
-    ¬ LocalCheck P g pc ∧ ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), pcs.length ∈ P.ulens ∧
+    ¬ CutUnwind.LocalCheck P g pc ∧ ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), pcs.length ∈ P.ulens ∧
       P.prog.funcs[g]? = some ops ∧ PropCode P.arch P.prog g ops pcs ∧ pcs[0]? = some (pc + 1) ∧
       (∀ l, ops[pc + 1]? ≠ some (.Jcc .Eq l)) ∧
       ∀ a imm, ops[pc + 1]? = some (.CmpRI a imm) → imm.bv.signExtend 64 = MachEv.theNonValue
@@ -645,7 +645,7 @@ theorem out_send (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     · obtain ⟨rfl, a, imm, h, rfl⟩ := block.carries_zero first hc
       exact ⟨rfl, nvC a imm h⟩
     · exact callers k.1 cl.pos.val (.rt .Send) hin (by rw [fk]; exact hcal) (fun h => h)
-    · show ¬ LocalCheck P (R.T.st k.1).func cl.pos.val
+    · show ¬ CutUnwind.LocalCheck P (R.T.st k.1).func cl.pos.val
       rw [fk]
       exact nl
   | returned res =>
@@ -668,9 +668,15 @@ theorem out_send (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     (fun j' h _ => not_bifRaised (h := heapView P.arch P.prog (R.T.st k'.1)) (v := m')
       (by rw [← h]; exact hv))
     (fun sp h => by rw [hcop] at h; cases h) nf
+    (fun np => PlainLand.noHandler_boundary S r (WTrace.hop_in hop).2
+      (by
+        rcases id hop with ⟨h, -⟩ | ⟨-, -, -, hB, -⟩
+        · exact absurd he (Nat.ne_of_lt h)
+        · rwa [← r.B])
+      np hg fE)
   have trav' : R.ATrav k0 (i + 1) (k'.1, 0) := by
     rw [← hk0]
-    exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window⟩ fk cb.frames
+    exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window, land.handler⟩ fk cb.frames
   have named : n0 ≠ opt_verify.seg.NONE := by
     rcases (cs.run.rowRoots g cl.pos.val _ hcal (.inr rfl)).1 with ⟨_, _, h, -⟩ | ⟨_, _, h, -⟩ | ⟨s', n', h, hn⟩
     · cases h.symm.trans hopP

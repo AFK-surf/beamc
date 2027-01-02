@@ -64,6 +64,7 @@ def ResumeExcOk (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi) (row : M
   ∀ rest e pr,
     TgtBack P mabi row k (R.T.st kr) →
     SafeFrom (FullSsa.step P.runtime P.code) ⟨landed k.cont xh e, rest, pr⟩ →
+    TgtBack P mabi row k (R.T.st kr) →
     (R.T.st kr).m.pc = k.call.m.pc + 1 →
     (R.T.st kr).m.regs P.arch.retReg = MachEv.theNonValue →
     MachEv.ExcOf P.arch mabi P.prog (R.T.st kr) e →
@@ -148,6 +149,7 @@ theorem resumeExcOk_of_inv_call (R0 : Reads) (gcG : BeamcProofs.CertCheck.CutWal
       ∀ rest e pr,
         TgtBack P mabi row k (R.T.st kr) →
         SafeFrom (FullSsa.step P.runtime P.code) ⟨landed k.cont xh e, rest, pr⟩ →
+        TgtBack P mabi row k (R.T.st kr) →
         (R.T.st kr).m.pc = k.call.m.pc + 1 →
         (R.T.st kr).m.regs P.arch.retReg = MachEv.theNonValue →
         MachEv.ExcOf P.arch mabi P.prog (R.T.st kr) e →
@@ -216,8 +218,9 @@ theorem not_inProp_of_ret (hP : ProducerOf P) {n : Nat}
       subst hmf
       have hcmp : (P.W (R.T.st i).func).mf.ops.val[q.val + 1]? =
           some (.CmpRI (P.W (R.T.st i).func).p0.ri.cret 0#i32) := by
-        rcases hshape with h | h
+        rcases hshape with (h | h) | h
         · obtain ⟨_, _, hc, -, -⟩ := resolver_ops h; exact hc
+        · obtain ⟨_, _, hc, -, -⟩ := BeamcProofs.RouteB.Checker.MacroWindow.resolver_handler_ops h; exact hc
         · obtain ⟨_, _, hc, -, -, -⟩ := tail_ops h; exact hc
       have hret' : (P.W (R.T.st i).func).mf.ops.val[q.val + 1]? = some .Ret := by
         have := hr_at
@@ -252,6 +255,20 @@ theorem not_raising_of_ret (hP : ProducerOf P) {n : Nat}
     · rw [hr] at ho
       cases ho
 
+/-- A state at `pc + 1` where the call at `pc` has a local handler check (`LocalCheckOrLabel`) is not
+`AtFail` (its branch does not jump to a propagation block, or it returns to a `Label l_chk` before the check). -/
+theorem not_atFail_of_localCheckOrLabel {s : MachEv.State World} {pc : Nat}
+    (hlc : MacroBounds.LocalCheckOrLabel P s.func pc) (hpc : s.m.pc = pc + 1) : ¬ AtFail P s := by
+  rintro ⟨-, q, l, -, K, hq, -, -⟩
+  have heq : q.val = pc := by omega
+  rcases hlc with hlc | ⟨_, _, l_chk, -, -, -, hlbl, -⟩
+  · rw [← heq] at hlc
+    exact OwnCheck.not_localCheck_of_checkAt K hlc
+  · obtain ⟨imm, k, hcmp, -⟩ := K.cmp
+    rw [heq] at hcmp
+    rw [hcmp] at hlbl
+    cases hlbl
+
 /-- Returning from propagation code (`Ret`) into a call with a local handler check (`LocalCheck`)
 lands outside `Raising`. -/
 theorem not_raising_of_ret_local (hP : ProducerOf P) {n pc : Nat}
@@ -259,5 +276,12 @@ theorem not_raising_of_ret_local (hP : ProducerOf P) {n pc : Nat}
     (hlc : LocalCheck P (R.T.st (n + 1)).func pc) (hpc : (R.T.st (n + 1)).m.pc = pc + 1) :
     ¬ Raising P R.T.st (n + 1) :=
   not_raising_of_ret hP hin hr (not_atFail_of_localCheck hlc hpc)
+
+/-- Returning from propagation code (`Ret`) into a call with `LocalCheckOrLabel` lands outside `Raising`. -/
+theorem not_raising_of_ret_localOrLabel (hP : ProducerOf P) {n pc : Nat}
+    (hin : BeamcProofs.Top.InLen R.T.len (n + 1)) (hr : opOf P (R.T.st n) = some .Ret)
+    (hlc : MacroBounds.LocalCheckOrLabel P (R.T.st (n + 1)).func pc) (hpc : (R.T.st (n + 1)).m.pc = pc + 1) :
+    ¬ Raising P R.T.st (n + 1) :=
+  not_raising_of_ret hP hin hr (not_atFail_of_localCheckOrLabel hlc hpc)
 
 end BeamcProofs.RouteB.Checker.ResumeExc

@@ -508,17 +508,27 @@ def EdgeStep (W : SegCalls) (c : BeamcProofs.CertCheck.SegprodTrace.Call W.mf W.
   c.r = .Ok .Done ∧ (∃ cond l, c.op = .Jcc cond l) ∧
     ∃ b, c.pA.steps.val[j]? = some b ∧ b.kind = .End
 
+/-- **Step `j` is the `Float [Reg cret := NONE]` clobber a `handler_jcc` `Jcc` call pushed right
+before its `End Edge`** (`Branch` at `len`, `Float` at `len + 1`, `End Edge` at `len + 2`). -/
+def HandlerClobStep (W : SegCalls) (c : BeamcProofs.CertCheck.SegprodTrace.Call W.mf W.sigs W.atoms)
+    (j : Nat) : Prop :=
+  c.r = .Ok .Done ∧ (∃ cond l, c.op = .Jcc cond l) ∧
+    j = c.pB.steps.val.length + 1 ∧
+    ∃ b b', c.pA.steps.val[j]? = some b ∧ b.kind = .Float ∧
+      c.pA.steps.val[j + 1]? = some b' ∧ b'.kind = .End
+
 /-- **The machine past a `Jcc` whose cut edge is still to walk** (EMPTY-STEPS, LV / P4 12-22): the
 branch was taken to a cut, or the run is past a cold stub whose `back` is one: back from the stub, or on
 the hot path, where the call's `Gc` is walked too and the ops go on at `pos + 1` with `Label back` or
 `Jmp back` (`segprod.rs` `falls_to`). The machine is at the cut's `Label` (so the step that comes here
-has run that `Jmp`: `pos + 1` is no boundary then), the walk at the `End Edge` of the same call, at the
-call's offset. -/
+has run that `Jmp`: `pos + 1` is no boundary then), the walk at the `End Edge` (or, on a `handler_jcc`,
+the preceding `Float [Reg cret := NONE]` clobber) of the same call, at the call's offset. -/
 def EdgeAt (W : SegCalls) (c : BeamcProofs.CertCheck.SegprodTrace.Call W.mf W.sigs W.atoms)
     (σt : BeamcProofs.Sim.MachEv.State World) (d : Std.I64)
     (y : BeamcProofs.RouteB.Checker.Walk.WState) : Prop :=
-  EdgeStep W c y.2.2.1.step.val ∧ d = c.sp ∧ ∃ cond l l', c.op = .Jcc cond l ∧ EdgeLabel W c l l' ∧
-    σt.m.pc = BeamcProofs.CertCheck.SegprodTrace.labelAt c.pB l'
+  (EdgeStep W c y.2.2.1.step.val ∨ HandlerClobStep W c y.2.2.1.step.val) ∧ d = c.sp ∧
+    ∃ cond l l', c.op = .Jcc cond l ∧ EdgeLabel W c l l' ∧
+      σt.m.pc = BeamcProofs.CertCheck.SegprodTrace.labelAt c.pB l'
 
 /-- **The machine side of the walk position** (SEGPROD, P4; lead ruling (A) 12-19 13:48): `σt`
 runs `X`'s compiled function; its op reaches, over ops the producer absorbs (`Absorb`: a cut
@@ -547,7 +557,7 @@ def TgtPc (X : CutCtx World) (W : SegCalls) (pin : EntryPin) (ci : Std.Usize)
         -- at a cut `Label` the walk is at its call, unless it is still in its first call (a `Jcc`'s cut edge is
         -- `EdgeAt`'s alone: the machine is past the branch there)
         (BeamcProofs.CertCheck.SegprodTrace.Stop W.mf W.p0 (σt.m.pc, d) c.entry ∨
-          (W.C ci 0 = some c ∧ ¬ EdgeStep W c y.2.2.1.step.val))) ∨
+          (W.C ci 0 = some c ∧ ¬ EdgeStep W c y.2.2.1.step.val ∧ ¬ HandlerClobStep W c y.2.2.1.step.val))) ∨
       TailAt W c σt d y ∨ EdgeAt W c σt d y) ∧
     σt.m.regs c.pB.ri.ctx.val = pin.ctx ∧ σt.m.regs c.pB.ri.sp.val = pin.sp + d.bv ∧
     BeamcProofs.RouteB.E2.EnterInv W.mf.frame_size.val σt d.val ∧

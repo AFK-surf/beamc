@@ -41,12 +41,13 @@ theorem xret_at (hT : TgtPc X W pin ci σt y) (hc : W.C ci y.2.2.1.step.val = so
   obtain ⟨-, -, c1, d, -, -, hc1, pos, hctx, hsp, -⟩ := hT
   rw [hc] at hc1
   cases hc1
-  rcases pos with ⟨-, h, -⟩ | ⟨-, ⟨h, -⟩ | ⟨-, h1, h2⟩⟩ | ⟨⟨-, ⟨_, _, hj⟩, -⟩, -⟩
+  rcases pos with ⟨-, h, -⟩ | ⟨-, ⟨h, -⟩ | ⟨-, h1, h2⟩⟩ | ⟨⟨-, ⟨_, _, hj⟩, -⟩ | ⟨-, ⟨_, _, hj⟩, -⟩, -⟩
   · have := h tl
     omega
   · omega
   · obtain rfl : d = 0#i64 := IScalar.eq_of_val_eq (by simpa using h2)
     exact ⟨h1, hctx, hsp⟩
+  · exact absurd hj (tl.2.1.ne_jcc _ _)
   · exact absurd hj (tl.2.1.ne_jcc _ _)
 
 /-- **At a tail resolver's `End` the walk ends in the `Return` of the return register**, read at offset 0. -/

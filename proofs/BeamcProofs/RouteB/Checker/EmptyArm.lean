@@ -80,17 +80,35 @@ theorem branch_first {c : Call mf sigs atoms} {cond : beamc_core.mach.Cond} {l :
   | some sb => exact absurd (.inr (.inr (.inr ⟨cond, l, sb, hop, ho⟩))) nl
   | none =>
     rcases BeamcProofs.CertCheck.JccSteps.call_shape c hop with
-      ⟨-, -, -, hx⟩ | ⟨-, l', ks, ⟨_, _, ⟨k1, -⟩, -⟩, ⟨-, -, _, _, _, rfl⟩ | ⟨_, h2, -⟩⟩
-    · obtain ⟨ks, k1, rfl | ⟨_, _, _, rfl⟩⟩ := hx ho <;>
-        (rw [k1, List.getElem?_append_right lo', BeamcProofs.CertCheck.JccSteps.kinds_length] at hkj
-         have := (List.getElem?_eq_some_iff.mp hkj).1
-         simp at this <;> omega)
+      ⟨-, -, -, hx⟩ | ⟨-, l', ks, ⟨_, _, ⟨k1, -⟩, -⟩, ⟨-, -, _, _, _, rfl | rfl⟩ | ⟨_, h2, -⟩⟩
+    · obtain ⟨ks, k1, rfl | ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, -, -, rfl⟩⟩ := hx ho
+      · rw [k1, List.getElem?_append_right lo', BeamcProofs.CertCheck.JccSteps.kinds_length] at hkj
+        have := (List.getElem?_eq_some_iff.mp hkj).1; simp at this
+      · rw [k1, List.getElem?_append_right lo', BeamcProofs.CertCheck.JccSteps.kinds_length] at hkj
+        generalize hn : j - c.pB.steps.val.length = n at hkj
+        match n with
+        | 0 => omega
+        | 1 => simp at hkj
+        | n + 2 => simp at hkj
+      · rw [k1, List.getElem?_append_right lo', BeamcProofs.CertCheck.JccSteps.kinds_length] at hkj
+        generalize hn : j - c.pB.steps.val.length = n at hkj
+        match n with
+        | 0 => omega
+        | 1 => simp at hkj
+        | n + 2 => simp at hkj
     · rw [k1, List.getElem?_append_right lo', BeamcProofs.CertCheck.JccSteps.kinds_length] at hkj
       generalize hn : j - c.pB.steps.val.length = n at hkj
       match n with
       | 0 => omega
       | 1 => simp at hkj
       | n + 2 => simp at hkj
+    · rw [k1, List.getElem?_append_right lo', BeamcProofs.CertCheck.JccSteps.kinds_length] at hkj
+      generalize hn : j - c.pB.steps.val.length = n at hkj
+      match n with
+      | 0 => omega
+      | 1 => simp at hkj
+      | 2 => simp at hkj
+      | n + 3 => simp at hkj
     · rw [ho] at h2
       cases Result.ok_injective h2
 
@@ -119,8 +137,14 @@ theorem trace_pos {X : CutCtx World} {pi ci : Usize} {tr : List (Nat × Nat)} (h
 
 /-- **The next call has an empty step first where the run comes to one** (`Leads`): the walk's current call, reached
 over absorbed ops, is that call; it is no `Label`, or `k` is no cut point. -/
-theorem lead_call (fn : ∀ g, g < P.nfun → FnFacts P g) {st : Nat → MachEv.State World} {len : Option Nat}
+theorem lead_call (fn : ∀ g, g < P.nfun → FnFacts P g)
+    (hops : ∀ g ops, P.prog.funcs[g]? = some ops → ops = (P.W g).mf.ops.val) {st : Nat → MachEv.State World} {len : Option Nat}
     (abs : ∀ g, g < P.nfun → ∀ i, InLen len (i + 1) → ¬ B P st (i + 1) → AbsorbedAt P st g i)
+    (hnd : ∀ i, InLen len (i + 1) → AtHandlerResolver P (st i) → (st (i + 1)).m.regs P.arch.retReg = 0 →
+      (InLen len (i + 8) → HandlerJump P (st (i + 8))) ∧
+      ∀ m, InLen len m → i < m → m ≤ i + 8 → ¬ LeadOp P (st m))
+    (htr : ∀ i, InLen len (i + 1) → WalkReach.TrampolineJump P (st i) →
+      ∃ i0, i0 + 2 = i ∧ AtHandlerResolver P (st i0) ∧ (st (i0 + 1)).m.regs P.arch.retReg = 0)
     {g k : Nat} (hg : g < P.nfun) (hf : (st k).func = g) {ci : Usize} (hs : ci.val < (P.X g).segs.val.length)
     (I : Inv (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 (P.X g).segs.val[ci.val].steps.val (P.W g).arF
       ((P.W g).C ci)) {j0 : Nat} {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (hc : (P.W g).C ci j0 = some c)
@@ -158,16 +182,68 @@ theorem lead_call (fn : ∀ g, g < P.nfun → FnFacts P g) {st : Nat → MachEv.
       · exact hst (stub_stays h1 (by omega) hlt no)
       · by_cases h2 : InWindow P st (i + 1)
         · exact hw (window_stays h2 (by omega) hlt no)
-        · exact no (i + 1) (by omega) hlt (b_of_produced hprod h1 h2)
+        · by_cases h3 : AtHandlerResolver P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg = 0
+          · exfalso
+            obtain ⟨-, hnl⟩ := hnd i (hin.le (by omega)) h3.1 h3.2
+            rcases Nat.lt_or_ge j (i + 6) with hlt6 | hge6
+            · exact hnl j hin (by omega) (by omega) hop
+            · exact no (i + 6) (by omega) (by omega) (b_of_handlerChk h3.1 h3.2)
+          · by_cases h4 : HandlerJump P (st (i + 1))
+            · exfalso
+              rcases Nat.lt_or_ge (i + 1) j with hlt1 | hge1
+              · exact no (i + 2) (by omega) (by omega) (b_of_handler h4)
+              · obtain rfl : j = i + 1 := by omega
+                obtain ⟨q, -, l'', hpq, -, -, hsh, hop', -⟩ := h4
+                rcases hop with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨sb, cd, l', h, hst'⟩
+                · rw [hop'] at h; cases h
+                · rw [hop'] at h; cases h
+                · rw [hop'] at h; cases h
+                · obtain ⟨-, -, -, h1l, -, -, -, -, -, -, -, hj2', -, hnoStub⟩ :=
+                    BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hsh
+                  have heq : cd = .Eq ∧ l' = h1l := by
+                    have := Option.some.inj (h.symm.trans (by
+                      have hcode : P.prog.opAt (st (i + 1)).func (q.val + 6) = some (.Jcc .Eq h1l) := by
+                        have : P.prog.funcs[(st (i + 1)).func]? = some (P.W (st (i + 1)).func).mf.ops.val := by
+                          cases hf' : P.prog.funcs[(st (i + 1)).func]? with
+                          | some ops =>
+                            exact congrArg some (hops _ _ hf')
+                          | none => simp [opOf, MachEv.Prog.opAt, hf'] at hop'
+                        simp [MachEv.Prog.opAt, this, hj2']
+                      change P.prog.opAt (st (i + 1)).func (st (i + 1)).m.pc = _
+                      rw [hpq]; exact hcode))
+                    cases this; exact ⟨rfl, rfl⟩
+                  rw [heq.2, hnoStub] at hst'
+                  cases Result.ok_injective hst'
+            · by_cases h4 : InHandler P st (i + 1)
+              · obtain ⟨i0, h1', h2', hr, hz⟩ := h4
+                obtain ⟨-, hnl⟩ := hnd i0 (hin.le (by omega)) hr hz
+                rcases Nat.lt_or_ge j (i0 + 6) with hlt6 | hge6
+                · exact hnl j hin (by omega) (by omega) hop
+                · exact no (i0 + 6) (by omega) (by omega) (b_of_handlerChk hr hz)
+              · exact no (i + 1) (by omega) hlt (b_of_produced hprod h1 h2 h3 h4)
     · obtain rfl : i = j := by omega
       exact leadCall_of F.code hop hfi hpi (I.ok _ _ hc)
-  · exact (no (i + 1) (by omega) hlt (b_of_unwind hu)).elim
+  · rcases hu with hu | hh | ht
+    · exact (no (i + 1) (by omega) hlt (b_of_unwind hu)).elim
+    · exact (no (i + 1) (by omega) hlt (b_of_handler hh)).elim
+    · obtain ⟨i0, rfl, hres, z⟩ := htr i (hin.le (by omega)) ht
+      obtain ⟨-, hnl⟩ := hnd i0 (hin.le (by omega)) hres z
+      rcases Nat.lt_or_ge j (i0 + 6) with hlt6 | hge6
+      · exact (hnl j hin (by omega) (by omega) hop).elim
+      · exact (no (i0 + 6) (by omega) (by omega) (b_of_handlerChk hres z)).elim
 
 /-- **At an empty step the walk is at no `Branch`.** -/
-theorem noBranch_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB : R.B = B P R.T.st)
+theorem noBranch_empty (fn : ∀ g, g < P.nfun → FnFacts P g)
+    (hops : ∀ g ops, P.prog.funcs[g]? = some ops → ops = (P.W g).mf.ops.val) {R : WRun P mabi} (hB : R.B = B P R.T.st)
     (hC : R.Cut = CutAt P R.T.st) (hE : R.E = E P R.T.st R.T.len)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) →
       ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
+    (hnd : ∀ i, InLen R.T.len (i + 1) → AtHandlerResolver P (R.T.st i) →
+      (R.T.st (i + 1)).m.regs P.arch.retReg = 0 →
+      (InLen R.T.len (i + 8) → HandlerJump P (R.T.st (i + 8))) ∧
+      ∀ m, InLen R.T.len m → i < m → m ≤ i + 8 → ¬ LeadOp P (R.T.st m))
+    (htr : ∀ i, InLen R.T.len (i + 1) → WalkReach.TrampolineJump P (R.T.st i) →
+      ∃ i0, i0 + 2 = i ∧ AtHandlerResolver P (R.T.st i0) ∧ (R.T.st (i0 + 1)).m.regs P.arch.retReg = 0)
     {k e g : Nat} (he : e < R.E k) (CL : CutLabels P g) (no : (P.W g).arF.overflow = false) {pin : EntryPin}
     {ci : Usize} (sf : ∀ hs : ci.val < (P.X g).segs.val.length, SegFwd (P.X g).segs.val[ci.val])
     {y : BeamcProofs.RouteB.Checker.Walk.WState} (h : OnWalk R g pin ci y (k, e))
@@ -217,7 +293,7 @@ theorem noBranch_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi
     obtain rfl : k = k0 := h1
     have hi : arr P R.T.st k + i = e := trav_start hCB hC' trav rfl
     obtain ⟨hl, rfl⟩ := leads (n := i) (by omega)
-    obtain ⟨c0, h0, lc⟩ := lead_first fn abs hg hfg hs I hp hl
+    obtain ⟨c0, h0, lc⟩ := lead_first fn hops abs hnd htr hg hfg hs I hp hl
     obtain ⟨_, h2⟩ := trace_zero ht
     rw [hstep] at h2
     have hz : y.2.2.1.step.val = 0 := congrArg Prod.fst (Option.some.inj h2)
@@ -258,21 +334,25 @@ theorem noBranch_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi
           | stepped _ hj' _ _ => omega
           | inCall lo' _ _ _ => omega
       · rw [arr_off hcut, Nat.zero_add] at he'
-        exact nlead (lead_call fn abs hg hfg hs I hc (.inl nl) hab (leads he').1)
+        exact nlead (lead_call fn hops abs hnd htr hg hfg hs I hc (.inl nl) hab (leads he').1)
     · obtain ⟨⟨-, h2, -⟩, -⟩ := tl
       rw [hop] at h2
       rcases h2 with ⟨_, _, -, h2⟩ | ⟨_, h2⟩ | ⟨_, h2⟩ <;> cases h2
-    · obtain ⟨⟨-, -, b2, h2, hk2⟩, -⟩ := ed
-      rw [hb'] at h2
-      cases h2
-      rw [hkb] at hk2
-      cases hk2
+    · rcases ed.1 with ⟨-, -, b2, h2, hk2⟩ | ⟨-, -, -, b2, -, h2, hk2, -⟩ <;>
+        (rw [hb'] at h2; cases h2; rw [hkb] at hk2; cases hk2)
 
 /-- **`ArmTaken` at an empty step** (`StepHop`'s `OnArm` there). `pre`: the walk's arena extends the producer's. -/
-theorem armTaken_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB : R.B = B P R.T.st)
+theorem armTaken_empty (fn : ∀ g, g < P.nfun → FnFacts P g)
+    (hops : ∀ g ops, P.prog.funcs[g]? = some ops → ops = (P.W g).mf.ops.val) {R : WRun P mabi} (hB : R.B = B P R.T.st)
     (hC : R.Cut = CutAt P R.T.st) (hE : R.E = E P R.T.st R.T.len)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) →
       ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
+    (hnd : ∀ i, InLen R.T.len (i + 1) → AtHandlerResolver P (R.T.st i) →
+      (R.T.st (i + 1)).m.regs P.arch.retReg = 0 →
+      (InLen R.T.len (i + 8) → HandlerJump P (R.T.st (i + 8))) ∧
+      ∀ m, InLen R.T.len m → i < m → m ≤ i + 8 → ¬ LeadOp P (R.T.st m))
+    (htr : ∀ i, InLen R.T.len (i + 1) → WalkReach.TrampolineJump P (R.T.st i) →
+      ∃ i0, i0 + 2 = i ∧ AtHandlerResolver P (R.T.st i0) ∧ (R.T.st (i0 + 1)).m.regs P.arch.retReg = 0)
     {k e g : Nat} (he : e < R.E k) (CL : CutLabels P g) (no : (P.W g).arF.overflow = false) {pin : EntryPin}
     {ci : Usize} (sf : ∀ hs : ci.val < (P.X g).segs.val.length, SegFwd (P.X g).segs.val[ci.val])
     {y : BeamcProofs.RouteB.Checker.Walk.WState} (h : OnWalk R g pin ci y (k, e))
@@ -288,6 +368,6 @@ theorem armTaken_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi
     obtain ⟨-, _, _, _, -, I, -⟩ := hpcT
     exact I
   exact BeamcProofs.CertCheck.CutChecked.armTaken_of I no pre fun stp cd th el _ _ _ _ hstp hk _ _ _ =>
-    absurd hk (noBranch_empty fn hB hC hE abs he CL no sf h hs hstp cd th el)
+    absurd hk (noBranch_empty fn hops hB hC hE abs hnd htr he CL no sf h hs hstp cd th el)
 
 end BeamcProofs.RouteB.Checker.EmptyArm

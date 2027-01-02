@@ -326,6 +326,29 @@ def StepAt (P : WProg World) (g pc : Nat) : Prop :=
     st < (P.X g).segs.val[ci.val].steps.val.length ∧
     (P.W g).C ci st = some c ∧ c.pos.val = pc ∧ ∀ l, c.op ≠ .Label l
 
+/-- The code checks a call's exception itself (`own_check_at`): `CmpRI cret, NV; Jcc Eq l` jumping to non-prop `l`. -/
+/-- The call at `pc` is checked locally (either `own_check_at` with non-propagating `Jcc Eq, l`, or a `CallInd`
+followed by `Label l_chk; CmpRI cret, TERM_THE_NON_VALUE; Jcc Eq, l` where `prop_block l ≠ ok true`, as in
+`resolver_handler_call_at`'s cold trampoline return target `l_chk`). -/
+def LocalCheck (P : WProg World) (g pc : Nat) : Prop :=
+  (∃ (q : Std.Usize) (l : Std.U32), q.val = pc ∧
+    BeamcCore.CertCheck.mach_verify.segprod.own_check_at (Aeneas.Std.alloc.vec.Vec.deref (P.W g).mf.ops) (P.W g).p0.ri.cret q =
+      Aeneas.Std.Result.ok true ∧
+    (P.W g).mf.ops.val[pc + 2]? = some (.Jcc .Eq l) ∧
+    BeamcCore.CertCheck.mach_verify.segprod.prop_block (P.W g).p0 (P.W g).mf l ≠ Aeneas.Std.Result.ok true) ∨
+    ∃ (r : Std.U8) (n : Std.U32) (l_chk l : Std.U32) (imm : Std.I32),
+      (P.W g).mf.ops.val[pc]? = some (.CallInd r n) ∧
+      (P.W g).mf.ops.val[pc + 1]? = some (.Label l_chk) ∧
+      (P.W g).mf.ops.val[pc + 2]? = some (.CmpRI (P.W g).p0.ri.cret imm) ∧
+      Std.IScalar.hcast .U64 (Std.IScalar.cast .I64 imm) =
+        BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE ∧
+      (P.W g).mf.ops.val[pc + 3]? = some (.Jcc .Eq l) ∧
+      BeamcCore.CertCheck.mach_verify.segprod.prop_block (P.W g).p0 (P.W g).mf l ≠ Aeneas.Std.Result.ok true
+
+/-- Compatibility alias for `LocalCheck` (now includes the `CallInd` + `Label l_chk` arm directly). -/
+abbrev LocalCheckOrLabel (P : WProg World) (g pc : Nat) : Prop :=
+  LocalCheck P g pc
+
 /-- **The op after a call, as the producer reads it** (N2, beside `PropSite`): it has a step for the check's `CmpRI` at
 `a`, and goes over the `Jcc Eq` after it without one (the fold). -/
 def RetSite (P : WProg World) (g a : Nat) : Prop :=

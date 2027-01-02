@@ -114,7 +114,7 @@ structure BifLink (P : WProg World) (names : List String) (pid : EntityId) : Pro
   notApply : ∀ m f a, F0Builtin (P.prog.atomName m) (P.prog.atomName f) a → P.runtime.isApply m f a = false
   apart : P.runtime.F0FetchApart pid names
   code : ∀ g pc (f n : U32), P.prog.opAt g pc = some (.CallFunc f n) → P.tbl.thunkOf f.val = some .bifDirect →
-    ¬ LocalCheck P g pc → ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), pcs.length ∈ P.ulens ∧
+    ¬ CutUnwind.LocalCheck P g pc → ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), pcs.length ∈ P.ulens ∧
       P.prog.funcs[g]? = some ops ∧
       PropCode P.arch P.prog g ops pcs ∧ pcs[0]? = some (pc + 1) ∧ (∀ l, ops[pc + 1]? ≠ some (.Jcc .Eq l)) ∧
       ∀ a imm, ops[pc + 1]? = some (.CmpRI a imm) → imm.bv.signExtend 64 = MachEv.theNonValue
@@ -842,7 +842,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
   have rest : Rest (P.W g).p0 cl.pB := by
     obtain ⟨hs, -⟩ := A.bar
     exact ((F.table.inv ci hs).lp _ _ A.call).2
-  have nfl : AtFail P (R.T.st k'.1) → ¬ LocalCheck P g cl.pos.val := by
+  have nfl : AtFail P (R.T.st k'.1) → ¬ CutUnwind.LocalCheck P g cl.pos.val := by
     rintro ⟨-, q, l, im, K, hq, -, -⟩
     rw [fE] at K
     have e : q.val = cl.pos.val := by
@@ -881,9 +881,15 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
       (cutLabels_of (S.facts g hg) F.entry) hg hop he br A hcal
       (by rintro (h | h | h) <;> cases h) next nb
       (fun sp h => by rw [hcop] at h; cases h) nf
+      (fun np => PlainLand.noHandler_boundary S r (WTrace.hop_in hop).2
+        (by
+          rcases id hop with ⟨h, -⟩ | ⟨-, -, -, hB, -⟩
+          · exact absurd he (Nat.ne_of_lt h)
+          · rwa [← r.B])
+        np hg fE)
     have trav' : R.ATrav k0 (i + 1) (k'.1, 0) := by
       rw [← hk0]
-      exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window⟩ fk cb.frames
+      exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window, land.handler⟩ fk cb.frames
     refine ⟨land, ?_⟩
     intro pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args H
     obtain ⟨a, immB, xs, ro, _, _, _, _, _, _, oc2, ha, BS, -, -, -, -, hown2, -, resN, resTy, -, -, -, -⟩ :=
@@ -934,13 +940,13 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
     cases oc with
     | true =>
       -- the code checks the call itself: both sides go on
-      have lc : LocalCheck P g cl.pos.val := localCheck_of_own rest hown
+      have lc : CutUnwind.LocalCheck P g cl.pos.val := localCheck_of_own rest hown
       obtain ⟨land, tgt⟩ := goes
         (fun i _ hsi h => by
           obtain ⟨_, _, _, _, _, h⟩ := h
           rw [hsi] at h
           refine h ?_
-          show LocalCheck P (R.T.st k.1).func cl.pos.val
+          show CutUnwind.LocalCheck P (R.T.st k.1).func cl.pos.val
           rw [fk]
           exact lc)
         (fun h => nfl h lc) (.inr ⟨nv, rfl⟩)
@@ -953,7 +959,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
           (after (some e) fun x h => by cases h; exact ⟨ans.2, ans.2.2.2⟩) tgt) ent
     | false =>
       -- the exception leaves the frame
-      have nl : ¬ LocalCheck P g cl.pos.val := not_localCheck_of_own rest hown
+      have nl : ¬ CutUnwind.LocalCheck P g cl.pos.val := not_localCheck_of_own rest hown
       have reprX : ArgsRepr (heapView (P.X g).arch (P.X g).prog (movePc (R.T.st k.1) cl.pos.val))
           ((List.range nr.val).map fun j => P.arch.arg (movePc (R.T.st k.1) cl.pos.val).m (2 + j)) us := by
         rw [eA, eP]
@@ -985,7 +991,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
           rw [fk]
           exact h3
         · exact callers k.1 cl.pos.val (.thunk .bifDirect) hin (by rw [fk]; exact hcal) (fun h => h)
-      · show ¬ LocalCheck P (R.T.st k.1).func cl.pos.val
+      · show ¬ CutUnwind.LocalCheck P (R.T.st k.1).func cl.pos.val
         rw [fk]
         exact nl
       · intro modAtom funAtom arity vals outcome w₂ hkey hrepr hst

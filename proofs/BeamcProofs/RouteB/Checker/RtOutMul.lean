@@ -541,7 +541,10 @@ theorem rtPre_mul {P : WProg World} {s0 : MachEv.State World} {σ0 : State World
   have nW : ¬ InWindow P τ.st n := fun h => by
     rw [(window_state S.prod hin h).2] at hc
     cases hc
-  rcases here_followed b S hin (Nat.le_refl n) runs H nS nW with ⟨g, body⟩ | hp
+  have nH : ¬ InHandler P τ.st n := fun ⟨j, h1, h2, hres, z⟩ => by
+    rw [(MacroWindow.handler_state S.prod hin h1 (by omega : n < j + 9) hres z).2.1] at hc
+    cases hc
+  rcases here_followed b S hin (Nat.le_refl n) runs H nS nW nH with ⟨g, body⟩ | hp
   swap
   · rw [noCall_of_prop hp] at hc
     cases hc
@@ -739,6 +742,12 @@ theorem out_arith_mul (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
       (by rintro (h | h | h) <;> cases h) next
       (fun j' h _ => not_bifRaised (h := heapView P.arch P.prog (R.T.st k'.1)) (v := v) (by rw [← h]; exact hres))
       (fun sp h => by rw [hcop] at h; cases h) nf
+      (fun np => PlainLand.noHandler_boundary S r (WTrace.hop_in hop).2
+        (by
+          rcases id hop with ⟨h, -⟩ | ⟨-, -, -, hB, -⟩
+          · exact absurd he (Nat.ne_of_lt h)
+          · rwa [← r.B])
+        np hg fE)
     have hv' : LaneRepr (heapView (P.X g).arch (P.X g).prog (R.T.st k'.1)) .Term
         ((R.T.st k'.1).m.regs P.arch.retReg) v := by
       rw [eA, eP]; exact hres
@@ -750,7 +759,7 @@ theorem out_arith_mul (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
         exact fun e => hn (by rw [e]; exact BeamcProofs.CertCheck.SegprodSound.seg_none_val)
     have trav' : R.ATrav k0 (i + 1) (k'.1, 0) := by
       rw [← hk0]
-      exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window⟩ fk cb.frames
+      exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window, land.handler⟩ fk cb.frames
     -- the homes
     obtain ⟨pi0, ci0, ar00, w00, t0, y0, psT0, ps0, lits0, arA, arB, stA, stB, curA, curB, step0, op0, imm0, args0, H0⟩ :=
       bar_here S hg hp hx hl hk hI A ra

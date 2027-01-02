@@ -716,7 +716,8 @@ theorem raise_row {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {u y : BState}
     {sb : BeamcCore.Opt.ssa.SsaBlock} (hsb : f.blocks.val[b.val]? = some sb) {t : BeamcCore.Opt.ssa.BlockId}
     (hi : (∃ d m fn xs, sb.instrs.val[fr.val]? = some (.CallBif d m fn xs (some t))) ∨
       (∃ ds fn xs, sb.instrs.val[fr.val]? = some (.CallDirect ds fn xs (some t))) ∨
-      (∃ ds pa, sb.instrs.val[fr.val]? = some (.Prim ds .MapGetElements pa (some t)))) :
+      (∃ ds pa, sb.instrs.val[fr.val]? = some (.Prim ds .MapGetElements pa (some t))) ∨
+      (∃ d m fn xs, sb.instrs.val[fr.val]? = some (.CallApply d m fn xs (some t)))) :
     y.2.1.next_pair.val = u.2.1.next_pair.val + 1 ∧ u.2.1.bars.val ≠ [] := by
   obtain ⟨ar, ps, w, k, left⟩ := u
   obtain ⟨-, -, takes, r, ar1, ps1, w1, left1, st1, k1, htk, hrow, hleft, -, -, rfl⟩ := blk_cont hs
@@ -737,7 +738,7 @@ theorem raise_row {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {u y : BState}
       obtain rfl : sb = blk := Option.some.inj (hsb.symm.trans hb)
       rw [(htk.mp rfl).2] at hi
       rcases tk with ⟨hk, -⟩ | tk | tk
-      · rcases hi with ⟨d, m, fn, xs, hi⟩ | ⟨ds, fn, xs, hi⟩ | ⟨ds, pa, hi⟩
+      · rcases hi with ⟨d, m, fn, xs, hi⟩ | ⟨ds, fn, xs, hi⟩ | ⟨ds, pa, hi⟩ | ⟨d, m, fn, xs, hi⟩
         · obtain rfl := Option.some.inj (hins.symm.trans hi)
           rw [callBif_sym_kind hq] at hk
           rcases hk with hk | ⟨hk, -⟩ <;> cases hk
@@ -745,6 +746,12 @@ theorem raise_row {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {u y : BState}
           rcases callDirect_sym_kind hq with he | he <;> (rw [he] at hk; rcases hk with hk | ⟨hk, -⟩ <;> cases hk)
         · obtain rfl := Option.some.inj (hins.symm.trans hi)
           rcases mapGet_sym_kind hq with he | he <;> (rw [he] at hk; rcases hk with hk | ⟨hk, -⟩ <;> cases hk)
+        · obtain rfl := Option.some.inj (hins.symm.trans hi)
+          unfold certcheck_mach.path_check.instr_sym at hq
+          simp only [Std.bind_ok] at hq
+          obtain ⟨defs, -, hq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hq
+          obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hq)
+          rcases hk with hk | ⟨hk, -⟩ <;> cases hk
       · refine ⟨BeamcProofs.SsaSym.Ext.takenExc_next tk, ?_⟩
         obtain ⟨-, -, key, r, ar3, ps2, w2, ps3, -, hp, -⟩ := tk
         exact pair_barrier_bars hp
@@ -869,7 +876,7 @@ theorem raise_pair_lt {x xe : WSt} (ch : Relation.ReflTransGen (ContStep (walkBo
       obtain rfl : sb = sb0 := Option.some.inj (hsb.symm.trans hsb0)
       obtain rfl : fr = fr0 := Result.ok_injective (hfr.symm.trans hfr0)
       have hfl : fr.val < sb.instrs.val.length := by
-        rcases hi with ⟨_, _, _, _, hi⟩ | ⟨_, _, _, hi⟩ | ⟨_, _, hi⟩ <;> exact (List.getElem?_eq_some_iff.mp hi).1
+        rcases hi with ⟨_, _, _, _, hi⟩ | ⟨_, _, _, hi⟩ | ⟨_, _, hi⟩ | ⟨_, _, _, _, hi⟩ <;> exact (List.getElem?_eq_some_iff.mp hi).1
       have hl : left ≠ none := by
         intro hl
         have h4 : k1.val ≤ fr.val := rows_before_raise chR hfn (Nat.zero_le _) hl

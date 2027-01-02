@@ -111,12 +111,13 @@ theorem tailLand_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCa
     · omega
   -- the machine is at the `FrameExit`
   obtain ⟨hpc, hd⟩ : (T.st k).m.pc = c.pos.val + 3 ∧ d = c.sp := by
-    rcases ha with ⟨-, h, -⟩ | ⟨-, ⟨-, h1, h2⟩ | ⟨h, -⟩⟩ | ⟨⟨-, ⟨_, _, hj⟩, -⟩, -⟩
+    rcases ha with ⟨-, h, -⟩ | ⟨-, ⟨-, h1, h2⟩ | ⟨h, -⟩⟩ | ⟨⟨-, ⟨_, _, hj⟩, -⟩ | ⟨-, ⟨_, _, hj⟩, -⟩, -⟩
     · have := h htr; omega
     · exact ⟨h1, h2⟩
     · omega
     · -- a tail resolver is no `Jcc`
       exact absurd hj (htr.2.1.ne_jcc _ _)
+    · exact absurd hj (htr.2.1.ne_jcc _ _)
   subst hd
   -- the walk's next step is the call's `End`
   obtain ⟨c1, hc1, -, hl, -⟩ := I.get _ _ hstp

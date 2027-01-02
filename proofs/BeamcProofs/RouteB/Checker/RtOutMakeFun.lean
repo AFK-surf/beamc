@@ -586,9 +586,15 @@ theorem out_makeFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
     (fun j' h _ => not_bifRaised (h := heapView P.arch P.prog (R.T.st k'.1)) (v := .fn target vs)
       (by rw [← h]; exact hv))
     (fun sp h => by rw [hcop] at h; cases h) nf
+    (fun np => PlainLand.noHandler_boundary S r (WTrace.hop_in hop).2
+      (by
+        rcases id hop with ⟨h, -⟩ | ⟨-, -, -, hB, -⟩
+        · exact absurd he (Nat.ne_of_lt h)
+        · rwa [← r.B])
+      np hg fE)
   have trav' : R.ATrav k0 (i + 1) (k'.1, 0) := by
     rw [← hk0]
-    exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window⟩ fk cb.frames
+    exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window, land.handler⟩ fk cb.frames
   have named : n0 ≠ opt_verify.seg.NONE := by
     rcases (cs.run.rowRoots g cl.pos.val _ hcal (.inl coll)).1 with ⟨_, _, h, -⟩ | ⟨_, _, h, -⟩ | ⟨s', n', h, hn⟩
     · cases h.symm.trans hopP

@@ -50,8 +50,8 @@ position `N`, the run stands where they lead after `n` steps. -/
 theorem run_absorbedLJ (CL : CutLabels P g) {N : Nat} (hin : InLen τ.len N) {x y : Nat × I64}
     (a : AbsorbLJ (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 x y) :
     (∀ l, (P.W g).mf.ops.val[y.1]? = some (.Label l) → ¬ IsCut (P.W g).p0 l) →
-    ∀ k, ¬ InRes P τ.st k → (OnGoto P (τ.st k) → ¬ UnwindJump P (τ.st k)) → (τ.st k).func = g →
-      (τ.st k).m.pc = x.1 →
+    ∀ k, ¬ InRes P τ.st k → (OnGoto P (τ.st k) → ¬ UnwindJump P (τ.st k)) →
+      (τ.st k).func = g → (τ.st k).m.pc = x.1 →
       ∃ n, AbsorbS P.arch mabi P.prog P.tbl P.runtime (P.W g).mf (P.W g).sigs (P.W g).atoms x y n ∧
         (∀ m, k ≤ m → m < k + n → m < N → Passed P τ.st m) ∧
         (k + n ≤ N → ¬ InRes P τ.st (k + n) ∧ τ.st (k + n) = movePc (τ.st k) y.1) := by
@@ -87,7 +87,12 @@ theorem run_absorbedLJ (CL : CutLabels P g) {N : Nat} (hin : InLen τ.len N) {x 
       refine not_atCut_of CL hf1 af fun l hl hc => ?_
       rw [hp1] at hl
       exact hy l (by rw [nc l hl hc]; exact hl) hc
-    have here : Passed P τ.st k := ⟨hgo, hnu hgo, not_produced_of_goto T hf hp hr np ok' nr, hnc, cut,
+    have hnh' : ¬ HandlerJump P (τ.st k) := by
+      rintro ⟨q', c', l', hpq', -, -, hres', hop', -⟩
+      have hop_ca : opOf P (τ.st k) = some ca.op := call_opAt ca (by rw [hf]; exact T.code) hp
+      have h_eq : ca.op = .Jcc .Eq l' := Option.some.inj (hop_ca.symm.trans hop')
+      exact not_handlerJump_of_jcc_goto (P := P) hr np ok' h_eq (q' := q') (by change ca.entry.1 = _; rw [← hp]; exact hpq') (by rwa [← hf])
+    have here : Passed P τ.st k := ⟨hgo, hnu hgo, hnh', not_produced_of_goto T hf hp hr np ok' nr, hnc, cut,
       ncmp_of T.code hf hp nr⟩
     obtain ⟨n, h1, h2, h3⟩ := ih hy (k + 1) (not_inRes_succ out hnc) (not_unwind_of hf1 af) hf1 hp1
     refine ⟨n + 1, .goto ca rfl hr gs h1, fun m a b hN => ?_, fun h => ?_⟩
@@ -125,7 +130,19 @@ theorem silent_run_out (F : FnFacts P g) (E0 : EntryLabel P g) (hg : g < P.nfun)
   have hpi : (τ.st (k + n)).m.pc = c.pos.val := by rw [hsi]; rfl
   have hopi : P.prog.opAt (τ.st (k + n)).func (τ.st (k + n)).m.pc = some c.op :=
     call_opAt c (by rw [hfi]; exact T.code) hpi
-  refine ⟨n, h1, fun i a b => notB_of_passed R a fun m a' b' => pass m a' (by omega), b_of_produced ?_ ?_ ?_, hsi,
+  refine ⟨n, h1, fun i a b => notB_of_passed R a fun m a' b' => pass m a' (by omega), b_of_produced ?_ ?_ ?_ (fun h => by
+    obtain ⟨⟨⟨c', hc', -⟩, -⟩, -⟩ := h
+    rw [hfi, hpi, nc] at hc'; cases hc') (by
+      rintro ⟨i0, h1', h2', hres, hz0⟩
+      rcases Nat.lt_or_ge i0 k with hlt' | hge'
+      · exact R.inh ⟨i0, hlt', by omega, hres, hz0⟩
+      · rcases Nat.lt_or_ge i0 (k + n) with hlt'' | hge''
+        · have hc0 := (pass i0 hge' hlt'').call
+          obtain ⟨⟨c', hcal', -⟩, -⟩ := hres
+          rw [hc0] at hcal'; cases hcal'
+        · obtain rfl : i0 = k + n := by omega
+          obtain ⟨⟨c', hcal', -⟩, -⟩ := hres
+          rw [hfi, hpi, nc] at hcal'; cases hcal'), hsi,
     pass⟩
   · unfold Produced
     rw [hfi]
@@ -139,7 +156,7 @@ theorem silent_run_out (F : FnFacts P g) (E0 : EntryLabel P g) (hg : g < P.nfun)
     obtain ⟨cd, l, hop, -⟩ := hat
     exact nj cd l (Option.some.inj (hopi.symm.trans hop))
   · rintro ⟨i, h1, h2, rs, -⟩
-    exact not_inRes_succ hri (by rw [hfi, hpi]; exact nc) ⟨i, h1, h2, rs.1⟩
+    exact not_inRes_succ hri (by rw [hfi, hpi]; exact nc) ⟨i, h1, h2, rs.1, fun ⟨_, _, z, _⟩ => rs.2 z⟩
 
 omit h0 hz thunk T in
 /-- **A state at a `FrameExit` is not followed by a position in a resolver's call**, unless the state is the resolver's:
@@ -169,8 +186,11 @@ theorem not_window_of_exit (hP : ProducerOf P) {k : Nat} (hin : InLen τ.len k) 
       ops[(τ.st i).m.pc + 2]? = some (.Jcc .Eq l) := by
     rw [hmf, hq]
     rcases hshape with h | h
-    · obtain ⟨l, n, a, b, -⟩ := resolver_ops h
-      exact ⟨l, a, b⟩
+    · rcases h with h | h
+      · obtain ⟨l, n, a, b, -⟩ := resolver_ops h
+        exact ⟨l, a, b⟩
+      · obtain ⟨a, l, -, -, -, b, -, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec h
+        exact ⟨l, a, b⟩
     · obtain ⟨l, n, a, b, -⟩ := tail_ops h
       exact ⟨l, a, b⟩
   have at_ : ∀ k, P.prog.opAt (τ.st i).func k = ops[k]? := by
@@ -223,7 +243,17 @@ theorem silent_run_at (hP : ProducerOf P) (F : FnFacts P g) (E0 : EntryLabel P g
       rw [← hx]
       exact call_opAt c (by rw [hf]; exact T.code) hpi
     refine ⟨0, .refl _, fun i a b => by omega, b_of_produced ?_ ?_
-      (not_window_of_exit hP (hin.le (Nat.le_of_lt hlt)) hop), by rw [← hpi]; rfl, fun m a b => by omega⟩
+      (not_window_of_exit hP (hin.le (Nat.le_of_lt hlt)) hop) (fun h => by
+        obtain ⟨⟨⟨c', hc', -⟩, -⟩, -⟩ := h
+        unfold opOf at hop
+        simp [MachEv.AbiTable.calleeAt, hop] at hc') (by
+          rintro ⟨i0, h1', h2', hres, hz0⟩
+          rcases Nat.lt_or_ge i0 k with hlt' | hge'
+          · exact R.inh ⟨i0, hlt', by omega, hres, hz0⟩
+          · obtain rfl : i0 = k := by omega
+            obtain ⟨⟨c', hcal', -⟩, -⟩ := hres
+            unfold opOf at hop
+            simp [MachEv.AbiTable.calleeAt, hop] at hcal'), by rw [← hpi]; rfl, fun m a b => by omega⟩
     · unfold Produced
       rw [hf]
       exact ⟨hg, ci, hs, _, c, (T.inv ci hs).lt hc, hc, hpi.symm, nl⟩

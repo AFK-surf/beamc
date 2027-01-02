@@ -91,7 +91,6 @@ theorem callRt_bar {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.ve
     (hg : sym ≠ .GcAlloc)
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt sym n) pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub')) : StepBar r := by
-  unfold mach_verify.segprod.one_op at h
   cases sym with
   | Yield => exact absurd rfl hy
   | GcAlloc => exact absurd rfl hg
@@ -124,6 +123,7 @@ theorem callRt_bar {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.ve
       have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e'; cases e'.1.trans hr
       exact ⟨_, _, _, _, rfl⟩
   | _ =>
+    unfold mach_verify.segprod.one_op at h
     try simp only at h
     repeat' (first
       | bar_leaf
@@ -207,8 +207,8 @@ theorem collect_first {sp : U32} {roots lv : alloc.vec.Vec opt_verify.seg.Loc} {
       omega
 
 /-- A `Jcc`'s silent step is its cold stub's `Float`, the call's first step. -/
-theorem jcc_first {cond : beamc_core.mach.Cond} {l : U32} (hop : c.op = .Jcc cond l) :
-    LeadCall c ∧ j = c.pB.steps.val.length := by
+theorem jcc_first (ne : NoErr (W.C ci)) {cond : beamc_core.mach.Cond} {l : U32} (hop : c.op = .Jcc cond l) :
+    (LeadCall c ∧ j = c.pB.steps.val.length) ∨ HandlerClobStep W c j := by
   obtain ⟨lo, b, hb, same⟩ := pushed_step I (jcc_noStep hop) ha hc
   have hsb := sil_of_skel same.1 hk
   have at_ : ∀ {L : List opt_verify.seg.StepKind}, kinds c.pA = kinds c.pB ++ L →
@@ -233,20 +233,51 @@ theorem jcc_first {cond : beamc_core.mach.Cond} {l : U32} (hop : c.op = .Jcc con
   obtain ⟨o, hst⟩ := jcc_stub c hop
     (Nat.lt_of_le_of_lt lo (List.getElem?_eq_some_iff.mp hb).1)
   rcases call_shape c hop with ⟨-, -, h3, h4⟩ |
-    ⟨-, l', ks, ⟨_, _, ⟨k1, -⟩, -⟩, ⟨-, -, _, _, _, rfl⟩ | ⟨sb, hs, -, _, _, _, _, rfl⟩⟩
+    ⟨hr_done, l', ks, ⟨_, _, ⟨k1, -⟩, -⟩, ⟨-, -, _, _, _, hks⟩ | ⟨sb, hs, -, _, _, _, _, rfl⟩⟩
   · cases o with
     | none =>
-      obtain ⟨ks, k1, rfl | ⟨_, _, _, rfl⟩⟩ := h4 hst
+      obtain ⟨ks, k1, rfl | ⟨_, _, _, rfl⟩ | ⟨err, _, _, _, hr, hne, rfl⟩⟩ := h4 hst
       · exact (none_ k1 (by simp)).elim
       · exact (none_ k1 (by simp [Sil])).elim
+      · exact absurd (ne _ _ _ hc hr) hne
     | some sb =>
+      left
       refine ⟨.inr (.inr (.inr ⟨cond, l, sb, hop, hst⟩)), ?_⟩
       obtain ⟨ks, k1, ⟨_, _, _, _, rfl⟩ | ⟨-, rfl | rfl⟩⟩ := h3 ⟨sb, hst⟩
       · exact first_ k1 (by simp [Sil])
       · exact (none_ k1 (by simp)).elim
       · exact first_ k1 (by simp)
-  · exact (none_ k1 (by simp [Sil])).elim
-  · refine ⟨.inr (.inr (.inr ⟨cond, l, sb, hop, hs⟩)), ?_⟩
+  · rcases hks with rfl | rfl
+    · exact (none_ k1 (by simp [Sil])).elim
+    · right
+      obtain ⟨m, hj, hm⟩ := kind_at lo hb k1
+      have hm1 : m = 1 := by
+        rcases m with _ | _ | m
+        · simp at hm; rw [← hm] at hsb; simp [Sil] at hsb
+        · rfl
+        · cases m with
+          | zero => simp at hm; rw [← hm] at hsb; simp [Sil] at hsb
+          | succ m =>
+            have := (List.getElem?_eq_some_iff.mp hm).1
+            simp only [List.cons_append, List.nil_append, List.length_cons, List.length_nil] at this
+            omega
+      subst hm1
+      have hlen := congrArg List.length k1
+      simp only [List.length_append, List.cons_append, List.nil_append, List.length_cons, List.length_nil, kinds, List.length_map] at hlen
+      have hlt2 : j + 1 < c.pA.steps.val.length := by omega
+      have hend : c.pA.steps.val[j + 1]? = some (c.pA.steps.val[j + 1]'hlt2) := List.getElem?_eq_getElem hlt2
+      have hbf : b.kind = .Float := by simpa using hm.symm
+      have hendk : (c.pA.steps.val[j + 1]'hlt2).kind = .End := by
+        have hk2 := congrArg (fun L => L[c.pB.steps.val.length + 2]?) k1
+        rw [List.getElem?_append_right (by simp only [kinds, List.length_map]; omega)] at hk2
+        simp only [kinds, List.length_map, List.getElem?_map,
+          show c.pB.steps.val.length + 2 - c.pB.steps.val.length = 2 by omega,
+          List.cons_append, List.nil_append, List.getElem?_cons_succ, List.getElem?_cons_zero] at hk2
+        rw [show c.pB.steps.val.length + 2 = j + 1 by omega, List.getElem?_eq_getElem hlt2] at hk2
+        exact Option.some.inj (by simpa using hk2)
+      exact ⟨hr_done, ⟨cond, l, hop⟩, hj, b, _, hb, hbf, hend, hendk⟩
+  · left
+    refine ⟨.inr (.inr (.inr ⟨cond, l, sb, hop, hs⟩)), ?_⟩
     rw [List.cons_append] at k1
     exact first_ k1 (by simp [Sil])
 
@@ -254,7 +285,7 @@ theorem jcc_first {cond : beamc_core.mach.Cond} {l : U32} (hop : c.op = .Jcc con
 of a call that collects, or a tail resolver's. -/
 theorem silent_call (ne : NoErr (W.C ci)) (nt : ¬ TailRes W c) :
     ((∀ f, c.op ≠ .FrameEnter f) → (∀ f, c.op ≠ .FrameExit f) → AdvOp c.op = true) ∨
-      (LeadCall c ∧ j = c.pB.steps.val.length) := by
+      (LeadCall c ∧ j = c.pB.steps.val.length) ∨ HandlerClobStep W c j := by
   have nE : a.kind ≠ .End := fun h => by
     rw [h] at hk
     exact hk
@@ -265,7 +296,7 @@ theorem silent_call (ne : NoErr (W.C ci)) (nt : ¬ TailRes W c) :
     rcases rt_answer hc ne (ops.imp_right .inl) with ⟨kind, ws, hr⟩ | ⟨hr, -⟩ <;> exact ⟨_, hr⟩
   have hs := no_silent I ha hk hc
   have first_ := @collect_first _ _ _ _ I _ _ ha hk hc
-  have jcc_ := @jcc_first _ _ _ _ I _ _ ha hk hc
+  have jcc_ := @jcc_first _ _ _ _ I _ _ ha hk hc ne
   have jump_ := jump_end I ne ha hc
   have np : ∀ {op}, c.op = op → ¬ PairOp op → ¬ PairOp c.op := fun h n => by rw [h]; exact n
   cases hop : c.op with
@@ -292,7 +323,7 @@ theorem silent_call (ne : NoErr (W.C ci)) (nt : ¬ TailRes W c) :
     rw [hr, hop] at e
     obtain ⟨⟨roots, ho⟩, hp⟩ := BeamcProofs.RouteB.E2.one_op_growStack_pair e
     subst ho
-    exact .inr ⟨.inl ⟨n, hop⟩, first_ hr hp⟩
+    exact .inr (.inl ⟨.inl ⟨n, hop⟩, first_ hr hp⟩)
   | CallFunc f n =>
     rcases rt_answer hc ne (.inr (.inr ⟨f, n, hop⟩)) with ⟨kind, ws, hr⟩ | ⟨hr, ho⟩
     · exfalso
@@ -315,20 +346,20 @@ theorem silent_call (ne : NoErr (W.C ci)) (nt : ¬ TailRes W c) :
       rw [hr, hop] at e
       obtain ⟨⟨roots, ho⟩, hp⟩ := BeamcProofs.RouteB.E2.one_op_yield_pair e
       subst ho
-      exact .inr ⟨.inr (.inl ⟨n, hop⟩), first_ hr hp⟩
+      exact .inr (.inl ⟨.inr (.inl ⟨n, hop⟩), first_ hr hp⟩)
     by_cases hg : sym = .GcAlloc
     · subst hg
       obtain ⟨o, hr⟩ := ans (.inl ⟨_, n, hop, fun h => by cases h⟩)
       rw [hr, hop] at e
       obtain ⟨⟨roots, ho⟩, hp⟩ := BeamcProofs.RouteB.E2.one_op_gcAlloc_pair e
       subst ho
-      exact .inr ⟨.inr (.inr (.inl ⟨n, hop⟩)), first_ hr hp⟩
+      exact .inr (.inl ⟨.inr (.inr (.inl ⟨n, hop⟩)), first_ hr hp⟩)
     by_cases hm : sym = .ApplyMfa
     · subst hm
       rcases rt_answer hc ne (.inl ⟨_, n, hop, nofun⟩) with ⟨kind, ws, hr⟩ | ⟨hr, ho⟩
       · exfalso
         rw [hr, hop] at e
-        obtain ⟨-, -, hp, -, args, roots, ho⟩ := one_op_applyMfa_step e
+        obtain ⟨-, hp, -, _, args, roots, ho⟩ := one_op_applyMfa_step e
         cases ho
         have hlen : c.pA.steps = c.pB.steps := by rw [hp]
         obtain ⟨c1, h1, o, -⟩ := I.get j a ha
@@ -391,8 +422,9 @@ theorem silent_op {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi} (hRB :
       TgtAt (P.X g) pi ci ar0 w0 i y psT lits → Iter (P.X g).segs.val[ci.val]
         (alloc.vec.Vec.deref (P.X g).cert.cut.paths.val[pi.val].g_arms) y y' → y'.2.2.2.2 = true →
       (P.W g).C ci y.2.2.1.step.val = some cl → ¬ TailRes (P.W g) cl →
-      (∀ f, cl.op ≠ .FrameEnter f) → (∀ f, cl.op ≠ .FrameExit f) → AdvOp cl.op = true := by
-  intro he pi ci ar0 w0 tr hr hpc hs y psT lits y' cl hT hi hy' hc nt
+      (∀ f, cl.op ≠ .FrameEnter f) → (∀ f, cl.op ≠ .FrameExit f) →
+      AdvOp cl.op = true := by
+  intro he pi ci ar0 w0 tr hr hpc hs y psT lits y' cl hT hi hy' hc nt hfe hfx
   have run := run he
   have I := T.inv ci hs
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
@@ -422,20 +454,48 @@ theorem silent_op {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi} (hRB :
     · have := I.lt hc
       have := I.cap
       omega
-  obtain ⟨k, e⟩ := k
-  obtain ⟨k', e'⟩ := k'
-  rcases hop with ⟨h, -⟩ | ⟨-, -, hlt, hB, nB, hlen, -⟩
-  · exact absurd he (Nat.ne_of_lt h)
-  have hin : InLen R.T.len k' := fun n h => by
-    have h1 : k < k' := hlt
-    have := hlen (k' - 1) (by show k' - 1 < k'; omega) n h
-    omega
-  have ep' : EmptyPos (P.X g) (P.W g) (CutAt P R.T.st) c π i (k, E P R.T.st R.T.len k) := by
-    have h1 : e = E P R.T.st R.T.len k := by rw [← hE]; exact he
-    rw [← hC, ← h1]
-    exact ep
-  rw [hRB] at hB nB
-  exact lead_gone (τ := trajOf R) h0 hz thunk T (cutLabels_of F E0) hlt hin hB nB run F.func tpc hc lc
-    (fun a b => ((ep' pi ci ar0 w0 tr hp _ ch cl hstep hc).2 a b).1) hfst
+    have ep' : EmptyPos (P.X g) (P.W g) (CutAt P R.T.st) c π i (k, E P R.T.st R.T.len k) := by
+      have h1 : e = E P R.T.st R.T.len k := by rw [← hE]; exact he
+      rw [← hC, ← h1]
+      exact ep
+    rw [hRB] at hB nB
+    exact lead_gone (τ := trajOf R) h0 hz thunk T (cutLabels_of F E0) hlt hin hB nB run F.func tpc hc lc
+      (fun a b => ((ep' pi ci ar0 w0 tr hp _ ch cl hstep hc).2.2.1 a b).1) hfst
+  · exfalso
+    obtain ⟨fa, vu⟩ := facts_at hA ht (by omega) hT hy
+    have tpc : TgtPc (P.X g) (P.W g) pin ci (R.T.st k.1) y := by
+      obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ :=
+        hI pi ci ar0 w0 tr hp.1 hp.2.1 hp.2.2.1 hp.2.2.2.1 hp.2.2.2.2 y psT lits hT fa vu hy
+      exact h
+    obtain ⟨ch, hstep⟩ : ∃ ch, tr[i]? = some (y.2.2.1.step.val, ch) := by
+      rcases step_of_trace hT ht hy with h | h
+      · exact h
+      · have := I.lt hc
+        have := I.cap
+        omega
+    obtain ⟨k, e⟩ := k
+    obtain ⟨k', e'⟩ := k'
+    have hE' : e = E P R.T.st R.T.len k := by rw [← hE]; exact he
+    have ep' : EmptyPos (P.X g) (P.W g) (CutAt P R.T.st) c π i (k, E P R.T.st R.T.len k) := by
+      rw [← hC, ← hE']
+      exact ep
+    by_cases h0 : E P R.T.st R.T.len k = 0 ∨ CutAt P R.T.st (k, E P R.T.st R.T.len k)
+    · rcases (ep' pi ci ar0 w0 tr hp _ ch cl hstep hc).1 h0 with h | h | ⟨-, hcut⟩ | ⟨-, hcut⟩ | h
+      · have h0' := h
+        subst h0'
+        obtain ⟨ch0, hch0⟩ := EmptyMoved.armRun_head ht.2.2
+        have hstep0 := congrArg Prod.fst (Option.some.inj (hch0.symm.trans hstep))
+        obtain ⟨-, -, hj, -⟩ := hCl; omega
+      · obtain ⟨-, -, hj, -⟩ := hCl; omega
+      · have h1 : E P R.T.st R.T.len k + 1 = arr P R.T.st k := hcut.2
+        have hle : arr P R.T.st k ≤ E P R.T.st R.T.len k := by unfold E; exact Nat.le_add_right _ _
+        omega
+      · have h1 : E P R.T.st R.T.len k + 2 = arr P R.T.st k := hcut.2
+        have hle : arr P R.T.st k ≤ E P R.T.st R.T.len k := by unfold E; exact Nat.le_add_right _ _
+        omega
+      · obtain ⟨-, ⟨cond, l, hop⟩, -⟩ := hCl
+        exact (h.2.1.ne_jcc cond l hop).elim
+    · push_neg at h0
+      exact absurd hCl ((ep' pi ci ar0 w0 tr hp _ ch cl hstep hc).2.2.1 h0.1 h0.2).2.2
 
 end BeamcProofs.RouteB.Checker.SilentOp

@@ -235,15 +235,24 @@ theorem tgtPc_stay {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : Std.
     (ht : TgtPc X W pin ci σt y) (sel : StaySel W ci y y')
     (nt : ∀ c, W.C ci y.2.2.1.step.val = some c → ¬ TailRes W c)
     (ne : ∀ c, W.C ci y.2.2.1.step.val = some c → ¬ EdgeStep W c y.2.2.1.step.val)
-    (ne' : ∀ c, W.C ci y.2.2.1.step.val = some c → ¬ EdgeStep W c y'.2.2.1.step.val) :
+    (ne' : ∀ c, W.C ci y.2.2.1.step.val = some c →
+      (HandlerClobStep W c y.2.2.1.step.val → y'.2.2.1.step.val = y.2.2.1.step.val + 1) ∧
+      (¬ HandlerClobStep W c y.2.2.1.step.val → ¬ EdgeStep W c y'.2.2.1.step.val) ∧
+      (¬ HandlerClobStep W c y.2.2.1.step.val → ¬ HandlerClobStep W c y'.2.2.1.step.val)) :
     TgtPc X W pin ci σt y' := by
   obtain ⟨hf, hs, c, d, hops, hinv, hc, ha, hctx, hsp, hen, hun⟩ := ht
   -- a tail resolver's steps are each one machine hop: no empty step stays in its call
   have tl : TailAt W c σt d y → TailAt W c σt d y' := fun h => absurd h.1 (nt c hc)
-  exact ⟨hf, hs, c, d, hops, hinv, sel c hc,
-    ha.imp (fun h => ⟨h.1, fun ht => absurd ht (nt c hc), h.2.2.imp_right fun h0 => ⟨h0.1, ne' c hc⟩⟩)
-      (Or.imp tl fun h => absurd h.1 (ne c hc)), hctx, hsp, hen,
-    hun.imp_right (Or.imp_right tl)⟩
+  refine ⟨hf, hs, c, d, hops, hinv, sel c hc, ?_, hctx, hsp, hen, hun.imp_right (Or.imp_right tl)⟩
+  rcases ha with h | h | ed
+  · exact .inl ⟨h.1, fun ht => absurd ht (nt c hc), h.2.2.imp_right fun h0 =>
+      ⟨h0.1, (ne' c hc).2.1 h0.2.2, (ne' c hc).2.2 h0.2.2⟩⟩
+  · exact .inr (.inl (tl h))
+  · rcases ed.1 with hE | hCl
+    · exact absurd hE (ne c hc)
+    · have heq := (ne' c hc).1 hCl
+      obtain ⟨hd, hop, hj, b, b', -, -, hb', hb'k⟩ := hCl
+      exact .inr (.inr ⟨.inl ⟨hd, hop, b', by rw [heq]; exact hb', hb'k⟩, ed.2⟩)
 
 /-- **`Hop.tgt` at a macro step**: the machine lands where the call leaves the walk
 (`CallLand`), and the walk's next call is reached from there (`MoveSel`). -/
@@ -256,9 +265,9 @@ theorem tgtPc_move {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : Std.
   -- a tail resolver returns `Done`: it has no exit, so no macro step leaves it
   have ntail : ¬ TailAt W c σt d y := fun ⟨⟨hr, _⟩, _⟩ => by
     simp [SegprodTrace.Call.exit, hr] at hx
-  -- a `Jcc` that pushed a cut edge returns `Done` too
-  have nedge : ¬ EdgeAt W c σt d y := fun ⟨⟨hr, _⟩, _⟩ => by
-    simp [SegprodTrace.Call.exit, hr] at hx
+  -- a `Jcc` that pushed a cut edge (or its `handler_jcc` clobber) returns `Done` too
+  have nedge : ¬ EdgeAt W c σt d y := by
+    rintro ⟨⟨hr, _⟩ | ⟨hr, _⟩, _⟩ <;> simp [SegprodTrace.Call.exit, hr] at hx
   have ha0 : SegprodTrace.Absorb W.mf W.sigs W.atoms W.p0 (σt.m.pc, d) c.entry :=
     (ha.resolve_right fun h => h.elim ntail nedge).1
   have hun0 : BeamcProofs.RouteB.E2.Unent (X.prog.saved X.arch X.func) σt d.val ∨ EndOp c.op :=
@@ -348,7 +357,10 @@ def TgtSel (X : CutCtx World) (W : SegCalls) {mabi : BeamcProofs.Sim.MachEv.Abi}
   y'.2.2.2.2 = true →
     (k.2 < E k.1 → StaySel W ci y y' ∧
       ∀ c, W.C ci y.2.2.1.step.val = some c →
-        ¬ TailRes W c ∧ ¬ EdgeStep W c y.2.2.1.step.val ∧ ¬ EdgeStep W c y'.2.2.1.step.val) ∧
+        ¬ TailRes W c ∧ ¬ EdgeStep W c y.2.2.1.step.val ∧
+        (HandlerClobStep W c y.2.2.1.step.val → y'.2.2.1.step.val = y.2.2.1.step.val + 1) ∧
+        (¬ HandlerClobStep W c y.2.2.1.step.val → ¬ EdgeStep W c y'.2.2.1.step.val) ∧
+        (¬ HandlerClobStep W c y.2.2.1.step.val → ¬ HandlerClobStep W c y'.2.2.1.step.val)) ∧
     (k.2 = E k.1 → (MoveSel W ci y y' ∧ CallLand X W pin ci y y' (T.st k.1) (T.st k'.1)) ∨
       ((∃ c, W.C ci y.2.2.1.step.val = some c ∧ TailRes W c) ∧
         TailLand X W pin ci y y' (T.st k.1) (T.st k'.1)))

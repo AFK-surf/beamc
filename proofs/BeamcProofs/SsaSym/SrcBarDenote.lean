@@ -116,8 +116,8 @@ theorem bar_row_dests {ar1 ar2 : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins :
     rw [h1]
     simpa [Function.comp_def] using e3
   case effectExit d x =>
-    -- a `CallBif` or single-result `CallDirect` with an exception edge (U1)
-    rcases recipe_effectExit hrc with ⟨m, fn, xs, rfl⟩ | ⟨ds, fn, xs, rfl, hds⟩
+    -- a `CallBif`, single-result `CallDirect`, or `CallApply` with an exception edge (U1)
+    rcases recipe_effectExit hrc with ⟨m, fn, xs, rfl⟩ | ⟨ds, fn, xs, rfl, hds⟩ | ⟨m, fn, xs, rfl⟩
     · refine ⟨?_, fun _ _ => by simp [verifierDestinations], rel.1, fun d' n h => by simp [baseRecipe] at h⟩
       have e2 := congrArg InstrSym.defs RR.2
       simp only [absInstrSym] at e2
@@ -130,6 +130,12 @@ theorem bar_row_dests {ar1 ar2 : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins :
       have e3 := congrArg (List.map Prod.fst) e2
       simp only [List.map_map] at e3
       simpa [Function.comp_def, verifierDestinations, hds] using e3
+    · refine ⟨?_, fun _ _ => by simp [verifierDestinations], rel.1, fun d' n h => by simp [baseRecipe] at h⟩
+      have e2 := congrArg InstrSym.defs RR.2
+      simp only [absInstrSym] at e2
+      have e3 := congrArg (List.map Prod.fst) e2
+      simp only [List.map_map] at e3
+      simpa [Function.comp_def, verifierDestinations] using e3
   case effectExits ds x =>
     -- `MapGetElements` with an exception edge
     obtain ⟨dvec, avec, rfl⟩ := recipe_effectExits hrc

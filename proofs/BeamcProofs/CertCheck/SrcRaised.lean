@@ -162,6 +162,24 @@ theorem handler_ok {f : BeamcCore.Opt.ssa.SsaFunction} (st : BeamcProofs.Ssa.Str
   simp only [hn] at hv
   omega
 
+/-- **The block of a `CallApply` exception edge** takes no parameter, and its id is not `NONE`. -/
+theorem handler_ok_apply {f : BeamcCore.Opt.ssa.SsaFunction} (st : BeamcProofs.Ssa.StructOK f)
+    (small : f.blocks.val.length < 2 ^ 32) {b k : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock}
+    {d m fn : BeamcCore.Opt.ssa.ValId} {xs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    {t : BeamcCore.Opt.ssa.BlockId} (hb : f.blocks.val[b]? = some sb)
+    (hi : sb.instrs.val[k]? = some (.CallApply d m fn xs (some t))) :
+    (t : Std.U32) ≠ ssa_sym.sym.NONE ∧ ∃ tb, f.blocks.val[t.val]? = some tb ∧ tb.params.val = [] := by
+  obtain ⟨lt, rfl⟩ := List.getElem?_eq_some_iff.mp hb
+  obtain ⟨li, e⟩ := List.getElem?_eq_some_iff.mp hi
+  have h := (st.2 b lt).2 k li
+  rw [e] at h
+  obtain ⟨ht, hp⟩ := h t rfl
+  refine ⟨fun he => ?_, _, List.getElem?_eq_getElem ht, hp⟩
+  have hv := congrArg (·.val) he
+  have hn : (ssa_sym.sym.NONE : Std.U32).val = 4294967295 := by unfold ssa_sym.sym.NONE; rfl
+  simp only [hn] at hv
+  omega
+
 /-- **The block of a `MapGetElements` failure edge** takes no parameter, and its id is not `NONE`. -/
 theorem prim_handler_ok {f : BeamcCore.Opt.ssa.SsaFunction} (st : BeamcProofs.Ssa.StructOK f)
     (small : f.blocks.val.length < 2 ^ 32) {b k : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock}

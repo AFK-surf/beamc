@@ -534,6 +534,7 @@ def ArmTask (sub : alloc.vec.Vec mach_verify.segprod.Task) (pos : Nat) (sp : Std
     (th : Bool) : Prop :=
   ∃ t ∈ sub.val, t.pos.val = pos ∧ t.sp = sp ∧ t.fix_step = b ∧ t.fix_then = th
 
+set_option maxHeartbeats 1000000 in
 /-- **T4 `Jcc cond L`, the branch case** (`L` is no cold stub, and the walk is not folded into a
 call's exception check, T6 / T11): the producer emits one `Branch c` step `b`, `c` the node
 `SetCC(cond, InFlags, InFlags)`, its `else` arm the walk from `pos + 1` and its `then` arm the walk
@@ -559,7 +560,9 @@ theorem jcc_branch {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
           ArmTask sub' tp.val s b true) ∨
         (∃ c1, mach_verify.segprod.cut_of p label = ok c1 ∧ c1 ≠ opt_verify.seg.NONE ∧
           ∃ i, p'.ends.val = p.ends.val ++ [(i, .Edge c1 (alloc.vec.Vec.new Std.U32))] ∧
-            KindAt p' b.val (fun k => ∃ el, k = .Branch c i el))) := by
+            (KindAt p' b.val (fun k => ∃ el, k = .Branch c i el) ∨
+              ∃ clob, KindAt p' b.val (fun k => ∃ el, k = .Branch c clob el) ∧
+                KindAt p' clob.val (fun k => k = .Float)))) := by
   unfold mach_verify.segprod.jcc at h
   obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
   rw [stub] at ho
@@ -702,7 +705,7 @@ theorem jcc_branch {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
       show (back { ss with kind := .Branch c val1 el }).val[val.val]? = _
       rw [hset', ← ci1]
       simp [hi]
-    refine ⟨hc, val, ?_, ?_, .inr ⟨c1, hbc, hc1, val1, ends5, kb⟩⟩
+    refine ⟨hc, val, ?_, ?_, .inr ⟨c1, hbc, hc1, val1, ends5, .inl kb⟩⟩
     · obtain ⟨st, hst, el', hk⟩ := kb
       exact ⟨st, hst, val1, el', hk⟩
     · refine ⟨(mach_verify.segprod.Task.mk i2 s mach_verify.segprod.NOPOS v val false), ?_, add1_val hi2, rfl, rfl, rfl⟩

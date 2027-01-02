@@ -202,6 +202,10 @@ theorem key_arithRow_any {ins : BeamcCore.Opt.ssa.SsaInstr}
       exact absurd ia key_notAnyArith.2.2.2.2.2.1
   all_goals
     iterate 6 (try (rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
+  all_goals
+    try split at h
+  all_goals
+    iterate 6 (try (rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
     have e := Option.some.inj (Result.ok_injective h)
     subst e
     first

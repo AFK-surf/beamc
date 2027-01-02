@@ -594,6 +594,18 @@ theorem barrier_key_ne_tailFun {ins : BeamcCore.Opt.ssa.SsaInstr}
       have e := Option.some.inj (Result.ok_injective h)
       subst e
       exact key_ne_tailFun.2.2.2.2.2.2.1
+  case CallApply =>
+    dsimp only at h
+    iterate 6 (try (rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
+    split at h
+    · rw [BeamcProofs.Ssa.bind_eq_ok] at h
+      obtain ⟨_, _, h⟩ := h
+      have e := Option.some.inj (Result.ok_injective h)
+      subst e
+      exact key_ne_tailFun.2.2.1
+    · have e := Option.some.inj (Result.ok_injective h)
+      subst e
+      exact key_ne_tailFun.2.2.1
   all_goals try exact absurd (Result.ok_injective h) (by simp)
   all_goals
     iterate 6 (try (rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
@@ -632,6 +644,18 @@ theorem barrier_key_ne_tail {ins : BeamcCore.Opt.ssa.SsaInstr}
       have e := Option.some.inj (Result.ok_injective h)
       subst e
       exact key_ne_tail.2.2.2.2.2.2.1
+  case CallApply =>
+    dsimp only at h
+    iterate 6 (try (rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
+    split at h
+    · rw [BeamcProofs.Ssa.bind_eq_ok] at h
+      obtain ⟨_, _, h⟩ := h
+      have e := Option.some.inj (Result.ok_injective h)
+      subst e
+      exact key_ne_tail.2.2.1
+    · have e := Option.some.inj (Result.ok_injective h)
+      subst e
+      exact key_ne_tail.2.2.1
   all_goals try exact absurd (Result.ok_injective h) (by simp)
   all_goals
     iterate 6 (try (rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))

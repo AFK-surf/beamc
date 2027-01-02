@@ -228,14 +228,21 @@ theorem tail_noLeads {st : Nat → MachEv.State World} {len : Option Nat} {g k :
     exact no (k + 1) (by omega) (by omega) (b_of_end ⟨_, ok0, trivial⟩)
 
 section Run
-variable (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB : R.B = B P R.T.st)
+variable (fn : ∀ g, g < P.nfun → FnFacts P g)
+  (hops : ∀ g ops, P.prog.funcs[g]? = some ops → ops = (P.W g).mf.ops.val) {R : WRun P mabi} (hB : R.B = B P R.T.st)
   (hC : R.Cut = CutAt P R.T.st) (hE : R.E = E P R.T.st R.T.len)
   (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
+  (hnd : ∀ i, InLen R.T.len (i + 1) → AtHandlerResolver P (R.T.st i) →
+    (R.T.st (i + 1)).m.regs P.arch.retReg = 0 →
+    (InLen R.T.len (i + 8) → HandlerJump P (R.T.st (i + 8))) ∧
+    ∀ m, InLen R.T.len m → i < m → m ≤ i + 8 → ¬ LeadOp P (R.T.st m))
+  (htr : ∀ i, InLen R.T.len (i + 1) → WalkReach.TrampolineJump P (R.T.st i) →
+    ∃ i0, i0 + 2 = i ∧ AtHandlerResolver P (R.T.st i0) ∧ (R.T.st (i0 + 1)).m.regs P.arch.retReg = 0)
   {g k e k0 i : Nat} (hg : g < P.nfun) (CL : CutLabels P g)
   (stubB : AtCut P (R.T.st k) → ¬ InStub P R.T.st k)
   (sf : ∀ (ci : Usize) (hs : ci.val < (P.X g).segs.val.length), SegFwd (P.X g).segs.val[ci.val])
   {c : Nat} (trav : R.Trav g c k0 i (k, e)) (he : e < R.E k)
-include fn hB hC hE abs hg CL stubB sf trav he
+include fn hops hB hC hE abs hnd htr hg CL stubB sf trav he
 
 /-- **The walk's step at an empty step**: a call's empty first step, or the `End` of the path that arrives at the
 cut point after it, a cut `Label`'s or a `Jcc`'s. `pos`: `EmptyPos` of the path. -/
@@ -244,13 +251,26 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
     (hstep : tr[i]? = some (y.2.2.1.step.val, ch)) (hpc : TgtPc (P.X g) (P.W g) pin ci (R.T.st k) y)
     (pos : ∀ cl, (P.W g).C ci y.2.2.1.step.val = some cl → e = 0 → i = 0 ∨
       y.2.2.1.step.val = cl.pB.steps.val.length ∨
-      (EdgeStep (P.W g) cl y.2.2.1.step.val ∧ ∃ a, R.Cut (k, a)) ∨ TailRes (P.W g) cl) :
+      (EdgeStep (P.W g) cl y.2.2.1.step.val ∧ R.Cut (k, e + 1)) ∨
+      (HandlerClobStep (P.W g) cl y.2.2.1.step.val ∧ R.Cut (k, e + 2)) ∨
+      TailRes (P.W g) cl)
+    (pos2 : ∀ cl, (P.W g).C ci y.2.2.1.step.val = some cl → e ≠ 0 → ¬ R.Cut (k, e) →
+      y.2.2.1.step.val ≠ cl.pB.steps.val.length ∧
+      (EdgeStep (P.W g) cl y.2.2.1.step.val → R.Cut (k, e + 1)) ∧
+      ¬ HandlerClobStep (P.W g) cl y.2.2.1.step.val) :
     ∃ cl, (P.W g).C ci y.2.2.1.step.val = some cl ∧
       ((LeadCall cl ∧ y.2.2.1.step.val = cl.pB.steps.val.length ∧ ¬ R.Cut (k, e + 1)) ∨
         ((∀ (hs : ci.val < (P.X g).segs.val.length) a,
-          (P.X g).segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some a → a.kind = .End) ∧ R.Cut (k, e + 1) ∧
+          (P.X g).segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some a → a.kind = .End) ∧
+          R.Cut (k, e + 1) ∧
           ((∃ l, cl.op = .Label l ∧ cl.pos.val = (R.T.st k).m.pc) ∨
-            ∃ d, EdgeAt (P.W g) cl (R.T.st k) d y))) := by
+            ∃ d, EdgeAt (P.W g) cl (R.T.st k) d y)) ∨
+        ((HandlerClobArr P R.T.st k ∧ e < arr P R.T.st k ∧ ((∃ l, cl.op = .Label l) ∨
+            (cl.pB.steps.val.length < y.2.2.1.step.val ∧
+              ¬ EdgeStep (P.W g) cl y.2.2.1.step.val ∧
+              ¬ HandlerClobStep (P.W g) cl y.2.2.1.step.val ∧
+              ¬ TailRes (P.W g) cl))) ∨
+          (HandlerClobStep (P.W g) cl y.2.2.1.step.val ∧ R.Cut (k, e + 2)))) := by
   subst hci
   obtain ⟨trav, hp, -⟩ := trav
   have F := fn g hg
@@ -277,7 +297,7 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
     obtain rfl : k = k0 := h1
     have hi : arr P R.T.st k + i = e := trav_start hCB hC' trav rfl
     obtain ⟨hl, rfl⟩ := leads (n := i) (by omega)
-    obtain ⟨c0, h0, lc⟩ := lead_first fn abs hg hfg hs I hp hl
+    obtain ⟨c0, h0, lc⟩ := lead_first fn hops abs hnd htr hg hfg hs I hp hl
     obtain ⟨_, h2⟩ := trace_zero ht
     rw [hstep] at h2
     have hz : y.2.2.1.step.val = 0 := congrArg Prod.fst (Option.some.inj h2)
@@ -296,20 +316,22 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
       · exact h
     have hpos := trace_pos ht (sf ci) hi hstep
     by_cases hcut : Cut P R.T.st k
-    · -- the path arrives at a cut point: only its `End` is left
+    · -- the path arrives at a cut point: only its `End` (or `handler_jcc` `Float` clobber) is left
       right
-      have h01 : arr P R.T.st k ≤ 1 := by
-        unfold arr
-        split <;> omega
-      have hlt1 : e < arr P R.T.st k := by
-        by_contra h
-        exact hno (arr P R.T.st k) (show _ ≤ e by omega) (by rw [hC]; exact ⟨hcut, rfl⟩)
-      suffices key : (∃ l, c.op = .Label l ∧ c.pos.val = (R.T.st k).m.pc) ∨
-          ∃ d, EdgeAt (P.W g) c (R.T.st k) d y by
-        refine ⟨fun _ a ha => ?_, by rw [hC]; exact ⟨hcut, show e + 1 = arr P R.T.st k by omega⟩, key⟩
-        rcases key with ⟨l, h, -⟩ | ⟨_, h⟩
-        · exact label_end I ha h hc
-        · exact edge_end I ha h.1 hc
+      by_cases hcl0 : HandlerClobStep (P.W g) c y.2.2.1.step.val
+      · have hcut2 : R.Cut (k, e + 2) := by
+          by_cases he0 : e = 0
+          · rcases pos c hc he0 with h | h | ⟨hE, -⟩ | ⟨-, h2⟩ | h
+            · omega
+            · obtain ⟨-, -, hj, -⟩ := hcl0; omega
+            · obtain ⟨-, -, b, hb, hkb⟩ := hE
+              obtain ⟨-, -, -, b', _, hb', hkb', -⟩ := hcl0
+              rw [hb] at hb'; cases hb'; rw [hkb] at hkb'; cases hkb'
+            · exact h2
+            · obtain ⟨-, ⟨cond, l, hop⟩, -⟩ := hcl0
+              exact (h.2.1.ne_jcc cond l hop).elim
+          · exact absurd hcl0 (pos2 c hc he0 (hno e (Nat.le_refl e))).2.2
+        exact .inr (.inr ⟨hcl0, hcut2⟩)
       have hat := hcut.1
       unfold AtCut at hat
       rw [hfg] at hat
@@ -324,14 +346,45 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
         have hpc : c.pos.val = (R.T.st k).m.pc := congrArg Prod.fst (stop l' hl' (g2 l' hl'))
         have hat := c.atOp
         rw [hpc, hl'] at hat
-        exact .inl ⟨l', (Option.some.inj hat).symm, hpc⟩
+        have hlab : c.op = .Label l' := (Option.some.inj hat).symm
+        by_cases hh : HandlerClobArr P R.T.st k
+        · have hlt_a : e < arr P R.T.st k := by
+            by_contra h
+            exact hno (arr P R.T.st k) (show _ ≤ e by omega) (by rw [hC]; exact ⟨hcut, rfl⟩)
+          exact .inr (.inl ⟨hh, hlt_a, .inl ⟨l', hlab⟩⟩)
+        · have h01 : arr P R.T.st k ≤ 1 := by
+            unfold arr
+            rw [ite_eq_right fun h' => hh h'.2.2]
+            split <;> omega
+          have hlt1 : e < arr P R.T.st k := by
+            by_contra h
+            exact hno (arr P R.T.st k) (show _ ≤ e by omega) (by rw [hC]; exact ⟨hcut, rfl⟩)
+          exact .inl ⟨fun _ a ha => label_end I ha hlab hc,
+            by rw [hC]; exact ⟨hcut, show e + 1 = arr P R.T.st k by omega⟩, .inl ⟨l', hlab, hpc⟩⟩
       · have hz0 := I.at_zero h0
-        rcases pos c hc (by omega) with h | h | h | h
-        · omega
-        · omega
-        · exact absurd h.1 ne
-        · have := tl h
-          omega
+        by_cases he0 : e = 0
+        · exfalso
+          rcases pos c hc he0 with h | h | ⟨hE, -⟩ | ⟨hCl, -⟩ | h
+          · omega
+          · omega
+          · exact absurd hE ne.1
+          · exact absurd hCl hcl0
+          · have := tl h
+            omega
+        · by_cases hh : HandlerClobArr P R.T.st k
+          · have hlt_a : e < arr P R.T.st k := by
+              by_contra h
+              exact hno (arr P R.T.st k) (show _ ≤ e by omega) (by rw [hC]; exact ⟨hcut, rfl⟩)
+            exact .inr (.inl ⟨hh, hlt_a, .inr ⟨by omega, ne.1, hcl0, fun h => by have := tl h; omega⟩⟩)
+          · exfalso
+            have h01 : arr P R.T.st k ≤ 1 := by
+              unfold arr
+              rw [ite_eq_right fun h' => hh h'.2.2]
+              split <;> omega
+            have hlt1 : e < arr P R.T.st k := by
+              by_contra h
+              exact hno (arr P R.T.st k) (show _ ≤ e by omega) (by rw [hC]; exact ⟨hcut, rfl⟩)
+            omega
       · exfalso
         obtain ⟨⟨-, -, _, _, -, -, h3, h4⟩, ⟨-, hp', -⟩ | ⟨-, hp', -⟩⟩ := tl
         · obtain ⟨l', hl'⟩ := g1 (by omega)
@@ -340,7 +393,32 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
         · obtain ⟨l', hl'⟩ := g1 (by omega)
           rw [hp', h4] at hl'
           cases hl'
-      · exact .inr ⟨d, ed⟩
+      · rcases ed.1 with hEd | hCl
+        · have hcut1 : R.Cut (k, e + 1) := by
+            by_cases he0 : e = 0
+            · rcases pos c hc he0 with h | h | ⟨-, h1⟩ | ⟨hCl', -⟩ | h
+              · omega
+              · have hlt : c.pB.steps.val.length < y.2.2.1.step.val := by
+                  have hdone := hEd.1
+                  obtain ⟨-, ⟨cond, l, hop⟩, b, hb, hk⟩ := hEd
+                  have lo : c.pB.steps.val.length ≤ y.2.2.1.step.val := by
+                    obtain ⟨lo, -⟩ := BeamcProofs.RouteB.Checker.EmptyInner.pushed_step I
+                      (fun _ _ hr => by rw [hdone] at hr; cases hr)
+                      (List.getElem?_eq_getElem (I.lt hc)) hc
+                    exact lo
+                  obtain ⟨-, _, ks, _, _, hl, -, hj, -⟩ := BeamcProofs.CertCheck.JccSteps.jcc_end c hop lo hb hk
+                  rcases hl with ⟨-, -, _, _, _, rfl | rfl⟩ | ⟨_, -, _, _, _, _, _, rfl⟩ <;>
+                    simp only [List.length_cons, List.length_nil] at hj <;> omega
+                omega
+              · exact h1
+              · obtain ⟨-, -, b, hb, hkb⟩ := hEd
+                obtain ⟨-, -, -, b', _, hb', hkb', -⟩ := hCl'
+                rw [hb] at hb'; cases hb'; rw [hkb] at hkb'; cases hkb'
+              · obtain ⟨-, ⟨cond, l, hop⟩, -⟩ := hEd
+                exact (h.2.1.ne_jcc cond l hop).elim
+            · exact (pos2 c hc he0 (hno e (Nat.le_refl e))).2.1 hEd
+          exact .inl ⟨fun _ a ha => edge_end I ha hEd hc, hcut1, .inr ⟨d, ed⟩⟩
+        · exact absurd hCl hcl0
     · -- off the cut points only the next call's empty first step is left
       left
       rw [arr_off hcut, Nat.zero_add] at he'
@@ -350,16 +428,17 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
         exact hcut h.1
       have lc : LeadCall c := by
         rcases arm with ⟨hab, -, -⟩ | tl | ed
-        · exact lead_call fn abs hg hfg hs I hc (.inr hcut) hab hl
+        · exact lead_call fn hops abs hnd htr hg hfg hs I hc (.inr hcut) hab hl
         · exact (tail_noLeads (mabi := mabi) F.code
             (fun j hj => ⟨R.T.ev j, R.T.step j fun n hn => hj n hn⟩) hfg tl hl).elim
         · have hat := (edgeAt_atCut F hg hs I hfg hc ed).1
           exact absurd ⟨hat, stubB hat⟩ hcut
       refine ⟨lc, ?_, nc _⟩
-      rcases pos c hc h0 with h | h | ⟨-, a, h⟩ | h
+      rcases pos c hc h0 with h | h | ⟨-, h1⟩ | ⟨-, h2⟩ | h
       · omega
       · exact h
-      · exact (nc a h).elim
+      · exact (nc (e + 1) h1).elim
+      · exact (nc (e + 2) h2).elim
       · exact (lead_notTail lc h).elim
 
 variable {eC : Nat → BitVec 64} {pin : EntryPin} {cm : Usize → BeamcProofs.CertCheck.PendPin.PathCm}
@@ -373,7 +452,9 @@ include hI ep same
 /-- **A path that goes on over an empty step** stays in the call, past its first step, and `(k, e + 1)` is no cut
 point: at one the path would end. -/
 theorem empty_next {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64} {tr : List (Nat × Nat)}
-    (hr : RunAt (P.X g) c π' i pi ci ar0 w0 tr) :
+    (hr : RunAt (P.X g) c π' i pi ci ar0 w0 tr)
+    (nha : ¬ (e < arr P R.T.st k ∧ HandlerClobArr P R.T.st k))
+    (ncl : ∀ n ch cl, tr[i]? = some (n, ch) → (P.W g).C ci n = some cl → ¬ HandlerClobStep (P.W g) cl n) :
     ¬ R.Cut (k, e + 1) ∧ ∃ (hs : ci.val < (P.X g).segs.val.length) (n ch n' ch' : Nat)
       (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (a : SymStep),
       tr[i]? = some (n, ch) ∧ tr[i + 1]? = some (n', ch') ∧ (P.W g).C ci n = some cl ∧ LeadCall cl ∧
@@ -384,8 +465,9 @@ theorem empty_next {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 :
   have hp : InvPath (P.X g) c π i pi ci ar0 w0 tr :=
     ⟨hcc, hA, ht, by omega, fun j hj => (hch j (by omega)).trans (same j hj)⟩
   obtain ⟨y, ch, hpc, hstep⟩ := at_inv hI hp
-  obtain ⟨cl, hc, h⟩ := empty_call fn hB hC hE abs hg CL stubB sf trav he hcc ht hstep hpc
-    fun cl hc h0 => (ep pi ci ar0 w0 tr hp _ ch cl hstep hc).1 (.inl h0)
+  obtain ⟨cl, hc, h⟩ := empty_call fn hops hB hC hE abs hnd htr hg CL stubB sf trav he hcc ht hstep hpc
+    (fun cl hc h0 => (ep pi ci ar0 w0 tr hp _ ch cl hstep hc).1 (.inl h0))
+    (fun cl hc he0 hnc => (ep pi ci ar0 w0 tr hp _ ch cl hstep hc).2.2.1 he0 hnc)
   obtain ⟨-, hs, _, _, -, I, -⟩ := hpc
   obtain ⟨_, _, r⟩ := ht
   obtain ⟨⟨n', ch'⟩, h'⟩ : ∃ q, tr[i + 1]? = some q := ⟨_, List.getElem?_eq_getElem hlt⟩
@@ -394,39 +476,66 @@ theorem empty_next {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 :
     rcases h1 with ⟨h1, -⟩ | ⟨cd, t, e, hk, -⟩
     · exact h1
     · rw [hk]; simp
-  rcases h with ⟨lc, hn, nc⟩ | ⟨h, -⟩
-  swap
+  rcases h with ⟨lc, hn, nc⟩ | ⟨h, -⟩ | hh | ⟨hCl, -⟩
+  · obtain ⟨nb, hnx⟩ := lead_stays I lc ha hc hn
+    rcases h1 with ⟨-, -, rfl⟩ | ⟨cd, t, e, hk, -⟩
+    swap
+    · exact absurd hk (nb _ _ _)
+    have lt : y.2.2.1.step.val < a.next.val := by
+      refine (sf ci hs _ _ ha).1 ?_
+      generalize a.kind = k at nE nb
+      cases k with
+      | End => exact absurd rfl nE
+      | Branch x y z => exact absurd rfl (nb _ _ _)
+      | Float => exact .inr rfl
+      | _ => exact .inl trivial
+    obtain ⟨a', ha'⟩ := armRun_step r h'
+    obtain ⟨c', hc', -⟩ := I.get _ _ ha'
+    obtain ⟨rfl, ne⟩ := hnx c' hc'
+    exact ⟨nc, hs, _, ch, _, ch', c', a, hstep, h', hc, lc, hn, ha, rfl, lt, hc', I.cap, ne⟩
   · exact absurd (h hs a ha) nE
-  obtain ⟨nb, hnx⟩ := lead_stays I lc ha hc hn
-  rcases h1 with ⟨-, -, rfl⟩ | ⟨cd, t, e, hk, -⟩
-  swap
-  · exact absurd hk (nb _ _ _)
-  have lt : y.2.2.1.step.val < a.next.val := by
-    refine (sf ci hs _ _ ha).1 ?_
-    generalize a.kind = k at nE nb
-    cases k with
-    | End => exact absurd rfl nE
-    | Branch x y z => exact absurd rfl (nb _ _ _)
-    | Float => exact .inr rfl
-    | _ => exact .inl trivial
-  obtain ⟨a', ha'⟩ := armRun_step r h'
-  obtain ⟨c', hc', -⟩ := I.get _ _ ha'
-  obtain ⟨rfl, ne⟩ := hnx c' hc'
-  exact ⟨nc, hs, _, ch, _, ch', c', a, hstep, h', hc, lc, hn, ha, rfl, lt, hc', I.cap, ne⟩
+  · exact absurd ⟨hh.2.1, hh.1⟩ nha
+  · exact absurd hCl (ncl _ ch cl hstep hc)
 
 /-- **`EmptyPos` after an empty step** before the path's end (`StepHop`, `StepW`). -/
-theorem emptyPos_empty : EmptyPos (P.X g) (P.W g) R.Cut c π' (i + 1) (k, e + 1) := by
+theorem emptyPos_empty
+    (nha : ¬ (e < arr P R.T.st k ∧ HandlerClobArr P R.T.st k))
+    (ncl : ∀ pi ci ar0 w0 tr, RunAt (P.X g) c π' i pi ci ar0 w0 tr → ∀ n ch cl,
+      tr[i]? = some (n, ch) → (P.W g).C ci n = some cl → ¬ HandlerClobStep (P.W g) cl n) :
+    EmptyPos (P.X g) (P.W g) R.Cut c π' (i + 1) (k, e + 1) := by
   intro pi ci ar0 w0 tr hr n' ch' cl h' hc'
-  obtain ⟨nc, hs, n, ch, n1, ch1, c1, a, -, h1, -, -, hn, -, -, lt, hc1, -, ne⟩ :=
-    empty_next fn hB hC hE abs hg CL stubB sf trav he hI ep same hr
+  obtain ⟨nc, hs, n, ch, n1, ch1, c1, a, -, h1, -, lc, hn, -, -, lt, hc1, -, ne⟩ :=
+    empty_next fn hops hB hC hE abs hnd htr hg CL stubB sf trav he hI ep same hr nha (ncl pi ci ar0 w0 tr hr)
   rw [h1] at h'
   cases h'
   rw [hc1] at hc'
   cases hc'
-  refine ⟨fun h => ?_, fun _ _ => ⟨fun h => by omega, ne⟩⟩
-  rcases h with h | h
-  · exact absurd h (Nat.succ_ne_zero e)
-  · exact absurd h nc
+  refine ⟨fun h => ?_, fun h => absurd h (Nat.succ_ne_zero e), fun _ _ => ⟨fun h => by omega, fun hE => absurd hE ne, fun hCl => ?_⟩, fun he1 _ hc2 => ?_⟩
+  · rcases h with h | h
+    · exact absurd h (Nat.succ_ne_zero e)
+    · exact absurd h nc
+  · obtain ⟨hdone, ⟨cond, l, hop⟩, hj, b, b', hb, hkb, hb', hkb'⟩ := hCl
+    rcases lc with ⟨_, h0⟩ | ⟨_, h0⟩ | ⟨_, h0⟩ | ⟨_, _, sb, h0, hst⟩
+    · rw [hop] at h0; cases h0
+    · rw [hop] at h0; cases h0
+    · rw [hop] at h0; cases h0
+    · rw [hop] at h0; cases h0
+      obtain ⟨-, _, ks, _, _, hl, hk1, -, -⟩ := BeamcProofs.CertCheck.JccSteps.jcc_end cl hop
+        (by omega : cl.pB.steps.val.length ≤ n' + 1) hb' hkb'
+      rcases hl with ⟨hn0, -, -⟩ | ⟨sb', -, -, sp0, roots0, lv0, room0, rfl⟩
+      · rw [hst] at hn0; cases Result.ok_injective hn0
+      · obtain ⟨m, hm1, hkm⟩ := BeamcProofs.RouteB.Checker.EventTgt.kind_at (by omega : cl.pB.steps.val.length ≤ n') hb hk1
+        have hm_eq : m = 1 := by omega
+        subst hm_eq
+        simp [hkb] at hkm
+  · exfalso
+    rw [hC] at hc2
+    have h_arr2 : arr P R.T.st k = 2 := hc2.2.symm
+    have h_arr2' := h_arr2
+    unfold arr at h_arr2
+    by_cases hcond : Cut P R.T.st k ∧ ¬ InProp P R.T.st k ∧ HandlerClobArr P R.T.st k
+    · exact nha ⟨by rw [h_arr2']; omega, hcond.2.2⟩
+    · rw [ite_eq_right hcond] at h_arr2; split at h_arr2 <;> omega
 
 /-- **P4's selection at an empty step**: the walk's next step is of the same call, no tail resolver's and past no cut
 edge. `T` is not read there. -/
@@ -435,12 +544,14 @@ theorem tgtSel_empty {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0
     {y y' : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
     (hT : TgtAt (P.X g) pi ci ar0 w0 i y psT lits) {choices : Slice U32}
     (hi : BeamcProofs.RouteB.Checker.Walk.Iter (P.X g).segs.val[ci.val] choices y y') {mabi' : MachEv.Abi}
-    (T : MTrace (P.X g) mabi') (pin' : EntryPin) (k' : Nat × Nat) :
+    (T : MTrace (P.X g) mabi') (pin' : EntryPin) (k' : Nat × Nat)
+    (nha : ¬ (e < arr P R.T.st k ∧ HandlerClobArr P R.T.st k))
+    (ncl : ∀ n ch cl, tr[i]? = some (n, ch) → (P.W g).C ci n = some cl → ¬ HandlerClobStep (P.W g) cl n) :
     TgtSel (P.X g) (P.W g) T R.E pin' ci (k, e) k' y y' := by
   intro hry
   refine ⟨fun _ => ?_, fun h => absurd h (Nat.ne_of_lt he)⟩
   obtain ⟨-, _, n, ch, n', ch', cl, a, h1, -, hc, lc, hn, ha, rfl, -, hc', cap, ne⟩ :=
-    empty_next fn hB hC hE abs hg CL stubB sf trav he hI ep same hr
+    empty_next fn hops hB hC hE abs hnd htr hg CL stubB sf trav he hI ep same hr nha ncl
   obtain ⟨stp, hs1, hn1⟩ := iter_silent_next hi hry
   obtain rfl : y.2.2.1.step.val = n := by
     rcases step_of_trace hT hr.2.2.1 (BeamcProofs.RouteB.Checker.Walk.iter_running hi) with ⟨ch1, h⟩ | h
@@ -453,7 +564,26 @@ theorem tgtSel_empty {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0
   refine ⟨fun c0 h0 => ?_, fun c0 h0 => ?_⟩ <;> rw [hc] at h0 <;> cases h0
   · rw [hn1]
     exact hc'
-  · exact ⟨lead_notTail lc, by rw [hn]; exact lead_notEdge lc, by rw [hn1]; exact ne⟩
+  · exact ⟨lead_notTail lc, by rw [hn]; exact lead_notEdge lc,
+      fun hCl => absurd hCl (ncl _ ch cl h1 hc),
+      fun _ => by rw [hn1]; exact ne,
+      fun _ hCl => by
+        obtain ⟨-, ⟨cond, l, hop⟩, hj, b, b', hb, hkb, hb', hkb'⟩ := hCl
+        rcases lc with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨cond0, l0, sb, h, hst⟩
+        · rw [hop] at h; cases h
+        · rw [hop] at h; cases h
+        · rw [hop] at h; cases h
+        · rw [hop] at h; cases h
+          obtain ⟨_, _, ks, _, _, hl, hk1, hj_eq, -⟩ :=
+            BeamcProofs.CertCheck.JccSteps.jcc_end cl hop (by omega) hb' hkb'
+          rcases hl with ⟨hnone, -, -⟩ | ⟨_, -, -, sp0, roots0, lv0, room0, rfl⟩
+          · cases Result.ok_injective (hst.symm.trans hnone)
+          · have hk_get : (BeamcProofs.CertCheck.JccSteps.kinds cl.pA)[y'.2.2.1.step.val]? = some b.kind := by
+              unfold BeamcProofs.CertCheck.JccSteps.kinds
+              rw [List.getElem?_map, hb, Option.map_some]
+            rw [hk1, List.getElem?_append_right (by rw [BeamcProofs.CertCheck.JccSteps.kinds_length]; omega)] at hk_get
+            rw [BeamcProofs.CertCheck.JccSteps.kinds_length, show y'.2.2.1.step.val - cl.pB.steps.val.length = 1 by omega] at hk_get
+            simp [hkb] at hk_get⟩
 
 end Run
 

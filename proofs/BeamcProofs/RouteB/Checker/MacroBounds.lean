@@ -95,10 +95,36 @@ def StubBack (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Pro
   ∃ i sb, i < j ∧ AtStub P (st i) sb ∧ AtBack P (st j) sb ∧
     ∀ m, i < m → m < j → ¬ AtBack P (st m) sb
 
-/-- **An unwinding jump**: the folded check's `Jcc Eq` (no producer call), taken, or the `Jmp` after
-`CallRt Raise`. -/
+/-- A `Jcc Eq` that is part of a `try/catch` `ApplyMfa` handler call (`resolver_handler_call_at`):
+either the resolver-error branch `q + 2` (`Jcc Eq, l_rerr`) or the post-call handler branch `q + 6` (`Jcc Eq, h1`).
+Neither is an `UnwindJump`. -/
+def IsHandlerJcc (P : WProg World) (s : MachEv.State World) : Prop :=
+  ∃ (q : Usize) (c : MachEv.Callee),
+    (s.m.pc = q.val + 2 ∨ s.m.pc = q.val + 6) ∧
+    P.tbl.calleeAt P.prog s.func q.val = some c ∧ ResolverCallee c ∧
+    BeamcCore.CertCheck.mach_verify.segprod.resolver_handler_call_at (P.W s.func).p0 (P.W s.func).mf q = ok true
+
+/-- A taken `Jcc Eq` at `q + 6` of a `try/catch` `ApplyMfa` handler call: jumps directly to the local handler block
+`h1` (`!prop_block h1`) with `retReg = TERM_THE_NON_VALUE`, strictly separate from `UnwindJump`. -/
+def HandlerJump (P : WProg World) (s : MachEv.State World) : Prop :=
+  ∃ (q : Usize) (c : MachEv.Callee) (l : U32),
+    s.m.pc = q.val + 6 ∧
+    P.tbl.calleeAt P.prog s.func q.val = some c ∧ ResolverCallee c ∧
+    BeamcCore.CertCheck.mach_verify.segprod.resolver_handler_call_at (P.W s.func).p0 (P.W s.func).mf q = ok true ∧
+    opOf P s = some (.Jcc .Eq l) ∧
+    s.m.condition .Eq = some true
+
+/-- The state is at a `try/catch` handler `ApplyMfa` resolver (`resolver_handler_call_at`):
+its `Jcc Eq h1` branches to a local handler (`!prop_block h1`), not to propagation code. -/
+def AtHandlerResolver (P : WProg World) (s : MachEv.State World) : Prop :=
+  (∃ c, P.tbl.calleeAt P.prog s.func s.m.pc = some c ∧ ResolverCallee c) ∧
+  ∃ q : Usize, s.m.pc = q.val ∧
+    BeamcCore.CertCheck.mach_verify.segprod.resolver_handler_call_at (P.W s.func).p0 (P.W s.func).mf q = ok true
+
+/-- **An unwinding jump**: the folded check's `Jcc Eq` (no producer call, not a `try/catch` handler branch), taken,
+or the `Jmp` after `CallRt Raise`. -/
 def UnwindJump (P : WProg World) (s : MachEv.State World) : Prop :=
-  (∃ l, opOf P s = some (.Jcc .Eq l) ∧ ¬ Produced P s ∧ s.m.condition .Eq = some true) ∨
+  (∃ l, opOf P s = some (.Jcc .Eq l) ∧ ¬ Produced P s ∧ ¬ IsHandlerJcc P s ∧ s.m.condition .Eq = some true) ∨
   ∃ l p safepoint, opOf P s = some (.Jmp l) ∧ s.m.pc = p + 1 ∧
     P.prog.opAt s.func p = some (.CallRt .Raise safepoint)
 
@@ -108,7 +134,8 @@ def UnwindJump (P : WProg World) (s : MachEv.State World) : Prop :=
 def AtResolver (P : WProg World) (s : MachEv.State World) : Prop :=
   (∃ c, P.tbl.calleeAt P.prog s.func s.m.pc = some c ∧ ResolverCallee c) ∧
   ∃ q : Usize, s.m.pc = q.val ∧
-    (BeamcCore.CertCheck.mach_verify.segprod.resolver_call_at (P.W s.func).p0 (P.W s.func).mf q = ok true ∨
+    ((BeamcCore.CertCheck.mach_verify.segprod.resolver_call_at (P.W s.func).p0 (P.W s.func).mf q = ok true ∨
+        BeamcCore.CertCheck.mach_verify.segprod.resolver_handler_call_at (P.W s.func).p0 (P.W s.func).mf q = ok true) ∨
       BeamcCore.CertCheck.mach_verify.segprod.tail_mfa_at (P.W s.func).p0 (P.W s.func).mf q = ok true)
 
 /-- **The state calls the packed resolver**, whose target is a builtin the producer admitted (`B_CALL_BIF` or a tail call,
@@ -157,7 +184,8 @@ def InProp (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop 
   (∃ i, i < j ∧ (UnwindJump P (st i) ∨ BifRaised P st i) ∧ ∀ m, i < m → m < j →
     ∃ ops, P.prog.funcs[(st m).func]? = some ops ∧ (st (m + 1)).func = (st m).func ∧
       RunOp P.arch P.prog (st m).func ops (st m).m.pc (st (m + 1)).m.pc) ∨
-  ∃ i, i < j ∧ j ≤ i + 2 ∧ AtResolver P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg = 0
+  ∃ i, i < j ∧ j ≤ i + 2 ∧ AtResolver P (st i) ∧ ¬ AtHandlerResolver P (st i) ∧
+    (st (i + 1)).m.regs P.arch.retReg = 0
 
 /-- The state is at the resolver of a tail call (`tail_mfa_at`: `FrameExit`, `TailJmpInd` after the
 failure check). -/
@@ -173,6 +201,15 @@ def Resolved (P : WProg World) (st : Nat → MachEv.State World) (i : Nat) : Pro
 `CallInd`, or in a tail call up to the `FrameExit`). -/
 def InWindow (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
   ∃ i, i < j ∧ j < i + 4 ∧ Resolved P st i ∧ (AtTailResolver P (st i) → j < i + 3)
+
+/-- **Position `j` is inside a raised `try/catch` `ApplyMfa` handler trampoline** (before `Label l_chk` at `i + 6`,
+where `m.pc = cl.pos.val + 4` and `retReg = TERM_THE_NON_VALUE`). -/
+def InHandler (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
+  ∃ i, i < j ∧ j < i + 6 ∧ AtHandlerResolver P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg = 0
+
+/-- **A raised `try/catch` `ApplyMfa` handler trampoline reached `Label l_chk` (`i + 6`, `pc = cl.pos.val + 4`).** -/
+def HandlerChk (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
+  ∃ i, j = i + 6 ∧ AtHandlerResolver P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg = 0
 
 /-- **A resolver's call is done at `j`.** -/
 def AfterWindow (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
@@ -190,7 +227,10 @@ def Cut (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
 def B (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
   Cut P st j ∨ StubBack P st j ∨ AfterWindow P st j ∨ InProp P st j ∨
     ∃ i, j = i + 1 ∧
-      ((Produced P (st i) ∧ ¬ InStub P st j ∧ ¬ InWindow P st j) ∨ AtEnd P (st i))
+      ((Produced P (st i) ∧ ¬ InStub P st j ∧ ¬ InWindow P st j ∧
+          ¬ (AtHandlerResolver P (st i) ∧ (st j).m.regs P.arch.retReg = 0) ∧
+          ¬ InHandler P st j) ∨
+        AtEnd P (st i) ∨ HandlerJump P (st i) ∨ HandlerChk P st j)
 
 theorem cut_sub {P : WProg World} {st : Nat → MachEv.State World} {j : Nat} (h : Cut P st j) :
     B P st j := .inl h
@@ -214,21 +254,34 @@ theorem cut_zero {P : WProg World} {st : Nat → MachEv.State World} {g e : Nat}
 /-- Just after a producer call, outside a stub and a resolver's call, is a boundary. -/
 theorem b_of_produced {P : WProg World} {st : Nat → MachEv.State World} {i : Nat}
     (h : Produced P (st i)) (hs : ¬ InStub P st (i + 1))
-    (hw : ¬ InWindow P st (i + 1)) : B P st (i + 1) :=
-  .inr (.inr (.inr (.inr ⟨i, rfl, .inl ⟨h, hs, hw⟩⟩)))
+    (hw : ¬ InWindow P st (i + 1))
+    (nh : ¬ (AtHandlerResolver P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg = 0))
+    (nhi : ¬ InHandler P st (i + 1)) : B P st (i + 1) :=
+  .inr (.inr (.inr (.inr ⟨i, rfl, .inl ⟨h, hs, hw, nh, nhi⟩⟩)))
 
 /-- Just after an unwinding jump is a boundary. -/
 theorem b_of_unwind {P : WProg World} {st : Nat → MachEv.State World} {i : Nat}
     (h : UnwindJump P (st i)) : B P st (i + 1) :=
   .inr (.inr (.inr (.inl (.inl ⟨i, Nat.lt_succ_self i, .inl h, fun m h1 h2 => by omega⟩))))
 
+/-- Just after a taken `try/catch` `ApplyMfa` handler jump is a boundary. -/
+theorem b_of_handler {P : WProg World} {st : Nat → MachEv.State World} {i : Nat}
+    (h : HandlerJump P (st i)) : B P st (i + 1) :=
+  .inr (.inr (.inr (.inr ⟨i, rfl, .inr (.inr (.inl h))⟩)))
+
+/-- At `Label l_chk` (`i + 6`, `pc = cl.pos.val + 4`, `retReg = TERM_THE_NON_VALUE`) of a raised `try/catch`
+`ApplyMfa` handler trampoline is a boundary. -/
+theorem b_of_handlerChk {P : WProg World} {st : Nat → MachEv.State World} {i : Nat}
+    (h : AtHandlerResolver P (st i)) (z : (st (i + 1)).m.regs P.arch.retReg = 0) : B P st (i + 6) :=
+  .inr (.inr (.inr (.inr ⟨i + 5, rfl, .inr (.inr (.inr ⟨i, rfl, h, z⟩))⟩)))
+
 /-- **A resolver met on the way to the next boundary `k'` returned**, when `k'` is in no propagation code: after one
 whose builtin raised the next state is a boundary, in the code. -/
 theorem returned_of_np {P : WProg World} {st : Nat → MachEv.State World} {k k' i : Nat}
     (nB : ∀ j, k < j → j < k' → ¬ B P st j) (np : ¬ InProp P st k') (h1 : k ≤ i) (h2 : i < k')
-    (hr : AtResolver P (st i)) : (st (i + 1)).m.regs P.arch.retReg ≠ 0 := by
+    (hr : AtResolver P (st i)) (nh : ¬ AtHandlerResolver P (st i)) : (st (i + 1)).m.regs P.arch.retReg ≠ 0 := by
   intro z
-  have h : InProp P st (i + 1) := .inr ⟨i, Nat.lt_succ_self i, by omega, hr, z⟩
+  have h : InProp P st (i + 1) := .inr ⟨i, Nat.lt_succ_self i, by omega, hr, nh, z⟩
   rcases Nat.lt_or_eq_of_le (Nat.succ_le_of_lt h2) with h3 | rfl
   · exact nB (i + 1) (by omega) h3 (.inr (.inr (.inr (.inl h))))
   · exact np h
@@ -236,6 +289,6 @@ theorem returned_of_np {P : WProg World} {st : Nat → MachEv.State World} {k k'
 /-- Where an activation ended is a boundary (the caller's resume point, `WRun.Returns`' `B kr`). -/
 theorem b_of_end {P : WProg World} {st : Nat → MachEv.State World} {i : Nat}
     (h : AtEnd P (st i)) : B P st (i + 1) :=
-  .inr (.inr (.inr (.inr ⟨i, rfl, .inr h⟩)))
+  .inr (.inr (.inr (.inr ⟨i, rfl, .inr (.inl h)⟩)))
 
 end BeamcProofs.RouteB.Checker.MacroBounds

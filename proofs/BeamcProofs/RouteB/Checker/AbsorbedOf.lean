@@ -98,26 +98,32 @@ theorem barrier_of_resOp {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
     {ws : alloc.vec.Vec opt_verify.seg.Write}
     (h : mach_verify.segprod.one_op p mf sigs atoms ar o pos sp start onPath first prev sub =
       ok (.Ok (.Step (.Barrier op imm args roots) ws), p', ar', sp', onPath', first', prev', sub')) :
-    p'.steps = p.steps ∧ sp' = sp ∧ mach_verify.segprod.resolver_call_at p' mf pos = ok true := by
+    p'.steps = p.steps ∧ sp' = sp ∧
+      (mach_verify.segprod.resolver_call_at p' mf pos = ok true ∨
+        mach_verify.segprod.resolver_handler_call_at p' mf pos = ok true) := by
   rcases ho with ⟨f, k0, hf, rfl⟩ | ⟨k0, rfl⟩ | ⟨k0, rfl⟩
   · obtain ⟨_, _, _, _, _, -, -, -, -, hpA, hsp, -, hrA, -⟩ :=
       BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier_or_export hf h
-    exact ⟨by rw [hpA], hsp, hrA⟩
-  · obtain ⟨hr, -, hpA, hsp, -⟩ := one_op_applyMfa_step h
+    exact ⟨by rw [hpA], hsp, .inl hrA⟩
+  · obtain ⟨hr, hpA, hsp, -⟩ := one_op_applyMfa_step h
     subst hpA
-    exact ⟨rfl, hsp, resolver_call_at_congr (p := { p with resolved := none, resolver_pos := pos })
-      (p' := p) ⟨rfl, rfl, rfl, rfl⟩ hr⟩
+    rcases hr with hr | hr
+    · exact ⟨rfl, hsp, .inl (resolver_call_at_congr (p := { p with resolved := none, resolver_pos := pos })
+        (p' := p) ⟨rfl, rfl, rfl, rfl⟩ hr)⟩
+    · exact ⟨rfl, hsp, .inr (resolver_handler_call_at_congr (p := { p with resolved := none, resolver_pos := pos })
+        (p' := p) ⟨rfl, rfl, rfl, rfl⟩ hr)⟩
   · obtain ⟨hr, -, hpA, hsp, -⟩ := one_op_applyFun_step h
     subst hpA
-    exact ⟨rfl, hsp, resolver_call_at_congr (p := { p with resolved := none, resolver_pos := pos })
-      (p' := p) ⟨rfl, rfl, rfl, rfl⟩ hr⟩
+    exact ⟨rfl, hsp, .inl (resolver_call_at_congr (p := { p with resolved := none, resolver_pos := pos })
+      (p' := p) ⟨rfl, rfl, rfl, rfl⟩ hr)⟩
 
 /-- **A `CallInd` the producer goes over ends the resolver's call three ops before it.** -/
 theorem call_ind_resolver {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {pos i : Usize} {reg : U8}
     (h : mach_verify.segprod.call_ind p mf pos reg = ok (.Ok (.Goto i), p')) :
     reg = p.ri.cret ∧ p.resolver_pos ≠ mach_verify.segprod.NOPOS ∧ pos.val = p.resolver_pos.val + 3 ∧
-      mach_verify.segprod.resolver_call_at p mf p.resolver_pos = ok true := by
+      (mach_verify.segprod.resolver_call_at p mf p.resolver_pos = ok true ∨
+        mach_verify.segprod.resolver_handler_call_at p mf p.resolver_pos = ok true) := by
   unfold mach_verify.segprod.call_ind at h
   by_cases h1 : (reg != p.ri.cret) = true
   · rw [if_pos h1] at h
@@ -151,11 +157,16 @@ theorem call_ind_resolver {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach
   have h4' : p.resolver_pos = i1 := UScalar.eq_of_val_eq (by simpa using h4)
   refine ⟨h1', h2, by rw [h4']; omega, ?_⟩
   cases b with
-  | true => exact hb
+  | true => exact .inl hb
   | false =>
     rw [if_neg (by simp)] at h
-    have e := Result.ok_injective h
-    simp at e
+    obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases b1 with
+    | true => exact .inr hb1
+    | false =>
+      rw [if_neg (by simp)] at h
+      have e := Result.ok_injective h
+      simp at e
 
 /-- `call_ind_resolver` of an absorbed call. -/
 theorem Call_callInd_resolver {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
@@ -163,7 +174,8 @@ theorem Call_callInd_resolver {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs 
     {n : U32} (hop : c.op = .CallInd reg n) :
     reg = c.pB.ri.cret ∧ c.pB.resolver_pos ≠ mach_verify.segprod.NOPOS ∧
       c.pos.val = c.pB.resolver_pos.val + 3 ∧
-      mach_verify.segprod.resolver_call_at c.pB mf c.pB.resolver_pos = ok true := by
+      (mach_verify.segprod.resolver_call_at c.pB mf c.pB.resolver_pos = ok true ∨
+        mach_verify.segprod.resolver_handler_call_at c.pB mf c.pB.resolver_pos = ok true) := by
   have h := c.eq
   rw [hr, hop] at h
   unfold mach_verify.segprod.one_op at h
@@ -210,8 +222,67 @@ theorem not_produced_of_fold {g : Nat} (T : TableOf P g) {s : MachEv.State World
   obtain ⟨c', hc', o, -⟩ := I.get j _ (List.getElem?_eq_getElem hj)
   rw [hC] at hc'
   cases hc'
-  obtain ⟨⟨q', hg⟩, hlen⟩ := Call.fold_congr ok' (I.ok _ _ hC)
-    (UScalar.eq_of_val_eq (hpos.trans hp)) hop hr np
+  have hfold : (∃ q', c.r = .Ok (.Goto q')) ∧ c.pA.steps.val.length = c.pB.steps.val.length := by
+    by_cases hnh : ¬(2 ≤ ca.pos.val ∧ ca.pB.resolver_pos.val = ca.pos.val - 2 ∧
+        mach_verify.segprod.resolver_handler_call_at ca.pB (P.W s.func).mf ca.pB.resolver_pos = ok true)
+    · exact Call.fold_congr ok' (I.ok _ _ hC)
+        (UScalar.eq_of_val_eq (hpos.trans hp)) hop hr np hnh
+    · push_neg at hnh
+      obtain ⟨h2, hrp, hres⟩ := hnh
+      have hres' : mach_verify.segprod.resolver_handler_call_at ca.pB (P.W s.func).mf ca.pB.resolver_pos = ok true := hres
+      obtain ⟨ho1, h1, -, -, -, ho2, -, -, -⟩ :=
+        BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hres'
+      have hpos' : c.pos = ca.pos := UScalar.eq_of_val_eq (hpos.trans hp)
+      have hat : (P.W s.func).mf.ops.val[ca.pos.val]? = some (.Jcc .Eq h1) := by
+        rw [show ca.pos.val = ca.pB.resolver_pos.val + 2 by omega]; exact ho2
+      have heqJ := Option.some.inj ((ca.atOp.symm.trans hat).symm.trans (by rw [hop]))
+      cases heqJ
+      have hop' : c.op = .Jcc .Eq l := Option.some.inj (c.atOp.symm.trans (by rw [hpos']; exact hat))
+      have rr : Rest ca.pB c.pB :=
+        ⟨(I.ok _ _ hC).pb.2.ri.trans ok'.pb.2.ri.symm,
+         (I.ok _ _ hC).pb.2.labelPos.trans ok'.pb.2.labelPos.symm,
+         (I.ok _ _ hC).pb.2.isCut.trans ok'.pb.2.isCut.symm,
+         (I.ok _ _ hC).pb.2.frame.trans ok'.pb.2.frame.symm⟩
+      have e := ca.eq
+      rw [hr, hop] at e
+      have e' := c.eq
+      rw [hop', hpos'] at e'
+      by_cases hc' : mach_verify.segprod.arith_check (alloc.vec.Vec.deref (P.W s.func).mf.ops)
+          c.pB.ri.cret ca.pos = ok true
+      · have hca : mach_verify.segprod.arith_check (alloc.vec.Vec.deref (P.W s.func).mf.ops)
+            ca.pB.ri.cret ca.pos = ok true := by rwa [rr.ri] at hc'
+        obtain ⟨_, _, _, _, -, -, _, _, imm, -, -, -, hcmp_a, ⟨i1, hi1a, hnv⟩, -⟩ :=
+          BeamcProofs.CertCheck.SegprodTrace.arith_check_window hca (List.getElem?_eq_some_iff.mp hat).1
+        rw [show ca.pos.val - 1 = ca.pB.resolver_pos.val + 1 by omega, ho1] at hcmp_a
+        have himm : imm = 0#i32 := by cases hcmp_a; rfl
+        subst himm
+        simp [abi.TERM_THE_NON_VALUE] at hi1a hnv
+        have h1' := Result.ok_injective hi1a
+        subst h1'
+        have h2' := Result.ok_injective hnv
+        exact absurd (congrArg UScalar.val h2') (by decide)
+      · have hres_c : mach_verify.segprod.resolver_handler_call_at c.pB (P.W s.func).mf
+            ca.pB.resolver_pos = ok true :=
+          resolver_handler_call_at_congr ⟨rr.ri.symm, rr.labelPos.symm, rr.isCut.symm, rr.frame.symm⟩ hres'
+        have hrop : ∃ rop, ResCall rop ∧
+            (P.W s.func).mf.ops.val[ca.pB.resolver_pos.val]? = some rop :=
+          ok'.res (by
+            intro hno
+            have h1 : ca.pB.resolver_pos.val = mach_verify.segprod.NOPOS.val := congrArg UScalar.val hno
+            have hlt := (List.getElem?_eq_some_iff.mp ho2).1
+            have hlen := List.getElem?_eq_none_iff.mp (ops_nopos (P.W s.func).mf)
+            omega)
+        obtain ⟨rop, hro, hrop⟩ := hrop
+        have hcrp : c.pB.resolver_pos.val = ca.pB.resolver_pos.val :=
+          (I.ok _ _ hC).hr.2 l ca.pB.resolver_pos ca.pB.ri.cret 0#i32 rop
+            (by rw [hpos']; exact hat) (by omega) ho1 hro hrop hres_c
+        have hr_eq : c.pB.resolver_pos = ca.pB.resolver_pos := UScalar.eq_of_val_eq hcrp
+        have hnh_c : 2 ≤ ca.pos.val ∧ c.pB.resolver_pos.val = ca.pos.val - 2 ∧
+            mach_verify.segprod.resolver_handler_call_at c.pB (P.W s.func).mf c.pB.resolver_pos = ok true :=
+          ⟨h2, by omega, by rwa [hr_eq]⟩
+        obtain ⟨hpA', -, -, -, -, -, -, i1, -, hr'⟩ := one_op_jcc_handler e' hc' hnh_c
+        exact ⟨⟨i1, hr'⟩, by rw [hpA']⟩
+  obtain ⟨⟨q', hg⟩, hlen⟩ := hfold
   cases o with
   | stepped hr' _ _ _ =>
     rw [hg] at hr'
@@ -239,8 +310,20 @@ theorem indirect_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (h0 : s0.f
   obtain ⟨hreg, hne, hpos, hres⟩ := Call_callInd_resolver ca hr hop
   have hri : ca.pB.ri = (P.W g).p0.ri := ok'.pb.2.ri
   obtain ⟨op0, ho, hcall⟩ := ok'.res hne
-  obtain ⟨l, n1, o1, o2, o3⟩ := resolver_ops hres
-  have hres0 := resolver_call_at_congr ok'.pb.2 hres
+  have o12 : ∃ l, (P.W g).mf.ops.val[ca.pB.resolver_pos.val + 1]? = some (.CmpRI ca.pB.ri.cret 0#i32) ∧
+      (P.W g).mf.ops.val[ca.pB.resolver_pos.val + 2]? = some (.Jcc .Eq l) := by
+    rcases hres with hres | hres
+    · obtain ⟨l, -, o1, o2, -⟩ := resolver_ops hres; exact ⟨l, o1, o2⟩
+    · obtain ⟨o1, l, -, -, -, o2, -, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hres
+      exact ⟨l, o1, o2⟩
+  obtain ⟨l, o1, o2⟩ := o12
+  have o3 : (P.W g).mf.ops.val[ca.pB.resolver_pos.val + 3]? = some (.CallInd ca.pB.ri.cret k) := by
+    rw [← hpos, ca.atOp, hop, hreg]
+  have hres0 : mach_verify.segprod.resolver_call_at (P.W g).p0 (P.W g).mf ca.pB.resolver_pos = ok true ∨
+      mach_verify.segprod.resolver_handler_call_at (P.W g).p0 (P.W g).mf ca.pB.resolver_pos = ok true := by
+    rcases hres with hres | hres
+    · exact .inl (resolver_call_at_congr ok'.pb.2 hres)
+    · exact .inr (resolver_handler_call_at_congr ok'.pb.2 hres)
   rw [← at_] at hcall o1 o2 o3
   obtain ⟨cal, hcal, hcrs⟩ := ResolverOp.callee_of_resOp thunk ho hcall
   -- the run was at the resolver
@@ -360,5 +443,137 @@ theorem boundaryOwes_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (F : F
   moved := moved
   notEdge := notEdge
   tail := tail_owed hP F h0 hz hin R.thunk func fun g hg => (T g hg).code
+  hnd i hi hr z := by
+    have hj8 : i + 8 < n → HandlerJump P (τ.st (i + 8)) := fun hi8 =>
+      ((MacroWindow.handler_state hP (hin.le (by omega)) (by omega) (by omega) hr z).2.2 rfl).1
+    refine ⟨fun m h1 h2 hm => ?_, hj8⟩
+    obtain ⟨⟨c, hcal, hcr⟩, q, hq, hshape⟩ := hr
+    obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hcal (τ.step i (hin.le (by omega)))
+    obtain ⟨hres', -, -⟩ := hrow
+    rw [hP.next c hcr] at hres'
+    obtain ⟨hpc1, hfn1, -⟩ := hres'
+    obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st i).func]? = some ops := by
+      cases hf' : P.prog.funcs[(τ.st i).func]? with
+      | some ops => exact ⟨ops, rfl⟩
+      | none => simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hf'] at hcal
+    have hmf := hP.ops _ _ hops
+    obtain ⟨hlp, hbelow, huniq, _⟩ := hP.tramp _ _ hops
+    subst hmf
+    obtain ⟨hcmp0, l_rerr, l_chk, h1l, lp_rerr, d_nv, imm_nv, imm_chk,
+      hj1, hlp_rerr, hlbl_rerr, _, hmov, _, hjmp, hlbl_chk, hcmp1, _, hj2⟩ :=
+      MacroWindow.resolver_tramp_spec hshape hlp hbelow
+    have at_ : ∀ r, P.prog.opAt (τ.st i).func r = (P.W (τ.st i).func).mf.ops.val[r]? := by
+      intro r; simp [MachEv.Prog.opAt, hops]
+    have ho1 : P.prog.opAt (τ.st (i + 1)).func (τ.st (i + 1)).m.pc =
+        some (.CmpRI (P.W (τ.st i).func).p0.ri.cret 0#i32) := by
+      rw [hfn1, hpc1, at_, hq]; exact hcmp0
+    rcases Nat.lt_or_ge m (i + 2) with hlt | hge
+    · obtain rfl : m = i + 1 := by omega
+      intro ht; unfold opOf at ht; rw [ho1] at ht; cases ht
+    obtain ⟨-, e2⟩ := BeamcProofs.RouteB.E2.step_cmpRI ho1 (τ.step (i + 1) (hin.le (by omega)))
+    have f2 : (τ.st (i + 2)).func = (τ.st i).func := by rw [e2]; exact hfn1
+    have p2 : (τ.st (i + 2)).m.pc = (τ.st i).m.pc + 2 := by
+      rw [e2]; simp [MState.adv, MState.setFlags, hpc1]
+    have ho2 : P.prog.opAt (τ.st (i + 2)).func (τ.st (i + 2)).m.pc = some (.Jcc .Eq l_rerr) := by
+      rw [f2, p2, at_, hq]; exact hj1
+    rcases Nat.lt_or_ge m (i + 3) with hlt | hge
+    · obtain rfl : m = i + 2 := by omega
+      intro ht; unfold opOf at ht; rw [ho2] at ht; cases ht
+    have hcond2 : (τ.st (i + 2)).m.condition .Eq = some true := by
+      rw [e2]; simp only [MState.condition, MState.setFlags, MState.adv, cmpCond]
+      rw [hP.cret, z]; simp
+    obtain ⟨q3, hq3_lbl, e3⟩ := MacroWindow.local_step_jccTaken (by rw [f2]; exact hops) ho2 hcond2
+      (τ.step (i + 2) (hin.le (by omega)))
+    have hq3_eq : q3 = lp_rerr.val := by
+      obtain ⟨l', hl', heq⟩ := hlp.2 l_rerr.val lp_rerr hlp_rerr hlbl_rerr
+      rcases heq with heq | _
+      · exact huniq l_rerr q3 lp_rerr.val hq3_lbl (by rwa [UScalar.eq_of_val_eq heq] at hl')
+      · have := hbelow q3 l_rerr hq3_lbl
+        have := hlp.1
+        omega
+    have f3 : (τ.st (i + 3)).func = (τ.st i).func := by rw [e3]; exact f2
+    have p3 : (τ.st (i + 3)).m.pc = lp_rerr.val := by rw [e3]; exact hq3_eq
+    have ho3 : P.prog.opAt (τ.st (i + 3)).func (τ.st (i + 3)).m.pc = some (.Label l_rerr) := by
+      rw [f3, p3, at_, ← hq3_eq]; exact hq3_lbl
+    rcases Nat.lt_or_ge m (i + 4) with hlt | hge
+    · obtain rfl : m = i + 3 := by omega
+      intro ht; unfold opOf at ht; rw [ho3] at ht; cases ht
+    have e4 := MacroWindow.local_step_label (by rw [f3]; exact hops) ho3 (τ.step (i + 3) (hin.le (by omega)))
+    have f4 : (τ.st (i + 4)).func = (τ.st i).func := by rw [e4]; exact f3
+    have p4 : (τ.st (i + 4)).m.pc = lp_rerr.val + 1 := by rw [e4]; simp [MState.adv, p3]
+    have ho4 : P.prog.opAt (τ.st (i + 4)).func (τ.st (i + 4)).m.pc = some (.MovRI d_nv imm_nv) := by
+      rw [f4, p4, at_]; exact hmov
+    rcases Nat.lt_or_ge m (i + 5) with hlt | hge
+    · obtain rfl : m = i + 4 := by omega
+      intro ht; unfold opOf at ht; rw [ho4] at ht; cases ht
+    have e5 := MacroWindow.local_step_movRI (by rw [f4]; exact hops) ho4 (τ.step (i + 4) (hin.le (by omega)))
+    have f5 : (τ.st (i + 5)).func = (τ.st i).func := by rw [e5]; exact f4
+    have p5 : (τ.st (i + 5)).m.pc = lp_rerr.val + 2 := by rw [e5]; simp [MState.adv, MState.set]; omega
+    have ho5 : P.prog.opAt (τ.st (i + 5)).func (τ.st (i + 5)).m.pc = some (.Jmp l_chk) := by
+      rw [f5, p5, at_]; exact hjmp
+    rcases Nat.lt_or_ge m (i + 6) with hlt | hge
+    · obtain rfl : m = i + 5 := by omega
+      intro ht; unfold opOf at ht; rw [ho5] at ht; cases ht
+    obtain ⟨q6, hq6_lbl, e6⟩ := MacroWindow.local_step_jmp (by rw [f5]; exact hops) ho5
+      (τ.step (i + 5) (hin.le (by omega)))
+    have hq6_eq : q6 = q.val + 4 := huniq l_chk q6 (q.val + 4) hq6_lbl hlbl_chk
+    have f6 : (τ.st (i + 6)).func = (τ.st i).func := by rw [e6]; exact f5
+    have p6 : (τ.st (i + 6)).m.pc = q.val + 4 := by rw [e6]; exact hq6_eq
+    have ho6 : P.prog.opAt (τ.st (i + 6)).func (τ.st (i + 6)).m.pc = some (.Label l_chk) := by
+      rw [f6, p6, at_]; exact hlbl_chk
+    rcases Nat.lt_or_ge m (i + 7) with hlt | hge
+    · obtain rfl : m = i + 6 := by omega
+      intro ht; unfold opOf at ht; rw [ho6] at ht; cases ht
+    have e7 := MacroWindow.local_step_label (by rw [f6]; exact hops) ho6 (τ.step (i + 6) (hin.le (by omega)))
+    have f7 : (τ.st (i + 7)).func = (τ.st i).func := by rw [e7]; exact f6
+    have p7 : (τ.st (i + 7)).m.pc = q.val + 5 := by rw [e7]; simp [MState.adv, p6]
+    have ho7 : P.prog.opAt (τ.st (i + 7)).func (τ.st (i + 7)).m.pc =
+        some (.CmpRI (P.W (τ.st i).func).p0.ri.cret imm_chk) := by
+      rw [f7, p7, at_]; exact hcmp1
+    rcases Nat.lt_or_ge m (i + 8) with hlt | hge
+    · obtain rfl : m = i + 7 := by omega
+      intro ht; unfold opOf at ht; rw [ho7] at ht; cases ht
+    obtain rfl : m = i + 8 := by omega
+    obtain ⟨_, e8⟩ := BeamcProofs.RouteB.E2.step_cmpRI ho7 (τ.step (i + 7) (hin.le (by omega)))
+    have f8 : (τ.st (i + 8)).func = (τ.st i).func := by rw [e8]; exact f7
+    have p8 : (τ.st (i + 8)).m.pc = q.val + 6 := by rw [e8]; simp [MState.adv, MState.setFlags, p7]
+    have ho8 : P.prog.opAt (τ.st (i + 8)).func (τ.st (i + 8)).m.pc = some (.Jcc .Eq h1l) := by
+      rw [f8, p8, at_]; exact hj2
+    intro ht; unfold opOf at ht; rw [ho8] at ht; cases ht
+  htr i hi ht := by
+    obtain ⟨q, c, l, hp, hcal, hcr, hshape, ho, hcond⟩ := ht
+    obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st i).func]? = some ops := by
+      cases hf' : P.prog.funcs[(τ.st i).func]? with
+      | some ops => exact ⟨ops, rfl⟩
+      | none => simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hf'] at hcal
+    have hmf := hP.ops _ _ hops
+    subst hmf
+    obtain ⟨o1, l', -, -, -, o2, -, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hshape
+    have at_ : ∀ r, P.prog.opAt (τ.st i).func r = (P.W (τ.st i).func).mf.ops.val[r]? := by
+      intro r; simp [MachEv.Prog.opAt, hops]
+    have ho1 : P.prog.opAt (τ.st i).func (q.val + 1) =
+        some (.CmpRI (P.W (τ.st i).func).p0.ri.cret 0#i32) := by
+      rw [at_]; exact o1
+    have ho2 : P.prog.opAt (τ.st i).func (q.val + 2) = some (.Jcc .Eq l') := by
+      rw [at_]; exact o2
+    have hruni : (τ.st i).outcome = .running := edge_running (τ.step i (hin.le (by omega)))
+    obtain ⟨i1, rfl, f1, p1⟩ := MacroPred.pred_at (p := q.val + 1) h0 hz (hin.le (by omega)) hruni rfl hp
+      (by simp [MachEv.AbiTable.calleeAt, ho2]) (fun _ h => by rw [ho2] at h; cases h) (by
+      rintro ⟨-, ⟨_, _, h⟩ | ⟨_, _, h⟩⟩ <;> (rw [ho1] at h; cases h))
+    have in1 : InLen τ.len i1 := hin.le (by omega)
+    obtain ⟨i0, rfl, f0, p0⟩ := MacroPred.pred_at (p := q.val) h0 hz in1 (edge_running (τ.step i1 (hin.le (by omega)))) f1 p1
+      (by simp [MachEv.AbiTable.calleeAt, ho1]) (fun _ h => by rw [ho1] at h; cases h) (by
+      rintro ⟨h, -⟩
+      rw [hcal] at h
+      cases h)
+    have hr0 : AtHandlerResolver P (τ.st i0) :=
+      ⟨⟨c, by rw [f0, p0]; exact hcal, hcr⟩, q, p0, by rw [f0]; exact hshape⟩
+    obtain ⟨-, e2⟩ := BeamcProofs.RouteB.E2.step_cmpRI (by rw [f1, p1]; exact ho1) (τ.step (i0 + 1) (hin.le (by omega)))
+    have z0 : (τ.st (i0 + 1)).m.regs P.arch.retReg = 0 := by
+      rw [e2] at hcond
+      simp only [MState.condition, MState.setFlags, MState.adv, cmpCond] at hcond
+      rw [hP.cret] at hcond
+      simpa using hcond
+    exact ⟨i0, rfl, hr0, z0⟩
 
 end BeamcProofs.RouteB.Checker.AbsorbedOf

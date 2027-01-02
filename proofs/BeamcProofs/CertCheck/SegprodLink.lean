@@ -653,6 +653,8 @@ structure TaskOK (p p' : Prod') (op : beamc_core.mach.MachOp) (pos : Usize) (sp 
     t.pos.val = if t.fix_then then labelAt p label else pos.val + 1
   ne : t.fix_step ≠ opt_verify.seg.NONE
   start : t.start = mach_verify.segprod.NOPOS
+  armNone : ∀ b cd th el, t.fix_then = true → p'.steps.val[t.fix_step.val]? = some b →
+    b.kind = .Branch cd th el → th = opt_verify.seg.NONE
 
 /-- A call after which the walk goes on (`Goto`, or `Step`, before the walk pushes its step) pushed
 nothing and keeps the pending step and the first one, or hands back one of its own steps as the
@@ -893,6 +895,74 @@ theorem apply_mfa_tail_lk {op : beamc_core.mach.MachOp} {sub : alloc.vec.Vec mac
   unfold mach_verify.segprod.apply_tail at h
   lk_auto5
 
+/-- What `apply_handler_call` returns: an error leaving `p`, or the `B_CALL_APPLY` barrier with `imm = [1]` and `resolver_pos := pos`. -/
+theorem apply_handler_call_cases {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {pos : Usize} {s : I64} {bar : U32} {lead : Usize}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (h : mach_verify.segprod.apply_handler_call p mf ar pos s bar lead = ok (r, p', ar')) :
+    ((∃ e, r = .Err e) ∧ p' = p) ∨
+      ∃ args v roots ws, r = .Ok (.Step (.Barrier bar v args roots) ws) ∧
+        p' = { p with resolved := none, resolver_pos := pos } := by
+  unfold mach_verify.segprod.apply_handler_call at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨o, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases o with
+  | none =>
+    obtain ⟨rfl, rfl, -⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact .inl ⟨⟨_, rfl⟩, rfl⟩
+  | some k =>
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    · obtain ⟨rfl, rfl, -⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact .inl ⟨⟨_, rfl⟩, rfl⟩
+    · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨⟨r0, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
+        cases cf with
+        | Break res =>
+          obtain ⟨r1, hr1, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨rfl, rfl, -⟩ := Prod.mk.inj (Result.ok_injective h)
+          cases r0 <;> simp [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+          subst hcf
+          simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+            core.convert.FromSame] at hr1
+          subst hr1
+          exact .inl ⟨⟨_, rfl⟩, rfl⟩
+        | Continue args =>
+          obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨⟨ws, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨⟨roots, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨rfl, rfl, -⟩ := Prod.mk.inj (Result.ok_injective h)
+          exact .inr ⟨args, v, roots, ws, rfl, rfl⟩
+      · obtain ⟨rfl, rfl, -⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact .inl ⟨⟨_, rfl⟩, rfl⟩
+
+/-- **`apply_handler_call`** pushes no step: the pending one and the first stay. -/
+theorem apply_handler_call_lk {op : beamc_core.mach.MachOp} {first prev : U32}
+    {sub : alloc.vec.Vec mach_verify.segprod.Task} {p p' : mach_verify.segprod.Prod}
+    {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {pos : Usize} {s : I64} {bar : U32} {lead : Usize}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (h : mach_verify.segprod.apply_handler_call p mf ar pos s bar lead = ok (r, p', ar')) :
+    Lk p first prev op pos s r p' first prev sub sub := by
+  have so : StepOnly r := by
+    rcases apply_handler_call_cases h with ⟨⟨_, rfl⟩, -⟩ | ⟨_, _, _, _, rfl, -⟩
+    · exact ⟨nofun, nofun⟩
+    · exact ⟨nofun, fun _ _ hk => by cases hk; trivial⟩
+  have same : p'.steps = p.steps := by
+    rcases apply_handler_call_cases h with ⟨-, rfl⟩ | ⟨_, _, _, _, -, rfl⟩ <;> rfl
+  exact ⟨(good_refl p first prev).steps_eq same, .inl rfl, ⟨[], by simp, by simp⟩,
+    fun _ _ _ => .inl ⟨by rw [same], rfl, rfl⟩, so.2⟩
+
 /-- **`apply_call`** pushes no step: the pending one and the first stay. -/
 theorem apply_mfa_call_lk {op : beamc_core.mach.MachOp} {first prev : U32}
     {sub : alloc.vec.Vec mach_verify.segprod.Task} {p p' : mach_verify.segprod.Prod}
@@ -912,23 +982,26 @@ variable {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFun
   {atoms : Slice String} {ar ar' : XA} {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
   {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task} {k : U32}
 
-/-- **A `CallRt ApplyMfa` that hands a step back** is a dynamic call's: its step is the `B_CALL_APPLY` barrier, and the
-call pushed nothing itself. -/
+/-- **A `CallRt ApplyMfa` that hands a step back** is a dynamic call's (normal or `try/catch` handler): its step is the
+`B_CALL_APPLY` barrier, and the call pushed nothing itself. -/
 theorem one_op_applyMfa_step {kind : StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write}
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt .ApplyMfa k) pos sp start onPath first prev sub =
       ok (.Ok (.Step kind ws), p', ar', sp', onPath', first', prev', sub')) :
-    mach_verify.segprod.resolver_call_at p mf pos = ok true ∧
-      mach_verify.segprod.apply_call p mf ar pos sp mach_verify.segprod.B_CALL_APPLY 2#usize =
-        ok (.Ok (.Step kind ws), p', ar') ∧
+    (mach_verify.segprod.resolver_call_at p mf pos = ok true ∨
+      mach_verify.segprod.resolver_handler_call_at p mf pos = ok true) ∧
       p' = { p with resolved := none, resolver_pos := pos } ∧ sp' = sp ∧
-      ∃ args roots, mach_verify.segprod.Op.Step kind ws =
-        .Step (.Barrier mach_verify.segprod.B_CALL_APPLY (alloc.vec.Vec.new Std.U64) args roots) ws := by
-  obtain ⟨⟨-, h1⟩ | ⟨hb, h1, -, -⟩, hs, -, -⟩ := one_op_applyMfa h
+      ∃ imm args roots, mach_verify.segprod.Op.Step kind ws =
+        .Step (.Barrier mach_verify.segprod.B_CALL_APPLY imm args roots) ws := by
+  obtain ⟨⟨-, -, h1⟩ | ⟨-, hh, h1, -, -⟩ | ⟨hb, h1, -, -⟩, hs, -, -⟩ := one_op_applyMfa h
   · exact absurd rfl (apply_mfa_tail_nst h1 _ _)
+  · rcases apply_handler_call_cases h1 with ⟨⟨_, e⟩, -⟩ | ⟨args, v, roots, ws', e, hp⟩
+    · cases e
+    · cases e
+      exact ⟨.inr hh, hp, hs, v, args, roots, rfl⟩
   · rcases apply_mfa_call_cases h1 with ⟨⟨_, e⟩, -⟩ | ⟨args, roots, ws', e, hp⟩
     · cases e
     · cases e
-      exact ⟨hb, h1, hp, hs, args, roots, rfl⟩
+      exact ⟨.inl hb, hp, hs, alloc.vec.Vec.new Std.U64, args, roots, rfl⟩
 
 /-- **A `CallRt ApplyMfa` that ends the walk** is a tail call's. -/
 theorem one_op_applyMfa_done
@@ -937,8 +1010,9 @@ theorem one_op_applyMfa_done
     mach_verify.segprod.apply_tail p mf ar pos sp first prev mach_verify.segprod.B_TAIL_APPLY 2#usize =
       ok (.Ok .Done, p', ar', first', prev') ∧
       sp' = sp ∧ onPath' = onPath ∧ sub' = sub := by
-  obtain ⟨⟨-, h1⟩ | ⟨-, h1, -, -⟩, hs⟩ := one_op_applyMfa h
+  obtain ⟨⟨-, -, h1⟩ | ⟨-, -, h1, -, -⟩ | ⟨-, h1, -, -⟩, hs⟩ := one_op_applyMfa h
   · exact ⟨h1, hs⟩
+  · rcases apply_handler_call_cases h1 with ⟨⟨_, e⟩, -⟩ | ⟨_, _, _, _, e, -⟩ <;> cases e
   · rcases apply_mfa_call_cases h1 with ⟨⟨_, e⟩, -⟩ | ⟨_, _, _, e, -⟩ <;> cases e
 
 /-- **A `CallRt ApplyFun` that hands a step back** is a dynamic call's: its step is the `B_CALL_FUN` barrier. -/
@@ -1024,6 +1098,39 @@ theorem good_setKind {p0 p : Prod'} {f0 v0 f : U32} (g : Good p0 f0 v0 p f) {i :
       cases h0
       obtain ⟨t, -⟩ := g.new i.val ss hj (by rw [hss]; exact List.getElem?_eq_getElem hlt)
       exact ⟨t, ha⟩
+    · rw [e, List.getElem?_set_ne (Ne.symm hj')] at h0
+      exact g.new j b hj h0
+  · show _ ∧ (_ → _ ∨ (_ ∧ _ < (back _).val.length))
+    rw [hl]; exact g.first
+
+theorem good_setNext {p0 p : Prod'} {f0 v0 f : U32} (g : Good p0 f0 v0 p f) {i : Usize}
+    {ss : SymStep} {back : SymStep → alloc.vec.Vec SymStep}
+    (hidx : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice SymStep) p.steps i =
+      ok (ss, back))
+    (hi : p0.steps.val.length ≤ i.val) {nx : U32}
+    (ht : Tgt p0.steps.val.length p.steps.val.length nx) :
+    Good p0 f0 v0 { p with steps := back { ss with next := nx } } f := by
+  obtain ⟨hlt, hss, hset⟩ := index_mut_elem hidx
+  have e : (back { ss with next := nx }).val = p.steps.val.set i.val { ss with next := nx } :=
+    hset _
+  have hl : (back { ss with next := nx }).val.length = p.steps.val.length := by rw [e]; simp
+  refine ⟨?_, fun j b0 hj h0 => ?_, fun j b hj h0 => ?_, ?_, fun h => ?_⟩
+  rotate_right
+  · show (back _).val.length ≤ _; rw [hl]; exact g.cap h
+  · show _ ≤ (back _).val.length; rw [hl]; exact g.len
+  · obtain ⟨b, hb, hk, hn⟩ := g.old j b0 hj h0
+    show ∃ b, (back _).val[j]? = some b ∧ _
+    rw [e, List.getElem?_set_ne (by omega), List.length_set]
+    exact ⟨b, hb, hk, hn⟩
+  · show Tgt _ (back _).val.length _ ∧ ArmsIn _ (back _).val.length _
+    change (back _).val[j]? = some b at h0
+    rw [hl]
+    by_cases hj' : j = i.val
+    · subst hj'
+      rw [e, List.getElem?_set_self hlt] at h0
+      cases h0
+      obtain ⟨-, ha⟩ := g.new i.val ss hj (by rw [hss]; exact List.getElem?_eq_getElem hlt)
+      exact ⟨ht, ha⟩
     · rw [e, List.getElem?_set_ne (Ne.symm hj')] at h0
       exact g.new j b hj h0
   · show _ ∧ (_ → _ ∨ (_ ∧ _ < (back _).val.length))
@@ -1185,11 +1292,12 @@ theorem jcc_lk {p p' : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
               have hi2v : i2.val = pos.val + 1 := by
                 have := UScalar.add_equiv pos 1#usize
                 rw [hi2] at this; simp at this; omega
-              refine ⟨hb1, ?_, rfl, ⟨cond, label, rfl, ?_⟩, hbN, rfl⟩
+              refine ⟨hb1, ?_, rfl, ⟨cond, label, rfl, ?_⟩, hbN, rfl, ?_⟩
               · show b.val < (back _).val.length
                 obtain ⟨-, -, hset⟩ := index_mut_elem hidx
                 simp only [hset, List.length_set]; omega
               · simp [hi2v]
+              · intro _ _ _ _ hft; cases hft
           · rw [if_neg hcut] at h13
             obtain ⟨v, -, h14⟩ := (bind_eq_ok _ _ _).mp h13
             obtain ⟨sub1, hsub1, h15⟩ := (bind_eq_ok _ _ _).mp h14
@@ -1206,9 +1314,37 @@ theorem jcc_lk {p p' : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
               fun q hq hd => (by cases hq; exact absurd rfl hd), fun k ws hk => (by cases hk)⟩
             intro t ht
             simp only [List.mem_append, List.mem_singleton] at ht
+            have hb_none : ∀ st cd th el, p4.steps.val[b.val]? = some st →
+                st.kind = .Branch cd th el → th = opt_verify.seg.NONE := by
+              intro st cd th el hst hkb
+              have hb2_kind : ∀ st2, p2.steps.val[b.val]? = some st2 →
+                  ∃ cd0, st2.kind = .Branch cd0 opt_verify.seg.NONE opt_verify.seg.NONE := by
+                intro st2 hst2
+                rcases push_step_ok hp2 with ⟨e1, _⟩ | ⟨i', hi', hi'v, hs2, -, -⟩
+                · cases e1
+                · rw [hs2, hb0, List.getElem?_append_right (le_refl _)] at hst2
+                  simp only [Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hst2
+                  exact ⟨_, by rw [← hst2]; rfl⟩
+              obtain ⟨-, -, -, hn4, hs4⟩ := link_ok hp4
+              by_cases hpv : prev = opt_verify.seg.NONE
+              · rw [hn4 hpv, hs3] at hst
+                obtain ⟨cd0, hk⟩ := hb2_kind st hst; rw [hk] at hkb; cases hkb; rfl
+              · obtain ⟨hlt4, hset4⟩ := hs4 hpv
+                rw [hset4] at hst
+                by_cases hbeq : b.val = prev.val
+                · rw [hbeq, List.getElem?_set_self hlt4] at hst
+                  cases hst
+                  have hst3 : p2.steps.val[b.val]? = some p3.steps.val[prev.val] := by
+                    rw [← hs3, hbeq]; exact List.getElem?_eq_getElem hlt4
+                  obtain ⟨cd0, hk⟩ := hb2_kind _ hst3
+                  dsimp only at hkb; rw [hk] at hkb; cases hkb; rfl
+                · rw [List.getElem?_set_ne (Ne.symm hbeq), hs3] at hst
+                  obtain ⟨cd0, hk⟩ := hb2_kind st hst; rw [hk] at hkb; cases hkb; rfl
             rcases ht with rfl | rfl
-            · exact ⟨hb1, by dsimp only; omega, rfl, ⟨cond, label, rfl, by simp [htpv]⟩, hbN, rfl⟩
-            · exact ⟨hb1, by dsimp only; omega, rfl, ⟨cond, label, rfl, by simp [hi1v]⟩, hbN, rfl⟩
+            · exact ⟨hb1, by dsimp only; omega, rfl, ⟨cond, label, rfl, by simp [htpv]⟩, hbN, rfl,
+                fun st cd th el _ hst hkb => hb_none st cd th el hst hkb⟩
+            · exact ⟨hb1, by dsimp only; omega, rfl, ⟨cond, label, rfl, by simp [hi1v]⟩, hbN, rfl,
+                fun _ _ _ _ hft => by cases hft⟩
 
 set_option maxHeartbeats 1000000 in
 theorem one_op_lk_Jcc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
@@ -1219,9 +1355,11 @@ theorem one_op_lk_Jcc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mac
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Jcc x0 x1) pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub')) :
     Lk p first prev (.Jcc x0 x1) pos sp r p' first' prev' sub sub' := by
-  rcases one_op_jcc_split h with ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, -, hr⟩ | ⟨h1, rfl, rfl⟩
+  rcases one_op_jcc_split h with ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, -, hr⟩ | ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, _, _, _, _, _, hr⟩ | ⟨h1, rfl, rfl⟩
   · exact ⟨good_refl _ _ _, .inl rfl, ⟨[], by simp, fun t ht => by simp at ht⟩, fun _ _ _ => .inl ⟨rfl, rfl, rfl⟩,
       fun k ws hk => absurd hk (past_check_noStep hr k ws)⟩
+  · exact ⟨good_refl _ _ _, .inl rfl, ⟨[], by simp, fun t ht => by simp at ht⟩, fun _ _ _ => .inl ⟨rfl, rfl, rfl⟩,
+      fun k ws hk => by rw [hr] at hk; cases hk⟩
   · exact jcc_lk h1
 
 set_option maxHeartbeats 1000000 in
@@ -1665,8 +1803,9 @@ theorem one_op_lk_CallRt {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
     Lk p first prev (.CallRt x0 x1) pos sp r p' first' prev' sub sub' := by
   cases x0 with
   | ApplyMfa =>
-    obtain ⟨⟨-, h1⟩ | ⟨-, h1, rfl, rfl⟩, rfl, -, rfl⟩ := one_op_applyMfa h
+    obtain ⟨⟨-, -, h1⟩ | ⟨-, -, h1, rfl, rfl⟩ | ⟨-, h1, rfl, rfl⟩, rfl, -, rfl⟩ := one_op_applyMfa h
     · exact apply_mfa_tail_lk h1
+    · exact apply_handler_call_lk h1
     · exact apply_mfa_call_lk h1
   | ApplyFun =>
     obtain ⟨⟨-, h1⟩ | ⟨-, h1, rfl, rfl⟩, rfl, -, rfl⟩ := one_op_applyFun h

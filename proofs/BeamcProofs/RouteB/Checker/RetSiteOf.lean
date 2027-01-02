@@ -244,10 +244,13 @@ theorem noStep_fold {q : Usize} {l : U32} (K : CheckAt p0 mf q l) (c : Call mf s
       UScalar.eq_of_val_eq (k.ci.2 .Eq l q.val r n p0.ri.cret imm hatc hp hi o1)
   have e := c.eq
   rw [hop] at e
-  rcases one_op_jcc_split e with ⟨hpA, -, -, -, -, -, -, -, hr⟩ | ⟨hj, -, -⟩
+  rcases one_op_jcc_split e with ⟨hpA, -, -, -, -, -, -, -, hr⟩ | ⟨hpA, -, -, -, -, -, -, -, -, -, i1, hi1, hr⟩ | ⟨hj, -, -⟩
   · refine ⟨past_check_noStep hr, by rw [hpA], fun g h => ?_⟩
     rcases past_check_cases hr with ⟨-, g', h', hg⟩ | ⟨-, h'⟩ <;> rw [h] at h' <;> cases h'
     omega
+  · refine ⟨by rw [hr]; exact nofun, by rw [hpA], fun g h => ?_⟩
+    rw [hr] at h; cases h
+    have a := UScalar.add_equiv c.pos 1#usize; rw [hi1] at a; simp at a; omega
   obtain ⟨o, ho⟩ : ∃ o, mach_verify.segprod.stub_at c.pB mf l = ok o := by
     have h := hj
     unfold mach_verify.segprod.jcc at h
@@ -390,9 +393,15 @@ theorem not_stepAt_resolver {s : MachEv.State World} (T : TableOf P s.func)
   have hat : (P.W s.func).mf.ops.val[q.val]? = some op := by
     rw [← hop, hq]
     simp [MachEv.Prog.opAt, T.code]
-  obtain ⟨l, K⟩ := checkAt_resolver ho hat shape
-  rw [hq]
-  exact not_stepAt_check T K
+  rcases shape with (h | h) | h
+  · obtain ⟨l, K⟩ := checkAt_resolver ho hat (.inl h)
+    rw [hq]
+    exact not_stepAt_check T K
+  · rw [hq]
+    exact not_stepAt T fun c k hp => noStep_jcc_handler ho hat h c k hp
+  · obtain ⟨l, K⟩ := checkAt_resolver ho hat (.inr h)
+    rw [hq]
+    exact not_stepAt_check T K
 
 set_option maxHeartbeats 1000000 in
 /-- **After a call's barrier the walk is at the next op**, when that is a compare: the op before it is no resolver, so
@@ -507,7 +516,7 @@ theorem stepAt_afterResolver (T : TableOf P g) (hg : g < P.nfun) {ci : Usize}
         obtain ⟨op, imm, args, roots, rfl⟩ := callFunc_bar e kind ws hr
         exact ⟨op, imm, args, roots, ws, hr⟩
       · rw [hop, hr] at e
-        obtain ⟨-, -, -, -, args, roots, h⟩ := one_op_applyMfa_step e
+        obtain ⟨-, -, -, _, args, roots, h⟩ := one_op_applyMfa_step e
         exact ⟨_, _, args, roots, ws, hr.trans (congrArg _ h)⟩
       · rw [hop, hr] at e
         obtain ⟨-, -, -, -, args, roots, h⟩ := one_op_applyFun_step e
@@ -549,7 +558,7 @@ theorem stepAt_afterResolver (T : TableOf P g) (hg : g < P.nfun) {ci : Usize}
   unfold Call.exit at hx
   rw [hr] at hx
   cases hx
-  have ab := (absorb_resolver ho c.atOp hres I hc' ab).1
+  have ab := (absorb_resolver ho c.atOp (.inl hres) I hc' ab).1
   have pos : c'.pos.val = c.pos.val + 4 := by
     generalize hy : c'.entry = y at ab
     generalize hz : (c.pos.val + 4, c.sp') = x at ab

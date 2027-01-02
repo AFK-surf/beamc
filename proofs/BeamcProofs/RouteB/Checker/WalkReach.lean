@@ -27,12 +27,23 @@ open BeamcProofs.Sim
 
 variable {World : Type} {P : WProg World}
 
+/-- A taken `Jcc Eq` at `q + 2` of a `try/catch` `ApplyMfa` handler call (`Jcc Eq, l_rerr`):
+jumps into the cold trampoline that sets `retReg = TERM_THE_NON_VALUE` and jumps to `l_chk`. -/
+def TrampolineJump (P : WProg World) (s : MachEv.State World) : Prop :=
+  ∃ (q : Usize) (c : MachEv.Callee) (l : U32),
+    s.m.pc = q.val + 2 ∧
+    P.tbl.calleeAt P.prog s.func q.val = some c ∧ ResolverCallee c ∧
+    BeamcCore.CertCheck.mach_verify.segprod.resolver_handler_call_at (P.W s.func).p0 (P.W s.func).mf q = ok true ∧
+    opOf P s = some (.Jcc .Eq l) ∧
+    s.m.condition .Eq = some true
+
 /-- **The absorbed op's step at position `i`** of the run `st`, in function `g`. -/
 def AbsorbedAt (P : WProg World) (st : Nat → MachEv.State World) (g i : Nat) : Prop :=
   ∀ (ca : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (q : Usize), (st i).func = g →
     (st i).m.pc = ca.pos.val → ca.r = .Ok (.Goto q) →
     ca.pA.steps.val.length = ca.pB.steps.val.length → CallOk (P.W g).p0 ca →
-    ((st (i + 1)).func = g ∧ (st (i + 1)).m.pc = q.val) ∨ UnwindJump P (st i)
+    ((st (i + 1)).func = g ∧ (st (i + 1)).m.pc = q.val) ∨ UnwindJump P (st i) ∨
+      HandlerJump P (st i) ∨ TrampolineJump P (st i)
 
 /-- **One absorbed op's step** along the run `st` from position `k` in function `g`. -/
 def AbsorbedStep (P : WProg World) (st : Nat → MachEv.State World) (g k : Nat) : Prop :=
@@ -42,17 +53,19 @@ def AbsorbedStep (P : WProg World) (st : Nat → MachEv.State World) (g k : Nat)
 theorem reach_call {st : Nat → MachEv.State World} {g k0 : Nat} (step : AbsorbedStep P st g k0)
     {x y : Nat × I64} (a : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 x y) :
     ∀ k, k0 ≤ k → (st k).func = g → (st k).m.pc = x.1 →
-      (∃ i, k ≤ i ∧ (st i).func = g ∧ (st i).m.pc = y.1) ∨ ∃ i, k ≤ i ∧ UnwindJump P (st i) := by
+      (∃ i, k ≤ i ∧ (st i).func = g ∧ (st i).m.pc = y.1) ∨
+        ∃ i, k ≤ i ∧ (UnwindJump P (st i) ∨ HandlerJump P (st i) ∨ TrampolineJump P (st i)) := by
   induction a with
   | refl x => exact fun k _ hf hp => .inl ⟨k, Nat.le_refl k, hf, hp⟩
   | goto ca hx hr np lp nc rest ih =>
     intro k h0 hf hp
     subst hx
-    rcases step k h0 ca _ hf hp hr np lp with ⟨hf', hp'⟩ | hu
+    rcases step k h0 ca _ hf hp hr np lp with ⟨hf', hp'⟩ | hu | hh
     · rcases ih (k + 1) (by omega) hf' hp' with ⟨i, hi, h⟩ | ⟨i, hi, h⟩
       · exact .inl ⟨i, by omega, h⟩
       · exact .inr ⟨i, by omega, h⟩
-    · exact .inr ⟨k, Nat.le_refl k, hu⟩
+    · exact .inr ⟨k, Nat.le_refl k, .inl hu⟩
+    · exact .inr ⟨k, Nat.le_refl k, .inr hh⟩
 
 /-- **From the walk's position the run comes to the call of the current step** (at a cut `Label`,
 where another segment starts, if that is what the step's call is), or to an unwinding jump. -/
@@ -62,7 +75,7 @@ theorem reach_of_tgtPc {st : Nat → MachEv.State World} {g : Nat} (hg : (P.X g)
     (h : TgtPc (P.X g) (P.W g) pin ci (st k) y)
     (notEdge : ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → ¬ EdgeAt (P.W g) c (st k) d y) :
     (∃ i c, k ≤ i ∧ (st i).func = g ∧ (P.W g).C ci y.2.2.1.step.val = some c ∧
-        (st i).m.pc = c.pos.val) ∨ (∃ i, k ≤ i ∧ UnwindJump P (st i)) ∨
+        (st i).m.pc = c.pos.val) ∨ (∃ i, k ≤ i ∧ (UnwindJump P (st i) ∨ HandlerJump P (st i) ∨ TrampolineJump P (st i))) ∨
       ∃ c d, (P.W g).C ci y.2.2.1.step.val = some c ∧ TailAt (P.W g) c (st k) d y := by
   obtain ⟨hf, -, c, d, -, -, hc, ⟨ha, -⟩ | tl | ed, -⟩ := h
   · rcases reach_call step ha k (Nat.le_refl k) (hf.trans hg) rfl with ⟨i, hi, hfi, hp⟩ | h
@@ -128,7 +141,12 @@ theorem absorbedAt_of {mabi : MachEv.Abi} {s0 : MachEv.State World}
         rw [e]
         exact ⟨hf, by simp [MState.adv, hp, hq]⟩
       | true =>
-        exact .inr (.inl ⟨l, hop, folded ca q _ l hf hp hr np lp hl, hcond⟩)
+        by_cases hj : IsHandlerJcc P (τ.st i)
+        · rcases hj with ⟨q', c', hpc_q, hcal_q, hcr_q, hrh_q⟩
+          rcases hpc_q with h2 | h6
+          · exact .inr (.inr (.inr ⟨q', c', l, h2, hcal_q, hcr_q, hrh_q, hop, hcond⟩))
+          · exact .inr (.inr (.inl ⟨q', c', l, h6, hcal_q, hcr_q, hrh_q, hop, hcond⟩))
+        · exact .inr (.inl (.inl ⟨l, hop, folded ca q _ l hf hp hr np lp hl, hj, hcond⟩))
   · obtain ⟨h1, h2⟩ := indirect ca q reg n hf hp hr lp hl
     exact .inl ⟨h1, by rw [h2, hp, callInd_goto ca hr hl]⟩
   · rw [hl] at hop
@@ -192,7 +210,10 @@ theorem later_of_tgtPc {st : Nat → MachEv.State World} {g : Nat} (hlt : g < P.
     (notEdge : ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → ¬ EdgeAt (P.W g) c (st k) d y)
     -- in a tail resolver's exit the next state is a boundary: past the `FrameExit`, `AfterWindow` at `i + 4`;
     -- past the `TailJmpInd`, the activation's end (`b_of_end`). MACRO-FACTS, LV; also P4's `tailLand_of`
-    (tail : ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → TailAt (P.W g) c (st k) d y → B P st (k + 1)) :
+    (tail : ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → TailAt (P.W g) c (st k) d y → B P st (k + 1))
+    (hnd : ∀ i, AtHandlerResolver P (st i) → (st (i + 1)).m.regs P.arch.retReg = 0 →
+      HandlerJump P (st (i + 8)))
+    (htr : ∀ i, TrampolineJump P (st i) → ∃ k', i < k' ∧ B P st k') :
     ∃ k', k < k' ∧ B P st k' := by
   have hs : ci.val < (P.X g).segs.val.length := h.2.1
   have hI : BeamcProofs.CertCheck.SegprodTrace.Inv (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0
@@ -213,11 +234,15 @@ theorem later_of_tgtPc {st : Nat → MachEv.State World} {g : Nat} (hlt : g < P.
         unfold AtCut
         rw [hfi]
         exact ⟨hlt, e, he, hp.trans hpe⟩
-    · refine next_boundary back ⟨i, hi, .inl ?_⟩
+    · refine next_boundary back hnd ⟨i, hi, .inl ?_⟩
       unfold Produced
       rw [hfi]
       exact ⟨hlt, ci, hs, _, c, hI.lt hc, hc, hp.symm, fun l hl' => hl ⟨l, hl'⟩⟩
-  · exact next_boundary back ⟨i, hi, .inr (.inr (.inl hu))⟩
+  · rcases hu with hu | hh | ht
+    · exact next_boundary back hnd ⟨i, hi, .inr (.inr (.inl hu))⟩
+    · exact ⟨i + 1, by omega, b_of_handler hh⟩
+    · obtain ⟨k', hk', hB⟩ := htr i ht
+      exact ⟨k', by omega, hB⟩
   · exact ⟨k + 1, by omega, tail c d hc tl⟩
 
 end BeamcProofs.RouteB.Checker.WalkReach

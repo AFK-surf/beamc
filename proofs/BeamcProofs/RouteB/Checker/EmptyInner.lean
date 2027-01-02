@@ -40,10 +40,11 @@ theorem pushed_step (nst : ∀ k ws, c.r ≠ .Ok (.Step k ws)) {j : Nat} {x : Sy
   | stepped h _ _ _ => exact absurd h (nst _ _)
   | inCall lo hb same _ => exact ⟨lo, _, hb, same⟩
 
-/-- **Of two steps of a `Jcc`**, the first no `End`: the second is its `End Edge`, or the first its stub's `Float`. -/
-theorem inner_jcc {cond : beamc_core.mach.Cond} {l : U32} (hop : c.op = .Jcc cond l) {j j' : Nat} {a : SymStep}
+/-- **Of two steps of a `Jcc`**, the first no `End`: the second is its `End Edge` (or its `handler_jcc`
+`Float` clobber right before it), or the first its stub's `Float`. -/
+theorem inner_jcc (ne : NoErr (W.C ci)) {cond : beamc_core.mach.Cond} {l : U32} (hop : c.op = .Jcc cond l) {j j' : Nat} {a : SymStep}
     (ha : steps[j]? = some a) (hk : a.kind ≠ .End) (hc : W.C ci j = some c) (hc' : W.C ci j' = some c) (hlt : j < j') :
-    EdgeStep W c j' ∨ (LeadCall c ∧ j = c.pB.steps.val.length) := by
+    EdgeStep W c j' ∨ HandlerClobStep W c j' ∨ (LeadCall c ∧ j = c.pB.steps.val.length) := by
   have ha' := List.getElem?_eq_getElem (I.lt hc')
   have sh := call_shape c hop
   have nst : ∀ k ws, c.r ≠ .Ok (.Step k ws) := by
@@ -65,19 +66,20 @@ theorem inner_jcc {cond : beamc_core.mach.Cond} {l : U32} (hop : c.op = .Jcc con
     rw [h] at h1
     exact edgeStep_of I ha' (kind_of_skel h1 fun _ _ _ e => by cases e) hc' hop
   obtain ⟨o, ho⟩ := jcc_stub c hop (Nat.lt_of_le_of_lt lo (List.getElem?_eq_some_iff.mp hb).1)
-  rcases sh with ⟨-, -, h3, h4⟩ | ⟨-, l', ks, ⟨e, v, ⟨k1, -⟩, -⟩, hl⟩
+  rcases sh with ⟨-, -, h3, h4⟩ | ⟨hr, l', ks, ⟨e, v, ⟨k1, -⟩, -⟩, hl⟩
   · cases o with
     | none =>
       exfalso
-      obtain ⟨ks, k1, rfl | ⟨x, t, e, rfl⟩⟩ := h4 ho
+      obtain ⟨ks, k1, rfl | ⟨x, t, e, rfl⟩ | ⟨err, x, t, e, herr, hne, rfl⟩⟩ := h4 ho
       · obtain ⟨m, -, hm⟩ := kind_at lo hb k1
         simp at hm
       · obtain ⟨m', hj', hm'⟩ := kind_at lo' hb' k1
         have := (List.getElem?_eq_some_iff.mp hm').1
         simp at this
         omega
+      · exact hne (ne _ _ _ hc herr)
     | some sb =>
-      refine .inr ⟨.inr (.inr (.inr ⟨cond, l, sb, hop, ho⟩)), ?_⟩
+      refine .inr (.inr ⟨.inr (.inr (.inr ⟨cond, l, sb, hop, ho⟩)), ?_⟩)
       obtain ⟨ks, k1, h⟩ := h3 ⟨sb, ho⟩
       obtain ⟨m', hj', hm'⟩ := kind_at lo' hb' k1
       have := (List.getElem?_eq_some_iff.mp hm').1
@@ -95,20 +97,43 @@ theorem inner_jcc {cond : beamc_core.mach.Cond} {l : U32} (hop : c.op = .Jcc con
       subst h
       rw [List.getElem?_append_right (le_refl _)] at hm'
       simpa using hm'.symm
-    rcases hl with ⟨-, -, x, t, e', rfl⟩ | ⟨sb, hsb, -, _, _, _, _, rfl⟩
+    rcases hl with ⟨-, -, x, t, e', rfl | rfl⟩ | ⟨sb, hsb, -, _, _, _, _, rfl⟩
     · obtain ⟨m, m', h1, h2, h3, h4, h5⟩ := key rfl
       simp only [List.length_cons, List.length_nil] at h3 h4 h5
       exact .inl (edge (h5 (by omega)))
     · obtain ⟨m, m', h1, h2, h3, h4, h5⟩ := key rfl
       simp only [List.length_cons, List.length_nil] at h3 h4 h5
+      by_cases hm' : m' = 2
+      · exact .inl (edge (h5 hm'))
+      · have hm1 : m' = 1 := by omega
+        subst hm1
+        have hfb' : b'.kind = .Float := by
+          have hk' : (kinds c.pA)[j']? = some b'.kind := by
+            unfold BeamcProofs.CertCheck.JccSteps.kinds
+            rw [List.getElem?_map, hb', Option.map_some]
+          rw [k1, List.getElem?_append_right (by rw [kinds_length]; omega), kinds_length, h2] at hk'
+          simpa using hk'.symm
+        have he2 : (kinds c.pA)[j' + 1]? = some .End := by
+          rw [k1, h2, List.getElem?_append_right (by rw [kinds_length]; omega), kinds_length]
+          rw [show c.pB.steps.val.length + 1 + 1 - c.pB.steps.val.length = 2 by omega]
+          rfl
+        unfold BeamcProofs.CertCheck.JccSteps.kinds at he2
+        rw [List.getElem?_map] at he2
+        cases hbe : c.pA.steps.val[j' + 1]? with
+        | none => simp [hbe] at he2
+        | some b'' =>
+          rw [hbe, Option.map_some, Option.some.injEq] at he2
+          exact .inr (.inl ⟨hr, ⟨cond, l, hop⟩, h2, b', b'', hb', hfb', hbe, he2⟩)
+    · obtain ⟨m, m', h1, h2, h3, h4, h5⟩ := key rfl
+      simp only [List.length_cons, List.length_nil] at h3 h4 h5
       by_cases h : m' = 2
       · exact .inl (edge (h5 (by omega)))
-      · exact .inr ⟨.inr (.inr (.inr ⟨cond, l, sb, hop, hsb⟩)), by omega⟩
+      · exact .inr (.inr ⟨.inr (.inr (.inr ⟨cond, l, sb, hop, hsb⟩)), by omega⟩)
 
 /-- **Two steps of one call, the first no `End`.** -/
 theorem inner_next (ne : NoErr (W.C ci)) {j j' : Nat} {a : SymStep} (ha : steps[j]? = some a) (hk : a.kind ≠ .End)
     (hc : W.C ci j = some c) (hc' : W.C ci j' = some c) (hlt : j < j') :
-    TailRes W c ∨ EdgeStep W c j' ∨ (LeadCall c ∧ j = c.pB.steps.val.length) := by
+    TailRes W c ∨ EdgeStep W c j' ∨ HandlerClobStep W c j' ∨ (LeadCall c ∧ j = c.pB.steps.val.length) := by
   -- the first step is one the call pushed itself
   have after : ∀ {i x}, steps[i]? = some x → W.C ci i = some c → i ≤ c.pA.steps.val.length := by
     intro i x hx h
@@ -160,17 +185,17 @@ theorem inner_next (ne : NoErr (W.C ci)) {j j' : Nat} {a : SymStep} (ha : steps[
     · exact .inl (tailRes_of hr ho)
   · obtain ⟨o, hr⟩ := ans (.inr ⟨n, hop⟩)
     rw [hr, hop] at e
-    exact .inr (.inr (coll (.inl ⟨n, hop⟩) (BeamcProofs.RouteB.E2.one_op_growStack_pair e).2))
+    exact .inr (.inr (.inr (coll (.inl ⟨n, hop⟩) (BeamcProofs.RouteB.E2.one_op_growStack_pair e).2)))
   · obtain ⟨o, hr⟩ := ans (.inl ⟨_, n, hop, fun h => by cases h⟩)
     rw [hr, hop] at e
-    exact .inr (.inr (coll (.inr (.inl ⟨n, hop⟩)) (BeamcProofs.RouteB.E2.one_op_yield_pair e).2))
+    exact .inr (.inr (.inr (coll (.inr (.inl ⟨n, hop⟩)) (BeamcProofs.RouteB.E2.one_op_yield_pair e).2)))
   · obtain ⟨o, hr⟩ := ans (.inl ⟨_, n, hop, fun h => by cases h⟩)
     rw [hr, hop] at e
-    exact .inr (.inr (coll (.inr (.inr (.inl ⟨n, hop⟩))) (BeamcProofs.RouteB.E2.one_op_gcAlloc_pair e).2))
+    exact .inr (.inr (.inr (coll (.inr (.inr (.inl ⟨n, hop⟩))) (BeamcProofs.RouteB.E2.one_op_gcAlloc_pair e).2)))
   · rcases rt_answer hc ne (.inl ⟨_, n, hop, nofun⟩) with ⟨kind, ws, hr⟩ | ⟨hr, ho⟩
     · exfalso
       rw [hr, hop] at e
-      have hlen : c.pA.steps = c.pB.steps := by rw [(one_op_applyMfa_step e).2.2.1]
+      have hlen : c.pA.steps = c.pB.steps := by rw [(one_op_applyMfa_step e).2.1]
       rw [hlen] at hjA
       omega
     · exact .inl (tailRes_of hr ho)
@@ -181,7 +206,7 @@ theorem inner_next (ne : NoErr (W.C ci)) {j j' : Nat} {a : SymStep} (ha : steps[
       rw [hlen] at hjA
       omega
     · exact .inl (tailRes_of hr ho)
-  · exact .inr (inner_jcc I hop ha hk hc hc' hlt)
+  · exact .inr (inner_jcc I ne hop ha hk hc hc' hlt)
 
 end Producer
 
@@ -250,7 +275,7 @@ theorem next_step {W : SegCalls} {ci : Usize} {s : opt_verify.seg.Segment}
     ∃ a, s.steps.val[n]? = some a ∧ n < n' ∧
       ((c' ≠ c ∧ n' = c'.pB.steps.val.length) ∨
         (c' = c ∧ (∀ cd t e, a.kind = .Branch cd t e → n' = t.val ∧ ch = 0) ∧
-          (TailRes W c ∨ EdgeStep W c n' ∨ (LeadCall c ∧ n = c.pB.steps.val.length)))) := by
+          (TailRes W c ∨ EdgeStep W c n' ∨ HandlerClobStep W c n' ∨ (LeadCall c ∧ n = c.pB.steps.val.length)))) := by
   obtain ⟨a, ha, h1⟩ := armRun_succ r h h'
   have none : ∀ {v : U32}, n' = v.val → v ≠ opt_verify.seg.NONE := by
     rintro v rfl rfl

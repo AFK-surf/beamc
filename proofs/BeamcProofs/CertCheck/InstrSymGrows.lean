@@ -522,6 +522,15 @@ theorem instrSym_grows {ar ar' : XA} {f : BeamcCore.Opt.ssa.SsaFunction}
           exact Grows.refl _
         · rw [if_neg hlen] at h
           exact instrSymExt_grows (f := f) (ins := x) (args := args) (by rw [hx]; exact h)
+    | CallApply d m fn xs o =>
+      cases o with
+      | none => exact instrSymExt_grows (f := f) (ins := x) (args := args) (by rw [hx]; exact h)
+      | some e =>
+        obtain ⟨defs, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        have e := Result.ok_injective h
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨-, rfl⟩ := e
+        exact Grows.refl _
     | Prim ds op pa fl =>
       -- an admitted primitive names its results with no node
       obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h

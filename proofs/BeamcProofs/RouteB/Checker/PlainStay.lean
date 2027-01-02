@@ -167,6 +167,7 @@ theorem off_silent (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz : 
     {pin : EntryPin} {choices : Slice U32} {y y' : WState} (tpc : TgtPc (P.X g) (P.W g) pin ci (R.T.st k.1) y)
     (hi : Iter (P.X g).segs.val[ci.val] choices y y') (hy' : y'.2.2.2.2 = true)
     (sil : ∀ cl, (P.W g).C ci y.2.2.1.step.val = some cl → ¬ TailRes (P.W g) cl → SilOp cl.op)
+    (ncl : ∀ cl, (P.W g).C ci y.2.2.1.step.val = some cl → ¬ HandlerClobStep (P.W g) cl y.2.2.1.step.val)
     (view : (MachEv.heapView P.arch P.prog (R.T.st k.1)).Le (MachEv.heapView P.arch P.prog (R.T.st k'.1))) :
     Kept P mabi σa (R.T.st k.1) ev (R.T.st k'.1) ∧ OffAt R k k' := by
   have I := T.inv ci hs
@@ -211,7 +212,9 @@ theorem off_silent (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz : 
       view
   · exact kept_tail htbl hRB hop he ahead np keep F hf h (fl h.1)
       (fun _ => tail_of (τ := trajOf R) hP h0 hz (hop_succ hop he) thunk T.code hf (I.ok _ _ hc) h) view
-  · exact absurd h.1 (not_edgeStep I hi hy' hc)
+  · rcases h.1 with hE | hCl
+    · exact absurd hE (not_edgeStep I hi hy' hc)
+    · exact absurd hCl (ncl cl hc)
 
 /-- **A branch at a macro step** is absorbed ops and one step at no runtime call that stays. -/
 theorem off_branch (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz : (R.T.st 0).m.pc = 0)
@@ -243,17 +246,15 @@ theorem off_branch (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz : 
   rw [hc] at hc0
   cases hc0
   obtain ⟨cond, l, b, t0, e0, hj, lo, hb1, bk⟩ := branch_call o hk
-  obtain ⟨hst, -⟩ := branch_then cl hj lo hb1 bk
+  obtain ⟨hst, -⟩ := branch_then cl hj lo hb1 bk (fun err hne h => hne (T.noErr ci hs _ cl err hc h))
   have hst0 : mach_verify.segprod.stub_at (P.W g).p0 (P.W g).mf l = ok none :=
     (stub_at_congr (I.ok _ _ hc).pb.2 l).symm.trans hst
   have ha : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((R.T.st k.1).m.pc, d) cl.entry := by
-    rcases pos with ⟨h, -⟩ | ⟨⟨-, h, -⟩, -⟩ | ⟨⟨-, -, b1, hb2, hk1⟩, -⟩
+    rcases pos with ⟨h, -⟩ | ⟨⟨-, h, -⟩, -⟩ | ⟨hE, -⟩
     · exact h
     · exact (h.ne_jcc _ _ hj).elim
-    · rw [hb1] at hb2
-      cases hb2
-      rw [bk] at hk1
-      cases hk1
+    · rcases hE with ⟨-, -, b1, hb2, hk1⟩ | ⟨-, -, -, b1, -, hb2, hk1, -⟩ <;>
+        (rw [hb1] at hb2; cases hb2; rw [bk] at hk1; cases hk1)
   exact kept_branch htbl hRB h0 hz thunk T hg hop he run ahead np keep CL hf hs hc hj hst0 ha view
 
 end Off
@@ -289,7 +290,10 @@ include hRB h0 hz thunk htbl hP Sh hg F T E0 sf hop hI hp hx hl hsrc runs stub s
 theorem kept_next {σa : State World} (run : k.2 = R.E k.1 → BranchRun P R.T.st k.1)
     (ahead : Ahead P.runtime P.arch P.prog σa (R.T.st k.1)) (np : (R.T.st k.1).proc.pendingExit = none)
     (keep : ∀ m, InLen R.T.len (m + 1) → StaysAt P (R.T.st m) (R.T.st (m + 1)) →
-      KeepsCallers P mabi (R.T.st m) (R.T.st (m + 1))) :
+      KeepsCallers P mabi (R.T.st m) (R.T.st (m + 1)))
+    (ncl : k.2 = R.E k.1 → ∀ pi ci ar0 w0 tr, InvPath (P.X g) c π i pi ci ar0 w0 tr → ∀ y ch (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms),
+      TgtPc (P.X g) (P.W g) pin ci (R.T.st k.1) y → tr[i]? = some (y.2.2.1.step.val, ch) →
+        (P.W g).C ci y.2.2.1.step.val = some cl → ¬ HandlerClobStep (P.W g) cl y.2.2.1.step.val) :
     Kept P mabi σa (R.T.st k.1) ev (R.T.st k'.1) := by
   by_cases he : k.2 = R.E k.1
   swap
@@ -312,7 +316,13 @@ theorem kept_next {σa : State World} (run : k.2 = R.E k.1 → BranchRun P R.T.s
     obtain ⟨_, -, -, -, view⟩ := (runs.hop pi ci ar0 w0 tr hr hpc hs y psT lits y' hT hi fa' hy' Zn).prem hy'
     rw [eA, eP] at view
     exact (off_silent hRB h0 hz thunk htbl hP Sh hg F T E0 hop he run ahead np keep hs tpc hi hy'
-      (fun cl => sil he pi ci ar0 w0 tr hr hpc hs y psT lits y' cl hT hi hy') view).1
+      (fun cl => sil he pi ci ar0 w0 tr hr hpc hs y psT lits y' cl hT hi hy') (fun cl hc => by
+        obtain ⟨ch, hstep⟩ : ∃ ch, tr[i]? = some (y.2.2.1.step.val, ch) := by
+          rcases step_of_trace hT hr.2.2.1 hy with h | h
+          · exact h
+          · have := I.lt hc; have := I.cap; omega
+        exact ncl he pi ci ar0 w0 tr ⟨hr.1, hr.2.1, hr.2.2.1, by have := hr.2.2.2.1; omega,
+          fun j hj => (hr.2.2.2.2 j (by omega)).trans (push_same j hj)⟩ y ch cl tpc hstep hc) view).1
   -- an event
   have nbar := noBarrier_of_stay F.paths hp hx hsrc hr hpc hs hT hi hte
   have S := runs.event pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev' ps' ar2 st2 cur2 hT hb hi hte fa2 nbar
@@ -365,10 +375,11 @@ theorem stay_next {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun 
       SlotOpens (P.X g) c (P.cm g k0) (push π i (p.choice i)) i (R.T.st k'.1))
     (stub : StubStays R k.1)
     (mac : k.2 = R.E k.1 → BranchRun P R.T.st k.1 ∧ ¬ InStub P R.T.st k'.1 ∧ (R.T.st k'.1).func = g ∧
-      ¬ Raising P R.T.st k'.1 ∧ ¬ InWindow P R.T.st k'.1)
+      ¬ Raising P R.T.st k'.1 ∧ ¬ InWindow P R.T.st k'.1 ∧ ¬ InHandler P R.T.st k'.1)
     {σa : State World} {row : MachEv.AbiRow} {ks : List (Kont World)} (stack : StackR P mabi R row ks σa (R.T.st k.1))
     (keep : ∀ m, InLen R.T.len (m + 1) → StaysAt P (R.T.st m) (R.T.st (m + 1)) →
-      KeepsCallers P mabi (R.T.st m) (R.T.st (m + 1))) :
+      KeepsCallers P mabi (R.T.st m) (R.T.st (m + 1)))
+    (stubOp : ∀ m, m < k'.1 → InStub P R.T.st m → ∃ op, opOf P (R.T.st m) = some op ∧ StubBounds.StubLike op) :
     (semW P mabi R).erase ev = [] ∧ wdepthT R k' ≤ wdepthT R k ∧
       (¬ R.Cut k' ∧ (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length ∧ ¬ R.U k'.1) ∧
       EmptyPos (P.X g) (P.W g) R.Cut c (push π i (p.choice i)) (i + 1) k' ∧
@@ -377,9 +388,28 @@ theorem stay_next {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun 
       StackR P mabi R row ks σa (R.T.st k'.1) ∧ (R.T.st k'.1).func = (R.T.st k.1).func := by
   obtain ⟨⟨run, np⟩, sk, ahead, rc, nh, hd⟩ := stack
   have K := kept_next hRB h0 hz thunk htbl hP Sh hg (fn g hg) T E0 sf hop hI hp hx hl hsrc runs stub
-    (SilentOp.silent_op hRB hC hE h0 hz thunk (fn g hg) T E0 hop ep hI (fun j hj => push_same j hj)
-      fun he => (mac he).1)
-    (fun he => (mac he).1) ahead np keep
+    (fun he pi ci ar0 w0 tr hr hpc hs y psT lits y' cl hT hi hy' hc nt hfe hfx =>
+      SilentOp.silent_op hRB hC hE h0 hz thunk (fn g hg) T E0 hop ep hI (fun j hj => push_same j hj)
+        (fun he => (mac he).1) he pi ci ar0 w0 tr hr hpc hs y psT lits y' cl hT hi hy' hc nt hfe hfx)
+    (fun he => (mac he).1) ahead np keep fun he pi ci ar0 w0 tr hp' y ch cl hpc hstep hc hCl => by
+      obtain ⟨k, e⟩ := k
+      have hE' : e = E P R.T.st R.T.len k := by rw [← hE]; exact he
+      by_cases h0 : e = 0 ∨ R.Cut (k, e)
+      · rcases (ep pi ci ar0 w0 tr hp' _ ch cl hstep hc).1 h0 with h | h | ⟨-, hcut⟩ | ⟨-, hcut⟩ | h
+        · subst h
+          obtain ⟨ch0, hch0⟩ := EmptyMoved.armRun_head hp'.2.2.1.2.2
+          have := congrArg Prod.fst (Option.some.inj (hch0.symm.trans hstep))
+          obtain ⟨-, -, hj, -⟩ := hCl; omega
+        · obtain ⟨-, -, hj, -⟩ := hCl; omega
+        · rw [hC] at hcut; have h1 : e + 1 = arr P R.T.st k := hcut.2
+          have hle : arr P R.T.st k ≤ E P R.T.st R.T.len k := by unfold E; exact Nat.le_add_right _ _
+          omega
+        · rw [hC] at hcut; have h1 : e + 2 = arr P R.T.st k := hcut.2
+          have hle : arr P R.T.st k ≤ E P R.T.st R.T.len k := by unfold E; exact Nat.le_add_right _ _
+          omega
+        · obtain ⟨-, ⟨cond, l, hop⟩, -⟩ := hCl; exact (h.2.1.ne_jcc cond l hop).elim
+      · push Not at h0
+        exact absurd hCl ((ep pi ci ar0 w0 tr hp' _ ch cl hstep hc).2.2.1 h0.1 h0.2).2.2
   have hfg : (R.T.st k.1).func = g := by
     obtain ⟨pi, ci, ar0, w0, tr, hr⟩ := runAt_of (fn g hg) hp hx hl
     obtain ⟨y, ch, htp, -⟩ := EmptySel.at_inv hI (pi := pi) (ci := ci) (ar0 := ar0) (w0 := w0) (tr := tr)
@@ -390,10 +420,11 @@ theorem stay_next {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun 
     rcases id hop with ⟨-, hk, -⟩ | ⟨he, -⟩
     · rw [hk]
     · exact (mac he).2.2.1.trans hfg.symm
-  obtain ⟨n1, n2⟩ := (plain_next fn hRB hC hU hE h0 hz thunk abs hg T (cutLabels_of (fn g hg) E0) no sf stubB trav ep hI
+  obtain ⟨n1, n2⟩ := (plain_next fn hRB hC hU hE h0 hz hP thunk abs (EmptyMoved.hnd_of hP (τ := trajOf R))
+    (EmptyMoved.htr_of hP h0 hz (τ := trajOf R)) hg T (cutLabels_of (fn g hg) E0) no sf stubB trav ep hI
     pre hop hp hx arm fun he => by
-      obtain ⟨m1, m2, m3, m4, m5⟩ := mac he
-      refine ⟨m1, m2, m3, by rw [K.frames], m4, m5, fun ci cl d y h ok _ fl => ?_⟩
+      obtain ⟨m1, m2, m3, m4, m5, m6⟩ := mac he
+      refine ⟨m1, m2, m3, by rw [K.frames], m4, m5, m6, stubOp, fun ci cl d y h ok _ fl => ?_⟩
       obtain ⟨k, e⟩ := k
       obtain ⟨k', e'⟩ := k'
       rcases hop with ⟨h, -⟩ | ⟨-, -, hlt, -, nB, hlen, -⟩
@@ -442,11 +473,12 @@ theorem plain_stay {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun
       SlotOpens (P.X g) c (P.cm g k0) (push π i (p.choice i)) i (R.T.st k'.1))
     (stub : StubStays R k.1)
     (mac : k.2 = R.E k.1 → BranchRun P R.T.st k.1 ∧ ¬ InStub P R.T.st k'.1 ∧ (R.T.st k'.1).func = g ∧
-      ¬ Raising P R.T.st k'.1 ∧ ¬ InWindow P R.T.st k'.1)
+      ¬ Raising P R.T.st k'.1 ∧ ¬ InWindow P R.T.st k'.1 ∧ ¬ InHandler P R.T.st k'.1)
     {row : MachEv.AbiRow} {ks : List (Kont World)} (stack : StackR P mabi R row ks σs (R.T.st k.1))
     (ent : EntryCsr P mabi eC' ks (R.T.st k'.1)) (pend : Pend P R ks k.1)
     (keep : ∀ m, InLen R.T.len (m + 1) → StaysAt P (R.T.st m) (R.T.st (m + 1)) →
-      KeepsCallers P mabi (R.T.st m) (R.T.st (m + 1))) :
+      KeepsCallers P mabi (R.T.st m) (R.T.st (m + 1)))
+    (stubOp : ∀ m, m < k'.1 → InStub P R.T.st m → ∃ op, opOf P (R.T.st m) = some op ∧ StubBounds.StubLike op) :
     ∃ σs' evs, (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧
       (if p.shape.src i then (semW P mabi R).SrcPlus σs evs σs'
        else σs' = σs ∧ evs = [] ∧ wdepthT R k' ≤ wdepthT R k) ∧
@@ -461,7 +493,7 @@ theorem plain_stay {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun
           Stacked P mabi R (StackR P mabi R row) eC' ks σs' k') := by
   obtain ⟨q, hd, n1, n2, hI', st', -⟩ := stay_next fn hRB hC hU hE h0 hz thunk htbl abs hP Sh hg T E0 no lk lf sf hop
     stubB
-    trav ep hI pre hp hx hl hsrc arm runs opens stub mac stack keep
+    trav ep hI pre hp hx hl hsrc arm runs opens stub mac stack keep stubOp
   refine ⟨σs, [], q.symm, ?_, ?_⟩
   · rw [if_neg (by rw [hsrc]; exact Bool.false_ne_true)]
     exact ⟨rfl, rfl, hd⟩

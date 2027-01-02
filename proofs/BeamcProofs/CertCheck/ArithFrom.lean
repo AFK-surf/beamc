@@ -172,7 +172,7 @@ theorem step_rt_arith {sym : beamc_core.mach.RtSym} {k : U32}
     obtain ⟨ho, -⟩ := BeamcProofs.RouteB.E2.one_op_raise h
     cases ho
   case ApplyMfa =>
-    obtain ⟨-, -, -, -, _, _, ho⟩ := one_op_applyMfa_step h
+    obtain ⟨-, -, -, _, _, _, ho⟩ := one_op_applyMfa_step h
     exact callApply_notArith (bar_op_eq ho ▸ hb)
   case ApplyFun =>
     obtain ⟨-, -, -, -, _, _, ho⟩ := one_op_applyFun_step h
@@ -270,7 +270,7 @@ theorem step_rt_arith_any {sym : beamc_core.mach.RtSym} {k : U32}
     obtain ⟨ho, -⟩ := BeamcProofs.RouteB.E2.one_op_raise h
     cases ho
   case ApplyMfa =>
-    obtain ⟨-, -, -, -, _, _, ho⟩ := one_op_applyMfa_step h
+    obtain ⟨-, -, -, _, _, _, ho⟩ := one_op_applyMfa_step h
     exact absurd (bar_op_eq ho ▸ hb) (by
       unfold BeamcProofs.CertCheck.ArithStep.IsAnyArith IsArith mach_verify.segprod.B_CALL_APPLY
         mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB mach_verify.segprod.B_MUL

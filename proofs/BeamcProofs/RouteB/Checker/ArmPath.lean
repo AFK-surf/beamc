@@ -64,10 +64,16 @@ theorem cond_defined (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz 
     obtain ⟨-, _, c0, d, -, -, hc0, hpos, -⟩ := id ht
     rw [hc] at hc0
     cases hc0
-    rcases hpos with ⟨h, -⟩ | ⟨⟨-, h, -⟩, -⟩ | ⟨⟨-, -, b1, hb1, hk1⟩, -⟩
+    rcases hpos with ⟨h, -⟩ | ⟨⟨-, h, -⟩, -⟩ | ⟨hE | hCl, -⟩
     · exact ⟨d, h⟩
     · exact (h.ne_jcc _ _ hj).elim
-    · rw [hb0] at hb1
+    · obtain ⟨-, -, b1, hb1, hk1⟩ := hE
+      rw [hb0] at hb1
+      cases hb1
+      rw [bk] at hk1
+      cases hk1
+    · obtain ⟨-, -, -, b1, -, hb1, hk1, -⟩ := hCl
+      rw [hb0] at hb1
       cases hb1
       rw [bk] at hk1
       cases hk1
@@ -99,10 +105,17 @@ theorem cond_defined (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz 
 
 /-- **The listed path the step follows** (`StepW`'s and `StepL`'s choice): it extends the position and is on the
 machine's arm. -/
-theorem arm_path (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
+theorem arm_path (fn : ∀ g, g < P.nfun → FnFacts P g)
+    (hops : ∀ g ops, P.prog.funcs[g]? = some ops → ops = (P.W g).mf.ops.val) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
     (hE : R.E = E P R.T.st R.T.len) (h0 : (R.T.st 0).frames = []) (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
+    (hnd : ∀ i, InLen R.T.len (i + 1) → AtHandlerResolver P (R.T.st i) →
+      (R.T.st (i + 1)).m.regs P.arch.retReg = 0 →
+      (InLen R.T.len (i + 8) → HandlerJump P (R.T.st (i + 8))) ∧
+      ∀ m, InLen R.T.len m → i < m → m ≤ i + 8 → ¬ LeadOp P (R.T.st m))
+    (htr : ∀ i, InLen R.T.len (i + 1) → WalkReach.TrampolineJump P (R.T.st i) →
+      ∃ i0, i0 + 2 = i ∧ AtHandlerResolver P (R.T.st i0) ∧ (R.T.st (i0 + 1)).m.regs P.arch.retReg = 0)
     {g : Nat} (hg : g < P.nfun) (T : TableOf P g) (CL : CutLabels P g) (no : (P.W g).arF.overflow = false)
     (good : ∀ ci, ci < (P.X g).segs.val.length → CutGood (P.X g).segs (P.X g).cert.cut ci)
     (sf : ∀ (ci : Usize) (hs : ci.val < (P.X g).segs.val.length), SegFwd (P.X g).segs.val[ci.val])
@@ -135,7 +148,7 @@ theorem arm_path (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.s
     obtain ⟨fa, vu⟩ := facts_at hA hT hi ht hr
     have hb := (hI pi ci ar0 w0 tr hci hA hT hi hcs' y psT lits ht fa vu hr).1
     subst hci
-    exact EmptyArm.armTaken_empty fn hRB hC hE abs hlt CL no (sf ci)
+    exact EmptyArm.armTaken_empty fn hops hRB hC hE abs hnd htr hlt CL no (sf ci)
       ⟨hg, k0, eC, pi, ar0, w0, tr, i, psT, lits, σs, trav, hA, hT, hi, ht, hr, fa, hb⟩ hs
       (pre pi ci ar0 w0 y psT lits hA ht) eC _
 

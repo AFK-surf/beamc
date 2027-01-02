@@ -53,9 +53,10 @@ structure MacroFacts {τ : Traj (edgeW P mabi) s0} (F : Followed P mabi σ0 τ) 
   followed : FollowedAt F
   /-- 1. A macro step is finite. -/
   later : τ.len = none → ∀ k, ∃ k', k < k' ∧ F.B k'
-  /-- 2. An emitting step ends at a boundary, or inside a resolver's call. -/
+  /-- 2. An emitting step ends at a boundary, or inside a resolver's call (resolved or raised handler). -/
   emit : ∀ i, InLen τ.len (i + 1) → eraseInternalEvents (τ.ev i) ≠ [] →
-    F.B (i + 1) ∨ MacroBounds.Resolved P τ.st i
+    F.B (i + 1) ∨ MacroBounds.Resolved P τ.st i ∨
+      (MacroBounds.AtHandlerResolver P (τ.st i) ∧ (τ.st (i + 1)).m.regs P.arch.retReg = 0)
   /-- 3. An end inside a macro step that has not emitted is matched from the boundary before it. -/
   endsIn : ∀ {k j σ o w output final}, F.boundaries.Last k j → k < j → InLen τ.len j → Quiet τ k j →
     F.boundaries.rel k σ o w → MachEv.Ends P.arch mabi P.prog P.tbl (τ.st j) output final →
@@ -65,10 +66,16 @@ structure MacroFacts {τ : Traj (edgeW P mabi) s0} (F : Followed P mabi σ0 τ) 
   /-- 4. No end inside a resolver's call. -/
   windowEnds : ∀ {j output final}, InLen τ.len j → MacroBounds.InWindow P τ.st j →
     ¬ MachEv.Ends P.arch mabi P.prog P.tbl (τ.st j) output final
+  /-- 4b. No end inside a raised `try/catch` `ApplyMfa` handler check, and its `Jcc Eq` is a `HandlerJump`. -/
+  handlerEnds : ∀ {j output final}, InLen τ.len j → MacroBounds.InHandler P τ.st j →
+    ¬ MachEv.Ends P.arch mabi P.prog P.tbl (τ.st j) output final
+  handlerStep : ∀ {i}, InLen τ.len (i + 8) → MacroBounds.AtHandlerResolver P (τ.st i) →
+    (τ.st (i + 1)).m.regs P.arch.retReg = 0 → MacroBounds.HandlerJump P (τ.st (i + 8))
 
-/-- **5. A resolver's call can finish**, emitting nothing more, on some run. -/
+/-- **5. A resolver's call (or raised handler check) can finish**, emitting nothing more, on some run. -/
 def Settles (F : ∀ τ : Traj (edgeW P mabi) s0, Followed P mabi σ0 τ) : Prop :=
-  ∀ (τ : Traj (edgeW P mabi) s0) {j}, InLen τ.len j → MacroBounds.InWindow P τ.st j →
+  ∀ (τ : Traj (edgeW P mabi) s0) {j}, InLen τ.len j →
+    (MacroBounds.InWindow P τ.st j ∨ MacroBounds.InHandler P τ.st j) →
     ∃ (τ' : Traj (edgeW P mabi) s0) (k' : Nat), InLen τ'.len k' ∧ (F τ').B k' ∧
       eraseInternalEvents (runEvents τ'.ev k') = eraseInternalEvents (runEvents τ.ev j)
 
@@ -85,12 +92,14 @@ theorem b_of_tailWindow {τ : Traj (edgeW P mabi) s0} {F : Followed P mabi σ0 �
   rw [h.bounds]
   exact .inr (.inr (.inl ⟨i, hr, .inr ⟨rfl, ht⟩⟩))
 
-/-- **Between boundaries a run has emitted nothing, or is inside a resolver's call.** -/
+/-- **Between boundaries a run has emitted nothing, or is inside a resolver's call or raised handler check.** -/
 theorem quiet_or_window {τ : Traj (edgeW P mabi) s0} {F : Followed P mabi σ0 τ} (h : MacroFacts F)
     {k j : Nat} (hl : F.boundaries.Last k j) (hin : InLen τ.len j) :
-    Quiet τ k j ∨ MacroBounds.InWindow P τ.st j := by
+    Quiet τ k j ∨ MacroBounds.InWindow P τ.st j ∨ MacroBounds.InHandler P τ.st j := by
   by_cases hw : MacroBounds.InWindow P τ.st j
-  · exact .inr hw
+  · exact .inr (.inl hw)
+  by_cases hh : MacroBounds.InHandler P τ.st j
+  · exact .inr (.inr hh)
   left
   have go : ∀ d, k + d ≤ j → Quiet τ k (k + d) := by
     intro d
@@ -100,13 +109,17 @@ theorem quiet_or_window {τ : Traj (edgeW P mabi) s0} {F : Followed P mabi σ0 �
       intro hd
       have hs : eraseInternalEvents (τ.ev (k + d)) = [] := by
         by_contra hne
-        rcases h.emit (k + d) (hin.le (by omega)) hne with hB | hr
+        rcases h.emit (k + d) (hin.le (by omega)) hne with hB | hr | hnh
         · exact hl.2.2 (k + d + 1) (by omega) (by omega) hB
         · by_cases hlt : j < k + d + 4
           · refine hw ⟨k + d, by omega, hlt, hr, fun ht => ?_⟩
             by_contra hge
             exact hl.2.2 (k + d + 3) (by omega) (by omega) (b_of_tailWindow h.followed hr ht)
           · exact hl.2.2 (k + d + 4) (by omega) (by omega) (b_of_afterWindow h.followed hr)
+        · by_cases hlt : j < k + d + 6
+          · exact hh ⟨k + d, by omega, hlt, hnh.1, hnh.2⟩
+          · exact hl.2.2 (k + d + 6) (by omega) (by omega)
+              (show F.B (k + d + 6) by rw [h.followed.bounds]; exact MacroBounds.b_of_handlerChk hnh.1 hnh.2)
       have h1 := ih (by omega)
       unfold Quiet at h1 ⊢
       rw [← Nat.add_assoc, runEvents_succ, eraseInternalEvents_append, hs, List.append_nil]
@@ -119,7 +132,9 @@ theorem macroSteps_of {τ : Traj (edgeW P mabi) s0} {F : Followed P mabi σ0 τ}
     MacroSteps F.boundaries where
   later := h.later
   endsIn := h.endsIn
-  noEnds := fun hl hin hq he => (quiet_or_window h hl hin).elim hq fun hw => h.windowEnds hin hw he
+  noEnds := fun hl hin hq he =>
+    (quiet_or_window h hl hin).elim hq fun hw => hw.elim (fun hw => h.windowEnds hin hw he)
+      (fun hh => h.handlerEnds hin hh he)
 
 /-- **G7's `Resettles`.** -/
 theorem resettles_of {F : ∀ τ : Traj (edgeW P mabi) s0, Followed P mabi σ0 τ}

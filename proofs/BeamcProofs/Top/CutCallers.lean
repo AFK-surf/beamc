@@ -87,14 +87,31 @@ theorem callersStat_of (h : certcheck_mach.path_check.check_program_cut low .Lin
     obtain ⟨-, -, -, hi⟩ := callNt_of (rd := rd) h L A
     obtain ⟨nt, cret, C⟩ := callProp_of_cut h
     intro g pc r sf hop
-    obtain ⟨K, ops, ho, hs⟩ := ind_code rd h L A C hop
-    refine ⟨hi g pc r sf hop, K, fun fr e1 e2 => ?_⟩
-    obtain ⟨L', h1, h2⟩ := hs fr e1 e2
-    have h3 : 0 < L' := by
-      obtain ⟨_, pcs, -, hc, hl, -⟩ := h2
-      rw [← hl]
-      exact hc.1
-    exact ⟨L', U g ops L' ho h3 (by omega), h2⟩
+    rcases ind_code rd h L A C hop with hlc | ⟨K, ops, ho, hs⟩
+    · exact .inl hlc
+    · rcases hi g pc r sf hop with ⟨q3, hq3, lf, labels, hlf, mf, hmf, hlab, hh⟩ | hres
+      · exfalso
+        obtain ⟨qK, lK, hqK, K_ind⟩ := K
+        have ho_mf : (alloc.vec.Vec.deref mf.ops).val[q3.val]? = some (.CallInd r sf) := by
+          rw [deref_val, hq3]
+          have ho' := hop
+          unfold MachEv.Prog.opAt at ho'
+          rw [ops_of L hmf] at ho'
+          simpa using ho'
+        obtain ⟨l_chk, hlbl⟩ := handler_checked_next_label ho_mf hh
+        obtain ⟨imm, _, hcmp, -⟩ := K_ind.cmp
+        have em : (W g).mf = mf := (A.mf g (List.getElem?_eq_some_iff.mp hmf).1).trans
+          (Option.some.inj ((A.acc g (List.getElem?_eq_some_iff.mp hmf).1).mf.symm.trans hmf))
+        rw [em, hqK, ← hq3] at hcmp
+        rw [deref_val] at hlbl
+        rw [hlbl] at hcmp; cases hcmp
+      · refine .inr ⟨hres, K, fun fr e1 e2 => ?_⟩
+        obtain ⟨L', h1, h2⟩ := hs fr e1 e2
+        have h3 : 0 < L' := by
+          obtain ⟨_, pcs, -, hc, hl, -⟩ := h2
+          rw [← hl]
+          exact hc.1
+        exact ⟨L', U g ops L' ho h3 (by omega), h2⟩
   next g hg ci hci := by
     have hd := A.acc g hg
     have hci' : ci.val < (D g).segs.val.length := hci

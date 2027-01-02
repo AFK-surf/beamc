@@ -73,18 +73,21 @@ theorem reach_upto {st : Nat → MachEv.State World} {g k0 j : Nat}
     {x y : Nat × I64} (a : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 x y) :
     ∀ k, k0 ≤ k → k ≤ j → (st k).func = g → (st k).m.pc = x.1 →
       NoTrap P (st j) ∨ ∃ i, k ≤ i ∧ i ≤ j ∧
-        (((st i).func = g ∧ (st i).m.pc = y.1) ∨ (i < j ∧ UnwindJump P (st i))) := by
+        (((st i).func = g ∧ (st i).m.pc = y.1) ∨
+          (i < j ∧ (UnwindJump P (st i) ∨ HandlerJump P (st i) ∨ WalkReach.TrampolineJump P (st i)))) := by
   induction a with
   | refl x => exact fun k _ hk hf hp => .inr ⟨k, Nat.le_refl k, hk, .inl ⟨hf, hp⟩⟩
   | goto ca hx hr np lp nc rest ih =>
     intro k h0 hk hf hp
     subst hx
     rcases Nat.lt_or_ge k j with hlt | hge
-    · rcases step k h0 hlt ca _ hf hp hr np lp with ⟨hf', hp'⟩ | hu
+    · rcases step k h0 hlt ca _ hf hp hr np lp with ⟨hf', hp'⟩ | hu | hh | ht
       · rcases ih (k + 1) (by omega) hlt hf' hp' with h | ⟨i, h1, h2, h⟩
         · exact .inl h
         · exact .inr ⟨i, by omega, h2, h⟩
-      · exact .inr ⟨k, Nat.le_refl k, hk, .inr ⟨hlt, hu⟩⟩
+      · exact .inr ⟨k, Nat.le_refl k, hk, .inr ⟨hlt, .inl hu⟩⟩
+      · exact .inr ⟨k, Nat.le_refl k, hk, .inr ⟨hlt, .inr (.inl hh)⟩⟩
+      · exact .inr ⟨k, Nat.le_refl k, hk, .inr ⟨hlt, .inr (.inr ht)⟩⟩
     · obtain rfl : k = j := by omega
       left
       have hop : opOf P (st k) = some ca.op := call_opAt ca (by rw [hf]; exact hfn) hp
@@ -110,7 +113,13 @@ structure AtWalk (P : WProg World) (st : Nat → MachEv.State World) (n k : Nat)
     (∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → ¬ EdgeAt (P.W g) c (st k) d y) ∧
     -- `tail`
     (∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → TailAt (P.W g) c (st k) d y →
-      k < n → B P st (k + 1))
+      k < n → B P st (k + 1)) ∧
+    -- `hnd` (raised `try/catch` `ApplyMfa` check + cold trampoline window: `i + 1..i + 8`, `HandlerJump` at `i + 8`)
+    (∀ i, i < n → AtHandlerResolver P (st i) → (st (i + 1)).m.regs P.arch.retReg = 0 →
+      (∀ m, i < m → m < i + 9 → m ≤ n → NoTrap P (st m)) ∧ (i + 8 < n → HandlerJump P (st (i + 8)))) ∧
+    -- `htr` (taken cold trampoline jump `q + 2` of `resolver_handler_call_at`: came from `AtHandlerResolver` at `i - 2`)
+    (∀ i, i < n → WalkReach.TrampolineJump P (st i) →
+      ∃ i0, i0 + 2 = i ∧ AtHandlerResolver P (st i0) ∧ (st (i0 + 1)).m.regs P.arch.retReg = 0)
 
 /-- **The boundary `k` is at an op of the propagation code** (`unwW`), whose step ends at a boundary. -/
 def AtProp (P : WProg World) (st : Nat → MachEv.State World) (n k : Nat) : Prop :=
@@ -145,7 +154,7 @@ theorem noTrap_of_prop {s : MachEv.State World} {ops : List beamc_core.mach.Mach
 /-- **From a walk boundary, before the next one**: at no `Trap`, inside a stub, or inside a resolver's call. -/
 theorem between {st : Nat → MachEv.State World} {n k j : Nat} (h : AtWalk P st n k) (hj : j ≤ n)
     (hk : k ≤ j) (no : NoB P st k j) : NoTrap P (st j) ∨ InStub P st j ∨ InWindow P st j := by
-  obtain ⟨⟨g, pin, ci, y, hlt, hg, hpr, hfn, ht, step, hnt, cutLabel, moved, notEdge, tail⟩⟩ := h
+  obtain ⟨⟨g, pin, ci, y, hlt, hg, hpr, hfn, ht, step, hnt, cutLabel, moved, notEdge, tail, hnd, htr⟩⟩ := h
   have hs : ci.val < (P.X g).segs.val.length := ht.2.1
   have hI : Inv (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0
       (P.X g).segs.val[ci.val].steps.val (P.W g).arF ((P.W g).C ci) := by
@@ -181,10 +190,28 @@ theorem between {st : Nat → MachEv.State World} {n k j : Nat} (h : AtWalk P st
           · exact .inr (.inl (stub_stays h1 (by omega) hij' no))
           · by_cases h2 : InWindow P st (i + 1)
             · exact .inr (.inr (window_stays h2 (by omega) hij' no))
-            · exact (no (i + 1) (by omega) hij' (b_of_produced hprod h1 h2)).elim
+            · by_cases h3 : AtHandlerResolver P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg = 0
+              · obtain ⟨nt, -⟩ := hnd i (by omega) h3.1 h3.2
+                rcases Nat.lt_or_ge j (i + 6) with hlt6 | hge6
+                · exact .inl (nt j (by omega) (by omega) hj)
+                · exact (no (i + 6) (by omega) (by omega) (b_of_handlerChk h3.1 h3.2)).elim
+              · by_cases h4 : InHandler P st (i + 1)
+                · obtain ⟨i0, h1', h2', hr, hz⟩ := h4
+                  obtain ⟨nt, -⟩ := hnd i0 (by omega) hr hz
+                  rcases Nat.lt_or_ge j (i0 + 6) with hlt6 | hge6
+                  · exact .inl (nt j (by omega) (by omega) (by omega))
+                  · exact (no (i0 + 6) (by omega) (by omega) (b_of_handlerChk hr hz)).elim
+                · exact (no (i + 1) (by omega) hij' (b_of_produced hprod h1 h2 h3 h4)).elim
       · obtain rfl : i = j := by omega
         exact .inl fun e => hnt c hc (Option.some.inj (hop.symm.trans e))
-    · exact (no (i + 1) (by omega) hlt' (b_of_unwind hu)).elim
+    · rcases hu with hu | hh | ht
+      · exact (no (i + 1) (by omega) hlt' (b_of_unwind hu)).elim
+      · exact (no (i + 1) (by omega) hlt' (b_of_handler hh)).elim
+      · obtain ⟨i0, rfl, hres, z⟩ := htr i (by omega) ht
+        obtain ⟨nt, -⟩ := hnd i0 (by omega) hres z
+        rcases Nat.lt_or_ge j (i0 + 6) with hlt6 | hge6
+        · exact .inl (nt j (by omega) (by omega) hj)
+        · exact (no (i0 + 6) (by omega) (by omega) (b_of_handlerChk hres z)).elim
   · rcases Nat.lt_or_ge k j with h | h
     · exact (no (k + 1) (by omega) h (tail c d hc tl (by omega))).elim
     · obtain rfl : k = j := by omega

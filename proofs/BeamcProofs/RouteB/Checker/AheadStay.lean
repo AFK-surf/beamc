@@ -133,7 +133,7 @@ theorem gc_op (S : StepTo W ci s y y' a c) (I : Inv W.mf W.sigs W.atoms W.p0 s.s
         exact absurd hl (nb _ _ _ _)
       | GrowStack => exact row (one_op_callRt_growStack e)
       | ApplyMfa =>
-        obtain ⟨-, -, -, -, _, _, ho⟩ := one_op_applyMfa_step e
+        obtain ⟨-, -, -, _, _, _, ho⟩ := one_op_applyMfa_step e
         cases ho
         exact absurd hl (nb _ _ _ _)
       | ApplyFun =>
@@ -570,8 +570,7 @@ theorem kept_here (hP : ProducerOf P) (F : FnFacts P g) (E0 : EntryLabel P g) (h
     omega
   rw [hRB] at hB nB
   obtain ⟨n, -, no, b1, hsi, pass⟩ := SilentRun.silent_run_at (τ := trajOf R) h0 hz thunk T hP F E0 hg hlt hin hB
-    run hf
-    hs hc ha nl nj off
+    run hf hs hc ha nl nj off
   obtain rfl : k' = k + n + 1 := by
     rcases Nat.lt_trichotomy k' (k + n + 1) with h | h | h
     · exact absurd hB (no k' hlt (by omega))
@@ -761,11 +760,21 @@ theorem kept_event (CL : CutLabels P g) {pin : EntryPin} {ci : Usize} {y y' : WS
     obtain ⟨-, _, c0, d, -, -, hc0, hpos, -⟩ := id ht
     rw [S.call] at hc0
     cases hc0
-    rcases hpos with ⟨h, -⟩ | ⟨⟨-, h, -⟩, -⟩ | ⟨⟨hr, -, b1, hb1, hk1⟩, -⟩
+    rcases hpos with ⟨h, -⟩ | ⟨⟨-, h, -⟩, -⟩ | ⟨hE | hCl, -⟩
     · exact ⟨d, h⟩
     · exact (h.ne_jcc _ _ hj).elim
     · -- the walk is at the event's step, no `End`
       exfalso
+      obtain ⟨hr, -, b1, hb1, hk1⟩ := hE
+      rcases kind_cases S I with ⟨_, _, h1, -⟩ | ⟨b, -, hb, h2⟩
+      · cases hr.symm.trans h1
+      · rw [hb1] at hb
+        cases hb
+        rw [hk1] at h2
+        rcases hk with ⟨_, _, _, _, h⟩ | ⟨_, _, _, h⟩ <;> rw [h] at h2 <;> cases h2
+    · -- the walk is at the event's step, no `Float`
+      exfalso
+      obtain ⟨hr, -, -, b1, -, hb1, hk1, -⟩ := hCl
       rcases kind_cases S I with ⟨_, _, h1, -⟩ | ⟨b, -, hb, h2⟩
       · cases hr.symm.trans h1
       · rw [hb1] at hb

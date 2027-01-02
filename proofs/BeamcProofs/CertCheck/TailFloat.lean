@@ -89,10 +89,11 @@ theorem eff_tail {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCalls
   obtain rfl := Option.some.inj hc0
   -- the machine is at the `FrameExit`
   obtain ⟨hpc, hd⟩ : (T.st k).m.pc = c.pos.val + 3 ∧ d = c.sp := by
-    rcases ha with ⟨-, h⟩ | ⟨-, ⟨-, h1, h2⟩ | ⟨h, -⟩⟩ | ⟨⟨-, ⟨_, _, hjc⟩, -⟩, -⟩
+    rcases ha with ⟨-, h⟩ | ⟨-, ⟨-, h1, h2⟩ | ⟨h, -⟩⟩ | ⟨⟨-, ⟨_, _, hjc⟩, -⟩ | ⟨-, ⟨_, _, hjc⟩, -⟩, -⟩
     · have := h.1 htr; omega
     · exact ⟨h1, h2⟩
     · omega
+    · exact absurd hjc (htr.2.1.ne_jcc _ _)
     · exact absurd hjc (htr.2.1.ne_jcc _ _)
   subst hd
   have hk' : k' = k + 0 + 1 :=

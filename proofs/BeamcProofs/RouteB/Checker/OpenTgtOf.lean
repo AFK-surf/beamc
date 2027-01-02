@@ -128,7 +128,10 @@ theorem tgtPc_stepped {World : Type} {X : CutCtx World} {W : SegCalls} {pin : En
     (back : BackAtPc X σt σt' c.sp (c.pos.val + 1)) : TgtPc X W pin ci σt' y' := by
   obtain ⟨-, _, _, _, -, I, -⟩ := id ht
   obtain ⟨c', hc', ne, hf, first⟩ := S.follows sf I last
-  refine tgtPc_back ht S.call hc' spR ctxR nEnd (fun t => ?_) (fun t => ?_) (fun _ => first) fun d ab => ?_
+  refine tgtPc_back ht S.call hc' spR ctxR nEnd (fun t => ?_) ⟨fun t => ?_, fun t => ?_⟩ (fun _ => first) fun d ab => ?_
+  · have h := t.1
+    rw [hr] at h
+    cases h
   · have h := t.1
     rw [hr] at h
     cases h
@@ -282,7 +285,7 @@ theorem lastOf_callee {W : SegCalls} {ci : Usize} {s : opt_verify.seg.Segment} {
     | Send => exact eq (BeamcProofs.RouteB.E2.one_op_send e).1
     | BifCmp => exact eq (BeamcProofs.RouteB.E2.one_op_bifCmp e).1
     | GrowStack => exact row (one_op_callRt_growStack e)
-    | ApplyMfa => exact lastOf_of S I (.inl (by rw [(one_op_applyMfa_step e).2.2.1]))
+    | ApplyMfa => exact lastOf_of S I (.inl (by rw [(one_op_applyMfa_step e).2.1]))
     | ApplyFun => exact lastOf_of S I (.inl (by rw [(one_op_applyFun_step e).2.2.1]))
     | BsStartMatch | BsMatch =>
       unfold mach_verify.segprod.one_op at e
@@ -365,7 +368,7 @@ theorem call_stub_back {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice
     (hr : c.r = .Ok (.Goto q)) : q.val = labelAt c.pB sb.back ∧ q ≠ mach_verify.segprod.NOPOS := by
   have e := c.eq
   rw [hr, ho] at e
-  obtain ⟨h1, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.one_op_jcc_stub hst (by simp) e
+  obtain ⟨h1, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.one_op_jcc_stub hst (by rw [c.atOp, ho]) (by simp) e
   obtain ⟨h2, h3⟩ := jcc_stub_back hst h1 q rfl
   exact ⟨h2.trans (labelAt_congr (jcc_ext h1).rest.labelPos _), h3⟩
 
@@ -431,8 +434,11 @@ theorem tgtPc_stubGoto {World : Type} {P : WProg World} {g : Nat} (T : TableOf P
     rw [hq]
     exact T.uniq _ _ _ hla hl
   obtain ⟨c', hc', ne, hfo, first⟩ := S.follows sf I (lastOf_stub S I ho hst hr)
-  refine tgtPc_back ht S.call hc' spR ctxR (by rw [ho]; simp [EndOp]) (fun t => ?_) (fun t => ?_) (fun _ => first)
+  refine tgtPc_back ht S.call hc' spR ctxR (by rw [ho]; simp [EndOp]) (fun t => ?_) ⟨fun t => ?_, fun t => ?_⟩ (fun _ => first)
     fun d ab => ?_
+  · have h := t.1
+    rw [hr] at h
+    cases h
   · have h := t.1
     rw [hr] at h
     cases h
@@ -465,7 +471,7 @@ theorem absorb_of {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : Usize
   rcases ha with ⟨h, -⟩ | h | h
   · exact ⟨d, h⟩
   · exact absurd h.1.1 nD
-  · exact absurd h.1.1 nD
+  · rcases h.1 with h1 | h1 <;> exact absurd h1.1 nD
 
 /-- **Just after a producer call is a boundary**: the run came to its op, no cold stub's and no resolver's, over
 absorbed ops from the boundary `k`. -/
@@ -475,7 +481,7 @@ theorem b_after {st : Nat → MachEv.State World} {g : Nat} (hg : g < P.nfun) {c
     (hki : k ≤ i) (hf : (st i).func = g) (hp : (st i).m.pc = c.pos.val) (nl : ∀ l, c.op ≠ .Label l)
     (out : ¬ InRes P st i) (pass : ∀ m, k ≤ m → m < i → Passed P st m) (nstub : ∀ sb, ¬ AtStub P (st i) sb)
     (nres : ¬ AtResolver P (st i)) : B P st (i + 1) := by
-  refine b_of_produced ?_ ?_ ?_
+  refine b_of_produced ?_ ?_ ?_ (fun h => nres ⟨h.1.1, let ⟨q, hq, hs⟩ := h.1.2; ⟨q, hq, .inl (.inr hs)⟩⟩) ?_
   · unfold Produced
     rw [hf]
     exact ⟨hg, ci, hs, j, c, hj, hc, hp.symm, nl⟩
@@ -488,9 +494,17 @@ theorem b_after {st : Nat → MachEv.State World} {g : Nat} (hg : g < P.nfun) {c
     exact nstub sb hat
   · rintro ⟨i0, h1, h2, rs, -⟩
     rcases Nat.lt_or_ge i0 i with h | h
-    · exact out ⟨i0, h, by omega, rs.1⟩
+    · exact out ⟨i0, h, by omega, rs.1, fun ⟨_, _, z, _⟩ => rs.2 z⟩
     · obtain rfl : i0 = i := by omega
       exact nres rs.1
+  · rintro ⟨i0, h1, h2, hr, hz⟩
+    rcases Nat.lt_or_ge i0 k with h | h
+    · exact R.inh ⟨i0, h, by omega, hr, hz⟩
+    · rcases Nat.lt_or_ge i0 i with h' | h'
+      · obtain ⟨⟨c', hcal', -⟩, -⟩ := hr
+        rw [(pass i0 h h').call] at hcal'; cases hcal'
+      · obtain rfl : i0 = i := by omega
+        exact nres ⟨hr.1, let ⟨q, hq, hs⟩ := hr.2; ⟨q, hq, .inl (.inr hs)⟩⟩
 
 section Run
 variable {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m.pc = 0)

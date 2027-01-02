@@ -454,6 +454,18 @@ theorem one_op_ng_CallRt {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
     simp only [Prod.mk.injEq] at e
     obtain ⟨rfl, -⟩ := e
     exact bs_call_ng h1
+  | ApplyMfa =>
+    obtain ⟨⟨-, -, h1⟩ | ⟨-, -, h1, -, -⟩ | ⟨-, h1, -, -⟩, -⟩ := one_op_applyMfa h
+    · exact (apply_mfa_tail_so h1).1
+    · rcases apply_handler_call_cases h1 with ⟨⟨_, rfl⟩, -⟩ | ⟨_, _, _, _, rfl, -⟩ <;>
+        intro _ hh <;> cases hh
+    · rcases apply_mfa_call_cases h1 with ⟨⟨_, rfl⟩, -⟩ | ⟨_, _, _, rfl, -⟩ <;>
+        intro _ hh <;> cases hh
+  | ApplyFun =>
+    obtain ⟨⟨-, h1⟩ | ⟨-, h1, -, -⟩, -⟩ := one_op_applyFun h
+    · exact (apply_mfa_tail_so h1).1
+    · rcases apply_mfa_call_cases h1 with ⟨⟨_, rfl⟩, -⟩ | ⟨_, _, _, rfl, -⟩ <;>
+        intro _ hh <;> cases hh
   | _ =>
     unfold mach_verify.segprod.one_op at h
     simp only at h
@@ -768,10 +780,11 @@ theorem callInd_goto {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (
     have e := Result.ok_injective h1
     simp only [Prod.mk.injEq, core.result.Result.Ok.injEq, mach_verify.segprod.Op.Goto.injEq,
       reduceCtorEq, false_and] at e)
-  obtain ⟨rfl, -⟩ := e
-  have := UScalar.add_equiv c.pos 1#usize
-  rw [‹c.pos + 1#usize = ok _›] at this
-  simp at this
-  omega
+  all_goals (
+    obtain ⟨rfl, -⟩ := e
+    have := UScalar.add_equiv c.pos 1#usize
+    rw [‹c.pos + 1#usize = ok _›] at this
+    simp at this
+    omega)
 
 end BeamcProofs.CertCheck.SegprodTrace

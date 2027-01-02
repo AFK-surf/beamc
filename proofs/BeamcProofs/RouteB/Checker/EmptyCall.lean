@@ -120,12 +120,12 @@ theorem barrier_at (tr : P.TraceOk) {g : Nat} (segs : SegsOk P g) {p : CPath} (h
 theorem emptyPos_resume (tr : P.TraceOk) {g c : Nat} {ch : List Nat} (h : WCut.resume g c ch ∈ resumes P)
     (segs : SegsOk P g) (T : TableOf P g)
     (sf : ∀ (ci : Usize) (hs : ci.val < (P.X g).segs.val.length), SegFwd (P.X g).segs.val[ci.val])
-    (Cut : Nat × Nat → Prop) (k' : Nat) :
+    (Cut : Nat × Nat → Prop) (k' : Nat) (ncl2 : ¬ Cut (k', 2)) :
     EmptyPos (P.X g) (P.W g) Cut c (shiftCh ch (fun _ => 0)) ch.length (k', 0) := by
   obtain ⟨-, p, hp, i, rfl, rfl, hi, hk⟩ := resume_path h
   rw [chOf_length]
-  exact emptyPos_barrier T.noErr sf T.inv fun pi ci ar0 w0 t hr hs n ch a hn ha =>
-    barrier_at tr segs hp hi hk (fun j hj => shiftCh_chOf (by omega)) hr hs hn ha
+  exact emptyPos_barrier T.noErr sf T.inv (fun pi ci ar0 w0 t hr hs n ch a hn ha =>
+    barrier_at tr segs hp hi hk (fun j hj => shiftCh_chOf (by omega)) hr hs hn ha) ncl2
 
 /-! ## Where a callee returned -/
 
@@ -165,9 +165,9 @@ theorem notCut_returns (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) {R : WRu
     R.T.step i (hlen i (by omega))
   rw [hC]
   rintro ⟨hc, h⟩
-  have h2 : (0 : Nat) = arr P R.T.st (i + 1) := h
-  rw [arr_ret hc np (atEnd_of_pop nr hs hf) hf] at h2
-  cases h2
+  have h2 : 0 < arr P R.T.st (i + 1) := arr_ret_pos hc np (atEnd_of_pop nr hs hf) hf
+  rw [← h] at h2
+  omega
 
 /-- **The caller's position when its callee has returned**: the traversal and `EmptyPos` of `WContract`'s `.resume`. -/
 theorem resume_pos (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (tr : P.TraceOk) {R : WRun P mabi}
@@ -179,11 +179,27 @@ theorem resume_pos (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (tr : P.Trac
     (np : ¬ Raising P R.T.st kr) :
     R.Trav g c k0 ch.length (kr, 0) ∧
       EmptyPos (P.X g) (P.W g) R.Cut c (shiftCh ch (fun _ => 0)) ch.length (kr, 0) := by
-  refine ⟨⟨?_, trav.2.1, by rw [hU]; exact np⟩, emptyPos_resume tr h segs T sf _ kr⟩
-  have h1 := atrav_resume R trav.1 ret (notCut_returns nr hC ret (not_inProp_of np))
-  obtain ⟨-, p, -, i, -, rfl, -⟩ := resume_path h
-  rw [chOf_length] at h1 ⊢
-  exact h1
+  refine ⟨⟨?_, trav.2.1, by rw [hU]; exact np⟩, emptyPos_resume tr h segs T sf _ kr ?_⟩
+  · have h1 := atrav_resume R trav.1 ret (notCut_returns nr hC ret (not_inProp_of np))
+    obtain ⟨-, p, -, i, -, rfl, -⟩ := resume_path h
+    rw [chOf_length] at h1 ⊢
+    exact h1
+  · intro hc2
+    rw [hC] at hc2
+    have h2 : 2 = arr P R.T.st kr := hc2.2
+    unfold arr at h2
+    split at h2
+    · rename_i hcl
+      obtain ⟨i', h', ⟨⟨_, _, hop', -⟩, -⟩, -⟩ := hcl.2.2
+      obtain ⟨-, -, -, hd, ⟨kc, hk, hlt, -, deep⟩, hlen⟩ := ret
+      have hf : (R.T.st (i' + 1)).frames.length < (R.T.st i').frames.length := by
+        rw [← h', hd]; exact deep i' (by omega) (by omega)
+      have hs : MachEvStep P.arch mabi P.prog P.tbl P.runtime (R.T.st i') (R.T.ev i') (R.T.st (i' + 1)) :=
+        R.T.step i' (hlen i' (by omega))
+      obtain ⟨op, hop, hend⟩ := atEnd_of_pop nr hs hf
+      rw [hop] at hop'; cases hop'
+      simp [EndOp] at hend
+    · split at h2 <;> omega
 
 /-- **The position after a runtime call that returned** (`StepW`'s `.rtcall`), from what `EmptyWire.plain_next` gives at
 the step. -/
@@ -292,18 +308,29 @@ theorem cutAt_entered {st : Nat → MachEv.State World} {i : Nat} {tr : Trace}
   have hw : ¬ AfterWindow P st (i + 1) := by
     rintro ⟨i0, rs, h⟩
     have h0 : i0 < i ∧ i < i0 + 4 := by omega
-    exact nr ⟨i0, h0.1, h0.2, rs.1⟩
+    exact nr ⟨i0, h0.1, h0.2, rs.1, fun ⟨_, _, z, _⟩ => rs.2 z⟩
   refine ⟨⟨hat, hns⟩, ?_⟩
   show 0 = arr P st (i + 1)
   rcases hop with hc | ht
   · exact (arr_enter hnb (fun h => hw h.1) (hlt hc)).symm
-  · refine (if_neg ?_).symm
-    rintro ⟨-, -, h | h | ⟨i', h, -, -, hf, -⟩ | ⟨i', h, -, hl⟩⟩
-    · exact hnb h
-    · exact hw h.1
-    · obtain rfl : i' = i := by omega
-      exact hf f ht
-    · obtain rfl : i' = i := by omega
-      omega
+  · unfold arr
+    have hna : ¬ (Cut P st (i + 1) ∧ ¬ InProp P st (i + 1) ∧ HandlerClobArr P st (i + 1)) := by
+      rintro ⟨-, -, i', h, ⟨⟨_, _, ho, -⟩, -⟩, -⟩
+      obtain rfl : i' = i := by omega
+      rw [ht] at ho
+      cases ho
+    have hnb' : ¬ (Cut P st (i + 1) ∧ ¬ InProp P st (i + 1) ∧ Arrived P st (i + 1)) := by
+      rintro ⟨-, -, h | h | ⟨i', h, -, -, hf, -⟩ | ⟨i', h, -, hl⟩ | ⟨i', h, hj, -⟩⟩
+      · exact hnb h
+      · exact hw h.1
+      · obtain rfl : i' = i := by omega
+        exact hf f ht
+      · obtain rfl : i' = i := by omega
+        omega
+      · obtain rfl : i' = i := by omega
+        obtain ⟨_, _, l', -, -, -, -, hh, -⟩ := hj
+        rw [ht] at hh
+        cases hh
+    rw [ite_eq_right hna, ite_eq_right hnb']
 
 end BeamcProofs.RouteB.Checker.EmptyCall

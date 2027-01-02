@@ -92,7 +92,7 @@ omit hW cl in
 non-value) or what hands the non-value on; `hj0`: no lone `Jcc`. -/
 theorem bif_lands (nres : ¬ CutWhole.ResolverCallee c) (hj0 : ∀ l, ops[(R.T.st i).m.pc + 1]? ≠ some (.Jcc .Eq l))
     (hc0 : ∀ a imm, ops[(R.T.st i).m.pc + 1]? = some (.CmpRI a imm) → imm.bv.signExtend 64 = MachEv.theNonValue)
-    (remote : ¬ LocalCheck P (R.T.st i).func (R.T.st i).m.pc)
+    (remote : ¬ CutUnwind.LocalCheck P (R.T.st i).func (R.T.st i).m.pc)
     (hsem : (P.tbl.row c).sem = .bifDirect) (hz : mabi.excClassOf 0 = none)
     (hraised : ∀ (modAtom funAtom arity : Nat) (vals : List FullVal) (outcome : BifOutcome) (w₁ : World),
       P.prog.bifOfKey (P.arch.arg (R.T.st i).m 1).toNat = some (modAtom, funAtom, arity) →
@@ -117,6 +117,7 @@ include lp below
 /-- **A resolver that raised** (RAISE-RESOLVER), at the resolver's call. `fold`: the producer goes over
 the check; `hload`: the block loads the non-value. -/
 theorem resolver_lands {r : U8} {imm : I32} (hr : AtResolver P (R.T.st i))
+    (nh : ¬ AtHandlerResolver P (R.T.st i))
     (hcmp : ops[(R.T.st i).m.pc + 1]? = some (.CmpRI r imm)) (himm : imm.bv.signExtend 64 = 0)
     (hload : Loads ops pcs 0) (fold : ¬ StepAt P (R.T.st i).func ((R.T.st i).m.pc + 2))
     (hz : mabi.excClassOf 0 = none) (hraised : RowRaises P mabi (P.tbl.row c) σs (R.T.st i))
@@ -127,11 +128,13 @@ theorem resolver_lands {r : U8} {imm : I32} (hr : AtResolver P (R.T.st i))
   obtain ⟨hz0, e, trs, g, he, hs, hu⟩ := unwW_entry_applyMfa hops hpc h0 (fun l' h => by rw [hcmp] at h; cases h)
     (fun a imm' h => by rw [hcmp] at h; cases h; exact himm) hload hpend hfr hres hk hz hrow hraised
   exact ⟨by rw [preOf_of_raisesFrom hs]; exact he.symm, contract_unwind hP hL hu
-    (unwPos_resolver hP hA hRB hE hW cl lp below hin hr hz0 fold hL hu) land⟩
+    (unwPos_resolver hP hA hRB hE hW cl lp below hin hr nh hz0 fold hL hu) land⟩
 
 /-- **A primitive that raised**, at its call: it answers `0` as a resolver does, and `site` says its check is folded. -/
 theorem prim_lands {r : U8} {imm : I32} {sf : U32}
     (hop : P.prog.opAt (R.T.st i).func (R.T.st i).m.pc = some (.CallRt .Prim sf)) (ns : ¬ InStub P R.T.st i)
+    (nh : ¬ ∃ q : Usize, ((R.T.st (i + 1)).m.pc + 1 = q.val + 2 ∨ (R.T.st (i + 1)).m.pc + 1 = q.val + 6) ∧
+      BeamcCore.CertCheck.mach_verify.segprod.resolver_handler_call_at (P.W (R.T.st (i + 1)).func).p0 (P.W (R.T.st (i + 1)).func).mf q = ok true)
     (site : RetSite P (R.T.st i).func ((R.T.st i).m.pc + 1))
     (hcmp : ops[(R.T.st i).m.pc + 1]? = some (.CmpRI r imm)) (himm : imm.bv.signExtend 64 = 0)
     (hload : Loads ops pcs 0) (hz : mabi.excClassOf 0 = none)
@@ -148,7 +151,7 @@ theorem prim_lands {r : U8} {imm : I32} {sf : U32}
   have hcmp' : P.prog.opAt (R.T.st i).func ((R.T.st i).m.pc + 1) = some (.CmpRI r imm) := by
     simp [MachEv.Prog.opAt, hops, hcmp]
   exact ⟨by rw [preOf_of_raisesFrom hs]; exact he.symm, contract_unwind hP hL hu
-    (unwPos_prim hP hA hRB hE hW cl lp below hin hop hpc' hfn hcmp' site ns hL hu)
+    (unwPos_prim hP hA hRB hE hW cl lp below hin hop hpc' hfn hcmp' site ns nh hL hu)
     land⟩
 
 end Land
@@ -166,7 +169,7 @@ theorem arith_lands (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog) (hRB
     (nres : ¬ CutWhole.ResolverCallee c) (at_ : AtRtRaise P (R.T.st i))
     (hj0 : ∀ l, ops[(R.T.st i).m.pc + 1]? ≠ some (.Jcc .Eq l))
     (hc0 : ∀ r v, Carries ops pcs 0 r v → r = P.arch.retReg ∧ v = MachEv.theNonValue)
-    (remote : ¬ LocalCheck P (R.T.st i).func (R.T.st i).m.pc) (hz : mabi.excClassOf 0 = none)
+    (remote : ¬ CutUnwind.LocalCheck P (R.T.st i).func (R.T.st i).m.pc) (hz : mabi.excClassOf 0 = none)
     (hraised : RowThrows P mabi (P.tbl.row c) σs (R.T.st i))
     (land : UnwStacked P mabi R Stack σs (i + 1)) (e' : Nat) :
     eraseInternalEvents (R.T.ev i : Trace) = eraseInternalEvents (preOf P σs) ∧

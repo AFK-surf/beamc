@@ -112,6 +112,7 @@ macro "oe_step" : tactic => `(tactic| (
     | refine (NoEdge.of_new (rt_row_call_new hx)).trans ?_
     | refine (apply_mfa_tail_noEdge hx).trans ?_
     | refine (NoEdge.of_new (apply_mfa_call_new hx)).trans ?_
+    | refine (NoEdge.of_new (apply_handler_call_new hx)).trans ?_
     | refine (NoEdge.of_new (call_ind_new hx)).trans ?_
     | skip))
 
@@ -160,6 +161,7 @@ macro "se_step" : tactic => `(tactic| (
     | (have hso := rt_row_call_nEnd hx)
     | (have hso := apply_mfa_tail_nEnd hx)
     | (have hso := apply_mfa_call_nEnd hx)
+    | (have hso := apply_handler_call_nEnd hx)
     | (rcases call_ind_cases hx with ⟨e0, rfl⟩ | ⟨i0, rfl⟩)
     | skip))
 
@@ -791,6 +793,24 @@ private theorem bs_call_ne {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.m
     · exact bs_call_body_ne hx
   · exact bs_call_body_ne hx
 
+theorem apply_handler_call_nEnd {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar : XA} {pos : Usize} {s : I64} {op : U32} {lead : Usize}
+    {x : core.result.Result mach_verify.segprod.Op U16 × mach_verify.segprod.Prod × XA}
+    (hx : mach_verify.segprod.apply_handler_call p mf ar pos s op lead = ok x) : StepNEnd x.1 := by
+  obtain ⟨r, p', ar'⟩ := x
+  rcases apply_handler_call_cases hx with ⟨⟨e, rfl⟩, -⟩ | ⟨_, _, _, _, rfl, -⟩
+  · exact nofun
+  · exact fun k ws hk => by cases hk; exact trivial
+
+theorem apply_handler_call_noEdge {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {pos : Usize} {s : I64} {op : U32} {lead : Usize}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (h : mach_verify.segprod.apply_handler_call p mf ar pos s op lead = ok (r, p', ar')) :
+    NoEdge p p' := by
+  rcases apply_handler_call_cases h with ⟨-, rfl⟩ | ⟨_, _, _, _, -, rfl⟩
+  · exact NoEdge.refl _
+  · exact NoEdge.of_new (New.of_len (Ext.resolvedPos _ _ _) rfl)
+
 set_option maxHeartbeats 3000000 in
 theorem opEnds_CallRt {x0} {x1} : OpEnds (.CallRt x0 x1) := by
   cases x0 with
@@ -802,6 +822,17 @@ theorem opEnds_CallRt {x0} {x1} : OpEnds (.CallRt x0 x1) := by
     simp only [Prod.mk.injEq] at e
     obtain ⟨rfl, rfl, -⟩ := e
     exact ⟨NoEdge.refl _, bs_call_ne h1⟩
+  | ApplyMfa =>
+    intro p p' mf sigs atoms ar ar' pos start sp sp' onPath onPath' first prev first' prev' sub sub' r h
+    obtain ⟨⟨-, -, h1⟩ | ⟨-, -, h1, -, -⟩ | ⟨-, h1, -, -⟩, -⟩ := one_op_applyMfa h
+    · exact ⟨apply_mfa_tail_noEdge h1, apply_mfa_tail_nEnd h1⟩
+    · exact ⟨apply_handler_call_noEdge h1, apply_handler_call_nEnd h1⟩
+    · exact ⟨NoEdge.of_new (apply_mfa_call_new h1), apply_mfa_call_nEnd h1⟩
+  | ApplyFun =>
+    intro p p' mf sigs atoms ar ar' pos start sp sp' onPath onPath' first prev first' prev' sub sub' r h
+    obtain ⟨⟨-, h1⟩ | ⟨-, h1, -, -⟩, -⟩ := one_op_applyFun h
+    · exact ⟨apply_mfa_tail_noEdge h1, apply_mfa_tail_nEnd h1⟩
+    · exact ⟨NoEdge.of_new (apply_mfa_call_new h1), apply_mfa_call_nEnd h1⟩
   | _ => op_ends
 
 set_option maxHeartbeats 1000000 in

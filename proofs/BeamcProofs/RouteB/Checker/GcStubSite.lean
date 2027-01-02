@@ -239,7 +239,7 @@ theorem stub_handed (S : StepTo W ci s y y' a c) (I : Inv W.mf W.sigs W.atoms W.
     · exact ⟨_, h⟩
   have h := c.eq
   rw [hr, ho] at h
-  obtain ⟨hj, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.one_op_jcc_stub hst (by simp) h
+  obtain ⟨hj, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.one_op_jcc_stub hst (by rw [c.atOp, ho]) (by simp) h
   obtain ⟨roots, kept, ⟨q, -, -, sg, hsg, room, hroom, hsk, uniq⟩, hroots, hsok, hrow, hgo⟩ := jcc_stub_gc hst hj
   -- the walk's step is that one
   obtain ⟨lo, b, hb, same⟩ := pushed S.at_ S.call
@@ -322,7 +322,13 @@ theorem sp_jcc {cond : beamc_core.mach.Cond} {l : U32} (ho : cl.op = .Jcc cond l
     rcases pos with ⟨h, -⟩ | h | h
     · exact BeamcProofs.CertCheck.OpenTgt.absorb_offset h
     · exact absurd h.1 nT
-    · exact absurd h.1 nE
+    · exact absurd h.1 fun h0 => h0.elim nE fun hCl => by
+        obtain ⟨hd, -, -, b, -, hb, hkb, -⟩ := hCl
+        obtain ⟨-, b', hb', same⟩ := BeamcProofs.RouteB.Checker.EmptyInner.pushed_step H.inv
+          (fun _ _ hr' => by rw [hd] at hr'; cases hr') H.step.at_ H.step.call
+        rw [hb] at hb'; cases hb'
+        have := same.1
+        rw [hkb, H.kind] at this; cases this
   subst hd
   rw [H.x86] at hun
   rw [(H.inv.lp _ _ H.step.call).2.ri, H.ri.1] at hsp

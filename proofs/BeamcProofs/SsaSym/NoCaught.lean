@@ -301,12 +301,13 @@ theorem callBif_of_is {ins : ssa.SsaInstr}
     | (exfalso; simp [BeamcCore.CertCheck.certcheck_mach.path_check.is_call_bif] at h; done)
 
 /-- **What `src_row` asks of a failure edge** (`handler_edge_unrelated`): it enters no handler landing, or the row is a
-BIF or direct call with an exception edge (U1 relates those, `src_taken_exc_sound`). -/
+`CallBif`, `CallDirect`, or `CallApply` with an exception edge (U1 relates those, `src_taken_exc_sound`). -/
 theorem noCaught_of_unrelated {f : ssa.SsaFunction} {base : Nat} {ins : ssa.SsaInstr}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.handler_edge_unrelated f ins = ok false) :
     NoCaughtEdge f base ins ∨
       (∃ d m fn xs e, ins = .CallBif d m fn xs (some e)) ∨
-      (∃ d fn xs e, ins = .CallDirect d fn xs (some e)) := by
+      (∃ d fn xs e, ins = .CallDirect d fn xs (some e)) ∨
+      (∃ d m fn xs e, ins = .CallApply d m fn xs (some e)) := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.handler_edge_unrelated at h
   obtain ⟨b, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   cases b with
@@ -314,13 +315,24 @@ theorem noCaught_of_unrelated {f : ssa.SsaFunction} {base : Nat} {ins : ssa.SsaI
   | true =>
     rw [if_pos rfl] at h
     obtain ⟨b1, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    obtain rfl : b1 = true := by simpa using Result.ok_injective h
-    rcases callBif_of_is h1 with ⟨d, m, fn, xs, e, rfl⟩ | ⟨d, fn, xs, e, rfl⟩
-    · rcases e with _ | e
-      · exact .inl rfl
-      · exact .inr (.inl ⟨d, m, fn, xs, e, rfl⟩)
-    · rcases e with _ | e
-      · exact .inl rfl
-      · exact .inr (.inr ⟨d, fn, xs, e, rfl⟩)
+    cases b1 with
+    | true =>
+      rcases callBif_of_is h1 with ⟨d, m, fn, xs, e, rfl⟩ | ⟨d, fn, xs, e, rfl⟩
+      · rcases e with _ | e
+        · exact .inl rfl
+        · exact .inr (.inl ⟨d, m, fn, xs, e, rfl⟩)
+      · rcases e with _ | e
+        · exact .inl rfl
+        · exact .inr (.inr (.inl ⟨d, fn, xs, e, rfl⟩))
+    | false =>
+      rw [if_neg (by decide)] at h
+      obtain ⟨b2, h2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain rfl : b2 = true := by simpa using Result.ok_injective h
+      cases ins with
+      | CallApply d m fn xs e =>
+        rcases e with _ | e
+        · exact .inl rfl
+        · exact .inr (.inr (.inr ⟨d, m, fn, xs, e, rfl⟩))
+      | _ => simp at h2
 
 end BeamcProofs.SsaSym.Ext

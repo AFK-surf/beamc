@@ -153,6 +153,7 @@ theorem resume_ok_with_exc {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mab
       ∀ rest e pr,
         TgtBack P mabi row k (R.T.st kr) →
         SafeFrom (FullSsa.step P.runtime P.code) ⟨landed k.cont xh e, rest, pr⟩ →
+        TgtBack P mabi row k (R.T.st kr) →
         (R.T.st kr).m.pc = k.call.m.pc + 1 →
         (R.T.st kr).m.regs P.arch.retReg = MachEv.theNonValue →
         MachEv.ExcOf P.arch mabi P.prog (R.T.st kr) e →

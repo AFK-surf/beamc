@@ -69,8 +69,8 @@ theorem absorb_of_callee {X : CutCtx World} {g : Nat} {pin : EntryPin} {ci : Usi
     obtain ⟨cal', h1, h2⟩ := ResolverOp.callee_of_resOp thunk ho hopc
     cases hcal.symm.trans h1
     exact absurd h2 nres
-  · obtain ⟨⟨-, ⟨_, _, hop⟩, -⟩, -⟩ := h
-    rcases callee_op hopc hcal with ⟨_, _, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩ <;> cases hop.symm.trans e
+  · rcases h.1 with ⟨-, ⟨_, _, hop⟩, -⟩ | ⟨-, ⟨_, _, hop⟩, -⟩ <;>
+      (rcases callee_op hopc hcal with ⟨_, _, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩ <;> cases hop.symm.trans e)
 
 /-- **The macro step at an op after which there is a boundary** (`bnd`): from the boundary `k` the machine comes to the
 op at `i` with the pc alone moved, and the hop is over after the op's step, with that step's events. `out`:
@@ -160,7 +160,7 @@ theorem call_step {R : WRun P mabi} (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).fr
   have hs : ci.val < (P.X g).segs.val.length := ht.2.1
   obtain ⟨d, a⟩ := absorb_of_callee thunk ht hc hopc hcal nres
   refine op_step hRB h0 hz thunk T CL hop he run hf a (callee_plain hopc hcal).1 (callee_plain hopc hcal).2
-    fun i hki _ hsi out _ pass => ?_
+    fun i hki hik hsi out _ pass => ?_
   have hfi : (R.T.st i).func = g := by rw [hsi]; exact hf
   have hpi : (R.T.st i).m.pc = c.pos.val := by rw [hsi]; rfl
   refine b_after hg hs ((T.inv ci hs).lt hc) hc run hki hfi hpi

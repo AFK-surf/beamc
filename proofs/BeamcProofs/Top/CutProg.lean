@@ -557,7 +557,32 @@ theorem progStat_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX
       cret := fun g => by rw [ha]; exact A.cret g
       next := fun c hc => by
         rw [ht]
-        rcases hc with rfl | rfl | rfl <;> rfl }
+        rcases hc with rfl | rfl | rfl <;> rfl
+      tramp := fun g ops hops =>
+        let hg := all g ops hops
+        ⟨lp_of (A.acc g hg) (A.calls g hg), (lab g hg).1, (lab g hg).2, fun r hr => by
+          obtain ⟨ri, hri, hregs⟩ := (A.calls g hg).ri
+          simp only [mach.reg_info, BeamcCore.Mach.mach.reg_info, Result.ok.injEq] at hri
+          subst hri
+          unfold mach_verify.segprod.regs_of at hregs
+          obtain ⟨_, -, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
+          obtain ⟨_, -, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
+          obtain ⟨_, -, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
+          obtain ⟨v3, h3, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
+          have e := Result.ok_injective hregs
+          change (W g).p0.ri.rets.val[0]? = some r at hr
+          rw [← e] at hr
+          have hrets : v3.val = beamc_core.mach.X86_REGS.rets.val := by
+            have spec := alloc.slice.Slice.to_vec_spec core.clone.CloneU8 beamc_core.mach.X86_REGS.rets (fun _ _ => rfl)
+            rw [h3] at spec
+            exact (congrArg Slice.val ((Aeneas.Std.WP.spec_ok v3).mp spec)).symm
+          have h0 : v3.val[0]? = some 0#u8 := by
+            rw [hrets]
+            unfold beamc_core.mach.X86_REGS beamc_core.mach.X86_RETS
+            rfl
+          rw [h0] at hr
+          cases Option.some.inj hr
+          rw [ha]; rfl⟩ }
     keep := by rw [ht]; exact MacroEnds.rowKeepsNoExit_abiTable
     exc := exc_abiReal
     exc0 := rfl

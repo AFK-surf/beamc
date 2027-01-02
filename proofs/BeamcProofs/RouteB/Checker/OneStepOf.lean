@@ -129,7 +129,8 @@ theorem macro_op {d : I64}
     exact c'.atOp
 
 /-- **`OneStep` from the hop.** -/
-theorem oneStep_of_hop (Sh : P.Shared) : OneStep (P.X g) mabi (P.W g) (R.T.st k.1) (R.T.st k'.1) c := by
+theorem oneStep_of_hop (Sh : P.Shared) :
+    OneStep (P.X g) mabi (P.W g) (R.T.st k.1) (R.T.st k'.1) c := by
   intro d ha
   refine ⟨(absorb_offset ha).symm, ?_⟩
   obtain ⟨e1, e2, e3, e4, -, -⟩ := Sh g hg

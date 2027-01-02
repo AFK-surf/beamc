@@ -792,7 +792,8 @@ theorem call_ind_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phy
     (h : mach_verify.segprod.call_ind p mf pos reg = ok (.Ok o, p')) :
     reg = p.ri.cret ∧ p.resolver_pos ≠ mach_verify.segprod.NOPOS ∧ 3 ≤ pos.val ∧
       p.resolver_pos.val = pos.val - 3 ∧
-      mach_verify.segprod.resolver_call_at p mf p.resolver_pos = ok true ∧
+      (mach_verify.segprod.resolver_call_at p mf p.resolver_pos = ok true ∨
+        mach_verify.segprod.resolver_handler_call_at p mf p.resolver_pos = ok true) ∧
       (∃ i1, pos + 1#usize = ok i1 ∧ o = .Goto i1) ∧
       p' = { p with resolved := none, resolver_pos := mach_verify.segprod.NOPOS, last_callind := pos } := by
   unfold mach_verify.segprod.call_ind at h
@@ -820,17 +821,26 @@ theorem call_ind_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phy
     have h' := hrp; simp at h'
     first | exact UScalar.eq_equiv.mpr h' | (apply UScalar.val_injective; exact h') | scalar_tac
   obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
-  split at h
-  swap
-  · have e := Result.ok_injective h; simp at e
-  rename_i hbt
-  obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
-  have e := Result.ok_injective h
-  simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at e
-  obtain ⟨rfl, rfl⟩ := e
   have hrpv : p.resolver_pos.val = pos.val - 3 := by rw [hrp', iv]; simp
-  refine ⟨hreg', by simpa using hnp, pos3, hrpv, ?_, ⟨i1, hi1, rfl⟩, rfl⟩
-  first | (subst hbt; exact hb) | (simp only [hbt] at hb; exact hb) | (rw [← hbt]; exact hb)
+  split at h
+  · rename_i hbt
+    obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at e
+    obtain ⟨rfl, rfl⟩ := e
+    refine ⟨hreg', by simpa using hnp, pos3, hrpv, .inl ?_, ⟨i1, hi1, rfl⟩, rfl⟩
+    first | (subst hbt; exact hb) | (simp only [hbt] at hb; exact hb) | (rw [← hbt]; exact hb)
+  · obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    swap
+    · have e := Result.ok_injective h; simp at e
+    rename_i hbt1
+    obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at e
+    obtain ⟨rfl, rfl⟩ := e
+    refine ⟨hreg', by simpa using hnp, pos3, hrpv, .inr ?_, ⟨i1, hi1, rfl⟩, rfl⟩
+    first | (subst hbt1; exact hb1) | (simp only [hbt1] at hb1; exact hb1) | (rw [← hbt1]; exact hb1)
 
 variable {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
   {sigs : Slice (Std.U32 × Std.U32)} {atoms : Slice String} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}

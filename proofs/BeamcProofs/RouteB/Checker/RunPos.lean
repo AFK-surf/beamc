@@ -50,7 +50,8 @@ def OnProp (P : WProg World) (s : MachEv.State World) : Prop :=
 
 /-- **Where the run is at position `j`.** -/
 def Pos (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
-  OnGoto P (st j) ∨ OnCall P (st j) ∨ OnTail P (st j) ∨ OnProp P (st j) ∨ InStub P st j ∨ InWindow P st j
+  OnGoto P (st j) ∨ OnCall P (st j) ∨ OnTail P (st j) ∨ OnProp P (st j) ∨ InStub P st j ∨ InWindow P st j ∨
+    InHandler P st j ∨ HandlerJump P (st j)
 
 /-- **Over the absorbed ops up to position `j`**: `j` is still on them, or the run came to where they lead, or to an
 unwinding jump (`NoTrapRun.reach_upto`). -/
@@ -59,18 +60,21 @@ theorem reach_upto {st : Nat → MachEv.State World} {g k0 j : Nat}
     {x y : Nat × I64} (a : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 x y) :
     ∀ k, k0 ≤ k → k ≤ j → (st k).func = g → (st k).m.pc = x.1 →
       OnGoto P (st j) ∨ ∃ i, k ≤ i ∧ i ≤ j ∧
-        (((st i).func = g ∧ (st i).m.pc = y.1) ∨ (i < j ∧ UnwindJump P (st i))) := by
+        (((st i).func = g ∧ (st i).m.pc = y.1) ∨
+          (i < j ∧ (UnwindJump P (st i) ∨ HandlerJump P (st i) ∨ WalkReach.TrampolineJump P (st i)))) := by
   induction a with
   | refl x => exact fun k _ hk hf hp => .inr ⟨k, Nat.le_refl k, hk, .inl ⟨hf, hp⟩⟩
   | goto ca hx hr np lp nc rest ih =>
     intro k h0 hk hf hp
     subst hx
     rcases Nat.lt_or_ge k j with hlt | hge
-    · rcases step k h0 hlt ca _ hf hp hr np lp with ⟨hf', hp'⟩ | hu
+    · rcases step k h0 hlt ca _ hf hp hr np lp with ⟨hf', hp'⟩ | hu | hh | ht
       · rcases ih (k + 1) (by omega) hlt hf' hp' with h | ⟨i, h1, h2, h⟩
         · exact .inl h
         · exact .inr ⟨i, by omega, h2, h⟩
-      · exact .inr ⟨k, Nat.le_refl k, hk, .inr ⟨hlt, hu⟩⟩
+      · exact .inr ⟨k, Nat.le_refl k, hk, .inr ⟨hlt, .inl hu⟩⟩
+      · exact .inr ⟨k, Nat.le_refl k, hk, .inr ⟨hlt, .inr (.inl hh)⟩⟩
+      · exact .inr ⟨k, Nat.le_refl k, hk, .inr ⟨hlt, .inr (.inr ht)⟩⟩
     · obtain rfl : k = j := by omega
       left
       unfold OnGoto
@@ -80,7 +84,7 @@ theorem reach_upto {st : Nat → MachEv.State World} {g k0 j : Nat}
 /-- **From a walk boundary, before the next one** (`NoTrapRun.between`). -/
 theorem pos_between {st : Nat → MachEv.State World} {n k j : Nat} (h : AtWalk P st n k) (hj : j ≤ n)
     (hk : k ≤ j) (no : NoB P st k j) : Pos P st j := by
-  obtain ⟨⟨g, pin, ci, y, hlt, hg, hpr, hfn, ht, step, -, cutLabel, moved, notEdge, tail⟩⟩ := h
+  obtain ⟨⟨g, pin, ci, y, hlt, hg, hpr, hfn, ht, step, -, cutLabel, moved, notEdge, tail, hnd, htr⟩⟩ := h
   have hs : ci.val < (P.X g).segs.val.length := ht.2.1
   have hI : Inv (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0
       (P.X g).segs.val[ci.val].steps.val (P.W g).arF ((P.W g).C ci) := by
@@ -114,14 +118,29 @@ theorem pos_between {st : Nat → MachEv.State World} {n k j : Nat} (h : AtWalk 
           by_cases h1 : InStub P st (i + 1)
           · exact .inr (.inr (.inr (.inr (.inl (stub_stays h1 (by omega) hij' no)))))
           · by_cases h2 : InWindow P st (i + 1)
-            · exact .inr (.inr (.inr (.inr (.inr (window_stays h2 (by omega) hij' no)))))
-            · exact (no (i + 1) (by omega) hij' (b_of_produced hprod h1 h2)).elim
+            · exact .inr (.inr (.inr (.inr (.inr (.inl (window_stays h2 (by omega) hij' no))))))
+            · by_cases h3 : AtHandlerResolver P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg = 0
+              · rcases Nat.lt_or_ge j (i + 6) with hlt6 | hge6
+                · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨i, by omega, hlt6, h3.1, h3.2⟩))))))
+                · exact (no (i + 6) (by omega) (by omega) (b_of_handlerChk h3.1 h3.2)).elim
+              · by_cases h4 : InHandler P st (i + 1)
+                · obtain ⟨i0, h1', h2', hr, hz⟩ := h4
+                  rcases Nat.lt_or_ge j (i0 + 6) with hlt6 | hge6
+                  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨i0, by omega, hlt6, hr, hz⟩))))))
+                  · exact (no (i0 + 6) (by omega) (by omega) (b_of_handlerChk hr hz)).elim
+                · exact (no (i + 1) (by omega) hij' (b_of_produced hprod h1 h2 h3 h4)).elim
       · obtain rfl : i = j := by omega
         right; left
         unfold OnCall
         rw [hfi]
         exact ⟨hlt, hfn, ci, hs, _, c, hI.lt hc, hc, hp.symm⟩
-    · exact (no (i + 1) (by omega) hlt' (b_of_unwind hu)).elim
+    · rcases hu with hu | hh | ht
+      · exact (no (i + 1) (by omega) hlt' (b_of_unwind hu)).elim
+      · exact (no (i + 1) (by omega) hlt' (b_of_handler hh)).elim
+      · obtain ⟨i0, rfl, hres, z⟩ := htr i (by omega) ht
+        rcases Nat.lt_or_ge j (i0 + 6) with hlt6 | hge6
+        · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨i0, by omega, hlt6, hres, z⟩))))))
+        · exact (no (i0 + 6) (by omega) (by omega) (b_of_handlerChk hres z)).elim
   · rcases Nat.lt_or_ge k j with h | h
     · exact (no (k + 1) (by omega) h (tail c d hc tl (by omega))).elim
     · obtain rfl : k = j := by omega
@@ -134,11 +153,14 @@ theorem pos_between {st : Nat → MachEv.State World} {n k j : Nat} (h : AtWalk 
 /-- **From a walk boundary of an infinite run to a later boundary** (`WalkReach.later_of_tgtPc`). -/
 theorem later_of_atWalk {st : Nat → MachEv.State World} {k : Nat} (h : AtWalk P st (k + 1) k)
     (step : ∀ g, g < P.nfun → ∀ i, ¬ B P st (i + 1) → AbsorbedAt P st g i)
-    (back : ∀ i sb, AtStub P (st i) sb → ∃ j, i < j ∧ AtBack P (st j) sb) : ∃ k', k < k' ∧ B P st k' := by
-  obtain ⟨⟨g, pin, ci, y, hlt, hg, -, -, ht, -, -, cutLabel, moved, notEdge, tail⟩⟩ := h
+    (back : ∀ i sb, AtStub P (st i) sb → ∃ j, i < j ∧ AtBack P (st j) sb)
+    (hndInf : ∀ i, AtHandlerResolver P (st i) → (st (i + 1)).m.regs P.arch.retReg = 0 →
+      HandlerJump P (st (i + 8)))
+    (htrInf : ∀ i, WalkReach.TrampolineJump P (st i) → ∃ k', i < k' ∧ B P st k') : ∃ k', k < k' ∧ B P st k' := by
+  obtain ⟨⟨g, pin, ci, y, hlt, hg, -, -, ht, -, -, cutLabel, moved, notEdge, tail, -⟩⟩ := h
   by_contra no
   exact no (later_of_tgtPc hlt hg (fun i hi => step g hlt i fun hb => no ⟨i + 1, by omega, hb⟩) back ht cutLabel moved
-    notEdge fun c d hc tl => tail c d hc tl (Nat.lt_succ_self k))
+    notEdge (fun c d hc tl => tail c d hc tl (Nat.lt_succ_self k)) hndInf htrInf)
 
 /-- **Where a run is at every position up to `n`**, given at every boundary a walk position, or an op of a propagation
 code whose step ends at a boundary (UNW-BOUNDARY). -/
@@ -191,7 +213,7 @@ theorem called_of_pos {mabi : MachEv.Abi} {s0 : MachEv.State World} (hP : Produc
     {τ : BeamcProofs.Top.Traj (BeamcProofs.RouteB.Checker.CutWholeRuns.edgeW P mabi) s0} {i : Nat}
     (hin : BeamcProofs.Top.InLen τ.len i) (h : Pos P τ.st i) (out : ¬ InStub P τ.st i) {c : MachEv.Callee}
     (hc : P.tbl.calleeAt P.prog (τ.st i).func (τ.st i).m.pc = some c) : Produced P (τ.st i) := by
-  rcases h with ⟨hfn, ca, q, hp, hr, -⟩ | ⟨hlt, hfn, ci, hs, j, ca, hj, hC, hp⟩ | h | h | h | h
+  rcases h with ⟨hfn, ca, q, hp, hr, -⟩ | ⟨hlt, hfn, ci, hs, j, ca, hj, hC, hp⟩ | h | h | h | h | (⟨i0, h1, h2, hr, z⟩ | hhj)
   · exfalso
     have hop : P.prog.opAt (τ.st i).func (τ.st i).m.pc = some ca.op := call_opAt ca hfn hp
     unfold MachEv.AbiTable.calleeAt at hc
@@ -208,5 +230,10 @@ theorem called_of_pos {mabi : MachEv.Abi} {s0 : MachEv.State World} (hP : Produc
   · rw [noCall_of_prop h] at hc; cases hc
   · exact absurd h out
   · rw [(window_state hP hin h).2] at hc; cases hc
+  · rw [(handler_state hP hin h1 (by omega) hr z).2.1] at hc; cases hc
+  · obtain ⟨_, _, _, _, _, _, _, hop, _⟩ := hhj
+    unfold MachEv.AbiTable.calleeAt at hc
+    unfold opOf at hop
+    rw [hop] at hc; simp at hc
 
 end BeamcProofs.RouteB.Checker.RunPos

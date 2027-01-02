@@ -25,111 +25,6 @@ variable {p p' p0 : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMach
 
 /-! ## The readers -/
 
-theorem cutOf_congr (h : p'.cut_of = p.cut_of) (l : U32) :
-    mach_verify.segprod.cut_of p' l = mach_verify.segprod.cut_of p l := by
-  unfold mach_verify.segprod.cut_of
-  simp only [h]
-
-theorem label_at_congr (h : p'.label_pos = p.label_pos) (l : U32) :
-    mach_verify.segprod.label_at p' l = mach_verify.segprod.label_at p l := by
-  unfold mach_verify.segprod.label_at
-  simp only [h]
-
-theorem is_arg_reg_loop_congr (h : p'.ri = p.ri) (r : U8) (f : Bool) (j : Usize) :
-    mach_verify.segprod.is_arg_reg_loop p' r f j = mach_verify.segprod.is_arg_reg_loop p r f j := by
-  have b : ∀ f1 j1, mach_verify.segprod.is_arg_reg_loop.body p' r f1 j1 =
-      mach_verify.segprod.is_arg_reg_loop.body p r f1 j1 := by
-    intro f1 j1
-    unfold mach_verify.segprod.is_arg_reg_loop.body
-    simp only [h]
-  unfold mach_verify.segprod.is_arg_reg_loop
-  simp only [b]
-
-set_option maxHeartbeats 3000000 in
-theorem stub_scan_op_congr (r : Rest p p') (frame : I64) (sc : mach_verify.segprod.StubScan) :
-    mach_verify.segprod.stub_scan_op p' mf frame sc = mach_verify.segprod.stub_scan_op p mf frame sc := by
-  unfold mach_verify.segprod.stub_scan_op
-  simp only [mach_verify.segprod.is_arg_reg, cutOf_congr r.isCut, label_at_congr r.labelPos,
-    is_arg_reg_loop_congr r.ri, r.ri]
-
-/-- The stub scan does not read the steps, the ends or the resolver record. -/
-theorem stub_loop_congr {ri : mach_verify.segprod.Regs} {lp : alloc.vec.Vec Usize}
-    {co : alloc.vec.Vec U32} {st st' : alloc.vec.Vec opt_verify.seg.SymStep}
-    {en en' : alloc.vec.Vec (U32 × opt_verify.seg.SegEnd)} {re re' : Option (U32 × U32 × U32)}
-    {rp rp' lc lc' : Usize} {eb eb' : alloc.vec.Vec U32} (fr : Option U32) (frame : I64)
-    (sc : mach_verify.segprod.StubScan) :
-    mach_verify.segprod.stub_at_loop0 ri lp co fr st' en' re' rp' lc' eb' mf frame sc =
-      mach_verify.segprod.stub_at_loop0 ri lp co fr st en re rp lc eb mf frame sc := by
-  have b : ∀ sc1, mach_verify.segprod.stub_at_loop0.body ri lp co fr st' en' re' rp' lc' eb' mf frame sc1 =
-      mach_verify.segprod.stub_at_loop0.body ri lp co fr st en re rp lc eb mf frame sc1 := by
-    intro sc1
-    have e := stub_scan_op_congr (mf := mf) (p := ⟨ri, lp, co, fr, st, en, re, rp, lc, eb⟩)
-      (p' := ⟨ri, lp, co, fr, st', en', re', rp', lc', eb'⟩) ⟨rfl, rfl, rfl, rfl⟩ frame sc1
-    unfold mach_verify.segprod.stub_at_loop0.body
-    rw [e]
-  unfold mach_verify.segprod.stub_at_loop0
-  simp only [b]
-
-set_option maxHeartbeats 3000000 in
-theorem stub_at_mk (ri : mach_verify.segprod.Regs) (lp : alloc.vec.Vec Usize)
-    (co : alloc.vec.Vec U32) (fr : Option U32) (st st' : alloc.vec.Vec opt_verify.seg.SymStep)
-    (en en' : alloc.vec.Vec (U32 × opt_verify.seg.SegEnd)) (re re' : Option (U32 × U32 × U32))
-    (rp rp' lc lc' : Usize) (eb eb' : alloc.vec.Vec U32) (l : U32) :
-    mach_verify.segprod.stub_at ⟨ri, lp, co, fr, st', en', re', rp', lc', eb'⟩ mf l =
-      mach_verify.segprod.stub_at ⟨ri, lp, co, fr, st, en, re, rp, lc, eb⟩ mf l := by
-  have e := fun (o : Option U32) (frame : I64) (sc : mach_verify.segprod.StubScan) =>
-    stub_loop_congr (mf := mf) (ri := ri) (lp := lp) (co := co) (st := st) (st' := st') (en := en)
-      (en' := en') (re := re) (re' := re') (rp := rp) (rp' := rp') (lc := lc) (lc' := lc') (eb := eb)
-      (eb' := eb') o frame sc
-  unfold mach_verify.segprod.stub_at
-  simp only [e]
-
-/-- `stub_at` reads `produce`'s tables only. -/
-theorem stub_at_congr (r : Rest p p') (l : U32) :
-    mach_verify.segprod.stub_at p' mf l = mach_verify.segprod.stub_at p mf l := by
-  obtain ⟨ri, lp, co, fr, st, en, re, rp, lc, eb⟩ := p
-  obtain ⟨ri', lp', co', fr', st', en', re', rp', lc', eb'⟩ := p'
-  obtain ⟨h1, h2, h3, h4⟩ := r
-  dsimp only at h1 h2 h3 h4
-  subst h1 h2 h3 h4
-  exact stub_at_mk _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ l
-
-set_option maxHeartbeats 3000000 in
-theorem propBlock_mk (a0 a1 a2 a3 : alloc.vec.Vec U8) (a4 a5 a6 a7 a8 a9 a10 a11 a12 : U8)
-    (lp : alloc.vec.Vec Usize) (co : alloc.vec.Vec U32) (fr : Option U32)
-    (st st' : alloc.vec.Vec opt_verify.seg.SymStep)
-    (en en' : alloc.vec.Vec (U32 × opt_verify.seg.SegEnd)) (re re' : Option (U32 × U32 × U32))
-    (rp rp' lc lc' : Usize) (eb eb' : alloc.vec.Vec U32) (l : U32) :
-    mach_verify.segprod.prop_block
-        ⟨⟨a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12⟩, lp, co, fr, st', en', re', rp', lc', eb'⟩
-        mf l =
-      mach_verify.segprod.prop_block
-        ⟨⟨a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12⟩, lp, co, fr, st, en, re, rp, lc, eb⟩
-        mf l := by
-  have b : ∀ c1 s i hp, mach_verify.segprod.prop_from_loop.body a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12
-      lp co fr st' en' re' rp' lc' eb' mf c1 s i hp =
-      mach_verify.segprod.prop_from_loop.body a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12
-        lp co fr st en re rp lc eb mf c1 s i hp := by
-    intro c1 s i hp
-    have e := fun (x : U32) => cutOf_congr
-      (p := ⟨⟨a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12⟩, lp, co, fr, st, en, re, rp, lc, eb⟩)
-      (p' := ⟨⟨a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12⟩, lp, co, fr, st', en', re', rp',
-        lc', eb'⟩) rfl x
-    unfold mach_verify.segprod.prop_from_loop.body
-    simp only [e]
-  unfold mach_verify.segprod.prop_block mach_verify.segprod.prop_from mach_verify.segprod.prop_from_loop
-  simp only [b]
-
-/-- `prop_block` reads `produce`'s tables only. -/
-theorem propBlock_congr (r : Rest p p') (l : U32) :
-    mach_verify.segprod.prop_block p' mf l = mach_verify.segprod.prop_block p mf l := by
-  obtain ⟨ri, lp, co, fr, st, en, re, rp, lc, eb⟩ := p
-  obtain ⟨ri', lp', co', fr', st', en', re', rp', lc', eb'⟩ := p'
-  obtain ⟨h1, h2, h3, h4⟩ := r
-  dsimp only at h1 h2 h3 h4
-  subst h1 h2 h3 h4
-  exact propBlock_mk _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ l
-
 theorem prim_exc_value_congr (h : p'.ri = p.ri) (at_ : Usize) (k : U64) :
     mach_verify.segprod.prim_exc_value p' mf at_ k = mach_verify.segprod.prim_exc_value p mf at_ k := by
   unfold mach_verify.segprod.prim_exc_value
@@ -286,7 +181,9 @@ theorem jcc_fold {ar ar' : XA} {pos : Usize} {s : I64} {label : U32}
 step pushed), `c'` another call at its position; then `c'` goes on with no step pushed too. -/
 theorem Call.fold_congr {c c' : Call mf sigs atoms} (k : CallOk p0 c) (k' : CallOk p0 c')
     (hpos : c'.pos = c.pos) {cond : beamc_core.mach.Cond} {l : U32} (hop : c.op = .Jcc cond l)
-    {q : Usize} (hr : c.r = .Ok (.Goto q)) (np : c.pA.steps.val.length = c.pB.steps.val.length) :
+    {q : Usize} (hr : c.r = .Ok (.Goto q)) (np : c.pA.steps.val.length = c.pB.steps.val.length)
+    (hnh : ¬(2 ≤ c.pos.val ∧ c.pB.resolver_pos.val = c.pos.val - 2 ∧
+      mach_verify.segprod.resolver_handler_call_at c.pB mf c.pB.resolver_pos = ok true)) :
     (∃ g, c'.r = .Ok (.Goto g)) ∧ c'.pA.steps.val.length = c'.pB.steps.val.length := by
   have rr : Rest c.pB c'.pB :=
     ⟨k'.pb.2.ri.trans k.pb.2.ri.symm, k'.pb.2.labelPos.trans k.pb.2.labelPos.symm,
@@ -312,8 +209,10 @@ theorem Call.fold_congr {c c' : Call mf sigs atoms} (k : CallOk p0 c) (k' : Call
       · rw [hb] at hb'
         cases Result.ok_injective hb'
       · cases h
-  have hj := (one_op_jcc_plain e hc).1
-  have hj' := (one_op_jcc_plain e' (by rw [rr.ri]; exact hc)).1
+  have hj := (one_op_jcc_plain e hc hnh).1
+  rcases one_op_jcc_split e' with ⟨-, -, -, -, -, -, -, hc', -⟩ | ⟨hpA', -, -, -, -, -, -, -, -, -, i1, -, hr'⟩ | ⟨hj', -, -⟩
+  · exact absurd (by rwa [rr.ri] at hc') hc
+  · exact ⟨⟨i1, hr'⟩, by rw [hpA']⟩
   have hst : mach_verify.segprod.stub_at c.pB mf l = ok none := by
     have hj1 := hj
     unfold mach_verify.segprod.jcc at hj1

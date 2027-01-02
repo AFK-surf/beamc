@@ -359,6 +359,7 @@ def recipe (f : ssa.SsaFunction) (ins : ssa.SsaInstr) (args : List Nat) : Recipe
     | [dst] => .effectExit dst e
     | _ => .unsupported
   | .CallApply dst _ _ _ none => .effect [dst]
+  | .CallApply dst _ _ _ (some e) => .effectExit dst e
   | .CallFun dst _ _ none => .effect [dst]
   | .Send dst _ _ _ => .effect [dst]
   | .MakeFun dst _ _ => .effect [dst]
@@ -2174,7 +2175,7 @@ theorem serialize_prim_notAdm {op : ssa.PrimOp} (out : alloc.vec.Vec Std.U8)
     (h11 : op ≠ .MapGetElements) (h12 : op ≠ .MapPutAssoc) (h13 : op ≠ .MapPutExact)
     (h18 : op ≠ .GetException) (h22 : op ≠ .ReRaise) (h48 : ∀ u segs, op ≠ .BsCreateBin u segs) (h49 : op ≠ .NifStart) :
     NotAdmittedPrim (BeamcCore.CertCheck.encode.serialize_prim op out) := by
-  unfold BeamcCore.CertCheck.encode.serialize_prim
+  unfold BeamcCore.CertCheck.encode.serialize_prim BeamcCore.CertCheck.ssa.prim_opcode
   cases op
   case IsFunctionArity => exact absurd rfl h2
   case HasMapFields => exact absurd rfl h8
@@ -2237,7 +2238,7 @@ theorem serialize_prim_admitted {op : ssa.PrimOp} {out out' : alloc.vec.Vec Std.
     · subst h8; unfold BeamcCore.CertCheck.encode.serialize_prim BeamcCore.CertCheck.ssa.prim_opcode at h
       simp only [bind_ok, BeamcCore.CertCheck.ssa.PRIM_HAS_MAP_FIELDS] at h
       have e := (Prod.mk.inj (Result.ok_injective h)).1; subst e
-      exact ⟨fun k => absurd (congrArg UScalar.val k) (by decide),
+      exact ⟨fun k => absurd (congrArg UScalar.val k) (by simp [BeamcCore.CertCheck.ssa.PRIM_MAP_GET_ELEMENTS]),
         fun _ => rfl,
         fun k => absurd (congrArg UScalar.val k) (by decide),
         fun k => absurd (congrArg UScalar.val k) (by decide),
@@ -4998,8 +4999,10 @@ theorem sound_new_rows (runtime : Runtime World) (p : Program) (s : State World)
       obtain ⟨rfl, rfl⟩ := rr
       exact sound_effect_barrier runtime p s (Or.inr (Or.inr (Or.inr (Or.inl ⟨m, fn, xs, rfl⟩)))) lowered operands
     | some e =>
-      simp only [recipe, extRecipe, baseRecipe] at rr
-      exact sound_unsupported runtime p s rr.2
+      simp only [recipe] at rr
+      obtain ⟨rfl, rfl⟩ := rr
+      unfold InstrSound
+      trivial
   case CallFun d fn xs exc =>
     cases exc with
     | none =>

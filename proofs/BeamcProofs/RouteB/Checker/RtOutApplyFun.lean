@@ -424,7 +424,7 @@ theorem fun_raised_site (S : ProgStat P abiReal row sigs) {g : Nat} (hg : g < P.
   obtain ⟨eA, eP, -, e4, e5, eF⟩ := S.shared g hg
   have hfun := fun_sem_of S K
   obtain ⟨w₁, hh⟩ := fun_holds hfun sat
-  refine ⟨atR, ?_, RetSiteOf.not_stepAt_resolver (by rw [fs]; exact (S.fn g hg).table) S.uniq atR, fun cal h => ?_⟩
+  refine ⟨atR, nh, ?_, RetSiteOf.not_stepAt_resolver (by rw [fs]; exact (S.fn g hg).table) S.uniq atR, fun cal h => ?_⟩
   · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ := AL.codeFun g hg _ _ cl hC n hcop
     exact ⟨ops, pcs, ⟨h1, by rw [fs]; exact h2, by rw [fs]; exact h3, by rw [ps]; exact h4, quiet, callers⟩, h5,
       by rw [ps]; exact h6⟩
@@ -662,7 +662,16 @@ theorem out_tailFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
     have shown := funUnwrap_shown P.prog.isApply ⟨_, X.func⟩ (shown_of_args X.args)
     have zero := fun_zero hh X.func X.arity X.args BL.xret0 AL.nonzero AL.code0 hz
     refine .resolver (fun_raised_site S hg BL K AL A.call hcop (s := movePc (R.T.st k.1) cl.pos.val) (hpid k.1 hin) ft rfl stack.1.2
-      (callers k.1 cl.pos.val (.rt .ApplyFun) hin (by rw [fk]; exact hcal) (fun h => h)) atR X src hn hcalS sat hz)
+      (callers k.1 cl.pos.val (.rt .ApplyFun) hin (by rw [fk]; exact hcal) (fun h => h)) atR (by
+        rintro ⟨-, q', hq', hrh⟩
+        have hfn : (movePc (R.T.st k.1) cl.pos.val).func = g := ft
+        rw [hfn] at hrh
+        obtain ⟨_, _, _, _, o3, _⟩ := hT.2.2
+        obtain ⟨_, _, _, _, hop3⟩ := BeamcProofs.RouteB.Checker.MacroWindow.resolver_handler_ops hrh
+        have hqp : q'.val = cl.pos.val := hq'.symm
+        rw [hqp] at hop3
+        rw [o3] at hop3
+        cases hop3) X src hn hcalS sat hz)
       fun q hq hkq => ?_
     obtain ⟨trs, pr, e, tn, rz, eff⟩ : ∃ (trs : Trace) (pr : Process World) (e : Exception), e.stacktrace = .nil ∧
         RaisesFrom P.runtime P.code σ1 trs e { σ1 with process := pr } ∧
@@ -1061,17 +1070,30 @@ theorem out_callFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
     obtain ⟨hs, -⟩ := A.bar
     have ok' := (F.table.inv ci hs).ok _ _ A.call
     have eqc := cl.eq
-    rw [hr] at eqc
-    obtain ⟨-, -, hrA⟩ := barrier_of_resOp ho eqc
+    rw [hr, hcop] at eqc
+    have hrA := (BeamcProofs.CertCheck.SegprodTrace.one_op_applyFun_step eqc).1
     have hres : mach_verify.segprod.resolver_call_at (P.W g).p0 (P.W g).mf cl.pos = ok true :=
-      resolver_call_at_congr (ok'.pb.2.trans (one_op_ext cl.eq).rest) hrA
+      resolver_call_at_congr ok'.pb.2 hrA
     obtain ⟨l, n1, o1, o2, o3⟩ := MacroWindow.resolver_ops hres
     have up1 : dep g (cl.pos.val + 1) = true := by
       have u3 := cs.run.depth.callInd _ _ _ _ ((opP _).trans o3)
       have u2 := (cs.run.depth.next _ _ _ ((opP _).trans o2) (by unfold BeamcProofs.Top.DepthKeeping; simp)).symm.trans u3
       exact (cs.run.depth.next _ _ _ ((opP _).trans o1) (by unfold BeamcProofs.Top.DepthKeeping; simp)).symm.trans u2
     refine .resolver (fun_raised_site S hg BL K AL A.call hcop (s := movePc (R.T.st k.1) cl.pos.val) (hpid k.1 hin) ft rfl stack.1.2
-      (callers k.1 cl.pos.val (.rt .ApplyFun) hin (by rw [fk]; exact hcal) (fun h => h)) atR X src hn hcalS sat hz)
+      (callers k.1 cl.pos.val (.rt .ApplyFun) hin (by rw [fk]; exact hcal) (fun h => h)) atR (by
+        rintro ⟨-, q', hq', hrh⟩
+        have hfn : (movePc (R.T.st k.1) cl.pos.val).func = g := ft
+        rw [hfn] at hrh
+        have hqp : q' = cl.pos := UScalar.eq_of_val_eq hq'.symm
+        rw [hqp] at hrh
+        obtain ⟨-, l1, -, -, -, hjcc, -, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hrh
+        rw [o2] at hjcc
+        cases Option.some.inj hjcc
+        have hpb := BeamcProofs.RouteB.Checker.ResolverTgt.resolver_prop hres o2
+        have hlp0 : LP (P.W g).mf (P.W g).p0.label_pos := by
+          rw [← ok'.pb.2.labelPos]; exact ok'.pb.1
+        exact BeamcProofs.RouteB.Checker.RtOutResolver.not_prop_of_resolver_handler_call hrh
+          o2 hlp0 F.table.below F.table.uniq hpb) X src hn hcalS sat hz)
       fun q hq hkq => ?_
     obtain ⟨trs, pr, e, tn, rz, eff⟩ : ∃ (trs : Trace) (pr : Process World) (e : Exception), e.stacktrace = .nil ∧
         RaisesFrom P.runtime P.code σ1 trs e { σ1 with process := pr } ∧
@@ -1543,15 +1565,15 @@ theorem enter_fun_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : R
       ∀ y, a ≤ y → y < a + 8 → (R.T.st k.1).proc.ctxAddrs y = false := fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)
   have ok' := (F.table.inv ci hs).ok _ _ A.call
   have e := cl.eq
-  rw [hr] at e
-  obtain ⟨-, -, hrA⟩ := barrier_of_resOp ho e
+  rw [hr, hcop] at e
+  have hrA := (BeamcProofs.CertCheck.SegprodTrace.one_op_applyFun_step e).1
   have hres : mach_verify.segprod.resolver_call_at (P.W g).p0 (P.W g).mf cl.pos = ok true :=
-    resolver_call_at_congr (ok'.pb.2.trans (one_op_ext cl.eq).rest) hrA
+    resolver_call_at_congr ok'.pb.2 hrA
   obtain ⟨l, n1, o1, o2, o3⟩ := resolver_ops hres
   obtain ⟨d, ab⟩ := A.absorb F.table
   have CL := cutLabels_of (S.facts g hg) F.entry
   obtain ⟨j', K, hkj⟩ := span_resolver (τ := trajOf R) r.frames r.pc S.prod F.table S.shared hg S.thunk CL hlt hin' hB
-    nB br fk ab ho hres ret
+    nB br fk ab ho (.inl hres) ret
   obtain rfl : j = j' := by omega
   have K : AtCheck P g R.T.st k.1 j k'.1 cl.sp cl.pos.val := K
   have hi1 : InLen R.T.len (j + 1) := hin'.le (by omega)

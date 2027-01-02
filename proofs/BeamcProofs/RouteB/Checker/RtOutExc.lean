@@ -3546,7 +3546,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         obtain ⟨hs, a', _, _, _, _, ha', -⟩ := A.bar
         exact ⟨hg, ci, hs, _, cl, (List.getElem?_eq_some_iff.mp ha').1, A.call, rfl, fun l h => by
           rw [hcop] at h; cases h⟩
-      refine ⟨⟨n0, hopS⟩, next, fun m hm e h => ?_, ?_, ?_, hr⟩
+      refine ⟨⟨n0, hopS⟩, next, fun m hm e h => ?_, ?_, ?_, ?_, hr⟩
       · obtain ⟨op', ho, hs'⟩ := r.stub m hm h
         have ho' : P.prog.opAt (R.T.st m).func (R.T.st m).m.pc = some op' := ho
         rw [e, hopS] at ho'; cases ho'
@@ -3560,6 +3560,29 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         rw [fk]
         exact BeamcProofs.RouteB.Checker.RetSiteOf.retSite_of F.table hg nx K cl.atOp
           (.inl ⟨.Prim, n0, hcop, .inr trivial⟩) st
+      · rintro ⟨q, hq, hres⟩
+        have hfn : (movePc (R.T.st k.1) cl.pos.val).func = g := fk
+        rw [hfn] at hres
+        rcases hq with hq | hq
+        · have hqp : q.val = cl.pos.val := by
+            have hpc : (movePc (R.T.st k.1) cl.pos.val).m.pc = cl.pos.val := rfl
+            omega
+          obtain ⟨-, l1, -, -, -, hjcc, -, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hres
+          rw [hqp] at hjcc
+          have := K.jcc.symm.trans hjcc
+          cases this
+          have ok' := (F.table.inv ci A.bar.1).ok _ _ A.call
+          have hlp0 := ok'.pb.1
+          rw [ok'.pb.2.labelPos] at hlp0
+          exact BeamcProofs.RouteB.Checker.RtOutResolver.not_prop_of_resolver_handler_call hres
+            (by rw [hqp]; exact K.jcc) hlp0 F.table.below F.table.uniq K.prop
+        · have hqp : cl.pos.val = q.val + 4 := by
+            have hpc : (movePc (R.T.st k.1) cl.pos.val).m.pc = cl.pos.val := rfl
+            omega
+          obtain ⟨-, _, l_chk, _, _, _, _, _, _, hlbl, -⟩ :=
+            BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hres
+          rw [← hqp, cl.atOp, hcop] at hlbl
+          cases hlbl
     -- extract RowSem.holds .prim
     have hholds := sat
     unfold MachEv.RowSat at hholds
@@ -3777,9 +3800,15 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             · have ho : P.prog.opAt (R.T.st k.1).func cl.pos.val = _ := ho
               rw [fk, hopP] at ho; cases ho; rcases hy with e | e | e | e <;> cases e)
           (fun sp h => by rw [hcop] at h; cases h) nf
+          (fun np => PlainLand.noHandler_boundary S r (WTrace.hop_in hop).2
+            (by
+              rcases id hop with ⟨h, -⟩ | ⟨-, -, -, hB, -⟩
+              · exact absurd he (Nat.ne_of_lt h)
+              · rwa [← r.B])
+            np hg fE)
         have trav' : R.ATrav k0 (i + 1) (k'.1, 0) := by
           rw [← hk0]
-          exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window⟩ fk cb.frames
+          exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window, land.handler⟩ fk cb.frames
         have named : n0 ≠ opt_verify.seg.NONE := by
           rcases (cs.run.rowRoots g cl.pos.val _ hcal (.inl coll)).1 with ⟨_, _, h, -⟩ | ⟨_, _, h, -⟩ | ⟨s', n', h, hn⟩
           · cases h.symm.trans hopP
@@ -4263,9 +4292,15 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         (fun h => by
           obtain ⟨r1d, hr1d, hdescd⟩ := BM.desc
           exact noFail_hasMapFields fE cb.pc (cl.atOp.trans (congrArg some hcop)) hr1d hdescd h)
+        (fun np => PlainLand.noHandler_boundary S r (WTrace.hop_in hop).2
+          (by
+            rcases id hop with ⟨h, -⟩ | ⟨-, -, -, hB, -⟩
+            · exact absurd he (Nat.ne_of_lt h)
+            · rwa [← r.B])
+          np hg fE)
       have trav' : R.ATrav k0 (i + 1) (k'.1, 0) := by
         rw [← hk0]
-        exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window⟩ fk cb.frames
+        exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window, land.handler⟩ fk cb.frames
       have named : n0 ≠ opt_verify.seg.NONE := by
         rcases (cs.run.rowRoots g cl.pos.val _ hcal (.inl coll)).1 with ⟨_, _, h, -⟩ | ⟨_, _, h, -⟩ | ⟨s', n', h, hn⟩
         · cases h.symm.trans hopP
@@ -4724,9 +4759,15 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               · have ho : P.prog.opAt (R.T.st k.1).func cl.pos.val = _ := ho
                 rw [fk, hopP] at ho; cases ho; rcases hy with e | e | e | e <;> cases e)
             (fun sp h => by rw [hcop] at h; cases h) nf
+            (fun np => PlainLand.noHandler_boundary S r (WTrace.hop_in hop).2
+              (by
+                rcases id hop with ⟨h, -⟩ | ⟨-, -, -, hB, -⟩
+                · exact absurd he (Nat.ne_of_lt h)
+                · rwa [← r.B])
+              np hg fE)
           have trav' : R.ATrav k0 (i + 1) (k'.1, 0) := by
             rw [← hk0]
-            exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window⟩ fk cb.frames
+            exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window, land.handler⟩ fk cb.frames
           have named : n0 ≠ opt_verify.seg.NONE := by
             rcases (cs.run.rowRoots g cl.pos.val _ hcal (.inl coll)).1 with ⟨_, _, h, -⟩ | ⟨_, _, h, -⟩ | ⟨s', n', h, hn⟩
             · cases h.symm.trans hopP
@@ -5246,9 +5287,15 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             · have ho : P.prog.opAt (R.T.st k.1).func cl.pos.val = _ := ho
               rw [fk, hopP] at ho; cases ho; rcases hy with e | e | e | e <;> cases e)
           (fun sp h => by rw [hcop] at h; cases h) nf
+          (fun np => PlainLand.noHandler_boundary S r (WTrace.hop_in hop).2
+            (by
+              rcases id hop with ⟨h, -⟩ | ⟨-, -, -, hB, -⟩
+              · exact absurd he (Nat.ne_of_lt h)
+              · rwa [← r.B])
+            np hg fE)
         have trav' : R.ATrav k0 (i + 1) (k'.1, 0) := by
           rw [← hk0]
-          exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window⟩ fk cb.frames
+          exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window, land.handler⟩ fk cb.frames
         have named : n0 ≠ opt_verify.seg.NONE := by
           rcases (cs.run.rowRoots g cl.pos.val _ hcal (.inl coll)).1 with ⟨_, _, h, -⟩ | ⟨_, _, h, -⟩ | ⟨s', n', h, hn⟩
           · cases h.symm.trans hopP
@@ -7945,9 +7992,15 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         cases ho
         rcases hy with e | e | e | e <;> cases e)
     (fun sp h => by rw [hcop] at h; cases h) nf
+    (fun np => PlainLand.noHandler_boundary S r (WTrace.hop_in hop).2
+      (by
+        rcases id hop with ⟨h, -⟩ | ⟨-, -, -, hB, -⟩
+        · exact absurd he (Nat.ne_of_lt h)
+        · rwa [← r.B])
+      np hg fE)
   have trav' : R.ATrav k0 (i + 1) (k'.1, 0) := by
     rw [← hk0]
-    exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window⟩ fk cb.frames
+    exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window, land.handler⟩ fk cb.frames
   have named : n0 ≠ opt_verify.seg.NONE := by
     rcases (cs.run.rowRoots g cl.pos.val _ hcal (.inl coll)).1 with ⟨_, _, h, -⟩ | ⟨_, _, h, -⟩ | ⟨s', n', h, hn⟩
     · cases h.symm.trans hopP

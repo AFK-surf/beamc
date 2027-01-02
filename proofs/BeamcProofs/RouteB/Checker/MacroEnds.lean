@@ -148,5 +148,9 @@ theorem macroFacts_of {σ0 : State World} {thunkOf : Nat → Option MachEv.Thunk
       rwa [hF.bounds] at this
     exact absurd he (endsIn_of (by omega) hin hB)
   windowEnds := fun hin hw => windowEnds_of hP hin hw
+  handlerEnds := fun hin ⟨i, h1, h2, hr, z⟩ =>
+    not_ends_running (handler_state hP hin h1 (by omega) hr z).1
+  handlerStep := fun hin hr z =>
+    ((handler_state hP hin (by omega) (by omega) hr z).2.2 rfl).1
 
 end BeamcProofs.RouteB.Checker.MacroEnds

@@ -1,6 +1,7 @@
 import BeamcProofs.RouteB.Checker.PrimStep
 import BeamcProofs.RouteB.Checker.RaiseFrom
 import BeamcProofs.RouteB.Checker.RtOutMakeFun
+import BeamcProofs.RouteB.Checker.RtOutResolver
 
 /-!
 # What a primitive's call did, on the run (`StepFacts.out` at `Prim`; EXC-RAW)
@@ -1025,7 +1026,7 @@ theorem prim_site (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
     exact ⟨hg, ci, hs, _, cl, (List.getElem?_eq_some_iff.mp ha').1, A.call, rfl, fun l h => by
       rw [hcop] at h
       cases h⟩
-  refine ⟨⟨n0, hopS⟩, ?_, fun m hm e h => ?_, ?_, ?_, ?_⟩
+  refine ⟨⟨n0, hopS⟩, ?_, fun m hm e h => ?_, ?_, ?_, ?_, ?_⟩
   · obtain ⟨thunkOf, unpack, exportOf, htbl⟩ := S.tbl
     rw [htbl]
     rfl
@@ -1046,6 +1047,27 @@ theorem prim_site (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
   · show RetSite P (R.T.st k.1).func (cl.pos.val + 1)
     rw [fk]
     exact retSite_of F.table hg nx K cl.atOp ops st
+  · rintro ⟨q, hq, hres⟩
+    have hfn : (movePc (R.T.st k.1) cl.pos.val).func = g := fk
+    rw [hfn] at hres
+    rcases hq with hq | hq
+    · have hqp : q.val = cl.pos.val := by
+        have hpc : (movePc (R.T.st k.1) cl.pos.val).m.pc = cl.pos.val := rfl
+        omega
+      obtain ⟨-, l_rerr, -, -, -, hjcc, -, -, -⟩ :=
+        BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hres
+      have ok' := (F.table.inv ci A.bar.1).ok _ _ A.call
+      have hlp0 := ok'.pb.1
+      rw [ok'.pb.2.labelPos] at hlp0
+      exact BeamcProofs.RouteB.Checker.RtOutResolver.not_prop_of_resolver_handler_call hres
+        (by rw [hqp]; exact K.jcc) hlp0 F.table.below F.table.uniq K.prop
+    · have hqp : q.val + 4 = cl.pos.val := by
+        have hpc : (movePc (R.T.st k.1) cl.pos.val).m.pc = cl.pos.val := rfl
+        omega
+      obtain ⟨_, _, l_chk, _, _, _, _, _, _, hlbl, _, _, _, _⟩ :=
+        BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hres
+      rw [hqp, cl.atOp, hcop] at hlbl
+      cases hlbl
   · exact reRaise_raises S hg Q safe nh1 named
 
 end Run

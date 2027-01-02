@@ -155,6 +155,7 @@ theorem unw_ret_step {n x x' : Nat} {σs g : State World} {pre : Trace} {e : Exc
         TgtBack P mabi row K (R.T.st (n + 1)) ∧
         Stacked P mabi R (StackRL P mabi R row) (homeCsr P.arch P.prog (R.T.st (n + 1))) ks
           ⟨landed K.cont xh e, rest, g.process⟩ (n + 1, 0) ∧
+        TgtBack P mabi row K (R.T.st (n + 1)) ∧
         ∀ K2 ∈ ks.head?, AtCall P.arch P.prog K2.call (R.T.st (n + 1))) := by
   have hin : InLen R.T.len (n + 1) := (WTrace.hop_in hop).2
   have hstep := R.T.step n hin
@@ -233,7 +234,7 @@ theorem unw_ret_step {n x x' : Nat} {σs g : State World} {pre : Trace} {e : Exc
       CalleeRun.stackK_pop (σs' := ⟨landed K.cont xh e, cts, g.process⟩) sk h0 m.lims m.exit m.call
     refine ⟨cts, h0, rf.lands h0 hch, hev_nil, hpc', m.ret, hexc', tb,
       ⟨⟨⟨run', by rw [m.proc]; exact np⟩, sk', ?_, ?_, sl.lands h0 xh e,
-        held_lands sl hd.clear h0 hch hexc' nil⟩, hent ent.2, pend'⟩, atCaller⟩
+        held_lands sl hd.clear h0 hch hexc' nil⟩, hent ent.2, pend'⟩, tb, atCaller⟩
     · exact ahead.keep rfl rfl rfl (by rw [m.proc]) (by rw [m.proc]) (by rw [m.proc])
         (by rw [m.view]; exact BeamcProofs.CertCheck.CutWalk.viewLe_refl _)
     · show RetChain P ks (R.T.st (n + 1)).func

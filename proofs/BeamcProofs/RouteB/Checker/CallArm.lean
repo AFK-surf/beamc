@@ -271,7 +271,9 @@ theorem call_arm_with (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = Cut
     ⟨⟨by rw [hs']; exact hrunning, by rw [hproc]; exact noexit⟩, ?_, ?_, ?_⟩ hcsr pend' safe'⟩
   · show eraseInternalEvents (List.append tr1 tr2) = eraseInternalEvents ([] : Trace)
     exact (eraseInternalEvents_append tr1 tr2).trans (by rw [er, er2]; rfl)
-  · refine stackK_call lay fc ck push sk rfl ?_ resume hopi nt e rs sep hlc
+  · refine stackK_call lay fc ck push sk rfl ?_ resume hopi nt e rs sep hlc (fun h' => by
+      dsimp only [movePc]
+      exact hnlc h')
     show _ :: σ1.stack = _ :: σs.stack
     rw [pk.stack]
   · exact ahead.keep pk.world pk.mailbox pk.pid (by rw [hproc]) (by rw [hproc]) (by rw [hproc])
@@ -318,6 +320,7 @@ theorem call_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
     (still : BeamcProofs.CertCheck.CaughtPos.CaughtPos P.code σs → BeamcProofs.CertCheck.CaughtPos.CaughtPos P.code σ1)
     (hnlc : ¬ LocalCheck P (R.T.st k.1).func c.pos.val)
     {ds : List BeamcCore.Opt.ssa.ValId}
+    (hnlc : ¬ MacroBounds.LocalCheckOrLabel P (R.T.st k.1).func c.pos.val)
     (step : FullSsa.step (P.X g).runtime (P.X g).code σ1 = .next tr2 (entered (P.X g).runtime
       { σ1 with stack := callCont σ1 (ds.map (slot (P.X g).entry)) :: σ1.stack } (P.X f.val).m (P.X f.val).base vs))
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step (P.X g).runtime (P.X g).code) σ1)

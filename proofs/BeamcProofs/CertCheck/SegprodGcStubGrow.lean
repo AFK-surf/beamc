@@ -240,10 +240,11 @@ theorem segSound_gc_stubGrow {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs :
         ∀ r, homeCsr Arch.x86 P { s with m := m0 } r = homeCsr Arch.x86 P s r ∧
           homeCsr Arch.x86 P { s' with m := mF } r = homeCsr Arch.x86 P s' r := by
   have h := c.eq
+  have hat := c.atOp
   rw [hr] at h
-  generalize c.op = op at h hop
+  generalize c.op = op at h hop hat
   subst hop
-  obtain ⟨hj, hsp, -⟩ := BeamcProofs.CertCheck.SegprodTrace.one_op_jcc_stub hst (by simp) h
+  obtain ⟨hj, hsp, -⟩ := BeamcProofs.CertCheck.SegprodTrace.one_op_jcc_stub hst hat (by simp) h
   obtain ⟨roots, kept, hgc, hroots, -, -, -⟩ := jcc_stub_gc hst hj
   obtain ⟨q, -, -, sg, hsg, room, -, hk, huniq⟩ := hgc
   obtain ⟨rr, -, hsplit, hbr⟩ := hroots

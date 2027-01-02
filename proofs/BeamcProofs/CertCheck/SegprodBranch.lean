@@ -212,6 +212,7 @@ macro "new_step" : tactic => `(tactic| (
     | refine (rt_row_call_new hx).trans ?_
     | refine (apply_mfa_tail_new hx).trans ?_
     | refine (apply_mfa_call_new hx).trans ?_
+    | refine (apply_handler_call_new hx).trans ?_
     | refine (call_ind_new hx).trans ?_
     | skip))
 
@@ -446,6 +447,16 @@ theorem apply_mfa_tail_new {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mac
   new_auto
 
 set_option maxHeartbeats 3000000 in
+/-- **`apply_handler_call`** (`CallRt ApplyMfa` inside a `try/catch` handler) pushes no branch. -/
+theorem apply_handler_call_new {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {pos : Usize} {s : I64} {op : U32} {lead : Usize}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (h : mach_verify.segprod.apply_handler_call p mf ar pos s op lead = ok (r, p', ar')) :
+    New NotBr p p' := by
+  unfold mach_verify.segprod.apply_handler_call at h
+  new_auto
+
+set_option maxHeartbeats 3000000 in
 /-- **`apply_tail`** (`CallRt ApplyMfa` / `ApplyFun` before a tail jump) hands no step back. -/
 theorem apply_mfa_tail_nb {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {ar : XA} {pos : Usize} {s : I64} {first prev : U32} {op : U32} {lead : Usize}
@@ -564,7 +575,8 @@ theorem jcc_new {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
             | (exact (ok_third h).symm)
             | (rw [bind_eq_ok] at h
                obtain ⟨_, -, h⟩ := h
-               try simp only [uncurry_eq] at h)
+               try simp only [uncurry_eq] at h
+               try simp only [uncurry_apply_pair] at h)
             | (split at h <;> try subst_vars)
             | (simp only at h)
             | (dsimp only at h))
@@ -573,7 +585,58 @@ theorem jcc_new {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
         refine New.mono (Q := NotBr) ?_ JccQ.of_notBr
         have h := h9
         clear h9
-        new_auto
+        obtain ⟨cf, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        split at h
+        · obtain ⟨p3, hp3, h⟩ := (bind_eq_ok _ _ _).mp h
+          have e3 : New NotBr p2 p3 := by
+            split at hp3
+            · obtain ⟨_, -, hp3⟩ := (bind_eq_ok _ _ _).mp hp3
+              have e := Result.ok_injective hp3; subst e
+              exact ⟨Ext.excBranches _ _, fun j b hj hb => by
+                have hlt := (List.getElem?_eq_some_iff.mp hb).1
+                dsimp only at hlt
+                omega⟩
+            · have e := Result.ok_injective hp3; subst e; exact .refl _
+          refine e3.trans ?_
+          obtain ⟨⟨p4, _⟩, hp4, h⟩ := (bind_eq_ok _ _ _).mp h
+          simp only [uncurry_eq] at h
+          refine (link_new hp4).trans ?_
+          obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          split at h
+          · obtain ⟨⟨_, p5⟩, hp5, h⟩ := (bind_eq_ok _ _ _).mp h
+            simp only [uncurry_eq] at h
+            refine (push_edge_new hp5).trans ?_
+            obtain ⟨cf1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            cases cf1 with
+            | Continue val1 =>
+              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨⟨ss, back⟩, hm, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨sk, hsk, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              have ep := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
+              subst ep
+              obtain ⟨hlt, -, hset⟩ := index_mut_elem hm
+              have hsk' : skel sk = skel ss.kind := by
+                cases hks : ss.kind <;> rw [hks] at hsk <;>
+                  simp only [Result.ok.injEq] at hsk <;> subst hsk <;> rfl
+              refine ⟨Ext.setKind hm hsk'.symm, fun j b hj hb => by
+                have := (List.getElem?_eq_some_iff.mp hb).1
+                rw [hset, List.length_set] at this; omega⟩
+            | Break _ =>
+              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              have ep := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
+              subst ep; exact .refl _
+          · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            have ep := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
+            subst ep; exact .refl _
+        · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          have ep := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
+          subst ep; exact .refl _
 
 /-! ## `one_op`, op by op -/
 
@@ -815,8 +878,9 @@ theorem one_op_new_Jcc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.ma
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Jcc x0 x1) pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub')) :
     New (OpQ ar ar' (.Jcc x0 x1)) p p' ∧ StepNB r := by
-  rcases one_op_jcc_split h with ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, -, hr⟩ | ⟨h1, rfl, rfl⟩
+  rcases one_op_jcc_split h with ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, -, hr⟩ | ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, _, _, _, _, _, hr⟩ | ⟨h1, rfl, rfl⟩
   · exact ⟨New.refl _, fun k ws hk => absurd hk (past_check_noStep hr k ws)⟩
+  · exact ⟨New.refl _, fun k ws hk => by rw [hr] at hk; cases hk⟩
   · exact ⟨jcc_new h1, jcc_nb h1⟩
 
 set_option maxHeartbeats 1000000 in
@@ -1229,6 +1293,18 @@ theorem one_op_new_CallRt {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach
     exact ⟨⟨Ext.refl _, fun j b hj hb => by
       have : j < p.steps.val.length := (List.getElem?_eq_some_iff.mp hb).1
       omega⟩, bs_call_nb h1⟩
+  | ApplyMfa =>
+    obtain ⟨⟨-, -, h1⟩ | ⟨-, -, h1, -, -⟩ | ⟨-, h1, -, -⟩, -⟩ := one_op_applyMfa h
+    · exact ⟨apply_mfa_tail_new h1, apply_mfa_tail_nb h1⟩
+    · refine ⟨apply_handler_call_new h1, ?_⟩
+      rcases apply_handler_call_cases h1 with ⟨⟨_, rfl⟩, -⟩ | ⟨_, _, _, _, rfl, -⟩
+      · intro _ _ hk; cases hk
+      · intro _ _ hk; cases hk; trivial
+    · exact ⟨apply_mfa_call_new h1, apply_mfa_call_nb h1⟩
+  | ApplyFun =>
+    obtain ⟨⟨-, h1⟩ | ⟨-, h1, -, -⟩, -⟩ := one_op_applyFun h
+    · exact ⟨apply_mfa_tail_new h1, apply_mfa_tail_nb h1⟩
+    · exact ⟨apply_mfa_call_new h1, apply_mfa_call_nb h1⟩
   | _ =>
     unfold mach_verify.segprod.one_op at h
     simp only at h

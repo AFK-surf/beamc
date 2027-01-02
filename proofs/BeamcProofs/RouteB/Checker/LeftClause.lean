@@ -158,8 +158,9 @@ theorem left_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
       · exact h1 f n (h.symm.trans hf)
       · exact h2 n (h.symm.trans hf)
       · exact h3 n (h.symm.trans hf)
-    have he : k.2 = R.E k.1 := StepArm.macro_at fn hRB hC hE abs hg CL stubB sf trav hop hI ep H.path H.here H.call
-      (fun _ h => nop h nofun nofun nofun) (fun _ _ h => nop h nofun nofun nofun) fun h => EmptySel.lead_notTail h tl
+    have he : k.2 = R.E k.1 := StepArm.macro_at fn hP.ops hRB hC hE abs (EmptyMoved.hnd_of hP (τ := EmptyWire.trajOf R)) (EmptyMoved.htr_of hP h0 hz (τ := EmptyWire.trajOf R)) hg CL stubB sf trav hop hI ep H.path H.here H.call
+      (fun _ h => nop h nofun nofun nofun) (fun _ _ h => nop h nofun nofun nofun) (fun h => EmptySel.lead_notTail h tl)
+      (fun h => (h tl).elim)
     obtain ⟨safe, leaves, hcsr⟩ := BeamcProofs.CertCheck.LeftVals.left_xret_vals R0 gcG H.path.2.1 H.tgt H.hpc
       H.hs H.iter H.body (H.left la) H.facts H.run lk lf S.heap S.ret (by rw [e1]; exact al8)
       (by rw [e1]; exact fun a h1 h2 y hy1 hy2 => sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) sep.1)) (T.inv ci H.hs) en no
@@ -346,9 +347,64 @@ theorem left_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
   · exact (BeamcProofs.CertCheck.CutWalk.no_trap_call R0 gcG H.path.2.1 H.tgt H.run H.body H.facts (F.ends ci) lk lf
       S.stat cl H.call ht).elim
   have nop : ∀ {o : beamc_core.mach.MachOp}, cl.op = o → o ≠ .Ret → False := fun h hn => hn (h.symm.trans hret)
-  have he : k.2 = R.E k.1 := StepArm.macro_at fn hRB hC hE abs hg CL stubB sf trav hop hI ep H.path H.here H.call
-    (fun _ h => nop h nofun) (fun _ _ h => nop h nofun) fun h => by
-      rcases h with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> exact nop h nofun
+  have he : k.2 = R.E k.1 := StepArm.macro_at fn hP.ops hRB hC hE abs (EmptyMoved.hnd_of hP (τ := EmptyWire.trajOf R)) (EmptyMoved.htr_of hP h0 hz (τ := EmptyWire.trajOf R)) hg CL stubB sf trav hop hI ep H.path H.here H.call
+    (fun _ h => nop h nofun) (fun _ _ h => nop h nofun)
+    (fun h => by rcases h with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> exact nop h nofun)
+    (fun _ => by
+      obtain ⟨c1, hc1, o, -⟩ := (T.inv ci H.hs).get _ _ H.step
+      rw [H.call] at hc1; cases hc1
+      have hlen : cl.pA.steps.val.length ≤ cl.pB.steps.val.length + 1 ∧
+          ∀ k ws, cl.r ≠ .Ok (.Step k ws) := by
+        have e := cl.eq; rw [hret] at e
+        unfold mach_verify.segprod.one_op at e
+        obtain ⟨⟨r0, ar1⟩, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+        obtain ⟨cf, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+        cases cf with
+        | Continue val =>
+          obtain ⟨⟨r1, p1⟩, hpe, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+          have h1 : p1.steps.val.length ≤ cl.pB.steps.val.length + 1 := by
+            rcases BeamcProofs.CertCheck.SegprodTrace.push_end_ok hpe with ⟨-, rfl⟩ | ⟨_, -, -, hs, -, -⟩
+            · exact Nat.le_succ _
+            · simp [hs]
+          obtain ⟨cf1, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+          cases cf1 with
+          | Continue val1 =>
+            obtain ⟨⟨p2, f1⟩, hl, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+            have h2 := (BeamcProofs.CertCheck.SegprodTrace.link_mono hl).2.1
+            have e' := Result.ok_injective e
+            simp only [Prod.mk.injEq] at e'
+            refine ⟨by rw [← e'.2.1, h2]; exact h1, fun _ _ hk => by rw [← e'.1] at hk; cases hk⟩
+          | Break res =>
+            obtain ⟨r2, hr2, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+            have e' := Result.ok_injective e
+            simp only [Prod.mk.injEq] at e'
+            refine ⟨by rw [← e'.2.1]; exact h1, fun _ _ hk => ?_⟩
+            rw [← e'.1] at hk
+            unfold core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual at hr2
+            cases res with
+            | Ok x => cases x
+            | Err e0 =>
+              obtain ⟨_, -, hr2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr2
+              have hr2' := Result.ok_injective hr2
+              rw [← hr2'] at hk; cases hk
+        | Break res =>
+          obtain ⟨r1, hr1, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+          have e' := Result.ok_injective e
+          simp only [Prod.mk.injEq] at e'
+          refine ⟨by rw [← e'.2.1]; exact Nat.le_succ _, fun _ _ hk => ?_⟩
+          rw [← e'.1] at hk
+          unfold core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual at hr1
+          cases res with
+          | Ok x => cases x
+          | Err e0 =>
+            obtain ⟨_, -, hr1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr1
+            have hr1' := Result.ok_injective hr1
+            rw [← hr1'] at hk; cases hk
+      cases o with
+      | stepped h _ _ _ => exact absurd h (hlen.2 _ _)
+      | inCall _ hb _ _ =>
+        have hlt := (List.getElem?_eq_some_iff.mp hb).1
+        omega)
   obtain ⟨d, ab⟩ := absorb_here H.pos H.call
     (fun h => by rcases h with ⟨_, _, -, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> exact nop h nofun) fun _ _ h => nop h nofun
   obtain ⟨safe, leaves, hcsr⟩ := BeamcProofs.CertCheck.LeftVals.left_ret_vals R0 gcG H.path.2.1 H.tgt H.hpc H.hs

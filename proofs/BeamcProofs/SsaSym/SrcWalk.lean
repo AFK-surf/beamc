@@ -5178,7 +5178,7 @@ theorem sym_nokey {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.
   case CallApply dst md fn xs exc =>
     cases exc with
     | none => exact absurd rfl (ne [dst])
-    | some e => exact absurd rfl nu
+    | some e => exact absurd rfl (nx dst e)
   case CallFun dst fn xs exc =>
     cases exc with
     | none => exact absurd rfl (ne [dst])

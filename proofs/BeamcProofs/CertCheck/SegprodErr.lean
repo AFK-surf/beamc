@@ -98,6 +98,7 @@ macro "nz_auto" : tactic => `(tactic| (
          | (have hz := apply_mfa_tail_nz hx)
          | (have hz := apply_words_nz hx)
          | (have hz := apply_mfa_call_nz hx)
+         | (have hz := apply_handler_call_nz hx)
          | skip)
        (try simp only [uncurry_eq] at h2)
        (try simp only at h2)
@@ -283,12 +284,22 @@ variable {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFun
   {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
   {r : core.result.Result mach_verify.segprod.Op U16}
 
+/-- **`apply_handler_call`** (`CallRt ApplyMfa` for a `try/catch` handler) is refused with an `ERR_*` constant only. -/
+theorem apply_handler_call_nz {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar : XA} {pos : Usize} {s : I64} {op : U32} {lead : Usize}
+    {x : core.result.Result mach_verify.segprod.Op U16 × mach_verify.segprod.Prod × XA}
+    (hx : mach_verify.segprod.apply_handler_call p mf ar pos s op lead = ok x) : ErrNZ x.1 := by
+  obtain ⟨r, p', ar'⟩ := x
+  have h := hx
+  clear hx
+  unfold mach_verify.segprod.apply_handler_call at h
+  nz_auto
+
 set_option maxHeartbeats 2000000 in
 /-- A refused `CallRt` other than `Raise`. -/
 theorem one_op_nz_CallRt {sym : beamc_core.mach.RtSym} {k} (hs : sym ≠ .Raise)
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt sym k) pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub')) : ErrNZ r := by
-  unfold mach_verify.segprod.one_op at h
   cases sym with
   | Raise => exact absurd rfl hs
   | BsStartMatch | BsMatch =>
@@ -322,7 +333,17 @@ theorem one_op_nz_CallRt {sym : beamc_core.mach.RtSym} {k} (hs : sym ≠ .Raise)
       obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
       obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
       have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e'; cases e'.1.trans hr
+  | ApplyMfa =>
+    obtain ⟨⟨-, -, h1⟩ | ⟨-, -, h1, -, -⟩ | ⟨-, h1, -, -⟩, -⟩ := one_op_applyMfa h
+    · exact apply_mfa_tail_nz h1
+    · exact apply_handler_call_nz h1
+    · exact apply_mfa_call_nz h1
+  | ApplyFun =>
+    obtain ⟨⟨-, h1⟩ | ⟨-, h1, -, -⟩, -⟩ := one_op_applyFun h
+    · exact apply_mfa_tail_nz h1
+    · exact apply_mfa_call_nz h1
   | _ =>
+    unfold mach_verify.segprod.one_op at h
     try simp only at h
     nz_auto
 

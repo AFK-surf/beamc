@@ -1643,6 +1643,12 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
         (fun j' h _ => not_bifRaised (h := heapView P.arch P.prog (R.T.st k'.1)) (v := v)
           (by rw [← h]; exact hres))
         (fun sp h => by rw [hcop] at h; cases h; rcases hsym with h' | h' <;> cases h') nf
+        (fun np => PlainLand.noHandler_boundary S r (WTrace.hop_in hop).2
+          (by
+            rcases id hop with ⟨h, -⟩ | ⟨-, -, -, hB, -⟩
+            · exact absurd he (Nat.ne_of_lt h)
+            · rwa [← r.B])
+          np hg fE)
       have hv' : LaneRepr (heapView (P.X g).arch (P.X g).prog (R.T.st k'.1)) .Term
           ((R.T.st k'.1).m.regs P.arch.retReg) v := by
         rw [eA, eP]; exact hres
@@ -1732,7 +1738,7 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
             ar4s_t, st2s_t, ps0_t, al', smf0_t, q2, h1, h2, h3, h4, h5, h6, h7, h8, h9, .event (.iter w hi') hte' hsmf⟩
         have trav' : R.ATrav k0 (i + 1) (k'.1, 0) := by
           rw [← hk0]
-          exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window⟩ fk cb.frames
+          exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window, land.handler⟩ fk cb.frames
         obtain ⟨RR, HH, pw1, pw2, pw3⟩ := pwo trav' hA hT1 rfl
         have seenA : seen (P.X g) (P.W g) ci' (R.T.st k.1) y' = R.T.st k.1 := by
           unfold seen
@@ -2219,8 +2225,8 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
           ⟨(P.W g).mf.ops.val, pcs, U g _ _ hcode hpos hlen, by rw [show (movePc (R.T.st k.1) cl.pos.val).func = g from fk]; exact hcode,
             by rw [show (movePc (R.T.st k.1) cl.pos.val).func = g from fk]; exact hrcP, hpcs0, hnj, hcar⟩,
           stack.1.2,
-          callers k.1 cl.pos.val (.rt sym) (hin'.le (Nat.le_of_lt hlt))
-            (by rw [fk]; exact hcal) (by rcases hsym with rfl | rfl <;> simp [CallChecks.Quiet]),
+          fun fr hfr => callers k.1 cl.pos.val (.rt sym) (hin'.le (Nat.le_of_lt hlt))
+            (by rw [fk]; exact hcal) (by rcases hsym with rfl | rfl <;> simp [CallChecks.Quiet]) fr hfr,
           by rw [show (movePc (R.T.st k.1) cl.pos.val).func = g from fk]; exact not_localCheck_of_arithWindow hw hprop'⟩
         exact rowThrows_arith sem hva hvb hval ⟨σ1, hlast⟩
       · have hup : dep (R.T.st k'.1).func (R.T.st k'.1).m.pc = true ∨
@@ -2303,7 +2309,10 @@ theorem rtPre_arith {P : WProg World} {s0 : MachEv.State World} {σ0 : State Wor
   have nW : ¬ InWindow P τ.st n := fun h => by
     rw [(window_state S.prod hin h).2] at hc
     cases hc
-  rcases here_followed b S hin (Nat.le_refl n) runs H nS nW with ⟨g, body⟩ | hp
+  have nH : ¬ InHandler P τ.st n := fun ⟨j, h1, h2, hres, z⟩ => by
+    rw [(MacroWindow.handler_state S.prod hin h1 (by omega : n < j + 9) hres z).2.1] at hc
+    cases hc
+  rcases here_followed b S hin (Nat.le_refl n) runs H nS nW nH with ⟨g, body⟩ | hp
   swap
   · rw [noCall_of_prop hp] at hc
     cases hc
