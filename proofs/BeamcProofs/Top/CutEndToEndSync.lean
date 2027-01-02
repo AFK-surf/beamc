@@ -5883,6 +5883,44 @@ theorem relR_pre_resumableSyncOf_of_quiet_prefix
   have hrelD := relR_pre_drain_of_quiet_prefix pair0D pair'D spanD hpreD hkn hq hbound
   exact ⟨htgtPidWorld.1.trans hpid0, htgtPidWorld.2.trans hworld0, hrelD⟩
 
+private theorem segment_unique' {step : FullMachine.State World → TracedStep (FullMachine.State World)}
+    {a b c : FullMachine.State World} {n : Nat} {p q : Trace}
+    (first : Opt.FullPassSound.Segment step a n p b)
+    (second : Opt.FullPassSound.Segment step a n q c) : p = q ∧ b = c := by
+  induction first generalizing q c with
+  | nil => cases second; exact ⟨rfl, rfl⟩
+  | cons ran _ ih =>
+    cases second with
+    | cons next rest =>
+      obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic ran next
+      obtain ⟨rfl, rfl⟩ := ih rest
+      exact ⟨rfl, rfl⟩
+
+private theorem segment_split' {step : FullMachine.State World → TracedStep (FullMachine.State World)}
+    {a b : FullMachine.State World} {n k : Nat} {trace : Trace}
+    (segment : Opt.FullPassSound.Segment step a n trace b) (within : k ≤ n) :
+    ∃ pre mid post, Opt.FullPassSound.Segment step a k pre mid ∧
+      Opt.FullPassSound.Segment step mid (n - k) post b ∧ trace = pre ++ post := by
+  induction segment generalizing k with
+  | nil =>
+    have : k = 0 := by omega
+    subst k
+    exact ⟨[], _, [], .nil _, .nil _, rfl⟩
+  | @cons start head mid n tail stop first rest ih =>
+    cases k with
+    | zero => exact ⟨[], start, head ++ tail, .nil _, by simpa using Opt.FullPassSound.Segment.cons first rest, rfl⟩
+    | succ k =>
+      obtain ⟨pre, middle, post, before, after, eq⟩ := ih (k := k) (by omega)
+      refine ⟨head ++ pre, middle, post, .cons first before, ?_, ?_⟩
+      · simpa [Nat.add_sub_add_right] using after
+      · simp [eq]
+
+private theorem segment_run_prefix' {step : FullMachine.State World → TracedStep (FullMachine.State World)}
+    {a b : FullMachine.State World} {n : Nat} {trace : Trace}
+    (segment : Opt.FullPassSound.Segment step a n trace b) :
+    (TracedStep.run step n a).1 = trace := by
+  simpa [TracedStep.run] using congrArg Prod.fst (segment.run 0)
+
 /-- Construct a `LiftResumable.Span` (or erased step) directly from any `Pair rc s0 t0` whose
 source takes a `.next` step. Mirrors `LiftResumable.pair_rel` without modifying `LiftResumable`. -/
 theorem span_of_pair_next
@@ -5919,14 +5957,14 @@ theorem span_of_pair_next
     by_cases quiet : eraseInternalEvents raw = []
     · refine ⟨n - 1, hsrc, segment, same, by omega, ?_, ?_⟩
       · intro k pre tk within prefix_
-        obtain ⟨_, _, _, before, _, eq⟩ := LiftResumable.segment_split segment (by omega : k ≤ n)
-        obtain ⟨rfl, rfl⟩ := LiftResumable.segment_unique prefix_ before
+        obtain ⟨_, _, _, before, _, eq⟩ := segment_split' segment (by omega : k ≤ n)
+        obtain ⟨rfl, rfl⟩ := segment_unique' prefix_ before
         have := congrArg eraseInternalEvents eq
         rw [eraseInternalEvents_append, quiet] at this
         exact (List.append_eq_nil_iff.mp this.symm).1
       · intro k pre tk _ within prefix_
-        obtain ⟨_, _, _, before, _, eq⟩ := LiftResumable.segment_split segment within
-        obtain ⟨rfl, rfl⟩ := LiftResumable.segment_unique prefix_ before
+        obtain ⟨_, _, _, before, _, eq⟩ := segment_split' segment within
+        obtain ⟨rfl, rfl⟩ := segment_unique' prefix_ before
         have := congrArg eraseInternalEvents eq
         rw [eraseInternalEvents_append, quiet] at this
         rw [quiet]
@@ -5934,7 +5972,7 @@ theorem span_of_pair_next
     · have exists_full : ∃ k, k ≤ n ∧
           eraseInternalEvents (TracedStep.run (LiftSsaExt.step runtime lifted) k t0).1 =
             eraseInternalEvents raw :=
-        ⟨n, le_refl n, by rw [LiftResumable.segment_run_prefix segment]⟩
+        ⟨n, le_refl n, by rw [segment_run_prefix' segment]⟩
       classical
       obtain ⟨firstLe, firstFull⟩ := Nat.find_spec exists_full
       have firstPos : 0 < Nat.find exists_full := by
@@ -5948,17 +5986,17 @@ theorem span_of_pair_next
         have notFull : ¬ (k ≤ n ∧
             eraseInternalEvents (TracedStep.run (LiftSsaExt.step runtime lifted) k t0).1 =
               eraseInternalEvents raw) := Nat.find_min exists_full (by omega)
-        rw [← LiftResumable.segment_run_prefix prefix_]
+        rw [← segment_run_prefix' prefix_]
         rcases cuts k kn with empty | full
         · exact empty
         · exact (notFull ⟨kn, full⟩).elim
       · intro k pre tk later within prefix_
-        rw [← LiftResumable.segment_run_prefix prefix_]
+        rw [← segment_run_prefix' prefix_]
         rcases cuts k within with empty | full
         · obtain ⟨_, _, _, upto, _, eq⟩ :=
-            LiftResumable.segment_split prefix_ (show Nat.find exists_full ≤ k by omega)
-          rw [LiftResumable.segment_run_prefix upto] at firstFull
-          rw [LiftResumable.segment_run_prefix prefix_, eq, eraseInternalEvents_append,
+            segment_split' prefix_ (show Nat.find exists_full ≤ k by omega)
+          rw [segment_run_prefix' upto] at firstFull
+          rw [segment_run_prefix' prefix_, eq, eraseInternalEvents_append,
             firstFull] at empty
           exact (quiet (List.append_eq_nil_iff.mp empty).1).elim
         · exact full
