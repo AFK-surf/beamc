@@ -369,16 +369,17 @@ theorem step_jccDefined {s s' : MachEv.State World} {tr : Trace} {c : beamc_core
 /-- **Position `i` is among a resolver's ops**: the run was at a resolver less than four steps before, whether it
 returned or raised. -/
 def InRes (P : WProg World) (st : Nat → MachEv.State World) (i : Nat) : Prop :=
-  ∃ j, j < i ∧ i < j + 4 ∧ AtResolver P (st j)
+  ∃ j, j < i ∧ ((i < j + 4 ∧ AtResolver P (st j)) ∨ (i < j + 6 ∧ TrampRaised P st j))
 
 theorem not_inRes_succ {st : Nat → MachEv.State World} {i : Nat} (h : ¬ InRes P st i)
     (hc : P.tbl.calleeAt P.prog (st i).func (st i).m.pc = none) : ¬ InRes P st (i + 1) := by
-  rintro ⟨j, h1, h2, a⟩
+  rintro ⟨j, h1, a⟩
   rcases Nat.lt_or_ge j i with hj | hj
-  · exact h ⟨j, hj, by omega, a⟩
+  · rcases a with ⟨h2, a⟩ | ⟨h2, a⟩
+    · exact h ⟨j, hj, .inl ⟨by omega, a⟩⟩
+    · exact h ⟨j, hj, .inr ⟨by omega, a⟩⟩
   · obtain rfl : j = i := by omega
-    obtain ⟨⟨_, h1, -⟩, -⟩ := a
-    cases h1.symm.trans hc
+    rcases a with ⟨-, ⟨⟨_, h1, -⟩, -⟩⟩ | ⟨-, ⟨⟨⟨_, h1, -⟩, -⟩, -⟩⟩ <;> cases h1.symm.trans hc
 
 /-- An op the producer goes over is no runtime call. -/
 theorem goto_noCallee {g : Nat} {s : MachEv.State World} (T : TableOf P g)
@@ -639,7 +640,8 @@ theorem notB_of_passed {st : Nat → MachEv.State World} {k j : Nat} (R : Branch
   have out : ¬ InRes P st k := by
     obtain ⟨hfn, ca, q, hp, hr, -⟩ := (h k (Nat.le_refl k) hj).goto
     exact R.res ca.op (call_opAt ca hfn hp) (goto_notExit ca hr)
-  rintro (⟨hc, -⟩ | ⟨i, sb, hi, hat, -, nobk⟩ | ⟨i, rs, hi⟩ | (⟨i, hi, hu, hall⟩ | ⟨i, hi, hi2, rs, -⟩) | ⟨i, rfl, hi⟩)
+  rintro (⟨hc, -⟩ | ⟨i, sb, hi, hat, -, nobk⟩ | (⟨i, rs, hi⟩ | ⟨i, htr, rfl⟩) |
+    (⟨i, hi, hu, hall⟩ | ⟨i, hi, hi2, rs, -⟩) | ⟨i, rfl, hi⟩)
   · obtain ⟨m, rfl⟩ : ∃ m, j = m + 1 := ⟨j - 1, by omega⟩
     exact (h m (by omega) (by omega)).cut hc
   · rcases Nat.lt_or_ge i k with hik | hik
@@ -647,9 +649,13 @@ theorem notB_of_passed {st : Nat → MachEv.State World} {k j : Nat} (R : Branch
     · exact onGoto_noStub (h i hik hi).goto sb hat
   · have hij : i < j ∧ j ≤ i + 4 := by omega
     rcases Nat.lt_or_ge i k with hik | hik
-    · exact out ⟨i, hik, by omega, rs.1⟩
+    · exact out ⟨i, hik, .inl ⟨by omega, rs.1⟩⟩
     · obtain ⟨_, hc, -⟩ := rs.1.1
       cases hc.symm.trans (h i hik hij.1).call
+  · rcases Nat.lt_or_ge i k with hik | hik
+    · exact out ⟨i, hik, .inr ⟨by omega, htr⟩⟩
+    · obtain ⟨_, hc, -⟩ := htr.1.1
+      cases hc.symm.trans (h i hik (by omega)).call
   · rcases Nat.lt_or_ge i k with hik | hik
     · exact R.prop (.inl ⟨i, hik, hu, fun m a b => hall m a (by omega)⟩)
     · rcases hu with hu | ⟨c, hc, -⟩
@@ -657,7 +663,7 @@ theorem notB_of_passed {st : Nat → MachEv.State World} {k j : Nat} (R : Branch
       · rw [(h i hik hi).call] at hc
         cases hc
   · rcases Nat.lt_or_ge i k with hik | hik
-    · exact out ⟨i, hik, by omega, rs⟩
+    · exact out ⟨i, hik, .inl ⟨by omega, rs⟩⟩
     · obtain ⟨_, hc, -⟩ := rs.1
       cases hc.symm.trans (h i hik hi).call
   · have hp := h i (by omega) (Nat.lt_succ_self i)
@@ -858,7 +864,7 @@ theorem branch_at {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m
       rw [hfi, hst0] at hsb
       cases Result.ok_injective hsb
     · rintro ⟨j, h1, h2, rs, -⟩
-      exact not_inRes_succ hri (by simp [MachEv.AbiTable.calleeAt, hopi]) ⟨j, h1, h2, rs.1⟩
+      exact not_inRes_succ hri (by simp [MachEv.AbiTable.calleeAt, hopi]) ⟨j, h1, .inl ⟨h2, rs.1⟩⟩
   have hk' : k' = i + 1 := by
     rcases Nat.lt_or_ge (i + 1) k' with h | h
     · exact absurd hB1 (nB _ (by omega) h)
