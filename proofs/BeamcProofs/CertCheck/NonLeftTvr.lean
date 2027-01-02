@@ -5075,7 +5075,7 @@ theorem barResAt_src_row_taken {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
           ok (.Left t1 (alloc.vec.Vec.new Std.U32), ar4, ps2, w2) →
         ((∀ d ∈ defs.val, d.1.val ≠ v) → (BeamcProofs.SsaSym.Ext.envOf ps2)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps1)[v]?) ∧
         ps2.bars = ps1.bars ∧ ps2.next_bar = ps1.next_bar)
-    (hexc_frame : ∀ ar3 ps1 px1 r t1 w1 ar4 ps2 ps3 w2 (defs : Slice (BeamcCore.Opt.ssa.ValId × Std.U32)) (v : Nat),
+    (hexc_frame : ∀ ar3 ps1 px1 r t1 w1 ar4 ps2 ps3 w2 (defs : Aeneas.Std.Slice (BeamcCore.Opt.ssa.ValId × Std.U32)) (v : Nat),
       certcheck_mach.path_check.exc_decide ar3 ps1 px1 r t1 true w1 =
         ok (certcheck_mach.path_check.EXC_RAISED, ar4, ps2, w2) →
       BeamcProofs.SsaSym.Ext.Cleared ps2 ps3 →
@@ -5088,12 +5088,12 @@ theorem barResAt_src_row_taken {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   rcases hcases with hto | hte | htp
   · rcases hto with ⟨-, _, _, _, ps1, -, hndec, -, -, -, dv, hpush, rfl⟩
     have hbars_eq : ({ ps1 with decided := dv } : certcheck_mach.path_check.P).bars = ps.bars := by
-      obtain ⟨_, rfl⟩ := BeamcProofs.SsaSym.Ext.next_dec_spec hndec; rfl
+      obtain ⟨_, rfl⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hndec; rfl
     have hnb_eq : ({ ps1 with decided := dv } : certcheck_mach.path_check.P).next_bar = ps.next_bar := by
-      obtain ⟨_, rfl⟩ := BeamcProofs.SsaSym.Ext.next_dec_spec hndec; rfl
+      obtain ⟨_, rfl⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hndec; rfl
     have henv_eq : BeamcProofs.SsaSym.Ext.envOf { ps1 with decided := dv } =
         BeamcProofs.SsaSym.Ext.envOf ps := by
-      obtain ⟨_, rfl⟩ := BeamcProofs.SsaSym.Ext.next_dec_spec hndec; rfl
+      obtain ⟨_, rfl⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hndec; rfl
     intro j bar hj hbar x v hxm hval1
     rw [hbars_eq] at hbar; rw [hnb_eq] at hj
     have hlt := hres_lt j bar hj hbar x hxm
@@ -5112,8 +5112,8 @@ theorem barResAt_src_row_taken {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       · exact .inr ⟨rfl, by omega⟩
   · rcases hte with ⟨-, -, key, r, ar3, ps1, w1, ps2, -, hpb, -, -, hrn, hexc, hclr⟩
     have hnb1 := BeamcProofs.SsaSym.Ext.pair_barrier_next_bar hpb
-    have hpb_kept := (BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb).1
-    have hbars1 : ps1.bars = ps.bars := congrArg (fun x => x.1.1.1) hpb_kept
+    obtain ⟨_, _, hps1_eq⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
+    have hbars1 : ps1.bars = ps.bars := by rw [hps1_eq]
     have hbars_eq : ps'.bars = ps.bars := by
       rw [(hexc_frame ar3 ps1 px r.deref t w1 ar' ps2 ps' w' s3.defs.deref 0 hexc hclr).2.1, hbars1]
     have hcur_eq : ps'.next_bar.val = ps.next_bar.val + 1 := by
@@ -5153,8 +5153,8 @@ theorem barResAt_src_row_taken {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       obtain ⟨henv_step, -, -⟩ := hexc_frame ar3 ps1 px r.deref t w1 ar' ps2 ps' w' s3.defs.deref v.val hexc hclr
       have henv_eq_v := henv_step hdisj
       have henv_pb : (BeamcProofs.SsaSym.Ext.envOf ps1)[v.val]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v.val]? := by
-        have := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
-        exact congrArg (fun x => (BeamcProofs.SsaSym.Ext.envOf x)[v.val]?) this.2.1
+        obtain ⟨_, _, hps1_eq'⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
+        rw [hps1_eq']
       refine ⟨?_, hne, bi0, b0, k0, sb0, ins0, ?_, hbi0, hb0, hk0, hv0, hkind0⟩
       · rw [henv_eq_v, henv_pb]; exact henv
       · rcases hord with h1 | ⟨rfl, h2⟩
@@ -5174,8 +5174,8 @@ theorem barResAt_src_row_taken {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       exact (hrn_taken_no_val ar3 s3.defs.deref r.deref hrn x (by simpa [BeamcProofs.Ssa.deref_val] using hxm) v hval3).elim
   · rcases htp with ⟨-, -, key, r, ar3, ps1, w1, -, hpb, -, -, hbo⟩
     have hnb1 := BeamcProofs.SsaSym.Ext.pair_barrier_next_bar hpb
-    have hpb_kept := (BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb).1
-    have hbars1 : ps1.bars = ps.bars := congrArg (fun x => x.1.1.1) hpb_kept
+    obtain ⟨_, _, hps1_eq⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
+    have hbars1 : ps1.bars = ps.bars := by rw [hps1_eq]
     have hbo_kept := hcleared_frame ar3 ps1 px s3.defs.deref r.deref t w1 ar' ps' w'
     have hbars_eq : ps'.bars = ps.bars := by
       rw [(hbo_kept 0 hbo).2.1, hbars1]
@@ -5215,8 +5215,8 @@ theorem barResAt_src_row_taken {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       obtain ⟨henv_step, -, -⟩ := hbo_kept v.val hbo
       have henv_eq_v := henv_step hdisj
       have henv_pb : (BeamcProofs.SsaSym.Ext.envOf ps1)[v.val]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v.val]? := by
-        have := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
-        exact congrArg (fun x => (BeamcProofs.SsaSym.Ext.envOf x)[v.val]?) this.2.1
+        obtain ⟨_, _, hps1_eq'⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
+        rw [hps1_eq']
       refine ⟨?_, hne, bi0, b0, k0, sb0, ins0, ?_, hbi0, hb0, hk0, hv0, hkind0⟩
       · rw [henv_eq_v, henv_pb]; exact henv
       · rcases hord with h1 | ⟨rfl, h2⟩
@@ -5291,12 +5291,16 @@ theorem barResAt_src_block_more {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
           ok (.Left t1 (alloc.vec.Vec.new Std.U32), ar4, ps2, w2) →
         ((∀ d ∈ defs.val, d.1.val ≠ v) → (BeamcProofs.SsaSym.Ext.envOf ps2)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps1)[v]?) ∧
         ps2.bars = ps1.bars ∧ ps2.next_bar = ps1.next_bar)
-    (hexc_frame : ∀ ar3 ps1 px1 r t1 w1 ar4 ps2 ps3 w2 (defs : Slice (BeamcCore.Opt.ssa.ValId × Std.U32)) (v : Nat),
+    (hexc_frame : ∀ ar3 ps1 px1 r t1 w1 ar4 ps2 ps3 w2 (defs : Aeneas.Std.Slice (BeamcCore.Opt.ssa.ValId × Std.U32)) (v : Nat),
       certcheck_mach.path_check.exc_decide ar3 ps1 px1 r t1 true w1 =
         ok (certcheck_mach.path_check.EXC_RAISED, ar4, ps2, w2) →
       BeamcProofs.SsaSym.Ext.Cleared ps2 ps3 →
       ((∀ d ∈ defs.val, d.1.val ≠ v) → (BeamcProofs.SsaSym.Ext.envOf ps3)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps1)[v]?) ∧
       ps3.bars = ps1.bars ∧ ps3.next_bar = ps1.next_bar)
+    (hsrc_edge_term : ∀ ar1 ps1 b i2 w1 t a ar2 ps3 w2 sb,
+      f.blocks.val[b.val]? = some sb →
+      certcheck_mach.path_check.src_term ar1 f px ps1 b i2 w1 = ok (.Edge t a, ar2, ps3, w2) →
+      BeamcProofs.RouteB.Cut.Word.EdgeTerm sb.term)
     (hjoin_no_re : ∀ (t0 : Nat) (_sb0 : BeamcCore.Opt.ssa.SsaBlock) (ins0 : BeamcCore.Opt.ssa.SsaInstr),
       (∃ ar1 s3 ar2 args,
         certcheck_mach.path_check.instr_sym ar1 f ins0 args = ok (s3, ar2) ∧
@@ -5396,13 +5400,13 @@ theorem barResAt_src_block_more {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         | Next => simp [certcheck_mach.path_check.row_left] at hleft'
         | Bad e =>
           simp only [certcheck_mach.path_check.row_left, Result.ok.injEq, Option.some.injEq] at hleft'
-          exact absurd hleft'.symm (by rw [ho_eq]; exact nb _)
+          exact absurd hleft'.symm (nb _)
         | Left t' a' => exact (BeamcProofs.SsaSym.Ext.src_row_not_left hrow).elim
       · cases r with
         | Next => exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_taken_ne_next
         | Bad e =>
           simp only [certcheck_mach.path_check.row_left, Result.ok.injEq, Option.some.injEq] at hleft'
-          exact absurd hleft'.symm (by rw [ho_eq]; exact nb _)
+          exact absurd hleft'.symm (nb _)
         | Left t' a' =>
           have hbraR := barResAt_src_row_taken hrow hbi_map hnd_fb uniq (hpre_blk b fr _ _ _ hlast)
             (hres_lt_all arM psM) hdefs_sub
@@ -5420,14 +5424,45 @@ theorem barResAt_src_block_more {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       hbo_res0 hbo_leaf hbra
     have hterm_edge : certcheck_mach.path_check.src_term ar1 f px ps1 b i2 w1 = ok (.Edge t a, ar', ps3, w') := by
       rwa [ho_eq] at hterm
-    have ht_edge : BeamcProofs.RouteB.Cut.Word.EdgeTerm sb.term := by
-      have hne_l := BeamcProofs.SsaSym.Ext.src_term_edge_not_left hterm_edge hsb
-      exact hne_l
-    have hbra_eb := barResAt_edge_bind hsb ht_edge hterm_edge (by rw [hps_eq] at hbind; exact hbind)
-      uniq hpre_bind (hres_lt_all ar1 ps1) hdefs_sub hjoin_no_re hbra1
-    intro j bar hj hbar x v hxm hval
-    rw [hps_eq] at hj hbar
-    exact hbra_eb j bar hj hbar x v hxm hval
+    have ht_edge : BeamcProofs.RouteB.Cut.Word.EdgeTerm sb.term :=
+      hsrc_edge_term ar1 ps1 b i2 w1 t a ar' ps3 w' sb hsb hterm_edge
+    have hkept_term := (BeamcProofs.SsaSym.Ext.src_term_edge hterm_edge hsb).1
+    have hbars3 : ps3.bars = ps1.bars := congrArg (fun x => x.2.2.1.1.1) hkept_term
+    have hnb3 : ps3.next_bar = ps1.next_bar := congrArg (fun x => x.2.1) hkept_term
+    obtain ⟨tblk, htblk, -, -, -, hkept2, -, -, -⟩ := BeamcProofs.SsaSym.Ext.bind_params_spec (by rw [hps_eq] at hbind; exact hbind)
+    have hbars2 : ps'.bars = ps3.bars := by
+      have := congrArg (fun x => x.2.2.2.2.1) hkept2
+      rw [hps_eq] at this; exact this
+    have hnb2 : ps'.next_bar = ps3.next_bar := by
+      have := congrArg (fun x => x.2.2.2.2.2.1) hkept2
+      rw [hps_eq] at this; exact this
+    intro j bar hj hbar x v hxm hval1
+    rw [hbars2, hbars3] at hbar
+    rw [hnb2, hnb3] at hj
+    have hlt := hres_lt_all ar1 ps1 j bar hj hbar x hxm
+    have hval : ar1.nodes.val[x.val]? = some (.Val v) := by
+      cases hg : ar1.nodes.val[x.val]? with
+      | none => rw [List.getElem?_eq_none_iff] at hg; omega
+      | some n =>
+        have := BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre_bind hg
+        rw [hval1] at this; cases this; rfl
+    obtain ⟨henv, hne, bi0, b0, k0, sb0, ins0, hord, hbi0, hb0, hk0, hv0, hkind0⟩ :=
+      hbra1 j bar hj hbar x v hxm hval
+    have he_bind := (bind_params_env_readable_frame (by rw [hps_eq] at hbind; exact hbind) (w := v)
+      (fun tblk' htblk' => uniqueDefs_param_ne uniq hb0 hk0 hv0 htblk')).1
+    have he_term := (src_term_edge_env_readable_frame hsb ht_edge hterm_edge hdefs_sub (v := v.val)
+      (fun t0 sb' ins hsb' hins => by
+        have hne_blk : b0 ≠ t0 := by
+          intro heq; subst heq
+          rw [hb0] at hsb'; cases hsb'
+          exact hjoin_no_re b0 sb0 ins0 hkind0 sb0 ins0 hb0 (List.mem_of_getElem? hk0) rfl
+        obtain ⟨k', hk'⟩ := List.mem_iff_getElem?.mp hins
+        exact uniqueDefs_instr_ne uniq hb0 hk0 hv0 hsb' hk' (.inl hne_blk))).1
+    refine ⟨?_, hne, bi0, b0, k0, sb0, ins0, ?_, hbi0, hb0, hk0, hv0, hkind0⟩
+    · rw [he_bind]
+      change (BeamcProofs.SsaSym.Ext.envOf ps3)[v.val]? = some x.val
+      rw [he_term]; exact henv
+    · rcases hord with h1 | ⟨rfl, -⟩ <;> exact .inl (by omega)
 
 /-- Along a `walkBody` run whose final state is not `Bad`, `BarResAt` is preserved. -/
 theorem barResAt_walkRun {f : BeamcCore.Opt.ssa.SsaFunction}
@@ -5491,12 +5526,16 @@ theorem barResAt_walkRun {f : BeamcCore.Opt.ssa.SsaFunction}
           ok (.Left t1 (alloc.vec.Vec.new Std.U32), ar4, ps2, w2) →
         ((∀ d ∈ defs.val, d.1.val ≠ v) → (BeamcProofs.SsaSym.Ext.envOf ps2)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps1)[v]?) ∧
         ps2.bars = ps1.bars ∧ ps2.next_bar = ps1.next_bar)
-    (hexc_frame : ∀ ar3 ps1 px1 r t1 w1 ar4 ps2 ps3 w2 (defs : Slice (BeamcCore.Opt.ssa.ValId × Std.U32)) (v : Nat),
+    (hexc_frame : ∀ ar3 ps1 px1 r t1 w1 ar4 ps2 ps3 w2 (defs : Aeneas.Std.Slice (BeamcCore.Opt.ssa.ValId × Std.U32)) (v : Nat),
       certcheck_mach.path_check.exc_decide ar3 ps1 px1 r t1 true w1 =
         ok (certcheck_mach.path_check.EXC_RAISED, ar4, ps2, w2) →
       BeamcProofs.SsaSym.Ext.Cleared ps2 ps3 →
       ((∀ d ∈ defs.val, d.1.val ≠ v) → (BeamcProofs.SsaSym.Ext.envOf ps3)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps1)[v]?) ∧
       ps3.bars = ps1.bars ∧ ps3.next_bar = ps1.next_bar)
+    (hsrc_edge_term : ∀ ar1 ps1 b i2 w1 t a ar2 ps3 w2 sb,
+      f.blocks.val[b.val]? = some sb →
+      certcheck_mach.path_check.src_term ar1 f px ps1 b i2 w1 = ok (.Edge t a, ar2, ps3, w2) →
+      BeamcProofs.RouteB.Cut.Word.EdgeTerm sb.term)
     (hjoin_no_re : ∀ (t0 : Nat) (_sb0 : BeamcCore.Opt.ssa.SsaBlock) (ins0 : BeamcCore.Opt.ssa.SsaInstr),
       (∃ ar1 s3 ar2 args,
         certcheck_mach.path_check.instr_sym ar1 f ins0 args = ok (s3, ar2) ∧
@@ -5528,7 +5567,8 @@ theorem barResAt_walkRun {f : BeamcCore.Opt.ssa.SsaFunction}
     have hnone_1 := hnone_a _ (Relation.ReflTransGen.single hstep)
     have h1 := barResAt_src_block_more (hmore ▸ hblk) hnb_o hnd_fb uniq hpre_blk hpre_term
       hres_lt_all hne_res hdefs_sub hdefs_nd hdefs_lt hdefs1_cb hcall_kind hnone_1
-      hpb_bar hbo_res0 hbo_leaf hrn_taken_no_val hbo_taken_no_val hcleared_frame hexc_frame hjoin_no_re h0a
+      hpb_bar hbo_res0 hbo_leaf hrn_taken_no_val hbo_taken_no_val hcleared_frame hexc_frame
+      hsrc_edge_term hjoin_no_re h0a
     have hbi_eq : bi1.val = biA.val + 1 := by
       have hadd := UScalar.add_equiv biA 1#usize
       rw [hbi1] at hadd; simp at hadd; omega
