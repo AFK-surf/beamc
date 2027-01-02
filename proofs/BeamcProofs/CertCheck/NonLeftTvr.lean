@@ -1285,20 +1285,16 @@ theorem prim_bo_row_env_frame {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       · obtain ⟨i1, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
         obtain ⟨i2, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
         obtain ⟨⟨vi, ci⟩, hvi, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-        obtain ⟨i3, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨i3, hi3, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
         obtain ⟨⟨_, back⟩, hb, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
         have e := ControlFlow.cont.inj (Result.ok_injective step)
         have hmem : (vi, ci) ∈ defs.val := by
           obtain ⟨hlt, heq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hvi
-          rw [← heq]; exact List.getElem_mem hlt
+          rwa [heq] at (List.getElem_mem hlt)
         have hne : vi.val ≠ v := hnot (vi, ci) hmem
         rw [← e]; dsimp only
-        have heq_e : BeamcProofs.SsaSym.Ext.envOf { p with env := back i3 } =
-            (BeamcProofs.SsaSym.Ext.envOf p).set vi.val i3.val := by
-          unfold BeamcProofs.SsaSym.Ext.envOf
-          have := (WP.spec_ok (p.env, back)).mp (alloc.vec.Vec.index_mut_spec _ _ hb)
-          simp [this]
-        rw [heq_e, List.getElem?_set_ne hne]; exact inv
+        rw [BeamcProofs.SsaSym.Ext.envOf_index_mut _ hi3 hb, List.getElem?_set_ne hne]
+        exact inv
       · cases Result.ok_injective step
     · rintro ⟨p, d⟩ y inv step
       unfold certcheck_mach.path_check.prim_bo_row_loop.body at step
@@ -1326,7 +1322,7 @@ theorem prim_bo_row_env_frame {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     · obtain ⟨⟨o, ps1⟩, hnd, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       obtain ⟨n1, hp1⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd
       have e1 : (BeamcProofs.SsaSym.Ext.envOf ps1)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? := by
-        rw [hp1]
+        exact congrArg (fun p => (BeamcProofs.SsaSym.Ext.envOf p)[v]?) hp1
       cases o with
       | none => simp at h
       | some x =>
