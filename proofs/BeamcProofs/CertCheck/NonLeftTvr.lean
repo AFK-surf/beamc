@@ -2860,11 +2860,11 @@ theorem src_row_next_notStartRd {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         BeamcProofs.SsaSym.Ext.call_bif_apply_row_next_full hcb
       have hdst_vt : dst.val < f.val_types.val.length := by
         have hmem_d : dst ∈ s0.defs.val.map (·.1) := by
-          rw [hdefs1_cb dst m fn bargs exc ar30 s0 ar' args.deref his0]; simp
+          rw [hdefs1_cb dst m fn bargs exc ar30 s0 ar' args.deref (hins_eq ▸ his0)]; simp
         obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hmem_d
-        exact hdefs_vt ar30 s0 ar' _ args.deref his0 p hp
+        exact hdefs_vt ar30 s0 ar' _ args.deref (hins_eq ▸ his0) p hp
       exact callBifApply_notStartRd hcb hne_res
-        (fun ar3 s ar'' args' his' => hdefs1_cb dst m fn bargs exc ar3 s ar'' args' his')
+        (fun ar3 s ar'' args' his' => hdefs1_cb dst m fn bargs exc ar3 s ar'' args' (hins_eq ▸ his'))
         (hdefs_lt dst hdst_vt) h0
   · push_neg at hpair
     rcases BeamcProofs.SsaSym.Ext.src_row_tail h with ⟨ins, args, ar1, hst⟩ |
