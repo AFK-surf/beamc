@@ -152,7 +152,7 @@ theorem not_written_save {abi : MachEv.Abi} {s s' : MachEv.State W} {tr : Trace}
         8 * ((prog.saved Arch.x86 s.func).length + (if Arch.x86.lr.isSome then 1 else 0)) ≤
         (s.m.regs Arch.x86.spReg).toNat + prog.frameSize s.func := by
       rcases tf.bsSem c hbs with h | h
-      · rw [h] at hold; exact hold.2.2.2.2.1.1
+      · rw [h] at hold; exact hold.2.2.2.2.1
       · rw [h] at hold; exact hold.2.2.2.2.1
     obtain ⟨base, len, hmem, hblo, hbhi⟩ := hw
     rw [tf.bsWritten c s.m hbs] at hmem

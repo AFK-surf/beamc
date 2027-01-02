@@ -1599,9 +1599,12 @@ theorem bs_start_bo_row_not_left {ar ar' : ssa_sym.sym.Arena}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.bs_start_bo_row ar ps px defs res handler false work =
       ok (.Left t a, ar', ps', w')) : False := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.bs_start_bo_row at h
-  split at h
-  · exact absurd (Result.ok_injective h) (by simp)
-  · obtain ⟨i1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  dsimp only at h
+  by_cases hlen : (res.len != 1#usize) = true
+  · rw [if_pos hlen] at h
+    exact absurd (Result.ok_injective h) (by simp)
+  · rw [if_neg hlen] at h
+    obtain ⟨i1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨i2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨⟨atom_true, ar1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨i3, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -1634,9 +1637,12 @@ theorem bs_start_bo_row_next_pair {ar ar' : ssa_sym.sym.Arena}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.bs_start_bo_row ar ps px defs res handler takes work =
       ok (out, ar', ps', w')) : ps'.next_pair = ps.next_pair := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.bs_start_bo_row at h
-  split at h
-  · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [e.2.2.1]
-  · obtain ⟨i1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  dsimp only at h
+  by_cases hlen : (res.len != 1#usize) = true
+  · rw [if_pos hlen] at h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [e.2.2.1]
+  · rw [if_neg hlen] at h
+    obtain ⟨i1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨i2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨⟨atom_true, ar1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨i3, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -2317,9 +2323,12 @@ theorem bs_start_bo_row_left {ar ar' : ssa_sym.sym.Arena}
       ok (.Left t a, ar', ps', w')) :
     t = handler ∧ a = alloc.vec.Vec.new Std.U32 ∧ ar'.overflow = false := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.bs_start_bo_row at h
-  split at h
-  · exact absurd (Result.ok_injective h) (by simp)
-  · obtain ⟨i1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  dsimp only at h
+  by_cases hlen : (res.len != 1#usize) = true
+  · rw [if_pos hlen] at h
+    exact absurd (Result.ok_injective h) (by simp)
+  · rw [if_neg hlen] at h
+    obtain ⟨i1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨i2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨⟨atom_true, ar1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨i3, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h

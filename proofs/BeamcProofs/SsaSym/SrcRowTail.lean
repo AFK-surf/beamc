@@ -302,43 +302,55 @@ def certcheck_mach.path_check.srcTail
                     certcheck_mach.path_check.prim_bo_row ar3 ps1 px s4 s5
                       handler takes work1
                   else
-                    let i1 := alloc.vec.Vec.len s3.defs
-                    let i2 := alloc.vec.Vec.len r
-                    if i1 != i2
+                    let b6 ←
+                      certcheck_mach.path_check.is_bs_start_branch_only i
+                        handler
+                    if b6
                     then
-                      ok (certcheck_mach.path_check.RowOut.Bad
-                        certcheck.CC_SYNC, ar3, ps1, work1)
-                    else
                       let s4 := alloc.vec.Vec.deref s3.defs
                       let s5 := alloc.vec.Vec.deref r
-                      let b6 ←
-                        certcheck_mach.path_check.results_named ar3 s4 s5 takes
-                      if b6
+                      certcheck_mach.path_check.bs_start_bo_row ar3 ps1 px s4
+                        s5 handler takes work1
+                    else
+                      let i1 := alloc.vec.Vec.len s3.defs
+                      let i2 := alloc.vec.Vec.len r
+                      if i1 != i2
                       then
-                        let s6 := alloc.vec.Vec.deref r
-                        let (ex, ar4, ps2, work2) ←
-                          certcheck_mach.path_check.exc_decide ar3 ps1 px s6
-                            handler takes work1
-                        if ex = certcheck_mach.path_check.EXC_RAISED
-                        then
-                          let s7 := alloc.vec.Vec.deref s3.defs
-                          let ps3 ← certcheck_mach.path_check.clear_defs ps2 s7
-                          ok (certcheck_mach.path_check.RowOut.Left handler
-                            (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
-                        else
-                          if ex != opt_verify.VALID
-                          then
-                            ok (certcheck_mach.path_check.RowOut.Bad ex, ar4,
-                              ps2, work2)
-                          else
-                            let ps3 ←
-                              certcheck_mach.path_check.src_row_loop1 ps2
-                                s3.defs r 0#usize
-                            ok (certcheck_mach.path_check.RowOut.Next, ar4,
-                              ps3, work2)
-                      else
                         ok (certcheck_mach.path_check.RowOut.Bad
                           certcheck.CC_SYNC, ar3, ps1, work1)
+                      else
+                        let s4 := alloc.vec.Vec.deref s3.defs
+                        let s5 := alloc.vec.Vec.deref r
+                        let b7 ←
+                          certcheck_mach.path_check.results_named ar3 s4 s5
+                            takes
+                        if b7
+                        then
+                          let s6 := alloc.vec.Vec.deref r
+                          let (ex, ar4, ps2, work2) ←
+                            certcheck_mach.path_check.exc_decide ar3 ps1 px s6
+                              handler takes work1
+                          if ex = certcheck_mach.path_check.EXC_RAISED
+                          then
+                            let s7 := alloc.vec.Vec.deref s3.defs
+                            let ps3 ←
+                              certcheck_mach.path_check.clear_defs ps2 s7
+                            ok (certcheck_mach.path_check.RowOut.Left handler
+                              (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
+                          else
+                            if ex != opt_verify.VALID
+                            then
+                              ok (certcheck_mach.path_check.RowOut.Bad ex, ar4,
+                                ps2, work2)
+                            else
+                              let ps3 ←
+                                certcheck_mach.path_check.src_row_loop1 ps2
+                                  s3.defs r 0#usize
+                              ok (certcheck_mach.path_check.RowOut.Next, ar4,
+                                ps3, work2)
+                        else
+                          ok (certcheck_mach.path_check.RowOut.Bad
+                            certcheck.CC_SYNC, ar3, ps1, work1)
         else
           ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
             ar2, ps, work)
