@@ -181,6 +181,7 @@ theorem no_nested_tramp (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j :
   rcases res_call h ho with ⟨f, n, rfl⟩ | ⟨n, rfl⟩ | ⟨n, rfl⟩ <;>
     (rcases h4 with ⟨_, _, h'⟩ | ⟨_, _, h'⟩ | ⟨_, h'⟩ | ⟨_, _, h', -⟩ | ⟨_, h'⟩ <;> cases h')
 
+set_option maxHeartbeats 2000000 in
 /-- Facts from `resolver_tramp_at`: `pos` is a `CallFunc` and `l_rerr` is not a cut label. -/
 private theorem tramp_rerr_facts {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {pos : Usize} (h : mach_verify.segprod.resolver_tramp_at p mf pos = ok true) :
@@ -188,46 +189,47 @@ private theorem tramp_rerr_facts {p : mach_verify.segprod.Prod} {mf : BeamcCore.
       ∃ (l_rerr : U32), mf.ops.val[pos.val + 2]? = some (.Jcc .Eq l_rerr) ∧
         mach_verify.segprod.cut_of p l_rerr = ok opt_verify.seg.NONE := by
   unfold mach_verify.segprod.resolver_tramp_at at h
-  obtain ⟨i6, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i6, hi6, h⟩ := (bind_eq_ok _ _ _).mp h
   dsimp only at h
   by_cases hge6 : i6 ≥ mf.ops.len
   · rw [if_pos hge6] at h; cases Result.ok_injective h
   rw [if_neg hge6] at h
-  obtain ⟨-, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨r0, hr0, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨mo0, hmo0, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨packed, hpk, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨-, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨-, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨-, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨mo1, hmo1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨cmp_ok, hcmp, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨mo2, hmo2, h⟩ := (bind_eq_ok _ _ _).mp h
   cases mo2 <;> try (dsimp only at h; cases Result.ok_injective h)
   rename_i c l_rerr
   cases c <;> try (dsimp only at h; cases Result.ok_injective h)
-  obtain ⟨-, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨-, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨-, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨-, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨mo4, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i4, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨mo3, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨call_ok, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨mo4, hmo4, h⟩ := (bind_eq_ok _ _ _).mp h
   cases mo4 <;> try (dsimp only at h; cases Result.ok_injective h)
-  obtain ⟨-, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨-, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨-, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨-, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨-, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  rename_i l_chk
+  obtain ⟨i5b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨mo5, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨chk_cmp_ok, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨mo6, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨chk_jcc_ok, -, h⟩ := (bind_eq_ok _ _ _).mp h
   by_cases hp : packed = true
   swap; · rw [if_neg hp] at h; cases Result.ok_injective h
   rw [if_pos hp] at h
-  by_cases hc : _ = true
+  by_cases hc : cmp_ok = true
   swap; · rw [if_neg hc] at h; cases Result.ok_injective h
   rw [if_pos hc] at h
-  by_cases hcl : _ = true
+  by_cases hcl : call_ok = true
   swap; · rw [if_neg hcl] at h; cases Result.ok_injective h
   rw [if_pos hcl] at h
-  by_cases hcc : _ = true
+  by_cases hcc : chk_cmp_ok = true
   swap; · rw [if_neg hcc] at h; cases Result.ok_injective h
   rw [if_pos hcc] at h
-  by_cases hcj : _ = true
+  by_cases hcj : chk_jcc_ok = true
   swap; · rw [if_neg hcj] at h; cases Result.ok_injective h
   rw [if_pos hcj] at h
   obtain ⟨i7, hi7, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -325,7 +327,7 @@ theorem tramp_not_boundary (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j 
       rw [f3, p3, atj]; exact hlab
     by_cases hk3 : k = j + 3
     · subst hk3
-      have hcut_l := (CL _ hlt e he).2 l_rerr' (by rw [f3, ← hpc, p3]; exact hlab_at_mf)
+      have hcut_l := (CL _ hlt e he).2 l_rerr' (by rw [f3] at hpc; rw [← hpc, p3]; exact hlab_at_mf)
       rw [f3] at hcut_l
       obtain ⟨cc, hcc, hne⟩ := hcut_l
       exact hne (Result.ok_injective (hcc.symm.trans hcut_none))
@@ -354,7 +356,7 @@ theorem tramp_not_boundary (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j 
   · rcases Nat.lt_trichotomy i j with h | rfl | h
     · exact no_nested hP (hin.le (Nat.le_of_lt h1)) ri h (by omega) htr'.1
     · exact ri.2 hret0
-    · exact no_nested_tramp hP (hin.le (by omega)) htr' h (by omega) ri.1.1
+    · exact no_nested_tramp hP (hin.le (by omega)) htr' h (by omega) ri.1
   · rcases Nat.lt_trichotomy i j with h | rfl | h
     · exact no_nested_tramp hP (hin.le (Nat.le_of_lt h1)) ti h (by omega) htr'.1
     · omega
