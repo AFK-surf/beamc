@@ -928,7 +928,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
               · obtain ⟨o1, ho1, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
                 have := ho_none ho1; subst this; simp at hkey
               · simp at hkey
-          exact absurd (hbop.symm.trans hkeq) nbs
+          exact absurd (hbop.trans hkeq) nbs
   · -- returned via `ExcRow` (`GetException` / `MapPutAssoc` / `MapPutExact`): `one` is never needed
     obtain ⟨bE, kE, sbE, insE, keyE, hEb, hEk, hEkey, hEpc, hEexc, hEnmg⟩ := B
     refine srcPart_barrier R0 gcG hA ht hpc hsg sf ct hi hte na nm nf nbs no2 src coh fa lk lf al nnv termL stat
@@ -1046,7 +1046,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
               · obtain ⟨o1, ho1, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
                 have := ho_none ho1; subst this; simp at hkey
               · simp at hkey
-          exact absurd (hbop.symm.trans hkeq) nbs
+          exact absurd (hbop.trans hkeq) nbs
   · -- branch-only `MapGetElements` (`fl = some t`)
     obtain ⟨bM, kM, sbM, dsM, paM, tM, keyM, flagM, hMb, hMk, hMkey, hMpc, hMflag0, hMflagF, hMdsTy, hMcase⟩ := B
     have hnotPend_flag : ¬ Pend ps' flagM.val :=
