@@ -361,9 +361,14 @@ theorem tgtPc_event (F : FnFacts P g) (A : BeamcProofs.Sim.F0.ArchOk P.arch) (hr
           have e0 := c.eq
           rw [hr] at e0
           obtain ⟨-, -, hrA⟩ := AbsorbedOf.barrier_of_resOp (.inl ⟨f, n, uniq f hf, hop⟩) e0
-          have hres : mach_verify.segprod.resolver_call_at (P.W g).p0 (P.W g).mf c.pos = ok true :=
-            resolver_call_at_congr ((I.ok _ _ S.call).pb.2.trans (one_op_ext c.eq).rest) hrA
-          obtain ⟨_, _, -, -, o3⟩ := resolver_ops hres
+          have hno3 : ∀ l, (P.W g).mf.ops.val[c.pos.val + 3]? ≠ some (.FrameExit l) := by
+            have hrest := (I.ok _ _ S.call).pb.2.trans (one_op_ext c.eq).rest
+            rcases hrA with hrA | hrA
+            · obtain ⟨_, _, -, -, o3⟩ := resolver_ops (resolver_call_at_congr hrest hrA)
+              intro l hfe; rw [o3] at hfe; cases hfe
+            · have hcall := (BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp
+                (BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_at_congr hrest hrA)).1
+              intro l hfe; rw [hcall] at hfe; cases hfe
           exact tgtPc_resolver h0 hz hP T Sh hg A hrc hrh RO CL hlt hlen hin hB nB R hs ht S sf spR ctxR
             (.inl ⟨f, n, uniq f hf, hop⟩) hr ret' fun i e' rs f0 p0 =>
               RO.xret i (by omega) rs ⟨by rw [f0, p0, hcal, nres],
@@ -374,8 +379,7 @@ theorem tgtPc_event (F : FnFacts P g) (A : BeamcProofs.Sim.F0.ArchOk P.arch) (hr
                   rw [f0] at ht'
                   obtain ⟨_, _, -, -, hfe, -⟩ := MacroWindow.tail_ops ht'
                   have hq : q'.val = c.pos.val := by rw [← hq', p0]
-                  rw [hq, o3] at hfe
-                  cases hfe)
+                  exact hno3 _ (hq ▸ hfe))
         · exact tgtPc_resolver h0 hz hP T Sh hg A hrc hrh RO CL hlt hlen hin hB nB R hs ht S sf spR ctxR
             (.inl ⟨f, n, uniq f hf, hop⟩) hr ret' (xa (.inr ⟨f, n, uniq f hf, hop⟩))
       by_cases ham : ∃ n, c.op = .CallRt .ApplyMfa n
