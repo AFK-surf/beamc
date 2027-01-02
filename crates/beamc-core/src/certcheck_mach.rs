@@ -10823,6 +10823,9 @@ mod path_check {
         if ts != bar_step || ss != ps.step || bar_op != B_CALL_APPLY || !imm_ok || bar_args_len != bargs.len() + 2 {
             return RowOut::Bad(CC_SYNC);
         }
+        if own && !handler_at(f, handler as usize) {
+            return RowOut::Bad(CC_SYNC);
+        }
         let m_want = ar.imm(crate::abi::encode_atom(mod_atom));
         let f_want = ar.imm(crate::abi::encode_atom(fun_atom));
         if ar.overflow {
