@@ -3747,21 +3747,23 @@ theorem walkRun_notStartRd {f : BeamcCore.Opt.ssa.SsaFunction}
   revert hdefs_lt hne_res h0
   refine Relation.ReflTransGen.head_induction_on
     (motive := fun a _ =>
-      NotStartRd a.2.1 v →
       (∀ bar ∈ a.2.1.bars.val,
         bar.results.val ≠ [] ∧ ∀ r0, bar.results.val[0]? = some r0 → r0.val ≠ BeamcProofs.SsaSym.NONE) →
       (∀ d : BeamcCore.Opt.ssa.ValId,
         d.val < f.val_types.val.length → d.val < (BeamcProofs.SsaSym.Ext.envOf a.2.1).length) →
+      NotStartRd a.2.1 v →
       NotStartRd xe.2.1 v) ch ?_ ?_
-  · intro h _ _; exact h
-  · intro a b hstep rest ih h0a hne_a hlt_a
+  · intro _ _ h; exact h
+  · intro a b hstep rest ih hne_a hlt_a h0a
     rcases a with ⟨arA, psA, wA, outA, biA, gA⟩
     obtain ⟨-, -, o, more, ar1, ps1, w1, bi1, hblk, -, rfl⟩ := walk_cont hstep
     have hnb_o : ∀ e, o ≠ .Bad e := step_nb hstep rest nb
     have h1 := src_block_notStartRd hblk hnb_o hne_a hdefs1_cb hres_ne hlt_a hdefs_vt hdefs_ne hintern_ne hbp_ne h0a
     obtain ⟨hl1, hb1⟩ := src_block_envOf_len_bars hblk hnb_o (fun bar hbm => (hne_a bar hbm).1)
-    exact ih h1 (fun bar hbm => hne_a bar (by rw [← hb1]; exact hbm))
+    exact ih
+      (fun bar hbm => hne_a bar (by rw [← hb1]; exact hbm))
       (fun d hd => by rw [hl1]; exact hlt_a d hd)
+      h1
 
 /-- Along any deterministic `ContStep body` run, if `s0 ->* s1` and `s0 ->* s2` with `s2` unable
 to take another `ContStep`, then `s1 ->* s2`. -/
@@ -5570,7 +5572,8 @@ theorem barResAt_src_row_next {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
             intro d hd
             obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hd
             obtain ⟨_, _, hps1_eq'⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
-            obtain ⟨_, hps2_eq'⟩ := BeamcProofs.SsaSym.Ext.exc_decide_shape hex
+            obtain ⟨_, -, hex_dec⟩ := hex
+            obtain ⟨_, hps2_eq'⟩ := BeamcProofs.SsaSym.Ext.exc_decide_shape hex_dec
             rw [hps2_eq']; dsimp only; rw [hps1_eq']
             exact hdefs_lt p.1 (hdefs_vt ar1 s3 ar2 ins args.deref his p hp)
           have hdefs_nd' : ((s3.defs.val.map (·.1)).map (·.val)).Nodup := by
@@ -6321,15 +6324,15 @@ theorem barResAt_walkRun {f : BeamcCore.Opt.ssa.SsaFunction}
   revert h0 hdefs_lt hne_res hnone_all
   refine Relation.ReflTransGen.head_induction_on
     (motive := fun a _ =>
-      (∀ c, Relation.ReflTransGen (ContStep (walkBody f px pc)) a c →
-        c.1.nodes.val.length < BeamcProofs.SsaSym.NONE) →
       (∀ bar ∈ a.2.1.bars.val, bar.results.val ≠ []) →
       (∀ d : BeamcCore.Opt.ssa.ValId,
         d.val < f.val_types.val.length → d.val < (BeamcProofs.SsaSym.Ext.envOf a.2.1).length) →
+      (∀ c, Relation.ReflTransGen (ContStep (walkBody f px pc)) a c →
+        c.1.nodes.val.length < BeamcProofs.SsaSym.NONE) →
       BarResAt f pc a.2.2.2.2.1.val 0 a.1 a.2.1 →
       BarResAt f pc xe.2.2.2.2.1.val 0 xe.1 xe.2.1) ch ?_ ?_
   · intro _ _ _ h; exact h
-  · intro a b hstep rest ih hnone_a hne_a hlt_a h0a
+  · intro a b hstep rest ih hne_a hlt_a hnone_a h0a
     rcases a with ⟨arA, psA, wA, outA, biA, gA⟩
     obtain ⟨-, -, o, more, ar1, ps1, w1, bi1, hblk, hbi1, rfl⟩ := walk_cont hstep
     have hnb_o : ∀ e, o ≠ .Bad e := step_nb hstep rest nb
@@ -6348,9 +6351,10 @@ theorem barResAt_walkRun {f : BeamcCore.Opt.ssa.SsaFunction}
     have hbi_eq : bi1.val = biA.val + 1 := by
       have hadd := UScalar.add_equiv biA 1#usize
       rw [hbi1] at hadd; simp at hadd; omega
-    exact ih (fun c hc => hnone_a c (hc.head hstep))
+    exact ih
       (fun bar hbm => hne_a bar (by rw [← hb1]; exact hbm))
       (fun d hd => by rw [hl1]; exact hlt_a d hd)
+      (fun c hc => hnone_a c (hc.head hstep))
       (by simpa [hbi_eq] using h1)
 
 end BeamcProofs.CertCheck.CutWalk
