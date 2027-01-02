@@ -541,7 +541,7 @@ theorem ind_code (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_
                     obtain ⟨i1, hi1, hi2⟩ := himm_eq
                     simp only [lift, Result.ok.injEq] at hi1 hi2
                     rw [hi1]; exact hi2
-                  exact .inr ⟨l_chk, h1, imm, hlbl_eq, hcmp_op, himm_val, hjcc_eq, hnp⟩
+                  exact .inr ⟨r, n, l_chk, h1, imm, em ▸ ho, hlbl_eq, hcmp_op, himm_val, hjcc_eq, hnp⟩
 
 /-- A function of `nt` is no thunk. -/
 theorem nt_no_thunk (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_64 mach' certs =

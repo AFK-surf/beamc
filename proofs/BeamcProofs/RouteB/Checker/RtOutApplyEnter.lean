@@ -921,9 +921,9 @@ non-propagating handler `h1`). -/
 private theorem localCheck_of_resolver_handler_call_at {g : Nat} {pos : Usize}
     (h : mach_verify.segprod.resolver_handler_call_at (P.W g).p0 (P.W g).mf pos = ok true) :
     MacroBounds.LocalCheckOrLabel P g (pos.val + 3) := by
-  obtain ⟨-, -, l_chk, h1, -, -, -, -, -, hlbl, ⟨imm, hcmp, himm⟩, hjcc, hpb, -⟩ :=
+  obtain ⟨-, -, l_chk, h1, -, -, -, -, ⟨sp, hci⟩, hlbl, ⟨imm, hcmp, himm⟩, hjcc, hpb, -⟩ :=
     BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp h
-  refine .inr ⟨l_chk, h1, imm, hlbl, hcmp, himm, hjcc, fun e => ?_⟩
+  refine .inr ⟨(P.W g).p0.ri.cret, sp, l_chk, h1, imm, hci, hlbl, hcmp, himm, hjcc, fun e => ?_⟩
   rw [hpb] at e; cases Result.ok_injective e
 
 set_option maxHeartbeats 400000 in

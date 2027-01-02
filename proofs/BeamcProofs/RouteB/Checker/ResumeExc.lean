@@ -259,7 +259,7 @@ theorem not_atFail_of_localCheckOrLabel {s : MachEv.State World} {pc : Nat}
     (hlc : MacroBounds.LocalCheckOrLabel P s.func pc) (hpc : s.m.pc = pc + 1) : ¬ AtFail P s := by
   rintro ⟨-, q, l, -, K, hq, -, -⟩
   have heq : q.val = pc := by omega
-  rcases hlc with hlc | ⟨l_chk, -, -, hlbl, -⟩
+  rcases hlc with hlc | ⟨_, _, l_chk, -, -, -, hlbl, -⟩
   · rw [← heq] at hlc
     exact OwnCheck.not_localCheck_of_checkAt K hlc
   · obtain ⟨imm, k, hcmp, -⟩ := K.cmp

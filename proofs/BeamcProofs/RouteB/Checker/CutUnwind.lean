@@ -334,11 +334,12 @@ def LocalCheck (P : WProg World) (g pc : Nat) : Prop :=
     (P.W g).mf.ops.val[pc + 2]? = some (.Jcc .Eq l) ∧
     BeamcCore.CertCheck.mach_verify.segprod.prop_block (P.W g).p0 (P.W g).mf l ≠ Aeneas.Std.Result.ok true
 
-/-- Either `LocalCheck` or a `Label` before `CmpRI cret, TERM_THE_NON_VALUE; Jcc Eq, l` (where `prop_block l ≠ ok true`,
-as in `resolver_handler_call_at`'s cold trampoline return target `l_chk`). -/
+/-- Either `LocalCheck` or a `CallInd` followed by `Label l_chk; CmpRI cret, TERM_THE_NON_VALUE; Jcc Eq, l`
+(where `prop_block l ≠ ok true`, as in `resolver_handler_call_at`'s cold trampoline return target `l_chk`). -/
 def LocalCheckOrLabel (P : WProg World) (g pc : Nat) : Prop :=
   LocalCheck P g pc ∨
-    ∃ (l_chk l : Std.U32) (imm : Std.I32),
+    ∃ (r : Std.U8) (n : Std.U32) (l_chk l : Std.U32) (imm : Std.I32),
+      (P.W g).mf.ops.val[pc]? = some (.CallInd r n) ∧
       (P.W g).mf.ops.val[pc + 1]? = some (.Label l_chk) ∧
       (P.W g).mf.ops.val[pc + 2]? = some (.CmpRI (P.W g).p0.ri.cret imm) ∧
       Std.IScalar.hcast .U64 (Std.IScalar.cast .I64 imm) =
