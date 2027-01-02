@@ -1050,7 +1050,7 @@ theorem out_callFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
     have ok' := (F.table.inv ci hs).ok _ _ A.call
     have eqc := cl.eq
     rw [hr, hcop] at eqc
-    have hrA := (BeamcProofs.CertCheck.SegprodLink.one_op_applyFun_step eqc).1
+    have hrA := (BeamcProofs.CertCheck.SegprodTrace.one_op_applyFun_step eqc).1
     have hres : mach_verify.segprod.resolver_call_at (P.W g).p0 (P.W g).mf cl.pos = ok true :=
       resolver_call_at_congr (ok'.pb.2.trans (one_op_ext cl.eq).rest) hrA
     obtain ⟨l, n1, o1, o2, o3⟩ := MacroWindow.resolver_ops hres
@@ -1545,7 +1545,7 @@ theorem enter_fun_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : R
   have ok' := (F.table.inv ci hs).ok _ _ A.call
   have e := cl.eq
   rw [hr, hcop] at e
-  have hrA := (BeamcProofs.CertCheck.SegprodLink.one_op_applyFun_step e).1
+  have hrA := (BeamcProofs.CertCheck.SegprodTrace.one_op_applyFun_step e).1
   have hres : mach_verify.segprod.resolver_call_at (P.W g).p0 (P.W g).mf cl.pos = ok true :=
     resolver_call_at_congr (ok'.pb.2.trans (one_op_ext cl.eq).rest) hrA
   obtain ⟨l, n1, o1, o2, o3⟩ := resolver_ops hres

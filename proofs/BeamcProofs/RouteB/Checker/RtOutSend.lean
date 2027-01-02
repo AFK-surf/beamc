@@ -150,7 +150,7 @@ non-value, and a failing check goes to a block that takes the frame down and ret
 takes the exception. -/
 def SendCode (P : WProg World) : Prop :=
   ∀ g pc (n : U32), P.prog.opAt g pc = some (.CallRt .Send n) →
-    ¬ LocalCheck P g pc ∧ ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), pcs.length ∈ P.ulens ∧
+    ¬ CutUnwind.LocalCheck P g pc ∧ ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), pcs.length ∈ P.ulens ∧
       P.prog.funcs[g]? = some ops ∧ PropCode P.arch P.prog g ops pcs ∧ pcs[0]? = some (pc + 1) ∧
       (∀ l, ops[pc + 1]? ≠ some (.Jcc .Eq l)) ∧
       ∀ a imm, ops[pc + 1]? = some (.CmpRI a imm) → imm.bv.signExtend 64 = MachEv.theNonValue
@@ -633,7 +633,7 @@ theorem out_send (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     · obtain ⟨rfl, a, imm, h, rfl⟩ := block.carries_zero first hc
       exact ⟨rfl, nvC a imm h⟩
     · exact fun fr hfr => .inr (callers k.1 cl.pos.val (.rt .Send) hin (by rw [fk]; exact hcal) (fun h => h) fr hfr)
-    · show ¬ LocalCheck P (R.T.st k.1).func cl.pos.val
+    · show ¬ CutUnwind.LocalCheck P (R.T.st k.1).func cl.pos.val
       rw [fk]
       exact nl
   | returned res =>
