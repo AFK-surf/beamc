@@ -601,7 +601,7 @@ theorem enter_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSt
       exact evs_at R.T lo (by omega) hin' (fun q a b => (K.pass q a b).call)
         fun q a b => (mid q a (by omega)).quiet
   obtain ⟨_, hopj, resj⟩ := K.op
-  obtain ⟨l1, l2, -⟩ := land_of (j := j + 4) br lo (by omega) K.out K.pass K.res.1 hopj resj mid
+  obtain ⟨l1, l2, -⟩ := land_of (j := j + 4) br lo (by omega) K.out K.pass K.res.1 K.res.2 hopj resj mid
     (fun _ _ h' => by cases hop3.symm.trans h') (fun h' => by omega) (by
       rintro ⟨-, q, _, _, -, h', -⟩
       rw [E.pc] at h'
@@ -1909,7 +1909,7 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
         have hnt := (BeamcProofs.RouteB.Checker.AbsorbedOf.resolver_tramp_at_congr
           ((F.table.inv ci hs).ok _ _ A.call).pb.2).trans
           ((BeamcProofs.RouteB.Checker.AbsorbedOf.resolver_tramp_at_congr
-            (one_op_ext cl.eq).rest).trans htr)
+            (one_op_ext cl.eq).rest).symm.trans htr)
         exact Bool.false_ne_true (Result.ok_injective (hnt.symm.trans ht'))
       · obtain ⟨ops, pcs, h1', h2', h3', h4', h5', h6'⟩ := AL.codePacked g hg _ _ cl A.call f n hcop hf op imm xs roots ws hr hexp noTramp
         exact ⟨ops, pcs, ⟨h1', by rw [ft]; exact h2', by rw [ft]; exact h3',
@@ -2140,7 +2140,7 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
       exact evs_at R.T lo (by omega) hin' (fun q a' b' => (K.pass q a' b').call)
         fun q a' b' => (mid q a' (by omega)).quiet
   obtain ⟨_, hopj, resj⟩ := K.op
-  obtain ⟨l1, l2, -⟩ := land_of (j := j + 4) br lo (by omega) K.out K.pass K.res.1 hopj resj mid
+  obtain ⟨l1, l2, -⟩ := land_of (j := j + 4) br lo (by omega) K.out K.pass K.res.1 K.res.2 hopj resj mid
     (fun _ _ h' => by cases hop3.symm.trans h') (fun h' => by omega) (by
       rintro ⟨-, q, _, _, -, h', -⟩
       rw [E.pc] at h'
