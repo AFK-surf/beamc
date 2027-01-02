@@ -651,12 +651,11 @@ theorem not_tramp_of_not_callFunc {p : mach_verify.segprod.Prod} {mf : BeamcCore
   by_cases hp : packed = true
   swap; · rw [ite_eq_right hp] at h; cases Result.ok_injective h
   obtain ⟨lt, eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hmo0
-  rw [← eq] at hpk
   have h0 : mf.ops.val[pos.val]? = some mo0 := by rw [List.getElem?_eq_getElem lt, eq]
   have emo : mo0 = op := Option.some.inj (h0.symm.trans ho)
-  subst mo0
+  rw [emo] at hpk
   subst hp
-  cases op <;> try (dsimp only at hpk; cases Result.ok_injective hpk)
+  cases op <;> try simp at hpk
   exact hnc _ _ rfl
 
 /-- A packed resolver whose `pos + 3` is a `FrameExit` is not a cold trampoline. -/
@@ -700,15 +699,14 @@ theorem not_tramp_of_frameExit {p : mach_verify.segprod.Prod} {mf : BeamcCore.Ma
   by_cases hcl : call_ok = true
   swap; · rw [ite_eq_right hcl] at h; cases Result.ok_injective h
   obtain ⟨lt, eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hmo3
-  rw [← eq] at hcok
   have hi3v : i3.val = pos.val + 3 := by
     have e := UScalar.add_equiv pos 3#usize; rw [hi3] at e; exact e.2.1
   have h3 : mf.ops.val[pos.val + 3]? = some mo3 := by
     rw [← hi3v, List.getElem?_eq_getElem lt, eq]
   have emo : mo3 = .FrameExit n := Option.some.inj (h3.symm.trans ho3)
-  subst mo3
+  rw [emo] at hcok
   subst hcl
-  cases Result.ok_injective hcok
+  simp at hcok
 
 /-- **A dynamic apply that raised** (`RtcallClause.ResolverSite`): the resolver at `s` answered `0`, and the source's
 step, whatever it does with an answer (`mode`), ends its run with the same exception. -/
