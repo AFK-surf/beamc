@@ -3171,7 +3171,7 @@ theorem srcRows_notStartRd_to_end {X : CutCtx World} {pi : Std.Usize} {b0 b k : 
       apply UScalar.eq_of_val_eq
       rw [hb', hbu, ← hbv]
     subst bu
-    have hsb_eq : sb' = sb := Option.some.inj (hsb'.symm.trans (by rw [← hbu]; exact hsb))
+    have hsb_eq : sb' = sb := Option.some.inj (hsb'.symm.trans hsb)
     subst sb
     have harm_eq : arm' = arm := Option.some.inj (harm'.symm.trans harm)
     subst arm
@@ -3180,8 +3180,7 @@ theorem srcRows_notStartRd_to_end {X : CutCtx World} {pi : Std.Usize} {b0 b k : 
     have htail_rows := contStep_subchain rows chain (fun x hx => by
       obtain ⟨hklt, hln, -⟩ := blk_cont hx
       rcases hstop with hge | hne_l
-      · change _ < _ at hklt
-        exact absurd (lt_of_lt_of_le hklt hge) (lt_irrefl _)
+      · exact absurd (_root_.lt_of_lt_of_le hklt hge) (lt_irrefl _)
       · exact hne_l hln)
     have hps2 : NotStartRd ps2 v := by
       rcases hmid with ⟨hl, -, rfl, -⟩ | ⟨hl, -, ps3, st3, ⟨i2, -, hterm⟩, -, rfl⟩
