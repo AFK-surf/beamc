@@ -12675,8 +12675,9 @@ noncomputable def midHopSyncAt_of_quietClose_closed
     ResumableHopSyncAt runtime commutes drainPrefix canSyncTgt canSyncSrc
       (LiftSsaExt.step runtime lifted) (LiftGuard.sourceStep runtime folded) booted start :=
   midHopSyncAt_of_quietClose_relR prefixSteps quiet covered
-    (fun hrel =>
-      pid_world_of_relR_of_quiet hrel
+    (fun hrel => by
+      obtain ⟨r, hrel'⟩ := hrel
+      exact pid_world_of_relR_of_quiet hrel'
         (fun hp => pid_world_of_pair_resumableSyncOf_no_wait prefixSteps quiet covered hp
           (hpairNoWait hp) hinitAgree htgtPW)
         htgtPW hsrcPW
@@ -12710,7 +12711,8 @@ noncomputable def midHopSyncAt_of_quietClose_closed
     (fun x y ev hnext hq =>
       liftSsaExt_step_drain_of_quiet_closed (htgtBlock x y ev hnext hq) hq hnext)
     (fun x y ev hnext hq =>
-      liftGuard_sourceStep_drain_of_quiet (hsrcBlock x y ev hnext hq) hq hnext)
+      liftGuard_sourceStep_drain_of_quiet
+        (by have h := hsrcBlock x y ev hnext hq; cases folded <;> exact h) hq hnext)
     hsrcNQ hstop
 
 end BeamcProofs.Top.CutEndToEndSync
