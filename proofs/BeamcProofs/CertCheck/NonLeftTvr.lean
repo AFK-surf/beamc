@@ -3512,6 +3512,7 @@ theorem join_row_src_projs {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
             split at h
             · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; cases e.1
             · obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+              dsimp only at h
               split at h
               · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; cases e.1
               · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -3564,6 +3565,7 @@ theorem join_cond_src_projs {ar arJ : BeamcCore.Opt.ssa_sym.sym.Arena}
             rw [← e]; dsimp only
             rw [join_row_src_projs hjr]; exact inv
           | false =>
+            obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
             have e := ControlFlow.cont.inj (Result.ok_injective step)
             rw [← e]; exact inv
         · cases Result.ok_injective step
@@ -3576,7 +3578,8 @@ theorem join_cond_src_projs {ar arJ : BeamcCore.Opt.ssa_sym.sym.Arena}
         · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
           obtain ⟨⟨b1, a1, p1, sv1⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
           cases b1
-          · cases Result.ok_injective step
+          · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+            cases Result.ok_injective step
           · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
             cases Result.ok_injective step
         · have e := ControlFlow.done.inj (Result.ok_injective step)
@@ -3685,12 +3688,8 @@ theorem src_switch_src_projs {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
                 split at hbr
                 · obtain ⟨_, -, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
                   have e' := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
-                · split at hbr
-                  · have e' := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
-                  · split at hbr
-                    · obtain ⟨⟨b3, ar3, w3⟩, -, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
-                      have e' := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
-                    · have e' := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
+                · obtain ⟨⟨_, _, _⟩, -, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
+                  have e' := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
           exact hpA.trans inv
         · cases Result.ok_injective step
       · cases Result.ok_injective step
@@ -3717,10 +3716,11 @@ theorem src_switch_src_projs {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   replace h := BeamcProofs.SsaSym.Ext.iteP_f hvi h
   obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  change (if _ then _ else _) = _ at h
   split at h
-  · simp at h
+  · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; cases e.1
   · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      split at h
+    split at h
       · simp at h
       · obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         split at h
@@ -3904,7 +3904,7 @@ theorem srcTail_next_src_projs {ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   split at h
   · cases Result.ok_injective h
   · obtain ⟨k1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      cases k1 with
+    cases k1 with
       | Pure =>
         dsimp only at h
         split at h
@@ -4219,7 +4219,6 @@ theorem src_walk_src_projs {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       · split at h
         · cases pc.end with
           | Block b1 =>
-            dsimp only at h
             split at h
             · exact absurd h bad
             · obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -4238,7 +4237,6 @@ theorem src_walk_src_projs {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         · split at h
           · cases pc.end with
             | Block b1 =>
-              dsimp only at h
               split at h
               · exact absurd h bad
               · obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
