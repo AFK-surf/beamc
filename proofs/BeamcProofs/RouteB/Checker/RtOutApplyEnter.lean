@@ -499,6 +499,7 @@ theorem enter_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSt
           (R.T.st k'.1).proc.ctxAddr)
     (nT : ¬ TailRes (P.W g) cl)
     (nhH : ¬ mach_verify.segprod.resolver_handler_call_at (P.W g).p0 (P.W g).mf cl.pos = ok true)
+    (hnlc : ¬ MacroBounds.LocalCheckOrLabel P g (cl.pos.val + 3))
     {j : Nat} (kj : k'.1 = j + 4) (res : Resolved P R.T.st j)
     (hj : R.T.st j = movePc (R.T.st k.1) cl.pos.val) (ne : (R.T.st (j + 1)).m.regs P.arch.retReg ≠ P.prog.xret)
     (ret : ∀ i, k.1 ≤ i → i < k'.1 → R.T.st i = movePc (R.T.st k.1) cl.pos.val → AtResolver P (R.T.st i) →
@@ -895,7 +896,8 @@ theorem enter_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSt
     exact cutHeap_of M.sep M.osep M.omem
   · exact CalleeRun.stackK_push sk3 rfl rfl resume kept34 site3 (fun q _ kp => by
       rw [x86] at kp ⊢
-      exact RunSites.atCall_of_run here3.frames up3 kp.frames kp.lims.1) (fun h => by simp [applyCont] at h)
+      exact RunSites.atCall_of_run here3.frames up3 kp.frames kp.lims.1)
+      ⟨fun h => by simp [applyCont] at h, fun _ => by rw [f3, p3]; exact hnlc⟩
   · exact ahead3.keep rfl rfl rfl (by rw [E.proc]) (by rw [E.proc]) (by rw [E.proc]) le34
   · show RetChain P _ (R.T.st (j + 4)).func
     rw [E.func]
@@ -1468,7 +1470,8 @@ private theorem enter_function_caught (R0 : Reads) (S : ProgStat P abiReal row s
     exact cutHeap_of M.sep M.osep M.omem
   · exact CalleeRun.stackK_push sk3 rfl rfl resume kept34 site3 (fun q _ kp => by
       rw [x86] at kp ⊢
-      exact RunSites.atCall_of_run here3.frames up3 kp.frames kp.lims.1) (fun _ => hlc3)
+      exact RunSites.atCall_of_run here3.frames up3 kp.frames kp.lims.1)
+      ⟨fun _ => hlc3, fun h => by simp at h⟩
   · exact ahead3.keep rfl rfl rfl (by rw [E.proc]) (by rw [E.proc]) (by rw [E.proc]) le34
   · show RetChain P _ (R.T.st (j + 4)).func
     rw [E.func]
@@ -2136,7 +2139,9 @@ theorem out_applyMfa (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     (regions : ∀ f, f < P.nfun → (R.T.st k'.1).func = f → (R.T.st k'.1).m.pc = 0 →
       (R.T.st k'.1).outcome = .running →
         EntryRegions (P.X f) (R.T.st k'.1) ((R.T.st k'.1).m.regs P.arch.spReg)
-          (R.T.st k'.1).proc.ctxAddr) :
+          (R.T.st k'.1).proc.ctxAddr)
+    (hnlc : ¬ mach_verify.segprod.resolver_handler_call_at (P.W g).p0 (P.W g).mf cl.pos = ok true →
+      ¬ MacroBounds.LocalCheckOrLabel P g (cl.pos.val + 3)) :
     RtOut P abiReal R (StackR P abiReal R row) g c k0 (push π i (p.choice i)) i eC pin ks σs σ1 k ev k'
       (movePc (R.T.st k.1) cl.pos.val) := by
   by_cases hT : TailRes (P.W g) cl
@@ -2148,7 +2153,7 @@ theorem out_applyMfa (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     · exact RtOutCallApply.out_callApply R0 S r x86 hg G B hmf frame cs epo pwo BL hpid Ks AL init here callers hop trav
         ep hI hp hx hl hk arm stack csrs pend A he ra run stop pk hcop hT hH fun j kj res hj ne ret =>
           enter_function R0 S r x86 hg G B hmf frame cs epo pwo BL hpid Ks AL init here hop trav ep hI hp hx hl hk arm stack
-            A he ra run stop pk hcop sil csrs pend regions hT hH kj res hj ne ret
+            A he ra run stop pk hcop sil csrs pend regions hT hH (hnlc hH) kj res hj ne ret
 
 /-- **`arg_row_from` answers `none` only when `(m, f, n)` is no `F0ArgBuiltin`.** -/
 private theorem arg_row_from_none_not {sm sf : String} {dm df : Str} {n : U32}
@@ -2621,7 +2626,8 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
     (regions : ∀ h, h < P.nfun → (R.T.st k'.1).func = h → (R.T.st k'.1).m.pc = 0 →
       (R.T.st k'.1).outcome = .running →
         EntryRegions (P.X h) (R.T.st k'.1) ((R.T.st k'.1).m.regs P.arch.spReg)
-          (R.T.st k'.1).proc.ctxAddr) :
+          (R.T.st k'.1).proc.ctxAddr)
+    (hnlc : ¬ MacroBounds.LocalCheckOrLabel P g (cl.pos.val + 3)) :
     RtOut P abiReal R (StackR P abiReal R row) g c k0 (push π i (p.choice i)) i eC pin ks σs σ1 k ev k'
       (movePc (R.T.st k.1) cl.pos.val) := by
   have F := S.fn g hg
@@ -3897,7 +3903,8 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
     exact cutHeap_of M.sep M.osep M.omem
   · exact CalleeRun.stackK_push sk3 rfl rfl resume kept34 site3 (fun q _ kp => by
       rw [x86] at kp ⊢
-      exact RunSites.atCall_of_run here3.frames up3 kp.frames kp.lims.1) (fun h' => by simp [applyCont] at h')
+      exact RunSites.atCall_of_run here3.frames up3 kp.frames kp.lims.1)
+      ⟨fun h' => by simp [applyCont] at h', fun _ => by rw [f3, p3]; exact hnlc⟩
   · exact ahead3.keep rfl rfl rfl (by rw [E.proc]) (by rw [E.proc]) (by rw [E.proc]) le34
   · show RetChain P _ (R.T.st (j + 4)).func
     rw [E.func]

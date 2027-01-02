@@ -53,13 +53,14 @@ theorem stackK_call (lay : SaveLayout P.arch) (c : FrameCert P.arch P.prog) (ck 
     (hth : P.tbl.thunkOf f.val = none)
     (e : MachEvStep P.arch mabi P.prog P.tbl P.runtime k.call tr σt')
     (rs : RunSite P.arch P.prog k.call) (sep : Separated P.arch mabi k.call)
-    (hno : k.cont.callHandler.isSome = true → MacroBounds.LocalCheck P k.call.func k.call.m.pc := by intro h; cases h) :
+    (hno : k.cont.callHandler.isSome = true → MacroBounds.LocalCheck P k.call.func k.call.m.pc := by intro h; cases h)
+    (hnlc : k.cont.callHandler = none → ¬ MacroBounds.LocalCheckOrLabel P k.call.func k.call.m.pc) :
     StackK P mabi R row (SiteOk P.arch mabi P.prog) (AtCall P.arch P.prog) (k :: ks) σs' σt' := by
   have site := rs.siteOk sep (.inl ⟨f, n, hop, hth⟩) e
   have h' : StackK P mabi R row (SiteOk P.arch mabi P.prog) (AtCall P.arch P.prog) ks σs k.call := by
     rw [hk]
     exact stackK_keep h rfl rfl fun _ _ kp => AheadStay.kept_move kp
   exact stackK_push h' rfl hs resume (kept_entry lay c ck push site hop hth e) site
-    (fun s _ kp => rs.at_ s kp.frames kp.lims.1) (fun h => .inl (hno h))
+    (fun s _ kp => rs.at_ s kp.frames kp.lims.1) ⟨fun h => .inl (hno h), hnlc⟩
 
 end BeamcProofs.RouteB.Checker.CalleeRun

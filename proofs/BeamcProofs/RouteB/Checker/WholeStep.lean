@@ -629,6 +629,9 @@ structure StepFacts (R : WRun P mabi) (row : MachEv.AbiRow) (g c k0 : Nat) (π :
   homes : P.kind g p i = .call → ∀ r ∈ P.arch.csrs, Callee.homeCsr P.arch P.prog (R.T.st k.1) r = eC r
   site : P.kind g p i = .call → ∀ q f n, AtDirect P g (R.T.st k.1) q f n →
     RunSite P.arch P.prog (movePc (R.T.st k.1) q)
+  /-- A direct call has no local exception check or label trampoline. -/
+  nlc : P.kind g p i = .call → ∀ q f n, AtDirect P g (R.T.st k.1) q f n →
+    ¬ MacroBounds.LocalCheckOrLabel P g q
   /-- The walk after the call holds where the callee returned. -/
   resume : P.kind g p i = .call → ∀ {pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args cl f n},
     CallHere P g c k0 π i p eC pin σs (R.T.st k.1) pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm
@@ -712,7 +715,7 @@ theorem stepW_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
     · exact CallClause.call_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk S.prod.ops r.abs (EmptyMoved.hnd_of S.prod (τ := EmptyWire.trajOf R)) (EmptyMoved.htr_of S.prod r.frames r.pc (τ := EmptyWire.trajOf R)) S.shared
         S.trace S.ret.nr S.call hg G.table G.segs CL G.call G.edge G.ri G.callees G.room G.args
         (fun ci n cl h => (G.rets ci n cl h).imp fun _ h => ⟨h.1, h.2.1⟩) G.tie hop stubB trav ep hI (G.grow i)
-        br hp hx hk M.al8 hs ctx (A.site hk) (fun _ _ _ _ => M.sep) (A.resume hk) S.rets (A.homes hk)
+        br hp hx hk M.al8 hs ctx (A.nlc hk) (A.site hk) (fun _ _ _ _ => M.sep) (A.resume hk) S.rets (A.homes hk)
         (fun _ h => r.opens h _ _) A.regions
         ⟨M'.sep, M'.osep, M'.omem⟩
     · exact TailClause.tail_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk S.prod.ops r.abs (EmptyMoved.hnd_of S.prod (τ := EmptyWire.trajOf R)) (EmptyMoved.htr_of S.prod r.frames r.pc (τ := EmptyWire.trajOf R)) S.shared

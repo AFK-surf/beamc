@@ -139,7 +139,9 @@ theorem whole_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
     (fun g p q i hg hp hq => det_of S hg (R.T.st 0) hp hq) cutE
     (fun g eC pin c σs k hg hk h π => start_of R0 S hg h (start g eC pin c σs k hg hk h) π)
     (fun g eC pin c σs σt hg h => leave_of S hg h) hW hL
-    (unwStep_at_exc S r (fun _ _ K _ _ _ _ hstk hch => hstk.1.2.1.2.2 K List.mem_cons_self hch))
+    (unwStep_at_exc S r
+      (fun _ _ K _ _ _ _ hstk hch => (hstk.1.2.1.2.2 K List.mem_cons_self).1 hch)
+      (fun _ _ K _ _ _ _ hstk hch => (hstk.1.2.1.2.2 K List.mem_cons_self).2 hch))
     ulens hne
     (endsAtRunning_stackR fun L j σs σt h => ?_)
   rw [S.unw] at h

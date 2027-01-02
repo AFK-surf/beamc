@@ -1505,7 +1505,8 @@ theorem enter_fun_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : R
       (R.T.st k'.1).outcome = .running →
         EntryRegions (P.X f) (R.T.st k'.1) ((R.T.st k'.1).m.regs P.arch.spReg)
           (R.T.st k'.1).proc.ctxAddr)
-    (nT : ¬ TailRes (P.W g) cl) {j : Nat} (kj : k'.1 = j + 4) (res : Resolved P R.T.st j)
+    (nT : ¬ TailRes (P.W g) cl) (hnlc : ¬ MacroBounds.LocalCheckOrLabel P g (cl.pos.val + 3))
+    {j : Nat} (kj : k'.1 = j + 4) (res : Resolved P R.T.st j)
     (hj : R.T.st j = movePc (R.T.st k.1) cl.pos.val) (ne : (R.T.st (j + 1)).m.regs P.arch.retReg ≠ P.prog.xret)
     (ret : ∀ i, k.1 ≤ i → i < k'.1 → R.T.st i = movePc (R.T.st k.1) cl.pos.val → AtResolver P (R.T.st i) →
       (R.T.st (i + 1)).m.regs P.arch.retReg ≠ 0) :
@@ -1827,7 +1828,8 @@ theorem enter_fun_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : R
     exact cutHeap_of M.sep M.osep M.omem
   · exact CalleeRun.stackK_push sk3 rfl rfl resume kept34 site3 (fun q _ kp => by
       rw [x86] at kp ⊢
-      exact RunSites.atCall_of_run here3.frames up3 kp.frames kp.lims.1) (fun h => by simp [applyCont] at h)
+      exact RunSites.atCall_of_run here3.frames up3 kp.frames kp.lims.1)
+      ⟨fun h => by simp [applyCont] at h, fun _ => by rw [f3, p3]; exact hnlc⟩
   · exact ahead3.keep rfl rfl rfl (by rw [E.proc]) (by rw [E.proc]) (by rw [E.proc]) le34
   · show RetChain P _ (R.T.st (j + 4)).func
     rw [E.func]
@@ -1878,7 +1880,8 @@ theorem out_applyFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     (regions : ∀ f, f < P.nfun → (R.T.st k'.1).func = f → (R.T.st k'.1).m.pc = 0 →
       (R.T.st k'.1).outcome = .running →
         EntryRegions (P.X f) (R.T.st k'.1) ((R.T.st k'.1).m.regs P.arch.spReg)
-          (R.T.st k'.1).proc.ctxAddr) :
+          (R.T.st k'.1).proc.ctxAddr)
+    (hnlc : ¬ MacroBounds.LocalCheckOrLabel P g (cl.pos.val + 3)) :
     RtOut P abiReal R (StackR P abiReal R row) g c k0 (push π i (p.choice i)) i eC pin ks σs σ1 k ev k'
       (movePc (R.T.st k.1) cl.pos.val) := by
   by_cases hT : TailRes (P.W g) cl
@@ -1887,7 +1890,7 @@ theorem out_applyFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
   · exact out_callFun R0 S r x86 hg G B hmf frame cs epo pwo BL hpid Ks AL init here callers hop trav ep hI hp hx hl
       hk arm stack csrs pend A he ra run stop pk hcop hT fun j kj res hj ne ret =>
         enter_fun_function R0 S r x86 hg G B hmf frame cs epo pwo BL hpid Ks AL init here hop trav ep hI hp hx hl hk
-          arm stack A he ra run stop pk hcop sil csrs pend regions hT kj res hj ne ret
+          arm stack A he ra run stop pk hcop sil csrs pend regions hT hnlc kj res hj ne ret
 
 end Call
 

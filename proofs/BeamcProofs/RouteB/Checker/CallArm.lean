@@ -183,6 +183,7 @@ theorem call_arm_with (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = Cut
     (still : BeamcProofs.CertCheck.CaughtPos.CaughtPos P.code σs → BeamcProofs.CertCheck.CaughtPos.CaughtPos P.code σ1)
     {ds : List BeamcCore.Opt.ssa.ValId} {h : Option Handler}
     (hlc : h.isSome = true → LocalCheck P (R.T.st k.1).func c.pos.val)
+    (hnlc : h = none → ¬ MacroBounds.LocalCheckOrLabel P (R.T.st k.1).func c.pos.val)
     (hlp : ∀ x, h = some x → BeamcProofs.CertCheck.CaughtPos.LandPos P.code x.kind
       ⟨σ1.advance.frame.point.modAtom, x.target⟩)
     (step : FullSsa.step (P.X g).runtime (P.X g).code σ1 = .next tr2 (entered (P.X g).runtime
@@ -271,7 +272,7 @@ theorem call_arm_with (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = Cut
     ⟨⟨by rw [hs']; exact hrunning, by rw [hproc]; exact noexit⟩, ?_, ?_, ?_⟩ hcsr pend' safe'⟩
   · show eraseInternalEvents (List.append tr1 tr2) = eraseInternalEvents ([] : Trace)
     exact (eraseInternalEvents_append tr1 tr2).trans (by rw [er, er2]; rfl)
-  · refine stackK_call lay fc ck push sk rfl ?_ resume hopi nt e rs sep hlc
+  · refine stackK_call lay fc ck push sk rfl ?_ resume hopi nt e rs sep hlc (fun h' => by simpa using hnlc h')
     show _ :: σ1.stack = _ :: σs.stack
     rw [pk.stack]
   · exact ahead.keep pk.world pk.mailbox pk.pid (by rw [hproc]) (by rw [hproc]) (by rw [hproc])
@@ -317,6 +318,7 @@ theorem call_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
     (er2 : eraseInternalEvents tr2 = []) (pk : ProcKeep σs σ1)
     (still : BeamcProofs.CertCheck.CaughtPos.CaughtPos P.code σs → BeamcProofs.CertCheck.CaughtPos.CaughtPos P.code σ1)
     {ds : List BeamcCore.Opt.ssa.ValId}
+    (hnlc : ¬ MacroBounds.LocalCheckOrLabel P (R.T.st k.1).func c.pos.val)
     (step : FullSsa.step (P.X g).runtime (P.X g).code σ1 = .next tr2 (entered (P.X g).runtime
       { σ1 with stack := callCont σ1 (ds.map (slot (P.X g).entry)) :: σ1.stack } (P.X f.val).m (P.X f.val).base vs))
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step (P.X g).runtime (P.X g).code) σ1)
@@ -334,7 +336,7 @@ theorem call_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
     ∃ σs' evs, (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧ (semW P mabi R).SrcPlus σs evs σs' ∧
       (wholeChecked P mabi R (StackR P mabi R row)).Contract (wc (.cut f.val (P.entry f.val))) σs' k' :=
   call_arm_with Sh hRB hC hU h0 hz thunk lay fc ck push ah hoff xr hg T CL hop he br hf a hc nt hf' ec ea wf sig
-    sigr hrs hs nr rs sep hctx hcx run er er2 pk still (h := none) (fun hs => by cases hs) (fun _ hx => by cases hx)
+    sigr hrs hs nr rs sep hctx hcx run er er2 pk still (h := none) (fun hs => by cases hs) (fun _ => hnlc) (fun _ hx => by cases hx)
     step safe hps hts tyd one hlen hle repr trav resume hrg heap
 
 /-- **`StepW`'s `.call` clause with a real exception handler (`callHandler = some xt.handler`)**:
@@ -394,6 +396,7 @@ theorem call_arm_handler (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = 
   call_arm_with Sh hRB hC hU h0 hz thunk lay fc ck push ah hoff xr hg T CL hop he br hf a hc nt hf' ec ea wf sig
     sigr hrs hs nr rs sep hctx hcx run er er2 pk still (h := some xt.handler)
     (fun _ => by rw [hf]; exact OwnCheck.localCheck_of_own crest hown)
+    (fun h' => by cases h')
     (fun x hx => by
       cases hx
       obtain ⟨_, _, _, -, hcode, -⟩ := Sh g hg

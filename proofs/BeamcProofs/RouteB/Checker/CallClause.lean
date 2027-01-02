@@ -256,6 +256,7 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     (hk : P.kind g p i = .call) (al8 : ((R.T.st k.1).m.regs P.arch.heapReg).toNat % 8 = 0) {ks : List (Kont World)}
     (hs : Stacked P mabi R (StackR P mabi R row) eC ks σs k)
     (hctx : pin.ctx = (R.T.st k.1).proc.ctxAddr)
+    (hnlc : ∀ q f n, AtDirect P g (R.T.st k.1) q f n → ¬ MacroBounds.LocalCheckOrLabel P g q)
     (rs : ∀ q f n, AtDirect P g (R.T.st k.1) q f n → RunSite P.arch P.prog (movePc (R.T.st k.1) q))
     (sep : ∀ q f n, AtDirect P g (R.T.st k.1) q f n → MachEv.Separated P.arch mabi (movePc (R.T.st k.1) q))
     (tgt : ∀ {pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args cl f n},
@@ -409,7 +410,7 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     (br he) hfn ab hf nt hf' ec ea wf sig sigr (args0 _ _ _ H.call) hs nr (rs _ f n at_) (sep _ f n at_) hctx
     (ctx_at hpos H.call hri) run er
     (BeamcProofs.CertCheck.TailVals.charge_erase σ1 1) pk
-    (fun h => pos_quiet Sh hg S.rows h run pk) (hstep.trans hex) safe hps hrets tyd one hlen hle repr
+    (fun h => pos_quiet Sh hg S.rows h run pk) (by rw [hfn]; exact hnlc _ f n at_) (hstep.trans hex) safe hps hrets tyd one hlen hle repr
     (by rw [chOf_length]; exact trav) res (hrg _ hf' hfunc.1 hfunc.2.1 hfunc.2.2) heap
   exact ⟨f.val, σs', evs, hf', h1, h2, h3⟩
 

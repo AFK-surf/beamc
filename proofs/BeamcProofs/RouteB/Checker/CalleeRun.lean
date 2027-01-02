@@ -91,7 +91,8 @@ def StackK (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi) (row : MachEv
     (ks : List (Kont World))
     (σs : State World) (σt : MachEv.State World) : Prop :=
   StackW P mabi R row ks σs σt ∧ KeptChain P.arch mabi P.prog Site At (ks.map Kont.call) σt ∧
-    ∀ K ∈ ks, K.cont.callHandler.isSome = true → MacroBounds.LocalCheckOrLabel P K.call.func K.call.m.pc
+    ∀ K ∈ ks, (K.cont.callHandler.isSome = true → MacroBounds.LocalCheckOrLabel P K.call.func K.call.m.pc) ∧
+      (K.cont.callHandler = none → ¬ MacroBounds.LocalCheckOrLabel P K.call.func K.call.m.pc)
 
 variable {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi} {row : MachEv.AbiRow} {ks : List (Kont World)}
   {σs σs' : State World} {σt σt' : MachEv.State World}
@@ -118,7 +119,8 @@ theorem stackK_push {k : Kont World} (h : StackK P mabi R row Site At ks σs σt
     (hs : σs'.stack = k.cont :: σs.stack) (resume : ResumeOk P mabi R row k)
     (entry : Kept P.arch mabi P.prog σt σt') (site : Site σt)
     (at_ : ∀ s, Site s → Kept P.arch mabi P.prog s σt → At s σt)
-    (hno : k.cont.callHandler.isSome = true → MacroBounds.LocalCheckOrLabel P k.call.func k.call.m.pc := by intro h; cases h) :
+    (hno : (k.cont.callHandler.isSome = true → MacroBounds.LocalCheckOrLabel P k.call.func k.call.m.pc) ∧
+      (k.cont.callHandler = none → ¬ MacroBounds.LocalCheckOrLabel P k.call.func k.call.m.pc)) :
     StackK P mabi R row Site At (k :: ks) σs' σt' := by
   subst hk
   refine ⟨?_, .cons entry site (fun s hs => ?_) h.2.1, fun K hK => by
