@@ -768,16 +768,25 @@ private theorem smf_bind_barrier_many_preserves
   obtain ⟨⟨v, i, i1, i2, i3, b, v1⟩, hlp, h⟩ := h
   obtain ⟨hbi, hidx, hdn, henv⟩ := smf_bind_barrier_many_loop0_preserves hlp
   subst hbi; subst hidx; subst hdn; subst henv
-  split at h
-  · have hr := Result.ok_injective h; obtain ⟨-, rfl⟩ := Prod.mk.inj hr; exact ⟨rfl, rfl, rfl, rfl⟩
-  · rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨_, -, h⟩ := h
-    split at h
-    · have hr := Result.ok_injective h; obtain ⟨-, rfl⟩ := Prod.mk.inj hr; exact ⟨rfl, rfl, rfl, rfl⟩
-    · split at h
-      · have hr := Result.ok_injective h; obtain ⟨-, rfl⟩ := Prod.mk.inj hr; exact ⟨rfl, rfl, rfl, rfl⟩
-      · rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨v2, hv2, h⟩ := h
-        rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨_, -, h⟩ := h
-        have hr := Result.ok_injective h; obtain ⟨-, rfl⟩ := Prod.mk.inj hr
+  have h1 : (if i3 ≥ v.len then ok (1#u8, { bi := smf.bi, idx := smf.idx, dec := i2, bar := i3, done := smf.done, env := smf.env })
+    else do
+      let b1 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice certcheck_mach.path_check.Bar) v i3
+      if b1.op != want_op then ok (2#u8, { bi := smf.bi, idx := smf.idx, dec := i2, bar := i3, done := smf.done, env := smf.env })
+      else if b1.results.len != dsts.len then ok (2#u8, { bi := smf.bi, idx := smf.idx, dec := i2, bar := i3, done := smf.done, env := smf.env })
+      else do
+        let v2 ← certcheck_mach.path_check.smf_bind_barrier_many_loop1 v i3 smf.env dsts 0#usize
+        let i7 ← i3 + 1#usize
+        ok (0#u8, { bi := smf.bi, idx := smf.idx, dec := i2, bar := i7, done := smf.done, env := v2 })) = ok (r, smf1) := h
+  rw [ite_eq_iff] at h1; rcases h1 with ⟨_, h1⟩ | ⟨_, h1⟩
+  · have hr := Result.ok_injective h1; obtain ⟨-, rfl⟩ := Prod.mk.inj hr; exact ⟨rfl, rfl, rfl, rfl⟩
+  · rw [BeamcProofs.Ssa.bind_eq_ok] at h1; obtain ⟨_, -, h1⟩ := h1
+    rw [ite_eq_iff] at h1; rcases h1 with ⟨_, h1⟩ | ⟨_, h1⟩
+    · have hr := Result.ok_injective h1; obtain ⟨-, rfl⟩ := Prod.mk.inj hr; exact ⟨rfl, rfl, rfl, rfl⟩
+    · rw [ite_eq_iff] at h1; rcases h1 with ⟨_, h1⟩ | ⟨_, h1⟩
+      · have hr := Result.ok_injective h1; obtain ⟨-, rfl⟩ := Prod.mk.inj hr; exact ⟨rfl, rfl, rfl, rfl⟩
+      · rw [BeamcProofs.Ssa.bind_eq_ok] at h1; obtain ⟨v2, hv2, h1⟩ := h1
+        rw [BeamcProofs.Ssa.bind_eq_ok] at h1; obtain ⟨_, -, h1⟩ := h1
+        have hr := Result.ok_injective h1; obtain ⟨-, rfl⟩ := Prod.mk.inj hr
         exact ⟨rfl, rfl, rfl, smf_bind_barrier_many_loop1_env_len hv2⟩
 
 private theorem smf_bind_barrier_one_preserves
@@ -791,18 +800,33 @@ private theorem smf_bind_barrier_one_preserves
   obtain ⟨⟨v, i, i1, i2, i3, b, v1⟩, hlp, h⟩ := h
   obtain ⟨hbi, hidx, hdn, henv⟩ := smf_bind_barrier_one_loop_preserves hlp
   subst hbi; subst hidx; subst hdn; subst henv
-  split at h
-  · have hr := Result.ok_injective h; obtain ⟨-, rfl⟩ := Prod.mk.inj hr; exact ⟨rfl, rfl, rfl, rfl⟩
-  · rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨_, -, h⟩ := h
-    split at h
-    · have hr := Result.ok_injective h; obtain ⟨-, rfl⟩ := Prod.mk.inj hr; exact ⟨rfl, rfl, rfl, rfl⟩
-    · split at h
-      · have hr := Result.ok_injective h; obtain ⟨-, rfl⟩ := Prod.mk.inj hr; exact ⟨rfl, rfl, rfl, rfl⟩
-      · rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨_, -, h⟩ := h
-        rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨_, -, h⟩ := h
-        rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨v2, hv2, h⟩ := h
-        rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨_, -, h⟩ := h
-        have hr := Result.ok_injective h; obtain ⟨-, rfl⟩ := Prod.mk.inj hr
+  have h1 : (if i3 ≥ v.len then ok (1#u8, { bi := smf.bi, idx := smf.idx, dec := i2, bar := i3, done := smf.done, env := smf.env })
+    else do
+      let b1 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice certcheck_mach.path_check.Bar) v i3
+      if b1.op != want_op then ok (2#u8, { bi := smf.bi, idx := smf.idx, dec := i2, bar := i3, done := smf.done, env := smf.env })
+      else if b1.results.len != 1#usize then ok (2#u8, { bi := smf.bi, idx := smf.idx, dec := i2, bar := i3, done := smf.done, env := smf.env })
+      else do
+        let res ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) b1.results 0#usize
+        let i6 ← lift (UScalar.cast .Usize dst)
+        let v2 ← if i6 < smf.env.len then do
+            let i8 ← lift (UScalar.cast .Usize dst)
+            let (_, index_mut_back) ← alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32) smf.env i8
+            ok (index_mut_back res)
+          else ok smf.env
+        let i8 ← i3 + 1#usize
+        ok (0#u8, { bi := smf.bi, idx := smf.idx, dec := i2, bar := i8, done := smf.done, env := v2 })) = ok (r, smf1) := h
+  rw [ite_eq_iff] at h1; rcases h1 with ⟨_, h1⟩ | ⟨_, h1⟩
+  · have hr := Result.ok_injective h1; obtain ⟨-, rfl⟩ := Prod.mk.inj hr; exact ⟨rfl, rfl, rfl, rfl⟩
+  · rw [BeamcProofs.Ssa.bind_eq_ok] at h1; obtain ⟨_, -, h1⟩ := h1
+    rw [ite_eq_iff] at h1; rcases h1 with ⟨_, h1⟩ | ⟨_, h1⟩
+    · have hr := Result.ok_injective h1; obtain ⟨-, rfl⟩ := Prod.mk.inj hr; exact ⟨rfl, rfl, rfl, rfl⟩
+    · rw [ite_eq_iff] at h1; rcases h1 with ⟨_, h1⟩ | ⟨_, h1⟩
+      · have hr := Result.ok_injective h1; obtain ⟨-, rfl⟩ := Prod.mk.inj hr; exact ⟨rfl, rfl, rfl, rfl⟩
+      · rw [BeamcProofs.Ssa.bind_eq_ok] at h1; obtain ⟨_, -, h1⟩ := h1
+        rw [BeamcProofs.Ssa.bind_eq_ok] at h1; obtain ⟨_, -, h1⟩ := h1
+        rw [BeamcProofs.Ssa.bind_eq_ok] at h1; obtain ⟨v2, hv2, h1⟩ := h1
+        rw [BeamcProofs.Ssa.bind_eq_ok] at h1; obtain ⟨_, -, h1⟩ := h1
+        have hr := Result.ok_injective h1; obtain ⟨-, rfl⟩ := Prod.mk.inj hr
         refine ⟨rfl, rfl, rfl, ?_⟩
         rw [ite_eq_iff] at hv2; rcases hv2 with ⟨_, hv2⟩ | ⟨_, hv2⟩
         · rw [BeamcProofs.Ssa.bind_eq_ok] at hv2; obtain ⟨_, -, hv2⟩ := hv2
@@ -883,7 +907,7 @@ private theorem smf_step_instr_preserves
       unfold certcheck_mach.path_check.smf_step_pure_loop0 at hlp0
       refine BeamcProofs.Opt.Escape.loop_success
         (fun (x : certcheck_mach.path_check.SmfCur × alloc.vec.Vec Std.U32 × Bool × Std.Usize) =>
-          certcheck_mach.path_check.smf_step_pure_loop0.body uses x.1 x.2.1 x.2.2.1 x.2.2.2)
+          certcheck_mach.path_check.smf_step_pure_loop0.body x.1 uses x.2.1 x.2.2.1 x.2.2.2)
         (fun x => x.1 = sm0) (fun r => r.1 = sm0) ?_ ?_ (sm0, alloc.vec.Vec.new Std.U32, false, 0#usize)
         (sm_a, args, missing) rfl hlp0
       · rintro ⟨s1, a1, m1, i1⟩ ⟨s2, a2, m2, i2⟩ hs1 step
