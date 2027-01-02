@@ -10935,8 +10935,6 @@ theorem quietClose_relR_drain
       ∃ eventsD s'D,
         LiftGuard.sourceStep runtime folded (drainState s0 pending w') = .next eventsD s'D ∧
         eraseInternalEvents eventsD ≠ [])
-    (hpairPW : ∀ {a b}, LiftResumable.Pair (resumableSyncOf prefixSteps quiet covered) a b →
-      a.process.pid = s.process.pid ∧ a.process.world = s.process.world)
     (hstop : ∀ {s0 atEnd},
       (∀ events s', LiftGuard.sourceStep runtime folded s0 ≠ .next events s') →
       LiftResumable.StopMatch (resumableSyncOf prefixSteps quiet covered)
@@ -10973,9 +10971,7 @@ theorem quietClose_relR_drain
         have hpreQ : eraseInternalEvents pre = [] := span.before hk pref
         obtain ⟨hsegD, _, _⟩ := segment_drain_of_quiet span.segment hrawQ htgtQ
         obtain ⟨hprefD, hpt, hwt⟩ := segment_drain_of_quiet pref hpreQ htgtQ
-        obtain ⟨hsrcD, _, _⟩ := hsrcQ s0 s' events span.sourceStep hqEv
-        obtain ⟨hs0p, hs0w⟩ := hpairPW pair0
-        obtain ⟨hs'p, hs'w⟩ := hpairPW pair'
+        obtain ⟨hsrcD, hs'p, hs'w⟩ := hsrcQ s0 s' events span.sourceStep hqEv
         obtain ⟨ht0p, ht0w, hp0D⟩ := pair_resumableSyncOf_drain prefixSteps quiet covered pair0
           (hpairNoWait pair0) (hpairNoBoot pair0)
         obtain ⟨_, _, hp'D⟩ := pair_resumableSyncOf_drain prefixSteps quiet covered pair'
@@ -10995,7 +10991,7 @@ theorem quietClose_relR_drain
             exact ⟨m0, by rw [hpre0Eq, ← htr0Eq]; exact hbef⟩)
         exact ⟨hpt.trans ht0p, hwt.trans ht0w,
           quietCloseRel_of_rel ⟨j - k, relR_pre_drain
-            (hp0D pending w' (by rwa [hs0p, hs0w]))
+            (hp0D pending w' hsync)
             (hp'D pending w' (by rwa [hs'p, hs'w]))
             hspanD hk hprefD⟩⟩
       · have hpreQ : eraseInternalEvents pre = [] := span.before hk pref
@@ -11003,9 +10999,8 @@ theorem quietClose_relR_drain
         obtain ⟨eventsD, s'D, hsrcD, hneD⟩ := hsrcNQ span.sourceStep hqEv
         obtain ⟨ht0p, ht0w, _⟩ := pair_resumableSyncOf_drain prefixSteps quiet covered pair0
           (hpairNoWait pair0) (hpairNoBoot pair0)
-        obtain ⟨hs0p, hs0w⟩ := hpairPW pair0
         obtain ⟨_, _, r', hR⟩ := relR_pre_resumableSyncOf_of_nonquiet_next prefixSteps quiet covered pair0
-          (hpairNoWait pair0) (hpairNoBoot pair0) (by rwa [hs0p, hs0w]) hsrcD hneD ⟨hpt, hwt⟩ hprefD hpreQ
+          (hpairNoWait pair0) (hpairNoBoot pair0) hsync hsrcD hneD ⟨hpt, hwt⟩ hprefD hpreQ
           (fun {_ _ _} hsegD heqRaw => le_of_quiet_prefix_nonquiet_segment hprefD hpreQ hsegD (by rwa [heqRaw]))
         exact ⟨hpt.trans ht0p, hwt.trans ht0w, quietCloseRel_of_rel ⟨r', hR⟩⟩
   | @post s0 t0 s' t' t events raw pre n j k r0 span hjk hk pref tail ih =>
@@ -11019,7 +11014,7 @@ theorem quietClose_relR_drain
       simp only [List.length_append] at hlen
       exact List.eq_nil_of_length_eq_zero (by omega)
     obtain ⟨hpostD, hpt, hwt⟩ := segment_drain_of_quiet haft hpostQ htgtQ
-    obtain ⟨ihPid, ihWorld, ihCl⟩ := ih hsync hpairPW
+    obtain ⟨ihPid, ihWorld, ihCl⟩ := ih hsync
     exact ⟨hpt.symm.trans ihPid, hwt.symm.trans ihWorld,
       quietCloseRel_append (segment_resumeStep_of_segment hpostD) hpostQ ihCl⟩
   | @stop s t atEnd setup r noNext prelude quietP hmatch =>
@@ -11042,10 +11037,9 @@ theorem quietClose_relR_drain
     exact ⟨hpt.symm.trans hpidEnd, hwt.symm.trans hworldEnd,
       quietCloseRel_of_rel ⟨r, .stop noNextD preludeD quietP hmatchD⟩⟩
   | @erased s s' t events pair hsrc hq pair' hrank =>
-    obtain ⟨hsrcD, _, _⟩ := hsrcQ s s' events hsrc hq
+    obtain ⟨hsrcD, hs'p, hs'w⟩ := hsrcQ s s' events hsrc hq
     obtain ⟨hpt, hwt, hpD⟩ := pair_resumableSyncOf_drain prefixSteps quiet covered pair
       (hpairNoWait pair) (hpairNoBoot pair)
-    obtain ⟨hs'p, hs'w⟩ := hpairPW pair'
     obtain ⟨_, _, hp'D⟩ := pair_resumableSyncOf_drain prefixSteps quiet covered pair'
       (hpairNoWait pair') (hpairNoBoot pair')
     have hR := LiftResumable.RelR.erased
@@ -11106,10 +11100,6 @@ noncomputable def midHopSyncAt_of_quietClose_relR
     (hpairNoBoot : ∀ {a b},
       LiftResumable.Pair (resumableSyncOf prefixSteps quiet covered) a b →
       ¬ (a = start ∧ b = booted))
-    (hpairPW : ∀ {s a b},
-      canSyncSrc s →
-      LiftResumable.Pair (resumableSyncOf prefixSteps quiet covered) a b →
-      a.process.pid = s.process.pid ∧ a.process.world = s.process.world)
     (htgtResQ : ∀ {pending w'} x y ev,
       resumeStep (LiftSsaExt.step runtime lifted) x = .next ev y →
       eraseInternalEvents ev = [] →
@@ -11166,11 +11156,10 @@ noncomputable def midHopSyncAt_of_quietClose_relR
       exact (pid_world_of_quiet_segment hseg hrawQ htgtResPW).2.symm.trans (hrelPW hrel').2)
     hcs
     (fun hrel hct hsync => by
-      have hsrc : canSyncSrc _ := hcs hrel hct
       obtain ⟨_, t', raw, hseg, hrawQ, _, hR⟩ := hrel
       obtain ⟨hsegD, _, _⟩ := segment_drain_of_quiet hseg hrawQ htgtResQ
       obtain ⟨_, _, hcl⟩ := quietClose_relR_drain prefixSteps quiet covered hR hsync
-        hpairNoWait hpairNoBoot htgtQ hsrcQ hsrcNQ (hpairPW hsrc) hstop
+        hpairNoWait hpairNoBoot htgtQ hsrcQ hsrcNQ hstop
       exact quietCloseRel_append hsegD hrawQ hcl)
 
 /-- **Any non-quiet `Runtime.callBif` remains non-quiet under `drainProc`** (unconditional:
@@ -12605,10 +12594,6 @@ noncomputable def midHopSyncAt_of_quietClose_closed
     (hpairNoBoot : ∀ {a b},
       LiftResumable.Pair (resumableSyncOf prefixSteps quiet covered) a b →
       ¬ (a = start ∧ b = booted))
-    (hpairPW : ∀ {s a b},
-      canSyncSrc s →
-      LiftResumable.Pair (resumableSyncOf prefixSteps quiet covered) a b →
-      a.process.pid = s.process.pid ∧ a.process.world = s.process.world)
     (htgtBlock : ∀ x y ev, LiftSsaExt.step runtime lifted x = .next ev y →
       eraseInternalEvents ev = [] →
       match lifted.fetch x.frame.point with
@@ -12695,7 +12680,7 @@ noncomputable def midHopSyncAt_of_quietClose_closed
       | blocked ev' y' => exact absurd hs (hnb ev' y')
       | done _ _ => rw [hs] at hnext; cases hnext
       | stuck => rw [hs] at hnext; cases hnext)
-    hpairNoWait hpairNoBoot hpairPW
+    hpairNoWait hpairNoBoot
     (fun x y ev hnext hq => by
       have hnb := htgtNotBlk x y ev hnext hq
       unfold resumeStep at hnext ⊢
@@ -12789,10 +12774,6 @@ noncomputable def midHopSyncAt_of_quietClose_quiet_pw
     (hpairNoBoot : ∀ {a b},
       LiftResumable.Pair (resumableSyncOf prefixSteps quiet covered) a b →
       ¬ (a = start ∧ b = booted))
-    (hpairPW : ∀ {s a b},
-      canSyncSrc s →
-      LiftResumable.Pair (resumableSyncOf prefixSteps quiet covered) a b →
-      a.process.pid = s.process.pid ∧ a.process.world = s.process.world)
     (htgtBlock : ∀ x y ev, LiftSsaExt.step runtime lifted x = .next ev y →
       eraseInternalEvents ev = [] →
       match lifted.fetch x.frame.point with
@@ -12905,7 +12886,7 @@ noncomputable def midHopSyncAt_of_quietClose_quiet_pw
       | blocked ev' y' => exact absurd hs (hnb ev' y')
       | done _ _ => rw [hs] at hnext; cases hnext
       | stuck => rw [hs] at hnext; cases hnext)
-    hpairNoWait hpairNoBoot hpairPW
+    hpairNoWait hpairNoBoot
     (fun x y ev hnext hq => by
       have hnb := htgtNotBlk x y ev hnext hq
       unfold resumeStep at hnext ⊢
@@ -13030,5 +13011,223 @@ theorem liftGuard_sourceStep_nonquiet_drain_bif
           (fun mm ff xs next md _ => hcont mm ff xs next md)
           (fun _ _ _ _ h => by cases h) hnext
       | missingClosure => exact hstep.elim
+
+/-- **Top-level `NativeRefinesCut` wrapper directly combining
+`nativeRefinesCut_of_followed_prog_quietClose`, `midHopSyncAt_of_quietClose_quiet_pw`, and
+`liftGuard_sourceStep_nonquiet_drain_bif`** (zero `hsrcPW`, zero non-quiet `htgtPW`, zero `hextra`,
+zero `hdiv`/`hflush`/`hsusp`/`hcsLow`!). -/
+theorem nativeRefinesCut_of_followed_prog_quiet_pw_bif
+    {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
+    {model : NativeModel isa.St World} {obj : Image}
+    {i : MachEvInst} {guard : MachEv.State World → Prop}
+    (prod : Production) (raw : List (Slice Std.U8)) (target : Target)
+    (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img : Image)
+    (drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop)
+    (run : CutStmtSync.CertifiedRunCutSync prod raw target witness st img)
+    (real : RealLift st.core)
+    {lifted : LiftSsaExt.Program} {input lowered : FullSsa.Program}
+    (linked : LiftSsaExt.program st.core (linkExternal real.link) real.funTable = some lifted)
+    (hlinkEq : real.link = model.link)
+    (htableEq : real.funTable = some st.funIndex)
+    (atoms : RuntimeAtomsAgree real.link.names model.runtime)
+    (shape : LiftFamilySites.ProgramShape real.beam)
+    (bifs : LiftVisibleExports.BifFirstExactN real.link real.link.names)
+    (inLinks : Opt.Extracted.CoreToFullSsa.programExt st.core (linkExternal real.link)
+      real.funTable = some input)
+    (hopt : st.optimized = st.core)
+    (lowLinks : Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
+      (linkExternal model.link) (some st.funIndex) = some lowered)
+    (call : Opt.FullPassSound.ExportedCall) (process : Process World) (s t : Point)
+    (valid : call.ValidFor input)
+    (runtimeLinked : input.RuntimeLinked model.runtime)
+    (hs : call.entry input = some s) (ht : call.entry lowered = some t)
+    {P : RouteB.Checker.CutWhole.WProg World}
+    {row : MachEv.AbiRow} {sigs : SsaSym.Sigs} {cert : Sim.MachRel.Cert}
+    (harch : P.arch = i.arch) (hprogP : P.prog = i.prog) (htbl : P.tbl = i.tbl World)
+    (hruntime : P.runtime = model.runtime) (hcode : P.code = lowered)
+    (hf0Adm : P.prog.f0Adm = CutStmtSync.commutesOf model.link.names)
+    (hstat : ∀ cm ma pw, RouteB.Checker.WholeStep.ProgStat
+      (RouteB.Checker.CutWholeBootRun.withProph P cm ma pw) i.abi row sigs)
+    (ulens : ∀ L ∈ P.ulens, 0 < L) (hne : ∃ L, L ∈ P.ulens)
+    (hX : RouteB.Checker.CutWholeBoot.BootX P i.abi cert)
+    (hcert : ∀ g fc, cert.funcs g = some fc → g < P.nfun)
+    {native : EventState isa.St World} {s0 : MachEv.State World}
+    (srcStart : FullMachine.State World)
+    (boot : SourceBoot real.canonical call process srcStart)
+    (bP : RouteB.Checker.FollowRun.Boot P i.abi cert s0
+      (FullMachine.State.initial t process call.args))
+    (O : RouteB.Checker.FollowStubCut.RunsOweCut P i.abi drainPrefix row
+      (FullMachine.State.initial t process call.args) s0)
+    (safeCutW : ∀ τ : Traj (RouteB.Checker.CutWholeRuns.edgeW P i.abi) s0,
+      RouteB.Checker.CutWholeSync.SafeFromWCut
+        (RouteB.Checker.FollowRun.selfProg τ) i.abi
+        (RouteB.Checker.FollowRun.selfRun τ) drainPrefix
+        (FullMachine.State.initial t process call.args))
+    (ap : RouteB.Checker.RecvTotal.RetApart P.arch)
+    (live : ∀ {x}, guard x → RouteB.Checker.CutDead.LiveGuard P.arch i.abi P.prog P.tbl x)
+    (outer : FirstHopI isa reds model obj i guard)
+    (howedNil : ∀ {t' m owed}, outer.related t' m owed → owed = [])
+    (rel0 : outer.related native s0 [])
+    (hguard : ∀ {n tr s'}, RelSeg (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime) s0 n tr s' → guard s')
+    (hprog : ∀ trace reached, EventPath (stripEdge (NativeEdge isa reds model obj)) native trace reached →
+      (∃ events next, stripEdge (NativeEdge isa reds model obj) reached events next) ∨
+        (∃ last final, EventFinal model.abi.strip reached last final) ∨
+        model.abi.strip.failStopAt reached.cpu ∨
+        ∃ e, model.abi.strip.envEndAt reached.cpu reached.world e)
+    (safeLow : SafeFromCut
+      (addSyncEdge model.runtime (CutStmtSync.commutesOf model.link.names) drainPrefix
+        (resumeStep (FullSsa.step model.runtime input)))
+      (FullSsa.step model.runtime input) (FullMachine.State.initial s process call.args))
+    (safe : SafeFromCut (sourceStepCutResumed model.runtime model.link.names drainPrefix real.canonical)
+      (LiftGuard.sourceStep model.runtime real.canonical) srcStart)
+    (safeCanon : SafeFrom (LiftGuard.sourceStep model.runtime real.canonical) srcStart)
+    (safeCutFold : ∀ n tr s'',
+      RelSeg (addSyncEdge model.runtime (CutStmtSync.commutesOf model.link.names) drainPrefix
+        (resumeStep (LiftGuard.sourceStep model.runtime real.folded))) srcStart n tr s'' →
+      LiftGuard.sourceStep model.runtime real.folded s'' ≠ .stuck)
+    {canSyncLifted : FullMachine.State World → Prop}
+    (hcsProj : ∀ {u v},
+      (Classical.choice (LiftProjectStep.projectHopSync
+        (commutes := CutStmtSync.commutesOf model.link.names) (drainPrefix := drainPrefix)
+        model.runtime
+        (show LiftSsaExt.program st.core (linkExternal model.link) (some st.funIndex) = some lifted by
+          rwa [← hlinkEq, ← htableEq])
+        (show Opt.Extracted.CoreToFullSsa.programExt st.core (linkExternal model.link)
+            (some st.funIndex) = some input by
+          rwa [← hlinkEq, ← htableEq])
+        s process call.args)).hop.sim.related u v →
+      AtSyncChain input u.currentModule u.frame.point.pc →
+      canSyncLifted v)
+    (hmidArgs : ∀ (prefixEvents : Trace) (landed : FullMachine.State World)
+      (prefixSteps : Opt.Extracted.ProgramSimulation.Steps (LiftSsaExt.step model.runtime lifted)
+        (FullMachine.State.initial s process call.args) prefixEvents landed)
+      (quiet : eraseInternalEvents prefixEvents = [])
+      (covered : @JoinedCoveredSync World model.runtime
+        (CutStmtSync.commutesOf model.link.names) drainPrefix st.core real.progOf
+        real.folded lifted srcStart landed
+        (fun a b => @LiftMixed.StatesAgree World st.core real.progOf lifted a b ∨
+          @LiftReceiveWait.WaitPair World model.runtime
+            (LiftIndirect.foldClosureTails real.tailSites real.canonical) lifted st.core real.progOf a b)),
+      letI : LiftMixed.ProgOf st.core := real.progOf
+      let rc := resumableSyncOf prefixSteps quiet covered
+      LiftMixed.StatesAgree st.core lifted srcStart landed ∧
+      (∀ {a b}, LiftResumable.Pair rc a b →
+        ¬ LiftReceiveWait.WaitPair model.runtime real.folded lifted st.core a b) ∧
+      (∀ {a b}, LiftResumable.Pair rc a b →
+        ¬ (a = srcStart ∧ b = FullMachine.State.initial s process call.args)) ∧
+      (∀ x y ev, LiftSsaExt.step model.runtime lifted x = .next ev y →
+        eraseInternalEvents ev = [] →
+        match lifted.fetch x.frame.point with
+        | some (.reference (.prim pb)) => isNonMailboxPrim pb.op
+        | some (.reference (.control (.recvWait _ _)))
+        | some (.reference (.control (.recvWaitForever _))) => False
+        | some (.reference (.control _)) => True
+        | some (.reference (.ext _)) => False
+        | some (.primitive op _ _ _) => isNonMailboxLiftPrim op
+        | some (.caughtPrimitive op _ _ _) => isNonMailboxLiftPrim op
+        | some (.caughtCall (.recvWait _ _) _)
+        | some (.caughtCall (.recvWaitForever _) _) => False
+        | some (.caughtCall _ _) => True
+        | some (.select _ _ _ _) => True
+        | some (.landing _ _) => True
+        | _ => False) ∧
+      (∀ x y ev, resumeStep (LiftSsaExt.step model.runtime lifted) x = .next ev y →
+        eraseInternalEvents ev = [] →
+        ∀ ev' y', LiftSsaExt.step model.runtime lifted x ≠ .blocked ev' y') ∧
+      (∀ x y ev, LiftGuard.sourceStep model.runtime real.folded x = .next ev y →
+        eraseInternalEvents ev = [] →
+        match real.folded with
+        | .reference code =>
+          match (code.code x.currentModule)[x.frame.point.pc]? with
+          | some ins =>
+            match ins with
+            | .waitTimeout _ _ | .wait _ | .nifStart _ _ _ => False
+            | .exec op _ _ _ => isNonMailboxPrim op
+            | _ => True
+          | none => False
+        | .extended _ code =>
+          match (code x.currentModule)[x.frame.point.pc]? with
+          | some (.reference ins) =>
+            match ins with
+            | .waitTimeout _ _ | .wait _ | .nifStart _ _ _ => False
+            | .exec op _ _ _ => isNonMailboxPrim op
+            | _ => True
+          | some (.missingClosure) | none => False
+          | some _ => True) ∧
+      (∀ {pending w' s0' s' events},
+        LiftGuard.sourceStep model.runtime real.folded s0' = .next events s' →
+        eraseInternalEvents events ≠ [] →
+        (match real.folded with
+          | .reference code =>
+            match (code.code s0'.currentModule)[s0'.frame.point.pc]? with
+            | some (.waitTimeout _ _) | some (.wait _) | some (.nifStart _ _ _) | none => False
+            | some _ => True
+          | .extended _ code =>
+            match (code s0'.currentModule)[s0'.frame.point.pc]? with
+            | some (.reference (.waitTimeout _ _))
+            | some (.reference (.wait _))
+            | some (.reference (.nifStart _ _ _))
+            | some (.missingClosure) | none => False
+            | some _ => True) ∧
+        (∀ m f xs (next : FullMachine.State World) (mode : FullMachine.CallMode),
+          (match real.folded with
+            | .reference code => code.exports m f xs.length = .builtin
+            | .extended tables _ => tables.exports m f xs.length = .builtin) →
+          ∀ outD procD trD,
+            model.runtime.callBif (drainProc next.process pending w') next.currentModule m f xs =
+              (outD, procD, trD) →
+            match outD with
+            | .returned _ => ∃ dst, mode = .keep dst ∨ mode = .keepMany [dst]
+            | .raised _ => next.frame.handlers ≠ []) ∧
+        (∀ op args dsts (fail : Option Nat),
+          match real.folded with
+          | .reference code => (code.code s0'.currentModule)[s0'.frame.point.pc]? = some (.exec op args dsts fail) →
+            (match op with | .callBif _ _ | .callSizeBif _ _ => True | _ => False) ∧
+            dsts.length = 1 ∧ (fail.isSome ∨ s0'.frame.handlers ≠ [])
+          | .extended _ code => (code s0'.currentModule)[s0'.frame.point.pc]? = some (.reference (.exec op args dsts fail)) →
+            (match op with | .callBif _ _ | .callSizeBif _ _ => True | _ => False) ∧
+            dsts.length = 1 ∧ (fail.isSome ∨ s0'.frame.handlers ≠ []))) ∧
+      (∀ {pending w' s0' atEnd},
+        (∀ events s', LiftGuard.sourceStep model.runtime real.folded s0' ≠ .next events s') →
+        LiftResumable.StopMatch rc
+          (LiftGuard.sourceStep model.runtime real.folded s0')
+          (LiftSsaExt.step model.runtime lifted atEnd) →
+        (∀ events s',
+          LiftGuard.sourceStep model.runtime real.folded (drainState s0' pending w') ≠ .next events s') ∧
+        (∀ ev sw, LiftGuard.sourceStep model.runtime real.folded s0' ≠ .blocked ev sw) ∧
+        (LiftGuard.sourceStep model.runtime real.folded s0' = .stuck →
+          LiftGuard.sourceStep model.runtime real.folded (drainState s0' pending w') = .stuck) ∧
+        (LiftSsaExt.step model.runtime lifted atEnd = .stuck →
+          LiftSsaExt.step model.runtime lifted (drainState atEnd pending w') = .stuck) ∧
+        (∀ ev f, LiftGuard.sourceStep model.runtime real.folded s0' = .done ev f →
+          LiftGuard.sourceStep model.runtime real.folded (drainState s0' pending w') = .done ev f) ∧
+        (∀ ev f, LiftSsaExt.step model.runtime lifted atEnd = .done ev f →
+          LiftSsaExt.step model.runtime lifted (drainState atEnd pending w') = .done ev f) ∧
+        atEnd.process.pid = s0'.process.pid ∧
+        atEnd.process.world = s0'.process.world)) :
+    NativeRefinesCut
+      (stripEdge (NativeEdge isa reds model obj))
+      model.abi.strip
+      native
+      (sourceStepCutResumed model.runtime model.link.names drainPrefix real.canonical)
+      (sourceDoneCut model.runtime real.canonical)
+      (fun x tr x' => stripStep (LiftGuard.sourceStep model.runtime real.canonical) x = .blocked tr x')
+      srcStart :=
+  nativeRefinesCut_of_followed_prog_quietClose prod raw target witness st img drainPrefix
+    run real linked hlinkEq htableEq atoms shape bifs inLinks hopt lowLinks call process s t
+    valid runtimeLinked hs ht harch hprogP htbl hruntime hcode hf0Adm hstat ulens hne hX hcert
+    srcStart boot bP O safeCutW ap live outer howedNil rel0 hguard hprog safeLow safe safeCanon
+    safeCutFold hcsProj
+    (fun prefixEvents landed prefixSteps quiet covered => by
+      letI : LiftMixed.ProgOf st.core := real.progOf
+      obtain ⟨hinitAgree, hnoWait, hnoBoot, htgtBlock, htgtNotBlk, hsrcBlock, hnqArgs, hstop⟩ :=
+        hmidArgs prefixEvents landed prefixSteps quiet covered
+      exact ⟨midHopSyncAt_of_quietClose_quiet_pw prefixSteps quiet covered
+        hinitAgree (fun _ _ => trivial) hnoWait hnoBoot
+        htgtBlock htgtNotBlk hsrcBlock
+        (fun hnext hneEv => by
+          obtain ⟨hs, hc, hb⟩ := hnqArgs hnext hneEv
+          exact liftGuard_sourceStep_nonquiet_drain_bif hs hneEv hc hb hnext)
+        hstop⟩)
 
 end BeamcProofs.Top.CutEndToEndSync
