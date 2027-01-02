@@ -444,4 +444,62 @@ theorem bsStart_ret_laneRepr {view : HeapView} {w : BitVec 64}
   · exact ⟨.atom 1, atomTrue_laneRepr⟩
   · exact ⟨.atom 0, atomFalse_laneRepr⟩
 
+/-! ## Stack invariant across `CallRt .BsStartMatch` -/
+
+/-- `StackR` is preserved across a `CallRt .BsStartMatch` step (`collects = false`, `suspends = false`). -/
+theorem stack_bsStart {P : BeamcProofs.RouteB.Checker.CutWhole.WProg World}
+    {row : MachEv.AbiRow} {sigs : BeamcProofs.SsaSym.Sigs}
+    {R : BeamcProofs.RouteB.Checker.CutWhole.WRun P BeamcProofs.Sim.F0.AbiWitness.abiReal}
+    (S : BeamcProofs.RouteB.Checker.WholeStep.ProgStat P BeamcProofs.Sim.F0.AbiWitness.abiReal row sigs)
+    (x86 : P.arch = Arch.x86) {dep : Nat → Nat → Bool}
+    {fl : Nat → Nat → beamc_core.mach.Cond → Bool}
+    (cs : BeamcProofs.RouteB.Checker.RunFrames.CodeStatic P.prog P.tbl dep fl)
+    {t0 t t' : MachEv.State World} {q : Nat}
+    (ht : t = BeamcProofs.RouteB.Checker.MidState.movePc t0 q)
+    (here : BeamcProofs.RouteB.Checker.RunFrames.RunHere P dep t)
+    (here' : BeamcProofs.RouteB.Checker.RunFrames.RunHere P dep t')
+    {cal : MachEv.Callee} (hcal : P.tbl.calleeAt P.prog t.func t.m.pc = some cal)
+    (next : (P.tbl.row cal).resumes = .next)
+    (sem : (P.tbl.row cal).sem = .bsStartMatch)
+    {tr : BeamcProofs.Spec.Trace}
+    (sat : MachEv.RowSat P.arch BeamcProofs.Sim.F0.AbiWitness.abiReal P.prog P.runtime
+      P.tbl.signals (P.tbl.row cal) t tr t')
+    {ks : List (BeamcProofs.RouteB.Checker.Callee.Kont World)}
+    {σs σ' : BeamcProofs.Spec.FullMachine.State World}
+    (stack : BeamcProofs.RouteB.Checker.WholeStep.StackR P BeamcProofs.Sim.F0.AbiWitness.abiReal R row ks σs t0)
+    (pk : BeamcProofs.SsaSym.Ext.ProcKeep σs σ')
+    (nc : σs.frame.caught = none) :
+    BeamcProofs.RouteB.Checker.WholeStep.StackR P BeamcProofs.Sim.F0.AbiWitness.abiReal R row ks σ' t' := by
+  obtain ⟨⟨run, npend⟩, sk, ahead, rc, nh, hd⟩ := stack
+  have cb := BeamcProofs.RouteB.Checker.CallContract.rowSat_callBack sat next here.extra
+  have ahead1 : BeamcProofs.RouteB.Checker.AheadStay.Ahead P.runtime P.arch P.prog σs t :=
+    BeamcProofs.RouteB.Checker.AheadStay.ahead_move ht ahead
+  have np1 : t.proc.pendingExit = none := (congrArg (fun s => s.proc.pendingExit) ht).trans npend
+  have fr : t'.frames = t0.frames := cb.frames.trans (congrArg (fun s => s.frames) ht)
+  have fn' : t'.func = t0.func := cb.func.trans (congrArg (fun s => s.func) ht)
+  have nc' : σ'.frame.caught = none := by
+    cases e : σ'.frame.caught with
+    | none => rfl
+    | some x => exact absurd (pk.caught x e) (by rw [nc]; nofun)
+  refine ⟨⟨cb.running, ?_⟩, ?_, ?_, ?_, ?_, .of_none nc' (hd.clear.of_eq pk.stack)⟩
+  · exact S.keep _ _ _ _ sat (by rw [sem]; nofun) np1
+  · refine BeamcProofs.RouteB.Checker.CalleeRun.stackK_keep sk pk.stack fr fun a site ka => ?_
+    have ka' : BeamcProofs.RouteB.Checker.CalleeRun.Kept P.arch BeamcProofs.Sim.F0.AbiWitness.abiReal P.prog a t := by
+      rw [ht]
+      exact BeamcProofs.RouteB.Checker.AheadStay.kept_move ka
+    have fc := S.ret.fc
+    rw [x86] at fc site ka' sat ⊢
+    exact BeamcProofs.RouteB.Checker.KeptStep.kept_row cs.run cs.probe
+      (BeamcProofs.RouteB.Checker.CutWhole.tblFacts_of S x86)
+      (BeamcProofs.RouteB.Checker.CutWhole.limFacts_of S) fc here.frames here.probe here'.probe
+      here.heap.sep here.extra hcal next (by rw [sem]; rfl) sat site ka'
+  · obtain ⟨thunkOf, unpack, exportOf, htbl⟩ := S.tbl
+    refine BeamcProofs.RouteB.Checker.AheadStay.Ahead.row (signals := P.tbl.signals)
+      (fun h => by rw [htbl] at h; exact h) ahead1 sat (by rw [sem]; rfl) (fun _ => here.extra) np1 fun w₁ hh => ?_
+    rw [sem] at hh
+    exact BeamcProofs.RouteB.Checker.RtOutRun.effect_of_quiet pk hh.2.1
+  · rw [fn']
+    exact rc
+  · exact nh.keep pk.handlers pk.stack
+
 end BeamcProofs.RouteB.Checker.RtOutBs
