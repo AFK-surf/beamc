@@ -1916,15 +1916,16 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
                             simpa [opOf, MachEv.Prog.opAt, hf3, F.table.code] using h3o
                           have hlp_eq : l_rerr = l_rerr_ := by
                             have h2_ := (hops_q (j + 2) (by omega) (by omega)).2
-                            rcases h2_ with ⟨he, _, _⟩ | ⟨_, h2o, _⟩ | ⟨he, _⟩ | ⟨he, _, _⟩ | ⟨he, _, _⟩ | ⟨he, _⟩ | ⟨he, _, _⟩ | ⟨he, _, _⟩
-                            · omega
-                            · exact h2o
-                            · omega
-                            · omega
-                            · omega
-                            · omega
-                            · omega
-                            · omega
+                            have h2o : opOf P (R.T.st (j + 2)) = some (.Jcc .Eq l_rerr) := by
+                              rcases h2_ with ⟨he, _, _⟩ | ⟨_, h2o, _⟩ | ⟨he, _⟩ | ⟨he, _, _⟩ | ⟨he, _, _⟩ | ⟨he, _⟩ | ⟨he, _, _⟩ | ⟨he, _, _⟩
+                              · omega
+                              · exact h2o
+                              · omega
+                              · omega
+                              · omega
+                              · omega
+                              · omega
+                              · omega
                             have hf2 : (R.T.st (j + 2)).func = g := (hops_q (j + 2) (by omega) (by omega)).1.trans hfg_j
                             have h2l : (P.W g).mf.ops.val[(R.T.st (j + 2)).m.pc]? = some (.Jcc .Eq l_rerr) := by
                               simpa [opOf, MachEv.Prog.opAt, hf2, F.table.code] using h2o
@@ -2352,7 +2353,8 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
         obtain ⟨_, l_chk', -, hlbl_chk', -, -, hno_cut'⟩ :=
           BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_not_cut_stub hH
         have hpc_eq : cutPc (P.X g) e6 = cl.pos.val + 4 := by
-          rw [← hpc6', hpc_k', hland.func]
+          rw [hland.func] at hpc6'
+          rw [← hpc6', hpc_k']
         have his : IsCut (P.W g).p0 l_chk' :=
           ((cutLabels_of F (S.fn g hg).entry) e6 (by rwa [hland.func] at hlt6)).2 l_chk' (by
             rw [hpc_eq]; exact hlbl_chk')
@@ -2368,7 +2370,12 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
         have hhome6 : homeCsr P.arch P.prog (movePc (R.T.st k'.1) (cl.pos.val + 1)) =
             homeCsr P.arch P.prog (R.T.st (j + 1)) := by
           funext r'
-          simp only [Callee.homeCsr, movePc, hkj6, hmem6, hproc6]
+          unfold Callee.homeCsr
+          rw [hkj6]
+          simp only [movePc, MState.goto, hmem6, hproc6]
+          by_cases hr' : r' = P.arch.retReg
+          · subst hr'; rfl
+          · simp only [hregs6 r' hr']
         have hbt := barTgt_core R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H0 (.inr ⟨_, hcop⟩) named ha0 BS0
           (by omega : k.1 ≤ k'.1) hin' trav1 pcT (σv := movePc (R.T.st k'.1) (cl.pos.val + 1)) cbV6
           (cbV6.rootsMove coll) seenV
