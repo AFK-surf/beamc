@@ -2159,13 +2159,24 @@ theorem liftAsp_of_barrier {X : CutCtx World} {entryCsr' : Nat → BitVec 64}
     (hsafe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ0)
     (fa2 : Facts ar2)
     (hpsT : psT.src_projs = sp)
-    (hVal : ∀ {arB stB psMid psAsp},
+    (hVal : pc.f_blocks.val.Nodup → ∀ {arB stB psMid psAsp},
       certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) →
       ∀ w v x, w ∈ stB.terms.val → arB.nodes.val[w.val]? = some (.Val v) →
         excVn psT ps' npin vn w.val = some (.Term, x) → σ0.frame.regs (slot X.entry v) = some x) :
     LiftAsp X entryCsr' pin cm ma W σt' pi ci ar0 w0 psT ps' step ar2 st2 cur2 vn npin fz mv := by
-  obtain ⟨n, m, rows, hmle, hopen, hpw, hrl, hflen, hidx, hline⟩ :=
+  obtain ⟨hnd_or_empty, n, m, rows, hmle, hopen, hpw, hrl, hflen, hidx, hline⟩ :=
     BeamcProofs.CertCheck.SrcProjSound.src_projs_step_seq hsp_src hstep huniq
+  rcases hnd_or_empty with hnd | hemp
+  swap
+  · intro Zn' arB stB psMid psAsp R' npinB npinK hpw0 hpsMid hasp hco0 nfB
+      _ _ _ _ _ _
+    have hnone' : ∀ p ∈ psMid.src_projs.val, p.at ≠ step := by
+      intro p hp he
+      rw [hpsMid, hpsT] at hp
+      have hm : p ∈ sp.val.filter (fun p => p.at == step) := List.mem_filter.mpr ⟨hp, by simpa using he⟩
+      rw [hemp] at hm; cases hm
+    obtain ⟨rfl, rfl, -⟩ := BeamcProofs.CertCheck.ApplySrcProjs.apply_src_projs_noop hasp hnone'
+    exact ⟨npinK, fun _ _ h => h, hco0, nfB⟩
   have hnb : n.val < 2 ^ 32 := n.hBounds
   let mP := m - (ss0.val + 1)
   have hopen_b0 : ∀ j < mP, ∃ ins, sb0.instrs.val[k0 + j]? = some ins ∧
@@ -2193,7 +2204,7 @@ theorem liftAsp_of_barrier {X : CutCtx World} {entryCsr' : Nat → BitVec 64}
       dsimp only [valOfStep]
       rw [dif_pos v.hBounds, show Std.U32.ofNatCore v.val v.hBounds = v from UScalar.eq_of_val_eq rfl,
         Nat.zero_sub, Nat.zero_min, hσ0]
-      exact hVal hasp w v x hwm hw4 hvn)
+      exact hVal hnd hasp w v x hwm hw4 hvn)
     hTermTy
     (valOfStep := valOfStep) (rows := rows)
     (by rw [hsp_mid]; exact hflen) hpw

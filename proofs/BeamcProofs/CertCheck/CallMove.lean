@@ -1040,7 +1040,8 @@ theorem liftAsp_of_barrier_row (R0 : Reads) {X : CutCtx World} (S : CallStat X)
         σ0.currentModule = X.m ∧
         σ0.frame.point.pc = BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base b0.val + (k0.val + 1) ∧
         BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ0 ∧
-        (∀ {arB stB psMid psAsp},
+        (X.cert.cut.paths.val[pi.val].f_blocks.val.Nodup →
+          ∀ {arB stB psMid psAsp},
           certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) →
           ∀ w v x, w ∈ stB.terms.val → arB.nodes.val[w.val]? = some (.Val v) →
             excVn psT ps' npin vn w.val = some (.Term, x) →
