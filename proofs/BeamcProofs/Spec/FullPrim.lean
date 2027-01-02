@@ -2672,27 +2672,92 @@ private def mwIndep {World : Type} (proc : Process World) (mb' : Mailbox) (w' : 
     proc'.pid = proc.pid ∧ proc'.world = proc.world
   | .malformed => out' = .malformed
 
-private theorem mwIndep_self {World : Type} (proc : Process World) (mb' : Mailbox) (w' : World)
-    (out : PrimOutcome World)
-    (h : match out with
-      | .values _ p' _ | .failed _ p' _ => p' = proc
-      | .malformed => True)
-    (heq : match out with
-      | .values defs _ tr => .values defs { proc with mailbox := mb', world := w' } tr
-      | .failed exc _ tr => .failed exc { proc with mailbox := mb', world := w' } tr
-      | .malformed => .malformed) = out' :
-    mwIndep proc mb' w' out out' := by
-  cases out with
-  | values defs p' tr =>
-    dsimp only at h heq
-    subst h
-    exact ⟨heq.symm, rfl, rfl⟩
-  | failed exc p' tr =>
-    dsimp only at h heq
-    subst h
-    exact ⟨heq.symm, rfl, rfl⟩
-  | malformed =>
-    exact heq.symm
+private theorem consume_mwIndep {World : Type} (proc : Process World) (mb' : Mailbox) (w' : World)
+    (ref : FullVal) (width : MatchCtx → Option Nat) (read : BitSlice → List FullVal) :
+    mwIndep proc mb' w' (consume proc ref width read)
+      (consume { proc with mailbox := mb', world := w' } ref width read) := by
+  unfold consume
+  split <;> (try split) <;> simp [mwIndep]
+
+private theorem consumeDecoded_mwIndep {World : Type} (proc : Process World) (mb' : Mailbox)
+    (w' : World) (ref : FullVal) (decode : List Bool → Option (List FullVal × Nat)) :
+    mwIndep proc mb' w' (consumeDecoded proc ref decode)
+      (consumeDecoded { proc with mailbox := mb', world := w' } ref decode) := by
+  unfold consumeDecoded
+  split <;> (try split) <;> (try split) <;> simp [mwIndep]
+
+private theorem floatArith_mwIndep {World : Type} (proc : Process World) (mb' : Mailbox) (w' : World)
+    (fop : FloatOp) (a b : UInt64) :
+    mwIndep proc mb' w' (floatArith fop proc a b)
+      (floatArith fop { proc with mailbox := mb', world := w' } a b) := by
+  unfold floatArith
+  dsimp only
+  split
+  · split <;> (try split) <;> simp [mwIndep]
+  · simp [mwIndep]
+
+private theorem arithmetic_mwIndep {World : Type} (proc : Process World) (mb' : Mailbox) (w' : World)
+    (fop : FloatOp) (f : Int → Int → Int) (args : List FullVal) :
+    mwIndep proc mb' w' (arithmetic fop f proc args)
+      (arithmetic fop f { proc with mailbox := mb', world := w' } args) := by
+  unfold arithmetic
+  split
+  · unfold arithOutcome
+    split <;> (try split) <;> simp [mwIndep]
+  · simp [mwIndep]
+
+private theorem fixnumChecked_mwIndep {World : Type} (proc : Process World) (mb' : Mailbox)
+    (w' : World) (iop : I64Op) (args : List FullVal) :
+    mwIndep proc mb' w' (fixnumCheckedOutcome iop proc args)
+      (fixnumCheckedOutcome iop { proc with mailbox := mb', world := w' } args) := by
+  unfold fixnumCheckedOutcome
+  split <;> (try split) <;> simp [mwIndep]
+
+private theorem divRem_mwIndep {World : Type} (proc : Process World) (mb' : Mailbox) (w' : World)
+    (isRem raw : Bool) (args : List FullVal) :
+    mwIndep proc mb' w' (divRem isRem raw proc args)
+      (divRem isRem raw { proc with mailbox := mb', world := w' } args) := by
+  unfold divRem
+  split <;> (try split) <;> (try split) <;> simp [mwIndep]
+
+private theorem mapGetMany_mwIndep {World : Type} (proc : Process World) (mb' : Mailbox) (w' : World)
+    (extract : Bool) (args : List FullVal) :
+    mwIndep proc mb' w' (mapGetMany extract proc args)
+      (mapGetMany extract { proc with mailbox := mb', world := w' } args) := by
+  unfold mapGetMany
+  cases args with
+  | nil => simp [mwIndep]
+  | cons v rest =>
+    cases v <;> simp only [mwIndep]
+    all_goals try exact ⟨rfl, rfl, rfl⟩
+    cases rest.mapM (mapGet _) with
+    | some _ => simp
+    | none => cases rest.find? (fun k => (mapGet _ k).isNone) <;> simp
+
+private theorem mapPutMany_mwIndep {World : Type} (proc : Process World) (mb' : Mailbox) (w' : World)
+    (exactOnly : Bool) (entries : List (FullVal × FullVal)) (args : List FullVal) :
+    mwIndep proc mb' w' (mapPutMany exactOnly proc entries args)
+      (mapPutMany exactOnly { proc with mailbox := mb', world := w' } entries args) := by
+  match args with
+  | [] => unfold mapPutMany; simp [mwIndep]
+  | [_] => unfold mapPutMany; simp [mwIndep]
+  | a :: b :: tail =>
+    unfold mapPutMany
+    split
+    · simp [mwIndep]
+    · exact mapPutMany_mwIndep proc mb' w' exactOnly _ tail
+  termination_by args.length
+
+private theorem bsGetFloatAt_mwIndep {World : Type} (proc : Process World) (mb' : Mailbox)
+    (w' : World) (ref size : FullVal) (unit : Nat) (endian : Endian) :
+    mwIndep proc mb' w' (bsGetFloatAt proc ref size unit endian)
+      (bsGetFloatAt { proc with mailbox := mb', world := w' } ref size unit endian) := by
+  unfold bsGetFloatAt
+  split
+  · split
+    · exact consumeDecoded_mwIndep proc mb' w' _ _
+    · simp [mwIndep]
+  · simp [mwIndep]
 
 /-- Mapping a process's `mailbox` and `world` leaves `Prim.eval` unchanged on every non-`send`,
 non-mailbox, non-BIF primitive (preserving `pid`, `reds`, and `heap`). -/
@@ -2718,105 +2783,34 @@ protected theorem Prim.eval_with_mailbox_world {World : Type} {runtime : Runtime
   change mwIndep proc mb' w'
     (Prim.eval runtime caller proc op args)
     (Prim.eval runtime caller { proc with mailbox := mb', world := w' } op args)
-  have hheap : ∀ {p : Process World}, ({ p with mailbox := mb', world := w' }).heap = p.heap := rfl
-  have hconsume : ∀ (ref : FullVal) (needed : Nat) (decode : List Bool → Option (List FullVal × Nat)),
-      mwIndep proc mb' w' (consume proc ref needed decode)
-        (consume { proc with mailbox := mb', world := w' } ref needed decode) := by
-    intro ref needed decode
-    unfold consume
-    cases ref <;> simp only [mwIndep, hheap]
-    all_goals first
-      | exact ⟨rfl, rfl, rfl⟩
-      | (split <;> simp only [mwIndep, hheap] <;>
-          first | rfl | exact ⟨rfl, rfl, rfl⟩ | (split <;> simp [mwIndep]))
-  have hconsumeD : ∀ (ref : FullVal) (needed : Nat)
-      (decode : List Bool → Except Exception (List FullVal × Nat)),
-      mwIndep proc mb' w' (consumeDecoded proc ref needed decode)
-        (consumeDecoded { proc with mailbox := mb', world := w' } ref needed decode) := by
-    intro ref needed decode
-    unfold consumeDecoded
-    cases ref <;> simp only [mwIndep, hheap]
-    all_goals first
-      | exact ⟨rfl, rfl, rfl⟩
-      | (split <;> simp only [mwIndep, hheap] <;>
-          first | rfl | exact ⟨rfl, rfl, rfl⟩ | (split <;> simp [mwIndep]))
-  have hfloat : ∀ (fop : FloatOp) (a b : UInt64),
-      mwIndep proc mb' w' (floatArith fop proc a b)
-        (floatArith fop { proc with mailbox := mb', world := w' } a b) := by
-    intro fop a b
-    unfold floatArith
-    split <;> simp [mwIndep]
-  have harith : ∀ (fop : FloatOp) (f : Int → Int → Int),
-      mwIndep proc mb' w' (arithmetic fop f proc args)
-        (arithmetic fop f { proc with mailbox := mb', world := w' } args) := by
-    intro fop f
-    unfold arithmetic
-    cases args <;> simp only [mwIndep]
-    all_goals (repeat (first | rfl | exact ⟨rfl, rfl, rfl⟩ | split <;> simp [mwIndep]))
-  have hfix : ∀ (iop : I64Op),
-      mwIndep proc mb' w' (fixnumCheckedOutcome iop proc args)
-        (fixnumCheckedOutcome iop { proc with mailbox := mb', world := w' } args) := by
-    intro iop
-    unfold fixnumCheckedOutcome
-    cases args <;> simp only [mwIndep]
-    all_goals (repeat (first | rfl | exact ⟨rfl, rfl, rfl⟩ | split <;> simp [mwIndep]))
-  have hdiv : ∀ (isRem raw : Bool),
-      mwIndep proc mb' w' (divRem isRem raw proc args)
-        (divRem isRem raw { proc with mailbox := mb', world := w' } args) := by
-    intro isRem raw
-    unfold divRem
-    cases args <;> simp only [mwIndep]
-    all_goals (repeat (first | rfl | exact ⟨rfl, rfl, rfl⟩ | split <;> simp [mwIndep]))
-  have hmg : ∀ (extract : Bool),
-      mwIndep proc mb' w' (mapGetMany extract proc args)
-        (mapGetMany extract { proc with mailbox := mb', world := w' } args) := by
-    intro extract
-    unfold mapGetMany
-    cases args <;> simp only [mwIndep]
-    all_goals (repeat (first | rfl | exact ⟨rfl, rfl, rfl⟩ | split <;> simp [mwIndep]))
-  have hmp : ∀ (exactOnly : Bool) (count : Nat),
-      mwIndep proc mb' w' (mapPutMany exactOnly proc count args)
-        (mapPutMany exactOnly { proc with mailbox := mb', world := w' } count args) := by
-    intro exactOnly count
-    unfold mapPutMany
-    cases args <;> simp only [mwIndep]
-    all_goals (repeat (first | rfl | exact ⟨rfl, rfl, rfl⟩ | split <;> simp [mwIndep]))
-  have hbsF : ∀ (ref size : FullVal) (unit : Nat) (endian : Endianness),
-      mwIndep proc mb' w' (bsGetFloatAt proc ref size unit endian)
-        (bsGetFloatAt { proc with mailbox := mb', world := w' } ref size unit endian) := by
-    intro ref size unit endian
-    unfold bsGetFloatAt
-    cases size <;> simp only [mwIndep]
-    all_goals (repeat (first | rfl | exact ⟨rfl, rfl, rfl⟩ | exact hconsume _ _ _ | split <;> simp [mwIndep]))
   cases op with
   | send | recvMarkerReserve | recvMarkerBind | recvMarkerUse | recvMarkerClear
   | loopRec | recvNext | removeMessage | recvTimeout
   | callBif _ _ | callSizeBif _ _ | callTotalBif _ _ => exact hpure.elim
   | putRecord layout create keys =>
     unfold Prim.eval
-    cases create <;> simp only [mwIndep] <;>
-      (repeat (first | rfl | exact ⟨rfl, rfl, rfl⟩ | split <;> simp [mwIndep]))
+    split <;> (try split) <;> (try split) <;> (try split) <;> simp [mwIndep]
   | getRecordElements keys =>
     unfold Prim.eval
-    cases args <;> simp only [mwIndep] <;>
-      (repeat (first | rfl | exact ⟨rfl, rfl, rfl⟩ | split <;> simp [mwIndep]))
+    split <;> (try split) <;> simp [mwIndep]
   | _ =>
     change mwIndep proc mb' w'
       (evalIndependent runtime proc _ args)
       (evalIndependent runtime { proc with mailbox := mb', world := w' } _ args)
     unfold evalIndependent
-    first
-      | exact harith _ _
-      | exact hfix _
-      | exact hdiv _ _
-      | exact hmg _
-      | exact hmp _ _
-      | exact hfloat _ _ _
-      | exact hconsume _ _ _
-      | exact hconsumeD _ _ _
-      | exact hbsF _ _ _ _
-      | ((repeat (first | rfl | exact ⟨rfl, rfl, rfl⟩ | exact hconsume _ _ _ | exact hconsumeD _ _ _ |
-          split <;> simp [mwIndep, hheap])))
+    split
+    all_goals first
+      | simp [mwIndep]
+      | exact consume_mwIndep proc mb' w' _ _ _
+      | exact arithmetic_mwIndep proc mb' w' _ _ _
+      | exact fixnumChecked_mwIndep proc mb' w' _ _
+      | exact divRem_mwIndep proc mb' w' _ _ _
+      | exact mapGetMany_mwIndep proc mb' w' _ _
+      | exact mapPutMany_mwIndep proc mb' w' _ _ _
+      | exact floatArith_mwIndep proc mb' w' _ _ _
+      | exact consumeDecoded_mwIndep proc mb' w' _ _
+      | exact bsGetFloatAt_mwIndep proc mb' w' _ _ _ _
+      | ((try dsimp only); (try split) <;> (try split) <;> (try split) <;> simp [mwIndep])
 
 end MailboxWorldIndep
 
