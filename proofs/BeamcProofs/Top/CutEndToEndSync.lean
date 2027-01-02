@@ -4436,4 +4436,188 @@ theorem liftSsaExt_exec_drain_of_bif
         cases hnext
   | recvPeek _ _ | recvWait _ _ | recvWaitForever => exact hnr.elim
 
+/-- `LiftSsaExt.step` commutes identically with `drainState` on both `.reference` and `.extended`
+programs whenever the fetched block is non-receive and non-NIF and its primitive/BIF evals commute
+with `drainProc`. -/
+theorem liftSsaExt_step_drain_of_bif
+    {runtime : Runtime World} {p : LiftSsaExt.Program}
+    {s s' : FullMachine.State World} {ev : Trace}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hstep : match p with
+      | .reference code =>
+        ∃ blk, (code.blocks s.currentModule)[s.frame.point.pc]? = some blk ∧
+          (match blk with
+            | .prim pb =>
+              ∀ args,
+                match pb.op.eval runtime s.currentModule s.process args with
+                | .values defs proc tr =>
+                  pb.op.eval runtime s.currentModule
+                    (drainState s pending w').process args =
+                  .values defs { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending } tr ∧
+                  proc.pid = s.process.pid ∧ proc.world = s.process.world
+                | .failed exc proc tr =>
+                  pb.op.eval runtime s.currentModule
+                    (drainState s pending w').process args =
+                  .failed exc { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending } tr ∧
+                  proc.pid = s.process.pid ∧ proc.world = s.process.world
+                | .malformed => True
+            | .control (.recvWait _ _) | .control (.recvWaitForever _) => False
+            | .control _ => True
+            | .ext _ => False) ∧
+          (∀ (s1 : FullMachine.State World) (m f : Nat) (xs : List FullVal)
+            (out : Spec.BifOutcome) (proc : Process World) (tr : Trace),
+            s1.currentModule = s.currentModule →
+            s1.process.pid = s.process.pid →
+            s1.process.world = s.process.world →
+            s1.process.mailbox = s.process.mailbox →
+            code.exports m f xs.length = .builtin →
+            runtime.callBif s1.process s1.currentModule m f xs = (out, proc, tr) →
+            runtime.callBif (drainState s1 pending w').process s1.currentModule m f xs =
+              (out, { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending }, tr) ∧
+            proc.pid = s1.process.pid ∧ proc.world = s1.process.world)
+      | .extended _ blocks =>
+        ∃ blk, (blocks s.currentModule)[s.frame.point.pc]? = some blk ∧
+          (match blk with
+            | .reference (.prim _) => True
+            | .reference (.control (.recvWait _ _)) | .reference (.control (.recvWaitForever _)) => False
+            | .reference (.control _) => True
+            | .reference (.ext _) => False
+            | .primitive _ _ _ _ => True
+            | .caughtPrimitive _ _ _ _ => True
+            | .caughtCall (.recvWait _ _) _ | .caughtCall (.recvWaitForever _) _ => False
+            | .caughtCall _ _ => True
+            | .select _ _ _ _ => True
+            | .landing _ _ => True
+            | .recvPeek _ _ | .recvWait _ _ | .recvWaitForever => False) ∧
+          (match blk with
+            | .reference (.prim pb) =>
+              ∀ args,
+                match pb.op.eval runtime s.currentModule s.process args with
+                | .values defs proc tr =>
+                  pb.op.eval runtime s.currentModule
+                    (drainState s pending w').process args =
+                  .values defs { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending } tr ∧
+                  proc.pid = s.process.pid ∧ proc.world = s.process.world
+                | .failed exc proc tr =>
+                  pb.op.eval runtime s.currentModule
+                    (drainState s pending w').process args =
+                  .failed exc { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending } tr ∧
+                  proc.pid = s.process.pid ∧ proc.world = s.process.world
+                | .malformed => True
+            | _ => True) ∧
+          (∀ (s1 : FullMachine.State World) (m f : Nat) (xs : List FullVal)
+            (out : Spec.BifOutcome) (proc : Process World) (tr : Trace),
+            s1.currentModule = s.currentModule →
+            s1.process.pid = s.process.pid →
+            s1.process.world = s.process.world →
+            s1.process.mailbox = s.process.mailbox →
+            p.tables.exports m f xs.length = .builtin →
+            runtime.callBif s1.process s1.currentModule m f xs = (out, proc, tr) →
+            runtime.callBif (drainState s1 pending w').process s1.currentModule m f xs =
+              (out, { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending }, tr) ∧
+            proc.pid = s1.process.pid ∧ proc.world = s1.process.world) ∧
+          (∀ term,
+            p.tailBuiltinReturns runtime (drainState s pending w') term =
+            p.tailBuiltinReturns runtime s term) ∧
+          (match blk with
+            | .primitive _ _ _ _ | .caughtPrimitive _ _ _ _ | .caughtCall _ _ =>
+              LiftSsaExt.exec runtime p s blk = .next ev s' →
+              LiftSsaExt.exec runtime p (drainState s pending w') blk =
+                .next ev (drainState s' pending w') ∧
+              s'.process.pid = s.process.pid ∧
+              s'.process.world = s.process.world
+            | _ => True))
+    (hnext : LiftSsaExt.step runtime p s = .next ev s') :
+    LiftSsaExt.step runtime p (drainState s pending w') =
+      .next ev (drainState s' pending w') ∧
+    s'.process.pid = s.process.pid ∧
+    s'.process.world = s.process.world := by
+  cases p with
+  | reference code =>
+    obtain ⟨blk, hfetch, hblk, hbif⟩ := hstep
+    exact fullSsa_step_drain_of_bif hfetch hblk hbif hnext
+  | extended tables blocks =>
+    obtain ⟨blk, hfetch, hnr, hevalPrim, hbif, htailBif, hextra⟩ := hstep
+    have hfetchD : (blocks (drainState s pending w').currentModule)[
+        (drainState s pending w').frame.point.pc]? = some blk := hfetch
+    dsimp only [LiftSsaExt.step] at hnext ⊢
+    rw [hfetch] at hnext
+    rw [hfetchD]
+    exact liftSsaExt_exec_drain_of_bif hnr hevalPrim hbif htailBif hextra hnext
+
+/-- **End-to-end `RelR.pre` branch for `canSyncOfSyncWeak_of_relR`**:
+given `drainState` commutation across the `Span` (both source step and target segment),
+the drained boundary `Pair`s, and the target step's determinism on the drained prefix,
+`RelR.pre` transfers cleanly to `drainState t` / `drainState s0`. -/
+theorem relR_pre_drain_of_commute
+    {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {folded : LiftGuard.SourceProgram} {lifted : LiftSsaExt.Program}
+    {rc : LiftResumable.ResumableCoverage core runtime folded lifted}
+    {s0 t0 s' t' t : FullMachine.State World} {events raw pre : Trace} {n j k : Nat}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (pairD : LiftResumable.Pair rc (drainState s0 pending w') (drainState t0 pending w'))
+    (pairD' : LiftResumable.Pair rc (drainState s' pending w') (drainState t' pending w'))
+    (span : LiftResumable.Span (runtime := runtime) (source := folded) (target := lifted)
+      s0 t0 s' t' events raw n j)
+    (hk : k ≤ j)
+    (pref : Opt.FullPassSound.Segment (LiftSsaExt.step runtime lifted) t0 k pre t)
+    (hsrcD : LiftGuard.sourceStep runtime folded (drainState s0 pending w') =
+      .next events (drainState s' pending w'))
+    (hsegComm : ∀ x y ev, LiftSsaExt.step runtime lifted x = .next ev y →
+      LiftSsaExt.step runtime lifted (drainState x pending w') =
+        .next ev (drainState y pending w') ∧
+      y.process.pid = x.process.pid ∧
+      y.process.world = x.process.world)
+    (hdet : ∀ {k0 pre0 tk0}, k0 ≤ n →
+      Opt.FullPassSound.Segment (LiftSsaExt.step runtime lifted)
+        (drainState t0 pending w') k0 pre0 tk0 →
+      ∃ tk, Opt.FullPassSound.Segment (LiftSsaExt.step runtime lifted) t0 k0 pre0 tk)
+    (hpid0 : t0.process.pid = s0.process.pid)
+    (hworld0 : t0.process.world = s0.process.world) :
+    t.process.pid = s0.process.pid ∧
+    t.process.world = s0.process.world ∧
+    LiftResumable.RelR rc (j - k) (drainState t pending w') (drainState s0 pending w') := by
+  obtain ⟨segD, _, _⟩ := segment_drain_of_commute span.segment hsegComm
+  obtain ⟨prefD, hpid, hworld⟩ := segment_drain_of_commute pref hsegComm
+  have spanD := span_drain_of_commute span hsrcD segD hdet
+  exact ⟨hpid.trans hpid0, hworld.trans hworld0, relR_pre_drain pairD pairD' spanD hk prefD⟩
+
+/-- **End-to-end `RelR.post` branch for `canSyncOfSyncWeak_of_relR`**:
+given `drainState` commutation across the `Span`, prefix, and tail `RelR`,
+`RelR.post` transfers cleanly to `drainState t` / `drainState s'`. -/
+theorem relR_post_drain_of_commute
+    {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {folded : LiftGuard.SourceProgram} {lifted : LiftSsaExt.Program}
+    {rc : LiftResumable.ResumableCoverage core runtime folded lifted}
+    {s0 t0 s' t' t : FullMachine.State World} {events raw pre : Trace} {n j k r : Nat}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (span : LiftResumable.Span (runtime := runtime) (source := folded) (target := lifted)
+      s0 t0 s' t' events raw n j)
+    (hjk : j < k) (hk : k < n)
+    (pref : Opt.FullPassSound.Segment (LiftSsaExt.step runtime lifted) t0 k pre t)
+    (tailD : LiftResumable.RelR rc r (drainState t' pending w') (drainState s' pending w'))
+    (hsrcD : LiftGuard.sourceStep runtime folded (drainState s0 pending w') =
+      .next events (drainState s' pending w'))
+    (hsegComm : ∀ x y ev, LiftSsaExt.step runtime lifted x = .next ev y →
+      LiftSsaExt.step runtime lifted (drainState x pending w') =
+        .next ev (drainState y pending w') ∧
+      y.process.pid = x.process.pid ∧
+      y.process.world = x.process.world)
+    (hdet : ∀ {k0 pre0 tk0}, k0 ≤ n →
+      Opt.FullPassSound.Segment (LiftSsaExt.step runtime lifted)
+        (drainState t0 pending w') k0 pre0 tk0 →
+      ∃ tk, Opt.FullPassSound.Segment (LiftSsaExt.step runtime lifted) t0 k0 pre0 tk)
+    (hpid0 : t0.process.pid = s0.process.pid)
+    (hworld0 : t0.process.world = s0.process.world)
+    (hsrcPid : s'.process.pid = s0.process.pid)
+    (hsrcWorld : s'.process.world = s0.process.world) :
+    t.process.pid = s'.process.pid ∧
+    t.process.world = s'.process.world ∧
+    LiftResumable.RelR rc (n - k + r) (drainState t pending w') (drainState s' pending w') := by
+  obtain ⟨segD, _, _⟩ := segment_drain_of_commute span.segment hsegComm
+  obtain ⟨prefD, hpid, hworld⟩ := segment_drain_of_commute pref hsegComm
+  have spanD := span_drain_of_commute span hsrcD segD hdet
+  exact ⟨hpid.trans (hpid0.trans hsrcPid.symm), hworld.trans (hworld0.trans hsrcWorld.symm),
+    relR_post_drain spanD hjk hk prefD tailD⟩
+
 end BeamcProofs.Top.CutEndToEndSync
