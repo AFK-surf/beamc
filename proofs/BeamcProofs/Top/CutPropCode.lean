@@ -405,46 +405,29 @@ theorem ind_code (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_
                     exact (BeamcProofs.RouteB.Checker.CheckFollows.eqTarget_inv hh1 hne_h1) ▸ h
                   have hnp : mach_verify.segprod.prop_block (W g).p0 (W g).mf h1 ≠ ok true := by
                     intro hpb
-                    obtain ⟨lp0, hlp0, hnp0, hblk⟩ := BeamcProofs.CertCheck.SegprodSound.prop_block_spec hpb
                     have X := A.calls g hg
-                    have ⟨lp_ag, _, _⟩ := BeamcProofs.CertCheck.LabelTables.labelPos_of_scan hlab X.scan
-                    rw [em] at hpb lp_ag hlp0 hnp0 hblk
-                    have hlt_l : h1.val < labels.val.length := by
-                      unfold mach_verify.segprod.not_prop at htr
-                      obtain ⟨il, hil, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-                      by_cases hge_l : il ≥ Slice.len (alloc.vec.Vec.deref labels)
-                      · rw [if_pos hge_l] at htr; cases Result.ok_injective htr
-                      simp only [ge_iff_le, not_le, Slice.len_val, deref_val] at hge_l
-                      have heq_il : il.val = h1.val := by
-                        rw [← Result.ok_injective hil]
-                        exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
-                      omega
-                    have hlp_eq : labels.val[h1.val]? = some lp0 := by
-                      have h1 := lp_ag h1 (by omega)
-                      simp only [hlp0] at h1
-                      exact h1.symm
+                    have lp_ag := BeamcProofs.RouteB.Checker.LabelTables.labelPos_of_scan hlab X.scan
+                    rw [em] at hpb lp_ag
                     unfold mach_verify.segprod.not_prop at htr
                     obtain ⟨il1, hil1, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
                     have hil1v : il1.val = h1.val := by
                       rw [← Result.ok_injective hil1]
                       exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
-                    rw [if_neg (by simp only [ge_iff_le, not_le, Slice.len_val, deref_val]; omega)] at htr
+                    by_cases hge_l : il1 ≥ Slice.len (alloc.vec.Vec.deref labels)
+                    · rw [if_pos hge_l] at htr; cases Result.ok_injective htr
+                    rw [if_neg hge_l] at htr
                     obtain ⟨il2, hil2, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
-                    obtain ⟨lp', hlp', htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+                    obtain ⟨lp0, hlp0, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
                     have hil2v : il2.val = h1.val := by
                       rw [← Result.ok_injective hil2]
                       exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
-                    have hlp'_eq : lp' = lp0 := by
-                      have := BeamcProofs.CertCheck.RegRoles.sget hlp'
-                      rw [deref_val, hil2v, hlp_eq] at this
-                      exact (Option.some.inj this).symm
-                    subst hlp'_eq
-                    have hlt_o : lp0.val < mf.ops.val.length := by
-                      by_contra hge_o
-                      push_neg at hge_o
-                      rw [if_pos (by simp only [ge_iff_le, Slice.len_val, deref_val]; exact hge_o)] at htr
-                      cases Result.ok_injective htr
-                    rw [if_neg (by simp only [ge_iff_le, not_le, Slice.len_val, deref_val]; exact hlt_o)] at htr
+                    have hlp_eq : labels.val[h1.val]? = some lp0 := by
+                      have := BeamcProofs.CertCheck.RegRoles.sget hlp0
+                      rwa [deref_val, hil2v] at this
+                    have hp_eq : (W g).p0.label_pos.val[h1.val]? = some lp0 := lp_ag h1 lp0 hlp_eq
+                    by_cases hge_o : lp0 ≥ Slice.len (alloc.vec.Vec.deref mf.ops)
+                    · rw [if_pos hge_o] at htr; cases Result.ok_injective htr
+                    rw [if_neg hge_o] at htr
                     obtain ⟨il5, hil5, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
                     obtain ⟨lp'', hlp'', htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
                     have hil5v : il5.val = h1.val := by
@@ -465,15 +448,41 @@ theorem ind_code (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_
                     cases b_np with
                     | true => rw [if_pos rfl] at htr; cases Result.ok_injective htr
                     | false =>
-                      unfold mach_verify.segprod.prop_from at hblk
-                      obtain ⟨m_pf, hm_pf, hblk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hblk
-                      have hm_eq : m_np = m_pf := by
-                        have := hm_np.symm.trans hm_pf
-                        exact Result.ok_injective this
+                      unfold mach_verify.segprod.prop_block at hpb
+                      obtain ⟨ip1, hip1, hpb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpb
+                      have hip1v : ip1.val = h1.val := by
+                        rw [← Result.ok_injective hip1]
+                        exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+                      obtain ⟨lp_pb, hlp_pb, hpb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpb
+                      have hlp_pb_lt : ip1 < alloc.vec.Vec.len (W g).p0.label_pos := by
+                        have hlt := (List.getElem?_eq_some_iff.mp hp_eq).1
+                        simp only [lt_iff_not_ge, ge_iff_le, not_le, alloc.vec.Vec.len_val]
+                        omega
+                      rw [if_pos hlp_pb_lt] at hlp_pb
+                      obtain ⟨ip2, hip2, hlp_pb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hlp_pb
+                      have hip2v : ip2.val = h1.val := by
+                        rw [← Result.ok_injective hip2]
+                        exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+                      have hlp_pb_eq : lp_pb = lp0 := by
+                        have h1' : (W g).p0.label_pos.val[ip2.val]? = some lp_pb := by
+                          simpa [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize,
+                            alloc.vec.Vec.getElem?_Nat_eq] using hlp_pb
+                        rw [hip2v, hp_eq] at h1'
+                        exact (Option.some.inj h1').symm
+                      subst hlp_pb_eq
+                      by_cases hnp_pos : lp0 = mach_verify.segprod.NOPOS
+                      · rw [if_pos hnp_pos] at hpb; cases Result.ok_injective hpb
+                      rw [if_neg hnp_pos] at hpb
+                      obtain ⟨s1', hs1', hpb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpb
+                      have hs1_eq : s1' = s1 := Result.ok_injective (hs1'.symm.trans hs1)
+                      subst hs1_eq
+                      unfold mach_verify.segprod.prop_from at hpb
+                      obtain ⟨m_pf, hm_pf, hpb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpb
+                      have hm_eq : m_np = m_pf := Result.ok_injective (hm_np.symm.trans hm_pf)
                       subst hm_eq
                       simp only [ge_iff_le, not_le, Slice.len_val, deref_val] at hge_m
-                      rw [if_neg (by simp only [ge_iff_le, not_le, alloc.vec.Vec.len_val]; exact hge_m)] at hblk
-                      obtain ⟨mo_pf, hmo_pf, hblk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hblk
+                      rw [if_neg (by simp only [ge_iff_le, not_le, alloc.vec.Vec.len_val]; exact hge_m)] at hpb
+                      obtain ⟨mo_pf, hmo_pf, hpb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpb
                       have hmo_eq : mo_np = mo_pf := by
                         have h1' := BeamcProofs.CertCheck.RegRoles.sget hmo_np
                         rw [deref_val] at h1'
@@ -482,13 +491,17 @@ theorem ind_code (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_
                             alloc.vec.Vec.getElem?_Nat_eq] using hmo_pf
                         exact Option.some.inj (h1'.symm.trans h2')
                       subst hmo_eq
-                      obtain ⟨b_pf, hb_pf, hblk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hblk
+                      obtain ⟨b_pf, hb_pf, hpb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpb
                       cases b_pf with
-                      | false => rw [if_neg Bool.false_ne_true] at hblk; cases Result.ok_injective hblk
+                      | false => rw [if_neg Bool.false_ne_true] at hpb; cases Result.ok_injective hpb
                       | true =>
                         rw [hcr] at hb_np
                         cases Result.ok_injective (hb_np.symm.trans hb_pf)
-                  exact .inr ⟨l_chk, h1, imm, hlbl_eq, hcmp_op, himm_eq, hjcc_eq, hnp⟩
+                  have himm_val : IScalar.hcast .U64 (IScalar.cast .I64 imm) = abi.TERM_THE_NON_VALUE := by
+                    obtain ⟨i1, hi1, hi2⟩ := himm_eq
+                    simp only [lift, Result.ok.injEq] at hi1 hi2
+                    rw [hi1]; exact hi2
+                  exact .inr ⟨l_chk, h1, imm, hlbl_eq, hcmp_op, himm_val, hjcc_eq, hnp⟩
 
 /-- A function of `nt` is no thunk. -/
 theorem nt_no_thunk (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_64 mach' certs =
