@@ -3538,7 +3538,7 @@ theorem src_block_envOf_len_bars {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
           obtain ⟨_, _, _, -, -, -, -, -, -, hps_eq⟩ := BeamcProofs.SsaSym.Ext.src_term_raise hterm hsb
           exact ⟨by rw [hps_eq]; exact hl1, by rw [hps_eq]; exact hb1⟩
   rcases tail with ⟨t, a, -, ⟨-, -, -, hbp⟩ | ⟨-, -, rfl⟩⟩ | ⟨-, -, rfl⟩
-  · obtain ⟨_, _, -, -, hrest, hlen_bp, -⟩ := BeamcProofs.SsaSym.Ext.bind_params_spec hbp
+  · obtain ⟨_, _, -, -, -, hrest, hlen_bp, -⟩ := BeamcProofs.SsaSym.Ext.bind_params_spec hbp
     exact ⟨hlen_bp.trans hps2.1, (congrArg (fun x => x.2.2.2.2.1) hrest).trans hps2.2⟩
   · exact hps2
   · exact hps2
