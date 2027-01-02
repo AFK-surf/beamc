@@ -939,7 +939,7 @@ never a silent `SyncStep` (`.inr`). -/
 def LowFirstPlus (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
     (drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop)
     (σs : State World) (evs : Trace) (σs' : State World) : Prop :=
-  ∃ s1 (e es : Trace), CutCompose.low P.runtime P.code σs = .next e s1 ∧
+  ∃ (s1 : State World) (e es : Trace), CutCompose.low P.runtime P.code σs = .next e s1 ∧
     (semWCut P mabi R drainPrefix).SrcSteps s1 es σs' ∧ evs = List.append e es
 
 /-- Every `srcPlus_WCut` step (lifted from `semW`) is a `LowFirstPlus` step. -/
