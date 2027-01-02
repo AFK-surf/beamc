@@ -366,8 +366,9 @@ theorem tgtPc_event (F : FnFacts P g) (A : BeamcProofs.Sim.F0.ArchOk P.arch) (hr
             rcases hrA with hrA | hrA
             · obtain ⟨_, _, -, -, o3⟩ := resolver_ops (resolver_call_at_congr hrest hrA)
               intro l hfe; rw [o3] at hfe; cases hfe
-            · have hcall := (BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp
-                (BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_at_congr hrest hrA)).1
+            · obtain ⟨-, _, _, _, -, -, -, -, ⟨_, hcall⟩, -⟩ :=
+                BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp
+                  (BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_at_congr hrest hrA)
               intro l hfe; rw [hcall] at hfe; cases hfe
           exact tgtPc_resolver h0 hz hP T Sh hg A hrc hrh RO CL hlt hlen hin hB nB R hs ht S sf spR ctxR
             (.inl ⟨f, n, uniq f hf, hop⟩) hr ret' fun i e' rs f0 p0 =>
