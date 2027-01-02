@@ -340,27 +340,29 @@ theorem bsStart_rt_exc_false (p : mach_verify.segprod.Prod)
     unfold abi_names.native_thunk.NativeThunk.from_rt; rfl
   rw [e0]
   simp only [bind_ok]
-  have hr : mach_verify.linear.table.rt_row .BsStartMatch =
-      ok (some {
-        key := .BsStartMatch
-        kind := .RtBs
-        footprint := 0#u8
-        collects := false
-        ctx_writes := 0#u16
-        suspends := false
-        may_exit := false
-        admitted := true
-        fetch_local := true
-        args := 0#u8
-        results := 0#u8
-        result := .Own
-        writes_heap := false
-        fail_sentinel := none
-        barrier := 0#u32 }) := by
-    unfold mach_verify.linear.table.rt_row
-    decide
-  rw [hr]
-  simp only [bind_ok]
-  rfl
+  obtain ⟨e, he, er⟩ := bsStart_row_full
+  have hrf : e.result = .Own ∧ e.fail_sentinel = none := by
+    obtain ⟨a, hA, hlen, hne, h15, ⟨e16, h16, r16⟩, ⟨e17, h17, r17⟩, ⟨e18, h18, r18⟩, -⟩ :=
+      BeamcProofs.CertCheck.BarrierRow.rt_entries_bifCmp
+    have h18_eq := BeamcProofs.CertCheck.BarrierRow.rt_row_scan hA hlen
+      (.inr (.inr (.inr (.inl rfl)))) (by omega) h18 r18.key (fun j hj => by
+        rcases Nat.lt_or_ge j 15 with h | h
+        · obtain ⟨ej, hej, -, -, -, hj', -, -⟩ := hne j h; exact ⟨ej, hej, hj'⟩
+        · obtain rfl | rfl | rfl : j = 15 ∨ j = 16 ∨ j = 17 := by omega
+          · exact ⟨_, h15, by simp [BeamcProofs.CertCheck.BarrierRow.bifCmpRow]⟩
+          · exact ⟨_, h16, by rw [r16.key]; simp⟩
+          · exact ⟨_, h17, by rw [r17.key]; simp⟩)
+    have : e = e18 := Option.some.inj (Result.ok_injective (he.symm.trans h18_eq))
+    subst this
+    unfold mach_verify.linear.table.RT_ENTRIES at hA
+    have hA' := Result.ok_injective hA
+    subst hA'
+    simp only [Array.to_slice] at h18
+    have := Option.some.inj h18
+    subst this
+    exact ⟨rfl, rfl⟩
+  rw [he]
+  simp only [bind_ok, hrf.1, hrf.2]
+  simp [core.option.Option.Insts.CoreCmpPartialEqOption.eq]
 
 end BeamcProofs.RouteB.Checker.RtOutBs
