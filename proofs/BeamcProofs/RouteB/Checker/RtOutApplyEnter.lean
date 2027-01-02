@@ -2186,7 +2186,7 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
         exact evs_at R.T (by omega) (by rw [hkj6]; omega) hin' (fun _ h1 h2 => by omega)
           (fun m h1 h2 => (MacroWindow.handler_state (τ := trajOf R) S.prod (hin'.le (by omega))
             h1 (by omega : m < j + 9) atHR hzero_j).2.1)
-    refine .returned hland (homeCsr P.arch P.prog (R.T.st (j + 1)))
+    refine .returned hland (homeCsr P.arch P.prog (movePc (R.T.st k'.1) (cl.pos.val + 1)))
       (runs_core (ret := (R.T.st k'.1).m.regs P.arch.retReg) R0 S hg hI H
         (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) run stop
         (Or.inl ⟨h_nt, ⟨trs, hs1, her'.trans (congrArg eraseInternalEvents hev_eq.symm)⟩, ?_⟩)
@@ -2196,6 +2196,27 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
         have h_j1 : EntryCsr P abiReal (homeCsr P.arch P.prog (R.T.st (j + 1))) ks (R.T.st (j + 1)) :=
           GcRun.entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcalS next sat_k homes
             (fun h => by rw [coll] at h; cases h) stack.2.1 csrs
+        have h_hc : ∀ r ∈ P.arch.csrs,
+            homeCsr P.arch P.prog (movePc (R.T.st k'.1) (cl.pos.val + 1)) r =
+            homeCsr P.arch P.prog (R.T.st (j + 1)) r := by
+          intro r hr
+          unfold Callee.homeCsr
+          rw [hkj6]
+          have hfl_eq : MachEv.frameLoc P.arch P.prog (movePc (R.T.st (j + 6)) (cl.pos.val + 1)) 0 0 (.reg r) =
+              MachEv.frameLoc P.arch P.prog (R.T.st (j + 1)) 0 0 (.reg r) := by
+            simp only [MachEv.frameLoc, MachEv.youngerFrames, movePc, MState.goto, hfr6, hfn6]
+          rw [hfl_eq]
+          cases hfl : MachEv.frameLoc P.arch P.prog (R.T.st (j + 1)) 0 0 (.reg r) with
+          | reg r0 =>
+            simp only [MachEv.State.read, movePc, MState.goto]
+            simp only [MachEv.frameLoc] at hfl
+            have hne : r0 ≠ P.arch.retReg := by
+              split at hfl
+              · cases hfl
+              · cases hfl; intro he; rw [he, x86] at hr; simp [MachEv.Arch.x86] at hr
+            exact hregs6 r0 hne
+          | slot b =>
+            simp only [MachEv.State.read, movePc, MState.goto, hmem6]
         rw [hkj6]
         cases ks with
         | nil => trivial
@@ -2204,7 +2225,8 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
           have hview : MachEv.heapView P.arch P.prog (R.T.st (j + 6)) =
               MachEv.heapView P.arch P.prog (R.T.st (j + 1)) :=
             MachEv.heapView_congr hmem6 hproc6 (hregs6 _ (by rw [x86]; decide))
-          refine ⟨⟨h1.keep, ?_, ?_⟩, h2⟩
+          refine ⟨⟨fun r hr => by rw [show homeCsr P.arch P.prog (movePc (R.T.st (j + 6)) (cl.pos.val + 1)) r =
+              homeCsr P.arch P.prog (R.T.st (j + 1)) r from by rw [← hkj6]; exact h_hc r hr]; exact h1.keep r hr, ?_, ?_⟩, h2⟩
           · intro i0 r0 v0 hi0 hr0 hrow0 hloc0 hv0
             rw [hview]
             exact h1.root i0 r0 v0 hi0 hr0 hrow0 hloc0 hv0
@@ -2367,30 +2389,11 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
         rw [← hk'0]
         exact WRun.ATrav.hop trav.1 hop hncut hland.frames
       refine ⟨by
-        have hhome6 : ∀ r', r' ≠ P.arch.retReg →
-            homeCsr P.arch P.prog (movePc (R.T.st k'.1) (cl.pos.val + 1)) r' =
-            homeCsr P.arch P.prog (R.T.st (j + 1)) r' := by
-          intro r' hr'
-          unfold Callee.homeCsr
-          rw [hkj6]
-          have hfl_eq : MachEv.frameLoc P.arch P.prog (movePc (R.T.st (j + 6)) (cl.pos.val + 1)) 0 0 (.reg r') =
-              MachEv.frameLoc P.arch P.prog (R.T.st (j + 1)) 0 0 (.reg r') := by
-            simp only [MachEv.frameLoc, MachEv.youngerFrames, movePc, MState.goto, hfr6, hfn6, hsp6', hlo6]
-          rw [hfl_eq]
-          cases hfl : MachEv.frameLoc P.arch P.prog (R.T.st (j + 1)) 0 0 (.reg r') with
-          | reg r0 =>
-            simp only [MachEv.State.read, movePc, MState.goto]
-            simp only [MachEv.frameLoc] at hfl
-            split at hfl
-            · cases hfl
-            · cases hfl; exact hregs6 r' hr'
-          | slot b =>
-            simp only [MachEv.State.read, movePc, MState.goto, hmem6]
         have hbt := barTgt_core R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H0 (.inr ⟨_, hcop⟩) named ha0 BS0
           (by omega : k.1 ≤ k'.1) hin' trav1 pcT (σv := movePc (R.T.st k'.1) (cl.pos.val + 1)) cbV6
           (cbV6.rootsMove coll) seenV
           (MachEv.heapView_congr rfl rfl rfl) rfl (.inr ⟨hret_nv, nmd0, notMap⟩) resTy notMap
-        rwa [hhome6] at hbt, fun bar hbar => ?_⟩
+        exact hbt, fun bar hbar => ?_⟩
       rw [seenV]
       exact held_core R0 S hg H0 ha0 BS0 (R' := Reads.ofState (R.T.st k'.1).m) rfl hbar notMap
   have ret : ∀ j, k.1 ≤ j → j < k'.1 → R.T.st j = movePc (R.T.st k.1) cl.pos.val → AtResolver P (R.T.st j) →
