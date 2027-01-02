@@ -205,7 +205,8 @@ private theorem propBlock_ne_of_notProp {p : mach_verify.segprod.Prod} {mf : Bea
   have ei6 : i6 = i3 := Result.ok_injective (hi6.symm.trans hi3)
   have hlpos : p.label_pos.val[l.val]? = some i6 := by
     apply hpos
-    obtain ⟨lt, eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hi6
+    have ⟨lt, eq⟩ : i2.val < labels.val.length ∧ labels.val[i2.val]'lt = i6 :=
+      BeamcProofs.Ssa.vidx_ok _ _ _ (show Slice.index_usize labels i2 = ok i6 from hi6)
     rw [← ei2, List.getElem?_eq_getElem lt, eq]
   unfold mach_verify.segprod.prop_block at hp
   obtain ⟨j0, hj0, hp⟩ := (bind_eq_ok _ _ _).mp hp
@@ -214,7 +215,6 @@ private theorem propBlock_ne_of_notProp {p : mach_verify.segprod.Prod} {mf : Bea
     rw [← e, UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]
   obtain ⟨at_, hat, hp⟩ := (bind_eq_ok _ _ _).mp hp
   have hat_eq : at_ = i6 := by
-    dsimp only at hat
     split at hat
     · obtain ⟨j2, hj2, hat⟩ := (bind_eq_ok _ _ _).mp hat
       have ej2 : j2.val = l.val := by
@@ -229,7 +229,6 @@ private theorem propBlock_ne_of_notProp {p : mach_verify.segprod.Prod} {mf : Bea
       simp only [alloc.vec.Vec.len] at hge
       omega
   subst hat_eq
-  dsimp only at hp
   split at hp
   · simp at hp
   obtain ⟨j1, hj1, hp⟩ := (bind_eq_ok _ _ _).mp hp
@@ -325,8 +324,8 @@ theorem ind_checked (h : certcheck_mach.path_check.check_program_cut low .LinuxX
     have hq3_max : q.val + 3 ≤ Usize.max :=
       Nat.le_trans (Nat.le_of_lt hq3_ok) mf.ops.property
     obtain ⟨q1, -, hq1v⟩ := add_ex' q 1#usize (by have : (1#usize : Usize).val = 1 := rfl; omega)
-    obtain ⟨q2, hi1, hq2v⟩ := add_ex' q1 1#usize (by have : (1#usize : Usize).val = 1 := rfl; omega)
-    obtain ⟨q3, hi2, hq3v⟩ := add_ex' q1 2#usize (by have : (2#usize : Usize).val = 2 := rfl; omega)
+    obtain ⟨q2, hi1, hq2v⟩ := add_ex' q1 1#usize (by rw [hq1v]; have : (1#usize : Usize).val = 1 := rfl; omega)
+    obtain ⟨q3, hi2, hq3v⟩ := add_ex' q1 2#usize (by rw [hq1v]; have : (2#usize : Usize).val = 2 := rfl; omega)
     have hq1v' : q1.val = q.val + 1 := hq1v
     have hq2v' : q2.val = q.val + 2 := by rw [hq2v, hq1v]; rfl
     have hq3v' : q3.val = q.val + 3 := by rw [hq3v, hq1v]; rfl
@@ -370,10 +369,15 @@ theorem ind_checked (h : certcheck_mach.path_check.check_program_cut low .LinuxX
       simp only [bind_ok, ↓reduceIte]
       have hne_tgt : target ≠ opt_verify.seg.NONE := by
         intro hnone
-        have := hnp
-        unfold mach_verify.segprod.not_prop at this
-        rw [hnone] at this
-        simp at this
+        have hsm := BeamcProofs.RouteB.Checker.LabelTables.labelTable_small hlab
+        unfold mach_verify.segprod.not_prop at hnp
+        rw [hnone] at hnp
+        obtain ⟨j, hj, hnp⟩ := (bind_eq_ok _ _ _).mp hnp
+        have ej : j.val = opt_verify.seg.NONE.val := by
+          have e := Result.ok_injective (show lift (UScalar.cast .Usize opt_verify.seg.NONE) = ok j from hj)
+          rw [← e, UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]
+        rw [if_pos (by change (alloc.vec.Vec.deref labels).val.length ≤ j.val; rw [deref_val, ej]; exact hsm)] at hnp
+        cases Result.ok_injective hnp
       simp [mach_verify.segprod.eq_target, opt_verify.seg.NONE, hne_tgt]
     · change mach_verify.segprod.prop_block (W g).p0 (W g).mf target ≠ ok true
       rw [em]
