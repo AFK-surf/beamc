@@ -384,6 +384,48 @@ theorem tramp_ops {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysM
   rw [hmo8_eq] at ej
   exact ⟨l_rerr, l_chk, atPos, r0, e_r0, e1, e2, e4, hlp, hno, em, ej⟩
 
+/-- Taking a `Jcc .Eq` step when the condition holds. -/
+theorem step_of_jccTaken {s s' : MachEv.State World} {tr : Trace} {ops : List MachOp} {l : U32}
+    (hf : P.prog.funcs[s.func]? = some ops) (ho : ops[s.m.pc]? = some (.Jcc .Eq l))
+    (hc : s.m.condition .Eq = some true) (hstep : MachEvStep P.arch mabi P.prog P.tbl P.runtime s tr s') :
+    ∃ q, BeamcProofs.Sim.LabelAt ops l q ∧ s' = { s with m := s.m.goto q } := by
+  have o' : P.prog.opAt s.func s.m.pc = some (.Jcc .Eq l) := by
+    simp only [MachEv.Prog.opAt, hf, Option.bind_eq_bind, Option.bind_some]; exact ho
+  cases hstep with
+  | localOp _ hops' ms _ =>
+    rw [hf] at hops'; cases hops'
+    cases ms <;> simp_all
+  | rtCall _ hc' => simp [MachEv.AbiTable.calleeAt, o'] at hc'
+  | _ => simp_all
+
+/-- Stepping over a `Label`. -/
+theorem step_of_label {s s' : MachEv.State World} {tr : Trace} {ops : List MachOp} {l : U32}
+    (hf : P.prog.funcs[s.func]? = some ops) (ho : ops[s.m.pc]? = some (.Label l))
+    (hstep : MachEvStep P.arch mabi P.prog P.tbl P.runtime s tr s') :
+    s' = { s with m := s.m.adv } := by
+  have o' : P.prog.opAt s.func s.m.pc = some (.Label l) := by
+    simp only [MachEv.Prog.opAt, hf, Option.bind_eq_bind, Option.bind_some]; exact ho
+  cases hstep with
+  | localOp _ hops' ms _ =>
+    rw [hf] at hops'; cases hops'
+    cases ms <;> simp_all
+  | rtCall _ hc' => simp [MachEv.AbiTable.calleeAt, o'] at hc'
+  | _ => simp_all
+
+/-- Stepping over a `MovRI`. -/
+theorem step_of_movRI {s s' : MachEv.State World} {tr : Trace} {ops : List MachOp} {r : U8} {v : U64}
+    (hf : P.prog.funcs[s.func]? = some ops) (ho : ops[s.m.pc]? = some (.MovRI r v))
+    (hstep : MachEvStep P.arch mabi P.prog P.tbl P.runtime s tr s') :
+    s' = { s with m := (s.m.set r.val v.bv).adv } := by
+  have o' : P.prog.opAt s.func s.m.pc = some (.MovRI r v) := by
+    simp only [MachEv.Prog.opAt, hf, Option.bind_eq_bind, Option.bind_some]; exact ho
+  cases hstep with
+  | localOp _ hops' ms _ =>
+    rw [hf] at hops'; cases hops'
+    cases ms <;> simp_all
+  | rtCall _ hc' => simp [MachEv.AbiTable.calleeAt, o'] at hc'
+  | _ => simp_all
+
 /-- **After a packed resolver with a cold trampoline that raised (`r0 = 0`)** the run steps through
 `CmpRI`, `Jcc Eq l_rerr`, `Label l_rerr`, `MovRI r0, TNV`, `Jmp l_chk`. -/
 theorem tramp_at (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : Nat} (hin : InLen τ.len j)
@@ -432,23 +474,8 @@ theorem tramp_at (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : Nat} (
     rw [hP.cret]
     simpa using hret0
   obtain ⟨l', hlab_mf, hlab_eq⟩ := (hP.lp _ _ hops).2 l_rerr.val atPos hlp hno
-  have e3_step := τ.step (i + 2) (hin.le (by omega))
-  have ⟨q3, hlab_q, e3⟩ : ∃ q3, BeamcProofs.Sim.LabelAt ops l_rerr q3 ∧
-      τ.st (i + 3) = { τ.st (i + 2) with m := (τ.st (i + 2)).m.goto q3 } := by
-    suffices ∀ {s' ev}, MachEvStep P.arch mabi P.prog P.tbl P.runtime (τ.st (i + 2)) ev s' →
-        ∃ q3, BeamcProofs.Sim.LabelAt ops l_rerr q3 ∧ s' = { τ.st (i + 2) with m := (τ.st (i + 2)).m.goto q3 } from
-      this e3_step
-    intro s' ev hstep
-    cases hstep with
-    | localOp _ hops' ms _ =>
-      rw [f2, hops] at hops'; cases hops'
-      simp only [MachEv.Prog.opAt, f2, hops, Option.bind_eq_bind, Option.bind_some] at o2
-      cases ms with
-      | jccTaken h1' _ hl => rw [o2] at h1'; cases h1'; exact ⟨_, hl, rfl⟩
-      | jccNot h1' h2' => rw [o2] at h1'; cases h1'; rw [hcond] at h2'; cases h2'
-      | _ => simp_all
-    | rtCall _ hc' => simp [MachEv.AbiTable.calleeAt, o2] at hc'
-    | _ => simp_all
+  have ⟨q3, hlab_q, e3⟩ := step_of_jccTaken (f2 ▸ hops) (by rw [p2, hmf, hq]; exact h2) hcond
+    (τ.step (i + 2) (hin.le (by omega)))
   have hlab_at_mf : (P.W (τ.st i).func).mf.ops.val[atPos.val]? = some (.Label l_rerr) := by
     rcases hlab_eq with h | h
     · have : l' = l_rerr := UScalar.eq_of_val_eq h
@@ -468,21 +495,7 @@ theorem tramp_at (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : Nat} (
   rcases Nat.lt_or_ge j (i + 4) with hj3 | hj3
   · obtain rfl : j = i + 3 := by omega
     exact ⟨r3, _, o3, .inr (.inr (.inl ⟨_, rfl⟩))⟩
-  have e4_step := τ.step (i + 3) (hin.le (by omega))
-  have e4 : τ.st (i + 4) = { τ.st (i + 3) with m := (τ.st (i + 3)).m.adv } := by
-    suffices ∀ {s' ev}, MachEvStep P.arch mabi P.prog P.tbl P.runtime (τ.st (i + 3)) ev s' →
-        s' = { τ.st (i + 3) with m := (τ.st (i + 3)).m.adv } from
-      this e4_step
-    intro s' ev hstep
-    cases hstep with
-    | localOp _ hops' ms _ =>
-      rw [f3, hops] at hops'; cases hops'
-      simp only [MachEv.Prog.opAt, f3, hops, Option.bind_eq_bind, Option.bind_some] at o3
-      cases ms with
-      | label h1' => rfl
-      | _ => simp_all
-    | rtCall _ hc' => simp [MachEv.AbiTable.calleeAt, o3] at hc'
-    | _ => simp_all
+  have e4 := step_of_label (f3 ▸ hops) (by rw [p3]; exact hlab) (τ.step (i + 3) (hin.le (by omega)))
   have f4 : (τ.st (i + 4)).func = (τ.st i).func := by rw [e4]; exact f3
   have p4 : (τ.st (i + 4)).m.pc = atPos.val + 1 := by rw [e4]; simp [MState.adv, p3]
   have r4 : (τ.st (i + 4)).outcome = .running := by rw [e4]; exact r3
@@ -491,21 +504,7 @@ theorem tramp_at (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : Nat} (
   rcases Nat.lt_or_ge j (i + 5) with hj4 | hj4
   · obtain rfl : j = i + 4 := by omega
     exact ⟨r4, _, o4, .inr (.inr (.inr (.inl ⟨_, _, rfl, hr0_ne⟩)))⟩
-  have e5_step := τ.step (i + 4) (hin.le (by omega))
-  have e5 : τ.st (i + 5) = { τ.st (i + 4) with m := ((τ.st (i + 4)).m.set r0.val abi.TERM_THE_NON_VALUE.bv).adv } := by
-    suffices ∀ {s' ev}, MachEvStep P.arch mabi P.prog P.tbl P.runtime (τ.st (i + 4)) ev s' →
-        s' = { τ.st (i + 4) with m := ((τ.st (i + 4)).m.set r0.val abi.TERM_THE_NON_VALUE.bv).adv } from
-      this e5_step
-    intro s' ev hstep
-    cases hstep with
-    | localOp _ hops' ms _ =>
-      rw [f4, hops] at hops'; cases hops'
-      simp only [MachEv.Prog.opAt, f4, hops, Option.bind_eq_bind, Option.bind_some] at o4
-      cases ms with
-      | movRI h1' => rw [o4] at h1'; cases h1'; rfl
-      | _ => simp_all
-    | rtCall _ hc' => simp [MachEv.AbiTable.calleeAt, o4] at hc'
-    | _ => simp_all
+  have e5 := step_of_movRI (f4 ▸ hops) (by rw [p4, hmf]; exact hm) (τ.step (i + 4) (hin.le (by omega)))
   have f5 : (τ.st (i + 5)).func = (τ.st i).func := by rw [e5]; exact f4
   have p5 : (τ.st (i + 5)).m.pc = atPos.val + 2 := by rw [e5]; simp [MState.adv, MState.set, p4]
   have r5 : (τ.st (i + 5)).outcome = .running := by rw [e5]; exact r4
