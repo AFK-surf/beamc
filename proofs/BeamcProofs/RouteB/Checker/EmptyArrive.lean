@@ -1197,7 +1197,7 @@ theorem emptyPos_macro
       · have hk'6 : k' = j + 6 := by
           have hge : j + 6 ≤ k' := by
             by_contra hlt6
-            exact nhnd ⟨j, by omega, hlt6, hnh.1, hnh.2⟩
+            exact nhnd ⟨j, by omega, by omega, hnh.1, hnh.2⟩
           by_contra hne6
           exact (nB (j + 6) (by omega) (by omega) (b_of_handlerChk hnh.1 hnh.2)).elim
         have hi'_eq : i' = j + 5 := by omega
@@ -1247,14 +1247,14 @@ theorem emptyPos_macro
         have p5 : (τ.st (j + 5)).m.pc = lp_rerr.val + 2 := by rw [e5]; simp [MState.adv, MState.set, p4]
         have ho5 : opOf P (τ.st (j + 5)) = some (.Jmp l_chk) := by
           change P.prog.opAt _ _ = _; rw [f5, p5, at_]; exact hjmp
-        obtain ⟨⟨_, h5j⟩, -⟩ := hclA
+        obtain ⟨⟨_, _, h5j, -⟩, -⟩ := hclA
         cases Option.some.inj (ho5.symm.trans h5j)
       by_cases hinh : InHandler P τ.st (j + 1)
       · obtain ⟨i0, h1', h2', hr, hz⟩ := hinh
         have hk'6 : k' = i0 + 6 := by
           have hge : i0 + 6 ≤ k' := by
             by_contra hlt6
-            exact nhnd ⟨i0, by omega, hlt6, hr, hz⟩
+            exact nhnd ⟨i0, by omega, by omega, hr, hz⟩
           by_contra hne6
           exact (nB (i0 + 6) (by omega) (by omega) (b_of_handlerChk hr hz)).elim
         have hi'_eq : i' = i0 + 5 := by omega
@@ -1304,7 +1304,7 @@ theorem emptyPos_macro
         have p5 : (τ.st (i0 + 5)).m.pc = lp_rerr.val + 2 := by rw [e5]; simp [MState.adv, MState.set, p4]
         have ho5 : opOf P (τ.st (i0 + 5)) = some (.Jmp l_chk) := by
           change P.prog.opAt _ _ = _; rw [f5, p5, at_]; exact hjmp
-        obtain ⟨⟨_, h5j⟩, -⟩ := hclA
+        obtain ⟨⟨_, _, h5j, -⟩, -⟩ := hclA
         cases Option.some.inj (ho5.symm.trans h5j)
       exact (nB _ (by omega) hlt' (b_of_produced hpr_j hst hw hnh hinh)).elim
     have hclA_orig := hclA
@@ -1767,8 +1767,9 @@ theorem notCut_macro
     obtain ⟨⟨c1, hcal1, hcr1⟩, q1, hq1, hsh1⟩ := hnh.1
     obtain ⟨hpc6, hfn6, -⟩ := MacroWindow.handler_chk hP (hin.le (by omega)) ⟨⟨c1, hcal1, hcr1⟩, q1, hq1, hsh1⟩ hnh.2
     obtain ⟨-, hres1⟩ := BeamcProofs.Sim.F0.step_call' hcal1 (τ.step j (hin.le (by omega)))
-    obtain ⟨⟨-, hfn1, -⟩, -, -⟩ := hres1
-    rw [hP.next c1 hcr1] at hfn1
+    obtain ⟨hres1', -, -⟩ := hres1
+    rw [hP.next c1 hcr1] at hres1'
+    have hfn1 := hres1'.2.1
     obtain ⟨_, l_chk, -, hlbl_chk, -, -, hno_cut⟩ :=
       BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_not_cut_stub hsh1
     obtain ⟨⟨hg6, e6, hlt6, hpc6'⟩, -⟩ := hcut
@@ -1786,15 +1787,16 @@ theorem notCut_macro
         have hk'6 : k' = i0 + 6 := by
           have hge : i0 + 6 ≤ k' := by
             by_contra hlt6
-            exact nhnd ⟨i0, by omega, hlt6, hr, hz⟩
+            exact nhnd ⟨i0, by omega, by omega, hr, hz⟩
           by_contra hne6
           exact (nB (i0 + 6) (by omega) (by omega) (b_of_handlerChk hr hz)).elim
         rw [hk'6] at hcut
         obtain ⟨⟨c1, hcal1, hcr1⟩, q1, hq1, hsh1⟩ := hr
         obtain ⟨hpc6, hfn6, -⟩ := MacroWindow.handler_chk hP (hin.le (by omega)) ⟨⟨c1, hcal1, hcr1⟩, q1, hq1, hsh1⟩ hz
         obtain ⟨-, hres1⟩ := BeamcProofs.Sim.F0.step_call' hcal1 (τ.step i0 (hin.le (by omega)))
-        obtain ⟨⟨-, hfn1, -⟩, -, -⟩ := hres1
-        rw [hP.next c1 hcr1] at hfn1
+        obtain ⟨hres1', -, -⟩ := hres1
+        rw [hP.next c1 hcr1] at hres1'
+        have hfn1 := hres1'.2.1
         obtain ⟨_, l_chk, -, hlbl_chk, -, -, hno_cut⟩ :=
           BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_not_cut_stub hsh1
         obtain ⟨⟨hg6, e6, hlt6, hpc6'⟩, -⟩ := hcut
