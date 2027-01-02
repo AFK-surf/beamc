@@ -7809,7 +7809,9 @@ theorem fullSsa_execPrim_done_drain_of_eval
       | some fb =>
         simp only [hfb, FullMachine.jump, FullMachine.State.charge,
           FullMachine.State.atPc, TracedStep.prepend] at hdone
-        split at hdone <;> simp at hdone
+        by_cases hle : fb ≤ s.frame.point.pc <;>
+          simp only [hle, ↓reduceIte] at hdone <;>
+          (split at hdone <;> simp at hdone)
       | none =>
         simp only [hfb, FullMachine.State.raise, TracedStep.prepend] at hdone ⊢
         cases hres : FullMachine.unwind proc exc s.frame s.stack with
