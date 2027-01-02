@@ -12152,4 +12152,238 @@ theorem liftGuard_sourceStep_nonquiet_drain_any
           (fun _ _ _ _ h => by cases h) hnext
       | missingClosure => exact hstep.elim
 
+/-- **Non-quiet `Prim.eval` on `.callBif`, `.callSizeBif`, or `.callTotalBif` stays non-quiet
+under `drainProc`** (via `callBif_nonquiet_drain` and `oversized_drainProc`). -/
+theorem prim_eval_bif_nonquiet_drain
+    {runtime : Runtime World} {caller : Nat} {proc proc' : Process World}
+    {op : Prim} {args : List FullVal}
+    {defs : List FullVal} {exc : Exception} {tr : Trace}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hbifOp : match op with
+      | .callBif _ _ | .callSizeBif _ _ | .callTotalBif _ _ => True
+      | _ => False)
+    (hne : eraseInternalEvents tr ≠ []) :
+    (Prim.eval runtime caller proc op args = .values defs proc' tr →
+      (∃ val pD tD, Prim.eval runtime caller (drainProc proc pending w') op args = .values [val] pD tD ∧
+        eraseInternalEvents tD ≠ []) ∨
+      (∃ eD pD tD, Prim.eval runtime caller (drainProc proc pending w') op args = .failed eD pD tD ∧
+        eraseInternalEvents tD ≠ [])) ∧
+    (Prim.eval runtime caller proc op args = .failed exc proc' tr →
+      (∃ val pD tD, Prim.eval runtime caller (drainProc proc pending w') op args = .values [val] pD tD ∧
+        eraseInternalEvents tD ≠ []) ∨
+      (∃ eD pD tD, Prim.eval runtime caller (drainProc proc pending w') op args = .failed eD pD tD ∧
+        eraseInternalEvents tD ≠ [])) := by
+  have hstep : ∀ {modAtom funAtom : Nat} {out : Spec.BifOutcome},
+      runtime.callBif proc caller modAtom funAtom args = (out, proc', tr) →
+      (∃ val pD tD,
+        (match (runtime.callBif (drainProc proc pending w') caller modAtom funAtom args).1 with
+          | .returned v => PrimOutcome.values [v] (runtime.callBif (drainProc proc pending w') caller modAtom funAtom args).2.1
+              (runtime.callBif (drainProc proc pending w') caller modAtom funAtom args).2.2
+          | .raised e => PrimOutcome.failed e (runtime.callBif (drainProc proc pending w') caller modAtom funAtom args).2.1
+              (runtime.callBif (drainProc proc pending w') caller modAtom funAtom args).2.2) = .values [val] pD tD ∧
+        eraseInternalEvents tD ≠ []) ∨
+      (∃ eD pD tD,
+        (match (runtime.callBif (drainProc proc pending w') caller modAtom funAtom args).1 with
+          | .returned v => PrimOutcome.values [v] (runtime.callBif (drainProc proc pending w') caller modAtom funAtom args).2.1
+              (runtime.callBif (drainProc proc pending w') caller modAtom funAtom args).2.2
+          | .raised e => PrimOutcome.failed e (runtime.callBif (drainProc proc pending w') caller modAtom funAtom args).2.1
+              (runtime.callBif (drainProc proc pending w') caller modAtom funAtom args).2.2) = .failed eD pD tD ∧
+        eraseInternalEvents tD ≠ []) := by
+    intro modAtom funAtom out hc
+    obtain ⟨outD, pD, tD, hcD, hneD⟩ := callBif_nonquiet_drain (pending := pending) (w' := w') hne hc
+    rw [hcD]
+    cases outD with
+    | returned v => exact .inl ⟨v, pD, tD, rfl, hneD⟩
+    | raised e => exact .inr ⟨e, pD, tD, rfl, hneD⟩
+  cases op with
+  | callBif modAtom funAtom =>
+    constructor
+    · intro h
+      simp only [Prim.eval] at h ⊢
+      cases hc : runtime.callBif proc caller modAtom funAtom args with
+      | mk out rest =>
+        rcases rest with ⟨p1, t1⟩
+        rw [hc] at h; dsimp only at h
+        cases out with
+        | returned _ => simp only [PrimOutcome.values.injEq] at h; obtain ⟨_, rfl, rfl⟩ := h; exact hstep hc
+        | raised _ => simp at h
+    · intro h
+      simp only [Prim.eval] at h ⊢
+      cases hc : runtime.callBif proc caller modAtom funAtom args with
+      | mk out rest =>
+        rcases rest with ⟨p1, t1⟩
+        rw [hc] at h; dsimp only at h
+        cases out with
+        | returned _ => simp at h
+        | raised _ => simp only [PrimOutcome.failed.injEq] at h; obtain ⟨_, rfl, rfl⟩ := h; exact hstep hc
+  | callSizeBif modAtom funAtom =>
+    constructor
+    · intro h
+      simp only [Prim.eval] at h ⊢
+      rw [oversized_drainProc]
+      by_cases hov : oversized proc args = true
+      · simp [hov] at h
+      · simp only [hov, Bool.false_eq_true, ↓reduceIte] at h ⊢
+        cases hc : runtime.callBif proc caller modAtom funAtom args with
+        | mk out rest =>
+          rcases rest with ⟨p1, t1⟩
+          rw [hc] at h; dsimp only at h
+          cases out with
+          | returned _ => simp only [PrimOutcome.values.injEq] at h; obtain ⟨_, rfl, rfl⟩ := h; exact hstep hc
+          | raised _ => simp at h
+    · intro h
+      simp only [Prim.eval] at h ⊢
+      rw [oversized_drainProc]
+      by_cases hov : oversized proc args = true
+      · simp [hov] at h
+      · simp only [hov, Bool.false_eq_true, ↓reduceIte] at h ⊢
+        cases hc : runtime.callBif proc caller modAtom funAtom args with
+        | mk out rest =>
+          rcases rest with ⟨p1, t1⟩
+          rw [hc] at h; dsimp only at h
+          cases out with
+          | returned _ => simp at h
+          | raised _ => simp only [PrimOutcome.failed.injEq] at h; obtain ⟨_, rfl, rfl⟩ := h; exact hstep hc
+  | callTotalBif modAtom funAtom =>
+    constructor
+    · intro h
+      simp only [Prim.eval] at h ⊢
+      cases hc : runtime.callBif proc caller modAtom funAtom args with
+      | mk out rest =>
+        rcases rest with ⟨p1, t1⟩
+        rw [hc] at h; dsimp only at h
+        cases out with
+        | returned _ => simp only [PrimOutcome.values.injEq] at h; obtain ⟨_, rfl, rfl⟩ := h; exact hstep hc
+        | raised _ => simp at h
+    · intro h
+      simp only [Prim.eval] at h ⊢
+      cases hc : runtime.callBif proc caller modAtom funAtom args with
+      | mk out rest =>
+        rcases rest with ⟨p1, t1⟩
+        rw [hc] at h; dsimp only at h
+        cases out with
+        | returned _ => simp at h
+        | raised _ => simp only [PrimOutcome.failed.injEq] at h; obtain ⟨_, rfl, rfl⟩ := h; exact hstep hc
+  | _ => exact hbifOp.elim
+
+/-- **Non-quiet `FullBeam.exec (.exec op args dsts fail)` on a BIF primitive stays non-quiet
+`.next` under `drainState`** whenever the drained outcome still writes/continues in-frame. -/
+theorem fullBeam_exec_bif_nonquiet_drain
+    {runtime : Runtime World} {p : FullBeam.Program}
+    {s s' : FullMachine.State World} {op : Prim}
+    {args : List FullBeam.Src} {dsts : List Nat} {fail : Option Nat}
+    {ev : Trace} {pending : List (Bool × FullVal)} {w' : World}
+    (hbifOp : match op with
+      | .callBif _ _ | .callSizeBif _ _ | .callTotalBif _ _ => True
+      | _ => False)
+    (hne : eraseInternalEvents ev ≠ [])
+    (hdst : dsts.length = 1)
+    (hfail : fail.isSome ∨ s.frame.handlers ≠ [])
+    (hnext : FullBeam.exec runtime p s (.exec op args dsts fail) = .next ev s') :
+    ∃ evD s'D,
+      FullBeam.exec runtime p (drainState s pending w') (.exec op args dsts fail) =
+        .next evD s'D ∧
+      eraseInternalEvents evD ≠ [] := by
+  dsimp only [FullBeam.exec] at hnext ⊢
+  cases hargs : args.mapM (FullBeam.Src.read s.frame.regs) with
+  | none => rw [hargs] at hnext; cases hnext
+  | some vs =>
+    have hargsD : args.mapM (FullBeam.Src.read (drainState s pending w').frame.regs) = some vs := hargs
+    rw [hargs] at hnext; rw [hargsD]; dsimp only at hnext ⊢
+    cases hev : op.eval runtime s.currentModule s.process vs with
+    | malformed => rw [hev] at hnext; cases hnext
+    | values defs proc tr =>
+      rw [hev] at hnext; dsimp only at hnext ⊢
+      cases hwr : s.frame.regs.writeMany dsts defs with
+      | none => rw [hwr] at hnext; cases hnext
+      | some regs =>
+        rw [hwr] at hnext; simp only [TracedStep.next.injEq] at hnext
+        have htrNe : eraseInternalEvents tr ≠ [] := by rw [hnext.1]; exact hne
+        rcases (prim_eval_bif_nonquiet_drain (pending := pending) (w' := w') hbifOp htrNe).1 hev with
+          ⟨val, pD, tD, hED, hneD⟩ | ⟨eD, pD, tD, hED, hneD⟩
+        · rw [show (drainState s pending w').currentModule = s.currentModule from rfl,
+              show (drainState s pending w').process = drainProc s.process pending w' from rfl, hED]
+          dsimp only
+          rcases List.length_eq_one_iff.mp hdst with ⟨d, rfl⟩
+          exact ⟨tD, _, by simp [FullMachine.RegFile.writeMany], hneD⟩
+        · rw [show (drainState s pending w').currentModule = s.currentModule from rfl,
+              show (drainState s pending w').process = drainProc s.process pending w' from rfl, hED]
+          dsimp only
+          cases fail with
+          | some pc =>
+            unfold FullMachine.jump
+            by_cases hle : pc ≤ s.frame.point.pc
+            · refine ⟨tD ++ ((drainState s pending w' |> fun x => { x with process := pD }).charge runtime 1).1, _,
+                by simp [show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl, hle, TracedStep.prepend], ?_⟩
+              intro heq; rw [eraseInternalEvents_append] at heq; exact hneD (List.append_eq_nil_iff.mp heq).1
+            · refine ⟨tD ++ [], _,
+                by simp [show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl, hle, TracedStep.prepend], ?_⟩
+              rwa [List.append_nil]
+          | none =>
+            rcases hfail with hf | hh
+            · simp at hf
+            · cases hhd : s.frame.handlers with
+              | nil => exact absurd hhd hh
+              | cons h hs =>
+                simp only [FullMachine.State.raise, drainState]
+                unfold FullMachine.unwind
+                simp only [hhd, TracedStep.prepend]
+                exact ⟨tD ++ [], _, rfl, by rwa [List.append_nil]⟩
+    | failed exc proc tr =>
+      rw [hev] at hnext; dsimp only at hnext ⊢
+      cases fail with
+      | some pc =>
+        have htrNe : eraseInternalEvents tr ≠ [] := by
+          unfold FullMachine.jump at hnext
+          by_cases hle : pc ≤ s.frame.point.pc
+          · simp only [hle, ↓reduceIte, TracedStep.prepend, TracedStep.next.injEq] at hnext
+            intro htrQ
+            rw [← hnext.1, eraseInternalEvents_append, htrQ, List.nil_append] at hne
+            exact hne (CertCheck.TailVals.charge_erase (runtime := runtime) { s with process := proc } 1)
+          · simp only [hle, ↓reduceIte, TracedStep.prepend, TracedStep.next.injEq] at hnext
+            rw [← hnext.1, List.append_nil] at hne; exact hne
+        rcases (prim_eval_bif_nonquiet_drain (pending := pending) (w' := w') hbifOp htrNe).2 hev with
+          ⟨val, pD, tD, hED, hneD⟩ | ⟨eD, pD, tD, hED, hneD⟩
+        · rw [show (drainState s pending w').currentModule = s.currentModule from rfl,
+              show (drainState s pending w').process = drainProc s.process pending w' from rfl, hED]
+          dsimp only
+          rcases List.length_eq_one_iff.mp hdst with ⟨d, rfl⟩
+          exact ⟨tD, _, by simp [FullMachine.RegFile.writeMany], hneD⟩
+        · rw [show (drainState s pending w').currentModule = s.currentModule from rfl,
+              show (drainState s pending w').process = drainProc s.process pending w' from rfl, hED]
+          dsimp only
+          unfold FullMachine.jump
+          by_cases hle : pc ≤ s.frame.point.pc
+          · refine ⟨tD ++ ((drainState s pending w' |> fun x => { x with process := pD }).charge runtime 1).1, _,
+              by simp [show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl, hle, TracedStep.prepend], ?_⟩
+            intro heq; rw [eraseInternalEvents_append] at heq; exact hneD (List.append_eq_nil_iff.mp heq).1
+          · refine ⟨tD ++ [], _,
+              by simp [show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl, hle, TracedStep.prepend], ?_⟩
+            rwa [List.append_nil]
+      | none =>
+        rcases hfail with hf | hh
+        · simp at hf
+        · cases hhd : s.frame.handlers with
+          | nil => exact absurd hhd hh
+          | cons h hs =>
+            have htrNe : eraseInternalEvents tr ≠ [] := by
+              simp only [FullMachine.State.raise] at hnext
+              unfold FullMachine.unwind at hnext
+              simp only [hhd, TracedStep.prepend, TracedStep.next.injEq] at hnext
+              rw [← hnext.1, List.append_nil] at hne; exact hne
+            rcases (prim_eval_bif_nonquiet_drain (pending := pending) (w' := w') hbifOp htrNe).2 hev with
+              ⟨val, pD, tD, hED, hneD⟩ | ⟨eD, pD, tD, hED, hneD⟩
+            · rw [show (drainState s pending w').currentModule = s.currentModule from rfl,
+                  show (drainState s pending w').process = drainProc s.process pending w' from rfl, hED]
+              dsimp only
+              rcases List.length_eq_one_iff.mp hdst with ⟨d, rfl⟩
+              exact ⟨tD, _, by simp [FullMachine.RegFile.writeMany], hneD⟩
+            · rw [show (drainState s pending w').currentModule = s.currentModule from rfl,
+                  show (drainState s pending w').process = drainProc s.process pending w' from rfl, hED]
+              dsimp only
+              simp only [FullMachine.State.raise, drainState]
+              unfold FullMachine.unwind
+              simp only [hhd, TracedStep.prepend]
+              exact ⟨tD ++ [], _, rfl, by rwa [List.append_nil]⟩
+
 end BeamcProofs.Top.CutEndToEndSync
