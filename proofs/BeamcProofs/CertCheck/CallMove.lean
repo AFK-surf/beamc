@@ -1367,7 +1367,8 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
         (fun hl0f hnoEdge => by
           rcases key with keyP | ⟨_, hexOrR⟩
           · rcases keyP arS0 psS0 wS0 hs0 with ⟨b1, k1', arS1, psS1, Es1, σp1, lag1, sy1, hnp1', hmod1, hpc1, env1, envT1, hlit1, hnames1, ⟨link1, vin1⟩, hnd1, pend1, eps1, reach1, safe1⟩ |
-              ⟨-, -, -, -, -, -, psS1, -, -, -, -, -, -, -, -, -, -, g5, g6, -, -, -, g10, -⟩
+              ⟨_, bu, sbL, arZ, arS1, psZ, psS1, arm, wL, wL', rs, rL, Es1, hbu, ⟨hrowsL, hlt_termL, -⟩, htermL, hrsL,
+                g5, g6, -, -, -, g10, -, -, -, envT1, hlit1, ⟨link1, vin1⟩, hnd1, pend1, eps1, safe1, hnames1, hpcL, -⟩
             · refine ⟨sb, σp1, Es1, by rw [eb0, hbw]; exact h2.hsb, envT1, hlit1, hnames1, hmod1, ?_, safe1, ?_⟩
               · rw [hpc1, eb0, hbw, ek0]; congr 1
               · intro hnd
@@ -1720,7 +1721,7 @@ theorem call_move (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : CallStat 
         AtBarrier X.f X.base σ1 ∧ ProcKeep σs σ1 ∧ (AtTail X σ1 ↔ LeftAt X c pi ci ar0 w0 ps'.bars.val.length) := by
     intro pi ci ar0 w0 tr hr hpc hsg y psT lits ar st cur step op imm args ps' ar2 st2 cur2 ht hb hi hte fa2
     obtain ⟨Zn, vn, npin, coh, -, -, -, ⟨-, al⟩, src, -⟩ := id hb
-    replace src := srcPart_of_stop R0 ht hpc hsg hi (.inr (.inr ⟨_, _, _, _, rfl⟩)) src
+    replace src := srcPart_of_stop R0 ht hpc hsg hi (.inr (.inr ⟨_, _, _, _, rfl⟩)) (src.imp_left And.left)
     have P := (prem pi ci ar0 w0 tr hr hpc hsg y psT lits ar st cur step op imm args ps' ar2 st2 cur2 ht hb hi
       hte fa2).1
     have gEv : Grow (ar, st) (ar2, st2) := tgt_event_grow (barGrows gcG) hte

@@ -796,7 +796,7 @@ theorem prim_query_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.
     obtain ⟨_, _, _, -, -, ⟨h, -⟩, -⟩ := id hb
     exact h
   obtain ⟨Zn, vn, npin, coh, zin, ⟨-, -, -, -, mvi⟩, -, ⟨-, al⟩, src, -⟩ := hb
-  replace src := srcPart_of_stop R0 ht hpc hs hi (.inr (.inr ⟨_, _, _, _, rfl⟩)) src
+  replace src := srcPart_of_stop R0 ht hpc hs hi (.inr (.inr ⟨_, _, _, _, rfl⟩)) (src.imp_left And.left)
   rw [seenA] at coh
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   obtain ⟨_, _, arS0, psS0, wS0, fo, arE, psE, wE, hss, hwalk, hbad, -⟩ := src_walk_of_accepted hA
@@ -2006,7 +2006,7 @@ theorem out_funArity (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
         obtain ⟨hpx, x', b'', sb'', bu'', fr'', z'', σ1'', tr1'', Es'', h1'', h2'', h5'', hn'', -, -, -, at1'',
           -, -, -, -⟩ :=
           BeamcProofs.CertCheck.BifVals.pair_at R0 CutStepGlue.gcGrows hr.2.1 ht hpc hs hi hte
-            (by rwa [seenA] at coh) zin mvi.1 al (srcPart_of_stop R0 ht hpc hs hi (.inr (.inr ⟨_, _, _, _, rfl⟩)) src)
+            (by rwa [seenA] at coh) zin mvi.1 al (srcPart_of_stop R0 ht hpc hs hi (.inr (.inr ⟨_, _, _, _, rfl⟩)) (src.imp_left And.left))
             faA nnv F.call.lk F.call.lf F.call.stat F.edge.heap (by rw [eA]; exact al8) (by rw [eA]; exact hnc) hres'' nn''
             (argWord := fun j => xWord abiReal (R.T.st k.1) j)
             (fun cohE e1 _ => BeamcProofs.CertCheck.SameArgs.resolver_words S.call.xr S.call.hoff hxw''

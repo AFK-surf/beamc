@@ -195,7 +195,7 @@ theorem arith_first (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
     hI pi ci ar0 w0 tr hci hA ct (by omega)
       (fun j hj => (hpre j (by omega)).trans (by unfold push; rw [if_neg (by omega)])) y psT lits ht fa vu hrun
   obtain ⟨Zn, vn, npin, coh, zin, ⟨-, -, -, -, mvi, -, -⟩, -, ⟨-, al⟩, src, -⟩ := id hb
-  replace src := srcPart_of_stop R0 ht hpc hsg hi (.inr (.inr ⟨_, _, _, _, rfl⟩)) src
+  replace src := srcPart_of_stop R0 ht hpc hsg hi (.inr (.inr ⟨_, _, _, _, rfl⟩)) (src.imp_left And.left)
   obtain ⟨_, _, arS0, psS0, wS0, _, _, _, _, hs, -⟩ := src_walk_of_accepted hA
   exact ⟨pi, ci, ar0, w0, psT, ps', st2, npin, vn, _, arS0, psS0, wS0,
     start_at R0 gcG S hreg al8 hnc hA ct hlt' ht hpc hsg hb hi hte fa2
@@ -297,7 +297,7 @@ theorem arith_move (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
   refine ⟨?_, ?_⟩
   · -- the row is no tail call's
     obtain ⟨Zn, vn, npin, coh, zin, ⟨-, -, -, -, mvi, -, -⟩, -, ⟨-, al⟩, src, -⟩ := id hb
-    replace src := srcPart_of_stop R0 ht hpc hs hi (.inr (.inr ⟨_, _, _, _, rfl⟩)) src
+    replace src := srcPart_of_stop R0 ht hpc hs hi (.inr (.inr ⟨_, _, _, _, rfl⟩)) (src.imp_left And.left)
     obtain ⟨_, _, arS0, psS0, wS0, _, _, _, _, hs0, -⟩ := src_walk_of_accepted hA
     obtain ⟨_, _, -, -, -, -, nl, -⟩ :=
       start_at R0 gcG S hreg al8 hnc hA ct hlt' ht hpc hs hb hi hte fa2 A coh zin mvi al src hs0
