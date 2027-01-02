@@ -4568,10 +4568,11 @@ theorem prim_bo_row_val_in_env {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       x.val ≠ BeamcProofs.SsaSym.NONE ∧
       ∃ d ∈ defs.val, d.1 = v := by
   have hloop : ∀ (p0 p1 : certcheck_mach.path_check.P) (d0 : Std.Usize),
+      (∀ d ∈ defs.val, d.1.val < (BeamcProofs.SsaSym.Ext.envOf p0).length) →
       certcheck_mach.path_check.prim_bo_row_loop p0 defs res d0 = ok p1 →
       ∀ j, d0.val ≤ j → ∀ d x, defs.val[j]? = some d → res.val[j + 1]? = some x →
         (BeamcProofs.SsaSym.Ext.envOf p1)[d.1.val]? = some x.val := by
-    intro p0 p1 d0 hl
+    intro p0 p1 d0 hbd0 hl
     unfold certcheck_mach.path_check.prim_bo_row_loop at hl
     refine BeamcProofs.Opt.Escape.loop_success _
       (fun s : certcheck_mach.path_check.P × Std.Usize =>
@@ -4594,36 +4595,36 @@ theorem prim_bo_row_val_in_env {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         rw [← e]; dsimp only
         have hi1_val : i1.val = i.val + 1 := by
           have := UScalar.add_equiv i 1#usize; rw [hi1] at this; simp at this; omega
-        obtain ⟨hlt_r, _⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hi2
-        obtain ⟨hlt_d, hd_eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hvi
+        obtain ⟨hlt_r, hr_eq⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hi2
+        obtain ⟨hlt_d, hd_eq⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hvi
         refine ⟨by rw [BeamcProofs.SsaSym.Ext.envOf_index_mut _ hi3 hb, List.length_set, hlen_p], ?_⟩
         intro j hlo hhi d x hdj hxj
         rw [BeamcProofs.SsaSym.Ext.envOf_index_mut _ hi3 hb]
         by_cases hji : j = i.val
         · subst hji
-          have hd_eq' : d = (vi, ci) := Option.some.inj (by rw [← hdj, List.getElem?_eq_getElem hlt_d]; exact hd_eq.symm)
+          have hd_eq' : d = (vi, ci) := Option.some.inj (by rw [← hdj, List.getElem?_eq_getElem hlt_d]; exact congrArg some hd_eq.symm)
           have hx_eq' : x = i2 := Option.some.inj (by
             have h1 : res.val[i.val + 1]? = some i2 := by
               rw [← hi1_val, List.getElem?_eq_getElem hlt_r]
-              have := (BeamcProofs.Ssa.sidx_ok _ _ _ hi2).2
-              exact congrArg some this.symm
+              exact congrArg some hr_eq.symm
             rw [← hxj, h1])
           rw [hd_eq', hx_eq', List.getElem?_set_self (by
             rw [hlen_p]
-            exact hbd (vi, ci) (by rw [hd_eq]; exact List.getElem_mem hlt_d))]
+            exact hbd0 (vi, ci) (by rw [hd_eq]; exact List.getElem_mem hlt_d))]
         · have hjlt : j < i.val := by
             have := UScalar.add_equiv i 1#usize
             omega
           have hne_v : vi.val ≠ d.1.val := by
             intro heq
             have hlt_j : j < defs.val.length := (List.getElem?_eq_some_iff.mp hdj).1
-            have h1 : (defs.val.map (fun p => p.1.val))[i.val]'(by simpa using hlt_d) = vi.val := by
-              simp [hd_eq]
-            have h2 : (defs.val.map (fun p => p.1.val))[j]'(by simpa using hlt_j) = d.1.val := by
+            have h1 : (defs.val.map (fun p => p.1.val))[i.val]'(by rw [List.length_map]; exact hlt_d) = vi.val := by
+              simp [List.getElem_map, hd_eq]
+            have h2 : (defs.val.map (fun p => p.1.val))[j]'(by rw [List.length_map]; exact hlt_j) = d.1.val := by
               have := (List.getElem?_eq_some_iff.mp hdj).2
-              simp [this]
+              simp [List.getElem_map, this]
             have hinj := (List.nodup_iff_injective_getElem.mp hnd)
-            have : (⟨i.val, by simpa using hlt_d⟩ : Fin _) = ⟨j, by simpa using hlt_j⟩ :=
+            have : (⟨i.val, by rw [List.length_map]; exact hlt_d⟩ : Fin _) =
+                ⟨j, by rw [List.length_map]; exact hlt_j⟩ :=
               hinj (by change _ = _; rw [h1, h2, heq])
             exact hji (congrArg Fin.val this).symm
           rw [List.getElem?_set_ne hne_v]
@@ -4648,8 +4649,10 @@ theorem prim_bo_row_val_in_env {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
           omega
         exact inv j hlo hlt_i d x hdj hxj
   unfold certcheck_mach.path_check.prim_bo_row at h
-  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  cases hb_len : (Slice.len res != _)
+  obtain ⟨i2, hi2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have hi2_val : i2.val = defs.val.length + 1 := by
+    have := UScalar.add_equiv (Slice.len defs) 1#usize; rw [hi2] at this; simp [Slice.len] at this; omega
+  cases hb_len : (Slice.len res != i2)
   case true =>
     have e := Result.ok_injective (BeamcProofs.SsaSym.Ext.iteB_t hb_len h)
     simp only [Prod.mk.injEq] at e; cases e.1
@@ -4687,7 +4690,7 @@ theorem prim_bo_row_val_in_env {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     replace h := BeamcProofs.SsaSym.Ext.iteB_t rfl h
     obtain ⟨ps2, hl, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
-    obtain ⟨-, rfl, rfl, -⟩ := e
+    obtain ⟨-, har_eq, hps_eq, -⟩ := e
     intro x v hx hval
     obtain ⟨idx, hidx⟩ := List.mem_iff_getElem?.mp hx
     cases idx with
@@ -4697,6 +4700,7 @@ theorem prim_bo_row_val_in_env {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         have hlen_eq : res.val.length = defs.val.length + 1 := by
           simp only [bne_eq_false_iff_eq] at hb_len
           have := congrArg UScalar.val hb_len
+          rw [hi2_val] at this
           simpa [Slice.len] using this
         have := (List.getElem?_eq_some_iff.mp hidx).1; omega
       let d := defs.val[j]
@@ -4704,11 +4708,11 @@ theorem prim_bo_row_val_in_env {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       have hdv : d.1 = v := hleaf j d x hd hidx v hval
       have hlt_x : x.val < ar'.nodes.val.length := (List.getElem?_eq_some_iff.mp hval).1
       refine ⟨?_, by omega, d, List.mem_of_getElem? hd, hdv⟩
-      rw [← hdv]
+      rw [← hdv, ← hps_eq]
       have hbd1 : ∀ d ∈ defs.val, d.1.val < (BeamcProofs.SsaSym.Ext.envOf ps1).length := by
         intro d hd; rw [show BeamcProofs.SsaSym.Ext.envOf ps1 = BeamcProofs.SsaSym.Ext.envOf ps by
           unfold BeamcProofs.SsaSym.Ext.envOf; rw [hp1]]
         exact hbd d hd
-      exact hloop ps1 ps' 0#usize hl j (Nat.zero_le j) d x hd hidx
+      exact hloop ps1 ps2 0#usize hbd1 hl j (Nat.zero_le j) d x hd hidx
 
 end BeamcProofs.CertCheck.CutWalk
