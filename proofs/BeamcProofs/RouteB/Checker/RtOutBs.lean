@@ -1778,7 +1778,7 @@ theorem bsStart_call_shape
       args.val = [nBin, nMs] ∧
       args.val.take (args.val.length - 1) = [nBin] := by
   obtain ⟨rfl, hbs⟩ := bsStart_step h
-  obtain ⟨_, himm, hroots, r1, r2, nMs, nBin, ar1, ar2, hargs, -⟩ := bs_call_nc_spec hbs
+  obtain ⟨_, himm, hroots, r1, r2, nMs, nBin, ar1, ar2, _, _, _, _, hargs, -⟩ := bs_call_nc_spec hbs
   exact ⟨rfl, himm, hroots, r1, r2, nMs, nBin, ar1, ar2, hargs, (bsStart_args_drop_sp hargs).2.2.2.2⟩
 
 end BeamcProofs.RouteB.Checker.RtOutBs
