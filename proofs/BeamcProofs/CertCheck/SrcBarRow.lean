@@ -732,7 +732,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
     · exfalso
       rw [h2.hbu, h2.hsb] at hb; cases hb
       obtain ⟨bar0, hb0, -, -, -, -⟩ := pair_barrier_shape hpb
-      obtain ⟨bar1, hb1, hop1, -, -, -, -⟩ := pair_barrier_bar_spec hpb
+      obtain ⟨bar1, hb1, hop1, -⟩ := pair_bar_op_imm hpb
       have hbz : ps.bars.val[ps.next_bar.val]? =
           some { step, op, imm, args, results := res, epoch := st.epoch } := by
         rw [show ps.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn]; exact hbar
