@@ -1799,7 +1799,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
           have hnd_miss : DeadIsMapGet z'.1 z'.2.1 ps' (excVn psT ps' npin vn) Es := by
             have hread_miss : ReadableSub z'.2.1 z.2.1 := fun w hw => by
               rw [hzp] at hw
-              have hw' := (hclP'.2.2 w hw).1
+              have hw' := (hclP'.2.2.1 w hw).1
               dsimp only at hw'
               rw [hreadP] at hw'
               exact hw'

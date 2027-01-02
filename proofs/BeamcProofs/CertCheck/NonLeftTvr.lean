@@ -2409,12 +2409,14 @@ theorem src_term_edge_envOf_len_bars {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
     have hps : ps1 = ps := e.2.2.1.symm
     rw [hps]; exact ⟨rfl, rfl⟩
 
-/-- `src_row` returning a non-`Bad` `Left` outcome (with `takes = true`) preserves `ps.bars`. -/
-theorem src_row_taken_bars_eq {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+/-- `src_row` returning a non-`Bad` `Left` outcome (with `takes = true`) preserves
+`(envOf ps).length` and `ps.bars`. -/
+theorem src_row_taken_envOf_len_bars {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
     {ps ps' : certcheck_mach.path_check.P} {b k : Std.Usize} {w w' : Std.U64}
     {t : Std.U32} {a : alloc.vec.Vec Std.U32}
     (h : certcheck_mach.path_check.src_row ar f px ps b k true w = ok (.Left t a, ar', ps', w')) :
+    (BeamcProofs.SsaSym.Ext.envOf ps').length = (BeamcProofs.SsaSym.Ext.envOf ps).length ∧
     ps'.bars = ps.bars := by
   obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, _, _, -, -, tk, -⟩ :=
     BeamcProofs.SsaSym.Ext.src_row_taken h
@@ -2422,11 +2424,12 @@ theorem src_row_taken_bars_eq {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     ⟨-, -, _, _, _, ps1, _, ps2, -, hpb, -, -, -, hex, hcl⟩ |
     ⟨-, -, _, _, _, ps1, _, -, hpb, -, -, hbo⟩
   · obtain ⟨_, hp1⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd
-    rw [hp1]
+    exact ⟨by simp [BeamcProofs.SsaSym.Ext.envOf, hp1], by rw [hp1]⟩
   · obtain ⟨_, _, hp1⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
     obtain ⟨_, hp2⟩ := BeamcProofs.SsaSym.Ext.exc_decide_shape hex
-    obtain ⟨⟨_, _, hps_eq⟩, -, -⟩ := hcl
-    rw [hps_eq]; dsimp only; rw [hp2, hp1]
+    obtain ⟨⟨_, _, hps_eq⟩, -, -, hlen_cl⟩ := hcl
+    exact ⟨hlen_cl.trans (by simp [BeamcProofs.SsaSym.Ext.envOf, hp2, hp1]),
+      by rw [hps_eq]; dsimp only; rw [hp2, hp1]⟩
   · obtain ⟨_, _, hp1⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
     unfold certcheck_mach.path_check.prim_bo_row at hbo
     obtain ⟨_, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
@@ -2458,7 +2461,10 @@ theorem src_row_taken_bars_eq {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
                 · obtain ⟨ps3, hcd, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
                   have e := Result.ok_injective hbo
                   simp only [Prod.mk.injEq] at e
-                  rw [← e.2.2.1, (clear_defs_envOf_len_bars hcd).2, hp2, hp1]
+                  rw [← e.2.2.1]
+                  obtain ⟨hl3, hb3⟩ := clear_defs_envOf_len_bars hcd
+                  exact ⟨hl3.trans (by simp [BeamcProofs.SsaSym.Ext.envOf, hp2, hp1]),
+                    hb3.trans (by rw [hp2, hp1])⟩
                 · ok_inj hbo; simp at hbo
               · simp at hbo
           · simp at hbo
@@ -3407,7 +3413,7 @@ theorem notStartRd_of_cleared {ps1 ps2 : certcheck_mach.path_check.P}
     (hcl : BeamcProofs.SsaSym.Ext.Cleared ps1 ps2) {v : Nat}
     (h0 : NotStartRd ps1 v) : NotStartRd ps2 v := by
   by_cases hr : ps2.readable.val[v]? = some true
-  · obtain ⟨hr1, he⟩ := hcl.2.2 v hr
+  · obtain ⟨hr1, he⟩ := hcl.2.2.1 v hr
     rcases h0 with hnr | ⟨w, hw, hne⟩
     · exact (hnr hr1).elim
     · exact .inr ⟨w, he.trans hw, hne⟩
@@ -4728,7 +4734,7 @@ theorem src_row_taken_src_projs {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       obtain ⟨-, -, _, _, _, ps1, _, ps2, -, hpb, -, -, -, hex, hcl⟩ := hte
       obtain ⟨_, _, hp1⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
       obtain ⟨_, hp2⟩ := BeamcProofs.SsaSym.Ext.exc_decide_shape hex
-      obtain ⟨⟨_, _, hps_eq⟩, -, -⟩ := hcl
+      obtain ⟨⟨_, _, hps_eq⟩, -, -, -⟩ := hcl
       rw [hps_eq]; dsimp only; rw [hp2, hp1]
     | inr htb =>
       obtain ⟨-, -, _, _, _, ps1, _, -, hpb, -, -, hbo⟩ := htb

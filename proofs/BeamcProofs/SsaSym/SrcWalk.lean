@@ -2008,16 +2008,17 @@ def Cleared (ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P) : Prop :=
   (∃ env rd, ps' = { ps with env := env, readable := rd }) ∧
   (∀ (w i : Nat), (envOf ps')[w]? = some i → i ≠ NONE → (envOf ps)[w]? = some i) ∧
   (∀ (w : Nat), ps'.readable.val[w]? = some true →
-    ps.readable.val[w]? = some true ∧ (envOf ps')[w]? = (envOf ps)[w]?)
+    ps.readable.val[w]? = some true ∧ (envOf ps')[w]? = (envOf ps)[w]?) ∧
+  (envOf ps').length = (envOf ps).length
 
 theorem Cleared.refl (ps : BeamcCore.CertCheck.certcheck_mach.path_check.P) : Cleared ps ps :=
-  ⟨⟨ps.env, ps.readable, rfl⟩, fun _ _ h _ => h, fun _ h => ⟨h, rfl⟩⟩
+  ⟨⟨ps.env, ps.readable, rfl⟩, fun _ _ h _ => h, fun _ h => ⟨h, rfl⟩, rfl⟩
 
 theorem Cleared.trans {a b c : BeamcCore.CertCheck.certcheck_mach.path_check.P}
     (h1 : Cleared a b) (h2 : Cleared b c) : Cleared a c := by
-  obtain ⟨⟨e1, r1, rfl⟩, h1i, h1r⟩ := h1
-  obtain ⟨⟨e2, r2, rfl⟩, h2i, h2r⟩ := h2
-  refine ⟨⟨e2, r2, rfl⟩, fun w i h hi => h1i w i (h2i w i h hi) hi, fun w h => ?_⟩
+  obtain ⟨⟨e1, r1, rfl⟩, h1i, h1r, h1l⟩ := h1
+  obtain ⟨⟨e2, r2, rfl⟩, h2i, h2r, h2l⟩ := h2
+  refine ⟨⟨e2, r2, rfl⟩, fun w i h hi => h1i w i (h2i w i h hi) hi, fun w h => ?_, h2l.trans h1l⟩
   obtain ⟨hb, he⟩ := h2r w h
   obtain ⟨ha, he'⟩ := h1r w hb
   exact ⟨ha, he.trans he'⟩
@@ -2027,7 +2028,7 @@ theorem envDenote_cleared {ar : Arena} {E : Env} {f : ssa.SsaFunction} {entry : 
     (env : EnvDenote ar E f entry ps regs pos) (c : Cleared ps ps') :
     EnvDenote ar E f entry ps' regs pos := by
   obtain ⟨a, b, c', d, e⟩ := env
-  obtain ⟨-, ci, cr⟩ := c
+  obtain ⟨-, ci, cr, -⟩ := c
   refine ⟨fun v i h hi => a v i (ci v.val i h hi) hi, fun v h r => ?_, c',
     fun v i h hi => d v i (ci v.val i h hi) hi, fun v i h hi => e v i (ci v.val i h hi) hi⟩
   obtain ⟨r0, he⟩ := cr v.val r
@@ -2039,7 +2040,7 @@ theorem cleared_set {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {u : 
     (he : env'.val = ps.env.val.set u BeamcCore.CertCheck.ssa_sym.sym.NONE)
     (hr : rd.val = ps.readable.val.set u false ∨ (rd = ps.readable ∧ ps.readable.val.length ≤ u)) :
     Cleared ps { ps with env := env', readable := rd } := by
-  refine ⟨⟨env', rd, rfl⟩, fun w i hw hi => ?_, fun w hw => ?_⟩
+  refine ⟨⟨env', rd, rfl⟩, fun w i hw hi => ?_, fun w hw => ?_, ?_⟩
   · simp only [envOf] at hw ⊢
     rw [he] at hw
     by_cases hwu : u = w
@@ -2063,6 +2064,7 @@ theorem cleared_set {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {u : 
     refine ⟨by simp only at hw; rw [← hrw]; exact hw, ?_⟩
     simp only [envOf, List.getElem?_map]
     rw [he, List.getElem?_set_ne hne]
+  · simp [envOf, he, List.length_set]
 
 theorem clear_body {v : Slice (ssa.ValId × U32)} {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P}
     {d : Usize} {r : ControlFlow (BeamcCore.CertCheck.certcheck_mach.path_check.P × Usize)
