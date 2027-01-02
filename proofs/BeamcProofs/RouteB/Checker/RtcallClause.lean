@@ -512,7 +512,16 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
         t[i]? = some (y.2.2.1.step.val, ch)) →
       ∃ σs' evs, (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧ (semW P mabi R).SrcPlus σs evs σs' ∧
         (wholeChecked P mabi R Stack).Contract (wc (.resume g c (chOf p (i + 1)))) σs' k')
-    (out : ∀ ci y cl σ1 tr1, RtAt P g pin (R.T.st k.1) ci y cl → NotArith cl → NotFunArity cl → k.2 = R.E k.1 →
+    (bsStartOut : ∀ ci y cl, RtAt P g pin (R.T.st k.1) ci y cl → (¬ ∀ n, cl.op ≠ .CallRt .BsStartMatch n) →
+      k.2 = R.E k.1 →
+      (∀ land : Landed R g k k', (¬ R.Cut k' ∧ (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length ∧
+        ¬ R.U k'.1) ∧ EmptyPos (P.X g) (P.W g) R.Cut c (push π i (p.choice i)) (i + 1) k') →
+      (∃ pi ar0 w0 t ch, BeamcProofs.CertCheck.CutChecked.RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 t ∧
+        t[i]? = some (y.2.2.1.step.val, ch)) →
+      ∃ σs' evs, (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧ (semW P mabi R).SrcPlus σs evs σs' ∧
+        (wholeChecked P mabi R Stack).Contract (wc (.resume g c (chOf p (i + 1)))) σs' k')
+    (out : ∀ ci y cl σ1 tr1, RtAt P g pin (R.T.st k.1) ci y cl → NotArith cl → NotFunArity cl →
+      (∀ n, cl.op ≠ .CallRt .BsStartMatch n) → k.2 = R.E k.1 →
       (∃ pi ar0 w0 t ch, BeamcProofs.CertCheck.CutChecked.RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 t ∧
         t[i]? = some (y.2.2.1.step.val, ch)) →
       ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1 →
@@ -595,9 +604,12 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
   by_cases nfa : NotFunArity cl
   swap
   · exact .inl (funArityOut ci y cl A nfa he next_of ⟨pi, ar0, w0, t, ch, ra, hn⟩)
+  by_cases nbs : ∀ n, cl.op ≠ .CallRt .BsStartMatch n
+  swap
+  · exact .inl (bsStartOut ci y cl A nbs he next_of ⟨pi, ar0, w0, t, ch, ra, hn⟩)
   obtain ⟨σ1, tr1, run, er, stop, pk, -⟩ :=
-    call_stops R0 gcG CS F.paths F.acc hp hx hl hsrc hI (noArithAt_of T ra hn A.call na nfa)
-  have O := out ci y cl σ1 tr1 A na nfa he ⟨pi, ar0, w0, t, ch, ra, hn⟩ run er stop pk
+    call_stops R0 gcG CS F.paths F.acc hp hx hl hsrc hI (noArithAt_of T ra hn A.call na nfa nbs)
+  have O := out ci y cl σ1 tr1 A na nfa nbs he ⟨pi, ar0, w0, t, ch, ra, hn⟩ run er stop pk
   rw [e4, e5] at run
   rcases O with ⟨land, eC', runs, ent'⟩ | ⟨site, above⟩ | ⟨site, above⟩ | ⟨site, above⟩ | ⟨site, above⟩ | callee
   · -- the call returned

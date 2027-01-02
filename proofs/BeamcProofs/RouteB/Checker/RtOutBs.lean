@@ -3,7 +3,6 @@ import BeamcProofs.CertCheck.BarrierRow
 import BeamcProofs.RouteB.Checker.BarTgtRun
 import BeamcProofs.RouteB.Checker.CallResume
 import BeamcProofs.RouteB.Checker.RtOutRun
-import BeamcProofs.RouteB.Checker.WholeStep
 
 /-!
 # `BsStartMatch` and `BsMatch` on the run (`RouteB/Checker/RtOutBs`)
