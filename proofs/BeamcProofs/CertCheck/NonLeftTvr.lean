@@ -1189,7 +1189,7 @@ theorem src_row_next_readable_eq {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     (h : certcheck_mach.path_check.src_row ar f px ps b k false w = ok (.Next, ar', ps', w')) :
     ps'.readable = ps.readable := by
   by_cases hpair : ps'.next_pair ≠ ps.next_pair
-  · obtain ⟨_, _, _, _, _, _, _, _, _, _, hbr⟩ :=
+  · obtain ⟨_, _, _, _, _, -, -, -, -, -, -, hbr⟩ :=
       BeamcProofs.SsaSym.Ext.src_row_barrier_or_bifApply h hpair
     rcases hbr with ⟨-, _, _, -, -, hbn⟩ | ⟨dst, m, fn, bargs, exc, b2, hins, -, -, -, hcb⟩
     · rcases hbn with ⟨-, _, ps1, _, _, _, ps2, _, -, hpb, hov3, -, hex, hb⟩ |
@@ -1201,7 +1201,7 @@ theorem src_row_next_readable_eq {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         rw [hp1]
       · obtain ⟨_, _, hp1⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
         rw [prim_bo_row_readable_eq hbo, hp1]
-    · obtain ⟨_, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, heq⟩ :=
+    · obtain ⟨_, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, heq⟩ :=
         BeamcProofs.SsaSym.Ext.call_bif_apply_row_next_full hcb
       exact congrArg (·.readable) heq
   · push_neg at hpair
@@ -1209,7 +1209,7 @@ theorem src_row_next_readable_eq {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       ⟨-, dst, m, fn, bargs, exc, args, ar1, hcb⟩
     · obtain ⟨-, _, _, -, -, htn⟩ := BeamcProofs.SsaSym.Ext.srcTail_next hst hpair
       exact (tailNext_env_readable htn).1
-    · obtain ⟨_, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, heq⟩ :=
+    · obtain ⟨_, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, heq⟩ :=
         BeamcProofs.SsaSym.Ext.call_bif_apply_row_next_full hcb
       exact congrArg (·.readable) heq
 
