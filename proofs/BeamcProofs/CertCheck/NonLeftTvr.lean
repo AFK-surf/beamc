@@ -4618,12 +4618,12 @@ theorem prim_bo_row_val_in_env {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
             intro heq
             have hlt_j : j < defs.val.length := (List.getElem?_eq_some_iff.mp hdj).1
             have h1 : (defs.val.map (fun p => p.1.val))[i.val]'(by rw [List.length_map]; exact hlt_d) = vi.val := by
-              simp [List.getElem_map, hd_eq]
+              rw [List.getElem_map, hd_eq]
             have h2 : (defs.val.map (fun p => p.1.val))[j]'(by rw [List.length_map]; exact hlt_j) = d.1.val := by
               have := (List.getElem?_eq_some_iff.mp hdj).2
-              simp [List.getElem_map, this]
+              rw [List.getElem_map, this]
             have hinj := (List.nodup_iff_injective_getElem.mp hnd)
-            have : (⟨i.val, by rw [List.length_map]; exact hlt_d⟩ : Fin _) =
+            have : (⟨i.val, by rw [List.length_map]; exact hlt_d⟩ : Fin (defs.val.map (fun p => p.1.val)).length) =
                 ⟨j, by rw [List.length_map]; exact hlt_j⟩ :=
               hinj (by change _ = _; rw [h1, h2, heq])
             exact hji (congrArg Fin.val this).symm
