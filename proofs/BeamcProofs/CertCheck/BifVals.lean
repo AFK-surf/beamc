@@ -49,11 +49,13 @@ open BeamcProofs.Spec FullMachine FullSsa
 
 /-! ## The pair -/
 
-/-- Only an arithmetic barrier has an argument after its operands. -/
-theorem spArgs_zero {op : Std.U32} (na : ¬ BeamcProofs.CertCheck.BarrierRow.IsArith op) :
+/-- Only an arithmetic barrier (or `B_BS_START`/`B_BS_MATCH`) has an argument after its operands. -/
+theorem spArgs_zero {op : Std.U32} (na : ¬ BeamcProofs.CertCheck.BarrierRow.IsArith op)
+    (nbs : op ≠ mach_verify.segprod.B_BS_START := by decide)
+    (nbm : op ≠ mach_verify.segprod.B_BS_MATCH := by decide) :
     certcheck_mach.sp_args op = ok 0#usize := by
   unfold certcheck_mach.sp_args
-  rw [if_neg fun h => na (.inl h), if_neg fun h => na (.inr h)]
+  rw [if_neg fun h => na (.inl h), if_neg fun h => na (.inr h), if_neg nbs, if_neg nbm]
 
 /-- **An accepted pair compares every argument of the barrier but the `sp_args` after its operands.** -/
 theorem pair_barrier_len {f : BeamcCore.Opt.ssa.SsaFunction} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
@@ -147,33 +149,8 @@ theorem key_callBif {ins : BeamcCore.Opt.ssa.SsaInstr}
   all_goals exfalso
   all_goals try exact absurd (Result.ok_injective h) (by simp)
   case Prim ds op args o =>
-    cases o with
-    | some _ =>
-      dsimp only at h
-      obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      split at h
-      · obtain ⟨o1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-        cases o1 with
-        | none => exact absurd (Result.ok_injective h) (by simp)
-        | some imm =>
-          obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
-          have e := Option.some.inj (Result.ok_injective h)
-          subst e
-          simp [certcheck_mach.path_check.B_PRIM] at hop
-      · exact absurd (Result.ok_injective h) (by simp)
-    | none =>
-      dsimp only at h
-      obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      split at h
-      · obtain ⟨o1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-        cases o1 with
-        | none => exact absurd (Result.ok_injective h) (by simp)
-        | some imm =>
-          obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
-          have e := Option.some.inj (Result.ok_injective h)
-          subst e
-          exact absurd hop key_ne.2.2.2.2.2.1
-      · exact absurd (Result.ok_injective h) (by simp)
+    rcases BeamcProofs.CertCheck.CutWalk.barrier_key_prim_op h with hc | hc | hc <;>
+    · rw [hc] at hop; simp [certcheck_mach.path_check.B_BS_START, certcheck_mach.path_check.B_BS_MATCH, certcheck_mach.path_check.B_PRIM] at hop
   all_goals
     iterate 6 (try (rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
     have e := Option.some.inj (Result.ok_injective h)
@@ -327,19 +304,8 @@ theorem key_callApply {ins : BeamcCore.Opt.ssa.SsaInstr}
   all_goals exfalso
   all_goals try exact absurd (Result.ok_injective h) (by simp)
   case Prim ds op args o =>
-    dsimp only at h
-    obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    split at h
-    swap
-    · exact absurd (Result.ok_injective h) (by simp)
-    obtain ⟨o1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    cases o1 with
-    | none => exact absurd (Result.ok_injective h) (by simp)
-    | some imm =>
-      obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      have e := Option.some.inj (Result.ok_injective h)
-      subst e
-      exact absurd hop key_ne_apply.2.2.2.2.2.1
+    rcases BeamcProofs.CertCheck.CutWalk.barrier_key_prim_op h with hc | hc | hc <;>
+    · rw [hc] at hop; simp [certcheck_mach.path_check.B_BS_START, certcheck_mach.path_check.B_BS_MATCH, certcheck_mach.path_check.B_PRIM] at hop
   all_goals
     iterate 6 (try (rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
     have e := Option.some.inj (Result.ok_injective h)
@@ -387,19 +353,8 @@ theorem key_callFun {ins : BeamcCore.Opt.ssa.SsaInstr}
   all_goals exfalso
   all_goals try exact absurd (Result.ok_injective h) (by simp)
   case Prim ds op args o =>
-    dsimp only at h
-    obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    split at h
-    swap
-    · exact absurd (Result.ok_injective h) (by simp)
-    obtain ⟨o1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    cases o1 with
-    | none => exact absurd (Result.ok_injective h) (by simp)
-    | some imm =>
-      obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      have e := Option.some.inj (Result.ok_injective h)
-      subst e
-      exact absurd hop key_ne_callFun.2.2.2.2.2.1
+    rcases BeamcProofs.CertCheck.CutWalk.barrier_key_prim_op h with hc | hc | hc <;>
+    · rw [hc] at hop; simp [certcheck_mach.path_check.B_BS_START, certcheck_mach.path_check.B_BS_MATCH, certcheck_mach.path_check.B_PRIM] at hop
   all_goals
     iterate 6 (try (rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
     have e := Option.some.inj (Result.ok_injective h)
@@ -451,33 +406,8 @@ theorem key_makeFun {ins : BeamcCore.Opt.ssa.SsaInstr}
   all_goals exfalso
   all_goals try exact absurd (Result.ok_injective h) (by simp)
   case Prim ds op args o =>
-    cases o with
-    | some _ =>
-      dsimp only at h
-      obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      split at h
-      · obtain ⟨o1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-        cases o1 with
-        | none => exact absurd (Result.ok_injective h) (by simp)
-        | some imm =>
-          obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
-          have e := Option.some.inj (Result.ok_injective h)
-          subst e
-          simp [certcheck_mach.path_check.B_PRIM] at hop
-      · exact absurd (Result.ok_injective h) (by simp)
-    | none =>
-      dsimp only at h
-      obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      split at h
-      · obtain ⟨o1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-        cases o1 with
-        | none => exact absurd (Result.ok_injective h) (by simp)
-        | some imm =>
-          obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
-          have e := Option.some.inj (Result.ok_injective h)
-          subst e
-          exact absurd hop key_ne_makeFun.2.2.2.2.2.1
-      · exact absurd (Result.ok_injective h) (by simp)
+    rcases BeamcProofs.CertCheck.CutWalk.barrier_key_prim_op h with hc | hc | hc <;>
+    · rw [hc] at hop; simp [certcheck_mach.path_check.B_BS_START, certcheck_mach.path_check.B_BS_MATCH, certcheck_mach.path_check.B_PRIM] at hop
   all_goals
     iterate 6 (try (rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
     have e := Option.some.inj (Result.ok_injective h)
@@ -525,19 +455,8 @@ theorem key_send {ins : BeamcCore.Opt.ssa.SsaInstr}
   all_goals exfalso
   all_goals try exact absurd (Result.ok_injective h) (by simp)
   case Prim ds op args o =>
-    dsimp only at h
-    obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    split at h
-    swap
-    · exact absurd (Result.ok_injective h) (by simp)
-    obtain ⟨o1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    cases o1 with
-    | none => exact absurd (Result.ok_injective h) (by simp)
-    | some imm =>
-      obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      have e := Option.some.inj (Result.ok_injective h)
-      subst e
-      exact absurd hop key_ne_send.2.2.2.2.2.1
+    rcases BeamcProofs.CertCheck.CutWalk.barrier_key_prim_op h with hc | hc | hc <;>
+    · rw [hc] at hop; simp [certcheck_mach.path_check.B_BS_START, certcheck_mach.path_check.B_BS_MATCH, certcheck_mach.path_check.B_PRIM] at hop
   all_goals
     iterate 6 (try (rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
     have e := Option.some.inj (Result.ok_injective h)
@@ -2712,12 +2631,19 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
                           obtain ⟨b4, hb4, hrow⟩ := (bind_eq_ok _ _ _).mp hrow
                           cases hb4t : b4
                           · rw [hb4t] at hrow; simp only [Bool.false_eq_true, ↓reduceIte] at hrow
-                            cases hlr : (s3.defs.len != rr.len)
-                            · have hlen0 : rr.val.length = s3.defs.val.length := by
-                                have : s3.defs.len = rr.len := by simpa [bne] using hlr
-                                simpa [alloc.vec.Vec.len] using (congrArg (·.val) this).symm
-                              omega
-                            · exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hlr hrow) (fun h => by have := Result.ok_injective h; cases this)
+                            obtain ⟨b5, hb5, hrow⟩ := (bind_eq_ok _ _ _).mp hrow
+                            cases hb5t : b5
+                            · rw [hb5t] at hrow; simp only [Bool.false_eq_true, ↓reduceIte] at hrow
+                              cases hlr : (s3.defs.len != rr.len)
+                              · have hlen0 : rr.val.length = s3.defs.val.length := by
+                                  have : s3.defs.len = rr.len := by simpa [bne] using hlr
+                                  simpa [alloc.vec.Vec.len] using (congrArg (·.val) this).symm
+                                omega
+                              · exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hlr hrow) (fun h => by have := Result.ok_injective h; cases this)
+                            · rw [hb5t] at hb5
+                              unfold certcheck_mach.path_check.is_bs_start_branch_only at hb5
+                              rw [if_neg (by simpa [certcheck_mach.path_check.B_PRIM, certcheck_mach.path_check.B_BS_START] using hk_prim.1)] at hb5
+                              exact absurd (Result.ok_injective hb5) (by decide)
                           · rw [hb4t] at hb4
                             unfold certcheck_mach.path_check.is_prim_branch_only at hb4
                             rw [if_pos (by simpa [certcheck_mach.path_check.B_PRIM] using hk_prim.1)] at hb4
@@ -2732,25 +2658,27 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
         cases fl0 with
         | none =>
           exfalso
-          have hb_ok : certcheck_mach.path_check.prim_defs_ok ds.deref pop0 pa.deref false = ok true := by
-            unfold certcheck_mach.path_check.barrier_key at hkey
-            dsimp only at hkey
-            obtain ⟨b, hb, hkey⟩ := (bind_eq_ok _ _ _).mp hkey
-            cases b
-            · exact absurd (Result.ok_injective hkey) (by simp)
-            · exact hb
+          have hb_ok : certcheck_mach.path_check.prim_defs_ok ds.deref pop0 pa.deref false = ok true :=
+            (BeamcProofs.CertCheck.CutWalk.barrier_key_prim_eq
+              (show certcheck_mach.path_check.barrier_key (.Prim ds pop0 pa none) =
+                  ok (some (certcheck_mach.path_check.B_PRIM, key.2.1, key.2.2)) by
+                rw [← show key.1 = certcheck_mach.path_check.B_PRIM from by
+                  simpa [certcheck_mach.path_check.B_PRIM, mach_verify.segprod.B_PRIM] using hk_prim.1]
+                exact hkey)).1
           have hno : s3.exit = none := prim_none_exit_none hsym hb_ok hkind
           rw [hno] at hhh
           exact h0_ne (Result.ok_injective hhh).symm
         | some e =>
           have hpop : pop0 = .MapGetElements := by
-            unfold certcheck_mach.path_check.barrier_key at hkey
-            dsimp only at hkey
-            obtain ⟨b, hb_ok, hkey⟩ := (bind_eq_ok _ _ _).mp hkey
-            cases hb : b
-            · rw [hb] at hkey; exact absurd (Result.ok_injective hkey) (by simp)
-            · rw [hb] at hb_ok
-              exact (BeamcProofs.SsaSym.Ext.prim_defs_ok_spec hb_ok).1 rfl
+            have hb_ok : certcheck_mach.path_check.prim_defs_ok ds.deref pop0 pa.deref
+                (core.option.Option.is_some (some e)) = ok true :=
+              (BeamcProofs.CertCheck.CutWalk.barrier_key_prim_eq
+                (show certcheck_mach.path_check.barrier_key (.Prim ds pop0 pa (some e)) =
+                    ok (some (certcheck_mach.path_check.B_PRIM, key.2.1, key.2.2)) by
+                  rw [← show key.1 = certcheck_mach.path_check.B_PRIM from by
+                    simpa [certcheck_mach.path_check.B_PRIM, mach_verify.segprod.B_PRIM] using hk_prim.1]
+                  exact hkey)).1
+            exact (BeamcProofs.SsaSym.Ext.prim_defs_ok_spec hb_ok).1 rfl
           exact ⟨hpop, e, rfl⟩
       obtain ⟨rfl, e, rfl⟩ := hmapGet
       have hlen : rr.val.length = s3.defs.val.length + 1 := by
