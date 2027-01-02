@@ -406,4 +406,18 @@ theorem bsStart_not_atFail {P : BeamcProofs.RouteB.Checker.CutWhole.WProg World}
   rw [bsStart_rt_exc_false] at hres
   exact absurd (Result.ok_injective hres) (by decide)
 
+/-- `sp_args B_BS_START = ok 1#usize` (the 32-byte `BsMatchState` stack slot is passed last). -/
+theorem bsStart_sp_args_one :
+    certcheck_mach.sp_args mach_verify.segprod.B_BS_START = ok 1#usize := by
+  unfold certcheck_mach.sp_args
+  have h1 : mach_verify.segprod.B_BS_START ≠ mach_verify.segprod.B_ADD := by
+    unfold mach_verify.segprod.B_BS_START mach_verify.segprod.B_ADD; decide
+  have h2 : mach_verify.segprod.B_BS_START ≠ mach_verify.segprod.B_SUB := by
+    unfold mach_verify.segprod.B_BS_START mach_verify.segprod.B_SUB; decide
+  simp [h1, h2]
+
+/-- `MachEv.atomTrue` equals `BitVec.ofNat 64 75` (matching `bs_start_bo_row`). -/
+theorem atomTrue_eq_ofNat75 : MachEv.atomTrue = BitVec.ofNat 64 75 := by
+  unfold MachEv.atomTrue; decide
+
 end BeamcProofs.RouteB.Checker.RtOutBs
