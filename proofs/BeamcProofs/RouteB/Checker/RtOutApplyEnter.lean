@@ -2355,16 +2355,23 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
         have lims_k' := BarTgtRun.stack_between (R := R) (show j ≤ k'.1 by omega) hin'
         rw [hst_i] at lims_k'
         have le_k' : (lim (R.T.st k'.1)).toNat ≤ (lim (movePc (R.T.st k.1) cl.pos.val)).toNat := by
-          rw [show lim (R.T.st k'.1) = lim (R.T.st (j + 1)) from by simp only [lim, hkj6, hsp6, hlo6]]
+          have hlim_eq : lim (R.T.st k'.1) = lim (R.T.st (j + 1)) := by
+            simp only [lim, hkj6, hsp6, hlo6]
+          rw [hlim_eq]
           exact KeptStep.lim_row (limFacts_of S) sat_k
         have here_k' := here k'.1 hin' hrun_k'
         have sl_k' : CallContract.StackLim abiReal (movePc (R.T.st k.1) cl.pos.val) (R.T.st k'.1) :=
           KeptStep.stackLim_of lims_k'.2 here_k'.probe le_k'
         have upS : dep (movePc (R.T.st k.1) cl.pos.val).func (movePc (R.T.st k.1) cl.pos.val).m.pc = true := by
           rw [ft]
-          have ⟨hlp_, hbelow_, _, _⟩ := S.prod.tramp g _ F.table.code
-          obtain ⟨hcmp_, -⟩ := MacroWindow.resolver_tramp_spec (by rwa [ft] at hH) hlp_ hbelow_
-          exact cs.run.callRt g _ _ _ hopP (cs.run.up _ _ (cs.run.depth.cmpRI _ _ _ _ ((opP _).trans hcmp_)))
+          obtain ⟨hcmp_, -, -, -, -, -, -, hj1_, ⟨sp_, hci_⟩, -⟩ :=
+            BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hH
+          have h3 : dep g (cl.pos.val + 3) = true := cs.run.depth.callInd g _ _ _ ((opP _).trans hci_)
+          have h2 : dep g (cl.pos.val + 3) = dep g (cl.pos.val + 2) :=
+            cs.run.depth.next g _ _ ((opP _).trans hj1_) (by simp [Top.DepthKeeping])
+          have h1 : dep g (cl.pos.val + 2) = dep g (cl.pos.val + 1) :=
+            cs.run.depth.next g _ _ ((opP _).trans hcmp_) (by simp [Top.DepthKeeping])
+          exact cs.run.callRt g _ _ _ hopP (h1.symm.trans (h2.symm.trans h3))
         have siteS : SiteOk P.arch abiReal P.prog (movePc (R.T.st k.1) cl.pos.val) := by
           have h1 := hereS.probe.window cs.probe
           have h2 := RunFrames.entrySlot_up (prog := P.prog) upS
@@ -2377,7 +2384,7 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
           have cbV6' := cbV6
           have sl' := sl_k'
           have lims' := lims_k'
-          rw [x86] at fc86 siteS' cbV6' sl' lims' sa ka ⊢
+          rw [x86] at fc86 siteS' cbV6' lims' sa ka ⊢
           exact (CalleeRun.kept_call_site S.ret.row.collects S.ret.row.noSlots saveLayout_x86 fc86 sa ka
             (RunSites.atCall_of_run hereS.frames upS ka.frames ka.lims.1) siteS' cbV6' sl' lims').1
         exact CalleeRun.stackK_keep sk_s (hst'.trans pk.stack) fr_k' hke_fn
