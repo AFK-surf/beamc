@@ -1524,6 +1524,9 @@ theorem bsStart_landed_bundle
     (hsj : R.T.st j = BeamcProofs.RouteB.Checker.MidState.movePc (R.T.st k.1) cl.pos.val)
     (hereS : BeamcProofs.RouteB.Checker.StoreRun.RunHere P dep (R.T.st j))
     (homes : ∀ q ∈ P.arch.csrs, BeamcProofs.RouteB.Checker.Callee.homeCsr P.arch P.prog (R.T.st k.1) q = eC q)
+    (keep : ∀ q ∈ Arch.x86.csrs,
+      BeamcProofs.RouteB.Checker.Callee.homeCsr Arch.x86 P.prog (R.T.st k'.1) q =
+        BeamcProofs.RouteB.Checker.Callee.homeCsr Arch.x86 P.prog (R.T.st j) q)
     (next_of : ∀ land : BeamcProofs.RouteB.Checker.RtcallClause.Landed R g k k',
       (¬ R.Cut k' ∧ (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length ∧ ¬ R.U k'.1) ∧
       BeamcProofs.CertCheck.CutChecked.EmptyPos (P.X g) (P.W g) R.Cut c (BeamcProofs.RouteB.Checker.push π i (p.choice i)) (i + 1) k') :
@@ -1563,8 +1566,8 @@ theorem bsStart_landed_bundle
     exact BeamcProofs.RouteB.Checker.StayRunsOf.atrav_next S r hg hop trav ep hI hp hx hl arm he
       ⟨land.stub, land.func, land.prop, land.window⟩ fk (by rw [cb.frames, hsj])
   have nx := next_of land
-  have ent' := entry_bsStart S x86 cs rfl hereS hcal' next sat
-    (fun q hq => by rw [hsj]; exact homes q hq) stack.2.1 ent
+  have ent' := entry_bsStart S x86 cs hsj hereS hcal' next sat
+    (fun q hq => by rw [hsj]; exact homes q hq) (fun _ => keep) stack ent
   have pend' : BeamcProofs.RouteB.Checker.CutWhole.Pend P R ks k'.1 := by
     obtain ⟨th, un, ex, htbl⟩ := S.tbl
     exact BeamcProofs.RouteB.Checker.Pending.pend_hop (BeamcProofs.RouteB.Checker.Pending.noRestart htbl)
