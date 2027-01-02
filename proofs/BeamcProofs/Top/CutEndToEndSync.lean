@@ -10309,9 +10309,22 @@ theorem fullBeam_exec_drain_of_quiet
             (pending := pending) (w' := w') hins hq).1 hev
           have hmb := prim_eval_values_mailbox_eq_of_quiet hins hq hev
           refine ⟨?_, hp, hw⟩
-          simp only [show (drainState s pending w').currentModule = s.currentModule from rfl,
-            show (drainState s pending w').process = drainProc s.process pending w' from rfl, hED,
-            show (drainState s pending w').frame.regs = s.frame.regs from rfl, hwr, drainState, drainProc, hmb]
+          have hcm : ({ frame := s.frame, stack := s.stack, process := drainProc s.process pending w' } :
+              FullMachine.State World).currentModule = s.currentModule := rfl
+          change (match Prim.eval runtime ({ frame := s.frame, stack := s.stack, process := drainProc s.process pending w' } :
+              FullMachine.State World).currentModule (drainProc s.process pending w') op vs with
+            | .malformed => .stuck
+            | .values results process tr =>
+              match s.frame.regs.writeMany dsts results with
+              | some regs => .next tr { ({ frame := s.frame, stack := s.stack, process := drainProc s.process pending w' } :
+                  FullMachine.State World).advance.withRegs regs with process }
+              | none => .stuck
+            | .failed exception process tr =>
+              (match fail with
+                | some target => FullMachine.jump runtime { frame := s.frame, stack := s.stack, process } target
+                | none => ({ frame := s.frame, stack := s.stack, process } : FullMachine.State World).raise exception).prepend tr) = _
+          rw [hcm, hED]
+          simp only [hwr, drainState, drainProc, hmb]
           rfl
       | failed exc proc tr =>
         rw [hev] at hnext; dsimp only at hnext ⊢
@@ -10336,17 +10349,13 @@ theorem fullBeam_exec_drain_of_quiet
               · simp only [show ({ s with process := proc } : FullMachine.State World).frame.point.pc = s.frame.point.pc from rfl,
                   hle, ↓reduceIte, TracedStep.next.injEq] at hj
                 obtain ⟨rfl, rfl⟩ := hj
-                simp only [show pc ≤ ({ drainState s pending w' with process :=
-                    { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll s.process.mailbox pending } } :
-                    FullMachine.State World).frame.point.pc from hle, ↓reduceIte, drainState, drainProc, hmb]
-                rfl
+                dsimp only [drainState, drainProc]
+                rw [if_pos hle, hmb]
               · simp only [show ({ s with process := proc } : FullMachine.State World).frame.point.pc = s.frame.point.pc from rfl,
                   hle, ↓reduceIte, TracedStep.next.injEq] at hj
                 obtain ⟨rfl, rfl⟩ := hj
-                simp only [show ¬ pc ≤ ({ drainState s pending w' with process :=
-                    { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll s.process.mailbox pending } } :
-                    FullMachine.State World).frame.point.pc from hle, ↓reduceIte, drainState, drainProc, hmb]
-                rfl
+                dsimp only [drainState, drainProc]
+                rw [if_neg hle, hmb]
             rw [hjD]
             simp only [TracedStep.prepend, TracedStep.next.injEq] at hnext ⊢
             obtain ⟨rfl, rfl⟩ := hnext
@@ -10447,10 +10456,10 @@ theorem fullBeam_exec_drain_of_quiet
     | some pair =>
       rw [hc] at hnext
       simp only [show (drainState s pending w').frame.caught = some pair from hc]
-      split at hnext
-      · simp only [TracedStep.next.injEq] at hnext
+      by_cases hcond : (pair.1.slot == slot && pair.1.kind == .tryHandler) = true
+      · simp only [hcond, ↓reduceIte, TracedStep.next.injEq] at hnext ⊢
         obtain ⟨rfl, rfl⟩ := hnext; exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
-      · cases hnext
+      · simp only [hcond, Bool.false_eq_true, ↓reduceIte] at hnext; cases hnext
   | tryCaseEnd arg =>
     dsimp only [FullBeam.exec] at hnext ⊢
     cases harg : arg.read s.frame.regs with
@@ -10476,16 +10485,17 @@ theorem fullBeam_exec_drain_of_quiet
       | cons hd tl =>
         rw [hh] at hnext
         simp only [show (drainState s pending w').frame.handlers = hd :: tl from hh]
-        split at hnext <;> (try cases hnext)
-        simp only [TracedStep.next.injEq] at hnext
-        obtain ⟨rfl, rfl⟩ := hnext; exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+        by_cases hcond : (hd.slot == slot && hd.kind == .catchHandler) = true
+        · simp only [hcond, ↓reduceIte, TracedStep.next.injEq] at hnext ⊢
+          obtain ⟨rfl, rfl⟩ := hnext; exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+        · simp only [hcond, Bool.false_eq_true, ↓reduceIte] at hnext; cases hnext
     | some pair =>
       rw [hc] at hnext
       simp only [show (drainState s pending w').frame.caught = some pair from hc]
-      split at hnext
-      · simp only [TracedStep.next.injEq] at hnext
+      by_cases hcond : (pair.1.slot == slot && pair.1.kind == .catchHandler) = true
+      · simp only [hcond, ↓reduceIte, TracedStep.next.injEq] at hnext ⊢
         obtain ⟨rfl, rfl⟩ := hnext; exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
-      · cases hnext
+      · simp only [hcond, Bool.false_eq_true, ↓reduceIte] at hnext; cases hnext
   | raise cls reason stacktrace =>
     dsimp only [FullBeam.exec] at hnext ⊢
     cases hr : reason.read s.frame.regs with
