@@ -2758,4 +2758,53 @@ theorem src_term_edge_notStartRd {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
     obtain ⟨he, hr⟩ := src_switch_env_readable_eq h
     simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, he, hr] using h0
 
+/-- Any `src_row` returning `RowOut.Next` (with `takes = false`) preserves `NotStartRd`. -/
+theorem src_row_next_notStartRd {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {ps ps' : certcheck_mach.path_check.P} {b k : Std.Usize} {w w' : Std.U64}
+    (h : certcheck_mach.path_check.src_row ar f px ps b k false w = ok (.Next, ar', ps', w'))
+    (hne_res : ∀ bar, ps.bars.val[ps.next_bar.val]? = some bar →
+      ∀ r0, bar.results.val[0]? = some r0 → r0.val ≠ BeamcProofs.SsaSym.NONE)
+    (hlen_res : ∀ bar, ps.bars.val[ps.next_bar.val]? = some bar → bar.results.val ≠ [])
+    (hres_ne : ∀ bar, ps.bars.val[ps.next_bar.val]? = some bar →
+      ∀ r ∈ bar.results.val, r.val ≠ BeamcProofs.SsaSym.NONE)
+    (hdefs_lt : ∀ d : BeamcCore.Opt.ssa.ValId,
+      d.val < (BeamcProofs.SsaSym.Ext.envOf ps).length)
+    (hdefs_ne : ∀ ar1 s3 ar2 ins args,
+      certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2) →
+      ∀ d ∈ s3.defs.val, d.2.val ≠ BeamcProofs.SsaSym.NONE)
+    (hintern_ne : ∀ ar2 n i4 a',
+      ssa_sym.sym.Arena.intern ar2 n = ok (i4, a') → i4.val ≠ BeamcProofs.SsaSym.NONE)
+    {v : Nat} (h0 : NotStartRd ps v) : NotStartRd ps' v := by
+  by_cases hpair : ps'.next_pair ≠ ps.next_pair
+  · obtain ⟨blk, ins, _, args, ar1, -, -, -, -, -, -, hbr⟩ :=
+      BeamcProofs.SsaSym.Ext.src_row_barrier_or_bifApply h hpair
+    rcases hbr with ⟨-, s3, ar2, -, -, hbn⟩ | ⟨dst, m, fn, bargs, exc, b2, -, -, -, -, hcb⟩
+    · rcases hbn with ⟨-, _, ps1, _, _, _, ps2, _, -, hpb, hov3, -, hex, hb⟩ |
+        ⟨-, _, ps1, _, bar, res, _, hb0, hpb, -, -, -, hbo⟩
+      · obtain ⟨_, _, hp1⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
+        obtain ⟨⟨_, hp2⟩, -⟩ := hex.shape hov3
+        have h2 : NotStartRd ps2 v := by
+          simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, hp2, hp1] using h0
+        exact barBinds_notStartRd hb (fun x hx => by
+          obtain ⟨bar, hb_eq, -, -, -⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_spec hpb
+          exact hres_ne bar (by rw [hp1]; exact hb_eq) x hx)
+          (fun d _ => by
+            have := hdefs_lt d
+            simpa [BeamcProofs.SsaSym.Ext.envOf, hp2, hp1] using this) h2
+      · obtain ⟨_, _, hp1⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
+        have h1 : NotStartRd ps1 v := by
+          simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, hp1] using h0
+        exact prim_bo_row_notStartRd hbo (fun r hr => by
+          have := hres_ne bar hb0 r
+          simpa [BeamcProofs.Ssa.deref_val] using this hr) h1
+    · exact callBifApply_notStartRd hcb hne_res hlen_res (hdefs_lt dst) h0
+  · push_neg at hpair
+    rcases BeamcProofs.SsaSym.Ext.src_row_tail h with ⟨ins, args, ar1, hst⟩ |
+      ⟨-, dst, m, fn, bargs, exc, args, ar1, hcb⟩
+    · obtain ⟨-, s3, ar2, his, -, htn⟩ := BeamcProofs.SsaSym.Ext.srcTail_next hst hpair
+      exact tailNext_notStartRd htn (fun d _ => hdefs_lt d.1) (hdefs_ne ar1 s3 ar2 ins args.deref his)
+        (hintern_ne ar2) h0
+    · exact callBifApply_notStartRd hcb hne_res hlen_res (hdefs_lt dst) h0
+
 end BeamcProofs.CertCheck.CutWalk
