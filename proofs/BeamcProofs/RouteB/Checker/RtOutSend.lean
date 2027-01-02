@@ -657,7 +657,10 @@ theorem out_send (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
       (by rw [← h]; exact hv))
     (fun sp h => by rw [hcop] at h; cases h) nf
     (fun np => PlainLand.noHandler_boundary S r (WTrace.hop_in hop).2
-      (by rcases id hop with ⟨h, -⟩ | ⟨-, -, -, hB, -⟩; · exact absurd he (Nat.ne_of_lt h); · rwa [← r.B])
+      (by
+        rcases id hop with ⟨h, -⟩ | ⟨-, -, -, hB, -⟩
+        · exact absurd he (Nat.ne_of_lt h)
+        · rwa [← r.B])
       np hg fE)
   have trav' : R.ATrav k0 (i + 1) (k'.1, 0) := by
     rw [← hk0]
