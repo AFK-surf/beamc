@@ -3969,9 +3969,9 @@ theorem srcTail_next_src_projs {ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
               replace h := BeamcProofs.SsaSym.Ext.iteB_f rfl h
               obtain ⟨⟨vi, i1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
               by_cases hi1 : i1 = ssa_sym.sym.NONE
-              · simp only [hi1, ↓reduceIte] at h
+              · replace h := BeamcProofs.SsaSym.Ext.iteP_t hi1 h
                 have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; cases e.1
-              · simp only [hi1, ↓reduceIte] at h
+              · replace h := BeamcProofs.SsaSym.Ext.iteP_f hi1 h
                 obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
                 obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
                 have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1]
@@ -4046,14 +4046,16 @@ theorem srcTail_next_src_projs {ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
                 replace h := BeamcProofs.SsaSym.Ext.iteB_t rfl h
                 obtain ⟨⟨ex, _, ps2, _⟩, hex, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
                 by_cases hex1 : ex = certcheck_mach.path_check.EXC_RAISED
-                · simp only [hex1, ↓reduceIte] at h
+                · replace h := BeamcProofs.SsaSym.Ext.iteP_t hex1 h
                   obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
                   have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; cases e.1
-                · simp only [hex1, ↓reduceIte] at h
-                  by_cases hex2 : (ex != opt_verify.VALID) = true
-                  · simp only [hex2, ↓reduceIte] at h
-                    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; cases e.1
-                  · simp only [hex2, Bool.false_eq_true, ↓reduceIte] at h
+                · replace h := BeamcProofs.SsaSym.Ext.iteP_f hex1 h
+                  cases hex2 : (ex != opt_verify.VALID)
+                  case true =>
+                    have e := Result.ok_injective (BeamcProofs.SsaSym.Ext.iteB_t hex2 h)
+                    simp only [Prod.mk.injEq] at e; cases e.1
+                  case false =>
+                    replace h := BeamcProofs.SsaSym.Ext.iteB_f hex2 h
                     obtain ⟨ps3, hl, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
                     have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
                     have hps2 : ps2.src_projs = ps1.src_projs := by
@@ -4107,14 +4109,16 @@ theorem srcTail_next_src_projs {ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
                 replace h := BeamcProofs.SsaSym.Ext.iteB_t rfl h
                 obtain ⟨⟨ex, _, ps2, _⟩, hex, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
                 by_cases hex1 : ex = certcheck_mach.path_check.EXC_RAISED
-                · simp only [hex1, ↓reduceIte] at h
+                · replace h := BeamcProofs.SsaSym.Ext.iteP_t hex1 h
                   obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
                   have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; cases e.1
-                · simp only [hex1, ↓reduceIte] at h
-                  by_cases hex2 : (ex != opt_verify.VALID) = true
-                  · simp only [hex2, ↓reduceIte] at h
-                    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; cases e.1
-                  · simp only [hex2, Bool.false_eq_true, ↓reduceIte] at h
+                · replace h := BeamcProofs.SsaSym.Ext.iteP_f hex1 h
+                  cases hex2 : (ex != opt_verify.VALID)
+                  case true =>
+                    have e := Result.ok_injective (BeamcProofs.SsaSym.Ext.iteB_t hex2 h)
+                    simp only [Prod.mk.injEq] at e; cases e.1
+                  case false =>
+                    replace h := BeamcProofs.SsaSym.Ext.iteB_f hex2 h
                     obtain ⟨ps3, hl, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
                     have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
                     have hps2 : ps2.src_projs = ps1.src_projs := by
