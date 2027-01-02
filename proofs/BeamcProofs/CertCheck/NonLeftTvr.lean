@@ -2035,16 +2035,16 @@ theorem src_projs_start_ok_spec {ps : certcheck_mach.path_check.P} {start_rd : A
     split at step
     · obtain ⟨p, hp, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       obtain ⟨lt_p, hget_p⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hp
-      have hcur : ∀ (q : certcheck_mach.path_check.SrcProj),
-          (q.at ≠ ssa_sym.sym.NONE → start_rd.val[q.obj.val]? = some true →
-            (BeamcProofs.SsaSym.Ext.envOf ps)[q.obj.val]? = some BeamcProofs.SsaSym.NONE ∧
-            ps.readable.val[q.obj.val]? = some true) →
+      have hcur :
+          (p.at ≠ ssa_sym.sym.NONE → start_rd.val[p.obj.val]? = some true →
+            (BeamcProofs.SsaSym.Ext.envOf ps)[p.obj.val]? = some BeamcProofs.SsaSym.NONE ∧
+            ps.readable.val[p.obj.val]? = some true) →
           ∀ i6 : Std.Usize, i + 1#usize = ok i6 → i6 = i' →
           ∀ j, j < i'.val → ∀ p0, ps.src_projs.val[j]? = some p0 → p0.at ≠ ssa_sym.sym.NONE →
             start_rd.val[p0.obj.val]? = some true →
             (BeamcProofs.SsaSym.Ext.envOf ps)[p0.obj.val]? = some BeamcProofs.SsaSym.NONE ∧
             ps.readable.val[p0.obj.val]? = some true := by
-        intro q hq i6 hi6 heq j hj p0 hp0 hat hsrd
+        intro hq i6 hi6 heq j hj p0 hp0 hat hsrd
         have hi6v : i'.val = i.val + 1 := by
           subst heq
           have := UScalar.add_equiv i 1#usize
@@ -2055,7 +2055,7 @@ theorem src_projs_start_ok_spec {ps : certcheck_mach.path_check.P} {start_rd : A
           subst hji
           rw [List.getElem?_eq_getElem lt_p] at hp0
           cases hp0
-          rw [← hget_p] at hat hsrd ⊢
+          rw [hget_p] at hq
           exact hq hat hsrd
       split at step
       · rename_i hne_at
@@ -2097,7 +2097,7 @@ theorem src_projs_start_ok_spec {ps : certcheck_mach.path_check.P} {start_rd : A
                     obtain ⟨lt_r, hget_r⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hb1
                     obtain ⟨i6, hi6, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
                     have heq := ControlFlow.cont.inj (Result.ok_injective step)
-                    exact hcur p (fun _ _ => ⟨by
+                    exact hcur (fun _ _ => ⟨by
                         unfold BeamcProofs.SsaSym.Ext.envOf
                         rw [← huv]
                         rw [List.getElem?_map, List.getElem?_eq_getElem lt_e, ← hget_e]
@@ -2110,11 +2110,11 @@ theorem src_projs_start_ok_spec {ps : certcheck_mach.path_check.P} {start_rd : A
             subst hb_false
             obtain ⟨i3, hi3, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
             have heq := ControlFlow.cont.inj (Result.ok_injective step)
-            exact hcur p (fun _ hsrd => by rw [hb_get] at hsrd; cases hsrd) i3 hi3 heq
+            exact hcur (fun _ hsrd => by rw [hb_get] at hsrd; cases hsrd) i3 hi3 heq
         · rename_i hge
           obtain ⟨i3, hi3, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
           have heq := ControlFlow.cont.inj (Result.ok_injective step)
-          exact hcur p (fun _ hsrd => by
+          exact hcur (fun _ hsrd => by
             have hlt := (List.getElem?_eq_some_iff.mp hsrd).1
             have : (Aeneas.Std.Slice.len start_rd).val = start_rd.val.length := rfl
             rw [← huv] at hlt
@@ -2124,7 +2124,7 @@ theorem src_projs_start_ok_spec {ps : certcheck_mach.path_check.P} {start_rd : A
         have hat_eq : p.at = ssa_sym.sym.NONE := UScalar.eq_of_val_eq (by simpa using heq_at)
         obtain ⟨i2, hi2, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
         have heq := ControlFlow.cont.inj (Result.ok_injective step)
-        exact hcur p (fun hne _ => (hne hat_eq).elim) i2 hi2 heq
+        exact hcur (fun hne _ => (hne hat_eq).elim) i2 hi2 heq
     · cases Result.ok_injective step
   · rintro i r inv step hr
     subst hr
