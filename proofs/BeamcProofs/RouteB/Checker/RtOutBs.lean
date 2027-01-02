@@ -1736,7 +1736,9 @@ theorem fullRepr_ne_matchCtx {view : HeapView} {w : BitVec 64} {v : BeamcProofs.
     (hv : FullRepr view w v) (addr : Nat) : v ≠ .matchCtx addr := by
   intro heq; subst heq
   cases hv with
-  | legacy hl _ => simp [BeamcProofs.Spec.RefinesLegacyWord] at hl
+  | legacy hl _ =>
+    obtain ⟨old, -, ho⟩ := hl
+    cases old <;> cases ho
   | entity _ _ he => cases he
 
 /-- Combining `bsStart_fullRepr_agree` with `fullRepr_ne_matchCtx`: on a `FullRepr`-represented
