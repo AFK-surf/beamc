@@ -2016,7 +2016,7 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
                   unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_BS_MATCH; decide
                 simp [h1, h2, h3, h4, h5, h6] at hnc')
               (fun h => by
-                have he := (BeamcProofs.CertCheck.CutEndLabel.barrierEv_op hi' hstp hkA).symm.trans h
+                have he := (BeamcProofs.CertCheck.CutEndLabel.barrierEv_op hi' hstp hkA).trans h
                 rcases hia with ha | ha <;> rw [ha] at he
                 · exact absurd he (by unfold mach_verify.segprod.B_ADD certcheck_mach.path_check.B_BS_START; decide)
                 · exact absurd he (by unfold mach_verify.segprod.B_SUB certcheck_mach.path_check.B_BS_START; decide)))
@@ -2112,7 +2112,7 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
                   unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_BS_MATCH; decide
                 simp [h1, h2, h3, h4, h5, h6] at hnc')
               (fun h => by
-                have he := (BeamcProofs.CertCheck.CutEndLabel.barrierEv_op hi' hstp hkA).symm.trans h
+                have he := (BeamcProofs.CertCheck.CutEndLabel.barrierEv_op hi' hstp hkA).trans h
                 rcases hia with ha | ha <;> rw [ha] at he
                 · exact absurd he (by unfold mach_verify.segprod.B_ADD certcheck_mach.path_check.B_BS_START; decide)
                 · exact absurd he (by unfold mach_verify.segprod.B_SUB certcheck_mach.path_check.B_BS_START; decide)))

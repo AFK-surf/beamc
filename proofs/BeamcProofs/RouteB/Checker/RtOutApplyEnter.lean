@@ -213,7 +213,7 @@ theorem resume_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunS
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, H⟩ := bar_here S hg hp hx hl hk hI A ra
   have runs : CallRuns (P.X g) eC (homeCsr P.arch P.prog (R.T.st kr)) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0)
       (P.W g) (push π i (p.choice i)) i σs (R.T.st k.1) (R.T.st kr) (fun _ σ' => σ' = σs') := by
-    refine runs_core (ret := (R.T.st kr).m.regs P.arch.retReg) R0 S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) (BeamcProofs.RouteB.Checker.CallResume.notFunArity_of_ne_prim hcop nofun) run stop rfl (fun R' st2 res held hreg =>
+    refine runs_core (ret := (R.T.st kr).m.regs P.arch.retReg) R0 S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) (BeamcProofs.RouteB.Checker.CallResume.notFunArity_of_ne_prim hcop nofun) (fun _ h => by rw [hcop] at h; cases h) run stop rfl (fun R' st2 res held hreg =>
       .inl ⟨.inl (callBack_row hb pc hkRow honeRow ty held land
         ⟨v, by rw [hframe]; simp [RegFile.write], by rw [eA, eP]; exact hv⟩
         (fun d a t => hnmRow d a (some t))), hreg⟩) ?_
@@ -1350,6 +1350,8 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
       (by rw [hopE]; unfold mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_MUL; decide)
       (by rw [hopE]; unfold mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_CALL_DIRECT; decide)
       (by rw [hopE]; unfold BeamcProofs.CertCheck.CutWalk.IsFunArity mach_verify.segprod.B_CALL_APPLY certcheck_mach.path_check.B_PRIM; intro ⟨h, _⟩; exact absurd h (by decide))
+      (by rw [hopE]; unfold mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_BS_START; decide)
+      (by rw [hopE]; unfold mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_BS_MATCH; decide)
       (by intro h; rw [hopE] at h; unfold mach_verify.segprod.B_CALL_APPLY certcheck_mach.path_check.B_TAIL_APPLY at h; cases h)
       H.body seenA H.facts H.noNew F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap
       (by rw [eA]; exact al8) (by rw [eA]; exact hnc) hresE nn
@@ -2239,7 +2241,7 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
         (P.W g) (push π i (p.choice i)) i σs (R.T.st k.1) (R.T.st kr) (fun _ σ' => σ' = σs') := by
       refine runs_core (ret := (R.T.st kr).m.regs P.arch.retReg) R0 S hg hI H
         (fun s n' h' => by rw [hcop] at h'; cases h')
-        (fun _ _ _ h' _ _ => by rw [hcop] at h'; cases h') runX stop rfl (fun R' st2 res held hreg =>
+        (fun _ _ _ h' _ _ => by rw [hcop] at h'; cases h') (fun _ h' => by rw [hcop] at h'; cases h') runX stop rfl (fun R' st2 res held hreg =>
           .inl ⟨.inl (by
             rcases srcRow with bRow | ⟨mV, fV, cRow⟩
             · have landB : BeamcProofs.CertCheck.CutWalk.SrcRet (P.X g).runtime (P.X g).code (P.X g).entry

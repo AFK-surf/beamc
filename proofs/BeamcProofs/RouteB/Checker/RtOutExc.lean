@@ -365,6 +365,7 @@ theorem runs_prim (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs σt)
     (H : BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args cl)
     (nar : NotArith cl) (nfa : BeamcProofs.RouteB.Checker.CallResume.NotFunArity cl)
+    (nbs : ∀ n, cl.op ≠ .CallRt .BsStartMatch n := by first | (intro _ h; simp [*] at h) | exact fun _ _ => nomatch ‹_›)
     {σ1 σ' : State World} {tr1 tr_s : Trace}
     (run : ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1)
     (stop : AtBarrier (P.X g).f (P.X g).base σ1) {b k : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock}
@@ -407,7 +408,7 @@ theorem runs_prim (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     exact barHere_of_run R0 CutStepGlue.gcGrows F.table H hr hpc hs ht ib hi hte fa2
   refine ⟨?_, ?_, ?_⟩
   · obtain ⟨ch, hn⟩ := H.here
-    exact noArithAt_of F.table H.run hn H.call nar nfa
+    exact noArithAt_of F.table H.run hn H.call nar nfa nbs
   · intro pi ci ar0 w0 t hr hpc hs y psT lits ar st cur step op imm args ps' ar2 st2 cur2 ht _ hi hte _
     exact (tgt _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ (bars hr hpc hs ht hi hte)).1
   · intro σ2 tr2 run2 stop2 _
@@ -476,7 +477,9 @@ theorem prim_tgt (R0 : Reads) (S : ProgStat P mabi row sigs) (r : RunStat R) (x8
     pc cb (cb.rootsMove coll) (by rw [seenB]) rfl rfl onlyR ?_ ?_ (fun _ _ => nmd)
     (fun bar hb q hq u hu => .inl (resTy bar hb q hq u hu))
     (BeamcProofs.CertCheck.NoFresh.noFresh_of_accepted_notMap R0 CutStepGlue.gcGrows H.path.2.2.1 H.path.2.1 H.tgt H.hpc
-      H.hs ((S.fn g hg).fwd ci H.hs) H.iter H.event H.facts2 notMap)
+      H.hs ((S.fn g hg).fwd ci H.hs) H.iter H.event H.facts2 notMap
+      (by have hopB := (BeamcProofs.RouteB.Checker.GuardPreRun.iter_args H.iter ha B.kind).1
+          intro h; rw [hopB] at h; unfold certcheck_mach.path_check.B_PRIM certcheck_mach.path_check.B_BS_START at h; decide))
     stOk, seenB⟩
   · rintro _ ⟨j, -, rfl⟩
     show (R.T.st kr).m.mem.read64 (pin.ctx + _) =
@@ -3787,7 +3790,9 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             (fun _ _ => nmd)
             (fun bar hb q hq u hu => .inl (resTyT bar hb q hq u hu))
             (BeamcProofs.CertCheck.NoFresh.noFresh_of_accepted_notMap R0 CutStepGlue.gcGrows H.path.2.2.1 H.path.2.1 H.tgt
-              H.hpc H.hs (F.fwd ci H.hs) H.iter H.event H.facts2 notMap)
+              H.hpc H.hs (F.fwd ci H.hs) H.iter H.event H.facts2 notMap
+              (by have hopB := (BeamcProofs.RouteB.Checker.GuardPreRun.iter_args H.iter ha2 B2.kind).1
+                  intro h; rw [hopB] at h; unfold certcheck_mach.path_check.B_PRIM certcheck_mach.path_check.B_BS_START at h; decide))
             (BeamcProofs.RouteB.Checker.BarTgtRun.barStackOk_rt S cs hereS fk hopP)
           refine ⟨T, fun bar hbar => .inr ?_⟩
           rw [seenB]
@@ -4289,7 +4294,9 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           (by rintro off ⟨q, -, h⟩; cases h)
           (fun bar hb q hq u hu => .inr (resB bar hb q hq u hu))
           (BeamcProofs.CertCheck.NoFresh.noFresh_of_accepted_notMap R0 CutStepGlue.gcGrows H.path.2.2.1 H.path.2.1 H.tgt
-            H.hpc H.hs (F.fwd ci H.hs) H.iter H.event H.facts2 notMap)
+            H.hpc H.hs (F.fwd ci H.hs) H.iter H.event H.facts2 notMap
+            (by have hopB := (BeamcProofs.RouteB.Checker.GuardPreRun.iter_args H.iter ha2 B2.kind).1
+                intro h; rw [hopB] at h; unfold certcheck_mach.path_check.B_PRIM certcheck_mach.path_check.B_BS_START at h; decide))
           (BeamcProofs.RouteB.Checker.BarTgtRun.barStackOk_rt S cs hereS fk hopP)
         refine ⟨T, fun bar hbar => .inr ?_⟩
         rw [seenB]
@@ -4369,7 +4376,9 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 · rw [S.prod.cret g, x86]; decide]; rfl)
           hbar
           (BeamcProofs.CertCheck.NoFresh.noFresh_of_accepted_notMap R0 CutStepGlue.gcGrows H.path.2.2.1 H.path.2.1 H.tgt
-            H.hpc H.hs (F.fwd ci H.hs) H.iter H.event H.facts2 notMap)
+            H.hpc H.hs (F.fwd ci H.hs) H.iter H.event H.facts2 notMap
+            (by have hopB := (BeamcProofs.RouteB.Checker.GuardPreRun.iter_args H.iter ha2 B2.kind).1
+                intro h; rw [hopB] at h; unfold certcheck_mach.path_check.B_PRIM certcheck_mach.path_check.B_BS_START at h; decide))
         have hnotRawD : ¬ BeamcProofs.SsaSym.Ext.RawId (P.X g).f d := by
           intro hrw
           have here : Defines (P.X g).f d bM (some kbM) := ⟨sbM, _, QM.hb, QM.hk, hd'⟩
@@ -4821,7 +4830,9 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               (fun _ _ => nmd)
               (fun bar hb q hq u hu => .inl (resTyT bar hb q hq u hu))
               (BeamcProofs.CertCheck.NoFresh.noFresh_of_accepted_notMapFail R0 CutStepGlue.gcGrows H.path.2.2.1 H.path.2.1 H.tgt
-                H.hpc H.hs (F.fwd ci H.hs) H.iter H.event H.facts2 notMapFail)
+                H.hpc H.hs (F.fwd ci H.hs) H.iter H.event H.facts2 notMapFail
+                (by have hopB := (BeamcProofs.RouteB.Checker.GuardPreRun.iter_args H.iter ha2 B2.kind).1
+                    intro h; rw [hopB] at h; unfold certcheck_mach.path_check.B_PRIM certcheck_mach.path_check.B_BS_START at h; decide))
               (BeamcProofs.RouteB.Checker.BarTgtRun.barStackOk_rt S cs hereS fk hopP)
             refine ⟨T, fun bar hbar => .inr ?_⟩
             rw [seenB]
