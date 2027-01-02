@@ -187,77 +187,12 @@ theorem key_arithRow_any {ins : BeamcCore.Opt.ssa.SsaInstr}
   all_goals exfalso
   all_goals try exact absurd (Result.ok_injective h) (by simp)
   case Prim ds op args o =>
-    dsimp only at h
-    have hprim_else : ∀ {k : U32 × alloc.vec.Vec U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId},
-        (do
-          let b2 ← match op with
-            | .TypeTest _ => ok false | .IsFunctionArity => ok false | .TestArity _ => ok false
-            | .IsTaggedTuple _ _ => ok false | .IsNativeRecord _ => ok false | .IsRecordAccessible _ => ok false
-            | .Cmp _ => ok false | .HasMapFields => ok false | .TupleSetElement _ => ok false
-            | .UpdateRecord _ _ _ => ok false | .MapGetElements => ok true | .MapPutAssoc => ok false
-            | .MapPutExact => ok false | .PutRecord _ _ _ => ok false | .GetRecordElements _ => ok false
-            | .GetRecordField _ _ => ok false | .GetException => ok false | .CatchValue => ok false
-            | .BuildStacktrace => ok false | .RawRaise => ok false | .ReRaise => ok false
-            | .BsCreateBin _ _ _ => ok false | .BsMatch _ => ok false | .BsStartMatch => ok false
-            | .BsGetTail => ok false | .BsSkip _ => ok false | .BsTestTail _ => ok false
-            | .BsGetPosition => ok false | .BsSetPosition => ok false | .BsTestUnit _ => ok false
-            | .BsUtf8Size => ok false | .BsUtf16Size => ok false | .BsWriteInteger _ _ _ _ => ok false
-            | .BsWriteBinary _ _ _ => ok false | .BsWriteFloat _ _ _ _ => ok false
-            | .BsWriteUtf8 => ok false | .BsWriteUtf16 _ => ok false | .BsWriteUtf32 _ => ok false
-            | .BsAppend _ _ _ => ok false | .BsPrivateAppend _ _ => ok false | .BsInitWritable => ok false
-            | .BsResize => ok false
-          if b2 = true then do
-            let o1 ← certcheck_mach.path_check.prim_query_key op
-            match o1 with
-            | some imm => do
-              let v ← alloc.vec.CloneVec.clone BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone args
-              ok (some (certcheck_mach.path_check.B_PRIM, imm, v))
-            | none => ok none
-          else ok none) = ok (some k) → k.1 = certcheck_mach.path_check.B_PRIM := by
-      intro k hk
-      obtain ⟨b, -, hk⟩ := (bind_eq_ok _ _ _).mp hk
-      split at hk
-      swap
-      · exact absurd (Result.ok_injective hk) (by simp)
-      obtain ⟨o1, -, hk⟩ := (bind_eq_ok _ _ _).mp hk
-      cases o1 with
-      | none => exact absurd (Result.ok_injective hk) (by simp)
-      | some imm =>
-        obtain ⟨v, -, hk⟩ := (bind_eq_ok _ _ _).mp hk
-        exact congrArg Prod.fst (Option.some.inj (Result.ok_injective hk)).symm
-    obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    split at h
-    · split at h
-      · split at h
-        · split at h
-          · obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
-            have e := Option.some.inj (Result.ok_injective h); subst e
-            exact absurd ia (by
-              unfold IsAnyArith IsArith certcheck_mach.path_check.B_BS_START
-                mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB mach_verify.segprod.B_MUL; decide)
-          · have h1 := hprim_else h; rw [h1] at ia
-            exact absurd ia key_notAnyArith.2.2.2.2.2.1
-        · have h1 := hprim_else h; rw [h1] at ia
-          exact absurd ia key_notAnyArith.2.2.2.2.2.1
-      · have h1 := hprim_else h; rw [h1] at ia
-        exact absurd ia key_notAnyArith.2.2.2.2.2.1
-    · split at h
-      · split at h
-        · split at h
-          · split at h
-            · obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
-              have e := Option.some.inj (Result.ok_injective h); subst e
-              exact absurd ia (by
-                unfold IsAnyArith IsArith certcheck_mach.path_check.B_BS_MATCH
-                  mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB mach_verify.segprod.B_MUL; decide)
-            · have h1 := hprim_else h; rw [h1] at ia
-              exact absurd ia key_notAnyArith.2.2.2.2.2.1
-          · have h1 := hprim_else h; rw [h1] at ia
-            exact absurd ia key_notAnyArith.2.2.2.2.2.1
-        · have h1 := hprim_else h; rw [h1] at ia
-          exact absurd ia key_notAnyArith.2.2.2.2.2.1
-      · have h1 := hprim_else h; rw [h1] at ia
-        exact absurd ia key_notAnyArith.2.2.2.2.2.1
+    rcases BeamcProofs.CertCheck.SrcSteps.barrier_key_prim_op h with h1 | h1 | h1 <;>
+    · rw [h1] at ia
+      exact absurd ia (by
+        unfold IsAnyArith IsArith certcheck_mach.path_check.B_BS_START certcheck_mach.path_check.B_BS_MATCH
+          certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB
+          mach_verify.segprod.B_MUL; decide)
   all_goals
     iterate 6 (try (rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
     have e := Option.some.inj (Result.ok_injective h)
