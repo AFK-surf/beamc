@@ -1781,9 +1781,9 @@ theorem notCut_macro
     have his : IsCut (P.W g).p0 l_chk :=
       (CL e6 (by rwa [hg_eq] at hlt6)).2 l_chk (by
         have hpc_eq' : cutPc (P.X g) e6 = q1.val + 4 := by rwa [hg_eq] at hpc_eq
-        rw [hpc_eq', ← hfj, ← hfg6]
+        rw [hpc_eq', ← hfj]
         exact hlbl_chk)
-    rw [← hg_eq, ← hfg6] at his
+    rw [← hfj] at his
     simp [IsCut, hno_cut] at his
   have hk' : k' = j + 1 := by
     rcases Nat.lt_or_ge (j + 1) k' with h | h
@@ -1796,11 +1796,77 @@ theorem notCut_macro
           by_contra hne6
           exact (nB (i0 + 6) (by omega) (by omega) (b_of_handlerChk hr hz)).elim
         by_cases heq_j : j = i0
-        · subst heq_j; exact hnh ⟨hr, hz⟩
-        · have hnone := (MacroWindow.handler_state hP (hin.le (by omega)) (by omega : i0 < j) (by omega : j < i0 + 9) hr hz).2.1
-          obtain ⟨_, _, _, _, c_j, -, hc_j, -⟩ := hpr
-          rw [show P.tbl.calleeAt P.prog (τ.st j).func (τ.st j).m.pc = none from hnone] at hc_j
-          simp at hc_j
+        · subst heq_j; exact (hnh ⟨hr, hz⟩).elim
+        · rw [hk'6] at hcut
+          obtain ⟨⟨c0, hcal0, hcr0⟩, q0, hq0, hsh0⟩ := hr
+          obtain ⟨hpc6, hfn6, -⟩ := MacroWindow.handler_chk hP (hin.le (by omega)) ⟨⟨c0, hcal0, hcr0⟩, q0, hq0, hsh0⟩ hz
+          obtain ⟨-, hres0⟩ := BeamcProofs.Sim.F0.step_call' hcal0 (τ.step i0 (hin.le (by omega)))
+          obtain ⟨hres0', -, -⟩ := hres0
+          rw [hP.next c0 hcr0] at hres0'
+          obtain ⟨hpc1, hfn1, -⟩ := hres0'
+          obtain ⟨ops0, hops0⟩ : ∃ ops, P.prog.funcs[(τ.st i0).func]? = some ops := by
+            cases hf' : P.prog.funcs[(τ.st i0).func]? with
+            | some ops => exact ⟨ops, rfl⟩
+            | none => simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hf'] at hcal0
+          have hmf0 := hP.ops _ _ hops0
+          obtain ⟨hlp0, hbelow0, huniq0, -⟩ := hP.tramp _ _ hops0
+          subst hmf0
+          obtain ⟨hcmp0, l_rerr0, -, -, lp_rerr0, -, -, -,
+            hj10, hlp_rerr0, hlbl_rerr0, -, -, -, -, -, -, -, -⟩ :=
+            MacroWindow.resolver_tramp_spec hsh0 hlp0 hbelow0
+          have at0 : ∀ m, P.prog.opAt (τ.st i0).func m = (P.W (τ.st i0).func).mf.ops.val[m]? := by
+            intro m; simp [MachEv.Prog.opAt, hops0]
+          have hfn_i0 : (τ.st i0).func = g := by
+            have ho1 : P.prog.opAt (τ.st (i0 + 1)).func (τ.st (i0 + 1)).m.pc =
+                some (.CmpRI (P.W (τ.st i0).func).p0.ri.cret 0#i32) := by
+              rw [hfn1, hpc1, at0, hq0]; exact hcmp0
+            obtain ⟨-, e2⟩ := BeamcProofs.RouteB.E2.step_cmpRI ho1 (τ.step (i0 + 1) (hin.le (by omega)))
+            have f2 : (τ.st (i0 + 2)).func = (τ.st i0).func := by rw [e2]; exact hfn1
+            have p2 : (τ.st (i0 + 2)).m.pc = (τ.st i0).m.pc + 2 := by
+              rw [e2]; simp [MState.adv, MState.setFlags, hpc1]
+            have ho2 : P.prog.opAt (τ.st (i0 + 2)).func (τ.st (i0 + 2)).m.pc = some (.Jcc .Eq l_rerr0) := by
+              rw [f2, p2, at0, hq0]; exact hj10
+            have hcond2 : (τ.st (i0 + 2)).m.condition .Eq = some true := by
+              rw [e2]; simp only [MState.condition, MState.setFlags, MState.adv, MacroWindow.cmpCond]
+              rw [hP.cret, hz]; simp
+            obtain ⟨q3, hq3_lbl, e3⟩ := MacroWindow.local_step_jccTaken (by rw [f2]; exact hops0) ho2 hcond2
+              (τ.step (i0 + 2) (hin.le (by omega)))
+            have hq3_eq : q3 = lp_rerr0.val := by
+              obtain ⟨l', hl', heq⟩ := hlp0.2 l_rerr0.val lp_rerr0 hlp_rerr0 hlbl_rerr0
+              rcases heq with heq | hlast
+              · exact huniq0 l_rerr0 q3 lp_rerr0.val hq3_lbl (by rwa [UScalar.eq_of_val_eq heq] at hl')
+              · have := hbelow0 q3 l_rerr0 hq3_lbl; have := hlp0.1; omega
+            have f3 : (τ.st (i0 + 3)).func = (τ.st i0).func := by rw [e3]; exact f2
+            have p3 : (τ.st (i0 + 3)).m.pc = lp_rerr0.val := by rw [e3]; exact hq3_eq
+            have ho3 : P.prog.opAt (τ.st (i0 + 3)).func (τ.st (i0 + 3)).m.pc = some (.Label l_rerr0) := by
+              rw [f3, p3, at0, ← hq3_eq]; exact hq3_lbl
+            have e4 := MacroWindow.local_step_label (by rw [f3]; exact hops0) ho3 (τ.step (i0 + 3) (hin.le (by omega)))
+            have f4 : (τ.st (i0 + 4)).func = (τ.st i0).func := by rw [e4]; exact f3
+            have hfj_eq : (τ.st j).func = (τ.st i0).func := by
+              by_cases h1 : j = i0 + 1
+              · rw [h1]; exact hfn1
+              · by_cases h2 : j = i0 + 2
+                · rw [h2]; exact f2
+                · by_cases h3 : j = i0 + 3
+                  · rw [h3]; exact f3
+                  · have h4 : j = i0 + 4 := by omega
+                    rw [h4]; exact f4
+            exact hfj_eq.symm.trans hfj
+          obtain ⟨_, l_chk', -, hlbl_chk', -, -, hno_cut'⟩ :=
+            BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_not_cut_stub hsh0
+          obtain ⟨⟨_, e6, hlt6, hpc6'⟩, -⟩ := hcut
+          have hfg6 : (τ.st i0).func = (τ.st (i0 + 6)).func := (hfn6.trans hfn1).symm
+          have hpc_eq : cutPc (P.X (τ.st (i0 + 6)).func) e6 = q0.val + 4 := by
+            rw [← hpc6', hpc6, hq0]
+          have hg_eq : (τ.st (i0 + 6)).func = g := by
+            rw [← hfg6, hfn_i0]
+          have his : IsCut (P.W g).p0 l_chk' :=
+            (CL e6 (by rwa [hg_eq] at hlt6)).2 l_chk' (by
+              have hpc_eq' : cutPc (P.X g) e6 = q0.val + 4 := by rwa [hg_eq] at hpc_eq
+              rw [hpc_eq', ← hfn_i0]
+              exact hlbl_chk')
+          rw [← hfn_i0] at his
+          simp [IsCut, hno_cut'] at his
       · exact (nB _ (by omega) h (b_of_produced hpr hst hw hnh hinh)).elim
     · omega
   subst hk'
