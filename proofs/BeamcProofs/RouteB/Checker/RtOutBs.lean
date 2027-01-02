@@ -821,4 +821,29 @@ theorem bsStart_barrier_key_inv {ins : BeamcCore.Opt.ssa.SsaInstr}
     unfold certcheck_mach.path_check.barrier_key at hkey
     simp at hkey
 
+/-- 2×2 dichotomy at `bs_start_bo_row`: either `takes` agrees with `ret ≠ ATOM_TRUE`
+(`false`/`atomTrue` or `true`/`atomFalse`), or `takes` disagrees and triggers `SrcOff`. -/
+theorem bsStart_bo_dichotomy {w : BitVec 64} {takes : Bool}
+    (hw : w = MachEv.atomTrue ∨ w = MachEv.atomFalse) :
+    (takes = false ∧ w = MachEv.atomTrue) ∨
+    (takes = true ∧ w = MachEv.atomFalse) ∨
+    (takes ≠ decide (w ≠ BitVec.ofNat 64 75)) := by
+  cases takes <;> rcases hw with rfl | rfl
+  · exact .inl ⟨rfl, rfl⟩
+  · exact .inr (.inr (by rw [← atomTrue_eq_ofNat75]; simp [atomFalse_ne_atomTrue]))
+  · exact .inr (.inr (by rw [← atomTrue_eq_ofNat75]; simp))
+  · exact .inr (.inl ⟨rfl, rfl⟩)
+
+/-- `B_BS_START` is distinct from `B_PRIM`, `B_CALL_APPLY`, and `B_BS_MATCH`. -/
+theorem bsStart_ne_other_bars :
+    certcheck_mach.path_check.B_BS_START ≠ certcheck_mach.path_check.B_PRIM ∧
+    certcheck_mach.path_check.B_BS_START ≠ certcheck_mach.path_check.B_CALL_APPLY ∧
+    certcheck_mach.path_check.B_BS_START ≠ certcheck_mach.path_check.B_BS_MATCH := by
+  refine ⟨?_, ?_, ?_⟩ <;>
+    (unfold certcheck_mach.path_check.B_BS_START;
+     try unfold certcheck_mach.path_check.B_PRIM;
+     try unfold certcheck_mach.path_check.B_CALL_APPLY;
+     try unfold certcheck_mach.path_check.B_BS_MATCH;
+     decide)
+
 end BeamcProofs.RouteB.Checker.RtOutBs
