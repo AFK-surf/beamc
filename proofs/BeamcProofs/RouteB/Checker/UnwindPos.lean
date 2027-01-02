@@ -455,7 +455,7 @@ theorem unwPos_prim {L k : Nat} {σs : State World} {sf : U32} (hin : InLen R.T.
     rintro ⟨i0, h1', h2', hr, hz⟩
     rcases Nat.lt_or_ge i0 k with hlt | hge
     · have hin_k : InLen R.T.len k := hin.le (Nat.le_succ k)
-      obtain ⟨-, hc_none, -⟩ := MacroWindow.handler_state hW hin_k hlt (by omega) hr hz
+      obtain ⟨-, hc_none, -⟩ := MacroWindow.handler_state hW (τ := EmptyWire.trajOf R) hin_k hlt (by omega) hr hz
       unfold MachEv.AbiTable.calleeAt at hc_none
       simp [hop] at hc_none
     · rcases Nat.lt_or_ge i0 (k + 1) with hlt1 | hge1
@@ -634,7 +634,7 @@ theorem enter_of
         simp [MachEv.AbiTable.calleeAt, hr'] at hcal'
       · obtain rfl : i0 = k + 1 := by omega
         obtain ⟨⟨c', hcal', -⟩, -⟩ := hr_res
-        have hop' : P.prog.opAt (R.T.st i0).func (R.T.st i0).m.pc = some (.CmpRI _ _) := hop
+        have hop' : P.prog.opAt (R.T.st (k + 1)).func (R.T.st (k + 1)).m.pc = some (.CmpRI _ _) := hop
         simp [MachEv.AbiTable.calleeAt, hop'] at hcal')
   · obtain ⟨op, ho, hs⟩ := ops k (hin.le (by omega)) h
     cases Option.some.inj (ho.symm.trans hr)
