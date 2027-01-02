@@ -112,7 +112,7 @@ theorem not_localCheck_of_own (r : Rest (P.W g).p0 p) (h : mach_verify.segprod.o
 
 /-- **A check the producer folds is not the code's own.** -/
 theorem not_localCheck_of_checkAt {l : U32} (K : CheckAt (P.W g).p0 (P.W g).mf q l) : ¬ LocalCheck P g q.val := by
-  rintro (⟨q', l', -, -, h2, h3⟩ | ⟨-, -, -, -, -, -, hlbl, -⟩)
+  rintro (⟨q', l', -, -, h2, h3⟩ | ⟨r, n, l_chk, q1, l', _, hlbl, _, _, _, _⟩)
   · rw [K.jcc] at h2
     cases h2
     exact h3 K.prop

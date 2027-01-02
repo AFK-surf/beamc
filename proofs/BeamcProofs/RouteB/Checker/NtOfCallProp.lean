@@ -97,10 +97,10 @@ theorem site_of {Ck : Nat → Nat → Prop} (C : CallProp low target prog nt cre
     obtain ⟨b, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     cases b with
     | true =>
-      obtain ⟨_, _, _, _, _, _, -, h0, -⟩ := trampShapeAt_inv hb
+      obtain ⟨_, _, _, _, _, _, hf, h0, -⟩ := trampShapeAt_inv hb
       rw [deref_val, ho] at h0
       cases h0
-      exact absurd ht (hpacked _ rfl)
+      exact absurd ht (hpacked _ hf)
     | false =>
       simp only [Bool.false_eq_true, ↓reduceIte] at h
       split at h
@@ -109,7 +109,7 @@ theorem site_of {Ck : Nat → Nat → Prop} (C : CallProp low target prog nt cre
         have hi3 : i.val + 3 = k.val := by
           have e1 := UScalar.sub_equiv k 3#usize
           rw [hi] at e1
-          omega
+          exact e1.2.1.symm
         rw [hi3, deref_val, ho] at h3
         cases h3
       · simp at h

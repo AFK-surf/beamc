@@ -333,10 +333,12 @@ theorem inProp_arith {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s
       · exact .inr (.inr (.inl rfl))⟩,
     by rw [← hcret]; exact hret, ?_⟩, fun m h1 h2 => ?_⟩
   · rcases hy with rfl | rfl | rfl <;> rintro (h | h | h) <;> cases h
-  · rintro ⟨q', l', -, -, hj, hn⟩
-    rw [hfi] at hj hn
-    rw [hpi] at hj
-    exact hn (by rw [window_noLocal w hj]; exact hb)
+  · rintro (⟨q', l', -, -, hj, hn⟩ | ⟨_, _, _, _, _, hci, -⟩)
+    · rw [hfi] at hj hn
+      rw [hpi] at hj
+      exact hn (by rw [window_noLocal w hj]; exact hb)
+    · rw [hfi, hpi, hcall] at hci
+      cases hci
   · obtain ⟨s, rfl⟩ := Nat.exists_eq_add_of_lt h1
     obtain ⟨hfm, hpm⟩ := pos (s + 1) (by omega)
     obtain ⟨hfn, hpn⟩ := pos (s + 1 + 1) (by omega)
