@@ -1526,19 +1526,19 @@ private theorem walkBody_np_le {f : BeamcCore.Opt.ssa.SsaFunction}
           · dsimp only; exact src_row_next_next_pair_le hrow
           · exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_taken_ne_next
         · rename_i o'
-          rcases hmid with ⟨hl, -, -, -⟩ | ⟨_, hne, -⟩
+          rcases hmid with ⟨hl, -, -, -⟩ | ⟨hln, -, -⟩
           · rw [hl_eq] at hl; simp only [Option.some.injEq] at hl; subst hl
             rw [hl_eq] at hleft
             cases takes
             · cases r with
               | Next => simp [certcheck_mach.path_check.row_left] at hleft
-              | Bad e => rw [certcheck_mach.path_check.row_left, ho_eq] at hleft; cases hleft
+              | Bad e => rw [certcheck_mach.path_check.row_left, ho_eq] at hleft; exact absurd (Option.some.inj (Result.ok_injective hleft)) (by simp)
               | Left t' a' => exact (BeamcProofs.SsaSym.Ext.src_row_not_left hrow).elim
             · cases r with
               | Next => exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_taken_ne_next
-              | Bad e => rw [certcheck_mach.path_check.row_left, ho_eq] at hleft; cases hleft
-              | Left t' a' => exact src_row_taken_next_pair_le hrow
-          · exact absurd hl_eq hne
+              | Bad e => rw [certcheck_mach.path_check.row_left, ho_eq] at hleft; exact absurd (Option.some.inj (Result.ok_injective hleft)) (by simp)
+              | Left t' a' => dsimp only; exact src_row_taken_next_pair_le hrow
+          · rw [hl_eq] at hln; cases hln
       exact Nat.le_trans h1 h2
   have hmid_le : psM1.next_pair.val ≤ ps2.next_pair.val := by
     rcases hmid with ⟨_, -, hps_eq, -⟩ | ⟨_, -, ps3, st3, ⟨i2, -, hterm⟩, -, hps_eq⟩
@@ -1638,12 +1638,12 @@ private theorem walkBody_exit_after_pair {f : BeamcCore.Opt.ssa.SsaFunction}
             cases takes
             · cases r with
               | Next => simp [certcheck_mach.path_check.row_left] at hleftR
-              | Bad e => rw [certcheck_mach.path_check.row_left, ho_eq] at hleftR; cases hleftR
+              | Bad e => rw [certcheck_mach.path_check.row_left, ho_eq] at hleftR; exact absurd (Option.some.inj (Result.ok_injective hleftR)) (by simp)
               | Left t' a' => exact (BeamcProofs.SsaSym.Ext.src_row_not_left hrowR).elim
             · cases r with
               | Next => exact absurd hrowR BeamcProofs.SsaSym.Ext.src_row_taken_ne_next
-              | Bad e => rw [certcheck_mach.path_check.row_left, ho_eq] at hleftR; cases hleftR
-              | Left t' a' => exact src_row_taken_next_pair_le hrowR
+              | Bad e => rw [certcheck_mach.path_check.row_left, ho_eq] at hleftR; exact absurd (Option.some.inj (Result.ok_injective hleftR)) (by simp)
+              | Left t' a' => dsimp only; exact src_row_taken_next_pair_le hrowR
           exact Nat.le_trans h1 h2
       omega
     · have hk1_ge : sb2.instrs.val.length ≤ k1.val := by
