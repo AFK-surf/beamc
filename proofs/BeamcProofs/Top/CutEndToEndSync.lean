@@ -8916,14 +8916,14 @@ theorem extPrim_eval_drain_of_quiet
           cases sz <;> cases rest2 <;>
             try (simp only [FullSsa.ExtPrim.eval, PrimOutcome.failed.injEq] at h ⊢;
                  obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩)
-          exact (prim_eval_drain_of_quiet (op := .bsSkip unit) (defs := defs)
-            (pending := pending) (w' := w') trivial hq).2 h
+          · exact (prim_eval_drain_of_quiet (op := .bsSkip unit) (defs := defs)
+              (pending := pending) (w' := w') trivial hq).2 h
   | bsTestTail width =>
     exact prim_eval_drain_of_quiet (op := .bsTestTail width) (pending := pending) (w' := w') trivial hq
   | _ =>
     constructor <;> intro h <;>
-      (dsimp only [FullSsa.ExtPrim.eval] at h ⊢;
-       repeat (split at h <;> (try simp only [PrimOutcome.values.injEq, PrimOutcome.failed.injEq] at h) <;>
-         (try simp at h) <;> (try (obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨rfl, rfl, rfl⟩))))
+      ((try dsimp only [FullSsa.ExtPrim.eval] at h ⊢);
+       (try simp only [FullSsa.ExtPrim.eval] at h ⊢);
+       repeat (first | exact ⟨rfl, rfl, rfl⟩ | (simp_all [drainProc]; done) | split at h <;> simp_all [drainProc]))
 
 end BeamcProofs.Top.CutEndToEndSync
