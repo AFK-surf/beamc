@@ -190,4 +190,34 @@ theorem atomTrue_ne_theNonValue : MachEv.atomTrue ≠ MachEv.theNonValue := by
 theorem atomFalse_ne_atomTrue : MachEv.atomFalse ≠ MachEv.atomTrue := by
   unfold MachEv.atomFalse MachEv.atomTrue; decide
 
+/-! ## Non-collecting `B_BS_START` barrier facts -/
+
+/-- `B_BS_START` is not a collecting barrier (`collects = false` in `RT_ENTRIES`). -/
+theorem bsStart_barrier_collects_false :
+    certcheck_mach.barrier_collects mach_verify.segprod.B_BS_START = ok false := by
+  obtain ⟨e, he, er⟩ := bsStart_row_full
+  unfold certcheck_mach.barrier_collects certcheck_mach.barrier_rt_row
+  have h1 : mach_verify.segprod.B_BS_START ≠ mach_verify.segprod.B_BIFCMP := by
+    unfold mach_verify.segprod.B_BS_START mach_verify.segprod.B_BIFCMP; decide
+  have h2 : mach_verify.segprod.B_BS_START ≠ mach_verify.segprod.B_ADD := by
+    unfold mach_verify.segprod.B_BS_START mach_verify.segprod.B_ADD; decide
+  have h3 : mach_verify.segprod.B_BS_START ≠ mach_verify.segprod.B_SUB := by
+    unfold mach_verify.segprod.B_BS_START mach_verify.segprod.B_SUB; decide
+  have h4 : mach_verify.segprod.B_BS_START ≠ mach_verify.segprod.B_MUL := by
+    unfold mach_verify.segprod.B_BS_START mach_verify.segprod.B_MUL; decide
+  simp [h1, h2, h3, h4, he, er.collects]
+
+/-- On `B_BS_START`, `cret = atomTrue` iff the source operand is a bitstring or match context
+(directly from the tightened `MachEv.RowSem.holds .bsStartMatch`). -/
+theorem bsStart_holds_iff {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog}
+    {rt : BeamcProofs.Spec.FullMachine.Runtime World}
+    {s s' : MachEv.State World} {tr : MachEv.Trace} {w₁ : World}
+    (h : MachEv.RowSem.holds arch abi prog rt .bsStartMatch s tr w₁ s') :
+    tr = [] ∧ w₁ = s.proc.world ∧
+    (s'.m.regs arch.retReg = MachEv.atomTrue ∨ s'.m.regs arch.retReg = MachEv.atomFalse) ∧
+    (∀ v, FullRepr (heapView arch prog s) (arch.arg s.m 2) v →
+      (s'.m.regs arch.retReg = MachEv.atomTrue ↔ ((∃ b, v = .bitstring b) ∨ (∃ a, v = .matchCtx a)))) := by
+  obtain ⟨htr, hw, -, -, -, -, hor, hiff, -, -⟩ := h
+  exact ⟨htr, hw, hor, hiff⟩
+
 end BeamcProofs.RouteB.Checker.RtOutBs
