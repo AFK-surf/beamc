@@ -9074,4 +9074,221 @@ theorem fullSsa_execPrim_drain_of_quiet
         rw [hstep]
         exact hfinal
 
+private theorem unwind_mailbox_eq {proc : Process World} {exc : Exception}
+    {fr : FullMachine.Frame} {stk : List FullMachine.Continuation}
+    {ev : Trace} {s' : FullMachine.State World}
+    (hu : FullMachine.unwind proc exc fr stk = .next ev s') :
+    s'.process.mailbox = proc.mailbox := by
+  induction stk generalizing fr with
+  | nil =>
+    cases hh : fr.handlers with
+    | nil => simp [FullMachine.unwind, hh] at hu
+    | cons h hs =>
+      simp only [FullMachine.unwind, hh, TracedStep.next.injEq] at hu
+      exact congrArg (fun x => x.process.mailbox) hu.2.symm
+  | cons cont rest ih =>
+    cases hh : fr.handlers with
+    | cons h hs =>
+      simp only [FullMachine.unwind, hh, TracedStep.next.injEq] at hu
+      exact congrArg (fun x => x.process.mailbox) hu.2.symm
+    | nil =>
+      cases hc : cont.callHandler with
+      | some h =>
+        simp only [FullMachine.unwind, hh, hc, TracedStep.next.injEq] at hu
+        exact congrArg (fun x => x.process.mailbox) hu.2.symm
+      | none =>
+        simp only [FullMachine.unwind, hh, hc] at hu
+        exact ih hu
+
+private theorem invokeResolved_mailbox_eq_of_quiet
+    {runtime : Runtime World} {exports : FullMachine.Exports}
+    {s s' : FullMachine.State World} {modAtom funAtom : Nat}
+    {args : List FullVal} {mode : FullMachine.CallMode} {ev : Trace}
+    (hq : eraseInternalEvents ev = [])
+    (hnext : FullMachine.invokeResolved runtime exports s modAtom funAtom args mode = .next ev s') :
+    s'.process.mailbox = s.process.mailbox := by
+  unfold FullMachine.invokeResolved at hnext
+  cases hexp : exports modAtom funAtom args.length with
+  | function pc =>
+    rw [hexp] at hnext
+    simp only [FullMachine.enterCall] at hnext
+    cases mode <;> simp at hnext <;>
+      first | (cases hnext; rfl) | (cases hs : s.stack <;> simp [hs] at hnext; cases hnext; rfl)
+  | undefined =>
+    rw [hexp] at hnext
+    exact unwind_mailbox_eq hnext
+  | builtin =>
+    rw [hexp] at hnext
+    cases hc : runtime.callBif s.process s.currentModule modAtom funAtom args with
+    | mk out rest =>
+      rcases rest with ⟨proc, tr⟩
+      rw [hc] at hnext; dsimp only at hnext
+      obtain ⟨htrQ, b, hb, _⟩ := eraseInternalEvents_prepend_left hnext hq
+      have ⟨hpEq, _⟩ := callBif_eq_self_of_quiet htrQ hc
+      subst hpEq
+      cases out with
+      | raised exc => exact unwind_mailbox_eq hb
+      | returned val =>
+        cases mode <;> simp only [FullMachine.returnCall, FullMachine.returnValue,
+          FullMachine.returnValues] at hb
+        · cases hs : s.stack <;> simp [hs] at hb
+          cases hw : _ <;> simp [hw] at hb
+          cases hb; rfl
+        · cases hb; rfl
+        · cases hds : _ <;> simp [hds] at hb <;>
+            first | (cases hb; rfl) | (cases hw : _ <;> simp [hw] at hb; cases hb; rfl)
+
+private theorem invokeExport_mailbox_eq_of_quiet
+    {runtime : Runtime World} {exports : FullMachine.Exports} {funs : FullMachine.FunEntries}
+    {s s' : FullMachine.State World} {modAtom funAtom : Nat}
+    {args : List FullVal} {mode : FullMachine.CallMode} {ev : Trace}
+    (hq : eraseInternalEvents ev = [])
+    (hnext : FullMachine.invokeExport runtime exports funs s modAtom funAtom args mode = .next ev s') :
+    s'.process.mailbox = s.process.mailbox := by
+  unfold FullMachine.invokeExport at hnext
+  by_cases ha : runtime.isApply modAtom funAtom args.length = true
+  · simp only [ha, ↓reduceIte] at hnext
+    cases hu : FullMachine.unwrapApply runtime modAtom funAtom args with
+    | call m f xs evs cost =>
+      rw [hu] at hnext; dsimp only at hnext
+      obtain ⟨_, b1, hb1, hb1Q⟩ := eraseInternalEvents_prepend_left hnext hq
+      obtain ⟨_, b2, hb2, hb2Q⟩ := eraseInternalEvents_prepend_left hb1 hb1Q
+      simpa [FullMachine.State.charge] using invokeResolved_mailbox_eq_of_quiet hb2Q hb2
+    | localFun funVal m index arity captures xs evs cost =>
+      rw [hu] at hnext; dsimp only at hnext
+      obtain ⟨_, b1, hb1, hb1Q⟩ := eraseInternalEvents_prepend_left hnext hq
+      obtain ⟨_, b2, hb2, _⟩ := eraseInternalEvents_prepend_left hb1 hb1Q
+      unfold FullMachine.enterLocalFun at hb2
+      by_cases hlen : xs.length ≠ arity
+      · simp only [hlen, ne_eq, not_false_eq_true, ↓reduceIte] at hb2
+        simpa [FullMachine.State.charge] using unwind_mailbox_eq hb2
+      · simp only [hlen, ne_eq, not_not, ↓reduceIte] at hb2
+        cases hf : funs m index with
+        | none =>
+          simp only [hf] at hb2
+          simpa [FullMachine.State.charge] using unwind_mailbox_eq hb2
+        | some entry =>
+          simp only [hf] at hb2
+          by_cases hsig : entry.signature = ⟨arity, captures.length⟩
+          · simp only [hsig, ↓reduceIte, FullMachine.enterCall] at hb2
+            cases mode <;> simp at hb2 <;>
+              first | (cases hb2; rfl) | (cases hs : _ <;> simp [hs] at hb2; cases hb2; rfl)
+          · simp only [hsig, ↓reduceIte] at hb2
+            simpa [FullMachine.State.charge] using unwind_mailbox_eq hb2
+    | raise exc evs cost =>
+      rw [hu] at hnext; dsimp only at hnext
+      obtain ⟨_, b1, hb1, hb1Q⟩ := eraseInternalEvents_prepend_left hnext hq
+      obtain ⟨_, b2, hb2, _⟩ := eraseInternalEvents_prepend_left hb1 hb1Q
+      simpa [FullMachine.State.charge] using unwind_mailbox_eq hb2
+  · simp only [ha, Bool.false_eq_true, ↓reduceIte] at hnext
+    exact invokeResolved_mailbox_eq_of_quiet hq hnext
+
+/-- **Any quiet `FullSsa.step` on a non-receive, non-`ext`, non-mailbox, non-`send` block commutes
+unconditionally with `drainState`** (unifying `fullSsa_execPrim_drain_of_quiet` and
+`fullSsa_execTerm_drain_of_quiet`). -/
+theorem fullSsa_step_drain_of_quiet
+    {runtime : Runtime World} {p : FullSsa.Program}
+    {s s' : FullMachine.State World} {ev : Trace}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hblock : match (p.blocks s.currentModule)[s.frame.point.pc]? with
+      | some (.prim pb) => isNonMailboxPrim pb.op
+      | some (.control term) =>
+        match term with
+        | .recvWait _ _ | .recvWaitForever _ => False
+        | _ => True
+      | _ => False)
+    (hq : eraseInternalEvents ev = [])
+    (hnext : FullSsa.step runtime p s = .next ev s') :
+    FullSsa.step runtime p (drainState s pending w') =
+      .next ev { s' with process := { pid := s'.process.pid, reds := s'.process.reds, heap := s'.process.heap, mailbox := CertCheck.WorldAhead.enqueueAll s.process.mailbox pending, world := w' } } ∧
+    s'.process.pid = s.process.pid ∧
+    s'.process.world = s.process.world := by
+  unfold FullSsa.step at hnext ⊢
+  cases hf : (p.blocks s.currentModule)[s.frame.point.pc]? with
+  | none => rw [hf] at hblock; exact hblock.elim
+  | some blk =>
+    rw [hf] at hblock hnext
+    simp only [show (drainState s pending w').currentModule = s.currentModule from rfl,
+      show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl, hf]
+    cases blk with
+    | prim pb => exact fullSsa_execPrim_drain_of_quiet hblock hq hnext
+    | control term =>
+      have ⟨ht, hp, hw⟩ := fullSsa_execTerm_drain_of_quiet hblock hq hnext
+      have hmb : s'.process.mailbox = s.process.mailbox := by
+        cases term with
+        | recvWait _ _ | recvWaitForever _ => exact hblock.elim
+        | callImport m f args mode =>
+          simp only [FullSsa.execTerm] at hnext
+          cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
+          | none => simp [hargs] at hnext
+          | some vals =>
+            simp only [hargs, FullMachine.callExt] at hnext
+            obtain ⟨_, b, hb, hbQ⟩ := eraseInternalEvents_prepend_left hnext hq
+            simpa [FullMachine.State.charge] using invokeExport_mailbox_eq_of_quiet hbQ hb
+        | callApply m f args mode =>
+          simp only [FullSsa.execTerm] at hnext
+          cases hm : m.read s.frame.regs <;> simp [hm] at hnext
+          cases hfn : f.read s.frame.regs <;> simp [hfn] at hnext
+          cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) <;> simp [hargs] at hnext
+          unfold FullMachine.apply at hnext
+          cases mval <;> cases fval <;> try (
+            obtain ⟨_, b1, hb1, _⟩ := eraseInternalEvents_prepend_left hnext hq;
+            simpa [FullMachine.State.charge] using unwind_mailbox_eq hb1)
+          obtain ⟨_, b1, hb1, hb1Q⟩ := eraseInternalEvents_prepend_left hnext hq
+          obtain ⟨_, b2, hb2, hb2Q⟩ := eraseInternalEvents_prepend_left hb1 hb1Q
+          simpa [FullMachine.State.charge] using invokeExport_mailbox_eq_of_quiet hb2Q hb2
+        | callClosure fn args mode =>
+          simp only [FullSsa.execTerm] at hnext
+          cases hfn : fn.read s.frame.regs <;> simp [hfn] at hnext
+          cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) <;> simp [hargs] at hnext
+          unfold FullMachine.callFun at hnext
+          cases fval with
+          | fn target caps =>
+            cases target with
+            | «local» m idx arity =>
+              dsimp only at hnext
+              by_cases hlen : _ ≠ arity
+              · rw [if_pos hlen] at hnext
+                obtain ⟨_, b1, hb1, hb1Q⟩ := eraseInternalEvents_prepend_left hnext hq
+                obtain ⟨_, b2, hb2, _⟩ := eraseInternalEvents_prepend_left hb1 hb1Q
+                simpa [FullMachine.State.charge] using unwind_mailbox_eq hb2
+              · rw [if_neg hlen] at hnext
+                cases hfun : p.funs m idx <;> simp [hfun] at hnext
+                · obtain ⟨_, b1, hb1, hb1Q⟩ := eraseInternalEvents_prepend_left hnext hq
+                  obtain ⟨_, b2, hb2, _⟩ := eraseInternalEvents_prepend_left hb1 hb1Q
+                  simpa [FullMachine.State.charge] using unwind_mailbox_eq hb2
+                · by_cases hsig : _ = _
+                  · simp only [hsig, ↓reduceIte, FullMachine.enterCall, TracedStep.prepend] at hnext
+                    cases mode <;> simp at hnext <;>
+                      first | (cases hnext; rfl) | (cases hs : _ <;> simp [hs] at hnext; cases hnext; rfl)
+                  · simp only [hsig, ↓reduceIte] at hnext
+                    obtain ⟨_, b1, hb1, hb1Q⟩ := eraseInternalEvents_prepend_left hnext hq
+                    obtain ⟨_, b2, hb2, _⟩ := eraseInternalEvents_prepend_left hb1 hb1Q
+                    simpa [FullMachine.State.charge] using unwind_mailbox_eq hb2
+            | exported m f arity =>
+              dsimp only at hnext
+              by_cases hlen : _ = arity
+              · rw [if_pos hlen] at hnext
+                obtain ⟨_, b1, hb1, hb1Q⟩ := eraseInternalEvents_prepend_left hnext hq
+                obtain ⟨_, b2, hb2, hb2Q⟩ := eraseInternalEvents_prepend_left hb1 hb1Q
+                simpa [FullMachine.State.charge] using invokeExport_mailbox_eq_of_quiet hb2Q hb2
+              · rw [if_neg hlen] at hnext
+                obtain ⟨_, b1, hb1, hb1Q⟩ := eraseInternalEvents_prepend_left hnext hq
+                obtain ⟨_, b2, hb2, _⟩ := eraseInternalEvents_prepend_left hb1 hb1Q
+                simpa [FullMachine.State.charge] using unwind_mailbox_eq hb2
+            | legacy _ =>
+              dsimp only at hnext
+              obtain ⟨_, b1, hb1, hb1Q⟩ := eraseInternalEvents_prepend_left hnext hq
+              obtain ⟨_, b2, hb2, _⟩ := eraseInternalEvents_prepend_left hb1 hb1Q
+              simpa [FullMachine.State.charge] using unwind_mailbox_eq hb2
+          | _ =>
+            obtain ⟨_, b1, hb1, _⟩ := eraseInternalEvents_prepend_left hnext hq
+            simpa [FullMachine.State.charge] using unwind_mailbox_eq hb1
+        | _ =>
+          simp only [FullSsa.execTerm] at hnext
+          repeat (first | (cases hnext; rfl) | split at hnext <;> try simp at hnext)
+          all_goals first | rfl | exact unwind_mailbox_eq hnext | (simp only [FullMachine.State.charge, FullMachine.jump, FullMachine.State.atPc, FullMachine.enterCall, FullMachine.returnCall, FullMachine.returnValue, FullMachine.returnValues, FullMachine.State.advance, FullMachine.State.withRegs, FullMachine.State.raise] at hnext; repeat (first | (cases hnext; rfl) | split at hnext <;> try simp at hnext))
+      exact ⟨by simpa only [drainState, drainProc, hmb] using ht, hp, hw⟩
+    | ext _ => exact hblock.elim
+
 end BeamcProofs.Top.CutEndToEndSync
