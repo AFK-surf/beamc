@@ -10254,6 +10254,8 @@ theorem liftSsaExt_step_drain_of_quiet
       rw [LiftSsaExt.Program.fetch, show s.frame.point.modAtom = s.currentModule from rfl, hf] at hblock
       rw [LiftSsaExt.Program.fetch, show s.frame.point.modAtom = s.currentModule from rfl, hf] at hextra
       rw [hf] at hnext
+      rw [show (drainState s pending w').currentModule = s.currentModule from rfl,
+        show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl, hf]
       cases blk with
       | reference rb =>
         cases rb with
