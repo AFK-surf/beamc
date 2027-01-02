@@ -241,4 +241,71 @@ theorem apply_writes_terms (R : BeamcProofs.SsaSym.W.Reads) {ar ar' : BeamcCore.
   obtain ⟨-, -, rfl⟩ := e
   exact (apply_writes_loop1_terms h1).trans ht1
 
+/-- Every non-`Fresh` term in `stF.terms` after `apply_gc` was already in `st.terms`. -/
+theorem terms_val_of_applyGc (R : BeamcProofs.SsaSym.W.Reads)
+    {ar arF : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st stF : certcheck_mach.MState}
+    {roots kept : Aeneas.Std.Slice opt_verify.seg.Loc} {room : Std.U32} {en : Bool}
+    (h : certcheck_mach.apply_gc ar st roots kept room en = ok (true, arF, stF))
+    (hMv : ∀ m ∈ st.moved.val, m.1.val ≤ st.epoch.val)
+    (bm : BeamcProofs.CertCheck.SegStep.BelowM (ar, st))
+    (hno : arF.overflow = false)
+    {w : Std.U32} {v : Std.U32} (hw : w ∈ stF.terms.val)
+    (hval : arF.nodes.val[w.val]? = some (.Val v)) :
+    w ∈ st.terms.val := by
+  obtain ⟨saved, ar1, st1, ar2, st2, out⟩ :=
+    BeamcProofs.CertCheck.ApplyGcSpec.apply_gc_spec (lits := ⟨alloc.vec.Vec.new _⟩) R h
+  obtain ⟨sv, carry, vv, ep, er, T, G, Z, Mv, Pa, C, -, -, hst2, ⟨-, recd⟩, ch, hep1, -, hcar, fg, -, hreg,
+    -, hT, -, -, -, -, hfin⟩ := out
+  have eh1 := BeamcProofs.CertCheck.TagsWalk.step_facts (a := (ar, st)) (b := (ar1, st1)) ch.1
+  have hno2 : ar2.overflow = false := by
+    rcases hfin with ⟨rfl, _⟩ | ⟨-, -, _, _, hg, -, rfl⟩
+    · exact hno
+    · exact BeamcProofs.CertCheck.LiveWalk.ovf_of_grows (BeamcProofs.CertCheck.Rebuild.reg_get_holds hg).1.1 hno
+  have hno1 : ar1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows ⟨fg.1, fg.2.1⟩ hno2
+  have bm1 : BeamcProofs.CertCheck.SegStep.BelowM (ar1, st1) := BeamcProofs.CertCheck.Walk.belowM_mono ch.1 bm
+  have hw2 : w ∈ st2.terms.val := by
+    rcases hfin with ⟨_, rfl⟩ | ⟨-, -, _, _, hg, -, rfl⟩
+    · exact hw
+    · have hs := (BeamcProofs.CertCheck.Rebuild.reg_get_holds hg).1
+      rwa [hs.2.2.2.2.2.2.2.1] at hw
+  have hval_pre : ∀ {k}, ar2.nodes.val[w.val]? = some (.Fresh k) → False := fun hfr => by
+    rcases hfin with ⟨rfl, _⟩ | ⟨-, -, _, _, hg, -, rfl⟩
+    · rw [hfr] at hval; cases hval
+    · have hs := (BeamcProofs.CertCheck.Rebuild.reg_get_holds hg).1
+      have := BeamcProofs.CertCheck.AddSound.prefix_getElem? hs.1.1 hfr
+      rw [hval] at this; cases this
+  rw [hst2] at hw2
+  rcases hT w hw2 with ⟨h1, -⟩ | ⟨ep', ww, tag, sz, hep', hm, -⟩
+  · rwa [ch.1.2.2.2.2.2.2.2.1] at h1
+  · exfalso
+    obtain ⟨-, nw, hnw, hall⟩ := recd
+    rw [hnw] at hm
+    rcases List.mem_append.mp hm with hold | hnew
+    · have hle := hMv (ep', ww, w) (by rw [← eh1.2.1]; exact hold)
+      dsimp only at hle; rw [hep1] at hep'; omega
+    · rcases hall (ep', ww, w) hnew with hnm | hsm
+      · obtain ⟨-, hne, j, hj, hj', h1, h2, -⟩ := hnm
+        have hr := hreg j hj hj'
+        rcases hr.2 with ⟨heq, -⟩ | hr2
+        · exact hne (h1.symm.trans (heq.symm.trans h2))
+        · dsimp only at h2; rw [← h2] at hval_pre
+          obtain ⟨_, hk⟩ := (hr2 hno2).2
+          exact hval_pre hk
+      · obtain ⟨-, -, -, hge, u, hu, -, hmem⟩ := hsm
+        rcases hcar _ hmem with hc1 | hc2 | hc3 | ⟨-, -, -, -, hfr⟩
+        · obtain ⟨e', he', heq, -⟩ := hc1.2.2.1 hno1
+          have hlt := (bm1 e' he').2; rw [heq] at hlt
+          exact absurd (Nat.lt_of_lt_of_le hlt (hge hno2)) (Nat.lt_irrefl _)
+        · obtain ⟨r, -, -, hcsr⟩ := hc2.2.2.1
+          have hlt : w.val < ar1.nodes.val.length := by
+            have := (List.getElem?_eq_some_iff.mp (hcsr hno1)).1
+            simpa [wArena] using this
+          exact absurd (Nat.lt_of_lt_of_le hlt (hge hno2)) (Nat.lt_irrefl _)
+        · obtain ⟨e', he', heq⟩ := hc3.2.2.2.1 hno1
+          have hlt := (bm1 e' he').2; rw [heq] at hlt
+          exact absurd (Nat.lt_of_lt_of_le hlt (hge hno2)) (Nat.lt_irrefl _)
+        · obtain ⟨_, hk⟩ := (hfr hno2).2.2
+          exact hval_pre hk
+
 end BeamcProofs.CertCheck.CutWalk
