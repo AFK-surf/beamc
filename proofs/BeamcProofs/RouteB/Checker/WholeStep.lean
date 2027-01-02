@@ -200,8 +200,9 @@ theorem RunStat.noStub {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
   RunBounds.trav_noStub S.prod r.B r.U r.stub trav (WTrace.hop_in hop).1
 
 open BeamcProofs.Ssa (bind_eq_ok)
-open BeamcProofs.Top (Traj InLen)
+open BeamcProofs.Top (Traj InLen edgeW)
 
+set_option maxHeartbeats 800000 in
 private theorem h1_cut_of_handler {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {rpos : Usize} {h1 : U32}
     (h : mach_verify.segprod.resolver_handler_call_at p mf rpos = ok true)
@@ -331,7 +332,7 @@ private theorem handler_ops_at (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0}
   have heq_lc : l_chk' = l_chk := by
     rw [hlbl_chk] at hlbl_chk'
     exact (beamc_core.mach.MachOp.Label.inj (Option.some.inj hlbl_chk')).symm
-  subst heq_lr heq_lc
+  rw [heq_lr, heq_lc] at hrns hrc hcc
   have at_ : ∀ m, P.prog.opAt (τ.st i).func m = (P.W (τ.st i).func).mf.ops.val[m]? := by
     intro m; simp [MachEv.Prog.opAt, hops]
   have hnv_bv : imm_nv.bv = BeamcProofs.Sim.MachEv.theNonValue := by
