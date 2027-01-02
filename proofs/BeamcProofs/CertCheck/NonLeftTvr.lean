@@ -496,4 +496,23 @@ theorem terms_val_of_iter_nostep
   have he := BeamcProofs.CertCheck.CutWalk.iter_nostep hi hs
   exact ⟨by rwa [he.2] at hw, by rwa [he.1] at hval⟩
 
+/-- `branch_facts` never adds a `.Val` node to `st.terms` (it calls at most `name_field`). -/
+theorem terms_val_of_branch_facts {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st st' : certcheck_mach.MState} {c : Std.U32} {taken : Bool}
+    (h : certcheck_mach.branch_facts ar st c taken = ok (ar', st'))
+    {w : Std.U32} {v : BeamcCore.Opt.ssa.ValId}
+    (hw : w ∈ st'.terms.val) (hval : ar'.nodes.val[w.val]? = some (.Val v)) :
+    w ∈ st.terms.val ∧ ar.nodes.val[w.val]? = some (.Val v) := by
+  obtain ⟨rfl, _, _, _, est, -, -, -, -, hnf⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape h
+  refine ⟨?_, hval⟩
+  rw [est] at hw; dsimp only at hw
+  rcases hnf with rfl | ⟨gx, hgx, hif, -, -⟩
+  · exact hw
+  · rw [hgx, List.mem_append, List.mem_singleton] at hw
+    rcases hw with hw | rfl
+    · exact hw
+    · exfalso
+      obtain ⟨_, _, _, hld, -⟩ := BeamcProofs.CertCheck.NameField.isField_cases hif
+      rw [hval] at hld; cases hld
+
 end BeamcProofs.CertCheck.CutWalk
