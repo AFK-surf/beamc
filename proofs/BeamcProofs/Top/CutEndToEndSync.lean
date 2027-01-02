@@ -4630,4 +4630,149 @@ theorem relR_post_drain_of_commute
   exact ⟨hpid.trans (hpid0.trans hsrcPid.symm), hworld.trans (hworld0.trans hsrcWorld.symm),
     relR_post_drain spanD hjk hk prefD tailD⟩
 
+/-- **End-to-end `RelR.stop` branch for `canSyncOfSyncWeak_of_relR`**:
+given `drainState` commutation across the quiet target prelude, source stopped preservation, and
+`StopMatch` on the drained endpoint, `RelR.stop` transfers cleanly to `drainState t` / `drainState s`. -/
+theorem relR_stop_drain_of_commute
+    {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {folded : LiftGuard.SourceProgram} {lifted : LiftSsaExt.Program}
+    {rc : LiftResumable.ResumableCoverage core runtime folded lifted}
+    {s t atEnd : FullMachine.State World} {setup : Trace} {r : Nat}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (prelude : Opt.FullPassSound.Segment (LiftSsaExt.step runtime lifted) t r setup atEnd)
+    (quiet : eraseInternalEvents setup = [])
+    (noNextD : ∀ events s', LiftGuard.sourceStep runtime folded (drainState s pending w') ≠ .next events s')
+    (hsegComm : ∀ x y ev, LiftSsaExt.step runtime lifted x = .next ev y →
+      LiftSsaExt.step runtime lifted (drainState x pending w') =
+        .next ev (drainState y pending w') ∧
+      y.process.pid = x.process.pid ∧
+      y.process.world = x.process.world)
+    (matchD : LiftResumable.StopMatch rc
+      (LiftGuard.sourceStep runtime folded (drainState s pending w'))
+      (LiftSsaExt.step runtime lifted (drainState atEnd pending w')))
+    (hpidEnd : atEnd.process.pid = s.process.pid)
+    (hworldEnd : atEnd.process.world = s.process.world) :
+    t.process.pid = s.process.pid ∧
+    t.process.world = s.process.world ∧
+    LiftResumable.RelR rc r (drainState t pending w') (drainState s pending w') := by
+  obtain ⟨preludeD, hpid, hworld⟩ := segment_drain_of_commute prelude hsegComm
+  exact ⟨hpidEnd.symm.trans hpid |>.symm, hworldEnd.symm.trans hworld |>.symm,
+    relR_stop_drain noNextD preludeD quiet matchD⟩
+
+/-- **Zero-assumption `hdiv` via `lowFirst`**: replaces `hnoSilent` in
+`hdiv_of_followedCut_run_closed` with the exact property `CutWholeSync.{stepOb_leftCut, stepOb_wholeCut}`
+actually satisfies — when `o j ≠ []` and a boundary step is nonempty (`0 < m j`), its first step
+is a `CutCompose.low` step (`.inl`), never a silent `SyncStep` (`.inr`). Both `hflushOuter`
+(`d = 0`, via `x86FirstHop_owed_nil`) and `hflushOwe` (`d = 1`, via `oweW_prefix_of_next_append`)
+are discharged internally with **zero** `MachEvStep` determinism assumption. -/
+theorem hdiv_of_followedCut_run_lowFirst
+    {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
+    {model : NativeModel isa.St World} {obj : Image}
+    {i : MachEvInst} {guard : MachEv.State World → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {P : RouteB.Checker.CutWhole.WProg World}
+    {native : EventState isa.St World} {s0 : MachEv.State World} {σ0 : FullMachine.State World}
+    (harch : P.arch = i.arch) (hprog : P.prog = i.prog) (htbl : P.tbl = i.tbl World)
+    (hruntime : P.runtime = model.runtime)
+    (outer : FirstHopI isa reds model obj i guard)
+    (howedNil : ∀ {t m owed}, outer.related t m owed → owed = [])
+    (rel0 : outer.related native s0 [])
+    (hguard : ∀ {n tr s}, RelSeg (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime) s0 n tr s → guard s)
+    (F : ∀ τ : Traj (RouteB.Checker.CutWholeRuns.edgeW P i.abi) s0,
+      RouteB.Checker.FollowCut.FollowedCut P i.abi drainPrefix σ0 τ)
+    (mf : ∀ τ, RouteB.Checker.MacroFactsCut.MacroFactsCut (F τ))
+    (hlowFirst : ∀ (τ : Traj (RouteB.Checker.CutWholeRuns.edgeW P i.abi) s0)
+      (k : Nat) (σ σ' : FullMachine.State World) (o tr : Trace) (m : Nat)
+      (w : (F τ).boundaries.W) {K : Nat} {acc : Trace},
+      (F τ).boundaries.At k K acc σ o w →
+      o ≠ [] → 0 < m →
+      RelSeg (lowCut P.runtime P.prog.f0Adm drainPrefix P.code) σ m tr σ' →
+      ∃ σ1 hd tl, CutCompose.low P.runtime P.code σ = .next hd σ1 ∧ tr = hd ++ tl) :
+    ∀ states events,
+      NativeInfiniteRun (stripEdge (NativeEdge isa reds model obj)) native states events →
+      ∃ (s : Nat → FullMachine.State World) (m : Nat → Nat) (y : Nat → Trace),
+        s 0 = σ0 ∧ (∀ j, 0 < m j) ∧
+        (∀ j, RelSeg (lowCut model.runtime P.prog.f0Adm drainPrefix P.code) (s j) (m j) (y j) (s (j + 1))) ∧
+        ∀ visible, VisiblePrefix (fun j => (y j).map Event.strip) visible ↔
+          VisiblePrefix events visible := by
+  have he : ∀ (a : Arch) (pr : MachEv.Prog) (tb : MachEv.AbiTable World) (rt : Runtime World),
+      P.arch = a → P.prog = pr → P.tbl = tb → P.runtime = rt →
+      ∀ (outer' : RankedSimulationRel (NativeEdge isa reds model obj) (EventFinal model.abi)
+          (MachEvStep a i.abi pr tb rt) (EndsUpTo (Ends a i.abi pr tb)) guard)
+        (howedNil' : ∀ {t m owed}, outer'.related t m owed → owed = [])
+        (rel0' : outer'.related native s0 [])
+        (hg' : ∀ {n tr s}, RelSeg (MachEvStep a i.abi pr tb rt) s0 n tr s → guard s),
+      ∀ states events,
+        NativeInfiniteRun (stripEdge (NativeEdge isa reds model obj)) native states events →
+        ∃ (s : Nat → FullMachine.State World) (m : Nat → Nat) (y : Nat → Trace),
+          s 0 = σ0 ∧ (∀ j, 0 < m j) ∧
+          (∀ j, RelSeg (lowCut rt P.prog.f0Adm drainPrefix P.code) (s j) (m j) (y j) (s (j + 1))) ∧
+          ∀ visible, VisiblePrefix (fun j => (y j).map Event.strip) visible ↔
+            VisiblePrefix events visible := by
+    rintro _ _ _ _ rfl rfl rfl rfl outer' howedNil' rel0' hg' states events run
+    obtain ⟨raw, rawRun, hmap⟩ := unstrip_relInfiniteRun run
+    obtain ⟨_, sSeq, kSeq, trSeq, owedSeq, hs0, howed0, hseg, hrel, heq, hprog'⟩ :=
+      lift_nativeInfiniteRun_to_machEv outer' rel0' hg' rawRun.1 rawRun.2
+    have hvis1 : ∀ visible, VisiblePrefix trSeq visible ↔ VisiblePrefix raw visible :=
+      visiblePrefix_iff_of_owed howed0 heq (hflushOuter_of_owed_nil outer' howedNil' hrel _)
+    obtain ⟨originStates, originEvents, machRun, hvis2⟩ :=
+      flatten_relSegs sSeq kSeq trSeq hseg hprog'
+    rw [hs0] at machRun
+    let τ : Traj (RouteB.Checker.CutWholeRuns.edgeW P i.abi) s0 :=
+      relInfiniteRun_to_traj machRun
+    let D := (F τ).boundaries
+    have M : RouteB.Checker.FollowCutRuns.MacroStepsCut D :=
+      RouteB.Checker.MacroFactsCut.macroStepsCut_of (mf τ)
+    obtain ⟨k, K, trAcc, σ, o, w, m, y, hσ0, htr0, hk, hm, hsegY, htrSucc, hat⟩ :=
+      CutSelHopSync.chain_of_boundariesCut M rfl
+    have htrEq : ∀ j, trAcc j = Opt.FullPassSound.accumulated y j := by
+      intro j; induction j with
+      | zero => exact htr0
+      | succ j ih => simp only [htrSucc, ih, Opt.FullPassSound.accumulated]
+    have hfo : ∀ j, ∃ d, eraseInternalEvents (o j) <+:
+        eraseInternalEvents (Opt.FullPassSound.accumulated (fun r => y (j + r)) d) := by
+      intro j
+      obtain ⟨x, _, hoEq, _⟩ := (hat j).2.1
+      let P' := RouteB.Checker.CutWholeBootRun.withProph P (F τ).cm (F τ).ma (F τ).pw
+      have hoEq' : o j = RouteB.Checker.CutWhole.oweW P'
+          (RouteB.Checker.CutDepth.cutOf x) (σ j) (k j, 0) := hoEq
+      by_cases hne : o j = []
+      · exact ⟨0, by rw [hne]; exact ⟨_, rfl⟩⟩
+      · refine ⟨1, ?_⟩
+        obtain ⟨σ1, hd, tl, hlow, hy⟩ := hlowFirst τ (k j) (σ j) (σ (j + 1)) (o j) (y j) (m j)
+          (w j) (hat j) hne (hm j) (hsegY j)
+        rw [hoEq']
+        simpa only [Opt.FullPassSound.accumulated, List.nil_append, Nat.add_zero, hy] using
+          oweW_prefix_of_next_append P' (RouteB.Checker.CutDepth.cutOf x) (σ j) σ1 (k j, 0) hd tl hlow
+    have hvis3 : ∀ visible, VisiblePrefix y visible ↔ VisiblePrefix τ.ev visible :=
+      visiblePrefix_of_oweW_chain τ.ev k y o hk
+        (fun j => by rw [← htrEq j]; exact (hat j).2.2) hfo
+    refine ⟨σ, m, y, hσ0, hm, hsegY, fun visible => ?_⟩
+    have hvisAll : ∀ w', VisiblePrefix y w' ↔ VisiblePrefix raw w' :=
+      fun w' => (hvis3 w').trans ((hvis2 w').trans (hvis1 w'))
+    have visiblePrefix_strip_iff : ∀ (evs : Nat → Trace) vis,
+        VisiblePrefix (fun j => (evs j).map Event.strip) vis ↔
+          ∃ w', w'.map Event.strip = vis ∧ VisiblePrefix evs w' := by
+      intro evs vis
+      have hacc : ∀ n, Opt.FullPassSound.accumulated (fun j => (evs j).map Event.strip) n =
+          (Opt.FullPassSound.accumulated evs n).map Event.strip := by
+        intro n; induction n with
+        | zero => rfl
+        | succ n ih => simp [Opt.FullPassSound.accumulated, ih, List.map_append]
+      constructor
+      · rintro ⟨n, suf, h⟩
+        rw [hacc, eraseInternalEvents_map_strip] at h
+        obtain ⟨w', s, hw, hwm, _⟩ := List.map_eq_append_iff.mp h
+        exact ⟨w', hwm, n, s, hw⟩
+      · rintro ⟨w', rfl, n, s, hw⟩
+        exact ⟨n, s.map Event.strip, by rw [hacc, eraseInternalEvents_map_strip, hw, List.map_append]⟩
+    have hstripY : VisiblePrefix (fun j => (y j).map Event.strip) visible ↔
+        VisiblePrefix (fun j => (raw j).map Event.strip) visible := by
+      rw [visiblePrefix_strip_iff, visiblePrefix_strip_iff]
+      constructor
+      · rintro ⟨w', rfl, hw⟩; exact ⟨w', rfl, (hvisAll w').mp hw⟩
+      · rintro ⟨w', rfl, hw⟩; exact ⟨w', rfl, (hvisAll w').mpr hw⟩
+    simpa only [hmap] using hstripY
+  exact he i.arch i.prog (i.tbl World) model.runtime harch hprog htbl hruntime outer howedNil rel0 hguard
+
 end BeamcProofs.Top.CutEndToEndSync
