@@ -15799,4 +15799,82 @@ theorem boot_pair_quietCloseRel_drain
   exact ⟨count, drainState landed pending w', prefixEvents,
     segment_resumeStep_of_segment prefixSegD, quiet, (rc.hop entry').initial⟩
 
+/-- **`.removeMessage` never produces a quiet `.values` or `.failed` result** (it either emits
+`[.evRecv pid msg]` or returns `.malformed`). -/
+theorem prim_eval_removeMessage_not_quiet
+    {runtime : Runtime World} {caller : Nat} {proc proc' : Process World}
+    {args : List FullVal} {defs : List FullVal} {exc : Exception} {tr : Trace}
+    (hq : eraseInternalEvents tr = []) :
+    Prim.eval runtime caller proc .removeMessage args ≠ .values defs proc' tr ∧
+    Prim.eval runtime caller proc .removeMessage args ≠ .failed exc proc' tr := by
+  constructor
+  · intro h
+    cases args with
+    | nil =>
+      simp only [Prim.eval] at h
+      cases hrem : proc.mailbox.remove with
+      | none => simp [hrem] at h
+      | some pair =>
+        rcases pair with ⟨msg, mbox⟩
+        simp [hrem] at h
+        obtain ⟨_, _, rfl⟩ := h
+        simp [eraseInternalEvents] at hq
+    | cons _ _ => simp [Prim.eval] at h
+  · intro h
+    cases args with
+    | nil =>
+      simp only [Prim.eval] at h
+      cases hrem : proc.mailbox.remove with
+      | none => simp [hrem] at h
+      | some pair => rcases pair with ⟨msg, mbox⟩; simp [hrem] at h
+    | cons _ _ => simp [Prim.eval] at h
+
+/-- **`.send` never produces a quiet `.values` result** (it always emits `[.evSend pid dst msg]`). -/
+theorem prim_eval_send_values_not_quiet
+    {runtime : Runtime World} {caller : Nat} {proc proc' : Process World}
+    {args : List FullVal} {defs : List FullVal} {tr : Trace}
+    (hq : eraseInternalEvents tr = []) :
+    Prim.eval runtime caller proc .send args ≠ .values defs proc' tr := by
+  intro h
+  cases args with
+  | nil => simp [Prim.eval] at h
+  | cons dst rest =>
+    cases rest with
+    | nil => simp [Prim.eval] at h
+    | cons msg rest' =>
+      cases rest' with
+      | cons _ _ => simp [Prim.eval] at h
+      | nil =>
+        simp only [Prim.eval] at h
+        cases hs : runtime.send proc.world proc.pid dst msg with
+        | mk res w =>
+          cases res with
+          | returned _ =>
+            simp [hs] at h
+            obtain ⟨_, _, rfl⟩ := h
+            simp [eraseInternalEvents] at hq
+          | raised _ => simp [hs] at h
+
+/-- **`.values` quiet `drainProc` commutation for 6 of the 9 mailbox primitives**
+(`.recvMarkerBind`, `.recvMarkerUse`, `.recvMarkerClear`, `.recvNext`, `.recvTimeout`,
+and `.removeMessage` vacuously). -/
+theorem prim_eval_mailbox_quiet_drain_6
+    {runtime : Runtime World} {caller : Nat} {proc proc' : Process World}
+    {op : Prim} {args : List FullVal} {defs : List FullVal} {tr : Trace}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hop : op = .recvMarkerBind ∨ op = .recvMarkerUse ∨ op = .recvMarkerClear ∨
+      op = .recvNext ∨ op = .recvTimeout ∨ op = .removeMessage)
+    (hq : eraseInternalEvents tr = [])
+    (h : Prim.eval runtime caller proc op args = .values defs proc' tr) :
+    Prim.eval runtime caller (drainProc proc pending w') op args =
+      .values defs (drainProc proc' pending w') tr ∧
+    proc'.pid = proc.pid ∧ proc'.world = proc.world := by
+  rcases hop with rfl | rfl | rfl | rfl | rfl | rfl
+  · exact prim_eval_mailbox_quiet_drain (Or.inl rfl) h
+  · exact prim_eval_mailbox_quiet_drain (Or.inr (Or.inl rfl)) h
+  · exact prim_eval_mailbox_quiet_drain (Or.inr (Or.inr (Or.inl rfl))) h
+  · exact prim_eval_mailbox_quiet_drain (Or.inr (Or.inr (Or.inr (Or.inl rfl)))) h
+  · exact prim_eval_mailbox_quiet_drain (Or.inr (Or.inr (Or.inr (Or.inr rfl)))) h
+  · exact absurd h (prim_eval_removeMessage_not_quiet hq).1
+
 end BeamcProofs.Top.CutEndToEndSync
