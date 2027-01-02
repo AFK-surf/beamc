@@ -6322,9 +6322,11 @@ theorem not_waitPair_of_fetch_ne_wait
     (hf1 : program.fetch r.frame.point ≠ some .recvWaitForever)
     (hf2 : ∀ v to_, program.fetch r.frame.point ≠ some (.recvWait v to_))
     (wp : LiftReceiveWait.WaitPair runtime source program core s r) : False := by
-  rcases wp.atWait with h | ⟨v, to_, h⟩
-  · exact hf1 h
-  · exact hf2 v to_ h
+  cases wp with
+  | intro _ _ _ _ _ _ _ _ _ _ atWait =>
+    rcases atWait with h | ⟨v, to_, h⟩
+    · exact hf1 h
+    · exact hf2 v to_ h
 
 /-- **Complete `NativeRefinesCut` theorem parameterized ONLY by `hcsMid` (over
 `canSyncOfSyncWeak`)**: composes `nativeRefinesCut_source_closed_hdiv` (which has `hdiv`,
@@ -6342,7 +6344,7 @@ theorem nativeRefinesCut_source_closed_hdiv_weak
     (real : RealLift st.core)
     {lifted : LiftSsaExt.Program} {input lowered : FullSsa.Program}
     (linked : LiftSsaExt.program st.core (linkExternal real.link) real.funTable = some lifted)
-    (hlinkEq : linkExternal real.link = linkExternal model.link)
+    (hlinkEq : real.link = model.link)
     (htableEq : real.funTable = some st.funIndex)
     (atoms : RuntimeAtomsAgree real.link.names model.runtime)
     (shape : LiftFamilySites.ProgramShape real.beam)
@@ -6408,7 +6410,13 @@ theorem nativeRefinesCut_source_closed_hdiv_weak
       ∀ {u v},
         (Classical.choice (LiftProjectStep.projectHopSync
           (commutes := CutStmtSync.commutesOf model.link.names) (drainPrefix := drainPrefix)
-          model.runtime linked inLinks s process call.args)).hop.sim.related u v →
+          model.runtime
+          (show LiftSsaExt.program st.core (linkExternal model.link) (some st.funIndex) = some lifted by
+            rwa [← hlinkEq, ← htableEq])
+          (show Opt.Extracted.CoreToFullSsa.programExt st.core (linkExternal model.link)
+              (some st.funIndex) = some input by
+            rwa [← hlinkEq, ← htableEq])
+          s process call.args)).hop.sim.related u v →
         AtSyncChain input u.currentModule u.frame.point.pc →
         @canSyncOfSyncWeak World model.runtime
           (CutStmtSync.commutesOf model.link.names) drainPrefix st.core real.progOf
@@ -6453,10 +6461,6 @@ theorem nativeRefinesCut_source_closed_hdiv_weak
     valid runtimeLinked hs ht harch hprogP htbl hruntime hcode hf0Adm srcStart outer howedNil rel0
     hguard F mf rf hprog safeLow (fun _ _ => trivial) ?_ mid safe
   intro u v hrel hc
-  have hrel' : (Classical.choice (LiftProjectStep.projectHopSync
-      (commutes := CutStmtSync.commutesOf model.link.names) (drainPrefix := drainPrefix)
-      model.runtime linked inLinks s process call.args)).hop.sim.related u v := by
-    subst hlinkEq; subst htableEq; exact hrel
-  exact hcsMid prefixEvents landed prefixSteps quiet covered hrel' hc
+  exact hcsMid prefixEvents landed prefixSteps quiet covered hrel hc
 
 end BeamcProofs.Top.CutEndToEndSync
