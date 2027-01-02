@@ -252,7 +252,7 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
         rw [hi1_eq] at hf1 hp1
         obtain ⟨-, -, -, op_r, ho_r, h4_r⟩ :=
           MacroWindow.resolver_at S.prod (τ := EmptyWire.trajOf R)
-            ((WTrace.hop_in hop).1.le (by omega)) ri (by omega) (by omega)
+            (fun n hn => by have := (WTrace.hop_in hop).1 n hn; omega) ri (by omega) (by omega)
         change P.prog.opAt (R.T.st (i + 3)).func (R.T.st (i + 3)).m.pc = some op_r at ho_r
         rw [hf1, hp1] at ho_r
         cases Option.some.inj (ho_r.symm.trans oc)
@@ -279,6 +279,8 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
         (by rintro ⟨-, ⟨_, _, h⟩ | ⟨_, _, h⟩⟩ <;> cases oc.symm.trans h)
       have hi1_eq : i1 = i := by omega
       rw [hi1_eq] at hf1 hp1
+      change (R.T.st i).func = g at hf1
+      change (R.T.st i).m.pc = q.val + 5 at hp1
       unfold opOf at ho'; rw [hf1, hp1] at ho'
       cases Option.some.inj (ho'.symm.trans oc)
       cases he
@@ -571,13 +573,15 @@ theorem unwStep_at_exc {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
           · exact .inr (.inr ⟨_, _, by simpa using hop⟩)
           · exact .inl hmem
         | ret _ _ hfrs _ _ _ => exact .inl (by rw [hfrs]; exact List.mem_cons_of_mem _ hfr)
-        | xret _ _ _ _ hfrs _ _ _ => exact .inl (by rw [hfrs]; exact List.mem_cons_of_mem _ hfr)
+        | xret _ _ hfrs _ _ _ _ => exact .inl (by rw [hfrs]; exact List.mem_cons_of_mem _ hfr)
         | rtCall _ _ _ hrow =>
           exact .inl (by
-            cases hres : (P.tbl.row _).resumes <;> rw [hres] at hrow
-            · exact hrow.1.2.2.1 ▸ hfr
-            · exact hrow.1.2.2.1 ▸ hfr
-            · simp [hrow.1.2.1] at hfr)
+            unfold MachEv.RowSat at hrow
+            generalize (P.tbl.row _).resumes = res at hrow
+            cases res with
+            | next => exact hrow.1.2.2.1 ▸ hfr
+            | restart => simp [hrow.1.2.1] at hfr
+            | poll => exact hrow.1.2.2.1 ▸ hfr)
         | _ => all_goals (try exact .inl hfr); (try exact .inl (by simpa using hfr))
       rcases hst_fn hst fr hfr with hmem | hcall
       · exact ih fr (hin.le (by omega)) hmem
