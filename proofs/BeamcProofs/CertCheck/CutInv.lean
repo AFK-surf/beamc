@@ -718,9 +718,9 @@ def SrcOff (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.s
       (sent : Std.U64) (w : BitVec 64) (arF : BeamcCore.Opt.ssa_sym.sym.Arena),
       psS0.lit_at.val = psT.lit_at.val ++ (A ++ (stp, c, tk, e) :: B) ∧ (∀ x ∈ A, x.2.2.2.val ≠ ep) ∧
       e.val = ep ∧ arS0.nodes.val <+: arF.nodes.val ∧ arF.nodes.val[c.val]? = some (.SetCC i r nv) ∧
-      ssa_sym.sym.cond_code beamc_core.mach.Cond.Eq = ok i ∧
       arF.nodes.val[nv.val]? = some (.Imm sent) ∧ npin r.val = some w ∧
-      tk ≠ decide (w = BitVec.ofNat 64 sent.val)
+      ((ssa_sym.sym.cond_code beamc_core.mach.Cond.Eq = ok i ∧ tk ≠ decide (w = BitVec.ofNat 64 sent.val)) ∨
+       (ssa_sym.sym.cond_code beamc_core.mach.Cond.Ne = ok i ∧ tk ≠ decide (w ≠ BitVec.ofNat 64 sent.val)))
 
 /-- `SrcOff` for pins that keep the old ones. -/
 theorem SrcOff.mono_pin {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}

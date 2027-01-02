@@ -176,7 +176,7 @@ theorem srcPart_of_branch (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Na
   · exact h
   intro arS0 psS0 wS0 hs
   exfalso
-  obtain ⟨A, B, stp, c1, r, nv, e, i1, tk, sent, w, arF, hl, hA, he, preF, hc, hi1, hnv, hpin, hne⟩ :=
+  obtain ⟨A, B, stp, c1, r, nv, e, i1, tk, sent, w, arF, hl, hA, he, preF, hc, hnv, hpin, hcond⟩ :=
     h arS0 psS0 wS0 hs
   -- the literal the path still needs is the branch's
   obtain ⟨e', l', heq, he'⟩ := branch_lits R ht hs hpc hsg hi hl
@@ -206,15 +206,20 @@ theorem srcPart_of_branch (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Na
   simp only at hk
   have hnw := w_plain (back (hk.2.trans hlt) hnv) (by simp [decodeLeaf])
   simp only [ofExtracted] at hnw
-  -- the literal says whether the pinned word is the non-value
+  -- the literal says whether the pinned word satisfies the comparison
   obtain ⟨E, ρ, pv, lt, pn⟩ := tr
-  have h1 := pv.setCC _ _ _ _ _ _ hcw (BeamcProofs.CertCheck.SegprodSound.cond_code_ok hi1).1 rfl
   have h2 : ρ nv.val = BitVec.ofNat 64 sent.val := pv.imm _ _ hnw
   have h3 : ρ r.val = w := (pn _ _ hpin).2
   unfold LitTrue at lt
   have bw : ∀ a b : Bool, BeamcProofs.Sim.boolWord a = BeamcProofs.Sim.boolWord b → a = b := by decide
-  refine hne (bw _ _ (lt.symm.trans (h1.trans ?_)))
-  show BeamcProofs.Sim.boolWord (decide (ρ r.val = ρ nv.val)) = _
-  rw [h2, h3]
+  rcases hcond with ⟨hi1, hne⟩ | ⟨hi1, hne⟩
+  · have h1 := pv.setCC _ _ _ _ _ _ hcw (BeamcProofs.CertCheck.SegprodSound.cond_code_ok hi1).1 rfl
+    refine hne (bw _ _ (lt.symm.trans (h1.trans ?_)))
+    show BeamcProofs.Sim.boolWord (decide (ρ r.val = ρ nv.val)) = _
+    rw [h2, h3]
+  · have h1 := pv.setCC _ _ _ _ _ _ hcw (BeamcProofs.CertCheck.SegprodSound.cond_code_ok hi1).1 rfl
+    refine hne (bw _ _ (lt.symm.trans (h1.trans ?_)))
+    show BeamcProofs.Sim.boolWord (decide (ρ r.val ≠ ρ nv.val)) = _
+    rw [h2, h3]
 
 end BeamcProofs.CertCheck.CutWalk

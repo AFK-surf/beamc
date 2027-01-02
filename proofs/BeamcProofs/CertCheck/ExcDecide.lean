@@ -430,4 +430,100 @@ theorem prim_bo_row_lit {ar ar' : Arena} {ps ps' : certcheck_mach.path_check.P}
   obtain ⟨A, B, stp, hl, hA⟩ := first_lit_split hfl
   exact ⟨nv, _, ep, stp, i, A, B, n, bar, hi, node, nodeV, hn, hbar, hep, hl, hA⟩
 
+/-- **An accepted branch-only `B_BS_START` check** (`bs_start_bo_row`): the log's first literal
+of the epoch the call opened is `SetCC(Ne, cret, ATOM_TRUE)`, with polarity `takes`. -/
+theorem bs_start_bo_row_lit {ar ar' : Arena} {ps ps' : certcheck_mach.path_check.P}
+    {px : BeamcCore.Opt.certfmt.PathExt} {defs : Slice (BeamcCore.Opt.ssa.ValId × Std.U32)}
+    {res : Slice Std.U32} {handler flag : Std.U32} {takes : Bool} {w w' : Std.U64}
+    {out : certcheck_mach.path_check.RowOut}
+    (h : certcheck_mach.path_check.bs_start_bo_row ar ps px defs res handler takes w = ok (out, ar', ps', w'))
+    (hr0 : res.val[0]? = some flag)
+    (hv : out = .Left handler (alloc.vec.Vec.new Std.U32) ∨ out = .Next) :
+    ∃ (nv lit ep stp : Std.U32) (i : Std.U8) (A B : List (Std.U32 × Std.U32 × Bool × Std.U32)) (n : Nat) (bar : _),
+      ssa_sym.sym.cond_code beamc_core.mach.Cond.Ne = ok i ∧
+      ar'.nodes.val[lit.val]? = some (.SetCC i flag nv) ∧
+      ar'.nodes.val[nv.val]? = some (.Imm (UScalar.ofNat 64 75)) ∧
+      ps.next_bar.val = n + 1 ∧ ps.bars.val[n]? = some bar ∧ ep = core.num.U32.saturating_add bar.epoch 1#u32 ∧
+      ps.lit_at.val = A ++ (stp, lit, takes, ep) :: B ∧ ∀ x ∈ A, x.2.2.2 ≠ ep := by
+  have bad : ∀ {c : Std.U8} {b : Arena} {p : certcheck_mach.path_check.P} {d : Std.U64},
+      ok (.Bad c, b, p, d) ≠ ok (out, ar', ps', w') := by
+    intro c b p d e
+    have e := Result.ok_injective e
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, -⟩ := e
+    rcases hv with h | h <;> cases h
+  unfold certcheck_mach.path_check.bs_start_bo_row at h
+  peel_bind h as i2 with hi2
+  split at h
+  · exact absurd h bad
+  peel_bind h as i1 with hi1
+  peel_bind h as ⟨nv, ar1⟩ with hnv
+  peel_bind h as i with hi
+  peel_bind h as i4 with hi4
+  have ei4 : i4 = flag := by
+    obtain ⟨hlt, heq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hi4
+    have hr0' : res.val[0]? = some flag := hr0
+    have hlt' : (0#usize : Std.Usize).val < res.val.length := hlt
+    change 0 < res.val.length at hlt'
+    rw [List.getElem?_eq_getElem hlt'] at hr0'
+    exact heq.trans (Option.some.inj hr0')
+  subst ei4
+  peel_bind h as ⟨missed, ar2⟩ with hint
+  change (if ar2.overflow = true then _ else _) = _ at h
+  cases c2 : ar2.overflow
+  case true => rw [c2] at h; simp only [↓reduceIte] at h; exact absurd h bad
+  rw [c2] at h; simp only [Bool.false_eq_true, ↓reduceIte] at h
+  peel_bind h as ⟨o, ps1⟩ with hnd
+  obtain ⟨nd, rfl⟩ := next_dec_shape hnd
+  rcases o with _ | x
+  · exact absurd h bad
+  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases cb : b
+  case false => exact absurd (iteB_f cb h) bad
+  replace h := iteB_t cb h
+  subst cb
+  peel_bind h as ⟨j, ar3, w1⟩ with hj
+  change (if ar3.overflow = true then _ else _) = _ at h
+  cases c3 : ar3.overflow
+  case true => rw [c3] at h; simp only [↓reduceIte] at h; exact absurd h bad
+  rw [c3] at h; simp only [Bool.false_eq_true, ↓reduceIte] at h
+  cases cj : j
+  case false => exact absurd (iteB_f cj h) bad
+  replace h := iteB_t cj h
+  subst cj
+  have har : ar3 = ar' := by
+    cases ct : takes
+    · have h' := iteB_f ct h
+      peel_bind h' as ps2 with hps2
+      have e := Result.ok_injective h'
+      simp only [Prod.mk.injEq] at e
+      exact e.2.1
+    · have h' := iteB_t ct h
+      peel_bind h' as ps2 with hps2
+      have e := Result.ok_injective h'
+      simp only [Prod.mk.injEq] at e
+      exact e.2.1
+  subst har
+  obtain ⟨node, pre, -⟩ := BeamcProofs.CertCheck.AddSound.intern_node hint (List.prefix_refl _) c2
+  have nodeV : ar2.nodes.val[nv.val]? = some (.Imm (UScalar.ofNat 64 75)) := by
+    have ov1 : ar1.overflow = false :=
+      (BeamcProofs.CertCheck.AddSound.intern_node hint (List.prefix_refl _) c2).2.2
+    have hi1' : i1 = UScalar.ofNat 64 75 := by
+      have := Result.ok_injective hi1
+      apply UScalar.eq_of_val_eq
+      rw [← this]
+      decide
+    subst hi1'
+    unfold ssa_sym.sym.Arena.imm at hnv
+    exact (BeamcProofs.CertCheck.AddSound.intern_node hnv pre ov1).1
+  obtain ⟨step, rule, first, cnt, lit, pol, ep, rfl, hle, hne, hce, hfl⟩ := checks_last_word hb
+  obtain ⟨rfl, ep', hle'⟩ := justifies_setCC hj node
+  rw [hle] at hle'
+  have e := Result.ok_injective hle'
+  simp only [Option.some.injEq, Prod.mk.injEq] at e
+  obtain ⟨rfl, rfl, -⟩ := e
+  obtain ⟨n, bar, hn, hbar, hep⟩ := call_epoch_val hce hne
+  obtain ⟨A, B, stp, hl, hA⟩ := first_lit_split hfl
+  exact ⟨nv, _, ep, stp, i, A, B, n, bar, hi, node, nodeV, hn, hbar, hep, hl, hA⟩
+
 end BeamcProofs.CertCheck.ExcDecide
