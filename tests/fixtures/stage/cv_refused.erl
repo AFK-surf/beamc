@@ -1,6 +1,6 @@
-%% One direct call of a builtin the certified build does not admit, and nothing else it refuses: `process_info/2` can read the length
-%% of the message queue, which a row of `ADMITTED` must not (`fetch_local`). `cv_admitted.erl` is the same with an admitted builtin.
+%% One direct tail call of an argument-row builtin (`ARG_ADMITTED`), which `packed_tail_apply_ok` refuses in the cut check
+%% (`ERR_PACKED_MFA_TAIL` -> `CUT_NO_SEGMENTS`, 70). `cv_admitted.erl` is the same with an `ADMITTED` builtin.
 -module(cv_refused).
 -export([f/2]).
 
-f(X, Y) -> erlang:process_info(X, Y).
+f(X, Y) -> erlang:process_flag(X, Y).
