@@ -1344,7 +1344,6 @@ theorem staticTail_pair {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     ⟨-, hnil, -⟩ |
     ⟨hca, -⟩
   · exact absurd (hbop.symm.trans hopP) (barrier_key_ne_tail r.hkey)
-        | exact absurd hko hne8.2.2.2.2.2.2.2.2.2
   · have e := him.symm.trans (hii.trans himm)
     simp only [List.cons_append, List.nil_append, List.cons.injEq] at e
     have em : m' = m := UScalar.eq_of_val_eq (by

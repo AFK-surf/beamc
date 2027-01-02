@@ -1009,7 +1009,7 @@ theorem arith_resTy {World : Type} {X : CutCtx World} {c : Nat} {pi ci : Usize}
         decide)
   · exfalso
     rcases raised_call_exc hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais with
-      ⟨d0, m0, fn0, xs0, t0, hins0⟩ | ⟨ds0, fn0, xs0, t0, hins0, -⟩ | ⟨ds0, pa0, t0, hins0⟩ <;>
+      ⟨d0, m0, fn0, xs0, t0, hins0⟩ | ⟨ds0, fn0, xs0, t0, hins0, -⟩ | ⟨ds0, pa0, t0, hins0⟩ | ⟨ds0, pa0, t0, hins0⟩ <;>
     · obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ :=
         raisedAt_exc h2 hrais
       obtain rfl := Option.some.inj (hins0.symm.trans hins)
@@ -2005,7 +2005,7 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
               exact hres⟩)
             hresTy
             (BeamcProofs.CertCheck.NoFresh.noFresh_of_accepted_notMap R0 CutStepGlue.gcGrows ct hA ht' hpc hsg
-              (F.fwd ci' hsg) hi' hte' fa2' fun ⟨hop1, _⟩ => by
+              (F.fwd ci' hsg) hi' hte' fa2' (fun ⟨hop1, _⟩ => by
                 have hnc' := hnc
                 rw [← (BeamcProofs.CertCheck.CutEndLabel.barrierEv_op hi' hstp hkA).symm, hop1] at hnc'
                 unfold certcheck_mach.barrier_collects certcheck_mach.barrier_rt_row at hnc'
@@ -2022,6 +2022,19 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
                 have h6 : certcheck_mach.path_check.B_PRIM ≠ mach_verify.segprod.B_BS_MATCH := by
                   unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_BS_MATCH; decide
                 simp [h1, h2, h3, h4, h5, h6] at hnc')
+              (fun h => by
+                have hnc' := hnc
+                rw [← (BeamcProofs.CertCheck.CutEndLabel.barrierEv_op hi' hstp hkA).symm, h] at hnc'
+                unfold certcheck_mach.barrier_collects certcheck_mach.barrier_rt_row at hnc'
+                have h1 : certcheck_mach.path_check.B_BS_START ≠ mach_verify.segprod.B_BIFCMP := by
+                  unfold certcheck_mach.path_check.B_BS_START mach_verify.segprod.B_BIFCMP; decide
+                have h2 : certcheck_mach.path_check.B_BS_START ≠ mach_verify.segprod.B_ADD := by
+                  unfold certcheck_mach.path_check.B_BS_START mach_verify.segprod.B_ADD; decide
+                have h3 : certcheck_mach.path_check.B_BS_START ≠ mach_verify.segprod.B_SUB := by
+                  unfold certcheck_mach.path_check.B_BS_START mach_verify.segprod.B_SUB; decide
+                have h4 : certcheck_mach.path_check.B_BS_START ≠ mach_verify.segprod.B_MUL := by
+                  unfold certcheck_mach.path_check.B_BS_START mach_verify.segprod.B_MUL; decide
+                simp [h1, h2, h3, h4] at hnc'))
             coh0.1 pf0 al0 (by rwa [pw1] at vo) coh hM
           have hfk : BeamcProofs.CertCheck.FactDefs.FactsKept st st2 := by
             obtain ⟨vals, ar1, res, terms, bp⟩ := BeamcProofs.CertCheck.EventBarrier.barParts_of hte'
@@ -2096,7 +2109,7 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
             (fun stp h => by rw [hstp] at h; cases h; exact onlyW)
             (by rw [seenV, hcret_val]; rfl) hbar
             (BeamcProofs.CertCheck.NoFresh.noFresh_of_accepted_notMap R0 CutStepGlue.gcGrows ct hA ht' hpc hsg
-              (F.fwd ci' hsg) hi' hte' fa2' fun ⟨hop1, _⟩ => by
+              (F.fwd ci' hsg) hi' hte' fa2' (fun ⟨hop1, _⟩ => by
                 have hnc' := hnc
                 rw [← (BeamcProofs.CertCheck.CutEndLabel.barrierEv_op hi' hstp hkA).symm, hop1] at hnc'
                 unfold certcheck_mach.barrier_collects certcheck_mach.barrier_rt_row at hnc'
@@ -2113,6 +2126,19 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
                 have h6 : certcheck_mach.path_check.B_PRIM ≠ mach_verify.segprod.B_BS_MATCH := by
                   unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_BS_MATCH; decide
                 simp [h1, h2, h3, h4, h5, h6] at hnc')
+              (fun h => by
+                have hnc' := hnc
+                rw [← (BeamcProofs.CertCheck.CutEndLabel.barrierEv_op hi' hstp hkA).symm, h] at hnc'
+                unfold certcheck_mach.barrier_collects certcheck_mach.barrier_rt_row at hnc'
+                have h1 : certcheck_mach.path_check.B_BS_START ≠ mach_verify.segprod.B_BIFCMP := by
+                  unfold certcheck_mach.path_check.B_BS_START mach_verify.segprod.B_BIFCMP; decide
+                have h2 : certcheck_mach.path_check.B_BS_START ≠ mach_verify.segprod.B_ADD := by
+                  unfold certcheck_mach.path_check.B_BS_START mach_verify.segprod.B_ADD; decide
+                have h3 : certcheck_mach.path_check.B_BS_START ≠ mach_verify.segprod.B_SUB := by
+                  unfold certcheck_mach.path_check.B_BS_START mach_verify.segprod.B_SUB; decide
+                have h4 : certcheck_mach.path_check.B_BS_START ≠ mach_verify.segprod.B_MUL := by
+                  unfold certcheck_mach.path_check.B_BS_START mach_verify.segprod.B_MUL; decide
+                simp [h1, h2, h3, h4] at hnc'))
             r' hbars q hq
       · intro nc σ' pk
         exact stack_arith S x86 cs rfl hereS hereE hcal' next sem sat stack pk nc
@@ -2425,7 +2451,7 @@ theorem rtPre_arith {P : WProg World} {s0 : MachEv.State World} {σ0 : State Wor
         decide)
   · exfalso
     rcases raised_call_exc hA hs0 (hpc := hpc) (hpx := hpx) h1 h2 hrais with
-      ⟨d0, m0, fn0, xs0, t0, hins0⟩ | ⟨ds0, fn0, xs0, t0, hins0, -⟩ | ⟨ds0, pa0, t0, hins0⟩ <;>
+      ⟨d0, m0, fn0, xs0, t0, hins0⟩ | ⟨ds0, fn0, xs0, t0, hins0, -⟩ | ⟨ds0, pa0, t0, hins0⟩ | ⟨ds0, pa0, t0, hins0⟩ <;>
     · obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ := raisedAt_exc h2 hrais
       obtain rfl := Option.some.inj (hins0.symm.trans hins)
       rcases tk with ⟨-, -, key, _, _, _, _, _, hkey, hpb, -⟩ | ⟨-, -, key, _, _, _, _, hkey, hpb, -⟩

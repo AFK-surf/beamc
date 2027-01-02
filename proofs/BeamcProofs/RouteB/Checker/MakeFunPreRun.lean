@@ -139,6 +139,8 @@ theorem makeFun_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi s
         rw [hopE.trans six] at ho
         unfold certcheck_mach.path_check.B_PRIM at ho
         exact absurd ho (by decide))
+      (fun e => absurd (e.symm.trans (hopE.trans six)) (by unfold mach_verify.segprod.B_BS_START; decide))
+      (fun e => absurd (e.symm.trans (hopE.trans six)) (by unfold mach_verify.segprod.B_BS_MATCH; decide))
       (fun e => absurd (e.symm.trans (hopE.trans six)) (by unfold certcheck_mach.path_check.B_TAIL_APPLY; decide)) hb hseen fa nnv
       S.call.lk S.call.lf S.call.stat S.call.small S.edge.wf S.edge.heap (by rw [arch]; exact al8) (by rw [arch]; exact hnc) hres nn
       (argWord := fun j => xWord mabi s j)
