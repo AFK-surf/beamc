@@ -742,12 +742,14 @@ theorem inRes_of {i : Nat} (hin : InLen τ.len (i + 1)) {ca : Call (P.W g).mf (P
       (fun h => by rw [h.1] at hcal; cases hcal)
     exact ⟨j, by omega, by omega, res hcal hcr hres f0 p0, fun ⟨h3, _⟩ => by omega⟩
 
+omit h0 hz thunk T in
 /-- A `Jcc Eq` at `q' + 6` of a `try/catch` `ApplyMfa` handler call is never absorbed as `Goto` by `segprod`. -/
 theorem not_handlerJump_of_jcc_goto {ca : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} {q : Usize}
-    (hr : ca.r = .Ok (.Goto q)) {l : U32} (hl : ca.op = .Jcc .Eq l)
+    (hr : ca.r = .Ok (.Goto q)) (np : ca.pA.steps.val.length = ca.pB.steps.val.length)
+    {l : U32} (hl : ca.op = .Jcc .Eq l)
     {q' : Usize} (hpc' : ca.pos.val = q'.val + 6)
     (hres' : mach_verify.segprod.resolver_handler_call_at (P.W g).p0 (P.W g).mf q' = ok true) : False := by
-  obtain ⟨-, -, -, h1l, -, -, -, -, -, hlbl_chk, -, hj2, hpb, -⟩ :=
+  obtain ⟨-, -, -, h1l, -, -, -, -, -, -, ⟨imm_c, hcmp1, himm_c⟩, hj2, hpb, -⟩ :=
     BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hres'
   have h1_eq : l = h1l := by
     have : (P.W g).mf.ops.val[q'.val + 6]? = some (.Jcc .Eq l) := by
@@ -761,11 +763,15 @@ theorem not_handlerJump_of_jcc_goto {ca : Call (P.W g).mf (P.W g).sigs (P.W g).a
     ⟨-, -, -, -, -, -, -, -, hrp, hrh2, -, -, -⟩ |
     ⟨hj, -, -⟩
   · rcases BeamcProofs.CertCheck.SegprodTrace.past_check_cases hp_past with ⟨hpb', -⟩ | ⟨-, h⟩
-    · exact hpb hpb'
+    · rw [hpb] at hpb'; cases hpb'
     · cases h
-  · have hq4 : ca.pB.resolver_pos.val = q'.val + 4 := by omega
+  · have hq4 : ca.pA.resolver_pos.val = q'.val + 4 := by omega
     have hcall_at := (BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hrh2).1
-    exact absurd hcall_at (by rw [hq4]; simp [hlbl_chk])
+    rw [hq4, hcmp1] at hcall_at
+    cases Option.some.inj hcall_at
+    have hz : IScalar.hcast .U64 (IScalar.cast .I64 (0#i32 : I32)) = 0#u64 := by decide
+    rw [hz] at himm_c
+    simp [BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE] at himm_c
   · unfold mach_verify.segprod.jcc at hj
     obtain ⟨o, ho, -⟩ := (bind_eq_ok _ _ _).mp hj
     cases o with
@@ -776,7 +782,7 @@ theorem not_handlerJump_of_jcc_goto {ca : Call (P.W g).mf (P.W g).sigs (P.W g).a
       obtain ⟨-, -, -, -, -, -, -, -, imm_g, k_g, -, -, hp_g⟩ :=
         BeamcProofs.CertCheck.SegprodSound.jcc_goto hj ho
       obtain ⟨-, -, -, -, hpb'⟩ := BeamcProofs.CertCheck.SegprodSound.p_prop_spec hp_g
-      exact hpb hpb'
+      rw [hpb] at hpb'; cases hpb'
 
 /-- **An absorbed op outside a resolver's call only moves the pc**, to where the producer goes on, at the same offset,
 unless it is an unwinding jump. -/
@@ -823,7 +829,7 @@ theorem absorbed_silent {i : Nat} (hin : InLen τ.len (i + 1)) (out : ¬ InRes P
                   rintro ⟨h, -⟩; rw [hcal'] at h; cases h)
               exact ⟨i0, by omega, by omega, ⟨⟨c', by rw [f0, p0]; exact hcal', hcr'⟩, q', p0,
                 .inl (.inr (by rw [f0]; exact hres'))⟩, fun ⟨h3, _⟩ => by omega⟩)).elim
-          · exact (not_handlerJump_of_jcc_goto (P := P) hr hl (by omega) hres').elim
+          · exact (not_handlerJump_of_jcc_goto hr np hl (by omega) hres').elim
         · exact (nu (.inl ⟨l, hop, not_produced_of_fold T hf hp hr np ok' hl, hj, hcond⟩)).elim
   · exact (out (inRes_of h0 hz thunk T hin hf hp hr ok' (.inl h))).elim
   · exact (out (inRes_of h0 hz thunk T hin hf hp hr ok' (.inr h))).elim
@@ -841,7 +847,7 @@ theorem run_absorbed (CL : CutLabels P g) {n k0 : Nat} (hin : InLen τ.len n)
       ∀ m, k0 ≤ m → m < n → Passed P τ.st m := by
   induction a with
   | refl x =>
-    intro _ k _ hk hist out _ _ hf hp
+    intro _ k _ hk hist out _ hf hp
     exact .inl ⟨k, Nat.le_refl k, hk, rfl, by rw [← hp]; rfl, out, hist, fun m h1 h2 => by omega⟩
   | @goto ca x y q hx hr np ok' nc rest ih =>
     intro hy k hk0 hk hist out hnu hf hp
@@ -876,10 +882,9 @@ theorem run_absorbed (CL : CutLabels P g) {n k0 : Nat} (hin : InLen τ.len n)
           rintro ⟨q', c', l', hpq', -, -, hres', hop', -⟩
           have hop_ca : opOf P (τ.st k) = some ca.op := call_opAt ca (by rw [hf]; exact T.code) hp
           have h_eq : ca.op = .Jcc .Eq l' := Option.some.inj (hop_ca.symm.trans hop')
-          exact not_handlerJump_of_jcc_goto (P := P) hr h_eq (by rw [← hp]; exact hpq') (by rwa [← hf])
+          exact not_handlerJump_of_jcc_goto hr np h_eq (by rw [← hp]; exact hpq') (by rwa [← hf])
         exact ⟨hgo, hnu hgo, hnh', not_produced_of_goto T hf hp hr np ok' nr, hnc, cut, ncmp_of T.code hf hp nr⟩
-    rcases ih hy (k + 1) (by omega) hlt hist' (not_inRes_succ out hnc) (not_unwind_of hf1 af)
-      (not_handler_of T.code hf1 af) hf1 hp1 with
+    rcases ih hy (k + 1) (by omega) hlt hist' (not_inRes_succ out hnc) (not_unwind_of hf1 af) hf1 hp1 with
       ⟨i, h1, h2, h3, h4, h5, h6, h7⟩ | h
     · refine .inl ⟨i, by omega, h2, hsp.symm.trans h3, by rw [h4, e1]; rfl, h5, h6, ?_⟩
       intro m a b
