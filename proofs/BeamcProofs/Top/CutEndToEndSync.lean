@@ -8933,9 +8933,8 @@ theorem extPrim_eval_drain_of_quiet
       (try (cases a <;> simp_all [drainProc]))
   | tupleArity n =>
     constructor <;> intro h <;>
-      (rcases args with _ | ⟨a, _ | ⟨b, rs⟩⟩ <;> try simp only [FullSsa.ExtPrim.eval] at h ⊢) <;>
-      (try simp at h) <;>
-      (try (cases a <;> simp_all [drainProc]))
+      (rcases args with _ | ⟨a, _ | ⟨b, rs⟩⟩ <;> try simp [FullSsa.ExtPrim.eval] at h ⊢) <;>
+      (cases a <;> simp_all [FullSsa.ExtPrim.eval, drainProc])
   | makeCons =>
     constructor <;> intro h <;>
       (rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, rs⟩⟩⟩ <;> simp only [FullSsa.ExtPrim.eval] at h ⊢) <;>
