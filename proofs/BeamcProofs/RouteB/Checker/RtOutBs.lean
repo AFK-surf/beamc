@@ -277,4 +277,46 @@ theorem bsStart_factsKept (R0 : BeamcProofs.SsaSym.W.Reads)
     exact congrArg certcheck_mach.MState.sizes estA
   exact .of_eq ⟨ht, hz⟩
 
+/-! ## Source-side `execPrim .bsStartMatch` -/
+
+/-- Source `execPrim .bsStartMatch` succeeds silently when the operand is a bitstring. -/
+theorem bsStart_exec_bitstring (rt : BeamcProofs.Spec.Runtime World)
+    (s : BeamcProofs.Spec.State World) (op : BeamcProofs.Spec.Operand)
+    (dst : BeamcProofs.Spec.Reg) (failBlk : Option BeamcProofs.Spec.Point)
+    (slice : BeamcProofs.Spec.FullBitstring)
+    (hread : op.read s.frame.regs = some (.bitstring slice)) :
+    BeamcProofs.Spec.FullSsa.execPrim rt s ⟨.bsStartMatch, [op], [dst], failBlk⟩ =
+      .next [] ({ s with process := { s.process with heap := s.process.heap.push ⟨slice, 0⟩ } }.advance.withRegs
+        (s.frame.regs.write dst (.matchCtx s.process.heap.size))) := by
+  simp [BeamcProofs.Spec.FullSsa.execPrim, hread, BeamcProofs.Spec.Prim.eval,
+    BeamcProofs.Spec.FullSsa.bindResults]
+
+/-- Source `execPrim .bsStartMatch` succeeds silently when the operand is a live match context. -/
+theorem bsStart_exec_matchCtx (rt : BeamcProofs.Spec.Runtime World)
+    (s : BeamcProofs.Spec.State World) (op : BeamcProofs.Spec.Operand)
+    (dst : BeamcProofs.Spec.Reg) (failBlk : Option BeamcProofs.Spec.Point)
+    (addr : Nat) (ctx : BeamcProofs.Spec.MatchCtx)
+    (hread : op.read s.frame.regs = some (.matchCtx addr))
+    (hctx : s.process.heap[addr]? = some ctx) :
+    BeamcProofs.Spec.FullSsa.execPrim rt s ⟨.bsStartMatch, [op], [dst], failBlk⟩ =
+      .next [] (s.advance.withRegs (s.frame.regs.write dst (.matchCtx addr))) := by
+  simp [BeamcProofs.Spec.FullSsa.execPrim, hread, BeamcProofs.Spec.Prim.eval,
+    BeamcProofs.Spec.getCtx, hctx, BeamcProofs.Spec.FullSsa.bindResults]
+
+/-- Source `execPrim .bsStartMatch` jumps silently to `failBlk` when the operand is rejected. -/
+theorem bsStart_exec_fail (rt : BeamcProofs.Spec.Runtime World)
+    (s : BeamcProofs.Spec.State World) (op : BeamcProofs.Spec.Operand)
+    (dst : BeamcProofs.Spec.Reg) (target : BeamcProofs.Spec.Point)
+    (v : BeamcProofs.Spec.FullVal)
+    (hread : op.read s.frame.regs = some v)
+    (hnbs : ∀ slice, v ≠ .bitstring slice)
+    (hnctx : BeamcProofs.Spec.getCtx s.process v = none) :
+    BeamcProofs.Spec.FullSsa.execPrim rt s ⟨.bsStartMatch, [op], [dst], some target⟩ =
+      BeamcProofs.Spec.FullSsa.jump rt s target := by
+  cases v with
+  | bitstring slice => exact absurd rfl (hnbs slice)
+  | _ =>
+    simp [BeamcProofs.Spec.FullSsa.execPrim, hread, BeamcProofs.Spec.Prim.eval, hnctx,
+      BeamcProofs.Spec.TracedStep.prepend]
+
 end BeamcProofs.RouteB.Checker.RtOutBs
