@@ -5752,4 +5752,73 @@ theorem nativeRefinesCut_source_closed_hdiv
     srcStart outer rel0 rf hprog ?_ safeLow hcsFold hcsProj mid safe
   simpa only [hcode, hf0Adm] using hdiv
 
+/-- Transfer `LiftResumable.StopMatch` across `drainState` for any `resumableSyncOf` coverage
+when `.stuck`, `.done`, and `.blocked` endpoints are preserved under `drainState`. -/
+theorem stopMatch_drain_of_commute
+    {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {folded : LiftGuard.SourceProgram} {lifted : LiftSsaExt.Program}
+    {start booted landed s atEnd : FullMachine.State World}
+    {prefixEvents : Trace}
+    (prefixSteps : Opt.Extracted.ProgramSimulation.Steps (LiftSsaExt.step runtime lifted)
+      booted prefixEvents landed)
+    (quiet : eraseInternalEvents prefixEvents = [])
+    (covered : JoinedCoveredSync runtime commutes drainPrefix core folded lifted start landed
+      (fun a b => LiftMixed.StatesAgree core lifted a b ∨
+        LiftReceiveWait.WaitPair runtime folded lifted core a b))
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hmatch : LiftResumable.StopMatch (resumableSyncOf prefixSteps quiet covered)
+      (LiftGuard.sourceStep runtime folded s)
+      (LiftSsaExt.step runtime lifted atEnd))
+    (hstuckS : LiftGuard.sourceStep runtime folded s = .stuck →
+      LiftGuard.sourceStep runtime folded (drainState s pending w') = .stuck)
+    (hstuckT : LiftSsaExt.step runtime lifted atEnd = .stuck →
+      LiftSsaExt.step runtime lifted (drainState atEnd pending w') = .stuck)
+    (hdoneS : ∀ ev f, LiftGuard.sourceStep runtime folded s = .done ev f →
+      LiftGuard.sourceStep runtime folded (drainState s pending w') = .done ev f)
+    (hdoneT : ∀ ev f, LiftSsaExt.step runtime lifted atEnd = .done ev f →
+      LiftSsaExt.step runtime lifted (drainState atEnd pending w') = .done ev f)
+    (hblockS : ∀ ev sw, LiftGuard.sourceStep runtime folded s = .blocked ev sw →
+      LiftGuard.sourceStep runtime folded (drainState s pending w') =
+        .blocked ev (drainState sw pending w'))
+    (hblockT : ∀ ev res, LiftSsaExt.step runtime lifted atEnd = .blocked ev res →
+      LiftSsaExt.step runtime lifted (drainState atEnd pending w') =
+        .blocked ev (drainState res pending w'))
+    (hblockPair : ∀ {sw res},
+      LiftResumable.Pair (resumableSyncOf prefixSteps quiet covered) sw res →
+      ¬ LiftReceiveWait.WaitPair runtime folded lifted core sw res ∧
+      ¬ (sw = start ∧ res = booted) ∧
+      sw.process.pid = s.process.pid ∧
+      sw.process.world = s.process.world)
+    (hsync : SyncStep runtime s.process.pid commutes drainPrefix s.process.world pending w') :
+    LiftResumable.StopMatch (resumableSyncOf prefixSteps quiet covered)
+      (LiftGuard.sourceStep runtime folded (drainState s pending w'))
+      (LiftSsaExt.step runtime lifted (drainState atEnd pending w')) := by
+  unfold LiftResumable.StopMatch at hmatch ⊢
+  cases hs : LiftGuard.sourceStep runtime folded s <;>
+    cases ht : LiftSsaExt.step runtime lifted atEnd <;>
+    rw [hs, ht] at hmatch
+  · exact hmatch
+  · rw [hstuckS hs, hstuckT ht]; trivial
+  · exact hmatch
+  · exact hmatch
+  · exact hmatch
+  · rw [hdoneS _ _ hs, hdoneT _ _ ht]; exact hmatch
+  · exact hmatch
+  · exact hmatch
+  · exact hmatch
+  · exact hmatch
+  · rw [hblockS _ _ hs, hblockT _ _ ht]
+    obtain ⟨heq, hp⟩ := hmatch
+    obtain ⟨hnw, hnb, hswp, hsww⟩ := hblockPair hp
+    obtain ⟨_, _, hpd⟩ := pair_resumableSyncOf_drain prefixSteps quiet covered hp hnw hnb
+    have hsyncSW : SyncStep runtime _ commutes drainPrefix _ pending w' := by rwa [hswp, hsww]
+    exact ⟨heq, hpd pending w' hsyncSW⟩
+  · exact hmatch
+  · exact hmatch
+  · exact hmatch
+  · exact hmatch
+  · exact hmatch
+
 end BeamcProofs.Top.CutEndToEndSync
