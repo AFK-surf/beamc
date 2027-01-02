@@ -1,4 +1,5 @@
 import BeamcProofs.CertCheck.CutInv
+import BeamcProofs.CertCheck.TermsVal
 
 open Aeneas Std Result
 open BeamcCore.CertCheck
@@ -84,5 +85,28 @@ theorem termsInEnv_step {X : CutCtx World} {pi : Std.Usize}
   rcases hmem w v hw hwv with ⟨hw0, hwv0⟩ | hbound
   · exact hkeep v w (htie hpc hnd w v hw0 hwv0)
   · exact .inl hbound
+
+/-- `apply_src_projs` with empty `src_proj_words` preserves `TermsInEnv`. -/
+theorem termsInEnv_apply_src_projs {X : CutCtx World} {pi : Std.Usize}
+    {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {st st1 : certcheck_mach.MState}
+    {ps ps1 psS : certcheck_mach.path_check.P} {at_ : Std.U32}
+    (h : certcheck_mach.path_check.apply_src_projs ar st ps at_ = ok (ar1, st1, ps1))
+    (hov : ar1.overflow = false)
+    (htIn0 : ∀ t ∈ st.terms.val, t.val < ar.nodes.val.length)
+    (hpw0 : ps.src_proj_words.val = [])
+    (htie : TermsInEnv X pi ar st psS) :
+    TermsInEnv X pi ar1 st1 psS := by
+  refine termsInEnv_step htie (fun w v hw hwv => ?_) (fun _ _ h => h)
+  have hpre : ar.nodes.val <+: ar1.nodes.val :=
+    (BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields h).1
+  have hw0 : w ∈ st.terms.val :=
+    BeamcProofs.CertCheck.TermsVal.terms_val_of_apply_src_projs h hov htIn0 hpw0 hw hwv
+  have hlt0 : w.val < ar.nodes.val.length := htIn0 w hw0
+  cases hg : ar.nodes.val[w.val]? with
+  | none => rw [List.getElem?_eq_none_iff] at hg; omega
+  | some n0 =>
+    have := BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre hg
+    rw [hwv] at this; cases this
+    exact .inl ⟨hw0, rfl⟩
 
 end BeamcProofs.CertCheck.CutWalk
