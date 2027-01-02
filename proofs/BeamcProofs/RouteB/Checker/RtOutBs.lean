@@ -948,4 +948,83 @@ theorem bsStart_src_step_of_row {X : BeamcProofs.CertCheck.CutWalk.CutCtx World}
     refine ⟨ex, rfl, ?_⟩
     exact BeamcProofs.SsaSym.Ext.step_at (by rw [md, pc]; exact hcode k _ hrw)
 
+/-- `EventStep.BarTgt` for a non-collecting `B_BS_START` barrier (`bsStart_bar_nc` packaged into
+the non-collecting `.inr` disjunct of `BarTgt`). -/
+theorem bsStart_barTgt {X : BeamcProofs.CertCheck.CutWalk.CutCtx World}
+    {eC eC' : Nat → BitVec 64} {pin : BeamcProofs.CertCheck.CutWalk.EntryPin} {c : Nat}
+    {W : BeamcProofs.CertCheck.CutWalk.SegCalls X}
+    {ma : BeamcProofs.SsaSym.W.Openings} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
+    {σs : BeamcProofs.Spec.FullMachine.State World}
+    {σt σt' : BeamcProofs.Sim.MachEv.State World} {pi ci : Usize}
+    {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64} {tr : List (Nat × Nat)}
+    (hA : BeamcProofs.CertCheck.CutWalk.Accepted X pi ci ar0 w0)
+    (ct : BeamcProofs.CertCheck.CutWalk.PathTrace X pi ci tr) {i : Nat} (hlt : i + 1 < tr.length)
+    {y : BeamcProofs.RouteB.Checker.Walk.WState}
+    {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
+    (ht : BeamcProofs.CertCheck.CutWalk.TgtAt X pi ci ar0 w0 i y psT lits)
+    (hpc : pi.val < X.cert.cut.paths.val.length) (hsg : ci.val < X.segs.val.length)
+    {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st st2 : certcheck_mach.MState}
+    {cur cur2 : certcheck_mach.Cursor} {ps' : certcheck_mach.path_check.P}
+    {step : U32} {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32}
+    (hi : BeamcProofs.RouteB.Checker.Walk.Iter (X.segs.val[ci.val]'hsg)
+      (alloc.vec.Vec.deref (X.cert.cut.paths.val[pi.val]'hpc).g_arms) y
+      (ar, st, cur, .Barrier step mach_verify.segprod.B_BS_START imm args, false))
+    (hte : certcheck_mach.path_check.tgt_event ar (X.segs.val[ci.val]'hsg) st psT cur
+      (.Barrier step mach_verify.segprod.B_BS_START imm args) =
+        ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
+    (fa2 : BeamcProofs.CertCheck.Walk.Facts ar2)
+    (uq2 : BeamcProofs.CertCheck.Walk.ValUniq ar2)
+    (sia2 : BeamcProofs.CertCheck.Walk.InArena (ar2, st2))
+    {stp : opt_verify.seg.SymStep} {imm' : alloc.vec.Vec U64}
+    {args' : alloc.vec.Vec U32} {ro : alloc.vec.Vec opt_verify.seg.Loc}
+    (hstp : (X.segs.val[ci.val]'hsg).steps.val[step.val]? = some stp)
+    (hk : stp.kind = .Barrier mach_verify.segprod.B_BS_START imm' args' ro)
+    {arC : BeamcCore.Opt.ssa_sym.sym.Arena}
+    (chk : opt_verify.seg.check_segment arC (X.segs.val[ci.val]'hsg) = ok true)
+    (off : BeamcProofs.Sim.MachEv.OffInMem X.prog σt')
+    (sees : (heapView X.arch X.prog σt').Sees X.prog.literals)
+    (memOpen : ma.Opens st2.epoch.val σt'.m.mem (heapView X.arch X.prog σt'))
+    (gcs : st2.epoch ∈ ps'.gc_epochs.val)
+    {RR : BeamcCore.Opt.ssa_sym.sym.Arena → U64 → Nat → BeamcProofs.SsaSym.W.Reads}
+    {H : Nat → HeapView}
+    (seenA : BeamcProofs.CertCheck.CutWalk.seen X W ci σt y = σt)
+    (seenB : BeamcProofs.CertCheck.CutWalk.seen X W ci σt'
+      (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) = σt')
+    (hRR : RR ar0 w0 (i + 1) = BeamcProofs.SsaSym.W.Reads.ofState σt'.m)
+    (hH : H (i + 1) = heapView X.arch X.prog σt')
+    {rets : List U32} (onlyR : BeamcProofs.CertCheck.BarRetReg.OnlyRets rets stp.writes.val)
+    (retW : ∀ q ∈ rets, σt'.m.regs q.val = MachEv.atomTrue ∨ σt'.m.regs q.val = MachEv.atomFalse)
+    (resTy : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
+      ar.nodes.val[r.val]? = some (.Val u) → X.f.val_types.val[u.val]? = some BeamcCore.Opt.ssa.ValType.Term)
+    (noF0 : ∀ e ∈ psT.bar_res.val, e.1 = step → ∀ t ∈ e.2.val, ∀ j, ar.nodes.val[t.val]? ≠ some (.Fresh j))
+    (ba0 : BeamcProofs.CertCheck.SubstState.Below (y.1, y.2.1))
+    (pf0 : BeamcProofs.CertCheck.PendPin.PendFree psT psT.lits (y.1, y.2.1))
+    (al0 : BeamcProofs.CertCheck.Walk.AliveIn y.1 psT y.2.1.epoch)
+    (hview_le : (heapView X.arch X.prog σt).Le (heapView X.arch X.prog σt'))
+    (htrim_le : ∀ m m', ma y.2.1.epoch.val = some m → ma st2.epoch.val = some m' →
+      (BeamcProofs.CertCheck.MovedWords.trim (heapView X.arch X.prog σt) m).Le
+        (BeamcProofs.CertCheck.MovedWords.trim (heapView X.arch X.prog σt') m'))
+    (hM : ∀ Zn, BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt Zn →
+      ∃ Zn', BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt' Zn' ∧
+        ∀ vn npin, BeamcProofs.CertCheck.BarNcWalk.NcMach X σt σt'
+          (BeamcProofs.SsaSym.W.Reads.ofState σt.m) (BeamcProofs.SsaSym.W.Reads.ofState σt'.m)
+          (BeamcProofs.CertCheck.CutWalk.CutEnvV X eC pin ma Zn npin y psT) stp
+          (alloc.vec.Vec.deref args') ar st Zn Zn')
+    (heC_eq : eC' = eC) :
+    BeamcProofs.CertCheck.CutWalk.BarTgt
+      (BeamcProofs.CertCheck.CutWalk.ValOf X c σs (heapView X.arch X.prog σt) pi ci ar0 w0
+        (BeamcProofs.CertCheck.RetWord.pwOf X RR H ci pi ar0 w0) y psT)
+      X eC eC' pin W ci cm ma σt σt' (X.segs.val[ci.val]'hsg) y
+      (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ar st cur step psT ps' := by
+  subst heC_eq
+  intro Zn vn npin vo coh zin
+  rw [seenA] at coh
+  obtain ⟨Zn', zin', hnc⟩ := hM Zn zin
+  obtain ⟨⟨fz, mv, coh', hnp, hmv⟩, fk⟩ :=
+    bsStart_bar_nc hA ct hlt ht hpc hsg hi hte fa2 uq2 sia2 hstp hk chk off sees memOpen gcs rfl hRR hH
+      onlyR retW resTy noF0 ba0 pf0 al0 vo coh (hnc vn npin)
+  refine ⟨Zn', fz, mv, .inr ?_, zin'⟩
+  rw [seenB]
+  exact ⟨coh', hnp, hmv, fk, fun m m' hm hm' => ⟨hview_le, htrim_le m m' hm hm'⟩⟩
+
 end BeamcProofs.RouteB.Checker.RtOutBs
