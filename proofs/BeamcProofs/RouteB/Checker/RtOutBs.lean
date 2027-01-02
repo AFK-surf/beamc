@@ -1006,7 +1006,8 @@ theorem bsStart_barTgt {X : BeamcProofs.CertCheck.CutWalk.CutCtx World}
         (BeamcProofs.CertCheck.MovedWords.trim (heapView X.arch X.prog σt') m'))
     (hM : ∀ Zn, BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt Zn →
       ∃ Zn', BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt' Zn' ∧
-        ∀ vn npin, BeamcProofs.CertCheck.BarNcWalk.NcMach X σt σt'
+        ∀ (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal))
+          (npin : Nat → Option (BitVec 64)), BeamcProofs.CertCheck.BarNcWalk.NcMach X σt σt'
           (BeamcProofs.SsaSym.W.Reads.ofState σt.m) (BeamcProofs.SsaSym.W.Reads.ofState σt'.m)
           (BeamcProofs.CertCheck.CutWalk.CutEnvV X eC pin ma Zn npin y psT) stp
           (alloc.vec.Vec.deref args') ar st Zn Zn')
