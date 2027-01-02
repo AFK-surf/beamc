@@ -619,16 +619,15 @@ theorem maybe_advance_smf_sound_inv
     (htm0 : st.terms = st0.terms) (hraw0 : st.raw = st0.raw)
     (ht0 : TagsSound ar st0 ev st.tags.val)
     (hz0 : SizesSound ar st0 ev st.sizes.val)
-    (hinstr : ∀ a ins s isym a',
-      certcheck_mach.path_check.instr_sym a f ins s = ok (isym, a') →
-      a.nodes.val <+: a'.nodes.val)
+    (hstep : ∀ a s sm ins r a' s' sm',
+      Inv a sm →
+      s.terms = st0.terms → s.raw = st0.raw →
+      TagsSound a st0 ev s.tags.val → SizesSound a st0 ev s.sizes.val →
+      certcheck_mach.path_check.smf_step_instr a f ps s sm ins = ok (r, a', s', sm') →
+      a.nodes.val <+: a'.nodes.val ∧ s'.terms = st0.terms ∧ s'.raw = st0.raw ∧
+        TagsSound a' st0 ev s'.tags.val ∧ SizesSound a' st0 ev s'.sizes.val ∧ Inv a' sm')
     (hinv_grow : ∀ a a' sm, a.nodes.val <+: a'.nodes.val → Inv a sm → Inv a' sm)
     (hinv_done : ∀ a sm, Inv a sm → Inv a { sm with done := true })
-    (hinv_step : ∀ a sm sm' blk b,
-      Inv a sm → sm.done = false →
-      pc.f_blocks.val[sm.bi.val]? = some blk → f.blocks.val[blk.val]? = some b →
-      sm'.bi = sm.bi → sm'.idx.val = sm.idx.val + 1 → sm'.dec = sm.dec → sm'.done = false →
-      Inv a sm')
     (hinv_jump : ∀ a sm sm' (blk : Std.U32) b target args,
       Inv a sm → sm.done = false →
       pc.f_blocks.val[sm.bi.val]? = some blk → f.blocks.val[blk.val]? = some b →
@@ -661,12 +660,12 @@ theorem maybe_advance_smf_sound_inv
         have hsnap_eq := arena_snapshot_eq hsnap
         subst hsnap_eq
         obtain ⟨ar1, st1, smf1, w1, hadv, h⟩ := bind_ok_4 h
-        rw [bind_eq_ok] at h; obtain ⟨⟨i, i1, i2, b, v⟩, -, h⟩ := h
+        rw [bind_eq_ok] at h; obtain ⟨⟨i, i1, i2, i3, b, v⟩, -, h⟩ := h
         have hr := Result.ok_injective h
         obtain ⟨rfl, -, -⟩ := Prod.mk.inj hr
         obtain ⟨hpre, htm1, hraw1, ht1, hz1, -⟩ :=
           advance_smf_after_branch_sound_inv
-            hinv0 htm0 hraw0 ht0 hz0 hinstr hinv_grow hinv_done hinv_step hinv_jump hjust htake hadv
+            hinv0 htm0 hraw0 ht0 hz0 hstep hinv_grow hinv_done hinv_jump hjust htake hadv
         exact ⟨htm1, hraw1, tagsSound_of_prefix_terms hpre hterms ht1,
           sizesSound_of_prefix_terms hpre hterms hz1⟩
     · have hr := Result.ok_injective h
@@ -815,13 +814,15 @@ theorem smfFacts_of_maybe_advance
     (hty : ∀ b u t v, b ∈ st2.terms.val → ar.nodes.val[b.val]? = some (.Val u) →
       f.val_types.val[u.val]? = some .Term → vn b.val = some (t, v) → t = .Term)
     (hinv0 : Inv ar q.1)
+    (hstep : ∀ a s sm ins r a' s' sm',
+      Inv a sm →
+      s.terms = st2.terms → s.raw = st2.raw →
+      TagsSound a st2 evVal s.tags.val → SizesSound a st2 evVal s.sizes.val →
+      certcheck_mach.path_check.smf_step_instr a cfg.f ps s sm ins = ok (r, a', s', sm') →
+      a.nodes.val <+: a'.nodes.val ∧ s'.terms = st2.terms ∧ s'.raw = st2.raw ∧
+        TagsSound a' st2 evVal s'.tags.val ∧ SizesSound a' st2 evVal s'.sizes.val ∧ Inv a' sm')
     (hinv_grow : ∀ a a' sm, a.nodes.val <+: a'.nodes.val → Inv a sm → Inv a' sm)
     (hinv_done : ∀ a sm, Inv a sm → Inv a { sm with done := true })
-    (hinv_step : ∀ a sm sm' blk b,
-      Inv a sm → sm.done = false →
-      cfg.pc.f_blocks.val[sm.bi.val]? = some blk → cfg.f.blocks.val[blk.val]? = some b →
-      sm'.bi = sm.bi → sm'.idx.val = sm.idx.val + 1 → sm'.dec = sm.dec → sm'.done = false →
-      Inv a sm')
     (hinv_jump : ∀ a sm sm' (blk : Std.U32) b target args,
       Inv a sm → sm.done = false →
       cfg.pc.f_blocks.val[sm.bi.val]? = some blk → cfg.f.blocks.val[blk.val]? = some b →
@@ -855,8 +856,8 @@ theorem smfFacts_of_maybe_advance
   obtain ⟨htm3, -, ht3, hz3⟩ :=
     maybe_advance_smf_sound_inv
       hterms hinv0 rfl rfl (TagsSound.init ar st2 evVal) (SizesSound.init ar st2 evVal)
-      (fun _ _ _ _ _ h => (BeamcProofs.CertCheck.StartGrows.instrSym_grows h).1)
-      hinv_grow hinv_done hinv_step hinv_jump
+      hstep
+      hinv_grow hinv_done hinv_jump
       (fun _ _ _ _ _ _ _ _ h => BeamcProofs.CertCheck.SmfBridge.justifies_grows h)
       htake hma
   exact smfFacts_of_sound htm3 hfm hagree hnoOvf hsmall hwf hty ht3 hz3 hnf
