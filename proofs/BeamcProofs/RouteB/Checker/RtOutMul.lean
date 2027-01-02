@@ -407,7 +407,7 @@ theorem mul_vals (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
         decide)
   · exfalso
     rcases BeamcProofs.CertCheck.CutWalk.raised_call_exc hA hsS (hpc := hpc) (hpx := hpx) h1s h2s hrais with
-      ⟨d0, m0, fn0, xs0, t0, hins0⟩ | ⟨ds0, fn0, xs0, t0, hins0, -⟩ | ⟨ds0, pa0, t0, hins0⟩ <;>
+      ⟨d0, m0, fn0, xs0, t0, hins0⟩ | ⟨ds0, fn0, xs0, t0, hins0, -⟩ | ⟨ds0, pa0, t0, hins0⟩ | ⟨ds0, pa0, t0, hins0⟩ <;>
     · obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ :=
         BeamcProofs.CertCheck.CutWalk.raisedAt_exc h2s hrais
       obtain rfl := Option.some.inj (hins0.symm.trans hins)
@@ -446,23 +446,16 @@ theorem mul_vals (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
             certcheck_mach.path_check.B_CALL_APPLY at ia
           simp at ia)
     rcases hresB with ⟨hkind, key, psp, a3p, rr, w1p, psq, a3, hkey, hpb, -, hlen, hexc, hbind⟩ |
-      ⟨-, key, _, _, _, _, handler, _, hpb, -, -, hisbo, -⟩
+      ⟨-, key, _, _, _, _, handler, _, hpb, -, -, hisbo⟩
     swap
     · exfalso
       have ia' : IsAnyArith key.1 := (hopOf hpb) ▸ ia
-      rcases ia' with (hadd | hsub) | hmul
-      · rw [hadd] at hisbo
-        unfold certcheck_mach.path_check.is_prim_branch_only certcheck_mach.path_check.B_PRIM
-          mach_verify.segprod.B_ADD at hisbo
-        simp at hisbo
-      · rw [hsub] at hisbo
-        unfold certcheck_mach.path_check.is_prim_branch_only certcheck_mach.path_check.B_PRIM
-          mach_verify.segprod.B_SUB at hisbo
-        simp at hisbo
-      · rw [hmul] at hisbo
-        unfold certcheck_mach.path_check.is_prim_branch_only certcheck_mach.path_check.B_PRIM
-          mach_verify.segprod.B_MUL at hisbo
-        simp at hisbo
+      rcases hisbo with ⟨hisbo, -⟩ | ⟨hisbo, -⟩ <;>
+        rcases ia' with (hadd | hsub) | hmul <;>
+        (first | rw [hadd] at hisbo | rw [hsub] at hisbo | rw [hmul] at hisbo) <;>
+        simp [certcheck_mach.path_check.is_prim_branch_only, certcheck_mach.path_check.is_bs_start_branch_only,
+          certcheck_mach.path_check.B_PRIM, certcheck_mach.path_check.B_BS_START,
+          mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB, mach_verify.segprod.B_MUL] at hisbo
     rw [hbu, hsb] at hbk; cases hbk
     have ia' : IsAnyArith key.1 := (hopOf hpb) ▸ ia
     have bd : (BeamcProofs.SsaSym.Ext.absArena a).length < BeamcProofs.SsaSym.NONE := by
@@ -813,6 +806,12 @@ theorem out_arith_mul (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
           obtain ⟨hopE, -, -, -⟩ := iter_args hi' ha BS.kind
           rw [hopE] at h
           unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_MUL at h
+          simp at h)
+        (by
+          intro h
+          obtain ⟨hopE, -, -, -⟩ := iter_args hi' ha BS.kind
+          rw [hopE] at h
+          unfold certcheck_mach.path_check.B_BS_START mach_verify.segprod.B_MUL at h
           simp at h)
         (BeamcProofs.RouteB.Checker.BarTgtRun.barStackOk_rt S cs hereS fk hopP)
       refine ⟨T.1, T.2.1, fun bar hbar r' hr' => ?_⟩

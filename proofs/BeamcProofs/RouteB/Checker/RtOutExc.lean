@@ -365,7 +365,7 @@ theorem runs_prim (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs σt)
     (H : BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args cl)
     (nar : NotArith cl) (nfa : BeamcProofs.RouteB.Checker.CallResume.NotFunArity cl)
-    (nbs : ∀ n, cl.op ≠ .CallRt .BsStartMatch n := by first | (intro _ h; simp [*] at h) | exact fun _ _ => nomatch ‹_›)
+    (nbs : ∀ n, cl.op ≠ .CallRt .BsStartMatch n)
     {σ1 σ' : State World} {tr1 tr_s : Trace}
     (run : ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1)
     (stop : AtBarrier (P.X g).f (P.X g).base σ1) {b k : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock}
@@ -479,7 +479,7 @@ theorem prim_tgt (R0 : Reads) (S : ProgStat P mabi row sigs) (r : RunStat R) (x8
     (BeamcProofs.CertCheck.NoFresh.noFresh_of_accepted_notMap R0 CutStepGlue.gcGrows H.path.2.2.1 H.path.2.1 H.tgt H.hpc
       H.hs ((S.fn g hg).fwd ci H.hs) H.iter H.event H.facts2 notMap
       (by have hopB := (BeamcProofs.RouteB.Checker.GuardPreRun.iter_args H.iter ha B.kind).1
-          intro h; rw [hopB] at h; unfold certcheck_mach.path_check.B_PRIM certcheck_mach.path_check.B_BS_START at h; decide))
+          intro h; rw [hopB] at h; unfold certcheck_mach.path_check.B_BS_START at h; decide))
     stOk, seenB⟩
   · rintro _ ⟨j, -, rfl⟩
     show (R.T.st kr).m.mem.read64 (pin.ctx + _) =
@@ -3792,7 +3792,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             (BeamcProofs.CertCheck.NoFresh.noFresh_of_accepted_notMap R0 CutStepGlue.gcGrows H.path.2.2.1 H.path.2.1 H.tgt
               H.hpc H.hs (F.fwd ci H.hs) H.iter H.event H.facts2 notMap
               (by have hopB := (BeamcProofs.RouteB.Checker.GuardPreRun.iter_args H.iter ha2 B2.kind).1
-                  intro h; rw [hopB] at h; unfold certcheck_mach.path_check.B_PRIM certcheck_mach.path_check.B_BS_START at h; decide))
+                  intro h; rw [hopB] at h; unfold certcheck_mach.path_check.B_BS_START at h; decide))
             (BeamcProofs.RouteB.Checker.BarTgtRun.barStackOk_rt S cs hereS fk hopP)
           refine ⟨T, fun bar hbar => .inr ?_⟩
           rw [seenB]
@@ -3933,7 +3933,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           | none => rfl
           | some x => exact absurd (free1.symm.trans (pk1.caught x hc)) (by simp)
         exact .returned land (homeCsr P.arch P.prog (R.T.st k'.1))
-          (runs_prim R0 S hg hI H0 (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) nfa run stop QM.hb QM.hk QM.pc hs1 rfl (hev.trans htr)
+          (runs_prim R0 S hg hI H0 (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) nfa (fun _ h => by rw [hcop] at h; cases h) run stop QM.hb QM.hk QM.pc hs1 rfl (hev.trans htr)
             (stack_makeFun S x86 cs rfl hereS hereE hcal' next (.inr sem) sat stack (pk.trans pk1) freeE) tgt)
           fun ent => entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcal' next sat homes
             (fun h => by rw [coll] at h; cases h) stack.2.1 ent
@@ -4296,7 +4296,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           (BeamcProofs.CertCheck.NoFresh.noFresh_of_accepted_notMap R0 CutStepGlue.gcGrows H.path.2.2.1 H.path.2.1 H.tgt
             H.hpc H.hs (F.fwd ci H.hs) H.iter H.event H.facts2 notMap
             (by have hopB := (BeamcProofs.RouteB.Checker.GuardPreRun.iter_args H.iter ha2 B2.kind).1
-                intro h; rw [hopB] at h; unfold certcheck_mach.path_check.B_PRIM certcheck_mach.path_check.B_BS_START at h; decide))
+                intro h; rw [hopB] at h; unfold certcheck_mach.path_check.B_BS_START at h; decide))
           (BeamcProofs.RouteB.Checker.BarTgtRun.barStackOk_rt S cs hereS fk hopP)
         refine ⟨T, fun bar hbar => .inr ?_⟩
         rw [seenB]
@@ -4378,7 +4378,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           (BeamcProofs.CertCheck.NoFresh.noFresh_of_accepted_notMap R0 CutStepGlue.gcGrows H.path.2.2.1 H.path.2.1 H.tgt
             H.hpc H.hs (F.fwd ci H.hs) H.iter H.event H.facts2 notMap
             (by have hopB := (BeamcProofs.RouteB.Checker.GuardPreRun.iter_args H.iter ha2 B2.kind).1
-                intro h; rw [hopB] at h; unfold certcheck_mach.path_check.B_PRIM certcheck_mach.path_check.B_BS_START at h; decide))
+                intro h; rw [hopB] at h; unfold certcheck_mach.path_check.B_BS_START at h; decide))
         have hnotRawD : ¬ BeamcProofs.SsaSym.Ext.RawId (P.X g).f d := by
           intro hrw
           have here : Defines (P.X g).f d bM (some kbM) := ⟨sbM, _, QM.hb, QM.hk, hd'⟩
@@ -4441,7 +4441,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         | none => rfl
         | some x => exact absurd (free1.symm.trans (pk1.caught x hc)) (by simp)
       exact .returned land (homeCsr P.arch P.prog (R.T.st k'.1))
-        (runs_prim R0 S hg hI H0 (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) nfa run stop QM.hb QM.hk QM.pc hs1 rfl (hev.trans htr)
+        (runs_prim R0 S hg hI H0 (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) nfa (fun _ h => by rw [hcop] at h; cases h) run stop QM.hb QM.hk QM.pc hs1 rfl (hev.trans htr)
           (stack_makeFun S x86 cs rfl hereS hereE hcal' next (.inr sem) sat stack (pk.trans pk1) freeE) tgt)
         fun ent => entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcal' next sat homes
           (fun h => by rw [coll] at h; cases h) stack.2.1 ent
@@ -4832,7 +4832,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               (BeamcProofs.CertCheck.NoFresh.noFresh_of_accepted_notMapFail R0 CutStepGlue.gcGrows H.path.2.2.1 H.path.2.1 H.tgt
                 H.hpc H.hs (F.fwd ci H.hs) H.iter H.event H.facts2 notMapFail
                 (by have hopB := (BeamcProofs.RouteB.Checker.GuardPreRun.iter_args H.iter ha2 B2.kind).1
-                    intro h; rw [hopB] at h; unfold certcheck_mach.path_check.B_PRIM certcheck_mach.path_check.B_BS_START at h; decide))
+                    intro h; rw [hopB] at h; unfold certcheck_mach.path_check.B_BS_START at h; decide))
               (BeamcProofs.RouteB.Checker.BarTgtRun.barStackOk_rt S cs hereS fk hopP)
             refine ⟨T, fun bar hbar => .inr ?_⟩
             rw [seenB]
@@ -4964,7 +4964,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             | none => rfl
             | some x => exact absurd (free1.symm.trans (hpk'.caught x hc)) (by simp)
           exact .returned land (homeCsr P.arch P.prog (R.T.st k'.1))
-            (runs_prim R0 S hg hI H0 (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) nfa run stop QM.hb QM.hk QM.pc hs1 rfl (hev.trans htr)
+            (runs_prim R0 S hg hI H0 (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) nfa (fun _ h => by rw [hcop] at h; cases h) run stop QM.hb QM.hk QM.pc hs1 rfl (hev.trans htr)
               (stack_makeFun S x86 cs rfl hereS hereE hcal' next (.inr sem) sat stack (pk.trans hpk') freeE) tgt)
             fun ent => entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcal' next sat homes
               (fun h => by rw [coll] at h; cases h) stack.2.1 ent
@@ -6473,7 +6473,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           | none => rfl
           | some x => exact absurd (free1.symm.trans (hpk'.caught x hc)) (by simp)
         exact .returned land (homeCsr P.arch P.prog (R.T.st k'.1))
-          (runs_prim R0 S hg hI H0 (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) nfa run stop QM.hb QM.hk QM.pc hs1'.1 hs1'.2 (hev.trans htr)
+          (runs_prim R0 S hg hI H0 (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) nfa (fun _ h => by rw [hcop] at h; cases h) run stop QM.hb QM.hk QM.pc hs1'.1 hs1'.2 (hev.trans htr)
             (stack_makeFun S x86 cs rfl hereS hereE hcal' next (.inr sem) sat stack (pk.trans hpk') freeE) tgt)
           fun ent => entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcal' next sat homes
             (fun h => by rw [coll] at h; cases h) stack.2.1 ent
@@ -6972,6 +6972,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 rw [hri_cl, hr1] at hr1'; cases hr1'
                 rw [hdesc] at hdesc'
                 cases (Prod.mk.inj (Option.some.inj (Result.ok_injective hdesc'))).1)
+              (fun _ h => by rw [hcop] at h; cases h)
               run stop Q.hb Q.hk Q.pc hs1 rfl (hev.trans htr)
               (stack_makeFun S x86 cs rfl hereS hereE hcal' next (.inr sem) sat stack
                 (pk.trans ⟨rfl, rfl, rfl, rfl, id, fun _ h => h⟩) freeE) tgt) ent
@@ -7248,7 +7249,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
       · show _ = some (FullVal.tuple (.atom (P.X g).prog.literals.rawMark :: _))
         rw [eP]
   refine .returned land (homeCsr P.arch P.prog (R.T.st k'.1)) ?_ ent
-  exact runs_prim R0 S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) nfa
+  exact runs_prim R0 S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) nfa (fun _ h => by rw [hcop] at h; cases h)
     run stop Q.hb Q.hk Q.pc hs1 rfl (hev.trans htr)
     (stack_makeFun S x86 cs rfl hereS hereE hcal' next (.inr sem) sat stack (pk.trans pk1) freeE) tgt
 

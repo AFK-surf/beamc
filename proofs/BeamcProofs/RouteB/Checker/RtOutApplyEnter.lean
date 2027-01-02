@@ -259,12 +259,25 @@ theorem resume_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunS
       rcases which with ⟨rfl, -⟩ | ⟨rfl, -⟩
       · exact absurd hopB (by unfold mach_verify.segprod.B_TAIL_APPLY certcheck_mach.path_check.B_PRIM; decide)
       · exact absurd hopB (by unfold mach_verify.segprod.B_CALL_APPLY certcheck_mach.path_check.B_PRIM; decide)
+    have notBs : op ≠ certcheck_mach.path_check.B_BS_START := by
+      intro hopB
+      obtain ⟨_, _, _, _, _, _, _, _, _, -, -, -, -, -, -, hk, -⟩ :=
+        apply_step (F.table.inv ci H.hs) (F.table.noErr ci H.hs) H.call hcop ha
+      obtain ⟨est, -⟩ := barrier_at H.iter
+      have ha' : ((P.X g).segs.val[ci.val]'H.hs).steps.val[step.val]? = some a := by
+        rw [show step.val = y.2.2.1.step.val from congrArg (·.val) est]
+        exact ha
+      have eop := BeamcProofs.CertCheck.CutEndLabel.barrierEv_op H.iter ha' hk
+      rw [← eop] at hopB
+      rcases which with ⟨rfl, -⟩ | ⟨rfl, -⟩
+      · exact absurd hopB (by unfold mach_verify.segprod.B_TAIL_APPLY certcheck_mach.path_check.B_BS_START; decide)
+      · exact absurd hopB (by unfold mach_verify.segprod.B_CALL_APPLY certcheck_mach.path_check.B_BS_START; decide)
     refine ⟨barTgt_core R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H (.inr ⟨_, hcop⟩) named ha BS
       (by omega : k.1 ≤ kr) hin' trav.1 pc (σv := movePc (R.T.st kr) (cl.pos.val + 1)) cbV
       (cbV.rootsMove S.ret.row.collects) seenV
-      (MachEv.heapView_congr rfl rfl rfl) rfl (.inl ⟨v, hv⟩) resTy notMap stOk, fun bar hbar => ?_⟩
+      (MachEv.heapView_congr rfl rfl rfl) rfl (.inl ⟨v, hv⟩) resTy notMap notBs stOk, fun bar hbar => ?_⟩
     rw [seenV]
-    exact held_core R0 S hg H ha BS (R' := Reads.ofState (movePc (R.T.st kr) (cl.pos.val + 1)).m) rfl hbar notMap
+    exact held_core R0 S hg H ha BS (R' := Reads.ofState (movePc (R.T.st kr) (cl.pos.val + 1)).m) rfl hbar notMap notBs
   obtain ⟨σ2, tr2, σ', -, -, -, rfl, -, -, inv⟩ :=
     inv_call R0 CutStepGlue.gcGrows CutStepGlue.gcGrows.2 F.call FF.link FF.lits FF.paths FF.acc hp hx hl hsrc hI runs
       (r.opens (g := g) trav.1 _ _)
@@ -1698,18 +1711,10 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
         dsimp only at hop0
         unfold certcheck_mach.path_check.B_CALL_FUN mach_verify.segprod.B_CALL_APPLY at hop0
         cases hop0
-      · obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-        split at hkey
-        · obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-          split at hkey
-          · cases Result.ok_injective hkey
-          · obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-            have e := Option.some.inj (Result.ok_injective hkey)
-            rw [← e] at hop0
-            dsimp only at hop0
-            unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_CALL_APPLY at hop0
-            cases hop0
-        · cases Result.ok_injective hkey
+      · rcases BeamcProofs.CertCheck.SrcSteps.barrier_key_prim_op pr'.hkey with e | e | e <;>
+          (rw [e] at hop0; dsimp only at hop0;
+           simp only [certcheck_mach.path_check.B_BS_START, certcheck_mach.path_check.B_BS_MATCH,
+             certcheck_mach.path_check.B_PRIM, mach_verify.segprod.B_CALL_APPLY] at hop0; cases hop0)
     · rw [hopE] at hop0; unfold certcheck_mach.path_check.B_CALL_BIF mach_verify.segprod.B_CALL_APPLY at hop0; cases hop0
     · rw [hopE] at hop0; unfold certcheck_mach.path_check.B_TAIL_APPLY mach_verify.segprod.B_CALL_APPLY at hop0; cases hop0
     · rw [hopE] at hop0; unfold certcheck_mach.path_check.B_TAIL_FUN mach_verify.segprod.B_CALL_APPLY at hop0; cases hop0
@@ -2356,6 +2361,8 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
             (by rw [hopE2]; unfold mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_MUL; decide)
             (by rw [hopE2]; unfold mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_CALL_DIRECT; decide)
             (by rw [hopE2]; unfold BeamcProofs.CertCheck.CutWalk.IsFunArity mach_verify.segprod.B_CALL_APPLY certcheck_mach.path_check.B_PRIM; intro ⟨h, _⟩; exact absurd h (by decide))
+            (by rw [hopE2]; unfold mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_BS_START; decide)
+            (by rw [hopE2]; unfold mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_BS_MATCH; decide)
             (by intro h; rw [hopE2] at h; unfold mach_verify.segprod.B_CALL_APPLY certcheck_mach.path_check.B_TAIL_APPLY at h; cases h)
             H'.body seenA2 H'.facts H'.noNew F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap
             (by rw [eA]; exact al8) (by rw [eA]; exact hnc) hresE2 nn2
@@ -2380,15 +2387,18 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
       have hnotMap2 : ¬ (op' = certcheck_mach.path_check.B_PRIM ∧ imm'.val[0]? = some 11#u64) := by
         obtain ⟨hopE2, -⟩ := GuardPreRun.iter_args H'.iter haStep2 (hexp ▸ hstep_k2)
         intro h; rw [hopE2] at h; unfold mach_verify.segprod.B_CALL_APPLY certcheck_mach.path_check.B_PRIM at h; cases h.1
+      have hnotBs2 : op' ≠ certcheck_mach.path_check.B_BS_START := by
+        obtain ⟨hopE2, -⟩ := GuardPreRun.iter_args H'.iter haStep2 (hexp ▸ hstep_k2)
+        intro h; rw [hopE2] at h; unfold mach_verify.segprod.B_CALL_APPLY certcheck_mach.path_check.B_BS_START at h; cases h
       refine ⟨barTgt_core R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H' (.inl ⟨f, hcop⟩) named haStep2 BS2
         (by omega : k.1 ≤ kr) hinKr trav.1 pcT (σv := movePc (R.T.st kr) (cl.pos.val + 1)) cbV
         (cbV.rootsMove S.ret.row.collects) seenV
-        (MachEv.heapView_congr rfl rfl rfl) rfl (.inl ⟨v, hv⟩) resTy2 hnotMap2
+        (MachEv.heapView_congr rfl rfl rfl) rfl (.inl ⟨v, hv⟩) resTy2 hnotMap2 hnotBs2
         (BeamcProofs.RouteB.Checker.BarTgtRun.barStackOk_of_here S cs hereS fk (fun _ =>
           Eq.mp (congrArg₂ (fun a b => dep a b = true) fk rfl) upS)),
         fun bar hbar => ?_⟩
       rw [seenV]
-      exact held_core R0 S hg H' haStep2 BS2 (R' := Reads.ofState (movePc (R.T.st kr) (cl.pos.val + 1)).m) rfl hbar hnotMap2
+      exact held_core R0 S hg H' haStep2 BS2 (R' := Reads.ofState (movePc (R.T.st kr) (cl.pos.val + 1)).m) rfl hbar hnotMap2 hnotBs2
     obtain ⟨σ2, tr2, σ', -, -, -, rfl, -, -, inv⟩ :=
       inv_call R0 CutStepGlue.gcGrows CutStepGlue.gcGrows.2 F.call FF.link FF.lits FF.paths FF.acc hp hx hl hsrc hI runs
         (r.opens (g := g) trav.1 _ _)
