@@ -175,7 +175,7 @@ theorem bars_prefix_of_tgt_event (R : Reads) {X : CutCtx World} {pi ci : Std.Usi
       ((ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps') :=
     (Relation.ReflTransGen.single (.iter hi)).tail (.event hte)
   obtain ⟨C, hC⟩ := BeamcProofs.CertCheck.CutWalk.bars_grow R
-    (BeamcProofs.CertCheck.CutWalk.rtg_rest hz run BeamcProofs.CertCheck.CutWalk.end_stuck)
+    (BeamcProofs.CertCheck.WalkRecord.rtg_rest hz run BeamcProofs.CertCheck.WalkRecord.end_stuck)
   simp only at hC
   rw [show psS0.bars = psE.bars from congrArg (·.1) hlog, hC]
   exact List.prefix_append _ _
@@ -190,10 +190,12 @@ private theorem src_walk_hsrc_edge_term
     BeamcProofs.RouteB.Cut.Word.EdgeTerm sb.term := by
   unfold certcheck_mach.path_check.src_term at h
   obtain ⟨blk, hblk, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨hlt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hblk
-  have heq : blk = sb := Option.some.inj ((List.getElem?_eq_getElem hlt).symm.trans hb)
+  obtain ⟨hlt, hblk_eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hblk
+  have heq : blk = sb := by
+    rw [hblk_eq]
+    exact Option.some.inj ((List.getElem?_eq_getElem hlt).symm.trans hb)
   subst heq
-  cases htm : sb.term with
+  cases htm : blk.term with
   | Jump d a' => exact .inl (.inl ⟨d, a', rfl⟩)
   | Branch c t1 a1 t2 a2 => exact .inl (.inr ⟨c, t1, a1, t2, a2, rfl⟩)
   | Switch val kind cs df da => exact .inr ⟨val, kind, cs, df, da, rfl⟩
