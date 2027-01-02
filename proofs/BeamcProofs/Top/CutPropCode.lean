@@ -312,8 +312,7 @@ private theorem not_propBlock_of_trampShapeAt {p : mach_verify.segprod.Prod}
   have hlt1 : i1 < alloc.vec.Vec.len mf.ops := by change i1.val < mf.ops.val.length; omega
   rw [if_pos (by decide : (0#u8 : U8) < 3#u8), if_pos hlt1,
     idx_eq (by rw [hi1v]; exact hop7)] at hst
-  simp only [Std.bind_ok] at hst
-  rw [if_pos rfl] at hst
+  simp only [Std.bind_ok, ite_true] at hst
   by_cases hrc : r0 = p.ri.cret
   swap
   · rw [if_neg hrc] at hst
@@ -322,7 +321,7 @@ private theorem not_propBlock_of_trampShapeAt {p : mach_verify.segprod.Prod}
     dsimp only at hst
     rw [show loop _ (4#u8, i2, false) = ok 4#u8 from loop_four i2 false] at hst
     cases Result.ok_injective hst
-  rw [if_pos hrc, if_pos rfl] at hst
+  rw [if_pos hrc] at hst
   have hst1 : ∃ s1 : U8, (s1 = 1#u8 ∨ s1 = 2#u8) ∧
       ∃ i2 : Usize, i2.val = at_.val + 2 ∧
         mach_verify.segprod.prop_from_loop p.ri.pool p.ri.falloc p.ri.args p.ri.rets p.ri.s0 p.ri.s1 p.ri.sp
