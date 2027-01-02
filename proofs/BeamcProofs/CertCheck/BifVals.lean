@@ -3596,11 +3596,9 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
     have Fe : Fr a3 z'.1 := BeamcProofs.RouteB.Checker.SrcFrame.gt_exc_decide _ hex
     have Fz : Fr z.1 a2 := (BeamcProofs.RouteB.Checker.SrcFrame.gt_syms _ hsy).trans
       (BeamcProofs.RouteB.Checker.SrcFrame.gt_instr_sym _ hsym)
-    have hbd_len : z'.1.nodes.val.length < BeamcProofs.SsaSym.NONE :=
-      Nat.lt_of_le_of_lt (Nat.le_add_right _ 4) fF.2.1
     have bd : (absArena z'.1).length < BeamcProofs.SsaSym.NONE := by
-      change z'.1.nodes.val.map _ |>.length < BeamcProofs.SsaSym.NONE
-      rw [List.length_map]; exact hbd_len
+      simp only [absArena, List.length_map, BeamcProofs.SsaSym.NONE]
+      exact Nat.lt_of_le_of_lt (Nat.le_add_right _ 4) fF.2.1
     have bd3 : (absArena a3).length < BeamcProofs.SsaSym.NONE :=
       Nat.lt_of_le_of_lt (Fe.2 fF.1.2.2.1 bd).length_le bd
     have preA : ar.nodes.val <+: a3.nodes.val := ((p1.trans p2).trans p3).trans
