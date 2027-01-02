@@ -1172,16 +1172,13 @@ private theorem atBarrier_of_pairsAt {X : CutCtx World} {pi ci : Std.Usize}
             unfold mach_verify.segprod.bif_imm
             simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, bind_ok]
             unfold mach_verify.segprod.two
-            simp only [alloc.vec.Vec.new, alloc.vec.Vec.push, bind_ok]
-            have h1 : 1 ≤ U32.max ∨ 1 ≤ Usize.max := Or.inl (by simp [U32.max])
-            have h2 : ([UScalar.cast .U64 m] : List U64).length < U32.max ∨ ([UScalar.cast .U64 m] : List U64).length < Usize.max := Or.inl (by simp [U32.max])
-            rw [dif_pos h1]; simp only [bind_ok]
-            rw [dif_pos h2]; exact ⟨_, rfl⟩
+            have h1 : 1 ≤ U32.max ∨ 1 ≤ Usize.max := Or.inl (by show 1 ≤ 2 ^ 32 - 1; decide)
+            have h2 : ([UScalar.cast .U64 m] : List U64).length < U32.max ∨ ([UScalar.cast .U64 m] : List U64).length < Usize.max :=
+              Or.inl (by show 1 < 2 ^ 32 - 1; decide)
+            exact ⟨_, by simp [alloc.vec.Vec.new, alloc.vec.Vec.push, lift, h1, h2]⟩
           obtain ⟨v, hv⟩ := hv
           rw [hv]; simp only [bind_ok]
-          have hcl : alloc.vec.CloneVec.clone BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone bargs = ok bargs :=
-            BeamcProofs.CertCheck.BootRun.vec_clone_id (fun _ => rfl) bargs
-          rw [hcl]; simp only [bind_ok]
+          rw [BeamcProofs.CertCheck.BootRun.vec_clone_id (fun _ => rfl) bargs]; simp only [bind_ok]
           exact ⟨_, rfl⟩
         obtain ⟨key, hkey⟩ := hbk
         exact .inl ⟨k'.val, .CallBif dst m fn bargs exc, key, hins', at1.pc, hkey, rfl, rfl⟩
