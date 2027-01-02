@@ -498,7 +498,7 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
       (fun E ρ φ hc hp => (arm stp ch hstp hch Zn E ρ φ hc hp.1).1 cond th el hk)
   obtain ⟨hsrc, tvr⟩ : SrcPart X c σs pi ci ar0 w0 psT vn (pw pi ar0 w0) sy.epoch.val
       (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) npin) ∧
-      NonLeftTvr X pi ay sy vn σs :=
+      NonLeftTvr X pi psT.src_projs.val ay sy vn σs :=
     match hsrc with
     | .inl h => h
     | .inr ho => (not_srcOff_of_branch (Reads.ofState σt.m) gcG hA ht hpc hsg hi fa

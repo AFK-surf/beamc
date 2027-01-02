@@ -15,6 +15,7 @@ variable {World : Type}
 /-- Derives `NonLeftTvr` from `SrcPart`: the `SrcLeft` branch contradicts `¬ AtLeftTerm X σs`
 immediately, and the `SrcSync` branch applies `termValRegs_of_envDenote`. -/
 theorem nonLeftTvr_of_srcPart {X : CutCtx World} {c : Nat} {σs : State World} {pi ci : Std.Usize}
+    {sp : List certcheck_mach.path_check.SrcProj}
     {ar0 ar : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
     {st : certcheck_mach.MState} {psT : certcheck_mach.path_check.P}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}
@@ -26,8 +27,8 @@ theorem nonLeftTvr_of_srcPart {X : CutCtx World} {c : Nat} {σs : State World} {
       Lag X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS σs σp →
       SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS →
       psS.next_pair.val = psT.bars.val.length →
-      ar.nodes.val <+: arS.nodes.val ∧ TermsInEnv X pi ar st psS ∧ σp = σs) :
-    NonLeftTvr X pi ar st vn σs := by
+      ar.nodes.val <+: arS.nodes.val ∧ TermsInEnv X pi sp ar st psS ∧ σp = σs) :
+    NonLeftTvr X pi sp ar st vn σs := by
   intro hnl
   rcases hk arS0 psS0 wS0 hs0 with
     ⟨b, k, arS, psS, Es, σp, lag, sy, hnp, -, -, env, -, -, -, ⟨link, vin⟩, hnd, -, -, -, -⟩ |
@@ -43,6 +44,7 @@ theorem nonLeftTvr_of_srcPart {X : CutCtx World} {c : Nat} {σs : State World} {
 /-- At `StartRun`, every `.Val v` node in `st.terms` satisfies `envOf = NONE ∧ readable = true`
 (when `StartRead` covers all `st.terms`), so `TermsInEnv` holds at the start of every path. -/
 theorem termsInEnv_start {X : CutCtx World} {pi : Std.Usize} {c : Nat}
+    {sp : List certcheck_mach.path_check.SrcProj}
     {ar0 ar3 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 w1 : Std.U64}
     {st : certcheck_mach.MState} {env : alloc.vec.Vec Std.U32} {rd : alloc.vec.Vec Bool}
     {lits : certcheck_word.Lits} {ps0 : certcheck_mach.path_check.P}
@@ -50,8 +52,8 @@ theorem termsInEnv_start {X : CutCtx World} {pi : Std.Usize} {c : Nat}
     (hps_env : ps0.env = env) (hps_rd : ps0.readable = rd)
     (hread_of : ∀ w v, w ∈ st.terms.val → ar3.nodes.val[w.val]? = some (.Val v) →
       rd.val[v.val]? = some true ∧ v.val < X.f.val_types.val.length) :
-    TermsInEnv X pi ar3 st ps0 := by
-  intro _ _ w v hw hwv
+    TermsInEnv X pi sp ar3 st ps0 := by
+  intro _ _ w v hw hwv _
   obtain ⟨hread, hlt_v⟩ := hread_of w v hw hwv
   have hspec_e := alloc.vec.Vec.resize_spec core.clone.CloneU32 (alloc.vec.Vec.new Std.U32)
     (alloc.vec.Vec.len X.f.val_types) ssa_sym.sym.NONE rfl
@@ -68,10 +70,11 @@ theorem termsInEnv_start {X : CutCtx World} {pi : Std.Usize} {c : Nat}
 /-- `TermsInEnv` is preserved across any arena prefix and target state update whose `.Val` nodes in
 `st'.terms` either came from `st.terms` or are bound in `envOf psS'`. -/
 theorem termsInEnv_step {X : CutCtx World} {pi : Std.Usize}
+    {sp : List certcheck_mach.path_check.SrcProj}
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {st st' : certcheck_mach.MState}
     {psS psS' : certcheck_mach.path_check.P}
-    (htie : TermsInEnv X pi ar st psS)
+    (htie : TermsInEnv X pi sp ar st psS)
     (hmem : ∀ (w : Std.U32) (v : BeamcCore.Opt.ssa.ValId),
       w ∈ st'.terms.val → ar'.nodes.val[w.val]? = some (.Val v) →
       (w ∈ st.terms.val ∧ ar.nodes.val[w.val]? = some (.Val v)) ∨
@@ -83,22 +86,23 @@ theorem termsInEnv_step {X : CutCtx World} {pi : Std.Usize}
       (((BeamcProofs.SsaSym.Ext.envOf psS')[v.val]? = some w.val ∧ w.val ≠ BeamcProofs.SsaSym.NONE) ∨
         ((BeamcProofs.SsaSym.Ext.envOf psS')[v.val]? = some BeamcProofs.SsaSym.NONE ∧
           psS'.readable.val[v.val]? = some true))) :
-    TermsInEnv X pi ar' st' psS' := by
-  intro hpc hnd w v hw hwv
+    TermsInEnv X pi sp ar' st' psS' := by
+  intro hpc hnd w v hw hwv hq
   rcases hmem w v hw hwv with ⟨hw0, hwv0⟩ | hbound
-  · exact hkeep v w (htie hpc hnd w v hw0 hwv0)
+  · exact hkeep v w (htie hpc hnd w v hw0 hwv0 hq)
   · exact .inl hbound
 
 /-- `apply_src_projs` with empty `src_proj_words` preserves `TermsInEnv`. -/
 theorem termsInEnv_apply_src_projs {X : CutCtx World} {pi : Std.Usize}
+    {sp : List certcheck_mach.path_check.SrcProj}
     {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {st st1 : certcheck_mach.MState}
     {ps ps1 psS : certcheck_mach.path_check.P} {at_ : Std.U32}
     (h : certcheck_mach.path_check.apply_src_projs ar st ps at_ = ok (ar1, st1, ps1))
     (hov : ar1.overflow = false)
     (htIn0 : ∀ t ∈ st.terms.val, t.val < ar.nodes.val.length)
     (hpw0 : ps.src_proj_words.val = [])
-    (htie : TermsInEnv X pi ar st psS) :
-    TermsInEnv X pi ar1 st1 psS := by
+    (htie : TermsInEnv X pi sp ar st psS) :
+    TermsInEnv X pi sp ar1 st1 psS := by
   refine termsInEnv_step htie (fun w v hw hwv => ?_) (fun _ _ h => h)
   have hpre : ar.nodes.val <+: ar1.nodes.val :=
     (BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields h).1
@@ -115,12 +119,13 @@ theorem termsInEnv_apply_src_projs {X : CutCtx World} {pi : Std.Usize}
 /-- A `WalkRun` preserves `TermsInEnv` whenever each `iter` and `event` step only introduces
 `.Val` nodes into `st.terms` that are already bound in `envOf psS`. -/
 theorem termsInEnv_walkRun {X : CutCtx World} {pi : Std.Usize}
+    {sp : List certcheck_mach.path_check.SrcProj}
     {s : opt_verify.seg.Segment} {choices : Aeneas.Std.Slice Std.U32}
     {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P}
     {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
     {psS : certcheck_mach.path_check.P}
     (hw : WalkRun s choices x0 ps0 n y psT)
-    (h0 : TermsInEnv X pi x0.1 x0.2.1 psS)
+    (h0 : TermsInEnv X pi sp x0.1 x0.2.1 psS)
     (hiter : ∀ y1 y2, BeamcProofs.RouteB.Checker.Walk.Iter s choices y1 y2 →
       ∀ (w : Std.U32) (v : BeamcCore.Opt.ssa.ValId),
         w ∈ y2.2.1.terms.val → y2.1.nodes.val[w.val]? = some (.Val v) →
@@ -133,7 +138,7 @@ theorem termsInEnv_walkRun {X : CutCtx World} {pi : Std.Usize}
         w ∈ st2.terms.val → ar2.nodes.val[w.val]? = some (.Val v) →
         (w ∈ st.terms.val ∧ ar.nodes.val[w.val]? = some (.Val v)) ∨
           ((BeamcProofs.SsaSym.Ext.envOf psS)[v.val]? = some w.val ∧ w.val ≠ BeamcProofs.SsaSym.NONE)) :
-    TermsInEnv X pi y.1 y.2.1 psS := by
+    TermsInEnv X pi sp y.1 y.2.1 psS := by
   induction hw with
   | refl => exact h0
   | iter _ hi ih =>
@@ -552,9 +557,10 @@ theorem terms_val_of_tgt_event_gc (R : BeamcProofs.SsaSym.W.Reads)
 /-- On a `src_row` step that binds `defs` and does not clear prior entries, `TermsInEnv` is
 monotone in the source-side state (`psS -> psS'`). -/
 theorem termsInEnv_of_env_keep {X : CutCtx World} {pi : Std.Usize}
+    {sp : List certcheck_mach.path_check.SrcProj}
     {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState}
     {psS psS' : certcheck_mach.path_check.P}
-    (htie : TermsInEnv X pi ar st psS)
+    (htie : TermsInEnv X pi sp ar st psS)
     (henv : ∀ (v w : Nat),
       ((BeamcProofs.SsaSym.Ext.envOf psS)[v]? = some w ∧ w ≠ BeamcProofs.SsaSym.NONE) →
       ((BeamcProofs.SsaSym.Ext.envOf psS')[v]? = some w ∧ w ≠ BeamcProofs.SsaSym.NONE))
@@ -563,9 +569,9 @@ theorem termsInEnv_of_env_keep {X : CutCtx World} {pi : Std.Usize}
         psS.readable.val[v]? = some true) →
       ((BeamcProofs.SsaSym.Ext.envOf psS')[v]? = some BeamcProofs.SsaSym.NONE ∧
         psS'.readable.val[v]? = some true)) :
-    TermsInEnv X pi ar st psS' := by
-  intro hpc hnd w v hw hwv
-  rcases htie hpc hnd w v hw hwv with h1 | h2
+    TermsInEnv X pi sp ar st psS' := by
+  intro hpc hnd w v hw hwv hq
+  rcases htie hpc hnd w v hw hwv hq with h1 | h2
   · exact .inl (henv v.val w.val h1)
   · exact .inr (hrd v.val h2)
 
@@ -2163,5 +2169,327 @@ theorem src_projs_start_ok_spec {ps : certcheck_mach.path_check.P} {start_rd : A
           simpa [hlen_sp] using hge
         omega
       exact inv j this p hj hat hsrd
+
+/-- `v` is NOT in the start-readable state (`envOf = NONE ∧ readable = true`):
+either `readable[v] ≠ some true`, or `envOf[v]` holds a non-`NONE` node.
+Every `src_walk` step preserves `NotStartRd` forward. -/
+def NotStartRd (ps : certcheck_mach.path_check.P) (v : Nat) : Prop :=
+  ps.readable.val[v]? ≠ some true ∨
+    ∃ w, (BeamcProofs.SsaSym.Ext.envOf ps)[v]? = some w ∧ w ≠ BeamcProofs.SsaSym.NONE
+
+theorem envRd_of_not_notStartRd {ps : certcheck_mach.path_check.P} {v : Nat}
+    (h : ¬ NotStartRd ps v) (hlt : v < (BeamcProofs.SsaSym.Ext.envOf ps).length) :
+    (BeamcProofs.SsaSym.Ext.envOf ps)[v]? = some BeamcProofs.SsaSym.NONE ∧
+    ps.readable.val[v]? = some true := by
+  have hrd : ps.readable.val[v]? = some true :=
+    Classical.byContradiction fun hne => h (.inl hne)
+  refine ⟨?_, hrd⟩
+  rw [List.getElem?_eq_getElem hlt]
+  congr 1
+  exact Classical.byContradiction fun hne =>
+    h (.inr ⟨(BeamcProofs.SsaSym.Ext.envOf ps)[v]'hlt, List.getElem?_eq_getElem hlt, hne⟩)
+
+/-- `clear_defs` preserves `NotStartRd` for every value `v` (including cleared values, since
+`clear_defs` also sets `readable[u] = false`). -/
+theorem clear_defs_notStartRd {ps ps' : certcheck_mach.path_check.P}
+    {defs : Aeneas.Std.Slice (BeamcCore.Opt.ssa.ValId × Std.U32)}
+    (h : certcheck_mach.path_check.clear_defs ps defs = ok ps') {v : Nat}
+    (h0 : NotStartRd ps v) : NotStartRd ps' v := by
+  unfold certcheck_mach.path_check.clear_defs certcheck_mach.path_check.clear_defs_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (st : certcheck_mach.path_check.P × Std.Usize) => NotStartRd st.1 v)
+    (fun r => NotStartRd r v) ?_ ?_ (ps, 0#usize) _ h0 h
+  · rintro ⟨p, d⟩ ⟨p', d'⟩ hns step
+    unfold certcheck_mach.path_check.clear_defs_loop.body at step; dsimp only at step
+    split at step
+    · obtain ⟨⟨vi, vx⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨u, hu, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨z, back⟩, hm, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      have henv_s := BeamcProofs.SsaSym.Ext.env_set_none hm
+      obtain ⟨⟨ve, vr⟩, hif, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      have e := ControlFlow.cont.inj (Result.ok_injective step)
+      cases e
+      split at hif
+      · obtain ⟨⟨_, back1⟩, hm1, hif⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hif
+        rw [alloc.vec.Vec.index_mut_slice_index] at hm1
+        unfold alloc.vec.Vec.index_mut_usize at hm1
+        obtain ⟨_, -, hm1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hm1
+        obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hm1)
+        have e1 := Result.ok_injective hif
+        simp only [Prod.mk.injEq] at e1
+        obtain ⟨rfl, rfl⟩ := e1
+        by_cases heq : u.val = v
+        · refine .inl ?_
+          subst heq
+          have hlt_r : u.val < p.readable.val.length := by
+            have := UScalar.lt_equiv u (alloc.vec.Vec.len p.readable)
+            assumption
+          simp [alloc.vec.Vec.set_val_eq, List.getElem?_set_self hlt_r]
+        · rcases hns with hrd | ⟨w, hw, hne⟩
+          · exact .inl (by simpa [alloc.vec.Vec.set_val_eq, List.getElem?_set_ne heq] using hrd)
+          · refine .inr ⟨w, ?_, hne⟩
+            change (BeamcProofs.SsaSym.Ext.envOf { p with env := back ssa_sym.sym.NONE })[v]? = _
+            rw [henv_s, List.getElem?_set_ne heq]; exact hw
+      · rename_i hge
+        have e1 := Result.ok_injective hif
+        simp only [Prod.mk.injEq] at e1
+        obtain ⟨rfl, rfl⟩ := e1
+        by_cases heq : u.val = v
+        · refine .inl ?_
+          subst heq
+          simp only [ge_iff_le, UScalar.lt_equiv, _root_.not_lt] at hge
+          have hge' : p.readable.val.length ≤ u.val := hge
+          rw [List.getElem?_eq_none hge']; decide
+        · rcases hns with hrd | ⟨w, hw, hne⟩
+          · exact .inl hrd
+          · refine .inr ⟨w, ?_, hne⟩
+            change (BeamcProofs.SsaSym.Ext.envOf { p with env := back ssa_sym.sym.NONE })[v]? = _
+            rw [henv_s, List.getElem?_set_ne heq]; exact hw
+    · cases Result.ok_injective step
+  · rintro ⟨p, d⟩ r hns step
+    unfold certcheck_mach.path_check.clear_defs_loop.body at step; dsimp only at step
+    split at step
+    · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨_, _⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+    · have e := ControlFlow.break_.inj (Result.ok_injective step)
+      subst e; exact hns
+
+/-- `join_row` returning `true` preserves `NotStartRd` for every value `v` (and every pushed
+`saved` index already has `readable[u] = false`). -/
+theorem join_row_notStartRd {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {f : BeamcCore.Opt.ssa.SsaFunction}
+    {ps ps' : certcheck_mach.path_check.P} {ins : BeamcCore.Opt.ssa.SsaInstr}
+    {saved saved' : alloc.vec.Vec (Std.Usize × Std.U32)}
+    (h : certcheck_mach.path_check.join_row ar f ps ins saved = ok (true, ar', ps', saved'))
+    {v : Nat} (h0 : NotStartRd ps v) : NotStartRd ps' v := by
+  obtain ⟨_, _, _, _, -, -, -, -, -, -, tk⟩ := BeamcProofs.SsaSym.Ext.join_row_true h
+  rcases tk with ⟨-, rfl, -⟩ | ⟨-, vi, i1, -, hne_i1, henv, -, -, -, hrd, hlt_v, -⟩
+  · exact h0
+  · by_cases heq : vi.val = v
+    · subst heq
+      refine .inr ⟨i1.val, ?_, hne_i1⟩
+      rw [henv, List.getElem?_set_self hlt_v]
+    · rcases h0 with hrf | ⟨w, hw, hne⟩
+      · exact .inl (by rw [hrd, List.getElem?_set_ne heq]; exact hrf)
+      · exact .inr ⟨w, by rw [henv, List.getElem?_set_ne heq]; exact hw, hne⟩
+
+/-- `bind_params` returning `true` preserves `NotStartRd` for every value `v` whenever every
+edge argument `a[q]` is non-`NONE`. -/
+theorem bind_params_notStartRd {f : BeamcCore.Opt.ssa.SsaFunction}
+    {ps ps' : certcheck_mach.path_check.P} {t : Std.U32} {a : Aeneas.Std.Slice Std.U32}
+    (h : certcheck_mach.path_check.bind_params f ps t a = ok (true, ps'))
+    (hne_a : ∀ q ∈ a.val, q.val ≠ BeamcProofs.SsaSym.NONE)
+    {v : Nat} (h0 : NotStartRd ps v) : NotStartRd ps' v := by
+  obtain ⟨tblk, -, hlen, hrd, -, -, -, hframe, hset⟩ := BeamcProofs.SsaSym.Ext.bind_params_spec h
+  unfold certcheck_mach.path_check.bind_params at h
+  obtain ⟨i, hi, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨sb, hsb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨lt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
+  have hl : ¬ (alloc.vec.Vec.len (f.blocks.val[i.val]'lt).params != Slice.len a) = true := by
+    intro hbad
+    rw [BeamcProofs.SsaSym.Ext.iteB_t hbad h] at h
+    exact by cases Result.ok_injective h
+  have h1 := BeamcProofs.SsaSym.Ext.iteB_f (by
+    cases hc : (alloc.vec.Vec.len (f.blocks.val[i.val]'lt).params != Slice.len a)
+    · rfl
+    · exact (hl hc).elim) h
+  obtain ⟨ps1, hl1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+  obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  unfold certcheck_mach.path_check.bind_params_loop at hl1
+  exact BeamcProofs.Opt.Escape.loop_success _
+    (fun (st : certcheck_mach.path_check.P × Std.Usize) => NotStartRd st.1 v)
+    (fun r => NotStartRd r v) ?_ ?_ (ps, 0#usize) _ h0 hl1
+  · rintro ⟨p, q⟩ ⟨p', q'⟩ hns step
+    unfold certcheck_mach.path_check.bind_params_loop.body at step; dsimp only at step
+    split at step
+    · obtain ⟨prm, hprm, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨u, hu, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      have huv : u.val = prm.val := by
+        simpa [lift] using congrArg UScalar.val (Result.ok_injective hu).symm
+      obtain ⟨aq, haq, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      have haq_mem : aq ∈ a.val := by
+        unfold Slice.index_usize at haq
+        rcases hx : a.val[q.val]? with _ | y
+        · have : a[q]? = a.val[q.val]? := rfl
+          rw [this, hx] at haq; simp at haq
+        · have : a[q]? = a.val[q.val]? := rfl
+          rw [this, hx] at haq
+          rw [← Result.ok_injective haq]
+          exact List.mem_of_getElem? hx
+      obtain ⟨⟨_, back⟩, hm, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      have e := ControlFlow.cont.inj (Result.ok_injective step)
+      cases e
+      rw [alloc.vec.Vec.index_mut_slice_index] at hm
+      unfold alloc.vec.Vec.index_mut_usize at hm
+      obtain ⟨lt_e, -, hm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hm
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hm)
+      by_cases heq : u.val = v
+      · subst heq
+        refine .inr ⟨aq.val, ?_, hne_a aq haq_mem⟩
+        unfold BeamcProofs.SsaSym.Ext.envOf
+        rw [alloc.vec.Vec.set_val_eq, List.map_set, List.getElem?_set_self (by simpa using lt_e)]
+      · rcases hns with hrf | ⟨w, hw, hne⟩
+        · exact .inl hrf
+        · refine .inr ⟨w, ?_, hne⟩
+          unfold BeamcProofs.SsaSym.Ext.envOf at hw ⊢
+          rw [alloc.vec.Vec.set_val_eq, List.map_set, List.getElem?_set_ne heq]
+          exact hw
+    · cases Result.ok_injective step
+  · rintro ⟨p, q⟩ r hns step
+    unfold certcheck_mach.path_check.bind_params_loop.body at step; dsimp only at step
+    split at step
+    · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨_, _⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+    · have e := ControlFlow.break_.inj (Result.ok_injective step)
+      subst e; exact hns
+
+/-- Extract `src_projs_start_ok ps1 start_rd = ok true` from an accepted `path` check
+(`Edge`, `Exit`, and `Raise` arms all enforce it). -/
+theorem path_valid_src_projs_start_ok
+    {ar arOut : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {f : BeamcCore.Opt.ssa.SsaFunction}
+    {cert : BeamcCore.Opt.certfmt.Cert}
+    {abi : certcheck_mach.path_check.Abi}
+    {bifs : Aeneas.Std.Slice (Std.U32 × Std.U32 × Std.Usize)}
+    {segs : Aeneas.Std.Slice opt_verify.seg.Segment}
+    {pi ci : Std.Usize} {w wOut : Std.U64}
+    (h : certcheck_mach.path_check.path ar f cert abi bifs segs pi ci w =
+      ok (opt_verify.VALID, arOut, wOut)) :
+    ∃ (hpc : pi.val < cert.cut.paths.val.length)
+      (hpx : pi.val < cert.paths.val.length)
+      (hci : ci.val < cert.contracts.val.length)
+      (rd start_rd : alloc.vec.Vec Bool)
+      (ar7 : BeamcCore.Opt.ssa_sym.sym.Arena) (psStart : certcheck_mach.path_check.P)
+      (w2 : Std.U64) (fo : certcheck_mach.path_check.SrcOut)
+      (ar8 : BeamcCore.Opt.ssa_sym.sym.Arena) (ps1 : certcheck_mach.path_check.P) (w3 : Std.U64),
+      (∃ v14, alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new Bool)
+          (alloc.vec.Vec.len f.val_types) false = ok v14 ∧
+        certcheck_mach.path_check.mark_readable f cert.contracts.val[ci.val] v14 = ok rd) ∧
+      start_rd = rd ∧
+      certcheck_mach.path_check.src_walk ar7 f cert ci cert.paths.val[pi.val]
+        cert.cut.paths.val[pi.val] psStart w2 = ok (fo, ar8, ps1, w3) ∧
+      (fo = .Bad opt_verify.VALID ∨
+        certcheck_mach.path_check.src_projs_start_ok ps1 (alloc.vec.Vec.deref start_rd) = ok true) := by
+  have hpeel := h
+  unfold certcheck_mach.path_check.path at hpeel
+  obtain ⟨pc, hpc, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+  obtain ⟨px, hpx, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+  obtain ⟨hpcl, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hpc
+  obtain ⟨hpxl, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hpx
+  obtain ⟨k, hk, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+  obtain ⟨hkl, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hk
+  obtain ⟨seg, hseg, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+  obtain ⟨hsegl, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hseg
+  obtain ⟨_, -, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+  obtain ⟨_, -, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+  obtain ⟨_, -, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+  obtain ⟨⟨_, _⟩, -, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+  obtain ⟨⟨_, _⟩, -, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+  obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, code⟩, h1, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+  obtain ⟨_, _, _, _, e1⟩ := BeamcProofs.CertCheck.PathRank.path_loop0_k h1
+  simp only [Prod.mk.injEq] at e1
+  obtain ⟨-, -, rfl, rfl, rfl, rfl, rfl, rfl, rfl, -, -⟩ := e1
+  rw [ite_eq_iff] at hpeel
+  rcases hpeel with ⟨_, hbad⟩ | ⟨hcode, hpeel⟩
+  · have := Result.ok_injective hbad; simp at this
+  have hcode' := BeamcProofs.CertCheck.PathRank.bne_false hcode
+  subst hcode'
+  obtain ⟨⟨_, _⟩, -, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+  obtain ⟨_, -, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+  obtain ⟨_, -, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+  obtain ⟨_, -, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+  obtain ⟨_, -, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+  obtain ⟨_, -, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+  obtain ⟨_, -, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+  obtain ⟨v14, hv14, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+  obtain ⟨v15, hv15, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+  obtain ⟨start_rd, hstart_rd, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+  rw [BeamcProofs.CertCheck.BootRun.vec_clone_id (fun _ => rfl)] at hstart_rd
+  have hsr_eq : start_rd = v15 := (Result.ok_injective hstart_rd).symm
+  obtain ⟨ci1, hci1, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+  obtain ⟨hil, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hci1
+  obtain ⟨⟨_, _⟩, -, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+  obtain ⟨⟨o, _⟩, -, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+  rcases o with _ | br
+  · have := Result.ok_injective hpeel; simp at this
+  obtain ⟨_, -, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+  obtain ⟨_, -, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+  obtain ⟨_, -, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+  obtain ⟨⟨_, _, _⟩, -, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+  obtain ⟨⟨ar5, w2, pc1, st3, code1, ps, cur, tend⟩, hloop, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+  have hpc1 := BeamcProofs.CertCheck.PathRank.path_loop1_pc hloop
+  simp only at hpc1; subst hpc1
+  rw [ite_eq_iff] at hpeel
+  rcases hpeel with ⟨_, hbad⟩ | ⟨hcode1, hpeel⟩
+  · have := Result.ok_injective hbad; simp at this
+  have hcode1' := BeamcProofs.CertCheck.PathRank.bne_false hcode1
+  subst hcode1'
+  obtain ⟨_, -, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+  rw [ite_eq_iff] at hpeel
+  rcases hpeel with ⟨_, hbad⟩ | ⟨_, hpeel⟩
+  · have := Result.ok_injective hbad; simp at this
+  obtain ⟨_, -, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+  obtain ⟨⟨_, _, _⟩, -, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+  obtain ⟨⟨_, _⟩, -, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+  obtain ⟨⟨_, _⟩, -, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+  obtain ⟨_, -, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+  obtain ⟨_, -, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+  obtain ⟨⟨fo, ar8, ps1, w3⟩, hsrc, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+  refine ⟨hpcl, hpxl, hkl, v15, start_rd, _, _, w2, fo, ar8, ps1, w3, ⟨v14, hv14, hv15⟩, hsr_eq, hsrc, ?_⟩
+  rcases fo with ⟨t, a⟩ | ⟨t⟩ | ⟨c, r⟩ | ⟨x⟩
+  · rw [ite_eq_iff] at hpeel
+    rcases hpeel with ⟨_, hb⟩ | ⟨_, hpeel⟩
+    · have := Result.ok_injective hb; simp at this
+    rw [ite_eq_iff] at hpeel
+    rcases hpeel with ⟨_, hb⟩ | ⟨_, hpeel⟩
+    · have := Result.ok_injective hb; simp at this
+    rw [ite_eq_iff] at hpeel
+    rcases hpeel with ⟨_, hb⟩ | ⟨_, hpeel⟩
+    · have := Result.ok_injective hb; simp at this
+    obtain ⟨b_sr, hb_sr, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+    cases b_sr
+    · simp only [Bool.false_eq_true, ↓reduceIte] at hpeel
+      have := Result.ok_injective hpeel; simp at this
+    exact .inr hb_sr
+  · rw [ite_eq_iff] at hpeel
+    rcases hpeel with ⟨_, hb⟩ | ⟨_, hpeel⟩
+    · have := Result.ok_injective hb; simp at this
+    rw [ite_eq_iff] at hpeel
+    rcases hpeel with ⟨_, hb⟩ | ⟨_, hpeel⟩
+    · have := Result.ok_injective hb; simp at this
+    rw [ite_eq_iff] at hpeel
+    rcases hpeel with ⟨_, hb⟩ | ⟨_, hpeel⟩
+    · have := Result.ok_injective hb; simp at this
+    obtain ⟨b_sr, hb_sr, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+    cases b_sr
+    · simp only [Bool.false_eq_true, ↓reduceIte] at hpeel
+      have := Result.ok_injective hpeel; simp at this
+    exact .inr hb_sr
+  · rw [ite_eq_iff] at hpeel
+    rcases hpeel with ⟨_, hb⟩ | ⟨_, hpeel⟩
+    · have := Result.ok_injective hb; simp at this
+    rw [ite_eq_iff] at hpeel
+    rcases hpeel with ⟨_, hb⟩ | ⟨_, hpeel⟩
+    · have := Result.ok_injective hb; simp at this
+    rw [ite_eq_iff] at hpeel
+    rcases hpeel with ⟨_, hb⟩ | ⟨_, hpeel⟩
+    · have := Result.ok_injective hb; simp at this
+    obtain ⟨b_sr, hb_sr, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
+    cases b_sr
+    · simp only [Bool.false_eq_true, ↓reduceIte] at hpeel
+      have := Result.ok_injective hpeel; simp at this
+    exact .inr hb_sr
+  · have := Result.ok_injective hpeel
+    exact .inl (congrArg certcheck_mach.path_check.SrcOut.Bad (congrArg Prod.fst this))
 
 end BeamcProofs.CertCheck.CutWalk

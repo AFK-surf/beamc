@@ -75,7 +75,7 @@ structure EventPrem (X : CutCtx World) (entryCsr entryCsr' : Nat → BitVec 64) 
           (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt')
             (barPin ps' npin fz st2 (Reads.ofState (seen X W ci σt'
               (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) mv)) ∧
-        NonLeftTvr X pi ar2 st2 (excVn psT ps' npin vn) σs') ∨
+        NonLeftTvr X pi ps'.src_projs.val ar2 st2 (excVn psT ps' npin vn) σs') ∨
         SrcOff X pi ci ar0 w0 ps' st2.epoch.val
           (barPin ps' npin fz st2 (Reads.ofState (seen X W ci σt'
             (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) mv))

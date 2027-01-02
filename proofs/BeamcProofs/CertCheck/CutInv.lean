@@ -949,8 +949,10 @@ theorem cohAtP_pinCur {P : WEnv → Prop} {Zn : BeamcProofs.CertCheck.Region.Zon
     ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn', hP npin' more E hPE⟩⟩
 
 /-- On an acyclic path (`f_blocks.Nodup`), every non-raw `.Val v` node in `st.terms` with a
-`Term`-lane meaning in `vn` holds that value in `σs.frame.regs (slot X.entry v)`. -/
-def TermValRegs (X : CutCtx World) (pi : Std.Usize) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
+`Term`-lane meaning in `vn` backed by a barrier-keyed `src_proj` holds that value in
+`σs.frame.regs (slot X.entry v)`. -/
+def TermValRegs (X : CutCtx World) (pi : Std.Usize)
+    (sp : List certcheck_mach.path_check.SrcProj) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
     (st : certcheck_mach.MState) (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal))
     (σs : State World) : Prop :=
   ∀ (hpc : pi.val < X.cert.cut.paths.val.length),
@@ -958,37 +960,41 @@ def TermValRegs (X : CutCtx World) (pi : Std.Usize) (ar : BeamcCore.Opt.ssa_sym.
     ∀ w v x, w ∈ st.terms.val → ar.nodes.val[w.val]? = some (.Val v) →
       vn w.val = some (.Term, x) →
       ¬ BeamcProofs.SsaSym.Ext.RawId X.f v →
+      (∃ q ∈ sp, q.at ≠ ssa_sym.sym.NONE ∧ q.obj = v) →
       σs.frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry v) = some x
 
-/-- Every `.Val v` node in `st.terms` is already bound in `envOf psS` or marked `readable` in `psS`
-(when `f_blocks.Nodup`, `clear_defs` only runs on `RowOut::Left`, so `envOf`/`readable` are monotone
-on non-`Left` paths and `apply_src_projs` only appends `.Load` nodes to `st.terms`). -/
-def TermsInEnv (X : CutCtx World) (pi : Std.Usize) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
+/-- Every `.Val v` node in `st.terms` backed by a barrier-keyed `src_proj` is already bound in
+`envOf psS` or marked `readable` in `psS` (when `f_blocks.Nodup`, `src_projs_start_ok` guards
+every start-readable `sp` entry against redefinition). -/
+def TermsInEnv (X : CutCtx World) (pi : Std.Usize)
+    (sp : List certcheck_mach.path_check.SrcProj) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
     (st : certcheck_mach.MState) (psS : certcheck_mach.path_check.P) : Prop :=
   ∀ (hpc : pi.val < X.cert.cut.paths.val.length),
     X.cert.cut.paths.val[pi.val].f_blocks.val.Nodup →
     ∀ w v, w ∈ st.terms.val → ar.nodes.val[w.val]? = some (.Val v) →
+      (∃ q ∈ sp, q.at ≠ ssa_sym.sym.NONE ∧ q.obj = v) →
       ((BeamcProofs.SsaSym.Ext.envOf psS)[v.val]? = some w.val ∧ w.val ≠ BeamcProofs.SsaSym.NONE) ∨
         ((BeamcProofs.SsaSym.Ext.envOf psS)[v.val]? = some BeamcProofs.SsaSym.NONE ∧
           psS.readable.val[v.val]? = some true)
 
 /-- Option (b): `TermValRegs` is a direct corollary of `EnvDenote` + `TermsInEnv`. -/
 theorem termValRegs_of_envDenote {X : CutCtx World} {pi : Std.Usize}
+    {sp : List certcheck_mach.path_check.SrcProj}
     {ar arS : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState}
     {psS : certcheck_mach.path_check.P} {Es : Env} {σs : State World}
     {pos : Nat × Nat} {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}
     (pre : ar.nodes.val <+: arS.nodes.val)
-    (tie : TermsInEnv X pi ar st psS)
+    (tie : TermsInEnv X pi sp ar st psS)
     (env : BeamcProofs.SsaSym.Ext.EnvDenote (BeamcProofs.SsaSym.Ext.absArena arS) Es X.f X.entry psS σs.frame.regs pos)
     (hden : ∀ (w : Std.U32) (v : BeamcCore.Opt.ssa.ValId) (x : FullVal),
       arS.nodes.val[w.val]? = some (.Val v) → vn w.val = some (.Term, x) →
       BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena arS) Es w.val = some x) :
-    TermValRegs X pi ar st vn σs := by
-  intro hpc hnd w v x hwm hwv hvn hnr
+    TermValRegs X pi sp ar st vn σs := by
+  intro hpc hnd w v x hwm hwv hvn hnr hq
   have hwS : arS.nodes.val[w.val]? = some (.Val v) :=
     BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hwv
   have hd := hden w v x hwS hvn
-  rcases tie hpc hnd w v hwm hwv with ⟨hb, hne⟩ | ⟨hb, hrd⟩
+  rcases tie hpc hnd w v hwm hwv hq with ⟨hb, hne⟩ | ⟨hb, hrd⟩
   · have hr := (env.1 v w.val hb hne).2.1 hnr
     rw [hd] at hr; exact hr.symm
   · have hEv : Es.val v.val = some x := by
@@ -1007,10 +1013,11 @@ def AtLeftTerm (X : CutCtx World) (σs : State World) : Prop :=
 
 /-- `TermValRegs` when `σs` is not at a `LeftTerm` exit (`SrcLeft` carries no `EnvDenote`
 and `src_row_at = ok none` there, so `apply_src_projs` is a no-op). -/
-abbrev NonLeftTvr (X : CutCtx World) (pi : Std.Usize) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
+abbrev NonLeftTvr (X : CutCtx World) (pi : Std.Usize)
+    (sp : List certcheck_mach.path_check.SrcProj) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
     (st : certcheck_mach.MState) (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal))
     (σs : State World) : Prop :=
-  ¬ AtLeftTerm X σs → TermValRegs X pi ar st vn σs
+  ¬ AtLeftTerm X σs → TermValRegs X pi sp ar st vn σs
 
 /-- **`Inv`'s conclusion at one walk state** `y` (record `psT`) of path `pi`, with the literals the
 record holds (`psT.lits`: those the branches taken so far gave, less the ones a collection dropped; the
@@ -1048,7 +1055,7 @@ abbrev InvBody (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin
       BeamcProofs.CertCheck.Walk.AliveIn y.1 psT y.2.1.epoch) ∧
     ((SrcPart X c σs pi ci ar0 w0 psT vn (pw pi ar0 w0) y.2.1.epoch.val
         (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) npin) ∧
-      NonLeftTvr X pi y.1 y.2.1 vn σs) ∨
+      NonLeftTvr X pi psT.src_projs.val y.1 y.2.1 vn σs) ∨
       SrcOff X pi ci ar0 w0 psT y.2.1.epoch.val npin) ∧
     TgtPc X W pin ci σt y
 

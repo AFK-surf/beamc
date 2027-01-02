@@ -202,7 +202,7 @@ abbrev StartBody (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryP
       MovedInv X pi ci ar0 w0 vn y.1 y.2.1.moved.val y.2.1.epoch npin
         (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (ma pi ar0 w0) ∧
       CurPinned psT y.2.1 npin ∧
-      TermValRegs X pi y.1 y.2.1 vn σs) ∧
+      TermValRegs X pi psT.src_projs.val y.1 y.2.1 vn σs) ∧
     BeamcProofs.CertCheck.PendPin.PendPinned (pw pi ar0 w0).word y.1 psT npin ∧
     (BeamcProofs.CertCheck.PendPin.PendFree psT psT.lits (y.1, y.2.1) ∧
       BeamcProofs.CertCheck.Walk.AliveIn y.1 psT y.2.1.epoch) ∧
