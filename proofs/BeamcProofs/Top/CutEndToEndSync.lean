@@ -15011,4 +15011,99 @@ theorem pair_resumableSyncOf_drain_any_wait
         (resumableSyncOf prefixSteps quiet covered).cover entry' |>.initial⟩
   · exact absurd hb hnotBoot
 
+theorem enqueueAll_advance : ∀ (msgs : List (Bool × FullVal)) (mb : Mailbox),
+    (CertCheck.WorldAhead.enqueueAll mb msgs).advance =
+      CertCheck.WorldAhead.enqueueAll mb.advance msgs
+  | [], _ => rfl
+  | (p, v) :: msgs, mb => by
+    simp only [CertCheck.WorldAhead.enqueueAll, List.foldl_cons] at *
+    rw [enqueueAll_advance msgs (mb.enqueue p v), Mailbox.enqueue_advance]
+
+theorem enqueueAll_bind (id : Nat) (ref : EntityId) :
+    ∀ (msgs : List (Bool × FullVal)) (mb : Mailbox),
+      (CertCheck.WorldAhead.enqueueAll mb msgs).bind id ref =
+        CertCheck.WorldAhead.enqueueAll (mb.bind id ref) msgs
+  | [], _ => rfl
+  | (p, v) :: msgs, mb => by
+    simp only [CertCheck.WorldAhead.enqueueAll, List.foldl_cons] at *
+    rw [enqueueAll_bind id ref msgs (mb.enqueue p v), Mailbox.enqueue_bind]
+
+theorem enqueueAll_useMarker (ref : EntityId) :
+    ∀ (msgs : List (Bool × FullVal)) (mb : Mailbox),
+      (CertCheck.WorldAhead.enqueueAll mb msgs).useMarker ref =
+        CertCheck.WorldAhead.enqueueAll (mb.useMarker ref) msgs
+  | [], _ => rfl
+  | (p, v) :: msgs, mb => by
+    simp only [CertCheck.WorldAhead.enqueueAll, List.foldl_cons] at *
+    rw [enqueueAll_useMarker ref msgs (mb.enqueue p v), Mailbox.enqueue_useMarker]
+
+theorem enqueueAll_clearMarker (ref : EntityId) :
+    ∀ (msgs : List (Bool × FullVal)) (mb : Mailbox),
+      (CertCheck.WorldAhead.enqueueAll mb msgs).clearMarker ref =
+        CertCheck.WorldAhead.enqueueAll (mb.clearMarker ref) msgs
+  | [], _ => rfl
+  | (p, v) :: msgs, mb => by
+    simp only [CertCheck.WorldAhead.enqueueAll, List.foldl_cons] at *
+    rw [enqueueAll_clearMarker ref msgs (mb.enqueue p v), Mailbox.enqueue_clearMarker]
+
+/-- **Unconditional `drainProc` commutation for the 5 non-look mailbox primitives**
+(`.recvMarkerBind`, `.recvMarkerUse`, `.recvMarkerClear`, `.recvNext`, `.recvTimeout`). -/
+theorem prim_eval_mailbox_quiet_drain
+    {runtime : Runtime World} {caller : Nat} {proc proc' : Process World}
+    {op : Prim} {args : List FullVal} {defs : List FullVal} {tr : Trace}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hop : op = .recvMarkerBind ∨ op = .recvMarkerUse ∨ op = .recvMarkerClear ∨
+      op = .recvNext ∨ op = .recvTimeout)
+    (h : Prim.eval runtime caller proc op args = .values defs proc' tr) :
+    Prim.eval runtime caller (drainProc proc pending w') op args =
+      .values defs (drainProc proc' pending w') tr ∧
+    proc'.pid = proc.pid ∧ proc'.world = proc.world := by
+  rcases hop with rfl | rfl | rfl | rfl | rfl
+  · cases args with
+    | nil => simp [Prim.eval, Prim.evalLocal] at h
+    | cons a rest =>
+      cases rest with
+      | nil => simp [Prim.eval, Prim.evalLocal] at h
+      | cons b rest' =>
+        cases rest' with
+        | cons _ _ => simp [Prim.eval, Prim.evalLocal] at h
+        | nil =>
+          cases a <;> cases b <;>
+            simp [Prim.eval, Prim.evalLocal, drainProc] at h ⊢
+          all_goals
+            obtain ⟨rfl, rfl, rfl⟩ := h
+            split_ifs <;> simp [enqueueAll_bind]
+  · cases args with
+    | nil => simp [Prim.eval, Prim.evalLocal] at h
+    | cons a rest =>
+      cases rest with
+      | cons _ _ => simp [Prim.eval, Prim.evalLocal] at h
+      | nil =>
+        cases a <;> simp [Prim.eval, Prim.evalLocal, drainProc] at h ⊢
+        all_goals
+          obtain ⟨rfl, rfl, rfl⟩ := h
+          simp [enqueueAll_useMarker]
+  · cases args with
+    | nil => simp [Prim.eval, Prim.evalLocal] at h
+    | cons a rest =>
+      cases rest with
+      | cons _ _ => simp [Prim.eval, Prim.evalLocal] at h
+      | nil =>
+        cases a <;> simp [Prim.eval, Prim.evalLocal, drainProc] at h ⊢
+        all_goals
+          obtain ⟨rfl, rfl, rfl⟩ := h
+          simp [enqueueAll_clearMarker]
+  · cases args with
+    | nil =>
+      simp [Prim.eval, Prim.evalLocal, drainProc] at h ⊢
+      obtain ⟨rfl, rfl, rfl⟩ := h
+      simp [enqueueAll_advance]
+    | cons _ _ => simp [Prim.eval, Prim.evalLocal] at h
+  · cases args with
+    | nil =>
+      simp [Prim.eval, Prim.evalLocal, drainProc] at h ⊢
+      obtain ⟨rfl, rfl, rfl⟩ := h
+      simp [Sim.RecvWaitPoll.enqueueAll_reset]
+    | cons _ _ => simp [Prim.eval, Prim.evalLocal] at h
+
 end BeamcProofs.Top.CutEndToEndSync
