@@ -6049,4 +6049,75 @@ theorem relR_pre_resumableSyncOf_of_nonquiet_next
     (hkn segD sameD.symm) hq (.inl hneRaw)
   exact ⟨htgtPidWorld.1.trans hpid0, htgtPidWorld.2.trans hworld0, jD - k, hrelD⟩
 
+/-- Weak (`canSyncOfSyncWeak`) analogue of `liftHopSyncAt_of_shape`: builds the full
+`input → source` `ResumableHopSyncAt` via `midHopSyncAt_of_relR_drain`, so `hcsMid` can
+discharge `RelR.{pre, post, stop, erased}` directly using `relR_pre_zero_drain`,
+`relR_pre_resumableSyncOf_of_nonquiet_next`, and `relR_drain_of_commute_closed` without
+requiring `StatesAgree` mid-span. -/
+theorem liftHopSyncAt_of_shape_weak
+    {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
+    (real : LiftMixed.RealLift core) (lifted : LiftSsaExt.Program)
+    {external : Exports} {funIndex : Option CoreToFullSsa.FunIndexTable}
+    {input : FullSsa.Program}
+    (linked : LiftSsaExt.program core external funIndex = some lifted)
+    (atoms : real.link.names = core.atom_table.val)
+    (shape : LiftFamilySites.ProgramShape real.beam)
+    (bifs : LiftVisibleExports.BifFirstExactN real.link real.link.names)
+    (full : CoreToFullSsa.programExt core external funIndex = some input)
+    (call : Opt.FullPassSound.ExportedCall) (process : Process World)
+    (start : FullMachine.State World) (s : Point)
+    (boot : SourceBoot real.canonical call process start)
+    (entry : call.entry input = some s)
+    (safe : SafeFrom (LiftGuard.sourceStep runtime real.canonical) start)
+    (safeCut : ∀ n tr s'',
+      RelSeg (addSyncEdge runtime commutes drainPrefix
+        (resumeStep (LiftGuard.sourceStep runtime real.folded))) start n tr s'' →
+      LiftGuard.sourceStep runtime real.folded s'' ≠ .stuck)
+    {canSyncIn : FullMachine.State World → Prop}
+    (hcsMid : ∀ (prefixEvents : Trace) (landed : FullMachine.State World)
+      (prefixSteps : Opt.Extracted.ProgramSimulation.Steps (LiftSsaExt.step runtime lifted)
+        (FullMachine.State.initial s process call.args) prefixEvents landed)
+      (quiet : eraseInternalEvents prefixEvents = [])
+      (covered : @JoinedCoveredSync World runtime commutes drainPrefix core real.progOf
+        real.folded lifted start landed
+        (fun a b => @LiftMixed.StatesAgree World core real.progOf lifted a b ∨
+          @LiftReceiveWait.WaitPair World runtime
+            (LiftIndirect.foldClosureTails real.tailSites real.canonical) lifted core real.progOf a b)),
+      ∀ {u v},
+        (Classical.choice (LiftProjectStep.projectHopSync
+          (commutes := commutes) (drainPrefix := drainPrefix)
+          runtime linked full s process call.args)).hop.sim.related u v →
+        canSyncIn u →
+        @canSyncOfSyncWeak World runtime commutes drainPrefix core real.progOf
+          real.folded lifted
+          start (FullMachine.State.initial s process call.args) landed
+          (fun a b => @LiftReceiveWait.WaitPair World runtime
+            (LiftIndirect.foldClosureTails real.tailSites real.canonical) lifted core real.progOf a b)
+          prefixEvents prefixSteps quiet covered v) :
+    Nonempty (ResumableHopSyncAt runtime commutes drainPrefix canSyncIn (fun _ => True)
+      (FullSsa.step runtime input) (LiftGuard.sourceStep runtime real.canonical)
+      (FullMachine.State.initial s process call.args) start) := by
+  letI : LiftMixed.ProgOf core := real.progOf
+  have setting : LiftMixed.Setting runtime core real lifted real.folded := ⟨linked, rfl, atoms, rfl⟩
+  have safeFold : SafeFrom (LiftGuard.sourceStep runtime real.folded) start := by
+    let fold := Classical.choice (LiftTailSource.folded_resumableHop_sync (commutes := commutes)
+      (drainPrefix := drainPrefix) runtime real.tailSites real.canonical start)
+    exact fold.hop.safe safe
+  obtain ⟨prefixEvents, landed, prefixSteps, quiet, agreement⟩ :=
+    LiftEntryAgree.entry_agree_all runtime core real lifted real.folded setting shape bifs input full
+      call process start s boot entry safeFold
+  have clean : LiftCleanEntry.CleanEntry start := by
+    obtain ⟨_, _, rfl⟩ := boot
+    exact LiftCleanEntry.cleanEntry_initial _ _ _
+  have exported : LiftCleanEntry.TabledEntry real.folded start := by
+    obtain ⟨_, exported, rfl⟩ := boot
+    exact LiftCleanEntry.tabledEntry_boot real exported
+  have covered := joinedCoveredSync_of_entry setting shape bifs clean exported safeFold safeCut agreement
+  let mid := midHopSyncAt_of_relR_drain prefixSteps quiet covered (fun _ _ => trivial)
+  exact CutLiftChainSync.liftHopSyncAt_of_mid runtime real.tailSites real.canonical linked full
+    s process call.args start (fun _ _ => trivial)
+    (hcsMid prefixEvents landed prefixSteps quiet covered) mid
+
 end BeamcProofs.Top.CutEndToEndSync
