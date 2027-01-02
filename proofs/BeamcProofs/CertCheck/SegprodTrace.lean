@@ -1474,6 +1474,8 @@ private theorem resolver_handler_call_spec_aux {p : mach_verify.segprod.Prod} {m
     split at h; swap; · cases Result.ok_injective h
     rename_i hne_none
     split at h; swap; · cases Result.ok_injective h
+    rename_i hi7_none
+    split at h; swap; · cases Result.ok_injective h
     rename_i hi8_none
     split at h; swap; · cases Result.ok_injective h
     rename_i hi9_none
