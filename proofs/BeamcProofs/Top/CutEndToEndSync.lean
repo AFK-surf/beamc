@@ -7859,7 +7859,8 @@ theorem fullSsa_execPrim_stuck_drain_of_eval
       dsimp only at hstuck ⊢
       cases hbr : FullSsa.bindResults s.frame.regs block.replacements defs with
       | none =>
-        rw [show (drainState s pending w').frame.regs = s.frame.regs from rfl, hbr]
+        rw [show ({ s with process := drainProc proc pending w' } : FullMachine.State World).frame.regs =
+          s.frame.regs from rfl, hbr]
       | some params =>
         rw [hbr] at hstuck
         simp [FullMachine.State.advance, TracedStep.prepend] at hstuck
