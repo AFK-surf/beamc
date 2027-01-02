@@ -553,7 +553,7 @@ theorem termsInEnv_of_env_keep {X : CutCtx World} {pi : Std.Usize}
     {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState}
     {psS psS' : certcheck_mach.path_check.P}
     (htie : TermsInEnv X pi ar st psS)
-    (henv : ∀ v w,
+    (henv : ∀ (v w : Nat),
       ((BeamcProofs.SsaSym.Ext.envOf psS)[v]? = some w ∧ w ≠ BeamcProofs.SsaSym.NONE) →
       ((BeamcProofs.SsaSym.Ext.envOf psS')[v]? = some w ∧ w ≠ BeamcProofs.SsaSym.NONE))
     (hrd : ∀ (v : Nat),
