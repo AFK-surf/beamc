@@ -261,8 +261,9 @@ theorem resume_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunS
       · exact absurd hopB (by unfold mach_verify.segprod.B_CALL_APPLY certcheck_mach.path_check.B_PRIM; decide)
     have notBs : op ≠ certcheck_mach.path_check.B_BS_START := by
       intro hopB
-      obtain ⟨_, _, _, _, _, _, _, _, _, -, -, -, -, -, -, hk, -⟩ :=
-        apply_step (F.table.inv ci H.hs) (F.table.noErr ci H.hs) H.call hcop ha
+      obtain ⟨first, -⟩ := bar_at H
+      obtain ⟨op1, _, _, _, _, _, _, which, -, -, -, -, hk, -⟩ :=
+        applyMfa_step (F.table.inv _ H.hs) (F.table.noErr _ H.hs) H.call hcop ha first
       obtain ⟨est, -⟩ := barrier_at H.iter
       have ha' : ((P.X g).segs.val[ci.val]'H.hs).steps.val[step.val]? = some a := by
         rw [show step.val = y.2.2.1.step.val from congrArg (·.val) est]
@@ -1711,7 +1712,7 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
         dsimp only at hop0
         unfold certcheck_mach.path_check.B_CALL_FUN mach_verify.segprod.B_CALL_APPLY at hop0
         cases hop0
-      · rcases BeamcProofs.CertCheck.SrcSteps.barrier_key_prim_op pr'.hkey with e | e | e <;>
+      · rcases BeamcProofs.CertCheck.CutWalk.barrier_key_prim_op pr'.hkey with e | e | e <;>
           (rw [e] at hop0; dsimp only at hop0;
            simp only [certcheck_mach.path_check.B_BS_START, certcheck_mach.path_check.B_BS_MATCH,
              certcheck_mach.path_check.B_PRIM, mach_verify.segprod.B_CALL_APPLY] at hop0; cases hop0)

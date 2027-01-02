@@ -857,6 +857,12 @@ theorem out_arith_mul (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
           rw [hopE] at h
           unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_MUL at h
           simp at h)
+        (by
+          intro h
+          obtain ⟨hopE, -, -, -⟩ := iter_args hi' ha BS.kind
+          rw [hopE] at h
+          unfold certcheck_mach.path_check.B_BS_START mach_verify.segprod.B_MUL at h
+          simp at h)
         r' hbar_len⟩
     · intro nc σ' pk
       exact stack_arith S x86 cs rfl hereS hereE hcal' next sem sat stack pk nc
