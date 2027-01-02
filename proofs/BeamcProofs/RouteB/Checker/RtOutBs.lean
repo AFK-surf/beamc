@@ -1028,4 +1028,81 @@ theorem bsStart_barTgt {X : BeamcProofs.CertCheck.CutWalk.CutCtx World}
   rw [seenB]
   exact ⟨coh', hnp, hmv, fk, fun m m' hm hm' => ⟨hview_le, htrim_le m m' hm hm'⟩⟩
 
+/-- When `bs_start_bo_row` takes the `Next` arm (`takes = false`), `ps'` keeps `env` and
+`readable` unchanged and the source writes `dst` with a match context without disturbing any
+previously-bound SSA value (`∀ v, v.val = d.val → ...`). -/
+theorem envDenote_bsStart_next {ar ar' : BeamcProofs.SsaSym.Arena} {E : BeamcProofs.SsaSym.Env}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {entry : List BeamcCore.Opt.ssa.ValId}
+    {ps ps' : certcheck_mach.path_check.P} {regs : BeamcProofs.Spec.RegFile}
+    {b k : Nat} {blk : BeamcCore.Opt.ssa.SsaBlock}
+    {ds pa : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    {d : BeamcCore.Opt.ssa.ValId} {fail : BeamcCore.Opt.ssa.BlockId}
+    {v : BeamcProofs.Spec.FullVal}
+    (env : BeamcProofs.SsaSym.Ext.EnvDenote ar E f entry ps regs (b, k))
+    (pre : ar <+: ar')
+    (hb : f.blocks.val[b]? = some blk)
+    (hk : blk.instrs.val[k]? = some (.Prim ds .BsStartMatch pa (some fail)))
+    (hd : ds.val = [d])
+    (keep : BeamcProofs.SsaSym.Ext.envOf ps' = BeamcProofs.SsaSym.Ext.envOf ps)
+    (read : ps'.readable = ps.readable)
+    (hslot : ∀ (w : BeamcCore.Opt.ssa.ValId),
+      BeamcProofs.Opt.Extracted.CoreToFullSsa.slot entry w =
+      BeamcProofs.Opt.Extracted.CoreToFullSsa.slot entry d → w = d)
+    (hd_none : (BeamcProofs.SsaSym.Ext.envOf ps)[d.val]? = some BeamcProofs.SsaSym.NONE →
+      ps.readable.val[d.val]? ≠ some true)
+    (hd_not_live : ∀ i, (BeamcProofs.SsaSym.Ext.envOf ps)[d.val]? = some i → i = BeamcProofs.SsaSym.NONE)
+    (uniq : BeamcProofs.Opt.Extracted.SinkLayout.UniqueDef f) :
+    BeamcProofs.SsaSym.Ext.EnvDenote ar' E f entry ps'
+      (regs.write (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot entry d) v) (b, k + 1) := by
+  obtain ⟨e1, e2, e3, e4, e5⟩ := BeamcProofs.SsaSym.Ext.envDenote_prefix env pre
+  have hwr : ∀ (w : BeamcCore.Opt.ssa.ValId), w ≠ d →
+      (regs.write (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot entry d) v)
+        (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot entry w) =
+      regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot entry w) := by
+    intro w hne
+    have hsne : BeamcProofs.Opt.Extracted.CoreToFullSsa.slot entry w ≠
+        BeamcProofs.Opt.Extracted.CoreToFullSsa.slot entry d := fun heq => hne (hslot w heq)
+    simp [BeamcProofs.Spec.RegFile.write, hsne]
+  refine ⟨fun w j hw nj => ?_, fun w hw r => ?_, ?_,
+    fun w j hw nj => e4 w j (keep ▸ hw) nj,
+    fun w j hw nj => ?_⟩
+  · have hwd : w ≠ d := by
+      intro heq; subst heq; exact nj (hd_not_live j (keep ▸ hw))
+    rw [hwr w hwd]
+    exact e1 w j (keep ▸ hw) nj
+  · have hwd : w ≠ d := by
+      intro heq; subst heq; exact hd_none (keep ▸ hw) (read ▸ r)
+    rw [hwr w hwd]
+    exact e2 w (keep ▸ hw) (read ▸ r)
+  · intro blk' ins' w n mb mi hr dom
+    by_cases hwd : w = d
+    · subst hwd
+      obtain ⟨bi, hbi, ebi⟩ := List.getElem_of_mem mb
+      obtain ⟨ki, hki, eki⟩ := List.getElem_of_mem mi
+      have d1 : BeamcProofs.Opt.Extracted.SinkLayout.Defines f w b (some k) :=
+        ⟨blk, .Prim ds .BsStartMatch pa (some fail), hb, hk, by
+          simp [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations, hd]⟩
+      have d2 : BeamcProofs.Opt.Extracted.SinkLayout.Defines f w bi (some ki) :=
+        ⟨blk', ins', by rw [List.getElem?_eq_getElem hbi, ebi],
+          by rw [List.getElem?_eq_getElem hki, eki],
+          BeamcProofs.SsaSym.Ext.recipe_dst_mem hr⟩
+      obtain ⟨rfl, hkk⟩ := BeamcProofs.Opt.Extracted.SinkLayout.Defines.unique uniq d1 d2
+      cases hkk
+      have e1' : blk' = blk := by
+        rw [← ebi]; rw [List.getElem?_eq_getElem hbi] at hb; exact Option.some.inj hb
+      subst e1'
+      have e2' : ins' = .Prim ds .BsStartMatch pa (some fail) := by
+        rw [← eki]; rw [List.getElem?_eq_getElem hki] at hk; exact Option.some.inj hk
+      subst e2'
+      cases hr
+    · rcases BeamcProofs.SsaSym.Ext.defDominates_back hb hk dom with mem | back
+      · simp [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations, hd] at mem
+        exact absurd mem hwd
+      · rw [hwr w hwd]
+        exact e3 blk' ins' w n mb mi hr back
+  · have hwd : w ≠ d := by
+      intro heq; subst heq; exact nj (hd_not_live j (keep ▸ hw))
+    rw [hwr w hwd]
+    exact e5 w j (keep ▸ hw) nj
+
 end BeamcProofs.RouteB.Checker.RtOutBs
