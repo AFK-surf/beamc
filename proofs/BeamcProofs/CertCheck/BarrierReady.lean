@@ -482,7 +482,7 @@ theorem sil_readableSub {Ls : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction}
     · exact absurd np (by
         obtain ⟨-, -, key, r, ar3, psMid, w1, -, hpb, -, hbo⟩ := hp
         have hnp1 := BeamcProofs.SsaSym.Ext.pair_barrier_next hpb
-        have h2 := by
+        have h2 : _ = psMid.next_pair := by
           rcases hbo with ⟨-, hbo⟩ | ⟨-, hbo⟩
           · exact BeamcProofs.SsaSym.Ext.prim_bo_row_next_pair hbo
           · exact BeamcProofs.SsaSym.Ext.bs_start_bo_row_next_pair hbo
