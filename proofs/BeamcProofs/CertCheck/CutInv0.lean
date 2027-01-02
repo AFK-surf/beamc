@@ -935,13 +935,17 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
               have := congrArg List.length halive1
               omega
             | barrier _ _ _ _ _ _ _ _ hb _ _ _ => rw [hb] at hbar1; simp at hbar1
+          have hnb_bar : ∀ a b c d, evY ≠ .Barrier a b c d := by
+            intro a b c d heq; subst heq
+            cases hrz with
+            | barrier _ _ _ _ _ _ _ _ hb _ _ _ => rw [hb] at hbar1; simp at hbar1
           have hnb_ev : ∀ k, evY = .Bad k → k = opt_verify.VALID := by
             intro k hk; subst hk
             unfold certcheck_mach.path_check.tgt_event at ht
             simp only at ht; ok_inj ht; first | exact ht.1.1 | exact ht.1
           obtain ⟨hpre, hq⟩ := ih (.inr hnb_ev) hmono.1 hmono.2.1 hmono.2.2
           have hg := (tgt_event_grow (barGrows gcG) ht).1
-          exact ⟨hpre.trans hg, (hsmf.nonbranch hnb_br).2.trans hq⟩
+          exact ⟨hpre.trans hg, (hsmf.nonbranch hnb_br hnb_bar).2.trans hq⟩
       have hpsT_nil : psT.lit_at.val = [] ∧ psT.bars.val = [] ∧ psT.alive.val = al'.val :=
         ⟨by simp [hps0_eq, startP], by simp [hps0_eq, startP], by simp [hps0_eq, startP]⟩
       exact hsame hw' (.inl hy') hpsT_nil.1 hpsT_nil.2.1 hpsT_nil.2.2
