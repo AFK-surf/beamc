@@ -240,13 +240,13 @@ theorem handler_tramp_at_label {ops : Slice beamc_core.mach.MachOp} {labels : Sl
           rw [if_pos rfl] at htr
           obtain ⟨_, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
           obtain ⟨_, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
-          obtain ⟨_, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
+          obtain ⟨l_rerr, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
           obtain ⟨i6, hi6, htr⟩ := (bind_eq_ok _ _ _).mp htr
           obtain ⟨mo5, hmo5, htr⟩ := (bind_eq_ok _ _ _).mp htr
           obtain ⟨l_chk, hl_chk, htr⟩ := (bind_eq_ok _ _ _).mp htr
           obtain ⟨_, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
           obtain ⟨_, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
-          by_cases h1 : _ = opt_verify.seg.NONE
+          by_cases h1 : l_rerr = opt_verify.seg.NONE
           · rw [if_pos h1] at htr; cases Result.ok_injective htr
           rw [if_neg h1] at htr
           by_cases h2 : l_chk = opt_verify.seg.NONE
