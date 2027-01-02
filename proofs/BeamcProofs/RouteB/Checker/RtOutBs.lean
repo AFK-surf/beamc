@@ -1124,7 +1124,8 @@ theorem bsStart_bo_row_next_facts {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     ps'.decided = ps.decided ∧
     (∃ n, ps' = { ps with next_dec := n }) := by
   have bad : ∀ {c : U8} {b : BeamcCore.Opt.ssa_sym.sym.Arena} {p : certcheck_mach.path_check.P} {d : U64},
-      ok (.Bad c, b, p, d) ≠ ok (.Next, ar', ps', w') := fun e => by
+      ok (certcheck_mach.path_check.RowOut.Bad c, b, p, d) ≠
+        ok (certcheck_mach.path_check.RowOut.Next, ar', ps', w') := fun e => by
     have e := Result.ok_injective e; simp at e
   unfold certcheck_mach.path_check.bs_start_bo_row at h
   dsimp only at h
