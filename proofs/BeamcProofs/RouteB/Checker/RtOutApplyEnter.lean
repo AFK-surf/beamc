@@ -1756,8 +1756,7 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
             rw [hstX] at hev_eq
             have called : Called (P.X g).runtime σ1 σ' a f xs := by
               obtain ⟨-, cm, cp, -⟩ := charge_keeps σ1 (P.X g).runtime 1
-              rw [hpr']
-              exact ⟨rfl, cm, cp⟩
+              exact ⟨by rw [hpr'], by rw [hpr']; exact cm, by rw [hpr']; exact cp⟩
             rw [e4] at called
             exact ⟨tr', σ', hs', pc', ⟨e, ca'⟩, hd', st', md', rg', er'.trans (congrArg eraseInternalEvents hev_eq.symm),
               fun e' he' => by rw [ca'] at he'; cases Option.some.inj he'; exact ⟨hexc_e, htn⟩,
@@ -1778,15 +1777,15 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
             rw [ite_eq_right fun h' => adm (h'.elim id byName), none] at u0
             have hev_nil : eraseInternalEvents (R.T.ev j) = [] := congrArg eraseInternalEvents u0.1
             obtain ⟨c1, c2, c3, -⟩ := charge_keeps σ1 (P.X g).runtime 1
-            have keep : ProcKeep σ1 σ' := ⟨by rw [hpr']; exact c1, by rw [hpr']; exact c2, by rw [hpr']; exact c3⟩
             exact ⟨tr', σ', hs', pc', ⟨_, ca'⟩, hd', st', md', rg', er'.trans hev_nil.symm,
               fun e' he' => by rw [ca'] at he'; cases Option.some.inj he'; exact ⟨u0.2.2.2.1, rfl⟩,
-              fun w₂ h => effect_of_quiet (pk.trans keep) (by
-                have u2 := resolveUnwrapped_of_terms h X.mod X.func X.arity X.small X.args
-                rw [hu] at u2
-                obtain ⟨byName', -, u2⟩ := u2
-                rw [ite_eq_right fun h' => adm (h'.elim id byName'), none] at u2
-                exact u2.2.1)⟩
+              fun w₂ h => ⟨(by rw [hpr']; exact c3).trans pk.pid, (by rw [hpr']; exact c2).trans pk.mailbox,
+                .inl ⟨by
+                  have u2 := resolveUnwrapped_of_terms h X.mod X.func X.arity X.small X.args
+                  rw [hu] at u2
+                  obtain ⟨byName', -, u2⟩ := u2
+                  rw [ite_eq_right fun h' => adm (h'.elim id byName'), none] at u2
+                  exact u2.2.1, (by rw [hpr']; exact c1).trans pk.world⟩⟩⟩
         | localFun fv m' index n' caps xs evs c0 =>
           have ne : n' ≠ xs.length := by
             intro hn'
@@ -1808,16 +1807,16 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
           rw [ite_eq_right ne] at u0
           have hev_nil : eraseInternalEvents (R.T.ev j) = [] := congrArg eraseInternalEvents u0.1
           obtain ⟨c1, c2, c3, -⟩ := charge_keeps σ1 (P.X g).runtime 1
-          have keep : ProcKeep σ1 σ' := ⟨by rw [hpr']; exact c1, by rw [hpr']; exact c2, by rw [hpr']; exact c3⟩
           exact ⟨tr', σ', hs', pc', ⟨_, ca'⟩, hd', st', md', rg', er'.trans hev_nil.symm,
             fun e' he' => by rw [ca'] at he'; cases Option.some.inj he'; exact ⟨u0.2.2.2, rfl⟩,
-            fun w₂ h => effect_of_quiet (pk.trans keep) (by
-              have u2 := resolveUnwrapped_of_terms h X.mod X.func X.arity X.small X.args
-              rw [hu] at u2
-              have u2 : MachEv.resolveLocal P.arch abiReal P.prog (movePc (R.T.st k.1) cl.pos.val) _ w₂ _ fv m' index n' caps xs := u2
-              unfold MachEv.resolveLocal at u2
-              rw [ite_eq_right ne] at u2
-              exact u2.2.1)⟩
+            fun w₂ h => ⟨(by rw [hpr']; exact c3).trans pk.pid, (by rw [hpr']; exact c2).trans pk.mailbox,
+              .inl ⟨by
+                have u2 := resolveUnwrapped_of_terms h X.mod X.func X.arity X.small X.args
+                rw [hu] at u2
+                have u2 : MachEv.resolveLocal P.arch abiReal P.prog (movePc (R.T.st k.1) cl.pos.val) _ w₂ _ fv m' index n' caps xs := u2
+                unfold MachEv.resolveLocal at u2
+                rw [ite_eq_right ne] at u2
+                exact u2.2.1, (by rw [hpr']; exact c1).trans pk.world⟩⟩⟩
         | raise e evs c0 =>
           obtain ⟨tr', σ', hs', pc', ca', hd', st', md', rg', hpr', er'⟩ :=
             RtOutCallApplyCaught.callApplyCaughtRow_ends_from cRow X.md het clean (e := e) fun s => by
@@ -1826,13 +1825,13 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
           rw [hu] at u0
           have hev_nil : eraseInternalEvents (R.T.ev j) = [] := congrArg eraseInternalEvents u0.1
           obtain ⟨c1, c2, c3, -⟩ := charge_keeps σ1 (P.X g).runtime 1
-          have keep : ProcKeep σ1 σ' := ⟨by rw [hpr']; exact c1, by rw [hpr']; exact c2, by rw [hpr']; exact c3⟩
           exact ⟨tr', σ', hs', pc', ⟨_, ca'⟩, hd', st', md', rg', er'.trans hev_nil.symm,
             fun e' he' => by rw [ca'] at he'; cases Option.some.inj he'; exact ⟨u0.2.2.2, unwrapApplyBy_raise_nil _ _ _ _ hu⟩,
-            fun w₂ h => effect_of_quiet (pk.trans keep) (by
-              have u2 := resolveUnwrapped_of_terms h X.mod X.func X.arity X.small X.args
-              rw [hu] at u2
-              exact u2.2.1)⟩
+            fun w₂ h => ⟨(by rw [hpr']; exact c3).trans pk.pid, (by rw [hpr']; exact c2).trans pk.mailbox,
+              .inl ⟨by
+                have u2 := resolveUnwrapped_of_terms h X.mod X.func X.arity X.small X.args
+                rw [hu] at u2
+                exact u2.2.1, (by rw [hpr']; exact c1).trans pk.world⟩⟩⟩
       · have no : ∀ a f, ¬ (vm = .atom a ∧ vf = .atom f) := fun a f h => atoms ⟨a, f, h⟩
         obtain ⟨tr', σ', hs', pc', ca', hd', st', md', rg', hpr', er'⟩ :=
           RtOutCallApplyCaught.callApplyCaughtRow_badarg cRow X.md het clean no
@@ -1845,17 +1844,17 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
         · exact absurd ⟨rfl, rfl⟩ (no _ _)
         · have hev_nil : eraseInternalEvents (R.T.ev j) = [] := congrArg eraseInternalEvents hh_b.1
           obtain ⟨c1, c2, c3, -⟩ := charge_keeps σ1 (P.X g).runtime 1
-          have keep : ProcKeep σ1 σ' := ⟨by rw [hpr']; exact c1, by rw [hpr']; exact c2, by rw [hpr']; exact c3⟩
           exact ⟨tr', σ', hs', pc', ⟨_, ca'⟩, hd', st', md', rg', er'.trans hev_nil.symm,
             fun e' he' => by rw [ca'] at he'; cases Option.some.inj he'; exact ⟨hh_b.2.2.2, rfl⟩,
-            fun w₂ h => effect_of_quiet (pk.trans keep) (by
-              simp only [MachEv.RowSem.holds] at h
-              obtain ⟨vm2, vf2, rm2, rf2, h⟩ := h
-              obtain rfl : vm = vm2 := FullRepr.functional X.mod rm2
-              obtain rfl : vf = vf2 := FullRepr.functional X.func rf2
-              split at h
-              · exact absurd ⟨rfl, rfl⟩ (no _ _)
-              · exact h.2.1)⟩
+            fun w₂ h => ⟨(by rw [hpr']; exact c3).trans pk.pid, (by rw [hpr']; exact c2).trans pk.mailbox,
+              .inl ⟨by
+                simp only [MachEv.RowSem.holds] at h
+                obtain ⟨vm2, vf2, rm2, rf2, h⟩ := h
+                obtain rfl : vm = vm2 := FullRepr.functional X.mod rm2
+                obtain rfl : vf = vf2 := FullRepr.functional X.func rf2
+                split at h
+                · exact absurd ⟨rfl, rfl⟩ (no _ _)
+                · exact h.2.1, (by rw [hpr']; exact c1).trans pk.world⟩⟩⟩
     have safe' := BeamcProofs.SsaSym.Ext.safeFrom_next X.safe (BeamcProofs.Top.resumeStep_next hs1)
     have rs : BeamcProofs.CertCheck.CutWalk.RaisedStep (P.X g) σ1 σ' := by
       refine .inr ⟨b, jj, sb, dst, m, fn, us, eg, xt, cRow.hb, cRow.hk, cRow.pc, het, hmd'.trans X.md, ?_, hregs', safe'⟩
@@ -2336,7 +2335,8 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
     have hsilent_kj : ∀ m, k.1 ≤ m → m < j → P.tbl.calleeAt P.prog (R.T.st m).func (R.T.st m).m.pc = none := by
       obtain ⟨d0, ab0⟩ := A.absorb F.table
       have CL := cutLabels_of (S.facts g hg) F.entry
-      have hstop := BranchHopOf.notB_of_passed br hlt hB
+      have hstop : ¬ ∀ m, k.1 ≤ m → m < k'.1 → BranchHopOf.Passed P R.T.st m :=
+        fun h => BranchHopOf.notB_of_passed br hlt h hB
       have hout := br.out fk F.table.code ab0 (by rw [hcop]; nofun)
       obtain ⟨i0, hki0, hi0k', -, hsi0, -, hpass0⟩ :=
         BranchHopOf.reach_call (τ := trajOf R) r.frames r.pc S.thunk F.table CL (Nat.le_of_lt hlt) hin'
