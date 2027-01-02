@@ -7106,4 +7106,28 @@ theorem pid_world_of_pairsSync_no_wait
     exact ⟨by rw [← hpl, statesAgree_pid_eq hinitAgree],
            by rw [← hwl, statesAgree_world_eq hinitAgree]⟩
 
+/-- Direct `LiftResumable.Pair` wrapper around `pid_world_of_pairsSync_no_wait`, discharging
+`hpairPW` in `pid_world_of_relR_of_quiet` (including at the boot pair `(start, booted)`). -/
+theorem pid_world_of_pair_resumableSyncOf_no_wait
+    {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {folded : LiftGuard.SourceProgram} {lifted : LiftSsaExt.Program}
+    {start booted landed s t : FullMachine.State World}
+    {prefixEvents : Trace}
+    (prefixSteps : Opt.Extracted.ProgramSimulation.Steps (LiftSsaExt.step runtime lifted)
+      booted prefixEvents landed)
+    (quiet : eraseInternalEvents prefixEvents = [])
+    (covered : JoinedCoveredSync runtime commutes drainPrefix core folded lifted start landed
+      (fun a b => LiftMixed.StatesAgree core lifted a b ∨
+        LiftReceiveWait.WaitPair runtime folded lifted core a b))
+    (hp : LiftResumable.Pair (resumableSyncOf prefixSteps quiet covered) s t)
+    (hnotWait : ¬ LiftReceiveWait.WaitPair runtime folded lifted core s t)
+    (hinitAgree : LiftMixed.StatesAgree core lifted start landed)
+    (htgtPW : ∀ x y ev, LiftSsaExt.step runtime lifted x = .next ev y →
+      y.process.pid = x.process.pid ∧ y.process.world = x.process.world) :
+    t.process.pid = s.process.pid ∧ t.process.world = s.process.world := by
+  obtain ⟨_, _, _, _, _, hrel⟩ := hp
+  exact pid_world_of_pairsSync_no_wait prefixSteps quiet covered hrel hnotWait hinitAgree htgtPW
+
 end BeamcProofs.Top.CutEndToEndSync
