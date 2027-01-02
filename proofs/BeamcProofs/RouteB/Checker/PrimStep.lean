@@ -867,10 +867,10 @@ theorem key_prim {ins : BeamcCore.Opt.ssa.SsaInstr}
             · obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
               have e := Option.some.inj (Result.ok_injective h)
               exact absurd ((congrArg Prod.fst e).trans hop) hne_s
-            · exact from_mid h
-          · exact from_b2_fl h
+            · exact from_b2_fl h
+          · exact from_b1 h
         · exact from_b1 h
-      · exact from_b1 h
+      · exact from_mid h
     dsimp only [T] at htail
     obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp htail
     split at h

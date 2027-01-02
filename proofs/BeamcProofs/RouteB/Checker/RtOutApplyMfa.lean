@@ -1343,66 +1343,7 @@ theorem staticTail_pair {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     ⟨-, hnil, -⟩ |
     ⟨-, hnil, -⟩ |
     ⟨hca, -⟩
-  · exfalso
-    have hko : key.1 = 8#u32 := by
-      have := hbop.symm.trans hopP
-      unfold certcheck_mach.path_check.B_TAIL_APPLY at this
-      exact this
-    have hk' := r.hkey
-    unfold certcheck_mach.path_check.barrier_key at hk'
-    have hne8 : certcheck_mach.path_check.B_CALL_DIRECT ≠ 8#u32 ∧
-        certcheck_mach.path_check.B_CALL_BIF ≠ 8#u32 ∧
-        certcheck_mach.path_check.B_CALL_APPLY ≠ 8#u32 ∧
-        certcheck_mach.path_check.B_SEND ≠ 8#u32 ∧
-        certcheck_mach.path_check.B_CALL_FUN ≠ 8#u32 ∧
-        certcheck_mach.path_check.B_MAKE_FUN ≠ 8#u32 ∧
-        certcheck_mach.path_check.B_PRIM ≠ 8#u32 ∧
-        certcheck_mach.path_check.B_ADD ≠ 8#u32 ∧
-        certcheck_mach.path_check.B_SUB ≠ 8#u32 ∧
-        certcheck_mach.path_check.B_MUL ≠ 8#u32 := by
-      unfold certcheck_mach.path_check.B_CALL_DIRECT certcheck_mach.path_check.B_CALL_BIF
-        certcheck_mach.path_check.B_CALL_APPLY certcheck_mach.path_check.B_SEND
-        certcheck_mach.path_check.B_CALL_FUN certcheck_mach.path_check.B_MAKE_FUN
-        certcheck_mach.path_check.B_PRIM certcheck_mach.path_check.B_ADD
-        certcheck_mach.path_check.B_SUB certcheck_mach.path_check.B_MUL
-      decide
-    cases ins
-    all_goals try (exact absurd (Result.ok_injective hk') (by simp))
-    case Prim _ _ _ o =>
-      dsimp only at hk'
-      obtain ⟨_, -, hk'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk'
-      split at hk'
-      swap
-      · exact absurd (Result.ok_injective hk') (by simp)
-      obtain ⟨o1, -, hk'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk'
-      cases o1 with
-      | none => exact absurd (Result.ok_injective hk') (by simp)
-      | some _ =>
-        obtain ⟨_, -, hk'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk'
-        have e := Option.some.inj (Result.ok_injective hk')
-        subst e
-        exact absurd hko hne8.2.2.2.2.2.2.1
-    case CallBif _ _ _ _ _ =>
-      obtain ⟨_, -, hk'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk'
-      obtain ⟨_, -, hk'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk'
-      obtain ⟨_, -, hk'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk'
-      have e := Option.some.inj (Result.ok_injective hk')
-      subst e
-      exact absurd hko hne8.2.1
-    all_goals
-      iterate 6 (try (rw [BeamcProofs.Ssa.bind_eq_ok] at hk'; obtain ⟨_, _, hk'⟩ := hk'))
-      have e := Option.some.inj (Result.ok_injective hk')
-      subst e
-      first
-        | exact absurd hko hne8.1
-        | exact absurd hko hne8.2.1
-        | exact absurd hko hne8.2.2.1
-        | exact absurd hko hne8.2.2.2.1
-        | exact absurd hko hne8.2.2.2.2.1
-        | exact absurd hko hne8.2.2.2.2.2.1
-        | exact absurd hko hne8.2.2.2.2.2.2.1
-        | exact absurd hko hne8.2.2.2.2.2.2.2.1
-        | exact absurd hko hne8.2.2.2.2.2.2.2.2.1
+  · exact absurd (hbop.symm.trans hopP) (barrier_key_ne_tail r.hkey)
         | exact absurd hko hne8.2.2.2.2.2.2.2.2.2
   · have e := him.symm.trans (hii.trans himm)
     simp only [List.cons_append, List.nil_append, List.cons.injEq] at e

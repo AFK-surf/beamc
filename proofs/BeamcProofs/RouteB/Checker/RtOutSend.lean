@@ -400,7 +400,7 @@ theorem runs_send (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs σt)
     (H : BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args cl)
     (nar : NotArith cl) (nfa : BeamcProofs.RouteB.Checker.CallResume.NotFunArity cl)
-    (nbs : ∀ n, cl.op ≠ .CallRt .BsStartMatch n := by first | (intro _ h; simp [*] at h) | exact fun _ _ => nomatch ‹_›)
+    (nbs : ∀ n, cl.op ≠ .CallRt .BsStartMatch n)
     {σ1 σ' : State World} {tr1 : Trace}
     (run : ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1)
     (stop : AtBarrier (P.X g).f (P.X g).base σ1) {b k : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock}
@@ -732,7 +732,7 @@ theorem out_send (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
       (BeamcProofs.RouteB.Checker.BarTgtRun.barStackOk_rt S cs hereS fk hopP)
     refine ⟨T, fun bar hbar => ?_⟩
     rw [seen_back H.hs (F.table.inv ci H.hs) (F.table.noErr ci H.hs) (F.fwd ci H.hs) H.iter H.event H.call ops T.1.pc]
-    exact held_core R0 S hg H ha BS rfl hbar notMap
+    exact held_core R0 S hg H ha BS rfl hbar notMap notBs
   -- the homes
   have homes : ∀ r ∈ P.arch.csrs, homeCsr P.arch P.prog (R.T.st k.1) r = eC r := by
     obtain ⟨_, _, _, _, _, -, -, hcr, -⟩ := BS.clob
@@ -763,7 +763,7 @@ theorem out_send (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     rw [hcop] at h
     cases h
     exact ⟨nofun, nofun, nofun⟩
-  exact runs_send R0 S hg hI H nar (BeamcProofs.RouteB.Checker.CallResume.notFunArity_of_ne_prim hcop nofun) run stop hb hins pcs ty hs1 land1 val (by rw [eA, eP]; exact hv)
+  exact runs_send R0 S hg hI H nar (BeamcProofs.RouteB.Checker.CallResume.notFunArity_of_ne_prim hcop nofun) (fun _ h => by rw [hcop] at h; cases h) run stop hb hins pcs ty hs1 land1 val (by rw [eA, eP]; exact hv)
     (stack_send S x86 cs rfl hereS hereE hcal' next sem sat stack pk (scaught.trans free1) sstack shand hd hm src) tgt
 
 end Run
