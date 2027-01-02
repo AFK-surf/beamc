@@ -1593,7 +1593,8 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
                   have ⟨eb, ek⟩ := BeamcProofs.CertCheck.CutWalk.pos_uniq hsb0 hsb_t
                     (Nat.le_of_lt (by rw [ek0]; exact hklt)) (Nat.le_refl _) (hpc_1.symm.trans hrpc)
                   rw [eb, ek0] at ek
-                  exact Nat.lt_irrefl _ (ek.symm ▸ hklt)
+                  have hklt' : k'.val < sb.instrs.val.length := hklt
+                  exact Nat.lt_irrefl _ (ek.symm ▸ hklt')
               · exfalso
                 rcases cr.row with ⟨bR, kR, sbR, dR, mR, fnR, xsR, tR, -, -, -, -, -, hRb, hRk, hRpc, -⟩ |
                   ⟨bR, kR, sbR, dsR, fnR, xsR, tR, -, hRb, hRk, hRpc, -⟩
