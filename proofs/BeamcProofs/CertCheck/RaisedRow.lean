@@ -273,7 +273,7 @@ theorem raised_call_exc (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa
     rw [he] at this; simp at this
   obtain ⟨biE, gE, chE, last⟩ := src_walk_trace hwalk nb hne
   rcases tk with ⟨hkind, hx, key, r, ar3, ps1, w1, ps2, -, hp, nov3, -, -, hex, -⟩ |
-    ⟨hkind, hx, key, r, ar3, ps1, w1, hkey, hp, nov3, his, hbo⟩
+    ⟨hkind, hx, key, r, ar3, ps1, w1, hkey, hp, nov3, hbo⟩
   · have g : Fr ar2 z'.1 := (BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ hp).trans
       (BeamcProofs.RouteB.Checker.SrcFrame.gt_exc_decide _ hex)
     obtain ⟨-, bd, -⟩ := arOK_down (g.trans (raised_fr (rtg_to_last h1 chE last) last nb h2 hstep)) finE
@@ -289,7 +289,7 @@ theorem raised_call_exc (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa
       · exact .inr (.inl ⟨ds, fn, xs, t, hins, by simp [hds]⟩)
     · obtain ⟨dvec, avec, rfl⟩ := BeamcProofs.SsaSym.Ext.recipe_effectExits hrc
       exact .inr (.inr (.inl ⟨dvec, avec, t, hins⟩))
-  · rcases his with ⟨his, hbo⟩ | ⟨his, hbo⟩
+  · rcases hbo with ⟨his, hbo⟩ | ⟨his, hbo⟩
     · right; right; left
       have hk1 : key.1 = certcheck_mach.path_check.B_PRIM := by
         unfold certcheck_mach.path_check.is_prim_branch_only at his
