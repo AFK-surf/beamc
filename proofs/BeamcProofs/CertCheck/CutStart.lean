@@ -274,6 +274,7 @@ theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
   pb h as v13 with hv13
   pb h as v14 with hv14
   pb h as v15 with hv15
+  pb h as start_rd with hstart_rd
   pb h as ci1 with hci1
   obtain ⟨hil, rfl⟩ := vidx_ok _ _ _ hci1
   pb h as ⟨ar40, l1⟩ with hsf
@@ -322,6 +323,9 @@ theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
     · ok_inj h; exact absurd h.1 valid_ne_sync.symm
     isplit h
     · ok_inj h; exact absurd h.1 valid_ne_sync.symm
+    isplit h
+    · ok_inj h; exact absurd h.1 valid_ne_sync.symm
+    pb h as b_sr with hb_sr
     isplit h
     · ok_inj h; exact absurd h.1 valid_ne_sync.symm
     rcases tend with _ | se

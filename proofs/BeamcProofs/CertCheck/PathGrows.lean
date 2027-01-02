@@ -393,6 +393,7 @@ theorem path_fr (gcG : GcGrows) {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
   pb h as v13
   pb h as v14
   pb h as v15
+  pb h as start_rd
   pb h as ci1
   pb h as ⟨ar40, l1⟩ with hsf
   pb h as ⟨o, ar4⟩ with hpr
