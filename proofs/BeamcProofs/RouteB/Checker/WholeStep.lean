@@ -199,6 +199,9 @@ theorem RunStat.noStub {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
     (hop : R.T.hop R.B R.E k ev k') : ¬ InStub P R.T.st k.1 :=
   RunBounds.trav_noStub S.prod r.B r.U r.stub trav (WTrace.hop_in hop).1
 
+open BeamcProofs.Ssa (bind_eq_ok)
+open BeamcProofs.Refine.RunsOfBoundaries (Traj InLen)
+
 private theorem h1_cut_of_handler {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {rpos : Usize} {h1 : U32}
     (h : mach_verify.segprod.resolver_handler_call_at p mf rpos = ok true)
@@ -208,7 +211,7 @@ private theorem h1_cut_of_handler {p : mach_verify.segprod.Prod} {mf : BeamcCore
     BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp h
   have heq : h1 = h1' := by
     rw [hj2] at hj
-    exact (beamc_core.mach.MachOp.Jcc.inj (Option.some.inj hj)).2
+    exact (beamc_core.mach.MachOp.Jcc.inj (Option.some.inj hj)).2.symm
   subst heq
   unfold mach_verify.segprod.resolver_handler_call_at at h
   dsimp only at h
