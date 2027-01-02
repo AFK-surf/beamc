@@ -12,8 +12,7 @@
 
 use super::confined;
 use crate::account::{self, Line};
-use crate::term::Eterm;
-use std::cell::Cell;
+use crate::term::{Eterm, InlineStack, Refused};
 use std::sync::atomic::Ordering;
 
 pub(crate) trait Walk {
@@ -71,16 +70,7 @@ const WORDS_PER_RED: usize = 64;
 const BYTES_PER_WORD: usize = 64;
 
 pub(super) fn pass_metered(words: usize) -> bool {
-    is_admitted() || Meter::new().words(words)
-}
-
-thread_local! {
-    /// A sort that [`admit_sort`] let through runs on this thread. (No process gives up its turn in one.)
-    static ADMITTED: Cell<bool> = const { Cell::new(false) };
-}
-
-pub(crate) fn is_admitted() -> bool {
-    ADMITTED.get()
+    Meter::new().words(words)
 }
 
 pub(super) fn admit_metered(terms: &mut dyn Iterator<Item = Eterm>) -> bool {
@@ -141,16 +131,61 @@ pub(crate) fn has_room_for<T>(n: usize) -> bool {
 /// Makes `out` large enough for `more` at once; whether the scope has room for that.
 #[inline]
 pub(crate) fn grow<T>(out: &mut Vec<T>, more: usize) -> bool {
-    more <= out.capacity() - out.len() || grow_now(out, more)
+    more <= out.capacity().wrapping_sub(out.len()) || grow_now(out, more)
 }
 
 #[cold]
+#[inline(never)]
 fn grow_now<T>(out: &mut Vec<T>, more: usize) -> bool {
     let growth = crate::binary::growth(out, more);
     if growth > WIDE_BYTES && !has_room(growth) {
         return false;
     }
     out.try_reserve(more).is_ok()
+}
+
+/// Appends `item` to `out`, if the scope has room for it.
+#[inline]
+pub(crate) fn push<T>(out: &mut Vec<T>, item: T) -> Result<(), Refused> {
+    if !grow(out, 1) {
+        return Err(Refused);
+    }
+    out.push(item);
+    Ok(())
+}
+
+/// Appends `item` to `out`, whatever room there is: who is to release it finds it there. Where the scope has none
+/// for twice as many, and ends, `out` grows by a few.
+#[inline]
+pub(crate) fn keep<T>(out: &mut Vec<T>, item: T) {
+    if !grow(out, 1) {
+        out.reserve_exact(WIDE);
+    }
+    out.push(item);
+}
+
+/// All of `items` at once, if the scope has room for that.
+pub(crate) fn gather<T>(items: impl IntoIterator<Item = T>) -> Result<Vec<T>, Refused> {
+    let items = items.into_iter();
+    let (least, most) = items.size_hint();
+    let mut out = Vec::new();
+    if !grow(&mut out, least) {
+        return Err(Refused);
+    }
+    if most == Some(least) {
+        out.extend(items);
+    } else {
+        for item in items {
+            push(&mut out, item)?;
+        }
+    }
+    Ok(out)
+}
+
+/// Whether one more fits in `table`, or the scope has room for it to grow: to twice its places, of which one in
+/// eight stays free.
+pub(crate) fn has_place<K, V, S>(table: &std::collections::HashMap<K, V, S>) -> bool {
+    table.len() < table.capacity() || has_room_for::<(K, V)>(3 * table.len())
 }
 
 /// Appends `bytes` to `out`; whether the scope has room for them.
@@ -196,19 +231,26 @@ impl Meter {
     }
 
     /// Goes through all of `terms`, so that a walk of each that follows is within the bound:
-    /// for work that relies on what its walks tell, such as a sort. Whether they are.
+    /// for work that is as much. Whether they are.
     fn admit(&mut self, terms: &mut dyn Iterator<Item = Eterm>) -> bool {
-        let mut stack: Vec<Eterm> = Vec::new();
+        let mut stack = InlineStack::<Eterm>::new();
         for term in terms {
-            stack.push(term);
+            let mut pushed = stack.push(term);
             while let Some(term) = stack.pop() {
+                if pushed.is_err() {
+                    return false;
+                }
                 if term.is_immed() {
                     continue;
                 }
                 if !self.object(term) {
                     return false;
                 }
-                crate::heap::for_each_child(term, |child| stack.push(child));
+                crate::heap::for_each_child(term, |child| {
+                    if pushed.is_ok() {
+                        pushed = stack.push(child);
+                    }
+                });
             }
         }
         true
@@ -219,35 +261,6 @@ impl Meter {
 #[inline]
 pub(crate) fn admit(mut terms: impl Iterator<Item = Eterm>) -> bool {
     confined().is_none_or(|confined| (confined.admit)(&mut terms))
-}
-
-/// [`admit`] for a sort of `terms`: `None` if they are not within the bound. As long as what it returns is there, no
-/// comparison gives up, also when the scope is told to end meanwhile: a sort may end the instance when
-/// comparisons contradict each other.
-#[inline]
-pub(crate) fn admit_sort(terms: impl Iterator<Item = Eterm>) -> Option<Admitted> {
-    // (A key that is a map can have its entries sorted in the midst of it.)
-    if confined().is_none() || is_admitted() {
-        return Some(Admitted { first: false });
-    }
-    admit(terms).then(|| {
-        ADMITTED.set(true);
-        Admitted { first: true }
-    })
-}
-
-/// See [`admit_sort`].
-pub(crate) struct Admitted {
-    first: bool,
-}
-
-impl Drop for Admitted {
-    #[inline]
-    fn drop(&mut self) {
-        if self.first {
-            ADMITTED.set(false);
-        }
-    }
 }
 
 impl Drop for Meter {
@@ -331,34 +344,54 @@ mod tests {
         }
     }
 
-    /// The one that stops a scope can be on another thread, while a sort is under way.
+    /// Comparisons that give up contradict others, in the midst of a sort too.
     #[test]
-    fn no_comparison_of_a_sort_gives_up_when_the_scope_is_stopped() {
+    fn a_sort_in_a_scope_takes_whatever_comparisons_say() {
         let ended = outcome(|h| {
-            let [a, b] = [1, 2].map(|last| {
-                let mut bytes = vec![0; 1 << 20];
-                bytes.push(last);
-                h.binary(&bytes)
-            });
-            let nested = [a, b].map(|x| {
-                let inner = h.tuple(&[x]);
-                let inner = h.tuple(&[inner]);
-                h.tuple(&[inner])
-            });
+            let mut seed = 1u64;
+            let mut random = move || {
+                seed = seed.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(1);
+                seed >> 33
+            };
+            for len in (0..70).chain([1000, 4097]) {
+                let items: Vec<_> = (0..len).map(|i| (random() % 50, i)).collect();
+                let (mut ours, mut theirs) = (items.clone(), items);
+                term::merge_sort(&mut ours, |a, b| a.0.cmp(&b.0));
+                theirs.sort_by_key(|item| item.0);
+                assert_eq!(ours, theirs);
+                let random = std::cell::RefCell::new(&mut random);
+                term::merge_sort(&mut ours, |_, _| (random.borrow_mut()() % 3).cmp(&1));
+                ours.sort_by_key(|item| item.1);
+                assert!(ours.iter().map(|item| item.1).eq(0..len));
+            }
+            let mut keys: Vec<_> = (0..1000).map(|i| h.tuple(&[Eterm::small(i * 7919 % 1000); 20])).map(|key| (key, key)).collect();
+            h.process().scope.stop();
+            term::sort_pairs_by_key_exact(&mut keys);
+            term::sort_map_entries(&mut keys);
+            assert_eq!(keys.len(), 1000);
+        });
+        assert!(ended.starts_with("{stopped,"), "{ended}");
+    }
+
+    /// Nor does a sort whose comparisons all take long go on then.
+    #[test]
+    fn a_sort_ends_when_the_scope_is_stopped() {
+        let ended = outcome(|h| {
+            // The same but for the end, where no byte begins at a bit of its own.
+            let bytes = h.binary(&[0; 300]);
+            let mut key = |i: u64| (heap::make_sub_binary(h.process(), bytes, 1, 2000 - i % 7), Eterm::NIL);
+            let mut keys: Vec<_> = (0..100_000).map(&mut key).collect();
             let scope = h.process().scope;
-            let sort = super::admit_sort([a, b].into_iter().chain(nested));
-            assert!(sort.is_some());
-            scope.stop();
-            // Within one another, too.
-            drop(super::admit_sort([a].into_iter()));
-            assert!(term::cmp_exact(a, b).is_lt() && term::cmp_exact(b, a).is_gt());
-            assert!(term::cmp_exact(nested[0], nested[1]).is_lt() && term::cmp_exact(nested[1], nested[0]).is_gt());
-            let raw = |keys: &[Eterm]| keys.iter().map(|key| key.raw()).collect::<Vec<_>>();
-            assert_eq!(crate::ets::in_order(raw(&[nested[1], nested[0], nested[1]])), raw(&nested));
-            drop(sort);
-            assert!(!super::is_admitted());
-            assert!(crate::ets::in_order(raw(&nested)).is_empty(), "a key would be lost as equal to the other");
-            assert!(term::cmp_exact(nested[1], nested[0]).is_lt(), "outside of one they give up");
+            let stop = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(20));
+                scope.stop();
+                Instant::now()
+            });
+            term::sort_pairs_by_key_exact(&mut keys);
+            let over = Instant::now();
+            let late = over.saturating_duration_since(stop.join().unwrap());
+            println!("{late:?}");
+            assert!(late < Duration::from_secs(1), "{late:?}");
         });
         assert!(ended.starts_with("{stopped,"), "{ended}");
     }
@@ -513,10 +546,10 @@ mod tests {
             },
             |h, _| {
                 // Every name is that of many groups.
-                let pattern = format!("(?J){}", ["(?<a>b)"; 400].join("|"));
+                let pattern = format!("(?J){}|a", ["(?<a>b)"; 400].join("|"));
                 let (text, pattern) = (h.binary(b"a"), h.binary(pattern.as_bytes()));
                 let name = h.binary(b"a");
-                let names = h.list(&vec![name; 8000]);
+                let names = h.list(&vec![name; 80_000]);
                 let capture = h.tuple(&[crate::atom!("capture"), names]);
                 run_re(h, text, pattern, capture);
             },

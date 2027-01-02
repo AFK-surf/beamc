@@ -4,6 +4,7 @@
 use super::pcre::{self, Error, Parser};
 use super::program::{Making, Program, Text};
 use super::{backtrack, dfa};
+use crate::scope;
 use std::sync::Mutex;
 
 /// Where each group begins and ends, the whole match first.
@@ -71,7 +72,10 @@ impl Compiling {
                     Ok(mut parsed) => {
                         let names = core::mem::take(&mut parsed.names);
                         let pattern = Pattern { groups: parsed.groups, names, opts: parsed.opts };
-                        *self = Self::Make(Box::new(Making::new(parsed)), pattern);
+                        let Some(making) = Making::new(parsed) else {
+                            return Some(Err(Error { msg: pcre::TOO_LARGE.into(), offset: 0 }));
+                        };
+                        *self = Self::Make(Box::new(making), pattern);
                     }
                 },
                 Self::Make(making, pattern) => {
@@ -127,8 +131,9 @@ impl Engine {
     /// A search from `origin` on.
     pub(super) fn search(&self, text: Text, origin: usize, mut rules: Rules, want: Want) -> Search {
         let program = &self.program;
+        let nothing = Search { walker: Walker::Nothing, checked: true, origin };
         if !text.is_boundary(origin) || program.at_start && origin > 0 {
-            return Search { walker: Walker::Nothing, checked: true, origin };
+            return nothing;
         }
         rules.anchored |= program.at_start;
         let idle = self.idle().all.pop().map(|own| own.0);
@@ -136,6 +141,7 @@ impl Engine {
             (Some(regular), idle) => {
                 let cache = match idle {
                     Some(Idle::States(own)) => own,
+                    _ if program.ops.len() > scope::WIDE && !scope::has_room_for::<[u32; 2]>(program.ops.len()) => return nothing,
                     _ => Box::new(dfa::Cache::new(program, regular)),
                 };
                 Walker::States(dfa::Search::new(cache, program, regular, text, origin, rules, self.want(want)))

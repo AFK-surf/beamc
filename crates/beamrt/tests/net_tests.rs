@@ -449,7 +449,7 @@ fn distribution_process_controller_io_and_generation() {
             assert_eq!(mfa, (atom("erlang").0, atom("is_atom").0, 1));
             assert_eq!(from, who.0);
             let args = etf::decode(&body[1 + used..], &mut arena).unwrap();
-            assert_eq!(nh::list_to_vec(args), Some(vec![atom("fixture").0]));
+            assert_eq!(nh::list_elems(args).unwrap().collect::<Vec<_>>(), [atom("fixture").0]);
             let peer = arena.ext_pid(remote.0, 3, 4, 13);
             let reply = Control::SpawnReply {
                 req_id,
@@ -634,8 +634,8 @@ fn distribution_spawn_request_links_and_monitors_the_requester() {
                 panic!("expected one spawn request");
             };
             assert_eq!(
-                nh::list_to_vec(*opts),
-                Some(vec![atom("link").0, atom("monitor").0])
+                nh::list_elems(*opts).unwrap().collect::<Vec<_>>(),
+                [atom("link").0, atom("monitor").0]
             );
             let req_id = *req_id;
             let reply = Control::SpawnReply { req_id, to: who.0, flags: 3, result: peer };

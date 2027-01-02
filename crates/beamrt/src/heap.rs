@@ -1254,7 +1254,7 @@ impl CompactFragMso {
         if self.0.is_null() {
             self.0 = obj;
         } else if self.is_many() {
-            unsafe { (*self.many_ptr_mut()).push(obj) };
+            crate::scope::keep(unsafe { &mut *self.many_ptr_mut() }, obj);
         } else {
             let first = self.0;
             let raw = Box::into_raw(Box::new(vec![first, obj]));
@@ -2137,7 +2137,7 @@ impl HeapFrag {
             unsafe { MbufHeader::payload_cap(self.tail) }
         };
         // Twice as large as the chunk before, but at most half of the room that is left.
-        let ahead = prev.saturating_mul(2).min(crate::account::room() / (2 * size_of::<u64>()));
+        let ahead = crate::account::at_most_half(prev.saturating_mul(2 * size_of::<u64>())) / size_of::<u64>();
         let size = words.max(ahead).max(16);
         let used_u32 = u32::try_from(words).expect("MbufHeader used_words exceeds u32::MAX");
         let hdr = MbufHeader::alloc(size);
@@ -3395,7 +3395,8 @@ pub(crate) fn copy_words(t: Eterm, free: usize) -> Option<usize> {
 }
 
 /// Stands for a copy of `t` that would be too large. The scope is ending, and the caller finds the
-/// kind of term it expects: a tuple of that arity, a map, a list.
+/// kind of term it expects: a map, a list, a tuple (of that arity, but for those that are wide
+/// themselves).
 #[cold]
 pub(crate) fn stub<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A) -> Eterm {
     let confined = scope::confined().expect("the root scope refuses no copy");
@@ -3405,6 +3406,7 @@ pub(crate) fn stub<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A) -> Eterm {
 pub(crate) fn stub_of(t: Eterm, a: &mut dyn TermAlloc) -> Eterm {
     if t.is_tuple() {
         let elems = t.tuple_elems();
+        let elems = &elems[..elems.len().min(scope::WIDE)];
         let copy = a.alloc_words(1 + elems.len());
         // SAFETY: `copy` has room for the header and as many elements.
         unsafe {
@@ -3473,14 +3475,14 @@ fn size_children(mut children: &'static [u64], mut total: usize, lits: &LiteralS
 #[inline(never)]
 fn size_compound(t: Eterm, siblings: &'static [u64], total: usize, lits: &LiteralSnapshot) -> usize {
     match scope::confined() {
-        None => size_walk(t, siblings, total, lits, Free),
+        None => size_walk(t, siblings, total, lits, Free).unwrap_or(REFUSED),
         Some(confined) => (confined.size)(t, siblings, total, lits),
     }
 }
 
 /// [`size_compound`] in a scope with a limit.
 pub(crate) fn size_metered(t: Eterm, siblings: &'static [u64], total: usize, lits: &LiteralSnapshot) -> usize {
-    size_walk(t, siblings, total, lits, Meter::new())
+    size_walk(t, siblings, total, lits, Meter::new()).unwrap_or(REFUSED)
 }
 
 fn size_walk<W: Walk>(
@@ -3489,7 +3491,7 @@ fn size_walk<W: Walk>(
     mut total: usize,
     lits: &LiteralSnapshot,
     mut walk: W,
-) -> usize {
+) -> Result<usize, term::Refused> {
     let mut stack = term::InlineStack::new();
     let mut cur = t;
     loop {
@@ -3497,7 +3499,7 @@ fn size_walk<W: Walk>(
             if cur.is_cons() {
                 total = plus(total, 2);
                 if !walk.words(2) {
-                    return REFUSED;
+                    return Err(term::Refused);
                 }
                 let head = cur.head();
                 let tail = cur.tail();
@@ -3505,10 +3507,10 @@ fn size_walk<W: Walk>(
                     // Immediate tails need no space and no continuation.
                     if tail.is_cons() || tail.is_boxed() {
                         if !siblings.is_empty() {
-                            stack.push(SizeFrame::Children(siblings));
+                            stack.push(SizeFrame::Children(siblings))?;
                             siblings = &[];
                         }
-                        stack.push(SizeFrame::Term(tail));
+                        stack.push(SizeFrame::Term(tail))?;
                     }
                     cur = head;
                 } else {
@@ -3519,13 +3521,13 @@ fn size_walk<W: Walk>(
             let hdr = cur.header();
             total = plus(total, 1 + header_arity(hdr));
             if !walk.words(1 + header_arity(hdr)) {
-                return REFUSED;
+                return Err(term::Refused);
             }
             if let Some((&first, rest)) = boxed_children(cur, hdr).split_first() {
                 if !rest.is_empty() {
                     // Keep one cursor per level even for wide tuples and flatmaps.
                     if !siblings.is_empty() {
-                        stack.push(SizeFrame::Children(siblings));
+                        stack.push(SizeFrame::Children(siblings))?;
                     }
                     siblings = rest;
                 }
@@ -3540,7 +3542,7 @@ fn size_walk<W: Walk>(
                     continue;
                 }
                 Some(SizeFrame::Children(next)) => siblings = next,
-                None => return total,
+                None => return Ok(total),
             }
         }
         cur = Eterm(siblings[0]);

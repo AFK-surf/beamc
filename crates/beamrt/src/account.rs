@@ -366,7 +366,17 @@ pub(crate) fn has_room(bytes: usize) -> bool {
     if !roomy {
         line().pass_limit();
     }
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    unasked::asked(bytes, roomy);
     roomy
+}
+
+/// `bytes`, or half of those that are left in that account if they are fewer.
+pub(crate) fn at_most_half(bytes: usize) -> usize {
+    let bytes = bytes.min(room() / 2);
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    unasked::asked(bytes, true);
+    bytes
 }
 
 /// The bytes that are left in that account.
@@ -704,29 +714,56 @@ mod tests {
     }
 }
 
-/// What takes much at once and has not asked whether there is room ([`has_room`]): it would have been
-/// told that there is none.
+/// What takes much at once and has not asked whether there is room ([`has_room`]).
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) mod unasked {
     use super::*;
     use std::collections::BTreeMap;
     use std::sync::Mutex;
 
-    /// More bytes at once are much. (An integer has no more, in any form, and no output has before it
-    /// goes on in chunks.)
-    const MUCH: i64 = 1 << 20;
+    /// As much as an allocation may take more than it asked for, whether there is room for it or not.
+    const FREE: usize = 64 << 10;
+    /// More bytes beyond the limit are much, in whatever pieces they came and whatever holds them. (An
+    /// integer has no more, in any form, and no output has before it goes on in chunks. The register of a scope of
+    /// 32 MB takes 2 MB more when it grows.)
+    const MUCH: i64 = 3 << 20;
+
+    /// In the tests that ask what was found: to tell where it was takes long, and memory.
+    pub(crate) static WATCHES: AtomicBool = AtomicBool::new(false);
 
     /// Where it was, with the most bytes.
     static FOUND: Mutex<BTreeMap<String, i64>> = Mutex::new(BTreeMap::new());
+
+    thread_local! {
+        /// The bytes this thread was told there is room for, and has not taken yet.
+        static ASKED: Cell<usize> = const { Cell::new(0) };
+    }
 
     /// What was found in this process so far.
     pub(crate) fn found() -> Vec<String> {
         FOUND.lock().unwrap().iter().map(|(place, most)| format!("{most} bytes: {place}")).collect()
     }
 
+    pub(super) fn asked(bytes: usize, roomy: bool) {
+        ASKED.set(if roomy { ASKED.get().max(bytes) } else { 0 });
+    }
+
+    /// What was asked for so far is for none of what follows.
+    pub(crate) fn anew() {
+        ASKED.set(0);
+    }
+
+    /// An allocation takes `bytes` more.
+    pub(crate) fn taken(bytes: usize) {
+        let asked = ASKED.get();
+        if bytes > asked + FREE {
+            tell(bytes as i64);
+        }
+        ASKED.set(asked.saturating_sub(bytes));
+    }
+
     pub(super) fn look(delta: i64, beyond: i64) {
-        // (The second: where what comes in small pieces has become much.)
-        if beyond > 0 && delta > MUCH || beyond > MUCH && beyond - delta <= MUCH {
+        if beyond > MUCH && beyond - delta <= MUCH {
             tell(delta);
         }
     }
@@ -734,14 +771,25 @@ pub(crate) mod unasked {
     #[cold]
     #[inline(never)]
     fn tell(delta: i64) {
+        if !WATCHES.load(Ordering::Relaxed) {
+            return;
+        }
         let _root = switch(None);
         let trace = std::backtrace::Backtrace::force_capture().to_string();
         // (The collector makes room, for which it needs some.)
         if trace.contains("beamrt::gc::collect") {
             return;
         }
-        let own = |line: &&str| line.contains("beamrt::") && !["account::", "fatal::", "unasked"].iter().any(|part| line.contains(part));
-        let place: Vec<_> = trace.lines().filter(own).take(12).map(|line| line.trim().split_once(": ").map_or(line, |line| line.1)).collect();
+        let names = trace.lines().filter_map(|line| Some(line.trim().split_once(": ")?.1));
+        let own = |name: &&str| name.trim_start_matches(['<', '&']).trim_start_matches("mut ").starts_with("beamrt::");
+        let asks = |name: &&str| !["account::", "fatal::", "unasked"].iter().any(|part| name.contains(part));
+        let mut names = names.filter(own).filter(asks).take_while(|name| !name.contains("call_entry")).peekable();
+        // (Nor do tests ask.)
+        let tests = ["hostile::", "fuzz::", "promises::", "tests::"];
+        if names.peek().is_none_or(|name| tests.iter().any(|part| name.contains(part))) {
+            return;
+        }
+        let place: Vec<_> = names.take(8).collect();
         let mut found = FOUND.lock().unwrap();
         let most = found.entry(place.join(" < ")).or_default();
         *most = delta.max(*most);

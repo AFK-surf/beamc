@@ -11,6 +11,7 @@
 //! level consumes 5 bits of the 64-bit structural hash ([`crate::term::hash_term`]).
 
 use crate::heap::{self, TermAlloc};
+use crate::scope;
 use crate::term::{self, header, Eterm};
 use beamc_core::abi;
 use beamc_core::abi_names::term_layout::{
@@ -199,7 +200,7 @@ fn flat_key_index(keys: &[u64], k: Eterm) -> Option<usize> {
 #[cold]
 #[inline(never)]
 fn flat_key_index_by_value(keys: &[u64], k: Eterm) -> Option<usize> {
-    crate::scope::pass_wide(keys.len());
+    scope::pass_wide(keys.len());
     if k.is_bitstring() {
         if let Some(kb) = crate::binary::as_bytes(k) {
             let k_len = kb.len();
@@ -218,6 +219,9 @@ fn flat_key_index_by_value(keys: &[u64], k: Eterm) -> Option<usize> {
                 b.len() == k_len && read_prefix8(b) == k_prefix && (k_len <= 8 || crate::binary::eq_bytes(&b[8..], &kb[8..]))
             });
         }
+    }
+    if keys.len() > scope::WIDE {
+        return keys.iter().position(|&word| term::equal_again(Eterm(word), k, true));
     }
     keys.iter().position(|&word| key_eq(Eterm(word), k))
 }
@@ -484,9 +488,12 @@ pub fn for_each(m: Eterm, f: &mut dyn FnMut(Eterm, Eterm)) {
     }
 }
 
+/// All of `m`; nothing where the scope has no room for it, which then ends.
 pub(crate) fn entries(m: Eterm) -> Vec<(Eterm, Eterm)> {
-    let mut v = Vec::with_capacity(size(m));
-    for_each(m, &mut |k, val| v.push((k, val)));
+    let mut v = Vec::new();
+    if scope::grow(&mut v, size(m)) {
+        for_each(m, &mut |k, val| v.push((k, val)));
+    }
     v
 }
 
@@ -679,23 +686,23 @@ pub fn from_pairs<A: TermAlloc + ?Sized>(a: &mut A, pairs: &[(Eterm, Eterm)]) ->
         let kept = sort_flat_pairs_indices(pairs, &mut out);
         return make_flat_from(a, out[..kept].iter().map(|&idx| pairs[idx as usize]));
     }
-    // The sort is stable, so equal keys stay in insertion order; keep the last of each run.
-    let mut sorted = pairs.to_vec();
+    let Ok(mut sorted) = scope::gather(pairs.iter().copied()) else {
+        // The scope ends: it does not matter what map there is.
+        return make_flat(a, &[]);
+    };
     term::sort_pairs_by_key_exact(&mut sorted);
-    let mut v: Vec<(Eterm, Eterm)> = Vec::with_capacity(sorted.len());
-    for (n, &pair) in sorted.iter().enumerate() {
-        let last_of_run =
-            n + 1 == sorted.len() || term::cmp_exact(pair.0, sorted[n + 1].0) != Ordering::Equal;
-        if last_of_run {
-            v.push(pair);
+    // The sort is stable, so equal keys stay in insertion order; keep the last of each run.
+    sorted.dedup_by(|next, kept| {
+        let same = term::equal_again(next.0, kept.0, true);
+        if same {
+            *kept = *next;
         }
-    }
-    if v.len() <= FLAT_MAX {
-        make_flat(a, &v)
+        same
+    });
+    if sorted.len() <= FLAT_MAX {
+        make_flat(a, &sorted)
     } else {
-        let mut hv: Vec<(u64, Eterm, Eterm)> =
-            v.iter().map(|&(k, val)| (key_hash(k), k, val)).collect();
-        build_hamt(a, &mut hv, 0, true)
+        promote_flat(a, sorted.into_iter())
     }
 }
 
@@ -724,18 +731,10 @@ pub fn from_pairs_unique<A: TermAlloc + ?Sized>(a: &mut A, pairs: &[(Eterm, Eter
             out[..kept].iter().map(|&idx| pairs[idx as usize]),
         ));
     }
-    let mut sorted = pairs.to_vec();
+    let mut sorted = scope::gather(pairs.iter().copied()).ok()?;
     term::sort_pairs_by_key_exact(&mut sorted);
-    for w in sorted.windows(2) {
-        if term::cmp_exact(w[0].0, w[1].0) == Ordering::Equal {
-            return None;
-        }
-    }
-    let mut hv: Vec<(u64, Eterm, Eterm)> = sorted
-        .into_iter()
-        .map(|(k, val)| (key_hash(k), k, val))
-        .collect();
-    Some(build_hamt(a, &mut hv, 0, true))
+    let unique = !sorted.windows(2).any(|w| term::equal_again(w[0].0, w[1].0, true));
+    unique.then(|| promote_flat(a, sorted.into_iter()))
 }
 
 #[derive(Clone, Copy)]
@@ -1166,17 +1165,21 @@ fn put_many_large_flat<A: TermAlloc + ?Sized>(
     pairs: &[(Eterm, Eterm)],
     exact: bool,
 ) -> Result<Eterm, Eterm> {
+    let n = size(m);
     let mut entries = entries(m);
+    if entries.len() < n || !scope::pass_wide(n.saturating_mul(pairs.len())) {
+        return Ok(m);
+    }
     for &(key, value) in pairs {
-        if let Some(entry) = entries.iter_mut().find(|entry| key_eq(entry.0, key)) {
+        if let Some(entry) = entries.iter_mut().find(|entry| term::equal_again(entry.0, key, true)) {
             entry.1 = value;
         } else if exact {
             return Err(key);
         } else {
-            entries.push((key, value));
+            scope::keep(&mut entries, (key, value));
         }
     }
-    if entries.len() > size(m) {
+    if entries.len() > n {
         Ok(promote_flat(a, entries.into_iter()))
     } else {
         if !has_ordered_flat_parts(m) {
@@ -1191,10 +1194,14 @@ fn promote_flat(
     entries: impl Iterator<Item = (Eterm, Eterm)>,
 ) -> Eterm {
     // The update already resolved duplicate keys by flatmap lookup semantics.
-    let mut entries: Vec<_> = entries
-        .map(|(key, value)| (key_hash(key), key, value))
-        .collect();
-    build_hamt(a, &mut entries, 0, true)
+    let entries = scope::gather(entries.map(|(key, value)| (key_hash(key), key, value)));
+    // (To sort them takes as much again.)
+    let roomy = |n| n <= scope::WIDE || scope::has_room_for::<(u64, Eterm, Eterm)>(n);
+    match entries {
+        Ok(mut entries) if roomy(entries.len()) => build_hamt(a, &mut entries, 0, true),
+        // The scope ends: it does not matter what map there is.
+        _ => make_flat(a, &[]),
+    }
 }
 
 /// Sorts HAMT entries by their hash slot at `level`, stable (outside the generic
@@ -1368,7 +1375,7 @@ fn emit_collision<A: TermAlloc + ?Sized>(
     entries: impl ExactSizeIterator<Item = (Eterm, Eterm)>,
 ) -> Eterm {
     let n = entries.len();
-    crate::scope::crowd(n);
+    scope::crowd(n);
     let p = a.alloc_words(2 + 2 * n);
     unsafe {
         *p = header(abi::HDR_MAP, 1 + 2 * n);
@@ -1551,13 +1558,8 @@ pub fn put<A: TermAlloc + ?Sized>(a: &mut A, m: Eterm, k: Eterm, v: Eterm) -> Et
             }
             return Eterm::make_boxed(p);
         }
-        let mut hv: Vec<(u64, Eterm, Eterm)> = Vec::with_capacity(n + 1);
-        for (&key, &val) in ks.iter().zip(vs) {
-            let key = Eterm(key);
-            hv.push((key_hash(key), key, Eterm(val)));
-        }
-        hv.insert(pos, (key_hash(k), k, v));
-        return build_hamt(a, &mut hv, 0, true);
+        let pairs = |range: core::ops::Range<usize>| range.map(|i| (Eterm(ks[i]), Eterm(vs[i])));
+        return promote_flat(a, pairs(0..pos).chain(core::iter::once((k, v))).chain(pairs(pos..n)));
     }
     if kind != KIND_ROOT {
         // Debug BIFs can expose interior nodes as standalone maps.
@@ -1740,7 +1742,7 @@ pub(crate) fn take<A: TermAlloc + ?Sized>(a: &mut A, m: Eterm, k: Eterm) -> Opti
         let map = if has_ordered_flat_parts(m) {
             make_flat_from(a, remaining)
         } else {
-            let mut entries: Vec<_> = remaining.collect();
+            let mut entries = scope::gather(remaining).ok()?;
             term::sort_map_entries(&mut entries);
             make_flat(a, &entries)
         };
@@ -2387,7 +2389,8 @@ mod tests {
         assert_eq!(none.word_term(2), other_root_child);
         assert_eq!(size(none), 33);
         let expected = build_hamt(&mut heap, &mut entries[3..], 0, true);
-        assert!(term::eq_exact(none, expected));
+        // (Their keys are not where those are looked for.)
+        assert!(term::cmp_exact(none, expected).is_eq());
         assert_eq!(term::hash_term(none, 1), term::hash_term(expected, 1));
         assert_eq!(sorted_entries(none), sorted_entries(expected));
         assert_eq!(size(original), 36);
@@ -2416,7 +2419,7 @@ mod tests {
         assert_eq!(extended.word_term(3), original.word_term(3));
         let (value, rest) = hamt_take(&mut heap, extended, new_key, 0).unwrap();
         assert_eq!(value, Eterm::FALSE);
-        assert!(term::eq_exact(rest, replaced));
+        assert!(term::cmp_exact(rest, replaced).is_eq());
         let (value, _) = hamt_take(&mut heap, rest, key, 0).unwrap();
         assert_eq!(value, Eterm::TRUE);
         let (value, _) = hamt_take(&mut heap, original, key, 0).unwrap();

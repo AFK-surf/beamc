@@ -11,7 +11,7 @@ use crate::io_poller::Interest;
 use crate::nif::env::ErlNifEnv;
 use crate::nif::ffi::{ErlNifResourceTypeInit, ErlNifTerm, ERL_NIF_RT_CREATE};
 use crate::nif::{self, resource, DirtyKind};
-use crate::{scheduler, Eterm};
+use crate::{scheduler, scope, Eterm};
 use std::collections::{HashMap, VecDeque};
 use std::ffi::c_void;
 use std::io;
@@ -725,13 +725,12 @@ fn sendto(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
 }
 
 fn collect_iov<'a>(iov_term: Term) -> Result<(Vec<io::IoSlice<'a>>, usize), Failure> {
-    let items = nh::list_to_vec(iov_term).ok_or(Failure::Badarg)?;
-    let mut slices = Vec::with_capacity(items.len());
+    let mut slices = Vec::new();
     let mut total = 0usize;
-    for item in items {
+    for item in nh::list_elems(iov_term).ok_or(Failure::Badarg)? {
         let bytes = nh::binary_bytes(item).ok_or(Failure::Badarg)?;
         total = total.checked_add(bytes.len()).ok_or(Failure::Error("emsgsize"))?;
-        slices.push(io::IoSlice::new(bytes));
+        scope::push(&mut slices, io::IoSlice::new(bytes))?;
     }
     Ok((slices, total))
 }
@@ -814,27 +813,26 @@ fn sendmsg(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
 }
 
 fn sendmmsg(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
-    let msg_terms = nh::list_to_vec(a[1]).ok_or(Failure::Badarg)?;
+    let msg_terms = nh::list_elems(a[1]).ok_or(Failure::Badarg)?;
     let flags = int(a[2])?;
-    if msg_terms.is_empty() {
+    if a[1] == Eterm::NIL.0 {
         return Ok(atom("ok"));
     }
-    let mut prepared: Vec<(Vec<io::IoSlice<'_>>, Option<Address>)> =
-        Vec::with_capacity(msg_terms.len());
-    let mut totals: Vec<usize> = Vec::with_capacity(msg_terms.len());
-    for msg in &msg_terms {
-        if !is_map(*msg) {
+    let mut prepared: Vec<(Vec<io::IoSlice<'_>>, Option<Address>)> = Vec::new();
+    let mut totals: Vec<usize> = Vec::new();
+    for msg in msg_terms {
+        if !is_map(msg) {
             return Err(Failure::Invalid("msg"));
         }
-        check_no_ctrl(*msg)?;
-        let iov = nh::map_get(*msg, atom("iov")).ok_or(Failure::Invalid("msg"))?;
+        check_no_ctrl(msg)?;
+        let iov = nh::map_get(msg, atom("iov")).ok_or(Failure::Invalid("msg"))?;
         let (slices, total) = collect_iov(iov)?;
-        let to = match nh::map_get(*msg, atom("addr")) {
+        let to = match nh::map_get(msg, atom("addr")) {
             Some(addr) => Some(Address::from_term(addr)?),
             None => None,
         };
-        prepared.push((slices, to));
-        totals.push(total);
+        scope::push(&mut prepared, (slices, to))?;
+        scope::push(&mut totals, total)?;
     }
     let result = operate(env, a[0], a[3], "sendmmsg", WRITE, |fd, _, _, counters| {
         // OTP 29 accounts successful sendmmsg batches only in write_tries.

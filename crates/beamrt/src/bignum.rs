@@ -69,11 +69,12 @@ impl Int {
         let neg = neg && !mag.is_empty();
         Int { neg, mag }
     }
+    /// `None` if `t` is no integer, or one that the scope has no room to copy, and ends.
     pub fn from_term(t: Eterm) -> Option<Self> {
         if let Some(v) = t.as_small() {
             return Some(Self::from_i64(v));
         }
-        if t.is_bignum() {
+        if t.is_bignum() && (t.arity() <= crate::scope::WIDE || crate::scope::has_room_for::<u64>(t.arity())) {
             return Some(Int {
                 neg: t.subtag() == abi::HDR_BIGNUM_NEG,
                 mag: t.payload().to_vec(),
@@ -127,12 +128,7 @@ impl Int {
         }
     }
     pub fn cmp_int(&self, o: &Int) -> Ordering {
-        match (self.neg, o.neg) {
-            (false, true) => Ordering::Greater,
-            (true, false) => Ordering::Less,
-            (false, false) => cmp_mag_counted(&self.mag, &o.mag),
-            (true, true) => cmp_mag_counted(&o.mag, &self.mag),
-        }
+        cmp_signed((self.neg, &self.mag), (o.neg, &o.mag))
     }
     pub fn negated(mut self) -> Self {
         if !self.mag.is_empty() {
@@ -276,7 +272,7 @@ impl Int {
             r
         }
     }
-    pub fn to_string_radix(&self, radix: u32) -> String {
+    pub fn to_string_radix(self, radix: u32) -> String {
         if self.is_zero() {
             return "0".into();
         }
@@ -285,7 +281,7 @@ impl Int {
         }
         let mut text = RadixText::new(self, radix);
         while text.row() {}
-        String::from_utf8(text.finish()).expect("ASCII digits")
+        text.finish().map_or("0".into(), |text| String::from_utf8(text).expect("ASCII digits"))
     }
     /// The integer of an optionally signed text of digits in `radix`, as OTP 29's
     /// `binary_to_integer/2` (`erlang:big_binary_to_int/2`, `erlang.erl`): after the sign and
@@ -395,6 +391,16 @@ fn radix_chunk(radix: u64) -> (u64, usize) {
     (chunk, digits)
 }
 
+/// Compares two integers, each told by whether it is negative and its magnitude.
+fn cmp_signed(a: (bool, &[u64]), b: (bool, &[u64])) -> Ordering {
+    match (a.0, b.0) {
+        (false, true) => Ordering::Greater,
+        (true, false) => Ordering::Less,
+        (false, false) => cmp_mag_counted(a.1, b.1),
+        (true, true) => cmp_mag_counted(b.1, a.1),
+    }
+}
+
 /// [`cmp_mag`] as work of the scope: where it ends, they differ (`term::cmp_walk`).
 fn cmp_mag_counted(a: &[u64], b: &[u64]) -> Ordering {
     if a.len() == b.len() && !crate::scope::pass_wide(a.len()) {
@@ -429,10 +435,20 @@ fn sub_mag(a: &[u64], b: &[u64]) -> Vec<u64> {
 }
 
 /// Whether the process may do `rounds` times `each` steps on limbs without giving up its turn: those of a
-/// scope with a limit are charged for them (`scope::pass`). (Their product can be more than a `usize` counts.)
+/// scope with a limit are charged for them (`scope::pass`), and do no more than take a tenth of a second,
+/// for nothing ends them meanwhile. (The product can be more than a `usize` counts.)
 fn may_take(rounds: usize, each: usize) -> bool {
+    const MOST: u64 = 1 << 26;
     let steps = rounds as u64 * each as u64;
-    steps <= 1 << 16 || crate::scope::pass(usize::try_from(steps / 4).unwrap_or(usize::MAX))
+    steps <= 1 << 16 || crate::scope::pass(if steps > MOST { usize::MAX } else { steps as usize / 4 })
+}
+
+/// Whether the scope goes on with a calculation with numbers of `limbs` limbs in all: it goes through them, and
+/// makes as many, or twice that where a buffer that is used again grows. (The result can be small, and then tells
+/// nobody of the work.)
+#[inline]
+fn may_use(limbs: usize) -> bool {
+    limbs <= crate::scope::WIDE || crate::scope::pass(limbs) && crate::scope::has_room_for::<[u64; 2]>(limbs)
 }
 
 /// The text of an integer in some radix, made a machine word of digits at a time from the last.
@@ -448,9 +464,9 @@ pub(crate) struct RadixText {
 }
 
 impl RadixText {
-    pub(crate) fn new(int: &Int, radix: u32) -> Self {
+    pub(crate) fn new(int: Int, radix: u32) -> Self {
         let (chunk, per) = radix_chunk(u64::from(radix));
-        Self { neg: int.neg, mag: int.mag.clone(), radix: u64::from(radix), chunk, per, parts: Vec::new() }
+        Self { neg: int.neg, mag: int.mag, radix: u64::from(radix), chunk, per, parts: Vec::new() }
     }
 
     /// Limbs the next [`RadixText::row`] goes through.
@@ -470,17 +486,18 @@ impl RadixText {
             rem = cur % self.chunk as u128;
         }
         trim(&mut self.mag);
-        self.parts.push(rem as u64);
+        crate::scope::keep(&mut self.parts, rem as u64);
         true
     }
 
     /// The text, once there are no digits left.
-    pub(crate) fn finish(self) -> Vec<u8> {
+    pub(crate) fn finish(self) -> Result<Vec<u8>, crate::term::Refused> {
         if self.parts.is_empty() {
-            return b"0".to_vec();
+            return Ok(b"0".to_vec());
         }
         let digits = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-        let mut text = Vec::with_capacity(self.parts.len() * self.per + 1);
+        let mut text = crate::scope::Out::default();
+        text.grow(self.parts.len() * self.per + 1);
         if self.neg {
             text.push(b'-');
         }
@@ -494,7 +511,7 @@ impl RadixText {
             }
             text.extend_from_slice(&buf[start..]);
         }
-        text
+        text.into_vec()
     }
 }
 
@@ -1098,8 +1115,7 @@ fn with_scratch<R>(f: impl FnOnce(&mut Scratch) -> R) -> R {
 /// `system_limit` past `BIG_ARITY_MAX` limbs.
 pub fn add_terms<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm, sub: bool) -> BifResult {
     let (xr, mut yr) = (int_ref(x)?, int_ref(y)?);
-    // The numbers, not what is made: it can be small, and the buffer for it is there already.
-    if !crate::scope::pass_wide(xr.mag().len().max(yr.mag().len())) {
+    if !may_use(xr.mag().len().max(yr.mag().len())) {
         return Err(Exc::system_limit());
     }
     yr.neg ^= sub;
@@ -1145,9 +1161,9 @@ fn int_ref(t: Eterm) -> Result<IntRef, Exc> {
 }
 
 /// An integer taken apart to calculate with, which goes through all of it: `badarith` if it is none,
-/// `system_limit` where the scope ends. (The result can be small, and then tells nobody of the work.)
+/// `system_limit` where the scope ends.
 pub(crate) fn operand(t: Eterm) -> Result<Int, Exc> {
-    if t.is_bignum() && !crate::scope::pass_wide(t.arity()) {
+    if t.is_bignum() && !may_use(t.arity()) {
         return Err(Exc::system_limit());
     }
     Int::from_term(t).ok_or_else(Exc::badarith)
@@ -1204,7 +1220,7 @@ pub fn bitop_terms<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm, op: u8)
     let (xr, yr) = (int_ref(x)?, int_ref(y)?);
     let (xa, ya) = (xr.mag(), yr.mag());
     let n = xa.len().max(ya.len()) + 1;
-    if !crate::scope::pass_wide(n) {
+    if !may_use(n) {
         return Err(Exc::system_limit());
     }
     let of = |x, y| match op {
@@ -1303,7 +1319,7 @@ pub fn mul_terms<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifRes
         }
         return Ok(heap::make_bignum(a, neg, &buf[..xa.len() + ya.len()]));
     }
-    if !(crate::scope::pass_wide(xa.len().max(ya.len())) && may_take(xa.len(), ya.len())) {
+    if !(may_use(xa.len() + ya.len()) && may_take(xa.len(), ya.len())) {
         return Err(Exc::system_limit());
     }
     #[cfg(target_arch = "wasm32")]
@@ -1344,7 +1360,7 @@ pub fn divrem_terms<A: TermAlloc + ?Sized>(
     }
     // A shorter `x` is the remainder as it is.
     let longer = xa.len().saturating_sub(ya.len());
-    if (rem || xa.len() >= ya.len()) && !(crate::scope::pass_wide(xa.len()) && may_take(longer, ya.len())) {
+    if (rem || xa.len() >= ya.len()) && !(may_use(4 * xa.len()) && may_take(longer, ya.len())) {
         return Some(None);
     }
     Some(Some(with_scratch(|s| {
@@ -1366,8 +1382,8 @@ pub fn divrem_terms<A: TermAlloc + ?Sized>(
 // ------------------------------------------------------------------------------------------
 
 pub fn cmp_int_terms(a: Eterm, b: Eterm) -> Ordering {
-    match (Int::from_term(a), Int::from_term(b)) {
-        (Some(x), Some(y)) => x.cmp_int(&y),
+    match (IntRef::of(a), IntRef::of(b)) {
+        (Some(x), Some(y)) => cmp_signed((x.neg, x.mag()), (y.neg, y.mag())),
         _ => Ordering::Equal,
     }
 }
@@ -1386,11 +1402,11 @@ pub fn cmp_int_float(i: Eterm, f: f64) -> Ordering {
             return (v as f64).partial_cmp(&f).unwrap_or(Ordering::Equal);
         }
     }
-    let Some(x) = Int::from_term(i) else {
+    let Some(x) = IntRef::of(i) else {
         return Ordering::Equal;
     };
     let t = Int::from_f64_trunc(f);
-    match x.cmp_int(&t) {
+    match cmp_signed((x.neg, x.mag()), (t.neg, &t.mag)) {
         Ordering::Equal => {
             let frac = f - f.trunc();
             if frac > 0.0 {
@@ -1422,27 +1438,17 @@ pub fn to_string_radix(t: Eterm, radix: u32) -> String {
         .unwrap_or_default()
 }
 
-/// Little-endian two's-complement bytes of integer `t`, `n` bytes long.
-pub fn to_twos_complement_le(t: Eterm, n: usize) -> Vec<u8> {
-    let i = Int::from_term(t).unwrap_or_else(Int::zero);
-    let limbs = twos(i.neg, limbs(&i.mag)).take(n.div_ceil(8) + 1);
-    let mut out = Vec::with_capacity(n);
-    for l in limbs {
-        out.extend_from_slice(&l.to_le_bytes());
-    }
-    out.truncate(n.max(8));
-    out.resize(n.max(8), if i.neg { 0xFF } else { 0 });
-    out
-}
-
 /// Builds an integer from `nbits` little-endian bytes (two's complement when `neg`);
-/// `None` when it has more than `BIG_ARITY_MAX` limbs.
+/// `None` when it has more than `BIG_ARITY_MAX` limbs, or the scope has no room for it.
 pub fn from_twos_complement_le<A: TermAlloc + ?Sized>(
     a: &mut A,
     le: &[u8],
     nbits: u64,
     neg: bool,
 ) -> Option<Eterm> {
+    if le.len() > crate::scope::WIDE_BYTES && !crate::scope::has_room(le.len() + 16) {
+        return None;
+    }
     let mut limbs = vec![0u64; le.len().div_ceil(8) + 1];
     for (i, &b) in le.iter().enumerate() {
         limbs[i / 8] |= (b as u64) << (8 * (i % 8));
@@ -1769,9 +1775,9 @@ mod tests {
             "-121932631137021795226185032733744855963362292333223746380111126352690"
         );
         let (q, r) = a.divrem(&b).unwrap();
+        assert_eq!(q.mul(&b).add(&r), a);
         assert_eq!(q.to_string_radix(10), "-124999998");
         assert_eq!(r.to_string_radix(10), "850308642085030864208626543209");
-        assert_eq!(q.mul(&b).add(&r), a);
         assert_eq!(a.sub(&a), Int::zero());
         assert_eq!(int("-5").shr(1).to_i64(), Some(-3));
         assert_eq!(

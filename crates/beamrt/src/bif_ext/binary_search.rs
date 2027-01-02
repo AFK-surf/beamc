@@ -114,10 +114,8 @@ impl Cursor {
                 {
                     self.finder = Some(memchr::memmem::Finder::new(bytes).into_owned());
                 }
-                self.patterns.push(Pat::Compiled {
-                    idx,
-                    len: bytes.len(),
-                });
+                let len = bytes.len();
+                crate::scope::push(&mut self.patterns, Pat::Compiled { idx, len })?;
                 return Ok(SearchStep::Pending);
             }
         } else if !self.pending.is_nil() {
@@ -142,7 +140,7 @@ impl Cursor {
                 });
                 self.finder = Some(finder);
             }
-            self.patterns.push(Pat::Term(bytes));
+            crate::scope::push(&mut self.patterns, Pat::Term(bytes))?;
             return Ok(SearchStep::Pending);
         }
         if self.patterns.is_empty() {
@@ -454,7 +452,7 @@ impl Search {
                     if !replace.bytes.flatten(p)? {
                         return Ok(None);
                     }
-                    let bytes = core::mem::take(&mut replace.bytes).into_vec();
+                    let bytes = core::mem::take(&mut replace.bytes).into_vec()?;
                     Ok(Some(heap::make_binary_from_vec(p, bytes)))
                 }
                 Output::Split(split) => {

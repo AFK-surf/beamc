@@ -4,7 +4,7 @@
 //!
 //! Beyond what holds there, an answer is a term that is whole ([`broken`]): what it refers to is there.
 
-use super::hostile::{alone, atom, call, builtin, tried, Calls, Room, Tried};
+use super::hostile::{alone, atom, call, builtin, tried, widened, Calls, Room, Tried};
 use super::promises::Promise;
 use super::runner::tests::owner;
 use crate::bif::{self, EXC_WAIT};
@@ -1376,8 +1376,12 @@ fn play(h: &mut Proc, calls: &Calls, total: usize) {
                 wrong.into_iter().for_each(tell);
                 answer.and_then(broken).into_iter().for_each(tell);
             }
-            Act::Call(name, args) => {
+            Act::Call(name, mut args) => {
                 let entry = builtin(&name);
+                if !args.is_empty() && dice.once(16) {
+                    let k = dice.below(args.len());
+                    args[k] = widened(h, args[k], &mut |n| dice.below(n));
+                }
                 for (k, &arg) in args.iter().enumerate() {
                     // (A mistake here, not there.)
                     broken(arg).into_iter().for_each(|what| tell(format!("argument {k} has {what}")));
@@ -1390,6 +1394,7 @@ fn play(h: &mut Proc, calls: &Calls, total: usize) {
                         h.process().ctx.reds_left = 1 + dice.below(200) as i64;
                     }
                     let begun = std::time::Instant::now();
+                    crate::account::unasked::anew();
                     let answer = bif::call_entry(h.process(), entry, &args);
                     slow(begun);
                     match answer {
@@ -1463,6 +1468,7 @@ fn nothing_that_is_nearly_right_does_harm() {
     if !alone("fuzz::nothing_that_is_nearly_right_does_harm") {
         return;
     }
+    crate::account::unasked::WATCHES.store(true, Ordering::Relaxed);
     let total = setting("FUZZ_CALLS", 3000);
     let only = std::env::var("FUZZ_ONLY").ok();
     let next = Arc::new(AtomicUsize::new(0));

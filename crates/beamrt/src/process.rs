@@ -14,6 +14,7 @@
 use crate::asm_ctx::Stack;
 use crate::heap::{Block, HeapFrag, OwnedTerm, TermAlloc};
 use crate::mailbox::{MsgQueue, SignalQueue};
+use crate::scope;
 use crate::term::Eterm;
 use beamc_core::abi;
 use core::cell::UnsafeCell;
@@ -579,10 +580,12 @@ impl MonitorList {
     const INDEX_FROM: usize = 64;
 
     pub fn push(&mut self, entry: MonEntry) {
+        // (Without room for a larger index the scope ends.)
+        self.out_index.take_if(|index| !scope::has_place(index));
         if let (Some(index), Some(rid)) = (&mut self.out_index, entry.out_ref()) {
             index.insert(rid, self.entries.len() as u32);
         }
-        self.entries.push(entry);
+        scope::keep(&mut self.entries, entry);
     }
 
     pub fn pop(&mut self) -> Option<MonEntry> {
@@ -594,7 +597,8 @@ impl MonitorList {
     }
 
     fn out_position(&mut self, rid: u64) -> Option<usize> {
-        if self.out_index.is_none() && self.entries.len() >= Self::INDEX_FROM {
+        let len = self.entries.len();
+        if self.out_index.is_none() && len >= Self::INDEX_FROM && scope::has_room_for::<(u64, u32)>(2 * len) {
             let index = self
                 .entries
                 .iter()
@@ -1361,7 +1365,7 @@ impl TermAlloc for Process {
     }
 
     fn track_offheap(&mut self, obj: *mut u64) {
-        self.heap.mso.push(obj);
+        crate::scope::keep(&mut self.heap.mso, obj);
         self.heap.charge_binary(obj);
         if self.heap.binary_gc_due() {
             self.ctx.set_heap_limit(self.ctx.heap_top());

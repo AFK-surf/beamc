@@ -6,6 +6,7 @@
 
 use crate::atom;
 use crate::bif::{BifResult, Exc};
+use crate::bif_ext::proper_list;
 use crate::bignum::{Conversion, Int};
 use crate::float_fmt::{self, FloatFormat};
 use crate::heap;
@@ -26,12 +27,6 @@ fn bool_arg(t: Eterm) -> Result<bool, Exc> {
         Eterm::FALSE => Ok(false),
         _ => Err(Exc::badarg()),
     }
-}
-
-/// Elements of a proper list, else `badarg`.
-fn list(t: Eterm) -> Result<Vec<Eterm>, Exc> {
-    t.proper_list_len().ok_or_else(Exc::badarg)?;
-    Ok(t.list_iter().collect())
 }
 
 /// `{Key, Value}` of a 2-tuple.
@@ -934,7 +929,7 @@ impl IodataWalk {
                     }
                 } else if !head.is_nil() {
                     if !self.current.is_nil() {
-                        self.tails.push(self.current);
+                        crate::scope::push(&mut self.tails, self.current)?;
                     }
                     self.current = head;
                 }
@@ -1358,7 +1353,7 @@ pub(crate) fn parse_monitor_options(
     options: Eterm,
 ) -> Result<(Option<AliasMode>, Option<Eterm>, bool), Exc> {
     let (mut alias, mut tag, mut priority) = (None, None, false);
-    for o in list(options)? {
+    for o in proper_list(options)? {
         if o == a("priority") {
             priority = true;
             continue;
@@ -1382,7 +1377,7 @@ pub(crate) fn parse_monitor_options(
 /// `{async, Bool}` / `{info, Bool}` timer options (`cancel_timer/2`, `read_timer/2`).
 fn timer_opts(t: Eterm, allow_info: bool) -> Result<(bool, bool), Exc> {
     let (mut async_, mut info) = (false, true);
-    for o in list(t)? {
+    for o in proper_list(t)? {
         match pair(o) {
             Some((k, v)) if k == a("async") => async_ = bool_arg(v)?,
             Some((k, v)) if k == a("info") && allow_info => info = bool_arg(v)?,
@@ -1434,7 +1429,7 @@ pub fn read_timer2(p: &mut Process, x: &[Eterm]) -> BifResult {
 /// `{abs, Bool}` of `send_after/4` / `start_timer/4`: the relative time in ms.
 fn timer_time(t: Eterm, opts: Eterm) -> Result<Eterm, Exc> {
     let mut abs = false;
-    for o in list(opts)? {
+    for o in proper_list(opts)? {
         match pair(o) {
             Some((k, v)) if k == a("abs") => abs = bool_arg(v)?,
             _ => return Err(Exc::badarg()),
@@ -1472,8 +1467,8 @@ pub fn start_timer4(p: &mut Process, x: &[Eterm]) -> BifResult {
 pub fn nodes(p: &mut Process, x: &[Eterm]) -> BifResult {
     let mut this = false;
     if let Some(&arg) = x.first() {
-        let kinds = if arg.is_atom() { vec![arg] } else { list(arg)? };
-        for k in kinds {
+        let (one, all) = if arg.is_atom() { (Some(arg), Eterm::NIL) } else { (None, arg) };
+        for k in one.into_iter().chain(proper_list(all)?) {
             match atom::name(k.atom_id()).filter(|_| k.is_atom()) {
                 Some("visible" | "hidden" | "connected") => {}
                 Some("this" | "known") => this = true,
@@ -1492,7 +1487,7 @@ pub fn nodes(p: &mut Process, x: &[Eterm]) -> BifResult {
 /// `erlang:monitor_node/2,3`.
 pub fn monitor_node(p: &mut Process, x: &[Eterm]) -> BifResult {
     if let Some(&opts) = x.get(2) {
-        if list(opts)?.iter().any(|o| *o != a("allow_passive_connect")) {
+        if proper_list(opts)?.any(|o| o != a("allow_passive_connect")) {
             return Err(Exc::badarg());
         }
     }
@@ -1875,7 +1870,7 @@ pub fn get_keys1(p: &mut Process, x: &[Eterm]) -> BifResult {
     let keys: Vec<Eterm> = p
         .dict
         .entries()
-        .filter(|(_, v)| term::eq_exact_again(*v, x[0]))
+        .filter(|(_, v)| term::equal_again(*v, x[0], true))
         .map(|(k, _)| k)
         .collect();
     Ok(heap::make_list(p, &keys))

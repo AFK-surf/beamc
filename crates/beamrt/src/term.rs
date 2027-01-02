@@ -33,7 +33,7 @@ use core::cmp::Ordering;
 use core::fmt;
 use core::mem::MaybeUninit;
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(transparent)]
@@ -616,6 +616,11 @@ impl Eterm {
         ListIter { cur: self }
     }
 
+    /// The elements of a proper list, `None` if improper.
+    pub fn proper_list(self) -> Option<ListIter> {
+        self.proper_list_len().map(|_| self.list_iter())
+    }
+
     /// Length of a proper list, `None` if improper.
     pub fn proper_list_len(self) -> Option<usize> {
         let mut n = 0usize;
@@ -633,6 +638,7 @@ impl Eterm {
     }
 }
 
+#[derive(Clone)]
 pub struct ListIter {
     pub cur: Eterm,
 }
@@ -1133,7 +1139,12 @@ pub fn cmp_numbers(a: Eterm, b: Eterm, exact: bool) -> Ordering {
 /// Erlang total term order with `==` semantics for numbers (`1 == 1.0`).
 #[inline]
 pub fn cmp(a: Eterm, b: Eterm) -> Ordering {
-    cmp_pair::<2>(a, b, false)
+    cmp_pair::<2, false>(a, b, false)
+}
+
+/// [`cmp`] as [`equal_again`] is `==`.
+pub(crate) fn cmp_again(a: Eterm, b: Eterm) -> Ordering {
+    cmp_pair::<2, true>(a, b, false)
 }
 
 /// Sorts `entries` by key in the exact term order of map keys ([`cmp_exact`]), keeping
@@ -1144,11 +1155,55 @@ pub fn cmp(a: Eterm, b: Eterm) -> Ordering {
 /// per closure and allocator type.
 #[inline(never)]
 pub fn sort_pairs_by_key_exact(entries: &mut [(Eterm, Eterm)]) {
-    if let Some(_within) = scope::admit_sort(entries.iter().map(|entry| entry.0)) {
-        entries.sort_by(|a, b| cmp_exact(a.0, b.0));
+    sort_by_term(entries, |entry| entry.0, true);
+}
+
+/// Sorts `items` by a term of each; what is equal stays in its order. In a scope with a limit every
+/// comparison counts, and one that gives up contradicts others, for which the standard sort may end
+/// the instance.
+pub(crate) fn sort_by_term<T: Copy>(items: &mut [T], key: impl Fn(T) -> Eterm, exact: bool) {
+    match scope::confined() {
+        None => items.sort_by(|a, b| cmp_pair::<2, false>(key(*a), key(*b), exact)),
+        Some(confined) => merge_sort(items, |a, b| (confined.compare)(key(a), key(b), exact, false, None)),
     }
 }
 
+/// Sorts `items` unless the scope ends, and returns whatever `order` says, which is to count itself.
+#[inline(never)]
+pub(crate) fn merge_sort<T: Copy>(items: &mut [T], order: impl Fn(T, T) -> Ordering) {
+    let mut merged = Vec::new();
+    if !scope::grow(&mut merged, items.len()) {
+        return;
+    }
+    let mut width = 1;
+    while width < items.len() {
+        for run in items.chunks_mut(2 * width).filter(|run| run.len() > width) {
+            if !scope::pass(1) {
+                return;
+            }
+            let (mut left, mut right) = run.split_at(width);
+            if order(left[width - 1], right[0]).is_le() {
+                continue;
+            }
+            merged.clear();
+            while let ([a, after_a @ ..], [b, after_b @ ..]) = (left, right) {
+                if order(*a, *b).is_le() {
+                    merged.push(*a);
+                    left = after_a;
+                } else {
+                    merged.push(*b);
+                    right = after_b;
+                }
+            }
+            merged.extend_from_slice(left);
+            // What is left of the right half is where it belongs.
+            run[..merged.len()].copy_from_slice(&merged);
+        }
+        width *= 2;
+    }
+}
+
+/// A map key in a tree that is made for one walk, where it is compared again and again.
 #[derive(Clone, Copy)]
 pub(crate) struct ExactKey(pub(crate) Eterm);
 
@@ -1168,22 +1223,23 @@ impl PartialOrd for ExactKey {
 
 impl Ord for ExactKey {
     fn cmp(&self, other: &Self) -> core::cmp::Ordering {
-        cmp_exact(self.0, other.0)
+        cmp_pair::<2, true>(self.0, other.0, true)
     }
 }
 
 /// Total order used for map keys, including exact numeric types.
 #[inline]
 pub fn cmp_exact(a: Eterm, b: Eterm) -> Ordering {
-    cmp_pair::<2>(a, b, true)
+    cmp_pair::<2, false>(a, b, true)
 }
 
 /// Depth-bounded fast path for total term ordering (`2 -> 1 -> 0`) without setting up
-/// `CompareStack` or calling `Eterm::class()` on common ETS `ordered_set`, `gb_trees`,
-/// and flat-map keys (smalls, atoms, bitstrings, any-arity tuples, and 2-level nested tuples).
+/// [`Compares`] or calling `Eterm::class()` on common ETS `ordered_set`, `gb_trees`,
+/// and flat-map keys (smalls, floats, atoms, bitstrings, any-arity tuples, and 2-level nested tuples).
 /// Deeper or mixed-type terms delegate to iterative `cmp_impl::<false>`.
+/// `AGAIN`: it is one of many comparisons with what can be the same term each time.
 #[inline(always)]
-fn cmp_pair<const DEPTH: usize>(a: Eterm, b: Eterm, exact: bool) -> Ordering {
+fn cmp_pair<const DEPTH: usize, const AGAIN: bool>(a: Eterm, b: Eterm, exact: bool) -> Ordering {
     if a.0 == b.0 {
         return Ordering::Equal;
     }
@@ -1204,11 +1260,11 @@ fn cmp_pair<const DEPTH: usize>(a: Eterm, b: Eterm, exact: bool) -> Ordering {
             if ord != Ordering::Equal {
                 return ord;
             }
-            if DEPTH > 0 && !scope::is_counted(arity_a) {
+            if DEPTH > 0 && !if AGAIN { scope::confined().is_some() } else { scope::is_counted(arity_a) } {
                 for index in 0..arity_a {
                     let elem_ord = match DEPTH {
-                        2 => cmp_pair::<1>(a.word_term(index), b.word_term(index), exact),
-                        _ => cmp_pair::<0>(a.word_term(index), b.word_term(index), exact),
+                        2 => cmp_pair::<1, AGAIN>(a.word_term(index), b.word_term(index), exact),
+                        _ => cmp_pair::<0, AGAIN>(a.word_term(index), b.word_term(index), exact),
                     };
                     if elem_ord != Ordering::Equal {
                         return elem_ord;
@@ -1224,6 +1280,8 @@ fn cmp_pair<const DEPTH: usize>(a: Eterm, b: Eterm, exact: bool) -> Ordering {
             abi::HDR_HEAP_BIN | abi::HDR_REFC_BIN | abi::HDR_SUB_BIN
         ) {
             return crate::binary::cmp_bitstrings(a, b);
+        } else if ta == abi::HDR_FLOAT && tb == abi::HDR_FLOAT {
+            return cmp_numbers(a, b, exact);
         }
     }
     cmp_impl::<false>(a, b, exact)
@@ -1261,7 +1319,7 @@ fn equal_tuple<const CHILD_DEPTH: usize>(a: Eterm, b: Eterm, arity: usize, exact
     true
 }
 
-/// Fast path for flat-map equality without setting up `CompareStack`.
+/// Fast path for flat-map equality without setting up [`Compares`].
 /// Bounded to compile-time `CHILD_DEPTH`: deeper nested structures delegate to `equal_compound`.
 fn equal_flat_map<const CHILD_DEPTH: usize>(a: Eterm, b: Eterm, exact: bool) -> bool {
     let (Some((ka, va)), Some((kb, vb))) = (crate::map::flat_parts(a), crate::map::flat_parts(b))
@@ -1290,7 +1348,7 @@ fn equal_flat_map<const CHILD_DEPTH: usize>(a: Eterm, b: Eterm, exact: bool) -> 
     true
 }
 
-/// Strictly iterative fast path for cons spines without setting up `CompareStack`.
+/// Strictly iterative fast path for cons spines without setting up [`Compares`].
 /// Non-identical heads resolve through depth-bounded `eq_pair::<CHILD_DEPTH>` (handling
 /// binaries, numbers, atoms, and flat tuples inline); deeper nesting falls back to `equal_compound`.
 fn equal_list<const CHILD_DEPTH: usize>(mut a: Eterm, mut b: Eterm, exact: bool) -> bool {
@@ -1315,12 +1373,18 @@ fn equal_list<const CHILD_DEPTH: usize>(mut a: Eterm, mut b: Eterm, exact: bool)
     eq_pair::<CHILD_DEPTH>(a, b, exact)
 }
 
-/// `=:=` for one of many comparisons with what can be the same term each time.
-pub(crate) fn eq_exact_again(a: Eterm, b: Eterm) -> bool {
-    if scope::confined().is_some() { equal_compound(a, b, true) } else { eq_exact(a, b) }
+/// `=:=` (`==` if not `exact`) for one of many comparisons with what can be the same term each time.
+#[inline]
+pub(crate) fn equal_again(a: Eterm, b: Eterm, exact: bool) -> bool {
+    a == b || !(a.is_immed() && b.is_immed()) && equal_again_slow(a, b, exact)
 }
 
-/// Whether one of `terms` is `=:=` to `t`, by comparisons as [`eq_exact_again`]'s.
+#[inline(never)]
+fn equal_again_slow(a: Eterm, b: Eterm, exact: bool) -> bool {
+    if scope::confined().is_some() { equal_compound(a, b, exact) } else { eq_pair::<2>(a, b, exact) }
+}
+
+/// Whether one of `terms` is `=:=` to `t`, by comparisons as [`equal_again`]'s.
 pub(crate) fn is_among(t: Eterm, mut terms: impl Iterator<Item = Eterm>) -> bool {
     if scope::confined().is_some() {
         terms.any(|x| equal_compound(x, t, true))
@@ -1451,46 +1515,77 @@ pub(crate) fn simple_key_order(a: Eterm, b: Eterm) -> Option<Ordering> {
     }
 }
 
-type MapOrders = HashMap<Eterm, Vec<(Eterm, Eterm)>>;
+pub(crate) type MapOrders = HashMap<Eterm, Vec<(Eterm, Eterm)>>;
 
 /// A key's structure can contain maps that themselves need sorting. Compute
 /// those orders bottom-up so the sort comparator never starts another sort.
 pub(crate) fn sort_map_entries(entries: &mut [(Eterm, Eterm)]) {
-    let Some(_within) = scope::admit_sort(entries.iter().map(|entry| entry.0)) else {
-        return;
-    };
-    let mut pending: Vec<_> = entries
-        .iter()
-        .filter(|(key, _)| key.is_boxed() || key.is_cons())
-        .map(|&(key, _)| (key, false))
-        .collect();
-    let mut visited = HashSet::new();
-    let mut orders = MapOrders::new();
-    while let Some((t, after_children)) = pending.pop() {
-        if after_children {
-            let mut nested = crate::map::entries(t);
-            sort_in_map_order(&mut nested, &orders);
-            orders.insert(t, nested);
-        } else if (t.is_boxed() || t.is_cons()) && visited.insert(t) {
-            if t.is_map() {
-                if !crate::map::has_ordered_flat_parts(t) {
-                    pending.push((t, true));
+    if let Some(orders) = orders_in(entries) {
+        sort_in_map_order(entries, &orders);
+    }
+}
+
+/// The orders of the maps in the keys of `entries`; `None` if the scope has no room for what that takes.
+fn orders_in(entries: &[(Eterm, Eterm)]) -> Option<MapOrders> {
+    if !scope::admit(entries.iter().map(|entry| entry.0)) {
+        return None;
+    }
+    // Whether there can be a map in it.
+    let nests = |t: Eterm| t.is_cons() || t.is_boxed() && !t.is_bitstring() && !t.is_number();
+    let (mut visited, mut orders) = (HashMap::new(), MapOrders::new());
+    let mut pending = InlineStack::<(Eterm, bool)>::new();
+    for &(key, _) in entries.iter().filter(|entry| nests(entry.0)) {
+        pending.push((key, false)).ok()?;
+        while let Some((t, after_children)) = pending.pop() {
+            if after_children {
+                // (Small ones too: they are kept.)
+                if !scope::has_room_for::<(Eterm, Eterm)>(crate::map::size(t)) || !scope::has_place(&orders) {
+                    return None;
                 }
+                let mut nested = crate::map::entries(t);
+                sort_in_map_order(&mut nested, &orders);
+                orders.insert(t, nested);
+                continue;
+            }
+            if !scope::has_place(&visited) {
+                return None;
+            }
+            if visited.insert(t, ()).is_some() {
+                continue;
+            }
+            if t.is_map() && !crate::map::has_ordered_flat_parts(t) {
+                pending.push((t, true)).ok()?;
+            }
+            let mut pushed = Ok(());
+            let mut push = |child| {
+                if nests(child) && pushed.is_ok() {
+                    pushed = pending.push((child, false));
+                }
+            };
+            if t.is_map() {
                 crate::map::for_each(t, &mut |key, value| {
-                    pending.extend([(key, false), (value, false)]);
+                    push(key);
+                    push(value);
                 });
             } else {
-                crate::heap::for_each_child(t, |child| pending.push((child, false)));
+                crate::heap::for_each_child(t, push);
             }
+            pushed.ok()?;
         }
     }
-    sort_in_map_order(entries, &orders);
+    Some(orders)
 }
 
 /// Sorts entries by key in map order, nested map keys ordered by `orders` (one instance of
 /// the standard sort for both of `sort_map_entries`' sorts).
 fn sort_in_map_order(entries: &mut [(Eterm, Eterm)], orders: &MapOrders) {
-    entries.sort_by(|a, b| cmp_walk::<false, _>(a.0, b.0, true, Some(orders), Free));
+    if orders.is_empty() {
+        return sort_pairs_by_key_exact(entries);
+    }
+    match scope::confined() {
+        None => entries.sort_by(|a, b| or_differ(cmp_walk::<false, _>(a.0, b.0, true, Some(orders), Free))),
+        Some(confined) => merge_sort(entries, |a, b| (confined.compare)(a.0, b.0, true, false, Some(orders))),
+    }
 }
 
 #[cold]
@@ -1505,47 +1600,11 @@ fn entries_in_order(m: Eterm, orders: Option<&MapOrders>) -> Cow<'_, [(Eterm, Et
     }
 }
 
-/// Equality of two same-size maps by hash lookup, without sorting either side.
-/// Applies only when every key of `a` is an immediate, a bitstring or a number,
-/// so the lookup's key comparison never walks into a nested map (no OS-stack
-/// recursion through `cmp_impl`), and when `b` holds every key of `a`. Otherwise
-/// returns `false` and leaves `stack` alone for the ordered walk. On `true`, the
-/// key sets are equal and every value pair is pending on `stack`.
-fn push_map_values_by_key(
-    stack: &mut CompareStack,
-    a: Eterm,
-    b: Eterm,
-    exact: bool,
-) -> bool {
-    let entries = crate::map::entries(a);
-    if !entries
-        .iter()
-        .all(|&(key, _)| key.is_immed() || key.is_bitstring() || key.is_number())
-    {
-        return false;
-    }
-    let mut pairs = Vec::with_capacity(entries.len());
-    for &(key, value) in &entries {
-        let Some(other) = crate::map::get(b, key) else {
-            return false;
-        };
-        pairs.push((value, other));
-    }
-    for &(value, other) in pairs.iter().rev() {
-        stack.push_pair(value, other, exact);
-    }
-    true
-}
-
 #[derive(Clone, Copy)]
 enum CompareFrame {
     Pair(Eterm, Eterm, bool),
-    FlatMap {
-        a: Eterm,
-        b: Eterm,
-        next: usize,
-        exact: bool,
-    },
+    /// Terms next to each other, as many in both.
+    Rest(&'static [u64], &'static [u64], bool),
     TieBreak(Ordering),
 }
 
@@ -1555,6 +1614,10 @@ pub(crate) struct InlineStack<T: Copy, const N: usize = 16> {
     len: usize,
     spill: Vec<T>,
 }
+
+/// The scope has no room for what a traversal keeps for later, and ends.
+#[derive(Debug)]
+pub(crate) struct Refused;
 
 impl<T: Copy, const N: usize> Default for InlineStack<T, N> {
     #[inline]
@@ -1575,15 +1638,47 @@ impl<T: Copy> InlineStack<T> {
 }
 
 impl<T: Copy, const N: usize> InlineStack<T, N> {
+    /// To begin with `first`.
+    #[inline]
+    pub(crate) fn with(first: T) -> Self {
+        let mut stack = Self::default();
+        stack.inline[0].write(first);
+        stack.len = 1;
+        stack
+    }
+
+    /// The same work once more.
+    pub(crate) fn again(&self) -> Result<Self, Refused> {
+        let mut copy = Self { inline: self.inline, len: self.len, spill: Vec::new() };
+        copy.extend(self.spill.iter().copied())?;
+        Ok(copy)
+    }
+
+    pub(crate) fn extend(&mut self, work: impl IntoIterator<Item = T>) -> Result<(), Refused> {
+        work.into_iter().try_for_each(|work| self.push(work))
+    }
 
     #[inline]
-    pub(crate) fn push(&mut self, frame: T) {
+    pub(crate) fn push(&mut self, frame: T) -> Result<(), Refused> {
         if self.len < self.inline.len() {
             self.inline[self.len].write(frame);
             self.len += 1;
-        } else {
-            self.spill.push(frame);
+            return Ok(());
         }
+        if !scope::grow(&mut self.spill, 1) {
+            return Err(Refused);
+        }
+        // SAFETY: there is room for one more. (`push` would look again.)
+        unsafe {
+            self.spill.as_mut_ptr().add(self.spill.len()).write(frame);
+            self.spill.set_len(self.spill.len() + 1);
+        }
+        Ok(())
+    }
+
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.len == 0
     }
 
     #[inline]
@@ -1600,109 +1695,104 @@ impl<T: Copy, const N: usize> InlineStack<T, N> {
     }
 }
 
-type CompareStack = InlineStack<CompareFrame>;
+/// What a comparison has still to go through.
+struct Compares {
+    /// Comes before what is on the stack.
+    rest: (&'static [u64], &'static [u64], bool),
+    stack: InlineStack<CompareFrame>,
+}
 
-impl CompareStack {
-    #[inline]
-    fn push_pair(&mut self, a: Eterm, b: Eterm, exact: bool) {
-        if a != b {
-            self.push(CompareFrame::Pair(a, b, exact));
+impl Compares {
+    /// To go through these first, in order.
+    #[inline(always)]
+    fn all(&mut self, a: &'static [u64], b: &'static [u64], exact: bool) -> Result<(), Refused> {
+        let (rest_a, rest_b, rest_exact) = core::mem::replace(&mut self.rest, (a, b, exact));
+        if !rest_a.is_empty() {
+            self.stack.push(CompareFrame::Rest(rest_a, rest_b, rest_exact))?;
         }
+        Ok(())
     }
 
-    /// Compare the keys before the values, holding just one continuation per flatmap.
-    fn flat_map_pair(
-        &mut self,
-        a: Eterm,
-        b: Eterm,
-        mut next: usize,
-        exact: bool,
-    ) -> Option<(Eterm, Eterm, bool)> {
-        let (ka, va) = crate::map::flat_parts(a)?;
-        let (kb, vb) = crate::map::flat_parts(b)?;
-        let n = ka.len();
-        while next < 2 * n {
-            let is_key = next < n;
-            let (x, y) = if is_key {
-                (ka[next], kb[next])
-            } else {
-                (va[next - n], vb[next - n])
-            };
-            next += 1;
-            if x != y {
-                if next < 2 * n {
-                    self.push(CompareFrame::FlatMap { a, b, next, exact });
-                }
-                return Some((Eterm(x), Eterm(y), is_key || exact));
-            }
-        }
-        None
+    /// To go on with this, before all else there is.
+    #[inline(always)]
+    fn push(&mut self, frame: CompareFrame) -> Result<(), Refused> {
+        self.all(&[], &[], false)?;
+        self.stack.push(frame)
+    }
+
+    /// To go through all these before all else there is, the last of them first.
+    #[inline(always)]
+    fn pairs(&mut self, pairs: impl Iterator<Item = (Eterm, Eterm)>, exact: bool) -> Result<(), Refused> {
+        self.all(&[], &[], false)?;
+        self.stack.extend(pairs.filter(|(a, b)| a != b).map(|(a, b)| CompareFrame::Pair(a, b, exact)))
     }
 }
 
 fn cmp_impl<const EQUALITY: bool>(a: Eterm, b: Eterm, exact: bool) -> Ordering {
     match scope::confined() {
-        None => cmp_walk::<EQUALITY, _>(a, b, exact, None, Free),
-        Some(confined) => (confined.compare)(a, b, exact, EQUALITY),
+        None => or_differ(cmp_walk::<EQUALITY, _>(a, b, exact, None, Free)),
+        Some(confined) => (confined.compare)(a, b, exact, EQUALITY, None),
     }
 }
 
 /// [`cmp_impl`] in a scope with a limit.
-pub(crate) fn compare_metered(a: Eterm, b: Eterm, exact: bool, equality: bool) -> Ordering {
-    if scope::is_admitted() {
-        // For equality the order serves as well.
-        cmp_walk::<false, _>(a, b, exact, None, Free)
-    } else if equality {
-        cmp_walk::<true, _>(a, b, exact, None, Meter::new())
+pub(crate) fn compare_metered(a: Eterm, b: Eterm, exact: bool, equality: bool, orders: Option<&MapOrders>) -> Ordering {
+    or_differ(if equality {
+        cmp_walk::<true, _>(a, b, exact, orders, Meter::new())
     } else {
-        cmp_walk::<false, _>(a, b, exact, None, Meter::new())
-    }
+        cmp_walk::<false, _>(a, b, exact, orders, Meter::new())
+    })
 }
 
 /// A walk that gives up says that the terms differ: compiled code goes on until its turn ends, and
 /// takes what is said to be equal to a term for what that is.
+#[inline]
+fn or_differ(order: Result<Ordering, Refused>) -> Ordering {
+    order.unwrap_or(Ordering::Less)
+}
+
 fn cmp_walk<const EQUALITY: bool, W: Walk>(
     a0: Eterm,
     b0: Eterm,
     exact0: bool,
     orders: Option<&MapOrders>,
     mut walk: W,
-) -> Ordering {
+) -> Result<Ordering, Refused> {
     // Keep shallow comparisons off the allocator and spill when the pending work
     // no longer fits. Neither nested terms nor wide terms use the OS call stack.
-    let mut stack = CompareStack::new();
+    let mut next = Compares { rest: (&[], &[], false), stack: InlineStack::new() };
     let (mut a, mut b, mut exact) = (a0, b0, exact0);
     loop {
         if a != b {
             if EQUALITY && a.is_immed() && b.is_immed() {
-                return Ordering::Less;
+                return Ok(Ordering::Less);
             }
             if !walk.object(a) {
-                return Ordering::Less;
+                return Err(Refused);
             }
             let ca = a.class();
             let cb = b.class();
             if ca != cb {
-                return ca.cmp(&cb);
+                return Ok(ca.cmp(&cb));
             }
             match ca {
                 TermClass::Number => {
                     let o = cmp_numbers(a, b, exact);
                     if o != Ordering::Equal {
-                        return o;
+                        return Ok(o);
                     }
                 }
                 TermClass::Atom => {
                     let o = cmp_atoms(a, b);
                     if o != Ordering::Equal {
-                        return o;
+                        return Ok(o);
                     }
                 }
                 TermClass::Nil => {}
                 TermClass::Pid | TermClass::Port | TermClass::Ref => {
                     let o = cmp_ident(a, b, ca);
                     if o != Ordering::Equal {
-                        return o;
+                        return Ok(o);
                     }
                 }
                 TermClass::Bitstring => {
@@ -1716,7 +1806,7 @@ fn cmp_walk<const EQUALITY: bool, W: Walk>(
                         crate::binary::cmp_bitstrings(a, b)
                     };
                     if o != Ordering::Equal {
-                        return o;
+                        return Ok(o);
                     }
                 }
                 TermClass::Fun => {
@@ -1724,15 +1814,11 @@ fn cmp_walk<const EQUALITY: bool, W: Walk>(
                     let eb = b.subtag() == abi::HDR_EXPORT;
                     match (ea, eb) {
                         (true, true) => {
-                            stack.push_pair(a.word_term(2), b.word_term(2), exact);
-                            stack.push_pair(a.word_term(1), b.word_term(1), exact);
-                            a = a.word_term(0);
-                            b = b.word_term(0);
-                            continue;
+                            next.all(&a.payload()[..3], &b.payload()[..3], exact)?;
                         }
                         // OTP `erts/emulator/beam/utils.c`: local closures precede external funs.
-                        (true, false) => return Ordering::Greater,
-                        (false, true) => return Ordering::Less,
+                        (true, false) => return Ok(Ordering::Greater),
+                        (false, true) => return Ok(Ordering::Less),
                         (false, false) => {
                             // OTP `erts/emulator/beam/utils.c`:
                             // - non-exact (`cmp` / `==`): module -> old_index -> old_uniq -> num_free -> env
@@ -1744,7 +1830,7 @@ fn cmp_walk<const EQUALITY: bool, W: Walk>(
                                 .then(fa.uniq.cmp(&fb.uniq))
                                 .then(free_a.len().cmp(&free_b.len()));
                             if o != Ordering::Equal {
-                                return o;
+                                return Ok(o);
                             }
                             let tie = if exact && !core::ptr::eq(fa, fb) {
                                 ia.uniq16()
@@ -1754,23 +1840,13 @@ fn cmp_walk<const EQUALITY: bool, W: Walk>(
                                 Ordering::Equal
                             };
                             if EQUALITY && tie != Ordering::Equal {
-                                return tie;
-                            }
-                            let n = 1 + free_a.len();
-                            if n > 1 {
-                                if tie != Ordering::Equal {
-                                    stack.push(CompareFrame::TieBreak(tie));
-                                }
-                                for i in (2..n).rev() {
-                                    stack.push_pair(a.word_term(i), b.word_term(i), exact);
-                                }
-                                a = a.word_term(1);
-                                b = b.word_term(1);
-                                continue;
+                                return Ok(tie);
                             }
                             if tie != Ordering::Equal {
-                                return tie;
+                                next.push(CompareFrame::TieBreak(tie))?;
                             }
+                            let env = 1..1 + free_a.len();
+                            next.all(&a.payload()[env.clone()], &b.payload()[env], exact)?;
                         }
                     }
                 }
@@ -1778,74 +1854,58 @@ fn cmp_walk<const EQUALITY: bool, W: Walk>(
                     let sa = crate::map::size(a);
                     let sb = crate::map::size(b);
                     if sa != sb {
-                        return sa.cmp(&sb);
+                        return Ok(sa.cmp(&sb));
                     }
-                    let same_flat_keys = EQUALITY
-                        && matches!((crate::map::flat_parts(a), crate::map::flat_parts(b)),
-                            (Some((ka, _)), Some((kb, _))) if ka == kb);
-                    if same_flat_keys
-                        || crate::map::has_ordered_flat_parts(a)
-                            && crate::map::has_ordered_flat_parts(b)
-                    {
-                        if let Some(pair) = stack.flat_map_pair(a, b, 0, exact) {
-                            (a, b, exact) = pair;
-                            continue;
-                        }
-                    } else if EQUALITY
-                        && sa > 0
-                        && push_map_values_by_key(&mut stack, a, b, exact)
-                    {
-                        // Equal sizes and every key of `a` found in `b`: equal key sets,
-                        // with each value pair now pending on the stack.
+                    let flat = crate::map::flat_parts(a).zip(crate::map::flat_parts(b)).filter(|((ka, _), (kb, _))| {
+                        EQUALITY && ka == kb || crate::map::has_ordered_flat_parts(a) && crate::map::has_ordered_flat_parts(b)
+                    });
+                    if let Some(((ka, va), (kb, vb))) = flat {
+                        // The keys before the values.
+                        next.all(va, vb, exact)?;
+                        next.all(ka, kb, true)?;
                     } else if sa > 0 {
-                        let ea = entries_in_order(a, orders);
-                        let eb = entries_in_order(b, orders);
-                        // Values are compared after all keys (LIFO: push values first, then keys).
-                        for i in (0..sa).rev() {
-                            stack.push_pair(ea[i].1, eb[i].1, exact);
+                        if sa > scope::WIDE && !walk.room(2 * sa * size_of::<(Eterm, Eterm)>()) {
+                            return Err(Refused);
                         }
-                        for i in (1..sa).rev() {
-                            stack.push_pair(ea[i].0, eb[i].0, true);
+                        let simple = |key: Eterm| key.is_immed() || key.is_bitstring() || key.is_number();
+                        let entries = EQUALITY.then(|| crate::map::entries(a));
+                        if let Some(entries) = entries.filter(|entries| entries.iter().all(|&(key, _)| simple(key))) {
+                            // By hash lookup, without sorting either side. The comparison of such a key
+                            // never walks into a nested map (no OS-stack recursion through `cmp_impl`).
+                            // As many keys, and all of `a` in `b`: these are the same.
+                            let mut missing = false;
+                            let pairs = entries.iter().rev().map_while(|&(key, value)| {
+                                let other = crate::map::get(b, key);
+                                missing = other.is_none();
+                                Some((value, other?))
+                            });
+                            next.pairs(pairs, exact)?;
+                            if missing {
+                                return Ok(Ordering::Less);
+                            }
+                        } else {
+                            let ea = entries_in_order(a, orders);
+                            let eb = entries_in_order(b, orders);
+                            // Values are compared after all keys (LIFO: push values first, then keys).
+                            let both = ea.iter().zip(&*eb).rev();
+                            next.pairs(both.clone().map(|(a, b)| (a.1, b.1)), exact)?;
+                            next.pairs(both.map(|(a, b)| (a.0, b.0)), true)?;
                         }
-                        a = ea[0].0;
-                        b = eb[0].0;
-                        exact = true;
-                        continue;
                     }
                 }
                 TermClass::Record => {
                     let o = crate::record::cmp_definitions(a, b, cmp_atoms);
                     if o != Ordering::Equal {
-                        return o;
+                        return Ok(o);
                     }
-                    let n = crate::record::field_count(a);
-                    if n > 0 {
-                        for i in (1..n).rev() {
-                            stack.push_pair(
-                                crate::record::value(a, i),
-                                crate::record::value(b, i),
-                                exact,
-                            );
-                        }
-                        a = crate::record::value(a, 0);
-                        b = crate::record::value(b, 0);
-                        continue;
-                    }
+                    next.all(crate::record::values(a), crate::record::values(b), exact)?;
                 }
                 TermClass::Tuple => {
-                    let ea = a.tuple_elems();
-                    let eb = b.tuple_elems();
+                    let (ea, eb) = (a.payload(), b.payload());
                     if ea.len() != eb.len() {
-                        return ea.len().cmp(&eb.len());
+                        return Ok(ea.len().cmp(&eb.len()));
                     }
-                    if !ea.is_empty() {
-                        for i in (1..ea.len()).rev() {
-                            stack.push_pair(ea[i], eb[i], exact);
-                        }
-                        a = ea[0];
-                        b = eb[0];
-                        continue;
-                    }
+                    next.all(ea, eb, exact)?;
                 }
                 TermClass::List => {
                     // Fast path along flat spines of equal or immediate heads without stack growth.
@@ -1854,7 +1914,7 @@ fn cmp_walk<const EQUALITY: bool, W: Walk>(
                             break;
                         }
                         if !walk.words(1) {
-                            return Ordering::Less;
+                            return Err(Refused);
                         }
                         let ha = a.head();
                         let hb = b.head();
@@ -1865,7 +1925,7 @@ fn cmp_walk<const EQUALITY: bool, W: Walk>(
                         }
                         if ha.is_immed() && hb.is_immed() {
                             if EQUALITY {
-                                return Ordering::Less;
+                                return Ok(Ordering::Less);
                             }
                             let ca = ha.class();
                             let cb = hb.class();
@@ -1880,13 +1940,15 @@ fn cmp_walk<const EQUALITY: bool, W: Walk>(
                                 }
                             };
                             if o != Ordering::Equal {
-                                return o;
+                                return Ok(o);
                             }
                             a = a.tail();
                             b = b.tail();
                             continue;
                         }
-                        stack.push_pair(a.tail(), b.tail(), exact);
+                        if a.tail() != b.tail() {
+                            next.push(CompareFrame::Pair(a.tail(), b.tail(), exact))?;
+                        }
                         a = ha;
                         b = hb;
                         break;
@@ -1898,28 +1960,21 @@ fn cmp_walk<const EQUALITY: bool, W: Walk>(
             }
         }
         loop {
-            match stack.pop() {
-                Some(CompareFrame::Pair(na, nb, nex)) => {
-                    (a, b, exact) = (na, nb, nex);
+            let (rest_a, rest_b, rest_exact) = next.rest;
+            if let Some(i) = rest_a.iter().zip(rest_b).position(|(a, b)| a != b) {
+                (a, b, exact) = (Eterm(rest_a[i]), Eterm(rest_b[i]), rest_exact);
+                next.rest = (&rest_a[i + 1..], &rest_b[i + 1..], exact);
+                break;
+            }
+            match next.stack.pop() {
+                Some(CompareFrame::Pair(next_a, next_b, next_exact)) => {
+                    next.rest = (&[], &[], false);
+                    (a, b, exact) = (next_a, next_b, next_exact);
                     break;
                 }
-                Some(CompareFrame::FlatMap {
-                    a: ma,
-                    b: mb,
-                    next,
-                    exact: map_exact,
-                }) => {
-                    if let Some(pair) = stack.flat_map_pair(ma, mb, next, map_exact) {
-                        (a, b, exact) = pair;
-                        break;
-                    }
-                }
-                Some(CompareFrame::TieBreak(o)) => {
-                    if o != Ordering::Equal {
-                        return o;
-                    }
-                }
-                None => return Ordering::Equal,
+                Some(CompareFrame::Rest(a, b, exact)) => next.rest = (a, b, exact),
+                Some(CompareFrame::TieBreak(order)) => return Ok(order),
+                None => return Ok(Ordering::Equal),
             }
         }
     }
@@ -1973,10 +2028,11 @@ enum HashFrame {
 }
 
 #[inline]
-fn defer_hash_siblings(stack: &mut InlineStack<HashFrame>, words: &mut &'static [u64]) {
+fn defer_hash_siblings(stack: &mut InlineStack<HashFrame>, words: &mut &'static [u64]) -> Result<(), Refused> {
     if !words.is_empty() {
-        stack.push(HashFrame::Terms(core::mem::take(words)));
+        stack.push(HashFrame::Terms(core::mem::take(words)))?;
     }
+    Ok(())
 }
 
 #[inline]
@@ -2066,17 +2122,17 @@ fn hash_term_raw(t: Eterm, seed: u64) -> u64 {
 #[inline(never)]
 fn hash_compound(t: Eterm, siblings: &'static [u64], init: u64, h: u64) -> u64 {
     match scope::confined() {
-        None => hash_walk(t, siblings, init, h, Free),
+        None => hash_walk(t, siblings, init, h, Free).unwrap_or(h),
         Some(confined) => (confined.hash)(t, siblings, init, h),
     }
 }
 
 /// [`hash_compound`] in a scope with a limit.
 pub(crate) fn hash_metered(t: Eterm, siblings: &'static [u64], init: u64, h: u64) -> u64 {
-    hash_walk(t, siblings, init, h, Meter::new())
+    hash_walk(t, siblings, init, h, Meter::new()).unwrap_or(h)
 }
 
-fn hash_walk<W: Walk>(t: Eterm, mut siblings: &'static [u64], init: u64, mut h: u64, mut walk: W) -> u64 {
+fn hash_walk<W: Walk>(t: Eterm, mut siblings: &'static [u64], init: u64, mut h: u64, mut walk: W) -> Result<u64, Refused> {
     use crate::map::{node_entries, NodeEntries};
 
     let mut map_acc = 0u64;
@@ -2104,7 +2160,7 @@ fn hash_walk<W: Walk>(t: Eterm, mut siblings: &'static [u64], init: u64, mut h: 
                                 continue;
                             };
                             if !keys.is_empty() {
-                                stack.push(HashFrame::MapEntries(NodeEntries::Flat(keys, values)));
+                                stack.push(HashFrame::MapEntries(NodeEntries::Flat(keys, values)))?;
                             }
                             (Eterm(k), Eterm(v))
                         }
@@ -2113,7 +2169,7 @@ fn hash_walk<W: Walk>(t: Eterm, mut siblings: &'static [u64], init: u64, mut h: 
                                 continue;
                             };
                             if !rest.is_empty() {
-                                stack.push(HashFrame::MapEntries(NodeEntries::Collision(rest)));
+                                stack.push(HashFrame::MapEntries(NodeEntries::Collision(rest)))?;
                             }
                             (Eterm(k), Eterm(v))
                         }
@@ -2122,23 +2178,23 @@ fn hash_walk<W: Walk>(t: Eterm, mut siblings: &'static [u64], init: u64, mut h: 
                                 continue;
                             };
                             if !rest.is_empty() {
-                                stack.push(HashFrame::MapEntries(NodeEntries::Children(rest)));
+                                stack.push(HashFrame::MapEntries(NodeEntries::Children(rest)))?;
                             }
                             let child = Eterm(child);
                             if !child.is_cons() {
-                                stack.push(HashFrame::MapEntries(node_entries(child)));
+                                stack.push(HashFrame::MapEntries(node_entries(child)))?;
                                 continue;
                             }
                             (child.head(), child.tail())
                         }
                     };
-                    stack.push(HashFrame::MapValue(value));
+                    stack.push(HashFrame::MapValue(value))?;
                     h = init;
                     cur = Some(key);
                     continue;
                 }
                 Some(HashFrame::MapValue(value)) => {
-                    stack.push(HashFrame::MapPair(h));
+                    stack.push(HashFrame::MapPair(h))?;
                     h = init;
                     cur = Some(value);
                     continue;
@@ -2158,7 +2214,7 @@ fn hash_walk<W: Walk>(t: Eterm, mut siblings: &'static [u64], init: u64, mut h: 
                     map_acc = outer_acc;
                     continue;
                 }
-                None => return h,
+                None => return Ok(h),
             }
         };
         if term.is_immed() {
@@ -2166,7 +2222,7 @@ fn hash_walk<W: Walk>(t: Eterm, mut siblings: &'static [u64], init: u64, mut h: 
             continue;
         }
         if !walk.object(term) {
-            return h;
+            return Err(Refused);
         }
         if term.is_cons() {
             // Fast loop along flat spines of immediate heads without pushing to the stack.
@@ -2179,7 +2235,7 @@ fn hash_walk<W: Walk>(t: Eterm, mut siblings: &'static [u64], init: u64, mut h: 
                     h = mix(h, hd.0);
                     if tl.is_cons() {
                         if !walk.words(2) {
-                            return h;
+                            return Err(Refused);
                         }
                         list = tl;
                         continue;
@@ -2187,8 +2243,8 @@ fn hash_walk<W: Walk>(t: Eterm, mut siblings: &'static [u64], init: u64, mut h: 
                     cur = Some(tl);
                     break;
                 } else {
-                    defer_hash_siblings(&mut stack, &mut siblings);
-                    stack.push(HashFrame::Term(tl));
+                    defer_hash_siblings(&mut stack, &mut siblings)?;
+                    stack.push(HashFrame::Term(tl))?;
                     cur = Some(hd);
                     break;
                 }
@@ -2202,7 +2258,7 @@ fn hash_walk<W: Walk>(t: Eterm, mut siblings: &'static [u64], init: u64, mut h: 
                 let payload = term.payload();
                 h = hash_tuple_header(h, st, payload.len());
                 if !payload.is_empty() {
-                    defer_hash_siblings(&mut stack, &mut siblings);
+                    defer_hash_siblings(&mut stack, &mut siblings)?;
                     siblings = payload;
                 }
             }
@@ -2243,24 +2299,21 @@ fn hash_walk<W: Walk>(t: Eterm, mut siblings: &'static [u64], init: u64, mut h: 
                     h = hash_atom_into(h, crate::record::field(term, i).atom_id());
                 }
                 if n > 0 {
-                    defer_hash_siblings(&mut stack, &mut siblings);
-                    for i in (1..n).rev() {
-                        stack.push(HashFrame::Term(crate::record::value(term, i)));
-                    }
-                    cur = Some(crate::record::value(term, 0));
+                    defer_hash_siblings(&mut stack, &mut siblings)?;
+                    siblings = crate::record::values(term);
                 }
             }
             abi::HDR_MAP => {
                 let n = crate::map::size(term);
                 h = mix(h, st | ((n as u64) << 8));
                 if n != 0 {
-                    defer_hash_siblings(&mut stack, &mut siblings);
+                    defer_hash_siblings(&mut stack, &mut siblings)?;
                     stack.push(HashFrame::MapEnd {
                         base: h,
                         size: n as u64,
                         outer_acc: map_acc,
-                    });
-                    stack.push(HashFrame::MapEntries(node_entries(term)));
+                    })?;
+                    stack.push(HashFrame::MapEntries(node_entries(term)))?;
                     map_acc = 0;
                 }
             }
@@ -2276,7 +2329,7 @@ fn hash_walk<W: Walk>(t: Eterm, mut siblings: &'static [u64], init: u64, mut h: 
                 h = mix(h, fe.arity as u64);
                 let free = &term.payload()[1..1 + free.len()];
                 if !free.is_empty() {
-                    defer_hash_siblings(&mut stack, &mut siblings);
+                    defer_hash_siblings(&mut stack, &mut siblings)?;
                     siblings = free;
                 }
             }

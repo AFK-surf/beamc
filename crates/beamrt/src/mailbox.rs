@@ -1049,15 +1049,22 @@ impl MsgQueue {
         }
     }
 
-    /// Makes the queue twice as large.
+    /// Makes the queue twice as large, or a little where the scope has no room for that and ends.
     #[cold]
     #[inline(never)]
     fn grow(&mut self) {
-        let more = self.nodes.len();
+        let mut more = self.nodes.len();
         debug_assert!(more >= 2 && self.frags.len() == more);
-        if let Some(places) = &self.places {
-            // Before it grows: a scope that is over its limit for a moment ends.
-            places.change(0, (more * PLACE_BYTES) as i64);
+        // Before it grows: what the senders pay of it is not for the scope to have room for.
+        let paid = |more: i64| {
+            if let Some(places) = &self.places {
+                places.change(0, more * PLACE_BYTES as i64);
+            }
+        };
+        paid(more as i64);
+        if more > crate::scope::WIDE && !crate::scope::has_room(more * PLACE_BYTES) {
+            paid(crate::scope::WIDE as i64 - more as i64);
+            more = crate::scope::WIDE;
         }
         self.nodes.reserve_exact(more);
         self.frags.reserve_exact(more);

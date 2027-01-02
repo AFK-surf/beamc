@@ -21,6 +21,7 @@ mod hostile;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod promises;
 mod meter;
+mod out;
 mod runner;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -28,7 +29,8 @@ pub(crate) use runner::runner_entry;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use runner::step;
 pub(crate) use border::{down, is_loan, pack, placed, received, refuse_foreign, send, send_packed, unwatch, watch, Places};
-pub(crate) use meter::{admit, admit_sort, append, crowd, grow, has_room, has_room_for, is_admitted, is_counted, pass, pass_bytes, pass_wide, Free, Meter, Walk, CROWD, LONG_BYTES, WIDE, WIDE_BYTES};
+pub(crate) use meter::{admit, append, crowd, gather, grow, has_place, has_room, has_room_for, is_counted, keep, pass, pass_bytes, pass_wide, push, Free, Meter, Walk, CROWD, LONG_BYTES, WIDE, WIDE_BYTES};
+pub(crate) use out::Out;
 pub(crate) use runner::Runner;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use runner::tests as testing;

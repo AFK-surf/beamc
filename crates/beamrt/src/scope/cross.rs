@@ -9,6 +9,7 @@ use crate::binary::borrow_binary;
 use crate::heap::{copy_words, make_binary_from_vec, OwnedTerm};
 use crate::nif::heap::TermHeap;
 use crate::term::Eterm;
+use super::Out;
 use std::borrow::Cow;
 
 /// Why a term did not leave its scope.
@@ -29,8 +30,6 @@ pub(crate) struct Packed {
 
 /// Encoder steps between two looks at the size of the result.
 const STEPS: usize = 256;
-/// Bytes they make at most.
-const STEP_BYTES: usize = STEPS << 10;
 
 impl Packed {
     /// Encodes `term` of the current scope. As a report, which has a size limit, it has text in
@@ -42,18 +41,19 @@ impl Packed {
         if room != usize::MAX && copy_words(term, usize::MAX).is_none_or(|words| words > room / size_of::<u64>()) {
             return Err(Refused::Memory);
         }
-        let mut bytes = Vec::new();
+        let mut bytes = Out::default();
         let mut encoder = EncodeState::crossing(term.0, report.is_some());
         loop {
-            if bytes.len() > STEP_BYTES && !super::grow(&mut bytes, STEP_BYTES) {
-                return Err(Refused::Memory);
-            }
-            let (_, done) = encoder.run::<true>(STEPS, &mut bytes).map_err(|_| Refused::Term)?;
+            let (_, done) = encoder.run::<true>(STEPS, &mut bytes).map_err(|e| match e {
+                EtfError::SystemLimit => Refused::Memory,
+                _ => Refused::Term,
+            })?;
             if bytes.len() > report.unwrap_or(usize::MAX) {
                 return Err(Refused::Memory);
             }
             // Of a scope that ends, or has no room any more, what is complete is still told.
             if done {
+                let bytes = bytes.into_vec().map_err(|_| Refused::Memory)?;
                 return Ok(Self { bytes: bytes.into(), known_atoms: scope.island.is_some() });
             }
             if bytes.len() > room || scope.is_ending() {

@@ -11,6 +11,7 @@ use super::pcre::Zero;
 use super::program::{How, Op, Program, Regular, Text};
 use super::search::{Groups, Rules, Want, UNSET};
 use super::{arc_size, vec_size};
+use crate::scope::keep;
 use std::collections::hash_map::RandomState;
 use std::sync::Arc;
 
@@ -45,6 +46,11 @@ const ORIGIN: u32 = 1 << 12;
 /// Bytes the states of a direction may take before they are forgotten; more if a few would not fit, and
 /// less where a scope has little room. (Tests have them forgotten all the time.)
 const ROOM: usize = if cfg!(test) { 1 } else { 1 << 20 };
+
+/// Whether the scope, if `key` is long, has room for a copy of it to keep. If not it ends.
+fn fits(key: &[u32]) -> bool {
+    key.len() <= crate::scope::WIDE || crate::scope::has_room_for::<u32>(key.len())
+}
 
 struct Half {
     trans: Vec<To>,
@@ -256,7 +262,7 @@ impl Cache {
         // Which of `from` it is at, the program itself being the last, and whether the match ends.
         let (mut at, mut hit) = self.looking.take().unwrap_or_else(|| {
             self.key.clear();
-            self.key.push(0);
+            keep(&mut self.key, 0);
             self.seen.anew();
             self.taken.anew();
             (0, false)
@@ -270,8 +276,8 @@ impl Cache {
             hit = ends;
             at += 1;
             match from.get(at) {
-                Some(&pc) => self.work.push((pc, 0)),
-                None if at == from.len() && head & SEED != 0 => self.work.push((0, 0)),
+                Some(&pc) => keep(&mut self.work, (pc, 0)),
+                None if at == from.len() && head & SEED != 0 => keep(&mut self.work, (0, 0)),
                 None => break,
             }
         }
@@ -292,6 +298,10 @@ impl Cache {
             if self.key.len() == 1 {
                 to |= BARE;
             }
+            if !fits(&self.key) {
+                *steps = 0;
+                return None;
+            }
             let forgotten = self.ahead.forgotten;
             to |= self.ahead.row(&self.key, classes, program.ops.len());
             if forgotten != self.ahead.forgotten {
@@ -308,7 +318,7 @@ impl Cache {
         let takes = |one| c.is_some_and(|c| program.matches(one, c));
         while let Some((pc, level)) = self.work.pop() {
             if *steps == 0 {
-                self.work.push((pc, level));
+                keep(&mut self.work, (pc, level));
                 return None;
             }
             *steps -= 1;
@@ -329,25 +339,37 @@ impl Cache {
                     (true, How::Possessive) => self.take(pc),
                     (true, How::Greedy) => {
                         self.take(pc);
-                        self.work.push((pc + 1, level));
+                        keep(&mut self.work, (pc + 1, level));
                     }
-                    (true, How::Lazy) => self.work.extend([(pc | STAY, level), (pc + 1, level)]),
-                    (false, _) => self.work.push((pc + 1, level)),
+                    (true, How::Lazy) => {
+                        keep(&mut self.work, (pc | STAY, level));
+                        keep(&mut self.work, (pc + 1, level));
+                    }
+                    (false, _) => keep(&mut self.work, (pc + 1, level)),
                 },
                 Op::Assert(zero) => {
                     if place.holds(zero) {
-                        self.work.push((pc + 1, level));
+                        keep(&mut self.work, (pc + 1, level));
                     }
                 }
-                Op::Split(first, second) => self.work.extend([(second, level), (first, level)]),
+                Op::Split(first, second) => {
+                    keep(&mut self.work, (second, level));
+                    keep(&mut self.work, (first, level));
+                }
                 Op::Loop { reg, body, greedy } => match round(program, reg, level) {
-                    Some(level) => self.work.push((pc + 1, level)),
-                    None if greedy => self.work.extend([(pc + 1, 0), (body, level)]),
-                    None => self.work.extend([(body, level), (pc + 1, 0)]),
+                    Some(level) => keep(&mut self.work, (pc + 1, level)),
+                    None if greedy => {
+                        keep(&mut self.work, (pc + 1, 0));
+                        keep(&mut self.work, (body, level));
+                    }
+                    None => {
+                        keep(&mut self.work, (body, level));
+                        keep(&mut self.work, (pc + 1, 0));
+                    }
                 },
-                Op::Jump(to) => self.work.push((to, level)),
-                Op::Open(_) | Op::Close(_) => self.work.push((pc + 1, level)),
-                Op::Here(reg) => self.work.push((pc + 1, up(program, reg, level))),
+                Op::Jump(to) => keep(&mut self.work, (to, level)),
+                Op::Open(_) | Op::Close(_) => keep(&mut self.work, (pc + 1, level)),
+                Op::Here(reg) => keep(&mut self.work, (pc + 1, up(program, reg, level))),
                 Op::Match if !nonempty => return Some(true),
                 Op::Match | Op::Fail => {}
                 _ => unreachable!("needs to backtrack"),
@@ -358,7 +380,7 @@ impl Cache {
 
     fn take(&mut self, pc: u32) {
         if self.taken.first(pc, 0) {
-            self.key.push(pc);
+            keep(&mut self.key, pc);
         }
     }
 
@@ -373,15 +395,15 @@ impl Cache {
         let takes = |one| c.is_some_and(|c| program.matches(one, c));
         let (_, mut hit) = self.looking.take().unwrap_or_else(|| {
             self.key.clear();
-            self.key.push(u32::from(about & (WORD | NEWLINE | FINAL | FEED)));
+            keep(&mut self.key, u32::from(about & (WORD | NEWLINE | FINAL | FEED)));
             self.seen.anew();
             self.taken.anew();
-            self.work.extend(from[1..].iter().map(|&pc| (pc, 0)));
+            from[1..].iter().for_each(|&pc| keep(&mut self.work, (pc, 0)));
             (0, false)
         });
         while let Some((pc, _)) = self.work.pop() {
             if *steps == 0 {
-                self.work.push((pc, 0));
+                keep(&mut self.work, (pc, 0));
                 self.looking = Some((0, hit));
                 return None;
             }
@@ -395,7 +417,7 @@ impl Cache {
                     self.take(pc);
                 }
             }
-            self.work.extend(regular.sources(pc).iter().map(|&pc| (pc, 0)));
+            regular.sources(pc).iter().for_each(|&pc| keep(&mut self.work, (pc, 0)));
             let Some(before) = pc.checked_sub(1) else { continue };
             let leads = match program.ops[before as usize] {
                 Op::One(one) => {
@@ -409,7 +431,7 @@ impl Cache {
                 _ => false,
             };
             if leads {
-                self.work.push((before, 0));
+                keep(&mut self.work, (before, 0));
             }
         }
         self.key[1..].sort_unstable();
@@ -425,6 +447,10 @@ impl Cache {
         if self.key.len() == 1 {
             to |= DEAD;
         } else {
+            if !fits(&self.key) {
+                *steps = 0;
+                return None;
+            }
             let forgotten = self.back.forgotten;
             to |= self.back.row(&self.key, &regular.classes, program.ops.len());
             if forgotten != self.back.forgotten {
@@ -894,11 +920,15 @@ impl Search {
                 while walk.parts.len() > 1 && walk.parts.last().is_some_and(|part| part.0 <= self.at) {
                     walk.parts.pop();
                 }
-                let (top, key) = walk.parts.last().expect("the one from the end").clone();
+                let &(top, ref key) = walk.parts.last().expect("the one from the end");
+                if !fits(key) {
+                    *steps = 0;
+                    return None;
+                }
                 // It is as large as what did fit once, and the state it ended before.
                 back.forget();
                 back.lenient = true;
-                let row = back.row(&key, &regular.classes, program.ops.len());
+                let row = back.row(key, &regular.classes, program.ops.len());
                 walk.rows.clear();
                 walk.rows.push(row);
                 walk.top = top;

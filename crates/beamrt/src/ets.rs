@@ -20,9 +20,9 @@ pub mod ms;
 pub mod pterm;
 
 use crate::heap::{self as rt_heap, TermAlloc};
-use crate::nif::heap::{self, Heap, OwnedTerm, Term, View};
+use crate::nif::heap::{self, Heap, OwnedTerm, Term, View, NIL};
 use crate::scope;
-use crate::term::Eterm;
+use crate::term::{Eterm, Refused};
 use core::cmp::Ordering;
 use core::marker::PhantomData;
 use std::rc::Rc;
@@ -100,9 +100,8 @@ impl OrderedEntry {
     }
     #[inline]
     fn from_owned(obj: OwnedTerm, keypos: usize) -> Self {
-        let key = obj
-            .tuple_elem(keypos - 1)
-            .expect("ordered_set object validated as tuple with keypos");
+        // (It is there but in what stands for an object that the scope had no room for.)
+        let key = obj.tuple_elem(keypos - 1).unwrap_or(NIL);
         Self { obj, key }
     }
     #[inline]
@@ -238,7 +237,7 @@ impl TableOpts {
     pub fn parse(opts: Term) -> Result<Self, EtsError> {
         let mut o = TableOpts::default();
         let mut decentralized = None;
-        for opt in heap::list_to_vec(opts).ok_or(EtsError::Badarg)? {
+        for opt in heap::list_elems(opts).ok_or(EtsError::Badarg)? {
             if let Some(a) = heap::atom_text(opt) {
                 match a {
                     "set" => o.ty = TableType::Set,
@@ -329,6 +328,12 @@ pub enum EtsError {
     Access,
     /// Name already taken (`badarg`).
     NameTaken,
+}
+
+impl From<Refused> for EtsError {
+    fn from(_: Refused) -> Self {
+        Self::Badarg
+    }
 }
 
 const SHARDS_WRITE_CONCURRENT: usize = 64;
@@ -480,15 +485,12 @@ fn is_super_user(pid: Term) -> bool {
         .contains(&pid)
 }
 
-/// `items`, each with an `object` that is about to be copied, up to where it is seen that the scope has taken too much:
-/// many small copies, none of which is counted by itself, can be of one term. A wide object is looked at by itself, for
-/// what stands for a copy that is refused is as wide (`heap::stub`).
+/// `objects` that are about to be copied, up to where it is seen that the scope has taken too much: many small copies,
+/// none of which is counted by itself, can be of one term.
 #[inline]
-fn while_there_is_room<T>(items: impl Iterator<Item = T>, object: impl Fn(&T) -> Term) -> impl Iterator<Item = T> {
-    let ends = move |i: usize, item: &T| {
-        (i % scope::WIDE == scope::WIDE - 1 || Eterm(object(item)).arity() > scope::WIDE) && scope::current().is_ending()
-    };
-    items.enumerate().take_while(move |(i, item)| !ends(*i, item)).map(|(_, item)| item)
+fn while_there_is_room<T>(objects: impl Iterator<Item = T>) -> impl Iterator<Item = T> {
+    let ends = |i: usize| i % scope::WIDE == scope::WIDE - 1 && scope::current().is_ending();
+    objects.enumerate().take_while(move |&(i, _)| !ends(i)).map(|(_, object)| object)
 }
 
 /// `ets:new/2`. `owner` is the creating process.
@@ -782,14 +784,29 @@ pub fn on_process_exit(pid: Term) -> Vec<(Term, OwnedTerm)> {
     notes
 }
 
-/// The keys a match specification names, as an ordered table has them: sorted, and of equal ones the first. None if
-/// the scope they are in is to end because of them.
+/// The one tuple `t` is, or all of a list.
+fn one_or_all(t: Term) -> Option<impl Iterator<Item = Term>> {
+    let one = heap::tuple_elems(t).map(|_| t);
+    let all = heap::list_elems(if one.is_some() { NIL } else { t })?;
+    Some(one.into_iter().chain(all))
+}
+
+/// Changes the elements of an object; what it makes for that is in the heap.
+type Change<'a> = &'a mut dyn FnMut(&mut [Term], &mut Heap) -> Result<(), EtsError>;
+
+/// The elements of an object that is about to change.
+fn elems_of(object: Term) -> Result<Vec<Term>, EtsError> {
+    let elems = heap::tuple_elems(object).ok_or(EtsError::Badarg)?;
+    if elems.len() > scope::WIDE && !scope::has_room_for::<Term>(elems.len()) {
+        return Err(EtsError::Badarg);
+    }
+    Ok(elems.to_vec())
+}
+
+/// The keys a match specification names, as an ordered table has them: sorted, and of equal ones the first.
 pub(crate) fn in_order(mut keys: Vec<Term>) -> Vec<Term> {
-    let Some(_within) = crate::scope::admit_sort(keys.iter().map(|&key| Eterm(key))) else {
-        return Vec::new();
-    };
-    keys.sort_by(|a, b| heap::compare(*a, *b));
-    keys.dedup_by(|a, b| heap::compare(*a, *b) == Ordering::Equal);
+    crate::term::sort_by_term(&mut keys, Eterm, false);
+    keys.dedup_by(|a, b| crate::term::equal_again(Eterm(*a), Eterm(*b), false));
     keys
 }
 
@@ -894,11 +911,7 @@ impl Table {
         if !heap::eq_exact(self.owner(), caller) && !is_super_user(caller) {
             return Err(EtsError::Access);
         }
-        let list = if heap::tuple_elems(opts).is_some() {
-            vec![opts]
-        } else {
-            heap::list_to_vec(opts).ok_or(EtsError::Badarg)?
-        };
+        let list = one_or_all(opts).ok_or(EtsError::Badarg)?;
         let mut new_heir: Option<Option<(OwnedTerm, Option<OwnedTerm>)>> = None;
         let mut new_access: Option<Access> = None;
         for opt in list {
@@ -1036,10 +1049,11 @@ impl Table {
             single = self.key_of(*obj)?;
             core::slice::from_ref(&single)
         } else {
-            batch = objs
-                .iter()
-                .map(|&o| self.key_of(o))
-                .collect::<Result<Vec<_>, _>>()?;
+            let mut keys = Vec::with_capacity(objs.len());
+            for &o in objs {
+                keys.push(self.key_of(o)?);
+            }
+            batch = keys;
             &batch
         };
         match &self.store {
@@ -1075,7 +1089,7 @@ impl Table {
                     }
                 }
                 let items = objs.iter().zip(keys.iter()).zip(&hashes);
-                for ((&o, &k), &h) in while_there_is_room(items, |&((&o, _), _)| o) {
+                for ((&o, &k), &h) in while_there_is_room(items) {
                     let gi = shard_slot[shard_of(h, n)];
                     if guards[gi].1.put(h, k, o, *bag, *dup) {
                         self.size.add(1);
@@ -1103,7 +1117,7 @@ impl Table {
                             }
                         }
                     }
-                    for &o in while_there_is_room(objs.iter(), |&&o| o) {
+                    for &o in while_there_is_room(objs.iter()) {
                         if set.replace(OrderedEntry::new(o, keypos)).is_none() {
                             self.size.add(1);
                         }
@@ -1225,7 +1239,7 @@ impl Table {
                 let mut m = shards[shard_of(h, shards.len())]
                     .write()
                     .unwrap_or_else(|e| e.into_inner());
-                let removed = m.retain_objs(h, key, |x| !heap::eq_exact(x.term(), obj));
+                let removed = m.retain_objs(h, key, |x| !crate::term::equal_again(Eterm(x.term()), Eterm(obj), true));
                 self.size.add(-(removed as isize));
             }
             Store::Ordered(m) => {
@@ -1281,30 +1295,32 @@ impl Table {
         Ok((count, TableDrain(store)))
     }
 
-    /// Atomically replaces the single object under `key` with `f(old)`.
+    /// Atomically replaces the single object under `key` with what `change` makes of it.
     fn modify(
         &self,
         caller: Term,
         key: Term,
         default: Option<Term>,
-        f: &mut dyn FnMut(Term, &mut Heap) -> Result<Term, EtsError>,
+        change: Change,
     ) -> Result<bool, EtsError> {
         self.check(caller, true)?;
+        let keypos = self.opts.keypos;
         // Judged whether or not the key is there.
-        if default.is_some_and(|d| !is_object(d, self.opts.keypos)) {
+        if default.is_some_and(|d| !is_object(d, keypos)) {
             return Err(EtsError::Badarg);
         }
-        let mut scratch = Heap::new();
-        let default_obj = |scratch: &mut Heap| -> Result<Option<Term>, EtsError> {
-            match default {
-                None => Ok(None),
-                Some(d) => {
-                    let mut e = heap::tuple_elems(d).ok_or(EtsError::Badarg)?.to_vec();
-                    let slot = e.get_mut(self.opts.keypos - 1).ok_or(EtsError::Badarg)?;
-                    *slot = key;
-                    Ok(Some(scratch.tuple(&e)))
-                }
+        // What becomes of `old`, or of the default.
+        let mut made = |old: Option<Term>| -> Result<Option<OwnedTerm>, EtsError> {
+            let Some(object) = old.or(default) else {
+                return Ok(None);
+            };
+            let mut elems = elems_of(object)?;
+            if old.is_none() {
+                elems[keypos - 1] = key;
             }
+            let mut scratch = Heap::new();
+            change(&mut elems, &mut scratch)?;
+            Ok(Some(OwnedTerm::tuple(elems.len(), |i| elems[i])))
         };
         match &self.store {
             Store::Hashed { shards, bag, .. } => {
@@ -1316,18 +1332,18 @@ impl Table {
                     .write()
                     .unwrap_or_else(|e| e.into_inner());
                 let updated = m.get_mut(h, key).map(|mut v| -> Result<(), EtsError> {
-                    let new = f(v.as_slice()[0].term(), &mut scratch)?;
-                    *v = Objs::One(OwnedTerm::new(new));
+                    if let Some(new) = made(Some(v.as_slice()[0].term()))? {
+                        *v = Objs::One(new);
+                    }
                     Ok(())
                 });
                 match updated {
                     Some(r) => r?,
                     None => {
-                        let Some(d) = default_obj(&mut scratch)? else {
+                        let Some(new) = made(None)? else {
                             return Ok(false);
                         };
-                        let new = f(d, &mut scratch)?;
-                        if !m.insert_new(h, key, Objs::One(OwnedTerm::new(new))) {
+                        if !m.insert_new(h, key, Objs::One(new)) {
                             return Ok(false);
                         }
                         self.size.add(1);
@@ -1335,21 +1351,13 @@ impl Table {
                 }
             }
             Store::Ordered(m) => {
-                let keypos = self.opts.keypos;
                 let mut m = m.write().unwrap_or_else(|e| e.into_inner());
-                match m.get(KeyRef::<Equal>::new(&key)) {
-                    Some(e) => {
-                        let new = f(e.obj().term(), &mut scratch)?;
-                        m.replace(OrderedEntry::new(new, keypos));
-                    }
-                    None => {
-                        let Some(d) = default_obj(&mut scratch)? else {
-                            return Ok(false);
-                        };
-                        let new = f(d, &mut scratch)?;
-                        m.replace(OrderedEntry::new(new, keypos));
-                        self.size.add(1);
-                    }
+                let old = m.get(KeyRef::<Equal>::new(&key)).map(|e| e.obj().term());
+                let Some(new) = made(old)? else {
+                    return Ok(false);
+                };
+                if m.replace(OrderedEntry::from_owned(new, keypos)).is_none() {
+                    self.size.add(1);
                 }
             }
         }
@@ -1367,23 +1375,15 @@ impl Table {
         out: &mut Heap,
     ) -> Result<Term, EtsError> {
         let keypos = self.opts.keypos;
-        let (ops, is_list) = match heap::list_to_vec(op) {
-            Some(ops) => (ops, true),
-            None => {
-                let valid = default.is_none_or(|d| is_object(d, keypos));
-                if valid {
-                    if let Some(v) = self.update_counter_in_place(caller, key, op, default)? {
-                        return Ok(heap::small(v));
-                    }
-                }
-                (vec![op], false)
+        let list = heap::list_elems(op);
+        if list.is_none() && default.is_none_or(|d| is_object(d, keypos)) {
+            if let Some(v) = self.update_counter_in_place(caller, key, op, default)? {
+                return Ok(heap::small(v));
             }
-        };
+        }
         let mut results: Vec<i128> = Vec::new();
-        let mut f = |old: Term, scratch: &mut Heap| -> Result<Term, EtsError> {
-            let mut elems = heap::tuple_elems(old).ok_or(EtsError::Badarg)?.to_vec();
-            results.clear();
-            for &o in &ops {
+        let mut f = |elems: &mut [Term], scratch: &mut Heap| -> Result<(), EtsError> {
+            for o in list.clone().into_iter().flatten().chain(list.is_none().then_some(op)) {
                 let (pos, incr, thr) = counter_op(o, keypos)?;
                 if pos == keypos || pos > elems.len() {
                     return Err(EtsError::Badarg);
@@ -1391,15 +1391,18 @@ impl Table {
                 let cur = heap::int_value(elems[pos - 1]).ok_or(EtsError::Badarg)?;
                 let new = counter_step(cur, incr, thr)?;
                 elems[pos - 1] = scratch.int128(new);
-                results.push(new);
+                scope::push(&mut results, new)?;
             }
-            Ok(scratch.tuple(&elems))
+            Ok(())
         };
         if !self.modify(caller, key, default, &mut f)? {
             return Err(EtsError::Badarg);
         }
-        let vals: Vec<Term> = results.iter().map(|&v| out.int128(v)).collect();
-        Ok(if is_list { out.list(&vals) } else { vals[0] })
+        if list.is_none() {
+            return Ok(out.int128(results[0]));
+        }
+        let vals = scope::gather(results.iter().map(|&v| out.int128(v)))?;
+        Ok(out.list(&vals))
     }
 
     /// `update_counter` with one operation whose counter is a small integer and stays one:
@@ -1497,25 +1500,32 @@ impl Table {
         }
     }
 
-    /// `ets:update_element/3,4`; `updates` is `None` when the argument was no list of
-    /// `{Pos, Value}`, which matters only once there is an object to update.
+    /// `ets:update_element/3,4`; whether `updates` is `{Pos, Value}` or a list of these matters only
+    /// once there is an object to update.
     pub fn update_element(
         &self,
         caller: Term,
         key: Term,
-        updates: Option<&[(usize, Term)]>,
+        updates: Term,
         default: Option<Term>,
     ) -> Result<bool, EtsError> {
         let keypos = self.opts.keypos;
-        let mut f = |old: Term, scratch: &mut Heap| -> Result<Term, EtsError> {
-            let mut e = heap::tuple_elems(old).ok_or(EtsError::Badarg)?.to_vec();
-            for &(pos, v) in updates.ok_or(EtsError::Badarg)? {
+        let mut f = |e: &mut [Term], _: &mut Heap| -> Result<(), EtsError> {
+            let mut set = |update: Term| {
+                let Some(&[pos, v]) = heap::tuple_elems(update) else {
+                    return Err(EtsError::Badarg);
+                };
+                let pos = Eterm(pos).as_small().and_then(|pos| usize::try_from(pos).ok()).ok_or(EtsError::Badarg)?;
                 if pos == keypos || pos == 0 || pos > e.len() {
                     return Err(EtsError::Badarg);
                 }
                 e[pos - 1] = v;
+                Ok(())
+            };
+            match heap::list_elems(updates) {
+                Some(mut updates) => updates.try_for_each(set),
+                None => set(updates),
             }
-            Ok(scratch.tuple(&e))
         };
         self.modify(caller, key, default, &mut f)
     }
@@ -1735,7 +1745,7 @@ impl Table {
                 let s = shards[index].read().unwrap_or_else(|e| e.into_inner());
                 crate::scope::pass_wide(s.slot_count());
                 let mut list = Eterm::NIL;
-                for o in while_there_is_room(s.values().flat_map(|objs| objs.as_slice().iter().rev()), |o| o.term()) {
+                for o in while_there_is_room(s.values().flat_map(|objs| objs.as_slice().iter().rev())) {
                     let o = rt_heap::copy_term(Eterm(o.term()), out);
                     list = rt_heap::make_cons(out, o, list);
                 }

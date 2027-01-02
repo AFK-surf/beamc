@@ -17,7 +17,7 @@ use crate::process::Proc;
 use crate::process::{Process, Trap};
 use crate::record;
 use crate::scheduler;
-use crate::term::{self, Eterm};
+use crate::term::{self, Eterm, InlineStack};
 use crate::{bif_apps, bif_ext, closed_world_bifs, code_reg, exports, net, process_request};
 use beamc_core::abi;
 use std::sync::atomic::{AtomicPtr, Ordering};
@@ -101,6 +101,12 @@ const _: () = {
 pub struct Exc {
     pub class: u64,
     pub reason: Eterm,
+}
+
+impl From<term::Refused> for Exc {
+    fn from(_: term::Refused) -> Self {
+        Self::system_limit()
+    }
 }
 
 impl Exc {
@@ -1105,12 +1111,20 @@ fn b_reverse1(p: &mut Process, a: &[Eterm]) -> BifResult {
     b_reverse2(p, &[a[0], Eterm::NIL])
 }
 fn b_member(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if crate::scope::confined().is_some() {
+        member(p, a, |x, y| term::equal_again(x, y, true))
+    } else {
+        member(p, a, term::eq_exact)
+    }
+}
+#[inline(always)]
+fn member(p: &mut Process, a: &[Eterm], same: impl Fn(Eterm, Eterm) -> bool) -> BifResult {
     let mut cur = take_trap::<Eterm>(p, BIF_MEMBER)
         .map(|b| *b)
         .unwrap_or(a[1]);
     let mut steps = 0;
     while cur.is_cons() {
-        if term::eq_exact(cur.head(), a[0]) {
+        if same(cur.head(), a[0]) {
             return Ok(Eterm::TRUE);
         }
         cur = cur.tail();
@@ -1124,6 +1138,14 @@ fn b_member(p: &mut Process, a: &[Eterm]) -> BifResult {
     Ok(Eterm::FALSE)
 }
 fn b_keyfind(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if crate::scope::confined().is_some() {
+        keyfind(p, a, |x, y| term::equal_again(x, y, false))
+    } else {
+        keyfind(p, a, term::eq)
+    }
+}
+#[inline(always)]
+fn keyfind(p: &mut Process, a: &[Eterm], same: impl Fn(Eterm, Eterm) -> bool) -> BifResult {
     let n = as_usize(a[1])?;
     if n == 0 {
         return Err(Exc::badarg());
@@ -1136,7 +1158,7 @@ fn b_keyfind(p: &mut Process, a: &[Eterm]) -> BifResult {
         let h = cur.head();
         if h.is_tuple() {
             let e = h.tuple_elems();
-            if e.len() >= n && term::eq(e[n - 1], a[0]) {
+            if e.len() >= n && same(e[n - 1], a[0]) {
                 return Ok(h);
             }
         }
@@ -1605,20 +1627,19 @@ pub(crate) fn bytes_to_list(
     Ok(state.list)
 }
 
-// Most iolists finish within these inline buffers. Deep or large inputs spill
-// into a Vec, which also lets a trapped traversal resume at arbitrary depth.
-struct IoBuffer<T, const N: usize> {
-    inline: [core::mem::MaybeUninit<T>; N],
+// Most iolists finish within this inline buffer. Large output spills into a Vec.
+struct IoBuffer<const N: usize> {
+    inline: [core::mem::MaybeUninit<u8>; N],
     len: usize,
-    spill: Vec<T>,
+    spill: crate::scope::Out,
 }
 
-impl<T: Copy, const N: usize> IoBuffer<T, N> {
+impl<const N: usize> IoBuffer<N> {
     fn new() -> Self {
         Self {
             inline: [core::mem::MaybeUninit::uninit(); N],
             len: 0,
-            spill: Vec::new(),
+            spill: Default::default(),
         }
     }
 
@@ -1626,12 +1647,12 @@ impl<T: Copy, const N: usize> IoBuffer<T, N> {
         self.len == 0 && self.spill.is_empty()
     }
 
-    fn inline_values(&self) -> &[T] {
+    fn inline_values(&self) -> &[u8] {
         // Every element in 0..len was initialized by extend or push.
         unsafe { core::slice::from_raw_parts(self.inline.as_ptr().cast(), self.len) }
     }
 
-    fn extend(&mut self, values: &[T]) {
+    fn extend(&mut self, values: &[u8]) {
         if self.spill.capacity() != 0 {
             self.spill.extend_from_slice(values);
         } else if values.len() <= N - self.len {
@@ -1650,14 +1671,14 @@ impl<T: Copy, const N: usize> IoBuffer<T, N> {
     }
 
     fn spill_inline(&mut self, additional: usize) {
-        self.spill.reserve((self.len + additional).max(2 * N));
         // Only the initialized inline prefix is transferred.
         let inline = unsafe { core::slice::from_raw_parts(self.inline.as_ptr().cast(), self.len) };
+        self.spill.grow((inline.len() + additional).max(2 * N));
         self.spill.extend_from_slice(inline);
         self.len = 0;
     }
 
-    fn push(&mut self, value: T) {
+    fn push(&mut self, value: u8) {
         if self.spill.capacity() != 0 {
             self.spill.push(value);
         } else if self.len < N {
@@ -1668,17 +1689,6 @@ impl<T: Copy, const N: usize> IoBuffer<T, N> {
         }
     }
 
-    fn pop(&mut self) -> Option<T> {
-        if self.len == 0 {
-            self.spill.pop()
-        } else {
-            self.len -= 1;
-            Some(unsafe { self.inline[self.len].assume_init_read() })
-        }
-    }
-}
-
-impl<const N: usize> IoBuffer<u8, N> {
     fn extend_unaligned(&mut self, bytes: &[u8], shift: u32) {
         let mut packed = bytes
             .windows(2)
@@ -1702,8 +1712,8 @@ impl<const N: usize> IoBuffer<u8, N> {
 }
 
 struct IoState {
-    out: IoBuffer<u8, IOLIST_OUTPUT_INLINE>,
-    stack: IoBuffer<Eterm, SMALL_IOLIST_TAILS>,
+    out: IoBuffer<IOLIST_OUTPUT_INLINE>,
+    stack: InlineStack<Eterm>,
     segments: heap::ListBuilder,
     binary_offset: usize,
     presize: Presize,
@@ -1723,8 +1733,8 @@ enum Presize {
 
 impl IoState {
     fn new(
-        out: IoBuffer<u8, IOLIST_OUTPUT_INLINE>,
-        stack: IoBuffer<Eterm, SMALL_IOLIST_TAILS>,
+        out: IoBuffer<IOLIST_OUTPUT_INLINE>,
+        stack: InlineStack<Eterm>,
         sizing: crate::bulk::OutputSizing,
     ) -> Self {
         Self {
@@ -1751,12 +1761,8 @@ impl IoState {
         use crate::bulk::{IoSize, IoWalk, Measure};
 
         if matches!(self.presize, Presize::Pending) {
-            // The walk pops the inline tails before the spilled ones.
-            let mut tails = Vec::with_capacity(self.stack.len + self.stack.spill.len());
-            tails.extend_from_slice(&self.stack.spill);
-            tails.extend_from_slice(self.stack.inline_values());
             let measure = if iovec { Measure::IovecRun } else { Measure::Bytes };
-            let walk = IoWalk::resume(cur, &tails, false);
+            let walk = IoWalk::resume(cur, self.stack.again()?, false);
             self.presize = Presize::Measuring(Box::new(IoSize::new(walk, measure)));
         }
         if let Presize::Measuring(size) = &mut self.presize {
@@ -1767,13 +1773,7 @@ impl IoState {
                 .ok()
                 .and_then(|total| total.checked_sub(self.binary_offset))
                 .ok_or_else(Exc::system_limit)?;
-            if !crate::scope::has_room(rest) {
-                return Err(Exc::system_limit());
-            }
-            self.out
-                .spill
-                .try_reserve_exact(rest)
-                .map_err(|_| Exc::system_limit())?;
+            self.out.spill.grow_exact(rest)?;
             self.presize = Presize::Done;
         }
         Ok(true)
@@ -1787,14 +1787,14 @@ impl IoState {
         bytes: &[u8],
         shift: u32,
         iovec: bool,
-    ) -> bool {
+    ) -> Result<bool, Exc> {
         const COPY_BYTES: usize = crate::bulk::COPY_BYTES_PER_RED;
         let extra = usize::from(shift != 0);
         let len = bytes.len() - extra;
         if shift == 0 && iovec && len > 512 {
-            self.flush(p);
+            self.flush(p)?;
             self.segments.push(p, term);
-            return false;
+            return Ok(false);
         }
         let start = self.binary_offset;
         let end = if len > INLINE_IOLIST_BYTES {
@@ -1809,29 +1809,30 @@ impl IoState {
         }
         if end < len {
             self.binary_offset = end;
-            true
         } else {
             self.binary_offset = 0;
-            false
         }
+        Ok(end < len)
     }
 
-    fn take_binary(&mut self, p: &mut Process) -> Eterm {
-        if self.out.spill.is_empty() {
+    fn take_binary(&mut self, p: &mut Process) -> BifResult {
+        let spill = core::mem::take(&mut self.out.spill).into_vec()?;
+        Ok(if spill.is_empty() {
             let term = heap::make_binary(p, self.out.inline_values());
             self.out.len = 0;
             term
         } else {
-            heap::make_binary_from_vec(p, core::mem::take(&mut self.out.spill))
-        }
+            heap::make_binary_from_vec(p, spill)
+        })
     }
 
-    fn flush(&mut self, p: &mut Process) {
+    fn flush(&mut self, p: &mut Process) -> Result<(), Exc> {
         if !self.out.is_empty() {
-            let binary = self.take_binary(p);
+            let binary = self.take_binary(p)?;
             self.segments.push(p, binary);
             self.presize = Presize::Pending;
         }
+        Ok(())
     }
 }
 
@@ -2127,8 +2128,8 @@ fn short_iolist_to_binary_medium(
 
     let mut out = IoBuffer::new();
     out.extend(prefix);
-    let mut stack = IoBuffer::new();
-    stack.extend(unsafe { core::slice::from_raw_parts(tails.as_ptr().cast(), tail_count) });
+    let mut stack = InlineStack::new();
+    stack.extend(unsafe { core::slice::from_raw_parts(tails.as_ptr().cast(), tail_count) }.iter().copied())?;
     let state = IoState::new(out, stack, crate::bulk::output_sizing());
     continue_iolist(p, state, cur, steps % ELEMS_PER_RED, false)
 }
@@ -2149,9 +2150,7 @@ fn iolist_to_output(p: &mut Process, data: Eterm, iovec: bool) -> BifResult {
     let mut st = take_trap::<IoState>(p, BIF_IOLIST)
         .map(|b| *b)
         .unwrap_or_else(|| {
-            let mut stack = IoBuffer::new();
-            stack.push(data);
-            IoState::new(IoBuffer::new(), stack, crate::bulk::output_sizing())
+            IoState::new(IoBuffer::new(), InlineStack::with(data), crate::bulk::output_sizing())
         });
     let cur = st.stack.pop().unwrap_or(Eterm::NIL);
     continue_iolist(p, st, cur, 0, iovec)
@@ -2165,7 +2164,7 @@ fn continue_iolist(
     iovec: bool,
 ) -> BifResult {
     if matches!(st.presize, Presize::Measuring(_)) && !st.presize(p, cur, iovec)? {
-        st.stack.push(cur);
+        st.stack.push(cur)?;
         return Err(set_trap(p, BIF_IOLIST, st));
     }
     loop {
@@ -2180,16 +2179,16 @@ fn continue_iolist(
                     tail
                 } else if head.is_cons() {
                     if !tail.is_nil() {
-                        st.stack.push(tail);
+                        st.stack.push(tail)?;
                     }
                     head
                 } else {
                     crate::binary::iolist_bytes(head).ok_or_else(Exc::badarg)?;
                     if !tail.is_nil() {
-                        st.stack.push(tail);
+                        st.stack.push(tail)?;
                     }
                     if budget_chunk(p, &mut steps) {
-                        st.stack.push(head);
+                        st.stack.push(head)?;
                         return Err(set_trap(p, BIF_IOLIST, st));
                     }
                     cur = head;
@@ -2197,12 +2196,12 @@ fn continue_iolist(
                 }
             } else {
                 let (bytes, shift) = crate::binary::iolist_bytes(cur).ok_or_else(Exc::badarg)?;
-                if st.append_binary(p, cur, bytes, shift, iovec) {
+                if st.append_binary(p, cur, bytes, shift, iovec)? {
                     charge(p, 1);
                     if p.ctx.reds_left <= 0
                         || (st.needs_presize() && !st.presize(p, cur, iovec)?)
                     {
-                        st.stack.push(cur);
+                        st.stack.push(cur)?;
                         return Err(set_trap(p, BIF_IOLIST, st));
                     }
                     continue;
@@ -2210,12 +2209,12 @@ fn continue_iolist(
                 Eterm::NIL
             };
             if st.needs_presize() && !st.presize(p, cur, iovec)? {
-                st.stack.push(cur);
+                st.stack.push(cur)?;
                 return Err(set_trap(p, BIF_IOLIST, st));
             }
             if budget_chunk(p, &mut steps) && (!cur.is_nil() || !st.stack.is_empty()) {
                 if !cur.is_nil() {
-                    st.stack.push(cur);
+                    st.stack.push(cur)?;
                 }
                 return Err(set_trap(p, BIF_IOLIST, st));
             }
@@ -2226,10 +2225,10 @@ fn continue_iolist(
         cur = next;
     }
     if iovec {
-        st.flush(p);
+        st.flush(p)?;
         Ok(st.segments.finish(Eterm::NIL))
     } else {
-        Ok(st.take_binary(p))
+        st.take_binary(p)
     }
 }
 fn b_binary_part(p: &mut Process, a: &[Eterm]) -> BifResult {
@@ -5717,7 +5716,7 @@ mod tests {
         assert_eq!(saved.out.inline_values(), &[9; ELEMS_PER_RED - 1]);
         assert!(saved.segments.is_empty());
         assert_eq!(saved.stack.pop(), Some(large));
-        saved.stack.push(large);
+        saved.stack.push(large).unwrap();
         assert_eq!(set_trap(&mut p, BIF_IOLIST, *saved), Exc::trap());
         p.ctx.reds_left = 1;
         let segments = b_iolist_to_iovec(&mut p, &[data]).expect("resumed iovec");
@@ -5764,7 +5763,7 @@ mod tests {
             p.ctx.reds_left = 1000;
             let mut result = continue_iolist(
                 &mut p,
-                IoState::new(IoBuffer::new(), IoBuffer::new(), sizing),
+                IoState::new(IoBuffer::new(), InlineStack::new(), sizing),
                 data,
                 0,
                 false,
@@ -5803,7 +5802,7 @@ mod tests {
             } else {
                 continue_iolist(
                     p,
-                    IoState::new(IoBuffer::new(), IoBuffer::new(), crate::bulk::output_sizing()),
+                    IoState::new(IoBuffer::new(), InlineStack::new(), crate::bulk::output_sizing()),
                     data,
                     0,
                     false,

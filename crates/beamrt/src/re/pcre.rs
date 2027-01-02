@@ -10,6 +10,7 @@
 //! [`Parser::go_on`] stops wherever it is asked to between two items of the pattern.
 
 use super::chars::{self, Ranges, SharedRanges, LAST, LAST_BYTE};
+use crate::scope::{has_place, keep};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -51,6 +52,12 @@ pub enum Newline {
 pub struct Error {
     pub msg: String,
     pub offset: usize,
+}
+
+impl From<crate::term::Refused> for Error {
+    fn from(_: crate::term::Refused) -> Self {
+        Self { msg: TOO_LARGE.into(), offset: 0 }
+    }
 }
 
 fn err<T>(msg: &str, offset: usize) -> Result<T, Error> {
@@ -167,7 +174,7 @@ pub struct Parsed {
     /// `(name, number)` in definition order (duplicates allowed with `dupnames`).
     pub names: Vec<(String, usize)>,
     /// The body of each group, of the first where some share the number.
-    pub bodies: HashMap<usize, Id>,
+    pub bodies: Vec<Option<Id>>,
     pub opts: Options,
     /// A search has to backtrack: there is look-around, a back reference or the like.
     pub backtracks: bool,
@@ -291,6 +298,15 @@ fn is_pcre_space(c: u32) -> bool {
     )
 }
 
+/// Whether there is room for what is made of `ranges` ranges until they are one set: with their other cases,
+/// and a few times over.
+fn room_to_join(ranges: usize) -> Result<(), Error> {
+    if ranges > crate::scope::WIDE && !crate::scope::has_room_for::<[(u32, u32); 8]>(ranges) {
+        return err(TOO_LARGE, 0);
+    }
+    Ok(())
+}
+
 /// The characters that newlines are made of.
 fn newline_chars(nl: Newline) -> &'static [(u32, u32)] {
     match nl {
@@ -388,10 +404,6 @@ impl Parser {
         loop {
             if *steps == 0 {
                 return None;
-            }
-            // As many nodes as a step makes, and more.
-            if !crate::scope::grow(&mut self.parsed.nodes, 16) {
-                return Some(err(TOO_LARGE, 0));
             }
             let (before, work) = (self.pos, self.work);
             let done = self.step();
@@ -501,11 +513,14 @@ impl Parser {
         ) || self.opts.newline == Newline::CrLf && matches!(node, Node::Assert(Zero::LineStart { .. } | Zero::LineEnd { .. }));
         self.parsed.calls |= matches!(node, Node::Call(_));
         if let Node::Capture(group, body) = node {
-            self.parsed.bodies.entry(group).or_insert(body);
+            while self.parsed.bodies.len() <= group {
+                keep(&mut self.parsed.bodies, None);
+            }
+            self.parsed.bodies[group].get_or_insert(body);
         }
         self.parsed.refers |= matches!(node, Node::Conditional { .. } | Node::Backref { .. });
-        self.parsed.nodes.push(node);
-        self.parsed.extents.push(extent);
+        keep(&mut self.parsed.nodes, node);
+        keep(&mut self.parsed.extents, extent);
         self.parsed.nodes.len() as Id - 1
     }
 
@@ -520,7 +535,7 @@ impl Parser {
 
     fn refer(&mut self, node: Node, target: Target) -> Id {
         let id = self.add(node);
-        self.references.push((id, target));
+        keep(&mut self.references, (id, target));
         id
     }
 
@@ -544,8 +559,10 @@ impl Parser {
         }
         self.count(ranges.len())?;
         let set = self.parsed.sets.len() as u32;
-        self.parsed.sets.push(Arc::clone(&ranges));
-        self.known_sets.insert(ranges, set);
+        keep(&mut self.parsed.sets, Arc::clone(&ranges));
+        if has_place(&self.known_sets) {
+            self.known_sets.insert(ranges, set);
+        }
         Ok(set)
     }
 
@@ -619,8 +636,8 @@ impl Parser {
             let mut ranges = Ranges::new();
             for &id in &items {
                 match self.parsed.nodes[id as usize] {
-                    Node::Char(c) => ranges.push((c, c)),
-                    Node::Set(set) => ranges.extend(&*self.parsed.sets[set as usize]),
+                    Node::Char(c) => keep(&mut ranges, (c, c)),
+                    Node::Set(set) => self.parsed.sets[set as usize].iter().for_each(|&range| keep(&mut ranges, range)),
                     _ => unreachable!("one character"),
                 }
                 if ranges.len() > MAX_RANGES {
@@ -628,6 +645,7 @@ impl Parser {
                 }
             }
             self.work += ranges.len();
+            room_to_join(ranges.len())?;
             chars::tidy(&mut ranges);
             return self.set(ranges);
         }
@@ -688,10 +706,10 @@ impl Parser {
                 if items.is_empty() {
                     *items = own;
                 } else {
-                    items.append(&mut own);
+                    own.drain(..).for_each(|id| keep(items, id));
                 }
             }
-            _ => self.level().items.push(item),
+            _ => keep(&mut self.level().items, item),
         }
     }
 
@@ -709,7 +727,7 @@ impl Parser {
     fn end_alternative(&mut self) {
         let items = core::mem::take(&mut self.level().items);
         let whole = self.sequence(items);
-        self.level().alternatives.push(whole);
+        keep(&mut self.level().alternatives, whole);
     }
 
     fn next_alternative(&mut self) -> Result<(), Error> {
@@ -972,6 +990,9 @@ impl Parser {
                 );
             }
             let dupnames = self.scope.dupnames;
+            if !has_place(&self.named) {
+                return err(TOO_LARGE, 0);
+            }
             let groups = self.named.entry(name.clone()).or_default();
             if !dupnames && !groups.is_empty() && !groups.contains(&num) {
                 return err(
@@ -980,8 +1001,8 @@ impl Parser {
                 );
             }
             if groups.last() != Some(&num) {
-                Arc::make_mut(groups).push(num);
-                self.parsed.names.push((name, num));
+                keep(Arc::make_mut(groups), num);
+                keep(&mut self.parsed.names, (name, num));
             }
         }
         Ok(num)
@@ -1152,7 +1173,8 @@ impl Parser {
                     return err("a numbered reference must not be zero", self.off(at));
                 }
                 let n = self.next_group.saturating_add(v - 1);
-                self.pending_forward.push((n, self.off(at)));
+                let at = self.off(at);
+                keep(&mut self.pending_forward, (n, at));
                 Ok(n)
             }
             _ => {
@@ -1253,7 +1275,7 @@ impl Parser {
             Target::Name(self.name(')')?)
         };
         // The node is there when the group closes.
-        self.references.push((Id::MAX, target));
+        keep(&mut self.references, (Id::MAX, target));
         self.open(Opened::Branches(Cond::Group(Arc::default())), start, self.scope)
     }
 
@@ -1670,7 +1692,7 @@ impl Parser {
             }
             let range = !quoted && self.is('-') && self.at(self.pos + 1).is_some_and(|c| c != ']' as u32);
             if !range || self.posix_at(self.pos + 1) {
-                ranges.push((lo, lo));
+                keep(&mut ranges, (lo, lo));
                 continue;
             }
             self.pos += 1;
@@ -1681,11 +1703,12 @@ impl Parser {
                 Escaped::Char(hi) if lo > hi => {
                     return err("range out of order in character class", self.off(at));
                 }
-                Escaped::Char(hi) => ranges.push((lo, hi)),
+                Escaped::Char(hi) => keep(&mut ranges, (lo, hi)),
                 Escaped::Chars(_) => return err("invalid range in character class", self.off(at)),
             }
         }
         self.work += work;
+        room_to_join(ranges.len() + sets.len())?;
         chars::tidy(&mut ranges);
         if self.scope.caseless {
             chars::fold(&mut ranges, self.unicode_case());
@@ -1783,6 +1806,9 @@ impl Parser {
 
 /// The characters of `src`, and where each begins.
 fn decode(src: &[u8], unicode: bool) -> Result<(Vec<u32>, Vec<usize>), Error> {
+    if !crate::scope::has_room_for::<(u32, usize)>(src.len()) {
+        return err(TOO_LARGE, 0);
+    }
     if !unicode {
         return Ok(src.iter().enumerate().map(|(i, &b)| (u32::from(b), i)).unzip());
     }

@@ -10,7 +10,7 @@ use super::ScopeRef;
 use crate::bif::{self, BifEntry, BifResult};
 use crate::heap::{self, TermAlloc};
 use crate::process::Proc;
-use crate::term::Eterm;
+use crate::term::{self, Eterm};
 use beamc_core::abi_names::direct_bif;
 use beamc_core::opt::facts::bifs::{Ret, Row};
 use std::collections::HashMap;
@@ -159,19 +159,93 @@ fn right(h: &mut Proc, name: &str) -> Vec<Eterm> {
         "erlang:map_get/2" | "maps:get/2" => vec![small(1), crate::map::from_pairs(h.process(), &[(small(1), small(2))])],
         "maps:update/3" => vec![small(1), small(3), crate::map::from_pairs(h.process(), &[(small(1), small(2))])],
         "erlang:monitor/2" => vec![atom("process"), h.pid()],
-        "erlang:monitor/3" => vec![atom("process"), h.pid(), Eterm::NIL],
+        "erlang:monitor/3" => vec![atom("process"), h.pid(), { let alias = h.tuple(&[atom("alias"), atom("demonitor")]); h.list(&[alias]) }],
         "erlang:convert_time_unit/3" => vec![small(1), atom("second"), small(1000)],
         "erlang:binary_part/3" => vec![h.binary(b"42"), small(0), small(1)],
-        "erlang:term_to_binary/2" => vec![small(1), Eterm::NIL],
+        "erlang:term_to_binary/2" => {
+            let minor = h.tuple(&[atom("minor_version"), small(1)]);
+            vec![h.list(&[small(1)]), h.list(&[atom("deterministic"), minor])]
+        }
+        "erlang:term_to_iovec/2" | "erlang:external_size/2" => vec![h.list(&[small(1)]), h.list(&[atom("deterministic")])],
+        "erlang:binary_to_term/1" | "erlang:binary_to_term/2" => {
+            let mut args = vec![h.binary(&[131, 104, 2, 97, 1, 97, 2]), h.list(&[atom("safe"), atom("used")])];
+            args.truncate(if name.ends_with('1') { 1 } else { 2 });
+            args
+        }
+        "binary:match/3" | "binary:matches/3" | "binary:split/3" | "binary:replace/4" => {
+            let span = h.tuple(&[small(0), small(4)]);
+            let scope = h.tuple(&[atom("scope"), span]);
+            let patterns = [h.binary(b"ab"), h.binary(b"c")];
+            let mut args = vec![h.binary(b"abcabc"), h.list(&patterns)];
+            let places = h.list(&[small(1), small(0)]);
+            let options = [scope, atom("global"), h.tuple(&[atom("insert_replaced"), places])];
+            if name.contains("replace") {
+                args.push(h.binary(b"[]"));
+            }
+            args.push(h.list(&options[..if name.contains("replace") { 3 } else if name.contains("split") { 2 } else { 1 }]));
+            args
+        }
+        "binary:compile_pattern/1" => {
+            let patterns = [h.binary(b"ab"), h.binary(b"c")];
+            vec![h.list(&patterns)]
+        }
+        "ets:update_element/3" | "ets:update_element/4" | "ets:update_counter/3" | "ets:update_counter/4" => {
+            let table = named(h, "ets:new/2", &[atom("table"), Eterm::NIL]).expect("a table");
+            let row = h.tuple(&[small(1), small(2), small(3)]);
+            assert!(call(h, builtin("ets:insert/2"), &[table, row]).is_ok());
+            let changes = [h.tuple(&[small(2), small(5)]), h.tuple(&[small(3), small(1)])];
+            let mut args = vec![table, small(1), h.list(&changes), row];
+            args.truncate(if name.ends_with('3') { 3 } else { 4 });
+            args
+        }
+        "ets:setopts/2" => {
+            let table = named(h, "ets:new/2", &[atom("table"), Eterm::NIL]).expect("a table");
+            let option = h.tuple(&[atom("protection"), atom("public")]);
+            vec![table, h.list(&[option])]
+        }
+        "erlang:process_info/2" => vec![h.pid(), h.list(&[atom("links"), atom("memory")])],
+        "erlang:demonitor/2" => vec![h.make_ref(), h.list(&[atom("flush"), atom("info")])],
+        "erlang:cancel_timer/2" => {
+            let option = h.tuple(&[atom("info"), atom("true")]);
+            vec![h.make_ref(), h.list(&[option])]
+        }
+        "erlang:garbage_collect/2" => {
+            let option = h.tuple(&[atom("type"), atom("minor")]);
+            vec![h.pid(), h.list(&[option])]
+        }
+        "erlang:apply/3" => vec![atom("erlang"), atom("max"), h.list(&[small(1), small(2)])],
+        "erlang:apply/2" => vec![heap::make_export(h.process(), atom("erlang"), atom("abs"), 1), h.list(&[small(1)])],
+        "re:compile/2" => vec![h.binary(b"(a|b)*c"), h.list(&[atom("caseless"), atom("multiline")])],
+        "re:run/3" | "re:run/2" | "re:split/3" | "re:replace/4" => {
+            let groups = h.list(&[small(0), small(1)]);
+            let capture = h.tuple(&[atom("capture"), groups, atom("binary")]);
+            let options = if name.contains("run") { h.list(&[atom("caseless"), atom("global"), capture]) } else { h.list(&[atom("caseless"), atom("global")]) };
+            let mut args = vec![h.binary(b"abcabc"), h.binary(b"(a|b)c")];
+            if name.contains("replace") {
+                args.push(h.binary(b"[&]"));
+            }
+            if !name.ends_with("run/2") {
+                args.push(options);
+            }
+            args
+        }
         "erlang:spawn_opt/4" => vec![atom("erlang"), atom("node"), Eterm::NIL, Eterm::NIL],
         "erlang:spawn_request/2" => vec![heap::make_export(h.process(), atom("erlang"), atom("node"), 0), Eterm::NIL],
         "erlang:spawn_request/3" => vec![atom("erlang"), atom("node"), Eterm::NIL],
         "erlang:spawn_request/4" => vec![atom("erlang"), atom("node"), Eterm::NIL, Eterm::NIL],
         "erlang:spawn_request/5" => vec![atom("nonode@nohost"), atom("erlang"), atom("node"), Eterm::NIL, Eterm::NIL],
-        "atomics:new/2" | "counters:new/2" | "persistent_term:put/2" | "persistent_term:put_new/2" => vec![small(8), Eterm::NIL],
+        "atomics:new/2" => {
+            let signed = h.tuple(&[atom("signed"), atom("false")]);
+            vec![small(8), h.list(&[signed])]
+        }
+        "counters:new/2" => vec![small(8), h.list(&[atom("atomics")])],
+        "persistent_term:put/2" | "persistent_term:put_new/2" => vec![small(8), Eterm::NIL],
         "erts_internal:atomics_new/2" => vec![small(8), small(0)],
         "erts_internal:counters_new/1" => vec![small(8)],
-        "ets:new/2" => vec![atom("table"), Eterm::NIL],
+        "ets:new/2" => {
+            let place = h.tuple(&[atom("keypos"), small(1)]);
+            vec![atom("table"), h.list(&[atom("set"), place])]
+        }
         "crypto:hash/2" => vec![atom("sha256"), h.binary(b"42")],
         "crypto:hash_init/1" => vec![atom("sha256")],
         "crypto:hash_update/2" | "crypto:hash_final/1" => {
@@ -202,8 +276,179 @@ fn right(h: &mut Proc, name: &str) -> Vec<Eterm> {
             let clause = h.tuple(&[row, Eterm::NIL, body]);
             vec![table, if name.contains("select") { h.list(&[clause]) } else { row }, small(1)]
         }
+        "atomics:add/3" | "atomics:add_get/3" | "atomics:exchange/3" | "atomics:put/3" | "atomics:sub/3" | "atomics:sub_get/3" | "atomics:compare_exchange/4" => {
+            let array = named(h, "atomics:new/2", &[small(8), Eterm::NIL]).expect("an array");
+            let mut args = vec![array, small(1), small(0), small(1)];
+            args.truncate(if name.ends_with('3') { 3 } else { 4 });
+            args
+        }
+        "counters:add/3" | "counters:put/3" | "counters:sub/3" | "counters:get/2" | "counters:info/1" => {
+            let array = named(h, "counters:new/2", &[small(8), Eterm::NIL]).expect("an array");
+            vec![array, small(1), small(0)][..usize::from(name.as_bytes()[name.len() - 1] - b'0')].to_vec()
+        }
+        "binary:at/2" => vec![h.binary(b"42"), small(0)],
+        "binary:bin_to_list/2" | "binary:part/2" => vec![h.binary(b"42"), h.tuple(&[small(0), small(2)])],
+        "binary:bin_to_list/3" | "binary:part/3" => vec![h.binary(b"42"), small(0), small(2)],
+        "binary:decode_unsigned/2" => vec![h.binary(b"42"), atom("little")],
+        "binary:encode_unsigned/2" => vec![small(1 << 40), atom("little")],
+        "binary:longest_common_prefix/1" | "binary:longest_common_suffix/1" => {
+            let binaries = [h.binary(b"abcab"), h.binary(b"abab")];
+            vec![h.list(&binaries)]
+        }
+        "erlang:adler32/2" | "erlang:crc32/2" => {
+            let parts = [h.binary(b"42"), small(42)];
+            vec![small(1), h.list(&parts)]
+        }
+        "erlang:adler32_combine/3" | "erlang:crc32_combine/3" => vec![small(1), small(2), small(3)],
+        "erlang:md5_update/2" | "erlang:md5_final/1" => {
+            let state = named(h, "erlang:md5_init/0", &[]).expect("a state");
+            if name.contains("final") { vec![state] } else { vec![state, h.binary(b"42")] }
+        }
+        "erlang:binary_to_existing_atom/2" => vec![h.binary(b"lists"), atom("utf8")],
+        "erlang:binary_to_float/1" => vec![h.binary(b"1.5")],
+        "erlang:list_to_float/1" => vec![h.list(&b"1.5".map(|c| small(i64::from(c))))],
+        "erlang:float_to_binary/2" | "erlang:float_to_list/2" => {
+            let decimals = h.tuple(&[atom("decimals"), small(3)]);
+            vec![heap::make_float(h.process(), 1.5), h.list(&[decimals, atom("compact")])]
+        }
+        "erlang:fun_info/2" => vec![heap::make_export(h.process(), atom("erlang"), atom("abs"), 1), atom("arity")],
+        "erlang:make_tuple/2" => vec![small(3), small(1)],
+        "erlang:make_tuple/3" => {
+            let changes = [1, 2].map(|i| h.tuple(&[small(i), small(5)]));
+            vec![small(3), small(1), h.list(&changes)]
+        }
+        "erlang:insert_element/3" => vec![small(1), h.tuple(&[small(1), small(2)]), small(3)],
+        "erlang:delete_element/2" => vec![small(1), h.tuple(&[small(1), small(2)])],
+        "erlang:subtract/2" => vec![h.list(&[1, 2, 3].map(small)), h.list(&[2, 1].map(small))],
+        "erlang:group_leader/2" => vec![h.pid(), h.pid()],
+        "erlang:link/2" => vec![h.pid(), Eterm::NIL],
+        "erlang:process_flag/2" => vec![atom("priority"), atom("normal")],
+        "erlang:decode_packet/3" => {
+            let limit = h.tuple(&[atom("packet_size"), small(0)]);
+            vec![atom("http"), h.binary(b"GET /a HTTP/1.1\r\n\r\n"), h.list(&[limit])]
+        }
+        "erlang:localtime_to_universaltime/1" | "erlang:localtime_to_universaltime/2" | "erlang:universaltime_to_localtime/1" | "erlang:universaltime_to_posixtime/1" => {
+            let parts = [h.tuple(&[2020, 2, 3].map(small)), h.tuple(&[4, 5, 6].map(small))];
+            let mut args = vec![h.tuple(&parts), atom("undefined")];
+            args.truncate(if name.ends_with('1') { 1 } else { 2 });
+            args
+        }
+        "erlang:send_after/3" | "erlang:start_timer/3" | "erlang:send_after/4" | "erlang:start_timer/4" => {
+            let option = h.tuple(&[atom("abs"), atom("false")]);
+            let mut args = vec![small(1 << 32), h.pid(), h.list(&[1, 2].map(small)), h.list(&[option])];
+            args.truncate(if name.ends_with('3') { 3 } else { 4 });
+            args
+        }
+        "erlang:spawn_opt/2" => vec![heap::make_export(h.process(), atom("erlang"), atom("node"), 0), h.list(&[atom("link")])],
+        "erlang:spawn_opt/3" => vec![atom("nonode@nohost"), heap::make_export(h.process(), atom("erlang"), atom("node"), 0), h.list(&[atom("link")])],
+        "erlang:spawn_opt/5" => vec![atom("nonode@nohost"), atom("erlang"), atom("abs"), h.list(&[small(1)]), h.list(&[atom("link")])],
+        "ets:lookup_element/3" | "ets:lookup_element/4" | "ets:slot/2" | "ets:safe_fixtable/2" => {
+            let table = named(h, "ets:new/2", &[atom("table"), Eterm::NIL]).expect("a table");
+            let row = h.tuple(&[small(1), small(2)]);
+            assert!(call(h, builtin("ets:insert/2"), &[table, row]).is_ok());
+            match name {
+                "ets:slot/2" => vec![table, small(0)],
+                "ets:safe_fixtable/2" => vec![table, atom("true")],
+                "ets:lookup_element/3" => vec![table, small(1), small(2)],
+                _ => vec![table, small(1), small(2), small(3)],
+            }
+        }
+        "ets:match_spec_run_r/3" => {
+            let clauses = right(h, "ets:match_spec_compile/1");
+            let compiled = named(h, "ets:match_spec_compile/1", &clauses).expect("a match specification");
+            vec![h.list(&[1, 2, 1].map(small)), compiled, h.list(&[small(3)])]
+        }
+        "ets:select/1" | "ets:select_reverse/1" | "ets:match/1" | "ets:match_object/1" => {
+            let name = name.replace("/1", "/3");
+            let args = right(h, &name);
+            let answer = named(h, &name, &args).expect("some of a table");
+            vec![answer.tuple_elems()[1]]
+        }
+        "lists:keysearch/3" => {
+            let rows = [1, 2].map(|i| h.tuple(&[small(i), small(5)]));
+            vec![small(2), small(1), h.list(&rows)]
+        }
+        "persistent_term:get/1" => {
+            assert!(named(h, "persistent_term:put/2", &[small(8), Eterm::NIL]).is_some());
+            vec![small(8)]
+        }
+        "records:create/4" => {
+            let (record, options) = (atom("lists"), crate::map::from_pairs(h.process(), &[(atom("is_exported"), Eterm::TRUE)]));
+            let fields = ["lists", "ok"].map(|field| h.tuple(&[atom(field), small(1)]));
+            vec![record, record, h.list(&fields), options]
+        }
+        "records:update/4" | "records:get/2" | "records:get_field_names/1" | "records:get_module/1" | "records:get_name/1" | "records:is_exported/1" => {
+            let args = right(h, "records:create/4");
+            let record = named(h, "records:create/4", &args).expect("a record");
+            match name {
+                "records:update/4" => vec![record, args[0], args[0], crate::map::from_pairs(h.process(), &[(atom("ok"), small(2))])],
+                "records:get/2" => vec![record, atom("ok")],
+                _ => vec![record],
+            }
+        }
+        "re:inspect/2" => vec![h.binary(b"(?<first>a)(?<second>b)"), atom("namelist")],
+        "re:import/1" => {
+            let header = [crate::re::EXPORT_HEADER, &[0; 14][crate::re::EXPORT_HEADER.len()..]].concat();
+            let parts = [atom("re_exported_pattern"), h.binary(&header), h.binary(b"(a|b)*c"), h.list(&[atom("caseless")]), h.binary(b"")];
+            vec![h.tuple(&parts)]
+        }
+        "re:internal_run/4" => vec![h.binary(b"abcabc"), h.binary(b"(a|b)c"), h.list(&[atom("global")]), atom("true")],
+        "unicode:characters_to_binary/3" => {
+            let text = [small(97), h.binary(b"abc")];
+            vec![h.list(&text), atom("unicode"), atom("utf16")]
+        }
         _ => Vec::new(),
     }
+}
+
+/// `term` with one list, tuple, map or binary of it far longer, by more of what is in it already: what a
+/// builtin accepts it mostly still does then. (`below(n)` is any number below `n`.)
+pub(super) fn widened(h: &mut Proc, term: Eterm, below: &mut dyn FnMut(usize) -> usize) -> Eterm {
+    const MANY: usize = 70_000;
+    // The way there, down to what nothing more is in.
+    let (mut way, mut at) = (Vec::new(), term);
+    while at.is_cons() || at.is_tuple() {
+        let parts: Vec<_> = if at.is_tuple() { at.tuple_elems().to_vec() } else { at.list_iter().take(MANY).collect() };
+        if parts.is_empty() || below(4) == 0 {
+            break;
+        }
+        let i = below(parts.len().min(40));
+        way.push((at, i, parts));
+        at = way[way.len() - 1].2[i];
+    }
+    if !(at.is_cons() || at.is_tuple() || at.is_map() || at.is_bitstring()) {
+        let Some((container, ..)) = way.pop() else {
+            return term;
+        };
+        at = container;
+    }
+    let made = |h: &mut Proc, like: Eterm, parts: &[Eterm]| if like.is_tuple() { h.tuple(parts) } else { h.list(parts) };
+    let mut wide = if at.is_bitstring() {
+        let Some(own) = crate::binary::as_bytes(at).filter(|own| !own.is_empty()) else {
+            return term;
+        };
+        let bytes: Vec<u8> = own.iter().copied().cycle().take(own.len() * (1 + MANY / own.len())).collect();
+        if below(2) == 0 {
+            h.binary(&bytes)
+        } else {
+            // The same, not on whole bytes.
+            let shifted: Vec<u8> = std::iter::once(0).chain(bytes.iter().copied()).zip(bytes.iter().copied().chain([0])).map(|(a, b)| a << 5 | b >> 3).collect();
+            let root = h.binary(&shifted);
+            heap::make_sub_binary(h.process(), root, 3, 8 * bytes.len() as u64)
+        }
+    } else if at.is_map() {
+        let pairs: Vec<_> = crate::map::entries(at).into_iter().chain((0..MANY as i64 / 4).map(|i| (Eterm::small(i), Eterm::small(i)))).collect();
+        crate::map::from_pairs(h.process(), &pairs)
+    } else {
+        let parts: Vec<_> = if at.is_tuple() { at.tuple_elems().to_vec() } else { at.list_iter().take(MANY).collect() };
+        let parts: Vec<_> = parts.iter().copied().cycle().take(if parts.is_empty() { 0 } else { MANY }).collect();
+        made(h, at, &parts)
+    };
+    for (container, i, mut parts) in way.into_iter().rev() {
+        parts[i] = wide;
+        wide = made(h, container, &parts);
+    }
+    wide
 }
 
 /// The pids in `answer` that are neither `scope`'s own nor `parent`.
@@ -232,6 +477,7 @@ pub(super) fn ballast(h: &mut Proc, n: usize) -> Vec<u8> {
 /// Calls `entry` and waits for its answer.
 pub(super) fn call(h: &mut Proc, entry: &BifEntry, args: &[Eterm]) -> BifResult {
     loop {
+        crate::account::unasked::anew();
         match bif::call_entry(h.process(), entry, args) {
             Err(e) if e.is_trap() => h.yield_now(),
             Err(e) if e.class == bif::EXC_WAIT => h.wait_bif(),
@@ -336,13 +582,15 @@ fn call_on(h: &mut Proc, calls: &Calls, total: usize) {
         let mut choice = if all <= total && each.is_none() { n } else { (n + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15) };
         let mut last = calls.last.lock().unwrap();
         last.clear();
-        let args: Vec<_> = (0..arity)
+        // Some calls with one argument far longer, and what is right is tried with each.
+        let wide = calls.room != Room::None && each.is_none() && n % 4 == 1;
+        let mut args: Vec<_> = (0..arity)
             .map(|k| {
                 // Mostly those that fit, or few calls would get anywhere.
                 let fit = if each.is_some() || all > total && !n.is_multiple_of(4) { &fit[k][..] } else { &[] };
                 let index = if let Some((_, i)) = each.filter(|each| each.0 == k) {
                     i
-                } else if (n == 0 || each.is_some()) && !right.is_empty() {
+                } else if (n == 0 || wide || each.is_some()) && !right.is_empty() {
                     first + k
                 } else if fit.is_empty() {
                     choice % known
@@ -357,6 +605,15 @@ fn call_on(h: &mut Proc, calls: &Calls, total: usize) {
             })
             .collect();
         drop(last);
+        if wide && arity > 0 {
+            let mut state = n as u64;
+            let mut below = |n: usize| {
+                state = state.wrapping_add(0x9e37_79b9_7f4a_7c15).wrapping_mul(0xbf58_476d_1ce4_e5b9).rotate_left(29);
+                (state >> 20) as usize % n
+            };
+            let k = below(arity);
+            args[k] = widened(h, args[k], &mut below);
+        }
         let given = promise.as_mut().map(|promise| promise.given(&args));
         let ballast = (calls.room == Room::Little).then(|| ballast(h, n));
         let answer = if calls.room == Room::None { bif::call_entry(h.process(), entry, &args) } else { call(h, entry, &args) };
@@ -520,8 +777,12 @@ fn nothing_takes_much_without_asking() {
     if !alone("hostile::nothing_takes_much_without_asking") {
         return;
     }
+    crate::account::unasked::WATCHES.store(true, Ordering::Relaxed);
     let all = try_each(calls(), Room::Little, |_| true);
     let wrong: Vec<_> = all.iter().flat_map(|(calls, _)| std::mem::take(&mut *calls.wrong.lock().unwrap())).collect();
+    for (calls, _) in all.iter().filter(|(calls, _)| calls.answered.load(Ordering::Relaxed) == 0) {
+        println!("never answered: {} {}", calls.name, calls.begun.load(Ordering::Relaxed));
+    }
     let found = crate::account::unasked::found();
     assert!(found.is_empty() && wrong.is_empty(), "{}", [found, wrong].concat().join("\n"));
 }
@@ -991,6 +1252,13 @@ fn what_is_made_in_one_go_is_refused_before() {
     fn wide(h: &mut Proc) -> Eterm {
         h.tuple(NILS)
     }
+    /// Takes all the room there is left, a little at a time.
+    fn fill(h: &mut Proc) {
+        for _ in 0..60 {
+            h.list(&NILS[..10_000]);
+            h.yield_now();
+        }
+    }
     /// Makes its dictionary of 3 MB, and a list as large.
     fn dictionary(h: &mut Proc) {
         for i in 0..60_000 {
@@ -1004,7 +1272,7 @@ fn what_is_made_in_one_go_is_refused_before() {
         (bytes[0], bytes[1], bytes[3]) = (131, 109, 5 << 4);
         bytes
     };
-    let ways: [Way; 31] = [
+    let ways: [Way; 40] = [
         ("a copy", |h| {
             // It fits, but not besides what there is.
             let row = h.tuple(&NILS[..300]);
@@ -1149,6 +1417,70 @@ fn what_is_made_in_one_go_is_refused_before() {
             let term = h.tuple(&NILS[..400_000]);
             named(h, "persistent_term:put/2", &[term, term]);
         }),
+        ("a wide object", |h| {
+            let (table, object) = (named(h, "ets:new/2", &[atom("lists"), Eterm::NIL]).expect("a table"), wide(h));
+            named(h, "ets:insert/2", &[table, object]);
+        }),
+        ("changes of an object", |h| {
+            let table = named(h, "ets:new/2", &[atom("lists"), Eterm::NIL]).expect("a table");
+            let change = h.tuple(&[Eterm::small(2), Eterm::NIL]);
+            named(h, "ets:insert/2", &[table, change]);
+            let changes = h.list(&vec![change; 300_000]);
+            named(h, "ets:update_element/3", &[table, Eterm::small(2), changes]);
+            // (Nothing is made of them.)
+            fill(h);
+        }),
+        ("places where what is replaced goes", |h| {
+            let text = h.binary(b"a");
+            let places = h.list(&vec![Eterm::small(0); 300_000]);
+            let options = h.tuple(&[atom("insert_replaced"), places]);
+            let options = h.list(&[options]);
+            named(h, "binary:replace/4", &[text, text, text, options]);
+        }),
+        ("options of term_to_binary", |h| {
+            let option = [atom("deterministic"); 1000];
+            let options = (0..400).fold(Eterm::NIL, |options, _| heap::make_list_with_tail(h.process(), &option, options));
+            named(h, "erlang:term_to_binary/2", &[Eterm::NIL, options]);
+            fill(h);
+        }),
+        ("the bytes of a fun", |h| {
+            let entry = Box::leak(Box::new(term::FunEntry {
+                code: crate::abi_slot::pack(0x1000),
+                module: atom("lists").0,
+                name: atom("lists").0,
+                arity: 1,
+                num_free: 1,
+                index: 0,
+                uniq: 0,
+            }));
+            let bytes = h.binary(&BYTES[..200]);
+            let bytes = h.list(&vec![bytes; 30_000]);
+            let _held = h.list(&NILS[..80_000]);
+            let fun = heap::make_fun(h.process(), entry, &[bytes]);
+            named(h, "erlang:term_to_binary/1", &[fun]);
+        }),
+        ("patterns to look for", |h| {
+            let (text, pattern) = (h.binary(&[b'b'; 100]), h.binary(b"a"));
+            let patterns = h.list(&vec![pattern; 250_000]);
+            named(h, "binary:matches/2", &[text, patterns]);
+        }),
+        ("bytes that begin nowhere", |h| {
+            let bytes = h.binary(&BYTES[..4_800_000]);
+            let bytes = heap::make_sub_binary(h.process(), bytes, 3, 8 * 4_790_000);
+            named(h, "erlang:binary_to_term/1", &[bytes]);
+        }),
+        ("the digits of a number", |h| {
+            let number = heap::make_bignum(h.process(), false, &vec![u64::MAX; 20_000]);
+            let _held = h.list(&NILS[..470_000]);
+            named(h, "erlang:integer_to_binary/2", &[number, Eterm::small(2)]);
+        }),
+        ("many clauses of a match specification", |h| {
+            let var = atom("$1");
+            let body = h.list(&[var; 200]);
+            let clause = h.tuple(&[var, Eterm::NIL, body]);
+            let clauses = h.list(&vec![clause; 4000]);
+            named(h, "ets:match_spec_compile/1", &[clauses]);
+        }),
         ("the stack of compiled code", |h| {
             let deep = |h: &mut Proc| loop {
                 unsafe { crate::exports::beamrt_grow_stack(h.process().ctx_ptr(), 8000) };
@@ -1160,7 +1492,6 @@ fn what_is_made_in_one_go_is_refused_before() {
     ];
     let ends: Vec<_> = ways.into_iter().map(|(name, way)| (name, ends_after(8 * MB, way))).collect();
     println!("{ends:?}");
-    // (In place of an object that is refused comes one as wide.)
     assert!(ends.iter().all(|(_, (end, most))| end == "memory_exceeded" && *most < 9 * MB as i64), "{ends:?}");
     // The stack, which grows to twice its size at a time, can still be most of the memory.
     assert!(ends.last().unwrap().1.1 > 7 * MB as i64, "{ends:?}");
@@ -1204,6 +1535,270 @@ fn what_is_made_in_one_go_is_refused_before() {
         assert_eq!(named(h, "erlang:list_to_existing_atom/1", &[text]), None);
     });
     assert!(end == "{returned,normal}" && most < 5 * MB as i64, "{end}, {most}");
+}
+
+/// What there was no room for all of is no answer, also in the turn that is left of the scope.
+#[test]
+fn what_is_cut_is_no_answer() {
+    const CALLS: [&str; 8] = [
+        "erlang:iolist_to_binary/1",
+        "erlang:iolist_to_iovec/1",
+        "erlang:term_to_binary/1",
+        "erlang:integer_to_binary/2",
+        "unicode:characters_to_binary/1",
+        "unicode:characters_to_binary/1",
+        "binary:replace/3",
+        "re:run/2",
+    ];
+    // (Told outside: what fails in a scope over its limit is not seen.)
+    let cut = Arc::new(Mutex::new(Vec::new()));
+    for (i, name) in CALLS.into_iter().enumerate() {
+        let (whole, refused) = (Arc::new(Mutex::new(String::new())), Arc::new(AtomicUsize::new(0)));
+        // With room for all of it, and then with less and less.
+        for left in (0..10).rev().map(|n| n * 12_000) {
+            let (cut, refused, whole) = (cut.clone(), refused.clone(), whole.clone());
+            ends_after(8 * MB, move |h| {
+                let (a, b, long, part) = (h.binary(b"a"), h.binary(b"b"), h.binary(&[b'a'; 100_000]), h.binary(&[b'a'; 400]));
+                let text = h.list(&[part; 250]);
+                // (Mostly a comment, and before its end it would match nothing but the empty text.)
+                let (begins, ends) = (h.binary(b"(?x)#"), h.binary(b"\na"));
+                let pattern = h.list(&[begins, text, ends]);
+                let letters = h.list(const { &[Eterm::small(0x4e2d); 30_000] });
+                let integer = named(h, "erlang:bsl/2", &[Eterm::small(1), Eterm::small(40_000)]).expect("an integer");
+                let args: [&[Eterm]; 8] = [&[text], &[text], &[text], &[integer, Eterm::small(2)], &[text], &[letters], &[long, a, b], &[long, pattern]];
+                let mut whole = whole.lock().unwrap();
+                if whole.is_empty() {
+                    *whole = named(h, name, args[i]).expect("an answer").to_string();
+                    return;
+                }
+                let held = crate::account::room() as i64 - left;
+                crate::account::other(held);
+                // (All in one turn: for a second the scope is not there.)
+                h.process().ctx.reds_left = 1 << 30;
+                let answer = bif::call_entry(h.process(), builtin(name), args[i]);
+                crate::account::other(-held);
+                match answer.map(|answer| answer.to_string()) {
+                    Ok(answer) if answer != *whole => cut.lock().unwrap().push((name, left, answer.len())),
+                    Ok(_) => {}
+                    Err(_) => _ = refused.fetch_add(1, Ordering::Relaxed),
+                }
+            });
+        }
+        let refused = refused.load(Ordering::Relaxed);
+        println!("{name}: {refused} refused, a whole answer of {}", whole.lock().unwrap().len());
+        assert!(refused > 0, "{name}");
+    }
+    let cut = cut.lock().unwrap();
+    assert!(cut.is_empty(), "{cut:?}");
+}
+
+/// What a process has more of with each call does not grow to twice its size where there is no room for that.
+#[test]
+fn what_grows_with_each_call_is_refused_before() {
+    type Way = (&'static str, fn(&mut Proc));
+    let ways: [Way; 5] = [
+        ("messages", |h| {
+            let me = h.pid();
+            h.send(me, Eterm::NIL);
+        }),
+        ("monitors", |h| {
+            let me = h.pid();
+            h.monitor(me);
+        }),
+        ("monitors that are looked for", |h| {
+            let me = h.pid();
+            let args = [0; 32].map(|_| h.monitor(me));
+            named(h, "erlang:demonitor/1", &args[..1]);
+        }),
+        ("aliases", |h| {
+            h.alias(false);
+        }),
+        ("timers", |h| {
+            let me = h.pid();
+            named(h, "erlang:send_after/3", &[Eterm::small(1 << 32), me, Eterm::NIL]);
+        }),
+    ];
+    let again = |way: fn(&mut Proc)| {
+        ends_after(8 * MB, move |h| {
+            for i in 0..1 << 20 {
+                way(h);
+                if i % 64 == 0 {
+                    h.yield_now();
+                }
+            }
+        })
+    };
+    let ends: Vec<_> = ways.into_iter().map(|(name, way)| (name, again(way))).collect();
+    println!("{ends:?}");
+    assert!(ends.iter().all(|(_, (end, most))| end == "memory_exceeded" && *most < 9 * MB as i64), "{ends:?}");
+}
+
+/// What goes through terms remembers where it is, not all that is to come, however wide they are. Of
+/// deep ones it does remember each level, if there is room.
+#[test]
+fn what_is_still_to_come_of_a_term_needs_room() {
+    type Way = (&'static str, fn(&mut Proc));
+    /// In each of `depth` more, with `other` behind it or before it.
+    fn deep(h: &mut Proc, depth: usize, other: Eterm) -> Eterm {
+        (0..depth).fold(other, |term, _| h.tuple(&[term, other]))
+    }
+    /// Each list begins with another.
+    fn deep_text(h: &mut Proc) -> Eterm {
+        let tail = h.list(&[Eterm::small(97)]);
+        (0..300_000).fold(tail, |list, _| h.cons(list, tail))
+    }
+    /// The values are not the same in memory as in another.
+    fn map(h: &mut Proc, n: i64) -> Eterm {
+        let pairs: Vec<_> = (0..n).map(|i| (Eterm::small(i), h.float(1.5))).collect();
+        crate::map::from_pairs(h.process(), &pairs)
+    }
+    let ways: [Way; 20] = [
+        ("wide tuples that are equal", |h| {
+            let [a, b] = [(); 2].map(|()| {
+                let x = h.float(1.5);
+                h.tuple(&vec![x; 250_000])
+            });
+            assert!(term::eq_exact(a, b));
+        }),
+        ("the order of wide tuples", |h| {
+            let [a, b] = [(); 2].map(|()| {
+                let x = h.float(1.5);
+                h.tuple(&vec![x; 250_000])
+            });
+            assert!(term::cmp(a, b).is_eq());
+        }),
+        ("deep tuples", |h| {
+            let [a, b] = [(); 2].map(|()| {
+                let x = h.float(1.5);
+                deep(h, 120_000, x)
+            });
+            let _ = term::eq_exact(a, b);
+        }),
+        ("the size of a deep tuple", |h| {
+            let t = h.list(&[Eterm::NIL]);
+            let t = deep(h, 220_000, t);
+            let _ = heap::size_of_term(t);
+        }),
+        ("the hash of a deep tuple", |h| {
+            let t = h.list(&[Eterm::NIL]);
+            let t = deep(h, 220_000, t);
+            term::hash_term(t, 0);
+        }),
+        ("the portable hash of a deep tuple", |h| {
+            let t = h.list(&[Eterm::NIL]);
+            let t = deep(h, 220_000, t);
+            named(h, "erlang:phash2/1", &[t]);
+        }),
+        ("the portable hash of a wide tuple", |h| {
+            let t = h.tuple(const { &[Eterm::NIL; 600_000] });
+            assert!(named(h, "erlang:phash2/1", &[t]).is_some());
+            assert!(named(h, "erlang:phash/2", &[t, Eterm::small(100)]).is_some());
+        }),
+        ("the portable hash of a map", |h| {
+            let map = map(h, 40_000);
+            assert!(named(h, "erlang:phash2/1", &[map]).is_some());
+        }),
+        ("the portable hash of a native record", |h| {
+            let field = atom("lists");
+            let record = crate::record::make(h.process(), field, field, true, &vec![field; 200_000], const { &[Eterm::NIL; 200_000] });
+            assert!(named(h, "erlang:phash2/1", &[record]).is_some());
+            named(h, "erlang:phash/2", &[record, Eterm::small(100)]);
+        }),
+        ("maps", |h| {
+            let [a, b] = [(); 2].map(|()| map(h, 20_000));
+            assert!(term::eq_exact(a, b));
+            let _ = term::cmp(a, b);
+        }),
+        ("the orders of small maps in keys", |h| {
+            let _held = h.list(const { &[Eterm::NIL; 400_000] });
+            // With these the table of what was seen has room for all that follow, which have most of their
+            // parts in common.
+            let mut keys: Vec<_> = (0..3600).map(|i| (h.tuple(&[Eterm::small(i)]), Eterm::NIL)).collect();
+            let pairs: Vec<_> = (0..256).map(|i| (Eterm::small(i), Eterm::NIL)).collect();
+            let first = crate::map::from_pairs(h.process(), &pairs);
+            for i in 0..500 {
+                keys.push((crate::map::put(h.process(), first, Eterm::small(0), Eterm::small(i)), Eterm::NIL));
+            }
+            term::sort_map_entries(&mut keys);
+        }),
+        ("a map that a match specification makes", |h| {
+            let pairs: Vec<_> = (0..32_000).map(|i| (Eterm::small(i), Eterm::NIL)).collect();
+            let made = crate::map::from_pairs(h.process(), &pairs);
+            drop(pairs);
+            let table = named(h, "ets:new/2", &[atom("lists"), Eterm::NIL]).expect("a table");
+            let row = h.tuple(&[Eterm::NIL]);
+            named(h, "ets:insert/2", &[table, row]);
+            let body = h.list(&[made]);
+            let clause = h.tuple(&[atom("_"), Eterm::NIL, body]);
+            let spec = h.list(&[clause]);
+            let _held = h.list(const { &[Eterm::NIL; 150_000] });
+            named(h, "ets:select/2", &[table, spec]);
+        }),
+        ("the tails of a deep list", |h| {
+            let text = deep_text(h);
+            named(h, "erlang:iolist_to_binary/1", &[text]);
+        }),
+        ("the tails of deep text", |h| {
+            let text = deep_text(h);
+            named(h, "unicode:characters_to_binary/2", &[text, atom("utf8")]);
+        }),
+        ("the tails of deep text that ends badly", |h| {
+            let text = deep_text(h);
+            let bad = h.list(&[text, Eterm::small(-1)]);
+            named(h, "unicode:characters_to_list/2", &[bad, atom("utf8")]);
+        }),
+        ("the tails of deep data that is summed up", |h| {
+            let text = deep_text(h);
+            named(h, "erlang:md5/1", &[text]);
+        }),
+        ("the size of a deep list", |h| {
+            let text = deep_text(h);
+            named(h, "erlang:iolist_size/1", &[text]);
+        }),
+        ("the levels of a term that is decoded", |h| {
+            let mut bytes = vec![131];
+            bytes.extend([104, 1].repeat(300_000));
+            bytes.push(106);
+            let bytes = h.binary(&bytes);
+            named(h, "erlang:binary_to_term/1", &[bytes]);
+        }),
+        ("a wide match specification", |h| {
+            let var = atom("$1");
+            let wide = h.tuple(&vec![var; 250_000]);
+            let (body, guards) = (h.list(&[var]), Eterm::NIL);
+            let clause = h.tuple(&[wide, guards, body]);
+            let spec = h.list(&[clause]);
+            named(h, "ets:match_spec_compile/1", &[spec]);
+        }),
+        ("groups that are captured", |h| {
+            let (text, groups) = (h.binary(b"a"), h.list(const { &[Eterm::small(0); 130_000] }));
+            let capture = h.tuple(&[atom("capture"), groups]);
+            let options = h.list(&[capture]);
+            named(h, "re:run/3", &[text, text, options]);
+        }),
+    ];
+    let ends: Vec<_> = ways.into_iter().map(|(name, way)| (name, ends_after(8 * MB, way))).collect();
+    println!("{ends:?}");
+    let fine = |end: &str| end == "memory_exceeded" || end.starts_with("{returned,");
+    assert!(ends.iter().all(|(_, (end, most))| fine(end) && *most < 9 * MB as i64), "{ends:?}");
+}
+
+/// A product or a quotient that is calculated at once, as in a match specification, does not take long, however
+/// much memory the scope may use.
+#[test]
+fn what_is_calculated_at_once_does_not_take_long() {
+    let ways: [fn(&mut Proc, Eterm, Eterm) -> BifResult; 3] = [
+        |h, x, _| bif::mul(h.process(), x, x),
+        |h, x, y| bif::int_div(h.process(), x, y),
+        |h, x, y| bif::rem(h.process(), x, y),
+    ];
+    for way in ways {
+        let (end, _) = ends_after(1 << 30, move |h| {
+            let [x, y] = [30_000, 15_000].map(|limbs| heap::make_bignum(h.process(), false, &vec![u64::MAX / 3; limbs]));
+            _ = way(h, x, y);
+        });
+        assert_eq!(end, "memory_exceeded");
+    }
 }
 
 /// What is sent to another scope is the sender's until it is received: that it is encoded, and that it is
@@ -1844,6 +2439,108 @@ fn what_match_specifications_make_ends_with_the_scope() {
             });
             assert!(end == "memory_exceeded" && most < 9 * MB as i64, "{size} {name}: {end}, {most}");
         }
+    }
+}
+
+/// What compares terms again and again, each time with much to go through, ends soon after the scope is stopped.
+#[test]
+fn comparisons_end_when_the_scope_is_stopped() {
+    type Way = (&'static str, fn(&mut Proc) -> Box<dyn FnOnce(&mut Proc)>);
+    /// Terms of few words in memory, which begin with the same. In it no byte begins at a bit of its own.
+    fn terms(h: &mut Proc, n: i64, last: fn(i64) -> i64) -> Vec<Eterm> {
+        let bytes = h.binary(&[0; 1001]);
+        (0..n)
+            .map(|i| {
+                let bits = heap::make_sub_binary(h.process(), bytes, 1, 7999);
+                let inner = h.tuple(&[bits; 8]);
+                let mut parts = [inner; 8];
+                parts[7] = Eterm::small(last(i));
+                h.tuple(&parts)
+            })
+            .collect()
+    }
+    fn once(name: &'static str, args: Vec<Eterm>) -> Box<dyn FnOnce(&mut Proc)> {
+        Box::new(move |h| {
+            let _ = bif::call_entry(h.process(), builtin(name), &args);
+        })
+    }
+    let ways: [Way; 8] = [
+        ("a sort", |h| {
+            // The last merge goes through all of them.
+            let mut keys = terms(h, 8192, |i| i % 4096 * 2 + i / 4096);
+            Box::new(move |_| term::sort_by_term(&mut keys, |key| key, true))
+        }),
+        ("keys of a specification", |h| {
+            let keys = terms(h, 8192, |_| 0).iter().map(|key| key.0).collect();
+            Box::new(move |_| drop(crate::ets::in_order(keys)))
+        }),
+        ("short keys of a tree", |h| {
+            let key = |i: u64| {
+                let mut bytes = [0; 129];
+                bytes[120..128].copy_from_slice(&i.to_be_bytes());
+                let bytes = h.binary(&bytes);
+                term::ExactKey(heap::make_sub_binary(h.process(), bytes, 1, 1024))
+            };
+            let keys: Vec<_> = (0..16384).map(key).collect();
+            Box::new(move |_| {
+                let mut tree = std::collections::BTreeSet::new();
+                keys.into_iter().for_each(|key| _ = tree.insert(key));
+            })
+        }),
+        ("keys of a map", |h| {
+            let pairs: Vec<_> = terms(h, 8192, |_| 0).iter().map(|&key| (key, key)).collect();
+            Box::new(move |h| {
+                crate::map::from_pairs(h.process(), &pairs);
+            })
+        }),
+        ("a member", |h| {
+            let (list, given) = (terms(h, 8192, |_| 0), terms(h, 1, |_| 1));
+            once("lists:member/2", vec![given[0], h.list(&list)])
+        }),
+        ("a key", |h| {
+            let (rows, given) = (terms(h, 8192, |_| 0), terms(h, 1, |_| 1));
+            let rows: Vec<_> = rows.iter().map(|&key| h.tuple(&[key])).collect();
+            once("lists:keyfind/3", vec![given[0], Eterm::small(1), h.list(&rows)])
+        }),
+        ("guards", |h| {
+            let keys = terms(h, 2, |_| 0);
+            let [a, b] = [keys[0], keys[1]].map(|key| h.tuple(&[atom("const"), key]));
+            let guard = h.tuple(&[atom("=:="), a, b]);
+            let (guards, body) = (h.list(&[guard; 300]), h.list(&[Eterm::NIL]));
+            let clause = h.tuple(&[atom("_"), guards, body]);
+            let spec = crate::ets::ms::MatchSpec::compile(h.list(&[clause]).0).expect("a match specification");
+            Box::new(move |_| {
+                spec.run(Eterm::NIL.0, &mut crate::nif::heap::Heap::new());
+            })
+        }),
+        ("objects of a bag", |h| {
+            let options = h.list(&[atom("duplicate_bag")]);
+            let table = named(h, "ets:new/2", &[atom("lists"), options]).expect("a table");
+            let rows: Vec<_> = terms(h, 2000, |_| 0).iter().map(|&key| h.tuple(&[Eterm::NIL, key])).collect();
+            let objects = h.list(&rows);
+            named(h, "ets:insert/2", &[table, objects]);
+            let other = terms(h, 1, |_| 1)[0];
+            once("ets:delete_object/2", vec![table, h.tuple(&[Eterm::NIL, other])])
+        }),
+    ];
+    for (name, way) in ways {
+        let outcome = ends(64 * MB, move |h| {
+            let work = way(h);
+            h.yield_now();
+            let scope = h.process().scope;
+            let stop = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(5));
+                scope.stop();
+                Instant::now()
+            });
+            let begun = Instant::now();
+            work(h);
+            let over = Instant::now();
+            let late = over.saturating_duration_since(stop.join().unwrap());
+            println!("{name}: {late:?} late, {:?}", over - begun);
+            assert!(late < Duration::from_millis(200), "{name}: {late:?}");
+        });
+        assert!(outcome.starts_with("{stopped,"), "{name}: {outcome}");
     }
 }
 

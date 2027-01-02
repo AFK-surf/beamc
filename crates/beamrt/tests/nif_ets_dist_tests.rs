@@ -1130,7 +1130,7 @@ fn etf_decodes_real_otp29_bytes_including_compressed() {
     ];
     let mut h = Heap::new();
     let t = etf::decode(otp, &mut h).unwrap();
-    let items = heap::list_to_vec(t).unwrap();
+    let items = heap::list_elems(t).unwrap().collect::<Vec<_>>();
     assert_eq!(items.len(), 50);
     assert_eq!(
         fmt(items[49]),

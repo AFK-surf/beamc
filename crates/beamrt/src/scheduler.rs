@@ -1797,24 +1797,18 @@ impl Scheduler {
 
     fn add_send_timer(&self, scope: ScopeRef, deadline: u64, tref: u64, dest: Eterm, msg: OwnedTerm) {
         let mut wheel = self.lock_timers();
+        // Published before the wheel is released to the expiry path.
+        let mut refs = scope.timer_refs.lock().unwrap_or_else(|e| e.into_inner());
+        if !scope::has_place(&refs) {
+            // The scope ends.
+            return;
+        }
         let node = wheel.insert(Timer {
             deadline,
             kind: TimerKind::Send { msg, scope: scope.stay().map(SendTimer::new), tref, dest },
         });
-        // Publish the ref before releasing the wheel to the expiry path.
-        scope
-            .timer_refs
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(
-                tref,
-                TimerRef {
-                    deadline,
-                    dest,
-                    scheduler: self.id,
-                    node,
-                },
-            );
+        refs.insert(tref, TimerRef { deadline, dest, scheduler: self.id, node });
+        drop(refs);
         drop(wheel);
         #[cfg(not(target_arch = "wasm32"))]
         self.wake();
@@ -4196,8 +4190,8 @@ pub(crate) fn install_monitor_alias(
     mode: AliasMode,
     priority: bool,
 ) {
-    process.aliases.push((ref_id, priority));
-    process.monitor_aliases.push((ref_id, mode));
+    scope::keep(&mut process.aliases, (ref_id, priority));
+    scope::keep(&mut process.monitor_aliases, (ref_id, mode));
 }
 
 /// Moves pending signals into the process (messages to the queue; exits/links/monitors
@@ -4812,9 +4806,9 @@ pub(crate) fn demonitor_id(p: &mut Process, rid: u64) -> DemonitorOutcome {
 /// `alias/0,1`: `reply` for one that ends with the first message through it.
 pub fn alias(p: &mut Process, priority: bool, reply: bool) -> Eterm {
     let rid = new_ref_id();
-    p.aliases.push((rid, priority));
+    scope::keep(&mut p.aliases, (rid, priority));
     if reply {
-        p.monitor_aliases.push((rid, AliasMode::Reply));
+        scope::keep(&mut p.monitor_aliases, (rid, AliasMode::Reply));
     }
     heap::make_ref(p, rid, p.id)
 }
