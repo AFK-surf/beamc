@@ -3132,158 +3132,19 @@ theorem noStub_of_prop {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
         · exact hs.elim
     exact False.elim (hne (hb.symm.trans inv.1))
 
-set_option maxHeartbeats 800000 in
-/-- **A handler-call's cold trampoline label is no GC stub** (`MovRI r0, TERM_THE_NON_VALUE; Jmp l_chk`). -/
+/-- **A handler-call's cold trampoline label is no GC stub** (`resolver_handler_call_not_cut_stub`). -/
 theorem noStub_of_resolver_handler_call {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {pos : Usize} {l : U32} {sb : mach_verify.segprod.Stub}
     (hrh : mach_verify.segprod.resolver_handler_call_at p mf p.resolver_pos = ok true)
     (h2 : 2 ≤ pos.val) (hrp : p.resolver_pos.val = pos.val - 2)
     (hat : mf.ops.val[pos.val]? = some (.Jcc .Eq l))
     (hst : mach_verify.segprod.stub_at p mf l = ok (some sb)) : False := by
-  obtain ⟨-, l_rerr, h1, hlr, -, hjcc, -, -, -⟩ := resolver_handler_call_spec hrh
+  obtain ⟨l_rerr, -, hjcc, -, hrns, -, -⟩ := resolver_handler_call_not_cut_stub hrh
   rw [show p.resolver_pos.val + 2 = pos.val by omega, hat] at hjcc
-  cases Option.some.inj hjcc
-  obtain ⟨pos0, h0, hnopos, frame, -, -, i0, sc, hi0, run, -, hb, hne, -⟩ :=
-    SegprodGcStub.stub_at_spec hst
-  have htramp : ∃ d v l_chk,
-      mf.ops.val[pos0.val + 1]? = some (.MovRI d v) ∧
-      mf.ops.val[pos0.val + 2]? = some (.Jmp l_chk) := by
-    unfold mach_verify.segprod.resolver_handler_call_at at hrh
-    dsimp only at hrh
-    obtain ⟨i, -, hrh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrh
-    split at hrh; · cases Result.ok_injective hrh
-    obtain ⟨_, -, hrh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrh
-    obtain ⟨mo, -, hrh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrh
-    obtain ⟨⟨p1, cmp0_ok⟩, hcmp0, hrh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrh
-    obtain ⟨i3, hi3, hrh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrh
-    obtain ⟨mo1, hmo1, hrh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrh
-    obtain ⟨l_rerr', hl_rerr, hrh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrh
-    obtain ⟨_, -, hrh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrh
-    obtain ⟨mo2, hmo2, hrh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrh
-    obtain ⟨⟨p2, call_ok⟩, hcall, hrh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrh
-    obtain ⟨_, -, hrh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrh
-    obtain ⟨mo3, _, hrh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrh
-    obtain ⟨l_chk, _, hrh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrh
-    obtain ⟨_, -, hrh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrh
-    obtain ⟨mo4, _, hrh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrh
-    obtain ⟨⟨p3, cmp1_ok⟩, hcmp1, hrh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrh
-    obtain ⟨_, -, hrh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrh
-    obtain ⟨_, -, hrh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrh
-    obtain ⟨⟨_, tramp_ok⟩, htramp, hrh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrh
-    obtain ⟨_, -, hrh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrh
-    obtain ⟨_, -, hrh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrh
-    obtain ⟨_, -, hrh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrh
-    split at hrh; swap; · cases Result.ok_injective hrh
-    split at hrh; swap; · cases Result.ok_injective hrh
-    split at hrh; swap; · cases Result.ok_injective hrh
-    split at hrh; swap; · cases Result.ok_injective hrh
-    rename_i htrampt
-    have hmo1_eq : mo1 = .Jcc .Eq l := by
-      rw [alloc.vec.Vec.index_slice_index] at hmo1
-      obtain ⟨hlt2, eop2⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hmo1
-      have a := UScalar.add_equiv p.resolver_pos 2#usize
-      rw [hi3] at a; simp at a
-      have hg : mf.ops.val[p.resolver_pos.val + 2]? = some mo1 := by
-        rw [show p.resolver_pos.val + 2 = i3.val by omega]
-        change mf.ops.slice.val[i3.val]? = some mo1
-        rw [List.getElem?_eq_getElem hlt2, ← eop2]
-      rw [show p.resolver_pos.val + 2 = pos.val by omega, hat] at hg
-      exact Option.some.inj hg.symm
-    have hl_eq : l_rerr' = l := by
-      subst hmo1_eq; exact (Result.ok_injective hl_rerr).symm
-    rw [hl_eq] at htramp
-    have hp1 : p1 = p := by
-      cases mo <;> simp only at hcmp0 <;> first | (cases Result.ok_injective hcmp0; rfl) | (
-        obtain ⟨_, _, hcmp0⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcmp0
-        cases Result.ok_injective hcmp0; rfl)
-    have hp2 : p2 = p1 := by cases mo2 <;> cases Result.ok_injective hcall <;> rfl
-    have hp3 : p3 = p2 := by
-      cases mo4 <;> simp only at hcmp1 <;> first | (cases Result.ok_injective hcmp1; rfl) | (
-        obtain ⟨_, _, hcmp1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcmp1
-        cases Result.ok_injective hcmp1; rfl)
-    have hp3p : p3 = p := hp3.trans (hp2.trans hp1)
-    rw [hp3p] at htramp
-    have hteq : tramp_ok = true := by simpa using htrampt
-    rw [hteq] at htramp
-    split at htramp; swap; · cases Result.ok_injective htramp
-    split at htramp; swap; · cases Result.ok_injective htramp
-    obtain ⟨idx, hidx, htramp⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htramp
-    obtain ⟨⟨r, b'⟩, hrb, htramp⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htramp
-    have hbt : b' = true := by simpa using (Prod.mk.inj (Result.ok_injective htramp)).2
-    rw [hbt] at hrb
-    split at hrb; swap; · cases Result.ok_injective hrb
-    obtain ⟨idx2, hidx2, hrb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrb
-    obtain ⟨at0, hat0, hrb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrb
-    have hat0_eq : at0 = pos0 := by
-      rw [alloc.vec.Vec.index_slice_index] at hat0
-      obtain ⟨hlt, e⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hat0
-      have hi2v : idx2.val = l.val := by
-        have := Result.ok_injective hidx2; subst this; simp
-      have hg : p.label_pos.val[l.val]? = some at0 := by
-        rw [← hi2v]; change p.label_pos.slice.val[idx2.val]? = some at0
-        rw [List.getElem?_eq_getElem hlt, ← e]
-      exact Option.some.inj (hg.symm.trans h0)
-    rw [hat0_eq] at hrb
-    split at hrb; swap; · cases Result.ok_injective hrb
-    obtain ⟨i10, hi10, hrb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrb
-    split at hrb; swap; · cases Result.ok_injective hrb
-    obtain ⟨i12, hi12, hrb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrb
-    obtain ⟨mo6, hmo6, hrb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrb
-    obtain ⟨⟨_, mov_ok⟩, hmov, hrb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrb
-    obtain ⟨mo7, hmo7, hrb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrb
-    obtain ⟨jmp_ok, hjmp, hrb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrb
-    obtain ⟨b1, hb1, hrb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrb
-    have hb1t : b1 = true := by simpa using (Prod.mk.inj (Result.ok_injective hrb)).2
-    rw [hb1t] at hb1
-    have hmovt : mov_ok = true := by
-      cases mov_ok <;> simp at hb1; rfl
-    have hjmpt : jmp_ok = true := by
-      cases jmp_ok <;> simp [hmovt] at hb1; rfl
-    have hm6 : mf.ops.val[pos0.val + 1]? = some mo6 := by
-      rw [alloc.vec.Vec.index_slice_index] at hmo6
-      obtain ⟨hlt, e⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hmo6
-      have a := UScalar.add_equiv pos0 1#usize; rw [hi12] at a; simp at a
-      rw [show pos0.val + 1 = i12.val by omega]
-      change mf.ops.slice.val[i12.val]? = some mo6
-      rw [List.getElem?_eq_getElem hlt, ← e]
-    have hm7 : mf.ops.val[pos0.val + 2]? = some mo7 := by
-      rw [alloc.vec.Vec.index_slice_index] at hmo7
-      obtain ⟨hlt, e⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hmo7
-      have a := UScalar.add_equiv pos0 2#usize; rw [hi10] at a; simp at a
-      rw [show pos0.val + 2 = i10.val by omega]
-      change mf.ops.slice.val[i10.val]? = some mo7
-      rw [List.getElem?_eq_getElem hlt, ← e]
-    have hmo6_eq : ∃ d v, mo6 = .MovRI d v := by
-      cases mo6 <;> simp only at hmov <;> first
-        | (cases Result.ok_injective hmov; simp at hmovt)
-        | (obtain ⟨_, _, hmov⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hmov
-           obtain ⟨_, _, hmov⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hmov
-           exact ⟨_, _, rfl⟩)
-    have hmo7_eq : ∃ lc, mo7 = .Jmp lc := by
-      cases mo7 <;> simp only at hjmp <;> first
-        | exact ⟨_, rfl⟩
-        | (cases Result.ok_injective hjmp; simp at hjmpt)
-    obtain ⟨d, v, rfl⟩ := hmo6_eq
-    obtain ⟨lc, rfl⟩ := hmo7_eq
-    exact ⟨d, v, lc, hm6, hm7⟩
-  obtain ⟨d, v, lc, hm1, hm2⟩ := htramp
-  have inv : sc.back = opt_verify.seg.NONE ∧ sc.called = false ∧ pos0.val < sc.i.val ∧ sc.i.val ≤ pos0.val + 2 := by
-    clear hb
-    induction run with
-    | refl =>
-      have := BeamcProofs.Ssa.add1_ok _ _ hi0
-      exact ⟨rfl, rfl, by show pos0.val < i0.val; omega, by show i0.val ≤ pos0.val + 2; omega⟩
-    | @tail s1 s2 _ st ih =>
-      obtain ⟨hb1, hc1, lo, hi⟩ := ih
-      obtain ⟨-, op, hop, hs⟩ := st
-      by_cases h1i : s1.i.val = pos0.val + 1
-      · rw [h1i, hm1] at hop; cases hop
-        obtain ⟨-, -, -, -, hc2, -, -, -, hb2, -, -, hi', -⟩ := hs
-        exact ⟨hb2.trans hb1, hc2.trans hc1, by omega, by omega⟩
-      · have h2i : s1.i.val = pos0.val + 2 := by omega
-        rw [h2i, hm2] at hop; cases hop
-        exact absurd (hs.1.symm.trans hc1) (by decide)
-  exact hne (hb.symm.trans inv.1)
+  have heq : l = l_rerr := (beamc_core.mach.MachOp.Jcc.inj (Option.some.inj hjcc)).2
+  subst heq
+  rw [hrns] at hst
+  cases Result.ok_injective hst
 
 /-- **`one_op` on a cold stub's `Jcc` is `jcc`**: a folded arithmetic check's label is the propagation block. -/
 theorem one_op_jcc_stub {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
