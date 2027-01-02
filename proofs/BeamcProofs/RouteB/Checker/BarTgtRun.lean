@@ -1358,7 +1358,13 @@ theorem callTgt_run (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) 
       have : mach_verify.segprod.B_CALL_DIRECT ≠ certcheck_mach.path_check.B_PRIM := by
         unfold mach_verify.segprod.B_CALL_DIRECT certcheck_mach.path_check.B_PRIM
         decide
-      exact this hopB) stOk
+      exact this hopB) (notBs := by
+        intro hopBs
+        obtain ⟨est, -⟩ := barrier_at H.iter
+        have ha' : (P.X g).segs.val[ci.val].steps.val[step.val]? = some a := by rw [est]; exact ha
+        have eop := BeamcProofs.CertCheck.CutEndLabel.barrierEv_op H.iter ha' hk
+        rw [← eop] at hopBs
+        exact absurd hopBs (by unfold mach_verify.segprod.B_CALL_DIRECT certcheck_mach.path_check.B_BS_START; decide)) stOk
   exact ⟨T.1, T.2.1⟩
 
 /-- **`StepFacts.resume`**: what the walk after a call of a compiled function holds at the return, at every accepted run
