@@ -184,10 +184,10 @@ theorem lead_call (fn : ∀ g, g < P.nfun → FnFacts P g)
         · exact hw (window_stays h2 (by omega) hlt no)
         · by_cases h3 : AtHandlerResolver P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg = 0
           · exfalso
-            obtain ⟨hj8, hnl⟩ := hnd i (hin.le (by omega)) h3.1 h3.2
-            rcases Nat.lt_or_ge (i + 8) j with hgt | hle
-            · exact no (i + 9) (by omega) (by omega) (b_of_handler (hj8 (hin.le (by omega))))
-            · exact hnl j hin (by omega) hle hop
+            obtain ⟨-, hnl⟩ := hnd i (hin.le (by omega)) h3.1 h3.2
+            rcases Nat.lt_or_ge j (i + 6) with hlt6 | hge6
+            · exact hnl j hin (by omega) (by omega) hop
+            · exact no (i + 6) (by omega) (by omega) (b_of_handlerChk h3.1 h3.2)
           · by_cases h4 : HandlerJump P (st (i + 1))
             · exfalso
               rcases Nat.lt_or_ge (i + 1) j with hlt1 | hge1
@@ -216,10 +216,10 @@ theorem lead_call (fn : ∀ g, g < P.nfun → FnFacts P g)
                   cases Result.ok_injective hst'
             · by_cases h4 : InHandler P st (i + 1)
               · obtain ⟨i0, h1', h2', hr, hz⟩ := h4
-                obtain ⟨hj8, hnl⟩ := hnd i0 (hin.le (by omega)) hr hz
-                rcases Nat.lt_or_ge (i0 + 8) j with hgt | hle
-                · exact no (i0 + 9) (by omega) (by omega) (b_of_handler (hj8 (hin.le (by omega))))
-                · exact hnl j hin (by omega) hle hop
+                obtain ⟨-, hnl⟩ := hnd i0 (hin.le (by omega)) hr hz
+                rcases Nat.lt_or_ge j (i0 + 6) with hlt6 | hge6
+                · exact hnl j hin (by omega) (by omega) hop
+                · exact no (i0 + 6) (by omega) (by omega) (b_of_handlerChk hr hz)
               · exact no (i + 1) (by omega) hlt (b_of_produced hprod h1 h2 h3 h4)
     · obtain rfl : i = j := by omega
       exact leadCall_of F.code hop hfi hpi (I.ok _ _ hc)
@@ -227,10 +227,10 @@ theorem lead_call (fn : ∀ g, g < P.nfun → FnFacts P g)
     · exact (no (i + 1) (by omega) hlt (b_of_unwind hu)).elim
     · exact (no (i + 1) (by omega) hlt (b_of_handler hh)).elim
     · obtain ⟨i0, rfl, hres, z⟩ := htr i (hin.le (by omega)) ht
-      obtain ⟨hj8, hnl⟩ := hnd i0 (hin.le (by omega)) hres z
-      rcases Nat.lt_or_ge (i0 + 8) j with hgt | hle
-      · exact (no (i0 + 9) (by omega) (by omega) (b_of_handler (hj8 (hin.le (by omega))))).elim
-      · exact (hnl j hin (by omega) hle hop).elim
+      obtain ⟨-, hnl⟩ := hnd i0 (hin.le (by omega)) hres z
+      rcases Nat.lt_or_ge j (i0 + 6) with hlt6 | hge6
+      · exact (hnl j hin (by omega) (by omega) hop).elim
+      · exact (no (i0 + 6) (by omega) (by omega) (b_of_handlerChk hres z)).elim
 
 /-- **At an empty step the walk is at no `Branch`.** -/
 theorem noBranch_empty (fn : ∀ g, g < P.nfun → FnFacts P g)

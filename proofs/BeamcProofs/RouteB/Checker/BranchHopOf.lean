@@ -681,7 +681,12 @@ theorem notB_of_passed {st : Nat → MachEv.State World} {k j : Nat} (R : Branch
       rw [hop] at h1
       cases h1
       exact BeamcProofs.CertCheck.SegprodLand.call_endOp_not_goto ca he hr
-    · exact hp.nh hh
+    · rcases hh with hh | ⟨i0, heq, hr, hz⟩
+      · exact hp.nh hh
+      · rcases Nat.lt_or_ge i0 k with hik | hik
+        · exact R.inh ⟨i0, hik, by omega, hr, hz⟩
+        · obtain ⟨⟨_, hc, -⟩, -⟩ := hr
+          cases hc.symm.trans (h i0 hik (by omega)).call
 
 section Run
 variable {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m.pc = 0)
