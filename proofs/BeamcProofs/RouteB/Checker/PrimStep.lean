@@ -764,7 +764,48 @@ theorem key_prim {ins : BeamcCore.Opt.ssa.SsaInstr}
   cases ins
   case Prim ds op args fl =>
     dsimp only at h
-    obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hbs_ne : ∀ {x : Std.U32}, x = certcheck_mach.path_check.B_BS_START ∨
+        x = certcheck_mach.path_check.B_BS_MATCH → x ≠ certcheck_mach.path_check.B_PRIM := by
+      rintro x (rfl | rfl)
+      · unfold certcheck_mach.path_check.B_BS_START certcheck_mach.path_check.B_PRIM; decide
+      · unfold certcheck_mach.path_check.B_BS_MATCH certcheck_mach.path_check.B_PRIM; decide
+    obtain ⟨bs, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    have htail : (do
+        let b ← certcheck_mach.path_check.prim_defs_ok (alloc.vec.Vec.deref ds) op (alloc.vec.Vec.deref args)
+          (core.option.Option.is_some fl)
+        if b = true then do
+          let o1 ← certcheck_mach.path_check.prim_query_key op
+          match o1 with
+          | none => ok none
+          | some imm => do
+            let v ← alloc.vec.CloneVec.clone BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone args
+            ok (some (certcheck_mach.path_check.B_PRIM, imm, v))
+        else ok none) = ok (some key) := by
+      split at h
+      · split at h
+        · split at h
+          · split at h
+            · obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              have e := Option.some.inj (Result.ok_injective h)
+              exact absurd (hop ▸ congrArg Prod.fst e.symm) (hbs_ne (.inl rfl))
+            · exact h
+          · exact h
+        · exact h
+      · split at h
+        · split at h
+          · split at h
+            · split at h
+              · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                have e := Option.some.inj (Result.ok_injective h)
+                exact absurd (hop ▸ congrArg Prod.fst e.symm) (hbs_ne (.inr rfl))
+              · exact h
+            · exact h
+          · exact h
+        · exact h
+    obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp htail
     split at h
     swap
     · exact absurd (Result.ok_injective h) (by simp)

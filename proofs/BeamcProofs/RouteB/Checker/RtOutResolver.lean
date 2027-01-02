@@ -962,8 +962,24 @@ theorem back_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
     have eop := BeamcProofs.CertCheck.CutEndLabel.barrierEv_op H.iter ha' BS.kind
     rw [← eop] at hopB
     exact absurd hopB hopN
+  have notBs : op ≠ certcheck_mach.path_check.B_BS_START := by
+    intro hopBs
+    obtain ⟨est, -⟩ := barrier_at H.iter
+    have ha' : ((P.X g).segs.val[ci.val]'H.hs).steps.val[step.val]? = some a := by
+      rw [show step.val = y.2.2.1.step.val from congrArg (·.val) est]
+      exact ha
+    have eop := BeamcProofs.CertCheck.CutEndLabel.barrierEv_op H.iter ha' BS.kind
+    rw [← eop] at hopBs
+    have hc := BS.col
+    rw [hopBs] at hc
+    obtain ⟨e, he, er⟩ := BeamcProofs.CertCheck.BarrierRow.rt_row_bsStartMatch
+    unfold certcheck_mach.barrier_collects certcheck_mach.barrier_rt_row at hc
+    simp only [certcheck_mach.path_check.B_BS_START, mach_verify.segprod.B_BIFCMP,
+      mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB, mach_verify.segprod.B_MUL,
+      mach_verify.segprod.B_BS_START, ↓reduceIte, if_false, he, er.collects] at hc
+    exact absurd (Result.ok_injective hc) (by decide)
   refine ⟨barTgt_core R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H sc named ha BS (Nat.le_of_lt hlt) hin'
-    trav' pc cbV (cbV.rootsMove S.ret.row.collects) seenV vV rfl (.inl ?_) resTy notMap
+    trav' pc cbV (cbV.rootsMove S.ret.row.collects) seenV vV rfl (.inl ?_) resTy notMap notBs
     (BeamcProofs.RouteB.Checker.BarTgtRun.barStackOk_of_here S cs hereS fk
       (fun hfz => by
         rcases sc with ⟨f, h⟩ | ⟨sym, h⟩
@@ -976,7 +992,7 @@ theorem back_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
   · obtain ⟨v, hv⟩ := hv
     exact ⟨v, by rw [hr0]; exact hv⟩
   · rw [seenV]
-    exact held_core R0 S hg H ha BS (R' := Reads.ofState (asBack (R.T.st k'.1) w (cl.pos.val + 1)).m) hr0 hbar notMap
+    exact held_core R0 S hg H ha BS (R' := Reads.ofState (asBack (R.T.st k'.1) w (cl.pos.val + 1)).m) hr0 hbar notMap notBs
 
 set_option maxHeartbeats 1000000 in
 /-- **What a packed resolver's call did** (`StepFacts.out` there): its builtin returned, the source past its row or
@@ -1352,7 +1368,8 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
       h1 h2 free h4 (effect σ' h3)
   exact .returned land _ (runs_back R0 S hg hI H
     (BeamcProofs.RouteB.Checker.CallResume.notArith_func hcop)
-    (BeamcProofs.RouteB.Checker.CallResume.notFunArity_func hcop) run stop bifRow md safe naX buX backX flX.1 flX.2
+    (BeamcProofs.RouteB.Checker.CallResume.notFunArity_func hcop)
+    (fun _ h => by rw [hcop] at h; cases h) run stop bifRow md safe naX buX backX flX.1 flX.2
     (fun na hna => by
       have : na = nr := UScalar.eq_of_val_eq hna
       rw [this]

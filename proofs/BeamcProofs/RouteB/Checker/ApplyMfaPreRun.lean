@@ -338,6 +338,18 @@ theorem applyMfa_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi 
           (simp only [certcheck_mach.path_check.B_PRIM, mach_verify.segprod.B_TAIL_APPLY,
              mach_verify.segprod.B_CALL_APPLY] at ho
            exact absurd ho (by decide)))
+      (by
+        rw [hopE]
+        rcases isA with rfl | rfl <;>
+          (simp only [mach_verify.segprod.B_TAIL_APPLY, mach_verify.segprod.B_CALL_APPLY,
+             mach_verify.segprod.B_BS_START]
+           decide))
+      (by
+        rw [hopE]
+        rcases isA with rfl | rfl <;>
+          (simp only [mach_verify.segprod.B_TAIL_APPLY, mach_verify.segprod.B_CALL_APPLY,
+             mach_verify.segprod.B_BS_MATCH]
+           decide))
       (fun _ => hii.trans himm0) hb hseen fa nnv
       S.call.lk S.call.lf S.call.stat S.call.small S.edge.wf S.edge.heap (by rw [arch]; exact al8) (by rw [arch]; exact hnc) hres nn
       (argWord := applyWord P.arch mabi s)

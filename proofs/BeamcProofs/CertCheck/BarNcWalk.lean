@@ -396,7 +396,8 @@ theorem coh_barrier_nc (gcG : GcGrows) {X : CutCtx World} {eC : Nat → BitVec 6
     intro heq
     rw [heq] at hsp
     unfold certcheck_mach.sp_args at hsp
-    simp [certcheck_mach.path_check.B_PRIM, mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB] at hsp
+    simp [certcheck_mach.path_check.B_PRIM, mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB,
+      mach_verify.segprod.B_BS_START, mach_verify.segprod.B_BS_MATCH] at hsp
   have hst_eq : st2 = st1_fb := bar_finish_eq_of_ne_prim hop_ne hte bp hfin_fb
   rw [← hst_eq] at hfin_fb
   have resHeld := BeamcProofs.CertCheck.BarrierSorted.results_held' R hfin_fb ba.1
