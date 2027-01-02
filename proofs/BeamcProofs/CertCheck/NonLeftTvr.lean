@@ -1022,7 +1022,8 @@ theorem barBinds_val_in_env {ps1 ps' : BeamcCore.CertCheck.certcheck_mach.path_c
   let d := defs[j]
   have hd : defs[j]? = some d := List.getElem?_eq_some_iff.mpr ⟨hjd, rfl⟩
   have hleaf := hb.leaf j d x hd hj
-  rw [hval] at hleaf; cases hleaf
+  rw [hval] at hleaf
+  have hdv : d = v := by simpa using hleaf.symm
   have hzip_mem : (d, x) ∈ defs.zip r := by
     refine List.mem_iff_getElem?.mpr ⟨j, ?_⟩
     rw [List.getElem?_zip, hd, hj]; rfl
@@ -1033,7 +1034,7 @@ theorem barBinds_val_in_env {ps1 ps' : BeamcCore.CertCheck.certcheck_mach.path_c
     rwa [hmap]
   have hlt_x : x.val < arp.nodes.val.length := (List.getElem?_eq_some_iff.mp hval).1
   refine ⟨?_, by omega⟩
-  rw [hb.binds.1]
+  rw [hb.binds.1, ← hdv]
   exact foldl_set_getElem?_of_nodup hzip_nd hzip_mem (hbd d (List.mem_of_getElem? hd))
 
 end BeamcProofs.CertCheck.CutWalk
