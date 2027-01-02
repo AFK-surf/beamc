@@ -547,4 +547,24 @@ theorem terms_val_of_tgt_event_gc (R : BeamcProofs.SsaSym.W.Reads)
   obtain ⟨har_eq, hst_eq⟩ := tgt_event_gc_eq hte
   exact terms_val_of_iter_gc R hi har_eq hst_eq hMvY bm hno2 hw hval
 
+/-- On a `src_row` step that binds `defs` and does not clear prior entries, `TermsInEnv` is
+monotone in the source-side state (`psS -> psS'`). -/
+theorem termsInEnv_of_env_keep {X : CutCtx World} {pi : Std.Usize}
+    {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState}
+    {psS psS' : certcheck_mach.path_check.P}
+    (htie : TermsInEnv X pi ar st psS)
+    (henv : ∀ v w,
+      ((BeamcProofs.SsaSym.Ext.envOf psS)[v]? = some w ∧ w ≠ BeamcProofs.SsaSym.NONE) →
+      ((BeamcProofs.SsaSym.Ext.envOf psS')[v]? = some w ∧ w ≠ BeamcProofs.SsaSym.NONE))
+    (hrd : ∀ v,
+      ((BeamcProofs.SsaSym.Ext.envOf psS)[v]? = some BeamcProofs.SsaSym.NONE ∧
+        psS.readable.val[v]? = some true) →
+      ((BeamcProofs.SsaSym.Ext.envOf psS')[v]? = some BeamcProofs.SsaSym.NONE ∧
+        psS'.readable.val[v]? = some true)) :
+    TermsInEnv X pi ar st psS' := by
+  intro hpc hnd w v hw hwv
+  rcases htie hpc hnd w v hw hwv with h1 | h2
+  · exact .inl (henv v.val w.val h1)
+  · exact .inr (hrd v.val h2)
+
 end BeamcProofs.CertCheck.CutWalk
