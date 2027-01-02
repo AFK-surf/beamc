@@ -1189,14 +1189,37 @@ theorem prim_query_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.
                 | true => exact hb1'
                 | false =>
                   exfalso
+                  obtain ⟨_, -, hdesc'⟩ := B.desc
+                  obtain ⟨_, _, _, -, -, -, hpk', -⟩ := BeamcProofs.RouteB.E2.prim_desc_before_sound hdesc'
+                  have ec : code' = 2#u32 := by
+                    have h1' := prim_key_head hpk
+                    have h2' := prim_key_head hpk'
+                    rw [← hbimm, hii, h2'] at h1'
+                    exact cast64_inj (Option.some.inj h1').symm
+                  have hpop : op = .IsFunctionArity := (BeamcProofs.SsaSym.Ext.prim_key_admitted hpk).1 ec
+                  subst hpop
+                  have hd1 : ds.val.length = 1 := by
+                    rcases hcase_k with ⟨-, hd⟩ | ⟨h, -⟩ | ⟨⟨_, _, _, h⟩, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩
+                    · exact hd
+                    all_goals cases h
                   unfold certcheck_mach.path_check.prim_defs_ok at hb1'
-                  obtain ⟨⟨c0, _⟩, hc0, _⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1'
-                  cases Result.ok_injective (hpk.symm.trans hc0)
-                  simp only [hpk, bind_ok] at hb1'
+                  obtain ⟨⟨c0, _⟩, hc0, hb1'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1'
+                  have : c0 = 2#u32 := by
+                    cases Result.ok_injective (hpk.symm.trans hc0)
+                    exact ec
+                  subst this
                   obtain ⟨o, ho, hb1'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1'
-                  rcases hcase_k with ⟨rfl, hd⟩ | ⟨rfl, hd⟩ | ⟨⟨_, _, _, rfl⟩, hd⟩ | ⟨rfl, hge, hd⟩ | ⟨rfl, hd⟩ | ⟨rfl, hd⟩ | ⟨rfl, hd⟩ | ⟨rfl, hd⟩ | ⟨rfl, hd⟩ <;>
-                    simp [hd, encode.prim_key, mach_verify.linear.table.prim_row, core.option.Option.is_some] at hpk ho hb1' <;>
-                    try (subst ho; simp_all)
+                  have ho2 : o = some ⟨2#u32, .Query, false, mach_verify.linear.table.BAR_PRIM, false⟩ := by
+                    have hpr2 : mach_verify.linear.table.prim_row 2#u32 =
+                        ok (some ⟨2#u32, .Query, false, mach_verify.linear.table.BAR_PRIM, false⟩) := by
+                      unfold mach_verify.linear.table.prim_row mach_verify.linear.table.prim_row_loop
+                      rw [loop.eq_def]
+                      simp [mach_verify.linear.table.prim_row_loop.body,
+                        mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS,
+                        Array.to_slice, Array.index_usize, Slice.len, lift]
+                    exact Result.ok_injective (ho.symm.trans hpr2)
+                  subst ho2
+                  simp [hd1, core.option.Option.is_some] at hb1'
               have hb1_eq : b1' = true := Result.ok_injective (hb1'.symm.trans hb1)
               subst hb1_eq
               simp only [↓reduceIte] at hsym'
