@@ -453,23 +453,23 @@ theorem stack_bsStart {P : BeamcProofs.RouteB.Checker.CutWhole.WProg World}
     (S : BeamcProofs.RouteB.Checker.WholeStep.ProgStat P BeamcProofs.Sim.F0.AbiWitness.abiReal row sigs)
     (x86 : P.arch = Arch.x86) {dep : Nat → Nat → Bool}
     {fl : Nat → Nat → beamc_core.mach.Cond → Bool}
-    (cs : BeamcProofs.RouteB.Checker.RunFrames.CodeStatic P.prog P.tbl dep fl)
+    (cs : BeamcProofs.RouteB.Checker.RunGuard.CodeStatic P.prog P.tbl dep fl)
     {t0 t t' : MachEv.State World} {q : Nat}
     (ht : t = BeamcProofs.RouteB.Checker.MidState.movePc t0 q)
-    (here : BeamcProofs.RouteB.Checker.RunFrames.RunHere P dep t)
-    (here' : BeamcProofs.RouteB.Checker.RunFrames.RunHere P dep t')
+    (here : BeamcProofs.RouteB.Checker.StoreRun.RunHere P dep t)
+    (here' : BeamcProofs.RouteB.Checker.StoreRun.RunHere P dep t')
     {cal : MachEv.Callee} (hcal : P.tbl.calleeAt P.prog t.func t.m.pc = some cal)
     (next : (P.tbl.row cal).resumes = .next)
     (sem : (P.tbl.row cal).sem = .bsStartMatch)
     {tr : BeamcProofs.Spec.Trace}
     (sat : MachEv.RowSat P.arch BeamcProofs.Sim.F0.AbiWitness.abiReal P.prog P.runtime
       P.tbl.signals (P.tbl.row cal) t tr t')
-    {ks : List (BeamcProofs.RouteB.Checker.Callee.Kont World)}
+    {ks : List (BeamcProofs.RouteB.Checker.CutWhole.Kont World)}
     {σs σ' : BeamcProofs.Spec.FullMachine.State World}
-    (stack : BeamcProofs.RouteB.Checker.WholeStep.StackR P BeamcProofs.Sim.F0.AbiWitness.abiReal R row ks σs t0)
+    (stack : BeamcProofs.RouteB.Checker.StackRun.StackR P BeamcProofs.Sim.F0.AbiWitness.abiReal R row ks σs t0)
     (pk : BeamcProofs.SsaSym.Ext.ProcKeep σs σ')
     (nc : σs.frame.caught = none) :
-    BeamcProofs.RouteB.Checker.WholeStep.StackR P BeamcProofs.Sim.F0.AbiWitness.abiReal R row ks σ' t' := by
+    BeamcProofs.RouteB.Checker.StackRun.StackR P BeamcProofs.Sim.F0.AbiWitness.abiReal R row ks σ' t' := by
   obtain ⟨⟨run, npend⟩, sk, ahead, rc, nh, hd⟩ := stack
   have cb := BeamcProofs.RouteB.Checker.CallContract.rowSat_callBack sat next here.extra
   have ahead1 : BeamcProofs.RouteB.Checker.AheadStay.Ahead P.runtime P.arch P.prog σs t :=
