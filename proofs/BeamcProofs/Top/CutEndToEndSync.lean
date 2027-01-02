@@ -9153,9 +9153,9 @@ private theorem invokeResolved_mailbox_eq_of_quiet
             | cons d2 ds2 =>
               simp only [FullMachine.returnCall] at hb
               cases hw : s.frame.regs.writeMany (d :: d2 :: ds2) [val] with
-              | none => simp [hw] at hb
+              | none => simp at hb
               | some regs =>
-                simp only [hw, TracedStep.next.injEq] at hb
+                simp only [TracedStep.next.injEq] at hb
                 exact congrArg (fun x => x.process.mailbox) hb.2.symm
 
 private theorem invokeExport_mailbox_eq_of_quiet
@@ -9235,6 +9235,7 @@ theorem fullSsa_step_drain_of_quiet
     | control term =>
       have ⟨ht, hp, hw⟩ := fullSsa_execTerm_drain_of_quiet (pending := pending) (w' := w') hblock hq hnext
       have hmb : s'.process.mailbox = s.process.mailbox := by
+        simp only [FullSsa.exec] at hnext
         cases term with
         | recvWait _ _ | recvWaitForever _ => exact hblock.elim
         | callImport m f args mode =>
