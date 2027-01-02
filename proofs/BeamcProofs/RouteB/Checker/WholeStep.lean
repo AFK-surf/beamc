@@ -521,7 +521,7 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
       · have hst_q : InStub P R.T.st q := ⟨i_s, sb, hlt_s, hat_s, fun m a b => hno_s m a (by omega)⟩
         obtain ⟨op_q, ho_q, hsl⟩ := r.stub q (fun n hn => by have := (WTrace.hop_in hop).1 n hn; omega) hst_q
         rcases res_call_h hresq ho_q with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> subst h <;>
-          simp [BeamcProofs.RouteB.Checker.MacroBounds.StubLike] at hsl
+          simp [BeamcProofs.RouteB.Checker.StubBounds.StubLike] at hsl
       · rcases Nat.eq_or_lt_of_le hge_s with rfl | hgt_s
         · obtain ⟨_, _, ho_s, -⟩ := hat_s
           rcases res_call_h hresq ho_s with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> cases h
@@ -546,7 +546,7 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
             (fun n hn => by have := (WTrace.hop_in hop).1 n hn; omega) hres_w hlt_w (by omega)
         have ho_w' : opOf P (R.T.st q) = some op_w := ho_w
         rcases res_call_h hresq ho_w' with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> subst h <;>
-          (rcases h4_w with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, ⟨_, _, h⟩ | ⟨_, h⟩⟩ <;> cases h)
+          (rcases h4_w with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, ⟨_, _, h⟩ | ⟨_, h⟩⟩ <;> cases h)
       · rcases Nat.eq_or_lt_of_le hge_w with rfl | hgt_w
         · exact hres_w.2 hz
         · have hne_w := (MacroWindow.handler_state S.prod (τ := EmptyWire.trajOf R) (j := i_w)
