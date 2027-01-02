@@ -7011,4 +7011,58 @@ theorem canSyncOfSyncWeak_of_drain_cases_no_blocked
     obtain ⟨hsrcD, _, _⟩ := hsrc _ _ _ hsrc0
     exact ⟨0, .erased pD hsrcD hq p'D (by simpa only [sourceRank_drainState] using hrank)⟩
 
+/-- Any `Segment step a k tr b` whose steps preserve `process.pid` and `process.world` yields
+`b.process.pid = a.process.pid` and `b.process.world = a.process.world`. -/
+theorem pid_world_of_segment
+    {step : FullMachine.State World → TracedStep (FullMachine.State World)}
+    {a b : FullMachine.State World} {k : Nat} {tr : Trace}
+    (seg : Opt.FullPassSound.Segment step a k tr b)
+    (hstep : ∀ x y ev, step x = .next ev y →
+      y.process.pid = x.process.pid ∧ y.process.world = x.process.world) :
+    b.process.pid = a.process.pid ∧ b.process.world = a.process.world := by
+  induction seg with
+  | nil _ => exact ⟨rfl, rfl⟩
+  | @cons x ev y z m tl h1 _ ih =>
+    have ⟨hp1, hw1⟩ := hstep x y ev h1
+    exact ⟨ih.1.trans hp1, ih.2.trans hw1⟩
+
+/-- **`hagree` helper for `canSyncOfSyncWeak_of_drain_cases_no_blocked`**: derives
+`t.process.pid = s.process.pid ∧ t.process.world = s.process.world` for any `RelR` pair from
+boundary `Pair` agreement and `pid`/`world` preservation along the quiet `Segment`. -/
+theorem pid_world_of_relR_of_quiet
+    {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {folded : LiftGuard.SourceProgram} {lifted : LiftSsaExt.Program}
+    {rc : LiftResumable.ResumableCoverage core runtime folded lifted}
+    {r : Nat} {t s : FullMachine.State World}
+    (hrel : LiftResumable.RelR rc r t s)
+    (hpairPW : ∀ {a b}, LiftResumable.Pair rc a b →
+      b.process.pid = a.process.pid ∧ b.process.world = a.process.world)
+    (htgtPW : ∀ x y ev, LiftSsaExt.step runtime lifted x = .next ev y →
+      y.process.pid = x.process.pid ∧ y.process.world = x.process.world)
+    (hsrcPW : ∀ x y ev, LiftGuard.sourceStep runtime folded x = .next ev y →
+      y.process.pid = x.process.pid ∧ y.process.world = x.process.world)
+    (hstopPW : ∀ {s0 atEnd},
+      (∀ events s', LiftGuard.sourceStep runtime folded s0 ≠ .next events s') →
+      LiftResumable.StopMatch rc
+        (LiftGuard.sourceStep runtime folded s0)
+        (LiftSsaExt.step runtime lifted atEnd) →
+      atEnd.process.pid = s0.process.pid ∧ atEnd.process.world = s0.process.world) :
+    t.process.pid = s.process.pid ∧ t.process.world = s.process.world := by
+  induction hrel with
+  | @pre s0 t0 s' t' _ events raw pre n j k pair0 _ span hk pref =>
+    have ⟨hp0, hw0⟩ := hpairPW pair0
+    have ⟨hpt, hwt⟩ := pid_world_of_segment pref htgtPW
+    exact ⟨hpt.trans hp0, hwt.trans hw0⟩
+  | @post s0 t0 s' t' _ events raw pre n j k r0 span hjk hk pref _ ih =>
+    have ⟨hpt, hwt⟩ := pid_world_of_segment pref htgtPW
+    have ⟨hsegP, hsegW⟩ := pid_world_of_segment span.segment htgtPW
+    have ⟨hsrcP, hsrcW⟩ := hsrcPW s0 s' events span.sourceStep
+    exact ⟨by rw [hpt, ← hsegP, ih.1, hsrcP], by rw [hwt, ← hsegW, ih.2, hsrcW]⟩
+  | @stop s0 _ atEnd setup r0 noNext prelude _ hmatch =>
+    have ⟨hpt, hwt⟩ := pid_world_of_segment prelude htgtPW
+    have ⟨hpEnd, hwEnd⟩ := hstopPW noNext hmatch
+    exact ⟨by rw [← hpt, hpEnd], by rw [← hwt, hwEnd]⟩
+  | @erased _ _ _ _ pair _ _ _ _ =>
+    exact hpairPW pair
+
 end BeamcProofs.Top.CutEndToEndSync
