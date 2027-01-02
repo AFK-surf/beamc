@@ -258,7 +258,11 @@ theorem src_walk_end {X : CutCtx World} {pi ci : Std.Usize}
         if (ps1.next_dec != alloc.vec.Vec.len (X.cert.paths.val[pi.val]).decisions) = true then
           ok (c1, ar8, work3) else
         if (ps1.next_pair != alloc.vec.Vec.len (X.cert.paths.val[pi.val]).pairs) = true then
-          ok (c1, ar8, work3) else k1) = ok (opt_verify.VALID, a, w) →
+          ok (c1, ar8, work3) else
+        let s4 := alloc.vec.Vec.deref start_rd
+        do
+          let b ← certcheck_mach.path_check.src_projs_start_ok ps1 s4
+          if b then k1 else ok (c1, ar8, work3)) = ok (opt_verify.VALID, a, w) →
       k1 = ok (opt_verify.VALID, a, w) := by
     intro c1 k1 hc h
     subst hc
@@ -268,6 +272,11 @@ theorem src_walk_end {X : CutCtx World} {pi ci : Std.Usize}
     · ok_inj h; exact absurd h.1 valid_ne_sync'.symm
     isplit h
     · ok_inj h; exact absurd h.1 valid_ne_sync'.symm
+    pb h as b_sr with hb_sr
+    cases b_sr
+    · simp only [Bool.false_eq_true, ↓reduceIte] at h
+      ok_inj h; exact absurd h.1 valid_ne_sync'.symm
+    simp only [↓reduceIte] at h
     exact h
   have ne : certcheck.CC_END ≠ opt_verify.VALID := BeamcProofs.CertCheck.PathRank.valid_ne_end.symm
   cases fo with

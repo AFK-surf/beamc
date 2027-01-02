@@ -2309,15 +2309,9 @@ theorem bind_params_notStartRd {f : BeamcCore.Opt.ssa.SsaFunction}
       have huv : u.val = prm.val := by
         simpa [lift] using congrArg UScalar.val (Result.ok_injective hu).symm
       obtain ⟨aq, haq, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨lt_a, hget_a⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ haq
       have haq_mem : aq ∈ a.val := by
-        unfold Slice.index_usize at haq
-        rcases hx : a.val[q.val]? with _ | y
-        · have : a[q]? = a.val[q.val]? := rfl
-          rw [this, hx] at haq; simp at haq
-        · have : a[q]? = a.val[q.val]? := rfl
-          rw [this, hx] at haq
-          rw [← Result.ok_injective haq]
-          exact List.mem_of_getElem? hx
+        rw [← hget_a]; exact List.getElem_mem lt_a
       obtain ⟨⟨_, back⟩, hm, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       have e := ControlFlow.cont.inj (Result.ok_injective step)
@@ -2330,7 +2324,7 @@ theorem bind_params_notStartRd {f : BeamcCore.Opt.ssa.SsaFunction}
       · subst heq
         refine .inr ⟨aq.val, ?_, hne_a aq haq_mem⟩
         unfold BeamcProofs.SsaSym.Ext.envOf
-        rw [alloc.vec.Vec.set_val_eq, List.map_set, List.getElem?_set_self (by simpa using lt_e)]
+        rw [alloc.vec.Vec.set_val_eq, List.map_set, List.getElem?_set_self (by simpa [List.length_map] using lt_e)]
       · rcases hns with hrf | ⟨w, hw, hne⟩
         · exact .inl hrf
         · refine .inr ⟨w, ?_, hne⟩
@@ -2395,6 +2389,7 @@ theorem path_valid_src_projs_start_ok
   obtain ⟨_, _, _, _, e1⟩ := BeamcProofs.CertCheck.PathRank.path_loop0_k h1
   simp only [Prod.mk.injEq] at e1
   obtain ⟨-, -, rfl, rfl, rfl, rfl, rfl, rfl, rfl, -, -⟩ := e1
+  change (ite _ _ _) = _ at hpeel
   rw [ite_eq_iff] at hpeel
   rcases hpeel with ⟨_, hbad⟩ | ⟨hcode, hpeel⟩
   · have := Result.ok_injective hbad; simp at this
@@ -2425,6 +2420,7 @@ theorem path_valid_src_projs_start_ok
   obtain ⟨⟨ar5, w2, pc1, st3, code1, ps, cur, tend⟩, hloop, hpeel⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpeel
   have hpc1 := BeamcProofs.CertCheck.PathRank.path_loop1_pc hloop
   simp only at hpc1; subst hpc1
+  change (ite _ _ _) = _ at hpeel
   rw [ite_eq_iff] at hpeel
   rcases hpeel with ⟨_, hbad⟩ | ⟨hcode1, hpeel⟩
   · have := Result.ok_injective hbad; simp at this
