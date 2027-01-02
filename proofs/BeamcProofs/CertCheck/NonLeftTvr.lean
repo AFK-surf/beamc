@@ -440,6 +440,16 @@ theorem iter_gc_apply (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segme
     · exact bad h (by intro _ hr; cases hr)
     · exact bad h (by rintro ⟨⟩)
   case h_7 hk =>
+    obtain ⟨o, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    split at h
+    · exact bad h (by rintro ⟨⟩)
+    obtain ⟨⟨o1, ar1, st1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    change (match o1 with | none => _ | some r => _) = _ at h
+    split at h
+    · exact bad h (by rintro ⟨⟩)
+    obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    split at h
+    · exact bad h (by rintro ⟨⟩)
     exact bad h (by rintro ⟨⟩)
 
 /-- Every non-`Fresh` term in `st2.terms` after a `.Gc` walk step was already in `y.2.1.terms`. -/
