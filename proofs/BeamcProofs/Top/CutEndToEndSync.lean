@@ -13635,7 +13635,7 @@ theorem fullBeam_exec_stuck_drain
       exact returnValues_stuck_drain (pending := pending) (w' := w') hstuck
 
 private theorem raise_done_drain
-    {s : FullMachine.State World} {exc : FullMachine.Exception}
+    {s : FullMachine.State World} {exc : Exception}
     {ev : Trace} {final : Final}
     {pending : List (Bool × FullVal)} {w' : World}
     (h : s.raise exc = .done ev final) :
@@ -13644,7 +13644,7 @@ private theorem raise_done_drain
   exact unwind_done_drain (pending := pending) (w' := w') h
 
 private theorem raise_stuck_drain
-    {s : FullMachine.State World} {exc : FullMachine.Exception}
+    {s : FullMachine.State World} {exc : Exception}
     {pending : List (Bool × FullVal)} {w' : World}
     (h : s.raise exc = .stuck) :
     (drainState s pending w').raise exc = .stuck := by
@@ -13706,16 +13706,17 @@ theorem apply_done_drain_of_bif
   rw [hcd1, hcd2]
   refine prepend_done_drain (fun h => ?_) hdone
   cases modVal <;> cases funVal <;> dsimp only at h ⊢
-  all_goals try exact raise_done_drain h
-  exact prepend_done_drain (fun hi =>
-    invokeExport_done_drain_of_bif
-      (fun s1 m f xs out proc tr hmod hpid hworld hmb hexp hc =>
-        hbif s1 m f xs out proc tr
-          (hmod.trans (by simp [FullMachine.State.charge]))
-          (hpid.trans (by simp [FullMachine.State.charge]))
-          (hworld.trans (by simp [FullMachine.State.charge]))
-          (hmb.trans (by simp [FullMachine.State.charge]))
-          hexp hc) hi) h
+  all_goals first
+    | exact raise_done_drain h
+    | exact prepend_done_drain (fun hi =>
+        invokeExport_done_drain_of_bif
+          (fun s1 m f xs out proc tr hmod hpid hworld hmb hexp hc =>
+            hbif s1 m f xs out proc tr
+              (hmod.trans (by simp [FullMachine.State.charge]))
+              (hpid.trans (by simp [FullMachine.State.charge]))
+              (hworld.trans (by simp [FullMachine.State.charge]))
+              (hmb.trans (by simp [FullMachine.State.charge]))
+              hexp hc) hi) h
 
 /-- `FullMachine.apply` returning `.stuck` is preserved identically under `drainState`
 whenever any resolved `.builtin` `callBif` commutes with `drainProc`. -/
@@ -13746,16 +13747,17 @@ theorem apply_stuck_drain_of_bif
   rw [hcd1, hcd2]
   refine prepend_stuck_drain (fun h => ?_) hstuck
   cases modVal <;> cases funVal <;> dsimp only at h ⊢
-  all_goals try exact raise_stuck_drain h
-  exact prepend_stuck_drain (fun hi =>
-    invokeExport_stuck_drain_of_bif
-      (fun s1 m f xs out proc tr hmod hpid hworld hmb hexp hc =>
-        hbif s1 m f xs out proc tr
-          (hmod.trans (by simp [FullMachine.State.charge]))
-          (hpid.trans (by simp [FullMachine.State.charge]))
-          (hworld.trans (by simp [FullMachine.State.charge]))
-          (hmb.trans (by simp [FullMachine.State.charge]))
-          hexp hc) hi) h
+  all_goals first
+    | exact raise_stuck_drain h
+    | exact prepend_stuck_drain (fun hi =>
+        invokeExport_stuck_drain_of_bif
+          (fun s1 m f xs out proc tr hmod hpid hworld hmb hexp hc =>
+            hbif s1 m f xs out proc tr
+              (hmod.trans (by simp [FullMachine.State.charge]))
+              (hpid.trans (by simp [FullMachine.State.charge]))
+              (hworld.trans (by simp [FullMachine.State.charge]))
+              (hmb.trans (by simp [FullMachine.State.charge]))
+              hexp hc) hi) h
 
 /-- `FullMachine.callFun` returning `.done` is preserved identically under `drainState`
 whenever any resolved `.builtin` `callBif` commutes with `drainProc`. -/
@@ -13786,8 +13788,9 @@ theorem callFun_done_drain_of_bif
   rw [hcd1, hcd2]
   refine prepend_done_drain (fun h => ?_) hdone
   cases funVal <;> dsimp only at h ⊢
-  all_goals try exact raise_done_drain h
-  refine prepend_done_drain (fun ht => ?_) h
+  all_goals first
+    | exact raise_done_drain h
+    | refine prepend_done_drain (fun ht => ?_) h
   rename_i target captures
   cases target with
   | «local» modAtom index arity =>
@@ -13843,8 +13846,9 @@ theorem callFun_stuck_drain_of_bif
   rw [hcd1, hcd2]
   refine prepend_stuck_drain (fun h => ?_) hstuck
   cases funVal <;> dsimp only at h ⊢
-  all_goals try exact raise_stuck_drain h
-  refine prepend_stuck_drain (fun ht => ?_) h
+  all_goals first
+    | exact raise_stuck_drain h
+    | refine prepend_stuck_drain (fun ht => ?_) h
   rename_i target captures
   cases target with
   | «local» modAtom index arity =>
@@ -13940,7 +13944,7 @@ theorem liftGuard_sourceStep_done_drain
     rw [hfetch] at hdone
     rw [show (drainState s pending w').currentModule = s.currentModule from rfl,
         show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl, hfetch]
-    exact fullBeam_exec_done_drain hnw heval
+    exact fullBeam_exec_done_drain hnw (by cases ins <;> first | exact heval | trivial)
       (fun m f xs mode hd => callExt_done_drain_of_bif hbif hd)
       (fun fn xs mode hd => callFun_done_drain_of_bif hbif hd)
       (fun m f xs mode hd => apply_done_drain_of_bif hbif hd)
@@ -13953,7 +13957,7 @@ theorem liftGuard_sourceStep_done_drain
         show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl, hfetch]
     cases si with
     | reference ins =>
-      exact fullBeam_exec_done_drain hsi.1 hsi.2
+      exact fullBeam_exec_done_drain hsi.1 (by cases ins <;> first | exact hsi.2 | trivial)
         (fun m f xs mode hd => callExt_done_drain_of_bif hbif hd)
         (fun fn xs mode hd => callFun_done_drain_of_bif hbif hd)
         (fun m f xs mode hd => apply_done_drain_of_bif hbif hd)
@@ -13971,15 +13975,15 @@ theorem liftGuard_sourceStep_done_drain
         · cases hdone
     | data d =>
       dsimp only [LiftGuard.SourceData.step] at hdone
-      cases hdo : (do
+      cases (do
           let operands ← d.args.mapM (FullBeam.Src.read s.frame.regs)
           let results ← d.op.eval operands
-          s.frame.regs.writeMany d.writes results) <;> simp [hdo] at hdone
+          s.frame.regs.writeMany d.writes results) <;> simp at hdone
     | select sel =>
       dsimp only [LiftGuard.SourceSelect.step] at hdone
       cases sel.operand.read s.frame.regs <;> cases sel.readCases s.frame.regs <;>
         simp [FullMachine.jump] at hdone
-      split at hdone <;> cases hdone
+      split_ifs at hdone <;> cases hdone
     | raise r =>
       dsimp only [LiftGuard.SourceRaise.step] at hdone ⊢
       cases hr : r.reason s.frame.regs with
@@ -14066,7 +14070,7 @@ theorem liftGuard_sourceStep_stuck_drain
     rw [hfetch] at hstuck
     rw [show (drainState s pending w').currentModule = s.currentModule from rfl,
         show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl, hfetch]
-    exact fullBeam_exec_stuck_drain hnw heval
+    exact fullBeam_exec_stuck_drain hnw (by cases ins <;> first | exact heval | trivial)
       (fun m f xs mode hs => callExt_stuck_drain_of_bif hbif hs)
       (fun fn xs mode hs => callFun_stuck_drain_of_bif hbif hs)
       (fun m f xs mode hs => apply_stuck_drain_of_bif hbif hs)
@@ -14079,7 +14083,7 @@ theorem liftGuard_sourceStep_stuck_drain
         show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl, hfetch]
     cases si with
     | reference ins =>
-      exact fullBeam_exec_stuck_drain hsi.1 hsi.2
+      exact fullBeam_exec_stuck_drain hsi.1 (by cases ins <;> first | exact hsi.2 | trivial)
         (fun m f xs mode hs => callExt_stuck_drain_of_bif hbif hs)
         (fun fn xs mode hs => callFun_stuck_drain_of_bif hbif hs)
         (fun m f xs mode hs => apply_stuck_drain_of_bif hbif hs)
@@ -14108,7 +14112,7 @@ theorem liftGuard_sourceStep_stuck_drain
       rw [show (drainState s pending w').frame.regs = s.frame.regs from rfl]
       cases sel.operand.read s.frame.regs <;> cases sel.readCases s.frame.regs <;>
         simp [FullMachine.jump] at hstuck ⊢
-      split at hstuck <;> cases hstuck
+      split_ifs at hstuck <;> cases hstuck
     | raise r =>
       dsimp only [LiftGuard.SourceRaise.step] at hstuck ⊢
       rw [show (drainState s pending w').frame.regs = s.frame.regs from rfl]
