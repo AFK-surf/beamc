@@ -1546,4 +1546,39 @@ theorem blkRun_env_frame {f : BeamcCore.Opt.ssa.SsaFunction}
       (fun k hk1' hk2' => hfr k hk1' (Nat.lt_trans hk2' hlt_k))
       (fun k hk1' hk2' => hnot k hk1' (Nat.lt_trans hk2' hlt_k)))
 
+/-- `join_row` returning `true` preserves both `envOf[v]` and `readable[v]` for every value `v`
+not defined by `ins` (`verifierDestinations ins`). -/
+theorem join_row_env_readable_frame {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {f : BeamcCore.Opt.ssa.SsaFunction}
+    {ps ps' : certcheck_mach.path_check.P} {ins : BeamcCore.Opt.ssa.SsaInstr}
+    {saved saved' : alloc.vec.Vec (Std.Usize × Std.U32)}
+    (h : certcheck_mach.path_check.join_row ar f ps ins saved = ok (true, ar', ps', saved'))
+    (hdefs_sub : ∀ ar1 s3 ar2 ins args,
+      certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2) →
+      ∀ d ∈ s3.defs.val, d.1 ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins)
+    {v : Nat}
+    (hnot : ∀ d ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins, d.val ≠ v) :
+    (BeamcProofs.SsaSym.Ext.envOf ps')[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? ∧
+    ps'.readable.val[v]? = ps.readable.val[v]? := by
+  obtain ⟨_, args, ar1, s3, -, -, -, -, his, -, tk⟩ := BeamcProofs.SsaSym.Ext.join_row_true h
+  rcases tk with ⟨-, rfl, -⟩ | ⟨-, vi, i1, hd, -, henv, -, -, -, hrd, -, -⟩
+  · exact ⟨rfl, rfl⟩
+  · have hne : vi.val ≠ v :=
+      hnot vi (hdefs_sub ar1 s3 ar' ins args.deref his (vi, i1) (by rw [hd]; simp))
+    refine ⟨?_, ?_⟩
+    · rw [henv, List.getElem?_set_ne hne]
+    · rw [hrd, List.getElem?_set_ne hne]
+
+/-- `bind_params` returning `true` preserves `readable` and preserves `envOf[w]` for every value
+`w` not in `tblk.params`. -/
+theorem bind_params_env_readable_frame {f : BeamcCore.Opt.ssa.SsaFunction}
+    {ps ps' : certcheck_mach.path_check.P} {t : Std.U32} {a : Aeneas.Std.Slice Std.U32}
+    (h : certcheck_mach.path_check.bind_params f ps t a = ok (true, ps'))
+    {w : BeamcCore.Opt.ssa.ValId}
+    (hnot : ∀ tblk, f.blocks.val[t.val]? = some tblk → w ∉ tblk.params.val) :
+    (BeamcProofs.SsaSym.Ext.envOf ps')[w.val]? = (BeamcProofs.SsaSym.Ext.envOf ps)[w.val]? ∧
+    ps'.readable = ps.readable := by
+  obtain ⟨tblk, htblk, -, hrd, -, -, -, hframe, -⟩ := BeamcProofs.SsaSym.Ext.bind_params_spec h
+  exact ⟨hframe w (hnot tblk htblk), hrd⟩
+
 end BeamcProofs.CertCheck.CutWalk
