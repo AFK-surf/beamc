@@ -8274,4 +8274,65 @@ theorem callExt_stuck_drain_of_bif
     rw [hiD]
     exact hstuck
 
+/-- **Any quiet `Runtime.callBif` call commutes unconditionally with `drainProc`**:
+every non-pure BIF emits `.evBif`, which `eraseInternalEvents` preserves; every pure BIF only
+reads `process.heap` (via `bitstringSizeArgs`), never `world` or `mailbox`, and leaves `process`
+unchanged. -/
+theorem callBif_drain_of_quiet
+    {runtime : Runtime World} {proc proc' : Process World}
+    {callerMod modAtom funAtom : Nat} {args : List FullVal}
+    {out : Spec.BifOutcome} {tr : Trace}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hq : eraseInternalEvents tr = [])
+    (hc : runtime.callBif proc callerMod modAtom funAtom args = (out, proc', tr)) :
+    runtime.callBif (drainProc proc pending w') callerMod modAtom funAtom args =
+      (out, drainProc proc' pending w', tr) ∧
+    proc'.pid = proc.pid ∧ proc'.world = proc.world := by
+  have hba : runtime.bifArgs (drainProc proc pending w') modAtom funAtom args =
+      runtime.bifArgs proc modAtom funAtom args := by
+    unfold Runtime.bifArgs bitstringSizeArgs
+    cases args with
+    | nil => rfl
+    | cons a rest =>
+      cases a <;> cases rest <;> simp [drainProc]
+  unfold Runtime.callBif Runtime.bifCall Runtime.bifStep at hc ⊢
+  rw [hba]
+  cases hp : pureOutcome runtime.atomNames modAtom funAtom
+      (runtime.bifArgs proc modAtom funAtom args) with
+  | some outcome =>
+    rw [hp] at hc
+    simp only [Prod.mk.injEq] at hc
+    obtain ⟨rfl, rfl, rfl⟩ := hc
+    exact ⟨rfl, rfl, rfl⟩
+  | none =>
+    rw [hp] at hc
+    dsimp only at hc
+    simp only [Prod.mk.injEq] at hc
+    obtain ⟨rfl, rfl, rfl⟩ := hc
+    simp [eraseInternalEvents, BifRequest.event] at hq
+
+/-- Even stronger: if a `Runtime.callBif` returns a trace `tr` with `eraseInternalEvents tr = []`,
+it MUST be a pure BIF (`tr = []`, `proc' = proc`). -/
+theorem callBif_eq_self_of_quiet
+    {runtime : Runtime World} {proc proc' : Process World}
+    {callerMod modAtom funAtom : Nat} {args : List FullVal}
+    {out : Spec.BifOutcome} {tr : Trace}
+    (hq : eraseInternalEvents tr = [])
+    (hc : runtime.callBif proc callerMod modAtom funAtom args = (out, proc', tr)) :
+    proc' = proc ∧ tr = [] := by
+  unfold Runtime.callBif Runtime.bifCall Runtime.bifStep at hc
+  cases hp : pureOutcome runtime.atomNames modAtom funAtom
+      (runtime.bifArgs proc modAtom funAtom args) with
+  | some outcome =>
+    rw [hp] at hc
+    simp only [Prod.mk.injEq] at hc
+    obtain ⟨-, rfl, rfl⟩ := hc
+    exact ⟨rfl, rfl⟩
+  | none =>
+    rw [hp] at hc
+    dsimp only at hc
+    simp only [Prod.mk.injEq] at hc
+    obtain ⟨-, -, rfl⟩ := hc
+    simp [eraseInternalEvents, BifRequest.event] at hq
+
 end BeamcProofs.Top.CutEndToEndSync
