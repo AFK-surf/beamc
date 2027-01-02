@@ -449,7 +449,7 @@ fn soft_realtime_preemption_latency() {
                         x = one_reduction_of_work(x);
                         p.bump_reds(1);
                     }
-                    if p.process().ctx.reds_left >= beamc_core::abi::CONTEXT_REDS - 64 {
+                    if p.process().ctx.reds_left.get() >= beamc_core::abi::CONTEXT_REDS - 64 {
                         // A new slice started: account the previous one.
                         slices.fetch_add(1, Ordering::Relaxed);
                         let now = Instant::now();
@@ -2578,9 +2578,9 @@ fn append_copies_left_cells_onto_heap_and_charges_reductions() {
         // survives a collection intact.
         let long: Vec<Eterm> = (0..10_000).map(Eterm::small).collect();
         let long = p.list(&long);
-        let before = p.process().ctx.reds_left;
+        let before = p.process().ctx.reds_left.get();
         let joined = p.call_bif("erlang", "++", &[long, r]).unwrap();
-        let charged = before - p.process().ctx.reds_left;
+        let charged = before - p.process().ctx.reds_left.get();
         assert!(charged >= 10_000 / 16, "charged {charged} reductions");
         let root = p.push_root(joined);
         p.gc(true);

@@ -17,6 +17,7 @@
 
 mod abi_slot;
 mod account;
+mod work;
 mod alloc_info;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod asm_ctx;

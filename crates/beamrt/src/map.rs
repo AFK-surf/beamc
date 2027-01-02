@@ -690,6 +690,7 @@ pub fn from_pairs<A: TermAlloc + ?Sized>(a: &mut A, pairs: &[(Eterm, Eterm)]) ->
         // The scope ends: it does not matter what map there is.
         return make_flat(a, &[]);
     };
+    crate::work::count(pairs.len(), crate::work::ELEMENTS);
     term::sort_pairs_by_key_exact(&mut sorted);
     // The sort is stable, so equal keys stay in insertion order; keep the last of each run.
     sorted.dedup_by(|next, kept| {

@@ -4602,7 +4602,7 @@ mod tests {
         p.ctx.sched_os_sp = os_top;
         let ctx = &mut p.ctx as *mut ProcessCtx;
         let heap_top = p.ctx.heap_top;
-        let reds_left = p.ctx.reds_left;
+        let reds_left = p.ctx.reds_left.get();
 
         let call_thunk = |a: Eterm, b: Eterm, exact: u64| -> u64 {
             #[cfg(target_arch = "x86_64")]
@@ -4726,7 +4726,7 @@ mod tests {
         let mut ctx: ProcessCtx = unsafe { core::mem::zeroed() };
         ctx.sched_os_sp = os_top;
         ctx.heap_top = 0x0000_cafe_babe_0000usize as *mut u64;
-        ctx.reds_left = 1234;
+        ctx.reds_left.set(1234);
 
         // Construct terms covering both process-stack fast paths and OS-stack slow paths.
         let ref_a: [u64; 3] = [cmp_lay::REF_2_HEADER, 0xaaaa_bbbb_cccc_dddd, 0];
@@ -5744,7 +5744,7 @@ mod tests {
             p.ctx.sched_os_sp = os_sp;
             let ctx_ptr = p.ctx_ptr();
             let heap_in = p.ctx.heap_top;
-            let reds_in = p.ctx.reds_left;
+            let reds_in = p.ctx.reds_left.get();
             let ret: u64;
             #[cfg(target_arch = "x86_64")]
             unsafe {

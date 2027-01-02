@@ -877,6 +877,7 @@ pub unsafe extern "C" fn beamrt_yield(ctx: *mut ProcessCtx) -> u64 {
 extern "C" fn gc_alloc_impl(ctx: *mut ProcessCtx, need: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
     let need = need as usize;
+    crate::work::count(need, crate::work::HEAP_WORDS);
     // beamc keeps every live value in StackMap'd frame slots at a heap check; the x registers
     // only hold stale call arguments, which must not be resurrected as roots.
     p.live_x = 0;
@@ -2015,7 +2016,7 @@ extern "C" fn send_impl(ctx: *mut ProcessCtx, dest: u64, msg: u64, _move_unique:
     if crate::wasm::schedule::preempt(p) {
         return BLOCK;
     }
-    p.ctx.reds_left -= 1;
+    crate::bif::charge(p, 1);
     match scheduler::send(Some(p), Eterm(dest), Eterm(msg), false) {
         Ok(()) => msg,
         Err(_) => fail(p, Exc::badarg()),

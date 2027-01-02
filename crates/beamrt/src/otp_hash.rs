@@ -4,7 +4,9 @@ use crate::bif::{BifResult, Exc};
 use crate::process::Process;
 use crate::map::{node_entries, NodeEntries};
 use crate::scope;
-use crate::term::{boxed_view, local_ref_words, BoxedView, Eterm, InlineStack};
+use crate::term::{boxed_view, local_ref_words, BoxedView, Eterm, InlineStack, Refused};
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 use std::num::Wrapping;
 
 type Word = Wrapping<u32>;
@@ -242,6 +244,11 @@ enum Task {
     Terms(&'static [u64]),
     /// The entries of a map or of a node of one, from the one with this number on.
     Entries(Eterm, usize),
+    RecordDefinition(Eterm, usize, Word),
+    RecordSort(Eterm, Word),
+    RecordRanks(Eterm, usize, Word),
+    RecordFields(Eterm, usize),
+    RecordValues(Eterm, usize),
     Finish(Word, Word),
     EndPair,
     EndMap {
@@ -252,7 +259,34 @@ enum Task {
     },
 }
 
+// RECORD_EXT can supply the field names at runtime. Both hashes visit values in
+// atom-id order. Legacy phash also visits ranks in definition order and
+// field names in atom-id order.
+// A heap lets us sort incrementally without moving an entire run at once.
+struct RecordOrder {
+    pending: BinaryHeap<Reverse<(u32, u32)>>,
+    by_atom: Vec<u32>,
+    rank: Vec<u32>,
+}
+
+impl RecordOrder {
+    fn new(n: usize, legacy: bool) -> Result<Self, Refused> {
+        let rank_len = if legacy { n } else { 0 };
+        if n > scope::WIDE && !scope::has_room_for::<u32>(n.saturating_mul(3).saturating_add(rank_len)) {
+            return Err(Refused);
+        }
+        let mut order = Self { pending: BinaryHeap::new(), by_atom: Vec::new(), rank: Vec::new() };
+        order.pending.try_reserve_exact(n).map_err(|_| Refused)?;
+        order.by_atom.try_reserve_exact(n).map_err(|_| Refused)?;
+        order.rank.try_reserve_exact(rank_len).map_err(|_| Refused)?;
+        Ok(order)
+    }
+}
+
 struct Hash {
+    // While hashing a record’s values,
+    // other records can be nested, in the same LIFO order as the tasks.
+    orders: Vec<RecordOrder>,
     stack: InlineStack<Task>,
     /// Comes before what is on the stack.
     binary: Option<BinaryHash>,
@@ -264,6 +298,7 @@ struct Hash {
 impl Hash {
     fn new(term: Eterm, legacy: bool) -> Self {
         Self {
+            orders: Vec::new(),
             stack: InlineStack::with(Task::Term(term)),
             binary: None,
             value: word(0u32),
@@ -272,9 +307,9 @@ impl Hash {
         }
     }
 
-    /// Goes on, and returns the bytes it hashed (an integer of a list of bytes is one); `None` when it is done,
-    /// or the scope ends.
-    fn step(&mut self) -> Option<usize> {
+    /// Only an exhausted stack completes a hash. Refusal discards the
+    /// partial accumulator and cannot be mistaken for a final value.
+    fn step(&mut self) -> Result<Option<usize>, Refused> {
         if let Some(binary) = &mut self.binary {
             let before = binary.done;
             let value = binary.step();
@@ -283,10 +318,11 @@ impl Hash {
                 self.value = value;
                 self.binary = None;
             }
-            return Some(hashed);
+            return Ok(Some(hashed));
         }
-        match self.stack.pop()? {
-            Task::Term(term) => return self.term(term),
+        let Some(task) = self.stack.pop() else { return Ok(None) };
+        match task {
+            Task::Term(term) => return self.term(term).map(Some),
             Task::Terms(terms) => {
                 let simple = terms.iter().take(scope::WIDE).take_while(|&&term| Eterm(term).is_immed()).count();
                 let (simple, rest) = terms.split_at(simple);
@@ -298,9 +334,11 @@ impl Hash {
                     self.terms(rest)?;
                     hashed += self.term(Eterm(first))?;
                 }
-                return Some(hashed);
+                return Ok(Some(hashed));
             }
-            Task::Entries(node, next) => return self.entry(node, next),
+            Task::Entries(node, next) => return self.entry(node, next).map(Some),
+            Task::RecordDefinition(..) | Task::RecordSort(..) | Task::RecordRanks(..)
+            | Task::RecordFields(..) | Task::RecordValues(..) => return self.record_step(task).map(Some),
             Task::Finish(prime, value) => self.value = self.value * prime + value,
             Task::EndPair => {
                 self.xor_pairs ^= self.value;
@@ -322,42 +360,42 @@ impl Hash {
                 self.legacy = legacy;
             }
         }
-        Some(0)
+        Ok(Some(0))
     }
 
-    fn terms(&mut self, terms: &'static [u64]) -> Option<()> {
+    fn terms(&mut self, terms: &'static [u64]) -> Result<(), Refused> {
         if !terms.is_empty() {
-            self.stack.push(Task::Terms(terms)).ok()?;
+            self.stack.push(Task::Terms(terms))?;
         }
-        Some(())
+        Ok(())
     }
 
     /// Begins with the entry or the node that has the number `index` in `node`.
-    fn entry(&mut self, node: Eterm, index: usize) -> Option<usize> {
+    fn entry(&mut self, node: Eterm, index: usize) -> Result<usize, Refused> {
         let (count, key, value) = match node_entries(node) {
             NodeEntries::Flat(keys, values) => (keys.len(), keys[index], values[index]),
             NodeEntries::Collision(entries) => (entries.len(), entries[index][0], entries[index][1]),
             NodeEntries::Children(children) => {
                 let child = Eterm(children[index]);
                 if index + 1 < children.len() {
-                    self.stack.push(Task::Entries(node, index + 1)).ok()?;
+                    self.stack.push(Task::Entries(node, index + 1))?;
                 }
                 if !child.is_cons() {
-                    self.stack.push(Task::Entries(child, 0)).ok()?;
-                    return Some(0);
+                    self.stack.push(Task::Entries(child, 0))?;
+                    return Ok(0);
                 }
                 (0, child.head().0, child.tail().0)
             }
         };
         if index + 1 < count {
-            self.stack.push(Task::Entries(node, index + 1)).ok()?;
+            self.stack.push(Task::Entries(node, index + 1))?;
         }
-        self.stack.push(Task::EndPair).ok()?;
-        self.stack.push(Task::Term(Eterm(value))).ok()?;
+        self.stack.push(Task::EndPair)?;
+        self.stack.push(Task::Term(Eterm(value)))?;
         self.term(Eterm(key))
     }
 
-    fn term(&mut self, term: Eterm) -> Option<usize> {
+    fn term(&mut self, term: Eterm) -> Result<usize, Refused> {
         if term.is_map() {
             self.map(term)?;
         } else if term.is_cons() {
@@ -368,7 +406,7 @@ impl Hash {
                 self.binary = Some(BinaryHash::new(self.value, term, self.legacy));
             } else {
                 self.value = binary_hash(self.value, term, self.legacy);
-                return Some(bytes);
+                return Ok(bytes);
             }
         } else if term.is_tuple() {
             self.tuple(term.payload())?;
@@ -383,23 +421,23 @@ impl Hash {
                 self.modern_scalar(term);
             }
             if term.is_boxed() {
-                return Some(8 * term.arity());
+                return Ok(8 * term.arity());
             }
         }
-        Some(0)
+        Ok(0)
     }
 
-    fn tuple(&mut self, terms: &'static [u64]) -> Option<()> {
+    fn tuple(&mut self, terms: &'static [u64]) -> Result<(), Refused> {
         let len = word(terms.len() as u32);
         if self.legacy {
-            self.stack.push(Task::Finish(word(PRIMES[8]), len)).ok()?;
+            self.stack.push(Task::Finish(word(PRIMES[8]), len))?;
         } else {
             self.value = pair(self.value, len, word(0u32), 9);
         }
         self.terms(terms)
     }
 
-    fn map(&mut self, term: Eterm) -> Option<()> {
+    fn map(&mut self, term: Eterm) -> Result<(), Refused> {
         let size = crate::map::size(term);
         let parent = self.value;
         let legacy = self.legacy;
@@ -415,21 +453,21 @@ impl Hash {
             } else {
                 header
             };
-            return Some(());
+            return Ok(());
         }
         self.stack.push(Task::EndMap {
             parent,
             header,
             outer_xor: self.xor_pairs,
             legacy,
-        }).ok()?;
+        })?;
         self.value = word(0u32);
         self.xor_pairs = word(0u32);
         self.legacy = false;
-        self.stack.push(Task::Entries(term, 0)).ok()
+        self.stack.push(Task::Entries(term, 0))
     }
 
-    fn list(&mut self, mut list: Eterm) -> Option<usize> {
+    fn list(&mut self, mut list: Eterm) -> Result<usize, Refused> {
         let mut bytes = 0;
         let mut chunk = 0u32;
         let mut count = 0;
@@ -451,6 +489,12 @@ impl Hash {
             }
             bytes += 1;
             list = list.tail();
+            // Modern byte-list groups have four bytes. Resume between
+            // groups, keeping the legacy tail marker for the last group.
+            if bytes == HASH_CHUNK && list.is_cons() {
+                self.stack.push(Task::Term(list))?;
+                return Ok(bytes);
+            }
         }
         if count > 0 {
             self.value = pair(self.value, word(chunk), word(0u32), 4);
@@ -458,20 +502,20 @@ impl Hash {
         if list.is_cons() {
             let tail = list.tail();
             if self.legacy && !tail.is_cons() {
-                self.stack.push(Task::Finish(word(PRIMES[7]), word(0u32))).ok()?;
+                self.stack.push(Task::Finish(word(PRIMES[7]), word(0u32)))?;
             }
-            self.stack.push(Task::Term(tail)).ok()?;
-            self.stack.push(Task::Term(list.head())).ok()?;
+            self.stack.push(Task::Term(tail))?;
+            self.stack.push(Task::Term(list.head()))?;
         } else {
             if self.legacy {
-                self.stack.push(Task::Finish(word(PRIMES[7]), word(0u32))).ok()?;
+                self.stack.push(Task::Finish(word(PRIMES[7]), word(0u32)))?;
             }
-            self.stack.push(Task::Term(list)).ok()?;
+            self.stack.push(Task::Term(list))?;
         }
-        Some(bytes)
+        Ok(bytes)
     }
 
-    fn function(&mut self, term: Eterm) -> Option<()> {
+    fn function(&mut self, term: Eterm) -> Result<(), Refused> {
         let legacy = self.legacy;
         let h = self.value;
         match boxed_view(term) {
@@ -511,61 +555,99 @@ impl Hash {
             }
             _ => {}
         }
-        Some(())
+        Ok(())
     }
 
-    fn record(&mut self, term: Eterm) -> Option<()> {
-        let fields = crate::record::field_atoms(term);
-        let size = fields.len();
-        let exported = Eterm::from_bool(crate::record::exported(term));
-        let identity = [crate::record::module(term), crate::record::name(term), exported];
-        // As that of a tuple.
-        let mut definition = Hash::new(Eterm::NIL, false);
-        definition.value = pair(word(0u32), word((identity.len() + size) as u32), word(0u32), 9);
-        for atom in identity {
-            definition.modern_scalar(atom);
+    fn record(&mut self, term: Eterm) -> Result<(), Refused> {
+        let size = crate::record::field_count(term);
+        let mut definition = pair(word(0u32), word((3 + size) as u32), word(0u32), 9);
+        for atom in record_identity(term) {
+            definition = modern_atom(definition, atom);
         }
-        for fields in fields.chunks(scope::WIDE) {
-            if size > scope::WIDE && !scope::pass(fields.len()) {
-                return None;
+        scope::push(&mut self.orders, RecordOrder::new(size, self.legacy)?)?;
+        self.stack.push(Task::RecordDefinition(term, 0, definition))
+    }
+
+    // One task visits at most one field. Only values can contain another
+    // term to traverse. Queue it above the continuation, never recurse.
+    fn record_step(&mut self, task: Task) -> Result<usize, Refused> {
+        use crate::record::{field, field_count, value};
+        match task {
+            Task::RecordDefinition(t, i, mut definition) => {
+                let n = field_count(t);
+                if i < n {
+                    let atom = field(t, i);
+                    definition = modern_atom(definition, atom);
+                    let order = self.orders.last_mut().unwrap();
+                    order.pending.push(Reverse((atom.atom_id(), i as u32)));
+                    if self.legacy {
+                        order.rank.push(0);
+                    }
+                    self.stack.push(Task::RecordDefinition(t, i + 1, definition))?;
+                    return Ok(field_cost(atom));
+                }
+                self.stack.push(Task::RecordSort(t, definition))?;
             }
-            for &field in fields {
-                definition.modern_scalar(Eterm(field));
+            Task::RecordSort(t, definition) => {
+                let order = self.orders.last_mut().unwrap();
+                if let Some(Reverse((_, i))) = order.pending.pop() {
+                    if self.legacy {
+                        order.rank[i as usize] = order.by_atom.len() as u32;
+                    }
+                    order.by_atom.push(i);
+                    self.stack.push(Task::RecordSort(t, definition))?;
+                    // Each removal descends at most the height of the heap.
+                    return Ok(BYTES_PER_STEP * field_count(t).ilog2() as usize);
+                }
+                order.pending = BinaryHeap::new();
+                if self.legacy {
+                    self.stack.push(Task::RecordRanks(t, 0, definition))?;
+                } else {
+                    self.value = pair(self.value, word(field_count(t) as u32), definition, 23);
+                    self.stack.push(Task::RecordValues(t, 0))?;
+                }
             }
+            Task::RecordRanks(t, i, definition) => {
+                let order = self.orders.last_mut().unwrap();
+                if let Some(&rank) = order.rank.get(i) {
+                    self.legacy_scalar(Eterm::small(i64::from(rank)));
+                    self.stack.push(Task::RecordRanks(t, i + 1, definition))?;
+                } else {
+                    // OTP stores the field order as a tuple, even at arity zero.
+                    self.value = self.value * word(PRIMES[8]) + word(i as u32);
+                    self.legacy_scalar(Eterm::small(i64::from(definition.0)));
+                    for atom in record_identity(t) {
+                        self.legacy_scalar(atom);
+                    }
+                    self.stack.push(Task::RecordFields(t, 0))?;
+                }
+            }
+            Task::RecordFields(t, i) => {
+                let order = self.orders.last().unwrap();
+                if let Some(&index) = order.by_atom.get(i) {
+                    let atom = field(t, index as usize);
+                    self.legacy_scalar(atom);
+                    self.stack.push(Task::RecordFields(t, i + 1))?;
+                    return Ok(field_cost(atom));
+                }
+                self.value = self.value * word(PRIMES[8]) + word(i as u32 + 5);
+                self.stack.push(Task::RecordValues(t, 0))?;
+            }
+            Task::RecordValues(t, i) => {
+                let order = self.orders.last().unwrap();
+                if let Some(&index) = order.by_atom.get(i) {
+                    self.stack.push(Task::RecordValues(t, i + 1))?;
+                    self.stack.push(Task::Term(value(t, index as usize)))?;
+                } else {
+                    self.orders.pop();
+                    if self.legacy {
+                        self.value = self.value * word(PRIMES[14]) + word(i as u32 + 1);
+                    }
+                }
+            }
+            _ => unreachable!(),
         }
-        if !self.legacy {
-            self.value = pair(self.value, word(size as u32), definition.value, 23);
-            return self.terms(crate::record::values(term));
-        }
-        if size > scope::WIDE && !scope::has_room_for::<[usize; 2]>(size) {
-            return None;
-        }
-        // OTP keeps the definition's keys in atom index order.
-        let mut by_atom: Vec<usize> = (0..size).collect();
-        by_atom.sort_by_key(|&i| Eterm(fields[i]).atom_id());
-        self.stack.push(Task::Finish(word(PRIMES[14]), word(size as u32 + 1))).ok()?;
-        for &index in by_atom.iter().rev() {
-            self.stack.push(Task::Term(crate::record::value(term, index))).ok()?;
-        }
-        self.stack.push(Task::Finish(word(PRIMES[8]), word(size as u32 + 5))).ok()?;
-        for &index in by_atom.iter().rev() {
-            self.stack.push(Task::Term(Eterm(fields[index]))).ok()?;
-        }
-        for term in [exported, identity[1], identity[0], Eterm::small(i64::from(definition.value.0))] {
-            self.stack.push(Task::Term(term)).ok()?;
-        }
-        if size == 0 {
-            return self.stack.push(Task::Term(Eterm::NIL)).ok();
-        }
-        let mut order = vec![0; size];
-        for (index, &field) in by_atom.iter().enumerate() {
-            order[field] = index;
-        }
-        self.stack.push(Task::Finish(word(PRIMES[8]), word(size as u32))).ok()?;
-        for &index in order.iter().rev() {
-            self.stack.push(Task::Term(Eterm::small(index as i64))).ok()?;
-        }
-        Some(())
+        Ok(0)
     }
 
     fn legacy_scalar(&mut self, term: Eterm) {
@@ -629,12 +711,7 @@ impl Hash {
                 }
             }
         } else if term.is_atom() {
-            let value = atom_hash(term);
-            h = if h == zero {
-                value
-            } else {
-                pair(h, value, zero, 3)
-            };
+            h = modern_atom(h, term);
         } else if term.is_nil() {
             h = if h == zero {
                 word(3_468_870_702u32)
@@ -656,6 +733,20 @@ impl Hash {
         }
         self.value = h;
     }
+}
+
+fn record_identity(t: Eterm) -> [Eterm; 3] {
+    [crate::record::module(t), crate::record::name(t), Eterm::from_bool(crate::record::exported(t))]
+}
+
+fn modern_atom(h: Word, atom: Eterm) -> Word {
+    let value = atom_hash(atom);
+    if h.0 == 0 { value } else { pair(h, value, word(0u32), 3) }
+}
+
+// Every field includes one atom lookup. A long name also pays for its bytes.
+fn field_cost(atom: Eterm) -> usize {
+    crate::atom::name(atom.atom_id()).map_or(0, str::len) + BYTES_PER_STEP * (ELEMS_PER_RED - 1)
 }
 
 fn legacy_bytes(hash: Word, bytes: &[u8], prime: usize) -> Word {
@@ -680,12 +771,12 @@ fn hash(p: &mut Process, args: &[Eterm], legacy: bool) -> BifResult {
     let mut hash = crate::bif::take_trap::<Hash>(p, HASH_TRAP)
         .map_or_else(|| Hash::new(args[0], legacy), |state| *state);
     let mut steps = 0;
-    while let Some(bytes) = hash.step() {
+    while let Some(bytes) = hash.step()? {
         steps += 1 + bytes / BYTES_PER_STEP;
         if steps >= ELEMS_PER_RED {
             crate::bif::charge(p, (steps / ELEMS_PER_RED) as i64);
             steps %= ELEMS_PER_RED;
-            if p.ctx.reds_left <= 0 && !(hash.binary.is_none() && hash.stack.is_empty()) {
+            if p.ctx.reds_left.get() <= 0 && !(hash.binary.is_none() && hash.stack.is_empty()) {
                 return Err(crate::bif::set_trap(p, HASH_TRAP, hash));
             }
         }
@@ -703,8 +794,18 @@ pub(crate) fn phash2(p: &mut Process, args: &[Eterm]) -> BifResult {
 }
 
 /// Unreduced portable hash for the synchronous NIF API.
-pub(crate) fn phash2_raw(term: Eterm) -> u32 {
+pub(crate) fn phash2_raw(term: Eterm) -> Result<u32, Refused> {
     let mut hash = Hash::new(term, false);
-    while hash.step().is_some() {}
-    hash.value.0
+    // A synchronous NIF has no BIF continuation. Poll the scope instead.
+    let mut steps = 0;
+    while let Some(bytes) = hash.step()? {
+        steps += 1 + bytes / BYTES_PER_STEP;
+        if steps >= scope::WIDE {
+            if !scope::pass(steps) {
+                return Err(Refused);
+            }
+            steps = 0;
+        }
+    }
+    Ok(hash.value.0)
 }

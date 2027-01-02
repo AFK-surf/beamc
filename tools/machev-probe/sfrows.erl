@@ -350,6 +350,9 @@ bif_direct_rows8() ->
     {bif_direct_rows8, Alone, Bothered =:= Alone, N, Why}.
 %% a slice is 4,000 reductions; 100 are about 1,600 elements
 few_reductions(F) ->
+    %% The first resume may settle returns from the setup (e.g. lists_seq).
+    %% Yield once at the same depth before spending the fresh quantum.
+    erlang:yield(),
     erlang:yield(),
     erlang:bump_reductions(id(3900)),
     try F() catch error:R -> R end.

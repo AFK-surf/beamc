@@ -190,11 +190,11 @@ pub type BifResult = Result<Eterm, Exc>;
 pub type BifFn = fn(&mut Process, &[Eterm]) -> BifResult;
 
 /// Reductions charged per BIF call and per chunk of list elements in long BIFs.
-pub(crate) const ELEMS_PER_RED: usize = 16;
+pub(crate) const ELEMS_PER_RED: usize = crate::work::ELEMENTS;
 
 #[inline]
 pub(crate) fn charge(p: &mut Process, reds: i64) {
-    p.ctx.reds_left = p.ctx.reds_left.saturating_sub(reds);
+    crate::account::charge_running(Some(&p.ctx), reds);
 }
 
 // ------------------------------------------------------------------------------------------
@@ -399,8 +399,12 @@ fn charlist_to_string(t: Eterm, most: usize) -> Option<String> {
         cur = cur.tail();
         count += 1;
     }
+    if !crate::scope::pass_wide(count) {
+        return None;
+    }
+    crate::work::after_pass(count, crate::work::ELEMENTS, count > crate::scope::WIDE);
     // SAFETY: it was made of characters.
-    (crate::scope::pass_wide(count) && cur.is_nil()).then(|| unsafe { String::from_utf8_unchecked(s) })
+    cur.is_nil().then(|| unsafe { String::from_utf8_unchecked(s) })
 }
 
 /// Text of a charlist, binary (UTF-8) or atom.
@@ -431,6 +435,7 @@ pub(crate) fn as_usize(t: Eterm) -> Result<usize, Exc> {
 }
 
 fn parse_float_text(s: &str) -> Option<f64> {
+    crate::work::count(s.len(), crate::work::SCAN_BYTES);
     // Erlang requires digits on both sides of the dot.
     let b = s.as_bytes();
     let dot = s.find('.')?;
@@ -558,14 +563,14 @@ fn b_floor(p: &mut Process, a: &[Eterm]) -> BifResult {
     rounding(p, a[0], f64::floor)
 }
 fn b_max(_: &mut Process, a: &[Eterm]) -> BifResult {
-    Ok(if term::cmp(a[0], a[1]) == std::cmp::Ordering::Less {
+    Ok(if term::work_cmp(a[0], a[1], false) == std::cmp::Ordering::Less {
         a[1]
     } else {
         a[0]
     })
 }
 fn b_min(_: &mut Process, a: &[Eterm]) -> BifResult {
-    Ok(if term::cmp(a[1], a[0]) == std::cmp::Ordering::Less {
+    Ok(if term::work_cmp(a[1], a[0], false) == std::cmp::Ordering::Less {
         a[1]
     } else {
         a[0]
@@ -579,14 +584,14 @@ macro_rules! cmp_bif {
         }
     };
 }
-cmp_bif!(b_eq, term::eq);
-cmp_bif!(b_ne, |x, y| !term::eq(x, y));
-cmp_bif!(b_eqx, term::eq_exact);
-cmp_bif!(b_nex, |x, y| !term::eq_exact(x, y));
-cmp_bif!(b_lt, |x, y| term::cmp(x, y) == std::cmp::Ordering::Less);
-cmp_bif!(b_gt, |x, y| term::cmp(x, y) == std::cmp::Ordering::Greater);
-cmp_bif!(b_le, |x, y| term::cmp(x, y) != std::cmp::Ordering::Greater);
-cmp_bif!(b_ge, |x, y| term::cmp(x, y) != std::cmp::Ordering::Less);
+cmp_bif!(b_eq, |x, y| term::work_cmp(x, y, false).is_eq());
+cmp_bif!(b_ne, |x, y| !term::work_cmp(x, y, false).is_eq());
+cmp_bif!(b_eqx, |x, y| term::work_cmp(x, y, true).is_eq());
+cmp_bif!(b_nex, |x, y| !term::work_cmp(x, y, true).is_eq());
+cmp_bif!(b_lt, |x, y| term::work_cmp(x, y, false) == std::cmp::Ordering::Less);
+cmp_bif!(b_gt, |x, y| term::work_cmp(x, y, false) == std::cmp::Ordering::Greater);
+cmp_bif!(b_le, |x, y| term::work_cmp(x, y, false) != std::cmp::Ordering::Greater);
+cmp_bif!(b_ge, |x, y| term::work_cmp(x, y, false) != std::cmp::Ordering::Less);
 
 fn b_not(_: &mut Process, a: &[Eterm]) -> BifResult {
     Ok(Eterm::from_bool(!bool_arg(a[0])?))
@@ -753,7 +758,7 @@ fn b_tuple_to_list(p: &mut Process, a: &[Eterm]) -> BifResult {
         state.list = heap::make_list_with_tail(p, &elems[start..state.end], state.list);
         state.end = start;
         charge(p, 1);
-        if p.ctx.reds_left <= 0 && state.end != 0 {
+        if p.ctx.reds_left.get() <= 0 && state.end != 0 {
             return Err(set_trap(p, BIF_TUPLE_TO_LIST, state));
         }
     }
@@ -1011,7 +1016,7 @@ pub(crate) fn budget_chunk(p: &mut Process, steps: &mut usize) -> bool {
     *steps += 1;
     if (*steps).is_multiple_of(ELEMS_PER_RED) {
         charge(p, 1);
-        return p.ctx.reds_left <= 0;
+        return p.ctx.reds_left.get() <= 0;
     }
     false
 }
@@ -1089,7 +1094,7 @@ fn b_reverse2(p: &mut Process, a: &[Eterm]) -> BifResult {
         if steps.is_multiple_of(ELEMS_PER_RED) {
             p.ctx.set_heap_top(top);
             charge(p, 1);
-            if p.ctx.reds_left <= 0 && st.cur.is_cons() {
+            if p.ctx.reds_left.get() <= 0 && st.cur.is_cons() {
                 return Err(set_trap(p, BIF_REVERSE, st));
             }
         }
@@ -1619,7 +1624,7 @@ pub(crate) fn bytes_to_list(
         state.end = first;
         if bytes.len() == BYTES_PER_RED {
             charge(p, 1);
-            if p.ctx.reds_left <= 0 && state.end > state.first {
+            if p.ctx.reds_left.get() <= 0 && state.end > state.first {
                 return Err(set_trap(p, BIF_BINARY_TO_LIST, state));
             }
         }
@@ -2028,7 +2033,7 @@ fn short_iolist_to_binary(p: &mut Process, mut cur: Eterm) -> BifResult {
     // Leave the step that can exhaust the budget to the preemptible walker.
     let reductions = p
         .ctx
-        .reds_left
+        .reds_left.get()
         .clamp(1, (1 + INLINE_IOLIST_STEPS / ELEMS_PER_RED) as i64)
         as usize;
     let limit = INLINE_IOLIST_STEPS.min(reductions * ELEMS_PER_RED - 1);
@@ -2144,7 +2149,7 @@ fn iolist_to_output(p: &mut Process, data: Eterm, iovec: bool) -> BifResult {
             heap::make_list(p, &[data])
         });
     }
-    if !iovec && p.trap.is_none() && p.ctx.reds_left > 0 {
+    if !iovec && p.trap.is_none() && p.ctx.reds_left.get() > 0 {
         return short_iolist_to_binary(p, data);
     }
     let mut st = take_trap::<IoState>(p, BIF_IOLIST)
@@ -2198,7 +2203,7 @@ fn continue_iolist(
                 let (bytes, shift) = crate::binary::iolist_bytes(cur).ok_or_else(Exc::badarg)?;
                 if st.append_binary(p, cur, bytes, shift, iovec)? {
                     charge(p, 1);
-                    if p.ctx.reds_left <= 0
+                    if p.ctx.reds_left.get() <= 0
                         || (st.needs_presize() && !st.presize(p, cur, iovec)?)
                     {
                         st.stack.push(cur)?;
@@ -2477,11 +2482,11 @@ fn build_map(p: &mut Process, source: MapInput) -> BifResult {
     while let Some((key, value)) = state.source.next()? {
         state.builder.insert(key, value);
         charge(p, 1);
-        if p.ctx.reds_left <= 0 {
+        if p.ctx.reds_left.get() <= 0 {
             return Err(set_trap(p, BIF_MAP_BUILD, state));
         }
     }
-    let budget = p.ctx.reds_left.max(1) as usize;
+    let budget = p.ctx.reds_left.get().max(1) as usize;
     let (work, done) = state.builder.step(p, budget);
     charge(p, work as i64);
     match done {
@@ -2930,7 +2935,7 @@ fn save_calls(p: &mut Process, value: Eterm) -> BifResult {
     });
     let old = std::mem::replace(&mut p.call_history, buffer);
     if old.is_none() == (size > 0) {
-        p.ctx.reds_left = 0;
+        p.ctx.reds_left.set(0);
     }
     Ok(Eterm::small(old.map_or(0, |history| history.size) as i64))
 }
@@ -3106,7 +3111,7 @@ fn request_gc(p: &mut Process, major: bool) -> BifResult {
 fn b_yield(p: &mut Process, _: &[Eterm]) -> BifResult {
     // The switch comes at the next reduction check, after a message `p` may send itself first.
     scheduler::send_late_downs(p);
-    p.ctx.reds_left = 0;
+    p.ctx.reds_left.set(0);
     Ok(Eterm::TRUE)
 }
 // ---- process dictionary ----
@@ -3120,13 +3125,8 @@ fn b_get1(p: &mut Process, a: &[Eterm]) -> BifResult {
 }
 
 pub(crate) fn dictionary_list(p: &mut Process) -> Eterm {
-    let mut list = Eterm::NIL;
     let entries = p.dict.snapshot(|pair| pair);
-    for (key, value) in entries.into_iter().rev() {
-        let item = heap::make_tuple(p, &[key, value]);
-        list = heap::make_cons(p, item, list);
-    }
-    list
+    heap::make_pair_list(p, entries.into_iter(), false)
 }
 
 fn b_get0(p: &mut Process, _: &[Eterm]) -> BifResult {
@@ -5488,7 +5488,7 @@ mod tests {
             crate::process::MIN_HEAP_SIZE,
             crate::asm_ctx::alloc_stack(64 * 1024),
         );
-        p.ctx.reds_left = i64::MAX / 4;
+        p.ctx.reds_left.set(i64::MAX / 4);
         for n in [3usize, 40] {
             let pairs: Vec<(Eterm, Eterm)> = (0..n as i64)
                 .map(|i| (Eterm::small(i * 7 - 100), Eterm::small(1000 + i)))
@@ -5507,8 +5507,8 @@ mod tests {
                 assert_eq!(term::cmp(lit, runtime), core::cmp::Ordering::Equal, "{label}: cmp");
                 assert_eq!(term::hash_term(lit, 0), term::hash_term(runtime, 0), "{label}: hash");
                 assert_eq!(
-                    crate::otp_hash::phash2_raw(lit),
-                    crate::otp_hash::phash2_raw(runtime),
+                    crate::otp_hash::phash2_raw(lit).unwrap(),
+                    crate::otp_hash::phash2_raw(runtime).unwrap(),
                     "{label}: phash2"
                 );
                 for (k, v) in &pairs {
@@ -5632,7 +5632,7 @@ mod tests {
             let list = heap::make_list(&mut p, &elems);
             let mut slices = 0;
             let reversed = loop {
-                p.ctx.reds_left = 1;
+                p.ctx.reds_left.set(1);
                 let top = p.ctx.heap_top() as usize;
                 match b_reverse2(&mut p, &[list, Eterm::NIL]) {
                     Ok(reversed) => break reversed,
@@ -5677,9 +5677,9 @@ mod tests {
         let mut expected = vec![8];
         expected.extend(std::iter::repeat_n(7, ELEMS_PER_RED * 2));
         expected.extend([9; 520]);
-        p.ctx.reds_left = 1;
+        p.ctx.reds_left.set(1);
         assert_eq!(b_iolist_to_binary(&mut p, &[data]), Err(Exc::trap()));
-        p.ctx.reds_left = abi::CONTEXT_REDS;
+        p.ctx.reds_left.set(abi::CONTEXT_REDS);
         let out = b_iolist_to_binary(&mut p, &[data]).expect("valid trapped iolist");
         assert_eq!(crate::binary::as_bytes(out), Some(expected.as_slice()));
 
@@ -5709,23 +5709,23 @@ mod tests {
         let data = heap::make_list(&mut p, &elements);
 
         // The last cons spends one reduction, with the binary still pending.
-        p.ctx.reds_left = 1;
+        p.ctx.reds_left.set(1);
         assert_eq!(b_iolist_to_iovec(&mut p, &[data]), Err(Exc::trap()));
-        assert_eq!(p.ctx.reds_left, 0);
+        assert_eq!(p.ctx.reds_left.get(), 0);
         let mut saved = take_trap::<IoState>(&mut p, BIF_IOLIST).expect("iolist trap");
         assert_eq!(saved.out.inline_values(), &[9; ELEMS_PER_RED - 1]);
         assert!(saved.segments.is_empty());
         assert_eq!(saved.stack.pop(), Some(large));
         saved.stack.push(large).unwrap();
         assert_eq!(set_trap(&mut p, BIF_IOLIST, *saved), Exc::trap());
-        p.ctx.reds_left = 1;
+        p.ctx.reds_left.set(1);
         let segments = b_iolist_to_iovec(&mut p, &[data]).expect("resumed iovec");
         let segments: Vec<_> = segments.list_iter().collect();
         assert_eq!(segments.len(), 3);
         assert_eq!(crate::binary::as_bytes(segments[0]), Some(&[9; ELEMS_PER_RED - 1][..]));
         assert_eq!(segments[1], large);
         assert_eq!(crate::binary::as_bytes(segments[2]), Some(&[8][..]));
-        assert_eq!(p.ctx.reds_left, 1);
+        assert_eq!(p.ctx.reds_left.get(), 1);
 
         // A fractional binary fails during head validation, before its cons
         // can consume the last reduction and trap.
@@ -5733,9 +5733,9 @@ mod tests {
         elements[ELEMS_PER_RED - 1] = partial;
         let bad = heap::make_list(&mut p, &elements);
         for convert in [b_iolist_to_iovec, b_iolist_to_binary] {
-            p.ctx.reds_left = 1;
+            p.ctx.reds_left.set(1);
             assert_eq!(convert(&mut p, &[bad]), Err(Exc::badarg()));
-            assert_eq!(p.ctx.reds_left, 1);
+            assert_eq!(p.ctx.reds_left.get(), 1);
             assert!(p.trap.is_none());
         }
     }
@@ -5760,7 +5760,7 @@ mod tests {
                 cells.push(heap::make_list(&mut p, &[Eterm::small(i), Eterm::small(255 - i)]));
             }
             let data = heap::make_list(&mut p, &cells);
-            p.ctx.reds_left = 1000;
+            p.ctx.reds_left.set(1000);
             let mut result = continue_iolist(
                 &mut p,
                 IoState::new(IoBuffer::new(), InlineStack::new(), sizing),
@@ -5776,7 +5776,7 @@ mod tests {
                     .as_ref()
                     .and_then(|trap| trap.saved::<IoState>())
                     .is_some_and(|st| !matches!(st.presize, Presize::Pending));
-                p.ctx.reds_left = 1000;
+                p.ctx.reds_left.set(1000);
                 result = b_iolist_to_binary(&mut p, &[data]);
                 slices += 1;
             }
@@ -5796,7 +5796,7 @@ mod tests {
     #[test]
     fn iolist_short_handoff_preserves_output_and_reductions() {
         fn run(p: &mut Process, data: Eterm, short: bool) -> (Result<Vec<u8>, Exc>, Vec<i64>) {
-            p.ctx.reds_left = 4;
+            p.ctx.reds_left.set(4);
             let mut result = if short {
                 b_iolist_to_binary(p, &[data])
             } else {
@@ -5808,11 +5808,11 @@ mod tests {
                     false,
                 )
             };
-            let mut remaining = vec![p.ctx.reds_left];
+            let mut remaining = vec![p.ctx.reds_left.get()];
             while result == Err(Exc::trap()) {
-                p.ctx.reds_left = 1;
+                p.ctx.reds_left.set(1);
                 result = b_iolist_to_binary(p, &[data]);
-                remaining.push(p.ctx.reds_left);
+                remaining.push(p.ctx.reds_left.get());
             }
             (
                 result.map(|bin| crate::binary::as_bytes(bin).unwrap().to_vec()),
@@ -5963,10 +5963,10 @@ mod tests {
             for _ in 0..depth {
                 cur = heap::make_list(&mut p, &[cur, Eterm::small(b'!' as i64)]);
             }
-            p.ctx.reds_left = 10_000;
+            p.ctx.reds_left.set(10_000);
             let mut res = b_iolist_to_binary(&mut p, &[cur]);
             while res == Err(Exc::trap()) {
-                p.ctx.reds_left = 10_000;
+                p.ctx.reds_left.set(10_000);
                 res = b_iolist_to_binary(&mut p, &[cur]);
             }
             let out = res.expect("deeply nested iolist");

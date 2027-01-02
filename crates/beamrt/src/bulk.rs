@@ -35,10 +35,12 @@ use crate::process::Process;
 use crate::scope::Out;
 use crate::term::Eterm;
 
-/// Bytes copied or compared per reduction: a 4000-reduction slice moves 4 MiB.
-pub(crate) const COPY_BYTES_PER_RED: usize = 1024;
+/// Bytes copied or compared per reduction, shared with binary construction.
+pub(crate) const COPY_BYTES_PER_RED: usize = crate::work::BYTES;
 /// Bytes handled between budget checks.
-const CHUNK: usize = 64 * COPY_BYTES_PER_RED;
+const CHUNK: usize = 64 * 1024;
+/// Bound stack usage for unaligned comparisons independently of pricing.
+const COMPARE_BYTES: usize = 1024;
 
 /// How an output whose length the input determines (`list_to_bitstring/1`, the large-output
 /// path of `iolist_to_binary/1`) gets its buffer.
@@ -194,7 +196,7 @@ impl OutBuf {
         if self.chunks.is_none() {
             return Ok(true);
         }
-        let mut budget = p.ctx.reds_left.max(1) as usize;
+        let mut budget = p.ctx.reds_left.get().max(1) as usize;
         let before = budget;
         let joined = self.join(&mut budget);
         charge(p, (before - budget) as i64);
@@ -229,7 +231,7 @@ pub(crate) fn exact_vec(len: usize) -> Result<Vec<u8>, Exc> {
 /// Charges `bytes` of copying or comparing; true when the slice is used up.
 fn spend(p: &mut Process, bytes: usize) -> bool {
     charge(p, bytes.div_ceil(COPY_BYTES_PER_RED) as i64);
-    p.ctx.reds_left <= 0
+    p.ctx.reds_left.get() <= 0
 }
 
 /// Writes whole bytes `from..from + dst.len()` of bitstring `t` to `dst`, at any bit offset.
@@ -541,7 +543,7 @@ fn spend_cells(p: &mut Process, steps: &mut usize, cells: usize) -> bool {
     }
     charge(p, (*steps / ELEMS_PER_RED) as i64);
     *steps %= ELEMS_PER_RED;
-    p.ctx.reds_left <= 0
+    p.ctx.reds_left.get() <= 0
 }
 
 /// List cells the first call of `iolist_size/1` walks with the original unchecked loop
@@ -818,10 +820,10 @@ pub(crate) fn common_affix(p: &mut Process, a: &[Eterm], suffix: bool) -> BifRes
     if state.same == usize::MAX {
         state.next = others;
     }
-    let mut first = [0; COPY_BYTES_PER_RED];
-    let mut other = [0; COPY_BYTES_PER_RED];
+    let mut first = [0; COMPARE_BYTES];
+    let mut other = [0; COMPARE_BYTES];
     while state.done < state.limit {
-        let n = (state.limit - state.done).min(COPY_BYTES_PER_RED);
+        let n = (state.limit - state.done).min(COMPARE_BYTES);
         let done = state.done;
         let at = |b: Eterm| {
             if suffix {
@@ -873,13 +875,13 @@ mod tests {
     const MIB: usize = 1 << 20;
 
     fn process() -> Process {
-        let mut p = Process::new(
+        let p = Process::new(
             990_400,
             crate::process::Entry::Rust(None),
             crate::process::MIN_HEAP_SIZE,
             crate::asm_ctx::alloc_stack(64 * 1024),
         );
-        p.ctx.reds_left = i64::MAX;
+        p.ctx.reds_left.set(i64::MAX);
         p
     }
 
@@ -898,7 +900,7 @@ mod tests {
             let list = heap::make_list(&mut p, &cells);
             let mut slices = 0;
             let out = loop {
-                p.ctx.reds_left = 1000;
+                p.ctx.reds_left.set(1000);
                 match list_to_bitstring_sized(&mut p, &[list], sizing) {
                     Ok(t) => break t,
                     Err(e) => assert_eq!(e, Exc::trap(), "{sizing:?}"),
@@ -958,7 +960,7 @@ mod tests {
         let idx = crate::bif::lookup(crate::atom::atom(m), crate::atom::atom(f), args.len())
             .expect("registered BIF");
         loop {
-            p.ctx.reds_left = reds;
+            p.ctx.reds_left.set(reds);
             match crate::bif::call(p, idx, args) {
                 Ok(t) => return t,
                 Err(e) if e.is_trap() => {}

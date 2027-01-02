@@ -476,6 +476,7 @@ impl RcBinary {
     /// and keeps header + payload contiguous in cache.
     pub fn try_from_slice_inline(bytes: &[u8]) -> Option<*mut RcBinary> {
         let rc = Self::try_alloc_inline_uninit(bytes.len())?;
+        crate::work::count(bytes.len(), crate::work::BYTES);
         if !bytes.is_empty() {
             // SAFETY: `(*rc).data()` is valid for `bytes.len()` writable bytes.
             unsafe {
@@ -493,6 +494,7 @@ impl RcBinary {
     /// Copies `bytes` into a new `malloc`-backed binary (`None` on OOM).
     pub fn try_from_slice(bytes: &[u8]) -> Option<*mut RcBinary> {
         let b = Self::alloc(bytes.len())?;
+        crate::work::count(bytes.len(), crate::work::BYTES);
         // SAFETY: freshly allocated with `bytes.len()` capacity.
         unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), (*b).data(), bytes.len()) };
         Some(b)
@@ -1022,6 +1024,7 @@ pub fn to_bytes(t: Eterm) -> Vec<u8> {
         if s.len() > scope::WIDE_BYTES && !scope::has_room(s.len()) {
             return Vec::new();
         }
+        crate::work::count(s.len(), crate::work::BYTES);
         return s.to_vec();
     }
     let (b, off, size) = parts(t);
@@ -1029,6 +1032,7 @@ pub fn to_bytes(t: Eterm) -> Vec<u8> {
     if bytes > scope::WIDE_BYTES && !(scope::has_room(bytes) && scope::pass(bytes / 8)) {
         return Vec::new();
     }
+    crate::work::after_pass(bytes, crate::work::BYTES, bytes > scope::WIDE_BYTES);
     let mut out = Vec::with_capacity(bytes);
     let mut i = 0;
     while i + 8 <= size {
@@ -1058,6 +1062,10 @@ pub(crate) fn eq_bytes(a: &[u8], b: &[u8]) -> bool {
 }
 
 pub fn cmp_bitstrings(a: Eterm, b: Eterm) -> Ordering {
+    cmp_bits::<false>(a, b)
+}
+
+pub(crate) fn cmp_bits<const COUNT: bool>(a: Eterm, b: Eterm) -> Ordering {
     let (ba, oa, sa) = parts(a);
     let (bb, ob, sb) = parts(b);
     let mut i = 0;
@@ -1068,15 +1076,25 @@ pub fn cmp_bitstrings(a: Eterm, b: Eterm) -> Ordering {
         if n > 0 {
             let xa = unsafe { core::slice::from_raw_parts(ba.add((oa / 8) as usize), n) };
             let xb = unsafe { core::slice::from_raw_parts(bb.add((ob / 8) as usize), n) };
-            let o = cmp_bytes(xa, xb);
-            if o != Ordering::Equal {
-                return o;
+            if COUNT && n >= crate::work::SCAN_BYTES {
+                for (a, b) in xa.chunks(4096).zip(xb.chunks(4096)) {
+                    crate::work::count(a.len(), crate::work::SCAN_BYTES);
+                    let o = a.cmp(b);
+                    if o != Ordering::Equal {
+                        return o;
+                    }
+                }
+            } else {
+                let o = cmp_bytes(xa, xb);
+                if o != Ordering::Equal {
+                    return o;
+                }
             }
             i = n as u64 * 8;
         }
     }
     if i < sa.min(sb) {
-        let o = cmp_shifted((ba, oa + i), (bb, ob + i), sa.min(sb) - i);
+        let o = cmp_shifted::<COUNT>((ba, oa + i), (bb, ob + i), sa.min(sb) - i);
         if o != Ordering::Equal {
             return o;
         }
@@ -1086,13 +1104,16 @@ pub fn cmp_bitstrings(a: Eterm, b: Eterm) -> Ordering {
 
 /// The order of `n` bits that are not all on whole bytes.
 #[inline(never)]
-fn cmp_shifted((ba, oa): (*const u8, u64), (bb, ob): (*const u8, u64), n: u64) -> Ordering {
+fn cmp_shifted<const COUNT: bool>((ba, oa): (*const u8, u64), (bb, ob): (*const u8, u64), n: u64) -> Ordering {
     // They take much longer than what is compared as it is, so whole words of them always count.
     let words = (n / 64) as usize;
-    if words > 0 && !scope::pass(words) {
+    if !COUNT && words > 0 && !scope::pass(words) {
         return Ordering::Less;
     }
     for i in (0..n).step_by(64) {
+        if COUNT && i.is_multiple_of(8 * crate::work::SCAN_BYTES as u64) && n - i >= 8 * crate::work::SCAN_BYTES as u64 {
+            crate::account::charge_running(None, 1);
+        }
         let k = (n - i).min(64) as u32;
         let (x, y) = (read_bits(ba, oa + i, k), read_bits(bb, ob + i, k));
         if x != y {
@@ -1799,6 +1820,7 @@ pub(crate) fn bs_prepare(
                 return Err(BsError::SystemLimit);
             }
             if let Some(rc) = RcBinary::try_alloc_inline_uninit(total_bytes) {
+                crate::work::count(total_bytes, crate::work::BYTES);
                 let owned = OwnedRcBinary(rc);
                 // SAFETY: `(*rc).data()` has `total_bytes` writable uninitialized bytes, and
                 // `owned` releases the allocation on any early `?` or panic path.
@@ -1832,6 +1854,7 @@ pub(crate) fn bs_prepare(
     w.bytes
         .try_reserve_exact(byte_len(total_bits)?)
         .map_err(|_| BsError::SystemLimit)?;
+    crate::work::count(byte_len(total_bits)?, crate::work::SCAN_BYTES);
     first.write_bits(&mut w);
     for input in inputs {
         input?.write_bits(&mut w);
@@ -1858,6 +1881,7 @@ fn bs_append(
                 let dst =
                     core::slice::from_raw_parts_mut((*rc).data().add(size).cast(), (*rc).cap() - size);
                 if let Some(written) = write_aligned_tail(tail.clone(), dst)? {
+                    crate::work::count(written, crate::work::BYTES);
                     let len = size + written;
                     reservation.end = len;
                     return Ok(Some(BsOutput::Appended { original: bin, from: size, len }));
@@ -1942,6 +1966,7 @@ fn copy_append(
         return Err(BsError::BadArg);
     }
     // The prefix and every appended byte have now been initialized.
+    crate::work::count(total, crate::work::BYTES);
     unsafe { bytes.set_len(total) };
     Ok(Some(BsOutput::Owned(BitWriter { bytes, bits })))
 }
@@ -1955,6 +1980,7 @@ fn append_packed_tail(bin: Eterm, size: usize, packed: &[u8]) -> Option<usize> {
         if matches!((*rc).owner, BlobOwner::Vec | BlobOwner::Carrier { .. }) && len <= (*rc).cap() {
             let mut reservation = (*rc).used.begin_append(size)?;
             core::ptr::copy_nonoverlapping(packed.as_ptr(), (*rc).data().add(size), packed.len());
+            crate::work::count(packed.len(), crate::work::BYTES);
             reservation.end = len;
             return Some(len);
         }

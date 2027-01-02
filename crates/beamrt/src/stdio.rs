@@ -627,7 +627,7 @@ pub(crate) fn wasm_user_step(p: &mut Process, result: Option<u64>) -> Option<usi
         event = match user_action(p, event) {
             Action::Exit => return None,
             Action::Receive(port) => {
-                if p.ctx.reds_left <= 0 {
+                if p.ctx.reds_left.get() <= 0 {
                     p.yield_reason = process::Y_YIELD;
                     return None;
                 }
@@ -635,7 +635,7 @@ pub(crate) fn wasm_user_step(p: &mut Process, result: Option<u64>) -> Option<usi
                     crate::gc::collect(p, 0, false);
                 }
                 let msg = poll_message(p, port)?;
-                p.ctx.reds_left -= 1;
+                crate::bif::charge(p, 1);
                 Event::Message(msg)
             }
             Action::CallBif { index, args_start } => {

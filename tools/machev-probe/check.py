@@ -947,13 +947,31 @@ def admitted_fetch_local():
         sys.exit(2)
     return rows
 
-def f1_check(suspends, fetches, switches):
-    """F1 for one call of an admitted `fetch_local` builtin: None, or what is wrong. The builtin itself fetches nothing.
-    While one that yields part-way (its row says `suspends: true`) is switched out, the scheduler fetches once before each
-    turn it gives the process (`scheduler.rs` `prepare_slice`): at most one fetch per context switch."""
-    allowed = switches if suspends else 0
-    if fetches > allowed:
-        return "%d fetch_signals inside the call%s" % (fetches, " and %d context switches" % switches if suspends else "")
+def f1_check(suspends, fetches, switches, turns):
+    """One record (switch number, budget after refill, budget after signals)
+    per direct prepare_slice fetch. A solo continuation does not fetch. All
+    other callers are forbidden even when a context switch could hide one."""
+    if len(turns) != fetches or (fetches and not (suspends and switches > 0)):
+        return "%d fetch_signals inside the call (%d in prepare_slice, %d context switches)" % (fetches, len(turns), switches)
+    if len({t[0] for t in turns}) > switches:
+        return "more scheduler visits than context switches"
+    quantum = 4000  # abi::CONTEXT_REDS
+    i = 0
+    while i < len(turns):
+        switch, budget, left = turns[i]
+        j = i + 1
+        while j < len(turns) and turns[j][0] == switch:
+            if left > 0 or turns[j][1] != left + quantum:
+                return "extra turn or wrong refill after %d reductions left" % left
+            left = turns[j][2]
+            j += 1
+        # A refill to exactly zero cannot resume. Account for new work
+        # done while draining the signal queue on each of these turns.
+        debt = quantum - budget + sum(before - after for _, before, after in turns[i:j])
+        expected = 1 + debt // quantum
+        if j - i != expected:
+            return "debt %d: expected %d scheduler fetches, observed %d" % (debt, expected, j - i)
+        i = j
 
 def yielding_missing(admitted, yielded, killed):
     """What the run (sfrows) did not show of the admitted builtins that yield part-way, each a probe error.
@@ -2246,6 +2264,11 @@ def main():
     restores = [e["c10restore"] for e in evs if "c10restore" in e]
     abandoned = sum(e["c10abandoned"] for e in evs if "c10abandoned" in e)
     evs_all = evs
+    scheduler_fetches = {}
+    for e in evs:
+        if "scheduler_fetch" in e:
+            pid, count, switch, before, after = e["scheduler_fetch"]
+            scheduler_fetches[pid, count] = (switch, before, after)
     sigfuns = next((e["meta_signals"] for e in evs if "meta_signals" in e), None)
     c12_sets = [e["c12"] for e in evs if "c12" in e]
     c12_between = [e["c12between"] for e in evs if "c12between" in e]
@@ -2731,7 +2754,9 @@ def main():
                     seen = yielded.setdefault(mfa, [0, 0])
                     seen[0] += 1
                     seen[1] += d > 0
-                bad = f1_check(admitted[mfa], d, n)
+                keys = ((e["pre"]["pid"], k) for k in range(e["pre"]["fetches"] + 1, e["post"]["fetches"] + 1))
+                scheduled = [scheduler_fetches[k] for k in keys if k in scheduler_fetches]
+                bad = f1_check(admitted[mfa], d, n, scheduled)
                 if bad:
                     fail("F1 fetch_local (admitted builtin fetched signals)", "%s: %s" % (mfa, bad))
         if builtin and arow is not None:

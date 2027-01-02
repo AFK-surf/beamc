@@ -54,7 +54,7 @@ fn atom_name(t: Eterm) -> &'static str {
 
 /// Steps for as long as the process has reductions: a step is a look at an op, a character or a few.
 fn steps_left(p: &Process) -> usize {
-    p.ctx.reds_left.clamp(1, beamc_core::abi::CONTEXT_REDS) as usize * ELEMS_PER_RED
+    p.ctx.reds_left.get().clamp(1, beamc_core::abi::CONTEXT_REDS) as usize * ELEMS_PER_RED
 }
 
 /// Charges for the steps of [`steps_left`] that were taken.
@@ -653,7 +653,7 @@ impl CompileRun {
                     }
                 }
             }
-            if p.ctx.reds_left <= 0 {
+            if p.ctx.reds_left.get() <= 0 {
                 return Err(crate::bif::set_trap(p, BIF_RE_COMPILE, self));
             }
         }
@@ -1006,7 +1006,7 @@ impl Subject {
             };
             crate::bif::charge(p, (good / 1024) as i64);
             self.checked = if good == rest.len() { usize::MAX } else { self.checked + good };
-            if p.ctx.reds_left <= 0 && self.checked != usize::MAX {
+            if p.ctx.reds_left.get() <= 0 && self.checked != usize::MAX {
                 return Ok(false);
             }
         }
@@ -1249,7 +1249,7 @@ impl Items {
     /// Goes on with `item`, which has the number of the item; false when it takes another turn.
     fn go_on(&mut self, p: &mut Process, mut item: impl FnMut(&mut Process, usize) -> Eterm) -> bool {
         while self.left > 0 && !scope::current().is_ending() {
-            if p.ctx.reds_left <= 0 {
+            if p.ctx.reds_left.get() <= 0 {
                 return false;
             }
             crate::bif::charge(p, 1);
@@ -1401,7 +1401,7 @@ impl ReplaceState {
         let finder = &self.finder;
         let subj = finder.subject.bytes(whole);
         while self.replaced < finder.count {
-            if p.ctx.reds_left <= 0 {
+            if p.ctx.reds_left.get() <= 0 {
                 return Err(crate::bif::set_trap(p, BIF_RE_REPLACE, self));
             }
             let found = finder.found(self.replaced);

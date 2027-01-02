@@ -161,7 +161,8 @@ impl Line {
         let ctx = RUNNING.with(Cell::get);
         if !ctx.is_null() {
             // SAFETY: the process this thread runs (`preempt_at_limit`), in one of its calls.
-            unsafe { (*ctx).reds_left = 0 };
+            let slot = unsafe { &(*ctx).reds_left };
+            slot.set(slot.get().min(0));
         }
     }
 
@@ -334,7 +335,7 @@ pub(crate) fn processes(lines: &[CachePadded<Line>]) -> (u64, usize) {
 }
 
 thread_local! {
-    /// The process of a scope with a limit this thread runs, null if it runs none.
+    /// The process this thread runs, null if it runs none.
     static RUNNING: Cell<*mut crate::process::ProcessCtx> = const { Cell::new(std::ptr::null_mut()) };
     /// The line this thread counts in; none until it counts for the first time.
     static LINE: Cell<Option<NonNull<Line>>> = const { Cell::new(None) };
@@ -430,18 +431,33 @@ pub(crate) fn preempt_at_limit<T>(ctx: *mut crate::process::ProcessCtx, f: impl 
     f()
 }
 
+/// A scheduler may publish its process before returning from the closure.
+/// From publication on, only its next owner can touch the context.
+#[inline]
+pub(crate) fn leave_running() {
+    RUNNING.with(|slot| slot.set(core::ptr::null_mut()));
+}
+
 /// Charges the process of [`preempt_at_limit`] reductions for work of a builtin's; those it has
 /// left, less than none if the builtin goes on beyond its turn.
-pub(crate) fn charge_running(reds: i64) -> i64 {
-    let ctx = RUNNING.with(Cell::get);
-    if ctx.is_null() {
-        return 0;
-    }
-    // SAFETY: as in `Line::pass_limit`.
-    unsafe {
-        (*ctx).reds_left -= reds;
-        (*ctx).reds_left
-    }
+#[inline]
+pub(crate) fn charge_running(current: Option<&crate::process::ProcessCtx>, reds: i64) -> i64 {
+    // A caller holding the context already (also tests and embedders outside
+    // a scheduler) neither aliases it via RUNNING nor needs a TLS lookup.
+    let slot = if let Some(ctx) = current {
+        &ctx.reds_left
+    } else {
+        let ctx = RUNNING.with(Cell::get);
+        if ctx.is_null() {
+            return 0;
+        }
+        // SAFETY: as in Line::pass_limit. Borrow just the Cell: the
+        // caller can hold mutable references to other fields.
+        unsafe { &(*ctx).reds_left }
+    };
+    let left = slot.get().saturating_sub(reds);
+    slot.set(left);
+    left
 }
 
 /// A `heap::Block` of `bytes` came into use.

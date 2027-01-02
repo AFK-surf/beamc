@@ -241,10 +241,12 @@ impl HashShard {
         let mask = self.index.len() - 1;
         let t = tag(hash);
         let key_immed = crate::term::Eterm(key).is_immed();
-        let mut i = bucket(hash, self.shift);
+        let start = bucket(hash, self.shift);
+        let mut i = start;
         loop {
             let e = self.index[i];
             if e.slot == EMPTY {
+                crate::work::count(i.wrapping_sub(start) & mask, crate::work::PROBES);
                 return Err(i);
             }
             if e.tag == t {
@@ -254,17 +256,18 @@ impl HashShard {
                     let k = heap::tuple_elems(e.root).and_then(|el| el.get(self.keypos - 1).copied()).unwrap_or(heap::NIL);
                     k == key
                         || (!(key_immed && crate::term::Eterm(k).is_immed())
-                            && heap::eq_exact(k, key))
+                            && term::equal_again(Eterm(k), Eterm(key), true))
                 } else {
                     let slot = &self.slots[e.slot as usize];
                     slot.hash == hash && {
                         let k = self.slot_key(slot);
                         k == key
                             || (!(key_immed && crate::term::Eterm(k).is_immed())
-                                && heap::eq_exact(k, key))
+                                && term::equal_again(Eterm(k), Eterm(key), true))
                     }
                 };
                 if found {
+                    crate::work::count((i.wrapping_sub(start) & mask) + 1, crate::work::PROBES);
                     return Ok((i, e.slot as usize));
                 }
             }
@@ -320,10 +323,13 @@ impl HashShard {
         while index[i].slot != EMPTY {
             i = (i + 1) & mask;
         }
+        crate::work::count(i.wrapping_sub(bucket(hash, shift)) & mask, crate::work::PROBES);
         index[i] = e;
     }
 
     fn rebuild_index(&mut self, size: usize) {
+        crate::work::count(self.slots.len(), crate::work::REINDEX_ROWS);
+        crate::work::count(size, crate::work::ELEMENTS);
         self.index.clear();
         self.index.resize(size, EMPTY_ENTRY);
         self.shift = 64 - size.trailing_zeros();
@@ -349,6 +355,7 @@ impl HashShard {
     /// Drops the dead slots once they outnumber the live ones (amortized `O(1)`).
     fn maybe_compact(&mut self) {
         if self.dead > 16 && self.dead > self.live {
+            crate::work::count(self.slots.len(), crate::work::REINDEX_ROWS);
             self.slots.retain(|s| matches!(s.state, State::Live(_)));
             self.dead = 0;
             let size = self.index.len();
@@ -461,8 +468,8 @@ impl HashShard {
                         self.index[pos].root = Self::root_of(&self.slots[i]);
                         return false;
                     }
-                    if !dup {
-                        scope::pass_wide(v.len());
+                    if !dup && !scope::pass_wide(v.len()) {
+                        return false;
                     }
                     if dup || !term::is_among(Eterm(o), v.as_slice().iter().map(|x| Eterm(x.term()))) {
                         if let Objs::Many(items) = v {
