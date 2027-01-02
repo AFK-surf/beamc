@@ -844,7 +844,11 @@ theorem unwStep_at_exc {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
     (hlc : ∀ σs n (K : Kont World) (ks : List (Kont World)) eC g,
       UnwStacked P mabi R (StackR P mabi R row) σs n →
       Stacked P mabi R (StackR P mabi R row) eC (K :: ks) g (n, 0) →
-      K.cont.callHandler.isSome = true → MacroBounds.LocalCheckOrLabel P K.call.func K.call.m.pc) :
+      K.cont.callHandler.isSome = true → MacroBounds.LocalCheckOrLabel P K.call.func K.call.m.pc)
+    (hno_lc : ∀ σs n (K : Kont World) (ks : List (Kont World)) eC g,
+      UnwStacked P mabi R (StackR P mabi R row) σs n →
+      Stacked P mabi R (StackR P mabi R row) eC (K :: ks) g (n, 0) →
+      K.cont.callHandler = none → ¬ CutUnwind.LocalCheckOrLabel P K.call.func K.call.m.pc) :
     UnwStep P mabi R (StackR P mabi R row) := by
   obtain ⟨_, _, _, htbl⟩ := S.tbl
   have retCall : ∀ k (fr : BeamcProofs.Sim.MachFrame), InLen R.T.len k → fr ∈ (R.T.st k).frames →
@@ -952,12 +956,12 @@ theorem unwStep_at_exc {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
         have hlast := (unwStep_of_gen P mabi S.unw S.arch hL hj hu hstep (fun _ _ _ _ hfrs _ => by
           have hf := RetMach.top_frame st
           rw [hf] at hfrs
-          cases hfrs) (fun _ fr' rest' hfrs hlc => by
+          cases hfrs) (fun _ fr' rest' hfrs hlc' => by
             have hf := RetMach.top_frame st
             rw [hf] at hfrs
             injection hfrs with hfr_eq
             subst hfr_eq
-            exact absurd hlc (fr (by simp [hch])))).2 hj1
+            exact absurd (by simpa [CalleeRun.frameOf] using hlc') (hno_lc σs k.1 K ks eC g hst0 ⟨st, ent, pend⟩ hch))).2 hj1
         rw [← hk1, ← hev'] at hlast
         obtain ⟨σs', evs, hmv, hend⟩ := hlast
         refine ⟨σs', evs, hmv.imp (srcPlus_W R) id, ?_⟩
@@ -967,13 +971,15 @@ theorem unwStep_at_exc {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
           show WContract P R (StackR P mabi R row) (wc (.unwind L')) σs' k'
           simp only [WContract, dec_wc]
           obtain rfl : j = L - 1 := by omega
-          refine ⟨hL', hu', by rw [hk1]; exact enter L σs σs' L' k.1 hin hu hp hL' (by rw [← hk1]; exact hu')
-            (fun fr' rest' hfrs hlc => by
-              have hf := RetMach.top_frame st
-              rw [hf] at hfrs
-              injection hfrs with hfr_eq
-              subst hfr_eq
-              exact absurd hlc (fr (by simp [hch]))), ?_⟩
+          refine ⟨hL', hu', by
+            rw [hk1]
+            exact enter L σs σs' L' k.1 hin hu hp hL' (by rw [← hk1]; exact hu')
+              (fun fr' rest' hfrs hlc' => by
+                have hf := RetMach.top_frame st
+                rw [hf] at hfrs
+                injection hfrs with hfr_eq
+                subst hfr_eq
+                exact absurd (by simpa [CalleeRun.frameOf] using hlc') (hno_lc σs k.1 K ks eC g hst0 ⟨st, ent, pend⟩ hch)), ?_⟩
           rw [hσ] at hu' ⊢
           obtain ⟨n, x⟩ := k
           obtain ⟨n', x'⟩ := k'
