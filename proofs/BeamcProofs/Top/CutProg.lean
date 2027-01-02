@@ -346,6 +346,7 @@ theorem exists_data (h : certcheck_mach.path_check.check_program_cut low .LinuxX
       have h0 := congrArg (·[0]?) hshape
       simp [beamc_core.mach.X86_REGS] at h0
       dsimp only at hr0
+      change _ = v3.val[0]? at h0
       rw [hr0] at h0
       cases h0
       rfl
