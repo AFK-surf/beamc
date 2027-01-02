@@ -736,7 +736,29 @@ theorem bsStart_barrier_key_inv {ins : BeamcCore.Opt.ssa.SsaInstr}
                 | (obtain ⟨_, -, hkey⟩ := (bind_eq_ok _ _ _).mp hkey;
                    have := Option.some.inj (Result.ok_injective hkey); rw [← this] at hop; exact absurd hop (by assumption))))
   | Prim ds pop pa fl =>
-    have hop_prim := BeamcProofs.CertCheck.CutWalk.barrier_key_prim_op hkey
+    have tail_ne : ∀ (ht : (do
+        let b ← certcheck_mach.path_check.prim_defs_ok (alloc.vec.Vec.deref ds) pop (alloc.vec.Vec.deref pa)
+          (core.option.Option.is_some fl)
+        if b = true then do
+          let o1 ← certcheck_mach.path_check.prim_query_key pop
+          match o1 with
+          | none => ok none
+          | some imm => do
+            let v ← alloc.vec.CloneVec.clone BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone pa
+            ok (some (certcheck_mach.path_check.B_PRIM, imm, v))
+        else ok none) = ok (some key)), False := by
+      intro ht
+      obtain ⟨b, -, ht⟩ := (bind_eq_ok _ _ _).mp ht
+      split at ht
+      · obtain ⟨o1, -, ht⟩ := (bind_eq_ok _ _ _).mp ht
+        cases o1 with
+        | none => simp at ht
+        | some imm =>
+          obtain ⟨v, -, ht⟩ := (bind_eq_ok _ _ _).mp ht
+          have e := Option.some.inj (Result.ok_injective ht)
+          rw [← e] at hop
+          exact ne_prim hop.symm
+      · simp at ht
     have hkey_bs : key.1 = certcheck_mach.path_check.B_BS_START := hop
     unfold certcheck_mach.path_check.barrier_key at hkey
     simp only [bind_ok] at hkey
@@ -749,12 +771,8 @@ theorem bsStart_barrier_key_inv {ins : BeamcCore.Opt.ssa.SsaInstr}
         · simp only [hp, ↓reduceIte] at hkey
           cases fl with
           | none =>
-            exfalso
             simp only [core.option.Option.is_some, Bool.false_eq_true, ↓reduceIte] at hkey
-            rcases hop_prim with hp1 | hp2 | hp3
-            · exact ne_prim (hp1.symm.trans hop)
-            · exact ne_bm (hp2.symm.trans hop)
-            · exact absurd hp3 (by simp)
+            exact (tail_ne hkey).elim
           | some t =>
             simp only [core.option.Option.is_some, ↓reduceIte] at hkey
             obtain ⟨v, hv, hkey⟩ := (bind_eq_ok _ _ _).mp hkey
@@ -766,20 +784,16 @@ theorem bsStart_barrier_key_inv {ins : BeamcCore.Opt.ssa.SsaInstr}
             rcases hpv : pa.val with _ | ⟨src, _ | _⟩ <;> simp_all
             exact ⟨d, src, hcl hv⟩
         · exfalso
-          rcases hop_prim with hp1 | hp2 | hp3
-          · exact ne_prim (hp1.symm.trans hop)
-          · exact ne_bm (hp2.symm.trans hop)
-          · exact hp hp3.2.1
+          simp only [hp, ↓reduceIte] at hkey
+          exact tail_ne hkey
       · exfalso
-        rcases hop_prim with hp1 | hp2 | hp3
-        · exact ne_prim (hp1.symm.trans hop)
-        · exact ne_bm (hp2.symm.trans hop)
-        · exact hd hp3.1
+        simp only [hd, ↓reduceIte] at hkey
+        exact tail_ne hkey
     · exfalso
-      rcases hop_prim with hp1 | hp2 | hp3
-      · exact ne_prim (hp1.symm.trans hop)
-      · exact ne_bm (hp2.symm.trans hop)
-      · exact hpop hp3.2.2.1
+      have hnb : (match pop with | .BsStartMatch => true | _ => false) = false := by
+        cases pop <;> simp_all
+      simp only [hnb, Bool.false_eq_true, ↓reduceIte] at hkey
+      exact tail_ne hkey
   | _ =>
     exfalso
     unfold certcheck_mach.path_check.barrier_key at hkey
