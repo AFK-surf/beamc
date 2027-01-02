@@ -524,20 +524,21 @@ private theorem terms_val_of_applyGc (R : Reads) {ar arF : BeamcCore.Opt.ssa_sym
       rw [hval] at this; cases this
   rw [hst2] at hw2
   rcases hT w hw2 with ⟨h1, -⟩ | ⟨ep', ww, tag, sz, hep', hm, -⟩
-  · rwa [← ch.1.2.2.2.2.2.2.2.1] at h1
+  · rwa [ch.1.2.2.2.2.2.2.2.1] at h1
   · exfalso
     obtain ⟨-, nw, hnw, hall⟩ := recd
     rw [hnw] at hm
     rcases List.mem_append.mp hm with hold | hnew
     · have hle := hMv (ep', ww, w) (by rw [← eh1.2.1]; exact hold)
-      rw [hep1] at hep'; omega
+      dsimp only at hle; rw [hep1] at hep'; omega
     · rcases hall (ep', ww, w) hnew with hnm | hsm
       · obtain ⟨-, hne, j, hj, hj', h1, h2, -⟩ := hnm
         have hr := hreg j hj hj'
         rcases hr.2 with ⟨heq, -⟩ | hr2
         · exact hne (h1.symm.trans (heq.symm.trans h2))
         · dsimp only at h2; rw [← h2] at hval_pre
-          exact hval_pre (hr2 hno2).2
+          obtain ⟨_, hk⟩ := (hr2 hno2).2
+          exact hval_pre hk
       · obtain ⟨-, -, -, hge, u, hu, -, hmem⟩ := hsm
         rcases hcar _ hmem with hc1 | hc2 | hc3 | ⟨-, -, -, -, hfr⟩
         · obtain ⟨e', he', heq, -⟩ := hc1.2.2.1 hno1
@@ -551,7 +552,8 @@ private theorem terms_val_of_applyGc (R : Reads) {ar arF : BeamcCore.Opt.ssa_sym
         · obtain ⟨e', he', heq⟩ := hc3.2.2.2.1 hno1
           have hlt := (bm1 e' he').2; rw [heq] at hlt
           exact absurd (Nat.lt_of_lt_of_le hlt (hge hno2)) (Nat.lt_irrefl _)
-        · exact hval_pre (hfr hno2).2.2
+        · obtain ⟨_, hk⟩ := (hfr hno2).2.2
+          exact hval_pre hk
 
 private theorem iter_gc_apply (s : opt_verify.seg.Segment) (choices : Slice Std.U32)
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : certcheck_mach.MState}
@@ -568,7 +570,7 @@ private theorem iter_gc_apply (s : opt_verify.seg.Segment) (choices : Slice Std.
   obtain ⟨stp, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   cases stp.kind with
   | Gc sp ro ke rm =>
-    dsimp only at h
+    try dsimp only at h
     obtain ⟨⟨b, a1, s1⟩, happ, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', .Gc k, false)) at h
     split at h
@@ -581,7 +583,7 @@ private theorem iter_gc_apply (s : opt_verify.seg.Segment) (choices : Slice Std.
       rw [hb'] at happ
       exact ⟨_, _, _, _, happ⟩
   | _ =>
-    dsimp only at h
+    try dsimp only at h
     all_goals
       repeat' first
         | (obtain ⟨_, _, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h)
