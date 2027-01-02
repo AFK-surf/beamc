@@ -1712,4 +1712,23 @@ theorem bsStart_epsOk_next {S : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction
       certcheck_mach.path_check.lit_ep_of_loop.body, hlit_eq]
   exact hext step0 lit0 pol0 ep hle' hlt
 
+/-- `bs_start_bo_row` returning `.Left handler []` (`takes = true`) preserves `EnvDenote`
+on the cleared environment (`envDenote_cleared` + `bsStart_bo_row_taken_facts`). -/
+theorem bsStart_envDenote_taken {ar ar' : BeamcProofs.SsaSym.Arena} {E : BeamcProofs.SsaSym.Env}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {entry : List BeamcCore.Opt.ssa.ValId}
+    {arS arS' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {ps ps' : certcheck_mach.path_check.P} {px : BeamcCore.Opt.certfmt.PathExt}
+    {defs : Slice (BeamcCore.Opt.ssa.ValId × U32)} {res : Slice U32}
+    {handler : U32} {w w' : U64}
+    {regs : BeamcProofs.Spec.FullMachine.RegFile} {pos : Nat × Nat}
+    (hbo : certcheck_mach.path_check.bs_start_bo_row arS ps px defs res handler true w =
+      ok (.Left handler (alloc.vec.Vec.new U32), arS', ps', w'))
+    (env : BeamcProofs.SsaSym.Ext.EnvDenote ar E f entry ps regs pos)
+    (pre : ar <+: ar') :
+    BeamcProofs.SsaSym.Ext.EnvDenote ar' E f entry ps' regs pos := by
+  obtain ⟨_, ps1, n, rfl, -, hcl⟩ := bsStart_bo_row_taken_facts hbo
+  have env1 : BeamcProofs.SsaSym.Ext.EnvDenote ar' E f entry { ps with next_dec := n } regs pos :=
+    BeamcProofs.SsaSym.Ext.envDenote_prefix env pre
+  exact BeamcProofs.SsaSym.Ext.envDenote_cleared env1 hcl
+
 end BeamcProofs.RouteB.Checker.RtOutBs
