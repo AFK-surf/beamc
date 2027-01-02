@@ -6728,9 +6728,11 @@ theorem invokeResolved_done_drain_of_bif
         | keep =>
           simp only [FullMachine.returnCall, TracedStep.prepend] at hdone ⊢
           cases hst : s.stack <;> simp [hst] at hdone
-        | keepMany =>
-          simp only [FullMachine.returnCall, TracedStep.prepend] at hdone ⊢
-          cases hst : s.stack <;> simp [hst, drainState, FullMachine.returnValue, FullMachine.returnValues] at hdone ⊢
+        | keepMany dsts =>
+          cases dsts with
+          | nil => simp [FullMachine.returnCall, TracedStep.prepend] at hdone
+          | cons d ds =>
+            cases ds <;> simp [FullMachine.returnCall, TracedStep.prepend] at hdone
       | raised exc =>
         simp only [FullMachine.State.raise, TracedStep.prepend] at hdone ⊢
         cases hres : FullMachine.unwind proc exc s.frame s.stack with
