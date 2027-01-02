@@ -572,7 +572,7 @@ theorem key_ne_tailFun : certcheck_mach.path_check.B_CALL_DIRECT ≠ certcheck_m
     certcheck_mach.path_check.B_SUB certcheck_mach.path_check.B_MUL certcheck_mach.path_check.B_TAIL_FUN
   decide
 
-private theorem barrier_key_prim_op {ds : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+theorem barrier_key_prim_op {ds : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
     {op : BeamcCore.Opt.ssa.PrimOp} {args : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
     {o : Option BeamcCore.Opt.ssa.BlockId}
     {key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId}

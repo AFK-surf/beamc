@@ -250,7 +250,7 @@ theorem gc_op (S : StepTo W ci s y y' a c) (I : Inv W.mf W.sigs W.atoms W.p0 s.s
             · have e'' := Result.ok_injective hx; simp only [Prod.mk.injEq] at e''; cases e''.1
             · exact body hx rfl
           · exact body hx rfl
-        obtain ⟨_, _, _, _⟩ := step h1
+        obtain ⟨_, _, _, rfl⟩ := step h1
         exact absurd hl (nb _ _ _ _)
       | _ => exact row (BeamcProofs.RouteB.E2.one_op_callRt_row (by exact trivial) e).1
     · exact .inr (.inr (.inl h))

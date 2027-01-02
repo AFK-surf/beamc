@@ -109,7 +109,7 @@ theorem call_stops (R0 : Reads) (gcG : GcGrows) (S : CallStat X) (hP : PathsOf X
   obtain ⟨σ1, tr1, run, er1, stop, pk, -⟩ := run_stops R0 gcG S hr hpc hsg ht hb hi hte
     (na _ _ _ _ _ hr hpc hsg _ _ _ _ _ _ _ _ _ _ ht hi).1
     (na _ _ _ _ _ hr hpc hsg _ _ _ _ _ _ _ _ _ _ ht hi).2.1
-    (na _ _ _ _ _ hr hpc hsg _ _ _ _ _ _ _ _ _ _ ht hi).2.2 fa2
+    (na _ _ _ _ _ hr hpc hsg _ _ _ _ _ _ _ _ _ _ ht hi).2.2.1 fa2
   refine ⟨σ1, tr1, run, er1, stop, pk, left_call hP hp hext hsrc ?_⟩
   intro pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hy fa vu hi hte fa2
   obtain ⟨-, _, _, _, _, rfl⟩ := barrier_of_move hP hp hext hsrc hr hs ht hi
@@ -119,7 +119,7 @@ theorem call_stops (R0 : Reads) (gcG : GcGrows) (S : CallStat X) (hP : PathsOf X
   obtain ⟨σ2, tr2, run2, -, stop2, -, side⟩ := run_stops R0 gcG S hr hpc hs ht hb hi hte
     (na _ _ _ _ _ hr hpc hs _ _ _ _ _ _ _ _ _ _ ht hi).1
     (na _ _ _ _ _ hr hpc hs _ _ _ _ _ _ _ _ _ _ ht hi).2.1
-    (na _ _ _ _ _ hr hpc hs _ _ _ _ _ _ _ _ _ _ ht hi).2.2 fa2
+    (na _ _ _ _ _ hr hpc hs _ _ _ _ _ _ _ _ _ _ ht hi).2.2.1 fa2
   obtain ⟨rfl, -⟩ := BeamcProofs.RouteB.Cut.Word.sil_det run2 run stop2 stop
   exact side
 

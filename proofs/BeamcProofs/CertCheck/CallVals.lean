@@ -226,19 +226,11 @@ theorem key_callDirect {ins : BeamcCore.Opt.ssa.SsaInstr}
   all_goals exfalso
   all_goals try exact absurd (Result.ok_injective h) (by simp)
   case Prim ds op args o =>
-    dsimp only at h
-    obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    split at h
-    swap
-    · exact absurd (Result.ok_injective h) (by simp)
-    obtain ⟨o1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    cases o1 with
-    | none => exact absurd (Result.ok_injective h) (by simp)
-    | some imm =>
-      obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      have e := Option.some.inj (Result.ok_injective h)
-      subst e
-      exact absurd hop key_ne.2.2.2.2.2.1
+    have hc := BeamcProofs.CertCheck.CutWalk.barrier_key_prim_op h
+    rcases hc with hc | hc | hc
+    · rw [hc] at hop; exact absurd hop (by unfold certcheck_mach.path_check.B_BS_START mach_verify.segprod.B_CALL_DIRECT; decide)
+    · rw [hc] at hop; exact absurd hop (by unfold certcheck_mach.path_check.B_BS_MATCH mach_verify.segprod.B_CALL_DIRECT; decide)
+    · rw [hc] at hop; exact absurd hop key_ne.2.2.2.2.2.1
   all_goals
     iterate 6 (try (rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
     have e := Option.some.inj (Result.ok_injective h)
@@ -614,15 +606,21 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
         rw [hbif] at hins; cases hins
     · obtain ⟨t2, a2', ar2', ps2', w2', ins, uses, argsv, a1, a2, s3, ⟨z', hstep, rfl⟩, -, hins, huses, hsy,
         -, -, -, hsym, nov2, tk, hnil⟩ := raisedAt_exc h2 hrais
-      have tkE := tk.resolve_right fun ⟨_, _, key, _, _, _, _, hkey', hp', _, his', _⟩ => by
+      have tkE := tk.resolve_right fun ⟨_, _, key, _, _, _, _, hkey', hp', _, hor'⟩ => by
         obtain ⟨bar, hb1, h, -⟩ := pair_barrier_op hp'
         rw [hbz] at hb1; cases hb1
         obtain ⟨_, _, _, _, _, rfl, -, -, -, -⟩ := key_callDirect hkey' (h.symm.trans hopE)
-        have hneq : key.1 ≠ certcheck_mach.path_check.B_PRIM := by
-          rw [h.symm.trans hopE]
-          unfold mach_verify.segprod.B_CALL_DIRECT certcheck_mach.path_check.B_PRIM
-          decide
-        simp [certcheck_mach.path_check.is_prim_branch_only, hneq] at his'
+        rcases hor' with ⟨his', -⟩ | ⟨his', -⟩
+        · have hneq : key.1 ≠ certcheck_mach.path_check.B_PRIM := by
+            rw [h.symm.trans hopE]
+            unfold mach_verify.segprod.B_CALL_DIRECT certcheck_mach.path_check.B_PRIM
+            decide
+          simp [certcheck_mach.path_check.is_prim_branch_only, hneq] at his'
+        · have hneq : key.1 ≠ certcheck_mach.path_check.B_BS_START := by
+            rw [h.symm.trans hopE]
+            unfold mach_verify.segprod.B_CALL_DIRECT certcheck_mach.path_check.B_BS_START
+            decide
+          simp [certcheck_mach.path_check.is_bs_start_branch_only, hneq] at his'
       obtain ⟨-, -, key, rr, a3, ps3, w3, ps4, hkey, hpb, nov3, -, hnm, hex, -⟩ := id tkE
       obtain ⟨bar, hb1, hbop, hbimm⟩ := pair_barrier_op hpb
       rw [hbz] at hb1
@@ -730,6 +728,7 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
             BeamcProofs.Opt.Extracted.CoreToFullSsa.instrOperands] using hu)
       have entry := BeamcProofs.CertCheck.CutWalk.raised_entry R gcG hA ht hpc hsg hi hte hs h1 h2 hrais hn
         (by intro ds' pa' t' hpr; rw [hcd] at hpr; cases hpr)
+        (by intro ds' pa' t' hbs; rw [hcd] at hbs; cases hbs)
       refine ⟨σ1, tr1, b', z.2.2.2.1.val, sb, ds, us, some t0, t, ps, rs, st1, er1, pk, at1.md,
         ⟨b', sb, h2.hsb, .inl ⟨z.2.2.2.1.val, _, key, hins, at1.pc, hkey, rfl, rfl⟩⟩, at1.pc, h2.hsb, hins, hdc,
         (by intro h; cases h), (fun edge he => by cases he; exact ⟨hown, .inr entry, xt, het⟩), at1.safe,
@@ -823,17 +822,23 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
         unfold certcheck_mach.path_check.B_CALL_APPLY mach_verify.segprod.B_CALL_DIRECT at hop
         cases hop)
   rcases hbn with ⟨hkind, key, psp, a3p, rr, w1p, psq, a3, hkey, hpb, nov3p, hlen, hexc, hbind⟩ |
-    ⟨-, key, _, _, _, _, _, hkey, hpb, -, -, his, -⟩
+    ⟨-, key, _, _, _, _, _, hkey, hpb, -, -, hor⟩
   swap
   · exfalso
     obtain ⟨bar, hb1, hbop, -⟩ := pair_barrier_op hpb
     rw [hbz] at hb1; cases hb1
     obtain ⟨_, _, _, _, hcd, -⟩ := key_callDirect hkey (hbop.symm.trans hopE)
-    have hneq : key.1 ≠ certcheck_mach.path_check.B_PRIM := by
-      rw [hbop.symm.trans hopE]
-      unfold mach_verify.segprod.B_CALL_DIRECT certcheck_mach.path_check.B_PRIM
-      decide
-    simp [certcheck_mach.path_check.is_prim_branch_only, hneq] at his
+    rcases hor with ⟨his, -⟩ | ⟨his, -⟩
+    · have hneq : key.1 ≠ certcheck_mach.path_check.B_PRIM := by
+        rw [hbop.symm.trans hopE]
+        unfold mach_verify.segprod.B_CALL_DIRECT certcheck_mach.path_check.B_PRIM
+        decide
+      simp [certcheck_mach.path_check.is_prim_branch_only, hneq] at his
+    · have hneq : key.1 ≠ certcheck_mach.path_check.B_BS_START := by
+        rw [hbop.symm.trans hopE]
+        unfold mach_verify.segprod.B_CALL_DIRECT certcheck_mach.path_check.B_BS_START
+        decide
+      simp [certcheck_mach.path_check.is_bs_start_branch_only, hneq] at his
   rw [hbu, hsb] at hbk
   cases hbk
   have hres1 : rr = res := by
