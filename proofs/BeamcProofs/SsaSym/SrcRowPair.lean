@@ -308,7 +308,7 @@ theorem srcTail_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     cases b5bo
     case true =>
       replace h := iteB_t rfl h
-      have h2 : ps'.next_pair = ps1.next_pair ∧ ps'.next_bar = ps1.next_bar ∧ RowHeld ps1 ps' := by
+      have h2 : ps'.next_pair = ps1.next_pair ∧ ps'.next_bar = ps1.next_bar ∧ RowHeld ps' = RowHeld ps1 := by
         unfold BeamcCore.CertCheck.certcheck_mach.path_check.bs_start_bo_row at h
         dsimp only at h
         by_cases hlen : (r.deref.len != 1#usize) = true
@@ -337,7 +337,7 @@ theorem srcTail_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
                 · split at h
                   · simp only [Bool.false_eq_true, ↓reduceIte] at h
                     have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
-                    rw [← e.2.2.1, hp1]; exact ⟨rfl, rfl, by simp [RowHeld]⟩
+                    rw [← e.2.2.1, hp1]; exact ⟨rfl, rfl, rfl⟩
                   · exact absurd (Result.ok_injective h) (by simp)
               · exact absurd (Result.ok_injective h) (by simp)
       obtain ⟨h2a, h2b, h2c⟩ := h2
@@ -409,7 +409,7 @@ theorem srcTail_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     cases b5bo
     case true =>
       replace h := iteB_t rfl h
-      have h2 : ps'.next_pair = ps1.next_pair ∧ ps'.next_bar = ps1.next_bar ∧ RowHeld ps1 ps' := by
+      have h2 : ps'.next_pair = ps1.next_pair ∧ ps'.next_bar = ps1.next_bar ∧ RowHeld ps' = RowHeld ps1 := by
         unfold BeamcCore.CertCheck.certcheck_mach.path_check.bs_start_bo_row at h
         dsimp only at h
         by_cases hlen : (r.deref.len != 1#usize) = true
@@ -438,7 +438,7 @@ theorem srcTail_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
                 · split at h
                   · simp only [Bool.false_eq_true, ↓reduceIte] at h
                     have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
-                    rw [← e.2.2.1, hp1]; exact ⟨rfl, rfl, by simp [RowHeld]⟩
+                    rw [← e.2.2.1, hp1]; exact ⟨rfl, rfl, rfl⟩
                   · exact absurd (Result.ok_injective h) (by simp)
               · exact absurd (Result.ok_injective h) (by simp)
       obtain ⟨h2a, h2b, h2c⟩ := h2
