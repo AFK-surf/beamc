@@ -11515,7 +11515,8 @@ theorem invokeResolved_nonquiet_drain
     cases hh : s.frame.handlers with
     | nil => exact absurd hh hc'
     | cons h hs =>
-      simp only [FullMachine.State.raise, FullMachine.unwind, drainState, hh, TracedStep.prepend]
+      simp only [FullMachine.State.raise, drainState]
+      rw [FullMachine.unwind, hh]
       exact ⟨trD ++ [], _, rfl, by rwa [List.append_nil]⟩
 
 end BeamcProofs.Top.CutEndToEndSync
