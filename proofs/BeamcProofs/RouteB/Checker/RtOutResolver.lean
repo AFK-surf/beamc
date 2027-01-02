@@ -1125,7 +1125,8 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     (hcb : ∀ a' barOp' imm' xs' ro',
       ((P.X g).segs.val[ci.val]?.bind fun s => s.steps.val[y.2.2.1.step.val]?) = some a' →
       a'.kind = .Barrier barOp' imm' xs' ro' → barOp' = mach_verify.segprod.B_CALL_BIF)
-    (noTramp : mach_verify.segprod.resolver_tramp_at cl.pA (P.W g).mf cl.pos ≠ ok true) :
+    (hnoInd : ∀ (pc : Nat) r n l, (P.W g).mf.ops.val[pc]? = some (.CallInd r n) →
+      (P.W g).mf.ops.val[pc + 1]? ≠ some (.Label l)) :
     RtOut P abiReal R (StackR P abiReal R row) g c k0 (push π i (p.choice i)) i eC pin ks σs σ1 k ev k'
       (movePc (R.T.st k.1) cl.pos.val) := by
   have F := S.fn g hg
@@ -1136,6 +1137,8 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
   have hth := S.thunk f hf
   obtain ⟨hlt, hin', hB, nB⟩ := macro_at r hop he
   have hin : InLen R.T.len k.1 := hin'.le (Nat.le_of_lt hlt)
+  have noTramp : mach_verify.segprod.resolver_tramp_at cl.pA (P.W g).mf cl.pos ≠ ok true :=
+    not_tramp_of_ind hnoInd
   have br := r.branch S hg trav hop hI ⟨p, hp, hx⟩
   -- the row
   have next := S.prod.next _ (.inl rfl)
@@ -1274,7 +1277,9 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
       rw [e4, e5] at rf
       refine .resolver ⟨atR, ?_, RetSiteOf.not_stepAt_resolver (by rw [ft]; exact F.table) S.uniq atR,
         fun cal h => ?_⟩ fun q hq hkq => ?_
-      · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ := BL.res g cl.pos.val f n hopP hth
+      · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ := BL.res g cl.pos.val f n hopP hth (fun r ni l_chk ho3 ho4 => by
+          simp only [MachEv.Prog.opAt, F.table.code, Option.bind_eq_bind, Option.bind_some] at ho3 ho4
+          exact hnoInd _ r ni l_chk ho3 ho4)
         refine ⟨ops, pcs, ⟨h1, ?_, ?_, h4, stack.1.2, ?_⟩, h5, h6⟩
         · show P.prog.funcs[(R.T.st k.1).func]? = some ops
           rw [fk]

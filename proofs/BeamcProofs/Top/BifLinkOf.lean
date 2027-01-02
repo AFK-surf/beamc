@@ -66,8 +66,8 @@ theorem bifLink_of {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore
   code g pc f n hop hf own := by
     obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ := bif_code rd h L A hop hf own
     exact ⟨ops, pcs, U g ops _ h2 h3.1 (by omega), h2, h3, h4, h5, h6⟩
-  res g pc f n hop hf := by
-    obtain ⟨-, ops, pcs, h1, h2, h3, h4, h5, h6⟩ := resolver_code rd h L A hop hf
+  res g pc f n hop hf noTramp := by
+    obtain ⟨-, ops, pcs, h1, h2, h3, h4, h5, h6⟩ := resolver_code rd h L A hop hf noTramp
     exact ⟨ops, pcs, U g ops _ h2 h3.1 (by omega), h2, h3, h4, h5, h6⟩
   xret0 := xret0
 

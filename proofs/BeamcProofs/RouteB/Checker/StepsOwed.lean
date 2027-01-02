@@ -593,7 +593,7 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
                     rw [← hst', hk_bar] at hk'
                     cases hk'
                     exact hcb)
-                  (RtOutResolver.not_tramp_of_ind hnoInd)
+                  hnoInd
               · have hopP : P.prog.opAt g cl.pos.val = some (.CallFunc f n) := by
                   simp only [MachEv.Prog.opAt, (S0.fn g hg).table.code, Option.bind_eq_bind, Option.bind_some]
                   exact e ▸ cl.atOp
