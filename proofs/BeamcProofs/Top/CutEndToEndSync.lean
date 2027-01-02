@@ -10309,22 +10309,13 @@ theorem fullBeam_exec_drain_of_quiet
             (pending := pending) (w' := w') hins hq).1 hev
           have hmb := prim_eval_values_mailbox_eq_of_quiet hins hq hev
           refine ⟨?_, hp, hw⟩
-          have hcm : ({ frame := s.frame, stack := s.stack, process := drainProc s.process pending w' } :
-              FullMachine.State World).currentModule = s.currentModule := rfl
-          change (match Prim.eval runtime ({ frame := s.frame, stack := s.stack, process := drainProc s.process pending w' } :
-              FullMachine.State World).currentModule (drainProc s.process pending w') op vs with
-            | PrimOutcome.malformed => TracedStep.stuck
-            | PrimOutcome.values results process tr =>
-              match s.frame.regs.writeMany dsts results with
-              | some regs => TracedStep.next tr { ({ frame := s.frame, stack := s.stack, process := drainProc s.process pending w' } :
-                  FullMachine.State World).advance.withRegs regs with process }
-              | none => TracedStep.stuck
-            | PrimOutcome.failed exception process tr =>
-              (match fail with
-                | some target => FullMachine.jump runtime { frame := s.frame, stack := s.stack, process } target
-                | none => ({ frame := s.frame, stack := s.stack, process } : FullMachine.State World).raise exception).prepend tr) = _
-          rw [hcm, hED]
-          simp only [hwr, drainState, drainProc, hmb]
+          have hED' : Prim.eval runtime s.currentModule (drainState s pending w').process op vs =
+              PrimOutcome.values defs
+                { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll s.process.mailbox pending } tr := hED
+          rw [show (drainState s pending w').currentModule = s.currentModule from rfl, hED']
+          dsimp only
+          rw [show (drainState s pending w').frame.regs = s.frame.regs from rfl, hwr]
+          simp only [drainState, drainProc, hmb]
           rfl
       | failed exc proc tr =>
         rw [hev] at hnext; dsimp only at hnext ⊢
@@ -10350,10 +10341,12 @@ theorem fullBeam_exec_drain_of_quiet
                   hle, ↓reduceIte, TracedStep.next.injEq] at hj
                 obtain ⟨rfl, rfl⟩ := hj
                 simp only [drainState, drainProc, hle, ↓reduceIte, hmb]
+                rfl
               · simp only [show ({ s with process := proc } : FullMachine.State World).frame.point.pc = s.frame.point.pc from rfl,
                   hle, ↓reduceIte, TracedStep.next.injEq] at hj
                 obtain ⟨rfl, rfl⟩ := hj
                 simp only [drainState, drainProc, hle, ↓reduceIte, hmb]
+                rfl
             rw [hjD]
             simp only [TracedStep.prepend, TracedStep.next.injEq] at hnext ⊢
             obtain ⟨rfl, rfl⟩ := hnext
