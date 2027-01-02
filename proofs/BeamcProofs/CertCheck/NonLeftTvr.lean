@@ -4549,4 +4549,151 @@ theorem termsInEnv_of_srcSync {X : CutCtx World} {pi : Std.Usize} {b0 b k bi : N
     have ⟨henv, hne, _⟩ := hbra j bar hj_lt hj w v hwr hwS
     exact ⟨henv, hne⟩
 
+/-- On a `prim_bo_row` returning `Next`, every `.Val v` node in `res[1..]` is bound in `envOf ps'`
+to itself (non-`NONE`). -/
+theorem prim_bo_row_val_in_env {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {ps ps' : certcheck_mach.path_check.P} {px : BeamcCore.Opt.certfmt.PathExt}
+    {defs : Aeneas.Std.Slice (BeamcCore.Opt.ssa.ValId × Std.U32)}
+    {res : Aeneas.Std.Slice Std.U32} {handler : Std.U32} {work w' : Std.U64}
+    (h : certcheck_mach.path_check.prim_bo_row ar ps px defs res handler false work =
+      ok (.Next, ar', ps', w'))
+    (hnd : (defs.val.map (fun p => p.1.val)).Nodup)
+    (hbd : ∀ d ∈ defs.val, d.1.val < (BeamcProofs.SsaSym.Ext.envOf ps).length)
+    (hnone : ar'.nodes.val.length < BeamcProofs.SsaSym.NONE)
+    (hres0 : ∀ r0, res.val[0]? = some r0 → ∀ v, ar'.nodes.val[r0.val]? ≠ some (.Val v))
+    (hleaf : ∀ j d x, defs.val[j]? = some d → res.val[j + 1]? = some x →
+      ∀ v, ar'.nodes.val[x.val]? = some (.Val v) → d.1 = v) :
+    ∀ x v, x ∈ res.val → ar'.nodes.val[x.val]? = some (.Val v) →
+      (BeamcProofs.SsaSym.Ext.envOf ps')[v.val]? = some x.val ∧
+      x.val ≠ BeamcProofs.SsaSym.NONE ∧
+      ∃ d ∈ defs.val, d.1 = v := by
+  have hloop : ∀ (p0 p1 : certcheck_mach.path_check.P) (d0 : Std.Usize),
+      certcheck_mach.path_check.prim_bo_row_loop p0 defs res d0 = ok p1 →
+      ∀ j, d0.val ≤ j → ∀ d x, defs.val[j]? = some d → res.val[j + 1]? = some x →
+        (BeamcProofs.SsaSym.Ext.envOf p1)[d.1.val]? = some x.val := by
+    intro p0 p1 d0 hl
+    unfold certcheck_mach.path_check.prim_bo_row_loop at hl
+    refine BeamcProofs.Opt.Escape.loop_success _
+      (fun s : certcheck_mach.path_check.P × Std.Usize =>
+        (BeamcProofs.SsaSym.Ext.envOf s.1).length = (BeamcProofs.SsaSym.Ext.envOf p0).length ∧
+        ∀ j, d0.val ≤ j → j < s.2.val → ∀ d x, defs.val[j]? = some d → res.val[j + 1]? = some x →
+          (BeamcProofs.SsaSym.Ext.envOf s.1)[d.1.val]? = some x.val)
+      (fun y : certcheck_mach.path_check.P =>
+        ∀ j, d0.val ≤ j → ∀ d x, defs.val[j]? = some d → res.val[j + 1]? = some x →
+          (BeamcProofs.SsaSym.Ext.envOf y)[d.1.val]? = some x.val)
+      ?_ ?_ (p0, d0) p1 ⟨rfl, fun j h1 h2 => by omega⟩ hl
+    · rintro ⟨p, i⟩ s' ⟨hlen_p, inv⟩ step
+      unfold certcheck_mach.path_check.prim_bo_row_loop.body at step; dsimp only at step inv hlen_p
+      split at step
+      · obtain ⟨i1, hi1, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨i2, hi2, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨vi, ci⟩, hvi, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨i3, hi3, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨_, back⟩, hb, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        have e := ControlFlow.cont.inj (Result.ok_injective step)
+        rw [← e]; dsimp only
+        have hi2_val : i2.val = i.val + 1 := by
+          have := UScalar.add_equiv i 1#usize; rw [hi2] at this; simp at this; omega
+        obtain ⟨hlt_r, _⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hi2
+        obtain ⟨hlt_d, hd_eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hvi
+        refine ⟨by rw [BeamcProofs.SsaSym.Ext.envOf_index_mut _ hi3 hb, List.length_set, hlen_p], ?_⟩
+        intro j hlo hhi d x hdj hxj
+        rw [BeamcProofs.SsaSym.Ext.envOf_index_mut _ hi3 hb]
+        by_cases hji : j = i.val
+        · subst hji
+          have hd_eq' : d = (vi, ci) := Option.some.inj (by rw [← hdj, List.getElem?_eq_getElem hlt_d, hd_eq])
+          have hx_eq' : x = res.val[i2.val] := Option.some.inj (by
+            have h1 : res.val[i.val + 1]? = some (res.val[i2.val]) := by
+              rw [← hi2_val, List.getElem?_eq_getElem hlt_r]
+            rw [← hxj, h1])
+          rw [hd_eq', hx_eq', List.getElem?_set_self (by
+            rw [hlen_p]
+            have := hbd (vi, ci) (by rw [hd_eq]; exact List.getElem_mem hlt_d)
+            exact this)]
+        · have hjlt : j < i.val := by omega
+          have hne_v : vi.val ≠ d.1.val := by
+            intro heq
+            have h1 : (defs.val.map (fun p => p.1.val))[i.val]? = some vi.val := by
+              rw [List.getElem?_map, List.getElem?_eq_getElem hlt_d, hd_eq]; rfl
+            have h2 : (defs.val.map (fun p => p.1.val))[j]? = some d.1.val := by
+              rw [List.getElem?_map, hdj]; rfl
+            have := (List.Nodup.getElem?_inj_iff hnd).mp (h1.trans (heq ▸ h2.symm))
+            omega
+          rw [List.getElem?_set_ne hne_v]
+          exact inv j hlo hjlt d x hdj hxj
+      · cases Result.ok_injective step
+    · rintro ⟨p, i⟩ y ⟨_, inv⟩ step
+      unfold certcheck_mach.path_check.prim_bo_row_loop.body at step; dsimp only at step inv
+      split at step
+      · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨_, _⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+      · rename_i hge
+        have e := ControlFlow.done.inj (Result.ok_injective step)
+        subst e
+        intro j hlo d x hdj hxj
+        have hlt_d := (List.getElem?_eq_some_iff.mp hdj).1
+        have hlt_i : j < i.val := by
+          have : ¬ i.val < defs.val.length := by simpa [alloc.vec.Vec.len] using hge
+          omega
+        exact inv j hlo hlt_i d x hdj hxj
+  unfold certcheck_mach.path_check.prim_bo_row at h
+  split at h
+  · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; cases e.1
+  · rename_i hlen_ne
+    have hlen_eq : res.val.length = defs.val.length + 1 := by
+      simp only [bne_eq_false_iff_eq] at hlen_ne
+      omega
+    obtain ⟨⟨_, ar1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨_, ar2⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    cases hov2 : ar2.overflow
+    case true =>
+      have e := Result.ok_injective (BeamcProofs.SsaSym.Ext.iteB_t hov2 h)
+      simp only [Prod.mk.injEq] at e; cases e.1
+    replace h := BeamcProofs.SsaSym.Ext.iteB_f hov2 h
+    obtain ⟨⟨o, ps1⟩, hnd1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨_, hp1⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd1
+    cases o with
+    | none => have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; cases e.1
+    | some x0 =>
+      obtain ⟨b0, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases b0
+      case false =>
+        have e := Result.ok_injective (BeamcProofs.SsaSym.Ext.iteB_f rfl h)
+        simp only [Prod.mk.injEq] at e; cases e.1
+      replace h := BeamcProofs.SsaSym.Ext.iteB_t rfl h
+      obtain ⟨⟨j0, ar3, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases hov3 : ar3.overflow
+      case true =>
+        have e := Result.ok_injective (BeamcProofs.SsaSym.Ext.iteB_t hov3 h)
+        simp only [Prod.mk.injEq] at e; cases e.1
+      replace h := BeamcProofs.SsaSym.Ext.iteB_f hov3 h
+      cases j0
+      case false =>
+        have e := Result.ok_injective (BeamcProofs.SsaSym.Ext.iteB_f rfl h)
+        simp only [Prod.mk.injEq] at e; cases e.1
+      replace h := BeamcProofs.SsaSym.Ext.iteB_t rfl h
+      obtain ⟨ps2, hl, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+      obtain ⟨-, rfl, rfl, -⟩ := e
+      intro x v hx hval
+      obtain ⟨idx, hidx⟩ := List.mem_iff_getElem?.mp hx
+      cases idx with
+      | zero => exact (hres0 x hidx v hval).elim
+      | succ j =>
+        have hj_lt : j < defs.val.length := by
+          have := (List.getElem?_eq_some_iff.mp hidx).1; omega
+        let d := defs.val[j]
+        have hd : defs.val[j]? = some d := List.getElem?_eq_some_iff.mpr ⟨hj_lt, rfl⟩
+        have hdv : d.1 = v := hleaf j d x hd hidx v hval
+        have hlt_x : x.val < ar'.nodes.val.length := (List.getElem?_eq_some_iff.mp hval).1
+        refine ⟨?_, by omega, d, List.mem_of_getElem? hd, hdv⟩
+        rw [← hdv]
+        exact hloop ps1 ps' 0#usize hl j (Nat.zero_le j) d x hd hidx
+
 end BeamcProofs.CertCheck.CutWalk
