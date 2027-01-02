@@ -304,6 +304,47 @@ theorem srcTail_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       have h3c := pair_barrier_next hp
       exact ⟨h2c.trans h3b, Or.inr ⟨by rw [h2a]; exact h3c, by rw [h2b]; exact h3a⟩⟩
     replace h := iteB_f rfl h
+    bindv h as b5bo with hb5bo
+    cases b5bo
+    case true =>
+      replace h := iteB_t rfl h
+      have h2 : ps'.next_pair = ps1.next_pair ∧ ps'.next_bar = ps1.next_bar ∧ RowHeld ps1 ps' := by
+        unfold BeamcCore.CertCheck.certcheck_mach.path_check.bs_start_bo_row at h
+        dsimp only at h
+        by_cases hlen : (r.deref.len != 1#usize) = true
+        · rw [if_pos hlen] at h; exact absurd (Result.ok_injective h) (by simp)
+        · rw [if_neg hlen] at h
+          obtain ⟨i1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          obtain ⟨i2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          obtain ⟨⟨atom_true, ar1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          obtain ⟨i3, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          obtain ⟨i4, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          obtain ⟨⟨failed, ar2⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          change (if ar2.overflow = true then _ else _) = _ at h
+          split at h
+          · exact absurd (Result.ok_injective h) (by simp)
+          · obtain ⟨⟨o, ps1d⟩, hnd, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+            obtain ⟨n1, hp1⟩ := next_dec_shape hnd
+            cases o with
+            | none => exact absurd (Result.ok_injective h) (by simp)
+            | some x =>
+              obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+              split at h
+              · obtain ⟨⟨j, ar3d, w1d⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+                change (if ar3d.overflow = true then _ else _) = _ at h
+                split at h
+                · exact absurd (Result.ok_injective h) (by simp)
+                · split at h
+                  · simp only [Bool.false_eq_true, ↓reduceIte] at h
+                    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+                    rw [← e.2.2.1, hp1]; exact ⟨rfl, rfl, by simp [RowHeld]⟩
+                  · exact absurd (Result.ok_injective h) (by simp)
+              · exact absurd (Result.ok_injective h) (by simp)
+      obtain ⟨h2a, h2b, h2c⟩ := h2
+      obtain ⟨h3a, h3b⟩ := pair_barrier_next_bar hp
+      have h3c := pair_barrier_next hp
+      exact ⟨h2c.trans h3b, Or.inr ⟨by rw [h2a]; exact h3c, by rw [h2b]; exact h3a⟩⟩
+    replace h := iteB_f rfl h
     bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h
     bindv h as b3 with hb3
     cases b3
@@ -360,6 +401,47 @@ theorem srcTail_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     case true =>
       replace h := iteB_t rfl h
       obtain ⟨h2a, h2b, h2c⟩ := prim_bo_row_next_held h
+      obtain ⟨h3a, h3b⟩ := pair_barrier_next_bar hp
+      have h3c := pair_barrier_next hp
+      exact ⟨h2c.trans h3b, Or.inr ⟨by rw [h2a]; exact h3c, by rw [h2b]; exact h3a⟩⟩
+    replace h := iteB_f rfl h
+    bindv h as b5bo with hb5bo
+    cases b5bo
+    case true =>
+      replace h := iteB_t rfl h
+      have h2 : ps'.next_pair = ps1.next_pair ∧ ps'.next_bar = ps1.next_bar ∧ RowHeld ps1 ps' := by
+        unfold BeamcCore.CertCheck.certcheck_mach.path_check.bs_start_bo_row at h
+        dsimp only at h
+        by_cases hlen : (r.deref.len != 1#usize) = true
+        · rw [if_pos hlen] at h; exact absurd (Result.ok_injective h) (by simp)
+        · rw [if_neg hlen] at h
+          obtain ⟨i1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          obtain ⟨i2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          obtain ⟨⟨atom_true, ar1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          obtain ⟨i3, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          obtain ⟨i4, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          obtain ⟨⟨failed, ar2⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          change (if ar2.overflow = true then _ else _) = _ at h
+          split at h
+          · exact absurd (Result.ok_injective h) (by simp)
+          · obtain ⟨⟨o, ps1d⟩, hnd, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+            obtain ⟨n1, hp1⟩ := next_dec_shape hnd
+            cases o with
+            | none => exact absurd (Result.ok_injective h) (by simp)
+            | some x =>
+              obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+              split at h
+              · obtain ⟨⟨j, ar3d, w1d⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+                change (if ar3d.overflow = true then _ else _) = _ at h
+                split at h
+                · exact absurd (Result.ok_injective h) (by simp)
+                · split at h
+                  · simp only [Bool.false_eq_true, ↓reduceIte] at h
+                    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+                    rw [← e.2.2.1, hp1]; exact ⟨rfl, rfl, by simp [RowHeld]⟩
+                  · exact absurd (Result.ok_injective h) (by simp)
+              · exact absurd (Result.ok_injective h) (by simp)
+      obtain ⟨h2a, h2b, h2c⟩ := h2
       obtain ⟨h3a, h3b⟩ := pair_barrier_next_bar hp
       have h3c := pair_barrier_next hp
       exact ⟨h2c.trans h3b, Or.inr ⟨by rw [h2a]; exact h3c, by rw [h2b]; exact h3a⟩⟩
@@ -454,6 +536,42 @@ theorem srcTail_taken_ne_next {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction
     cases b4bo
     case true => exact absurd (iteB_t rfl h) prim_bo_row_not_next
     replace h := iteB_f rfl h
+    bindv h as b5bo with hb5bo
+    cases b5bo
+    case true =>
+      replace h := iteB_t rfl h
+      exfalso
+      unfold BeamcCore.CertCheck.certcheck_mach.path_check.bs_start_bo_row at h
+      dsimp only at h
+      by_cases hlen : (r.deref.len != 1#usize) = true
+      · rw [if_pos hlen] at h; exact absurd (Result.ok_injective h) (by simp)
+      · rw [if_neg hlen] at h
+        obtain ⟨i1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨i2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨⟨atom_true, ar1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨i3, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨i4, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨⟨failed, ar2⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        change (if ar2.overflow = true then _ else _) = _ at h
+        split at h
+        · exact absurd (Result.ok_injective h) (by simp)
+        · obtain ⟨⟨o, ps1d⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          cases o with
+          | none => exact absurd (Result.ok_injective h) (by simp)
+          | some x =>
+            obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+            split at h
+            · obtain ⟨⟨j, ar3d, w1d⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+              change (if ar3d.overflow = true then _ else _) = _ at h
+              split at h
+              · exact absurd (Result.ok_injective h) (by simp)
+              · split at h
+                · simp only [↓reduceIte] at h
+                  obtain ⟨ps2d, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+                  exact absurd (Result.ok_injective h) (by simp)
+                · exact absurd (Result.ok_injective h) (by simp)
+            · exact absurd (Result.ok_injective h) (by simp)
+    replace h := iteB_f rfl h
     bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h
     bindv h as b3 with hb3
     cases b3
@@ -484,6 +602,42 @@ theorem srcTail_taken_ne_next {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction
     bindv h as b4bo with hb4bo
     cases b4bo
     case true => exact absurd (iteB_t rfl h) prim_bo_row_not_next
+    replace h := iteB_f rfl h
+    bindv h as b5bo with hb5bo
+    cases b5bo
+    case true =>
+      replace h := iteB_t rfl h
+      exfalso
+      unfold BeamcCore.CertCheck.certcheck_mach.path_check.bs_start_bo_row at h
+      dsimp only at h
+      by_cases hlen : (r.deref.len != 1#usize) = true
+      · rw [if_pos hlen] at h; exact absurd (Result.ok_injective h) (by simp)
+      · rw [if_neg hlen] at h
+        obtain ⟨i1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨i2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨⟨atom_true, ar1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨i3, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨i4, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨⟨failed, ar2⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        change (if ar2.overflow = true then _ else _) = _ at h
+        split at h
+        · exact absurd (Result.ok_injective h) (by simp)
+        · obtain ⟨⟨o, ps1d⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          cases o with
+          | none => exact absurd (Result.ok_injective h) (by simp)
+          | some x =>
+            obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+            split at h
+            · obtain ⟨⟨j, ar3d, w1d⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+              change (if ar3d.overflow = true then _ else _) = _ at h
+              split at h
+              · exact absurd (Result.ok_injective h) (by simp)
+              · split at h
+                · simp only [↓reduceIte] at h
+                  obtain ⟨ps2d, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+                  exact absurd (Result.ok_injective h) (by simp)
+                · exact absurd (Result.ok_injective h) (by simp)
+            · exact absurd (Result.ok_injective h) (by simp)
     replace h := iteB_f rfl h
     bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h
     bindv h as b3 with hb3

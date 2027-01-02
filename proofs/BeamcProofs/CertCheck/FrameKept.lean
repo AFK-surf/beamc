@@ -248,6 +248,7 @@ theorem kept_of_row {P : WEnv → Prop} {R R' : Reads} {spR : Nat} {A : Arena} {
   obtain ⟨i1, sb, sk, h3, hsb, hsbn, ⟨⟨m, hm, hme, -⟩, b, k, hb, hbn, hr, hsk, hk8⟩⟩ :=
     frameCarry_addr hcar (by
       unfold certcheck_mach.sp_args mach_verify.segprod.B_BIFCMP mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB
+        mach_verify.segprod.B_BS_START mach_verify.segprod.B_BS_MATCH
       simp) e he
   -- the width is 8
   have w8 : e.2.1 = 8#u8 := by
