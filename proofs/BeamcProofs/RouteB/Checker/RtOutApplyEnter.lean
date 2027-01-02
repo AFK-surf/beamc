@@ -2352,12 +2352,8 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
           · intro _
             obtain ⟨g', hg_imm, hg_mv⟩ := cb_j1.move coll
             exact ⟨g', hg_imm, fun l hl hrep => by rw [hkj6, hread6 l hl]; exact hg_mv l hl hrep⟩
-        have lims_j1 : (R.T.st (j + 1)).stackTop = (movePc (R.T.st k.1) cl.pos.val).stackTop ∧
-            (R.T.st (j + 1)).stackLo = (movePc (R.T.st k.1) cl.pos.val).stackLo :=
-          KeptStep.lims_row sat_k (by rw [Ks.terms]; rfl)
-        have lims_k' : (R.T.st k'.1).stackTop = (movePc (R.T.st k.1) cl.pos.val).stackTop ∧
-            (R.T.st k'.1).stackLo = (movePc (R.T.st k.1) cl.pos.val).stackLo := by
-          rw [hkj6, hsp6, hlo6]; exact lims_j1
+        have lims_k' := BarTgtRun.stack_between (R := R) (show j ≤ k'.1 by omega) hin'
+        rw [hst_i] at lims_k'
         have le_k' : (lim (R.T.st k'.1)).toNat ≤ (lim (movePc (R.T.st k.1) cl.pos.val)).toNat := by
           rw [show lim (R.T.st k'.1) = lim (R.T.st (j + 1)) from by simp only [lim, hkj6, hsp6, hlo6]]
           exact KeptStep.lim_row (limFacts_of S) sat_k
@@ -2366,17 +2362,25 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
           KeptStep.stackLim_of lims_k'.2 here_k'.probe le_k'
         have upS : dep (movePc (R.T.st k.1) cl.pos.val).func (movePc (R.T.st k.1) cl.pos.val).m.pc = true := by
           rw [ft]
-          exact cs.run.callRt g _ _ _ hopP (cs.run.up _ _ (cs.run.depth.callRt _ _ _ _ hopP))
+          have ⟨hlp_, hbelow_, _, _⟩ := S.prod.tramp g _ F.table.code
+          obtain ⟨hcmp_, -⟩ := MacroWindow.resolver_tramp_spec (by rwa [ft] at hH) hlp_ hbelow_
+          exact cs.run.callRt g _ _ _ hopP (cs.run.up _ _ (cs.run.depth.cmpRI _ _ _ _ ((opP _).trans hcmp_)))
         have siteS : SiteOk P.arch abiReal P.prog (movePc (R.T.st k.1) cl.pos.val) := by
           have h1 := hereS.probe.window cs.probe
           have h2 := RunFrames.entrySlot_up (prog := P.prog) upS
           rw [x86]
           exact ⟨RunSites.chainUp_of_run cs.run hereS.frames upS, RunSites.frameUp_of_run hereS.frames upS,
             hereS.heap.sep, by omega⟩
-        have fc86 : FrameCert MachEv.Arch.x86 P.prog := by rw [← x86]; exact S.ret.fc
-        exact CalleeRun.stackK_keep sk_s (hst'.trans pk.stack) fr_k' fun a sa ka =>
-          CalleeRun.kept_call_site S.ret.row.collects S.ret.row.noSlots saveLayout_x86 fc86 sa ka
-            (RunSites.atCall_of_run hereS.frames upS ka.frames ka.lims.1) siteS cbV6 sl_k' lims_k'
+        have hke_fn := fun a sa ka => by
+          have fc86 := S.ret.fc
+          have siteS' := siteS
+          have cbV6' := cbV6
+          have sl' := sl_k'
+          have lims' := lims_k'
+          rw [x86] at fc86 siteS' cbV6' sl' lims' sa ka ⊢
+          exact (CalleeRun.kept_call_site S.ret.row.collects S.ret.row.noSlots saveLayout_x86 fc86 sa ka
+            (RunSites.atCall_of_run hereS.frames upS ka.frames ka.lims.1) siteS' cbV6' sl' lims').1
+        exact CalleeRun.stackK_keep sk_s (hst'.trans pk.stack) fr_k' hke_fn
       · have a1 : Ahead P.runtime P.arch P.prog σ' (R.T.st (j + 1)) := by
           obtain ⟨thunkOf, unpack', exportOf', htbl⟩ := S.tbl
           exact Ahead.row (signals := P.tbl.signals) (fun h => by rw [htbl] at h; exact h) ahead_j1 sat_k
