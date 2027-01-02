@@ -2118,10 +2118,10 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     ahX modX sameX hev fE
     after tgt) ent
 
+set_option maxHeartbeats 1000000 in
 /-- When a packed MFA resolver with an Option B cold trampoline (`resolver_tramp_at = ok true`)
 returns `0` at step `ir`, the target follows `CmpRI r0, 0 -> Jcc Eq, l_rerr -> Label l_rerr ->
 MovRI r0, TNV -> Jmp l_chk` and lands at `k'.1 = ir + 6` (`cl.pos + 4`, `retReg = theNonValue`). -/
-set_option maxHeartbeats 1000000 in
 theorem tramp_raised_land (S : ProgStat P abiReal row sigs) (r : RunStat R) (x86 : P.arch = Arch.x86)
     {dep : Nat → Nat → Bool}
     (here : ∀ m, InLen R.T.len m → (R.T.st m).outcome = .running → RunHere P dep (R.T.st m))
