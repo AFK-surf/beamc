@@ -1982,7 +1982,7 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
         (σ1.frame.regs.write (slot (P.X g).entry dst) v)).frame with handlers := [] },
       stack := σ1.stack } := (TracedStep.next.inj hstep_eq').2
     rw [hσ']
-    exact ⟨rfl, c2, c3⟩
+    exact ⟨by simp only [State.currentModule] at hb ⊢; rw [hb], c2, c3⟩
   rw [e4] at called
   have hQ : Answered P abiReal (P.X g) (StackR P abiReal R row) ks (R.T.st k'.1) ev σ1 σ' := by
     refine Or.inl ⟨h_nt, ⟨tr', hs1, er1.trans (congrArg eraseInternalEvents (tans.symm.trans hev.symm))⟩, ?_⟩
