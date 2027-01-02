@@ -347,6 +347,7 @@ theorem unwPos_check {L k : Nat} {σs : State World} {r : U8} {imm : I32} {l : U
   exact E_off hW cl hop1 (by simp) (by omega)
     (not_lead hop1 (.inr (.inr ⟨_, _, rfl⟩)) (code_noStub hW lp below hu1)) fun _ => b_of_unwind uj
 
+omit hP hA hRB hE hW cl lp below in
 /-- Inside a packed resolver's cold trampoline, no position `j` with `i + 1 < j < i + 6` is a `CmpRI`. -/
 private theorem tramp_ne_cmpRI (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : Nat} (hin : InLen τ.len j)
     (htr : TrampRaised P τ.st i) (hij : i + 1 < j) (hj6 : j < i + 6) {r : U8} {imm : I32}

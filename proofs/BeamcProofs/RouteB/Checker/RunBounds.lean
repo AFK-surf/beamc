@@ -32,6 +32,7 @@ open BeamcProofs.RouteB.Checker.MacroBounds
 open BeamcProofs.RouteB.Checker.MacroPred
 open BeamcProofs.RouteB.Checker.MacroWindow
 open BeamcProofs.RouteB.Checker.StubBounds
+open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.Top (Traj InLen)
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim
@@ -253,7 +254,7 @@ theorem tramp_not_boundary (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j 
     (htr : TrampRaised P τ.st j) (h1 : j < k) (h2 : k < j + 6) (hB : B P τ.st k) (np : ¬ InProp P τ.st k) :
     False := by
   obtain ⟨-, op, ho, hdisj⟩ := tramp_at hP hin htr h1 h2
-  have ⟨⟨⟨c, hcal, hcr⟩, q, hq, -⟩, ⟨qt, hqt, htr_ok⟩, hret0⟩ := htr
+  obtain ⟨⟨⟨c, hcal, hcr⟩, q, hq, -⟩, ⟨qt, hqt, htr_ok⟩, hret0⟩ := htr
   have hqq : qt = q := UScalar.eq_of_val_eq (hqt.symm.trans hq)
   subst hqq
   obtain ⟨⟨f0, n0, hcf⟩, l_rerr, ho2, hcut_none⟩ := tramp_rerr_facts htr_ok
@@ -432,7 +433,7 @@ theorem not_inRes (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {k : Nat} (h
       · rcases Nat.lt_trichotomy i j with h | rfl | h
         · exact no_nested_tramp hP (hin.le (Nat.le_of_lt h1)) ti h (by omega) hr
         · exact z ti.2.2
-        · exact no_nested hP (hin.le (by omega)) rs h (by omega) ti.1.1
+        · exact no_nested hP (hin.le (by omega)) rs h (by omega) ti.1
       · exact np h
       · exact nw (.inl ⟨j, h1, h2, rs, tl⟩)
       · rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ h1) with h | rfl
