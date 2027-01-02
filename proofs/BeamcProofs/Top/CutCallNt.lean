@@ -491,7 +491,7 @@ theorem ind_checked (h : certcheck_mach.path_check.check_program_cut low .LinuxX
       have hsh_rerr := trampShapeAt_rerr hsh (by rwa [deref_val]) (by rwa [deref_val])
       rw [deref_val] at hsh_rerr
       obtain ⟨atPos, hatPos, hlt_at, ⟨op7, hop7, hmov7⟩, hjmp7⟩ := hsh_rerr
-      rw [deref_val] at hjmp7
+      rw [deref_val] at hop7 hjmp7
       rw [em] at hpb
       obtain ⟨lp, hlp, -, hblk⟩ := BeamcProofs.CertCheck.SegprodSound.prop_block_spec hpb
       have X := A.calls g hg
