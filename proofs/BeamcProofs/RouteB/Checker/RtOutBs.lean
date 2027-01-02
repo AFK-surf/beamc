@@ -423,16 +423,16 @@ theorem atomTrue_eq_ofNat75 : MachEv.atomTrue = BitVec.ofNat 64 75 := by
 /-- `MachEv.atomTrue` represents `.atom 1` in any heap view. -/
 theorem atomTrue_laneRepr {view : HeapView} :
     LaneRepr view .Term MachEv.atomTrue (.atom 1) := by
-  have heq : MachEv.atomTrue = BitVec.ofNat 64 (encodeAtom 1).toNat := by
-    unfold MachEv.atomTrue encodeAtom; decide
+  have heq : MachEv.atomTrue = BitVec.ofNat 64 (BeamcProofs.Spec.encodeAtom 1).toNat := by
+    unfold MachEv.atomTrue BeamcProofs.Spec.encodeAtom; decide
   rw [heq]
   exact fullRepr_atom (by decide)
 
 /-- `MachEv.atomFalse` represents `.atom 0` in any heap view. -/
 theorem atomFalse_laneRepr {view : HeapView} :
     LaneRepr view .Term MachEv.atomFalse (.atom 0) := by
-  have heq : MachEv.atomFalse = BitVec.ofNat 64 (encodeAtom 0).toNat := by
-    unfold MachEv.atomFalse encodeAtom; decide
+  have heq : MachEv.atomFalse = BitVec.ofNat 64 (BeamcProofs.Spec.encodeAtom 0).toNat := by
+    unfold MachEv.atomFalse BeamcProofs.Spec.encodeAtom; decide
   rw [heq]
   exact fullRepr_atom (by decide)
 
