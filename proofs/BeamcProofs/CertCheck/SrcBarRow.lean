@@ -677,7 +677,11 @@ theorem srcPart_barrier_row_at (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) 
       PendVal pw arS ps' (excVn psT ps' npin vn) Es ∧
       EpsOk X.linked X.f Es arS psS st2.epoch.val ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach X.f (b, k) ∧
-      BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σp := by
+      BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σp ∧
+      ar2.nodes.val <+: arS.nodes.val ∧
+      psS.bars.val = psS0.bars.val ∧
+      psS.next_bar.val = ps'.bars.val.length ∧
+      σp = σ' := by
   have h2' : RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z' :=
     { h2 with rows := h2.rows.tail hstep, left := hl }
   have syZ : SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b' z.2.2.2.1.val z.1 z.2.1 :=
@@ -690,7 +694,7 @@ theorem srcPart_barrier_row_at (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) 
     rw [he] at this; simp at this
   obtain ⟨-, hep, ⟨-, pre2⟩, hnb0, -, -⟩ := barrier_epochs R gcG ht (iter_running hi) hs hpc hsg hi hte
   obtain ⟨okZ, preZ, logZ, curZ, -⟩ := src_sync_facts_of hA hs syZ hnb0 (fun _ he => absurd he hne)
-  obtain ⟨okZ', preZ', logZ', -⟩ := src_sync_facts_of hA hs syZ' hnb0 (fun _ he => absurd he hne)
+  obtain ⟨okZ', preZ', logZ', curZ', -⟩ := src_sync_facts_of hA hs syZ' hnb0 (fun _ he => absurd he hne)
   obtain ⟨hlen', res, hbar, hbar', pendR⟩ := tgt_bar_pend R gcG ht hs hpc hsg sf ct hi hte no2 pre2
   have hkn : z.2.2.2.1.val < sb.instrs.val.length := by
     obtain ⟨a, p, w, k, l⟩ := z
@@ -1308,7 +1312,8 @@ theorem srcPart_barrier_row_at (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) 
           exact ⟨bar, hps.2 bar hb, hop, himm, hr⟩
         · exact h0.2),
       pend.of_push n01 hps.1 hps.2, ?_,
-      by rw [hk1v]; exact BeamcProofs.SsaSym.Ext.preach_row hsb hkn at1.reach, safe1⟩
+      by rw [hk1v]; exact BeamcProofs.SsaSym.Ext.preach_row hsb hkn at1.reach, safe1,
+      pre2.trans preZ', congrArg (·.1.val) logZ', by rw [curZ', hlen']; simp only; omega, rfl⟩
     refine ⟨(at1.ok.2.2.2.1.prefix p01).dec (BeamcProofs.SsaSym.Ext.NewDec.of_eq hdec1), ?_⟩
     intro s0 lit pol ep hle hlt
     have lg : Log { ps1 with step := st1 } = Log ps := logZ'.trans logZ.symm
@@ -1376,7 +1381,11 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
       PendVal pw arS ps' (excVn psT ps' npin vn) Es ∧
       EpsOk X.linked X.f Es arS psS st2.epoch.val ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach X.f (b, k) ∧
-      BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σp := by
+      BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σp ∧
+      ar2.nodes.val <+: arS.nodes.val ∧
+      psS.bars.val = psS0.bars.val ∧
+      psS.next_bar.val = ps'.bars.val.length ∧
+      σp = σ' := by
   obtain ⟨b, k, arS, psS, Es', σp, -, -, rest⟩ :=
     srcPart_barrier_row_at R gcG hA ht hpc hsg sf ct hi hte no2 hs S hnames sil0 h1 h2 hstep hl hq hn
       at1 link vin noDead pend ret

@@ -673,26 +673,6 @@ theorem step_pairs_uniq {World : Type} {X : CutCtx World} {pi ci : Std.Usize}
   subst e_eq
   exact congrArg Prod.snd (Option.some.inj (h1'.symm.trans h2'))
 
-/-- Extra facts from `srcPart_barrier_back`'s `SrcSync` branches so `CallMove` can construct
-`NonLeftTvr` without rebuilding `NonLeftTvr.lean` or re-running `srcPart_barrier_back`. -/
-def SrcBarrierSync (X : CutCtx World) (c : Nat) (pi ci : Std.Usize)
-    (ar0 ar2 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64)
-    (psT ps' : certcheck_mach.path_check.P)
-    (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal))
-    (npin : Nat → Option (BitVec 64)) (σ' : State World) : Prop :=
-  ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
-    ∃ b k arS psS (Es : Env),
-      SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS ∧
-      ar2.nodes.val <+: arS.nodes.val ∧
-      psS.bars.val = psS0.bars.val ∧
-      psS.next_bar.val = ps'.bars.val.length ∧
-      (∀ (w : Std.U32) (v : BeamcCore.Opt.ssa.ValId) (x : FullVal),
-        arS.nodes.val[w.val]? = some (.Val v) →
-        excVn psT ps' npin vn w.val = some (.Term, x) →
-        BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena arS) Es w.val = some x) ∧
-      ∃ pos, BeamcProofs.SsaSym.Ext.EnvDenote (BeamcProofs.SsaSym.Ext.absArena arS) Es X.f X.entry psS
-        σ'.frame.regs pos
-
 set_option maxHeartbeats 1000000 in
 /-- **`SrcPart` across a paired barrier whose call has ended.** `run`, `stop`: the source's silent run to the
 row, one for every path; `back`: how the call ended there, back with a value or raised (`CallEnd`). -/
@@ -977,7 +957,8 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
     · exact .inr ⟨hoff, .inl ⟨bM, kM, sbM, _, tM, hMb, hMk, rfl, hMpc⟩⟩
     · refine .inl ?_
       suffices Hback : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
-          ((∃ b k arS psS (Es : Env) σp,
+          ((∃ (b k : Nat) (arS : BeamcCore.Opt.ssa_sym.sym.Arena) (psS : certcheck_mach.path_check.P)
+              (Es : Env) (σp : State World),
               Lag X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS σ' σp ∧
               SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS ∧
               psS.next_pair.val = ps'.bars.val.length ∧
@@ -993,7 +974,8 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
               ReachFrom X.f (cutBlock X c) b k ∧
               SafePos (LeftWord (H (i + 1)) (barPin ps' npin fz st2 (RR ar0 w0 (i + 1)) mv))
                 (BeamcProofs.SsaSym.Ext.absArena arS) Es psS.bars.val psS.next_bar.val) ∧
-            (∃ b k arS psS (Es : Env),
+            (∃ (b k : Nat) (arS : BeamcCore.Opt.ssa_sym.sym.Arena) (psS : certcheck_mach.path_check.P)
+              (Es : Env),
               SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS ∧
               ar2.nodes.val <+: arS.nodes.val ∧
               psS.bars.val = psS0.bars.val ∧
@@ -1005,7 +987,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
               ∃ pos, BeamcProofs.SsaSym.Ext.EnvDenote (BeamcProofs.SsaSym.Ext.absArena arS) Es X.f X.entry psS
                 σ'.frame.regs pos)) by
         exact ⟨fun arS0 psS0 wS0 hs => .inl (Hback arS0 psS0 wS0 hs).1,
-               fun arS0 psS0 wS0 hs => (Hback arS0 psS0 wS0 hs).2⟩
+               fun _ arS0 psS0 wS0 hs => (Hback arS0 psS0 wS0 hs).2⟩
       intro arS0 psS0 wS0 hs
       obtain ⟨-, hep2, ⟨-, pre2⟩, hnb0, ⟨resB, hbarB⟩, -⟩ := barrier_epochs R0 gcG ht hy hs hpc hsg hi hte
       obtain ⟨hlen', resB2, hbarS, hbar', pendR⟩ := tgt_bar_pend R0 gcG ht hs hpc hsg sf ct hi hte no2 pre2

@@ -682,6 +682,31 @@ variable {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt
 
 
 
+/-- Extra facts from a barrier's `SrcSync` branches so `CallMove` can construct
+`NonLeftTvr` without rebuilding `NonLeftTvr.lean`. -/
+def SrcBarrierSync (X : CutCtx World) (c : Nat) (pi ci : Std.Usize)
+    (ar0 ar2 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64)
+    (psT ps' : certcheck_mach.path_check.P)
+    (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal))
+    (npin : Nat → Option (BitVec 64)) (σ' : State World) : Prop :=
+  (¬ ∃ (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock),
+    X.f.blocks.val[b]? = some sb ∧
+    BeamcProofs.SsaSym.Ext.LeftTerm sb.term ∧
+    σ'.frame.point.pc = blockPc X.f X.base b + sb.instrs.val.length) →
+  ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
+    ∃ (b k : Nat) (arS : BeamcCore.Opt.ssa_sym.sym.Arena) (psS : certcheck_mach.path_check.P)
+      (Es : Env),
+      SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS ∧
+      ar2.nodes.val <+: arS.nodes.val ∧
+      psS.bars.val = psS0.bars.val ∧
+      psS.next_bar.val = ps'.bars.val.length ∧
+      (∀ (w : Std.U32) (v : BeamcCore.Opt.ssa.ValId) (x : FullVal),
+        arS.nodes.val[w.val]? = some (.Val v) →
+        excVn psT ps' npin vn w.val = some (.Term, x) →
+        BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena arS) Es w.val = some x) ∧
+      ∃ pos, BeamcProofs.SsaSym.Ext.EnvDenote (BeamcProofs.SsaSym.Ext.absArena arS) Es X.f X.entry psS
+        σ'.frame.regs pos
+
 /-- **`SrcPart` across a paired barrier.** `land`: how the call returns, at the one source state the row's
 barrier is reached in, with PW-VAL there (`RetWord.pwVal_at`); `gone`: how a tail BIF's call
 returns, with everything the walk knows at the terminator. It is a premise of a call that *returned*: a BIF
@@ -760,7 +785,8 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
       ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ1 →
       SrcAtPos X.linked X.runtime X.code X.f X.base X.m X.entry Es b' z.2.2.2.1.val z.1 z.2.1 σ1 →
       SrcOff X pi ci ar0 w0 ps' st2.epoch.val npin') :
-    SrcPart X c σ' pi ci ar0 w0 ps' (excVn psT ps' npin vn) pw st2.epoch.val rv' ∨
+    (SrcPart X c σ' pi ci ar0 w0 ps' (excVn psT ps' npin vn) pw st2.epoch.val rv' ∧
+      SrcBarrierSync X c pi ci ar0 ar2 w0 psT ps' vn npin σ') ∨
       (SrcOff X pi ci ar0 w0 ps' st2.epoch.val npin' ∧
         ∃ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 ∧
           ∃ (hpx : pi.val < X.cert.paths.val.length), ∃ x' b' sb bu fr z,
@@ -779,6 +805,41 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
           z.2.1.next_pair.val = psT.bars.val.length
   · exact .inr hOffR
   refine .inl ?_
+  suffices Hback : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
+      (∃ (b k : Nat) (arS : BeamcCore.Opt.ssa_sym.sym.Arena) (psS : certcheck_mach.path_check.P)
+        (Es : Env) (σp : State World),
+        Lag X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS σ' σp ∧
+        SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS ∧
+        psS.next_pair.val = ps'.bars.val.length ∧
+        σp.currentModule = X.m ∧ σp.frame.point.pc = blockPc X.f X.base b + k ∧
+        EnvDenote (absArena arS) Es X.f X.entry psS σp.frame.regs (b, k) ∧
+        EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ X.SrcNames Es ∧
+        (ValLinkV arS arS (excVn psT ps' npin vn) Es ∧ VnIn arS (excVn psT ps' npin vn)) ∧
+        DeadIsMapGet arS psS ps' (excVn psT ps' npin vn) Es ∧
+        PendVal pw arS ps' (excVn psT ps' npin vn) Es ∧
+        EpsOk X.linked X.f Es arS psS st2.epoch.val ∧
+        BeamcProofs.Opt.Extracted.Sroa.PReach X.f (b, k) ∧
+        BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σp ∧
+        ar2.nodes.val <+: arS.nodes.val ∧
+        psS.bars.val = psS0.bars.val ∧
+        psS.next_bar.val = ps'.bars.val.length ∧
+        σp = σ') ∨
+      SrcLeft X pi (cutBlock X c) arS0 psS0 wS0 ps' (excVn psT ps' npin vn) pw st2.epoch.val rv' σ' by
+    refine ⟨fun arS0 psS0 wS0 hs => ?_, fun hnl arS0 psS0 wS0 hs => ?_⟩
+    · rcases Hback arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, σp, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15, -, -, -, -⟩ | hL
+      · exact .inl ⟨b, k, arS, psS, Es, σp, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15⟩
+      · exact .inr hL
+    · rcases Hback arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, σp, -, r2, -, -, -, r6, -, -, -, r10, r11, -, -, -, -, hpre, hbars, hnb, hσ⟩ | hL
+      · subst hσ
+        refine ⟨b, k, arS, psS, Es, r2, hpre, hbars, hnb, ?_, ⟨(b, k), r6⟩⟩
+        intro w v x hwS hvn
+        rcases r10.1 w.val .Term x (r10.2 w.val _ hvn) hvn with hd | hdead
+        · exact hd
+        · exact absurd hwS ((r11 w.val .Term x hdead hvn).2 v)
+      · obtain ⟨_, bu, sb, _, _, _, _, _, _, _, _, _, _, hsb, ⟨_, hterm, _⟩,
+          _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hpc, _⟩ := hL
+        exact (hnl ⟨bu.val, sb, hsb, hterm, hpc⟩).elim
+  intro arS0 psS0 wS0 hs
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   have hep : st.epoch = y.2.1.epoch := by
     have ev := BeamcProofs.CertCheck.WalkRecord.iter_evEp R hi (.inr (fun k hk => by cases hk))
@@ -789,7 +850,6 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
   have pre : y.1.nodes.val <+: ar.nodes.val :=
     rtg_grow R gcG (b := ((ar, st, cur, certcheck_mach.Ev.Barrier step op imm args, false), psT))
       (Relation.ReflTransGen.single (.iter (ps := psT) hi)) (.inr fun _ h => by cases h)
-  intro arS0 psS0 wS0 hs
   obtain ⟨-, -, ⟨-, pre2⟩, hnb0, ⟨res, hbar⟩, -⟩ := barrier_epochs R gcG ht hy hs hpc hsg hi hte
   rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, σp, sil, sy, hnp, hmod, hpcσ, env, envT, hlit,
     hnames, ⟨link, vin⟩, hnd, pend, eps, reach, safe⟩ |
