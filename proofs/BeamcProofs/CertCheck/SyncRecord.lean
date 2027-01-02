@@ -946,17 +946,58 @@ private theorem barrier_key_prim_eq {dsts : alloc.vec.Vec BeamcCore.Opt.ssa.ValI
           ok (some (certcheck_mach.path_check.B_PRIM, imm', v))
       else ok none) = ok (some (certcheck_mach.path_check.B_PRIM, imm, kargs)) := by
     obtain ⟨bs, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk
-    repeat' (first
-      | exact hk
-      | (exfalso
-         repeat' (obtain ⟨_, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk)
-         have e := Result.ok_injective hk
-         simp only [Option.some.injEq, Prod.mk.injEq] at e
-         first
-           | exact absurd e.1 (by unfold certcheck_mach.path_check.B_BS_START certcheck_mach.path_check.B_PRIM; decide)
-           | exact absurd e.1 (by unfold certcheck_mach.path_check.B_BS_MATCH certcheck_mach.path_check.B_PRIM; decide))
-      | (obtain ⟨_, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk)
-      | (split at hk))
+    let T : Result (Option (Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId)) := do
+      let b ← certcheck_mach.path_check.prim_defs_ok (alloc.vec.Vec.deref dsts) op (alloc.vec.Vec.deref args)
+        (core.option.Option.is_some exc)
+      if b = true then do
+        let o ← certcheck_mach.path_check.prim_query_key op
+        match o with
+        | none => ok none
+        | some imm' => do
+          let v ← alloc.vec.CloneVec.clone BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone args
+          ok (some (certcheck_mach.path_check.B_PRIM, imm', v))
+      else ok none
+    have kill_b2 : ∀ {b2 : Bool},
+        (if b2 = true then
+            if alloc.vec.Vec.len dsts = 1#usize then
+              if alloc.vec.Vec.len args = 1#usize then
+                if core.option.Option.is_none exc = true then do
+                  let i4 ← lift (UScalar.cast .U64 lower_rt.BSM_GET_TAIL)
+                  let imm1 ← alloc.vec.Vec.push (alloc.vec.Vec.new Std.U64) i4
+                  let imm2 ← alloc.vec.Vec.push imm1 0#u64
+                  let imm3 ← alloc.vec.Vec.push imm2 0#u64
+                  ok (some (certcheck_mach.path_check.B_BS_MATCH, imm3, alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId))
+                else T
+              else T
+            else T
+          else T) = ok (some (certcheck_mach.path_check.B_PRIM, imm, kargs)) →
+        T = ok (some (certcheck_mach.path_check.B_PRIM, imm, kargs)) := by
+      intro b2 h
+      split at h
+      · split at h
+        · split at h
+          · split at h
+            · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+              obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+              obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+              obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+              have e := Result.ok_injective h; simp only [Option.some.injEq, Prod.mk.injEq] at e
+              exact absurd e.1 (by unfold certcheck_mach.path_check.B_BS_MATCH certcheck_mach.path_check.B_PRIM; decide)
+            · exact h
+          · exact h
+        · exact h
+      · exact h
+    split at hk
+    · split at hk
+      · split at hk
+        · split at hk
+          · obtain ⟨_, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk
+            have e := Result.ok_injective hk; simp only [Option.some.injEq, Prod.mk.injEq] at e
+            exact absurd e.1 (by unfold certcheck_mach.path_check.B_BS_START certcheck_mach.path_check.B_PRIM; decide)
+          · obtain ⟨b2, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk; exact kill_b2 hk
+        · obtain ⟨b2, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk; exact kill_b2 hk
+      · obtain ⟨b2, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk; exact kill_b2 hk
+    · obtain ⟨b2, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk; exact kill_b2 hk
   obtain ⟨b, hb, tail⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp tail
   cases b with
   | false => simp at tail
