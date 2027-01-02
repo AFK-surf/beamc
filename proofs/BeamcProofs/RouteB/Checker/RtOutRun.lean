@@ -362,7 +362,7 @@ theorem held_here (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
   have hseen := seen_func H.hs (F.table.inv ci H.hs) (F.table.noErr ci H.hs) (F.fwd ci H.hs) H.iter H.event H.call hop
     np pc
   rw [hseen]
-  exact held_core R0 S hg H ha BS rfl hbar notMap
+  exact held_core R0 S hg H ha BS rfl hbar notMap notBs
 
 /-- **The same call read in the function's own context.** -/
 theorem own_ctx (S : ProgStat P mabi row sigs) (hg : g < P.nfun) {names : List String} {pid : EntityId}
@@ -514,7 +514,7 @@ theorem runs_back (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     have hQ : Answered P mabi (P.X g) Stack ks σb ev σ1 σ' :=
       Or.inl ⟨not_atTail hb hins pcs, ⟨tr', hs1, er1.trans (congrArg eraseInternalEvents hev.symm)⟩,
         after σ' st1 hd1 called (.of_eq ct1)⟩
-    exact runs_core (Q := Answered P mabi (P.X g) Stack ks σb ev) R0 S hg hI H nar nfa run stop hQ
+    exact runs_core (Q := Answered P mabi (P.X g) Stack ks σb ev) R0 S hg hI H nar nfa nbs run stop hQ
       (fun R' st2 res held one => .inl ⟨.inl (callBack_callBif hb pcs hins ty held land1 lane), one⟩) tgt
   | tail flag code hb hbif pcs reads =>
     obtain ⟨pr, gone, called, ts⟩ :=
@@ -538,7 +538,7 @@ theorem runs_back (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     have hQ : Answered P mabi (P.X g) Stack ks σb ev σ1 σ1 :=
       Or.inr ⟨⟨_, _, hb, pcs, .inl ⟨_, _, _, hbif⟩⟩, rfl, pr, tr, ts, congrArg eraseInternalEvents hev,
         after _ rfl id called (.of_eq rfl), LeftArm.tailW_gone S.shared hg hgone hfb na⟩
-    exact runs_core (Q := Answered P mabi (P.X g) Stack ks σb ev) R0 S hg hI H nar nfa run stop hQ
+    exact runs_core (Q := Answered P mabi (P.X g) Stack ks σb ev) R0 S hg hI H nar nfa nbs run stop hQ
       (fun R' st2 res held one => .inl ⟨.inl (callBack_tailBif hb pcs held gone), one⟩) tgt
 
 /-- **Both sides after a builtin that raised where the code checks the call itself** (U1; `RtOut.returned`): the source
@@ -595,7 +595,7 @@ theorem runs_raised (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun
       have hQ : Answered P mabi (P.X g) Stack ks σb ev σ1 σ' :=
         Or.inl ⟨not_atTail hb hins pcs, ⟨tr', hs1, er1.trans (congrArg eraseInternalEvents hev.symm)⟩,
           after σ' st1 hd1 called ga⟩
-      exact runs_core (Q := Answered P mabi (P.X g) Stack ks σb ev) R0 S hg hI H nar nfa run stop hQ
+      exact runs_core (Q := Answered P mabi (P.X g) Stack ks σb ev) R0 S hg hI H nar nfa nbs run stop hQ
         (fun R' st2 res held one => .inl ⟨.inr (callRaised_callBif rs nv held), one⟩) tgt
 
 end Here
@@ -894,8 +894,9 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
     obtain ⟨a, immB, xs, ro, _, _, _, _, _, _, oc2, ha, BS, -, -, -, -, hown2, -, resN, resTy, -, -, -, -⟩ :=
       direct_pair R0 S hg G BK H hcop hf np al8 hnc key1
     have eo : oc2 = oc := Result.ok_injective (hown2.symm.trans hown)
-    have notMap : ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64) := by
-      intro ⟨hopB, _⟩
+    have ⟨notMap, notBs⟩ :
+        ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64) ∧
+        op ≠ certcheck_mach.path_check.B_BS_START := by
       obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hkind, _⟩ :=
         GuardPreRun.direct_step (F.table.inv ci H.hs) (F.table.noErr ci H.hs) H.call hf hcop ha
       obtain ⟨est, -⟩ := barrier_at H.iter
@@ -903,19 +904,11 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
         rw [show step.val = y.2.2.1.step.val from congrArg (·.val) est]
         exact ha
       have eop := BeamcProofs.CertCheck.CutEndLabel.barrierEv_op H.iter ha' hkind
-      rw [← eop] at hopB
-      have : mach_verify.segprod.B_CALL_BIF ≠ certcheck_mach.path_check.B_PRIM := by
-        unfold mach_verify.segprod.B_CALL_BIF certcheck_mach.path_check.B_PRIM
-        decide
-      exact this hopB
-    have notBs : op ≠ certcheck_mach.path_check.B_BS_START := by
-      intro hopBs
-      obtain ⟨est, -⟩ := barrier_at H.iter
-      have ha' : (P.X g).segs.val[ci.val].steps.val[step.val]? = some a := by
-        rw [show step.val = y.2.2.1.step.val from congrArg (·.val) est]; exact ha
-      have eop := BeamcProofs.CertCheck.CutEndLabel.barrierEv_op H.iter ha' hkind
-      rw [← eop] at hopBs
-      exact absurd hopBs (by unfold mach_verify.segprod.B_CALL_BIF certcheck_mach.path_check.B_BS_START; decide)
+      refine ⟨fun ⟨hopB, _⟩ => ?_, fun hopBs => ?_⟩
+      · rw [← eop] at hopB
+        exact absurd hopB (by unfold mach_verify.segprod.B_CALL_BIF certcheck_mach.path_check.B_PRIM; decide)
+      · rw [← eop] at hopBs
+        exact absurd hopBs (by unfold mach_verify.segprod.B_CALL_BIF certcheck_mach.path_check.B_BS_START; decide)
     have T := barTgt_run R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H hcop np named ha BS
       (Nat.le_of_lt hlt) hin' trav' cb (cb.rootsMove coll) (hv.imp id fun h => ⟨h.1, resN (eo.trans h.2)⟩) resTy notMap notBs
       (BeamcProofs.RouteB.Checker.BarTgtRun.barStackOk_of_here S cs hereS fk
@@ -962,7 +955,8 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
         rw [eA, eP, e4]
         exact ⟨by simpa using (List.Forall₂.length_eq repr).symm, adm, repr, hstep⟩
       exact .returned land (homeCsr P.arch P.prog (R.T.st k'.1))
-        (runs_raised R0 S hg hI H (notArith_func hcop) (BeamcProofs.RouteB.Checker.CallResume.notFunArity_func hcop) run stop bifRow md safe naX buX threwX nv flX.1 flX.2 ahX modX sameX hev
+        (runs_raised R0 S hg hI H (notArith_func hcop) (BeamcProofs.RouteB.Checker.CallResume.notFunArity_func hcop)
+          (fun _ h => by rw [hcop] at h; cases h) run stop bifRow md safe naX buX threwX nv flX.1 flX.2 ahX modX sameX hev
           (after (some e) fun x h => by cases h; exact ⟨ans.2, ans.2.2.2⟩) tgt) ent
     | false =>
       -- the exception leaves the frame
@@ -1034,7 +1028,8 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
       rw [eA, eP, e4]
       exact back
     exact .returned land (homeCsr P.arch P.prog (R.T.st k'.1))
-      (runs_back R0 S hg hI H (notArith_func hcop) (BeamcProofs.RouteB.Checker.CallResume.notFunArity_func hcop) run stop bifRow md safe naX buX backX flX.1 flX.2
+      (runs_back R0 S hg hI H (notArith_func hcop) (BeamcProofs.RouteB.Checker.CallResume.notFunArity_func hcop)
+        (fun _ h => by rw [hcop] at h; cases h) run stop bifRow md safe naX buX backX flX.1 flX.2
         (fun na hna => by
           have hcast : (UScalar.cast .U32 nr : U32).val = nr.val := by
             simp only [UScalar.cast_val_eq, UScalarTy.numBits]
