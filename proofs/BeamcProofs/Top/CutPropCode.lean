@@ -100,6 +100,7 @@ private theorem trampShapeAt_rerr {ops : Slice beamc_core.mach.MachOp} {labels :
     {r0 cret : U8} {pos : Usize}
     (h : mach_verify.segprod.tramp_shape_at ops labels r0 cret pos = ok true) :
     ∃ (l_rerr l_chk : U32) (at_ : Usize),
+      l_chk ≠ opt_verify.seg.NONE ∧
       ops.val[pos.val + 2]? = some (.Jcc .Eq l_rerr) ∧
       ops.val[pos.val + 4]? = some (.Label l_chk) ∧
       (∃ op5, ops.val[pos.val + 5]? = some op5 ∧
@@ -193,17 +194,20 @@ private theorem trampShapeAt_rerr {ops : Slice beamc_core.mach.MachOp} {labels :
   obtain ⟨j14, hj14, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   have ej : j14 = l_chk := by
     have := Result.ok_injective h; simpa using this
-  have add_v : ∀ {a b c : Usize}, a + b = ok c → c.val = a.val + b.val := fun hab => by
-    have e := UScalar.add_equiv _ _; rw [hab] at e; exact e.2.1
+  have add_v : ∀ {a b c : Usize}, a + b = ok c → c.val = a.val + b.val := fun {a b c} hab => by
+    have e := UScalar.add_equiv a b; rw [hab] at e; exact e.2.1
   have sget : ∀ {α : Type} {s : Slice α} {i : Usize} {x : α},
       Slice.index_usize s i = ok x → s.val[i.val]? = some x := fun h => by
     obtain ⟨lt, eq⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ h
     rw [List.getElem?_eq_getElem lt, eq]
-  have e2 := eqTarget_inv hl_rerr (by intro e; exact hnr (e.trans (by unfold opt_verify.seg.NONE ssa_sym.sym.NONE; rfl)))
-  have e4 := BeamcProofs.Top.CutCallProp.boundLabel_inv hl_chk hnc
+  have e2 := eqTarget_inv hl_rerr (by intro e; exact hnr (by simpa [opt_verify.seg.NONE, ssa_sym.sym.NONE] using e))
+  have e4 : mo4 = .Label l_chk := by
+    cases mo4 <;> unfold mach_verify.segprod.bound_label at hl_chk <;> simp at hl_chk
+    · exact congrArg beamc_core.mach.MachOp.Label hl_chk
+    all_goals exact absurd hl_chk.symm hnc
   have hu32 : (UScalar.cast .Usize l_rerr).val = l_rerr.val :=
     UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
-  refine ⟨l_rerr, l_chk, at_,
+  refine ⟨l_rerr, l_chk, at_, hnc,
     by rw [show pos.val + 2 = i2.val from (add_v hi2).symm, sget hmo2, e2],
     by rw [show pos.val + 4 = i4.val from (add_v hi4).symm, sget hmo4, e4],
     ⟨mo5, by rw [show pos.val + 5 = i5.val from (add_v hi5).symm, sget hmo5], hb3⟩,
@@ -214,8 +218,9 @@ private theorem trampShapeAt_rerr {ops : Slice beamc_core.mach.MachOp} {labels :
 
 /-- **A `tramp_shape_at` error label is not a `prop_block`**: `MovRI r0, TNV; Jmp l_chk` leads to `CmpRI r0, TNV`, not `Ret`. -/
 private theorem not_propBlock_of_trampShapeAt {p : mach_verify.segprod.Prod}
-    {mf : BeamcCore.Mach.mach.PhysMachFunction} {labels : Slice Usize} {r0 : U8} {pos : Usize}
+    {mf : BeamcCore.Mach.mach.PhysMachFunction} {r0 : U8} {pos : Usize}
     {l_rerr l_chk : U32} {at_ : Usize}
+    (hl_chk_ne : l_chk ≠ opt_verify.seg.NONE)
     (h4 : mf.ops.val[pos.val + 4]? = some (.Label l_chk))
     (h5 : ∃ op5, mf.ops.val[pos.val + 5]? = some op5 ∧
       mach_verify.segprod.is_cmp_value op5 r0 abi.TERM_THE_NON_VALUE = ok true)
@@ -240,12 +245,16 @@ private theorem not_propBlock_of_trampShapeAt {p : mach_verify.segprod.Prod}
     change (UScalar.cast .Usize l_rerr).val < p.label_pos.val.length; rw [hcast]; exact hlen_r
   rw [if_pos hlt_r] at hp
   obtain ⟨at', hat', hp⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hp
+  obtain ⟨i0', hi0', hat'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hat'
+  have hi0'_eq : i0' = UScalar.cast .Usize l_rerr := by simpa using (Result.ok_injective hi0').symm
+  subst hi0'_eq
   obtain ⟨_, eq_at'⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hat'
   have hat_eq : at' = at_ := by
-    have : p.label_pos.val[l_rerr.val]? = some at' := by
-      rw [← hcast l_rerr, List.getElem?_eq_getElem (by rw [hcast]; exact hlen_r), eq_at']
-    exact Option.some.inj (this.symm.trans hpos_rerr)
-  subst hat_eq
+    have hget : p.label_pos.val[l_rerr.val]? = some at' := by
+      have hl' : (UScalar.cast .Usize l_rerr).val < p.label_pos.val.length := by rw [hcast]; exact hlen_r
+      rw [← hcast l_rerr, List.getElem?_eq_getElem hl', eq_at']
+    exact Option.some.inj (hget.symm.trans hpos_rerr)
+  subst at'
   have hne_no : at_ ≠ mach_verify.segprod.NOPOS := by
     intro e; rw [e] at hat
     have : mach_verify.segprod.NOPOS.val = Usize.max := by
@@ -263,19 +272,20 @@ private theorem not_propBlock_of_trampShapeAt {p : mach_verify.segprod.Prod}
   obtain ⟨op7, hop7, hmov⟩ := h7
   have hmo7 : op7 = .MovRI r0 abi.TERM_THE_NON_VALUE := by
     cases op7 <;> unfold mach_verify.segprod.is_mov_value at hmov <;> simp at hmov
-    exact hmov
+    rw [hmov.1, hmov.2]
   subst hmo7
   -- step 2: `at_ + 2` is `Jmp l_chk`
   obtain ⟨op8, hop8, hjmp⟩ := h8
   have hmo8 : op8 = .Jmp l_chk := by
     cases op8 <;> unfold mach_verify.segprod.jmp_target at hjmp <;> simp at hjmp
-    · exact hjmp
+    · exact congrArg beamc_core.mach.MachOp.Jmp hjmp
+    all_goals exact absurd hjmp.symm hl_chk_ne
   subst hmo8
   -- step 3: `pos + 5` is `CmpRI r0, TNV`
   obtain ⟨op5, hop5, hcmp⟩ := h5
   have hmo5 : ∃ imm, op5 = .CmpRI r0 imm := by
     cases op5 <;> unfold mach_verify.segprod.is_cmp_value at hcmp <;> simp at hcmp
-    exact ⟨_, rfl⟩
+    exact ⟨_, congrArg (fun x => beamc_core.mach.MachOp.CmpRI x _) hcmp.1⟩
   obtain ⟨imm5, rfl⟩ := hmo5
   -- helper: `state = 4#u8` exits `prop_from_loop` with `4#u8`
   have loop_four : ∀ (ix : Usize) (hp' : Bool),
@@ -294,6 +304,7 @@ private theorem not_propBlock_of_trampShapeAt {p : mach_verify.segprod.Prod}
   -- unfold step 1 (`at_ + 1`)
   unfold mach_verify.segprod.prop_from_loop at hst
   rw [loop.eq_1] at hst
+  dsimp only at hst
   unfold mach_verify.segprod.prop_from_loop.body at hst
   have hlt1 : i1 < alloc.vec.Vec.len mf.ops := by change i1.val < mf.ops.val.length; omega
   rw [if_pos (by decide : (0#u8 : U8) < 3#u8), if_pos hlt1,
@@ -332,6 +343,7 @@ private theorem not_propBlock_of_trampShapeAt {p : mach_verify.segprod.Prod}
   -- unfold step 2 (`at_ + 2`: `Jmp l_chk`)
   unfold mach_verify.segprod.prop_from_loop at hst
   rw [loop.eq_1] at hst
+  dsimp only at hst
   unfold mach_verify.segprod.prop_from_loop.body at hst
   have hlt2 : i2 < alloc.vec.Vec.len mf.ops := by change i2.val < mf.ops.val.length; omega
   rw [if_pos hs1_lt, if_pos hlt2, idx_eq (by rw [hi2v]; exact hop8)] at hst
@@ -535,7 +547,7 @@ theorem direct_code (rd : RunData) (h : certcheck_mach.path_check.check_program_
         simp [MachEv.Prog.opAt, ops_of L hmf, h4]
       rcases hnotr hfp with hno | ⟨lp, hlp, hpb⟩
       · exact hno cret ni l_chk ho3 ho4
-      · obtain ⟨l_rerr, l_chk', at_, h2', h4', h5', hat', hatlt, h7', h8'⟩ := trampShapeAt_rerr hb
+      · obtain ⟨l_rerr, l_chk', at_, hl_chk_ne, h2', h4', h5', hat', hatlt, h7', h8'⟩ := trampShapeAt_rerr hb
         rw [deref_val] at h2' h4' h5' hat' hatlt h7' h8'
         have el : lp = l_rerr := by
           rw [em] at hlp; cases hlp.symm.trans h2'; rfl
@@ -556,7 +568,7 @@ theorem direct_code (rd : RunData) (h : certcheck_mach.path_check.check_program_
             subst l'
             exact F.uniq l_chk' t.val (q.val + 4) hl' (by rw [em]; exact h4')
           · exact absurd rfl (hno (q.val + 4) l_chk' (Nat.zero_le _) (by rw [em]; exact (List.getElem?_eq_some_iff.mp h4').1) (by rw [em]; exact h4'))
-        exact not_propBlock_of_trampShapeAt (by rw [em]; exact h4')
+        exact not_propBlock_of_trampShapeAt hl_chk_ne (by rw [em]; exact h4')
           (by rw [em]; exact h5') hpos_rerr hpos_chk (by rw [em]; exact hatlt)
           (by rw [em]; exact h7') (by rw [em]; exact h8') hpb
     | false =>
