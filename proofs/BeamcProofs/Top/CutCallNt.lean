@@ -491,6 +491,7 @@ theorem ind_checked (h : certcheck_mach.path_check.check_program_cut low .LinuxX
       have hsh_rerr := trampShapeAt_rerr hsh (by rwa [deref_val]) (by rwa [deref_val])
       rw [deref_val] at hsh_rerr
       obtain ⟨atPos, hatPos, hlt_at, ⟨op7, hop7, hmov7⟩, hjmp7⟩ := hsh_rerr
+      rw [deref_val] at hjmp7
       rw [em] at hpb
       obtain ⟨lp, hlp, -, hblk⟩ := BeamcProofs.CertCheck.SegprodSound.prop_block_spec hpb
       have X := A.calls g hg
@@ -511,7 +512,7 @@ theorem ind_checked (h : certcheck_mach.path_check.check_program_cut low .LinuxX
       have hi0_eq : i0 = atPos.val + 1 := by
         by_contra hne
         have hlt : atPos.val + 1 < i0 := by omega
-        obtain ⟨x, hx, -⟩ := hncl0 _ hlt (by omega)
+        obtain ⟨x, hx, -⟩ := hncl0 _ (by omega) hlt
         rw [hop7] at hx; exact hmov7_not_label x (Option.some.inj hx)
       rw [hi0_eq] at hcases
       have ncl_no_jmp : ∀ {a b}, BeamcProofs.CertCheck.SegprodSound.NCL (W g).p0 mf a b →
@@ -529,22 +530,22 @@ theorem ind_checked (h : certcheck_mach.path_check.check_program_cut low .LinuxX
         intro tgt htgt hnp
         obtain ⟨below, uniq⟩ := labels_of (progStruct_of_cut h) hmf
         have hlp_ok := BeamcProofs.CertCheck.SegprodTrace.labelPosOK_of_lp
-          (lp_of (A.acc g hg) (A.calls g hg)) below l_chk
-        have h1 : BeamcProofs.CertCheck.SegprodTrace.LabelAt mf.ops.val l_chk tgt.val := by
+          (lp_of (A.acc g hg) (A.calls g hg)) (em.symm ▸ below) l_chk
+        have h1 : BeamcProofs.Sim.LabelAt mf.ops.val l_chk tgt.val := by
           have := hlp_ok (by
             unfold BeamcProofs.CertCheck.SegprodTrace.labelAt
             rw [htgt]
-            exact fun e => hnp (UScalar.eq_of_val_eq e)) ⟨pos.val + 4, h4⟩
-          simpa [BeamcProofs.CertCheck.SegprodTrace.labelAt, htgt] using this
+            exact fun e => hnp (UScalar.eq_of_val_eq e)) ⟨pos.val + 4, em.symm ▸ h4⟩
+          simpa [BeamcProofs.CertCheck.SegprodTrace.labelAt, htgt, em] using this
         exact uniq l_chk tgt.val (pos.val + 4) h1 h4
       have seg_false : ∀ {b hp}, BeamcProofs.CertCheck.SegprodSound.PropSeg (W g).p0 mf (atPos.val + 1) b hp →
-          b ≤ atPos.val + 2 ∨ (hp = true ∧ b = pos.val + 5) := by
+          b = atPos.val + 2 ∨ (hp = true ∧ b = pos.val + 5) := by
         intro b hp hs
         cases hp with
         | false =>
           dsimp only [BeamcProofs.CertCheck.SegprodSound.PropSeg] at hs
           by_cases hle : b ≤ atPos.val + 2
-          · exact .inl hle
+          · exact .inl (by have := hs.1; omega)
           · exact (ncl_no_jmp hs.2 (by omega) (by omega)).elim
         | true =>
           dsimp only [BeamcProofs.CertCheck.SegprodSound.PropSeg] at hs
@@ -560,13 +561,11 @@ theorem ind_checked (h : certcheck_mach.path_check.check_program_cut low .LinuxX
           · exact .inr ⟨rfl, by omega⟩
           · exact (ncl_no_cmp5 n2 (by omega) (by omega)).elim
       rcases hcases with ⟨-, hp, hs⟩ | ⟨f, i1, h1', h2', -, h12, hfe1, hs1, hs2⟩
-      · rcases seg_false hs with hle | ⟨-, heq⟩
-        · have : i2 = atPos.val + 2 := by omega
-          rw [this, hjmp7] at hret2; cases hret2
+      · rcases seg_false hs with heq | ⟨-, heq⟩
+        · rw [heq, hjmp7] at hret2; cases hret2
         · rw [heq, h5] at hret2; exact hcmp5_not_ret (Option.some.inj hret2)
-      · rcases seg_false hs1 with hle | ⟨hh1, heq⟩
-        · have : i1 = atPos.val + 2 := by omega
-          rw [this, hjmp7] at hfe1; cases hfe1
+      · rcases seg_false hs1 with heq | ⟨hh1, heq⟩
+        · rw [heq, hjmp7] at hfe1; cases hfe1
         · rw [heq, h5] at hfe1; exact hcmp5_not_fe f (Option.some.inj hfe1)
     have hg := (List.getElem?_eq_some_iff.mp hmf).1
     obtain ⟨ri, hri, hcret_eq⟩ := C.reg
