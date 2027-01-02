@@ -1374,8 +1374,8 @@ theorem bsStart_deadIsMapGet_prefix {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     rw [List.getElem?_eq_getElem hlt]
     exact BeamcProofs.CertCheck.AddSound.prefix_getElem? pre (List.getElem?_eq_getElem hlt)
   have hd_old : BeamcProofs.RouteB.Cut.Word.DeadRaw ar Es i t v := by
-    obtain ⟨hl, hn⟩ := hd
-    refine ⟨hl, ?_⟩
+    obtain ⟨ht, hv, hn⟩ := hd
+    refine ⟨ht, hv, ?_⟩
     rcases hn with ⟨u', hu', h⟩ | ⟨k', hk', h⟩
     · exact .inl ⟨u', hi_eq ▸ hu', h⟩
     · exact .inr ⟨k', hi_eq ▸ hk', h⟩
@@ -1401,10 +1401,10 @@ theorem bsStart_valLinkV_prefix {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       simpa [BeamcProofs.SsaSym.Ext.absArena] using hlt
     have hpreA : BeamcProofs.SsaSym.Ext.absArena ar <+: BeamcProofs.SsaSym.Ext.absArena ar' := by
       simpa [BeamcProofs.SsaSym.Ext.absArena] using pre.map _
-    rwa [← BeamcProofs.SsaSym.Ext.denote_prefix Es hpreA i hlen]
+    rwa [← BeamcProofs.SsaSym.denote_prefix Es hpreA i hlen]
   · right
-    obtain ⟨h1, h2⟩ := hdead
-    refine ⟨h1, ?_⟩
+    obtain ⟨ht, hv, h2⟩ := hdead
+    refine ⟨ht, hv, ?_⟩
     rcases h2 with ⟨u, hu, he⟩ | ⟨k, hk, he⟩
     · exact .inl ⟨u, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hu, he⟩
     · exact .inr ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hk, he⟩
