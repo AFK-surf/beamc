@@ -9072,8 +9072,6 @@ theorem fullSsa_execPrim_drain_of_quiet
             .failed exc { pid := proc.pid, reds := proc.reds, heap := proc.heap, mailbox := CertCheck.WorldAhead.enqueueAll s.process.mailbox pending, world := w' } tr := hdev
         dsimp only [drainProc] at hstep
         rw [hstep]
-        dsimp only
-        rw [hf]
         exact hfinal
 
 end BeamcProofs.Top.CutEndToEndSync
