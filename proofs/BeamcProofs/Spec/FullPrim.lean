@@ -2808,7 +2808,7 @@ private theorem evalIndependent_mwIndep {World : Type} (runtime : Runtime World)
     | exact floatArith_mwIndep proc mb' w' _ _ _
     | exact consumeDecoded_mwIndep proc mb' w' _ _
     | exact bsGetFloatAt_mwIndep proc mb' w' _ _ _ _
-    | ((try dsimp only); (try simp only [hgc]); repeat (first | (simp [mwIndep]; done) | exact ⟨rfl, rfl, rfl⟩ | split))
+    | ((try dsimp only); (try simp only [hgc]); repeat (first | rfl | (simp [mwIndep]; done) | exact ⟨rfl, rfl, rfl⟩ | split))
 
 /-- Mapping a process's `mailbox` and `world` leaves `Prim.eval` unchanged on every non-`send`,
 non-mailbox, non-BIF primitive (preserving `pid`, `reds`, and `heap`). -/
