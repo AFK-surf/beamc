@@ -753,7 +753,7 @@ private theorem resolver_handler_call_ind3 {p : mach_verify.segprod.Prod}
   · cases Result.ok_injective h
   · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨_, cmp0_ok⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -784,9 +784,12 @@ private theorem resolver_handler_call_ind3 {p : mach_verify.segprod.Prod}
     obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    split at h; swap; · cases Result.ok_injective h
-    split at h; swap; · cases Result.ok_injective h
-    rename_i hct
+    have hct : call_ok = true := by
+      cases cmp0_ok
+      · simp only [Bool.false_eq_true, ↓reduceIte] at h; cases Result.ok_injective h
+      · cases call_ok
+        · simp only [↓reduceIte, Bool.false_eq_true] at h; cases Result.ok_injective h
+        · rfl
     have hc := (Prod.mk.inj (Result.ok_injective hcall)).2
     cases mo2 with
     | CallInd reg n => exact ⟨reg, n, hmo2_get⟩

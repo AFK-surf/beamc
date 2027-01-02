@@ -536,14 +536,50 @@ theorem callFunc_inv {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice Bool
         · rename_i e
           rw [e] at hb4
           exact .inr (.inr (.inr hb4))
-        · rename_i e
-          rw [e] at hb4
-          exact .inr (.inr (.inr hb4))
-        · intro hx
-          obtain ⟨b5, hb5, hx⟩ := (bind_eq_ok _ _ _).mp hx
+        · exfalso
+          obtain ⟨b5, hb5, h⟩ := (bind_eq_ok _ _ _).mp h
           cases b5 with
           | true => exact arithChecked_callFunc (by rw [deref_val]; exact hop') hb5
-          | false => exact not_handlerChecked_of (by rw [deref_val]; exact hop') (by rintro _ ⟨⟩) (by rintro _ _ ⟨⟩) hx
+          | false =>
+            unfold mach_verify.segprod.handler_checked at h
+            obtain ⟨bh, hbh, h⟩ := (bind_eq_ok _ _ _).mp h
+            have htr : ∀ pos, mach_verify.segprod.handler_tramp_at (alloc.vec.Vec.deref mf.ops) labels nb cret pos = ok true →
+                ∃ n, (alloc.vec.Vec.deref mf.ops).val[pos.val]? = some (.CallRt .ApplyMfa n) := by
+              intro pos ht
+              unfold mach_verify.segprod.handler_tramp_at at ht
+              dsimp only at ht
+              obtain ⟨i, -, ht⟩ := (bind_eq_ok _ _ _).mp ht
+              split at ht; · cases Result.ok_injective ht
+              obtain ⟨mo, hmo, ht⟩ := (bind_eq_ok _ _ _).mp ht
+              obtain ⟨b0, hb0, ht⟩ := (bind_eq_ok _ _ _).mp ht
+              cases b0 with
+              | false => simp only [Bool.false_eq_true, ↓reduceIte] at ht; cases Result.ok_injective ht
+              | true =>
+                have hget : (alloc.vec.Vec.deref mf.ops).val[pos.val]? = some mo := sget hmo
+                unfold mach_verify.segprod.is_apply_mfa at hb0
+                cases mo with
+                | CallRt sym n =>
+                  cases sym with
+                  | ApplyMfa => exact ⟨n, hget⟩
+                  | _ => cases Result.ok_injective hb0
+                | _ => cases Result.ok_injective hb0
+            cases bh with
+            | true =>
+              obtain ⟨n, hn⟩ := htr k hbh
+              rw [deref_val, hop'] at hn; cases hn
+            | false =>
+              simp only [Bool.false_eq_true, ↓reduceIte] at h
+              split at h; swap; · cases Result.ok_injective h
+              obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+              cases b1 with
+              | false => simp only [Bool.false_eq_true, ↓reduceIte] at h; cases Result.ok_injective h
+              | true =>
+                have hget : (alloc.vec.Vec.deref mf.ops).val[k.val]? = some mo := sget hmo
+                rw [deref_val, hop'] at hget
+                cases Option.some.inj hget
+                unfold mach_verify.segprod.is_call_ind_of at hb1
+                cases Result.ok_injective hb1
     · simp at h
 
 private theorem not_handlerChecked_of {ops : Slice beamc_core.mach.MachOp} {labels : Slice Std.Usize}
@@ -581,19 +617,19 @@ private theorem not_handlerChecked_of {ops : Slice beamc_core.mach.MachOp} {labe
     rw [hop] at hn
     exact na n (Option.some.inj hn)
   | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
     split at h; swap; · cases Result.ok_injective h
     obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
-    split at h; swap; · cases Result.ok_injective h
-    rename_i hb1t
-    have hb1e : b1 = true := by simpa using hb1t
-    rw [hb1e] at hb1
-    have hget : ops.val[k.val]? = some mo := sget hmo
-    rw [hop] at hget
-    cases Option.some.inj hget
-    cases op with
-    | CallInd r n => exact ni r n rfl
-    | _ => simp [mach_verify.segprod.is_call_ind_of] at hb1
+    cases b1 with
+    | false => simp only [Bool.false_eq_true, ↓reduceIte] at h; cases Result.ok_injective h
+    | true =>
+      have hget : ops.val[k.val]? = some mo := sget hmo
+      rw [hop] at hget
+      cases Option.some.inj hget
+      cases op with
+      | CallInd r n => exact ni r n rfl
+      | _ => unfold mach_verify.segprod.is_call_ind_of at hb1; cases Result.ok_injective hb1
 
 /-- **A `send` that passes**: the folded check against the non-value follows. -/
 theorem send_inv {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice Bool}
@@ -636,7 +672,7 @@ theorem send_inv {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice Bool}
   | false =>
     unfold mach_verify.segprod.own_checked mach_verify.segprod.arith_checked at h
     simp [hats, mach_verify.segprod.is_bif_direct, mach_verify.segprod.is_arith_call] at h
-    exact not_handlerChecked_of (by rw [deref_val]; exact hop) (by rintro _ ⟨⟩) (by rintro _ _ ⟨⟩) h
+    exact absurd h (not_handlerChecked_of (by rw [deref_val]; exact hop) (by rintro _ ⟨⟩) (by rintro _ _ ⟨⟩))
 
 /-- From op `a` the function leaves with the return register as it is. -/
 def Leaves (ops : List beamc_core.mach.MachOp) (frame : Std.U32) (a : Nat) : Prop :=
