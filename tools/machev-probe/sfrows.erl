@@ -631,7 +631,11 @@ bif_direct_rows24() ->
 bif_direct_rows25() ->
     AE = erlang:append_element(id({1}), id(2)),
     DP = erlang:decode_packet(id(raw), id(<<"abc">>), id([])),
-    Big = binary:copy(id(<<"abcdefghij">>), 50),
+    %% C11 needs a switch inside each search. few_reductions leaves at
+    %% most 4000 - 3900 = 100 reductions. At 250 ns per reduction and
+    %% 2 ns per root transition, 12,500 bytes exhaust that budget.
+    %% Use four times that length with no hit, including for match/2,3.
+    Big = binary:copy(id(<<"abcdefghij">>), 5000),
     Pat = id([<<"zz">>, <<"yy">>]),
     SP2 = few_reductions(fun() -> length(bsplit_tail(Big, Pat)) end),
     SP3 = few_reductions(fun() -> length(bsplit_tail(Big, Pat, id([global]))) end),
