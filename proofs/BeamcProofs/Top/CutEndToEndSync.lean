@@ -7488,7 +7488,8 @@ theorem fullSsa_execTerm_done_drain
     | some p =>
       rw [hh] at hdone
       by_cases hc : (p.1.slot == slot && p.1.kind == FullMachine.HandlerKind.catchHandler) = true <;>
-        simp [hc] at hdone <;> (try (cases s.frame.handlers <;> simp at hdone))
+        simp [hc, FullMachine.popHandler, FullMachine.State.advance] at hdone <;>
+        (try (cases hhs : s.frame.handlers <;> simp [hhs] at hdone))
   | raiseTryClause operand =>
     simp only [FullSsa.execTerm] at hdone ⊢
     cases ho : operand.read s.frame.regs with
@@ -7529,7 +7530,7 @@ theorem fullSsa_execTerm_done_drain
     | none => simp [hargs] at hdone
     | some vals =>
       rw [hprocEq, hargs]; rw [hargs] at hdone
-      simp only [FullMachine.callLocal, FullMachine.enterCall, drainState] at hdone ⊢
+      simp only [FullMachine.callLocal, FullMachine.enterCall, drainState, TracedStep.prepend] at hdone ⊢
       cases mode <;> simp [FullMachine.State.charge, FullMachine.State.atPc] at hdone <;>
         (try (split at hdone <;> simp at hdone))
   | reenterLocal target args =>
@@ -7546,7 +7547,7 @@ theorem fullSsa_execTerm_done_drain
     | some vals =>
       rw [hprocEq, hargs]; rw [hargs] at hdone
       by_cases hacc : CallRep.acceptsAll params vals = true
-      · simp only [hacc, ↓reduceIte, FullMachine.callLocal, FullMachine.enterCall, drainState] at hdone ⊢
+      · simp only [hacc, ↓reduceIte, FullMachine.callLocal, FullMachine.enterCall, drainState, TracedStep.prepend] at hdone ⊢
         cases mode <;> simp [FullMachine.State.charge, FullMachine.State.atPc] at hdone <;>
           (try (split at hdone <;> simp at hdone))
       · simp [hacc] at hdone
