@@ -670,7 +670,7 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
     have hstM_terms : stM.terms = st.terms := by
       unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hmf; rw [hmf]
     have hspec := BeamcProofs.CertCheck.ApplySrcProjs.apply_src_projs_tts hasp fa.2.2.1
-      (fun t ht => Nat.lt_of_lt_of_le (hterm3 t (by rwa [← hstM_terms] at ht)) g.1.length_le)
+      (fun t ht => Nat.lt_of_lt_of_le (hterm3 t (by rwa [hstM_terms] at ht)) g.1.length_le)
       (fun q hq => by simp [startP] at hq)
     have hw_st : w ∈ st.terms.val := by
       rcases hspec.2.1 w hw with h0 | ⟨q, hq, hqw⟩
@@ -678,7 +678,8 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
       · exfalso
         have hword := (hpw w q hq hqw).1
         rw [BeamcProofs.CertCheck.CutWalk.WordNode] at hword
-        rw [hwv] at hword; cases hword
+        rw [hwv] at hword
+        rcases hword with ⟨_, h⟩ | ⟨_, _, h⟩ <;> cases h
     obtain ⟨ov, hu3, hty_ov⟩ := BeamcProofs.CertCheck.StartTerms.terms_startRun hsr fa3.2.2.1 w hw_st
     have hov_eq : ov = v := by
       have h34s := BeamcProofs.CertCheck.AddSound.prefix_getElem? (g.1.trans p4s) hu3
@@ -711,8 +712,8 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
         simpa [List.resize] using (WP.spec_ok env).mp hspec_e
       unfold BeamcProofs.SsaSym.Ext.envOf
       change (env.val.map (·.val))[ov.val]? = some BeamcProofs.SsaSym.NONE
-      rw [hcontent, List.map_replicate, List.getElem?_replicate, if_pos hlt_ov]
-      simp [BeamcProofs.SsaSym.NONE, ssa_sym.sym.NONE]
+      rw [hcontent, List.map_replicate, List.getElem?_replicate, ite_eq_left hlt_ov]
+      simp [BeamcProofs.SsaSym.NONE, ssa_sym.sym.NONE]; decide
     have hreg := (henvP.2.1 ov henv_none hread).1 hnr
     rw [hEv] at hreg; exact hreg.symm
   intro arS0 psS0 wS0 hs
