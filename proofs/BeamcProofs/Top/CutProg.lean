@@ -333,7 +333,13 @@ theorem exists_data (h : certcheck_mach.path_check.check_program_cut low .LinuxX
       obtain ⟨v3, hv3, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
       have hri_eq := Result.ok_injective hregs
       rw [← hri_eq] at hr0
-      obtain ⟨w1, hread, hshape⟩ := (BeamcProofs.CertCheck.SegprodGcSite.spec_ok _ _).mp
+      have spec_ok : ∀ {α} (m : Result α) (p : α → Prop), WP.spec m p → ∃ v, m = ok v ∧ p v := by
+        intro α m p hm
+        cases m with
+        | ret v => exact ⟨v, rfl, by simpa using hm⟩
+        | vis e k => simp at hm
+        | div => simp at hm
+      obtain ⟨w1, hread, hshape⟩ := spec_ok _ _
         (alloc.slice.Slice.to_vec_spec core.clone.CloneU8 beamc_core.mach.X86_REGS.rets (fun _ _ => rfl))
       have hv3_eq : v3 = w1 := Result.ok_injective (hv3.symm.trans hread)
       subst hv3_eq
