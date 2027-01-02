@@ -200,7 +200,8 @@ theorem RunStat.noStub {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
   RunBounds.trav_noStub S.prod r.B r.U r.stub trav (WTrace.hop_in hop).1
 
 open BeamcProofs.Ssa (bind_eq_ok)
-open BeamcProofs.Top (Traj InLen edgeW)
+open BeamcProofs.Top (Traj InLen)
+open BeamcProofs.RouteB.Checker.CutWholeRuns (edgeW)
 
 set_option maxHeartbeats 800000 in
 private theorem h1_cut_of_handler {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
@@ -287,7 +288,7 @@ private theorem h1_cut_of_handler {p : mach_verify.segprod.Prod} {mf : BeamcCore
         · cases Result.ok_injective htramp
       · cases Result.ok_injective htramp
     exact hp4_p3.trans (hp3.trans (hp2.trans hp1))
-  have hi7_p : mach_verify.segprod.cut_of p h1 = ok i7 := by
+  have hi7_p : mach_verify.segprod.cut_of p h1' = ok i7 := by
     unfold mach_verify.segprod.cut_of at hi7 ⊢
     rwa [hp4_cut] at hi7
   exact ⟨i7, hi7_p, by simpa [bne_iff_ne] using hi7_ne⟩
