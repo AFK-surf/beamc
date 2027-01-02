@@ -12464,7 +12464,7 @@ theorem liftSsaExt_step_drain_of_quiet_closed
               rw [show (drainState s pending w').frame = s.frame from rfl,
                   show (drainState s pending w').stack = s.stack from rfl]
               simp only [drainProc, TracedStep.prepend, huD]
-              exact ⟨rfl, hpr.trans hp, hwr'.trans hw⟩
+              exact ⟨trivial, hpr.trans hp, hwr'.trans hw⟩
             | done _ _ => simp [hu, TracedStep.prepend] at hex
             | blocked _ _ => simp [hu, TracedStep.prepend] at hex
             | stuck => simp [hu, TracedStep.prepend] at hex
