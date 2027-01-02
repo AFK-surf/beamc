@@ -7645,6 +7645,14 @@ fn sel_prim(
     }
     match op {
         PrimOp::RecvNext => return sel_recv_next(s, dsts, args, fail),
+        PrimOp::FloatUnbox | PrimOp::FloatFromTerm if s.no_tables => {
+            store_xargs(s, args)?;
+            return sel_prim_staged(s, dsts, op, args.len() as u64, fail);
+        }
+        PrimOp::FloatArith(fop) if s.no_tables && *fop != FloatOp::Neg => {
+            store_xargs(s, args)?;
+            return sel_prim_staged(s, dsts, op, args.len() as u64, fail);
+        }
         PrimOp::FloatBox => return sel_float_box(s, dsts, args),
         PrimOp::FloatUnbox => return sel_float_unbox(s, dsts, op, args, fail),
         PrimOp::FloatCmp(c) => return sel_float_cmp(s, dsts, *c, args, fail),

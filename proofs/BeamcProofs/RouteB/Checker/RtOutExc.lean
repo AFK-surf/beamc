@@ -1699,7 +1699,7 @@ private theorem hasMapFields_noExc {p : mach_verify.segprod.Prod} {mf : BeamcCor
     | some pr =>
       obtain ⟨-, -, hcases⟩ := BeamcProofs.SsaSym.Ext.prim_row_ok ho' pr rfl
       have hq : pr.result = .Query := by
-        rcases hcases with ⟨he, _⟩ | ⟨_, hr⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩
+        rcases hcases with ⟨he, _⟩ | ⟨_, hr⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩
         · cases he
         · exact hr.1
         all_goals cases he
@@ -1756,11 +1756,15 @@ private theorem mapGet_branchOnly_noExc {p : mach_verify.segprod.Prod} {mf : Bea
     | some pr =>
       obtain ⟨-, -, hcases⟩ := BeamcProofs.SsaSym.Ext.prim_row_ok ho' pr rfl
       have hxt : pr.result = .XRegsTail := by
-        rcases hcases with ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨_, hr⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩
+        rcases hcases with ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨_, hr⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩
         · cases he
         · cases he
         · cases he
         · exact hr.1
+        · cases he
+        · cases he
+        · cases he
+        · cases he
         · cases he
         · cases he
         · cases he

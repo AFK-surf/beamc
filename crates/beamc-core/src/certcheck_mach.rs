@@ -12241,6 +12241,15 @@ mod path_check {
                 want.push(b);
                 TAG_PRIMARY_LIST
             }
+            Node::Op(op, x, _) if op == crate::ssa_sym::ssa::OP_FLOAT_BOX => {
+                let w = field_word(ar, ps, x, depth, work);
+                if w == NONE {
+                    return NONE;
+                }
+                want.push(ar.imm(make_header(crate::abi::HDR_FLOAT, 1)));
+                want.push(w);
+                TAG_PRIMARY_BOXED
+            }
             _ => return NONE,
         };
         let size = 8 * want.len() as i64;
@@ -15365,6 +15374,39 @@ mod path_check {
             assert_ne!(from(4), VALID);
             assert_eq!(at(16, 24), CM_ALIAS);
             assert_eq!(at(0, 24), CM_ALIAS);
+        }
+
+        #[test]
+        fn alloc_word_is_the_written_float_box() {
+            let mut ar = Arena::new();
+            let h = ar.intern(in_reg(13));
+            let x = ar.intern(in_reg(0));
+            let k0 = ar.imm(0);
+            let k8 = ar.imm(8);
+            let k16 = ar.imm(16);
+            let hdr = ar.imm(crate::abi::make_header(crate::abi::HDR_FLOAT, 1));
+            let v0 = ar.val(0);
+            let fval = ar.intern(Node::Op(crate::ssa_sym::ssa::OP_FLOAT_BOX, v0, NONE));
+            let mut ps = start_p(Vec::new(), Vec::new());
+            ps.seed.push((v0, x));
+            ps.heap0 = h;
+            ps.heap = ar.add(h, k16, false);
+            ps.room = 16;
+            ps.mem.push((ar.add(h, k0, false), 8, hdr));
+            ps.mem.push((ar.add(h, k8, false), 8, x));
+            let mut work = 0u64;
+            let got = alloc_word(&mut ar, &ps, fval, 0, &mut work);
+            let tag = ar.imm(crate::abi::TAG_PRIMARY_BOXED);
+            let want = ar.add(h, tag, false);
+            assert_eq!(got, want);
+            // Wrong header is refused.
+            let bad_hdr = ar.imm(crate::abi::make_header(crate::abi::HDR_TUPLE, 1));
+            ps.mem[0].2 = bad_hdr;
+            assert_eq!(alloc_word(&mut ar, &ps, fval, 0, &mut work), NONE);
+            // Insufficient room is refused.
+            ps.mem[0].2 = hdr;
+            ps.room = 8;
+            assert_eq!(alloc_word(&mut ar, &ps, fval, 0, &mut work), NONE);
         }
 
         /// `and t, r0, 3; cmp t, 2; jne L; mov h, [r0-2]; and h, 60; cmp h, sub; jne L; ret r0;

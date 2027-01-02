@@ -49,6 +49,11 @@ def effectArgs : Block → Option (List Operand × List Nat)
   | .prim ⟨.putMapAssoc, args, writes, none⟩ => some (args, writes)
   | .prim ⟨.putMapExact, args, writes, none⟩ => some (args, writes)
   | .prim ⟨.updateRecord _ _, args, writes, none⟩ => some (args, writes)
+  | .prim ⟨.floatFromTerm, args, writes, none⟩ => some (args, writes)
+  | .prim ⟨.floatUnbox, args, writes, none⟩ => some (args, writes)
+  | .prim ⟨.floatBox, args, writes, none⟩ => some (args, writes)
+  | .prim ⟨.floatArith _, args, writes, none⟩ => some (args, writes)
+  | .prim ⟨.floatNegate, args, writes, none⟩ => some (args, writes)
   | .ext (.nifStart m f a _ writes _) => some ([m, f, a], writes)
   | _ => none
 
