@@ -959,6 +959,18 @@ BAR-RES-REPR, LV / P1), no state node or literal reaching a pending result (`Pen
 address, the src side reading the same `vn`, whose lane tags are the values' own (`VnLane`, P1), the prophecy `cm` right
 at the state's own slot (`SlotMem`), the tag and size facts true of the values `vn` gives (`NodeFacts`, BRANCH-FACTS), the names of moved values right
 (`MovedInv`, MOVED-OK), and the machine position (`TgtPc`, last). -/
+/-- On an acyclic path (`f_blocks.Nodup`), every non-raw `.Val v` node in `st.terms` with a
+`Term`-lane meaning in `vn` holds that value in `σs.frame.regs (slot X.entry v)`. -/
+def TermValRegs (X : CutCtx World) (pi : Std.Usize) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
+    (st : certcheck_mach.MState) (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal))
+    (σs : State World) : Prop :=
+  ∀ (hpc : pi.val < X.cert.cut.paths.val.length),
+    X.cert.cut.paths.val[pi.val].f_blocks.val.Nodup →
+    ∀ w v x, w ∈ st.terms.val → ar.nodes.val[w.val]? = some (.Val v) →
+      vn w.val = some (.Term, x) →
+      ¬ BeamcProofs.SsaSym.Ext.RawId X.f v →
+      σs.frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry v) = some x
+
 abbrev InvBody (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
     (cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm)
     (ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa)
@@ -978,7 +990,8 @@ abbrev InvBody (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin
       BeamcProofs.CertCheck.FactDefs.NodeFacts y.1 y.2.1 vn ∧
       MovedInv X pi ci ar0 w0 vn y.1 y.2.1.moved.val y.2.1.epoch npin
         (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (ma pi ar0 w0) ∧
-      CurPinned psT y.2.1 npin) ∧
+      CurPinned psT y.2.1 npin ∧
+      TermValRegs X pi y.1 y.2.1 vn σs) ∧
     BeamcProofs.CertCheck.PendPin.PendPinned (pw pi ar0 w0).word y.1 psT npin ∧
     (BeamcProofs.CertCheck.PendPin.PendFree psT psT.lits (y.1, y.2.1) ∧
       BeamcProofs.CertCheck.Walk.AliveIn y.1 psT y.2.1.epoch) ∧

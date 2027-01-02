@@ -2257,7 +2257,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
             ((List.range bargs.val.length).map fun j => argWord (2 + j)) vs ∧
           FullRepr (heapView X.arch X.prog σt) (argWord 0) (.atom m.val) ∧
           FullRepr (heapView X.arch X.prog σt) (argWord 1) (.atom fn.val))) := by
-  obtain ⟨Zn, vn, npin, coh, zin, ⟨-, -, -, -, mvi, -⟩, -, ⟨-, al⟩, src, -⟩ := hb
+  obtain ⟨Zn, vn, npin, coh, zin, ⟨-, -, -, -, mvi, -, -⟩, -, ⟨-, al⟩, src, -⟩ := hb
   replace src := srcPart_of_stop R ht hpc hsg hi (.inr (.inr ⟨_, _, _, _, rfl⟩)) src
   rw [hseen] at coh
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi

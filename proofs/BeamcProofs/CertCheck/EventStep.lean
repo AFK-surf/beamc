@@ -659,7 +659,7 @@ theorem invBody_event_gc (gcG : GcGrows) {X : CutCtx World} {entryCsr entryCsr' 
     (tpc : TgtPc X W pin ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)) :
     InvBody X entryCsr' pin c cm ma pw W σs σt' pi ci ar0 w0
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps' := by
-  obtain ⟨Zn, vn, npin, hco, hzi, ⟨hpx, vnl, -, nf, mvi, hcp⟩, hpp, ⟨-, hal⟩, hsrc, -⟩ := hb
+  obtain ⟨Zn, vn, npin, hco, hzi, ⟨hpx, vnl, -, nf, mvi, hcp, tvr⟩, hpp, ⟨-, hal⟩, hsrc, -⟩ := hb
   replace hsrc := srcPart_of_stop (Reads.ofState σt.m) ht hpc hsg hi (.inr (.inl ⟨_, rfl⟩)) hsrc
   obtain ⟨Zn', npin0, hco0, hzi', keep0, left0, carry0⟩ := tgt Zn vn npin (valOf_of hsrc hpp vnl nf) hco hzi
   -- the nodes the new state's registers and 8-byte `SpTerm` memory slots hold are pinned
@@ -742,7 +742,23 @@ theorem invBody_event_gc (gcG : GcGrows) {X : CutCtx World} {entryCsr entryCsr' 
       (BeamcProofs.CertCheck.MovedRec.tgtAt_upTo (Reads.ofState σt.m) ht
         (BeamcProofs.RouteB.Checker.Walk.iter_running hi)).1
     exact nodeFacts_of_iter_gc (Reads.ofState σt.m) hi har_eq hst_eq hMvY hco.2.1 nf pre fa2.2.2.1
-  exact ⟨Zn', vn, npin', hco', hzi', ⟨hpx.trans hctx.symm, vnl, sm, hnf2, mvi', hcp'⟩,
+  exact ⟨Zn', vn, npin', hco', hzi', ⟨hpx.trans hctx.symm, vnl, sm, hnf2, mvi', hcp',
+    fun hpc' hnd w v x hw hval hvx hnr => by
+      have hw0 : w ∈ y.2.1.terms.val := by
+        have hsub : ∀ t ∈ st2.terms.val, t ∈ st.terms.val := by
+          cases tgt_event_rec (Reads.ofState σt.m) hte with
+          | same ng _ _ _ => exact absurd rfl (ng _)
+          | lit _ _ _ ng _ _ _ _ _ _ _ => exact absurd rfl (ng _)
+          | gc _ _ _ _ _ _ _ _ _ sub _ => exact sub
+        exact hsub w hw
+      have hlt : w.val < y.1.nodes.val.length := nf.termsIn w hw0
+      have hval0 : y.1.nodes.val[w.val]? = some (.Val v) := by
+        cases hg : y.1.nodes.val[w.val]? with
+        | none => rw [List.getElem?_eq_none_iff] at hg; omega
+        | some n0 =>
+          have := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hg
+          rw [hval] at this; cases this; exact hg
+      exact tvr hpc' hnd w v x hw0 hval0 hvx hnr⟩,
     hpp.of_push pre hres hbars keep, ⟨pf, al⟩,
     .inl <| srcPart_gc (Reads.ofState (seen X W ci σt y).m) gcG hA ht (BeamcProofs.RouteB.Checker.Walk.iter_running hi) hpc hsg hi hte
       hsrc lk lf hco fa hal termL (fun r v hf ha hl => by
@@ -1498,6 +1514,7 @@ theorem invBody_event_barrier (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryC
       SrcPart X c σs pi ci ar0 w0 psT vn (pw pi ar0 w0) y.2.1.epoch.val
         (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) npin) →
       LiftAsp X entryCsr' pin cm ma W σt' pi ci ar0 w0 psT ps' step ar2 st2 cur2 vn npin fz mv ∧
+      TermValRegs X pi ar2 st2 (excVn psT ps' npin vn) σs' ∧
       (SrcPart X c σs' pi ci ar0 w0 ps' (excVn psT ps' npin vn) (pw pi ar0 w0) st2.epoch.val
           (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt')
             (barPin ps' npin fz st2 (Reads.ofState (seen X W ci σt'
@@ -1512,7 +1529,7 @@ theorem invBody_event_barrier (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryC
     (tpc : TgtPc X W pin ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)) :
     InvBody X entryCsr' pin c cm ma pw W σs' σt' pi ci ar0 w0
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps' := by
-  obtain ⟨Zn, vn, npin, hco, hzi, ⟨hpx, vnl, -, nf, mvi, hcp⟩, hpp, ⟨hpf, hal⟩, hsrc, -⟩ := hb
+  obtain ⟨Zn, vn, npin, hco, hzi, ⟨hpx, vnl, -, nf, mvi, hcp, tvr⟩, hpp, ⟨hpf, hal⟩, hsrc, -⟩ := hb
   -- a path whose source is elsewhere has a branch to take first
   replace hsrc := srcPart_of_stop (Reads.ofState (seen X W ci σt y).m) ht hpc hsg hi
     (.inr (.inr ⟨_, _, _, _, rfl⟩)) hsrc
@@ -1577,7 +1594,7 @@ theorem invBody_event_barrier (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryC
           rwa [hrun] at hi
         exact (iter_barrier_not_gc stp hi' hstp hk).elim)) pre
   classical
-  have ⟨liftAsp, srcRes⟩ := src Zn vn npin fz mv hco hzi mvi hal hpp hsrc
+  have ⟨liftAsp, tvr', srcRes⟩ := src Zn vn npin fz mv hco hzi mvi hal hpp hsrc
   have hcoB_nf : ∃ npinA : Nat → Option (BitVec 64),
       (∀ x w, npinB x = some w → npinA x = some w) ∧
       BeamcProofs.CertCheck.Walk.CohAtP (CutEnvV X entryCsr' pin (ma pi ar0 w0) Zn' npinB
@@ -1695,7 +1712,7 @@ theorem invBody_event_barrier (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryC
     · exact .inl (hs.mono_rv fun _ _ ⟨w, hw, hl⟩ => ⟨w, moreC _ _ (pinSlots_of (moreA _ _ hw)), hl⟩)
     · exact .inr (ho.mono_pin fun _ _ hw => moreC _ _ (pinSlots_of (moreA _ _ hw)))
   exact ⟨Zn', excVn psT ps' npin vn, npinC, hcoM, hzi',
-    ⟨hpx.trans hctx.symm, vnLane_excVn vnl, sm, nf2, mviM, hcpC⟩,
+    ⟨hpx.trans hctx.symm, vnLane_excVn vnl, sm, nf2, mviM, hcpC, tvr'⟩,
     (hpp.keep pre fun _ _ _ => rfl).of_push gEv.1 hps.1 hps.2 (fun z hz hnf => by
       have hnfY : ∀ j, y.1.nodes.val[z]? ≠ some (.Fresh j) := fun j hj =>
         hnf j (BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hj)
@@ -1846,6 +1863,7 @@ theorem invBody_event (gcG : GcGrows) (bgc : BarrierGcGrowsP) {X : CutCtx World}
         SrcPart X c σs pi ci ar0 w0 psT vn (pw pi ar0 w0) y.2.1.epoch.val
           (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) npin) →
         LiftAsp X entryCsr' pin cm ma W σt' pi ci ar0 w0 psT ps' step ar2 st2 cur2 vn npin fz mv ∧
+        TermValRegs X pi ar2 st2 (excVn psT ps' npin vn) σs' ∧
         (SrcPart X c σs' pi ci ar0 w0 ps' (excVn psT ps' npin vn) (pw pi ar0 w0) st2.epoch.val
             (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt')
               (barPin ps' npin fz st2 (Reads.ofState (seen X W ci σt'

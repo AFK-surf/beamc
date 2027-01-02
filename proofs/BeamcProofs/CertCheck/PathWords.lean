@@ -232,7 +232,7 @@ theorem path_exit (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi c
         npin entryCsr st4 arF psE E ρ ∧
       EndCoh (AtEntry pin) (Reads.ofState (seen X W ci σt y).m) arS0 st4 ρ ∧
       ExitMatch Es arF ρ (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) ts e := by
-  obtain ⟨Zn, vn, npin, coh, zin, ⟨-, -, -, -, mvi, -⟩, -, ⟨-, al⟩, src, -⟩ := hb
+  obtain ⟨Zn, vn, npin, coh, zin, ⟨-, -, -, -, mvi, -, -⟩, -, ⟨-, al⟩, src, -⟩ := hb
   replace src := BeamcProofs.CertCheck.CutWalk.srcPart_of_stop R ht hpc hsg hi (.inl ⟨_, _, rfl⟩) src
   obtain ⟨Es, arT, σ1, tr, t, envT, hlit, hnames, link, vin, hnd, st1, er1, pk1, frT, finE, hstep, safe, sound, ety⟩ :=
     src_exit R gcG hA ht hpc hsg hi coh al src nl fa lk lf BeamcProofs.CertCheck.BootShape.termLane stat hs hpx hwalk

@@ -274,7 +274,7 @@ theorem raise_vals (R : Reads) (gcG : GcGrows) {e : opt_verify.seg.SegEnd} (hA :
     raise_end_at hsg I en hc hop hy hi
   obtain ⟨hpx, arS0, psS0, wS0, cl, r, arE, psE, wE, arF, wF, hs, hwalk, hra, fF, ar6, st6, hes, hcs⟩ :=
     walk_raise hA ht hpc hsg hi
-  obtain ⟨Zn, vn, npin, coh, zin, ⟨-, -, -, -, mvi, -⟩, -, ⟨-, al⟩, src, -⟩ := hb
+  obtain ⟨Zn, vn, npin, coh, zin, ⟨-, -, -, -, mvi, -, -⟩, -, ⟨-, al⟩, src, -⟩ := hb
   replace src := BeamcProofs.CertCheck.CutWalk.srcPart_of_stop R ht hpc hsg hi (.inl ⟨_, _, rfl⟩) src
   obtain ⟨Es, arT, σ1, tr, bu, sb, t, A⟩ := src_end R gcG hA ht hpc hsg hi coh al src nl fa lk lf
     BeamcProofs.CertCheck.BootShape.termLane stat (fun _ h => by cases h) (fun _ _ h => by cases h) hs hpx hwalk
