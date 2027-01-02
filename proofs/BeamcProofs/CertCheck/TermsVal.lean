@@ -160,13 +160,13 @@ theorem terms_val_of_finish_barrier {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
             unfold certcheck_mach.finish_barrier_loop2.body at step; try dsimp only at step
             split at step
             · split at step
-              · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+              · obtain ⟨w', -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
                 obtain ⟨⟨_, _⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
                 obtain ⟨ss1, hss1, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
                 obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
                 cases Result.ok_injective step
                 have htm1 : ss1.terms = ss.terms := by
-                  cases hl : _ <;> rw [hl] at hss1
+                  cases hl : w'.loc <;> rw [hl] at hss1
                   · dsimp only at hss1
                     unfold certcheck_mach.reg_set at hss1
                     obtain ⟨_, -, hss1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hss1
