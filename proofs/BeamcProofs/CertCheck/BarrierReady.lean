@@ -480,46 +480,16 @@ theorem sil_readableSub {Ls : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction}
       rw [hnd_eq]
     · exact absurd np (BeamcProofs.SsaSym.Ext.takenExc_pairs he)
     · exact absurd np (by
-        obtain ⟨-, -, key, r, ar3, ps1, w1, -, hpb, -, -, hbo⟩ := hp
+        obtain ⟨-, -, key, r, ar3, psMid, w1, -, hpb, -, hbo⟩ := hp
         have hnp1 := BeamcProofs.SsaSym.Ext.pair_barrier_next hpb
-        unfold certcheck_mach.path_check.prim_bo_row at hbo
-        obtain ⟨i2, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
-        split at hbo
-        · exact absurd (Result.ok_injective hbo) (by simp)
-        · obtain ⟨⟨zero, ar1⟩, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
-          obtain ⟨i3, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
-          obtain ⟨i4, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
-          obtain ⟨⟨raised, ar2⟩, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
-          change (if ar2.overflow = true then _ else _) = _ at hbo
-          split at hbo
-          · exact absurd (Result.ok_injective hbo) (by simp)
-          · obtain ⟨⟨o, ps2⟩, hnd, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
-            cases o with
-            | none => exact absurd (Result.ok_injective hbo) (by simp)
-            | some x =>
-              obtain ⟨b, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
-              split at hbo
-              · obtain ⟨⟨j, ar4, w2⟩, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
-                change (if ar4.overflow = true then _ else _) = _ at hbo
-                split at hbo
-                · exact absurd (Result.ok_injective hbo) (by simp)
-                · split at hbo
-                  · obtain ⟨s, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
-                    obtain ⟨b1, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
-                    split at hbo
-                    · obtain ⟨ps3, hcl, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
-                      have heq := Result.ok_injective hbo
-                      obtain ⟨_, hnd_eq⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd
-                      obtain ⟨⟨_, _, hcl_ps⟩, -⟩ := BeamcProofs.SsaSym.Ext.clear_defs_ok hcl
-                      have hcl_eq : ps3.next_pair = ps2.next_pair := by rw [hcl_ps]
-                      have heq_np := congrArg (fun x => x.2.2.1.next_pair.val) heq
-                      dsimp only at heq_np
-                      have hnpv := congrArg UScalar.val np
-                      rw [← heq_np, hcl_eq, hnd_eq, hnp1] at hnpv
-                      omega
-                    · exact absurd (Result.ok_injective hbo) (by simp)
-                  · exact absurd (Result.ok_injective hbo) (by simp)
-              · exact absurd (Result.ok_injective hbo) (by simp))
+        have h2 := by
+          rcases hbo with ⟨-, hbo⟩ | ⟨-, hbo⟩
+          · exact BeamcProofs.SsaSym.Ext.prim_bo_row_next_pair hbo
+          · exact BeamcProofs.SsaSym.Ext.bs_start_bo_row_next_pair hbo
+        intro hnp
+        have hnpv := congrArg UScalar.val hnp
+        have h2v := congrArg UScalar.val h2
+        omega)
   | term bu n arm hb ht h bind _ _ ih =>
     obtain ⟨_, -, -, hbp, -⟩ := BeamcProofs.SsaSym.Ext.bind_params_spec bind
     have htr := src_term_edge_readableSub hb ht h
