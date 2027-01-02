@@ -10341,12 +10341,10 @@ theorem fullBeam_exec_drain_of_quiet
                   hle, ↓reduceIte, TracedStep.next.injEq] at hj
                 obtain ⟨rfl, rfl⟩ := hj
                 simp only [drainState, drainProc, FullMachine.State.atPc, hle, ↓reduceIte, hmb]
-                rfl
               · simp only [show ({ s with process := proc } : FullMachine.State World).frame.point.pc = s.frame.point.pc from rfl,
                   hle, ↓reduceIte, TracedStep.next.injEq] at hj
                 obtain ⟨rfl, rfl⟩ := hj
                 simp only [drainState, drainProc, FullMachine.State.atPc, hle, ↓reduceIte, hmb]
-                rfl
             rw [hjD]
             simp only [TracedStep.prepend, TracedStep.next.injEq] at hnext ⊢
             obtain ⟨rfl, rfl⟩ := hnext
