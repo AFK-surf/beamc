@@ -268,6 +268,9 @@ theorem callApplyRow_both {a f : Nat} {σt σt' : MachEv.State World}
 destination's slot. -/
 def applyCont (s : State World) (dst : Nat) : Continuation := ⟨s.advance.frame, dst, none, none⟩
 
+/-- **What the source pushes at a call with an exception handler edge `h`.** -/
+def applyContH (s : State World) (dst : Nat) (h : Option Nat) : Continuation := ⟨s.advance.frame, dst, h, none⟩
+
 /-- **A call from a `CallApply` that enters a function** (`applyRow_entered`): the caller's frame is kept. -/
 theorem callApplyRow_entered {a pc : Nat} {ys : List FullVal} (row : CallApplyRow X σ b k sb dst m fn us (.atom m₀) (.atom f₀) vs)
     (md : σ.currentModule = X.m) (enters : ∀ (s : State World) (mode : CallMode),
@@ -326,6 +329,61 @@ theorem callBifApplyRow_entered {ma fa : U32} {a pc : Nat} {ys : List FullVal}
         .next evs (entered X.runtime { σ with stack := applyCont σ (slot X.entry dst) :: σ.stack } a pc ys) := by
   refine ⟨(σ.charge X.runtime 1).1 ++ [], by rw [List.append_nil, BeamcProofs.CertCheck.TailVals.charge_erase σ 1], ?_⟩
   rw [BeamcProofs.RouteB.Checker.ApplyMfaRaise.callBifApplyRow_step row md]
+  simp only [callExt, enters]
+  rfl
+
+/-- **A builtin that returns `v` to a `CallBif` with an exception edge paired with a packed export `B_CALL_APPLY`
+trampoline barrier.** -/
+theorem callBifApplyTrampRow_lands {ma fa : U32} {xt : BeamcCore.Opt.ssa.BlockId}
+    (row : BeamcProofs.CertCheck.BifVals.CallBifApplyTrampRow X σ b k sb dst ma fa us xt vs)
+    (md : σ.currentModule = X.m) (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ)
+    (notApply : X.runtime.isApply ma.val fa.val vs.length = false)
+    (builtin : X.code.exports ma.val fa.val vs.length = .builtin)
+    (plain : ∀ address, FullVal.matchCtx address ∉ vs) {v : FullVal}
+    (ret : (X.runtime.bifStep σ.process.world σ.currentModule ma.val fa.val vs).1 = .returned v) :
+    ∃ tr σ', FullSsa.step X.runtime X.code σ = .next tr σ' ∧
+      SrcRet X.runtime X.code X.entry (.CallBif dst ma fa us (some xt)) σ σ' ∧
+      Called X.runtime σ σ' ma.val fa.val vs ∧
+      σ'.frame.regs (slot X.entry dst) = some v ∧
+      eraseInternalEvents tr = eraseInternalEvents (X.runtime.bifStep σ.process.world σ.currentModule ma.val fa.val vs).2.2 ∧
+      σ'.stack = σ.stack ∧ σ'.frame.handlers = σ.frame.handlers := by
+  obtain ⟨c1, c2, c3, -⟩ := charge_keeps σ X.runtime 1
+  rcases hb : X.runtime.bifStep σ.process.world σ.currentModule ma.val fa.val vs with ⟨o, w, tb⟩
+  rw [hb] at ret
+  simp only at ret
+  subst ret
+  have hcb : X.runtime.callBif (σ.charge X.runtime 1).2.process σ.currentModule ma.val fa.val vs =
+      (.returned v, { (σ.charge X.runtime 1).2.process with world := w }, tb) := by
+    unfold Runtime.callBif
+    rw [Runtime.bifCall_of_no_ctx plain, c1, hb]
+  have hs : FullSsa.step X.runtime X.code σ = .next ((σ.charge X.runtime 1).1 ++ (tb ++ []))
+      (({ σ with process := { (σ.charge X.runtime 1).2.process with world := w } } : State World).advance.withRegs
+        (σ.frame.regs.write (slot X.entry dst) v)) := by
+    rw [BeamcProofs.RouteB.Checker.ApplyMfaRaise.callBifApplyTrampRow_step row md]
+    simp only [callExt, invokeExport, notApply, Bool.false_eq_true, ↓reduceIte,
+      invokeResolved, builtin, show (σ.charge X.runtime 1).2.currentModule = σ.currentModule from rfl, hcb]
+    rfl
+  refine ⟨_, _, hs, ⟨rfl, rfl, fun h => ?_, fun d hd => ?_, ?_, (fun _ _ _ h => nomatch h), (fun _ _ _ h => nomatch h)⟩,
+    ⟨by rw [hb]; rfl, c2, c3⟩, ?_, ?_, rfl, rfl⟩
+  · simp [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] at h
+  · obtain rfl : dst = d := by simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using hd
+    exact ⟨v, rfl⟩
+  · exact BeamcProofs.SsaSym.Ext.safeFrom_next safe (BeamcProofs.Top.resumeStep_next hs)
+  · simp [State.withRegs, RegFile.write]
+  · rw [List.append_nil, eraseInternalEvents_append, BeamcProofs.CertCheck.TailVals.charge_erase σ 1, List.nil_append]
+
+/-- **A call from a `CallBif` with an exception edge paired with a packed export `B_CALL_APPLY` trampoline barrier
+that enters a function.** -/
+theorem callBifApplyTrampRow_entered {ma fa : U32} {xt : BeamcCore.Opt.ssa.BlockId} {a pc : Nat} {ys : List FullVal}
+    (row : BeamcProofs.CertCheck.BifVals.CallBifApplyTrampRow X σ b k sb dst ma fa us xt vs)
+    (md : σ.currentModule = X.m)
+    (enters : ∀ (s : State World) (mode : CallMode),
+      invokeExport X.runtime X.code.exports X.code.funs s ma.val fa.val vs mode = enterCall s ⟨a, pc⟩ ys mode) :
+    ∃ evs, eraseInternalEvents evs = [] ∧
+      FullSsa.step X.runtime X.code σ =
+        .next evs (entered X.runtime { σ with stack := applyCont σ (slot X.entry dst) :: σ.stack } a pc ys) := by
+  refine ⟨(σ.charge X.runtime 1).1 ++ [], by rw [List.append_nil, BeamcProofs.CertCheck.TailVals.charge_erase σ 1], ?_⟩
+  rw [BeamcProofs.RouteB.Checker.ApplyMfaRaise.callBifApplyTrampRow_step row md]
   simp only [callExt, enters]
   rfl
 

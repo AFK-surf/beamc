@@ -74,6 +74,17 @@ theorem callBifApplyRow_step {k : Nat} {dst : BeamcCore.Opt.ssa.ValId} {ma fa : 
   rw [step_callBif row.code row.hb md row.pc row.hk]
   simp only [execTerm, row.args]
 
+/-- The source's step at a `CallBif` with an exception edge `some xt` paired with a packed export `B_CALL_APPLY`
+trampoline barrier. -/
+theorem callBifApplyTrampRow_step {k : Nat} {dst : BeamcCore.Opt.ssa.ValId} {ma fa : U32}
+    {xt : BeamcCore.Opt.ssa.BlockId}
+    (row : BeamcProofs.CertCheck.BifVals.CallBifApplyTrampRow X σ b k sb dst ma fa us xt vs)
+    (md : σ.currentModule = X.m) :
+    FullSsa.step X.runtime X.code σ =
+      callExt X.runtime X.code.exports X.code.funs σ ma.val fa.val vs (.keep (slot X.entry dst)) := by
+  rw [step_callBif row.code row.hb md row.pc row.hk]
+  simp only [execTerm, row.args]
+
 /-- With no handler in any frame a raise after the charge ends the run. -/
 theorem raise_charged {runtime : Runtime World} (hn : NoHandlers σ) (e : Exception) :
     (σ.charge runtime 1).2.raise e = .done [.evExit e] (.exited e) := by
