@@ -1063,7 +1063,7 @@ theorem callBifApply_val_in_env {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       x.val ≠ BeamcProofs.SsaSym.NONE := by
   obtain ⟨_, _, b0, res, s, ar3, -, hb0, -, -, -, -, -, hres_eq, hlen_eq, -, his, -, hnamed,
     -, -, -, -, hset, heq⟩ := BeamcProofs.SsaSym.Ext.call_bif_apply_row_next_full h
-  refine ⟨by rw [heq], ?_⟩
+  refine ⟨congrArg (·.readable) heq, ?_⟩
   intro b x v hb hx hval
   rw [hb0] at hb; cases hb
   rw [← hres_eq] at hx
@@ -1078,8 +1078,9 @@ theorem callBifApply_val_in_env {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   subst hj0
   unfold certcheck_mach.path_check.results_named at hnamed
   simp only [Bool.false_eq_true, ↓reduceIte] at hnamed
-  have hd0 : (s.defs.val.map (·.1))[0]? = some dst := by rw [hsd]; rfl
-  have hleaf := BeamcProofs.SsaSym.Ext.results_are_dsts_at hnamed 0 hd0 hj
+  have hd0 : ((alloc.vec.Vec.deref s.defs).val.map (·.1))[0]? = some dst := by
+    rw [BeamcProofs.Ssa.deref_val, hsd]; rfl
+  have hleaf := BeamcProofs.SsaSym.Ext.results_are_dsts_at hnamed 0 hd0 (by simpa [BeamcProofs.Ssa.deref_val] using hj)
   rw [hval] at hleaf; cases hleaf
   have hlt_x : x.val < ar'.nodes.val.length := (List.getElem?_eq_some_iff.mp hval).1
   refine ⟨?_, by omega⟩
