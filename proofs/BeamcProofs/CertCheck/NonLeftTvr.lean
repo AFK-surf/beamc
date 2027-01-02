@@ -964,7 +964,11 @@ theorem src_projs_obj_not_raw {f : BeamcCore.Opt.ssa.SsaFunction}
   rw [hget] at hp; cases hp
   have hmem_sb : sb ∈ f.blocks.val := List.mem_of_getElem? hsb
   have hmem_ins : ins ∈ sb.instrs.val := List.mem_of_getElem? hins
-  cases hpm <;>
-    exact rf.uses sb hmem_sb _ hmem_ins q.obj (by simp [BeamcProofs.SsaSym.Ext.symOperands])
+  cases ins <;> simp only [BeamcProofs.CertCheck.SrcProjSound.ProjMatches] at hpm <;>
+    try exact hpm.elim
+  all_goals
+    obtain ⟨hobj, -⟩ := hpm
+    rw [hobj]
+    exact rf.uses sb hmem_sb _ hmem_ins _ (by simp [BeamcProofs.SsaSym.Ext.symOperands])
 
 end BeamcProofs.CertCheck.CutWalk
