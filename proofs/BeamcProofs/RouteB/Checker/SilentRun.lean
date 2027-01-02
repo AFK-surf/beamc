@@ -50,7 +50,7 @@ position `N`, the run stands where they lead after `n` steps. -/
 theorem run_absorbedLJ (CL : CutLabels P g) {N : Nat} (hin : InLen τ.len N) {x y : Nat × I64}
     (a : AbsorbLJ (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 x y) :
     (∀ l, (P.W g).mf.ops.val[y.1]? = some (.Label l) → ¬ IsCut (P.W g).p0 l) →
-    ∀ k, ¬ InRes P τ.st k → (OnGoto P (τ.st k) → ¬ UnwindJump P (τ.st k)) → (¬ HandlerJump P (τ.st k)) →
+    ∀ k, ¬ InRes P τ.st k → (OnGoto P (τ.st k) → ¬ UnwindJump P (τ.st k)) →
       (τ.st k).func = g → (τ.st k).m.pc = x.1 →
       ∃ n, AbsorbS P.arch mabi P.prog P.tbl P.runtime (P.W g).mf (P.W g).sigs (P.W g).atoms x y n ∧
         (∀ m, k ≤ m → m < k + n → m < N → Passed P τ.st m) ∧
@@ -60,7 +60,7 @@ theorem run_absorbedLJ (CL : CutLabels P g) {N : Nat} (hin : InLen τ.len N) {x 
     intro _ k out _ _ _ hp
     exact ⟨0, .refl x, fun m h1 h2 => by omega, fun _ => ⟨out, by rw [← hp]; rfl⟩⟩
   | @goto ca x y q hx hr np ok' nc lj rest ih =>
-    intro hy k out hnu hnh hf hp
+    intro hy k out hnu hf hp
     subst hx
     have gs := gotoStep_of_lj (arch := P.arch) (abi := mabi) (prog := P.prog) (tbl := P.tbl) (runtime := P.runtime)
       ca hr ok' lj T.below T.uniq
@@ -76,7 +76,7 @@ theorem run_absorbedLJ (CL : CutLabels P g) {N : Nat} (hin : InLen τ.len N) {x 
       exact ⟨T.code, ca, _, hp, hr, np, ok'⟩
     have nr : ¬ ((∃ reg n, ca.op = .CallInd reg n) ∨ ∃ reg imm, ca.op = .CmpRI reg imm) := by
       rintro (⟨_, _, h⟩ | ⟨_, _, h⟩) <;> rcases lj with ⟨l, hl⟩ | ⟨l, hl⟩ <;> rw [hl] at h <;> cases h
-    obtain ⟨-, e1, -⟩ := absorbed_silent h0 hz thunk T (hin.le hlt) out (hnu hgo) hnh hf hp hr np ok'
+    obtain ⟨-, e1, -⟩ := absorbed_silent h0 hz thunk T (hin.le hlt) out (hnu hgo) hf hp hr np ok'
     have hnc := goto_noCallee T hf hp hr
     have hf1 : (τ.st (k + 1)).func = g := by rw [e1]; exact hf
     have hp1 : (τ.st (k + 1)).m.pc = q.val := by rw [e1]; rfl
@@ -87,7 +87,12 @@ theorem run_absorbedLJ (CL : CutLabels P g) {N : Nat} (hin : InLen τ.len N) {x 
       refine not_atCut_of CL hf1 af fun l hl hc => ?_
       rw [hp1] at hl
       exact hy l (by rw [nc l hl hc]; exact hl) hc
-    have here : Passed P τ.st k := ⟨hgo, hnu hgo, hnh, not_produced_of_goto T hf hp hr np ok' nr, hnc, cut,
+    have hnh' : ¬ HandlerJump P (τ.st k) := by
+      rintro ⟨q', c', l', hpq', -, -, hres', hop', -⟩
+      have hop_ca : opOf P (τ.st k) = some ca.op := call_opAt ca (by rw [hf]; exact T.code) hp
+      have h_eq : ca.op = .Jcc .Eq l' := Option.some.inj (hop_ca.symm.trans hop')
+      exact not_handlerJump_of_jcc_goto (P := P) hr h_eq (by rw [← hp]; exact hpq') (by rwa [← hf])
+    have here : Passed P τ.st k := ⟨hgo, hnu hgo, hnh', not_produced_of_goto T hf hp hr np ok' nr, hnc, cut,
       ncmp_of T.code hf hp nr⟩
     obtain ⟨n, h1, h2, h3⟩ := ih hy (k + 1) (not_inRes_succ out hnc) (not_unwind_of hf1 af)
       (not_handler_of T.code hf1 af) hf1 hp1
@@ -114,7 +119,7 @@ theorem silent_run_out (F : FnFacts P g) (E0 : EntryLabel P g) (hg : g < P.nfun)
         τ.st (k + n) = movePc (τ.st k) c.pos.val ∧ ∀ m, k ≤ m → m < k + n → Passed P τ.st m := by
   have I := T.inv ci hs
   obtain ⟨n, h1, h2, h3⟩ := run_absorbedLJ h0 hz thunk T (cutLabels_of F E0) hin a
-    (fun l h _ => nl l (Option.some.inj (c.atOp.symm.trans h))) k out (fun _ => R.unw) R.hnd hf rfl
+    (fun l h _ => nl l (Option.some.inj (c.atOp.symm.trans h))) k out (fun _ => R.unw) hf rfl
   -- the run comes to the call before the next boundary
   have hn : k + n < k' := by
     rcases Nat.lt_or_ge (k + n) k' with h | h

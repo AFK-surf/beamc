@@ -120,7 +120,7 @@ comes there with the pc alone moved, or is still on them at `n`. -/
 theorem run_to {n k0 : Nat} (hin : InLen τ.len n) {x y : Nat × I64}
     (a : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 x y) :
     ∀ k, k0 ≤ k → k ≤ n → (∀ m, k0 ≤ m → m < k → Passed P τ.st m) → ¬ InRes P τ.st k →
-      (OnGoto P (τ.st k) → ¬ UnwindJump P (τ.st k)) → (¬ HandlerJump P (τ.st k)) →
+      (OnGoto P (τ.st k) → ¬ UnwindJump P (τ.st k)) →
       (τ.st k).func = g → (τ.st k).m.pc = x.1 →
       (∃ i, k ≤ i ∧ i ≤ n ∧ τ.st i = movePc (τ.st k) y.1 ∧ ∀ m, k0 ≤ m → m < i → Over P τ.st m) ∨
       ∀ m, k0 ≤ m → m < n → Passed P τ.st m := by
@@ -130,7 +130,7 @@ theorem run_to {n k0 : Nat} (hin : InLen τ.len n) {x y : Nat × I64}
     exact .inl ⟨k, Nat.le_refl k, hk, by rw [← hp]; rfl, fun m h1 h2 =>
       ⟨(hist m h1 h2).goto, (hist m h1 h2).np, (hist m h1 h2).call, (hist m h1 h2).nu, (hist m h1 h2).nh, (hist m h1 h2).ncmp⟩⟩
   | @goto ca x y q hx hr np ok' nc rest ih =>
-    intro k hk0 hk hist out hnu hnh hf hp
+    intro k hk0 hk hist out hnu hf hp
     subst hx
     rcases Nat.lt_or_ge k n with hlt | hge
     swap
@@ -142,7 +142,7 @@ theorem run_to {n k0 : Nat} (hin : InLen τ.len n) {x y : Nat × I64}
       exact ⟨T.code, ca, _, hp, hr, np, ok'⟩
     have nr : ¬ ((∃ reg n, ca.op = .CallInd reg n) ∨ ∃ reg imm, ca.op = .CmpRI reg imm) := fun h =>
       out (inRes_of h0 hz thunk T (hin.le hlt) hf hp hr ok' h)
-    obtain ⟨-, e1, -⟩ := absorbed_silent h0 hz thunk T (hin.le hlt) out (hnu hgo) hnh hf hp hr np ok'
+    obtain ⟨-, e1, -⟩ := absorbed_silent h0 hz thunk T (hin.le hlt) out (hnu hgo) hf hp hr np ok'
     have hnc := goto_noCallee T hf hp hr
     have npk := not_produced_of_goto T hf hp hr np ok' nr
     have hf1 : (τ.st (k + 1)).func = g := by rw [e1]; exact hf
@@ -157,7 +157,12 @@ theorem run_to {n k0 : Nat} (hin : InLen τ.len n) {x y : Nat × I64}
       rcases Nat.lt_or_ge m k with h | h
       · exact ⟨(hist m h1 h).goto, (hist m h1 h).np, (hist m h1 h).call, (hist m h1 h).nu, (hist m h1 h).nh, (hist m h1 h).ncmp⟩
       · obtain rfl : m = k := by omega
-        exact ⟨hgo, npk, hnc, hnu hgo, hnh, ncmp_of T.code hf hp nr⟩
+        have hnh' : ¬ HandlerJump P (τ.st k) := by
+          rintro ⟨q', c', l', hpq', -, -, hres', hop', -⟩
+          have hop_ca : opOf P (τ.st k) = some ca.op := call_opAt ca (by rw [hf]; exact T.code) hp
+          have h_eq : ca.op = .Jcc .Eq l' := Option.some.inj (hop_ca.symm.trans hop')
+          exact BranchHopOf.not_handlerJump_of_jcc_goto (P := P) hr h_eq (by rw [← hp]; exact hpq') (by rwa [← hf])
+        exact ⟨hgo, npk, hnc, hnu hgo, hnh', ncmp_of T.code hf hp nr⟩
     have cut : ¬ AtCut P (τ.st (k + 1)) :=
       not_atCut_of CL hf1 af fun l hl hc => hcl ⟨l, by rw [← hp1]; exact hl, hc⟩
     have hist' : ∀ m, k0 ≤ m → m < k + 1 → Passed P τ.st m := by
@@ -165,7 +170,12 @@ theorem run_to {n k0 : Nat} (hin : InLen τ.len n) {x y : Nat × I64}
       rcases Nat.lt_or_ge m k with h | h
       · exact hist m h1 h
       · obtain rfl : m = k := by omega
-        exact ⟨hgo, hnu hgo, hnh, npk, hnc, cut, ncmp_of T.code hf hp nr⟩
+        have hnh' : ¬ HandlerJump P (τ.st k) := by
+          rintro ⟨q', c', l', hpq', -, -, hres', hop', -⟩
+          have hop_ca : opOf P (τ.st k) = some ca.op := call_opAt ca (by rw [hf]; exact T.code) hp
+          have h_eq : ca.op = .Jcc .Eq l' := Option.some.inj (hop_ca.symm.trans hop')
+          exact BranchHopOf.not_handlerJump_of_jcc_goto (P := P) hr h_eq (by rw [← hp]; exact hpq') (by rwa [← hf])
+        exact ⟨hgo, hnu hgo, hnh', npk, hnc, cut, ncmp_of T.code hf hp nr⟩
     rcases ih (k + 1) (by omega) hlt hist' (not_inRes_succ out hnc) (not_unwind_of hf1 af) (not_handler_of T.code hf1 af)
       hf1 hp1 with
       ⟨i, h1, h2, h3, h4⟩ | h
@@ -189,7 +199,7 @@ theorem after_passed {k : Nat} (out : ¬ InRes P τ.st k) (hf : (τ.st k).func =
     obtain ⟨-, ca, q, hp, hr, np, ok'⟩ := hgo
     have nr : ¬ ((∃ reg n, ca.op = .CallInd reg n) ∨ ∃ reg imm, ca.op = .CmpRI reg imm) := fun h =>
       out0 (inRes_of h0 hz thunk T hin hf0 hp hr ok' h)
-    obtain ⟨-, e1, -⟩ := absorbed_silent h0 hz thunk T hin out0 h.nu h.nh hf0 hp hr np ok'
+    obtain ⟨-, e1, -⟩ := absorbed_silent h0 hz thunk T hin out0 h.nu hf0 hp hr np ok'
     have e2 : τ.st (k + (d + 1)) = movePc (τ.st (k + d)) q.val := e1
     refine ⟨by rw [e2]; exact hf0, not_inRes_succ out0 h.call, fun _ => ?_⟩
     rw [e2]
@@ -226,7 +236,7 @@ theorem macro_label {l : U32} (hop : c.op = .Label l) (ne : c.pos.val ≠ (τ.st
         ¬ UnwindJump P (τ.st m) ∧ ∀ r imm, opOf P (τ.st m) ≠ some (.CmpRI r imm) := by
   have out : ¬ InRes P τ.st k := R.out hf T.code ha fun f h => by rw [hop] at h; cases h
   rcases run_to h0 hz thunk T CL (k0 := k) hin ha k (Nat.le_refl k) (Nat.le_of_lt hlt) (fun m h1 h2 => by omega) out
-    (fun _ => R.unw) R.hnd hf rfl with ⟨i, h1, h2, h3, over⟩ | h
+    (fun _ => R.unw) hf rfl with ⟨i, h1, h2, h3, over⟩ | h
   swap
   · exact absurd hB (notB_of_passed R hlt h)
   have hpi : (τ.st i).m.pc = c.pos.val := by rw [h3]; rfl

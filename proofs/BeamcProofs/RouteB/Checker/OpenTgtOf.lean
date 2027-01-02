@@ -515,7 +515,7 @@ theorem to_call_out (CL : CutLabels P g) {k k' : Nat} (hlt : k < k') (hin : InLe
     ∃ i, k ≤ i ∧ i < k' ∧ τ.st i = movePc (τ.st k) c.pos.val ∧ ¬ InRes P τ.st i ∧
       ∀ m, k ≤ m → m < i → Passed P τ.st m := by
   rcases run_absorbed h0 hz thunk T CL (k0 := k) hin a (fun l h => nl l (Option.some.inj (c.atOp.symm.trans h))) k
-    (Nat.le_refl k) (Nat.le_of_lt hlt) (fun m h1 h2 => by omega) out (fun _ => R.unw) R.hnd hf rfl with
+    (Nat.le_refl k) (Nat.le_of_lt hlt) (fun m h1 h2 => by omega) out (fun _ => R.unw) hf rfl with
     ⟨i, h1, h2, -, h4, h5, h6, -⟩ | h
   · refine ⟨i, h1, ?_, h4, h5, h6⟩
     rcases Nat.lt_or_eq_of_le h2 with h | h
