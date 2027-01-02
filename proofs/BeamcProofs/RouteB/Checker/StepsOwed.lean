@@ -418,7 +418,7 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
         site := fun _ => StepSites.site_of_run (P := selfProg τ) x86 cs.run cs.step (S1.fn g hg).table hf
           (here k.1 hin run).frames
         nlc := fun _ q f n at_ => by
-          obtain ⟨_, cl, _, -, hpos, hcop, -, -⟩ := at_.2
+          obtain ⟨_, _, cl, _, -, hpos, hcop, -, -⟩ := at_
           have hopP : P.prog.opAt g cl.pos.val = some (.CallFunc f n) := by
             simp only [MachEv.Prog.opAt, (S0.fn g hg).table.code, Option.bind_eq_bind, Option.bind_some]
             exact hcop ▸ cl.atOp
