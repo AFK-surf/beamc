@@ -1410,7 +1410,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
               obtain ⟨σ1', tr1', st1', er1', at1', pk1'⟩ :=
                 BeamcProofs.RouteB.Cut.Word.sil_quiet (S.stat Es envT hlit hnames) h3 σp ⟨hmod, hpcσ, env, reach, ok0, safe⟩
               obtain ⟨tr1', st1', -, -⟩ := sil.1.andThen st1' er1' pk1'
-              have hat1' := atBarrier_of_pairsAt hA hpc hpx hs0 h1 h2 h5 at1'
+              have hat1' := atBarrier_of_pairsAt hA hpc hpx hs0 h1 h2 (Or.inl ⟨z', hstep, hl, hq⟩) at1'
                 (by
                   have hbq := congrArg (·.1) logZ
                   dsimp only at hbq
