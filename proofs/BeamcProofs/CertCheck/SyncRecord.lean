@@ -946,21 +946,75 @@ private theorem barrier_prim_types_ok_fun_arity {f : BeamcCore.Opt.ssa.SsaFuncti
     cases ins with
     | Prim dsts op args exc =>
       simp only at hk
-      obtain ⟨b, hb, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk
-      cases b with
-      | false => simp at hk
+      obtain ⟨bs, hbs, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk
+      cases bs with
       | true =>
         simp only [↓reduceIte] at hk
-        obtain ⟨o, ho, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk
-        cases o with
-        | none => simp at hk
-        | some imm' =>
-          simp only at hk
-          obtain ⟨v, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk
-          have e := Result.ok_injective hk
-          simp only [Option.some.injEq, Prod.mk.injEq] at e
-          obtain ⟨-, rfl, -⟩ := e
-          exact ⟨dsts, op, args, exc, rfl, hb, ho⟩
+        by_cases h1 : alloc.vec.Vec.len dsts = 1#usize
+        · simp only [h1, ↓reduceIte] at hk
+          by_cases h2 : alloc.vec.Vec.len args = 1#usize
+          · simp only [h2, ↓reduceIte] at hk
+            by_cases h3 : core.option.Option.is_some exc = true
+            · simp only [h3, ↓reduceIte] at hk
+              obtain ⟨_, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk
+              have e := Result.ok_injective hk; simp only [Option.some.injEq, Prod.mk.injEq] at e
+              exact absurd e.1 (by unfold certcheck_mach.path_check.B_BS_START certcheck_mach.path_check.B_PRIM; decide)
+            · simp only [h3, Bool.false_eq_true, ↓reduceIte] at hk
+              obtain ⟨b2, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk
+              cases b2 with
+              | true =>
+                simp only [↓reduceIte] at hk
+                repeat (rw [BeamcProofs.Ssa.bind_eq_ok] at hk; obtain ⟨_, -, hk⟩ := hk)
+                simp only [Option.some.injEq, Prod.mk.injEq] at hk
+                have e := Result.ok_injective hk; simp only [Option.some.injEq, Prod.mk.injEq] at e
+                exact absurd e.1 (by unfold certcheck_mach.path_check.B_BS_MATCH certcheck_mach.path_check.B_PRIM; decide)
+              | false =>
+                simp only [Bool.false_eq_true, ↓reduceIte] at hk
+                obtain ⟨b, hb, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk
+                cases b with
+                | false => simp at hk
+                | true =>
+                  simp only [↓reduceIte] at hk
+                  obtain ⟨o, ho, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk
+                  cases o with
+                  | none => simp at hk
+                  | some imm' =>
+                    simp only at hk
+                    obtain ⟨v, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk
+                    have e := Result.ok_injective hk
+                    simp only [Option.some.injEq, Prod.mk.injEq] at e
+                    obtain ⟨-, rfl, -⟩ := e
+                    exact ⟨dsts, op, args, exc, rfl, hb, ho⟩
+          · simp only [h2, ↓reduceIte] at hk
+            cases op <;> simp at hbs
+        · simp only [h1, ↓reduceIte] at hk
+          cases op <;> simp at hbs
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at hk
+        obtain ⟨b2, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk
+        cases b2 with
+        | true =>
+          simp only [↓reduceIte] at hk
+          repeat (rw [BeamcProofs.Ssa.bind_eq_ok] at hk; obtain ⟨_, -, hk⟩ := hk)
+          have e := Result.ok_injective hk; simp only [Option.some.injEq, Prod.mk.injEq] at e
+          exact absurd e.1 (by unfold certcheck_mach.path_check.B_BS_MATCH certcheck_mach.path_check.B_PRIM; decide)
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at hk
+          obtain ⟨b, hb, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk
+          cases b with
+          | false => simp at hk
+          | true =>
+            simp only [↓reduceIte] at hk
+            obtain ⟨o, ho, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk
+            cases o with
+            | none => simp at hk
+            | some imm' =>
+              simp only at hk
+              obtain ⟨v, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk
+              have e := Result.ok_injective hk
+              simp only [Option.some.injEq, Prod.mk.injEq] at e
+              obtain ⟨-, rfl, -⟩ := e
+              exact ⟨dsts, op, args, exc, rfl, hb, ho⟩
     | _ =>
       all_goals try simp at hk
       all_goals (
@@ -1559,6 +1613,16 @@ private theorem src_row_barrier_prim_bool {ar ar' arE : BeamcCore.Opt.ssa_sym.sy
                   have hb5f : b5 = false := Result.ok_injective (hb5.symm.trans (hbo hbt0 ho hp hhandler))
                   subst hb5f
                   simp only [Bool.false_eq_true, ↓reduceIte] at ht
+                  obtain ⟨b6, hb6, ht⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp ht
+                  have hb6f : b6 = false := by
+                    obtain ⟨bar', hbar', hcode, -, -, -, -⟩ := pair_barrier_bar_spec hp
+                    rw [hbar] at hbar'; cases hbar'
+                    rw [hop] at hcode; subst hcode
+                    unfold certcheck_mach.path_check.is_bs_start_branch_only at hb6
+                    simp [certcheck_mach.path_check.B_PRIM, certcheck_mach.path_check.B_BS_START] at hb6
+                    exact hb6.symm
+                  subst hb6f
+                  simp only [Bool.false_eq_true, ↓reduceIte] at ht
                   cases hlr : (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) with
                   | true =>
                     have hbad := BeamcProofs.SsaSym.Ext.iteB_t hlr ht
@@ -1621,6 +1685,16 @@ private theorem src_row_barrier_prim_bool {ar ar' arE : BeamcCore.Opt.ssa_sym.sy
                   obtain ⟨b5, hb5, ht⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp ht
                   have hb5f : b5 = false := Result.ok_injective (hb5.symm.trans (hbo hbt0 ho hp hhandler))
                   subst hb5f
+                  simp only [Bool.false_eq_true, ↓reduceIte] at ht
+                  obtain ⟨b6, hb6, ht⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp ht
+                  have hb6f : b6 = false := by
+                    obtain ⟨bar', hbar', hcode, -, -, -, -⟩ := pair_barrier_bar_spec hp
+                    rw [hbar] at hbar'; cases hbar'
+                    rw [hop] at hcode; subst hcode
+                    unfold certcheck_mach.path_check.is_bs_start_branch_only at hb6
+                    simp [certcheck_mach.path_check.B_PRIM, certcheck_mach.path_check.B_BS_START] at hb6
+                    exact hb6.symm
+                  subst hb6f
                   simp only [Bool.false_eq_true, ↓reduceIte] at ht
                   cases hlr : (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) with
                   | true =>
@@ -1723,6 +1797,7 @@ private theorem src_taken_not_prim_query_val {ar ar' arE : BeamcCore.Opt.ssa_sym
     (h : certcheck_mach.path_check.src_row ar f px ps b k true w = ok (.Left t a, ar', ps', w'))
     (pair : ps'.next_bar.val ≠ ps.next_bar.val)
     (hbar : ps.bars.val[ps.next_bar.val]? = some bar)
+    (hprim_op : bar.op = certcheck_mach.path_check.B_PRIM)
     (hres : bar.results.val = [cond])
     (hfr : ∀ a, BeamcProofs.RouteB.Checker.ArenaFrame.Fr a ar' → a.nodes.val <+: arE.nodes.val)
     (hvE : arE.nodes.val[cond.val]? = some (.Val v)) : False := by
@@ -1746,9 +1821,16 @@ private theorem src_taken_not_prim_query_val {ar ar' arE : BeamcCore.Opt.ssa_sym
     rw [hfreshE] at hvE; cases hvE
   · obtain ⟨htk_k, htk_x, key, r, ar3, ps1, w1, hbk, hp, -, hbo_flag, hbo⟩ := tk
     rcases key with ⟨code, imm, kargs⟩
-    obtain ⟨bar', hbar', -, -, hres', -, -⟩ := pair_barrier_bar_spec hp
+    obtain ⟨bar', hbar', hcode, -, hres', -, -⟩ := pair_barrier_bar_spec hp
     rw [hbar] at hbar'; cases hbar'
     have hlen_r : r.val.length = 1 := by rw [← hres', hres]; rfl
+    rcases hbo_flag with ⟨hbo_flag, hbo⟩ | ⟨hbo_flag, _⟩
+    swap
+    · exfalso
+      rw [hprim_op] at hcode
+      unfold certcheck_mach.path_check.is_bs_start_branch_only at hbo_flag
+      rw [← hcode] at hbo_flag
+      simp [certcheck_mach.path_check.B_PRIM, certcheck_mach.path_check.B_BS_START] at hbo_flag
     unfold certcheck_mach.path_check.prim_bo_row at hbo
     dsimp only at hbo
     obtain ⟨i2, hi2, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
@@ -1769,6 +1851,41 @@ private theorem src_taken_not_prim_query_val {ar ar' arE : BeamcCore.Opt.ssa_sym
       | Prim dsts op pargs fl =>
         unfold certcheck_mach.path_check.barrier_key at hbk
         simp only at hbk
+        have hcode_prim : code = certcheck_mach.path_check.B_PRIM := by
+          obtain ⟨bar', hbar', hcode, -, -, -, -⟩ := pair_barrier_bar_spec hp
+          rw [hbar] at hbar'; cases hbar'; exact hcode.symm.trans hprim_op
+        obtain ⟨bs, hbs, hbk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbk
+        have hnot_bs_start : bs = false := by
+          cases bs with
+          | false => rfl
+          | true =>
+            simp only [↓reduceIte] at hbk
+            by_cases h1 : alloc.vec.Vec.len dsts = 1#usize
+            · simp only [h1, ↓reduceIte] at hbk
+              by_cases h2 : alloc.vec.Vec.len pargs = 1#usize
+              · simp only [h2, ↓reduceIte] at hbk
+                by_cases h3 : core.option.Option.is_some fl = true
+                · simp only [h3, ↓reduceIte] at hbk
+                  obtain ⟨_, -, hbk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbk
+                  have e := Result.ok_injective hbk; simp only [Option.some.injEq, Prod.mk.injEq] at e
+                  exact absurd (e.1.symm.trans hcode_prim) (by unfold certcheck_mach.path_check.B_BS_START certcheck_mach.path_check.B_PRIM; decide)
+                · simp only [h3, Bool.false_eq_true, ↓reduceIte] at hbk
+                  cases op <;> simp at hbs
+              · simp only [h2, ↓reduceIte] at hbk; cases op <;> simp at hbs
+            · simp only [h1, ↓reduceIte] at hbk; cases op <;> simp at hbs
+        subst hnot_bs_start
+        simp only [Bool.false_eq_true, ↓reduceIte] at hbk
+        obtain ⟨b2, hb2, hbk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbk
+        have hnot_bs_tail : b2 = false := by
+          cases b2 with
+          | false => rfl
+          | true =>
+            simp only [↓reduceIte] at hbk
+            repeat (rw [BeamcProofs.Ssa.bind_eq_ok] at hbk; obtain ⟨_, -, hbk⟩ := hbk)
+            have e := Result.ok_injective hbk; simp only [Option.some.injEq, Prod.mk.injEq] at e
+            exact absurd (e.1.symm.trans hcode_prim) (by unfold certcheck_mach.path_check.B_BS_MATCH certcheck_mach.path_check.B_PRIM; decide)
+        subst hnot_bs_tail
+        simp only [Bool.false_eq_true, ↓reduceIte] at hbk
         obtain ⟨b1, hb1, hbk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbk
         cases b1 with
         | false => simp at hbk
@@ -2023,7 +2140,7 @@ theorem prim_query_bar_bool_of_accepted {X : CutCtx World} {pi ci : Std.Usize}
                 · have hj_eq : j = py.next_bar.val := by rw [he] at hj; omega
                   subst hj_eq
                   rw [show py1.bars = py.bars from congrArg (·.1.1.1) hc.1] at hbar
-                  exact absurd (src_taken_not_prim_query_val hrow (by rw [he]; omega) hbar hres hfr1 hvE) id
+                  exact absurd (src_taken_not_prim_query_val hrow (by rw [he]; omega) hbar hop hres hfr1 hvE) id
             | Bad e =>
               simp only [certcheck_mach.path_check.row_left, Result.ok.injEq] at hleft
               subst hleft
