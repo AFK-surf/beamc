@@ -3059,4 +3059,39 @@ theorem src_block_notStartRd {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   · exact hps2
   · exact hps2
 
+/-- Along a `walkBody` run whose final state is not `Bad`, `NotStartRd` is preserved. -/
+theorem walkRun_notStartRd {f : BeamcCore.Opt.ssa.SsaFunction}
+    {px : BeamcCore.Opt.certfmt.PathExt} {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
+    {x0 xe : WSt}
+    (ch : Relation.ReflTransGen (ContStep (walkBody f px pc)) x0 xe)
+    (nb : ∀ e, xe.2.2.2.1 ≠ .Bad e)
+    (hne_res : ∀ (ps : certcheck_mach.path_check.P) bar, ps.bars.val[ps.next_bar.val]? = some bar →
+      ∀ r0, bar.results.val[0]? = some r0 → r0.val ≠ BeamcProofs.SsaSym.NONE)
+    (hlen_res : ∀ (ps : certcheck_mach.path_check.P) bar, ps.bars.val[ps.next_bar.val]? = some bar →
+      bar.results.val ≠ [])
+    (hres_ne : ∀ ar1 px ps1 key w1 r ar2 ps2 w2,
+      certcheck_mach.path_check.pair_barrier ar1 f px ps1 key w1 = ok (some r, ar2, ps2, w2) →
+      ∀ x ∈ r.val, x.val ≠ BeamcProofs.SsaSym.NONE)
+    (hdefs_lt : ∀ (ps : certcheck_mach.path_check.P) (d : BeamcCore.Opt.ssa.ValId),
+      d.val < (BeamcProofs.SsaSym.Ext.envOf ps).length)
+    (hdefs_ne : ∀ ar1 s3 ar2 ins args,
+      certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2) →
+      ∀ d ∈ s3.defs.val, d.2.val ≠ BeamcProofs.SsaSym.NONE)
+    (hintern_ne : ∀ ar2 n i4 a',
+      ssa_sym.sym.Arena.intern ar2 n = ok (i4, a') → i4.val ≠ BeamcProofs.SsaSym.NONE)
+    (hbp_ne : ∀ ar1 f px ps1 bu i2 w1 t a ar2 ps3 w2,
+      certcheck_mach.path_check.src_term ar1 f px ps1 bu i2 w1 = ok (.Edge t a, ar2, ps3, w2) →
+      ∀ x ∈ a.val, x.val ≠ BeamcProofs.SsaSym.NONE)
+    {v : Nat} (h0 : NotStartRd x0.2.1 v) : NotStartRd xe.2.1 v := by
+  revert h0
+  refine Relation.ReflTransGen.head_induction_on
+    (motive := fun a _ => NotStartRd a.2.1 v → NotStartRd xe.2.1 v) ch ?_ ?_
+  · intro h; exact h
+  · intro a b hstep rest ih h0a
+    rcases a with ⟨arA, psA, wA, outA, biA, gA⟩
+    obtain ⟨-, -, o, more, ar1, ps1, w1, bi1, hblk, -, rfl⟩ := walk_cont hstep
+    have hnb_o : ∀ e, o ≠ .Bad e := step_nb hstep rest nb
+    have h1 := src_block_notStartRd hblk hnb_o hne_res hlen_res hres_ne hdefs_lt hdefs_ne hintern_ne hbp_ne h0a
+    exact ih h1
+
 end BeamcProofs.CertCheck.CutWalk
