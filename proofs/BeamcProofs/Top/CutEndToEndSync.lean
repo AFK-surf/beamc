@@ -12026,10 +12026,11 @@ theorem fullBeam_exec_nonquiet_drain_any
     | none => rw [hargs] at hnext; cases hnext
     | some vs =>
       rw [hargs] at hnext
-      cases mode <;> simp only [FullMachine.enterCall, TracedStep.next.injEq] at hnext
-      · exact absurd (by rw [← hnext.1]; rfl) hne
-      · exact absurd (by rw [← hnext.1]; rfl) hne
-      · exact absurd (by rw [← hnext.1]; rfl) hne
+      cases mode <;>
+        simp only [FullMachine.callLocal, FullMachine.enterCall, TracedStep.prepend,
+          TracedStep.next.injEq] at hnext
+      all_goals
+        exact absurd (by rw [← hnext.1, List.append_nil]; exact CertCheck.TailVals.charge_erase (runtime := runtime) s 1) hne
   | redsCheck cost =>
     dsimp only [FullBeam.exec] at hnext
     simp only [TracedStep.next.injEq] at hnext
@@ -12070,7 +12071,7 @@ theorem liftGuard_sourceStep_nonquiet_drain_any
         | some (.missingClosure) | none => False
         | some _ => True)
     (hne : eraseInternalEvents ev ≠ [])
-    (hcont : ∀ m f xs (next : FullMachine.State World) mode,
+    (hcont : ∀ m f xs (next : FullMachine.State World) (mode : FullMachine.CallMode),
       (match p with
         | .reference code => code.exports m f xs.length = .builtin
         | .extended tables _ => tables.exports m f xs.length = .builtin) →
@@ -12080,7 +12081,7 @@ theorem liftGuard_sourceStep_nonquiet_drain_any
         match outD with
         | .returned _ => ∃ dst, mode = .keep dst ∨ mode = .keepMany [dst]
         | .raised _ => next.frame.handlers ≠ [])
-    (hexec : ∀ (tbl : FullBeam.Program) op args dsts fail,
+    (hexec : ∀ (tbl : FullBeam.Program) op args dsts (fail : Option Nat),
       (match p with
         | .reference code => tbl = code
         | .extended tables _ => tbl = tables) →
