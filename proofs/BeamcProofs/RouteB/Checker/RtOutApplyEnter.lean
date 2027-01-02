@@ -2392,7 +2392,7 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
           have ka' : Kept P.arch abiReal P.prog a (movePc (R.T.st k.1) cl.pos.val) :=
             AheadStay.kept_move ka
           rw [x86] at fc86 siteS' cbV6' sa ka' ⊢
-          exact (CalleeRun.kept_call_site coll ((tblFacts_of S).noSlots _) saveLayout_x86 fc86 sa ka'
+          exact AheadStay.kept_move (CalleeRun.kept_call_site coll ((tblFacts_of S).noSlots _) saveLayout_x86 fc86 sa ka'
             (RunSites.atCall_of_run hereS.frames upS ka'.frames ka'.lims.1) siteS' cbV6' sl' lims').1
         exact CalleeRun.stackK_keep sk_s (hst'.trans pk.stack) fr_k' hke_fn
       · have a1 : Ahead P.runtime P.arch P.prog σ' (R.T.st (j + 1)) := by
