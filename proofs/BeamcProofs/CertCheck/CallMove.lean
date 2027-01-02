@@ -1145,15 +1145,15 @@ private theorem atBarrier_of_pairsAt {X : CutCtx World} {pi ci : Std.Usize}
         · unfold certcheck_mach.path_check.barrier_key at hk'
           obtain ⟨_, -, hk'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk'
           have := congrArg Prod.fst (Option.some.inj (Result.ok_injective hk'))
-          exact absurd (hop.symm.trans (eo.trans this.symm)) fun h => na (Or.inl h)
+          exact na (Or.inl (by simpa [certcheck_mach.path_check.B_ADD, mach_verify.segprod.B_ADD] using hop.symm.trans (eo.trans this.symm)))
         · unfold certcheck_mach.path_check.barrier_key at hk'
           obtain ⟨_, -, hk'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk'
           have := congrArg Prod.fst (Option.some.inj (Result.ok_injective hk'))
-          exact absurd (hop.symm.trans (eo.trans this.symm)) fun h => na (Or.inr h)
+          exact na (Or.inr (by simpa [certcheck_mach.path_check.B_SUB, mach_verify.segprod.B_SUB] using hop.symm.trans (eo.trans this.symm)))
         · unfold certcheck_mach.path_check.barrier_key at hk'
           obtain ⟨_, -, hk'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk'
           have := congrArg Prod.fst (Option.some.inj (Result.ok_injective hk'))
-          exact absurd (hop.symm.trans (eo.trans this.symm)) nm
+          exact nm (by simpa [certcheck_mach.path_check.B_MUL, mach_verify.segprod.B_MUL] using hop.symm.trans (eo.trans this.symm))
       rcases hbr with ⟨-, s3, arb, -, -, hbn⟩ | ⟨dst, m, fn, bargs, exc, b2, hins_eq, -, -, -, -⟩
       · rcases hbn with ⟨-, key, _, _, _, _, _, _, hkey, hpb, -⟩ | ⟨-, key, _, _, _, _, _, hkey, hpb, -⟩
         · have hnas := key_not_addSub hkey hpb hbar
@@ -1180,9 +1180,9 @@ private theorem atBarrier_of_pairsAt {X : CutCtx World} {pi ci : Std.Usize}
            obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey;
            have := congrArg Prod.fst (Option.some.inj (Result.ok_injective hkey));
            first
-           | exact absurd (hop.symm.trans (eo.trans this.symm)) fun h => na (Or.inl h)
-           | exact absurd (hop.symm.trans (eo.trans this.symm)) fun h => na (Or.inr h)
-           | exact absurd (hop.symm.trans (eo.trans this.symm)) nm)
+           | exact False.elim (na (Or.inl (by simpa [certcheck_mach.path_check.B_ADD, mach_verify.segprod.B_ADD] using hop.symm.trans (eo.trans this.symm))))
+           | exact False.elim (na (Or.inr (by simpa [certcheck_mach.path_check.B_SUB, mach_verify.segprod.B_SUB] using hop.symm.trans (eo.trans this.symm))))
+           | exact False.elim (nm (by simpa [certcheck_mach.path_check.B_MUL, mach_verify.segprod.B_MUL] using hop.symm.trans (eo.trans this.symm))))
       have hnfs : BeamcProofs.SsaSym.Ext.funArityPrim ins = false :=
         BeamcProofs.CertCheck.CutWalk.pair_notFunArity hpb hkey hbar (by rwa [hop, himm])
       exact .inl ⟨z.2.2.2.1.val, ins, key, hins, at1.pc, hkey, hnas, hnfs⟩
@@ -1194,9 +1194,9 @@ private theorem atBarrier_of_pairsAt {X : CutCtx World} {pi ci : Std.Usize}
            obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey;
            have := congrArg Prod.fst (Option.some.inj (Result.ok_injective hkey));
            first
-           | exact absurd (hop.symm.trans (eo.trans this.symm)) fun h => na (Or.inl h)
-           | exact absurd (hop.symm.trans (eo.trans this.symm)) fun h => na (Or.inr h)
-           | exact absurd (hop.symm.trans (eo.trans this.symm)) nm)
+           | exact False.elim (na (Or.inl (by simpa [certcheck_mach.path_check.B_ADD, mach_verify.segprod.B_ADD] using hop.symm.trans (eo.trans this.symm))))
+           | exact False.elim (na (Or.inr (by simpa [certcheck_mach.path_check.B_SUB, mach_verify.segprod.B_SUB] using hop.symm.trans (eo.trans this.symm))))
+           | exact False.elim (nm (by simpa [certcheck_mach.path_check.B_MUL, mach_verify.segprod.B_MUL] using hop.symm.trans (eo.trans this.symm))))
       have hnfs : BeamcProofs.SsaSym.Ext.funArityPrim ins = false :=
         BeamcProofs.CertCheck.CutWalk.pair_notFunArity hpb hkey hbar (by rwa [hop, himm])
       exact .inl ⟨z.2.2.2.1.val, ins, key, hins, at1.pc, hkey, hnas, hnfs⟩
@@ -1396,8 +1396,8 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
                 (srcSync_row (hpc := hpc) (hpx := hpx) h1' h2') hnb0 (fun _ he => absurd he hne_fb)
               have hat1' := atBarrier_of_pairsAt hA hpc hpx hs0 h1' h2' h5' at1'
                 (by
-                  have hbq : _ = psS0.bars := (log1' : _).1
-                  change _ = some _
+                  have hbq := congrArg (·.1) log1'
+                  dsimp only at hbq
                   rw [hbq, cur1', hnp1', hbarS]; rfl) rfl rfl na nm nf
               obtain ⟨rfl, -⟩ := BeamcProofs.RouteB.Cut.Word.sil_det run st1' stop hat1'
               have hsb0 : X.f.blocks.val[b0.val]? = some sb := by rw [eb0, hbw]; exact h2.hsb
@@ -1429,8 +1429,8 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
                 (srcSync_row (hpc := hpc) (hpx := hpx) h1R' h2R') hnb0 (fun _ he => absurd he hne_fb)
               have hat1R := atBarrier_of_pairsAt hA hpc hpx hs0 h1R' h2R' h5R' at1R
                 (by
-                  have hbq : _ = psS0.bars := (logR' : _).1
-                  change _ = some _
+                  have hbq := congrArg (·.1) logR'
+                  dsimp only at hbq
                   rw [hbq, curR', hnpR', hbarS]; rfl) rfl rfl na nm nf
               obtain ⟨rfl, -⟩ := BeamcProofs.RouteB.Cut.Word.sil_det run st1R stop hat1R
               rcases hrcR with ⟨d, m, fn, xs, t, hcb⟩ | ⟨ds, fn, xs, t, hcd, -⟩ | ⟨ds, pa, t, hprR⟩
