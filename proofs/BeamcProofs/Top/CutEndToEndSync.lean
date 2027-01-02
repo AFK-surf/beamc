@@ -15454,6 +15454,7 @@ theorem atSyncChain_liftSsaExt_drain_of_quiet
       obtain ⟨tr0, s1, hs1, hs1D, _, hpid0, hworld0, _, _⟩ :=
         erasableCheck_fullSsa_drain (s := s) h0 her pending w'
       change FullSsa.step runtime code s = .next ev s' at hnext
+      change FullSsa.step runtime code s = .next tr0 s1 at hs1
       rw [hnext] at hs1; cases hs1
       exact ⟨hs1D, hpid0, hworld0⟩
     | extended tables blocks =>
