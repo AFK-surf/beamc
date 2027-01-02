@@ -1653,6 +1653,9 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
         (fun j' h _ => not_bifRaised (h := heapView P.arch P.prog (R.T.st k'.1)) (v := v)
           (by rw [← h]; exact hres))
         (fun sp h => by rw [hcop] at h; cases h; rcases hsym with h' | h' <;> cases h') nf
+        (fun np => PlainLand.noHandler_boundary S r (WTrace.hop_in hop).2
+          (by rcases id hop with ⟨h, -⟩ | ⟨-, -, -, hB, -⟩; · exact absurd he (Nat.ne_of_lt h); · rwa [← r.B])
+          np hg fE)
       have hv' : LaneRepr (heapView (P.X g).arch (P.X g).prog (R.T.st k'.1)) .Term
           ((R.T.st k'.1).m.regs P.arch.retReg) v := by
         rw [eA, eP]; exact hres

@@ -283,7 +283,7 @@ theorem landed_next (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz :
     (next : (P.tbl.row cal).resumes = .next)
     (nb : ∀ i, k'.1 = i + 1 → R.T.st i = movePc (R.T.st k.1) cl.pos.val → ¬ BifRaised P R.T.st i)
     (nr : ∀ sp, cl.op ≠ .CallRt .Raise sp) (nf : ¬ AtFail P (R.T.st k'.1))
-    (nhnd : ¬ InHandler P R.T.st k'.1) :
+    (nhnd : ¬ InProp P R.T.st k'.1 → ¬ InHandler P R.T.st k'.1) :
     Landed R g k k' := by
   have hf : (R.T.st k.1).func = g := A.pos.1.trans (Sh g hg).2.2.2.2.2
   obtain ⟨i, hki, rfl, -, hin, hsi, out, nst, -⟩ :=
@@ -314,8 +314,9 @@ theorem landed_next (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz :
     intro r imm h
     rw [hopi] at h
     rcases ops with ⟨_, _, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩ <;> (rw [e] at h; cases h)
-  refine ⟨?_, hfn.trans hfi, ?_, raising_land ?_ ncmp
-    (fun sp h => nr sp (Option.some.inj (hopi.symm.trans h))) nf, ?_, nhnd⟩
+  have hnr : ¬ Raising P R.T.st k'.1 :=
+    raising_land ?_ ncmp (fun sp h => nr sp (Option.some.inj (hopi.symm.trans h))) nf
+  refine ⟨?_, hfn.trans hfi, ?_, hnr, ?_, nhnd (Raising.not_inProp_of hnr)⟩
   · rintro ⟨i0, sb, hi0, hat, nobk⟩
     have hi0 : i0 < i + 1 := hi0
     rcases Nat.lt_or_ge i0 i with h | h

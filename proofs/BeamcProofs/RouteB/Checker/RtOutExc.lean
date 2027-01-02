@@ -3574,6 +3574,9 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             · have ho : P.prog.opAt (R.T.st k.1).func cl.pos.val = _ := ho
               rw [fk, hopP] at ho; cases ho; rcases hy with e | e | e | e <;> cases e)
           (fun sp h => by rw [hcop] at h; cases h) nf
+          (fun np => PlainLand.noHandler_boundary S r (WTrace.hop_in hop).2
+            (by rcases id hop with ⟨h, -⟩ | ⟨-, -, -, hB, -⟩; · exact absurd he (Nat.ne_of_lt h); · rwa [← r.B])
+            np hg fE)
         have trav' : R.ATrav k0 (i + 1) (k'.1, 0) := by
           rw [← hk0]
           exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window, land.handler⟩ fk cb.frames
@@ -4051,6 +4054,9 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         (fun h => by
           obtain ⟨r1d, hr1d, hdescd⟩ := BM.desc
           exact noFail_hasMapFields fE cb.pc (cl.atOp.trans (congrArg some hcop)) hr1d hdescd h)
+        (fun np => PlainLand.noHandler_boundary S r (WTrace.hop_in hop).2
+          (by rcases id hop with ⟨h, -⟩ | ⟨-, -, -, hB, -⟩; · exact absurd he (Nat.ne_of_lt h); · rwa [← r.B])
+          np hg fE)
       have trav' : R.ATrav k0 (i + 1) (k'.1, 0) := by
         rw [← hk0]
         exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window, land.handler⟩ fk cb.frames
@@ -4506,6 +4512,9 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               · have ho : P.prog.opAt (R.T.st k.1).func cl.pos.val = _ := ho
                 rw [fk, hopP] at ho; cases ho; rcases hy with e | e | e | e <;> cases e)
             (fun sp h => by rw [hcop] at h; cases h) nf
+            (fun np => PlainLand.noHandler_boundary S r (WTrace.hop_in hop).2
+              (by rcases id hop with ⟨h, -⟩ | ⟨-, -, -, hB, -⟩; · exact absurd he (Nat.ne_of_lt h); · rwa [← r.B])
+              np hg fE)
           have trav' : R.ATrav k0 (i + 1) (k'.1, 0) := by
             rw [← hk0]
             exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window, land.handler⟩ fk cb.frames
@@ -5023,6 +5032,9 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             · have ho : P.prog.opAt (R.T.st k.1).func cl.pos.val = _ := ho
               rw [fk, hopP] at ho; cases ho; rcases hy with e | e | e | e <;> cases e)
           (fun sp h => by rw [hcop] at h; cases h) nf
+          (fun np => PlainLand.noHandler_boundary S r (WTrace.hop_in hop).2
+            (by rcases id hop with ⟨h, -⟩ | ⟨-, -, -, hB, -⟩; · exact absurd he (Nat.ne_of_lt h); · rwa [← r.B])
+            np hg fE)
         have trav' : R.ATrav k0 (i + 1) (k'.1, 0) := by
           rw [← hk0]
           exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window, land.handler⟩ fk cb.frames
@@ -6482,6 +6494,9 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         cases ho
         rcases hy with e | e | e | e <;> cases e)
     (fun sp h => by rw [hcop] at h; cases h) nf
+    (fun np => PlainLand.noHandler_boundary S r (WTrace.hop_in hop).2
+      (by rcases id hop with ⟨h, -⟩ | ⟨-, -, -, hB, -⟩; · exact absurd he (Nat.ne_of_lt h); · rwa [← r.B])
+      np hg fE)
   have trav' : R.ATrav k0 (i + 1) (k'.1, 0) := by
     rw [← hk0]
     exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window, land.handler⟩ fk cb.frames
