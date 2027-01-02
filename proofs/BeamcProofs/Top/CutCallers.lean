@@ -87,9 +87,11 @@ theorem callersStat_of (h : certcheck_mach.path_check.check_program_cut low .Lin
     obtain ⟨-, -, -, hi⟩ := callNt_of (rd := rd) h L A
     obtain ⟨nt, cret, C⟩ := callProp_of_cut h
     intro g pc r sf hop
-    rcases ind_code rd h L A C hop with hlc | ⟨K, ops, ho, hs⟩
-    · exact ⟨hi g pc r sf hop, .inl hlc⟩
-    · refine ⟨hi g pc r sf hop, .inr ⟨K, fun fr e1 e2 => ?_⟩⟩
+    rcases ind_code rd h L A C hop with hlc | ⟨⟨q, l, hq, K⟩, ops, ho, hs⟩
+    · exact .inl hlc
+    · have hres : OfResolver (wprog E p t mach'.functions.val.length D W rd) g pc :=
+        (hi g pc r sf hop).resolve_left (by rw [← hq]; exact BeamcProofs.RouteB.Checker.OwnCheck.not_localCheck_of_checkAt K)
+      refine .inr ⟨hres, ⟨q, l, hq, K⟩, fun fr e1 e2 => ?_⟩
       obtain ⟨L', h1, h2⟩ := hs fr e1 e2
       have h3 : 0 < L' := by
         obtain ⟨_, pcs, -, hc, hl, -⟩ := h2

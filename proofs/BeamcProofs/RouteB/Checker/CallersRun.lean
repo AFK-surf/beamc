@@ -48,9 +48,9 @@ structure CallersStat (P : WProg World) : Prop where
     P.tbl.thunkOf f.val = none → NT f.val ∨ LocalCheck P g pc ∨
       (∃ (q : Usize) (l : U32), q.val = pc ∧ CheckAt (P.W g).p0 (P.W g).mf q l) ∧
       ∀ fr : MachFrame, fr.func = g → fr.retOp = pc + 1 → ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr
-  /-- Every `CallInd` is a resolver's, and its check follows, on a propagation code. -/
-  ind : ∀ g pc r sf, P.prog.opAt g pc = some (.CallInd r sf) → OfResolver P g pc ∧
-    (LocalCheck P g pc ∨
+  /-- Every `CallInd` is either a local handler check (cold trampoline) or a resolver's whose check follows. -/
+  ind : ∀ g pc r sf, P.prog.opAt g pc = some (.CallInd r sf) →
+    LocalCheck P g pc ∨ (OfResolver P g pc ∧
       (∃ (q : Usize) (l : U32), q.val = pc ∧ CheckAt (P.W g).p0 (P.W g).mf q l) ∧
       ∀ fr : MachFrame, fr.func = g → fr.retOp = pc + 1 → ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr)
   /-- A plain step of a segment goes on to a later one. -/
@@ -172,8 +172,7 @@ theorem callers_run {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row
         obtain ⟨L', h1, h2⟩ := ps fr e1 e2
         exact ⟨L', h1, h2, R⟩)
     (fun k hk r sf hop => by
-      obtain ⟨⟨q, op, hq, ho, hat, hres⟩, hck⟩ := C.ind _ _ r sf hop
-      rcases hck with hlc | ⟨⟨q3, l, hq3, K⟩, ps⟩
+      rcases C.ind _ _ r sf hop with hlc | ⟨⟨q, op, hq, ho, hat, hres⟩, ⟨q3, l, hq3, K⟩, ps⟩
       · exact fun fr e1 e2 => .inr (by simpa [e2] using hlc)
       · have hg := fn hop
         have T := (S.fn _ hg).table
