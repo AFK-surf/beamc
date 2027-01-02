@@ -86,6 +86,8 @@ def raiseSym : String := "beamrt_raise_thunk"
 @[inherit_doc raiseSym] def bifAddSym : String := "beamrt_bif_add_thunk"
 @[inherit_doc raiseSym] def bifSubSym : String := "beamrt_bif_sub_thunk"
 @[inherit_doc raiseSym] def bifMulSym : String := "beamrt_bif_mul_thunk"
+@[inherit_doc raiseSym] def bsStartMatchSym : String := "beamrt_bs_start_match_thunk"
+@[inherit_doc raiseSym] def bsMatchSym : String := "beamrt_bs_match_thunk"
 @[inherit_doc raiseSym] def sendSym : String := "beamrt_send_thunk"
 
 set_option maxRecDepth 20000 in
@@ -99,6 +101,7 @@ theorem fourteen_symbol {nt : abi_names.native_thunk.NativeThunk} {g : Std.U32} 
       abi_names.native_thunk.NativeThunk.ApplyFun, abi_names.native_thunk.NativeThunk.Prim,
       abi_names.native_thunk.NativeThunk.ApplyMfa, abi_names.native_thunk.NativeThunk.BifAdd,
       abi_names.native_thunk.NativeThunk.BifSub, abi_names.native_thunk.NativeThunk.BifMul,
+      abi_names.native_thunk.NativeThunk.BsStartMatch, abi_names.native_thunk.NativeThunk.BsMatch,
       abi_names.native_thunk.NativeThunk.Send])
     (h1 : abi_names.native_thunk.NativeThunk.func_id nt = ok g)
     (h2 : abi_names.native_thunk.thunk_symbol g = ok (some s)) :
@@ -107,9 +110,10 @@ theorem fourteen_symbol {nt : abi_names.native_thunk.NativeThunk} {g : Std.U32} 
       (nt = .BifCmp ∧ s = bifCmpSym) ∨ (nt = .MakeFun ∧ s = makeFunSym) ∨ (nt = .ApplyFun ∧ s = applyFunSym) ∨
       (nt = .Prim ∧ s = primSym) ∨ (nt = .ApplyMfa ∧ s = applyMfaSym) ∨
       (nt = .BifAdd ∧ s = bifAddSym) ∨ (nt = .BifSub ∧ s = bifSubSym) ∨
-      (nt = .BifMul ∧ s = bifMulSym) ∨ (nt = .Send ∧ s = sendSym) := by
+      (nt = .BifMul ∧ s = bifMulSym) ∨ (nt = .BsStartMatch ∧ s = bsStartMatchSym) ∨
+      (nt = .BsMatch ∧ s = bsMatchSym) ∨ (nt = .Send ∧ s = sendSym) := by
   simp only [List.mem_cons, List.not_mem_nil, or_false] at h0
-  rcases h0 with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+  rcases h0 with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
     (unfold abi_names.native_thunk.NativeThunk.func_id at h1
      rw [thunk_first_func_id] at h1
      simp (config := { decide := true }) [abi_names.native_thunk.NativeThunk.read_discriminant,
@@ -123,7 +127,7 @@ theorem fourteen_symbol {nt : abi_names.native_thunk.NativeThunk} {g : Std.U32} 
        alloc.string.String.Insts.CoreConvertFromShared0Str.from, strText_toStr] at h2
      subst h2
      simp [yieldSym, gcAllocSym, raiseSym, bifSym, applySym, growSym, bifCmpSym, makeFunSym,
-       applyFunSym, primSym, applyMfaSym, bifAddSym, bifSubSym, bifMulSym, sendSym])
+       applyFunSym, primSym, applyMfaSym, bifAddSym, bifSubSym, bifMulSym, bsStartMatchSym, bsMatchSym, sendSym])
 
 set_option maxRecDepth 20000 in
 set_option maxHeartbeats 3000000 in
@@ -369,6 +373,50 @@ theorem nt_of_bifMulSym (nt : abi_names.native_thunk.NativeThunk) {g : Std.U32}
 
 set_option maxRecDepth 20000 in
 set_option maxHeartbeats 3000000 in
+/-- Only `BsStartMatch`'s id names `bsStartMatchSym`. -/
+theorem nt_of_bsStartMatchSym (nt : abi_names.native_thunk.NativeThunk) {g : Std.U32}
+    (h1 : abi_names.native_thunk.NativeThunk.func_id nt = ok g)
+    (h2 : abi_names.native_thunk.thunk_symbol g = ok (some bsStartMatchSym)) : nt = .BsStartMatch := by
+  cases nt <;>
+  first
+  | rfl
+  | (exfalso
+     unfold abi_names.native_thunk.NativeThunk.func_id at h1
+     rw [thunk_first_func_id] at h1
+     simp (config := { decide := true }) [abi_names.native_thunk.NativeThunk.read_discriminant,
+       rt_u32_add, UScalar.add, UScalar.tryMk, UScalar.tryMkOpt, UScalar.check_bounds,
+       Result.ofOption, lift, IScalar.hcast_val_eq] at h1
+     subst h1
+     unfold abi_names.native_thunk.thunk_symbol abi_names.native_thunk.NativeThunk.func_symbol at h2
+     rw [thunk_first_func_id] at h2
+     simp (config := { decide := true }) [rt_u32_add, rt_u32_sub, UScalar.add, UScalar.sub,
+       UScalar.tryMk, UScalar.tryMkOpt, UScalar.check_bounds, Result.ofOption,
+       alloc.string.String.Insts.CoreConvertFromShared0Str.from, bsStartMatchSym, strText_toStr] at h2)
+
+set_option maxRecDepth 20000 in
+set_option maxHeartbeats 3000000 in
+/-- Only `BsMatch`'s id names `bsMatchSym`. -/
+theorem nt_of_bsMatchSym (nt : abi_names.native_thunk.NativeThunk) {g : Std.U32}
+    (h1 : abi_names.native_thunk.NativeThunk.func_id nt = ok g)
+    (h2 : abi_names.native_thunk.thunk_symbol g = ok (some bsMatchSym)) : nt = .BsMatch := by
+  cases nt <;>
+  first
+  | rfl
+  | (exfalso
+     unfold abi_names.native_thunk.NativeThunk.func_id at h1
+     rw [thunk_first_func_id] at h1
+     simp (config := { decide := true }) [abi_names.native_thunk.NativeThunk.read_discriminant,
+       rt_u32_add, UScalar.add, UScalar.tryMk, UScalar.tryMkOpt, UScalar.check_bounds,
+       Result.ofOption, lift, IScalar.hcast_val_eq] at h1
+     subst h1
+     unfold abi_names.native_thunk.thunk_symbol abi_names.native_thunk.NativeThunk.func_symbol at h2
+     rw [thunk_first_func_id] at h2
+     simp (config := { decide := true }) [rt_u32_add, rt_u32_sub, UScalar.add, UScalar.sub,
+       UScalar.tryMk, UScalar.tryMkOpt, UScalar.check_bounds, Result.ofOption,
+       alloc.string.String.Insts.CoreConvertFromShared0Str.from, bsMatchSym, strText_toStr] at h2)
+
+set_option maxRecDepth 20000 in
+set_option maxHeartbeats 3000000 in
 /-- Only `Send`'s id names `sendSym`. -/
 theorem nt_of_sendSym (nt : abi_names.native_thunk.NativeThunk) {g : Std.U32}
     (h1 : abi_names.native_thunk.NativeThunk.func_id nt = ok g)
@@ -421,7 +469,8 @@ theorem rt_op_of_layout {prog : mach.PhysMachProgram} {out : encode.CompiledProg
     (hg : g < prog.functions.val.length) {s : beamc_core.mach.RtSym} {sp : Std.U32}
     (hop : (BeamcProofs.Sim.fnOps prog g)[k]? = some (.CallRt s sp)) :
     s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨
-      s = .ApplyMfa ∨ s = .Prim ∨ s = .BifAdd ∨ s = .BifSub ∨ s = .BifMul ∨ s = .Send ∨ s = .ApplyFun := by
+      s = .ApplyMfa ∨ s = .Prim ∨ s = .BifAdd ∨ s = .BifSub ∨ s = .BifMul ∨
+      s = .BsStartMatch ∨ s = .BsMatch ∨ s = .Send ∨ s = .ApplyFun := by
   obtain ⟨g', S, call, sym, -, ⟨r, hr, -, hrs, -, -⟩, -⟩ := EncInX86.layout_rtCall_certified ht hv g hg k s sp hop
   unfold encode.thunk_calls.runtime_call encode.thunk_calls.thunk_call at call
   obtain ⟨nt, hnt, call⟩ := (bind_eq_ok _ _ _).mp call
@@ -451,6 +500,7 @@ theorem rt_op_of_layout {prog : mach.PhysMachProgram} {out : encode.CompiledProg
       abi_names.native_thunk.NativeThunk.ApplyFun, abi_names.native_thunk.NativeThunk.Prim,
       abi_names.native_thunk.NativeThunk.ApplyMfa, abi_names.native_thunk.NativeThunk.BifAdd,
       abi_names.native_thunk.NativeThunk.BifSub, abi_names.native_thunk.NativeThunk.BifMul,
+      abi_names.native_thunk.NativeThunk.BsStartMatch, abi_names.native_thunk.NativeThunk.BsMatch,
       abi_names.native_thunk.NativeThunk.Send], nt = nt' := by
     rcases verify_certified_relocs prog out w _ hv r (List.mem_append_left _ hr) nm hnm with ⟨d, hd, n, hn, hnv⟩ | cert
     · exact (verify_certified_noThunkNames prog out w _ hv d hd n hn id _ fs (by rw [toStr_val, hnv, nmVal])).elim
@@ -458,7 +508,7 @@ theorem rt_op_of_layout {prog : mach.PhysMachProgram} {out : encode.CompiledProg
     refine ⟨nt', hm, ?_⟩
     rcases fourteen_symbol hm hid' (symbol_text hv' (hval.trans nmVal)) with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ |
       ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ |
-      ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+      ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · exact nt_of_yieldSym nt hid sym
     · exact nt_of_gcAllocSym nt hid sym
     · exact nt_of_raiseSym nt hid sym
@@ -473,6 +523,8 @@ theorem rt_op_of_layout {prog : mach.PhysMachProgram} {out : encode.CompiledProg
     · exact nt_of_bifAddSym nt hid sym
     · exact nt_of_bifSubSym nt hid sym
     · exact nt_of_bifMulSym nt hid sym
+    · exact nt_of_bsStartMatchSym nt hid sym
+    · exact nt_of_bsMatchSym nt hid sym
     · exact nt_of_sendSym nt hid sym
   obtain ⟨nt', hm, rfl⟩ := same
   unfold abi_names.native_thunk.NativeThunk.from_rt at hnt
@@ -485,7 +537,8 @@ theorem rt_op_of_linked {E : CutEnv World} {mach' : mach.PhysMachProgram} (L : C
     (hv : encode.verify.verify_encoded_layout_certified mach' out w = ok (.Ok (sites, steps, rets))) :
     ∀ g pc s sp, E.prog.opAt g pc = some (.CallRt s sp) →
       s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨
-      s = .ApplyMfa ∨ s = .Prim ∨ s = .BifAdd ∨ s = .BifSub ∨ s = .BifMul ∨ s = .Send ∨ s = .ApplyFun := by
+      s = .ApplyMfa ∨ s = .Prim ∨ s = .BifAdd ∨ s = .BifSub ∨ s = .BifMul ∨
+      s = .BsStartMatch ∨ s = .BsMatch ∨ s = .Send ∨ s = .ApplyFun := by
   intro g pc s sp hop
   have hop' : (E.prog.funcs[g]?).bind (·[pc]?) = some (.CallRt s sp) := hop
   rw [L.funcs] at hop'

@@ -46,6 +46,7 @@ theorem certifiedRtName_fourteen {nm : Str} (h : CertifiedRtName nm) :
         abi_names.native_thunk.NativeThunk.ApplyFun, abi_names.native_thunk.NativeThunk.Prim,
         abi_names.native_thunk.NativeThunk.ApplyMfa, abi_names.native_thunk.NativeThunk.BifAdd,
         abi_names.native_thunk.NativeThunk.BifSub, abi_names.native_thunk.NativeThunk.BifMul,
+        abi_names.native_thunk.NativeThunk.BsStartMatch, abi_names.native_thunk.NativeThunk.BsMatch,
         abi_names.native_thunk.NativeThunk.Send],
       ∃ (id : Std.U32) (symbol : Str), abi_names.native_thunk.NativeThunk.func_id nt = ok id ∧
         abi_names.native_thunk.NativeThunk.func_symbol id = ok (some symbol) ∧
@@ -187,7 +188,7 @@ theorem recvPeek_not_certified {nm : Str} (h : nm.val = recvPeekBytes) : ¬ Cert
   obtain ⟨nt, member, id, symbol, hid, hsym, hval⟩ := certifiedRtName_fourteen cert
   rw [h] at hval
   simp only [List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   all_goals
     unfold abi_names.native_thunk.NativeThunk.func_id at hid
     rw [thunk_first_func_id] at hid
@@ -256,7 +257,7 @@ theorem recvWait_not_certified {nm : Str} (h : nm.val = recvWaitBytes) : ¬ Cert
   obtain ⟨nt, member, id, symbol, hid, hsym, hval⟩ := certifiedRtName_fourteen cert
   rw [h] at hval
   simp only [List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   all_goals
     unfold abi_names.native_thunk.NativeThunk.func_id at hid
     rw [thunk_first_func_id] at hid
