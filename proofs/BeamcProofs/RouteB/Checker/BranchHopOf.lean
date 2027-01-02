@@ -603,6 +603,8 @@ structure BranchRun (P : WProg World) (st : Nat → MachEv.State World) (k : Nat
   unw : ¬ UnwindJump P (st k)
   /-- nor at a taken `try/catch` `ApplyMfa` handler jump. -/
   hnd : ¬ HandlerJump P (st k)
+  /-- Not inside a raised `try/catch` `ApplyMfa` handler check (`InHandler`). -/
+  inh : ¬ InHandler P st k
 
 /-- An op the producer goes over outside a resolver's call is no `CmpRI`. -/
 theorem ncmp_of {g : Nat} (code : P.prog.funcs[g]? = some (P.W g).mf.ops.val) {s : MachEv.State World} (hf : s.func = g)
@@ -903,29 +905,16 @@ theorem branch_at {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m
       have hopi' : P.prog.opAt (τ.st i).func (τ.st i).m.pc = some (.Jcc cond l) := hopi
       simp [MachEv.AbiTable.calleeAt, hopi'] at hc')
       (by
-        rintro ⟨q, cal, l', hpq, -, -, hrh, hop1, -⟩
-        obtain ⟨-, -, -, -, -, -, -, -, -, -, ⟨imm_c, hcmp1, -⟩, -, -, -⟩ :=
-          BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hrh
-        have hstep := τ.step i (hin.le (by omega))
-        have hopi' : P.prog.opAt (τ.st i).func (τ.st i).m.pc = some (.Jcc cond l) := hopi
-        obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st i).func]? = some ops := by
-          rw [hfi]; exact ⟨_, T.code⟩
-        obtain ⟨b, hcond'⟩ := step_jccDefined hops hopi' hstep
-        cases b with
-        | true =>
-          obtain ⟨q_l, hlab, e⟩ := step_jccTaken hops hopi' hcond' hstep
-          have : opOf P (τ.st (i + 1)) = some (.Label l) := by
-            rw [e]; simp only [opOf, MachEv.Prog.opAt, hops, Option.bind_eq_bind, Option.bind_some]; exact hlab
-          rw [hop1] at this; cases this
-        | false =>
-          have e := (BeamcProofs.RouteB.E2.step_jccNot hopi' hcond' hstep).2
-          have hfn1 : (τ.st (i + 1)).func = g := by rw [e]; exact hfi
-          have hpc1 : (τ.st (i + 1)).m.pc = (τ.st i).m.pc + 1 := by rw [e]; rfl
-          have hq5 : (τ.st i).m.pc = q.val + 5 := by omega
-          rw [hfn1] at hcmp1
-          have : P.prog.opAt (τ.st i).func (q.val + 5) = some (.CmpRI (P.W g).p0.ri.cret imm_c) := by
-            rw [hfi]; simp [MachEv.Prog.opAt, T.code]; exact hcmp1
-          rw [← hq5, hopi'] at this; cases this)
+        rintro ⟨i0, h1', h2', hr, hz⟩
+        rcases Nat.lt_or_ge i0 k with hlt' | hge'
+        · exact R.inh ⟨i0, hlt', by omega, hr, hz⟩
+        · rcases Nat.lt_or_ge i0 i with hlt'' | hge''
+          · obtain ⟨⟨c', hcal', -⟩, -⟩ := hr
+            rw [(hgo i0 hge' hlt'').call] at hcal'; cases hcal'
+          · obtain rfl : i0 = i := by omega
+            obtain ⟨⟨c', hcal', -⟩, -⟩ := hr
+            have hopi' : P.prog.opAt (τ.st i).func (τ.st i).m.pc = some (.Jcc cond l) := hopi
+            simp [MachEv.AbiTable.calleeAt, hopi'] at hcal')
     · unfold Produced
       rw [hfi]
       exact ⟨hg, ci, hs, _, c, (T.inv ci hs).lt hc, hc, hpi.symm, fun l' h => by rw [hop] at h; cases h⟩

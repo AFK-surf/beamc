@@ -474,8 +474,8 @@ theorem b_after {st : Nat → MachEv.State World} {g : Nat} (hg : g < P.nfun) {c
     {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (hc : (P.W g).C ci j = some c) {k i : Nat} (R : BranchRun P st k)
     (hki : k ≤ i) (hf : (st i).func = g) (hp : (st i).m.pc = c.pos.val) (nl : ∀ l, c.op ≠ .Label l)
     (out : ¬ InRes P st i) (pass : ∀ m, k ≤ m → m < i → Passed P st m) (nstub : ∀ sb, ¬ AtStub P (st i) sb)
-    (nres : ¬ AtResolver P (st i)) (nhj : ¬ HandlerJump P (st (i + 1))) : B P st (i + 1) := by
-  refine b_of_produced ?_ ?_ ?_ (fun h => nres ⟨h.1.1, let ⟨q, hq, hs⟩ := h.1.2; ⟨q, hq, .inl (.inr hs)⟩⟩) nhj
+    (nres : ¬ AtResolver P (st i)) : B P st (i + 1) := by
+  refine b_of_produced ?_ ?_ ?_ (fun h => nres ⟨h.1.1, let ⟨q, hq, hs⟩ := h.1.2; ⟨q, hq, .inl (.inr hs)⟩⟩) ?_
   · unfold Produced
     rw [hf]
     exact ⟨hg, ci, hs, j, c, hj, hc, hp.symm, nl⟩
@@ -491,6 +491,14 @@ theorem b_after {st : Nat → MachEv.State World} {g : Nat} (hg : g < P.nfun) {c
     · exact out ⟨i0, h, by omega, rs.1, fun ⟨_, _, z, _⟩ => rs.2 z⟩
     · obtain rfl : i0 = i := by omega
       exact nres rs.1
+  · rintro ⟨i0, h1, h2, hr, hz⟩
+    rcases Nat.lt_or_ge i0 k with h | h
+    · exact R.inh ⟨i0, h, by omega, hr, hz⟩
+    · rcases Nat.lt_or_ge i0 i with h' | h'
+      · obtain ⟨⟨c', hcal', -⟩, -⟩ := hr
+        rw [(pass i0 h h').call] at hcal'; cases hcal'
+      · obtain rfl : i0 = i := by omega
+        exact nres ⟨hr.1, let ⟨q, hq, hs⟩ := hr.2; ⟨q, hq, .inl (.inr hs)⟩⟩
 
 section Run
 variable {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m.pc = 0)

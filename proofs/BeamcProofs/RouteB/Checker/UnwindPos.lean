@@ -359,11 +359,11 @@ resolver's call. `ns` .. `nw`: the call before it is in none, and is neither a s
 theorem b_check {st : Nat → MachEv.State World} {k : Nat} {r : U8} {imm : I32}
     (hop : opOf P (st (k + 1)) = some (.CmpRI r imm)) (hs : StepAt P (st (k + 1)).func (st (k + 1)).m.pc)
     (ns : ¬ InStub P st k) (nj : ∀ sb, ¬ AtStub P (st k) sb) (na : ¬ AtResolver P (st k))
-    (nw : ∀ i, k = i + 1 → ¬ Resolved P st i) (nhj : ¬ HandlerJump P (st (k + 1 + 1))) : B P st (k + 1 + 1) := by
+    (nw : ∀ i, k = i + 1 → ¬ Resolved P st i) (nhi : ¬ InHandler P st (k + 1 + 1)) : B P st (k + 1 + 1) := by
   refine b_of_produced hs (fun h => ?_) (fun ⟨i, h1, h2, hr, _⟩ => ?_) (fun h => by
     obtain ⟨c, hc, -⟩ := h.1.1
     have hop' : P.prog.opAt (st (k + 1)).func (st (k + 1)).m.pc = some (.CmpRI r imm) := hop
-    simp [MachEv.AbiTable.calleeAt, hop'] at hc) nhj
+    simp [MachEv.AbiTable.calleeAt, hop'] at hc) nhi
   · rcases inStub_prev h with h | ⟨sb, _, _, h, -⟩
     · rcases inStub_prev h with h | ⟨sb, h⟩
       · exact ns h

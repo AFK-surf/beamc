@@ -245,7 +245,7 @@ def B (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
     ∃ i, j = i + 1 ∧
       ((Produced P (st i) ∧ ¬ InStub P st j ∧ ¬ InWindow P st j ∧
           ¬ (AtHandlerResolver P (st i) ∧ (st j).m.regs P.arch.retReg = 0) ∧
-          ¬ HandlerJump P (st j)) ∨
+          ¬ InHandler P st j) ∨
         AtEnd P (st i) ∨ HandlerJump P (st i))
 
 theorem cut_sub {P : WProg World} {st : Nat → MachEv.State World} {j : Nat} (h : Cut P st j) :
@@ -272,8 +272,8 @@ theorem b_of_produced {P : WProg World} {st : Nat → MachEv.State World} {i : N
     (h : Produced P (st i)) (hs : ¬ InStub P st (i + 1))
     (hw : ¬ InWindow P st (i + 1))
     (nh : ¬ (AtHandlerResolver P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg = 0))
-    (nhj : ¬ HandlerJump P (st (i + 1))) : B P st (i + 1) :=
-  .inr (.inr (.inr (.inr ⟨i, rfl, .inl ⟨h, hs, hw, nh, nhj⟩⟩)))
+    (nhi : ¬ InHandler P st (i + 1)) : B P st (i + 1) :=
+  .inr (.inr (.inr (.inr ⟨i, rfl, .inl ⟨h, hs, hw, nh, nhi⟩⟩)))
 
 /-- Just after an unwinding jump is a boundary. -/
 theorem b_of_unwind {P : WProg World} {st : Nat → MachEv.State World} {i : Nat}

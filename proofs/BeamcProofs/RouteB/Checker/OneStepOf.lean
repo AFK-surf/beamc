@@ -57,8 +57,7 @@ include hRB h0 hz thunk T hg hop he run hP F E0 hf hs hc adv nl
 /-- **A hop at a plain op comes to the op and takes it**: from the boundary over positions the producer goes over
 (`Passed`), which move the pc alone, to the op at `i`, and the next boundary is just after it. -/
 theorem macro_op {d : I64}
-    (ha : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((R.T.st k.1).m.pc, d) c.entry)
-    (nhj : ∀ m, k.1 ≤ m → m < k'.1 → R.T.st m = movePc (R.T.st k.1) c.pos.val → ¬ HandlerJump P (R.T.st (m + 1))) :
+    (ha : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((R.T.st k.1).m.pc, d) c.entry) :
     ∃ i, k.1 ≤ i ∧ k'.1 = i + 1 ∧ InLen R.T.len (i + 1) ∧ R.T.st i = movePc (R.T.st k.1) c.pos.val ∧
       ∀ m, k.1 ≤ m → m < i → Passed P R.T.st m := by
   have nj : ∀ cond l, c.op ≠ .Jcc cond l := fun cond l h => by rw [h] at adv; cases adv
@@ -88,7 +87,7 @@ theorem macro_op {d : I64}
     have hfi : (R.T.st i).func = g := by rw [hsi]; exact hf
     have hpi : (R.T.st i).m.pc = c.pos.val := by rw [hsi]; rfl
     have b1 : B P R.T.st (i + 1) := by
-      refine b_after hg hs ((T.inv ci hs).lt hc) hc run hki hfi hpi nl out' pass ?_ ?_ (nhj i hki hik hsi)
+      refine b_after hg hs ((T.inv ci hs).lt hc) hc run hki hfi hpi nl out' pass ?_ ?_
       · rintro sb ⟨cd, l, h, -⟩
         unfold opOf at h
         rw [hfi, hpi, hopc] at h
@@ -114,7 +113,7 @@ theorem macro_op {d : I64}
       rw [hpc]
       exact .refl _
     obtain ⟨n, -, no, b1, hsi, pass⟩ := SilentRun.silent_run_at (τ := trajOf R) h0 hz thunk T hP F E0 hg hlt hin hB
-      run hf hs hc hl nl nj off nhj
+      run hf hs hc hl nl nj off
     have hkn : k + n < k' := by
       rcases Nat.lt_or_ge (k + n) k' with h | h
       · exact h
@@ -130,14 +129,13 @@ theorem macro_op {d : I64}
     exact c'.atOp
 
 /-- **`OneStep` from the hop.** -/
-theorem oneStep_of_hop (Sh : P.Shared)
-    (nhj : ∀ m, k.1 ≤ m → m < k'.1 → R.T.st m = movePc (R.T.st k.1) c.pos.val → ¬ HandlerJump P (R.T.st (m + 1))) :
+theorem oneStep_of_hop (Sh : P.Shared) :
     OneStep (P.X g) mabi (P.W g) (R.T.st k.1) (R.T.st k'.1) c := by
   intro d ha
   refine ⟨(absorb_offset ha).symm, ?_⟩
   obtain ⟨e1, e2, e3, e4, -, -⟩ := Sh g hg
   rw [e1, e2, e3, e4]
-  obtain ⟨i, -, hk', hin, hsi, -⟩ := macro_op hRB h0 hz thunk T hg hop he run hP F E0 hf hs hc adv nl ha nhj
+  obtain ⟨i, -, hk', hin, hsi, -⟩ := macro_op hRB h0 hz thunk T hg hop he run hP F E0 hf hs hc adv nl ha
   have st := R.T.step i fun n h => hin n h
   rw [hsi] at st
   rw [hk']

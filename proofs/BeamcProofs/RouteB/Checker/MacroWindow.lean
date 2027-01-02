@@ -392,17 +392,12 @@ theorem emit_of {thunkOf : Nat → Option MachEv.ThunkKind}
   · by_cases hnh : AtHandlerResolver P (τ.st i) ∧ (τ.st (i + 1)).m.regs P.arch.retReg = 0
     · exact .inr (.inr hnh)
     · exact .inl (b_of_produced (called i c hin out hc loud) out' hw hnh (by
-        rintro ⟨q, cal, l, hpq, -, -, hrh, hop1, -⟩
-        obtain ⟨-, -, -, -, -, -, -, -, -, -, ⟨imm_c, hcmp1, -⟩, -, -, -⟩ :=
-          BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hrh
-        obtain ⟨-, hres⟩ := BeamcProofs.Sim.F0.step_call' hc (τ.step i hin)
-        obtain ⟨hr, -⟩ := hres
-        have ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st (i + 1)).func]? = some ops := by
-          cases hf' : P.prog.funcs[(τ.st (i + 1)).func]? with
-          | some ops => exact ⟨ops, rfl⟩
-          | none => simp [opOf, MachEv.Prog.opAt, hf'] at hop1
-        have hcode := hP.ops _ _ hops
-        cases hrm : (P.tbl.row c).resumes <;> rw [hrm] at hr
+        rintro ⟨i0, h1, h2, hr, hz⟩
+        rcases Nat.lt_or_ge i0 i with hlt | hge
+        · have := (handler_state hP hi hlt (by omega) hr hz).2.1
+          rw [hc] at this; cases this
+        · obtain rfl : i0 = i := by omega
+          exact hnh ⟨hr, hz⟩))
         · obtain ⟨hpc', hfn', -⟩ := hr
           have hq5 : (τ.st i).m.pc = q.val + 5 := by omega
           have hci' : P.tbl.calleeAt P.prog (τ.st (i + 1)).func (q.val + 5) = some c := by
@@ -892,9 +887,10 @@ theorem next_boundary {st : Nat → MachEv.State World}
         exact ⟨i0 + 4, by omega, .inr (.inr (.inl ⟨i0, hr, .inl rfl⟩))⟩
       · by_cases hnh : AtHandlerResolver P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg = 0
         · exact ⟨i + 9, by omega, b_of_handler (hnd i hnh.1 hnh.2)⟩
-        · by_cases hhj : HandlerJump P (st (i + 1))
-          · exact ⟨i + 2, by omega, b_of_handler hhj⟩
-          · exact ⟨i + 1, by omega, b_of_produced hp hs hw hnh hhj⟩
+        · by_cases hinh : InHandler P st (i + 1)
+          · obtain ⟨i0, h1, h2, hr, hz⟩ := hinh
+            exact ⟨i0 + 9, by omega, b_of_handler (hnd i0 hr hz)⟩
+          · exact ⟨i + 1, by omega, b_of_produced hp hs hw hnh hinh⟩
   · exact ⟨i + 1, by omega, b_of_end he⟩
   · exact ⟨i + 1, by omega, b_of_unwind hu⟩
   · exact ⟨i + 1, by omega, .inr (.inr (.inr (.inl hi)))⟩

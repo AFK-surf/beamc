@@ -214,7 +214,11 @@ theorem lead_call (fn : ∀ g, g < P.nfun → FnFacts P g)
                     cases this; exact ⟨rfl, rfl⟩
                   rw [heq.2, hnoStub] at hst'
                   cases Result.ok_injective hst'
-            · exact no (i + 1) (by omega) hlt (b_of_produced hprod h1 h2 h3 h4)
+            · by_cases h4 : InHandler P st (i + 1)
+              · obtain ⟨i0, h1', h2', hr, hz⟩ := h4
+                obtain ⟨-, hj8⟩ := hnd i0 (by omega) hr hz
+                exact (no (i0 + 9) (by omega) (by omega) (b_of_handler (hj8 (by omega)))).elim
+              · exact no (i + 1) (by omega) hlt (b_of_produced hprod h1 h2 h3 h4)
     · obtain rfl : i = j := by omega
       exact leadCall_of F.code hop hfi hpi (I.ok _ _ hc)
   · rcases hu with hu | hh | ht
