@@ -796,6 +796,7 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
             BeamcProofs.Opt.Extracted.CoreToFullSsa.instrOperands] using hu)
       have entry := BeamcProofs.CertCheck.CutWalk.raised_entry R gcG hA ht hpc hsg hi hte hs h1 h2 hrais hn
         (by intro ds' pa' t' hpr; rw [hcd] at hpr; cases hpr)
+        (by intro _ _ _ _ _ hca; rw [hcd] at hca; cases hca)
       refine ⟨σ1, tr1, b', z.2.2.2.1.val, sb, ds, us, some t0, t, ps, rs, st1, er1, pk, at1.md,
         ⟨b', sb, h2.hsb, .inl ⟨z.2.2.2.1.val, _, key, hins, at1.pc, hkey, rfl, rfl⟩⟩, at1.pc, h2.hsb, hins, hdc,
         (by intro h; cases h), (fun edge he => by cases he; exact ⟨hown, .inr entry, xt, het⟩), at1.safe,

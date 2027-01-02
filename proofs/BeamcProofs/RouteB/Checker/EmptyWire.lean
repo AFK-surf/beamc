@@ -173,18 +173,181 @@ theorem step_empty (fn : ∀ g, g < P.nfun → FnFacts P g)
     OnArm (P.X g) eC pin c π i p (R.T.st k) ∧
       ∀ pi ci ar0 w0 tr, RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 tr →
         ¬ R.Cut (k, e + 1) ∧ EmptyPos (P.X g) (P.W g) R.Cut c (push π i (p.choice i)) (i + 1) (k, e + 1) := by
-  refine ⟨?_, fun pi ci ar0 w0 tr hr =>
-    ⟨(EmptySel.empty_next fn hB hC hE abs hg CL stubB sf trav he hI ep push_same hr).1,
-      EmptySel.emptyPos_empty fn hB hC hE abs hg CL stubB sf trav he hI ep push_same⟩⟩
-  intro pi ci ar0 w0 tr hr hpc hs y psT lits hT hy
-  obtain ⟨hcc, hA, ht, hl, hch⟩ := hr
-  obtain ⟨fa, vu⟩ := facts_at hA ht (by omega) hT hy
-  have hb := (hI pi ci ar0 w0 tr hcc hA ht (by omega)
-    (fun j hj => (hch j (by omega)).trans (push_same j hj)) y psT lits hT fa vu hy).1
-  subst hcc
-  exact EmptyArm.armTaken_empty fn hB hC hE abs he CL no (fun h => sf ci h)
-    ⟨hg, k0, eC, pi, ar0, w0, tr, i, psT, lits, σs, trav, hA, ht, by omega, hT, hy, fa, hb⟩ hs
-    (pre pi ci ar0 w0 y psT lits hA hT) eC _
+  refine ⟨?_, fun pi ci ar0 w0 tr hr => ?_⟩
+  · intro pi ci ar0 w0 tr hr hpc hs y psT lits hT hy
+    obtain ⟨hcc, hA, ht, hl, hch⟩ := hr
+    obtain ⟨fa, vu⟩ := facts_at hA ht (by omega) hT hy
+    have hb := (hI pi ci ar0 w0 tr hcc hA ht (by omega)
+      (fun j hj => (hch j (by omega)).trans (push_same j hj)) y psT lits hT fa vu hy).1
+    subst hcc
+    exact EmptyArm.armTaken_empty fn hops hB hC hE abs hnd htr he CL no (fun h => sf ci h)
+      ⟨hg, k0, eC, pi, ar0, w0, tr, i, psT, lits, σs, trav, hA, ht, by omega, hT, hy, fa, hb⟩ hs
+      (pre pi ci ar0 w0 y psT lits hA hT) eC _
+  · by_cases hcl2 : e = 0 ∧ ¬ R.Cut (k, 0) ∧ R.Cut (k, 2)
+    · obtain ⟨he0, hnc0, hcut2⟩ := hcl2
+      subst he0
+      have hnc1 : ¬ R.Cut (k, 1) := fun h1 => by
+        rw [hC] at h1 hcut2
+        have e1 : 1 = arr P R.T.st k := h1.2
+        have e2 : 2 = arr P R.T.st k := hcut2.2
+        omega
+      refine ⟨hnc1, ?_⟩
+      intro pi' ci' ar0' w0' tr' hr' n' ch' cl' h' hc'
+      have hp' : InvPath (P.X g) c π i pi' ci' ar0' w0' tr' :=
+        ⟨hr'.1, hr'.2.1, hr'.2.2.1, by omega, fun j hj => (hr'.2.2.2.2 j (by omega)).trans (push_same j hj)⟩
+      obtain ⟨y0, ch0, hpc0, hstep0⟩ := EmptySel.at_inv hI hp'
+      obtain ⟨-, hs0, _, _, -, I0, -⟩ := hpc0
+      obtain ⟨_, _, r0⟩ := hr'.2.2.1
+      obtain ⟨a0, ha0, h1⟩ := EmptyInner.armRun_succ r0 hstep0 h'
+      obtain ⟨cl0, hc0, -⟩ := I0.get _ _ ha0
+      have hCl0 : HandlerClobStep (P.W g) cl0 y0.2.2.1.step.val :=
+        (ep pi' ci' ar0' w0' tr' hp' _ ch0 cl0 hstep0 hc0).2.1 rfl hnc0 hcut2
+      obtain ⟨hdone, ⟨cond, l, hop⟩, hj, b, b', hb, hkb, hb', hkb'⟩ := hCl0
+      have h_next : a0.kind = .Float → a0.next.val = y0.2.2.1.step.val + 1 := fun hkf => by
+        obtain ⟨lo, b0, hb0, same0⟩ := EmptyInner.pushed_step I0 (by intro _ _ hr; rw [hdone] at hr; cases hr) ha0 hc0
+        rw [hb] at hb0; cases hb0
+        have hlt_n := (sf ci' hs0 _ _ ha0).1 (.inr hkf)
+        obtain ⟨_, _, ks, _, _, hl, hk1, -, -⟩ := BeamcProofs.CertCheck.JccSteps.jcc_end cl0 hop
+          (by omega : cl0.pB.steps.val.length ≤ y0.2.2.1.step.val + 1) hb' hkb'
+        have hlen_tot : cl0.pA.steps.val.length = cl0.pB.steps.val.length + 3 := by
+          have hlen := congrArg List.length hk1
+          simp only [BeamcProofs.CertCheck.JccSteps.kinds, List.length_map, List.length_append] at hlen
+          rcases hl with ⟨-, -, ⟨cd0, t0, e0, hks1 | hks2⟩⟩ | ⟨sb', -, -, sp0, roots0, lv0, room0, rfl⟩
+          · rw [hks1] at hk1
+            obtain ⟨m, hm1, hkm⟩ := EventTgt.kind_at (by omega : cl0.pB.steps.val.length ≤ y0.2.2.1.step.val) hb hk1
+            have : m = 1 := by omega
+            subst this; simp [hkb] at hkm
+          · rw [hks2] at hlen; simp only [List.length_cons, List.length_nil] at hlen; omega
+          · simp only [List.length_cons, List.length_nil] at hlen; omega
+        have hne_none : a0.next ≠ opt_verify.seg.NONE := by
+          intro h0
+          rcases h1 with ⟨_, _, hnx⟩ | ⟨_, _, _, hk_br, -⟩
+          · obtain ⟨a_next, ha_next⟩ := EmptySel.armRun_step r0 h'
+            have hlt_nx := (List.getElem?_eq_some_iff.mp ha_next).1
+            have hcap := I0.cap
+            rw [hnx, h0] at hlt_nx; omega
+          · rw [hkf] at hk_br; cases hk_br
+        obtain ⟨h1', -⟩ := I0.stay _ a0 cl0 ha0 hc0 (.inl (by omega)) (.inr hdone) hne_none
+        have hlt_n' : a0.next.val < (P.X g).segs.val[ci'.val].steps.val.length := I0.lt h1'
+        have ha_next : (P.X g).segs.val[ci'.val].steps.val[a0.next.val]? = some ((P.X g).segs.val[ci'.val].steps.val[a0.next.val]'hlt_n') :=
+          List.getElem?_eq_getElem hlt_n'
+        obtain ⟨-, b_next, hb_next, -⟩ := EmptyInner.pushed_step I0 (by intro _ _ hr; rw [hdone] at hr; cases hr) ha_next h1'
+        have h_in : a0.next.val < cl0.pA.steps.val.length := (List.getElem?_eq_some_iff.mp hb_next).1
+        omega
+      have hn' : n' = y0.2.2.1.step.val + 1 := by
+        obtain ⟨lo, b0, hb0, same0⟩ := EmptyInner.pushed_step I0 (by intro _ _ hr; rw [hdone] at hr; cases hr) ha0 hc0
+        rw [hb] at hb0; cases hb0
+        have hkf : a0.kind = .Float := kind_of_skel (by have := same0.1; rw [hkb] at this; exact this) fun _ _ _ e => by cases e
+        rcases h1 with ⟨_, _, rfl⟩ | ⟨_, _, _, hk_br, -⟩
+        · exact h_next hkf
+        · rw [hkf] at hk_br; cases hk_br
+      have hcl_eq : cl' = cl0 := by
+        have hsp := I0.span y0.2.2.1.step.val cl0 hc0 (by omega)
+          (by have := (List.getElem?_eq_some_iff.mp hb').1; omega) n' (by omega)
+          (by have := (List.getElem?_eq_some_iff.mp hb').1; omega)
+        rw [hsp] at hc'; cases hc'; rfl
+      exact ⟨fun h => by rcases h with h | h; exact absurd h (by omega); exact absurd h hnc1,
+        fun h => absurd h (by omega),
+        fun _ _ => ⟨by rw [hcl_eq]; omega, fun _ => hcut2, fun hCl' => by
+          rw [hcl_eq] at hCl'; obtain ⟨-, -, hj', -⟩ := hCl'; omega⟩,
+        fun _ _ _ => ⟨by rw [hcl_eq]; exact hdone, by rw [hcl_eq]; exact ⟨cond, l, hop⟩, b', by rw [hcl_eq, hn']; exact hb', hkb'⟩⟩
+    · by_cases hcl1 : e = 1 ∧ ¬ R.Cut (k, 1) ∧ R.Cut (k, 2)
+      · obtain ⟨he1, hnc1, hcut2⟩ := hcl1
+        subst he1
+        exfalso
+        obtain ⟨hcc, hA, ht, hlt, hch⟩ := hr
+        have hp : InvPath (P.X g) c π i pi ci ar0 w0 tr :=
+          ⟨hcc, hA, ht, by omega, fun j hj => (hch j (by omega)).trans (push_same j hj)⟩
+        obtain ⟨y0, ch0, hpc0, hstep0⟩ := EmptySel.at_inv hI hp
+        obtain ⟨-, hs0, _, _, -, I0, -⟩ := hpc0
+        obtain ⟨_, _, r0⟩ := ht
+        obtain ⟨⟨n', ch'⟩, h'⟩ : ∃ q, tr[i + 1]? = some q := ⟨_, List.getElem?_eq_getElem hlt⟩
+        obtain ⟨a0, ha0, h1⟩ := EmptyInner.armRun_succ r0 hstep0 h'
+        obtain ⟨cl0, hc0, -⟩ := I0.get _ _ ha0
+        have hE0 : EdgeStep (P.W g) cl0 y0.2.2.1.step.val :=
+          (ep pi ci ar0 w0 tr hp _ ch0 cl0 hstep0 hc0).2.2.2 rfl hnc1 hcut2
+        obtain ⟨hdone, ⟨cond, l, hop⟩, b', hb', hkb'⟩ := hE0
+        obtain ⟨lo, b0, hb0, same0⟩ := EmptyInner.pushed_step I0 (by intro _ _ hr'; rw [hdone] at hr'; cases hr') ha0 hc0
+        rw [hb'] at hb0; cases hb0
+        have hke : a0.kind = .End := kind_of_skel (by have := same0.1; rw [hkb'] at this; exact this) fun _ _ _ e => by cases e
+        rcases h1 with ⟨h1, -⟩ | ⟨_, _, _, hk_br, -⟩
+        · exact h1 hke
+        · rw [hke] at hk_br; cases hk_br
+      · have hnot2 : ¬ (e = 0 ∧ ¬ R.Cut (k, 0) ∧ R.Cut (k, 2)) := hcl2
+        have hnot1 : ¬ (e = 1 ∧ ¬ R.Cut (k, 1) ∧ R.Cut (k, 2)) := hcl1
+        have hha_imp : HandlerClobArr P R.T.st k → arr P R.T.st k ≠ 2 ∨ e = 2 := by
+          intro hha'
+          by_contra hne
+          push_neg at hne
+          obtain ⟨h2, hne2⟩ := hne
+          have hcut_k : Cut P R.T.st k := by
+            have h2' := h2; unfold arr at h2'
+            split at h2'
+            · rename_i h; exact h.1
+            · split at h2' <;> omega
+          have he_lt2 : e < 2 := by
+            have : e < E P R.T.st R.T.len k := by rw [← hE]; exact he
+            unfold E at this
+            unfold lead at this
+            rw [h2] at this
+            split at this <;> omega
+          by_cases he0 : e = 0
+          · exact hnot2 ⟨he0, fun hc0 => by rw [hC] at hc0; have : 0 = arr P R.T.st k := hc0.2; omega, by rw [hC]; exact ⟨hcut_k, h2.symm⟩⟩
+          · exact hnot1 ⟨by omega, fun hc1 => by rw [hC] at hc1; have : 1 = arr P R.T.st k := hc1.2; omega, by rw [hC]; exact ⟨hcut_k, h2.symm⟩⟩
+        have hncl_all : ∀ pi' ci' ar0' w0' tr', RunAt (P.X g) c (push π i (p.choice i)) i pi' ci' ar0' w0' tr' →
+            ∀ n ch cl, tr'[i]? = some (n, ch) → (P.W g).C ci' n = some cl → ¬ HandlerClobStep (P.W g) cl n := by
+          intro pi' ci' ar0' w0' tr' hr' n ch cl hst hc hCl
+          have hp' : InvPath (P.X g) c π i pi' ci' ar0' w0' tr' :=
+            ⟨hr'.1, hr'.2.1, hr'.2.2.1, by omega, fun j hj => (hr'.2.2.2.2 j (by omega)).trans (push_same j hj)⟩
+          by_cases he0 : e = 0
+          · subst he0
+            rcases (ep pi' ci' ar0' w0' tr' hp' n ch cl hst hc).1 (.inl rfl) with h0 | h0 | ⟨hE, -⟩ | ⟨-, h2⟩ | h0
+            · subst h0
+              obtain ⟨ch0, hch0⟩ := EmptyMoved.armRun_head hr'.2.2.1.2.2
+              have := congrArg Prod.fst (Option.some.inj (hch0.symm.trans hst))
+              obtain ⟨-, -, hj, -⟩ := hCl; omega
+            · obtain ⟨-, -, hj, -⟩ := hCl; omega
+            · obtain ⟨-, -, b, hb, hkb⟩ := hE
+              obtain ⟨-, -, -, b', _, hb', hkb', -⟩ := hCl
+              rw [hb] at hb'; cases hb'; rw [hkb] at hkb'; cases hkb'
+            · rw [hC] at h2
+              have h_arr2 : arr P R.T.st k = 2 := h2.2.symm
+              unfold arr at h_arr2
+              by_cases hcond : Cut P R.T.st k ∧ ¬ InProp P R.T.st k ∧ HandlerClobArr P R.T.st k
+              · rcases hha_imp hcond.2.2 with hne2 | he2
+                · exact hne2 h2.2.symm
+                · omega
+              · rw [ite_eq_right hcond] at h_arr2; split at h_arr2 <;> omega
+            · obtain ⟨-, ⟨cond, l, hop⟩, -⟩ := hCl
+              exact (h0.2.1.ne_jcc cond l hop).elim
+          · by_cases hnc : R.Cut (k, e)
+            · rcases (ep pi' ci' ar0' w0' tr' hp' n ch cl hst hc).1 (.inr hnc) with h0 | h0 | ⟨hE, -⟩ | ⟨-, h2⟩ | h0
+              · subst h0
+                obtain ⟨ch0, hch0⟩ := EmptyMoved.armRun_head hr'.2.2.1.2.2
+                have := congrArg Prod.fst (Option.some.inj (hch0.symm.trans hst))
+                obtain ⟨-, -, hj, -⟩ := hCl; omega
+              · obtain ⟨-, -, hj, -⟩ := hCl; omega
+              · obtain ⟨-, -, b, hb, hkb⟩ := hE
+                obtain ⟨-, -, -, b', _, hb', hkb', -⟩ := hCl
+                rw [hb] at hb'; cases hb'; rw [hkb] at hkb'; cases hkb'
+              · rw [hC] at hnc h2
+                have e1 : e = arr P R.T.st k := hnc.2
+                have e2 : e + 2 = arr P R.T.st k := h2.2
+                omega
+              · obtain ⟨-, ⟨cond, l, hop⟩, -⟩ := hCl
+                exact (h0.2.1.ne_jcc cond l hop).elim
+            · exact (ep pi' ci' ar0' w0' tr' hp' n ch cl hst hc).2.2.1 he0 hnc |>.2.2 hCl
+        have hnha_e : ¬ (e < arr P R.T.st k ∧ HandlerClobArr P R.T.st k) := by
+          rintro ⟨hlt_a, hh⟩
+          rcases hha_imp hh with hne2 | he2
+          · unfold arr at hlt_a hne2
+            by_cases hc : Cut P R.T.st k ∧ ¬ InProp P R.T.st k
+            · rw [ite_eq_left ⟨hc.1, hc.2, hh⟩] at hne2; exact hne2 rfl
+            · rw [ite_eq_right fun h => hc ⟨h.1, h.2.1⟩, ite_eq_right fun h => hc ⟨h.1, h.2.1⟩] at hlt_a; omega
+          · unfold arr at hlt_a
+            split at hlt_a <;> (try split at hlt_a) <;> omega
+        exact ⟨(EmptySel.empty_next fn hops hB hC hE abs hnd htr hg CL stubB sf trav he hI ep push_same hr hnha_e (hncl_all pi ci ar0 w0 tr hr)).1,
+          EmptySel.emptyPos_empty fn hops hB hC hE abs hnd htr hg CL stubB sf trav he hI ep push_same hnha_e hncl_all⟩
 
 /-- **Back from a cold stub**: at a `Jcc` whose label is a cold stub's the macro step goes on to the label the stub jumps
 back to, when its end is inside no cold stub (`nst`, T6). Also the `AtBack` half of `EventTgt.tgtPc_event`'s `stub`. -/
