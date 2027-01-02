@@ -5196,6 +5196,6 @@ theorem fullBeam_exec_drain_of_bif
           rw [hw] at hnext
           simp only [TracedStep.next.injEq] at hnext ⊢
           obtain ⟨rfl, rfl⟩ := hnext
-          exact ⟨rfl, rfl, rfl⟩
+          exact ⟨by simp [hw, drainState], rfl, rfl⟩
 
 end BeamcProofs.Top.CutEndToEndSync
