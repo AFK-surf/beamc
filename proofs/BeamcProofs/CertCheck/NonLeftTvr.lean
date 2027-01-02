@@ -890,4 +890,54 @@ theorem iter_terms_val (R : BeamcProofs.SsaSym.W.Reads)
       (BeamcProofs.CertCheck.Walk.chain_resolveEnd (lits := ⟨alloc.vec.Vec.new _⟩) R hr).1.2.2.2.2.2.2.2.1
     rw [← e.2.1, hst1] at hw; exact hw
 
+/-- Along any `WalkRun`, every `.Val v` node in `y.2.1.terms` either came from `x0.2.1.terms`
+(with the same `.Val v` node in `x0.1`) or belongs to `bar.results` for some `bar ∈ psT.bars`. -/
+theorem walkRun_terms_val_origin (R : BeamcProofs.SsaSym.W.Reads)
+    {s : opt_verify.seg.Segment} {choices : Aeneas.Std.Slice Std.U32}
+    {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P}
+    {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
+    {P : Std.U32 → BeamcCore.Opt.ssa.ValId → Prop}
+    (hw : WalkRun s choices x0 ps0 n y psT)
+    (h0 : ∀ w v, w ∈ x0.2.1.terms.val → x0.1.nodes.val[w.val]? = some (.Val v) →
+      P w v ∨ ∃ bar ∈ ps0.bars.val, w ∈ bar.results.val)
+    (hstep : ∀ y1 y2, BeamcProofs.RouteB.Checker.Walk.Iter s choices y1 y2 →
+      (∀ c, y2.2.2.2.1 ≠ .Bad c) ∧
+      (∀ m ∈ y1.2.1.moved.val, m.1.val ≤ y1.2.1.epoch.val) ∧
+      BeamcProofs.CertCheck.SegStep.BelowM (y1.1, y1.2.1) ∧
+      y2.1.overflow = false ∧
+      y1.1.nodes.val <+: y2.1.nodes.val ∧
+      (∀ t ∈ y1.2.1.terms.val, t.val < y1.1.nodes.val.length))
+    (hevent : ∀ ar st cur ev ps ar2 st2 ps1 cur2,
+      certcheck_mach.path_check.tgt_event ar s st ps cur ev =
+        ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2) →
+      (∀ c, ev ≠ .Bad c) ∧
+      (∀ bar ∈ ps.bars.val, bar ∈ ps1.bars.val) ∧
+      (∀ w v, w ∈ st2.terms.val → ar2.nodes.val[w.val]? = some (.Val v) →
+        (w ∈ st.terms.val ∧ ar.nodes.val[w.val]? = some (.Val v)) ∨
+        ∃ bar ∈ ps1.bars.val, w ∈ bar.results.val)) :
+    ∀ w v, w ∈ y.2.1.terms.val → y.1.nodes.val[w.val]? = some (.Val v) →
+      P w v ∨ ∃ bar ∈ psT.bars.val, w ∈ bar.results.val := by
+  induction hw with
+  | refl => exact h0
+  | iter _ hi ih =>
+    obtain ⟨hnb, hMv, bm, hno2, hpre, hin⟩ := hstep _ _ hi
+    intro w v hw' hval'
+    have hw1 : w ∈ _ := iter_terms_val R hi hnb hMv bm hno2 hw' hval'
+    have hlt1 := hin w hw1
+    have hval1 : _ := by
+      cases hg : _[w.val]? with
+      | none => rw [List.getElem?_eq_none_iff] at hg; omega
+      | some n1 =>
+        have := BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre hg
+        rw [hval'] at this; cases this; rfl
+    exact ih w v hw1 hval1
+  | event _ he ih =>
+    obtain ⟨_, hbars, horig⟩ := hevent _ _ _ _ _ _ _ _ _ he
+    intro w v hw' hval'
+    rcases horig w v hw' hval' with ⟨hw1, hval1⟩ | ⟨bar, hb, hr⟩
+    · rcases ih w v hw1 hval1 with hp | ⟨bar, hb, hr⟩
+      · exact .inl hp
+      · exact .inr ⟨bar, hbars bar hb, hr⟩
+    · exact .inr ⟨bar, hb, hr⟩
+
 end BeamcProofs.CertCheck.CutWalk
