@@ -7468,8 +7468,7 @@ theorem fullSsa_execTerm_done_drain
         | some ws =>
           simp only [hargs, FullMachine.jump, FullMachine.State.charge,
             FullMachine.State.atPc, drainState] at hdone
-          by_cases hle : (if b then yes else no).target ≤ s.frame.point.pc <;>
-            simp [hle] at hdone
+          cases b <;> simp [FullMachine.jump, FullMachine.State.charge, drainState] at hdone
       | _ => simp at hdone
   | installHandler slot target kind =>
     simp [FullSsa.execTerm, FullMachine.pushHandler, drainState] at hdone
@@ -7486,28 +7485,17 @@ theorem fullSsa_execTerm_done_drain
     cases hh : s.frame.caught with
     | none => simp [hh] at hdone
     | some p =>
-      cases hhs : s.frame.handlers with
-      | nil => simp [hh, hhs] at hdone
-      | cons h rest =>
-        simp only [hh, hhs] at hdone
-        by_cases hc : (p.1.slot == slot && p.1.kind == FullMachine.HandlerKind.catchHandler) = true <;>
-          simp [hc] at hdone
+      rw [hh] at hdone
+      by_cases hc : (p.1.slot == slot && p.1.kind == FullMachine.HandlerKind.catchHandler) = true <;>
+        simp [hc] at hdone
   | raiseTryClause operand =>
     simp only [FullSsa.execTerm] at hdone ⊢
     cases ho : operand.read s.frame.regs with
     | none => simp [ho] at hdone
     | some val =>
       rw [hprocEq, ho]; rw [ho] at hdone
-      simp only [FullMachine.tryCaseEnd] at hdone ⊢
-      cases hc : s.frame.caught with
-      | none =>
-        rw [hc] at hdone
-        dsimp only [FullMachine.State.raise] at hdone ⊢
-        exact unwind_done_drain hdone
-      | some exc =>
-        rw [hc] at hdone
-        dsimp only [FullMachine.State.raise] at hdone ⊢
-        exact unwind_done_drain hdone
+      dsimp only [FullMachine.tryCaseEnd, FullMachine.State.raise] at hdone ⊢
+      exact unwind_done_drain hdone
   | finishCatch slot =>
     simp only [FullSsa.execTerm, FullMachine.catchEnd] at hdone ⊢
     cases hc : s.frame.caught with
@@ -7541,7 +7529,7 @@ theorem fullSsa_execTerm_done_drain
     | some vals =>
       rw [hprocEq, hargs]; rw [hargs] at hdone
       simp only [FullMachine.callLocal, FullMachine.enterCall, drainState] at hdone ⊢
-      cases mode <;> (try cases hst : s.stack) <;> simp at hdone
+      cases mode <;> simp [FullMachine.State.charge, FullMachine.State.atPc] at hdone
   | reenterLocal target args =>
     simp only [FullSsa.execTerm] at hdone ⊢
     cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
@@ -7557,7 +7545,7 @@ theorem fullSsa_execTerm_done_drain
       rw [hprocEq, hargs]; rw [hargs] at hdone
       by_cases hacc : CallRep.acceptsAll params vals = true
       · simp only [hacc, ↓reduceIte, FullMachine.callLocal, FullMachine.enterCall, drainState] at hdone ⊢
-        cases mode <;> (try cases hst : s.stack) <;> simp at hdone
+        cases mode <;> simp [FullMachine.State.charge, FullMachine.State.atPc] at hdone
       · simp [hacc] at hdone
   | checkReductions cost =>
     simp [FullSsa.execTerm, FullMachine.State.charge, drainState] at hdone
