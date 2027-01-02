@@ -48,11 +48,12 @@ structure CallersStat (P : WProg World) : Prop where
     P.tbl.thunkOf f.val = none → NT f.val ∨
       (∃ (q : Usize) (l : U32), q.val = pc ∧ CheckAt (P.W g).p0 (P.W g).mf q l) ∧
       ∀ fr : MachFrame, fr.func = g → fr.retOp = pc + 1 → ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr
-  /-- Every `CallInd` is a resolver's, and its check follows, on a propagation code or local handler check. -/
-  ind : ∀ g pc r sf, P.prog.opAt g pc = some (.CallInd r sf) → OfResolver P g pc ∧
-    (MacroBounds.LocalCheckOrLabel P g pc ∨
-      (∃ (q : Usize) (l : U32), q.val = pc ∧ CheckAt (P.W g).p0 (P.W g).mf q l) ∧
-      ∀ fr : MachFrame, fr.func = g → fr.retOp = pc + 1 → ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr)
+  /-- Every `CallInd` is either a local handler check, or a resolver's whose check follows on a propagation code. -/
+  ind : ∀ g pc r sf, P.prog.opAt g pc = some (.CallInd r sf) →
+    MacroBounds.LocalCheckOrLabel P g pc ∨
+      (OfResolver P g pc ∧
+        (∃ (q : Usize) (l : U32), q.val = pc ∧ CheckAt (P.W g).p0 (P.W g).mf q l) ∧
+        ∀ fr : MachFrame, fr.func = g → fr.retOp = pc + 1 → ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr)
   /-- A plain step of a segment goes on to a later one. -/
   next : ∀ g, g < P.nfun → ∀ (ci : Usize) (h : ci.val < (P.X g).segs.val.length), NextOk (P.X g).segs.val[ci.val]
 
@@ -275,9 +276,8 @@ theorem callers_run {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row
         obtain ⟨L', h1, h2⟩ := ps fr e1 e2
         exact ⟨L', h1, h2, R⟩)
     (fun k hk r sf hop => by
-      obtain ⟨⟨q, op, hq, ho, hat, hres⟩, hch⟩ := C.ind _ _ r sf hop
-      rcases hch with hlc | ⟨⟨q3, l, hq3, K⟩, ps⟩
-      · exact .inl (.inl (by simpa using hlc))
+      rcases C.ind _ _ r sf hop with hlc | ⟨⟨q, op, hq, ho, hat, hres⟩, ⟨q3, l, hq3, K⟩, ps⟩
+      · exact .inl (by simpa using hlc)
       · have hg := fn hop
         have T := (S.fn _ hg).table
         have hk' : InLen τ.len k := hk.le (Nat.le_succ k)
