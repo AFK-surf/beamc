@@ -3479,6 +3479,94 @@ theorem notStartRd_of_src_row_taken {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
               · simp at hbo
           · simp at hbo
 
+/-- Any `src_block` returning a non-`Bad` result preserves `(envOf ps).length` and `ps.bars`. -/
+theorem src_block_envOf_len_bars {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {ps ps' : certcheck_mach.path_check.P}
+    {bi : Std.Usize} {w w' : Std.U64} {o : certcheck_mach.path_check.SrcOut} {more : Bool}
+    (h : certcheck_mach.path_check.src_block ar f px pc ps bi w = ok ((o, more), ar', ps', w'))
+    (nb : ∀ x, o ≠ .Bad x)
+    (hne_res : ∀ bar ∈ ps.bars.val, bar.results.val ≠ []) :
+    (BeamcProofs.SsaSym.Ext.envOf ps').length = (BeamcProofs.SsaSym.Ext.envOf ps).length ∧
+    ps'.bars = ps.bars := by
+  obtain ⟨b, ps2, body, tail⟩ := src_block_spec h nb
+  obtain ⟨_, _, sb, _, _, _, ps1, _, _, _, -, -, hsb, -, -, chain, -, hmid⟩ := body
+  have hps2 : (BeamcProofs.SsaSym.Ext.envOf ps2).length = (BeamcProofs.SsaSym.Ext.envOf ps).length ∧
+      ps2.bars = ps.bars := by
+    rcases hmid with ⟨hl, -, rfl, -⟩ | ⟨hl, -, ps3, _, ⟨i2, -, hterm⟩, -, rfl⟩
+    · rcases Relation.ReflTransGen.cases_tail chain with e | ⟨mid, hpre, hlast⟩
+      · simp only [Prod.mk.injEq] at e
+        rw [e.2.1]; exact ⟨rfl, rfl⟩
+      · rcases mid with ⟨arM, psM, wM, kM, lM⟩
+        obtain ⟨_, hlm, takes, r, _, _, _, _, _, _, -, hrow, hleft, -, -, heq⟩ :=
+          blk_cont hlast
+        simp only [Prod.mk.injEq] at heq
+        obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := heq
+        obtain ⟨hlM, hbM⟩ := blkRun_envOf_len_bars hpre rfl hlm hne_res
+        have hleft' : certcheck_mach.path_check.row_left r = ok (some o) := by
+          rwa [hl] at hleft
+        cases takes
+        · cases r with
+          | Next => simp [certcheck_mach.path_check.row_left] at hleft'
+          | Bad e =>
+            simp only [certcheck_mach.path_check.row_left, Result.ok.injEq, Option.some.injEq] at hleft'
+            exact absurd hleft'.symm (nb _)
+          | Left t a => exact (BeamcProofs.SsaSym.Ext.src_row_not_left hrow).elim
+        · cases r with
+          | Next => exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_taken_ne_next
+          | Bad e =>
+            simp only [certcheck_mach.path_check.row_left, Result.ok.injEq, Option.some.injEq] at hleft'
+            exact absurd hleft'.symm (nb _)
+          | Left t a =>
+            obtain ⟨hlX, hbX⟩ := src_row_taken_envOf_len_bars hrow
+            exact ⟨hlX.trans hlM, hbX.trans hbM⟩
+    · obtain ⟨hl1, hb1⟩ := blkRun_envOf_len_bars chain rfl hl hne_res
+      rcases tail with ⟨t, a, ho_eq, _⟩ | ⟨hxr, -, rfl⟩
+      · rw [ho_eq] at hterm
+        obtain ⟨hl3, hb3⟩ := src_term_edge_envOf_len_bars hsb hterm
+        exact ⟨hl3.trans hl1, hb3.trans hb1⟩
+      · rcases hxr with ⟨t, ho_eq⟩ | ⟨c, r, ho_eq⟩
+        · rw [ho_eq] at hterm
+          by_cases hlt : BeamcProofs.SsaSym.Ext.LeftTerm sb.term
+          · obtain ⟨_, _, _, _, _, _, hpb, -, -, -⟩ := BeamcProofs.SsaSym.Ext.src_term_left hterm hsb hlt
+            obtain ⟨_, _, hp_eq⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
+            exact ⟨by rw [show ps3.env = ps1.env by rw [hp_eq]]; exact hl1,
+              by rw [show ps3.bars = ps1.bars by rw [hp_eq]]; exact hb1⟩
+          · obtain ⟨_, _, -, -, -, -, -, hps_eq, -⟩ := BeamcProofs.SsaSym.Ext.src_term_exit hterm hsb hlt
+            exact ⟨by rw [hps_eq]; exact hl1, by rw [hps_eq]; exact hb1⟩
+        · rw [ho_eq] at hterm
+          obtain ⟨_, _, _, -, -, -, -, -, -, hps_eq⟩ := BeamcProofs.SsaSym.Ext.src_term_raise hterm hsb
+          exact ⟨by rw [hps_eq]; exact hl1, by rw [hps_eq]; exact hb1⟩
+  rcases tail with ⟨t, a, -, ⟨-, -, -, hbp⟩ | ⟨-, -, rfl⟩⟩ | ⟨-, -, rfl⟩
+  · obtain ⟨_, _, -, -, hrest, hlen_bp, -⟩ := BeamcProofs.SsaSym.Ext.bind_params_spec hbp
+    exact ⟨hlen_bp.trans hps2.1, (congrArg (fun x => x.2.2.2.2.1) hrest).trans hps2.2⟩
+  · exact hps2
+  · exact hps2
+
+/-- Along a `walkBody` run whose final state is not `Bad`, `(envOf ps).length` and `ps.bars` are
+preserved. -/
+theorem walkRun_envOf_len_bars {f : BeamcCore.Opt.ssa.SsaFunction}
+    {px : BeamcCore.Opt.certfmt.PathExt} {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
+    {x0 xe : WSt}
+    (ch : Relation.ReflTransGen (ContStep (walkBody f px pc)) x0 xe)
+    (nb : ∀ e, xe.2.2.2.1 ≠ .Bad e)
+    (hne_res : ∀ bar ∈ x0.2.1.bars.val, bar.results.val ≠ []) :
+    (BeamcProofs.SsaSym.Ext.envOf xe.2.1).length = (BeamcProofs.SsaSym.Ext.envOf x0.2.1).length ∧
+    xe.2.1.bars = x0.2.1.bars := by
+  refine Relation.ReflTransGen.head_induction_on
+    (motive := fun a _ =>
+      (∀ bar ∈ a.2.1.bars.val, bar.results.val ≠ []) →
+      (BeamcProofs.SsaSym.Ext.envOf xe.2.1).length = (BeamcProofs.SsaSym.Ext.envOf a.2.1).length ∧
+      xe.2.1.bars = a.2.1.bars) ch ?_ ?_ hne_res
+  · intro _; exact ⟨rfl, rfl⟩
+  · intro a b hstep rest ih hne_a
+    rcases a with ⟨arA, psA, wA, outA, biA, gA⟩
+    obtain ⟨-, -, o, more, ar1, ps1, w1, bi1, hblk, -, rfl⟩ := walk_cont hstep
+    have hnb_o : ∀ e, o ≠ .Bad e := step_nb hstep rest nb
+    obtain ⟨hl1, hb1⟩ := src_block_envOf_len_bars hblk hnb_o hne_a
+    obtain ⟨hl2, hb2⟩ := ih (fun bar hbm => hne_a bar (by rw [← hb1]; exact hbm))
+    exact ⟨hl2.trans hl1, hb2.trans hb1⟩
+
 /-- Any `src_block` returning a non-`Bad` result preserves `NotStartRd` (for `o = Edge` with
 `more = true` or `more = false`, `o = Exit`, and `o = Raise`). -/
 theorem src_block_notStartRd {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
