@@ -8735,7 +8735,7 @@ theorem prim_eval_drain_of_quiet
         | returned val =>
           simp only [PrimOutcome.values.injEq] at h
           obtain ⟨rfl, rfl, rfl⟩ := h
-          have ⟨hcD, hp, hw⟩ := callBif_drain_of_quiet hq hc
+          have ⟨hcD, hp, hw⟩ := callBif_drain_of_quiet (pending := pending) (w' := w') hq hc
           exact ⟨by simp [hcD], hp, hw⟩
         | raised _ => simp at h
     · intro h
@@ -8749,7 +8749,7 @@ theorem prim_eval_drain_of_quiet
         | raised e =>
           simp only [PrimOutcome.failed.injEq] at h
           obtain ⟨rfl, rfl, rfl⟩ := h
-          have ⟨hcD, hp, hw⟩ := callBif_drain_of_quiet hq hc
+          have ⟨hcD, hp, hw⟩ := callBif_drain_of_quiet (pending := pending) (w' := w') hq hc
           exact ⟨by simp [hcD], hp, hw⟩
   | callSizeBif modAtom funAtom =>
     constructor
@@ -8767,7 +8767,7 @@ theorem prim_eval_drain_of_quiet
           | returned val =>
             simp only [PrimOutcome.values.injEq] at h
             obtain ⟨rfl, rfl, rfl⟩ := h
-            have ⟨hcD, hp, hw⟩ := callBif_drain_of_quiet hq hc
+            have ⟨hcD, hp, hw⟩ := callBif_drain_of_quiet (pending := pending) (w' := w') hq hc
             exact ⟨by simp [hcD], hp, hw⟩
           | raised _ => simp at h
     · intro h
@@ -8785,7 +8785,7 @@ theorem prim_eval_drain_of_quiet
           | raised e =>
             simp only [PrimOutcome.failed.injEq] at h
             obtain ⟨rfl, rfl, rfl⟩ := h
-            have ⟨hcD, hp, hw⟩ := callBif_drain_of_quiet hq hc
+            have ⟨hcD, hp, hw⟩ := callBif_drain_of_quiet (pending := pending) (w' := w') hq hc
             exact ⟨by simp [hcD], hp, hw⟩
   | callTotalBif modAtom funAtom =>
     constructor
@@ -8799,7 +8799,7 @@ theorem prim_eval_drain_of_quiet
         | returned val =>
           simp only [PrimOutcome.values.injEq] at h
           obtain ⟨rfl, rfl, rfl⟩ := h
-          have ⟨hcD, hp, hw⟩ := callBif_drain_of_quiet hq hc
+          have ⟨hcD, hp, hw⟩ := callBif_drain_of_quiet (pending := pending) (w' := w') hq hc
           exact ⟨by simp [hcD], hp, hw⟩
         | raised _ => simp at h
     · intro h
@@ -8812,32 +8812,16 @@ theorem prim_eval_drain_of_quiet
   | putRecord layout create keys =>
     constructor <;> intro h <;>
       (dsimp only [Prim.eval] at h ⊢;
-       split at h <;> (try simp at h) <;>
-       simp only [PrimOutcome.values.injEq, PrimOutcome.failed.injEq] at h ⊢ <;>
-       obtain ⟨rfl, rfl, rfl⟩ := h <;> exact ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩)
+       split at h <;> try simp at h <;>
+       simp_all [drainProc])
   | getRecordElements keys =>
     constructor <;> intro h <;>
       (dsimp only [Prim.eval] at h ⊢;
-       split at h <;> (try simp at h) <;>
-       simp only [PrimOutcome.values.injEq, PrimOutcome.failed.injEq] at h ⊢ <;>
-       obtain ⟨rfl, rfl, rfl⟩ := h <;> exact ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩)
+       split at h <;> try simp at h <;>
+       simp_all [drainProc])
   | _ =>
-    have heq := fun (p : Process World) => (show (drainProc p pending w').heap = p.heap from rfl)
-    constructor <;> intro h
-    · have hproc := by
-        cases h_ind : evalIndependent runtime proc _ args <;> simp_all [Prim.eval]
-      exact ⟨by
-        have : Prim.eval runtime caller (drainProc proc pending w') _ args =
-            evalIndependent runtime (drainProc proc pending w') _ args := rfl
-        rw [this]
-        dsimp only [Prim.eval, evalIndependent] at h ⊢
-        split at h <;> simp_all [heq, drainProc],
-        by dsimp only [Prim.eval, evalIndependent] at h; split at h <;> simp_all,
-        by dsimp only [Prim.eval, evalIndependent] at h; split at h <;> simp_all⟩
-    · exact ⟨by
-        dsimp only [Prim.eval, evalIndependent] at h ⊢
-        split at h <;> simp_all [heq, drainProc],
-        by dsimp only [Prim.eval, evalIndependent] at h; split at h <;> simp_all,
-        by dsimp only [Prim.eval, evalIndependent] at h; split at h <;> simp_all⟩
+    constructor <;> intro h <;>
+      (simp only [Prim.eval] at h ⊢;
+       repeat (first | exact ⟨h, rfl, rfl⟩ | split at h <;> simp_all [drainProc]))
 
 end BeamcProofs.Top.CutEndToEndSync
