@@ -9541,7 +9541,6 @@ private theorem tailBuiltinReturns_drain_of_quiet
                 obtain ⟨_, b2, hb2, hb2Q⟩ := eraseInternalEvents_prepend_left hb1 hb1Q
                 exact builtinReturns_drain_of_invokeExport_quiet hb2Q hb2
               · simp only [beq_iff_eq.not.mpr hlen, Bool.false_and]
-                simp only [hlen, beq_iff_eq, ↓reduceIte]
             | _ => simp only
           | _ => simp only
   | _ => simp only [LiftSsaExt.Program.tailBuiltinReturns]
@@ -9698,7 +9697,15 @@ private theorem liftPrim_eval_drain_of_quiet
         obtain ⟨rfl, rfl, rfl⟩ := h
         rw [hev] at hw
         have hmb := prim_eval_values_mailbox_eq_of_quiet hnm' hq hev
-        exact ⟨by simpa [drainProc, hmb] using hw.1, hw.2.1, hw.2.2, hmb⟩
+        refine ⟨?_, hw.2.1, hw.2.2, hmb⟩
+        change (match Prim.eval runtime caller (drainProc proc pending w') p args with
+          | .values _ next events => .values [if boxed then .atom atomTrue else .bool true] next events
+          | .failed _ _ _ => .values [if boxed then .atom atomFalse else .bool false] (drainProc proc pending w')
+          | .malformed => .malformed) = _
+        have hw' : Prim.eval runtime caller (drainProc proc pending w') p args =
+            .values ds (drainProc p1 pending w') t1 := by
+          simpa [drainProc, hmb] using hw.1
+        rw [hw']
       | failed ex p1 t1 =>
         simp only [hev, PrimOutcome.values.injEq] at h
         obtain ⟨rfl, rfl, rfl⟩ := h
@@ -9745,106 +9752,96 @@ private theorem liftPrim_eval_drain_of_quiet
   | comparison names kind =>
     constructor
     · intro h
-      simp only [LiftSsaExt.Primitive.eval] at h ⊢
       cases args with
       | cons a rest => cases rest with
         | cons b rest2 => cases rest2 with
           | nil =>
-            dsimp only at h ⊢
+            simp only [LiftSsaExt.Primitive.eval] at h ⊢
             cases hc : LiftCompare.comparisonResult names a b kind with
             | none => simp [hc] at h
             | some ans =>
               simp only [hc, PrimOutcome.values.injEq] at h ⊢
               obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨⟨rfl, rfl, rfl⟩, rfl, rfl, rfl⟩
-          | cons _ _ => simp at h
-        | nil => simp at h
-      | nil => simp at h
+          | cons _ _ => simp [LiftSsaExt.Primitive.eval] at h
+        | nil => simp [LiftSsaExt.Primitive.eval] at h
+      | nil => simp [LiftSsaExt.Primitive.eval] at h
     · intro h
-      simp only [LiftSsaExt.Primitive.eval] at h ⊢
       cases args with
       | cons a rest => cases rest with
         | cons b rest2 => cases rest2 with
-          | nil => dsimp only at h; cases hc : LiftCompare.comparisonResult names a b kind <;> simp [hc] at h
-          | cons _ _ => simp at h
-        | nil => simp at h
-      | nil => simp at h
+          | nil => simp only [LiftSsaExt.Primitive.eval] at h; cases hc : LiftCompare.comparisonResult names a b kind <;> simp [hc] at h
+          | cons _ _ => simp [LiftSsaExt.Primitive.eval] at h
+        | nil => simp [LiftSsaExt.Primitive.eval] at h
+      | nil => simp [LiftSsaExt.Primitive.eval] at h
   | isAtom | isTuple | isMap | isCons | isNil =>
     constructor
     · intro h
-      simp only [LiftSsaExt.Primitive.eval] at h ⊢
       cases args with
       | cons a rest => cases rest with
         | nil =>
-          simp only [PrimOutcome.values.injEq] at h ⊢
+          simp only [LiftSsaExt.Primitive.eval, PrimOutcome.values.injEq] at h ⊢
           obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨⟨rfl, rfl, rfl⟩, rfl, rfl, rfl⟩
-        | cons _ _ => simp at h
-      | nil => simp at h
+        | cons _ _ => simp [LiftSsaExt.Primitive.eval] at h
+      | nil => simp [LiftSsaExt.Primitive.eval] at h
     · intro h
-      simp only [LiftSsaExt.Primitive.eval] at h ⊢
       cases args with
       | cons a rest => cases rest with
-        | nil => simp at h
-        | cons _ _ => simp at h
-      | nil => simp at h
+        | nil => simp [LiftSsaExt.Primitive.eval] at h
+        | cons _ _ => simp [LiftSsaExt.Primitive.eval] at h
+      | nil => simp [LiftSsaExt.Primitive.eval] at h
   | makeCons =>
     constructor
     · intro h
-      simp only [LiftSsaExt.Primitive.eval] at h ⊢
       cases args with
       | cons a rest => cases rest with
         | cons b rest2 => cases rest2 with
           | nil =>
-            simp only [PrimOutcome.values.injEq] at h ⊢
+            simp only [LiftSsaExt.Primitive.eval, PrimOutcome.values.injEq] at h ⊢
             obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨⟨rfl, rfl, rfl⟩, rfl, rfl, rfl⟩
-          | cons _ _ => simp at h
-        | nil => simp at h
-      | nil => simp at h
+          | cons _ _ => simp [LiftSsaExt.Primitive.eval] at h
+        | nil => simp [LiftSsaExt.Primitive.eval] at h
+      | nil => simp [LiftSsaExt.Primitive.eval] at h
     · intro h
-      simp only [LiftSsaExt.Primitive.eval] at h ⊢
       cases args with
       | cons a rest => cases rest with
         | cons b rest2 => cases rest2 with
-          | nil => simp at h
-          | cons _ _ => simp at h
-        | nil => simp at h
-      | nil => simp at h
+          | nil => simp [LiftSsaExt.Primitive.eval] at h
+          | cons _ _ => simp [LiftSsaExt.Primitive.eval] at h
+        | nil => simp [LiftSsaExt.Primitive.eval] at h
+      | nil => simp [LiftSsaExt.Primitive.eval] at h
   | tupleArity n =>
     constructor
     · intro h
-      simp only [LiftSsaExt.Primitive.eval] at h ⊢
       cases args with
       | cons a rest => cases rest with
         | nil =>
-          cases a <;> (try simp at h)
-          simp only [PrimOutcome.values.injEq] at h ⊢
+          cases a <;> (try simp [LiftSsaExt.Primitive.eval] at h)
+          simp only [LiftSsaExt.Primitive.eval, PrimOutcome.values.injEq] at h ⊢
           obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨⟨rfl, rfl, rfl⟩, rfl, rfl, rfl⟩
-        | cons _ _ => simp at h
-      | nil => simp at h
+        | cons _ _ => simp [LiftSsaExt.Primitive.eval] at h
+      | nil => simp [LiftSsaExt.Primitive.eval] at h
     · intro h
-      simp only [LiftSsaExt.Primitive.eval] at h ⊢
       cases args with
       | cons a rest => cases rest with
-        | nil => cases a <;> simp at h
-        | cons _ _ => simp at h
-      | nil => simp at h
+        | nil => cases a <;> simp [LiftSsaExt.Primitive.eval] at h
+        | cons _ _ => simp [LiftSsaExt.Primitive.eval] at h
+      | nil => simp [LiftSsaExt.Primitive.eval] at h
   | raise kind =>
     constructor
     · intro h
-      simp only [LiftSsaExt.Primitive.eval] at h ⊢
       cases args with
       | cons a rest => cases rest with
-        | nil => simp at h
-        | cons _ _ => simp at h
-      | nil => simp at h
+        | nil => simp [LiftSsaExt.Primitive.eval] at h
+        | cons _ _ => simp [LiftSsaExt.Primitive.eval] at h
+      | nil => simp [LiftSsaExt.Primitive.eval] at h
     · intro h
-      simp only [LiftSsaExt.Primitive.eval] at h ⊢
       cases args with
       | cons a rest => cases rest with
         | nil =>
-          simp only [PrimOutcome.failed.injEq] at h ⊢
+          simp only [LiftSsaExt.Primitive.eval, PrimOutcome.failed.injEq] at h ⊢
           obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨⟨rfl, rfl, rfl⟩, rfl, rfl, rfl⟩
-        | cons _ _ => simp at h
-      | nil => simp at h
+        | cons _ _ => simp [LiftSsaExt.Primitive.eval] at h
+      | nil => simp [LiftSsaExt.Primitive.eval] at h
 
 /-- **Any quiet `LiftSsaExt.exec` on a non-receive, non-`ext`, non-mailbox block commutes
 unconditionally with `drainState`** (zero `hbif` premise!). -/
@@ -9903,7 +9900,7 @@ theorem liftSsaExt_exec_drain_of_quiet
             rw [hev] at hnext
             obtain ⟨htrQ, b, hb, _⟩ := eraseInternalEvents_prepend_left hnext hq
             have hmb0 := prim_eval_failed_mailbox_eq_of_quiet hblock htrQ hev
-            cases pb.fail with
+            cases pb.failBlock with
             | some target =>
               exact (unwind_mailbox_eq hb).trans hmb0
             | none =>
@@ -9935,6 +9932,7 @@ theorem liftSsaExt_exec_drain_of_quiet
       | callImport m f args mode =>
         cases mode with
         | keep _ | keepMany _ =>
+          dsimp only [LiftSsaExt.exec, FullSsa.exec] at hnext ⊢
           exact fullSsa_execTerm_drain_of_quiet trivial hq hnext
         | tail =>
           change p.finishTailCall s (p.tailBuiltinReturns runtime s (.callImport m f args .tail))
@@ -9974,6 +9972,7 @@ theorem liftSsaExt_exec_drain_of_quiet
       | callApply m f args mode =>
         cases mode with
         | keep _ | keepMany _ =>
+          dsimp only [LiftSsaExt.exec, FullSsa.exec] at hnext ⊢
           exact fullSsa_execTerm_drain_of_quiet trivial hq hnext
         | tail =>
           change p.finishTailCall s (p.tailBuiltinReturns runtime s (.callApply m f args .tail))
@@ -10013,6 +10012,7 @@ theorem liftSsaExt_exec_drain_of_quiet
       | callClosure fn args mode =>
         cases mode with
         | keep _ | keepMany _ =>
+          dsimp only [LiftSsaExt.exec, FullSsa.exec] at hnext ⊢
           exact fullSsa_execTerm_drain_of_quiet trivial hq hnext
         | tail =>
           change p.finishTailCall s (p.tailBuiltinReturns runtime s (.callClosure fn args .tail))
@@ -10053,6 +10053,7 @@ theorem liftSsaExt_exec_drain_of_quiet
       | callWorker _ _ _ _ | checkReductions _ | installHandler _ _
       | removeTry _ | landingPad _ | raiseTryClause _ | finishCatch _
       | throwException _ _ _ =>
+        dsimp only [LiftSsaExt.exec, FullSsa.exec] at hnext ⊢
         exact fullSsa_execTerm_drain_of_quiet trivial hq hnext
   | primitive op args writes failure =>
     dsimp only [LiftSsaExt.exec, LiftSsaExt.execPrimitive] at hnext ⊢
