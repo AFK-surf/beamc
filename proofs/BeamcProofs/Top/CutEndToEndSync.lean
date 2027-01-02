@@ -7431,14 +7431,17 @@ theorem fullSsa_execTerm_done_drain
       | .recvWait _ _ | .recvWaitForever _ => False
       | _ => True)
     (hcallDone : ∀ m f xs mode,
-      FullMachine.callExt runtime p.exports s m f xs mode = .done ev final →
-      FullMachine.callExt runtime p.exports (drainState s pending w') m f xs mode = .done ev final)
+      FullMachine.callExt runtime p.exports p.funs s m f xs mode = .done ev final →
+      FullMachine.callExt runtime p.exports p.funs (drainState s pending w') m f xs mode =
+        .done ev final)
     (hfunDone : ∀ fn xs mode,
-      FullMachine.callFun runtime p.exports s fn xs mode = .done ev final →
-      FullMachine.callFun runtime p.exports (drainState s pending w') fn xs mode = .done ev final)
+      FullMachine.callFun runtime p.exports p.funs s fn xs mode = .done ev final →
+      FullMachine.callFun runtime p.exports p.funs (drainState s pending w') fn xs mode =
+        .done ev final)
     (happlyDone : ∀ m f xs mode,
-      FullMachine.apply runtime p.exports s m f xs mode = .done ev final →
-      FullMachine.apply runtime p.exports (drainState s pending w') m f xs mode = .done ev final)
+      FullMachine.apply runtime p.exports p.funs s m f xs mode = .done ev final →
+      FullMachine.apply runtime p.exports p.funs (drainState s pending w') m f xs mode =
+        .done ev final)
     (hdone : FullSsa.execTerm runtime p s term = .done ev final) :
     FullSsa.execTerm runtime p (drainState s pending w') term = .done ev final := by
   have hprocEq : (drainState s pending w').frame.regs = s.frame.regs := rfl
@@ -7446,106 +7449,122 @@ theorem fullSsa_execTerm_done_drain
   have hcaughtEq : (drainState s pending w').frame.caught = s.frame.caught := rfl
   cases term with
   | recvWait _ _ | recvWaitForever _ => exact hnw.elim
-  | ret v =>
-    simp only [FullSsa.execTerm] at hdone ⊢
-    cases hv : v.read s.frame.regs <;> rw [hprocEq, hv] <;> rw [hv] at hdone
-    · cases hdone
-    · exact returnValues_done_drain hdone
-  | retMany vs =>
-    simp only [FullSsa.execTerm] at hdone ⊢
-    cases hv : vs.mapM (FullSsa.Operand.read s.frame.regs) <;> rw [hprocEq, hv] <;> rw [hv] at hdone
-    · cases hdone
-    · exact returnValues_done_drain hdone
   | branch target =>
     simp only [FullSsa.execTerm, FullMachine.jump, FullMachine.State.charge,
       FullMachine.State.atPc, drainState] at hdone ⊢
     by_cases hle : target ≤ s.frame.point.pc <;> simp [hle] at hdone
-  | condBr cond tE fE =>
+  | condBr condition yes no =>
     simp only [FullSsa.execTerm] at hdone ⊢
-    cases hc : cond.read s.frame.regs with
+    cases hc : condition.read s.frame.regs with
     | none => simp [hc] at hdone
     | some v =>
       rw [hprocEq, hc]; rw [hc] at hdone
       cases v with
-      | atom a =>
-        by_cases ht : a = runtime.trueAtom <;>
-          simp only [ht, ↓reduceIte] at hdone ⊢ <;>
-          (try by_cases hf : a = runtime.falseAtom <;> simp only [hf, ↓reduceIte] at hdone ⊢) <;>
-          simp [FullMachine.jump, FullMachine.State.charge, FullMachine.State.atPc, drainState] at hdone
+      | bool b =>
+        simp only [FullSsa.execEdge] at hdone ⊢
+        cases hargs : (if b then yes else no).arguments.mapM
+            (fun (slot, op) => (op.read s.frame.regs).map (slot, ·)) with
+        | none => simp [hargs] at hdone
+        | some ws =>
+          simp only [hargs] at hdone
+          cases hdone
       | _ => simp at hdone
+  | installHandler slot target kind =>
+    simp [FullSsa.execTerm, FullMachine.pushHandler, drainState] at hdone
+  | removeTry slot =>
+    simp only [FullSsa.execTerm, FullMachine.tryEnd, FullMachine.popHandler] at hdone ⊢
+    cases hh : s.frame.handlers with
+    | nil => simp [hh] at hdone
+    | cons h rest =>
+      simp only [hh] at hdone
+      by_cases hc : (h.slot == slot && h.kind == FullMachine.HandlerKind.tryHandler) = true <;>
+        simp [hc] at hdone
+  | landingPad slot =>
+    simp only [FullSsa.execTerm, FullMachine.tryCase, FullMachine.popHandler] at hdone ⊢
+    cases hh : s.frame.caught with
+    | none => simp [hh] at hdone
+    | some _ =>
+      cases hhs : s.frame.handlers with
+      | nil => simp [hh, hhs] at hdone
+      | cons h rest =>
+        simp only [hh, hhs] at hdone
+        by_cases hc : (h.slot == slot && h.kind == FullMachine.HandlerKind.catchHandler) = true <;>
+          simp [hc] at hdone
+  | raiseTryClause operand =>
+    simp only [FullSsa.execTerm] at hdone ⊢
+    cases ho : operand.read s.frame.regs with
+    | none => simp [ho] at hdone
+    | some val =>
+      rw [hprocEq, ho]; rw [ho] at hdone
+      simp only [FullMachine.tryCaseEnd] at hdone ⊢
+      cases hc : s.frame.caught with
+      | none => simp [hc] at hdone
+      | some exc =>
+        simp only [hc, FullMachine.State.raise] at hdone ⊢
+        exact unwind_done_drain hdone
+  | finishCatch slot =>
+    simp only [FullSsa.execTerm, FullMachine.catchEnd] at hdone ⊢
+    cases hc : s.frame.caught with
+    | none =>
+      rw [hcaughtEq, hc]; rw [hc] at hdone
+      simp only [FullMachine.popHandler] at hdone ⊢
+      cases hh : s.frame.handlers with
+      | nil => simp [hh] at hdone
+      | cons h rest =>
+        simp only [hh] at hdone
+        by_cases hcond : (h.slot == slot && h.kind == FullMachine.HandlerKind.catchHandler) = true <;>
+          simp [hcond] at hdone
+    | some exc =>
+      rw [hcaughtEq, hc]; rw [hc] at hdone
+      simp only [FullMachine.State.raise] at hdone ⊢
+      exact unwind_done_drain hdone
+  | throwException cls reason stacktrace =>
+    simp only [FullSsa.execTerm] at hdone ⊢
+    cases h1 : reason.read s.frame.regs with
+    | none => simp [h1] at hdone
+    | some r =>
+      cases h2 : stacktrace.read s.frame.regs with
+      | none => simp [h1, h2] at hdone
+      | some tr =>
+        simp only [hprocEq, h1, h2, FullMachine.State.raise] at hdone ⊢
+        exact unwind_done_drain hdone
   | callDirect target args mode =>
     simp only [FullSsa.execTerm] at hdone ⊢
     cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
     | none => simp [hargs] at hdone
     | some vals =>
       rw [hprocEq, hargs]; rw [hargs] at hdone
-      simp only [FullMachine.enterCall, drainState] at hdone ⊢
+      simp only [FullMachine.callLocal, FullMachine.enterCall, drainState] at hdone ⊢
       cases mode <;> simp at hdone <;> (cases hst : s.stack <;> simp [hst] at hdone)
-  | reenterLocal args mode =>
+  | reenterLocal target args =>
     simp only [FullSsa.execTerm] at hdone ⊢
     cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
     | none => simp [hargs] at hdone
     | some vals =>
       rw [hprocEq, hargs]; rw [hargs] at hdone
-      simp [FullMachine.enterCall, drainState] at hdone
-  | callWorker fn args dsts mode =>
+      simp [FullMachine.State.charge, drainState] at hdone
+  | callWorker target params args mode =>
     simp only [FullSsa.execTerm] at hdone ⊢
     cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
     | none => simp [hargs] at hdone
     | some vals =>
       rw [hprocEq, hargs]; rw [hargs] at hdone
-      cases mode <;> simp [FullMachine.enterCall, drainState] at hdone
+      by_cases hacc : CallRep.acceptsAll params vals = true
+      · simp only [hacc, ↓reduceIte, FullMachine.callLocal, FullMachine.enterCall, drainState] at hdone ⊢
+        cases mode <;> simp at hdone <;> (cases hst : s.stack <;> simp [hst] at hdone)
+      · simp [hacc] at hdone
   | checkReductions cost =>
-    simp only [FullSsa.execTerm, FullMachine.State.charge, drainState] at hdone ⊢
-    exact hdone
-  | installHandler slot target kind =>
-    simp [FullSsa.execTerm, FullMachine.pushHandler, drainState] at hdone
-  | removeTry slot =>
-    simp only [FullSsa.execTerm, FullMachine.popHandler] at hdone ⊢
-    cases hh : s.frame.handlers with
-    | nil => rw [hhandEq, hh]; rw [hh] at hdone; exact hdone
-    | cons h rest =>
-      rw [hhandEq, hh]; rw [hh] at hdone
-      by_cases hc : (h.slot == slot && h.kind == FullMachine.HandlerKind.tryHandler) = true <;>
-        simp [hc, drainState] at hdone
-  | landingPad slot =>
-    simp only [FullSsa.execTerm, FullMachine.popHandler] at hdone ⊢
-    cases hh : s.frame.handlers with
-    | nil => rw [hhandEq, hh]; rw [hh] at hdone; exact hdone
-    | cons h rest =>
-      rw [hhandEq, hh]; rw [hh] at hdone
-      by_cases hc : (h.slot == slot && h.kind == FullMachine.HandlerKind.catchHandler) = true <;>
-        simp [hc, drainState] at hdone
-  | raiseTryClause slot =>
-    simp only [FullSsa.execTerm, FullMachine.tryCase] at hdone ⊢
-    cases hc : s.frame.caught <;> rw [hcaughtEq, hc] <;> rw [hc] at hdone
-    · simp at hdone
-    · simp [FullMachine.State.raise] at hdone; exact unwind_done_drain hdone
-  | finishCatch slot =>
-    simp only [FullSsa.execTerm, FullMachine.catchEnd] at hdone ⊢
-    cases hc : s.frame.caught <;> rw [hcaughtEq, hc] <;> rw [hc] at hdone
-    · simp only [FullMachine.popHandler] at hdone ⊢
-      cases hh : s.frame.handlers with
-      | nil => rw [hhandEq, hh]; rw [hh] at hdone; exact hdone
-      | cons h rest =>
-        rw [hhandEq, hh]; rw [hh] at hdone
-        by_cases hcond : (h.slot == slot && h.kind == FullMachine.HandlerKind.catchHandler) = true <;>
-          simp [hcond, drainState] at hdone
-    · simp [FullMachine.State.raise] at hdone; exact unwind_done_drain hdone
-  | throwException cls reason trace =>
+    simp [FullSsa.execTerm, FullMachine.State.charge, drainState] at hdone
+  | ret operand =>
     simp only [FullSsa.execTerm] at hdone ⊢
-    cases h1 : cls.read s.frame.regs with
-    | none => simp [h1] at hdone
-    | some c =>
-      cases h2 : reason.read s.frame.regs with
-      | none => simp [h1, h2] at hdone
-      | some r =>
-        cases h3 : trace.read s.frame.regs with
-        | none => simp [h1, h2, h3] at hdone
-        | some tr =>
-          simp only [hprocEq, h1, h2, h3, FullMachine.State.raise] at hdone ⊢
-          cases c <;> simp at hdone ⊢
-          exact unwind_done_drain hdone
+    cases hv : operand.read s.frame.regs <;> rw [hprocEq, hv] <;> rw [hv] at hdone
+    · cases hdone
+    · exact returnValues_done_drain hdone
+  | retMany operands =>
+    simp only [FullSsa.execTerm] at hdone ⊢
+    cases hv : operands.mapM (FullSsa.Operand.read s.frame.regs) <;> rw [hprocEq, hv] <;> rw [hv] at hdone
+    · cases hdone
+    · exact returnValues_done_drain hdone
   | callImport modAtom funAtom args mode =>
     simp only [FullSsa.execTerm] at hdone ⊢
     cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
@@ -7553,9 +7572,9 @@ theorem fullSsa_execTerm_done_drain
     | some vals =>
       rw [hprocEq, hargs]; rw [hargs] at hdone
       exact hcallDone modAtom funAtom vals mode hdone
-  | callClosure fn args mode =>
+  | callClosure funOperand args mode =>
     simp only [FullSsa.execTerm] at hdone ⊢
-    cases hf : fn.read s.frame.regs with
+    cases hf : funOperand.read s.frame.regs with
     | none => simp [hf] at hdone
     | some fval =>
       cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
@@ -7563,12 +7582,12 @@ theorem fullSsa_execTerm_done_drain
       | some vals =>
         rw [hprocEq, hf, hargs]; rw [hf, hargs] at hdone
         exact hfunDone fval vals mode hdone
-  | callApply m f args mode =>
+  | callApply modOperand funOperand args mode =>
     simp only [FullSsa.execTerm] at hdone ⊢
-    cases hm : m.read s.frame.regs with
+    cases hm : modOperand.read s.frame.regs with
     | none => simp [hm] at hdone
     | some mval =>
-      cases hf : f.read s.frame.regs with
+      cases hf : funOperand.read s.frame.regs with
       | none => simp [hm, hf] at hdone
       | some fval =>
         cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
