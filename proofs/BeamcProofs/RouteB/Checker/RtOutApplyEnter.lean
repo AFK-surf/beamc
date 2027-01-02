@@ -2148,11 +2148,11 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
                 obtain ⟨⟨c0, hcal0, -⟩, -⟩ := hres0
                 rw [hcal_none] at hcal0; cases hcal0
               · omega
-        · obtain ⟨_, h6⟩ := hf6; rw [ho6] at h6; cases h6
+        · obtain ⟨_, h6⟩ := hf6; simp [MachEv.AbiTable.calleeAt, show P.prog.opAt (R.T.st (j + 6)).func (R.T.st (j + 6)).m.pc = some (.Label l_chk) from ho6] at h6
         · obtain rfl : m = j + 5 := by omega
-          obtain ⟨_, h5⟩ := hfm; rw [ho5] at h5; cases h5
+          obtain ⟨_, h5⟩ := hfm; simp [MachEv.AbiTable.calleeAt, show P.prog.opAt (R.T.st (j + 5)).func (R.T.st (j + 5)).m.pc = some (.Jmp l_chk) from ho5] at h5
         · obtain rfl : m = j + 5 := by omega
-          obtain ⟨_, h5⟩ := hrm; rw [ho5] at h5; cases h5
+          obtain ⟨_, h5⟩ := hrm; simp [MachEv.AbiTable.calleeAt, show P.prog.opAt (R.T.st (j + 5)).func (R.T.st (j + 5)).m.pc = some (.Jmp l_chk) from ho5] at h5
       refine ⟨hstub_k', ?_, ?_, hprop_k', ?_, ?_⟩
       · rw [hkj6]; exact hfn6.trans hfn_j1
       · rw [hkj6]; exact (congrArg List.length hfr6).trans hfr_j1
@@ -2296,14 +2296,14 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
             · rw [hkj6]; simpa only [hview6, hmem6, hproc6, hctx6', movePc, MState.goto] using h.1
             · intro r' hr' hnr'
               rw [hkj6]; show (R.T.st (j + 6)).m.regs r' = _
-              rw [hregs_cb r' (fun he => by rw [he, x86] at hr'; simp [MachEv.Arch.x86, MachEv.Arch.csrs] at hr')]
+              rw [hregs_cb r' (fun he => by rw [he, x86] at hr'; simp [MachEv.Arch.x86] at hr')]
               exact h.2 r' hr' hnr'
           | false =>
             simp only [hc, Bool.false_eq_true, ite_false] at h ⊢
             refine ⟨?_, ?_, ?_⟩
             · intro r' hr'
               rw [hkj6]; show (R.T.st (j + 6)).m.regs r' = _
-              rw [hregs_cb r' (fun he => by rw [he, x86] at hr'; simp [MachEv.Arch.x86, MachEv.Arch.csrs] at hr')]
+              rw [hregs_cb r' (fun he => by rw [he, x86] at hr'; simp [MachEv.Arch.x86] at hr')]
               exact h.1 r' hr'
             · rw [hkj6, hproc6]; exact h.2.1
             · rw [hkj6]; simpa only [hview6, movePc, MState.goto] using h.2.2
@@ -2356,7 +2356,7 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
           rw [hland.func] at hpc6'
           rw [← hpc6', hpc_k']
         have his : IsCut (P.W g).p0 l_chk' :=
-          ((cutLabels_of F (S.fn g hg).entry) e6 (by rwa [hland.func] at hlt6)).2 l_chk' (by
+          ((cutLabels_of (S.facts g hg) (S.fn g hg).entry) e6 (by rwa [hland.func] at hlt6)).2 l_chk' (by
             rw [hpc_eq]; exact hlbl_chk')
         simp [IsCut, hno_cut'] at his
       have hk'0 : k' = (k'.1, 0) := by
@@ -2367,15 +2367,25 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
         rw [← hk'0]
         exact WRun.ATrav.hop trav.1 hop hncut hland.frames
       refine ⟨by
-        have hhome6 : homeCsr P.arch P.prog (movePc (R.T.st k'.1) (cl.pos.val + 1)) =
-            homeCsr P.arch P.prog (R.T.st (j + 1)) := by
-          funext r'
+        have hhome6 : ∀ r', r' ≠ P.arch.retReg →
+            homeCsr P.arch P.prog (movePc (R.T.st k'.1) (cl.pos.val + 1)) r' =
+            homeCsr P.arch P.prog (R.T.st (j + 1)) r' := by
+          intro r' hr'
           unfold Callee.homeCsr
           rw [hkj6]
-          simp only [movePc, MState.goto, hmem6, hproc6]
-          by_cases hr' : r' = P.arch.retReg
-          · subst hr'; rfl
-          · simp only [hregs6 r' hr']
+          have hfl_eq : MachEv.frameLoc P.arch P.prog (movePc (R.T.st (j + 6)) (cl.pos.val + 1)) 0 0 (.reg r') =
+              MachEv.frameLoc P.arch P.prog (R.T.st (j + 1)) 0 0 (.reg r') := by
+            simp only [MachEv.frameLoc, movePc, MState.goto, hfr6, hfn6, hsp6', hlo6]
+          rw [hfl_eq]
+          cases hfl : MachEv.frameLoc P.arch P.prog (R.T.st (j + 1)) 0 0 (.reg r') with
+          | reg r0 =>
+            simp only [MachEv.State.read, movePc, MState.goto]
+            simp only [MachEv.frameLoc] at hfl
+            split at hfl
+            · cases hfl
+            · cases hfl; exact hregs6 r' hr'
+          | slot b =>
+            simp only [MachEv.State.read, movePc, MState.goto, hmem6]
         have hbt := barTgt_core R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H0 (.inr ⟨_, hcop⟩) named ha0 BS0
           (by omega : k.1 ≤ k'.1) hin' trav1 pcT (σv := movePc (R.T.st k'.1) (cl.pos.val + 1)) cbV6
           (cbV6.rootsMove coll) seenV
