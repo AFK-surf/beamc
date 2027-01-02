@@ -642,12 +642,65 @@ theorem tgt_event_terms_val_origin (R : BeamcProofs.SsaSym.W.Reads)
         rw [hval] at this; cases this; rfl
     rcases hsubB w hwB v hvalB with h0 | hres
     · exact .inl h0
-    · obtain ⟨_, _, res', _, -, -, -, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
-      exact .inr ⟨{ step, op, imm, args, results := res', epoch := st.epoch }, by rw [hbars]; simp,
-        by
-          have hbar_res : res' = res := by
-            have := congrArg (·.2.2.2.2.2.2.2) bp
-            simp_all
-          rwa [hbar_res]⟩
+    · obtain ⟨-, -, -, -, i, ss, nres, t0, hi0, hss0, hn0, hl0, ht0, hl1, -⟩ := bp
+      have hbar_res : ∃ bar ∈ ps1.bars.val, bar.results = res := by
+        unfold certcheck_mach.path_check.tgt_event at hte
+        simp only at hte
+        peel_bind hte as i' with hi'
+        peel_bind hte as ss' with hss'
+        peel_bind hte as nres' with hn'
+        peel_bind hte as t0' with hl0'
+        cases Result.ok_injective (hi'.symm.trans hi0)
+        cases Result.ok_injective (hss'.symm.trans hss0)
+        cases Result.ok_injective (hn'.symm.trans hn0)
+        cases Result.ok_injective (hl0'.symm.trans hl0)
+        change (Std.bind _ _) = _ at hte
+        peel_bind hte as ⟨ar1', res'⟩ with hl1'
+        rw [ht0] at hl1'
+        cases Result.ok_injective (hl1'.symm.trans hl1)
+        change (Std.bind _ _) = _ at hte
+        peel_bind hte as prev
+        change (Std.bind _ _) = _ at hte
+        peel_bind hte as terms'
+        change (Std.bind _ _) = _ at hte
+        peel_bind hte as ⟨b, ar3, st1, cur1⟩
+        change (ite _ _ _) = _ at hte
+        rw [ite_eq_iff] at hte
+        rcases hte with ⟨-, hte⟩ | ⟨-, hte⟩
+        · peel_bind hte as L
+          peel_bind hte as ⟨_, _, psAsp'⟩ with hasp'
+          obtain ⟨-, -, -, _, hpsAsp'⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp'
+          peel_bind hte
+          peel_bind hte
+          peel_bind hte
+          peel_bind hte as b1
+          change (ite _ _ _) = _ at hte
+          rw [ite_eq_iff] at hte
+          rcases hte with ⟨-, hte⟩ | ⟨-, hte⟩
+          · peel_bind hte
+            peel_bind hte
+            peel_bind hte
+            peel_bind hte as v16 with h16
+            have e := Result.ok_injective hte
+            simp only [Prod.mk.injEq, true_and] at e
+            obtain ⟨rfl, rfl, rfl, rfl⟩ := e
+            have hb := BeamcProofs.Ssa.push_ok _ _ _ h16
+            exact ⟨{ step, op, imm, args, results := res', epoch := st.epoch },
+              by rw [hb]; exact List.mem_append_right _ (List.mem_singleton_self _), rfl⟩
+          · peel_bind hte
+            peel_bind hte
+            peel_bind hte
+            peel_bind hte as v16 with h16
+            have e := Result.ok_injective hte
+            simp only [Prod.mk.injEq, true_and] at e
+            obtain ⟨rfl, rfl, rfl, rfl⟩ := e
+            have hb := BeamcProofs.Ssa.push_ok _ _ _ h16
+            exact ⟨{ step, op, imm, args, results := res', epoch := st.epoch },
+              by rw [hb]; exact List.mem_append_right _ (List.mem_singleton_self _), rfl⟩
+        · have e := Result.ok_injective hte
+          simp only [Prod.mk.injEq] at e
+          exact absurd e.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])
+      obtain ⟨bar, hb_mem, hb_res⟩ := hbar_res
+      exact .inr ⟨bar, hb_mem, by rwa [hb_res]⟩
 
 end BeamcProofs.CertCheck.CutWalk
