@@ -9112,8 +9112,8 @@ private theorem invokeResolved_mailbox_eq_of_quiet
   | function pc =>
     rw [hexp] at hnext
     simp only [FullMachine.enterCall] at hnext
-    cases mode <;> simp at hnext <;>
-      first | (cases hnext; rfl) | (cases hs : s.stack <;> simp [hs] at hnext; cases hnext; rfl)
+    cases mode <;> simp only [TracedStep.next.injEq] at hnext <;>
+      first | (obtain ⟨-, rfl⟩ := hnext; rfl) | (cases hs : s.stack <;> simp [hs] at hnext; obtain ⟨-, rfl⟩ := hnext; rfl)
   | undefined =>
     rw [hexp] at hnext
     exact unwind_mailbox_eq hnext
@@ -9129,14 +9129,31 @@ private theorem invokeResolved_mailbox_eq_of_quiet
       cases out with
       | raised exc => exact unwind_mailbox_eq hb
       | returned val =>
-        cases mode <;> simp only [FullMachine.returnCall, FullMachine.returnValue,
-          FullMachine.returnValues] at hb
-        · cases hs : s.stack <;> simp [hs] at hb
-          cases hw : _ <;> simp [hw] at hb
-          cases hb; rfl
-        · cases hb; rfl
-        · cases hds : _ <;> simp [hds] at hb <;>
-            first | (cases hb; rfl) | (cases hw : _ <;> simp [hw] at hb; cases hb; rfl)
+        cases mode with
+        | tail =>
+          simp only [FullMachine.returnCall, FullMachine.returnValue, FullMachine.returnValues] at hb
+          cases hs : s.stack with
+          | nil => simp [hs] at hb
+          | cons cont rest =>
+            simp only [hs] at hb
+            cases hw : cont.frame.regs.writeMany (cont.workerDsts.getD [cont.dst]) [val] with
+            | none => simp [hw] at hb
+            | some regs =>
+              simp only [hw, TracedStep.next.injEq] at hb
+              obtain ⟨-, rfl⟩ := hb; rfl
+        | keep dst =>
+          simp only [FullMachine.returnCall, TracedStep.next.injEq] at hb
+          obtain ⟨-, rfl⟩ := hb; rfl
+        | keepMany dsts =>
+          cases dsts with
+          | nil => simp [FullMachine.returnCall] at hb
+          | cons d ds =>
+            cases ds with
+            | nil => simp only [FullMachine.returnCall, TracedStep.next.injEq] at hb; obtain ⟨-, rfl⟩ := hb; rfl
+            | cons d2 ds2 =>
+              simp only [FullMachine.returnCall] at hb
+              cases hw : s.frame.regs.writeMany (d :: d2 :: ds2) [val] <;> simp [hw] at hb
+              obtain ⟨-, rfl⟩ := hb; rfl
 
 private theorem invokeExport_mailbox_eq_of_quiet
     {runtime : Runtime World} {exports : FullMachine.Exports} {funs : FullMachine.FunEntries}
@@ -9171,8 +9188,8 @@ private theorem invokeExport_mailbox_eq_of_quiet
           simp only [hf] at hb2
           by_cases hsig : entry.signature = ⟨arity, captures.length⟩
           · simp only [hsig, ↓reduceIte, FullMachine.enterCall] at hb2
-            cases mode <;> simp at hb2 <;>
-              first | (cases hb2; rfl) | (cases hs : _ <;> simp [hs] at hb2; cases hb2; rfl)
+            cases mode <;> simp only [TracedStep.next.injEq] at hb2 <;>
+              first | (obtain ⟨-, rfl⟩ := hb2; rfl) | (cases hs : _ <;> simp [hs] at hb2; obtain ⟨-, rfl⟩ := hb2; rfl)
           · simp only [hsig, ↓reduceIte] at hb2
             simpa [FullMachine.State.charge] using unwind_mailbox_eq hb2
     | raise exc evs cost =>
@@ -9213,7 +9230,7 @@ theorem fullSsa_step_drain_of_quiet
     cases blk with
     | prim pb => exact fullSsa_execPrim_drain_of_quiet hblock hq hnext
     | control term =>
-      have ⟨ht, hp, hw⟩ := fullSsa_execTerm_drain_of_quiet hblock hq hnext
+      have ⟨ht, hp, hw⟩ := fullSsa_execTerm_drain_of_quiet (pending := pending) (w' := w') hblock hq hnext
       have hmb : s'.process.mailbox = s.process.mailbox := by
         cases term with
         | recvWait _ _ | recvWaitForever _ => exact hblock.elim
