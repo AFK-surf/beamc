@@ -33,6 +33,7 @@ import BeamcProofs.Sim.MachToIsa.EventTrace
 import BeamcProofs.Sim.FullRepr
 import BeamcProofs.Sim.MailboxW
 import BeamcProofs.Spec.F0Builtins
+import BeamcProofs.Spec.PureBif
 import BeamcProofs.Spec.FullCompare
 import BeamcProofs.Spec.FullMachine
 
@@ -237,6 +238,9 @@ structure Prog where
   /-- The `(size, indices)` payload of an `UpdateRecord` descriptor (`CallRt Prim`'s argument 1),
   as beamrt reads it (`prim.rs` `update_record`: `[10, size, inplace, count, idx...]`). -/
   primUpdateRecordOf : Nat → Option (Nat × List Nat) := fun _ => none
+  /-- The `FloatOp` code payload (`0=Add, 1=Sub, 2=Mul, 3=Div, 4=Neg`) of a `FloatArith`
+  descriptor (`CallRt Prim`'s argument 1), as beamrt reads it (`prim.rs` `float_arith`). -/
+  primFloatArithOf : Nat → Option Nat := fun _ => none
   /-- The dense jump tables of each function (MACHEV-JUMP-TABLE): `denseTables f d = some ts` when
   function `f` has a `Dense` `JumpTable` (`mach.rs` `SwitchTableKind::Dense`) whose dispatch label
   is `d`, with target labels `ts` (index `i` in `s0` jumps to `ts[i]`). `BSearch` / `Value` tables
@@ -791,6 +795,9 @@ def primMapPutAssoc : Nat := 12
 def primMapPutExact : Nat := 13
 def primGetException : Nat := 18
 def primReRaise : Nat := 22
+def primFloatFromTerm : Nat := 24
+def primFloatUnbox : Nat := 25
+def primFloatArith : Nat := 27
 def primNifStart : Nat := 49
 
 /-- `beamc_core::abi_names::PRIM_BRANCH_ONLY`: bit 32 of `CallRt Prim`'s count argument marks a
@@ -1737,7 +1744,42 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
            | .atom m, .atom f, .int n =>
              0 ≤ n → n ≤ 255 → runtime.nifLoaded s.proc.world m f n.toNat = false
            | _, _, _ => True) ∧
-          s'.m.regs arch.retReg = 0))
+          s'.m.regs arch.retReg = 0) ∨
+      (prog.primOf (arch.arg s.m 1).toNat = some primFloatFromTerm ∧ arch.arg s.m 2 = 1 ∧
+        ∃ v, FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 0)) v ∧
+          match v with
+          | .floatBits bits =>
+            s'.m.regs arch.retReg = 1 ∧ ctxWord abi s' (.xReg 0) = BitVec.ofNat 64 bits.toNat
+          | .int n =>
+            match Spec.integerFloatBits n with
+            | some bits =>
+              s'.m.regs arch.retReg = 1 ∧ ctxWord abi s' (.xReg 0) = BitVec.ofNat 64 bits.toNat
+            | none =>
+              s'.m.regs arch.retReg = 0 ∧ ExcOf arch abi prog s' ⟨.error, .atom atomBadarith, .nil⟩
+          | _ =>
+            s'.m.regs arch.retReg = 0 ∧ ExcOf arch abi prog s' ⟨.error, .atom atomBadarith, .nil⟩) ∨
+      (prog.primOf (arch.arg s.m 1).toNat = some primFloatUnbox ∧ arch.arg s.m 2 = 1 ∧
+        ∃ v, FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 0)) v ∧
+          match v with
+          | .floatBits bits =>
+            s'.m.regs arch.retReg = 1 ∧ ctxWord abi s' (.xReg 0) = BitVec.ofNat 64 bits.toNat
+          | _ =>
+            s'.m.regs arch.retReg = 0 ∧ ExcOf arch abi prog s' ⟨.error, .atom atomBadarith, .nil⟩) ∨
+      (prog.primOf (arch.arg s.m 1).toNat = some primFloatArith ∧ arch.arg s.m 2 = 2 ∧
+        ∃ opCode, prog.primFloatArithOf (arch.arg s.m 1).toNat = some opCode ∧
+          let x := ctxWord abi s (.xReg 0)
+          let y := ctxWord abi s (.xReg 1)
+          let r :=
+            match opCode with
+            | 0 => Sim.F64.binWord .add x y
+            | 1 => Sim.F64.binWord .sub x y
+            | 2 => Sim.F64.binWord .mul x y
+            | 3 => Sim.F64.binWord .div x y
+            | _ => x ^^^ BitVec.ofNat 64 (2 ^ 63)
+          if Sim.F64.exponent r < 2047 then
+            s'.m.regs arch.retReg = 1 ∧ ctxWord abi s' (.xReg 0) = r
+          else
+            s'.m.regs arch.retReg = 0 ∧ ExcOf arch abi prog s' ⟨.error, .atom atomBadarith, .nil⟩))
   | .bsStartMatch, s, tr, w₁, s' =>
     tr = [] ∧ w₁ = s.proc.world ∧
     (arch.arg s.m 1).toNat % 8 = 0 ∧ (s.m.regs arch.spReg).toNat ≤ (arch.arg s.m 1).toNat ∧
@@ -1878,7 +1920,13 @@ def RowSem.pre (arch : Arch) (abi : Abi) (prog : Prog) : RowSem → State W → 
       (prog.primOf (arch.arg s.m 1).toNat = some primNifStart ∧ arch.arg s.m 2 = 3 ∧
         ∃ mv fv av, FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 0)) mv ∧
           FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 1)) fv ∧
-          FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 2)) av)
+          FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 2)) av) ∨
+      (prog.primOf (arch.arg s.m 1).toNat = some primFloatFromTerm ∧ arch.arg s.m 2 = 1 ∧
+        ∃ v, FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 0)) v) ∨
+      (prog.primOf (arch.arg s.m 1).toNat = some primFloatUnbox ∧ arch.arg s.m 2 = 1 ∧
+        ∃ v, FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 0)) v) ∨
+      (prog.primOf (arch.arg s.m 1).toNat = some primFloatArith ∧ arch.arg s.m 2 = 2 ∧
+        ∃ opCode, prog.primFloatArithOf (arch.arg s.m 1).toNat = some opCode)
   | .bsStartMatch, s =>
     (arch.arg s.m 1).toNat % 8 = 0 ∧ (s.m.regs arch.spReg).toNat ≤ (arch.arg s.m 1).toNat ∧
     (arch.arg s.m 1).toNat + 32 +
@@ -2026,7 +2074,7 @@ theorem RowSem.pre_of_holds {arch : Arch} {abi : Abi} {prog : Prog} {runtime : R
     obtain ⟨dest, msg, -, h1, h2, -⟩ := h
     exact ⟨dest, msg, h1, h2⟩
   | prim =>
-    obtain ⟨-, -, h1 | h2 | hifa | h3 | h4 | h5 | h6 | h7 | hns⟩ := h
+    obtain ⟨-, -, h1 | h2 | hifa | h3 | h4 | h5 | h6 | h7 | hns | hfft | hfu | hfb | hfa⟩ := h
     · obtain ⟨hp, hn, e, he, ht, -⟩ := h1
       exact .inl ⟨hp, hn, e, he, ht⟩
     · obtain ⟨hp, hn, cls, reason, hr, hf, -⟩ := h2
@@ -2044,7 +2092,15 @@ theorem RowSem.pre_of_holds {arch : Arch} {abi : Abi} {prog : Prog} {runtime : R
     · obtain ⟨hp, sz, idxs, hpay, hbd, hn, t, vals, hlen, ht, hvals, -⟩ := h7
       exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨hp, sz, idxs, hpay, hbd, hn, t, vals, hlen, ht, hvals⟩)))))))
     · obtain ⟨hp, hn, mv, fv, av, h1, h2, h3, -⟩ := hns
-      exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨hp, hn, mv, fv, av, h1, h2, h3⟩)))))))
+      exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨hp, hn, mv, fv, av, h1, h2, h3⟩))))))))
+    · obtain ⟨hp, hn, v, hv, -⟩ := hfft
+      exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨hp, hn, v, hv⟩)))))))))
+    · obtain ⟨hp, hn, v, hv, -⟩ := hfu
+      exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨hp, hn, v, hv⟩))))))))))
+    · obtain ⟨hp, hn, -⟩ := hfb
+      exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨hp, hn⟩)))))))))))
+    · obtain ⟨hp, hn, -⟩ := hfa
+      exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨hp, hn⟩)))))))))))
   | bsStartMatch =>
     obtain ⟨-, -, ha, hs, hub, hv⟩ := h; exact ⟨ha, hs, hub, hv⟩
   | bsMatch =>

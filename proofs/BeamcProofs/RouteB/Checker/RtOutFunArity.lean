@@ -367,15 +367,10 @@ private theorem prim_admitted_ext_exit_none {ar ar' : BeamcCore.Opt.ssa_sym.sym.
     {op : BeamcCore.Opt.ssa.PrimOp} {args : Slice U32} {s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym}
     (hop : op = .IsFunctionArity ∨ op = .HasMapFields ∨ (∃ sz idxs ip, op = .UpdateRecord sz idxs ip) ∨
       op = .MapGetElements ∨ op = .MapPutAssoc ∨ op = .MapPutExact ∨ op = .GetException ∨ op = .ReRaise ∨
+      op = .FloatFromTerm ∨ op = .FloatUnbox ∨ op = .FloatBox ∨ (∃ fop, fop ≠ .Sqrt ∧ op = .FloatArith fop) ∨
       op = .NifStart)
     (h : BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext ar f (.Prim ds op us none) args = ok (s3, ar')) :
     s3.exit = none := by
-  have hbase : BeamcCore.CertCheck.ssa_sym.ssa.instr_sym ar f (.Prim ds op us none) args = ok (s3, ar') := by
-    rcases hop with rfl | rfl | ⟨_, _, _, rfl⟩ | rfl | rfl | rfl | rfl | rfl | rfl <;>
-      unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext at h <;>
-      dsimp only at h <;>
-      (try split at h) <;> (try split at h) <;>
-      exact h
   have hother : ∀ {r : BeamcCore.Opt.ssa_sym.ssa.InstrSym},
       BeamcCore.CertCheck.ssa_sym.ssa.other BeamcCore.Opt.ssa_sym.ssa.Kind.Unsupported = ok r →
       (r, ar) = (s3, ar') → s3.exit = none := by
@@ -384,6 +379,34 @@ private theorem prim_admitted_ext_exit_none {ar ar' : BeamcCore.Opt.ssa_sym.sym.
     cases Result.ok_injective hr
     cases heq
     rfl
+  by_cases hbox : op = .FloatBox
+  · subst hbox
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext at h
+    dsimp only at h
+    repeat' (first
+      | (have ⟨_, h'⟩ := Prod.mk.inj (Result.ok_injective h); cases h'; rfl)
+      | (obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h)
+      | split at h
+      | (exact hother (by assumption) (Result.ok_injective h)))
+    all_goals try exact hother (by assumption) (Result.ok_injective h)
+    all_goals try rfl
+  have hbase : BeamcCore.CertCheck.ssa_sym.ssa.instr_sym ar f (.Prim ds op us none) args = ok (s3, ar') := by
+    rcases hop with rfl | rfl | ⟨_, _, _, rfl⟩ | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | ⟨_, _, rfl⟩ | rfl
+    · exact h
+    · exact h
+    · exact h
+    · exact h
+    · exact h
+    · exact h
+    · exact h
+    · exact h
+    · exact h
+    · unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext at h
+      dsimp only at h
+      (try split at h) <;> (try split at h) <;> exact h
+    · exact absurd rfl hbox
+    · exact h
+    · exact h
   unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at hbase
   dsimp only [core.option.Option.is_some, Bool.false_eq_true, ↓reduceIte] at hbase
   split at hbase
@@ -402,14 +425,14 @@ private theorem prim_admitted_ext_exit_none {ar ar' : BeamcCore.Opt.ssa_sym.sym.
           exact hother hr (Result.ok_injective hbase)
         · obtain ⟨_, -, hbase⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbase
           split at hbase
-          · rcases hop with rfl | rfl | ⟨_, _, _, rfl⟩ | rfl | rfl | rfl | rfl | rfl | rfl <;>
+          · rcases hop with rfl | rfl | ⟨_, _, _, rfl⟩ | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | ⟨_, _, rfl⟩ | rfl <;>
               (obtain ⟨r, hr, hbase⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbase
                exact hother hr (Result.ok_injective hbase))
           · obtain ⟨r, hr, hbase⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbase
             exact hother hr (Result.ok_injective hbase)
       · obtain ⟨_, -, hbase⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbase
         split at hbase
-        · rcases hop with rfl | rfl | ⟨_, _, _, rfl⟩ | rfl | rfl | rfl | rfl | rfl | rfl <;>
+        · rcases hop with rfl | rfl | ⟨_, _, _, rfl⟩ | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | ⟨_, _, rfl⟩ | rfl <;>
             (obtain ⟨r, hr, hbase⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbase
              exact hother hr (Result.ok_injective hbase))
         · obtain ⟨r, hr, hbase⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbase
@@ -420,6 +443,7 @@ private theorem prim_admitted_path_exit_none {ar ar' : BeamcCore.Opt.ssa_sym.sym
     {op : BeamcCore.Opt.ssa.PrimOp} {args : Slice U32} {s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym}
     (hop : op = .IsFunctionArity ∨ op = .HasMapFields ∨ (∃ sz idxs ip, op = .UpdateRecord sz idxs ip) ∨
       op = .MapGetElements ∨ op = .MapPutAssoc ∨ op = .MapPutExact ∨ op = .GetException ∨ op = .ReRaise ∨
+      op = .FloatFromTerm ∨ op = .FloatUnbox ∨ op = .FloatBox ∨ (∃ fop, fop ≠ .Sqrt ∧ op = .FloatArith fop) ∨
       op = .NifStart)
     (h : certcheck_mach.path_check.instr_sym ar f (.Prim ds op us none) args = ok (s3, ar')) :
     s3.exit = none := by
@@ -1170,7 +1194,7 @@ theorem prim_query_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.
               | some r =>
                 have _h11 : code = 11#u32 := by
                   rcases (BeamcProofs.SsaSym.Ext.prim_row_ok ho r rfl).2.2 with
-                    ⟨_, _, hbo⟩ | ⟨_, _, hbo⟩ | ⟨_, _, hbo⟩ | ⟨hc11, _, _⟩ | ⟨_, _, hbo⟩ | ⟨_, _, hbo⟩ | ⟨_, _, hbo⟩ | ⟨_, _, hbo⟩ | ⟨_, _, hbo⟩ <;>
+                    ⟨_, _, hbo⟩ | ⟨_, _, hbo⟩ | ⟨_, _, hbo⟩ | ⟨hc11, _, _⟩ | ⟨_, _, hbo⟩ | ⟨_, _, hbo⟩ | ⟨_, _, hbo⟩ | ⟨_, _, hbo⟩ | ⟨_, _, hbo⟩ | ⟨_, _, hbo⟩ | ⟨_, _, hbo⟩ | ⟨_, _, hbo⟩ | ⟨_, _, hbo⟩ <;>
                     try (simp [core.option.Option.is_some, hbo] at hb1)
                   exact hc11
                 obtain ⟨_, _, _, _, code', hins_k, -, hpk, -, -⟩ := key_prim hkey0 (hbop.symm.trans hopE)
@@ -1217,9 +1241,11 @@ theorem prim_query_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.
                   have hop7 : op = .IsFunctionArity ∨ op = .HasMapFields ∨
                       (∃ sz idxs ip, op = .UpdateRecord sz idxs ip) ∨ op = .MapGetElements ∨
                       op = .MapPutAssoc ∨ op = .MapPutExact ∨ op = .GetException ∨ op = .ReRaise ∨
-                      op = .NifStart := by
+                      op = .FloatFromTerm ∨ op = .FloatUnbox ∨ op = .FloatBox ∨
+                      (∃ fop, fop ≠ .Sqrt ∧ op = .FloatArith fop) ∨ op = .NifStart := by
                     rcases (BeamcProofs.SsaSym.Ext.prim_defs_ok_spec hb1).2 with
-                      ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩
+                      ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ |
+                      ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩
                     · exact .inl h
                     · exact .inr (.inl h)
                     · exact .inr (.inr (.inl h))
@@ -1228,7 +1254,11 @@ theorem prim_query_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.
                     · exact .inr (.inr (.inr (.inr (.inr (.inl h)))))
                     · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl h))))))
                     · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl h)))))))
-                    · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr h)))))))
+                    · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl h))))))))
+                    · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl h)))))))))
+                    · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl h))))))))))
+                    · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl h)))))))))))
+                    · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr h)))))))))))
                   rw [prim_admitted_ext_exit_none hop7 hsym'] at hex
                   cases hex
         | _ =>
@@ -1877,9 +1907,13 @@ theorem out_funArity (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
         have hc2 : prow.code = 2#u32 := (BeamcProofs.SsaSym.Ext.prim_row_ok hprow prow rfl).1
         have hqrow : prow.result = .Query := by
           rcases (BeamcProofs.SsaSym.Ext.prim_row_ok hprow prow rfl).2.2 with
-            ⟨_, h, _⟩ | ⟨_, h, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨_, h, _⟩
+            ⟨_, h, _⟩ | ⟨_, h, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨_, h, _⟩
           · exact h
           · exact h
+          · exact absurd he (by decide)
+          · exact absurd he (by decide)
+          · exact absurd he (by decide)
+          · exact absurd he (by decide)
           · exact absurd he (by decide)
           · exact absurd he (by decide)
           · exact absurd he (by decide)

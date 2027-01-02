@@ -46843,8 +46843,8 @@ def certcheck_mach.finish_barrier
     Visibility: public -/
 @[global_simps, irreducible]
 def mach_verify.linear.table.ADMITTED_PRIMS
-  : Array mach_verify.linear.table.AdmittedPrim 9#usize :=
-  Array.make 9#usize [
+  : Array mach_verify.linear.table.AdmittedPrim 13#usize :=
+  Array.make 13#usize [
     {
       code := 2#u32,
       result := mach_verify.linear.table.PrimResult.Query,
@@ -46897,6 +46897,34 @@ def mach_verify.linear.table.ADMITTED_PRIMS
     {
       code := 22#u32,
       result := (mach_verify.linear.table.PrimResult.XRegs 0#u32),
+      collects := false,
+      barrier := mach_verify.linear.table.BAR_PRIM,
+      branch_only := false
+    },
+    {
+      code := 24#u32,
+      result := (mach_verify.linear.table.PrimResult.XRegs 1#u32),
+      collects := false,
+      barrier := mach_verify.linear.table.BAR_PRIM,
+      branch_only := false
+    },
+    {
+      code := 25#u32,
+      result := (mach_verify.linear.table.PrimResult.XRegs 1#u32),
+      collects := false,
+      barrier := mach_verify.linear.table.BAR_PRIM,
+      branch_only := false
+    },
+    {
+      code := 26#u32,
+      result := (mach_verify.linear.table.PrimResult.XRegs 1#u32),
+      collects := true,
+      barrier := mach_verify.linear.table.BAR_PRIM,
+      branch_only := false
+    },
+    {
+      code := 27#u32,
+      result := (mach_verify.linear.table.PrimResult.XRegs 1#u32),
       collects := false,
       barrier := mach_verify.linear.table.BAR_PRIM,
       branch_only := false

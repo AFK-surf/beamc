@@ -410,9 +410,13 @@ theorem is_query_prim_code_spec {code : Std.U32}
     have hok := BeamcProofs.SsaSym.Ext.prim_row_ok ho r rfl
     cases hr : r.result with
     | Query =>
-      rcases hok.2.2 with ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨-, hx, -⟩ | ⟨-, hx, -⟩ | ⟨-, hx, -⟩ | ⟨-, hx, -⟩ | ⟨-, hx, -⟩ | ⟨-, hx, -⟩ | ⟨hc, -⟩
+      rcases hok.2.2 with ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨-, hx, -⟩ | ⟨-, hx, -⟩ | ⟨-, hx, -⟩ | ⟨-, hx, -⟩ | ⟨-, hx, -⟩ | ⟨-, hx, -⟩ | ⟨-, hx, -⟩ | ⟨-, hx, -⟩ | ⟨-, hx, -⟩ | ⟨-, hx, -⟩ | ⟨hc, -⟩
       · exact .inl hc
       · exact .inr (.inl hc)
+      · simp [hr] at hx
+      · simp [hr] at hx
+      · simp [hr] at hx
+      · simp [hr] at hx
       · simp [hr] at hx
       · simp [hr] at hx
       · simp [hr] at hx

@@ -826,6 +826,9 @@ fn admitted_prims_match_the_lean_spec() {
         (PrimOp::MapPutExact, PrimResult::XRegs(1)),
         (PrimOp::GetException, PrimResult::XRegs(3)),
         (PrimOp::ReRaise, PrimResult::XRegs(0)),
+        (PrimOp::FloatFromTerm, PrimResult::XRegs(1)),
+        (PrimOp::FloatUnbox, PrimResult::XRegs(1)),
+        (PrimOp::FloatArith(crate::ssa::FloatOp::Add), PrimResult::XRegs(1)),
         (PrimOp::NifStart, PrimResult::Query),
     ];
     assert_eq!(ADMITTED_PRIMS.len(), ops.len());
@@ -850,6 +853,9 @@ fn prim_codes_match_the_lean_row() {
         ("primMapPutExact", PrimOp::MapPutExact),
         ("primGetException", PrimOp::GetException),
         ("primReRaise", PrimOp::ReRaise),
+        ("primFloatFromTerm", PrimOp::FloatFromTerm),
+        ("primFloatUnbox", PrimOp::FloatUnbox),
+        ("primFloatArith", PrimOp::FloatArith(crate::ssa::FloatOp::Add)),
         ("primNifStart", PrimOp::NifStart),
     ] {
         let line = alloc::format!("def {name} : Nat := {}\n", crate::encode::prim_key(&op).0);

@@ -764,6 +764,9 @@ def primAdmitted : List Nat := [
   13, -- PrimOp::MapPutExact (P3)
   18, -- PrimOp::GetException (P2)
   22, -- PrimOp::ReRaise (P2)
+  24, -- PrimOp::FloatFromTerm (V1b)
+  25, -- PrimOp::FloatUnbox (V1b)
+  27, -- PrimOp::FloatArith (V1b)
   49, -- PrimOp::NifStart (V1b)
 ]
 

@@ -5463,6 +5463,43 @@ mod tests {
         assert!(matches!(run(&bare), Err(ERR_CALLRT)));
     }
 
+    /// The three admitted float primitives (`FloatFromTerm`, `FloatUnbox`, `FloatArith`)
+    /// each produce a `BAR_PRIM` barrier writing `ctx.x_regs[0]` under the `XRegs(1)` row contract.
+    #[test]
+    fn float_prims_produce_prim_barriers() {
+        use crate::ssa::{FloatOp, PrimOp};
+        let ri = reg_info(Target::LinuxX86_64);
+        for (op, n) in [
+            (PrimOp::FloatFromTerm, 1u64),
+            (PrimOp::FloatUnbox, 1),
+            (PrimOp::FloatArith(FloatOp::Mul), 2),
+        ] {
+            let mut m = dyn_fn(alloc::vec![
+                MachOp::PrimDesc { dst: ri.args[1], local: 0 },
+                MachOp::MovRI { dst: ri.args[2], imm: n },
+                MachOp::CallRt { sym: RtSym::Prim, safepoint: 0 },
+                MachOp::CmpRI { a: ri.cret, imm: 0 },
+                MachOp::Jcc { cond: Cond::Eq, label: 1 },
+            ]);
+            m.prims = alloc::vec![op.clone()];
+            let mut ar = Arena::new();
+            let out = produce(&mut ar, &m, Target::LinuxX86_64, 1, &[], &[]).unwrap();
+            let stp = out.segs[0].steps.iter().find(|x| matches!(x.kind, StepKind::Barrier { .. })).unwrap();
+            match &stp.kind {
+                StepKind::Barrier { op: b, imm, args, .. } => {
+                    assert_eq!((*b, args.len()), (crate::mach_verify::linear::table::BAR_PRIM, n as usize), "{op:?}");
+                    assert_eq!(imm, &crate::encode::prim_key(&op).1);
+                }
+                _ => unreachable!(),
+            }
+            let c = ar.intern(Node::Ctx);
+            let k = ar.imm(CTX_OFF_X_REGS as u64);
+            let want = alloc::vec![Loc::Mem { addr: ar.add(c, k, false), width: 8 }];
+            let got: Vec<Loc> = stp.writes.iter().filter(|w| w.val != NONE).map(|w| w.loc.clone()).collect();
+            assert_eq!(got, want, "{op:?}");
+        }
+    }
+
     /// An `XRegs(n)` primitive is a `B_PRIM` barrier that writes `ctx.x_regs[0..n]` and gives no
     /// register a value. Its exception check must be there, folded into the propagation block.
     #[test]

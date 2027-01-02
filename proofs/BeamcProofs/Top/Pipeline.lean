@@ -293,6 +293,7 @@ structure Image where
   /-- The `(size, indices)` payloads of `UpdateRecord` rows of `beamc_prim_table`, in row order (`IMAGE-DATA`,
   `programPrimPayloads`). -/
   primPayloads : List (Option (Nat × List Nat)) := []
+  primFloatArithPayloads : List (Option Nat) := []
   /-- The text offset of `beamc_xret` (`SYM_XRET`), the return trampoline of the boot frame and of
   x-entry calls; `none` if the object defines no such symbol. -/
   xret : Option Nat := none
@@ -539,6 +540,30 @@ noncomputable def programPrimPayloads (out : BeamcCore.Verify.encode.CompiledPro
     primPayloadsOf ((out.rodata.val.drop h.choose.1.val).take (h.choose.2.val - h.choose.1.val))
   else []
 
+/-- The `FloatOp` payload of row `r` of a `beamc_prim_table` (`PrimOp::FloatArith`, opcode 27). -/
+def primFloatArithAt (t : List Std.U8) (r : Nat) : Option Nat :=
+  let e := 8 + 16 * r
+  if rdv t e == 27 then
+    let off := rdv t (e + 4)
+    let len := rdv t (e + 8)
+    let p := 8 + 16 * rdv t 0 + off
+    if 4 ≤ len then some (rdv t p) else none
+  else none
+
+/-- The `FloatArith` payloads of the rows of a `beamc_prim_table`, in row order. -/
+def primFloatArithPayloadsOf (t : List Std.U8) : List (Option Nat) :=
+  (List.range (rdv t 0)).map fun r => primFloatArithAt t r
+
+/-- **The `FloatArith` payloads of a compiled program's `.rodata`** (`Image.primFloatArithPayloads`),
+read at the `beamc_prim_table` symbol. -/
+noncomputable def programPrimFloatArithPayloads (out : BeamcCore.Verify.encode.CompiledProgram) :
+    List (Option Nat) :=
+  open Classical in
+  if h : ∃ ab : Std.Usize × Std.Usize,
+      BeamcCore.Verify.encode.verify.meta.table out beamc_core.abi.SYM_PRIM_TABLE = ok (.Ok ab) then
+    primFloatArithPayloadsOf ((out.rodata.val.drop h.choose.1.val).take (h.choose.2.val - h.choose.1.val))
+  else []
+
 /-- **The certified run's image**: the validated `CompiledProgram` (`finish_checked`'s output)
 read as an `Image`. -/
 noncomputable def Image.ofProgram (out : BeamcCore.Verify.encode.CompiledProgram) : Image :=
@@ -547,6 +572,7 @@ noncomputable def Image.ofProgram (out : BeamcCore.Verify.encode.CompiledProgram
     localFuns := (localFunIndexedRows out).getD []
     prims := programPrims out
     primPayloads := programPrimPayloads out
+    primFloatArithPayloads := programPrimFloatArithPayloads out
     litProg := some out }
 
 /-- **The FunT index of function `g`'s closures in the object** (FUNINDEX-OF-IMAGE): the
@@ -566,6 +592,10 @@ def Image.primOf (obj : Image) (w : Nat) : Option Nat := obj.prims[w]?
 /-- **The `UpdateRecord` payload of a descriptor word in the object**. -/
 def Image.primUpdateRecordOf (obj : Image) (w : Nat) : Option (Nat × List Nat) :=
   (obj.primPayloads[w]?).join
+
+/-- **The `FloatArith` payload of a descriptor word in the object**. -/
+def Image.primFloatArithOf (obj : Image) (w : Nat) : Option Nat :=
+  (obj.primFloatArithPayloads[w]?).join
 
 /-- **The object's lambda table** (`LoadsImage.lambdas`): the x-entry of the lambda of module atom `m`
 and FunT index `index` with `arity` arguments and `n` captures, `none` when the object has no such

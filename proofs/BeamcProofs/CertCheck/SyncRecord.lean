@@ -1034,18 +1034,22 @@ private theorem barrier_prim_types_ok_fun_arity {f : BeamcCore.Opt.ssa.SsaFuncti
       rcases hc2 with hc2 | hc8 | hc49
       · left
         have : UScalar.cast .U32 (UScalar.cast .U64 code) = 2#u32 := by rw [← hhead, hc2]
-        rcases hok.2.2 with ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩
+        rcases hok.2.2 with ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩
         · exact hc
         all_goals (subst hc; simp at this)
       · right; left
         have : UScalar.cast .U32 (UScalar.cast .U64 code) = 8#u32 := by rw [← hhead, hc8]
-        rcases hok.2.2 with ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩
+        rcases hok.2.2 with ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩
         · subst hc; simp at this
         · exact hc
         all_goals (subst hc; simp at this)
       · right; right
         have : UScalar.cast .U32 (UScalar.cast .U64 code) = 49#u32 := by rw [← hhead, hc49]
-        rcases hok.2.2 with ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩
+        rcases hok.2.2 with ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩
+        · subst hc; simp at this
+        · subst hc; simp at this
+        · subst hc; simp at this
+        · subst hc; simp at this
         · subst hc; simp at this
         · subst hc; simp at this
         · subst hc; simp at this
@@ -1066,7 +1070,7 @@ private theorem barrier_prim_types_ok_fun_arity {f : BeamcCore.Opt.ssa.SsaFuncti
           cases this
       subst hexc
       have hlen : dsts.val.length = 1 := by
-        rcases (BeamcProofs.SsaSym.Ext.prim_defs_ok_spec hdefs).2 with ⟨-, hl⟩ | ⟨hx, -⟩ | ⟨⟨_, _, _, hx⟩, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩
+        rcases (BeamcProofs.SsaSym.Ext.prim_defs_ok_spec hdefs).2 with ⟨-, hl⟩ | ⟨hx, -⟩ | ⟨⟨_, _, _, hx⟩, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨⟨_, _, hx⟩, -⟩ | ⟨hx, -⟩
         · simpa [BeamcProofs.Ssa.deref_val] using hl
         all_goals cases hx
       unfold certcheck_mach.path_check.barrier_prim_types_ok at hbt
@@ -1107,7 +1111,7 @@ private theorem barrier_prim_types_ok_fun_arity {f : BeamcCore.Opt.ssa.SsaFuncti
           cases this
       subst hexc
       have hlen : dsts.val.length = 1 := by
-        rcases (BeamcProofs.SsaSym.Ext.prim_defs_ok_spec hdefs).2 with ⟨hx, -⟩ | ⟨-, hl⟩ | ⟨⟨_, _, _, hx⟩, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩
+        rcases (BeamcProofs.SsaSym.Ext.prim_defs_ok_spec hdefs).2 with ⟨hx, -⟩ | ⟨-, hl⟩ | ⟨⟨_, _, _, hx⟩, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨⟨_, _, hx⟩, -⟩ | ⟨hx, -⟩
         · cases hx
         · simpa [BeamcProofs.Ssa.deref_val] using hl
         all_goals cases hx
@@ -1119,7 +1123,7 @@ private theorem barrier_prim_types_ok_fun_arity {f : BeamcCore.Opt.ssa.SsaFuncti
           | cons _ _ => simp [hlst] at hlen
           | nil => exact ⟨x, rfl⟩
       exact ⟨dsts, args, d0, .inr (.inl rfl), hdv, (fun he => by rcases he with he | he <;> cases he), _, rfl, hdefs⟩
-    · have hop : op = .NifStart := (BeamcProofs.SsaSym.Ext.prim_key_admitted hpk).2.2.2.2.2.2.2.2 hcode
+    · have hop : op = .NifStart := (BeamcProofs.SsaSym.Ext.prim_key_admitted hpk).2.2.2.2.2.2.2.2.1 hcode
       subst hop
       have hexc : exc = none := by
         cases exc with
@@ -1129,7 +1133,11 @@ private theorem barrier_prim_types_ok_fun_arity {f : BeamcCore.Opt.ssa.SsaFuncti
           cases this
       subst hexc
       have hlen : dsts.val.length = 1 := by
-        rcases (BeamcProofs.SsaSym.Ext.prim_defs_ok_spec hdefs).2 with ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨⟨_, _, _, hx⟩, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨-, hl⟩
+        rcases (BeamcProofs.SsaSym.Ext.prim_defs_ok_spec hdefs).2 with ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨⟨_, _, _, hx⟩, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨⟨_, _, hx⟩, -⟩ | ⟨-, hl⟩
+        · cases hx
+        · cases hx
+        · cases hx
+        · cases hx
         · cases hx
         · cases hx
         · cases hx
@@ -1237,7 +1245,7 @@ private theorem instr_sym_ext_prim_unsupported {ar ar' : BeamcCore.Opt.ssa_sym.s
     {s : BeamcCore.Opt.ssa_sym.ssa.InstrSym}
     (hop : op = .IsFunctionArity ∨ op = .HasMapFields ∨ (∃ sz idxs ip, op = .UpdateRecord sz idxs ip) ∨
       op = .MapGetElements ∨ op = .MapPutAssoc ∨ op = .MapPutExact ∨ op = .GetException ∨ op = .ReRaise ∨
-      op = .NifStart)
+      op = .NifStart ∨ op = .FloatFromTerm ∨ ∃ fop, op = .FloatArith fop)
     (h : BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext ar f (.Prim dsts op pargs fl) args = ok (s, ar')) :
     s.kind = .Unsupported := by
   have hun : ∀ {k : BeamcCore.Opt.ssa_sym.ssa.Kind},
@@ -1249,7 +1257,7 @@ private theorem instr_sym_ext_prim_unsupported {ar ar' : BeamcCore.Opt.ssa_sym.s
     have := congrArg (fun p : BeamcCore.Opt.ssa_sym.ssa.InstrSym × BeamcCore.Opt.ssa_sym.sym.Arena => p.1.kind)
       (Result.ok_injective hk)
     exact this.symm
-  rcases hop with rfl | rfl | ⟨sz, idxs, ip, rfl⟩ | rfl | rfl | rfl | rfl | rfl | rfl <;>
+  rcases hop with rfl | rfl | ⟨sz, idxs, ip, rfl⟩ | rfl | rfl | rfl | rfl | rfl | rfl | rfl | ⟨fop, rfl⟩ <;>
     (unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext at h
      simp only [ite_self] at h
      unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
@@ -1399,7 +1407,7 @@ private theorem src_row_barrier_prim_bool {ar ar' arE : BeamcCore.Opt.ssa_sym.sy
           | false =>
             simp only [Bool.false_eq_true, ↓reduceIte] at hin
             have hku := instr_sym_ext_prim_unsupported
-              (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr rfl)))))))) hin
+              (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl rfl))))))))) hin
             rcases hbn_k with hk1 | hk1 <;> rw [hku] at hk1 <;> cases hk1
           | true =>
             simp only [↓reduceIte] at hin
@@ -1451,7 +1459,7 @@ private theorem src_row_barrier_prim_bool {ar ar' arE : BeamcCore.Opt.ssa_sym.sy
           simp only [Bool.false_eq_true, ↓reduceIte] at hin
           have hku := instr_sym_ext_prim_unsupported
             (by first | exact .inl rfl | exact .inr (.inl rfl) |
-              exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr rfl)))))))) hin
+              exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl rfl))))))))) hin
           rcases hbn_k with hk1 | hk1 <;> rw [hku] at hk1 <;> cases hk1
         | true =>
           simp only [↓reduceIte] at hin
@@ -1820,25 +1828,29 @@ private theorem src_taken_not_prim_query_val {ar ar' arE : BeamcCore.Opt.ssa_sym
           have hbp_t : bp = true := Result.ok_injective (hbp.symm.trans hb1)
           subst hbp_t
           simp only [↓reduceIte] at hin
-          obtain ⟨bm, -, hin⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hin
+          obtain ⟨bm, hbm, hin⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hin
           cases bm with
           | false =>
             simp only [Bool.false_eq_true, ↓reduceIte] at hin
-            have hop7 : op = .IsFunctionArity ∨ op = .HasMapFields ∨
-                (∃ sz idxs ip, op = .UpdateRecord sz idxs ip) ∨ op = .MapGetElements ∨
-                op = .MapPutAssoc ∨ op = .MapPutExact ∨ op = .GetException ∨ op = .ReRaise ∨
-                op = .NifStart := by
-              rcases hspec.2 with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩
-              · exact .inl h
-              · exact .inr (.inl h)
-              · exact .inr (.inr (.inl h))
-              · exact .inr (.inr (.inr (.inl h)))
-              · exact .inr (.inr (.inr (.inr (.inl h))))
-              · exact .inr (.inr (.inr (.inr (.inr (.inl h)))))
-              · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl h))))))
-              · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl h)))))))
-              · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr h)))))))
-            have hku := instr_sym_ext_prim_unsupported hop7 hin
+            have hnot_float : op ≠ .FloatBox ∧ op ≠ .FloatUnbox :=
+              ⟨fun h => by subst h; simp [certcheck_mach.path_check.map_prim_args_ok] at hbm,
+               fun h => by subst h; simp [certcheck_mach.path_check.map_prim_args_ok] at hbm⟩
+            have hku : (s3).kind = BeamcCore.Opt.ssa_sym.ssa.Kind.Unsupported := by
+              rcases hspec.2 with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ |
+                  ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨⟨_, -, h⟩, -⟩ | ⟨h, -⟩
+              · exact instr_sym_ext_prim_unsupported (.inl h) hin
+              · exact instr_sym_ext_prim_unsupported (.inr (.inl h)) hin
+              · exact instr_sym_ext_prim_unsupported (.inr (.inr (.inl h))) hin
+              · exact instr_sym_ext_prim_unsupported (.inr (.inr (.inr (.inl h)))) hin
+              · exact instr_sym_ext_prim_unsupported (.inr (.inr (.inr (.inr (.inl h))))) hin
+              · exact instr_sym_ext_prim_unsupported (.inr (.inr (.inr (.inr (.inr (.inl h)))))) hin
+              · exact instr_sym_ext_prim_unsupported (.inr (.inr (.inr (.inr (.inr (.inr (.inl h))))))) hin
+              · exact instr_sym_ext_prim_unsupported (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl h)))))))) hin
+              · exact instr_sym_ext_prim_unsupported (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl h)))))))))) hin
+              · exact absurd h hnot_float.2
+              · exact absurd h hnot_float.1
+              · exact instr_sym_ext_prim_unsupported (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨_, h⟩)))))))))) hin
+              · exact instr_sym_ext_prim_unsupported (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl h))))))))) hin
             rcases htk_k with htk_k | htk_k <;> rw [hku] at htk_k <;> cases htk_k
           | true =>
             simp only [↓reduceIte] at hin
@@ -1855,7 +1867,7 @@ private theorem src_taken_not_prim_query_val {ar ar' arE : BeamcCore.Opt.ssa_sym
             have hop_mge : op = .MapGetElements := by
               exact hspec.1 (by simpa [core.option.Option.is_some] using hfl_some)
             subst hop_mge
-            rcases hspec.2 with ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨⟨_, _, _, hx⟩, -⟩ | ⟨-, h1, h2⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩
+            rcases hspec.2 with ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨⟨_, _, _, hx⟩, -⟩ | ⟨-, h1, h2⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨hx, -⟩ | ⟨⟨_, _, hx⟩, -⟩ | ⟨hx, -⟩
             all_goals (try cases hx)
             simp only [BeamcProofs.Ssa.deref_val, hdl] at h1 h2
             omega

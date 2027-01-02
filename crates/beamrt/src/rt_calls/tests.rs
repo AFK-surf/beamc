@@ -374,6 +374,58 @@ fn handler_primitives_do_nothing_else() {
     });
 }
 
+/// `RowSem.prim` (float): `FloatFromTerm` (24), `FloatUnbox` (25), `FloatBox` (26), and
+/// `FloatArith` (27) operate on IEEE-754 f64 bits in `x0` (and `x1` for binary ops) or raise
+/// `error:badarith` with no events and no world change.
+#[test]
+fn float_primitives_do_nothing_else() {
+    in_a_process_alone("rt_calls::tests::float_primitives_do_nothing_else", |p| {
+        static TABLE: [u32; 19] = [
+            4, 0,
+            24, 0, 0, 0, // 0: FloatFromTerm
+            25, 0, 0, 0, // 1: FloatUnbox
+            26, 0, 0, 0, // 2: FloatBox
+            27, 0, 4, 0, // 3: FloatArith(Mul)
+            2,           // FloatOp::Mul
+        ];
+        crate::prim::set_prim_table(TABLE.as_ptr() as usize);
+        let other = furnish(p);
+        signals_waiting(p, other);
+        let prim = beamrt_prim_thunk as *const ();
+
+        // FloatFromTerm: int -> bits; atom -> badarith.
+        p.set_x(0, Eterm::small(3));
+        assert_eq!(quiet(p, "Prim", prim, [0, 1, 0], &[], &[]), 1);
+        assert_eq!(p.ctx.x_regs[0], 3.0f64.to_bits());
+        p.set_x(0, Eterm::OK);
+        assert_eq!(quiet(p, "Prim", prim, [0, 1, 0], &[], &[]), 0);
+        assert_eq!(raised(p), (abi::EXC_ERROR, "badarith".into()));
+
+        // FloatBox: bits -> boxed float term; FloatUnbox: boxed float -> bits; atom -> badarith.
+        p.ctx.x_regs[0] = 2.5f64.to_bits();
+        assert_eq!(quiet(p, "Prim", prim, [2, 1, 0], &[], &[]), 1);
+        let boxed = p.x(0);
+        assert!(boxed.is_float());
+        assert_eq!(boxed.float_value().to_bits(), 2.5f64.to_bits());
+        p.set_x(0, boxed);
+        assert_eq!(quiet(p, "Prim", prim, [1, 1, 0], &[], &[]), 1);
+        assert_eq!(p.ctx.x_regs[0], 2.5f64.to_bits());
+        p.set_x(0, Eterm::OK);
+        assert_eq!(quiet(p, "Prim", prim, [1, 1, 0], &[], &[]), 0);
+        assert_eq!(raised(p), (abi::EXC_ERROR, "badarith".into()));
+
+        // FloatArith(Mul): finite -> bits; non-finite (Inf * 1.0) -> badarith.
+        p.ctx.x_regs[0] = 2.5f64.to_bits();
+        p.ctx.x_regs[1] = 4.0f64.to_bits();
+        assert_eq!(quiet(p, "Prim", prim, [3, 2, 0], &[], &[]), 1);
+        assert_eq!(p.ctx.x_regs[0], 10.0f64.to_bits());
+        p.ctx.x_regs[0] = f64::INFINITY.to_bits();
+        p.ctx.x_regs[1] = 1.0f64.to_bits();
+        assert_eq!(quiet(p, "Prim", prim, [3, 2, 0], &[], &[]), 0);
+        assert_eq!(raised(p), (abi::EXC_ERROR, "badarith".into()));
+    });
+}
+
 /// `RowSem.grow`.
 #[test]
 fn grow_does_nothing_else() {
