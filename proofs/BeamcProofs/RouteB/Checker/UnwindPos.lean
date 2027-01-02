@@ -456,7 +456,8 @@ theorem unwPos_prim {L k : Nat} {σs : State World} {sf : U32} (hin : InLen R.T.
     rcases Nat.lt_or_ge i0 k with hlt | hge
     · have hin_k : InLen R.T.len k := hin.le (Nat.le_succ k)
       obtain ⟨-, hc_none, -⟩ := MacroWindow.handler_state hW (τ := EmptyWire.trajOf R) hin_k hlt (by omega) hr hz
-      unfold MachEv.AbiTable.calleeAt at hc_none
+      change P.tbl.calleeAt P.prog (R.T.st k).func (R.T.st k).m.pc = none at hc_none
+      rw [MachEv.AbiTable.calleeAt] at hc_none
       simp [hop] at hc_none
     · rcases Nat.lt_or_ge i0 (k + 1) with hlt1 | hge1
       · obtain rfl : i0 = k := by omega
