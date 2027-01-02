@@ -479,17 +479,18 @@ theorem sil_readableSub {Ls : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction}
       dsimp only
       rw [hnd_eq]
     · exact absurd np (BeamcProofs.SsaSym.Ext.takenExc_pairs he)
-    · exact absurd np (by
-        obtain ⟨-, -, key, r, ar3, psMid, w1, -, hpb, -, hbo⟩ := hp
-        have hnp1 := BeamcProofs.SsaSym.Ext.pair_barrier_next hpb
-        have h2 : _ = psMid.next_pair := by
-          rcases hbo with ⟨-, hbo⟩ | ⟨-, hbo⟩
-          · exact BeamcProofs.SsaSym.Ext.prim_bo_row_next_pair hbo
-          · exact BeamcProofs.SsaSym.Ext.bs_start_bo_row_next_pair hbo
-        intro hnp
-        have hnpv := congrArg UScalar.val hnp
+    · exfalso
+      obtain ⟨-, -, key, r, ar3, psMid, w1, -, hpb, -, hbo⟩ := hp
+      have hnp1 := BeamcProofs.SsaSym.Ext.pair_barrier_next hpb
+      rcases hbo with ⟨-, hbo⟩ | ⟨-, hbo⟩
+      · have h2 := BeamcProofs.SsaSym.Ext.prim_bo_row_next_pair hbo
+        have hnpv := congrArg UScalar.val np
         have h2v := congrArg UScalar.val h2
-        omega)
+        omega
+      · have h2 := BeamcProofs.SsaSym.Ext.bs_start_bo_row_next_pair hbo
+        have hnpv := congrArg UScalar.val np
+        have h2v := congrArg UScalar.val h2
+        omega
   | term bu n arm hb ht h bind _ _ ih =>
     obtain ⟨_, -, -, hbp, -⟩ := BeamcProofs.SsaSym.Ext.bind_params_spec bind
     have htr := src_term_edge_readableSub hb ht h
