@@ -143,7 +143,7 @@ theorem read_uses_spec
         obtain ⟨_, u, hu, _⟩ := hf1 uses.val.length a1.val[uses.val.length] (List.getElem?_eq_getElem hlt)
         have := (List.getElem?_eq_some_iff.mp hu).1
         omega
-      exact ⟨Nat.le_antisymm hle_u hle_a, hf1⟩
+      exact ⟨rfl, Nat.le_antisymm hle_u hle_a, hf1⟩
 
 private theorem bind_ok_2 {α β γ} {x : Result (α × β)}
     {f : α → β → Result γ} {r : γ}
@@ -189,9 +189,9 @@ theorem write_defs_spec
         rw [bind_eq_ok] at hv1'; obtain ⟨⟨_, back⟩, hmut, hv1'⟩ := hv1'
         have hback := Result.ok_injective hv1'
         subst hback
-        have hset : (back node).val = v1.val.set i3u.val node :=
+        have hset : (back node).val = v1.env.val.set i3u.val node :=
           (BeamcProofs.CertCheck.ArenaFactsOk.vec_index_mut_get hmut).2.2 node
-        have hlt3 : i3u.val < v1.val.length :=
+        have hlt3 : i3u.val < v1.env.val.length :=
           (BeamcProofs.CertCheck.ArenaFactsOk.vec_index_mut_get hmut).1
         refine ⟨by rw [hset, List.length_set, hlen1], fun u w hu => ?_⟩
         rw [hset] at hu
@@ -666,13 +666,13 @@ theorem write_single_def_hit
         rw [bind_eq_ok] at hv1'; obtain ⟨⟨_, back⟩, hmut, hv1'⟩ := hv1'
         have hback := Result.ok_injective hv1'
         subst hback
-        have hset : (back nd).val = v1.val.set i3u.val nd :=
+        have hset : (back nd).val = v1.env.val.set i3u.val nd :=
           (BeamcProofs.CertCheck.ArenaFactsOk.vec_index_mut_get hmut).2.2 nd
         refine ⟨by rw [hset, List.length_set, hlen1], fun _ w hw => ?_⟩
         rw [hset, hi3u_val, List.getElem?_set_self (by omega)] at hw
         exact (Option.some.inj hw).symm
       · exfalso
-        have : v1.val.length ≤ i1u.val := by simpa [alloc.vec.Vec.len] using hge
+        have : v1.env.val.length ≤ i1u.val := by simpa [alloc.vec.Vec.len] using hge
         omega
     · nomatch Result.ok_injective step
   · rintro ⟨v1, i1⟩ r ⟨_, hinv1⟩ step
@@ -708,7 +708,7 @@ theorem SmfExecAt.step_pure_def
     (hdefs : defs.val = [(dst, node)])
     (hlt : dst.val < sm.env.val.length)
     (hnode_lt : node.val < ar'.nodes.val.length)
-    (hloop : certcheck_mach.path_check.smf_step_pure_loop1 sm.env defs 0#usize = ok env')
+    (hloop : certcheck_mach.path_check.smf_step_pure_loop1 sm defs 0#usize = ok { sm with env := env' })
     (hidx : idx'.val = sm.idx.val + 1)
     (hval : nodeOrig ar' node ≠ ssa_sym.sym.NONE →
       ∀ v, ev (nodeOrig ar' node) = some v → v = val)
@@ -1399,14 +1399,14 @@ theorem advance_smf_after_branch_loop0_denote
       b.instrs.val[sm.idx.val]? = some ins →
       ssa.verify.instr_uses ins (alloc.vec.Vec.new ValId) = ok uses →
       certcheck_mach.path_check.smf_step_pure_loop0
-        sm.env uses (alloc.vec.Vec.new Std.U32) false 0#usize = ok (args, false) →
+        sm uses (alloc.vec.Vec.new Std.U32) false 0#usize = ok (sm, args, false) →
       certcheck_mach.path_check.instr_sym a f ins (alloc.vec.Vec.deref args) = ok (isym, a') →
       a'.overflow = false →
       isym.kind = .Pure →
       isym.fails = ssa_sym.sym.NONE →
       isym.exit = none →
       certcheck_mach.path_check.smf_step_pure_loop1
-        sm.env isym.defs 0#usize = ok env' →
+        sm isym.defs 0#usize = ok { sm with env := env' } →
       idx'.val = sm.idx.val + 1 →
       SmfDenoteAt runtime p m f base entry pc E a' { sm with idx := idx', env := env' } ∧
         a'.nodes.val.length ≤ 2 ^ 20 ∧ (BeamcProofs.SsaSym.Ext.absArena a').WF)
