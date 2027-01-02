@@ -818,22 +818,36 @@ theorem raised_entry (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : CutCt
   obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ := raisedAt_exc h2 h
   rcases hcb_cd with ⟨d, m, fn, xs, t, hc⟩ | ⟨ds, fn, xs, t, hc⟩ <;>
   · obtain rfl := Option.some.inj (hc.symm.trans hins)
-    rcases tk with ⟨-, -, key, _, _, _, _, _, hkey, hpb, -⟩ | ⟨-, -, key, _, _, _, _, hkey', -, -, his', -⟩
+    rcases tk with ⟨-, -, key, _, _, _, _, _, hkey, hpb, -⟩ | ⟨-, -, key, _, _, _, _, hkey', -, -, hor'⟩
     swap
     · exfalso
-      unfold certcheck_mach.path_check.is_prim_branch_only at his'
-      split at his'
-      · rename_i hk1
-        unfold certcheck_mach.path_check.barrier_key at hkey'
-        obtain ⟨_, -, hb1'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey'
-        obtain ⟨_, -, hb2'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1'
-        obtain ⟨_, -, hb3'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb2'
-        have := Option.some.inj (Result.ok_injective hb3')
-        rw [← this] at hk1
-        simp only [certcheck_mach.path_check.B_PRIM, certcheck_mach.path_check.B_CALL_BIF,
-          certcheck_mach.path_check.B_CALL_DIRECT] at hk1
-        exact absurd hk1 (by decide)
-      · exact absurd (Result.ok_injective his') (by decide)
+      rcases hor' with ⟨his', -⟩ | ⟨his', -⟩
+      · unfold certcheck_mach.path_check.is_prim_branch_only at his'
+        split at his'
+        · rename_i hk1
+          unfold certcheck_mach.path_check.barrier_key at hkey'
+          obtain ⟨_, -, hb1'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey'
+          obtain ⟨_, -, hb2'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1'
+          obtain ⟨_, -, hb3'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb2'
+          have := Option.some.inj (Result.ok_injective hb3')
+          rw [← this] at hk1
+          simp only [certcheck_mach.path_check.B_PRIM, certcheck_mach.path_check.B_CALL_BIF,
+            certcheck_mach.path_check.B_CALL_DIRECT] at hk1
+          exact absurd hk1 (by decide)
+        · exact absurd (Result.ok_injective his') (by decide)
+      · unfold certcheck_mach.path_check.is_bs_start_branch_only at his'
+        split at his'
+        · rename_i hk1
+          unfold certcheck_mach.path_check.barrier_key at hkey'
+          obtain ⟨_, -, hb1'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey'
+          obtain ⟨_, -, hb2'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1'
+          obtain ⟨_, -, hb3'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb2'
+          have := Option.some.inj (Result.ok_injective hb3')
+          rw [← this] at hk1
+          simp only [certcheck_mach.path_check.B_BS_START, certcheck_mach.path_check.B_CALL_BIF,
+            certcheck_mach.path_check.B_CALL_DIRECT] at hk1
+          exact absurd hk1 (by decide)
+        · exact absurd (Result.ok_injective his') (by decide)
     obtain ⟨z', t', a', hstep, hl, -⟩ := id h
     obtain ⟨-, -, -, -, -, frv⟩ := raisedAt_step hstep hl
     exact bif_entry R gcG hA ht hpc hsg hi hte hs h1 h2 hc hkey hpb (fun _ => Nat.le_of_eq frv.symm) hn
