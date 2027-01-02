@@ -834,7 +834,7 @@ theorem handler_land (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i : Nat}
   have hcond8 : (τ.st (i + 8)).m.condition .Eq = some true := by
     rw [e8]; simp only [MState.condition, MState.setFlags, MState.adv, cmpCond]
     rw [hP.cret, hret7, hchk_bv]; simp
-  obtain ⟨-, -, e9⟩ := local_step_jccTaken (by rw [f8]; exact hops) ho8 hcond8 (τ.step (i + 8) (hin.le (by omega)))
+  obtain ⟨q9, hq9, e9⟩ := local_step_jccTaken (by rw [f8]; exact hops) ho8 hcond8 (τ.step (i + 8) (hin.le (by omega)))
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, p2⟩
   · rw [e9, e8, e7, e6, e5, e4, e3, e2]
   · rw [e9, e8, e7, e6, e5, e4, e3, e2]
