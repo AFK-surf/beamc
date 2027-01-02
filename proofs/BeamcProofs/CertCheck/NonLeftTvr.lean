@@ -567,4 +567,74 @@ theorem termsInEnv_of_env_keep {X : CutCtx World} {pi : Std.Usize}
   · exact .inl (henv v.val w.val h1)
   · exact .inr (hrd v.val h2)
 
+/-- A `tgt_event` on `.Gc`, `.Branch`, or `.Barrier` only introduces `.Val` nodes into
+`st2.terms` from `st.terms` (with the same `.Val v` node) or from the newly pushed barrier's
+`results` (`bar ∈ ps1.bars.val`). -/
+theorem tgt_event_terms_val_origin (R : BeamcProofs.SsaSym.W.Reads)
+    {s : opt_verify.seg.Segment} {choices : Aeneas.Std.Slice Std.U32}
+    {y : BeamcProofs.RouteB.Checker.Walk.WState}
+    {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st st2 : certcheck_mach.MState} {ps ps1 : certcheck_mach.path_check.P}
+    {cur cur2 : certcheck_mach.Cursor} {ev : certcheck_mach.Ev}
+    (hi : BeamcProofs.RouteB.Checker.Walk.Iter s choices y (ar, st, cur, ev, false))
+    (hte : certcheck_mach.path_check.tgt_event ar s st ps cur ev =
+      ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2))
+    (hMvY : ∀ m ∈ y.2.1.moved.val, m.1.val ≤ y.2.1.epoch.val)
+    (bm : BeamcProofs.CertCheck.SegStep.BelowM (y.1, y.2.1))
+    (hno2 : ar2.overflow = false)
+    (htB : ∀ step op imm args vals ar1 (res : alloc.vec.Vec Std.U32) terms arB stB psMid psAsp,
+      ev = .Barrier step op imm args →
+      EventBarrier.BarParts ar s st ps cur step vals ar1 res terms arB stB cur2 →
+      psMid.src_proj_words.val = [] →
+      certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) →
+      (∀ t ∈ stB.terms.val, t.val < arB.nodes.val.length) ∧
+      (∀ t ∈ stB.terms.val, ∀ u, arB.nodes.val[t.val]? = some (.Val u) →
+        (t ∈ st.terms.val ∧ ar.nodes.val[t.val]? = some (.Val u)) ∨ t ∈ res.val))
+    {w : Std.U32} {v : Std.U32}
+    (hw : w ∈ st2.terms.val) (hval : ar2.nodes.val[w.val]? = some (.Val v)) :
+    (w ∈ st.terms.val ∧ ar.nodes.val[w.val]? = some (.Val v)) ∨
+      ∃ bar ∈ ps1.bars.val, w ∈ bar.results.val := by
+  cases ev with
+  | Bad c => simp [certcheck_mach.path_check.tgt_event] at hte
+  | Fail c => simp [certcheck_mach.path_check.tgt_event] at hte
+  | End => simp [certcheck_mach.path_check.tgt_event] at hte
+  | Branch cond ch tgt =>
+    unfold certcheck_mach.path_check.tgt_event at hte
+    simp only at hte
+    have e : ar2 = ar ∧ st2 = st := by
+      repeat (first
+        | (obtain ⟨_, -, hte⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hte)
+        | (split at hte <;> try (simp at hte)))
+      have h' := Result.ok_injective hte
+      simp only [Prod.mk.injEq] at h'
+      exact ⟨h'.2.1.symm, h'.2.2.1.symm⟩
+    exact .inl ⟨by rwa [← e.2], by rwa [← e.1]⟩
+  | Gc k =>
+    obtain ⟨har, hst⟩ := tgt_event_gc_eq hte
+    exact .inl ⟨by rwa [← hst], by rwa [← har]⟩
+  | Barrier step op imm args =>
+    obtain ⟨vals, ar1, res, terms, arB, stB, psMid, psAsp, bp, hpw0, hasp⟩ :=
+      EventBarrier.barParts_of hte
+    obtain ⟨htInB, hsubB⟩ := htB step op imm args vals ar1 res terms arB stB psMid psAsp rfl bp hpw0 hasp
+    have hwB : w ∈ stB.terms.val :=
+      BeamcProofs.CertCheck.TermsVal.terms_val_of_apply_src_projs hasp hno2 htInB hpw0 hw hval
+    have hpreB : arB.nodes.val <+: ar2.nodes.val :=
+      (BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp).1
+    have hvalB : arB.nodes.val[w.val]? = some (.Val v) := by
+      have hltB := htInB w hwB
+      cases hg : arB.nodes.val[w.val]? with
+      | none => rw [List.getElem?_eq_none_iff] at hg; omega
+      | some n =>
+        have := BeamcProofs.CertCheck.AddSound.prefix_getElem? hpreB hg
+        rw [hval] at this; cases this; rfl
+    rcases hsubB w hwB v hvalB with h0 | hres
+    · exact .inl h0
+    · obtain ⟨_, _, res', _, -, -, -, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
+      exact .inr ⟨{ step, op, imm, args, results := res', epoch := st.epoch }, by rw [hbars]; simp,
+        by
+          have hbar_res : res' = res := by
+            have := congrArg (·.2.2.2.2.2.2.2) bp
+            simp_all
+          rwa [hbar_res]⟩
+
 end BeamcProofs.CertCheck.CutWalk
