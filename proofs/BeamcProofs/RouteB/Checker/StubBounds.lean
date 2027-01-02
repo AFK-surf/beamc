@@ -237,7 +237,7 @@ private theorem tramp_window_info (hP : ProducerOf P) {τ : Traj (edgeW P mabi) 
     rw [hfn, hpc, at_, hmf, hq]; exact h1
   rcases Nat.lt_or_ge k (i + 2) with h | h
   · obtain rfl : k = i + 1 := by omega
-    refine ⟨fun he => by omega, fun sb ⟨_, _, hop, -⟩ => ?_⟩
+    refine ⟨fun he => by omega, fun sb ⟨_, _, hop, _⟩ => ?_⟩
     unfold opOf at hop; rw [o1] at hop; cases hop
   obtain ⟨-, e2⟩ := BeamcProofs.RouteB.E2.step_cmpRI o1 (τ.step (i + 1) (hin.le (by omega)))
   have f2 : (τ.st (i + 2)).func = (τ.st i).func := by rw [e2]; exact hfn
@@ -273,7 +273,7 @@ private theorem tramp_window_info (hP : ProducerOf P) {τ : Traj (edgeW P mabi) 
     rw [f3, p3, at_]; exact hlab
   rcases Nat.lt_or_ge k (i + 4) with h | h
   · obtain rfl : k = i + 3 := by omega
-    refine ⟨fun he => by omega, fun sb ⟨_, _, hop, -⟩ => ?_⟩
+    refine ⟨fun he => by omega, fun sb ⟨_, _, hop, _⟩ => ?_⟩
     unfold opOf at hop; rw [o3] at hop; cases hop
   have e4 := step_of_label (f3 ▸ hops) (by rw [p3]; exact hlab) (τ.step (i + 3) (hin.le (by omega)))
   have f4 : (τ.st (i + 4)).func = (τ.st i).func := by rw [e4]; exact f3
@@ -282,7 +282,7 @@ private theorem tramp_window_info (hP : ProducerOf P) {τ : Traj (edgeW P mabi) 
     rw [f4, p4, at_, hmf]; exact hm
   rcases Nat.lt_or_ge k (i + 5) with h | h
   · obtain rfl : k = i + 4 := by omega
-    refine ⟨fun he => by omega, fun sb ⟨_, _, hop, -⟩ => ?_⟩
+    refine ⟨fun he => by omega, fun sb ⟨_, _, hop, _⟩ => ?_⟩
     unfold opOf at hop; rw [o4] at hop; cases hop
   have e5 := step_of_movRI (f4 ▸ hops) (by rw [p4, hmf]; exact hm) (τ.step (i + 4) (hin.le (by omega)))
   have f5 : (τ.st (i + 5)).func = (τ.st i).func := by rw [e5]; exact f4
@@ -322,30 +322,29 @@ theorem falls_of_pos (hP : ProducerOf P) (tbl : ∀ g, g < P.nfun → TableOf P 
   · exact absurd h out
   · -- the check after a resolver
     exfalso
-    obtain ⟨i0, h1, h2, hr, -⟩ := h
-    obtain ⟨-, hf, hpc, op, ho, h⟩ := resolver_at hP hin hr h1 h2
-    cases Option.some.inj (ho.symm.trans hop)
-    obtain ⟨rfl, l', h⟩ : i = i0 + 2 ∧ ∃ l', beamc_core.mach.MachOp.Jcc cc l = .Jcc .Eq l' := by
-      rcases h with ⟨-, _, _, h⟩ | h | ⟨-, ⟨_, _, h⟩ | ⟨_, h⟩⟩
-      · cases h
-      · exact h
-      · cases h
-      · cases h
-    cases h
-    obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st i0).func]? = some ops := by
-      cases hf' : P.prog.funcs[(τ.st i0).func]? with
-      | some ops => exact ⟨ops, rfl⟩
-      | none => rw [hf] at ho; simp [MachEv.Prog.opAt, hf'] at ho
-    have hmf := hP.ops _ _ hops
-    subst hmf
-    obtain ⟨⟨-, q, hq, hsh⟩, -⟩ := hr
-    have hj : (P.W (τ.st i0).func).mf.ops.val[q.val + 2]? = some (.Jcc .Eq l) := by
-      rw [hf, hpc, hq] at ho
-      simpa [MachEv.Prog.opAt, hops] using ho
-    rw [hf] at hst
-    exact noStub_of_prop_or_tramp (hsh.elim (fun h => resolver_prop h hj) fun h => .inl (tail_prop h hj)) hj hst
-  · obtain ⟨i0, h1, h2, htr⟩ := h
-    exact ((tramp_window_info hP hin htr h1 h2).2 sb ⟨cc, l, hop, hst⟩).elim
+    rcases h with ⟨i0, h1, h2, hr, -⟩ | ⟨i0, h1, h2, htr⟩
+    · obtain ⟨-, hf, hpc, op, ho, h⟩ := resolver_at hP hin hr h1 h2
+      cases Option.some.inj (ho.symm.trans hop)
+      obtain ⟨rfl, l', h⟩ : i = i0 + 2 ∧ ∃ l', beamc_core.mach.MachOp.Jcc cc l = .Jcc .Eq l' := by
+        rcases h with ⟨-, _, _, h⟩ | h | ⟨-, ⟨_, _, h⟩ | ⟨_, h⟩⟩
+        · cases h
+        · exact h
+        · cases h
+        · cases h
+      cases h
+      obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st i0).func]? = some ops := by
+        cases hf' : P.prog.funcs[(τ.st i0).func]? with
+        | some ops => exact ⟨ops, rfl⟩
+        | none => rw [hf] at ho; simp [MachEv.Prog.opAt, hf'] at ho
+      have hmf := hP.ops _ _ hops
+      subst hmf
+      obtain ⟨⟨-, q, hq, hsh⟩, -⟩ := hr
+      have hj : (P.W (τ.st i0).func).mf.ops.val[q.val + 2]? = some (.Jcc .Eq l) := by
+        rw [hf, hpc, hq] at ho
+        simpa [MachEv.Prog.opAt, hops] using ho
+      rw [hf] at hst
+      exact noStub_of_prop_or_tramp (hsh.elim (fun h => resolver_prop h hj) fun h => .inl (tail_prop h hj)) hj hst
+    · exact ((tramp_window_info hP hin htr h1 h2).2 sb ⟨cc, l, hop, hst⟩).elim
 
 /-- **Inside a cold stub the run is at no branch, no call of a function, no frame exit and no end**, and its runtime call
 is a yield, an allocation or a stack growth. -/
