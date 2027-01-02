@@ -420,4 +420,28 @@ theorem bsStart_sp_args_one :
 theorem atomTrue_eq_ofNat75 : MachEv.atomTrue = BitVec.ofNat 64 75 := by
   unfold MachEv.atomTrue; decide
 
+/-- `MachEv.atomTrue` represents `.atom 1` in any heap view. -/
+theorem atomTrue_laneRepr {view : HeapView} :
+    LaneRepr view .Term MachEv.atomTrue (.atom 1) := by
+  have heq : MachEv.atomTrue = BitVec.ofNat 64 (encodeAtom 1).toNat := by
+    unfold MachEv.atomTrue encodeAtom; decide
+  rw [heq]
+  exact fullRepr_atom (by decide)
+
+/-- `MachEv.atomFalse` represents `.atom 0` in any heap view. -/
+theorem atomFalse_laneRepr {view : HeapView} :
+    LaneRepr view .Term MachEv.atomFalse (.atom 0) := by
+  have heq : MachEv.atomFalse = BitVec.ofNat 64 (encodeAtom 0).toNat := by
+    unfold MachEv.atomFalse encodeAtom; decide
+  rw [heq]
+  exact fullRepr_atom (by decide)
+
+/-- Any return word of `BsStartMatch` represents a `.Term` (`atomTrue` or `atomFalse`). -/
+theorem bsStart_ret_laneRepr {view : HeapView} {w : BitVec 64}
+    (h : w = MachEv.atomTrue ∨ w = MachEv.atomFalse) :
+    ∃ v, LaneRepr view .Term w v := by
+  rcases h with rfl | rfl
+  · exact ⟨.atom 1, atomTrue_laneRepr⟩
+  · exact ⟨.atom 0, atomFalse_laneRepr⟩
+
 end BeamcProofs.RouteB.Checker.RtOutBs
