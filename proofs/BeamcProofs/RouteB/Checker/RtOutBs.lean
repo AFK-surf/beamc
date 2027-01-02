@@ -918,7 +918,8 @@ theorem bsStart_src_step_of_row {X : BeamcProofs.CertCheck.CutWalk.CutCtx World}
     (hb : X.f.blocks.val[b]? = some sb) (md : σ.currentModule = X.m)
     (pc : σ.frame.point.pc = BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base b + k)
     (hk : sb.instrs.val[k]? = some (.Prim ds .BsStartMatch pa (some fail)))
-    (hd : ds.val = [d]) (hpa : pa.val = [src]) :
+    (hd : ds.val = [d]) (hpa : pa.val = [src])
+    (hnoExc : BeamcProofs.Opt.Extracted.CoreToFullSsa.exceptionTarget X.f X.base fail = none) :
     ∃ ex, BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal.continuation X.f X.base (some fail) = some ex ∧
       BeamcProofs.Spec.FullSsa.step X.runtime X.code σ =
         BeamcProofs.Spec.FullSsa.exec X.runtime X.code σ
@@ -936,7 +937,8 @@ theorem bsStart_src_step_of_row {X : BeamcProofs.CertCheck.CutWalk.CutCtx World}
     BeamcProofs.Opt.Extracted.CoreToFullSsa.prim,
     BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock,
     BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive,
-    Bind.bind, Option.bind, hd, hpa] at lowered
+    BeamcProofs.Opt.Extracted.CoreToFullSsa.rawFailure,
+    hnoExc, Bind.bind, Option.bind, hd, hpa] at lowered
   cases hc : BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal.continuation X.f X.base (some fail) with
   | none => rw [hc] at lowered; cases lowered
   | some ex =>
