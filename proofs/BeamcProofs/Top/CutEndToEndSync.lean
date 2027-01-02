@@ -11069,8 +11069,8 @@ theorem quietClose_relR_drain
     rcases Nat.eq_zero_or_pos k with hk0 | hpos
     · subst hk0
       cases pref
-      obtain ⟨hpt, hwt, _⟩ := pair_resumableSyncOf_drain_any_wait prefixSteps quiet covered pair0
-        (hpairNoBoot pair0)
+      have hnb0 := hpairNoBoot pair0
+      obtain ⟨hpt, hwt, _⟩ := pair_resumableSyncOf_drain_any_wait prefixSteps quiet covered pair0 hnb0
       obtain ⟨_, _, entry, srcR, _, hrel⟩ := pair0
       have hpairs : PairsSync runtime commutes drainPrefix lifted start booted landed
           (fun a b => LiftMixed.StatesAgree core lifted a b ∨
@@ -11104,7 +11104,7 @@ theorem quietClose_relR_drain
           let entry' : rc.Entry (drainState s0 pending w') (drainState t0 pending w') :=
             ⟨.drain srcSyncR hsync, Or.inl ⟨Or.inr (waitPair_drainState hwait), .drain tgtSyncR hsyncT⟩⟩
           exact (rc.hop entry').initial
-        · exact absurd hb (hpairNoBoot pair0)
+        · exact absurd hb hnb0
       exact ⟨hpt, hwt, quietCloseRel_of_rel hrelD⟩
     · by_cases hqEv : eraseInternalEvents events = []
       · have hrawQ : eraseInternalEvents raw = [] := span.same.symm.trans hqEv
