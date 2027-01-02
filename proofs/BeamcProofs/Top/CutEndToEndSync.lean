@@ -6595,4 +6595,83 @@ theorem nativeRefinesCut_of_followed_prog_weak
     valid runtimeLinked hs ht harch hprogP htbl hruntime hcode hf0Adm srcStart boot outer howedNil rel0
     hguard F mf rf hprog safeLow safe safeCanon safeCutFold hcsMid
 
+/-- `FullMachine.unwind` returning `.done` never reads or writes `process.mailbox` or
+`process.world`, so it is preserved identically under `drainProc`. -/
+theorem unwind_done_drain
+    {proc : Process World} {exc : Exception} {fr : FullMachine.Frame}
+    {stk : List FullMachine.Continuation} {ev : Trace} {final : Final}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hdone : FullMachine.unwind proc exc fr stk = .done ev final) :
+    FullMachine.unwind (drainProc proc pending w') exc fr stk = .done ev final := by
+  induction stk generalizing fr with
+  | nil =>
+    cases hh : fr.handlers with
+    | nil => simpa [FullMachine.unwind, hh, drainProc] using hdone
+    | cons h hs => simp [FullMachine.unwind, hh] at hdone
+  | cons cont rest ih =>
+    cases hh : fr.handlers with
+    | cons h hs => simp [FullMachine.unwind, hh] at hdone
+    | nil =>
+      simp only [FullMachine.unwind, hh] at hdone ⊢
+      exact ih hdone
+
+/-- `FullMachine.unwind` never produces `.stuck` (it either pops a handler or exits). -/
+theorem unwind_stuck_drain
+    {proc : Process World} {exc : Exception} {fr : FullMachine.Frame}
+    {stk : List FullMachine.Continuation}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hstuck : FullMachine.unwind proc exc fr stk = .stuck) :
+    FullMachine.unwind (drainProc proc pending w') exc fr stk = .stuck := by
+  induction stk generalizing fr with
+  | nil =>
+    cases hh : fr.handlers with
+    | nil => simp [FullMachine.unwind, hh] at hstuck
+    | cons h hs => simp [FullMachine.unwind, hh] at hstuck
+  | cons cont rest ih =>
+    cases hh : fr.handlers with
+    | cons h hs => simp [FullMachine.unwind, hh] at hstuck
+    | nil =>
+      simp only [FullMachine.unwind, hh] at hstuck ⊢
+      exact ih hstuck
+
+/-- `FullMachine.returnValues` returning `.done` is preserved identically under `drainState`. -/
+theorem returnValues_done_drain
+    {s : FullMachine.State World} {vs : List FullVal} {ev : Trace} {final : Final}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hdone : FullMachine.returnValues s vs = .done ev final) :
+    FullMachine.returnValues (drainState s pending w') vs = .done ev final := by
+  cases hs : s.stack with
+  | nil =>
+    cases vs with
+    | nil => simp [FullMachine.returnValues, hs] at hdone
+    | cons v rest =>
+      cases rest with
+      | nil => simpa [FullMachine.returnValues, hs, drainState, drainProc] using hdone
+      | cons _ _ => simp [FullMachine.returnValues, hs] at hdone
+  | cons cont rest =>
+    unfold FullMachine.returnValues at hdone ⊢
+    rw [hs] at hdone ⊢
+    cases hw : cont.frame.regs.writeMany (cont.workerDsts.getD [cont.dst]) vs <;>
+      simp [drainState, hw] at hdone ⊢
+
+/-- `FullMachine.returnValues` returning `.stuck` is preserved identically under `drainState`. -/
+theorem returnValues_stuck_drain
+    {s : FullMachine.State World} {vs : List FullVal}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hstuck : FullMachine.returnValues s vs = .stuck) :
+    FullMachine.returnValues (drainState s pending w') vs = .stuck := by
+  cases hs : s.stack with
+  | nil =>
+    cases vs with
+    | nil => simp [FullMachine.returnValues, hs, drainState]
+    | cons v rest =>
+      cases rest with
+      | nil => simp [FullMachine.returnValues, hs] at hstuck
+      | cons _ _ => simp [FullMachine.returnValues, hs, drainState]
+  | cons cont rest =>
+    unfold FullMachine.returnValues at hstuck ⊢
+    rw [hs] at hstuck ⊢
+    cases hw : cont.frame.regs.writeMany (cont.workerDsts.getD [cont.dst]) vs <;>
+      simp [drainState, hw] at hstuck ⊢
+
 end BeamcProofs.Top.CutEndToEndSync
