@@ -1189,11 +1189,23 @@ fn cert_with_cuts(low: &LowProgram, fi: usize, mf: &PhysMachFunction, want: &[(u
         // Per cut: per CSR whose entry word the start contract places, the locations holding
         // `Csr(r)` on every incoming path (C1 / P1 ruling 3: the save slot, or `Reg r`).
         let mut seen_csr: Vec<Option<Vec<(u32, Vec<MachLoc>)>>> = vec![None; cut_labels.len()];
+        // Per cut: true when an incoming path into this cut stopped early in `walk_end`, so
+        // `seen[ti]` did not intersect every incoming path and must not add non-base `Val` copies.
+        let mut seen_incomplete: Vec<bool> = vec![false; cut_labels.len()];
         for (ci, _) in cut_labels.iter().enumerate() {
             for tp in &tps_all[ci] {
                 let (end, st) = match walk_end(&mut ar, &segs[ci], &contracts[ci], tp, f, &walk_abi) {
                     Some(x) => x,
-                    None => continue,
+                    None => {
+                        if let Some((_, SegEnd::Edge { block, .. })) =
+                            segs[ci].ends.iter().find(|e| e.0 == tp.end)
+                        {
+                            if let Some(ti) = cut_labels.iter().position(|&c| c == *block) {
+                                seen_incomplete[ti] = true;
+                            }
+                        }
+                        continue;
+                    }
                 };
                 let t = match end {
                     SegEnd::Edge { block, .. } => block,
@@ -1325,7 +1337,7 @@ fn cert_with_cuts(low: &LowProgram, fi: usize, mf: &PhysMachFunction, want: &[(u
                     }
                 }
             }
-            if let Some(sv) = sv {
+            if let Some(sv) = sv.filter(|_| !seen_incomplete[ti]) {
                 for (u, ls) in sv {
                     for l in ls {
                         if !ml.iter().any(|(x, _)| *x == l) {
