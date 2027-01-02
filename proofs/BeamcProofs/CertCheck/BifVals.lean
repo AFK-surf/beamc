@@ -2158,6 +2158,60 @@ private theorem bsStart_barrier_key_op_bv {ds pa : alloc.vec.Vec BeamcCore.Opt.s
       have := ho_none ho1; subst this; simp at hkey
     · simp at hkey
 
+private theorem not_mapGet_taken_bv
+    {ar ar' ara arb : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {ps ps' ps1 : certcheck_mach.path_check.P} {b k : Std.Usize} {w w' w1 : Std.U64}
+    {t' : Std.U32} {a' : alloc.vec.Vec Std.U32}
+    {sb : BeamcCore.Opt.ssa.SsaBlock} {ds1 pa1 : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    {t1 : BeamcCore.Opt.ssa.BlockId}
+    {uses : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {args2 : alloc.vec.Vec Std.U32}
+    {s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym} {key} {rr : alloc.vec.Vec Std.U32} {ar3}
+    (hrow : certcheck_mach.path_check.src_row ar f px ps b k true w = ok (.Left t' a', ar', ps', w'))
+    (hsb : f.blocks.val[b.val]? = some sb)
+    (hins : sb.instrs.val[k.val]? = some (.Prim ds1 .MapGetElements pa1 (some t1)))
+    (hu : BeamcCore.CertCheck.ssa.verify.instr_uses (.Prim ds1 .MapGetElements pa1 (some t1))
+      (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId) = ok uses)
+    (hsy : certcheck_mach.path_check.syms ar f ps uses.deref = ok (args2, ara))
+    (hsym : certcheck_mach.path_check.instr_sym ara f (.Prim ds1 .MapGetElements pa1 (some t1)) args2.deref = ok (s3, arb))
+    (hkind : s3.kind = .Raising ∨ s3.kind = .Effect)
+    (hkey : certcheck_mach.path_check.barrier_key (.Prim ds1 .MapGetElements pa1 (some t1)) = ok (some key))
+    (hpb : certcheck_mach.path_check.pair_barrier arb f px ps key w = ok (some rr, ar3, ps1, w1))
+    (hexit : s3.exit = some t')
+    (hlen_tk : s3.defs.len = rr.len)
+    (tne : (t1 : Std.U32) ≠ ssa_sym.sym.NONE) : False := by
+  have ht1 : t1 = t' := by
+    rcases BeamcProofs.SsaSym.Ext.wrap_ext_map_get_some hsym with ⟨-, -, -, ⟨_, -, hse⟩⟩ | hext
+    · rw [hse] at hexit; exact Option.some.inj hexit
+    · exfalso
+      have hnotSup : s3.kind ≠ .Unsupported := by rcases hkind with h | h <;> (rw [h]; rintro ⟨⟩)
+      have hother : ∀ {a0 : BeamcCore.Opt.ssa_sym.sym.Arena},
+          (do let r ← ssa_sym.ssa.other BeamcCore.Opt.ssa_sym.ssa.Kind.Unsupported; ok (r, a0)) ≠ ok (s3, arb) := by
+        intro a0 ho
+        simp only [ssa_sym.ssa.other, bind_ok, Result.ok.injEq, Prod.mk.injEq] at ho
+        exact hnotSup (congrArg (·.kind) ho.1.symm)
+      have hbase : ssa_sym.ssa.instr_sym ara f (.Prim ds1 .MapGetElements pa1 (some t1)) args2.deref ≠ ok (s3, arb) := by
+        intro h'
+        simp only [ssa_sym.ssa.instr_sym, core.option.Option.is_some, ↓reduceIte] at h'
+        exact hother h'
+      unfold ssa_sym.ssa.instr_sym_ext at hext
+      dsimp only at hext
+      by_cases h1 : ds1.len = 1#usize
+      · rw [ite_eq_left h1] at hext
+        by_cases h2' : pa1.len = 1#usize
+        · rw [ite_eq_left h2'] at hext
+          exact absurd hext hbase
+        · rw [ite_eq_right h2'] at hext; exact absurd hext hbase
+      · rw [ite_eq_right h1] at hext; exact absurd hext hbase
+  subst t1
+  have hlen1 := src_row_mapGet_taken_len_bv hrow hsb hins hu hsy hsym hkind hkey hpb hexit tne
+  have hlen_eq : s3.defs.val.length = rr.val.length := by
+    have h := congrArg UScalar.val hlen_tk
+    dsimp only [alloc.vec.Vec.len] at h
+    exact h
+  rw [hlen1] at hlen_eq
+  exact Nat.ne_of_lt (Nat.lt_succ_self _) hlen_eq
+
 theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht : TgtAt X pi ci ar0 w0 i y psT lits)
     (hpc : pi.val < X.cert.cut.paths.val.length) (hsg : ci.val < X.segs.val.length)
     (hi : BeamcProofs.RouteB.Checker.Walk.Iter X.segs.val[ci.val]
@@ -3382,36 +3436,7 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
     have hnotMap : ∀ ds1 pa1 t1, ins ≠ .Prim ds1 .MapGetElements pa1 (some t1) := by
       intro ds1 pa1 t1 heq; subst heq
       obtain ⟨tne, -, -, -⟩ := prim_handler_ok S.struct small h2.hsb hins
-      have ht1 : t1 = t' := by
-        rcases BeamcProofs.SsaSym.Ext.wrap_ext_map_get_some hsym with ⟨-, -, -, ⟨_, -, hse⟩⟩ | hext
-        · rw [hse] at hexit; exact Option.some.inj hexit
-        · exfalso
-          have hnotSup : s3.kind ≠ .Unsupported := by rcases hkind with h | h <;> (rw [h]; rintro ⟨⟩)
-          have hother : ∀ {a0 : BeamcCore.Opt.ssa_sym.sym.Arena},
-              (do let r ← ssa_sym.ssa.other BeamcCore.Opt.ssa_sym.ssa.Kind.Unsupported; ok (r, a0)) ≠ ok (s3, a2) := by
-            intro a0 ho
-            simp only [ssa_sym.ssa.other, bind_ok, Result.ok.injEq, Prod.mk.injEq] at ho
-            exact hnotSup (congrArg (·.kind) ho.1.symm)
-          have hbase : ssa_sym.ssa.instr_sym a1 X.f (.Prim ds1 .MapGetElements pa1 (some t1)) argsv.deref ≠ ok (s3, a2) := by
-            intro h'
-            simp only [ssa_sym.ssa.instr_sym, core.option.Option.is_some, ↓reduceIte] at h'
-            exact hother h'
-          unfold ssa_sym.ssa.instr_sym_ext at hext
-          dsimp only at hext
-          by_cases h1 : ds1.len = 1#usize
-          · rw [ite_eq_left h1] at hext
-            by_cases h2' : pa1.len = 1#usize
-            · rw [ite_eq_left h2'] at hext
-              exact absurd hext hbase
-            · rw [ite_eq_right h2'] at hext; exact absurd hext hbase
-          · rw [ite_eq_right h1] at hext; exact absurd hext hbase
-      subst t1
-      have hlen1 := src_row_mapGet_taken_len_bv hrow (by rw [h2.hbu]; exact h2.hsb) hins huses hsy hsym hkind hkey hpb hexit tne
-      have hlen_eq : s3.defs.val.length = rr.val.length := by
-        have h := congrArg UScalar.val hlen_tk
-        dsimp only [alloc.vec.Vec.len] at h
-        exact h
-      exact Nat.ne_of_lt (Nat.lt_succ_self _) (hlen_eq.trans hlen1)
+      exact not_mapGet_taken_bv hrow (by rw [h2.hbu]; exact h2.hsb) hins huses hsy hsym hkind hkey hpb hexit hlen_tk tne
     have notBs : ∀ ds1 pa1 t1, sb.instrs.val[z.2.2.2.1.val]? ≠ some (.Prim ds1 .BsStartMatch pa1 (some t1)) := by
       intro ds1 pa1 t1 hbs
       obtain ⟨bar, hb1, hbop, -⟩ := pair_barrier_op hpb
