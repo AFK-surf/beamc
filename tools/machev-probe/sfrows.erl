@@ -654,13 +654,19 @@ bif_direct_rows26() ->
     T2B2 = few_reductions(fun() -> byte_size(t2b_tail(L, id([]))) end),
     T2I1 = few_reductions(fun() -> iolist_size(t2i_tail(L)) end),
     T2I2 = few_reductions(fun() -> iolist_size(t2i_tail(L, id([]))) end),
-    {bif_direct_rows26, CP, MSR, T2B1, T2B2, T2I1, T2I2}.
+    ReS = binary:copy(<<"a">>, 2000000),
+    ReP = id(<<"z">>),
+    Re2 = few_reductions(fun() -> re_tail(ReS, ReP) end),
+    Re3 = few_reductions(fun() -> re_tail(ReS, ReP, id([])) end),
+    {bif_direct_rows26, CP, MSR, T2B1, T2B2, T2I1, T2I2, Re2, Re3}.
 
 msr_tail(L, MS, A) -> ets:match_spec_run_r(L, MS, A).
 t2b_tail(T) -> erlang:term_to_binary(T).
 t2b_tail(T, O) -> erlang:term_to_binary(T, O).
 t2i_tail(T) -> erlang:term_to_iovec(T).
 t2i_tail(T, O) -> erlang:term_to_iovec(T, O).
+re_tail(S, P) -> re:run(S, P).
+re_tail(S, P, O) -> re:run(S, P, O).
 
 from_keys_tail(Ks, V) -> maps:from_keys(Ks, V).
 make_tuple_tail(N, D) -> erlang:make_tuple(N, D).

@@ -8330,6 +8330,8 @@ mod tests {
                 ("dflag_unicode_io", 1) => vec![Eterm::from_pid(1)],
                 ("printable_range", 0) => vec![],
                 ("warning_map", 0) => vec![],
+                ("run", 3) => vec![Eterm::OK, Eterm::OK, Eterm::NIL],
+                ("run", 2) => vec![Eterm::OK, Eterm::OK],
                 _ => panic!("{}:{}/{} has no case here", row.module, row.function, row.arity),
             };
             let idx = crate::bif::lookup(crate::atom::atom(row.module), crate::atom::atom(row.function), row.arity)
