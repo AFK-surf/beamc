@@ -8918,34 +8918,34 @@ theorem extPrim_eval_drain_of_quiet
                  obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩)
           · exact (prim_eval_drain_of_quiet (op := .bsSkip unit) (defs := defs)
               (pending := pending) (w' := w') trivial hq).2 h
-          · simp [FullSsa.ExtPrim.eval] at h
+          · simp_all [FullSsa.ExtPrim.eval]
   | bsTestTail width =>
     exact prim_eval_drain_of_quiet (op := .bsTestTail width) (pending := pending) (w' := w') trivial hq
   | comparison names kind =>
     constructor <;> intro h <;>
       (rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, rs⟩⟩⟩ <;> simp only [FullSsa.ExtPrim.eval] at h ⊢) <;>
       (try simp at h) <;>
-      (cases hk : kind.result names a b <;> simp [hk] at h ⊢;
-       obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩)
+      (cases hk : kind.result names a b <;> simp [hk] at h ⊢ <;>
+       exact ⟨by simp_all [drainProc], by simp_all, by simp_all⟩)
   | isAtom | isTuple | isMap | isCons | isNil =>
     constructor <;> intro h <;>
       (rcases args with _ | ⟨a, _ | ⟨b, rs⟩⟩ <;> simp only [FullSsa.ExtPrim.eval] at h ⊢) <;>
       (try simp at h) <;>
-      (cases a <;> simp at h ⊢ <;> obtain ⟨rfl, rfl, rfl⟩ := h <;> exact ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩)
+      (cases a <;> simp_all [drainProc])
   | tupleArity n =>
     constructor <;> intro h <;>
       (rcases args with _ | ⟨a, _ | ⟨b, rs⟩⟩ <;> simp only [FullSsa.ExtPrim.eval] at h ⊢) <;>
       (try simp at h) <;>
-      (cases a <;> simp at h ⊢; obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩)
+      (cases a <;> simp_all [drainProc])
   | makeCons =>
     constructor <;> intro h <;>
       (rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, rs⟩⟩⟩ <;> simp only [FullSsa.ExtPrim.eval] at h ⊢) <;>
       (try simp at h) <;>
-      (obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩)
+      simp_all [drainProc]
   | raise kind =>
     constructor <;> intro h <;>
       (rcases args with _ | ⟨a, _ | ⟨b, rs⟩⟩ <;> simp only [FullSsa.ExtPrim.eval] at h ⊢) <;>
       (try simp at h) <;>
-      (obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩)
+      simp_all [drainProc]
 
 end BeamcProofs.Top.CutEndToEndSync
