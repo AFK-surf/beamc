@@ -225,16 +225,17 @@ theorem src_projs_nodup_ok {v : alloc.vec.Vec U32}
         unfold certcheck_mach.path_check.src_projs_loop1_loop0.body at st; dsimp only at st
         split at st
         · rename_i hlt
-          have hltv : j0.val < v.val.length := by simpa using hlt
           peel_bind st as x1 with hx1
           peel_bind st as x2 with hx2
           peel_bind st as b2 with hb2
           peel_bind st as j1 with hj1
-          ok_inj st; subst st
           have hj1v : j1.val = j0.val + 1 := usize_add_one hj1
+          have hinv' := hinv
+          ok_inj st; subst st
           obtain ⟨hdlt, hg1⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hx1
           obtain ⟨hjlt, hg2⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hx2
-          refine ⟨fun hb2t => by split at hb2 <;> (ok_inj hb2; simp_all [hinv.1]), fun hb2t j h1 h2 => ?_⟩
+          refine ⟨fun hb2t => by split at hb2 <;> (ok_inj hb2; simp_all [hinv'.1]), fun hb2t j h1 h2 => ?_⟩
+          dsimp only at h2
           split at hb2
           · ok_inj hb2; simp_all
           · rename_i hne
@@ -243,17 +244,17 @@ theorem src_projs_nodup_ok {v : alloc.vec.Vec U32}
             · subst j
               rw [List.getElem?_eq_getElem hdlt, List.getElem?_eq_getElem hjlt, ← hg1, ← hg2]
               exact fun he => hne (Option.some.inj he)
-            · exact hinv.2 hb2t j h1 (by omega)
+            · exact hinv'.2 hb2t j h1 (by omega)
         · simp at st)
       (fun ⟨b0, j0⟩ r hinv st => by
         unfold certcheck_mach.path_check.src_projs_loop1_loop0.body at st; dsimp only at st
         split at st
         · simp at st
         · rename_i hge
-          have hgev : v.val.length ≤ j0.val := Nat.le_of_not_lt (by simpa using hge)
+          have hgev : v.val.length ≤ j0.val := Nat.le_of_not_lt (by simpa [LT.lt, UScalar.lt_equiv] using hge)
           ok_inj st; subst st
-          exact fun hr => ⟨hinv.1 hr, fun j h1 h2 => hinv.2 hr j h1 (by omega)⟩)
-      (b, dj) b1 ⟨id, fun _ j h1 h2 => by omega⟩ hl
+          exact fun hr => ⟨hinv.1 hr, fun j h1 h2 => hinv.2 hr j h1 (Nat.lt_of_lt_of_le h2 hgev)⟩)
+      (b, dj) b1 ⟨id, fun _ j h1 h2 => absurd h2 (Nat.not_lt_of_ge h1)⟩ hl
   unfold certcheck_mach.path_check.src_projs_loop1 at h
   have hall : ∀ i j, i < j → j < v.val.length → v.val[i]? ≠ v.val[j]? := by
     refine BeamcProofs.Opt.Escape.loop_success _
@@ -265,10 +266,11 @@ theorem src_projs_nodup_ok {v : alloc.vec.Vec U32}
         · peel_bind st as dj with hdj
           peel_bind st as b1 with hb1
           peel_bind st as i1 with hi1
-          ok_inj st; subst st
           have hdjv : dj.val = i0.val + 1 := usize_add_one hdj
           have hi1v : i1.val = i0.val + 1 := usize_add_one hi1
+          ok_inj st; subst st
           intro hb1t i j hi hj1 hj2
+          dsimp only at hi
           obtain ⟨hb0t, hno⟩ := hinner i0 b0 dj b1 hb1 hb1t
           by_cases hii : i = i0.val
           · subst i; exact hno j (by omega) hj2
@@ -279,10 +281,10 @@ theorem src_projs_nodup_ok {v : alloc.vec.Vec U32}
         split at st
         · simp at st
         · rename_i hge
-          have hgev : v.val.length ≤ i0.val := Nat.le_of_not_lt (by simpa using hge)
+          have hgev : v.val.length ≤ i0.val := Nat.le_of_not_lt (by simpa [LT.lt, UScalar.lt_equiv] using hge)
           ok_inj st; subst st
-          exact fun hr i j hij hj => hinv hr i j (by omega) hij hj)
-      (true, 0#usize) true (fun _ i _ hi => by omega) h rfl
+          exact fun hr i j hij hj => hinv hr i j (Nat.lt_of_lt_of_le (Nat.lt_trans hij hj) hgev) hij hj)
+      (true, 0#usize) true (fun _ i _ hi => absurd hi (Nat.not_lt_zero _)) h rfl
   refine List.nodup_iff_getElem?_ne_getElem?.mpr fun i j hij hj he => ?_
   exact hall i j hij hj he
 
@@ -1785,7 +1787,11 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                       have hpure := row_closes_proj_false_pure hb2
                       simp at hpure),
                       hopenM, hpw, hrl, hflen, hidx, hline⟩
-                · rename_i hno_op; exact absurd ho1 hno_op
+                · ok_inj hmatch; rw [← hmatch.1]
+                  exact ⟨m, rows, by omega, (fun hob _ => by
+                    obtain ⟨hb2f, -, -⟩ := hkeep_inv hob
+                    exact absurd hb2f (by simp [hb2])),
+                    hopenM, hpw, hrl, hflen, hidx, hline⟩
               · -- `¬ (op1 = true ∧ at1 = step)`: no `step`-tagged projection can be pushed
                 have hfilt_eq : o3.val.filter (fun p => p.at == step) = o.val.filter (fun p => p.at == step) := by
                   split at hmatch
@@ -2033,37 +2039,37 @@ theorem src_projs_step_empty_of_exc
               split at hmatch
               · rename_i ho1
                 have hat_ne : at1 ≠ step := hcl1' ho1
-                cases ins <;> first
-                  | (ok_inj hmatch; rw [← hmatch.1]; exact hno)
-                  | (peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
-                     peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
-                     peel_bind hmatch as _ with ho4; ok_inj hmatch
-                     rw [← hmatch.1, BeamcProofs.Ssa.push_ok _ _ _ ho4]
-                     intro p hp; rcases List.mem_append.mp hp with h1 | h2
-                     · exact hno p h1
-                     · simp only [List.mem_singleton] at h2; subst h2; exact hat_ne)
-                  | (peel_bind hmatch as _; peel_bind hmatch as _ with ho4; ok_inj hmatch
-                     rw [← hmatch.1, BeamcProofs.Ssa.push_ok _ _ _ ho4]
-                     intro p hp; rcases List.mem_append.mp hp with h1 | h2
-                     · exact hno p h1
-                     · simp only [List.mem_singleton] at h2; subst h2; exact hat_ne)
-                  | (split at hmatch
-                     · ok_inj hmatch; rw [← hmatch.1]; exact hno
-                     · peel_bind hmatch as _; peel_bind hmatch as _; split at hmatch
-                       · ok_inj hmatch; rw [← hmatch.1]; exact hno
-                       · peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
-                         peel_bind hmatch as _; peel_bind hmatch as _ with ho4; ok_inj hmatch
-                         rw [← hmatch.1, BeamcProofs.Ssa.push_ok _ _ _ ho4]
-                         intro p hp; rcases List.mem_append.mp hp with h1 | h2
-                         · exact hno p h1
-                         · simp only [List.mem_singleton] at h2; subst h2; exact hat_ne)
-                  | (split at hmatch
-                     · ok_inj hmatch; rw [← hmatch.1]; exact hno
-                     · peel_bind hmatch as _; peel_bind hmatch as _ with ho4; ok_inj hmatch
+                split at hmatch
+                · cases ins <;> first
+                    | (ok_inj hmatch; rw [← hmatch.1]; exact hno)
+                    | (peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
+                       peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
+                       peel_bind hmatch as _ with ho4; ok_inj hmatch
                        rw [← hmatch.1, BeamcProofs.Ssa.push_ok _ _ _ ho4]
                        intro p hp; rcases List.mem_append.mp hp with h1 | h2
                        · exact hno p h1
                        · simp only [List.mem_singleton] at h2; subst h2; exact hat_ne)
+                    | (peel_bind hmatch as _; peel_bind hmatch as _ with ho4; ok_inj hmatch
+                       rw [← hmatch.1, BeamcProofs.Ssa.push_ok _ _ _ ho4]
+                       intro p hp; rcases List.mem_append.mp hp with h1 | h2
+                       · exact hno p h1
+                       · simp only [List.mem_singleton] at h2; subst h2; exact hat_ne)
+                · split at hmatch
+                  · cases ins <;> first
+                      | (ok_inj hmatch; rw [← hmatch.1]; exact hno)
+                      | (peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
+                         peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
+                         peel_bind hmatch as _ with ho4; ok_inj hmatch
+                         rw [← hmatch.1, BeamcProofs.Ssa.push_ok _ _ _ ho4]
+                         intro p hp; rcases List.mem_append.mp hp with h1 | h2
+                         · exact hno p h1
+                         · simp only [List.mem_singleton] at h2; subst h2; exact hat_ne)
+                      | (peel_bind hmatch as _; peel_bind hmatch as _ with ho4; ok_inj hmatch
+                         rw [← hmatch.1, BeamcProofs.Ssa.push_ok _ _ _ ho4]
+                         intro p hp; rcases List.mem_append.mp hp with h1 | h2
+                         · exact hno p h1
+                         · simp only [List.mem_singleton] at h2; subst h2; exact hat_ne)
+                  · ok_inj hmatch; rw [← hmatch.1]; exact hno
               · ok_inj hmatch; rw [← hmatch.1]; exact hno
             have hcl' : b3 = true → at1 ≠ step := by
               intro hb3
