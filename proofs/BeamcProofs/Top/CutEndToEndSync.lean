@@ -10613,7 +10613,7 @@ def QuietCloseRel {T S : Type} (target : Opt.FullPassSound.StepFn T) (rel : T �
 
 theorem quietCloseRel_of_rel {T S : Type} {target : Opt.FullPassSound.StepFn T} {rel : T → S → Prop}
     {t : T} {s : S} (h : rel t s) : QuietCloseRel target rel t s :=
-  ⟨0, t, [], .nil, rfl, h⟩
+  ⟨0, t, [], .nil t, rfl, h⟩
 
 theorem quietCloseRel_step {T S : Type} {target : Opt.FullPassSound.StepFn T} {rel : T → S → Prop}
     {t t1 : T} {ev : Trace} {s : S}
@@ -10683,24 +10683,21 @@ noncomputable def quietCloseHop {S T : Type} {target : Opt.FullPassSound.StepFn 
               · exact ihx y hy⟩
         refine ⟨fun a => ?_⟩
         cases a with
-        | none => exact ⟨none, fun _ h => h.elim⟩
+        | none => exact ⟨none, fun b h => by cases b <;> exact h.elim⟩
         | some p =>
           refine hpair.induction (C := fun p => Acc _ (some p)) p ?_
           intro p ihp
           refine ⟨some p, fun b hb => ?_⟩
           cases b with
-          | none => exact ⟨none, fun _ h => h.elim⟩
+          | none => exact ⟨none, fun c h => by cases c <;> exact h.elim⟩
           | some q => exact ihp q hb
-      trans := fun hab hbc => by
-        cases hab with
-        | _ =>
-          rename_i a b c
-          cases a <;> cases b <;> cases c <;> simp_all
-          · rcases hab with h1 | ⟨rfl, h1⟩ <;> rcases hbc with h2 | ⟨rfl, h2⟩
-            · exact Or.inl (Nat.lt_trans h1 h2)
-            · exact Or.inl h1
-            · exact Or.inl h2
-            · exact Or.inr ⟨rfl, hop.sim.trans h1 h2⟩
+      trans := fun {a b c} hab hbc => by
+        cases a <;> cases b <;> cases c <;> simp_all
+        · rcases hab with h1 | ⟨rfl, h1⟩ <;> rcases hbc with h2 | ⟨rfl, h2⟩
+          · exact Or.inl (Nat.lt_trans h1 h2)
+          · exact Or.inl h1
+          · exact Or.inl h2
+          · exact Or.inr ⟨rfl, hop.sim.trans h1 h2⟩
       total := fun a b => by
         cases a <;> cases b
         · exact Or.inr (Or.inl rfl)
@@ -10711,7 +10708,7 @@ noncomputable def quietCloseHop {S T : Type} {target : Opt.FullPassSound.StepFn 
           · exact Or.inl (Or.inl hlt)
           · rcases hop.sim.total p.2 q.2 with h1 | h2 | h3
             · exact Or.inl (Or.inr ⟨heq, h1⟩)
-            · exact Or.inr (Or.inl (Prod.ext heq h2))
+            · exact Or.inr (Or.inl (congrArg some (Prod.ext heq h2)))
             · exact Or.inr (Or.inr (Or.inr ⟨heq.symm, h3⟩))
           · exact Or.inr (Or.inr (Or.inl hgt))
       rank := fun t s => by
@@ -10720,12 +10717,12 @@ noncomputable def quietCloseHop {S T : Type} {target : Opt.FullPassSound.StepFn 
       continuing := fun {t s} hrel {output t1} hedge => by
         classical
         change resumeStep target t = .next output t1 at hedge
-        let r := minLen t s hrel
         have hspec := Nat.find_spec (show ∃ r, ∃ t' raw,
           Opt.FullPassSound.Segment (resumeStep target) t r raw t' ∧
             eraseInternalEvents raw = [] ∧ hop.sim.related t' s from hrel)
         obtain ⟨raw, hseg, hrawQ, hrel'⟩ := hspec.choose_spec
-        cases hr : r with
+        change Opt.FullPassSound.Segment (resumeStep target) t (minLen t s hrel) raw (endAt t s hrel) at hseg
+        cases hr : minLen t s hrel with
         | zero =>
           have hseg0 : Opt.FullPassSound.Segment (resumeStep target) t 0 raw (endAt t s hrel) := by
             rwa [hr] at hseg
@@ -10735,7 +10732,7 @@ noncomputable def quietCloseHop {S T : Type} {target : Opt.FullPassSound.StepFn 
           refine ⟨k, tr, s', hsrcSeg, quietCloseRel_of_rel hsRel, htrEq, fun hk0 => ?_⟩
           have hr1 : R t1 s' := quietCloseRel_of_rel hsRel
           have hmin1 : minLen t1 s' hr1 = 0 := by
-            exact Nat.le_zero.mp (Nat.find_min' _ ⟨t1, [], .nil, rfl, hsRel⟩)
+            exact Nat.le_zero.mp (Nat.find_min' _ ⟨t1, [], .nil t1, rfl, hsRel⟩)
           have hend1 : endAt t1 s' hr1 = t1 := by
             have hs1 := (Nat.find_spec (show ∃ r, ∃ t' raw,
               Opt.FullPassSound.Segment (resumeStep target) t1 r raw t' ∧
@@ -10757,7 +10754,7 @@ noncomputable def quietCloseHop {S T : Type} {target : Opt.FullPassSound.StepFn 
             rw [eraseInternalEvents_append] at hrawQ
             obtain ⟨houtQ, hrestQ⟩ := List.append_eq_nil_iff.mp hrawQ
             have hr1 : R t1 s := ⟨r', endAt t s hrel, _, hrest, hrestQ, hrel'⟩
-            refine ⟨0, [], s, .nil, hr1, houtQ.symm, fun _ => ?_⟩
+            refine ⟨0, [], s, .nil s, hr1, houtQ.symm, fun _ => ?_⟩
             have hmin1 : minLen t1 s hr1 ≤ r' :=
               Nat.find_min' _ ⟨endAt t s hrel, _, hrest, hrestQ, hrel'⟩
             simp only [hrel, hr1, ↓reduceDIte, hr]
