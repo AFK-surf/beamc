@@ -1848,7 +1848,7 @@ theorem out_staticTail (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSt
           simp only [MachEv.Prog.opAt, F.table.code, Option.bind_eq_bind, Option.bind_some] at ho3
           rw [o3T] at ho3
           cases ho3
-        obtain ⟨ops, pcs', h1, h2, h3, h4, h5, h6⟩ := BL.res g cl.pos.val f n hopP hth noTramp
+        obtain ⟨ops, pcs', h1, h2, h3, h4, h5, h6⟩ := BL.res g cl.pos.val f n hopP hth (.inl noTramp)
         refine ⟨ops, pcs', ⟨h1, ?_, ?_, h4, stack.1.2, ?_⟩, h5, h6⟩
         · show P.prog.funcs[(R.T.st k.1).func]? = some ops; rw [fk]; exact h2
         · show PropCode P.arch P.prog (R.T.st k.1).func ops pcs'; rw [fk]; exact h3

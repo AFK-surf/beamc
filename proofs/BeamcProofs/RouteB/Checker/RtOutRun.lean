@@ -120,8 +120,10 @@ structure BifLink (P : WProg World) (names : List String) (pid : EntityId) : Pro
       PropCode P.arch P.prog g ops pcs ∧ pcs[0]? = some (pc + 1) ∧ (∀ l, ops[pc + 1]? ≠ some (.Jcc .Eq l)) ∧
       ∀ a imm, ops[pc + 1]? = some (.CmpRI a imm) → imm.bv.signExtend 64 = MachEv.theNonValue
   res : ∀ g pc (f n : U32), P.prog.opAt g pc = some (.CallFunc f n) → P.tbl.thunkOf f.val = some .applyMfaPacked →
-    (∀ (r : U8) (ni l_chk : U32), P.prog.opAt g (pc + 3) = some (.CallInd r ni) →
-      P.prog.opAt g (pc + 4) ≠ some (.Label l_chk)) →
+    ((∀ (r : U8) (ni l_chk : U32), P.prog.opAt g (pc + 3) = some (.CallInd r ni) →
+        P.prog.opAt g (pc + 4) ≠ some (.Label l_chk)) ∨
+      ∃ l, (P.W g).mf.ops.val[pc + 2]? = some (.Jcc .Eq l) ∧
+        mach_verify.segprod.prop_block (P.W g).p0 (P.W g).mf l = ok true) →
     ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), pcs.length ∈ P.ulens ∧ P.prog.funcs[g]? = some ops ∧
       PropCode P.arch P.prog g ops pcs ∧ pcs[0]? = some (pc + 1) ∧ Loads ops pcs 0 ∧
       ∃ r imm, ops[pc + 1]? = some (.CmpRI r imm) ∧ imm.bv.signExtend 64 = 0
