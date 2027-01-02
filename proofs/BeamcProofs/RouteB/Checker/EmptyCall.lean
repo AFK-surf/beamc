@@ -290,9 +290,9 @@ theorem cutAt_entered {st : Nat → MachEv.State World} {i : Nat} {tr : Trace}
     · exact nst ⟨i0, sb, h0, ha, fun m a b => nob m a (by omega)⟩
     · exact nj sb ha
   have hw : ¬ AfterWindow P st (i + 1) := by
-    rintro ⟨i0, rs, h⟩
-    have h0 : i0 < i ∧ i < i0 + 4 := by omega
-    exact nr ⟨i0, h0.1, h0.2, rs.1⟩
+    rintro (⟨i0, rs, h⟩ | ⟨i0, htr, h⟩)
+    · exact nr ⟨i0, by omega, .inl ⟨by omega, rs.1⟩⟩
+    · exact nr ⟨i0, by omega, .inr ⟨by omega, htr⟩⟩
   refine ⟨⟨hat, hns⟩, ?_⟩
   show 0 = arr P st (i + 1)
   rcases hop with hc | ht

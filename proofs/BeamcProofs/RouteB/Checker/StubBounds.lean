@@ -290,7 +290,7 @@ private theorem tramp_window_info (hP : ProducerOf P) {τ : Traj (edgeW P mabi) 
   have o5 : P.prog.opAt (τ.st (i + 5)).func (τ.st (i + 5)).m.pc = some (.Jmp l_chk) := by
     rw [f5, p5, at_, hmf]; exact hj
   obtain rfl : k = i + 5 := by omega
-  refine ⟨fun he => by omega, fun sb ⟨_, _, hop, -⟩ => ?_⟩
+  refine ⟨fun he => by omega, fun sb ⟨_, _, hop, _⟩ => ?_⟩
   unfold opOf at hop; rw [o5] at hop; cases hop
 
 /-- **At a branch to a cold stub outside the cold stubs** the branch not taken goes on at the label the stub jumps back
