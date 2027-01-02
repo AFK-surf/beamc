@@ -561,14 +561,25 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
         (by rw [est] at hne; rwa [← (BeamcProofs.CertCheck.YoungBelowHeap0.sameAlloc_of_step ss.1).1])
       exact ⟨b, more _ _ (by rw [est]; rwa [(BeamcProofs.CertCheck.YoungBelowHeap0.sameAlloc_of_step ss.1).1])⟩⟩,
     fun hpc' hnd w v x hw hval hvx hnr => by
-      have hw0 : w ∈ sy.2.1.terms.val := by rwa [hterms] at hw
-      have hlt : w.val < sy.1.nodes.val.length := nf.termsIn w hw0
-      have hval0 : sy.1.nodes.val[w.val]? = some (.Val v) := by
-        cases hg : sy.1.nodes.val[w.val]? with
+      have hw1 : w ∈ st1.terms.val := by
+        rw [est] at hw; dsimp only at hw
+        rcases grown with rfl | ⟨gx, hgx, hif, -, -⟩
+        · exact hw
+        · rw [hgx, List.mem_append, List.mem_singleton] at hw
+          rcases hw with hw | rfl
+          · exact hw
+          · exfalso
+            obtain ⟨_, _, _, hld, -⟩ := BeamcProofs.CertCheck.NameField.isField_cases hif
+            rw [← ea, hval] at hld; cases hld
+      have hw0 : w ∈ sy.terms.val := by rwa [hterms] at hw1
+      have hlt : w.val < ay.nodes.val.length :=
+        hco.2.2.1.2.1 w (by simpa [BeamcProofs.Ssa.deref_val] using hw0)
+      have hval0 : ay.nodes.val[w.val]? = some (.Val v) := by
+        cases hg : ay.nodes.val[w.val]? with
         | none => rw [List.getElem?_eq_none_iff] at hg; omega
         | some n0 =>
           have := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hg
-          rw [hval] at this; cases this; exact hg
+          rw [hval] at this; cases this; rfl
       exact tvr hpc' hnd w v x hw0 hval0 hvx hnr⟩, hpp.keep pre fun x hx nF => by
         rcases hpp x hx with ⟨j, hj⟩ | ⟨k, w, -, -, hw⟩
         · exact absurd hj (nF j)
