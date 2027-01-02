@@ -10740,12 +10740,13 @@ noncomputable def quietCloseHop {S T : Type} {target : Opt.FullPassSound.StepFn 
               Opt.FullPassSound.Segment (resumeStep target) t1 r raw t' ∧
                 eraseInternalEvents raw = [] ∧ hop.sim.related t' s' from hr1)).choose_spec
             obtain ⟨rw1, hsg1, _, _⟩ := hs1
+            change Opt.FullPassSound.Segment (resumeStep target) t1 (minLen t1 s' hr1) rw1 (endAt t1 s' hr1) at hsg1
             have : Opt.FullPassSound.Segment (resumeStep target) t1 0 rw1 (endAt t1 s' hr1) := by
               rwa [hmin1] at hsg1
             generalize he1 : endAt t1 s' hr1 = e1 at this
             cases this; rfl
           simp only [hrel, hr1, ↓reduceDIte, hmin1, hr, hend1]
-          exact Or.inr ⟨rfl, hlt hk0⟩
+          exact Or.inr ⟨trivial, hlt hk0⟩
         | succ r' =>
           have hsegS : Opt.FullPassSound.Segment (resumeStep target) t (r' + 1) raw (endAt t s hrel) := by
             rwa [hr] at hseg
