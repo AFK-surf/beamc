@@ -2057,12 +2057,6 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
         have h_j1 : EntryCsr P abiReal (homeCsr P.arch P.prog (R.T.st (j + 1))) ks (R.T.st (j + 1)) :=
           GcRun.entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcalS next sat_k homes
             (fun h => by rw [coll] at h; cases h) stack.2.1 csrs
-        have hPP : RtOutResolver.Past P.prog (R.T.st (j + 1)) (R.T.st (j + 9)) :=
-          ⟨hfn9, hfr9, hout9, hent9, hproc9,
-            fun r hr => hregs9 r (by rw [e0]; exact hr),
-            fun a _ => by rw [hmem9],
-            by rw [x86] at hmem9 hregs9 hproc9 henv9 hfn9 hfr9 ⊢; exact MachEv.heapView_congr rfl rfl (by simp [hmem9]),
-            by simp [RtOutResolver.lim, hregs9, hproc9]⟩
         rw [hkj9]
         cases ks with
         | nil => trivial
@@ -2071,11 +2065,19 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
           have hhome : homeCsr P.arch P.prog (R.T.st (j + 9)) = homeCsr P.arch P.prog (R.T.st (j + 1)) := by
             funext r
             simp only [homeCsr, hfn9, hfr9, hsp9, hlo9, hmem9, hregs9]
+          have hview : MachEv.heapView P.arch P.prog (R.T.st (j + 9)) =
+              MachEv.heapView P.arch P.prog (R.T.st (j + 1)) := by
+            rw [x86]
+            exact MachEv.heapView_congr (by rw [← x86]; exact hregs9 _ (by rw [x86]; decide))
+              (by rw [← x86]; exact hregs9 _ (by rw [x86]; decide)) hmem9
           rw [hhome]
-          refine ⟨⟨?_, ?_, ?_⟩, h2⟩
-          · exact h1.keep
-          · exact h1.root
-          · exact h1.move.congr fun _ _ _ _ => rfl)
+          refine ⟨⟨h1.keep, ?_, ?_⟩, h2⟩
+          · intro i0 r0 v0 hi0 hr0 hrow0 hloc0 hv0
+            rw [hview]
+            exact h1.root i0 r0 v0 hi0 hr0 hrow0 hloc0 hv0
+          · intro i0 l0 v0 hi0 hrow0 hloc0 hv0
+            rw [hview]
+            exact h1.move i0 l0 v0 hi0 hrow0 hloc0 hv0)
     · exact stack_past S x86 BL (hpid k.1 hin) rfl hereS next (by rw [Ks.terms]; nofun) (by rw [Ks.terms]; rfl) sat_k
         ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, fun _ _ => rfl, rfl, rfl⟩
         (fun a sa ka => ka) stack pk hst' (fun _ => hhd') free (.of_eq rfl) (fun _ _ => by exact ⟨rfl, rfl, rfl⟩)
