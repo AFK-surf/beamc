@@ -176,17 +176,7 @@ private theorem vecIdx_of_sliceIdx {α} (v : alloc.vec.Vec α) (i : Usize) (x : 
   rw [alloc.vec.Vec.index_slice_index]
   unfold alloc.vec.Vec.index_usize
   unfold Slice.index_usize at h
-  split at h
-  · simp at h
-  · rename_i y hy
-    have hlt : i.val < v.val.length :=
-      (List.getElem?_eq_some_iff.mp (by simpa [deref_val] using hy)).1
-    rw [if_pos (by change i.val < v.val.length; exact hlt)]
-    have hy' : v.val[i.val]? = some y := by simpa [deref_val] using hy
-    rw [List.getElem?_eq_getElem hlt] at hy'
-    have := Option.some.inj hy'
-    have := Result.ok_injective h
-    simp_all
+  exact h
 
 /-- Extract list lookup from `Slice.index_usize`. -/
 private theorem sliceIdx_get {α} (s : Slice α) (i : Usize) (x : α)
@@ -196,7 +186,8 @@ private theorem sliceIdx_get {α} (s : Slice α) (i : Usize) (x : α)
   split at h
   · simp at h
   · rename_i y hy
-    rw [hy, Result.ok_injective h]
+    rw [Result.ok_injective h] at hy
+    exact hy
 
 /-- `prop_from_loop` stays in the rejecting state `4#u8`. -/
 private theorem propFromLoop_four
@@ -289,8 +280,22 @@ private theorem propFromLoop_ne_three_of_pastLabels
               exact hstep4 hcf
             · simp only [hd, ↓reduceIte, bind_ok] at hcf
               exact hstep4 hcf
+          | Jmp _ =>
+            obtain ⟨⟨st1, x2, hp1⟩, hpair, hcf⟩ := (bind_eq_ok _ _ _).mp hcf
+            obtain ⟨_, -, hpair⟩ := (bind_eq_ok _ _ _).mp hpair
+            obtain ⟨_, -, hpair⟩ := (bind_eq_ok _ _ _).mp hpair
+            simp only [Bool.false_eq_true, ↓reduceIte,
+              show ¬ ((0#u8 : U8) > 0#u8) by decide] at hpair
+            cases Result.ok_injective hpair
+            exact hstep4 hcf
+          | FrameExit _ =>
+            simp only [show (0#u8 : U8) ≠ 1#u8 by decide, ↓reduceIte, bind_ok] at hcf
+            exact hstep4 hcf
+          | Ret =>
+            simp only [show (0#u8 : U8) ≠ 2#u8 by decide, ↓reduceIte, bind_ok] at hcf
+            exact hstep4 hcf
           | _ =>
-            simp only [bind_ok, show ¬ ((0#u8 : U8) > 0#u8) by decide, ↓reduceIte] at hcf
+            simp only [bind_ok] at hcf
             exact hstep4 hcf
       · rename_i hge_s
         cases Result.ok_injective hy
@@ -323,7 +328,8 @@ private theorem propFromLoop_ne_three_of_pastLabels
           obtain ⟨⟨st1, x2, hp1⟩, hpair, hcf⟩ := (bind_eq_ok _ _ _).mp hcf
           obtain ⟨ci, _, hpair⟩ := (bind_eq_ok _ _ _).mp hpair
           by_cases hcut : (ci != opt_verify.seg.NONE) = true
-          · simp only [hcut, ↓reduceIte, bind_ok] at hpair
+          · rw [if_pos hcut] at hpair
+            simp only [bind_ok] at hpair
             have hpeq := Result.ok_injective hpair
             cases hpeq
             obtain ⟨x3, _, hcf⟩ := (bind_eq_ok _ _ _).mp hcf
@@ -331,10 +337,12 @@ private theorem propFromLoop_ne_three_of_pastLabels
             subst hcf_eq
             have h4 := propFromLoop_four p mf x3 false
             cases Result.ok_injective (hst.symm.trans h4)
-          · simp only [hcut, Bool.false_eq_true, ↓reduceIte, bind_ok] at hpair
+          · rw [if_neg hcut] at hpair
+            simp only [bind_ok] at hpair
             have hpeq := Result.ok_injective hpair
             cases hpeq
-            simp only [hx1, bind_ok] at hcf
+            rw [hx1] at hcf
+            simp only [bind_ok] at hcf
             have hcf_eq := Result.ok_injective hcf
             subst hcf_eq
             refine ⟨hst, ?_⟩
