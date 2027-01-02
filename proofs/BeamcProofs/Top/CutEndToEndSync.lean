@@ -7800,14 +7800,16 @@ theorem fullSsa_execPrim_done_drain_of_eval
     | values defs proc tr =>
       rw [he] at hsp hdone
       rw [show (drainState s pending w').currentModule = s.currentModule from rfl, hsp]
-      cases hst : defs with
-      | nil => simp [hst, FullMachine.State.advance, TracedStep.prepend] at hdone
-      | cons _ _ => simp [hst, FullMachine.State.advance, TracedStep.prepend] at hdone
+      dsimp only at hdone
+      split at hdone <;> simp [FullMachine.State.advance, TracedStep.prepend] at hdone
     | failed exc proc tr =>
       rw [he] at hsp hdone
       rw [show (drainState s pending w').currentModule = s.currentModule from rfl, hsp]
       cases hfb : block.failBlock with
-      | some fb => simp [hfb, TracedStep.prepend] at hdone
+      | some fb =>
+        simp only [hfb, FullMachine.jump, FullMachine.State.charge,
+          FullMachine.State.atPc, TracedStep.prepend] at hdone
+        split at hdone <;> simp at hdone
       | none =>
         simp only [hfb, FullMachine.State.raise, TracedStep.prepend] at hdone ⊢
         cases hres : FullMachine.unwind proc exc s.frame s.stack with
