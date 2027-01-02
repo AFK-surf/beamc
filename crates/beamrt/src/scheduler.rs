@@ -8332,6 +8332,10 @@ mod tests {
                 ("warning_map", 0) => vec![],
                 ("run", 3) => vec![Eterm::OK, Eterm::OK, Eterm::NIL],
                 ("run", 2) => vec![Eterm::OK, Eterm::OK],
+                ("cancel_timer", 1) => vec![Eterm::OK],
+                ("read_timer", 1) => vec![Eterm::OK],
+                ("fun_info", 2) => vec![Eterm::OK, Eterm::OK],
+                ("fun_info_mfa", 1) => vec![Eterm::OK],
                 _ => panic!("{}:{}/{} has no case here", row.module, row.function, row.arity),
             };
             let idx = crate::bif::lookup(crate::atom::atom(row.module), crate::atom::atom(row.function), row.arity)

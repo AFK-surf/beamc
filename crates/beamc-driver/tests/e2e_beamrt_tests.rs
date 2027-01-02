@@ -1898,7 +1898,7 @@ fn e2e_user_io_ignores_exit_signals_other_than_kill() {
 /// before and after the call, mailbox 3 after the drain).
 #[test]
 fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
-    const COVERED: [&str; 269] = [
+    const COVERED: [&str; 273] = [
         "erlang:get_module_info/1",
         "erlang:get_module_info/2",
         "erlang:display/1",
@@ -2168,6 +2168,10 @@ fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
         "string:list_to_float/1",
         "re:run/3",
         "re:run/2",
+        "erlang:cancel_timer/1",
+        "erlang:read_timer/1",
+        "erlang:fun_info/2",
+        "erlang:fun_info_mfa/1",
     ];
     use beamc_core::mach_verify::linear::table::ADMITTED;
     use std::collections::BTreeSet;
@@ -2697,6 +2701,14 @@ fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
             "{re_run_3_bad,true}",
             "{re_run_2,true}",
             "{re_run_2_bad,true}",
+            "{cancel_timer_1,true}",
+            "{cancel_timer_1_bad,true}",
+            "{read_timer_1,true}",
+            "{read_timer_1_bad,true}",
+            "{fun_info_2,true}",
+            "{fun_info_2_bad,true}",
+            "{fun_info_mfa_1,true}",
+            "{fun_info_mfa_1_bad,true}",
             "{ets_take_2,true}",
             "{ets_take_2_bad,true}",
             "{pt_put_2_map_key,true}",
