@@ -633,7 +633,7 @@ theorem not_tramp_of_not_callFunc {p : mach_verify.segprod.Prod} {mf : BeamcCore
   obtain ⟨lt, eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hmo0
   have h0 : mf.ops.val[pos.val]? = some mo0 := by rw [List.getElem?_eq_getElem lt, eq]
   have emo : mo0 = op := Option.some.inj (h0.symm.trans ho)
-  subst emo
+  subst mo0
   cases op <;> try (
     dsimp only at hpk
     have hpf : packed = false := (Result.ok_injective hpk).symm
