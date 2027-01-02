@@ -9367,9 +9367,8 @@ theorem fullSsa_step_drain_of_quiet
           | some v =>
             cases v <;> simp [hcond] at hnext
             unfold FullSsa.execEdge at hnext
-            cases hm : (if _ then yes else no).moves.mapM (fun (dst, src) => do
-              let value ← src.read s.frame.regs
-              pure (dst, value)) with
+            cases hm : (if _ then yes else no).arguments.mapM (fun (dst, operand) =>
+                (operand.read s.frame.regs).map (dst, ·)) with
             | none => simp [hm] at hnext
             | some pairs =>
               simp only [hm, FullMachine.jump, FullMachine.State.charge,
