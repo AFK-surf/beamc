@@ -2182,6 +2182,78 @@ private theorem callDirect_barrier_key_op_bv {ds : alloc.vec.Vec BeamcCore.Opt.s
   have hk := Option.some.inj (Result.ok_injective hkey)
   rw [← hk]
 
+private theorem raised_call_bif_ident
+    {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {sb : BeamcCore.Opt.ssa.SsaBlock} {ins : BeamcCore.Opt.ssa.SsaInstr}
+    {a2 a3 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {ps ps3 : certcheck_mach.path_check.P} {w w3 : Std.U64}
+    {k : Std.Usize} {key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    {rr res : alloc.vec.Vec Std.U32} {step op : Std.U32}
+    {imm : alloc.vec.Vec Std.U64} {args : alloc.vec.Vec Std.U32} {epoch : Std.U32}
+    (hbz : ps.bars.val[ps.next_bar.val]? = some { step := step, op := op, imm := imm, args := args, results := res, epoch := epoch })
+    (hins : sb.instrs.val[k.val]? = some ins)
+    (hkey : certcheck_mach.path_check.barrier_key ins = ok (some key))
+    (hpb : certcheck_mach.path_check.pair_barrier a2 f px ps key w = ok (some rr, a3, ps3, w3))
+    (nd : op ≠ mach_verify.segprod.B_CALL_DIRECT)
+    (nbs : op ≠ mach_verify.segprod.B_BS_START)
+    (hnotMap : ∀ ds1 pa1 t1, ins ≠ .Prim ds1 .MapGetElements pa1 (some t1))
+    (hrc : (∃ d m fn xs t, sb.instrs.val[k.val]? = some (.CallBif d m fn xs (some t))) ∨
+      (∃ ds fn xs t, sb.instrs.val[k.val]? = some (.CallDirect ds fn xs t) ∧
+        (t = none ∨ ∃ t', t = some t')) ∨
+      (∃ ds pa t, sb.instrs.val[k.val]? = some (.Prim ds .MapGetElements pa (some t))) ∨
+      (∃ ds pa t, sb.instrs.val[k.val]? = some (.Prim ds .BsStartMatch pa (some t))))
+    (hand : ∀ {k : ℕ} {d : BeamcCore.Opt.ssa.ValId} {m fn : Std.U32} {us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+      {t : BeamcCore.Opt.ssa.BlockId},
+      sb.instrs.val[k]? = some (.CallBif d m fn us (some t)) →
+        t ≠ ssa_sym.sym.NONE ∧ ∃ tb, f.blocks.val[t.val]? = some tb ∧ tb.params.val = []) :
+    (∀ ds1 pa1 t1, sb.instrs.val[k.val]? ≠ some (.Prim ds1 .MapGetElements pa1 (some t1))) ∧
+    (∀ ds1 pa1 t1, sb.instrs.val[k.val]? ≠ some (.Prim ds1 .BsStartMatch pa1 (some t1))) ∧
+    ∃ d0 m0 fn0 xs0 t0 tb,
+      ins = .CallBif d0 m0 fn0 xs0 (some t0) ∧
+      op = key.1 ∧
+      key.1 = certcheck_mach.path_check.B_CALL_BIF ∧
+      imm.val = key.2.1.val ∧
+      key.2.2 = xs0 ∧
+      t0 ≠ ssa_sym.sym.NONE ∧
+      f.blocks.val[t0.val]? = some tb ∧
+      tb.params.val = [] := by
+  obtain ⟨bar, hb1, hbop, hbimm⟩ := pair_barrier_op hpb
+  have hbar_eq : bar = { step := step, op := op, imm := imm, args := args, results := res, epoch := epoch } :=
+    Option.some.inj (hb1.symm.trans hbz)
+  have hop_eq_key : op = key.1 := (congrArg (·.op) hbar_eq).symm.trans hbop
+  have hbimm_eq : imm.val = key.2.1.val := (congrArg (fun b => b.imm.val) hbar_eq).symm.trans hbimm
+  have notPrim : ∀ ds1 pa1 t1, sb.instrs.val[k.val]? ≠ some (.Prim ds1 .MapGetElements pa1 (some t1)) :=
+    fun ds1 pa1 t1 hpr => hnotMap ds1 pa1 t1 (Option.some.inj (hins.symm.trans hpr))
+  have notBs : ∀ ds1 pa1 t1, sb.instrs.val[k.val]? ≠ some (.Prim ds1 .BsStartMatch pa1 (some t1)) := by
+    intro ds1 pa1 t1 hbs
+    have hins_eq : ins = .Prim ds1 .BsStartMatch pa1 (some t1) := Option.some.inj (hins.symm.trans hbs)
+    have hkey' := hkey; rw [hins_eq] at hkey'
+    exact nbs ((hop_eq_key.trans (bsStart_barrier_key_op_bv hkey')).trans
+      (by unfold certcheck_mach.path_check.B_BS_START mach_verify.segprod.B_BS_START; rfl))
+  have hcb_opt : ∃ d0 m0 fn0 xs0 t0, sb.instrs.val[k.val]? = some (.CallBif d0 m0 fn0 xs0 (some t0)) :=
+    hrc.resolve_right (by
+      rintro (⟨ds1, fn1, xs1, t1, he, -⟩ | ⟨ds1, pa1, t1, hpr⟩ | ⟨ds1, pa1, t1, hbs⟩)
+      · have hins_eq : ins = .CallDirect ds1 fn1 xs1 t1 := Option.some.inj (hins.symm.trans he)
+        have hkey' := hkey; rw [hins_eq] at hkey'
+        exact nd ((hop_eq_key.trans (callDirect_barrier_key_op_bv hkey')).trans
+          (by unfold certcheck_mach.path_check.B_CALL_DIRECT mach_verify.segprod.B_CALL_DIRECT; rfl))
+      · exact absurd hpr (notPrim ds1 pa1 t1)
+      · exact absurd hbs (notBs ds1 pa1 t1))
+  obtain ⟨d0, m0, fn0, xs0, t0, hins0⟩ := hcb_opt
+  have hins_eq : ins = .CallBif d0 m0 fn0 xs0 (some t0) := Option.some.inj (hins.symm.trans hins0)
+  have hkey' := hkey; rw [hins_eq] at hkey'
+  have hkop : key.1 = certcheck_mach.path_check.B_CALL_BIF := callBif_barrier_key_op_bv hkey'
+  have codes : certcheck_mach.path_check.B_CALL_BIF = mach_verify.segprod.B_CALL_BIF := by
+    unfold certcheck_mach.path_check.B_CALL_BIF mach_verify.segprod.B_CALL_BIF
+    rfl
+  obtain ⟨tne, tb, htb, hpar⟩ := hand hins0
+  obtain ⟨_, m, f1, us, fail, hcb, hkimm, hkus⟩ := key_callBif hkey' (hkop.trans codes)
+    (fun _ _ _ _ _ e => (hand (hins0.trans (congrArg some e))).1)
+  obtain ⟨-, e1, e2, e3, e4⟩ := BeamcCore.Opt.ssa.SsaInstr.CallBif.inj hcb
+  rw [← e1, ← e2, ← e4] at hkimm
+  rw [← e3] at hkus
+  exact ⟨notPrim, notBs, d0, m0, fn0, xs0, t0, tb, hins_eq, hop_eq_key, hkop, hbimm_eq.trans hkimm, hkus, tne, htb, hpar⟩
+
 private theorem not_mapGet_taken_bv
     {ar ar' ara arb : BeamcCore.Opt.ssa_sym.sym.Arena}
     {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
@@ -3461,43 +3533,18 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
       intro ds1 pa1 t1 heq; subst heq
       obtain ⟨tne, -, -, -⟩ := prim_handler_ok S.struct small h2.hsb hins
       exact not_mapGet_taken_bv hrow (by rw [h2.hbu]; exact h2.hsb) hins huses hsy hsym hkind hkey hpb hexit hlen_tk tne
-    have hop_eq_key : op = key.1 := by
-      obtain ⟨bar, hb1, hbop, -⟩ := pair_barrier_op hpb
-      rw [hbz] at hb1
-      exact (congrArg (·.op) (Option.some.inj hb1)).trans hbop
-    have notBs : ∀ ds1 pa1 t1, sb.instrs.val[z.2.2.2.1.val]? ≠ some (.Prim ds1 .BsStartMatch pa1 (some t1)) := by
-      intro ds1 pa1 t1 hbs
-      have hins_eq : ins = .Prim ds1 .BsStartMatch pa1 (some t1) := Option.some.inj (hins.symm.trans hbs)
-      have hkey' := hkey; rw [hins_eq] at hkey'
-      exact nbs ((hop_eq_key.trans (bsStart_barrier_key_op_bv hkey')).trans
-        (by unfold certcheck_mach.path_check.B_BS_START mach_verify.segprod.B_BS_START; rfl))
-    have notPrim : ∀ ds1 pa1 t1, sb.instrs.val[z.2.2.2.1.val]? ≠ some (.Prim ds1 .MapGetElements pa1 (some t1)) :=
-      fun ds1 pa1 t1 hpr => hnotMap ds1 pa1 t1 (Option.some.inj (hins.symm.trans hpr))
-    obtain ⟨d0, m0, fn0, xs0, t0, hins0⟩ := (raised_call_exc hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais).resolve_right
-      (by
-        rintro (⟨ds1, fn1, xs1, t1, he, -⟩ | ⟨ds1, pa1, t1, hpr⟩ | ⟨ds1, pa1, t1, hbs⟩)
-        · have hins_eq : ins = .CallDirect ds1 fn1 xs1 t1 := Option.some.inj (hins.symm.trans he)
-          have hkey' := hkey; rw [hins_eq] at hkey'
-          exact nd ((hop_eq_key.trans (callDirect_barrier_key_op_bv hkey')).trans
-            (by unfold certcheck_mach.path_check.B_CALL_DIRECT mach_verify.segprod.B_CALL_DIRECT; rfl))
-        · exact absurd hpr (notPrim ds1 pa1 t1)
-        · exact absurd hbs (notBs ds1 pa1 t1))
-    obtain rfl := Option.some.inj (hins0.symm.trans hins)
+    obtain ⟨notPrim, notBs, d0, m0, fn0, xs0, t0, tb, hins_cb, hbop, hkop, hbim_all, hkus, tne, htb, hpar⟩ :=
+      raised_call_bif_ident hbz hins hkey hpb nd nbs hnotMap
+        (raised_call_exc hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais) hand
     have entry := raised_entry R gcG hA ht hpc hsg hi hte hs h1 h2 hrais hn notPrim notBs
-    obtain rfl : t0 = t' := Option.some.inj ((callBif_sym_exit hsym).symm.trans hexit)
-    obtain ⟨tne, tb, htb, hpar⟩ := hand (k := z.2.2.2.1.val) (d := d0) (m := m0) (fn := fn0) (us := xs0) (t := t0) hins
-    obtain ⟨bar, hb1, hbop, hbimm⟩ := pair_barrier_op hpb
-    rw [hbz] at hb1
-    cases hb1
-    have hkop : key.1 = certcheck_mach.path_check.B_CALL_BIF := callBif_barrier_key_op_bv hkey
-    have codes : certcheck_mach.path_check.B_CALL_BIF = mach_verify.segprod.B_CALL_BIF := by
-      unfold certcheck_mach.path_check.B_CALL_BIF mach_verify.segprod.B_CALL_BIF
-      rfl
-    obtain ⟨_, m, f, us, fail, hcb, hkimm, hkus⟩ := key_callBif hkey (hkop.trans codes)
-      (fun _ _ _ _ _ e => (hand (hins.trans (congrArg some e))).1)
-    obtain ⟨-, e1, e2, e3, e4⟩ := BeamcCore.Opt.ssa.SsaInstr.CallBif.inj hcb
-    rw [← e1, ← e2, ← e4] at hkimm
-    rw [← e3] at hkus
+    have hcb_sym := hins_cb ▸ hsym
+    have ht0_eq : t0 = t' := Option.some.inj ((callBif_sym_exit hcb_sym).symm.trans hexit)
+    subst ht0_eq
+    have hins' : sb.instrs.val[z.2.2.2.1.val]? = some (.CallBif d0 m0 fn0 xs0 (some t0)) := hins_cb ▸ hins
+    have hkey' : certcheck_mach.path_check.barrier_key (.CallBif d0 m0 fn0 xs0 (some t0)) = ok (some key) :=
+      hins_cb ▸ hkey
+    have huses' : BeamcCore.CertCheck.ssa.verify.instr_uses (.CallBif d0 m0 fn0 xs0 (some t0))
+        (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId) = ok uses := hins_cb ▸ huses
     have hne : (X.cert.cut.paths.val[pi.val]).f_blocks.val ≠ [] := by
       intro he
       have := h2.blk
@@ -3517,7 +3564,7 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
         rw [hbl] at harm hbb
         refine .inr ⟨hpc, hpx, _, t0, a', bi1, false, h1.tail hs1, ?_, hnil,
           ⟨bb, arm, fr, sb, t0, hbb, harm, by rw [hbv]; exact h2.hsb, hfr, frn,
-            .inl ⟨d0, m0, fn0, xs0, by rw [frv]; exact hins⟩⟩, rfl, rfl⟩
+            .inl ⟨d0, m0, fn0, xs0, by rw [frv]; exact hins'⟩⟩, rfl, rfl⟩
         unfold walkBody certcheck_mach.path_check.src_walk_loop1.body
         simp
     have fF := endFacts_sync hA hs sync
@@ -3536,21 +3583,21 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
       rw [hbz] at hb1
       cases hb1
       exact e
-    have ty := SameArgs.callBif_types wf h2.hsb hins
+    have ty := SameArgs.callBif_types wf h2.hsb hins'
     have rows := S.rows b' (List.getElem?_eq_some_iff.mp h2.hsb).1
     have dom : ∀ u ∈ xs0.val, DefDominates X.f u (b', z.2.2.2.1.val) :=
-      BeamcProofs.SsaSym.Ext.row_scoped S.pscope at1.reach h2.hsb hins huses
+      BeamcProofs.SsaSym.Ext.row_scoped S.pscope at1.reach h2.hsb hins' huses'
     have edge : ∀ t : BeamcCore.Opt.ssa.BlockId, some t0 = some t →
         ∃ tb, X.f.blocks.val[t.val]? = some tb ∧ tb.params.val = [] := fun t e => by
       cases e
       exact ⟨tb, htb, hpar⟩
-    obtain ⟨vs, reads⟩ := callBif_reads rows h2.hsb at1.md at1.pc hins edge ns
+    obtain ⟨vs, reads⟩ := callBif_reads rows h2.hsb at1.md at1.pc hins' edge ns
     subst hkus
-    refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, h2.hsb, .inl ⟨_, _, key, hins, at1.pc, hkey, rfl, rfl⟩⟩, at1.safe,
-      .inr (.inl ⟨.inl (hbop.trans hkop), m0, fn0, vs, true, hbimm.trans hkimm,
-        .row rfl edge rows h2.hsb hins at1.pc reads ty.1, fun _ => .inr entry,
+    refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, h2.hsb, .inl ⟨_, _, key, hins', at1.pc, hkey', rfl, rfl⟩⟩, at1.safe,
+      .inr (.inl ⟨.inl (hbop.trans hkop), m0, fn0, vs, true, hbim_all,
+        .row rfl edge rows h2.hsb hins' at1.pc reads ty.1, fun _ => .inr entry,
         fun sf tr ct no2 bar hbT r hr u hu => ?_, fin hpb Fe fF Fz dom
-          (fun u hu => S.raw.row sb (List.mem_of_getElem? h2.hsb) _ (List.mem_of_getElem? hins) (by intros; simp) u
+          (fun u hu => S.raw.row sb (List.mem_of_getElem? h2.hsb) _ (List.mem_of_getElem? hins') (by intros; simp) u
             (by simpa [BeamcProofs.SsaSym.Ext.symOperands,
               BeamcProofs.Opt.Extracted.CoreToFullSsa.instrOperands] using hu)) ty.2 reads,
         fun h => absurd (hbop.trans hkop |>.symm.trans h)
