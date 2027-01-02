@@ -245,6 +245,8 @@ private theorem bs_call_bar_op {p : mach_verify.segprod.Prod} {mf : BeamcCore.Ma
           obtain ⟨_, -, hb0⟩ := (bind_eq_ok _ _ _).mp hb0
           obtain ⟨⟨_, _⟩, -, hb0⟩ := (bind_eq_ok _ _ _).mp hb0
           obtain ⟨⟨_, _⟩, -, hb0⟩ := (bind_eq_ok _ _ _).mp hb0
+          obtain ⟨⟨_, _⟩, -, hb0⟩ := (bind_eq_ok _ _ _).mp hb0
+          obtain ⟨⟨_, _⟩, -, hb0⟩ := (bind_eq_ok _ _ _).mp hb0
           have e := Result.ok_injective hb0; simp only [Prod.mk.injEq] at e
           exact bar_op_eq (core.result.Result.Ok.inj e.1.symm)
     · obtain ⟨_, -, hb0⟩ := (bind_eq_ok _ _ _).mp hb0
