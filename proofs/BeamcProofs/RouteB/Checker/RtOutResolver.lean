@@ -847,7 +847,13 @@ theorem back_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
   -- where it lands
   obtain ⟨_, hopj, resj⟩ := V.op
   obtain ⟨l1, l2, l3⟩ := land_of br V.lo V.hi V.out V.pass V.res.1 hopj resj V.mid V.last V.win nf
-  have land : Landed R g k k' := ⟨l1, fE, by rw [frE], l2, l3⟩
+  have land : Landed R g k k' := ⟨l1, fE, by rw [frE], l2, l3,
+    PlainLand.noHandler_boundary S r hin'
+      (by
+        rcases id hop with ⟨h, -⟩ | ⟨-, -, -, hB, -⟩
+        · exact absurd he (Nat.ne_of_lt h)
+        · rwa [← r.B])
+      (fun hp => l2 (.inl hp)) hg fE⟩
   have trav' : R.ATrav k0 (i + 1) (k'.1, 0) := by
     have h := atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window, land.handler⟩ fk frE
     rwa [show k' = (k'.1, 0) from Prod.ext rfl hk2] at h
