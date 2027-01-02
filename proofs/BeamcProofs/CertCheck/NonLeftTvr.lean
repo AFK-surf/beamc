@@ -1489,4 +1489,60 @@ theorem blkRun_readable_eq {f : BeamcCore.Opt.ssa.SsaFunction}
     have hr1 := src_row_next_readable_eq hrow
     exact hr1.trans (ih hlm (fun k hk1' hk2' => hfr k hk1' (Nat.lt_trans hk2' hlt_k)))
 
+/-- Along a `blkBody` run that stays in the block (`left = none`), every `envOf` entry for a
+value not defined by rows `[s0.k, s1.k)` of block `b` is preserved. -/
+theorem blkRun_env_frame {f : BeamcCore.Opt.ssa.SsaFunction}
+    {px : BeamcCore.Opt.certfmt.PathExt} {b : Std.Usize} {fr : Std.U32} {n : Std.Usize}
+    {s0 s1 : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.path_check.P × Std.U64 ×
+      Std.Usize × Option certcheck_mach.path_check.SrcOut}
+    (h : Relation.ReflTransGen (ContStep (blkBody f px b fr n)) s0 s1)
+    (hl0 : s0.2.2.2.2 = none) (hl1 : s1.2.2.2.2 = none)
+    (hfr : ∀ k, s0.2.2.2.1.val ≤ k → k < s1.2.2.2.1.val → ¬ (fr ≠ ssa_sym.sym.NONE ∧ fr.val = k))
+    (hne_res : ∀ ps bar, ps.bars.val[ps.next_bar.val]? = some bar → bar.results.val ≠ [])
+    (hdefs_sub : ∀ ar1 s3 ar2 ins args,
+      certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2) →
+      ∀ d ∈ s3.defs.val, d.1 ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins)
+    {v : Nat}
+    (hnot : ∀ k, s0.2.2.2.1.val ≤ k → k < s1.2.2.2.1.val →
+      ∀ blk ins, f.blocks.val[b.val]? = some blk → blk.instrs.val[k]? = some ins →
+      ∀ d ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins, d.val ≠ v) :
+    (BeamcProofs.SsaSym.Ext.envOf s1.2.1)[v]? = (BeamcProofs.SsaSym.Ext.envOf s0.2.1)[v]? := by
+  induction h with
+  | refl => rfl
+  | @tail mid fin hpre hstep ih =>
+    rcases mid with ⟨arM, psM, wM, kM, lM⟩
+    rcases fin with ⟨arF, psF, wF, kF, lF⟩
+    dsimp only at hl1 hfr hnot ⊢
+    obtain ⟨_, hlm, takes, r, ar1, ps1, w1, left1, st1, k1, htakes, hrow, hleft, -, hk1, heq⟩ :=
+      blk_cont hstep
+    simp only [Prod.mk.injEq] at heq
+    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := heq
+    have hr := row_left_none (by rwa [hl1] at hleft)
+    have hlt_k : kM.val < kF.val := by
+      have := UScalar.add_equiv kM 1#usize
+      rw [hk1] at this; simp at this; omega
+    have hmono : ∀ x0 x1, Relation.ReflTransGen (ContStep (blkBody f px b fr n)) x0 x1 →
+        x0.2.2.2.1.val ≤ x1.2.2.2.1.val := by
+      intro x0 x1 hab
+      induction hab with
+      | refl => exact Nat.le_refl _
+      | @tail x y _ hxy ihy =>
+        rcases x with ⟨ax, px', wx, kx, lx⟩
+        rcases y with ⟨ay, py', wy, ky, ly⟩
+        obtain ⟨_, -, _, _, _, _, _, _, _, ky1, -, -, -, -, hky, hye⟩ := blk_cont hxy
+        simp only [Prod.mk.injEq] at hye
+        obtain ⟨-, -, -, rfl, -⟩ := hye
+        have hadd := UScalar.add_equiv kx 1#usize
+        rw [hky] at hadd; simp at hadd; dsimp only at ihy ⊢; omega
+    have hle0 := hmono _ _ hpre
+    have hnt : takes = false := by
+      cases takes
+      · rfl
+      · exact (hfr kM.val hle0 hlt_k (htakes.mp rfl)).elim
+    subst hnt; subst hr
+    have hf1 := src_row_next_env_frame hrow (hne_res psM) hdefs_sub (hnot kM.val hle0 hlt_k)
+    exact hf1.trans (ih hlm
+      (fun k hk1' hk2' => hfr k hk1' (Nat.lt_trans hk2' hlt_k))
+      (fun k hk1' hk2' => hnot k hk1' (Nat.lt_trans hk2' hlt_k)))
+
 end BeamcProofs.CertCheck.CutWalk
