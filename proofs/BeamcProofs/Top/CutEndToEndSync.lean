@@ -4402,11 +4402,17 @@ theorem liftSsaExt_exec_drain_of_bif
         · simp only [show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl,
             hle, ↓reduceIte, TracedStep.next.injEq] at hnext ⊢
           obtain ⟨rfl, rfl⟩ := hnext
-          exact ⟨rfl, rfl, rfl⟩
+          refine ⟨?_, rfl, rfl⟩
+          simp only [show (drainState s pending w').frame.regs = s.frame.regs from rfl, hread, hargs,
+            show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl, hle, ↓reduceIte]
+          rfl
         · simp only [show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl,
             hle, ↓reduceIte, TracedStep.next.injEq] at hnext ⊢
           obtain ⟨rfl, rfl⟩ := hnext
-          exact ⟨rfl, rfl, rfl⟩
+          refine ⟨?_, rfl, rfl⟩
+          simp only [show (drainState s pending w').frame.regs = s.frame.regs from rfl, hread, hargs,
+            show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl, hle, ↓reduceIte]
+          rfl
   | landing kind writes =>
     dsimp only [LiftSsaExt.exec] at hnext ⊢
     cases hc : s.frame.caught with
