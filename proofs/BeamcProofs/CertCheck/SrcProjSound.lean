@@ -221,7 +221,7 @@ theorem src_projs_nodup_ok {v : alloc.vec.Vec U32}
       (fun y => (y.1 = true → b = true) ∧
         (y.1 = true → ∀ j, dj.val ≤ j → j < y.2.val → v.val[di.val]? ≠ v.val[j]?))
       (fun r => r = true → b = true ∧ ∀ j, dj.val ≤ j → j < v.val.length → v.val[di.val]? ≠ v.val[j]?)
-      (fun ⟨b0, j0⟩ x' _ st => by
+      (fun ⟨b0, j0⟩ _ hinv st => by
         unfold certcheck_mach.path_check.src_projs_loop1_loop0.body at st; dsimp only at st
         split at st
         · peel_bind st as x1 with hx1
@@ -232,30 +232,30 @@ theorem src_projs_nodup_ok {v : alloc.vec.Vec U32}
           have hj1v : j1.val = j0.val + 1 := usize_add_one hj1
           obtain ⟨_, hg1⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hx1
           obtain ⟨_, hg2⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hx2
-          refine ⟨fun hb2t => by split at hb2 <;> (ok_inj hb2; simp_all), fun hb2t j h1 h2 => ?_⟩
+          refine ⟨fun hb2t => by split at hb2 <;> (ok_inj hb2; simp_all [hinv.1]), fun hb2t j h1 h2 => ?_⟩
           split at hb2
           · ok_inj hb2; simp_all
           · rename_i hne
             ok_inj hb2; subst b2
             by_cases hjj : j = j0.val
             · subst j; rw [hg1, hg2]; exact fun he => hne (Option.some.inj he)
-            · exact x'.2 hb2t j h1 (by omega)
+            · exact hinv.2 hb2t j h1 (by omega)
         · simp at st)
-      (fun ⟨b0, j0⟩ r x' st => by
+      (fun ⟨b0, j0⟩ r hinv st => by
         unfold certcheck_mach.path_check.src_projs_loop1_loop0.body at st; dsimp only at st
         split at st
         · simp at st
         · rename_i hge
           have hgev : v.val.length ≤ j0.val := by simpa using Nat.le_of_not_lt hge
           ok_inj st; subst st
-          exact fun hr => ⟨x'.1 hr, fun j h1 h2 => x'.2 hr j h1 (by omega)⟩)
+          exact fun hr => ⟨hinv.1 hr, fun j h1 h2 => hinv.2 hr j h1 (by omega)⟩)
       (b, dj) b1 ⟨id, fun _ j h1 h2 => by omega⟩ hl
   unfold certcheck_mach.path_check.src_projs_loop1 at h
   have hall : ∀ i j, i < j → j < v.val.length → v.val[i]? ≠ v.val[j]? := by
     refine BeamcProofs.Opt.Escape.loop_success _
       (fun y => y.1 = true → ∀ i j, i < y.2.val → i < j → j < v.val.length → v.val[i]? ≠ v.val[j]?)
       (fun r => r = true → ∀ i j, i < j → j < v.val.length → v.val[i]? ≠ v.val[j]?)
-      (fun ⟨b0, i0⟩ x' _ st => by
+      (fun ⟨b0, i0⟩ _ hinv st => by
         unfold certcheck_mach.path_check.src_projs_loop1.body at st; dsimp only at st
         split at st
         · peel_bind st as dj with hdj
@@ -268,16 +268,16 @@ theorem src_projs_nodup_ok {v : alloc.vec.Vec U32}
           obtain ⟨hb0t, hno⟩ := hinner i0 b0 dj b1 hb1 hb1t
           by_cases hii : i = i0.val
           · subst i; exact hno j (by omega) hj2
-          · exact x' hb0t i j (by omega) hj1 hj2
+          · exact hinv hb0t i j (by omega) hj1 hj2
         · simp at st)
-      (fun ⟨b0, i0⟩ r x' st => by
+      (fun ⟨b0, i0⟩ r hinv st => by
         unfold certcheck_mach.path_check.src_projs_loop1.body at st; dsimp only at st
         split at st
         · simp at st
         · rename_i hge
           have hgev : v.val.length ≤ i0.val := by simpa using Nat.le_of_not_lt hge
           ok_inj st; subst st
-          exact fun hr i j hij hj => x' hr i j (by omega) hij hj)
+          exact fun hr i j hij hj => hinv hr i j (by omega) hij hj)
       (true, 0#usize) true (fun _ i _ hi => by omega) h rfl
   refine List.nodup_iff_getElem?_ne_getElem?.mpr fun i j hij hj he => ?_
   exact hall i j hij hj he
@@ -449,7 +449,9 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
               have hins' : sb.instrs.val[k.val]? = some ins := by rw [hinsget]; exact List.getElem?_eq_getElem hklt
               split at hmatch
               · rename_i hop1_t
-                cases ins with
+                split at hmatch
+                · -- `at1 = NONE`
+                  cases ins with
                 | TupleGet dst tuple idx =>
                   dsimp only at hmatch
                   peel_bind hmatch as i1 with hi1
@@ -541,6 +543,24 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
                 | _ =>
                   dsimp only at hmatch; ok_inj hmatch
                   rw [← hmatch.1]; exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho
+                · -- `at1 ≠ NONE32`: any pushed entry has `p.at = at1 ≠ NONE32`, so `OutOk` holds trivially.
+                  rename_i hat_ne
+                  split at hmatch
+                  · cases ins <;> first
+                      | (ok_inj hmatch; rw [← hmatch.1]; exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho)
+                      | (peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
+                         peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
+                         peel_bind hmatch as _ with ho4; ok_inj hmatch
+                         intro p hp hpnone; rw [← hmatch.1, BeamcProofs.Ssa.push_ok _ _ _ ho4] at hp
+                         rcases List.mem_append.mp hp with hp1 | hp2
+                         · exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho p hp1 hpnone
+                         · simp only [List.mem_singleton] at hp2; subst hp2; exact absurd hpnone hat_ne)
+                      | (peel_bind hmatch as _; peel_bind hmatch as _ with ho4; ok_inj hmatch
+                         intro p hp hpnone; rw [← hmatch.1, BeamcProofs.Ssa.push_ok _ _ _ ho4] at hp
+                         rcases List.mem_append.mp hp with hp1 | hp2
+                         · exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho p hp1 hpnone
+                         · simp only [List.mem_singleton] at hp2; subst hp2; exact absurd hpnone hat_ne)
+                  · ok_inj hmatch; rw [← hmatch.1]; exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho
               · ok_inj hmatch; rw [← hmatch.1]
                 exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho
           · intro hop2 ha1
@@ -971,17 +991,31 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
               obtain ⟨hklt, hinsget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hins
               have hins1_eq : ins1 = ins := by
                 split at hmatch
-                · cases ins with
-                  | TupleGet dst tuple idx =>
-                    dsimp only at hmatch
-                    peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
-                    peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _; ok_inj hmatch
-                    exact hmatch.2.symm
-                  | ConsHead dst list =>
-                    dsimp only at hmatch; peel_bind hmatch as _; peel_bind hmatch as _; ok_inj hmatch; exact hmatch.2.symm
-                  | ConsTail dst list =>
-                    dsimp only at hmatch; peel_bind hmatch as _; peel_bind hmatch as _; ok_inj hmatch; exact hmatch.2.symm
-                  | _ => dsimp only at hmatch; ok_inj hmatch; exact hmatch.2.symm
+                · split at hmatch
+                  · cases ins with
+                    | TupleGet dst tuple idx =>
+                      dsimp only at hmatch
+                      peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
+                      peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _; ok_inj hmatch
+                      exact hmatch.2.symm
+                    | ConsHead dst list =>
+                      dsimp only at hmatch; peel_bind hmatch as _; peel_bind hmatch as _; ok_inj hmatch; exact hmatch.2.symm
+                    | ConsTail dst list =>
+                      dsimp only at hmatch; peel_bind hmatch as _; peel_bind hmatch as _; ok_inj hmatch; exact hmatch.2.symm
+                    | _ => dsimp only at hmatch; ok_inj hmatch; exact hmatch.2.symm
+                  · split at hmatch
+                    · cases ins with
+                      | TupleGet dst tuple idx =>
+                        dsimp only at hmatch
+                        peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
+                        peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _; ok_inj hmatch
+                        exact hmatch.2.symm
+                      | ConsHead dst list =>
+                        dsimp only at hmatch; peel_bind hmatch as _; peel_bind hmatch as _; ok_inj hmatch; exact hmatch.2.symm
+                      | ConsTail dst list =>
+                        dsimp only at hmatch; peel_bind hmatch as _; peel_bind hmatch as _; ok_inj hmatch; exact hmatch.2.symm
+                      | _ => dsimp only at hmatch; ok_inj hmatch; exact hmatch.2.symm
+                    · ok_inj hmatch; exact hmatch.2.symm
                 · ok_inj hmatch; exact hmatch.2.symm
               subst hins1_eq
               have hkeep_inv : b3 = true → at1 = NONE32 → b2 = false ∧ op1 = true := by
@@ -994,7 +1028,8 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
               split at hmatch
               · rename_i hop1_t
                 by_cases hat_n : at1 = NONE32
-                · obtain ⟨hopenB, hnp⟩ := hop1' hop1_t hat_n
+                · rw [if_pos hat_n] at hmatch
+                  obtain ⟨hopenB, hnp⟩ := hop1' hop1_t hat_n
                   have hm_eq := hpair_none hop1_t hat_n
                   cases ins1 with
                   | TupleGet dst tuple idx =>
@@ -1098,15 +1133,18 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                       simp at hpure),
                       hopenM, hnpM, hpw, hrl, hflen, hidx, hline⟩
                 · -- `at1 ≠ NONE32`: no `NONE`-tagged projection can be pushed
+                  rw [if_neg hat_n] at hmatch
                   have hfilt_eq : o3.val.filter (fun p => p.at == NONE32) = o.val.filter (fun p => p.at == NONE32) := by
-                    cases ins1 <;> first
-                      | (ok_inj hmatch; rw [← hmatch.1])
-                      | (peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
-                         peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
-                         peel_bind hmatch as _ with ho4; ok_inj hmatch
-                         rw [← hmatch.1, BeamcProofs.Ssa.push_ok _ _ _ ho4, List.filter_append]; simp [hat_n])
-                      | (peel_bind hmatch as _; peel_bind hmatch as _ with ho4; ok_inj hmatch
-                         rw [← hmatch.1, BeamcProofs.Ssa.push_ok _ _ _ ho4, List.filter_append]; simp [hat_n])
+                    split at hmatch
+                    · cases ins1 <;> first
+                        | (ok_inj hmatch; rw [← hmatch.1])
+                        | (peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
+                           peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
+                           peel_bind hmatch as _ with ho4; ok_inj hmatch
+                           rw [← hmatch.1, BeamcProofs.Ssa.push_ok _ _ _ ho4, List.filter_append]; simp [hat_n])
+                        | (peel_bind hmatch as _; peel_bind hmatch as _ with ho4; ok_inj hmatch
+                           rw [← hmatch.1, BeamcProofs.Ssa.push_ok _ _ _ ho4, List.filter_append]; simp [hat_n])
+                    · ok_inj hmatch; rw [← hmatch.1]
                   exact ⟨m, rows, by omega, (fun _ ha => absurd ha hat_n), hopenM, hnpM, hpw, hrl,
                     by rw [hfilt_eq]; exact hflen, by rw [hfilt_eq]; exact hidx, hline⟩
               · ok_inj hmatch; rw [← hmatch.1]
@@ -1510,17 +1548,31 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                   exact hal1_step ho1 ha1, ?_⟩
               have hins1_eq : ins1 = ins := by
                 split at hmatch
-                · cases ins with
-                  | TupleGet dst tuple idx =>
-                    dsimp only at hmatch
-                    peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
-                    peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _; ok_inj hmatch
-                    exact hmatch.2.symm
-                  | ConsHead dst list =>
-                    dsimp only at hmatch; peel_bind hmatch as _; peel_bind hmatch as _; ok_inj hmatch; exact hmatch.2.symm
-                  | ConsTail dst list =>
-                    dsimp only at hmatch; peel_bind hmatch as _; peel_bind hmatch as _; ok_inj hmatch; exact hmatch.2.symm
-                  | _ => dsimp only at hmatch; ok_inj hmatch; exact hmatch.2.symm
+                · split at hmatch
+                  · cases ins with
+                    | TupleGet dst tuple idx =>
+                      dsimp only at hmatch
+                      peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
+                      peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _; ok_inj hmatch
+                      exact hmatch.2.symm
+                    | ConsHead dst list =>
+                      dsimp only at hmatch; peel_bind hmatch as _; peel_bind hmatch as _; ok_inj hmatch; exact hmatch.2.symm
+                    | ConsTail dst list =>
+                      dsimp only at hmatch; peel_bind hmatch as _; peel_bind hmatch as _; ok_inj hmatch; exact hmatch.2.symm
+                    | _ => dsimp only at hmatch; ok_inj hmatch; exact hmatch.2.symm
+                  · split at hmatch
+                    · cases ins with
+                      | TupleGet dst tuple idx =>
+                        dsimp only at hmatch
+                        peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
+                        peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _; ok_inj hmatch
+                        exact hmatch.2.symm
+                      | ConsHead dst list =>
+                        dsimp only at hmatch; peel_bind hmatch as _; peel_bind hmatch as _; ok_inj hmatch; exact hmatch.2.symm
+                      | ConsTail dst list =>
+                        dsimp only at hmatch; peel_bind hmatch as _; peel_bind hmatch as _; ok_inj hmatch; exact hmatch.2.symm
+                      | _ => dsimp only at hmatch; ok_inj hmatch; exact hmatch.2.symm
+                    · ok_inj hmatch; exact hmatch.2.symm
                 · ok_inj hmatch; exact hmatch.2.symm
               subst hins1_eq
               by_cases hact : op1 = true ∧ at1 = step
