@@ -3895,4 +3895,60 @@ theorem fullSsa_execTerm_drain_of_bif
           exact apply_drain_of_bif hbif hnext
   | _ => exact fullSsa_execTerm_nonext_drain trivial hnext
 
+/-- `FullSsa.step` commutes identically with `drainState` for every `.prim` block whose `op.eval`
+commutes with `drainProc`, and every non-`receive` `.control` block whose resolved `.builtin`
+call commutes with `drainProc`. -/
+theorem fullSsa_step_drain_of_bif
+    {runtime : Runtime World} {p : FullSsa.Program}
+    {s s' : FullMachine.State World} {ev : Trace}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hblock : match (p.blocks s.currentModule)[s.frame.point.pc]? with
+      | some (.prim blk) =>
+        ∀ args,
+          match blk.op.eval runtime s.currentModule s.process args with
+          | .values defs proc tr =>
+            blk.op.eval runtime s.currentModule (drainState s pending w').process args =
+              .values defs { proc with world := w',
+                mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending } tr ∧
+            proc.pid = s.process.pid ∧ proc.world = s.process.world
+          | .failed exc proc tr =>
+            blk.op.eval runtime s.currentModule (drainState s pending w').process args =
+              .failed exc { proc with world := w',
+                mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending } tr ∧
+            proc.pid = s.process.pid ∧ proc.world = s.process.world
+          | .malformed => True
+      | some (.control term) =>
+        (match term with
+          | .recvWait _ _ | .recvWaitForever _ => False
+          | _ => True) ∧
+        ∀ (s1 : FullMachine.State World) (m f : Nat) (xs : List FullVal)
+          (out : Spec.BifOutcome) (proc : Process World) (tr : Trace),
+          s1.currentModule = s.currentModule →
+          s1.process.pid = s.process.pid →
+          s1.process.world = s.process.world →
+          s1.process.mailbox = s.process.mailbox →
+          p.exports m f xs.length = .builtin →
+          runtime.callBif s1.process s1.currentModule m f xs = (out, proc, tr) →
+          runtime.callBif (drainState s1 pending w').process s1.currentModule m f xs =
+            (out, { proc with world := w',
+              mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending }, tr) ∧
+          proc.pid = s1.process.pid ∧ proc.world = s1.process.world
+      | _ => False)
+    (hnext : FullSsa.step runtime p s = .next ev s') :
+    FullSsa.step runtime p (drainState s pending w') =
+      .next ev (drainState s' pending w') ∧
+    s'.process.pid = s.process.pid ∧
+    s'.process.world = s.process.world := by
+  unfold FullSsa.step at hnext ⊢
+  cases hf : (p.blocks s.currentModule)[s.frame.point.pc]? with
+  | none => rw [hf] at hblock; exact hblock.elim
+  | some blk =>
+    rw [hf] at hblock hnext
+    simp only [show (drainState s pending w').currentModule = s.currentModule from rfl,
+      show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl, hf]
+    cases blk with
+    | prim pb => exact fullSsa_execPrim_drain_of_eval hblock hnext
+    | control term => exact fullSsa_execTerm_drain_of_bif hblock.1 hblock.2 hnext
+    | ext _ => exact hblock.elim
+
 end BeamcProofs.Top.CutEndToEndSync
