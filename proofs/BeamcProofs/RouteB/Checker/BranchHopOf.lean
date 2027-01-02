@@ -707,7 +707,7 @@ theorem inRes_of {i : Nat} (hin : InLen τ.len (i + 1)) {ca : Call (P.W g).mf (P
     obtain ⟨cal, hcal, hcr⟩ := ResolverOp.callee_of_resOp thunk ho hcall
     obtain ⟨j, rfl, f0, p0, -⟩ := resolver_back h0 hz hin0 run hf (hp.trans hpos)
       (by simp [MachEv.AbiTable.calleeAt, o3]) (fun _ h => by rw [o3] at h; cases h) o1 o2 hcal
-    exact ⟨j, by omega, by omega, res hcal hcr hres f0 p0⟩
+    exact ⟨j, by omega, .inl ⟨by omega, res hcal hcr hres f0 p0⟩⟩
   · obtain ⟨q0, op0, hpos, ho, hcall, hres⟩ := cmpRI_resolver ca hr hop
     have o : P.prog.opAt g (q0.val + 1) = some (.CmpRI reg imm) := by rw [at_, ← hpos, ca.atOp, hop]
     rw [← at_] at hcall
@@ -715,7 +715,7 @@ theorem inRes_of {i : Nat} (hin : InLen τ.len (i + 1)) {ca : Call (P.W g).mf (P
     obtain ⟨j, rfl, f0, p0⟩ := pred_at (p := q0.val) h0 hz hin0 run hf (hp.trans hpos)
       (by simp [MachEv.AbiTable.calleeAt, o]) (fun _ h => by rw [o] at h; cases h)
       (fun h => by rw [h.1] at hcal; cases hcal)
-    exact ⟨j, by omega, by omega, res hcal hcr hres f0 p0⟩
+    exact ⟨j, by omega, .inl ⟨by omega, res hcal hcr hres f0 p0⟩⟩
 
 /-- **An absorbed op outside a resolver's call only moves the pc**, to where the producer goes on, at the same offset,
 unless it is an unwinding jump. -/
@@ -863,8 +863,9 @@ theorem branch_at {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m
       cases e
       rw [hfi, hst0] at hsb
       cases Result.ok_injective hsb
-    · rintro ⟨j, h1, h2, rs, -⟩
-      exact not_inRes_succ hri (by simp [MachEv.AbiTable.calleeAt, hopi]) ⟨j, h1, .inl ⟨h2, rs.1⟩⟩
+    · rintro (⟨j, h1, h2, rs, -⟩ | ⟨j, h1, h2, htr⟩)
+      · exact not_inRes_succ hri (by simp [MachEv.AbiTable.calleeAt, hopi]) ⟨j, h1, .inl ⟨h2, rs.1⟩⟩
+      · exact not_inRes_succ hri (by simp [MachEv.AbiTable.calleeAt, hopi]) ⟨j, h1, .inr ⟨h2, htr⟩⟩
   have hk' : k' = i + 1 := by
     rcases Nat.lt_or_ge (i + 1) k' with h | h
     · exact absurd hB1 (nB _ (by omega) h)
