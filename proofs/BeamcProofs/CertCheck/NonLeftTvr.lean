@@ -4970,16 +4970,17 @@ theorem barResAt_blkRun {f : BeamcCore.Opt.ssa.SsaFunction}
     have hnt : takes = false := by
       cases takes
       · rfl
-      · exact (hfr kM.val hle0 (by omega) (htakes.mp rfl)).elim
+      · exact (hfr kM.val hle0 (by rw [hk_eq]; omega) (htakes.mp rfl)).elim
     subst hnt; subst hr
     have hpre_step := hpre_all _ _ hstep
     have hnone_M : arM.nodes.val.length < BeamcProofs.SsaSym.NONE :=
       Nat.lt_of_le_of_lt hpre_step.length_le hnone_all
-    have ih' := ih hlm (fun k hk1' hk2' => hfr k hk1' (by omega)) hnone_M
+    have ih' := ih hlm (fun k hk1' hk2' => hfr k hk1' (by rw [hk_eq]; exact Nat.lt_succ_of_lt hk2')) hnone_M
+    dsimp only at ih' ⊢
     rw [hk_eq]
     exact barResAt_src_row_next hrow hbi hnd_fb uniq hpre_step
       (hres_lt_all arM psM) (hne_res psM) hdefs_sub hdefs_nd hdefs_lt hdefs1_cb hcall_kind
-      hnone_all (hpb_bar arM arF psM psF kM wM wF hrow) hbo_res0 hbo_leaf ih'
+      hnone_all (hpb_bar arM arF psM ps1 kM wM wF hrow) hbo_res0 hbo_leaf ih'
 
 /-- `BarResAt` is preserved across `src_term` returning `Edge` and `bind_params` returning `true`. -/
 theorem barResAt_edge_bind {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
@@ -5009,10 +5010,9 @@ theorem barResAt_edge_bind {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
   have hkept := (BeamcProofs.SsaSym.Ext.src_term_edge hterm hb).1
   have hbars1 : ps1.bars = ps.bars := congrArg (fun x => x.2.2.1.1.1) hkept
   have hnb1 : ps1.next_bar = ps.next_bar := congrArg (fun x => x.2.1) hkept
-  obtain ⟨tblk, htblk, -, -, -, -, -, -, hbars2, hnb2⟩ := by
-    obtain ⟨tblk, htblk, _, hrd, _, _, _, _, hq⟩ := BeamcProofs.SsaSym.Ext.bind_params_spec hbind
-    exact ⟨tblk, htblk, trivial, hrd, trivial, trivial, trivial, trivial,
-      congrArg (·.bars) hq, congrArg (·.next_bar) hq⟩
+  obtain ⟨tblk, htblk, -, -, -, hkept2, -, -, -⟩ := BeamcProofs.SsaSym.Ext.bind_params_spec hbind
+  have hbars2 : ps2.bars = ps1.bars := congrArg (fun x => x.2.2.2.2.1) hkept2
+  have hnb2 : ps2.next_bar = ps1.next_bar := congrArg (fun x => x.2.2.2.2.2.1) hkept2
   intro j bar hj hbar x v hxm hval1
   rw [hbars2, hbars1] at hbar
   rw [hnb2, hnb1] at hj
