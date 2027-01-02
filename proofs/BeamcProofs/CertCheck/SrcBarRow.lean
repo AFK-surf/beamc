@@ -566,6 +566,12 @@ theorem key_notFunArity {ins : BeamcCore.Opt.ssa.SsaInstr} {key}
         exfalso
         unfold certcheck_mach.path_check.barrier_key at h
         simp only at h
+        obtain ⟨bs, hbs, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        cases hbs
+        simp only [Bool.false_eq_true, ↓reduceIte] at h
+        obtain ⟨b2, hb2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        cases hb2
+        simp only [Bool.false_eq_true, ↓reduceIte] at h
         obtain ⟨b1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         cases b1 with
         | false => simp at h
@@ -663,7 +669,8 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
         (∀ d r, verifierDestinations ins = [d] →
           (∃ bar, ps'.bars.val[psT.bars.val.length]? = some bar ∧ bar.results.val = [r]) → Pend psT r.val →
           ¬ Pend ps' r.val → ValAt ar r.val d.val → pw.val d.val = σ'.frame.regs (slot X.entry d))) ∨
-      ExcRet X psT ps' ar pw ins σ1 σ') :
+      ExcRet X psT ps' ar pw ins σ1 σ')
+    (hnoBs : op ≠ mach_verify.segprod.B_BS_START := by decide) :
     ∃ b k arS psS, ∃ (Es : Env) (σp : State World),
       Lag X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS σ0 σp ∧
       SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS ∧
@@ -722,11 +729,18 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
     swap
     · exfalso
       rw [h2.hbu, h2.hsb] at hb; cases hb
-      obtain ⟨bar0, hb0, -, -, -, -⟩ := pair_barrier_shape hpb
+      obtain ⟨bar0, hb0, hcode0, -, -, -⟩ := pair_barrier_shape hpb
       have hbz : ps.bars.val[ps.next_bar.val]? =
           some { step, op, imm, args, results := res, epoch := st.epoch } := by
         rw [show ps.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn]; exact hbar
-      rw [hb0] at hbz; cases hbz
+      rw [hb0] at hbz; injection hbz with hbz; subst hbz
+      rcases hpbo with ⟨hpbo, hbo_row⟩ | ⟨hbso, _⟩
+      swap
+      · unfold certcheck_mach.path_check.is_bs_start_branch_only at hbso
+        rw [← hcode0] at hbso
+        split at hbso
+        · exact hnoBs (by assumption)
+        · exact absurd (Result.ok_injective hbso) (by simp)
       have hne : handler ≠ ssa_sym.sym.NONE := by
         unfold certcheck_mach.path_check.is_prim_branch_only at hpbo
         split at hpbo

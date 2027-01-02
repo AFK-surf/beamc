@@ -727,45 +727,14 @@ theorem raise_row {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {u y : BState}
       · refine ⟨BeamcProofs.SsaSym.Ext.takenExc_next tk, ?_⟩
         obtain ⟨-, -, key, r, ar3, ps2, w2, ps3, -, hp, -⟩ := tk
         exact pair_barrier_bars hp
-      · obtain ⟨-, -, key, r, ar3, ps2, w2, -, hp, -, -, hbo⟩ := tk
+      · obtain ⟨-, -, key, r, ar3, psMid, w2, -, hp, -, hbo⟩ := tk
         refine ⟨?_, pair_barrier_bars hp⟩
         have hnp1 := BeamcProofs.SsaSym.Ext.pair_barrier_next hp
-        unfold certcheck_mach.path_check.prim_bo_row at hbo
-        obtain ⟨i2, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
-        split at hbo
-        · exact absurd (Result.ok_injective hbo) (by simp)
-        · obtain ⟨⟨zero, ar1'⟩, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
-          obtain ⟨i3, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
-          obtain ⟨i4, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
-          obtain ⟨⟨raised, ar2'⟩, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
-          change (if ar2'.overflow = true then _ else _) = _ at hbo
-          split at hbo
-          · exact absurd (Result.ok_injective hbo) (by simp)
-          · obtain ⟨⟨o, ps3⟩, hnd, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
-            cases o with
-            | none => exact absurd (Result.ok_injective hbo) (by simp)
-            | some x =>
-              obtain ⟨b', -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
-              split at hbo
-              · obtain ⟨⟨j, ar4', w3⟩, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
-                change (if ar4'.overflow = true then _ else _) = _ at hbo
-                split at hbo
-                · exact absurd (Result.ok_injective hbo) (by simp)
-                · split at hbo
-                  · obtain ⟨s, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
-                    obtain ⟨b1, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
-                    split at hbo
-                    · obtain ⟨ps4, hcl, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
-                      have heq := Result.ok_injective hbo
-                      obtain ⟨_, hnd_eq⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd
-                      obtain ⟨⟨_, _, hcl_ps⟩, -⟩ := BeamcProofs.SsaSym.Ext.clear_defs_ok hcl
-                      have hcl_eq : ps4.next_pair = ps3.next_pair := by rw [hcl_ps]
-                      have heq_np := congrArg (fun x => x.2.2.1.next_pair.val) heq
-                      dsimp only at heq_np
-                      rw [← heq_np, hcl_eq, hnd_eq, hnp1]
-                    · exact absurd (Result.ok_injective hbo) (by simp)
-                  · exact absurd (Result.ok_injective hbo) (by simp)
-              · exact absurd (Result.ok_injective hbo) (by simp)
+        rcases hbo with ⟨-, hbo⟩ | ⟨-, hbo⟩
+        · have h2 := BeamcProofs.SsaSym.Ext.prim_bo_row_next_pair hbo
+          rw [h2, hnp1]
+        · have h2 := BeamcProofs.SsaSym.Ext.bs_start_bo_row_next_pair hbo
+          rw [h2, hnp1]
 
 /-- No row past the failure row runs in the block. -/
 theorem rows_before_raise {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {x y : BState}
