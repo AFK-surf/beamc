@@ -8678,4 +8678,159 @@ theorem fullSsa_caughtCall_drain_of_quiet
     | blocked _ _ => rw [ht] at hnext; simp [FullSsa.finishCaughtCall] at hnext
     | stuck => rw [ht] at hnext; simp [FullSsa.finishCaughtCall] at hnext
 
+private theorem bitstringSizeArgs_drainProc (proc : Process World)
+    (pending : List (Bool × FullVal)) (w' : World) (args : List FullVal) :
+    bitstringSizeArgs (drainProc proc pending w') args = bitstringSizeArgs proc args := by
+  unfold bitstringSizeArgs
+  cases args with
+  | nil => rfl
+  | cons a rest =>
+    cases a <;> cases rest <;> simp [drainProc]
+
+private theorem oversized_drainProc (proc : Process World)
+    (pending : List (Bool × FullVal)) (w' : World) (args : List FullVal) :
+    oversized (drainProc proc pending w') args = oversized proc args := by
+  unfold oversized
+  rw [bitstringSizeArgs_drainProc]
+
+/-- `Prim` operations that never inspect or mutate `process.mailbox` or `process.world`
+directly (everything except `send` and the `recv*` mailbox-protocol primitives; `.callBif`,
+`.callSizeBif`, and `.callTotalBif` are allowed and handled unconditionally by
+`callBif_drain_of_quiet` on quiet steps). -/
+def isNonMailboxPrim : Prim → Prop
+  | .send | .recvMarkerReserve | .recvMarkerBind | .recvMarkerUse | .recvMarkerClear
+  | .recvPeek | .recvNext | .recvRemove | .recvTimeout => False
+  | _ => True
+
+/-- **Any quiet `Prim.eval` call on a non-mailbox, non-`send` primitive commutes unconditionally
+with `drainProc`** (covering `.callBif`, `.callSizeBif`, `.callTotalBif` via
+`callBif_drain_of_quiet`, and all pure primitives directly). -/
+theorem prim_eval_drain_of_quiet
+    {runtime : Runtime World} {caller : Nat} {proc proc' : Process World}
+    {op : Prim} {args : List FullVal}
+    {defs : List FullVal} {exc : Exception} {tr : Trace}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hnm : isNonMailboxPrim op)
+    (hq : eraseInternalEvents tr = []) :
+    (Prim.eval runtime caller proc op args = .values defs proc' tr →
+      Prim.eval runtime caller (drainProc proc pending w') op args =
+        .values defs (drainProc proc' pending w') tr ∧
+      proc'.pid = proc.pid ∧ proc'.world = proc.world) ∧
+    (Prim.eval runtime caller proc op args = .failed exc proc' tr →
+      Prim.eval runtime caller (drainProc proc pending w') op args =
+        .failed exc (drainProc proc' pending w') tr ∧
+      proc'.pid = proc.pid ∧ proc'.world = proc.world) := by
+  cases op with
+  | send | recvMarkerReserve | recvMarkerBind | recvMarkerUse | recvMarkerClear
+  | recvPeek | recvNext | recvRemove | recvTimeout => exact hnm.elim
+  | callBif modAtom funAtom =>
+    constructor
+    · intro h
+      unfold Prim.eval at h ⊢
+      cases hc : runtime.callBif proc caller modAtom funAtom args with
+      | mk out rest =>
+        rcases rest with ⟨p1, t1⟩
+        rw [hc] at h; dsimp only at h
+        cases out with
+        | returned val =>
+          simp only [PrimOutcome.values.injEq] at h
+          obtain ⟨rfl, rfl, rfl⟩ := h
+          have ⟨hcD, hp, hw⟩ := callBif_drain_of_quiet hq hc
+          exact ⟨by simp [hcD], hp, hw⟩
+        | raised _ => simp at h
+    · intro h
+      unfold Prim.eval at h ⊢
+      cases hc : runtime.callBif proc caller modAtom funAtom args with
+      | mk out rest =>
+        rcases rest with ⟨p1, t1⟩
+        rw [hc] at h; dsimp only at h
+        cases out with
+        | returned _ => simp at h
+        | raised e =>
+          simp only [PrimOutcome.failed.injEq] at h
+          obtain ⟨rfl, rfl, rfl⟩ := h
+          have ⟨hcD, hp, hw⟩ := callBif_drain_of_quiet hq hc
+          exact ⟨by simp [hcD], hp, hw⟩
+  | callSizeBif modAtom funAtom =>
+    constructor
+    · intro h
+      unfold Prim.eval at h ⊢
+      rw [oversized_drainProc]
+      by_cases hov : oversized proc args = true
+      · simp [hov] at h
+      · simp only [hov, Bool.false_eq_true, ↓reduceIte] at h ⊢
+        cases hc : runtime.callBif proc caller modAtom funAtom args with
+        | mk out rest =>
+          rcases rest with ⟨p1, t1⟩
+          rw [hc] at h; dsimp only at h
+          cases out with
+          | returned val =>
+            simp only [PrimOutcome.values.injEq] at h
+            obtain ⟨rfl, rfl, rfl⟩ := h
+            have ⟨hcD, hp, hw⟩ := callBif_drain_of_quiet hq hc
+            exact ⟨by simp [hcD], hp, hw⟩
+          | raised _ => simp at h
+    · intro h
+      unfold Prim.eval at h ⊢
+      rw [oversized_drainProc]
+      by_cases hov : oversized proc args = true
+      · simp [hov] at h
+      · simp only [hov, Bool.false_eq_true, ↓reduceIte] at h ⊢
+        cases hc : runtime.callBif proc caller modAtom funAtom args with
+        | mk out rest =>
+          rcases rest with ⟨p1, t1⟩
+          rw [hc] at h; dsimp only at h
+          cases out with
+          | returned _ => simp at h
+          | raised e =>
+            simp only [PrimOutcome.failed.injEq] at h
+            obtain ⟨rfl, rfl, rfl⟩ := h
+            have ⟨hcD, hp, hw⟩ := callBif_drain_of_quiet hq hc
+            exact ⟨by simp [hcD], hp, hw⟩
+  | callTotalBif modAtom funAtom =>
+    constructor
+    · intro h
+      unfold Prim.eval at h ⊢
+      cases hc : runtime.callBif proc caller modAtom funAtom args with
+      | mk out rest =>
+        rcases rest with ⟨p1, t1⟩
+        rw [hc] at h; dsimp only at h
+        cases out with
+        | returned val =>
+          simp only [PrimOutcome.values.injEq] at h
+          obtain ⟨rfl, rfl, rfl⟩ := h
+          have ⟨hcD, hp, hw⟩ := callBif_drain_of_quiet hq hc
+          exact ⟨by simp [hcD], hp, hw⟩
+        | raised _ => simp at h
+    · intro h
+      unfold Prim.eval at h
+      cases hc : runtime.callBif proc caller modAtom funAtom args with
+      | mk out rest =>
+        rcases rest with ⟨p1, t1⟩
+        rw [hc] at h; dsimp only at h
+        cases out <;> simp at h
+  | putRecord layout create keys =>
+    constructor <;> intro h <;>
+      (simp only [Prim.eval] at h ⊢;
+       split at h <;> (try simp at h) <;>
+       simp only [PrimOutcome.values.injEq, PrimOutcome.failed.injEq] at h ⊢ <;>
+       obtain ⟨rfl, rfl, rfl⟩ := h <;> exact ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩)
+  | getRecordElements keys =>
+    constructor <;> intro h <;>
+      (simp only [Prim.eval] at h ⊢;
+       split at h <;> (try simp at h) <;>
+       simp only [PrimOutcome.values.injEq, PrimOutcome.failed.injEq] at h ⊢ <;>
+       obtain ⟨rfl, rfl, rfl⟩ := h <;> exact ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩)
+  | _ =>
+    have hheap : ∀ (p : Process World),
+        (drainProc p pending w').heap = p.heap := fun _ => rfl
+    have hpid : (drainProc proc pending w').pid = proc.pid := rfl
+    have hw : (drainProc proc pending w').world = w' := rfl
+    constructor <;> intro h <;>
+      (try simp only [Prim.eval, evalIndependent, drainProc] at h ⊢) <;>
+      (repeat (split at h)) <;>
+      simp only [PrimOutcome.values.injEq, PrimOutcome.failed.injEq] at h <;>
+      obtain ⟨rfl, rfl, rfl⟩ := h <;>
+      exact ⟨by simp [hheap, hpid, hw], rfl, rfl⟩
+
 end BeamcProofs.Top.CutEndToEndSync
