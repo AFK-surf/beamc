@@ -503,7 +503,7 @@ theorem terms_val_of_branch_facts {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {w : Std.U32} {v : BeamcCore.Opt.ssa.ValId}
     (hw : w ∈ st'.terms.val) (hval : ar'.nodes.val[w.val]? = some (.Val v)) :
     w ∈ st.terms.val ∧ ar.nodes.val[w.val]? = some (.Val v) := by
-  obtain ⟨rfl, _, _, _, est, -, -, -, -, hnf⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape h
+  obtain ⟨rfl, _, _, _, _, est, hnf⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape h
   refine ⟨?_, hval⟩
   rw [est] at hw; dsimp only at hw
   rcases hnf with rfl | ⟨gx, hgx, hif, -, -⟩
