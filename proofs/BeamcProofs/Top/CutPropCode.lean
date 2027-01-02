@@ -318,7 +318,6 @@ private theorem not_propBlock_of_trampShapeAt {p : mach_verify.segprod.Prod}
   · rw [if_neg hrc] at hst
     simp only [Std.bind_ok] at hst
     obtain ⟨i2, -, hst⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hst
-    dsimp only at hst
     rw [show loop _ (4#u8, i2, false) = ok 4#u8 from loop_four i2 false] at hst
     cases Result.ok_injective hst
   rw [if_pos hrc] at hst
@@ -332,14 +331,16 @@ private theorem not_propBlock_of_trampShapeAt {p : mach_verify.segprod.Prod}
       rw [hso, if_pos rfl] at hst
       simp only [Std.bind_ok] at hst
       obtain ⟨i2, hi2, hst⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hst
-      refine ⟨1#u8, .inl rfl, i2, ?_, hst⟩
-      have e := UScalar.add_equiv i1 1#usize; rw [hi2] at e; omega
+      have hv2 : i2.val = at_.val + 2 := by
+        have e := UScalar.add_equiv i1 1#usize; rw [hi2] at e; dsimp only at e; omega
+      exact ⟨1#u8, .inl rfl, i2, hv2, by unfold mach_verify.segprod.prop_from_loop; exact hst⟩
     | false =>
       rw [hso, if_neg (by decide)] at hst
       simp only [Std.bind_ok] at hst
       obtain ⟨i2, hi2, hst⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hst
-      refine ⟨2#u8, .inr rfl, i2, ?_, hst⟩
-      have e := UScalar.add_equiv i1 1#usize; rw [hi2] at e; omega
+      have hv2 : i2.val = at_.val + 2 := by
+        have e := UScalar.add_equiv i1 1#usize; rw [hi2] at e; dsimp only at e; omega
+      exact ⟨2#u8, .inr rfl, i2, hv2, by unfold mach_verify.segprod.prop_from_loop; exact hst⟩
   obtain ⟨s1, hs1, i2, hi2v, hst⟩ := hst1
   have hs1_lt : s1 < 3#u8 := by rcases hs1 with rfl | rfl <;> decide
   have hs1_gt : s1 > 0#u8 := by rcases hs1 with rfl | rfl <;> decide
@@ -351,15 +352,19 @@ private theorem not_propBlock_of_trampShapeAt {p : mach_verify.segprod.Prod}
   have hlt2 : i2 < alloc.vec.Vec.len mf.ops := by change i2.val < mf.ops.val.length; omega
   rw [if_pos hs1_lt, if_pos hlt2, idx_eq (by rw [hi2v]; exact hop8)] at hst
   simp only [Std.bind_ok, Bool.false_eq_true, ite_false, if_pos hs1_gt] at hst
-  obtain ⟨_, -, hst⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hst
+  obtain ⟨i13, hi13, hst⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hst
+  have hi13_eq : i13 = UScalar.cast .Usize l_chk := by simpa using (Result.ok_injective hi13).symm
+  subst hi13_eq
   split at hst
-  · obtain ⟨_, -, hst⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hst
+  · obtain ⟨i15, hi15, hst⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hst
+    have hi15_eq : i15 = UScalar.cast .Usize l_chk := by simpa using (Result.ok_injective hi15).symm
+    subst hi15_eq
     obtain ⟨t, ht, hst⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hst
     obtain ⟨lt_t, eq_t⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ ht
     have hpt : p.label_pos.val[l_chk.val]? = some t := by
-      rw [← hcast l_chk, List.getElem?_eq_getElem lt_t, eq_t]
+      have hl' : (UScalar.cast .Usize l_chk).val < p.label_pos.val.length := lt_t
+      rw [← hcast l_chk, List.getElem?_eq_getElem hl', eq_t]
     have htv : t.val = pos.val + 4 := hpos_chk t hpt
-    dsimp only at hst
     split at hst
     · split at hst
       · split at hst
@@ -412,8 +417,7 @@ private theorem not_propBlock_of_trampShapeAt {p : mach_verify.segprod.Prod}
       dsimp only at hst
       rw [show loop _ (4#u8, i3, false) = ok 4#u8 from loop_four i3 false] at hst
       cases Result.ok_injective hst
-  · simp only [Std.bind_ok] at hst
-    obtain ⟨i3, -, hst⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hst
+  · obtain ⟨i3, -, hst⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hst
     dsimp only at hst
     rw [show loop _ (4#u8, i3, false) = ok 4#u8 from loop_four i3 false] at hst
     cases Result.ok_injective hst
