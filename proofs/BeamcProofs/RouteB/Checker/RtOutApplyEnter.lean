@@ -1944,7 +1944,6 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
                             have := hlp_.1
                             omega
                         rw [e5, e4]; simp only [MState.adv, MState.set, hp3]
-                        omega
                       have : p0 = lp_rerr_.val + 1 := by omega
                       rw [this, show (R.T.st (j + 5)).func = g from (hops_q (j + 5) (by omega) (by omega)).1.trans hfg_j, opP] at hcall0
                       rw [hmov_] at hcall0; cases hcall0
@@ -2020,7 +2019,15 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
       · rw [hkj9]; exact hfn9.trans hfn_j1
       · rw [hkj9]; dsimp only [trajOf] at hfr9; rw [hfr9]; exact hfr_j1
       · rw [hkj9]; exact fun _ => False.elim (by exact absurd hH (by simp))
-      · rw [hkj9]; exact fun _ => False.elim (by exact absurd hH (by simp))
+      · rw [hkj9]
+        exact fun ⟨i0, hi0, hlt0, hres0, _⟩ => by
+          by_cases hle0 : i0 ≤ j
+          · omega
+          · have hs0 := (MacroWindow.handler_state (τ := trajOf R) S.prod (hin'.le (by omega))
+              (by omega : j < i0) (by omega : i0 < j + 9) atHR hzero_j).2.1
+            dsimp only [trajOf] at hs0
+            obtain ⟨⟨c0, hcal0, -⟩, -⟩ := hres0
+            rw [hs0] at hcal0; cases hcal0
       · rw [hkj9]
         exact fun ⟨i0, hi0, hlt0, hHR0, _⟩ => by
           by_cases hle0 : i0 ≤ j
