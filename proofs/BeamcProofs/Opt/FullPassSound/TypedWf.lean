@@ -926,11 +926,13 @@ theorem instr_typed {p : ssa.SsaProgram} {f : ssa.SsaFunction} {fid : U32} {ins 
         peel_try r hr
         show PrimTyped _ _ _ _
         simp only [PrimTyped, PrimArgsTyped, primResultTypes]
-        exact ⟨⟨by simpa [Slice.len] using eq_of_not_bne hlen, by simpa using want_all_ok hwa⟩,
+        exact ⟨⟨by simpa [Slice.len] using congrArg UScalar.val (eq_of_not_bne hlen),
+            by simpa using want_all_ok hwa⟩,
           by simpa [alloc.vec.Vec.deref] using prim_results_ok hr⟩
       case FloatArith fop | FloatArithUnchecked fop =>
         cases (‹ssa.FloatOp›) <;> dsimp only at h
         all_goals
+          simp only [bind_ok] at h
           split at h
           · simp [bind_eq_ok] at h
           rename_i hlen
@@ -938,7 +940,8 @@ theorem instr_typed {p : ssa.SsaProgram} {f : ssa.SsaFunction} {fid : U32} {ins 
           peel_try r hr
           show PrimTyped _ _ _ _
           simp only [PrimTyped, PrimArgsTyped, primResultTypes]
-          exact ⟨⟨by simpa [Slice.len] using eq_of_not_bne hlen, by simpa using want_all_ok hwa⟩,
+          exact ⟨⟨by simpa [Slice.len] using congrArg UScalar.val (eq_of_not_bne hlen),
+              by simpa using want_all_ok hwa⟩,
             by simpa [alloc.vec.Vec.deref] using prim_results_ok hr⟩
       case Bif ib m n =>
         clear * - h
