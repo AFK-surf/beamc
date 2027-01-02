@@ -665,7 +665,7 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
     exact BeamcProofs.CertCheck.PendFreeStart.retVn_start
       (pw := pw pi ar0 w0) (ps := startP env rd lits bf br tr al) (vn := E'.valNode)
       rfl hpr hov4 hsr_w
-  · intro _ _ w v x hw hwv hvx hnr
+  · intro _ _ w v x hw hwv hvx hnr _
     dsimp only at hw hwv hvx
     have hstM_terms : stM.terms = st.terms := by
       unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hmf; rw [hmf]
